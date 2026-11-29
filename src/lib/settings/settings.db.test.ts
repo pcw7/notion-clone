@@ -60,9 +60,15 @@ const rows = async (who: Actor) => (await readSettings(who.ctx)).map((item) => [
 describe('① 읽기', () => {
   test('★ 역할마다 보이는 항목과 고칠 수 있는가 — 소유자 열(커스텀 이모지 — 7c-1 · 웹훅 — 10n-70) · 멤버 셋(워크스페이스 이름은 읽기 전용) · 게스트 둘(내 계정만)', async (t) => {
     if (skipReason) return t.skip(skipReason)
-    assert.deepEqual(await rows(fx.owner), [
+    // 프라이버시 둘(AC-5)은 내 계정의 것 — 누구나(게스트 포함)
+    const mine = [
       ['account.name', true],
       ['account.theme', true],
+      ['account.show_view_history', true],
+      ['account.discoverable_by_email', true],
+    ]
+    assert.deepEqual(await rows(fx.owner), [
+      ...mine,
       ['workspace.name', true],
       ['workspace.allow_nonmember_page_access_request', true],
       ['workspace.allow_publish_sites_and_forms', true],
@@ -72,15 +78,8 @@ describe('① 읽기', () => {
       ['workspace.allow_webhooks', true],
       ['workspace.trash_days', false], // 요금제가 막는다(⑦)
     ])
-    assert.deepEqual(await rows(member), [
-      ['account.name', true],
-      ['account.theme', true],
-      ['workspace.name', false],
-    ])
-    assert.deepEqual(await rows(guest), [
-      ['account.name', true],
-      ['account.theme', true],
-    ])
+    assert.deepEqual(await rows(member), [...mine, ['workspace.name', false]])
+    assert.deepEqual(await rows(guest), mine)
   })
 
   test('값은 그 설정이 사는 칸의 것이다 — 정책은 행이 없으면 켜짐', async (t) => {
@@ -145,7 +144,7 @@ describe('⑤ 패널', () => {
     const admin = await joinAs(fx.workspaceId, await createUser('설정의 멤버 관리자'), 'membership_admin')
     const ids = (who: Actor) => visiblePanels(who.ctx).map((panel) => panel.id)
     // 이메일 주소(AC-1) — 누구나 · 보안 절의 맨 위 · 로그인한 기기(AC-3) — 누구나 · 2단계 인증 다음
-    const mine = ['emails', 'password', 'mfa', 'devices', 'account-delete', 'accessibility', 'offline', 'api-tokens']
+    const mine = ['avatar', 'emails', 'password', 'mfa', 'devices', 'account-delete', 'accessibility', 'offline', 'api-tokens']
     // AI(AI-1) — 게스트가 아닌 사람 모두(스위치는 패널이 소유자에게만 세운다)
     assert.deepEqual(ids(fx.owner), [...mine, 'members', 'invites', 'guests', 'groups', 'export', 'leave', 'delete', 'plan', 'emoji', 'site', 'ai', 'audit'])
     assert.deepEqual(ids(admin), [...mine, 'members', 'invites', 'guests', 'groups', 'leave', 'plan', 'emoji', 'ai'])

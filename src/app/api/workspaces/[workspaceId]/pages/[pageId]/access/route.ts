@@ -129,7 +129,7 @@ export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
     entries: access.value,
     members: members
       .filter((m) => m.status !== 'removed')
-      .map((m) => ({ userId: m.userId, name: m.name, email: m.email, guest: m.role === 'guest' })),
+      .map((m) => ({ userId: m.userId, name: m.name, email: m.email, guest: m.role === 'guest', avatarUrl: m.avatarUrl })),
     groups: groups.ok ? groups.value.map((g) => ({ groupId: g.id, name: g.name, memberCount: g.memberCount })) : [],
     teamspaces,
     requests: requests?.ok

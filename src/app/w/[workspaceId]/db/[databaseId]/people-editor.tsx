@@ -15,6 +15,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
+import { PersonAvatar } from '@/app/person-avatar'
 import { LEFT_USER } from '@/lib/database/cell-format'
 import { MAX_PEOPLE } from '@/lib/database/property-types'
 import type { PeopleNames } from './cell-view'
@@ -155,6 +156,7 @@ export function PeopleEditor({
               <span className="w-3 text-xs text-blue-600" aria-hidden>
                 {picked ? '✓' : ''}
               </span>
+              <PersonAvatar userId={person.id} name={person.name} avatarUrl={person.avatarUrl} size={20} />
               <span className="min-w-0 flex-1 truncate">{person.name}</span>
               {person.guest && <span className="text-[10px] text-neutral-400">게스트</span>}
             </li>

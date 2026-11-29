@@ -143,6 +143,32 @@ export const SETTINGS = [
     editors: 'everyone',
   },
   {
+    // 프라이버시(AC-5 · F-14-15) — 노션의 "Show my view history". 값은 `"user".analytics_opt_out` 을 뒤집은 것(17 F-17-03 의 계정 층 · 정본 [AC-5])
+    key: 'account.show_view_history',
+    scope: 'account',
+    section: 'account.preferences',
+    label: '내 조회 기록 남기기',
+    description:
+      '다른 사람이 보는 페이지 조회 기록(페이지 분석)에 내가 본 것을 남길지 정합니다. 끄면 그때부터 남기지 않습니다(이미 남은 것은 그대로). ' +
+      '지금은 조회 기록을 보여 주는 화면이 없어 남는 것이 없습니다. 내 최근 방문 목록은 나만 보며 이 설정과 상관없습니다.',
+    control: { kind: 'toggle' },
+    viewers: 'everyone',
+    editors: 'everyone',
+  },
+  {
+    // 프라이버시(AC-5 · F-14-15) — 노션의 "Profile discoverability". 판정은 이메일로 사람을 들이는 자리(`workspace/guest.ts`)가 읽는다
+    key: 'account.discoverable_by_email',
+    scope: 'account',
+    section: 'account.preferences',
+    label: '이메일로 내 프로필 찾기',
+    description:
+      '켜면 내 이메일 주소를 아는 사람이 공유 · 초대할 때 내 이름과 사진을 봅니다. 끄면 나와 워크스페이스를 함께 쓰지 않는 사람에게는 ' +
+      '아무의 것도 아닌 주소와 똑같이 보이고, 페이지 공유는 내가 메일의 초대를 받아들일 때 들어옵니다. 같은 워크스페이스의 사람은 그대로 봅니다.',
+    control: { kind: 'toggle' },
+    viewers: 'everyone',
+    editors: 'everyone',
+  },
+  {
     key: 'workspace.name',
     scope: 'workspace',
     section: 'workspace.general',

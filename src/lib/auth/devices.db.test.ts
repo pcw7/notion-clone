@@ -10,7 +10,8 @@
  *   ③ 다른 모든 기기 — 이 세션만 남는다 · API 토큰 · 남의 세션은 그대로
  *   ④ 새 기기 — 처음 보는 기기면 알림이 **한 번** · 같은 기기는 다시 알리지 않는다 · 스스로 끝낸 세션은 보증하고 다른 곳에서 끊은 세션은
  *      보증하지 않는다 · 가입은 알리지 않는다
- *   ⑤ "내가 아니에요" — 그 사람의 모든 세션 폐기(`user_reported`) · 한 번만 · 미리보기는 바꾸지 않는다 · 고친 토큰은 거부
+ *   ⑤ "내가 아니에요" — 그 로그인의 기기만 폐기(`user_reported` · 다른 기기는 산다 — AC-5 고침) · 한 번만 · 미리보기는 바꾸지 않는다 ·
+ *      고친 토큰은 거부
  *   ⑥ 위임 · API 토큰 컨텍스트는 셋 다 `session_required`
  */
 
@@ -215,32 +216,38 @@ describe('로그인한 기기 (AC-3 · F-14-08)', () => {
     assert.equal(alertsTo(email).length, 0, '가입(첫 세션)은 알리지 않는다')
   })
 
-  test('★ ⑤ "내가 아니에요" — 그 사람의 모든 세션 폐기 · 한 번만 · 미리보기는 바꾸지 않는다 · 고친 토큰 · 지난 링크는 거부', async (t) => {
+  test('★ ⑤ "내가 아니에요" — 그 로그인의 기기만 끊는다(다른 기기는 산다 · AC-5 고침) · 한 번만 · 미리보기는 바꾸지 않는다 · 고친 토큰 · 지난 링크는 거부', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const who = await person()
     const other = await person('남')
     const before = alertsTo(who.email).length
-    const intruder = await loginAs(who, { userAgent: IPHONE })
+    const intruderKey = newDeviceKey()
+    const intruder = await loginAs(who, { userAgent: IPHONE, deviceKey: intruderKey })
     const mine = await loginAs(who)
     const reportUrl = alertsTo(who.email).slice(before).at(0)
     assert.ok(reportUrl?.kind === 'new_device_login' && reportUrl.reportUrl !== null)
     const token = new URL(reportUrl.reportUrl).searchParams.get('t')
+    // 침입한 브라우저가 로그아웃했다 같은 브라우저로 다시 들어왔다 — 스스로 끝낸 세션이 그 기기를 보증해 알림이 가지 않았다
+    await query(`UPDATE user_session SET revoked_at = now(), revoked_reason = 'user_logout' WHERE id = $1`, [intruder.sessionId])
+    const intruderAgain = await loginAs(who, { userAgent: IPHONE, deviceKey: intruderKey })
+    assert.equal(alertsTo(who.email).length - before, 2, '같은 브라우저의 재로그인은 알리지 않았다(아는 기기)')
 
     const preview = await previewDeviceReport(token)
     assert.deepEqual(preview.ok && preview.value.device, 'Safari · iOS')
-    assert.equal(await resolves(intruder.token), true, '미리보기(GET)는 아무것도 바꾸지 않는다')
+    assert.equal(await resolves(intruderAgain.token), true, '미리보기(GET)는 아무것도 바꾸지 않는다')
 
     assert.deepEqual(await reportNewDevice(`${token}x`), { ok: false, reason: 'invalid' })
     assert.deepEqual(await reportNewDevice(token, new Date(Date.now() + 8 * 86400 * 1000)), { ok: false, reason: 'expired' })
-    assert.equal(await resolves(intruder.token), true)
+    assert.equal(await resolves(intruderAgain.token), true)
 
     const reported = await reportNewDevice(token)
-    assert.deepEqual(reported, { ok: true, value: { revokedSessions: 3, hasPassword: false } }, '그 사람의 세션 셋 모두')
-    for (const s of [intruder, mine]) {
-      assert.equal(await resolves(s.token), false)
-      assert.equal(await reasonOf(s.sessionId), 'user_reported')
-    }
-    assert.equal(await resolves(who.token), false)
+    assert.deepEqual(reported, { ok: true, value: { revokedSessions: 1, hasPassword: false } }, '그 기기의 살아 있던 세션 하나(다시 들어온 것)')
+    assert.equal(await resolves(intruderAgain.token), false, '그 기기의 지금 세션도 끊긴다')
+    assert.equal(await reasonOf(intruderAgain.sessionId), 'user_reported')
+    assert.equal(await reasonOf(intruder.sessionId), 'user_reported', '그 기기가 스스로 끝낸 세션도 신고로 고쳐 적는다(보증을 거둔다)')
+    assert.equal(await resolves(mine.token), true, '★ 다른 기기는 산다')
+    assert.equal(await reasonOf(mine.sessionId), null)
+    assert.equal(await resolves(who.token), true, '★ 시험 도우미의 세션(기기 표시 없음)도 산다')
     assert.equal(await resolves(other.token), true, '남은 그대로')
 
     assert.deepEqual(await reportNewDevice(token), { ok: false, reason: 'already_used' }, '한 번만')

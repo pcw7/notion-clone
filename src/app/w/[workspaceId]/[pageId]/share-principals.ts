@@ -27,6 +27,8 @@ export type ShareMember = {
   readonly name: string
   readonly email: string | null
   readonly guest?: boolean
+  /** 프로필 사진(AC-5) — 없으면 글자 아바타. */
+  readonly avatarUrl?: string | null
 }
 export type ShareGroup = { readonly groupId: string; readonly name: string; readonly memberCount: number }
 export type ShareTeamspace = { readonly teamspaceId: string; readonly name: string }

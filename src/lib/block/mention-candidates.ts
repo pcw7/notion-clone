@@ -62,6 +62,8 @@ export type MentionCandidate = {
   readonly label: string
   /** 페이지 후보의 아이콘(8c-2) — 후보는 이미 권한으로 걸렀다. 사람 · 아이콘 없는 페이지는 null. */
   readonly icon: PageIcon | null
+  /** 사람 후보의 프로필 사진(AC-5) — 페이지 후보는 없다. */
+  readonly avatarUrl?: string | null
 }
 
 /** `%` · `_` · `\` 를 이스케이프한 부분 일치 패턴. 사용자 입력이 패턴 문법으로 읽히지 않게 한다. */
@@ -93,7 +95,7 @@ export async function searchMentionCandidates(
   // 원래 권한으로 거른다(아래).
   const members = rankMentionPeople(canListMembers(ctx.role) ? await listMembers(ctx.workspaceId) : [], query)
     .slice(0, Math.min(cap, mentionPeopleCap(query)))
-    .map((m): MentionCandidate => ({ kind: 'user', id: m.userId, label: m.name, icon: null }))
+    .map((m): MentionCandidate => ({ kind: 'user', id: m.userId, label: m.name, icon: null, avatarUrl: m.avatarUrl }))
 
   const pages = await withReadTransaction(async (tx) => {
     const scopes = await readableScopes(tx, ctx)

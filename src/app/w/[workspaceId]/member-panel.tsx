@@ -16,6 +16,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { PersonAvatar } from '@/app/person-avatar'
 import { roleLabel } from '@/lib/settings/registry'
 import { assignableRoles, mayManage } from '@/lib/workspace/member-rules'
 import {
@@ -92,9 +93,12 @@ export function MemberPanel({
           return (
             <li key={m.userId} data-testid="member-row" data-user-id={m.userId} className="flex flex-col gap-1 px-4 py-3">
               <span className="flex items-center justify-between gap-3">
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">{m.name}</span>
-                  <span className="block truncate text-xs text-neutral-500">{m.email}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <PersonAvatar userId={m.userId} name={m.name} avatarUrl={m.avatarUrl} size={24} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">{m.name}</span>
+                    <span className="block truncate text-xs text-neutral-500">{m.email}</span>
+                  </span>
                 </span>
                 <span className="flex flex-none items-center gap-2">
                   {choices.length > 0 ? (

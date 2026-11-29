@@ -131,6 +131,7 @@ import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
 import { openCommentThread } from './comment-events'
 import { PageIconView } from '../page-icon-view'
+import { PersonAvatar } from '@/app/person-avatar'
 import { customEmojiIdOf, type EmojiLabel } from '@/lib/editor/mention-label'
 import { closeMentionMenu, insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
 import { collapsedAncestorsAt, findCounter, findStateOf, setFindQuery, stepFind } from '@/lib/editor/find-in-page'
@@ -186,7 +187,7 @@ type MentionLabelMap = {
   readonly emoji?: Readonly<Record<string, EmojiLabel | null>>
 }
 
-type MentionCandidate = { kind: 'user' | 'page'; id: string; label: string; icon: PageIcon | null }
+type MentionCandidate = { kind: 'user' | 'page'; id: string; label: string; icon: PageIcon | null; avatarUrl?: string | null }
 
 /**
  * 맵에 서버가 준 아이콘을 넣는다(8c-2) — `asked` 의 id 는 먼저 지운다. 서버는 **볼 수 있고 아이콘이 있는 것만** 주므로, 그사이 아이콘을
@@ -2610,6 +2611,7 @@ export function BodyEditor({
                 {/* 꼬리표 · 아이콘은 줄어들지 않는다 — 긴 제목이 꼬리표를 "페이 / 지"로 꺾었다(8c-2 화면 확인). */}
                 <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'user' ? '사람' : '페이지'}</span>
                 {candidate.kind === 'page' && <PageIconView icon={candidate.icon} fallback />}
+                {candidate.kind === 'user' && <PersonAvatar userId={candidate.id} name={candidate.label} avatarUrl={candidate.avatarUrl} size={18} />}
                 <span>{candidate.kind === 'user' ? `@${candidate.label}` : candidate.label || '제목 없음'}</span>
               </button>
             </li>

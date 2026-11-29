@@ -25,6 +25,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 
+import { PersonAvatar } from '@/app/person-avatar'
+
 import {
   GUEST_LEVEL_OPTIONS,
   choiceValue,
@@ -425,11 +427,21 @@ export function SharePanel({
                     key={`${entry.principalType}:${entry.principalId ?? ''}`}
                     className="flex items-center justify-between gap-2 text-sm"
                   >
-                    <span className={entry.inherited ? 'text-neutral-400' : ''}>
+                    <span className={`flex min-w-0 items-center gap-1.5 ${entry.inherited ? 'text-neutral-400' : ''}`}>
+                      {entry.principalType === 'user' && entry.principalId !== null && (
+                        <PersonAvatar
+                          userId={entry.principalId}
+                          name={nameOf(entry)}
+                          avatarUrl={state.members.find((m) => m.userId === entry.principalId)?.avatarUrl}
+                          size={20}
+                        />
+                      )}
+                      <span className="min-w-0">
                       {nameOf(entry)}
                       {/* 상속됨을 회색 + 말로 함께 표시한다 — 색만으로는 안 보이는
                           사용자에게 아무것도 알리지 않는다(F-12-12). */}
                       {entry.inherited && <span className="ml-1 text-xs">(상위에서 상속됨)</span>}
+                      </span>
                     </span>
 
                     {state.canManage && principal !== null ? (

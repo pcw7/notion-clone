@@ -55,7 +55,7 @@ export function accountNoticeText(notice: AccountNotice): string {
         '본인이라면 아무것도 하지 않아도 됩니다.',
         notice.reportUrl === null
           ? '본인이 아니면 바로 로그인해 설정 → 보안에서 다른 모든 기기에서 로그아웃하고 비밀번호를 바꾸세요.'
-          : `본인이 아니면 이 링크에서 모든 기기를 로그아웃시키고 비밀번호를 바꾸세요(7일 · 한 번) — 내가 아니에요 : ${notice.reportUrl}`,
+          : `본인이 아니면 이 링크에서 그 기기를 로그아웃시키고 비밀번호를 바꾸세요(7일 · 한 번) — 내가 아니에요 : ${notice.reportUrl}`,
       ].join(' ')
     case 'email_added':
       return `계정에 새 이메일 주소 ${notice.address} 를 더했습니다. 본인이 한 일이 아니면 바로 로그인해 그 주소를 빼고 비밀번호를 바꾸세요.`

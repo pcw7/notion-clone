@@ -34,15 +34,17 @@ export async function listWorkspacesForUser(userId: string): Promise<WorkspaceSu
  * 스위처(8j-1 · F-14-09)가 그리는 것 — 이 계정의 이메일과 워크스페이스 목록(만든 순서 — 단축키의 자리). 목록은 **권한의 근거가 아니다**
  * — 고른 워크스페이스에 들어갈 때 그 워크스페이스의 게이트를 다시 거친다(위 머리말).
  */
-export async function switcherOf(ctx: SessionContext): Promise<{ readonly email: string; readonly workspaces: WorkspaceSummary[] }> {
+export async function switcherOf(
+  ctx: SessionContext,
+): Promise<{ readonly email: string; readonly name: string; readonly avatarUrl: string | null; readonly workspaces: WorkspaceSummary[] }> {
   const [rows, workspaces] = await Promise.all([
-    query<{ email: string }>(
-      `SELECT ue.email FROM "user" u JOIN user_email ue ON ue.id = u.primary_email_id WHERE u.id = $1`,
+    query<{ email: string; name: string; avatar_url: string | null }>(
+      `SELECT ue.email, u.name, u.avatar_url FROM "user" u JOIN user_email ue ON ue.id = u.primary_email_id WHERE u.id = $1`,
       [ctx.userId],
     ),
     listWorkspacesForUser(ctx.userId),
   ])
-  return { email: rows[0]?.email ?? '', workspaces }
+  return { email: rows[0]?.email ?? '', name: rows[0]?.name ?? '', avatarUrl: rows[0]?.avatar_url ?? null, workspaces }
 }
 
 export type SwitcherAccount = SignedInAccount & {
@@ -79,6 +81,7 @@ export type WorkspaceMember = {
   readonly email: string | null
   readonly role: string
   readonly status: string
+  readonly avatarUrl: string | null
 }
 
 /**
@@ -106,8 +109,9 @@ export async function listMembers(workspaceId: string): Promise<WorkspaceMember[
     email: string | null
     role: string
     status: string
+    avatar_url: string | null
   }>(
-    `SELECT u.id AS user_id, u.name, ue.email::text AS email, m.role, m.status
+    `SELECT u.id AS user_id, u.name, u.avatar_url, ue.email::text AS email, m.role, m.status
        FROM workspace_member m
        JOIN "user" u ON u.id = m.user_id
        LEFT JOIN user_email ue ON ue.id = u.primary_email_id
@@ -121,6 +125,7 @@ export async function listMembers(workspaceId: string): Promise<WorkspaceMember[
     email: r.email,
     role: r.role,
     status: r.status,
+    avatarUrl: r.avatar_url,
   }))
 }
 

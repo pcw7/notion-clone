@@ -27,10 +27,16 @@ export function PresenceStack({ peers, onJump }: { peers: readonly PresencePeer[
           aria-label={peer.blockId === null ? `${peer.name}(이 페이지를 보고 있다)` : `${peer.name}이 있는 자리로 가기`}
           disabled={peer.blockId === null}
           onClick={() => onJump(peer)}
-          className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[11px] font-semibold text-white disabled:cursor-default dark:border-neutral-900"
+          data-has-photo={peer.avatarUrl !== null ? 'true' : 'false'}
+          className="relative flex h-6 w-6 items-center justify-center overflow-hidden rounded-full border-2 border-white text-[11px] font-semibold text-white disabled:cursor-default dark:border-neutral-900"
           style={{ backgroundColor: peer.color }}
         >
           {presenceInitial(peer.name)}
+          {/* 사진(AC-5) — 글자 위에 덮는다. 못 받으면(alt 가 비어 깨진 그림이 보이지 않는다) 글자가 그대로 보인다 */}
+          {peer.avatarUrl !== null && (
+            // eslint-disable-next-line @next/next/no-img-element -- 사진은 이미 작게 줄여 올렸다 · 우리 경로(최적화 경로를 거치지 않는다)
+            <img src={peer.avatarUrl} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
+          )}
         </button>
       ))}
       {hidden > 0 && (

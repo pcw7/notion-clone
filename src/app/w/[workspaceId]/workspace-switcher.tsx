@@ -29,6 +29,7 @@ export type SwitcherOtherAccount = {
   readonly userId: string
   readonly name: string
   readonly email: string
+  readonly avatarUrl?: string | null
   readonly state: AccountState
   readonly workspaces: readonly SwitcherWorkspace[]
 }
@@ -42,6 +43,8 @@ export function WorkspaceSwitcher({
   workspaceId,
   workspaceName,
   email,
+  accountName = '',
+  accountAvatarUrl = null,
   userId = null,
   collabUrl = null,
   workspaces,
@@ -50,6 +53,9 @@ export function WorkspaceSwitcher({
   workspaceId: string
   workspaceName: string
   email: string
+  /** 지금 계정의 이름 · 프로필 사진(AC-5) — 메뉴 머리의 아바타. */
+  accountName?: string
+  accountAvatarUrl?: string | null
   /** 지금 계정(OF-3 — 로그아웃할 때 이 사람의 오프라인 사본 · 남은 편집을 지운다). 모르면 지우지 않는다. */
   userId?: string | null
   /** 남은 편집을 먼저 보내 볼 협업 서버 주소(OF-3). */
@@ -107,6 +113,8 @@ export function WorkspaceSwitcher({
         <WorkspaceSwitcherMenu
           workspaceId={workspaceId}
           email={email}
+          accountName={accountName}
+          accountAvatarUrl={accountAvatarUrl}
           userId={userId}
           collabUrl={collabUrl}
           workspaces={workspaces}

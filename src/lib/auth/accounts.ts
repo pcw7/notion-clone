@@ -54,6 +54,8 @@ export type SignedInAccount = {
   readonly userId: string
   readonly name: string
   readonly email: string
+  /** 프로필 사진(AC-5) — 없으면 null. */
+  readonly avatarUrl: string | null
   /** 들어와 있음 · 2단계 인증이 남음 · 다시 로그인해야 함(만료 · 폐기). */
   readonly state: AccountState
 }
@@ -67,8 +69,8 @@ export async function signedInAccounts(
 ): Promise<{ readonly current: SignedInAccount | null; readonly others: SignedInAccount[] }> {
   const all = [...(active === null ? [] : [active]), ...others]
   if (all.length === 0) return { current: null, others: [] }
-  const rows = await query<{ id: string; name: string; email: string | null }>(
-    `SELECT u.id, u.name, ue.email
+  const rows = await query<{ id: string; name: string; email: string | null; avatar_url: string | null }>(
+    `SELECT u.id, u.name, u.avatar_url, ue.email
        FROM "user" u
        LEFT JOIN user_email ue ON ue.id = u.primary_email_id
       WHERE u.id = ANY($1::uuid[])`,
@@ -79,6 +81,7 @@ export async function signedInAccounts(
     userId: info.userId,
     name: byId.get(info.userId)?.name ?? '',
     email: byId.get(info.userId)?.email ?? '',
+    avatarUrl: byId.get(info.userId)?.avatar_url ?? null,
     state: stateOf(info),
   })
   return { current: active === null ? null : view(active), others: others.map(view) }

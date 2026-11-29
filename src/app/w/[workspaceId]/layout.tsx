@@ -96,6 +96,8 @@ export default async function WorkspaceLayout({
         workspaceId={workspaceId}
         workspaceName={workspaceName}
         email={switcher.email}
+        accountName={switcher.name}
+        accountAvatarUrl={switcher.avatarUrl}
         userId={ctx.userId}
         collabUrl={collabServerUrl()}
         workspaces={switcher.workspaces}

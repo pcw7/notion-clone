@@ -219,6 +219,8 @@ export type TeamspaceMemberRow = {
   readonly role: TeamspaceRole
   readonly name: string
   readonly email: string | null
+  /** 사람 멤버의 프로필 사진(AC-5) — 그룹은 null. */
+  readonly avatarUrl: string | null
 }
 
 const fail = (reason: TeamspaceFailure) => ({ ok: false, reason }) as const
@@ -644,15 +646,16 @@ export async function listTeamspaceMembers(
       role: TeamspaceRole
       name: string
       email: string | null
+      avatar_url: string | null
     }>(
-      `SELECT tm.principal_type, tm.principal_id, tm.role, u.name, ue.email::text AS email
+      `SELECT tm.principal_type, tm.principal_id, tm.role, u.name, ue.email::text AS email, u.avatar_url
          FROM teamspace_member tm
          JOIN "user" u ON u.id = tm.principal_id
          JOIN workspace_member m ON m.workspace_id = $2 AND m.user_id = u.id AND m.status = 'active'
          LEFT JOIN user_email ue ON ue.id = u.primary_email_id
         WHERE tm.teamspace_id = $1 AND tm.removed_at IS NULL AND tm.principal_type = 'user'
        UNION ALL
-       SELECT tm.principal_type, tm.principal_id, tm.role, g.name, NULL
+       SELECT tm.principal_type, tm.principal_id, tm.role, g.name, NULL, NULL
          FROM teamspace_member tm
          JOIN "group" g ON g.id = tm.principal_id AND g.deleted_at IS NULL
         WHERE tm.teamspace_id = $1 AND tm.removed_at IS NULL AND tm.principal_type = 'group'
@@ -666,6 +669,7 @@ export async function listTeamspaceMembers(
         role: r.role,
         name: r.name,
         email: r.email,
+        avatarUrl: r.avatar_url,
       })),
     } as const
   })

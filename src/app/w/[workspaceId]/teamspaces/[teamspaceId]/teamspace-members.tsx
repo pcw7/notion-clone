@@ -20,6 +20,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { PersonAvatar } from '@/app/person-avatar'
 import type { GroupCandidate } from '../../group-messages'
 import { choiceValue, parseChoice } from '../../[pageId]/share-principals'
 import {
@@ -171,10 +172,13 @@ export function TeamspaceMembers({
               className="flex flex-col gap-2 px-4 py-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-sm">
-                  {m.principal.type === 'group' ? `그룹 · ${m.name}` : m.name}
-                  {self && <span className="ml-1 text-xs text-neutral-500">(나)</span>}
-                  {m.email && <span className="ml-1 text-xs text-neutral-500">{m.email}</span>}
+                <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                  {m.principal.type === 'user' && <PersonAvatar userId={m.principal.id} name={m.name} avatarUrl={m.avatarUrl} size={20} />}
+                  <span className="min-w-0 truncate">
+                    {m.principal.type === 'group' ? `그룹 · ${m.name}` : m.name}
+                    {self && <span className="ml-1 text-xs text-neutral-500">(나)</span>}
+                    {m.email && <span className="ml-1 text-xs text-neutral-500">{m.email}</span>}
+                  </span>
                 </span>
                 <span className="flex flex-none items-center gap-1">
                   {isOwner ? (

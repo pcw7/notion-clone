@@ -164,7 +164,7 @@ export async function withoutLeftPeople(
 // ── 화면 (6g-2) ───────────────────────────────────────────────────────
 
 /** 사람 칸의 고르개가 보이는 한 사람. */
-export type PersonCandidate = { readonly id: string; readonly name: string; readonly guest: boolean }
+export type PersonCandidate = { readonly id: string; readonly name: string; readonly guest: boolean; readonly avatarUrl: string | null }
 
 /** 고르개 후보의 상한 — 이름 · 메일로 좁힌다. */
 export const PEOPLE_CANDIDATE_LIMIT = 30
@@ -183,7 +183,7 @@ export async function searchPeople(ctx: SessionContext, rawQuery: string): Promi
     .filter((m) => m.status === 'active')
     .filter((m) => query === '' || m.name.toLowerCase().includes(query) || (m.email ?? '').toLowerCase().includes(query))
     .slice(0, PEOPLE_CANDIDATE_LIMIT)
-    .map((m) => ({ id: m.userId, name: m.name, guest: m.role === 'guest' }))
+    .map((m) => ({ id: m.userId, name: m.name, guest: m.role === 'guest', avatarUrl: m.avatarUrl }))
 }
 
 /**

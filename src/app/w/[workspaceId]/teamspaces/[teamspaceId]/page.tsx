@@ -140,7 +140,7 @@ export default async function TeamspacePage({ params }: PageProps<'/w/[workspace
           teamspaceId={teamspaceId}
           myUserId={ctx.userId}
           initialTeamspace={{ role: teamspace.value.role, whoCanInvite: teamspace.value.whoCanInvite }}
-          initialMembers={members.value.map((m) => ({ principal: { ...m.principal }, role: m.role, name: m.name, email: m.email }))}
+          initialMembers={members.value.map((m) => ({ principal: { ...m.principal }, role: m.role, name: m.name, email: m.email, avatarUrl: m.avatarUrl }))}
           people={people.map((m) => ({ userId: m.userId, name: m.name, email: m.email, role: m.role, status: m.status }))}
           groups={groups.ok ? groups.value.map((g) => ({ id: g.id, name: g.name, memberCount: g.memberCount })) : []}
         />

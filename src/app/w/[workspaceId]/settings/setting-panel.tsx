@@ -13,6 +13,7 @@ import { aiModelSettingsFor } from '@/lib/ai/model-setting'
 import { canCreateApiToken, listApiTokens } from '@/lib/api/api-token'
 import { emailsStatus } from '@/lib/auth/account-email'
 import { listDevices } from '@/lib/auth/devices'
+import { readProfile } from '@/lib/auth/profile'
 import { MAX_TOTP_METHODS, mfaStatus } from '@/lib/auth/mfa'
 import { passwordStatus } from '@/lib/auth/password'
 import { listWorkspaceAudit } from '@/lib/audit/audit'
@@ -37,6 +38,7 @@ import {
   AiPanel,
   ApiTokenPanel,
   AuditPanel,
+  AvatarPanel,
   DeleteWorkspacePanel,
   DevicesPanel,
   EmailsPanel,
@@ -60,6 +62,10 @@ const NOTE = 'mt-1 text-xs text-neutral-500'
 
 export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: SessionContext }) {
   switch (id) {
+    case 'avatar': {
+      const profile = await readProfile(ctx)
+      return <AvatarPanel workspaceId={ctx.workspaceId} userId={ctx.userId} name={profile.name} avatarUrl={profile.avatarUrl} />
+    }
     case 'emails': {
       // 이메일 주소(AC-1) — 주소 · 확인 대기 · 재인증이 필요한가는 서버가 판정한다.
       const status = await emailsStatus(ctx)
@@ -171,7 +177,7 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
             workspaceId={ctx.workspaceId}
             viewerId={ctx.userId}
             viewerRole={ctx.role}
-            members={members.map((m) => ({ userId: m.userId, name: m.name, email: m.email, role: m.role, status: m.status }))}
+            members={members.map((m) => ({ userId: m.userId, name: m.name, email: m.email, role: m.role, status: m.status, avatarUrl: m.avatarUrl }))}
           />
         </section>
       )

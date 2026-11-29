@@ -194,7 +194,7 @@ async function call<T>(url: string, init: RequestInit, pick: (body: Record<strin
 const base = (workspaceId: string) => `/api/workspaces/${workspaceId}`
 
 /** 사람 칸의 고르개 후보(6g-2) — 게스트에게는 빈 목록이다. */
-export type PersonCandidateJson = { readonly id: string; readonly name: string; readonly guest: boolean }
+export type PersonCandidateJson = { readonly id: string; readonly name: string; readonly guest: boolean; readonly avatarUrl?: string | null }
 
 export function searchPeople(workspaceId: string, q: string): Promise<ApiResult<PersonCandidateJson[]>> {
   return call(`${base(workspaceId)}/people?q=${encodeURIComponent(q)}`, {}, (body) => (body.people as PersonCandidateJson[]) ?? [])
