@@ -8,6 +8,7 @@ import { useSyncExternalStore } from 'react'
 
 import { cellText, formatAutoMetaTime } from '@/lib/database/cell-format'
 import type { RowJson } from '@/lib/database/http'
+import { withViaApi } from '@/lib/api/via-api'
 import { isAutoMetaTimeType, type AutoMetaType } from '@/lib/database/property-types'
 import { CONTACT_OPEN_LABEL, contactHref, contactLinkProps } from '@/lib/database/contact-links'
 import type { PageIcon } from '@/lib/block/page-icon'
@@ -273,9 +274,12 @@ export function AutoMetaDisplay({ type, row, labels }: { type: AutoMetaType; row
     )
   }
   const id = type === 'created_by' ? row.createdBy : row.lastEditedBy
-  const label = id === null ? '' : (labels[id] ?? '')
+  // "API 로"(AC-4 · F-14-14) — 개인 토큰으로 만든 · 고친 행은 그 사람의 이름 뒤에 길을 붙인다
+  const viaApi = type === 'created_by' ? row.createdViaApi : row.lastEditedViaApi
+  const name = id === null ? '' : (labels[id] ?? '')
+  const label = name === '' ? '' : withViaApi(name, viaApi)
   return (
-    <span className="flex min-w-0 flex-wrap gap-1 overflow-hidden" data-testid="db-auto-person">
+    <span className="flex min-w-0 flex-wrap gap-1 overflow-hidden" data-testid="db-auto-person" data-via-api={viaApi === true ? 'true' : undefined}>
       {label !== '' && <span className="max-w-full truncate rounded bg-neutral-100 px-1.5 py-0.5 text-xs dark:bg-neutral-800">{label}</span>}
     </span>
   )

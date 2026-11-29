@@ -30,6 +30,7 @@ import dynamic from 'next/dynamic'
 import type { EmojiLabel, ReactionView } from './comment-reactions'
 // 여는 이벤트는 따로 둔다(BD-1) — 본문 편집기가 이 패널 모듈 전체를 끌고 오지 않게
 import { COMMENT_FOCUS_EVENT as FOCUS_EVENT } from './comment-events'
+import { withViaApi } from '@/lib/api/via-api'
 
 // 반응 줄(BD-2) — 패널을 열고 목록이 온 뒤에야 선다 · 단추에 올리거나 패널을 열면 미리 받는다
 const CommentReactions = dynamic(() => import('./comment-reactions').then((m) => m.CommentReactions))
@@ -42,6 +43,8 @@ type Run = { plain_text?: string }
 type CommentView = {
   id: string
   authorId: string
+  /** 개인 토큰으로 단 코멘트(AC-4) — 작성자 이름 뒤에 "API 로". */
+  viaApi?: boolean
   richText: Run[]
   deleted: boolean
   createdAt: string
@@ -310,8 +313,8 @@ export function CommentPanel({
 
                 {thread.comments.map((comment) => (
                   <div key={comment.id} className="flex flex-col gap-1">
-                    <p className="text-xs text-neutral-500">
-                      {nameOf(comment.authorId)} · {when(comment.createdAt)}
+                    <p className="text-xs text-neutral-500" data-testid="comment-author" data-via-api={comment.viaApi === true ? 'true' : undefined}>
+                      {withViaApi(nameOf(comment.authorId), comment.viaApi)} · {when(comment.createdAt)}
                       {comment.editedAt !== null && <span className="ml-1">(수정됨)</span>}
                     </p>
 

@@ -8,6 +8,8 @@
 
 import { Pool, type PoolClient, type QueryResultRow } from 'pg'
 
+import { currentDbActor, stampActor } from './actor.ts'
+
 declare global {
   // Next.js 개발 모드는 모듈을 다시 평가한다. 그때마다 새 풀을 만들면
   // 커넥션이 계속 새고 결국 Postgres 의 max_connections 에 걸린다.
@@ -56,11 +58,35 @@ export function logSql(startedAt: number, rowCount: number | null, sql: string, 
   console.log(`[sql] ${startedAt.toFixed(1)} ${(performance.now() - startedAt).toFixed(1)} ${rowCount ?? 0} ${PROCESS_TAG}:${prefix}${sql.replace(/\s+/g, ' ').trim().slice(0, 80)}`)
 }
 
+/** 읽기만 하는 문장 — 행위자를 적을 까닭이 없다. 그 밖(INSERT · UPDATE · DELETE · WITH …)은 쓰기로 본다. */
+const READ_ONLY_STATEMENT = /^\s*SELECT\b/i
+
+/**
+ * 공개 API 의 토큰 범위(`actor.ts` · AC-4) 안의 **한 문장 쓰기** — 트랜잭션 밖에서 써도 행위자를 잊지 않게 짧은 트랜잭션으로 감싸
+ * `BEGIN` 바로 뒤에 적는다(`stampActor` — `withTransaction` 과 같은 함수). DB 가 사람 전용 표를 지키고 "API 로" 를 채운다.
+ */
+async function queryAsActor<T extends QueryResultRow>(sql: string, params: readonly unknown[]): Promise<T[]> {
+  const client = await getPool().connect()
+  try {
+    await client.query('BEGIN')
+    await stampActor(client)
+    const result = await client.query<T>(sql, params as unknown[])
+    await client.query('COMMIT')
+    return result.rows
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw e
+  } finally {
+    client.release()
+  }
+}
+
 /** 풀에서 한 번 실행. 트랜잭션이 필요하면 withTransaction 을 쓴다. */
 export async function query<T extends QueryResultRow = QueryResultRow>(
   sql: string,
   params: readonly unknown[] = [],
 ): Promise<T[]> {
+  if (currentDbActor() !== null && !READ_ONLY_STATEMENT.test(sql)) return queryAsActor<T>(sql, params)
   if (perfSqlEnabled) {
     const startedAt = performance.now()
     const result = await getPool().query<T>(sql, params as unknown[])

@@ -16,6 +16,12 @@ test('★ 행위자 — 시스템 · 삭제된 사용자 · 이름 없음 · 이
   assert.equal(activityActorLabel({ name: '홍길동', deleted: false }), '홍길동')
 })
 
+test('★ AC-4 — 개인 토큰으로 한 일은 같은 이름 뒤에 "API 로"', () => {
+  assert.equal(activityActorLabel({ name: '홍길동', deleted: false, viaApi: true }), '홍길동 (API 로)')
+  assert.equal(activityActorLabel({ name: '홍길동', deleted: false, viaApi: false }), '홍길동')
+  assert.equal(activityActorLabel({ name: '', deleted: true, viaApi: true }), '삭제된 사용자 (API 로)')
+})
+
 test('★ 옮기기 — 목적지가 있으면 그 제목 · 없으면 말하지 않는다', () => {
   assert.equal(activityLine({ type: 'page.moved', movedTo: { title: '회의록' } }), '‘회의록’ 아래로 옮겼습니다')
   assert.equal(activityLine({ type: 'page.moved', movedTo: { title: '' } }), '‘제목 없음’ 아래로 옮겼습니다')

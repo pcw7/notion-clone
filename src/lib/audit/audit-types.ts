@@ -28,7 +28,8 @@ export type AuditRow = {
   readonly id: string
   readonly type: AuditEventType
   readonly occurredAt: string
-  readonly actor: { readonly userId: string | null; readonly name: string | null; readonly email: string | null }
+  /** `viaApi` — 공개 API 의 개인 토큰으로 한 일(AC-4 · `audit_event.actor_token_id` — DB 가 채운다). 행위자는 그 사람 그대로다. */
+  readonly actor: { readonly userId: string | null; readonly name: string | null; readonly email: string | null; readonly viaApi?: boolean }
   readonly target: { readonly type: string; readonly id: string } | null
   readonly ip: string | null
   readonly metadata: Readonly<Record<string, unknown>>

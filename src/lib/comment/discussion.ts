@@ -563,6 +563,8 @@ export type ReactionView = {
 export type CommentView = {
   readonly id: string
   readonly authorId: string
+  /** 공개 API 의 개인 토큰으로 단 코멘트인가(AC-4 · `comment.via_api` — DB 가 채운다). 작성자는 그 사람 그대로다. */
+  readonly viaApi: boolean
   /** 지운 코멘트는 빈 배열이다 — 행에도 없다(불변식 D3). */
   readonly richText: readonly RichTextRun[]
   readonly deleted: boolean
@@ -707,8 +709,9 @@ export async function listDiscussions(
       created_at: Date
       last_edited_at: Date | null
       deleted_at: Date | null
+      via_api: boolean
     }>(
-      `SELECT id, discussion_id, created_by, rich_text, created_at, last_edited_at, deleted_at
+      `SELECT id, discussion_id, created_by, rich_text, created_at, last_edited_at, deleted_at, via_api
          FROM comment WHERE discussion_id = ANY($1::uuid[]) ORDER BY created_at, id`,
       [discussionIds],
     )
@@ -738,6 +741,7 @@ export async function listDiscussions(
       list.push({
         id: c.id,
         authorId: c.created_by,
+        viaApi: c.via_api === true,
         richText: c.deleted_at === null ? readCommentText(c.rich_text) : [],
         deleted: c.deleted_at !== null,
         createdAt: c.created_at,

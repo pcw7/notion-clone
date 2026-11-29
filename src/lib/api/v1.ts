@@ -13,6 +13,8 @@
  *   5. 본문 — 500KB 까지 읽는다(넘으면 400 `validation_error`) · JSON 이 아니면 400 `invalid_json`. 파일 보내기(API-7 — `{ body: 'multipart' }`)는
  *      `multipart/form-data` 만 · 상한은 파일 하나의 상한 + 64KB(`API_MAX_MULTIPART_BYTES`) · 핸들러는 `FormData` 를 받는다.
  *   6. 처리 — 볼 수 없는 것은 404 `object_not_found`(있는지 새지 않는다 · 403 으로 답하지 않는다).
+ *   7. 행위자 — 처리는 토큰 범위(`asActorOf` · AC-4) 안에서 돈다. 그 안의 쓰기 트랜잭션은 `notion.actor_kind = 'api_token'` 을 적어 DB 가
+ *      사람 전용 표(계정 · 세션 · 토큰 · 멤버 · 요금제)를 거부하고 "API 로" 의 표지를 채운다(정본 [보강 AC-0] ⑪ ⑫ · 0159).
  *
  * 모든 응답에 새 `request_id`(본문 · `x-request-id` 머리)와 `cache-control: no-store` 를 싣는다. 토큰 값은 어디에도 남기지 않는다.
  */
@@ -20,6 +22,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { resolveSessionContext, type SessionContext } from '../auth/session-context.ts'
+import { asActorOf } from '../db/actor.ts'
 import { consume } from '../rate-limit.ts'
 import { unsupportedEndpoint, unsupportedMessage } from './endpoints.ts'
 import { isApiTokenShape } from './token-format.ts'
@@ -156,7 +159,8 @@ export function v1Route(handler: V1Handler, options: V1RouteOptions = {}): V1Rou
       }
 
       const params = ((await routeContext?.params) ?? {}) as V1Request['params']
-      const reply = await handler({ ctx, request, params, body, requestId })
+      // 7. 행위자 — 핸들러가 여는 쓰기 트랜잭션마다 이 토큰을 DB 에 적는다(AC-4 · `db/actor.ts`): 사람 전용 표 거부 · "API 로" 의 표지
+      const reply = await asActorOf(ctx, () => handler({ ctx, request, params, body, requestId }))
       return reply.ok ? respond(reply.status, reply.json, requestId) : error(reply.status, reply.code, reply.message, requestId)
     } catch (e) {
       // 토큰 · 본문은 찍지 않는다 — 요청 id 와 까닭만

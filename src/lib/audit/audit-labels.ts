@@ -7,6 +7,7 @@
  * 내용이 없다(id · 키 · 값 · 받는 주소) — 여기도 그것만 읽는다. 브라우저가 부르므로 DB 를 부르는 것을 가져오지 않는다.
  */
 
+import { withViaApi } from '../api/via-api.ts'
 import type { AuditEventType, AuditRow } from './audit-types.ts'
 
 export const AUDIT_TYPE_LABEL: Readonly<Record<AuditEventType, string>> = {
@@ -135,9 +136,9 @@ export function auditDetail(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>
   }
 }
 
-/** 누가 — 이름(메일). 행위자가 없으면(시스템) "시스템". */
+/** 누가 — 이름(메일). 행위자가 없으면(시스템) "시스템". 개인 토큰으로 한 일이면 뒤에 "(API 로)"(AC-4 — 화면 · CSV 가 같다). */
 export function auditActor(row: Pick<AuditRow, 'actor'>): string {
-  const { name, email } = row.actor
+  const { name, email, viaApi } = row.actor
   if (name === null && email === null) return '시스템'
-  return email === null ? (name ?? '') : `${name ?? ''} (${email})`
+  return withViaApi(email === null ? (name ?? '') : `${name ?? ''} (${email})`, viaApi)
 }
