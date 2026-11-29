@@ -8,12 +8,16 @@
  *   · 열 수 없으면 404 — 이유를 말하지 않는다
  *   · 만료면 안내 화면(색인 제외)
  *   · 색인은 링크의 설정을 따르고(기본 noindex) · AI 크롤러를 막으면 `noai, noimageai` · 주소가 자격이므로 referrer 를 보내지 않는다
+ *   · 연 페이지의 익명 조회를 남긴다(조회 분석 VA-1 · 정본 §3.8 [보강 VA-0] ⑧ — `recorded`)
  */
 
 import type { Metadata } from 'next'
+import { cookies } from 'next/headers'
 import { notFound } from 'next/navigation'
 import { cache, type ReactNode } from 'react'
 
+import { recordPublicPageView } from '@/lib/analytics/page-view'
+import { VISITOR_COOKIE } from '@/lib/analytics/visitor'
 import { COVER_FALLBACK_BACKGROUND, coverBackground, pageCoverKey } from '@/lib/block/page-cover'
 
 import { readPublicPage, readSitePage, type PublicRead } from '@/lib/publish/public-read'
@@ -60,11 +64,20 @@ function metadataOf(read: PublicRead): Metadata {
 }
 
 export async function PublicPage({ token, pageId, win = {} }: { token: string; pageId?: string; win?: WindowQuery }): Promise<ReactNode> {
-  return <PublicView read={await loadPublicPage(token, pageId, win.m, win.from, joinV(win))} />
+  return <PublicView read={await recorded(await loadPublicPage(token, pageId, win.m, win.from, joinV(win)))} />
 }
 
 export async function SitePage({ domain, slug, pageId, win = {} }: { domain: string; slug: string; pageId?: string; win?: WindowQuery }): Promise<ReactNode> {
-  return <PublicView read={await loadSitePage(domain, slug, pageId, win.m, win.from, joinV(win))} />
+  return <PublicView read={await recorded(await loadSitePage(domain, slug, pageId, win.m, win.from, joinV(win)))} />
+}
+
+/**
+ * 연 공개 페이지의 익명 조회(조회 분석 VA-1 · 정본 §3.8 [보강 VA-0] ⑧) — 화면에서만(메타데이터는 아니다). 로그인해 있어도 익명이다(세션을
+ * 읽지 않는다). 방문자 쿠키는 proxy 가 만들어 이 요청에도 실었다 — 없으면 이 조회만의 새 방문자. 게이트 · 겹침은 `recordPublicPageView`.
+ */
+async function recorded(read: PublicRead): Promise<PublicRead> {
+  if (read.ok) await recordPublicPageView(read.value.target, (await cookies()).get(VISITOR_COOKIE)?.value)
+  return read
 }
 
 function PublicView({ read }: { read: PublicRead }): ReactNode {

@@ -7,7 +7,8 @@
  *
  *   · `VisitMark`(페이지 화면 · 피크) — 서버 렌더의 표지를 붙인다. 같은 표지를 두 번째로 붙이면 라우터가 받아 둔 렌더(뒤로 · 앞으로)를 다시 그린
  *     것이라 방문 라우트를 부른다 — 서버는 그 열기를 보지 못했다. 브라우저가 문서째 되살려도(`pageshow` 의 `persisted`) 부른다. 404(그 사이 지워졌거나
- *     볼 수 없게 됐다)면 화면을 서버에 다시 물어 안내 화면에서 멈춘다(⑥).
+ *     볼 수 없게 됐다)면 화면을 서버에 다시 물어 안내 화면에서 멈춘다(⑥). 부품이 새로 서며 처음 붙이는 표지(새로 연 것)도 알린다 — 조회만
+ *     (`fresh` · 조회 분석 VA-1 · 정본 §3.8 [보강 VA-0] ②). 서 있는 부품에 온 새 표지(다시 그림 — `router.refresh`)는 알리지 않는다.
  *   · `ScrollRestore`(페이지 화면만) — 히스토리 항목마다 스크롤 자리를 적고, 같은 항목으로 돌아오면 본문(협업 편집기 — 늦게 붙는다)이 자라는 동안
  *     그 자리로 맞춘다. 사람이 먼저 움직이면 · 5초가 지나면 멈춘다. Navigation API 가 없는 브라우저는 브라우저에 맡긴다.
  */
@@ -34,12 +35,16 @@ type NavigationLike = { readonly currentEntry: { readonly key: string } | null }
 
 export function VisitMark({ workspaceId, pageId, render }: { workspaceId: string; pageId: string; render: string }) {
   const router = useRouter()
-  /** 이 부품이 이미 본 표지 — 개발 모드(Strict)의 두 번째 effect 를 "다시 그림" 으로 세지 않는다. */
-  const handled = useRef<string | null>(null)
+  /** 이 부품이 이미 본 표지(와 그 페이지) — 개발 모드(Strict)의 두 번째 effect 를 "다시 그림" 으로 세지 않는다. */
+  const handled = useRef<{ readonly pageId: string; readonly render: string } | null>(null)
 
   useEffect(() => {
-    const record = (): void => {
-      void fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/visit`, { method: 'POST' })
+    /** `fresh` — 새로 연 것(최근 방문은 서버 렌더가 남겼다 · 조회만 · 조회 분석 VA-1). 아니면 되돌아간 열기(방문 + 조회). */
+    const record = (fresh: boolean): void => {
+      void fetch(
+        `/api/workspaces/${workspaceId}/pages/${pageId}/visit`,
+        fresh ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"fresh":true}' } : { method: 'POST' },
+      )
         .then((res) => {
           // 없거나 볼 수 없다 — 받아 둔 화면을 걷고 서버의 판정(404 · 접근 요청)을 그린다
           if (res.status === 404) router.refresh()
@@ -47,13 +52,18 @@ export function VisitMark({ workspaceId, pageId, render }: { workspaceId: string
         // 기록은 편의 기능이다 — 실패해도 화면을 건드리지 않는다(`recordVisit` 머리말)
         .catch(() => undefined)
     }
-    if (handled.current !== render) {
-      handled.current = render
-      // 처음 붙는 표지면 서버가 그 렌더에서 이미 남겼다
-      if (!renderMarks.firstMount(render)) record()
+    const seen = handled.current
+    if (seen?.render !== render) {
+      // 서 있는 부품에 온 같은 페이지의 새 표지 — 서버가 같은 화면을 다시 그렸다(`router.refresh`). 조회가 아니다(정본 [보강 VA-0] ②).
+      // 다른 페이지면(피크가 다른 행으로) 새로 연 것이다
+      const standing = seen !== null && seen.pageId === pageId
+      handled.current = { pageId, render }
+      // 두 번째로 붙는 표지 — 받아 둔 렌더를 다시 그렸다(되돌아간 열기). 처음 붙는 표지는 서버가 그 렌더에서 방문을 이미 남겼다
+      if (!renderMarks.firstMount(render)) record(false)
+      else if (!standing) record(true)
     }
     const onShow = (event: PageTransitionEvent): void => {
-      if (event.persisted) record()
+      if (event.persisted) record(false)
     }
     window.addEventListener('pageshow', onShow)
     return () => window.removeEventListener('pageshow', onShow)
