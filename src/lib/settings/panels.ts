@@ -30,6 +30,8 @@ import type { SettingSectionId } from './registry.ts'
 
 /** 모든 패널 — 절 안의 순서이기도 하다(값 항목들 뒤에 선다). */
 export const SETTING_PANELS = [
+  // 프로필 사진(AC-5 · F-14-15) — 누구나(게스트 포함). 프로필 절의 이름 아래. 판정 · 쓰기는 `auth/profile.ts`(로그인 세션만).
+  { id: 'avatar', section: 'account.profile', visible: () => true },
   // 자기 계정의 이메일 주소(AC-1 · F-14-07) — 누구나(게스트 포함). 보안 절의 맨 위. 판정 · 쓰기는 `auth/account-email.ts` 가 한다.
   { id: 'emails', section: 'account.security', visible: () => true },
   // 자기 계정의 비밀번호 — 누구나(게스트 포함). 판정 · 쓰기는 `auth/password.ts` 가 한다.

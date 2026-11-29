@@ -85,7 +85,7 @@ test('③ 다른 사람의 워크스페이스는 없다 — 멤버는 자기 것
 
 test('★ ④ 다른 계정들 — 들어와 있는 계정만 워크스페이스를 받는다', async (t) => {
   if (skipReason) return t.skip(skipReason)
-  const base = { userId: fx.owner.userId, name: '', email: fx.owner.email }
+  const base = { userId: fx.owner.userId, name: '', email: fx.owner.email, avatarUrl: null }
   const got = await withWorkspaces([
     { ...base, state: 'signed_in' },
     { ...base, state: 'mfa_required' },

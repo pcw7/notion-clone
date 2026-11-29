@@ -335,11 +335,12 @@ CREATE TABLE "user" (
                                                              -- [보강 AC-0] ⑥ 0157: (primary_email_id, id) -> user_email (id, user_id) 복합 FK 로 바꿨다(자기 행만)
   name              text NOT NULL,
   preferred_name    text NULL,                               -- <14 R-4> name 과 분리
-  avatar_url        text,
+  avatar_url        text,                                    -- [보강 AC-0] [AC-5] 그 사람의 사진 경로만 — CHECK ck_user_avatar_url (0160)
+  discoverable_by_email boolean NOT NULL DEFAULT true,       -- [보강 AC-0] [AC-5] 발견 가능성 (0160)
   is_managed        boolean NOT NULL DEFAULT false,          -- <14 R-4 / F-14-12>
   managed_by_org_id uuid NULL REFERENCES organization(id),
   external_id       text NULL,                               -- IdP 안정 식별자(SCIM)
-  analytics_opt_out boolean NOT NULL DEFAULT false,          -- <17 F-17-03> per-account
+  analytics_opt_out boolean NOT NULL DEFAULT false,          -- <17 F-17-03> per-account = 설정 account.show_view_history 의 반대 ([AC-5])
   support_access_granted_until timestamptz NULL,             -- <17 F-17-12> 기본 28일 만료
   perm_gen          bigint NOT NULL DEFAULT 0,               -- <U-3> 주체축 권한 캐시 세대. Redis 미러
   created_at        timestamptz NOT NULL
@@ -646,13 +647,44 @@ F-14-15 · F-14-08 / 마이그레이션 0157~⟩
 > 파일 · 지우기 · 정사각으로 잘라 보인다) · 프라이버시 둘 — `account.discoverable_by_email`(기본 켬 — 끄면 초대 · 공유 칸에 주소를 쳐도
 > 이름 · 사진 대신 주소만 보인다) · `account.show_view_history`(기본 켬 — 끄면 **수집 지점에서** 조회를 적지 않는다 · 지난 기록은 남는다
 > `[확인필요]`). managed user 의 잠금(F-14-12)은 조직 기능이 생길 때.
+> **[AC-5] 사진 · 프라이버시 둘** ⟨마이그레이션 0160 — 칸 하나 · CHECK 하나 · 사람 전용 트리거를 칸 하나 더해 다시⟩
+> · **사진** — 설정 → 내 계정 → 프로필의 "프로필 사진"(올리기 · 바꾸기 · 지우기). 화면은 가운데를 정사각으로 잘라 512px 로 줄여 보낸다(캔버스
+> — 새 의존성 없음 · 움직이는 GIF 는 첫 장면). 서버는 **머리 바이트로** 받는 이미지 넷(PNG · JPEG · GIF · WEBP)만 받는다(이름 · MIME 을 믿지
+> 않는다 · SVG 없음) · 비면 `empty_file` · 1 MiB 를 넘으면 `too_large`. 바이트는 블록 파일과 같은 저장소 드라이버의 `avatars/{id}/{토큰}.{확장자}`
+> — `file` 표에는 넣지 않는다(그 표는 워크스페이스의 것 · 참조 수 · 사진은 계정의 것). `"user".avatar_url` 에는 **그 사람의 경로만**
+> (`/api/avatars/{id}/{22자 토큰}.{확장자}` — CHECK `ck_user_avatar_url` · 바깥 주소(추적 픽셀) · 남의 경로를 막는다 · 시험이 남긴 바깥 주소는
+> 0160 이 비웠다). 올릴 때마다 토큰이 새로 난다 — 옛 주소는 닫히고(서빙이 DB 의 지금 값과 견준다) 옛 바이트는 커밋 뒤에 지운다 · 계정을
+> 지우면 칸을 비우고 바이트도 지운다. 서빙(`GET /api/avatars/{id}/{파일}`)은 세션을 묻지 않는다 — 토큰이 든 주소가 자격이고 주소는 그 사람의
+> 프로필을 볼 수 있는 사람에게만 간다(아래 발견 가능성) · `nosniff` · `sandbox` CSP · 오래 캐시(주소가 바뀌므로). **보이는 곳**: 접속자 표시
+> (협업 서버가 연결을 받을 때 이름과 함께 읽어 awareness `user.avatar_url` 에 싣는다 · 화면은 우리 경로의 모양일 때만 쓴다) · 설정의 멤버
+> 목록 · 공유 패널의 사람 · 코멘트의 작성자 줄 · `@` 멘션의 사람 후보 · 데이터베이스 사람 속성의 고르개 · 워크스페이스 스위처의 계정 ·
+> teamspace 멤버. 없거나 못 받으면 이름의 첫 글자를 그 사람의 색 위에(`PersonAvatar` — 스크립트 없이 되돌아간다). 공개 API 의
+> `avatar_url` 은 그 경로 그대로다(절대 주소로 바꾸지 않았다). 로그인 세션만(`session_required`) — DB 의 마지막 문은 `tg_human_only_actor`.
+> · **조회 기록**(`account.show_view_history`) — 값은 새 칸이 아니라 `"user".analytics_opt_out` 의 반대다(17 F-17-03 의 계정 층이 노션의
+> "Show my view history" 그것이다 · 설정 정보구조 ② "값은 이미 사는 칸에"). **무엇을 막는가**: 노션의 그것은 *"page analytics 에 기록되는
+> 것"* — 남이 보는 조회(조회 분석의 조회자 · 조회 수)다. 이 앱에는 그것이 없다(4d-3 · 데이터 수명 ④ — `page_view` 와 그 옵트아웃은 조회
+> 분석이 생길 때). `recent_visit` 은 내비게이션 상태(§3.9 — 나만 본다 · 최근 방문 · 검색 · 멘션의 차례)이지 조회 기록이 아니므로 이 토글이
+> 막지 않는다(노션도 최근 방문은 그대로다). 그래서 **지금 이 토글이 막는 수집 지점은 없다** — 조회 분석의 수집 지점이 생기면 그 자리가 이
+> 칸을 읽어야 한다(F-17-03 의 AND 게이트의 계정 항). 화면의 설명도 그렇게 말한다.
+> · **발견 가능성**(`account.discoverable_by_email` — 전용 칸 `"user".discoverable_by_email` · 기본 켬) — 보여도 되는 것 = 켰거나 · **보는
+> 사람과 지금 함께 쓰는 워크스페이스가 있다**(둘 다 활동 중인 멤버십 · 역할 무관 · 지운 워크스페이스 아님) · 자기 자신
+> (`people/discoverability.ts` `profileVisibleToIn`). 아니면 그 주소는 **아무의 것도 아닌 주소와 같다**. 주소로 사람을 찾아 결과가 남에게
+> 보이는 자리는 페이지의 이메일 공유(게스트 초대) 하나다 — 전에는 있는 계정을 곧바로 게스트로 들였으므로 공유 목록에 이름이 서서 주소의
+> 주인이 드러났다. 이제 이 워크스페이스에 들어와 있지 않은(없거나 떠난) 숨은 사람은 **대기 초대**가 된다(응답 `as:'pending'` · 메일 · 남는
+> `workspace_invite` 행이 빈 주소와 같다) — 그 사람이 메일의 초대를 받아들이면 그때 들어온다(AC-2 — 주소로 기다린 초대를 그 순간의 주인이
+> 받는다). 이미 들어와 있는 사람(멤버 · 게스트 · 멈춤)에게는 그대로다. 워크스페이스 초대는 원래 계정이 있든 없든 같은 답이다("이미 멤버"는
+> 함께 쓰는 사람에게만 나온다) · 수락 · 별칭 더하기는 자기 주소의 일 · 멘션 · 사람 고르개 · API 는 이 워크스페이스의 사람만 싣는다.
+> 응답 시간은 같게 맞추지 않았다(쓰는 행의 수가 같아 차이가 작다 — 남은 위험).
+> · **문** — 내 계정 범위의 설정(이름 · 테마 · 프라이버시 둘)은 로그인 세션만 바꾼다(`updateSetting` — 위임 · API 토큰은 `forbidden`) ·
+> 세 칸 모두 사람 전용 칸이다(0159 의 트리거 목록에 `discoverable_by_email` 을 더해 다시 만들었다 · `avatar_url` · `analytics_opt_out` 은 이미
+> 있었다).
 >
 > **세션 · 기기 (F-14-08 — 남은 것)**
 >
 > ⑭ 이미 있는 것: 세션은 서버 행 · 한 브라우저의 로그아웃 범위 셋 · 비밀번호를 바꾸면 다른 세션 폐기. AC-3 이 더한다: **기기 목록**(살아
 > 있는 세션 — 기기 종류 · 브라우저 · 대략 위치 · 마지막 활동 · "이 기기") · 하나씩 로그아웃 · **다른 모든 기기에서 로그아웃**(이 세션만
 > 남는다 · API 토큰은 그대로) · **새 기기 로그인 알림**(그 사람의 지난 30일 세션에 없던 기기 표시로 들어오면 대표 주소로 · "내가 아니다"
-> 링크는 한 번 쓰는 서명 링크 — 모든 세션 폐기 · `revoked_reason='user_reported'`). 폐기가 협업 연결을 닫는지는 그 조각이 확인한다(세션
+> 링크는 한 번 쓰는 서명 링크 — ~~모든 세션 폐기~~ **그 로그인의 기기만 폐기**([AC-5 고침]) · `revoked_reason='user_reported'`). 폐기가 협업 연결을 닫는지는 그 조각이 확인한다(세션
 > 재확인의 길). 세션 표는 그대로다.
 > **[AC-3] 기기 표시 · 아는 기기 · 목록 · 끊기 · 알림** ⟨마이그레이션 0158 — 색인 하나 · CHECK 하나 · 칸은 그대로⟩
 > · **기기 표시는 `user_session.device_id`** — 브라우저마다 오래 사는 쿠키 `nc_device`(256비트 난수 · httpOnly · 400일 · 로그인 때 없거나
@@ -669,6 +701,15 @@ F-14-15 · F-14-08 / 마이그레이션 0157~⟩
 > 7일. **GET 은 아무것도 바꾸지 않는다**(메일의 링크 미리보기 · 검사기가 누르지 않게) — 화면의 단추(POST)가 그 사람의 모든 세션을
 > 폐기한다(`user_reported` · API 토큰은 그대로 — ⑫). 한 번만: 그 세션의 `auth_event('new_device_reported')` 가 있으면 `already_used`.
 > 끝나면 다시 로그인해 비밀번호를 바꾸라고 말한다(비밀번호가 없으면 메일함을 지키라고).
+> **[AC-5 고침] 끊는 것은 그 로그인의 기기 하나다** — 노션의 *"This was not me"* 는 그 새 로그인에 쓴 기기를 로그아웃시키고 비밀번호 재설정 ·
+> 2단계 인증으로 안내한다(모든 기기가 아니다 — 알림을 연 본인의 기기까지 끊으면 본인이 쫓겨난다). 그 기기 = 알린 세션 + **같은 기기 표시의**
+> 그 사람의 다른 세션(같은 브라우저로 다시 들어온 것 — 알린 뒤 로그아웃했다 다시 들어오면 "아는 기기"라 새 알림이 없었다). 살아 있는 것은
+> 폐기하고, 그 기기의 **스스로 끝낸 세션도** `user_reported` 로 고쳐 적는다(`revoked_at` 은 그대로) — 그대로 두면 그 세션이 기기를 보증해
+> 침입한 브라우저가 다시 들어와도 알리지 않는다. 다른 기기 · 기기 표시 없는 세션 · API 토큰은 그대로. 알린 세션이 이미 다른 이유로 끝났어도
+> `user_reported` 로 적고 한 번 쓴 것으로 친다(`revokedSessions` 는 이번에 끊은 살아 있던 세션 수 — 0 일 수 있다 · `auth_event` meta.scope
+> `device`). 끝난 화면은 비밀번호 바꾸기와 2단계 인증 켜기를 말하고, **이 브라우저가 그 사람으로 로그인해 있으면** 그 사람의 보안 설정으로
+> 곧바로 가는 링크를(`deviceReportOwner` 와 지금 세션의 사람을 견준다 — 다른 계정의 설정으로 보내지 않는다), 아니면 로그인 링크를 준다.
+> 메일의 문구도 "그 기기를 로그아웃"으로 바꿨다.
 > · **목록**은 살아 있는 세션(A8)만 · 이 세션이 맨 위("이 기기") · 그다음 마지막 활동 순. 기기는 `device_label`(User-Agent 원문 256자)을
 > 읽을 때 저장소 안의 작은 함수로 가른다(브라우저 · OS · 폰/태블릿/컴퓨터 — 새 의존성 없음). 대략 위치는 `approx_location` 이 있으면 그것,
 > 없으면 **가린 IP**(IPv4 앞 셋 · IPv6 앞 세 묶음) · 없으면 "알 수 없음" — 유료 geo-IP 는 쓰지 않고 화면에 온전한 IP 를 주지 않는다.
@@ -681,8 +722,8 @@ F-14-15 · F-14-08 / 마이그레이션 0157~⟩
 > · **폐기가 닿는 곳** — 세션 해석은 요청마다 DB 를 읽는다(캐시 없음) → 그 세션의 다음 요청이 401. `revoked_at` 을 쓰는 UPDATE 는 0016 의
 > 트리거(`collab_access` · `user:<id>`)를 울린다 → 협업 서버가 그 사람의 연결을 다시 판정해 닫고(편집기 "로그인이 풀렸습니다") 표 변경
 > 허브(SSE)도 같은 신호를 받는다. 같은 길이라 새 신호를 만들지 않는다.
-> · **기록** — `auth_event` `session_revoked`(meta.scope `one` · `others` · 폐기 수) · `new_device_login` · `new_device_reported` · 감사
-> `account.security_changed` 의 change `device_signed_out` · `other_devices_signed_out` · `new_device_reported`.
+> · **기록** — `auth_event` `session_revoked`(meta.scope `one` · `others` · 폐기 수) · `new_device_login` · `new_device_reported`(meta.scope
+> `device` — [AC-5 고침]) · 감사 `account.security_changed` 의 change `device_signed_out` · `other_devices_signed_out` · `new_device_reported`.
 >
 > 조각: **AC-1** 이메일 여러 개 — 더하기 · 확인 · 대표로 · 빼기 · 재인증 · 알림 · 열거 방지(0157) → **AC-2** 별칭의 공유 · 초대 · 멘션
 > 해석(`resolveUserByEmail` 한 곳 · 대기 초대 승계 · 다른 사람에게는 대표만) → **AC-3** 기기 목록 · 하나씩 · 다른 모든 기기 로그아웃 · 새

@@ -150,6 +150,8 @@ export type CollabContext = {
   readonly session: SessionContext
   /** 그 사람의 이름 — 접속자 표시(AW-1)의 awareness `user` 를 서버가 채울 때 쓴다(클라이언트가 보낸 이름은 버린다). */
   readonly userName: string
+  /** 그 사람의 프로필 사진 경로(AC-5) — 이름과 같이 awareness `user` 에 싣는다 · 없으면 null. */
+  readonly userAvatarUrl: string | null
   /** 받을 때의 연결 모드(SG-5b) — 다시 판정할 때 지금 권한의 모드와 견준다. `view` 면 읽기 전용 연결이다. */
   readonly mode: Exclude<PageAccess, 'none'>
   /**
@@ -371,10 +373,19 @@ export function createCollabServer(options: CollabServerOptions): Server<CollabC
       connectionConfig.readOnly = mode === 'view'
 
       // 접속자 표시(AW-1) — awareness 의 이름은 서버가 채운다. 연결을 받을 때 한 번 읽는다(이름을 바꾸면 다시 붙을 때 바뀐다).
+      // 사진(AC-5)도 같이 — 사진을 바꾸면 다시 붙을 때 바뀐다(이름과 같다)
       const named = await withReadTransaction((tx) =>
-        tx.queryMaybe<{ name: string }>(`SELECT name FROM "user" WHERE id = $1`, [resolved.context.userId]),
+        tx.queryMaybe<{ name: string; avatar_url: string | null }>(`SELECT name, avatar_url FROM "user" WHERE id = $1`, [resolved.context.userId]),
       )
-      const context: CollabContext = { token, ...address, session: resolved.context, userName: named?.name ?? '', mode, embed }
+      const context: CollabContext = {
+        token,
+        ...address,
+        session: resolved.context,
+        userName: named?.name ?? '',
+        userAvatarUrl: named?.avatar_url ?? null,
+        mode,
+        embed,
+      }
       return context
     },
 
@@ -385,7 +396,7 @@ export function createCollabServer(options: CollabServerOptions): Server<CollabC
      */
     async beforeHandleAwareness({ states, context }) {
       if (context === undefined) return
-      const user = { user_id: context.session.userId, name: context.userName }
+      const user = { user_id: context.session.userId, name: context.userName, avatar_url: context.userAvatarUrl }
       // `states` 는 받은 update 를 푼 임시 상태다 — 이것을 고쳐야 다시 싸서 퍼뜨린다(`awareness` 는 문서의 살아 있는 상태라 고치지 않는다)
       for (const [clientId, state] of [...states]) states.set(clientId, sanitizePresence(state, user))
     },

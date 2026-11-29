@@ -28,6 +28,7 @@
 import { randomBytes } from 'node:crypto'
 
 import { resolveUserByEmail } from '../auth/resolve-user.ts'
+import { profileVisibleToIn } from '../people/discoverability.ts'
 import { isLoginSession, type SessionContext, type WorkspaceRole } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { query } from '../db/pool.ts'
@@ -111,14 +112,21 @@ export async function inviteGuestToPage(
   return withCommandTransaction(async (tx) => {
     // 주소 → 계정 해석(AC-2) — 검증된 별칭도 대표와 같다. 부여는 그 계정(user_id)에 쓴다 — 별칭을 빼도 이 공유는 남는다.
     const account = await resolveUserByEmail(email, { tx })
-    const target = account?.userId ?? null
-    const membership =
-      target === null
+    const found = account?.userId ?? null
+    const row =
+      found === null
         ? null
         : await tx.queryMaybe<{ role: string; status: string }>(
             `SELECT role, status FROM workspace_member WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE`,
-            [ctx.workspaceId, target],
+            [ctx.workspaceId, found],
           )
+    // 발견 가능성(AC-5 · 정본 [AC-5]) — 이 워크스페이스에 들어와 있지 않은(없거나 떠난) 사람이 발견을 껐고 초대하는 사람과 함께 쓰는
+    // 워크스페이스도 없으면 **아무의 것도 아닌 주소와 같다**: 곧바로 들이지 않고 대기 초대를 남긴다(응답 · 메일 · 남는 행이 같다 — 곧바로
+    // 들이면 공유 목록에 그 이름이 서서 주소의 주인이 드러난다). 그 사람이 메일의 초대를 받아들이면 그때 들어온다(`acceptInvite` — 주소로
+    // 기다린 초대를 그 순간의 주인이 받는다 · AC-2).
+    const hidden = found !== null && (row === null || (row.status !== 'active' && row.status !== 'suspended')) && !(await profileVisibleToIn(tx, found, ctx.userId))
+    const target = hidden ? null : found
+    const membership = hidden ? null : row
 
     // 줄 사람이 없거나(계정 없음) 줄 수 없으면(멈춤) 부여를 쓰지 않는다 — 그래도 **이 페이지를 공유할 수 없는 사람에게는 그 말부터**
     // 한다. 공유할 수 없는 사람이 이메일을 넣어 보며 계정이 있는지 알아내면 안 된다.

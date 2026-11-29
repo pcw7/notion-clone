@@ -12,6 +12,7 @@
  */
 
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
+import { dropAvatarBytes } from './profile.ts'
 import { markWorkspaceDeletedIn } from '../workspace/delete.ts'
 import { leaveBlocker, leaveWorkspaceForAccountIn } from '../workspace/member.ts'
 
@@ -85,9 +86,15 @@ export async function previewAccountDeletion(userId: string): Promise<AccountDel
 
 /** 계정을 지운다(②) — 하나라도 `blocked` 면 아무것도 바꾸지 않고 `blocked` + 미리보기를 돌려준다. */
 export async function deleteAccount(userId: string, input: { readonly confirmEmail: unknown }): Promise<DeleteAccountResult> {
-  return withCommandTransaction<DeleteAccountResult>(async (tx) => {
-    const locked = await tx.queryMaybe<{ id: string }>(`SELECT id FROM "user" WHERE id = $1 AND status = 'active' AND type = 'person' FOR UPDATE`, [userId])
+  // 프로필 사진(AC-5) — 칸은 트랜잭션이 비우고 바이트는 커밋 뒤에 지운다(실패해도 경로가 닫혀 이미 열리지 않는다)
+  let photo: string | null = null
+  const result = await withCommandTransaction<DeleteAccountResult>(async (tx) => {
+    const locked = await tx.queryMaybe<{ id: string; avatar_url: string | null }>(
+      `SELECT id, avatar_url FROM "user" WHERE id = $1 AND status = 'active' AND type = 'person' FOR UPDATE`,
+      [userId],
+    )
     if (locked === null) return { ok: false, reason: 'not_found' }
+    photo = locked.avatar_url
     const email = await primaryEmailIn(tx, userId)
     if (email === null) return { ok: false, reason: 'not_found' }
     if (typeof input.confirmEmail !== 'string' || input.confirmEmail.trim().toLowerCase() !== email.toLowerCase()) {
@@ -132,4 +139,6 @@ export async function deleteAccount(userId: string, input: { readonly confirmEma
     await tx.query(`DELETE FROM ai_user_setting WHERE user_id = $1`, [userId])
     return { ok: true, workspaces }
   })
+  if (result.ok) await dropAvatarBytes(userId, photo)
+  return result
 }

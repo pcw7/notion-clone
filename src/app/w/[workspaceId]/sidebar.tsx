@@ -113,6 +113,8 @@ export function Sidebar({
   workspaceId,
   workspaceName = '',
   email = '',
+  accountName = '',
+  accountAvatarUrl = null,
   userId = null,
   collabUrl = null,
   workspaces = [],
@@ -135,6 +137,9 @@ export function Sidebar({
   workspaceName?: string
   /** 스위처(8j-1)의 머리 — 이 계정의 이메일. */
   email?: string
+  /** 스위처 머리의 아바타(AC-5) — 이 계정의 이름 · 프로필 사진. */
+  accountName?: string
+  accountAvatarUrl?: string | null
   /** 스위처의 로그아웃(OF-3) — 이 계정의 내려받은 사본 · 남은 편집을 지운다(남은 편집은 먼저 보내 본다 — 협업 서버 주소). */
   userId?: string | null
   collabUrl?: string | null
@@ -419,6 +424,8 @@ export function Sidebar({
           workspaceId={workspaceId}
           workspaceName={workspaceName}
           email={email}
+          accountName={accountName}
+          accountAvatarUrl={accountAvatarUrl}
           userId={userId}
           collabUrl={collabUrl}
           workspaces={workspaces}

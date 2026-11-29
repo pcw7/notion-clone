@@ -12,9 +12,13 @@
  *   visible          boolean                — 이 탭이 보인다(AW-2 — 숨은 탭은 "지금 보는 사람" 이 아니다 · 알림 배달 ③ 이 읽는다)
  *
  * 순수 모듈이다 — 서버(다듬기)와 화면(동료 목록 · 색)이 함께 쓴다.
+ *
+ * `user.avatar_url`(AC-5) — 그 사람의 프로필 사진 경로 · 없으면 null. 이름과 같이 서버가 채운다(연결을 받을 때 한 번 읽는다).
  */
 
-export type PresenceUser = { readonly user_id: string; readonly name: string }
+import { avatarUrlOf, personColor, personInitial } from '../people/avatar.ts'
+
+export type PresenceUser = { readonly user_id: string; readonly name: string; readonly avatar_url?: string | null }
 
 export type PresenceState = {
   readonly user: PresenceUser
@@ -63,25 +67,16 @@ export type PresencePeer = {
   readonly userId: string
   readonly name: string
   readonly color: string
+  /** 프로필 사진(AC-5) — 우리 사진 경로의 모양일 때만 · 아니면 null(글자 아바타). */
+  readonly avatarUrl: string | null
   /** 지금 있는 블록 — 커서의 블록 · 아니면 고른 블록의 첫째 · 없으면 null. */
   readonly blockId: string | null
   readonly mode: 'view' | 'edit'
 }
 
-/** 사람마다 정해진 색(user_id 의 해시) — 모두의 화면에서 같은 사람은 같은 색. 흰 글자가 읽히는 진한 색들. */
-const PALETTE = ['#e03e3e', '#d9730d', '#0f7b6c', '#0b6e99', '#6940a5', '#ad1a72', '#64473a', '#2e7d32'] as const
-
-export function presenceColor(userId: string): string {
-  let hash = 0
-  for (let i = 0; i < userId.length; i += 1) hash = (hash * 31 + userId.charCodeAt(i)) >>> 0
-  return PALETTE[hash % PALETTE.length] as string
-}
-
-/** 아바타의 글자 — 이름의 첫 글자(한글이면 그 한 글자 · 영문이면 대문자). 없으면 "?". */
-export function presenceInitial(name: string): string {
-  const first = [...name.trim()][0]
-  return first === undefined ? '?' : first.toUpperCase()
-}
+/** 사람마다 정해진 색 · 아바타의 글자 — 모든 아바타가 같은 값을 쓴다(AC-5 · `people/avatar.ts`). */
+export const presenceColor = personColor
+export const presenceInitial = personInitial
 
 /**
  * awareness 의 상태들에서 **다른 사람들**을 뽑는다 — 자기 연결과 자기 사람(같은 사람의 다른 탭)은 빼고, 같은 사람의 여러 연결은 위치가
@@ -104,6 +99,7 @@ export function presencePeers(states: ReadonlyMap<number, unknown>, selfClientId
       userId: state.user.user_id,
       name: state.user.name,
       color: presenceColor(state.user.user_id),
+      avatarUrl: avatarUrlOf(state.user.avatar_url),
       blockId: state.cursor?.block_id ?? state.block_selection?.[0] ?? null,
       mode: state.mode === 'edit' ? ('edit' as const) : ('view' as const),
     }))

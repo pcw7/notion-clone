@@ -138,6 +138,8 @@ export type TeamspaceMemberView = {
   readonly role: TeamspaceRoleName
   readonly name: string
   readonly email: string | null
+  /** 사람 멤버의 프로필 사진(AC-5) — 그룹 · 모르면 없다. */
+  readonly avatarUrl?: string | null
 }
 export type TeamspaceGroupCandidate = { readonly id: string; readonly name: string; readonly memberCount: number }
 

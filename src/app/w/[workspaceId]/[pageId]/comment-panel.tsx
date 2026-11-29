@@ -24,6 +24,7 @@
  */
 
 import { TOPBAR_BUTTON } from '../topbar-style'
+import { PersonAvatar } from '@/app/person-avatar'
 import { useCallback, useEffect, useState } from 'react'
 
 import dynamic from 'next/dynamic'
@@ -71,7 +72,7 @@ type PanelState = {
   canResolve: boolean
   subscription: { level: string; source: string | null }
   me: string
-  members: { userId: string; name: string }[]
+  members: { userId: string; name: string; avatarUrl?: string | null }[]
   /** 반응에 나온 커스텀 이모지의 이름(7c-3d-2) — 지운 것도. 이 워크스페이스에 없으면 null. */
   emoji?: Record<string, EmojiLabel | null>
 }
@@ -313,9 +314,17 @@ export function CommentPanel({
 
                 {thread.comments.map((comment) => (
                   <div key={comment.id} className="flex flex-col gap-1">
-                    <p className="text-xs text-neutral-500" data-testid="comment-author" data-via-api={comment.viaApi === true ? 'true' : undefined}>
+                    <p className="flex items-center gap-1.5 text-xs text-neutral-500" data-testid="comment-author" data-via-api={comment.viaApi === true ? 'true' : undefined}>
+                      <PersonAvatar
+                        userId={comment.authorId}
+                        name={nameOf(comment.authorId)}
+                        avatarUrl={state.members.find((m) => m.userId === comment.authorId)?.avatarUrl}
+                        size={18}
+                      />
+                      <span className="min-w-0">
                       {withViaApi(nameOf(comment.authorId), comment.viaApi)} · {when(comment.createdAt)}
                       {comment.editedAt !== null && <span className="ml-1">(수정됨)</span>}
+                      </span>
                     </p>
 
                     {comment.deleted ? (

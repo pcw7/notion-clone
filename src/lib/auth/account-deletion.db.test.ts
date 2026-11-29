@@ -131,7 +131,8 @@ describe('② 실행', () => {
     const boss = await joinAs(shared, await createUser('남는 사람'), 'owner')
     const mineShared = await joinAs(shared, me, 'member')
 
-    await query(`UPDATE "user" SET avatar_url = 'https://example.com/a.png' WHERE id = $1`, [me.userId])
+    // 사진 경로는 그 사람의 것만(AC-5 · ck_user_avatar_url)
+    await query(`UPDATE "user" SET avatar_url = '/api/avatars/' || id::text || '/aaaaaaaaaaaaaaaaaaaaaa.png' WHERE id = $1`, [me.userId])
     await query(`INSERT INTO credential (id, user_id, kind, password_hash, created_at) VALUES (gen_random_uuid(), $1, 'password', '$argon2id$v=19$m=19456,t=2,p=1$AAAA$BBBB', now())`, [me.userId])
     await query(`INSERT INTO mfa_method (id, user_id, kind, label, created_at) VALUES (gen_random_uuid(), $1, 'totp', 't', now())`, [me.userId])
     await query(`INSERT INTO mfa_backup_code (user_id, code_hash, batch_id) VALUES ($1, 'h', gen_random_uuid())`, [me.userId])

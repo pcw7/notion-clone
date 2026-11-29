@@ -118,10 +118,10 @@ test('★ ③ 화면 요약 — 이름 · 이메일 · 상태 · 토큰은 없�
   const [ia, ib, ic] = await describeTokens([active, gone, waiting])
   const view = await signedInAccounts(ia!, [ib!, ic!])
   assert.deepEqual(view, {
-    current: { userId: a.userId, name: '요약의 A', email: a.email, state: 'signed_in' },
+    current: { userId: a.userId, name: '요약의 A', email: a.email, avatarUrl: null, state: 'signed_in' },
     others: [
-      { userId: b.userId, name: '요약의 B', email: b.email, state: 'signed_out' },
-      { userId: c.userId, name: '요약의 C', email: c.email, state: 'mfa_required' },
+      { userId: b.userId, name: '요약의 B', email: b.email, avatarUrl: null, state: 'signed_out' },
+      { userId: c.userId, name: '요약의 C', email: c.email, avatarUrl: null, state: 'mfa_required' },
     ],
   })
   assert.ok(!JSON.stringify(view).includes(active))

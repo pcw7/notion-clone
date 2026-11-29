@@ -4,8 +4,8 @@
  * 정본: 00-canonical-data-model.md §3.2 [보강 AC-0] ⑭ [AC-3] · 14-auth-accounts.md F-14-08 *"본인이 아니면 This was not me"*
  *
  * 세션이 없어도 된다 — 메일을 연 기기가 로그인해 있지 않을 수 있다. 증명은 서명 링크의 토큰이다(`device-identity.ts` · 7일 · 한 번).
- * 그 사람의 **모든** 세션을 폐기한다(`user_reported` · API 토큰은 그대로). GET 이 아니다 — 메일의 링크 미리보기가 누르지 않게 화면
- * (`/account/not-me`)의 단추가 이리로 보낸다.
+ * **그 로그인의 기기만** 폐기한다(`user_reported` · 다른 기기 · API 토큰은 그대로 — 정본 [AC-5 고침] · 노션과 같다). GET 이 아니다 — 메일의
+ * 링크 미리보기가 누르지 않게 화면(`/account/not-me`)의 단추가 이리로 보낸다.
  *
  *   폼 { t }         → 303 `/account/not-me?t=…&done=1`(화면이 그 토큰이 쓰였는지 다시 보고 그린다) · 실패도 그 화면으로
  *   JSON { token }   → 200 { ok, revokedSessions, hasPassword } · invalid · expired 400 · already_used 409

@@ -14,6 +14,8 @@ export type MemberView = {
   readonly email: string | null
   readonly role: string
   readonly status: string
+  /** 프로필 사진(AC-5) — 없으면 글자 아바타. */
+  readonly avatarUrl?: string | null
 }
 
 /** 줄의 역할 글 — 이름으로, 들어와 있지 않으면 그 상태를 붙인다. */

@@ -8,6 +8,7 @@ import { useState, type FormEvent } from 'react'
 import Link from '@/app/link'
 import { useRouter } from 'next/navigation'
 
+import { PersonAvatar } from '@/app/person-avatar'
 import { useLogoutGuard, type LogoutGuardTarget } from '@/app/logout-guard'
 import { addAccountHref } from '@/lib/auth/account-set'
 import { roleLabel } from '@/lib/settings/registry'
@@ -22,6 +23,8 @@ const HEAD = 'truncate px-2 py-1 text-xs text-neutral-400'
 export function WorkspaceSwitcherMenu({
   workspaceId,
   email,
+  accountName,
+  accountAvatarUrl,
   userId,
   collabUrl,
   workspaces,
@@ -30,6 +33,8 @@ export function WorkspaceSwitcherMenu({
 }: {
   workspaceId: string
   email: string
+  accountName: string
+  accountAvatarUrl: string | null
   userId: string | null
   collabUrl: string | null
   workspaces: readonly SwitcherWorkspace[]
@@ -101,8 +106,9 @@ export function WorkspaceSwitcherMenu({
       data-testid="workspace-switcher-menu"
       className="absolute left-0 top-full z-30 mt-1 flex max-h-[70vh] w-64 flex-col gap-0.5 overflow-auto rounded-md border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-800 dark:bg-neutral-950"
     >
-      <p data-testid="switcher-email" className={HEAD}>
-        {email}
+      <p data-testid="switcher-email" className={`${HEAD} flex items-center gap-1.5`}>
+        {userId !== null && <PersonAvatar userId={userId} name={accountName || email} avatarUrl={accountAvatarUrl} size={18} />}
+        <span className="min-w-0 truncate">{email}</span>
       </p>
       {workspaces.map((w, i) => {
         const current = w.workspaceId === workspaceId
@@ -145,9 +151,12 @@ export function WorkspaceSwitcherMenu({
             className="mt-1 flex flex-col gap-0.5 border-t border-neutral-200 pt-1 dark:border-neutral-800"
           >
             <div className="flex items-center gap-1">
-              <p className={`${HEAD} min-w-0 flex-1`}>
-                {account.email}
-                {label !== null && <span className="ml-1 text-amber-600 dark:text-amber-400">· {label}</span>}
+              <p className={`${HEAD} flex min-w-0 flex-1 items-center gap-1.5`}>
+                <PersonAvatar userId={account.userId} name={account.name || account.email} avatarUrl={account.avatarUrl} size={18} />
+                <span className="min-w-0 truncate">
+                  {account.email}
+                  {label !== null && <span className="ml-1 text-amber-600 dark:text-amber-400">· {label}</span>}
+                </span>
               </p>
               <button
                 type="button"

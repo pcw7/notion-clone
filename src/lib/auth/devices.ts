@@ -13,7 +13,8 @@
  *     변경 허브에 `user:<id>` 를 울려 열린 연결을 닫는다(새 신호를 만들지 않는다).
  *   · **아는 기기**(`isKnownDevice`) — 그 사람의 세션 중 같은 기기 표시 · 마지막 활동이 30일 안 · 살아 있거나 그 기기가 스스로 끝낸 것.
  *     다른 곳에서 끊은 세션은 보증하지 않는다(끊은 기기가 다시 들어오면 다시 알린다).
- *   · **"내가 아니에요"** — 서명 링크(`device-identity.ts`) · 화면의 단추(POST)가 그 사람의 모든 세션을 폐기한다(`user_reported`) · 한 번만.
+ *   · **"내가 아니에요"** — 서명 링크(`device-identity.ts`) · 화면의 단추(POST)가 **그 로그인의 기기만** 폐기한다(`user_reported` · 다른
+ *     기기는 그대로 · [AC-5 고침]) · 한 번만.
  */
 
 import { recordAuditIn } from '../audit/audit.ts'
@@ -255,6 +256,17 @@ const alreadyReported = async (tx: Tx, target: ReportTarget): Promise<boolean> =
     [target.userId, target.sessionId],
   )) !== null
 
+/**
+ * 그 링크가 가리키는 사람 — 화면이 "이 브라우저가 그 사람으로 로그인해 있는가"를 견줘 보안 설정으로 곧바로 가는 링크를 줄지 가른다(AC-5).
+ * 쓰였든 아니든 서명이 맞으면 그 사람 · 아니면 null. 아무것도 바꾸지 않는다.
+ */
+export async function deviceReportOwner(token: unknown, now = new Date()): Promise<string | null> {
+  return withReadTransaction(async (tx) => {
+    const target = await reportTarget(tx, token, now)
+    return target.ok ? target.value.userId : null
+  })
+}
+
 /** "내가 아니에요" 화면이 그리는 것 — 아무것도 바꾸지 않는다(GET · 메일의 링크 미리보기가 눌러도 그대로). */
 export async function previewDeviceReport(
   token: unknown,
@@ -269,9 +281,12 @@ export async function previewDeviceReport(
 }
 
 /**
- * "내가 아니에요" — 그 사람의 **모든** 세션을 폐기한다(`user_reported` · 정본 ⑭). 세션이 없어도 된다(메일을 연 기기가 로그인해 있지 않을 수
- * 있다) — 서명 링크가 증명이다. 한 번만(그 세션의 `new_device_reported` 가 있으면 `already_used`). API 토큰은 그대로.
- * `hasPassword` 는 화면의 안내(비밀번호를 바꾸라 · 없으면 메일함을 지키라)에 쓴다.
+ * "내가 아니에요" — **그 로그인의 기기만** 로그아웃시킨다(`user_reported` · 정본 [AC-5 고침] — 노션 *"This was not me"* 는 그 새 로그인에 쓴
+ * 기기를 로그아웃시키고 비밀번호 · 2단계 인증으로 안내한다). 그 기기 = 알린 세션 + 같은 기기 표시(`device_id`)의 이 사람의 다른 세션(같은
+ * 브라우저로 다시 들어온 것). 다른 기기 · API 토큰은 그대로다. 그 기기의 이미 끝난 세션도 `user_reported` 로 고쳐 적는다 — 스스로 끝낸
+ * 세션은 "아는 기기"를 보증하므로(`isKnownDevice`), 그대로 두면 침입한 브라우저가 로그아웃했다 다시 들어올 때 알림이 가지 않는다.
+ * 세션이 없어도 된다(메일을 연 기기가 로그인해 있지 않을 수 있다) — 서명 링크가 증명이다. 한 번만(그 세션의 `new_device_reported` 가 있으면
+ * `already_used`). `revokedSessions` 는 이번에 끊은 살아 있던 세션 수 · `hasPassword` 는 화면의 안내(비밀번호를 바꾸라 · 없으면 메일함을 지키라)에 쓴다.
  */
 export async function reportNewDevice(
   token: unknown,
@@ -283,24 +298,35 @@ export async function reportNewDevice(
     // 같은 링크를 두 번 누른 것을 줄 세운다 — 둘째는 첫째의 기록을 본다
     await tx.query(`SELECT 1 FROM "user" WHERE id = $1 FOR NO KEY UPDATE`, [target.value.userId])
     if (await alreadyReported(tx, target.value)) return failReport('already_used')
-    const revoked = await tx.query<{ id: string }>(
-      `UPDATE user_session SET revoked_at = now(), revoked_reason = 'user_reported'
-        WHERE user_id = $1 AND revoked_at IS NULL
-        RETURNING id`,
-      [target.value.userId],
+    // 그 기기의 세션 — 알린 세션 + 같은 기기 표시의 살아 있거나 스스로 끝낸 세션. 다른 곳에서 끊은 세션은 이미 보증하지 않으니 그대로 둔다
+    const revoked = await tx.query<{ id: string; alive: boolean }>(
+      `WITH device AS (
+         SELECT s.id, (s.revoked_at IS NULL AND s.expires_at > now()) AS alive
+           FROM user_session s
+          WHERE s.user_id = $1
+            AND (s.id = $2 OR (s.device_id IS NOT NULL AND s.device_id = (SELECT device_id FROM user_session WHERE id = $2)))
+            AND (s.id = $2 OR s.revoked_at IS NULL OR s.revoked_reason = ANY($3::text[]))
+            FOR UPDATE OF s
+       )
+       UPDATE user_session u SET revoked_at = coalesce(u.revoked_at, now()), revoked_reason = 'user_reported'
+         FROM device
+        WHERE u.id = device.id
+       RETURNING u.id, device.alive`,
+      [target.value.userId, target.value.sessionId, [...SELF_ENDED_REASONS]],
     )
+    const ended = revoked.filter((r) => r.alive)
     const password = await tx.queryMaybe(`SELECT 1 FROM credential WHERE user_id = $1 AND kind = 'password'`, [target.value.userId])
     await tx.query(`INSERT INTO auth_event (at, user_id, kind, meta) VALUES (now(), $1, 'new_device_reported', $2)`, [
       target.value.userId,
-      JSON.stringify({ session_id: target.value.sessionId, revoked_sessions: revoked.length }),
+      JSON.stringify({ session_id: target.value.sessionId, revoked_sessions: ended.length, scope: 'device' }),
     ])
     await recordAuditIn(tx, {
       type: 'account.security_changed',
       workspaceId: null,
       actorUserId: target.value.userId,
       sessionId: null,
-      metadata: { change: 'new_device_reported', revokedSessions: revoked.length },
+      metadata: { change: 'new_device_reported', revokedSessions: ended.length },
     })
-    return { ok: true, value: { revokedSessions: revoked.length, hasPassword: password !== null } } as const
+    return { ok: true, value: { revokedSessions: ended.length, hasPassword: password !== null } } as const
   })
 }

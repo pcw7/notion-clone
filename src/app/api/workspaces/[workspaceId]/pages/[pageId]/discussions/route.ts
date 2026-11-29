@@ -92,7 +92,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     canResolve: can(caps, 'edit_content'),
     subscription: await subscriptionOf(session.ctx, pageId),
     me: session.ctx.userId,
-    members: members.map((m) => ({ userId: m.userId, name: m.name })),
+    members: members.map((m) => ({ userId: m.userId, name: m.name, avatarUrl: m.avatarUrl })),
   })
 }
 

@@ -15,7 +15,7 @@
  *   · 마지막 쓰기가 이긴다 — 설정은 CRDT 대상이 아니다(⑥)
  */
 
-import type { SessionContext } from '../auth/session-context.ts'
+import { isLoginSession, type SessionContext } from '../auth/session-context.ts'
 import { recordForContextIn } from '../audit/audit.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
@@ -121,6 +121,22 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
     },
   },
   'account.theme': storedAccountSetting('account.theme', DEFAULT_THEME, isTheme),
+  // 프라이버시(AC-5) — 조회 기록은 0002 의 `analytics_opt_out`(17 F-17-03 의 계정 층)을 뒤집어 · 발견 가능성은 전용 칸(0160). 둘 다 사람 전용
+  // 칸이다(`tg_human_only_actor` — 토큰 행위자는 DB 가 거부한다)
+  'account.show_view_history': {
+    read: async (tx, ctx) =>
+      !(await tx.queryOne<{ opt_out: boolean }>(`SELECT analytics_opt_out AS opt_out FROM "user" WHERE id = $1`, [ctx.userId])).opt_out,
+    write: async (tx, ctx, value) => {
+      await tx.query(`UPDATE "user" SET analytics_opt_out = $2 WHERE id = $1`, [ctx.userId, !value])
+    },
+  },
+  'account.discoverable_by_email': {
+    read: async (tx, ctx) =>
+      (await tx.queryOne<{ discoverable: boolean }>(`SELECT discoverable_by_email AS discoverable FROM "user" WHERE id = $1`, [ctx.userId])).discoverable,
+    write: async (tx, ctx, value) => {
+      await tx.query(`UPDATE "user" SET discoverable_by_email = $2 WHERE id = $1`, [ctx.userId, value])
+    },
+  },
   'workspace.name': {
     read: async (tx, ctx) =>
       (await tx.queryOne<{ name: string }>(`SELECT name FROM workspace WHERE id = $1`, [ctx.workspaceId])).name,
@@ -227,6 +243,8 @@ export async function updateSetting(ctx: SessionContext, key: string, raw: unkno
   const definition = settingDefinition(key)
   if (definition === null) return { ok: false, reason: 'not_found' }
   if (!canEditSetting(definition, ctx.role)) return { ok: false, reason: 'forbidden' }
+  // 내 계정의 설정(이름 · 테마 · 프라이버시)은 사람이 로그인한 세션으로만 — 위임 · API 토큰은 사람의 계정을 고치지 못한다(API-1 ② · AC-5)
+  if (definition.scope === 'account' && !isLoginSession(ctx)) return { ok: false, reason: 'forbidden' }
   const value = normalizeSettingValue(definition, raw)
   const requires = requiredEntitlement(definition)
 
