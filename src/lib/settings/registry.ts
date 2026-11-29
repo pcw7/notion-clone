@@ -118,6 +118,11 @@ export type SettingDefinition = {
   readonly editors: Audience
   /** 요금제 게이트(정본 ⑦) — 이 키가 거짓인 워크스페이스에서는 보이되 고칠 수 없다(`plan_required`). 없으면 모든 요금제. */
   readonly requires?: BooleanEntitlementKey
+  /**
+   * 사람 전용(AC-4) — 로그인 세션만 바꾼다(위임 · API 토큰은 `forbidden` · DB 의 `tg_human_only_actor` 도 막는다). 내 계정 범위는 늘 그렇다 —
+   * 이 표지는 워크스페이스 범위의 그런 설정(모두의 조회 수집 스위치 — 조회 분석 VA-1)에 붙인다.
+   */
+  readonly humanOnly?: true
 }
 
 /** 모든 설정 — 화면의 순서이기도 하다. */
@@ -149,8 +154,8 @@ export const SETTINGS = [
     section: 'account.preferences',
     label: '내 조회 기록 남기기',
     description:
-      '다른 사람이 보는 페이지 조회 기록(페이지 분석)에 내가 본 것을 남길지 정합니다. 끄면 그때부터 남기지 않습니다(이미 남은 것은 그대로). ' +
-      '지금은 조회 기록을 보여 주는 화면이 없어 남는 것이 없습니다. 내 최근 방문 목록은 나만 보며 이 설정과 상관없습니다.',
+      '다른 사람이 보는 페이지 조회 기록(페이지 분석)에 내가 본 것을 남길지 정합니다. 끄면 그때부터 어느 페이지에도 남기지 않습니다(이미 ' +
+      '남은 것은 그대로). 내 최근 방문 목록은 나만 보며 이 설정과 상관없습니다.',
     control: { kind: 'toggle' },
     viewers: 'everyone',
     editors: 'everyone',
@@ -177,6 +182,21 @@ export const SETTINGS = [
     control: { kind: 'text', maxLength: 100 },
     viewers: MEMBERS,
     editors: OWNER,
+  },
+  {
+    // 조회 분석(VA-1 · F-17-03) — 노션의 "Save and display page view analytics". 값은 0001 의 `workspace.analytics_enabled` · 판정은
+    // `analytics/page-view.ts` 의 게이트(워크스페이스 층)와 페이지 분석의 읽기가 읽는다(정본 §3.8 [보강 VA-0] ④ ⑤)
+    key: 'workspace.analytics_enabled',
+    scope: 'workspace',
+    section: 'workspace.general',
+    label: '페이지 조회 분석',
+    description:
+      '이 워크스페이스의 페이지를 누가 언제 봤는지 남기고, 페이지를 고칠 수 있는 사람에게 조회 수와 조회자를 보여 줍니다. 끄면 그때부터 ' +
+      '남기지 않고 이미 남은 조회도 보이지 않습니다(다시 켜면 돌아옵니다). 멤버는 저마다 자기 조회를 남기지 않게 할 수 있습니다.',
+    control: { kind: 'toggle' },
+    viewers: OWNER,
+    editors: OWNER,
+    humanOnly: true,
   },
   {
     key: 'workspace.allow_nonmember_page_access_request',

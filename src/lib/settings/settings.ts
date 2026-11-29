@@ -36,11 +36,15 @@ import {
   requiredEntitlement,
   settingDefinition,
   type SettingControl,
+  type SettingDefinition,
   type SettingKey,
   type SettingSectionId,
   type SettingValue,
   type SettingValueOf,
 } from './registry.ts'
+
+/** 사람 전용 표지(레지스트리의 `humanOnly`)가 붙은 설정인가. */
+const isHumanOnly = (definition: SettingDefinition): boolean => definition.humanOnly === true
 
 type Store<V extends SettingValue> = {
   readonly read: (tx: Tx, ctx: SessionContext) => Promise<V>
@@ -144,6 +148,15 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
       await tx.query(`UPDATE workspace SET name = $2 WHERE id = $1`, [ctx.workspaceId, value])
     },
   },
+  // 조회 분석(VA-1) — 0001 의 칸 그대로. 끄면 수집이 서고 페이지 분석의 조회가 비워진다(행은 남는다 · 정본 [보강 VA-0] ④). 사람 전용 칸이다
+  // (0161 이 0159 의 workspace 트리거에 더했다 — 토큰 행위자는 DB 가 거부한다)
+  'workspace.analytics_enabled': {
+    read: async (tx, ctx) =>
+      (await tx.queryOne<{ enabled: boolean }>(`SELECT analytics_enabled AS enabled FROM workspace WHERE id = $1`, [ctx.workspaceId])).enabled,
+    write: async (tx, ctx, value) => {
+      await tx.query(`UPDATE workspace SET analytics_enabled = $2 WHERE id = $1`, [ctx.workspaceId, value])
+    },
+  },
   'workspace.allow_nonmember_page_access_request': {
     read: async (tx, ctx) => (await readSecurityPolicyIn(tx, ctx.workspaceId)).allowNonmemberPageAccessRequest,
     write: (tx, ctx, value) => writeNonmemberRequestPolicyIn(tx, ctx.workspaceId, value),
@@ -243,8 +256,9 @@ export async function updateSetting(ctx: SessionContext, key: string, raw: unkno
   const definition = settingDefinition(key)
   if (definition === null) return { ok: false, reason: 'not_found' }
   if (!canEditSetting(definition, ctx.role)) return { ok: false, reason: 'forbidden' }
-  // 내 계정의 설정(이름 · 테마 · 프라이버시)은 사람이 로그인한 세션으로만 — 위임 · API 토큰은 사람의 계정을 고치지 못한다(API-1 ② · AC-5)
-  if (definition.scope === 'account' && !isLoginSession(ctx)) return { ok: false, reason: 'forbidden' }
+  // 내 계정의 설정(이름 · 테마 · 프라이버시)은 사람이 로그인한 세션으로만 — 위임 · API 토큰은 사람의 계정을 고치지 못한다(API-1 ② · AC-5).
+  // 워크스페이스 범위의 사람 전용 설정(모두의 조회 수집 스위치 — 조회 분석 VA-1)도 그렇다
+  if ((definition.scope === 'account' || isHumanOnly(definition)) && !isLoginSession(ctx)) return { ok: false, reason: 'forbidden' }
   const value = normalizeSettingValue(definition, raw)
   const requires = requiredEntitlement(definition)
 

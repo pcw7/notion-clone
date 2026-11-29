@@ -70,6 +70,7 @@ describe('① 읽기', () => {
     assert.deepEqual(await rows(fx.owner), [
       ...mine,
       ['workspace.name', true],
+      ['workspace.analytics_enabled', true], // 조회 분석(VA-1) — 소유자만
       ['workspace.allow_nonmember_page_access_request', true],
       ['workspace.allow_publish_sites_and_forms', true],
       ['workspace.allow_export', true],

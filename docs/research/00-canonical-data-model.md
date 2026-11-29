@@ -92,6 +92,7 @@
 | `plan` / `plan_entitlement` / `billing_subscription` | MISC(13) | 플랜 → 기능/한도 매핑. **코드가 아니라 데이터** | 13, 15, 17 |
 | `external_sync_source` | XS | 외부 커넥션 + 범위 → data_source 바인딩 (구 `external_binding`) | 15 |
 | `external_connection` / `external_field_map` / `external_row_link` / `sync_run` / `sync_issue` / `user_external_identity` / `external_write_back` | XS | 외부 동기화 부속 | 15 |
+| `page_view` / `page_view_opt_out` | OG | **[추가 VA-1]** 조회 분석의 원본 — 화면을 새로 연 한 번 · 사람 또는 익명 방문자 해시 · 게이트 셋을 지난 것만 · 페이지마다 나만 끄기(§3.8 [보강 VA-0]) | 11, 17 |
 | `region` / `analytics_rollup` / `moderation_case` / `setting_definition` / `setting_value` / `setting_lock` / `admin_role*` | OG | 리전·분석·모더레이션·설정 IA. `setting_definition` 은 표가 아니라 코드 상수 · `setting_value` 는 전용 칸이 없는 첫 설정과 함께(§3.1 [보강] 설정 정보구조 · 8g-1) | 17 |
 
 ---
@@ -665,7 +666,8 @@ F-14-15 · F-14-08 / 마이그레이션 0157~⟩
 > 것"* — 남이 보는 조회(조회 분석의 조회자 · 조회 수)다. 이 앱에는 그것이 없다(4d-3 · 데이터 수명 ④ — `page_view` 와 그 옵트아웃은 조회
 > 분석이 생길 때). `recent_visit` 은 내비게이션 상태(§3.9 — 나만 본다 · 최근 방문 · 검색 · 멘션의 차례)이지 조회 기록이 아니므로 이 토글이
 > 막지 않는다(노션도 최근 방문은 그대로다). 그래서 **지금 이 토글이 막는 수집 지점은 없다** — 조회 분석의 수집 지점이 생기면 그 자리가 이
-> 칸을 읽어야 한다(F-17-03 의 AND 게이트의 계정 항). 화면의 설명도 그렇게 말한다.
+> 칸을 읽어야 한다(F-17-03 의 AND 게이트의 계정 항). 화면의 설명도 그렇게 말한다. **[조회 분석 VA-1]** 수집 지점이 생겼다 — 이 칸이
+> §3.8 [보강 VA-0] ④ 게이트의 계정 항이다(끄면 어느 페이지에도 조회 행이 서지 않는다 · 이미 남은 것은 그대로). 화면의 설명도 바꿨다.
 > · **발견 가능성**(`account.discoverable_by_email` — 전용 칸 `"user".discoverable_by_email` · 기본 켬) — 보여도 되는 것 = 켰거나 · **보는
 > 사람과 지금 함께 쓰는 워크스페이스가 있다**(둘 다 활동 중인 멤버십 · 역할 무관 · 지운 워크스페이스 아님) · 자기 자신
 > (`people/discoverability.ts` `profileVisibleToIn`). 아니면 그 주소는 **아무의 것도 아닌 주소와 같다**. 주소로 사람을 찾아 결과가 남에게
@@ -6193,7 +6195,7 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    DDL 을 쓰지 않는다). DEFAULT 에 그 해의 행이 이미 있으면 만들지 않는다(만들 수 없다 — 그 해는 DEFAULT 에 남는다). 오래된 파티션을
 >    통째로 떨구지 않는다 — 이벤트가 남은 알림에 묶여 있어 행 단위로 지운다.
 > ④ **지우지 않는 것** — 감사 기록(`audit_event` — 보존 자체가 목적 · F-11-12). 조회 기록(`page_view`)과 그 옵트아웃은 조회 분석(F-11-04)이
->    생길 때.
+>    생길 때. **[조회 분석 VA-1]** 생겼다 — 보존 365일 · 지우는 잡은 VA-4 가 이 워커에 단다(§3.8 [보강 VA-0] ⑨).
 > ⑤ 시스템 주체 · 한 판에 종류마다 5,000행 — 하나라도 꽉 찼으면 1분 뒤, 아니면 한 시간 뒤.
 
 **[보강] 활동 기록 — 무엇을 어디서 남기고 어떻게 접나** ⟨히스토리 · 활동 4d-2 · F-11-04 / 마이그레이션 없음⟩
@@ -6217,7 +6219,8 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 **[보강] Updates 패널 — 페이지의 활동을 읽는 길** ⟨히스토리 · 활동 4d-3 · F-11-04 화면 / 마이그레이션 없음⟩
 
 > 11 F-11-04 의 Updates 탭이다. Analytics(조회수)는 두지 않는다 — 클론 대안 *"Analytics 를 전부 드롭하고 Updates 탭만"*(조회 수집 ·
-> 롤업 · 옵트아웃이 함께 온다).
+> 롤업 · 옵트아웃이 함께 온다). **[조회 분석 VA-1]** 수집 · 옵트아웃 · 읽기 서버가 생겼다 — Analytics 탭은 VA-2 가 이 패널 옆에 세운다(§3.8
+> [보강 VA-0] ⑦ ⑩).
 >
 > ① **읽을 수 있는 사람 = 그 페이지를 볼 수 있는 사람**(11 *"Updates 탭도 페이지 읽기 권한자만"*). 살아 있는 페이지만 — 페이지 화면
 >    (`getPage`)과 같은 문이다. 볼 수 없으면 없는 페이지와 같다(404).
@@ -6529,6 +6532,104 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 > ③ **번들** — 데이터베이스 화면은 예산에 닿아 있다(§7 "차트의 나머지" ⑤). 알림 보내기의 편집 부분은 **지연 로드되는 조각**에 둔다 — 액션 목록이
 > 그 액션을 그릴 때만 읽는다.
 
+**[보강 VA-0] 조회 분석 — 조회 하나는 화면을 새로 연 한 번이고, 게이트 셋을 모두 지나야 행이 선다** ⟨61번 트랙 조회 분석 VA-0 ~ VA-4 ·
+17 F-17-02 · F-17-03 · 11 F-11-04 · F-11-18 / 마이그레이션 0161⟩
+
+> 이름 — 42번 트랙의 [보강 AN-1] · [보강 AN-2](알림 보내기)와 겹치지 않게 이 트랙은 **VA**(view analytics)다. 이 절 안의 "VA-n" 은 조회 분석의 조각이다.
+>
+> ① **노션이 하는 것**(도움말 page-analytics · workspace-analytics · account-settings) — 페이지 `•••` → Updates & analytics → Analytics 탭: 날마다
+>    **총 조회 · 고유 조회**의 그래프와 누가 만들고 · 고치고 · 봤는지. 보는 사람은 그 페이지의 **소유자 · 편집자**. 조회는 멤버 · 게스트 · 공개
+>    페이지의 익명 방문자 모두 — 쿠키가 없는 익명 방문은 볼 때마다 새 고유 조회자. 끄는 곳 셋: 계정(Preferences → Privacy → Show my view
+>    history) · 페이지마다 나만(Analytics → Settings → My view history) · 워크스페이스(Settings → General → Save and display page view
+>    analytics — owner). 워크스페이스 분석(Enterprise — Members · Content · AI · Search 탭 · CSV · 365일 · 편집 하나 = 한 사람의 1분 창)은 VA-3 · VA-4.
+> ② **조회 = 화면을 새로 연 한 번** — 페이지 화면 · 피크 · 새로고침 · 뒤로/앞으로로 되돌아간 열기. 같은 화면을 서버가 **다시 그린 것**
+>    (`router.refresh` — 제목 · 속성 · 코멘트 · 공유를 고칠 때마다 돈다)은 조회가 아니다. 서버 렌더는 둘을 가르지 못하므로 **렌더 표지(NV-2)를
+>    붙이는 화면이 가른다**: 부품이 새로 서며 처음 붙이는 표지 = 새로 연 것 → `POST …/pages/{id}/visit { fresh: true }`(최근 방문은 그 렌더가
+>    이미 남겼으므로 조회만) · 두 번째로 붙이는 표지(받아 둔 렌더)와 문서째 되살림 = 되돌아간 열기 → 지금처럼 `POST …/visit`(최근 방문 + 조회) ·
+>    서 있는 부품에 온 **같은 페이지의** 새 표지 = 다시 그림 → 부르지 않는다(다른 페이지면 — 피크가 다른 행으로 — 새로 연 것). 남기는 자리는 **`recordVisitIfViewable` 하나**다(`getPage` 를 지난 뒤 — 볼 수
+>    없는 페이지의 흔적이 존재를 알린다 · NV-2 와 같은 까닭). 미리 받기(prefetch)는 부품을 세우지 않으므로 세지 않는다.
+>    · `type='page'` 블록만 — 데이터베이스의 행 페이지도(C-3) 자기 조회다. 행의 조회를 그 데이터베이스(부모)에 더하지 않는다(17 Q12 [클론
+>      결정] — 더하면 부모가 부풀고, 각자 세면 "행은 늘 적다"는 착시가 남지만 그것이 사실이다). 데이터베이스 화면은 페이지가 아니라 밖이다.
+>    · 위조 — 화면이 알리므로 그 사람이 **자기** 조회 수를 부풀릴 수는 있다. 남의 이름으로 · 볼 수 없는 페이지에는 못 남긴다(세션 ·
+>      `getPage`). ③ 의 간격이 그 한도다.
+> ③ **겹침 — 같은 사람(방문자) · 같은 페이지의 60초 안의 조회는 하나**. "every view" 와 견주면: ② 가 다시 그림을 이미 뺐으므로 이 간격이 접는
+>    것은 남은 겹침뿐이다 — 개발 모드의 두 번째 effect · 연타한 새로고침 · 공개 화면의 날짜 창 · 뷰 탭(링크라 문서를 다시 연다). 60초는 노션이
+>    편집 하나를 세는 단위(1분 창 — VA-3 의 편집 수)와 같다. 그 뒤에 다시 열면 센다. 판정은 쓰는 문장 안의 `NOT EXISTS`(색인 (page_id,
+>    viewed_at) 의 마지막 1분) — 동시에 온 둘이 함께 들어가는 경합은 받아들인다(수가 하나 많을 뿐이다).
+> ④ **게이트 — 4항 AND**: `organization(지금은 상수 참 — 조직 콘솔이 생기면 그 칸) AND workspace.analytics_enabled AND NOT
+>    "user".analytics_opt_out AND NOT page_view_opt_out(사람, 페이지)` — 17 F-17-03 그대로(위가 아래를 덮지 않는다). **꺼졌으면 행이 없다**
+>    (fail-closed). 17 의 *"actor_id=NULL 로 남겨 총수는 유지"* 권고는 따르지 않는다([VA-0 고침]): 노션의 말이 *"계정이 기록되지 않기를"* 이고,
+>    이름 없는 행도 시각 · 페이지로 그 사람을 다시 가리킨다(한 사람만 여는 페이지). 그래서 끈 사람의 조회는 총수에도 없다.
+>    · 익명 방문자(⑧)는 사람의 층 둘이 없다 — 조직 · 워크스페이스 층만.
+>    · **API 토큰 · 위임(자동화) 컨텍스트는 남기지 않는다**(`isLoginSession` — 조회는 사람이 화면을 연 것). DB 도 토큰 행위자의 INSERT 를
+>      거부한다(`tg_human_only_actor`).
+>    · 판정은 쓰는 트랜잭션에서 매번 읽는다 — 17 의 "세션에 캐시"는 무효화가 따라와야 하고, 값 셋은 PK 로 읽는 행 셋이라 싸다. 끄면 그 즉시 선다.
+>    · 소급 — 끄기 전에 남은 행은 지우지 않는다(17 F-17-03 · 설정의 설명이 말한다). "내 조회 기록 지우기" 는 VA-4 가 정한다.
+>    · 워크스페이스 층을 끄면 수집이 서고 **읽기도 비운다**(노션의 이름이 "Save **and display**" — ⑦ 이 `enabled: false` 만 준다). 행은 남아
+>      다시 켜면 돌아온다.
+> ⑤ **누가 바꾸나**
+>    · 워크스페이스 층 — 설정 레지스트리의 `workspace.analytics_enabled`(일반 절 · 보는 사람 · 고치는 사람 모두 소유자 — 설정 정보구조 ④
+>      대로 역할 이름으로 묻는다 · 노션도 owner). 값은 0001 의 칸 그대로 · 바뀌면 `workspace.setting_changed` 감사(17 의 "Workspace analytics
+>      tracking toggled" 자리). DB 는 0159 의 `workspace` 트리거에 이 칸을 더한다 — 토큰이 모두의 수집을 켜고 끄지 못한다.
+>    · 계정 층 — `account.show_view_history`([AC-5] 그대로).
+>    · 페이지 층 — 새 표 `page_view_opt_out`(희소 — 끈 (사람, 페이지) 쌍만 · 17 의 `user_page_analytics_optout`). 명령
+>      `setPageViewHistory(ctx, 페이지, record)` — **그 페이지를 볼 수 있는 사람이면 누구나**(자기 흔적의 일이다 — 분석을 못 보는 사람도 자기
+>      조회를 끌 수 있어야 한다 · 편집 권한을 묻지 않는다) · 로그인 세션만(`session_required`) · DB 도 사람 전용(`tg_human_only_actor` — 직접
+>      쓴 문장에만 · 페이지를 물리 삭제할 때의 연쇄 삭제는 막지 않는다). 감사 기록은 남기지 않는다(내 계정 범위의 설정과 같다 · 17 Q10).
+>      라우트 `GET | PUT /api/workspaces/{ws}/pages/{id}/analytics/view-history` → `{ record, blockedBy }`(`blockedBy` = 지금 막는 첫 층 ·
+>      `organization` → `workspace` → `account` → `page` · 없으면 null).
+> ⑥ **DDL (0161)**
+>    ```sql
+>    CREATE TABLE page_view (
+>      id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+>      workspace_id uuid NOT NULL REFERENCES workspace(id),
+>      page_id      uuid NOT NULL REFERENCES block(id) ON DELETE CASCADE,   -- type='page' (쓰는 문장이 block 에서 고른다)
+>      user_id      uuid NULL REFERENCES "user"(id),                         -- 사람(계정은 묘비라 지워지지 않는다 — R-3)
+>      visitor_hash text NULL,                                               -- 익명 방문자(⑧)
+>      viewed_at    timestamptz NOT NULL DEFAULT now(),
+>      CONSTRAINT ck_page_view_viewer CHECK (num_nonnulls(user_id, visitor_hash) = 1),
+>      CONSTRAINT ck_page_view_visitor_hash CHECK (visitor_hash IS NULL OR visitor_hash ~ '^[0-9a-f]{64}$')
+>    );
+>    CREATE INDEX ix_page_view_page      ON page_view (page_id, viewed_at);       -- 한 페이지의 날마다 · 조회자 · 겹침
+>    CREATE INDEX ix_page_view_workspace ON page_view (workspace_id, viewed_at);  -- VA-3 의 워크스페이스 분석 · VA-4 의 보존
+>    CREATE TABLE page_view_opt_out (
+>      user_id      uuid NOT NULL REFERENCES "user"(id),
+>      page_id      uuid NOT NULL REFERENCES block(id) ON DELETE CASCADE,
+>      workspace_id uuid NOT NULL REFERENCES workspace(id),
+>      created_at   timestamptz NOT NULL DEFAULT now(),
+>      PRIMARY KEY (user_id, page_id)
+>    );
+>    -- 사람 전용: page_view 의 INSERT · page_view_opt_out 의 직접 쓰기(pg_trigger_depth() = 0) · workspace.analytics_enabled 의 UPDATE
+>    ```
+> ⑦ **읽기 — VA-2 의 서버(이 조각에 있다)** `readPageAnalytics(ctx, 페이지, { days, timeZone })` · `GET …/pages/{id}/analytics?days=&tz=`
+>    · 누가 — 그 페이지에 **`edit_content`** 가 있는 사람(노션의 "owner or editor" — `full_access` · `edit` · `edit_content` 레벨이 담는다 ·
+>      기록 열람 8d-2 와 같은 문 · 레벨을 견주지 않는다). 없거나 · 휴지통이거나 · 볼 수 없으면 404 · 볼 수만(코멘트만) 있으면 403.
+>    · 무엇 — 날마다 총 조회 · 고유 조회(그날의 서로 다른 사람 · 방문자 — 0 인 날도 채운다) · 기간의 합(총 = 날의 합 · 고유 = **기간 전체의**
+>      서로 다른 수 — 날의 고유를 더하지 않는다) · 조회자(사람만 — 익명은 수에만 · 마지막 시각 · 횟수 · 최근순 100) · 만든 사람 · 때와
+>      마지막으로 고친 사람 · 때(`block`) · 고친 사람들(보관 중인 `page_version.editor_ids` — 기간 안) · 내 기록 상태(⑤ 의 `blockedBy`).
+>    · 날의 경계 — 저장은 UTC, 읽을 때 보는 사람의 시간대(IANA · 기본 UTC — 화면이 브라우저의 것을 보낸다). 기간 1 ~ 365일 · 기본 30.
+>    · 권한을 잃은 사람 — 그 사람이 본 조회는 **남고 수에도 든다**(그때 볼 수 있었으니 일어난 일 · 17 F-17-02 *"사후 권한 박탈 시 과거 조회
+>      기록은 남긴다"*). 떠난 멤버 · 지운 계정도 그대로(이름은 묘비 "삭제된 사용자"). 페이지를 휴지통에 넣으면 읽기가 404(행은 남는다 —
+>      되살리면 돌아온다) · 물리 삭제면 CASCADE.
+> ⑧ **공개 화면** — `/p/{토큰}(/{페이지})` · `/s/{주소}/{슬러그}(/{페이지})` 가 그린 페이지(`readPublicPage` · `readSitePage` 가 연 것).
+>    로그인해 있어도 공개 화면은 익명이다(공개 판정이 세션 없이 서는 것과 같다). 방문자 = 쿠키 `nc_visitor`(128비트 난수 base64url 22자 ·
+>    httpOnly · SameSite=Lax · 365일 · 운영에서 Secure) — proxy 가 공개 **문서** 경로에서 없거나 모양이 틀리면 만들고 그 요청에도 실어 첫 조회부터
+>    같은 방문자다(하위 파일 · 신고 경로에는 만들지 않는다). 저장은 `sha256('page_view:' ‖ 워크스페이스 ‖ ':' ‖ 쿠키)` hex 만 — 쿠키 값 · IP ·
+>    User-Agent 는 저장하지 않는다 · 워크스페이스마다 값이 달라 워크스페이스를 건너 같은 사람으로 잇지 못한다. 쿠키를 막은 브라우저는 볼 때마다
+>    새 난수 — 새 고유 조회자(노션 그대로). 링크 미리보기 봇도 문서를 받으면 센다(노션의 규칙도 문서에 없다 — 남은 위험).
+> ⑨ **보존 · 규모** — 365일. 지우는 잡은 **VA-4** 가 공용 워커에 단다(데이터 수명 ① 의 자리 · 한 판 5,000행씩 행 단위 — 활동 이벤트와 같다).
+>    파티션 · 날 롤업을 두지 않는다 — 한 페이지의 읽기는 (page_id, viewed_at) 색인의 범위 하나이고 워크스페이스 1,000명 규모에서 충분하다(17
+>    F-17-02 클론 대안). 워크스페이스 전체를 훑는 VA-3 이 느리면 그때 날 롤업(페이지 · 날 · 총 · 고유 — 기간의 고유는 원본에서)을, GC 의 DELETE
+>    가 버거우면 그때 월 파티션을 더한다.
+> ⑩ **조각**
+>    · **VA-1** — 이 판결 · 0161 · 기록(새 열기 · 되돌아간 열기 · 공개 화면) · 게이트 · 페이지 층 명령 · `workspace.analytics_enabled` 설정 ·
+>      읽기 서버(⑦). 화면 없음.
+>    · **VA-2** — 페이지 `···` → "업데이트 · 분석" 의 분석 탭: 그래프(날마다 총 / 고유 · 기간 고르기) · 조회자 · 편집자 목록 · "내 조회 기록"
+>      (분석을 못 보는 사람에게는 `···` 의 한 줄) · 꺼진 워크스페이스의 안내.
+>    · **VA-3** — 워크스페이스 분석(설정 → 분석 · 요금제 `workspace_analytics`): 멤버 · 콘텐츠 탭 · CSV · 365일 · 편집 수(한 사람 · 한 페이지 ·
+>      1분 창)의 수집 · 볼 수 없는 페이지를 빼는 권한 필터.
+>    · **VA-4** — 검색 · AI 탭 · 365일 보존 잡 · "내 조회 기록 지우기".
+
 ---
 
 ### 3.9 코멘트 · 검색 ⟨U-6 · X-8⟩
@@ -6839,7 +6940,9 @@ CREATE INDEX ON favorite (user_id, workspace_id, order_key);
 > **[NV-2]** 확인했다 — Next 16 의 히스토리 이동은 페이지 세그먼트의 받아 둔 RSC(라우터의 bfcache)를 오래됨과 상관없이 다시 쓴다(서버 요청이
 > 없다 — `router.refresh` · 무효화 뒤에만 서버로 간다). 메움: 서버 렌더마다 **렌더 표지**(무작위 id)를 화면에 싣는다. 화면이 같은 표지를 **두 번째로**
 > 붙이면 받아 둔 렌더를 다시 그린 것이라 방문 라우트(`POST …/pages/{id}/visit`)를 부르고, 처음 붙는 표지는 서버가 그 렌더에서 이미 남겼으므로
-> 부르지 않는다 — 한 번의 열기가 두 번 세지 않는다(기록 규칙은 그대로 — 사람 · 페이지마다 한 행 upsert · 따로 거르는 간격이 없다). 브라우저가
+> 부르지 않는다 — 한 번의 열기가 두 번 세지 않는다(기록 규칙은 그대로 — 사람 · 페이지마다 한 행 upsert · 따로 거르는 간격이 없다)
+> (**[조회 분석 VA-1]** 처음 붙는 표지도 이제 부른다 — `{ fresh: true }` 로 **조회만** 남기고 최근 방문은 건드리지 않는다 · 서 있는 부품에 온 새
+> 표지(다시 그림)는 부르지 않는다 — §3.8 [보강 VA-0] ②). 브라우저가
 > 문서째 되살리면(bfcache — `pageshow` 의 `persisted`) 같은 라우트를 부른다. 라우트는 `getPage` 를 지난 뒤에만 남기고, 없거나 볼 수 없으면 둘 다
 > 같은 404 다. **404 면 화면이 서버에 다시 묻는다**(`router.refresh`) — 그 사이 지워졌거나 볼 수 없게 된 페이지의 받아 둔 화면을 계속 보이지 않고
 > ⑥ 의 안내 화면에서 멈춘다(다시 그린 화면은 처음 여는 것과 같은 판정이라 새로 알리는 것이 없다).
@@ -8620,6 +8723,7 @@ C-4 가 `property.id text` 를 확정했으나, permission 판결문의 `page_ac
 | `07-search-navigation.md` | `principals[]` 삭제 + `perm_scope_id`(X-8), `version = block.version`(X-6), 인덱싱 트리거 2개(X-6) |
 | `07` F-07-12 · `12` F-12-11 | **[NV-0 고침]** 엣지 *"삭제됨 — 안내 후 한 단계 더 뒤로"* · *"권한 없어진 — 안내 후 스킵"* 은 자동으로 건너뛰지 않고 안내 화면에서 멈춘다 · `shift+U` 의 루트는 홈 · 웹 앱은 앱 안의 탭을 만들지 않는다(브라우저 탭 — `Cmd+T` 는 웹이 가로챌 수 없다) · 피크 `ctrl+J/K` 는 하지 않는다 — §3.9 [보강 NV-0] ③④⑥⑩⑫ · **[NV-3 고침]** *"option + shift + click 새 창"* 은 웹에서 `Shift + 클릭` 이되 편집 중인 글 속 링크에서는 선택 늘리기다(새 창이 아니다 — 글 속 링크의 새 탭은 `Ctrl/Cmd + 클릭` · 가운데 클릭) — ⑪ [NV-3 고침] |
 | `08-templates-automation.md` | `automation_trigger.property_id text`(X-12), 실행이 경로 ②(V-5) |
+| `17` F-17-02 · F-17-03 | **[VA-0 고침]** 옵트아웃한 조회를 *"actor_id=NULL 로 남겨 총수 유지"* 하지 않는다 — **행이 없다**(조회자 목록 · 총수 모두에서 빠진다 · "고유 조회자 수 > 목록 행 수" 엣지는 없다) · 조회 원본은 RDB 의 `page_view`(별도 스토어 · 큐 없음 — 규모가 요구할 때) · 옵트아웃 판정은 세션 캐시가 아니라 쓰는 트랜잭션에서 매번 — §3.8 [보강 VA-0] ④ ⑨ |
 | `11-history-notifications.md` | `reminder.property_id text`(X-12), 비페이지 블록 복구가 `page_version` 경로임(X-3) |
 | `13-adjacent-products.md` | `subscription` → `billing_subscription` 전면 개명, `seats` 컬럼 삭제(X-10) |
 | `14-auth-accounts.md` | `session` → `user_session`(X-11), `user.type` 3값(person/bot/agent) |
