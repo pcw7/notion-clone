@@ -31,7 +31,7 @@ type Item = {
   readonly id: string
   readonly type: PageActivityType
   readonly at: string
-  readonly actor: { readonly id: string; readonly name: string; readonly deleted: boolean } | null
+  readonly actor: { readonly id: string; readonly name: string; readonly deleted: boolean; readonly viaApi?: boolean } | null
   readonly movedTo: { readonly id: string; readonly title: string } | null
 }
 

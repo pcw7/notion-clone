@@ -328,7 +328,7 @@ CREATE UNIQUE INDEX ux_setting_value_workspace ON setting_value (workspace_id, k
 CREATE TABLE "user" (
   id                uuid PRIMARY KEY,
   type              user_type   NOT NULL DEFAULT 'person',   -- <PM A3 + 14 R-2> agent 포함 3값
-  bot_integration_id uuid NULL,                              -- type='bot' 일 때만
+  bot_integration_id uuid NULL,                              -- type='bot' 일 때만 — [보강 AC-0] ⑫ CHECK ck_user_bot_integration (0159)
   status            user_status NOT NULL DEFAULT 'active',   -- <14 R-3> 하드 삭제 금지
   deleted_at        timestamptz NULL,
   primary_email_id  uuid NULL,                               -- -> user_email(id). 순환 FK: DEFERRABLE
@@ -608,12 +608,37 @@ F-14-15 · F-14-08 / 마이그레이션 0157~⟩
 > **사람과 봇 (F-14-14)**
 >
 > ⑪ **봇 · 통합 사용자 행은 만들지 않는다** — API-1 에서 사용자가 통합 봇을 고르지 않았다. 개인 토큰의 행위는 **그 사람**의 것이다
-> (`created_by` · `last_edited_by` · 멘션 · 담당자 · 활동 · 감사 모두 그 사람 id — 셋째 발급자 없음). 어디서 왔는지는 출처가 말한다
-> (`doc_update.origin='api'` · 감사의 토큰 id) — 화면은 활동 · 버전 기록의 그 줄에 "API 로"를 붙인다(AC-4). `user.type` 의 `bot` · `agent` 는
-> 자리로 남는다(통합을 열 때 그 판결이 이 줄을 바꾼다).
+> (`created_by` · `last_edited_by` · 멘션 · 담당자 · 활동 · 감사 모두 그 사람 id — 셋째 발급자 없음). 어디서 왔는지는 **출처의 표지**가
+> 말한다 — 화면은 그 사람의 이름 뒤에 "API 로"를 붙인다(AC-4 — 아래 [AC-4]). `user.type` 의 `bot` · `agent` 는 자리로 남는다(통합을 열 때
+> 그 판결이 이 줄을 바꾼다).
+> **[AC-4 정정]** 초안은 출처로 `doc_update.origin='api'` 를 들었으나 그 값은 **"에디터가 아닌 서버 명령"**(V-5 의 경로 ② — 이동 · 휴지통 ·
+> 복제 · 자동화 · 밀린 투영도 쓴다)이라 토큰의 표지가 될 수 없다. 표지는 따로 둔다(아래).
 > ⑫ **사람 전용 표는 DB 가 지킨다**(AC-4) — `credential` · `mfa_method` · `user_email` · `user_session` · `api_token` 에 `type <> 'person'` 인
 > 사람의 행이 들어오지 못한다(다른 표를 보는 술어라 CHECK 으로 쓸 수 없다 — 트리거 하나) · `user.bot_integration_id` 는 `type='bot'` 일
 > 때만(CHECK). "다른 모든 기기에서 로그아웃"은 API 토큰을 끊지 않는다(세션과 토큰은 다른 수명 — 14 F-14-08 엣지).
+> **[AC-4] 행위자 · 사람 전용 표 · "API 로"** ⟨마이그레이션 0159⟩
+> · **행위자는 트랜잭션마다 DB 가 안다** — `notion.actor_kind`(빈 글 = 사람 · `api_token`)와 `notion.actor_token`(토큰 행 id)을
+> `set_config(…, true)` 로 트랜잭션 범위에 적는다. 적는 함수는 **`stampActor`(`db/actor.ts`) 하나**이고 부르는 자리는
+> `withTransaction`(`db/tx.ts` — 쓰기 트랜잭션을 여는 유일한 자리)과 범위 안의 한 문장 쓰기(`db/pool.ts` `query` — SELECT 가 아니면 짧은
+> 트랜잭션으로 감싼다 · 트랜잭션 밖의 쓰기도 빠지지 않게)뿐이다. 공개 API 의 문(`v1Route`)이 토큰 컨텍스트로 처리를 부를 때 그 행위자를
+> 비동기 범위(`asActorOf`)로 묶고, 그 안에서 여는 트랜잭션마다 `BEGIN` 바로 뒤에 적는다. 명령은 아무것도 하지 않는다(잊을 수 없다). 비어 있으면 사람 — 로그인 세션 · 가입 · 로그인(컨텍스트가
+> 생기기 전) · 운영자 스크립트 · 워커. 읽기 전용 트랜잭션 · 위임(자동화)에는 적지 않는다(자동화의 행위자 종류는 그 조각이 정한다).
+> · **사람 전용 표**(트리거 `tg_human_only_actor` · 23514) — 행위자가 사람이 아니면 넣기 · 고치기 · 지우기를 거부한다. 계정 · 보안:
+> `credential` · `mfa_method` · `mfa_backup_code` · `user_email` · `user_session` · `otp_challenge` · `api_token` · `"user"`(넣기 · 지우기 ·
+> `perm_gen` 을 뺀 모든 칸 — 권한 세대는 공유 · 그룹이 올린다). 멤버 · 요금제: `workspace_member` · `workspace_invite` · `billing_subscription` ·
+> `workspace` 의 `plan_code` · `deleted_at` · `deleted_by`. 앱은 이미 `isLoginSession()` 으로 거부한다(`session_required` — API-1 ②) —
+> 이것은 검사를 잊은 코드의 안전망이다. `acl_entry` · `teamspace_member` 는 넣지 않는다(토큰의 페이지 만들기가 쓴다).
+> · **사람의 행만**(⑫ — `tg_human_only_person`) — 위 일곱 표(`otp_challenge` 는 `user_id` 가 있을 때)는 `type='person'` 의 행만 · 그런 행이
+> 있는 사람을 사람이 아닌 것으로 바꾸지 못한다.
+> · **"API 로" 의 표지** — 칸의 기본값 · 트리거가 행위자를 읽는다(같은 사람 id · 길만 따로): `block.created_via_api` ·
+> `block.last_edited_via_api`(`last_edited_by` · `last_edited_at` 을 쓰는 UPDATE 마다 다시 적는다 — 앱에서 고치면 거짓으로 돌아간다) ·
+> `doc_update.via_api` → `page_version.api_editor_ids`(그 구간에 API 로 고친 사람 · `editor_ids` 의 부분집합 CHECK) · `comment.via_api`(API 로
+> 단 글 — `PATCH /v1/comments` 로 고쳐도 트리거 `tg_comment_edit_origin` 이 켠다 · 한 번 켜지면 남는다) ·
+> `activity_event.via_api` · `audit_event.actor_token_id`(어느 토큰인가 · FK 없음 — 감사는 토큰보다 오래 산다). 기본값의 함수는 STABLE 이라
+> 큰 표에 칸을 더해도 다시 쓰지 않는다(지금 행은 거짓). **보이는 자리**: 페이지 "···" 의 마지막 편집 · 만든 사람 · 블록의 편집 정보 · 버전
+> 기록의 고친 사람 · 코멘트의 작성자 줄 · 페이지 업데이트(활동) · 감사 로그(화면 · CSV) · 데이터베이스의 "만든 사람" · "마지막 편집 사람"
+> 칸 — 모두 "이름 (API 로)"(`api/via-api.ts` 하나). 받은편지함은 행위자 이름을 싣지 않아 붙일 자리가 없다. 공개 API 의 응답
+> (`created_by` · `last_edited_by` 의 person)과 웹훅의 `authors` 는 그대로다(노션은 통합 봇을 싣는다 — 봇 행이 없으니 그 사람이다).
 >
 > **프로필 · 프라이버시 (F-14-15)**
 >
@@ -1804,6 +1829,8 @@ CREATE TABLE block (
   created_by    uuid NULL,                   -- <17 F-17-10> 익명 폼 제출 행은 NULL
   created_at    timestamptz NOT NULL,
   last_edited_by uuid NULL, last_edited_at timestamptz NOT NULL,
+  created_via_api     boolean NOT NULL DEFAULT actor_via_api(),  -- [보강 AC-0] [AC-4] 개인 토큰으로 왔는가(0159) — 사람은 위 id 그대로
+  last_edited_via_api boolean NOT NULL DEFAULT actor_via_api(),  -- 마지막 편집을 쓰는 UPDATE 마다 트리거 tg_block_edit_origin 이 다시 적는다
   version       bigint NOT NULL DEFAULT 0,   -- [X-6] 페이지 단위 단조 변경 카운터.
                                              -- 프로젝터 배치 + 셀 쓰기 + 구조 변경이 함께 올린다.
                                              -- search_document.version 의 소스.
@@ -5632,6 +5659,8 @@ CREATE TABLE doc_update (                      -- append-only. 페이지 본문�
   payload    bytea NOT NULL,                   -- Yjs update 바이너리. 문자열 저장 시 손상
   actor_id   uuid NULL,                        -- NULL = 시스템/봇
   origin     text NOT NULL,                    -- 'editor'|'api'|'automation'|'restore'|'import'|'external_sync'
+                                               -- 'api' = 에디터가 아닌 서버 명령(V-5 ②) — 공개 API 의 표지가 아니다([AC-4 정정])
+  via_api    boolean NOT NULL DEFAULT actor_via_api(),  -- [보강 AC-0] [AC-4] 개인 토큰으로 쌓았는가(0159)
   created_at timestamptz NOT NULL,
   PRIMARY KEY (page_id, seq)
 ) PARTITION BY HASH (page_id);
@@ -5660,6 +5689,7 @@ CREATE TABLE page_version (                    -- 사용자 노출 버전 <C-12>
   state_ref    text NOT NULL,                  -- blob 스토리지 키. 행에 bytea 를 박지 않는다
   state_vector bytea NOT NULL, byte_size int NOT NULL,
   editor_ids   uuid[] NOT NULL,                -- 구간 내 doc_update.actor_id DISTINCT
+  api_editor_ids uuid[] NOT NULL DEFAULT '{}', -- [보강 AC-0] [AC-4] 그중 via_api 인 update 가 있는 사람 · CHECK (api_editor_ids <@ editor_ids) (0159)
   reason text NOT NULL
     CHECK (reason IN ('interval','idle','pre_restore','restore','manual','external_sync')),  -- <15 R14> · [보강 8d-3] restore
   restored_from uuid NULL,                      -- [보강 8d-3] restore 버전에만 — CHECK ((reason='restore') = (restored_from IS NOT NULL))
@@ -5986,6 +6016,7 @@ CREATE TABLE activity_event (                  -- 알림·피드·웹훅의 단�
   id uuid PRIMARY KEY, workspace_id uuid NOT NULL,
   page_id uuid NOT NULL,                       -- 알림 라우팅의 기준 축
   block_id uuid NULL, actor_id uuid NULL,      -- <17> 익명/시스템 허용
+  via_api boolean NOT NULL DEFAULT actor_via_api(),  -- [보강 AC-0] [AC-4] 개인 토큰으로 한 일인가(0159)
   type text NOT NULL,                          -- 'block.updated'|'property.updated'|'comment.created'
                                                -- |'user.mentioned'|'page.created'|'page.moved'|'page.trashed'
                                                -- |'suggestion.created'|'suggestion.accepted'
@@ -6332,6 +6363,7 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >     'page.permission_changed','page.publish_changed','page.permanently_deleted')),
 >   actor_user_id uuid NULL,                  -- FK 없음 — 사람이 지워져도 남는다(11 *"actor 계정 삭제 → 이벤트는 유지"*)
 >   actor_name text NULL, actor_email text NULL,   -- 그때의 이름 · 메일(비정규화 — 11 *"표시용 이름/이메일은 이벤트에 비정규화 저장"*)
+>   actor_token_id uuid NULL DEFAULT actor_api_token_id(),  -- [보강 AC-0] [AC-4] 개인 토큰으로 한 일이면 그 토큰(FK 없음 · 0159)
 >   target_type text NULL CHECK (target_type IN ('page','user','invite','setting','workspace')),
 >   target_id text NULL,                      -- uuid 또는 설정 키
 >   ip inet NULL,                             -- 그 세션이 열린 곳(있을 때)
@@ -6482,7 +6514,8 @@ CREATE TABLE comment (
   discussion_id uuid NOT NULL REFERENCES discussion(id) ON DELETE CASCADE,
   created_by uuid NOT NULL, rich_text jsonb NOT NULL,
   created_at timestamptz NOT NULL, last_edited_at timestamptz NULL,
-  deleted_at timestamptz NULL
+  deleted_at timestamptz NULL,
+  via_api boolean NOT NULL DEFAULT actor_via_api()   -- [보강 AC-0] [AC-4] 개인 토큰으로 단 코멘트인가(0159)
 );
 CREATE INDEX ON comment (discussion_id, created_at);
 

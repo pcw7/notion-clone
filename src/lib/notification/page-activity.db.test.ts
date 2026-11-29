@@ -143,11 +143,12 @@ describe('④ 행위자', () => {
     ])
     await query(`UPDATE "user" SET name = '바꾼 이름' WHERE id = $1`, [leaver.userId])
     const byType = async () => new Map((await items(fx.owner, target)).map((i) => [i.type, i.actor]))
-    assert.deepEqual((await byType()).get('block.updated'), { id: leaver.userId, name: '바꾼 이름', deleted: false }, '지금의 이름')
+    // viaApi — 앱(로그인 세션)에서 한 일이다(AC-4 · 개인 토큰이면 참)
+    assert.deepEqual((await byType()).get('block.updated'), { id: leaver.userId, name: '바꾼 이름', deleted: false, viaApi: false }, '지금의 이름')
     assert.equal((await byType()).get('property.updated'), null, '행위자가 없으면 null')
 
     await query(`UPDATE "user" SET deleted_at = now() WHERE id = $1`, [leaver.userId])
-    assert.deepEqual((await byType()).get('block.updated'), { id: leaver.userId, name: '', deleted: true })
+    assert.deepEqual((await byType()).get('block.updated'), { id: leaver.userId, name: '', deleted: true, viaApi: false })
   })
 })
 

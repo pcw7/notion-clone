@@ -150,16 +150,18 @@ export async function recordVersion(
     `SELECT through_seq FROM page_version WHERE page_id = $1 AND through_seq < $2 ORDER BY through_seq DESC LIMIT 1`,
     [pageId, seq],
   )
-  // 앞 버전 뒤부터 여기까지 고친 사람 — 시스템 · 옮기기(actor 없음)는 빠진다.
-  const editors = await tx.query<{ actor_id: string }>(
-    `SELECT DISTINCT actor_id FROM doc_update
-      WHERE page_id = $1 AND seq > $2 AND seq <= $3 AND actor_id IS NOT NULL`,
+  // 앞 버전 뒤부터 여기까지 고친 사람 — 시스템 · 옮기기(actor 없음)는 빠진다. 그중 개인 토큰으로 쌓은 update 가 있는 사람은 "API 로"
+  // (AC-4 · `doc_update.via_api` — DB 가 채운 표지 · `api_editor_ids ⊆ editor_ids` 는 CHECK).
+  const editors = await tx.query<{ actor_id: string; via_api: boolean }>(
+    `SELECT actor_id, bool_or(via_api) AS via_api FROM doc_update
+      WHERE page_id = $1 AND seq > $2 AND seq <= $3 AND actor_id IS NOT NULL
+      GROUP BY actor_id`,
     [pageId, previous?.through_seq ?? '0', seq],
   )
   await tx.query(
-    `INSERT INTO page_version (id, page_id, state_ref, state_vector, byte_size, editor_ids, reason, restored_from, through_seq,
-                               created_at, expires_at)
-     SELECT $1, $2, $3, $4, $5, $6::uuid[], $7, $8, $9, u.created_at,
+    `INSERT INTO page_version (id, page_id, state_ref, state_vector, byte_size, editor_ids, api_editor_ids, reason, restored_from,
+                               through_seq, created_at, expires_at)
+     SELECT $1, $2, $3, $4, $5, $6::uuid[], $11::uuid[], $7, $8, $9, u.created_at,
             CASE WHEN $10::int IS NULL THEN 'infinity'::timestamptz ELSE u.created_at + make_interval(days => $10::int) END
        FROM doc_update u WHERE u.page_id = $2 AND u.seq = $9`,
     [
@@ -173,6 +175,7 @@ export async function recordVersion(
       input.restoredFrom,
       seq,
       days,
+      editors.filter((e) => e.via_api).map((e) => e.actor_id).sort(),
     ],
   )
 

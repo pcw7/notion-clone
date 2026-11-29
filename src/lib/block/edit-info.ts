@@ -10,6 +10,7 @@
  * 결정 포인트"* · 정본 §3.3 게스트 ⑦ 과 같은 규칙). 게스트에게는 "멤버" 로 적는다. 사람이 지워졌어도 id 는 남는다 — 이름을 못 찾으면 "알 수 없는 사람".
  */
 
+import { withViaApi } from '../api/via-api.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
@@ -84,8 +85,8 @@ export async function readBlockEditInfo(
     )
     if (page === null || !can(await effectiveCaps(tx, ctx, pageId), 'view')) return null
     if (!isUuid(blockId)) return { row: null }
-    const row = await tx.queryMaybe<{ last_edited_by: string | null; last_edited_at: Date }>(
-      `SELECT b.last_edited_by, b.last_edited_at
+    const row = await tx.queryMaybe<{ last_edited_by: string | null; last_edited_at: Date; last_edited_via_api: boolean }>(
+      `SELECT b.last_edited_by, b.last_edited_at, b.last_edited_via_api
          FROM block b
         WHERE b.id = $1 AND b.workspace_id = $2 AND b.type <> 'page' AND b.perm_scope_id = $4
           AND $3::uuid = ANY(b.ancestor_path)
@@ -100,5 +101,7 @@ export async function readBlockEditInfo(
   if (found === null) return { ok: false, reason: 'not_found' }
   if (found.row === null) return { ok: true, edited: null }
   const names = await editorNames(ctx, [found.row.last_edited_by])
-  return { ok: true, edited: { label: editorLabel(found.row.last_edited_by, names, canListMembers(ctx.role)), at: found.row.last_edited_at } }
+  // "API 로"(AC-4) — 개인 토큰으로 고친 블록은 그 사람의 이름 뒤에 길을 붙인다(DB 가 채운 표지)
+  const label = withViaApi(editorLabel(found.row.last_edited_by, names, canListMembers(ctx.role)), found.row.last_edited_via_api)
+  return { ok: true, edited: { label, at: found.row.last_edited_at } }
 }

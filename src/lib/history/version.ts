@@ -38,8 +38,11 @@ export type VersionSummary = {
   /** 담은 내용의 시각 — 마지막 편집 때(정본 ③). */
   readonly createdAt: string
   readonly reason: VersionReason
-  /** 이 버전의 구간에서 고친 사람(이름순). 옮긴 내용 · 시스템만 있으면 비어 있다. */
-  readonly editors: readonly { readonly id: string; readonly name: string }[]
+  /**
+   * 이 버전의 구간에서 고친 사람(이름순). 옮긴 내용 · 시스템만 있으면 비어 있다. `viaApi` — 그 구간에 그 사람이 개인 토큰으로 쌓은
+   * update 가 있다(AC-4 · `page_version.api_editor_ids`) — 화면은 이름 뒤에 "API 로" 를 붙인다.
+   */
+  readonly editors: readonly { readonly id: string; readonly name: string; readonly viaApi: boolean }[]
   /** 복원으로 만든 버전이면 그 대상(8d-3). */
   readonly restoredFrom: string | null
 }
@@ -66,6 +69,7 @@ type VersionRow = {
   created_at: Date
   reason: VersionReason
   editor_ids: string[]
+  api_editor_ids: string[]
   restored_from: string | null
 }
 
@@ -96,7 +100,7 @@ async function summaries(tx: Tx, rows: readonly VersionRow[]): Promise<VersionSu
     createdAt: r.created_at.toISOString(),
     reason: r.reason,
     editors: r.editor_ids
-      .map((id) => ({ id, name: names.get(id) ?? '' }))
+      .map((id) => ({ id, name: names.get(id) ?? '', viaApi: r.api_editor_ids.includes(id) }))
       .sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id)),
     restoredFrom: r.restored_from,
   }))
@@ -115,7 +119,7 @@ export async function listVersions(ctx: SessionContext, pageId: string): Promise
     // 세션을 열면 그 페이지를 잠그고 판정한다 — 쌓지 않는다(바꾼 것이 없다).
     await openBodyDoc(tx, ctx, pageId, { versionIntent: 'list' })
     const rows = await tx.query<VersionRow>(
-      `SELECT id, created_at, reason, editor_ids, restored_from FROM page_version
+      `SELECT id, created_at, reason, editor_ids, api_editor_ids, restored_from FROM page_version
         WHERE page_id = $1 AND expires_at > now()
         ORDER BY through_seq DESC
         LIMIT $2`,
@@ -133,7 +137,7 @@ export async function readVersion(ctx: SessionContext, pageId: string, versionId
     if (refused !== null) return { ok: false, reason: refused } as const
     if (!isUuid(versionId)) return { ok: false, reason: 'not_found' } as const
     const row = await tx.queryMaybe<VersionRow & { state_ref: string; expired: boolean }>(
-      `SELECT id, created_at, reason, editor_ids, restored_from, state_ref, expires_at <= now() AS expired
+      `SELECT id, created_at, reason, editor_ids, api_editor_ids, restored_from, state_ref, expires_at <= now() AS expired
          FROM page_version WHERE id = $1 AND page_id = $2`,
       [versionId, pageId],
     )

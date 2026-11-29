@@ -9,6 +9,7 @@
  */
 
 import { editorLabel, editorNames, formatEditStamp, formatEditStampRelative } from '@/lib/block/edit-info'
+import { withViaApi } from '@/lib/api/via-api'
 import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import { canListMembers } from '@/lib/workspace/list'
 import Link from '@/app/link'
@@ -390,11 +391,14 @@ export async function PageContentBase({
             {/* 편집 이력(ED-1 · F-11-15) — 노션의 "···" 맨 아래 · 이력이 아니라 최신 1건 */}
             <PageMenuDivider />
             <div data-testid="page-edit-info" className="flex flex-col gap-0.5 px-2 py-1.5 text-xs leading-snug text-neutral-400">
-              <span data-testid="page-edit-last" title={formatEditStamp(page.lastEditedAt, viewerTimeZone)}>
-                마지막 편집 {editorLabel(page.lastEditedBy, editNames, seesNames)} · {formatEditStampRelative(page.lastEditedAt, editNow, viewerTimeZone)}
+              {/* "API 로"(AC-4 · F-14-14) — 개인 토큰으로 한 일은 그 사람의 이름 뒤에 길을 붙인다 */}
+              <span data-testid="page-edit-last" data-via-api={page.lastEditedViaApi ? 'true' : undefined} title={formatEditStamp(page.lastEditedAt, viewerTimeZone)}>
+                마지막 편집 {withViaApi(editorLabel(page.lastEditedBy, editNames, seesNames), page.lastEditedViaApi)} ·{' '}
+                {formatEditStampRelative(page.lastEditedAt, editNow, viewerTimeZone)}
               </span>
-              <span data-testid="page-edit-created" title={formatEditStamp(page.createdAt, viewerTimeZone)}>
-                만든 사람 {editorLabel(page.createdBy, editNames, seesNames)} · {formatEditStampRelative(page.createdAt, editNow, viewerTimeZone)}
+              <span data-testid="page-edit-created" data-via-api={page.createdViaApi ? 'true' : undefined} title={formatEditStamp(page.createdAt, viewerTimeZone)}>
+                만든 사람 {withViaApi(editorLabel(page.createdBy, editNames, seesNames), page.createdViaApi)} ·{' '}
+                {formatEditStampRelative(page.createdAt, editNow, viewerTimeZone)}
               </span>
             </div>
           </PageMenu>

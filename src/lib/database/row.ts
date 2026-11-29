@@ -83,6 +83,7 @@ import { filterPrefill } from './filter-prefill.ts'
 import type { FilterNode } from './filter.ts'
 import { planShift } from './dependency-shift.ts'
 import { loadShiftContext } from './dependency-shift-db.ts'
+import { ROW_VIA_API_COLUMNS, viaApiFlagsOf } from './row-origin.ts'
 
 /** 한 번에 읽는 행 수. 뷰의 "더 보기"는 W8-b 다. */
 export const DEFAULT_ROW_LIMIT = 50
@@ -113,6 +114,9 @@ export type RowSummary = {
   readonly lastEditedAt: Date
   /** 마지막으로 고친 사람(PT-3 · `block.last_edited_by`). */
   readonly lastEditedBy: string | null
+  /** "API 로"(AC-4 · `row-origin.ts`) — 만든 · 마지막 편집이 개인 토큰으로 왔으면 참(참일 때만 싣는다). */
+  readonly createdViaApi?: true
+  readonly lastEditedViaApi?: true
   /** `block.version` [X-6]. 낙관적 잠금에 쓴다. */
   readonly version: string
   /** 종속 관계로 따라 옮겨진 행 id(TL-5 ⑤) — 쓰기 응답에만 있다. 없으면 옮긴 행이 없다. */
@@ -893,6 +897,8 @@ type RowRow = {
   created_by: string | null
   last_edited_at: Date
   last_edited_by: string | null
+  created_via_api?: boolean
+  last_edited_via_api?: boolean
   version: string
 }
 
@@ -919,6 +925,7 @@ function toRowSummary(row: RowRow): RowSummary {
     createdBy: row.created_by,
     lastEditedAt: row.last_edited_at,
     lastEditedBy: row.last_edited_by,
+    ...viaApiFlagsOf(row),
     version: row.version,
   }
 }
@@ -926,7 +933,7 @@ function toRowSummary(row: RowRow): RowSummary {
 export async function readRow(tx: Tx, rowId: string): Promise<RowSummary | null> {
   const row = await tx.queryMaybe<RowRow>(
     `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
-            p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version
+            p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_VIA_API_COLUMNS}
        FROM page p JOIN block b ON b.id = p.id
       WHERE p.id = $1`,
     [rowId],
@@ -964,7 +971,7 @@ export async function listRows(
 
     const rows = await tx.query<RowRow>(
       `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
-              p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version
+              p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_VIA_API_COLUMNS}
          FROM page p
          JOIN block b ON b.id = p.id
         WHERE p.data_source_id = $1

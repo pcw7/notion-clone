@@ -138,6 +138,9 @@ export type PageDetail = PageSummary & {
   /** 만든 사람 · 마지막으로 고친 사람의 id(ED-1 · F-11-15) — 이름은 보여 줄 수 있는 사람에게만 따로 찾는다(`edit-info.ts`). 없으면 null. */
   readonly createdBy: string | null
   readonly lastEditedBy: string | null
+  /** 만든 · 마지막 편집이 공개 API 의 개인 토큰으로 왔는가(AC-4 · 0159 — DB 가 채운다). 사람은 위의 id 그대로다. */
+  readonly createdViaApi: boolean
+  readonly lastEditedViaApi: boolean
   /** 루트→부모까지의 조상 페이지. breadcrumb 용. 루트 페이지면 빈 배열. */
   readonly ancestors: readonly BlockId[]
   readonly permScopeId: string
@@ -150,7 +153,7 @@ export type PageDetail = PageSummary & {
  */
 const PAGE_COLUMNS = `id, properties, format, parent_type, parent_id, order_key,
                       ancestor_path, perm_scope_id, owner_user_id, created_at, last_edited_at, version,
-                      created_by, last_edited_by`
+                      created_by, last_edited_by, created_via_api, last_edited_via_api`
 
 type PageRow = {
   id: string
@@ -167,6 +170,8 @@ type PageRow = {
   version: string
   created_by: string | null
   last_edited_by: string | null
+  created_via_api: boolean
+  last_edited_via_api: boolean
 }
 
 /** 페이지 하나의 상세 — 요약 + 커버 · 조상 · 스코프 · 버전. */
@@ -178,6 +183,8 @@ function toDetail(row: PageRow): PageDetail {
     appearance: pageAppearanceOfFormat(row.format),
     createdBy: row.created_by,
     lastEditedBy: row.last_edited_by,
+    createdViaApi: row.created_via_api === true,
+    lastEditedViaApi: row.last_edited_via_api === true,
     ancestors: row.ancestor_path.map(asBlockId),
     permScopeId: row.perm_scope_id,
     version: row.version,

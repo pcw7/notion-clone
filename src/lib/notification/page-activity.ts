@@ -32,6 +32,8 @@ export type PageActivityActor = {
   /** 지금의 이름. 탈퇴했으면 빈 글이다(`deleted`). */
   readonly name: string
   readonly deleted: boolean
+  /** 공개 API 의 개인 토큰으로 한 일인가(AC-4 · `activity_event.via_api` — DB 가 채운다). 사람은 위의 id 그대로다. */
+  readonly viaApi: boolean
 }
 
 export type PageActivityItem = {
@@ -56,6 +58,7 @@ type Row = {
   actor_id: string | null
   actor_name: string | null
   actor_deleted: boolean | null
+  via_api: boolean
   payload: Record<string, unknown>
 }
 
@@ -89,7 +92,7 @@ export async function listPageActivity(
     if (page === null || !can(await effectiveCaps(tx, ctx, pageId), 'view')) return { ok: false, reason: 'not_found' } as const
 
     const rows = await tx.query<Row>(
-      `SELECT e.id, e.type, e.created_at, e.payload, e.actor_id,
+      `SELECT e.id, e.type, e.created_at, e.payload, e.actor_id, e.via_api,
               (extract(epoch FROM e.created_at) * 1000000)::bigint::text AS at_micros,
               u.name AS actor_name, u.deleted_at IS NOT NULL AS actor_deleted
          FROM activity_event e
@@ -117,7 +120,7 @@ export async function listPageActivity(
           actor:
             r.actor_id === null
               ? null
-              : { id: r.actor_id, name: r.actor_deleted ? '' : (r.actor_name ?? ''), deleted: r.actor_deleted === true },
+              : { id: r.actor_id, name: r.actor_deleted ? '' : (r.actor_name ?? ''), deleted: r.actor_deleted === true, viaApi: r.via_api === true },
           movedTo: typeof to === 'string' ? (destinations.get(to) ?? null) : null,
         }
       }),

@@ -22,6 +22,7 @@ import { compileFilter, ParamBag, propertyIdsIn, type FilterNode } from './filte
 import { todayOrUtc } from './relative-date.ts'
 import { refreshDerivedValues } from './derived-values.ts'
 import { compileTree, queryRows, readPropertyTypes, toQueriedRow, type QueryPage, type QueriedRow, type RowRow } from './query.ts'
+import { ROW_VIA_API_COLUMNS } from './row-origin.ts'
 import { compileSearch } from './search.ts'
 import { restrictedRowsSql, rowsAccessForDataSource } from './row-access.ts'
 import { readableScopes } from '../permissions/effective.ts'
@@ -175,7 +176,7 @@ async function queryWindow(ctx: SessionContext, viewId: string, input: WindowInp
     const limitParam = params.bind(maxRows + 1)
     const rows = await tx.query<RowRow>(
       `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
-              p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version
+              p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_VIA_API_COLUMNS}
          FROM page p
          JOIN block b ON b.id = p.id
          JOIN page_property_value dv ON dv.page_id = p.id AND dv.property_id = ${dateParam} AND dv.date_start IS NOT NULL

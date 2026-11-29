@@ -7,6 +7,7 @@
  */
 
 import type { PoolClient, QueryResultRow } from 'pg'
+import { stampActor } from './actor.ts'
 import { getPool, logSql, perfSqlEnabled } from './pool.ts'
 
 /** 트랜잭션 안에서만 쓰는 실행기. 풀이 아니라 고정된 커넥션을 쓴다. */
@@ -131,11 +132,16 @@ function wrapClient(
 /**
  * 콜백이 정상 반환하면 COMMIT, 던지면 ROLLBACK 한다.
  * 커넥션은 어떤 경우에도 풀에 반납된다.
+ *
+ * **행위자를 적는다**(AC-4 · `actor.ts` `stampActor`) — 공개 API 의 토큰 범위(`asActorOf`) 안이면 `BEGIN` 바로 뒤에 `notion.actor_kind` ·
+ * `notion.actor_token` 을 트랜잭션 범위로 적는다. DB 가 사람 전용 표를 지키고 "API 로" 의 표지를 채운다(0159). 사람이면 적지 않는다.
+ * 명령은 아무것도 하지 않는다 — 쓰기 트랜잭션은 모두 여기서 열린다(트랜잭션 밖의 한 문장 쓰기는 `pool.ts` 가 같은 함수로 감싼다).
  */
 export async function withTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
   const client = await getPool().connect()
   try {
     await client.query('BEGIN')
+    await stampActor(client)
     const { tx, flushDeferred } = wrap(client)
     const result = await fn(tx)
     await flushDeferred()

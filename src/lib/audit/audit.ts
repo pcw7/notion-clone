@@ -140,9 +140,10 @@ export async function listWorkspaceAudit(
       setting_key: string | null
       value_before: unknown
       value_after: unknown
+      via_api: boolean
     }>(
       `SELECT id, event_type, occurred_at, actor_user_id, actor_name, actor_email, target_type, target_id, host(ip) AS ip, metadata,
-              setting_key, value_before, value_after
+              setting_key, value_before, value_after, actor_token_id IS NOT NULL AS via_api
          FROM audit_event
         WHERE workspace_id = $1 AND ($2::timestamptz IS NULL OR occurred_at < $2) AND ($3::text IS NULL OR event_type = $3)
         ORDER BY occurred_at DESC, id DESC
@@ -156,7 +157,7 @@ export async function listWorkspaceAudit(
       id: r.id,
       type: r.event_type,
       occurredAt: r.occurred_at.toISOString(),
-      actor: { userId: r.actor_user_id, name: r.actor_name, email: r.actor_email },
+      actor: { userId: r.actor_user_id, name: r.actor_name, email: r.actor_email, viaApi: r.via_api === true },
       target: r.target_type === null || r.target_id === null ? null : { type: r.target_type, id: r.target_id },
       ip: r.ip,
       metadata: r.metadata,

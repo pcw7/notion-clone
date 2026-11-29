@@ -4,6 +4,8 @@
  * F-11-01 *"각 항목은 날짜 · 시각 · 편집자"*. 시각은 그 버전이 담은 내용의 시각이다(`created_at` — 정본 §3.7 [보강] 버전 기록 ③).
  */
 
+import { withViaApi } from '../api/via-api.ts'
+
 /** 시각 — 오늘이면 "오늘 오후 3:12", 올해면 "10월 3일 오후 3:12", 아니면 "2025년 10월 3일 오후 3:12". `timeZone` 은 검사가 고정한다. */
 export function formatVersionTime(iso: string, now: Date = new Date(), timeZone?: string): string {
   const at = new Date(iso)
@@ -20,9 +22,12 @@ export function formatVersionTime(iso: string, now: Date = new Date(), timeZone?
 /** 이 이름보다 많으면 "외 N명"으로 접는다 — 목록의 한 줄이 넘치지 않게. */
 export const MAX_EDITOR_NAMES = 3
 
-/** 고친 사람 — "가 · 나 · 다 외 2명". 없으면(옮긴 내용 · 시스템) 빈 글이다. */
-export function formatEditors(editors: readonly { readonly name: string }[]): string {
-  const names = editors.map((e) => e.name || '이름 없음')
+/**
+ * 고친 사람 — "가 · 나 (API 로) · 다 외 2명". 없으면(옮긴 내용 · 시스템) 빈 글이다. 개인 토큰으로 고친 사람은 이름 뒤에 "API 로"(AC-4 ·
+ * F-14-14 — 같은 사람이다 · 길만 붙인다).
+ */
+export function formatEditors(editors: readonly { readonly name: string; readonly viaApi?: boolean }[]): string {
+  const names = editors.map((e) => withViaApi(e.name || '이름 없음', e.viaApi))
   if (names.length <= MAX_EDITOR_NAMES) return names.join(' · ')
   return `${names.slice(0, MAX_EDITOR_NAMES).join(' · ')} 외 ${names.length - MAX_EDITOR_NAMES}명`
 }

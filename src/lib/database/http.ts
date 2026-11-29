@@ -292,6 +292,9 @@ export type RowJson = {
   readonly createdBy: string | null
   readonly lastEditedAt: string
   readonly lastEditedBy: string | null
+  /** "API 로"(AC-4) — 만든 · 마지막 편집이 개인 토큰으로 왔으면 참(참일 때만 싣는다 · `row-origin.ts`). */
+  readonly createdViaApi?: true
+  readonly lastEditedViaApi?: true
   readonly version: string
   /** 하위 항목 트리의 맞춤(H-1 · P-1)이 걸린 읽기에서만 — 맥락 행인가 · 아래에 맞은 행이 있는가. 쓰기 응답에는 없다. */
   readonly treeMatch?: TreeMatch
@@ -308,6 +311,8 @@ export function rowJson(row: {
   readonly createdBy: string | null
   readonly lastEditedAt: Date
   readonly lastEditedBy: string | null
+  readonly createdViaApi?: true
+  readonly lastEditedViaApi?: true
   readonly version: string
   readonly treeMatch?: TreeMatch
 }): RowJson {
@@ -321,6 +326,8 @@ export function rowJson(row: {
     createdBy: row.createdBy,
     lastEditedAt: row.lastEditedAt.toISOString(),
     lastEditedBy: row.lastEditedBy,
+    ...(row.createdViaApi === true ? { createdViaApi: true } : {}),
+    ...(row.lastEditedViaApi === true ? { lastEditedViaApi: true } : {}),
     version: row.version,
     ...(row.treeMatch === undefined ? {} : { treeMatch: row.treeMatch }),
   }
