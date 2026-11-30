@@ -25,6 +25,8 @@
  *      단계 — 1단계 · `change-log.ts` · 그 아래의 커서는 델타 대신 reset)
  *   ⑬ 지운 속성의 조건을 뺀 알림 — `VIEW_NOTICE_DAYS`(30)일이 지나면 지운다(본 사람 표는 FK CASCADE · RT-3 · 정본 §3.6 [보강 RT-3] ③ —
  *      화면은 그보다 오래된 것을 이미 띄우지 않는다)
+ *   ⑭ 조회 분석의 원본 — 조회(`page_view`) · 편집 수(`page_edit`) · 검색(`search_query`)은 `ANALYTICS_RETENTION_DAYS`(365)일이 지나면 지운다
+ *      (VA-5 · 정본 §3.8 [보강 VA-0] ⑨ · [VA-5] ⑤ — 워크스페이스 분석이 고를 수 있는 가장 긴 기간과 같다 · 표마다 한 판 `RETENTION_BATCH` 행)
  *
  * 감사 기록(`audit_event`)은 지우지 않는다(F-11-12). 기간은 코드 상수다 — 관리자 화면은 없다(노션에도 없다).
  */
@@ -49,6 +51,8 @@ export const WEBHOOK_DELIVERY_DAYS = 7
 export const AUTOMATION_RUN_CAP = 50
 /** 한 판에 종류마다 지우는 수 — 꽉 차면 스케줄러가 곧 다시 부른다. */
 export const RETENTION_BATCH = 5000
+/** 조회 · 편집 수 · 검색을 남기는 날(⑭) — 워크스페이스 분석의 가장 긴 기간(1년 · `ANALYTICS_MAX_DAYS`)과 같다. 그보다 하루라도 젊은 행은 남는다. */
+export const ANALYTICS_RETENTION_DAYS = 365
 
 const DAY = 86_400_000
 
@@ -70,6 +74,10 @@ export type RetentionResult = {
   readonly changeLog: number
   /** 지운 뷰 알림(⑬). */
   readonly viewNotices: number
+  /** 지운 조회 · 편집 수 · 검색(⑭). */
+  readonly pageViews: number
+  readonly pageEdits: number
+  readonly searchQueries: number
   /** 그 해마다 파티션이 어떻게 됐나 — `created` · `exists` · `blocked`. */
   readonly partitions: Readonly<Record<number, string>>
   /** 한 종류라도 한 판이 꽉 찼다 — 더 남았을 수 있다. */
@@ -260,6 +268,23 @@ export async function runDataRetention(
     [new Date(now.getTime() - VIEW_NOTICE_DAYS * DAY), batch, ws],
   )
 
+  // ⑭ 조회 분석의 원본 — 365일이 지난 조회 · 편집 수 · 검색. 표마다 한 판(시각의 칸 · 워크스페이스 범위만 다르다)
+  const analyticsCutoff = new Date(now.getTime() - ANALYTICS_RETENTION_DAYS * DAY)
+  const expire = (table: 'page_view' | 'page_edit' | 'search_query', column: 'viewed_at' | 'edited_at' | 'searched_at') =>
+    query<{ id: string }>(
+      `DELETE FROM ${table} t USING (
+         SELECT id FROM ${table}
+          WHERE ${column} < $1
+            AND ($3::uuid[] IS NULL OR workspace_id = ANY($3::uuid[]))
+          LIMIT $2) old
+       WHERE t.id = old.id
+       RETURNING t.id`,
+      [analyticsCutoff, batch, ws],
+    )
+  const pageViews = await expire('page_view', 'viewed_at')
+  const pageEdits = await expire('page_edit', 'edited_at')
+  const searchQueries = await expire('search_query', 'searched_at')
+
   // ⑤ 파티션 — 올해 · 다음 해(UTC). 검사는 끈다(위 `options.partitions`)
   const partitions: Record<number, string> = {}
   if (options.partitions !== false) {
@@ -281,6 +306,9 @@ export async function runDataRetention(
     apiWebhookSubscriptions.length,
     changeLog,
     viewNotices.length,
+    pageViews.length,
+    pageEdits.length,
+    searchQueries.length,
   ]
   return {
     processedNotifications: processed.length,
@@ -295,6 +323,9 @@ export async function runDataRetention(
     apiWebhookSubscriptions: apiWebhookSubscriptions.length,
     changeLog,
     viewNotices: viewNotices.length,
+    pageViews: pageViews.length,
+    pageEdits: pageEdits.length,
+    searchQueries: searchQueries.length,
     partitions,
     more: counts.some((n) => n === batch),
   }

@@ -296,7 +296,7 @@ describe('④ 문', () => {
       assert.equal(panel, tabs.includes('content'))
       assert.equal(tabs.includes('members'), (await readWorkspaceMembers(ctx, MONTH)).ok, `${ctx.role} — 멤버 탭과 읽기가 다르다`)
     }
-    assert.deepEqual(workspaceAnalyticsTabs(owner.ctx), ['members', 'content'])
+    assert.deepEqual(workspaceAnalyticsTabs(owner.ctx), ['members', 'content', 'ai', 'search']) // [VA-5] — AI · 검색은 소유자만
     assert.deepEqual(workspaceAnalyticsTabs(ann.ctx), ['content'])
     assert.deepEqual(workspaceAnalyticsTabs(guest.ctx), [])
 

@@ -141,6 +141,12 @@ const UNTITLED = '제목 없음'
 const DEBOUNCE_MS = 200
 
 /**
+ * 검색 기록(VA-5 · 정본 §3.8 [보강 VA-0] [VA-5] ①) — 결과가 선 말이 이만큼 그대로면 검색 하나다(글자마다 가는 질의는 세지 않는다). 그 전에
+ * 결과를 열면 그때 하나와 열기 하나. 한 번 연 검색창에서 같은 말은 같은 id(서버가 한 행으로 받는다 — 정렬 · 필터를 바꿔도 하나).
+ */
+const SEARCH_SETTLE_MS = 1500
+
+/**
  * 질의의 결과.
  *
  * **"이동 모드(최근 방문)"가 이 합집합에 없다.** 그것은 저장할 상태가 아니라
@@ -312,7 +318,31 @@ export function SearchOverlay({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [currentPageId, copyPageLink])
 
+  // 검색 기록(VA-5) — 이 검색창에서 찾은 말마다 id. 닫으면 비운다(다시 열어 찾은 같은 말은 새 검색이다)
+  const searchLog = useRef(new Map<string, string>())
+  const logSearch = useCallback(
+    (raw: string, opened: boolean) => {
+      const q = raw.trim()
+      if (q.length < 2) return
+      const id = searchLog.current.get(q) ?? crypto.randomUUID()
+      searchLog.current.set(q, id)
+      void fetch(`/api/workspaces/${workspaceId}/search/log`, {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, q, opened }),
+      }).catch(() => undefined)
+    },
+    [workspaceId],
+  )
+  useEffect(() => {
+    if (!open || result?.kind !== 'results') return
+    const timer = setTimeout(() => logSearch(query, false), SEARCH_SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [open, result, query, logSearch])
+
   const close = useCallback(() => {
+    searchLog.current.clear()
     setOpen(false)
     setPicker(null)
     setQuery('')
@@ -425,12 +455,14 @@ export function SearchOverlay({
   // ── 열려 있는 동안의 키 ─────────────────────────────────────────────
   const openRow = useCallback(
     (row: SearchHitRow) => {
+      // 검색에서 연 결과(VA-5) — 닫기가 기록의 id 를 비우므로 그 앞에
+      if (searching) logSearch(query, true)
       // 닫기가 포커스를 되돌리므로 이동보다 먼저 부른다 — 순서를 바꾸면
       // 새 페이지가 마운트된 뒤에 옛 요소로 포커스를 주려다 아무 일도 안 된다.
       close()
       router.push(rowHref(workspaceId, row))
     },
-    [close, router, workspaceId],
+    [close, router, workspaceId, searching, query, logSearch],
   )
 
   /**
@@ -839,8 +871,11 @@ export function SearchOverlay({
                     // 호버가 따로 보이면 Enter 가 어디로 갈지 알 수 없다.
                     onMouseEnter={() => setIndex(actions.length + i)}
                     onClick={(event) => {
-                      // `cmd+click`(새 탭)은 브라우저에게 맡긴다(F-07-01).
-                      if (event.metaKey || event.ctrlKey || event.shiftKey) return
+                      // `cmd+click`(새 탭)은 브라우저에게 맡긴다(F-07-01) — 결과를 연 것이다(VA-5).
+                      if (event.metaKey || event.ctrlKey || event.shiftKey) {
+                        if (searching) logSearch(query, true)
+                        return
+                      }
                       event.preventDefault()
                       openRow(row)
                     }}

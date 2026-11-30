@@ -28,19 +28,20 @@ import { analyticsRangeIn, isAnalyticsOptions, type AnalyticsOptions, type Analy
 /** 처음 기간 — 노션의 멤버 그래프(지난 90일)와 같다. 화면은 30 · 90일 · 1년을 고른다. */
 export const WORKSPACE_ANALYTICS_DEFAULT_DAYS = 90
 
-/** 워크스페이스 분석의 탭 — 화면의 차례이기도 하다(멤버 → 콘텐츠 · VA-5 가 검색 · AI 를 더한다). */
-export const WORKSPACE_ANALYTICS_TABS = ['members', 'content'] as const
+/** 워크스페이스 분석의 탭 — 화면의 차례이기도 하다(노션의 Members → Content → AI → Search · [VA-5] 가 AI · 검색을 더했다). */
+export const WORKSPACE_ANALYTICS_TABS = ['members', 'content', 'ai', 'search'] as const
 export type WorkspaceAnalyticsTab = (typeof WORKSPACE_ANALYTICS_TABS)[number]
 
 /**
- * 이 사람이 열 수 있는 탭 — **로그인 세션만**(API 토큰 · 위임은 하나도 없다). 멤버 탭은 소유자(VA-3 — 사람마다의 합은 페이지 권한으로 거를
- * 수 없다) · 콘텐츠 탭은 멤버급 넷(`isMemberRole` — 소유자 · 멤버 관리자 · 멤버 · 제한된 멤버 · [VA-4] — 볼 수 있는 페이지만 서므로 넓힐 수
- * 있다). **게스트는 없다** — 노션의 "소유자가 아닌 멤버" 이고 게스트는 워크스페이스의 멤버가 아니다(공유받은 페이지의 손님). 역할 이름으로
- * 묻는다(레벨을 견주지 않는다). 설정의 패널이 서는지 · 어느 탭이 서는지 · 읽기의 문이 모두 이 함수다.
+ * 이 사람이 열 수 있는 탭 — **로그인 세션만**(API 토큰 · 위임은 하나도 없다). 멤버 · AI · 검색 탭은 소유자(VA-3 · [VA-5] — 사람마다의 합 ·
+ * 워크스페이스 전체의 검색어는 페이지 권한으로 거를 수 없다) · 콘텐츠 탭은 멤버급 넷(`isMemberRole` — 소유자 · 멤버 관리자 · 멤버 · 제한된
+ * 멤버 · [VA-4] — 볼 수 있는 페이지만 서므로 넓힐 수 있다). **게스트는 없다** — 노션의 "소유자가 아닌 멤버" 이고 게스트는 워크스페이스의
+ * 멤버가 아니다(공유받은 페이지의 손님). 역할 이름으로 묻는다(레벨을 견주지 않는다). 설정의 패널이 서는지 · 어느 탭이 서는지 · 읽기의 문이
+ * 모두 이 함수다.
  */
 export function workspaceAnalyticsTabs(ctx: SessionContext): WorkspaceAnalyticsTab[] {
   if (!isLoginSession(ctx) || !isMemberRole(ctx.role)) return []
-  return ctx.role === 'owner' ? ['members', 'content'] : ['content']
+  return ctx.role === 'owner' ? [...WORKSPACE_ANALYTICS_TABS] : ['content']
 }
 
 /** 이 탭을 열 수 있는가(기본은 멤버 탭 — VA-3 의 판정 그대로). */

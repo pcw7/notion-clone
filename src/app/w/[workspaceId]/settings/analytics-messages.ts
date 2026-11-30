@@ -101,5 +101,24 @@ export const PLAN_REQUIRED = '워크스페이스 분석은 엔터프라이즈 �
 
 /** 읽기 · CSV 의 주소 — 기간 · 보는 사람의 시간대. */
 export function membersUrl(workspaceId: string, days: number, timeZone: string, csv = false): string {
-  return `/api/workspaces/${workspaceId}/analytics/members${csv ? '/csv' : ''}?days=${days}&tz=${encodeURIComponent(timeZone)}`
+  return tabUrl(workspaceId, 'members', days, timeZone, csv)
+}
+
+/** 탭마다의 읽기 · CSV 주소([VA-5] — 멤버 · 검색 · AI 가 같은 모양 · 콘텐츠 탭은 조건이 더 있어 `contentUrl`). */
+export function tabUrl(workspaceId: string, tab: 'members' | 'search' | 'ai', days: number, timeZone: string, csv = false): string {
+  return `/api/workspaces/${workspaceId}/analytics/${tab}${csv ? '/csv' : ''}?days=${days}&tz=${encodeURIComponent(timeZone)}`
+}
+
+// ── 검색 · AI 탭([VA-5]) ──────────────────────────────────────────────
+
+/** 검색 탭의 기준 — 노션의 *"more than 1 user and more than once"* 를 우리 말로(읽기의 HAVING 과 같은 뜻). */
+export const SEARCH_THRESHOLD_NOTE =
+  '개인정보를 지키려고 두 사람 이상이 각자 두 번 이상 찾은 검색어만 보입니다. 누가 찾았는지는 기록하지 않습니다.'
+
+/** 클릭률 — "33%". */
+export const percentLabel = (n: number): string => `${n}%`
+
+/** 그래프에서 고른 날의 한 줄 — "날짜 · AI 를 쓴 멤버 N명 · 작업 M회". */
+export function aiReadout(day: { readonly day: string; readonly active: number; readonly actions: number }, today: string): string {
+  return `${formatDay(day.day, today)} · AI 를 쓴 멤버 ${day.active}명 · 작업 ${day.actions}회`
 }
