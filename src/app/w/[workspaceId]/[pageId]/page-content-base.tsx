@@ -372,8 +372,9 @@ export async function PageContentBase({
             {/* AI 와 이 페이지 대화(AI-6 · F-10-17) — 볼 수 있는 사람 모두(게스트는 AI 를 쓰지 않는다) · 채팅 화면으로 가는 링크뿐 */}
             {aiEntry.state !== 'forbidden' && <AiChatMenuLink workspaceId={workspaceId} pageId={page.id} />}
             {history && <PageHistoryButton workspaceId={workspaceId} pageId={page.id} />}
-            {/* 업데이트(4d-3 · F-11-04) — 볼 수 있는 사람 모두 · 행도 */}
-            <PageUpdatesButton workspaceId={workspaceId} pageId={page.id} />
+            {/* 업데이트 및 분석(4d-3 · F-11-04 · VA-2) — 볼 수 있는 사람 모두 · 행도. 분석 탭은 고칠 수 있는 사람만 — 기록과 같은 문(`edit_content` ·
+                정본 §3.8 [보강 VA-0] ⑦)이라 그 판정을 그대로 쓴다(한 번 덜 묻는다 · 같음은 `page-view.db.test.ts` ⑥ 이 지킨다) */}
+            <PageUpdatesButton workspaceId={workspaceId} pageId={page.id} analytics={history} />
             {rowPage === null && <ExportButton workspaceId={workspaceId} rootId={page.id} />}
             {/* 오프라인으로 쓰기(OF-2 · F-12-04) — 이 기기에만 · 페이지만(데이터베이스는 OF-4) · 내려받을 수 있는 사람만(내보내기 정책) */}
             {rowPage === null && offlineAllowed && <OfflineToggle workspaceId={workspaceId} pageId={page.id} userId={ctx.userId} />}

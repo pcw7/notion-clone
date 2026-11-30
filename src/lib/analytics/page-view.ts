@@ -9,7 +9,7 @@
  *     방문자는 조직 · 워크스페이스 층만. API 토큰 · 위임(자동화)은 남기지 않는다(DB 의 `tg_human_only_actor` 가 토큰을 한 번 더 막는다).
  *   · 페이지마다 나만 끄기(⑤) — 볼 수 있는 사람이면 누구나 · 로그인 세션만.
  *   · 읽기(⑦ — VA-2 의 서버) — `edit_content` 가 있는 사람만(볼 수만 있으면 forbidden · 볼 수 없으면 not_found). 워크스페이스가 껐으면 조회는
- *     비운다(행은 남는다).
+ *     비운다(행은 남는다). [VA-2] 익명 방문자는 서로 다른 수(`anonymous`)로만 · 만든 · 고친 사람에 "API 로" 표지(AC-4).
  *
  * 기록은 곁가지다 — 실패해도 던지지 않는다(`recordVisit` 머리말과 같은 까닭: 기록이 빠지는 편이 화면이 안 열리는 것보다 낫다).
  */
@@ -176,6 +176,8 @@ export async function setPageViewHistory(ctx: SessionContext, pageId: string, re
 
 export type AnalyticsPerson = { readonly userId: string; readonly name: string; readonly avatarUrl: string | null }
 export type AnalyticsDay = { readonly day: string; readonly total: number; readonly unique: number }
+/** 만든 · 마지막으로 고친 한 번 — `viaApi` 는 개인 토큰으로 한 일(AC-4 · 화면이 이름 뒤에 "API 로"). */
+export type AnalyticsStamp = { readonly by: AnalyticsPerson | null; readonly at: string; readonly viaApi: boolean }
 
 export type PageAnalytics = {
   /** 워크스페이스가 조회 분석을 켰는가 — 껐으면 조회(날 · 합 · 조회자)는 비어 있다(⑦ — 행은 남는다). */
@@ -188,12 +190,20 @@ export type PageAnalytics = {
   readonly total: number
   /** 기간 전체의 서로 다른 사람 · 방문자 — 날의 고유를 더한 것이 아니다. */
   readonly unique: number
+  /**
+   * [VA-2] 기간 안의 서로 다른 익명 방문자(공개 화면 — ⑧) — **수로만** 준다(목록에 한 명씩 세우지 않는다). `unique` 의 부분이라
+   * 본 사람의 수는 `unique - anonymous` 다(사람 · 방문자의 열쇠는 겹치지 않는다 — uuid 와 64자 hex).
+   */
+  readonly anonymous: number
   /** 기간 안에 본 사람(익명 방문자는 수에만) — 마지막 시각의 최근순. */
   readonly viewers: readonly (AnalyticsPerson & { readonly lastViewedAt: string; readonly views: number })[]
-  readonly created: { readonly by: AnalyticsPerson | null; readonly at: string }
-  readonly lastEdited: { readonly by: AnalyticsPerson | null; readonly at: string }
-  /** 기간 안에 고친 사람(보관 중인 버전의 `editor_ids`) — 마지막으로 고친 때의 최근순. */
-  readonly editors: readonly (AnalyticsPerson & { readonly lastEditedAt: string })[]
+  readonly created: AnalyticsStamp
+  readonly lastEdited: AnalyticsStamp
+  /**
+   * 기간 안에 고친 사람(보관 중인 버전의 `editor_ids`) — 마지막으로 고친 때의 최근순. `viaApi` 는 그 사람이 마지막으로 든 버전에서 API 로
+   * 고쳤는가(`api_editor_ids` — AC-4).
+   */
+  readonly editors: readonly (AnalyticsPerson & { readonly lastEditedAt: string; readonly viaApi: boolean })[]
   /** 이 페이지에서 내 조회 기록 상태(VA-2 의 "내 조회 기록"). */
   readonly mine: ViewHistoryState
 }
@@ -271,6 +281,8 @@ export async function readPageAnalytics(ctx: SessionContext, pageId: string, opt
     const page = await tx.queryOne<{
       created_at: Date
       last_edited_at: Date
+      created_via_api: boolean
+      last_edited_via_api: boolean
       c_id: string | null
       c_name: string | null
       c_avatar: string | null
@@ -278,7 +290,7 @@ export async function readPageAnalytics(ctx: SessionContext, pageId: string, opt
       e_name: string | null
       e_avatar: string | null
     }>(
-      `SELECT b.created_at, b.last_edited_at,
+      `SELECT b.created_at, b.last_edited_at, b.created_via_api, b.last_edited_via_api,
               c.id AS c_id, c.name AS c_name, c.avatar_url AS c_avatar,
               e.id AS e_id, e.name AS e_name, e.avatar_url AS e_avatar
          FROM block b
@@ -287,29 +299,39 @@ export async function readPageAnalytics(ctx: SessionContext, pageId: string, opt
         WHERE b.id = $1`,
       [pageId],
     )
-    const editors = await tx.query<PersonRow & { last_edited_at: Date }>(
-      `SELECT e.id AS user_id, u.name, u.avatar_url, max(v.created_at) AS last_edited_at
-         FROM page_version v
-        CROSS JOIN LATERAL unnest(v.editor_ids) AS e(id)
-         JOIN "user" u ON u.id = e.id
-        WHERE v.page_id = $1 AND v.created_at >= $2 AND v.expires_at > now()
-        GROUP BY e.id, u.name, u.avatar_url
-        ORDER BY last_edited_at DESC, e.id
+    // 사람마다 그 사람이 든 마지막 버전 하나(DISTINCT ON) — 그 버전에서 API 로 고쳤는가가 "API 로" 표지다(AC-4)
+    const editors = await tx.query<PersonRow & { last_edited_at: Date; via_api: boolean }>(
+      `SELECT x.user_id, x.name, x.avatar_url, x.last_edited_at, x.via_api
+         FROM (
+           SELECT DISTINCT ON (e.id) e.id AS user_id, u.name, u.avatar_url, v.created_at AS last_edited_at,
+                  (e.id = ANY (v.api_editor_ids)) AS via_api
+             FROM page_version v
+            CROSS JOIN LATERAL unnest(v.editor_ids) AS e(id)
+             JOIN "user" u ON u.id = e.id
+            WHERE v.page_id = $1 AND v.created_at >= $2 AND v.expires_at > now()
+            ORDER BY e.id, v.created_at DESC, v.through_seq DESC
+         ) x
+        ORDER BY x.last_edited_at DESC, x.user_id
         LIMIT $3`,
       [pageId, bounds.start_at, ANALYTICS_LIST_LIMIT],
     )
     const mine = await historyStateIn(tx, ctx, pageId)
+    const stamp = (id: string | null, name: string | null, avatar: string | null, at: Date, viaApi: boolean): AnalyticsStamp => ({
+      by: id === null ? null : personOf({ user_id: id, name: name ?? '', avatar_url: avatar }),
+      at: at.toISOString(),
+      viaApi: viaApi === true,
+    })
     const base = {
       range,
-      created: { by: page.c_id === null ? null : personOf({ user_id: page.c_id, name: page.c_name ?? '', avatar_url: page.c_avatar }), at: page.created_at.toISOString() },
-      lastEdited: { by: page.e_id === null ? null : personOf({ user_id: page.e_id, name: page.e_name ?? '', avatar_url: page.e_avatar }), at: page.last_edited_at.toISOString() },
-      editors: editors.map((row) => ({ ...personOf(row), lastEditedAt: row.last_edited_at.toISOString() })),
+      created: stamp(page.c_id, page.c_name, page.c_avatar, page.created_at, page.created_via_api),
+      lastEdited: stamp(page.e_id, page.e_name, page.e_avatar, page.last_edited_at, page.last_edited_via_api),
+      editors: editors.map((row) => ({ ...personOf(row), lastEditedAt: row.last_edited_at.toISOString(), viaApi: row.via_api === true })),
       mine,
     }
 
     // 워크스페이스가 껐으면 조회는 비운다 — "Save and display"(④ · 행은 남아 다시 켜면 돌아온다)
     const enabled = (await tx.queryOne<{ enabled: boolean }>(`SELECT analytics_enabled AS enabled FROM workspace WHERE id = $1`, [ctx.workspaceId])).enabled
-    if (!enabled) return { ok: true, value: { enabled: false, days: [], total: 0, unique: 0, viewers: [], ...base } }
+    if (!enabled) return { ok: true, value: { enabled: false, days: [], total: 0, unique: 0, anonymous: 0, viewers: [], ...base } }
 
     const dayRows = await tx.query<{ day: string; total: number; uniq: number }>(
       `SELECT to_char(g.day, 'YYYY-MM-DD') AS day, count(v.who)::int AS total, count(DISTINCT v.who)::int AS uniq
@@ -323,8 +345,10 @@ export async function readPageAnalytics(ctx: SessionContext, pageId: string, opt
         ORDER BY g.day`,
       [pageId, bounds.from_day, bounds.to_day, timeZone, bounds.start_at],
     )
-    const sums = await tx.queryOne<{ total: number; uniq: number }>(
-      `SELECT count(*)::int AS total, count(DISTINCT coalesce(user_id::text, visitor_hash))::int AS uniq
+    // 익명 방문자는 수로만(VA-2) — 서로 다른 해시의 수 · 한 명씩 세우지 않는다(아래 조회자 목록은 사람만)
+    const sums = await tx.queryOne<{ total: number; uniq: number; anon: number }>(
+      `SELECT count(*)::int AS total, count(DISTINCT coalesce(user_id::text, visitor_hash))::int AS uniq,
+              count(DISTINCT visitor_hash)::int AS anon
          FROM page_view
         WHERE page_id = $1 AND viewed_at >= $2`,
       [pageId, bounds.start_at],
@@ -346,6 +370,7 @@ export async function readPageAnalytics(ctx: SessionContext, pageId: string, opt
         days: dayRows.map((row) => ({ day: row.day, total: row.total, unique: row.uniq })),
         total: sums.total,
         unique: sums.uniq,
+        anonymous: sums.anon,
         viewers: viewers.map((row) => ({ ...personOf(row), lastViewedAt: row.last_viewed_at.toISOString(), views: row.views })),
         ...base,
       },
