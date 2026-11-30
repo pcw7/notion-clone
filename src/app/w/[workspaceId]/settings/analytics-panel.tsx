@@ -8,8 +8,8 @@
  *
  *   · 보는 사람 — 탭이 하나라도 있는 사람(패널이 서는지는 `settings/panels.ts` · 탭은 서버 부품이 준다 · 요금제는 서버 부품이 먼저 말했다).
  *     읽기는 서버가 다시 묻는다(403).
- *   · 탭 — 소유자는 멤버 · 콘텐츠, 게스트가 아닌 멤버는 콘텐츠 하나([VA-4] — `analytics-content.tsx` · 검색 · AI 는 VA-5 가 더한다).
- *     화살표 · Home · End 로 옮긴다.
+ *   · 탭 — 소유자는 멤버 · 콘텐츠 · AI · 검색, 게스트가 아닌 멤버는 콘텐츠 하나([VA-4] — `analytics-content.tsx` · [VA-5] — AI · 검색은
+ *     `analytics-search-ai.tsx`). 화살표 · Home · End 로 옮긴다.
  *   · 기간 — 30 · 90일 · 1년(처음 90일 — 서버의 기본과 같다). 날의 경계는 브라우저의 시간대. 다시 읽는 동안 앞의 그림을 흐리게 둔다.
  *   · 그래프 — 페이지 분석과 같은 부품(`app/day-chart.tsx` — 손으로 그린 SVG · 슬라이더 · 키보드) · 막대 = 그날 활동한 멤버.
  *   · 표 — 머리의 단추로 정렬(조회 · 편집 · 마지막 활동 — 같은 칸을 다시 누르면 뒤집는다 · `aria-sort`). 처음 차례는 서버의 차례 = CSV.
@@ -27,6 +27,7 @@ import { browserTimeZone } from '@/lib/analytics/time-zone'
 import { DayChart } from '@/app/day-chart'
 import { PersonAvatar } from '@/app/person-avatar'
 import { AnalyticsOff, ContentTab } from './analytics-content'
+import { AiTab, SearchTab } from './analytics-search-ai'
 import {
   activeReadout,
   ariaSort,
@@ -62,7 +63,7 @@ const SEGMENT_LABEL =
 const CELL = 'border-b border-neutral-100 py-1.5 pr-3 align-middle dark:border-neutral-800'
 const HEAD = 'border-b border-neutral-200 py-1 pr-3 text-left font-normal text-neutral-500 dark:border-neutral-700 dark:text-neutral-400'
 
-const TAB_LABEL: Readonly<Record<WorkspaceAnalyticsTab, string>> = { members: '멤버', content: '콘텐츠' }
+const TAB_LABEL: Readonly<Record<WorkspaceAnalyticsTab, string>> = { members: '멤버', content: '콘텐츠', ai: 'AI', search: '검색' }
 
 /**
  * 분석 절 — 탭 줄과 탭마다의 칸. `tabs` 는 서버가 이 사람에게 준 것(`workspaceAnalyticsTabs` — 소유자 멤버 · 콘텐츠 · 게스트가 아닌 멤버
@@ -128,7 +129,15 @@ export function AnalyticsPanel({ workspaceId, tabs }: { workspaceId: string; tab
             data-testid={`workspace-analytics-${t}`}
             className={`${tab === t ? 'flex' : 'hidden'} min-w-0 flex-col gap-4`}
           >
-            {t === 'members' ? <MembersTab id={`${id}-m`} workspaceId={workspaceId} /> : <ContentTab id={`${id}-c`} workspaceId={workspaceId} />}
+            {t === 'members' ? (
+              <MembersTab id={`${id}-m`} workspaceId={workspaceId} />
+            ) : t === 'content' ? (
+              <ContentTab id={`${id}-c`} workspaceId={workspaceId} />
+            ) : t === 'ai' ? (
+              <AiTab id={`${id}-a`} workspaceId={workspaceId} />
+            ) : (
+              <SearchTab id={`${id}-s`} workspaceId={workspaceId} />
+            )}
           </div>
         ) : null,
       )}

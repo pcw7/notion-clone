@@ -18,7 +18,7 @@
  *   · `trash_hard_delete` — `purged` 30일이 지난 묶음의 행을 지운다(4b-2 · F-11-06 · `block/trash-hard-delete.ts`)
  *   · `reminder_fire` — 때가 된 리마인더를 알림으로(4c-2 · F-11-10 · `notification/reminder-fire.ts`) — 늘 1분마다
  *   · `data_retention` — 읽은 알림 · 오래된 활동 이벤트 · 넘친 안 읽은 알림 · 넘친 최근 방문을 지우고 파티션을 미리 만든다(4d-1 · F-11-18 ·
- *     `notification/retention.ts`)
+ *     `notification/retention.ts`) · 365일이 지난 조회 · 편집 수 · 검색도(VA-5 · F-17-02 — 같은 잡 · 같은 한 판)
  *   · `webhook_deliver` — 모으는 창이 끝났거나 다시 보낼 때가 된 웹훅 묶음을 보낸다(4e-2 · F-11-19 · `notification/webhook-delivery.ts`) — 늘
  *     1분마다
  *   · `automation_dispatch` — 창(3초)이 끝난 DB automation 의 묶음을 판정해 실행한다(5b-2 · F-08-09 · `automation/dispatch.ts`) — 남았으면

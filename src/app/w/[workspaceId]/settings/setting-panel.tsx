@@ -167,7 +167,7 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
         return (
           <section data-testid="workspace-analytics-plan-required" className="mt-6 text-sm">
             <p>{PLAN_REQUIRED}</p>
-            <p className={NOTE}>조회 · 편집 기록은 요금제와 상관없이 쌓이고 있습니다 — 요금제를 바꾸면 지난 365일치를 볼 수 있습니다.</p>
+            <p className={NOTE}>조회 · 편집 · 검색 기록은 요금제와 상관없이 쌓이고 있습니다 — 요금제를 바꾸면 지난 365일치를 볼 수 있습니다.</p>
           </section>
         )
       }
