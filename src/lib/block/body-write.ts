@@ -37,6 +37,7 @@
 
 import type * as Y from 'yjs'
 
+import { recordPageEditIn } from '../analytics/page-edit.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import type { EditorChange } from '../collab/body-edit.ts'
 import {
@@ -459,8 +460,11 @@ export async function appendDocUpdate(
     // 멘션을 넣은 update 도 미루지 않는다 — 밀린 투영은 창의 **마지막** 참여자 세션으로 돌아(`projection-scheduler.ts`)
     // 멘션 알림의 행위자가 엉뚱한 사람이 된다. 곧바로 투영하면 이 참여자가 행위자다(§3.3-141).
     // 활동 — 사람이 본문을 고쳤다(4d-2 · 참여자의 update 만 · 같은 사람 · 같은 페이지 5분 안이면 접는다)
+    // 편집 수(VA-3) — 같은 자리 · 60초 창으로 접는다(활동의 5분과 따로)
     const recordEdit = async () => {
-      if (options.origin === 'editor') await recordCoalescedActivity(tx, ctx, { pageId, type: 'block.updated' })
+      if (options.origin !== 'editor') return
+      await recordCoalescedActivity(tx, ctx, { pageId, type: 'block.updated' })
+      await recordPageEditIn(tx, ctx, pageId)
     }
     if (options.projection === 'deferred' && !body.touchedPageRefs && !body.touchedMentions) {
       const commit = await body.appendWithoutProjection({ compactEvery: options.compactEvery })

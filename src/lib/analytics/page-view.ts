@@ -228,10 +228,13 @@ export function isTimeZoneName(value: string): boolean {
   }
 }
 
-/** 화면이 보낸 기간 · 시간대 — 없으면 기본(30일 · UTC) · 틀리면 null. */
-export function analyticsOptionsOf(raw: { readonly days?: string | null; readonly tz?: string | null }): AnalyticsOptions | null {
+/** 화면이 보낸 기간 · 시간대 — 없으면 기본(`defaultDays` — 페이지 분석 30일 · UTC) · 틀리면 null. */
+export function analyticsOptionsOf(
+  raw: { readonly days?: string | null; readonly tz?: string | null },
+  defaultDays: number = ANALYTICS_DEFAULT_DAYS,
+): AnalyticsOptions | null {
   const daysRaw = raw.days ?? null
-  const days = daysRaw === null || daysRaw === '' ? ANALYTICS_DEFAULT_DAYS : /^\d{1,3}$/.test(daysRaw) ? Number(daysRaw) : NaN
+  const days = daysRaw === null || daysRaw === '' ? defaultDays : /^\d{1,3}$/.test(daysRaw) ? Number(daysRaw) : NaN
   if (!Number.isInteger(days) || days < 1 || days > ANALYTICS_MAX_DAYS) return null
   const timeZone = raw.tz === null || raw.tz === undefined || raw.tz === '' ? 'UTC' : raw.tz
   return isTimeZoneName(timeZone) ? { days, timeZone } : null
@@ -254,29 +257,44 @@ async function readerGateIn(tx: Tx, ctx: SessionContext, pageId: string): Promis
 type PersonRow = { user_id: string; name: string; avatar_url: string | null }
 const personOf = (row: PersonRow): AnalyticsPerson => ({ userId: row.user_id, name: row.name, avatarUrl: row.avatar_url })
 
+/** 기간의 모양이 맞는가 — 1 ~ 365일 · IANA 시간대(DB 가 아는지는 `analyticsRangeIn` 이 본다). */
+export function isAnalyticsOptions(options: AnalyticsOptions): boolean {
+  return Number.isInteger(options.days) && options.days >= 1 && options.days <= ANALYTICS_MAX_DAYS && isTimeZoneName(options.timeZone)
+}
+
+export type AnalyticsRange = { readonly from: string; readonly to: string; readonly days: number; readonly timeZone: string }
+
+/**
+ * 날의 범위 — 보는 사람의 시간대로 오늘에서 days-1 날 전까지 · 시작 시각은 그 첫날 0시(그 시간대). DB 가 모르는 시간대면 null(부르는 쪽이
+ * `invalid_range`). 페이지 분석(⑦)과 워크스페이스 분석([VA-3])이 같은 경계를 쓴다.
+ */
+export async function analyticsRangeIn(tx: Tx, options: AnalyticsOptions): Promise<{ readonly range: AnalyticsRange; readonly startAt: Date } | null> {
+  const { timeZone, days } = options
+  if (timeZone !== 'UTC') {
+    const known = await tx.queryOne<{ known: boolean }>(`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1) AS known`, [timeZone])
+    if (!known.known) return null
+  }
+  const bounds = await tx.queryOne<{ from_day: string; to_day: string; start_at: Date }>(
+    `SELECT to_char(s.first_day, 'YYYY-MM-DD') AS from_day, to_char(t.today, 'YYYY-MM-DD') AS to_day,
+            (s.first_day::timestamp AT TIME ZONE $1) AS start_at
+       FROM (SELECT (now() AT TIME ZONE $1)::date AS today) t
+      CROSS JOIN LATERAL (SELECT t.today - ($2::int - 1) AS first_day) s`,
+    [timeZone, days],
+  )
+  return { range: { from: bounds.from_day, to: bounds.to_day, days, timeZone }, startAt: bounds.start_at }
+}
+
 /** 페이지 분석(⑦) — 날마다 총 · 고유 · 기간의 합 · 조회자 · 만든 · 고친 사람 · 내 기록 상태. 한 스냅샷에서 읽는다. */
 export async function readPageAnalytics(ctx: SessionContext, pageId: string, options: AnalyticsOptions): Promise<AnalyticsResult> {
-  if (!Number.isInteger(options.days) || options.days < 1 || options.days > ANALYTICS_MAX_DAYS || !isTimeZoneName(options.timeZone)) {
-    return { ok: false, reason: 'invalid_range' }
-  }
+  if (!isAnalyticsOptions(options)) return { ok: false, reason: 'invalid_range' }
   return withReadTransaction(async (tx): Promise<AnalyticsResult> => {
     const refused = await readerGateIn(tx, ctx, pageId)
     if (refused !== null) return { ok: false, reason: refused }
-    const { timeZone, days } = options
-    if (timeZone !== 'UTC') {
-      const known = await tx.queryOne<{ known: boolean }>(`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1) AS known`, [timeZone])
-      if (!known.known) return { ok: false, reason: 'invalid_range' }
-    }
-
-    // 날의 범위 — 보는 사람의 시간대로 오늘에서 days-1 날 전까지 · 시작 시각은 그 첫날 0시(그 시간대)
-    const bounds = await tx.queryOne<{ from_day: string; to_day: string; start_at: Date }>(
-      `SELECT to_char(s.first_day, 'YYYY-MM-DD') AS from_day, to_char(t.today, 'YYYY-MM-DD') AS to_day,
-              (s.first_day::timestamp AT TIME ZONE $1) AS start_at
-         FROM (SELECT (now() AT TIME ZONE $1)::date AS today) t
-        CROSS JOIN LATERAL (SELECT t.today - ($2::int - 1) AS first_day) s`,
-      [timeZone, days],
-    )
-    const range = { from: bounds.from_day, to: bounds.to_day, days, timeZone }
+    const { timeZone } = options
+    const window = await analyticsRangeIn(tx, options)
+    if (window === null) return { ok: false, reason: 'invalid_range' }
+    const { range } = window
+    const bounds = { from_day: range.from, to_day: range.to, start_at: window.startAt }
 
     const page = await tx.queryOne<{
       created_at: Date

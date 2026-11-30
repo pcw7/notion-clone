@@ -51,6 +51,8 @@ export const ENTITLEMENTS = {
   'ai.monthly_responses': 'limit',
   /** AI 응답 수 — 지난 6시간(AI-1) — Business 100 · Enterprise 300. 월 몫을 조인다(월이 0 이면 쓰이지 않는다). */
   'ai.window_responses': 'limit',
+  /** 워크스페이스 분석(설정 → 분석)을 읽을 수 있는가(F-17-02 · VA-3 — 정본 목록의 `workspace_analytics`) — Enterprise 만. 쌓는 것은 요금제와 무관하다. */
+  'analytics.workspace': 'boolean',
 } as const
 
 export type EntitlementKey = keyof typeof ENTITLEMENTS

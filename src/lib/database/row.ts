@@ -48,6 +48,7 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { recordPageEditIn } from '../analytics/page-edit.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import type { WorkspaceId } from '../ids.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
@@ -779,8 +780,9 @@ export async function updateCellsIn(
       // 템플릿은 항목이 아니다 — 담당 알림을 내지 않는다(R1)
       await notifyNewlyAssigned(tx, ctx, rowId, row.is_template ? [] : peopleCells, before)
       await bumpRow(tx, ctx, rowId)
-      // 활동 — 셀을 고쳤다(4d-2 · 같은 사람 · 같은 행 5분 안이면 접는다)
+      // 활동 — 셀을 고쳤다(4d-2 · 같은 사람 · 같은 행 5분 안이면 접는다) · 편집 수(VA-3 — 행 페이지의 편집 · 60초 창 · 위임은 빼고)
       await recordCoalescedActivity(tx, ctx, { pageId: rowId, type: 'property.updated' })
+      await recordPageEditIn(tx, ctx, rowId)
       // 웹훅 — 행의 속성 · 그 소스의 행이 바뀌었다(API-9 · 묶는다)
       await emitPropertiesChangedIn(tx, ctx, rowId, apiPropertyIdsOf(prepared.map((cell) => cell.propertyId), gate.titlePropertyId), {
         dataSourceId: row.data_source_id,

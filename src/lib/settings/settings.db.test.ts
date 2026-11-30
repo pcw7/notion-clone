@@ -147,7 +147,8 @@ describe('⑤ 패널', () => {
     // 이메일 주소(AC-1) — 누구나 · 보안 절의 맨 위 · 로그인한 기기(AC-3) — 누구나 · 2단계 인증 다음
     const mine = ['avatar', 'emails', 'password', 'mfa', 'devices', 'account-delete', 'accessibility', 'offline', 'api-tokens']
     // AI(AI-1) — 게스트가 아닌 사람 모두(스위치는 패널이 소유자에게만 세운다)
-    assert.deepEqual(ids(fx.owner), [...mine, 'members', 'invites', 'guests', 'groups', 'export', 'leave', 'delete', 'plan', 'emoji', 'site', 'ai', 'audit'])
+    // 워크스페이스 분석(VA-3) — 소유자만 · 감사 로그 앞
+    assert.deepEqual(ids(fx.owner), [...mine, 'members', 'invites', 'guests', 'groups', 'export', 'leave', 'delete', 'plan', 'emoji', 'site', 'ai', 'analytics', 'audit'])
     assert.deepEqual(ids(admin), [...mine, 'members', 'invites', 'guests', 'groups', 'leave', 'plan', 'emoji', 'ai'])
     assert.deepEqual(ids(member), [...mine, 'members', 'groups', 'leave', 'emoji', 'ai'])
     assert.deepEqual(ids(guest), mine)

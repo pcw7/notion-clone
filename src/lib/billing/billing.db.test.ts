@@ -161,6 +161,7 @@ test('★ ⑥ 개요 — 소유자 · 멤버 관리자만 · 가격 순 · 값�
     'ai.trial_responses': [20, 20, 0, 0],
     'ai.monthly_responses': [0, 0, 1000, 3000],
     'ai.window_responses': [0, 0, 100, 300],
+    'analytics.workspace': [false, false, false, true],
   })
   assert.equal(overview.usage.guests, 2, '활성 게스트 하나 + 대기 초대 하나')
 

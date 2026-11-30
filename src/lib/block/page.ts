@@ -24,6 +24,7 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { recordPageEditIn } from '../analytics/page-edit.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import type { BlockId } from '../ids.ts'
 import { asBlockId } from '../ids.ts'
@@ -746,8 +747,9 @@ export async function renamePageIn(
 
     const detail = toDetail(row)
     await indexPageTitle(tx, pageId, detail.plainTitle)
-    // 활동 — 제목도 사람이 친 글이다(4d-2 · 본문 편집과 같은 종류 · 같은 접기)
+    // 활동 — 제목도 사람이 친 글이다(4d-2 · 본문 편집과 같은 종류 · 같은 접기) · 편집 수(VA-3 — 60초 창)
     await recordCoalescedActivity(tx, ctx, { pageId, type: 'block.updated' })
+    await recordPageEditIn(tx, ctx, pageId)
     // 웹훅 — 제목은 페이지의 속성이다(API-9 · 노션의 `title`)
     await emitPropertiesChangedIn(tx, ctx, pageId, ['title'])
 

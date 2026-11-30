@@ -7,20 +7,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { chartShape, formatDay, PANEL_CHART } from '../../../../lib/analytics/chart.ts'
 import { ANALYTICS_DEFAULT_DAYS, analyticsOptionsOf, VIEW_GATE_LAYERS } from '../../../../lib/analytics/page-view.ts'
 import {
   anonymousLine,
-  barPath,
-  CHART_HEIGHT,
-  CHART_WIDTH,
-  chartShape,
   DEFAULT_RANGE_DAYS,
-  dayIndexAt,
   dayReadout,
-  formatDay,
   myHistoryNotice,
-  nextDayIndex,
-  niceMax,
+  pageChartPoints,
   peopleViewed,
   personLabel,
   RANGE_CHOICES,
@@ -44,57 +38,14 @@ test('★ 날짜 글자 — 오늘 · 올해는 월일 · 다른 해는 연도�
   assert.equal(dayReadout({ day: '2026-11-29', total: 0, unique: 0 }, '2026-11-30'), '11월 29일 · 조회 0 · 고유 0')
 })
 
-test('축의 위 끝 — 1 · 2 · 5 × 10ⁿ 으로 올린다 · 0 이면 1', () => {
-  assert.deepEqual([0, 1, 2, 3, 6, 10, 12, 99, 101, 4500].map(niceMax), [1, 1, 2, 5, 10, 10, 20, 100, 200, 5000])
-})
-
-test('★ 그래프의 모양 — 막대는 총 · 선은 고유 · 0 인 날은 막대가 없다 · 가장 큰 날이 위 끝 아래 · 7일은 24px 막대', () => {
-  const shape = chartShape(week([0, 1, 3, 0, 2, 5, 4], [0, 1, 2, 0, 2, 3, 4]))
+test('★ 그래프의 계열 — 막대는 총 · 선은 고유(모양 · 키는 `analytics/chart.test.ts` 가 지킨다)', () => {
+  const shape = chartShape(pageChartPoints(week([0, 1, 3, 0, 2, 5, 4], [0, 1, 2, 0, 2, 3, 4])))
   assert.equal(shape.max, 5)
-  assert.equal(shape.bars.length, 7)
   assert.equal(shape.bars[0]?.path, null, '0 인 날은 그리지 않는다')
-  assert.equal(shape.bars[3]?.path, null)
-  assert.ok(shape.bars.every((b, i) => i === 0 || i === 3 || b.path !== null))
-  // 막대의 굵기는 칸 - 2px 이되 24px 를 넘지 않는다 — 7일이면 칸이 41px 라 24
-  const width = (d: string | null) => {
-    const xs = [...(d ?? '').matchAll(/[MHQ]([\d.]+)/g)].map((m) => Number(m[1]))
-    return Math.max(...xs) - Math.min(...xs)
-  }
-  assert.equal(Math.round(width(shape.bars[5]?.path ?? null)), 24)
   // 고유 선은 칸의 가운데를 지난다 · 고유가 클수록 위(작은 y)
-  assert.ok(Math.abs((shape.bars[6]?.cx ?? 0) - (CHART_WIDTH - CHART_WIDTH / 14)) < 1e-9)
-  assert.ok((shape.bars[6]?.uniqueY ?? 0) < (shape.bars[1]?.uniqueY ?? 0))
-  assert.equal(shape.bars[0]?.uniqueY, CHART_HEIGHT, '0 은 바닥')
-  assert.equal(shape.uniqueLine.split(' ').length, 7)
-
-  // 1년 — 칸이 좁으면 칸의 3/4 · 조회 1 도 1.5px 는 선다
-  const year = chartShape(Array.from({ length: 365 }, (_, i) => ({ day: `d${i}`, total: i === 0 ? 1 : i === 364 ? 1000 : 0, unique: 0 })))
-  assert.equal(year.bars.length, 365)
-  assert.ok(year.bars[0]?.path?.includes(` ${CHART_HEIGHT - 1.5}H`) === true, year.bars[0]?.path ?? '')
-  assert.ok(year.slot < 1)
-})
-
-test('위만 둥근 막대 — 반지름 4 · 좁거나 낮으면 줄인다', () => {
-  assert.equal(barPath(0, 10, 8, 10), 'M0 10V4Q0 0 4 0H4Q8 0 8 4V10Z')
-  assert.equal(barPath(0, 10, 2, 10), 'M0 10V1Q0 0 1 0H1Q2 0 2 1V10Z', '굵기 2 면 반지름 1')
-  assert.equal(barPath(0, 10, 8, 1), 'M0 10V10Q0 9 1 9H7Q8 9 8 10V10Z', '높이 1 이면 반지름 1')
-})
-
-test('★ 가리킨 자리 · 키 — 칸 안 어디든 그날 · 화살표 하루 · Page 일주일 · Home/End 처음 · 오늘 · 끝에서 멈춘다', () => {
-  assert.equal(dayIndexAt(0, 7), 0)
-  assert.equal(dayIndexAt(0.999, 7), 6)
-  assert.equal(dayIndexAt(1.2, 7), 6, '오른쪽 밖은 마지막 날')
-  assert.equal(dayIndexAt(-0.1, 7), 0)
-  assert.equal(dayIndexAt(3 / 7 + 0.01, 7), 3)
-  assert.equal(nextDayIndex('ArrowLeft', 3, 7), 2)
-  assert.equal(nextDayIndex('ArrowRight', 3, 7), 4)
-  assert.equal(nextDayIndex('ArrowRight', 6, 7), 6, '오늘에서 멈춘다')
-  assert.equal(nextDayIndex('ArrowLeft', 0, 7), 0)
-  assert.equal(nextDayIndex('PageDown', 20, 30), 13)
-  assert.equal(nextDayIndex('PageUp', 25, 30), 29)
-  assert.equal(nextDayIndex('Home', 5, 30), 0)
-  assert.equal(nextDayIndex('End', 5, 30), 29)
-  assert.equal(nextDayIndex('Enter', 5, 30), null, '다른 키는 그래프가 먹지 않는다')
+  assert.ok((shape.bars[6]?.lineY ?? 0) < (shape.bars[1]?.lineY ?? 0))
+  assert.equal(shape.bars[0]?.lineY, PANEL_CHART.height, '0 은 바닥')
+  assert.equal(shape.line.split(' ').length, 7)
 })
 
 test('★ 내 조회가 남지 않는 까닭 — 어느 층인지 말한다 · 남으면 없다 · 분석 탭은 워크스페이스 층을 따로 말한다', () => {
