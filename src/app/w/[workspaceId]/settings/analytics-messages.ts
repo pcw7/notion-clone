@@ -28,21 +28,24 @@ export function rangeLabel(days: number): string {
 
 // ── 정렬 ──────────────────────────────────────────────────────────────
 
+/** 표의 정렬 하나 — 멤버 탭 · 콘텐츠 탭([VA-4])이 같은 규칙을 쓴다. */
+export type TableSort<K extends string> = { readonly key: K; readonly dir: 'desc' | 'asc' }
+
 export type MemberSortKey = 'views' | 'edits' | 'lastActive'
-export type MemberSort = { readonly key: MemberSortKey; readonly dir: 'desc' | 'asc' }
+export type MemberSort = TableSort<MemberSortKey>
 /** 처음 정렬 — 서버가 준 차례(페이지 조회가 많은 차례)와 같다. CSV 도 이 차례다. */
 export const DEFAULT_MEMBER_SORT: MemberSort = { key: 'views', dir: 'desc' }
 
 export const SORT_LABEL: Readonly<Record<MemberSortKey, string>> = { views: '페이지 조회', edits: '페이지 편집', lastActive: '마지막 활동' }
 
 /** 머리를 누르면 — 같은 칸이면 방향을 뒤집고 · 다른 칸이면 많은(최근) 것부터. */
-export function nextSort(current: MemberSort, key: MemberSortKey): MemberSort {
+export function nextSort<K extends string>(current: TableSort<K>, key: K): TableSort<K> {
   if (current.key === key) return { key, dir: current.dir === 'desc' ? 'asc' : 'desc' }
   return { key, dir: 'desc' }
 }
 
 /** 표의 `aria-sort` — 고른 칸만 방향이 있다. */
-export function ariaSort(sort: MemberSort, key: MemberSortKey): 'ascending' | 'descending' | 'none' {
+export function ariaSort<K extends string>(sort: TableSort<K>, key: K): 'ascending' | 'descending' | 'none' {
   if (sort.key !== key) return 'none'
   return sort.dir === 'desc' ? 'descending' : 'ascending'
 }
