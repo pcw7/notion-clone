@@ -4,8 +4,9 @@
  * 정본: 00-canonical-data-model.md §3.8 [보강 VA-0] [VA-3] — 노션 도움말 workspace-analytics(Settings → Analytics · Enterprise · Members 탭:
  *       지난 90일의 활동한 멤버 그래프 · 멤버마다 페이지 조회 · 페이지 편집 · 마지막 활동 · 조회 기록을 끈 멤버의 표지 · 가장 활발한 편집자 · CSV)
  *
- *   · 누가 — 워크스페이스 **소유자**의 로그인 세션만(노션은 소유자 · 분석 권한이 있는 관리자 — 우리에게 그 관리자 역할은 없다). API 토큰 ·
- *     위임은 거부한다(감사 로그 · 다른 소유자 설정과 같다 — `isLoginSession`). 소유자가 아니면 `forbidden`.
+ *   · 누가 — 멤버 탭은 워크스페이스 **소유자**의 로그인 세션만(노션은 소유자 · 분석 권한이 있는 관리자 — 우리에게 그 관리자 역할은 없다).
+ *     API 토큰 · 위임은 거부한다(감사 로그 · 다른 소유자 설정과 같다 — `isLoginSession`). 소유자가 아니면 `forbidden`. 콘텐츠 탭([VA-4] —
+ *     `workspace-content.ts`)은 게스트가 아닌 멤버에게도 연다(볼 수 있는 페이지만) — 탭마다의 판정은 `workspaceAnalyticsTabs` 하나다.
  *   · 요금제 — `analytics.workspace`(Enterprise 만 · 정본 목록의 `workspace_analytics`). 아니면 `plan_required` — 수집은 요금제와
  *     상관없이 쌓인다(올리면 지난 기록을 본다 · 보존 365일).
  *   · 수집이 꺼졌으면(`workspace.analytics_enabled = false`) **아무 수도 주지 않는다** — `enabled: false` 와 빈 목록(VA-0 ④ 의 "Save and
@@ -21,21 +22,46 @@
 import { isLoginSession, type SessionContext } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
+import { isMemberRole } from '../workspace/member-rules.ts'
 import { analyticsRangeIn, isAnalyticsOptions, type AnalyticsOptions, type AnalyticsRange } from './page-view.ts'
 
 /** 처음 기간 — 노션의 멤버 그래프(지난 90일)와 같다. 화면은 30 · 90일 · 1년을 고른다. */
 export const WORKSPACE_ANALYTICS_DEFAULT_DAYS = 90
 
-/** 워크스페이스 분석을 열 수 있는 사람인가 — 소유자의 로그인 세션. 설정의 패널이 서는지와 읽기가 같은 판정이다. */
-export function canReadWorkspaceAnalytics(ctx: SessionContext): boolean {
-  return ctx.role === 'owner' && isLoginSession(ctx)
+/** 워크스페이스 분석의 탭 — 화면의 차례이기도 하다(멤버 → 콘텐츠 · VA-5 가 검색 · AI 를 더한다). */
+export const WORKSPACE_ANALYTICS_TABS = ['members', 'content'] as const
+export type WorkspaceAnalyticsTab = (typeof WORKSPACE_ANALYTICS_TABS)[number]
+
+/**
+ * 이 사람이 열 수 있는 탭 — **로그인 세션만**(API 토큰 · 위임은 하나도 없다). 멤버 탭은 소유자(VA-3 — 사람마다의 합은 페이지 권한으로 거를
+ * 수 없다) · 콘텐츠 탭은 멤버급 넷(`isMemberRole` — 소유자 · 멤버 관리자 · 멤버 · 제한된 멤버 · [VA-4] — 볼 수 있는 페이지만 서므로 넓힐 수
+ * 있다). **게스트는 없다** — 노션의 "소유자가 아닌 멤버" 이고 게스트는 워크스페이스의 멤버가 아니다(공유받은 페이지의 손님). 역할 이름으로
+ * 묻는다(레벨을 견주지 않는다). 설정의 패널이 서는지 · 어느 탭이 서는지 · 읽기의 문이 모두 이 함수다.
+ */
+export function workspaceAnalyticsTabs(ctx: SessionContext): WorkspaceAnalyticsTab[] {
+  if (!isLoginSession(ctx) || !isMemberRole(ctx.role)) return []
+  return ctx.role === 'owner' ? ['members', 'content'] : ['content']
+}
+
+/** 이 탭을 열 수 있는가(기본은 멤버 탭 — VA-3 의 판정 그대로). */
+export function canReadWorkspaceAnalytics(ctx: SessionContext, tab: WorkspaceAnalyticsTab = 'members'): boolean {
+  return workspaceAnalyticsTabs(ctx).includes(tab)
+}
+
+/** 설정 → 분석 절이 서는가 — 탭이 하나라도 있다([VA-4] — 소유자가 아닌 멤버에게는 콘텐츠 탭 하나). */
+export function canOpenWorkspaceAnalytics(ctx: SessionContext): boolean {
+  return workspaceAnalyticsTabs(ctx).length > 0
 }
 
 export type WorkspaceAnalyticsGate = 'forbidden' | 'plan_required'
 
-/** 읽기의 문 — 사람 · 요금제. 둘 다 지나면 null. */
-export async function workspaceAnalyticsGate(ctx: SessionContext, db?: Pick<Tx, 'query'>): Promise<WorkspaceAnalyticsGate | null> {
-  if (!canReadWorkspaceAnalytics(ctx)) return 'forbidden'
+/** 읽기의 문 — 그 탭의 사람 · 요금제. 둘 다 지나면 null. */
+export async function workspaceAnalyticsGate(
+  ctx: SessionContext,
+  tab: WorkspaceAnalyticsTab,
+  db?: Pick<Tx, 'query'>,
+): Promise<WorkspaceAnalyticsGate | null> {
+  if (!canReadWorkspaceAnalytics(ctx, tab)) return 'forbidden'
   if (!(await entitlement(ctx.workspaceId, 'analytics.workspace', db))) return 'plan_required'
   return null
 }
@@ -92,7 +118,7 @@ type MemberRow = {
 export async function readWorkspaceMembers(ctx: SessionContext, options: AnalyticsOptions): Promise<WorkspaceMembersResult> {
   if (!isAnalyticsOptions(options)) return { ok: false, reason: 'invalid_range' }
   return withReadTransaction(async (tx): Promise<WorkspaceMembersResult> => {
-    const refused = await workspaceAnalyticsGate(ctx, tx)
+    const refused = await workspaceAnalyticsGate(ctx, 'members', tx)
     if (refused !== null) return { ok: false, reason: refused }
     const window = await analyticsRangeIn(tx, options)
     if (window === null) return { ok: false, reason: 'invalid_range' }

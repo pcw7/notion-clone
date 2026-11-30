@@ -10,7 +10,7 @@
  *   ② 멤버 탭의 수 — 조회(`page_view`) · 편집 · 마지막 활동(기간 밖이어도 남은 기록에서) · 날마다 활동한 멤버(같은 날 조회와 편집은 하나) ·
  *      기간 밖은 수에서 빠진다 · 게스트 · 나간 멤버는 빠진다 · 처음 차례는 조회가 많은 차례
  *   ③ 문 — 소유자가 아니면 forbidden · 소유자라도 토큰 · 위임 컨텍스트는 forbidden · Enterprise 가 아니면 plan_required · 기간 · 시간대가
- *      틀리면 invalid_range · 설정의 패널이 서는 판정과 읽기의 문이 사람마다 같다
+ *      틀리면 invalid_range · 멤버 탭의 판정과 읽기의 문이 사람마다 같다(패널은 VA-4 부터 콘텐츠 탭으로 넓다 — 콘텐츠 시험이 묶는다)
  *   ④ 수집을 끄면 수가 하나도 없다 · 다시 켜면 돌아온다
  *   ⑤ 조회 기록을 끈 멤버 — 표지가 서고 · 조회는 없고 · 편집은 센다
  *   ⑥ CSV — 줄이 읽기와 같은 차례 · 같은 수 · `=` `+` `-` `@` 로 시작하는 칸을 막는다
@@ -260,11 +260,12 @@ describe('③ 문', () => {
     assert.deepEqual(await read(token), { ok: false, reason: 'forbidden' }, '토큰은 소유자라도')
     assert.deepEqual(await read(delegated), { ok: false, reason: 'forbidden' }, '위임은 소유자라도')
 
-    // 패널이 서는 판정 = 읽기의 문(사람마다)
+    // 멤버 탭의 판정 = 읽기의 문(사람마다). 패널은 VA-4 부터 콘텐츠 탭이 있는 사람에게도 선다(게스트가 아닌 멤버의 로그인 세션 —
+    // `workspace-content.db.test.ts` ④ 가 패널 · 탭 · 읽기를 묶는다) — 멤버 탭이 서면 패널은 늘 선다.
     for (const ctx of [owner.ctx, ann.ctx, admin.ctx, guest.ctx, token, delegated]) {
-      const panel = visiblePanels(ctx).some((p) => p.id === 'analytics')
-      assert.equal(panel, canReadWorkspaceAnalytics(ctx))
-      assert.equal(panel, (await readWorkspaceMembers(ctx, WEEK)).ok, `${ctx.role} — 패널과 읽기가 다르다`)
+      const members = canReadWorkspaceAnalytics(ctx)
+      assert.equal(members, (await readWorkspaceMembers(ctx, WEEK)).ok, `${ctx.role} — 멤버 탭과 읽기가 다르다`)
+      if (members) assert.ok(visiblePanels(ctx).some((p) => p.id === 'analytics'), `${ctx.role} — 멤버 탭이 있는데 패널이 없다`)
     }
 
     for (const plan of ['free', 'plus', 'business'] as const) {

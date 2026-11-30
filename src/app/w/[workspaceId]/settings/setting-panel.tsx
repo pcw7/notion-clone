@@ -7,7 +7,7 @@
  */
 
 import { readAiConfig } from '@/lib/ai/config'
-import { workspaceAnalyticsGate } from '@/lib/analytics/workspace-analytics'
+import { workspaceAnalyticsGate, workspaceAnalyticsTabs } from '@/lib/analytics/workspace-analytics'
 import { aiSettingsSummary } from '@/lib/ai/usage'
 import { aiInstructionsViewFor } from '@/lib/ai/chat-store'
 import { aiModelSettingsFor } from '@/lib/ai/model-setting'
@@ -158,9 +158,11 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
       // 사이트 주소(6c-2) — 지금 주소는 여기서 읽는다. 정하는 것은 소유자만(패널 목록이 걸렀다 — 명령이 다시 묻는다).
       return <SitePanel workspaceId={ctx.workspaceId} initialName={await readSiteDomain(ctx)} />
     case 'analytics': {
-      // 워크스페이스 분석(VA-3) — 문(소유자 · 요금제)만 여기서 본다. 수는 패널이 브라우저의 시간대로 읽는다(날의 경계 · 읽기가 문을 다시 본다).
-      // 요금제가 막으면 그렇다고만 말한다(조회 · 편집은 쌓이고 있다).
-      const gate = await workspaceAnalyticsGate(ctx)
+      // 워크스페이스 분석(VA-3 · VA-4) — 문(탭 · 요금제)만 여기서 본다. 탭은 이 사람이 열 수 있는 것만(소유자 — 멤버 · 콘텐츠 · 게스트가 아닌
+      // 멤버 — 콘텐츠). 수는 패널이 브라우저의 시간대로 읽는다(날의 경계 · 읽기가 문을 다시 본다). 요금제가 막으면 그렇다고만 말한다.
+      const tabs = workspaceAnalyticsTabs(ctx)
+      if (tabs.length === 0) return null
+      const gate = await workspaceAnalyticsGate(ctx, tabs[0]!)
       if (gate === 'plan_required') {
         return (
           <section data-testid="workspace-analytics-plan-required" className="mt-6 text-sm">
@@ -169,7 +171,7 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
           </section>
         )
       }
-      return gate === null ? <AnalyticsPanel workspaceId={ctx.workspaceId} /> : null
+      return gate === null ? <AnalyticsPanel workspaceId={ctx.workspaceId} tabs={tabs} /> : null
     }
     case 'audit': {
       // 감사 로그(6d-2) — 첫 쪽은 여기서 읽는다(최근 50). 요금제가 막으면 그렇다고만 말한다(기록은 쌓이고 있다).
