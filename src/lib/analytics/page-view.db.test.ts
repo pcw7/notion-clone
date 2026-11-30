@@ -11,6 +11,8 @@
  *   ④ API 토큰 · 위임 컨텍스트는 남기지 않는다 · 페이지 끄기 · 수집 스위치도 못 바꾼다
  *   ⑤ 읽기 — 날마다 총 · 고유 · 기간의 고유 · 조회자 · 볼 수만(코멘트만) 있으면 forbidden · 볼 수 없으면 not_found · 껐으면 비운다 ·
  *      권한을 잃은 사람의 조회는 남는다 · 휴지통이면 not_found
+ *   ⑥ [VA-2] 분석 탭이 읽는 모양 — 익명 방문자는 서로 다른 수로만(목록에 한 명씩 서지 않는다) · 탭을 세우는 판정(기록 단추와 같은 문)과
+ *      읽기의 문이 레벨마다 같다 · 만든 · 고친 사람의 "API 로"(사람마다 마지막으로 든 버전) · 기간 밖 · 만료된 버전은 빠진다
  */
 
 import { test, describe, before, after } from 'node:test'
@@ -21,6 +23,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { trashPage } from '../block/trash.ts'
 import { query, queryOne } from '../db/pool.ts'
+import { canViewPageHistory } from '../history/version.ts'
 import { asBlockId, type BlockId } from '../ids.ts'
 import { recordVisitIfViewable } from '../nav/return-visit.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
@@ -321,5 +324,108 @@ describe('⑤ 읽기 — 고칠 수 있는 사람만', () => {
     assert.equal((await trashPage(owner.ctx, page)).pageId, page)
     assert.deepEqual(await readPageAnalytics(owner.ctx, page, WEEK), { ok: false, reason: 'not_found' })
     assert.equal(await viewsOf(page), 4)
+  })
+})
+
+describe('⑥ [VA-2] 분석 탭이 읽는 모양', () => {
+  test('★ 익명 방문자는 서로 다른 수로만 — 조회자 목록에 한 명씩 서지 않고 해시도 나가지 않는다 · 본 사람 = 고유 - 익명', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, owner, ann } = await team('익명')
+    const page = await newPage(owner)
+    const published = await publishPage(owner.ctx, page)
+    const read = await readPublicPage(published.ok ? published.value.token : '')
+    assert.equal(read.ok, true)
+    if (!read.ok) return
+    const k1 = newVisitorKey()
+    const k2 = newVisitorKey()
+    assert.equal(await recordPublicPageView(read.value.target, k1), true)
+    assert.equal(await recordPublicPageView(read.value.target, k2), true)
+    await ageViews(page)
+    assert.equal(await recordPublicPageView(read.value.target, k1), true, '같은 방문자가 간격 뒤에 다시 — 조회는 늘고 방문자는 그대로')
+    assert.equal(await open(ann, page), true)
+
+    const a = await readPageAnalytics(owner.ctx, page, WEEK)
+    assert.equal(a.ok, true)
+    if (!a.ok) return
+    assert.equal(a.value.total, 4)
+    assert.equal(a.value.unique, 3, '방문자 둘 + 앤')
+    assert.equal(a.value.anonymous, 2, '서로 다른 방문자 둘(같은 쿠키의 두 번은 하나)')
+    assert.deepEqual(a.value.viewers.map((v) => v.userId), [ann.userId], '목록은 사람만 — 익명 방문자는 한 명씩 서지 않는다')
+    assert.equal(a.value.unique - a.value.anonymous, a.value.viewers.length, '본 사람의 수 = 고유 - 익명')
+    const body = JSON.stringify(a.value)
+    for (const key of [k1, k2]) {
+      assert.equal(body.includes(visitorHash(ws, key)), false, '방문자 해시가 응답에 없다')
+      assert.equal(body.includes(key), false, '쿠키 값도 없다')
+    }
+
+    // 워크스페이스가 껐으면 익명의 수도 비운다(조회와 같다)
+    await updateSetting(owner.ctx, 'workspace.analytics_enabled', false)
+    const off = await readPageAnalytics(owner.ctx, page, WEEK)
+    assert.equal(off.ok && off.value.anonymous, 0)
+    await updateSetting(owner.ctx, 'workspace.analytics_enabled', true)
+  })
+
+  test('★ 탭을 세우는 판정(기록 단추와 같은 문 — `canViewPageHistory`)은 읽기의 문과 같다 — 코멘트만 · 보기만 · 못 봄은 둘 다 아니다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, owner, ann, bob } = await team('탭')
+    const viewer = await joinAs(ws, await createUser('탭 보기만'), 'member')
+    const commenter = await joinAs(ws, await createUser('탭 코멘트만'), 'member')
+    const stranger = await joinAs(ws, await createUser('탭 못 봄'), 'member')
+    const page = await newPage(owner)
+    assert.equal((await grantAccess(owner.ctx, page, { type: 'user', id: owner.userId }, 'full_access')).ok, true)
+    assert.equal((await revokeAccess(owner.ctx, page, { type: 'workspace_everyone', id: null })).ok, true)
+    for (const [who, level] of [[ann, 'edit'], [bob, 'full_access'], [viewer, 'view'], [commenter, 'comment']] as const) {
+      assert.equal((await grantAccess(owner.ctx, page, { type: 'user', id: who.userId }, level)).ok, true)
+    }
+    const cases = [
+      ['소유자(전체 권한)', owner, true],
+      ['편집', ann, true],
+      ['전체 권한', bob, true],
+      ['보기만', viewer, false],
+      ['코멘트만', commenter, false],
+      ['못 봄', stranger, false],
+    ] as const
+    for (const [name, who, expected] of cases) {
+      const tab = await canViewPageHistory(who.ctx, page)
+      const readable = (await readPageAnalytics(who.ctx, page, WEEK)).ok
+      assert.equal(tab, expected, `${name} — 탭`)
+      assert.equal(readable, tab, `${name} — 탭이 서면 읽기도 되고 · 안 서면 읽기도 안 된다`)
+    }
+  })
+
+  test('★ 만든 · 고친 사람의 "API 로" — 블록의 표지 · 사람마다 마지막으로 든 버전의 표지 · 기간 밖 · 만료된 버전은 빠진다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, owner, ann, bob } = await team('API')
+    const carol = await joinAs(ws, await createUser('API 캐럴'), 'member')
+    const page = await newPage(owner)
+    // 표지를 만드는 길(토큰 · DB 트리거)은 AC-4 의 테스트가 본다 — 여기는 읽기가 그것을 싣는지만
+    await query(`UPDATE block SET created_via_api = true, last_edited_via_api = true WHERE id = $1`, [page])
+    let seq = 0
+    const version = (editors: readonly string[], api: readonly string[], ago: string, expired = false) =>
+      query(
+        `INSERT INTO page_version (id, page_id, state_ref, state_vector, byte_size, editor_ids, api_editor_ids, reason, through_seq, created_at, expires_at)
+         VALUES (gen_random_uuid(), $1, 'va2-test', $2, 1, $3::uuid[], $4::uuid[], 'interval', $7, now() - $5::interval,
+                 CASE WHEN $6::boolean THEN now() - interval '1 second' ELSE 'infinity'::timestamptz END)`,
+        [page, Buffer.from([0]), editors, api, ago, expired, ++seq],
+      )
+    await version([ann.userId], [ann.userId], '3 hours') // 앤 — API 로
+    await version([ann.userId, bob.userId], [bob.userId], '1 hour') // 앤 — 앱에서(앤의 마지막) · 밥 — API 로
+    await version([carol.userId], [], '8 days') // 기간(7일) 밖
+    await version([carol.userId], [], '2 hours', true) // 만료된 버전
+
+    const a = await readPageAnalytics(owner.ctx, page, WEEK)
+    assert.equal(a.ok, true)
+    if (!a.ok) return
+    assert.deepEqual([a.value.created.by?.userId, a.value.created.viaApi], [owner.userId, true])
+    assert.equal(a.value.lastEdited.viaApi, true)
+    assert.deepEqual(
+      new Map(a.value.editors.map((e) => [e.userId, e.viaApi])),
+      new Map([
+        [ann.userId, false],
+        [bob.userId, true],
+      ]),
+      '앤은 마지막으로 든 버전이 앱 — 표지 없음 · 밥은 API 로 · 캐럴은 기간 밖 · 만료라 없다',
+    )
+    assert.ok(a.value.editors.every((e) => Date.parse(e.lastEditedAt) > Date.now() - 2 * 3600_000), '마지막으로 고친 때 = 그 사람이 든 마지막 버전')
   })
 })
