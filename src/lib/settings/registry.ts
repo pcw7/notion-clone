@@ -93,6 +93,8 @@ export const SETTING_GROUPS = [
       { id: 'workspace.ai', label: 'AI' },
       // 요금제(8k-3) — 지금 요금제 · 한도와 쓴 양 · 비교. 소유자 · 멤버 관리자에게만(패널 하나로 선다).
       { id: 'workspace.plan', label: '요금제' },
+      // 워크스페이스 분석(VA-3 · F-17-02) — 소유자에게만(패널 하나로 선다 · 요금제는 패널이 말한다 · 탭은 멤버 — 콘텐츠는 VA-4).
+      { id: 'workspace.analytics', label: '분석' },
       // 감사 로그(6d-2 · F-11-12) — 소유자에게만(패널 하나로 선다 · 요금제는 패널이 말한다).
       { id: 'workspace.audit', label: '감사 로그' },
     ],

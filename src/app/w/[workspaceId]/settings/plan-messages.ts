@@ -40,6 +40,8 @@ export function entitlementLabel(key: EntitlementKey | string): string {
       return 'AI 응답 (매달)'
     case 'ai.window_responses':
       return 'AI 응답 (6시간마다)'
+    case 'analytics.workspace':
+      return '워크스페이스 분석'
     default:
       return key
   }

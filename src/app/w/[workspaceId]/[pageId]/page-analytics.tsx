@@ -16,24 +16,21 @@
  * 패널에서 이 탭을 열 때만 받는다(dynamic) — 페이지 화면의 첫 JS 에 들지 않는다.
  */
 
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 
 import type { AnalyticsDay, AnalyticsPerson, PageAnalytics as Analytics, ViewHistoryState } from '@/lib/analytics/page-view'
+import { browserTimeZone } from '@/lib/analytics/time-zone'
 import { formatVersionTime } from '@/lib/history/format'
+import { DayChart } from '@/app/day-chart'
 import { PersonAvatar } from '@/app/person-avatar'
 import {
   anonymousLine,
-  CHART_HEIGHT,
-  CHART_WIDTH,
-  chartShape,
   DEFAULT_RANGE_DAYS,
-  dayIndexAt,
   dayReadout,
-  formatDay,
   LIST_STEP,
   myHistoryNotice,
-  nextDayIndex,
   NO_VIEWS_NOTICE,
+  pageChartPoints,
   peopleViewed,
   personLabel,
   RANGE_CHOICES,
@@ -44,21 +41,6 @@ import { PageViewHistory, SEGMENT_LABEL } from './page-view-history'
 const ERRORS: Readonly<Record<string, string>> = {
   forbidden: '이 페이지의 분석은 고칠 수 있는 사람만 봅니다.',
   not_found: '페이지를 찾을 수 없습니다.',
-}
-
-/** 계열의 색 — 막대(총) 파랑 · 선(고유) 주황. 밝게 · 어둡게 각각 고른 단계(패널 바탕 #fff · #252525 에서 검증 — 색맹 ΔE 26 이상). */
-const BAR_FILL = 'fill-[#257de0] dark:fill-[#338ced]'
-const LINE_STROKE = 'stroke-[#f47230] dark:stroke-[#e76624]'
-const LINE_FILL = 'fill-[#f47230] dark:fill-[#e76624]'
-const LINE_BG = 'bg-[#f47230] dark:bg-[#e76624]'
-const BAR_BG = 'bg-[#257de0] dark:bg-[#338ced]'
-
-function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    return 'UTC'
-  }
 }
 
 export function PageAnalytics({ workspaceId, pageId }: { workspaceId: string; pageId: string }) {
@@ -188,97 +170,18 @@ export function PageAnalytics({ workspaceId, pageId }: { workspaceId: string; pa
 
 // ── 그래프 ────────────────────────────────────────────────────────────
 
+/** 막대 = 총 조회 · 선 = 고유 조회(부품은 워크스페이스 분석과 함께 쓴다 — `app/day-chart.tsx`). */
 function AnalyticsChart({ days, today }: { days: readonly AnalyticsDay[]; today: string }) {
-  const shape = useMemo(() => chartShape(days), [days])
-  const count = days.length
-  // 마우스가 가리킨 날 · 키보드의 날(포커스가 있을 때만 보인다) — 마우스가 떠나도 키보드의 날은 남는다
-  const [hover, setHover] = useState<number | null>(null)
-  const [cursor, setCursor] = useState(count - 1)
-  const [focused, setFocused] = useState(false)
-  const shown = hover ?? (focused ? cursor : null)
-  const readout = shown === null ? null : dayReadout(days[shown], today)
-
-  const indexAt = (e: PointerEvent<HTMLDivElement>): number | null => {
-    const r = e.currentTarget.getBoundingClientRect()
-    return r.width > 0 ? dayIndexAt((e.clientX - r.left) / r.width, count) : null
-  }
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const next = nextDayIndex(e.key, shown ?? cursor, count)
-    if (next === null) return
-    e.preventDefault()
-    setHover(null)
-    setCursor(next)
-  }
-
-  const first = days[0]
-  const last = days[count - 1]
+  const points = useMemo(() => pageChartPoints(days), [days])
   return (
-    <div className="flex flex-col gap-1">
-      <p data-testid="page-analytics-readout" aria-hidden className="min-h-4 text-xs font-medium tabular-nums text-neutral-800 dark:text-neutral-200">
-        {readout ?? <span className="font-normal text-neutral-500">막대를 가리키거나 화살표 키로 날을 고릅니다</span>}
-      </p>
-      <span className="text-[11px] tabular-nums text-neutral-500">{shape.max}</span>
-      <div
-        role="slider"
-        tabIndex={0}
-        aria-label="날마다 조회"
-        aria-valuemin={0}
-        aria-valuemax={count - 1}
-        aria-valuenow={shown ?? cursor}
-        aria-valuetext={readout ?? dayReadout(days[cursor], today)}
-        data-testid="page-analytics-chart"
-        data-days={count}
-        onPointerMove={(e) => setHover(indexAt(e))}
-        onPointerDown={(e) => {
-          const i = indexAt(e)
-          if (i !== null) setCursor(i)
-        }}
-        onPointerLeave={() => setHover(null)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onKeyDown={onKeyDown}
-        className="cursor-crosshair rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#252525]"
-      >
-        <svg viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} aria-hidden className="block h-auto w-full overflow-visible">
-          {/* 축의 위 끝(위의 수) · 바닥 — 머리카락 선 */}
-          <line x1={0} x2={CHART_WIDTH} y1={4} y2={4} strokeWidth={1} vectorEffect="non-scaling-stroke" className="stroke-[#e7e7e7] dark:stroke-[#3a3a3a]" />
-          {shown !== null && (
-            <rect data-testid="page-analytics-active" x={shown * shape.slot} y={0} width={shape.slot} height={CHART_HEIGHT} className="fill-neutral-900/[0.06] dark:fill-white/10" />
-          )}
-          {shape.bars.map((bar, i) =>
-            bar.path === null ? null : (
-              <path key={bar.day} d={bar.path} data-day={bar.day} data-active={i === shown ? 'true' : undefined} className={BAR_FILL} />
-            ),
-          )}
-          <polyline points={shape.uniqueLine} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" className={LINE_STROKE} />
-          {shown !== null && (
-            <circle
-              cx={shape.bars[shown]?.cx}
-              cy={shape.bars[shown]?.uniqueY}
-              r={4}
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
-              className={`${LINE_FILL} stroke-[var(--popover-bg)]`}
-            />
-          )}
-          <line x1={0} x2={CHART_WIDTH} y1={CHART_HEIGHT - 0.5} y2={CHART_HEIGHT - 0.5} strokeWidth={1} vectorEffect="non-scaling-stroke" className="stroke-[#c2c2c2] dark:stroke-[#4a4a4a]" />
-        </svg>
-      </div>
-      <div className="flex justify-between text-[11px] text-neutral-500">
-        <span>{first === undefined ? '' : formatDay(first.day, today)}</span>
-        <span>{last === undefined ? '' : formatDay(last.day, today)}</span>
-      </div>
-      <ul aria-label="범례" className="flex gap-3 text-[11px] text-neutral-600 dark:text-neutral-400">
-        <li className="flex items-center gap-1">
-          <span aria-hidden className={`inline-block h-2.5 w-2 rounded-[2px] ${BAR_BG}`} />
-          조회
-        </li>
-        <li className="flex items-center gap-1">
-          <span aria-hidden className={`inline-block h-0.5 w-3 rounded-full ${LINE_BG}`} />
-          고유 조회
-        </li>
-      </ul>
-    </div>
+    <DayChart
+      points={points}
+      today={today}
+      readout={(i) => dayReadout(days[i]!, today)}
+      label="날마다 조회"
+      legend={{ bar: '조회', line: '고유 조회' }}
+      testId="page-analytics"
+    />
   )
 }
 

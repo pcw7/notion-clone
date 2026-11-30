@@ -7,6 +7,7 @@
  */
 
 import { readAiConfig } from '@/lib/ai/config'
+import { workspaceAnalyticsGate } from '@/lib/analytics/workspace-analytics'
 import { aiSettingsSummary } from '@/lib/ai/usage'
 import { aiInstructionsViewFor } from '@/lib/ai/chat-store'
 import { aiModelSettingsFor } from '@/lib/ai/model-setting'
@@ -36,6 +37,7 @@ import {
   AccessibilityPanel,
   AiInstructionsPanel,
   AiPanel,
+  AnalyticsPanel,
   ApiTokenPanel,
   AuditPanel,
   AvatarPanel,
@@ -55,6 +57,7 @@ import {
   PendingInviteList,
   SitePanel,
 } from './panels-lazy'
+import { PLAN_REQUIRED } from './analytics-messages'
 import { PlanPanel } from './plan-panel'
 
 const HEADING = 'text-sm font-medium'
@@ -154,6 +157,20 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
     case 'site':
       // 사이트 주소(6c-2) — 지금 주소는 여기서 읽는다. 정하는 것은 소유자만(패널 목록이 걸렀다 — 명령이 다시 묻는다).
       return <SitePanel workspaceId={ctx.workspaceId} initialName={await readSiteDomain(ctx)} />
+    case 'analytics': {
+      // 워크스페이스 분석(VA-3) — 문(소유자 · 요금제)만 여기서 본다. 수는 패널이 브라우저의 시간대로 읽는다(날의 경계 · 읽기가 문을 다시 본다).
+      // 요금제가 막으면 그렇다고만 말한다(조회 · 편집은 쌓이고 있다).
+      const gate = await workspaceAnalyticsGate(ctx)
+      if (gate === 'plan_required') {
+        return (
+          <section data-testid="workspace-analytics-plan-required" className="mt-6 text-sm">
+            <p>{PLAN_REQUIRED}</p>
+            <p className={NOTE}>조회 · 편집 기록은 요금제와 상관없이 쌓이고 있습니다 — 요금제를 바꾸면 지난 365일치를 볼 수 있습니다.</p>
+          </section>
+        )
+      }
+      return gate === null ? <AnalyticsPanel workspaceId={ctx.workspaceId} /> : null
+    }
     case 'audit': {
       // 감사 로그(6d-2) — 첫 쪽은 여기서 읽는다(최근 50). 요금제가 막으면 그렇다고만 말한다(기록은 쌓이고 있다).
       const first = await listWorkspaceAudit(ctx, { limit: 50 })

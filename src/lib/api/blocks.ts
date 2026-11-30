@@ -19,6 +19,7 @@
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
 
+import { recordPageEditIn } from '../analytics/page-edit.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import { openPageBody, type PageBodyWrite } from '../block/body-write.ts'
 import { restorePage, trashPage, TrashError } from '../block/trash.ts'
@@ -136,7 +137,11 @@ async function editBody<T>(
         return no(invalid(`The page content could not be saved (${result.reason}).`))
       }
       // 활동 — 사람이 본문을 고쳤다(정본 ⑤ — 활동의 행위자는 그 사람 · 같은 사람 · 같은 페이지 5분 안이면 접는다)
-      if (result.commit.appended) await recordCoalescedActivity(tx, ctx, { pageId: ownerId, type: 'block.updated' })
+      // 편집 수(VA-3) — 그 사람의 편집이다(토큰이면 "API 로" · 60초 창으로 접는다)
+      if (result.commit.appended) {
+        await recordCoalescedActivity(tx, ctx, { pageId: ownerId, type: 'block.updated' })
+        await recordPageEditIn(tx, ctx, ownerId)
+      }
       return step
     })
   } catch (e) {

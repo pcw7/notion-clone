@@ -93,6 +93,7 @@
 | `external_sync_source` | XS | 외부 커넥션 + 범위 → data_source 바인딩 (구 `external_binding`) | 15 |
 | `external_connection` / `external_field_map` / `external_row_link` / `sync_run` / `sync_issue` / `user_external_identity` / `external_write_back` | XS | 외부 동기화 부속 | 15 |
 | `page_view` / `page_view_opt_out` | OG | **[추가 VA-1]** 조회 분석의 원본 — 화면을 새로 연 한 번 · 사람 또는 익명 방문자 해시 · 게이트 셋을 지난 것만 · 페이지마다 나만 끄기(§3.8 [보강 VA-0]) | 11, 17 |
+| `page_edit` | OG | **[추가 VA-3]** 편집 수의 원본 — 한 사람 · 한 페이지의 60초 창 하나가 한 행(노션의 1분 창) · 활동 기록의 "편집"과 같은 자리 · 토큰이면 `via_api`(§3.8 [보강 VA-0] [VA-3]) | 17 |
 | `region` / `analytics_rollup` / `moderation_case` / `setting_definition` / `setting_value` / `setting_lock` / `admin_role*` | OG | 리전·분석·모더레이션·설정 IA. `setting_definition` 은 표가 아니라 코드 상수 · `setting_value` 는 전용 칸이 없는 첫 설정과 함께(§3.1 [보강] 설정 정보구조 · 8g-1) | 17 |
 
 ---
@@ -6195,7 +6196,7 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    DDL 을 쓰지 않는다). DEFAULT 에 그 해의 행이 이미 있으면 만들지 않는다(만들 수 없다 — 그 해는 DEFAULT 에 남는다). 오래된 파티션을
 >    통째로 떨구지 않는다 — 이벤트가 남은 알림에 묶여 있어 행 단위로 지운다.
 > ④ **지우지 않는 것** — 감사 기록(`audit_event` — 보존 자체가 목적 · F-11-12). 조회 기록(`page_view`)과 그 옵트아웃은 조회 분석(F-11-04)이
->    생길 때. **[조회 분석 VA-1]** 생겼다 — 보존 365일 · 지우는 잡은 VA-4 가 이 워커에 단다(§3.8 [보강 VA-0] ⑨).
+>    생길 때. **[조회 분석 VA-1]** 생겼다 — 보존 365일 · 지우는 잡은 VA-5 가 이 워커에 단다(§3.8 [보강 VA-0] ⑨ · [VA-3 고침] 조각을 다시 나눴다 — `page_edit` 도 함께).
 > ⑤ 시스템 주체 · 한 판에 종류마다 5,000행 — 하나라도 꽉 찼으면 1분 뒤, 아니면 한 시간 뒤.
 
 **[보강] 활동 기록 — 무엇을 어디서 남기고 어떻게 접나** ⟨히스토리 · 활동 4d-2 · F-11-04 / 마이그레이션 없음⟩
@@ -6533,8 +6534,8 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 > ③ **번들** — 데이터베이스 화면은 예산에 닿아 있다(§7 "차트의 나머지" ⑤). 알림 보내기의 편집 부분은 **지연 로드되는 조각**에 둔다 — 액션 목록이
 > 그 액션을 그릴 때만 읽는다.
 
-**[보강 VA-0] 조회 분석 — 조회 하나는 화면을 새로 연 한 번이고, 게이트 셋을 모두 지나야 행이 선다** ⟨61번 트랙 조회 분석 VA-0 ~ VA-4 ·
-17 F-17-02 · F-17-03 · 11 F-11-04 · F-11-18 / 마이그레이션 0161⟩
+**[보강 VA-0] 조회 분석 — 조회 하나는 화면을 새로 연 한 번이고, 게이트 셋을 모두 지나야 행이 선다** ⟨61번 트랙 조회 분석 VA-0 ~ VA-5 ·
+17 F-17-02 · F-17-03 · 11 F-11-04 · F-11-18 / 마이그레이션 0161 · 0162⟩
 
 > 이름 — 42번 트랙의 [보강 AN-1] · [보강 AN-2](알림 보내기)와 겹치지 않게 이 트랙은 **VA**(view analytics)다. 이 절 안의 "VA-n" 은 조회 분석의 조각이다.
 >
@@ -6542,7 +6543,7 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    **총 조회 · 고유 조회**의 그래프와 누가 만들고 · 고치고 · 봤는지. 보는 사람은 그 페이지의 **소유자 · 편집자**. 조회는 멤버 · 게스트 · 공개
 >    페이지의 익명 방문자 모두 — 쿠키가 없는 익명 방문은 볼 때마다 새 고유 조회자. 끄는 곳 셋: 계정(Preferences → Privacy → Show my view
 >    history) · 페이지마다 나만(Analytics → Settings → My view history) · 워크스페이스(Settings → General → Save and display page view
->    analytics — owner). 워크스페이스 분석(Enterprise — Members · Content · AI · Search 탭 · CSV · 365일 · 편집 하나 = 한 사람의 1분 창)은 VA-3 · VA-4.
+>    analytics — owner). 워크스페이스 분석(Enterprise — Members · Content · AI · Search 탭 · CSV · 365일 · 편집 하나 = 한 사람의 1분 창)은 VA-3 ~ VA-5(⑩ · ⑫).
 > ② **조회 = 화면을 새로 연 한 번** — 페이지 화면 · 피크 · 새로고침 · 뒤로/앞으로로 되돌아간 열기. 같은 화면을 서버가 **다시 그린 것**
 >    (`router.refresh` — 제목 · 속성 · 코멘트 · 공유를 고칠 때마다 돈다)은 조회가 아니다. 서버 렌더는 둘을 가르지 못하므로 **렌더 표지(NV-2)를
 >    붙이는 화면이 가른다**: 부품이 새로 서며 처음 붙이는 표지 = 새로 연 것 → `POST …/pages/{id}/visit { fresh: true }`(최근 방문은 그 렌더가
@@ -6565,7 +6566,7 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    · **API 토큰 · 위임(자동화) 컨텍스트는 남기지 않는다**(`isLoginSession` — 조회는 사람이 화면을 연 것). DB 도 토큰 행위자의 INSERT 를
 >      거부한다(`tg_human_only_actor`).
 >    · 판정은 쓰는 트랜잭션에서 매번 읽는다 — 17 의 "세션에 캐시"는 무효화가 따라와야 하고, 값 셋은 PK 로 읽는 행 셋이라 싸다. 끄면 그 즉시 선다.
->    · 소급 — 끄기 전에 남은 행은 지우지 않는다(17 F-17-03 · 설정의 설명이 말한다). "내 조회 기록 지우기" 는 VA-4 가 정한다.
+>    · 소급 — 끄기 전에 남은 행은 지우지 않는다(17 F-17-03 · 설정의 설명이 말한다). "내 조회 기록 지우기" 는 VA-5 가 정한다([VA-3 고침] — ⑩).
 >    · 워크스페이스 층을 끄면 수집이 서고 **읽기도 비운다**(노션의 이름이 "Save **and display**" — ⑦ 이 `enabled: false` 만 준다). 행은 남아
 >      다시 켜면 돌아온다.
 > ⑤ **누가 바꾸나**
@@ -6592,7 +6593,7 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >      CONSTRAINT ck_page_view_visitor_hash CHECK (visitor_hash IS NULL OR visitor_hash ~ '^[0-9a-f]{64}$')
 >    );
 >    CREATE INDEX ix_page_view_page      ON page_view (page_id, viewed_at);       -- 한 페이지의 날마다 · 조회자 · 겹침
->    CREATE INDEX ix_page_view_workspace ON page_view (workspace_id, viewed_at);  -- VA-3 의 워크스페이스 분석 · VA-4 의 보존
+>    CREATE INDEX ix_page_view_workspace ON page_view (workspace_id, viewed_at);  -- VA-3 의 워크스페이스 분석 · VA-5 의 보존([VA-3 고침])
 >    CREATE TABLE page_view_opt_out (
 >      user_id      uuid NOT NULL REFERENCES "user"(id),
 >      page_id      uuid NOT NULL REFERENCES block(id) ON DELETE CASCADE,
@@ -6622,7 +6623,7 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    같은 방문자다(하위 파일 · 신고 경로에는 만들지 않는다). 저장은 `sha256('page_view:' ‖ 워크스페이스 ‖ ':' ‖ 쿠키)` hex 만 — 쿠키 값 · IP ·
 >    User-Agent 는 저장하지 않는다 · 워크스페이스마다 값이 달라 워크스페이스를 건너 같은 사람으로 잇지 못한다. 쿠키를 막은 브라우저는 볼 때마다
 >    새 난수 — 새 고유 조회자(노션 그대로). 링크 미리보기 봇도 문서를 받으면 센다(노션의 규칙도 문서에 없다 — 남은 위험).
-> ⑨ **보존 · 규모** — 365일. 지우는 잡은 **VA-4** 가 공용 워커에 단다(데이터 수명 ① 의 자리 · 한 판 5,000행씩 행 단위 — 활동 이벤트와 같다).
+> ⑨ **보존 · 규모** — 365일. 지우는 잡은 **VA-5**([VA-3 고침]) 가 공용 워커에 단다 — `page_edit`(⑫ ②)도 같은 잡이 같은 기한으로(데이터 수명 ① 의 자리 · 한 판 5,000행씩 행 단위 — 활동 이벤트와 같다).
 >    파티션 · 날 롤업을 두지 않는다 — 한 페이지의 읽기는 (page_id, viewed_at) 색인의 범위 하나이고 워크스페이스 1,000명 규모에서 충분하다(17
 >    F-17-02 클론 대안). 워크스페이스 전체를 훑는 VA-3 이 느리면 그때 날 롤업(페이지 · 날 · 총 · 고유 — 기간의 고유는 원본에서)을, GC 의 DELETE
 >    가 버거우면 그때 월 파티션을 더한다.
@@ -6631,9 +6632,14 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >      읽기 서버(⑦). 화면 없음.
 >    · **VA-2** — 페이지 `···` → "업데이트 및 분석" 의 분석 탭: 그래프(날마다 총 / 고유 · 기간 고르기) · 조회자 · 편집자 목록 · "내 조회 기록"
 >      · 꺼진 워크스페이스의 안내. 정한 것은 ⑪(처음 계획의 *"분석을 못 보는 사람에게는 `···` 의 한 줄"* 은 ⑪ ② 로 바꿨다).
->    · **VA-3** — 워크스페이스 분석(설정 → 분석 · 요금제 `workspace_analytics`): 멤버 · 콘텐츠 탭 · CSV · 365일 · 편집 수(한 사람 · 한 페이지 ·
->      1분 창)의 수집 · 볼 수 없는 페이지를 빼는 권한 필터.
->    · **VA-4** — 검색 · AI 탭 · 365일 보존 잡 · "내 조회 기록 지우기".
+>    · **[VA-3 고침] 다시 나눴다** — 처음 계획의 VA-3(멤버 · 콘텐츠 탭 · CSV · 편집 수 · 권한 필터)은 한 조각에 넘쳤다. 편집 수의 수집과
+>      설정의 자리 · 요금제 문 · 멤버 탭이 먼저 서고, 권한으로 거르는 콘텐츠 탭이 따로 간다:
+>    · **VA-3** — 편집 수(한 사람 · 한 페이지 · 1분 창)의 수집 · 설정 → 분석의 자리(소유자 · 요금제 `workspace_analytics` — 코드의
+>      `analytics.workspace`) · 멤버 탭(활동한 멤버 그래프 · 조회 · 편집 · 마지막 활동 · 정렬 · 조회 기록을 끈 표지 · 가장 활발한 편집자 · CSV).
+>      정한 것은 ⑫.
+>    · **VA-4** — 콘텐츠 탭: 페이지마다 조회 · 고유 조회자 · 마지막 편집 · 이름 검색 · 만든 때 / 만든 사람 / 팀스페이스 필터 · CSV · **볼 수 없는
+>      페이지를 빼는 권한 필터** · 소유자가 아닌 사람에게도(볼 수 있는 페이지만 — 그때 패널의 판정이 넓어진다).
+>    · **VA-5** — 검색 · AI 탭 · 365일 보존 잡(`page_view` · `page_edit`) · "내 조회 기록 지우기".
 > ⑪ **[VA-2] 페이지 분석 탭 — 화면에서 정한 것** ⟨F-17-02 · F-17-03 · F-11-04 화면 / 마이그레이션 없음⟩
 >    ① **자리 · 보는 사람** — `···` 의 "업데이트 및 분석" 줄이 여는 패널(§3.8 [보강] Updates 패널)의 둘째 탭 "분석". 탭은 그 페이지에
 >       `edit_content` 가 있는 사람에게만 선다(노션의 owner · editor) — **못 보는 사람에게는 탭 자체가 없다**(설명을 띄우지 않는다 — 노션도
@@ -6666,6 +6672,68 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    ⑧ **좁은 화면** — md(768px) 미만에서는 패널을 화면 기준 양옆 12px 에 고정한다. 그 폭에서 상단 바가 감겨 `···` 가 둘째 줄의 왼쪽
 >       (375px 에서 x≈172)에 서므로 `···` 기준의 오른쪽 맞춤(메뉴 패널의 자리)은 화면 왼쪽 밖으로 나간다 — 그래프 · 목록이 폭을 다 쓰게.
 >       같은 자리를 쓰는 다른 메뉴 패널(옮기기 · 내보내기 · 번역)과 메뉴 카드 자신은 이 조각이 건드리지 않았다(남은 일).
+> ⑫ **[VA-3] 편집 수 · 워크스페이스 분석의 멤버 탭 — 정한 것** ⟨F-17-02 / 마이그레이션 0162⟩
+>    ① **편집 하나 = 한 사람 · 한 페이지의 60초 창**(노션 *"all of a user's changes to a page within a 1-minute window"*). 창은 남은 행에서
+>       시작한다 — 같은 사람 · 같은 페이지의 60초 안에 행이 있으면 새로 남기지 않는다(③ 의 조회 겹침과 같은 모양 · 쓰는 문장의 `NOT EXISTS`).
+>       **원천은 새 표 `page_edit`** 다 — 이미 있는 기록에서 거꾸로 세지 않는다: `doc_update` 에는 셀(EAV) · 제목이 없고 워크스페이스 색인이
+>       없어(페이지 해시 파티션) 365일을 훑어야 하며, 활동(`activity_event`)은 5분으로 접어 1분 창을 되살릴 수 없다. 남기는 자리는 활동
+>       기록이 "편집"(`block.updated` · `property.updated`)을 남기는 **네 명령** — 협업 서버의 본문(`appendDocUpdate` · origin `editor`) ·
+>       공개 API 의 블록(`api/blocks.ts`) · 제목(`renamePageIn` — 공개 API 의 제목 · 번역이 지난다) · 셀(`updateCellsIn` — 공개 API 의 속성 ·
+>       종속 날짜 이동이 지난다) — 이고, 그 쓰기의 트랜잭션 안에서 한 행(창 안이면 0행)이다. 쓰는 값: 바꿈마다 색인 하나를 보는 문장 하나
+>       (활동의 5분 접기와 같은 값) · 행은 사람 · 페이지 · 분마다 많아야 하나.
+>       · 세지 않는 것 — 만들기(페이지 · 행) · 옮기기 · 휴지통 · 아이콘 · 커버 · AI 가 본문에 쓴 것(origin `ai` — VA-5 의 AI 탭) · 자동화(위임 —
+>         사람이 한 일이 아니다 · 조회와 같다) · 복원 · 가져오기(서버 명령).
+>       · 개인 토큰(API)의 편집은 **센다**(그 사람의 편집이다) — `via_api` 는 칸의 기본값이 행위자 설정을 읽는다(AC-4 · 창의 첫 바꿈이 정한다).
+>       · **조회 기록의 옵트아웃(계정 · 페이지)과 워크스페이스의 수집 스위치는 편집 수를 막지 않는다** — 노션의 옵트아웃은 *view* history 이고,
+>         편집은 이미 버전 기록 · 마지막 편집 · 활동에 이름으로 남는다(새로 드러나는 것이 없다). 스위치가 꺼지면 읽기가 비운다(④).
+>    ② **DDL (0162)**
+>       ```sql
+>       CREATE TABLE page_edit (
+>         id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+>         workspace_id uuid NOT NULL REFERENCES workspace(id),
+>         page_id      uuid NOT NULL REFERENCES block(id) ON DELETE CASCADE,   -- type='page'(DB 행 페이지 포함 — 쓰는 문장이 고른다)
+>         user_id      uuid NOT NULL REFERENCES "user"(id),
+>         edited_at    timestamptz NOT NULL DEFAULT now(),
+>         via_api      boolean NOT NULL DEFAULT actor_via_api()              -- AC-4
+>       );
+>       CREATE INDEX ix_page_edit_page      ON page_edit (page_id, user_id, edited_at);  -- 60초 창 · VA-4 의 페이지마다
+>       CREATE INDEX ix_page_edit_workspace ON page_edit (workspace_id, edited_at);      -- 멤버 탭 · VA-5 의 보존
+>       -- tg_page_edit_person: 편집한 사람은 type='person' 만(봇 · 에이전트 거부 — 토큰 행위자는 막지 않는다) · 23514
+>       -- plan_entitlement: 'analytics.workspace' boolean — Enterprise 만 true
+>       ```
+>    ③ **누가 · 요금제** — 요금제 키 `analytics.workspace`(boolean · Enterprise 만 · §3.10 필수 목록의 `workspace_analytics` 를 점 표기로 —
+>       `audit_log` → `audit.log` 와 같다). 읽기는 **소유자의 로그인 세션**만(`canReadWorkspaceAnalytics` — 노션은 owner 와 분석 권한을 받은
+>       관리자 · 우리에게 그 관리자 역할이 없다 · API 토큰 · 위임은 거부 — 감사 로그와 같다). 설정 → 워크스페이스 → **분석** 절(감사 로그 앞)은
+>       그 사람에게만 선다(패널의 판정 = 읽기의 문 — DB 시험이 사람마다 묶는다). 다른 요금제면 패널이 "엔터프라이즈 요금제에서 볼 수
+>       있습니다"(감사 로그와 같은 자리 — 쌓기는 요금제와 상관없이 계속된다 · 올리면 지난 365일). 소유자가 아닌 사람의 콘텐츠 탭은 VA-4.
+>    ④ **멤버 탭의 읽기** — `readWorkspaceMembers(ctx, { days, timeZone })` · `GET /api/workspaces/{ws}/analytics/members?days=&tz=` →
+>       `{ enabled, range, days: [{ day, active }], activeMembers, views, edits, members: [{ userId, name, email, avatarUrl, role, views, edits,
+>       lastActiveAt, viewHistoryOff }] }`.
+>       · **멤버 = 지금의 멤버**(게스트가 아니고 상태가 active · suspended). 게스트 · 초대만 받은 사람 · 나간 사람은 빠진다(행은 남는다 — 다시
+>         들어오면 돌아온다). 그래프도 같은 사람들만 센다(표와 그래프가 다른 사람을 세지 않게).
+>       · **활동한 날** = 그날 페이지를 새로 열었거나(`page_view`) 고쳤다(`page_edit`) — 둘 다면 하나. 그래프는 날마다 서로 다른 멤버의 수.
+>       · 페이지 조회 · 편집은 **기간 안**의 수 · 마지막 활동은 **남은 기록 전체**에서(기간의 수가 0 인 사람도 "언제 마지막으로"를 보인다).
+>       · 조회 기록을 끈 표지는 **계정 층**(`analytics_opt_out` · AC-5)만 — 페이지 층은 페이지마다라 사람의 표지가 아니다. 끈 사람은 편집으로만
+>         활동이 잡힌다(그래서 표지가 선다 — 노션의 strikethrough eye).
+>       · 볼 수 없는 페이지 — 멤버 탭은 페이지를 보이지 않고 사람마다의 합만 보인다(소유자만 본다) → 모든 페이지를 센다(휴지통의 페이지도 —
+>         일어난 일이다 · ⑦ 과 같다). 페이지마다의 목록(콘텐츠 탭)은 권한으로 거른다(VA-4).
+>       · 기간 1 ~ 365일 · **기본 90일**(노션의 멤버 그래프) · 날의 경계는 ⑦ 과 같은 함수(`analyticsRangeIn` — 보는 사람의 시간대).
+>       · 수집이 꺼졌으면 `enabled: false` 와 **빈 것 전부**(멤버 목록까지 — 편집 수도 보이지 않는다 · 한 화면에 조회만 빠지면 "마지막 활동" ·
+>         "활동한 멤버"가 말없이 다른 뜻이 된다). 행은 남아 다시 켜면 돌아온다.
+>    ⑤ **CSV** — `GET …/analytics/members/csv?days=&tz=` — 읽기와 같은 판정 · 같은 수 · **같은 차례**(조회 → 편집 → 마지막 활동 → 이름 = 화면의
+>       처음 정렬). 칸: 이름 · 이메일 · 역할 · 페이지 조회 · 페이지 편집 · 마지막 활동(ISO · UTC) · 조회 기록("끔"). 모든 칸 수식 막기 · BOM
+>       (`textTableToCsv` — 감사 로그 CSV 와 같은 함수). 꺼졌으면 409 `analytics_disabled`(빈 파일과 가른다). 파일 이름 `members-analytics-{days}d.csv`.
+>    ⑥ **화면** — 설명 한 줄(조회 · 편집이 무엇인가) · 탭 줄(지금은 "멤버" 하나 — VA-4 · VA-5 가 더한다) · 기간 30 · 90일 · 1년 · CSV 단추(지금
+>       기간) · 요약(활동한 멤버 N / 전체 · 페이지 조회 · 페이지 편집) · 날마다 활동한 멤버 그래프 · 가장 활발한 편집자(편집이 많은 다섯 ·
+>       노션의 Most active editors) · 멤버 표(아바타 · 이름 · 메일 · 머리의 단추로 정렬 — 같은 칸을 다시 누르면 뒤집는다 · `aria-sort` · 같으면
+>       서버의 차례 · 활동이 없는 사람은 방향과 상관없이 맨 뒤 · 50명씩 더 보기). 끈 멤버는 이름 옆 눈 표지(`EyeOff` · "조회 기록을 끈 멤버").
+>       꺼졌으면 수 대신 안내와 일반 절의 링크.
+>       · **그래프는 VA-2 의 부품을 옮겨 함께 쓴다** — 모양은 `lib/analytics/chart.ts`(선이 없을 수 있다 · 틀을 받는다) · 부품은
+>         `app/day-chart.tsx`(testid 머리를 받는다 — VA-2 의 testid 그대로). 설정의 틀은 600 × 120 — 1년이면 막대 칸이 1.6(VA-2 패널의 0.79).
+>         **주 단위로 묶지 않았다**(VA-2 의 남은 물음) — 날마다 활동한 멤버를 주로 묶으면 다른 수(주간 활동)가 된다.
+>    ⑦ **번들** — 분석 패널은 설정 화면의 지연 로드(`panels-lazy.tsx`) — 그 절을 열 때만 받는다. 설정 경로의 첫 JS 에는 들지 않는다.
+>    ⑧ **좁은 화면** — 설정 화면은 내비(176px)와 내용이 늘 옆으로 선다(설정 화면 전체의 일 — 이 조각이 바꾸지 않았다). 패널은 내용 칸 안에서만
+>       줄어든다 — 요약 · 기간은 감기고 그래프는 폭을 채우며, 표는 자기 칸 안에서 가로로 민다(감사 로그 표와 같다 · 화면 전체는 가로로 밀리지 않는다).
 
 ---
 
@@ -7384,6 +7452,7 @@ CREATE TABLE plan_entitlement (                -- 엔타이틀먼트는 코드�
 -- 필수 key 집합(도메인 요구): 'history.days', 'charts.max', 'forms.conditional_logic',
 --   'synced_database.count', 'synced_database.rows', 'write_back.enabled'   <15 R11>
 --   'workspace_analytics', 'data_residency', 'audit_log', 'ip_allowlist', 'custom_admin_role' <17>
+--   [VA-3] 'workspace_analytics' 는 코드에서 'analytics.workspace'(점 표기 — 'audit_log' → 'audit.log' 와 같다 · 0162 · §3.8 [보강 VA-0] ⑫ ③)
 -- 불변식 PE1: if (plan === 'business') 를 코드에 흩뿌리지 않는다.
 --             entitlement(workspace_id, key) 단일 조회 함수만 쓴다.
 
