@@ -140,6 +140,7 @@ import { useRelationLabels } from './use-relation-labels'
 import { useRollupValues } from './use-rollup-values'
 import type { OptionEditActions } from './select-editor'
 import {
+  AutofillPanelLazy,
   ButtonEditFormLazy,
   FilesEditorLazy,
   FormulaEditFormLazy,
@@ -188,6 +189,8 @@ import { ColumnMenu } from './column-menu'
 import { ButtonCell } from './button-cell'
 import { VerificationPickerLazy } from './verification-lazy'
 import { ReminderBell } from './reminder-bell'
+import { AutofillCell } from './autofill-cell'
+import { autofillTitle, canAutofillType } from '@/lib/ai/autofill-config'
 import { useRowReminders } from './use-row-reminders'
 import type { DateReminderJson } from '@/lib/database/reminder'
 
@@ -336,6 +339,13 @@ export function DatabaseTable(props: {
   }
   /** 다시 읽은 결과에는 없지만 내가 고쳐서 남긴 행 — 제목 옆에 "조건 밖"을 단다. */
   const [outside, setOutside] = useState<ReadonlySet<string>>(new Set())
+
+  // AI 자동 채우기가 쓴 행(AF-1) — 서버가 준 행으로 갈아 끼운다(셀 쓰기 응답과 같은 버전 거르기 · 이 탭의 쓰기로 적는다 — 돌아온 델타가 칠하지
+  // 않는다). 보이지 않는 행(모든 행 채우기)은 그대로 지나간다
+  const putServerRow = (row: RowJson, propertyId: string) => {
+    markTouched(row.id, propertyId)
+    setRows((current) => current.map((r) => (r.id === row.id && notOlder(row.version, r.version) ? row : r)))
+  }
 
   // 검증 칸이 바뀌었다(VF-2) — 고르개가 서버의 답을 준다(풀었으면 null). 칸만 갈아 끼운다 — 검증은 행의 마지막 편집을 올리지 않는다
   const putVerification = (rowId: string, propertyId: string, next: VerificationCell | null, known: PeopleNames) => {
@@ -1279,6 +1289,29 @@ export function DatabaseTable(props: {
           ),
         }
       : {}),
+    // AI 자동 채우기(AF-1) — 텍스트 속성에만. 패널은 열 때 받는다. 저장 · 끄기는 서버 렌더를 다시 받는다(컬럼에 설정이 실린다 — 머리의 ✦ · 칸의
+    // 단추) · 모든 행 채우기가 채운 행은 곧바로 갈아 끼운다. 번역의 원본은 제목 · 다른 텍스트 칸
+    ...(canAutofillType(column.type)
+      ? {
+          autofillOn: column.autofill !== undefined,
+          autofillEdit: (close: () => void) => (
+            <AutofillPanelLazy
+              workspaceId={workspaceId}
+              dataSourceId={dataSourceId}
+              propertyId={column.propertyId}
+              propertyName={column.name}
+              current={column.autofill ?? null}
+              sources={columns.flatMap((c) => (c.type === 'rich_text' && c.propertyId !== column.propertyId ? [{ id: c.propertyId, name: c.name }] : []))}
+              onSaved={() => {
+                router.refresh()
+                close()
+              }}
+              onRow={(row) => putServerRow(row, column.propertyId)}
+              onClose={close}
+            />
+          ),
+        }
+      : {}),
     // 지우기 · 유형 바꾸기 전에 이 속성을 읽는 수식 · 롤업을 알린다(2j-1 · F-03-13). 제목은 지우지도 바꾸지도 못한다.
     ...(column.type === 'title'
       ? {}
@@ -1432,6 +1465,8 @@ export function DatabaseTable(props: {
         c.type === 'formula' ? c.formula.source : null,
         c.calculation ?? null,
         c.options.map((o) => [o.id, o.name, o.color]),
+        // AI 자동 채우기의 설정(AF-1) — 다른 사람이 켜고 바꾼 것도 화면을 새로 세운다
+        c.autofill ?? null,
       ]),
     )
 
@@ -2075,6 +2110,16 @@ export function DatabaseTable(props: {
                         {TYPE_ICON[column.type]}
                       </span>
                       {column.name}
+                      {column.autofill !== undefined && (
+                        // AI 자동 채우기가 켜진 속성(AF-1) — 누구에게나 보인다 · 글리프는 CSS(머리의 글자에 섞이지 않게)
+                        <span
+                          role="img"
+                          data-testid="db-column-ai"
+                          aria-label={autofillTitle(column.autofill)}
+                          title={autofillTitle(column.autofill)}
+                          className="ml-1 text-xs text-violet-600 after:content-['✦'] dark:text-violet-300"
+                        />
+                      )}
                       <span className="sr-only"> ({TYPE_LABEL[column.type]})</span>
                     </span>
                     {/* 감춘 머리 안의 버튼은 Tab 으로는 닿는데 보이지 않는다 — List 에는 두지 않는다. 속성(원본)과 뷰 설정(그릇)을 함께
@@ -2334,6 +2379,21 @@ export function DatabaseTable(props: {
                           onChange={(next) => putReminder(row.id, column.propertyId, next)}
                         />
                       </span>
+                    ) : cell.kind === 'cell' && column.type === 'rich_text' && (column.autofill !== undefined || row.aiFilled?.includes(column.propertyId) === true) ? (
+                      // AI 자동 채우기(AF-1) — "AI 로 채움" 표 · 설정이 있으면 고칠 수 있는 사람에게 "AI 로 채우기" 단추(마우스를 올리면)
+                      <AutofillCell
+                        workspaceId={workspaceId}
+                        rowId={row.id}
+                        propertyId={column.propertyId}
+                        propertyName={column.name}
+                        aiFilled={row.aiFilled?.includes(column.propertyId) === true}
+                        canRun={column.autofill !== undefined && access.canEditContent}
+                        hasValue={!isEmptyValue(cell.value)}
+                        onFilled={(next) => putServerRow(next, column.propertyId)}
+                        onError={setError}
+                      >
+                        {content}
+                      </AutofillCell>
                     ) : (
                       content
                     )

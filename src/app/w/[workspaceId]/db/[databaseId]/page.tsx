@@ -702,6 +702,8 @@ async function renderView({
       c.type === 'unique_id' ? c.uniqueId.prefix : null,
       c.calculation ?? null,
       c.type === 'formula' ? c.formula.source : null,
+      // AI 자동 채우기의 설정(AF-1) — 켜고 바꾸면 머리의 ✦ · 칸의 단추가 새 설정으로 선다(표는 컬럼을 자기 상태로 든다)
+      c.autofill ?? null,
     ]),
     // 하위 항목을 켜고 끄면 같은 뷰가 트리 ↔ 평평한 표로 바뀐다(2b-2) — 읽은 행(최상위만 ↔ 전부)이 무효다. 이름 · 보임은 그대로라
     // 이것이 없으면 끈 뒤에도 최상위 행만 남는다(e2e 가 잡았다).

@@ -4008,6 +4008,30 @@ try {
     await tryReject('★ 끝났는데 끝난 시각이 없다', 'ck_automation_run_finished', putRun, [randomUUID(), automationId, wsId, 'partial', 'button:k2', null])
     await tryReject('도는 중인데 끝난 시각이 있다', 'ck_automation_run_finished', putRun, [randomUUID(), automationId, wsId, 'running', 'button:k3', new Date()])
 
+    // AI 자동 채우기의 실행 기록(AF-1 · 0164) — 'ai_autofill' 이면 속성 · 셈이 있고 automation 은 없다 · 다른 실행엔 셈 칸이 없다 · 셈의 합 ≤ 전체
+    const putAutofill = `INSERT INTO automation_run (id, automation_id, workspace_id, run_kind, origin, status, property_id, rows_total, rows_filled, rows_skipped, rows_failed, finished_at)
+                         VALUES ($1, $2, $3, $4, 'user', $5, $6, $7, $8, $9, $10, $11)`
+    const autofillRun = (over = {}) => {
+      const r = { automation: null, kind: 'ai_autofill', status: 'partial', property: buttonProp, total: 5, filled: 2, skipped: 1, failed: 1, finished: new Date(), ...over }
+      return [randomUUID(), r.automation, wsId, r.kind, r.status, r.property, r.total, r.filled, r.skipped, r.failed, r.finished]
+    }
+    await client.query('SAVEPOINT probe')
+    try {
+      await client.query(putAutofill, autofillRun())
+      await client.query(putAutofill, autofillRun({ status: 'running', finished: null, filled: 0, skipped: 0, failed: 0 }))
+      await client.query(putAutofill, autofillRun({ total: 0, filled: 0, skipped: 0, failed: 0, status: 'success' }))
+      ok('자동 채우기 실행 기록 — 부분 · 도는 중 · 빈 표가 통과한다(0164)')
+    } catch (e) {
+      fail(`자동 채우기 실행 기록의 정상 경로가 거부됐다 (${e.constraint ?? e.code})`)
+    }
+    await client.query('ROLLBACK TO SAVEPOINT probe')
+    await tryReject('★ 자동 채우기 실행인데 속성이 없다(0164)', 'ck_automation_run_autofill', putAutofill, autofillRun({ property: null }))
+    await tryReject('자동 채우기 실행인데 셈이 비었다(0164)', 'ck_automation_run_autofill', putAutofill, autofillRun({ total: null, filled: null, skipped: null, failed: null }))
+    await tryReject('자동 채우기 실행이 automation 을 가리킨다(0164 — AF-2 가 넓힌다)', 'ck_automation_run_autofill', putAutofill, autofillRun({ automation: automationId }))
+    await tryReject('★ 자동화 실행에 속성 · 셈 칸이 새었다(0164)', 'ck_automation_run_autofill', putAutofill, autofillRun({ automation: automationId, kind: 'automation' }))
+    await tryReject('★ 셈의 합이 전체를 넘는다(0164)', 'ck_automation_run_counts', putAutofill, autofillRun({ total: 3, filled: 2, skipped: 1, failed: 1 }))
+    await tryReject('셈이 음수(0164)', 'ck_automation_run_counts', putAutofill, autofillRun({ filled: -1 }))
+
     await client.query('SAVEPOINT cascade')
     await client.query(`DELETE FROM property WHERE id = $1`, [buttonProp])
     const left = (await client.query(`SELECT count(*)::int AS n FROM automation_run r JOIN automation a ON a.id = r.automation_id WHERE a.id = $1`, [automationId])).rows[0].n
@@ -6136,11 +6160,11 @@ try {
         created: '2031-01-01T00:00:00Z', finished: '2031-01-01T00:00:05Z', ...over }
       return [randomUUID(), u.ws, u.user, u.feature, u.status, u.quota, u.grant, u.model, u.inT, u.outT, u.page, u.created, u.finished]
     }
-    for (const feature of ['ask', 'edit', 'translate', 'block', 'chat']) await client.query(insertUsage, usageRow({ feature }))
+    for (const feature of ['ask', 'edit', 'translate', 'block', 'chat', 'autofill']) await client.query(insertUsage, usageRow({ feature }))
     await client.query(insertUsage, usageRow({ status: 'reserved', finished: null, inT: null, outT: null }))
     await client.query(insertUsage, usageRow({ status: 'stopped', quota: 'plan', finished: '2031-01-01T00:00:00Z' }))
     await client.query(insertUsage, usageRow({ status: 'failed', quota: 'grant', grant: okGrant }))
-    ok('ai_usage 정상 삽입 (기능 다섯 · 예약 · 같은 순간의 멈춤 · 보충의 실패)')
+    ok('ai_usage 정상 삽입 (기능 여섯 — 자동 채우기 0164 · 예약 · 같은 순간의 멈춤 · 보충의 실패)')
     await rejectsBy('★ 모르는 기능', insertUsage, usageRow({ feature: 'summarize' }), 'ck_ai_usage_feature')
     await rejectsBy('★ 모르는 상태', insertUsage, usageRow({ status: 'pending' }), 'ck_ai_usage_status')
     await rejectsBy('★ 모르는 몫(크레딧 과금)', insertUsage, usageRow({ quota: 'credit' }), 'ck_ai_usage_quota')

@@ -33,6 +33,9 @@
  *
  * "계산 바꾸기"(10n-31 · F-03-11) — 롤업 속성에만 선다. 대상 타입이 고를 수 있는 함수 목록 · 지금 것이 눌려 있다.
  *
+ * "AI 자동 채우기"(AF-1 · F-10-05) — 텍스트 속성에만 선다. 설정 · 모든 행 채우기 패널은 표가 그린다(`autofillEdit` — 열 때 받는다). 켜져 있으면
+ * 항목 끝에 ✦ 가 선다.
+ *
  * 이 메뉴는 `edit_structure` 가 있을 때만 그려진다(표가 정한다).
  */
 
@@ -64,6 +67,8 @@ export function ColumnMenu({
   relationLimitOne,
   onRelationLimit,
   loadDependents,
+  autofillEdit,
+  autofillOn,
 }: {
   name: string
   isTitle: boolean
@@ -98,10 +103,14 @@ export function ColumnMenu({
   relationLimitOne?: boolean
   /** 켜고 끈다 — 실패하면 이유, 성공하면 null. */
   onRelationLimit?: (one: boolean) => Promise<string | null>
+  /** "AI 자동 채우기"(AF-1) — 설정 패널을 그린다. 끝나면 `close` 를 부른다. 없으면 항목이 서지 않는다(텍스트 속성만). */
+  autofillEdit?: (close: () => void) => ReactNode
+  /** 자동 채우기가 켜져 있는가 — 항목 끝의 ✦. */
+  autofillOn?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState<
-    'menu' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source'
+    'menu' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill'
   >('menu')
   /** 손실 확인을 기다리는 변환 — 고른 타입과 서버가 센 칸 수. */
   const [pending, setPending] = useState<{ type: string; label: string; lost: number } | null>(null)
@@ -214,7 +223,7 @@ export function ColumnMenu({
             items[next]?.focus()
           }}
           className={`flex ${
-            step === 'formula' ? 'w-80' : step === 'button' ? 'w-96' : 'w-56'
+            step === 'formula' || step === 'autofill' ? 'w-80' : step === 'button' ? 'w-96' : 'w-56'
           } flex-col popover-surface p-1 text-left text-sm font-normal text-neutral-800 dark:text-neutral-100`}
         >
           {step === 'menu' && (
@@ -273,6 +282,11 @@ export function ColumnMenu({
               {rollupSourceEdit !== undefined && (
                 <MenuItem testId="db-column-rollup-source" disabled={busy} onClick={() => setStep('rollup-source')}>
                   관계 · 대상 바꾸기
+                </MenuItem>
+              )}
+              {autofillEdit !== undefined && (
+                <MenuItem testId="db-column-autofill" disabled={busy} onClick={() => setStep('autofill')}>
+                  AI 자동 채우기{autofillOn === true ? ' ✦' : ''}
                 </MenuItem>
               )}
               {!isTitle && (
@@ -408,6 +422,7 @@ export function ColumnMenu({
           {step === 'formula' && formulaEdit !== undefined && formulaEdit(close)}
           {step === 'button' && buttonEdit !== undefined && buttonEdit(close)}
           {step === 'rollup-source' && rollupSourceEdit !== undefined && rollupSourceEdit(close)}
+          {step === 'autofill' && autofillEdit !== undefined && autofillEdit(close)}
           {step === 'delete' && (
             <div className="flex flex-col gap-1 p-1">
               <p className="text-xs text-neutral-500">

@@ -18,3 +18,5 @@ export const ButtonEditFormLazy = dynamic(() => import('./button-editor').then((
 export const RollupSourceEditorLazy = dynamic(() => import('./rollup-source-editor').then((m) => m.RollupSourceEditor))
 // 사람 고르개(BD-2) — 칸을 편집할 때만 선다(템플릿 · 행 페이지의 첫 JS 에서 뺀다)
 export const PeopleEditorLazy = dynamic(() => import('./people-editor').then((m) => m.PeopleEditor))
+// AI 자동 채우기의 설정 · 모든 행 채우기(AF-1) — 속성 메뉴에서 그 항목을 열 때만 선다
+export const AutofillPanelLazy = dynamic(() => import('./autofill-panel').then((m) => m.AutofillPanel))

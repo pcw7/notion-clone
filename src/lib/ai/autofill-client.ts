@@ -1,0 +1,216 @@
+/**
+ * AI 자동 채우기 — 화면 쪽: 설정 저장 · 한 칸 · 모든 행(스트림 읽기) · 문구 (62번 트랙 AF-1 · F-10-05 · 브라우저 · DB 없음)
+ *
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AF-0] ③ ④
+ *
+ * 표의 첫 JS 에 들지 않는다 — 칸의 단추는 누를 때 이 모듈을 받고(`import()`), 설정 패널(`autofill-panel.tsx`)은 메뉴에서 열 때 받는다. 던지지
+ * 않는다 — 실패는 사람이 읽을 문구로 돌려준다.
+ */
+
+import { askFailureMessage, askFailureOf } from './ask-client.ts'
+import type { AutofillSettings } from './autofill-config.ts'
+import type { AiQuotaView } from './quota.ts'
+import { createSseParser } from './sse.ts'
+import type { RowJson } from '../database/http.ts'
+
+type FetchLike = (input: string, init: RequestInit) => Promise<Response>
+
+/** 거부의 JSON → 사람이 읽을 문구. 자동 채우기만의 것을 먼저 · 나머지(꺼짐 · 한도 · 바쁨 …)는 AI 공통 문구. */
+export function autofillErrorText(body: unknown, now: Date = new Date()): string {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+  switch (b.error) {
+    case 'not_configured':
+      return '이 속성에 AI 자동 채우기가 켜져 있지 않습니다.'
+    case 'not_enough_content':
+      return '채울 내용이 없습니다 — 이 행의 제목 · 속성 · 본문이 비었습니다.'
+    case 'cannot_edit':
+      return '이 행을 고칠 수 없습니다 — 편집 권한이 있어야 AI 로 채울 수 있습니다.'
+    case 'not_found':
+      return '이 행을 읽을 수 없습니다 — 권한이 바뀌었거나 지워졌습니다.'
+    case 'empty_answer':
+      return 'AI 가 빈 답을 주었습니다 — 다시 시도하세요.'
+    case 'stopped':
+      return '멈췄습니다.'
+    case 'invalid_config':
+      return '설정이 올바르지 않습니다 — 직접 지시는 1~300자, 번역은 언어를 골라야 합니다.'
+    case 'locked':
+      return '데이터베이스가 잠겨 있습니다 — 잠금을 풀어야 설정을 바꿀 수 있습니다.'
+    default:
+      return askFailureMessage(askFailureOf(body), now)
+  }
+}
+
+/** 설정을 저장한다(null 이면 끈다). 실패면 문구. */
+export async function saveAutofill(
+  workspaceId: string,
+  dataSourceId: string,
+  propertyId: string,
+  settings: AutofillSettings | null,
+  fetchImpl: FetchLike = fetch,
+): Promise<string | null> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/data-sources/${dataSourceId}/properties/${encodeURIComponent(propertyId)}/autofill`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ settings }),
+    })
+    if (res.ok) return null
+    return autofillErrorText(await res.json().catch(() => null))
+  } catch {
+    return '연결이 끊겼습니다. 다시 시도하세요.'
+  }
+}
+
+export type AutofillCellResult = { readonly ok: true; readonly row: RowJson; readonly remaining: number | null } | { readonly ok: false; readonly message: string }
+
+/** 한 칸을 채운다 — 서버가 쓴 행을 돌려준다. */
+export async function fillAutofillCell(workspaceId: string, rowId: string, propertyId: string, fetchImpl: FetchLike = fetch): Promise<AutofillCellResult> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/autofill`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rowId, propertyId }),
+    })
+    const json = (await res.json().catch(() => null)) as { ok?: unknown; row?: RowJson; remaining?: unknown } | null
+    if (res.ok && json?.ok === true && json.row !== undefined) {
+      return { ok: true, row: json.row, remaining: typeof json.remaining === 'number' ? json.remaining : null }
+    }
+    return { ok: false, message: autofillErrorText(json) }
+  } catch {
+    return { ok: false, message: '연결이 끊겼습니다. 다시 시도하세요.' }
+  }
+}
+
+// ── 모든 행 ───────────────────────────────────────────────────────────
+
+export type AutofillStop =
+  | { readonly reason: 'limit'; readonly limit: string; readonly resetsAt: string | null }
+  | { readonly reason: 'stopped' | 'busy' | 'provider' | 'unavailable' }
+
+export type AutofillProgress = { readonly total: number; readonly filled: number; readonly skipped: number; readonly failed: number }
+
+export type AutofillBulkResult = AutofillProgress & {
+  readonly status: 'success' | 'partial' | 'failed'
+  readonly remaining: number
+  readonly stop: AutofillStop | null
+  readonly remainingResponses: number | null
+  readonly quota: AiQuotaView | null
+}
+
+export type AutofillBulkEvent =
+  | ({ readonly kind: 'progress' } & AutofillProgress)
+  | { readonly kind: 'row'; readonly row: RowJson }
+  | { readonly kind: 'wait'; readonly seconds: number }
+
+export type AutofillBulkOutcome = { readonly kind: 'done'; readonly result: AutofillBulkResult } | { readonly kind: 'failed'; readonly message: string }
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+
+function stopOf(raw: unknown): AutofillStop | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const s = raw as Record<string, unknown>
+  if (s.reason === 'limit') return { reason: 'limit', limit: typeof s.limit === 'string' ? s.limit : '', resetsAt: typeof s.resetsAt === 'string' ? s.resetsAt : null }
+  if (s.reason === 'stopped' || s.reason === 'busy' || s.reason === 'provider' || s.reason === 'unavailable') return { reason: s.reason }
+  return null
+}
+
+/**
+ * 모든 행을 채운다 — 사건마다 `onEvent`. `signal` 로 끊으면 서버가 새 예약을 멈추고 흐르던 것은 `stopped` 로 닫는다(끝 사건은 이 연결로 오지 않을
+ * 수 있다 — 끊긴 뒤면 `멈춤` 으로 끝낸다). 던지지 않는다.
+ */
+export async function runAutofillBulk(
+  workspaceId: string,
+  body: { readonly dataSourceId: string; readonly propertyId: string; readonly onlyEmpty: boolean },
+  signal: AbortSignal,
+  onEvent: (e: AutofillBulkEvent) => void,
+  fetchImpl: FetchLike = fetch,
+): Promise<AutofillBulkOutcome> {
+  let res: Response
+  try {
+    res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/autofill/bulk`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    })
+  } catch {
+    return { kind: 'failed', message: signal.aborted ? '멈췄습니다.' : '연결이 끊겼습니다. 다시 시도하세요.' }
+  }
+  if (!res.ok || res.body === null) return { kind: 'failed', message: autofillErrorText(await res.json().catch(() => null)) }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  const parser = createSseParser()
+  let last: AutofillProgress = { total: 0, filled: 0, skipped: 0, failed: 0 }
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      const events = chunk.done ? [...parser.push(decoder.decode()), ...parser.end()] : parser.push(decoder.decode(chunk.value, { stream: true }))
+      for (const event of events) {
+        let data: Record<string, unknown>
+        try {
+          data = JSON.parse(event.data) as Record<string, unknown>
+        } catch {
+          continue
+        }
+        if (event.event === 'start' || event.event === 'progress') {
+          last = { total: num(data.total), filled: num(data.filled), skipped: num(data.skipped), failed: num(data.failed) }
+          onEvent({ kind: 'progress', ...last })
+        } else if (event.event === 'row' && typeof data.row === 'object' && data.row !== null) {
+          onEvent({ kind: 'row', row: data.row as RowJson })
+        } else if (event.event === 'wait') {
+          onEvent({ kind: 'wait', seconds: num(data.seconds) })
+        } else if (event.event === 'done') {
+          const status = data.status === 'success' || data.status === 'partial' || data.status === 'failed' ? data.status : 'partial'
+          return {
+            kind: 'done',
+            result: {
+              status,
+              total: num(data.total),
+              filled: num(data.filled),
+              skipped: num(data.skipped),
+              failed: num(data.failed),
+              remaining: num(data.remaining),
+              stop: stopOf(data.stop),
+              remainingResponses: typeof data.remainingResponses === 'number' ? data.remainingResponses : null,
+              quota: (data.quota ?? null) as AiQuotaView | null,
+            },
+          }
+        }
+      }
+      if (chunk.done) break
+    }
+  } catch {
+    // 끊겼다 — 아래에서 지금까지로 끝낸다
+  }
+  // 끝 사건 없이 닫혔다(멈춤 · 연결) — 받은 데까지로
+  const remaining = Math.max(0, last.total - last.filled - last.skipped - last.failed)
+  return signal.aborted
+    ? { kind: 'done', result: { status: 'partial', ...last, remaining, stop: { reason: 'stopped' }, remainingResponses: null, quota: null } }
+    : { kind: 'failed', message: '연결이 끊겼습니다 — 채운 행은 그대로 남습니다.' }
+}
+
+/** 진행의 한 줄 — "3 / 10행 · 채움 2 · 건너뜀 1". */
+export function progressText(p: AutofillProgress): string {
+  const done = p.filled + p.skipped + p.failed
+  return [`${done} / ${p.total}행`, `채움 ${p.filled}`, ...(p.skipped > 0 ? [`건너뜀 ${p.skipped}`] : []), ...(p.failed > 0 ? [`실패 ${p.failed}`] : [])].join(' · ')
+}
+
+const STOP_TEXT: Readonly<Record<Exclude<AutofillStop['reason'], 'limit'>, string>> = {
+  stopped: '멈춤',
+  busy: 'AI 서비스가 바빠 멈춤 — 잠시 뒤 다시 하세요',
+  provider: 'AI 서비스 오류가 이어져 멈춤',
+  unavailable: 'AI 를 쓸 수 없게 되어 멈춤',
+}
+
+/** 끝의 한 줄 — "3행 채움 · 2행 남음 — 한도 도달. 체험 응답을 모두 썼습니다 …". */
+export function bulkResultText(r: AutofillBulkResult, now: Date = new Date()): string {
+  if (r.total === 0) return '채울 행이 없습니다.'
+  const parts = [`${r.filled}행 채움`]
+  if (r.skipped > 0) parts.push(`${r.skipped}행 건너뜀`)
+  if (r.failed > 0) parts.push(`${r.failed}행 실패`)
+  if (r.remaining > 0) parts.push(`${r.remaining}행 남음`)
+  const head = parts.join(' · ')
+  if (r.stop === null) return r.failed > 0 ? `${head} — 실패한 행은 다시 채워 보세요.` : `${head} — 끝났습니다.`
+  if (r.stop.reason === 'limit') return `${head} — 한도 도달. ${askFailureMessage({ kind: 'limit', limit: r.stop.limit, resetsAt: r.stop.resetsAt }, now)}`
+  return `${head} — ${STOP_TEXT[r.stop.reason]}.`
+}

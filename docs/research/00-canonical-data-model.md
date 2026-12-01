@@ -7487,6 +7487,9 @@ CREATE TABLE automation_run (
   status text NOT NULL CHECK (status IN ('queued','running','success','partial','failed')),
   idempotency_key text NULL, error jsonb NULL,
   started_at timestamptz, finished_at timestamptz,
+  -- AI 자동 채우기의 실행(run_kind = 'ai_autofill') — [보강 AF-0] ⑥ · 0164. 다른 실행은 다섯 칸이 모두 NULL(ck_automation_run_autofill)
+  property_id text NULL REFERENCES property(id) ON DELETE CASCADE,
+  rows_total int NULL, rows_filled int NULL, rows_skipped int NULL, rows_failed int NULL,   -- ≥ 0 · 채움 + 건너뜀 + 실패 ≤ 전체
   UNIQUE (workspace_id, idempotency_key)
 );
 -- 불변식 AU1: 자동화 실행은 V-5 경로 ② 다 — 서버측 Y.transact 1회 + 같은 DB 트랜잭션.
@@ -8240,6 +8243,74 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 >     상태 · 토큰 — 최근 것부터 50개씩 · 커서는 `(created_at 의 마이크로초, id)` · 사람 · 기능으로 거른다 · 멤버가 남을 거르면 403). "응답" 은
 >     실패를 뺀 것(셈과 같다 — 끝나지 않은 예약은 든다). 페이지는 **보는 사람이 지금 볼 수 있을 때만** 제목 · 링크, 아니면 "볼 수 없는 페이지".
 >     질문 · 답의 글은 싣지 않는다(F-10-25 *"내용이 아니라 메타데이터만"*). 분석 · 모델 설정 화면은 설정 화면의 첫 JS 에 들지 않는다(`next/dynamic`).
+
+> **[보강 AF-0] AI 자동 채우기 — 설정 · 보내는 것 · 누가 · 게이트 · 쓰기 · 실행 기록** (2026-11-30 · 10 F-10-05 · 03 F-03-20 · 08 F-08-15 · 절대 제약 2 · 3 ·
+> 노션 도움말 autofill *"Notion AI for databases"*)
+>
+> 노션: 자동 채우기는 속성 **타입이 아니라 속성의 설정**이다(속성 → "AI Autofill"). **Basic**(요약 · 번역 · 핵심 정보 · 직접 지시 — *그 행
+> 페이지의 내용만* · 다른 페이지 · 웹 없음 · 수동 · 페이지를 만들 때 · 고칠 때)과 **Custom Agent**(지시 · 조건 · 여러 속성 · 워크스페이스 / 웹 검색 ·
+> 일정). Basic 은 노션에서 Business 이상이면 크레딧을 쓰지 않지만 **우리는 센다**(절대 제약 2 — 공급자를 부르는 길은 예외 없이 게이트 ④ 를 지난다).
+>
+> ① **설정의 자리 = 속성의 config** — `property.config.ai_autofill = { kind: summary | translate | key_info | custom, language?(번역 · AI-3 의 일곱 언어),
+> source_property_id?(번역의 원본 칸 — 그 표의 텍스트 속성 · 자기 말고 · 없으면 제목), instruction?(직접 지시는 1~300자 · 핵심 정보는 선택 · 앞뒤 공백
+> 없음), set_by, set_at }`(`ai/autofill-config.ts` — 읽기는 관대(모양이 틀리면 꺼진 것) · 받기는 엄격). 08 의 `ai_autofill_config` 표는 두지 않는다 —
+> 설정은 그 속성의 것이라 속성과 함께 복제되고 스키마 판(`bumpSchema`) · 웹훅(`schema_updated`)을 탄다. `ai_autofill` 한 키만 넣고 뺀다(다른 config
+> 키는 그대로). **AF-1 은 텍스트(`rich_text`) 속성만**(다른 타입은 `invalid_config` — 선택 · 숫자 · 날짜는 AF-3). 유형을 바꾸면 변환이 config 를
+> 비우므로 설정도 사라진다(F-03-14). 속성을 지우면(soft) 함께 묻히고 되살리면 돌아온다.
+>   · **누가** — 그 표의 구조를 고칠 수 있는 사람(`lockSchema` — `edit_structure` · 데이터베이스 잠금 · 다른 속성 설정과 같은 문). 게스트 · 위임 · API
+>     토큰 컨텍스트는 못 한다(`canUseAi`). 스위치가 꺼져 있어도 저장은 된다(부르지 않는다 — 부를 때 게이트가 본다). 공개 API 는 설정을 싣지 않는다(노션도
+>     없다 — AI 가 쓴 값은 보통의 값이다).
+>   · **화면** — 속성 머리 메뉴(⋯) → "AI 자동 채우기"(텍스트 속성 · 구조를 고칠 수 있는 사람 · 켜져 있으면 끝에 ✦) → 종류 넷 · 언어 · 원본 칸 · 지시 ·
+>     켜기 / 저장 · 끄기(채운 값은 남는다) · 모든 행 채우기. 머리의 이름 뒤 ✦ 는 누구에게나(제목 "AI 자동 채우기: 요약"). 패널은 열 때 받는다(표의
+>     첫 JS 에 들지 않는다 — `next/dynamic`) · 칸의 단추는 누를 때 요청 모듈을 받는다.
+> ② **보내는 것 = 그 행 페이지 하나** — 요약 · 핵심 정보 · 직접 지시: 제목 + 다른 속성의 값(`이름: 값` · 값이 있는 것만 · 대상 속성 자신 · 사람 · 파일
+> · 셀이 아닌 속성(관계형 · 롤업 · 수식 · 자동 메타 · 버튼 · 검증 · ID)은 빼고 · 체크박스는 켜졌을 때만) + 본문의 원문 줄(제안 글 밖 · AI 블록의
+> 서브트리 밖 — AI-5 의 `aiSourceLines` · 동기화 사본은 그 사람이 원본을 볼 때만 편다). 번역: 원본 칸의 글 하나(`<text>`). 글자 합은
+> `AI_MAX_INPUT_CHARS` 안(제목 → 속성 → 본문 앞부터 · 빠진 뒤는 "…"). **다른 페이지는 읽지 않는다** — 관계형의 대상 · 다른 행 · 하위 페이지의 본문 ·
+> 멘션의 대상(Basic 의 *"only that page's content"* · 워크스페이스 검색은 AF-4 · 웹은 없다). 보낼 글이 없으면 부르지 않는다(400 `not_enough_content`
+> · 세지 않는다). 종류 · 언어 · 지시는 **서버의 config** 에서 읽는다(화면은 행 · 속성 id 만 보낸다 · 지시는 고정 틀 안의 `<instruction>` · 페이지는
+> 지시가 아니다 — `ai/autofill-prompt.ts`).
+> ③ **누가 부르나** — 수동은 **누른 사람의 `SessionContext`**(로그인 세션 · 게스트 아님 — `canUseAi`). 그 행을 볼 수 있어야 하고(아니면 404 — 있다는
+> 것이 새지 않는다) 그 칸을 고칠 수 있어야 한다(그 행의 `edit_content` — 행 단위 규칙 · 행에 따로 준 부여가 그대로 · 잠긴 행 페이지는 못 고친다 —
+> 셀 쓰기의 문 `openRowCells` · 행 잠금과 같다 · 아니면 예약 전 403 `cannot_edit`). 일괄도 행마다 같은 판정 — 볼 수 없는 행은 세지 않고, 못 고치는 ·
+> 잠긴 행은 건너뛰고 센다. **자동 트리거(AF-2)는 설정을 켠 사람(`set_by`)으로** — 위임 발급자 `resolveDelegatedContext` 로만 돈다(셋째 발급자를
+> 만들지 않는다): AF-2 가 자동 트리거를 `automation` 행(kind `ai_autofill` · 주인은 그 속성 · `created_by` = 켠 사람)으로 등록해 그 id 로 위임을 받고,
+> `canUseAi` 가 위임 컨텍스트를 받게 넓히는 것(AI-1 머리말의 "AI 는 앱 화면에서만")도 그 조각에서 고친다. 복제된 설정의 켠 사람은 복제한 사람으로
+> 갈아 적는다(AF-2).
+> ④ **게이트 · 일괄** — 행 하나 = 응답 하나(기능 `autofill` · `ai_usage.page_id` = 그 행 · 0164 가 [보강 AI-1] ⑦ 의 기능 목록에 더한다) · 호출 전 예약
+> (④ 그대로 — 게이트가 그 행의 보기 · 고치기 · 잠금을 한 트랜잭션에서 다시 본다 · 라우트와 두 겹). 공급자 없음 · 꺼짐 · 게스트는 아무것도 읽기 전에
+> 거부한다. 공급자 실패는 `failed`(셈에서 빠진다 · 칸 그대로) · 멈추면 `stopped`(셈에 든다 · 쓰지 않는다).
+>   · **모든 행 채우기**(`POST …/ai/autofill/bulk`) — 그 표의 행(템플릿 · 휴지통 빼고 · `order_key` 차례 · 1,000행까지 — 넘으면 다시 누른다). 기본은
+>     **빈 칸만**(무료 몫을 아낀다 · 끄면 찬 칸도 덮어쓴다). **동시 둘**(`AUTOFILL_CONCURRENCY` — 한 사람의 일괄이 앱 전체 하루 상한 · 공급자의 분당
+>     한도를 한꺼번에 먹지 않게) · 행마다 예약 · **첫 `ai_limit_reached` 에서 새 예약을 멈춘다**(흐르던 것은 끝낸다) → "N행 채움 · M행 남음 — 한도
+>     도달 …"(어느 한도 · 언제 풀리는지). 바쁘면(429) retryAfter(≤ 20초)를 기다려 같은 행을 두 번까지 · 그래도 바쁘면 멈춘다. 공급자의 다른 실패는 그
+>     행을 실패로 세고 계속하다 잇달아 셋이면 멈춘다. 게이트가 거부하면(스위치가 꺼졌다) 멈춘다. **멈추기 = 요청을 끊는다**(새 예약 없음). 남은 수가
+>     모자라도 시작한다(번역과 다르다 — 행은 서로 독립이라 채운 데까지가 쓸모 있다).
+>   · 일괄은 **요청 안에서 돈다**(번역과 같다 — 패널을 닫거나 떠나면 멈춘다). 큐 · 백그라운드는 AF-2 의 공용 워커와 함께.
+> ⑤ **쓰기** — **셀 쓰기 명령**(`updateCellsIn` — 검증 · 사이드카 · 판(`block.version`) · 활동 · 편집 수 · 웹훅 · 실시간 델타가 사람의 쓰기와 같다 ·
+> 행위자는 누른 사람 · 출처 `user` — 수동 실행은 그 사람의 편집이라 DB automation 이 받는다). 답은 평문(마크다운 기호 · 감싼 따옴표를 떼고 ·
+> 2,000자 — 텍스트 칸의 한 런). 빈 답은 쓰지 않는다(502 `empty_answer` · 응답은 셈에 든다).
+>   · **AI 표** — `page_property_value.filled_by = 'ai'`(0013 의 CHECK 에 처음부터 있었다 — 마이그레이션 없음). 행을 읽는 질의가 `aiFilled`(속성 id)를
+>     싣고(`row-origin.ts`) 칸이 ✦("AI 로 채움")를 단다. **사람이 그 칸을 고치면 그냥 값이다** — `filled_by = 'user'` 로 돌아와 표가 사라진다.
+>   · **덮어쓰기** — 수동 한 칸은 늘 덮어쓴다(누르는 것이 뜻이다 · 노션과 같다). 일괄의 "빈 칸만" 은 찬 칸(사람이 쓴 것이든 AI 가 쓴 것이든)을
+>     건너뛴다. 자동 트리거(AF-2)의 기본은 **사람이 고친 칸(`filled_by = 'user'`)은 덮어쓰지 않는다**로 그 조각에서 정한다.
+>   · 되돌리기 — 칸은 문서 밖(X-4)이라 편집기의 되돌리기에 들지 않는다(사람의 칸 쓰기와 같다). 바뀜은 그 행의 활동(`property.updated` · 누른
+>     사람)으로 남는다.
+> ⑥ **실행 기록 = `automation_run`**(0078 의 `run_kind = 'ai_autofill'` 뼈대 · 08 의 *"automation_run 과 같은 테이블"*) — 누름 한 번이 한 줄(한 칸 ·
+> 일괄). 0164 가 칸을 더한다: `property_id`(text · FK property ON DELETE CASCADE) · `rows_total` · `rows_filled` · `rows_skipped` · `rows_failed` —
+> `ck_automation_run_autofill`('ai_autofill' 이면 속성 · 셈이 있고 automation 은 없다(AF-2 가 넓힌다) · 다른 kind 면 다섯 칸이 비었다) ·
+> `ck_automation_run_counts`(0 이상 · 채움 + 건너뜀 + 실패 ≤ 전체) · 부분 색인 `(property_id, started_at DESC)`. `automation_id NULL` · `origin 'user'` ·
+> `actor_id` = 누른 사람 · `trigger_page_id` = 한 칸이면 그 행. 상태: 일괄은 `running` 으로 열고 `success`(멈춤 · 실패 없음) · `partial`(한도 · 멈춤 ·
+> 바쁨 · 실패가 있다) · `failed`(아무것도 못 채우고 실패만) · `error = { reason: limit | stopped | busy | provider | unavailable | some_failed, limit?,
+> resetsAt? }`. 한 칸은 공급자까지 간 것만 남긴다(채움 `success` · 공급자 실패 · 멈춤 · 쓰지 못함 `failed` + 까닭) — 예약 전 거부는 실행이 아니다.
+> **셈의 원장은 여전히 `ai_usage`**(행마다 한 줄) — 실행 기록은 "몇 행을 채웠나" 의 기록이다. 기록 목록 화면은 AF-2(자동 실행과 함께).
+> ⑦ **조각(62번 트랙)** — **AF-1** 판결 · 텍스트 속성의 Basic 설정(요약 · 번역 · 핵심 정보 · 직접 지시) · 수동(한 칸 "AI 로 채우기 / 다시 채우기" ·
+> "모든 행 채우기" 진행 · 멈추기) · 게이트 · 실행 기록 → **AF-2** 자동 트리거(페이지를 만들 때 · 고칠 때 — 공용 워커의 큐(DB automation 의
+> `automation_event` 와 같은 창) · 행마다 디바운스 · **루프 차단: 자동 실행의 쓰기는 출처 `automation`** 이라 DB automation 도 자동 채우기 트리거도
+> 받지 않는다(`routeCellsEdited` 의 기존 규칙) · 대상 속성 자신 · 다른 AI 속성의 변경은 트리거가 아니다 · 위임 실행(③) · 실행 기록 화면) →
+> **AF-3** 선택 · 다중 선택 태깅(**있는 옵션만 고른다** — 프롬프트에 옵션 목록을 주고 맞지 않으면 빈 값 · 새 옵션을 만들지 않는다: AI 가 스키마를
+> 바꾸지 않게) · 숫자 · 날짜 뽑기(모양이 틀린 답은 쓰지 않고 실패로 센다) → **AF-4** Custom Agent 모드(지시 · 조건("상태가 진행 중일 때만" — 필터 식
+> 재사용) · 여러 속성을 한 응답에 · 일정(공용 워커) · 워크스페이스 검색은 Q&A(F-10-06) 뒤 · 웹 검색은 없다 — 유료 · 외부 검색).
 
 ### 3.11 알고리즘 정본
 

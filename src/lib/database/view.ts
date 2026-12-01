@@ -86,6 +86,15 @@ import { readLiveTemplate } from './template.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
 import type { ValidationIssue } from '../contracts/rich-text.ts'
 import { VIEW_NOTICE_DAYS } from './view-notice-text.ts'
+import { canAutofillType, readAutofillConfig, type AutofillSettings } from '../ai/autofill-config.ts'
+
+/** 컬럼의 자동 채우기 칸(AF-1) — 텍스트 속성에 설정이 있으면 고른 것만(켠 사람 · 시각은 빼고), 아니면 없음. */
+function autofillOf(type: string, config: unknown): { autofill?: AutofillSettings } {
+  if (!canAutofillType(type)) return {}
+  const found = readAutofillConfig(config)
+  if (found === null) return {}
+  return { autofill: { kind: found.kind, language: found.language, sourcePropertyId: found.sourcePropertyId, instruction: found.instruction } }
+}
 
 /** MVP 가 만드는 뷰 타입. 정본의 `type` 은 10종이지만 Table 하나로 제품이 성립한다. */
 /**
@@ -421,6 +430,8 @@ async function toColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<ViewColumn
       calculation: isCalculation(r.calculation) ? r.calculation : null,
       // status 의 기본 옵션(10n-21) — 고르개의 "기본" 표
       ...(r.type === 'status' ? { defaultOptionId: readStatusDefault(r.config) } : {}),
+      // AI 자동 채우기(AF-1) — 텍스트 컬럼에 켜져 있을 때만(켠 사람 · 시각은 싣지 않는다)
+      ...autofillOf(r.type, r.config),
     }
     if (isMvpPropertyType(r.type)) {
       columns.push({ ...base, type: r.type })
