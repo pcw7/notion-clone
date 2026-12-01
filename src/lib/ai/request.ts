@@ -213,6 +213,7 @@ export function aiFailureStatus(error: string): number {
     case 'ai_disabled':
     case 'forbidden':
     case 'cannot_edit':
+    case 'plan_required': // 채팅의 팀스페이스 범위(QA-0 ⑤ — 검색의 팀스페이스 필터와 같은 권리)
       return 403
     case 'not_found':
       return 404

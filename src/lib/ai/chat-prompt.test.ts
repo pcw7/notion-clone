@@ -1,5 +1,5 @@
 /**
- * AI 채팅의 프롬프트 · 요청 · 찾는 말 · 발췌 · 제목 · 범위 · 인용 (AI-6 · F-10-17 · F-10-22 · DB 없음)
+ * AI 채팅의 프롬프트 · 요청 · 찾는 말 · 발췌 · 제목 · 범위 · 인용 (AI-6 · QA-1 · F-10-17 · F-10-22 · F-10-06 · DB 없음)
  *
  *   ① 요청 — 범위 · 대화 id · 질문의 모양 · 길이
  *   ② 제목 · 이름 바꾸기 · 범위 읽기
@@ -31,17 +31,29 @@ import {
   type ChatInput,
   type ChatTurn,
 } from './chat-prompt.ts'
-import { CHAT_DEFAULT_TITLE, CHAT_QUESTION_MAX, chatTitleOf, citedNumbers, markCited, normalizeChatTitle, parseChatScope, readChatSources } from './chat-shared.ts'
+import {
+  CHAT_DEFAULT_TITLE,
+  CHAT_QUESTION_MAX,
+  chatTitleOf,
+  citedNumbers,
+  isGrounded,
+  markCited,
+  normalizeChatTitle,
+  parseChatFeedback,
+  parseChatMentions,
+  parseChatScope,
+  readChatSources,
+} from './chat-shared.ts'
 
 const b = (type: EditorBlock['type'], text: string): EditorBlock => ({ id: randomUUID(), type, title: text === '' ? [] : [textRun(text)], properties: {}, format: {}, children: [] })
 const page = (title: string, ...lines: string[]): AskPage => ({ title, doc: { blocks: lines.map((l) => b('paragraph', l)) } })
 const total = (messages: readonly { content: string }[]) => messages.reduce((n, m) => n + m.content.length, 0)
 const PAGE_ID = '11111111-2222-4333-8444-555555555555'
-const ws = (found: { pageId: string; page: AskPage }[], terms: string[] = []): ChatInput['context'] => ({ kind: 'workspace', found, terms })
+const ws = (found: { pageId: string; page: AskPage }[], terms: string[] = []): ChatInput['context'] => ({ found, terms })
 
 test('★ ① 요청 — 질문은 비지 않는다 · 범위는 워크스페이스(기본) | 페이지(uuid) · 대화 id 는 uuid · 길면 input_too_long', () => {
   const ok = parseChatBody({ message: '  알파 마감은?  ' }, 6000)
-  assert.deepEqual(ok, { ok: true, value: { sessionId: null, question: '알파 마감은?', scope: { kind: 'workspace' }, model: undefined } })
+  assert.deepEqual(ok, { ok: true, value: { sessionId: null, question: '알파 마감은?', scope: { kind: 'workspace' }, model: undefined, mentions: [] } })
   // 모델(AI-7) — 없음(대화의 것) · null(자동) · 글(앞뒤 공백을 뗀다) · 빈 글 · 숫자 · 201자는 모양이 틀렸다
   const model = (m: unknown) => parseChatBody({ message: 'q', model: m }, 6000)
   assert.deepEqual([model(null), model(' fake-model ')].map((r) => (r.ok ? r.value.model : 'bad')), [null, 'fake-model'])
@@ -138,15 +150,20 @@ test('★ ⑤-1 메시지 — 차례: 지시 · 내 AI 지시 · 앞선 턴 · �
   assert.equal(built.instructionsUsed, true)
 })
 
-test('★ ⑤-2 출처가 없으면 없다고 · 페이지 범위는 <page> 에 원문 머리부터 · 출처는 넷까지', () => {
+test('★ ⑤-2 출처가 없으면 없다고 · 페이지 범위는 그 페이지가 출처 [1](원문 머리부터 · QA-0 ⑤) · 출처는 넷까지', () => {
   const none = buildChatMessages({ question: 'q', instructions: null, context: ws([]), history: [] }, 6000)
   assert.ok(none.ok)
   assert.ok(none.messages.some((m) => m.content.includes(`<sources>\n${CHAT_NO_SOURCES}\n</sources>`)))
   assert.deepEqual(none.sources, [])
-  const onPage = buildChatMessages({ question: 'q', instructions: null, context: { kind: 'page', page: page('회의록', '결정: 출시는 화요일') }, history: [] }, 6000)
+  const onPage = buildChatMessages(
+    { question: 'q', instructions: null, context: { scopePage: { pageId: PAGE_ID, page: page('회의록', '결정: 출시는 화요일') }, found: [], terms: [] }, history: [] },
+    6000,
+  )
   assert.ok(onPage.ok)
-  assert.ok(onPage.messages.some((m) => m.content.includes('<page>\nTitle: 회의록\n결정: 출시는 화요일\n</page>')))
-  assert.deepEqual(onPage.sources, [])
+  const sent = onPage.messages.map((m) => m.content).join('\n')
+  assert.ok(sent.includes('[1] is the page the user is asking about') && sent.includes('<sources>\n[1] 회의록\n결정: 출시는 화요일\n</sources>'), sent)
+  assert.ok(!sent.includes('<page>'), '⑪ 의 <page> 는 없어졌다 — 번호가 없으면 인용할 수 없다')
+  assert.deepEqual(onPage.sources, [{ n: 1, pageId: PAGE_ID, title: '회의록' }])
   const six = Array.from({ length: 6 }, (_, i) => ({ pageId: `a0000000-0000-4000-8000-00000000000${i}`, page: page(`p${i}`, `알파 ${i}`) }))
   const capped = buildChatMessages({ question: 'q', instructions: null, context: ws(six, ['알파']), history: [] }, 6000)
   assert.ok(capped.ok && capped.sources.length === 4)
@@ -215,4 +232,78 @@ test('★ ⑥ 인용 — [1] · [1][2] · [1, 2] 를 읽는다 · 준 출처에 
   )
   assert.deepEqual(readChatSources([{ n: 1, pageId: PAGE_ID, title: '계획', cited: true }, { n: 'x' }, null, { n: 2, pageId: 'nope', title: 't' }]), [{ n: 1, pageId: PAGE_ID, title: '계획', cited: true }])
   assert.deepEqual(readChatSources('x'), [])
+})
+
+// ── QA-1(정본 §3.10 [보강 QA-0]) ─────────────────────────────────────
+
+const id = (n: number) => `b0000000-0000-4000-8000-00000000000${n}`
+
+test('★ QA ① 요청 — 팀스페이스 범위(uuid · 다른 열쇠 없음) · @ 페이지(셋까지 · uuid · 겹치면 하나 · 소문자) · 피드백 값', () => {
+  const ts = parseChatBody({ message: 'q', scope: { kind: 'teamspace', teamspaceId: PAGE_ID.toUpperCase() } }, 6000)
+  assert.ok(ts.ok && ts.value.scope.kind === 'teamspace' && ts.value.scope.teamspaceId === PAGE_ID)
+  for (const bad of [{ kind: 'teamspace' }, { kind: 'teamspace', teamspaceId: 'x' }, { kind: 'teamspace', teamspaceId: PAGE_ID, pageId: PAGE_ID }, { kind: 'page', pageId: PAGE_ID, teamspaceId: PAGE_ID }]) {
+    assert.equal(parseChatScope(bad), null, JSON.stringify(bad))
+  }
+  const withMentions = parseChatBody({ message: 'q', mentions: [id(1), id(1).toUpperCase(), id(2)] }, 6000)
+  assert.ok(withMentions.ok)
+  assert.deepEqual(withMentions.value.mentions, [id(1), id(2)], '겹치면 하나 · 소문자')
+  for (const bad of [[id(1), id(2), id(3), id(4)], ['nope'], [3], 'x', {}]) {
+    assert.deepEqual(parseChatBody({ message: 'q', mentions: bad }, 6000), { ok: false, error: 'invalid_input' }, JSON.stringify(bad))
+  }
+  assert.deepEqual(parseChatMentions(null), [])
+  assert.deepEqual([parseChatFeedback('up'), parseChatFeedback('down'), parseChatFeedback(null), parseChatFeedback('meh'), parseChatFeedback(undefined)], ['up', 'down', null, undefined, undefined])
+})
+
+test('★ QA ② 출처의 차례 — [1] 범위의 페이지(머리부터) → @ 페이지(1,200) → 검색(600 · 넷까지) · 합 여덟 · 범위의 페이지는 뒤의 몫을 남긴다', () => {
+  const lines = (title: string, n: number) => page(title, ...Array.from({ length: n }, (_, k) => `${title} 알파 ${k} ${'라'.repeat(60)}`))
+  const built = buildChatMessages(
+    {
+      question: '알파?',
+      instructions: null,
+      context: {
+        scopePage: { pageId: id(0), page: lines('범위', 200) },
+        mentions: [1, 2, 3].map((n) => ({ pageId: id(n), page: lines(`더한${n}`, 40) })),
+        found: [4, 5, 6, 7, 8].map((n) => ({ pageId: id(n), page: lines(`찾은${n}`, 40) })),
+        terms: ['알파'],
+      },
+      history: [],
+    },
+    100_000,
+  )
+  assert.ok(built.ok)
+  assert.deepEqual(
+    built.sources.map((s) => [s.n, s.title]),
+    [[1, '범위'], [2, '더한1'], [3, '더한2'], [4, '더한3'], [5, '찾은4'], [6, '찾은5'], [7, '찾은6'], [8, '찾은7']],
+    '범위 1 + @ 3 + 검색 4 = 여덟(DB CHECK)',
+  )
+  const ctx = built.messages.find((m) => m.role === 'user' && m.content.includes('<sources>\n'))!.content
+  const blockOf = (n: number) => ctx.split(/\n\n(?=\[\d\] )/).find((b) => b.includes(`[${n}] `))!
+  assert.ok(blockOf(2).length <= 1200 + 20 && blockOf(2).length > 600, `@ 페이지는 1,200자까지: ${blockOf(2).length}`)
+  assert.ok(blockOf(5).length <= 600 + 20, `검색 결과는 600자까지: ${blockOf(5).length}`)
+  assert.ok(blockOf(1).length > 1200, `범위의 페이지는 넉넉히: ${blockOf(1).length}`)
+
+  // 자리가 좁으면 — 범위의 페이지가 적어도 절반 · 뒤의 것들은 남은 자리만큼
+  const tight = buildChatMessages(
+    {
+      question: '알파?',
+      instructions: null,
+      context: { scopePage: { pageId: id(0), page: lines('범위', 200) }, mentions: [{ pageId: id(1), page: lines('더한1', 40) }], found: [], terms: ['알파'] },
+      history: [],
+    },
+    6000,
+  )
+  assert.ok(tight.ok && total(tight.messages) <= 6000)
+  assert.deepEqual(tight.sources.map((s) => s.n), [1, 2], '범위의 페이지 다음에 @ 페이지도 실린다')
+
+  // 범위의 페이지만 — ⑪ 처럼 남은 자리 모두(머리부터 · 한 줄 800자)
+  const alone = buildChatMessages({ question: 'q', instructions: null, context: { scopePage: { pageId: id(0), page: page('긴 줄', 'ㄱ'.repeat(700)) }, found: [], terms: [] }, history: [] }, 6000)
+  assert.ok(alone.ok && alone.messages.some((m) => m.content.includes(`[1] 긴 줄\n${'ㄱ'.repeat(700)}\n</sources>`)), '한 줄 800자까지는 자르지 않는다')
+})
+
+test('★ QA ③ 근거 — 준 출처 중 하나라도 인용했으면 근거가 있다 · 아니면(찾은 것이 없었던 답도) 근거 없음 · 없는 번호의 인용은 근거가 아니다', () => {
+  const sources = [{ n: 1, pageId: PAGE_ID, title: '계획' }]
+  assert.equal(isGrounded(markCited('마감은 12월 3일 [1]', sources)), true)
+  assert.equal(isGrounded(markCited('마감은 12월 3일', sources)), false)
+  assert.equal(isGrounded(markCited('마감은 12월 3일 [7]', sources)), false, '없는 번호')
+  assert.equal(isGrounded(markCited('일반 지식 [1]', [])), false, '찾은 페이지가 없었던 답')
 })

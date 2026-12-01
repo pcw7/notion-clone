@@ -294,8 +294,9 @@ describe('⑥ · ⑦ 출처 · 페이지 범위', () => {
     assert.equal(fake.requests.length, before)
     assert.deepEqual(await listChatSessions(member.ctx), [])
     const es = await events(await call(member, { message: '요약해 줘', scope: { kind: 'page', pageId: shared } }))
-    assert.ok(sentText().includes('<page>\nTitle: 공개 회의록\n결정: 출시는 화요일\n</page>'), sentText())
-    assert.deepEqual((dataOf(es, 'done') as { sources: unknown[] }).sources, [], '페이지 범위는 번호 출처가 없다')
+    // QA-1(정본 [보강 QA-0] ⑤) — 그 페이지 자신이 출처 [1](원문 머리부터 · 인용할 수 있게)
+    assert.ok(sentText().includes('<sources>\n[1] 공개 회의록\n결정: 출시는 화요일\n</sources>'), sentText())
+    assert.deepEqual((dataOf(es, 'done') as { sources: unknown[] }).sources, [{ n: 1, pageId: shared, title: '공개 회의록', cited: false }], '페이지 범위는 그 페이지가 [1]')
     // 볼 수 없는 범위는 게이트가 예약 전에 거부한다(아무것도 적지 않는다) — 남는 것은 볼 수 있는 범위의 응답 하나
     assert.deepEqual((await usageRows(ws)).map((u) => [u.feature, u.status, u.page_id]), [['chat', 'completed', shared]])
     const sessionId = (dataOf(es, 'session') as { sessionId: string }).sessionId

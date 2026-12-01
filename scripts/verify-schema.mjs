@@ -6339,6 +6339,47 @@ try {
     await rejectsBy('★ 그 워크스페이스의 사람이 아닌 사람의 설정', insertSetting, [aiStranger, userId], 'fk_ai_user_setting_member')
     await rejectsBy('없는 페이지를 가리킨다', `UPDATE ai_user_setting SET instructions_page_id = $3 WHERE workspace_id = $1 AND user_id = $2`, [wsId, userId, randomUUID()], 'ai_user_setting_instructions_page_id_fkey')
 
+    // AI Q&A(0167 · QA-1 · §3.10 [보강 QA-0] ⑤ ⑥) — 팀스페이스 범위 · @ 페이지(≤ 3 · 질문에만 · NULL 없음) · 피드백(up | down · 시각과 함께 ·
+    // 답에만)
+    for (const name of ['ck_ai_chat_message_mentions', 'ck_ai_chat_message_feedback', 'ck_ai_chat_message_feedback_shape']) {
+      const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = $1 AND conrelid = 'ai_chat_message'::regclass`, [name])).rowCount
+      if (has === 1) ok(`${name} 이 있다(0167)`)
+      else fail(`${name} 이 ai_chat_message 에 없다(0167)`)
+    }
+    await client.query(insertSession, sessionRow({ scope: { kind: 'teamspace', teamspaceId: randomUUID() }, updated: '2031-01-03T00:00:00Z' }))
+    ok('★ 팀스페이스 범위의 대화 정상 삽입(0167)')
+    await rejectsBy('★ 팀스페이스 범위에 팀스페이스가 없다(NULL 이면 통과하는 구멍 · 0167)', insertSession, sessionRow({ scope: { kind: 'teamspace' } }), 'ck_ai_chat_session_scope')
+    await rejectsBy('팀스페이스 id 가 uuid 가 아니다(0167)', insertSession, sessionRow({ scope: { kind: 'teamspace', teamspaceId: 'x' } }), 'ck_ai_chat_session_scope')
+    await rejectsBy('팀스페이스 id 가 숫자(0167)', insertSession, sessionRow({ scope: { kind: 'teamspace', teamspaceId: 7 } }), 'ck_ai_chat_session_scope')
+    await rejectsBy('★ 팀스페이스 범위에 페이지가 붙었다(0167)', insertSession, sessionRow({ scope: { kind: 'teamspace', teamspaceId: randomUUID(), pageId: randomUUID() } }), 'ck_ai_chat_session_scope')
+    await rejectsBy('페이지 범위에 팀스페이스가 붙었다(0167)', insertSession, sessionRow({ scope: { kind: 'page', pageId: randomUUID(), teamspaceId: randomUUID() } }), 'ck_ai_chat_session_scope')
+    await rejectsBy('워크스페이스 범위에 팀스페이스가 붙었다(0167)', insertSession, sessionRow({ scope: { kind: 'workspace', teamspaceId: randomUUID() } }), 'ck_ai_chat_session_scope')
+
+    const qaUsage = randomUUID()
+    await client.query(
+      `INSERT INTO ai_usage (id, workspace_id, user_id, feature, status, quota, model, created_at, finished_at)
+       VALUES ($1, $2, $3, 'chat', 'completed', 'trial', 'fake-model', '2031-01-01T00:00:00Z', '2031-01-01T00:00:01Z')`,
+      [qaUsage, wsId, userId],
+    )
+    const insertAsked = `INSERT INTO ai_chat_message (id, session_id, role, content, mentions) VALUES ($1, $2, 'user', '이 셋을 견줘 줘', $3::uuid[])`
+    await client.query(insertAsked, [randomUUID(), chatSession, [randomUUID(), randomUUID(), randomUUID()]])
+    const qaAnswer = randomUUID()
+    await client.query(
+      `INSERT INTO ai_chat_message (id, session_id, role, content, status, usage_id, feedback, feedback_at) VALUES ($1, $2, 'assistant', '답 [1]', 'completed', $3, 'up', now())`,
+      [qaAnswer, chatSession, qaUsage],
+    )
+    await client.query(`UPDATE ai_chat_message SET feedback = 'down', feedback_at = now() WHERE id = $1`, [qaAnswer])
+    await client.query(`UPDATE ai_chat_message SET feedback = NULL, feedback_at = NULL WHERE id = $1`, [qaAnswer])
+    ok('★ @ 페이지 셋의 질문 · 피드백 있는 답 · 바꾸기 · 지우기 정상(0167)')
+    await rejectsBy('★ @ 페이지 넷(0167)', insertAsked, [randomUUID(), chatSession, [randomUUID(), randomUUID(), randomUUID(), randomUUID()]], 'ck_ai_chat_message_mentions')
+    await rejectsBy('@ 페이지에 NULL(0167)', insertAsked, [randomUUID(), chatSession, [randomUUID(), null]], 'ck_ai_chat_message_mentions')
+    await rejectsBy('★ @ 페이지가 답에 붙었다(0167)', `UPDATE ai_chat_message SET mentions = ARRAY[$2::uuid] WHERE id = $1`, [qaAnswer, randomUUID()], 'ck_ai_chat_message_mentions')
+    await rejectsBy('★ 모르는 피드백(0167)', `UPDATE ai_chat_message SET feedback = 'meh', feedback_at = now() WHERE id = $1`, [qaAnswer], 'ck_ai_chat_message_feedback')
+    await rejectsBy('★ 시각 없는 피드백(0167)', `UPDATE ai_chat_message SET feedback = 'up' WHERE id = $1`, [qaAnswer], 'ck_ai_chat_message_feedback_shape')
+    await rejectsBy('피드백 없는 피드백 시각(0167)', `UPDATE ai_chat_message SET feedback_at = now() WHERE id = $1`, [qaAnswer], 'ck_ai_chat_message_feedback_shape')
+    await rejectsBy('★ 질문에 피드백(답에만 · 0167)', `INSERT INTO ai_chat_message (id, session_id, role, content, feedback, feedback_at) VALUES ($1, $2, 'user', '질문', 'up', now())`,
+      [randomUUID(), chatSession], 'ck_ai_chat_message_feedback_shape')
+
     // AI 모델 고르기 · 사용량 분석(0149 · AI-7 · §3.10 [보강 AI-1] ⑫) — 더한 모델(≤ 20 · 겹침 · 빈 · 공백 · NULL · 2차원) · 기본은 더한 것
     // 안 · 대화의 모델(1~200 · 공백) · 활동 기록의 인덱스 둘
     const MODEL_CONSTRAINTS = {

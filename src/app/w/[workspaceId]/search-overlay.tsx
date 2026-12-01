@@ -199,6 +199,7 @@ export function SearchOverlay({
   recent,
   teamspaces,
   teamspaceFilterAllowed,
+  aiAsk = false,
 }: {
   workspaceId: string
   /** 빈 상태(F-07-04). 서버가 권한으로 걸러서 준다. */
@@ -207,6 +208,11 @@ export function SearchOverlay({
   teamspaces: SearchTeamspace[]
   /** 요금제가 팀스페이스 필터를 허락하는가(10a-3b — 표시 전용 · 서버가 질의를 만들 때 다시 묻는다). */
   teamspaceFilterAllowed: boolean
+  /**
+   * "AI 에게 묻기" 줄을 세우는가(QA-1 · 정본 [보강 QA-0] ②) — AI 를 지금 쓸 수 있을 때만(공급자 · 스위치 · 게스트가 아님 — 표시 전용 ·
+   * 판정은 게이트가 다시 한다). 줄은 결과 맨 아래(Enter 의 첫 줄을 바꾸지 않는다 · ↑ 한 번이면 닿는다)이고 `/ai?q=` 로 간다.
+   */
+  aiAsk?: boolean
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -284,7 +290,10 @@ export function SearchOverlay({
       .map((command): OverlayAction => ({ kind: 'page', key: command.id, label: command.label, keywords: command.keywords, shortcut: null, command }))
     return rankByQuery(query, [...app, ...page])
   }, [open, query, currentPageId, pageCommands])
-  const count = actions.length + rows.length
+  // "AI 에게 묻기"(QA-1) — 글이 있고 AI 를 쓸 수 있으면 맨 아래 한 줄(작업 → 결과 → 이 줄로 잇는다)
+  const askQuery = aiAsk && query.trim() !== '' ? query.trim() : null
+  const askIndex = actions.length + rows.length
+  const count = askIndex + (askQuery === null ? 0 : 1)
   /** 작업을 한 뒤의 짧은 알림(링크 복사 · 실패) — 오버레이를 닫은 뒤에도 몇 초 남는다. */
   const [notice, setNotice] = useState<{ readonly text: string; readonly error: boolean } | null>(null)
   useEffect(() => {
@@ -465,6 +474,15 @@ export function SearchOverlay({
     [close, router, workspaceId, searching, query, logSearch],
   )
 
+  /** AI 에게 묻는다(QA-1) — 채팅 화면이 새 대화의 첫 턴으로 보낸다. 글이 없으면 채팅 화면만(AI-6 의 단축키와 같다). */
+  const askAi = useCallback(
+    (q: string | null) => {
+      close()
+      router.push(q === null ? `/w/${workspaceId}/ai` : `/w/${workspaceId}/ai?q=${encodeURIComponent(q)}`)
+    },
+    [close, router, workspaceId],
+  )
+
   /**
    * 작업을 한다(CP-1) — 닫기가 포커스를 되돌리므로 먼저 닫는다(`openRow` 와 같은 까닭). 이미 있는 길만 부른다: 페이지 만들기(사이드바의 "새
    * 페이지" 와 같은 개인 최상위) · 설정의 테마(단축키와 같은 함수) · 사이드바의 접기(같은 일을 이벤트로) · 화면 이동. 링크 복사는 클립보드가
@@ -522,6 +540,14 @@ export function SearchOverlay({
     const onKeyDown = (event: KeyboardEvent) => {
       // IME 조합 중의 Enter 는 한글 후보 확정이다. 가로채면 한국어로 검색할 수 없다.
       if (event.isComposing) return
+      // Shift + Ctrl/Cmd + J(QA-1 · 노션의 Q&A 단축키) — 열린 검색 창의 글을 AI 에게 묻는다. 여기(window 의 capture)서 멈춰 AI-6 의 단축키
+      // (window 의 bubble)가 빈 채팅 화면으로 한 번 더 가지 않게 한다
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && (event.code === 'KeyJ' || event.key.toLowerCase() === 'j')) {
+        event.preventDefault()
+        event.stopPropagation()
+        askAi(askQuery)
+        return
+      }
       if (!['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) return
 
       // 사람 고르개가 펼쳐져 있으면(10a-3b) ↑↓ · Enter 는 고르개의 것이다 — 여기(window 의 capture)서 멈추면 고르개의 입력까지 가지 않는다.
@@ -569,6 +595,7 @@ export function SearchOverlay({
         event.preventDefault()
         const at = Math.min(index, count - 1)
         if (at < actions.length) runAction(actions[at]!)
+        else if (at === askIndex && askQuery !== null) askAi(askQuery)
         else {
           const row = rows[at - actions.length]
           if (row) openRow(row)
@@ -577,7 +604,7 @@ export function SearchOverlay({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, rows, actions, count, index, close, openRow, runAction, picker])
+  }, [open, rows, actions, count, index, close, openRow, runAction, picker, askAi, askQuery, askIndex])
 
   // 작업 뒤의 알림(CP-1) — 오버레이가 닫혀도 남는다
   const noticeView =
@@ -951,6 +978,28 @@ export function SearchOverlay({
             <p className="px-4 py-6 text-sm text-neutral-400">
               최근 방문한 페이지가 없습니다. 검색어를 입력하세요.
             </p>
+          )}
+
+          {/* AI 에게 묻기(QA-1 · F-10-06) — 맨 아래 한 줄 · ↑↓ 로 닿는다 · 채팅 화면이 새 대화로 묻는다 */}
+          {askQuery !== null && (
+            <ul role="listbox" aria-label="AI" className="border-t border-neutral-100 dark:border-neutral-800">
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={index === askIndex}
+                  data-testid="search-ask-ai"
+                  onMouseEnter={() => setIndex(askIndex)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => askAi(askQuery)}
+                  className={`flex w-full items-center gap-2 px-4 py-2 text-left text-sm ${index === askIndex ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
+                >
+                  <span aria-hidden="true" className="text-violet-500">✦</span>
+                  <span className="min-w-0 flex-1 truncate">AI 에게 묻기: “{askQuery}”</span>
+                  <kbd className="shrink-0 text-xs text-neutral-400">{mac ? '⇧⌘J' : 'Ctrl+Shift+J'}</kbd>
+                </button>
+              </li>
+            </ul>
           )}
         </div>
 

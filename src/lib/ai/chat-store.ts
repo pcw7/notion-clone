@@ -1,18 +1,20 @@
 /**
- * AI 채팅의 저장 · 문맥 읽기 · 내 AI 지시 — DB (AI-6 · F-10-17 · F-10-22)
+ * AI 채팅의 저장 · 문맥 읽기 · 내 AI 지시 · 피드백 — DB (AI-6 · QA-1 · F-10-17 · F-10-22 · F-10-06)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · 마이그레이션 0148
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ③ ⑤ ⑥ · 마이그레이션 0148 · 0167
  *
  * **대화는 그 사람만의 것이다** — 모든 질의가 `workspace_id = ctx.workspaceId AND user_id = ctx.userId` 로 거른다. 남의 대화 id 는 없는 것과
  * 같다(`null` → 404). 부를 수 있는 사람은 AI 를 쓸 수 있는 사람(`canUseAi` — 게스트 · 위임 · API 토큰이 아니다).
  *
- * 문맥은 그 사람이 **지금** 볼 수 있는 것만 — 범위의 페이지 · 출처 · 내 AI 지시 페이지 모두 AI-2 의 읽기(`readAskPage` — `view` · 살아 있는
- * 페이지 · 제안 마크 밖의 원문)를 지난다. 출처는 앱의 검색(`searchPages` — 권한 필터가 `WHERE` 에 · 휴지통 없음)으로 찾는다.
+ * 문맥은 그 사람이 **지금** 볼 수 있는 것만 — 범위의 페이지 · `@` 페이지 · 출처 · 내 AI 지시 페이지 모두 AI-2 의 읽기(`readAskPage` — `view` ·
+ * 살아 있는 페이지 · 제안 마크 밖의 원문)를 턴마다 다시 지난다(캐시하지 않는다). 출처는 앱의 검색(`searchPages` — 권한 필터와 범위 필터가 같은
+ * `WHERE` 에 · 휴지통 없음)으로 찾는다.
  */
 
 import { randomUUID } from 'node:crypto'
 
 import type { SessionContext } from '../auth/session-context.ts'
+import { entitlement } from '../billing/entitlement.ts'
 import { openPageBody } from '../block/body-write.ts'
 import { createPageIn, plainTitleOf, titleFromPlainText } from '../block/page.ts'
 import { textRun } from '../contracts/rich-text.ts'
@@ -23,14 +25,19 @@ import { isUuid } from '../ids.ts'
 import { effectiveCaps, membersWith, readableScopes } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { searchPages } from '../search/search.ts'
+import { isMyTeamspaceIn } from '../workspace/teamspace.ts'
 import { readAskPage } from './ask-context.ts'
 import { CHAT_MAX_HISTORY, chatSearchQueries, chatSearchTerms, instructionsTextOf, type ChatFoundPage, type ChatTurn } from './chat-prompt.ts'
 import {
   CHAT_LIST_LIMIT,
   CHAT_MAX_SOURCES,
+  CHAT_SOURCES_STORED_MAX,
+  WORKSPACE_SCOPE,
   chatTitleOf,
   normalizeChatTitle,
+  parseChatFeedback,
   readChatSources,
+  type ChatFeedback,
   type ChatMessageStatus,
   type ChatMessageView,
   type ChatScope,
@@ -52,7 +59,9 @@ type SessionRow = { id: string; title: string; scope: unknown; updated_at: Date;
 
 const scopeOf = (raw: unknown): ChatScope => {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
-  return r.kind === 'page' && typeof r.pageId === 'string' ? { kind: 'page', pageId: r.pageId } : { kind: 'workspace' }
+  if (r.kind === 'page' && typeof r.pageId === 'string') return { kind: 'page', pageId: r.pageId }
+  if (r.kind === 'teamspace' && typeof r.teamspaceId === 'string') return { kind: 'teamspace', teamspaceId: r.teamspaceId }
+  return WORKSPACE_SCOPE
 }
 
 const summaryOf = (row: SessionRow): ChatSessionSummary => ({
@@ -107,16 +116,28 @@ export async function viewablePagesIn(tx: Tx, ctx: SessionContext, pageIds: read
   return new Set(rows.map((r) => r.id))
 }
 
-/** 내 대화를 연다 — 메시지(차례대로) · 출처마다 지금 볼 수 있는가. 남의 것 · 없는 것은 null. */
+/**
+ * 내 대화를 연다 — 메시지(차례대로) · 출처 · `@` 페이지마다 지금 볼 수 있는가(못 보면 제목 없이) · 답의 피드백 · 범위의 이름(페이지 제목 ·
+ * 내가 멤버인 팀스페이스의 이름 — 아니면 null). 남의 것 · 없는 것은 null.
+ */
 export async function getChatSession(ctx: SessionContext, sessionId: string): Promise<ChatSessionView | null> {
   if (!canUseAi(ctx)) return null
   return withReadTransaction(async (tx) => {
     const session = await ownSessionIn(tx, ctx, sessionId)
     if (session === null) return null
     const rows = (
-      await tx.query<{ id: string; role: 'user' | 'assistant'; content: string; status: ChatMessageStatus | null; sources: unknown; model: string | null }>(
+      await tx.query<{
+        id: string
+        role: 'user' | 'assistant'
+        content: string
+        status: ChatMessageStatus | null
+        sources: unknown
+        model: string | null
+        mentions: string[]
+        feedback: ChatFeedback | null
+      }>(
         // 답을 쓴 모델은 원장의 것(AI-7 — 턴마다 다를 수 있다)
-        `SELECT m.id, m.role, m.content, m.status, m.sources, u.model
+        `SELECT m.id, m.role, m.content, m.status, m.sources, u.model, m.mentions, m.feedback
            FROM ai_chat_message m LEFT JOIN ai_usage u ON u.id = m.usage_id
           WHERE m.session_id = $1 ORDER BY m.seq DESC LIMIT $2`,
         [session.id, OPEN_MESSAGES_LIMIT],
@@ -124,11 +145,24 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
     ).reverse()
     const sourcesOf = rows.map((r) => readChatSources(r.sources))
     const scope = scopeOf(session.scope)
-    const viewable = await viewablePagesIn(tx, ctx, [...new Set([...sourcesOf.flat().map((s) => s.pageId), ...(scope.kind === 'page' ? [scope.pageId] : [])])])
+    const mentioned = rows.flatMap((r) => r.mentions)
+    const viewable = await viewablePagesIn(tx, ctx, [
+      ...new Set([...sourcesOf.flat().map((s) => s.pageId), ...mentioned, ...(scope.kind === 'page' ? [scope.pageId] : [])]),
+    ])
+    // 볼 수 있는 `@` 페이지 · 범위의 페이지의 제목(못 보는 것은 묻지 않는다 — 제목이 새지 않게)
+    const titled = [...new Set([...mentioned, ...(scope.kind === 'page' ? [scope.pageId] : [])])].filter((id) => viewable.has(id))
+    const titles = new Map(
+      titled.length === 0
+        ? []
+        : (await tx.query<{ id: string; properties: { title?: unknown } | null }>(`SELECT id, properties FROM block WHERE id = ANY($1::uuid[])`, [titled])).map((r) => [
+            r.id,
+            plainTitleOf(r.properties),
+          ]),
+    )
     let scopeTitle: string | null = null
-    if (scope.kind === 'page' && viewable.has(scope.pageId)) {
-      const row = await tx.queryMaybe<{ properties: { title?: unknown } | null }>(`SELECT properties FROM block WHERE id = $1`, [scope.pageId])
-      scopeTitle = row === null ? null : plainTitleOf(row.properties)
+    if (scope.kind === 'page') scopeTitle = titles.get(scope.pageId) ?? null
+    else if (scope.kind === 'teamspace' && (await isMyTeamspaceIn(tx, ctx, scope.teamspaceId))) {
+      scopeTitle = (await tx.queryMaybe<{ name: string }>(`SELECT name FROM teamspace WHERE id = $1`, [scope.teamspaceId]))?.name ?? null
     }
     const messages: ChatMessageView[] = rows.map((r, i) => ({
       id: r.id,
@@ -136,7 +170,9 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
       content: r.content,
       status: r.status,
       sources: sourcesOf[i]!.map((s) => ({ ...s, viewable: viewable.has(s.pageId) })),
-      ...(r.role === 'assistant' ? { model: r.model } : {}),
+      ...(r.role === 'assistant'
+        ? { model: r.model, feedback: r.feedback }
+        : { mentions: r.mentions.map((pageId) => ({ pageId, title: titles.get(pageId) ?? null, viewable: viewable.has(pageId) })) }),
     }))
     return { ...summaryOf(session), messages, scopeTitle }
   })
@@ -201,10 +237,17 @@ export async function loadChatHistory(ctx: SessionContext, sessionId: string): P
  * 턴을 연다 — 첫 턴이면 대화를 만들고(제목 = 첫 질문) 아니면 범위 · 모델 · 시각을 고친다 · 질문을 적는다. 그사이 대화가 지워졌으면 null.
  *
  * @param input.model 이 대화에 남길 모델(AI-7) — null 은 자동. 허용인지는 게이트가 이미 봤다.
+ * @param input.mentions 질문에 남길 `@` 페이지(QA-1 · 셋까지) — 볼 수 있는지와 상관없이 고른 그대로(다시 열 때 지금 볼 수 있는지 본다).
  */
 export async function startChatTurn(
   ctx: SessionContext,
-  input: { readonly sessionId: string | null; readonly question: string; readonly scope: ChatScope; readonly model: string | null },
+  input: {
+    readonly sessionId: string | null
+    readonly question: string
+    readonly scope: ChatScope
+    readonly model: string | null
+    readonly mentions?: readonly string[]
+  },
 ): Promise<{ readonly sessionId: string; readonly title: string; readonly created: boolean; readonly messageId: string } | null> {
   return withTransaction(async (tx) => {
     let sessionId = input.sessionId
@@ -227,7 +270,12 @@ export async function startChatTurn(
       title = row.title
     }
     const messageId = randomUUID()
-    await tx.query(`INSERT INTO ai_chat_message (id, session_id, role, content) VALUES ($1, $2, 'user', $3)`, [messageId, sessionId, input.question])
+    await tx.query(`INSERT INTO ai_chat_message (id, session_id, role, content, mentions) VALUES ($1, $2, 'user', $3, $4::uuid[])`, [
+      messageId,
+      sessionId,
+      input.question,
+      [...(input.mentions ?? [])],
+    ])
     return { sessionId, title, created, messageId }
   })
 }
@@ -258,7 +306,7 @@ export async function finishChatTurn(
         input.sessionId,
         ctx.workspaceId,
         input.content.slice(0, CHAT_CONTENT_MAX),
-        JSON.stringify(input.sources.slice(0, CHAT_MAX_SOURCES)),
+        JSON.stringify(input.sources.slice(0, CHAT_SOURCES_STORED_MAX)),
         input.status,
         tokens(input.usage?.inputTokens),
         tokens(input.usage?.outputTokens),
@@ -287,24 +335,68 @@ export async function chatScopePageOf(ctx: SessionContext, pageId: string): Prom
 
 // ── 문맥 ──────────────────────────────────────────────────────────────
 
+/** 출처 찾기의 결과 — 범위의 페이지([1] · 페이지 범위만) · `@` 페이지 · 검색이 범위 안에서 찾은 것. 모두 지금 볼 수 있고 겹치지 않는다. */
+export type ChatSourcesFound = {
+  readonly terms: string[]
+  readonly scopePage: ChatFoundPage | null
+  readonly mentions: ChatFoundPage[]
+  readonly found: ChatFoundPage[]
+}
+
+export type ChatSourcesResult = { readonly ok: true; readonly value: ChatSourcesFound } | { readonly ok: false; readonly reason: 'not_found' | 'plan_required' }
+
 /**
- * 출처 찾기 — 질문의 낱말로 앱의 검색을 먼저 모두(AND) · 모자라면 하나라도(OR) → 페이지만 · 위의 넷까지 → 각 원문을 다시 읽는다(볼 수 있는
- * 살아 있는 페이지만). `exclude`(내 AI 지시 페이지)는 뺀다.
+ * 출처 찾기(정본 [보강 QA-0] ③ ⑤) — 턴마다 처음부터:
+ *
+ *   ① 범위 — 페이지는 지금 볼 수 있어야(아니면 `not_found`) 출처 [1] · 팀스페이스는 내가 멤버인 보관되지 않은 것(아니면 `not_found`) + 검색의
+ *      팀스페이스 필터와 같은 권리(`search.teamspace_filter` — 아니면 `plan_required`)
+ *   ② `@` 페이지 — 하나씩 지금 볼 수 있는지 다시 읽는다(못 보면 말없이 빠진다 · 범위의 페이지와 겹치면 하나)
+ *   ③ 검색 — 질문의 낱말로 먼저 모두(AND) · 모자라면 하나라도(OR) → 페이지만 · 위의 넷까지. **범위는 검색 필터로 넘긴다** — 권한 술어와 같은
+ *      `WHERE` 에 든다(찾은 뒤에 거르지 않는다 — 작은 `LIMIT` 이 범위 밖의 것으로 차면 범위 안의 것을 잃는다). 각 원문을 다시 읽는다.
+ *
+ * `exclude`(내 AI 지시 페이지)는 검색 결과에서만 뺀다.
  */
 export async function findChatSources(
   ctx: SessionContext,
   question: string,
-  exclude: readonly string[] = [],
-): Promise<{ readonly terms: string[]; readonly found: ChatFoundPage[] }> {
+  options: { readonly scope?: ChatScope; readonly mentions?: readonly string[]; readonly exclude?: readonly string[] } = {},
+): Promise<ChatSourcesResult> {
+  const scope = options.scope ?? WORKSPACE_SCOPE
+  let scopePage: ChatFoundPage | null = null
+  if (scope.kind === 'page') {
+    const page = await readAskPage(ctx, scope.pageId)
+    if (page === null) return { ok: false, reason: 'not_found' }
+    scopePage = { pageId: scope.pageId, page }
+  } else if (scope.kind === 'teamspace') {
+    const refused = await withReadTransaction(async (tx) => {
+      if (!(await isMyTeamspaceIn(tx, ctx, scope.teamspaceId))) return 'not_found' as const
+      if (!(await entitlement(ctx.workspaceId, 'search.teamspace_filter', tx))) return 'plan_required' as const
+      return null
+    })
+    if (refused !== null) return { ok: false, reason: refused }
+  }
+
+  const taken = new Set<string>(scopePage === null ? [] : [scopePage.pageId])
+  const mentions: ChatFoundPage[] = []
+  for (const pageId of options.mentions ?? []) {
+    if (taken.has(pageId)) continue
+    const page = await readAskPage(ctx, pageId)
+    if (page === null) continue
+    taken.add(pageId)
+    mentions.push({ pageId, page })
+  }
+
   const terms = chatSearchTerms(question)
+  const skip = new Set([...taken, ...(options.exclude ?? [])])
+  const filters = scope.kind === 'teamspace' ? { teamspace: scope.teamspaceId } : scope.kind === 'page' ? { within: scope.pageId } : undefined
   const ids: string[] = []
   for (const query of chatSearchQueries(terms)) {
     if (ids.length >= CHAT_MAX_SOURCES) break
-    const result = await searchPages(ctx, { query, kind: 'page', limit: CHAT_MAX_SOURCES + exclude.length })
+    const result = await searchPages(ctx, { query, kind: 'page', limit: CHAT_MAX_SOURCES + skip.size, filters })
     if (!result.ok) continue
     for (const hit of result.results.results) {
       if (ids.length >= CHAT_MAX_SOURCES) break
-      if (hit.kind === 'page' && !ids.includes(hit.pageId) && !exclude.includes(hit.pageId)) ids.push(hit.pageId)
+      if (hit.kind === 'page' && !ids.includes(hit.pageId) && !skip.has(hit.pageId)) ids.push(hit.pageId)
     }
   }
   const found: ChatFoundPage[] = []
@@ -312,7 +404,33 @@ export async function findChatSources(
     const page = await readAskPage(ctx, pageId)
     if (page !== null) found.push({ pageId, page })
   }
-  return { terms, found }
+  return { ok: true, value: { terms, scopePage, mentions, found } }
+}
+
+export type ChatFeedbackResult =
+  | { readonly ok: true; readonly value: ChatFeedback | null }
+  | { readonly ok: false; readonly reason: 'forbidden' | 'not_found' | 'invalid_input' }
+
+/**
+ * 답의 피드백을 바꾼다(정본 [보강 QA-0] ⑥) — `up` · `down` · null(지운다). 그 사람의 대화의 **답**만(남의 것 · 질문 · 없는 것은 `not_found` —
+ * 있는지 새지 않는다). 대화가 그 사람만의 것이라 칸 하나가 "한 사람에 하나" 다. 스위치는 보지 않는다(지난 대화를 읽는 것과 같다).
+ */
+export async function setChatFeedback(ctx: SessionContext, messageId: string, raw: unknown): Promise<ChatFeedbackResult> {
+  if (!canUseAi(ctx)) return { ok: false, reason: 'forbidden' }
+  const feedback = parseChatFeedback(raw)
+  if (feedback === undefined) return { ok: false, reason: 'invalid_input' }
+  if (!isUuid(messageId)) return { ok: false, reason: 'not_found' }
+  return withTransaction(async (tx): Promise<ChatFeedbackResult> => {
+    const row = await tx.queryMaybe<{ feedback: ChatFeedback | null }>(
+      `UPDATE ai_chat_message m
+          SET feedback = $4::text, feedback_at = CASE WHEN $4::text IS NULL THEN NULL ELSE now() END
+         FROM ai_chat_session s
+        WHERE m.id = $1 AND m.role = 'assistant' AND s.id = m.session_id AND s.workspace_id = $2 AND s.user_id = $3
+       RETURNING m.feedback`,
+      [messageId.toLowerCase(), ctx.workspaceId, ctx.userId, feedback],
+    )
+    return row === null ? { ok: false, reason: 'not_found' } : { ok: true, value: row.feedback }
+  })
 }
 
 /** 채팅에 싣는 내 AI 지시 — 가리킨 페이지를 지금 볼 수 있고 글이 있을 때만. */
