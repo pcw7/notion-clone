@@ -196,7 +196,7 @@ describe('⑤ 위임 발급자', () => {
     assert.ok(delegated.ok)
     assert.deepEqual(
       [delegated.context.userId, delegated.context.authMethod, delegated.context.sessionId, delegated.context.delegation, delegated.context.mfaSatisfied],
-      [admin.userId, 'automation', made.id, { automationId: made.id }, false],
+      [admin.userId, 'automation', made.id, { automationId: made.id, kind: 'db_automation' }, false],
     )
     const elsewhere = await makeFixture()
     assert.deepEqual(await resolveDelegatedContext(asWorkspaceId(elsewhere.workspaceId), made.id), { ok: false, reason: 'not_found' })

@@ -698,7 +698,11 @@ export async function updatePropertyIn(
             -- description 은 null 로 **지울 수 있어야** 하므로 coalesce 로
             -- 접으면 안 된다. "안 보냈다"와 "비워라"를 구분한다.
             description = CASE WHEN $4::boolean THEN $5 ELSE description END,
-            config = coalesce($6::jsonb, config),
+            -- AI 자동 채우기의 설정(ai_autofill)은 이 길로 넣거나 지우지 않는다 — 켠 사람 · 트리거의 닻은 setAutofill 만 맞춘다(AF-2)
+            config = CASE WHEN $6::jsonb IS NULL THEN config
+                          ELSE ($6::jsonb - 'ai_autofill')
+                               || CASE WHEN config ? 'ai_autofill' THEN jsonb_build_object('ai_autofill', config -> 'ai_autofill') ELSE '{}'::jsonb END
+                     END,
             updated_at = now()
       WHERE id = $1 AND data_source_id = $2`,
     [

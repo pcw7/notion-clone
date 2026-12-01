@@ -38,6 +38,7 @@
 import type * as Y from 'yjs'
 
 import { recordPageEditIn } from '../analytics/page-edit.ts'
+import { routeAutofillEdited } from '../ai/autofill-route.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import type { EditorChange } from '../collab/body-edit.ts'
 import {
@@ -461,10 +462,13 @@ export async function appendDocUpdate(
     // 멘션 알림의 행위자가 엉뚱한 사람이 된다. 곧바로 투영하면 이 참여자가 행위자다(§3.3-141).
     // 활동 — 사람이 본문을 고쳤다(4d-2 · 참여자의 update 만 · 같은 사람 · 같은 페이지 5분 안이면 접는다)
     // 편집 수(VA-3) — 같은 자리 · 60초 창으로 접는다(활동의 5분과 따로)
+    // AI 자동 채우기(AF-2) — 행 페이지의 본문을 고쳤다("고칠 때" 속성의 묶음). 제안만 하는 사람의 update 는 원문을 바꾸지 않는다(AI 는 제안
+    // 밖의 원문만 읽는다 — 같은 글로 응답 하나를 쓰지 않게)
     const recordEdit = async () => {
       if (options.origin !== 'editor') return
       await recordCoalescedActivity(tx, ctx, { pageId, type: 'block.updated' })
       await recordPageEditIn(tx, ctx, pageId)
+      if (!suggestOnly) await routeAutofillEdited(tx, { pageId, origin: 'user', propertyIds: null })
     }
     if (options.projection === 'deferred' && !body.touchedPageRefs && !body.touchedMentions) {
       const commit = await body.appendWithoutProjection({ compactEvery: options.compactEvery })

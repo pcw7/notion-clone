@@ -7,7 +7,7 @@
  * 않는다 — 실패는 사람이 읽을 문구로 돌려준다.
  */
 
-import { askFailureMessage, askFailureOf } from './ask-client.ts'
+import { askFailureMessage, askFailureOf, clockText } from './ask-client.ts'
 import type { AutofillSettings } from './autofill-config.ts'
 import type { AiQuotaView } from './quota.ts'
 import { createSseParser } from './sse.ts'
@@ -59,6 +59,67 @@ export async function saveAutofill(
   } catch {
     return '연결이 끊겼습니다. 다시 시도하세요.'
   }
+}
+
+// ── 자동 실행의 상태(AF-2) ──────────────────────────────────────────────
+
+/** 서버의 `readAutofillStatus` 와 같은 모양(JSON). */
+export type AutofillStatusJson = {
+  readonly trigger: 'manual' | 'create' | 'edit'
+  readonly author: { readonly id: string; readonly name: string } | null
+  readonly enabled: boolean
+  readonly disabledReason: 'creator_left' | 'no_access' | null
+  readonly pending: number
+  readonly nextAt: string | null
+  readonly lastRun: { readonly status: string; readonly at: string; readonly reason: string | null } | null
+  readonly hold: { readonly limit: string; readonly until: string } | null
+}
+
+/** 자동 실행의 상태를 받는다 — 못 받으면 null(패널은 상태 줄을 그리지 않는다). */
+export async function fetchAutofillStatus(
+  workspaceId: string,
+  dataSourceId: string,
+  propertyId: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<AutofillStatusJson | null> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/data-sources/${dataSourceId}/properties/${encodeURIComponent(propertyId)}/autofill`, {
+      method: 'GET',
+    })
+    if (!res.ok) return null
+    const json = (await res.json().catch(() => null)) as { status?: AutofillStatusJson } | null
+    return json?.status ?? null
+  } catch {
+    return null
+  }
+}
+
+const RUN_LABEL: Readonly<Record<string, string>> = { success: '채움', partial: '일부', failed: '실패', running: '도는 중' }
+
+/** 지난 시각 — "방금" · "N분 전" · "N시간 전" · 그보다 오래면 시각. */
+export function agoText(iso: string, now: Date = new Date()): string {
+  const ms = now.getTime() - new Date(iso).getTime()
+  if (!Number.isFinite(ms) || ms < 60_000) return '방금'
+  if (ms < 60 * 60_000) return `${Math.floor(ms / 60_000)}분 전`
+  if (ms < 24 * 60 * 60_000) return `${Math.floor(ms / (60 * 60_000))}시간 전`
+  return clockText(iso, now)
+}
+
+/** 상태의 한 줄 — "다음 실행 대기 N행 · 마지막 실행 3분 전(채움)". */
+export function autofillQueueText(s: AutofillStatusJson, now: Date = new Date()): string {
+  const last = s.lastRun === null ? '아직 실행 없음' : `마지막 실행 ${agoText(s.lastRun.at, now)}(${RUN_LABEL[s.lastRun.status] ?? s.lastRun.status})`
+  return `다음 실행 대기 ${s.pending}행 · ${last}`
+}
+
+/** 멈춘 까닭 — 트리거가 꺼졌다(켠 사람) · 한도로 멈췄다. 없으면 null. */
+export function autofillWarningText(s: AutofillStatusJson, now: Date = new Date()): string | null {
+  const who = s.author === null || s.author.name === '' ? '켠 사람' : `켠 사람(${s.author.name})`
+  if (!s.enabled && s.disabledReason === 'creator_left') return `자동 실행이 꺼졌습니다 — ${who}이 워크스페이스를 떠났습니다.`
+  if (!s.enabled && s.disabledReason === 'no_access') return `자동 실행이 꺼졌습니다 — ${who}이 이 표를 더는 고칠 수 없습니다.`
+  if (s.hold !== null) {
+    return `AI 한도에 닿아 자동 실행을 멈췄습니다 — ${clockText(s.hold.until, now)} 에 다시 시작합니다.`
+  }
+  return null
 }
 
 export type AutofillCellResult = { readonly ok: true; readonly row: RowJson; readonly remaining: number | null } | { readonly ok: false; readonly message: string }

@@ -11,7 +11,8 @@
  *   language           translate 만 — 번역(AI-4)의 일곱 언어(`EDIT_LANGUAGES` 와 같다 — 단위 시험이 지킨다)
  *   source_property_id translate 만 · 선택 — 번역할 칸(그 표의 제목 · 텍스트 속성 · 자기 말고). 없으면 행의 제목
  *   instruction        custom 은 1~300자 · key_info 는 선택(무엇을 뽑을지) — 앞뒤 공백 없음(고치기(AI-3)의 직접 지시와 같은 상한)
- *   set_by · set_at    켠 사람 · 시각(AF-2 의 자동 트리거가 그 사람으로 돈다 — 위임 · 이 조각은 적기만 한다)
+ *   trigger            언제 — create(페이지를 만들 때) · edit(페이지를 고칠 때). 없으면 수동(AF-1 의 설정은 그대로 수동 · AF-2)
+ *   set_by · set_at    켠 사람 · 시각(AF-2 의 자동 트리거가 그 사람으로 돈다 — 위임 `resolveDelegatedContext`)
  *
  * 읽기는 관대하다(`readAutofillConfig` — 모양이 틀리면 없는 것) · 받기는 엄격하다(`parseAutofillSettings`). AF-1 은 텍스트(`rich_text`)
  * 속성만이다(`canAutofillType`). 이 모듈은 런타임에 다른 모듈을 끌어오지 않는다 — 표의 첫 JS 에 드는 머리 표 · 칸 단추가 쓴다.
@@ -38,9 +39,15 @@ export const AUTOFILL_INSTRUCTION_MAX = 300
 /** 자동 채우기를 켤 수 있는 속성 타입 — AF-1 은 텍스트만(선택 · 숫자 · 날짜는 AF-3). */
 export const canAutofillType = (type: string): boolean => type === 'rich_text'
 
+/** 언제 채우나(노션의 Basic 셋 — 수동 · 페이지를 만들 때 · 페이지를 고칠 때 · AF-2). */
+export const AUTOFILL_TRIGGERS = ['manual', 'create', 'edit'] as const
+export type AutofillTrigger = (typeof AUTOFILL_TRIGGERS)[number]
+
 /** 사람이 고르는 것 — 화면 · 요청의 모양. */
 export type AutofillSettings = {
   readonly kind: AutofillKind
+  /** 언제 — 없으면 수동. */
+  readonly trigger: AutofillTrigger
   /** translate 만(아니면 null). */
   readonly language: EditLanguage | null
   /** translate 만 · 없으면 행의 제목(null). */
@@ -69,25 +76,28 @@ function cleanInstruction(raw: unknown): string | null | 'bad' {
 }
 
 /**
- * 받은 설정(요청 · `{ kind, language?, sourcePropertyId?, instruction? }`)을 검사한다 — 종류에 맞지 않는 칸은 버린다(번역이 아닌데 언어 ·
- * 지시가 필요 없는데 지시). 직접 지시가 비었거나 300자를 넘거나 번역에 언어가 없으면 거부.
+ * 받은 설정(요청 · `{ kind, trigger?, language?, sourcePropertyId?, instruction? }`)을 검사한다 — 종류에 맞지 않는 칸은 버린다(번역이 아닌데
+ * 언어 · 지시가 필요 없는데 지시). 직접 지시가 비었거나 300자를 넘거나 번역에 언어가 없거나 모르는 트리거면 거부. 트리거가 없으면 수동.
  */
 export function parseAutofillSettings(raw: unknown): { readonly ok: true; readonly value: AutofillSettings } | { readonly ok: false } {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false }
   const b = raw as Record<string, unknown>
   if (!isKind(b.kind)) return { ok: false }
+  const trigger = b.trigger === undefined || b.trigger === null ? 'manual' : b.trigger
+  if (!(AUTOFILL_TRIGGERS as readonly unknown[]).includes(trigger)) return { ok: false }
+  const when = trigger as AutofillTrigger
   const instruction = cleanInstruction(b.instruction)
   if (instruction === 'bad') return { ok: false }
   if (b.kind === 'translate') {
     if (!isLanguage(b.language)) return { ok: false }
     const source = b.sourcePropertyId === undefined || b.sourcePropertyId === null ? null : b.sourcePropertyId
     if (source !== null && !isPropertyId(source)) return { ok: false }
-    return { ok: true, value: { kind: 'translate', language: b.language, sourcePropertyId: source, instruction: null } }
+    return { ok: true, value: { kind: 'translate', trigger: when, language: b.language, sourcePropertyId: source, instruction: null } }
   }
   if (b.kind === 'custom' && instruction === null) return { ok: false }
   return {
     ok: true,
-    value: { kind: b.kind, language: null, sourcePropertyId: null, instruction: b.kind === 'summary' ? null : instruction },
+    value: { kind: b.kind, trigger: when, language: null, sourcePropertyId: null, instruction: b.kind === 'summary' ? null : instruction },
   }
 }
 
@@ -97,7 +107,9 @@ export function readAutofillConfig(config: unknown): AutofillConfig | null {
   const stored = (config as { ai_autofill?: unknown }).ai_autofill
   if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return null
   const s = stored as Record<string, unknown>
-  const parsed = parseAutofillSettings({ kind: s.kind, language: s.language, sourcePropertyId: s.source_property_id, instruction: s.instruction })
+  // 모르는 트리거는 수동으로 읽는다(설정은 살린다 — 저절로 부르지 않는 쪽으로 실패한다)
+  const trigger = (AUTOFILL_TRIGGERS as readonly unknown[]).includes(s.trigger) ? s.trigger : undefined
+  const parsed = parseAutofillSettings({ kind: s.kind, trigger, language: s.language, sourcePropertyId: s.source_property_id, instruction: s.instruction })
   if (!parsed.ok) return null
   return {
     ...parsed.value,
@@ -110,6 +122,7 @@ export function readAutofillConfig(config: unknown): AutofillConfig | null {
 export function storedAutofill(settings: AutofillSettings, setBy: string, setAt: string): Record<string, unknown> {
   return {
     kind: settings.kind,
+    ...(settings.trigger === 'manual' ? {} : { trigger: settings.trigger }),
     ...(settings.language === null ? {} : { language: settings.language }),
     ...(settings.sourcePropertyId === null ? {} : { source_property_id: settings.sourcePropertyId }),
     ...(settings.instruction === null ? {} : { instruction: settings.instruction }),

@@ -15,7 +15,8 @@
  *   · **자동 충전 · 초과 과금 · 나중 청구는 없다** — 보충은 운영자 명령(`grantAiResponses` · `npm run ai:grant`)으로만 들어온다
  *
  * 게스트는 AI 를 쓰지 않는다(노션도 AI 는 멤버의 것이다 — 워크스페이스의 몫을 받은 페이지 하나의 손님이 쓰지 않게). 위임(자동화) · API
- * 토큰 컨텍스트도 아니다 — AI 는 앱 화면에서만 부른다.
+ * 토큰 컨텍스트도 아니다 — AI 는 앱 화면에서만 부른다. **예외 하나**: AI 자동 채우기의 자동 트리거(AF-2)는 켠 사람의 위임(`ai_autofill`
+ * automation)으로 기능 `autofill` 만 예약한다(`canCallAi` — 정본 [보강 AF-0] ③ · [AF-2]). 같은 게이트 · 같은 한도를 지난다.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -53,6 +54,16 @@ type Reader = Pick<Tx, 'query' | 'queryMaybe'>
 /** 이 워크스페이스에서 AI 를 부를 수 있는 사람인가 — 게스트가 아니고 로그인 세션이다(머리말). */
 export function canUseAi(ctx: SessionContext): boolean {
   return ctx.role !== 'guest' && isLoginSession(ctx)
+}
+
+/**
+ * 이 기능의 응답을 예약할 수 있는가 — 게이트(`reserveAiResponse`)의 사람 판정. 로그인 세션은 `canUseAi` 그대로. 위임은 **AI 자동 채우기의
+ * 자동 트리거**(`delegation.kind = 'ai_autofill'`)가 기능 `autofill` 을 부를 때만(AF-2) — DB automation 의 위임 · API 토큰은 여전히 아니다.
+ * 게스트는 어느 길로도 아니다(켠 사람이 게스트가 됐으면 거부 — 워커가 트리거를 끈다).
+ */
+export function canCallAi(ctx: SessionContext, feature: AiFeature): boolean {
+  if (canUseAi(ctx)) return true
+  return ctx.role !== 'guest' && feature === 'autofill' && ctx.apiToken === undefined && ctx.delegation?.kind === 'ai_autofill'
 }
 
 /** 스위치를 바꿀 수 있는가 — 소유자 · 로그인 세션(정본 ⑤). */
@@ -208,8 +219,8 @@ export async function reserveAiResponse(
     )
     if (setting === null || !setting.enabled) return { ok: false, reason: 'ai_disabled' }
 
-    // ② 그 사람 · 그 모델(AI-7) · 그 맥락(볼 수 있는 페이지만 — 볼 수 없으면 없는 것과 같다)
-    if (!canUseAi(ctx)) return { ok: false, reason: 'forbidden' }
+    // ② 그 사람(자동 채우기의 위임은 `autofill` 만 — AF-2) · 그 모델(AI-7) · 그 맥락(볼 수 있는 페이지만 — 볼 수 없으면 없는 것과 같다)
+    if (!canCallAi(ctx, input.feature)) return { ok: false, reason: 'forbidden' }
     const pick = pickModel(config.model, { allowed: setting.allowed_models, defaultModel: setting.default_model }, input.model ?? null, input.modelFallback === true)
     if (!pick.ok) return { ok: false, reason: 'model_not_allowed' }
     const caps = pageId === null ? null : await effectiveCaps(tx, ctx, pageId)
@@ -356,6 +367,8 @@ export async function grantAiResponses(
       `INSERT INTO ai_grant (id, workspace_id, responses, reason, granted_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
       [grantId, workspaceId, responses, reason, now, expiresAt],
     )
+    // 보충이 들어왔다 — 한도로 멈춘 자동 채우기의 큐를 푼다(AF-2 · 다음 판에 게이트가 다시 본다)
+    await tx.query(`UPDATE workspace_ai_setting SET autofill_hold_until = NULL, autofill_hold_limit = NULL WHERE workspace_id = $1`, [workspaceId])
     const balance = (await aiGrantsIn(tx, workspaceId, now)).reduce((sum, g) => sum + g.left, 0)
     return { ok: true, value: { grantId, expiresAt: expiresAt?.toISOString() ?? null, balance } }
   })

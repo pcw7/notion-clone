@@ -9,6 +9,9 @@
  * "모든 행 채우기" — 저장한 설정으로 그 표의 볼 수 있는 행을 서버가 차례로(동시 둘) 채운다. 기본은 빈 칸만(무료 몫을 아낀다). 진행 · 멈추기 ·
  * 끝의 한 줄("N행 채움 · M행 남음 — 한도 도달 …"). 채운 행은 곧바로 표에 선다(`onRow`). 메뉴를 닫으면 멈춘다(일괄은 이 요청 안에서 돈다).
  *
+ * 언제(AF-2 · [AF-2]) — 수동 · 페이지를 만들 때 · 페이지를 고칠 때. 자동이면 저장한 사람으로 공용 워커가 돈다 — 상태 한 줄("다음 실행 대기 N행 ·
+ * 마지막 실행 …")과 멈춘 까닭(켠 사람이 떠났다 · 표를 못 고친다 · 한도)을 보이고, 꺼졌으면 "내 이름으로 다시 켜기"(같은 설정을 다시 저장).
+ *
  * 메뉴(`column-menu.tsx`)를 열고 이 항목을 누를 때만 받는다(`editors-lazy.tsx`) — 표의 첫 JS 에 들지 않는다.
  */
 
@@ -19,10 +22,22 @@ import {
   AUTOFILL_KIND_LABEL,
   AUTOFILL_KINDS,
   AUTOFILL_LANGUAGES,
+  AUTOFILL_TRIGGERS,
   type AutofillKind,
   type AutofillSettings,
+  type AutofillTrigger,
 } from '@/lib/ai/autofill-config'
-import { bulkResultText, progressText, runAutofillBulk, saveAutofill, type AutofillProgress } from '@/lib/ai/autofill-client'
+import {
+  autofillQueueText,
+  autofillWarningText,
+  bulkResultText,
+  fetchAutofillStatus,
+  progressText,
+  runAutofillBulk,
+  saveAutofill,
+  type AutofillProgress,
+  type AutofillStatusJson,
+} from '@/lib/ai/autofill-client'
 import { EDIT_LANGUAGE_LABEL, type EditLanguage } from '@/lib/ai/edit-prompt'
 import type { RowJson } from '@/lib/database/http'
 
@@ -31,6 +46,18 @@ const KIND_HINT: Readonly<Record<AutofillKind, string>> = {
   translate: '고른 칸의 글을 다른 언어로 옮깁니다.',
   key_info: '날짜 · 담당 · 금액 같은 핵심을 한 줄로 뽑습니다.',
   custom: '쓴 지시대로 칸을 채웁니다.',
+}
+
+const TRIGGER_LABEL: Readonly<Record<AutofillTrigger, string>> = {
+  manual: '수동',
+  create: '페이지를 만들 때',
+  edit: '페이지를 고칠 때',
+}
+
+const TRIGGER_HINT: Readonly<Record<AutofillTrigger, string>> = {
+  manual: '칸의 단추나 "모든 행 채우기"를 누를 때만 채웁니다.',
+  create: '새 행이 생기고 1분 동안 고침이 없으면 한 번 채웁니다.',
+  edit: '행 페이지(제목 · 속성 · 본문)를 고치고 1분 뒤 다시 채웁니다. 사람이 직접 고친 칸은 덮어쓰지 않습니다.',
 }
 
 const FIELD = 'rounded border border-neutral-300 bg-transparent px-2 py-1 text-sm dark:border-neutral-700'
@@ -62,6 +89,8 @@ export function AutofillPanel({
   onClose: () => void
 }) {
   const [kind, setKind] = useState<AutofillKind>(current?.kind ?? 'summary')
+  const [trigger, setTrigger] = useState<AutofillTrigger>(current?.trigger ?? 'manual')
+  const [status, setStatus] = useState<AutofillStatusJson | null>(null)
   const [language, setLanguage] = useState<EditLanguage>(current?.language ?? 'en')
   const [source, setSource] = useState<string>(current?.sourcePropertyId ?? '')
   const [instruction, setInstruction] = useState(current?.instruction ?? '')
@@ -75,9 +104,22 @@ export function AutofillPanel({
   const run = useRef<AbortController | null>(null)
   // 메뉴가 닫히면(이 패널이 내려가면) 일괄을 멈춘다 — 새 예약을 하지 않는다
   useEffect(() => () => run.current?.abort(), [])
+  // 저장된 설정이 자동이면 상태를 받는다(열 때 한 번)
+  const savedTrigger = current?.trigger ?? 'manual'
+  useEffect(() => {
+    if (savedTrigger === 'manual') return
+    let live = true
+    void fetchAutofillStatus(workspaceId, dataSourceId, propertyId).then((s) => {
+      if (live) setStatus(s)
+    })
+    return () => {
+      live = false
+    }
+  }, [workspaceId, dataSourceId, propertyId, savedTrigger])
 
   const draft: AutofillSettings = {
     kind,
+    trigger,
     language: kind === 'translate' ? language : null,
     sourcePropertyId: kind === 'translate' && source !== '' ? source : null,
     instruction: kind === 'custom' || kind === 'key_info' ? (instruction.trim() === '' ? null : instruction.trim()) : null,
@@ -86,6 +128,7 @@ export function AutofillPanel({
   const dirty =
     current === null ||
     current.kind !== draft.kind ||
+    current.trigger !== draft.trigger ||
     current.language !== draft.language ||
     current.sourcePropertyId !== draft.sourcePropertyId ||
     current.instruction !== draft.instruction
@@ -203,6 +246,58 @@ export function AutofillPanel({
             {instruction.length} / {AUTOFILL_INSTRUCTION_MAX}
           </span>
         </label>
+      )}
+
+      <div className="flex flex-col gap-1 px-1">
+        <p className="text-xs text-neutral-600 dark:text-neutral-300">언제 채울까요</p>
+        <div role="radiogroup" aria-label="언제 채울까요" className="flex flex-wrap gap-1" data-testid="autofill-trigger">
+          {AUTOFILL_TRIGGERS.map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="radio"
+              aria-checked={trigger === t}
+              data-testid={`autofill-trigger-${t}`}
+              disabled={busy || running}
+              onClick={() => setTrigger(t)}
+              className={`rounded border px-2 py-0.5 text-xs disabled:opacity-40 ${
+                trigger === t
+                  ? 'border-violet-400 bg-violet-50 text-violet-900 dark:border-violet-500 dark:bg-violet-950/50 dark:text-violet-100'
+                  : 'border-neutral-200 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800'
+              }`}
+            >
+              {TRIGGER_LABEL[t]}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          {TRIGGER_HINT[trigger]}
+          {trigger !== 'manual' && ' 자동 실행은 저장한 사람의 권한으로 돌고, 한 번에 AI 응답 1회를 씁니다.'}
+        </p>
+      </div>
+
+      {savedTrigger !== 'manual' && status !== null && (
+        <div className="flex flex-col gap-1 rounded border border-neutral-200 px-2 py-1 dark:border-neutral-700" data-testid="autofill-status">
+          <p className="text-xs tabular-nums text-neutral-600 dark:text-neutral-300" data-testid="autofill-status-text">
+            {autofillQueueText(status)}
+          </p>
+          {autofillWarningText(status) !== null && (
+            <p className="text-xs text-amber-700 dark:text-amber-300" data-testid="autofill-status-warning">
+              {autofillWarningText(status)}
+            </p>
+          )}
+          {!status.enabled && current !== null && (
+            <button
+              type="button"
+              data-testid="autofill-reenable"
+              disabled={busy || running}
+              onClick={() => void save(current)}
+              className={`${BUTTON} self-end`}
+            >
+              내 이름으로 다시 켜기
+            </button>
+          )}
+        </div>
       )}
 
       <div className="flex justify-end gap-1 px-1">
