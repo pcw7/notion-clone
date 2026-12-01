@@ -1,7 +1,7 @@
 /**
- * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 (AI-6 · QA-1 · F-10-17 · F-10-06 · 순수 · DB · DOM 없음)
+ * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 (AI-6 · QA-1 · QA-2 · F-10-17 · F-10-06 · 순수 · DB · DOM 없음)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2]
  *
  * 화면(`/w/{id}/ai`)의 첫 JS 에 든다 — 무거운 것(편집기 · 본문 읽기)을 부르지 않는다.
  */
@@ -85,13 +85,18 @@ export function normalizeChatTitle(raw: unknown): string | null {
   return folded === '' || [...folded].length > CHAT_TITLE_MAX ? null : folded
 }
 
-/** 모델에 준 출처 하나 — 번호(`[n]`) · 페이지 · 그때의 제목. `cited` 는 답이 그 번호를 썼는가. */
-export type ChatSource = { readonly n: number; readonly pageId: string; readonly title: string; readonly cited: boolean }
+/**
+ * 모델에 준 출처 하나 — 번호(`[n]`) · 페이지 · 그때의 제목 · 그 구절이 걸린 블록(QA-2 — 한 페이지에서 떨어진 구절마다 번호가 따로다 · 글이 없어
+ * 제목만 준 페이지와 QA-2 전의 답은 없다). `cited` 는 답이 그 번호를 썼는가.
+ */
+export type ChatSource = { readonly n: number; readonly pageId: string; readonly title: string; readonly cited: boolean; readonly blockId?: string }
+
+const CITE = /\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g
 
 /** 답이 쓴 출처 번호 — `[1]` · `[1][2]` · `[1, 2]`. */
 export function citedNumbers(answer: string): Set<number> {
   const out = new Set<number>()
-  for (const m of answer.matchAll(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g)) {
+  for (const m of answer.matchAll(CITE)) {
     for (const part of m[1]!.split(',')) out.add(Number(part.trim()))
   }
   return out
@@ -100,7 +105,67 @@ export function citedNumbers(answer: string): Set<number> {
 /** 출처마다 답이 인용했는가를 적는다 — 없는 번호의 인용은 버린다. */
 export function markCited(answer: string, sources: readonly Omit<ChatSource, 'cited'>[]): ChatSource[] {
   const used = citedNumbers(answer)
-  return sources.map((s) => ({ n: s.n, pageId: s.pageId, title: s.title, cited: used.has(s.n) }))
+  return sources.map((s) => ({ n: s.n, pageId: s.pageId, title: s.title, ...(s.blockId === undefined ? {} : { blockId: s.blockId }), cited: used.has(s.n) }))
+}
+
+/**
+ * 출처의 주소(QA-2) — 블록이 있으면 그 블록으로: `/w/{ws}/{page}#{block}` — 블록 링크(F-01-08 `blockLinkPath`)와 같은 꼴이라 편집기가 그 블록을
+ * 골라 보여 준다(접힌 조상을 펼친다 · 그사이 지워졌으면 아무 일 없이 페이지 머리). 없으면(제목만 준 페이지 · QA-2 전의 답) 페이지.
+ * 편집기 모듈을 부르지 않는다(이 화면의 첫 JS) — 같은 꼴인지는 단위 시험이 견준다.
+ */
+export const chatSourceHref = (workspaceId: string, s: Pick<ChatSource, 'pageId' | 'blockId'>): string =>
+  `/w/${workspaceId}/${s.pageId}${s.blockId === undefined ? '' : `#${s.blockId}`}`
+
+/** 답의 글 조각 — 글 그대로 · 출처를 가리키는 인용(`text` 는 화면에 그대로 쓸 글 — `[1]` 또는 묶음 `[1, 2]` 안의 번호 하나). */
+export type CitationPart<S> = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'cite'; readonly text: string; readonly source: S }
+
+/**
+ * 답을 인용과 글로 나눈다(QA-2 — 글 안의 `[n]` 이 그 구절로 간다) — 이어 붙이면 원래 글 그대로다(복사 · 시험이 보는 글이 바뀌지 않는다).
+ * 그 턴에 준 출처가 아닌 번호는 글이다. 묶음 `[1, 2]` 은 번호마다 인용이고 괄호 · 쉼표는 글이다.
+ */
+export function citationParts<S extends Pick<ChatSource, 'n'>>(answer: string, sources: readonly S[]): CitationPart<S>[] {
+  const byN = new Map(sources.map((s) => [s.n, s]))
+  const out: CitationPart<S>[] = []
+  let text = ''
+  const flush = () => {
+    if (text !== '') out.push({ kind: 'text', text })
+    text = ''
+  }
+  const cite = (shown: string, source: S) => {
+    flush()
+    out.push({ kind: 'cite', text: shown, source })
+  }
+  let at = 0
+  for (const m of answer.matchAll(CITE)) {
+    text += answer.slice(at, m.index)
+    at = m.index + m[0].length
+    const single = byN.get(Number(m[1]))
+    if (/^\d{1,2}$/.test(m[1]!)) {
+      if (single === undefined) text += m[0]
+      else cite(m[0], single)
+      continue
+    }
+    text += '['
+    for (const piece of m[1]!.split(/(\d{1,2})/)) {
+      const source = /^\d{1,2}$/.test(piece) ? byN.get(Number(piece)) : undefined
+      if (source === undefined) text += piece
+      else cite(piece, source)
+    }
+    text += ']'
+  }
+  text += answer.slice(at)
+  flush()
+  return out
+}
+
+/** 빈 결과의 답(QA-2) — 공급자를 부르지 않았고 응답을 쓰지 않았다. */
+export const CHAT_NO_SOURCES_ANSWER = '찾은 페이지가 없습니다.'
+
+/** 빈 결과의 답 글 — 좁힌 범위(팀스페이스 · 페이지)면 넓히기를 권한다. */
+export function chatNoSourcesAnswer(scope: ChatScope): string {
+  return scope.kind === 'workspace'
+    ? `${CHAT_NO_SOURCES_ANSWER} 다른 낱말로 다시 물어 보세요.`
+    : `${CHAT_NO_SOURCES_ANSWER} 범위를 워크스페이스 전체로 넓히거나 다른 낱말로 다시 물어 보세요.`
 }
 
 /**
@@ -117,7 +182,9 @@ export function readChatSources(raw: unknown): ChatSource[] {
     if (typeof item !== 'object' || item === null) continue
     const s = item as Record<string, unknown>
     if (typeof s.n !== 'number' || !Number.isInteger(s.n) || typeof s.pageId !== 'string' || !UUID.test(s.pageId) || typeof s.title !== 'string') continue
-    out.push({ n: s.n, pageId: s.pageId, title: s.title, cited: s.cited === true })
+    // 블록(QA-2) — 없거나(QA-2 전의 답) 모양이 틀리면 페이지로 간다
+    const blockId = typeof s.blockId === 'string' && UUID.test(s.blockId) ? { blockId: s.blockId } : {}
+    out.push({ n: s.n, pageId: s.pageId, title: s.title, ...blockId, cited: s.cited === true })
   }
   return out
 }
@@ -134,7 +201,8 @@ export type ChatSessionSummary = {
   readonly model: string | null
 }
 
-export type ChatMessageStatus = 'completed' | 'stopped' | 'failed'
+/** 답의 상태 — `no_sources` 는 빈 결과(QA-2 · 공급자를 부르지 않았다 · 0168). */
+export type ChatMessageStatus = 'completed' | 'stopped' | 'failed' | 'no_sources'
 
 /** 화면의 출처 칩 — 지금 그 사람이 볼 수 있는가(다시 열 때 다시 본다 · 볼 수 없으면 링크 없이). */
 export type ChatSourceView = ChatSource & { readonly viewable: boolean }

@@ -17,6 +17,10 @@
  * Q&A(QA-1 · F-10-06 · 정본 [보강 QA-0]) — 범위 고르개: 워크스페이스 전체 · 팀스페이스(내가 멤버인 것 · 요금제가 허락하지 않으면 까닭과 함께
  * 꺼진다) · 페이지(하위 포함) · `@` 페이지(셋까지 — 단추나 입력의 `@`). 검색 창에서 온 `?q=` 는 붙자마자 새 대화의 첫 턴으로 묻는다(주소는
  * 곧 비운다 — 다시 불러도 다시 묻지 않는다). 답마다 인용이 없으면 "근거 없음"(칩은 "찾아본 페이지") · 👍 / 👎(같은 것을 다시 누르면 지운다).
+ *
+ * QA-2 — 칩과 답 글 안의 `[n]` 이 그 구절의 블록으로 간다(`/{page}#{block}` — 편집기가 그 블록을 골라 보여 준다 · 블록이 없는 옛 답은 페이지).
+ * 검색 창에서 온 질문 · 좁힌 범위 · `@` 가 찾은 것이 없으면 서버가 공급자를 부르지 않고 "찾은 페이지가 없습니다" 를 남긴다(`no_sources` —
+ * 응답을 쓰지 않았다 · 피드백 · 모델 · 복사가 없다).
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
@@ -30,6 +34,8 @@ import {
   CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
   WORKSPACE_SCOPE,
+  chatSourceHref,
+  citationParts,
   isGrounded,
   type ChatFeedback,
   type ChatMessageView,
@@ -181,7 +187,8 @@ export function ChatView({
     }
   }
 
-  const send = async (raw: string = input) => {
+  /** 한 턴을 보낸다 — `fromSearch` 는 검색 창에서 온 첫 질문(QA-2 — 찾은 것이 없으면 서버가 부르지 않는다). */
+  const send = async (raw: string = input, fromSearch = false) => {
     const text = raw.trim()
     if (text === '' || streaming || !ready) return
     setFailure(null)
@@ -205,7 +212,10 @@ export function ChatView({
     let openedTurn = false
     const turnScope = scope
     const turnModel = model
-    const withMentions = turnMentions.length === 0 ? {} : { mentions: turnMentions.map((p) => p.id) }
+    const withMentions = {
+      ...(turnMentions.length === 0 ? {} : { mentions: turnMentions.map((p) => p.id) }),
+      ...(fromSearch ? { fromSearch: true } : {}),
+    }
     const outcome = await streamChat(
       workspaceId,
       // 모델 — 고르개가 있을 때만 싣는다(null = 자동)
@@ -233,9 +243,10 @@ export function ChatView({
     const settle = (patch: Partial<ChatMessageView>) => setMessages((m) => m.map((x) => (x.id === answerId ? { ...x, ...patch } : x)))
     if (outcome.kind === 'done') {
       const sources: ChatSourceView[] = outcome.sources.map((s) => ({ ...s, viewable: true }))
-      settle({ id: outcome.messageId ?? answerId, status: 'completed', sources, ...(outcome.model === null ? {} : { model: outcome.model }) })
+      settle({ id: outcome.messageId ?? answerId, status: outcome.status, sources, ...(outcome.model === null ? {} : { model: outcome.model }) })
       const left = remainingText(outcome.quota)
-      setFootnote([outcome.truncated ? '답이 길어 잘렸습니다' : null, left].filter((s) => s !== null).join(' · ') || null)
+      const note = outcome.status === 'no_sources' ? '응답을 쓰지 않았습니다' : outcome.truncated ? '답이 길어 잘렸습니다' : null
+      setFootnote([note, left].filter((s) => s !== null).join(' · ') || null)
       return
     }
     if (!openedTurn) {
@@ -265,7 +276,7 @@ export function ChatView({
       if (askedRef.current) return
       askedRef.current = true
       syncUrl(null)
-      if (ready) void send(initialQuestion)
+      if (ready) void send(initialQuestion, true)
     }, 0)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 붙을 때 한 번
@@ -500,13 +511,46 @@ export function ChatView({
                   </li>
                 )
               }
-              // 근거(QA-0 ④) — 다 받은 답(완료 · 멈춤 · 글이 있다)에 인용이 하나도 없으면 "근거 없음" · 칩은 "찾아본 페이지"
-              const settledAnswer = m.status !== null && m.status !== 'failed' && m.content !== ''
+              // 근거(QA-0 ④) — 다 받은 답(완료 · 멈춤 · 글이 있다)에 인용이 하나도 없으면 "근거 없음" · 칩은 "찾아본 페이지". 빈 결과(QA-2)는
+              // 모델의 답이 아니다 — 알림으로만 보인다
+              const empty = m.status === 'no_sources'
+              const settledAnswer = m.status !== null && m.status !== 'failed' && !empty && m.content !== ''
               const grounded = isGrounded(m.sources)
               return (
                 <li key={m.id} data-testid="ai-chat-message" data-role="assistant" data-status={m.status ?? 'streaming'} data-grounded={settledAnswer ? String(grounded) : undefined} className="flex flex-col gap-1.5">
-                  <div data-testid="ai-chat-answer" aria-busy={m.status === null} className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-                    {m.content === '' && m.status === null ? <span className="text-neutral-400">AI 가 쓰는 중…</span> : m.content}
+                  <div
+                    data-testid="ai-chat-answer"
+                    aria-busy={m.status === null}
+                    role={empty ? 'status' : undefined}
+                    className={
+                      empty
+                        ? 'self-start rounded-md border border-dashed border-neutral-300 px-3 py-2 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300'
+                        : 'whitespace-pre-wrap break-words text-sm leading-relaxed'
+                    }
+                  >
+                    {m.content === '' && m.status === null ? (
+                      <span className="text-neutral-400">AI 가 쓰는 중…</span>
+                    ) : m.status === null || m.sources.length === 0 ? (
+                      m.content
+                    ) : (
+                      // 글 안의 인용(QA-2) — 그 구절의 블록으로 · 지금 볼 수 없는 출처는 글로(링크 없이)
+                      citationParts(m.content, m.sources).map((p, i) =>
+                        p.kind === 'cite' && p.source.viewable ? (
+                          <Link
+                            key={i}
+                            href={chatSourceHref(workspaceId, p.source)}
+                            data-testid="ai-chat-cite"
+                            data-n={p.source.n}
+                            title={p.source.title.trim() === '' || p.source.title === '(untitled)' ? '제목 없음' : p.source.title}
+                            className="rounded px-0.5 font-medium text-blue-700 hover:bg-blue-50 hover:underline dark:text-blue-300 dark:hover:bg-blue-950"
+                          >
+                            {p.text}
+                          </Link>
+                        ) : (
+                          p.text
+                        ),
+                      )
+                    )}
                   </div>
                   {(m.sources.length > 0 || (settledAnswer && !grounded)) && (
                     <div className="flex flex-wrap items-center gap-1">
@@ -520,8 +564,9 @@ export function ChatView({
                         s.viewable ? (
                           <Link
                             key={s.n}
-                            href={`/w/${workspaceId}/${s.pageId}`}
+                            href={chatSourceHref(workspaceId, s)}
                             data-testid="ai-chat-source"
+                            data-block-id={s.blockId}
                             data-page-id={s.pageId}
                             data-cited={s.cited ? 'true' : 'false'}
                             className={`${CHIP} hover:bg-neutral-100 dark:hover:bg-neutral-800 ${s.cited ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300' : 'border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400'}`}
@@ -538,7 +583,7 @@ export function ChatView({
                   )}
                   {m.status !== null && (
                     <div className="flex flex-wrap items-center gap-2">
-                      {typeof m.model === 'string' && (
+                      {typeof m.model === 'string' && !empty && (
                         <span data-testid="ai-chat-model-used" className={`${NOTE} max-w-[14rem] truncate`} title="이 답을 쓴 모델">
                           {m.model}
                         </span>
@@ -549,7 +594,7 @@ export function ChatView({
                           {failures[m.id] ?? 'AI 가 답하지 못했습니다.'}
                         </span>
                       )}
-                      {m.content !== '' && (
+                      {m.content !== '' && !empty && (
                         <button type="button" data-testid="ai-chat-copy" className={SMALL} onClick={() => void copy(m)}>
                           {copied === m.id ? '복사했습니다' : '복사'}
                         </button>

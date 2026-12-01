@@ -6380,6 +6380,28 @@ try {
     await rejectsBy('★ 질문에 피드백(답에만 · 0167)', `INSERT INTO ai_chat_message (id, session_id, role, content, feedback, feedback_at) VALUES ($1, $2, 'user', '질문', 'up', now())`,
       [randomUUID(), chatSession], 'ck_ai_chat_message_feedback_shape')
 
+    // AI Q&A 빈 결과(0168 · QA-2 · §3.10 [보강 QA-0] [QA-2]) — 공급자를 부르지 않은 답: 상태 no_sources · 출처 · 토큰이 없고 알림 글이 있다
+    {
+      const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = 'ck_ai_chat_message_no_sources' AND conrelid = 'ai_chat_message'::regclass`)).rowCount
+      if (has === 1) ok('ck_ai_chat_message_no_sources 이 있다(0168)')
+      else fail('ck_ai_chat_message_no_sources 이 ai_chat_message 에 없다(0168)')
+    }
+    const emptyUsage = randomUUID()
+    await client.query(
+      `INSERT INTO ai_usage (id, workspace_id, user_id, feature, status, quota, model, created_at, finished_at)
+       VALUES ($1, $2, $3, 'chat', 'failed', 'trial', 'fake-model', '2031-01-01T00:00:00Z', '2031-01-01T00:00:01Z')`,
+      [emptyUsage, wsId, userId],
+    )
+    const emptyAnswer = (over = {}) => message({ role: 'assistant', content: '찾은 페이지가 없습니다. 다른 낱말로 다시 물어 보세요.', status: 'no_sources', usage: randomUUID(), ...over })
+    await client.query(insertMessage, emptyAnswer({ usage: emptyUsage }))
+    ok('★ 빈 결과의 답 정상 삽입(0168 — 출처 · 토큰 없음 · 알림 글 · 원장의 응답은 failed)')
+    // 겨눈 CHECK 만 어기게 — 원장의 응답은 없는 id(FK 는 CHECK 뒤)
+    await rejectsBy('★ 출처가 있는 빈 결과(0168)', insertMessage, emptyAnswer({ sources: [{ n: 1, pageId: randomUUID(), title: '계획', cited: false }] }), 'ck_ai_chat_message_no_sources')
+    await rejectsBy('★ 입력 토큰이 있는 빈 결과 — 불렀다는 뜻(0168)', insertMessage, emptyAnswer({ inT: 10 }), 'ck_ai_chat_message_no_sources')
+    await rejectsBy('출력 토큰이 있는 빈 결과(0168)', insertMessage, emptyAnswer({ outT: 3 }), 'ck_ai_chat_message_no_sources')
+    await rejectsBy('★ 알림 글이 없는 빈 결과(0168)', insertMessage, emptyAnswer({ content: '  ' }), 'ck_ai_chat_message_no_sources')
+    await rejectsBy('모르는 답의 상태는 여전히(0168)', insertMessage, answer({ status: 'empty', usage: randomUUID() }), 'ck_ai_chat_message_status')
+
     // AI 모델 고르기 · 사용량 분석(0149 · AI-7 · §3.10 [보강 AI-1] ⑫) — 더한 모델(≤ 20 · 겹침 · 빈 · 공백 · NULL · 2차원) · 기본은 더한 것
     // 안 · 대화의 모델(1~200 · 공백) · 활동 기록의 인덱스 둘
     const MODEL_CONSTRAINTS = {

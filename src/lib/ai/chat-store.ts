@@ -8,7 +8,9 @@
  *
  * 문맥은 그 사람이 **지금** 볼 수 있는 것만 — 범위의 페이지 · `@` 페이지 · 출처 · 내 AI 지시 페이지 모두 AI-2 의 읽기(`readAskPage` — `view` ·
  * 살아 있는 페이지 · 제안 마크 밖의 원문)를 턴마다 다시 지난다(캐시하지 않는다). 출처는 앱의 검색(`searchPages` — 권한 필터와 범위 필터가 같은
- * `WHERE` 에 · 휴지통 없음)으로 찾는다.
+ * `WHERE` 에 · 휴지통 없음)으로 찾는다. 색인은 페이지 단위다(`search_document` 한 줄 = 페이지 하나) — 블록 단위의 구절(QA-2)은 다시 읽은 원문에서
+ * `chat-prompt.ts` 가 고른다. 페이지 안의 블록은 페이지의 `view` 를 따르고(블록 단위 권한은 없다 — 정본 SB-0), 그보다 좁은 것은 읽기가 이미
+ * 뺐다: 원본 페이지를 볼 수 없는 동기화 사본(SB-5 · SY10 — `expandSyncedForReader`) · 넣자는 제안 글 · 하위 페이지 · 데이터베이스 참조의 이름.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -208,7 +210,7 @@ export async function deleteChatSession(ctx: SessionContext, sessionId: string):
 
 // ── 턴 ────────────────────────────────────────────────────────────────
 
-/** 앞선 턴 — 질문과 그 답(실패 · 빈 답은 뺀다) · 오래된 것부터 · 최근 `CHAT_MAX_HISTORY` 개. */
+/** 앞선 턴 — 질문과 그 답(실패 · 빈 답 · 빈 결과(QA-2 — 모델의 답이 아니다)는 뺀다) · 오래된 것부터 · 최근 `CHAT_MAX_HISTORY` 개. */
 export async function loadChatHistory(ctx: SessionContext, sessionId: string): Promise<ChatTurn[]> {
   return withReadTransaction(async (tx) => {
     const session = await ownSessionIn(tx, ctx, sessionId)
@@ -226,7 +228,7 @@ export async function loadChatHistory(ctx: SessionContext, sessionId: string): P
         question = r.content
         continue
       }
-      if (question !== null && r.status !== 'failed' && r.content.trim() !== '') turns.push({ question, answer: r.content })
+      if (question !== null && r.status !== 'failed' && r.status !== 'no_sources' && r.content.trim() !== '') turns.push({ question, answer: r.content })
       question = null
     }
     return turns.slice(-CHAT_MAX_HISTORY)
@@ -412,8 +414,9 @@ export type ChatFeedbackResult =
   | { readonly ok: false; readonly reason: 'forbidden' | 'not_found' | 'invalid_input' }
 
 /**
- * 답의 피드백을 바꾼다(정본 [보강 QA-0] ⑥) — `up` · `down` · null(지운다). 그 사람의 대화의 **답**만(남의 것 · 질문 · 없는 것은 `not_found` —
- * 있는지 새지 않는다). 대화가 그 사람만의 것이라 칸 하나가 "한 사람에 하나" 다. 스위치는 보지 않는다(지난 대화를 읽는 것과 같다).
+ * 답의 피드백을 바꾼다(정본 [보강 QA-0] ⑥) — `up` · `down` · null(지운다). 그 사람의 대화의 **답**만(남의 것 · 질문 · 빈 결과의 알림(QA-2 —
+ * 모델의 답이 아니다) · 없는 것은 `not_found` — 있는지 새지 않는다). 대화가 그 사람만의 것이라 칸 하나가 "한 사람에 하나" 다. 스위치는 보지
+ * 않는다(지난 대화를 읽는 것과 같다).
  */
 export async function setChatFeedback(ctx: SessionContext, messageId: string, raw: unknown): Promise<ChatFeedbackResult> {
   if (!canUseAi(ctx)) return { ok: false, reason: 'forbidden' }
@@ -425,7 +428,7 @@ export async function setChatFeedback(ctx: SessionContext, messageId: string, ra
       `UPDATE ai_chat_message m
           SET feedback = $4::text, feedback_at = CASE WHEN $4::text IS NULL THEN NULL ELSE now() END
          FROM ai_chat_session s
-        WHERE m.id = $1 AND m.role = 'assistant' AND s.id = m.session_id AND s.workspace_id = $2 AND s.user_id = $3
+        WHERE m.id = $1 AND m.role = 'assistant' AND m.status <> 'no_sources' AND s.id = m.session_id AND s.workspace_id = $2 AND s.user_id = $3
        RETURNING m.feedback`,
       [messageId.toLowerCase(), ctx.workspaceId, ctx.userId, feedback],
     )

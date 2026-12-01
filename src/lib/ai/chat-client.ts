@@ -12,13 +12,17 @@ import { readChatSources, type ChatFeedback, type ChatScope, type ChatSource } f
 import type { AiQuotaView } from './quota.ts'
 import { createSseParser } from './sse.ts'
 
-/** 한 턴의 본문 — `model` 은 고른 모델(AI-7 · null = 자동 · 없으면 대화의 것) · `mentions` 는 `@` 페이지(QA-1 · 셋까지). */
+/**
+ * 한 턴의 본문 — `model` 은 고른 모델(AI-7 · null = 자동 · 없으면 대화의 것) · `mentions` 는 `@` 페이지(QA-1 · 셋까지) · `fromSearch` 는 검색
+ * 창의 "AI 에게 묻기" 에서 왔다(QA-2 — 찾은 것이 없으면 서버가 공급자를 부르지 않는다).
+ */
 export type ChatTurnRequest = {
   readonly sessionId: string | null
   readonly message: string
   readonly scope: ChatScope
   readonly model?: string | null
   readonly mentions?: readonly string[]
+  readonly fromSearch?: boolean
 }
 
 /** 맨 먼저 오는 사건 — 대화가 섰다(첫 턴이면 새로 만들었다) · 이 턴을 쓰는 모델. */
@@ -33,6 +37,8 @@ export const CHAT_TEAMSPACE_PLAN_NOTE = '팀스페이스 범위는 Plus · Busin
 export type ChatOutcome =
   | {
       readonly kind: 'done'
+      /** `no_sources` — 빈 결과(QA-2): 답은 `delta` 로 온 알림 글이고 응답을 쓰지 않았다. */
+      readonly status: 'completed' | 'no_sources'
       readonly truncated: boolean
       readonly quota: AiQuotaView | null
       readonly sources: ChatSource[]
@@ -136,6 +142,7 @@ export async function streamChat(
         else if (event.event === 'done') {
           return {
             kind: 'done',
+            status: data.status === 'no_sources' ? 'no_sources' : 'completed',
             truncated: data.truncated === true,
             quota: (data.quota as AiQuotaView | null | undefined) ?? null,
             sources: readChatSources(data.sources),
