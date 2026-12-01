@@ -42902,6 +42902,18 @@ async function main() {
         return { opened: true, drawn, strays: strays.length }
       }
       const known = async () => new Set((await pageTargets()).map((t) => t.id))
+      /**
+       * 탭 수가 `expected` 로 가라앉기를 3초까지 — 앞 단계에서 닫은 새 탭이 목록에서 늦게 빠질 수 있다(`Target.closeTarget` 은 요청만 하고
+       * 돌아온다 · 부하가 있으면 전체 판 · 홀로 판 모두에서 떨어졌다). 누르기가 정말 새 탭을 열었으면 남아 있으니 그대로 떨어지고 주소가 보인다.
+       */
+      const settledTabs = async (expected) => {
+        let list = await pageTargets()
+        for (let waited = 0; waited < 3000 && list.length !== expected; waited += 200) {
+          await sleep(200)
+          list = await pageTargets()
+        }
+        return { ok: list.length === expected, tabs: list.map((t) => new URL(t.url || 'about:blank').pathname) }
+      }
 
       // ① 진짜 링크 · 볼 수 없는 칩은 링크가 아니다
       await send('Page.navigate', { url: `${BASE}${urlS}` })
@@ -42941,13 +42953,15 @@ async function main() {
       const caret = await evaluate(`(() => { const s = getSelection(); const n = s?.anchorNode
         const el = n?.nodeType === 3 ? n.parentElement : n
         return { inLink: !!el?.closest(${JSON.stringify(TEXT_LINK)}), focused: !!document.activeElement?.closest('.ProseMirror'), at: location.pathname } })()`)
+      const caretTabs = await settledTabs(seen.size)
       check('★ 편집 중 글 속 링크를 그냥 누르면 캐럿이 그 글자에 선다 — 옮겨 가지 않는다',
-        caret.inLink && caret.focused && caret.at === urlS && (await pageTargets()).length === seen.size, JSON.stringify(caret))
+        caret.inLink && caret.focused && caret.at === urlS && caretTabs.ok, JSON.stringify({ ...caret, urlS, seen: seen.size, ...caretTabs }))
       await pressOn(CHIP, 'left')
       const movedToT = await at(urlT)
+      const chipTabs = await settledTabs(seen.size)
       check('★ 칩을 그냥 누르면 앱 안에서 옮겨 간다(문서를 다시 받지 않는다 · 새 탭이 없다)',
-        movedToT && (await evaluate('window.__nv3Stay === true')) && (await pageTargets()).length === seen.size,
-        JSON.stringify({ at: await where(), stay: await evaluate('window.__nv3Stay === true') }))
+        movedToT && (await evaluate('window.__nv3Stay === true')) && chipTabs.ok,
+        JSON.stringify({ at: await where(), urlT, stay: await evaluate('window.__nv3Stay === true'), seen: seen.size, ...chipTabs }))
 
       // ④ 독립 창의 뒤로 · 앞으로
       const NAV = '[data-testid="standalone-nav"]'
