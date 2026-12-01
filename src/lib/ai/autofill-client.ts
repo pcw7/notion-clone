@@ -43,6 +43,10 @@ export function autofillErrorText(body: unknown, now: Date = new Date()): string
       return '설정이 올바르지 않습니다 — 직접 지시는 1~300자, 번역은 언어를 골라야 하고, 이 속성 유형에서 쓸 수 있는 방식이어야 합니다.'
     case 'locked':
       return '데이터베이스가 잠겨 있습니다 — 잠금을 풀어야 설정을 바꿀 수 있습니다.'
+    case 'target_taken':
+      return '고른 속성이 이미 다른 AI 자동 채우기 · 에이전트의 것입니다 — 한 속성은 하나의 자동 채우기만 채웁니다.'
+    case 'human_edited':
+      return '사람이 직접 쓴 칸이라 자동 실행이 덮어쓰지 않았습니다.'
     default:
       return askFailureMessage(askFailureOf(body), now)
   }
@@ -71,16 +75,38 @@ export async function saveAutofill(
 
 // ── 자동 실행의 상태(AF-2) ──────────────────────────────────────────────
 
+/** 활동 한 줄(AF-4) — 서버의 `AutofillActivity` 와 같은 모양. */
+export type AutofillActivityJson = {
+  readonly id: string
+  readonly at: string
+  readonly origin: 'user' | 'automation' | 'schedule'
+  readonly actor: string
+  readonly status: string
+  readonly total: number
+  readonly filled: number
+  readonly skipped: number
+  readonly failed: number
+  readonly reason: string | null
+  readonly targets: { readonly written: number; readonly dropped: number } | null
+}
+
 /** 서버의 `readAutofillStatus` 와 같은 모양(JSON). */
 export type AutofillStatusJson = {
-  readonly trigger: 'manual' | 'create' | 'edit'
+  readonly kind?: string
+  readonly trigger: 'manual' | 'create' | 'edit' | 'schedule'
   readonly author: { readonly id: string; readonly name: string } | null
   readonly enabled: boolean
-  readonly disabledReason: 'creator_left' | 'no_access' | null
+  readonly disabledReason: 'creator_left' | 'no_access' | 'paused' | null
   readonly pending: number
   readonly nextAt: string | null
+  /** 예약 에이전트의 다음 예약 시각(AF-4). */
+  readonly nextScheduledAt?: string | null
+  /** 에이전트의 지난 24시간 자동 실행 · 하루 상한(AF-4). */
+  readonly today?: { readonly runs: number; readonly cap: number } | null
   readonly lastRun: { readonly status: string; readonly at: string; readonly reason: string | null } | null
   readonly hold: { readonly limit: string; readonly until: string } | null
+  /** 활동(AF-4) — 최근부터. */
+  readonly activity?: readonly AutofillActivityJson[]
 }
 
 /** 자동 실행의 상태를 받는다 — 못 받으면 null(패널은 상태 줄을 그리지 않는다). */
@@ -113,21 +139,92 @@ export function agoText(iso: string, now: Date = new Date()): string {
   return clockText(iso, now)
 }
 
-/** 상태의 한 줄 — "다음 실행 대기 N행 · 마지막 실행 3분 전(채움)". */
+/** 상태의 한 줄 — "다음 실행 대기 N행 · 마지막 실행 3분 전(채움)". 예약이면 앞에 "다음 예약 …"(AF-4). */
 export function autofillQueueText(s: AutofillStatusJson, now: Date = new Date()): string {
   const last = s.lastRun === null ? '아직 실행 없음' : `마지막 실행 ${agoText(s.lastRun.at, now)}(${RUN_LABEL[s.lastRun.status] ?? s.lastRun.status})`
-  return `다음 실행 대기 ${s.pending}행 · ${last}`
+  const next = s.trigger === 'schedule' && s.nextScheduledAt ? `다음 예약 ${clockText(s.nextScheduledAt, now)} · ` : ''
+  return `${next}다음 실행 대기 ${s.pending}행 · ${last}`
 }
 
-/** 멈춘 까닭 — 트리거가 꺼졌다(켠 사람) · 한도로 멈췄다. 없으면 null. */
+/** 에이전트의 오늘 — "지난 24시간 자동 실행 3 / 50회"(AF-4). 에이전트가 아니면 null. */
+export function autofillTodayText(s: AutofillStatusJson): string | null {
+  if (s.today === null || s.today === undefined) return null
+  const full = s.today.runs >= s.today.cap ? ' — 하루 상한에 닿아 다음 자동 실행을 미룹니다' : ''
+  return `지난 24시간 자동 실행 ${s.today.runs} / ${s.today.cap}회${full}`
+}
+
+/** 멈춘 까닭 — 사람이 멈췄다 · 트리거가 꺼졌다(켠 사람) · 한도로 멈췄다. 없으면 null. */
 export function autofillWarningText(s: AutofillStatusJson, now: Date = new Date()): string | null {
   const who = s.author === null || s.author.name === '' ? '켠 사람' : `켠 사람(${s.author.name})`
+  if (!s.enabled && s.disabledReason === 'paused') return '자동 실행을 멈췄습니다 — 다시 시작할 때까지 만들 때 · 고칠 때 · 예약으로 채우지 않습니다(수동은 됩니다).'
   if (!s.enabled && s.disabledReason === 'creator_left') return `자동 실행이 꺼졌습니다 — ${who}이 워크스페이스를 떠났습니다.`
   if (!s.enabled && s.disabledReason === 'no_access') return `자동 실행이 꺼졌습니다 — ${who}이 이 표를 더는 고칠 수 없습니다.`
   if (s.hold !== null) {
     return `AI 한도에 닿아 자동 실행을 멈췄습니다 — ${clockText(s.hold.until, now)} 에 다시 시작합니다.`
   }
   return null
+}
+
+/** 일시정지 · 다시 시작(AF-4) — 실패면 문구. */
+export async function pauseAutofill(
+  workspaceId: string,
+  dataSourceId: string,
+  propertyId: string,
+  paused: boolean,
+  fetchImpl: FetchLike = fetch,
+): Promise<string | null> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/data-sources/${dataSourceId}/properties/${encodeURIComponent(propertyId)}/autofill`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ paused }),
+    })
+    if (res.ok) return null
+    return autofillErrorText(await res.json().catch(() => null))
+  } catch {
+    return '연결이 끊겼습니다. 다시 시도하세요.'
+  }
+}
+
+const ORIGIN_LABEL: Readonly<Record<AutofillActivityJson['origin'], string>> = { user: '수동', automation: '자동', schedule: '예약' }
+
+/** 실패의 까닭 → 짧은 말(활동 목록). */
+const REASON_LABEL: Readonly<Record<string, string>> = {
+  limit: 'AI 한도 도달 — 큐를 멈춤',
+  no_access: '켠 사람이 표를 못 고쳐 꺼짐',
+  creator_left: '켠 사람이 떠나 꺼짐',
+  none: '맞는 값 없음',
+  no_value: '맞는 값 없음',
+  no_match: '옵션과 맞지 않음',
+  unparseable: '답의 모양이 틀림',
+  human_edited: '사람이 쓴 칸이라 그대로',
+  empty_answer: '빈 답',
+  stopped: '멈춤',
+  busy: 'AI 서비스가 바빠 멈춤',
+  provider: 'AI 서비스 오류',
+  unavailable: 'AI 를 쓸 수 없음',
+  some_failed: '일부 실패',
+}
+
+/** 활동 한 줄의 결과 — "채움" · "채움 · 2칸 씀 · 1칸 버림" · "3 / 5행 채움 · 1행 건너뜀" · "맞는 값 없음" …(AF-4). */
+export function activityOutcomeText(a: AutofillActivityJson): string {
+  const reason = a.reason === null ? null : (REASON_LABEL[a.reason] ?? '실패')
+  if (a.total > 1 || (a.status !== 'failed' && a.total === 0)) {
+    const parts = [`${a.filled} / ${a.total}행 채움`]
+    if (a.skipped > 0) parts.push(`${a.skipped}행 건너뜀`)
+    if (a.failed > 0) parts.push(`${a.failed}행 실패`)
+    if (reason !== null && a.reason !== 'some_failed') parts.push(reason)
+    return parts.join(' · ')
+  }
+  if (a.status === 'success') return '채움'
+  if (a.targets !== null) return `채움 · ${a.targets.written}칸 씀 · ${a.targets.dropped}칸 버림`
+  if (a.status === 'running') return '도는 중'
+  return reason ?? '실패'
+}
+
+/** 활동 한 줄 — "3분 전 · 수동(김철수) · 채움". */
+export function activityText(a: AutofillActivityJson, now: Date = new Date()): string {
+  return `${agoText(a.at, now)} · ${ORIGIN_LABEL[a.origin] ?? a.origin}${a.actor === '' ? '' : `(${a.actor})`} · ${activityOutcomeText(a)}`
 }
 
 export type AutofillCellResult = { readonly ok: true; readonly row: RowJson; readonly remaining: number | null } | { readonly ok: false; readonly message: string }

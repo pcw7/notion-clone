@@ -10,15 +10,21 @@
  * 본문의 `settings.trigger`(AF-2) — `manual`(기본) · `create`(페이지를 만들 때) · `edit`(페이지를 고칠 때). 자동이면 저장한 사람으로 켜진다
  * (다시 저장하면 그 사람으로 다시 켜진다 — 꺼진 까닭이 지워진다).
  *
- * GET — 자동 실행의 상태(AF-2) `{ status: { trigger, author, enabled, disabledReason, pending, nextAt, lastRun, hold } }` — 그 표를 볼 수 있는
- * 사람만(아니면 · 설정이 없으면 404).
+ * GET — 자동 실행의 상태(AF-2) · 활동(AF-4) `{ status: { kind, trigger, author, enabled, disabledReason, pending, nextAt, nextScheduledAt, today,
+ * lastRun, hold, activity } }` — 그 표를 볼 수 있는 사람만(아니면 · 설정이 없으면 404).
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AF-0] ① · [AF-2]
+ * PATCH — 자동 실행의 일시정지 · 다시 시작(AF-4) `{ paused: boolean }` → `{ ok, paused }`. 설정을 고칠 수 있는 사람만(PUT 과 같은 문) · 자동
+ * 트리거가 있어야 한다(수동이면 400 `invalid_config`). 수동 채우기는 멈춰도 된다.
+ *
+ * 에이전트(AF-4) — 본문의 `settings` 가 `{ kind: 'agent', instruction, targets?, trigger?, schedule?, dailyCap? }` 다. 대상이 이미 다른 자동
+ * 채우기 · 에이전트의 것이거나 이 속성이 다른 에이전트의 대상이면 409 `target_taken`.
+ *
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AF-0] ① · [AF-2] · [AF-4]
  */
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { setAutofill } from '@/lib/ai/autofill'
+import { setAutofill, setAutofillPaused } from '@/lib/ai/autofill'
 import { readAutofillStatus } from '@/lib/ai/autofill-dispatch'
 import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
 
@@ -47,4 +53,19 @@ export async function PUT(request: Request, ctx: Ctx): Promise<Response> {
   const result = await setAutofill(session.ctx, dataSourceId, propertyId, body)
   if (!result.ok) return failureResponse(propertyFailureStatus(result.reason), result)
   return Response.json({ ok: true, autofill: result.value.autofill, schemaVersion: result.value.schemaVersion })
+}
+
+export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
+  const { workspaceId, dataSourceId, propertyId } = await ctx.params
+  const session = await requireWorkspaceSession(workspaceId)
+  if (!session.ok) return session.response
+  if (!isUuid(dataSourceId)) return Response.json({ error: 'not_found' }, { status: 404 })
+  const parsed = await readJsonBody(request)
+  if (!parsed.ok) return parsed.response
+  const body = (parsed.body ?? {}) as { paused?: unknown }
+  if (typeof body.paused !== 'boolean') return Response.json({ error: 'invalid_config' }, { status: 400 })
+
+  const result = await setAutofillPaused(session.ctx, dataSourceId, propertyId, body.paused)
+  if (!result.ok) return failureResponse(propertyFailureStatus(result.reason), result)
+  return Response.json({ ok: true, paused: result.value.paused })
 }

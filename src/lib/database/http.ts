@@ -89,6 +89,8 @@ export function propertyFailureStatus(reason: PropertyFailure): number {
     // 검증 속성(VF-1) — 표에 하나뿐 · 소유자 속성은 검증 속성을 지워야 지운다. 상태가 허락하지 않는 것이다.
     case 'verification_exists':
     case 'owner_linked':
+    // AI 자동 채우기의 대상(AF-4) — 그 속성을 가진 자동 채우기를 끄거나 대상에서 빼면 같은 요청이 통과한다
+    case 'target_taken':
       return 409
     // 요금제가 허락하지 않는다 — 올리면 같은 요청이 통과한다(`form.ts` 의 plan_required 와 같다)
     case 'plan_required':
