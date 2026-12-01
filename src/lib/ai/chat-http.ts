@@ -19,16 +19,21 @@
  *
  *   event: session  data: {"sessionId","title","created":bool,"messageId"}      맨 먼저 — 화면이 새 대화를 목록에 올린다
  *   event: delta    data: {"text":"…"}
- *   event: done     data: {"status":"completed","truncated","usage","remaining","quota","sources":[{n,pageId,title,cited}],"messageId"}
+ *   event: done     data: {"status":"completed","truncated","usage","remaining","quota","sources":[{n,pageId,title,cited,blockId?}],"messageId"}
  *   event: error    data: {"error":"ai_provider_failed","reason",…}             도중의 실패(셈에서 빠진다 · 답은 failed 로 받은 데까지)
  *
  * 멈추면(연결을 닫는다) 답은 `stopped` 로 받은 데까지 남는다(셈에 든다). 문맥은 `chat-prompt.ts` 가 짓는다 — 범위의 페이지 · `@` 페이지 ·
- * 출처 · 내 AI 지시는 그 사람이 **이 턴에** 볼 수 있는 것만(`chat-store.ts` — 턴마다 다시 찾고 다시 읽는다).
+ * 출처 · 내 AI 지시는 그 사람이 **이 턴에** 볼 수 있는 것만(`chat-store.ts` — 턴마다 다시 찾고 다시 읽는다). 출처는 구절마다 번호 · 블록(QA-2).
+ *
+ * **빈 결과(QA-2 · 정본 [QA-2])** — 근거가 꼭 있어야 하는 턴(`groundingRequired` — 검색 창에서 물은 것 · 팀스페이스 · 페이지 범위 · `@`)이
+ * 찾은 것이 없으면(`hasGrounding`) 공급자를 **부르지 않는다**: 예약을 `failed` 로 닫고(셈에서 빠진다 — 응답을 쓰지 않았다 · 하루 카운터도
+ * 돌려놓는다) 대화 · 질문을 적고 답 자리에 "찾은 페이지가 없습니다 …" 를 `no_sources` 로 적는다(0168). SSE 는 같은 모양이다 — `session`
+ * (`model` null) → `delta`(그 글) → `done`(`status: 'no_sources'` · 출처 없음). 보통의 채팅(워크스페이스 · `@` 없음)은 ⑪ 대로 부른다.
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { buildChatMessages, parseChatBody, type ChatBuild } from './chat-prompt.ts'
-import { markCited, type ChatMessageStatus } from './chat-shared.ts'
+import { buildChatMessages, groundingRequired, hasGrounding, parseChatBody, type ChatBuild } from './chat-prompt.ts'
+import { chatNoSourcesAnswer, markCited, type ChatMessageStatus, type ChatScope } from './chat-shared.ts'
 import { findChatSources, findOwnChatSession, finishChatTurn, loadChatHistory, readChatInstructions, startChatTurn } from './chat-store.ts'
 import type { AiCompleteOptions } from './complete-http.ts'
 import { maxOutputChars, readAiConfig } from './config.ts'
@@ -47,6 +52,43 @@ const SSE_HEADERS = {
 const failureOf = (e: unknown): AiProviderError => (e instanceof AiProviderError ? e : new AiProviderError('network'))
 const refuse = (error: string) => Response.json({ ok: false, error }, { status: aiFailureStatus(error) })
 
+/** 이미 정해진 사건들을 SSE 로 — 빈 결과(공급자 없음)의 응답. */
+function sseOf(events: readonly (readonly [string, unknown])[]): Response {
+  const encoder = new TextEncoder()
+  const body = events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('')
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(body))
+        controller.close()
+      },
+    }),
+    { headers: SSE_HEADERS },
+  )
+}
+
+/**
+ * 빈 결과(QA-2) — 예약은 부르는 쪽이 이미 `failed` 로 닫았다. 대화(첫 턴이면 만든다) · 질문을 적고 답 자리에 빈 결과의 글을 `no_sources` 로
+ * 적는다(원장의 그 응답 — `failed` · 셈에 들지 않는다). 그사이 대화가 지워졌으면 404.
+ */
+async function noSourcesResponse(
+  ctx: SessionContext,
+  turn: { readonly sessionId: string | null; readonly question: string; readonly scope: ChatScope; readonly model: string | null; readonly mentions: readonly string[] },
+  reservationId: string,
+  now: Date,
+): Promise<Response> {
+  const opened = await startChatTurn(ctx, turn)
+  if (opened === null) return refuse('not_found')
+  const answer = chatNoSourcesAnswer(turn.scope)
+  const messageId = await finishChatTurn(ctx, { sessionId: opened.sessionId, usageId: reservationId, status: 'no_sources', content: answer, sources: [], usage: null })
+  const quota = await aiQuotaViewFor(ctx.workspaceId, now).catch(() => null)
+  return sseOf([
+    ['session', { sessionId: opened.sessionId, title: opened.title, created: opened.created, messageId: opened.messageId, model: null }],
+    ['delta', { text: answer }],
+    ['done', { status: 'no_sources', truncated: false, usage: null, remaining: quota?.remaining ?? null, quota, sources: [], sessionId: opened.sessionId, messageId, model: null }],
+  ])
+}
+
 export async function aiChatResponse(ctx: SessionContext, body: unknown, signal: AbortSignal, options: AiCompleteOptions = {}): Promise<Response> {
   const config = options.config === undefined ? readAiConfig() : options.config
   const clock = options.now ?? (() => new Date())
@@ -55,6 +97,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   const parsed = parseChatBody(body, config.maxInputChars)
   if (!parsed.ok) return refuse(parsed.error)
   const { sessionId, question, scope, model, mentions } = parsed.value
+  const strict = groundingRequired(parsed.value)
 
   // 이어 가는 대화 — 그 사람의 것만(남의 것은 없는 것과 같다 · 예약 전). 게스트는 게이트가 `forbidden` 으로 말한다
   let storedModel: string | null = null
@@ -107,6 +150,11 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     if (!sources.ok) {
       await finish('failed', null)
       return refuse(sources.reason)
+    }
+    // 빈 결과(QA-2) — 근거가 꼭 있어야 하는 턴이 찾은 것이 없으면 부르지 않는다. 예약을 먼저 닫는다(셈에서 빠진다 — 적다가 실패해도)
+    if (strict && !hasGrounding(sources.value)) {
+      await finish('failed', null)
+      return await noSourcesResponse(ctx, { sessionId, question, scope, model: sessionModel, mentions }, reservationId, clock())
     }
     const history = sessionId === null ? [] : await loadChatHistory(ctx, sessionId)
     build = buildChatMessages(

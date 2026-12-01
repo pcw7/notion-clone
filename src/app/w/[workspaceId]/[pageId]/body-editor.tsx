@@ -1881,12 +1881,16 @@ export function BodyEditor({
       },
     }
 
-    /** `#{blockId}` 로 들어왔으면 그 블록을 보여준다(F-01-08 의 받는 쪽). */
+    /**
+     * `#{blockId}` 로 들어왔으면 그 블록을 보여준다(F-01-08 의 받는 쪽 · AI Q&A 의 출처 — QA-2). 굴리기는 목차와 같은 길(`align: 'start'` — 블록의
+     * DOM 을 화면 위쪽으로)이다 — PM 의 `scrollIntoView` 는 DOM 선택이 편집기 밖이면(링크로 막 들어와 포커스가 없다) 굴리지 않아 긴 페이지의 아래
+     * 블록은 골라지기만 하고 화면 밖에 남았다. 없는 블록(그사이 지워졌다)이면 아무 일 없이 페이지 머리다.
+     */
     const reveal = (): void => {
       const id = blockIdFromHash(window.location.hash)
       const current = viewRef.current
       if (!id || !current) return
-      revealBlockCommand(id, gutterDeps)(current.state, current.dispatch.bind(current))
+      revealBlockCommand(id, gutterDeps, { align: 'start' })(current.state, current.dispatch.bind(current), current)
     }
 
     /** 이 Y.Doc 에 편집기를 붙인다 — 연결이 문서를 버리고 다시 열면 다시 부른다. */

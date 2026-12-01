@@ -48,12 +48,45 @@ test('★ session → delta… → done — 대화가 먼저 서고 조각이 �
   assert.equal(pieces.join(''), '마감은 12월 3일 [1]')
   assert.deepEqual(outcome, {
     kind: 'done',
+    status: 'completed',
     truncated: false,
     quota: null,
     sources: [{ n: 1, pageId: PAGE, title: '계획', cited: true }],
     messageId: 'm2',
     model: 'fake-model-large',
   })
+})
+
+test('★ 빈 결과(QA-2) — done 의 status no_sources · 알림 글은 delta 로 · 출처의 블록을 읽는다 · 검색에서 물었으면 fromSearch 를 싣는다', async () => {
+  const pieces: string[] = []
+  const block = '66666666-7777-4888-8999-aaaaaaaaaaaa'
+  let sent: unknown = null
+  const empty = await streamChat(
+    'ws',
+    { sessionId: null, message: '없는 것?', scope: { kind: 'workspace' }, fromSearch: true },
+    new AbortController().signal,
+    { onOpened: () => undefined, onDelta: (t) => pieces.push(t) },
+    async (_url, init) => {
+      sent = JSON.parse(String(init.body))
+      return new Response(
+        streamOf(
+          sse(
+            ['session', { sessionId: PAGE, title: '없는 것?', created: true, messageId: 'm1', model: null }],
+            ['delta', { text: '찾은 페이지가 없습니다. 다른 낱말로 다시 물어 보세요.' }],
+            ['done', { status: 'no_sources', truncated: false, quota: null, sources: [], messageId: 'm2', model: null }],
+          ),
+        ),
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    },
+  )
+  assert.deepEqual(sent, { sessionId: null, message: '없는 것?', scope: { kind: 'workspace' }, fromSearch: true })
+  assert.ok(empty.kind === 'done' && empty.status === 'no_sources' && empty.sources.length === 0)
+  assert.equal(pieces.join(''), '찾은 페이지가 없습니다. 다른 낱말로 다시 물어 보세요.')
+  const withBlock = await streamChat('ws', { sessionId: null, message: 'q', scope: { kind: 'workspace' } }, new AbortController().signal, { onOpened: () => undefined, onDelta: () => undefined }, async () =>
+    new Response(streamOf(sse(['done', { status: 'completed', sources: [{ n: 1, pageId: PAGE, title: '계획', cited: true, blockId: block }] }])), { headers: { 'content-type': 'text/event-stream' } }),
+  )
+  assert.ok(withBlock.kind === 'done' && withBlock.sources[0]?.blockId === block)
 })
 
 test('★ 허용 밖의 모델(AI-7) — 400 model_not_allowed 는 그 실패 · 말은 다른 모델을 고르라', async () => {

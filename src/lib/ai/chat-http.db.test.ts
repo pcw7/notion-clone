@@ -94,11 +94,16 @@ const sentText = () => lastSent().map((m) => m.content).join('\n')
 
 const b = (type: EditorBlock['type'], text: string): EditorBlock => ({ id: randomUUID(), type, title: [textRun(text)], properties: {}, format: {}, children: [] })
 
+/** 페이지마다 본문 블록의 id(차례대로) — 출처가 가리키는 블록(QA-2)을 견준다. */
+const blocksOf = new Map<string, string[]>()
+
 /** 페이지 하나 — 워크스페이스 최상위(멤버 모두 본다) 또는 만든 사람의 개인 페이지 · 본문(검색 색인도 함께 쓴다). */
 async function pageWith(who: Actor, title: string, lines: string[], privateTop = false): Promise<string> {
   const id = (await createPage(who.ctx, { privateTop, title: titleFromPlainText(title) })).id
-  const saved = await savePageBody(who.ctx, id, { blocks: lines.map((l) => b('paragraph', l)) })
+  const blocks = lines.map((l) => b('paragraph', l))
+  const saved = await savePageBody(who.ctx, id, { blocks })
   assert.ok(saved.ok, JSON.stringify(saved))
+  blocksOf.set(id, blocks.map((x) => x.id))
   return id
 }
 
@@ -134,7 +139,9 @@ describe('① · ② 첫 턴 · 이어 가기', () => {
     assert.equal(deltas(es), fakeAnswer('알파 마감은 언제인가요?\n자세히'))
     const done = dataOf(es, 'done')!
     assert.equal(done.status, 'completed')
-    assert.deepEqual(done.sources, [{ n: 1, pageId: plan, title: '알파 출시 계획', cited: false }])
+    // QA-2 — 출처는 걸린 줄의 블록을 싣는다
+    const hit = blocksOf.get(plan)![0]!
+    assert.deepEqual(done.sources, [{ n: 1, pageId: plan, title: '알파 출시 계획', blockId: hit, cited: false }])
     assert.equal(done.remaining, 19)
     // 공급자가 받은 것 — 지시 · 출처 · 질문
     const sent = lastSent()
@@ -151,7 +158,7 @@ describe('① · ② 첫 턴 · 이어 가기', () => {
     assert.equal(msgs[1]!.content, fakeAnswer('알파 마감은 언제인가요?\n자세히'))
     assert.equal(msgs[1]!.usage_id, usage[0]!.id, '답은 원장의 그 응답을 가리킨다')
     assert.ok((msgs[1]!.output_tokens ?? 0) > 0 && (msgs[1]!.input_tokens ?? 0) > 0)
-    assert.deepEqual(msgs[1]!.sources, [{ n: 1, pageId: plan, title: '알파 출시 계획', cited: false }])
+    assert.deepEqual(msgs[1]!.sources, [{ n: 1, pageId: plan, title: '알파 출시 계획', blockId: hit, cited: false }])
     const view = await getChatSession(member.ctx, opened.sessionId)
     assert.ok(view !== null && view.messages.length === 2 && view.messages[1]!.sources[0]!.viewable === true)
   })
@@ -296,7 +303,11 @@ describe('⑥ · ⑦ 출처 · 페이지 범위', () => {
     const es = await events(await call(member, { message: '요약해 줘', scope: { kind: 'page', pageId: shared } }))
     // QA-1(정본 [보강 QA-0] ⑤) — 그 페이지 자신이 출처 [1](원문 머리부터 · 인용할 수 있게)
     assert.ok(sentText().includes('<sources>\n[1] 공개 회의록\n결정: 출시는 화요일\n</sources>'), sentText())
-    assert.deepEqual((dataOf(es, 'done') as { sources: unknown[] }).sources, [{ n: 1, pageId: shared, title: '공개 회의록', cited: false }], '페이지 범위는 그 페이지가 [1]')
+    assert.deepEqual(
+      (dataOf(es, 'done') as { sources: unknown[] }).sources,
+      [{ n: 1, pageId: shared, title: '공개 회의록', blockId: blocksOf.get(shared)![0], cited: false }],
+      '페이지 범위는 그 페이지가 [1](머리부터 — 첫 줄의 블록)',
+    )
     // 볼 수 없는 범위는 게이트가 예약 전에 거부한다(아무것도 적지 않는다) — 남는 것은 볼 수 있는 범위의 응답 하나
     assert.deepEqual((await usageRows(ws)).map((u) => [u.feature, u.status, u.page_id]), [['chat', 'completed', shared]])
     const sessionId = (dataOf(es, 'session') as { sessionId: string }).sessionId
