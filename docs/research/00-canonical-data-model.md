@@ -7459,7 +7459,7 @@ CREATE INDEX ON link_edge (source_page_id);                           -- 투영�
 ```sql
 CREATE TABLE automation (
   id uuid PRIMARY KEY, workspace_id uuid NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('button_block','button_property','db_automation')),
+  kind text NOT NULL CHECK (kind IN ('button_block','button_property','db_automation','ai_autofill')),  -- ai_autofill: [보강 AF-0] [AF-2] · 0165
   host_id uuid NOT NULL,                       -- block.id | property.id | database.id (다형)
   name text, label text NULL, style jsonb NULL,
   trigger_mode text NOT NULL DEFAULT 'any' CHECK (trigger_mode IN ('any','all')),
@@ -7731,6 +7731,9 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 >
 > **열 번째 소비자 — 공개 API 웹훅 보내기(F-09-09 · `api_webhook_deliver`)**: §3.1 [보강 API-1] ⑫(API-8 · 마이그레이션 0151) — 남았으면 곧바로 ·
 > 아니면 5초 뒤. 끝난 줄은 `data_retention` ⑩ 이 7일 뒤 지운다.
+>
+> **열한 번째 소비자 — AI 자동 채우기의 자동 실행(F-10-05 · `ai_autofill_dispatch`)**: §3.10 [보강 AF-0] [AF-2](마이그레이션 0165) — 창(마지막
+> 쓰기 + 60초)이 끝난 묶음을 켠 사람의 위임으로 채운다. 남았으면 곧바로 · 아니면 10초 뒤.
 
 **[보강] 자동화 엔진 · 버튼 속성** ⟨자동화 5a · F-08-07 · F-03-15(= 08 F-08-08) / 마이그레이션 0078⟩
 
@@ -8311,6 +8314,49 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > **AF-3** 선택 · 다중 선택 태깅(**있는 옵션만 고른다** — 프롬프트에 옵션 목록을 주고 맞지 않으면 빈 값 · 새 옵션을 만들지 않는다: AI 가 스키마를
 > 바꾸지 않게) · 숫자 · 날짜 뽑기(모양이 틀린 답은 쓰지 않고 실패로 센다) → **AF-4** Custom Agent 모드(지시 · 조건("상태가 진행 중일 때만" — 필터 식
 > 재사용) · 여러 속성을 한 응답에 · 일정(공용 워커) · 워크스페이스 검색은 Q&A(F-10-06) 뒤 · 웹 검색은 없다 — 유료 · 외부 검색).
+>
+> **[AF-2] 자동 트리거 — 만들 때 · 고칠 때** (2026-12-01 · 10 F-10-05 · 08 F-08-15 · 절대 제약 2 · 마이그레이션 0165 · 노션 도움말 autofill *"manually,
+> on page creation, or on page edits"* — 미루는 시간 · 덮어쓰기 규칙은 노션이 적지 않았다)
+>
+> ① **설정** — `ai_autofill.trigger`: `create`(페이지를 만들 때) · `edit`(페이지를 고칠 때) · 없으면 수동(AF-1 의 설정은 그대로 수동 · 모르는 값은
+> 수동으로 읽는다 — 저절로 부르지 않는 쪽). **고칠 때는 만들 때를 포함한다**(행을 만드는 것도 그 페이지의 첫 고침이다 — 아니면 새 행은 누가
+> 건드릴 때까지 비어 있다). 자동이면 **닻**을 둔다: `automation`(kind `ai_autofill` · 주인은 그 속성 · 속성마다 하나 · `created_by` = 저장한 사람) —
+> `resolveDelegatedContext` 가 이 id 로 위임을 낸다(셋째 발급자 없음). 설정의 정본은 config 이고 닻은 "누구로 · 켜져 있나 · 왜 꺼졌나" 만 든다.
+> 수동 · 끔으로 돌리면 닻을 지운다(쌓인 묶음이 함께 — 실행 기록은 속성에 매달려 남는다: **AF-2 는 `ck_automation_run_autofill` 을 넓히지
+> 않는다**, 자동 실행의 기록도 `automation_id` NULL · origin `automation` · depth 1 · 행위자 = 켠 사람). 다시 저장하면 **저장한 사람으로** 닻을 다시
+> 켠다(꺼진 까닭을 지운다). 속성 PATCH(config 통째)는 `ai_autofill` 키를 넣거나 지우지 못한다(설정 · 닻은 `setAutofill` 만). 데이터베이스
+> 복제는 사본의 설정의 `set_by` 를 복제한 사람으로 갈아 적고 닻을 그 사람으로 만든다(③ — 복사된 행은 트리거가 아니다).
+> ② **받기**(쓰기와 같은 트랜잭션 · `ai/autofill-route.ts`) — 묶음은 DB automation 과 **같은 표** `automation_event`((닻, 행)마다 모으는 것 하나 ·
+> `ux_automation_event_collecting`). 받는 쓰기: 행 만들기(`insertRowIn` — DB automation 의 `page_added` 와 같은 길: 화면 · 공개 API 토큰 · 템플릿 ·
+> 폼 · 관계형에서 만들기 · 하위 항목) · 칸 쓰기(`updateCellsIn`) · 본문(협업 `appendDocUpdate` 의 참여자 update — 제안만 하는 사람의 것은 빼고
+> (원문이 같다) · 공개 API 의 블록 쓰기). **받지 않는 것**(루프 차단 — 자기 쓰기 막기): 자동화의 쓰기(`origin = 'automation'` — 자동 채우기
+> 자신 · DB automation 의 액션 · 그 `add_page_to`) · **AI 가 쓴 칸**(`filled_by = 'ai'` — 수동 채우기도: 누른 것은 그 칸의 일이다) · 바뀐 칸이
+> 그 속성 자신뿐인 쓰기 · 템플릿 행 · 복제 · 가져오기(행을 `insertRowIn` 으로 만들지 않는다 — 값이 함께 온다 · 일괄은 "모든 행 채우기" 가
+> 있다). AF-0 ⑦ 의 "다른 AI 속성의 변경" 은 **AI 가 쓴 변경**으로 좁힌다(사람이 다른 AI 칸을 고친 것은 그 페이지의 고침이다).
+>   · **디바운스** — 창 끝 = 마지막 쓰기 + **60초**, 단 처음 쌓은 때 + 5분을 넘지 않는다. 60초는 편집 수의 1분 창(VA-3)과 같고, 고칠 때마다
+>     응답 하나를 쓰지 않게 한다(앱 전체 하루 무료 상한을 나눠 쓴다) · 5분은 계속 고치는 페이지도 주기적으로 새로 채우게. "만들 때" 는 만든 묶음만
+>     쌓고 그 뒤의 고침은 **이미 있는 묶음을 미루기만** 한다(만든 직후 제목을 치는 동안 기다린다).
+> ③ **실행**(공용 워커의 `ai_autofill_dispatch` · `ai/autofill-dispatch.ts` — 묶음을 하나씩 차례로) — 위임(켠 사람 · 떠났거나 지워졌으면 닻을
+> 끈다 `creator_left`) → 다시 보기(닻이 켜짐 · 속성이 살아 있는 텍스트 속성 · 트리거가 자동 · 만들 때면 행 추가를 담은 묶음 · 행이 그 표의 살아
+> 있는 행) → **켠 사람의 지금 권한**: 그 행을 보고 고칠 수 있고 잠기지 않았다. 못 하면 그 표(데이터베이스)를 더는 고칠 수 없거나 게스트가
+> 됐는지 본다 — 그렇다면 닻을 끈다(`no_access` · 패널이 까닭을 말한다), 그 행만이면(따로 준 제한 · 잠긴 행) 건너뛴다. 공급자를 부르는 것은
+> AF-1 의 `fillRow` 그대로(게이트가 예약 — 행 하나 = 응답 하나 · 호출 전) · 쓰기의 출처는 `automation`.
+>   · **AI 게이트의 위임** — `canCallAi`: 위임은 `delegation.kind = 'ai_autofill'` 이 기능 `autofill` 을 부를 때만(DB automation 의 위임 · API
+>     토큰은 여전히 아니다 · 게스트는 어느 길로도 아니다). AI-1 머리말의 "AI 는 앱 화면에서만" 의 유일한 예외다.
+>   · **표마다 분당 상한** 10(데이터 소스 · 자동 실행만) — 넘으면 가장 오랜 실행이 1분을 지날 때로 미룬다(버리지 않는다). 수백 행을 한꺼번에
+>     만든 표가 무료 몫(Groq 하루 1,000회 · 분당 토큰)을 몇 분에 다 쓰지 않게.
+>   · **한도**(`ai_limit_reached`) — 그 워크스페이스의 큐를 **풀리는 때까지 멈춘다**(`workspace_ai_setting.autofill_hold_until` · 한도 종류 ·
+>     모르면(체험) 한 시간). 멈춘 동안 그 워크스페이스의 묶음은 잡지 않는다 — 예약을 다시 묻지 않는다(돌지 않는다). 묶음은 버리지 않는다.
+>     보충(`npm run ai:grant`)이 멈춤을 푼다.
+>   · **바쁨 · 시간 초과 · 연결 실패** — 묶음을 미룬다(30초에서 두 배씩 · 공급자의 Retry-After 가 길면 그것 · 10분까지 · **세 번까지** ·
+>     `automation_event.attempts`). 넷째 실패 · 다른 실패는 기록만 남기고 버린다(닻을 끄지 않는다 — 켠 사람의 잘못이 아니다). 꺼짐 · 공급자
+>     없음은 버린다(스위치를 켜면 다음 쓰기부터).
+> ④ **덮어쓰기** — 자동 실행은 **사람이 쓴 값이 있는 칸을 덮어쓰지 않는다**: 비어 있지 않고 `filled_by` 가 `ai` 가 아니면(사람 · DB automation ·
+> 템플릿 …) 건너뛴다(예약 없음 · 공급자 없음). 준비할 때와 **쓰기 직전**(행을 잠그고 다시 — 부르는 동안 사람이 쓴 값도) 두 자리에서 본다.
+> AI 가 쓴 칸은 고칠 때마다 다시 쓴다. 사람이 칸을 비우면 다시 AI 의 칸이다. 수동(한 칸 · 일괄)은 AF-1 그대로(누르는 것이 뜻이다).
+> ⑤ **화면** — 패널에 "언제 채울까요"(수동 · 페이지를 만들 때 · 페이지를 고칠 때) · 자동이면 상태 한 줄("다음 실행 대기 N행 · 마지막 실행 …")과
+> 멈춘 까닭(켠 사람이 떠났다 · 표를 못 고친다 · 한도 — 언제 다시) · 꺼졌으면 "내 이름으로 다시 켜기"(같은 설정을 다시 저장). 상태는
+> `GET …/properties/{id}/autofill`(그 표를 볼 수 있는 사람). 실행 기록의 목록 화면은 AF-4 로 미룬다(지금은 마지막 실행만).
 
 ### 3.11 알고리즘 정본
 

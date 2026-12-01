@@ -14,6 +14,10 @@
  *
  * **실행 기록**(`automation_run` · `run_kind = 'ai_autofill'` · 0164) — 누름 한 번이 한 줄(한 칸 · 일괄). 셈의 원장은 여전히 `ai_usage` 다.
  * 일괄은 `autofill-http.ts`.
+ *
+ * **자동 트리거(AF-2)** — 설정의 `trigger`(만들 때 · 고칠 때)를 저장하면 닻(`automation` kind `ai_autofill`)을 저장한 사람으로 맞춘다
+ * (`syncAutofillTrigger`). 자동 실행(`autofill-dispatch.ts`)은 같은 `fillRow` 를 켠 사람의 위임으로 부르되 출처 `automation`(어떤 트리거도
+ * 받지 않는다) · `keepHuman`(사람이 쓴 값이 있는 칸은 준비 · 쓰기 직전 두 자리에서 건너뛴다)을 준다. 기록은 origin `automation` · depth 1.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -27,6 +31,8 @@ import { readOptionsOf } from '../database/options.ts'
 import { bumpSchema, isSchemaFailure, lockSchema, schemaChange, type PropertyFailure } from '../database/property.ts'
 import { hasOptionRegistry, isEmptyValue, isMvpPropertyType, type MvpPropertyType } from '../database/property-types.ts'
 import { updateCellsIn, type RowSummary } from '../database/row.ts'
+import type { WriteOrigin } from '../automation/trigger-route.ts'
+import { syncAutofillTrigger } from './autofill-route.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { isLocked } from '../permissions/lock.ts'
@@ -94,6 +100,8 @@ export async function setAutofill(
       dataSourceId,
       JSON.stringify(next),
     ])
+    // 자동 트리거의 닻(AF-2) — 만들 때 · 고칠 때면 이 사람으로 켜고, 수동 · 끔이면 지운다
+    await syncAutofillTrigger(tx, { workspaceId: ctx.workspaceId, propertyId, userId: ctx.userId, trigger: settings?.trigger ?? null })
     const schemaVersion = await bumpSchema(tx, dataSourceId, schemaChange(ctx, 'updated', propertyId))
     return { ok: true, value: { autofill: readAutofillConfig(next), schemaVersion } }
   })
@@ -101,8 +109,17 @@ export async function setAutofill(
 
 // ── 그 행 페이지의 글 ─────────────────────────────────────────────────
 
-/** 부르기 전의 거부 — 예약 · 공급자 전이다(세지 않는다). */
-export type AutofillPrepareRefusal = 'not_found' | 'cannot_edit' | 'not_configured' | 'not_enough_content' | 'input_too_long' | 'already_filled'
+/**
+ * 부르기 전의 거부 — 예약 · 공급자 전이다(세지 않는다). `human_edited` 는 자동 실행만(AF-2 — 사람이 쓴 값이 있는 칸을 덮어쓰지 않는다).
+ */
+export type AutofillPrepareRefusal =
+  | 'not_found'
+  | 'cannot_edit'
+  | 'not_configured'
+  | 'not_enough_content'
+  | 'input_too_long'
+  | 'already_filled'
+  | 'human_edited'
 
 /** 속성 값으로 싣지 않는 셀 타입 — 이름을 따로 읽어야 하는 사람 · 파일(글이 아니다). 관계형 · 롤업 · 수식 등 셀이 아닌 것은 처음부터 없다. */
 const UNSENT_TYPES: ReadonlySet<string> = new Set(['people', 'files'])
@@ -140,6 +157,18 @@ async function readRowContent(
 type Prepared = { readonly messages: readonly ChatMessage[]; readonly settings: AutofillConfig }
 
 /**
+ * 그 칸에 **사람이 쓴 값**이 있나 — 비어 있지 않고 AI 가 쓴 것(`filled_by = 'ai'`)이 아니다(사람 · DB automation · 템플릿 …). 자동 실행(AF-2)은
+ * 이런 칸을 덮어쓰지 않는다(정본 [AF-2] ④ — 노션은 적지 않았다 · 사람의 값을 지우지 않는 쪽).
+ */
+async function humanValueIn(tx: Tx, rowId: string, propertyId: string): Promise<boolean> {
+  const cell = await tx.queryMaybe<{ value: unknown; filled_by: string | null }>(
+    `SELECT value, filled_by FROM page_property_value WHERE page_id = $1 AND property_id = $2`,
+    [rowId, propertyId],
+  )
+  return cell !== null && cell.filled_by !== 'ai' && !isEmptyValue(readCell('rich_text', cell.value))
+}
+
+/**
  * 판정과 메시지 — 그 행(템플릿 아님 · 살아 있는 표)을 볼 수 있다 · 고칠 수 있다(`edit_content` · 잠기지 않음) · 텍스트 속성에 설정이 있다 ·
  * (빈 칸만이면) 그 칸이 비었다. 아무것도 쓰지 않는다.
  */
@@ -149,7 +178,7 @@ async function prepareRow(
   rowId: string,
   propertyId: string,
   config: AiConfig,
-  options: { readonly onlyEmpty: boolean; readonly dataSourceId?: string },
+  options: { readonly onlyEmpty: boolean; readonly keepHuman?: boolean; readonly dataSourceId?: string },
 ): Promise<{ readonly ok: true; readonly value: Prepared } | { readonly ok: false; readonly error: AutofillPrepareRefusal }> {
   const row = await tx.queryMaybe<{ data_source_id: string; properties_cache: Record<string, unknown> | null; properties: { title?: unknown } | null }>(
     `SELECT p.data_source_id, p.properties_cache, b.properties
@@ -177,6 +206,7 @@ async function prepareRow(
   if (settings === null) return { ok: false, error: 'not_configured' }
   const cache = row.properties_cache ?? {}
   if (options.onlyEmpty && !isEmptyValue(readCell('rich_text', cache[propertyId]))) return { ok: false, error: 'already_filled' }
+  if (options.keepHuman === true && (await humanValueIn(tx, rowId, propertyId))) return { ok: false, error: 'human_edited' }
 
   const title = plainTitleOf(row.properties)
   let translateText = ''
@@ -210,8 +240,8 @@ export type FillOutcome =
   | { readonly kind: 'provider'; readonly failure: AiProviderError }
   /** 멈췄다(신호) — 예약은 `stopped`(셈에 든다) · 쓰지 않는다. */
   | { readonly kind: 'stopped' }
-  /** 답을 받았지만(셈에 든다) 쓰지 못했다 — 빈 답 · 그사이 고칠 수 없게 됨 · 행이 사라짐. */
-  | { readonly kind: 'write_failed'; readonly why: 'empty_answer' | 'cannot_edit' | 'not_found' | 'write_failed' }
+  /** 답을 받았지만(셈에 든다) 쓰지 못했다 — 빈 답 · 그사이 고칠 수 없게 됨 · 행이 사라짐 · 그사이 사람이 그 칸을 씀(자동 실행). */
+  | { readonly kind: 'write_failed'; readonly why: 'empty_answer' | 'cannot_edit' | 'not_found' | 'write_failed' | 'human_edited' }
 
 export type FillEnv = {
   readonly config: AiConfig
@@ -221,6 +251,10 @@ export type FillEnv = {
   readonly onlyEmpty?: boolean
   /** 일괄이 맡은 표 — 그 표의 행이 아니면 건너뛴다. */
   readonly dataSourceId?: string
+  /** 쓰기의 출처 — 수동은 사람(`user` · DB automation 이 받는다) · 자동 실행은 `automation`(아무 트리거도 받지 않는다 · AF-2). */
+  readonly origin?: WriteOrigin
+  /** 사람이 쓴 값이 있는 칸은 덮어쓰지 않는다 — 자동 실행(AF-2). 준비 · 쓰기 두 자리에서 본다. */
+  readonly keepHuman?: boolean
 }
 
 const failureOf = (e: unknown): AiProviderError => (e instanceof AiProviderError ? e : new AiProviderError('network'))
@@ -267,6 +301,7 @@ export async function fillRow(ctx: SessionContext, rowId: string, propertyId: st
   const prepared = await withReadTransaction((tx) =>
     prepareRow(tx, ctx, rowId, propertyId, env.config, {
       onlyEmpty: env.onlyEmpty === true,
+      keepHuman: env.keepHuman === true,
       ...(env.dataSourceId === undefined ? {} : { dataSourceId: env.dataSourceId }),
     }),
   )
@@ -298,9 +333,19 @@ export async function fillRow(ctx: SessionContext, rowId: string, propertyId: st
   const text = autofillAnswerText(answer.text)
   if (text === '') return { kind: 'write_failed', why: 'empty_answer' }
   try {
-    const written = await withCommandTransaction((tx) =>
-      updateCellsIn(tx, ctx, rowId, { cells: [{ propertyId, value: { type: 'rich_text', rich_text: autofillRuns(text) } }], filledBy: 'ai' }),
-    )
+    const written = await withCommandTransaction(async (tx) => {
+      // 자동 실행 — 부르는 동안 사람이 그 칸을 썼으면 쓰지 않는다(행을 잠그고 다시 본다 · 사람의 쓰기도 같은 줄에 선다)
+      if (env.keepHuman === true) {
+        await tx.query(`SELECT 1 FROM block WHERE id = $1 FOR UPDATE`, [rowId])
+        if (await humanValueIn(tx, rowId, propertyId)) return { ok: false, reason: 'human_edited' } as const
+      }
+      return updateCellsIn(tx, ctx, rowId, {
+        cells: [{ propertyId, value: { type: 'rich_text', rich_text: autofillRuns(text) } }],
+        filledBy: 'ai',
+        origin: env.origin ?? 'user',
+      })
+    })
+    if (!written.ok && written.reason === 'human_edited') return { kind: 'write_failed', why: 'human_edited' }
     if (written.ok) return { kind: 'filled', row: written.value, usage: answer.usage }
     return { kind: 'write_failed', why: written.reason === 'not_found' ? 'not_found' : written.reason === 'forbidden' || written.reason === 'locked' ? 'cannot_edit' : 'write_failed' }
   } catch (e) {
@@ -317,16 +362,24 @@ export type AutofillCounts = { readonly total: number; readonly filled: number; 
 /** 실행 한 줄을 연다(`running` · 셈은 0) — 일괄의 처음. 한 칸은 끝난 줄을 바로 넣는다(`recordAutofillRun`). */
 export async function openAutofillRun(
   ctx: SessionContext,
-  input: { readonly propertyId: string; readonly total: number; readonly skipped: number; readonly triggerPageId?: string | null },
+  input: {
+    readonly propertyId: string
+    readonly total: number
+    readonly skipped: number
+    readonly triggerPageId?: string | null
+    /** 수동은 `user` · 자동 트리거(AF-2)는 `automation`(행위자는 켠 사람 · depth 1). */
+    readonly origin?: 'user' | 'automation'
+  },
   now: Date = new Date(),
 ): Promise<string> {
   const id = randomUUID()
+  const origin = input.origin ?? 'user'
   await withTransaction((tx) =>
     tx.query(
-      `INSERT INTO automation_run (id, automation_id, workspace_id, run_kind, trigger_page_id, actor_id, origin, status, property_id,
+      `INSERT INTO automation_run (id, automation_id, workspace_id, run_kind, trigger_page_id, actor_id, origin, depth, status, property_id,
                                    rows_total, rows_filled, rows_skipped, rows_failed, started_at)
-       VALUES ($1, NULL, $2, 'ai_autofill', $3, $4, 'user', 'running', $5, $6, 0, $7, 0, $8)`,
-      [id, ctx.workspaceId, input.triggerPageId ?? null, ctx.userId, input.propertyId, input.total, input.skipped, now],
+       VALUES ($1, NULL, $2, 'ai_autofill', $3, $4, $9, $10, 'running', $5, $6, 0, $7, 0, $8)`,
+      [id, ctx.workspaceId, input.triggerPageId ?? null, ctx.userId, input.propertyId, input.total, input.skipped, now, origin, origin === 'automation' ? 1 : 0],
     ),
   )
   return id
@@ -356,10 +409,17 @@ export async function closeAutofillRun(
 }
 
 /** 한 칸의 실행 — 공급자까지 간 것만 남긴다(채움 · 실패 · 멈춤 · 쓰지 못함). 거부(예약 전)는 실행이 아니다. */
-export async function recordAutofillRun(ctx: SessionContext, rowId: string, propertyId: string, outcome: FillOutcome, now: Date = new Date()): Promise<void> {
+export async function recordAutofillRun(
+  ctx: SessionContext,
+  rowId: string,
+  propertyId: string,
+  outcome: FillOutcome,
+  now: Date = new Date(),
+  origin: 'user' | 'automation' = 'user',
+): Promise<void> {
   if (outcome.kind !== 'filled' && outcome.kind !== 'provider' && outcome.kind !== 'stopped' && outcome.kind !== 'write_failed') return
   try {
-    const id = await openAutofillRun(ctx, { propertyId, total: 1, skipped: 0, triggerPageId: rowId }, now)
+    const id = await openAutofillRun(ctx, { propertyId, total: 1, skipped: 0, triggerPageId: rowId, origin }, now)
     const filled = outcome.kind === 'filled'
     await closeAutofillRun(
       id,

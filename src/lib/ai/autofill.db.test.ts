@@ -73,7 +73,7 @@ function unwrap<T>(r: { ok: true; value: T } | { ok: false }): T {
 }
 
 const blk = (text: string): EditorBlock => ({ id: randomUUID(), type: 'paragraph', title: [textRun(text)], properties: {}, format: {}, children: [] })
-const SUMMARY: AutofillSettings = { kind: 'summary', language: null, sourcePropertyId: null, instruction: null }
+const SUMMARY: AutofillSettings = { kind: 'summary', trigger: 'manual', language: null, sourcePropertyId: null, instruction: null }
 
 type Setup = { ws: string; owner: Actor; db: string; ds: string; title: string; memo: string; ai: string; stage: string; now: Date }
 
@@ -232,9 +232,9 @@ describe('AI 자동 채우기 (AF-1)', () => {
     okr(await grantAccess(s.owner.ctx, s.db, { type: 'user', id: guest.userId }, 'edit'))
 
     await query(`UPDATE property SET config = '{"keep":1}'::jsonb WHERE id = $1`, [s.ai])
-    const on = await turnOn(s, { kind: 'custom', language: null, sourcePropertyId: null, instruction: '한 줄로' })
+    const on = await turnOn(s, { kind: 'custom', trigger: 'manual', language: null, sourcePropertyId: null, instruction: '한 줄로' })
     assert.ok(on.ok, JSON.stringify(on))
-    assert.deepEqual(on.value.autofill, { kind: 'custom', language: null, sourcePropertyId: null, instruction: '한 줄로', setBy: s.owner.userId, setAt: s.now.toISOString() })
+    assert.deepEqual(on.value.autofill, { kind: 'custom', trigger: 'manual', language: null, sourcePropertyId: null, instruction: '한 줄로', setBy: s.owner.userId, setAt: s.now.toISOString() })
     const stored = (await query<{ config: Record<string, unknown> }>(`SELECT config FROM property WHERE id = $1`, [s.ai]))[0]!.config
     assert.equal(stored.keep, 1, '다른 키는 그대로')
 
@@ -243,7 +243,7 @@ describe('AI 자동 채우기 (AF-1)', () => {
     assert.deepEqual(await setAutofill(s.owner.ctx, s.ds, s.stage, { settings: SUMMARY }), { ok: false, reason: 'invalid_config' }, '숫자 속성')
     assert.deepEqual(await setAutofill(s.owner.ctx, s.ds, s.title, { settings: SUMMARY }), { ok: false, reason: 'invalid_config' }, '제목 속성')
     assert.deepEqual(
-      await turnOn(s, { kind: 'translate', language: 'en', sourcePropertyId: s.ai, instruction: null }),
+      await turnOn(s, { kind: 'translate', trigger: 'manual', language: 'en', sourcePropertyId: s.ai, instruction: null }),
       { ok: false, reason: 'invalid_config' },
       '번역의 원본이 자기',
     )
@@ -304,9 +304,9 @@ describe('AI 자동 채우기 (AF-1)', () => {
 
     const cases: { settings: AutofillSettings; kind: string; mustHave: string[]; answer: string }[] = [
       { settings: SUMMARY, kind: 'summary', mustHave: ['Title: 출시 계획', '- 메모: 고객 A', '- 단계: 3', '결정: 화요일에 낸다'], answer: '요약: 출시 계획 / 결정: 화요일에 낸다' },
-      { settings: { kind: 'translate', language: 'en', sourcePropertyId: s.memo, instruction: null }, kind: 'translate', mustHave: ['<text>\n고객 A\n</text>'], answer: '[EN] 고객 A' },
-      { settings: { kind: 'key_info', language: null, sourcePropertyId: null, instruction: null }, kind: 'key_info', mustHave: ['- 메모: 고객 A'], answer: '핵심: 메모: 고객 A' },
-      { settings: { kind: 'custom', language: null, sourcePropertyId: null, instruction: '한 줄로' }, kind: 'custom', mustHave: ['<instruction>\n한 줄로\n</instruction>'], answer: '지시(한 줄로): 출시 계획' },
+      { settings: { kind: 'translate', trigger: 'manual', language: 'en', sourcePropertyId: s.memo, instruction: null }, kind: 'translate', mustHave: ['<text>\n고객 A\n</text>'], answer: '[EN] 고객 A' },
+      { settings: { kind: 'key_info', trigger: 'manual', language: null, sourcePropertyId: null, instruction: null }, kind: 'key_info', mustHave: ['- 메모: 고객 A'], answer: '핵심: 메모: 고객 A' },
+      { settings: { kind: 'custom', trigger: 'manual', language: null, sourcePropertyId: null, instruction: '한 줄로' }, kind: 'custom', mustHave: ['<instruction>\n한 줄로\n</instruction>'], answer: '지시(한 줄로): 출시 계획' },
     ]
     for (const c of cases) {
       assert.ok((await turnOn(s, c.settings)).ok, c.kind)

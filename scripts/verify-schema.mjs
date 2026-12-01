@@ -4027,10 +4027,29 @@ try {
     await client.query('ROLLBACK TO SAVEPOINT probe')
     await tryReject('★ 자동 채우기 실행인데 속성이 없다(0164)', 'ck_automation_run_autofill', putAutofill, autofillRun({ property: null }))
     await tryReject('자동 채우기 실행인데 셈이 비었다(0164)', 'ck_automation_run_autofill', putAutofill, autofillRun({ total: null, filled: null, skipped: null, failed: null }))
-    await tryReject('자동 채우기 실행이 automation 을 가리킨다(0164 — AF-2 가 넓힌다)', 'ck_automation_run_autofill', putAutofill, autofillRun({ automation: automationId }))
+    await tryReject('자동 채우기 실행이 automation 을 가리킨다(0164 — AF-2 도 넓히지 않는다: 닻을 지우면 기록이 함께 지워지므로)', 'ck_automation_run_autofill', putAutofill, autofillRun({ automation: automationId }))
     await tryReject('★ 자동화 실행에 속성 · 셈 칸이 새었다(0164)', 'ck_automation_run_autofill', putAutofill, autofillRun({ automation: automationId, kind: 'automation' }))
     await tryReject('★ 셈의 합이 전체를 넘는다(0164)', 'ck_automation_run_counts', putAutofill, autofillRun({ total: 3, filled: 2, skipped: 1, failed: 1 }))
     await tryReject('셈이 음수(0164)', 'ck_automation_run_counts', putAutofill, autofillRun({ filled: -1 }))
+
+    // AI 자동 채우기의 자동 트리거(AF-2 · 0165) — 닻은 속성이 주인 · 속성마다 하나 · 꺼진 까닭 no_access · 공용 워커의 새 일
+    const autofillAnchor = randomUUID()
+    await client.query(putAutomation, [autofillAnchor, wsId, 'ai_autofill', buttonProp, null, null, userId])
+    await client.query(`UPDATE automation SET enabled = false, disabled_reason = 'no_access' WHERE id = $1`, [autofillAnchor])
+    ok('자동 채우기의 닻 — 속성이 주인 · 꺼진 까닭 no_access 가 통과한다(0165)')
+    await tryReject('★ 자동 채우기의 닻은 속성마다 하나(0165)', 'ux_automation_ai_autofill', putAutomation, [randomUUID(), wsId, 'ai_autofill', buttonProp, null, null, userId])
+    await tryReject('★ 자동 채우기의 닻이 데이터 소스에 붙었다(0165)', 'ck_automation_host', putAutomation, [randomUUID(), wsId, 'ai_autofill', null, dsId, null, userId])
+    await tryReject('자동 채우기의 닻에 주인 칸이 둘(0165)', 'ck_automation_host', putAutomation, [randomUUID(), wsId, 'ai_autofill', buttonProp, null, rowPage, userId])
+    await tryReject('모르는 꺼진 까닭(0165)', 'ck_automation_disabled_reason_value', `UPDATE automation SET disabled_reason = 'gone' WHERE id = $1`, [autofillAnchor])
+    await tryReject('★ 켜져 있는데 꺼진 까닭이 있다(no_access · 0165)', 'ck_automation_disabled_reason', `UPDATE automation SET enabled = true WHERE id = $1`, [autofillAnchor])
+    await client.query('SAVEPOINT probe')
+    try {
+      await client.query(`INSERT INTO scheduled_job (id, kind, run_at, dedupe_key) VALUES ($1, 'ai_autofill_dispatch', now(), $2)`, [randomUUID(), `probe-${randomUUID()}`])
+      ok('★ 일의 종류에 ai_autofill_dispatch 가 있다(0165)')
+    } catch (e) {
+      fail(`ai_autofill_dispatch 를 넣지 못했다 (${e.constraint ?? e.code} — ${e.message})`)
+    }
+    await client.query('ROLLBACK TO SAVEPOINT probe')
 
     await client.query('SAVEPOINT cascade')
     await client.query(`DELETE FROM property WHERE id = $1`, [buttonProp])
@@ -4159,6 +4178,20 @@ try {
     await rejectBy('모으는 중인데 임대가 있다', 'ck_automation_event_lease', [randomUUID(), automationId, rowB, '{}', 'collecting', new Date()])
     await rejectBy('창 전 값이 객체가 아니다', 'ck_automation_event_before', [randomUUID(), automationId, rowB, '[]', 'dispatching', new Date()])
     await rejectBy('모르는 상태', 'ck_automation_event_status', [randomUUID(), automationId, rowB, '{}', 'done', null])
+    // 다시 미룬 횟수(AF-2 · 0165) — 기본 0 · 음수는 거부
+    const attemptsDefault = (await client.query(`SELECT min(attempts) AS lo, max(attempts) AS hi FROM automation_event WHERE automation_id = $1`, [automationId])).rows[0]
+    if (attemptsDefault.lo === 0 && attemptsDefault.hi === 0) ok('★ automation_event.attempts 기본값 0(0165)')
+    else fail(`automation_event.attempts 의 기본값이 0 이 아니다 — ${JSON.stringify(attemptsDefault)}`)
+    await client.query('SAVEPOINT probe')
+    try {
+      await client.query(`UPDATE automation_event SET attempts = -1 WHERE automation_id = $1`, [automationId])
+      await client.query('ROLLBACK TO SAVEPOINT probe')
+      fail('★ 다시 미룬 횟수가 음수 — 거부되어야 하는데 통과했다(0165)')
+    } catch (e) {
+      await client.query('ROLLBACK TO SAVEPOINT probe')
+      if (e.constraint === 'ck_automation_event_attempts') ok(`★ 다시 미룬 횟수가 음수 — ck_automation_event_attempts 가 거부함 (${e.code})`)
+      else fail(`다시 미룬 횟수가 음수 — ck_automation_event_attempts 가 아니라 ${e.constraint ?? e.code} 에 걸렸다`)
+    }
 
     await client.query('SAVEPOINT cascade')
     await client.query(`DELETE FROM automation WHERE id = $1`, [automationId])
@@ -6316,6 +6349,15 @@ try {
     await rejectsBy('2차원 배열', `UPDATE workspace_ai_setting SET allowed_models = '{{a,b},{c,d}}'::text[] WHERE workspace_id = $1`, [wsId], 'ck_workspace_ai_setting_allowed')
     await rejectsBy('★ 기본이 더한 모델 밖', setModels, [wsId, ['a'], 'b'], 'ck_workspace_ai_setting_default')
     await rejectsBy('더한 것 없이 기본만', setModels, [wsId, [], 'a'], 'ck_workspace_ai_setting_default')
+
+    // 자동 채우기 큐의 멈춤(AF-2 · 0165) — 멈춘 때와 한도는 함께 있거나 함께 없다 · 한도는 넷
+    const setHold = `UPDATE workspace_ai_setting SET autofill_hold_until = $2, autofill_hold_limit = $3 WHERE workspace_id = $1`
+    for (const limit of ['daily', 'window', 'month', 'trial']) await client.query(setHold, [wsId, new Date(), limit])
+    await client.query(setHold, [wsId, null, null])
+    ok('workspace_ai_setting 의 자동 채우기 멈춤 정상 (한도 넷 · 풀림)(0165)')
+    await rejectsBy('★ 멈춘 때만 있고 한도가 없다(0165)', setHold, [wsId, new Date(), null], 'ck_workspace_ai_setting_autofill_hold')
+    await rejectsBy('한도만 있고 멈춘 때가 없다(0165)', setHold, [wsId, null, 'daily'], 'ck_workspace_ai_setting_autofill_hold')
+    await rejectsBy('★ 모르는 한도(0165)', setHold, [wsId, new Date(), 'weekly'], 'ck_workspace_ai_setting_autofill_hold')
 
     const insertSessionModel = `INSERT INTO ai_chat_session (id, workspace_id, user_id, title, model) VALUES ($1, $2, $3, '모델', $4)`
     await client.query(insertSessionModel, [randomUUID(), wsId, userId, 'fake-model-large'])

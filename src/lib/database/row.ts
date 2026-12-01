@@ -77,6 +77,7 @@ import {
 import { issueUniqueSeq } from './unique-id.ts'
 import { withVerificationExpiry } from './verification-cell.ts'
 import { routeCellsEdited, routeRowAdded, type WriteOrigin } from '../automation/trigger-route.ts'
+import { routeAutofillEdited, routeAutofillRowAdded } from '../ai/autofill-route.ts'
 import { applyPeopleChanges, checkPeopleChanges, peopleIdsOf, peopleIssuesIn, withoutLeftPeople } from './people.ts'
 import { fileIssuesIn } from './file-cells.ts'
 import { optionIssuesIn, withoutMissingOptions } from './options.ts'
@@ -658,8 +659,9 @@ async function insertRowIn(
     if (!isTemplate) await issueUniqueSeq(tx, dataSourceId, rowId)
     // 활동 — 행을 만들었다(4d-2). 템플릿은 행이 아니다(표에 서지 않는다)
     if (!isTemplate) await recordActivity(tx, actor, { pageId: rowId, type: 'page.created' })
-    // DB automation — 행이 생겼다(5b-2 · 같은 트랜잭션 · 템플릿은 받지 않는다)
+    // DB automation — 행이 생겼다(5b-2 · 같은 트랜잭션 · 템플릿은 받지 않는다) · AI 자동 채우기의 "만들 때 · 고칠 때"(AF-2 · 같은 출처 규칙)
     if (!isTemplate) await routeRowAdded(tx, { dataSourceId, pageId: rowId, origin: options.origin })
+    if (!isTemplate) await routeAutofillRowAdded(tx, { dataSourceId, pageId: rowId, origin: options.origin })
     // 웹훅 — 행(페이지)이 생겼다 · 그 소스의 행이 바뀌었다(API-9 · 폼 응답 · 자동화 · 공개 API 도 이 길이다)
     if (!isTemplate) await emitNodeEventIn(tx, actor, 'created', rowId, 'page')
 
@@ -779,6 +781,13 @@ export async function updateCellsIn(
         pageId: rowId,
         propertyIds: prepared.map((cell) => cell.propertyId),
         origin: input.origin ?? 'user',
+      })
+      // AI 자동 채우기 — 행 페이지를 고쳤다(AF-2 · 자동화의 쓰기 · AI 가 쓴 칸 · 그 속성 자신만의 쓰기는 받지 않는다)
+      await routeAutofillEdited(tx, {
+        pageId: rowId,
+        origin: input.origin ?? 'user',
+        filledBy: input.filledBy ?? null,
+        propertyIds: prepared.map((cell) => cell.propertyId),
       })
       await writeCells(tx, rowId, prepared, input.filledBy)
       await projectTitle(tx, rowId, prepared, gate.titlePropertyId)

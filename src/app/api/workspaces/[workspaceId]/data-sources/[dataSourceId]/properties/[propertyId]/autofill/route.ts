@@ -7,15 +7,32 @@
  * 답 `{ ok, autofill, schemaVersion }`. 실패는 다른 속성 명령과 같은 상태(`propertyFailureStatus`) — 모양 · 타입 · 번역의 원본 칸이 틀리면 400
  * `invalid_config`.
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AF-0] ①
+ * 본문의 `settings.trigger`(AF-2) — `manual`(기본) · `create`(페이지를 만들 때) · `edit`(페이지를 고칠 때). 자동이면 저장한 사람으로 켜진다
+ * (다시 저장하면 그 사람으로 다시 켜진다 — 꺼진 까닭이 지워진다).
+ *
+ * GET — 자동 실행의 상태(AF-2) `{ status: { trigger, author, enabled, disabledReason, pending, nextAt, lastRun, hold } }` — 그 표를 볼 수 있는
+ * 사람만(아니면 · 설정이 없으면 404).
+ *
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AF-0] ① · [AF-2]
  */
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { setAutofill } from '@/lib/ai/autofill'
+import { readAutofillStatus } from '@/lib/ai/autofill-dispatch'
 import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/properties/[propertyId]/autofill'>
+
+export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
+  const { workspaceId, dataSourceId, propertyId } = await ctx.params
+  const session = await requireWorkspaceSession(workspaceId)
+  if (!session.ok) return session.response
+  if (!isUuid(dataSourceId)) return Response.json({ error: 'not_found' }, { status: 404 })
+  const status = await readAutofillStatus(session.ctx, dataSourceId, propertyId)
+  if (status === null) return Response.json({ error: 'not_found' }, { status: 404 })
+  return Response.json({ ok: true, status })
+}
 
 export async function PUT(request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId, dataSourceId, propertyId } = await ctx.params

@@ -36,6 +36,7 @@ import { indexPageTitle } from '../search/index-page.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { newPropertyId } from './property.ts'
 import { remapIds, remapRelationConfig, type IdMap } from './duplicate-database-remap.ts'
+import { syncAutofillTrigger } from '../ai/autofill-route.ts'
 
 export type DuplicateDatabaseFailure = 'not_found' | 'too_deep' | 'too_large'
 
@@ -229,12 +230,24 @@ async function duplicateCore(
     await insertRows(tx, 'data_source', sources.map((s) => fresh(s, { unique_id_counter: 0, change_seq: 0 })))
     await insertRows(tx, 'database_data_source', attachments.map((a) => remapIds(a, ids)))
     let oneWay = 0
+    // AI 자동 채우기의 설정 — 켠 사람을 복제한 사람으로 갈아 적는다(정본 [보강 AF-0] ③ · [AF-2] — 자동 실행은 사본을 만든 사람으로 돈다)
+    const autoTriggers: { readonly propertyId: string; readonly trigger: string }[] = []
     await insertRows(tx, 'property', properties.map((p) => {
-      if (p.type !== 'relation' || typeof p.config !== 'object' || p.config === null) return fresh(p)
-      const config = remapRelationConfig(p.config as Row, ids)
-      if ('synced_property_id' in (p.config as Row) && !('synced_property_id' in config)) oneWay += 1
-      return fresh(p, { config })
+      const config = typeof p.config === 'object' && p.config !== null ? (p.config as Row) : null
+      const autofill = config !== null && typeof config.ai_autofill === 'object' && config.ai_autofill !== null ? (config.ai_autofill as Row) : null
+      if (config !== null && autofill !== null) {
+        const copied = ids.get(String(p.id))
+        if (copied !== undefined && (autofill.trigger === 'create' || autofill.trigger === 'edit')) autoTriggers.push({ propertyId: copied, trigger: autofill.trigger })
+        // 지도로 바꾼 뒤에(번역의 원본 칸도 사본의 속성을 가리키게) 켠 사람 · 시각만 갈아 적는다
+        const remapped = remapIds(config, ids)
+        return fresh(p, { config: { ...remapped, ai_autofill: { ...(remapped.ai_autofill as Row), set_by: ctx.userId, set_at: now } } })
+      }
+      if (p.type !== 'relation' || config === null) return fresh(p)
+      const relation = remapRelationConfig(config, ids)
+      if ('synced_property_id' in config && !('synced_property_id' in relation)) oneWay += 1
+      return fresh(p, { config: relation })
     }))
+    for (const t of autoTriggers) await syncAutofillTrigger(tx, { workspaceId: ctx.workspaceId, propertyId: t.propertyId, userId: ctx.userId, trigger: t.trigger })
     await insertRows(tx, 'status_group', statusGroups.map((g) => remapIds(g, ids)))
     await insertRows(tx, 'select_option', selectOptions.map((o) => remapIds(o, ids)))
     await insertRows(tx, 'property_dependency', dependencies.map((d) => remapIds(d, ids)))

@@ -24,7 +24,8 @@
  *     §3.1 [보강 API-1] ②) — 워크스페이스는 토큰 행에서 오고, 같은 게이트(`passGate` — 지운 워크스페이스 · 멤버십 · SSO)를 지난다.
  *     `apiToken` 을 싣고 `sessionId` 자리에 토큰 id 를 둔다. 웹훅 워커(API-8)는 같은 길을 토큰 **행 id** 로 묻는다(`{ apiTokenId }` —
  *     같은 질의 · 같은 게이트 · 마지막 사용 시각은 쓰지 않는다). 그래서 발급자는 여전히 둘이다.
- *   · `resolveDelegatedContext()` — DB automation 을 **만든 사람**으로 실행하는 위임(세션 없는 워커가 부른다). 발급 전에 그 사람이
+ *   · `resolveDelegatedContext()` — DB automation 을 **만든 사람**으로 · AI 자동 채우기의 자동 트리거를 **켠 사람**으로(AF-2 — 그 속성의
+ *     `ai_autofill` automation 행이 닻이다) 실행하는 위임(세션 없는 워커가 부른다). 발급 전에 그 사람이
  *     지금도 지워지지 않았고 그 워크스페이스의 활성 멤버인지 본다. SSO · 2단계 인증은 로그인의 문이라 묻지 않는다. `delegation` 을
  *     싣고 `sessionId` 자리에 automation id 를 둔다.
  *
@@ -81,8 +82,11 @@ export type SessionContext = {
   readonly authMethod: ContextAuthMethod
   readonly mfaSatisfied: boolean
   readonly role: WorkspaceRole
-  /** 자동화의 위임이면 그 automation — 로그인 세션이면 없다. */
-  readonly delegation?: { readonly automationId: string }
+  /**
+   * 자동화의 위임이면 그 automation 과 종류 — 로그인 세션이면 없다. 종류는 AI 게이트가 본다: AI 를 부르는 위임은 AI 자동 채우기의 자동
+   * 트리거(`ai_autofill` · AF-2)뿐이다(`canCallAi`).
+   */
+  readonly delegation?: { readonly automationId: string; readonly kind?: string }
   /** 공개 API 의 개인 토큰이면 그 토큰(API-1) — 로그인 세션이면 없다. */
   readonly apiToken?: { readonly tokenId: string }
 }
@@ -381,13 +385,14 @@ export type DelegationResolution =
  */
 export async function resolveDelegatedContext(workspaceId: WorkspaceId, automationId: string): Promise<DelegationResolution> {
   const row = await queryMaybe<{
+    kind: string
     created_by: string
     user_deleted: boolean
     workspace_deleted: boolean
     role: string | null
     member_status: string | null
   }>(
-    `SELECT a.created_by, u.deleted_at IS NOT NULL AS user_deleted, w.deleted_at IS NOT NULL AS workspace_deleted,
+    `SELECT a.kind, a.created_by, u.deleted_at IS NOT NULL AS user_deleted, w.deleted_at IS NOT NULL AS workspace_deleted,
             m.role, m.status AS member_status
        FROM automation a
        JOIN "user" u ON u.id = a.created_by
@@ -409,7 +414,7 @@ export async function resolveDelegatedContext(workspaceId: WorkspaceId, automati
       authMethod: 'automation',
       mfaSatisfied: false,
       role: row.role as WorkspaceRole,
-      delegation: { automationId },
+      delegation: { automationId, kind: row.kind },
     } as SessionContext,
   }
 }

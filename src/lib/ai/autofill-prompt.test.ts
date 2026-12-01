@@ -40,20 +40,22 @@ test('텍스트 속성만 켤 수 있다(AF-1)', () => {
 test('받기 — 종류에 맞지 않는 칸은 버리고 · 직접 지시는 1~300자 · 번역은 언어가 있어야 한다', () => {
   assert.deepEqual(parseAutofillSettings({ kind: 'summary', language: 'en', instruction: '무시' }), {
     ok: true,
-    value: { kind: 'summary', language: null, sourcePropertyId: null, instruction: null },
+    value: { kind: 'summary', trigger: 'manual', language: null, sourcePropertyId: null, instruction: null },
   })
   assert.deepEqual(parseAutofillSettings({ kind: 'translate', language: 'ja', sourcePropertyId: 'abcDEF123', instruction: 'x' }), {
     ok: true,
-    value: { kind: 'translate', language: 'ja', sourcePropertyId: 'abcDEF123', instruction: null },
+    value: { kind: 'translate', trigger: 'manual', language: 'ja', sourcePropertyId: 'abcDEF123', instruction: null },
   })
-  assert.deepEqual(parseAutofillSettings({ kind: 'key_info', instruction: '  마감일  ' }), {
+  assert.deepEqual(parseAutofillSettings({ kind: 'key_info', instruction: '  마감일  ', trigger: 'edit' }), {
     ok: true,
-    value: { kind: 'key_info', language: null, sourcePropertyId: null, instruction: '마감일' },
+    value: { kind: 'key_info', trigger: 'edit', language: null, sourcePropertyId: null, instruction: '마감일' },
   })
-  assert.deepEqual(parseAutofillSettings({ kind: 'key_info', instruction: ' ' }), {
+  assert.deepEqual(parseAutofillSettings({ kind: 'key_info', instruction: ' ', trigger: null }), {
     ok: true,
-    value: { kind: 'key_info', language: null, sourcePropertyId: null, instruction: null },
+    value: { kind: 'key_info', trigger: 'manual', language: null, sourcePropertyId: null, instruction: null },
   })
+  assert.equal(parseAutofillSettings({ kind: 'summary', trigger: 'schedule' }).ok, false, '모르는 트리거(AF-2)')
+  assert.equal(parseAutofillSettings({ kind: 'summary', trigger: 'create' }).ok, true, '만들 때(AF-2)')
   assert.equal(parseAutofillSettings({ kind: 'custom', instruction: '  ' }).ok, false, '빈 직접 지시')
   assert.equal(parseAutofillSettings({ kind: 'custom', instruction: '가'.repeat(AUTOFILL_INSTRUCTION_MAX + 1) }).ok, false, '301자')
   assert.equal(parseAutofillSettings({ kind: 'custom', instruction: '가'.repeat(AUTOFILL_INSTRUCTION_MAX) }).ok, true, '300자')
@@ -66,10 +68,15 @@ test('받기 — 종류에 맞지 않는 칸은 버리고 · 직접 지시는 1~
 })
 
 test('읽기 — 저장 모양을 되읽고, 모양이 틀리면 없는 것(꺼진 것)', () => {
-  const stored = storedAutofill({ kind: 'translate', language: 'en', sourcePropertyId: null, instruction: null }, 'u1', '2026-11-30T00:00:00.000Z')
-  assert.deepEqual(stored, { kind: 'translate', language: 'en', set_by: 'u1', set_at: '2026-11-30T00:00:00.000Z' })
+  const stored = storedAutofill({ kind: 'translate', trigger: 'manual', language: 'en', sourcePropertyId: null, instruction: null }, 'u1', '2026-11-30T00:00:00.000Z')
+  assert.deepEqual(stored, { kind: 'translate', language: 'en', set_by: 'u1', set_at: '2026-11-30T00:00:00.000Z' }, '수동은 트리거를 적지 않는다(AF-1 의 설정과 같은 모양)')
+  const auto = storedAutofill({ kind: 'summary', trigger: 'edit', language: null, sourcePropertyId: null, instruction: null }, 'u1', '2026-12-01T00:00:00.000Z')
+  assert.equal(auto.trigger, 'edit')
+  assert.equal(readAutofillConfig({ ai_autofill: auto })?.trigger, 'edit')
+  assert.equal(readAutofillConfig({ ai_autofill: { ...auto, trigger: 'hourly' } })?.trigger, 'manual', '모르는 트리거는 수동으로 읽는다(설정은 살린다)')
   assert.deepEqual(readAutofillConfig({ other: 1, ai_autofill: stored }), {
     kind: 'translate',
+    trigger: 'manual',
     language: 'en',
     sourcePropertyId: null,
     instruction: null,

@@ -20,6 +20,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
 
 import { recordPageEditIn } from '../analytics/page-edit.ts'
+import { routeAutofillEdited } from '../ai/autofill-route.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import { openPageBody, type PageBodyWrite } from '../block/body-write.ts'
 import { restorePage, trashPage, TrashError } from '../block/trash.ts'
@@ -138,9 +139,11 @@ async function editBody<T>(
       }
       // 활동 — 사람이 본문을 고쳤다(정본 ⑤ — 활동의 행위자는 그 사람 · 같은 사람 · 같은 페이지 5분 안이면 접는다)
       // 편집 수(VA-3) — 그 사람의 편집이다(토큰이면 "API 로" · 60초 창으로 접는다)
+      // AI 자동 채우기(AF-2) — 행 페이지의 본문을 고쳤다(토큰의 쓰기도 그 사람의 편집이다)
       if (result.commit.appended) {
         await recordCoalescedActivity(tx, ctx, { pageId: ownerId, type: 'block.updated' })
         await recordPageEditIn(tx, ctx, ownerId)
+        await routeAutofillEdited(tx, { pageId: ownerId, origin: 'user', propertyIds: null })
       }
       return step
     })
