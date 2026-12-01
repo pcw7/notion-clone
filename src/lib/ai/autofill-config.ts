@@ -8,26 +8,49 @@
  *   { kind, language?, source_property_id?, instruction?, set_by, set_at }
  *
  *   kind               summary · translate · key_info · custom — 노션의 Basic 넷(AI summary · AI translation · AI key info · Custom autofill)
+ *                      + categorize(분류 — 선택 · 다중 선택의 "Tag or categorize entries" · AF-3)
  *   language           translate 만 — 번역(AI-4)의 일곱 언어(`EDIT_LANGUAGES` 와 같다 — 단위 시험이 지킨다)
  *   source_property_id translate 만 · 선택 — 번역할 칸(그 표의 제목 · 텍스트 속성 · 자기 말고). 없으면 행의 제목
- *   instruction        custom 은 1~300자 · key_info 는 선택(무엇을 뽑을지) — 앞뒤 공백 없음(고치기(AI-3)의 직접 지시와 같은 상한)
+ *   instruction        custom 은 1~300자 · key_info · categorize 는 선택(무엇을 뽑을지 · 무엇으로 나눌지) — 앞뒤 공백 없음(고치기(AI-3)의
+ *                      직접 지시와 같은 상한)
  *   trigger            언제 — create(페이지를 만들 때) · edit(페이지를 고칠 때). 없으면 수동(AF-1 의 설정은 그대로 수동 · AF-2)
  *   set_by · set_at    켠 사람 · 시각(AF-2 의 자동 트리거가 그 사람으로 돈다 — 위임 `resolveDelegatedContext`)
  *
- * 읽기는 관대하다(`readAutofillConfig` — 모양이 틀리면 없는 것) · 받기는 엄격하다(`parseAutofillSettings`). AF-1 은 텍스트(`rich_text`)
- * 속성만이다(`canAutofillType`). 이 모듈은 런타임에 다른 모듈을 끌어오지 않는다 — 표의 첫 JS 에 드는 머리 표 · 칸 단추가 쓴다.
+ * **타입마다 종류**(`AUTOFILL_KINDS_BY_TYPE` · AF-3 · 정본 [AF-3] ①) — 텍스트: 요약 · 번역 · 핵심 정보 · 직접 지시 · 선택 · 다중 선택: 분류 ·
+ * 직접 지시 · 숫자 · 날짜: 핵심 정보 · 직접 지시. 받기(`setAutofill`)와 읽기(`readAutofillConfig` — 타입을 받는다) 둘 다 본다 — 화면만 거르지
+ * 않는다.
+ *
+ * 읽기는 관대하다(`readAutofillConfig` — 모양이 틀리거나 그 타입에 맞지 않는 종류면 없는 것) · 받기는 엄격하다(`parseAutofillSettings`). 이
+ * 모듈은 런타임에 다른 모듈을 끌어오지 않는다 — 표의 첫 JS 에 드는 머리 표 · 칸 단추가 쓴다.
  */
 
 import type { EditLanguage } from './edit-prompt.ts'
 
-export const AUTOFILL_KINDS = ['summary', 'translate', 'key_info', 'custom'] as const
+export const AUTOFILL_KINDS = ['summary', 'translate', 'key_info', 'categorize', 'custom'] as const
 export type AutofillKind = (typeof AUTOFILL_KINDS)[number]
 
 export const AUTOFILL_KIND_LABEL: Readonly<Record<AutofillKind, string>> = {
   summary: '요약',
   translate: '번역',
   key_info: '핵심 정보',
+  categorize: '분류',
   custom: '직접 지시',
+}
+
+/** 자동 채우기를 켤 수 있는 속성 타입 — 텍스트(AF-1) · 선택 · 다중 선택 · 숫자 · 날짜(AF-3). */
+export const AUTOFILL_TYPES = ['rich_text', 'select', 'multi_select', 'number', 'date'] as const
+export type AutofillType = (typeof AUTOFILL_TYPES)[number]
+
+/**
+ * 타입마다 고를 수 있는 종류(첫째가 기본). 요약 · 번역은 글을 쓰는 일이라 텍스트만 · 분류는 옵션에서 고르는 일이라 선택 · 다중 선택만 · 숫자 ·
+ * 날짜는 페이지에서 값 하나를 뽑는 일(핵심 정보)이다. 직접 지시는 모두 — 답의 모양은 타입이 정한다(`autofill-prompt.ts`).
+ */
+export const AUTOFILL_KINDS_BY_TYPE: Readonly<Record<AutofillType, readonly AutofillKind[]>> = {
+  rich_text: ['summary', 'translate', 'key_info', 'custom'],
+  select: ['categorize', 'custom'],
+  multi_select: ['categorize', 'custom'],
+  number: ['key_info', 'custom'],
+  date: ['key_info', 'custom'],
 }
 
 /** 번역의 대상 언어 — `edit-prompt.ts` 의 `EDIT_LANGUAGES` 와 같은 목록(여기서 그 모듈을 끌어오지 않으려고 적는다 · 시험이 같음을 본다). */
@@ -36,8 +59,11 @@ export const AUTOFILL_LANGUAGES: readonly EditLanguage[] = ['ko', 'en', 'ja', 'z
 /** 지시의 상한 — 고치기(AI-3)의 `EDIT_INSTRUCTION_MAX` 와 같다. */
 export const AUTOFILL_INSTRUCTION_MAX = 300
 
-/** 자동 채우기를 켤 수 있는 속성 타입 — AF-1 은 텍스트만(선택 · 숫자 · 날짜는 AF-3). */
-export const canAutofillType = (type: string): boolean => type === 'rich_text'
+/** 자동 채우기를 켤 수 있는 속성 타입인가(텍스트 · 선택 · 다중 선택 · 숫자 · 날짜). */
+export const canAutofillType = (type: string): type is AutofillType => (AUTOFILL_TYPES as readonly string[]).includes(type)
+
+/** 그 타입에서 그 종류를 쓸 수 있나 — 받기 · 읽기가 함께 본다. */
+export const autofillKindFits = (type: string, kind: AutofillKind): boolean => canAutofillType(type) && AUTOFILL_KINDS_BY_TYPE[type].includes(kind)
 
 /** 언제 채우나(노션의 Basic 셋 — 수동 · 페이지를 만들 때 · 페이지를 고칠 때 · AF-2). */
 export const AUTOFILL_TRIGGERS = ['manual', 'create', 'edit'] as const
@@ -101,16 +127,19 @@ export function parseAutofillSettings(raw: unknown): { readonly ok: true; readon
   }
 }
 
-/** 속성의 config → 설정. 없거나 모양이 틀리면 null(그 속성은 자동 채우기가 꺼진 것과 같다). */
-export function readAutofillConfig(config: unknown): AutofillConfig | null {
-  if (typeof config !== 'object' || config === null) return null
+/**
+ * 속성의 config → 설정. 없거나 모양이 틀리거나 **그 타입에 맞지 않는 종류**(텍스트의 요약이 선택 속성에 남은 것 등)면 null(그 속성은 자동
+ * 채우기가 꺼진 것과 같다 — 저절로 부르지 않는 쪽).
+ */
+export function readAutofillConfig(config: unknown, type: string): AutofillConfig | null {
+  if (!canAutofillType(type) || typeof config !== 'object' || config === null) return null
   const stored = (config as { ai_autofill?: unknown }).ai_autofill
   if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return null
   const s = stored as Record<string, unknown>
   // 모르는 트리거는 수동으로 읽는다(설정은 살린다 — 저절로 부르지 않는 쪽으로 실패한다)
   const trigger = (AUTOFILL_TRIGGERS as readonly unknown[]).includes(s.trigger) ? s.trigger : undefined
   const parsed = parseAutofillSettings({ kind: s.kind, trigger, language: s.language, sourcePropertyId: s.source_property_id, instruction: s.instruction })
-  if (!parsed.ok) return null
+  if (!parsed.ok || !autofillKindFits(type, parsed.value.kind)) return null
   return {
     ...parsed.value,
     setBy: typeof s.set_by === 'string' ? s.set_by : null,

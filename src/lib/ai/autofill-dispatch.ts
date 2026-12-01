@@ -7,7 +7,8 @@
  *
  *   ① 위임 — 트리거를 **켠 사람**으로(`resolveDelegatedContext` — 그 속성의 `ai_autofill` automation 이 닻). 떠났거나 지워졌으면 트리거를 끈다
  *      (`creator_left`). 셋째 발급자를 만들지 않는다.
- *   ② 다시 보기 — 닻이 켜져 있다 · 속성이 살아 있는 텍스트 속성이고 설정의 트리거가 자동이다(만들 때면 행 추가를 담은 묶음만) · 행이 그 표의
+ *   ② 다시 보기 — 닻이 켜져 있다 · 속성이 살아 있는 자동 채우기 타입(텍스트 · 선택 · 다중 선택 · 숫자 · 날짜 — AF-3)이고 그 타입에 맞는 설정의
+ *      트리거가 자동이다(만들 때면 행 추가를 담은 묶음만) · 행이 그 표의
  *      살아 있는 행이다. 아니면 버린다.
  *   ③ 켠 사람의 지금 권한 — 그 행을 보고 고칠 수 있고 잠기지 않았다. 못 하면 **그 표를 더는 못 고치는지** 본다: 그렇다(또는 게스트가 됐다)면
  *      트리거를 끈다(`no_access` — 패널이 까닭을 말한다) · 그 행만이면(행의 따로 준 제한 · 잠긴 행) 그 행을 건너뛴다.
@@ -193,7 +194,7 @@ async function judge(ctx: SessionContext, event: Claimed): Promise<Judged> {
       [event.property_id],
     )
     if (prop === null || prop.deleted || !canAutofillType(prop.type)) return 'drop'
-    const settings = readAutofillConfig(prop.config)
+    const settings = readAutofillConfig(prop.config, prop.type)
     if (settings === null || settings.trigger === 'manual') return 'drop'
     // 만들 때 — 행 추가를 담은 묶음만(트리거를 "고칠 때" 에서 바꾸기 전에 쌓인 고침의 묶음은 버린다)
     if (settings.trigger === 'create' && !event.page_added) return 'drop'
@@ -291,6 +292,9 @@ async function dispatchOne(
       return { kind: 'dropped' }
     case 'write_failed':
       return { kind: 'failed' }
+    // 맞는 값이 없었다(AF-3) — 응답은 셈에 들었다 · 다시 보내지 않는다(같은 페이지면 같은 답이다 — 다음 고침에서 다시 돈다)
+    case 'no_value':
+      return { kind: 'failed' }
   }
 }
 
@@ -325,7 +329,7 @@ export async function readAutofillStatus(ctx: SessionContext, dataSourceId: stri
       [propertyId, dataSourceId, ctx.workspaceId],
     )
     if (prop === null || !can(await effectiveCaps(tx, ctx, prop.container_id), 'view')) return null
-    const settings = canAutofillType(prop.type) ? readAutofillConfig(prop.config) : null
+    const settings = readAutofillConfig(prop.config, prop.type)
     if (settings === null) return null
     const anchor = await tx.queryMaybe<{ id: string; enabled: boolean; disabled_reason: AutofillDisabledReason | null; created_by: string; name: string | null; deleted: boolean | null }>(
       `SELECT a.id, a.enabled, a.disabled_reason, a.created_by, u.name, u.deleted_at IS NOT NULL AS deleted

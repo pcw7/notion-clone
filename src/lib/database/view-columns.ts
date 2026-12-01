@@ -48,7 +48,8 @@ type ColumnBase = {
    */
   readonly calculation?: Calculation | null
   /**
-   * AI 자동 채우기의 설정(AF-1 · 정본 §3.10 [보강 AF-0] ① · `config.ai_autofill`) — 텍스트 컬럼에 켜져 있을 때만 있다. 머리의 ✦ 표 · 칸의
+   * AI 자동 채우기의 설정(AF-1 · 정본 §3.10 [보강 AF-0] ① · `config.ai_autofill`) — 텍스트 · 선택 · 다중 선택 · 숫자 · 날짜 컬럼(AF-3)에 그
+   * 타입에 맞는 설정이 켜져 있을 때만 있다. 머리의 ✦ 표 · 칸의
    * "AI 로 채우기" · 속성 메뉴의 설정이 읽는다. 켠 사람 · 시각은 싣지 않는다(화면이 쓰지 않는다).
    */
   readonly autofill?: AutofillSettings

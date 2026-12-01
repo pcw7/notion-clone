@@ -20,7 +20,9 @@
  *              아닌 말. 0.05초마다 한 조각 · 네 조각(진행을 볼 수 있게)
  *   AI 블록    시스템 프롬프트가 AI 블록이면(AI-5) — `Kind:` 와 `<page>` 의 원문 줄로 요약 · 할 일 · 직접 지시의 답(`fakeAiBlockAnswer`).
  *              0.08초마다 한 조각 · 여덟 조각(흐르는 미리보기를 볼 수 있게) · `[echo]` 가 먼저다
- *   자동 채우기 시스템 프롬프트가 자동 채우기면(AF-1) — `Kind:` 로 칸의 한 줄(`fakeAutofillAnswer`) · 0.06초마다 한 조각 · 네 조각 · `[echo]` 가 먼저다
+ *   자동 채우기 시스템 프롬프트가 자동 채우기면(AF-1) — `Kind:` 로 칸의 한 줄(`fakeAutofillAnswer`) · 0.06초마다 한 조각 · 네 조각 · `[echo]` 가 먼저다.
+ *              값을 고르는 칸(`Output:` 줄 · AF-3)은 페이지에 `[answer=…]` 가 있으면 그 글을 그대로(`;` 는 줄바꿈 — 없는 옵션 · 주입 · 태그 수를 볼
+ *              때) · 없으면 선택은 페이지에 이름이 든 옵션(하나 / 다중은 모두) · 숫자는 페이지의 첫 수 · 날짜는 첫 `YYYY-MM-DD` · 없으면 NONE
  *   [429once]  처음 보는 그 요청만 429 + `Retry-After: 1`(같은 요청을 다시 보내면 답한다 — 바쁨 뒤 다시 시도를 볼 때)
  *   그 밖      `가짜 답: <질문>` — 세 조각 + (요청했으면) 사용량 조각 + `[DONE]`
  *
@@ -157,6 +159,8 @@ export function fakeAiBlockAnswer(user: string, system: string): string {
  */
 export function fakeAutofillAnswer(user: string, system: string): string {
   const kind = /^Kind: (\w+)/m.exec(system)?.[1] ?? 'summary'
+  const output = /^Output: (\w+)/m.exec(system)?.[1] ?? null
+  if (output !== null) return fakeTypedAnswer(user, output)
   if (kind === 'translate') {
     const name = /into ([^.\n]+)\. Output only/.exec(system)?.[1] ?? 'English'
     return `[${TRANSLATE_PREFIX[name] ?? name}] ${/<text>\n([\s\S]*?)\n<\/text>/.exec(user)?.[1] ?? ''}`
@@ -167,6 +171,21 @@ export function fakeAutofillAnswer(user: string, system: string): string {
   if (kind === 'key_info') return `핵심: ${/^Properties:\n- (.*)$/m.exec(page)?.[1] ?? title}`
   if (kind === 'custom') return `지시(${/<instruction>\n([\s\S]*?)\n<\/instruction>/.exec(user)?.[1] ?? ''}): ${title}`
   return body === null ? `요약: ${title}` : `요약: ${title} / ${body}`
+}
+
+/** 값을 고르는 칸의 답(AF-3 — 머리말). 페이지(`<page>`)만 본다 — 옵션 목록 · 속성 이름은 고를 거리일 뿐이다. */
+function fakeTypedAnswer(user: string, output: string): string {
+  const page = /<page>\n([\s\S]*?)\n<\/page>/.exec(user)?.[1] ?? ''
+  const forced = /\[answer=([^\]]*)\]/.exec(page)
+  if (forced !== null) return forced[1]!.replace(/;/g, '\n')
+  if (output === 'select' || output === 'multi_select') {
+    const options = (/<options>\n([\s\S]*?)\n<\/options>/.exec(user)?.[1] ?? '').split('\n').filter((o) => o !== '')
+    const hits = options.filter((o) => page.toLowerCase().includes(o.toLowerCase()))
+    if (hits.length === 0) return 'NONE'
+    return output === 'select' ? hits[0]! : hits.join('\n')
+  }
+  if (output === 'date') return /\d{4}-\d{2}-\d{2}/.exec(page)?.[0] ?? 'NONE'
+  return /-?\d+(?:\.\d+)?/.exec(page.replace(/\d{4}-\d{2}-\d{2}/g, ''))?.[0] ?? 'NONE'
 }
 
 /** `[429once]` 가 이미 한 번 막은 요청. */

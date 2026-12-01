@@ -240,7 +240,7 @@ describe('AI 자동 채우기 (AF-1)', () => {
 
     assert.deepEqual(await turnOn(s, SUMMARY, editor), { ok: false, reason: 'forbidden' }, '내용만 고치는 사람은 구조를 못 고친다')
     assert.deepEqual(await turnOn(s, SUMMARY, guest), { ok: false, reason: 'forbidden' }, '게스트')
-    assert.deepEqual(await setAutofill(s.owner.ctx, s.ds, s.stage, { settings: SUMMARY }), { ok: false, reason: 'invalid_config' }, '숫자 속성')
+    assert.deepEqual(await setAutofill(s.owner.ctx, s.ds, s.stage, { settings: SUMMARY }), { ok: false, reason: 'invalid_config' }, '숫자 속성의 요약(AF-3 — 숫자는 핵심 정보 · 직접 지시만)')
     assert.deepEqual(await setAutofill(s.owner.ctx, s.ds, s.title, { settings: SUMMARY }), { ok: false, reason: 'invalid_config' }, '제목 속성')
     assert.deepEqual(
       await turnOn(s, { kind: 'translate', trigger: 'manual', language: 'en', sourcePropertyId: s.ai, instruction: null }),

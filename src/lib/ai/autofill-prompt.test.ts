@@ -8,7 +8,9 @@ import assert from 'node:assert/strict'
 import { fakeAutofillAnswer } from '../testing/fake-ai-provider.ts'
 import {
   AUTOFILL_INSTRUCTION_MAX,
+  AUTOFILL_KINDS_BY_TYPE,
   AUTOFILL_LANGUAGES,
+  autofillKindFits,
   autofillTitle,
   canAutofillType,
   parseAutofillSettings,
@@ -32,9 +34,16 @@ test('번역 언어 목록은 고치기 · 번역의 것과 같다(모듈을 끌
   assert.deepEqual([...AUTOFILL_LANGUAGES], [...EDIT_LANGUAGES])
 })
 
-test('텍스트 속성만 켤 수 있다(AF-1)', () => {
-  assert.equal(canAutofillType('rich_text'), true)
-  for (const type of ['title', 'select', 'number', 'date', 'relation', 'formula']) assert.equal(canAutofillType(type), false, type)
+test('켤 수 있는 타입 — 텍스트(AF-1) · 선택 · 다중 선택 · 숫자 · 날짜(AF-3) · 타입마다 종류', () => {
+  for (const type of ['rich_text', 'select', 'multi_select', 'number', 'date']) assert.equal(canAutofillType(type), true, type)
+  for (const type of ['title', 'status', 'checkbox', 'people', 'relation', 'formula', 'rollup']) assert.equal(canAutofillType(type), false, type)
+  assert.deepEqual(AUTOFILL_KINDS_BY_TYPE.select, ['categorize', 'custom'])
+  assert.deepEqual(AUTOFILL_KINDS_BY_TYPE.number, ['key_info', 'custom'])
+  assert.equal(autofillKindFits('select', 'summary'), false, '요약은 텍스트만')
+  assert.equal(autofillKindFits('rich_text', 'categorize'), false, '분류는 선택만')
+  assert.equal(autofillKindFits('date', 'translate'), false)
+  assert.equal(autofillKindFits('multi_select', 'categorize'), true)
+  assert.equal(autofillKindFits('title', 'custom'), false)
 })
 
 test('받기 — 종류에 맞지 않는 칸은 버리고 · 직접 지시는 1~300자 · 번역은 언어가 있어야 한다', () => {
@@ -72,9 +81,9 @@ test('읽기 — 저장 모양을 되읽고, 모양이 틀리면 없는 것(꺼�
   assert.deepEqual(stored, { kind: 'translate', language: 'en', set_by: 'u1', set_at: '2026-11-30T00:00:00.000Z' }, '수동은 트리거를 적지 않는다(AF-1 의 설정과 같은 모양)')
   const auto = storedAutofill({ kind: 'summary', trigger: 'edit', language: null, sourcePropertyId: null, instruction: null }, 'u1', '2026-12-01T00:00:00.000Z')
   assert.equal(auto.trigger, 'edit')
-  assert.equal(readAutofillConfig({ ai_autofill: auto })?.trigger, 'edit')
-  assert.equal(readAutofillConfig({ ai_autofill: { ...auto, trigger: 'hourly' } })?.trigger, 'manual', '모르는 트리거는 수동으로 읽는다(설정은 살린다)')
-  assert.deepEqual(readAutofillConfig({ other: 1, ai_autofill: stored }), {
+  assert.equal(readAutofillConfig({ ai_autofill: auto }, 'rich_text')?.trigger, 'edit')
+  assert.equal(readAutofillConfig({ ai_autofill: { ...auto, trigger: 'hourly' } }, 'rich_text')?.trigger, 'manual', '모르는 트리거는 수동으로 읽는다(설정은 살린다)')
+  assert.deepEqual(readAutofillConfig({ other: 1, ai_autofill: stored }, 'rich_text'), {
     kind: 'translate',
     trigger: 'manual',
     language: 'en',
@@ -83,11 +92,19 @@ test('읽기 — 저장 모양을 되읽고, 모양이 틀리면 없는 것(꺼�
     setBy: 'u1',
     setAt: '2026-11-30T00:00:00.000Z',
   })
-  assert.equal(readAutofillConfig({}), null)
-  assert.equal(readAutofillConfig(null), null)
-  assert.equal(readAutofillConfig({ ai_autofill: { kind: 'custom' } }), null, '지시 없는 직접 지시')
-  assert.equal(readAutofillConfig({ ai_autofill: [] }), null)
+  assert.equal(readAutofillConfig({}, 'rich_text'), null)
+  assert.equal(readAutofillConfig(null, 'rich_text'), null)
+  assert.equal(readAutofillConfig({ ai_autofill: { kind: 'custom' } }, 'rich_text'), null, '지시 없는 직접 지시')
+  assert.equal(readAutofillConfig({ ai_autofill: [] }, 'rich_text'), null)
+  // 타입에 맞지 않는 종류는 꺼진 것으로 읽는다(AF-3 — 화면만 거르지 않는다) · 맞는 것은 그대로
+  assert.equal(readAutofillConfig({ ai_autofill: auto }, 'select'), null, '선택 속성에 남은 요약')
+  assert.equal(readAutofillConfig({ ai_autofill: stored }, 'number'), null, '숫자 속성에 남은 번역')
+  assert.equal(readAutofillConfig({ ai_autofill: { kind: 'categorize', set_by: 'u1' } }, 'multi_select')?.kind, 'categorize')
+  assert.equal(readAutofillConfig({ ai_autofill: { kind: 'categorize', instruction: '감정으로' } }, 'select')?.instruction, '감정으로', '분류의 선택 지시')
+  assert.equal(readAutofillConfig({ ai_autofill: { kind: 'key_info' } }, 'date')?.kind, 'key_info')
+  assert.equal(readAutofillConfig({ ai_autofill: auto }, 'title'), null, '켤 수 없는 타입')
   assert.equal(autofillTitle({ kind: 'key_info' }), 'AI 자동 채우기: 핵심 정보')
+  assert.equal(autofillTitle({ kind: 'categorize' }), 'AI 자동 채우기: 분류')
 })
 
 test('프롬프트 — 요약은 그 행 페이지(제목 · 값이 있는 속성 · 본문)를 · Kind 줄 · 페이지는 지시가 아니다', () => {

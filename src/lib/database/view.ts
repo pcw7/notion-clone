@@ -86,12 +86,14 @@ import { readLiveTemplate } from './template.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
 import type { ValidationIssue } from '../contracts/rich-text.ts'
 import { VIEW_NOTICE_DAYS } from './view-notice-text.ts'
-import { canAutofillType, readAutofillConfig, type AutofillSettings } from '../ai/autofill-config.ts'
+import { readAutofillConfig, type AutofillSettings } from '../ai/autofill-config.ts'
 
-/** 컬럼의 자동 채우기 칸(AF-1 · 언제는 AF-2) — 텍스트 속성에 설정이 있으면 고른 것만(켠 사람 · 시각은 빼고), 아니면 없음. */
+/**
+ * 컬럼의 자동 채우기 칸(AF-1 · 언제는 AF-2 · 선택 · 다중 선택 · 숫자 · 날짜는 AF-3) — 그 타입에 맞는 설정이 있으면 고른 것만(켠 사람 · 시각은
+ * 빼고), 아니면 없음.
+ */
 function autofillOf(type: string, config: unknown): { autofill?: AutofillSettings } {
-  if (!canAutofillType(type)) return {}
-  const found = readAutofillConfig(config)
+  const found = readAutofillConfig(config, type)
   if (found === null) return {}
   return {
     autofill: { kind: found.kind, trigger: found.trigger, language: found.language, sourcePropertyId: found.sourcePropertyId, instruction: found.instruction },
