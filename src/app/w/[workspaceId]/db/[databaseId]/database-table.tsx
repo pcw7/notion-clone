@@ -1303,6 +1303,7 @@ export function DatabaseTable(props: {
               propertyType={canAutofillType(column.type) ? column.type : 'rich_text'}
               current={column.autofill ?? null}
               sources={columns.flatMap((c) => (c.type === 'rich_text' && c.propertyId !== column.propertyId ? [{ id: c.propertyId, name: c.name }] : []))}
+              peers={columns}
               onSaved={() => {
                 router.refresh()
                 close()

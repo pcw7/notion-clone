@@ -95,8 +95,17 @@ import { readAutofillConfig, type AutofillSettings } from '../ai/autofill-config
 function autofillOf(type: string, config: unknown): { autofill?: AutofillSettings } {
   const found = readAutofillConfig(config, type)
   if (found === null) return {}
+  const { kind, trigger, language, sourcePropertyId, instruction } = found
   return {
-    autofill: { kind: found.kind, trigger: found.trigger, language: found.language, sourcePropertyId: found.sourcePropertyId, instruction: found.instruction },
+    autofill: {
+      kind,
+      trigger,
+      language,
+      sourcePropertyId,
+      instruction,
+      // 에이전트(AF-4) — 대상 · 예약 · 하루 상한(패널이 지금 설정을 그린다 · 다른 컬럼의 패널이 "이미 대상" 을 안다)
+      ...(kind === 'agent' ? { targets: found.targets ?? [], schedule: found.schedule ?? null, dailyCap: found.dailyCap ?? null } : {}),
+    },
   }
 }
 

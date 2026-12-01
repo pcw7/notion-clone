@@ -4051,6 +4051,27 @@ try {
     }
     await client.query('ROLLBACK TO SAVEPOINT probe')
 
+    // AI 자동 채우기 에이전트(AF-4 · 0166) — 일시정지는 자동 채우기의 닻만 · 예약의 일은 키와 속성 id 가 꼭 있다
+    await client.query('SAVEPOINT probe')
+    try {
+      await client.query(`UPDATE automation SET enabled = false, disabled_reason = 'paused' WHERE id = $1`, [autofillAnchor])
+      await client.query(
+        `INSERT INTO scheduled_job (id, kind, run_at, payload, dedupe_key) VALUES ($1, 'ai_autofill_schedule', now(), $2::jsonb, $3)`,
+        [randomUUID(), JSON.stringify({ propertyId: buttonProp }), `ai_autofill_schedule:probe-${randomUUID()}`],
+      )
+      ok('★ 자동 채우기의 닻을 멈춘다(paused) · 예약의 일(키 · 속성 id)이 통과한다(0166)')
+    } catch (e) {
+      fail(`일시정지 · 예약의 일을 넣지 못했다 (${e.constraint ?? e.code} — ${e.message})`)
+    }
+    await client.query('ROLLBACK TO SAVEPOINT probe')
+    await tryReject('★ 켜져 있는데 멈춘 까닭이 있다(paused · 0166)', 'ck_automation_disabled_reason', `UPDATE automation SET enabled = true, disabled_reason = 'paused' WHERE id = $1`, [autofillAnchor])
+    await tryReject('★ 버튼 속성의 automation 을 일시정지(paused)로 껐다 — 자동 채우기의 닻만(0166)', 'ck_automation_paused_kind',
+      `UPDATE automation SET enabled = false, disabled_reason = 'paused' WHERE id = $1`, [automationId])
+    await tryReject('★ 예약의 일에 키가 없다 — 같은 에이전트가 두 번 돌 수 있다(0166)', 'ck_scheduled_job_autofill_schedule',
+      `INSERT INTO scheduled_job (id, kind, run_at, payload) VALUES ($1, 'ai_autofill_schedule', now(), $2::jsonb)`, [randomUUID(), JSON.stringify({ propertyId: buttonProp })])
+    await tryReject('예약의 일에 속성 id 가 없다(0166)', 'ck_scheduled_job_autofill_schedule',
+      `INSERT INTO scheduled_job (id, kind, run_at, payload, dedupe_key) VALUES ($1, 'ai_autofill_schedule', now(), '{}'::jsonb, $2)`, [randomUUID(), `ai_autofill_schedule:probe-${randomUUID()}`])
+
     await client.query('SAVEPOINT cascade')
     await client.query(`DELETE FROM property WHERE id = $1`, [buttonProp])
     const left = (await client.query(`SELECT count(*)::int AS n FROM automation_run r JOIN automation a ON a.id = r.automation_id WHERE a.id = $1`, [automationId])).rows[0].n

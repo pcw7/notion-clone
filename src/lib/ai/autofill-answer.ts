@@ -42,14 +42,18 @@ export type OfferedOption = { readonly id: string; readonly name: string }
  * 프롬프트에 실을 옵션 — 옵션의 차례(레지스트리 순)대로 `AUTOFILL_OPTIONS_MAX` 개 · 이름 합 `AUTOFILL_OPTIONS_CHARS_MAX` 자까지. 빈 이름 · 100자가
  * 넘는 이름은 싣지 않는다(고를 수도 없다). 이름은 비교 꼴(`optionKey`)로 둔다.
  */
-export function offerAutofillOptions(options: readonly { readonly id: string; readonly name: string }[]): OfferedOption[] {
+export function offerAutofillOptions(
+  options: readonly { readonly id: string; readonly name: string }[],
+  /** 이름 글자 합의 상한 — 에이전트는 여러 선택 속성이 한 상한을 나눠 쓴다(AF-4 · 남은 몫을 준다). */
+  charsMax: number = AUTOFILL_OPTIONS_CHARS_MAX,
+): OfferedOption[] {
   const out: OfferedOption[] = []
   let chars = 0
   for (const option of options) {
     if (out.length >= AUTOFILL_OPTIONS_MAX) break
     const name = optionKey(option.name)
     if (name === '' || name.length > AUTOFILL_OPTION_NAME_MAX) continue
-    if (chars + name.length + 1 > AUTOFILL_OPTIONS_CHARS_MAX) break
+    if (chars + name.length + 1 > charsMax) break
     out.push({ id: option.id, name })
     chars += name.length + 1
   }

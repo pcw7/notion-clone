@@ -85,6 +85,8 @@ const STATUS: Readonly<Record<string, number>> = {
   empty_answer: 502,
   write_failed: 500,
   stopped: 409,
+  // 에이전트(AF-4) — 대상이 모두 사람이 쓴 값이다(자동 실행만 — 수동은 덮어쓴다)
+  human_edited: 409,
 }
 const statusOf = (error: string): number => STATUS[error] ?? aiFailureStatus(error)
 const refuse = (error: string) => Response.json({ ok: false, error }, { status: statusOf(error) })
@@ -198,8 +200,11 @@ async function planBulk(
       [propertyId, dataSourceId],
     )
     if (property === null) return 'not_found' as const
-    if (!canAutofillType(property.type) || readAutofillConfig(property.config, property.type) === null) return 'not_configured' as const
+    const settings = canAutofillType(property.type) ? readAutofillConfig(property.config, property.type) : null
+    if (!canAutofillType(property.type) || settings === null) return 'not_configured' as const
     const type = property.type
+    // 에이전트(AF-4)는 대상이 여럿이다 — "빈 칸만" 은 행을 준비할 때 대상마다 본다(빈 대상이 하나도 없으면 그때 건너뜀)
+    const hostOnly = settings.kind !== 'agent'
 
     const rows = await tx.query<{ id: string; cell: unknown }>(
       `SELECT b.id, p.properties_cache -> $2 AS cell
@@ -217,7 +222,7 @@ async function planBulk(
       if (!can(caps, 'view')) continue
       total += 1
       if (!can(caps, 'edit_content') || (await isLocked(tx, row.id))) skipped += 1
-      else if (onlyEmpty && !isEmptyValue(readCell(type, row.cell))) skipped += 1
+      else if (hostOnly && onlyEmpty && !isEmptyValue(readCell(type, row.cell))) skipped += 1
       else queue.push(row.id)
     }
     return { queue, total, skipped, truncated: rows.length > AUTOFILL_BULK_MAX }

@@ -183,6 +183,8 @@ export type PropertyFailure =
   | 'formula_too_deep'
   /** 요금제가 허락하지 않는다 — 검증 속성을 더하기(VF-1 · `database.verification`). 지우기 · 있던 값의 읽기는 무관하다. */
   | 'plan_required'
+  /** AI 자동 채우기 — 그 속성이 이미 다른 자동 채우기 · 에이전트의 것이다(AF-4 · 한 속성은 한 자동 채우기의 것). */
+  | 'target_taken'
   /** 이 표에 살아 있는 검증 속성이 이미 있다(VF-1 ② — 하나뿐이다). */
   | 'verification_exists'
   /** 검증 속성이 가리키는 소유자 속성이다(VF-1 ②) — 검증 속성을 먼저 지운다. */

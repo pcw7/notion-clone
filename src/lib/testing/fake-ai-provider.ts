@@ -22,7 +22,8 @@
  *              0.08초마다 한 조각 · 여덟 조각(흐르는 미리보기를 볼 수 있게) · `[echo]` 가 먼저다
  *   자동 채우기 시스템 프롬프트가 자동 채우기면(AF-1) — `Kind:` 로 칸의 한 줄(`fakeAutofillAnswer`) · 0.06초마다 한 조각 · 네 조각 · `[echo]` 가 먼저다.
  *              값을 고르는 칸(`Output:` 줄 · AF-3)은 페이지에 `[answer=…]` 가 있으면 그 글을 그대로(`;` 는 줄바꿈 — 없는 옵션 · 주입 · 태그 수를 볼
- *              때) · 없으면 선택은 페이지에 이름이 든 옵션(하나 / 다중은 모두) · 숫자는 페이지의 첫 수 · 날짜는 첫 `YYYY-MM-DD` · 없으면 NONE
+ *              때) · 없으면 선택은 페이지에 이름이 든 옵션(하나 / 다중은 모두) · 숫자는 페이지의 첫 수 · 날짜는 첫 `YYYY-MM-DD` · 없으면 NONE.
+ *              에이전트(`Kind: agent` · AF-4)는 `<targets>` 의 대상마다 값을 지은 JSON 객체(`fakeAgentAnswer` · `[agent=…=agent]` 면 그 글)
  *   [429once]  처음 보는 그 요청만 429 + `Retry-After: 1`(같은 요청을 다시 보내면 답한다 — 바쁨 뒤 다시 시도를 볼 때)
  *   그 밖      `가짜 답: <질문>` — 세 조각 + (요청했으면) 사용량 조각 + `[DONE]`
  *
@@ -159,6 +160,7 @@ export function fakeAiBlockAnswer(user: string, system: string): string {
  */
 export function fakeAutofillAnswer(user: string, system: string): string {
   const kind = /^Kind: (\w+)/m.exec(system)?.[1] ?? 'summary'
+  if (kind === 'agent') return fakeAgentAnswer(user)
   const output = /^Output: (\w+)/m.exec(system)?.[1] ?? null
   if (output !== null) return fakeTypedAnswer(user, output)
   if (kind === 'translate') {
@@ -186,6 +188,38 @@ function fakeTypedAnswer(user: string, output: string): string {
   }
   if (output === 'date') return /\d{4}-\d{2}-\d{2}/.exec(page)?.[0] ?? 'NONE'
   return /-?\d+(?:\.\d+)?/.exec(page.replace(/\d{4}-\d{2}-\d{2}/g, ''))?.[0] ?? 'NONE'
+}
+
+/**
+ * 에이전트(AF-4)의 답 — `<targets>` 의 대상마다(JSON 한 줄) 값을 지어 JSON 객체 하나로. 페이지에 `[agent=…=agent]` 가 있으면 그 글을 그대로
+ * (모양이 틀린 답 · 없는 옵션 · 주입을 볼 때). 아니면 텍스트는 `에이전트(<이름>): <제목>` · 선택은 페이지에 이름이 든 옵션(없으면 null — 다중은
+ * 모두) · 숫자는 페이지의 첫 수(날짜 빼고) · 날짜는 첫 `YYYY-MM-DD`(없으면 null).
+ */
+function fakeAgentAnswer(user: string): string {
+  const page = /<page>\n([\s\S]*?)\n<\/page>/.exec(user)?.[1] ?? ''
+  const forced = /\[agent=([\s\S]*?)=agent\]/.exec(page)
+  if (forced !== null) return forced[1]!
+  const title = /^Title: (.*)$/m.exec(page)?.[1] ?? ''
+  const targets = (/<targets>\n([\s\S]*?)\n<\/targets>/.exec(user)?.[1] ?? '').split('\n').flatMap((line) => {
+    try {
+      return [JSON.parse(line) as { key: string; name: string; type: string; options?: string[] }]
+    } catch {
+      return []
+    }
+  })
+  const out: Record<string, unknown> = {}
+  for (const t of targets) {
+    if (t.type === 'text') out[t.key] = `에이전트(${t.name}): ${title}`
+    else if (t.type === 'select' || t.type === 'multi_select') {
+      const hits = (t.options ?? []).filter((o) => page.toLowerCase().includes(o.toLowerCase()))
+      out[t.key] = hits.length === 0 ? null : t.type === 'select' ? hits[0] : hits
+    } else if (t.type === 'date') out[t.key] = /\d{4}-\d{2}-\d{2}/.exec(page)?.[0] ?? null
+    else {
+      const n = /-?\d+(?:\.\d+)?/.exec(page.replace(/\d{4}-\d{2}-\d{2}/g, ''))?.[0]
+      out[t.key] = n === undefined ? null : Number(n)
+    }
+  }
+  return JSON.stringify(out)
 }
 
 /** `[429once]` 가 이미 한 번 막은 요청. */
@@ -282,7 +316,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, record: FakeAiR
     delay = 50
   } else if (prompt.includes('[echo]')) {
     pieces = piecesOf(JSON.stringify(record.body.messages ?? null), 3)
-  } else if (/^You fill one property/.test(systemTextOf(record.body))) {
+  } else if (/^You fill (?:one property|several properties)/.test(systemTextOf(record.body))) {
     pieces = piecesOf(fakeAutofillAnswer(prompt, systemTextOf(record.body)), 4)
     delay = 60
   } else if (/^You write the content of an AI block/.test(systemTextOf(record.body))) {
