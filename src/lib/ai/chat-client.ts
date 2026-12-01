@@ -1,25 +1,34 @@
 /**
- * AI 채팅 — 화면 쪽: 한 턴의 스트림 읽기 (AI-6 · F-10-17 · 브라우저 · DB 없음)
+ * AI 채팅 — 화면 쪽: 한 턴의 스트림 읽기 · 피드백 보내기 (AI-6 · QA-1 · F-10-17 · F-10-06 · 브라우저 · DB 없음)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ⑤ ⑥
  *
  * `POST …/ai/chat` 의 SSE(`session` → `delta`… → `done` | `error` — `chat-http.ts` 머리말)를 읽는다. 거부(JSON) · 실패의 말은 AI-2 의
  * 것을 그대로 쓴다(`askFailureOf` · `askFailureMessage`). 던지지 않는다.
  */
 
 import { askFailureMessage, askFailureOf, type AskFailure } from './ask-client.ts'
-import { readChatSources, type ChatScope, type ChatSource } from './chat-shared.ts'
+import { readChatSources, type ChatFeedback, type ChatScope, type ChatSource } from './chat-shared.ts'
 import type { AiQuotaView } from './quota.ts'
 import { createSseParser } from './sse.ts'
 
-/** 한 턴의 본문 — `model` 은 고른 모델(AI-7 · null = 자동 · 없으면 대화의 것). */
-export type ChatTurnRequest = { readonly sessionId: string | null; readonly message: string; readonly scope: ChatScope; readonly model?: string | null }
+/** 한 턴의 본문 — `model` 은 고른 모델(AI-7 · null = 자동 · 없으면 대화의 것) · `mentions` 는 `@` 페이지(QA-1 · 셋까지). */
+export type ChatTurnRequest = {
+  readonly sessionId: string | null
+  readonly message: string
+  readonly scope: ChatScope
+  readonly model?: string | null
+  readonly mentions?: readonly string[]
+}
 
 /** 맨 먼저 오는 사건 — 대화가 섰다(첫 턴이면 새로 만들었다) · 이 턴을 쓰는 모델. */
 export type ChatOpened = { readonly sessionId: string; readonly title: string; readonly created: boolean; readonly messageId: string; readonly model: string | null }
 
-/** 채팅의 실패 — AI-2 의 것 + 허용 밖의 모델(AI-7 · 400 `model_not_allowed`). */
-export type ChatFailure = AskFailure | { readonly kind: 'model_not_allowed' }
+/** 채팅의 실패 — AI-2 의 것 + 허용 밖의 모델(AI-7 · 400 `model_not_allowed`) + 팀스페이스 범위의 요금제(QA-1 · 403 `plan_required`). */
+export type ChatFailure = AskFailure | { readonly kind: 'model_not_allowed' } | { readonly kind: 'plan_required' }
+
+/** 팀스페이스 범위의 요금제 말(검색 필터의 것과 같은 권리 — QA-0 ⑤). */
+export const CHAT_TEAMSPACE_PLAN_NOTE = '팀스페이스 범위는 Plus · Business · Enterprise 요금제에서 씁니다.'
 
 export type ChatOutcome =
   | {
@@ -38,12 +47,39 @@ type FetchLike = (input: string, init: RequestInit) => Promise<Response>
 /** 거부의 JSON → 채팅의 실패. */
 export function chatFailureOf(body: unknown): ChatFailure {
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
-  return b.error === 'model_not_allowed' ? { kind: 'model_not_allowed' } : askFailureOf(body)
+  if (b.error === 'model_not_allowed') return { kind: 'model_not_allowed' }
+  if (b.error === 'plan_required') return { kind: 'plan_required' }
+  return askFailureOf(body)
 }
 
-/** 실패의 말 — 모델이 허용 밖이면 그 말 · 나머지는 AI-2 의 것. */
+/** 실패의 말 — 모델이 허용 밖 · 팀스페이스 범위의 요금제면 그 말 · 나머지는 AI-2 의 것. */
 export function chatFailureMessage(f: ChatFailure): string {
-  return f.kind === 'model_not_allowed' ? '그 모델은 이 워크스페이스에서 쓸 수 없습니다 — 다른 모델을 고르세요.' : askFailureMessage(f)
+  if (f.kind === 'model_not_allowed') return '그 모델은 이 워크스페이스에서 쓸 수 없습니다 — 다른 모델을 고르세요.'
+  if (f.kind === 'plan_required') return `${CHAT_TEAMSPACE_PLAN_NOTE} 범위를 바꿔 다시 물어 보세요.`
+  return askFailureMessage(f)
+}
+
+/**
+ * 답의 피드백을 보낸다(QA-0 ⑥) — `up` · `down` · null(지운다). 서버가 적은 값을 돌려준다 · 실패면 `undefined`(화면이 되돌린다). 던지지 않는다.
+ */
+export async function sendChatFeedback(
+  workspaceId: string,
+  messageId: string,
+  feedback: ChatFeedback | null,
+  fetchImpl: FetchLike = fetch,
+): Promise<ChatFeedback | null | undefined> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/messages/${messageId}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ feedback }),
+    })
+    if (!res.ok) return undefined
+    const body = (await res.json().catch(() => null)) as { feedback?: unknown } | null
+    return body?.feedback === 'up' || body?.feedback === 'down' ? body.feedback : body?.feedback === null ? null : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** 사건 하나를 읽는다 — `session` 이면 그 모양 · 아니면 null. */

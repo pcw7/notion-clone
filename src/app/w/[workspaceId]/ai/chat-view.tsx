@@ -13,25 +13,32 @@
  *
  * 모델(AI-7 · F-10-26) — 입력 위의 고르개(자동 = 워크스페이스 기본 + 쓸 수 있는 모델)는 대화마다다(서버가 대화에 남긴다). 다시 연 대화의
  * 모델이 회수됐으면 "자동" 으로 바꾸고 알린다. 답 밑에 그 답을 쓴 모델.
+ *
+ * Q&A(QA-1 · F-10-06 · 정본 [보강 QA-0]) — 범위 고르개: 워크스페이스 전체 · 팀스페이스(내가 멤버인 것 · 요금제가 허락하지 않으면 까닭과 함께
+ * 꺼진다) · 페이지(하위 포함) · `@` 페이지(셋까지 — 단추나 입력의 `@`). 검색 창에서 온 `?q=` 는 붙자마자 새 대화의 첫 턴으로 묻는다(주소는
+ * 곧 비운다 — 다시 불러도 다시 묻지 않는다). 답마다 인용이 없으면 "근거 없음"(칩은 "찾아본 페이지") · 👍 / 👎(같은 것을 다시 누르면 지운다).
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import Link from '@/app/link'
 import { AI_ASK_DISABLED, AI_ASK_UNAVAILABLE, remainingText } from '@/lib/ai/ask-client'
-import { chatFailureMessage, sourceChipText, streamChat, type ChatFailure } from '@/lib/ai/chat-client'
+import { CHAT_TEAMSPACE_PLAN_NOTE, chatFailureMessage, sendChatFeedback, sourceChipText, streamChat, type ChatFailure } from '@/lib/ai/chat-client'
 import type { AiModelChoices } from '@/lib/ai/model-setting'
 import {
   CHAT_DEFAULT_TITLE,
+  CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
   WORKSPACE_SCOPE,
+  isGrounded,
+  type ChatFeedback,
   type ChatMessageView,
   type ChatScope,
   type ChatSessionSummary,
   type ChatSessionView,
   type ChatSourceView,
 } from '@/lib/ai/chat-shared'
-import { PagePicker } from './page-picker'
+import { PagePicker, type PickedPage } from './page-picker'
 
 const BUTTON = 'rounded px-2 py-1 text-sm hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800'
 const PRIMARY = 'rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-40'
@@ -42,6 +49,8 @@ export type ChatEntry = { readonly state: 'ready' | 'disabled' | 'unavailable'; 
 export type ChatInstructionsBadge = { readonly title: string | null; readonly state: 'none' | 'ok' | 'unavailable' }
 
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229
+const pending = (id: string) => id.startsWith('pending-')
+const CHIP = 'max-w-[16rem] truncate rounded border px-1.5 py-0.5 text-xs'
 
 export function ChatView({
   workspaceId,
@@ -52,6 +61,9 @@ export function ChatView({
   initialScopeTitle,
   instructions,
   models,
+  initialQuestion = null,
+  teamspaces = [],
+  teamspaceScopeAllowed = false,
 }: {
   workspaceId: string
   entry: ChatEntry
@@ -62,6 +74,12 @@ export function ChatView({
   instructions: ChatInstructionsBadge
   /** 모델 고르개(AI-7) — 공급자 없음 · AI 를 쓸 수 없으면 null(고르개가 서지 않는다). */
   models: AiModelChoices | null
+  /** 검색 창에서 물은 글(QA-1 · `?q=`) — 붙자마자 새 대화의 첫 턴으로 묻는다. */
+  initialQuestion?: string | null
+  /** 범위 고르개의 팀스페이스(QA-1) — 내가 멤버인 것. */
+  teamspaces?: readonly { readonly id: string; readonly name: string }[]
+  /** 요금제가 팀스페이스 범위를 허락하는가(QA-1 — 검색의 팀스페이스 필터와 같은 권리 · 표시 전용). */
+  teamspaceScopeAllowed?: boolean
 }) {
   const allowedModels = models?.allowed ?? []
   /** 대화의 모델 → 고르개의 값 — 지금 쓸 수 없으면 자동(null). */
@@ -76,7 +94,11 @@ export function ChatView({
   const [scope, setScope] = useState<ChatScope>(initialScope)
   const [scopeTitle, setScopeTitle] = useState<string | null>(initialScopeTitle)
   const [picking, setPicking] = useState(false)
-  const [input, setInput] = useState('')
+  /** `@` 페이지(QA-1) — 다음 턴에 함께 보낸다(보낸 뒤 비운다). */
+  const [mentions, setMentions] = useState<PickedPage[]>([])
+  const [mentionPicking, setMentionPicking] = useState(false)
+  // 검색 창에서 온 글 — AI 를 쓸 수 없으면 입력창에만 남긴다(묻지 않는다)
+  const [input, setInput] = useState(() => (initialQuestion !== null && entry.state !== 'ready' ? initialQuestion : ''))
   const [streaming, setStreaming] = useState(false)
   const [model, setModel] = useState<string | null>(() => usableModel(opened?.model))
   const [failure, setFailure] = useState<ChatFailure | null>(null)
@@ -92,6 +114,8 @@ export function ChatView({
   const rootRef = useRef<HTMLElement>(null)
   const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  /** 검색 창에서 온 글을 한 번만 묻는다(개발 모드의 두 번 도는 효과에도). */
+  const askedRef = useRef(false)
   const ready = entry.state === 'ready'
 
   // 새 글이 오면 맨 아래로
@@ -144,7 +168,7 @@ export function ChatView({
       setFailures({})
       setFailure(null)
       setFootnote(null)
-      if (s.scope.kind === 'page' && s.scopeTitle !== null) {
+      if (s.scope.kind !== 'workspace' && s.scopeTitle !== null) {
         setScope(s.scope)
         setScopeTitle(s.scopeTitle)
       } else {
@@ -157,8 +181,8 @@ export function ChatView({
     }
   }
 
-  const send = async () => {
-    const text = input.trim()
+  const send = async (raw: string = input) => {
+    const text = raw.trim()
     if (text === '' || streaming || !ready) return
     setFailure(null)
     setNotice(null)
@@ -166,18 +190,28 @@ export function ChatView({
     const stamp = Date.now()
     const userId = `pending-user-${stamp}`
     const answerId = `pending-ai-${stamp}`
-    setMessages((m) => [...m, { id: userId, role: 'user', content: text, status: null, sources: [] }, { id: answerId, role: 'assistant', content: '', status: null, sources: [] }])
+    const turnMentions = mentions
+    setMessages((m) => [
+      ...m,
+      { id: userId, role: 'user', content: text, status: null, sources: [], mentions: turnMentions.map((p) => ({ pageId: p.id, title: p.title, viewable: true })) },
+      { id: answerId, role: 'assistant', content: '', status: null, sources: [], feedback: null },
+    ])
     setInput('')
+    setMentions([])
+    setMentionPicking(false)
     setStreaming(true)
     const stop = new AbortController()
     stopRef.current = stop
     let openedTurn = false
     const turnScope = scope
     const turnModel = model
+    const withMentions = turnMentions.length === 0 ? {} : { mentions: turnMentions.map((p) => p.id) }
     const outcome = await streamChat(
       workspaceId,
       // 모델 — 고르개가 있을 때만 싣는다(null = 자동)
-      models === null ? { sessionId, message: text, scope: turnScope } : { sessionId, message: text, scope: turnScope, model: turnModel },
+      models === null
+        ? { sessionId, message: text, scope: turnScope, ...withMentions }
+        : { sessionId, message: text, scope: turnScope, model: turnModel, ...withMentions },
       stop.signal,
       {
         onOpened: (o) => {
@@ -205,9 +239,10 @@ export function ChatView({
       return
     }
     if (!openedTurn) {
-      // 서버는 아무것도 적지 않았다 — 질문을 입력창에 되돌린다
+      // 서버는 아무것도 적지 않았다 — 질문 · `@` 페이지를 입력창에 되돌린다
       setMessages((m) => m.filter((x) => x.id !== userId && x.id !== answerId))
       setInput(text)
+      setMentions(turnMentions)
       if (outcome.kind === 'failed') setFailure(outcome.failure)
       return
     }
@@ -220,6 +255,21 @@ export function ChatView({
   }
 
   const stopNow = () => stopRef.current?.abort()
+
+  // 검색 창에서 온 글(QA-1 · `?q=`) — 붙자마자 한 번, 새 대화의 첫 턴으로 묻는다. 주소를 먼저 비운다(다시 불러도 다시 묻지 않는다 — 대화가
+  // 서면 `?s=` 가 된다 · 거부면 질문이 입력창에 남는다)
+  useEffect(() => {
+    if (initialQuestion === null) return
+    // 미뤄 부른다(효과 안에서 바로 상태를 바꾸지 않는다) — 개발 모드의 두 번 도는 효과는 앞의 것을 치우고 askedRef 가 한 번을 지킨다
+    const timer = setTimeout(() => {
+      if (askedRef.current) return
+      askedRef.current = true
+      syncUrl(null)
+      if (ready) void send(initialQuestion)
+    }, 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 붙을 때 한 번
+  }, [])
 
   const onInputKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== 'Enter' || e.shiftKey || composing(e)) return
@@ -267,10 +317,50 @@ export function ChatView({
     }
   }
 
+  /** 👍 · 👎(QA-1) — 같은 것을 다시 누르면 지운다 · 먼저 바꾸고 서버가 거부하면 되돌린다. */
+  const rate = async (m: ChatMessageView, value: ChatFeedback) => {
+    const before = m.feedback ?? null
+    const next = before === value ? null : value
+    const put = (f: ChatFeedback | null) => setMessages((list) => list.map((x) => (x.id === m.id ? { ...x, feedback: f } : x)))
+    put(next)
+    const saved = await sendChatFeedback(workspaceId, m.id, next)
+    if (saved === undefined) {
+      put(before)
+      setNotice('피드백을 남기지 못했습니다.')
+    }
+  }
+
   const pickWorkspace = () => {
     setScope(WORKSPACE_SCOPE)
     setScopeTitle(null)
     setPicking(false)
+  }
+
+  const pickTeamspace = (id: string) => {
+    const team = teamspaces.find((t) => t.id === id)
+    if (team === undefined) return pickWorkspace()
+    setScope({ kind: 'teamspace', teamspaceId: team.id })
+    setScopeTitle(team.name)
+    setPicking(false)
+  }
+
+  /** `@` 페이지를 더한다(셋까지 · 겹치면 하나). */
+  const addMention = (p: PickedPage) => {
+    setMentions((list) => (list.some((x) => x.id === p.id) || list.length >= CHAT_MENTIONS_MAX ? list : [...list, p]))
+    setMentionPicking(false)
+    inputRef.current?.focus()
+  }
+
+  /** 입력의 `@`(낱말 머리 · 끝에 친 것)는 `@` 페이지 고르개를 연다 — 그 글자는 지운다. */
+  const onInputChange = (value: string) => {
+    const typedAt = value.length === input.length + 1 && value.endsWith('@') && (value.length === 1 || /\s/.test(value.at(-2)!))
+    if (typedAt && mentions.length < CHAT_MENTIONS_MAX) {
+      setInput(value.slice(0, -1))
+      setPicking(false)
+      setMentionPicking(true)
+      return
+    }
+    setInput(value)
   }
 
   return (
@@ -387,19 +477,45 @@ export function ChatView({
             </p>
           )}
           <ol className="mx-auto flex max-w-3xl flex-col gap-4">
-            {messages.map((m) =>
-              m.role === 'user' ? (
-                <li key={m.id} data-testid="ai-chat-message" data-role="user" className="self-end max-w-[85%] whitespace-pre-wrap break-words rounded-lg bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-800">
-                  {m.content}
-                </li>
-              ) : (
-                <li key={m.id} data-testid="ai-chat-message" data-role="assistant" data-status={m.status ?? 'streaming'} className="flex flex-col gap-1.5">
+            {messages.map((m) => {
+              if (m.role === 'user') {
+                return (
+                  <li key={m.id} data-testid="ai-chat-message" data-role="user" className="flex max-w-[85%] flex-col items-end gap-1 self-end">
+                    <div className="whitespace-pre-wrap break-words rounded-lg bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-800">{m.content}</div>
+                    {(m.mentions?.length ?? 0) > 0 && (
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {m.mentions!.map((p) =>
+                          p.viewable ? (
+                            <Link key={p.pageId} href={`/w/${workspaceId}/${p.pageId}`} data-testid="ai-chat-message-mention" data-page-id={p.pageId} className={`${CHIP} border-neutral-200 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800`}>
+                              @{p.title?.trim() || '제목 없음'}
+                            </Link>
+                          ) : (
+                            <span key={p.pageId} data-testid="ai-chat-message-mention-gone" className={`${CHIP} border-dashed border-neutral-300 text-neutral-400 dark:border-neutral-700`}>
+                              @볼 수 없는 페이지
+                            </span>
+                          ),
+                        )}
+                      </div>
+                    )}
+                  </li>
+                )
+              }
+              // 근거(QA-0 ④) — 다 받은 답(완료 · 멈춤 · 글이 있다)에 인용이 하나도 없으면 "근거 없음" · 칩은 "찾아본 페이지"
+              const settledAnswer = m.status !== null && m.status !== 'failed' && m.content !== ''
+              const grounded = isGrounded(m.sources)
+              return (
+                <li key={m.id} data-testid="ai-chat-message" data-role="assistant" data-status={m.status ?? 'streaming'} data-grounded={settledAnswer ? String(grounded) : undefined} className="flex flex-col gap-1.5">
                   <div data-testid="ai-chat-answer" aria-busy={m.status === null} className="whitespace-pre-wrap break-words text-sm leading-relaxed">
                     {m.content === '' && m.status === null ? <span className="text-neutral-400">AI 가 쓰는 중…</span> : m.content}
                   </div>
-                  {m.sources.length > 0 && (
+                  {(m.sources.length > 0 || (settledAnswer && !grounded)) && (
                     <div className="flex flex-wrap items-center gap-1">
-                      <span className={NOTE}>출처</span>
+                      {settledAnswer && !grounded && (
+                        <span data-testid="ai-chat-ungrounded" title="이 답은 출처를 인용하지 않았습니다 — 페이지에서 직접 확인하세요" className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                          근거 없음
+                        </span>
+                      )}
+                      {m.sources.length > 0 && <span className={NOTE}>{grounded || !settledAnswer ? '출처' : '찾아본 페이지'}</span>}
                       {m.sources.map((s) =>
                         s.viewable ? (
                           <Link
@@ -408,7 +524,7 @@ export function ChatView({
                             data-testid="ai-chat-source"
                             data-page-id={s.pageId}
                             data-cited={s.cited ? 'true' : 'false'}
-                            className={`max-w-[16rem] truncate rounded border px-1.5 py-0.5 text-xs hover:bg-neutral-100 dark:hover:bg-neutral-800 ${s.cited ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300' : 'border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400'}`}
+                            className={`${CHIP} hover:bg-neutral-100 dark:hover:bg-neutral-800 ${s.cited ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300' : 'border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400'}`}
                           >
                             {sourceChipText(s)}
                           </Link>
@@ -438,15 +554,34 @@ export function ChatView({
                           {copied === m.id ? '복사했습니다' : '복사'}
                         </button>
                       )}
+                      {/* 👍 · 👎(QA-0 ⑥) — 저장된 답에만 · 같은 것을 다시 누르면 지운다 */}
+                      {settledAnswer && !pending(m.id) && (
+                        <span role="group" aria-label="이 답의 피드백" className="flex items-center gap-0.5">
+                          {(['up', 'down'] as const).map((value) => (
+                            <button
+                              key={value}
+                              type="button"
+                              data-testid={`ai-chat-feedback-${value}`}
+                              aria-pressed={m.feedback === value}
+                              aria-label={value === 'up' ? '좋은 답' : '아쉬운 답'}
+                              title={value === 'up' ? '좋은 답' : '아쉬운 답'}
+                              className={`${SMALL} aria-pressed:bg-blue-100 aria-pressed:text-blue-700 dark:aria-pressed:bg-blue-950 dark:aria-pressed:text-blue-300`}
+                              onClick={() => void rate(m, value)}
+                            >
+                              <span aria-hidden="true">{value === 'up' ? '👍' : '👎'}</span>
+                            </button>
+                          ))}
+                        </span>
+                      )}
                     </div>
                   )}
                 </li>
-              ),
-            )}
+              )
+            })}
           </ol>
         </div>
 
-        {/* 입력 — 범위(워크스페이스 전체 · 특정 페이지) · 질문 · 보내기 / 멈추기 */}
+        {/* 입력 — 범위(워크스페이스 전체 · 팀스페이스 · 페이지(하위 포함) · `@` 페이지 — QA-1) · 질문 · 보내기 / 멈추기 */}
         <div className="border-t border-neutral-200 px-4 py-3 dark:border-neutral-800">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             <div className="flex flex-wrap items-center gap-1 text-xs">
@@ -461,19 +596,55 @@ export function ChatView({
               >
                 워크스페이스 전체
               </button>
+              {teamspaces.length > 0 && (
+                <select
+                  data-testid="ai-chat-scope-teamspace"
+                  aria-label="팀스페이스 범위"
+                  title={teamspaceScopeAllowed ? '이 팀스페이스의 페이지에서만 찾습니다' : CHAT_TEAMSPACE_PLAN_NOTE}
+                  value={scope.kind === 'teamspace' ? scope.teamspaceId : ''}
+                  disabled={streaming || !teamspaceScopeAllowed}
+                  onChange={(e) => (e.target.value === '' ? pickWorkspace() : pickTeamspace(e.target.value))}
+                  className={`min-w-0 max-w-[10rem] rounded border px-1.5 py-0.5 text-xs disabled:opacity-50 dark:bg-neutral-950 ${scope.kind === 'teamspace' ? 'border-neutral-400 bg-neutral-200 dark:border-neutral-500 dark:bg-neutral-700' : 'border-neutral-300 bg-white dark:border-neutral-700'}`}
+                >
+                  <option value="">팀스페이스…</option>
+                  {teamspaces.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
                 type="button"
                 data-testid="ai-chat-scope-page"
                 aria-pressed={scope.kind === 'page'}
                 disabled={streaming}
+                title="그 페이지와 하위 페이지에서 찾습니다"
                 className={`max-w-[16rem] truncate rounded px-2 py-0.5 ${scope.kind === 'page' ? 'bg-neutral-200 dark:bg-neutral-700' : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}
-                onClick={() => setPicking((p) => !p)}
+                onClick={() => {
+                  setMentionPicking(false)
+                  setPicking((p) => !p)
+                }}
               >
                 {scope.kind === 'page' ? (
                   <span data-testid="ai-chat-scope-title">{scopeTitle?.trim() || '제목 없음'}</span>
                 ) : (
-                  '특정 페이지…'
+                  '페이지(하위 포함)…'
                 )}
+              </button>
+              <button
+                type="button"
+                data-testid="ai-chat-mention-add"
+                aria-expanded={mentionPicking}
+                disabled={streaming || mentions.length >= CHAT_MENTIONS_MAX}
+                title={`이번 질문에 페이지를 더합니다(${CHAT_MENTIONS_MAX}개까지)`}
+                className="rounded px-2 py-0.5 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
+                onClick={() => {
+                  setPicking(false)
+                  setMentionPicking((p) => !p)
+                }}
+              >
+                @ 페이지
               </button>
               {models !== null && (
                 <label className="ml-auto flex min-w-0 items-center gap-1">
@@ -512,6 +683,28 @@ export function ChatView({
                 onCancel={() => setPicking(false)}
               />
             )}
+            {mentionPicking && (
+              <PagePicker workspaceId={workspaceId} testId="ai-chat-mention-picker" onPick={addMention} onCancel={() => setMentionPicking(false)} />
+            )}
+            {mentions.length > 0 && (
+              <div data-testid="ai-chat-mentions" className="flex flex-wrap items-center gap-1">
+                {mentions.map((p) => (
+                  <span key={p.id} data-testid="ai-chat-mention" data-page-id={p.id} className={`${CHIP} inline-flex items-center gap-1 border-neutral-300 text-neutral-700 dark:border-neutral-600 dark:text-neutral-300`}>
+                    <span className="truncate">@{p.title.trim() || '제목 없음'}</span>
+                    <button
+                      type="button"
+                      data-testid="ai-chat-mention-remove"
+                      aria-label={`@${p.title.trim() || '제목 없음'} 빼기`}
+                      disabled={streaming}
+                      className="shrink-0 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                      onClick={() => setMentions((list) => list.filter((x) => x.id !== p.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             {failure !== null && (
               <p data-testid="ai-chat-error" role="alert" className="text-sm text-red-600 dark:text-red-400">
                 {chatFailureMessage(failure)}
@@ -527,12 +720,12 @@ export function ChatView({
                 ref={inputRef}
                 data-testid="ai-chat-input"
                 aria-label="AI 에게 물을 것"
-                placeholder={ready ? 'AI 에게 무엇이든 물어보세요… (Shift+Enter 줄바꿈)' : 'AI 를 쓸 수 없습니다'}
+                placeholder={ready ? 'AI 에게 무엇이든 물어보세요… (@ 페이지 더하기 · Shift+Enter 줄바꿈)' : 'AI 를 쓸 수 없습니다'}
                 rows={2}
                 maxLength={CHAT_QUESTION_MAX}
                 disabled={!ready}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => onInputChange(e.target.value)}
                 onKeyDown={onInputKey}
                 className="min-h-[2.75rem] min-w-0 flex-1 resize-y rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-800 outline-none focus:border-neutral-500 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200"
               />

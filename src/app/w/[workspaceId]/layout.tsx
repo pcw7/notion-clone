@@ -17,6 +17,8 @@
 
 // 블록 수식(Phase 2 1a)의 글꼴 · 배치 — KaTeX 의 출력은 이 스타일시트가 있어야 수식으로 보인다. 편집기 · 읽기 전용 미리보기 모두 이 안이다.
 import 'katex/dist/katex.min.css'
+import { readAiConfig } from '@/lib/ai/config'
+import { aiEntryFor } from '@/lib/ai/usage'
 import { signedInAccounts } from '@/lib/auth/accounts'
 import { readAccounts } from '@/lib/auth/accounts-cookie'
 import { requirePageVisitor } from '@/lib/auth/page-session'
@@ -68,7 +70,7 @@ export default async function WorkspaceLayout({
   if ('outsider' in visitor) return <div className="min-h-screen">{children}</div>
   const ctx = visitor.member
 
-  const [tree, teamspaces, trash, recent, favorites, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed] = await Promise.all([
+  const [tree, teamspaces, trash, recent, favorites, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry] = await Promise.all([
     listPageTree(ctx),
     listMyTeamspaces(ctx),
     listTrash(ctx),
@@ -86,6 +88,8 @@ export default async function WorkspaceLayout({
     entitlement(ctx.workspaceId, 'teamspace.private'),
     // 검색의 팀스페이스 필터(10a-3b · 표시 전용 — 검색 명령이 질의를 만들 때 다시 묻는다).
     entitlement(ctx.workspaceId, 'search.teamspace_filter'),
+    // 검색 창의 "AI 에게 묻기"(QA-1 · 정본 [보강 QA-0] ②) — AI 를 지금 쓸 수 있을 때만(공급자 · 스위치 · 게스트가 아님 · 표시 전용 — 게이트가 다시 본다)
+    aiEntryFor(ctx, readAiConfig()),
   ])
   // 루트를 섹션으로 가른다(F-07-16 의 파생 섹션 · 판결문 C-9 — Teamspaces · 공유됨 · 개인 · 워크스페이스 · 7c-7).
   const sections = groupSidebarRoots(tree, teamspaces)
@@ -142,7 +146,7 @@ export default async function WorkspaceLayout({
       */}
       {/* 테마 단축키(8h · F-12-03) — 어디서든 Ctrl/Cmd + Shift + L. 계정의 설정이라 워크스페이스 안이면 어디서나 같다. */}
       <ThemeShortcut workspaceId={workspaceId} />
-      {/* AI 단축키(AI-6 · F-10-17) — 어디서든 Ctrl/Cmd + Shift + J 가 AI 채팅 화면으로 */}
+      {/* AI 단축키(AI-6 · F-10-17) — 어디서든 Ctrl/Cmd + Shift + J 가 AI 채팅 화면으로(검색 창이 열려 있고 글이 있으면 그 글을 묻는다 — QA-1) */}
       <AiShortcut workspaceId={workspaceId} />
       {/* 이동 단축키(NV-1 · F-07-12) — 어디서든 Ctrl/Cmd + [ 뒤로 · ] 앞으로(브라우저 히스토리 그대로 · 이 탭의 첫 앱 항목이면 무시) */}
       <NavShortcut />
@@ -164,6 +168,7 @@ export default async function WorkspaceLayout({
         recent={recent.map((e) => ({ id: e.id, title: e.title, icon: e.icon }))}
         teamspaces={teamspaces.map((t) => ({ id: t.id, name: t.name }))}
         teamspaceFilterAllowed={teamspaceFilterAllowed}
+        aiAsk={aiEntry.state === 'ready'}
       />
     </div>
   )

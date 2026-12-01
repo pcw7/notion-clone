@@ -1,15 +1,18 @@
 /**
- * AI 채팅의 한 턴 — 게이트 → 문맥 → 공급자 → 저장 · SSE (AI-6 · F-10-17 · F-10-22 · F-10-12)
+ * AI 채팅의 한 턴 — 게이트 → 문맥 → 공급자 → 저장 · SSE (AI-6 · QA-1 · F-10-17 · F-10-22 · F-10-06 · F-10-12)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · ④ · ⑥
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · ④ · ⑥ · [보강 QA-0] ③ ⑤ ⑦
  *
- * `POST /api/workspaces/{id}/ai/chat` 의 몸이다 — 본문 `{ sessionId?, message, scope?, model? }`(범위 `{kind:'workspace'}` 기본 |
- * `{kind:'page', pageId}` · 모델은 AI-7 — 없으면 대화의 것 · null 은 자동). 라우트는 세션만 풀고 이것을 부른다(시험이 같은 길을 Next 없이 부른다).
+ * `POST /api/workspaces/{id}/ai/chat` 의 몸이다 — 본문 `{ sessionId?, message, scope?, model?, mentions? }`(범위 `{kind:'workspace'}` 기본 |
+ * `{kind:'teamspace', teamspaceId}` | `{kind:'page', pageId}`(하위 포함) · `@` 페이지 셋까지(QA-1) · 모델은 AI-7 — 없으면 대화의 것 · null 은
+ * 자동). 라우트는 세션만 풀고 이것을 부른다(시험이 같은 길을 Next 없이 부른다). 검색 창의 "AI 에게 묻기"(Q&A)도 이 길이다 — 워크스페이스
+ * 범위의 새 대화 첫 턴.
  *
- * 거부는 JSON — AI-2 와 같다(`complete-http.ts` 머리말): 503 `ai_unavailable` · 403 `ai_disabled` · `forbidden`(게스트) · 404 `not_found`
- * (남의 대화 · 볼 수 없는 범위의 페이지) · 429 `ai_limit_reached` · 400 `invalid_input` · `input_too_long` · `model_not_allowed`(허용 밖의
- * 모델 · AI-7) · 공급자가 처음부터 거절하면 503 `ai_busy` · 502 `ai_provider_failed`. **거부면 아무것도 적지 않는다**(대화 · 질문 — 질문은
- * 화면의 입력창에 남는다). `session` · `done` 은 이 턴을 쓴 모델(`model`)을 싣는다.
+ * 거부는 JSON — AI-2 와 같다(`complete-http.ts` 머리말): 503 `ai_unavailable` · 403 `ai_disabled` · `forbidden`(게스트) · `plan_required`(팀스페이스
+ * 범위를 요금제가 허락하지 않는다 · QA-0 ⑤) · 404 `not_found`(남의 대화 · 볼 수 없는 범위의 페이지 · 멤버가 아닌 팀스페이스) · 429
+ * `ai_limit_reached` · 400 `invalid_input` · `input_too_long` · `model_not_allowed`(허용 밖의 모델 · AI-7) · 공급자가 처음부터 거절하면 503
+ * `ai_busy` · 502 `ai_provider_failed`. **거부면 아무것도 적지 않는다**(대화 · 질문 — 질문은 화면의 입력창에 남는다). `session` · `done` 은 이
+ * 턴을 쓴 모델(`model`)을 싣는다.
  *
  * 한 턴 = 응답 하나(기능 `chat` · 호출 전에 예약 — 페이지 범위면 그 페이지로). 공급자가 흐르기 시작하면 대화(첫 턴이면 만든다 · 제목 = 첫
  * 질문) · 질문을 적고 SSE 로:
@@ -19,13 +22,12 @@
  *   event: done     data: {"status":"completed","truncated","usage","remaining","quota","sources":[{n,pageId,title,cited}],"messageId"}
  *   event: error    data: {"error":"ai_provider_failed","reason",…}             도중의 실패(셈에서 빠진다 · 답은 failed 로 받은 데까지)
  *
- * 멈추면(연결을 닫는다) 답은 `stopped` 로 받은 데까지 남는다(셈에 든다). 문맥은 `chat-prompt.ts` 가 짓는다 — 범위의 글 · 출처 · 내 AI 지시는
- * 그 사람이 지금 볼 수 있는 것만(`chat-store.ts`).
+ * 멈추면(연결을 닫는다) 답은 `stopped` 로 받은 데까지 남는다(셈에 든다). 문맥은 `chat-prompt.ts` 가 짓는다 — 범위의 페이지 · `@` 페이지 ·
+ * 출처 · 내 AI 지시는 그 사람이 **이 턴에** 볼 수 있는 것만(`chat-store.ts` — 턴마다 다시 찾고 다시 읽는다).
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { readAskPage } from './ask-context.ts'
-import { buildChatMessages, parseChatBody, type ChatBuild, type ChatContext } from './chat-prompt.ts'
+import { buildChatMessages, parseChatBody, type ChatBuild } from './chat-prompt.ts'
 import { markCited, type ChatMessageStatus } from './chat-shared.ts'
 import { findChatSources, findOwnChatSession, finishChatTurn, loadChatHistory, readChatInstructions, startChatTurn } from './chat-store.ts'
 import type { AiCompleteOptions } from './complete-http.ts'
@@ -52,7 +54,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
 
   const parsed = parseChatBody(body, config.maxInputChars)
   if (!parsed.ok) return refuse(parsed.error)
-  const { sessionId, question, scope, model } = parsed.value
+  const { sessionId, question, scope, model, mentions } = parsed.value
 
   // 이어 가는 대화 — 그 사람의 것만(남의 것은 없는 것과 같다 · 예약 전). 게스트는 게이트가 `forbidden` 으로 말한다
   let storedModel: string | null = null
@@ -96,25 +98,19 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     }
   }
 
-  // 문맥 — 게이트 뒤에(스위치 · 사람 · 권한이 먼저). 읽지 못하면 그 예약은 셈에서 뺀다(받은 답이 없다)
+  // 문맥 — 게이트 뒤에(스위치 · 사람 · 권한이 먼저). 읽지 못하면 그 예약은 셈에서 뺀다(받은 답이 없다). 범위를 볼 수 없거나(404) 요금제가
+  // 팀스페이스 범위를 허락하지 않으면(403) 그 예약도 `failed` 다
   let build: ChatBuild
   try {
     const instructions = await readChatInstructions(ctx)
-    let context: ChatContext
-    if (scope.kind === 'page') {
-      const page = await readAskPage(ctx, scope.pageId)
-      if (page === null) {
-        await finish('failed', null)
-        return refuse('not_found')
-      }
-      context = { kind: 'page', page }
-    } else {
-      const { terms, found } = await findChatSources(ctx, question, instructions === null ? [] : [instructions.pageId])
-      context = { kind: 'workspace', terms, found }
+    const sources = await findChatSources(ctx, question, { scope, mentions, exclude: instructions === null ? [] : [instructions.pageId] })
+    if (!sources.ok) {
+      await finish('failed', null)
+      return refuse(sources.reason)
     }
     const history = sessionId === null ? [] : await loadChatHistory(ctx, sessionId)
     build = buildChatMessages(
-      { question, instructions: instructions === null ? null : { title: instructions.title, text: instructions.text }, context, history },
+      { question, instructions: instructions === null ? null : { title: instructions.title, text: instructions.text }, context: sources.value, history },
       config.maxInputChars,
     )
   } catch (e) {
@@ -145,7 +141,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   // 턴을 연다 — 대화(첫 턴이면 만든다) · 질문. 그사이 대화가 지워졌으면 404(그 응답은 셈에서 뺀다)
   let turn: Awaited<ReturnType<typeof startChatTurn>>
   try {
-    turn = await startChatTurn(ctx, { sessionId, question, scope, model: sessionModel })
+    turn = await startChatTurn(ctx, { sessionId, question, scope, model: sessionModel, mentions })
   } catch (e) {
     stop.abort()
     await finish('failed', null)
