@@ -29,10 +29,18 @@ export function autofillErrorText(body: unknown, now: Date = new Date()): string
       return '이 행을 읽을 수 없습니다 — 권한이 바뀌었거나 지워졌습니다.'
     case 'empty_answer':
       return 'AI 가 빈 답을 주었습니다 — 다시 시도하세요.'
+    case 'no_options':
+      return '이 속성에 옵션이 없습니다 — AI 는 있는 옵션 중에서만 고릅니다. 옵션을 먼저 만드세요.'
+    case 'no_value':
+      return 'AI 가 이 행에서 채울 값을 찾지 못했습니다 — 칸은 그대로입니다(응답 1회를 썼습니다).'
+    case 'no_match':
+      return 'AI 의 답이 이 속성의 옵션과 맞지 않아 칸을 그대로 두었습니다 — 새 옵션은 만들지 않습니다(응답 1회를 썼습니다).'
+    case 'unparseable':
+      return 'AI 의 답이 숫자 · 날짜 모양이 아니어서 칸을 그대로 두었습니다(응답 1회를 썼습니다).'
     case 'stopped':
       return '멈췄습니다.'
     case 'invalid_config':
-      return '설정이 올바르지 않습니다 — 직접 지시는 1~300자, 번역은 언어를 골라야 합니다.'
+      return '설정이 올바르지 않습니다 — 직접 지시는 1~300자, 번역은 언어를 골라야 하고, 이 속성 유형에서 쓸 수 있는 방식이어야 합니다.'
     case 'locked':
       return '데이터베이스가 잠겨 있습니다 — 잠금을 풀어야 설정을 바꿀 수 있습니다.'
     default:
@@ -148,7 +156,8 @@ export type AutofillStop =
   | { readonly reason: 'limit'; readonly limit: string; readonly resetsAt: string | null }
   | { readonly reason: 'stopped' | 'busy' | 'provider' | 'unavailable' }
 
-export type AutofillProgress = { readonly total: number; readonly filled: number; readonly skipped: number; readonly failed: number }
+/** `noValue` — 실패 가운데 맞는 값이 없어 비워 둔 행(AF-3 · 옵션이 아닌 답 · 모양이 틀린 숫자 · 날짜 · 없음). */
+export type AutofillProgress = { readonly total: number; readonly filled: number; readonly skipped: number; readonly failed: number; readonly noValue?: number }
 
 export type AutofillBulkResult = AutofillProgress & {
   readonly status: 'success' | 'partial' | 'failed'
@@ -214,7 +223,7 @@ export async function runAutofillBulk(
           continue
         }
         if (event.event === 'start' || event.event === 'progress') {
-          last = { total: num(data.total), filled: num(data.filled), skipped: num(data.skipped), failed: num(data.failed) }
+          last = { total: num(data.total), filled: num(data.filled), skipped: num(data.skipped), failed: num(data.failed), noValue: num(data.noValue) }
           onEvent({ kind: 'progress', ...last })
         } else if (event.event === 'row' && typeof data.row === 'object' && data.row !== null) {
           onEvent({ kind: 'row', row: data.row as RowJson })
@@ -230,6 +239,7 @@ export async function runAutofillBulk(
               filled: num(data.filled),
               skipped: num(data.skipped),
               failed: num(data.failed),
+              noValue: num(data.noValue),
               remaining: num(data.remaining),
               stop: stopOf(data.stop),
               remainingResponses: typeof data.remainingResponses === 'number' ? data.remainingResponses : null,
@@ -250,10 +260,18 @@ export async function runAutofillBulk(
     : { kind: 'failed', message: '연결이 끊겼습니다 — 채운 행은 그대로 남습니다.' }
 }
 
-/** 진행의 한 줄 — "3 / 10행 · 채움 2 · 건너뜀 1". */
+/** 진행의 한 줄 — "3 / 10행 · 채움 2 · 건너뜀 1 · 맞는 값 없음 1". 맞는 값 없음(AF-3)은 실패에서 따로 센다. */
 export function progressText(p: AutofillProgress): string {
   const done = p.filled + p.skipped + p.failed
-  return [`${done} / ${p.total}행`, `채움 ${p.filled}`, ...(p.skipped > 0 ? [`건너뜀 ${p.skipped}`] : []), ...(p.failed > 0 ? [`실패 ${p.failed}`] : [])].join(' · ')
+  const none = p.noValue ?? 0
+  const failed = p.failed - none
+  return [
+    `${done} / ${p.total}행`,
+    `채움 ${p.filled}`,
+    ...(p.skipped > 0 ? [`건너뜀 ${p.skipped}`] : []),
+    ...(none > 0 ? [`맞는 값 없음 ${none}`] : []),
+    ...(failed > 0 ? [`실패 ${failed}`] : []),
+  ].join(' · ')
 }
 
 const STOP_TEXT: Readonly<Record<Exclude<AutofillStop['reason'], 'limit'>, string>> = {
@@ -266,12 +284,15 @@ const STOP_TEXT: Readonly<Record<Exclude<AutofillStop['reason'], 'limit'>, strin
 /** 끝의 한 줄 — "3행 채움 · 2행 남음 — 한도 도달. 체험 응답을 모두 썼습니다 …". */
 export function bulkResultText(r: AutofillBulkResult, now: Date = new Date()): string {
   if (r.total === 0) return '채울 행이 없습니다.'
+  const none = r.noValue ?? 0
+  const failed = r.failed - none
   const parts = [`${r.filled}행 채움`]
   if (r.skipped > 0) parts.push(`${r.skipped}행 건너뜀`)
-  if (r.failed > 0) parts.push(`${r.failed}행 실패`)
+  if (none > 0) parts.push(`${none}행 맞는 값 없음`)
+  if (failed > 0) parts.push(`${failed}행 실패`)
   if (r.remaining > 0) parts.push(`${r.remaining}행 남음`)
   const head = parts.join(' · ')
-  if (r.stop === null) return r.failed > 0 ? `${head} — 실패한 행은 다시 채워 보세요.` : `${head} — 끝났습니다.`
+  if (r.stop === null) return failed > 0 ? `${head} — 실패한 행은 다시 채워 보세요.` : `${head} — 끝났습니다.`
   if (r.stop.reason === 'limit') return `${head} — 한도 도달. ${askFailureMessage({ kind: 'limit', limit: r.stop.limit, resetsAt: r.stop.resetsAt }, now)}`
   return `${head} — ${STOP_TEXT[r.stop.reason]}.`
 }

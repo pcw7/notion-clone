@@ -1289,8 +1289,8 @@ export function DatabaseTable(props: {
           ),
         }
       : {}),
-    // AI 자동 채우기(AF-1) — 텍스트 속성에만. 패널은 열 때 받는다. 저장 · 끄기는 서버 렌더를 다시 받는다(컬럼에 설정이 실린다 — 머리의 ✦ · 칸의
-    // 단추) · 모든 행 채우기가 채운 행은 곧바로 갈아 끼운다. 번역의 원본은 제목 · 다른 텍스트 칸
+    // AI 자동 채우기(AF-1 · 선택 · 다중 선택 · 숫자 · 날짜는 AF-3) — 그 타입의 속성에만. 패널은 열 때 받는다. 저장 · 끄기는 서버 렌더를 다시
+    // 받는다(컬럼에 설정이 실린다 — 머리의 ✦ · 칸의 단추) · 모든 행 채우기가 채운 행은 곧바로 갈아 끼운다. 번역의 원본은 제목 · 다른 텍스트 칸
     ...(canAutofillType(column.type)
       ? {
           autofillOn: column.autofill !== undefined,
@@ -1300,6 +1300,7 @@ export function DatabaseTable(props: {
               dataSourceId={dataSourceId}
               propertyId={column.propertyId}
               propertyName={column.name}
+              propertyType={canAutofillType(column.type) ? column.type : 'rich_text'}
               current={column.autofill ?? null}
               sources={columns.flatMap((c) => (c.type === 'rich_text' && c.propertyId !== column.propertyId ? [{ id: c.propertyId, name: c.name }] : []))}
               onSaved={() => {
@@ -2274,6 +2275,26 @@ export function DatabaseTable(props: {
                     ) : (
                       <RollupDisplay cell={cell.value} info={rollups.columns[column.propertyId]} />
                     )
+                  // AI 자동 채우기(AF-1 · 선택 · 다중 선택 · 숫자 · 날짜는 AF-3) — "AI 로 채움" 표(✦) · 설정이 있으면 고칠 수 있는 사람에게 "AI 로
+                  // 채우기" 단추(마우스를 올리면). 그 타입의 셀 칸만 — 다른 칸은 그대로
+                  const autofilled =
+                    cell.kind === 'cell' && canAutofillType(column.type) && (column.autofill !== undefined || row.aiFilled?.includes(column.propertyId) === true) ? (
+                      <AutofillCell
+                        workspaceId={workspaceId}
+                        rowId={row.id}
+                        propertyId={column.propertyId}
+                        propertyName={column.name}
+                        aiFilled={row.aiFilled?.includes(column.propertyId) === true}
+                        canRun={column.autofill !== undefined && access.canEditContent}
+                        hasValue={!isEmptyValue(cell.value)}
+                        onFilled={(next) => putServerRow(next, column.propertyId)}
+                        onError={setError}
+                      >
+                        {content}
+                      </AutofillCell>
+                    ) : (
+                      content
+                    )
                   // 제목 칸은 그 행 페이지의 아이콘을 앞에 단다(8c-3a — 아이콘은 셀이 아니라 행의 것이다 · 없으면 기본 글리프). 편집칸은
                   // 이 자리를 덮으므로(`absolute inset-0`) 고치는 동안에는 보이지 않는다.
                   // 제목 칸에는 그 행 페이지를 여는 "열기"가 선다(8f-1 · 노션의 OPEN) — 마우스를 올리면 보인다. 칸을 고르는 누르기
@@ -2364,9 +2385,10 @@ export function DatabaseTable(props: {
                         />
                       </span>
                     ) : column.type === 'date' && cell.kind === 'cell' ? (
-                      // 날짜 칸의 종(4c-3) — 리마인더가 있으면 늘 · 없으면 고칠 수 있는 사람에게 마우스를 올리면 선다(`reminder-bell.tsx`)
+                      // 날짜 칸의 종(4c-3) — 리마인더가 있으면 늘 · 없으면 고칠 수 있는 사람에게 마우스를 올리면 선다(`reminder-bell.tsx`).
+                      // AI 자동 채우기(AF-3)면 값 옆에 ✦ · "AI 로 채우기"(종 앞)
                       <span className="group/date flex min-w-0 items-center gap-1">
-                        <span className="min-w-0 flex-1 truncate">{content}</span>
+                        <span className="min-w-0 flex-1 truncate">{autofilled}</span>
                         <ReminderBell
                           workspaceId={workspaceId}
                           rowId={row.id}
@@ -2379,23 +2401,8 @@ export function DatabaseTable(props: {
                           onChange={(next) => putReminder(row.id, column.propertyId, next)}
                         />
                       </span>
-                    ) : cell.kind === 'cell' && column.type === 'rich_text' && (column.autofill !== undefined || row.aiFilled?.includes(column.propertyId) === true) ? (
-                      // AI 자동 채우기(AF-1) — "AI 로 채움" 표 · 설정이 있으면 고칠 수 있는 사람에게 "AI 로 채우기" 단추(마우스를 올리면)
-                      <AutofillCell
-                        workspaceId={workspaceId}
-                        rowId={row.id}
-                        propertyId={column.propertyId}
-                        propertyName={column.name}
-                        aiFilled={row.aiFilled?.includes(column.propertyId) === true}
-                        canRun={column.autofill !== undefined && access.canEditContent}
-                        hasValue={!isEmptyValue(cell.value)}
-                        onFilled={(next) => putServerRow(next, column.propertyId)}
-                        onError={setError}
-                      >
-                        {content}
-                      </AutofillCell>
                     ) : (
-                      content
+                      autofilled
                     )
                   return (
                     <td

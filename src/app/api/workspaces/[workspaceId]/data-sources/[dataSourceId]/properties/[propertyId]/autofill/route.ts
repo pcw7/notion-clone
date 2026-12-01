@@ -3,9 +3,9 @@
  * (62번 트랙 AF-1 · F-10-05)
  *
  * 본문 `{ settings: { kind, language?, sourcePropertyId?, instruction? } | null }` — null 이면 끈다. 그 표의 구조를 고칠 수 있는 사람만(다른 속성
- * 설정과 같은 문 — `edit_structure` · 데이터베이스 잠금) · 게스트는 못 한다 · 텍스트 속성만. 저장은 속성 config 의 `ai_autofill` 한 키다(판 올림).
- * 답 `{ ok, autofill, schemaVersion }`. 실패는 다른 속성 명령과 같은 상태(`propertyFailureStatus`) — 모양 · 타입 · 번역의 원본 칸이 틀리면 400
- * `invalid_config`.
+ * 설정과 같은 문 — `edit_structure` · 데이터베이스 잠금) · 게스트는 못 한다 · 텍스트 · 선택 · 다중 선택 · 숫자 · 날짜 속성(AF-3)만. 저장은
+ * 속성 config 의 `ai_autofill` 한 키다(판 올림). 답 `{ ok, autofill, schemaVersion }`. 실패는 다른 속성 명령과 같은 상태(`propertyFailureStatus`)
+ * — 모양 · 타입 · 그 타입에 맞지 않는 종류(`AUTOFILL_KINDS_BY_TYPE` — 선택에 요약 등) · 번역의 원본 칸이 틀리면 400 `invalid_config`.
  *
  * 본문의 `settings.trigger`(AF-2) — `manual`(기본) · `create`(페이지를 만들 때) · `edit`(페이지를 고칠 때). 자동이면 저장한 사람으로 켜진다
  * (다시 저장하면 그 사람으로 다시 켜진다 — 꺼진 까닭이 지워진다).

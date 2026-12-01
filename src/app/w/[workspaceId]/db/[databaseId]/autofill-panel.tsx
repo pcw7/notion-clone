@@ -3,8 +3,10 @@
 /**
  * AI 자동 채우기 설정 · 모든 행 채우기 — 속성 머리 메뉴의 "AI 자동 채우기" (62번 트랙 AF-1 · F-10-05 · 정본 §3.10 [보강 AF-0] ① ② ④)
  *
- * 종류 넷(요약 · 번역 · 핵심 정보 · 직접 지시 — 노션의 Basic) · 번역은 언어 · 원본 칸 · 핵심 정보는 선택 지시 · 직접 지시는 1~300자. 저장하면
- * 서버 렌더를 다시 받는다(컬럼에 설정이 실린다 — 머리의 ✦ · 칸의 단추). 끄기는 설정만 지운다(채운 값은 남는다).
+ * 종류는 속성 타입마다(`AUTOFILL_KINDS_BY_TYPE` — 서버가 같은 표로 거부한다): 텍스트는 넷(요약 · 번역 · 핵심 정보 · 직접 지시 — 노션의
+ * Basic) · 선택 · 다중 선택은 분류 · 직접 지시(있는 옵션만 · 다중은 다섯까지 — AF-3) · 숫자 · 날짜는 핵심 정보 · 직접 지시. 번역은 언어 · 원본
+ * 칸 · 핵심 정보 · 분류는 선택 지시 · 직접 지시는 1~300자. 저장하면 서버 렌더를 다시 받는다(컬럼에 설정이 실린다 — 머리의 ✦ · 칸의 단추).
+ * 끄기는 설정만 지운다(채운 값은 남는다).
  *
  * "모든 행 채우기" — 저장한 설정으로 그 표의 볼 수 있는 행을 서버가 차례로(동시 둘) 채운다. 기본은 빈 칸만(무료 몫을 아낀다). 진행 · 멈추기 ·
  * 끝의 한 줄("N행 채움 · M행 남음 — 한도 도달 …"). 채운 행은 곧바로 표에 선다(`onRow`). 메뉴를 닫으면 멈춘다(일괄은 이 요청 안에서 돈다).
@@ -20,13 +22,15 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AUTOFILL_INSTRUCTION_MAX,
   AUTOFILL_KIND_LABEL,
-  AUTOFILL_KINDS,
+  AUTOFILL_KINDS_BY_TYPE,
   AUTOFILL_LANGUAGES,
   AUTOFILL_TRIGGERS,
   type AutofillKind,
   type AutofillSettings,
   type AutofillTrigger,
+  type AutofillType,
 } from '@/lib/ai/autofill-config'
+import { AUTOFILL_TAGS_MAX } from '@/lib/ai/autofill-answer'
 import {
   autofillQueueText,
   autofillWarningText,
@@ -41,11 +45,37 @@ import {
 import { EDIT_LANGUAGE_LABEL, type EditLanguage } from '@/lib/ai/edit-prompt'
 import type { RowJson } from '@/lib/database/http'
 
-const KIND_HINT: Readonly<Record<AutofillKind, string>> = {
-  summary: '이 행 페이지의 내용을 한두 문장으로 요약합니다.',
-  translate: '고른 칸의 글을 다른 언어로 옮깁니다.',
-  key_info: '날짜 · 담당 · 금액 같은 핵심을 한 줄로 뽑습니다.',
-  custom: '쓴 지시대로 칸을 채웁니다.',
+/** 종류의 설명 — 타입마다 답의 모양이 다르다(AF-3). */
+function kindHint(kind: AutofillKind, type: AutofillType): string {
+  const options = type === 'select' ? '있는 옵션 중 하나만 고릅니다' : `있는 옵션 중 ${AUTOFILL_TAGS_MAX}개까지 고릅니다`
+  switch (kind) {
+    case 'summary':
+      return '이 행 페이지의 내용을 한두 문장으로 요약합니다.'
+    case 'translate':
+      return '고른 칸의 글을 다른 언어로 옮깁니다.'
+    case 'categorize':
+      return `이 행의 내용에 맞는 옵션을 ${options} — 새 옵션은 만들지 않습니다.`
+    case 'key_info':
+      return type === 'number'
+        ? '이 행에서 속성 이름에 맞는 숫자 하나를 뽑습니다(예: 금액 · 수량). 없으면 비워 둡니다.'
+        : type === 'date'
+          ? '이 행에서 속성 이름에 맞는 날짜 하나를 뽑습니다(예: 마감일). 없으면 비워 둡니다.'
+          : '날짜 · 담당 · 금액 같은 핵심을 한 줄로 뽑습니다.'
+    case 'custom':
+      return type === 'select' || type === 'multi_select'
+        ? `쓴 지시대로 ${options} — 새 옵션은 만들지 않습니다.`
+        : type === 'number'
+          ? '쓴 지시대로 숫자 하나를 채웁니다.'
+          : type === 'date'
+            ? '쓴 지시대로 날짜 하나를 채웁니다.'
+            : '쓴 지시대로 칸을 채웁니다.'
+  }
+}
+
+/** 선택 지시 칸의 이름 — 핵심 정보 · 분류(직접 지시는 꼭). */
+const OPTIONAL_INSTRUCTION: Readonly<Partial<Record<AutofillKind, string>>> = {
+  key_info: '무엇을 뽑을까요(선택 — 비우면 핵심 사실)',
+  categorize: '무엇으로 나눌까요(선택 — 비우면 내용에 맞게)',
 }
 
 const TRIGGER_LABEL: Readonly<Record<AutofillTrigger, string>> = {
@@ -68,6 +98,7 @@ export function AutofillPanel({
   dataSourceId,
   propertyId,
   propertyName,
+  propertyType,
   current,
   sources,
   onSaved,
@@ -78,6 +109,8 @@ export function AutofillPanel({
   dataSourceId: string
   propertyId: string
   propertyName: string
+  /** 속성 타입 — 고를 수 있는 종류 · 설명이 달라진다(AF-3). */
+  propertyType: AutofillType
   /** 저장된 설정 — 없으면 꺼져 있다. */
   current: AutofillSettings | null
   /** 번역의 원본으로 고를 수 있는 다른 텍스트 칸(제목은 늘 있다 — 빈 값). */
@@ -88,7 +121,9 @@ export function AutofillPanel({
   onRow: (row: RowJson) => void
   onClose: () => void
 }) {
-  const [kind, setKind] = useState<AutofillKind>(current?.kind ?? 'summary')
+  const kinds = AUTOFILL_KINDS_BY_TYPE[propertyType]
+  const [kind, setKind] = useState<AutofillKind>(current !== null && kinds.includes(current.kind) ? current.kind : kinds[0]!)
+  const choice = propertyType === 'select' || propertyType === 'multi_select'
   const [trigger, setTrigger] = useState<AutofillTrigger>(current?.trigger ?? 'manual')
   const [status, setStatus] = useState<AutofillStatusJson | null>(null)
   const [language, setLanguage] = useState<EditLanguage>(current?.language ?? 'en')
@@ -122,7 +157,7 @@ export function AutofillPanel({
     trigger,
     language: kind === 'translate' ? language : null,
     sourcePropertyId: kind === 'translate' && source !== '' ? source : null,
-    instruction: kind === 'custom' || kind === 'key_info' ? (instruction.trim() === '' ? null : instruction.trim()) : null,
+    instruction: kind === 'custom' || kind === 'key_info' || kind === 'categorize' ? (instruction.trim() === '' ? null : instruction.trim()) : null,
   }
   const invalid = kind === 'custom' && draft.instruction === null
   const dirty =
@@ -152,7 +187,7 @@ export function AutofillPanel({
     setProgress({ total: 0, filled: 0, skipped: 0, failed: 0 })
     const outcome = await runAutofillBulk(workspaceId, { dataSourceId, propertyId, onlyEmpty }, controller.signal, (e) => {
       if (e.kind === 'progress') {
-        setProgress({ total: e.total, filled: e.filled, skipped: e.skipped, failed: e.failed })
+        setProgress({ total: e.total, filled: e.filled, skipped: e.skipped, failed: e.failed, noValue: e.noValue ?? 0 })
         setWaiting(null)
       } else if (e.kind === 'row') onRow(e.row)
       else setWaiting(e.seconds)
@@ -173,12 +208,13 @@ export function AutofillPanel({
       <div className="px-1">
         <p className="text-sm font-medium">✦ AI 자동 채우기 · {propertyName}</p>
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
-          각 행 페이지의 내용(제목 · 속성 · 본문)만 외부 AI 로 보냅니다. 한 행을 채울 때마다 AI 응답 1회를 씁니다.
+          각 행 페이지의 내용(제목 · 속성 · 본문)만 외부 AI 로 보냅니다{choice ? ' — 이 속성의 이름 · 옵션 이름도 함께 보냅니다' : ''}. 한 행을 채울
+          때마다 AI 응답 1회를 씁니다{propertyType === 'rich_text' ? '' : ' — 맞는 값이 없으면 칸을 비워 둬도 응답은 쓰입니다'}.
         </p>
       </div>
 
       <div role="radiogroup" aria-label="채우는 방식" className="grid grid-cols-2 gap-1">
-        {AUTOFILL_KINDS.map((k) => (
+        {kinds.map((k) => (
           <button
             key={k}
             type="button"
@@ -197,7 +233,9 @@ export function AutofillPanel({
           </button>
         ))}
       </div>
-      <p className="px-1 text-xs text-neutral-500 dark:text-neutral-400">{KIND_HINT[kind]}</p>
+      <p className="px-1 text-xs text-neutral-500 dark:text-neutral-400" data-testid="autofill-kind-hint">
+        {kindHint(kind, propertyType)}
+      </p>
 
       {kind === 'translate' && (
         <div className="flex flex-col gap-1 px-1">
@@ -230,16 +268,32 @@ export function AutofillPanel({
         </div>
       )}
 
-      {(kind === 'custom' || kind === 'key_info') && (
+      {(kind === 'custom' || OPTIONAL_INSTRUCTION[kind] !== undefined) && (
         <label className="flex flex-col gap-1 px-1 text-xs text-neutral-600 dark:text-neutral-300">
-          {kind === 'custom' ? '지시' : '무엇을 뽑을까요(선택 — 비우면 핵심 사실)'}
+          {kind === 'custom'
+            ? '지시'
+            : kind === 'key_info' && propertyType !== 'rich_text'
+              ? '무엇을 뽑을까요(선택 — 비우면 속성 이름에 맞는 값)'
+              : OPTIONAL_INSTRUCTION[kind]}
           <textarea
             data-testid="autofill-instruction"
             value={instruction}
             maxLength={AUTOFILL_INSTRUCTION_MAX}
             rows={3}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder={kind === 'custom' ? '예: 고객의 요청을 한 문장으로 정리' : '예: 마감일과 담당자'}
+            placeholder={
+              kind === 'categorize'
+                ? '예: 고객이 겪는 문제의 종류'
+                : kind === 'custom'
+                  ? choice
+                    ? '예: 긴급하면 "높음", 아니면 "보통"'
+                    : '예: 고객의 요청을 한 문장으로 정리'
+                  : propertyType === 'number'
+                    ? '예: 견적 금액(원)'
+                    : propertyType === 'date'
+                      ? '예: 마감일'
+                      : '예: 마감일과 담당자'
+            }
             className={`${FIELD} resize-y`}
           />
           <span className="self-end tabular-nums text-neutral-400">

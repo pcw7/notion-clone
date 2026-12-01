@@ -7,8 +7,11 @@
  *   200 `{ ok, row, remaining, quota }` · 거부 `{ ok: false, error }` — 공급자 없음 503 `ai_unavailable` · 꺼짐 403 `ai_disabled` · 게스트 403
  *   `forbidden` · 볼 수 없는 행 · 없는 속성 404 `not_found` · 못 고침 · 잠김 403 `cannot_edit` · 설정 없음 400 `not_configured` · 보낼 글 없음
  *   400 `not_enough_content` · 틀만으로 넘침 400 `input_too_long` · 모양 400 `invalid_input` · 한도 429 `ai_limit_reached`(+ `limit` · `resetsAt`)
+ *   · 선택에 옵션이 없음 400 `no_options`(AF-3)
  *   — 여기까지는 예약 전이다(세지 않는다). 공급자 실패 503 `ai_busy` / 502 `ai_provider_failed`(그 예약은 `failed` — 셈에서 빠진다 · 칸 그대로) ·
- *   받은 답이 비었다 502 `empty_answer` · 그사이 못 고치게 됨 403 `cannot_edit` · 행이 사라짐 404(둘 다 받은 응답은 셈에 든다).
+ *   받은 답이 비었다 502 `empty_answer` · 그사이 못 고치게 됨 403 `cannot_edit` · 행이 사라짐 404(둘 다 받은 응답은 셈에 든다) · **맞는 값
+ *   없음**(AF-3 — 받은 응답은 셈에 든다 · 칸 그대로 · 채움이 아니다) 422 `no_value`(NONE) / `no_match`(옵션이 아닌 이름만) / `unparseable`(숫자 ·
+ *   날짜의 모양이 틀렸다).
  *
  * `POST /api/workspaces/{id}/ai/autofill/bulk` `{ dataSourceId, propertyId, onlyEmpty? }` — 그 표의 행(템플릿 · 휴지통 빼고 · `order_key` 차례 ·
  * 그 사람이 볼 수 있는 것만 · 1,000행까지). 기본은 **빈 칸만**(`onlyEmpty` 기본 참 — 무료 몫을 아낀다 · 끄면 모두 덮어쓴다). 거부는 한 칸과 같은
@@ -16,9 +19,10 @@
  *
  *   event: start     data: {"runId","total","queued","skipped","truncated"}
  *   event: row       data: {"row"}                                         한 행을 채웠다(화면이 그 행을 갈아 끼운다)
- *   event: progress  data: {"done","total","filled","skipped","failed"}    한 행이 끝날 때마다
+ *   event: progress  data: {"done","total","filled","skipped","failed","noValue"}    한 행이 끝날 때마다(noValue — 실패 가운데 맞는 값이
+ *                                                                                    없어 비워 둔 행 · AF-3)
  *   event: wait      data: {"seconds"}                                     공급자가 바빠(429) 기다린다(행마다 두 번까지)
- *   event: done      data: {"status","total","filled","skipped","failed","remaining","stop"?,"remainingResponses","quota"}
+ *   event: done      data: {"status","total","filled","skipped","failed","noValue","remaining","stop"?,"remainingResponses","quota"}
  *
  * **동시 둘**(`AUTOFILL_CONCURRENCY`) — 한 사람의 일괄이 앱 전체의 하루 상한 · 공급자의 분당 한도를 한꺼번에 먹지 않게. 행마다 예약한다(fillRow).
  * 첫 `ai_limit_reached` 에서 **새 예약을 멈추고**(흐르던 것은 끝낸다) `stop: { reason: 'limit', limit, resetsAt }`. 사람이 멈추면(요청의 신호 ·
@@ -74,6 +78,10 @@ const STATUS: Readonly<Record<string, number>> = {
   not_enough_content: 400,
   input_too_long: 400,
   already_filled: 409,
+  no_options: 400,
+  no_value: 422,
+  no_match: 422,
+  unparseable: 422,
   empty_answer: 502,
   write_failed: 500,
   stopped: 409,
@@ -147,8 +155,13 @@ export async function autofillCellResponse(ctx: SessionContext, raw: unknown, si
       return refuse('stopped')
     case 'write_failed':
       return refuse(outcome.why)
+    case 'no_value':
+      return refuse(noValueError(outcome.why))
   }
 }
+
+/** 맞는 값 없음의 까닭 → 오류 이름(NONE 은 `no_value`). */
+const noValueError = (why: 'none' | 'no_match' | 'unparseable'): string => (why === 'none' ? 'no_value' : why)
 
 // ── 모든 행 ───────────────────────────────────────────────────────────
 
@@ -185,7 +198,8 @@ async function planBulk(
       [propertyId, dataSourceId],
     )
     if (property === null) return 'not_found' as const
-    if (!canAutofillType(property.type) || readAutofillConfig(property.config) === null) return 'not_configured' as const
+    if (!canAutofillType(property.type) || readAutofillConfig(property.config, property.type) === null) return 'not_configured' as const
+    const type = property.type
 
     const rows = await tx.query<{ id: string; cell: unknown }>(
       `SELECT b.id, p.properties_cache -> $2 AS cell
@@ -203,7 +217,7 @@ async function planBulk(
       if (!can(caps, 'view')) continue
       total += 1
       if (!can(caps, 'edit_content') || (await isLocked(tx, row.id))) skipped += 1
-      else if (onlyEmpty && !isEmptyValue(readCell('rich_text', row.cell))) skipped += 1
+      else if (onlyEmpty && !isEmptyValue(readCell(type, row.cell))) skipped += 1
       else queue.push(row.id)
     }
     return { queue, total, skipped, truncated: rows.length > AUTOFILL_BULK_MAX }
@@ -262,12 +276,14 @@ export async function autofillBulkResponse(ctx: SessionContext, raw: unknown, si
       let filled = 0
       let skipped = plan.skipped
       let failed = 0
+      /** 실패 가운데 맞는 값이 없어 비워 둔 행(AF-3) — 공급자는 답했다(잇단 실패에 들지 않는다). */
+      let noValue = 0
       let streak = 0
       // 일꾼(클로저)이 바꾼다 — 선언에서 null 로 좁혀지지 않게 단언으로 둔다
       let stopped = null as StopInfo | null
       let next = 0
       const counts = (): AutofillCounts => ({ total: plan.total, filled, skipped, failed })
-      const progress = () => write('progress', { done: filled + skipped + failed, ...counts() })
+      const progress = () => write('progress', { done: filled + skipped + failed, ...counts(), noValue })
       const env: FillEnv = {
         config,
         clock,
@@ -305,6 +321,11 @@ export async function autofillBulkResponse(ctx: SessionContext, raw: unknown, si
               return
             case 'write_failed':
               failed += 1
+              return progress()
+            case 'no_value':
+              failed += 1
+              noValue += 1
+              streak = 0
               return progress()
             case 'provider': {
               if (outcome.failure.reason !== 'rate_limited') {
@@ -357,6 +378,7 @@ export async function autofillBulkResponse(ctx: SessionContext, raw: unknown, si
         write('done', {
           status,
           ...done,
+          noValue,
           remaining: done.total - done.filled - done.skipped - done.failed,
           ...(stopped === null ? {} : { stop: stopped }),
           remainingResponses: quota?.remaining ?? null,
