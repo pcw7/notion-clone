@@ -311,7 +311,10 @@ describe('②-b 동기화 블록 사본의 연결(embed=1 · SB-3 · 정본 [보
     assert.equal(beforeLock.provider.authorizedScope, 'read-write')
     assert.equal((await setPageLock(owner.ctx, pageId, true)).ok, true)
     await waitFor('잠그면 사본의 연결이 닫힌다', () => beforeLock.closed.length > 0)
-    assert.deepEqual(beforeLock.closed, ['forbidden'])
+    // 닫는 길이 둘이다 — 잠금 신호의 다시 판정(`forbidden`)과, 신호가 닿기 전에 온 첫 동기화의 쓰기 거부(`locked` · 정본 [보강] 잠금 ②).
+    // 붙자마자 클라이언트가 보내는 SyncStep2 가 신호와 경주하므로 어느 쪽이 먼저 닫을지 정해지지 않는다. 화면은 둘 다 읽기 전용으로 다시 연다(`rejectionAction`).
+    assert.equal(beforeLock.closed.length, 1)
+    assert.ok(['forbidden', 'locked'].includes(beforeLock.closed[0]), `잠금으로 닫힌 이유: ${beforeLock.closed[0]}`)
 
     // 볼 수 없게 되면 — "볼 수 없음" 이 먼저다(읽기 전용 사본의 연결도 닫는다)
     const reader = join(t, embedUrl, name, cookieOf(other))
