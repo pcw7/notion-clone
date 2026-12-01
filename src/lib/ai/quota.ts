@@ -13,7 +13,7 @@
  *   · 값 null 은 무제한(엔타이틀먼트의 limit 규칙)
  */
 
-export const AI_FEATURES = ['ask', 'edit', 'translate', 'block', 'chat'] as const
+export const AI_FEATURES = ['ask', 'edit', 'translate', 'block', 'chat', 'autofill'] as const
 export type AiFeature = (typeof AI_FEATURES)[number]
 
 export const isAiFeature = (v: unknown): v is AiFeature => typeof v === 'string' && (AI_FEATURES as readonly string[]).includes(v)

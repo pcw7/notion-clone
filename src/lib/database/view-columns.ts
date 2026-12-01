@@ -20,6 +20,7 @@ import type { FormulaType } from '../formula/values.ts'
 import type { Calculation } from './calculations.ts'
 import { formulaFilterType, isFilterableType } from './filter.ts'
 import type { SubItemDisplay } from './sub-item-scope.ts'
+import type { AutofillSettings } from '../ai/autofill-config.ts'
 
 type ColumnBase = {
   readonly propertyId: string
@@ -46,6 +47,11 @@ type ColumnBase = {
    * 싣는다 — 계산하는 쪽(`calculate.ts`)이 맞지 않으면 빼고, 화면은 그 열의 고를 수 있는 목록으로 다시 고르게 한다.
    */
   readonly calculation?: Calculation | null
+  /**
+   * AI 자동 채우기의 설정(AF-1 · 정본 §3.10 [보강 AF-0] ① · `config.ai_autofill`) — 텍스트 컬럼에 켜져 있을 때만 있다. 머리의 ✦ 표 · 칸의
+   * "AI 로 채우기" · 속성 메뉴의 설정이 읽는다. 켠 사람 · 시각은 싣지 않는다(화면이 쓰지 않는다).
+   */
+  readonly autofill?: AutofillSettings
 }
 
 /** 값이 셀(`page_property_value`)에 있는 컬럼 — 필터 · 정렬 · 셀 편집이 이것만 받는다. */

@@ -40,6 +40,7 @@ const FEATURE_FILL: Readonly<Record<AiFeature, string>> = {
   translate: OPTION_FILL.green,
   block: OPTION_FILL.purple,
   chat: OPTION_FILL.pink,
+  autofill: OPTION_FILL.yellow,
 }
 
 const timeText = (iso: string) => new Date(iso).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })

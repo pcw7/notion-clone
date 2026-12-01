@@ -1,0 +1,122 @@
+/**
+ * AI 자동 채우기의 설정 — 속성 config 의 `ai_autofill` (62번 트랙 AF-1 · F-10-05 · 순수 · 화면과 서버가 같이 쓴다)
+ *
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AF-0] ① ②
+ *
+ * 저장 모양(`property.config.ai_autofill` — 다른 키는 건드리지 않는다):
+ *
+ *   { kind, language?, source_property_id?, instruction?, set_by, set_at }
+ *
+ *   kind               summary · translate · key_info · custom — 노션의 Basic 넷(AI summary · AI translation · AI key info · Custom autofill)
+ *   language           translate 만 — 번역(AI-4)의 일곱 언어(`EDIT_LANGUAGES` 와 같다 — 단위 시험이 지킨다)
+ *   source_property_id translate 만 · 선택 — 번역할 칸(그 표의 제목 · 텍스트 속성 · 자기 말고). 없으면 행의 제목
+ *   instruction        custom 은 1~300자 · key_info 는 선택(무엇을 뽑을지) — 앞뒤 공백 없음(고치기(AI-3)의 직접 지시와 같은 상한)
+ *   set_by · set_at    켠 사람 · 시각(AF-2 의 자동 트리거가 그 사람으로 돈다 — 위임 · 이 조각은 적기만 한다)
+ *
+ * 읽기는 관대하다(`readAutofillConfig` — 모양이 틀리면 없는 것) · 받기는 엄격하다(`parseAutofillSettings`). AF-1 은 텍스트(`rich_text`)
+ * 속성만이다(`canAutofillType`). 이 모듈은 런타임에 다른 모듈을 끌어오지 않는다 — 표의 첫 JS 에 드는 머리 표 · 칸 단추가 쓴다.
+ */
+
+import type { EditLanguage } from './edit-prompt.ts'
+
+export const AUTOFILL_KINDS = ['summary', 'translate', 'key_info', 'custom'] as const
+export type AutofillKind = (typeof AUTOFILL_KINDS)[number]
+
+export const AUTOFILL_KIND_LABEL: Readonly<Record<AutofillKind, string>> = {
+  summary: '요약',
+  translate: '번역',
+  key_info: '핵심 정보',
+  custom: '직접 지시',
+}
+
+/** 번역의 대상 언어 — `edit-prompt.ts` 의 `EDIT_LANGUAGES` 와 같은 목록(여기서 그 모듈을 끌어오지 않으려고 적는다 · 시험이 같음을 본다). */
+export const AUTOFILL_LANGUAGES: readonly EditLanguage[] = ['ko', 'en', 'ja', 'zh', 'es', 'fr', 'de']
+
+/** 지시의 상한 — 고치기(AI-3)의 `EDIT_INSTRUCTION_MAX` 와 같다. */
+export const AUTOFILL_INSTRUCTION_MAX = 300
+
+/** 자동 채우기를 켤 수 있는 속성 타입 — AF-1 은 텍스트만(선택 · 숫자 · 날짜는 AF-3). */
+export const canAutofillType = (type: string): boolean => type === 'rich_text'
+
+/** 사람이 고르는 것 — 화면 · 요청의 모양. */
+export type AutofillSettings = {
+  readonly kind: AutofillKind
+  /** translate 만(아니면 null). */
+  readonly language: EditLanguage | null
+  /** translate 만 · 없으면 행의 제목(null). */
+  readonly sourcePropertyId: string | null
+  /** custom 은 꼭 · key_info 는 선택 · 다른 것은 null. */
+  readonly instruction: string | null
+}
+
+/** 저장된 설정 — 고른 것 + 켠 사람 · 시각. */
+export type AutofillConfig = AutofillSettings & {
+  readonly setBy: string | null
+  readonly setAt: string | null
+}
+
+const isKind = (v: unknown): v is AutofillKind => typeof v === 'string' && (AUTOFILL_KINDS as readonly string[]).includes(v)
+const isLanguage = (v: unknown): v is EditLanguage => typeof v === 'string' && (AUTOFILL_LANGUAGES as readonly string[]).includes(v)
+/** 속성 id 의 모양(nanoid 21 · base62 — `property.ts` `newPropertyId`). 다른 것은 받지 않는다. */
+const isPropertyId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v)
+
+function cleanInstruction(raw: unknown): string | null | 'bad' {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'string') return 'bad'
+  const text = raw.trim()
+  if (text === '') return null
+  return text.length > AUTOFILL_INSTRUCTION_MAX ? 'bad' : text
+}
+
+/**
+ * 받은 설정(요청 · `{ kind, language?, sourcePropertyId?, instruction? }`)을 검사한다 — 종류에 맞지 않는 칸은 버린다(번역이 아닌데 언어 ·
+ * 지시가 필요 없는데 지시). 직접 지시가 비었거나 300자를 넘거나 번역에 언어가 없으면 거부.
+ */
+export function parseAutofillSettings(raw: unknown): { readonly ok: true; readonly value: AutofillSettings } | { readonly ok: false } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false }
+  const b = raw as Record<string, unknown>
+  if (!isKind(b.kind)) return { ok: false }
+  const instruction = cleanInstruction(b.instruction)
+  if (instruction === 'bad') return { ok: false }
+  if (b.kind === 'translate') {
+    if (!isLanguage(b.language)) return { ok: false }
+    const source = b.sourcePropertyId === undefined || b.sourcePropertyId === null ? null : b.sourcePropertyId
+    if (source !== null && !isPropertyId(source)) return { ok: false }
+    return { ok: true, value: { kind: 'translate', language: b.language, sourcePropertyId: source, instruction: null } }
+  }
+  if (b.kind === 'custom' && instruction === null) return { ok: false }
+  return {
+    ok: true,
+    value: { kind: b.kind, language: null, sourcePropertyId: null, instruction: b.kind === 'summary' ? null : instruction },
+  }
+}
+
+/** 속성의 config → 설정. 없거나 모양이 틀리면 null(그 속성은 자동 채우기가 꺼진 것과 같다). */
+export function readAutofillConfig(config: unknown): AutofillConfig | null {
+  if (typeof config !== 'object' || config === null) return null
+  const stored = (config as { ai_autofill?: unknown }).ai_autofill
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return null
+  const s = stored as Record<string, unknown>
+  const parsed = parseAutofillSettings({ kind: s.kind, language: s.language, sourcePropertyId: s.source_property_id, instruction: s.instruction })
+  if (!parsed.ok) return null
+  return {
+    ...parsed.value,
+    setBy: typeof s.set_by === 'string' ? s.set_by : null,
+    setAt: typeof s.set_at === 'string' ? s.set_at : null,
+  }
+}
+
+/** 설정 → 저장 모양(`config.ai_autofill`). */
+export function storedAutofill(settings: AutofillSettings, setBy: string, setAt: string): Record<string, unknown> {
+  return {
+    kind: settings.kind,
+    ...(settings.language === null ? {} : { language: settings.language }),
+    ...(settings.sourcePropertyId === null ? {} : { source_property_id: settings.sourcePropertyId }),
+    ...(settings.instruction === null ? {} : { instruction: settings.instruction }),
+    set_by: setBy,
+    set_at: setAt,
+  }
+}
+
+/** 머리 표의 제목 — "AI 자동 채우기: 요약" 같은 한 줄. */
+export const autofillTitle = (settings: Pick<AutofillSettings, 'kind'>): string => `AI 자동 채우기: ${AUTOFILL_KIND_LABEL[settings.kind]}`

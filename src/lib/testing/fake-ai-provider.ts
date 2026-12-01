@@ -20,6 +20,7 @@
  *              아닌 말. 0.05초마다 한 조각 · 네 조각(진행을 볼 수 있게)
  *   AI 블록    시스템 프롬프트가 AI 블록이면(AI-5) — `Kind:` 와 `<page>` 의 원문 줄로 요약 · 할 일 · 직접 지시의 답(`fakeAiBlockAnswer`).
  *              0.08초마다 한 조각 · 여덟 조각(흐르는 미리보기를 볼 수 있게) · `[echo]` 가 먼저다
+ *   자동 채우기 시스템 프롬프트가 자동 채우기면(AF-1) — `Kind:` 로 칸의 한 줄(`fakeAutofillAnswer`) · 0.06초마다 한 조각 · 네 조각 · `[echo]` 가 먼저다
  *   [429once]  처음 보는 그 요청만 429 + `Retry-After: 1`(같은 요청을 다시 보내면 답한다 — 바쁨 뒤 다시 시도를 볼 때)
  *   그 밖      `가짜 답: <질문>` — 세 조각 + (요청했으면) 사용량 조각 + `[DONE]`
  *
@@ -150,6 +151,24 @@ export function fakeAiBlockAnswer(user: string, system: string): string {
   return lines.slice(0, 3).map((l) => `- 요약: ${l}`).join('\n')
 }
 
+/**
+ * AI 자동 채우기(AF-1)의 답 — 시스템 프롬프트의 `Kind:` 로 짓는다. 요약은 `요약: <제목>`(본문 첫 줄이 있으면 ` / <첫 줄>`) · 핵심 정보는
+ * `핵심: <첫 속성 줄>`(없으면 제목) · 직접 지시는 `지시(<지시>): <제목>` · 번역은 `[EN] <글>` 같은 언어 머리 + `<text>` 의 글.
+ */
+export function fakeAutofillAnswer(user: string, system: string): string {
+  const kind = /^Kind: (\w+)/m.exec(system)?.[1] ?? 'summary'
+  if (kind === 'translate') {
+    const name = /into ([^.\n]+)\. Output only/.exec(system)?.[1] ?? 'English'
+    return `[${TRANSLATE_PREFIX[name] ?? name}] ${/<text>\n([\s\S]*?)\n<\/text>/.exec(user)?.[1] ?? ''}`
+  }
+  const page = /<page>\n([\s\S]*?)\n<\/page>/.exec(user)?.[1] ?? ''
+  const title = /^Title: (.*)$/m.exec(page)?.[1] ?? ''
+  const body = page.split('\nBody:\n')[1]?.split('\n').find((l) => l.trim() !== '' && l !== '…') ?? null
+  if (kind === 'key_info') return `핵심: ${/^Properties:\n- (.*)$/m.exec(page)?.[1] ?? title}`
+  if (kind === 'custom') return `지시(${/<instruction>\n([\s\S]*?)\n<\/instruction>/.exec(user)?.[1] ?? ''}): ${title}`
+  return body === null ? `요약: ${title}` : `요약: ${title} / ${body}`
+}
+
 /** `[429once]` 가 이미 한 번 막은 요청. */
 const refusedOnce = new Set<string>()
 
@@ -244,6 +263,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, record: FakeAiR
     delay = 50
   } else if (prompt.includes('[echo]')) {
     pieces = piecesOf(JSON.stringify(record.body.messages ?? null), 3)
+  } else if (/^You fill one property/.test(systemTextOf(record.body))) {
+    pieces = piecesOf(fakeAutofillAnswer(prompt, systemTextOf(record.body)), 4)
+    delay = 60
   } else if (/^You write the content of an AI block/.test(systemTextOf(record.body))) {
     pieces = piecesOf(fakeAiBlockAnswer(prompt, systemTextOf(record.body)), 8)
     delay = 80

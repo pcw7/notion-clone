@@ -84,7 +84,7 @@ import { filterPrefill } from './filter-prefill.ts'
 import type { FilterNode } from './filter.ts'
 import { planShift } from './dependency-shift.ts'
 import { loadShiftContext } from './dependency-shift-db.ts'
-import { ROW_VIA_API_COLUMNS, viaApiFlagsOf } from './row-origin.ts'
+import { ROW_ORIGIN_COLUMNS, rowOriginOf } from './row-origin.ts'
 
 /** 한 번에 읽는 행 수. 뷰의 "더 보기"는 W8-b 다. */
 export const DEFAULT_ROW_LIMIT = 50
@@ -118,6 +118,8 @@ export type RowSummary = {
   /** "API 로"(AC-4 · `row-origin.ts`) — 만든 · 마지막 편집이 개인 토큰으로 왔으면 참(참일 때만 싣는다). */
   readonly createdViaApi?: true
   readonly lastEditedViaApi?: true
+  /** AI 자동 채우기가 쓴 칸의 속성 id(AF-1 · `filled_by = 'ai'` — 있을 때만 싣는다). 칸의 "AI 로 채움" 표. */
+  readonly aiFilled?: readonly string[]
   /** `block.version` [X-6]. 낙관적 잠금에 쓴다. */
   readonly version: string
   /** 종속 관계로 따라 옮겨진 행 id(TL-5 ⑤) — 쓰기 응답에만 있다. 없으면 옮긴 행이 없다. */
@@ -316,8 +318,11 @@ function prepareCells(
   return prepared
 }
 
-/** 셀을 누가 채웠나(`page_property_value.filled_by`) — 사람 · 자동화(정본 §3.10 [보강] 자동화 엔진 · 버튼 속성 ⑦). */
-export type CellFiller = 'user' | 'automation'
+/**
+ * 셀을 누가 채웠나(`page_property_value.filled_by`) — 사람 · 자동화(정본 §3.10 [보강] 자동화 엔진 · 버튼 속성 ⑦) · AI 자동 채우기(AF-1 ·
+ * [보강 AF-0] ⑤ — 칸의 "AI 로 채움" 표). 사람이 그 칸을 다시 쓰면 `user` 로 돌아온다(그냥 값이다).
+ */
+export type CellFiller = 'user' | 'automation' | 'ai'
 
 async function writeCells(tx: Tx, rowId: string, cells: readonly PreparedCell[], filledBy: CellFiller = 'user'): Promise<void> {
   for (const cell of cells) {
@@ -901,6 +906,7 @@ type RowRow = {
   last_edited_by: string | null
   created_via_api?: boolean
   last_edited_via_api?: boolean
+  ai_filled?: string[] | null
   version: string
 }
 
@@ -927,7 +933,7 @@ function toRowSummary(row: RowRow): RowSummary {
     createdBy: row.created_by,
     lastEditedAt: row.last_edited_at,
     lastEditedBy: row.last_edited_by,
-    ...viaApiFlagsOf(row),
+    ...rowOriginOf(row),
     version: row.version,
   }
 }
@@ -935,7 +941,7 @@ function toRowSummary(row: RowRow): RowSummary {
 export async function readRow(tx: Tx, rowId: string): Promise<RowSummary | null> {
   const row = await tx.queryMaybe<RowRow>(
     `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
-            p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_VIA_API_COLUMNS}
+            p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_ORIGIN_COLUMNS}
        FROM page p JOIN block b ON b.id = p.id
       WHERE p.id = $1`,
     [rowId],
@@ -973,7 +979,7 @@ export async function listRows(
 
     const rows = await tx.query<RowRow>(
       `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
-              p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_VIA_API_COLUMNS}
+              p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_ORIGIN_COLUMNS}
          FROM page p
          JOIN block b ON b.id = p.id
         WHERE p.data_source_id = $1
