@@ -22007,9 +22007,19 @@ async function main() {
       // ④ 지우기 — 한 번 더 묻는다
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/settings?s=workspace.emoji` })
       await waitFor(`!!document.querySelector('${rowOf(`${name}-2`)} [data-testid="emoji-delete"]')`, 15000)
-      await clickSelector(`${rowOf(`${name}-2`)} [data-testid="emoji-delete"]`)
+      // 전체 판에서만 떨어졌다(최근 넷 중 셋 · 홀로는 늘 통과) — 단추가 선 직후의 한 번 누르기가 헛돌 수 있다(하이드레이션 · 덮개). 확인 칸이 설 때까지
+      // 다시 누르고(위의 아이콘 열기와 같은 꼴), 그래도 안 서면 누른 자리에 무엇이 있었는지 남긴다
+      let confirmShown = false
+      for (let tries = 0; tries < 6 && !confirmShown; tries += 1) {
+        await clickSelector(`${rowOf(`${name}-2`)} [data-testid="emoji-delete"]`)
+        confirmShown = await waitFor(`!!document.querySelector('[data-testid="emoji-delete-confirm"]')`, 2000)
+      }
       check('★ 지우기는 한 번 더 묻는다 — 줄은 그대로',
-        (await waitFor(`!!document.querySelector('[data-testid="emoji-delete-confirm"]')`, 3000)) && (await evaluate(`!!document.querySelector('${rowOf(`${name}-2`)}')`)))
+        confirmShown && (await evaluate(`!!document.querySelector('${rowOf(`${name}-2`)}')`)),
+        JSON.stringify(await evaluate(`(() => { const b = document.querySelector('${rowOf(`${name}-2`)} [data-testid="emoji-delete"]'); if (!b) return { button: false };
+          const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return { button: true, disabled: b.disabled, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+            at: at ? at.tagName + (at.dataset?.testid ? '#' + at.dataset.testid : '') : null, confirm: !!document.querySelector('[data-testid="emoji-delete-confirm"]') } })()`)))
       await clickSelector('[data-testid="emoji-delete-confirm"]')
       check('★ 확인하면 줄이 빠진다 · 그림 경로는 404',
         (await waitFor(`!document.querySelector('${rowOf(`${name}-2`)}')`, 8000))
