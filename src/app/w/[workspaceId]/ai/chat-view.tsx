@@ -29,6 +29,10 @@
  * 전체 · 팀스페이스 켜고 끄기 · 페이지 찾아 넣고 빼기 · 칩 × · 10개까지). 고른 것은 대화에 남는다(대화의 속성 — 이어 묻는 중에 바꿀 수 있고
  * 다음 턴부터다 · 오늘의 범위와 같다). 지금 볼 수 없게 된 출처는 서버가 그 턴에서 빼고 알려 준다 — 한 줄로 말하고 고른 것에서 뺀다(다시 열 때도).
  * 이전 대화 · 찾은 대화의 행에 "출처 N개".
+ *
+ * FI-1(정본 [보강 FI-0] · F-10-16) — 입력 위의 📎 · 입력 칸에 끌어 놓기로 파일을 붙인다(고르자마자 올린다 — 서버가 그때 한 번 읽는다). 칩은 올리는
+ * 중 · 붙음(이름 · 크기) · 읽지 못함(까닭) · ×. 보내면 붙은 것이 그 질문 밑의 칩이 되고 답의 출처 `[n] 📎 이름` 을 누르면 그 구절을 편다(페이지
+ * 링크 없음 · 주인만 읽는다).
  */
 
 import { useRouter } from 'next/navigation'
@@ -39,19 +43,25 @@ import { AI_ASK_DISABLED, AI_ASK_UNAVAILABLE, remainingText } from '@/lib/ai/ask
 import {
   CHAT_PIN_LIMIT_NOTE,
   chatFailureMessage,
+  chatFileUploadMessage,
   chatSavePageMessage,
   chatScopeDroppedNote,
+  readChatFilePassage,
+  removeChatFile,
   saveChatAnswerPage,
   searchChats,
   sendChatFeedback,
   sendChatPin,
   sourceChipText,
   streamChat,
+  uploadChatFile,
   type ChatFailure,
 } from '@/lib/ai/chat-client'
 import type { AiModelChoices } from '@/lib/ai/model-setting'
 import {
   CHAT_DEFAULT_TITLE,
+  CHAT_FILE_ACCEPT,
+  CHAT_FILES_PER_MESSAGE,
   CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
   CHAT_SEARCH_LIMIT,
@@ -61,10 +71,12 @@ import {
   chatSourceHref,
   citationParts,
   highlightParts,
+  isFileSource,
   isGrounded,
   normalizeChatSearch,
   splitPinned,
   viewableScopePicks,
+  type ChatAttachmentView,
   type ChatFeedback,
   type ChatMessageView,
   type ChatScope,
@@ -74,6 +86,7 @@ import {
   type ChatSessionView,
   type ChatSourceView,
 } from '@/lib/ai/chat-shared'
+import { DraftFileChips, FilePassage, MessageFileChips, type DraftFile, type FilePassageView } from './file-chips'
 import { PagePicker, type PickedPage } from './page-picker'
 import { ScopePicker } from './scope-picker'
 
@@ -126,7 +139,10 @@ export function ChatView({
   initialQuestion = null,
   teamspaces = [],
   teamspaceScopeAllowed = false,
+  initialDrafts = [],
 }: {
+  /** 보내지 않은 파일(FI-1 · 하루 안의 초안) — 다시 불러도 입력창에 남는다. */
+  initialDrafts?: readonly ChatAttachmentView[]
   workspaceId: string
   entry: ChatEntry
   initialSessions: ChatSessionSummary[]
@@ -185,6 +201,14 @@ export function ChatView({
   const [savePicking, setSavePicking] = useState(false)
   const [saveBusy, setSaveBusy] = useState(false)
   const [saveNote, setSaveNote] = useState<string | null>(null)
+  /** 붙인 파일(FI-1) — 입력창의 칩(올리는 중 · 붙음 · 읽지 못함) · 끌어 오는 중 · 펼친 파일 구절. */
+  const [drafts, setDrafts] = useState<DraftFile[]>(() =>
+    initialDrafts.map((a) => ({ key: a.id, name: a.name, bytes: a.bytes, state: 'ready' as const, attachment: a })),
+  )
+  const [dragging, setDragging] = useState(false)
+  const [passage, setPassage] = useState<FilePassageView | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const uploading = drafts.some((d) => d.state === 'uploading')
   const router = useRouter()
   const stopRef = useRef<AbortController | null>(null)
   const rootRef = useRef<HTMLElement>(null)
@@ -259,23 +283,36 @@ export function ChatView({
   /** 한 턴을 보낸다 — `fromSearch` 는 검색 창에서 온 첫 질문(QA-2 — 찾은 것이 없으면 서버가 부르지 않는다). */
   const send = async (raw: string = input, fromSearch = false) => {
     const text = raw.trim()
-    if (text === '' || streaming || !ready) return
+    if (text === '' || streaming || !ready || uploading) return
     setFailure(null)
     setNotice(null)
     setFootnote(null)
     setScopeNotice(null)
     setPicking(false)
+    setPassage(null)
     const stamp = Date.now()
     const userId = `pending-user-${stamp}`
     const answerId = `pending-ai-${stamp}`
     const turnMentions = mentions
+    // 붙인 파일(FI-1) — 붙은 것만 보낸다(읽지 못한 칩은 보내지 않는다 · 보내면 칩을 비운다)
+    const turnDrafts = drafts
+    const turnFiles = drafts.flatMap((d) => (d.state === 'ready' ? [d.attachment] : []))
     setMessages((m) => [
       ...m,
-      { id: userId, role: 'user', content: text, status: null, sources: [], mentions: turnMentions.map((p) => ({ pageId: p.id, title: p.title, viewable: true })) },
+      {
+        id: userId,
+        role: 'user',
+        content: text,
+        status: null,
+        sources: [],
+        mentions: turnMentions.map((p) => ({ pageId: p.id, title: p.title, viewable: true })),
+        attachments: turnFiles,
+      },
       { id: answerId, role: 'assistant', content: '', status: null, sources: [], feedback: null },
     ])
     setInput('')
     setMentions([])
+    setDrafts([])
     setMentionPicking(false)
     setStreaming(true)
     const stop = new AbortController()
@@ -287,6 +324,7 @@ export function ChatView({
     const withMentions = {
       ...(turnMentions.length === 0 ? {} : { mentions: turnMentions.map((p) => p.id) }),
       ...(fromSearch ? { fromSearch: true } : {}),
+      ...(turnFiles.length === 0 ? {} : { attachments: turnFiles.map((f) => f.id) }),
     }
     const outcome = await streamChat(
       workspaceId,
@@ -337,10 +375,11 @@ export function ChatView({
       return
     }
     if (!openedTurn) {
-      // 서버는 아무것도 적지 않았다 — 질문 · `@` 페이지를 입력창에 되돌린다
+      // 서버는 아무것도 적지 않았다 — 질문 · `@` 페이지 · 붙인 파일을 입력창에 되돌린다
       setMessages((m) => m.filter((x) => x.id !== userId && x.id !== answerId))
       setInput(text)
       setMentions(turnMentions)
+      setDrafts(turnDrafts)
       if (outcome.kind === 'failed') setFailure(outcome.failure)
       return
     }
@@ -484,6 +523,65 @@ export function ChatView({
   const changeScope = (next: ChatScopePick[]) => {
     setScopePicks(next)
     setScopeNotice(null)
+  }
+
+  /**
+   * 파일을 붙인다(FI-1 · 📎 · 끌어 놓기) — 고르자마자 올린다(서버가 그때 한 번 읽는다). 한 질문에 넷까지(올리는 중 · 붙은 것을 센다 — 넘는 것은
+   * 까닭과 함께 칩으로 남는다). 읽지 못하면 칩이 까닭을 보인다(보내지 않는다).
+   */
+  const addFiles = (list: readonly File[]) => {
+    if (!ready || streaming || list.length === 0) return
+    let room = CHAT_FILES_PER_MESSAGE - drafts.filter((d) => d.state !== 'failed').length
+    const stamp = Date.now()
+    const added: DraftFile[] = list.map((file, i): DraftFile => {
+      const key = `file-${stamp}-${i}`
+      if (room <= 0) return { key, name: file.name, bytes: file.size, state: 'failed', message: `한 질문에 파일은 ${CHAT_FILES_PER_MESSAGE}개까지 붙입니다.` }
+      room -= 1
+      return { key, name: file.name, bytes: file.size, state: 'uploading' }
+    })
+    setDrafts((d) => [...d, ...added])
+    list.forEach((file, i) => {
+      const key = added[i]!.key
+      if (added[i]!.state !== 'uploading') return
+      void uploadChatFile(workspaceId, file).then((res) => {
+        setDrafts((d) =>
+          d.map((x) =>
+            x.key !== key
+              ? x
+              : res.ok
+                ? { key, name: res.attachment.name, bytes: res.attachment.bytes, state: 'ready', attachment: res.attachment }
+                : { key, name: x.name, bytes: x.bytes, state: 'failed', message: chatFileUploadMessage(res.error) },
+          ),
+        )
+      })
+    })
+  }
+
+  /** 칩을 뺀다 — 붙은 것은 서버에서도 지운다(실패해도 하루 뒤 지워진다). */
+  const removeDraft = (d: DraftFile) => {
+    setDrafts((list) => list.filter((x) => x.key !== d.key))
+    if (d.state === 'ready') void removeChatFile(workspaceId, d.attachment.id)
+  }
+
+  /** 파일 출처의 구절을 편다(FI-1) — 같은 것을 다시 누르면 닫는다. 주인만 읽는다(서버가 다시 본다). */
+  const openPassage = (messageId: string, s: { readonly n: number; readonly attachmentId: string; readonly title: string; readonly at: number }) => {
+    const key = `${messageId}:${s.n}`
+    if (passage?.key === key) {
+      setPassage(null)
+      return
+    }
+    setPassage({ key, n: s.n, title: s.title, state: 'loading' })
+    void readChatFilePassage(workspaceId, s.attachmentId, s.at).then((got) =>
+      setPassage((p) =>
+        p?.key !== key
+          ? p
+          : got === 'gone'
+            ? { ...p, state: 'gone' }
+            : got === null
+              ? { ...p, state: 'failed' }
+              : { ...p, state: 'ready', excerpt: got.excerpt, more: got.more },
+      ),
+    )
   }
 
   /** `@` 페이지를 더한다(셋까지 · 겹치면 하나). */
@@ -748,6 +846,7 @@ export function ChatView({
                         )}
                       </div>
                     )}
+                    {(m.attachments?.length ?? 0) > 0 && <MessageFileChips files={m.attachments!} />}
                   </li>
                 )
               }
@@ -775,7 +874,21 @@ export function ChatView({
                     ) : (
                       // 글 안의 인용(QA-2) — 그 구절의 블록으로 · 지금 볼 수 없는 출처는 글로(링크 없이)
                       citationParts(m.content, m.sources).map((p, i) =>
-                        p.kind === 'cite' && p.source.viewable ? (
+                        p.kind === 'cite' && p.source.viewable && isFileSource(p.source) ? (
+                          // 파일의 인용(FI-1) — 페이지 링크가 없다 · 누르면 그 구절
+                          <button
+                            key={i}
+                            type="button"
+                            data-testid="ai-chat-cite"
+                            data-n={p.source.n}
+                            data-attachment-id={p.source.attachmentId}
+                            title={p.source.title}
+                            className="rounded px-0.5 font-medium text-blue-700 hover:bg-blue-50 hover:underline dark:text-blue-300 dark:hover:bg-blue-950"
+                            onClick={() => openPassage(m.id, p.source as { n: number; attachmentId: string; title: string; at: number })}
+                          >
+                            {p.text}
+                          </button>
+                        ) : p.kind === 'cite' && p.source.viewable && !isFileSource(p.source) ? (
                           <Link
                             key={i}
                             href={chatSourceHref(workspaceId, p.source)}
@@ -801,7 +914,28 @@ export function ChatView({
                       )}
                       {m.sources.length > 0 && <span className={NOTE}>{grounded || !settledAnswer ? '출처' : '찾아본 페이지'}</span>}
                       {m.sources.map((s) =>
-                        s.viewable ? (
+                        isFileSource(s) ? (
+                          // 파일의 출처(FI-1) — 칩을 누르면 그 구절(지운 파일이면 링크 없이)
+                          s.viewable ? (
+                            <button
+                              key={s.n}
+                              type="button"
+                              data-testid="ai-chat-file-source"
+                              data-attachment-id={s.attachmentId}
+                              data-cited={s.cited ? 'true' : 'false'}
+                              aria-expanded={passage?.key === `${m.id}:${s.n}`}
+                              title={s.title}
+                              className={`${CHIP} hover:bg-neutral-100 dark:hover:bg-neutral-800 ${s.cited ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300' : 'border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400'}`}
+                              onClick={() => openPassage(m.id, s)}
+                            >
+                              [{s.n}] 📎 {s.title}
+                            </button>
+                          ) : (
+                            <span key={s.n} data-testid="ai-chat-source-gone" className="rounded border border-dashed border-neutral-300 px-1.5 py-0.5 text-xs text-neutral-400 dark:border-neutral-700">
+                              [{s.n}] 지운 파일
+                            </span>
+                          )
+                        ) : s.viewable ? (
                           <Link
                             key={s.n}
                             href={chatSourceHref(workspaceId, s)}
@@ -821,6 +955,7 @@ export function ChatView({
                       )}
                     </div>
                   )}
+                  {passage !== null && passage.key.startsWith(`${m.id}:`) && <FilePassage view={passage} onClose={() => setPassage(null)} />}
                   {m.status !== null && (
                     <div className="flex flex-wrap items-center gap-2">
                       {typeof m.model === 'string' && !empty && (
@@ -916,8 +1051,29 @@ export function ChatView({
           </ol>
         </div>
 
-        {/* 입력 — 범위(출처 여러 개 — QA-4: 워크스페이스 전체 · 팀스페이스 · 페이지(하위 포함)) · `@` 페이지(QA-1) · 질문 · 보내기 / 멈추기 */}
-        <div className="border-t border-neutral-200 px-4 py-3 dark:border-neutral-800">
+        {/* 입력 — 범위(출처 여러 개 — QA-4: 워크스페이스 전체 · 팀스페이스 · 페이지(하위 포함)) · `@` 페이지(QA-1) · 파일(FI-1 — 📎 · 끌어 놓기) ·
+            질문 · 보내기 / 멈추기 */}
+        <div
+          data-testid="ai-chat-dropzone"
+          data-dragging={dragging ? 'true' : undefined}
+          className={`border-t px-4 py-3 ${dragging ? 'border-blue-400 bg-blue-50 dark:border-blue-600 dark:bg-blue-950/40' : 'border-neutral-200 dark:border-neutral-800'}`}
+          onDragOver={(e) => {
+            if (!ready || streaming || !e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'copy'
+            setDragging(true)
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+            setDragging(false)
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            setDragging(false)
+            addFiles([...e.dataTransfer.files])
+          }}
+        >
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             <div className="flex flex-wrap items-center gap-1 text-xs">
               <span className="text-neutral-500">범위</span>
@@ -965,6 +1121,29 @@ export function ChatView({
               >
                 @ 페이지
               </button>
+              <button
+                type="button"
+                data-testid="ai-chat-file-add"
+                disabled={streaming || !ready}
+                title={`파일을 붙입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX · 한 질문에 ${CHAT_FILES_PER_MESSAGE}개까지 · 끌어다 놓아도 됩니다`}
+                className="rounded px-2 py-0.5 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <span aria-hidden>📎</span> 파일
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept={CHAT_FILE_ACCEPT}
+                data-testid="ai-chat-file-input"
+                aria-label="붙일 파일 고르기"
+                className="hidden"
+                onChange={(e) => {
+                  addFiles([...(e.target.files ?? [])])
+                  e.target.value = ''
+                }}
+              />
               {models !== null && (
                 <label className="ml-auto flex min-w-0 items-center gap-1">
                   <span className="shrink-0 text-neutral-500">모델</span>
@@ -1029,6 +1208,7 @@ export function ChatView({
                 ))}
               </div>
             )}
+            <DraftFileChips drafts={drafts} disabled={streaming} onRemove={removeDraft} />
             {failure !== null && (
               <p data-testid="ai-chat-error" role="alert" className="text-sm text-red-600 dark:text-red-400">
                 {chatFailureMessage(failure)}
@@ -1058,7 +1238,14 @@ export function ChatView({
                   멈추기
                 </button>
               ) : (
-                <button type="button" data-testid="ai-chat-send" className={PRIMARY} disabled={!ready || input.trim() === ''} onClick={() => void send()}>
+                <button
+                  type="button"
+                  data-testid="ai-chat-send"
+                  className={PRIMARY}
+                  disabled={!ready || input.trim() === '' || uploading}
+                  title={uploading ? '파일을 올리는 중입니다' : undefined}
+                  onClick={() => void send()}
+                >
                   보내기
                 </button>
               )}

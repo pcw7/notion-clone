@@ -67,7 +67,12 @@ function findEnd(view: DataView): number {
   return -1
 }
 
-export function readZip(data: Uint8Array, limits: ZipLimits = DEFAULT_ZIP_LIMITS): ZipReadResult {
+export type ZipReadOptions = {
+  /** 주면 이 경로(정규화 뒤)만 읽는다 — 나머지는 풀지 않고 · 돌려주지 않고 · `skipped` 에도 없고 · 크기 상한에도 세지 않는다. */
+  readonly select?: (path: string) => boolean
+}
+
+export function readZip(data: Uint8Array, limits: ZipLimits = DEFAULT_ZIP_LIMITS, options: ZipReadOptions = {}): ZipReadResult {
   if (data.byteLength < END_RECORD) return { ok: false, reason: 'not_zip' }
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   const end = findEnd(view)
@@ -101,8 +106,12 @@ export function readZip(data: Uint8Array, limits: ZipLimits = DEFAULT_ZIP_LIMITS
     const local = view.getUint32(at + 42, true)
     if (at + 46 + nameLength > end) return { ok: false, reason: 'not_zip' }
     const name = decodeName(data.subarray(at + 46, at + 46 + nameLength), (flags & FLAG_UTF8) !== 0)
-    headers.push({ path: name.replace(/\\/g, '/'), flags, method, crc, packed, size, local })
-    declared += size
+    const path = name.replace(/\\/g, '/')
+    // select 가 있으면 고른 항목만 센다 — 고르지 않은 항목은 풀지도 · 돌려주지도 · 적지도 않는다.
+    if (!options.select || options.select(path)) {
+      headers.push({ path, flags, method, crc, packed, size, local })
+      declared += size
+    }
     at += 46 + nameLength + extraLength + commentLength
   }
   if (declared > limits.maxTotalBytes) return { ok: false, reason: 'too_large' }

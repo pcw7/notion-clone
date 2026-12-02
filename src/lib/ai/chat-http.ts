@@ -3,7 +3,11 @@
  *
  * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · ④ · ⑥ · [보강 QA-0] ③ ⑤ ⑦ · [QA-4]
  *
- * `POST /api/workspaces/{id}/ai/chat` 의 몸이다 — 본문 `{ sessionId?, message, scope?, model?, mentions? }`(범위 `{kind:'workspace'}` 기본 |
+ * 붙인 파일(FI-1 · 정본 [보강 FI-0]) — 본문 `attachments`(올려 둔 초안 id · 넷까지)는 예약 **전에** 그 사람의 초안인지(아니면 404
+ * `attachment_not_found`) · 대화의 스물을 넘지 않는지(409 `chat_files_full`) 본다. 이번에 붙인 것 + 그 대화의 것(넷까지)이 출처가 되고 질문을 적을
+ * 때 초안이 그 질문에 묶인다. 출처 `[n]` 은 파일이면 `{ n, attachmentId, title, at, cited }`.
+ *
+ * `POST /api/workspaces/{id}/ai/chat` 의 몸이다 — 본문 `{ sessionId?, message, scope?, model?, mentions?, attachments? }`(범위 `{kind:'workspace'}` 기본 |
  * `{kind:'teamspace', teamspaceId}` | `{kind:'page', pageId}`(하위 포함) | `{kind:'sources', pageIds, teamspaceIds}`(QA-4 — 10개까지 · 둘
  * 이상) · `@` 페이지 셋까지(QA-1) · 모델은 AI-7 — 없으면 대화의 것 · null 은 자동). 라우트는 세션만 풀고 이것을 부른다(시험이 같은 길을 Next
  * 없이 부른다). 검색 창의 "AI 에게 묻기"(Q&A)도 이 길이다 — 워크스페이스 범위의 새 대화 첫 턴.
@@ -37,6 +41,7 @@
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { buildChatMessages, groundingRequired, hasGrounding, parseChatBody, type ChatBuild } from './chat-prompt.ts'
+import { checkChatTurnFiles, loadChatTurnFiles } from './chat-files.ts'
 import { chatNoSourcesAnswer, markCited, type ChatMessageStatus, type ChatScope } from './chat-shared.ts'
 import { findChatSources, findOwnChatSession, finishChatTurn, loadChatHistory, readChatInstructions, startChatTurn } from './chat-store.ts'
 import type { AiCompleteOptions } from './complete-http.ts'
@@ -81,7 +86,14 @@ function sseOf(events: readonly (readonly [string, unknown])[]): Response {
  */
 async function noSourcesResponse(
   ctx: SessionContext,
-  turn: { readonly sessionId: string | null; readonly question: string; readonly scope: ChatScope; readonly model: string | null; readonly mentions: readonly string[] },
+  turn: {
+    readonly sessionId: string | null
+    readonly question: string
+    readonly scope: ChatScope
+    readonly model: string | null
+    readonly mentions: readonly string[]
+    readonly attachments: readonly string[]
+  },
   reservationId: string,
   now: Date,
   dropped: ChatDropped | null,
@@ -105,7 +117,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
 
   const parsed = parseChatBody(body, config.maxInputChars)
   if (!parsed.ok) return refuse(parsed.error)
-  const { sessionId, question, scope, model, mentions } = parsed.value
+  const { sessionId, question, scope, model, mentions, attachments } = parsed.value
   const strict = groundingRequired(parsed.value)
 
   // 이어 가는 대화 — 그 사람의 것만(남의 것은 없는 것과 같다 · 예약 전). 게스트는 게이트가 `forbidden` 으로 말한다
@@ -114,6 +126,12 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     const own = await findOwnChatSession(ctx, sessionId)
     if (own === null) return refuse('not_found')
     storedModel = own.model
+  }
+  // 붙인 파일(FI-1 · 정본 [보강 FI-0] ② ⑦) — 그 사람의 보내지 않은 초안이어야 하고(404 `attachment_not_found`) 대화의 스물을 넘지 않아야 한다
+  // (409 `chat_files_full`) · 예약 전(셈에 들지 않는다)
+  if (attachments.length > 0 && canUseAi(ctx)) {
+    const checked = await checkChatTurnFiles(ctx, sessionId, attachments)
+    if (!checked.ok) return refuse(checked.reason)
   }
 
   // 모델(AI-7) — 본문의 것(null = 자동 · 허용 밖이면 400 model_not_allowed) · 없으면 대화의 것(회수됐으면 기본으로)
@@ -165,14 +183,18 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     }
     turnScope = sources.value.scope
     dropped = droppedOf(sources.value.dropped)
-    // 빈 결과(QA-2) — 근거가 꼭 있어야 하는 턴이 찾은 것이 없으면 부르지 않는다. 예약을 먼저 닫는다(셈에서 빠진다 — 적다가 실패해도)
-    if (strict && !hasGrounding(sources.value)) {
+    // 붙인 파일(FI-1) — 이번에 붙인 것 → 그 대화의 것(낱말이 걸린 것 → 최근 것) · 넷까지 · 올릴 때 읽은 글(공급자 · 응답 없이)
+    const files = await loadChatTurnFiles(ctx, sessionId, attachments, sources.value.terms)
+    const context = { ...sources.value, files: files.map((f) => ({ attachmentId: f.attachmentId, name: f.name, text: f.text })) }
+    // 빈 결과(QA-2) — 근거가 꼭 있어야 하는 턴이 찾은 것이 없으면 부르지 않는다(붙인 파일도 근거다 — FI-0 ⑦). 예약을 먼저 닫는다(셈에서 빠진다 —
+    // 적다가 실패해도)
+    if (strict && !hasGrounding(context)) {
       await finish('failed', null)
-      return await noSourcesResponse(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions }, reservationId, clock(), dropped)
+      return await noSourcesResponse(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions, attachments }, reservationId, clock(), dropped)
     }
     const history = sessionId === null ? [] : await loadChatHistory(ctx, sessionId)
     build = buildChatMessages(
-      { question, instructions: instructions === null ? null : { title: instructions.title, text: instructions.text }, context: sources.value, history },
+      { question, instructions: instructions === null ? null : { title: instructions.title, text: instructions.text }, context, history },
       config.maxInputChars,
     )
   } catch (e) {
@@ -203,7 +225,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   // 턴을 연다 — 대화(첫 턴이면 만든다) · 질문. 그사이 대화가 지워졌으면 404(그 응답은 셈에서 뺀다)
   let turn: Awaited<ReturnType<typeof startChatTurn>>
   try {
-    turn = await startChatTurn(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions })
+    turn = await startChatTurn(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions, attachments })
   } catch (e) {
     stop.abort()
     await finish('failed', null)

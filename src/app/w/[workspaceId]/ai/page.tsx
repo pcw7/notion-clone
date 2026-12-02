@@ -15,6 +15,7 @@
 import type { Metadata } from 'next'
 
 import { AI_ASK_FORBIDDEN } from '@/lib/ai/ask-client'
+import { listChatFiles } from '@/lib/ai/chat-files'
 import { aiInstructionsViewFor, chatScopePageOf, getChatSession, listChatSessions } from '@/lib/ai/chat-store'
 import { viewableScopePicks, type ChatScopePick } from '@/lib/ai/chat-shared'
 import { readAiConfig } from '@/lib/ai/config'
@@ -50,7 +51,7 @@ export default async function AiChatPage({ params, searchParams }: PageProps<'/w
   const pageParam = one(query.page)
   // 검색 창에서 물은 글(QA-1) — 대화를 열지 않았을 때만 새 대화의 첫 턴으로(질문의 상한은 서버가 다시 본다)
   const askParam = sessionParam === null ? one(query.q)?.trim() || null : null
-  const [sessions, opened, scopePage, instructions, models, teamspaces, teamspaceScopeAllowed] = await Promise.all([
+  const [sessions, opened, scopePage, instructions, models, teamspaces, teamspaceScopeAllowed, drafts] = await Promise.all([
     listChatSessions(ctx),
     sessionParam === null ? null : getChatSession(ctx, sessionParam),
     pageParam === null ? null : chatScopePageOf(ctx, pageParam),
@@ -60,6 +61,8 @@ export default async function AiChatPage({ params, searchParams }: PageProps<'/w
     // 범위 고르개의 팀스페이스(QA-1) — 내가 멤버인 것 · 검색의 팀스페이스 필터와 같은 권리(표시 전용 — 한 턴이 다시 본다)
     listMyTeamspaces(ctx),
     entitlement(ctx.workspaceId, 'search.teamspace_filter'),
+    // 보내지 않은 파일(FI-1 · 하루 안의 초안) — 다시 불러도 입력창에 남는다
+    listChatFiles(ctx, null),
   ])
 
   // 범위 — `?q=` 는 워크스페이스 전체(QA-0 ②) · `?page=` 가 이긴다 · 아니면 연 대화의 범위에서 지금 볼 수 있는 출처(그 페이지를 볼 수 있을
@@ -84,6 +87,7 @@ export default async function AiChatPage({ params, searchParams }: PageProps<'/w
       initialScopeDropped={dropped}
       instructions={{ title: instructions?.title ?? null, state: instructions?.state ?? 'none' }}
       models={models}
+      initialDrafts={drafts ?? []}
     />
   )
 }

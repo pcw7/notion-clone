@@ -15,10 +15,10 @@
 import { MAX_RICH_TEXT_RUNS, type RichTextRun } from '../contracts/rich-text.ts'
 import { aiAnswerBlocks } from '../editor/ai-insert.ts'
 import type { EditorBlock } from '../editor/document.ts'
-import { chatSourceHref, citationParts, type ChatSource } from './chat-shared.ts'
+import { chatSourceHref, citationParts, type ChatSourcePage } from './chat-shared.ts'
 
-/** 답의 출처 하나 — 저장된 번호 · 페이지 · 블록 + 저장하는 순간 그 사람이 볼 수 있는가. */
-export type ChatPageSource = Pick<ChatSource, 'n' | 'pageId' | 'blockId'> & { readonly viewable: boolean }
+/** 답의 출처 하나 — 저장된 번호 · 페이지 · 블록 + 저장하는 순간 그 사람이 볼 수 있는가(파일의 출처는 부르는 쪽이 뺐다 — FI-1). */
+export type ChatPageSource = Pick<ChatSourcePage, 'n' | 'pageId' | 'blockId'> & { readonly viewable: boolean }
 
 export type ChatAnswerPage = {
   readonly blocks: EditorBlock[]

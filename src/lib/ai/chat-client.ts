@@ -10,9 +10,13 @@
 
 import { askFailureMessage, askFailureOf, type AskFailure } from './ask-client.ts'
 import {
+  CHAT_FILE_DRAFTS_MAX,
+  CHAT_FILE_MAX_BYTES,
+  CHAT_FILES_PER_CHAT,
   CHAT_PIN_MAX,
   CHAT_SCOPE_SOURCES_MAX,
   readChatSources,
+  type ChatAttachmentView,
   type ChatFeedback,
   type ChatScope,
   type ChatSearchHit,
@@ -33,6 +37,8 @@ export type ChatTurnRequest = {
   readonly model?: string | null
   readonly mentions?: readonly string[]
   readonly fromSearch?: boolean
+  /** 이번 질문에 붙이는 파일(FI-1) — 올려 둔 초안의 id · 넷까지. */
+  readonly attachments?: readonly string[]
 }
 
 /**
@@ -52,8 +58,16 @@ export type ChatOpened = {
 export const chatScopeDroppedNote = (n: number, turn: boolean): string =>
   turn ? `고른 출처 중 ${n}개를 지금 볼 수 없어 이번 답에서 뺐습니다.` : `고른 출처 중 ${n}개를 지금 볼 수 없어 범위에서 뺐습니다.`
 
-/** 채팅의 실패 — AI-2 의 것 + 허용 밖의 모델(AI-7 · 400 `model_not_allowed`) + 팀스페이스 범위의 요금제(QA-1 · 403 `plan_required`). */
-export type ChatFailure = AskFailure | { readonly kind: 'model_not_allowed' } | { readonly kind: 'plan_required' }
+/**
+ * 채팅의 실패 — AI-2 의 것 + 허용 밖의 모델(AI-7 · 400 `model_not_allowed`) + 팀스페이스 범위의 요금제(QA-1 · 403 `plan_required`) + 붙인 파일이
+ * 없다(FI-1 · 404 `attachment_not_found`) · 대화의 파일이 스물(FI-1 · 409 `chat_files_full`).
+ */
+export type ChatFailure =
+  | AskFailure
+  | { readonly kind: 'model_not_allowed' }
+  | { readonly kind: 'plan_required' }
+  | { readonly kind: 'attachment_not_found' }
+  | { readonly kind: 'chat_files_full' }
 
 /** 팀스페이스 범위의 요금제 말(검색 필터의 것과 같은 권리 — QA-0 ⑤). */
 export const CHAT_TEAMSPACE_PLAN_NOTE = '팀스페이스 범위는 Plus · Business · Enterprise 요금제에서 씁니다.'
@@ -81,14 +95,128 @@ export function chatFailureOf(body: unknown): ChatFailure {
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
   if (b.error === 'model_not_allowed') return { kind: 'model_not_allowed' }
   if (b.error === 'plan_required') return { kind: 'plan_required' }
+  if (b.error === 'attachment_not_found') return { kind: 'attachment_not_found' }
+  if (b.error === 'chat_files_full') return { kind: 'chat_files_full' }
   return askFailureOf(body)
 }
 
-/** 실패의 말 — 모델이 허용 밖 · 팀스페이스 범위의 요금제면 그 말 · 나머지는 AI-2 의 것. */
+/** 실패의 말 — 모델이 허용 밖 · 팀스페이스 범위의 요금제 · 붙인 파일(FI-1)이면 그 말 · 나머지는 AI-2 의 것. */
 export function chatFailureMessage(f: ChatFailure): string {
   if (f.kind === 'model_not_allowed') return '그 모델은 이 워크스페이스에서 쓸 수 없습니다 — 다른 모델을 고르세요.'
   if (f.kind === 'plan_required') return `${CHAT_TEAMSPACE_PLAN_NOTE} 범위를 바꿔 다시 물어 보세요.`
+  if (f.kind === 'attachment_not_found') return '붙인 파일을 찾을 수 없습니다 — 지웠거나 하루가 지났습니다. 빼고 다시 올려 주세요.'
+  if (f.kind === 'chat_files_full') return `이 대화에는 파일을 ${CHAT_FILES_PER_CHAT}개까지 붙입니다 — 새 대화에서 물어 보세요.`
   return askFailureMessage(f)
+}
+
+// ── 붙인 파일(FI-1 · 정본 [보강 FI-0]) ─────────────────────────────────
+
+/** 파일 올리기의 거부(`…/ai/chat/attachments` 의 오류) · 연결 실패는 `failed`. */
+export type ChatFileUploadError =
+  | 'forbidden'
+  | 'invalid_body'
+  | 'empty_file'
+  | 'too_large'
+  | 'too_many_files'
+  | 'unsupported_type'
+  | 'legacy_office'
+  | 'content_mismatch'
+  | 'encrypted'
+  | 'corrupt'
+  | 'empty'
+  | 'too_large_unzipped'
+  | 'failed'
+
+const UPLOAD_ERRORS: readonly ChatFileUploadError[] = [
+  'forbidden',
+  'invalid_body',
+  'empty_file',
+  'too_large',
+  'too_many_files',
+  'unsupported_type',
+  'legacy_office',
+  'content_mismatch',
+  'encrypted',
+  'corrupt',
+  'empty',
+  'too_large_unzipped',
+]
+
+/** 파일을 읽지 못한(올리지 못한) 까닭의 말 — 칩이 그대로 보인다(조용히 빈 글로 가지 않는다 · FI-0 ⑨). */
+export function chatFileUploadMessage(error: ChatFileUploadError): string {
+  switch (error) {
+    case 'unsupported_type':
+      return '읽을 수 없는 형식입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX 를 올릴 수 있습니다(PDF · 그림은 아직).'
+    case 'legacy_office':
+      return '예전 Office 형식(.doc · .xls · .ppt)은 읽지 못합니다 — .docx · .xlsx · .pptx 로 저장해 다시 올려 주세요.'
+    case 'content_mismatch':
+      return '파일 내용이 확장자와 맞지 않습니다 — 다른 형식의 파일이거나 이름만 바뀌었습니다.'
+    case 'encrypted':
+      return '암호가 걸린 파일은 읽지 못합니다 — 암호를 풀고 다시 올려 주세요.'
+    case 'corrupt':
+      return '파일이 손상되어 읽지 못했습니다.'
+    case 'empty':
+      return '파일에 읽을 글이 없습니다(스캔한 그림 · 빈 문서).'
+    case 'empty_file':
+      return '빈 파일입니다.'
+    case 'too_large':
+      return `파일이 너무 큽니다 — ${CHAT_FILE_MAX_BYTES / 1024 / 1024}MB 까지 올릴 수 있습니다.`
+    case 'too_large_unzipped':
+      return '파일의 내용이 너무 큽니다 — 나눠서 올려 주세요.'
+    case 'too_many_files':
+      return `보내지 않은 파일이 ${CHAT_FILE_DRAFTS_MAX}개입니다 — 몇 개를 빼고 다시 올려 주세요.`
+    case 'forbidden':
+      return 'AI 를 쓸 수 없어 파일을 올릴 수 없습니다.'
+    default:
+      return '파일을 올리지 못했습니다.'
+  }
+}
+
+/** 파일 하나를 올린다(FI-1) — 20 MiB 를 넘으면 보내지 않는다(서버가 다시 본다). 던지지 않는다. */
+export async function uploadChatFile(
+  workspaceId: string,
+  file: File,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ readonly ok: true; readonly attachment: ChatAttachmentView } | { readonly ok: false; readonly error: ChatFileUploadError }> {
+  if (file.size > CHAT_FILE_MAX_BYTES) return { ok: false, error: 'too_large' }
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/attachments`, { method: 'POST', body: form })
+    const body = (await res.json().catch(() => null)) as { attachment?: ChatAttachmentView; error?: unknown } | null
+    if (res.ok && body?.attachment !== undefined) return { ok: true, attachment: body.attachment }
+    return { ok: false, error: UPLOAD_ERRORS.find((e) => e === body?.error) ?? 'failed' }
+  } catch {
+    return { ok: false, error: 'failed' }
+  }
+}
+
+/** 붙인 파일 하나를 지운다(FI-1) — 지웠거나 이미 없으면 true. 던지지 않는다. */
+export async function removeChatFile(workspaceId: string, attachmentId: string, fetchImpl: FetchLike = fetch): Promise<boolean> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/attachments/${attachmentId}`, { method: 'DELETE' })
+    return res.ok || res.status === 404
+  } catch {
+    return false
+  }
+}
+
+/** 파일 출처의 구절(FI-1) — `at` 자리부터. 파일이 없으면 `gone` · 연결 실패면 null. 던지지 않는다. */
+export async function readChatFilePassage(
+  workspaceId: string,
+  attachmentId: string,
+  at: number,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ readonly excerpt: string; readonly more: boolean; readonly name: string } | 'gone' | null> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/attachments/${attachmentId}?at=${at}`, {})
+    if (res.status === 404) return 'gone'
+    const body = (await res.json().catch(() => null)) as { excerpt?: unknown; more?: unknown; attachment?: { name?: unknown } } | null
+    if (!res.ok || typeof body?.excerpt !== 'string') return null
+    return { excerpt: body.excerpt, more: body.more === true, name: typeof body.attachment?.name === 'string' ? body.attachment.name : '' }
+  } catch {
+    return null
+  }
 }
 
 /**
