@@ -1,14 +1,23 @@
 /**
- * AI 채팅 — 화면 쪽: 한 턴의 스트림 읽기 · 피드백 보내기 (AI-6 · QA-1 · F-10-17 · F-10-06 · 브라우저 · DB 없음)
+ * AI 채팅 — 화면 쪽: 한 턴의 스트림 읽기 · 피드백 보내기 · 대화 찾기 · 고정 · 답을 페이지로 (AI-6 · QA-1 · QA-3 · F-10-17 · F-10-06 · 브라우저 ·
+ * DB 없음)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ⑤ ⑥
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ⑤ ⑥ · [QA-3]
  *
  * `POST …/ai/chat` 의 SSE(`session` → `delta`… → `done` | `error` — `chat-http.ts` 머리말)를 읽는다. 거부(JSON) · 실패의 말은 AI-2 의
  * 것을 그대로 쓴다(`askFailureOf` · `askFailureMessage`). 던지지 않는다.
  */
 
 import { askFailureMessage, askFailureOf, type AskFailure } from './ask-client.ts'
-import { readChatSources, type ChatFeedback, type ChatScope, type ChatSource } from './chat-shared.ts'
+import {
+  CHAT_PIN_MAX,
+  readChatSources,
+  type ChatFeedback,
+  type ChatScope,
+  type ChatSearchHit,
+  type ChatSessionSummary,
+  type ChatSource,
+} from './chat-shared.ts'
 import type { AiQuotaView } from './quota.ts'
 import { createSseParser } from './sse.ts'
 
@@ -85,6 +94,83 @@ export async function sendChatFeedback(
     return body?.feedback === 'up' || body?.feedback === 'down' ? body.feedback : body?.feedback === null ? null : undefined
   } catch {
     return undefined
+  }
+}
+
+/** 대화 찾기(QA-3) — 제목 · 메시지 글 · 그 사람의 것만. 실패면 null(화면이 말한다). 던지지 않는다. */
+export async function searchChats(workspaceId: string, q: string, signal?: AbortSignal, fetchImpl: FetchLike = fetch): Promise<ChatSearchHit[] | null> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/sessions?q=${encodeURIComponent(q)}`, { signal })
+    if (!res.ok) return null
+    const body = (await res.json().catch(() => null)) as { sessions?: ChatSearchHit[] } | null
+    return Array.isArray(body?.sessions) ? body.sessions : null
+  } catch {
+    return null
+  }
+}
+
+/** 고정 · 풀기(QA-3) — 고친 대화 · 상한(`pin_limit`) · 그 밖의 실패. 던지지 않는다. */
+export async function sendChatPin(
+  workspaceId: string,
+  sessionId: string,
+  pinned: boolean,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ readonly ok: true; readonly session: ChatSessionSummary } | { readonly ok: false; readonly error: 'pin_limit' | 'not_found' | 'failed' }> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/sessions/${sessionId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pinned }),
+    })
+    const body = (await res.json().catch(() => null)) as { session?: ChatSessionSummary } | null
+    if (res.ok && body?.session !== undefined) return { ok: true, session: body.session }
+    return { ok: false, error: res.status === 409 ? 'pin_limit' : res.status === 404 ? 'not_found' : 'failed' }
+  } catch {
+    return { ok: false, error: 'failed' }
+  }
+}
+
+/** 고정 상한의 말(QA-3). */
+export const CHAT_PIN_LIMIT_NOTE = `고정은 ${CHAT_PIN_MAX}개까지입니다 — 다른 대화의 고정을 풀고 다시 하세요.`
+
+/** "페이지로 저장" 의 거부(QA-3 — `messages/{id}/page` 의 오류) · 연결 실패는 `failed`. */
+export type ChatSavePageError = 'forbidden' | 'invalid_input' | 'not_found' | 'parent_not_found' | 'cannot_create' | 'too_deep' | 'failed'
+
+/** 답을 새 페이지로 저장한다(QA-3) — 부모 null 은 개인 페이지 최상위. 던지지 않는다. */
+export async function saveChatAnswerPage(
+  workspaceId: string,
+  messageId: string,
+  parentPageId: string | null,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ readonly ok: true; readonly pageId: string } | { readonly ok: false; readonly error: ChatSavePageError }> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/messages/${messageId}/page`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ parentPageId }),
+    })
+    const body = (await res.json().catch(() => null)) as { pageId?: unknown; error?: unknown } | null
+    if (res.ok && typeof body?.pageId === 'string') return { ok: true, pageId: body.pageId }
+    const known: readonly ChatSavePageError[] = ['forbidden', 'invalid_input', 'not_found', 'parent_not_found', 'cannot_create', 'too_deep']
+    return { ok: false, error: known.find((e) => e === body?.error) ?? 'failed' }
+  } catch {
+    return { ok: false, error: 'failed' }
+  }
+}
+
+/** "페이지로 저장" 이 거부된 까닭의 말. */
+export function chatSavePageMessage(error: ChatSavePageError): string {
+  switch (error) {
+    case 'cannot_create':
+      return '그 페이지 아래에 만들 권한이 없습니다 — 다른 페이지를 고르세요.'
+    case 'parent_not_found':
+      return '그 페이지를 찾을 수 없습니다 — 휴지통에 있거나 볼 수 없습니다.'
+    case 'too_deep':
+      return '그 페이지 아래로는 더 깊이 만들 수 없습니다.'
+    case 'not_found':
+      return '그 답이 없습니다 — 대화가 지워졌습니다.'
+    default:
+      return '페이지로 저장하지 못했습니다.'
   }
 }
 
