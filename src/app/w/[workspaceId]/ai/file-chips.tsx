@@ -8,11 +8,30 @@
  * 초안 칩은 올리는 중 · 붙음(이름 · 크기 · 잘렸으면 표지) · **읽지 못함(까닭을 글로 — 조용히 빼지 않는다)** 셋이고 × 로 뺀다. 구절 판은 파일 출처
  * 칩 · 답 글 안의 `[n]` 을 누르면 그 구절(주인만 읽는다 · 지운 파일이면 그 말)을 보인다 — 파일에는 페이지 링크가 없다. PDF 면 그 구절의 쪽
  * (`p. 3` — FI-2)을 머리에 단다.
+ *
+ * 그림(FI-3) — 붙은 칩 · 질문 밑의 칩은 📎 대신 썸네일(주인만 받는 주소 — `chatImageUrl` · 공개 주소가 아니다) · 그림 출처의 판은 구절 대신
+ * 그 그림(받지 못하면 "지워졌습니다").
  */
 
-import { chatFilePageLabel, fileSizeText, type ChatAttachmentView } from '@/lib/ai/chat-shared'
+import { useState } from 'react'
+
+import { chatFilePageLabel, chatImageUrl, fileSizeText, isChatImageFormat, type ChatAttachmentView } from '@/lib/ai/chat-shared'
 
 const CHIP = 'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-xs'
+const THUMB = 'h-8 w-8 shrink-0 rounded border border-neutral-200 bg-neutral-100 object-cover dark:border-neutral-700 dark:bg-neutral-800'
+
+/** 칩의 머리 — 그림이면 썸네일(이름은 옆에 있다 — 꾸밈 그림), 아니면 📎. */
+function FileMark({ workspaceId, attachment, testId }: { workspaceId: string; attachment: ChatAttachmentView | null; testId: string }) {
+  if (attachment !== null && isChatImageFormat(attachment.format)) {
+    // eslint-disable-next-line @next/next/no-img-element -- 주인만 받는 API 의 바이트다(이미지 최적화 경로를 거치지 않는다 · no-store)
+    return <img data-testid={testId} src={chatImageUrl(workspaceId, attachment.id)} alt="" className={THUMB} />
+  }
+  return (
+    <span aria-hidden className="shrink-0">
+      📎
+    </span>
+  )
+}
 
 /** 입력창의 파일 하나 — 올리는 중 · 붙음 · 읽지 못함(까닭). `key` 는 화면 안의 이름표. */
 export type DraftFile =
@@ -20,8 +39,18 @@ export type DraftFile =
   | { readonly key: string; readonly name: string; readonly bytes: number; readonly state: 'ready'; readonly attachment: ChatAttachmentView }
   | { readonly key: string; readonly name: string; readonly bytes: number; readonly state: 'failed'; readonly message: string }
 
-/** 입력창 위의 파일 칩들(FI-1) — 이름 · 크기 · 상태 · ×. */
-export function DraftFileChips({ drafts, disabled, onRemove }: { drafts: readonly DraftFile[]; disabled: boolean; onRemove: (d: DraftFile) => void }) {
+/** 입력창 위의 파일 칩들(FI-1) — 이름 · 크기 · 상태 · × · 붙은 그림은 썸네일(FI-3). */
+export function DraftFileChips({
+  workspaceId,
+  drafts,
+  disabled,
+  onRemove,
+}: {
+  workspaceId: string
+  drafts: readonly DraftFile[]
+  disabled: boolean
+  onRemove: (d: DraftFile) => void
+}) {
   if (drafts.length === 0) return null
   return (
     <ul data-testid="ai-chat-files" aria-label="붙인 파일" className="flex flex-wrap items-start gap-1">
@@ -38,9 +67,7 @@ export function DraftFileChips({ drafts, disabled, onRemove }: { drafts: readonl
           }`}
         >
           <span className="flex min-w-0 max-w-full items-center gap-1">
-            <span aria-hidden className="shrink-0">
-              📎
-            </span>
+            <FileMark workspaceId={workspaceId} attachment={d.state === 'ready' ? d.attachment : null} testId="ai-chat-file-thumb" />
             <span data-testid="ai-chat-file-name" className="min-w-0 max-w-[12rem] truncate" title={d.name}>
               {d.name}
             </span>
@@ -73,20 +100,21 @@ export function DraftFileChips({ drafts, disabled, onRemove }: { drafts: readonl
   )
 }
 
-/** 질문 밑의 파일 칩(FI-1) — 그 질문과 함께 붙인 것(이름 · 크기). */
-export function MessageFileChips({ files }: { files: readonly ChatAttachmentView[] }) {
+/** 질문 밑의 파일 칩(FI-1) — 그 질문과 함께 붙인 것(이름 · 크기 · 그림은 썸네일 — FI-3). */
+export function MessageFileChips({ workspaceId, files }: { workspaceId: string; files: readonly ChatAttachmentView[] }) {
   if (files.length === 0) return null
   return (
-    <div className="flex flex-wrap justify-end gap-1">
+    <div className="flex max-w-full flex-wrap justify-end gap-1">
       {files.map((f) => (
         <span
           key={f.id}
           data-testid="ai-chat-message-file"
           data-attachment-id={f.id}
+          data-format={f.format}
           title={f.name}
           className={`${CHIP} border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400`}
         >
-          <span aria-hidden>📎</span>
+          <FileMark workspaceId={workspaceId} attachment={f} testId="ai-chat-message-file-thumb" />
           <span className="min-w-0 max-w-[12rem] truncate">{f.name}</span>
           <span className="shrink-0 text-neutral-400">{fileSizeText(f.bytes)}</span>
         </span>
@@ -106,22 +134,28 @@ export type FilePassageView = {
   readonly state: 'loading' | 'ready' | 'gone' | 'failed'
   readonly excerpt?: string
   readonly more?: boolean
+  /** 그림의 출처(FI-3) — 구절 대신 보일 그림의 주소(주인만 받는다). */
+  readonly image?: string
 }
 
-/** 파일 출처의 구절 판(FI-1) — 출처 칩 · `[n]` 을 누르면 열린다. */
+/** 파일 출처의 구절 판(FI-1) — 출처 칩 · `[n]` 을 누르면 열린다. 그림의 출처(FI-3)면 그 그림. */
 export function FilePassage({ view, onClose }: { view: FilePassageView; onClose: () => void }) {
+  // 그림을 받지 못했다(그사이 지웠다 — 주소가 404)
+  const [broken, setBroken] = useState<string | null>(null)
+  const gone = view.state === 'gone' || (view.image !== undefined && broken === view.image)
   return (
     <div
       data-testid="ai-chat-file-passage"
       data-n={view.n}
-      data-state={view.state}
+      data-state={gone ? 'gone' : view.state}
+      data-image={view.image === undefined ? undefined : 'true'}
       role="region"
-      aria-label={`[${view.n}] ${view.title}${view.page === undefined ? '' : ` ${chatFilePageLabel(view.page)}`} 의 구절`}
+      aria-label={`[${view.n}] ${view.title}${view.page === undefined ? '' : ` ${chatFilePageLabel(view.page)}`} 의 ${view.image === undefined ? '구절' : '그림'}`}
       className="flex max-w-full flex-col gap-1 self-start rounded-md border border-neutral-200 bg-neutral-50 p-2 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
     >
       <div className="flex min-w-0 items-center gap-1">
         <span className="min-w-0 flex-1 truncate font-medium">
-          [{view.n}] 📎 {view.title}
+          [{view.n}] {view.image === undefined ? '📎' : '🖼'} {view.title}
         </span>
         {view.page !== undefined && (
           <span data-testid="ai-chat-file-passage-page" className="shrink-0 text-neutral-500 dark:text-neutral-400">
@@ -133,9 +167,19 @@ export function FilePassage({ view, onClose }: { view: FilePassageView; onClose:
         </button>
       </div>
       {view.state === 'loading' && <span className="text-neutral-500">읽는 중…</span>}
-      {view.state === 'gone' && <span className="text-neutral-500">이 파일은 지워졌습니다.</span>}
+      {gone && <span className="text-neutral-500">이 파일은 지워졌습니다.</span>}
       {view.state === 'failed' && <span className="text-red-600 dark:text-red-400">구절을 읽지 못했습니다.</span>}
-      {view.state === 'ready' && (
+      {view.state === 'ready' && view.image !== undefined && !gone && (
+        // eslint-disable-next-line @next/next/no-img-element -- 주인만 받는 API 의 바이트다(이미지 최적화 경로를 거치지 않는다 · no-store)
+        <img
+          data-testid="ai-chat-file-passage-image"
+          src={view.image}
+          alt={view.title}
+          className="max-h-60 max-w-full self-start rounded object-contain"
+          onError={() => setBroken(view.image ?? null)}
+        />
+      )}
+      {view.state === 'ready' && view.image === undefined && (
         <p data-testid="ai-chat-file-passage-text" className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words">
           {view.excerpt}
           {view.more ? '\n…' : ''}

@@ -6525,8 +6525,49 @@ try {
       await client.query(insertFile, file({ name: '스캔 아님.pdf', format: 'pdf', content: '[페이지 1]\n3분기 매출은 12% 늘었다' }))
       await client.query('ROLLBACK TO SAVEPOINT file_pdf')
       ok('★ PDF 형식의 붙인 파일 정상 삽입(0172)')
-      await rejectsBy('★ 모르는 형식 png(그림은 FI-3 · 0172)', insertFile, file({ format: 'png' }), 'ck_ai_chat_attachment_format')
+      await rejectsBy('★ 모르는 형식 svg(그림은 래스터 넷만 · 0173)', insertFile, file({ format: 'svg' }), 'ck_ai_chat_attachment_format')
       await rejectsBy('대문자 형식 PDF(0172)', insertFile, file({ format: 'PDF' }), 'ck_ai_chat_attachment_format')
+
+      // 그림(0173 · FI-3 · §3.10 [FI-3]) — 그림 형식은 바이트만(글 없음 · 잘림 없음) · 글 형식은 글만 · 바이트는 1 ~ 2.5 MiB · bytes 칸과 같다 ·
+      // 머리가 그 형식의 것
+      for (const name of ['ck_ai_chat_attachment_kind', 'ck_ai_chat_attachment_image']) {
+        const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = $1 AND conrelid = 'ai_chat_attachment'::regclass`, [name])).rowCount
+        if (has === 1) ok(`${name} 이 있다(0173)`)
+        else fail(`${name} 이 ai_chat_attachment 에 없다(0173)`)
+      }
+      const insertImage = `INSERT INTO ai_chat_attachment (id, workspace_id, user_id, name, format, bytes, content, truncated, image)
+                           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+      const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      const HEADS = {
+        png: PNG_HEAD,
+        jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+        gif: Buffer.from('GIF89a', 'latin1'),
+        webp: Buffer.concat([Buffer.from('RIFF', 'latin1'), Buffer.alloc(4), Buffer.from('WEBPVP8 ', 'latin1')]),
+      }
+      const picture = (over = {}) => {
+        const f = { name: '그림.png', format: 'png', content: null, truncated: false, image: Buffer.concat([PNG_HEAD, Buffer.alloc(24)]), ...over }
+        return [randomUUID(), wsId, userId, f.name, f.format, f.bytes ?? f.image?.length ?? 1, f.content, f.truncated, f.image]
+      }
+      await client.query('SAVEPOINT file_image')
+      for (const [format, head] of Object.entries(HEADS)) await client.query(insertImage, picture({ format, image: Buffer.concat([head, Buffer.alloc(16)]) }))
+      await client.query(insertImage, picture({ image: Buffer.concat([PNG_HEAD, Buffer.alloc(2621440 - 8)]) }))
+      const imageChars = (await client.query(`SELECT count(*)::int AS n FROM ai_chat_attachment WHERE workspace_id = $1 AND user_id = $2 AND image IS NOT NULL AND chars IS NULL`, [wsId, userId])).rows[0].n
+      await client.query('ROLLBACK TO SAVEPOINT file_image')
+      if (imageChars === 5) ok('★ 그림 넷(png · jpeg · gif · webp)과 2.5 MiB 꼭 맞는 그림 정상 삽입 — 바이트만 · 글자 수는 NULL(0173)')
+      else fail(`그림 정상 삽입이 ${imageChars}개 — 5 여야 한다(0173)`)
+      await rejectsBy('★ 그림 형식인데 바이트가 없고 글만 있다(0173)', insertImage, picture({ content: '그림 설명', image: null, bytes: 10 }), 'ck_ai_chat_attachment_kind')
+      await rejectsBy('★ 그림 형식에 글과 바이트가 함께(0173)', insertImage, picture({ content: '그림 설명' }), 'ck_ai_chat_attachment_kind')
+      await rejectsBy('그림이 잘렸다고 적힌다(그림에는 잘림이 없다 · 0173)', insertImage, picture({ truncated: true }), 'ck_ai_chat_attachment_kind')
+      await rejectsBy('★ 글 형식(docx)에 그림 바이트를 둔다 — 원본 바이트는 그림만(FI-0 ① · 0173)', insertImage,
+        picture({ name: '보고서.docx', format: 'docx', content: '3분기 매출', image: Buffer.from('PK\u0003\u0004', 'latin1') }), 'ck_ai_chat_attachment_kind', 'ck_ai_chat_attachment_image')
+      await rejectsBy('★ 글 형식에 글이 없다(content NULL · 0173)', insertImage, picture({ name: '빈.txt', format: 'text', image: null, bytes: 10 }), 'ck_ai_chat_attachment_kind')
+      await rejectsBy('★ 2.5 MiB 를 넘는 그림(0173)', insertImage, picture({ image: Buffer.concat([PNG_HEAD, Buffer.alloc(2621441 - 8)]) }), 'ck_ai_chat_attachment_image')
+      await rejectsBy('★ 바이트 수 칸이 실제 바이트와 다르다(0173)', insertImage, picture({ bytes: 9999 }), 'ck_ai_chat_attachment_image')
+      await rejectsBy('★ png 라는데 머리가 JPEG 다(0173)', insertImage, picture({ image: Buffer.concat([HEADS.jpeg, Buffer.alloc(16)]) }), 'ck_ai_chat_attachment_image')
+      await rejectsBy('★ png 라는데 SVG 의 글이다(0173)', insertImage, picture({ image: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>') }),
+        'ck_ai_chat_attachment_image')
+      await rejectsBy('webp 라는데 RIFF 다음이 WEBP 가 아니다(WAV · 0173)', insertImage,
+        picture({ format: 'webp', image: Buffer.concat([Buffer.from('RIFF', 'latin1'), Buffer.alloc(4), Buffer.from('WAVEfmt ', 'latin1')]) }), 'ck_ai_chat_attachment_image')
       await rejectsBy('★ 0바이트 파일(0171)', insertFile, file({ bytes: 0 }), 'ck_ai_chat_attachment_bytes')
       await rejectsBy('★ 20 MiB 를 넘는 파일(0171)', insertFile, file({ bytes: 20971521 }), 'ck_ai_chat_attachment_bytes')
       await rejectsBy('빈 이름(0171)', insertFile, file({ name: '' }), 'ck_ai_chat_attachment_name')

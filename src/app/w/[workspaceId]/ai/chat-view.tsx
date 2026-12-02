@@ -33,6 +33,10 @@
  * FI-1(정본 [보강 FI-0] · F-10-16) — 입력 위의 📎 · 입력 칸에 끌어 놓기로 파일을 붙인다(고르자마자 올린다 — 서버가 그때 한 번 읽는다). 칩은 올리는
  * 중 · 붙음(이름 · 크기) · 읽지 못함(까닭) · ×. 보내면 붙은 것이 그 질문 밑의 칩이 되고 답의 출처 `[n] 📎 이름` 을 누르면 그 구절을 편다(페이지
  * 링크 없음 · 주인만 읽는다). PDF(FI-2)의 출처는 그 구절의 쪽(`p. 3`)을 칩 · 구절 판 · 인용의 제목에 단다.
+ *
+ * FI-3(정본 [FI-3]) — 그림도 📎 · 끌어 놓기 · **입력 칸에 붙여넣기**(클립보드의 그림)로 붙인다. 붙은 그림의 칩 · 질문 밑의 칩은 썸네일(주인만
+ * 받는 주소) · 답의 출처는 `[n] 🖼 이름` 이고 누르면 그 그림을 편다. 그림을 읽는 모델이 없거나 SVG · 움직이는 그림 · 2.5 MB 초과면 칩이 까닭을
+ * 보인다(서버가 정한다).
  */
 
 import { useRouter } from 'next/navigation'
@@ -46,6 +50,7 @@ import {
   chatFileUploadMessage,
   chatSavePageMessage,
   chatScopeDroppedNote,
+  pastedFileName,
   readChatFilePassage,
   removeChatFile,
   saveChatAnswerPage,
@@ -66,6 +71,7 @@ import {
   CHAT_QUESTION_MAX,
   CHAT_SEARCH_LIMIT,
   chatFilePageLabel,
+  chatImageUrl,
   chatScopeBadge,
   chatScopeItems,
   chatScopeOfPicks,
@@ -564,14 +570,19 @@ export function ChatView({
     if (d.state === 'ready') void removeChatFile(workspaceId, d.attachment.id)
   }
 
-  /** 파일 출처의 구절을 편다(FI-1) — 같은 것을 다시 누르면 닫는다. 주인만 읽는다(서버가 다시 본다). */
+  /** 파일 출처의 구절을 편다(FI-1) — 같은 것을 다시 누르면 닫는다. 주인만 읽는다(서버가 다시 본다). 그림의 출처(FI-3)면 그 그림. */
   const openPassage = (
     messageId: string,
-    s: { readonly n: number; readonly attachmentId: string; readonly title: string; readonly at: number; readonly page?: number },
+    s: { readonly n: number; readonly attachmentId: string; readonly title: string; readonly at: number; readonly page?: number; readonly image?: true },
   ) => {
     const key = `${messageId}:${s.n}`
     if (passage?.key === key) {
       setPassage(null)
+      return
+    }
+    if (s.image === true) {
+      // 그림 — 구절이 없다 · 주인만 받는 주소를 그대로(받지 못하면 판이 "지워졌습니다")
+      setPassage({ key, n: s.n, title: s.title, state: 'ready', image: chatImageUrl(workspaceId, s.attachmentId) })
       return
     }
     setPassage({ key, n: s.n, title: s.title, ...(s.page === undefined ? {} : { page: s.page }), state: 'loading' })
@@ -850,7 +861,7 @@ export function ChatView({
                         )}
                       </div>
                     )}
-                    {(m.attachments?.length ?? 0) > 0 && <MessageFileChips files={m.attachments!} />}
+                    {(m.attachments?.length ?? 0) > 0 && <MessageFileChips workspaceId={workspaceId} files={m.attachments!} />}
                   </li>
                 )
               }
@@ -888,7 +899,7 @@ export function ChatView({
                             data-attachment-id={p.source.attachmentId}
                             title={p.source.page === undefined ? p.source.title : `${p.source.title} · ${chatFilePageLabel(p.source.page)}`}
                             className="rounded px-0.5 font-medium text-blue-700 hover:bg-blue-50 hover:underline dark:text-blue-300 dark:hover:bg-blue-950"
-                            onClick={() => openPassage(m.id, p.source as { n: number; attachmentId: string; title: string; at: number; page?: number })}
+                            onClick={() => openPassage(m.id, p.source as { n: number; attachmentId: string; title: string; at: number; page?: number; image?: true })}
                           >
                             {p.text}
                           </button>
@@ -929,12 +940,13 @@ export function ChatView({
                               data-cited={s.cited ? 'true' : 'false'}
                               aria-expanded={passage?.key === `${m.id}:${s.n}`}
                               data-page={s.page}
+                              data-image={s.image === true ? 'true' : undefined}
                               title={s.page === undefined ? s.title : `${s.title} · ${chatFilePageLabel(s.page)}`}
-                              className={`${CHIP} inline-flex items-center gap-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 ${s.cited ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300' : 'border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400'}`}
+                              className={`${CHIP} inline-flex min-w-0 max-w-full items-center gap-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 ${s.cited ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300' : 'border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400'}`}
                               onClick={() => openPassage(m.id, s)}
                             >
                               <span className="min-w-0 truncate">
-                                [{s.n}] 📎 {s.title}
+                                [{s.n}] {s.image === true ? '🖼' : '📎'} {s.title}
                               </span>
                               {s.page !== undefined && (
                                 // PDF 의 쪽(FI-2) — 구절이 시작하는 쪽 · 이름이 길어도 잘리지 않는다
@@ -1138,7 +1150,7 @@ export function ChatView({
                 type="button"
                 data-testid="ai-chat-file-add"
                 disabled={streaming || !ready}
-                title={`파일을 붙입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX · 한 질문에 ${CHAT_FILES_PER_MESSAGE}개까지 · 끌어다 놓아도 됩니다`}
+                title={`파일을 붙입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX · PDF · 그림(PNG · JPEG · GIF · WebP) · 한 질문에 ${CHAT_FILES_PER_MESSAGE}개까지 · 끌어다 놓거나 붙여 넣어도 됩니다`}
                 className="rounded px-2 py-0.5 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -1221,7 +1233,7 @@ export function ChatView({
                 ))}
               </div>
             )}
-            <DraftFileChips drafts={drafts} disabled={streaming} onRemove={removeDraft} />
+            <DraftFileChips workspaceId={workspaceId} drafts={drafts} disabled={streaming} onRemove={removeDraft} />
             {failure !== null && (
               <p data-testid="ai-chat-error" role="alert" className="text-sm text-red-600 dark:text-red-400">
                 {chatFailureMessage(failure)}
@@ -1244,6 +1256,14 @@ export function ChatView({
                 value={input}
                 onChange={(e) => onInputChange(e.target.value)}
                 onKeyDown={onInputKey}
+                onPaste={(e) => {
+                  // 붙여 넣은 파일(FI-3 — 클립보드의 그림 · 탐색기에서 복사한 파일)은 올린다 · 글만 있으면 여느 붙여넣기
+                  const pasted = [...e.clipboardData.files]
+                  if (pasted.length === 0) return
+                  e.preventDefault()
+                  const at = new Date()
+                  addFiles(pasted.map((f, i) => new File([f], pastedFileName(f.name, f.type, at, i), { type: f.type })))
+                }}
                 className="min-h-[2.75rem] min-w-0 flex-1 resize-y rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-800 outline-none focus:border-neutral-500 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200"
               />
               {streaming ? (

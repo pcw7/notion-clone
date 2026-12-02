@@ -27,7 +27,11 @@
  *   [429once]  처음 보는 그 요청만 429 + `Retry-After: 1`(같은 요청을 다시 보내면 답한다 — 바쁨 뒤 다시 시도를 볼 때)
  *   그 밖      `가짜 답: <질문>` — 세 조각 + (요청했으면) 사용량 조각 + `[DONE]`
  *
- * 키가 `Bearer ${FAKE_AI_KEY}` 가 아니면 401. 받은 요청은 `requests` 에 쌓인다(키 · 본문 · 도중에 끊겼는가).
+ * 키가 `Bearer ${FAKE_AI_KEY}` 가 아니면 401. 받은 요청은 `requests` 에 쌓인다(키 · 본문 · 도중에 끊겼는가 · 받은 그림).
+ *
+ * 그림(FI-3) — user 메시지의 `content` 가 부분 목록이면(OpenAI 호환 멀티모달) 글 부분을 줄바꿈으로 이어 질문으로 읽고(그림의 표지
+ * `[n] (image) 이름` 도 글이라 `가짜 답: …` 이 그 번호를 인용한다) `image_url` 의 주소를 `images` 에 적는다. 그림을 받은 요청의 모델이
+ * `FAKE_AI_VISION_MODEL` 이 아니면 400(진짜 공급자가 글 모델에 그림을 보내면 거절하는 것처럼 — 본문에 비밀 같은 글).
  *
  * `GET /models`(AI-7) — `FAKE_AI_MODEL_LIST`(채팅 모델 둘 + 걸러야 할 것들 — 받아쓰기 · 말하기 · 안전 분류 · 임베딩 · 내린 모델). 부른 수는
  * `modelListCalls`.
@@ -40,6 +44,8 @@ export const FAKE_AI_KEY = 'fake-ai-key-for-tests'
 export const FAKE_AI_MODEL = 'fake-model'
 /** 목록의 둘째 채팅 모델(AI-7 — 소유자가 더하는 것). */
 export const FAKE_AI_MODEL_LARGE = 'fake-model-large'
+/** 그림을 읽는 모델(FI-3 · `AI_VISION_MODEL`) — 그림을 받는 것은 이 모델뿐이다(목록에는 없다 — 운영자가 정하는 것). */
+export const FAKE_AI_VISION_MODEL = 'fake-vision-model'
 /** `GET /models` 의 `data` — 채팅 모델은 `FAKE_AI_MODEL` · `FAKE_AI_MODEL_LARGE` 뿐이다. */
 export const FAKE_AI_MODEL_LIST = [
   { id: FAKE_AI_MODEL, object: 'model', owned_by: 'fake', active: true },
@@ -58,6 +64,27 @@ export type FakeAiRequest = {
   readonly body: Record<string, unknown>
   /** 다 보내기 전에 연결이 닫혔다(멈추기 · 출력 상한). */
   closedEarly: boolean
+  /** 받은 그림(FI-3) — user 메시지의 `image_url` 주소(차례대로 · `data:<mime>;base64,…`). */
+  readonly images: readonly string[]
+}
+
+/** 메시지의 `content` 의 글 — 글이면 그대로 · 부분 목록이면 글 부분을 줄바꿈으로 잇는다(FI-3). */
+function contentText(content: unknown): string | null {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return null
+  return content.flatMap((p: { type?: unknown; text?: unknown }) => (p?.type === 'text' && typeof p.text === 'string' ? [p.text] : [])).join('\n')
+}
+
+/** 받은 그림의 주소(FI-3) — 모든 메시지의 `image_url` 부분. */
+function imagesOf(body: Record<string, unknown>): string[] {
+  const messages = Array.isArray(body.messages) ? body.messages : []
+  return messages.flatMap((m: { content?: unknown }) =>
+    Array.isArray(m?.content)
+      ? m.content.flatMap((p: { type?: unknown; image_url?: { url?: unknown } }) =>
+          p?.type === 'image_url' && typeof p.image_url?.url === 'string' ? [p.image_url.url] : [],
+        )
+      : [],
+  )
 }
 
 export type FakeAiProvider = {
@@ -261,7 +288,8 @@ function lastUserText(body: Record<string, unknown>): string {
   const messages = Array.isArray(body.messages) ? body.messages : []
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i] as { role?: unknown; content?: unknown }
-    if (m?.role === 'user' && typeof m.content === 'string') return m.content
+    const text = m?.role === 'user' ? contentText(m.content) : null
+    if (text !== null) return text
   }
   return ''
 }
@@ -275,6 +303,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, record: FakeAiR
   }
   const prompt = lastUserText(record.body)
   const model = typeof record.body.model === 'string' ? record.body.model : FAKE_AI_MODEL
+  // 그림(FI-3) — 그림을 읽는 모델이 아니면 거절한다(진짜 공급자의 글 모델처럼)
+  if (record.images.length > 0 && model !== FAKE_AI_VISION_MODEL) {
+    res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: FAKE_AI_SECRET_BODY } }))
+    return
+  }
   // Groq 무료 등급의 429 머리 — Retry-After(초) 와 계속 차오르는 양동이의 reset(`1m26.4s`). [429reset] 은 Retry-After 없이
   const limitHeaders: Record<string, Record<string, string>> = {
     '[429reset]': { 'x-ratelimit-reset-requests': '1m26.4s', 'x-ratelimit-reset-tokens': '7.66s' },
@@ -369,7 +402,8 @@ export async function startFakeAiProvider(options: { readonly port?: number } = 
       return
     }
     void (async () => {
-      const record: FakeAiRequest = { authorization: req.headers.authorization ?? null, body: await readBody(req), closedEarly: false }
+      const body = await readBody(req)
+      const record: FakeAiRequest = { authorization: req.headers.authorization ?? null, body, closedEarly: false, images: imagesOf(body) }
       requests.push(record)
       await handle(req, res, record)
     })().catch(() => {

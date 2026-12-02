@@ -23,7 +23,7 @@ before(async () => {
   process.env.AI_BASE_URL = fake.baseUrl
   process.env.AI_API_KEY = FAKE_AI_KEY
   process.env.AI_MODEL = FAKE_AI_MODEL
-  config = { baseUrl: fake.baseUrl, apiKey: FAKE_AI_KEY, model: FAKE_AI_MODEL, maxOutputTokens: 64, maxInputChars: 1000, dailyCap: 10, timeoutMs: 10_000, streamUsage: true, reasoningEffort: null }
+  config = { baseUrl: fake.baseUrl, apiKey: FAKE_AI_KEY, model: FAKE_AI_MODEL, maxOutputTokens: 64, maxInputChars: 1000, dailyCap: 10, timeoutMs: 10_000, streamUsage: true, reasoningEffort: null, visionModel: null }
 })
 
 after(async () => {

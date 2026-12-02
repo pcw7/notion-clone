@@ -181,8 +181,10 @@ export type AiReservation = {
   readonly workspaceId: string
   readonly quota: AiQuota
   readonly grantId: string | null
-  /** 이 응답에 부를 모델(AI-7) — 원장 `ai_usage.model` 과 같다. 공급자에는 이것을 보낸다. */
+  /** 이 응답에 부를 모델(AI-7) — 원장 `ai_usage.model` 과 같다. 공급자에는 이것을 보낸다. 그림 턴(FI-3)이면 그림을 읽는 모델. */
   readonly model: string
+  /** 허용 목록으로 고른 모델(AI-7 — 대화가 남기는 것) — 그림 턴(FI-3)이 아니면 `model` 과 같다. */
+  readonly picked: string
 }
 
 export type AiGateRefusal =
@@ -197,16 +199,27 @@ export type AiReserveResult = { readonly ok: true; readonly reservation: AiReser
  * 모델(AI-7 · 정본 ⑫) — `input.model` 이 없거나 null 이면 워크스페이스 기본(편집기의 기능 · 채팅의 자동). 글이면 허용(자동 ∪ 소유자가
  * 더한 것) 안이어야 한다 — 밖이면 `model_not_allowed`(예약 없음). `modelFallback` 이면 밖일 때 기본으로(회수된 대화의 모델).
  *
+ * 그림 턴(FI-3 · `vision`) — 고른 모델은 위대로 본다(허용 밖이면 거부 · 대화가 남기는 것은 `picked`) · 부르고 원장에 적는 모델은 그림을 읽는
+ * 모델(`AI_VISION_MODEL` — 운영자가 정한 것이라 자동처럼 허용 목록 밖이어도 된다). 그 모델이 없으면 `ai_unavailable`(예약 없음 — 닫힌 쪽 ·
+ * 부르는 쪽(`chat-http`)이 예약 전에 `vision_unavailable` 로 먼저 거부한다 — 여기는 마지막 그물이다). 응답 하나 = 예약 하나는 그대로다.
+ *
  * @param options.config 공급자 설정(없으면 `ai_unavailable`) — 하루 상한 · 자동 모델(`AI_MODEL`)을 여기서 읽는다
  * @param options.now 지금(시험이 시각을 정한다) — 창 · 달 · 날의 경계가 이것을 본다
  */
 export async function reserveAiResponse(
   ctx: SessionContext,
-  input: { readonly feature: AiFeature; readonly pageId?: string | null; readonly model?: string | null; readonly modelFallback?: boolean },
+  input: {
+    readonly feature: AiFeature
+    readonly pageId?: string | null
+    readonly model?: string | null
+    readonly modelFallback?: boolean
+    readonly vision?: boolean
+  },
   options: { readonly config: AiConfig | null; readonly now?: Date },
 ): Promise<AiReserveResult> {
   const config = options.config
   if (config === null) return { ok: false, reason: 'ai_unavailable' }
+  if (input.vision === true && config.visionModel === null) return { ok: false, reason: 'ai_unavailable' }
   const now = options.now ?? new Date()
   const pageId = input.pageId ?? null
   if (pageId !== null && !isUuid(pageId)) return { ok: false, reason: 'not_found' }
@@ -255,16 +268,17 @@ export async function reserveAiResponse(
       return { ok: false, reason: 'ai_limit_reached', limit: decision.limit, resetsAt: decision.resetsAt?.toISOString() ?? null }
     }
 
-    // ⑤ 넣는 것이 곧 셈이다
+    // ⑤ 넣는 것이 곧 셈이다 — 그림 턴(FI-3)이면 원장의 모델은 실제로 부르는 그림을 읽는 모델
     const id = randomUUID()
     const grantId = decision.quota === 'grant' ? decision.grantId : null
+    const called = input.vision === true && config.visionModel !== null ? config.visionModel : pick.model
     await tx.query(
       `INSERT INTO ai_usage (id, workspace_id, user_id, feature, status, quota, grant_id, model, page_id, created_at)
        VALUES ($1, $2, $3, $4, 'reserved', $5, $6, $7, $8, $9)`,
-      [id, ctx.workspaceId, ctx.userId, input.feature, decision.quota, grantId, pick.model, pageId, now],
+      [id, ctx.workspaceId, ctx.userId, input.feature, decision.quota, grantId, called, pageId, now],
     )
     await tx.query(`UPDATE ai_daily_usage SET responses = responses + 1 WHERE day = $1::date`, [day])
-    return { ok: true, reservation: { id, workspaceId: ctx.workspaceId, quota: decision.quota, grantId, model: pick.model } }
+    return { ok: true, reservation: { id, workspaceId: ctx.workspaceId, quota: decision.quota, grantId, model: called, picked: pick.model } }
   })
 }
 

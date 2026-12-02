@@ -7,17 +7,20 @@
  *            400 `invalid_body`(파일이 없다) · `empty_file`(0바이트)
  *            403 `forbidden`(게스트 · API 토큰 · 위임 — AI 를 쓸 수 없다)
  *            409 `too_many_files`(보내지 않은 초안 스물)
- *            413 `too_large`(20 MiB 초과)
- *            415 `unsupported_type` · `legacy_office`(.doc · .xls · .ppt) · `content_mismatch`(내용이 확장자와 다르다)
+ *            413 `too_large`(20 MiB 초과) · `image_too_large`(그림 2.5 MiB 초과 · FI-3)
+ *            415 `unsupported_type` · `legacy_office`(.doc · .xls · .ppt) · `content_mismatch`(내용이 확장자와 다르다) · `svg_image`(SVG · FI-3) ·
+ *                `animated_image`(움직이는 그림 · FI-3)
  *            422 `encrypted` · `corrupt` · `empty`(읽을 글이 없다) · `too_large_unzipped`(풀면 64 MiB 초과) · `no_text_layer`(글 층이 없는 PDF —
  *                스캔 · FI-2) · `timeout`(PDF 읽기가 15초를 넘었다 · FI-2)
+ *            503 `vision_unavailable`(그림을 읽는 모델 `AI_VISION_MODEL` 이 없다 — 그림은 받지 않는다 · FI-3)
  *   GET  — `?sessionId=` 그 대화의 파일(그 사람의 대화가 아니면 404) · 없으면 그 사람의 보내지 않은 초안(하루 안) → `{ ok, attachments }`
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 FI-0] · [FI-1] · [FI-2]. 판정 · 질의는 `lib/ai/chat-files.ts`.
+ * 정본: 00-canonical-data-model.md §3.10 [보강 FI-0] · [FI-1] · [FI-2] · [FI-3]. 판정 · 질의는 `lib/ai/chat-files.ts`.
  */
 
 import { addChatFile, listChatFiles, type ChatFileUploadFailure } from '@/lib/ai/chat-files'
 import { CHAT_FILE_MAX_BYTES } from '@/lib/ai/chat-shared'
+import { readAiConfig } from '@/lib/ai/config'
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/ai/chat/attachments'>
@@ -36,6 +39,10 @@ const STATUS: Readonly<Record<ChatFileUploadFailure, number>> = {
   too_large_unzipped: 422,
   no_text_layer: 422,
   timeout: 422,
+  vision_unavailable: 503,
+  svg_image: 415,
+  image_too_large: 413,
+  animated_image: 415,
 }
 
 const refuse = (error: string, status: number) => Response.json({ ok: false, error }, { status })
@@ -54,7 +61,12 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   if (!(value instanceof File)) return refuse('invalid_body', 400)
   // 바이트를 읽기 전에 크기부터(20 MiB) — 넘으면 읽지 않는다
   if (value.size > CHAT_FILE_MAX_BYTES) return refuse('too_large', 413)
-  const result = await addChatFile(session.ctx, { name: value.name, bytes: new Uint8Array(await value.arrayBuffer()) })
+  // 그림을 읽는 모델(FI-3) — 없으면 그림은 받지 않는다(닫힌 쪽)
+  const result = await addChatFile(
+    session.ctx,
+    { name: value.name, bytes: new Uint8Array(await value.arrayBuffer()) },
+    { visionModel: readAiConfig()?.visionModel ?? null },
+  )
   if (!result.ok) return refuse(result.reason, STATUS[result.reason])
   return Response.json({ ok: true, attachment: result.value }, { status: 201 })
 }

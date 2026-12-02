@@ -51,6 +51,7 @@ const CONFIG: AiConfig = {
   timeoutMs: 5000,
   streamUsage: true,
   reasoningEffort: null,
+  visionModel: null,
 }
 
 before(async () => {
