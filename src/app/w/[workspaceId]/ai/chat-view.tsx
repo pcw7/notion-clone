@@ -32,7 +32,7 @@
  *
  * FI-1(정본 [보강 FI-0] · F-10-16) — 입력 위의 📎 · 입력 칸에 끌어 놓기로 파일을 붙인다(고르자마자 올린다 — 서버가 그때 한 번 읽는다). 칩은 올리는
  * 중 · 붙음(이름 · 크기) · 읽지 못함(까닭) · ×. 보내면 붙은 것이 그 질문 밑의 칩이 되고 답의 출처 `[n] 📎 이름` 을 누르면 그 구절을 편다(페이지
- * 링크 없음 · 주인만 읽는다).
+ * 링크 없음 · 주인만 읽는다). PDF(FI-2)의 출처는 그 구절의 쪽(`p. 3`)을 칩 · 구절 판 · 인용의 제목에 단다.
  */
 
 import { useRouter } from 'next/navigation'
@@ -65,6 +65,7 @@ import {
   CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
   CHAT_SEARCH_LIMIT,
+  chatFilePageLabel,
   chatScopeBadge,
   chatScopeItems,
   chatScopeOfPicks,
@@ -564,13 +565,16 @@ export function ChatView({
   }
 
   /** 파일 출처의 구절을 편다(FI-1) — 같은 것을 다시 누르면 닫는다. 주인만 읽는다(서버가 다시 본다). */
-  const openPassage = (messageId: string, s: { readonly n: number; readonly attachmentId: string; readonly title: string; readonly at: number }) => {
+  const openPassage = (
+    messageId: string,
+    s: { readonly n: number; readonly attachmentId: string; readonly title: string; readonly at: number; readonly page?: number },
+  ) => {
     const key = `${messageId}:${s.n}`
     if (passage?.key === key) {
       setPassage(null)
       return
     }
-    setPassage({ key, n: s.n, title: s.title, state: 'loading' })
+    setPassage({ key, n: s.n, title: s.title, ...(s.page === undefined ? {} : { page: s.page }), state: 'loading' })
     void readChatFilePassage(workspaceId, s.attachmentId, s.at).then((got) =>
       setPassage((p) =>
         p?.key !== key
@@ -882,9 +886,9 @@ export function ChatView({
                             data-testid="ai-chat-cite"
                             data-n={p.source.n}
                             data-attachment-id={p.source.attachmentId}
-                            title={p.source.title}
+                            title={p.source.page === undefined ? p.source.title : `${p.source.title} · ${chatFilePageLabel(p.source.page)}`}
                             className="rounded px-0.5 font-medium text-blue-700 hover:bg-blue-50 hover:underline dark:text-blue-300 dark:hover:bg-blue-950"
-                            onClick={() => openPassage(m.id, p.source as { n: number; attachmentId: string; title: string; at: number })}
+                            onClick={() => openPassage(m.id, p.source as { n: number; attachmentId: string; title: string; at: number; page?: number })}
                           >
                             {p.text}
                           </button>
@@ -924,11 +928,20 @@ export function ChatView({
                               data-attachment-id={s.attachmentId}
                               data-cited={s.cited ? 'true' : 'false'}
                               aria-expanded={passage?.key === `${m.id}:${s.n}`}
-                              title={s.title}
-                              className={`${CHIP} hover:bg-neutral-100 dark:hover:bg-neutral-800 ${s.cited ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300' : 'border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400'}`}
+                              data-page={s.page}
+                              title={s.page === undefined ? s.title : `${s.title} · ${chatFilePageLabel(s.page)}`}
+                              className={`${CHIP} inline-flex items-center gap-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 ${s.cited ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300' : 'border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400'}`}
                               onClick={() => openPassage(m.id, s)}
                             >
-                              [{s.n}] 📎 {s.title}
+                              <span className="min-w-0 truncate">
+                                [{s.n}] 📎 {s.title}
+                              </span>
+                              {s.page !== undefined && (
+                                // PDF 의 쪽(FI-2) — 구절이 시작하는 쪽 · 이름이 길어도 잘리지 않는다
+                                <span data-testid="ai-chat-file-source-page" className="shrink-0 opacity-80">
+                                  · {chatFilePageLabel(s.page)}
+                                </span>
+                              )}
                             </button>
                           ) : (
                             <span key={s.n} data-testid="ai-chat-source-gone" className="rounded border border-dashed border-neutral-300 px-1.5 py-0.5 text-xs text-neutral-400 dark:border-neutral-700">

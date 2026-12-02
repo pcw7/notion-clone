@@ -6477,7 +6477,7 @@ try {
         'tg_ai_chat_session_pin_limit')
     }
 
-    // AI 채팅에 붙인 파일(0171 · FI-1 · §3.10 [보강 FI-0] ① ② ③) — 읽은 글만(형식 여덟 · 1 ~ 20 MiB · 이름 1 ~ 255 · 글 1 ~ 204,800 · 공백만 아님) ·
+    // AI 채팅에 붙인 파일(0171 · FI-1 · §3.10 [보강 FI-0] ① ② ③) — 읽은 글만(형식 아홉 — pdf 는 0172 · 1 ~ 20 MiB · 이름 1 ~ 255 · 글 1 ~ 204,800 · 공백만 아님) ·
     // 초안이거나 질문에 묶였다(둘이 함께) · 대화는 같은 주인 · 메시지는 같은 대화(복합 FK) · 메시지 넷 · 대화 스물 · 초안 스물(제약 트리거) ·
     // 대화를 지우면 함께
     {
@@ -6520,7 +6520,13 @@ try {
       const chars = (await client.query(`SELECT chars FROM ai_chat_attachment WHERE message_id = $1`, [askedHere])).rows[0]?.chars
       if (chars === 204800) ok('★ 붙인 파일 정상 삽입 — 초안 · 질문에 묶인 것(이름 255 · 20 MiB · 글 204,800 · 글자 수는 생성 열)(0171)')
       else fail(`붙인 파일의 글자 수가 ${chars} — 204800 이어야 한다(생성 열 · 0171)`)
-      await rejectsBy('★ 모르는 형식 pdf(0171)', insertFile, file({ format: 'pdf' }), 'ck_ai_chat_attachment_format')
+      // PDF(0172 · FI-2) — 형식 아홉째로 받는다 · 그림(FI-3 전) · 대소문자가 다른 형식은 여전히 거부
+      await client.query('SAVEPOINT file_pdf')
+      await client.query(insertFile, file({ name: '스캔 아님.pdf', format: 'pdf', content: '[페이지 1]\n3분기 매출은 12% 늘었다' }))
+      await client.query('ROLLBACK TO SAVEPOINT file_pdf')
+      ok('★ PDF 형식의 붙인 파일 정상 삽입(0172)')
+      await rejectsBy('★ 모르는 형식 png(그림은 FI-3 · 0172)', insertFile, file({ format: 'png' }), 'ck_ai_chat_attachment_format')
+      await rejectsBy('대문자 형식 PDF(0172)', insertFile, file({ format: 'PDF' }), 'ck_ai_chat_attachment_format')
       await rejectsBy('★ 0바이트 파일(0171)', insertFile, file({ bytes: 0 }), 'ck_ai_chat_attachment_bytes')
       await rejectsBy('★ 20 MiB 를 넘는 파일(0171)', insertFile, file({ bytes: 20971521 }), 'ck_ai_chat_attachment_bytes')
       await rejectsBy('빈 이름(0171)', insertFile, file({ name: '' }), 'ck_ai_chat_attachment_name')
