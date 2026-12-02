@@ -6402,6 +6402,47 @@ try {
     await rejectsBy('★ 알림 글이 없는 빈 결과(0168)', insertMessage, emptyAnswer({ content: '  ' }), 'ck_ai_chat_message_no_sources')
     await rejectsBy('모르는 답의 상태는 여전히(0168)', insertMessage, answer({ status: 'empty', usage: randomUUID() }), 'ck_ai_chat_message_status')
 
+    // AI 채팅 고정 · 검색(0169 · QA-3 · §3.10 [QA-3]) — 고정 시각은 만든 시각 뒤 · 한 사람 · 한 워크스페이스에 10개까지(제약 트리거 · 문장 끝에
+    // 센다) · 고정 칸의 부분 인덱스 · 검색의 pg_bigm GIN 둘(식이 질의와 같은 lower(…))
+    {
+      const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = 'ck_ai_chat_session_pinned' AND conrelid = 'ai_chat_session'::regclass`)).rowCount
+      if (has === 1) ok('ck_ai_chat_session_pinned 이 있다(0169)')
+      else fail('ck_ai_chat_session_pinned 이 ai_chat_session 에 없다(0169)')
+      const trg = (await client.query(`SELECT 1 FROM pg_trigger WHERE tgname = 'tg_ai_chat_session_pin_limit' AND tgrelid = 'ai_chat_session'::regclass`)).rowCount
+      if (trg === 1) ok('tg_ai_chat_session_pin_limit 이 있다(0169)')
+      else fail('tg_ai_chat_session_pin_limit 이 ai_chat_session 에 없다(0169)')
+      const INDEXES = {
+        ix_ai_chat_session_pinned: /\(workspace_id, user_id, pinned_at DESC\) WHERE \(pinned_at IS NOT NULL\)/,
+        ix_ai_chat_session_title_bigm: /USING gin \(lower\(title\) gin_bigm_ops\)/,
+        ix_ai_chat_message_content_bigm: /USING gin \(lower\(content\) gin_bigm_ops\)/,
+      }
+      for (const [name, shape] of Object.entries(INDEXES)) {
+        const def = (await client.query(`SELECT indexdef FROM pg_indexes WHERE indexname = $1`, [name])).rows[0]?.indexdef ?? ''
+        if (shape.test(def)) ok(`${name} 이 있다(0169)`)
+        else fail(`${name} 의 모양이 틀렸다(0169) — ${def || '없음'}`)
+      }
+    }
+    const pinSql = `UPDATE ai_chat_session SET pinned_at = $2 WHERE id = $1`
+    await client.query(pinSql, [chatSession, '2031-01-05T00:00:00Z'])
+    await client.query(pinSql, [chatSession, null])
+    ok('★ 대화 고정 · 풀기 정상(0169)')
+    await rejectsBy('★ 만든 시각보다 앞선 고정 시각(0169)', pinSql, [chatSession, '2030-12-31T00:00:00Z'], 'ck_ai_chat_session_pinned')
+    {
+      // 이 사람의 고정을 비우고 열 개를 채운다 — 열한 번째(넣기 · 고치기 · 한 문장의 둘)는 트리거가 막는다
+      await client.query(`UPDATE ai_chat_session SET pinned_at = NULL WHERE workspace_id = $1 AND user_id = $2`, [wsId, userId])
+      const insertPinned = `INSERT INTO ai_chat_session (id, workspace_id, user_id, title, created_at, updated_at, pinned_at)
+                            VALUES ($1, $2, $3, '고정', '2031-01-01T00:00:00Z', '2031-01-01T00:00:00Z', $4)`
+      for (let i = 0; i < 10; i += 1) await client.query(insertPinned, [randomUUID(), wsId, userId, `2031-01-02T00:00:${String(i).padStart(2, '0')}Z`])
+      const loose = [randomUUID(), randomUUID()]
+      for (const id of loose) await client.query(insertPinned, [id, wsId, userId, null])
+      ok('★ 고정 열 개 · 고정하지 않은 대화는 몇이든 정상(0169)')
+      await rejectsBy('★ 열한 번째 고정을 넣는다(0169)', insertPinned, [randomUUID(), wsId, userId, '2031-01-03T00:00:00Z'], 'tg_ai_chat_session_pin_limit')
+      await rejectsBy('★ 고정하지 않은 대화를 열한 번째로 고정한다(0169)', pinSql, [loose[0], '2031-01-03T00:00:00Z'], 'tg_ai_chat_session_pin_limit')
+      await client.query(`UPDATE ai_chat_session SET pinned_at = NULL WHERE workspace_id = $1 AND user_id = $2 AND pinned_at = '2031-01-02T00:00:00Z'`, [wsId, userId])
+      await rejectsBy('한 문장으로 둘을 고정해 열한 개(0169 — 문장 끝에 센다)', `UPDATE ai_chat_session SET pinned_at = '2031-01-03T00:00:00Z' WHERE id = ANY($1::uuid[])`, [loose],
+        'tg_ai_chat_session_pin_limit')
+    }
+
     // AI 모델 고르기 · 사용량 분석(0149 · AI-7 · §3.10 [보강 AI-1] ⑫) — 더한 모델(≤ 20 · 겹침 · 빈 · 공백 · NULL · 2차원) · 기본은 더한 것
     // 안 · 대화의 모델(1~200 · 공백) · 활동 기록의 인덱스 둘
     const MODEL_CONSTRAINTS = {

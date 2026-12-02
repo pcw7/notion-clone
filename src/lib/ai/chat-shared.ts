@@ -1,7 +1,8 @@
 /**
- * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 (AI-6 · QA-1 · QA-2 · F-10-17 · F-10-06 · 순수 · DB · DOM 없음)
+ * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 · 고정 · 대화 검색 (AI-6 · QA-1 · QA-2 · QA-3 · F-10-17 ·
+ * F-10-06 · 순수 · DB · DOM 없음)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2]
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3]
  *
  * 화면(`/w/{id}/ai`)의 첫 JS 에 든다 — 무거운 것(편집기 · 본문 읽기)을 부르지 않는다.
  */
@@ -20,6 +21,12 @@ export const CHAT_MAX_SOURCES = 4
 export const CHAT_MENTIONS_MAX = 3
 /** 한 답에 싣고 저장하는 출처의 상한 — 범위의 페이지 1 + `@` 3 + 검색 4 = DB CHECK 8. */
 export const CHAT_SOURCES_STORED_MAX = 8
+/** 고정할 수 있는 대화 수 — 한 사람 · 한 워크스페이스(QA-3 · DB 트리거 `tg_ai_chat_session_pin_limit` 와 같다). */
+export const CHAT_PIN_MAX = 10
+/** 대화 검색어의 최대 글자(QA-3 — 공백을 접은 뒤 자른다). */
+export const CHAT_SEARCH_QUERY_MAX = 100
+/** 대화 검색이 돌려주는 대화 수(QA-3 — 최근 것부터). */
+export const CHAT_SEARCH_LIMIT = 20
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -199,6 +206,51 @@ export type ChatSessionSummary = {
   readonly updatedAt: string
   /** 이 대화에서 고른 모델(AI-7) — null 은 자동(워크스페이스 기본). */
   readonly model: string | null
+  /** 고정한 시각(QA-3 · ISO) — null 은 고정하지 않았다. */
+  readonly pinnedAt: string | null
+}
+
+/** 대화 검색의 결과 하나(QA-3) — 걸린 메시지가 있으면 그 둘레의 한 줄(가장 최근의 걸린 메시지 · 제목만 걸렸으면 null). */
+export type ChatSearchHit = ChatSessionSummary & { readonly snippet: string | null }
+
+/** 고정 칸 · 최근 칸으로 가른다 — 고정 칸은 고정한 시각의 내림차순(나중에 고정한 것이 위) · 최근 칸은 받은 차례 그대로. */
+export function splitPinned<S extends Pick<ChatSessionSummary, 'pinnedAt'>>(sessions: readonly S[]): { pinned: S[]; recent: S[] } {
+  const pinned = sessions.filter((s) => s.pinnedAt !== null).sort((a, b) => (a.pinnedAt! < b.pinnedAt! ? 1 : a.pinnedAt! > b.pinnedAt! ? -1 : 0))
+  return { pinned, recent: sessions.filter((s) => s.pinnedAt === null) }
+}
+
+/** 대화 검색어 — 공백을 접고 100자까지. 비면 null(찾지 않는다). */
+export function normalizeChatSearch(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const folded = [...raw.replace(/\s+/g, ' ').trim()].slice(0, CHAT_SEARCH_QUERY_MAX).join('').trim()
+  return folded === '' ? null : folded
+}
+
+/**
+ * 걸린 메시지의 한 줄(QA-3) — 찾은 말 앞 40자 · 뒤 80자(공백을 접는다 · 잘랐으면 "…"). 대소문자를 가리지 않는다(DB 의 `lower()` 와 같다).
+ * 찾지 못하면(`lower()` 가 글자 수를 바꾸는 드문 글자) 머리부터.
+ */
+export function chatSearchSnippet(content: string, query: string): string {
+  const at = Math.max(0, content.toLowerCase().indexOf(query.toLowerCase()))
+  const from = Math.max(0, at - 40)
+  const to = Math.min(content.length, at + query.length + 80)
+  return `${from > 0 ? '…' : ''}${content.slice(from, to).replace(/\s+/g, ' ').trim()}${to < content.length ? '…' : ''}`
+}
+
+/** 글을 찾은 말과 아닌 것으로 나눈다(강조 표시 · 대소문자를 가리지 않는다) — 이어 붙이면 원래 글 그대로다. */
+export function highlightParts(text: string, query: string): { readonly text: string; readonly hit: boolean }[] {
+  if (query === '') return [{ text, hit: false }]
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
+  const out: { text: string; hit: boolean }[] = []
+  let at = 0
+  for (const m of text.matchAll(pattern)) {
+    if (m[0] === '') continue
+    if (m.index > at) out.push({ text: text.slice(at, m.index), hit: false })
+    out.push({ text: m[0], hit: true })
+    at = m.index + m[0].length
+  }
+  if (at < text.length) out.push({ text: text.slice(at), hit: false })
+  return out
 }
 
 /** 답의 상태 — `no_sources` 는 빈 결과(QA-2 · 공급자를 부르지 않았다 · 0168). */

@@ -1,7 +1,7 @@
 /**
- * AI 채팅의 저장 · 문맥 읽기 · 내 AI 지시 · 피드백 — DB (AI-6 · QA-1 · F-10-17 · F-10-22 · F-10-06)
+ * AI 채팅의 저장 · 문맥 읽기 · 내 AI 지시 · 피드백 · 대화 검색 · 고정 · 답을 페이지로 — DB (AI-6 · QA-1 · QA-3 · F-10-17 · F-10-22 · F-10-06)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ③ ⑤ ⑥ · 마이그레이션 0148 · 0167
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ③ ⑤ ⑥ · [QA-3] · 마이그레이션 0148 · 0167 · 0169
  *
  * **대화는 그 사람만의 것이다** — 모든 질의가 `workspace_id = ctx.workspaceId AND user_id = ctx.userId` 로 거른다. 남의 대화 id 는 없는 것과
  * 같다(`null` → 404). 부를 수 있는 사람은 AI 를 쓸 수 있는 사람(`canUseAi` — 게스트 · 위임 · API 토큰이 아니다).
@@ -18,24 +18,29 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { openPageBody } from '../block/body-write.ts'
-import { createPageIn, plainTitleOf, titleFromPlainText } from '../block/page.ts'
+import { createPageIn, PageError, plainTitleOf, titleFromPlainText } from '../block/page.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { withCommandTransaction, withReadTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { wrapUnknownTypes, type EditorBlock } from '../editor/document.ts'
 import { docToPm } from '../editor/pm-adapter.ts'
-import { isUuid } from '../ids.ts'
+import { asBlockId, isUuid } from '../ids.ts'
 import { effectiveCaps, membersWith, readableScopes } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { searchPages } from '../search/search.ts'
 import { isMyTeamspaceIn } from '../workspace/teamspace.ts'
 import { readAskPage } from './ask-context.ts'
+import { chatAnswerBlocks } from './chat-page.ts'
 import { CHAT_MAX_HISTORY, chatSearchQueries, chatSearchTerms, instructionsTextOf, type ChatFoundPage, type ChatTurn } from './chat-prompt.ts'
 import {
   CHAT_LIST_LIMIT,
   CHAT_MAX_SOURCES,
+  CHAT_PIN_MAX,
+  CHAT_SEARCH_LIMIT,
   CHAT_SOURCES_STORED_MAX,
   WORKSPACE_SCOPE,
+  chatSearchSnippet,
   chatTitleOf,
+  normalizeChatSearch,
   normalizeChatTitle,
   parseChatFeedback,
   readChatSources,
@@ -43,6 +48,7 @@ import {
   type ChatMessageStatus,
   type ChatMessageView,
   type ChatScope,
+  type ChatSearchHit,
   type ChatSessionSummary,
   type ChatSessionView,
   type ChatSource,
@@ -57,7 +63,9 @@ export const CHAT_CONTENT_MAX = 20000
 /** 다시 열 때 읽는 메시지 수(최근 것). */
 const OPEN_MESSAGES_LIMIT = 400
 
-type SessionRow = { id: string; title: string; scope: unknown; updated_at: Date; model: string | null }
+type SessionRow = { id: string; title: string; scope: unknown; updated_at: Date; model: string | null; pinned_at: Date | null }
+
+const SESSION_COLUMNS = 'id, title, scope, updated_at, model, pinned_at'
 
 const scopeOf = (raw: unknown): ChatScope => {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
@@ -72,30 +80,70 @@ const summaryOf = (row: SessionRow): ChatSessionSummary => ({
   scope: scopeOf(row.scope),
   updatedAt: row.updated_at.toISOString(),
   model: row.model,
+  pinnedAt: row.pinned_at === null ? null : row.pinned_at.toISOString(),
 })
 
 // ── 대화 ──────────────────────────────────────────────────────────────
 
-/** 내 대화 목록 — 최근 것부터(50). AI 를 쓸 수 없는 사람은 빈 목록. */
+/**
+ * 내 대화 목록 — 고정한 것(고정한 시각의 내림차순 · 10개까지 · QA-3) 다음에 고정하지 않은 것을 최근 것부터(50). AI 를 쓸 수 없는 사람은 빈 목록.
+ */
 export async function listChatSessions(ctx: SessionContext): Promise<ChatSessionSummary[]> {
   if (!canUseAi(ctx)) return []
-  const rows = await withReadTransaction((tx) =>
-    tx.query<SessionRow>(
-      `SELECT id, title, scope, updated_at, model FROM ai_chat_session
-        WHERE workspace_id = $1 AND user_id = $2
+  const rows = await withReadTransaction(async (tx) => [
+    ...(await tx.query<SessionRow>(
+      `SELECT ${SESSION_COLUMNS} FROM ai_chat_session
+        WHERE workspace_id = $1 AND user_id = $2 AND pinned_at IS NOT NULL
+        ORDER BY pinned_at DESC, id DESC LIMIT $3`,
+      [ctx.workspaceId, ctx.userId, CHAT_PIN_MAX],
+    )),
+    ...(await tx.query<SessionRow>(
+      `SELECT ${SESSION_COLUMNS} FROM ai_chat_session
+        WHERE workspace_id = $1 AND user_id = $2 AND pinned_at IS NULL
         ORDER BY updated_at DESC, id DESC LIMIT $3`,
       [ctx.workspaceId, ctx.userId, CHAT_LIST_LIMIT],
+    )),
+  ])
+  return rows.map(summaryOf)
+}
+
+/**
+ * 내 대화 찾기(정본 [QA-3]) — 제목 **과** 메시지 글(질문 · 답 — 빈 결과의 알림은 그 사람이 쓴 것도 모델의 답도 아니라 뺀다)에서 찾는 말이 든
+ * 대화 · 최근 것부터 20개 · 걸린 메시지가 있으면 가장 최근 것의 둘레 한 줄. **그 사람의 대화만** — 주인 조건이 찾기의 두 갈래 모두 같은
+ * `WHERE` 에 있다(찾은 뒤에 거르지 않는다 — 결정 769 ①). 대소문자를 가리지 않는다(`lower`) · pg_bigm 2-gram 이라 한국어 두 글자도 걸린다
+ * (마이그레이션 0169 ④ — 인덱스의 식과 같다). 빈 검색어 · AI 를 쓸 수 없는 사람은 빈 목록.
+ */
+export async function searchChatSessions(ctx: SessionContext, raw: unknown): Promise<ChatSearchHit[]> {
+  const q = normalizeChatSearch(raw)
+  if (q === null || !canUseAi(ctx)) return []
+  const rows = await withReadTransaction((tx) =>
+    tx.query<SessionRow & { hit: string | null }>(
+      `WITH hits AS (
+         SELECT s.id FROM ai_chat_session s
+          WHERE s.workspace_id = $1 AND s.user_id = $2 AND lower(s.title) LIKE likequery(lower($3))
+         UNION
+         SELECT m.session_id FROM ai_chat_message m JOIN ai_chat_session s ON s.id = m.session_id
+          WHERE s.workspace_id = $1 AND s.user_id = $2 AND m.status IS DISTINCT FROM 'no_sources' AND lower(m.content) LIKE likequery(lower($3))
+       )
+       SELECT s.id, s.title, s.scope, s.updated_at, s.model, s.pinned_at,
+              (SELECT m.content FROM ai_chat_message m
+                WHERE m.session_id = s.id AND m.status IS DISTINCT FROM 'no_sources' AND lower(m.content) LIKE likequery(lower($3))
+                ORDER BY m.seq DESC LIMIT 1) AS hit
+         FROM hits h JOIN ai_chat_session s ON s.id = h.id
+        ORDER BY s.updated_at DESC, s.id DESC LIMIT $4`,
+      [ctx.workspaceId, ctx.userId, q, CHAT_SEARCH_LIMIT],
     ),
   )
-  return rows.map(summaryOf)
+  return rows.map((r) => ({ ...summaryOf(r), snippet: r.hit === null ? null : chatSearchSnippet(r.hit, q) }))
 }
 
 async function ownSessionIn(db: Reader, ctx: SessionContext, sessionId: string): Promise<SessionRow | null> {
   if (!isUuid(sessionId)) return null
-  return db.queryMaybe<SessionRow>(
-    `SELECT id, title, scope, updated_at, model FROM ai_chat_session WHERE id = $1 AND workspace_id = $2 AND user_id = $3`,
-    [sessionId, ctx.workspaceId, ctx.userId],
-  )
+  return db.queryMaybe<SessionRow>(`SELECT ${SESSION_COLUMNS} FROM ai_chat_session WHERE id = $1 AND workspace_id = $2 AND user_id = $3`, [
+    sessionId,
+    ctx.workspaceId,
+    ctx.userId,
+  ])
 }
 
 /** 내 대화 하나(이어 가기 전에 묻는다) — 남의 것 · 없는 것은 null. */
@@ -189,7 +237,7 @@ export async function renameChatSession(ctx: SessionContext, sessionId: string, 
   if (title === null) return { ok: false, reason: 'invalid_title' }
   return withCommandTransaction(async (tx): Promise<ChatSessionCommand<ChatSessionSummary>> => {
     const row = await tx.queryMaybe<SessionRow>(
-      `UPDATE ai_chat_session SET title = $4 WHERE id = $1 AND workspace_id = $2 AND user_id = $3 RETURNING id, title, scope, updated_at, model`,
+      `UPDATE ai_chat_session SET title = $4 WHERE id = $1 AND workspace_id = $2 AND user_id = $3 RETURNING ${SESSION_COLUMNS}`,
       [sessionId, ctx.workspaceId, ctx.userId, title],
     )
     return row === null ? { ok: false, reason: 'not_found' } : { ok: true, value: summaryOf(row) }
@@ -206,6 +254,111 @@ export async function deleteChatSession(ctx: SessionContext, sessionId: string):
     )
     return row !== null
   })
+}
+
+export type ChatPinResult = { readonly ok: true; readonly value: ChatSessionSummary } | { readonly ok: false; readonly reason: 'not_found' | 'pin_limit' }
+
+/**
+ * 고정 · 풀기(정본 [QA-3]) — 그 사람의 대화만(아니면 `not_found`). 고정한 것을 다시 고정하면 그대로(시각 · 자리를 바꾸지 않는다). 고정은 대화의
+ * 고친 시각을 바꾸지 않는다(대화가 아니다). 한 사람 · 한 워크스페이스에 10개까지 — 넘으면 `pin_limit`. 그 사람의 잠금을 잡고 센다(둘이 함께
+ * 11번째를 고정하지 못하게 — DB 트리거 `tg_ai_chat_session_pin_limit` 는 마지막 그물).
+ */
+export async function setChatPinned(ctx: SessionContext, sessionId: string, pinned: boolean): Promise<ChatPinResult> {
+  if (!canUseAi(ctx) || !isUuid(sessionId)) return { ok: false, reason: 'not_found' }
+  return withCommandTransaction(async (tx): Promise<ChatPinResult> => {
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('ai-chat-pin:' || $1 || ':' || $2, 0))`, [ctx.workspaceId, ctx.userId])
+    const own = await ownSessionIn(tx, ctx, sessionId)
+    if (own === null) return { ok: false, reason: 'not_found' }
+    if (pinned && own.pinned_at === null) {
+      const { n } = await tx.queryOne<{ n: number }>(
+        `SELECT count(*)::int AS n FROM ai_chat_session WHERE workspace_id = $1 AND user_id = $2 AND pinned_at IS NOT NULL`,
+        [ctx.workspaceId, ctx.userId],
+      )
+      if (n >= CHAT_PIN_MAX) return { ok: false, reason: 'pin_limit' }
+    }
+    const row = await tx.queryOne<SessionRow>(
+      `UPDATE ai_chat_session SET pinned_at = CASE WHEN $2::boolean THEN COALESCE(pinned_at, GREATEST(now(), created_at)) ELSE NULL END
+        WHERE id = $1 RETURNING ${SESSION_COLUMNS}`,
+      [own.id, pinned],
+    )
+    return { ok: true, value: summaryOf(row) }
+  })
+}
+
+export type ChatSavePageResult =
+  | { readonly ok: true; readonly value: { readonly pageId: string; readonly linked: number; readonly unlinked: number } }
+  | { readonly ok: false; readonly reason: 'forbidden' | 'invalid_input' | 'not_found' | 'parent_not_found' | 'cannot_create' | 'too_deep' }
+
+/** "페이지로 저장" 의 본문 — `{ parentPageId?: uuid | null }`(없거나 null 이면 개인 페이지 최상위). 모양이 틀리면 undefined. */
+function parseSaveTarget(raw: unknown): string | null | undefined {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const r = raw as Record<string, unknown>
+  if (!Object.keys(r).every((k) => k === 'parentPageId')) return undefined
+  if (r.parentPageId === undefined || r.parentPageId === null) return null
+  return typeof r.parentPageId === 'string' && isUuid(r.parentPageId) ? r.parentPageId.toLowerCase() : undefined
+}
+
+/**
+ * 답을 새 페이지로 저장한다(정본 [QA-3]) — 그 사람의 대화의 **답**만(남의 것 · 질문 · 빈 결과의 알림 · 글 없는 답 · 없는 것은 `not_found`).
+ *
+ *   · 자리 — 기본은 **그 사람의 개인 페이지 최상위**(대화가 그 사람만의 것이라 저장한 것도 먼저 그 사람만 본다 · 옮기고 나누는 것은 사람이
+ *     정한다). 부모 페이지를 고르면 그 페이지를 지금 볼 수 있어야 하고(아니면 · 휴지통 · 없으면 `parent_not_found` — 있는지 새지 않는다) 그 아래에
+ *     만들 수 있어야 한다(`create_child` — 아니면 `cannot_create`). 만드는 것은 앱의 페이지 만들기 그대로(`createPageIn` — 잠근 부모에서
+ *     `create_child` 를 다시 본다 · 깊이 상한).
+ *   · 제목 = 대화의 제목(첫 질문 · 바꿨으면 바꾼 이름). 본문 = AI-2 와 같은 변환(`chat-page.ts`) · 인용 `[n]` 은 **저장하는 순간** 볼 수 있는
+ *     출처만 그 구절의 블록 링크(다시 본다 — 저장된 출처를 믿지 않는다 · 결정 769 ②) · 아니면 글 그대로.
+ *   · 보통의 쓰기다 — 그 사람의 명령(본문 출처 `api` — AI 가 서버에서 쓴 `ai` 가 아니다: 사람이 읽고 고른 답이다 · 정본 [보강 AI-1] ⑥) ·
+ *     만든 사람 · 활동 · 웹훅 모두 페이지 만들기의 것. AI 가 썼다는 표지는 두지 않는다.
+ *   · 공급자를 부르지 않는다 — 응답을 쓰지 않고 스위치를 보지 않는다(지난 대화를 읽는 것과 같다). 게스트 · 위임 · API 토큰은 `forbidden`.
+ */
+export async function saveChatAnswerAsPage(ctx: SessionContext, messageId: string, raw: unknown): Promise<ChatSavePageResult> {
+  if (!canUseAi(ctx)) return { ok: false, reason: 'forbidden' }
+  const parentPageId = parseSaveTarget(raw)
+  if (parentPageId === undefined) return { ok: false, reason: 'invalid_input' }
+  if (!isUuid(messageId)) return { ok: false, reason: 'not_found' }
+  try {
+    return await withCommandTransaction(async (tx): Promise<ChatSavePageResult> => {
+      const answer = await tx.queryMaybe<{ content: string; sources: unknown; title: string }>(
+        `SELECT m.content, m.sources, s.title FROM ai_chat_message m JOIN ai_chat_session s ON s.id = m.session_id
+          WHERE m.id = $1 AND m.role = 'assistant' AND m.status <> 'no_sources' AND s.workspace_id = $2 AND s.user_id = $3`,
+        [messageId.toLowerCase(), ctx.workspaceId, ctx.userId],
+      )
+      if (answer === null || answer.content.trim() === '') return { ok: false, reason: 'not_found' }
+      if (parentPageId !== null) {
+        const live = await tx.queryMaybe<{ one: number }>(
+          `SELECT 1 AS one FROM block WHERE id = $1 AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
+          [parentPageId, ctx.workspaceId],
+        )
+        const caps = live === null ? null : await effectiveCaps(tx, ctx, parentPageId)
+        if (caps === null || !can(caps, 'view')) return { ok: false, reason: 'parent_not_found' }
+        if (!can(caps, 'create_child')) return { ok: false, reason: 'cannot_create' }
+      }
+      const stored = readChatSources(answer.sources)
+      const viewable = await viewablePagesIn(tx, ctx, [...new Set(stored.map((s) => s.pageId))])
+      const converted = chatAnswerBlocks(
+        ctx.workspaceId,
+        answer.content,
+        stored.map((s) => ({ n: s.n, pageId: s.pageId, ...(s.blockId === undefined ? {} : { blockId: s.blockId }), viewable: viewable.has(s.pageId) })),
+      )
+      const title = titleFromPlainText(answer.title)
+      const page = await createPageIn(tx, ctx, parentPageId === null ? { privateTop: true, title } : { parentPageId: asBlockId(parentPageId), title })
+      if (converted.blocks.length > 0) {
+        const body = await openPageBody(tx, ctx, page.id)
+        const next = docToPm(wrapUnknownTypes({ blocks: converted.blocks }))
+        body.change((tr) => {
+          tr.replaceWith(0, tr.doc.content.size, next.content)
+        })
+        const written = await body.finish()
+        if (!written.ok) throw new Error(`답을 새 페이지의 본문으로 쓰지 못했다(${written.reason})`)
+      }
+      return { ok: true, value: { pageId: page.id, linked: converted.linked, unlinked: converted.unlinked } }
+    })
+  } catch (e) {
+    // 잠근 부모에서 다시 본 것(그사이 휴지통 · 권한) · 깊이 상한 — 페이지 만들기의 거부
+    if (e instanceof PageError) return { ok: false, reason: e.code === 'too_deep' ? 'too_deep' : 'parent_not_found' }
+    throw e
+  }
 }
 
 // ── 턴 ────────────────────────────────────────────────────────────────

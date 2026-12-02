@@ -21,25 +21,46 @@
  * QA-2 — 칩과 답 글 안의 `[n]` 이 그 구절의 블록으로 간다(`/{page}#{block}` — 편집기가 그 블록을 골라 보여 준다 · 블록이 없는 옛 답은 페이지).
  * 검색 창에서 온 질문 · 좁힌 범위 · `@` 가 찾은 것이 없으면 서버가 공급자를 부르지 않고 "찾은 페이지가 없습니다" 를 남긴다(`no_sources` —
  * 응답을 쓰지 않았다 · 피드백 · 모델 · 복사가 없다).
+ *
+ * QA-3(정본 [QA-3]) — 이전 대화 위의 찾기(내 대화의 제목 · 글 · 최근 것부터 20 · 찾은 말을 칠한다) · 고정(행의 "고정" · 머리의 단추 — 고정 칸이
+ * 맨 위 · 나중에 고정한 것이 위 · 10개까지) · 답의 "페이지로 저장"(기본은 개인 페이지 · 다른 페이지 아래도 — 되면 그 페이지를 연다).
  */
 
+import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import Link from '@/app/link'
 import { AI_ASK_DISABLED, AI_ASK_UNAVAILABLE, remainingText } from '@/lib/ai/ask-client'
-import { CHAT_TEAMSPACE_PLAN_NOTE, chatFailureMessage, sendChatFeedback, sourceChipText, streamChat, type ChatFailure } from '@/lib/ai/chat-client'
+import {
+  CHAT_PIN_LIMIT_NOTE,
+  CHAT_TEAMSPACE_PLAN_NOTE,
+  chatFailureMessage,
+  chatSavePageMessage,
+  saveChatAnswerPage,
+  searchChats,
+  sendChatFeedback,
+  sendChatPin,
+  sourceChipText,
+  streamChat,
+  type ChatFailure,
+} from '@/lib/ai/chat-client'
 import type { AiModelChoices } from '@/lib/ai/model-setting'
 import {
   CHAT_DEFAULT_TITLE,
   CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
+  CHAT_SEARCH_LIMIT,
   WORKSPACE_SCOPE,
   chatSourceHref,
   citationParts,
+  highlightParts,
   isGrounded,
+  normalizeChatSearch,
+  splitPinned,
   type ChatFeedback,
   type ChatMessageView,
   type ChatScope,
+  type ChatSearchHit,
   type ChatSessionSummary,
   type ChatSessionView,
   type ChatSourceView,
@@ -57,6 +78,20 @@ export type ChatInstructionsBadge = { readonly title: string | null; readonly st
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229
 const pending = (id: string) => id.startsWith('pending-')
 const CHIP = 'max-w-[16rem] truncate rounded border px-1.5 py-0.5 text-xs'
+const SAVE_PRIMARY = 'rounded bg-blue-600 px-2 py-0.5 text-xs text-white hover:bg-blue-700 disabled:opacity-40'
+
+/** 찾은 말을 칠한 글(QA-3). */
+function Highlighted({ text, query }: { text: string; query: string }) {
+  return highlightParts(text, query).map((p, i) =>
+    p.hit ? (
+      <mark key={i} data-testid="ai-chat-search-mark" className="rounded bg-yellow-200 px-0.5 text-inherit dark:bg-yellow-700/60">
+        {p.text}
+      </mark>
+    ) : (
+      p.text
+    ),
+  )
+}
 
 export function ChatView({
   workspaceId,
@@ -116,6 +151,15 @@ export function ChatView({
   const [deleting, setDeleting] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(() => revokedNotice(opened?.model))
   const [copied, setCopied] = useState<string | null>(null)
+  /** 대화 찾기(QA-3) — 친 글 · 받은 결과(그 결과의 검색어와 함께 — 다르면 찾는 중). */
+  const [searchText, setSearchText] = useState('')
+  const [results, setResults] = useState<{ readonly q: string; readonly hits: ChatSearchHit[] | null } | null>(null)
+  /** "페이지로 저장"(QA-3) — 펼친 답 · 부모 고르개 · 보내는 중 · 거부의 말. */
+  const [saving, setSaving] = useState<string | null>(null)
+  const [savePicking, setSavePicking] = useState(false)
+  const [saveBusy, setSaveBusy] = useState(false)
+  const [saveNote, setSaveNote] = useState<string | null>(null)
+  const router = useRouter()
   const stopRef = useRef<AbortController | null>(null)
   const rootRef = useRef<HTMLElement>(null)
   const threadRef = useRef<HTMLDivElement>(null)
@@ -150,6 +194,7 @@ export function ChatView({
     setFailure(null)
     setFootnote(null)
     setNotice(null)
+    setSaving(null)
     syncUrl(null)
     inputRef.current?.focus()
   }
@@ -174,6 +219,7 @@ export function ChatView({
       setFailures({})
       setFailure(null)
       setFootnote(null)
+      setSaving(null)
       if (s.scope.kind !== 'workspace' && s.scopeTitle !== null) {
         setScope(s.scope)
         setScopeTitle(s.scopeTitle)
@@ -228,8 +274,16 @@ export function ChatView({
           openedTurn = true
           setSessionId(o.sessionId)
           setTitle(o.title)
+          // 고정한 대화는 고정 칸에 그대로(QA-3) — 최근 칸의 맨 위로 오는 것은 고정하지 않은 대화뿐이다
           setSessions((list) => [
-            { id: o.sessionId, title: o.title, scope: turnScope, updatedAt: new Date().toISOString(), model: turnModel },
+            {
+              id: o.sessionId,
+              title: o.title,
+              scope: turnScope,
+              updatedAt: new Date().toISOString(),
+              model: turnModel,
+              pinnedAt: list.find((s) => s.id === o.sessionId)?.pinnedAt ?? null,
+            },
             ...list.filter((s) => s.id !== o.sessionId),
           ])
           setMessages((m) => m.map((x) => (x.id === answerId ? { ...x, model: o.model } : x)))
@@ -304,6 +358,7 @@ export function ChatView({
     }
     const renamed = body.session
     setSessions((list) => list.map((s) => (s.id === id ? { ...s, title: renamed.title } : s)))
+    setResults((r) => (r === null || r.hits === null ? r : { ...r, hits: r.hits.map((h) => (h.id === id ? { ...h, title: renamed.title } : h)) }))
     if (id === sessionId) setTitle(renamed.title)
   }
 
@@ -315,6 +370,7 @@ export function ChatView({
       return
     }
     setSessions((list) => list.filter((s) => s.id !== id))
+    setResults((r) => (r === null || r.hits === null ? r : { ...r, hits: r.hits.filter((h) => h.id !== id) }))
     if (id === sessionId) startNew()
   }
 
@@ -339,6 +395,56 @@ export function ChatView({
       put(before)
       setNotice('피드백을 남기지 못했습니다.')
     }
+  }
+
+  /** 고정 · 풀기(QA-3) — 목록에 없는 대화(최근 50 밖)를 고정하면 고정 칸에 들인다. 10개를 넘으면 그 말. */
+  const togglePin = async (id: string, pinnedNow: boolean) => {
+    const res = await sendChatPin(workspaceId, id, !pinnedNow)
+    if (!res.ok) {
+      setNotice(res.error === 'pin_limit' ? CHAT_PIN_LIMIT_NOTE : res.error === 'not_found' ? '그 대화가 없습니다 — 지워졌습니다.' : pinnedNow ? '고정을 풀지 못했습니다.' : '고정하지 못했습니다.')
+      if (res.error === 'not_found') setSessions((list) => list.filter((s) => s.id !== id))
+      return
+    }
+    setNotice(null)
+    const pinnedAt = res.session.pinnedAt
+    setSessions((list) => (list.some((s) => s.id === id) ? list.map((s) => (s.id === id ? { ...s, pinnedAt } : s)) : [res.session, ...list]))
+    setResults((r) => (r === null || r.hits === null ? r : { ...r, hits: r.hits.map((h) => (h.id === id ? { ...h, pinnedAt } : h)) }))
+  }
+
+  // 대화 찾기(QA-3) — 치기를 멈추면(0.2초) 찾는다 · 앞의 요청은 버린다. 빈 검색어면 찾지 않는다(목록이 보인다)
+  const searchQuery = normalizeChatSearch(searchText)
+  useEffect(() => {
+    if (searchQuery === null) return
+    const stop = new AbortController()
+    const timer = setTimeout(() => {
+      void searchChats(workspaceId, searchQuery, stop.signal).then((hits) => {
+        if (!stop.signal.aborted) setResults({ q: searchQuery, hits })
+      })
+    }, 200)
+    return () => {
+      clearTimeout(timer)
+      stop.abort()
+    }
+  }, [workspaceId, searchQuery])
+
+  const openSave = (id: string) => {
+    setSaving((s) => (s === id ? null : id))
+    setSavePicking(false)
+    setSaveNote(null)
+  }
+
+  /** 답을 새 페이지로(QA-3) — 부모 null 은 개인 페이지 최상위. 되면 그 페이지를 연다. */
+  const saveAs = async (messageId: string, parentPageId: string | null) => {
+    if (saveBusy) return
+    setSaveBusy(true)
+    setSaveNote(null)
+    const res = await saveChatAnswerPage(workspaceId, messageId, parentPageId)
+    if (res.ok) {
+      router.push(`/w/${workspaceId}/${res.pageId}`)
+      return
+    }
+    setSaveBusy(false)
+    setSaveNote(chatSavePageMessage(res.error))
   }
 
   const pickWorkspace = () => {
@@ -374,6 +480,88 @@ export function ChatView({
     setInput(value)
   }
 
+  // 고정 칸 · 최근 칸(QA-3) — 고정한 대화는 최근 칸에 다시 서지 않는다
+  const { pinned, recent } = splitPinned(sessions)
+  const currentPinned = sessionId !== null && sessions.some((s) => s.id === sessionId && s.pinnedAt !== null)
+
+  /** 이전 대화의 한 줄 — 열기 · 이름 · 고정(QA-3) · 지우기. 고정 칸과 최근 칸이 같이 쓴다. */
+  const sessionRow = (s: ChatSessionSummary) => (
+    <li key={s.id} data-testid="ai-chat-session" data-session-id={s.id} data-pinned={s.pinnedAt !== null ? 'true' : undefined} className="group flex flex-col">
+      {renaming === s.id ? (
+        <input
+          data-testid="ai-chat-rename-input"
+          aria-label="대화 이름"
+          autoFocus
+          maxLength={60}
+          value={renameText}
+          onChange={(e) => setRenameText(e.target.value)}
+          onKeyDown={(e) => {
+            if (composing(e)) return
+            if (e.key === 'Enter') void rename(s.id)
+            else if (e.key === 'Escape') setRenaming(null)
+          }}
+          onBlur={() => setRenaming(null)}
+          className="rounded border border-neutral-300 bg-white px-2 py-1 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950"
+        />
+      ) : (
+        <div className={`flex items-center rounded ${s.id === sessionId ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}>
+          <button
+            type="button"
+            data-testid="ai-chat-session-open"
+            aria-current={s.id === sessionId ? 'page' : undefined}
+            disabled={streaming}
+            className="min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 disabled:opacity-60 dark:hover:bg-neutral-800"
+            onClick={() => void openSession(s.id)}
+          >
+            {s.title}
+          </button>
+          <span className="flex shrink-0 opacity-100 md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+            <button
+              type="button"
+              data-testid="ai-chat-rename"
+              aria-label={`"${s.title}" 이름 바꾸기`}
+              title="이름 바꾸기"
+              disabled={streaming}
+              className={SMALL}
+              onClick={() => {
+                setRenameText(s.title)
+                setRenaming(s.id)
+              }}
+            >
+              이름
+            </button>
+            <button
+              type="button"
+              data-testid="ai-chat-pin"
+              aria-pressed={s.pinnedAt !== null}
+              aria-label={s.pinnedAt !== null ? `"${s.title}" 고정 풀기` : `"${s.title}" 고정`}
+              title={s.pinnedAt !== null ? '고정 풀기' : '맨 위에 고정'}
+              disabled={streaming}
+              className={SMALL}
+              onClick={() => void togglePin(s.id, s.pinnedAt !== null)}
+            >
+              {s.pinnedAt !== null ? '풀기' : '고정'}
+            </button>
+            <button type="button" data-testid="ai-chat-delete" aria-label={`"${s.title}" 지우기`} title="지우기" disabled={streaming} className={SMALL} onClick={() => setDeleting(s.id)}>
+              지우기
+            </button>
+          </span>
+        </div>
+      )}
+      {deleting === s.id && (
+        <div role="alertdialog" aria-label="대화 지우기" className="mt-1 flex items-center gap-1 rounded bg-neutral-50 px-2 py-1 text-xs dark:bg-neutral-900">
+          <span className="flex-1">이 대화를 지울까요? 되돌릴 수 없습니다.</span>
+          <button type="button" data-testid="ai-chat-delete-confirm" className="rounded px-1.5 py-0.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950" onClick={() => void remove(s.id)}>
+            지우기
+          </button>
+          <button type="button" className={SMALL} onClick={() => setDeleting(null)}>
+            취소
+          </button>
+        </div>
+      )}
+    </li>
+  )
+
   return (
     <main ref={rootRef} data-testid="ai-chat" data-session-id={sessionId ?? ''} className="flex h-dvh min-h-0 flex-col text-neutral-800 md:flex-row dark:text-neutral-200">
       {/* 이전 대화 — 그 사람의 것만 · 최근 것부터 */}
@@ -381,74 +569,84 @@ export function ChatView({
         <button type="button" data-testid="ai-chat-new" className={`${BUTTON} text-left font-medium`} disabled={streaming} onClick={startNew}>
           + 새 대화
         </button>
-        <h2 className="mt-2 px-2 text-xs font-medium text-neutral-500">이전 대화</h2>
-        {sessions.length === 0 && <p className="px-2 text-xs text-neutral-400">아직 대화가 없습니다</p>}
-        <ul data-testid="ai-chat-sessions" className="flex flex-col gap-0.5">
-          {sessions.map((s) => (
-            <li key={s.id} data-testid="ai-chat-session" data-session-id={s.id} className="group flex flex-col">
-              {renaming === s.id ? (
-                <input
-                  data-testid="ai-chat-rename-input"
-                  aria-label="대화 이름"
-                  autoFocus
-                  maxLength={60}
-                  value={renameText}
-                  onChange={(e) => setRenameText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (composing(e)) return
-                    if (e.key === 'Enter') void rename(s.id)
-                    else if (e.key === 'Escape') setRenaming(null)
-                  }}
-                  onBlur={() => setRenaming(null)}
-                  className="rounded border border-neutral-300 bg-white px-2 py-1 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950"
-                />
-              ) : (
-                <div className={`flex items-center rounded ${s.id === sessionId ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}>
-                  <button
-                    type="button"
-                    data-testid="ai-chat-session-open"
-                    aria-current={s.id === sessionId ? 'page' : undefined}
-                    disabled={streaming}
-                    className="min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 disabled:opacity-60 dark:hover:bg-neutral-800"
-                    onClick={() => void openSession(s.id)}
-                  >
-                    {s.title}
-                  </button>
-                  <span className="flex shrink-0 opacity-100 md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+        {/* 대화 찾기(QA-3) — 내 대화의 제목 · 글에서 · 최근 것부터 */}
+        <input
+          type="search"
+          data-testid="ai-chat-search"
+          aria-label="이전 대화 찾기"
+          placeholder="대화 찾기…"
+          value={searchText}
+          maxLength={200}
+          onChange={(e) => setSearchText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !composing(e)) setSearchText('')
+          }}
+          className="mt-1 rounded border border-neutral-300 bg-white px-2 py-1 text-sm text-neutral-800 outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200"
+        />
+        {searchQuery !== null ? (
+          <section data-testid="ai-chat-search-results" aria-label="찾은 대화" aria-busy={results?.q !== searchQuery} className="flex flex-col gap-0.5">
+            {results?.q !== searchQuery ? (
+              <p className="px-2 py-1 text-xs text-neutral-400">찾는 중…</p>
+            ) : results.hits === null ? (
+              <p role="alert" className="px-2 py-1 text-xs text-red-600 dark:text-red-400">
+                대화를 찾지 못했습니다.
+              </p>
+            ) : results.hits.length === 0 ? (
+              <p data-testid="ai-chat-search-empty" className="px-2 py-1 text-xs text-neutral-400">
+                찾은 대화가 없습니다
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-0.5">
+                {results.hits.map((h) => (
+                  <li key={h.id}>
                     <button
                       type="button"
-                      data-testid="ai-chat-rename"
-                      aria-label={`"${s.title}" 이름 바꾸기`}
-                      title="이름 바꾸기"
+                      data-testid="ai-chat-search-result"
+                      data-session-id={h.id}
+                      aria-current={h.id === sessionId ? 'page' : undefined}
                       disabled={streaming}
-                      className={SMALL}
-                      onClick={() => {
-                        setRenameText(s.title)
-                        setRenaming(s.id)
-                      }}
+                      className={`flex w-full min-w-0 flex-col rounded px-2 py-1 text-left hover:bg-neutral-100 disabled:opacity-60 dark:hover:bg-neutral-800 ${h.id === sessionId ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
+                      onClick={() => void openSession(h.id)}
                     >
-                      이름
+                      <span className="truncate text-sm">
+                        {h.pinnedAt !== null && (
+                          <span aria-label="고정됨" className="mr-1 text-xs">
+                            📌
+                          </span>
+                        )}
+                        <Highlighted text={h.title} query={searchQuery} />
+                      </span>
+                      {h.snippet !== null && (
+                        <span data-testid="ai-chat-search-snippet" className="line-clamp-2 break-words text-xs text-neutral-500 dark:text-neutral-400">
+                          <Highlighted text={h.snippet} query={searchQuery} />
+                        </span>
+                      )}
                     </button>
-                    <button type="button" data-testid="ai-chat-delete" aria-label={`"${s.title}" 지우기`} title="지우기" disabled={streaming} className={SMALL} onClick={() => setDeleting(s.id)}>
-                      지우기
-                    </button>
-                  </span>
-                </div>
-              )}
-              {deleting === s.id && (
-                <div role="alertdialog" aria-label="대화 지우기" className="mt-1 flex items-center gap-1 rounded bg-neutral-50 px-2 py-1 text-xs dark:bg-neutral-900">
-                  <span className="flex-1">이 대화를 지울까요? 되돌릴 수 없습니다.</span>
-                  <button type="button" data-testid="ai-chat-delete-confirm" className="rounded px-1.5 py-0.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950" onClick={() => void remove(s.id)}>
-                    지우기
-                  </button>
-                  <button type="button" className={SMALL} onClick={() => setDeleting(null)}>
-                    취소
-                  </button>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {results?.q === searchQuery && (results.hits?.length ?? 0) >= CHAT_SEARCH_LIMIT && (
+              <p className="px-2 text-xs text-neutral-400">최근 {CHAT_SEARCH_LIMIT}개까지 보입니다 — 낱말을 더 넣어 좁히세요.</p>
+            )}
+          </section>
+        ) : (
+          <>
+            {pinned.length > 0 && (
+              <>
+                <h2 className="mt-2 px-2 text-xs font-medium text-neutral-500">고정됨</h2>
+                <ul data-testid="ai-chat-pinned" className="flex flex-col gap-0.5">
+                  {pinned.map(sessionRow)}
+                </ul>
+              </>
+            )}
+            <h2 className="mt-2 px-2 text-xs font-medium text-neutral-500">이전 대화</h2>
+            {recent.length === 0 && <p className="px-2 text-xs text-neutral-400">{pinned.length === 0 ? '아직 대화가 없습니다' : '고정하지 않은 대화가 없습니다'}</p>}
+            <ul data-testid="ai-chat-sessions" className="flex flex-col gap-0.5">
+              {recent.map(sessionRow)}
+            </ul>
+          </>
+        )}
       </aside>
 
       <section aria-label="AI 대화" className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -456,6 +654,19 @@ export function ChatView({
           <h1 data-testid="ai-chat-title" className="min-w-0 flex-1 truncate text-base font-semibold">
             {title ?? CHAT_DEFAULT_TITLE}
           </h1>
+          {sessionId !== null && (
+            <button
+              type="button"
+              data-testid="ai-chat-header-pin"
+              aria-pressed={currentPinned}
+              title={currentPinned ? '고정 풀기' : '이전 대화의 맨 위에 고정'}
+              disabled={streaming}
+              className={`${SMALL} aria-pressed:bg-amber-100 aria-pressed:text-amber-800 dark:aria-pressed:bg-amber-950 dark:aria-pressed:text-amber-300`}
+              onClick={() => void togglePin(sessionId, currentPinned)}
+            >
+              {currentPinned ? '📌 고정됨' : '고정'}
+            </button>
+          )}
           <Link
             href={`/w/${workspaceId}/settings?s=workspace.ai`}
             data-testid="ai-chat-instructions"
@@ -595,8 +806,21 @@ export function ChatView({
                         </span>
                       )}
                       {m.content !== '' && !empty && (
-                        <button type="button" data-testid="ai-chat-copy" className={SMALL} onClick={() => void copy(m)}>
+                        <button type="button" data-testid="ai-chat-copy" className={SMALL} title="답의 글(마크다운)을 복사합니다" onClick={() => void copy(m)}>
                           {copied === m.id ? '복사했습니다' : '복사'}
+                        </button>
+                      )}
+                      {/* 페이지로 저장(QA-3) — 저장된 답에만(흐르는 중 · 빈 결과의 알림은 아니다) */}
+                      {m.content !== '' && !empty && !pending(m.id) && (
+                        <button
+                          type="button"
+                          data-testid="ai-chat-save-page"
+                          aria-expanded={saving === m.id}
+                          disabled={streaming}
+                          className={SMALL}
+                          onClick={() => openSave(m.id)}
+                        >
+                          페이지로 저장
                         </button>
                       )}
                       {/* 👍 · 👎(QA-0 ⑥) — 저장된 답에만 · 같은 것을 다시 누르면 지운다 */}
@@ -617,6 +841,43 @@ export function ChatView({
                             </button>
                           ))}
                         </span>
+                      )}
+                    </div>
+                  )}
+                  {saving === m.id && (
+                    <div
+                      data-testid="ai-chat-save-panel"
+                      role="group"
+                      aria-label="페이지로 저장"
+                      className="flex max-w-full flex-col gap-1.5 self-start rounded-md border border-neutral-200 bg-neutral-50 p-2 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
+                    >
+                      <span>새 페이지로 저장합니다 — 기본은 나만 보는 개인 페이지입니다.</span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button type="button" data-testid="ai-chat-save-private" className={SAVE_PRIMARY} disabled={saveBusy} onClick={() => void saveAs(m.id, null)}>
+                          개인 페이지로
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="ai-chat-save-under"
+                          aria-expanded={savePicking}
+                          disabled={saveBusy}
+                          className={SMALL}
+                          onClick={() => setSavePicking((p) => !p)}
+                        >
+                          다른 페이지 아래에…
+                        </button>
+                        <button type="button" data-testid="ai-chat-save-cancel" className={SMALL} disabled={saveBusy} onClick={() => setSaving(null)}>
+                          취소
+                        </button>
+                        {saveBusy && <span className={NOTE}>저장하는 중…</span>}
+                      </div>
+                      {savePicking && !saveBusy && (
+                        <PagePicker workspaceId={workspaceId} testId="ai-chat-save-picker" onPick={(p) => void saveAs(m.id, p.id)} onCancel={() => setSavePicking(false)} />
+                      )}
+                      {saveNote !== null && (
+                        <p data-testid="ai-chat-save-error" role="alert" className="text-red-600 dark:text-red-400">
+                          {saveNote}
+                        </p>
                       )}
                     </div>
                   )}
