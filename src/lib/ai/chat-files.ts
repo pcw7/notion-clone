@@ -65,7 +65,8 @@ const lockFiles = (tx: Tx, ctx: SessionContext) =>
 /**
  * 파일을 올린다(FI-1) — 읽은 글을 초안으로 적는다. 거부: AI 를 쓸 수 없다(`forbidden`) · 0바이트(`empty_file`) · 20 MiB 초과(`too_large`) · 이름 ·
  * 확장자가 받는 것이 아니다(`unsupported_type` · `legacy_office`) · 내용이 확장자와 다르다(`content_mismatch`) · 암호(`encrypted`) · 손상
- * (`corrupt`) · 읽을 글이 없다(`empty`) · 풀면 너무 크다(`too_large_unzipped`) · 초안이 스물(`too_many_files`).
+ * (`corrupt`) · 읽을 글이 없다(`empty`) · 풀면 너무 크다(`too_large_unzipped`) · PDF 에 글 층이 없다(`no_text_layer` — 스캔 · FI-2) · PDF 읽기가
+ * 시간을 넘었다(`timeout` · FI-2) · 초안이 스물(`too_many_files`). 읽기는 트랜잭션 밖에서 한다(PDF 는 오래 걸릴 수 있다 — 잠금을 쥐고 읽지 않는다).
  */
 export async function addChatFile(ctx: SessionContext, input: { readonly name: string; readonly bytes: Uint8Array }): Promise<ChatFileUploadResult> {
   if (!canUseAi(ctx)) return { ok: false, reason: 'forbidden' }
@@ -73,7 +74,7 @@ export async function addChatFile(ctx: SessionContext, input: { readonly name: s
   if (input.bytes.byteLength > CHAT_FILE_MAX_BYTES) return { ok: false, reason: 'too_large' }
   const name = chatFileName(input.name)
   if (name === null) return { ok: false, reason: 'unsupported_type' }
-  const extracted = extractChatFile(name, input.bytes)
+  const extracted = await extractChatFile(name, input.bytes)
   if (!extracted.ok) return { ok: false, reason: extracted.reason }
   return withTransaction(async (tx): Promise<ChatFileUploadResult> => {
     await lockFiles(tx, ctx)
@@ -183,8 +184,14 @@ export async function checkChatTurnFiles(ctx: SessionContext, sessionId: string 
   return { ok: true }
 }
 
-/** 턴에 싣는 파일 하나 — 다시 읽은 글(이번에 붙인 것인가 함께). */
-export type ChatTurnFile = { readonly attachmentId: string; readonly name: string; readonly text: string; readonly current: boolean }
+/** 턴에 싣는 파일 하나 — 다시 읽은 글(이번에 붙인 것인가 · 형식 함께 — PDF 면 출처가 쪽을 단다 · FI-2). */
+export type ChatTurnFile = {
+  readonly attachmentId: string
+  readonly name: string
+  readonly format: ChatFileFormat
+  readonly text: string
+  readonly current: boolean
+}
 
 /**
  * 이번 턴의 파일(FI-0 ⑤) — 이번에 붙인 초안(보낸 차례) → 그 대화에 이미 붙은 것 중 질문의 낱말이 많이 걸린 것 · 같으면 최근 것 — 합 넷까지.
@@ -201,8 +208,8 @@ export async function loadChatTurnFiles(
     const current =
       ids.length === 0
         ? []
-        : await tx.query<{ id: string; name: string; content: string }>(
-            `SELECT id, name, content FROM ai_chat_attachment
+        : await tx.query<{ id: string; name: string; format: ChatFileFormat; content: string }>(
+            `SELECT id, name, format, content FROM ai_chat_attachment
               WHERE id = ANY($3::uuid[]) AND workspace_id = $1 AND user_id = $2 AND session_id IS NULL`,
             [ctx.workspaceId, ctx.userId, [...ids]],
           )
@@ -211,8 +218,8 @@ export async function loadChatTurnFiles(
     const earlier =
       sessionId === null || room <= 0
         ? []
-        : await tx.query<{ id: string; name: string; content: string }>(
-            `SELECT a.id, a.name, a.content FROM ai_chat_attachment a
+        : await tx.query<{ id: string; name: string; format: ChatFileFormat; content: string }>(
+            `SELECT a.id, a.name, a.format, a.content FROM ai_chat_attachment a
               WHERE a.session_id = $3 AND a.workspace_id = $1 AND a.user_id = $2
               ORDER BY (SELECT count(*) FROM unnest($4::text[]) t WHERE t <> '' AND strpos(lower(a.content), lower(t)) > 0) DESC,
                        a.created_at DESC, a.id
@@ -220,8 +227,8 @@ export async function loadChatTurnFiles(
             [ctx.workspaceId, ctx.userId, sessionId, [...terms], room],
           )
     return [
-      ...ordered.map((r) => ({ attachmentId: r.id, name: r.name, text: r.content, current: true })),
-      ...earlier.map((r) => ({ attachmentId: r.id, name: r.name, text: r.content, current: false })),
+      ...ordered.map((r) => ({ attachmentId: r.id, name: r.name, format: r.format, text: r.content, current: true })),
+      ...earlier.map((r) => ({ attachmentId: r.id, name: r.name, format: r.format, text: r.content, current: false })),
     ]
   })
 }

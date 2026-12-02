@@ -20,7 +20,7 @@ import {
   uploadChatFile,
   type ChatOpened,
 } from './chat-client.ts'
-import { CHAT_FILE_MAX_BYTES, markCited, readChatSources } from './chat-shared.ts'
+import { CHAT_FILE_ACCEPT, CHAT_FILE_MAX_BYTES, markCited, readChatSources } from './chat-shared.ts'
 
 const PAGE = '11111111-2222-4333-8444-555555555555'
 const sse = (...events: [string, unknown][]) => events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
@@ -183,4 +183,14 @@ test('★ FI-1 올리기 — 20 MiB 를 넘으면 보내지 않는다 · 서버�
   assert.match(chatFailureMessage(chatFailureOf({ error: 'attachment_not_found' })), /붙인 파일을 찾을 수 없습니다/)
   assert.match(chatFailureMessage(chatFailureOf({ error: 'chat_files_full' })), /20개까지/)
   assert.equal(await readChatFilePassage('w', FILE, 0, async () => new Response('{}', { status: 404 })), 'gone')
+})
+
+test('★ FI-2 PDF 의 거부 — 글 층 없음 · 시간 넘김은 서버의 까닭 그대로 · 한국어 말 · 받는 형식에 PDF', async () => {
+  const pdf = new File(['%PDF-'], '스캔.pdf')
+  assert.deepEqual(await uploadChatFile('w', pdf, async () => Response.json({ ok: false, error: 'no_text_layer' }, { status: 422 })), { ok: false, error: 'no_text_layer' })
+  assert.deepEqual(await uploadChatFile('w', pdf, async () => Response.json({ ok: false, error: 'timeout' }, { status: 422 })), { ok: false, error: 'timeout' })
+  assert.equal(chatFileUploadMessage('no_text_layer'), '글이 없는 PDF 입니다(스캔한 문서) — 그림 읽기는 아직 없습니다.')
+  assert.match(chatFileUploadMessage('timeout'), /PDF 를 읽는 데 너무 오래/)
+  assert.match(chatFileUploadMessage('unsupported_type'), /PDF 를 올릴 수 있습니다\(그림은 아직\)/)
+  assert.ok(CHAT_FILE_ACCEPT.split(',').includes('.pdf'))
 })

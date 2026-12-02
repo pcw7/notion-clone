@@ -125,6 +125,8 @@ export type ChatFileUploadError =
   | 'corrupt'
   | 'empty'
   | 'too_large_unzipped'
+  | 'no_text_layer'
+  | 'timeout'
   | 'failed'
 
 const UPLOAD_ERRORS: readonly ChatFileUploadError[] = [
@@ -140,13 +142,15 @@ const UPLOAD_ERRORS: readonly ChatFileUploadError[] = [
   'corrupt',
   'empty',
   'too_large_unzipped',
+  'no_text_layer',
+  'timeout',
 ]
 
 /** 파일을 읽지 못한(올리지 못한) 까닭의 말 — 칩이 그대로 보인다(조용히 빈 글로 가지 않는다 · FI-0 ⑨). */
 export function chatFileUploadMessage(error: ChatFileUploadError): string {
   switch (error) {
     case 'unsupported_type':
-      return '읽을 수 없는 형식입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX 를 올릴 수 있습니다(PDF · 그림은 아직).'
+      return '읽을 수 없는 형식입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX · PDF 를 올릴 수 있습니다(그림은 아직).'
     case 'legacy_office':
       return '예전 Office 형식(.doc · .xls · .ppt)은 읽지 못합니다 — .docx · .xlsx · .pptx 로 저장해 다시 올려 주세요.'
     case 'content_mismatch':
@@ -163,6 +167,10 @@ export function chatFileUploadMessage(error: ChatFileUploadError): string {
       return `파일이 너무 큽니다 — ${CHAT_FILE_MAX_BYTES / 1024 / 1024}MB 까지 올릴 수 있습니다.`
     case 'too_large_unzipped':
       return '파일의 내용이 너무 큽니다 — 나눠서 올려 주세요.'
+    case 'no_text_layer':
+      return '글이 없는 PDF 입니다(스캔한 문서) — 그림 읽기는 아직 없습니다.'
+    case 'timeout':
+      return 'PDF 를 읽는 데 너무 오래 걸립니다 — 쪽을 나눠서 올려 주세요.'
     case 'too_many_files':
       return `보내지 않은 파일이 ${CHAT_FILE_DRAFTS_MAX}개입니다 — 몇 개를 빼고 다시 올려 주세요.`
     case 'forbidden':

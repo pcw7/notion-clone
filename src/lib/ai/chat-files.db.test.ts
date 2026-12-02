@@ -10,6 +10,8 @@
  *   ⑤ 턴 — 파일의 글이 공급자에게 가고 답의 출처에 파일이 `[n]` 으로(인용) · 질문에 묶인다 · 다시 열면 질문 밑의 칩 · 파일 출처 · 긴 파일은 머리 +
  *      걸린 곳 · 페이지로 저장하면 파일의 `[n]` 은 글 그대로
  *   ⑥ 대화를 지우면 파일도 함께
+ *   ⑦ PDF(FI-2 · 0172) — 올리면 쪽 머리 줄과 함께 읽은 글 · 주인만 · 턴에서 공급자에게 가고 답이 그 쪽(`p. 2`)과 함께 파일을 인용한다(다시
+ *      열어도) · 스캔한 PDF · 암호 PDF 는 줄 없이 거부
  *
  * 반사실(HANDOFF 에 적는다): `readChatFile` 의 주인 조건을 빼면 ③ 이 떨어진다 · 내용 확인을 빼고 확장자를 믿으면 ② 와 단위 시험이 떨어진다.
  */
@@ -21,6 +23,7 @@ import { query } from '../db/pool.ts'
 import { createZipWriter } from '../export/zip.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
+import { buildPdf, SCANNED_PAGE } from '../testing/pdf-fixtures.ts'
 import { addChatFile, bindChatFiles, deleteChatFile, listChatFiles, readChatFile } from './chat-files.ts'
 import { aiChatResponse } from './chat-http.ts'
 import { deleteChatSession, getChatSession, saveChatAnswerAsPage } from './chat-store.ts'
@@ -84,7 +87,7 @@ const dataOf = (es: SseEvent[], name: string) => {
 }
 const sentText = () => (fake.requests.at(-1)!.body.messages as { content: string }[]).map((m) => m.content).join('\n')
 
-type FileSource = { n: number; attachmentId?: string; pageId?: string; title: string; cited: boolean; at?: number }
+type FileSource = { n: number; attachmentId?: string; pageId?: string; title: string; cited: boolean; at?: number; page?: number }
 /** 한 턴 — 200 이면 사건을 읽고 · 아니면 상태와 본문. */
 async function turn(who: Actor, body: Record<string, unknown>) {
   const now = farDay()
@@ -152,7 +155,7 @@ describe('① · ② 올리기 — 읽은 글만 · 공급자 없이 · 읽지 �
       ['secret.docx', Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0])],
       ['blank.docx', docx(['', '   '])],
       ['big.txt', new Uint8Array(20 * 1024 * 1024 + 1).fill(0x61)],
-      ['scan.pdf', enc.encode('%PDF-1.7')],
+      ['photo.png', Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
       ['old.doc', enc.encode('x')],
       ['empty.txt', new Uint8Array(0)],
     ] as const) {
@@ -289,6 +292,53 @@ describe('⑤ 턴 — 파일이 출처가 된다', () => {
     assert.ok(excerpt!.excerpt.includes('람부탄 출하는 화요일이다'), excerpt!.excerpt.slice(0, 200))
     assert.match(sentText(), /람부탄 출하는 화요일이다/)
     assert.doesNotMatch(sentText(), /채움 줄 200 /, '파일 전체를 싣지 않는다')
+  })
+})
+
+describe('⑦ PDF(FI-2)', () => {
+  test('★ PDF 를 올리면 쪽 머리 줄과 함께 읽은 글이 초안으로 남는다(원본 없음) · 주인만 읽는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await aiWorkspace()
+    const bytes = buildPdf([['3분기 매출 보고서', '매출은 12% 늘었다'], SCANNED_PAGE, ['셋째 쪽: 망고 단가는 1,200원']])
+    const file = await upload(owner, '분기 보고서.pdf', bytes)
+    assert.equal(file.format, 'pdf')
+    assert.equal(file.bytes, bytes.byteLength, '올린 바이트 수(파서가 버퍼를 떼어 가지 않았다)')
+    assert.equal(file.truncated, false)
+    const stored = await query<{ content: string }>(`SELECT content FROM ai_chat_attachment WHERE id = $1`, [file.id])
+    assert.equal(stored[0]!.content, '[페이지 1]\n3분기 매출 보고서\n매출은 12% 늘었다\n\n[페이지 2: 글 없음]\n\n[페이지 3]\n셋째 쪽: 망고 단가는 1,200원')
+    assert.equal(await readChatFile(member.ctx, file.id, 0), null, '★ 남의 PDF 는 읽지 못한다')
+    assert.equal((await readChatFile(owner.ctx, file.id, stored[0]!.content.indexOf('[페이지 3]')))?.excerpt, '[페이지 3]\n셋째 쪽: 망고 단가는 1,200원')
+  })
+
+  test('★ 턴 — PDF 의 글이 공급자에게 가고 답이 그 파일을 쪽(p. 2)과 함께 인용한다 · 다시 열어도 쪽이 남는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await aiWorkspace()
+    // 1쪽이 몫(6,000자)보다 길다 — 머리(1쪽) + 낱말이 걸린 곳(2쪽)으로 나뉜다
+    const filler = Array.from({ length: 300 }, (_, i) => `채움 ${i} 줄의 아무 뜻 없는 글`)
+    const file = await upload(owner, '출하 계획.pdf', buildPdf([filler, ['람부탄 출하는 화요일이다', '담당은 김 대리']]))
+    const asked = await turn(owner, { message: '[2] 람부탄 출하 언제?', attachments: [file.id] })
+    assert.equal(asked.status, 200)
+    const sent = sentText()
+    assert.match(sent, /\[2\] \(file\) 출하 계획\.pdf · p\. 2\n\[페이지 2\]\n람부탄 출하는 화요일이다/, '★ PDF 의 글이 쪽과 함께 공급자에게 갔다')
+    const fileSources = asked.sources.filter((s) => s.attachmentId === file.id)
+    assert.deepEqual(fileSources.map((s) => [s.n, s.page, s.cited]), [[1, 1, false], [2, 2, true]], JSON.stringify(asked.sources))
+    const view = await getChatSession(owner.ctx, asked.sessionId)
+    const answer = view!.messages.find((m) => m.role === 'assistant')!
+    const reopened = answer.sources.find((s) => s.n === 2)
+    assert.ok(reopened !== undefined && 'attachmentId' in reopened && reopened.page === 2 && reopened.viewable, JSON.stringify(answer.sources))
+    const excerpt = await readChatFile(owner.ctx, file.id, (reopened as { at: number }).at)
+    assert.ok(excerpt!.excerpt.startsWith('람부탄 출하는 화요일이다'), excerpt!.excerpt.slice(0, 80))
+  })
+
+  test('★ 스캔한 PDF(글 층 없음) · 암호 PDF 는 까닭과 함께 거부하고 줄을 남기지 않는다(응답도 쓰지 않는다)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, owner } = await aiWorkspace()
+    const usedBefore = await usageCount(ws)
+    assert.deepEqual(await addChatFile(owner.ctx, { name: '스캔.pdf', bytes: buildPdf([SCANNED_PAGE, SCANNED_PAGE]) }), { ok: false, reason: 'no_text_layer' })
+    assert.deepEqual(await addChatFile(owner.ctx, { name: '잠김.pdf', bytes: buildPdf([['비밀']], { encrypted: true }) }), { ok: false, reason: 'encrypted' })
+    assert.deepEqual(await addChatFile(owner.ctx, { name: '가짜.pdf', bytes: enc.encode('그냥 글') }), { ok: false, reason: 'content_mismatch' })
+    assert.equal(await filesOf(owner), 0, '★ 읽지 못한 PDF 는 줄이 없다')
+    assert.equal(await usageCount(ws), usedBefore)
   })
 })
 

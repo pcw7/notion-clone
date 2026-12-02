@@ -2,7 +2,7 @@
  * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 · 고정 · 대화 검색 · 출처 여러 개 · 붙인 파일 (AI-6 · QA-1 ·
  * QA-2 · QA-3 · QA-4 · FI-1 · F-10-17 · F-10-06 · F-10-16 · 순수 · DB · DOM 없음)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3] · [QA-4] · [보강 FI-0] · [FI-1]
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3] · [QA-4] · [보강 FI-0] · [FI-1] · [FI-2]
  *
  * 화면(`/w/{id}/ai`)의 첫 JS 에 든다 — 무거운 것(편집기 · 본문 읽기 · 파일 읽기)을 부르지 않는다.
  */
@@ -59,8 +59,11 @@ export const CHAT_FILE_DRAFTS_MAX = 20
 export const CHAT_FILE_MAX_BYTES = 20 * 1024 * 1024
 /** 한 턴의 출처 번호 중 파일이 쓰는 것(FI-0 ⑤ — 여덟의 절반 · 파일 하나에 적어도 하나). */
 export const CHAT_FILE_SOURCES_MAX = 4
-/** 파일 고르개의 accept — 확장자로 좁힌다(내용은 서버가 다시 본다 · 믿지 않는다). */
-export const CHAT_FILE_ACCEPT = '.txt,.text,.log,.md,.markdown,.csv,.tsv,.tab,.json,.docx,.pptx,.xlsx'
+/** 파일 고르개의 accept — 확장자로 좁힌다(내용은 서버가 다시 본다 · 믿지 않는다 · PDF 는 FI-2). */
+export const CHAT_FILE_ACCEPT = '.txt,.text,.log,.md,.markdown,.csv,.tsv,.tab,.json,.docx,.pptx,.xlsx,.pdf'
+
+/** PDF 출처의 쪽 표지(FI-2) — 칩 · 구절 판 · 인용의 제목. */
+export const chatFilePageLabel = (page: number): string => `p. ${page}`
 
 /** 붙인 파일 하나(FI-1) — 이름 · 형식 · 올린 바이트 · 읽은 글의 글자 수 · 잘렸는가. 글은 싣지 않는다(구절은 따로 읽는다). */
 export type ChatAttachmentView = {
@@ -225,9 +228,17 @@ export function normalizeChatTitle(raw: unknown): string | null {
 export type ChatSourcePage = { readonly n: number; readonly pageId: string; readonly title: string; readonly cited: boolean; readonly blockId?: string }
 /**
  * 모델에 준 출처 하나(붙인 파일 · FI-1 · 정본 [보강 FI-0] ⑥) — 번호 · 파일 · 그때의 이름 · 구절이 시작하는 자리(`at` — 저장된 글의 글자 자리 ·
- * 누르면 그 둘레를 주인만 읽는다). 페이지 링크는 없다.
+ * 누르면 그 둘레를 주인만 읽는다) · PDF 면 그 자리의 쪽(`page` — FI-2 · 읽은 글의 쪽 머리 줄에서 센다 · 다른 형식과 FI-2 전의 답은 없다).
+ * 페이지 링크는 없다.
  */
-export type ChatSourceFile = { readonly n: number; readonly attachmentId: string; readonly title: string; readonly cited: boolean; readonly at: number }
+export type ChatSourceFile = {
+  readonly n: number
+  readonly attachmentId: string
+  readonly title: string
+  readonly cited: boolean
+  readonly at: number
+  readonly page?: number
+}
 export type ChatSource = ChatSourcePage | ChatSourceFile
 /** 인용을 적기 전의 출처(모델에 준 차례) — 꼴마다 `cited` 를 뺀다. */
 export type ChatSourceInput = ChatSource extends infer S ? (S extends ChatSource ? Omit<S, 'cited'> : never) : never
@@ -251,7 +262,7 @@ export function markCited(answer: string, sources: readonly ChatSourceInput[]): 
   const used = citedNumbers(answer)
   return sources.map((s): ChatSource =>
     'attachmentId' in s
-      ? { n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, cited: used.has(s.n) }
+      ? { n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, ...(s.page === undefined ? {} : { page: s.page }), cited: used.has(s.n) }
       : { n: s.n, pageId: s.pageId, title: s.title, ...(s.blockId === undefined ? {} : { blockId: s.blockId }), cited: used.has(s.n) },
   )
 }
@@ -337,7 +348,9 @@ export function readChatSources(raw: unknown): ChatSource[] {
     if (typeof s.n !== 'number' || !Number.isInteger(s.n) || typeof s.title !== 'string') continue
     if (typeof s.attachmentId === 'string') {
       if (!UUID.test(s.attachmentId) || typeof s.at !== 'number' || !Number.isInteger(s.at) || s.at < 0) continue
-      out.push({ n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, cited: s.cited === true })
+      // PDF 의 쪽(FI-2) — 없거나 모양이 틀리면 쪽 없이
+      const page = typeof s.page === 'number' && Number.isInteger(s.page) && s.page > 0 ? { page: s.page } : {}
+      out.push({ n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, ...page, cited: s.cited === true })
       continue
     }
     if (typeof s.pageId !== 'string' || !UUID.test(s.pageId)) continue

@@ -26,14 +26,17 @@ import { fileURLToPath } from 'node:url'
 import { resolveImport as resolveFrom, valueImports, walkSources as walk } from './import-graph.ts'
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-/** 브라우저에 들어가면 안 되는 모듈. 여기에 닿는 값 import 경로가 있으면 실패다. */
-const SERVER_ONLY = [join(SRC, 'lib', 'db', 'pool.ts')]
+/**
+ * 브라우저에 들어가면 안 되는 모듈. 여기에 닿는 값 import 경로가 있으면 실패다 — DB 풀 · PDF 파서(FI-2 — pdf.js 1.7 MB 가 화면 JS 에 들어간다 ·
+ * `file-extract.ts` 를 값으로 가져오면 이리로 닿는다).
+ */
+const SERVER_ONLY = [join(SRC, 'lib', 'db', 'pool.ts'), join(SRC, 'lib', 'ai', 'pdf-text.ts')]
 
 const resolveImport = (from: string, spec: string): string | null => resolveFrom(SRC, from, spec)
 
 const show = (file: string): string => relative(SRC, file).split(sep).join('/')
 
-test('★ use client 파일에서 값 import 만 따라가면 db/pool.ts 에 닿지 않는다', () => {
+test('★ use client 파일에서 값 import 만 따라가면 db/pool.ts · ai/pdf-text.ts 에 닿지 않는다', () => {
   const clientRoots = walk(join(SRC, 'app')).filter((file) => /^\s*(\/\*[\s\S]*?\*\/\s*)*['"]use client['"]/.test(readFileSync(file, 'utf8')))
   assert.ok(clientRoots.length > 10, `클라이언트 컴포넌트를 찾지 못했다(${clientRoots.length}개) — 검사가 아무것도 안 보고 있다`)
 
@@ -74,7 +77,7 @@ test('★ use client 파일에서 값 import 만 따라가면 db/pool.ts 에 닿
   assert.deepEqual(
     leaks,
     [],
-    `클라이언트 번들이 DB 모듈을 끌어온다 — 타입만 필요하면 \`import type\`, 값이 필요하면 그 함수를 DB 를 모르는 모듈로 옮겨라:\n\n    ${leaks.join('\n\n    ')}\n`,
+    `클라이언트 번들이 서버 전용 모듈(DB · PDF 파서)을 끌어온다 — 타입만 필요하면 \`import type\`, 값이 필요하면 그 함수를 서버 모듈을 모르는 모듈로 옮겨라:\n\n    ${leaks.join('\n\n    ')}\n`,
   )
 })
 

@@ -6,10 +6,11 @@
  * 정본: 00-canonical-data-model.md §3.10 [보강 FI-0] ⑥ ⑨ · [FI-1]
  *
  * 초안 칩은 올리는 중 · 붙음(이름 · 크기 · 잘렸으면 표지) · **읽지 못함(까닭을 글로 — 조용히 빼지 않는다)** 셋이고 × 로 뺀다. 구절 판은 파일 출처
- * 칩 · 답 글 안의 `[n]` 을 누르면 그 구절(주인만 읽는다 · 지운 파일이면 그 말)을 보인다 — 파일에는 페이지 링크가 없다.
+ * 칩 · 답 글 안의 `[n]` 을 누르면 그 구절(주인만 읽는다 · 지운 파일이면 그 말)을 보인다 — 파일에는 페이지 링크가 없다. PDF 면 그 구절의 쪽
+ * (`p. 3` — FI-2)을 머리에 단다.
  */
 
-import { fileSizeText, type ChatAttachmentView } from '@/lib/ai/chat-shared'
+import { chatFilePageLabel, fileSizeText, type ChatAttachmentView } from '@/lib/ai/chat-shared'
 
 const CHIP = 'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-xs'
 
@@ -100,6 +101,8 @@ export type FilePassageView = {
   readonly key: string
   readonly n: number
   readonly title: string
+  /** PDF 의 쪽(FI-2) — 그 구절이 시작하는 쪽 · 다른 형식은 없다. */
+  readonly page?: number
   readonly state: 'loading' | 'ready' | 'gone' | 'failed'
   readonly excerpt?: string
   readonly more?: boolean
@@ -113,13 +116,18 @@ export function FilePassage({ view, onClose }: { view: FilePassageView; onClose:
       data-n={view.n}
       data-state={view.state}
       role="region"
-      aria-label={`[${view.n}] ${view.title} 의 구절`}
+      aria-label={`[${view.n}] ${view.title}${view.page === undefined ? '' : ` ${chatFilePageLabel(view.page)}`} 의 구절`}
       className="flex max-w-full flex-col gap-1 self-start rounded-md border border-neutral-200 bg-neutral-50 p-2 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
     >
       <div className="flex min-w-0 items-center gap-1">
         <span className="min-w-0 flex-1 truncate font-medium">
           [{view.n}] 📎 {view.title}
         </span>
+        {view.page !== undefined && (
+          <span data-testid="ai-chat-file-passage-page" className="shrink-0 text-neutral-500 dark:text-neutral-400">
+            {chatFilePageLabel(view.page)}
+          </span>
+        )}
         <button type="button" data-testid="ai-chat-file-passage-close" aria-label="구절 닫기" className="shrink-0 px-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200" onClick={onClose}>
           ×
         </button>

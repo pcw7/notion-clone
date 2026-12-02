@@ -11,7 +11,7 @@
  *   user · assistant  앞선 턴(오래된 것부터 버린다)
  *   user              번호 붙은 `<sources>` — 번호 하나가 **구절 하나**(QA-2 — 한 페이지에서 떨어진 구절은 번호가 따로 · 구절마다 걸린 블록 id):
  *                     [1] 범위의 페이지(페이지 범위면 · 머리부터 한 구절 · 출처 여러 개(QA-4)면 고른 차례로 넷까지 하나씩) → 붙인 파일(FI-1 ·
- *                     넷까지 · `(file) 이름` · 통째로 또는 머리 + 걸린 곳 · 출처는 (파일, 글자 자리)) → `@` 페이지 → 검색이 범위 안에서 찾은 것
+ *                     넷까지 · `(file) 이름` · 통째로 또는 머리 + 걸린 곳 · 출처는 (파일, 글자 자리 · PDF 면 쪽 — FI-2)) → `@` 페이지 → 검색이 범위 안에서 찾은 것
  *                     (머리 · 파일 · `@` 가 쓴 번호를 뺀 자리 · 없으면 없다고)
  *   user              질문
  *
@@ -31,11 +31,13 @@ import {
   CHAT_QUESTION_MAX,
   CHAT_SCOPE_HEADS_MAX,
   CHAT_SOURCES_STORED_MAX,
+  chatFilePageLabel,
   parseChatMentions,
   parseChatScope,
   type ChatScope,
   type ChatSourceInput,
 } from './chat-shared.ts'
+import { pdfPageAt } from './file-extract.ts'
 import { readModelField } from './models.ts'
 import type { ChatMessage } from './provider.ts'
 
@@ -480,8 +482,11 @@ export type ChatTurn = { readonly question: string; readonly answer: string }
 /** 그 사람이 지금 볼 수 있는 페이지 하나(다시 읽은 원문). */
 export type ChatFoundPage = { readonly pageId: string; readonly page: AskPage }
 
-/** 그 사람이 대화에 붙인 파일 하나(FI-1) — 올릴 때 읽은 글. */
-export type ChatFoundFile = { readonly attachmentId: string; readonly name: string; readonly text: string }
+/**
+ * 그 사람이 대화에 붙인 파일 하나(FI-1) — 올릴 때 읽은 글. `paged` 면 PDF(FI-2) — 글에 쪽 머리 줄이 있어 구절의 출처가 쪽을 달고(`page` — 구절이
+ * 시작하는 자리의 쪽) 머리 줄에도 쪽을 적는다(`[n] (file) 이름 · p. 3`).
+ */
+export type ChatFoundFile = { readonly attachmentId: string; readonly name: string; readonly text: string; readonly paged?: boolean }
 
 /**
  * 출처(정본 [보강 QA-0] ⑤) — 차례대로 번호를 받는다. 모두 그 사람이 **지금** 볼 수 있는 것만이다(부르는 쪽이 다시 읽었다). 겹치지 않는다
@@ -629,11 +634,14 @@ function contextMessage(context: ChatContext, room: number): { message: ChatMess
       // 파일 — 구절마다 번호 · 출처는 (파일, 시작 자리) · 몫이 모자라 구절이 없으면 싣지 않는다(이름만으로는 근거가 아니다)
       for (const passage of filePassages(entry.file.text, entry.terms, Math.min(cap, free), { max, header: line.length + 3 })) {
         const n = sources.length + 1
-        const block = `${headerOf(n)}\n${passage.text}`
+        const at = Number(passage.blockId)
+        // PDF 면 그 구절이 시작하는 자리의 쪽(FI-2) — 머리 줄과 출처에 단다
+        const page = entry.file.paged === true ? pdfPageAt(entry.file.text, at) : null
+        const block = `${headerOf(n)}${page === null ? '' : ` · ${chatFilePageLabel(page)}`}\n${passage.text}`
         const gap = blocks.length === 0 ? 0 : 2
         if (left - gap < block.length) break
         blocks.push(block)
-        sources.push({ n, attachmentId: entry.file.attachmentId, title: clip(entry.file.name, 200), at: Number(passage.blockId) })
+        sources.push({ n, attachmentId: entry.file.attachmentId, title: clip(entry.file.name, 200), at, ...(page === null ? {} : { page }) })
         left -= gap + block.length
       }
       if (headPool !== null) headPool -= before - left

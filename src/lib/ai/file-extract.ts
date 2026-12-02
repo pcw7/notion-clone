@@ -1,22 +1,27 @@
 /**
- * 채팅 첨부 파일 글 뽑기 — 파일 → 모델에 줄 글 (서버 전용 · 순수 · 의존성 없음)
+ * 채팅 첨부 파일 글 뽑기 — 파일 → 모델에 줄 글 (서버 전용 · 순수 — PDF 만 `pdf-text` 의 파서를 부른다)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 FI-0] · [FI-1] · 10-ai-features.md F-10-16
+ * 정본: 00-canonical-data-model.md §3.10 [보강 FI-0] · [FI-1] · [FI-2] · 10-ai-features.md F-10-16
  *
  *   · 형식은 **마지막 확장자**로 정하고(대소문자 무시) 내용으로 다시 확인한다 — 선언된 MIME 은 믿지 않는다
  *   · 글 형식(txt · md · csv · tsv · json) — UTF-8(BOM 포함) · UTF-16(BOM) · 그 밖에는 UTF-8 로 안 읽히면 CP949(한국어 엑셀 CSV).
  *     알려진 바이너리 머리말(PK · PDF · PNG · JPEG · GIF · CFB · 7z · RAR)이거나 NUL 이 섞여 있으면 `content_mismatch`
  *   · OOXML(docx · pptx · xlsx) — `PK` 머리말이어야 한다. CFB 머리말이면 암호 건 문서(`encrypted`). 읽기는 `ooxml-text`
- *   · 옛 형식(doc · xls · ppt)은 읽지 않는다(`legacy_office`) · 그 밖의 확장자(pdf · 그림 · zip · xlsm …)는 `unsupported_type`
+ *   · PDF(FI-2) — 앞 1,024바이트 안에 `%PDF-` 가 있어야 한다(없으면 `content_mismatch`). 글 층만 읽는다(`pdf-text`) — 쪽마다 머리 줄
+ *     `[페이지 N]` + 그 쪽의 글 · 글 없는 쪽은 이어진 것끼리 한 줄(`[페이지 3–5: 글 없음]`) · 앞 `CHAT_PDF_PAGES_MAX` 쪽까지(넘으면 꼬리표 ·
+ *     잘림) · `CHAT_PDF_TIMEOUT_MS` 안(넘으면 `timeout`). 글이 한 줄도 없으면 `no_text_layer`(스캔한 문서 — 빈 글로 가지 않는다) · 빈 암호로
+ *     열리지 않으면 `encrypted` · 읽지 못하면 `corrupt`
+ *   · 옛 형식(doc · xls · ppt)은 읽지 않는다(`legacy_office`) · 그 밖의 확장자(그림 · zip · xlsm …)는 `unsupported_type`
  *   · 글은 정리한다 — 줄바꿈 `\n` · 탭과 줄바꿈 말고 제어 문자 삭제 · 줄 끝 공백 삭제 · 빈 줄 연속은 하나로 · 앞뒤 공백 삭제. 남는 글이 없으면 `empty`
  *   · 너무 길면 앞부분만 두고 꼬리표를 붙인다(`CHAT_FILE_TEXT_MAX` 글자 이내 · 마지막 2,000자 안의 줄 끝에서 자른다 · 서로게이트 쌍은 쪼개지 않는다)
  *   · 던지지 않는다 — 실패는 이유로 돌려준다
  */
 
 import { extractOoxmlText } from './ooxml-text.ts'
+import { readPdfPages } from './pdf-text.ts'
 
-export type ChatFileFormat = 'text' | 'markdown' | 'csv' | 'tsv' | 'json' | 'docx' | 'pptx' | 'xlsx'
-export const CHAT_FILE_FORMATS: readonly ChatFileFormat[] = ['text', 'markdown', 'csv', 'tsv', 'json', 'docx', 'pptx', 'xlsx']
+export type ChatFileFormat = 'text' | 'markdown' | 'csv' | 'tsv' | 'json' | 'docx' | 'pptx' | 'xlsx' | 'pdf'
+export const CHAT_FILE_FORMATS: readonly ChatFileFormat[] = ['text', 'markdown', 'csv', 'tsv', 'json', 'docx', 'pptx', 'xlsx', 'pdf']
 
 export type ChatFileFailure =
   | 'unsupported_type'
@@ -26,11 +31,25 @@ export type ChatFileFailure =
   | 'corrupt'
   | 'empty'
   | 'too_large_unzipped'
+  /** PDF 에 글 층이 없다 — 스캔한 문서(그림 읽기는 FI-3 · FI-2). */
+  | 'no_text_layer'
+  /** PDF 를 읽는 데 `CHAT_PDF_TIMEOUT_MS` 를 넘었다(FI-2). */
+  | 'timeout'
 
 /** 저장하는 글의 상한(글자 · 꼬리표 포함). */
 export const CHAT_FILE_TEXT_MAX = 204_800
 /** 읽는 ZIP 부품의 선언된 풀린 크기 합 상한. */
 export const CHAT_FILE_UNZIPPED_MAX = 64 * 1024 * 1024
+/**
+ * PDF 에서 읽는 쪽의 상한(FI-2) — 글이 많은 쪽(1,500 ~ 3,000자)이면 글자 상한이 70 ~ 140쪽에서 먼저 걸리므로 이것은 글이 드문 문서(슬라이드 ·
+ * 서식 · 스캔이 섞인 것)의 일을 묶는다. 넘으면 앞 500쪽만 읽고 잘렸다고 적는다(거부하지 않는다 — 앞부분도 쓸모가 있다).
+ */
+export const CHAT_PDF_PAGES_MAX = 500
+/**
+ * PDF 읽기의 시간 상한(FI-2) — 파서가 서버의 주 스레드에서 돈다(워커 스레드 없음). 보통 수백 쪽이 1초 안이다 — 이것은 병적인 파일(거대한 글
+ * 흐름 · 깊은 객체)을 끊는다. 넘으면 문서를 닫고 `timeout` 으로 거부한다.
+ */
+export const CHAT_PDF_TIMEOUT_MS = 15_000
 
 export type ChatFileExtract =
   | { readonly ok: true; readonly format: ChatFileFormat; readonly text: string; readonly truncated: boolean }
@@ -49,6 +68,7 @@ const BY_EXTENSION: Readonly<Record<string, ChatFileFormat | 'legacy_office'>> =
   docx: 'docx',
   pptx: 'pptx',
   xlsx: 'xlsx',
+  pdf: 'pdf',
   doc: 'legacy_office',
   xls: 'legacy_office',
   ppt: 'legacy_office',
@@ -69,6 +89,83 @@ export function truncationMarker(kept: number): string {
 
 /** 꼬리표를 알아보는 정규식(테스트 · 화면용). */
 export const TRUNCATION_MARKER_PATTERN = /\n\n\[… 파일이 길어 앞 [\d,]+자까지만 읽었습니다\]$/
+
+// ── PDF 의 쪽(FI-2) ───────────────────────────────────────────────────
+
+/** PDF 한 쪽의 머리 줄 — 출처의 쪽(`pdfPageAt`)은 이것으로 센다. */
+export const pdfPageMarker = (page: number): string => `[페이지 ${page}]`
+/** 이어진 글 없는 쪽의 한 줄 — 모델이 그 쪽을 읽지 못했다는 것을 안다. */
+const pdfBlankPagesLine = (from: number, to: number): string => `[페이지 ${from === to ? from : `${from}–${to}`}: 글 없음]`
+/** 쪽 상한을 넘은 PDF 의 꼬리표(잘림 — 앞 `read` 쪽까지). */
+export const pdfPagesCapMarker = (total: number, read: number): string => `[… PDF 가 ${total.toLocaleString('en-US')}쪽이라 앞 ${read}쪽까지만 읽었습니다]`
+/** 쪽 머리 줄 · 글 없는 쪽의 줄(첫 쪽 번호를 잡는다). 줄 전체가 이것일 때만이다. */
+const PDF_PAGE_LINE = /^\[페이지 (\d+)(?:–\d+)?(?:: 글 없음)?\]$/
+
+/**
+ * 글자 자리 `at`(출처의 `at` — 줄이 시작하는 자리)가 든 PDF 의 쪽 — 그 자리까지의 마지막 쪽 머리 줄의 번호. 머리 줄이 없으면(PDF 가 아니다)
+ * null. 쪽의 글 안에 머리 줄과 같은 줄이 있으면 읽을 때 괄호를 바꿔 두었으므로 쪽을 속이지 못한다.
+ */
+export function pdfPageAt(text: string, at: number): number | null {
+  let page: number | null = null
+  let pos = 0
+  for (const line of text.split('\n')) {
+    if (pos > at) break
+    const m = PDF_PAGE_LINE.exec(line)
+    if (m !== null) page = Number(m[1])
+    pos += line.length + 1
+  }
+  return page
+}
+
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] // %PDF-
+
+/** PDF 인가 — 앞 1,024바이트 안에 `%PDF-`(Acrobat 과 pdf.js 가 머리말 앞의 군더더기를 이만큼 봐준다). */
+export function looksLikePdf(bytes: Uint8Array): boolean {
+  const end = Math.min(bytes.length, 1024) - PDF_MAGIC.length
+  for (let i = 0; i <= end; i += 1) if (PDF_MAGIC.every((b, j) => bytes[i + j] === b)) return true
+  return false
+}
+
+/**
+ * PDF 의 쪽들을 한 글로 모은다 — 쪽마다 정리한 글에 머리 줄 · 글 없는 쪽은 이어진 것끼리 한 줄 · 쪽 사이는 빈 줄. `add` 는 모은 글이 `limit`
+ * 를 넘으면 false(더 읽지 않는다 — 넘은 만큼은 자르기가 꼬리표와 함께 자른다).
+ */
+function pdfCollector(limit: number) {
+  const parts: string[] = []
+  let length = 0
+  let blankFrom = 0
+  let blankTo = 0
+  let hasText = false
+  const push = (part: string) => {
+    length += (parts.length === 0 ? 0 : 2) + part.length
+    parts.push(part)
+  }
+  const flushBlank = () => {
+    if (blankFrom > 0) push(pdfBlankPagesLine(blankFrom, blankTo))
+    blankFrom = 0
+  }
+  return {
+    add(raw: string, page: number): boolean {
+      const text = normalizeText(raw)
+        .split('\n')
+        .map((line) => (PDF_PAGE_LINE.test(line) ? `(${line.slice(1, -1)})` : line))
+        .join('\n')
+      if (text === '') {
+        if (blankFrom === 0) blankFrom = page
+        blankTo = page
+        return true
+      }
+      flushBlank()
+      hasText = true
+      push(`${pdfPageMarker(page)}\n${text}`)
+      return length <= limit
+    },
+    finish(): { readonly text: string; readonly hasText: boolean } {
+      flushBlank()
+      return { text: parts.join('\n\n'), hasText }
+    },
+  }
+}
 
 const OOXML_FORMATS: ReadonlySet<ChatFileFormat> = new Set(['docx', 'pptx', 'xlsx'])
 const CFB_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
@@ -136,7 +233,15 @@ function truncateText(text: string, maxChars: number): { text: string; truncated
 
 const fail = (reason: ChatFileFailure): ChatFileExtract => ({ ok: false, reason })
 
-export function extractChatFile(name: string, bytes: Uint8Array, options: { readonly maxChars?: number } = {}): ChatFileExtract {
+export type ChatFileExtractOptions = {
+  readonly maxChars?: number
+  /** PDF 에서 읽는 쪽의 상한(시험이 줄인다 — 기본 `CHAT_PDF_PAGES_MAX`). */
+  readonly maxPages?: number
+  /** PDF 읽기의 시간 상한(시험이 줄인다 — 기본 `CHAT_PDF_TIMEOUT_MS`). */
+  readonly timeoutMs?: number
+}
+
+export async function extractChatFile(name: string, bytes: Uint8Array, options: ChatFileExtractOptions = {}): Promise<ChatFileExtract> {
   const maxChars = options.maxChars ?? CHAT_FILE_TEXT_MAX
   const format = chatFileFormatOf(name)
   if (format === null) return fail('unsupported_type')
@@ -144,7 +249,19 @@ export function extractChatFile(name: string, bytes: Uint8Array, options: { read
   if (bytes.length === 0) return fail('empty')
 
   let raw: string
-  if (OOXML_FORMATS.has(format)) {
+  let pagesCapped = false
+  if (format === 'pdf') {
+    if (!looksLikePdf(bytes)) return fail('content_mismatch')
+    const maxPages = options.maxPages ?? CHAT_PDF_PAGES_MAX
+    const collect = pdfCollector(maxChars)
+    const read = await readPdfPages(bytes, { maxPages, timeoutMs: options.timeoutMs ?? CHAT_PDF_TIMEOUT_MS, onPage: (text, page) => collect.add(text, page) })
+    if (!read.ok) return fail(read.reason)
+    const { text, hasText } = collect.finish()
+    // 글 층이 없다 — 스캔한 문서 · 그림만 있는 문서. 빈 글로 조용히 가지 않는다(F-10-16 엣지 케이스 — 모델이 지어낸다)
+    if (!hasText) return fail('no_text_layer')
+    pagesCapped = read.readPages >= maxPages && read.totalPages > read.readPages
+    raw = pagesCapped ? `${text}\n\n${pdfPagesCapMarker(read.totalPages, read.readPages)}` : text
+  } else if (OOXML_FORMATS.has(format)) {
     if (startsWith(bytes, CFB_MAGIC)) return fail('encrypted')
     if (!startsWith(bytes, PK_MAGIC)) return fail('content_mismatch')
     const result = extractOoxmlText(format as 'docx' | 'pptx' | 'xlsx', bytes, {
@@ -163,5 +280,5 @@ export function extractChatFile(name: string, bytes: Uint8Array, options: { read
   if (normalized === '') return fail('empty')
   if (format === 'json' && normalized[0] !== '{' && normalized[0] !== '[') return fail('content_mismatch')
   const { text, truncated } = truncateText(normalized, maxChars)
-  return { ok: true, format, text, truncated }
+  return { ok: true, format, text, truncated: truncated || pagesCapped }
 }

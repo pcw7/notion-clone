@@ -9,10 +9,11 @@
  *            409 `too_many_files`(보내지 않은 초안 스물)
  *            413 `too_large`(20 MiB 초과)
  *            415 `unsupported_type` · `legacy_office`(.doc · .xls · .ppt) · `content_mismatch`(내용이 확장자와 다르다)
- *            422 `encrypted` · `corrupt` · `empty`(읽을 글이 없다) · `too_large_unzipped`(풀면 64 MiB 초과)
+ *            422 `encrypted` · `corrupt` · `empty`(읽을 글이 없다) · `too_large_unzipped`(풀면 64 MiB 초과) · `no_text_layer`(글 층이 없는 PDF —
+ *                스캔 · FI-2) · `timeout`(PDF 읽기가 15초를 넘었다 · FI-2)
  *   GET  — `?sessionId=` 그 대화의 파일(그 사람의 대화가 아니면 404) · 없으면 그 사람의 보내지 않은 초안(하루 안) → `{ ok, attachments }`
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 FI-0] · [FI-1]. 판정 · 질의는 `lib/ai/chat-files.ts`.
+ * 정본: 00-canonical-data-model.md §3.10 [보강 FI-0] · [FI-1] · [FI-2]. 판정 · 질의는 `lib/ai/chat-files.ts`.
  */
 
 import { addChatFile, listChatFiles, type ChatFileUploadFailure } from '@/lib/ai/chat-files'
@@ -33,6 +34,8 @@ const STATUS: Readonly<Record<ChatFileUploadFailure, number>> = {
   corrupt: 422,
   empty: 422,
   too_large_unzipped: 422,
+  no_text_layer: 422,
+  timeout: 422,
 }
 
 const refuse = (error: string, status: number) => Response.json({ ok: false, error }, { status })
