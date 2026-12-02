@@ -100,6 +100,7 @@ import { DEFAULT_SEARCH_SORT, isAscending, normalizeSearchSort, type SearchSort 
 import { EDITED_RANGE_DAYS, NO_SEARCH_FILTERS, SEARCH_ME, narrowsWithoutQuery, normalizeSearchFilters, type SearchFilters } from './search-filters.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { isMyTeamspaceIn } from '../workspace/teamspace.ts'
+import { isUuid } from '../ids.ts'
 import { detectScript, minQueryLength, type Script } from './script.ts'
 import { verificationBadgeSql, type VerificationBadge } from '../database/verification-state.ts'
 
@@ -176,6 +177,13 @@ export type SearchInput = {
   readonly matchAll?: boolean
   /** 노드의 종류만(공개 API 의 `filter.value` · API-5) — 후처리가 아니라 같은 `WHERE` 에(쪽이 줄지 않는다). 없으면 둘 다. */
   readonly kind?: SearchHit['kind'] | null
+  /**
+   * 출처의 합집합(AI 채팅의 출처 여러 개 — QA-4 · 정본 §3.10 [QA-4] · **서버 안에서만**: 검색 HTTP · 공개 API 는 이 칸을 받지 않는다) — 고른
+   * 페이지마다 **그 페이지와 하위**(`ancestor_ids` 에 있다) ∪ 고른 팀스페이스마다 그 안(루트 블록의 부모 — `filters.teamspace` 와 같은 술어).
+   * 권한 술어와 같은 `WHERE` 에 든다(찾은 뒤에 거르지 않는다). 팀스페이스가 있으면 팀스페이스 필터와 같은 권리(아니면 `plan_required`) · 내가
+   * 멤버인 보관되지 않은 것만 남긴다 — **남은 것이 없으면 0건**(넓히지 않는다). null · 없음은 거르지 않는다.
+   */
+  readonly union?: { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] } | null
 }
 
 export type SearchOutcome =
@@ -297,20 +305,27 @@ type HitRow = {
   verification: VerificationBadge | null
 }
 
-type Narrow = { readonly sql: string; readonly params: readonly string[] }
+type Narrow = { readonly sql: string; readonly params: readonly (string | readonly string[])[] }
+
+/** 출처의 합집합(QA-4) — 질의 전에 다듬은 것(남은 것이 하나 이상). */
+type SearchUnion = { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
 
 /**
  * 필터(10a-1 · 10a-3a · 정본 §3.9 [보강] 검색 필터) — 권한 스코프 위에 더하는 술어와 그 파라미터. 후처리가 아니다. 파라미터는 `first` 부터
  * (질의어 파라미터 뒤의 자리). 기간의 날수는 고정 표에서 온다(사용자 값이 아니다). 사람 필터의 "나" 는 찾는 사람이다.
  *
  * 팀스페이스는 **루트 블록의 부모**다(0028 머리말 — 아래 페이지는 칸을 따로 갖지 않는다). 루트는 `ancestor_ids[1]`, 없으면 자기다. 고를 수
- * 있는가(멤버인가 · 요금제)는 질의 전에 명령이 본다.
+ * 있는가(멤버인가 · 요금제)는 질의 전에 명령이 본다. 출처의 합집합(QA-4)은 갈래의 OR 하나 — 페이지(자기 · 하위) · 팀스페이스(위와 같은 술어).
  */
-function narrowOf(filters: SearchFilters, me: string, first: number, kind: SearchHit['kind'] | null): Narrow {
-  const params: string[] = []
+function narrowOf(filters: SearchFilters, me: string, first: number, kind: SearchHit['kind'] | null, union: SearchUnion | null = null): Narrow {
+  const params: (string | readonly string[])[] = []
   const param = (value: string): string => {
     params.push(value)
     return `$${first + params.length - 1}::uuid`
+  }
+  const list = (values: readonly string[]): string => {
+    params.push(values)
+    return `$${first + params.length - 1}::uuid[]`
   }
   const person = (value: string | null): string | null => (value === SEARCH_ME ? me : value)
   const lines: string[] = []
@@ -330,6 +345,22 @@ function narrowOf(filters: SearchFilters, me: string, first: number, kind: Searc
                        WHERE r.id = coalesce(s.ancestor_ids[1], s.doc_id)
                          AND r.parent_type = 'teamspace' AND r.parent_id = ${param(filters.teamspace)})`,
     )
+  }
+  if (union !== null) {
+    const branches: string[] = []
+    if (union.pageIds.length > 0) {
+      const pages = list(union.pageIds)
+      branches.push(`s.doc_id = ANY(${pages}) OR s.ancestor_ids && ${pages}`)
+    }
+    if (union.teamspaceIds.length > 0) {
+      branches.push(
+        `EXISTS (SELECT 1 FROM block r
+                  WHERE r.id = coalesce(s.ancestor_ids[1], s.doc_id)
+                    AND r.parent_type = 'teamspace' AND r.parent_id = ANY(${list(union.teamspaceIds)}))`,
+      )
+    }
+    // 부르는 쪽이 빈 합집합을 넘기지 않는다(0건으로 돌아갔다) — 그래도 갈래가 없으면 아무것도 고르지 않는다(넓히지 않는다)
+    lines.push(branches.length === 0 ? 'AND false' : `AND (${branches.join(' OR ')})`)
   }
   return { sql: lines.join('\n         '), params }
 }
@@ -522,10 +553,24 @@ export async function searchPages(
       if (!(await isMyTeamspaceIn(tx, ctx, filters.teamspace))) return { ok: true, fuzzy: false, results: listEnvelope<SearchHit>([]) }
     }
 
+    // 출처의 합집합(QA-4) — 팀스페이스는 위와 같은 권리 · 내가 멤버인 것만 남긴다. 남은 것이 없으면 0건(빈 합집합은 "거르지 않음" 이 아니다)
+    let union: SearchUnion | null = null
+    if (input.union !== undefined && input.union !== null) {
+      const pageIds = input.union.pageIds.filter(isUuid).map((id) => id.toLowerCase())
+      const asked = input.union.teamspaceIds.filter(isUuid).map((id) => id.toLowerCase())
+      const teamspaceIds: string[] = []
+      if (asked.length > 0) {
+        if (!(await entitlement(ctx.workspaceId, 'search.teamspace_filter', tx))) return { ok: false, reason: 'plan_required' } as const
+        for (const id of asked) if (await isMyTeamspaceIn(tx, ctx, id)) teamspaceIds.push(id)
+      }
+      if (pageIds.length + teamspaceIds.length === 0) return { ok: true, fuzzy: false, results: listEnvelope<SearchHit>([]) }
+      union = { pageIds, teamspaceIds }
+    }
+
     // 한 건 더 읽어 "다음 페이지가 있는가"를 판단한다. 전체 개수를 세지 않는다 —
     // F-07-01: *"결과 상한이 존재하고 완전 열거는 보장되지 않는다."*
     const cursorKey = keyFromCursor(sort, cursor?.sortKey)
-    const narrow = narrowOf(filters, ctx.userId, FIRST_QUERY_PARAM + axis.params.length, kind)
+    const narrow = narrowOf(filters, ctx.userId, FIRST_QUERY_PARAM + axis.params.length, kind, union)
     const rows = await tx.query<HitRow>(buildSql(axis, sort, narrow), [
       ctx.workspaceId,
       scopes,
@@ -545,7 +590,7 @@ export async function searchPages(
     let fuzzy = false
     let found = rows
     if (target !== null) {
-      const fuzzyNarrow = narrowOf(filters, ctx.userId, 5, kind)
+      const fuzzyNarrow = narrowOf(filters, ctx.userId, 5, kind, union)
       found = await tx.query<HitRow>(buildFuzzySql(fuzzyNarrow), [ctx.workspaceId, scopes, target, limit, ...fuzzyNarrow.params])
       fuzzy = found.length > 0
     }

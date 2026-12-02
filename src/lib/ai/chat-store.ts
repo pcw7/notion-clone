@@ -1,7 +1,8 @@
 /**
- * AI 채팅의 저장 · 문맥 읽기 · 내 AI 지시 · 피드백 · 대화 검색 · 고정 · 답을 페이지로 — DB (AI-6 · QA-1 · QA-3 · F-10-17 · F-10-22 · F-10-06)
+ * AI 채팅의 저장 · 문맥 읽기 · 내 AI 지시 · 피드백 · 대화 검색 · 고정 · 답을 페이지로 · 출처 여러 개 — DB (AI-6 · QA-1 · QA-3 · QA-4 · F-10-17 ·
+ * F-10-22 · F-10-06)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ③ ⑤ ⑥ · [QA-3] · 마이그레이션 0148 · 0167 · 0169
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ③ ⑤ ⑥ · [QA-3] · [QA-4] · 마이그레이션 0148 · 0167 · 0169 · 0170
  *
  * **대화는 그 사람만의 것이다** — 모든 질의가 `workspace_id = ctx.workspaceId AND user_id = ctx.userId` 로 거른다. 남의 대화 id 는 없는 것과
  * 같다(`null` → 404). 부를 수 있는 사람은 AI 를 쓸 수 있는 사람(`canUseAi` — 게스트 · 위임 · API 토큰이 아니다).
@@ -33,21 +34,26 @@ import { chatAnswerBlocks } from './chat-page.ts'
 import { CHAT_MAX_HISTORY, chatSearchQueries, chatSearchTerms, instructionsTextOf, type ChatFoundPage, type ChatTurn } from './chat-prompt.ts'
 import {
   CHAT_LIST_LIMIT,
-  CHAT_MAX_SOURCES,
   CHAT_PIN_MAX,
+  CHAT_SCOPE_HEADS_MAX,
   CHAT_SEARCH_LIMIT,
   CHAT_SOURCES_STORED_MAX,
   WORKSPACE_SCOPE,
+  chatFoundMax,
+  chatScopeItems,
+  chatScopeOf,
   chatSearchSnippet,
   chatTitleOf,
   normalizeChatSearch,
   normalizeChatTitle,
   parseChatFeedback,
+  parseChatScope,
   readChatSources,
   type ChatFeedback,
   type ChatMessageStatus,
   type ChatMessageView,
   type ChatScope,
+  type ChatScopeItemView,
   type ChatSearchHit,
   type ChatSessionSummary,
   type ChatSessionView,
@@ -67,12 +73,8 @@ type SessionRow = { id: string; title: string; scope: unknown; updated_at: Date;
 
 const SESSION_COLUMNS = 'id, title, scope, updated_at, model, pinned_at'
 
-const scopeOf = (raw: unknown): ChatScope => {
-  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
-  if (r.kind === 'page' && typeof r.pageId === 'string') return { kind: 'page', pageId: r.pageId }
-  if (r.kind === 'teamspace' && typeof r.teamspaceId === 'string') return { kind: 'teamspace', teamspaceId: r.teamspaceId }
-  return WORKSPACE_SCOPE
-}
+/** 저장된 범위(0148 · 0167 · 0170 CHECK 을 지난 것) — 요청과 같은 읽기(QA-4 의 `sources` 도) · 틀리면 워크스페이스 전체. */
+const scopeOf = (raw: unknown): ChatScope => parseChatScope(raw) ?? WORKSPACE_SCOPE
 
 const summaryOf = (row: SessionRow): ChatSessionSummary => ({
   id: row.id,
@@ -168,7 +170,7 @@ export async function viewablePagesIn(tx: Tx, ctx: SessionContext, pageIds: read
 
 /**
  * 내 대화를 연다 — 메시지(차례대로) · 출처 · `@` 페이지마다 지금 볼 수 있는가(못 보면 제목 없이) · 답의 피드백 · 범위의 이름(페이지 제목 ·
- * 내가 멤버인 팀스페이스의 이름 — 아니면 null). 남의 것 · 없는 것은 null.
+ * 내가 멤버인 팀스페이스의 이름 — 아니면 null) · 범위가 고른 출처마다 지금 볼 수 있는가와 그때만 제목(QA-4). 남의 것 · 없는 것은 null.
  */
 export async function getChatSession(ctx: SessionContext, sessionId: string): Promise<ChatSessionView | null> {
   if (!canUseAi(ctx)) return null
@@ -195,12 +197,11 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
     ).reverse()
     const sourcesOf = rows.map((r) => readChatSources(r.sources))
     const scope = scopeOf(session.scope)
+    const scoped = chatScopeItems(scope)
     const mentioned = rows.flatMap((r) => r.mentions)
-    const viewable = await viewablePagesIn(tx, ctx, [
-      ...new Set([...sourcesOf.flat().map((s) => s.pageId), ...mentioned, ...(scope.kind === 'page' ? [scope.pageId] : [])]),
-    ])
+    const viewable = await viewablePagesIn(tx, ctx, [...new Set([...sourcesOf.flat().map((s) => s.pageId), ...mentioned, ...scoped.pageIds])])
     // 볼 수 있는 `@` 페이지 · 범위의 페이지의 제목(못 보는 것은 묻지 않는다 — 제목이 새지 않게)
-    const titled = [...new Set([...mentioned, ...(scope.kind === 'page' ? [scope.pageId] : [])])].filter((id) => viewable.has(id))
+    const titled = [...new Set([...mentioned, ...scoped.pageIds])].filter((id) => viewable.has(id))
     const titles = new Map(
       titled.length === 0
         ? []
@@ -209,11 +210,18 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
             plainTitleOf(r.properties),
           ]),
     )
-    let scopeTitle: string | null = null
-    if (scope.kind === 'page') scopeTitle = titles.get(scope.pageId) ?? null
-    else if (scope.kind === 'teamspace' && (await isMyTeamspaceIn(tx, ctx, scope.teamspaceId))) {
-      scopeTitle = (await tx.queryMaybe<{ name: string }>(`SELECT name FROM teamspace WHERE id = $1`, [scope.teamspaceId]))?.name ?? null
+    // 범위의 팀스페이스 — 내가 멤버인 보관되지 않은 것만 이름을 묻는다(QA-4 — 하나씩 · 아니면 이름 없이)
+    const teamNames = new Map<string, string>()
+    for (const teamspaceId of scoped.teamspaceIds) {
+      if (!(await isMyTeamspaceIn(tx, ctx, teamspaceId))) continue
+      const team = await tx.queryMaybe<{ name: string }>(`SELECT name FROM teamspace WHERE id = $1`, [teamspaceId])
+      if (team !== null) teamNames.set(teamspaceId, team.name)
     }
+    const scopeItems: ChatScopeItemView[] = [
+      ...scoped.pageIds.map((id) => ({ kind: 'page' as const, id, title: titles.get(id) ?? null, viewable: viewable.has(id) && titles.has(id) })),
+      ...scoped.teamspaceIds.map((id) => ({ kind: 'teamspace' as const, id, title: teamNames.get(id) ?? null, viewable: teamNames.has(id) })),
+    ]
+    const scopeTitle = scope.kind === 'page' || scope.kind === 'teamspace' ? (scopeItems[0]?.title ?? null) : null
     const messages: ChatMessageView[] = rows.map((r, i) => ({
       id: r.id,
       role: r.role,
@@ -224,7 +232,7 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
         ? { model: r.model, feedback: r.feedback }
         : { mentions: r.mentions.map((pageId) => ({ pageId, title: titles.get(pageId) ?? null, viewable: viewable.has(pageId) })) }),
     }))
-    return { ...summaryOf(session), messages, scopeTitle }
+    return { ...summaryOf(session), messages, scopeTitle, scopeItems }
   })
 }
 
@@ -391,6 +399,8 @@ export async function loadChatHistory(ctx: SessionContext, sessionId: string): P
 /**
  * 턴을 연다 — 첫 턴이면 대화를 만들고(제목 = 첫 질문) 아니면 범위 · 모델 · 시각을 고친다 · 질문을 적는다. 그사이 대화가 지워졌으면 null.
  *
+ * @param input.scope 이 턴에 실제로 쓴 범위(QA-4 — 볼 수 없어 뺀 출처는 없다) · 한 뜻에 한 꼴로 다시 맞춘다(겹침 · 하나면 옛 꼴). 출처가 10개를
+ *   넘으면 **던진다**(아무것도 쓰지 않는다 — 요청은 이미 400 으로 막혔다 · DB CHECK 이 마지막 그물).
  * @param input.model 이 대화에 남길 모델(AI-7) — null 은 자동. 허용인지는 게이트가 이미 봤다.
  * @param input.mentions 질문에 남길 `@` 페이지(QA-1 · 셋까지) — 볼 수 있는지와 상관없이 고른 그대로(다시 열 때 지금 볼 수 있는지 본다).
  */
@@ -404,6 +414,9 @@ export async function startChatTurn(
     readonly mentions?: readonly string[]
   },
 ): Promise<{ readonly sessionId: string; readonly title: string; readonly created: boolean; readonly messageId: string } | null> {
+  const items = chatScopeItems(input.scope)
+  const scope = chatScopeOf(items.pageIds, items.teamspaceIds)
+  if (scope === null) throw new Error(`대화의 범위가 틀렸다(출처 ${items.pageIds.length + items.teamspaceIds.length}개 — 10개까지 · uuid)`)
   return withTransaction(async (tx) => {
     let sessionId = input.sessionId
     let title: string
@@ -413,13 +426,13 @@ export async function startChatTurn(
       title = chatTitleOf(input.question)
       await tx.query(
         `INSERT INTO ai_chat_session (id, workspace_id, user_id, title, scope, model) VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
-        [sessionId, ctx.workspaceId, ctx.userId, title, JSON.stringify(input.scope), input.model],
+        [sessionId, ctx.workspaceId, ctx.userId, title, JSON.stringify(scope), input.model],
       )
     } else {
       const row = await tx.queryMaybe<{ title: string }>(
         `UPDATE ai_chat_session SET scope = $4::jsonb, model = $5, updated_at = GREATEST(now(), created_at)
           WHERE id = $1 AND workspace_id = $2 AND user_id = $3 RETURNING title`,
-        [sessionId, ctx.workspaceId, ctx.userId, JSON.stringify(input.scope), input.model],
+        [sessionId, ctx.workspaceId, ctx.userId, JSON.stringify(scope), input.model],
       )
       if (row === null) return null
       title = row.title
@@ -490,24 +503,105 @@ export async function chatScopePageOf(ctx: SessionContext, pageId: string): Prom
 
 // ── 문맥 ──────────────────────────────────────────────────────────────
 
-/** 출처 찾기의 결과 — 범위의 페이지([1] · 페이지 범위만) · `@` 페이지 · 검색이 범위 안에서 찾은 것. 모두 지금 볼 수 있고 겹치지 않는다. */
+/**
+ * 출처 찾기의 결과 — 범위의 페이지(머리부터 한 구절씩 · 페이지 범위면 [1] 하나 · 출처 여러 개면 고른 차례로 넷까지) · `@` 페이지 · 검색이 범위
+ * 안에서 찾은 것. 모두 지금 볼 수 있고 겹치지 않는다.
+ */
 export type ChatSourcesFound = {
   readonly terms: string[]
-  readonly scopePage: ChatFoundPage | null
+  readonly scopePages: ChatFoundPage[]
   readonly mentions: ChatFoundPage[]
   readonly found: ChatFoundPage[]
+  /** 이 턴에 실제로 쓴 범위(QA-4 — 고른 출처 중 지금 볼 수 없는 것을 뺐다 · 하나만 남으면 옛 꼴 · 대화에 이것을 남긴다). */
+  readonly scope: ChatScope
+  /** 고른 출처 중 지금 볼 수 없어 이 턴에서 뺀 것(QA-4) — 보낸 사람이 보낸 id 뿐(제목 · 이름은 싣지 않는다). */
+  readonly dropped: { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
 }
 
 export type ChatSourcesResult = { readonly ok: true; readonly value: ChatSourcesFound } | { readonly ok: false; readonly reason: 'not_found' | 'plan_required' }
 
+const NONE_DROPPED = { pageIds: [], teamspaceIds: [] } as const
+
+type ScopeCheck =
+  | { readonly ok: false; readonly reason: 'not_found' | 'plan_required' }
+  | {
+      readonly ok: true
+      readonly scopePages: ChatFoundPage[]
+      readonly scope: ChatScope
+      readonly dropped: ChatSourcesFound['dropped']
+      readonly filters?: { readonly within?: string; readonly teamspace?: string }
+      readonly union?: { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
+    }
+
 /**
- * 출처 찾기(정본 [보강 QA-0] ③ ⑤) — 턴마다 처음부터:
+ * 출처 여러 개(정본 [QA-4]) — 고른 것마다 **지금** 다시 본다: 페이지는 볼 수 있는 살아 있는 것(`viewablePagesIn` — 검색과 같은 권한 스코프) ·
+ * 팀스페이스는 내가 멤버인 보관되지 않은 것. 못 보는 것은 **이 턴에서 뺀다**(id 만 돌려준다 — 화면이 한 번 말한다). 남은 것이 없으면 하나짜리
+ * 범위와 같다(`not_found`). 남은 팀스페이스가 있으면 검색의 팀스페이스 필터와 같은 권리(아니면 `plan_required`). 머리는 남은 페이지의 고른
+ * 차례로 넷까지(`readAskPage` 로 다시 읽는다 — 그사이 못 보게 됐으면 그것도 뺀다). 찾기는 남은 것 모두의 합집합(페이지는 자기 · 하위).
+ */
+async function checkSourcesScope(ctx: SessionContext, scope: Extract<ChatScope, { kind: 'sources' }>): Promise<ScopeCheck> {
+  const checked = await withReadTransaction(async (tx) => {
+    const viewable = await viewablePagesIn(tx, ctx, scope.pageIds)
+    const teams: string[] = []
+    for (const id of scope.teamspaceIds) if (await isMyTeamspaceIn(tx, ctx, id)) teams.push(id)
+    const planned = teams.length === 0 || (await entitlement(ctx.workspaceId, 'search.teamspace_filter', tx))
+    return { pages: scope.pageIds.filter((id) => viewable.has(id)), teams, planned }
+  })
+  const scopePages: ChatFoundPage[] = []
+  const pages: string[] = []
+  for (const pageId of checked.pages) {
+    if (scopePages.length < CHAT_SCOPE_HEADS_MAX) {
+      const page = await readAskPage(ctx, pageId)
+      if (page === null) continue
+      scopePages.push({ pageId, page })
+    }
+    pages.push(pageId)
+  }
+  if (pages.length + checked.teams.length === 0) return { ok: false, reason: 'not_found' }
+  if (!checked.planned) return { ok: false, reason: 'plan_required' }
+  return {
+    ok: true,
+    scopePages,
+    scope: chatScopeOf(pages, checked.teams) ?? WORKSPACE_SCOPE,
+    dropped: { pageIds: scope.pageIds.filter((id) => !pages.includes(id)), teamspaceIds: scope.teamspaceIds.filter((id) => !checked.teams.includes(id)) },
+    union: { pageIds: pages, teamspaceIds: checked.teams },
+  }
+}
+
+/** 범위를 지금 다시 본다 — 하나짜리(QA-1)는 못 보면 거부 · 출처 여러 개(QA-4)는 못 보는 것을 뺀다. */
+async function checkScope(ctx: SessionContext, scope: ChatScope): Promise<ScopeCheck> {
+  switch (scope.kind) {
+    case 'workspace':
+      return { ok: true, scopePages: [], scope, dropped: NONE_DROPPED }
+    case 'page': {
+      const page = await readAskPage(ctx, scope.pageId)
+      if (page === null) return { ok: false, reason: 'not_found' }
+      return { ok: true, scopePages: [{ pageId: scope.pageId, page }], scope, dropped: NONE_DROPPED, filters: { within: scope.pageId } }
+    }
+    case 'teamspace': {
+      const refused = await withReadTransaction(async (tx) => {
+        if (!(await isMyTeamspaceIn(tx, ctx, scope.teamspaceId))) return 'not_found' as const
+        if (!(await entitlement(ctx.workspaceId, 'search.teamspace_filter', tx))) return 'plan_required' as const
+        return null
+      })
+      if (refused !== null) return { ok: false, reason: refused }
+      return { ok: true, scopePages: [], scope, dropped: NONE_DROPPED, filters: { teamspace: scope.teamspaceId } }
+    }
+    case 'sources':
+      return checkSourcesScope(ctx, scope)
+  }
+}
+
+/**
+ * 출처 찾기(정본 [보강 QA-0] ③ ⑤ · [QA-4]) — 턴마다 처음부터:
  *
  *   ① 범위 — 페이지는 지금 볼 수 있어야(아니면 `not_found`) 출처 [1] · 팀스페이스는 내가 멤버인 보관되지 않은 것(아니면 `not_found`) + 검색의
- *      팀스페이스 필터와 같은 권리(`search.teamspace_filter` — 아니면 `plan_required`)
+ *      팀스페이스 필터와 같은 권리(`search.teamspace_filter` — 아니면 `plan_required`) · **출처 여러 개(QA-4)** 는 고른 것마다 다시 보고 못 보는
+ *      것을 이 턴에서 뺀다(모두 못 보면 `not_found`) — 남은 페이지가 고른 차례로 넷까지 머리 · 찾기는 남은 것의 합집합
  *   ② `@` 페이지 — 하나씩 지금 볼 수 있는지 다시 읽는다(못 보면 말없이 빠진다 · 범위의 페이지와 겹치면 하나)
- *   ③ 검색 — 질문의 낱말로 먼저 모두(AND) · 모자라면 하나라도(OR) → 페이지만 · 위의 넷까지. **범위는 검색 필터로 넘긴다** — 권한 술어와 같은
- *      `WHERE` 에 든다(찾은 뒤에 거르지 않는다 — 작은 `LIMIT` 이 범위 밖의 것으로 차면 범위 안의 것을 잃는다). 각 원문을 다시 읽는다.
+ *   ③ 검색 — 질문의 낱말로 먼저 모두(AND) · 모자라면 하나라도(OR) → 페이지만 · 넷까지(머리 · `@` 가 쓴 번호를 뺀 자리 — `chatFoundMax`).
+ *      **범위는 검색 필터로 넘긴다** — 권한 술어와 같은 `WHERE` 에 든다(찾은 뒤에 거르지 않는다 — 작은 `LIMIT` 이 범위 밖의 것으로 차면 범위
+ *      안의 것을 잃는다). 각 원문을 다시 읽는다.
  *
  * `exclude`(내 AI 지시 페이지)는 검색 결과에서만 뺀다.
  */
@@ -516,22 +610,11 @@ export async function findChatSources(
   question: string,
   options: { readonly scope?: ChatScope; readonly mentions?: readonly string[]; readonly exclude?: readonly string[] } = {},
 ): Promise<ChatSourcesResult> {
-  const scope = options.scope ?? WORKSPACE_SCOPE
-  let scopePage: ChatFoundPage | null = null
-  if (scope.kind === 'page') {
-    const page = await readAskPage(ctx, scope.pageId)
-    if (page === null) return { ok: false, reason: 'not_found' }
-    scopePage = { pageId: scope.pageId, page }
-  } else if (scope.kind === 'teamspace') {
-    const refused = await withReadTransaction(async (tx) => {
-      if (!(await isMyTeamspaceIn(tx, ctx, scope.teamspaceId))) return 'not_found' as const
-      if (!(await entitlement(ctx.workspaceId, 'search.teamspace_filter', tx))) return 'plan_required' as const
-      return null
-    })
-    if (refused !== null) return { ok: false, reason: refused }
-  }
+  const checked = await checkScope(ctx, options.scope ?? WORKSPACE_SCOPE)
+  if (!checked.ok) return checked
+  const { scopePages } = checked
 
-  const taken = new Set<string>(scopePage === null ? [] : [scopePage.pageId])
+  const taken = new Set<string>(scopePages.map((p) => p.pageId))
   const mentions: ChatFoundPage[] = []
   for (const pageId of options.mentions ?? []) {
     if (taken.has(pageId)) continue
@@ -543,14 +626,14 @@ export async function findChatSources(
 
   const terms = chatSearchTerms(question)
   const skip = new Set([...taken, ...(options.exclude ?? [])])
-  const filters = scope.kind === 'teamspace' ? { teamspace: scope.teamspaceId } : scope.kind === 'page' ? { within: scope.pageId } : undefined
+  const want = chatFoundMax(scopePages.length, mentions.length)
   const ids: string[] = []
   for (const query of chatSearchQueries(terms)) {
-    if (ids.length >= CHAT_MAX_SOURCES) break
-    const result = await searchPages(ctx, { query, kind: 'page', limit: CHAT_MAX_SOURCES + skip.size, filters })
+    if (ids.length >= want) break
+    const result = await searchPages(ctx, { query, kind: 'page', limit: want + skip.size, filters: checked.filters, union: checked.union })
     if (!result.ok) continue
     for (const hit of result.results.results) {
-      if (ids.length >= CHAT_MAX_SOURCES) break
+      if (ids.length >= want) break
       if (hit.kind === 'page' && !ids.includes(hit.pageId) && !skip.has(hit.pageId)) ids.push(hit.pageId)
     }
   }
@@ -559,7 +642,7 @@ export async function findChatSources(
     const page = await readAskPage(ctx, pageId)
     if (page !== null) found.push({ pageId, page })
   }
-  return { ok: true, value: { terms, scopePage, mentions, found } }
+  return { ok: true, value: { terms, scopePages, mentions, found, scope: checked.scope, dropped: checked.dropped } }
 }
 
 export type ChatFeedbackResult =

@@ -24,6 +24,11 @@
  *
  * QA-3(정본 [QA-3]) — 이전 대화 위의 찾기(내 대화의 제목 · 글 · 최근 것부터 20 · 찾은 말을 칠한다) · 고정(행의 "고정" · 머리의 단추 — 고정 칸이
  * 맨 위 · 나중에 고정한 것이 위 · 10개까지) · 답의 "페이지로 저장"(기본은 개인 페이지 · 다른 페이지 아래도 — 되면 그 페이지를 연다).
+ *
+ * QA-4(정본 [QA-4]) — 범위는 출처 여러 개: 입력 위의 단추(`워크스페이스 전체` · 하나면 그 이름 · 여럿이면 "출처 N개")가 고르기 창을 연다(워크스페이스
+ * 전체 · 팀스페이스 켜고 끄기 · 페이지 찾아 넣고 빼기 · 칩 × · 10개까지). 고른 것은 대화에 남는다(대화의 속성 — 이어 묻는 중에 바꿀 수 있고
+ * 다음 턴부터다 · 오늘의 범위와 같다). 지금 볼 수 없게 된 출처는 서버가 그 턴에서 빼고 알려 준다 — 한 줄로 말하고 고른 것에서 뺀다(다시 열 때도).
+ * 이전 대화 · 찾은 대화의 행에 "출처 N개".
  */
 
 import { useRouter } from 'next/navigation'
@@ -33,9 +38,9 @@ import Link from '@/app/link'
 import { AI_ASK_DISABLED, AI_ASK_UNAVAILABLE, remainingText } from '@/lib/ai/ask-client'
 import {
   CHAT_PIN_LIMIT_NOTE,
-  CHAT_TEAMSPACE_PLAN_NOTE,
   chatFailureMessage,
   chatSavePageMessage,
+  chatScopeDroppedNote,
   saveChatAnswerPage,
   searchChats,
   sendChatFeedback,
@@ -50,22 +55,27 @@ import {
   CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
   CHAT_SEARCH_LIMIT,
-  WORKSPACE_SCOPE,
+  chatScopeBadge,
+  chatScopeItems,
+  chatScopeOfPicks,
   chatSourceHref,
   citationParts,
   highlightParts,
   isGrounded,
   normalizeChatSearch,
   splitPinned,
+  viewableScopePicks,
   type ChatFeedback,
   type ChatMessageView,
   type ChatScope,
+  type ChatScopePick,
   type ChatSearchHit,
   type ChatSessionSummary,
   type ChatSessionView,
   type ChatSourceView,
 } from '@/lib/ai/chat-shared'
 import { PagePicker, type PickedPage } from './page-picker'
+import { ScopePicker } from './scope-picker'
 
 const BUTTON = 'rounded px-2 py-1 text-sm hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800'
 const PRIMARY = 'rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-40'
@@ -79,6 +89,17 @@ const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode =
 const pending = (id: string) => id.startsWith('pending-')
 const CHIP = 'max-w-[16rem] truncate rounded border px-1.5 py-0.5 text-xs'
 const SAVE_PRIMARY = 'rounded bg-blue-600 px-2 py-0.5 text-xs text-white hover:bg-blue-700 disabled:opacity-40'
+
+/** 행의 범위 표지(QA-4) — 고른 출처의 수만. 워크스페이스 전체는 없다. */
+function ScopeBadge({ scope }: { scope: ChatScope }) {
+  const badge = chatScopeBadge(scope)
+  if (badge === null) return null
+  return (
+    <span data-testid="ai-chat-session-scope" className="shrink-0 rounded bg-neutral-100 px-1 text-[10px] leading-4 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
+      {badge}
+    </span>
+  )
+}
 
 /** 찾은 말을 칠한 글(QA-3). */
 function Highlighted({ text, query }: { text: string; query: string }) {
@@ -98,8 +119,8 @@ export function ChatView({
   entry,
   initialSessions,
   opened,
-  initialScope,
-  initialScopeTitle,
+  initialScopePicks,
+  initialScopeDropped = 0,
   instructions,
   models,
   initialQuestion = null,
@@ -110,8 +131,10 @@ export function ChatView({
   entry: ChatEntry
   initialSessions: ChatSessionSummary[]
   opened: ChatSessionView | null
-  initialScope: ChatScope
-  initialScopeTitle: string | null
+  /** 처음의 범위(QA-4) — 고른 출처(지금 볼 수 있는 것 · 그 제목). 비면 워크스페이스 전체. */
+  initialScopePicks: readonly ChatScopePick[]
+  /** 다시 연 대화의 범위 중 지금 볼 수 없어 뺀 수(QA-4 — 한 번 말한다). */
+  initialScopeDropped?: number
   instructions: ChatInstructionsBadge
   /** 모델 고르개(AI-7) — 공급자 없음 · AI 를 쓸 수 없으면 null(고르개가 서지 않는다). */
   models: AiModelChoices | null
@@ -132,8 +155,11 @@ export function ChatView({
   const [sessionId, setSessionId] = useState<string | null>(opened?.id ?? null)
   const [title, setTitle] = useState<string | null>(opened?.title ?? null)
   const [messages, setMessages] = useState<ChatMessageView[]>(opened === null ? [] : [...opened.messages])
-  const [scope, setScope] = useState<ChatScope>(initialScope)
-  const [scopeTitle, setScopeTitle] = useState<string | null>(initialScopeTitle)
+  /** 범위(QA-4) — 고른 출처(고른 차례 · 제목은 고를 때의 것). 보낼 범위는 여기서 짓는다(하나면 옛 꼴 · 없으면 워크스페이스 전체). */
+  const [scopePicks, setScopePicks] = useState<readonly ChatScopePick[]>(initialScopePicks)
+  const scope = chatScopeOfPicks(scopePicks)
+  /** 고른 출처 중 볼 수 없어 뺐다는 말(QA-4 — 한 줄 · 범위를 바꾸면 지운다). */
+  const [scopeNotice, setScopeNotice] = useState<string | null>(() => (initialScopeDropped > 0 ? chatScopeDroppedNote(initialScopeDropped, false) : null))
   const [picking, setPicking] = useState(false)
   /** `@` 페이지(QA-1) — 다음 턴에 함께 보낸다(보낸 뒤 비운다). */
   const [mentions, setMentions] = useState<PickedPage[]>([])
@@ -220,13 +246,10 @@ export function ChatView({
       setFailure(null)
       setFootnote(null)
       setSaving(null)
-      if (s.scope.kind !== 'workspace' && s.scopeTitle !== null) {
-        setScope(s.scope)
-        setScopeTitle(s.scopeTitle)
-      } else {
-        setScope(WORKSPACE_SCOPE)
-        setScopeTitle(null)
-      }
+      // 범위(QA-4) — 지금 볼 수 있는 출처만(제목과 함께) · 뺀 것이 있으면 한 번 말한다 · 남은 것이 없으면 워크스페이스 전체
+      const restored = viewableScopePicks(s.scopeItems)
+      setScopePicks(restored.picks)
+      setScopeNotice(restored.dropped > 0 ? chatScopeDroppedNote(restored.dropped, false) : null)
       syncUrl(s.id)
     } catch {
       setNotice('연결에 실패했습니다.')
@@ -240,6 +263,8 @@ export function ChatView({
     setFailure(null)
     setNotice(null)
     setFootnote(null)
+    setScopeNotice(null)
+    setPicking(false)
     const stamp = Date.now()
     const userId = `pending-user-${stamp}`
     const answerId = `pending-ai-${stamp}`
@@ -256,6 +281,7 @@ export function ChatView({
     const stop = new AbortController()
     stopRef.current = stop
     let openedTurn = false
+    const turnPicks = scopePicks
     const turnScope = scope
     const turnModel = model
     const withMentions = {
@@ -274,12 +300,19 @@ export function ChatView({
           openedTurn = true
           setSessionId(o.sessionId)
           setTitle(o.title)
+          // 지금 볼 수 없어 이 턴에서 뺀 출처(QA-4) — 한 줄로 말하고 고른 것에서 뺀다(대화에도 실제로 쓴 범위가 남았다)
+          const gone = o.dropped === undefined ? null : new Set([...o.dropped.pageIds, ...o.dropped.teamspaceIds])
+          const keptPicks = gone === null ? turnPicks : turnPicks.filter((p) => !gone.has(p.id))
+          if (gone !== null) {
+            setScopePicks(keptPicks)
+            setScopeNotice(chatScopeDroppedNote(turnPicks.length - keptPicks.length, true))
+          }
           // 고정한 대화는 고정 칸에 그대로(QA-3) — 최근 칸의 맨 위로 오는 것은 고정하지 않은 대화뿐이다
           setSessions((list) => [
             {
               id: o.sessionId,
               title: o.title,
-              scope: turnScope,
+              scope: gone === null ? turnScope : chatScopeOfPicks(keptPicks),
               updatedAt: new Date().toISOString(),
               model: turnModel,
               pinnedAt: list.find((s) => s.id === o.sessionId)?.pinnedAt ?? null,
@@ -447,18 +480,10 @@ export function ChatView({
     setSaveNote(chatSavePageMessage(res.error))
   }
 
-  const pickWorkspace = () => {
-    setScope(WORKSPACE_SCOPE)
-    setScopeTitle(null)
-    setPicking(false)
-  }
-
-  const pickTeamspace = (id: string) => {
-    const team = teamspaces.find((t) => t.id === id)
-    if (team === undefined) return pickWorkspace()
-    setScope({ kind: 'teamspace', teamspaceId: team.id })
-    setScopeTitle(team.name)
-    setPicking(false)
+  /** 범위를 바꾼다(QA-4) — 고르기 창에서. 뺐다는 말은 지운다(새로 고른 것이다). */
+  const changeScope = (next: ChatScopePick[]) => {
+    setScopePicks(next)
+    setScopeNotice(null)
   }
 
   /** `@` 페이지를 더한다(셋까지 · 겹치면 하나). */
@@ -510,10 +535,11 @@ export function ChatView({
             data-testid="ai-chat-session-open"
             aria-current={s.id === sessionId ? 'page' : undefined}
             disabled={streaming}
-            className="min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 disabled:opacity-60 dark:hover:bg-neutral-800"
+            className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 disabled:opacity-60 dark:hover:bg-neutral-800"
             onClick={() => void openSession(s.id)}
           >
-            {s.title}
+            <span className="min-w-0 flex-1 truncate">{s.title}</span>
+            <ScopeBadge scope={s.scope} />
           </button>
           <span className="flex shrink-0 opacity-100 md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
             <button
@@ -608,13 +634,16 @@ export function ChatView({
                       className={`flex w-full min-w-0 flex-col rounded px-2 py-1 text-left hover:bg-neutral-100 disabled:opacity-60 dark:hover:bg-neutral-800 ${h.id === sessionId ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
                       onClick={() => void openSession(h.id)}
                     >
-                      <span className="truncate text-sm">
-                        {h.pinnedAt !== null && (
-                          <span aria-label="고정됨" className="mr-1 text-xs">
-                            📌
-                          </span>
-                        )}
-                        <Highlighted text={h.title} query={searchQuery} />
+                      <span className="flex min-w-0 items-center gap-1">
+                        <span className="min-w-0 flex-1 truncate text-sm">
+                          {h.pinnedAt !== null && (
+                            <span aria-label="고정됨" className="mr-1 text-xs">
+                              📌
+                            </span>
+                          )}
+                          <Highlighted text={h.title} query={searchQuery} />
+                        </span>
+                        <ScopeBadge scope={h.scope} />
                       </span>
                       {h.snippet !== null && (
                         <span data-testid="ai-chat-search-snippet" className="line-clamp-2 break-words text-xs text-neutral-500 dark:text-neutral-400">
@@ -887,56 +916,40 @@ export function ChatView({
           </ol>
         </div>
 
-        {/* 입력 — 범위(워크스페이스 전체 · 팀스페이스 · 페이지(하위 포함) · `@` 페이지 — QA-1) · 질문 · 보내기 / 멈추기 */}
+        {/* 입력 — 범위(출처 여러 개 — QA-4: 워크스페이스 전체 · 팀스페이스 · 페이지(하위 포함)) · `@` 페이지(QA-1) · 질문 · 보내기 / 멈추기 */}
         <div className="border-t border-neutral-200 px-4 py-3 dark:border-neutral-800">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             <div className="flex flex-wrap items-center gap-1 text-xs">
               <span className="text-neutral-500">범위</span>
               <button
                 type="button"
-                data-testid="ai-chat-scope-workspace"
-                aria-pressed={scope.kind === 'workspace'}
+                data-testid="ai-chat-scope"
+                data-kind={scope.kind}
+                data-count={scopePicks.length}
+                data-page-ids={chatScopeItems(scope).pageIds.join(',')}
+                data-teamspace-ids={chatScopeItems(scope).teamspaceIds.join(',')}
+                aria-haspopup="dialog"
+                aria-expanded={picking}
                 disabled={streaming}
-                className={`rounded px-2 py-0.5 ${scope.kind === 'workspace' ? 'bg-neutral-200 dark:bg-neutral-700' : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}
-                onClick={pickWorkspace}
-              >
-                워크스페이스 전체
-              </button>
-              {teamspaces.length > 0 && (
-                <select
-                  data-testid="ai-chat-scope-teamspace"
-                  aria-label="팀스페이스 범위"
-                  title={teamspaceScopeAllowed ? '이 팀스페이스의 페이지에서만 찾습니다' : CHAT_TEAMSPACE_PLAN_NOTE}
-                  value={scope.kind === 'teamspace' ? scope.teamspaceId : ''}
-                  disabled={streaming || !teamspaceScopeAllowed}
-                  onChange={(e) => (e.target.value === '' ? pickWorkspace() : pickTeamspace(e.target.value))}
-                  className={`min-w-0 max-w-[10rem] rounded border px-1.5 py-0.5 text-xs disabled:opacity-50 dark:bg-neutral-950 ${scope.kind === 'teamspace' ? 'border-neutral-400 bg-neutral-200 dark:border-neutral-500 dark:bg-neutral-700' : 'border-neutral-300 bg-white dark:border-neutral-700'}`}
-                >
-                  <option value="">팀스페이스…</option>
-                  {teamspaces.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                data-testid="ai-chat-scope-page"
-                aria-pressed={scope.kind === 'page'}
-                disabled={streaming}
-                title="그 페이지와 하위 페이지에서 찾습니다"
-                className={`max-w-[16rem] truncate rounded px-2 py-0.5 ${scope.kind === 'page' ? 'bg-neutral-200 dark:bg-neutral-700' : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}
+                title={scopePicks.length === 0 ? '워크스페이스 전체에서 찾습니다 — 눌러 출처를 고릅니다' : scopePicks.map((p) => p.title.trim() || '제목 없음').join(' · ')}
+                className={`flex min-w-0 max-w-[16rem] items-center gap-1 rounded px-2 py-0.5 ${scopePicks.length > 0 || picking ? 'bg-neutral-200 dark:bg-neutral-700' : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}
                 onClick={() => {
                   setMentionPicking(false)
                   setPicking((p) => !p)
                 }}
               >
-                {scope.kind === 'page' ? (
-                  <span data-testid="ai-chat-scope-title">{scopeTitle?.trim() || '제목 없음'}</span>
+                {scopePicks.length === 0 ? (
+                  '워크스페이스 전체'
+                ) : scopePicks.length === 1 ? (
+                  <span data-testid="ai-chat-scope-title" className="truncate">
+                    {scopePicks[0]!.title.trim() || '제목 없음'}
+                  </span>
                 ) : (
-                  '페이지(하위 포함)…'
+                  <span data-testid="ai-chat-scope-count">출처 {scopePicks.length}개</span>
                 )}
+                <span aria-hidden className="shrink-0 text-neutral-400">
+                  ▾
+                </span>
               </button>
               <button
                 type="button"
@@ -977,17 +990,22 @@ export function ChatView({
               )}
             </div>
             {picking && (
-              <PagePicker
+              <ScopePicker
                 workspaceId={workspaceId}
-                testId="ai-chat-page-picker"
-                onPick={(p) => {
-                  setScope({ kind: 'page', pageId: p.id })
-                  setScopeTitle(p.title)
+                picks={scopePicks}
+                onChange={changeScope}
+                onClose={() => {
                   setPicking(false)
                   inputRef.current?.focus()
                 }}
-                onCancel={() => setPicking(false)}
+                teamspaces={teamspaces}
+                teamspaceAllowed={teamspaceScopeAllowed}
               />
+            )}
+            {scopeNotice !== null && (
+              <p data-testid="ai-chat-scope-notice" role="status" className="text-xs text-amber-700 dark:text-amber-400">
+                {scopeNotice}
+              </p>
             )}
             {mentionPicking && (
               <PagePicker workspaceId={workspaceId} testId="ai-chat-mention-picker" onPick={addMention} onCancel={() => setMentionPicking(false)} />

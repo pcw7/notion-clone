@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { askFailureMessage } from './ask-client.ts'
-import { chatFailureMessage, chatOpenedOf, sourceChipText, streamChat, type ChatOpened } from './chat-client.ts'
+import { chatFailureMessage, chatOpenedOf, chatScopeDroppedNote, sourceChipText, streamChat, type ChatOpened } from './chat-client.ts'
 
 const PAGE = '11111111-2222-4333-8444-555555555555'
 const sse = (...events: [string, unknown][]) => events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
@@ -126,6 +126,12 @@ test('멈추기 — 신호가 멎으면 aborted', async () => {
 test('session 사건의 모양 · 출처 칩의 글', () => {
   assert.equal(chatOpenedOf({ sessionId: 'x' }), null)
   assert.deepEqual(chatOpenedOf({ sessionId: 's', title: 't', messageId: 'm' }), { sessionId: 's', title: 't', created: false, messageId: 'm', model: null })
+  // 출처 여러 개(QA-4) — 뺀 출처는 있을 때만(id 글만 · 빈 것은 없는 것과 같다)
+  assert.deepEqual(chatOpenedOf({ sessionId: 's', title: 't', messageId: 'm', dropped: { pageIds: ['p', 3], teamspaceIds: ['t'] } })?.dropped, { pageIds: ['p'], teamspaceIds: ['t'] })
+  assert.equal(chatOpenedOf({ sessionId: 's', title: 't', messageId: 'm', dropped: { pageIds: [], teamspaceIds: [] } })?.dropped, undefined)
+  assert.equal(chatOpenedOf({ sessionId: 's', title: 't', messageId: 'm', dropped: 'x' })?.dropped, undefined)
+  assert.equal(chatScopeDroppedNote(2, true), '고른 출처 중 2개를 지금 볼 수 없어 이번 답에서 뺐습니다.')
+  assert.equal(chatScopeDroppedNote(1, false), '고른 출처 중 1개를 지금 볼 수 없어 범위에서 뺐습니다.')
   assert.equal(sourceChipText({ n: 2, title: '계획' }), '[2] 계획')
   assert.equal(sourceChipText({ n: 1, title: '(untitled)' }), '[1] 제목 없음')
   assert.equal(sourceChipText({ n: 1, title: ' ' }), '[1] 제목 없음')

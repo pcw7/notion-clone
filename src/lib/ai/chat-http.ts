@@ -1,12 +1,16 @@
 /**
  * AI 채팅의 한 턴 — 게이트 → 문맥 → 공급자 → 저장 · SSE (AI-6 · QA-1 · F-10-17 · F-10-22 · F-10-06 · F-10-12)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · ④ · ⑥ · [보강 QA-0] ③ ⑤ ⑦
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · ④ · ⑥ · [보강 QA-0] ③ ⑤ ⑦ · [QA-4]
  *
  * `POST /api/workspaces/{id}/ai/chat` 의 몸이다 — 본문 `{ sessionId?, message, scope?, model?, mentions? }`(범위 `{kind:'workspace'}` 기본 |
- * `{kind:'teamspace', teamspaceId}` | `{kind:'page', pageId}`(하위 포함) · `@` 페이지 셋까지(QA-1) · 모델은 AI-7 — 없으면 대화의 것 · null 은
- * 자동). 라우트는 세션만 풀고 이것을 부른다(시험이 같은 길을 Next 없이 부른다). 검색 창의 "AI 에게 묻기"(Q&A)도 이 길이다 — 워크스페이스
- * 범위의 새 대화 첫 턴.
+ * `{kind:'teamspace', teamspaceId}` | `{kind:'page', pageId}`(하위 포함) | `{kind:'sources', pageIds, teamspaceIds}`(QA-4 — 10개까지 · 둘
+ * 이상) · `@` 페이지 셋까지(QA-1) · 모델은 AI-7 — 없으면 대화의 것 · null 은 자동). 라우트는 세션만 풀고 이것을 부른다(시험이 같은 길을 Next
+ * 없이 부른다). 검색 창의 "AI 에게 묻기"(Q&A)도 이 길이다 — 워크스페이스 범위의 새 대화 첫 턴.
+ *
+ * 출처 여러 개(QA-4) — 고른 것마다 이 턴에 다시 본다. 볼 수 없게 된 것은 **이 턴에서 빼고** `session` 사건에 `dropped: { pageIds, teamspaceIds }`
+ * (보낸 id 뿐 · 제목 없음 — 화면이 한 번 말하고 고른 것에서 뺀다) · 대화에는 실제로 쓴 범위를 남긴다. 모두 볼 수 없으면 하나짜리 범위처럼 404.
+ * 원장의 `page_id` 는 비운다(여러 페이지 — 하나를 고르지 않는다).
  *
  * 거부는 JSON — AI-2 와 같다(`complete-http.ts` 머리말): 503 `ai_unavailable` · 403 `ai_disabled` · `forbidden`(게스트) · `plan_required`(팀스페이스
  * 범위를 요금제가 허락하지 않는다 · QA-0 ⑤) · 404 `not_found`(남의 대화 · 볼 수 없는 범위의 페이지 · 멤버가 아닌 팀스페이스) · 429
@@ -50,6 +54,10 @@ const SSE_HEADERS = {
 } as const
 
 const failureOf = (e: unknown): AiProviderError => (e instanceof AiProviderError ? e : new AiProviderError('network'))
+
+/** 고른 출처 중 이 턴에서 뺀 것(QA-4) — `session` 사건에 싣는다(보낸 사람이 보낸 id 뿐 · 제목 없음). 없으면 null(사건에 칸이 없다). */
+type ChatDropped = { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
+const droppedOf = (d: ChatDropped): ChatDropped | null => (d.pageIds.length + d.teamspaceIds.length === 0 ? null : { pageIds: [...d.pageIds], teamspaceIds: [...d.teamspaceIds] })
 const refuse = (error: string) => Response.json({ ok: false, error }, { status: aiFailureStatus(error) })
 
 /** 이미 정해진 사건들을 SSE 로 — 빈 결과(공급자 없음)의 응답. */
@@ -76,6 +84,7 @@ async function noSourcesResponse(
   turn: { readonly sessionId: string | null; readonly question: string; readonly scope: ChatScope; readonly model: string | null; readonly mentions: readonly string[] },
   reservationId: string,
   now: Date,
+  dropped: ChatDropped | null,
 ): Promise<Response> {
   const opened = await startChatTurn(ctx, turn)
   if (opened === null) return refuse('not_found')
@@ -83,7 +92,7 @@ async function noSourcesResponse(
   const messageId = await finishChatTurn(ctx, { sessionId: opened.sessionId, usageId: reservationId, status: 'no_sources', content: answer, sources: [], usage: null })
   const quota = await aiQuotaViewFor(ctx.workspaceId, now).catch(() => null)
   return sseOf([
-    ['session', { sessionId: opened.sessionId, title: opened.title, created: opened.created, messageId: opened.messageId, model: null }],
+    ['session', { sessionId: opened.sessionId, title: opened.title, created: opened.created, messageId: opened.messageId, model: null, ...(dropped === null ? {} : { dropped }) }],
     ['delta', { text: answer }],
     ['done', { status: 'no_sources', truncated: false, usage: null, remaining: quota?.remaining ?? null, quota, sources: [], sessionId: opened.sessionId, messageId, model: null }],
   ])
@@ -141,9 +150,12 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     }
   }
 
-  // 문맥 — 게이트 뒤에(스위치 · 사람 · 권한이 먼저). 읽지 못하면 그 예약은 셈에서 뺀다(받은 답이 없다). 범위를 볼 수 없거나(404) 요금제가
-  // 팀스페이스 범위를 허락하지 않으면(403) 그 예약도 `failed` 다
+  // 문맥 — 게이트 뒤에(스위치 · 사람 · 권한이 먼저). 읽지 못하면 그 예약은 셈에서 뺀다(받은 답이 없다). 범위를 볼 수 없거나(404 — 출처 여러
+  // 개면 모두 못 볼 때) 요금제가 팀스페이스 범위를 허락하지 않으면(403) 그 예약도 `failed` 다
   let build: ChatBuild
+  // 이 턴에 실제로 쓴 범위 · 뺀 출처(QA-4 — 고른 것 중 지금 볼 수 없는 것 · 대화에는 쓴 범위를 남긴다)
+  let turnScope: ChatScope = scope
+  let dropped: ChatDropped | null = null
   try {
     const instructions = await readChatInstructions(ctx)
     const sources = await findChatSources(ctx, question, { scope, mentions, exclude: instructions === null ? [] : [instructions.pageId] })
@@ -151,10 +163,12 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
       await finish('failed', null)
       return refuse(sources.reason)
     }
+    turnScope = sources.value.scope
+    dropped = droppedOf(sources.value.dropped)
     // 빈 결과(QA-2) — 근거가 꼭 있어야 하는 턴이 찾은 것이 없으면 부르지 않는다. 예약을 먼저 닫는다(셈에서 빠진다 — 적다가 실패해도)
     if (strict && !hasGrounding(sources.value)) {
       await finish('failed', null)
-      return await noSourcesResponse(ctx, { sessionId, question, scope, model: sessionModel, mentions }, reservationId, clock())
+      return await noSourcesResponse(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions }, reservationId, clock(), dropped)
     }
     const history = sessionId === null ? [] : await loadChatHistory(ctx, sessionId)
     build = buildChatMessages(
@@ -189,7 +203,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   // 턴을 연다 — 대화(첫 턴이면 만든다) · 질문. 그사이 대화가 지워졌으면 404(그 응답은 셈에서 뺀다)
   let turn: Awaited<ReturnType<typeof startChatTurn>>
   try {
-    turn = await startChatTurn(ctx, { sessionId, question, scope, model: sessionModel, mentions })
+    turn = await startChatTurn(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions })
   } catch (e) {
     stop.abort()
     await finish('failed', null)
@@ -228,7 +242,14 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
           return null
         }
       }
-      write('session', { sessionId: opened.sessionId, title: opened.title, created: opened.created, messageId: opened.messageId, model: usedModel })
+      write('session', {
+        sessionId: opened.sessionId,
+        title: opened.title,
+        created: opened.created,
+        messageId: opened.messageId,
+        model: usedModel,
+        ...(dropped === null ? {} : { dropped }),
+      })
       try {
         for await (const event of events) {
           if (event.type === 'end') {

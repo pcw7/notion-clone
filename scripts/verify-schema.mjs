@@ -6355,6 +6355,38 @@ try {
     await rejectsBy('페이지 범위에 팀스페이스가 붙었다(0167)', insertSession, sessionRow({ scope: { kind: 'page', pageId: randomUUID(), teamspaceId: randomUUID() } }), 'ck_ai_chat_session_scope')
     await rejectsBy('워크스페이스 범위에 팀스페이스가 붙었다(0167)', insertSession, sessionRow({ scope: { kind: 'workspace', teamspaceId: randomUUID() } }), 'ck_ai_chat_session_scope')
 
+    // AI 채팅 출처 여러 개(0170 · QA-4 · §3.10 [QA-4]) — {kind:'sources', pageIds, teamspaceIds} 는 둘 이상 · 10개까지 · 소문자 uuid 글 · 배열마다
+    // 겹침 없음 · 두 배열 모두 · 꼴마다 열쇠 집합(섞이지 않는다) · 객체가 아닌 범위도 던지지 않고 거부한다
+    {
+      const fn = (await client.query(`SELECT provolatile FROM pg_proc WHERE proname = 'ai_chat_scope_sources_valid'`)).rows[0]?.provolatile
+      if (fn === 'i') ok('ai_chat_scope_sources_valid 가 IMMUTABLE 이다(0170)')
+      else fail(`ai_chat_scope_sources_valid 가 없거나 IMMUTABLE 이 아니다(0170) — ${fn ?? '없음'}`)
+      const ids = (n) => Array.from({ length: n }, () => randomUUID())
+      const sources = (pageIds, teamspaceIds, extra = {}) => ({ scope: { kind: 'sources', pageIds, teamspaceIds, ...extra }, updated: '2031-01-04T00:00:00Z' })
+      await client.query(insertSession, sessionRow(sources(ids(2), [])))
+      await client.query(insertSession, sessionRow(sources(ids(1), ids(1))))
+      await client.query(insertSession, sessionRow(sources([], ids(2))))
+      await client.query(insertSession, sessionRow(sources(ids(6), ids(4))))
+      ok('★ 출처 여러 개의 대화 정상 삽입 — 페이지 둘 · 페이지 + 팀스페이스 · 팀스페이스 둘 · 합 열(0170)')
+      await rejectsBy('★ 출처 열한 개(0170)', insertSession, sessionRow(sources(ids(6), ids(5))), 'ck_ai_chat_session_scope')
+      await rejectsBy('★ 출처 하나뿐(하나면 page · teamspace 꼴 — 한 뜻에 한 꼴 · 0170)', insertSession, sessionRow(sources(ids(1), [])), 'ck_ai_chat_session_scope')
+      await rejectsBy('출처가 하나도 없다(0170)', insertSession, sessionRow(sources([], [])), 'ck_ai_chat_session_scope')
+      const twice = randomUUID()
+      await rejectsBy('★ 같은 페이지가 두 번(0170)', insertSession, sessionRow(sources([twice, twice], [])), 'ck_ai_chat_session_scope')
+      await rejectsBy('같은 팀스페이스가 두 번(0170)', insertSession, sessionRow(sources(ids(1), [twice, twice])), 'ck_ai_chat_session_scope')
+      await rejectsBy('★ 대문자 uuid(앱은 소문자로 적는다 · 0170)', insertSession, sessionRow(sources([randomUUID().toUpperCase(), randomUUID()], [])), 'ck_ai_chat_session_scope')
+      await rejectsBy('uuid 가 아닌 원소(0170)', insertSession, sessionRow(sources(['x', randomUUID()], [])), 'ck_ai_chat_session_scope')
+      await rejectsBy('숫자 원소(0170)', insertSession, sessionRow(sources([7, randomUUID()], [])), 'ck_ai_chat_session_scope')
+      await rejectsBy('null 원소(0170)', insertSession, sessionRow(sources([null, randomUUID(), randomUUID()], [])), 'ck_ai_chat_session_scope')
+      await rejectsBy('★ 팀스페이스 배열이 없다(NULL 이면 통과하는 구멍 · 0170)', insertSession, sessionRow({ scope: { kind: 'sources', pageIds: ids(2) } }), 'ck_ai_chat_session_scope')
+      await rejectsBy('페이지 목록이 배열이 아니다(0170)', insertSession, sessionRow({ scope: { kind: 'sources', pageIds: randomUUID(), teamspaceIds: ids(2) } }), 'ck_ai_chat_session_scope')
+      await rejectsBy('★ 출처 여러 개에 pageId 가 섞였다(0170)', insertSession, sessionRow(sources(ids(2), [], { pageId: randomUUID() })), 'ck_ai_chat_session_scope')
+      await rejectsBy('출처 여러 개에 모르는 열쇠(0170)', insertSession, sessionRow(sources(ids(2), [], { note: 'x' })), 'ck_ai_chat_session_scope')
+      await rejectsBy('★ 페이지 범위에 pageIds 가 붙었다(0170)', insertSession, sessionRow({ scope: { kind: 'page', pageId: randomUUID(), pageIds: ids(2) } }), 'ck_ai_chat_session_scope')
+      await rejectsBy('워크스페이스 범위에 teamspaceIds 가 붙었다(0170)', insertSession, sessionRow({ scope: { kind: 'workspace', teamspaceIds: ids(2) } }), 'ck_ai_chat_session_scope')
+      await rejectsBy('범위가 글(객체가 아니면 던지지 않고 거부 · 0170)', insertSession, sessionRow({ scope: 'sources' }), 'ck_ai_chat_session_scope')
+    }
+
     const qaUsage = randomUUID()
     await client.query(
       `INSERT INTO ai_usage (id, workspace_id, user_id, feature, status, quota, model, created_at, finished_at)

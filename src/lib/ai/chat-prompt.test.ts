@@ -8,6 +8,7 @@
  *   ⑤ 메시지 — 차례 · 내 AI 지시(1,500 · 따로 감싼다) · 페이지 범위 · 출처 번호 · 없으면 없다고 · 앞선 턴(오래된 것부터 버린다) · 합의 상한
  *   ⑥ 인용 — 답이 쓴 번호 · 없는 번호는 버린다 · 저장된 출처 읽기
  *   QA-2 — 한 페이지의 떨어진 구절(번호 · 블록 따로) · 돌아가며 나누기(합 여덟) · 동기화 사본의 줄은 사본 블록 · 글 안의 인용 · 주소 · 빈 결과
+ *   QA-4 — 출처 여러 개의 모양(겹침 · 상한 · 하나면 옛 꼴 · 틀린 모양) · 번호 나누기(머리 넷 · @ · 검색은 남은 자리) · 머리들의 몫
  */
 
 import { test } from 'node:test'
@@ -42,8 +43,15 @@ import {
   CHAT_DEFAULT_TITLE,
   CHAT_QUESTION_MAX,
   CHAT_SOURCES_STORED_MAX,
+  chatFoundMax,
   chatNoSourcesAnswer,
+  chatScopeBadge,
+  chatScopeCount,
+  chatScopeItems,
+  chatScopeOf,
+  chatScopeOfPicks,
   chatSourceHref,
+  viewableScopePicks,
   chatTitleOf,
   citationParts,
   citedNumbers,
@@ -177,14 +185,14 @@ test('★ ⑤-2 출처가 없으면 없다고 · 페이지 범위는 그 페이�
   assert.ok(none.messages.some((m) => m.content.includes(`<sources>\n${CHAT_NO_SOURCES}\n</sources>`)))
   assert.deepEqual(none.sources, [])
   const minutes = page('회의록', '결정: 출시는 화요일')
-  const onPage = buildChatMessages({ question: 'q', instructions: null, context: { scopePage: { pageId: PAGE_ID, page: minutes }, found: [], terms: [] }, history: [] }, 6000)
+  const onPage = buildChatMessages({ question: 'q', instructions: null, context: { scopePages: [{ pageId: PAGE_ID, page: minutes }], found: [], terms: [] }, history: [] }, 6000)
   assert.ok(onPage.ok)
   const sent = onPage.messages.map((m) => m.content).join('\n')
   assert.ok(sent.includes('[1] is the page the user is asking about') && sent.includes('<sources>\n[1] 회의록\n결정: 출시는 화요일\n</sources>'), sent)
   assert.ok(!sent.includes('<page>'), '⑪ 의 <page> 는 없어졌다 — 번호가 없으면 인용할 수 없다')
   assert.deepEqual(onPage.sources, [{ n: 1, pageId: PAGE_ID, title: '회의록', blockId: minutes.doc.blocks[0]!.id }])
   // 글이 없는 페이지 — 제목만(블록 없음 — 페이지로 간다)
-  const bare = buildChatMessages({ question: 'q', instructions: null, context: { scopePage: { pageId: PAGE_ID, page: page('빈 페이지') }, found: [], terms: [] }, history: [] }, 6000)
+  const bare = buildChatMessages({ question: 'q', instructions: null, context: { scopePages: [{ pageId: PAGE_ID, page: page('빈 페이지') }], found: [], terms: [] }, history: [] }, 6000)
   assert.ok(bare.ok)
   assert.deepEqual(bare.sources, [{ n: 1, pageId: PAGE_ID, title: '빈 페이지' }])
   const six = Array.from({ length: 6 }, (_, i) => ({ pageId: `a0000000-0000-4000-8000-00000000000${i}`, page: page(`p${i}`, `알파 ${i}`) }))
@@ -296,7 +304,7 @@ test('★ QA ② 출처의 차례 — [1] 범위의 페이지(머리부터) → 
       question: '알파?',
       instructions: null,
       context: {
-        scopePage: { pageId: id(0), page: lines('범위', 200) },
+        scopePages: [{ pageId: id(0), page: lines('범위', 200) }],
         mentions: [1, 2, 3].map((n) => ({ pageId: id(n), page: lines(`더한${n}`, 40) })),
         found: [4, 5, 6, 7, 8].map((n) => ({ pageId: id(n), page: lines(`찾은${n}`, 40) })),
         terms: ['알파'],
@@ -322,7 +330,7 @@ test('★ QA ② 출처의 차례 — [1] 범위의 페이지(머리부터) → 
     {
       question: '알파?',
       instructions: null,
-      context: { scopePage: { pageId: id(0), page: lines('범위', 200) }, mentions: [{ pageId: id(1), page: lines('더한1', 40) }], found: [], terms: ['알파'] },
+      context: { scopePages: [{ pageId: id(0), page: lines('범위', 200) }], mentions: [{ pageId: id(1), page: lines('더한1', 40) }], found: [], terms: ['알파'] },
       history: [],
     },
     6000,
@@ -331,7 +339,7 @@ test('★ QA ② 출처의 차례 — [1] 범위의 페이지(머리부터) → 
   assert.deepEqual(tight.sources.map((s) => s.n), [1, 2], '범위의 페이지 다음에 @ 페이지도 실린다')
 
   // 범위의 페이지만 — ⑪ 처럼 남은 자리 모두(머리부터 · 한 줄 800자)
-  const alone = buildChatMessages({ question: 'q', instructions: null, context: { scopePage: { pageId: id(0), page: page('긴 줄', 'ㄱ'.repeat(700)) }, found: [], terms: [] }, history: [] }, 6000)
+  const alone = buildChatMessages({ question: 'q', instructions: null, context: { scopePages: [{ pageId: id(0), page: page('긴 줄', 'ㄱ'.repeat(700)) }], found: [], terms: [] }, history: [] }, 6000)
   assert.ok(alone.ok && alone.messages.some((m) => m.content.includes(`[1] 긴 줄\n${'ㄱ'.repeat(700)}\n</sources>`)), '한 줄 800자까지는 자르지 않는다')
 })
 
@@ -445,9 +453,121 @@ test('★ QA-2 ⑥ 빈 결과 — 근거가 꼭 있어야 하는 턴(검색 · �
   const filled = { pageId: PAGE_ID, page: page('회의록', '결정') }
   assert.equal(hasGrounding({ found: [], terms: [] }), false)
   assert.equal(hasGrounding({ found: [empty], terms: [] }), true, '검색이 찾았다(제목만 걸려도)')
-  assert.equal(hasGrounding({ scopePage: empty, mentions: [empty], found: [], terms: [] }), false, '글이 없는 범위의 페이지 · @ 는 근거가 아니다')
-  assert.equal(hasGrounding({ scopePage: filled, found: [], terms: [] }), true, '범위의 페이지에 글이 있다(찾는 말이 걸리지 않아도 — 그 페이지를 묻는 것이다)')
+  assert.equal(hasGrounding({ scopePages: [empty], mentions: [empty], found: [], terms: [] }), false, '글이 없는 범위의 페이지 · @ 는 근거가 아니다')
+  assert.equal(hasGrounding({ scopePages: [filled], found: [], terms: [] }), true, '범위의 페이지에 글이 있다(찾는 말이 걸리지 않아도 — 그 페이지를 묻는 것이다)')
+  assert.equal(hasGrounding({ scopePages: [empty, filled], found: [], terms: [] }), true, '출처 여러 개(QA-4) — 고른 페이지 하나에라도 글이 있다')
   assert.equal(hasGrounding({ mentions: [filled], found: [], terms: [] }), true)
   assert.match(chatNoSourcesAnswer({ kind: 'workspace' }), /^찾은 페이지가 없습니다\. /)
   assert.match(chatNoSourcesAnswer({ kind: 'page', pageId: PAGE_ID }), /범위를 워크스페이스 전체로 넓히거나/)
+})
+
+test('★ QA-4 ① 출처 여러 개의 모양 — 소문자 · 겹치면 앞의 것 · 고른 차례 · 하나면 옛 꼴 · 없으면 워크스페이스 · 10개까지 · 틀린 모양은 거부', () => {
+  const [p1, p2, p3] = [id(1), id(2), id(3)]
+  const t1 = 'c0000000-0000-4000-8000-000000000001'
+  assert.deepEqual(chatScopeOf([p2, p1.toUpperCase(), p2], [t1]), { kind: 'sources', pageIds: [p2, p1], teamspaceIds: [t1] }, '소문자 · 겹침 · 차례')
+  assert.deepEqual(chatScopeOf([p1, p1], []), { kind: 'page', pageId: p1 }, '겹침을 빼면 하나 — 옛 꼴')
+  assert.deepEqual(chatScopeOf([], [t1.toUpperCase()]), { kind: 'teamspace', teamspaceId: t1 })
+  assert.deepEqual(chatScopeOf([], []), { kind: 'workspace' })
+  const ten = Array.from({ length: 10 }, (_, i) => id(i))
+  assert.equal(chatScopeOf(ten, [])?.kind, 'sources')
+  assert.equal(chatScopeOf(ten, [t1]), null, '열한 개')
+  assert.equal(chatScopeOf([p1, 'x'], []), null)
+  assert.equal(chatScopeOf([p1, 7], []), null)
+
+  // 요청의 범위 — 보낸 그대로 10개까지(겹침을 세기 전) · 읽은 뒤 맞춘다
+  assert.deepEqual(parseChatScope({ kind: 'sources', pageIds: [p1, p3], teamspaceIds: [t1] }), { kind: 'sources', pageIds: [p1, p3], teamspaceIds: [t1] })
+  assert.deepEqual(parseChatScope({ kind: 'sources', pageIds: [p1] }), { kind: 'page', pageId: p1 }, '하나면 옛 꼴(teamspaceIds 는 없어도 된다)')
+  assert.deepEqual(parseChatScope({ kind: 'sources', teamspaceIds: [t1, t1] }), { kind: 'teamspace', teamspaceId: t1 })
+  assert.deepEqual(parseChatScope({ kind: 'sources', pageIds: [], teamspaceIds: [] }), { kind: 'workspace' })
+  for (const bad of [
+    { kind: 'sources', pageIds: [...ten, p1] },
+    { kind: 'sources', pageIds: p1 },
+    { kind: 'sources', pageIds: [p1, 'x'] },
+    { kind: 'sources', pageIds: [p1, 3] },
+    { kind: 'sources', pageIds: [p1, p2], teamspaceIds: t1 },
+    { kind: 'sources', pageIds: [p1, p2], pageId: p1 },
+    { kind: 'sources', pageIds: [p1, p2], note: 'x' },
+    { kind: 'page', pageId: p1, pageIds: [p2] },
+    { kind: 'workspace', teamspaceIds: [t1] },
+  ]) {
+    assert.equal(parseChatScope(bad), null, JSON.stringify(bad))
+  }
+  assert.deepEqual(parseChatBody({ message: 'q', scope: { kind: 'sources', pageIds: [...ten, p1] } }, 6000), { ok: false, error: 'invalid_input' }, '열한 개는 400')
+
+  // 고른 것 · 셈 · 표지 · 다시 열기
+  const both = { kind: 'sources' as const, pageIds: [p1, p2], teamspaceIds: [t1] }
+  assert.deepEqual(chatScopeItems(both), { pageIds: [p1, p2], teamspaceIds: [t1] })
+  assert.deepEqual([chatScopeCount(both), chatScopeCount({ kind: 'page', pageId: p1 }), chatScopeCount({ kind: 'workspace' })], [3, 1, 0])
+  assert.deepEqual([chatScopeBadge(both), chatScopeBadge({ kind: 'teamspace', teamspaceId: t1 }), chatScopeBadge({ kind: 'workspace' })], ['출처 3개', '출처 1개', null])
+  assert.deepEqual(
+    chatScopeOfPicks([{ kind: 'teamspace', id: t1, title: '팀' }, { kind: 'page', id: p2, title: '둘' }]),
+    { kind: 'sources', pageIds: [p2], teamspaceIds: [t1] },
+  )
+  assert.deepEqual(chatScopeOfPicks([]), { kind: 'workspace' })
+  const reopened = viewableScopePicks([
+    { kind: 'page', id: p1, title: '하나', viewable: true },
+    { kind: 'page', id: p2, title: null, viewable: false },
+    { kind: 'teamspace', id: t1, title: '팀', viewable: true },
+  ])
+  assert.deepEqual(reopened, { picks: [{ kind: 'page', id: p1, title: '하나' }, { kind: 'teamspace', id: t1, title: '팀' }], dropped: 1 }, '볼 수 없는 것은 빼고 센다')
+
+  // 근거가 꼭 있어야 하는 턴 · 빈 결과의 말
+  assert.equal(groundingRequired({ scope: both, mentions: [], fromSearch: false }), true)
+  assert.match(chatNoSourcesAnswer(both), /^찾은 페이지가 없습니다\. 고른 출처 3개에서 찾지 못했습니다 — 출처를 더하거나 워크스페이스 전체로 넓히거나/)
+})
+
+test('★ QA-4 ② 번호 나누기 — 고른 페이지는 넷까지 머리(고른 차례) → @ 셋 → 검색은 남은 자리(적어도 하나) · 합 여덟 · 머리들은 몫을 똑같이 나눈다', () => {
+  const lines = (title: string, n: number) => page(title, ...Array.from({ length: n }, (_, k) => `${title} 알파 ${k} ${'라'.repeat(60)}`))
+  const heads = [0, 1, 2, 3, 4, 5].map((n) => ({ pageId: id(n), page: lines(`고른${n}`, 60) }))
+  const crowded = buildChatMessages(
+    {
+      question: '알파?',
+      instructions: null,
+      context: {
+        scopePages: heads,
+        mentions: [6, 7, 8].map((n) => ({ pageId: id(n), page: lines(`더한${n}`, 20) })),
+        found: [10, 11, 12, 13, 14].map((n) => ({ pageId: id(n), page: lines(`찾은${n}`, 20) })),
+        terms: ['알파'],
+      },
+      history: [],
+    },
+    100_000,
+  )
+  assert.ok(crowded.ok)
+  assert.deepEqual(
+    crowded.sources.map((s) => [s.n, s.title]),
+    [[1, '고른0'], [2, '고른1'], [3, '고른2'], [4, '고른3'], [5, '더한6'], [6, '더한7'], [7, '더한8'], [8, '찾은10']],
+    '머리 넷 + @ 셋 + 검색 하나 = 여덟(DB CHECK) · 다섯째 고른 페이지부터는 머리가 없다(찾기로 닿는다)',
+  )
+  assert.equal(chatFoundMax(4, 3), 1)
+  assert.equal(chatFoundMax(1, 3), 4, '페이지 범위 하나면 QA-1 그대로 넷')
+  assert.equal(chatFoundMax(2, 0), 4)
+  const sent = crowded.messages.map((m) => m.content).join('\n')
+  assert.ok(sent.includes('The first numbered entries, one per page, are the pages the user selected'), '출처 여러 개의 머리말')
+
+  // 머리 둘 · 검색 다섯 — 머리 둘 다음 검색 넷(합 여섯)
+  const two = buildChatMessages(
+    {
+      question: '알파?',
+      instructions: null,
+      context: { scopePages: heads.slice(0, 2), found: [10, 11, 12, 13, 14].map((n) => ({ pageId: id(n), page: lines(`찾은${n}`, 20) })), terms: ['알파'] },
+      history: [],
+    },
+    100_000,
+  )
+  assert.ok(two.ok)
+  assert.deepEqual(two.sources.map((s) => s.title), ['고른0', '고른1', '찾은10', '찾은11', '찾은12', '찾은13'])
+
+  // 몫 — 머리 둘만이면 남은 자리를 반씩(앞의 것이 다 먹지 않는다) · 앞의 것이 짧으면 뒤가 받는다
+  const blocksOf = (built: ReturnType<typeof buildChatMessages>) => {
+    assert.ok(built.ok)
+    const ctx = built.messages.find((m) => m.role === 'user' && m.content.includes('<sources>\n'))!.content
+    return ctx.split(/\n\n(?=\[\d\] )/)
+  }
+  const even = blocksOf(buildChatMessages({ question: 'q', instructions: null, context: { scopePages: [heads[0]!, heads[1]!], found: [], terms: [] }, history: [] }, 6000))
+  const [a, c] = [even[0]!.length, even[1]!.length]
+  assert.ok(a > 1500 && c > 1500 && Math.abs(a - c) < 400, `머리 둘이 몫을 나눈다: ${a} · ${c}`)
+  const short = { pageId: id(9), page: page('짧은', '한 줄') }
+  const rolled = blocksOf(buildChatMessages({ question: 'q', instructions: null, context: { scopePages: [short, heads[1]!], found: [], terms: [] }, history: [] }, 6000))
+  assert.ok(rolled[1]!.length > c + 1000, `앞의 것이 덜 쓰면 뒤가 받는다: ${rolled[1]!.length} > ${c}`)
 })

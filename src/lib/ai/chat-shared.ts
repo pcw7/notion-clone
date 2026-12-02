@@ -1,8 +1,8 @@
 /**
- * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 · 고정 · 대화 검색 (AI-6 · QA-1 · QA-2 · QA-3 · F-10-17 ·
- * F-10-06 · 순수 · DB · DOM 없음)
+ * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 · 고정 · 대화 검색 · 출처 여러 개 (AI-6 · QA-1 · QA-2 · QA-3 ·
+ * QA-4 · F-10-17 · F-10-06 · 순수 · DB · DOM 없음)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3]
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3] · [QA-4]
  *
  * 화면(`/w/{id}/ai`)의 첫 JS 에 든다 — 무거운 것(편집기 · 본문 읽기)을 부르지 않는다.
  */
@@ -19,7 +19,10 @@ export const CHAT_LIST_LIMIT = 50
 export const CHAT_MAX_SOURCES = 4
 /** 한 턴에 `@` 로 더하는 페이지 수(QA-0 ⑤ · DB CHECK 3). */
 export const CHAT_MENTIONS_MAX = 3
-/** 한 답에 싣고 저장하는 출처의 상한 — 범위의 페이지 1 + `@` 3 + 검색 4 = DB CHECK 8. */
+/**
+ * 한 답에 싣고 저장하는 출처의 상한 — 범위의 페이지 1 + `@` 3 + 검색 4 = DB CHECK 8. 출처 여러 개(QA-4)면 범위의 페이지가 넷까지 머리를 받고
+ * 검색은 남은 자리(적어도 하나 — `chatFoundMax`)다.
+ */
 export const CHAT_SOURCES_STORED_MAX = 8
 /** 고정할 수 있는 대화 수 — 한 사람 · 한 워크스페이스(QA-3 · DB 트리거 `tg_ai_chat_session_pin_limit` 와 같다). */
 export const CHAT_PIN_MAX = 10
@@ -27,18 +30,85 @@ export const CHAT_PIN_MAX = 10
 export const CHAT_SEARCH_QUERY_MAX = 100
 /** 대화 검색이 돌려주는 대화 수(QA-3 — 최근 것부터). */
 export const CHAT_SEARCH_LIMIT = 20
+/** 범위에 고르는 출처(페이지 · 팀스페이스)의 수(QA-4 · DB CHECK 10 — 겹침을 뺀 뒤 · 보낸 그대로도 이것을 넘으면 거부한다). */
+export const CHAT_SCOPE_SOURCES_MAX = 10
+/**
+ * 범위의 페이지 중 머리부터 한 구절을 싣는 수(QA-4) — 고른 차례로 넷까지(출처 번호 여덟의 절반 · `@` 셋과 검색 하나 이상의 자리가 늘 남는다).
+ * 넘는 페이지는 찾기로 닿는다(그 페이지 자신도 찾기의 범위다).
+ */
+export const CHAT_SCOPE_HEADS_MAX = 4
+
+/**
+ * 검색이 싣는 출처 수(QA-4) — 넷까지 · 범위의 페이지 머리와 `@` 가 번호를 쓴 뒤 남은 자리(합 여덟 — 머리 넷 + `@` 셋이어도 하나는 남는다).
+ * 페이지 범위 하나(머리 하나)면 QA-1 그대로 넷.
+ */
+export const chatFoundMax = (heads: number, mentions: number): number =>
+  Math.max(0, Math.min(CHAT_MAX_SOURCES, CHAT_SOURCES_STORED_MAX - Math.min(heads, CHAT_SCOPE_HEADS_MAX) - Math.min(mentions, CHAT_MENTIONS_MAX)))
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** 범위 — 세션의 속성(마지막 턴의 범위). 팀스페이스 · 페이지(하위 포함)는 QA-1(정본 [보강 QA-0] ⑤). */
+/**
+ * 범위 — 세션의 속성(마지막 턴의 범위). 팀스페이스 · 페이지(하위 포함)는 QA-1(정본 [보강 QA-0] ⑤). **출처 여러 개(`sources`)는 QA-4** — 고른
+ * 것이 둘 이상일 때만 이 꼴이다(하나면 `page` · `teamspace` · 없으면 `workspace` — 한 뜻에 한 꼴 · `chatScopeOf`). 차례는 고른 차례 · 겹침 없음.
+ */
 export type ChatScope =
   | { readonly kind: 'workspace' }
   | { readonly kind: 'teamspace'; readonly teamspaceId: string }
   | { readonly kind: 'page'; readonly pageId: string }
+  | { readonly kind: 'sources'; readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
 
 export const WORKSPACE_SCOPE: ChatScope = { kind: 'workspace' }
 
-/** 범위를 읽는다 — 없으면 워크스페이스 전체 · 모양이 틀리면 null. */
+/** 범위가 고른 출처 — 페이지 · 팀스페이스(고른 차례). 워크스페이스 전체는 둘 다 비었다. */
+export function chatScopeItems(scope: ChatScope): { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] } {
+  switch (scope.kind) {
+    case 'workspace':
+      return { pageIds: [], teamspaceIds: [] }
+    case 'page':
+      return { pageIds: [scope.pageId], teamspaceIds: [] }
+    case 'teamspace':
+      return { pageIds: [], teamspaceIds: [scope.teamspaceId] }
+    case 'sources':
+      return { pageIds: scope.pageIds, teamspaceIds: scope.teamspaceIds }
+  }
+}
+
+/** 범위가 고른 출처의 수(워크스페이스 전체는 0). */
+export const chatScopeCount = (scope: ChatScope): number => {
+  const items = chatScopeItems(scope)
+  return items.pageIds.length + items.teamspaceIds.length
+}
+
+/** uuid 글의 목록 → 소문자 · 겹치면 앞의 것 하나 · 차례 그대로. 하나라도 틀리면 null. */
+function uuidList(raw: readonly unknown[]): string[] | null {
+  const out: string[] = []
+  for (const v of raw) {
+    if (typeof v !== 'string' || !UUID.test(v)) return null
+    const id = v.toLowerCase()
+    if (!out.includes(id)) out.push(id)
+  }
+  return out
+}
+
+/**
+ * 고른 출처 → 범위(QA-4 — 한 뜻에 한 꼴): 소문자로 · 겹치면 앞의 것 하나 · 고른 차례 그대로. 없으면 워크스페이스 전체 · 하나면 옛 꼴(`page` ·
+ * `teamspace` — QA-4 전의 대화와 같은 모양이다) · 둘 이상이면 `sources`. uuid 가 아니거나 겹침을 뺀 뒤 10개를 넘으면 null.
+ */
+export function chatScopeOf(pageIds: readonly unknown[], teamspaceIds: readonly unknown[]): ChatScope | null {
+  const pages = uuidList(pageIds)
+  const teams = uuidList(teamspaceIds)
+  if (pages === null || teams === null) return null
+  const n = pages.length + teams.length
+  if (n > CHAT_SCOPE_SOURCES_MAX) return null
+  if (n === 0) return WORKSPACE_SCOPE
+  if (n === 1) return pages.length === 1 ? { kind: 'page', pageId: pages[0]! } : { kind: 'teamspace', teamspaceId: teams[0]! }
+  return { kind: 'sources', pageIds: pages, teamspaceIds: teams }
+}
+
+/**
+ * 범위를 읽는다 — 없으면 워크스페이스 전체 · 모양이 틀리면 null. 출처 여러 개(QA-4)는 `{kind:'sources', pageIds?, teamspaceIds?}` — 배열 · uuid ·
+ * 보낸 그대로 10개까지(겹침을 세기 전 — 일을 묶는다) · 읽은 뒤 `chatScopeOf` 로 맞춘다(하나면 옛 꼴 · 없으면 워크스페이스).
+ */
 export function parseChatScope(raw: unknown): ChatScope | null {
   if (raw === undefined || raw === null) return WORKSPACE_SCOPE
   if (typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -51,7 +121,29 @@ export function parseChatScope(raw: unknown): ChatScope | null {
   if (r.kind === 'teamspace' && typeof r.teamspaceId === 'string' && UUID.test(r.teamspaceId) && keys.every((k) => k === 'kind' || k === 'teamspaceId')) {
     return { kind: 'teamspace', teamspaceId: r.teamspaceId.toLowerCase() }
   }
+  if (r.kind === 'sources' && keys.every((k) => k === 'kind' || k === 'pageIds' || k === 'teamspaceIds')) {
+    const pages = r.pageIds ?? []
+    const teams = r.teamspaceIds ?? []
+    if (!Array.isArray(pages) || !Array.isArray(teams) || pages.length + teams.length > CHAT_SCOPE_SOURCES_MAX) return null
+    return chatScopeOf(pages, teams)
+  }
   return null
+}
+
+/** 화면이 고른 출처 하나(QA-4) — 종류 · id · 고를 때의 제목(팀스페이스면 이름). */
+export type ChatScopePick = { readonly kind: 'page' | 'teamspace'; readonly id: string; readonly title: string }
+
+/** 고른 출처들 → 범위(고른 차례 · 페이지와 팀스페이스를 갈라 적는다). 넘치면 워크스페이스(화면이 10개에서 막는다 — 서버가 다시 본다). */
+export const chatScopeOfPicks = (picks: readonly ChatScopePick[]): ChatScope =>
+  chatScopeOf(
+    picks.filter((p) => p.kind === 'page').map((p) => p.id),
+    picks.filter((p) => p.kind === 'teamspace').map((p) => p.id),
+  ) ?? WORKSPACE_SCOPE
+
+/** 이전 대화 · 찾은 대화의 행에 붙는 범위의 짧은 표지(QA-4) — 고른 출처의 수만(제목은 싣지 않는다). 워크스페이스 전체는 없다. */
+export function chatScopeBadge(scope: ChatScope): string | null {
+  const n = chatScopeCount(scope)
+  return n === 0 ? null : `출처 ${n}개`
 }
 
 /** `@` 페이지를 읽는다 — 없으면 빈 배열 · uuid 셋까지(겹치면 하나) · 모양이 틀리면 null. */
@@ -168,11 +260,16 @@ export function citationParts<S extends Pick<ChatSource, 'n'>>(answer: string, s
 /** 빈 결과의 답(QA-2) — 공급자를 부르지 않았고 응답을 쓰지 않았다. */
 export const CHAT_NO_SOURCES_ANSWER = '찾은 페이지가 없습니다.'
 
-/** 빈 결과의 답 글 — 좁힌 범위(팀스페이스 · 페이지)면 넓히기를 권한다. */
+/**
+ * 빈 결과의 답 글 — 좁힌 범위(팀스페이스 · 페이지)면 넓히기를 권한다 · 출처 여러 개(QA-4)면 고른 수와 함께 출처를 더하거나 넓히기를(그 턴에 실제로
+ * 쓴 범위 — 볼 수 없어 뺀 것은 세지 않는다).
+ */
 export function chatNoSourcesAnswer(scope: ChatScope): string {
-  return scope.kind === 'workspace'
-    ? `${CHAT_NO_SOURCES_ANSWER} 다른 낱말로 다시 물어 보세요.`
-    : `${CHAT_NO_SOURCES_ANSWER} 범위를 워크스페이스 전체로 넓히거나 다른 낱말로 다시 물어 보세요.`
+  if (scope.kind === 'workspace') return `${CHAT_NO_SOURCES_ANSWER} 다른 낱말로 다시 물어 보세요.`
+  if (scope.kind === 'sources') {
+    return `${CHAT_NO_SOURCES_ANSWER} 고른 출처 ${chatScopeCount(scope)}개에서 찾지 못했습니다 — 출처를 더하거나 워크스페이스 전체로 넓히거나 다른 낱말로 다시 물어 보세요.`
+  }
+  return `${CHAT_NO_SOURCES_ANSWER} 범위를 워크스페이스 전체로 넓히거나 다른 낱말로 다시 물어 보세요.`
 }
 
 /**
@@ -277,8 +374,22 @@ export type ChatMessageView = {
   readonly feedback?: ChatFeedback | null
 }
 
+/**
+ * 범위가 고른 출처 하나(QA-4 · 다시 열 때) — 지금 볼 수 있는가(페이지는 `view` · 팀스페이스는 내가 멤버인 보관되지 않은 것)와 그때만 제목 ·
+ * 이름(볼 수 없으면 null — 있는지 · 이름이 새지 않는다). 차례는 범위의 차례(페이지 다음 팀스페이스).
+ */
+export type ChatScopeItemView = { readonly kind: 'page' | 'teamspace'; readonly id: string; readonly title: string | null; readonly viewable: boolean }
+
+/** 다시 연 대화의 범위 → 화면이 고른 것(지금 볼 수 있는 것만)과 뺀 수(QA-4 — 화면이 한 번 말한다 · 남은 것이 없으면 워크스페이스 전체). */
+export function viewableScopePicks(items: readonly ChatScopeItemView[]): { readonly picks: ChatScopePick[]; readonly dropped: number } {
+  const picks = items.filter((i) => i.viewable && i.title !== null).map((i) => ({ kind: i.kind, id: i.id, title: i.title! }))
+  return { picks, dropped: items.length - picks.length }
+}
+
 export type ChatSessionView = ChatSessionSummary & {
   readonly messages: readonly ChatMessageView[]
-  /** 범위가 페이지면 그 제목 · 팀스페이스면 그 이름 — 지금 볼 수 없으면(멤버가 아니면) null(화면은 워크스페이스 전체로 돌아간다). */
+  /** 범위가 페이지면 그 제목 · 팀스페이스면 그 이름 — 지금 볼 수 없으면(멤버가 아니면) null(화면은 워크스페이스 전체로 돌아간다). 출처 여러 개는 null. */
   readonly scopeTitle: string | null
+  /** 범위가 고른 출처마다 지금 볼 수 있는가 · 제목(QA-4 — 하나짜리 범위도 하나 · 워크스페이스 전체는 빈 배열). */
+  readonly scopeItems: readonly ChatScopeItemView[]
 }
