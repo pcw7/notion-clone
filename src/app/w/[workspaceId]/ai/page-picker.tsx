@@ -5,6 +5,9 @@
  *
  * 후보는 `@` 자동완성과 같은 끝점(`GET …/mention-candidates?q=` — 권한으로 거른 페이지 · 빈 입력이면 최근 연 것)에서 페이지만 쓴다. 판정은
  * 고른 뒤에 서버가 다시 한다(범위는 턴마다 · 지시는 저장할 때).
+ *
+ * 여러 개(QA-4 — 채팅의 출처 고르기): `selected` 를 주면 고른 줄에 ✓ 가 서고 누르면 넣고 빼기다(부르는 쪽이 정한다 · 닫지 않는다). `canAdd` 가
+ * 거짓이면(상한) 고르지 않은 줄은 꺼진다.
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
@@ -18,12 +21,22 @@ export function PagePicker({
   testId,
   onPick,
   onCancel,
+  selected,
+  canAdd = true,
+  cancelLabel = '취소',
 }: {
   workspaceId: string
   testId: string
   onPick: (page: PickedPage) => void
   onCancel: () => void
+  /** 여러 개 고르기(QA-4) — 고른 페이지 id. 주면 고른 줄에 ✓ · 누르면 넣고 빼기(부르는 쪽). */
+  selected?: ReadonlySet<string>
+  /** 더 고를 수 있는가(QA-4 — 상한이면 고르지 않은 줄이 꺼진다). */
+  canAdd?: boolean
+  cancelLabel?: string
 }) {
+  const multi = selected !== undefined
+  const usable = (page: PickedPage) => canAdd || selected?.has(page.id) === true
   const [query, setQuery] = useState('')
   const [pages, setPages] = useState<PickedPage[] | null>(null)
   const [active, setActive] = useState(0)
@@ -61,7 +74,7 @@ export function PagePicker({
     } else if (e.key === 'Enter') {
       e.preventDefault()
       const page = pages?.[active]
-      if (page) onPick(page)
+      if (page && usable(page)) onPick(page)
     }
   }
 
@@ -77,26 +90,36 @@ export function PagePicker({
         onKeyDown={onKey}
         className="rounded border border-neutral-300 bg-white px-2 py-1 text-sm text-neutral-800 outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200"
       />
-      <ul role="listbox" aria-label="페이지" className="max-h-56 overflow-auto">
+      <ul role="listbox" aria-label="페이지" aria-multiselectable={multi || undefined} className="max-h-56 overflow-auto">
         {pages === null && <li className="px-2 py-1 text-xs text-neutral-400">찾는 중…</li>}
         {pages !== null && pages.length === 0 && <li className="px-2 py-1 text-xs text-neutral-400">맞는 페이지가 없습니다</li>}
-        {pages?.map((page, i) => (
-          <li key={page.id} role="option" aria-selected={i === active}>
-            <button
-              type="button"
-              data-testid={`${testId}-option`}
-              data-page-id={page.id}
-              className={`${ROW} ${i === active ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => onPick(page)}
-            >
-              {page.title.trim() === '' ? '제목 없음' : page.title}
-            </button>
-          </li>
-        ))}
+        {pages?.map((page, i) => {
+          const checked = selected?.has(page.id) === true
+          return (
+            <li key={page.id} role="option" aria-selected={multi ? checked : i === active}>
+              <button
+                type="button"
+                data-testid={`${testId}-option`}
+                data-page-id={page.id}
+                data-checked={multi ? String(checked) : undefined}
+                disabled={!usable(page)}
+                className={`${ROW} disabled:opacity-40 ${i === active ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => onPick(page)}
+              >
+                {multi && (
+                  <span aria-hidden className={`mr-1.5 inline-block w-3 ${checked ? 'text-blue-600 dark:text-blue-400' : 'text-transparent'}`}>
+                    ✓
+                  </span>
+                )}
+                {page.title.trim() === '' ? '제목 없음' : page.title}
+              </button>
+            </li>
+          )
+        })}
       </ul>
       <button type="button" data-testid={`${testId}-cancel`} className="self-end rounded px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800" onClick={onCancel}>
-        취소
+        {cancelLabel}
       </button>
     </div>
   )

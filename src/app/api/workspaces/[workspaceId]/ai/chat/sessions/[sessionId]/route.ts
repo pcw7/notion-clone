@@ -1,14 +1,15 @@
 /**
  * /api/workspaces/[workspaceId]/ai/chat/sessions/[sessionId] — 내 AI 대화 하나 (AI-6 · F-10-17)
  *
- *   GET    — `{ ok, session: { id, title, scope, updatedAt, messages: [{ id, role, content, status, sources: [{…, viewable}] }] } }`
+ *   GET    — `{ ok, session: { id, title, scope, updatedAt, messages: [{ id, role, content, status, sources: [{…, viewable}] }], scopeTitle,
+ *            scopeItems: [{ kind, id, title, viewable }] } }` — 범위의 출처마다 지금 볼 수 있는가 · 그때만 제목(QA-4)
  *   PATCH  — `{ title }` 이름 바꾸기(1~60자 · 아니면 400 `invalid_title`) | `{ pinned: boolean }` 고정 · 풀기(QA-3 — 10개를 넘으면 409
  *            `pin_limit` · 둘을 함께 주면 400 `invalid_input`) → `{ ok, session }`
  *   DELETE — 지운다(대화와 메시지 — 원장은 남는다) · `{ ok: true }`
  *
  * 그 사람의 대화가 아니면(남의 것 · 없다) 모두 404 — 있는지 새지 않는다. 판정 · 질의는 `lib/ai/chat-store.ts`.
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [QA-3]
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [QA-3] · [QA-4]
  */
 
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'

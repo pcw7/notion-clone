@@ -11,6 +11,7 @@
 import { askFailureMessage, askFailureOf, type AskFailure } from './ask-client.ts'
 import {
   CHAT_PIN_MAX,
+  CHAT_SCOPE_SOURCES_MAX,
   readChatSources,
   type ChatFeedback,
   type ChatScope,
@@ -34,14 +35,30 @@ export type ChatTurnRequest = {
   readonly fromSearch?: boolean
 }
 
-/** 맨 먼저 오는 사건 — 대화가 섰다(첫 턴이면 새로 만들었다) · 이 턴을 쓰는 모델. */
-export type ChatOpened = { readonly sessionId: string; readonly title: string; readonly created: boolean; readonly messageId: string; readonly model: string | null }
+/**
+ * 맨 먼저 오는 사건 — 대화가 섰다(첫 턴이면 새로 만들었다) · 이 턴을 쓰는 모델 · 고른 출처 중 지금 볼 수 없어 이 턴에서 뺀 것(QA-4 — 있을 때만 ·
+ * 보낸 id 뿐).
+ */
+export type ChatOpened = {
+  readonly sessionId: string
+  readonly title: string
+  readonly created: boolean
+  readonly messageId: string
+  readonly model: string | null
+  readonly dropped?: { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
+}
+
+/** 고른 출처 중 볼 수 없는 것을 뺐다는 말(QA-4) — 한 번 · 수만(제목은 말하지 않는다). `turn` 이면 이 턴 · 아니면 다시 연 대화. */
+export const chatScopeDroppedNote = (n: number, turn: boolean): string =>
+  turn ? `고른 출처 중 ${n}개를 지금 볼 수 없어 이번 답에서 뺐습니다.` : `고른 출처 중 ${n}개를 지금 볼 수 없어 범위에서 뺐습니다.`
 
 /** 채팅의 실패 — AI-2 의 것 + 허용 밖의 모델(AI-7 · 400 `model_not_allowed`) + 팀스페이스 범위의 요금제(QA-1 · 403 `plan_required`). */
 export type ChatFailure = AskFailure | { readonly kind: 'model_not_allowed' } | { readonly kind: 'plan_required' }
 
 /** 팀스페이스 범위의 요금제 말(검색 필터의 것과 같은 권리 — QA-0 ⑤). */
 export const CHAT_TEAMSPACE_PLAN_NOTE = '팀스페이스 범위는 Plus · Business · Enterprise 요금제에서 씁니다.'
+/** 출처를 더 고를 수 없다는 말(QA-4). */
+export const CHAT_SCOPE_FULL_NOTE = `출처는 ${CHAT_SCOPE_SOURCES_MAX}개까지 고릅니다.`
 
 export type ChatOutcome =
   | {
@@ -179,7 +196,11 @@ export function chatOpenedOf(data: unknown): ChatOpened | null {
   if (typeof data !== 'object' || data === null) return null
   const d = data as Record<string, unknown>
   if (typeof d.sessionId !== 'string' || typeof d.title !== 'string' || typeof d.messageId !== 'string') return null
-  return { sessionId: d.sessionId, title: d.title, created: d.created === true, messageId: d.messageId, model: typeof d.model === 'string' ? d.model : null }
+  const opened = { sessionId: d.sessionId, title: d.title, created: d.created === true, messageId: d.messageId, model: typeof d.model === 'string' ? d.model : null }
+  const raw = (typeof d.dropped === 'object' && d.dropped !== null ? d.dropped : null) as Record<string, unknown> | null
+  const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const dropped = raw === null ? null : { pageIds: ids(raw.pageIds), teamspaceIds: ids(raw.teamspaceIds) }
+  return dropped === null || dropped.pageIds.length + dropped.teamspaceIds.length === 0 ? opened : { ...opened, dropped }
 }
 
 /**

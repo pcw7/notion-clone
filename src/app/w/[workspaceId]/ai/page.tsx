@@ -16,7 +16,7 @@ import type { Metadata } from 'next'
 
 import { AI_ASK_FORBIDDEN } from '@/lib/ai/ask-client'
 import { aiInstructionsViewFor, chatScopePageOf, getChatSession, listChatSessions } from '@/lib/ai/chat-store'
-import { WORKSPACE_SCOPE, type ChatScope } from '@/lib/ai/chat-shared'
+import { viewableScopePicks, type ChatScopePick } from '@/lib/ai/chat-shared'
 import { readAiConfig } from '@/lib/ai/config'
 import { aiModelChoicesFor } from '@/lib/ai/model-setting'
 import { aiEntryFor } from '@/lib/ai/usage'
@@ -62,22 +62,17 @@ export default async function AiChatPage({ params, searchParams }: PageProps<'/w
     entitlement(ctx.workspaceId, 'search.teamspace_filter'),
   ])
 
-  // 범위 — `?q=` 는 워크스페이스 전체(QA-0 ②) · `?page=` 가 이긴다 · 아니면 연 대화의 범위(그 페이지를 지금 볼 수 있을 때 · 그 팀스페이스의
-  // 멤버일 때) · 아니면 워크스페이스 전체
-  let scope: ChatScope = WORKSPACE_SCOPE
-  let scopeTitle: string | null = null
-  if (askParam === null && scopePage !== null) {
-    scope = { kind: 'page', pageId: scopePage.id }
-    scopeTitle = scopePage.title
-  } else if (opened !== null && opened.scope.kind !== 'workspace' && opened.scopeTitle !== null) {
-    scope = opened.scope
-    scopeTitle = opened.scopeTitle
-  }
+  // 범위 — `?q=` 는 워크스페이스 전체(QA-0 ②) · `?page=` 가 이긴다 · 아니면 연 대화의 범위에서 지금 볼 수 있는 출처(그 페이지를 볼 수 있을
+  // 때 · 그 팀스페이스의 멤버일 때 — QA-4: 여럿이면 볼 수 있는 것만 남기고 뺀 수를 화면이 한 번 말한다) · 아니면 워크스페이스 전체
+  let picks: ChatScopePick[] = []
+  let dropped = 0
+  if (askParam === null && scopePage !== null) picks = [{ kind: 'page', id: scopePage.id, title: scopePage.title }]
+  else if (opened !== null) ({ picks, dropped } = viewableScopePicks(opened.scopeItems))
 
   return (
     <ChatView
       // 연 대화 · 범위 · 검색에서 물은 글이 바뀌면 화면 상태를 새로 시작한다(같은 화면 안의 이동)
-      key={`${opened?.id ?? 'new'}:${scope.kind === 'page' ? scope.pageId : scope.kind === 'teamspace' ? scope.teamspaceId : ''}:${askParam ?? ''}`}
+      key={`${opened?.id ?? 'new'}:${picks.map((p) => p.id).join(',')}:${askParam ?? ''}`}
       workspaceId={workspaceId}
       initialQuestion={askParam}
       teamspaces={teamspaces.map((t) => ({ id: t.id, name: t.name }))}
@@ -85,8 +80,8 @@ export default async function AiChatPage({ params, searchParams }: PageProps<'/w
       entry={{ state: entry.state, canManage: entry.canManage }}
       initialSessions={sessions}
       opened={opened}
-      initialScope={scope}
-      initialScopeTitle={scopeTitle}
+      initialScopePicks={picks}
+      initialScopeDropped={dropped}
       instructions={{ title: instructions?.title ?? null, state: instructions?.state ?? 'none' }}
       models={models}
     />
