@@ -99,6 +99,8 @@ const EXPECTED_TABLES = [
   'workspace_ai_setting', 'ai_usage', 'ai_grant', 'ai_daily_usage',
   // AI 채팅 · 내 AI 지시 AI-6 (0148)
   'ai_chat_session', 'ai_chat_message', 'ai_user_setting',
+  // AI 채팅에 붙인 파일 FI-1 (0171)
+  'ai_chat_attachment',
   // 조회 분석 VA-1 (0161)
   'page_view', 'page_view_opt_out',
   // 편집 수 VA-3 (0162)
@@ -6473,6 +6475,98 @@ try {
       await client.query(`UPDATE ai_chat_session SET pinned_at = NULL WHERE workspace_id = $1 AND user_id = $2 AND pinned_at = '2031-01-02T00:00:00Z'`, [wsId, userId])
       await rejectsBy('한 문장으로 둘을 고정해 열한 개(0169 — 문장 끝에 센다)', `UPDATE ai_chat_session SET pinned_at = '2031-01-03T00:00:00Z' WHERE id = ANY($1::uuid[])`, [loose],
         'tg_ai_chat_session_pin_limit')
+    }
+
+    // AI 채팅에 붙인 파일(0171 · FI-1 · §3.10 [보강 FI-0] ① ② ③) — 읽은 글만(형식 여덟 · 1 ~ 20 MiB · 이름 1 ~ 255 · 글 1 ~ 204,800 · 공백만 아님) ·
+    // 초안이거나 질문에 묶였다(둘이 함께) · 대화는 같은 주인 · 메시지는 같은 대화(복합 FK) · 메시지 넷 · 대화 스물 · 초안 스물(제약 트리거) ·
+    // 대화를 지우면 함께
+    {
+      const FILE_CONSTRAINTS = {
+        ai_chat_attachment: [
+          'ck_ai_chat_attachment_name', 'ck_ai_chat_attachment_format', 'ck_ai_chat_attachment_bytes', 'ck_ai_chat_attachment_content',
+          'ck_ai_chat_attachment_bound', 'fk_ai_chat_attachment_member', 'fk_ai_chat_attachment_session', 'fk_ai_chat_attachment_message',
+        ],
+        ai_chat_session: ['uq_ai_chat_session_owner'],
+        ai_chat_message: ['uq_ai_chat_message_session'],
+      }
+      for (const [table, names] of Object.entries(FILE_CONSTRAINTS)) {
+        for (const name of names) {
+          const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = $1 AND conrelid = $2::regclass`, [name, table])).rowCount
+          if (has === 1) ok(`${name} 이 있다(0171)`)
+          else fail(`${name} 이 ${table} 에 없다(0171)`)
+        }
+      }
+      const trg = (await client.query(`SELECT 1 FROM pg_trigger WHERE tgname = 'tg_ai_chat_attachment_limits' AND tgrelid = 'ai_chat_attachment'::regclass`)).rowCount
+      if (trg === 1) ok('tg_ai_chat_attachment_limits 이 있다(0171)')
+      else fail('tg_ai_chat_attachment_limits 이 ai_chat_attachment 에 없다(0171)')
+
+      await client.query(`DELETE FROM ai_chat_attachment WHERE workspace_id = $1 AND user_id = $2`, [wsId, userId])
+      const insertFile = `INSERT INTO ai_chat_attachment (id, workspace_id, user_id, session_id, message_id, name, format, bytes, content)
+                          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+      const file = (over = {}) => {
+        const f = { ws: wsId, user: userId, session: null, message: null, name: '보고서.docx', format: 'docx', bytes: 2048, content: '3분기 매출은 12% 늘었다', ...over }
+        return [randomUUID(), f.ws, f.user, f.session, f.message, f.name, f.format, f.bytes, f.content]
+      }
+      // 질문 둘 — 이 대화의 것 · 다른 대화의 것
+      const askedHere = randomUUID()
+      await client.query(insertMessage, [askedHere, chatSession, 'user', '이 파일 요약', '[]', null, null, null, null])
+      const otherSession = randomUUID()
+      await client.query(insertSession, sessionRow({ id: otherSession, updated: '2031-01-06T00:00:00Z' }))
+      const askedThere = randomUUID()
+      await client.query(insertMessage, [askedThere, otherSession, 'user', '다른 대화의 질문', '[]', null, null, null, null])
+
+      await client.query(insertFile, file())
+      await client.query(insertFile, file({ session: chatSession, message: askedHere, name: '가'.repeat(255), format: 'xlsx', bytes: 20971520, content: 'x'.repeat(204800) }))
+      const chars = (await client.query(`SELECT chars FROM ai_chat_attachment WHERE message_id = $1`, [askedHere])).rows[0]?.chars
+      if (chars === 204800) ok('★ 붙인 파일 정상 삽입 — 초안 · 질문에 묶인 것(이름 255 · 20 MiB · 글 204,800 · 글자 수는 생성 열)(0171)')
+      else fail(`붙인 파일의 글자 수가 ${chars} — 204800 이어야 한다(생성 열 · 0171)`)
+      await rejectsBy('★ 모르는 형식 pdf(0171)', insertFile, file({ format: 'pdf' }), 'ck_ai_chat_attachment_format')
+      await rejectsBy('★ 0바이트 파일(0171)', insertFile, file({ bytes: 0 }), 'ck_ai_chat_attachment_bytes')
+      await rejectsBy('★ 20 MiB 를 넘는 파일(0171)', insertFile, file({ bytes: 20971521 }), 'ck_ai_chat_attachment_bytes')
+      await rejectsBy('빈 이름(0171)', insertFile, file({ name: '' }), 'ck_ai_chat_attachment_name')
+      await rejectsBy('이름 256자(0171)', insertFile, file({ name: '가'.repeat(256) }), 'ck_ai_chat_attachment_name')
+      await rejectsBy('이름의 앞뒤 공백(0171)', insertFile, file({ name: ' a.txt ' }), 'ck_ai_chat_attachment_name')
+      await rejectsBy('★ 이름에 줄바꿈(제어 문자 · 0171)', insertFile, file({ name: 'a\nb.txt' }), 'ck_ai_chat_attachment_name')
+      await rejectsBy('★ 공백뿐인 글(조용히 빈 글로 가지 않는다 · 0171)', insertFile, file({ content: ' \n\t ' }), 'ck_ai_chat_attachment_content')
+      await rejectsBy('★ 204,801자의 글(0171)', insertFile, file({ content: 'x'.repeat(204801) }), 'ck_ai_chat_attachment_content')
+      await rejectsBy('★ 대화만 있고 질문이 없다(둘이 함께 · 0171)', insertFile, file({ session: chatSession }), 'ck_ai_chat_attachment_bound')
+      await rejectsBy('질문만 있고 대화가 없다(0171)', insertFile, file({ message: askedHere }), 'ck_ai_chat_attachment_bound')
+      await rejectsBy('★ 다른 대화의 질문에 묶는다(메시지는 같은 대화 · 0171)', insertFile, file({ session: chatSession, message: askedThere }), 'fk_ai_chat_attachment_message')
+      await rejectsBy('★ 없는 대화에 묶는다(0171)', insertFile, file({ session: randomUUID(), message: askedHere }), 'fk_ai_chat_attachment_session', 'fk_ai_chat_attachment_message')
+      await rejectsBy('★ 그 워크스페이스의 사람이 아닌 사람의 파일(0171)', insertFile, file({ ws: aiStranger }), 'fk_ai_chat_attachment_member')
+      // 대화는 같은 주인 — 다른 워크스페이스의 키로 이 대화를 가리키면 거부(복합 FK — 주인이 다르면 그 셋의 대화가 없다)
+      await rejectsBy('★ 남의 주인으로 이 대화에 묶는다(0171)', insertFile, file({ ws: aiStranger, session: chatSession, message: askedHere }),
+        'fk_ai_chat_attachment_session', 'fk_ai_chat_attachment_member')
+
+      // 개수 — 메시지 넷(이미 하나) · 대화 스물 · 초안 스물(이미 하나)
+      for (let i = 0; i < 3; i += 1) await client.query(insertFile, file({ session: chatSession, message: askedHere }))
+      ok('★ 한 질문에 파일 넷 정상(0171)')
+      await rejectsBy('★ 한 질문에 다섯째 파일(0171)', insertFile, file({ session: chatSession, message: askedHere }), 'tg_ai_chat_attachment_limits')
+      for (let m = 0; m < 4; m += 1) {
+        const asked = randomUUID()
+        await client.query(insertMessage, [asked, chatSession, 'user', `질문 ${m}`, '[]', null, null, null, null])
+        for (let i = 0; i < 4; i += 1) await client.query(insertFile, file({ session: chatSession, message: asked }))
+      }
+      ok('★ 한 대화에 파일 스물 정상(0171)')
+      const askedLast = randomUUID()
+      await client.query(insertMessage, [askedLast, chatSession, 'user', '스물한째', '[]', null, null, null, null])
+      await rejectsBy('★ 한 대화에 스물한째 파일(0171)', insertFile, file({ session: chatSession, message: askedLast }), 'tg_ai_chat_attachment_limits')
+      for (let i = 0; i < 19; i += 1) await client.query(insertFile, file())
+      ok('★ 초안 스물 정상(0171)')
+      await rejectsBy('★ 스물한째 초안(0171)', insertFile, file(), 'tg_ai_chat_attachment_limits')
+      const draftIds = (await client.query(`SELECT id FROM ai_chat_attachment WHERE workspace_id = $1 AND user_id = $2 AND session_id IS NULL LIMIT 5`, [wsId, userId])).rows.map((r) => r.id)
+      await rejectsBy('한 문장으로 초안 다섯을 한 질문에 묶는다(문장 끝에 센다 · 0171)',
+        `UPDATE ai_chat_attachment SET session_id = $2, message_id = $3 WHERE id = ANY($1::uuid[])`, [draftIds, otherSession, askedThere], 'tg_ai_chat_attachment_limits')
+
+      // 대화를 지우면 파일도 — 초안은 남는다
+      await client.query('SAVEPOINT file_cascade')
+      await client.query(`DELETE FROM ai_chat_session WHERE id = $1`, [chatSession])
+      const leftBound = (await client.query(`SELECT count(*)::int AS n FROM ai_chat_attachment WHERE session_id = $1`, [chatSession])).rows[0].n
+      const leftDrafts = (await client.query(`SELECT count(*)::int AS n FROM ai_chat_attachment WHERE workspace_id = $1 AND user_id = $2 AND session_id IS NULL`, [wsId, userId])).rows[0].n
+      await client.query('ROLLBACK TO SAVEPOINT file_cascade')
+      if (leftBound === 0 && leftDrafts === 20) ok('★ 대화를 지우면 붙인 파일이 함께 없어지고(CASCADE) 초안은 남는다(0171)')
+      else fail(`대화를 지운 뒤 묶인 파일 ${leftBound} · 초안 ${leftDrafts}`)
+      await client.query(`DELETE FROM ai_chat_attachment WHERE workspace_id = $1 AND user_id = $2`, [wsId, userId])
     }
 
     // AI 모델 고르기 · 사용량 분석(0149 · AI-7 · §3.10 [보강 AI-1] ⑫) — 더한 모델(≤ 20 · 겹침 · 빈 · 공백 · NULL · 2차원) · 기본은 더한 것

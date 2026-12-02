@@ -8,7 +8,19 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { askFailureMessage } from './ask-client.ts'
-import { chatFailureMessage, chatOpenedOf, chatScopeDroppedNote, sourceChipText, streamChat, type ChatOpened } from './chat-client.ts'
+import {
+  chatFailureMessage,
+  chatFailureOf,
+  chatFileUploadMessage,
+  chatOpenedOf,
+  chatScopeDroppedNote,
+  readChatFilePassage,
+  sourceChipText,
+  streamChat,
+  uploadChatFile,
+  type ChatOpened,
+} from './chat-client.ts'
+import { CHAT_FILE_MAX_BYTES, markCited, readChatSources } from './chat-shared.ts'
 
 const PAGE = '11111111-2222-4333-8444-555555555555'
 const sse = (...events: [string, unknown][]) => events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
@@ -135,4 +147,40 @@ test('session 사건의 모양 · 출처 칩의 글', () => {
   assert.equal(sourceChipText({ n: 2, title: '계획' }), '[2] 계획')
   assert.equal(sourceChipText({ n: 1, title: '(untitled)' }), '[1] 제목 없음')
   assert.equal(sourceChipText({ n: 1, title: ' ' }), '[1] 제목 없음')
+})
+
+// ── 붙인 파일(FI-1) ───────────────────────────────────────────────────
+
+const FILE = 'f1111111-2222-4333-8444-555555555555'
+
+test('★ FI-1 파일의 출처 — 저장 · 사건에서 읽고(자리가 정수가 아니면 버린다) · 인용을 적는다 · 페이지 출처와 섞인다', () => {
+  const raw = [
+    { n: 1, attachmentId: FILE, title: '보고서.docx', at: 120, cited: true },
+    { n: 2, pageId: PAGE, title: '계획', cited: false },
+    { n: 3, attachmentId: FILE, title: '보고서.docx', at: -1 },
+    { n: 4, attachmentId: 'x', title: '틀림', at: 0 },
+  ]
+  assert.deepEqual(readChatSources(raw), [
+    { n: 1, attachmentId: FILE, title: '보고서.docx', at: 120, cited: true },
+    { n: 2, pageId: PAGE, title: '계획', cited: false },
+  ])
+  assert.deepEqual(markCited('[1] 이다', [{ n: 1, attachmentId: FILE, title: '보고서.docx', at: 0 }]), [{ n: 1, attachmentId: FILE, title: '보고서.docx', at: 0, cited: true }])
+})
+
+test('★ FI-1 올리기 — 20 MiB 를 넘으면 보내지 않는다 · 서버의 까닭을 그대로 · 모르는 것은 failed · 말은 한국어', async () => {
+  let calls = 0
+  const big = { size: CHAT_FILE_MAX_BYTES + 1 } as File
+  assert.deepEqual(await uploadChatFile('w', big, async () => (calls++, new Response('{}'))), { ok: false, error: 'too_large' })
+  assert.equal(calls, 0)
+  const file = new File(['가'], 'a.docx')
+  const refused = await uploadChatFile('w', file, async () => Response.json({ ok: false, error: 'content_mismatch' }, { status: 415 }))
+  assert.deepEqual(refused, { ok: false, error: 'content_mismatch' })
+  const odd = await uploadChatFile('w', file, async () => Response.json({ ok: false, error: 'teapot' }, { status: 418 }))
+  assert.deepEqual(odd, { ok: false, error: 'failed' })
+  assert.match(chatFileUploadMessage('content_mismatch'), /확장자와 맞지 않습니다/)
+  assert.match(chatFileUploadMessage('encrypted'), /암호/)
+  assert.match(chatFileUploadMessage('empty'), /읽을 글이 없습니다/)
+  assert.match(chatFailureMessage(chatFailureOf({ error: 'attachment_not_found' })), /붙인 파일을 찾을 수 없습니다/)
+  assert.match(chatFailureMessage(chatFailureOf({ error: 'chat_files_full' })), /20개까지/)
+  assert.equal(await readChatFilePassage('w', FILE, 0, async () => new Response('{}', { status: 404 })), 'gone')
 })

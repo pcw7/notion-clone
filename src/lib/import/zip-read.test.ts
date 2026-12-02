@@ -111,6 +111,23 @@ test('★ ③ 이름 — UTF-8 표시가 없어도 UTF-8 · 아니면 CP949 · �
   assert.deepEqual(textOf(readZip(zip)), [['표시없음.md', 'a'], ['한글.txt', 'b'], ['폴더/안.md', 'c']])
 })
 
+test('★ ⑤ select — 고른 항목만 풀고 · 나머지는 돌려주지도 적지도 크기에 세지도 않는다', () => {
+  const zip = raw([
+    { name: enc.encode('../밖.md'), data: enc.encode('x') },
+    { name: enc.encode('잠김.md'), data: enc.encode('x'), flags: 1 },
+    { name: enc.encode('큰것.bin'), data: enc.encode('0123456789') },
+    { name: enc.encode('a.xml'), data: enc.encode('ab') },
+    { name: enc.encode('b.xml'), data: enc.encode('cd') },
+  ])
+  const result = readZip(zip, { maxEntries: 10, maxTotalBytes: 4 }, { select: (p) => p.endsWith('.xml') })
+  assert.deepEqual(textOf(result), [['a.xml', 'ab'], ['b.xml', 'cd']])
+  assert.ok(result.ok && result.skipped.length === 0)
+  // 고른 항목의 합이 상한을 넘으면 그대로 거부
+  assert.deepEqual(readZip(zip, { maxEntries: 10, maxTotalBytes: 3 }, { select: (p) => p.endsWith('.xml') }), { ok: false, reason: 'too_large' })
+  // select 가 없으면 예전 그대로 — 전부 센다
+  assert.deepEqual(readZip(zip, { maxEntries: 10, maxTotalBytes: 4 }), { ok: false, reason: 'too_large' })
+})
+
 test('★ ④ 통째로 거부 — ZIP 이 아니다 · 항목 수 · 풀린 크기의 합 · 거짓말하는 헤더', () => {
   assert.deepEqual(readZip(enc.encode('not a zip at all, just text....')), { ok: false, reason: 'not_zip' })
   const three = ours([['a.md', 'a'], ['b.md', 'b'], ['c.md', 'c']])

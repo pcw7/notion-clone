@@ -216,7 +216,10 @@ export function aiFailureStatus(error: string): number {
     case 'plan_required': // 채팅의 팀스페이스 범위(QA-0 ⑤ — 검색의 팀스페이스 필터와 같은 권리)
       return 403
     case 'not_found':
+    case 'attachment_not_found': // 채팅에 붙인 파일(FI-1) — 지웠다 · 하루가 지났다 · 남의 것
       return 404
+    case 'chat_files_full': // 한 대화의 파일 스물(FI-1)
+      return 409
     case 'ai_unavailable':
       return 503
     case 'invalid_input':

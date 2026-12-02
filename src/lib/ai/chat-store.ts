@@ -2,7 +2,8 @@
  * AI 채팅의 저장 · 문맥 읽기 · 내 AI 지시 · 피드백 · 대화 검색 · 고정 · 답을 페이지로 · 출처 여러 개 — DB (AI-6 · QA-1 · QA-3 · QA-4 · F-10-17 ·
  * F-10-22 · F-10-06)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ③ ⑤ ⑥ · [QA-3] · [QA-4] · 마이그레이션 0148 · 0167 · 0169 · 0170
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ③ ⑤ ⑥ · [QA-3] · [QA-4] · [보강 FI-0] ③ · 마이그레이션 0148 · 0167 · 0169 · 0170 ·
+ * 0171(붙인 파일 — 저장 · 구절은 `chat-files.ts` · 여기서는 질문에 묶고 다시 열 때 칩을 싣는다)
  *
  * **대화는 그 사람만의 것이다** — 모든 질의가 `workspace_id = ctx.workspaceId AND user_id = ctx.userId` 로 거른다. 남의 대화 id 는 없는 것과
  * 같다(`null` → 404). 부를 수 있는 사람은 AI 를 쓸 수 있는 사람(`canUseAi` — 게스트 · 위임 · API 토큰이 아니다).
@@ -30,6 +31,7 @@ import { can } from '../permissions/levels.ts'
 import { searchPages } from '../search/search.ts'
 import { isMyTeamspaceIn } from '../workspace/teamspace.ts'
 import { readAskPage } from './ask-context.ts'
+import { bindChatFiles, chatFilesByMessage } from './chat-files.ts'
 import { chatAnswerBlocks } from './chat-page.ts'
 import { CHAT_MAX_HISTORY, chatSearchQueries, chatSearchTerms, instructionsTextOf, type ChatFoundPage, type ChatTurn } from './chat-prompt.ts'
 import {
@@ -44,6 +46,7 @@ import {
   chatScopeOf,
   chatSearchSnippet,
   chatTitleOf,
+  isFileSource,
   normalizeChatSearch,
   normalizeChatTitle,
   parseChatFeedback,
@@ -199,7 +202,11 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
     const scope = scopeOf(session.scope)
     const scoped = chatScopeItems(scope)
     const mentioned = rows.flatMap((r) => r.mentions)
-    const viewable = await viewablePagesIn(tx, ctx, [...new Set([...sourcesOf.flat().map((s) => s.pageId), ...mentioned, ...scoped.pageIds])])
+    const sourcePages = sourcesOf.flat().flatMap((s) => (isFileSource(s) ? [] : [s.pageId]))
+    const viewable = await viewablePagesIn(tx, ctx, [...new Set([...sourcePages, ...mentioned, ...scoped.pageIds])])
+    // 붙인 파일(FI-1) — 질문마다의 칩 · 파일 출처는 그 파일이 아직 있을 때만 누를 수 있다(지웠으면 "지운 파일")
+    const files = await chatFilesByMessage(tx, session.id)
+    const liveFiles = new Set([...files.values()].flat().map((f) => f.id))
     // 볼 수 있는 `@` 페이지 · 범위의 페이지의 제목(못 보는 것은 묻지 않는다 — 제목이 새지 않게)
     const titled = [...new Set([...mentioned, ...scoped.pageIds])].filter((id) => viewable.has(id))
     const titles = new Map(
@@ -227,10 +234,13 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
       role: r.role,
       content: r.content,
       status: r.status,
-      sources: sourcesOf[i]!.map((s) => ({ ...s, viewable: viewable.has(s.pageId) })),
+      sources: sourcesOf[i]!.map((s) => ({ ...s, viewable: isFileSource(s) ? liveFiles.has(s.attachmentId) : viewable.has(s.pageId) })),
       ...(r.role === 'assistant'
         ? { model: r.model, feedback: r.feedback }
-        : { mentions: r.mentions.map((pageId) => ({ pageId, title: titles.get(pageId) ?? null, viewable: viewable.has(pageId) })) }),
+        : {
+            mentions: r.mentions.map((pageId) => ({ pageId, title: titles.get(pageId) ?? null, viewable: viewable.has(pageId) })),
+            ...(files.has(r.id) ? { attachments: files.get(r.id)! } : {}),
+          }),
     }))
     return { ...summaryOf(session), messages, scopeTitle, scopeItems }
   })
@@ -342,7 +352,8 @@ export async function saveChatAnswerAsPage(ctx: SessionContext, messageId: strin
         if (caps === null || !can(caps, 'view')) return { ok: false, reason: 'parent_not_found' }
         if (!can(caps, 'create_child')) return { ok: false, reason: 'cannot_create' }
       }
-      const stored = readChatSources(answer.sources)
+      // 파일의 출처(FI-1)는 페이지가 아니다 — 그 `[n]` 은 글 그대로(파일의 글 · 이름을 새 페이지에 싣지 않는다 · FI-0 ⑥)
+      const stored = readChatSources(answer.sources).flatMap((s) => (isFileSource(s) ? [] : [s]))
       const viewable = await viewablePagesIn(tx, ctx, [...new Set(stored.map((s) => s.pageId))])
       const converted = chatAnswerBlocks(
         ctx.workspaceId,
@@ -403,6 +414,7 @@ export async function loadChatHistory(ctx: SessionContext, sessionId: string): P
  *   넘으면 **던진다**(아무것도 쓰지 않는다 — 요청은 이미 400 으로 막혔다 · DB CHECK 이 마지막 그물).
  * @param input.model 이 대화에 남길 모델(AI-7) — null 은 자동. 허용인지는 게이트가 이미 봤다.
  * @param input.mentions 질문에 남길 `@` 페이지(QA-1 · 셋까지) — 볼 수 있는지와 상관없이 고른 그대로(다시 열 때 지금 볼 수 있는지 본다).
+ * @param input.attachments 이 질문에 붙인 파일(FI-1 · 넷까지) — 그 사람의 초안을 이 질문에 묶는다(같은 트랜잭션 · 그사이 지운 것은 빠진다).
  */
 export async function startChatTurn(
   ctx: SessionContext,
@@ -412,6 +424,7 @@ export async function startChatTurn(
     readonly scope: ChatScope
     readonly model: string | null
     readonly mentions?: readonly string[]
+    readonly attachments?: readonly string[]
   },
 ): Promise<{ readonly sessionId: string; readonly title: string; readonly created: boolean; readonly messageId: string } | null> {
   const items = chatScopeItems(input.scope)
@@ -444,6 +457,7 @@ export async function startChatTurn(
       input.question,
       [...(input.mentions ?? [])],
     ])
+    await bindChatFiles(tx, ctx, sessionId, messageId, input.attachments ?? [])
     return { sessionId, title, created, messageId }
   })
 }

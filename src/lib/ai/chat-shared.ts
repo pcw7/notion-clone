@@ -1,11 +1,13 @@
 /**
- * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 · 고정 · 대화 검색 · 출처 여러 개 (AI-6 · QA-1 · QA-2 · QA-3 ·
- * QA-4 · F-10-17 · F-10-06 · 순수 · DB · DOM 없음)
+ * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 · 고정 · 대화 검색 · 출처 여러 개 · 붙인 파일 (AI-6 · QA-1 ·
+ * QA-2 · QA-3 · QA-4 · FI-1 · F-10-17 · F-10-06 · F-10-16 · 순수 · DB · DOM 없음)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3] · [QA-4]
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3] · [QA-4] · [보강 FI-0] · [FI-1]
  *
- * 화면(`/w/{id}/ai`)의 첫 JS 에 든다 — 무거운 것(편집기 · 본문 읽기)을 부르지 않는다.
+ * 화면(`/w/{id}/ai`)의 첫 JS 에 든다 — 무거운 것(편집기 · 본문 읽기 · 파일 읽기)을 부르지 않는다.
  */
+
+import type { ChatFileFormat } from './file-extract.ts'
 
 /** 대화 제목의 최대 글자(DB CHECK 와 같다). */
 export const CHAT_TITLE_MAX = 60
@@ -44,6 +46,38 @@ export const CHAT_SCOPE_HEADS_MAX = 4
  */
 export const chatFoundMax = (heads: number, mentions: number): number =>
   Math.max(0, Math.min(CHAT_MAX_SOURCES, CHAT_SOURCES_STORED_MAX - Math.min(heads, CHAT_SCOPE_HEADS_MAX) - Math.min(mentions, CHAT_MENTIONS_MAX)))
+
+// ── 붙인 파일(FI-1 · 정본 [보강 FI-0]) ─────────────────────────────────
+
+/** 한 메시지에 붙이는 파일 수(FI-0 ② — 파일이 받는 번호 넷(여덟의 절반)과 맞물린다 · 이번에 붙인 것은 모두 번호를 받는다 · DB 트리거). */
+export const CHAT_FILES_PER_MESSAGE = 4
+/** 한 대화에 붙인 파일 수(FI-0 ② · DB 트리거). */
+export const CHAT_FILES_PER_CHAT = 20
+/** 아직 보내지 않은 파일(초안) 수 — 한 사람 · 한 워크스페이스(FI-0 ② · DB 트리거 · 하루가 지난 초안은 올릴 때 지운다). */
+export const CHAT_FILE_DRAFTS_MAX = 20
+/** 올리는 파일 하나의 바이트 상한(FI-0 ② — 노션 File Upload API 의 20 MiB · DB CHECK). */
+export const CHAT_FILE_MAX_BYTES = 20 * 1024 * 1024
+/** 한 턴의 출처 번호 중 파일이 쓰는 것(FI-0 ⑤ — 여덟의 절반 · 파일 하나에 적어도 하나). */
+export const CHAT_FILE_SOURCES_MAX = 4
+/** 파일 고르개의 accept — 확장자로 좁힌다(내용은 서버가 다시 본다 · 믿지 않는다). */
+export const CHAT_FILE_ACCEPT = '.txt,.text,.log,.md,.markdown,.csv,.tsv,.tab,.json,.docx,.pptx,.xlsx'
+
+/** 붙인 파일 하나(FI-1) — 이름 · 형식 · 올린 바이트 · 읽은 글의 글자 수 · 잘렸는가. 글은 싣지 않는다(구절은 따로 읽는다). */
+export type ChatAttachmentView = {
+  readonly id: string
+  readonly name: string
+  readonly format: ChatFileFormat
+  readonly bytes: number
+  readonly chars: number
+  readonly truncated: boolean
+}
+
+/** 파일 크기의 짧은 글 — 1.2 MB · 340 KB · 12 B. */
+export function fileSizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -185,10 +219,21 @@ export function normalizeChatTitle(raw: unknown): string | null {
 }
 
 /**
- * 모델에 준 출처 하나 — 번호(`[n]`) · 페이지 · 그때의 제목 · 그 구절이 걸린 블록(QA-2 — 한 페이지에서 떨어진 구절마다 번호가 따로다 · 글이 없어
- * 제목만 준 페이지와 QA-2 전의 답은 없다). `cited` 는 답이 그 번호를 썼는가.
+ * 모델에 준 출처 하나(페이지) — 번호(`[n]`) · 페이지 · 그때의 제목 · 그 구절이 걸린 블록(QA-2 — 한 페이지에서 떨어진 구절마다 번호가 따로다 · 글이
+ * 없어 제목만 준 페이지와 QA-2 전의 답은 없다). `cited` 는 답이 그 번호를 썼는가.
  */
-export type ChatSource = { readonly n: number; readonly pageId: string; readonly title: string; readonly cited: boolean; readonly blockId?: string }
+export type ChatSourcePage = { readonly n: number; readonly pageId: string; readonly title: string; readonly cited: boolean; readonly blockId?: string }
+/**
+ * 모델에 준 출처 하나(붙인 파일 · FI-1 · 정본 [보강 FI-0] ⑥) — 번호 · 파일 · 그때의 이름 · 구절이 시작하는 자리(`at` — 저장된 글의 글자 자리 ·
+ * 누르면 그 둘레를 주인만 읽는다). 페이지 링크는 없다.
+ */
+export type ChatSourceFile = { readonly n: number; readonly attachmentId: string; readonly title: string; readonly cited: boolean; readonly at: number }
+export type ChatSource = ChatSourcePage | ChatSourceFile
+/** 인용을 적기 전의 출처(모델에 준 차례) — 꼴마다 `cited` 를 뺀다. */
+export type ChatSourceInput = ChatSource extends infer S ? (S extends ChatSource ? Omit<S, 'cited'> : never) : never
+
+/** 파일의 출처인가(FI-1). */
+export const isFileSource = <S extends { readonly n: number }>(s: S): s is Extract<S, { readonly attachmentId: string }> => 'attachmentId' in s
 
 const CITE = /\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g
 
@@ -202,9 +247,13 @@ export function citedNumbers(answer: string): Set<number> {
 }
 
 /** 출처마다 답이 인용했는가를 적는다 — 없는 번호의 인용은 버린다. */
-export function markCited(answer: string, sources: readonly Omit<ChatSource, 'cited'>[]): ChatSource[] {
+export function markCited(answer: string, sources: readonly ChatSourceInput[]): ChatSource[] {
   const used = citedNumbers(answer)
-  return sources.map((s) => ({ n: s.n, pageId: s.pageId, title: s.title, ...(s.blockId === undefined ? {} : { blockId: s.blockId }), cited: used.has(s.n) }))
+  return sources.map((s): ChatSource =>
+    'attachmentId' in s
+      ? { n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, cited: used.has(s.n) }
+      : { n: s.n, pageId: s.pageId, title: s.title, ...(s.blockId === undefined ? {} : { blockId: s.blockId }), cited: used.has(s.n) },
+  )
 }
 
 /**
@@ -212,7 +261,7 @@ export function markCited(answer: string, sources: readonly Omit<ChatSource, 'ci
  * 골라 보여 준다(접힌 조상을 펼친다 · 그사이 지워졌으면 아무 일 없이 페이지 머리). 없으면(제목만 준 페이지 · QA-2 전의 답) 페이지.
  * 편집기 모듈을 부르지 않는다(이 화면의 첫 JS) — 같은 꼴인지는 단위 시험이 견준다.
  */
-export const chatSourceHref = (workspaceId: string, s: Pick<ChatSource, 'pageId' | 'blockId'>): string =>
+export const chatSourceHref = (workspaceId: string, s: Pick<ChatSourcePage, 'pageId' | 'blockId'>): string =>
   `/w/${workspaceId}/${s.pageId}${s.blockId === undefined ? '' : `#${s.blockId}`}`
 
 /** 답의 글 조각 — 글 그대로 · 출처를 가리키는 인용(`text` 는 화면에 그대로 쓸 글 — `[1]` 또는 묶음 `[1, 2]` 안의 번호 하나). */
@@ -278,14 +327,20 @@ export function chatNoSourcesAnswer(scope: ChatScope): string {
  */
 export const isGrounded = (sources: readonly Pick<ChatSource, 'cited'>[]): boolean => sources.some((s) => s.cited)
 
-/** 저장된 출처(jsonb)를 읽는다 — 모양이 틀린 것은 버린다. */
+/** 저장된 출처(jsonb)를 읽는다 — 페이지 · 파일(FI-1) · 모양이 틀린 것은 버린다. */
 export function readChatSources(raw: unknown): ChatSource[] {
   if (!Array.isArray(raw)) return []
   const out: ChatSource[] = []
   for (const item of raw) {
     if (typeof item !== 'object' || item === null) continue
     const s = item as Record<string, unknown>
-    if (typeof s.n !== 'number' || !Number.isInteger(s.n) || typeof s.pageId !== 'string' || !UUID.test(s.pageId) || typeof s.title !== 'string') continue
+    if (typeof s.n !== 'number' || !Number.isInteger(s.n) || typeof s.title !== 'string') continue
+    if (typeof s.attachmentId === 'string') {
+      if (!UUID.test(s.attachmentId) || typeof s.at !== 'number' || !Number.isInteger(s.at) || s.at < 0) continue
+      out.push({ n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, cited: s.cited === true })
+      continue
+    }
+    if (typeof s.pageId !== 'string' || !UUID.test(s.pageId)) continue
     // 블록(QA-2) — 없거나(QA-2 전의 답) 모양이 틀리면 페이지로 간다
     const blockId = typeof s.blockId === 'string' && UUID.test(s.blockId) ? { blockId: s.blockId } : {}
     out.push({ n: s.n, pageId: s.pageId, title: s.title, ...blockId, cited: s.cited === true })
@@ -370,6 +425,8 @@ export type ChatMessageView = {
   readonly model?: string | null
   /** 질문의 `@` 페이지(QA-1) — 사람의 말만. */
   readonly mentions?: readonly ChatMentionView[]
+  /** 그 질문과 함께 붙인 파일(FI-1) — 사람의 말만 · 그사이 지운 것은 없다. */
+  readonly attachments?: readonly ChatAttachmentView[]
   /** 답의 👍 · 👎(QA-1) — AI 의 답만 · 없으면 null. */
   readonly feedback?: ChatFeedback | null
 }
