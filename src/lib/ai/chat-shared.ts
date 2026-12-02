@@ -2,7 +2,7 @@
  * AI 채팅 — 서버와 화면이 함께 쓰는 모양 · 제목 · 범위 · 인용 · `@` · 피드백 · 빈 결과 · 고정 · 대화 검색 · 출처 여러 개 · 붙인 파일 (AI-6 · QA-1 ·
  * QA-2 · QA-3 · QA-4 · FI-1 · F-10-17 · F-10-06 · F-10-16 · 순수 · DB · DOM 없음)
  *
- * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3] · [QA-4] · [보강 FI-0] · [FI-1] · [FI-2]
+ * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ⑪ · [보강 QA-0] ④ ⑤ ⑥ · [QA-2] · [QA-3] · [QA-4] · [보강 FI-0] · [FI-1] · [FI-2] · [FI-3]
  *
  * 화면(`/w/{id}/ai`)의 첫 JS 에 든다 — 무거운 것(편집기 · 본문 읽기 · 파일 읽기)을 부르지 않는다.
  */
@@ -59,11 +59,30 @@ export const CHAT_FILE_DRAFTS_MAX = 20
 export const CHAT_FILE_MAX_BYTES = 20 * 1024 * 1024
 /** 한 턴의 출처 번호 중 파일이 쓰는 것(FI-0 ⑤ — 여덟의 절반 · 파일 하나에 적어도 하나). */
 export const CHAT_FILE_SOURCES_MAX = 4
-/** 파일 고르개의 accept — 확장자로 좁힌다(내용은 서버가 다시 본다 · 믿지 않는다 · PDF 는 FI-2). */
-export const CHAT_FILE_ACCEPT = '.txt,.text,.log,.md,.markdown,.csv,.tsv,.tab,.json,.docx,.pptx,.xlsx,.pdf'
+/** 파일 고르개의 accept — 확장자로 좁힌다(내용은 서버가 다시 본다 · 믿지 않는다 · PDF 는 FI-2 · 그림은 FI-3 — SVG 는 받지 않는다). */
+export const CHAT_FILE_ACCEPT = '.txt,.text,.log,.md,.markdown,.csv,.tsv,.tab,.json,.docx,.pptx,.xlsx,.pdf,.png,.jpg,.jpeg,.gif,.webp'
 
 /** PDF 출처의 쪽 표지(FI-2) — 칩 · 구절 판 · 인용의 제목. */
 export const chatFilePageLabel = (page: number): string => `p. ${page}`
+
+// ── 붙인 그림(FI-3 · 정본 [FI-3]) ──────────────────────────────────────
+
+/** 그림 형식 — 내용의 머리로 가린 넷(SVG 는 받지 않는다 — 글로 된 그림 · 스크립트를 품을 수 있다). */
+export type ChatImageFormat = 'png' | 'jpeg' | 'gif' | 'webp'
+export const CHAT_IMAGE_FORMATS: readonly ChatImageFormat[] = ['png', 'jpeg', 'gif', 'webp']
+/** 그림의 형식인가(FI-3) — 칩 · 출처가 썸네일을 보인다. */
+export const isChatImageFormat = (format: string): format is ChatImageFormat => (CHAT_IMAGE_FORMATS as readonly string[]).includes(format)
+/** 그림 형식의 MIME — 공급자에 보내는 data URL · 썸네일 응답의 `Content-Type`(가린 형식에서 정한다 · 브라우저가 말한 것이 아니다). */
+export const CHAT_IMAGE_MIME: Readonly<Record<ChatImageFormat, string>> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+/**
+ * 그림 하나의 바이트 상한(FI-3 · DB CHECK) — 2.5 MiB. OpenAI 호환 공급자는 base64 그림을 4 MB 안팎에서 막는다(Groq 는 요청 하나에 4 MB) ·
+ * base64 는 4/3 배라 2.5 MiB → 3.3 MiB(글 · 대화의 몫을 남긴다). 줄이지 않는다 — 넘으면 까닭과 함께 거부한다.
+ */
+export const CHAT_IMAGE_MAX_BYTES = 2.5 * 1024 * 1024
+/** 한 질문에 붙인 그림의 바이트 합 상한(FI-3) — 한 요청이 공급자의 상한 안에 들게(넘으면 예약 전에 413 `images_too_large`). */
+export const CHAT_IMAGES_TURN_MAX_BYTES = CHAT_IMAGE_MAX_BYTES
+/** 붙인 그림의 썸네일 주소(FI-3) — 주인만 받는다(공개 주소가 아니다 · `Cache-Control: private, no-store`). */
+export const chatImageUrl = (workspaceId: string, attachmentId: string): string => `/api/workspaces/${workspaceId}/ai/chat/attachments/${attachmentId}/image`
 
 /** 붙인 파일 하나(FI-1) — 이름 · 형식 · 올린 바이트 · 읽은 글의 글자 수 · 잘렸는가. 글은 싣지 않는다(구절은 따로 읽는다). */
 export type ChatAttachmentView = {
@@ -229,7 +248,7 @@ export type ChatSourcePage = { readonly n: number; readonly pageId: string; read
 /**
  * 모델에 준 출처 하나(붙인 파일 · FI-1 · 정본 [보강 FI-0] ⑥) — 번호 · 파일 · 그때의 이름 · 구절이 시작하는 자리(`at` — 저장된 글의 글자 자리 ·
  * 누르면 그 둘레를 주인만 읽는다) · PDF 면 그 자리의 쪽(`page` — FI-2 · 읽은 글의 쪽 머리 줄에서 센다 · 다른 형식과 FI-2 전의 답은 없다).
- * 페이지 링크는 없다.
+ * 그림이면 `image: true`(FI-3 — 구절이 없다 · `at` 은 0 · 누르면 그 그림) · 다른 형식과 FI-3 전의 답은 없다. 페이지 링크는 없다.
  */
 export type ChatSourceFile = {
   readonly n: number
@@ -238,6 +257,7 @@ export type ChatSourceFile = {
   readonly cited: boolean
   readonly at: number
   readonly page?: number
+  readonly image?: true
 }
 export type ChatSource = ChatSourcePage | ChatSourceFile
 /** 인용을 적기 전의 출처(모델에 준 차례) — 꼴마다 `cited` 를 뺀다. */
@@ -262,7 +282,15 @@ export function markCited(answer: string, sources: readonly ChatSourceInput[]): 
   const used = citedNumbers(answer)
   return sources.map((s): ChatSource =>
     'attachmentId' in s
-      ? { n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, ...(s.page === undefined ? {} : { page: s.page }), cited: used.has(s.n) }
+      ? {
+          n: s.n,
+          attachmentId: s.attachmentId,
+          title: s.title,
+          at: s.at,
+          ...(s.page === undefined ? {} : { page: s.page }),
+          ...(s.image === true ? { image: true as const } : {}),
+          cited: used.has(s.n),
+        }
       : { n: s.n, pageId: s.pageId, title: s.title, ...(s.blockId === undefined ? {} : { blockId: s.blockId }), cited: used.has(s.n) },
   )
 }
@@ -350,7 +378,9 @@ export function readChatSources(raw: unknown): ChatSource[] {
       if (!UUID.test(s.attachmentId) || typeof s.at !== 'number' || !Number.isInteger(s.at) || s.at < 0) continue
       // PDF 의 쪽(FI-2) — 없거나 모양이 틀리면 쪽 없이
       const page = typeof s.page === 'number' && Number.isInteger(s.page) && s.page > 0 ? { page: s.page } : {}
-      out.push({ n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, ...page, cited: s.cited === true })
+      // 그림(FI-3) — `true` 일 때만
+      const image = s.image === true ? { image: true as const } : {}
+      out.push({ n: s.n, attachmentId: s.attachmentId, title: s.title, at: s.at, ...page, ...image, cited: s.cited === true })
       continue
     }
     if (typeof s.pageId !== 'string' || !UUID.test(s.pageId)) continue

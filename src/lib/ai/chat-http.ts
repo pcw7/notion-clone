@@ -7,6 +7,12 @@
  * `attachment_not_found`) · 대화의 스물을 넘지 않는지(409 `chat_files_full`) 본다. 이번에 붙인 것 + 그 대화의 것(넷까지)이 출처가 되고 질문을 적을
  * 때 초안이 그 질문에 묶인다. 출처 `[n]` 은 파일이면 `{ n, attachmentId, title, at, page?, cited }`(`page` 는 PDF 의 쪽 — FI-2).
  *
+ * 그림(FI-3 · 정본 [FI-3]) — 이번에 붙인 것에 그림이 있으면 그 턴은 **그림을 읽는 모델**(`AI_VISION_MODEL`)로 간다(없으면 예약 전에 503
+ * `vision_unavailable` · 그림의 바이트 합이 2.5 MiB 를 넘으면 413 `images_too_large`). 대화의 모델(AI-7)은 그대로 본다(허용 밖이면 거부)
+ * · 대화에 남는 것도 그것이다 · 원장 · `session` · `done` 의 `model` 은 실제로 부른 그림 모델. 그 턴에는 `reasoning_effort` 를 보내지 않는다.
+ * 그림은 질문 메시지에 `data:` 주소로 붙고(번호를 받은 것만) 출처는 `{ n, attachmentId, title, at: 0, image: true, cited }`. 앞 턴의 그림은
+ * 다시 보내지 않는다(이름만 한 줄로). 응답 하나 = 예약 하나는 그대로.
+ *
  * `POST /api/workspaces/{id}/ai/chat` 의 몸이다 — 본문 `{ sessionId?, message, scope?, model?, mentions?, attachments? }`(범위 `{kind:'workspace'}` 기본 |
  * `{kind:'teamspace', teamspaceId}` | `{kind:'page', pageId}`(하위 포함) | `{kind:'sources', pageIds, teamspaceIds}`(QA-4 — 10개까지 · 둘
  * 이상) · `@` 페이지 셋까지(QA-1) · 모델은 AI-7 — 없으면 대화의 것 · null 은 자동). 라우트는 세션만 풀고 이것을 부른다(시험이 같은 길을 Next
@@ -42,7 +48,7 @@
 import type { SessionContext } from '../auth/session-context.ts'
 import { buildChatMessages, groundingRequired, hasGrounding, parseChatBody, type ChatBuild } from './chat-prompt.ts'
 import { checkChatTurnFiles, loadChatTurnFiles } from './chat-files.ts'
-import { chatNoSourcesAnswer, markCited, type ChatMessageStatus, type ChatScope } from './chat-shared.ts'
+import { CHAT_IMAGE_MIME, chatNoSourcesAnswer, markCited, type ChatImageFormat, type ChatMessageStatus, type ChatScope } from './chat-shared.ts'
 import { findChatSources, findOwnChatSession, finishChatTurn, loadChatHistory, readChatInstructions, startChatTurn } from './chat-store.ts'
 import type { AiCompleteOptions } from './complete-http.ts'
 import { maxOutputChars, readAiConfig } from './config.ts'
@@ -59,6 +65,10 @@ const SSE_HEADERS = {
 } as const
 
 const failureOf = (e: unknown): AiProviderError => (e instanceof AiProviderError ? e : new AiProviderError('network'))
+
+/** 그림의 `data:` 주소(FI-3) — MIME 은 올릴 때 내용으로 가린 형식에서(브라우저가 말한 것이 아니다). */
+export const chatImageDataUrl = (format: ChatImageFormat, bytes: Uint8Array): string =>
+  `data:${CHAT_IMAGE_MIME[format]};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')}`
 
 /** 고른 출처 중 이 턴에서 뺀 것(QA-4) — `session` 사건에 싣는다(보낸 사람이 보낸 id 뿐 · 제목 없음). 없으면 null(사건에 칸이 없다). */
 type ChatDropped = { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
@@ -128,16 +138,22 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     storedModel = own.model
   }
   // 붙인 파일(FI-1 · 정본 [보강 FI-0] ② ⑦) — 그 사람의 보내지 않은 초안이어야 하고(404 `attachment_not_found`) 대화의 스물을 넘지 않아야 한다
-  // (409 `chat_files_full`) · 예약 전(셈에 들지 않는다)
+  // (409 `chat_files_full`) · 그림의 바이트 합(413 `images_too_large` · FI-3) · 예약 전(셈에 들지 않는다)
+  let images = 0
   if (attachments.length > 0 && canUseAi(ctx)) {
     const checked = await checkChatTurnFiles(ctx, sessionId, attachments)
     if (!checked.ok) return refuse(checked.reason)
+    images = checked.images
   }
+  // 그림 턴(FI-3) — 그림을 읽는 모델이 없으면 닫힌 쪽(예약 전 · 올린 뒤 설정을 지웠을 때)
+  const vision = images > 0
+  if (vision && config.visionModel === null) return refuse('vision_unavailable')
 
-  // 모델(AI-7) — 본문의 것(null = 자동 · 허용 밖이면 400 model_not_allowed) · 없으면 대화의 것(회수됐으면 기본으로)
+  // 모델(AI-7) — 본문의 것(null = 자동 · 허용 밖이면 400 model_not_allowed) · 없으면 대화의 것(회수됐으면 기본으로) · 그림 턴이면 부르는 것은
+  // 그림을 읽는 모델(FI-3 — 고른 것은 그대로 본다)
   const requested = model !== undefined ? model : storedModel
   const pageId = scope.kind === 'page' ? scope.pageId : null
-  const reserved = await reserveAiResponse(ctx, { feature: 'chat', pageId, model: requested, modelFallback: model === undefined }, { config, now: clock() })
+  const reserved = await reserveAiResponse(ctx, { feature: 'chat', pageId, model: requested, modelFallback: model === undefined, vision }, { config, now: clock() })
   if (!reserved.ok) {
     if (reserved.reason !== 'ai_limit_reached') return refuse(reserved.reason)
     const retryAfter = reserved.resetsAt === null ? null : Math.max(1, Math.ceil((Date.parse(reserved.resetsAt) - clock().getTime()) / 1000))
@@ -148,8 +164,8 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   }
   const reservationId = reserved.reservation.id
   const usedModel = reserved.reservation.model
-  // 대화에 남길 모델 — 고른 것 · 아니면 대화의 것(기본으로 돌아갔으면 자동)
-  const sessionModel = model !== undefined ? model : usedModel === requested ? storedModel : null
+  // 대화에 남길 모델 — 고른 것 · 아니면 대화의 것(기본으로 돌아갔으면 자동) · 그림 턴이어도 고른 것으로 센다(그림 모델은 남기지 않는다 — FI-3)
+  const sessionModel = model !== undefined ? model : reserved.reservation.picked === requested ? storedModel : null
 
   const stop = new AbortController()
   const onAbort = () => stop.abort()
@@ -184,8 +200,14 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     turnScope = sources.value.scope
     dropped = droppedOf(sources.value.dropped)
     // 붙인 파일(FI-1) — 이번에 붙인 것 → 그 대화의 것(낱말이 걸린 것 → 최근 것) · 넷까지 · 올릴 때 읽은 글(공급자 · 응답 없이)
-    const files = await loadChatTurnFiles(ctx, sessionId, attachments, sources.value.terms)
-    const context = { ...sources.value, files: files.map((f) => ({ attachmentId: f.attachmentId, name: f.name, text: f.text, paged: f.format === 'pdf' })) }
+    // 그림(FI-3) — 이번에 붙인 것만 바이트를 `data:` 주소로 · 앞 턴의 그림은 이름만
+    const turnFiles = await loadChatTurnFiles(ctx, sessionId, attachments, sources.value.terms)
+    const context = {
+      ...sources.value,
+      files: turnFiles.files.map((f) => ({ attachmentId: f.attachmentId, name: f.name, text: f.text, paged: f.format === 'pdf' })),
+      images: turnFiles.images.map((i) => ({ attachmentId: i.attachmentId, name: i.name, url: chatImageDataUrl(i.format, i.bytes) })),
+      earlierImages: turnFiles.earlierImages,
+    }
     // 빈 결과(QA-2) — 근거가 꼭 있어야 하는 턴이 찾은 것이 없으면 부르지 않는다(붙인 파일도 근거다 — FI-0 ⑦). 예약을 먼저 닫는다(셈에서 빠진다 —
     // 적다가 실패해도)
     if (strict && !hasGrounding(context)) {
@@ -209,7 +231,8 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   // 공급자를 연다 — 처음부터 거절하면 아무것도 적지 않는다
   let events: AsyncGenerator<ChatStreamEvent, void, undefined>
   try {
-    events = await openChatStream({ ...config, model: usedModel }, build.messages, stop.signal, options.fetchImpl)
+    // 그림 턴(FI-3)은 `reasoning_effort` 를 보내지 않는다 — 비전 모델은 대개 추론 모델이 아니다(받지 않는 공급자가 400)
+    events = await openChatStream({ ...config, model: usedModel, ...(vision ? { reasoningEffort: null } : {}) }, build.messages, stop.signal, options.fetchImpl)
   } catch (e) {
     const failure = failureOf(e)
     await finish(failure.reason === 'aborted' ? 'stopped' : 'failed', null)

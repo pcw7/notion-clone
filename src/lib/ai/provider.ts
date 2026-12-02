@@ -18,9 +18,28 @@ import { createSseParser, readChatChunk, type TokenUsage } from './sse.ts'
 
 /**
  * 메시지 하나 — `assistant` 는 AI 채팅(AI-6)의 앞선 답뿐이다(서버가 저장한 것을 서버가 싣는다). 편집기가 보낸 메시지는 system · user 만
- * 받는다(`request.ts` — 대화를 꾸며 넣지 못하게).
+ * 받는다(`request.ts` — 대화를 꾸며 넣지 못하게). `images` 는 AI 채팅의 그림 턴(FI-3)의 질문에만 서버가 싣는다(편집기의 요청은 이 칸을 만들지
+ * 않는다) — 있으면 그 메시지는 OpenAI 호환 멀티모달 꼴(`content: [{type:'text'} · {type:'text', 표지} · {type:'image_url'} …]`)로 간다.
  */
-export type ChatMessage = { readonly role: 'system' | 'user' | 'assistant'; readonly content: string }
+export type ChatMessage = { readonly role: 'system' | 'user' | 'assistant'; readonly content: string; readonly images?: readonly ChatImagePart[] }
+
+/** 메시지에 붙는 그림 하나(FI-3) — 모델이 볼 표지(`[n] (image) 이름` — 출처의 번호와 같다) · `data:<mime>;base64,…` 주소. */
+export type ChatImagePart = { readonly label: string; readonly url: string }
+
+/**
+ * 공급자에 보내는 메시지의 `content` — 그림이 없으면 글 그대로(그림 전과 바이트까지 같다) · 있으면 글 → (표지 → 그림)… 의 부분 목록(표지가 그림
+ * 바로 앞이라 모델이 어느 번호가 어느 그림인지 안다).
+ */
+export function messageContentOf(m: ChatMessage): string | Record<string, unknown>[] {
+  if (m.images === undefined || m.images.length === 0) return m.content
+  return [
+    { type: 'text', text: m.content },
+    ...m.images.flatMap((image) => [
+      { type: 'text', text: image.label },
+      { type: 'image_url', image_url: { url: image.url } },
+    ]),
+  ]
+}
 
 export type AiProviderFailure =
   /** 공급자가 요청 수 · 분당 토큰을 막았다(429 — 무료 등급의 한도 · 잠시 뒤 풀린다 · 화면은 `ai_busy`). */
@@ -93,7 +112,7 @@ type FetchLike = (input: string, init: RequestInit) => Promise<Response>
 export function chatRequestBody(config: AiConfig, messages: readonly ChatMessage[]): Record<string, unknown> {
   return {
     model: config.model,
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: messages.map((m) => ({ role: m.role, content: messageContentOf(m) })),
     stream: true,
     max_tokens: config.maxOutputTokens,
     ...(config.streamUsage ? { stream_options: { include_usage: true } } : {}),

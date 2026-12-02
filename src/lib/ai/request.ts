@@ -220,7 +220,10 @@ export function aiFailureStatus(error: string): number {
       return 404
     case 'chat_files_full': // 한 대화의 파일 스물(FI-1)
       return 409
+    case 'images_too_large': // 한 질문의 그림 바이트 합(FI-3)
+      return 413
     case 'ai_unavailable':
+    case 'vision_unavailable': // 그림을 읽는 모델이 설정되지 않았다(FI-3)
       return 503
     case 'invalid_input':
     case 'input_too_long':

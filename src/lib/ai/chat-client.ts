@@ -13,8 +13,11 @@ import {
   CHAT_FILE_DRAFTS_MAX,
   CHAT_FILE_MAX_BYTES,
   CHAT_FILES_PER_CHAT,
+  CHAT_IMAGE_MAX_BYTES,
+  CHAT_IMAGES_TURN_MAX_BYTES,
   CHAT_PIN_MAX,
   CHAT_SCOPE_SOURCES_MAX,
+  fileSizeText,
   readChatSources,
   type ChatAttachmentView,
   type ChatFeedback,
@@ -68,6 +71,10 @@ export type ChatFailure =
   | { readonly kind: 'plan_required' }
   | { readonly kind: 'attachment_not_found' }
   | { readonly kind: 'chat_files_full' }
+  /** 그림을 붙였는데 그림을 읽는 모델이 없다(FI-3 · 503 — 올린 뒤 설정이 빠졌다). */
+  | { readonly kind: 'vision_unavailable' }
+  /** 한 질문의 그림이 합쳐 2.5 MB 를 넘는다(FI-3 · 413). */
+  | { readonly kind: 'images_too_large' }
 
 /** 팀스페이스 범위의 요금제 말(검색 필터의 것과 같은 권리 — QA-0 ⑤). */
 export const CHAT_TEAMSPACE_PLAN_NOTE = '팀스페이스 범위는 Plus · Business · Enterprise 요금제에서 씁니다.'
@@ -97,15 +104,22 @@ export function chatFailureOf(body: unknown): ChatFailure {
   if (b.error === 'plan_required') return { kind: 'plan_required' }
   if (b.error === 'attachment_not_found') return { kind: 'attachment_not_found' }
   if (b.error === 'chat_files_full') return { kind: 'chat_files_full' }
+  if (b.error === 'vision_unavailable') return { kind: 'vision_unavailable' }
+  if (b.error === 'images_too_large') return { kind: 'images_too_large' }
   return askFailureOf(body)
 }
 
-/** 실패의 말 — 모델이 허용 밖 · 팀스페이스 범위의 요금제 · 붙인 파일(FI-1)이면 그 말 · 나머지는 AI-2 의 것. */
+/** 그림을 읽는 모델이 없다는 말(FI-3) — 올리기의 칩 · 턴의 거부가 같이 쓴다. */
+export const CHAT_VISION_UNAVAILABLE_NOTE = '그림을 읽을 모델이 설정되지 않았습니다 — 운영자에게 문의하세요.'
+
+/** 실패의 말 — 모델이 허용 밖 · 팀스페이스 범위의 요금제 · 붙인 파일(FI-1) · 그림(FI-3)이면 그 말 · 나머지는 AI-2 의 것. */
 export function chatFailureMessage(f: ChatFailure): string {
   if (f.kind === 'model_not_allowed') return '그 모델은 이 워크스페이스에서 쓸 수 없습니다 — 다른 모델을 고르세요.'
   if (f.kind === 'plan_required') return `${CHAT_TEAMSPACE_PLAN_NOTE} 범위를 바꿔 다시 물어 보세요.`
   if (f.kind === 'attachment_not_found') return '붙인 파일을 찾을 수 없습니다 — 지웠거나 하루가 지났습니다. 빼고 다시 올려 주세요.'
   if (f.kind === 'chat_files_full') return `이 대화에는 파일을 ${CHAT_FILES_PER_CHAT}개까지 붙입니다 — 새 대화에서 물어 보세요.`
+  if (f.kind === 'vision_unavailable') return `${CHAT_VISION_UNAVAILABLE_NOTE} 그림을 빼고 다시 물어 보세요.`
+  if (f.kind === 'images_too_large') return `이번 질문의 그림이 합쳐 ${fileSizeText(CHAT_IMAGES_TURN_MAX_BYTES)} 를 넘습니다 — 나눠서 물어 보세요.`
   return askFailureMessage(f)
 }
 
@@ -127,9 +141,17 @@ export type ChatFileUploadError =
   | 'too_large_unzipped'
   | 'no_text_layer'
   | 'timeout'
+  | 'vision_unavailable'
+  | 'svg_image'
+  | 'image_too_large'
+  | 'animated_image'
   | 'failed'
 
 const UPLOAD_ERRORS: readonly ChatFileUploadError[] = [
+  'vision_unavailable',
+  'svg_image',
+  'image_too_large',
+  'animated_image',
   'forbidden',
   'invalid_body',
   'empty_file',
@@ -150,7 +172,7 @@ const UPLOAD_ERRORS: readonly ChatFileUploadError[] = [
 export function chatFileUploadMessage(error: ChatFileUploadError): string {
   switch (error) {
     case 'unsupported_type':
-      return '읽을 수 없는 형식입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX · PDF 를 올릴 수 있습니다(그림은 아직).'
+      return '읽을 수 없는 형식입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX · PDF · 그림(PNG · JPEG · GIF · WebP)을 올릴 수 있습니다.'
     case 'legacy_office':
       return '예전 Office 형식(.doc · .xls · .ppt)은 읽지 못합니다 — .docx · .xlsx · .pptx 로 저장해 다시 올려 주세요.'
     case 'content_mismatch':
@@ -168,9 +190,17 @@ export function chatFileUploadMessage(error: ChatFileUploadError): string {
     case 'too_large_unzipped':
       return '파일의 내용이 너무 큽니다 — 나눠서 올려 주세요.'
     case 'no_text_layer':
-      return '글이 없는 PDF 입니다(스캔한 문서) — 그림 읽기는 아직 없습니다.'
+      return '글이 없는 PDF 입니다(스캔한 문서) — PDF 속 그림은 읽지 않습니다. 쪽을 그림(PNG · JPEG)으로 올려 주세요.'
     case 'timeout':
       return 'PDF 를 읽는 데 너무 오래 걸립니다 — 쪽을 나눠서 올려 주세요.'
+    case 'vision_unavailable':
+      return CHAT_VISION_UNAVAILABLE_NOTE
+    case 'svg_image':
+      return 'SVG 그림은 읽지 않습니다 — PNG · JPEG 로 바꿔 올려 주세요.'
+    case 'image_too_large':
+      return `그림이 너무 큽니다 — 한 장에 ${fileSizeText(CHAT_IMAGE_MAX_BYTES)} 까지 올릴 수 있습니다(줄여서 다시 올려 주세요).`
+    case 'animated_image':
+      return '움직이는 그림(GIF · WebP · APNG)은 읽지 않습니다 — 한 장면을 PNG · JPEG 로 올려 주세요.'
     case 'too_many_files':
       return `보내지 않은 파일이 ${CHAT_FILE_DRAFTS_MAX}개입니다 — 몇 개를 빼고 다시 올려 주세요.`
     case 'forbidden':
@@ -178,6 +208,19 @@ export function chatFileUploadMessage(error: ChatFileUploadError): string {
     default:
       return '파일을 올리지 못했습니다.'
   }
+}
+
+const PASTED_EXTENSION: Readonly<Record<string, string>> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' }
+
+/**
+ * 붙여 넣은 파일의 이름(FI-3) — 브라우저는 클립보드의 그림에 `image.png` 같은 뭉뚱그린 이름을 준다 → `붙여넣은 그림 143005.png`(시각 · 둘째부터
+ * `-2` · 확장자는 MIME 에서 — 서버가 내용으로 다시 본다). 이름이 따로 있으면(탐색기에서 복사한 파일) 그대로.
+ */
+export function pastedFileName(name: string, type: string, at: Date, index: number): string {
+  if (name.trim() !== '' && !/^image\.(png|jpe?g|gif|webp|bmp|tiff?)$/i.test(name.trim())) return name
+  const ext = PASTED_EXTENSION[type] ?? (/^image\/([a-z0-9]+)$/.exec(type)?.[1] ?? 'png')
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `붙여넣은 그림 ${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}${index > 0 ? `-${index + 1}` : ''}.${ext}`
 }
 
 /** 파일 하나를 올린다(FI-1) — 20 MiB 를 넘으면 보내지 않는다(서버가 다시 본다). 던지지 않는다. */

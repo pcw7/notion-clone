@@ -17,6 +17,9 @@
  *   AI_STREAM_USAGE       `0` 이면 `stream_options.include_usage` 를 보내지 않는다(받지 않는 공급자) — 기본 보낸다
  *   AI_REASONING_EFFORT   `low` · `medium` · `high` 면 공급자에 `reasoning_effort` 를 보낸다(AI-2 — 추론 모델은 출력 토큰을 추론에 쓴다 ·
  *                         Groq 의 gpt-oss 는 `low` 면 짧은 답이 잘리지 않는다). 비었거나 다른 값이면 보내지 않는다(받지 않는 공급자가 있다)
+ *   AI_VISION_MODEL       그림을 읽는 모델(FI-3 · 같은 주소 · 같은 키 — 그 공급자의 무료 등급의 비전 모델). 비었으면 그림을 받지 않는다(올리기가
+ *                         `vision_unavailable` 로 거부 — 닫힌 쪽). 그림을 붙인 턴만 이 모델로 간다(대화의 모델은 그대로 · 원장에는 이 모델) ·
+ *                         그 턴에는 `reasoning_effort` 를 보내지 않는다(비전 모델은 대개 추론 모델이 아니다 — 받지 않는 공급자가 400 을 준다)
  */
 
 export type AiReasoningEffort = 'low' | 'medium' | 'high'
@@ -33,6 +36,8 @@ export type AiConfig = {
   readonly streamUsage: boolean
   /** 공급자에 보낼 `reasoning_effort` — null 이면 보내지 않는다. */
   readonly reasoningEffort: AiReasoningEffort | null
+  /** 그림을 읽는 모델(FI-3 · `AI_VISION_MODEL`) — null 이면 그림을 받지 않는다(닫힌 쪽). */
+  readonly visionModel: string | null
 }
 
 /** `AI_REASONING_EFFORT` — 셋 중 하나만(대소문자 무시) · 그 밖은 null. */
@@ -81,7 +86,14 @@ export function readAiConfig(env: Env = process.env): AiConfig | null {
     timeoutMs: intIn(env.AI_TIMEOUT_MS, 1000, 600_000, AI_DEFAULTS.timeoutMs),
     streamUsage: (env.AI_STREAM_USAGE ?? '').trim() !== '0',
     reasoningEffort: reasoningEffortOf(env.AI_REASONING_EFFORT),
+    visionModel: visionModelOf(env.AI_VISION_MODEL),
   }
+}
+
+/** `AI_VISION_MODEL` — 1 ~ 200자의 id(앞뒤 공백을 뗀다 · 모델 칸의 상한과 같다). 비었거나 길면 null(그림을 받지 않는다). */
+export function visionModelOf(raw: string | undefined): string | null {
+  const id = (raw ?? '').trim()
+  return id === '' || id.length > 200 ? null : id
 }
 
 /** 화면에 보일 공급자 이름 — 주소의 host(키 · 경로는 보이지 않는다). */

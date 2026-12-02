@@ -130,11 +130,14 @@ describe('① · ② 올리기 — 읽은 글만 · 공급자 없이 · 읽지 �
     assert.equal(file.format, 'docx')
     assert.equal(file.bytes, bytes.byteLength)
     assert.equal(file.truncated, false)
-    const stored = await query<{ content: string; session_id: string | null }>(`SELECT content, session_id FROM ai_chat_attachment WHERE id = $1`, [file.id])
+    const stored = await query<{ content: string; session_id: string | null; image: Buffer | null }>(
+      `SELECT content, session_id, image FROM ai_chat_attachment WHERE id = $1`,
+      [file.id],
+    )
     assert.equal(stored[0]!.content, '3분기 매출 보고서\n매출은 12% 늘었다')
     assert.equal(stored[0]!.session_id, null, '보내기 전에는 초안')
-    const cols = await query<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'ai_chat_attachment'`)
-    assert.ok(!cols.some((c) => /byte(a|s)_?data|original|blob/.test(c.column_name)), '원본 바이트 칸이 없다')
+    // 원본 바이트 칸은 그림(FI-3 · 0173)만의 것 — 글 파일의 줄에는 비어 있다(CHECK ck_ai_chat_attachment_kind 가 막는다)
+    assert.equal(stored[0]!.image, null, '글 파일은 원본 바이트를 두지 않는다')
     assert.equal(await usageCount(ws), usedBefore, '★ 읽기는 응답을 쓰지 않는다(예약 없음)')
     assert.equal(fake.requests.length, calledBefore, '★ 공급자를 부르지 않는다')
 
@@ -155,7 +158,8 @@ describe('① · ② 올리기 — 읽은 글만 · 공급자 없이 · 읽지 �
       ['secret.docx', Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0])],
       ['blank.docx', docx(['', '   '])],
       ['big.txt', new Uint8Array(20 * 1024 * 1024 + 1).fill(0x61)],
-      ['photo.png', Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      // 모르는 형식 — 그림은 FI-3 의 길이라(`chat-images.db.test.ts`) ZIP 으로 본다(ZIP 은 아직 — FI-0 ⑧)
+      ['bundle.zip', Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0])],
       ['old.doc', enc.encode('x')],
       ['empty.txt', new Uint8Array(0)],
     ] as const) {

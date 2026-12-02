@@ -11,17 +11,22 @@
  *     `[페이지 N]` + 그 쪽의 글 · 글 없는 쪽은 이어진 것끼리 한 줄(`[페이지 3–5: 글 없음]`) · 앞 `CHAT_PDF_PAGES_MAX` 쪽까지(넘으면 꼬리표 ·
  *     잘림) · `CHAT_PDF_TIMEOUT_MS` 안(넘으면 `timeout`). 글이 한 줄도 없으면 `no_text_layer`(스캔한 문서 — 빈 글로 가지 않는다) · 빈 암호로
  *     열리지 않으면 `encrypted` · 읽지 못하면 `corrupt`
- *   · 옛 형식(doc · xls · ppt)은 읽지 않는다(`legacy_office`) · 그 밖의 확장자(그림 · zip · xlsm …)는 `unsupported_type`
+ *   · 옛 형식(doc · xls · ppt)은 읽지 않는다(`legacy_office`) · 그 밖의 확장자(zip · xlsm …)는 `unsupported_type` — 그림(png · jpg · gif ·
+ *     webp · svg)은 여기 오지 않는다(FI-3 · `chat-image.ts` 가 먼저 가른다)
  *   · 글은 정리한다 — 줄바꿈 `\n` · 탭과 줄바꿈 말고 제어 문자 삭제 · 줄 끝 공백 삭제 · 빈 줄 연속은 하나로 · 앞뒤 공백 삭제. 남는 글이 없으면 `empty`
  *   · 너무 길면 앞부분만 두고 꼬리표를 붙인다(`CHAT_FILE_TEXT_MAX` 글자 이내 · 마지막 2,000자 안의 줄 끝에서 자른다 · 서로게이트 쌍은 쪼개지 않는다)
  *   · 던지지 않는다 — 실패는 이유로 돌려준다
  */
 
+import type { ChatImageFormat } from './chat-shared.ts'
 import { extractOoxmlText } from './ooxml-text.ts'
 import { readPdfPages } from './pdf-text.ts'
 
-export type ChatFileFormat = 'text' | 'markdown' | 'csv' | 'tsv' | 'json' | 'docx' | 'pptx' | 'xlsx' | 'pdf'
-export const CHAT_FILE_FORMATS: readonly ChatFileFormat[] = ['text', 'markdown', 'csv', 'tsv', 'json', 'docx', 'pptx', 'xlsx', 'pdf']
+/** 글로 읽는 형식(FI-1 · FI-2) — 줄에 읽은 글을 둔다. */
+export type ChatTextFormat = 'text' | 'markdown' | 'csv' | 'tsv' | 'json' | 'docx' | 'pptx' | 'xlsx' | 'pdf'
+/** 붙인 파일의 형식 — 글 형식 + 그림 넷(FI-3 · `chat-image.ts` — 줄에 바이트를 둔다). */
+export type ChatFileFormat = ChatTextFormat | ChatImageFormat
+export const CHAT_FILE_FORMATS: readonly ChatFileFormat[] = ['text', 'markdown', 'csv', 'tsv', 'json', 'docx', 'pptx', 'xlsx', 'pdf', 'png', 'jpeg', 'gif', 'webp']
 
 export type ChatFileFailure =
   | 'unsupported_type'
@@ -52,10 +57,10 @@ export const CHAT_PDF_PAGES_MAX = 500
 export const CHAT_PDF_TIMEOUT_MS = 15_000
 
 export type ChatFileExtract =
-  | { readonly ok: true; readonly format: ChatFileFormat; readonly text: string; readonly truncated: boolean }
+  | { readonly ok: true; readonly format: ChatTextFormat; readonly text: string; readonly truncated: boolean }
   | { readonly ok: false; readonly reason: ChatFileFailure }
 
-const BY_EXTENSION: Readonly<Record<string, ChatFileFormat | 'legacy_office'>> = {
+const BY_EXTENSION: Readonly<Record<string, ChatTextFormat | 'legacy_office'>> = {
   txt: 'text',
   text: 'text',
   log: 'text',
@@ -74,8 +79,8 @@ const BY_EXTENSION: Readonly<Record<string, ChatFileFormat | 'legacy_office'>> =
   ppt: 'legacy_office',
 }
 
-/** 마지막 확장자로 형식을 정한다. 모르면 null. */
-export function chatFileFormatOf(name: string): ChatFileFormat | 'legacy_office' | null {
+/** 마지막 확장자로 글 형식을 정한다. 모르면 null(그림의 확장자는 `chat-image.ts` 가 먼저 가른다). */
+export function chatFileFormatOf(name: string): ChatTextFormat | 'legacy_office' | null {
   const dot = name.lastIndexOf('.')
   if (dot === -1) return null
   const ext = name.slice(dot + 1).trim().toLowerCase()
