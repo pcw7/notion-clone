@@ -633,6 +633,7 @@ export function DatabaseGallery(props: {
               defaultTemplate={defaultTemplate}
               canSetDefault={viewAccess.canEditStructure}
               canPickTemplate={access.canViewAllRows}
+              canSetRepeat={access.canEditStructure && access.canCreateRows}
               busy={busy}
               onCreate={(templateId) => void addCard(templateId)}
               onDefaultChange={setDefaultTemplate}

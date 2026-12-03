@@ -47,6 +47,7 @@ import {
   minutesOfTime,
   nextOccurrence,
   parseRepeatRule,
+  REPEAT_WORKSPACE_MAX,
   timeOfMinutes,
   upcomingOccurrences,
   type RepeatFrequency,
@@ -54,8 +55,8 @@ import {
 } from './repeat-rule.ts'
 import type { TemplateFailure, TemplateResult } from './template.ts'
 
-/** 워크스페이스마다 반복의 수(머리말) — 멈춘 것도 센다(지우면 자리가 난다). */
-export const MAX_REPEATS_PER_WORKSPACE = 200
+/** 워크스페이스마다 반복의 수(머리말) — 멈춘 것도 센다(지우면 자리가 난다). 값은 순수 모듈에 있다(화면의 409 문구가 함께 읽는다). */
+export const MAX_REPEATS_PER_WORKSPACE = REPEAT_WORKSPACE_MAX
 
 /** 화면이 보여 줄 다음 회차의 수(RP-2 — "다음: …"). */
 export const REPEAT_UPCOMING = 3
@@ -64,6 +65,13 @@ export const REPEAT_UPCOMING = 3
 export type RepeatPauseReason = 'creator_left' | 'no_permission' | 'template_broken'
 
 export type RepeatOccurrence = { readonly at: Date; readonly date: string; readonly time: string }
+
+/**
+ * 템플릿 목록에 실리는 반복 — 규칙과 멈춘 까닭만(RP-2). `New ▾` · 템플릿 패널이 🔁 와 "매주 월요일 오전 9:00" · 멈춤을 그린다. 템플릿마다
+ * GET 을 한 번씩 부르면 목록을 열 때 요청이 템플릿 수만큼(최대 100) 생긴다 — 목록의 한 질의에 붙인다. 다음 회차 · 정한 사람은 그 템플릿을
+ * 고치러 들어갈 때의 GET 이 준다.
+ */
+export type TemplateRepeatBrief = { readonly rule: RepeatRule; readonly pausedReason: RepeatPauseReason | null }
 
 export type TemplateRepeatView = {
   readonly templateId: string

@@ -12,6 +12,7 @@
  *   ⑦ 템플릿이 휴지통이면 건너뛰고 다음 회차로(멈추지 않는다) · 되살리면 이어진다 · 반복을 끄면 닻과 함께 지워진다
  *   ⑧ 반복이 만든 페이지는 DB automation 을 깨우지 않는다 — 보통 행은 깨운다
  *   ⑨ 문 — 볼 수만 있는 사람 · 내용 편집 · 못 보는 사람 · 틀린 규칙 · 개인 토큰 · 위임 · 워크스페이스의 상한
+ *   ⑩ 템플릿 목록에 반복이 실린다(RP-2) — 규칙 · 멈춘 까닭 · 없으면 null · 볼 수만 있어도
  *
  * 반사실(RP-1 보고): 위임 발급자의 멤버십 다시 보기를 빼면 ⑤, 놓친 회차를 모두 메우면 ④, 잠근 뒤 다시 묻기를 빼면 ③ 이 실패한다.
  */
@@ -37,7 +38,7 @@ import { createDatabase } from './database.ts'
 import { templateFailureStatus } from './http.ts'
 import { addProperty, getSchema } from './property.ts'
 import { createRow, updateCells } from './row.ts'
-import { createTemplate, deleteTemplate } from './template.ts'
+import { createTemplate, deleteTemplate, listTemplates } from './template.ts'
 import { MAX_REPEATS_PER_WORKSPACE, deleteTemplateRepeat, getTemplateRepeat, setTemplateRepeat } from './template-repeat.ts'
 import { runTemplateRepeat, runTemplateRepeats } from './template-repeat-run.ts'
 
@@ -389,5 +390,34 @@ describe('반복 템플릿 (RP-1)', () => {
     okr(await setTemplateRepeat(s.owner.ctx, s.template, { ...DAILY, interval: 2 }))
     okr(await deleteTemplateRepeat(s.owner.ctx, s.template))
     okr(await setTemplateRepeat(s.owner.ctx, other, DAILY))
+  })
+
+  test('★ ⑩ 템플릿 목록에 반복이 실린다(RP-2) — 규칙 · 멈춘 까닭 · 없으면 null · 볼 수만 있어도 · 끄면 사라진다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const s = await setup()
+    const plain = unwrap(await createTemplate(s.owner.ctx, s.ds, { title: '반복 없음' })).id
+    const viewer = await joinAs(asWorkspaceId(s.ws), await createUser('목록을 보는 사람'), 'member')
+    await closeToEveryone(s)
+    okr(await grantAccess(s.owner.ctx, s.db, { type: 'user', id: viewer.userId }, 'view'))
+    const repeatsOf = async (who: Actor) =>
+      Object.fromEntries(unwrap(await listTemplates(who.ctx, s.ds)).map((t2) => [t2.id, t2.repeat]))
+
+    // 없으면 null — 템플릿마다 한 줄(조인이 줄을 늘리지 않는다)
+    assert.deepEqual(await repeatsOf(s.owner), { [s.template]: null, [plain]: null })
+
+    // 정한 사람이 떠나 멈춘다 — 목록이 규칙과 까닭을 싣는다 · 볼 수만 있는 사람에게도
+    const alice = await member(s, '떠날 사람')
+    const weekly = { ...DAILY, frequency: 'weekly', interval: 2 } as const
+    unwrap(await setTemplateRepeat(alice.ctx, s.template, weekly))
+    assert.deepEqual((await repeatsOf(viewer))[s.template], { rule: weekly, pausedReason: null })
+    await query(`UPDATE workspace_member SET status = 'removed' WHERE user_id = $1 AND workspace_id = $2`, [alice.userId, s.ws])
+    assert.equal((await tick(s, '2027-01-04T00:01:00Z')).paused, 1)
+    assert.deepEqual(await repeatsOf(viewer), { [s.template]: { rule: weekly, pausedReason: 'creator_left' }, [plain]: null }, '★ 멈춤이 목록에 보인다')
+
+    // 다시 정하면 풀린다 · 끄면 null
+    unwrap(await setTemplateRepeat(s.owner.ctx, s.template, DAILY))
+    assert.deepEqual((await repeatsOf(s.owner))[s.template], { rule: DAILY, pausedReason: null })
+    okr(await deleteTemplateRepeat(s.owner.ctx, s.template))
+    assert.deepEqual(await repeatsOf(s.owner), { [s.template]: null, [plain]: null })
   })
 })

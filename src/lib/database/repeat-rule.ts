@@ -35,6 +35,9 @@ export type RepeatFrequency = (typeof REPEAT_FREQUENCIES)[number]
  */
 export const REPEAT_INTERVAL_MAX: Readonly<Record<RepeatFrequency, number>> = { daily: 365, weekly: 52, monthly: 12, yearly: 10 }
 
+/** 워크스페이스마다 반복의 수(`template-repeat.ts` 머리말 · 정본 ⑩) — 화면이 409 를 말할 때도 읽어 여기 둔다(순수). */
+export const REPEAT_WORKSPACE_MAX = 200
+
 /** 시작일의 범위 — 0175 의 CHECK 과 같다. */
 export const REPEAT_START_MIN = '2000-01-01'
 export const REPEAT_START_MAX = '2999-12-31'

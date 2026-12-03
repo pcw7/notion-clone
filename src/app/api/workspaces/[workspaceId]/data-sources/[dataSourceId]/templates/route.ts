@@ -10,6 +10,9 @@
  *
  * 목록은 `view` 만 있으면 읽고, 만들기는 `edit_structure` 를 묻는다 — 08 의 *"템플릿 목록 노출은 하되 생성 불가"*
  * (`template.ts` 머리말).
+ *
+ * 목록의 한 줄에 반복(RP-2 · F-08-04)이 실린다: `repeat: { frequency, interval, startDate, time, timeZone, pausedReason } | null` — 화면이
+ * 템플릿마다 `templates/{id}/repeat` 를 묻지 않게(목록을 열 때 요청이 템플릿 수만큼 생긴다).
  */
 
 import { isUuid } from '@/lib/ids'
@@ -29,7 +32,14 @@ export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
   if (!listed.ok) return failureResponse(templateFailureStatus(listed.reason), listed)
 
   return Response.json({
-    templates: listed.value.map((t) => ({ id: t.id, title: t.title, icon: t.icon, lastEditedAt: t.lastEditedAt.toISOString() })),
+    templates: listed.value.map((t) => ({
+      id: t.id,
+      title: t.title,
+      icon: t.icon,
+      lastEditedAt: t.lastEditedAt.toISOString(),
+      // 반복(RP-2) — 규칙과 멈춘 까닭만(🔁 · 요약 · 멈춤). 다음 회차 · 정한 사람은 `templates/{id}/repeat` 의 GET
+      repeat: t.repeat === null ? null : { ...t.repeat.rule, pausedReason: t.repeat.pausedReason },
+    })),
   })
 }
 
@@ -54,7 +64,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   const row = created.value
   // 목록(GET)과 같은 모양 — 화면이 이 응답을 목록에 그대로 넣는다(8c-3a 의 전체 판이 `icon` 이 빠진 이 응답에서 패널이 던지는 것을 찾았다).
   return Response.json(
-    { template: { id: row.id, title: row.title, icon: row.icon, lastEditedAt: row.lastEditedAt.toISOString() } },
+    { template: { id: row.id, title: row.title, icon: row.icon, lastEditedAt: row.lastEditedAt.toISOString(), repeat: null } },
     { status: 201 },
   )
 }
