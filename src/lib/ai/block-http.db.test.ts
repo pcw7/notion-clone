@@ -23,6 +23,7 @@ import type { BlockId, WorkspaceId } from '../ids.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import { setPageLock } from '../permissions/lock.ts'
 import { searchPages } from '../search/search.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { aiBlockResponse } from './block-http.ts'
@@ -59,8 +60,7 @@ after(async () => {
 })
 
 /** 겹치지 않는 먼 UTC 날 — 하루 카운터를 이 시험만 쓴다. */
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 
 async function aiWorkspace(): Promise<{ ws: WorkspaceId; owner: Actor }> {
   const fx = await makeFixture()
@@ -68,8 +68,8 @@ async function aiWorkspace(): Promise<{ ws: WorkspaceId; owner: Actor }> {
   return { ws: fx.workspaceId, owner: fx.owner }
 }
 
-const generate = (who: Actor, body: unknown, signal: AbortSignal = new AbortController().signal) => {
-  const now = farDay()
+const generate = async (who: Actor, body: unknown, signal: AbortSignal = new AbortController().signal) => {
+  const now = await farDay()
   return aiBlockResponse(who.ctx, body, signal, { config, now: () => now })
 }
 

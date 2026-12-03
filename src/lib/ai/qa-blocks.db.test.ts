@@ -25,6 +25,7 @@ import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { query } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, fakeAnswer, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { addTeamspaceMember, createTeamspace } from '../workspace/teamspace.ts'
@@ -64,8 +65,7 @@ after(async () => {
 })
 
 /** 겹치지 않는 먼 UTC 날 — 하루 카운터를 이 시험만 쓴다. */
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 
 const callAt = (who: Actor, body: unknown, now: Date) => aiChatResponse(who.ctx, body, new AbortController().signal, { config, now: () => now })
 
@@ -81,7 +81,8 @@ const sentText = () => (fake.requests.at(-1)!.body.messages as { content: string
 
 type Source = { n: number; pageId: string; title: string; cited: boolean; blockId?: string }
 type Done = { status: string; sources: Source[] }
-async function ask(who: Actor, body: Record<string, unknown>, now: Date = farDay()) {
+async function ask(who: Actor, body: Record<string, unknown>, at?: Date) {
+  const now = at ?? (await farDay())
   const res = await callAt(who, body, now)
   assert.equal(res.status, 200, await res.clone().text())
   const es = await events(res)
@@ -207,7 +208,7 @@ describe('③ 빈 결과 — 부르지 않는다', () => {
       ['볼 수 없는 @ 만(없는 페이지와 같다 — 있는지 새지 않는다)', { message: '두더지비밀?', mentions: [hidden] }, `${CHAT_NO_SOURCES_ANSWER} 다른 낱말로 다시 물어 보세요.`],
     ]
     for (const [what, body, text] of cases) {
-      const now = farDay()
+      const now = await farDay()
       const calls = fake.requests.length
       const counted = await countedUsage(ws)
       const left = (await aiQuotaViewFor(ws, now)).remaining

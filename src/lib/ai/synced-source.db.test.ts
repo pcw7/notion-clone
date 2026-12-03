@@ -19,6 +19,7 @@ import { textRun } from '../contracts/rich-text.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import type { BlockId } from '../ids.ts'
 import { grantAccess } from '../permissions/acl.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { readAskPage } from './ask-context.ts'
@@ -55,8 +56,7 @@ after(async () => {
 })
 
 /** 겹치지 않는 먼 UTC 날 — 하루 카운터를 이 시험만 쓴다. */
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 
 const para = (id: string, text: string): EditorBlock => ({ id, type: 'paragraph', title: [textRun(text)], properties: {}, format: {}, children: [] })
 
@@ -107,7 +107,7 @@ describe('① 묻기의 문맥 (readAskPage)', () => {
 
 describe('② AI 블록', () => {
   const generate = async (who: Actor, page: string, block: string) => {
-    const now = farDay()
+    const now = await farDay()
     const res = await aiBlockResponse(who.ctx, { pageId: page, blockId: block }, new AbortController().signal, { config, now: () => now })
     await res.text()
     return res.status

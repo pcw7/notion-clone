@@ -21,6 +21,7 @@ import assert from 'node:assert/strict'
 
 import { query } from '../db/pool.ts'
 import { createZipWriter } from '../export/zip.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { buildPdf, SCANNED_PAGE } from '../testing/pdf-fixtures.ts'
@@ -78,8 +79,7 @@ function docx(paragraphs: readonly string[]): Uint8Array {
   return Buffer.concat(parts)
 }
 
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 
 const dataOf = (es: SseEvent[], name: string) => {
   const e = es.find((x) => x.event === name)
@@ -90,7 +90,7 @@ const sentText = () => (fake.requests.at(-1)!.body.messages as { content: string
 type FileSource = { n: number; attachmentId?: string; pageId?: string; title: string; cited: boolean; at?: number; page?: number }
 /** 한 턴 — 200 이면 사건을 읽고 · 아니면 상태와 본문. */
 async function turn(who: Actor, body: Record<string, unknown>) {
-  const now = farDay()
+  const now = await farDay()
   const res = await aiChatResponse(who.ctx, body, new AbortController().signal, { config, now: () => now })
   const raw = await res.text()
   if (res.status !== 200) return { status: res.status, error: (JSON.parse(raw) as { error?: string }).error ?? null, sessionId: '', sources: [] as FileSource[], messageId: '' }
