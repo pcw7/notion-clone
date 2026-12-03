@@ -103,7 +103,7 @@ export function auditDetail(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>
     case 'workspace.setting_changed':
       return row.setting === null ? '' : `${row.setting.key}: ${str(row.setting.before)} → ${str(row.setting.after)}`
     case 'workspace.exported':
-      return m.scope === 'workspace' ? '워크스페이스 전체' : '페이지'
+      return m.scope === 'workspace' ? '워크스페이스 전체' : m.scope === 'view' ? '뷰(CSV)' : '페이지'
     case 'workspace.deleted':
     case 'workspace.restored':
       return ''

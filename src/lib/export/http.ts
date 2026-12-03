@@ -66,9 +66,22 @@ function encodeExtValue(value: string): string {
 }
 
 /** 첨부로 내려받게 한다. 한글 제목은 `filename*`(UTF-8)로 싣는다. */
-export function contentDisposition(fileName: string): string {
+export function contentDisposition(fileName: string, fallback: string = FALLBACK_ZIP_NAME): string {
   const plain = /^[ -~]+$/.test(fileName) && !/["\\]/.test(fileName)
-  return `attachment; filename="${plain ? fileName : FALLBACK_ZIP_NAME}"; filename*=UTF-8''${encodeExtValue(fileName)}`
+  return `attachment; filename="${plain ? fileName : fallback}"; filename*=UTF-8''${encodeExtValue(fileName)}`
+}
+
+/** 뷰 CSV(VE-1)의 `filename=` 대체 이름. */
+export const FALLBACK_CSV_NAME = 'export.csv'
+
+export function csvResponseHeaders(fileName: string): Record<string, string> {
+  return {
+    'content-type': 'text/csv; charset=utf-8',
+    'content-disposition': contentDisposition(fileName, FALLBACK_CSV_NAME),
+    // 요청한 사람의 권한으로 지금 읽어 만든 파일이다 — 캐시하지 않는다.
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  }
 }
 
 export function zipResponseHeaders(fileName: string): Record<string, string> {

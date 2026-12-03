@@ -12,12 +12,24 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  FALLBACK_CSV_NAME,
   FALLBACK_ZIP_NAME,
   contentDisposition,
+  csvResponseHeaders,
   exportRejectionStatus,
   exportScopeOf,
   toReadableStream,
 } from './http.ts'
+
+describe('뷰 CSV 머리(VE-1)', () => {
+  test('text/csv · 첨부 · 한글 이름은 filename* 로 · 대체 이름은 .csv · 캐시하지 않는다', () => {
+    const headers = csvResponseHeaders('할 일 — 표.csv')
+    assert.equal(headers['content-type'], 'text/csv; charset=utf-8')
+    assert.ok(headers['content-disposition'].startsWith(`attachment; filename="${FALLBACK_CSV_NAME}"; filename*=UTF-8''`))
+    assert.equal(decodeURIComponent(headers['content-disposition'].split("UTF-8''")[1]), '할 일 — 표.csv')
+    assert.equal(headers['cache-control'], 'no-store')
+  })
+})
 
 describe('① 범위', () => {
   test('root 가 없으면 워크스페이스, 있으면 그 노드', () => {

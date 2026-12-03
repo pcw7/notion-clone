@@ -377,6 +377,8 @@ export default async function DatabasePage({
           views={views.value}
           currentId={current.id}
           canEdit={access.canEditStructure}
+          // 이 뷰를 CSV 로(F-04-26 · VE-1) — 모든 행을 볼 수 있고(만들기만은 아니다) 내보내기 정책이 막지 않은 사람. 라우트가 다시 묻는다
+          canExport={access.canViewAllRows && offline}
           // 뷰를 더할 소스 — 원본을 못 보는 붙인 소스는 고를 수 없다(서버가 거부한다 · 이름도 없다)
           sources={sources.filter((source) => source.readable).map((source) => ({ id: source.id, name: source.name, owned: source.owned }))}
         />
