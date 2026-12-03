@@ -21,11 +21,10 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { resolveSessionContext, type SessionContext } from '../auth/session-context.ts'
+import type { SessionContext } from '../auth/session-context.ts'
 import { asActorOf } from '../db/actor.ts'
-import { consume } from '../rate-limit.ts'
+import { bearerApiToken, consumeTokenRate, readCappedBody, resolveApiTokenContext } from './api-door.ts'
 import { unsupportedEndpoint, unsupportedMessage } from './endpoints.ts'
-import { isApiTokenShape } from './token-format.ts'
 import {
   API_MAX_BODY_BYTES,
   API_MAX_MULTIPART_BYTES,
@@ -33,9 +32,7 @@ import {
   API_RATE_NAMESPACE,
   API_RATE_RULE,
   apiErrorBody,
-  bearerToken,
   checkNotionVersion,
-  retryAfterSeconds,
   type ApiErrorCode,
 } from './v1-protocol.ts'
 
@@ -78,27 +75,6 @@ function error(status: number, code: ApiErrorCode, message: string, requestId: s
   return respond(status, apiErrorBody(status, code, message, requestId), requestId, extra)
 }
 
-/** 본문을 상한까지만 읽는다 — `content-length` 가 넘으면 읽지 않고, 없거나 거짓이면 읽으며 센다. */
-async function readCappedBody(request: Request, max: number): Promise<{ readonly ok: true; readonly bytes: Buffer } | { readonly ok: false }> {
-  const declared = Number(request.headers.get('content-length') ?? '')
-  if (Number.isFinite(declared) && declared > max) return { ok: false }
-  if (request.body === null) return { ok: true, bytes: Buffer.alloc(0) }
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > max) {
-      await reader.cancel().catch(() => {})
-      return { ok: false }
-    }
-    chunks.push(value)
-  }
-  return { ok: true, bytes: Buffer.concat(chunks) }
-}
-
 const BODYLESS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 /** 라우트의 선택 — 본문의 모양(기본 JSON · 파일 보내기는 `multipart`). */
@@ -135,20 +111,19 @@ export function v1Route(handler: V1Handler, options: V1RouteOptions = {}): V1Rou
   return async (request, routeContext) => {
     const requestId = randomUUID()
     try {
-      const token = bearerToken(request.headers.get('authorization'))
-      if (token === null || !isApiTokenShape(token)) return error(401, 'unauthorized', API_MESSAGES.unauthorized, requestId)
+      const token = bearerApiToken(request)
+      if (token === null) return error(401, 'unauthorized', API_MESSAGES.unauthorized, requestId)
 
       const version = checkNotionVersion(request.headers.get('notion-version'))
       if (!version.ok) return error(400, version.code, version.message, requestId)
 
-      const resolved = await resolveSessionContext({ apiToken: token })
-      if (!resolved.ok) return error(401, 'unauthorized', API_MESSAGES.unauthorized, requestId)
-      const ctx = resolved.context
+      const ctx = await resolveApiTokenContext(token)
+      if (ctx === null) return error(401, 'unauthorized', API_MESSAGES.unauthorized, requestId)
 
       // 토큰 id(컨텍스트의 sessionId 자리) — 값은 열쇠에 넣지 않는다
-      const limit = await consume(API_RATE_NAMESPACE, ctx.sessionId, API_RATE_RULE)
+      const limit = await consumeTokenRate(ctx, API_RATE_NAMESPACE, API_RATE_RULE)
       if (!limit.allowed) {
-        return error(429, 'rate_limited', API_MESSAGES.rateLimited, requestId, { 'retry-after': String(retryAfterSeconds(limit.resetSeconds)) })
+        return error(429, 'rate_limited', API_MESSAGES.rateLimited, requestId, { 'retry-after': String(limit.retryAfter) })
       }
 
       let body: unknown = undefined

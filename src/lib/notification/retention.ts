@@ -27,6 +27,7 @@
  *      화면은 그보다 오래된 것을 이미 띄우지 않는다)
  *   ⑭ 조회 분석의 원본 — 조회(`page_view`) · 편집 수(`page_edit`) · 검색(`search_query`)은 `ANALYTICS_RETENTION_DAYS`(365)일이 지나면 지운다
  *      (VA-5 · 정본 §3.8 [보강 VA-0] ⑨ · [VA-5] ⑤ — 워크스페이스 분석이 고를 수 있는 가장 긴 기간과 같다 · 표마다 한 판 `RETENTION_BATCH` 행)
+ *   ⑮ MCP 도구 호출 기록 — `MCP_TOOL_CALL_DAYS`(90)일이 지나면 지운다(MC-1 · 정본 §3.1 [보강 MCP-1] ⑥)
  *
  * 감사 기록(`audit_event`)은 지우지 않는다(F-11-12). 기간은 코드 상수다 — 관리자 화면은 없다(노션에도 없다).
  */
@@ -53,6 +54,8 @@ export const AUTOMATION_RUN_CAP = 50
 export const RETENTION_BATCH = 5000
 /** 조회 · 편집 수 · 검색을 남기는 날(⑭) — 워크스페이스 분석의 가장 긴 기간(1년 · `ANALYTICS_MAX_DAYS`)과 같다. 그보다 하루라도 젊은 행은 남는다. */
 export const ANALYTICS_RETENTION_DAYS = 365
+/** MCP 도구 호출 기록을 남기는 날(⑮ · MC-1) — 에이전트가 한 일을 사후에 설명할 수 있는 기간. */
+export const MCP_TOOL_CALL_DAYS = 90
 
 const DAY = 86_400_000
 
@@ -78,6 +81,8 @@ export type RetentionResult = {
   readonly pageViews: number
   readonly pageEdits: number
   readonly searchQueries: number
+  /** 지운 MCP 도구 호출 기록(⑮). */
+  readonly mcpToolCalls: number
   /** 그 해마다 파티션이 어떻게 됐나 — `created` · `exists` · `blocked`. */
   readonly partitions: Readonly<Record<number, string>>
   /** 한 종류라도 한 판이 꽉 찼다 — 더 남았을 수 있다. */
@@ -285,6 +290,18 @@ export async function runDataRetention(
   const pageEdits = await expire('page_edit', 'edited_at')
   const searchQueries = await expire('search_query', 'searched_at')
 
+  // ⑮ MCP 도구 호출 기록 — 90일이 지나면 지운다(MC-1 · 정본 §3.1 [보강 MCP-1] ⑥)
+  const mcpToolCalls = await query<{ id: string }>(
+    `DELETE FROM mcp_tool_call t USING (
+       SELECT id FROM mcp_tool_call
+        WHERE created_at < $1
+          AND ($3::uuid[] IS NULL OR workspace_id = ANY($3::uuid[]))
+        LIMIT $2) old
+     WHERE t.id = old.id
+     RETURNING t.id`,
+    [new Date(now.getTime() - MCP_TOOL_CALL_DAYS * DAY), batch, ws],
+  )
+
   // ⑤ 파티션 — 올해 · 다음 해(UTC). 검사는 끈다(위 `options.partitions`)
   const partitions: Record<number, string> = {}
   if (options.partitions !== false) {
@@ -309,6 +326,7 @@ export async function runDataRetention(
     pageViews.length,
     pageEdits.length,
     searchQueries.length,
+    mcpToolCalls.length,
   ]
   return {
     processedNotifications: processed.length,
@@ -326,6 +344,7 @@ export async function runDataRetention(
     pageViews: pageViews.length,
     pageEdits: pageEdits.length,
     searchQueries: searchQueries.length,
+    mcpToolCalls: mcpToolCalls.length,
     partitions,
     more: counts.some((n) => n === batch),
   }
