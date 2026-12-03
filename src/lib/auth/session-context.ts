@@ -25,7 +25,8 @@
  *     `apiToken` 을 싣고 `sessionId` 자리에 토큰 id 를 둔다. 웹훅 워커(API-8)는 같은 길을 토큰 **행 id** 로 묻는다(`{ apiTokenId }` —
  *     같은 질의 · 같은 게이트 · 마지막 사용 시각은 쓰지 않는다). 그래서 발급자는 여전히 둘이다.
  *   · `resolveDelegatedContext()` — DB automation 을 **만든 사람**으로 · AI 자동 채우기의 자동 트리거를 **켠 사람**으로(AF-2 — 그 속성의
- *     `ai_autofill` automation 행이 닻이다) 실행하는 위임(세션 없는 워커가 부른다). 발급 전에 그 사람이
+ *     `ai_autofill` automation 행이 닻이다) · 반복 템플릿을 **정한 사람**으로(RP-1 — 그 템플릿의 `template_repeat` automation 행이 닻이다 ·
+ *     정본 [보강 RP-0] ⑦) 실행하는 위임(세션 없는 워커가 부른다). 발급 전에 그 사람이
  *     지금도 지워지지 않았고 그 워크스페이스의 활성 멤버인지 본다. SSO · 2단계 인증은 로그인의 문이라 묻지 않는다. `delegation` 을
  *     싣고 `sessionId` 자리에 automation id 를 둔다.
  *

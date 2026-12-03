@@ -18,6 +18,7 @@
  */
 
 import { normalizeTimeZone } from '../settings/time-zone.ts'
+import { daysInMonth, instantOf, wallAt } from '../settings/wall-clock.ts'
 
 export const AUTOFILL_SCHEDULE_EVERY = ['day', 'week', 'month'] as const
 export type AutofillScheduleEvery = (typeof AUTOFILL_SCHEDULE_EVERY)[number]
@@ -78,58 +79,7 @@ export function readStoredAutofillSchedule(raw: unknown): AutofillSchedule | nul
   return parseAutofillSchedule({ every: s.every, weekday: s.weekday, monthday: s.monthday, time: s.time, timeZone: s.time_zone })
 }
 
-// ── 시간대의 벽시계 ↔ UTC ────────────────────────────────────────────────
-
-const formatters = new Map<string, Intl.DateTimeFormat>()
-
-function formatterOf(timeZone: string): Intl.DateTimeFormat {
-  let f = formatters.get(timeZone)
-  if (f === undefined) {
-    f = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric',
-    })
-    formatters.set(timeZone, f)
-  }
-  return f
-}
-
-type Wall = { readonly y: number; readonly mo: number; readonly d: number; readonly h: number; readonly mi: number }
-
-/** 그 순간의 그 시간대 벽시계(초는 버린다). */
-function wallAt(ms: number, timeZone: string): Wall & { readonly s: number } {
-  const parts: Record<string, number> = {}
-  for (const p of formatterOf(timeZone).formatToParts(new Date(ms))) if (p.type !== 'literal') parts[p.type] = Number(p.value)
-  return { y: parts.year!, mo: parts.month!, d: parts.day!, h: parts.hour! % 24, mi: parts.minute!, s: parts.second! }
-}
-
-/** 그 순간에 그 시간대가 UTC 보다 앞선 밀리초(서울은 +9시간). */
-function offsetAt(ms: number, timeZone: string): number {
-  const w = wallAt(ms, timeZone)
-  return Date.UTC(w.y, w.mo - 1, w.d, w.h, w.mi, w.s) - (ms - (((ms % 1000) + 1000) % 1000))
-}
-
-/** 그 시간대의 벽시계 → UTC 순간. 없는 시각(서머타임의 틈)은 틈 뒤 · 두 번 있는 시각은 앞의 것(머리말). */
-function instantOf(w: Wall, timeZone: string): number {
-  const guess = Date.UTC(w.y, w.mo - 1, w.d, w.h, w.mi)
-  const a = guess - offsetAt(guess, timeZone)
-  const b = guess - offsetAt(a, timeZone)
-  const fits = (t: number) => {
-    const at = wallAt(t, timeZone)
-    return at.y === w.y && at.mo === w.mo && at.d === w.d && at.h === w.h && at.mi === w.mi
-  }
-  const hits = [a, b].filter(fits)
-  if (hits.length > 0) return Math.min(...hits)
-  return Math.max(a, b)
-}
-
-const daysInMonth = (y: number, mo: number): number => new Date(Date.UTC(y, mo, 0)).getUTCDate()
+// ── 시간대의 벽시계 ↔ UTC — 공용 모듈(`settings/wall-clock.ts` · 반복 템플릿 RP-1 과 같은 계산) ─────────────────
 
 /** 그 날이 예약의 날인가(매월 31일은 짧은 달의 마지막 날). */
 function isRunDay(s: AutofillSchedule, y: number, mo: number, d: number): boolean {

@@ -10,7 +10,8 @@
  *     다음 일은 그것을 덮지 않는다(가장 이른 값이 남는다 · `EXCLUDED.before || automation_event.before`).
  *
  * 자동화가 쓴 것(`origin = 'automation'`)은 받지 않는다 — 자동화는 자동화를 깨우지 않는다. 버튼이 쓴 것(`button`)은 받는다(08 F-08-10).
- * 템플릿 행은 받지 않는다. 그 표에 보는 automation 이 없으면 질의 하나로 끝난다.
+ * 반복 템플릿이 만든 행(`repeat`)도 받지 않는다 — 노션 *"A recurring template automation will not trigger a database automation"*(정본
+ * [보강 RP-0] ⑥). 템플릿 행은 받지 않는다. 그 표에 보는 automation 이 없으면 질의 하나로 끝난다.
  */
 
 import type { Tx } from '../db/tx.ts'
@@ -18,15 +19,18 @@ import type { Tx } from '../db/tx.ts'
 /** 3초 창(08 *"three second window"*). */
 export const AUTOMATION_WINDOW_SECONDS = 3
 
-/** 쓰기의 출처 — 사람 · 버튼 · 자동화(정본 ⓒ). */
-export type WriteOrigin = 'user' | 'button' | 'automation'
+/** 쓰기의 출처 — 사람 · 버튼 · 자동화(정본 ⓒ) · 반복 템플릿의 회차(RP-1 · [보강 RP-0] ⑥ — 행을 만들 때만 쓴다). */
+export type WriteOrigin = 'user' | 'button' | 'automation' | 'repeat'
+
+/** DB automation 이 받지 않는 출처 — 자동화 자신 · 반복 템플릿. */
+const SILENT: ReadonlySet<WriteOrigin> = new Set(['automation', 'repeat'])
 
 /** 행이 생겼다. 쌓은 묶음의 수. */
 export async function routeRowAdded(
   tx: Tx,
   input: { readonly dataSourceId: string; readonly pageId: string; readonly origin: WriteOrigin },
 ): Promise<number> {
-  if (input.origin === 'automation') return 0
+  if (SILENT.has(input.origin)) return 0
   const routed = await tx.query<{ id: string }>(
     `INSERT INTO automation_event (id, automation_id, page_id, page_added, window_end, status)
      SELECT gen_random_uuid(), a.id, $2, true, now() + make_interval(secs => $3), 'collecting'
@@ -47,7 +51,7 @@ export async function routeCellsEdited(
   tx: Tx,
   input: { readonly dataSourceId: string; readonly pageId: string; readonly propertyIds: readonly string[]; readonly origin: WriteOrigin },
 ): Promise<number> {
-  if (input.origin === 'automation' || input.propertyIds.length === 0) return 0
+  if (SILENT.has(input.origin) || input.propertyIds.length === 0) return 0
   const routed = await tx.query<{ id: string }>(
     `WITH watching AS (
        SELECT a.id AS automation_id, array_agg(DISTINCT t.property_id) AS props

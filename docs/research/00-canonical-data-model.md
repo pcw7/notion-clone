@@ -3941,6 +3941,85 @@ D-2 · D-3 이 더한다.
   없으면 빠지고 센다("볼 수 없는 인라인 데이터베이스 N개는 복제하지 못했습니다") · 행이 상한을 넘으면 페이지 복제 전체가 되돌아간다. 같은 엔진을
   쓰는 **템플릿으로 행 만들기**도 템플릿 본문의 인라인 데이터베이스를 새 행 밑에 함께 만든다.
 
+**[보강 RP-0] 반복 템플릿 — 규칙 · 시간대 · 워커 · 놓친 회차 · 누구로 · 멈춤 · automation 을 깨우지 않는다** ⟨65번 트랙 RP-1 · 08 F-08-04 / 마이그레이션 0175⟩
+
+> 08 F-08-04 의 [확인필요]를 정한다(2026-12-03 · 노션 도움말 database-templates · database-automations 를 다시 읽고). 노션이 **적은 것**: 빈도
+> daily · weekly · monthly · yearly + *"how many weeks, months, or years in between"* + 시작 날짜 + 시각 · *"A recurring template automation will
+> not trigger a database automation"* · 매일 반복 템플릿 안에는 템플릿을 중첩할 수 없다. **적지 않은 것**: 여러 요일 · n번째 요일 · 평일만 · 끝나는
+> 날 · 시간대 · 없는 날(31일) · 만든 사람 · 동적 값 · 요금제 상한. 적지 않은 것은 아래처럼 정한다.
+>
+> ```sql
+> -- automation.kind 에 'template_repeat' — 위임의 닻(⑦): host_page_id = 템플릿 행 · 템플릿마다 하나(ux_automation_template_repeat) · 늘 켜져 있다
+> CREATE TABLE template_repeat (
+>   id            uuid PRIMARY KEY,               -- = 닻의 id · (id, anchor_kind) → automation (id, kind) ON DELETE CASCADE
+>   anchor_kind   text NOT NULL DEFAULT 'template_repeat' CHECK (anchor_kind = 'template_repeat'),
+>   frequency     text NOT NULL CHECK (frequency IN ('daily','weekly','monthly','yearly')),
+>   every_n       int NOT NULL,                   -- 빈도마다 1~365 · 1~52 · 1~12 · 1~10 (ck_template_repeat_every)
+>   start_date    date NOT NULL,                  -- 2000-01-01 ~ 2999-12-31 · 그 시간대의 날
+>   time_of_day   smallint NOT NULL,              -- 0~1439분 · 그 시간대의 벽시계
+>   time_zone     text NOT NULL,                  -- IANA — DB 는 모양만(0118 과 같다) · 이름은 앱이 Intl 로
+>   next_run_at   timestamptz NOT NULL,           -- 다음 회차
+>   last_run_at   timestamptz NULL,               -- 마지막으로 페이지를 만든 회차 — 늘 < next_run_at (ck_template_repeat_last)
+>   last_page_id  uuid NULL REFERENCES block(id) ON DELETE SET NULL,
+>   paused_reason text NULL CHECK (paused_reason IN ('creator_left','no_permission','template_broken')),
+>   paused_at     timestamptz NULL,               -- 까닭과 함께 (ck_template_repeat_paused)
+>   created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
+> );
+> CREATE INDEX ix_template_repeat_due ON template_repeat (next_run_at) WHERE paused_reason IS NULL;
+> ```
+>
+> ① **규칙 — 다섯 칸**(빈도 · 간격 · 시작일 · 시각 · 시간대 · `database/repeat-rule.ts` 순수). 매주는 **시작일의 요일 하나**(여러 요일은 받지 않는다 —
+>    노션이 적지 않았다 · §7). 매월은 시작일의 날을 **그 달의 마지막 날로 자른다**(31일 → 2월 28 · 29일 · 4월 30일 · 다음 달은 다시 31일 — 한 달을
+>    건너뛰지 않는다). 매년 2월 29일은 평년에 2월 28일. 간격 상한은 365일 · 52주 · 12달 · 10년(더 긴 것은 한 번짜리 리마인더의 일). 끝나는 날 ·
+>    n번째 요일 · 평일만은 없다(§7 — 끄면 끝난다). 받기는 엄격하다(달력에 없는 날 · 모르는 시간대 · 범위 밖 → 400).
+> ② **시간대 · 서머타임** — 회차는 **정한 사람의 시간대의 벽시계**다(UTC 고정이 아니다 — "매주 월요일 오전 9시" 는 서머타임 뒤에도 9시 · 08 의
+>    [추정] *"로컬 시각 고정(wall-clock) 권장"* 그대로). 없는 시각(봄의 02:30)은 **틈 앞의 오프셋**으로 읽어 틈 길이만큼 뒤(뉴욕 03:30 — RFC 5545 ·
+>    Temporal `compatible` 과 같다), 두 번 있는 시각(가을의 01:30)은 **앞의 것**. 시간대는 화면이 그 사람의 것을 보낸다 · 모르는 이름은 거부한다
+>    (UTC 로 바꾸지 않는다). 계산은 `settings/wall-clock.ts` 하나 — AF-4 예약에서 떼어 냈고, 그때 오프셋을 추측한 한 점에서 읽던 탓에 **UTC 의
+>    동쪽 시간대(베를린)의 가을에 뒤의 시각을 고르던 AF-4 의 결함**을 함께 고쳤다(하루 앞 · 뒤 두 점에서 읽는다).
+> ③ **워커 — 공용 스케줄러의 열네 번째 소비자 `template_repeat_dispatch`**(1분마다 · 남았으면 곧바로 · 실행기의 `now`). 멈추지 않았고 다음 회차가
+>    지난 반복을 고르고(한 판 50개 · 지운 워크스페이스는 고르지 않는다) 반복마다 **한 트랜잭션**: 줄을 `FOR UPDATE SKIP LOCKED` 로 잡고 **다음
+>    회차가 아직 지났는지 다시 묻는다** → 위임(⑦) → 템플릿 · 표 확인 · 권한(⑧) → `createRowFromTemplateIn`(사람이 `New ▾` 에서 고른 것과 같은 길 —
+>    셀 · 본문 · 하위 페이지 · relation) → 다음 회차를 지금 뒤로. 한 반복의 실패는 다른 반복을 막지 않고 둘 다 롤백된다(다음 판에 다시).
+> ④ **놓친 회차는 하나로 접힌다** — 워커가 내려가 있었으면 **가장 늦은 회차의 페이지 하나**만 만들고(`last_run_at` = 그 회차) 다음 회차는 지금 뒤.
+>    메우지 않는 까닭: 반복 페이지는 "이번 주의 회의록" 이다 — 사흘 치의 빈 회의록이 한꺼번에 서면 쓸모 없는 페이지가 쌓이고(한 달이면 서른 개),
+>    지난 회차가 필요하면 사람이 만든다. 08 의 엣지 *"반복이 만든 페이지를 지우면 다음 주기에 새로 생성, 소급 복구 없음"* 과 같은 결이고 AF-4
+>    (예약 에이전트)의 "놓친 예약은 하나로" 와 같다. 정할 때도 같다 — 시작일이 지났어도 **지금 뒤의 첫 회차**부터다.
+> ⑤ **멱등 — (반복, 회차)마다 페이지 하나** — 08 의 *"`(recurrence_id, scheduled_for)` 유니크 키 권장"* 을 원장 표 대신 **같은 뜻의 세 겹**으로 한다:
+>    페이지 만들기와 다음 회차 밀기가 한 트랜잭션 · 잠근 뒤 "아직 지났나" 를 다시 묻는다 · `last_run_at < next_run_at`(CHECK). 그래서 두 워커가 함께
+>    돌아도, 임대가 지나 다시 가져간 워커도, 실패한 판도 같은 회차를 두 번 만들지 못한다. 원장을 두지 않는 까닭: 한 트랜잭션이 이미 원자이고, 회차마다
+>    줄이 쌓이는 표는 보존 규칙을 따로 요구한다.
+> ⑥ **DB automation 을 깨우지 않는다**(노션 *"A recurring template automation will not trigger a database automation"*) — 쓰기의 출처([보강] DB
+>    automation ⓒ)에 `repeat` 를 더한다. `routeRowAdded` · `routeCellsEdited` 가 `automation` 과 함께 받지 않는다. **버튼이 만든 행은 여전히 깨운다**
+>    (F-08-10 의 비대칭 그대로). AI 자동 채우기의 "만들 때" 는 받는다 — DB automation 이 아니다(켠 사람의 위임 · 한도 그대로). 웹훅(API-9) ·
+>    활동 · 담당 알림 · 고유 ID 는 보통 행과 같다.
+> ⑦ **누구로 — 정한 사람 · 셋째 발급자를 만들지 않는다**(A9). 발급자는 그대로 `resolveDelegatedContext(workspaceId, automationId)` 하나다 — 반복마다
+>    **닻** `automation(kind='template_repeat', host_page_id = 템플릿, created_by = 정한 사람)` 을 두고 `template_repeat.id` = 닻의 id(AF-2 가 속성의
+>    설정과 닻을 나눈 것과 같다). 발급자의 입력을 반복 id 로 넓히지 않은 까닭: 발급자에 질의 모양이 둘이 되고 `delegation.automationId` 를 읽는 모든
+>    곳이 새 열쇠를 알아야 한다 — 닻이면 발급자가 한 줄도 바뀌지 않는다(`delegation.kind = 'template_repeat'` · AI 게이트는 이 종류에 AI 를 열지
+>    않는다). 복합 FK 가 "반복의 줄은 반복의 닻만 가리킨다" 를 지킨다(다른 automation 의 만든 사람으로 돌 수 없다). 닻은 "누구로" 만 든다 — 늘
+>    켜져 있고 꺼진 까닭이 없다(`ck_automation_template_repeat_anchor`) · 멈춤은 `paused_reason` 한 곳. **다시 정하면 정한 사람이 그 사람이다**(AF-2
+>    *"다시 저장하는 것이 내 이름으로 다시 켜기"*) · 멈춤이 풀린다. 만든 행의 `created_by` = 정한 사람 · 셀의 `filled_by` = `automation`(사람이
+>    채우지 않았다 — ⓒ 와 같다) · 활동의 행위자도 정한 사람.
+> ⑧ **실행할 때 다시 본다 · 멈춤** — 정한 사람이 **지금** 지워지지 않은 활성 멤버인가(발급자) · 그 표에 **행을 만들 수 있나**(`create_child` —
+>    `createRowFromTemplate` 이 묻는 것 · 저장할 때의 권한을 쓰면 권한 상승 경로다). 아니면 만들지 않고 **멈춘다**(`creator_left` · `no_permission` —
+>    조용히 실패하지 않는다). 템플릿이 더는 템플릿이 아니거나 복제가 거부되면(복제 상한 · 깊이 · 값) `template_broken`(만든 것은 되돌린다).
+>    템플릿 · 데이터 소스 · 데이터베이스가 **휴지통**이면 그 회차를 **건너뛰고** 다음 회차로(멈추지 않는다 — 되살리면 이어진다 · 놓친 것은 메우지
+>    않는다 · AF-4 의 휴지통과 같다). **영구히 지워지면** 닻 · 반복이 CASCADE 로 함께 사라진다(그래서 `template_gone` · `database_gone` 같은 까닭이
+>    없다 — 08 *"원본 템플릿이 삭제됨 → 반복 중지"*). 멈춘 반복은 고르지 않는다 · 다시 정하면(PUT) 풀린다. **알림은 RP-3** — 멈춤이 생기는 길은
+>    `pauseRepeat` 하나다(08 *"반복 비활성화 + 사용자 알림"*). 이미 만든 페이지는 템플릿과 링크되지 않는다(F-08-02) — 반복을 꺼도 남는다.
+> ⑨ **API**(세션 라우트 — 화면은 RP-2): `GET | PUT | DELETE /api/workspaces/{ws}/templates/{id}/repeat`. 읽기 = 그 표를 볼 수 있는 사람(템플릿
+>    목록과 같다) · 정하기 · 끄기 = `edit_structure`(템플릿 만들기 · 버리기와 같다 — 모두의 표에 행이 저절로 생기게 하는 일 · 잠긴 표는 409) + 정하기는
+>    `create_child`(회차가 하는 일 · 레벨은 전순서가 아니므로 따로). **로그인 세션만** — 개인 토큰 · 위임은 403(사람이 없는 동안 그 사람으로 도는
+>    일을 사람 없는 경로가 걸지 않는다 · 공개 API 에 이 길은 없다). 게스트를 따로 막지 않는다(레벨이 정한다 · 떠나면 멈춘다). 응답은 규칙 · 다음
+>    회차 · 마지막 회차와 페이지 · 멈춘 까닭 · 정한 사람 · **다음 회차 셋**(UTC 순간 + 그 시간대의 날 · 시각 — RP-2 가 "매주 월요일 오전 9:00 ·
+>    다음: …" 을 그린다 · 스키마를 바꾸지 않고). 틀린 규칙 400 · 못 보면 404 · 못 하면 403 · 상한 409. 끄기는 없어도 성공.
+> ⑩ **동적 값 · 상한 · 복제** — 템플릿에는 **동적 값이 없다**("오늘" · "지금" · "나" — 셀은 저장된 값을 그대로 복사한다 · `template.ts`). 그래서
+>    회차의 날을 칸에 찍지 않는다(노션도 적지 않았다 — 08 [확인필요]). 동적 값이 생기면 **회차의 순간이 그 판의 "지금"** 이다(몇 분 늦게 돈 판도
+>    회차의 날을 찍는다). `created_time` 은 실제로 만든 때다. 요금제 문은 없다(노션이 적지 않았다) · **워크스페이스마다 반복 200개**(워커 한 판을
+>    묶는다 · 멈춘 것도 센다 · 템플릿은 표마다 100개). 데이터베이스 복제(D-1)는 반복을 옮기지 않는다(사본에서 같은 때에 페이지가 둘 서는 것은
+>    놀랍다 — 사본에서 다시 정한다). 중첩 템플릿이 아직 없으므로 노션의 *"매일 반복 템플릿 안에 템플릿 중첩 불가"* 는 그것이 생길 때 건다.
+
 **[보강] 종속 관계(dependency) — 같은 표의 relation 짝 · `role='dependency'` · 순환 없음 · 날짜는 옮기지 않는다** ⟨DB 심화 2b-3조각 · F-03-18 / 마이그레이션 0052⟩
 
 하위 항목(위 [보강])과 같은 모양이다 — 다른 것만 적는다.
@@ -7459,7 +7538,7 @@ CREATE INDEX ON link_edge (source_page_id);                           -- 투영�
 ```sql
 CREATE TABLE automation (
   id uuid PRIMARY KEY, workspace_id uuid NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('button_block','button_property','db_automation','ai_autofill')),  -- ai_autofill: [보강 AF-0] [AF-2] · 0165
+  kind text NOT NULL CHECK (kind IN ('button_block','button_property','db_automation','ai_autofill','template_repeat')),  -- ai_autofill: [보강 AF-0] [AF-2] · 0165 · template_repeat: §3.5 [보강 RP-0] ⑦ · 0175
   host_id uuid NOT NULL,                       -- block.id | property.id | database.id (다형)
   name text, label text NULL, style jsonb NULL,
   trigger_mode text NOT NULL DEFAULT 'any' CHECK (trigger_mode IN ('any','all')),
@@ -7739,6 +7818,10 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > 한 줄**인 소비자다(키 `ai_autofill_schedule:<속성 id>` · CHECK 이 키 · `payload.propertyId` 를 요구한다). run_at = 다음 예약 시각 · 끝나면
 > 그다음 시각으로 다시(놓친 예약은 하나로 접힌다). 일을 넣는 쪽(설정 저장 — 행 쓰기와 같은 트랜잭션 모듈)이 처리기 전부를 끌어오지 않게
 > 넣기는 가벼운 반쪽 `jobs/enqueue.ts` 로 뗐다(`scheduler.ts` 가 다시 내보낸다).
+>
+> **열네 번째 소비자 — 반복 템플릿(F-08-04 · `template_repeat_dispatch`)**: §3.5 [보강 RP-0] ③ ~ ⑤(마이그레이션 0175 · 열세 번째는 FI-4 의
+> `ai_chat_file_gc`) — 다음 회차가 지난 반복마다 정한 사람의 위임으로 행 하나 · 다음 회차를 지금 뒤로(놓친 회차는 하나로). 1분마다 · 남았으면 곧바로.
+> 반복마다 일을 두지 않는다(AF-4 와 다르다) — 고르는 것은 `template_repeat.next_run_at` 의 부분 인덱스다.
 
 **[보강] 자동화 엔진 · 버튼 속성** ⟨자동화 5a · F-08-07 · F-03-15(= 08 F-08-08) / 마이그레이션 0078⟩
 
@@ -7941,8 +8024,8 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 >    감시하는 속성의 **창 전 값**(`before`)을 붙들고 창 안의 일은 그것을 덮지 않는다(가장 이른 값이 남는다). 창이 끝나면 그 속성의 지금
 >    값과 비교해 **바뀌었고**(셀이 없는 것과 빈 값의 셀은 같다) 조건이 지금 값에 맞을 때만 실행한다 — 창 안에서 되돌리면 실행하지 않는다. `page_added` 는 행이 아직
 >    살아 있으면. 창이 끝난 뒤 **워커의 다음 판**에 실행된다 — 판은 5초마다(남았으면 곧바로) · 워커는 다음 일의 시각까지만 쉰다(길어도 `WORKER_INTERVAL_MS`).
-> ⓒ **자동화는 자동화를 깨우지 않는다**(08 F-08-10) — 쓰기는 `origin` 을 싣는다(`user` · `button` · `automation`). `automation` 이 쓴 것은
->    받지 않는다. **버튼이 쓴 것은 받는다**(08 *"버튼 클릭으로 페이지가 생성되면 automation 은 발동한다"*). 셀의 `filled_by` 는 둘 다
+> ⓒ **자동화는 자동화를 깨우지 않는다**(08 F-08-10) — 쓰기는 `origin` 을 싣는다(`user` · `button` · `automation` · `repeat` — 반복 템플릿의
+>    회차 · §3.5 [보강 RP-0] ⑥). `automation` · `repeat` 이 쓴 것은 받지 않는다. **버튼이 쓴 것은 받는다**(08 *"버튼 클릭으로 페이지가 생성되면 automation 은 발동한다"*). 셀의 `filled_by` 는 둘 다
 >    `automation` 이다(누가 채웠나 — 사람이 아니다). DB automation 의 실행은 origin `automation` · depth 1.
 > ⓓ **실행 — 공용 스케줄러의 일 `automation_dispatch`**: 창이 끝난 묶음을 잡아(`dispatching` · 임대 · `FOR UPDATE SKIP LOCKED`) 하나씩 —
 >    위임 컨텍스트를 받는다(못 받으면 automation 을 끈다 — `creator_left`) · automation 이 켜져 있고 행이 살아 있고 템플릿이 아니고
