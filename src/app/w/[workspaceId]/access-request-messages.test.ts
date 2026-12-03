@@ -63,6 +63,7 @@ test('인박스에서 요청을 누르면 공유 패널을 연 채로 · 나머�
   assert.equal(inboxHref('w', 'p', 'access_requested'), '/w/w/p?share=1')
   assert.equal(inboxHref('w', 'p', 'access_granted'), '/w/w/p')
   assert.equal(inboxHref('w', 'p', 'mention'), '/w/w/p')
+  assert.equal(inboxHref('w', 'd', 'template_repeat_paused'), '/w/w/db/d', '반복 멈춤은 표 화면으로')
 })
 
 test('거부 코드마다 할 말 · 모르는 코드는 일반 문구', () => {

@@ -5493,6 +5493,16 @@ try {
                  VALUES ($1, $2, $3, $4, ARRAY[$5::uuid], $6, 'verification:x', now())`
     await client.query(put, [randomUUID(), userId, wsId, pageId, eventId, 'verification_expired'])
     ok('★ 알림 종류 verification_expired — 통과한다')
+    // 0176 — 반복 멈춤 알림 · 활동
+    const repeatEventId = randomUUID()
+    await client.query(
+      `INSERT INTO activity_event (id, workspace_id, page_id, actor_id, type, payload, created_at)
+       VALUES ($1, $2, $3, $4, 'template_repeat.paused', '{}'::jsonb, now())`,
+      [repeatEventId, wsId, pageId, userId],
+    )
+    ok('★ 활동 이벤트 종류 template_repeat.paused — 통과한다(0176)')
+    await client.query(put, [randomUUID(), userId, wsId, pageId, repeatEventId, 'template_repeat_paused'])
+    ok('★ 알림 종류 template_repeat_paused — 통과한다(0176)')
     await mustReject('★ 모르는 알림 종류(0134 뒤에도)', put, [randomUUID(), userId, wsId, pageId, eventId, 'carrier_pigeon'])
     await mustReject('모르는 활동 이벤트 종류(0134 뒤에도)', `INSERT INTO activity_event (id, workspace_id, page_id, actor_id, type, payload, created_at)
        VALUES ($1, $2, $3, $4, 'verification.exploded', '{}'::jsonb, now())`, [randomUUID(), wsId, pageId, userId])
@@ -7795,6 +7805,12 @@ try {
       }
       await client.query(putRepeat, repeat({ last: new Date('2027-01-03T00:00:00Z'), reason: 'no_permission', pausedAt: new Date(), tz: 'Etc/GMT+9', time: 0, start: '2000-01-01' }))
       await client.query(`DELETE FROM template_repeat WHERE id = $1`, [anchor])
+      // 0176 — 잇단 실패로 멈춘 줄(failing) · 실패 수의 기본값 0
+      await client.query(putRepeat, repeat({ reason: 'failing', pausedAt: new Date() }))
+      const failing = (await client.query(`SELECT failure_count FROM template_repeat WHERE id = $1`, [anchor])).rows[0]
+      if (failing?.failure_count !== 0) throw new Error(`failure_count 의 기본값이 0 이 아니다: ${failing?.failure_count}`)
+      await client.query(`UPDATE template_repeat SET failure_count = 5 WHERE id = $1`, [anchor])
+      await client.query(`DELETE FROM template_repeat WHERE id = $1`, [anchor])
       await client.query(`INSERT INTO scheduled_job (id, kind, run_at, dedupe_key) VALUES ($1, 'template_repeat_dispatch', now(), $2)`, [randomUUID(), `probe-${randomUUID()}`])
       ok('★ 반복의 정상 경로 — 네 빈도의 상한 · 멈춤 · 마지막 회차 · 일의 종류 template_repeat_dispatch 가 통과한다(0175)')
     } catch (e) {
@@ -7847,6 +7863,8 @@ try {
       ['마지막 회차가 다음 회차보다 뒤', 'ck_template_repeat_last', 'last_run_at = next_run_at + interval \'1 day\'', []],
       ['모르는 멈춘 까닭', 'ck_template_repeat_paused_reason', `paused_reason = $2, paused_at = now()`, ['gone']],
       ['★ 멈춘 까닭만 있고 시각이 없다', 'ck_template_repeat_paused', 'paused_reason = $2', ['creator_left']],
+      ['★ 잇단 실패 수가 음수(0176)', 'ck_template_repeat_failure_count', 'failure_count = $2', [-1]],
+      ['모르는 멈춘 까닭 failed(0176 뒤에도 — failing 만)', 'ck_template_repeat_paused_reason', `paused_reason = $2, paused_at = now()`, ['failed']],
       ['멈춘 시각만 있고 까닭이 없다', 'ck_template_repeat_paused', 'paused_at = now()', []],
     ]
     for (const [label, constraint, set, params] of cases) {

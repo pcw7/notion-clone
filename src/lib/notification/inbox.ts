@@ -103,6 +103,11 @@ export type InboxItem = {
   /** 제안(SG-4 · `suggestion`) — 수락됐다는 알림이면 `accepted`. 글(`preview`)은 제안 행의 지금 미리보기다. 다른 알림은 null. */
   readonly suggestion: { readonly accepted: boolean } | null
   /**
+   * 반복 템플릿의 멈춤(RP-3 · `template_repeat_paused`) — 멈춘 템플릿의 **지금** 이름과 까닭 코드. 줄의 페이지는 표(데이터베이스)다 — 받는
+   * 사람은 그 표를 볼 수 있는 사람이다(못 보게 되면 이 줄이 빠진다). 다른 알림은 null.
+   */
+  readonly repeatPause: { readonly templateTitle: string; readonly reason: string } | null
+  /**
    * 내가 이 페이지의 알림을 껐는가(NM-2 · 정본 §3.8 [보강 NM-2] ①) — 내 `subscription` 이 `none` 이면 참, 행이 없거나 다른 수준이면 거짓.
    * 같은 질의에서 함께 읽는다(항목마다 따로 묻지 않는다).
    */
@@ -211,7 +216,14 @@ export async function listInboxPage(ctx: SessionContext, options: ListInboxOptio
       .map((e) => e.payload.block_id)
       .filter((id): id is string => typeof id === 'string')
     const blocks = await readBlockTexts(tx, ctx, blockIds)
-    const titles = await readTitles(tx, ctx, groups.map((g) => g.page_id))
+    const titles = await readTitles(tx, ctx, [
+      ...groups.map((g) => g.page_id),
+      // 반복 멈춤 알림이 말하는 템플릿(RP-3) — 줄의 페이지(표)를 볼 수 있는 사람이 보는 템플릿 목록의 이름이다
+      ...groups.flatMap((g) => {
+        const id = g.kind === 'template_repeat_paused' && g.latest_event !== null ? events.get(g.latest_event)?.payload.template_id : undefined
+        return typeof id === 'string' ? [id] : []
+      }),
+    ])
     const propertyNames = await readPropertyNames(
       tx,
       groups
@@ -301,6 +313,14 @@ export async function listInboxPage(ctx: SessionContext, options: ListInboxOptio
               }
             : null,
         suggestion: g.kind === 'suggestion' ? { accepted: event?.type === 'suggestion.accepted' } : null,
+        repeatPause:
+          g.kind === 'template_repeat_paused'
+            ? {
+                templateTitle:
+                  typeof event?.payload.template_id === 'string' ? (titles.get(event.payload.template_id)?.title ?? '') : '',
+                reason: typeof event?.payload.reason === 'string' ? event.payload.reason : '',
+              }
+            : null,
         muted: g.muted,
       }
     })

@@ -45,6 +45,8 @@ export const ACTIVITY_TYPES = [
   'automation.notified',
   // 검증이 만료됐다(VF-3 · 0134) — payload 는 속성 id 하나.
   'verification.expired',
+  // 반복 템플릿이 멈췄다(RP-3 · 0176) — payload 는 템플릿 id · 까닭 코드.
+  'template_repeat.paused',
 ] as const
 export type ActivityType = (typeof ACTIVITY_TYPES)[number]
 

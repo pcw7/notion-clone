@@ -61,8 +61,8 @@ export const MAX_REPEATS_PER_WORKSPACE = REPEAT_WORKSPACE_MAX
 /** 화면이 보여 줄 다음 회차의 수(RP-2 — "다음: …"). */
 export const REPEAT_UPCOMING = 3
 
-/** 멈춘 까닭 — 0175 의 CHECK 과 같다. 다시 정하면 풀린다. */
-export type RepeatPauseReason = 'creator_left' | 'no_permission' | 'template_broken'
+/** 멈춘 까닭 — 0175 · 0176 의 CHECK 과 같다. 다시 정하면 풀린다. */
+export type RepeatPauseReason = 'creator_left' | 'no_permission' | 'template_broken' | 'failing'
 
 export type RepeatOccurrence = { readonly at: Date; readonly date: string; readonly time: string }
 
@@ -205,6 +205,7 @@ export async function setTemplateRepeat(
   templateId: string,
   raw: unknown,
   now: Date = new Date(),
+  hooks: { readonly afterCount?: () => Promise<void> } = {},
 ): Promise<TemplateResult<TemplateRepeatView>> {
   if (!isLoginSession(ctx)) return fail('forbidden')
   return withCommandTransaction(async (tx) => {
@@ -215,11 +216,15 @@ export async function setTemplateRepeat(
     const rule = parseRepeatRule(raw)
     if (rule === null) return fail('invalid_value')
 
+    // 상한 — 세기 전에 워크스페이스마다 줄을 세운다(RP-3). 잠그지 않으면 199개에서 둘이 함께 세고 함께 넣어 201개가 된다(커밋 전의 줄은
+    // 서로 안 보인다). 잠금은 트랜잭션이 끝날 때 풀리고, 기다린 쪽은 앞 쪽이 커밋한 줄을 보고 센다(READ COMMITTED).
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('template-repeat-cap:' || $1, 0))`, [ctx.workspaceId])
     const others = await tx.queryOne<{ n: number }>(
       `SELECT count(*)::int AS n FROM automation WHERE workspace_id = $1 AND kind = 'template_repeat' AND host_page_id <> $2`,
       [ctx.workspaceId, templateId],
     )
     if (others.n >= MAX_REPEATS_PER_WORKSPACE) return fail('too_many')
+    await hooks.afterCount?.() // 시험 전용 — 센 뒤 · 넣기 전에 붙든다(상한 잠금이 없으면 둘이 함께 여기에 선다)
 
     // 닻 — 템플릿마다 하나 · 다시 정하면 정한 사람이 이 사람이다
     const anchor = await tx.queryOne<{ id: string }>(
@@ -239,7 +244,7 @@ export async function setTemplateRepeat(
        ON CONFLICT (id) DO UPDATE
          SET frequency = EXCLUDED.frequency, every_n = EXCLUDED.every_n, start_date = EXCLUDED.start_date,
              time_of_day = EXCLUDED.time_of_day, time_zone = EXCLUDED.time_zone, next_run_at = EXCLUDED.next_run_at,
-             paused_reason = NULL, paused_at = NULL, updated_at = now()`,
+             paused_reason = NULL, paused_at = NULL, failure_count = 0, updated_at = now()`,
       [anchor.id, rule.frequency, rule.interval, rule.startDate, minutesOfTime(rule.time), rule.timeZone, nextOccurrence(rule, from)],
     )
     const view = await readView(tx, templateId, now)

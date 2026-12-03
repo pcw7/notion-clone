@@ -80,6 +80,7 @@ test('멈춘 까닭 — 셋 모두 사람의 말 · "다시 정하면 이어집�
   assert.equal(repeatPausedText('creator_left'), '멈춤 — 정한 사람이 워크스페이스를 떠났습니다. 다시 정하면 이어집니다.')
   assert.equal(repeatPausedText('no_permission'), '멈춤 — 정한 사람에게 이 표에 행을 만들 권한이 없습니다. 다시 정하면 이어집니다.')
   assert.equal(repeatPausedText('template_broken'), '멈춤 — 템플릿을 복제할 수 없습니다. 다시 정하면 이어집니다.')
+  assert.equal(repeatPausedText('failing'), '멈춤 — 여러 번 연달아 실패했습니다. 다시 정하면 이어집니다.')
   assert.ok(repeatPausedText('template_broken').includes(REPEAT_RESUME_HINT))
 })
 

@@ -8,7 +8,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { assignmentInboxLine, automationInboxLabel, automationInboxLine, reminderInboxLine, suggestionInboxLine } from './inbox-messages.ts'
+import { assignmentInboxLine, automationInboxLabel, automationInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine } from './inbox-messages.ts'
+
+test('⑤ 반복 멈춤(RP-3) — 아니면 null · 표 · 템플릿 · 까닭 · 이어지는 법 · 이름이 없으면 "템플릿" · 모르는 까닭은 까닭 없이', () => {
+  assert.equal(repeatPauseInboxLine(null, '할 일'), null)
+  assert.equal(
+    repeatPauseInboxLine({ templateTitle: '주간 회의', reason: 'failing' }, '할 일'),
+    '할 일 · "주간 회의" 템플릿의 반복이 멈췄습니다 — 여러 번 연달아 실패했습니다. 다시 정하면 이어집니다.',
+  )
+  assert.equal(
+    repeatPauseInboxLine({ templateTitle: '', reason: 'creator_left' }, ''),
+    '템플릿의 반복이 멈췄습니다 — 정한 사람이 워크스페이스를 떠났습니다. 다시 정하면 이어집니다.',
+  )
+  assert.equal(repeatPauseInboxLine({ templateTitle: '주간 회의', reason: 'new_reason' }, ''), '"주간 회의" 템플릿의 반복이 멈췄습니다. 다시 정하면 이어집니다.')
+})
 
 test('④ 제안(SG-4) — 아니면 null · 새 제안은 미리보기와 함께 · 수락은 수락했다고', () => {
   assert.equal(suggestionInboxLine(null, '글'), null)

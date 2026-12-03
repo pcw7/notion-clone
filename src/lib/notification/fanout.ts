@@ -57,6 +57,8 @@ export const NOTIFICATION_KINDS = [
   'automation',
   // 검증 만료(VF-3 · 0134) — 소유자(비었으면 검증한 사람)에게 한 번.
   'verification_expired',
+  // 반복 템플릿이 멈췄다(RP-3 · 0176) — 정한 사람(떠났으면 표의 구조를 고칠 수 있는 사람)에게 멈출 때마다 한 번.
+  'template_repeat_paused',
 ] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 

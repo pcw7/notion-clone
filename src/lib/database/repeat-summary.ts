@@ -99,6 +99,7 @@ export const REPEAT_PAUSE_TEXT: Readonly<Record<RepeatPauseReason, string>> = {
   creator_left: '정한 사람이 워크스페이스를 떠났습니다',
   no_permission: '정한 사람에게 이 표에 행을 만들 권한이 없습니다',
   template_broken: '템플릿을 복제할 수 없습니다',
+  failing: '여러 번 연달아 실패했습니다',
 }
 
 export const REPEAT_RESUME_HINT = '다시 정하면 이어집니다'

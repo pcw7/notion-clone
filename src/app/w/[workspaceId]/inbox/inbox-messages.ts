@@ -5,6 +5,8 @@
  * 복제하지 않는다). 속성이 없어졌으면 "리마인더"만. [보강] 담당 알림 ⑤ — 같은 태도로 회원님을 넣은 사람 속성의 지금 이름.
  */
 
+import { REPEAT_PAUSE_TEXT, REPEAT_RESUME_HINT } from '../../../../lib/database/repeat-summary.ts'
+
 /** 리마인더 알림의 한 줄. 리마인더가 아니면(서버가 null 을 준다) null. */
 export function reminderInboxLine(reminder: { readonly propertyName: string | null } | null): string | null {
   if (reminder === null) return null
@@ -38,6 +40,18 @@ export function suggestionInboxLine(suggestion: { readonly accepted: boolean } |
   if (suggestion === null) return null
   if (suggestion.accepted) return '제안을 수락했습니다.'
   return preview === null || preview === '' ? '제안했습니다.' : `제안했습니다: ${preview}`
+}
+
+/**
+ * 반복 템플릿 멈춤 알림의 글(RP-3) — "'주간 회의' 템플릿의 반복이 멈췄습니다 — 정한 사람이 워크스페이스를 떠났습니다. 다시 정하면 이어집니다."
+ * 템플릿 이름이 비었으면(지워졌다) "템플릿". 표의 이름은 줄 머리의 링크가 보인다. 알림이 아니면 null.
+ */
+export function repeatPauseInboxLine(pause: { readonly templateTitle: string; readonly reason: string } | null, databaseTitle: string): string | null {
+  if (pause === null) return null
+  const name = pause.templateTitle === '' ? '템플릿' : `"${pause.templateTitle}" 템플릿`
+  const why = (REPEAT_PAUSE_TEXT as Readonly<Record<string, string>>)[pause.reason]
+  const where = databaseTitle === '' ? '' : `${databaseTitle} · `
+  return `${where}${name}의 반복이 멈췄습니다${why === undefined ? '' : ` — ${why}`}. ${REPEAT_RESUME_HINT}.`
 }
 
 /** 검증 만료 알림의 글(VF-3) — 행 제목은 줄 머리의 링크가 보인다. */

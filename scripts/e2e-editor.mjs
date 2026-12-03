@@ -45245,6 +45245,24 @@ async function main() {
           resumed && pausedGone && resumedRow !== null && resumedRow.paused_reason === null,
           JSON.stringify({ resumed, pausedGone, resumedRow }))
 
+        // ⑤-2 (RP-3) 멈추면 정한 사람의 인박스에 한 줄 — 템플릿 이름 · 까닭(failing) · 표로 가는 링크. 멈춤은 워커가 하는 일이라 같은 함수로 멈추고
+        // 보고 나면 풀어 둔다(아래 "끄기"가 이어진다)
+        const { pauseRepeatIn } = await import(lib('database/template-repeat-run.ts'))
+        const { withTransaction } = await import(lib('db/tx.ts'))
+        const repeatId = (await dbQuery(`SELECT id FROM automation WHERE kind = 'template_repeat' AND host_page_id = $1`, [T]))[0].id
+        const pausedNow = await withTransaction((tx) => pauseRepeatIn(tx, repeatId, 'failing', new Date()))
+        await send('Page.navigate', { url: `${BASE}/w/${ws}/inbox` })
+        const inboxShown = await waitFor(`!!document.querySelector('[data-testid="inbox-item"]')`, 15000)
+        const inboxItem = await evaluate(`(() => { const li = [...document.querySelectorAll('[data-testid="inbox-item"]')].find((x) => x.textContent.includes('반복'))
+          return li ? { text: li.textContent, href: li.querySelector('a')?.getAttribute('href') ?? null } : null })()`)
+        await dbQuery(`UPDATE template_repeat SET paused_reason = NULL, paused_at = NULL WHERE id = $1`, [repeatId])
+        check('★ 멈추면 정한 사람의 인박스에 한 줄 — 템플릿 이름 · 까닭("여러 번 연달아 실패했습니다") · 표로 가는 링크',
+          pausedNow && inboxShown && inboxItem !== null && inboxItem.text.includes('"주간 회의" 템플릿') && inboxItem.text.includes('여러 번 연달아 실패했습니다')
+            && inboxItem.href === `/w/${ws}/db/${db.id}`,
+          JSON.stringify({ pausedNow, inboxShown, inboxItem, expected: `/w/${ws}/db/${db.id}` }))
+        await openDb()
+        await openList()
+
         await openEditor()
         await clickSelector('[data-testid="db-template-repeat-off"]')
         const offShown = await waitFor(`!document.querySelector(${JSON.stringify(EDITOR)}) && !!document.querySelector(${JSON.stringify(ROW('[data-testid="db-new-template"]'))})
