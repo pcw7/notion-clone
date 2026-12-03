@@ -129,5 +129,6 @@ export function accessInboxLine(
 
 /** 인박스에서 그 줄을 누르면 갈 곳 — 요청은 공유 패널을 연 채로(`?share=1`), 나머지는 페이지. */
 export function inboxHref(workspaceId: string, pageId: string, kind: string): string {
+  if (kind === 'template_repeat_paused') return `/w/${workspaceId}/db/${pageId}` // 반복 멈춤(RP-3) — 줄의 페이지는 표다
   return kind === 'access_requested' ? `/w/${workspaceId}/${pageId}?share=1` : `/w/${workspaceId}/${pageId}`
 }

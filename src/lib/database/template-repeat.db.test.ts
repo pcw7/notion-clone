@@ -40,7 +40,8 @@ import { addProperty, getSchema } from './property.ts'
 import { createRow, updateCells } from './row.ts'
 import { createTemplate, deleteTemplate, listTemplates } from './template.ts'
 import { MAX_REPEATS_PER_WORKSPACE, deleteTemplateRepeat, getTemplateRepeat, setTemplateRepeat } from './template-repeat.ts'
-import { runTemplateRepeat, runTemplateRepeats } from './template-repeat-run.ts'
+import { listInbox } from '../notification/inbox.ts'
+import { pauseRepeatIn, runTemplateRepeat, runTemplateRepeats } from './template-repeat-run.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 let skipReason = ''
@@ -419,5 +420,197 @@ describe('반복 템플릿 (RP-1)', () => {
     assert.deepEqual((await repeatsOf(s.owner))[s.template], { rule: DAILY, pausedReason: null })
     okr(await deleteTemplateRepeat(s.owner.ctx, s.template))
     assert.deepEqual(await repeatsOf(s.owner), { [s.template]: null, [plain]: null })
+  })
+})
+
+/** 이 워크스페이스의 반복 멈춤 알림 — 받는 사람 · 표 · 묶음 열쇠. */
+const pauseNotices = (s: Setup) =>
+  query<{ recipient_id: string; page_id: string; group_key: string }>(
+    `SELECT recipient_id, page_id, group_key FROM notification WHERE workspace_id = $1 AND kind = 'template_repeat_paused' ORDER BY created_at, recipient_id`,
+    [s.ws],
+  )
+const failuresOf = async (templateId: string) =>
+  (
+    await query<{ failure_count: number; next_run_at: Date; paused_reason: string | null }>(
+      `SELECT r.failure_count, r.next_run_at, r.paused_reason
+         FROM automation a JOIN template_repeat r ON r.id = a.id WHERE a.kind = 'template_repeat' AND a.host_page_id = $1`,
+      [templateId],
+    )
+  )[0]!
+const boom = async (): Promise<never> => {
+  throw new Error('시험용 실패')
+}
+const tickFailing = (s: Setup, now: string) => runTemplateRepeats(at(now), { workspaces: [s.ws], run: boom })
+
+describe('반복 템플릿의 끝 처리 (RP-3)', () => {
+  test('★ ① 멈추면 한 번 알린다 — 정한 사람 · 떠났으면 표의 구조를 고칠 수 있는 사람 · 인박스에 템플릿 · 까닭 · 표', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    // template_broken — 정한 사람이 아직 표를 볼 수 있다: 그 사람에게만
+    {
+      const s = await setup()
+      const alice = await member(s, '정한 사람')
+      unwrap(await setTemplateRepeat(alice.ctx, s.template, DAILY))
+      await query(`UPDATE page SET is_template = false WHERE id = $1`, [s.template])
+      assert.equal((await tick(s, '2027-01-04T00:01:00Z')).paused, 1)
+      assert.equal((await repeatOf(s.template))?.paused_reason, 'template_broken')
+      assert.deepEqual(
+        (await pauseNotices(s)).map((n) => [n.recipient_id, n.page_id]),
+        [[alice.userId, s.db]],
+        '★ 정한 사람에게만 · 표로',
+      )
+      // 인박스 — 템플릿의 지금 이름 · 까닭 코드 · 줄의 페이지는 표
+      await query(`UPDATE page SET is_template = true WHERE id = $1`, [s.template])
+      const item = (await listInbox(alice.ctx)).find((i) => i.kind === 'template_repeat_paused')
+      assert.ok(item, '정한 사람의 인박스에 선다')
+      assert.deepEqual([item.pageId, item.repeatPause], [s.db, { templateTitle: '주간 회의', reason: 'template_broken' }])
+      assert.equal((await listInbox(s.owner.ctx)).some((i) => i.kind === 'template_repeat_paused'), false, '정한 사람이 아닌 소유자에게는 없다')
+    }
+    // creator_left — 정한 사람이 떠났다: 표의 구조를 고칠 수 있는 사람(소유자)에게
+    {
+      const s = await setup()
+      const alice = await member(s, '떠날 사람')
+      unwrap(await setTemplateRepeat(alice.ctx, s.template, DAILY))
+      await query(`UPDATE workspace_member SET status = 'removed' WHERE user_id = $1 AND workspace_id = $2`, [alice.userId, s.ws])
+      assert.equal((await tick(s, '2027-01-04T00:01:00Z')).paused, 1)
+      assert.deepEqual((await pauseNotices(s)).map((n) => [n.recipient_id, n.page_id]), [[s.owner.userId, s.db]], '★ 떠난 사람이 아니라 소유자에게')
+      const item = (await listInbox(s.owner.ctx)).find((i) => i.kind === 'template_repeat_paused')
+      assert.deepEqual(item?.repeatPause, { templateTitle: '주간 회의', reason: 'creator_left' })
+    }
+    // no_permission — 정한 사람이 표를 못 보게 됐다: 볼 수 없는 사람에게 템플릿 이름을 보내지 않는다 · 고칠 수 있는 사람에게
+    {
+      const s = await setup()
+      await closeToEveryone(s)
+      const alice = await member(s, '권한을 잃을 사람')
+      const bob = await member(s, '다른 관리자')
+      unwrap(await setTemplateRepeat(alice.ctx, s.template, DAILY))
+      okr(await revokeAccess(s.owner.ctx, s.db, { type: 'user', id: alice.userId }))
+      assert.equal((await tick(s, '2027-01-04T00:01:00Z')).paused, 1)
+      assert.equal((await repeatOf(s.template))?.paused_reason, 'no_permission')
+      const got = (await pauseNotices(s)).map((n) => n.recipient_id).sort()
+      assert.deepEqual(got, [s.owner.userId, bob.userId].sort(), '★ 표를 고칠 수 있는 사람 — 정한 사람은 못 본다')
+    }
+  })
+
+  test('★ ② 한 번만 — 이미 멈춘 반복을 다시 멈춰도 알림은 그대로 · 다시 정해 풀린 뒤 또 멈추면 다시 알린다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const s = await setup()
+    unwrap(await setTemplateRepeat(s.owner.ctx, s.template, DAILY))
+    const id = (await repeatOf(s.template))!.id
+    const pauseAt = (reason: 'no_permission' | 'failing', now: string) => withTransaction((tx) => pauseRepeatIn(tx, id, reason, at(now)))
+
+    assert.equal(await pauseAt('no_permission', '2027-01-04T00:01:00Z'), true)
+    assert.equal(await pauseAt('no_permission', '2027-01-04T00:02:00Z'), false, '이미 멈췄다')
+    assert.equal(await pauseAt('failing', '2027-01-04T00:03:00Z'), false, '다른 까닭으로도 다시 멈추지 않는다')
+    assert.equal((await pauseNotices(s)).length, 1, '★ 멈춤 하나에 알림 하나')
+    assert.equal((await repeatOf(s.template))?.paused_reason, 'no_permission', '처음 까닭이 남는다')
+    // 멈춘 반복은 워커가 고르지 않는다 — 알림이 늘지 않는다
+    assert.equal((await tick(s, '2027-01-09T00:00:00Z')).paused, 0)
+    assert.equal((await pauseNotices(s)).length, 1)
+
+    // 다시 정하면(PUT) 풀리고, 또 멈추면 새 멈춤이라 다시 알린다
+    unwrap(await setTemplateRepeat(s.owner.ctx, s.template, DAILY, at('2027-01-09T00:10:00Z')))
+    assert.equal(await pauseAt('failing', '2027-01-09T00:20:00Z'), true)
+    const notices = await pauseNotices(s)
+    assert.equal(notices.length, 2)
+    assert.notEqual(notices[0]!.group_key, notices[1]!.group_key, '멈춤마다 다른 줄')
+  })
+
+  test('★ ③ 던지는 회차는 물린다(1 · 5 · 30분 · 2시간) · 다섯 번째에 failing 으로 멈추고 알린다 · 그 전에는 알리지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const s = await setup()
+    unwrap(await setTemplateRepeat(s.owner.ctx, s.template, DAILY))
+    const steps: readonly [string, number, string][] = [
+      // [그 판의 지금, 그 뒤 실패 수, 그 뒤 다음 시도]
+      ['2027-01-04T00:01:00Z', 1, '2027-01-04T00:02:00.000Z'],
+      ['2027-01-04T00:02:00Z', 2, '2027-01-04T00:07:00.000Z'],
+      ['2027-01-04T00:07:00Z', 3, '2027-01-04T00:37:00.000Z'],
+      ['2027-01-04T00:37:00Z', 4, '2027-01-04T02:37:00.000Z'],
+    ]
+    for (const [now, count, nextAt] of steps) {
+      const outcome = await tickFailing(s, now)
+      assert.equal(outcome.failed, 1, now)
+      const row = await failuresOf(s.template)
+      assert.deepEqual([row.failure_count, iso(row.next_run_at), row.paused_reason], [count, nextAt, null], `${now} — 실패는 롤백과 상관없이 남는다`)
+      // 물린 동안 앞당겨 돌면 고르지 않는다
+      assert.equal((await tickFailing(s, new Date(at(now).getTime() + 30_000).toISOString())).failed, 0, '★ 물린 동안은 고르지 않는다')
+      assert.equal((await pauseNotices(s)).length, 0, '멈추기 전에는 알리지 않는다')
+    }
+    // 다섯째 — 멈춘다
+    const last = await tickFailing(s, '2027-01-04T02:37:00Z')
+    assert.deepEqual([last.failed, last.paused], [1, 1])
+    const row = await failuresOf(s.template)
+    assert.deepEqual([row.failure_count, row.paused_reason], [5, 'failing'])
+    assert.deepEqual((await pauseNotices(s)).map((n) => n.recipient_id), [s.owner.userId], '★ 정한 사람에게 한 번')
+    assert.equal((await tickFailing(s, '2027-01-05T00:00:00Z')).failed, 0, '멈춘 반복은 고르지 않는다')
+    assert.equal((await pauseNotices(s)).length, 1)
+    assert.equal(unwrap(await getTemplateRepeat(s.owner.ctx, s.template))?.pausedReason, 'failing')
+
+    // 다시 정하면 풀리고 실패 수가 0 으로 돌아온다
+    unwrap(await setTemplateRepeat(s.owner.ctx, s.template, DAILY, at('2027-01-05T00:00:00Z')))
+    const resumed = await failuresOf(s.template)
+    assert.deepEqual([resumed.failure_count, resumed.paused_reason], [0, null])
+  })
+
+  test('★ ④ 성공하면 실패 수가 0 으로 — 연달아가 아니면 멈추지 않는다 · 건너뛰어도 0', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const s = await setup()
+    unwrap(await setTemplateRepeat(s.owner.ctx, s.template, DAILY))
+    await tickFailing(s, '2027-01-04T00:01:00Z')
+    await tickFailing(s, '2027-01-04T00:02:00Z')
+    assert.equal((await failuresOf(s.template)).failure_count, 2)
+    // 물림이 풀린 뒤 진짜 회차 — 만들고 0
+    assert.equal((await tick(s, '2027-01-04T00:07:00Z')).created, 1)
+    const row = await failuresOf(s.template)
+    assert.deepEqual([row.failure_count, row.paused_reason, iso(row.next_run_at)], [0, null, '2027-01-05T00:00:00.000Z'])
+    assert.equal((await rowsOf(s)).length, 1)
+    // 휴지통이라 건너뛴 회차도 0
+    await tickFailing(s, '2027-01-05T00:01:00Z')
+    assert.equal((await failuresOf(s.template)).failure_count, 1)
+    okr(await deleteTemplate(s.owner.ctx, s.template))
+    assert.equal((await tick(s, '2027-01-05T00:02:00Z')).skipped, 1)
+    assert.equal((await failuresOf(s.template)).failure_count, 0)
+    assert.equal((await pauseNotices(s)).length, 0)
+  })
+
+  test('★ ⑤ 상한 경합 — 199개에서 둘이 동시에 정하면 하나만(409) · 잠금을 센 뒤에도 붙든다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const s = await setup()
+    const [one, two] = [s.template, unwrap(await createTemplate(s.owner.ctx, s.ds, { title: '두 번째' })).id]
+    await withTransaction(async (tx) => {
+      const container = await tx.queryOne<{ ancestor_path: string[]; perm_scope_id: string }>(`SELECT ancestor_path, perm_scope_id FROM block WHERE id = $1`, [s.db])
+      const made = await tx.query<{ id: string }>(
+        `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, order_key, ancestor_path, perm_scope_id, properties, format, created_at, last_edited_at)
+         SELECT gen_random_uuid(), $1, 'page', 'data_source', $2, 'z' || lpad(g::text, 4, '0'), $3::uuid[], $4, '{}'::jsonb, '{}'::jsonb, now(), now()
+           FROM generate_series(1, $5::int) g
+         RETURNING id`,
+        [s.ws, s.ds, [...container.ancestor_path, s.db], container.perm_scope_id, MAX_REPEATS_PER_WORKSPACE - 1],
+      )
+      const ids = made.map((m) => m.id)
+      await tx.query(`INSERT INTO page (id, data_source_id, is_template) SELECT unnest($1::uuid[]), $2, true`, [ids, s.ds])
+      await tx.query(
+        `INSERT INTO automation (id, workspace_id, kind, host_page_id, created_by)
+         SELECT gen_random_uuid(), $1, 'template_repeat', unnest($2::uuid[]), $3`,
+        [s.ws, ids, s.owner.userId],
+      )
+    })
+    // 센 뒤 · 넣기 전에 둘이 함께 서게 붙든다 — 잠금이 있으면 둘째가 들어오지 못해 첫째가 시간 초과로 나간다(결정적 · 1.5초)
+    let arrived = 0
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const hold = async () => {
+      arrived += 1
+      if (arrived === 2) release()
+      await Promise.race([gate, new Promise((resolve) => setTimeout(resolve, 1500))])
+    }
+    const results = await Promise.all([
+      setTemplateRepeat(s.owner.ctx, one, DAILY, new Date(), { afterCount: hold }),
+      setTemplateRepeat(s.owner.ctx, two, DAILY, new Date(), { afterCount: hold }),
+    ])
+    assert.deepEqual(results.map((r) => r.ok).sort(), [false, true], '★ 하나만 정해진다')
+    const refused = results.find((r) => !r.ok)
+    assert.deepEqual(refused, { ok: false, reason: 'too_many' })
+    if (refused && !refused.ok) assert.equal(templateFailureStatus(refused.reason), 409)
+    const total = await query<{ n: number }>(`SELECT count(*)::int AS n FROM automation WHERE workspace_id = $1 AND kind = 'template_repeat'`, [s.ws])
+    assert.equal(total[0]!.n, MAX_REPEATS_PER_WORKSPACE, '★ 200 을 넘지 않는다')
   })
 })

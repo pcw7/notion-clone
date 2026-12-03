@@ -3961,7 +3961,8 @@ D-2 · D-3 이 더한다.
 >   next_run_at   timestamptz NOT NULL,           -- 다음 회차
 >   last_run_at   timestamptz NULL,               -- 마지막으로 페이지를 만든 회차 — 늘 < next_run_at (ck_template_repeat_last)
 >   last_page_id  uuid NULL REFERENCES block(id) ON DELETE SET NULL,
->   paused_reason text NULL CHECK (paused_reason IN ('creator_left','no_permission','template_broken')),
+>   paused_reason text NULL CHECK (paused_reason IN ('creator_left','no_permission','template_broken','failing')),  -- failing: 0176 · ⑪
+>   failure_count int NOT NULL DEFAULT 0 CHECK (failure_count >= 0),   -- 잇단 실패 · 0176 · ⑪
 >   paused_at     timestamptz NULL,               -- 까닭과 함께 (ck_template_repeat_paused)
 >   created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
 > );
@@ -4006,8 +4007,8 @@ D-2 · D-3 이 더한다.
 >    조용히 실패하지 않는다). 템플릿이 더는 템플릿이 아니거나 복제가 거부되면(복제 상한 · 깊이 · 값) `template_broken`(만든 것은 되돌린다).
 >    템플릿 · 데이터 소스 · 데이터베이스가 **휴지통**이면 그 회차를 **건너뛰고** 다음 회차로(멈추지 않는다 — 되살리면 이어진다 · 놓친 것은 메우지
 >    않는다 · AF-4 의 휴지통과 같다). **영구히 지워지면** 닻 · 반복이 CASCADE 로 함께 사라진다(그래서 `template_gone` · `database_gone` 같은 까닭이
->    없다 — 08 *"원본 템플릿이 삭제됨 → 반복 중지"*). 멈춘 반복은 고르지 않는다 · 다시 정하면(PUT) 풀린다. **알림은 RP-3** — 멈춤이 생기는 길은
->    `pauseRepeat` 하나다(08 *"반복 비활성화 + 사용자 알림"*). 이미 만든 페이지는 템플릿과 링크되지 않는다(F-08-02) — 반복을 꺼도 남는다.
+>    없다 — 08 *"원본 템플릿이 삭제됨 → 반복 중지"*). 멈춘 반복은 고르지 않는다 · 다시 정하면(PUT) 풀린다. **알림은 ⑪(RP-3)** — 멈춤이 생기는 길은
+>    `pauseRepeatIn` 하나다(08 *"반복 비활성화 + 사용자 알림"*). 까닭은 넷: `creator_left` · `no_permission` · `template_broken` · `failing`(⑪). 이미 만든 페이지는 템플릿과 링크되지 않는다(F-08-02) — 반복을 꺼도 남는다.
 > ⑨ **API**(세션 라우트 — 화면은 RP-2): `GET | PUT | DELETE /api/workspaces/{ws}/templates/{id}/repeat`. 읽기 = 그 표를 볼 수 있는 사람(템플릿
 >    목록과 같다) · 정하기 · 끄기 = `edit_structure`(템플릿 만들기 · 버리기와 같다 — 모두의 표에 행이 저절로 생기게 하는 일 · 잠긴 표는 409) + 정하기는
 >    `create_child`(회차가 하는 일 · 레벨은 전순서가 아니므로 따로). **로그인 세션만** — 개인 토큰 · 위임은 403(사람이 없는 동안 그 사람으로 도는
@@ -4019,6 +4020,23 @@ D-2 · D-3 이 더한다.
 >    회차의 날을 찍는다). `created_time` 은 실제로 만든 때다. 요금제 문은 없다(노션이 적지 않았다) · **워크스페이스마다 반복 200개**(워커 한 판을
 >    묶는다 · 멈춘 것도 센다 · 템플릿은 표마다 100개). 데이터베이스 복제(D-1)는 반복을 옮기지 않는다(사본에서 같은 때에 페이지가 둘 서는 것은
 >    놀랍다 — 사본에서 다시 정한다). 중첩 템플릿이 아직 없으므로 노션의 *"매일 반복 템플릿 안에 템플릿 중첩 불가"* 는 그것이 생길 때 건다.
+> ⑪ **끝 처리 — 멈춤 알림 · 잇단 실패의 물러남 · 상한 잠금**(65번 트랙 RP-3 · 마이그레이션 0176). `template_repeat.failure_count int NOT NULL DEFAULT 0
+>    CHECK (>= 0)` 를 더하고 `paused_reason` 에 `failing`(*여러 번 연달아 실패했습니다*)을 더한다.
+>    **알림** — `notification.kind = 'template_repeat_paused'` · `activity_event.type = 'template_repeat.paused'`(payload = 템플릿 id · 까닭 코드 —
+>    사람이 쓴 글을 복제하지 않는다 · N3). 알림의 `page_id` 는 **표(데이터베이스)** 다 — 인박스의 가시성(표를 볼 수 있는가)이 그대로 걸리고 링크는
+>    `/w/{ws}/db/{표}` 로 간다. 글은 읽을 때 **지금의** 템플릿 이름 · 까닭 문구로 만든다. **받는 사람**: 정한 사람이 지금도 활성 멤버이고 그 표를
+>    **볼 수 있으면**(`membersWith … 'view'`) 그 사람 하나; 아니면(`creator_left` · 표를 못 보게 됐다) 그 표의 템플릿을 고칠 수 있는 활성 멤버
+>    (`membersWith … 'edit_structure'` — 정하기 · 끄기와 같은 권한) **최대 20명 · 소유자 → 멤버십 관리자 → 나머지(user_id 순)**. 20명 상한의 까닭:
+>    모두의 표는 전원이 전체 권한이라 멤버 수만큼 인박스가 덮인다(접근 요청의 알림이 이름 걸린 사람으로 좁히는 것과 같은 결) — 소유자가 늘 앞에 있어
+>    받는 사람이 비지 않는다. 볼 수 없는 사람에게는 템플릿 이름이 가지 않는다. **한 번** — 멈춤은 `UPDATE … WHERE paused_reason IS NULL RETURNING` 으로
+>    **실제로 바꾼 한 번만** 알린다(이미 멈춘 반복을 다시 멈추려 해도 0 · 같은 트랜잭션); 다시 정해서(PUT) 풀린 뒤 또 멈추면 새 멈춤이라 다시 알린다
+>    (묶음 열쇠 `template_repeat_paused:{반복}:{멈춘 시각}`).
+>    **잇단 실패** — 회차가 **예기치 않게 던지면**(검사의 거부 · 건너뜀과 다르다) 그 트랜잭션은 롤백되고, **따로 짧은 트랜잭션**이 `failure_count` 를
+>    올린다(롤백돼도 남는다). 다음 시도를 물린다(`next_run_at = max(현재, 지금 + 1 · 5 · 30분 · 2시간)` — 회차 자체는 규칙에서 다시 구하므로 밀려도
+>    놓치지 않는다) · **다섯 번째 연달은 실패에 `failing` 으로 멈춘다**(위 알림 포함). 성공 · 건너뜀 · 다시 정하기(PUT)에서 0 으로 돌아간다.
+>    (웹훅의 자동 끄기 — `consecutive_failures` 3 — 와 같은 모양이되, 회차는 사람이 곧 보는 일이라 더 참는다.)
+>    **상한 잠금** — 정하기(PUT)는 세기 전에 `pg_advisory_xact_lock(hashtextextended('template-repeat-cap:' || 워크스페이스, 0))` 를 건다(게스트 좌석 ·
+>    API 웹훅 상한과 같은 방식). 잠그지 않으면 199개에서 둘이 함께 세고 함께 넣어 201개가 된다(커밋 전의 줄은 서로 안 보인다).
 
 **[보강] 종속 관계(dependency) — 같은 표의 relation 짝 · `role='dependency'` · 순환 없음 · 날짜는 옮기지 않는다** ⟨DB 심화 2b-3조각 · F-03-18 / 마이그레이션 0052⟩
 
