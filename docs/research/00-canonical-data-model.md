@@ -3397,6 +3397,42 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > 않는다(삼키고 한 줄 로그). 보존 **90일** — 공용 스케줄러 `data_retention` ⑮(`MCP_TOOL_CALL_DAYS`)이 지운다. 기록을 보는 화면은 MC-3.
 > ⑦ **시험** — 순수(`lib/mcp/protocol.test.ts`) · HTTP 수준 DB(`mcp.db.test.ts` — 두 판 · 인증 · 권한 · 제한 · 기록 · 정책). 공식 SDK 클라이언트로 붙는 호환 검사는 devDependency 추가 승인 뒤.
 
+**[보강 MCP-2] MCP 서버 — 쓰기 도구 셋** ⟨67번 트랙 둘째 조각 · MC-2 · 09 F-09-19 · 2026-12-04 · 새 마이그레이션 없음⟩
+
+> MC-1 의 읽기 둘(`search` · `fetch`) 옆에 쓰기 셋을 둔다. 문 · 판 · 인증 · 제한 · 호출 기록은 [보강 MCP-1] 그대로다(쓰기 도구에 따로 요청 상한을 두지 않는다 — 요청 본문 500KB ·
+> 토큰마다 분당 180 이 이미 걸려 있다).
+> ① **쓰기 길은 하나다 — `/v1` 의 쓰기를 그대로 부른다.** 잠금 · 내보내기 정책 · 출처 `api`(`doc_update.origin` · 활동의 행위자는 토큰의 사람) · 행 단위 권한 · 데이터베이스
+> 자동화 깨우기 · 본문 세션을 MCP 쪽에 두 벌 만들지 않는다. 도구는 입력(평평한 값 · Markdown)을 공개 API 의 쓰기 입력으로 **옮기기만** 한다. 고른 길과 이유:
+> `create-pages` → `createApiPageWith`(`POST /v1/pages` 의 몸통을 떼어 `createApiPage` 와 함께 쓴다 — 본문을 `children` JSON 대신 이미 만든 블록으로 받는 자리 하나만 열었다 ·
+> Markdown 블록을 블록 JSON 으로 한 번 더 바꿨다 되돌리는 변환기를 만들지 않으려고), `update-page` 의 속성 · 제목 → `updateApiPage` 그대로 · 본문 델타 → `editPageContent`(`blocks.ts` —
+> 블록 API 의 `editBody` 를 같은 파일에서 부른다: 같은 행 잠금 · 같은 권한(`edit_content`) · 같은 잠금 검사 · 같은 본문 세션 · 출처 `api`), `create-comment` → `createApiComment` 그대로.
+> 공개 API 의 실패 답(404 · 403 · 잠김 400 · 409)은 **모델이 따라 할 영어 문장**으로만 바꾼다(`failureOf`).
+> ② **`create-pages { parent: { page_id } | { data_source_id }, pages: [{ title?, content?, properties? }] }`** — 한 번에 **20개**(넘으면 거부). 본문 `content` 는 Markdown(CommonMark +
+> GFM)을 **가져오기의 변환기 `markdownToDoc`**(`keepTitle: true` — 제목은 `title` 로 따로 받으므로 `# ` 첫 줄도 본문 헤딩이다)로 블록이 되고, 우리 내보내기 Markdown 을 읽고 다시 쓰면 같은
+> 모양이다. 한 호출의 블록은 1000개까지(블록 API 의 상한과 같다). 데이터 소스 부모면 행을, 페이지 부모면 하위 페이지를 만든다(속성은 제목뿐).
+> `properties` 는 **속성 이름을 열쇠로 한 평평한 값**이다(`mcp/write-values.ts`): 글(제목 · rich_text) = 문자열(2000자 조각으로 나눈다) · 숫자 · 체크박스 · 선택 · 상태 = **있는 옵션의 이름**(대소문자만
+> 다르면 있는 쪽 · 없으면 거부하고 있는 옵션을 알려 준다 — 도구로 옵션을 만들지 않는다 · [보강 API-2] 와 같은 이유) · 다중 선택 = 이름 배열 · 날짜 = ISO `YYYY-MM-DD` 또는 시각 · 기간은
+> `{start, end}` · URL · 이메일 · 전화 = 문자열 · `null` 은 비운다. **사람 · relation · 파일 · 계산(formula · rollup · 만든/고친 시각 · 사람 · unique_id)은 받지 않고** 못 하는 것과 대신 할 일을 영어
+> 문장으로 돌려준다("… can't set. Leave it out and ask a person to … in the app."). 평평한 값은 쓰기 **전에** 공개 API 의 같은 검사(`parsePropertyWrite`)까지 모두 통과시켜 본다 — 틀린 값이 하나라도
+> 있으면 아무것도 만들지 않는다. 만드는 일은 페이지마다 한 명령(공개 API 의 한 요청과 같다)이라 **중간에 막히면(권한 · 동시 쓰기) 거기서 멈추고 이미 만든 것의 목록을 알려 준다**(스무 개를 한 트랜잭션으로
+> 묶지 않는다). 결과는 페이지마다 제목 · id · 주소 — `fetch` 로 다시 읽을 수 있다.
+> ③ **`update-page { page_id, title?, properties?, content?: [op…] }` — 델타만.** `op` 는 둘이다: `append { markdown }`(본문 끝에 붙인다) · `replace_text { find, replace, all? }`(본문 글에서 찾아 바꾼다).
+> **페이지 전체를 갈아 끼우는 연산은 만들지 않는다**(09: 에이전트가 읽고-고쳐-쓰는 사이 사람이 쓴 것이 날아간다 — 오류 문장이 "전체 치환은 없다"를 알려 준다). `replace_text` 는 한 블록 안에서만
+> 찾고(블록 경계 · 멘션 · 인라인 수식 위를 지나지 않는다) — **0건이면 오류**(`text not found — fetch the page again …`) · **여러 건인데 `all` 이 아니면 오류**(몇 건인지 알리고 더 긴 `find` 를 쓰라) ·
+> **서식이 다른 조각(굵게 · 기울임 · 코드 · 링크가 달라지는 곳)에 걸치면 거부**(서식을 지킨다 · 같은 서식의 조각 안이면 바꾸고 그 서식을 잇는다). 연산들은 준 순서대로 **한 본문 세션에서 한 번에**
+> 적용되고(뒤 연산은 앞 연산의 결과를 본다) 하나라도 실패하면 **아무것도 쓰지 않는다**(본문 세션의 변경은 `finish` 에서만 쌓인다). 속성 · 제목은 **쓰기 전에** 같은 검사를 통과시켜 두고, 본문 델타를
+> **먼저** 쓴 다음 속성을 쓴다(실패 가능성이 큰 쪽이 본문이다). 그래서 어느 한쪽이 틀리면 둘 다 바뀌지 않는다 — 남는 틈은 "본문을 쓴 직후 속성 쓰기 순간에 동시 편집 충돌이 나는" 경우뿐이고, 그때는 문장이
+> "본문은 이미 적용됐다 · 다시 읽어라"를 알려 준다.
+> ④ **`create-comment { page_id, text }`** — 페이지 코멘트(2000자까지 — 공개 API · 앱과 같다). 작성자는 토큰의 사람이다.
+> ⑤ **만들지 않는다 — 삭제 · 휴지통 · 옮기기 · 전체 치환 · 아이콘/커버 · 권한 바꾸기.** 이유: **되돌리기 어려운 동작을 에이전트에 열지 않는다**(프롬프트 인젝션이 읽은 글에서 도구를 부르게 만들 수 있다 —
+> 09 F-09-19). `update-page` 의 인자에 `in_trash` 같은 키가 오면 "필드가 아니다"로 거부한다. 필요하면 앱에서 사람이 한다(`update-page` 설명에 "델타만 · 고치기 전에 fetch 로 읽어라").
+> ⑥ **도구 주석**: `create-pages` · `create-comment` = `readOnlyHint:false · destructiveHint:false`, `update-page` = `destructiveHint:true`(글을 바꾼다) · 셋 다 `idempotentHint:false`. 설명은 영어 · 짧게.
+> ⑦ **오류 문장**(도구 안의 `isError`): 볼 수 없는 것 · 없는 것 · 휴지통의 것은 **같은 글**(`Page not found or you don't have access. Use search to find it again.` — 부모는 `Parent not found …` 로 시작) ·
+> 읽기만 되는 사람은 `You can read this page but not change it (your access is view-only). …` · 잠긴 페이지는 `This page is locked. Ask a person to unlock it in the app.` · 내보내기 정책이 꺼져 있으면
+> 읽기와 같은 문장(멤버는 소유자가 바꿀 때까지 쓰기도 못 한다). 호출 기록은 [보강 MCP-1] ⑥ 그대로 — `target_id` 는 만든 · 고친 페이지(여러 개면 첫째) · 상태는 기존 값(`ok` · `error` · `denied`) 안에서 골랐다
+> (새 값이 필요 없어 마이그레이션 없음).
+> ⑧ **시험** — 순수(`api/text-replace.test.ts` · `mcp/write-values.test.ts`) · HTTP 수준 DB(`mcp/mcp-write.db.test.ts` — 도구마다 성공 · `fetch` 로 다시 읽기 · 원자성 · 델타만 · 권한 · 정책 · 출처 `api` · 호출 기록).
+
 **정본 상수**
 
 | 상수 | 값 | 근거 |

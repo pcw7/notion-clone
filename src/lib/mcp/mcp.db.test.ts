@@ -217,13 +217,14 @@ describe('MCP 의 판', () => {
     const l = await modern(member, 'tools/list')
     assert.equal(l.body.result.resultType, 'complete')
     const tools = l.body.result.tools as { name: string; description: string; inputSchema: { type: string; required: string[] }; annotations: { readOnlyHint: boolean } }[]
-    assert.deepEqual(tools.map((x) => x.name), ['search', 'fetch'])
+    // 읽기 둘 다음 쓰기 셋(MC-2 — 쓰기 도구의 시험은 mcp-write.db.test.ts)
+    assert.deepEqual(tools.map((x) => x.name), ['search', 'fetch', 'create-pages', 'update-page', 'create-comment'])
     for (const x of tools) {
-      assert.equal(x.annotations.readOnlyHint, true)
+      assert.equal(x.annotations.readOnlyHint, x.name === 'search' || x.name === 'fetch')
       assert.equal(x.inputSchema.type, 'object')
       assert.match(x.description, /^[\x20-\x7e]+$/, '영어 설명')
     }
-    assert.deepEqual(tools.map((x) => x.inputSchema.required), [['query'], ['id']])
+    assert.deepEqual(tools.map((x) => x.inputSchema.required), [['query'], ['id'], ['parent', 'pages'], ['page_id'], ['page_id', 'text']])
     assert.deepEqual((await modern(member, 'tools/list')).body.result.tools, l.body.result.tools)
   })
 
@@ -244,7 +245,7 @@ describe('MCP 의 판', () => {
     for (const v of ['2025-11-25', '2025-06-18', '2025-03-26', null]) {
       const l = await legacy(member, 'tools/list', undefined, v)
       assert.equal(l.status, 200, String(v))
-      assert.deepEqual(l.body.result.tools.map((x: { name: string }) => x.name), ['search', 'fetch'])
+      assert.deepEqual(l.body.result.tools.map((x: { name: string }) => x.name), ['search', 'fetch', 'create-pages', 'update-page', 'create-comment'])
       assert.equal(l.body.result.resultType, undefined)
     }
     const ping = await legacy(member, 'ping', undefined)
