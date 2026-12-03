@@ -43,7 +43,7 @@ import { loadPageIn, readApiOptions, readApiPage, readApiPageOnly, readApiProper
 import { TITLE_PROPERTY_ID, findProperty, parsePropertyWrite, type ApiProperty, type ApiWrite } from './property-values.ts'
 import type { ApiLinks } from './rich-text.ts'
 import { claimApiUploadsIn, type UploadClaim } from './upload-claim.ts'
-import { v1Fail, v1Ok, type V1Handler, type V1Reply } from './v1.ts'
+import { v1Fail, v1Ok, type V1Handler, type V1Reply, type V1Request } from './v1.ts'
 import { API_MAX_PAGE_SIZE, decodeCursor, invalidPathIdMessage, parseApiId, parsePageSize, shownValue } from './v1-protocol.ts'
 
 // ── 답 ────────────────────────────────────────────────────────────────
@@ -349,7 +349,7 @@ async function applyRelationsIn(tx: Tx, ctx: SessionContext, rowId: string, writ
 }
 
 /** 받은 `children` — 새 페이지의 본문(API-3). 올린 파일은 이 워크스페이스의 것이어야 한다. */
-type NewBody = { readonly blocks: readonly EditorBlock[]; readonly uploads: readonly UploadRef[]; readonly syncedRefs: readonly SyncedRef[] }
+export type NewBody = { readonly blocks: readonly EditorBlock[]; readonly uploads: readonly UploadRef[]; readonly syncedRefs: readonly SyncedRef[] }
 
 /** 새 페이지의 본문을 같은 트랜잭션에서 쓴다 — 거부면 그 답(트랜잭션째 되돌린다). */
 async function writeNewBodyIn(tx: Tx, ctx: SessionContext, pageId: string, body: NewBody): Promise<V1Reply | null> {
@@ -438,7 +438,13 @@ export const retrievePage: V1Handler = async ({ ctx, params, request }) => {
 }
 
 /** `POST /v1/pages` — 페이지 밑(`page_id`) · 데이터 소스(`data_source_id`) · 소스가 하나인 데이터베이스(`database_id`). */
-export const createApiPage: V1Handler = async ({ ctx, body, request }) => {
+export const createApiPage: V1Handler = (input) => createApiPageWith(input, null)
+
+/**
+ * `POST /v1/pages` 의 몸통 — 본문을 이미 블록으로 가진 호출자(MCP 의 `create-pages` — Markdown 을 가져오기의 변환기로 블록으로 만들었다)가 `children`
+ * 대신 `prepared` 를 준다. **쓰기 길은 하나다**(잠금 · 권한 · 출처 `api` · 본문 세션 — 두 벌을 만들지 않는다). 둘 다 주면 `children` 이 이긴다.
+ */
+export async function createApiPageWith({ ctx, body, request }: Pick<V1Request, 'ctx' | 'body' | 'request'>, prepared: NewBody | null): Promise<V1Reply> {
   if (!isObject(body)) return bodyInvalid(`body should be an object, instead was ${shownValue(body)}.`)
   const extra = unexpectedKey(body, ['parent', 'properties', 'icon', 'cover', 'children'])
   if (extra !== null) return extra
@@ -450,7 +456,7 @@ export const createApiPage: V1Handler = async ({ ctx, body, request }) => {
   // 본문 — 블록 API 와 같은 변환 · 같은 상한(페이지 본문의 맨 위)
   const children = body.children === undefined ? null : parseApiChildren(body.children, 'body.children', 'page', newApiBlockId, { ownFileId: ownFileIdOf })
   if (children !== null && !children.ok) return bodyInvalid(children.message)
-  const newBody: NewBody = children === null ? { blocks: [], uploads: [], syncedRefs: [] } : { blocks: children.blocks, uploads: children.uploads, syncedRefs: children.syncedRefs }
+  const newBody: NewBody = children === null ? (prepared ?? { blocks: [], uploads: [], syncedRefs: [] }) : { blocks: children.blocks, uploads: children.uploads, syncedRefs: children.syncedRefs }
   const icon = body.icon === undefined ? undefined : parseIcon(body.icon)
   if (icon !== undefined && !icon.ok) return icon.reply
   const cover = body.cover === undefined ? undefined : parseCover(body.cover)

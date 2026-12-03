@@ -1,0 +1,410 @@
+/**
+ * MCP 서버의 쓰기 도구 셋 — `create-pages` · `update-page` · `create-comment` (MC-2 · F-09-19)
+ *
+ * 정본: 00-canonical-data-model.md §3.1 [보강 MCP-2]
+ *
+ * **쓰기 길은 하나다** — 잠금 · 내보내기 정책 · 출처 `api`(`doc_update.origin` · 활동의 행위자) · 행 단위 권한 · 데이터베이스 자동화 깨우기 · 본문 세션을 두 벌
+ * 만들지 않는다. 이 도구들은 입력(평평한 값 · Markdown)을 공개 API 의 쓰기 입력으로 **옮기기만** 하고, 쓰는 일은 `/v1` 이 쓰는 것을 그대로 부른다:
+ *   · `create-pages`  → `createApiPageWith`(`POST /v1/pages` 의 몸통 — 본문은 가져오기의 변환기 `markdownToDoc` 로 만든 블록)
+ *   · `update-page`   → 속성 · 제목은 `updateApiPage`(`PATCH /v1/pages/{id}`) · 본문 델타는 `editPageContent`(블록 API 의 `editBody` — 같은 본문 세션)
+ *   · `create-comment` → `createApiComment`(`POST /v1/comments`)
+ *
+ * 삭제 · 휴지통 · 옮기기 도구는 **만들지 않는다**(되돌리기 어려운 동작을 에이전트에 열지 않는다). `update-page` 는 **델타만** 준다(끝에 붙이기 · 글 바꾸기) — 페이지 전체를
+ * 갈아 끼우는 연산은 없다(에이전트가 읽고-고쳐-쓰는 사이 사람이 쓴 것이 날아간다).
+ *
+ * 볼 수 없는 것 · 없는 것 · 휴지통에 있는 것은 같은 글이다(`NOT_FOUND`). 잠긴 페이지 · 읽기만 되는 사람은 모델이 따라 할 수 있는 문장으로 쓴다. 영어.
+ */
+
+import type { SessionContext } from '../auth/session-context.ts'
+import { editPageContent, type ContentOp } from '../api/blocks.ts'
+import { createApiComment } from '../api/comments.ts'
+import { loadPageIn, readApiOptions, readApiPage, readApiProperties } from '../api/page-object.ts'
+import { apiLinks, createApiPageWith, LOCKED_MESSAGE, updateApiPage } from '../api/pages.ts'
+import { TITLE_PROPERTY_ID, type ApiProperty } from '../api/property-values.ts'
+import type { V1Reply } from '../api/v1.ts'
+import { parseApiId } from '../api/v1-protocol.ts'
+import { openDataSource } from '../database/row.ts'
+import { withReadTransaction } from '../db/tx.ts'
+import type { EditorBlock } from '../editor/document.ts'
+import { exportPolicyAllows } from '../export/download.ts'
+import { markdownToDoc } from '../import/markdown.ts'
+import { fetchTargetOf } from './protocol.ts'
+import { flatToApiProperties } from './write-values.ts'
+import type { McpCallStatus } from './call-log.ts'
+import type { ToolOutcome } from './tools.ts'
+import { propertyText } from './tools.ts'
+
+/** 한 번에 만드는 페이지의 상한. */
+export const CREATE_PAGES_MAX = 20
+/** 한 번에 붙이는 블록의 상한 — 블록 API(`PATCH /v1/blocks/{id}/children`)의 "모두 1000" 과 같다. */
+export const MAX_APPENDED_BLOCKS = 1000
+/** 코멘트의 글자 상한 — 공개 API 와 같다(앱의 코멘트 계약). */
+export const COMMENT_MAX_CHARS = 2000
+
+const NOT_FOUND = "Page not found or you don't have access. Use search to find it again."
+const PARENT_NOT_FOUND = "Parent not found or you don't have access. Use search to find it again."
+const POLICY_TEXT =
+  "Access is turned off for members of this workspace (the export policy), so this token can't read or write content. Ask a workspace owner to change the setting or use an owner's token."
+const READ_ONLY_TEXT =
+  "You can read this page but not change it (your access is view-only). Ask someone with edit access to make the change, or to share it with you with edit rights."
+const LOCKED_TEXT = 'This page is locked. Ask a person to unlock it in the app.'
+const CONFLICT_TEXT = 'The page was edited at the same moment. Fetch it again and retry.'
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const fail = (text: string, status: McpCallStatus = 'error', targetId: string | null = null): ToolOutcome => ({ text, isError: true, status, targetId })
+
+/** 공개 API 의 실패 답 → 모델이 읽는 한 문장(영어) · 호출 기록의 상태. 볼 수 없는 것과 없는 것은 같은 글이다. */
+export function failureOf(reply: Extract<V1Reply, { ok: false }>, notFoundText: string, targetId: string | null): ToolOutcome {
+  if (reply.status === 404) return fail(notFoundText, 'denied')
+  if (reply.status === 403) return /security policy/i.test(reply.message) ? fail(POLICY_TEXT, 'denied') : fail(READ_ONLY_TEXT, 'denied', targetId)
+  if (reply.message === LOCKED_MESSAGE || /\blocked\b/i.test(reply.message)) return fail(LOCKED_TEXT, 'denied', targetId)
+  if (reply.status === 409) return fail(CONFLICT_TEXT, 'error', targetId)
+  return fail(reply.message, 'error', targetId)
+}
+
+// ── 입력 ───────────────────────────────────────────────────────────
+
+/** Markdown → 블록(가져오기의 변환기 — 첫 `# 제목` 도 본문의 헤딩으로 둔다: 제목은 따로 받는다). 너무 많으면 거부. */
+export function markdownToBlocks(markdown: string): { readonly ok: true; readonly blocks: EditorBlock[] } | { readonly ok: false; readonly message: string } {
+  const blocks = [...markdownToDoc(markdown, null, { keepTitle: true }).doc.blocks]
+  let count = 0
+  const walk = (list: readonly EditorBlock[]): void => {
+    for (const b of list) {
+      count += 1
+      walk(b.children ?? [])
+    }
+  }
+  walk(blocks)
+  if (count > MAX_APPENDED_BLOCKS) return { ok: false, message: `The Markdown makes ${count} blocks; at most ${MAX_APPENDED_BLOCKS} are allowed per call. Split it into several calls.` }
+  return { ok: true, blocks }
+}
+
+type PageArg = { readonly title: string | undefined; readonly content: string | undefined; readonly properties: unknown }
+type ParentArg = { readonly kind: 'page_id' | 'data_source_id'; readonly id: string }
+
+export function parseCreatePagesArgs(args: unknown): { readonly ok: true; readonly parent: ParentArg; readonly pages: readonly PageArg[] } | { readonly ok: false; readonly message: string } {
+  if (!isObject(args)) return { ok: false, message: 'Invalid arguments: expected {"parent": {"page_id": …} or {"data_source_id": …}, "pages": [{"title": …}]}.' }
+  const parent = args.parent
+  if (!isObject(parent)) return { ok: false, message: 'Invalid arguments: "parent" must be {"page_id": "<uuid>"} or {"data_source_id": "<uuid>"}.' }
+  const kinds = (['page_id', 'data_source_id'] as const).filter((k) => parent[k] !== undefined)
+  if (kinds.length !== 1 || Object.keys(parent).length !== 1) {
+    return { ok: false, message: 'Invalid arguments: "parent" must have exactly one of "page_id" (create sub-pages) or "data_source_id" (create database rows).' }
+  }
+  const id = parseApiId(typeof parent[kinds[0]] === 'string' ? fetchedId(parent[kinds[0]] as string) : null)
+  if (id === null) return { ok: false, message: `Invalid arguments: parent.${kinds[0]} must be a UUID (use search or fetch to find ids).` }
+  if (!Array.isArray(args.pages) || args.pages.length === 0) return { ok: false, message: 'Invalid arguments: "pages" must be a non-empty array.' }
+  if (args.pages.length > CREATE_PAGES_MAX) return { ok: false, message: `Invalid arguments: at most ${CREATE_PAGES_MAX} pages per call (got ${args.pages.length}). Split the call.` }
+  const pages: PageArg[] = []
+  for (const [i, raw] of args.pages.entries()) {
+    if (!isObject(raw)) return { ok: false, message: `Invalid arguments: pages[${i}] must be an object like {"title": "…", "content": "…"}.` }
+    if (raw.title !== undefined && typeof raw.title !== 'string') return { ok: false, message: `Invalid arguments: pages[${i}].title must be a string.` }
+    if (raw.content !== undefined && typeof raw.content !== 'string') return { ok: false, message: `Invalid arguments: pages[${i}].content must be a Markdown string.` }
+    const extra = Object.keys(raw).find((k) => !['title', 'content', 'properties'].includes(k))
+    if (extra !== undefined) return { ok: false, message: `Invalid arguments: pages[${i}].${extra} is not a field. Use title, content (Markdown) and properties.` }
+    pages.push({ title: raw.title as string | undefined, content: raw.content as string | undefined, properties: raw.properties })
+  }
+  return { ok: true, parent: { kind: kinds[0], id }, pages }
+}
+
+/** 앱 주소나 id 글에서 id 만. 아니면 원문. */
+function fetchedId(raw: string): string {
+  const target = fetchTargetOf(raw)
+  return target.kind === 'id' ? target.id : raw
+}
+
+export type UpdateOp = { readonly op: 'append'; readonly markdown: string } | { readonly op: 'replace_text'; readonly find: string; readonly replace: string; readonly all: boolean }
+
+export function parseUpdatePageArgs(
+  args: unknown,
+):
+  | { readonly ok: true; readonly pageId: string; readonly title: string | undefined; readonly properties: unknown; readonly content: readonly UpdateOp[] }
+  | { readonly ok: false; readonly message: string } {
+  if (!isObject(args)) return { ok: false, message: 'Invalid arguments: expected {"page_id": "<uuid>", "title"?, "properties"?, "content"?: [ops]}.' }
+  const extra = Object.keys(args).find((k) => !['page_id', 'title', 'properties', 'content'].includes(k))
+  if (extra !== undefined) return { ok: false, message: `Invalid arguments: "${extra}" is not a field. Use page_id, title, properties and content.` }
+  if (typeof args.page_id !== 'string') return { ok: false, message: 'Invalid arguments: "page_id" must be a page UUID or an app URL (use search to find it).' }
+  const target = fetchTargetOf(args.page_id)
+  if (target.kind !== 'id') return { ok: false, message: 'Invalid arguments: "page_id" must be a page UUID or an app URL (use search to find it).' }
+  if (args.title !== undefined && typeof args.title !== 'string') return { ok: false, message: 'Invalid arguments: "title" must be a string.' }
+  if (args.properties !== undefined && !isObject(args.properties)) return { ok: false, message: 'Invalid arguments: "properties" must be an object like {"Status": "Done"}.' }
+  const content: UpdateOp[] = []
+  if (args.content !== undefined) {
+    if (!Array.isArray(args.content)) return { ok: false, message: 'Invalid arguments: "content" must be an array of operations: {"op": "append", "markdown": …} or {"op": "replace_text", "find": …, "replace": …}.' }
+    for (const [i, raw] of args.content.entries()) {
+      const at = `content[${i}]`
+      if (!isObject(raw)) return { ok: false, message: `Invalid arguments: ${at} must be an object with an "op".` }
+      if (raw.op === 'append') {
+        const unknown = Object.keys(raw).find((k) => !['op', 'markdown'].includes(k))
+        if (unknown !== undefined) return { ok: false, message: `Invalid arguments: ${at}.${unknown} is not a field of "append" (use markdown).` }
+        if (typeof raw.markdown !== 'string' || raw.markdown.trim() === '') return { ok: false, message: `Invalid arguments: ${at}.markdown must be a non-empty Markdown string.` }
+        content.push({ op: 'append', markdown: raw.markdown })
+      } else if (raw.op === 'replace_text') {
+        const unknown = Object.keys(raw).find((k) => !['op', 'find', 'replace', 'all'].includes(k))
+        if (unknown !== undefined) return { ok: false, message: `Invalid arguments: ${at}.${unknown} is not a field of "replace_text" (use find, replace, all).` }
+        if (typeof raw.find !== 'string' || raw.find === '') return { ok: false, message: `Invalid arguments: ${at}.find must be a non-empty string.` }
+        if (typeof raw.replace !== 'string') return { ok: false, message: `Invalid arguments: ${at}.replace must be a string (use "" to delete the text).` }
+        if (raw.all !== undefined && typeof raw.all !== 'boolean') return { ok: false, message: `Invalid arguments: ${at}.all must be true or false.` }
+        content.push({ op: 'replace_text', find: raw.find, replace: raw.replace, all: raw.all === true })
+      } else {
+        return { ok: false, message: `Invalid arguments: ${at}.op must be "append" or "replace_text". There is no operation that replaces the whole page — edit only the parts you mean to change.` }
+      }
+    }
+  }
+  if (args.title === undefined && args.properties === undefined && content.length === 0) {
+    return { ok: false, message: 'Nothing to update: pass "title", "properties" and/or "content".' }
+  }
+  return { ok: true, pageId: target.id, title: args.title, properties: args.properties, content }
+}
+
+export function parseCreateCommentArgs(args: unknown): { readonly ok: true; readonly pageId: string; readonly text: string } | { readonly ok: false; readonly message: string } {
+  if (!isObject(args)) return { ok: false, message: 'Invalid arguments: expected {"page_id": "<uuid>", "text": "…"}.' }
+  if (typeof args.page_id !== 'string') return { ok: false, message: 'Invalid arguments: "page_id" must be a page UUID or an app URL.' }
+  const target = fetchTargetOf(args.page_id)
+  if (target.kind !== 'id') return { ok: false, message: 'Invalid arguments: "page_id" must be a page UUID or an app URL.' }
+  if (typeof args.text !== 'string' || args.text.trim() === '') return { ok: false, message: 'Invalid arguments: "text" must be a non-empty string.' }
+  if (args.text.length > COMMENT_MAX_CHARS) return { ok: false, message: `Invalid arguments: "text" is too long (${args.text.length} characters; at most ${COMMENT_MAX_CHARS}). Shorten it.` }
+  return { ok: true, pageId: target.id, text: args.text }
+}
+
+// ── 공용 ───────────────────────────────────────────────────────────
+
+/** 제목 속성의 글 — 공개 API 의 페이지 객체에서. */
+function titleOfApiPage(page: Record<string, unknown>): string {
+  const props = isObject(page.properties) ? page.properties : {}
+  const title = Object.values(props).find((p) => isObject(p) && p.type === 'title')
+  return propertyText(title).trim() || 'Untitled'
+}
+
+const pageLine = (title: string, id: string, url: string): string => `- **${title}** — id: ${id}${url === '' ? '' : ` — URL: ${url}`}`
+
+/** 행이 아닌 페이지의 속성 — 제목 하나(`createApiPage` 와 같다). */
+const TITLE_ONLY: readonly ApiProperty[] = [{ id: TITLE_PROPERTY_ID, name: TITLE_PROPERTY_ID, type: 'title', config: null }]
+
+type SchemaRead = { readonly schema: readonly ApiProperty[]; readonly options: Awaited<ReturnType<typeof readApiOptions>> }
+
+// ── create-pages ───────────────────────────────────────────────────
+
+export async function runCreatePages(ctx: SessionContext, args: unknown, request: Request): Promise<ToolOutcome> {
+  const parsed = parseCreatePagesArgs(args)
+  if (!parsed.ok) return fail(parsed.message)
+  if (!(await exportPolicyAllows(ctx))) return fail(POLICY_TEXT, 'denied')
+
+  // 스키마 — 데이터 소스면 거기 만들 수 있어야 한다(없는 것 · 볼 수 없는 것 = 같은 글 · 볼 수만 있으면 읽기 전용 글)
+  let read: SchemaRead = { schema: TITLE_ONLY, options: new Map() }
+  if (parsed.parent.kind === 'data_source_id') {
+    const gate = await withReadTransaction(async (tx) => {
+      const opened = await openDataSource(tx, ctx, parsed.parent.id, 'create_child')
+      if ('ok' in opened && opened.ok === false) return opened.reason
+      const schema = await readApiProperties(tx, parsed.parent.id)
+      return { schema, options: await readApiOptions(tx, schema) } satisfies SchemaRead
+    })
+    if (typeof gate === 'string') return gate === 'forbidden' ? fail(READ_ONLY_TEXT, 'denied') : fail(PARENT_NOT_FOUND, 'denied')
+    read = gate
+  }
+
+  // 전부 먼저 옮겨 본다 — 틀린 값이 하나라도 있으면 아무것도 만들지 않는다
+  const bodies: { readonly body: Record<string, unknown>; readonly blocks: EditorBlock[] }[] = []
+  for (const [i, page] of parsed.pages.entries()) {
+    const flat = flatToApiProperties(read.schema, read.options, page.properties, page.title)
+    if (!flat.ok) return fail(`pages[${i}]: ${flat.message} Nothing was created.`)
+    let blocks: EditorBlock[] = []
+    if (page.content !== undefined && page.content.trim() !== '') {
+      const md = markdownToBlocks(page.content)
+      if (!md.ok) return fail(`pages[${i}]: ${md.message} Nothing was created.`)
+      blocks = md.blocks
+    }
+    bodies.push({ body: { parent: { type: parsed.parent.kind, [parsed.parent.kind]: parsed.parent.id }, properties: flat.properties }, blocks })
+  }
+
+  // 차례로 만든다 — 앱의 쓰기 길 그대로(페이지마다 한 명령). 중간에 막히면 거기서 멈추고 만든 것을 알려 준다
+  const made: { readonly title: string; readonly id: string; readonly url: string }[] = []
+  for (const [i, { body, blocks }] of bodies.entries()) {
+    const reply = await createApiPageWith({ ctx, request, body }, blocks.length === 0 ? null : { blocks, uploads: [], syncedRefs: [] })
+    if (!reply.ok) {
+      const failed = failureOf(reply, PARENT_NOT_FOUND, made[0]?.id ?? null)
+      const done = made.length === 0 ? 'Nothing was created.' : `Created ${made.length} of ${bodies.length} pages before stopping:\n${made.map((m) => pageLine(m.title, m.id, m.url)).join('\n')}`
+      return { ...failed, text: `pages[${i}] failed: ${failed.text}\n${done}`, targetId: made[0]?.id ?? null }
+    }
+    const json = reply.json as Record<string, unknown>
+    made.push({ title: titleOfApiPage(json), id: String(json.id), url: typeof json.url === 'string' ? json.url : '' })
+  }
+  const lines = [`Created ${made.length} page${made.length === 1 ? '' : 's'}${parsed.parent.kind === 'data_source_id' ? ' (database rows)' : ''}:`, ...made.map((m) => pageLine(m.title, m.id, m.url)), '', 'Use fetch with an id to read one back.']
+  return { text: `${lines.join('\n')}\n`, isError: false, status: 'ok', targetId: made[0]?.id ?? null }
+}
+
+// ── update-page ────────────────────────────────────────────────────
+
+export async function runUpdatePage(ctx: SessionContext, args: unknown, request: Request): Promise<ToolOutcome> {
+  const parsed = parseUpdatePageArgs(args)
+  if (!parsed.ok) return fail(parsed.message)
+  if (!(await exportPolicyAllows(ctx))) return fail(POLICY_TEXT, 'denied')
+  const { pageId } = parsed
+
+  // 어떤 페이지인가 — 볼 수 없는 것 · 없는 것 · 휴지통의 것은 같은 글
+  const head = await withReadTransaction(async (tx) => {
+    const page = await loadPageIn(tx, ctx, pageId)
+    if (page === null || page.trashed) return null
+    const schema = page.row === null ? TITLE_ONLY : await readApiProperties(tx, page.row.dataSourceId)
+    return { schema, options: page.row === null ? new Map() : await readApiOptions(tx, schema) } satisfies SchemaRead
+  })
+  if (head === null) return fail(NOT_FOUND, 'denied')
+
+  // 쓰기 전에 모두 옮겨 본다 — 어느 한 군데라도 틀리면 아무것도 바뀌지 않는다
+  let properties: Record<string, unknown> | null = null
+  if (parsed.title !== undefined || parsed.properties !== undefined) {
+    const flat = flatToApiProperties(head.schema, head.options, parsed.properties, parsed.title)
+    if (!flat.ok) return fail(`${flat.message} Nothing was changed.`, 'error', pageId)
+    properties = flat.properties
+  }
+  const ops: ContentOp[] = []
+  for (const [i, op] of parsed.content.entries()) {
+    if (op.op === 'append') {
+      const md = markdownToBlocks(op.markdown)
+      if (!md.ok) return fail(`content[${i}]: ${md.message} Nothing was changed.`, 'error', pageId)
+      ops.push({ op: 'append', blocks: md.blocks })
+    } else {
+      ops.push(op)
+    }
+  }
+
+  // 본문 델타가 먼저다 — 한 본문 세션에서 한 번에(하나라도 실패하면 아무것도 쓰지 않는다). 속성은 위에서 같은 검사를 이미 통과했다
+  let appended = 0
+  let replaced = 0
+  if (ops.length > 0) {
+    const edited = await editPageContent(ctx, pageId, ops)
+    if (!edited.ok) {
+      if (edited.reply.ok) return fail('Unexpected reply.', 'error', pageId)
+      const failed = failureOf(edited.reply, NOT_FOUND, pageId)
+      return { ...failed, text: `${failed.text}${failed.status === 'denied' ? '' : ' Nothing was changed.'}` }
+    }
+    appended = edited.value.appended
+    replaced = edited.value.replaced
+  }
+  if (properties !== null) {
+    const reply = await updateApiPage({ ctx, request, params: { page_id: pageId }, body: { properties }, requestId: 'mcp' })
+    if (!reply.ok) {
+      const failed = failureOf(reply, NOT_FOUND, pageId)
+      const note = ops.length > 0 ? ' The content changes were already applied; fetch the page to see its current state.' : failed.status === 'denied' ? '' : ' Nothing was changed.'
+      return { ...failed, text: `${failed.text}${note}` }
+    }
+  }
+
+  const page = await readApiPage(ctx, pageId, apiLinks(ctx, request))
+  const title = page === null ? 'Untitled' : titleOfApiPage(page)
+  const url = page !== null && typeof page.url === 'string' ? page.url : ''
+  const changes: string[] = []
+  if (parsed.title !== undefined) changes.push('title')
+  if (properties !== null && Object.keys(properties).length > (parsed.title === undefined ? 0 : 1)) {
+    changes.push(`properties (${Object.keys(properties).filter((k) => parsed.title === undefined || k !== head.schema.find((p) => p.type === 'title')?.name).join(', ')})`)
+  }
+  if (ops.some((o) => o.op === 'replace_text')) changes.push(`replaced ${replaced} occurrence${replaced === 1 ? '' : 's'} of text`)
+  if (ops.some((o) => o.op === 'append')) changes.push(`appended ${appended} block${appended === 1 ? '' : 's'}`)
+  const text = [`Updated page:`, pageLine(title, pageId, url), `Changed: ${changes.join('; ')}.`, '', 'Use fetch to read the page again.']
+  return { text: `${text.join('\n')}\n`, isError: false, status: 'ok', targetId: pageId }
+}
+
+// ── create-comment ─────────────────────────────────────────────────
+
+export async function runCreateComment(ctx: SessionContext, args: unknown, request: Request): Promise<ToolOutcome> {
+  const parsed = parseCreateCommentArgs(args)
+  if (!parsed.ok) return fail(parsed.message)
+  if (!(await exportPolicyAllows(ctx))) return fail(POLICY_TEXT, 'denied')
+  const reply = await createApiComment({
+    ctx,
+    request,
+    params: {},
+    body: { parent: { page_id: parsed.pageId }, rich_text: [{ type: 'text', text: { content: parsed.text } }] },
+    requestId: 'mcp',
+  })
+  if (!reply.ok) return failureOf(reply, NOT_FOUND, parsed.pageId)
+  const json = reply.json as Record<string, unknown>
+  return { text: `Comment added to the page (comment id: ${String(json.id)}, page id: ${parsed.pageId}).\n`, isError: false, status: 'ok', targetId: parsed.pageId }
+}
+
+// ── 도구 목록 ──────────────────────────────────────────────────────
+
+/** 쓰기 도구 — 정의의 순서는 결정적이다(읽기 둘 다음). 설명은 영어 · 짧게. */
+export const MCP_WRITE_TOOLS = [
+  {
+    name: 'create-pages',
+    title: 'Create pages',
+    description: `Create up to ${CREATE_PAGES_MAX} pages in one call: sub-pages under a page (parent.page_id) or rows in a database (parent.data_source_id, from fetch). Content is Markdown (do not repeat the title in it). For database rows, properties take plain values by property name: text, number, select/status option name (existing options only), multi_select array of names, date as "YYYY-MM-DD" or {"start","end"}, checkbox true/false, url, email, phone. People, relation, files and computed properties can't be set. Returns each page's title, id and URL.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parent: {
+          type: 'object',
+          description: 'Where to create: {"page_id": "<uuid>"} for sub-pages, or {"data_source_id": "<uuid>"} for database rows.',
+          properties: { page_id: { type: 'string' }, data_source_id: { type: 'string' } },
+          additionalProperties: false,
+        },
+        pages: {
+          type: 'array',
+          minItems: 1,
+          maxItems: CREATE_PAGES_MAX,
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Page title.' },
+              content: { type: 'string', description: 'Page body as Markdown (CommonMark + GFM).' },
+              properties: { type: 'object', description: 'Database row values by property name, like {"Status": "Done", "Due": "2026-12-25"}. Only for data_source_id parents.' },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['parent', 'pages'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Create pages', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'update-page',
+    title: 'Update page',
+    description:
+      'Change a page with deltas only. Set title and/or properties (plain values by property name), and/or apply content operations in order: {"op":"append","markdown":"..."} adds Markdown at the end; {"op":"replace_text","find":"...","replace":"...","all"?:true} replaces text inside one block. There is no whole-page replace. Fetch the page first to read its current text, because people may have edited it. All operations apply together or not at all.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string', description: 'Page UUID or app URL.' },
+        title: { type: 'string', description: 'New title.' },
+        properties: { type: 'object', description: 'Database row values by property name, like {"Status": "Done"}.' },
+        content: {
+          type: 'array',
+          description: 'Operations applied in order.',
+          items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', enum: ['append', 'replace_text'] },
+              markdown: { type: 'string', description: 'For append: Markdown to add at the end of the page.' },
+              find: { type: 'string', description: 'For replace_text: text to find (matches inside one block, within one formatting run).' },
+              replace: { type: 'string', description: 'For replace_text: the new text ("" deletes).' },
+              all: { type: 'boolean', description: 'For replace_text: replace every match (otherwise exactly one match is required).' },
+            },
+            required: ['op'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['page_id'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Update page', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'create-comment',
+    title: 'Create comment',
+    description: `Add a comment to a page as the token owner (up to ${COMMENT_MAX_CHARS} characters).`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string', description: 'Page UUID or app URL.' },
+        text: { type: 'string', description: 'Comment text.', minLength: 1, maxLength: COMMENT_MAX_CHARS },
+      },
+      required: ['page_id', 'text'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Create comment', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+] as const

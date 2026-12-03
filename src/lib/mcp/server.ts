@@ -38,7 +38,12 @@ import {
   type Era,
   type RpcId,
 } from './protocol.ts'
-import { MCP_TOOLS, runFetch, runSearch, type ToolOutcome } from './tools.ts'
+import { MCP_TOOLS as READ_TOOLS, runFetch, runSearch, type ToolOutcome } from './tools.ts'
+import { MCP_WRITE_TOOLS, runCreateComment, runCreatePages, runUpdatePage } from './write-tools.ts'
+
+/** 도구 목록 — 읽기 둘 다음 쓰기 셋(결정적인 순서). */
+export const MCP_TOOLS = [...READ_TOOLS, ...MCP_WRITE_TOOLS] as const
+const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(MCP_WRITE_TOOLS.map((t) => t.name))
 
 export const MCP_RATE_NAMESPACE = 'mcp'
 export const MCP_SEARCH_RATE_NAMESPACE = 'mcp-search'
@@ -95,6 +100,10 @@ async function runTool(
     }
     return runSearch(ctx, args)
   }
+  // 쓰기 — 공개 API 의 쓰기 길 그대로(`write-tools.ts`)
+  if (name === 'create-pages') return runCreatePages(ctx, args, request)
+  if (name === 'update-page') return runUpdatePage(ctx, args, request)
+  if (name === 'create-comment') return runCreateComment(ctx, args, request)
   return runFetch(ctx, args, request, options.fetchMaxBlocks === undefined ? {} : { maxBlocks: options.fetchMaxBlocks })
 }
 
@@ -194,7 +203,14 @@ async function handleOne(
         outcome = await asActorOf(ctx, () => runTool(ctx, request, toolName, toolArgs, options))
       } catch (e) {
         console.error(`[mcp] ${toolName} — ${(e as Error).message.split('\n')[0]}`)
-        outcome = { text: 'Something went wrong while reading this. Try again in a moment.', isError: true, status: 'error', targetId: null }
+        outcome = {
+          text: WRITE_TOOL_NAMES.has(toolName)
+            ? 'Something went wrong while saving. Fetch the page to check its current state before trying again.'
+            : 'Something went wrong while reading this. Try again in a moment.',
+          isError: true,
+          status: 'error',
+          targetId: null,
+        }
       }
       const status: McpCallStatus = outcome.status
       await recordMcpCall(ctx, { tool: toolName, targetId: outcome.targetId, status, args: toolArgs, durationMs: Date.now() - started })

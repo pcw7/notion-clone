@@ -28,7 +28,7 @@ import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { specOf, type BlockType } from '../block/types.ts'
 import { trashRow } from '../database/row.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
-import type { EditorDoc } from '../editor/document.ts'
+import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { asBlockId } from '../ids.ts'
 import { recordCoalescedActivity } from '../notification/activity.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
@@ -50,6 +50,7 @@ import {
 import { appendBlocksIn, deleteBlockIn, updateBlockIn, type AppendPlace, type EditOutcome } from './block-edit.ts'
 import { apiTypeOf, parseApiBlockUpdate, parseApiChildren, tableWidthOf } from './block-json.ts'
 import { ownFileIdOf } from './file-url.ts'
+import { replaceTextInDoc, type ReplaceTextFailure } from './text-replace.ts'
 import { loadPageIn, type LoadedPage } from './page-object.ts'
 import {
   apiLinks,
@@ -432,4 +433,59 @@ export const deleteApiBlock: V1Handler = async ({ ctx, params, request }) => {
   const blocked = await policyBlock(ctx)
   if (blocked !== null) return blocked
   return changeBlock(ctx, id, { typeKey: undefined, payload: undefined, inTrash: true }, apiLinks(ctx, request))
+}
+
+// ── 델타 편집 — MCP 의 `update-page` (MC-2) ───────────────────────────
+
+/** 본문에 하는 델타 하나 — 끝에 붙이기 · 글 바꾸기. 페이지 전체를 갈아 끼우는 연산은 없다(읽고-고쳐-쓰는 사이 사람이 쓴 것이 날아간다). */
+export type ContentOp =
+  | { readonly op: 'append'; readonly blocks: readonly EditorBlock[] }
+  | { readonly op: 'replace_text'; readonly find: string; readonly replace: string; readonly all: boolean }
+
+export type ContentEdit = { readonly appended: number; readonly replaced: number }
+
+/** 연산의 실패 글 — `at` 은 `content[i]`. 모델이 읽고 고친다(영어). */
+function replaceFailureText(at: string, failure: ReplaceTextFailure): string {
+  switch (failure.reason) {
+    case 'empty_find':
+      return `${at}: "find" must not be empty.`
+    case 'not_found':
+      return `${at}: text not found — fetch the page again and copy the text exactly as it appears now (it may have been edited).`
+    case 'many':
+      return `${at}: "find" matches ${failure.count} places. Use a longer "find" that matches exactly one place, or set "all": true to replace every match.`
+    case 'spans_format':
+      return `${at}: the text runs across parts with different formatting (bold, italic, code or a link) near "${failure.sample}". Replace each formatted part with its own shorter "find".`
+  }
+}
+
+/**
+ * 한 페이지 본문에 델타들을 **차례대로 한 번에** 적용한다 — 같은 본문 세션 · 같은 잠금 · 같은 권한(`editBody`) · 출처 `api`.
+ * 하나라도 실패하면 아무것도 쓰지 않는다(세션의 변경은 `finish` 에서만 쌓인다). 준 순서대로 적용하므로 뒤 연산은 앞 연산의 결과를 본다.
+ */
+export async function editPageContent(ctx: SessionContext, pageId: string, ops: readonly ContentOp[]): Promise<{ readonly ok: true; readonly value: ContentEdit } | { readonly ok: false; readonly reply: V1Reply }> {
+  const done = await editBody(ctx, pageId, async (_tx, body): Promise<Step<ContentEdit>> => {
+    let appended = 0
+    let replaced = 0
+    for (const [i, op] of ops.entries()) {
+      if (op.op === 'append') {
+        const outcome = applyEdit(body, (tr, pm) => appendBlocksIn(tr, pm, null, { kind: 'end' }, op.blocks))
+        if (outcome !== 'ok') return no(notFound(pageId))
+        appended += op.blocks.length
+        continue
+      }
+      const current = body.read()
+      const result = replaceTextInDoc(current, op.find, op.replace, op.all)
+      if (!result.ok) return no(invalid(replaceFailureText(`content[${i}]`, result)))
+      const index = indexBody(current)
+      for (const [blockId, runs] of result.changes) {
+        const entry = index.get(blockId)
+        if (entry === undefined) continue
+        const outcome = applyEdit(body, (tr, pm) => updateBlockIn(tr, pm, { ...entry.block, title: runs }, { textChanged: true, cellsChanged: false }))
+        if (outcome !== 'ok') return no(notFound(pageId))
+      }
+      replaced += result.count
+    }
+    return yes({ appended, replaced })
+  })
+  return done.ok ? { ok: true, value: done.value } : { ok: false, reply: done.reply }
 }
