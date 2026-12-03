@@ -33865,7 +33865,9 @@ async function main() {
         await waitFor(`!!document.querySelector('[data-testid="settings-nav-link"][data-section="workspace.sites"]')`, 15000)
         await clickSelector('[data-testid="settings-nav-link"][data-section="workspace.sites"]')
         await waitFor(`!!document.querySelector('[data-testid="site-name"]')`, 15000)
+        await waitHydrated('[data-testid="site-name"]') // 하이드레이션 전에 넣은 input 이벤트는 React 가 놓친다 — draft 가 비어 저장이 막힌다
         await setInput('[data-testid="site-name"]', domain.toUpperCase())
+        await waitFor(`document.querySelector('[data-testid="site-save"]')?.disabled === false`, 5000)
         await clickSelector('[data-testid="site-save"]')
         const saved = await waitFor(`document.querySelector('[data-testid="site-name"]')?.value === ${JSON.stringify(domain)} && !!document.querySelector('[data-testid="site-example"]')`, 10000)
         check('★ 설정 → 사이트 — 주소를 저장하면 소문자로 받고 주소의 모양을 보인다',
@@ -42939,11 +42941,13 @@ async function main() {
       check('★ Ctrl/Cmd + 클릭 — 멘션 칩이 새 탭에 그 페이지로 열리고 지금 화면은 그대로다',
         chipTab.opened && chipTab.drawn && (await where()) === urlS && (await evaluate('window.__nv3Stay === true')),
         JSON.stringify({ ...chipTab, at: await where() }))
+      await settledTabs(1)
       seen = await known()
       await pressOn(REF, 'middle')
       const refTab = await openedTab(seen, urlC)
       check('★ 가운데 클릭 — 하위 페이지 블록이 새 탭에 열린다 · 지금 화면은 그대로',
         refTab.opened && refTab.drawn && (await where()) === urlS, JSON.stringify({ ...refTab, at: await where() }))
+      await settledTabs(1) // 앞 새 탭이 목록에서 빠지기를 기다린 뒤 기준을 잡는다 — 닫는 중인 탭이 기준에 끼면 아래 수가 맞을 수 없다
       seen = await known()
       await pressOn(TEXT_LINK, 'left', MOD)
       const textTab = await openedTab(seen, urlT)
@@ -42956,6 +42960,8 @@ async function main() {
       const caret = await evaluate(`(() => { const s = getSelection(); const n = s?.anchorNode
         const el = n?.nodeType === 3 ? n.parentElement : n
         return { inLink: !!el?.closest(${JSON.stringify(TEXT_LINK)}), focused: !!document.activeElement?.closest('.ProseMirror'), at: location.pathname } })()`)
+      await settledTabs(1)
+      seen = await known() // 새 탭 확인 뒤 마지막 기준 — 닫는 중이던 탭이 빠진 뒤의 수
       const caretTabs = await settledTabs(seen.size)
       check('★ 편집 중 글 속 링크를 그냥 누르면 캐럿이 그 글자에 선다 — 옮겨 가지 않는다',
         caret.inLink && caret.focused && caret.at === urlS && caretTabs.ok, JSON.stringify({ ...caret, urlS, seen: seen.size, ...caretTabs }))
