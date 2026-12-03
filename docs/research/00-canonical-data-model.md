@@ -3351,6 +3351,52 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > 기다리던 줄 · 끝난 줄은 FK CASCADE · 토큰 행은 지우지 않는다 · 한 판에 `RETENTION_BATCH`. 그때까지 화면은 "꺼짐 · 토큰 폐기" · "멈춤 · 토큰
 > 만료" 를 그대로 보인다(사람이 왜 멈췄는지 볼 시간 · 30일은 노션의 휴지통 기본(`TRASH_DAYS_DEFAULT`)과 같은 날).
 
+**[보강 MCP-1] MCP 서버 — 개인 토큰으로 읽는 에이전트의 문** ⟨67번 트랙 · 09 F-09-19 · 2026-12-04 · 마이그레이션 0177~⟩
+
+> 외부 AI 에이전트(Claude · Cursor 같은 MCP 클라이언트)가 **개인 API 토큰**으로 워크스페이스를 찾고 읽게 한다. 조각은 **MC-1**(프로토콜 · 읽기 도구 둘 ·
+> 호출 기록 — 이 절) → **MC-2**(쓰기 도구 · 데이터 소스 질의) → **MC-3**(설정 화면의 연결 안내 · 개발자 문서 · 호출 기록 화면 · 기록의 지우는 일 점검).
+>
+> ① **주소** `POST /mcp`(앱 출처 · `src/app/mcp/route.ts`). Streamable HTTP 의 **JSON 응답만** 쓴다(SSE 스트림을 열지 않는다 — 도구가 오래 걸리지
+> 않는다). `GET` · `DELETE` 는 405 + `Allow: POST`(명세 2026-07-28 이 GET 스트림을 없앴다). `Mcp-Session-Id` 를 내주지 않는다 · 받은 것은 무시한다.
+> `Origin` 이 있는데 우리 출처가 아니면 403(명세의 DNS rebinding 방어 — 브라우저의 다른 사이트는 못 부른다). CORS 머리는 없다.
+> ② **인증 = 개인 토큰 그대로**(`Authorization: Bearer ntn_…` · [보강 API-1] ① ②). **OAuth · 동적 클라이언트 등록은 하지 않는다** — 2026-11-16 "통합 봇은
+> 하지 않는다"와 같은 자리이고, 최신 명세(2026-07-28)도 DCR(RFC 7591)을 폐기 예정으로 돌렸다. 발급자는 그대로 둘(`resolveSessionContext({ apiToken })`)
+> · 같은 0단계 게이트 · 처리는 `asActorOf`(`actor_kind='api_token'`) 안 · 내보내기 정책(`allow_export`)이 꺼지면 읽기도 소유자만(`/v1` 의 `policyBlock` 과
+> 같은 게이트 · 도구 안의 오류 `denied`). **`/v1` 의 문과 같은 부품**(`lib/api/api-door.ts` — Bearer 모양 거르기 · 컨텍스트 · 토큰별 제한 · 본문 상한 읽기)을 쓴다.
+> 쿠키는 보지 않는다. 인증 실패는 JSON-RPC 가 아니라 **HTTP 401 + `WWW-Authenticate: Bearer`**(`resource_metadata` 는 싣지 않는다 — OAuth 를 열지 않는다).
+> 요청 본문 상한은 `/v1` 과 같은 500KB(넘으면 413).
+> ③ **프로토콜 판 — 최신 2026-07-28 과 앞 판 셋(2025-11-25 · 2025-06-18 · 2025-03-26)을 함께 받는다**(명세 원문으로 확인 · `lib/mcp/protocol.ts` 머리).
+> **최신 판**은 상태가 없다 — `initialize` · `ping` · `notifications/initialized` 가 없다 · 요청마다 `_meta` 에 `io.modelcontextprotocol/protocolVersion` ·
+> `.../clientCapabilities`(필수 — 없으면 400 `-32602`) · 머리 `MCP-Protocol-Version`(본문과 다르거나 없으면 400 `-32020` HeaderMismatch) · `Mcp-Method`(모든
+> 요청) · `Mcp-Name`(`tools/call` 의 `params.name` · `=?base64?…?=` 표지를 푼다) · 모르는 판이면 400 `-32022`(`data.supported` · `data.requested`) · 모르는
+> 메서드는 **404** `-32601`. 결과마다 `resultType: "complete"` · `_meta` 의 `io.modelcontextprotocol/serverInfo`. `server/discover` 는 `supportedVersions` ·
+> `capabilities` · `instructions` · `ttlMs` · `cacheScope`(`tools/list` 도 `ttlMs` · `cacheScope`). **앞 판**은 `initialize`(받는 판이면 같은 판을, 아니면
+> 우리의 가장 새 앞 판 2025-11-25 를 돌려준다) → `notifications/initialized` → `MCP-Protocol-Version` 머리 — 그러나 **세션을 두지 않으므로 `initialize` 를
+> 거치지 않은 요청도 받는다**(머리가 없으면 2025-03-26 으로 본다 — 명세가 허용한다 · `_meta` 에 판을 실었는데 머리가 없으면 `-32020`). `ping` 은 앞 판만.
+> 받는 메서드: `initialize` · `notifications/*` · `server/discover` · `ping` · `tools/list` · `tools/call`. 알림(id 없음)은 **202 · 빈 본문**(판과 무관). 클라이언트가 보낸
+> 응답은 앞 판 202 · 최신 판 400. **배치(JSON 배열)는 2025-03-26 만**(머리가 없거나 그 판 · 20개까지 · 2025-06-18 부터 명세에서 빠졌다) — 그 밖에는 400
+> `-32600`. 잘못된 JSON 400 `-32700`(id null) · JSON-RPC 모양이 아니면 400 `-32600` · 모르는 도구 · `params` 모양이 틀리면 `-32602`. JSON-RPC 는 **손으로 쓴다**(새
+> 런타임 의존성 없음 — 공식 SDK 는 시험의 devDependency 뿐).
+> ④ **도구 — 읽기 둘**, 입출력은 **Markdown 글**(블록 JSON 을 주지 않는다). 도구마다 `inputSchema` · `annotations.readOnlyHint: true` · **영어** 설명(클라이언트의
+> 모델이 읽는다). 새 조회를 만들지 않고 앱의 길을 부른다. 도구 안의 오류(잘못된 인자 · 없는 페이지 · 정책 · 한도)는 JSON-RPC 오류가 아니라 `result.isError: true`(명세의 구분 —
+> 입력 검증 오류는 도구 실행 오류).
+> ⓐ `search { query: string, limit?: 1..25 (기본 10) }` — `searchPages`(권한 스코프가 `WHERE` 안 · `/v1/search` 와 같은 길 · 제목과 본문). 결과 하나 = 제목 · 종류(page /
+> database / row) · id · 경로(볼 수 있는 조상 제목) · 마지막 편집 시각 · 한두 줄 발췌. **0건은 빈 목록이 아니라 명시적 문장**(`No results for "…". Try different keywords.`).
+> ⓑ `fetch { id }` — id 는 uuid · 대시 없는 32자 · 앱 주소(경로의 **마지막** uuid — `/w/<워크스페이스>/<페이지>` · `/p/<페이지>` · `/db/<id>`) · `"self"`. `self` → 사용자(이름 · id) ·
+> 워크스페이스(이름 · id). 페이지 → 머리(제목 · id · 주소 · 경로 · 편집 시각 · 데이터베이스 행이면 속성 `이름: 값`) + 하위 페이지(id) + 본문 Markdown(`pageToMarkdown` —
+> 내보내기와 같은 문법 · 하위 페이지 링크의 주소에 id 가 든다 · 올린 이미지 · 파일은 뺀다). 본문은 **100,000자** 상한 — 넘으면 줄 경계에서 자르고 끝에 잘렸다는 표시와
+> 다음 행동(search 로 하위 페이지를 찾아 id 로 fetch). 한 번에 읽는 블록은 2만 개까지(넘으면 거절 문장). 데이터베이스 → 제목 · id · 경로 · data source 마다 속성(이름 ·
+> 종류 · 선택 옵션) · 행 수(1,000 까지 세고 넘으면 `+`) · 앞 행 25개의 제목과 id · 뷰 목록. **없거나 볼 수 없거나 휴지통이면** `isError: true` + 같은 글(`Page not
+> found or you don't have access. Use search to find it again.`) — 있는지 새지 않는다(둘을 구분하지 않는다 · 기록에도 대상 id 를 남기지 않는다).
+> ⑤ **제한** — 토큰마다 **분당 180 요청**(MCP 요청 단위 · 노션 MCP 의 사용자당 180 과 같다 · 이름공간 `mcp` — `/v1` 의 `api` 와 다르다) · `search` 는 따로 **분당 30**(이름공간
+> `mcp-search`). 요청 제한을 넘으면 **HTTP 429 + `Retry-After`**(본문은 JSON-RPC 오류 코드 429). `search` 한도는 도구 안의 오류(`isError` — 명세에 한도 전용 응답이 없다)로
+> 기다릴 초를 말한다. 저장소 장애면 연다(`rate-limit.ts` 의 판단 · `/v1` 과 같다).
+> ⑥ **호출 기록(필수 — 09 F-09-19 "선택이 아니라 필수")** — 표 `mcp_tool_call`(§3.10 · 마이그레이션 0177). `tools/call` 만 남긴다(`tools/list` · `server/discover` · `ping` 은
+> 아니다). **인자 원문 · 검색어 · 결과를 남기지 않는다** — `args_digest` = (워크스페이스 id + 도구 이름 + 열쇠를 정렬한 인자 JSON)의 **HMAC-SHA256** hex(키는 `AUTH_SECRET` 에서 hkdf 로 유도 · info `notion-clone/mcp-args/v1` — 짧은 검색어를 sha256 사전 대입으로 되돌릴 수 없다) · `target_id` 는 읽은 페이지 · 데이터베이스 id
+> (`search` · `self` · 볼 수 없었던 것은 NULL). 상태 `ok` · `error` · `denied`(볼 수 없다 · 정책) · `rate_limited`(검색 한도 · 요청 한도에 걸린 호출). 기록 실패는 응답을 막지
+> 않는다(삼키고 한 줄 로그). 보존 **90일** — 공용 스케줄러 `data_retention` ⑮(`MCP_TOOL_CALL_DAYS`)이 지운다. 기록을 보는 화면은 MC-3.
+> ⑦ **시험** — 순수(`lib/mcp/protocol.test.ts`) · HTTP 수준 DB(`mcp.db.test.ts` — 두 판 · 인증 · 권한 · 제한 · 기록 · 정책). 공식 SDK 클라이언트로 붙는 호환 검사는 devDependency 추가 승인 뒤.
+
 **정본 상수**
 
 | 상수 | 값 | 근거 |
@@ -7705,6 +7751,19 @@ CREATE TABLE api_webhook_event (               -- 웹훅 아웃박스 — 구독
                                                --   next_attempt_at ≤ 창 + 2분 · (subscription_id, entity_id, type) 마다 하나(부분 UNIQUE)
   created_at timestamptz NOT NULL
 );
+
+CREATE TABLE mcp_tool_call (                   -- MCP 서버의 도구 호출 기록 — §3.1 [보강 MCP-1] ⑥ (MC-1 · 0177)
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  workspace_id uuid NOT NULL REFERENCES workspace(id), user_id uuid NOT NULL REFERENCES "user"(id),
+  api_token_id uuid NOT NULL,                  -- (api_token_id, workspace_id, user_id) → api_token(id, workspace_id, user_id) · 토큰 행은 지우지 않아 CASCADE 없음
+  tool text NOT NULL,                          -- ^[A-Za-z0-9_.-]{1,64}$
+  target_id uuid NULL,                         -- fetch 가 연 페이지 · 데이터베이스(볼 수 없었던 것 · search · self 는 NULL)
+  status text NOT NULL,                        -- ok | error | denied | rate_limited
+  args_digest text NOT NULL,                   -- HMAC-SHA256 hex(64 · 키는 AUTH_SECRET 유도) — 인자 원문 · 검색어 · 결과를 남기지 않는다
+  duration_ms int NOT NULL,                    -- ≥ 0
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- (workspace_id, created_at DESC) · (api_token_id, created_at DESC) · 90일 뒤 data_retention ⑮ 이 지운다
 
 CREATE TABLE plan (
   id uuid PRIMARY KEY, code text NOT NULL UNIQUE

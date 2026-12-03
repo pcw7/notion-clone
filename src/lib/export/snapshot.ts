@@ -108,7 +108,14 @@ function nearestIn(path: readonly string[], set: ReadonlySet<string>): string | 
 export async function readExportSnapshot(
   ctx: SessionContext,
   scope: ExportScopeInput,
-  options: { readonly maxBlocks?: number } = {},
+  options: {
+    readonly maxBlocks?: number
+    /**
+     * 얕게(페이지 범위만 · MCP `fetch` — MC-1) — 루트와 **루트 본문의 블록**만 읽는다. 하위 페이지 · 데이터베이스는 노드 자체(제목 · 링크용)만
+     * 담고 그 안의 본문 · 행은 읽지 않는다(루트와 자기 사이에 다른 page · database 가 낀 블록은 범위 밖). 내보내기(ZIP · CSV)는 주지 않는다.
+     */
+    readonly shallow?: boolean
+  } = {},
 ): Promise<SnapshotResult> {
   const maxBlocks = options.maxBlocks ?? MAX_EXPORT_BLOCKS
 
@@ -131,7 +138,14 @@ export async function readExportSnapshot(
     }
 
     // 범위 조건. 페이지 범위는 그 노드와 자손이다 — `@>` 라야 ancestor_path 의 GIN 인덱스를 탄다.
-    const subtree = rootId === null ? '' : `AND (b.id = $4 OR b.ancestor_path @> ARRAY[$4]::uuid[])`
+    const subtree =
+      rootId === null
+        ? ''
+        : options.shallow === true
+          ? `AND (b.id = $4 OR (b.ancestor_path @> ARRAY[$4]::uuid[] AND NOT EXISTS (
+               SELECT 1 FROM live_block a
+                WHERE a.id = ANY(b.ancestor_path[array_position(b.ancestor_path, $4::uuid) + 1:]) AND a.type IN ('page', 'database'))))`
+          : `AND (b.id = $4 OR b.ancestor_path @> ARRAY[$4]::uuid[])`
     const rangeParams = rootId === null ? [] : [rootId]
 
     // ── ① 읽을 수 있는 블록 전부 — 페이지 · 표 · 본문 ──
