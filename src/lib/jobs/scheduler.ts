@@ -11,7 +11,7 @@
  *   · 시각은 실행기의 `now` 하나 — SQL 의 `now()` 를 쓰지 않는다(검사가 시각을 정한다)
  *   · 세션 없이 도는 **시스템 주체**다 — 권한을 묻지 않는다. 무엇을 해도 되는지는 그 일의 규칙이 정한다
  *
- * 일의 종류는 CHECK(`ck_scheduled_job_kind` — 0068 · 0069 · 0070 · 0073 · 0074 · 0076 · 0080 · 0082 · 0134 · 0151 · 0165 · 0166)와 아래 `HANDLERS` · `enqueue.ts` 의 `JobKind` 세 곳에 있다 — 소비자를 더할 때 둘을 함께 늘린다.
+ * 일의 종류는 CHECK(`ck_scheduled_job_kind` — 0068 · 0069 · 0070 · 0073 · 0074 · 0076 · 0080 · 0082 · 0134 · 0151 · 0165 · 0166 · 0174)와 아래 `HANDLERS` · `enqueue.ts` 의 `JobKind` 세 곳에 있다 — 소비자를 더할 때 둘을 함께 늘린다.
  *
  *   · `version_gc` — 만료된 버전을 지운다(4a-1 · F-11-03 · `history/gc.ts`)
  *   · `trash_purge` — 만료된 휴지통 묶음을 `purged` 로(4b-1 · F-11-06 · `block/trash-purge.ts`)
@@ -31,6 +31,8 @@
  *     `ai/autofill-dispatch.ts`) — 남았으면 곧바로, 아니면 10초 뒤(창이 1분이라 10초면 충분하다)
  *   · `ai_autofill_schedule` — 예약 트리거 에이전트마다 한 줄(AF-4 · 0166 · 키 `ai_autofill_schedule:<속성 id>`). 설정을 저장할 때 넣고,
  *     예약 시각에 기다리던 묶음을 차례로 N 개 디스패처에 넘긴 뒤 다음 시각으로 다시(`ai/autofill-dispatch.ts` `runAutofillSchedule`)
+ *   · `ai_chat_file_gc` — AI 채팅에 붙인 파일 중 하루 지난 초안(모두의 것)을 지우고 30일 지난 보낸 그림의 바이트를 비운다(FI-4 · F-10-16 ·
+ *     `ai/chat-file-gc.ts`) — GC 들의 주기(남았으면 1분 · 다 했으면 한 시간)
  *
  * 일 넣기(`enqueueJob`)는 가벼운 반쪽 `enqueue.ts` 에 있다(행 쓰기와 같은 트랜잭션에서 넣는 쪽이 이 모듈을 끌어오지 않게).
  */
@@ -48,6 +50,7 @@ import { runAutomationDispatch } from '../automation/dispatch.ts'
 import { runAutomationWebhooks } from '../automation/webhook-send.ts'
 import { runApiWebhookDelivery } from '../api/webhook-deliver.ts'
 import { runAutofillDispatch, runAutofillSchedule } from '../ai/autofill-dispatch.ts'
+import { runChatFileGc } from '../ai/chat-file-gc.ts'
 import { readAiConfig } from '../ai/config.ts'
 import { enqueueJob, type JobKind } from './enqueue.ts'
 
@@ -94,6 +97,8 @@ const HANDLERS: Readonly<Record<JobKind, JobHandler>> = {
   // AI 자동 채우기 에이전트의 예약(AF-4) — 에이전트마다 한 줄. 기다리는 묶음 가운데 N 개를 디스패처에 넘기고 다음 예약 시각에 다시. 놓친
   // 예약은 하나로 접힌다(다음 시각은 지금 뒤에서 센다) · 멈췄거나 예약이 아니게 됐으면 끝낸다(다시 켜면 다시 넣는다 — 정본 [AF-4] ③)
   ai_autofill_schedule: async (payload, now) => ({ again: (await runAutofillSchedule(payload, now)).again }),
+  // AI 채팅에 붙인 파일(FI-4) — 하루 지난 초안 · 30일 지난 보낸 그림의 바이트. GC 들의 주기(정본 [FI-4] ⑤)
+  ai_chat_file_gc: async (_payload, now) => ({ again: nextSweep(now, (await runChatFileGc(now)).more) }),
 }
 
 /** 워커가 뜰 때 넣어 보는 주기 일 — 이미 살아 있으면 그대로다(키의 부분 UNIQUE). */
@@ -108,6 +113,7 @@ export const RECURRING: readonly { readonly kind: JobKind; readonly dedupeKey: s
   { kind: 'automation_webhook', dedupeKey: 'automation_webhook' },
   { kind: 'api_webhook_deliver', dedupeKey: 'api_webhook_deliver' },
   { kind: 'ai_autofill_dispatch', dedupeKey: 'ai_autofill_dispatch' },
+  { kind: 'ai_chat_file_gc', dedupeKey: 'ai_chat_file_gc' },
 ]
 
 /** 다섯 번째 실패면 멈춘다. */

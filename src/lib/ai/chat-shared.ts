@@ -55,6 +55,8 @@ export const CHAT_FILES_PER_MESSAGE = 4
 export const CHAT_FILES_PER_CHAT = 20
 /** 아직 보내지 않은 파일(초안) 수 — 한 사람 · 한 워크스페이스(FI-0 ② · DB 트리거 · 하루가 지난 초안은 올릴 때 지운다). */
 export const CHAT_FILE_DRAFTS_MAX = 20
+/** 보내지 않은 초안이 남는 시간 — 지나면 정리 작업(`ai_chat_file_gc` · FI-4)이 모두의 것을 지운다 · 그 사람이 올릴 때도 지운다(FI-0 ⑧). */
+export const CHAT_FILE_DRAFT_HOURS = 24
 /** 올리는 파일 하나의 바이트 상한(FI-0 ② — 노션 File Upload API 의 20 MiB · DB CHECK). */
 export const CHAT_FILE_MAX_BYTES = 20 * 1024 * 1024
 /** 한 턴의 출처 번호 중 파일이 쓰는 것(FI-0 ⑤ — 여덟의 절반 · 파일 하나에 적어도 하나). */
@@ -84,7 +86,19 @@ export const CHAT_IMAGES_TURN_MAX_BYTES = CHAT_IMAGE_MAX_BYTES
 /** 붙인 그림의 썸네일 주소(FI-3) — 주인만 받는다(공개 주소가 아니다 · `Cache-Control: private, no-store`). */
 export const chatImageUrl = (workspaceId: string, attachmentId: string): string => `/api/workspaces/${workspaceId}/ai/chat/attachments/${attachmentId}/image`
 
-/** 붙인 파일 하나(FI-1) — 이름 · 형식 · 올린 바이트 · 읽은 글의 글자 수 · 잘렸는가. 글은 싣지 않는다(구절은 따로 읽는다). */
+/**
+ * 붙인 파일을 지금 쓸 수 없는 까닭(FI-4 · 정본 [FI-4]) — `unviewable`: 페이지에서 붙인 파일인데 그 페이지를 이제 볼 수 없다(이름 · 크기를
+ * 싣지 않는다 · 턴에서 빠진다) · `expired`: 보낸 그림의 바이트를 보관 기간(30일)이 지나 비웠다(이름 · 인용은 남는다 · 썸네일 410).
+ */
+export type ChatFileGone = 'unviewable' | 'expired'
+/** 칩의 말(FI-4). */
+export const CHAT_FILE_UNVIEWABLE = '볼 수 없게 된 파일'
+export const CHAT_IMAGE_EXPIRED = '보관 기간이 지난 그림'
+
+/**
+ * 붙인 파일 하나(FI-1) — 이름 · 형식 · 올린 바이트 · 읽은 글의 글자 수 · 잘렸는가. 글은 싣지 않는다(구절은 따로 읽는다). 지금 쓸 수 없으면
+ * `unavailable`(FI-4 — 볼 수 없게 됐으면 이름이 비어 온다).
+ */
 export type ChatAttachmentView = {
   readonly id: string
   readonly name: string
@@ -92,6 +106,16 @@ export type ChatAttachmentView = {
   readonly bytes: number
   readonly chars: number
   readonly truncated: boolean
+  readonly unavailable?: ChatFileGone
+}
+
+/** 페이지에 있는 파일 하나(FI-4 — "페이지의 파일" 고르개의 줄) — 본문 블록(파일 · 그림 · PDF)의 것인지 파일 속성 칸의 것인지. */
+export type ChatPageFileView = {
+  readonly fileId: string
+  readonly name: string
+  readonly bytes: number
+  readonly where: 'body' | 'property'
+  readonly image: boolean
 }
 
 /** 파일 크기의 짧은 글 — 1.2 MB · 340 KB · 12 B. */
@@ -451,8 +475,11 @@ export function highlightParts(text: string, query: string): { readonly text: st
 /** 답의 상태 — `no_sources` 는 빈 결과(QA-2 · 공급자를 부르지 않았다 · 0168). */
 export type ChatMessageStatus = 'completed' | 'stopped' | 'failed' | 'no_sources'
 
-/** 화면의 출처 칩 — 지금 그 사람이 볼 수 있는가(다시 열 때 다시 본다 · 볼 수 없으면 링크 없이). */
-export type ChatSourceView = ChatSource & { readonly viewable: boolean }
+/**
+ * 화면의 출처 칩 — 지금 그 사람이 볼 수 있는가(다시 열 때 다시 본다 · 볼 수 없으면 링크 없이). 파일의 출처가 남아 있는데 쓸 수 없으면 그
+ * 까닭(`gone` — FI-4: 볼 수 없게 된 페이지의 파일 · 보관 기간이 지난 그림 · 없으면 지운 파일).
+ */
+export type ChatSourceView = ChatSource & { readonly viewable: boolean; readonly gone?: ChatFileGone }
 
 /** 질문에 `@` 로 더한 페이지(QA-1) — 지금 볼 수 없으면 제목 없이(`title` null · 있는지 새지 않는다). */
 export type ChatMentionView = { readonly pageId: string; readonly title: string | null; readonly viewable: boolean }

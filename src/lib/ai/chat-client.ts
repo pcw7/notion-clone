@@ -20,6 +20,7 @@ import {
   fileSizeText,
   readChatSources,
   type ChatAttachmentView,
+  type ChatPageFileView,
   type ChatFeedback,
   type ChatScope,
   type ChatSearchHit,
@@ -55,6 +56,8 @@ export type ChatOpened = {
   readonly messageId: string
   readonly model: string | null
   readonly dropped?: { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
+  /** 이 턴에서 뺀 붙인 파일(FI-4 — 출처 페이지를 이제 볼 수 없다 · id 뿐 · 있을 때만). */
+  readonly droppedFiles?: readonly string[]
 }
 
 /** 고른 출처 중 볼 수 없는 것을 뺐다는 말(QA-4) — 한 번 · 수만(제목은 말하지 않는다). `turn` 이면 이 턴 · 아니면 다시 연 대화. */
@@ -71,6 +74,8 @@ export type ChatFailure =
   | { readonly kind: 'plan_required' }
   | { readonly kind: 'attachment_not_found' }
   | { readonly kind: 'chat_files_full' }
+  /** 같은 페이지 파일이 이 대화에 이미 붙었다(FI-4 · 409). */
+  | { readonly kind: 'already_attached' }
   /** 그림을 붙였는데 그림을 읽는 모델이 없다(FI-3 · 503 — 올린 뒤 설정이 빠졌다). */
   | { readonly kind: 'vision_unavailable' }
   /** 한 질문의 그림이 합쳐 2.5 MB 를 넘는다(FI-3 · 413). */
@@ -104,6 +109,7 @@ export function chatFailureOf(body: unknown): ChatFailure {
   if (b.error === 'plan_required') return { kind: 'plan_required' }
   if (b.error === 'attachment_not_found') return { kind: 'attachment_not_found' }
   if (b.error === 'chat_files_full') return { kind: 'chat_files_full' }
+  if (b.error === 'already_attached') return { kind: 'already_attached' }
   if (b.error === 'vision_unavailable') return { kind: 'vision_unavailable' }
   if (b.error === 'images_too_large') return { kind: 'images_too_large' }
   return askFailureOf(body)
@@ -111,6 +117,8 @@ export function chatFailureOf(body: unknown): ChatFailure {
 
 /** 그림을 읽는 모델이 없다는 말(FI-3) — 올리기의 칩 · 턴의 거부가 같이 쓴다. */
 export const CHAT_VISION_UNAVAILABLE_NOTE = '그림을 읽을 모델이 설정되지 않았습니다 — 운영자에게 문의하세요.'
+/** 같은 페이지 파일을 다시 붙였다는 말(FI-4) — 칩 · 턴의 거부가 같이 쓴다. */
+export const CHAT_ALREADY_ATTACHED_NOTE = '이 파일은 이미 붙어 있습니다(이 대화 또는 입력창).'
 
 /** 실패의 말 — 모델이 허용 밖 · 팀스페이스 범위의 요금제 · 붙인 파일(FI-1) · 그림(FI-3)이면 그 말 · 나머지는 AI-2 의 것. */
 export function chatFailureMessage(f: ChatFailure): string {
@@ -118,6 +126,7 @@ export function chatFailureMessage(f: ChatFailure): string {
   if (f.kind === 'plan_required') return `${CHAT_TEAMSPACE_PLAN_NOTE} 범위를 바꿔 다시 물어 보세요.`
   if (f.kind === 'attachment_not_found') return '붙인 파일을 찾을 수 없습니다 — 지웠거나 하루가 지났습니다. 빼고 다시 올려 주세요.'
   if (f.kind === 'chat_files_full') return `이 대화에는 파일을 ${CHAT_FILES_PER_CHAT}개까지 붙입니다 — 새 대화에서 물어 보세요.`
+  if (f.kind === 'already_attached') return `${CHAT_ALREADY_ATTACHED_NOTE} 그 칩을 빼고 다시 물어 보세요.`
   if (f.kind === 'vision_unavailable') return `${CHAT_VISION_UNAVAILABLE_NOTE} 그림을 빼고 다시 물어 보세요.`
   if (f.kind === 'images_too_large') return `이번 질문의 그림이 합쳐 ${fileSizeText(CHAT_IMAGES_TURN_MAX_BYTES)} 를 넘습니다 — 나눠서 물어 보세요.`
   return askFailureMessage(f)
@@ -145,9 +154,15 @@ export type ChatFileUploadError =
   | 'svg_image'
   | 'image_too_large'
   | 'animated_image'
+  /** 페이지의 파일(FI-4) — 볼 수 없는 페이지 · 그 페이지에 없는 파일 · 휴지통. */
+  | 'not_found'
+  /** 페이지의 파일(FI-4) — 같은 파일이 이미 붙었다. */
+  | 'already_attached'
   | 'failed'
 
 const UPLOAD_ERRORS: readonly ChatFileUploadError[] = [
+  'not_found',
+  'already_attached',
   'vision_unavailable',
   'svg_image',
   'image_too_large',
@@ -205,6 +220,10 @@ export function chatFileUploadMessage(error: ChatFileUploadError): string {
       return `보내지 않은 파일이 ${CHAT_FILE_DRAFTS_MAX}개입니다 — 몇 개를 빼고 다시 올려 주세요.`
     case 'forbidden':
       return 'AI 를 쓸 수 없어 파일을 올릴 수 없습니다.'
+    case 'not_found':
+      return '그 페이지에서 파일을 찾을 수 없습니다 — 볼 수 없게 됐거나 파일이 빠졌습니다.'
+    case 'already_attached':
+      return CHAT_ALREADY_ATTACHED_NOTE
     default:
       return '파일을 올리지 못했습니다.'
   }
@@ -234,11 +253,56 @@ export async function uploadChatFile(
     const form = new FormData()
     form.append('file', file)
     const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/attachments`, { method: 'POST', body: form })
-    const body = (await res.json().catch(() => null)) as { attachment?: ChatAttachmentView; error?: unknown } | null
-    if (res.ok && body?.attachment !== undefined) return { ok: true, attachment: body.attachment }
-    return { ok: false, error: UPLOAD_ERRORS.find((e) => e === body?.error) ?? 'failed' }
+    return await attachmentResult(res)
   } catch {
     return { ok: false, error: 'failed' }
+  }
+}
+
+/** 올리기 · 페이지 파일 붙이기의 응답 → 칩의 결과(FI-1 · FI-4). */
+async function attachmentResult(res: Response): Promise<{ readonly ok: true; readonly attachment: ChatAttachmentView } | { readonly ok: false; readonly error: ChatFileUploadError }> {
+  const body = (await res.json().catch(() => null)) as { attachment?: ChatAttachmentView; error?: unknown } | null
+  if (res.ok && body?.attachment !== undefined) return { ok: true, attachment: body.attachment }
+  return { ok: false, error: UPLOAD_ERRORS.find((e) => e === body?.error) ?? 'failed' }
+}
+
+/**
+ * 페이지에 있는 파일을 붙인다(FI-4) — 서버가 그 페이지를 지금 볼 수 있는지 · 그 파일을 가리키는지 다시 보고 올리기와 같은 길로 읽는다.
+ * `sessionId` 는 지금 열린 대화(같은 파일이 이미 있으면 거부). 던지지 않는다.
+ */
+export async function attachPageFile(
+  workspaceId: string,
+  from: { readonly pageId: string; readonly fileId: string },
+  sessionId: string | null,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ readonly ok: true; readonly attachment: ChatAttachmentView } | { readonly ok: false; readonly error: ChatFileUploadError }> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/attachments`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ from, sessionId }),
+    })
+    return await attachmentResult(res)
+  } catch {
+    return { ok: false, error: 'failed' }
+  }
+}
+
+/** 페이지의 파일 목록(FI-4 — 고르개). 볼 수 없거나 없으면 `not_found` · 연결 실패면 null. 던지지 않는다. */
+export async function fetchPageFiles(
+  workspaceId: string,
+  pageId: string,
+  signal?: AbortSignal,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ readonly title: string; readonly files: readonly ChatPageFileView[] } | 'not_found' | null> {
+  try {
+    const res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat/page-files?pageId=${encodeURIComponent(pageId)}`, signal === undefined ? {} : { signal })
+    if (res.status === 404 || res.status === 403) return 'not_found'
+    const body = (await res.json().catch(() => null)) as { page?: { title?: unknown }; files?: ChatPageFileView[] } | null
+    if (!res.ok || !Array.isArray(body?.files)) return null
+    return { title: typeof body.page?.title === 'string' ? body.page.title : '', files: body.files }
+  } catch {
+    return null
   }
 }
 
@@ -379,7 +443,10 @@ export function chatOpenedOf(data: unknown): ChatOpened | null {
   const raw = (typeof d.dropped === 'object' && d.dropped !== null ? d.dropped : null) as Record<string, unknown> | null
   const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
   const dropped = raw === null ? null : { pageIds: ids(raw.pageIds), teamspaceIds: ids(raw.teamspaceIds) }
-  return dropped === null || dropped.pageIds.length + dropped.teamspaceIds.length === 0 ? opened : { ...opened, dropped }
+  // 뺀 파일(FI-4) — id 뿐 · 있을 때만
+  const droppedFiles = ids(d.droppedFiles)
+  const withFiles = droppedFiles.length === 0 ? opened : { ...opened, droppedFiles }
+  return dropped === null || dropped.pageIds.length + dropped.teamspaceIds.length === 0 ? withFiles : { ...withFiles, dropped }
 }
 
 /**

@@ -219,6 +219,7 @@ export function aiFailureStatus(error: string): number {
     case 'attachment_not_found': // 채팅에 붙인 파일(FI-1) — 지웠다 · 하루가 지났다 · 남의 것
       return 404
     case 'chat_files_full': // 한 대화의 파일 스물(FI-1)
+    case 'already_attached': // 같은 페이지 파일이 그 대화에 이미 붙었다(FI-4)
       return 409
     case 'images_too_large': // 한 질문의 그림 바이트 합(FI-3)
       return 413
