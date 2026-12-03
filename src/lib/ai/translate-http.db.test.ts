@@ -23,6 +23,7 @@ import type { EditorBlock } from '../editor/document.ts'
 import { asBlockId, type BlockId, type WorkspaceId } from '../ids.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import type { Level } from '../permissions/levels.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { readAiConfig, type AiConfig } from './config.ts'
@@ -61,8 +62,7 @@ after(async () => {
 })
 
 /** 겹치지 않는 먼 UTC 날 — 하루 카운터를 이 시험만 쓴다. */
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 
 async function aiWorkspace(): Promise<{ ws: WorkspaceId; owner: Actor }> {
   const fx = await makeFixture()
@@ -72,8 +72,8 @@ async function aiWorkspace(): Promise<{ ws: WorkspaceId; owner: Actor }> {
 
 type CallOptions = { config?: AiConfig | null; now?: Date; signal?: AbortSignal; onEvent?: (e: SseEvent) => void }
 
-const translate = (who: Actor, body: unknown, options: CallOptions = {}) => {
-  const now = options.now ?? farDay()
+const translate = async (who: Actor, body: unknown, options: CallOptions = {}) => {
+  const now = options.now ?? (await farDay())
   return aiTranslateResponse(who.ctx, body, options.signal ?? new AbortController().signal, {
     ...(options.config === undefined ? { config } : { config: options.config }),
     now: () => now,
@@ -272,7 +272,7 @@ describe('② 거부 — 부르지 않고 만들지 않는다', () => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace()
     const page = await sourcePage(owner, '원본', [blk('paragraph', [textRun('하나')]), blk('paragraph', [textRun('둘')])])
-    const now = farDay()
+    const now = await farDay()
     for (let i = 0; i < 19; i += 1) assert.ok((await reserveAiResponse(owner.ctx, { feature: 'ask' }, { config, now })).ok)
     const before = fake.requests.length
     const res = await translate(owner, { pageId: page, language: 'ja' }, { config: onePerChunk, now })

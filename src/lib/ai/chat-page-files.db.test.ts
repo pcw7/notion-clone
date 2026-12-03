@@ -28,6 +28,7 @@ import { uploadFile } from '../file/file.ts'
 import { setFileStorage, type FileStorage } from '../file/storage.ts'
 import type { BlockId } from '../ids.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, FAKE_AI_VISION_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { pngBytes } from '../testing/image-fixtures.ts'
@@ -92,8 +93,7 @@ after(async () => {
 })
 
 const enc = new TextEncoder()
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 const dataOf = (es: SseEvent[], name: string) => {
   const e = es.find((x) => x.event === name)
   return e === undefined ? null : (JSON.parse(e.data) as Record<string, unknown>)
@@ -103,7 +103,7 @@ const sentText = () =>
 
 type Source = { n: number; attachmentId?: string; title: string; cited: boolean }
 async function turn(who: Actor, body: Record<string, unknown>, cfg: AiConfig = config) {
-  const now = farDay()
+  const now = await farDay()
   const res = await aiChatResponse(who.ctx, body, new AbortController().signal, { config: cfg, now: () => now })
   const raw = await res.text()
   if (res.status !== 200) {

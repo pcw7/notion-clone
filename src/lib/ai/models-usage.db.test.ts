@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto'
 
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { query } from '../db/pool.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, FAKE_AI_MODEL_LARGE, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { aiUsageLogFor, aiUsageOverviewFor } from './analytics.ts'
@@ -47,6 +48,8 @@ before(async () => {
   if (problem) {
     skipReason = problem
     if (REQUIRE_DB) throw new Error(`REQUIRE_DB=1 인데 ${skipReason}`)
+  } else {
+    clock = (await freshAiDay()).getTime()
   }
 })
 
@@ -60,10 +63,8 @@ after(async () => {
 
 beforeEach(() => clearModelListCache())
 
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
-/** 먼 날에서 1초씩 가는 시계 — 원장의 차례가 부른 차례와 같다. */
-let clock = farDay().getTime()
+/** 먼 날에서 1초씩 가는 시계 — 원장의 차례가 부른 차례와 같다. DB 가 붙은 뒤(`before`)에 먼 날을 차지해 맞춘다. */
+let clock = 0
 const tick = () => new Date((clock += 1000))
 
 async function events(res: Response): Promise<SseEvent[]> {

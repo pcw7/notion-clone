@@ -29,6 +29,7 @@ import { query } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { asBlockId } from '../ids.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { aiChatResponse } from './chat-http.ts'
@@ -67,8 +68,7 @@ after(async () => {
 })
 
 /** 겹치지 않는 먼 UTC 날 — 하루 카운터를 이 시험만 쓴다. */
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 
 async function events(res: Response): Promise<SseEvent[]> {
   const parser = createSseParser()
@@ -82,7 +82,7 @@ const dataOf = (es: SseEvent[], name: string) => {
 type Asked = { sessionId: string; questionId: string; answerId: string; status: string; sources: { n: number; pageId: string; blockId?: string; cited: boolean }[] }
 /** 한 턴 — 가짜 공급자의 답은 `가짜 답: <질문>` 이다(질문에 `[1]` 을 넣으면 [1] 을 인용한 답). */
 async function ask(who: Actor, body: Record<string, unknown>): Promise<Asked> {
-  const now = farDay()
+  const now = await farDay()
   const res = await aiChatResponse(who.ctx, body, new AbortController().signal, { config, now: () => now })
   assert.equal(res.status, 200, await res.clone().text())
   const es = await events(res)

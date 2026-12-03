@@ -19,6 +19,7 @@ import { createPage, titleFromPlainText } from '../block/page.ts'
 import { setWorkspacePlan } from '../billing/plan.ts'
 import { query } from '../db/pool.ts'
 import type { WorkspaceId } from '../ids.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createBareWorkspace, createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL } from '../testing/fake-ai-provider.ts'
 import type { AiConfig } from './config.ts'
@@ -70,8 +71,7 @@ after(async () => {
 })
 
 /** 겹치지 않는 먼 UTC 날의 10:00 — 하루 카운터를 이 시험만 쓴다. */
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 const dayOf = (now: Date) => now.toISOString().slice(0, 10)
 const dailyOf = async (now: Date) =>
   (await query<{ responses: number }>(`SELECT responses FROM ai_daily_usage WHERE day = $1::date`, [dayOf(now)]))[0]?.responses ?? 0
@@ -114,7 +114,7 @@ describe('① 스위치', () => {
     const fx = await makeFixture()
     const admin = await joinAs(fx.workspaceId, await createUser('AI 의 멤버 관리자'), 'membership_admin')
     const member = await joinAs(fx.workspaceId, await createUser('AI 의 멤버'), 'member')
-    const now = farDay()
+    const now = await farDay()
 
     assert.equal((await aiSettingsSummary(fx.owner.ctx, { config: CONFIG }))?.enabled, false, '기본은 끔')
     assert.deepEqual(await reserve(fx.owner, now), { ok: false, reason: 'ai_disabled' })
@@ -147,7 +147,7 @@ describe('② 셈', () => {
   test('★ 예약이 곧 셈 · completed(토큰) · failed(빠진다 · 하루를 돌려준다) · stopped(든다) · 끝나지 않은 예약도 센다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace('free')
-    const now = farDay()
+    const now = await farDay()
 
     const a = okId(await reserve(owner, now))
     assert.deepEqual(await rowOf(a), { status: 'reserved', quota: 'trial', input_tokens: null, output_tokens: null, finished: false, page_id: null, grant_id: null })
@@ -189,7 +189,7 @@ describe('③ 동시 예약', () => {
   test('★ 남은 수가 N-1 일 때 N 개가 함께 와도 N-1 개만 — 같은 잔량을 두 번 쓰지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace('free')
-    const now = farDay()
+    const now = await farDay()
     await seedUsage(ws, owner.userId, 'trial', 15, new Date(now.getTime() - 60_000)) // 체험 20 중 15 — 남은 5
     const results = await Promise.all(Array.from({ length: 6 }, () => reserve(owner, now)))
     const passed = results.filter((r) => r.ok).length
@@ -204,7 +204,7 @@ describe('③ 동시 예약', () => {
     if (skipReason) return t.skip(skipReason)
     const one = await aiWorkspace('free')
     const two = await aiWorkspace('free')
-    const now = farDay()
+    const now = await farDay()
     const capped = { ...CONFIG, dailyCap: (await dailyOf(now)) + 3 }
     const results = await Promise.all([one.owner, two.owner, one.owner, two.owner].map((who) => reserve(who, now, capped)))
     assert.equal(results.filter((r) => r.ok).length, 3, JSON.stringify(results))
@@ -217,7 +217,7 @@ describe('④ 앱 전체 하루 상한', () => {
     if (skipReason) return t.skip(skipReason)
     const one = await aiWorkspace('free')
     const two = await aiWorkspace('free')
-    const now = farDay()
+    const now = await farDay()
     const capped = { ...CONFIG, dailyCap: 2 }
     const first = okId(await reserve(one.owner, now, capped))
     okId(await reserve(one.owner, now, capped))
@@ -235,7 +235,7 @@ describe('⑤ 보충', () => {
   test('★ 체험을 다 쓴 뒤에 · 만료가 이른 것부터 · 만료된 것은 쓰지 않는다 · 실패는 보충을 쓰지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace('free')
-    const now = farDay()
+    const now = await farDay()
     const day = 24 * 60 * 60 * 1000
     const expired = await grantAiResponses(ws, { responses: 5, days: 1, reason: '지난 보충', now: new Date(now.getTime() - 2 * day) })
     const late = await grantAiResponses(ws, { responses: 1, now: new Date(now.getTime() - 1000) })
@@ -288,7 +288,7 @@ describe('⑥ 요금제 몫', () => {
   test('★ Business — 창이 차면 window(가장 오래된 것 + 6시간) · 월이 차면 month(다음 UTC 달) · 그 뒤 보충', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace('business')
-    const now = new Date(Date.UTC(2400 + Math.floor(Math.random() * 400), 2, 15, 10))
+    const now = await freshAiDay({ years: [2400, 2799], month: 2, day: 15 })
     const first = okId(await reserve(owner, now))
     assert.equal((await rowOf(first))?.quota, 'plan')
 
@@ -335,7 +335,7 @@ describe('⑦ 사람 · 맥락', () => {
     const { ws, owner } = await aiWorkspace('free')
     const member = await joinAs(ws, await createUser('AI 의 맥락 멤버'), 'member')
     const guest = await joinAs(ws, await createUser('AI 의 손님'), 'guest')
-    const now = farDay()
+    const now = await farDay()
 
     assert.deepEqual(await reserve(guest, now), { ok: false, reason: 'forbidden' })
     assert.equal(await aiSettingsSummary(guest.ctx, { config: CONFIG }), null, '게스트에게는 AI 절이 없다')

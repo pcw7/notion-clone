@@ -31,6 +31,7 @@ import { query } from '../db/pool.ts'
 import { blockSchema } from '../editor/schema.ts'
 import type { WorkspaceId } from '../ids.ts'
 import { changesSince, edit, findBlock, peer } from '../testing/collab-peers.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import type { Level } from '../permissions/levels.ts'
@@ -72,8 +73,7 @@ after(async () => {
 })
 
 /** 겹치지 않는 먼 UTC 날 — 하루 카운터를 이 시험만 쓴다. */
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 
 async function aiWorkspace(): Promise<{ ws: WorkspaceId; owner: Actor }> {
   const fx = await makeFixture()
@@ -81,8 +81,8 @@ async function aiWorkspace(): Promise<{ ws: WorkspaceId; owner: Actor }> {
   return { ws: fx.workspaceId, owner: fx.owner }
 }
 
-const call = (who: Actor, body: unknown, options: { signal?: AbortSignal; now?: Date; config?: AiConfig | null } = {}) => {
-  const now = options.now ?? farDay()
+const call = async (who: Actor, body: unknown, options: { signal?: AbortSignal; now?: Date; config?: AiConfig | null } = {}) => {
+  const now = options.now ?? (await farDay())
   return aiCompleteResponse(who.ctx, body, options.signal ?? new AbortController().signal, {
     ...(options.config === undefined ? { config } : { config: options.config }),
     now: () => now,
@@ -146,7 +146,7 @@ describe('② 거부', () => {
   test('★ 한도 429 — 체험(풀리지 않는다 · Retry-After 없음) · 창(Retry-After)', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace()
-    const now = farDay()
+    const now = await farDay()
     await query(
       `INSERT INTO ai_usage (id, workspace_id, user_id, feature, status, quota, model, created_at, finished_at)
        SELECT gen_random_uuid(), $1, $2, 'ask', 'completed', 'trial', 'seed', $3, $3 FROM generate_series(1, 20)`,
@@ -190,7 +190,7 @@ describe('③ 공급자 실패', () => {
   test('★ 429 → 503 ai_busy + retryAfter · 500 → 502 · 도중의 오류 → error 사건 · 모두 failed · 하루 카운터를 돌려준다 · 공급자의 말이 새지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace()
-    const now = farDay()
+    const now = await farDay()
     const day = now.toISOString().slice(0, 10)
     const daily = async () => (await query<{ responses: number }>(`SELECT responses FROM ai_daily_usage WHERE day = $1::date`, [day]))[0]?.responses ?? 0
 

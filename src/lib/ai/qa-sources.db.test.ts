@@ -25,6 +25,7 @@ import { textRun } from '../contracts/rich-text.ts'
 import { query } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
+import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { addTeamspaceMember, createTeamspace, removeTeamspaceMember } from '../workspace/teamspace.ts'
@@ -62,11 +63,10 @@ after(async () => {
   }
 })
 
-const farDay = (): Date =>
-  new Date(Date.UTC(2200 + Math.floor(Math.random() * 700), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28), 10))
+const farDay = (): Promise<Date> => freshAiDay()
 
-const call = (who: Actor, body: unknown) => {
-  const now = farDay()
+const call = async (who: Actor, body: unknown) => {
+  const now = await farDay()
   return aiChatResponse(who.ctx, body, new AbortController().signal, { config, now: () => now })
 }
 
