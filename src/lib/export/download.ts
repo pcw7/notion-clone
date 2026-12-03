@@ -45,6 +45,11 @@ import { withReadTransaction, withTransaction } from '../db/tx.ts'
 import { readSecurityPolicyIn } from '../workspace/security-policy.ts'
 import { toPlainText } from '../contracts/rich-text.ts'
 import { readFile } from '../file/file.ts'
+import { getView } from '../database/view.ts'
+import { isUuid } from '../ids.ts'
+import { isExportableViewType } from './view-export-types.ts'
+import { narrowSnapshotToView, type ViewNarrowing } from './view-snapshot.ts'
+import { readViewRows } from './view-rows.ts'
 import { streamExportZip } from './archive.ts'
 import { toReadableStream } from './http.ts'
 import { safeFileName } from './names.ts'
@@ -63,13 +68,19 @@ export type ExportRejection =
   | 'too_large'
   /** 워크스페이스 정책이 멤버의 내보내기를 막았다(`allow_export` · 6e-1) — 소유자만 내보낸다. */
   | 'policy_disabled'
+  /** 고른 뷰가 내보낼 수 없는 것이다 — 폼 · 차트 · 대시보드, 또는 이 ZIP 에 표가 없는(다른 데이터베이스에서 붙인) 소스의 뷰(VE-2). */
+  | 'not_exportable'
 
 export type PreparedExport = {
   readonly plan: ExportPlan
   readonly estimate: ExportEstimate
   /** 내려받을 ZIP 의 이름(`.zip` 포함). */
   readonly fileName: string
+  /** 뷰를 골랐다면 그 뷰와 루트 데이터베이스 CSV 의 행 수(VE-2) — 감사 로그에 남는다. */
+  readonly view?: ExportedView
 }
+
+export type ExportedView = { readonly id: string; readonly rows: number }
 
 export type PrepareResult =
   | { readonly ok: true; readonly value: PreparedExport }
@@ -80,6 +91,15 @@ export type PrepareOptions = {
   readonly maxBlocks?: number
   /** ZIP 바이트 상한. 없으면 ZIP 의 한계. */
   readonly maxBytes?: number
+  /**
+   * 루트 데이터베이스를 이 뷰대로 내보낸다(VE-2 · 정본 [보강 VE-0] ⑧) — 그 데이터베이스의 뷰여야 한다(아니면 `not_found`). 없으면 모든 행(백업).
+   * 루트가 데이터베이스가 아니거나 워크스페이스 범위면 `not_found`.
+   */
+  readonly viewId?: string
+  /** 뷰 행의 상한 — 시험이 줄인다. 없으면 `MAX_VIEW_EXPORT_ROWS`. */
+  readonly maxViewRows?: number
+  /** 보는 사람의 오늘(`YYYY-MM-DD`) — 상대 날짜 필터용. */
+  readonly today?: string | null
 }
 
 /**
@@ -108,6 +128,23 @@ export async function prepareExport(
   if (scope.kind === 'workspace' && !canExportWorkspace(ctx)) return { ok: false, reason: 'forbidden' }
   if (!(await exportPolicyAllows(ctx))) return { ok: false, reason: 'policy_disabled' }
 
+  // 뷰를 골랐다면 스냅숏을 읽기 전에 그 뷰의 행 · 열을 정한다 — 거부될 요청에 스냅숏을 읽지 않는다. 화면의 행 읽기와 같은 길(`readViewRows`)이다
+  let narrowing: ViewNarrowing | null = null
+  if (options.viewId !== undefined) {
+    // 빈 id · 워크스페이스 범위 · 남의 데이터베이스의 뷰 · 열 수 없는 뷰는 모두 "없다"(§3.3-31) — 백업으로 조용히 바꾸지 않는다
+    if (scope.kind !== 'page' || !isUuid(options.viewId)) return { ok: false, reason: 'not_found' }
+    const found = await getView(ctx, options.viewId)
+    if (!found.ok || found.value.databaseId !== scope.rootId) return { ok: false, reason: 'not_found' }
+    const view = found.value
+    if (!isExportableViewType(view.type)) return { ok: false, reason: 'not_exportable' }
+    const read = await readViewRows(ctx, view, {
+      ...(options.maxViewRows === undefined ? {} : { maxRows: options.maxViewRows }),
+      ...(options.today === undefined ? {} : { today: options.today }),
+    })
+    if (!read.ok) return { ok: false, reason: read.reason === 'too_large' ? 'too_large' : 'not_found' }
+    narrowing = { databaseId: view.databaseId, dataSourceId: view.dataSourceId, columns: read.value.columns, rowIds: read.value.rows.map((r) => r.id) }
+  }
+
   const snapshot = await readExportSnapshot(
     ctx,
     scope,
@@ -115,21 +152,31 @@ export async function prepareExport(
   )
   if (!snapshot.ok) return { ok: false, reason: snapshot.reason }
 
-  const plan = planExport(snapshot.value, { untitled: UNTITLED })
+  let source = snapshot.value
+  let view: ExportedView | undefined
+  if (narrowing !== null && options.viewId !== undefined) {
+    const narrowed = narrowSnapshotToView(source, narrowing)
+    if (!narrowed.ok) return { ok: false, reason: 'not_exportable' }
+    source = narrowed.snapshot
+    view = { id: options.viewId, rows: narrowed.rows }
+  }
+
+  const plan = planExport(source, { untitled: UNTITLED })
   const estimate = estimateExport(plan, options.maxBytes)
   if (!estimate.fits) return { ok: false, reason: 'too_large' }
 
-  return { ok: true, value: { plan, estimate, fileName: zipFileName(snapshot.value) } }
+  return { ok: true, value: { plan, estimate, fileName: zipFileName(source), ...(view === undefined ? {} : { view }) } }
 }
 
 /**
  * 내보내기를 감사 로그에 남긴다(F-11-12 — 6d-1) — 준비가 통과한 뒤에. 내보내기는 읽기만 하는 명령이라 따로 쓴다(정본 [보강] 감사 로그 ②).
+ * 뷰를 골랐다면 그 뷰 id 와 루트 CSV 의 행 수가 함께 남는다(VE-2).
  */
-export async function recordExport(ctx: SessionContext, scope: ExportScopeInput): Promise<void> {
+export async function recordExport(ctx: SessionContext, scope: ExportScopeInput, view?: ExportedView): Promise<void> {
   await withTransaction((tx) =>
     recordForContextIn(tx, ctx, 'workspace.exported', {
       target: scope.kind === 'workspace' ? { type: 'workspace', id: ctx.workspaceId } : { type: 'page', id: scope.rootId },
-      metadata: { scope: scope.kind },
+      metadata: { scope: scope.kind, ...(view === undefined ? {} : { viewId: view.id, rows: view.rows }) },
     }),
   )
 }

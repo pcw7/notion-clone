@@ -18,8 +18,21 @@ import {
   csvResponseHeaders,
   exportRejectionStatus,
   exportScopeOf,
+  exportViewOf,
   toReadableStream,
 } from './http.ts'
+
+describe('뷰 고르기(VE-2)', () => {
+  test('view 가 없으면 undefined(백업) · 있으면 그 값 · ★ 빈 값은 "없음"이 아니다', () => {
+    assert.equal(exportViewOf(new URL('http://x/export?root=abc')), undefined)
+    assert.equal(exportViewOf(new URL('http://x/export?root=abc&view=v1')), 'v1')
+    assert.equal(exportViewOf(new URL('http://x/export?root=abc&view=')), '')
+  })
+
+  test('not_exportable 은 422', () => {
+    assert.equal(exportRejectionStatus('not_exportable'), 422)
+  })
+})
 
 describe('뷰 CSV 머리(VE-1)', () => {
   test('text/csv · 첨부 · 한글 이름은 filename* 로 · 대체 이름은 .csv · 캐시하지 않는다', () => {

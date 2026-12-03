@@ -8,7 +8,8 @@
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { prepareExport } from '@/lib/export/download'
-import { exportRejectionStatus, exportScopeOf, exportSummaryJson } from '@/lib/export/http'
+import { exportRejectionStatus, exportScopeOf, exportSummaryJson, exportViewOf } from '@/lib/export/http'
+import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 
 export async function GET(
   request: Request,
@@ -18,7 +19,11 @@ export async function GET(
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
 
-  const prepared = await prepareExport(session.ctx, exportScopeOf(new URL(request.url)))
+  const url = new URL(request.url)
+  const viewId = exportViewOf(url)
+  const prepared = await prepareExport(session.ctx, exportScopeOf(url), {
+    ...(viewId === undefined ? {} : { viewId, today: await readViewerToday() }),
+  })
   if (!prepared.ok) {
     return Response.json({ error: prepared.reason }, { status: exportRejectionStatus(prepared.reason) })
   }

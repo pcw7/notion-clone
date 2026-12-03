@@ -27,6 +27,14 @@ export function exportScopeOf(url: URL): ExportScopeInput {
   return root === null ? { kind: 'workspace' } : { kind: 'page', rootId: root }
 }
 
+/**
+ * 쿼리의 `view` — 루트 데이터베이스를 이 뷰대로 내보낸다(VE-2). 없으면 `undefined`(모든 행 · 백업).
+ * `?view=` (빈 값)은 "없음"이 아니다 — 빈 id 는 그대로 넘겨 `not_found` 가 되게 한다(백업으로 조용히 바뀌지 않는다 · `root` 와 같은 이유).
+ */
+export function exportViewOf(url: URL): string | undefined {
+  return url.searchParams.get('view') ?? undefined
+}
+
 export function exportRejectionStatus(reason: ExportRejection): number {
   switch (reason) {
     case 'not_found':
@@ -35,6 +43,7 @@ export function exportRejectionStatus(reason: ExportRejection): number {
     case 'policy_disabled':
       return 403
     case 'too_large':
+    case 'not_exportable':
       return 422
   }
 }
@@ -46,6 +55,8 @@ export type ExportSummaryJson = {
   readonly counts: ExportReport['counts']
   /** ZIP 크기의 상한(바이트). deflate 로 줄어드는 몫을 세지 않으므로 실제 ZIP 은 이보다 작다. */
   readonly bytesAtMost: number
+  /** 뷰를 골랐다면 — 루트 데이터베이스 CSV 의 행 수(VE-2). `counts.rows` 는 중첩 데이터베이스의 행까지 센다. */
+  readonly view?: { readonly id: string; readonly rows: number }
 }
 
 export function exportSummaryJson(prepared: PreparedExport): ExportSummaryJson {
@@ -54,6 +65,7 @@ export function exportSummaryJson(prepared: PreparedExport): ExportSummaryJson {
     fileName: prepared.fileName,
     counts: prepared.plan.report.counts,
     bytesAtMost: prepared.estimate.bytes,
+    ...(prepared.view === undefined ? {} : { view: prepared.view }),
   }
 }
 
