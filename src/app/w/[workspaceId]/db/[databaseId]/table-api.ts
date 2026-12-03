@@ -20,6 +20,7 @@ import type { TimelineLayout } from '@/lib/database/timeline'
 import type { ChartLayout } from '@/lib/database/chart'
 import type { MapLayout } from '@/lib/database/map'
 import type { RowJson } from '@/lib/database/http'
+import type { TemplateRepeatBriefJson } from '@/lib/database/repeat-summary'
 import type { PageIcon } from '@/lib/block/page-icon'
 import type { DatabaseListItem } from '@/lib/database/database'
 import type { PropertySummary, SchemaSnapshot } from '@/lib/database/property'
@@ -1185,7 +1186,8 @@ export function renameDatabase(workspaceId: string, databaseId: string, name: st
 
 // ── 템플릿 (6c-3 · F-08-02) ───────────────────────────────────────────
 
-export type TemplateJson = { id: string; title: string; icon: PageIcon | null; lastEditedAt: string }
+/** `repeat` — 반복이 걸렸으면 그 규칙과 멈춘 까닭(RP-2 · 목록의 🔁 · 요약). 없으면 null. */
+export type TemplateJson = { id: string; title: string; icon: PageIcon | null; lastEditedAt: string; repeat: TemplateRepeatBriefJson | null }
 
 /** 이 표의 템플릿. `view` 만 있으면 읽는다 — 고를 수 있어야 `New ▾` 가 쓸모 있다. */
 export function listTemplates(workspaceId: string, dataSourceId: string): Promise<ApiResult<TemplateJson[]>> {

@@ -2648,6 +2648,8 @@ export function DatabaseTable(props: {
             // 기본 템플릿은 뷰의 것이다(`view.default_template_page_id`) — 그릇의 권한(N-2) · 고르는 것은 원본의 목록을 읽는 일
             canSetDefault={viewAccess.canEditStructure}
             canPickTemplate={access.canViewAllRows}
+            // 반복(RP-2)은 원본 표의 일이다 — 템플릿을 고치고(구조) 회차가 행을 만든다. 서버가 다시 묻는다
+            canSetRepeat={access.canEditStructure && access.canCreateRows}
             busy={addingRow}
             onCreate={(templateId) => void addRow(templateId)}
             onDefaultChange={setDefaultTemplate}

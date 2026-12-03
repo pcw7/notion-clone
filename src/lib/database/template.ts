@@ -86,6 +86,7 @@ import { withoutMissingOptions } from './options.ts'
 import { withoutLeftPeople } from './people.ts'
 import type { CellValue } from './property-types.ts'
 import type { WriteOrigin } from '../automation/trigger-route.ts'
+import { REPEAT_RULE_COLUMNS, ruleOfRow, type RepeatPauseReason, type RepeatRuleRow, type TemplateRepeatBrief } from './template-repeat.ts'
 
 /** 한 표가 가질 수 있는 템플릿 수(머리말). */
 export const MAX_TEMPLATES_PER_SOURCE = 100
@@ -186,6 +187,9 @@ export type TemplateSummary = {
   readonly lastEditedAt: Date
 }
 
+/** 목록의 한 줄 — 반복이 걸렸으면 그 규칙과 멈춘 까닭(RP-2 · `TemplateRepeatBrief` 머리말). 없으면 null. */
+export type TemplateListItem = TemplateSummary & { readonly repeat: TemplateRepeatBrief | null }
+
 /**
  * 이 표의 템플릿 — 불변식 R1 의 반대쪽(머리말).
  *
@@ -198,14 +202,24 @@ export type TemplateSummary = {
 export async function listTemplates(
   ctx: SessionContext,
   dataSourceId: string,
-): Promise<TemplateResult<readonly TemplateSummary[]>> {
+): Promise<TemplateResult<readonly TemplateListItem[]>> {
   return withReadTransaction(async (tx) => {
     const gate = await openDataSource(tx, ctx, dataSourceId, 'view')
     if (isRowFailure(gate)) return fromRowFailure(gate)
 
-    const rows = await tx.query<{ id: string; properties: { title?: unknown } | null; page_icon: unknown; last_edited_at: Date }>(
-      `SELECT b.id, b.properties, b.format -> 'page_icon' AS page_icon, b.last_edited_at
+    // 반복(RP-2)은 같은 질의에 붙인다 — 템플릿마다 닻이 하나뿐이라(ux_automation_template_repeat) 줄이 늘지 않는다. 읽기 권한은 목록과 같다
+    // (`getTemplateRepeat` 도 `view`)
+    const rows = await tx.query<
+      { id: string; properties: { title?: unknown } | null; page_icon: unknown; last_edited_at: Date } & (
+        | (RepeatRuleRow & { paused_reason: RepeatPauseReason | null })
+        | { frequency: null }
+      )
+    >(
+      `SELECT b.id, b.properties, b.format -> 'page_icon' AS page_icon, b.last_edited_at,
+              ${REPEAT_RULE_COLUMNS}, r.paused_reason
          FROM page p JOIN block b ON b.id = p.id
+         LEFT JOIN automation a ON a.kind = 'template_repeat' AND a.host_page_id = b.id
+         LEFT JOIN template_repeat r ON r.id = a.id
         WHERE p.data_source_id = $1 AND p.is_template AND b.lifecycle = 'live'
         ORDER BY b.order_key COLLATE "C", b.id
         LIMIT $2`,
@@ -218,6 +232,7 @@ export async function listTemplates(
         title: plainTitle(row.properties),
         icon: readPageIcon(row.page_icon),
         lastEditedAt: row.last_edited_at,
+        repeat: row.frequency === null ? null : { rule: ruleOfRow(row), pausedReason: row.paused_reason },
       })),
     } as const
   })

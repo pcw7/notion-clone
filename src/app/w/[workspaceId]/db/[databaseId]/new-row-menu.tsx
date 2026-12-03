@@ -28,6 +28,15 @@
  * 그래서 지정은 그 뷰의 `New` 옆에 둔다. 08 의 "This view only / All views" 다이얼로그는 없다 — 지정은 뷰별뿐이다.
  *
  * 목록은 열 때 받는다(`template-panel.tsx` 와 같은 이유 · 같은 API).
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 반복 — 템플릿 `•••` → 반복… (65번 트랙 RP-2 · F-08-04)
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 08 *"템플릿 항목 hover 시 `•••`(… / Repeat)"*. 반복이 걸린 템플릿은 이름 아래에 🔁 와 요약("매주 월요일 오전 9:00") · 멈췄으면 까닭을
+ * 보인다 — 목록이 규칙을 함께 싣는다(`GET …/templates` 의 `repeat` — 템플릿마다 묻지 않는다). `•••` 는 반복을 정할 수 있는 사람
+ * (`canSetRepeat`)에게만 선다 — 요약은 누구에게나 보인다. 정하는 화면은 지연 로드이고 이 층 안에서 목록 자리를 바꿔 그린다. Esc 는 한 겹씩
+ * 닫는다(반복 화면 → `•••` 메뉴 → 목록) — 닫으면 그것을 연 단추로 포커스가 돌아간다.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -36,6 +45,8 @@ import { UNTITLED_TEMPLATE, type DefaultTemplate } from '@/lib/database/new-row'
 import * as api from './table-api'
 import { PageIconView } from '../../page-icon-view'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
+import { TemplateRepeatLine } from './template-repeat-line'
+import { TemplateRepeatEditorLazy } from './template-repeat-lazy'
 
 export function NewRowMenu(props: {
   workspaceId: string
@@ -50,6 +61,11 @@ export function NewRowMenu(props: {
    * 그대로 뷰의 기본 템플릿으로 만든다(만드는 것과 같은 권한).
    */
   canPickTemplate: boolean
+  /**
+   * 템플릿의 반복을 정할 수 있는가(RP-2) — 표의 구조를 고치고 행을 만들 수 있다(`edit_structure` + `create_child` · 서버가 다시 묻는다).
+   * 아니면 `•••` 를 세우지 않는다. 🔁 요약은 이것과 상관없이 보인다.
+   */
+  canSetRepeat?: boolean
   /** 만들고 있는 중이면 두 버튼 모두 누를 수 없다. */
   busy: boolean
   /** 무엇으로 만들지 — 템플릿 id 또는 빈 항목(`null`). */
@@ -68,7 +84,38 @@ export function NewRowMenu(props: {
   const [templates, setTemplates] = useState<api.TemplateJson[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  /** `•••` 메뉴가 열린 템플릿 · 반복을 정하고 있는 템플릿(RP-2). */
+  const [moreFor, setMoreFor] = useState<string | null>(null)
+  const [repeatFor, setRepeatFor] = useState<api.TemplateJson | null>(null)
   const boxRef = useRef<HTMLDivElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const moreRefs = useRef(new Map<string, HTMLButtonElement>())
+  const repeatItemRef = useRef<HTMLButtonElement>(null)
+  /** 목록으로 돌아온 뒤 포커스를 받을 `•••` 의 템플릿 — 커밋 뒤의 effect 가 준다(아래). */
+  const focusMoreOf = useRef<string | null>(null)
+
+  // `•••` 메뉴가 열리면 그 항목에 — 키보드로 연 사람이 곧바로 Enter 를 누를 수 있게
+  useEffect(() => {
+    if (moreFor !== null) repeatItemRef.current?.focus()
+  }, [moreFor])
+
+  // 반복 화면이 열린 동안 목록(과 그 `•••`)은 내려가 있다 — 돌아온 **커밋 뒤에** 다시 선 단추에 준다. 다음 그림(rAF)에 맡기면 무거운 판에서
+  // 그림이 커밋보다 먼저 와 단추가 아직 없다(전체 e2e 에서 포커스가 몸으로 빠지고 다음 Esc 가 이 층에 닿지 않았다)
+  useEffect(() => {
+    const id = focusMoreOf.current
+    if (id === null) return
+    const button = moreRefs.current.get(id)
+    if (button === undefined) return
+    focusMoreOf.current = null
+    button.focus()
+  })
+
+  /** 반복 화면 · `•••` 메뉴를 닫고 목록으로 — 그 템플릿의 `•••` 에 포커스를 돌려준다. */
+  const backToList = (templateId: string) => {
+    focusMoreOf.current = templateId
+    setRepeatFor(null)
+    setMoreFor(null)
+  }
 
   // 바깥을 누르면 닫는다.
   useEffect(() => {
@@ -90,6 +137,9 @@ export function NewRowMenu(props: {
     setOpen(true)
     setTemplates(null)
     setError(null)
+    setMoreFor(null)
+    setRepeatFor(null)
+    focusMoreOf.current = null
     const listed = await api.listTemplates(workspaceId, dataSourceId)
     if (listed.ok) setTemplates(listed.value)
     else setError(listed.message)
@@ -117,11 +167,21 @@ export function NewRowMenu(props: {
       ref={boxRef}
       className="relative inline-flex items-stretch"
       // Esc 는 목록만 닫는다. 표의 칸 키 처리까지 가지 않게 여기서 멈춘다 — 목록이 열린 채로 표가 선택을 풀면 안 된다.
+      // 한 겹씩이다(RP-2): 반복 화면 → `•••` 메뉴 → 목록. 닫은 것을 연 단추로 포커스가 돌아간다.
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && open) {
-          e.stopPropagation()
-          setOpen(false)
+        if (e.key !== 'Escape' || !open) return
+        e.stopPropagation()
+        if (repeatFor !== null) {
+          backToList(repeatFor.id)
+          return
         }
+        if (moreFor !== null) {
+          backToList(moreFor)
+          return
+        }
+        setOpen(false)
+        // ▾ 는 늘 서 있다 — 곧바로 준다(층이 내려가도 포커스는 ▾ 에 남는다)
+        toggleRef.current?.focus()
       }}
     >
       <button
@@ -140,6 +200,7 @@ export function NewRowMenu(props: {
       </button>
       {props.canPickTemplate && (
       <button
+        ref={toggleRef}
         type="button"
         data-testid={`${props.testId}-menu`}
         aria-label="템플릿 고르기"
@@ -158,6 +219,20 @@ export function NewRowMenu(props: {
           data-testid="db-new-menu"
           className="w-72 popover-surface p-1 text-left text-sm font-normal dark:bg-neutral-950"
         >
+          {repeatFor !== null ? (
+            <TemplateRepeatEditorLazy
+              workspaceId={workspaceId}
+              templateId={repeatFor.id}
+              templateName={repeatFor.title || UNTITLED_TEMPLATE}
+              initial={repeatFor.repeat ?? null}
+              onDone={(next) => {
+                // 저장했으면 그 규칙(멈춤이 풀렸다) · 껐으면 null — 목록을 다시 받지 않고 그 줄만 고친다
+                if (next !== undefined) setTemplates((current) => current?.map((t) => (t.id === repeatFor.id ? { ...t, repeat: next } : t)) ?? null)
+                backToList(repeatFor.id)
+              }}
+            />
+          ) : (
+          <>
           <button
             type="button"
             data-testid="db-new-blank"
@@ -182,16 +257,20 @@ export function NewRowMenu(props: {
                 const isDefault = defaultTemplate?.id === t.id
                 const name = t.title || UNTITLED_TEMPLATE
                 return (
-                  <li key={t.id} className="flex items-center gap-1 rounded hover:bg-neutral-50 dark:hover:bg-neutral-900">
+                  <li key={t.id} className="rounded hover:bg-neutral-50 dark:hover:bg-neutral-900">
+                    <div className="flex items-center gap-1">
                     <button
                       type="button"
                       data-testid="db-new-template"
                       data-template-id={t.id}
                       onClick={() => pick(t.id)}
-                      className="min-w-0 flex-1 truncate px-2 py-1.5 text-left"
+                      className="min-w-0 flex-1 px-2 py-1.5 text-left"
                     >
-                      <PageIconView icon={t.icon} fallback className="mr-1.5 align-[-0.125em]" />
-                      {name}
+                      <span className="block truncate">
+                        <PageIconView icon={t.icon} fallback className="mr-1.5 align-[-0.125em]" />
+                        {name}
+                      </span>
+                      {t.repeat != null && <TemplateRepeatLine repeat={t.repeat} />}
                     </button>
                     {isDefault ? (
                       <span className="flex-none px-1.5 text-xs text-blue-700 dark:text-blue-300" data-testid="db-new-default-badge">
@@ -211,6 +290,51 @@ export function NewRowMenu(props: {
                         {isDefault ? '해제' : '기본으로'}
                       </button>
                     )}
+                    {props.canSetRepeat === true && (
+                      <button
+                        type="button"
+                        ref={(el) => {
+                          if (el === null) moreRefs.current.delete(t.id)
+                          else moreRefs.current.set(t.id, el)
+                        }}
+                        data-testid="db-new-template-more"
+                        data-template-id={t.id}
+                        aria-label={`${name} 더 보기`}
+                        aria-haspopup="menu"
+                        aria-expanded={moreFor === t.id}
+                        onClick={() => setMoreFor(moreFor === t.id ? null : t.id)}
+                        className="flex-none rounded px-1.5 py-1 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+                      >
+                        •••
+                      </button>
+                    )}
+                    </div>
+                    {moreFor === t.id && (
+                      <div
+                        role="menu"
+                        aria-label={`${name} 메뉴`}
+                        data-testid="db-new-template-actions"
+                        className="mx-2 mb-1 rounded border border-neutral-200 p-0.5 dark:border-neutral-800"
+                      >
+                        <button
+                          ref={repeatItemRef}
+                          type="button"
+                          role="menuitem"
+                          data-testid="db-new-template-repeat-open"
+                          data-template-id={t.id}
+                          onClick={() => {
+                            setMoreFor(null)
+                            setRepeatFor(t)
+                          }}
+                          className="flex w-full items-center rounded px-2 py-1 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        >
+                          <span aria-hidden="true" className="mr-1.5">
+                            🔁
+                          </span>
+                          반복…
+                        </button>
+                      </div>
+                    )}
                   </li>
                 )
               })}
@@ -221,6 +345,8 @@ export function NewRowMenu(props: {
             <p role="alert" data-testid="db-new-error" className="px-2 py-1 text-xs text-red-600 dark:text-red-400">
               {error}
             </p>
+          )}
+          </>
           )}
         </div>
         </AnchoredLayer>

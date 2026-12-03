@@ -31,6 +31,7 @@ import Link from '@/app/link'
 
 import * as api from './table-api'
 import { PageIconView } from '../../page-icon-view'
+import { TemplateRepeatLine } from './template-repeat-line'
 
 const UNTITLED = '제목 없음'
 
@@ -130,7 +131,8 @@ export function TemplatePanel(props: {
           {templates !== null && templates.length > 0 && (
             <ul className="flex flex-col" data-testid="db-templates-list">
               {templates.map((t) => (
-                <li key={t.id} className="flex items-center gap-1 rounded px-1 hover:bg-neutral-50 dark:hover:bg-neutral-900">
+                <li key={t.id} className="rounded px-1 hover:bg-neutral-50 dark:hover:bg-neutral-900">
+                  <div className="flex items-center gap-1">
                   <Link
                     href={`/w/${workspaceId}/db/${databaseId}/templates/${t.id}`}
                     data-testid="db-template-open"
@@ -152,6 +154,13 @@ export function TemplatePanel(props: {
                     >
                       버리기
                     </button>
+                  )}
+                  </div>
+                  {/* 반복(RP-2) — 볼 수만 있어도 보인다. 정하는 길은 `New ▾` 의 `•••` 다 */}
+                  {t.repeat != null && (
+                    <div className="px-1 pb-1">
+                      <TemplateRepeatLine repeat={t.repeat} />
+                    </div>
                   )}
                 </li>
               ))}

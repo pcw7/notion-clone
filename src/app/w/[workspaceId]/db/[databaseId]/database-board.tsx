@@ -925,6 +925,7 @@ export function DatabaseBoard(props: {
                       defaultTemplate={defaultTemplate}
                       canSetDefault={viewAccess.canEditStructure}
                       canPickTemplate={access.canViewAllRows}
+                      canSetRepeat={access.canEditStructure && access.canCreateRows}
                       busy={busyKey !== null}
                       onCreate={(templateId) => void addCard(group, templateId)}
                       onDefaultChange={setDefaultTemplate}
