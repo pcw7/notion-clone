@@ -11,25 +11,55 @@
  *
  * 그림(FI-3) — 붙은 칩 · 질문 밑의 칩은 📎 대신 썸네일(주인만 받는 주소 — `chatImageUrl` · 공개 주소가 아니다) · 그림 출처의 판은 구절 대신
  * 그 그림(받지 못하면 "지워졌습니다").
+ *
+ * 쓸 수 없는 파일(FI-4) — 페이지에서 붙였는데 그 페이지를 이제 볼 수 없으면 이름 · 크기 없이 "볼 수 없게 된 파일" · 보관 기간이 지나 바이트를
+ * 비운 그림은 썸네일 없이 이름과 "보관 기간이 지난 그림"(`data-unavailable`).
  */
 
 import { useState } from 'react'
 
-import { chatFilePageLabel, chatImageUrl, fileSizeText, isChatImageFormat, type ChatAttachmentView } from '@/lib/ai/chat-shared'
+import {
+  CHAT_FILE_UNVIEWABLE,
+  CHAT_IMAGE_EXPIRED,
+  chatFilePageLabel,
+  chatImageUrl,
+  fileSizeText,
+  isChatImageFormat,
+  type ChatAttachmentView,
+} from '@/lib/ai/chat-shared'
 
 const CHIP = 'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-xs'
 const THUMB = 'h-8 w-8 shrink-0 rounded border border-neutral-200 bg-neutral-100 object-cover dark:border-neutral-700 dark:bg-neutral-800'
 
-/** 칩의 머리 — 그림이면 썸네일(이름은 옆에 있다 — 꾸밈 그림), 아니면 📎. */
+/** 칩의 머리 — 그림이면 썸네일(이름은 옆에 있다 — 꾸밈 그림), 아니면 📎 · 쓸 수 없는 그림은 🖼(FI-4 — 받을 바이트가 없다). */
 function FileMark({ workspaceId, attachment, testId }: { workspaceId: string; attachment: ChatAttachmentView | null; testId: string }) {
-  if (attachment !== null && isChatImageFormat(attachment.format)) {
+  if (attachment !== null && isChatImageFormat(attachment.format) && attachment.unavailable === undefined) {
     // eslint-disable-next-line @next/next/no-img-element -- 주인만 받는 API 의 바이트다(이미지 최적화 경로를 거치지 않는다 · no-store)
     return <img data-testid={testId} src={chatImageUrl(workspaceId, attachment.id)} alt="" className={THUMB} />
   }
   return (
     <span aria-hidden className="shrink-0">
-      📎
+      {attachment?.unavailable === 'expired' ? '🖼' : '📎'}
     </span>
+  )
+}
+
+/** 쓸 수 없는 파일의 이름 자리 — 볼 수 없게 됐으면 그 말만(이름이 오지 않는다) · 비운 그림은 이름 + 그 말(FI-4). */
+function GoneText({ attachment }: { attachment: ChatAttachmentView }) {
+  if (attachment.unavailable === 'unviewable') {
+    return (
+      <span data-testid="ai-chat-file-unavailable" className="min-w-0 truncate italic text-neutral-500 dark:text-neutral-400">
+        {CHAT_FILE_UNVIEWABLE}
+      </span>
+    )
+  }
+  return (
+    <>
+      <span className="min-w-0 max-w-[10rem] truncate">{attachment.name}</span>
+      <span data-testid="ai-chat-file-unavailable" className="shrink-0 italic text-neutral-500 dark:text-neutral-400">
+        · {CHAT_IMAGE_EXPIRED}
+      </span>
+    </>
   )
 }
 
@@ -60,6 +90,7 @@ export function DraftFileChips({
           data-testid="ai-chat-file"
           data-state={d.state}
           data-attachment-id={d.state === 'ready' ? d.attachment.id : undefined}
+          data-unavailable={d.state === 'ready' ? d.attachment.unavailable : undefined}
           className={`${CHIP} min-w-0 ${
             d.state === 'failed'
               ? 'flex-col items-start border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200'
@@ -68,10 +99,16 @@ export function DraftFileChips({
         >
           <span className="flex min-w-0 max-w-full items-center gap-1">
             <FileMark workspaceId={workspaceId} attachment={d.state === 'ready' ? d.attachment : null} testId="ai-chat-file-thumb" />
-            <span data-testid="ai-chat-file-name" className="min-w-0 max-w-[12rem] truncate" title={d.name}>
-              {d.name}
-            </span>
-            <span className="shrink-0 text-neutral-400">{fileSizeText(d.bytes)}</span>
+            {d.state === 'ready' && d.attachment.unavailable !== undefined ? (
+              <GoneText attachment={d.attachment} />
+            ) : (
+              <>
+                <span data-testid="ai-chat-file-name" className="min-w-0 max-w-[12rem] truncate" title={d.name}>
+                  {d.name}
+                </span>
+                <span className="shrink-0 text-neutral-400">{fileSizeText(d.bytes)}</span>
+              </>
+            )}
             {d.state === 'uploading' && <span className="shrink-0 text-neutral-500">올리는 중…</span>}
             {d.state === 'ready' && d.attachment.truncated && (
               <span data-testid="ai-chat-file-truncated" className="shrink-0 text-amber-700 dark:text-amber-400" title="파일이 길어 앞부분만 읽었습니다">
@@ -81,7 +118,7 @@ export function DraftFileChips({
             <button
               type="button"
               data-testid="ai-chat-file-remove"
-              aria-label={`${d.name} 빼기`}
+              aria-label={`${d.name || CHAT_FILE_UNVIEWABLE} 빼기`}
               disabled={disabled || d.state === 'uploading'}
               className="shrink-0 px-0.5 text-neutral-400 hover:text-neutral-700 disabled:opacity-40 dark:hover:text-neutral-200"
               onClick={() => onRemove(d)}
@@ -111,12 +148,19 @@ export function MessageFileChips({ workspaceId, files }: { workspaceId: string; 
           data-testid="ai-chat-message-file"
           data-attachment-id={f.id}
           data-format={f.format}
-          title={f.name}
+          data-unavailable={f.unavailable}
+          title={f.unavailable === 'unviewable' ? CHAT_FILE_UNVIEWABLE : f.name}
           className={`${CHIP} border-neutral-200 text-neutral-600 dark:border-neutral-700 dark:text-neutral-400`}
         >
           <FileMark workspaceId={workspaceId} attachment={f} testId="ai-chat-message-file-thumb" />
-          <span className="min-w-0 max-w-[12rem] truncate">{f.name}</span>
-          <span className="shrink-0 text-neutral-400">{fileSizeText(f.bytes)}</span>
+          {f.unavailable !== undefined ? (
+            <GoneText attachment={f} />
+          ) : (
+            <>
+              <span className="min-w-0 max-w-[12rem] truncate">{f.name}</span>
+              <span className="shrink-0 text-neutral-400">{fileSizeText(f.bytes)}</span>
+            </>
+          )}
         </span>
       ))}
     </div>

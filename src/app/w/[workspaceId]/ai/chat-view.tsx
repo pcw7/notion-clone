@@ -37,6 +37,10 @@
  * FI-3(정본 [FI-3]) — 그림도 📎 · 끌어 놓기 · **입력 칸에 붙여넣기**(클립보드의 그림)로 붙인다. 붙은 그림의 칩 · 질문 밑의 칩은 썸네일(주인만
  * 받는 주소) · 답의 출처는 `[n] 🖼 이름` 이고 누르면 그 그림을 편다. 그림을 읽는 모델이 없거나 SVG · 움직이는 그림 · 2.5 MB 초과면 칩이 까닭을
  * 보인다(서버가 정한다).
+ *
+ * FI-4(정본 [FI-4]) — `📎 파일` 은 작은 메뉴다: "내 컴퓨터에서"(파일 입력) · "페이지의 파일"(페이지를 찾아 그 페이지의 파일을 고른다 —
+ * `PageFilePicker` · 서버가 볼 수 있는가 · 그 페이지에 있는가를 다시 본다). 붙은 뒤는 올린 파일과 같은 칩이다. 그 페이지를 이제 볼 수 없으면
+ * 턴의 `session` 사건이 `droppedFiles` 로 알리고 질문 밑의 칩이 "볼 수 없게 된 파일" 이 된다 · 답의 출처 칩도 그 까닭(보관 기간이 지난 그림도).
  */
 
 import { useRouter } from 'next/navigation'
@@ -46,6 +50,7 @@ import Link from '@/app/link'
 import { AI_ASK_DISABLED, AI_ASK_UNAVAILABLE, remainingText } from '@/lib/ai/ask-client'
 import {
   CHAT_PIN_LIMIT_NOTE,
+  attachPageFile,
   chatFailureMessage,
   chatFileUploadMessage,
   chatSavePageMessage,
@@ -66,6 +71,8 @@ import type { AiModelChoices } from '@/lib/ai/model-setting'
 import {
   CHAT_DEFAULT_TITLE,
   CHAT_FILE_ACCEPT,
+  CHAT_FILE_UNVIEWABLE,
+  CHAT_IMAGE_EXPIRED,
   CHAT_FILES_PER_MESSAGE,
   CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
@@ -94,6 +101,7 @@ import {
   type ChatSourceView,
 } from '@/lib/ai/chat-shared'
 import { DraftFileChips, FilePassage, MessageFileChips, type DraftFile, type FilePassageView } from './file-chips'
+import { PageFilePicker, type PickedPageFile } from './page-file-picker'
 import { PagePicker, type PickedPage } from './page-picker'
 import { ScopePicker } from './scope-picker'
 
@@ -214,6 +222,9 @@ export function ChatView({
   )
   const [dragging, setDragging] = useState(false)
   const [passage, setPassage] = useState<FilePassageView | null>(null)
+  /** `📎 파일` 의 메뉴 · "페이지의 파일" 고르개(FI-4). */
+  const [fileMenu, setFileMenu] = useState(false)
+  const [pageFilePicking, setPageFilePicking] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const uploading = drafts.some((d) => d.state === 'uploading')
   const router = useRouter()
@@ -345,6 +356,13 @@ export function ChatView({
           openedTurn = true
           setSessionId(o.sessionId)
           setTitle(o.title)
+          // 이 턴에서 뺀 붙인 파일(FI-4 — 출처 페이지를 이제 볼 수 없다 · id 뿐) — 그 칩을 "볼 수 없게 된 파일" 로(이름을 지운다)
+          if (o.droppedFiles !== undefined) {
+            const goneFiles = new Set(o.droppedFiles)
+            const hide = (a: ChatAttachmentView): ChatAttachmentView =>
+              goneFiles.has(a.id) ? { ...a, name: '', bytes: 0, chars: 0, unavailable: 'unviewable' } : a
+            setMessages((m) => m.map((x) => (x.attachments?.some((a) => goneFiles.has(a.id)) ? { ...x, attachments: x.attachments.map(hide) } : x)))
+          }
           // 지금 볼 수 없어 이 턴에서 뺀 출처(QA-4) — 한 줄로 말하고 고른 것에서 뺀다(대화에도 실제로 쓴 범위가 남았다)
           const gone = o.dropped === undefined ? null : new Set([...o.dropped.pageIds, ...o.dropped.teamspaceIds])
           const keptPicks = gone === null ? turnPicks : turnPicks.filter((p) => !gone.has(p.id))
@@ -562,6 +580,33 @@ export function ChatView({
         )
       })
     })
+  }
+
+  /**
+   * 페이지에 있는 파일을 붙인다(FI-4) — 올리기와 같은 칩(올리는 중 → 붙음 · 읽지 못함의 까닭). 한 질문 넷을 함께 센다. 서버가 그 페이지를 지금
+   * 볼 수 있는지 · 그 파일이 그 페이지에 있는지 다시 보고 같은 길로 읽는다(같은 파일이 이 대화 · 입력창에 이미 있으면 까닭).
+   */
+  const addPageFile = ({ pageId, file }: PickedPageFile) => {
+    setPageFilePicking(false)
+    if (!ready || streaming) return
+    const key = `page-file-${Date.now()}`
+    if (drafts.filter((d) => d.state !== 'failed').length >= CHAT_FILES_PER_MESSAGE) {
+      setDrafts((d) => [...d, { key, name: file.name, bytes: file.bytes, state: 'failed', message: `한 질문에 파일은 ${CHAT_FILES_PER_MESSAGE}개까지 붙입니다.` }])
+      return
+    }
+    setDrafts((d) => [...d, { key, name: file.name, bytes: file.bytes, state: 'uploading' }])
+    void attachPageFile(workspaceId, { pageId, fileId: file.fileId }, sessionId).then((res) =>
+      setDrafts((d) =>
+        d.map((x) =>
+          x.key !== key
+            ? x
+            : res.ok
+              ? { key, name: res.attachment.name, bytes: res.attachment.bytes, state: 'ready', attachment: res.attachment }
+              : { key, name: x.name, bytes: x.bytes, state: 'failed', message: chatFileUploadMessage(res.error) },
+        ),
+      ),
+    )
+    inputRef.current?.focus()
   }
 
   /** 칩을 뺀다 — 붙은 것은 서버에서도 지운다(실패해도 하루 뒤 지워진다). */
@@ -956,8 +1001,13 @@ export function ChatView({
                               )}
                             </button>
                           ) : (
-                            <span key={s.n} data-testid="ai-chat-source-gone" className="rounded border border-dashed border-neutral-300 px-1.5 py-0.5 text-xs text-neutral-400 dark:border-neutral-700">
-                              [{s.n}] 지운 파일
+                            <span
+                              key={s.n}
+                              data-testid="ai-chat-source-gone"
+                              data-gone={s.gone}
+                              className="min-w-0 max-w-full truncate rounded border border-dashed border-neutral-300 px-1.5 py-0.5 text-xs text-neutral-400 dark:border-neutral-700"
+                            >
+                              [{s.n}] {s.gone === 'unviewable' ? CHAT_FILE_UNVIEWABLE : s.gone === 'expired' ? `🖼 ${s.title} · ${CHAT_IMAGE_EXPIRED}` : '지운 파일'}
                             </span>
                           )
                         ) : s.viewable ? (
@@ -1146,16 +1196,52 @@ export function ChatView({
               >
                 @ 페이지
               </button>
-              <button
-                type="button"
-                data-testid="ai-chat-file-add"
-                disabled={streaming || !ready}
-                title={`파일을 붙입니다 — TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX · PDF · 그림(PNG · JPEG · GIF · WebP) · 한 질문에 ${CHAT_FILES_PER_MESSAGE}개까지 · 끌어다 놓거나 붙여 넣어도 됩니다`}
-                className="rounded px-2 py-0.5 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <span aria-hidden>📎</span> 파일
-              </button>
+              <span className="relative">
+                <button
+                  type="button"
+                  data-testid="ai-chat-file-add"
+                  aria-haspopup="menu"
+                  aria-expanded={fileMenu}
+                  disabled={streaming || !ready}
+                  title={`파일을 붙입니다 — 내 컴퓨터 또는 페이지에 있는 파일 · TXT · MD · CSV · TSV · JSON · DOCX · PPTX · XLSX · PDF · 그림(PNG · JPEG · GIF · WebP) · 한 질문에 ${CHAT_FILES_PER_MESSAGE}개까지 · 끌어다 놓거나 붙여 넣어도 됩니다`}
+                  className={`rounded px-2 py-0.5 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800 ${fileMenu ? 'bg-neutral-200 dark:bg-neutral-700' : ''}`}
+                  onClick={() => setFileMenu((v) => !v)}
+                >
+                  <span aria-hidden>📎</span> 파일
+                </button>
+                {fileMenu && (
+                  // 붙이는 곳 둘(FI-4) — 내 컴퓨터(파일 입력) · 페이지의 파일(고르개). 단추의 오른쪽 끝에 맞춰 왼쪽으로 편다(단추가 줄 끝
+                  // 쪽이라 왼쪽 기준이면 폰 폭에서 화면 밖으로 넘친다)
+                  <span role="menu" data-testid="ai-chat-file-menu" className="popover-surface absolute right-0 top-full z-20 mt-1 flex w-40 flex-col p-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="ai-chat-file-from-computer"
+                      className="rounded px-2 py-1 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      onClick={() => {
+                        setFileMenu(false)
+                        fileInputRef.current?.click()
+                      }}
+                    >
+                      내 컴퓨터에서
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="ai-chat-file-from-page"
+                      className="rounded px-2 py-1 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      onClick={() => {
+                        setFileMenu(false)
+                        setPicking(false)
+                        setMentionPicking(false)
+                        setPageFilePicking(true)
+                      }}
+                    >
+                      페이지의 파일
+                    </button>
+                  </span>
+                )}
+              </span>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1213,6 +1299,16 @@ export function ChatView({
             )}
             {mentionPicking && (
               <PagePicker workspaceId={workspaceId} testId="ai-chat-mention-picker" onPick={addMention} onCancel={() => setMentionPicking(false)} />
+            )}
+            {pageFilePicking && (
+              <PageFilePicker
+                workspaceId={workspaceId}
+                onPick={addPageFile}
+                onCancel={() => {
+                  setPageFilePicking(false)
+                  inputRef.current?.focus()
+                }}
+              />
             )}
             {mentions.length > 0 && (
               <div data-testid="ai-chat-mentions" className="flex flex-wrap items-center gap-1">

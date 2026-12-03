@@ -6614,6 +6614,99 @@ try {
       if (leftBound === 0 && leftDrafts === 20) ok('★ 대화를 지우면 붙인 파일이 함께 없어지고(CASCADE) 초안은 남는다(0171)')
       else fail(`대화를 지운 뒤 묶인 파일 ${leftBound} · 초안 ${leftDrafts}`)
       await client.query(`DELETE FROM ai_chat_attachment WHERE workspace_id = $1 AND user_id = $2`, [wsId, userId])
+
+      // 페이지의 파일 · 보관(0174 · FI-4 · §3.10 [FI-4]) — 출처 둘은 함께 · 출처 FK 둘(CASCADE) · 같은 페이지 파일은 한 사람의 초안 · 한 대화에
+      // 한 번(부분 UNIQUE) · 그림은 바이트가 "있다" 또는 "비웠다" · 글 형식은 비운 표지가 없다 · 비우는 것은 보낸 줄 · 올린 뒤 · 일의 종류
+      for (const name of ['ck_ai_chat_attachment_source', 'ck_ai_chat_attachment_purged', 'fk_ai_chat_attachment_source_page', 'fk_ai_chat_attachment_source_file']) {
+        const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = $1 AND conrelid = 'ai_chat_attachment'::regclass`, [name])).rowCount
+        if (has === 1) ok(`${name} 이 있다(0174)`)
+        else fail(`${name} 이 ai_chat_attachment 에 없다(0174)`)
+      }
+      {
+        const SOURCE_INDEXES = {
+          ux_ai_chat_attachment_draft_source: /UNIQUE INDEX .* \(workspace_id, user_id, source_file_id\) WHERE \(\(session_id IS NULL\) AND \(source_file_id IS NOT NULL\)\)/,
+          ux_ai_chat_attachment_chat_source: /UNIQUE INDEX .* \(session_id, source_file_id\) WHERE \(\(session_id IS NOT NULL\) AND \(source_file_id IS NOT NULL\)\)/,
+          ix_ai_chat_attachment_draft_age: /\(created_at\) WHERE \(session_id IS NULL\)/,
+          ix_ai_chat_attachment_image_age: /\(created_at\) WHERE \(\(image IS NOT NULL\) AND \(session_id IS NOT NULL\)\)/,
+        }
+        for (const [name, shape] of Object.entries(SOURCE_INDEXES)) {
+          const def = (await client.query(`SELECT indexdef FROM pg_indexes WHERE indexname = $1`, [name])).rows[0]?.indexdef ?? ''
+          if (shape.test(def)) ok(`${name} 이 있다(0174)`)
+          else fail(`${name} 의 모양이 틀렸다(0174) — ${def || '없음'}`)
+        }
+      }
+      const srcPage = randomUUID()
+      const srcFile = randomUUID()
+      await client.query(
+        `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, order_key, ancestor_path, perm_scope_id, properties, format, created_at, last_edited_at)
+         VALUES ($1, $2, 'page', 'workspace', $2, 'f4', '{}', $1, '{}'::jsonb, '{}'::jsonb, now(), now())`,
+        [srcPage, wsId],
+      )
+      // 둘째 파일 — 없는 페이지 프로브가 UNIQUE(같은 파일의 초안)보다 FK 에 먼저 닿게 한다
+      const srcFile2 = randomUUID()
+      for (const f of [srcFile, srcFile2]) {
+        await client.query(
+          `INSERT INTO file (id, workspace_id, region_id, storage_key, mime, size_bytes, original_name, created_at)
+           VALUES ($1, $2, (SELECT region_id FROM workspace WHERE id = $2), $3, 'text/plain', 16, '메모.txt', now())`,
+          [f, wsId, `probe/${f}`],
+        )
+      }
+      const insertSourced = `INSERT INTO ai_chat_attachment (id, workspace_id, user_id, session_id, message_id, name, format, bytes, content, source_page_id, source_file_id)
+                             VALUES ($1, $2, $3, $4, $5, '메모.txt', 'text', 16, '망고 납품은 금요일', $6, $7)`
+      const sourced = (over = {}) => {
+        const s = { id: randomUUID(), session: null, message: null, page: srcPage, file: srcFile, ...over }
+        return [s.id, wsId, userId, s.session, s.message, s.page, s.file]
+      }
+      const sourcedDraft = randomUUID()
+      await client.query(insertSourced, sourced({ id: sourcedDraft }))
+      await client.query(insertSourced, sourced({ session: chatSession, message: askedHere }))
+      ok('★ 페이지의 파일 정상 삽입 — 같은 파일이 초안 하나 · 대화 하나(초안과 대화는 따로 센다)(0174)')
+      await rejectsBy('★ 출처 페이지만 있고 파일이 없다(둘이 함께 · 0174)', insertSourced, sourced({ file: null }), 'ck_ai_chat_attachment_source')
+      await rejectsBy('출처 파일만 있고 페이지가 없다(0174)', insertSourced, sourced({ page: null }), 'ck_ai_chat_attachment_source')
+      await rejectsBy('★ 없는 페이지를 출처로(0174)', insertSourced, sourced({ page: randomUUID(), file: srcFile2 }), 'fk_ai_chat_attachment_source_page')
+      await rejectsBy('없는 파일을 출처로(0174)', insertSourced, sourced({ file: randomUUID() }), 'fk_ai_chat_attachment_source_file')
+      await rejectsBy('★ 같은 페이지 파일을 초안에 두 번(0174)', insertSourced, sourced(), 'ux_ai_chat_attachment_draft_source')
+      await rejectsBy('★ 같은 페이지 파일을 한 대화에 두 번(0174)', insertSourced, sourced({ session: chatSession, message: askedHere }), 'ux_ai_chat_attachment_chat_source')
+      await rejectsBy('★ 그 파일이 있는 대화에 같은 파일의 초안을 묶는다(0174)', `UPDATE ai_chat_attachment SET session_id = $2, message_id = $3 WHERE id = $1`,
+        [sourcedDraft, chatSession, askedHere], 'ux_ai_chat_attachment_chat_source')
+
+      // 그림 바이트의 보관 — 보낸 그림은 바이트를 비우고 표지를 적을 수 있다 · 둘 다 · 둘 다 없음 · 글 형식의 표지 · 초안의 표지 · 올리기 전의 표지는 거부
+      const insertKept = `INSERT INTO ai_chat_attachment (id, workspace_id, user_id, session_id, message_id, name, format, bytes, content, truncated, image, image_purged_at, created_at)
+                          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, $10, $11, '2031-01-01T00:00:00Z')`
+      const PNG_BYTES = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24)])
+      const kept = (over = {}) => {
+        const k = { session: chatSession, message: askedHere, name: '포장.png', format: 'png', bytes: PNG_BYTES.length, content: null, image: null, purged: '2031-02-01T00:00:00Z', ...over }
+        return [randomUUID(), wsId, userId, k.session, k.message, k.name, k.format, k.bytes, k.content, k.image, k.purged]
+      }
+      await client.query('SAVEPOINT file_purged')
+      await client.query(insertKept, kept())
+      await client.query(insertKept, kept({ image: PNG_BYTES, purged: null }))
+      await client.query('ROLLBACK TO SAVEPOINT file_purged')
+      ok('★ 보낸 그림 — 바이트를 비우고 표지를 적은 줄 · 바이트가 있는 줄 정상(0174)')
+      await rejectsBy('★ 비웠다는데 바이트가 남았다(0174)', insertKept, kept({ image: PNG_BYTES }), 'ck_ai_chat_attachment_kind')
+      await rejectsBy('★ 그림인데 바이트도 비운 표지도 없다(0174)', insertKept, kept({ purged: null }), 'ck_ai_chat_attachment_kind')
+      await rejectsBy('★ 글 형식에 비운 표지(0174)', insertKept, kept({ name: '메모.txt', format: 'text', content: '글', bytes: 3 }), 'ck_ai_chat_attachment_kind')
+      await rejectsBy('★ 초안의 그림 바이트를 비운다(초안은 지운다 · 0174)', insertKept, kept({ session: null, message: null }), 'ck_ai_chat_attachment_purged')
+      await rejectsBy('올리기 전에 비웠다(0174)', insertKept, kept({ purged: '2030-12-31T00:00:00Z' }), 'ck_ai_chat_attachment_purged')
+
+      // 출처가 영구히 지워지면 사본도 함께(CASCADE) — 페이지 행을 지운다
+      await client.query('SAVEPOINT file_source_cascade')
+      let sourceLeft = -1
+      try {
+        await client.query(`DELETE FROM block WHERE id = $1`, [srcPage])
+        sourceLeft = (await client.query(`SELECT count(*)::int AS n FROM ai_chat_attachment WHERE source_page_id = $1`, [srcPage])).rows[0].n
+      } finally {
+        await client.query('ROLLBACK TO SAVEPOINT file_source_cascade')
+      }
+      if (sourceLeft === 0) ok('★ 출처 페이지를 영구히 지우면 그 사본(초안 · 대화의 것)도 함께 없어진다(CASCADE · 0174)')
+      else fail(`출처 페이지를 지운 뒤 사본 ${sourceLeft}개가 남았다(0174)`)
+
+      // 정리 작업의 일 종류
+      await client.query('SAVEPOINT file_gc_kind')
+      await client.query(`INSERT INTO scheduled_job (id, kind, run_at, payload, dedupe_key) VALUES ($1, 'ai_chat_file_gc', now(), '{}'::jsonb, $2)`, [randomUUID(), `probe-${randomUUID()}`])
+      await client.query('ROLLBACK TO SAVEPOINT file_gc_kind')
+      ok('★ 일의 종류에 ai_chat_file_gc 가 있다(0174)')
+      await client.query(`DELETE FROM ai_chat_attachment WHERE workspace_id = $1 AND user_id = $2`, [wsId, userId])
     }
 
     // AI 모델 고르기 · 사용량 분석(0149 · AI-7 · §3.10 [보강 AI-1] ⑫) — 더한 모델(≤ 20 · 겹침 · 빈 · 공백 · NULL · 2차원) · 기본은 더한 것

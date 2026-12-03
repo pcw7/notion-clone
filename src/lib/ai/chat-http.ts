@@ -13,6 +13,10 @@
  * 그림은 질문 메시지에 `data:` 주소로 붙고(번호를 받은 것만) 출처는 `{ n, attachmentId, title, at: 0, image: true, cited }`. 앞 턴의 그림은
  * 다시 보내지 않는다(이름만 한 줄로). 응답 하나 = 예약 하나는 그대로.
  *
+ * 페이지의 파일(FI-4 · 정본 [FI-4]) — 이번에 붙인 것 · 그 대화의 것 중 출처 페이지를 이 턴에 볼 수 없는 것은 문맥에서 빠지고(글 · 이름 ·
+ * 바이트를 읽지 않는다) `session` 사건에 `droppedFiles: [id …]`(id 뿐 — 있을 때만). 같은 페이지 파일이 그 대화에 이미 있으면 예약 전에 409
+ * `already_attached`.
+ *
  * `POST /api/workspaces/{id}/ai/chat` 의 몸이다 — 본문 `{ sessionId?, message, scope?, model?, mentions?, attachments? }`(범위 `{kind:'workspace'}` 기본 |
  * `{kind:'teamspace', teamspaceId}` | `{kind:'page', pageId}`(하위 포함) | `{kind:'sources', pageIds, teamspaceIds}`(QA-4 — 10개까지 · 둘
  * 이상) · `@` 페이지 셋까지(QA-1) · 모델은 AI-7 — 없으면 대화의 것 · null 은 자동). 라우트는 세션만 풀고 이것을 부른다(시험이 같은 길을 Next
@@ -107,6 +111,7 @@ async function noSourcesResponse(
   reservationId: string,
   now: Date,
   dropped: ChatDropped | null,
+  droppedFiles: readonly string[],
 ): Promise<Response> {
   const opened = await startChatTurn(ctx, turn)
   if (opened === null) return refuse('not_found')
@@ -114,7 +119,18 @@ async function noSourcesResponse(
   const messageId = await finishChatTurn(ctx, { sessionId: opened.sessionId, usageId: reservationId, status: 'no_sources', content: answer, sources: [], usage: null })
   const quota = await aiQuotaViewFor(ctx.workspaceId, now).catch(() => null)
   return sseOf([
-    ['session', { sessionId: opened.sessionId, title: opened.title, created: opened.created, messageId: opened.messageId, model: null, ...(dropped === null ? {} : { dropped }) }],
+    [
+      'session',
+      {
+        sessionId: opened.sessionId,
+        title: opened.title,
+        created: opened.created,
+        messageId: opened.messageId,
+        model: null,
+        ...(dropped === null ? {} : { dropped }),
+        ...(droppedFiles.length === 0 ? {} : { droppedFiles }),
+      },
+    ],
     ['delta', { text: answer }],
     ['done', { status: 'no_sources', truncated: false, usage: null, remaining: quota?.remaining ?? null, quota, sources: [], sessionId: opened.sessionId, messageId, model: null }],
   ])
@@ -190,6 +206,8 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   // 이 턴에 실제로 쓴 범위 · 뺀 출처(QA-4 — 고른 것 중 지금 볼 수 없는 것 · 대화에는 쓴 범위를 남긴다)
   let turnScope: ChatScope = scope
   let dropped: ChatDropped | null = null
+  // 이 턴에서 뺀 파일(FI-4 — 출처 페이지를 이제 볼 수 없다 · id 뿐)
+  let droppedFiles: readonly string[] = []
   try {
     const instructions = await readChatInstructions(ctx)
     const sources = await findChatSources(ctx, question, { scope, mentions, exclude: instructions === null ? [] : [instructions.pageId] })
@@ -202,6 +220,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     // 붙인 파일(FI-1) — 이번에 붙인 것 → 그 대화의 것(낱말이 걸린 것 → 최근 것) · 넷까지 · 올릴 때 읽은 글(공급자 · 응답 없이)
     // 그림(FI-3) — 이번에 붙인 것만 바이트를 `data:` 주소로 · 앞 턴의 그림은 이름만
     const turnFiles = await loadChatTurnFiles(ctx, sessionId, attachments, sources.value.terms)
+    droppedFiles = turnFiles.dropped
     const context = {
       ...sources.value,
       files: turnFiles.files.map((f) => ({ attachmentId: f.attachmentId, name: f.name, text: f.text, paged: f.format === 'pdf' })),
@@ -212,7 +231,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     // 적다가 실패해도)
     if (strict && !hasGrounding(context)) {
       await finish('failed', null)
-      return await noSourcesResponse(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions, attachments }, reservationId, clock(), dropped)
+      return await noSourcesResponse(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions, attachments }, reservationId, clock(), dropped, droppedFiles)
     }
     const history = sessionId === null ? [] : await loadChatHistory(ctx, sessionId)
     build = buildChatMessages(
@@ -294,6 +313,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
         messageId: opened.messageId,
         model: usedModel,
         ...(dropped === null ? {} : { dropped }),
+        ...(droppedFiles.length === 0 ? {} : { droppedFiles }),
       })
       try {
         for await (const event of events) {

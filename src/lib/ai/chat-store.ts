@@ -204,9 +204,17 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
     const mentioned = rows.flatMap((r) => r.mentions)
     const sourcePages = sourcesOf.flat().flatMap((s) => (isFileSource(s) ? [] : [s.pageId]))
     const viewable = await viewablePagesIn(tx, ctx, [...new Set([...sourcePages, ...mentioned, ...scoped.pageIds])])
-    // 붙인 파일(FI-1) — 질문마다의 칩 · 파일 출처는 그 파일이 아직 있을 때만 누를 수 있다(지웠으면 "지운 파일")
-    const files = await chatFilesByMessage(tx, session.id)
-    const liveFiles = new Set([...files.values()].flat().map((f) => f.id))
+    // 붙인 파일(FI-1) — 질문마다의 칩 · 파일 출처는 그 파일이 아직 있을 때만 누를 수 있다(지웠으면 "지운 파일") · 볼 수 없게 된 페이지의
+    // 파일 · 바이트를 비운 그림은 그 까닭과 함께 누를 수 없다(FI-4)
+    const files = await chatFilesByMessage(tx, ctx, session.id)
+    const fileState = new Map([...files.values()].flat().map((f) => [f.id, f.unavailable ?? null] as const))
+    // 볼 수 없게 된 페이지의 파일은 이름도 싣지 않는다(답에 적힌 출처의 이름 — 새지 않게)
+    const fileSource = (attachmentId: string) => {
+      const state = fileState.get(attachmentId)
+      if (state === undefined) return { viewable: false }
+      if (state === null) return { viewable: true }
+      return state === 'unviewable' ? { title: '', viewable: false, gone: state } : { viewable: false, gone: state }
+    }
     // 볼 수 있는 `@` 페이지 · 범위의 페이지의 제목(못 보는 것은 묻지 않는다 — 제목이 새지 않게)
     const titled = [...new Set([...mentioned, ...scoped.pageIds])].filter((id) => viewable.has(id))
     const titles = new Map(
@@ -234,7 +242,7 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
       role: r.role,
       content: r.content,
       status: r.status,
-      sources: sourcesOf[i]!.map((s) => ({ ...s, viewable: isFileSource(s) ? liveFiles.has(s.attachmentId) : viewable.has(s.pageId) })),
+      sources: sourcesOf[i]!.map((s) => ({ ...s, ...(isFileSource(s) ? fileSource(s.attachmentId) : { viewable: viewable.has(s.pageId) }) })),
       ...(r.role === 'assistant'
         ? { model: r.model, feedback: r.feedback }
         : {
