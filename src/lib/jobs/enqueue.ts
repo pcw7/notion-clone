@@ -26,6 +26,7 @@ export type JobKind =
   | 'ai_autofill_dispatch'
   | 'ai_autofill_schedule'
   | 'ai_chat_file_gc'
+  | 'template_repeat_dispatch'
 
 /**
  * 일을 넣는다 — 부르는 쪽의 트랜잭션 안에서(그 쓰기와 함께 커밋되거나 함께 사라진다). 키가 있고 같은 키의 일이 살아 있으면 넣지 않는다.
