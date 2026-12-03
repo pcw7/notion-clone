@@ -33,6 +33,7 @@ import { useRouter } from 'next/navigation'
 
 import type { MvpViewType, ViewSummary } from '@/lib/database/view'
 import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, type TabBox } from '@/lib/database/tab-drag'
+import { isExportableViewType } from '@/lib/export/view-export-types'
 import * as api from './table-api'
 
 /** 탭의 종류 아이콘. 장식이다 — 이름이 곧 종류를 말한다. */
@@ -50,6 +51,7 @@ export function ViewTabs({
   views,
   currentId,
   canEdit,
+  canExport = false,
   sources,
 }: {
   workspaceId: string
@@ -57,6 +59,8 @@ export function ViewTabs({
   views: readonly ViewSummary[]
   currentId: string
   canEdit: boolean
+  /** 이 뷰를 CSV 로 내보낼 수 있는 사람인가(F-04-26 · VE-1) — 모든 행을 볼 수 있고 내보내기 정책이 막지 않았다. 판정은 라우트가 다시 한다. */
+  canExport?: boolean
   /**
    * 이 데이터베이스의 소스들(부착 순서). 둘 이상이면 뷰를 만들 때 고른다. `owned` 가 거짓(붙인 소스)이면 폼을 만들 수 없다 — 응답은 소유한
    * 소스의 행이다(7a-3 · 정본 §3.6 끝 [보강] 폼 ⑧).
@@ -135,6 +139,23 @@ export function ViewTabs({
     }
     setMenu(null)
     router.refresh()
+  }
+
+  /** 지금 보는 뷰를 CSV 로(F-04-26 · VE-1) — 내려받기 코드는 누를 때에만 불러온다. */
+  const exportCsv = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const { downloadViewCsv } = await import('./view-export-client')
+      const result = await downloadViewCsv(workspaceId, currentId)
+      if (!result.ok) {
+        setError(result.message)
+        return
+      }
+      setMenu(null)
+    } finally {
+      setBusy(false)
+    }
   }
 
   // 탭 옮기기(10n-18) — 왼쪽은 바로 앞 탭의 앞으로, 오른쪽은 바로 뒤 탭의 뒤로(그 뒤의 탭 앞 · 없으면 맨 뒤)
@@ -278,7 +299,7 @@ export function ViewTabs({
           </Link>
         ))}
 
-        {canEdit && current !== null && (
+        {(canEdit || canExport) && current !== null && (
           <span className="relative">
             <button
               type="button"
@@ -299,7 +320,7 @@ export function ViewTabs({
                 className="absolute left-0 top-full z-30 mt-1 w-64 popover-surface p-1"
               >
                 {/* 폼(7a-1)은 다른 종류로 바꾸지 않는다 — 설정 · 공개 주소가 남은 채 행을 그리는 뷰가 되면 안 된다 */}
-                {(current.type === 'form' ? [] : CREATABLE.filter((type) => type !== current.type)).map((type) => (
+                {(!canEdit || current.type === 'form' ? [] : CREATABLE.filter((type) => type !== current.type)).map((type) => (
                   <button
                     key={type}
                     type="button"
@@ -315,7 +336,19 @@ export function ViewTabs({
                     {VIEW_TYPE_LABEL[type]}(으)로 보기
                   </button>
                 ))}
-                {at > 0 && (
+                {canExport && isExportableViewType(current.type) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="db-view-export-csv"
+                    disabled={busy}
+                    onClick={() => void exportCsv()}
+                    className={MENU_ITEM}
+                  >
+                    CSV 로 내보내기
+                  </button>
+                )}
+                {canEdit && at > 0 && (
                   <button
                     type="button"
                     role="menuitem"
@@ -327,7 +360,7 @@ export function ViewTabs({
                     ← 왼쪽으로 옮기기
                   </button>
                 )}
-                {at >= 0 && at < views.length - 1 && (
+                {canEdit && at >= 0 && at < views.length - 1 && (
                   <button
                     type="button"
                     role="menuitem"
@@ -339,7 +372,7 @@ export function ViewTabs({
                     오른쪽으로 옮기기 →
                   </button>
                 )}
-                {views.length > 1 && !askingDelete && (
+                {canEdit && views.length > 1 && !askingDelete && (
                   <button
                     type="button"
                     role="menuitem"

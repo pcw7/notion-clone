@@ -533,19 +533,19 @@ function columnTypeOf(type: string): CsvColumn['type'] {
   return COMPUTED_COLUMNS.find((t) => t === type) ?? DEFAULT_PROPERTY_TYPE
 }
 
-const EMPTY_RELATION: ExportRelationCell = { type: 'relation_titles', titles: [], hidden: 0 }
+export const EMPTY_RELATION: ExportRelationCell = { type: 'relation_titles', titles: [], hidden: 0 }
 
 /**
  * 내보내는 행들의 relation 칸(10n-36 · 정본 [보강] `relation_edge` — [보강 10n-36]). 엣지를 칩 순서로 한 번에 읽고 표 화면과 같은 규칙
  * (`loadRelationLabels`)으로 가른다 — 볼 수 있으면 제목 · 살아 있지만 볼 수 없으면 개수만 · 휴지통 · 템플릿 행은 빠진다. 열쇠는
  * `"<행 id> <프로퍼티 id>"`.
  */
-async function readRelationTitles(
+export async function readRelationTitles(
   tx: Tx,
   workspaceId: string,
   scopes: readonly string[],
   rowIds: readonly string[],
-  tables: readonly Table[],
+  tables: readonly { readonly columns: readonly CsvColumn[] }[],
 ): Promise<Map<string, ExportRelationCell>> {
   const propertyIds = tables.flatMap((t) => t.columns.filter((c) => c.type === 'relation').map((c) => c.propertyId))
   if (propertyIds.length === 0 || rowIds.length === 0) return new Map()
