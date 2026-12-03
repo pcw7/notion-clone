@@ -24028,7 +24028,21 @@ async function main() {
       const navState = () => evaluate(`JSON.stringify({ nav: ${shown(NAV)}, toggle: ${shown(TOGGLE)}, backdrop: ${shown(BACKDROP)},
         position: document.querySelector(${JSON.stringify(NAV)}) ? getComputedStyle(document.querySelector(${JSON.stringify(NAV)})).position : null,
         main: Math.round(document.querySelector('main')?.getBoundingClientRect().width ?? 0), path: location.pathname, width: innerWidth,
-        scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth })`)
+        scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth,
+        // 진단(66번 트랙 끝 판 — 전체 판에서만 ☰ 를 여덟 번 눌러도 안 열렸다): ☰ 자리의 맨 위 요소 · 열린 대화상자 · 띄움 — 무엇이 덮었는지 본다
+        hit: (() => {
+          const t = document.querySelector(${JSON.stringify(TOGGLE)})
+          if (!t) return null
+          const r = t.getBoundingClientRect()
+          const h = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+          if (!h) return 'none'
+          if (h === t || t.contains(h)) return 'toggle'
+          const id = h.getAttribute('data-testid')
+          const cls = typeof h.className === 'string' ? h.className.trim().split(/\\s+/).slice(0, 3).join('.') : ''
+          return h.tagName.toLowerCase() + (id ? '[' + id + ']' : '') + (cls ? '.' + cls : '')
+        })(),
+        dialogs: document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]').length,
+        hydrated: !!document.querySelector(${JSON.stringify(TOGGLE)}) && Object.keys(document.querySelector(${JSON.stringify(TOGGLE)})).some((k) => k.startsWith('__reactProps')) })`)
       // 가로 스크롤이 없다 — 문서 폭이 보이는 폭을 넘지 않는다
       const noSideScroll = `document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1`
       // 살아나기 전의 클릭은 버려진다 — 서랍이 열릴 때까지 다시 누른다
