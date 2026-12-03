@@ -35,31 +35,24 @@ import { getDatabase } from '../database/database.ts'
 import { computeFormulaValues } from '../database/formula-property.ts'
 import { peopleIdsOf, peopleNamesIn } from '../database/people.ts'
 import { isAutoMetaTimeType, type AutoMetaType } from '../database/property-types.ts'
-import { MAX_QUERY_LIMIT } from '../database/limits.ts'
-import { queryRows, type QueriedRow } from '../database/query.ts'
 import { computeRollupsIn } from '../database/rollup.ts'
 import { uniqueIdCell } from '../database/unique-id-format.ts'
 import { getView } from '../database/view.ts'
-import { cardParentsOnlyPair, nestsSubItems, showsParentsOnly, subItemPairOf } from '../database/view-columns.ts'
 import { editorLabel } from '../block/edit-info.ts'
 import { readableScopes } from '../permissions/effective.ts'
 import { canListMembers } from '../workspace/list.ts'
 import { tableToCsv, type CsvColumn, type ExportRollupCell } from './csv.ts'
 import { exportPolicyAllows } from './download.ts'
 import { EMPTY_RELATION, readRelationTitles } from './snapshot.ts'
-import { isExportableViewType, viewCsvColumns, viewCsvFileName } from './view-csv-columns.ts'
+import { isExportableViewType, viewCsvFileName } from './view-csv-columns.ts'
+import { MAX_VIEW_EXPORT_ROWS, readViewRows, type ViewRowsOptions } from './view-rows.ts'
 
-/** 동기 응답 한 번으로 만드는 행 수의 상한. 넘으면 `too_large` — 잘린 파일을 보내지 않는다. */
-export const MAX_VIEW_EXPORT_ROWS = 10_000
+// 상한 · 읽기 옵션은 한 길(`view-rows.ts`)의 것이다 — 이 파일을 import 하던 곳이 그대로 쓰도록 다시 내보낸다
+export { MAX_VIEW_EXPORT_ROWS }
 
 export type ViewCsvFailure = 'not_found' | 'forbidden' | 'not_exportable' | 'export_disabled' | 'too_large'
 
-export type ViewCsvOptions = {
-  /** 행 수 상한 — 시험이 작게 줄이는 데 쓴다. 없으면 `MAX_VIEW_EXPORT_ROWS`. */
-  readonly maxRows?: number
-  /** 보는 사람의 오늘(`YYYY-MM-DD`) — 상대 날짜 필터가 이것으로 범위를 편다. */
-  readonly today?: string | null
-}
+export type ViewCsvOptions = ViewRowsOptions
 
 export type ViewCsvResult =
   | { readonly ok: true; readonly value: { readonly csv: string; readonly fileName: string; readonly rowCount: number } }
@@ -70,8 +63,6 @@ const fail = (reason: ViewCsvFailure): ViewCsvResult => ({ ok: false, reason })
 const UNTITLED = '제목 없음'
 
 export async function exportViewCsv(ctx: SessionContext, viewId: string, options: ViewCsvOptions = {}): Promise<ViewCsvResult> {
-  const maxRows = options.maxRows ?? MAX_VIEW_EXPORT_ROWS
-
   const found = await getView(ctx, viewId)
   if (!found.ok) return fail(found.reason === 'forbidden' ? 'forbidden' : 'not_found')
   const view = found.value
@@ -79,36 +70,10 @@ export async function exportViewCsv(ctx: SessionContext, viewId: string, options
   if (!(await exportPolicyAllows(ctx))) return fail('export_disabled')
   if (!isExportableViewType(view.type)) return fail('not_exportable')
 
-  // ── 행 — 화면과 같은 길 · keyset 커서를 돈다 ──
-  // 하위 항목: 화면이 들이는 행과 같게(행 라우트와 같은 판정) — 펴는 표 · 목록은 평평한 포함 규칙, 부모만 그리는 카드 뷰는 최상위만
-  const nest = nestsSubItems(view.type) ? subItemPairOf(view.columns) : null
-  const parentsOnly = showsParentsOnly(view.type) ? cardParentsOnlyPair(view.columns, view.subItemDisplay) : null
-  const rows: QueriedRow[] = []
-  const seen = new Set<string>()
-  let cursor: string | null = null
-  for (;;) {
-    const page = await queryRows(ctx, view.dataSourceId, {
-      filter: view.effectiveFilter,
-      sorts: view.effectiveSorts,
-      manualOrderViewId: view.id,
-      limit: MAX_QUERY_LIMIT,
-      cursor,
-      ...(nest === null ? {} : { flatScope: { parentPropertyId: nest.parentPropertyId, scope: view.subItemFilterScope } }),
-      ...(parentsOnly === null ? {} : { tree: { parentPropertyId: parentsOnly.parentPropertyId, under: null } }),
-      ...(options.today === undefined ? {} : { today: options.today }),
-    })
-    if (!page.ok) return fail(page.reason === 'forbidden' ? 'forbidden' : 'not_found')
-    for (const row of page.value.rows) {
-      if (seen.has(row.id)) continue
-      seen.add(row.id)
-      rows.push(row)
-    }
-    if (rows.length > maxRows) return fail('too_large')
-    if (!page.value.hasMore || page.value.nextCursor === null) break
-    cursor = page.value.nextCursor
-  }
-
-  const columns = viewCsvColumns(view.columns)
+  // ── 행 · 열 — 화면과 같은 길 · keyset 커서를 돈다(ZIP 의 뷰 선택과 같은 함수 · `view-rows.ts`) ──
+  const read = await readViewRows(ctx, view, options)
+  if (!read.ok) return fail(read.reason)
+  const { rows, columns } = read.value
   const now = new Date()
   const formulas = columns.some((c) => c.type === 'formula') ? await computeFormulaValues(ctx, view.dataSourceId, rows, now) : null
 

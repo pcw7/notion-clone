@@ -323,7 +323,17 @@ export default async function DatabasePage({
           />
           {/* 풀페이지 표는 워크스페이스 직속이라 페이지 내보내기로는 닿지 않는다(`lib/export/download.ts`). 내보내기 · 공유는 표를 보는 일이다 —
               "만들기만"(모든 행을 볼 수 없다 · 6f-2b-2)에게는 세우지 않는다(누르면 404 다). */}
-          {access.canViewAllRows && <ExportButton workspaceId={workspaceId} rootId={databaseId} />}
+          {/* "데이터베이스 행"(VE-2) — 모든 행(백업) · 기본 뷰(= 열 수 있는 첫 탭 — 화면이 `?v=` 없이 여는 뷰) · 지금 보는 탭. 서버는 뷰 id 를 다시 판정한다 */}
+          {access.canViewAllRows && (
+            <ExportButton
+              workspaceId={workspaceId}
+              rootId={databaseId}
+              views={{
+                current: { id: current.id, name: current.name, type: current.type },
+                default: { id: openable[0].id, name: openable[0].name, type: openable[0].type },
+              }}
+            />
+          )}
           {/* 오프라인으로 쓰기(OF-4) — 첫 뷰의 처음 50행을 읽기 전용으로. "만들기만"이어도 자기가 열 수 있는 행이 온다(같은 행 질의) */}
           {offline && <OfflineDatabaseButton workspaceId={workspaceId} databaseId={databaseId} userId={ctx.userId} />}
           {/* 공유(6f-1) — 페이지와 같은 패널 · 레벨에 "내용 편집"이 선다 · 웹 게시 절은 없다 */}

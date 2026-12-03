@@ -3,6 +3,8 @@
  *
  * 쿼리: `root` — 페이지 · 데이터베이스 id. **없으면** 워크스페이스 전체(소유자만). 빈 값은 전체가 아니다
  * (`lib/export/http.ts` 의 `exportScopeOf`).
+ * `view` — (선택) 루트 데이터베이스를 이 뷰대로: 그 뷰의 열 · 행(필터 · 정렬 · 요청자 기준)만 CSV 와 행 Markdown 에 든다(VE-2 · 정본 [보강 VE-0] ⑧).
+ * 없으면 모든 행(백업). 그 데이터베이스의 뷰가 아니거나 열 수 없으면 404 · 폼 · 차트 · 대시보드면 422 `not_exportable`.
  *
  * 준비(권한 → 스냅샷 → 조립 → 크기 추정)는 `prepareExport` 가 하고, 거부는 **응답 헤더를 보내기 전에**
  * 상태 코드로 준다. 통과하면 ZIP 을 흘려보낸다 — 크기를 미리 알 수 없어 content-length 가 없다.
@@ -13,7 +15,8 @@
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { exportZipStream, prepareExport, recordExport } from '@/lib/export/download'
-import { exportRejectionStatus, exportScopeOf, zipResponseHeaders } from '@/lib/export/http'
+import { exportRejectionStatus, exportScopeOf, exportViewOf, zipResponseHeaders } from '@/lib/export/http'
+import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 
 export async function GET(
   request: Request,
@@ -23,12 +26,16 @@ export async function GET(
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
 
-  const scope = exportScopeOf(new URL(request.url))
-  const prepared = await prepareExport(session.ctx, scope)
+  const url = new URL(request.url)
+  const scope = exportScopeOf(url)
+  const viewId = exportViewOf(url)
+  const prepared = await prepareExport(session.ctx, scope, {
+    ...(viewId === undefined ? {} : { viewId, today: await readViewerToday() }),
+  })
   if (!prepared.ok) {
     return Response.json({ error: prepared.reason }, { status: exportRejectionStatus(prepared.reason) })
   }
-  await recordExport(session.ctx, scope)
+  await recordExport(session.ctx, scope, prepared.value.view)
 
   return new Response(exportZipStream(session.ctx, prepared.value.plan), {
     headers: zipResponseHeaders(prepared.value.fileName),
