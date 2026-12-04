@@ -51,7 +51,7 @@ export const FETCH_ROW_PREVIEW = 25
 const ROW_COUNT_CAP = 1000
 
 const NOT_FOUND = "Page not found or you don't have access. Use search to find it again."
-const POLICY_TEXT =
+export const POLICY_TEXT =
   "Reading is turned off for members of this workspace (the export policy), so this token can't read content. Ask a workspace owner to change the setting or use an owner's token."
 
 /** 도구 목록 — 결정적인 순서(명세: 같은 집합이면 같은 순서). */

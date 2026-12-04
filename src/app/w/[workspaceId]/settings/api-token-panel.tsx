@@ -33,6 +33,12 @@ const ApiWebhookSection = dynamic(() => import('./api-webhook-section').then((m)
   loading: () => <p className="mt-2 w-full text-xs text-neutral-500">불러오는 중…</p>,
 })
 
+// 토큰의 최근 MCP 호출(MC-3) — "MCP 호출" 을 누를 때 받는다
+const ApiMcpCallsSection = dynamic(() => import('./api-mcp-calls-section').then((m) => m.ApiMcpCallsSection), {
+  ssr: false,
+  loading: () => <p className="mt-2 w-full text-xs text-neutral-500">불러오는 중…</p>,
+})
+
 const FIELD =
   'min-w-0 flex-1 rounded border border-neutral-300 bg-transparent px-2 py-1 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700'
 const BUTTON =
@@ -54,6 +60,7 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
   const [created, setCreated] = useState<{ readonly value: string; readonly name: string } | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [hooksOpen, setHooksOpen] = useState<string | null>(null)
+  const [callsOpen, setCallsOpen] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -245,6 +252,15 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
                   </button>
                   <button
                     type="button"
+                    data-testid="api-token-mcp-calls"
+                    aria-expanded={callsOpen === token.id}
+                    onClick={() => setCallsOpen((open) => (open === token.id ? null : token.id))}
+                    className={BUTTON}
+                  >
+                    MCP 호출
+                  </button>
+                  <button
+                    type="button"
                     data-testid="api-token-revoke"
                     disabled={busy}
                     onClick={() => {
@@ -260,6 +276,7 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
               {hooksOpen === token.id && confirming !== token.id && (
                 <ApiWebhookSection workspaceId={workspaceId} tokenId={token.id} tokenExpired={token.expired} />
               )}
+              {callsOpen === token.id && confirming !== token.id && <ApiMcpCallsSection workspaceId={workspaceId} tokenId={token.id} />}
             </li>
           ))}
         </ul>

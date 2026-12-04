@@ -28,6 +28,8 @@ import {
   sdkSample,
 } from '@/lib/api/developer-docs'
 import { API_ENDPOINT_GROUPS, API_ENDPOINTS, API_UNSUPPORTED, UNSUPPORTED_FAMILIES, type UnsupportedFamily } from '@/lib/api/endpoints'
+import { MCP_RATE_RULE, MCP_SEARCH_RATE_RULE, MCP_TOOLS } from '@/lib/mcp/server'
+import { MCP_SUPPORTED_VERSIONS } from '@/lib/mcp/protocol'
 import { SCREEN_TITLES } from '@/lib/nav/screen-title'
 
 export const metadata: Metadata = { title: SCREEN_TITLES.developers }
@@ -47,6 +49,7 @@ const SECTIONS = [
   { id: 'pagination', title: '쪽 넘기기' },
   { id: 'endpoints', title: '주소' },
   { id: 'sdk', title: '공식 SDK' },
+  { id: 'mcp', title: 'MCP 서버' },
   { id: 'differences', title: '노션과 다른 점' },
 ] as const
 
@@ -265,6 +268,57 @@ export default async function DevelopersPage() {
         <Block label="SDK 예제">{sdkSample(origin)}</Block>
         <p>오류는 노션과 같은 코드로 갈라 씁니다.</p>
         <Block label="SDK 오류 처리 예제">{SDK_ERROR_SAMPLE}</Block>
+      </Section>
+
+      <Section id="mcp" title="MCP 서버">
+        <p>
+          AI 에이전트(Claude Code 등)가 이 워크스페이스를 읽고 쓰게 하는 MCP 서버입니다. 주소는 <Code>{origin}/mcp</Code>(Streamable HTTP · JSON 응답
+          · 세션 없음)이고, 인증은 위의 <strong>개인 토큰을 Bearer 로</strong> 보냅니다. OAuth 는 없습니다. 에이전트는 토큰을 만든 사람의 권한 그대로 움직입니다.
+        </p>
+        <h3 className="text-sm font-semibold">클라이언트 설정</h3>
+        <p className={MUTED}>
+          아래 <Code>ntn_…</Code> 자리에 토큰을 넣습니다.
+        </p>
+        <Block label="Claude Code 설정">{`claude mcp add --transport http notion-clone ${origin}/mcp --header "Authorization: Bearer ntn_…"`}</Block>
+        <Block label="JSON 설정">
+          {JSON.stringify({ mcpServers: { 'notion-clone': { url: `${origin}/mcp`, headers: { Authorization: 'Bearer ntn_…' } } } }, null, 2)}
+        </Block>
+        <p>
+          받는 판: {MCP_SUPPORTED_VERSIONS.map((v, i) => (
+            <span key={v}>
+              {i > 0 && ', '}
+              <Code>{v}</Code>
+            </span>
+          ))}
+          . 제한은 토큰마다 분당 {MCP_RATE_RULE.limit}번이고, <Code>search</Code>는 따로 분당 {MCP_SEARCH_RATE_RULE.limit}번입니다. 넘으면 429 와{' '}
+          <Code>Retry-After</Code>입니다.
+        </p>
+        <h3 className="text-sm font-semibold">도구</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                <th className={TH}>이름</th>
+                <th className={TH}>읽기/쓰기</th>
+                <th className={TH}>설명</th>
+              </tr>
+            </thead>
+            <tbody>
+              {MCP_TOOLS.map((tool) => (
+                <tr key={tool.name} data-testid="mcp-tool-row" data-name={tool.name}>
+                  <td className={`${TD} whitespace-nowrap font-mono text-xs`}>{tool.name}</td>
+                  <td className={`${TD} whitespace-nowrap`}>{tool.annotations.readOnlyHint ? '읽기' : '쓰기'}</td>
+                  <td className={TD}>{tool.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className={MUTED}>삭제 · 휴지통 · 옮기기 도구는 없습니다. 호출은 설정의 토큰 줄 &quot;MCP 호출&quot;에서 최근 50개까지 볼 수 있습니다.</p>
+        <p role="note" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+          <strong>보안 주의</strong> — 페이지의 글이 에이전트를 조종할 수 있습니다(프롬프트 인젝션). 믿지 못할 글이 든 페이지를 읽게 하면 에이전트가 그 글의
+          지시대로 쓰기 도구를 부를 수 있으니, 쓰기 도구는 클라이언트에서 호출마다 확인을 받도록 켜 두세요.
+        </p>
       </Section>
 
       <Section id="differences" title="노션과 다른 점">
