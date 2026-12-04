@@ -76,7 +76,7 @@ export type ImportLinks = {
 /** 변환 한 번의 문맥 — 잃은 것을 세고, 주소를 풀고, 세운 참조를 적는다(같은 하위를 두 번 세우지 않는다). */
 type Convert = { readonly losses: ImportLosses; readonly links: ImportLinks | null; readonly placed: string[] }
 
-type Marks = Partial<Pick<Annotations, 'bold' | 'italic' | 'strikethrough' | 'code'>>
+type Marks = Partial<Pick<Annotations, 'bold' | 'italic' | 'strikethrough' | 'code' | 'underline'>>
 
 /** 글자 속의 수식 — `$$식$$` 또는 pandoc 규칙의 `$식$`(머리말). 렉서가 강조 · 코드보다 먼저 본다. */
 const INLINE_MATH: TokenizerExtension = {
@@ -115,8 +115,10 @@ const stripTags = (html: string): string => decodeEntities(html.replace(/<[^>]*>
 
 // ── 글자 ──────────────────────────────────────────────────────────────
 
-function runsOf(tokens: readonly Token[] | undefined, marks: Marks, cx: Convert, link: string | null = null): RichTextRun[] {
+function runsOf(tokens: readonly Token[] | undefined, base: Marks, cx: Convert, link: string | null = null): RichTextRun[] {
   const out: RichTextRun[] = []
+  /** 밑줄(`<u>` … `</u>`)은 한 층의 이웃 토큰이다 — 여는 태그부터 닫는 태그까지 꾸밈이 켜진다(우리 내보내기의 꼴 · MD-2). */
+  let marks = base
   const push = (content: string, extra: Marks = {}, href: string | null = link) => {
     if (content === '') return
     const annotations: Annotations = { ...DEFAULT_ANNOTATIONS, ...marks, ...extra }
@@ -180,8 +182,15 @@ function runsOf(tokens: readonly Token[] | undefined, marks: Marks, cx: Convert,
         // 글자 안의 HTML(`<u>` 따위) — 태그를 벗기고 글자만. `<br>` 은 줄바꿈이다 — 우리 내보내기가 표 셀 · 토글 제목의 줄바꿈을
         // 그렇게 쓴다(Phase 2 1d-3).
         const html = (token as Tokens.HTML).text
-        if (/^<br\s*\/?>$/i.test(html.trim())) push('\n')
-        else push(stripTags(html))
+        const tag = html.trim()
+        if (/^<br\s*\/?>$/i.test(tag)) push('\n')
+        else if (/^<u>$/i.test(tag)) marks = { ...marks, underline: true }
+        else if (/^<\/u>$/i.test(tag)) marks = { ...marks, underline: base.underline ?? false }
+        else {
+          // 그 밖의 태그는 벗기고 글자만 — 조용히 버리지 않고 센다(엄격한 쓰기 길은 이것을 거절한다)
+          if (/<[^>]*>/.test(html)) cx.losses.html += 1
+          push(stripTags(html))
+        }
         break
       }
       default:

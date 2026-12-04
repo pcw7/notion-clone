@@ -67,7 +67,7 @@ export const API_ENDPOINT_GROUPS: readonly ApiEndpointGroup[] = [
         capability: 'insert_content',
         sdk: 'pages.create',
         summary: '페이지 밑에 페이지 · 데이터 소스에 행 만들기',
-        note: '`children` 으로 본문을 함께 쓴다',
+        note: '`children`(블록) 또는 `markdown`(글 — 첫 `# 제목` 이 제목) 으로 본문을 함께 쓴다 · 둘은 함께 못 쓴다',
       },
       { method: 'GET', path: '/v1/pages/{page_id}', handler: 'retrievePage', capability: 'read_content', sdk: 'pages.retrieve', summary: '페이지 객체(속성 · 아이콘 · 부모)' },
       {
@@ -95,7 +95,16 @@ export const API_ENDPOINT_GROUPS: readonly ApiEndpointGroup[] = [
         capability: 'read_content',
         sdk: 'pages.retrieveMarkdown',
         summary: '본문을 Markdown 글 하나로',
-        note: '하위 페이지는 링크로만 · 블록 약 20,000개까지(넘으면 truncated) · 쓰기(PATCH)는 아직 없다',
+        note: '하위 페이지는 링크로만 · 블록 약 20,000개까지(넘으면 truncated) · markdown_version 은 받지 않는다',
+      },
+      {
+        method: 'PATCH',
+        path: '/v1/pages/{page_id}/markdown',
+        handler: 'updatePageMarkdown',
+        capability: 'update_content',
+        sdk: 'pages.updateMarkdown',
+        summary: '본문을 Markdown 으로 고치기(글 끼우기 · 글 바꾸기)',
+        note: '`insert_content` · `update_content` 만 — 바뀐 구간의 블록만 갈아 끼운다 · `replace_content*` 는 400(MD-3) · 하위 페이지를 지우려면 `allow_deleting_content`',
       },
       {
         method: 'GET',
@@ -254,17 +263,11 @@ export const API_ENDPOINTS: readonly ApiEndpoint[] = API_ENDPOINT_GROUPS.flatMap
 // ── SDK 에 있지만 받지 않는 주소 (API-10 · ⑭ ②) ─────────────────────────
 
 /** 받지 않는 까닭의 묶음 — 화면의 표와 오류 글이 같은 것을 말한다. */
-export type UnsupportedFamily = 'markdown' | 'meeting_notes' | 'views' | 'async_tasks' | 'agents' | 'oauth'
+export type UnsupportedFamily = 'meeting_notes' | 'views' | 'async_tasks' | 'agents' | 'oauth'
 
 export const UNSUPPORTED_FAMILIES: Readonly<
   Record<UnsupportedFamily, { readonly title: string; readonly reason: string; readonly message: string; readonly applicable: boolean }>
 > = {
-  markdown: {
-    title: '페이지 마크다운',
-    reason: '읽기(GET)는 받는다 — 쓰기(PATCH)는 아직 없다. 본문은 블록 API(blocks.children)로 쓴다',
-    message: 'writing page content as markdown is not available yet; write page content with the blocks API (blocks.children.append).',
-    applicable: true,
-  },
   meeting_notes: {
     title: '회의록',
     reason: '앱에 회의록(AI 회의 노트) 블록이 없다',
@@ -309,9 +312,6 @@ const unsupported = (family: UnsupportedFamily, rows: readonly (readonly [ApiMet
 
 /** SDK 5 판의 메서드 중 받지 않는 것 — 차례는 SDK 의 묶음. 같은 주소의 두 메서드(`sessions.update` · `stream`)는 앞의 것이 답한다. */
 export const API_UNSUPPORTED: readonly UnsupportedEndpoint[] = [
-  ...unsupported('markdown', [
-    ['PATCH', '/v1/pages/{page_id}/markdown', 'pages.updateMarkdown'],
-  ]),
   ...unsupported('meeting_notes', [
     ['POST', '/v1/blocks/meeting_notes', 'blocks.meetingNotes.create'],
     ['POST', '/v1/blocks/meeting_notes/query', 'blocks.meetingNotes.query'],

@@ -32,6 +32,7 @@ import { MAX_LINKS_PER_REQUEST, linkRowsIn } from '../database/relation.ts'
 import { createRowIn, isRowFailure, openDataSource, trashRow, updateCellsIn, type RowCell } from '../database/row.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { exportPolicyAllows } from '../export/download.ts'
+import { parseStrict } from '../export/markdown-edit.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { asBlockId } from '../ids.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
@@ -446,8 +447,15 @@ export const createApiPage: V1Handler = (input) => createApiPageWith(input, null
  */
 export async function createApiPageWith({ ctx, body, request }: Pick<V1Request, 'ctx' | 'body' | 'request'>, prepared: NewBody | null): Promise<V1Reply> {
   if (!isObject(body)) return bodyInvalid(`body should be an object, instead was ${shownValue(body)}.`)
-  const extra = unexpectedKey(body, ['parent', 'properties', 'icon', 'cover', 'children'])
+  // `markdown`(MD-2) — `children` · `content` 와 함께 줄 수 없다(노션과 같다)
+  if (body.markdown !== undefined && (body.children !== undefined || body.content !== undefined)) {
+    return bodyInvalid('body.markdown should be not present when body.children or body.content is given — write the content one way.')
+  }
+  const extra = unexpectedKey(body, ['parent', 'properties', 'icon', 'cover', 'children', 'markdown', 'allow_async', 'markdown_version'])
   if (extra !== null) return extra
+  if (body.markdown_version !== undefined) return invalid('body failed validation: markdown_version is not supported: this server reads and writes CommonMark + GFM with <details>, <aside> and <u> blocks, which is neither Notion\'s "v1" nor "v2". Omit it.')
+  if (body.allow_async !== undefined && typeof body.allow_async !== 'boolean') return bodyInvalid(`body.allow_async should be a boolean or undefined, instead was ${shownValue(body.allow_async)}.`)
+  if (body.markdown !== undefined && typeof body.markdown !== 'string') return bodyInvalid(`body.markdown should be a string, instead was ${shownValue(body.markdown)}.`)
   const blocked = await policyBlock(ctx)
   if (blocked !== null) return blocked
 
@@ -456,7 +464,18 @@ export async function createApiPageWith({ ctx, body, request }: Pick<V1Request, 
   // 본문 — 블록 API 와 같은 변환 · 같은 상한(페이지 본문의 맨 위)
   const children = body.children === undefined ? null : parseApiChildren(body.children, 'body.children', 'page', newApiBlockId, { ownFileId: ownFileIdOf })
   if (children !== null && !children.ok) return bodyInvalid(children.message)
-  const newBody: NewBody = children === null ? (prepared ?? { blocks: [], uploads: [], syncedRefs: [] }) : { blocks: children.blocks, uploads: children.uploads, syncedRefs: children.syncedRefs }
+  // Markdown 본문 — 가져오기의 변환기 · 엄격(옮기지 못하는 것이 있으면 거절) · 제목이 없으면 첫 `# 제목`
+  let markdownBody: NewBody | null = null
+  let properties = body.properties
+  if (typeof body.markdown === 'string') {
+    // 제목을 준 요청이면 첫 `# 제목` 은 본문의 제목 블록으로 남는다(노션과 같다)
+    const hasTitle = isObject(properties) && Object.values(properties).some((v) => isObject(v) && Array.isArray(v.title))
+    const read = parseStrict(body.markdown, 'body.markdown', hasTitle)
+    if (!read.ok) return invalid(read.message)
+    markdownBody = { blocks: read.blocks, uploads: [], syncedRefs: [] }
+    if (read.title !== null && !hasTitle) properties = { ...(isObject(properties) ? properties : {}), title: { title: [{ type: 'text', text: { content: read.title } }] } }
+  }
+  const newBody: NewBody = children === null ? (markdownBody ?? prepared ?? { blocks: [], uploads: [], syncedRefs: [] }) : { blocks: children.blocks, uploads: children.uploads, syncedRefs: children.syncedRefs }
   const icon = body.icon === undefined ? undefined : parseIcon(body.icon)
   if (icon !== undefined && !icon.ok) return icon.reply
   const cover = body.cover === undefined ? undefined : parseCover(body.cover)
@@ -464,7 +483,7 @@ export async function createApiPageWith({ ctx, body, request }: Pick<V1Request, 
 
   let created: Step
   if (parent.value.kind === 'page_id') {
-    created = await createUnderPage(ctx, parent.value.id, body.properties, icon?.value, cover?.value, newBody)
+    created = await createUnderPage(ctx, parent.value.id, properties, icon?.value, cover?.value, newBody)
   } else {
     let dataSourceId = parent.value.id
     if (parent.value.kind === 'database_id') {
@@ -476,7 +495,7 @@ export async function createApiPageWith({ ctx, body, request }: Pick<V1Request, 
       }
       dataSourceId = sources.value[0].id
     }
-    created = await createRowUnder(ctx, dataSourceId, body.properties, icon?.value, cover?.value, newBody)
+    created = await createRowUnder(ctx, dataSourceId, properties, icon?.value, cover?.value, newBody)
   }
   if (!created.ok) return created.reply
   const page = await readApiPage(ctx, created.id, apiLinks(ctx, request))
