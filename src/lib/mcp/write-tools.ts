@@ -23,6 +23,8 @@ import { apiLinks, createApiPageWith, LOCKED_MESSAGE, updateApiPage } from '../a
 import { TITLE_PROPERTY_ID, type ApiProperty } from '../api/property-values.ts'
 import type { V1Reply } from '../api/v1.ts'
 import { parseApiId } from '../api/v1-protocol.ts'
+import { PageError } from '../block/page.ts'
+import { normalizeSkillDescription, setPageSkill, SKILL_DESCRIPTION_MAX } from '../block/page-skill.ts'
 import { openDataSource } from '../database/row.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import type { EditorBlock } from '../editor/document.ts'
@@ -48,6 +50,8 @@ const POLICY_TEXT =
 const READ_ONLY_TEXT =
   "You can read this page but not change it (your access is view-only). Ask someone with edit access to make the change, or to share it with you with edit rights."
 const LOCKED_TEXT = 'This page is locked. Ask a person to unlock it in the app.'
+const SKILL_FORBIDDEN_TEXT =
+  "You can't change the skill setting of this page: it needs edit access, and guests can't create or edit skills (a skill is a saved prompt). Ask a workspace member with edit access."
 const CONFLICT_TEXT = 'The page was edited at the same moment. Fetch it again and retry.'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -80,7 +84,45 @@ export function markdownToBlocks(markdown: string): { readonly ok: true; readonl
   return { ok: true, blocks }
 }
 
-type PageArg = { readonly title: string | undefined; readonly content: string | undefined; readonly properties: unknown }
+type PageArg = {
+  readonly title: string | undefined
+  readonly content: string | undefined
+  readonly properties: unknown
+  /** 스킬로 만든다(SK-1) · 설명(저장할 모양 — 비면 null). */
+  readonly skill: { readonly description: string | null } | null
+}
+
+/** 스킬 인자 둘의 모양 검사 — `is_skill` 이 true 일 때만 설명을 받는다. 설명은 저장할 모양으로(공백 접기 · 300자). */
+function parseSkillArgs(
+  at: string,
+  isSkill: unknown,
+  description: unknown,
+): { readonly ok: true; readonly skill: { readonly description: string | null } | null } | { readonly ok: false; readonly message: string } {
+  if (isSkill !== undefined && typeof isSkill !== 'boolean') return { ok: false, message: `Invalid arguments: ${at}.is_skill must be true or false.` }
+  if (description !== undefined && typeof description !== 'string') return { ok: false, message: `Invalid arguments: ${at}.skill_description must be a string.` }
+  if (description !== undefined && isSkill !== true) return { ok: false, message: `Invalid arguments: ${at}.skill_description needs "is_skill": true.` }
+  if (isSkill !== true) return { ok: true, skill: null }
+  const normalized = description === undefined ? null : normalizeSkillDescription(description as string)
+  if (normalized === undefined) return { ok: false, message: `Invalid arguments: ${at}.skill_description is too long (at most ${SKILL_DESCRIPTION_MAX} characters). Shorten it.` }
+  return { ok: true, skill: { description: normalized } }
+}
+
+/** 스킬 표시 명령의 실패 → 모델이 읽는 한 문장(영어). */
+function skillErrorText(e: unknown): { readonly text: string; readonly status: McpCallStatus } | null {
+  if (!(e instanceof PageError)) return null
+  switch (e.code) {
+    case 'forbidden':
+      return { text: SKILL_FORBIDDEN_TEXT, status: 'denied' }
+    case 'locked':
+      return { text: LOCKED_TEXT, status: 'denied' }
+    case 'not_found':
+      return { text: NOT_FOUND, status: 'denied' }
+    case 'invalid_skill':
+      return { text: `Invalid skill setting: ${e.message}`, status: 'error' }
+    default:
+      return null
+  }
+}
 type ParentArg = { readonly kind: 'page_id' | 'data_source_id'; readonly id: string }
 
 export function parseCreatePagesArgs(args: unknown): { readonly ok: true; readonly parent: ParentArg; readonly pages: readonly PageArg[] } | { readonly ok: false; readonly message: string } {
@@ -100,9 +142,11 @@ export function parseCreatePagesArgs(args: unknown): { readonly ok: true; readon
     if (!isObject(raw)) return { ok: false, message: `Invalid arguments: pages[${i}] must be an object like {"title": "…", "content": "…"}.` }
     if (raw.title !== undefined && typeof raw.title !== 'string') return { ok: false, message: `Invalid arguments: pages[${i}].title must be a string.` }
     if (raw.content !== undefined && typeof raw.content !== 'string') return { ok: false, message: `Invalid arguments: pages[${i}].content must be a Markdown string.` }
-    const extra = Object.keys(raw).find((k) => !['title', 'content', 'properties'].includes(k))
-    if (extra !== undefined) return { ok: false, message: `Invalid arguments: pages[${i}].${extra} is not a field. Use title, content (Markdown) and properties.` }
-    pages.push({ title: raw.title as string | undefined, content: raw.content as string | undefined, properties: raw.properties })
+    const extra = Object.keys(raw).find((k) => !['title', 'content', 'properties', 'is_skill', 'skill_description'].includes(k))
+    if (extra !== undefined) return { ok: false, message: `Invalid arguments: pages[${i}].${extra} is not a field. Use title, content (Markdown), properties, is_skill and skill_description.` }
+    const skill = parseSkillArgs(`pages[${i}]`, raw.is_skill, raw.skill_description)
+    if (!skill.ok) return skill
+    pages.push({ title: raw.title as string | undefined, content: raw.content as string | undefined, properties: raw.properties, skill: skill.skill })
   }
   return { ok: true, parent: { kind: kinds[0], id }, pages }
 }
@@ -118,11 +162,19 @@ export type UpdateOp = { readonly op: 'append'; readonly markdown: string } | { 
 export function parseUpdatePageArgs(
   args: unknown,
 ):
-  | { readonly ok: true; readonly pageId: string; readonly title: string | undefined; readonly properties: unknown; readonly content: readonly UpdateOp[] }
+  | {
+      readonly ok: true
+      readonly pageId: string
+      readonly title: string | undefined
+      readonly properties: unknown
+      readonly content: readonly UpdateOp[]
+      /** 스킬 표시(SK-1) — 없으면 건드리지 않는다. `description` 은 undefined = 그대로 · null = 지움 · 글 = 고침(저장할 모양). */
+      readonly skill: { readonly isSkill: boolean | undefined; readonly description: string | null | undefined } | null
+    }
   | { readonly ok: false; readonly message: string } {
   if (!isObject(args)) return { ok: false, message: 'Invalid arguments: expected {"page_id": "<uuid>", "title"?, "properties"?, "content"?: [ops]}.' }
-  const extra = Object.keys(args).find((k) => !['page_id', 'title', 'properties', 'content'].includes(k))
-  if (extra !== undefined) return { ok: false, message: `Invalid arguments: "${extra}" is not a field. Use page_id, title, properties and content.` }
+  const extra = Object.keys(args).find((k) => !['page_id', 'title', 'properties', 'content', 'is_skill', 'skill_description'].includes(k))
+  if (extra !== undefined) return { ok: false, message: `Invalid arguments: "${extra}" is not a field. Use page_id, title, properties, content, is_skill and skill_description.` }
   if (typeof args.page_id !== 'string') return { ok: false, message: 'Invalid arguments: "page_id" must be a page UUID or an app URL (use search to find it).' }
   const target = fetchTargetOf(args.page_id)
   if (target.kind !== 'id') return { ok: false, message: 'Invalid arguments: "page_id" must be a page UUID or an app URL (use search to find it).' }
@@ -151,10 +203,28 @@ export function parseUpdatePageArgs(
       }
     }
   }
-  if (args.title === undefined && args.properties === undefined && content.length === 0) {
-    return { ok: false, message: 'Nothing to update: pass "title", "properties" and/or "content".' }
+  if (args.is_skill !== undefined && typeof args.is_skill !== 'boolean') return { ok: false, message: 'Invalid arguments: "is_skill" must be true or false.' }
+  if (args.skill_description !== undefined && args.skill_description !== null && typeof args.skill_description !== 'string') {
+    return { ok: false, message: 'Invalid arguments: "skill_description" must be a string (or null to clear it).' }
   }
-  return { ok: true, pageId: target.id, title: args.title, properties: args.properties, content }
+  if (args.is_skill === false && typeof args.skill_description === 'string') {
+    return { ok: false, message: 'Invalid arguments: "skill_description" can\'t be set while turning "is_skill" off.' }
+  }
+  let skill: { isSkill: boolean | undefined; description: string | null | undefined } | null = null
+  if (args.is_skill !== undefined || args.skill_description !== undefined) {
+    let description: string | null | undefined
+    if (typeof args.skill_description === 'string') {
+      description = normalizeSkillDescription(args.skill_description)
+      if (description === undefined) return { ok: false, message: `Invalid arguments: "skill_description" is too long (at most ${SKILL_DESCRIPTION_MAX} characters). Shorten it.` }
+    } else if (args.skill_description === null) {
+      description = null
+    }
+    skill = { isSkill: args.is_skill as boolean | undefined, description }
+  }
+  if (args.title === undefined && args.properties === undefined && content.length === 0 && skill === null) {
+    return { ok: false, message: 'Nothing to update: pass "title", "properties", "content", "is_skill" and/or "skill_description".' }
+  }
+  return { ok: true, pageId: target.id, title: args.title, properties: args.properties, content, skill }
 }
 
 export function parseCreateCommentArgs(args: unknown): { readonly ok: true; readonly pageId: string; readonly text: string } | { readonly ok: false; readonly message: string } {
@@ -190,6 +260,9 @@ export async function runCreatePages(ctx: SessionContext, args: unknown, request
   if (!parsed.ok) return fail(parsed.message)
   if (!(await exportPolicyAllows(ctx))) return fail(POLICY_TEXT, 'denied')
 
+  // 게스트는 스킬을 만들 수 없다(저장된 프롬프트 — 편집 권한이 곧 지시문 주입 권한) — 아무것도 만들기 전에 거절한다
+  if (ctx.role === 'guest' && parsed.pages.some((p) => p.skill !== null)) return fail(`${SKILL_FORBIDDEN_TEXT} Nothing was created.`, 'denied')
+
   // 스키마 — 데이터 소스면 거기 만들 수 있어야 한다(없는 것 · 볼 수 없는 것 = 같은 글 · 볼 수만 있으면 읽기 전용 글)
   let read: SchemaRead = { schema: TITLE_ONLY, options: new Map() }
   if (parsed.parent.kind === 'data_source_id') {
@@ -204,7 +277,7 @@ export async function runCreatePages(ctx: SessionContext, args: unknown, request
   }
 
   // 전부 먼저 옮겨 본다 — 틀린 값이 하나라도 있으면 아무것도 만들지 않는다
-  const bodies: { readonly body: Record<string, unknown>; readonly blocks: EditorBlock[] }[] = []
+  const bodies: { readonly body: Record<string, unknown>; readonly blocks: EditorBlock[]; readonly skill: PageArg['skill'] }[] = []
   for (const [i, page] of parsed.pages.entries()) {
     const flat = flatToApiProperties(read.schema, read.options, page.properties, page.title)
     if (!flat.ok) return fail(`pages[${i}]: ${flat.message} Nothing was created.`)
@@ -214,11 +287,11 @@ export async function runCreatePages(ctx: SessionContext, args: unknown, request
       if (!md.ok) return fail(`pages[${i}]: ${md.message} Nothing was created.`)
       blocks = md.blocks
     }
-    bodies.push({ body: { parent: { type: parsed.parent.kind, [parsed.parent.kind]: parsed.parent.id }, properties: flat.properties }, blocks })
+    bodies.push({ body: { parent: { type: parsed.parent.kind, [parsed.parent.kind]: parsed.parent.id }, properties: flat.properties }, blocks, skill: page.skill })
   }
 
   // 차례로 만든다 — 앱의 쓰기 길 그대로(페이지마다 한 명령). 중간에 막히면 거기서 멈추고 만든 것을 알려 준다
-  const made: { readonly title: string; readonly id: string; readonly url: string }[] = []
+  const made: { readonly title: string; readonly id: string; readonly url: string; readonly skill: boolean }[] = []
   for (const [i, { body, blocks }] of bodies.entries()) {
     const reply = await createApiPageWith({ ctx, request, body }, blocks.length === 0 ? null : { blocks, uploads: [], syncedRefs: [] })
     if (!reply.ok) {
@@ -227,9 +300,27 @@ export async function runCreatePages(ctx: SessionContext, args: unknown, request
       return { ...failed, text: `pages[${i}] failed: ${failed.text}\n${done}`, targetId: made[0]?.id ?? null }
     }
     const json = reply.json as Record<string, unknown>
-    made.push({ title: titleOfApiPage(json), id: String(json.id), url: typeof json.url === 'string' ? json.url : '' })
+    const entry = { title: titleOfApiPage(json), id: String(json.id), url: typeof json.url === 'string' ? json.url : '' }
+    // 스킬 표시 — 페이지를 만든 뒤 같은 서버 명령으로(권한 · 잠금 · 활동 기록이 한 길). 막히면 거기서 멈추고 만든 것을 알려 준다
+    const skill = bodies[i]?.skill ?? null
+    if (skill !== null) {
+      try {
+        await setPageSkill(ctx, entry.id, { isSkill: true, description: skill.description })
+      } catch (e) {
+        const failed = skillErrorText(e)
+        if (failed === null) throw e
+        const done = [...made, { ...entry, skill: false }]
+        return {
+          text: `pages[${i}] was created but could not be marked as a skill: ${failed.text}\nCreated ${done.length} of ${bodies.length} pages before stopping:\n${done.map((m) => pageLine(m.title, m.id, m.url)).join('\n')}`,
+          isError: true,
+          status: failed.status,
+          targetId: made[0]?.id ?? entry.id,
+        }
+      }
+    }
+    made.push({ ...entry, skill: skill !== null })
   }
-  const lines = [`Created ${made.length} page${made.length === 1 ? '' : 's'}${parsed.parent.kind === 'data_source_id' ? ' (database rows)' : ''}:`, ...made.map((m) => pageLine(m.title, m.id, m.url)), '', 'Use fetch with an id to read one back.']
+  const lines = [`Created ${made.length} page${made.length === 1 ? '' : 's'}${parsed.parent.kind === 'data_source_id' ? ' (database rows)' : ''}:`, ...made.map((m) => `${pageLine(m.title, m.id, m.url)}${m.skill ? ' — skill' : ''}`), '', 'Use fetch with an id to read one back.']
   return { text: `${lines.join('\n')}\n`, isError: false, status: 'ok', targetId: made[0]?.id ?? null }
 }
 
@@ -249,6 +340,8 @@ export async function runUpdatePage(ctx: SessionContext, args: unknown, request:
     return { schema, options: page.row === null ? new Map() : await readApiOptions(tx, schema) } satisfies SchemaRead
   })
   if (head === null) return fail(NOT_FOUND, 'denied')
+  // 게스트는 스킬 표시를 바꿀 수 없다 — 다른 것도 바꾸기 전에 거절한다(일부만 적용되지 않게)
+  if (parsed.skill !== null && ctx.role === 'guest') return fail(`${SKILL_FORBIDDEN_TEXT} Nothing was changed.`, 'denied', pageId)
 
   // 쓰기 전에 모두 옮겨 본다 — 어느 한 군데라도 틀리면 아무것도 바뀌지 않는다
   let properties: Record<string, unknown> | null = null
@@ -290,6 +383,24 @@ export async function runUpdatePage(ctx: SessionContext, args: unknown, request:
     }
   }
 
+  // 스킬 표시 — 같은 서버 명령(권한 · 잠금 · 활동 기록). 다른 변경을 이미 적용했으면 그렇다고 알린다
+  let skillNote: string | null = null
+  if (parsed.skill !== null) {
+    const applied = ops.length > 0 || properties !== null
+    try {
+      const set = await setPageSkill(ctx, pageId, {
+        ...(parsed.skill.isSkill === undefined ? {} : { isSkill: parsed.skill.isSkill }),
+        ...(parsed.skill.description === undefined ? {} : { description: parsed.skill.description }),
+      })
+      skillNote = set.isSkill ? 'skill (on)' : 'skill (off)'
+      if (!set.changed) skillNote = 'skill (already that way)'
+    } catch (e) {
+      const failed = skillErrorText(e)
+      if (failed === null) throw e
+      return { text: `${failed.text}${applied ? ' The other changes were already applied; fetch the page to see its current state.' : ' Nothing was changed.'}`, isError: true, status: failed.status, targetId: pageId }
+    }
+  }
+
   const page = await readApiPage(ctx, pageId, apiLinks(ctx, request))
   const title = page === null ? 'Untitled' : titleOfApiPage(page)
   const url = page !== null && typeof page.url === 'string' ? page.url : ''
@@ -300,6 +411,7 @@ export async function runUpdatePage(ctx: SessionContext, args: unknown, request:
   }
   if (ops.some((o) => o.op === 'replace_text')) changes.push(`replaced ${replaced} occurrence${replaced === 1 ? '' : 's'} of text`)
   if (ops.some((o) => o.op === 'append')) changes.push(`appended ${appended} block${appended === 1 ? '' : 's'}`)
+  if (skillNote !== null) changes.push(skillNote)
   const text = [`Updated page:`, pageLine(title, pageId, url), `Changed: ${changes.join('; ')}.`, '', 'Use fetch to read the page again.']
   return { text: `${text.join('\n')}\n`, isError: false, status: 'ok', targetId: pageId }
 }
@@ -349,6 +461,8 @@ export const MCP_WRITE_TOOLS = [
               title: { type: 'string', description: 'Page title.' },
               content: { type: 'string', description: 'Page body as Markdown (CommonMark + GFM).' },
               properties: { type: 'object', description: 'Database row values by property name, like {"Status": "Done", "Due": "2026-12-25"}. Only for data_source_id parents.' },
+              is_skill: { type: 'boolean', description: 'Mark the new page as a skill: a page of instructions for a repeatable workflow, found with search-skills. Not available to guests.' },
+              skill_description: { type: 'string', description: `One-line description of when to use the skill (at most ${SKILL_DESCRIPTION_MAX} characters). Needs is_skill: true.` },
             },
             additionalProperties: false,
           },
@@ -370,6 +484,8 @@ export const MCP_WRITE_TOOLS = [
         page_id: { type: 'string', description: 'Page UUID or app URL.' },
         title: { type: 'string', description: 'New title.' },
         properties: { type: 'object', description: 'Database row values by property name, like {"Status": "Done"}.' },
+        is_skill: { type: 'boolean', description: 'true makes this page a skill (instructions for a repeatable workflow, found with search-skills); false turns it back into a normal page. Needs edit access; not available to guests.' },
+        skill_description: { type: ['string', 'null'], description: `One-line description of when to use the skill (at most ${SKILL_DESCRIPTION_MAX} characters); null clears it. For skill pages only.` },
         content: {
           type: 'array',
           description: 'Operations applied in order.',

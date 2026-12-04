@@ -243,10 +243,10 @@ describe('② MCP', () => {
   test('★ tools/list — 읽기 전용 토큰은 읽는 도구만 보인다 · 전부는 여섯 · 넣기만 있으면 create-pages · update-page', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { me } = await team('MCP 목록')
-    assert.deepEqual(await tools(await tokenFor(me, READ_ONLY_CAPABILITIES)), ['search', 'fetch', 'query-data-source'])
-    assert.deepEqual(await tools(await tokenFor(me)), ['search', 'fetch', 'query-data-source', 'create-pages', 'update-page', 'create-comment'])
+    assert.deepEqual(await tools(await tokenFor(me, READ_ONLY_CAPABILITIES)), ['search', 'fetch', 'search-skills', 'query-data-source'])
+    assert.deepEqual(await tools(await tokenFor(me)), ['search', 'fetch', 'search-skills', 'query-data-source', 'create-pages', 'update-page', 'create-comment'])
     assert.deepEqual(await tools(await tokenFor(me, ['insert_content'])), ['create-pages', 'update-page'])
-    assert.deepEqual(await tools(await tokenFor(me, ['read_content', 'insert_comments'])), ['search', 'fetch', 'query-data-source', 'create-comment'])
+    assert.deepEqual(await tools(await tokenFor(me, ['read_content', 'insert_comments'])), ['search', 'fetch', 'search-skills', 'query-data-source', 'create-comment'])
   })
 
   test('★ 불러도 isError — 고칠 수 있는 글 · 기록은 denied · 아무것도 쓰이지 않는다 · 읽기는 그대로', async (t) => {

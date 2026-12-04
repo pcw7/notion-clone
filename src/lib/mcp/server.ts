@@ -41,13 +41,14 @@ import {
   type RpcId,
 } from './protocol.ts'
 import { MCP_QUERY_TOOLS, runQueryDataSource } from './query-tool.ts'
+import { MCP_SKILL_TOOLS, runSearchSkills } from './skill-tool.ts'
 import { capabilityAllows, type TokenCapability } from '../api/token-capabilities.ts'
 import { deniedText, fixedToolCapability, toolVisible, updatePageCapabilities } from './tool-capabilities.ts'
 import { MCP_TOOLS as READ_TOOLS, parseFetchArgs, runFetch, runSearch, type ToolOutcome } from './tools.ts'
 import { MCP_WRITE_TOOLS, parseUpdatePageArgs, runCreateComment, runCreatePages, runUpdatePage } from './write-tools.ts'
 
 /** 도구 목록 — 읽기 둘 · 질의 하나 다음 쓰기 셋(결정적인 순서). */
-export const MCP_TOOLS = [...READ_TOOLS, ...MCP_QUERY_TOOLS, ...MCP_WRITE_TOOLS] as const
+export const MCP_TOOLS = [...READ_TOOLS, ...MCP_SKILL_TOOLS, ...MCP_QUERY_TOOLS, ...MCP_WRITE_TOOLS] as const
 const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(MCP_WRITE_TOOLS.map((t) => t.name))
 
 export const MCP_RATE_NAMESPACE = 'mcp'
@@ -93,7 +94,8 @@ async function runTool(
   args: unknown,
   options: McpOptions,
 ): Promise<ToolOutcome> {
-  if (name === 'search') {
+  if (name === 'search' || name === 'search-skills') {
+    // 스킬 찾기도 검색이다 — 같은 분당 상한을 나눠 쓴다
     const limit = await consumeTokenRate(ctx, MCP_SEARCH_RATE_NAMESPACE, options.searchRate ?? MCP_SEARCH_RATE_RULE)
     if (!limit.allowed) {
       return {
@@ -103,7 +105,7 @@ async function runTool(
         targetId: null,
       }
     }
-    return runSearch(ctx, args)
+    return name === 'search' ? runSearch(ctx, args) : runSearchSkills(ctx, args, request)
   }
   if (name === 'query-data-source') return runQueryDataSource(ctx, args, request)
   // 쓰기 — 공개 API 의 쓰기 길 그대로(`write-tools.ts`)

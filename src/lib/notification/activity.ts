@@ -47,6 +47,8 @@ export const ACTIVITY_TYPES = [
   'verification.expired',
   // 반복 템플릿이 멈췄다(RP-3 · 0176) — payload 는 템플릿 id · 까닭 코드.
   'template_repeat.paused',
+  // 페이지를 스킬로 만들었다 · 풀었다 · 설명을 고쳤다(SK-1 · 0179) — payload 는 `change`('enabled' | 'disabled' | 'described') 코드 하나.
+  'page.skill_changed',
 ] as const
 export type ActivityType = (typeof ACTIVITY_TYPES)[number]
 
