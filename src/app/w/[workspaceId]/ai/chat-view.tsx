@@ -77,6 +77,7 @@ import {
   CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
   CHAT_SEARCH_LIMIT,
+  CHAT_SKILL_TRUNCATED_NOTE,
   chatFilePageLabel,
   chatImageUrl,
   chatScopeBadge,
@@ -104,6 +105,7 @@ import { DraftFileChips, FilePassage, MessageFileChips, type DraftFile, type Fil
 import { PageFilePicker, type PickedPageFile } from './page-file-picker'
 import { PagePicker, type PickedPage } from './page-picker'
 import { ScopePicker } from './scope-picker'
+import { SkillPicker, type PickedSkill } from './skill-picker'
 
 const BUTTON = 'rounded px-2 py-1 text-sm hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800'
 const PRIMARY = 'rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-40'
@@ -195,6 +197,9 @@ export function ChatView({
   /** `@` 페이지(QA-1) — 다음 턴에 함께 보낸다(보낸 뒤 비운다). */
   const [mentions, setMentions] = useState<PickedPage[]>([])
   const [mentionPicking, setMentionPicking] = useState(false)
+  /** 고른 스킬(SK-3) — 이 질문에만 쓴다(하나 · 보낸 뒤 비운다 — 다음 질문에 쓰려면 다시 고른다). `@` 는 글 · 이것은 지시. */
+  const [skill, setSkill] = useState<PickedSkill | null>(null)
+  const [skillPicking, setSkillPicking] = useState(false)
   // 검색 창에서 온 글 — AI 를 쓸 수 없으면 입력창에만 남긴다(묻지 않는다)
   const [input, setInput] = useState(() => (initialQuestion !== null && entry.state !== 'ready' ? initialQuestion : ''))
   const [streaming, setStreaming] = useState(false)
@@ -312,6 +317,7 @@ export function ChatView({
     const userId = `pending-user-${stamp}`
     const answerId = `pending-ai-${stamp}`
     const turnMentions = mentions
+    const turnSkill = skill
     // 붙인 파일(FI-1) — 붙은 것만 보낸다(읽지 못한 칩은 보내지 않는다 · 보내면 칩을 비운다)
     const turnDrafts = drafts
     const turnFiles = drafts.flatMap((d) => (d.state === 'ready' ? [d.attachment] : []))
@@ -324,12 +330,15 @@ export function ChatView({
         status: null,
         sources: [],
         mentions: turnMentions.map((p) => ({ pageId: p.id, title: p.title, viewable: true })),
+        ...(turnSkill === null ? {} : { skill: { pageId: turnSkill.id, title: turnSkill.title, viewable: true } }),
         attachments: turnFiles,
       },
       { id: answerId, role: 'assistant', content: '', status: null, sources: [], feedback: null },
     ])
     setInput('')
     setMentions([])
+    setSkill(null)
+    setSkillPicking(false)
     setDrafts([])
     setMentionPicking(false)
     setStreaming(true)
@@ -341,6 +350,7 @@ export function ChatView({
     const turnModel = model
     const withMentions = {
       ...(turnMentions.length === 0 ? {} : { mentions: turnMentions.map((p) => p.id) }),
+      ...(turnSkill === null ? {} : { skill: turnSkill.id }),
       ...(fromSearch ? { fromSearch: true } : {}),
       ...(turnFiles.length === 0 ? {} : { attachments: turnFiles.map((f) => f.id) }),
     }
@@ -383,6 +393,8 @@ export function ChatView({
             ...list.filter((s) => s.id !== o.sessionId),
           ])
           setMessages((m) => m.map((x) => (x.id === answerId ? { ...x, model: o.model } : x)))
+          // 고른 스킬이 길어 앞부분만 썼다(SK-3) — 그 질문의 스킬 칩이 말한다
+          if (o.skillTruncated === true) setMessages((m) => m.map((x) => (x.id === userId && x.skill !== undefined ? { ...x, skill: { ...x.skill, truncated: true } } : x)))
           syncUrl(o.sessionId)
         },
         onDelta: (t) => setMessages((m) => m.map((x) => (x.id === answerId ? { ...x, content: x.content + t } : x))),
@@ -404,6 +416,7 @@ export function ChatView({
       setMessages((m) => m.filter((x) => x.id !== userId && x.id !== answerId))
       setInput(text)
       setMentions(turnMentions)
+      setSkill(turnSkill)
       setDrafts(turnDrafts)
       if (outcome.kind === 'failed') setFailure(outcome.failure)
       return
@@ -906,6 +919,24 @@ export function ChatView({
                         )}
                       </div>
                     )}
+                    {m.skill !== undefined && (
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {m.skill.viewable ? (
+                          <Link href={`/w/${workspaceId}/${m.skill.pageId}`} data-testid="ai-chat-message-skill" data-page-id={m.skill.pageId} className={`${CHIP} border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-800 dark:text-violet-300 dark:hover:bg-violet-950`}>
+                            사용한 스킬: {m.skill.title?.trim() || '제목 없음'}
+                          </Link>
+                        ) : (
+                          <span data-testid="ai-chat-message-skill-gone" className={`${CHIP} border-dashed border-neutral-300 text-neutral-400 dark:border-neutral-700`}>
+                            사용한 스킬: 볼 수 없는 스킬
+                          </span>
+                        )}
+                        {m.skill.truncated === true && (
+                          <span data-testid="ai-chat-message-skill-truncated" className="text-xs text-amber-700 dark:text-amber-400">
+                            {CHAT_SKILL_TRUNCATED_NOTE}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {(m.attachments?.length ?? 0) > 0 && <MessageFileChips workspaceId={workspaceId} files={m.attachments!} />}
                   </li>
                 )
@@ -1191,10 +1222,26 @@ export function ChatView({
                 className="rounded px-2 py-0.5 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
                 onClick={() => {
                   setPicking(false)
+                  setSkillPicking(false)
                   setMentionPicking((p) => !p)
                 }}
               >
                 @ 페이지
+              </button>
+              <button
+                type="button"
+                data-testid="ai-chat-skill-add"
+                aria-expanded={skillPicking}
+                disabled={streaming || !ready}
+                title="이번 질문에 스킬(반복 작업의 지시문 페이지)을 씁니다 — 하나만 · 이 질문에만"
+                className={`rounded px-2 py-0.5 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800 ${skillPicking || skill !== null ? 'bg-neutral-200 dark:bg-neutral-700' : ''}`}
+                onClick={() => {
+                  setPicking(false)
+                  setMentionPicking(false)
+                  setSkillPicking((p) => !p)
+                }}
+              >
+                스킬
               </button>
               <span className="relative">
                 <button
@@ -1299,6 +1346,37 @@ export function ChatView({
             )}
             {mentionPicking && (
               <PagePicker workspaceId={workspaceId} testId="ai-chat-mention-picker" onPick={addMention} onCancel={() => setMentionPicking(false)} />
+            )}
+            {skillPicking && (
+              <SkillPicker
+                workspaceId={workspaceId}
+                onPick={(s) => {
+                  setSkill(s)
+                  setSkillPicking(false)
+                  inputRef.current?.focus()
+                }}
+                onCancel={() => {
+                  setSkillPicking(false)
+                  inputRef.current?.focus()
+                }}
+              />
+            )}
+            {skill !== null && (
+              <div data-testid="ai-chat-skill-chips" className="flex flex-wrap items-center gap-1">
+                <span data-testid="ai-chat-skill" data-page-id={skill.id} className={`${CHIP} inline-flex items-center gap-1 border-violet-300 text-violet-700 dark:border-violet-700 dark:text-violet-300`}>
+                  <span className="truncate">스킬: {skill.title.trim() || '제목 없음'}</span>
+                  <button
+                    type="button"
+                    data-testid="ai-chat-skill-remove"
+                    aria-label={`스킬 ${skill.title.trim() || '제목 없음'} 빼기`}
+                    disabled={streaming}
+                    className="shrink-0 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                    onClick={() => setSkill(null)}
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
             )}
             {pageFilePicking && (
               <PageFilePicker

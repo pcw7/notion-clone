@@ -189,10 +189,11 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
         sources: unknown
         model: string | null
         mentions: string[]
+        skill_id: string | null
         feedback: ChatFeedback | null
       }>(
         // 답을 쓴 모델은 원장의 것(AI-7 — 턴마다 다를 수 있다)
-        `SELECT m.id, m.role, m.content, m.status, m.sources, u.model, m.mentions, m.feedback
+        `SELECT m.id, m.role, m.content, m.status, m.sources, u.model, m.mentions, m.skill_id, m.feedback
            FROM ai_chat_message m LEFT JOIN ai_usage u ON u.id = m.usage_id
           WHERE m.session_id = $1 ORDER BY m.seq DESC LIMIT $2`,
         [session.id, OPEN_MESSAGES_LIMIT],
@@ -202,8 +203,9 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
     const scope = scopeOf(session.scope)
     const scoped = chatScopeItems(scope)
     const mentioned = rows.flatMap((r) => r.mentions)
+    const skillIds = rows.flatMap((r) => (r.skill_id === null ? [] : [r.skill_id]))
     const sourcePages = sourcesOf.flat().flatMap((s) => (isFileSource(s) ? [] : [s.pageId]))
-    const viewable = await viewablePagesIn(tx, ctx, [...new Set([...sourcePages, ...mentioned, ...scoped.pageIds])])
+    const viewable = await viewablePagesIn(tx, ctx, [...new Set([...sourcePages, ...mentioned, ...skillIds, ...scoped.pageIds])])
     // 붙인 파일(FI-1) — 질문마다의 칩 · 파일 출처는 그 파일이 아직 있을 때만 누를 수 있다(지웠으면 "지운 파일") · 볼 수 없게 된 페이지의
     // 파일 · 바이트를 비운 그림은 그 까닭과 함께 누를 수 없다(FI-4)
     const files = await chatFilesByMessage(tx, ctx, session.id)
@@ -216,7 +218,7 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
       return state === 'unviewable' ? { title: '', viewable: false, gone: state } : { viewable: false, gone: state }
     }
     // 볼 수 있는 `@` 페이지 · 범위의 페이지의 제목(못 보는 것은 묻지 않는다 — 제목이 새지 않게)
-    const titled = [...new Set([...mentioned, ...scoped.pageIds])].filter((id) => viewable.has(id))
+    const titled = [...new Set([...mentioned, ...skillIds, ...scoped.pageIds])].filter((id) => viewable.has(id))
     const titles = new Map(
       titled.length === 0
         ? []
@@ -247,6 +249,8 @@ export async function getChatSession(ctx: SessionContext, sessionId: string): Pr
         ? { model: r.model, feedback: r.feedback }
         : {
             mentions: r.mentions.map((pageId) => ({ pageId, title: titles.get(pageId) ?? null, viewable: viewable.has(pageId) })),
+            // 쓴 스킬(SK-3) — 지금 볼 수 있을 때만 제목(아니면 "볼 수 없는 스킬")
+            ...(r.skill_id === null ? {} : { skill: { pageId: r.skill_id, title: viewable.has(r.skill_id) ? (titles.get(r.skill_id) ?? null) : null, viewable: viewable.has(r.skill_id) } }),
             ...(files.has(r.id) ? { attachments: files.get(r.id)! } : {}),
           }),
     }))
@@ -433,6 +437,8 @@ export async function startChatTurn(
     readonly model: string | null
     readonly mentions?: readonly string[]
     readonly attachments?: readonly string[]
+    /** 이 질문에서 고른 스킬(SK-3) — 기록(`skill_id` · 곧 skill_invocation_log). 읽고 판정한 것은 부르는 쪽이 이미 했다. */
+    readonly skill?: string | null
   },
 ): Promise<{ readonly sessionId: string; readonly title: string; readonly created: boolean; readonly messageId: string } | null> {
   const items = chatScopeItems(input.scope)
@@ -459,11 +465,12 @@ export async function startChatTurn(
       title = row.title
     }
     const messageId = randomUUID()
-    await tx.query(`INSERT INTO ai_chat_message (id, session_id, role, content, mentions) VALUES ($1, $2, 'user', $3, $4::uuid[])`, [
+    await tx.query(`INSERT INTO ai_chat_message (id, session_id, role, content, mentions, skill_id) VALUES ($1, $2, 'user', $3, $4::uuid[], $5)`, [
       messageId,
       sessionId,
       input.question,
       [...(input.mentions ?? [])],
+      input.skill ?? null,
     ])
     await bindChatFiles(tx, ctx, sessionId, messageId, input.attachments ?? [])
     return { sessionId, title, created, messageId }

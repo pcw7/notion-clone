@@ -6442,6 +6442,16 @@ try {
     await rejectsBy('★ 질문에 피드백(답에만 · 0167)', `INSERT INTO ai_chat_message (id, session_id, role, content, feedback, feedback_at) VALUES ($1, $2, 'user', '질문', 'up', now())`,
       [randomUUID(), chatSession], 'ck_ai_chat_message_feedback_shape')
 
+    // 스킬의 기록(0181 · SK-3 · §3.10 [보강 SK-3] ⑦) — 질문에만 붙는다(답에 붙으면 거부) · FK 는 없다(없는 페이지 id 도 들어간다)
+    {
+      const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = 'ck_ai_chat_message_skill' AND conrelid = 'ai_chat_message'::regclass`)).rowCount
+      if (has === 1) ok('ck_ai_chat_message_skill 이 있다(0181)')
+      else fail('ck_ai_chat_message_skill 이 ai_chat_message 에 없다(0181)')
+      await client.query(`INSERT INTO ai_chat_message (id, session_id, role, content, skill_id) VALUES ($1, $2, 'user', '스킬로 정리해 줘', $3)`, [randomUUID(), chatSession, randomUUID()])
+      ok('★ 스킬을 고른 질문 정상(FK 없음 — 없는 페이지 id 도 기록 · 0181)')
+      await rejectsBy('★ 스킬이 답에 붙었다(0181)', `UPDATE ai_chat_message SET skill_id = $2 WHERE id = $1`, [qaAnswer, randomUUID()], 'ck_ai_chat_message_skill')
+    }
+
     // AI Q&A 빈 결과(0168 · QA-2 · §3.10 [보강 QA-0] [QA-2]) — 공급자를 부르지 않은 답: 상태 no_sources · 출처 · 토큰이 없고 알림 글이 있다
     {
       const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = 'ck_ai_chat_message_no_sources' AND conrelid = 'ai_chat_message'::regclass`)).rowCount
