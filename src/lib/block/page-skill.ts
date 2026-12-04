@@ -15,11 +15,12 @@
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { withTransaction, type Tx } from '../db/tx.ts'
+import { withReadTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { recordActivity } from '../notification/activity.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { isLocked } from '../permissions/lock.ts'
+import { maySetSkillsIn } from '../workspace/security-policy.ts'
 import { PageError } from './page.ts'
 
 export const SKILL_DESCRIPTION_MAX = 300
@@ -81,6 +82,12 @@ export async function setPageSkillIn(tx: Tx, ctx: SessionContext, pageId: string
   const state: SkillState = { isSkill: nextIsSkill, description: nextDescription }
   if (nextIsSkill === target.is_skill && nextDescription === target.skill_description) return { ...state, changed: false }
 
+  // "스킬을 만들 수 있는 사람"(SK-2 · 0180) — 켜기 · 설명 고치기는 설정을 본다. **끄기는 늘 된다**(안전한 쪽 · 설정을 바꿔도 이미 있는 스킬은 그대로라
+  // 멤버가 못 만든 스킬을 끌 수 있어야 한다). 앱 화면 · MCP(create-pages · update-page 의 is_skill)가 이 한 명령을 타므로 둘이 같다.
+  if (nextIsSkill && !(await maySetSkillsIn(tx, ctx))) {
+    throw new PageError('forbidden', '이 워크스페이스에서는 소유자 · 멤버 관리자만 스킬을 만들거나 설명을 고칠 수 있습니다.')
+  }
+
   await tx.query(
     `UPDATE block
         SET is_skill = $3,
@@ -94,4 +101,38 @@ export async function setPageSkillIn(tx: Tx, ctx: SessionContext, pageId: string
   const change = nextIsSkill === target.is_skill ? 'described' : nextIsSkill ? 'enabled' : 'disabled'
   await recordActivity(tx, ctx, { pageId, type: 'page.skill_changed', payload: { change } })
   return { ...state, changed: true }
+}
+
+/** 페이지 화면이 그리는 스킬의 모양 — 표시 · 설명 · 이 사람이 무엇을 할 수 있는가(SK-2). 판정은 `setPageSkillIn` 이 다시 한다. */
+export type SkillView = {
+  readonly isSkill: boolean
+  readonly description: string | null
+  /** 스킬 표시를 켜거나 설명을 고칠 수 있는가 — 편집 권한 · 게스트 아님 · 잠기지 않음 · 워크스페이스 설정(`skill_creators`). */
+  readonly canSet: boolean
+  /** 스킬 표시를 끌 수 있는가 — 설정과 무관하다(끄기는 안전한 쪽). */
+  readonly canUnset: boolean
+  /** 켜기가 막힌 까닭이 설정(관리자만)인가 — 화면이 사유를 보인다. */
+  readonly adminsOnly: boolean
+}
+
+/** 이 페이지의 스킬 표시와 이 사람이 할 수 있는 일. 볼 수 없거나 살아 있는 페이지가 아니면 null. */
+export async function readSkillView(ctx: SessionContext, pageId: string): Promise<SkillView | null> {
+  return withReadTransaction(async (tx) => {
+    const target = await tx.queryMaybe<{ is_skill: boolean; skill_description: string | null }>(
+      `SELECT is_skill, skill_description FROM live_block WHERE id = $1 AND workspace_id = $2 AND type = 'page'`,
+      [pageId, ctx.workspaceId],
+    )
+    if (target === null) return null
+    const caps = await effectiveCaps(tx, ctx, pageId)
+    if (!can(caps, 'view')) return null
+    const canEdit = can(caps, 'edit_content') && ctx.role !== 'guest' && !(await isLocked(tx, pageId))
+    const allowed = canEdit && (await maySetSkillsIn(tx, ctx))
+    return {
+      isSkill: target.is_skill,
+      description: target.skill_description,
+      canSet: allowed,
+      canUnset: canEdit,
+      adminsOnly: canEdit && !allowed,
+    }
+  })
 }

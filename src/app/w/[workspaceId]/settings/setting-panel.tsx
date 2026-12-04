@@ -23,6 +23,11 @@ import { planOverview } from '@/lib/billing/overview'
 import { collabServerUrl } from '@/lib/collab/collab-url'
 import { canCreateCustomEmoji, listCustomEmoji } from '@/lib/emoji/custom-emoji'
 import { readSiteDomain } from '@/lib/publish/site'
+import Link from '@/app/link'
+import { plainTitleOf } from '@/lib/block/page'
+import { formatEditStamp } from '@/lib/block/edit-info'
+import { listVisibleSkills } from '@/lib/block/skill-list'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import type { SessionContext } from '@/lib/auth/session-context'
 import type { SettingPanelId } from '@/lib/settings/panels'
 import { canManageGroups, listGroups } from '@/lib/workspace/group'
@@ -59,6 +64,9 @@ import {
 } from './panels-lazy'
 import { PLAN_REQUIRED } from './analytics-messages'
 import { PlanPanel } from './plan-panel'
+
+/** 설정의 스킬 목록에 한 번에 싣는 수 — 넘치면 더 최근 것부터 이만큼(MCP 의 search-skills 한도와 같은 읽기). */
+const SKILL_LIST_LIMIT = 100
 
 const HEADING = 'text-sm font-medium'
 const NOTE = 'mt-1 text-xs text-neutral-500'
@@ -112,6 +120,35 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
       // 커스텀 이모지(7c-2b) — 목록 · 올릴 수 있는가를 여기서 읽는다. 명령(올리기 · 바꾸기 · 지우기)은 라우트가 다시 판정한다.
       const [list, canCreate] = await Promise.all([listCustomEmoji(ctx), canCreateCustomEmoji(ctx)])
       return <EmojiPanel workspaceId={ctx.workspaceId} initial={list} canCreate={canCreate} />
+    }
+    case 'skills': {
+      // 스킬 목록(SK-2 · F-10-19) — **내가 볼 수 있는** 스킬만(MCP 의 search-skills 와 같은 읽기 · `block/skill-list.ts`). 서버 렌더 · 클라이언트 JS 없음
+      const [rows, timeZone] = await Promise.all([listVisibleSkills(ctx, [], SKILL_LIST_LIMIT), readViewerTimeZone()])
+      return (
+        <section className="mt-8" data-testid="skills-panel">
+          <h2 className={HEADING}>스킬</h2>
+          <p className={NOTE}>
+            스킬은 반복 작업의 지시문을 적은 페이지입니다. AI 에이전트(MCP)가 이름과 설명으로 찾고, 본문은 읽어서 따릅니다.
+          </p>
+          {rows.length === 0 ? (
+            <p data-testid="skills-empty" className="mt-3 text-sm text-neutral-500">
+              스킬은 반복 작업의 지시문을 적은 페이지입니다 · 페이지 <code>•••</code> → 스킬로 만들기
+            </p>
+          ) : (
+            <ul data-testid="skills-list" className="mt-3 flex flex-col divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
+              {rows.map((row) => (
+                <li key={row.id} data-testid="skills-row" className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-baseline sm:gap-4">
+                  <Link href={`/w/${ctx.workspaceId}/${row.id}`} className="min-w-0 break-words font-medium underline-offset-2 hover:underline sm:w-56 sm:flex-none">
+                    {plainTitleOf(row.properties).trim() || '제목 없음'}
+                  </Link>
+                  <span className="min-w-0 flex-1 break-words text-neutral-600 dark:text-neutral-300">{row.skill_description ?? '설명 없음'}</span>
+                  <span className="flex-none text-xs text-neutral-500">{formatEditStamp(row.last_edited_at, timeZone)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )
     }
     case 'accessibility':
       // 이 기기의 고대비 · 움직임 줄이기(10d-2) — 지금 값은 요청의 쿠키에서(계정의 설정 표가 아니다)

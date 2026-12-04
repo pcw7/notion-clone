@@ -97,6 +97,9 @@ export const SETTING_GROUPS = [
       { id: 'workspace.analytics', label: '분석' },
       // 감사 로그(6d-2 · F-11-12) — 소유자에게만(패널 하나로 선다 · 요금제는 패널이 말한다).
       { id: 'workspace.audit', label: '감사 로그' },
+      // 스킬(SK-2 · F-10-19) — 내가 볼 수 있는 스킬의 목록(패널) · "스킬을 만들 수 있는 사람"(소유자만 바꾼다). 게스트가 아닌 사람에게.
+      // 끝에 둔다 — 기존 절들의 이웃 관계(사이트 다음 AI · AI 다음 요금제)를 건드리지 않는다.
+      { id: 'workspace.skills', label: '스킬' },
     ],
   },
 ] as const satisfies readonly {
@@ -254,6 +257,25 @@ export const SETTINGS = [
       '멤버가 페이지에 게스트를 초대하거나 게스트와 공유할 수 있습니다. 끄면 소유자 · 멤버 관리자만 합니다. 이미 들어온 게스트의 접근은 ' +
       '그대로입니다.',
     control: { kind: 'toggle' },
+    viewers: OWNER,
+    editors: OWNER,
+  },
+  {
+    // 스킬을 만들 수 있는 사람(SK-2 · F-10-19) — 판정은 `block/page-skill.ts` 의 `setPageSkillIn` 이 읽는다(앱 화면 · MCP 가 같은 명령)
+    key: 'workspace.skill_creators',
+    scope: 'workspace',
+    section: 'workspace.skills',
+    label: '스킬을 만들 수 있는 사람',
+    description:
+      '스킬은 반복 작업의 지시문을 적은 페이지입니다. "관리자만"이면 소유자 · 멤버 관리자만 스킬로 만들거나 설명을 고칩니다(멤버는 스킬 표시를 ' +
+      '끌 수는 있습니다). 바꿔도 이미 있는 스킬은 그대로입니다.',
+    control: {
+      kind: 'choice',
+      options: [
+        { value: 'members', label: '모든 멤버' },
+        { value: 'admins', label: '관리자만' },
+      ],
+    },
     viewers: OWNER,
     editors: OWNER,
   },

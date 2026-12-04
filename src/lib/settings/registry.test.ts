@@ -79,7 +79,7 @@ describe('④ 내비', () => {
   test('★ 보이는 항목이 있는 절만 · 절이 있는 묶음만 — 항목이 없는 사람 절은 패널 없이는 서지 않는다', () => {
     assert.deepEqual(sectionsOf('owner'), [
       ['account', ['account.profile', 'account.preferences']],
-      ['workspace', ['workspace.general', 'workspace.security']],
+      ['workspace', ['workspace.general', 'workspace.security', 'workspace.skills']],
     ])
     // 멤버에게는 보안 절이 없다(정책은 소유자만 본다) — 일반 절은 읽기 전용으로 선다.
     assert.deepEqual(sectionsOf('member'), [
@@ -92,7 +92,7 @@ describe('④ 내비', () => {
   test('★ 패널이 선 절은 항목이 없어도 선다 — 선언의 순서로(8g-2)', () => {
     assert.deepEqual(sectionsOf('owner', ['workspace.people', 'workspace.general']), [
       ['account', ['account.profile', 'account.preferences']],
-      ['workspace', ['workspace.general', 'workspace.people', 'workspace.security']],
+      ['workspace', ['workspace.general', 'workspace.people', 'workspace.security', 'workspace.skills']],
     ])
     assert.deepEqual(sectionsOf('member', ['workspace.people']), [
       ['account', ['account.profile', 'account.preferences']],

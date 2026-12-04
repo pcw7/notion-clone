@@ -114,6 +114,26 @@ export async function writeMemberInviteGuestsPolicyIn(tx: Tx, workspaceId: strin
   )
 }
 
+/** 스킬을 세울 수 있는 사람의 범위(SK-2 · 0180) — 모든 멤버(기본) · 소유자와 멤버 관리자만. */
+export type SkillCreators = 'members' | 'admins'
+export const DEFAULT_SKILL_CREATORS: SkillCreators = 'members'
+export const isSkillCreators = (raw: unknown): raw is SkillCreators => raw === 'members' || raw === 'admins'
+
+/** 이 워크스페이스의 "스킬을 만들 수 있는 사람" — 행이 없으면 기본값(모든 멤버). */
+export async function readSkillCreatorsIn(tx: Tx, workspaceId: string): Promise<SkillCreators> {
+  const row = await tx.queryMaybe<{ skill_creators: string }>(`SELECT skill_creators FROM security_policy WHERE workspace_id = $1`, [workspaceId])
+  return row !== null && isSkillCreators(row.skill_creators) ? row.skill_creators : DEFAULT_SKILL_CREATORS
+}
+
+/** "스킬을 만들 수 있는 사람"을 바꾼다(SK-2) — 행이 없으면 만든다. 권한은 부르는 쪽(설정)이 이미 물었다. 이미 있는 스킬은 건드리지 않는다. */
+export async function writeSkillCreatorsIn(tx: Tx, workspaceId: string, value: SkillCreators): Promise<void> {
+  await tx.query(
+    `INSERT INTO security_policy (workspace_id, skill_creators) VALUES ($1, $2)
+     ON CONFLICT (workspace_id) DO UPDATE SET skill_creators = EXCLUDED.skill_creators`,
+    [workspaceId, value],
+  )
+}
+
 /** 소유자 · 멤버 관리자 — 정책이 막아도 하는 사람(6e-1 · 정본 [보강] 보안 정책 ①②). */
 const POLICY_EXEMPT: ReadonlySet<string> = new Set(['owner', 'membership_admin'])
 
@@ -124,6 +144,12 @@ const POLICY_EXEMPT: ReadonlySet<string> = new Set(['owner', 'membership_admin']
 export async function mayInviteGuestsIn(tx: Tx, ctx: Pick<SessionContext, 'workspaceId' | 'role'>): Promise<boolean> {
   if (POLICY_EXEMPT.has(ctx.role)) return true
   return (await readSecurityPolicyIn(tx, ctx.workspaceId)).allowMemberInviteGuests
+}
+
+/** 이 사람이 스킬을 세우거나 설명을 고칠 수 있는가(SK-2) — 소유자 · 멤버 관리자는 늘, 그 밖은 "모든 멤버"일 때만. 끄기는 이것을 묻지 않는다. */
+export async function maySetSkillsIn(tx: Tx, ctx: Pick<SessionContext, 'workspaceId' | 'role'>): Promise<boolean> {
+  if (POLICY_EXEMPT.has(ctx.role)) return true
+  return (await readSkillCreatorsIn(tx, ctx.workspaceId)) === 'members'
 }
 
 /** 그 역할의 사람이 지금 게스트를 들일 수 있는가 — 세션이 없는 길(대기 초대의 수락 — 초대한 사람의 지금 역할)이 묻는다. */
