@@ -34,6 +34,7 @@ import { inviteGuestToPage, promoteGuest, removeGuest } from '../workspace/guest
 import { revokeInvite } from '../workspace/invite.ts'
 import { changeMemberRole, leaveWorkspace, removeMember } from '../workspace/member.ts'
 import { canCreateApiToken, createApiToken, listApiTokens, revokeApiToken } from './api-token.ts'
+import { ALL_CAPABILITIES } from './token-capabilities.ts'
 import { API_TOKEN_MAX_LIVE, isApiTokenShape } from './token-format.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -182,7 +183,8 @@ describe('② 게이트', () => {
     assert.equal(ctx.userId, mate.userId)
     assert.equal(ctx.role, 'member')
     assert.equal(ctx.authMethod, 'api_token')
-    assert.deepEqual(ctx.apiToken, { tokenId: id })
+    // 능력(MC-4) — 기본은 전부(기존 토큰과 같은 동작)
+    assert.deepEqual(ctx.apiToken, { tokenId: id, capabilities: [...ALL_CAPABILITIES] })
     assert.equal(ctx.sessionId, id)
     assert.equal(ctx.delegation, undefined)
     assert.equal(isLoginSession(ctx), false)

@@ -18,6 +18,7 @@ const FAILURE: Readonly<Record<string, string>> = {
   token_inactive: '만료한 토큰입니다 — 새 토큰을 만들어 웹훅을 거세요.',
   invalid_url: '받는 주소가 올바르지 않습니다.',
   invalid_events: '받을 이벤트를 하나 이상 고르세요.',
+  events_not_allowed: '이 토큰의 능력으로는 받을 수 없는 이벤트가 있습니다 — 내용 이벤트는 "내용 읽기" · 댓글 이벤트는 "코멘트 읽기"가 있어야 합니다.',
   too_many: `토큰마다 웹훅은 ${WEBHOOK_LIMIT_PER_TOKEN}개까지입니다.`,
   workspace_limit: `이 워크스페이스의 웹훅은 ${WEBHOOK_LIMIT_PER_WORKSPACE}개까지입니다.`,
   webhooks_disabled: '소유자가 이 워크스페이스의 웹훅을 껐습니다.',
@@ -66,6 +67,7 @@ const SKIP: Readonly<Record<string, string>> = {
   entity_not_visible: '대상을 볼 수 없음',
   webhooks_disabled: '워크스페이스가 웹훅을 껐음',
   unseal_failed: '봉인을 풀지 못함',
+  capability_missing: '토큰에 이 이벤트를 받을 능력이 없음',
 }
 
 const two = (n: number) => String(n).padStart(2, '0')

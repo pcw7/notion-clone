@@ -16,6 +16,8 @@ import dynamic from 'next/dynamic'
 import { useState } from 'react'
 
 import type { ApiTokenSummary } from '@/lib/api/api-token'
+import { ALL_CAPABILITIES, capabilitySummary, type TokenCapability } from '@/lib/api/token-capabilities'
+import { CapabilityPicker } from './api-token-capability-picker'
 import {
   API_TOKEN_EXPIRY_OPTIONS,
   API_TOKEN_GUEST_NOTE,
@@ -57,6 +59,9 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
   const [tokens, setTokens] = useState<ApiTokenSummary[]>(initial)
   const [name, setName] = useState('')
   const [expiry, setExpiry] = useState(API_TOKEN_EXPIRY_OPTIONS[0]!.value)
+  // 능력(MC-4) — 새 토큰의 기본은 전부(지금 동작 · 노션 통합의 기본) · 만든 뒤에도 토큰 줄에서 고친다
+  const [capabilities, setCapabilities] = useState<TokenCapability[]>([...ALL_CAPABILITIES])
+  const [editing, setEditing] = useState<{ readonly id: string; readonly draft: TokenCapability[] } | null>(null)
   const [created, setCreated] = useState<{ readonly value: string; readonly name: string } | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [hooksOpen, setHooksOpen] = useState<string | null>(null)
@@ -78,7 +83,7 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
       const res = await fetch(base, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, expiresInDays: expiryValue(expiry) }),
+        body: JSON.stringify({ name, expiresInDays: expiryValue(expiry), capabilities }),
       })
       const body = (await res.json().catch(() => null)) as { token?: string; summary?: ApiTokenSummary; error?: string } | null
       if (!res.ok || typeof body?.token !== 'string' || body.summary === undefined) {
@@ -89,6 +94,31 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
       setTokens((list) => [summary, ...list])
       setCreated({ value: body.token, name: summary.name })
       setName('')
+    } catch {
+      say({ error: '연결에 실패했습니다.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveCapabilities = async (token: ApiTokenSummary, next: TokenCapability[]) => {
+    setBusy(true)
+    say({})
+    try {
+      const res = await fetch(`${base}/${token.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ capabilities: next }),
+      })
+      const body = (await res.json().catch(() => null)) as { summary?: ApiTokenSummary; error?: string } | null
+      if (!res.ok || body?.summary === undefined) {
+        say({ error: apiTokenFailureMessage(body?.error) })
+        return
+      }
+      const summary = body.summary
+      setTokens((list) => list.map((t) => (t.id === summary.id ? summary : t)))
+      setEditing(null)
+      say({ notice: `"${token.name}" 토큰의 능력을 "${capabilitySummary(summary.capabilities)}"(으)로 바꿨습니다.` })
     } catch {
       say({ error: '연결에 실패했습니다.' })
     } finally {
@@ -162,7 +192,10 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
               </option>
             ))}
           </select>
-          <button type="submit" data-testid="api-token-create" disabled={busy || name.trim() === ''} className={BUTTON}>
+          <div className="w-full">
+            <CapabilityPicker value={capabilities} onChange={setCapabilities} disabled={busy} idPrefix="new" />
+          </div>
+          <button type="submit" data-testid="api-token-create" disabled={busy || name.trim() === '' || capabilities.length === 0} className={BUTTON}>
             토큰 만들기
           </button>
         </form>
@@ -241,6 +274,25 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
                   <span className={`text-xs ${token.expired ? 'text-red-600' : 'text-neutral-500'}`}>
                     {token.expiresAt === null ? '만료 없음' : token.expired ? '만료됨' : <>만료 <DateText iso={token.expiresAt} /></>}
                   </span>
+                  <span
+                    data-testid="api-token-row-capabilities"
+                    className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs dark:bg-neutral-800"
+                    title="이 토큰이 할 수 있는 일 — 내 권한과 겹치는 만큼만 됩니다"
+                  >
+                    {capabilitySummary(token.capabilities)}
+                  </span>
+                  {canCreate && (
+                    <button
+                      type="button"
+                      data-testid="api-token-capabilities-edit"
+                      aria-expanded={editing?.id === token.id}
+                      disabled={busy}
+                      onClick={() => setEditing((e) => (e?.id === token.id ? null : { id: token.id, draft: [...token.capabilities] }))}
+                      className={BUTTON}
+                    >
+                      능력
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-testid="api-token-webhooks"
@@ -272,6 +324,25 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
                     폐기
                   </button>
                 </>
+              )}
+              {editing?.id === token.id && confirming !== token.id && (
+                <div data-testid="api-token-capabilities-editor" className="flex w-full flex-col gap-2 rounded border border-neutral-200 p-2 dark:border-neutral-800">
+                  <CapabilityPicker value={editing.draft} onChange={(draft) => setEditing({ id: token.id, draft })} disabled={busy} idPrefix={token.id} />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      data-testid="api-token-capabilities-save"
+                      disabled={busy || editing.draft.length === 0}
+                      onClick={() => void saveCapabilities(token, editing.draft)}
+                      className={BUTTON}
+                    >
+                      저장
+                    </button>
+                    <button type="button" data-testid="api-token-capabilities-cancel" disabled={busy} onClick={() => setEditing(null)} className={BUTTON}>
+                      취소
+                    </button>
+                  </div>
+                </div>
               )}
               {hooksOpen === token.id && confirming !== token.id && (
                 <ApiWebhookSection workspaceId={workspaceId} tokenId={token.id} tokenExpired={token.expired} />

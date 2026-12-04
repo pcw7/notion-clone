@@ -16,6 +16,7 @@ import {
   API_ENDPOINT_GROUPS,
   API_ENDPOINTS,
   API_UNSUPPORTED,
+  endpointCapability,
   UNSUPPORTED_FAMILIES,
   routeFileToPath,
   routeHandlers,
@@ -54,6 +55,46 @@ test('표의 줄은 겹치지 않고 · 주소마다 SDK 메서드 · 설명이 
     assert.ok(e.summary.trim() !== '' && e.sdk.trim() !== '', e.path)
   }
   assert.ok(API_ENDPOINT_GROUPS.every((g) => g.endpoints.length > 0))
+})
+
+test('★ 모든 주소가 능력을 하나 갖는다 — 읽기 전용 토큰으로 닿는 주소는 읽기 주소뿐이다(MC-4)', () => {
+  const READ_ONLY = ['read_content', 'read_comments', 'read_users', 'self']
+  const WRITES = ['update_content', 'insert_content', 'insert_comments']
+  const reachable = API_ENDPOINTS.filter((e) => READ_ONLY.includes(e.capability))
+  for (const e of API_ENDPOINTS) {
+    assert.ok([...READ_ONLY, ...WRITES, 'read_user_emails'].includes(e.capability), `${e.method} ${e.path}`)
+    // 읽기 능력의 주소는 GET 이거나 · 읽는 POST(질의 · 검색)뿐이다
+    if (READ_ONLY.includes(e.capability)) {
+      assert.ok(e.method === 'GET' || ['/v1/search', '/v1/data_sources/{data_source_id}/query'].includes(e.path), `읽기 능력인데 ${e.method} ${e.path}`)
+    }
+  }
+  // 쓰기 메서드(PATCH · DELETE)는 어느 것도 읽기 전용 토큰에 열리지 않는다
+  assert.deepEqual(reachable.filter((e) => e.method === 'PATCH' || e.method === 'DELETE'), [])
+  // 노션 문서의 표를 따른 대표 주소
+  const cap = (method: string, path: string) => API_ENDPOINTS.find((e) => e.method === method && e.path === path)?.capability
+  assert.equal(cap('POST', '/v1/pages'), 'insert_content')
+  assert.equal(cap('PATCH', '/v1/blocks/{block_id}/children'), 'insert_content')
+  assert.equal(cap('PATCH', '/v1/blocks/{block_id}'), 'update_content')
+  assert.equal(cap('DELETE', '/v1/blocks/{block_id}'), 'update_content')
+  assert.equal(cap('POST', '/v1/pages/{page_id}/move'), 'update_content')
+  assert.equal(cap('POST', '/v1/data_sources/{data_source_id}/query'), 'read_content')
+  assert.equal(cap('POST', '/v1/search'), 'read_content')
+  assert.equal(cap('GET', '/v1/comments'), 'read_comments')
+  assert.equal(cap('POST', '/v1/comments'), 'insert_comments')
+  assert.equal(cap('GET', '/v1/users'), 'read_users')
+  assert.equal(cap('GET', '/v1/users/me'), 'self')
+})
+
+test('요청의 주소 → 능력 — 경로 변수 · 끝의 / · 표에 없는 주소는 null(문이 닫는다)', () => {
+  const sample = '0b1f8a4f-7e1d-4f7e-9d65-0b0d6f3c8a12'
+  for (const e of API_ENDPOINTS) {
+    const path = e.path.replace(/\{[^}]+\}/g, sample)
+    assert.equal(endpointCapability(e.method, path), e.capability, `${e.method} ${path}`)
+    assert.equal(endpointCapability(e.method.toLowerCase(), `${path}/`), e.capability)
+  }
+  assert.equal(endpointCapability('DELETE', '/v1/pages'), null)
+  assert.equal(endpointCapability('GET', '/v1/nothing'), null)
+  assert.equal(endpointCapability('GET', '/v1/pages/a/b/c/d'), null)
 })
 
 test('라우트 파일의 자리 → 주소 — 경로 변수는 {이름} · 그물(`[...path]`)과 라우트가 아닌 파일은 null', () => {

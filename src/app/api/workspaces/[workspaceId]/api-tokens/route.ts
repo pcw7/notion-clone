@@ -5,7 +5,7 @@
  * 부른다 — 토큰이 토큰을 만들지 못한다(`/v1` 에는 이 길이 없다 · 명령도 다시 거부한다). 거부 코드의 상태는 `http.ts`.
  *
  *   GET                              → { ok, tokens: ApiTokenSummary[] }
- *   POST { name, expiresInDays? }    → 201 { ok, token, summary } — `token` 은 이 한 번만 평문이다
+ *   POST { name, expiresInDays?, capabilities? }  → 201(`capabilities` 가 빠지면 전부 — MC-4) { ok, token, summary } — `token` 은 이 한 번만 평문이다
  */
 
 import { createApiToken, listApiTokens } from '@/lib/api/api-token'
@@ -29,8 +29,8 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   if (!session.ok) return session.response
   const parsed = await readJsonBody(request)
   if (!parsed.ok) return parsed.response
-  const body = (typeof parsed.body === 'object' && parsed.body !== null ? parsed.body : {}) as { name?: unknown; expiresInDays?: unknown }
-  const result = await createApiToken(session.ctx, { name: body.name, expiresInDays: body.expiresInDays })
+  const body = (typeof parsed.body === 'object' && parsed.body !== null ? parsed.body : {}) as { name?: unknown; expiresInDays?: unknown; capabilities?: unknown }
+  const result = await createApiToken(session.ctx, { name: body.name, expiresInDays: body.expiresInDays, capabilities: body.capabilities })
   if (!result.ok) return apiTokenFailure(result.reason)
   // 값은 이 응답에만 — 캐시에 남기지 않는다
   return Response.json(

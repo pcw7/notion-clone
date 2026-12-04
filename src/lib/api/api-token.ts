@@ -18,6 +18,7 @@ import { recordForContextIn } from '../audit/audit.ts'
 import { hashSessionToken, isLoginSession, type SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, withReadTransaction } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
+import { ALL_CAPABILITIES, parseCapabilities, type TokenCapability } from './token-capabilities.ts'
 import { API_TOKEN_MAX_LIVE, apiTokenLast4, newApiToken, normalizeTokenName, parseExpiryDays } from './token-format.ts'
 import { skipPendingApiWebhookEventsIn } from './webhooks.ts'
 
@@ -30,6 +31,8 @@ export type ApiTokenFailure =
   | 'invalid_expiry'
   /** 살아 있는 토큰이 이미 20개다. */
   | 'limit_reached'
+  /** 고른 능력이 맞지 않는다(모르는 값 · 빈 목록 · 이메일인데 사용자 읽기가 없다). */
+  | 'invalid_capabilities'
   /** 이 사람의 (살아 있는) 토큰이 아니다. */
   | 'not_found'
 
@@ -45,6 +48,8 @@ export type ApiTokenSummary = {
   readonly expiresAt: string | null
   /** 만료가 지났다 — 폐기하기 전까지 목록에 남는다(쓰지는 못한다). */
   readonly expired: boolean
+  /** 이 토큰의 능력(MC-4) — 사람의 권한과 곱이다. */
+  readonly capabilities: readonly TokenCapability[]
 }
 
 const fail = (reason: ApiTokenFailure) => ({ ok: false, reason }) as const
@@ -62,9 +67,10 @@ type TokenRow = {
   last_used_at: Date | null
   expires_at: Date | null
   expired: boolean
+  capabilities: string[]
 }
 
-const SUMMARY_COLUMNS = `id, name, last4, created_at, last_used_at, expires_at, (expires_at IS NOT NULL AND expires_at <= now()) AS expired`
+const SUMMARY_COLUMNS = `id, name, last4, created_at, last_used_at, expires_at, capabilities, (expires_at IS NOT NULL AND expires_at <= now()) AS expired`
 
 const summaryOf = (r: TokenRow): ApiTokenSummary => ({
   id: r.id,
@@ -74,6 +80,7 @@ const summaryOf = (r: TokenRow): ApiTokenSummary => ({
   lastUsedAt: r.last_used_at?.toISOString() ?? null,
   expiresAt: r.expires_at?.toISOString() ?? null,
   expired: r.expired,
+  capabilities: parseCapabilities(r.capabilities) ?? [],
 })
 
 /**
@@ -81,13 +88,16 @@ const summaryOf = (r: TokenRow): ApiTokenSummary => ({
  */
 export async function createApiToken(
   ctx: SessionContext,
-  input: { readonly name: unknown; readonly expiresInDays?: unknown },
+  input: { readonly name: unknown; readonly expiresInDays?: unknown; readonly capabilities?: unknown },
 ): Promise<ApiTokenResult<{ readonly token: string; readonly summary: ApiTokenSummary }>> {
   if (!canCreateApiToken(ctx)) return fail('forbidden')
   const name = normalizeTokenName(input.name)
   if (name === null) return fail('invalid_name')
   const days = parseExpiryDays(input.expiresInDays)
   if (days === 'invalid') return fail('invalid_expiry')
+  // 능력 — 빠지면 전부(기본 · 지금과 같은 동작) · 있으면 맞는 목록이어야 한다(MC-4)
+  const capabilities = input.capabilities === undefined ? [...ALL_CAPABILITIES] : parseCapabilities(input.capabilities)
+  if (capabilities === null) return fail('invalid_capabilities')
 
   return withCommandTransaction(async (tx) => {
     // 그 사람의 멤버십 행 — 잠가서 세기를 줄 세우고, 역할을 지금 것으로 다시 본다
@@ -105,12 +115,12 @@ export async function createApiToken(
 
     const token = newApiToken()
     const row = await tx.queryOne<TokenRow>(
-      `INSERT INTO api_token (id, user_id, workspace_id, name, token_hash, last4, created_at, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, now(), CASE WHEN $7::int IS NULL THEN NULL ELSE now() + make_interval(days => $7::int) END)
+      `INSERT INTO api_token (id, user_id, workspace_id, name, token_hash, last4, created_at, expires_at, capabilities)
+       VALUES ($1, $2, $3, $4, $5, $6, now(), CASE WHEN $7::int IS NULL THEN NULL ELSE now() + make_interval(days => $7::int) END, $8::text[])
        RETURNING ${SUMMARY_COLUMNS}`,
-      [randomUUID(), ctx.userId, ctx.workspaceId, name, hashSessionToken(token), apiTokenLast4(token), days],
+      [randomUUID(), ctx.userId, ctx.workspaceId, name, hashSessionToken(token), apiTokenLast4(token), days, capabilities],
     )
-    await recordForContextIn(tx, ctx, 'account.security_changed', { metadata: { change: 'api_token_created', tokenId: row.id, name } })
+    await recordForContextIn(tx, ctx, 'account.security_changed', { metadata: { change: 'api_token_created', tokenId: row.id, name, capabilities } })
     return { ok: true, value: { token, summary: summaryOf(row) } } as const
   })
 }
@@ -127,6 +137,30 @@ export async function listApiTokens(ctx: SessionContext): Promise<ApiTokenResult
     ),
   )
   return { ok: true, value: rows.map(summaryOf) }
+}
+
+/**
+ * 내 토큰의 능력을 고친다(MC-4) — 만든 뒤에도 고른다. **세션에 매인 명령**이다(토큰이 자기 능력을 넓히지 못한다 — `isLoginSession`). 곧바로 듣는다
+ * (문이 매 요청 읽는다). 감사 로그에는 토큰 id · 이름 · 바뀐 능력(전 · 후)만 남긴다 — 토큰 값은 어디에도 없다.
+ */
+export async function updateApiTokenCapabilities(ctx: SessionContext, tokenId: string, capabilities: unknown): Promise<ApiTokenResult<ApiTokenSummary>> {
+  if (!isLoginSession(ctx)) return fail('forbidden')
+  if (!isUuid(tokenId)) return fail('not_found')
+  const next = parseCapabilities(capabilities)
+  if (next === null) return fail('invalid_capabilities')
+  return withCommandTransaction(async (tx) => {
+    const before = await tx.queryMaybe<{ name: string; capabilities: string[] }>(
+      `SELECT name, capabilities FROM api_token
+        WHERE id = $1 AND workspace_id = $2 AND user_id = $3 AND revoked_at IS NULL FOR UPDATE`,
+      [tokenId, ctx.workspaceId, ctx.userId],
+    )
+    if (before === null) return fail('not_found')
+    const row = await tx.queryOne<TokenRow>(`UPDATE api_token SET capabilities = $2::text[] WHERE id = $1 RETURNING ${SUMMARY_COLUMNS}`, [tokenId, next])
+    await recordForContextIn(tx, ctx, 'account.security_changed', {
+      metadata: { change: 'api_token_capabilities_changed', tokenId, name: before.name, from: before.capabilities, to: next },
+    })
+    return { ok: true, value: summaryOf(row) } as const
+  })
 }
 
 /** 내 토큰을 폐기한다 — 곧바로 듣는다. 남의 것 · 이미 폐기한 것 · 모르는 id 는 `not_found`(있는지 말하지 않는다). */

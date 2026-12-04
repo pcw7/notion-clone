@@ -10,6 +10,7 @@
  *   3. 본문 — `/v1` 과 같은 상한(500KB) · JSON 이 아니면 400 `-32700`.
  *   4. 판 협상 → 요청 제한(토큰마다 분당 180 · `search` 는 따로 분당 30) → 메서드 처리.
  *   5. 처리는 토큰 범위(`asActorOf` · `actor_kind = 'api_token'`) 안에서 돈다.
+ *   5b. 능력(MC-4) — `tools/list` 는 토큰이 쓸 수 있는 도구만 · `tools/call` 은 능력이 모자라면 `isError` + 호출 기록 `denied`(`tool-capabilities.ts`).
  *   6. `tools/call` 은 끝나면 호출 기록(`call-log.ts`)을 남긴다 — 실패해도 응답은 간다.
  *
  * JSON 응답만 쓴다(SSE 스트림을 열지 않는다 — 도구가 오래 걸리지 않는다). 세션을 두지 않는다(`Mcp-Session-Id` 를 내주지 않는다).
@@ -23,6 +24,7 @@ import type { RateLimitRule } from '../rate-limit.ts'
 import { recordMcpCall, type McpCallStatus } from './call-log.ts'
 import {
   classifyMessage,
+  fetchTargetOf,
   finishResult,
   headerMismatch,
   MCP_INSTRUCTIONS,
@@ -39,8 +41,10 @@ import {
   type RpcId,
 } from './protocol.ts'
 import { MCP_QUERY_TOOLS, runQueryDataSource } from './query-tool.ts'
-import { MCP_TOOLS as READ_TOOLS, runFetch, runSearch, type ToolOutcome } from './tools.ts'
-import { MCP_WRITE_TOOLS, runCreateComment, runCreatePages, runUpdatePage } from './write-tools.ts'
+import { capabilityAllows, type TokenCapability } from '../api/token-capabilities.ts'
+import { deniedText, fixedToolCapability, toolVisible, updatePageCapabilities } from './tool-capabilities.ts'
+import { MCP_TOOLS as READ_TOOLS, parseFetchArgs, runFetch, runSearch, type ToolOutcome } from './tools.ts'
+import { MCP_WRITE_TOOLS, parseUpdatePageArgs, runCreateComment, runCreatePages, runUpdatePage } from './write-tools.ts'
 
 /** 도구 목록 — 읽기 둘 · 질의 하나 다음 쓰기 셋(결정적인 순서). */
 export const MCP_TOOLS = [...READ_TOOLS, ...MCP_QUERY_TOOLS, ...MCP_WRITE_TOOLS] as const
@@ -107,6 +111,36 @@ async function runTool(
   if (name === 'update-page') return runUpdatePage(ctx, args, request)
   if (name === 'create-comment') return runCreateComment(ctx, args, request)
   return runFetch(ctx, args, request, options.fetchMaxBlocks === undefined ? {} : { maxBlocks: options.fetchMaxBlocks })
+}
+
+/** 이 토큰의 목록 — 쓸 수 있는 도구만(결정적인 순서는 `MCP_TOOLS` 그대로). */
+function visibleTools(ctx: SessionContext) {
+  const capabilities = ctx.apiToken?.capabilities ?? []
+  return MCP_TOOLS.filter((t) => toolVisible(t.name, capabilities))
+}
+
+/**
+ * 이 호출에 모자란 능력 — 빈 목록이면 된다. `update-page` 는 인자의 연산별로(한 호출에 필요한 능력을 모두) · `fetch "self"` 는 어느 토큰이든 ·
+ * 인자가 틀린 `update-page` 는 아무것도 하지 않고 그 도구가 인자 오류로 답한다(같은 파서). 토큰의 컨텍스트가 아니면 능력이 없다(닫힌 쪽).
+ */
+function missingCapabilities(ctx: SessionContext, name: string, args: unknown): TokenCapability[] {
+  const have = ctx.apiToken?.capabilities ?? []
+  let needed: TokenCapability[]
+  if (name === 'update-page') {
+    const parsed = parseUpdatePageArgs(args)
+    needed = parsed.ok ? updatePageCapabilities(parsed) : []
+  } else if (name === 'fetch' && isFetchSelf(args)) {
+    needed = []
+  } else {
+    const fixed = fixedToolCapability(name)
+    needed = fixed === null ? [] : [fixed]
+  }
+  return needed.filter((c) => !capabilityAllows(have, c))
+}
+
+function isFetchSelf(args: unknown): boolean {
+  const parsed = parseFetchArgs(args)
+  return parsed.ok && fetchTargetOf(parsed.raw).kind === 'self'
 }
 
 type Headers = { readonly version: string | null; readonly method: string | null; readonly name: string | null }
@@ -186,9 +220,10 @@ async function handleOne(
         }),
       }
     case 'tools/list':
+      // 토큰이 쓸 수 있는 도구만 — 모델이 못 쓰는 도구를 아예 모르게(인젝션 표면 · MC-4)
       return {
         status: 200,
-        body: rpcResult(id, { ...finishResult(era, { tools: MCP_TOOLS }), ...(modern ? { ttlMs: 300_000, cacheScope: 'private' } : {}) }),
+        body: rpcResult(id, { ...finishResult(era, { tools: visibleTools(ctx) }), ...(modern ? { ttlMs: 300_000, cacheScope: 'private' } : {}) }),
       }
     case 'tools/call': {
       const rawArgs = (params as { arguments?: unknown } | undefined)?.arguments
@@ -197,6 +232,13 @@ async function handleOne(
         return { status: 200, body: rpcError(id, RPC.invalidParams, 'Invalid params: "name" must be a string and "arguments" an object.') }
       }
       if (!MCP_TOOLS.some((t) => t.name === toolName)) return { status: 200, body: rpcError(id, RPC.invalidParams, `Unknown tool: ${toolName}`) }
+
+      // 능력 — 토큰의 능력은 사람의 권한과 곱이다(MC-4). 목록에 없는 도구를 불러도 여기서 막는다 · 기록은 `denied`
+      const missing = missingCapabilities(ctx, toolName, toolArgs)
+      if (missing.length > 0) {
+        await recordMcpCall(ctx, { tool: toolName, targetId: null, status: 'denied', args: toolArgs, durationMs: 0 })
+        return toolReply(id, era, { text: deniedText(toolName, missing), isError: true, status: 'denied', targetId: null })
+      }
 
       const started = Date.now()
       let outcome: ToolOutcome

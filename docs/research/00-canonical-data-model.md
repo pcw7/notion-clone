@@ -3351,6 +3351,38 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > 기다리던 줄 · 끝난 줄은 FK CASCADE · 토큰 행은 지우지 않는다 · 한 판에 `RETENTION_BATCH`. 그때까지 화면은 "꺼짐 · 토큰 폐기" · "멈춤 · 토큰
 > 만료" 를 그대로 보인다(사람이 왜 멈췄는지 볼 시간 · 30일은 노션의 휴지통 기본(`TRASH_DAYS_DEFAULT`)과 같은 날).
 
+> ⑮ **토큰마다 능력(capabilities) — 읽기 전용 토큰** ⟨67번 트랙 넷째 조각 · MC-4 · 09 F-09-02 "토큰 × capability × 페이지 공유" · F-09-19 "프롬프트 인젝션" · 2026-12-05 ·
+> 마이그레이션 0178⟩ — MCP 는 토큰의 사람 권한을 그대로 쓰므로, 페이지 글에 심은 지시가 에이전트를 조종하면 그 사람의 쓰기가 열린다. **읽기만 되는 토큰**을 만든다.
+>
+> · **능력 일곱** — 노션 통합의 능력과 같은 이름 · 뜻: `read_content` · `update_content` · `insert_content` · `read_comments` · `insert_comments` · `read_users` +
+> **`read_user_emails`**(`read_users` 를 전제 — CHECK). 노션의 사용자 정보는 세 단계(없음 · 이메일 없이 · 이메일 포함)인데, **우리 `/v1/users` 는 `person.email` 을
+> 내주고 있었으므로**(`users.ts` — 대표 주소) 이메일 단계가 실제로 있다. "정보 없음" 단계는 두지 않는다: `read_users` 가 없으면 사용자 주소 자체가 403 이다.
+> 이메일이 없으면 사용자 객체의 `person` 은 빈 객체다. 사람 객체의 이름은 페이지 속성(사람 · 만든 이)에도 나오지만 능력 축으로 가리지 않는다(알려진 한계 — 앱 안에서
+> 이미 멤버에게 보이는 이름이다).
+> · **저장** — `api_token.capabilities text[] NOT NULL DEFAULT <일곱 모두>` · CHECK 셋(`ck_api_token_capabilities_known` 알려진 값만(`<@`) ·
+> `_nonempty` · `_emails` 이메일 ⇒ `read_users`). **기존 토큰은 전부**(지금과 같은 동작). 토큰 컨텍스트(`SessionContext.apiToken.capabilities`)에 싣고 읽는 곳은
+> `resolveSessionContext` 의 토큰 길 하나(웹훅 워커의 `{ apiTokenId }` 도 같은 길) — 셋째 발급자를 만들지 않는다.
+> · **판정은 문에서 — 사람의 권한과 곱이다**(둘 다 있어야 된다 · `can(caps, …)` 는 그대로). `/v1`: `ApiEndpoint.capability` 는 **필수**(`endpoints.ts`)이고
+> `v1Route` 가 핸들러 앞에서 `endpointCapability(method, pathname)` 으로 묻는다 — 표에 없는 주소는 닫는다(`v1InvalidUrl` 만 지난다). 없으면 **403 `restricted_resource`**
+> · `"Insufficient permissions for this endpoint."`(노션의 글). 표는 노션의 능력 문서를 따른다: 읽기(질의 · 검색 POST 포함)는 `read_content` · 만들기 · 자식 붙이기(append) ·
+> 파일 올리기 다섯은 `insert_content` · 페이지 · 블록 · 데이터베이스 · 데이터 소스 고치기 · 블록 지우기 · 페이지 옮기기 · 휴지통은 `update_content` · 코멘트 읽기 `read_comments` ·
+> 달기 `insert_comments`(**코멘트 고치기 · 지우기도** — 쓴 사람만 하므로 같은 능력) · 사용자 `read_users` · **`users/me` 는 어느 토큰이든**(`self` — 노션도 코멘트만 쥔 연결이
+> get-self 는 부른다). `endpoints.test.ts` 가 모든 주소의 능력 · 읽기 전용 토큰에 닿는 주소가 읽기뿐임을 본다.
+> · **MCP** — `tool-capabilities.ts`: `search` · `fetch` · `query-data-source` 는 `read_content` · `create-pages` 는 `insert_content` · `create-comment` 는
+> `insert_comments` · `update-page` 는 **연산별**(`append` ⇒ `insert_content` · 제목 · 속성 · `replace_text` ⇒ `update_content` · 한 호출에 필요한 능력을 **모두** 갖춰야 한다) ·
+> `fetch "self"` 는 어느 토큰이든. **`tools/list` 는 토큰이 쓸 수 있는 도구만 보인다**(모델이 못 쓰는 도구를 아예 모르게 — 인젝션 표면). 그래도 부르면 `isError`
+> + 고칠 수 있는 글(`This token can't create pages. Ask the token owner to enable "Insert content" in Settings → API tokens.`) · 호출 기록 `denied`(실행 전에 막는다).
+> · **웹훅** — 노션 문서는 웹훅과 능력의 관계를 말하지 않는다. 우리는 **받을 수 없는 이벤트를 거부 + 만든 뒤에 줄면 건너뜀**으로 정했다: 내용 이벤트(`page.*` · `database.*` ·
+> `data_source.*`)는 `read_content` · 코멘트 이벤트(`comment.*`)는 `read_comments` · `test` 는 능력이 없다. 구독을 만들 때 고른 이벤트에 모자란 능력이 있으면
+> **거부**(`events_not_allowed` · 400 — 조용히 걸러 구독이 됐는데 아무것도 안 오는 것보다 낫다). 만든 뒤에 능력이 줄면 배달이 그 이벤트를 **건너뛴다**
+> (`skip_reason = 'capability_missing'` — 0178 이 CHECK 에 더한다 · 줄은 남아 화면이 까닭을 보인다).
+> · **고치기** — `PATCH /api/workspaces/{ws}/api-tokens/{tokenId}` `{ capabilities }`. **세션에 매인 명령**(토큰 컨텍스트 · 위임은 `forbidden` — 토큰이 자기 능력을 넓히지
+> 못한다) · 곧바로 듣는다(문이 매 요청 읽는다) · 감사 `account.security_changed`(`change: 'api_token_capabilities_changed'` · 토큰 id · 이름 · 전 · 후 능력 — **토큰 값은 없다**).
+> 만들기(`POST`)는 `capabilities` 를 받고(빠지면 전부) 감사에도 남긴다.
+> · **화면** — 설정 → API 토큰: 만들 때 "전부"(기본) · "읽기 전용"(`read_content` · `read_comments` · `read_users` — 이메일은 뺀다) · "직접 고르기"(체크박스 · 이메일은 사용자 읽기가
+> 켜져 있어야 고른다) · 목록에 "전부" · "읽기 전용" · "읽기 · 넣기" 같은 짧은 글 · 줄의 "능력" 으로 고친다. 개발자 문서(`/developers`) 인증 절에 능력 표(`endpoints.ts` 에서
+> 그린다) · "에이전트에는 읽기 전용 토큰을 먼저" 한 줄 · MCP 절의 보안 주의에도 같은 권고.
+
 **[보강 MCP-1] MCP 서버 — 개인 토큰으로 읽는 에이전트의 문** ⟨67번 트랙 · 09 F-09-19 · 2026-12-04 · 마이그레이션 0177~⟩
 
 > 외부 AI 에이전트(Claude · Cursor 같은 MCP 클라이언트)가 **개인 API 토큰**으로 워크스페이스를 찾고 읽게 한다. 조각은 **MC-1**(프로토콜 · 읽기 도구 둘 ·

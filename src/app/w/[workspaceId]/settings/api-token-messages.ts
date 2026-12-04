@@ -11,6 +11,7 @@ const FAILURE: Readonly<Record<string, string>> = {
   forbidden: '게스트는 API 토큰을 만들 수 없습니다.',
   invalid_name: '이름은 1~100자로 적어 주세요.',
   invalid_expiry: '만료 기간을 다시 골라 주세요.',
+  invalid_capabilities: '능력을 다시 골라 주세요 — 하나 이상이어야 하고 "이메일 보기"는 "사용자 읽기"가 있어야 합니다.',
   limit_reached: '살아 있는 토큰은 20개까지입니다. 쓰지 않는 토큰을 폐기한 뒤 만드세요.',
   not_found: '이미 폐기했거나 없는 토큰입니다.',
 }
@@ -42,7 +43,7 @@ export function maskedToken(last4: string): string {
 
 /** 패널 머리의 설명. */
 export const API_TOKEN_PANEL_NOTE =
-  '스크립트 · 도구가 노션 API(2025-09-03)와 같은 모양으로 이 워크스페이스를 읽고 씁니다. 토큰은 내 권한 그대로 움직이니 비밀번호처럼 다루세요. 살아 있는 토큰은 20개까지입니다.'
+  '스크립트 · 도구가 노션 API(2025-09-03)와 같은 모양으로 이 워크스페이스를 읽고 씁니다. 토큰은 내 권한 그대로(능력을 줄이면 그만큼만) 움직이니 비밀번호처럼 다루세요. AI 에이전트에는 읽기 전용 토큰을 먼저 쓰세요. 살아 있는 토큰은 20개까지입니다.'
 
 /** 방금 만든 토큰 아래의 경고. */
 export const API_TOKEN_SHOWN_ONCE = '이 토큰은 다시 볼 수 없습니다. 지금 복사해 안전한 곳에 두세요.'

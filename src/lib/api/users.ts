@@ -17,7 +17,9 @@
 
 import { queryMaybe, query } from '../db/pool.ts'
 import { canListMembers, listMembers, onlyPeople } from '../workspace/list.ts'
+import type { SessionContext } from '../auth/session-context.ts'
 import { invalid } from './pages.ts'
+import { contextAllows } from './token-capabilities.ts'
 import { v1Fail, v1Ok, type V1Handler } from './v1.ts'
 import { API_MAX_PAGE_SIZE, decodeBoundCursor, encodeBoundCursor, invalidPathIdMessage, parseApiId, parsePageSize, shownValue } from './v1-protocol.ts'
 
@@ -28,7 +30,8 @@ export type NotionPersonUser = {
   readonly type: 'person'
   readonly name: string | null
   readonly avatar_url: string | null
-  readonly person: { readonly email: string | null }
+  /** 이메일은 `read_user_emails` 가 있는 토큰에만 싣는다(MC-4 — 노션의 "이메일 없이 사용자 정보" 단계는 `person` 이 빈 객체다). */
+  readonly person: { readonly email?: string | null }
 }
 
 type PersonRow = { id: string; name: string; avatar_url: string | null; email: string | null }
@@ -37,33 +40,36 @@ const PERSON_SELECT = `SELECT u.id, u.name, u.avatar_url, e.email::text AS email
        FROM "user" u
        LEFT JOIN user_email e ON e.id = u.primary_email_id`
 
-const toPerson = (row: PersonRow): NotionPersonUser => ({
+const toPerson = (row: PersonRow, withEmail: boolean): NotionPersonUser => ({
   object: 'user',
   id: row.id,
   type: 'person',
   name: row.name,
   avatar_url: row.avatar_url,
-  person: { email: row.email },
+  person: withEmail ? { email: row.email } : {},
 })
 
-/** 한 사람의 person 객체 — 이메일은 대표 주소. 없는(지운) 사람이면 null. */
-export async function personUser(userId: string): Promise<NotionPersonUser | null> {
+/** 이 컨텍스트가 이메일을 볼 수 있는가 — 토큰이면 `read_user_emails` 가 있어야 한다(MC-4). */
+const emailsAllowed = (ctx: SessionContext): boolean => contextAllows(ctx, 'read_user_emails')
+
+/** 한 사람의 person 객체 — 이메일은 대표 주소(`withEmail` 이 거짓이면 싣지 않는다). 없는(지운) 사람이면 null. */
+export async function personUser(userId: string, withEmail = true): Promise<NotionPersonUser | null> {
   const row = await queryMaybe<PersonRow>(`${PERSON_SELECT} WHERE u.id = $1 AND u.deleted_at IS NULL`, [userId])
-  return row === null ? null : toPerson(row)
+  return row === null ? null : toPerson(row, withEmail)
 }
 
 /** 여러 사람의 person 객체 — 지운 사람은 빠진다. */
-async function personUsers(userIds: readonly string[]): Promise<Map<string, NotionPersonUser>> {
+async function personUsers(userIds: readonly string[], withEmail: boolean): Promise<Map<string, NotionPersonUser>> {
   if (userIds.length === 0) return new Map()
   const rows = await query<PersonRow>(`${PERSON_SELECT} WHERE u.id = ANY($1::uuid[]) AND u.deleted_at IS NULL`, [[...userIds]])
-  return new Map(rows.map((r) => [r.id, toPerson(r)]))
+  return new Map(rows.map((r) => [r.id, toPerson(r, withEmail)]))
 }
 
 const userNotFound = (id: string) => v1Fail(404, 'object_not_found', `Could not find user with ID: ${id}.`)
 
 /** `GET /v1/users/me` — 토큰을 만든 사람. */
 export const usersMe: V1Handler = async ({ ctx }) => {
-  const user = await personUser(ctx.userId)
+  const user = await personUser(ctx.userId, emailsAllowed(ctx))
   return user === null ? userNotFound(ctx.userId) : v1Ok(user)
 }
 
@@ -85,7 +91,7 @@ export const listApiUsers: V1Handler = async ({ ctx, request }) => {
   const everyone = await listMembers(ctx.workspaceId)
   const visible = canListMembers(ctx.role) ? everyone : onlyPeople(everyone, [ctx.userId])
   const ids = visible.filter((m) => m.status === 'active' && m.role !== 'guest').map((m) => m.userId)
-  const people = await personUsers(ids)
+  const people = await personUsers(ids, emailsAllowed(ctx))
   const all = ids.map((id) => people.get(id)).filter((u): u is NotionPersonUser => u !== undefined)
   const slice = all.slice(offset, offset + pageSize)
   const end = offset + slice.length
@@ -101,6 +107,6 @@ export const retrieveApiUser: V1Handler = async ({ ctx, params }) => {
   const visible = canListMembers(ctx.role) ? everyone : onlyPeople(everyone, [ctx.userId])
   const member = visible.find((m) => m.userId === id && (m.status === 'active' || m.status === 'suspended'))
   if (member === undefined) return userNotFound(id)
-  const user = await personUser(id)
+  const user = await personUser(id, emailsAllowed(ctx))
   return user === null ? userNotFound(id) : v1Ok(user)
 }

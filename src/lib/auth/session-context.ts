@@ -44,6 +44,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import type { SessionId, UserId, WorkspaceId } from '../ids.ts'
 import { asSessionId, asUserId, asWorkspaceId } from '../ids.ts'
 import { query, queryMaybe } from '../db/pool.ts'
+import { parseCapabilities, type TokenCapability } from '../api/token-capabilities.ts'
 
 export const AUTH_METHODS = [
   'login_code',
@@ -88,8 +89,11 @@ export type SessionContext = {
    * 트리거(`ai_autofill` · AF-2)뿐이다(`canCallAi`).
    */
   readonly delegation?: { readonly automationId: string; readonly kind?: string }
-  /** 공개 API 의 개인 토큰이면 그 토큰(API-1) — 로그인 세션이면 없다. */
-  readonly apiToken?: { readonly tokenId: string }
+  /**
+   * 공개 API 의 개인 토큰이면 그 토큰(API-1) — 로그인 세션이면 없다. `capabilities` 는 그 토큰의 능력(MC-4 · 정본 [보강 API-1] ⑮) —
+   * 토큰의 길(`resolveApiTokenCredential`)이 유일한 읽는 곳이다. 문이 이것을 물어 거른다(사람의 권한과 곱).
+   */
+  readonly apiToken?: { readonly tokenId: string; readonly capabilities: readonly TokenCapability[] }
 }
 
 /**
@@ -316,9 +320,11 @@ async function resolveApiTokenCredential(
       is_expired: boolean
       user_gone: boolean
       touch_due: boolean
+      capabilities: string[]
     }
   >(
     `SELECT t.id                                                AS token_id,
+            t.capabilities                                      AS capabilities,
             t.user_id                                           AS user_id,
             t.workspace_id                                      AS workspace_id,
             (t.revoked_at IS NOT NULL)                          AS is_revoked,
@@ -355,6 +361,7 @@ async function resolveApiTokenCredential(
     )
   }
 
+  const capabilities: readonly TokenCapability[] = parseCapabilities(row.capabilities) ?? []
   return {
     ok: true,
     context: {
@@ -364,7 +371,8 @@ async function resolveApiTokenCredential(
       authMethod: 'api_token',
       mfaSatisfied: false,
       role: gate.role,
-      apiToken: { tokenId: row.token_id },
+      // 읽을 수 없는 값이면 능력 없음(닫힌 쪽) — DB 의 CHECK 가 막으므로 오지 않는 길이다
+      apiToken: { tokenId: row.token_id, capabilities },
     } as SessionContext,
   }
 }
