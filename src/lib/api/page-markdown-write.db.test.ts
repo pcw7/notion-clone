@@ -7,9 +7,15 @@
  *   ★ update_content — 하나 · 여럿 · replace_all_matches · 블록 경계를 넘는 일치 · no_match 경고 · 모두 안 맞음 400 · 100 초과
  *   ★ 손대지 않은 블록의 id · 색이 그대로 · 한 블록 안의 글만 바뀌면 그 블록의 id · 색 · 자식이 그대로
  *   ★ 지우는 편집 — allow_deleting_content · 볼 수 없는 하위 페이지는 있어도 400 · 자리 표시 · 볼 수 없는 멘션에 걸리면 400
- *   ★ 엄격 파서 · 원자성 · 능력 · 권한 · 잠금 · 휴지통 · markdown_version · replace_content 400
+ *   ★ 엄격 파서 · 원자성 · 능력 · 권한 · 잠금 · 휴지통 · markdown_version
  *   ★ POST /v1/pages 의 markdown — 제목 추출 · children 과 함께 400 · 5,000 초과 400
  *   ★ 공식 SDK pages.updateMarkdown · pages.create({ markdown }) · 쓴 뒤 GET 이 같은 글
+ *
+ * MD-3 (정본 [보강 MD-3])
+ *   ★ replace_content — 끝에 한 줄(앞 id 보존) · 가운데 문단 · 빈 글(하위 페이지 400/플래그) · 한 번의 기록 · 자리 표시 보존/이동/삭제 400 · 볼 수 없는 하위 · 엄격 파서 · 표
+ *   ★ replace_content_range — 선택 · 없음 · 여럿 · 대소문자
+ *   ★ ETag · If-Match — GET/PATCH 의 같은 값 · 낡은 값 409(네 모드) · 없으면 됨 · * · 목록 · 약한 값 · 다른 길로 바뀌면 값이 바뀜
+ *   ★ 공식 SDK 네 모드
  */
 
 import { test, describe, before, after } from 'node:test'
@@ -64,7 +70,7 @@ async function withToken(actor: Actor, capabilities?: readonly TokenCapability[]
   return { ...actor, api: made.value.token, apiId: made.value.summary.id }
 }
 
-type Reply = { readonly status: number; readonly body: Record<string, unknown> }
+type Reply = { readonly status: number; readonly body: Record<string, unknown>; readonly headers: Headers }
 
 const routes = {
   get: v1Route(retrievePageMarkdown),
@@ -72,17 +78,25 @@ const routes = {
   post: v1Route(createApiPage),
 }
 
-async function send(who: Caller, route: 'get' | 'patch' | 'post', method: string, path: string, pageId: string | null, body?: unknown): Promise<Reply> {
+async function send(
+  who: Caller,
+  route: 'get' | 'patch' | 'post',
+  method: string,
+  path: string,
+  pageId: string | null,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<Reply> {
   await reset(API_RATE_NAMESPACE, who.apiId)
   const res = await routes[route](
     new Request(`http://localhost${path}`, {
       method,
-      headers: { authorization: `Bearer ${who.api}`, 'notion-version': NOTION_VERSION, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${who.api}`, 'notion-version': NOTION_VERSION, 'content-type': 'application/json', ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     { params: Promise.resolve(pageId === null ? {} : { page_id: pageId }) },
   )
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+  return { status: res.status, body: (await res.json()) as Record<string, unknown>, headers: res.headers }
 }
 
 const getMd = async (who: Caller, id: string): Promise<string> => {
@@ -425,7 +439,7 @@ describe('권한 · 능력 · 잠금 · 휴지통 · 모양', () => {
     bad(await update(owner, id, [{ old_str: '능력', new_str: 'x' }]), /trash/i)
   })
 
-  test('★ markdown_version 은 생략만(PATCH · GET · POST) · allow_async 는 받고 동기로 끝난다 · replace_content 는 MD-3 까지 400 · 몸통 검사', async (t) => {
+  test('★ markdown_version 은 생략만(PATCH · GET · POST) · allow_async 는 받고 동기로 끝난다 · 몸통 검사', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { owner } = await workspace('MD-2 모양')
     const id = await pageWith(owner, [block('paragraph', '모양 글')])
@@ -436,8 +450,10 @@ describe('권한 · 능력 · 잠금 · 휴지통 · 모양', () => {
     bad(await send(owner, 'post', 'POST', '/v1/pages', null, { parent: { page_id: id }, markdown: 'x', markdown_version: 'v2' }), /markdown_version is not supported/)
     const asyncOk = await patch(owner, id, { type: 'insert_content', insert_content: { content: '비동기' }, allow_async: true })
     assert.equal(ok(asyncOk), '모양 글\n\n비동기\n')
-    bad(await patch(owner, id, { type: 'replace_content', replace_content: { new_str: 'x' } }), /replace_content" is not supported yet/)
-    bad(await patch(owner, id, { type: 'replace_content_range', replace_content_range: { content: 'x', content_range: 'a...b' } }), /replace_content_range" is not supported yet/)
+    bad(await patch(owner, id, { type: 'replace_content', replace_content: { new_str: 1 } }), /new_str should be a string/)
+    bad(await patch(owner, id, { type: 'replace_content', replace_content: { new_str: 'x', content: 'y' } }), /replace_content\.content should be not present/)
+    bad(await patch(owner, id, { type: 'replace_content_range', replace_content_range: { content: 'x' } }), /content_range should be a string/)
+    bad(await patch(owner, id, { type: 'replace_content_range', replace_content_range: { content: 'x', content_range: '' } }), /content_range must not be empty/)
     bad(await patch(owner, id, { insert_content: { content: 'x' } }), /body\.type should be/)
     bad(await patch(owner, id, { type: 'insert_content', update_content: { content_updates: [] }, insert_content: { content: 'x' } }), /body\.update_content should be not present/)
     bad(await patch(owner, id, { type: 'update_content', update_content: { content_updates: [] } }), /non-empty array/)
@@ -478,7 +494,7 @@ describe('POST /v1/pages 의 markdown', () => {
 })
 
 describe('공식 SDK', () => {
-  test('★ pages.updateMarkdown(insert · update) · pages.create({ markdown }) · replace_content 는 validation_error', async (t) => {
+  test('★ pages.updateMarkdown(네 모드) · pages.create({ markdown })', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { owner } = await workspace('MD-2 SDK')
     const id = await pageWith(owner, [block('paragraph', '에스디케이 글')])
@@ -511,9 +527,279 @@ describe('공식 SDK', () => {
     const created = await notion.pages.create({ parent: { page_id: id }, properties: {}, markdown: '# SDK 새 페이지\n\n내용\n' } as never)
     assert.equal(created.object, 'page')
     assert.equal(await getMd(owner, created.id), '내용\n')
-    await assert.rejects(
-      notion.pages.updateMarkdown({ page_id: id, type: 'replace_content', replace_content: { new_str: 'x' } }),
-      (e: { code?: string; status?: number }) => e.code === 'validation_error' && e.status === 400,
-    )
+    // 네 모드가 모두 지원이다(MD-3)
+    const ranged = await notion.pages.updateMarkdown({
+      page_id: id,
+      type: 'replace_content_range',
+      replace_content_range: { content: '범위 바꿈', content_range: 'SDK...덧붙임' },
+    })
+    // (앞에서 만든 하위 페이지의 링크 한 줄이 끝에 붙어 있다)
+    assert.ok(ranged.markdown.startsWith('범위 바꿈\n\n[SDK 새 페이지]('), ranged.markdown)
+    const replaced = await notion.pages.updateMarkdown({
+      page_id: id,
+      type: 'replace_content',
+      replace_content: { new_str: `통째로\n\n바꿈\n\n${ranged.markdown.split('\n').at(-2)!}` },
+    })
+    assert.ok(replaced.markdown.startsWith('통째로\n\n바꿈\n\n[SDK 새 페이지]('), replaced.markdown)
+  })
+})
+
+// ── MD-3 — replace_content · replace_content_range · ETag / If-Match ─────
+
+const etagOf = (r: Reply): string => {
+  const tag = r.headers.get('etag')
+  assert.ok(tag !== null && /^"v\d+"$/.test(tag), String(tag))
+  return tag
+}
+const replaceAll = (who: Caller, id: string, newStr: string, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}): Promise<Reply> =>
+  send(who, 'patch', 'PATCH', `/v1/pages/${id}/markdown`, id, { type: 'replace_content', replace_content: { new_str: newStr, ...extra } }, headers)
+const replaceRange = (who: Caller, id: string, range: string, content: string, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}): Promise<Reply> =>
+  send(who, 'patch', 'PATCH', `/v1/pages/${id}/markdown`, id, { type: 'replace_content_range', replace_content_range: { content, content_range: range, ...extra } }, headers)
+
+describe('replace_content', () => {
+  test('★ 끝에 한 줄을 더하면 앞 블록들의 id · 색이 그대로 · 가운데 문단만 고치면 그 블록만 바뀐다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('MD-3 통째')
+    const a = block('heading_1', '제목 가', { format: RED })
+    const b = block('paragraph', '문단 나')
+    const c = block('bulleted_list_item', '항목 다', { children: [block('paragraph', '자식 라')] })
+    const id = await pageWith(owner, [a, b, c])
+    const text = await getMd(owner, id)
+    ok(await replaceAll(owner, id, `${text}\n새로 더한 줄\n`))
+    let body = await bodyOf(owner, id)
+    assert.deepEqual(body.slice(0, 3).map((x) => x.id), [a.id, b.id, c.id])
+    assert.equal(body[0]!.format?.block_color, 'red')
+    assert.equal(body[2]!.children?.[0]?.id, c.children![0]!.id)
+    assert.equal(plain(body[3]!), '새로 더한 줄')
+    // 가운데 문단만 고친다 — 나머지 id 는 그대로
+    const edited = (await getMd(owner, id)).replace('문단 나', '문단 나 고침')
+    ok(await replaceAll(owner, id, edited))
+    body = await bodyOf(owner, id)
+    assert.equal(body[0]!.id, a.id)
+    assert.equal(body[1]!.id, b.id, '같은 종류의 고친 블록은 id 를 잇는다')
+    assert.equal(plain(body[1]!), '문단 나 고침')
+    assert.equal(body[2]!.id, c.id)
+    assert.equal(body.length, 4)
+  })
+
+  test('★ 빈 글 — 하위 페이지가 없으면 본문이 비고 · 있으면 400 · 플래그가 있으면 되고 하위는 휴지통으로', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('MD-3 빈 글')
+    const plainPage = await pageWith(owner, [block('paragraph', '지울 글'), block('paragraph', '둘')])
+    assert.equal(ok(await replaceAll(owner, plainPage, '')), '')
+    assert.equal((await bodyOf(owner, plainPage)).length, 0)
+    // 빈 본문에 바꾸기 — 새 글이 본문이 된다
+    assert.equal(ok(await replaceAll(owner, plainPage, '다시 쓴 글')), '다시 쓴 글\n')
+
+    const parent = await createPage(owner.ctx, { title: [textRun('부모')] })
+    const child = await createPage(owner.ctx, { title: [textRun('하위 쪽')], parentPageId: parent.id })
+    const body0 = await loadPageBody(owner.ctx, parent.id as never)
+    const ref = body0!.doc.blocks.find((x) => x.id === child.id)!
+    await setBody(owner, parent.id, [block('paragraph', '부모 글'), ref])
+    bad(await replaceAll(owner, parent.id, ''), /would delete a child page or database: "하위 쪽"/)
+    assert.ok((await getMd(owner, parent.id)).includes('[하위 쪽]'))
+    assert.equal(ok(await replaceAll(owner, parent.id, '', { allow_deleting_content: true })), '')
+    assert.equal((await bodyOf(owner, parent.id)).length, 0)
+  })
+
+  test('★ 한 번에 한 편집 — 활동 · 편집 기록에 한 번으로 남는다(전체 삭제도)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('MD-3 기록')
+    const id = await pageWith(owner, [block('paragraph', '기록 글 하나'), block('paragraph', '기록 글 둘'), block('paragraph', '기록 글 셋')])
+    const { query } = await import('../db/pool.ts')
+    const count = async (): Promise<number> => {
+      const rows = await query<{ n: string }>(`SELECT count(*)::text AS n FROM doc_update WHERE page_id = $1`, [id])
+      return Number(rows[0]!.n)
+    }
+    const before = await count()
+    ok(await replaceAll(owner, id, ''))
+    assert.equal((await count()) - before, 1, '지우는 바꾸기는 본문 로그에 한 번')
+    const mid = await count()
+    ok(await replaceAll(owner, id, '새 글\n\n둘째\n\n셋째'))
+    assert.equal((await count()) - mid, 1)
+  })
+
+  test('★ 자리 표시를 그대로 두면 된다 · 빼거나 옮기거나 고치거나 덧붙이면 400 · 볼 수 없는 하위는 플래그로도 400', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('MD-3 자리 표시')
+    const odd = block('unsupported', '', { properties: { original_type: 'future_widget' } })
+    const odd2 = block('unsupported', '', { properties: { original_type: 'other_widget' } })
+    const first = block('paragraph', '앞 문단')
+    const last = block('paragraph', '뒤 문단')
+    const id = await pageWith(owner, [first, odd, block('paragraph', '가운데'), odd2, last])
+    const text = await getMd(owner, id)
+    const comments = text.split('\n').filter((l) => l.startsWith('<!--'))
+    assert.equal(comments.length, 2, text)
+    // 그대로 + 글만 고침 — 주석은 옛 블록 그대로 제자리
+    ok(await replaceAll(owner, id, text.replace('가운데', '가운데 고침').replace('뒤 문단', '뒤 문단 고침')))
+    let body = await bodyOf(owner, id)
+    assert.deepEqual([body[0]!.id, body[1]!.id, body[3]!.id, body[4]!.id], [first.id, odd.id, odd2.id, last.id])
+    assert.equal(plain(body[2]!), '가운데 고침')
+    // 새 글을 주석 사이에 끼워도 주석의 앞뒤 자리가 새 글을 따른다
+    ok(await replaceAll(owner, id, text.replace(comments[0]!, `새 문단\n\n${comments[0]!}`)))
+    body = await bodyOf(owner, id)
+    assert.equal(body.findIndex((x) => x.id === odd.id), body.findIndex((x) => plain(x) === '새 문단') + 1)
+    const before = await getMd(owner, id)
+    const fresh = before.split('\n').filter((l) => l.startsWith('<!--'))
+    // 빼기 · 옮기기(순서 바꾸기) · 고치기 · 덧붙이기 — 모두 400 · 본문 그대로
+    bad(await replaceAll(owner, id, before.replace(`${fresh[0]!}\n`, '')), /placeholder comment/)
+    bad(await replaceAll(owner, id, before.replace(fresh[0]!, '@@A@@').replace(fresh[1]!, fresh[0]!).replace('@@A@@', fresh[1]!)), /placeholder comment/)
+    bad(await replaceAll(owner, id, before.replace('future_widget', 'forged_widget')), /placeholder comment/)
+    bad(await replaceAll(owner, id, `${before}\n${fresh[0]!}\n`), /placeholder comment/)
+    bad(await replaceAll(owner, id, '아무것도 없는 새 글', { allow_deleting_content: true }), /placeholder comment/)
+    assert.equal(await getMd(owner, id), before)
+
+    // 볼 수 없는 하위 페이지 — 플래그가 있어도 못 지운다
+    const parent = await createPage(owner.ctx, { title: [textRun('숨김 부모')] })
+    const secret = await createPage(owner.ctx, { title: [textRun('숨은 하위')], parentPageId: parent.id })
+    await hide(owner, secret.id)
+    const ref = (await loadPageBody(owner.ctx, parent.id as never))!.doc.blocks.find((x) => x.id === secret.id)!
+    await setBody(owner, parent.id, [block('paragraph', '숨김 앞'), ref, block('paragraph', '숨김 뒤')])
+    const seen = await getMd(member, parent.id)
+    assert.ok(seen.includes('reason="forbidden"'), seen)
+    bad(await replaceAll(member, parent.id, '', { allow_deleting_content: true }), /placeholder comment/)
+    bad(await replaceAll(member, parent.id, '숨김 앞\n\n숨김 뒤', { allow_deleting_content: true }), /placeholder comment/)
+    ok(await replaceAll(member, parent.id, seen.replace('숨김 앞', '숨김 앞 고침')))
+    assert.deepEqual((await bodyOf(owner, parent.id)).map((x) => x.id).slice(1, 2), [secret.id])
+  })
+
+  test('★ 엄격 파서 거절 · 볼 수 없는 멘션이 든 페이지는 400 · 표는 글이 같으면 그대로', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('MD-3 엄격')
+    const id = await pageWith(owner, [block('paragraph', '엄격 글')])
+    bad(await replaceAll(owner, id, '<div>x</div>'), /can't hold exactly/)
+    bad(await replaceRange(owner, id, '엄격', '![로컬](a.png)'), /can't hold exactly/)
+    assert.equal(await getMd(owner, id), '엄격 글\n')
+
+    const secret = await createPage(owner.ctx, { title: [textRun('멘션 비밀 셋')] })
+    await hide(owner, secret.id)
+    const p = block('paragraph', [textRun('보라: '), { ...pageMentionRun(secret.id), plain_text: '멘션 비밀 셋' }, textRun(' 끝')])
+    const withMention = await pageWith(owner, [p, block('paragraph', '멘션 옆')])
+    bad(await replaceAll(member, withMention, '다 지움'), /mention of a page you can't see/)
+    ok(await update(member, withMention, [{ old_str: '멘션 옆', new_str: '멘션 옆 고침' }]))
+
+    const table = block('table', '', {
+      properties: { has_column_header: true },
+      children: [
+        block('table_row', '', { properties: { cells: [[textRun('칸 하나')], [textRun('칸 둘')]] } }),
+        block('table_row', '', { properties: { cells: [[textRun('값 하나')], [textRun('값 둘')]] } }),
+      ],
+    })
+    const head = block('paragraph', '표 앞')
+    const tid = await pageWith(owner, [head, table])
+    const tableText = await getMd(owner, tid)
+    ok(await replaceAll(owner, tid, `${tableText}\n표 뒤 글\n`))
+    const tbody = await bodyOf(owner, tid)
+    assert.deepEqual(tbody.slice(0, 2).map((x) => x.id), [head.id, table.id], '글이 같은 표는 옛 블록 그대로')
+    assert.equal(plain(tbody[2]!), '표 뒤 글')
+  })
+})
+
+describe('replace_content_range', () => {
+  test('★ 선택한 구간만 바뀐다 · 없으면 400 · 여럿이면 400 · 대소문자를 가린다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('MD-3 구간')
+    const a = block('paragraph', '첫 문단 Alpha')
+    const b = block('paragraph', '둘째 문단 Beta')
+    const c = block('paragraph', '셋째 문단 Gamma')
+    const id = await pageWith(owner, [a, b, c])
+    ok(await replaceRange(owner, id, '둘째...Beta', '둘째 바뀜'))
+    let body = await bodyOf(owner, id)
+    assert.deepEqual(body.map((x) => x.id), [a.id, b.id, c.id])
+    assert.deepEqual(body.map(plain), ['첫 문단 Alpha', '둘째 바뀜', '셋째 문단 Gamma'])
+    // 블록 경계를 넘는다
+    ok(await replaceRange(owner, id, 'Alpha...둘째', '합친'))
+    body = await bodyOf(owner, id)
+    assert.equal(body[0]!.id, a.id)
+    assert.equal(body[body.length - 1]!.id, c.id)
+    // 대소문자 · 없음 · 여럿
+    bad(await replaceRange(owner, id, 'gamma', 'x'), /was not found/)
+    bad(await replaceRange(owner, id, '없는 글...없는 끝', 'x'), /was not found/)
+    bad(await replaceRange(owner, id, '문', 'x'), /matches \d+ places/)
+    bad(await replaceRange(owner, id, '', 'x'), /must not be empty/)
+    // 같은 끝이라도 시작이 다르면 다른 구간이다
+    const dup = await pageWith(owner, [block('paragraph', 'a a c')])
+    bad(await replaceRange(owner, dup, 'a...c', 'x'), /matches 2 places/)
+    assert.equal(await getMd(owner, dup), 'a a c\n')
+  })
+})
+
+describe('ETag · If-Match', () => {
+  test('★ GET 과 PATCH 의 ETag 는 같은 본문이면 같다 · 맞는 If-Match 는 되고 · 낡은 If-Match 는 409 로 본문이 그대로 · 없으면 된다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('MD-3 ETag')
+    const id = await pageWith(owner, [block('paragraph', '버전 글')])
+    const got = await send(owner, 'get', 'GET', `/v1/pages/${id}/markdown`, id)
+    const first = etagOf(got)
+    // 같은 본문을 두 번 읽으면 같다
+    assert.equal(etagOf(await send(owner, 'get', 'GET', `/v1/pages/${id}/markdown`, id)), first)
+    // 맞는 If-Match — 되고, 응답의 ETag 는 이제 GET 과 같다(새 값)
+    const wrote = await replaceAll(owner, id, '버전 글\n\n둘째', {}, { 'if-match': first })
+    ok(wrote)
+    const second = etagOf(wrote)
+    assert.notEqual(second, first)
+    assert.equal(etagOf(await send(owner, 'get', 'GET', `/v1/pages/${id}/markdown`, id)), second)
+    // 낡은 If-Match — 네 모드 모두 409 · 본문이 그대로 · 응답에 지금 ETag
+    const stale = { 'if-match': first }
+    const checks: Reply[] = [
+      await replaceAll(owner, id, '덮어쓰기', {}, stale),
+      await replaceRange(owner, id, '버전', '덮어쓰기', {}, stale),
+      await send(owner, 'patch', 'PATCH', `/v1/pages/${id}/markdown`, id, { type: 'update_content', update_content: { content_updates: [{ old_str: '버전', new_str: '덮어쓰기' }] } }, stale),
+      await send(owner, 'patch', 'PATCH', `/v1/pages/${id}/markdown`, id, { type: 'insert_content', insert_content: { content: '덮어쓰기' } }, stale),
+    ]
+    for (const r of checks) {
+      bad(r, /changed since the version in If-Match/, 409, 'conflict_error')
+      assert.equal(etagOf(r), second)
+    }
+    assert.equal(await getMd(owner, id), '버전 글\n\n둘째\n')
+    // If-Match 가 없으면 된다 · * 는 늘 맞다 · 목록 중 하나만 맞아도 된다 · 약한 값은 안 맞는다 · 꼴이 틀리면 400
+    ok(await replaceAll(owner, id, '없이 씀'))
+    ok(await replaceAll(owner, id, '별표로 씀', {}, { 'if-match': '*' }))
+    const now = etagOf(await send(owner, 'get', 'GET', `/v1/pages/${id}/markdown`, id))
+    ok(await replaceAll(owner, id, '목록으로 씀', {}, { 'if-match': `"v0", ${now}` }))
+    const latest = etagOf(await send(owner, 'get', 'GET', `/v1/pages/${id}/markdown`, id))
+    bad(await replaceAll(owner, id, '약한 값', {}, { 'if-match': `W/${latest}` }), /changed since/, 409, 'conflict_error')
+    bad(await replaceAll(owner, id, '꼴이 틀림', {}, { 'if-match': 'v12' }), /If-Match should be/)
+    assert.equal(await getMd(owner, id), '목록으로 씀\n')
+  })
+
+  test('★ 다른 길(블록 API · 앱의 본문 저장)로 본문이 바뀌면 ETag 가 바뀌고 낡은 If-Match 가 막힌다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('MD-3 다른 길')
+    const a = block('paragraph', '다른 길 글')
+    const id = await pageWith(owner, [a])
+    const read = await send(owner, 'get', 'GET', `/v1/pages/${id}/markdown`, id)
+    const tag = etagOf(read)
+    // 본문 저장(앱의 편집이 가는 길 — 투영까지 끝난다)
+    await setBody(owner, id, [a, block('paragraph', '다른 사람이 쓴 글')])
+    const moved = etagOf(await send(owner, 'get', 'GET', `/v1/pages/${id}/markdown`, id))
+    assert.notEqual(moved, tag)
+    bad(await replaceAll(owner, id, '내 글로 덮기', {}, { 'if-match': tag }), /changed since/, 409, 'conflict_error')
+    assert.ok((await getMd(owner, id)).includes('다른 사람이 쓴 글'), '남이 쓴 글이 날아가지 않았다')
+    // 투영이 밀려도 안전하다 — 새 ETag 를 받아 다시 쓰면 된다
+    ok(await replaceAll(owner, id, '내 글로 덮기', {}, { 'if-match': moved }))
+  })
+})
+
+describe('공식 SDK — replace', () => {
+  test('★ pages.updateMarkdown 의 replace_content · replace_content_range · allow_deleting_content', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('MD-3 SDK')
+    const id = await pageWith(owner, [block('paragraph', '에스 하나'), block('paragraph', '에스 둘')])
+    const notion = new Client({
+      auth: owner.api,
+      baseUrl: 'http://localhost',
+      notionVersion: NOTION_VERSION,
+      fetch: (async (url: string, init?: RequestInit) => {
+        const page = /\/v1\/pages\/([^/?]+)\/markdown/.exec(new URL(url).pathname)?.[1]
+        await reset(API_RATE_NAMESPACE, owner.apiId)
+        return (init?.method === 'PATCH' ? routes.patch : routes.get)(new Request(url, init), { params: Promise.resolve({ page_id: page }) })
+      }) as never,
+    })
+    const range = await notion.pages.updateMarkdown({ page_id: id, type: 'replace_content_range', replace_content_range: { content: '범위', content_range: '하나' } })
+    assert.equal(range.markdown, '에스 범위\n\n에스 둘\n')
+    const all = await notion.pages.updateMarkdown({ page_id: id, type: 'replace_content', replace_content: { new_str: '전부 새 글', allow_deleting_content: true } })
+    assert.equal(all.markdown, '전부 새 글\n')
+    assert.deepEqual((await bodyOf(owner, id)).map(plain), ['전부 새 글'])
   })
 })

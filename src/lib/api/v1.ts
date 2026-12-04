@@ -38,12 +38,15 @@ import {
   type ApiErrorCode,
 } from './v1-protocol.ts'
 
+/** `headers` — 응답에 더 싣는 머리(MD-3 의 `ETag`). 없으면 공통 머리뿐이다. */
 export type V1Reply =
-  | { readonly ok: true; readonly status: number; readonly json: unknown }
-  | { readonly ok: false; readonly status: number; readonly code: ApiErrorCode; readonly message: string }
+  | { readonly ok: true; readonly status: number; readonly json: unknown; readonly headers?: Readonly<Record<string, string>> }
+  | { readonly ok: false; readonly status: number; readonly code: ApiErrorCode; readonly message: string; readonly headers?: Readonly<Record<string, string>> }
 
-export const v1Ok = (json: unknown, status = 200): V1Reply => ({ ok: true, status, json })
-export const v1Fail = (status: number, code: ApiErrorCode, message: string): V1Reply => ({ ok: false, status, code, message })
+export const v1Ok = (json: unknown, status = 200, headers?: Readonly<Record<string, string>>): V1Reply =>
+  headers === undefined ? { ok: true, status, json } : { ok: true, status, json, headers }
+export const v1Fail = (status: number, code: ApiErrorCode, message: string, headers?: Readonly<Record<string, string>>): V1Reply =>
+  headers === undefined ? { ok: false, status, code, message } : { ok: false, status, code, message, headers }
 
 export type V1Request = {
   /** 토큰을 만든 사람의 컨텍스트 — `ctx.apiToken` 이 붙어 있다(세션에 매인 명령은 거부한다). */
@@ -145,7 +148,7 @@ export function v1Route(handler: V1Handler, options: V1RouteOptions = {}): V1Rou
       const params = ((await routeContext?.params) ?? {}) as V1Request['params']
       // 7. 행위자 — 핸들러가 여는 쓰기 트랜잭션마다 이 토큰을 DB 에 적는다(AC-4 · `db/actor.ts`): 사람 전용 표 거부 · "API 로" 의 표지
       const reply = await asActorOf(ctx, () => handler({ ctx, request, params, body, requestId }))
-      return reply.ok ? respond(reply.status, reply.json, requestId) : error(reply.status, reply.code, reply.message, requestId)
+      return reply.ok ? respond(reply.status, reply.json, requestId, reply.headers) : error(reply.status, reply.code, reply.message, requestId, reply.headers)
     } catch (e) {
       // 토큰 · 본문은 찍지 않는다 — 요청 id 와 까닭만
       console.error(`[v1] ${requestId} — ${(e as Error).message}`)

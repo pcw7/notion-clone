@@ -64,15 +64,6 @@ function countBlocks(blocks: readonly EditorBlock[]): number {
   return blocks.reduce((n, b) => n + 1 + countBlocks(b.children ?? []), 0)
 }
 
-function anyBlock(blocks: readonly EditorBlock[], test: (b: EditorBlock) => boolean): EditorBlock | null {
-  for (const b of blocks) {
-    if (test(b)) return b
-    const inner = anyBlock(b.children ?? [], test)
-    if (inner !== null) return inner
-  }
-  return null
-}
-
 // ── 구간 ──────────────────────────────────────────────────────────────
 
 type SpanTree = { readonly children: ReadonlyMap<BlockSpan, readonly BlockSpan[]>; readonly byId: ReadonlyMap<string, BlockSpan> }
@@ -141,8 +132,13 @@ function dedent(text: string, prefix: string): string {
 // ── 읽기(엄격) ────────────────────────────────────────────────────────
 
 /** 새 글 → 블록. 옮기지 못하는 것이 하나라도 있으면 거절한다(조용히 버리지 않는다 — 정본 [보강 MD-2] ⑥). */
-export function parseStrict(markdown: string, what: string, keepTitle = true): { readonly ok: true; readonly blocks: EditorBlock[]; readonly title: string | null } | EditFailure {
-  const read = markdownToDoc(markdown, null, { keepTitle })
+export function parseStrict(
+  markdown: string,
+  what: string,
+  keepTitle = true,
+  onComment?: (html: string) => EditorBlock | null,
+): { readonly ok: true; readonly blocks: EditorBlock[]; readonly title: string | null } | EditFailure {
+  const read = markdownToDoc(markdown, null, { keepTitle, ...(onComment === undefined ? {} : { onComment }) })
   const lost = Object.entries(read.losses).filter(([, n]) => n > 0)
   if (lost.length > 0) {
     const names: Record<string, string> = {
@@ -233,6 +229,8 @@ function reconcile(kit: Kit, olds: readonly EditorBlock[], news: readonly Editor
   const pairs = lcsPairs(movable.map(([o]) => fingerprint(kit, o)), news.map((n) => fingerprint(kit, n)))
   if (pairs === null) throw new Error('RANGE_TOO_LARGE')
   const matchOfOld = new Map(pairs.map(([i, j]) => [movable[i]![1], j]))
+  // 바꾸기(MD-3)에서 자리 표시 주석은 옛 블록 그대로 새 글에 돌아온다 — 같은 id 의 새 자리가 있으면 그 자리가 닻이다(앞뒤 새 블록의 자리를 정한다)
+  const anchorOf = new Map(news.map((n, j) => [n.id, j] as const))
   const out: EditorBlock[] = []
   let nj = 0
   let gap: EditorBlock[] = []
@@ -243,6 +241,13 @@ function reconcile(kit: Kit, olds: readonly EditorBlock[], news: readonly Editor
   }
   olds.forEach((o, i) => {
     if (kept(kit, o)) {
+      const at = anchorOf.get(o.id)
+      if (at !== undefined && at >= nj) {
+        flush(at)
+        out.push(o)
+        nj = at + 1
+        return
+      }
       out.push(o)
       return
     }
@@ -265,15 +270,42 @@ type Edited = { readonly ok: true; readonly doc: EditorDoc } | EditFailure
 
 const BETWEEN = "The matched text is only the space between blocks. Include text of the block you mean to change."
 
-/** 구간 `[a,b)` 를 `replacement` 로 바꾼 문서. `rendered` 는 `doc` 을 그린 것. */
-function replaceRange(doc: EditorDoc, renderer: PageRenderer, rendered: RenderedPage, a: number, b: number, replacement: string): Edited {
+/** 자리 표시 주석의 글 — 줄 앞의 들여쓰기 · 인용 표지를 뗀 같은 꼴로 견준다. */
+const placeholderText = (s: string): string => s.replace(/^[ >]+/, '').trim()
+const PLACEHOLDER_START = /^<!-- (?:unsupported block|unknown block|synced block omitted)/
+
+function placeholdersMoved(before: EditorDoc, after: EditorDoc, ids: readonly string[]): boolean {
+  const was = indexDoc(before)
+  const count = new Map<string, number>()
+  const walk = (blocks: readonly EditorBlock[]): void => {
+    for (const b of blocks) {
+      count.set(b.id, (count.get(b.id) ?? 0) + 1)
+      walk(b.children ?? [])
+    }
+  }
+  walk(after.blocks)
+  const now = indexDoc(after)
+  return ids.some((id) => count.get(id) !== 1 || now.get(id)?.parentId !== was.get(id)?.parentId)
+}
+
+/**
+ * 구간 `[a,b)` 를 `replacement` 로 바꾼 문서. `rendered` 는 `doc` 을 그린 것.
+ *
+ * `replacing`(MD-3 — `replace_content*`)이면 구간이 자리 표시 주석(지원 안 함 · 볼 수 없음 · 동기화 사본)을 품을 수 있다 — 새 글에 **같은 주석이 같은 차례로 그대로**
+ * 있어야 하고(없애거나 옮기거나 고치거나 덧붙이면 400), 그 주석은 옛 블록 그대로 그 자리로 돌아온다. 표(짝지을 수 없는 종류지만 글이 같으면 옛 블록이 남는다)도 품을 수 있다.
+ */
+function replaceRange(doc: EditorDoc, renderer: PageRenderer, rendered: RenderedPage, a: number, b: number, replacement: string, replacing = false): Edited {
   if (rendered.hidden.some((h) => (a < b ? a < h.end && h.start < b : h.start < a && a < h.end))) {
-    return fail("The text touches a mention of a page you can't see. It can't be changed or removed.")
+    return fail(
+      replacing
+        ? "The text to replace includes a mention of a page you can't see. It can't be changed or removed. Use update_content around it."
+        : "The text touches a mention of a page you can't see. It can't be changed or removed.",
+    )
   }
   const tree = buildSpanTree(rendered.spans)
   const touched = touchedSpans(rendered.spans, tree, a, b)
   if (touched.length === 0) return fail(BETWEEN)
-  if (touched.some((s) => s.opaque)) {
+  if (!replacing && touched.some((s) => s.opaque)) {
     return fail("The text touches a placeholder comment (unsupported block, content you can't see, or a synced copy). Those can't be changed or removed here.")
   }
   const slots = indexDoc(doc)
@@ -284,7 +316,7 @@ function replaceRange(doc: EditorDoc, renderer: PageRenderer, rendered: Rendered
       .map((h) => ({ start: h.start, end: h.end, replacement: rendered.token(h.index) }))
 
   // ─ 걸린 블록이 하나 — 그 블록의 글만(자식은 잘라 둔다)
-  if (touched.length === 1) {
+  if (touched.length === 1 && !(replacing && touched[0]!.opaque)) {
     const s = touched[0]!
     const slot = slots.get(s.id)
     if (slot === undefined) return fail('The page changed while editing. Try again.')
@@ -326,8 +358,19 @@ function replaceRange(doc: EditorDoc, renderer: PageRenderer, rendered: Rendered
   const i0 = Math.min(...positions)
   const i1 = Math.max(...positions)
   const members = siblings.slice(i0, i1 + 1)
-  const bad = members.map((m) => anyBlock([m], (x) => NON_REPARSABLE.has(x.type) || liftsChildren(x))).find((x) => x !== null && x !== undefined)
-  if (bad !== undefined && bad !== null) {
+  // 바꾸기는 자리 표시 주석(옛 블록 그대로 남는다)과 표(글이 같으면 옛 블록 그대로 · 글이 달라지면 새 표)의 안쪽을 보지 않는다
+  const skipped = (x: EditorBlock): boolean => replacing && (tree.byId.get(x.id)?.opaque === true || x.type === TABLE_TYPE)
+  const unsafeIn = (blocks: readonly EditorBlock[]): EditorBlock | null => {
+    for (const x of blocks) {
+      if (skipped(x)) continue
+      if (NON_REPARSABLE.has(x.type) || liftsChildren(x)) return x
+      const inner = unsafeIn(x.children ?? [])
+      if (inner !== null) return inner
+    }
+    return null
+  }
+  const bad = unsafeIn(members)
+  if (bad !== null) {
     return fail(
       NON_REPARSABLE.has(bad.type)
         ? `The range includes a ${bad.type.replace(/_/g, ' ')} block, which can't be edited as Markdown. Change it with the blocks API or pick a smaller range.`
@@ -340,13 +383,44 @@ function replaceRange(doc: EditorDoc, renderer: PageRenderer, rendered: Rendered
   const first = members.map((m) => tree.byId.get(m.id)).find((x) => x !== undefined) ?? touched[0]!
   const ops = [...hiddenOps(unitStart, unitEnd, []), { start: a, end: b, replacement }]
   const text = dedent(applyOps(rendered.text.slice(unitStart, unitEnd), unitStart, ops), first.prefix)
-  const parsed = parseStrict(text, 'The new text')
+
+  // 바꾸기 — 덩이 안의 자리 표시 주석은 새 글에 같은 글 · 같은 차례로 있어야 하고, 읽을 때 옛 블록으로 돌아온다
+  const wanted = replacing
+    ? rendered.spans
+        .filter((s) => s.opaque && s.start >= unitStart && s.end <= unitEnd)
+        .sort((x, y) => x.start - y.start)
+        .map((s) => ({ id: s.id, text: placeholderText(rendered.text.slice(s.start, s.end)) }))
+    : []
+  const seen = { taken: 0, misplaced: false }
+  const onComment = replacing
+    ? (html: string): EditorBlock | null => {
+        const shownText = placeholderText(html)
+        if (!PLACEHOLDER_START.test(shownText)) return null
+        const want = wanted[seen.taken]
+        if (want === undefined || want.text !== shownText) {
+          seen.misplaced = true
+          return null
+        }
+        seen.taken += 1
+        return slots.get(want.id)?.block ?? null
+      }
+    : undefined
+  const parsed = parseStrict(text, 'The new text', true, onComment)
   if (!parsed.ok) return parsed
-  const news = renderer.restore(parsed.blocks, rendered)
+  if (seen.misplaced || seen.taken < wanted.length) return fail(PLACEHOLDER_KEPT)
+  const original = new Map(wanted.map((w) => [w.id, slots.get(w.id)!.block] as const))
+  const swapBack = (blocks: readonly EditorBlock[]): EditorBlock[] =>
+    blocks.map((b) => original.get(b.id) ?? (b.children === undefined ? b : { ...b, children: swapBack(b.children) }))
+  const news = swapBack(renderer.restore(parsed.blocks, rendered))
   const result = reconcile(kit, members, news)
   const next = mapList(doc.blocks, parentId, (list) => [...list.slice(0, i0), ...result, ...list.slice(i1 + 1)])
-  return { ok: true, doc: { blocks: next } }
+  const nextDoc = { blocks: next }
+  if (wanted.length > 0 && placeholdersMoved(doc, nextDoc, wanted.map((w) => w.id))) return fail(PLACEHOLDER_KEPT)
+  return { ok: true, doc: nextDoc }
 }
+
+const PLACEHOLDER_KEPT =
+  "The new text must keep every placeholder comment (unsupported block, content you can't see, or a synced copy) exactly as the page shows it, in the same order and the same place. Copy them as they are; they can't be changed, moved or removed here."
 
 // ── 지우는 것 · 지우면 안 되는 것 ─────────────────────────────────────
 
@@ -429,29 +503,45 @@ export function applyContentUpdates(doc: EditorDoc, renderer: PageRenderer, upda
 export type InsertPlace = { readonly kind: 'start' } | { readonly kind: 'end' } | { readonly kind: 'after'; readonly selection: string }
 
 /** 줄임표 선택 `"앞 글...끝 글"` 이 끝나는 자리 — 하나여야 한다. 앞 글이 여럿이어도 끝나는 자리가 하나로 모이면 하나다. */
-function selectionEnd(text: string, selection: string): { readonly ok: true; readonly start: number; readonly end: number } | EditFailure {
-  if (selection === '') return fail('after must not be empty. Use position {"type":"start"} or {"type":"end"} to insert at the ends of the page.')
+function selectionEnd(
+  text: string,
+  selection: string,
+  label = 'after',
+  /** 구간을 바꾸는 쪽이면 `true` — 같은 끝이어도 시작이 다르면 다른 구간이다(끼우기는 끝나는 자리만 본다). */
+  byRange = false,
+): { readonly ok: true; readonly start: number; readonly end: number } | EditFailure {
+  if (selection === '') {
+    return fail(
+      byRange
+        ? `${label} must not be empty. Use replace_content to replace the whole page.`
+        : `${label} must not be empty. Use position {"type":"start"} or {"type":"end"} to insert at the ends of the page.`,
+    )
+  }
   const cut = selection.indexOf('...')
-  const ends = new Map<number, number>()
+  // 열쇠 — 끼우기는 끝나는 자리, 바꾸기는 (시작, 끝)
+  const found = new Map<string, readonly [number, number]>()
+  const note = (start: number, end: number): void => {
+    const key = byRange ? `${start}:${end}` : String(end)
+    if (!found.has(key)) found.set(key, [start, end])
+  }
   if (cut === -1) {
-    for (const at of findAll(text, selection)) if (!ends.has(at + selection.length)) ends.set(at + selection.length, at)
+    for (const at of findAll(text, selection)) note(at, at + selection.length)
   } else {
     const head = selection.slice(0, cut)
     const tail = selection.slice(cut + 3)
-    if (head === '' && tail === '') return fail('after must have text before or after the "...".')
+    if (head === '' && tail === '') return fail(`${label} must have text before or after the "...".`)
     const starts = head === '' ? [0] : findAll(text, head)
     for (const at of starts) {
       const from = at + head.length
       const to = tail === '' ? from : text.indexOf(tail, from)
       if (to === -1) continue
-      const end = to + tail.length
-      if (!ends.has(end)) ends.set(end, at)
+      note(at, to + tail.length)
     }
   }
-  if (ends.size === 0) return fail(`after ${shown(selection)} was not found in the page. Read the page again and copy the text exactly.`)
-  if (ends.size > 1) return fail(`after ${shown(selection)} matches ${ends.size} places. Use a longer selection like "start of the text...end of the text".`)
-  const only = [...ends][0]!
-  return { ok: true, start: only[1], end: only[0] }
+  if (found.size === 0) return fail(`${label} ${shown(selection)} was not found in the page. Read the page again and copy the text exactly.`)
+  if (found.size > 1) return fail(`${label} ${shown(selection)} matches ${found.size} places. Use a longer selection like "start of the text...end of the text".`)
+  const only = [...found.values()][0]!
+  return { ok: true, start: only[0], end: only[1] }
 }
 
 export type InsertOutcome = { readonly ok: true; readonly doc: EditorDoc } | EditFailure
@@ -486,6 +576,48 @@ export function insertContent(doc: EditorDoc, renderer: PageRenderer, content: s
     return guard(doc, done.doc, rendered, renderer, false) ?? done
   } catch (e) {
     if (e instanceof Error && e.message === 'RANGE_TOO_LARGE') return fail('The range to rewrite is too large. Select a nearer place.')
+    throw e
+  }
+}
+
+// ── replace_content · replace_content_range (MD-3) ────────────────────
+
+export type ReplaceOutcome = { readonly ok: true; readonly doc: EditorDoc } | EditFailure
+
+/**
+ * `replace_content` — 본문 전체를 새 글로. "글 전체가 한 구간" 인 편집이라 `update_content` 와 같은 엔진(구간 맵 · 짝짓기)을 탄다: 새 글에서 옛 글과 같은 블록은
+ * 옛 블록 그대로(id · 색 · 댓글 닻), 바뀐 블록만 제자리 갱신 · 새로 만듦 · 지움. 빈 글이면 보이는 본문이 다 지워진다(하위 페이지가 있으면 `allow_deleting_content` 가 필요하다).
+ * 글에 안 나오는 블록(빈 문단 · 빠진 참조)은 그대로 남는다. 볼 수 없는 멘션이 든 페이지는 400(그 멘션을 지킬 방법이 글로는 없다 — `update_content` 로 둘레만 고친다).
+ */
+export function replaceContent(doc: EditorDoc, renderer: PageRenderer, newStr: string, allowDeleting: boolean): ReplaceOutcome {
+  const rendered = renderer.render(doc)
+  try {
+    if (rendered.spans.length === 0) {
+      // 보이는 블록이 없다 — 새 글을 끝에 붙인다(빈 문단 같은 안 보이는 블록은 남는다)
+      const parsed = parseStrict(newStr, 'The new text')
+      if (!parsed.ok) return parsed
+      return { ok: true, doc: { blocks: [...doc.blocks, ...renderer.restore(parsed.blocks, rendered)] } }
+    }
+    const done = replaceRange(doc, renderer, rendered, 0, rendered.text.length, newStr, true)
+    if (!done.ok) return done
+    return guard(doc, done.doc, rendered, renderer, allowDeleting) ?? done
+  } catch (e) {
+    if (e instanceof Error && e.message === 'RANGE_TOO_LARGE') return fail('The page is too large to replace in one request. Use update_content for the part you mean to change.')
+    throw e
+  }
+}
+
+/** `replace_content_range` — 줄임표 선택 `"앞 글...끝 글"` 이 가리키는 구간(앞 글의 시작부터 끝 글의 끝까지)을 새 글로. 맞는 곳이 없거나 여럿이면 400. */
+export function replaceContentRange(doc: EditorDoc, renderer: PageRenderer, content: string, selection: string, allowDeleting: boolean): ReplaceOutcome {
+  const rendered = renderer.render(doc)
+  const found = selectionEnd(rendered.text, selection, 'content_range', true)
+  if (!found.ok) return found
+  try {
+    const done = replaceRange(doc, renderer, rendered, found.start, found.end, content, true)
+    if (!done.ok) return done
+    return guard(doc, done.doc, rendered, renderer, allowDeleting) ?? done
+  } catch (e) {
+    if (e instanceof Error && e.message === 'RANGE_TOO_LARGE') return fail('The range to rewrite is too large. Select a smaller range.')
     throw e
   }
 }

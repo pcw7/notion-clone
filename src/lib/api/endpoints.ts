@@ -103,8 +103,8 @@ export const API_ENDPOINT_GROUPS: readonly ApiEndpointGroup[] = [
         handler: 'updatePageMarkdown',
         capability: 'update_content',
         sdk: 'pages.updateMarkdown',
-        summary: '본문을 Markdown 으로 고치기(글 끼우기 · 글 바꾸기)',
-        note: '`insert_content` · `update_content` 만 — 바뀐 구간의 블록만 갈아 끼운다 · `replace_content*` 는 400(MD-3) · 하위 페이지를 지우려면 `allow_deleting_content`',
+        summary: '본문을 Markdown 으로 고치기(글 끼우기 · 글 바꾸기 · 통째로 바꾸기)',
+        note: '네 모드(`insert_content` · `update_content` · `replace_content` · `replace_content_range`) — 바뀐 구간의 블록만 갈아 끼운다 · 하위 페이지를 지우려면 `allow_deleting_content` · `ETag` + `If-Match` 로 동시 편집 보호(다르면 409)',
       },
       {
         method: 'GET',
