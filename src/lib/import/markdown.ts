@@ -74,7 +74,13 @@ export type ImportLinks = {
 }
 
 /** 변환 한 번의 문맥 — 잃은 것을 세고, 주소를 풀고, 세운 참조를 적는다(같은 하위를 두 번 세우지 않는다). */
-type Convert = { readonly losses: ImportLosses; readonly links: ImportLinks | null; readonly placed: string[] }
+type Convert = {
+  readonly losses: ImportLosses
+  readonly links: ImportLinks | null
+  readonly placed: string[]
+  /** 블록 자리의 주석을 블록으로 되돌리는 쪽 — 쓰기 길(MD-3)만 준다. `null` 이면 주석은 지나간다. */
+  readonly onComment?: ((html: string) => EditorBlock | null) | undefined
+}
 
 type Marks = Partial<Pick<Annotations, 'bold' | 'italic' | 'strikethrough' | 'code' | 'underline'>>
 
@@ -357,7 +363,11 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
       }
       case 'html': {
         const html = (token as Tokens.HTML).text.trim()
-        if (/^<!--[\s\S]*-->$/.test(html)) break
+        if (/^<!--[\s\S]*-->$/.test(html)) {
+          const placed = cx.onComment?.(html)
+          if (placed !== undefined && placed !== null) out.push(placed)
+          break
+        }
         const opener = /^<(details|aside)\b[^>]*>/i.exec(html)
         if (opener !== null) {
           const tag = opener[1]!.toLowerCase()
@@ -407,10 +417,14 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
 
 /**
  * 마크다운 → 본문. 첫 블록이 `# 제목` 이면 제목으로 뺀다 — `keepTitle` 이면 빼지 않고 헤딩 블록으로 둔다(AI 답을 본문에 넣을 때 · AI-2).
- * `links` 는 ZIP 안의 상대 주소를 푼다(8m-2b).
+ * `links` 는 ZIP 안의 상대 주소를 푼다(8m-2b). `onComment` 는 블록 자리의 주석 하나마다 불려 블록을 돌려주면 그 자리에 놓는다(MD-3 — 자리 표시 주석이 옛 블록으로 돌아온다).
  */
-export function markdownToDoc(source: string, links: ImportLinks | null = null, options: { readonly keepTitle?: boolean } = {}): MarkdownImport {
-  const cx: Convert = { losses: emptyImportLosses(), links, placed: [] }
+export function markdownToDoc(
+  source: string,
+  links: ImportLinks | null = null,
+  options: { readonly keepTitle?: boolean; readonly onComment?: (html: string) => EditorBlock | null } = {},
+): MarkdownImport {
+  const cx: Convert = { losses: emptyImportLosses(), links, placed: [], onComment: options.onComment }
   const tokens = LEXER.lexer(source.replace(/^﻿/, ''))
   const first = tokens.find((t) => t.type !== 'space')
   let title: string | null = null

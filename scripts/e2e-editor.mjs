@@ -39822,8 +39822,7 @@ async function main() {
     if (sectionIf('공개 API — 페이지 옮기기 (API-10 · F-09-01)')) { try {
       // 공개 API 의 페이지 옮기기(정본 §3.1 [보강 API-1] ⑭ ①). 새 멤버가 토큰을 만들고 노션의 공식 SDK(`@notionhq/client`)의 `pages.move` 로 개인
       // 페이지 하나를 다른 개인 페이지 밑으로 옮긴다(앱의 `movePage` — 사이드바의 옮기기와 같은 명령) → 그 사람의 브라우저에서 다시 열면 사이드바가
-      // 새 부모 밑에 그린다. 자손 밑으로는 SDK 의 validation_error · pages.updateMarkdown 의 replace_content(MD-3 까지)도 validation_error 로
-      // 까닭을 말한다(⑭ ②). 자기 데이터를 스스로 만든다 — E2E_ONLY 로 홀로 돈다. 끝에 브라우저 세션을 소유자로 되돌린다.
+      // 새 부모 밑에 그린다. 자손 밑으로는 SDK 의 validation_error(⑭ ②) · pages.updateMarkdown 의 네 모드는 이제 모두 지원(MD-3). 자기 데이터를 스스로 만든다 — E2E_ONLY 로 홀로 돈다. 끝에 브라우저 세션을 소유자로 되돌린다.
       const sdkMod = await import('@notionhq/client')
       const sdk = sdkMod.default ?? sdkMod
       const { APIErrorCode, APIResponseError, isFullPage } = sdk
@@ -39867,12 +39866,15 @@ async function main() {
         check('★ 다시 열면 사이드바가 옮긴 페이지를 새 부모 밑에 그린다', await waitFor(NESTED, 15000), String(await evaluate('location.pathname')))
 
         const loop = await caught(() => notion.pages.move({ page_id: home.id, parent: { page_id: stray.id } }))
-        const markdown = await caught(() => notion.pages.updateMarkdown({ page_id: home.id, type: 'replace_content', replace_content: { new_str: 'x' } }))
-        check('★ SDK 오류 — 자손 밑으로는 validation_error(400) · pages.updateMarkdown 의 replace_content 는 MD-3 까지 validation_error 로 까닭',
-          APIResponseError.isAPIResponseError(loop) && loop.code === APIErrorCode.ValidationError && loop.status === 400
-            && APIResponseError.isAPIResponseError(markdown) && markdown.code === APIErrorCode.ValidationError && markdown.status === 400
-            && /replace_content.* is not supported yet/.test(markdown.message),
-          JSON.stringify([loop?.code ?? String(loop), markdown?.code ?? String(markdown), markdown?.message]))
+        check('★ SDK 오류 — 자손 밑으로는 validation_error(400)',
+          APIResponseError.isAPIResponseError(loop) && loop.code === APIErrorCode.ValidationError && loop.status === 400,
+          JSON.stringify([loop?.code ?? String(loop)]))
+        // pages.updateMarkdown 의 네 모드가 다 지원이다(MD-3) — replace_content 가 이제 본문을 바꾼다
+        // (옮긴 하위 페이지의 링크 줄이 본문에 있다 — 그대로 두고 글만 더한다. 지우려면 allow_deleting_content 가 필요하다)
+        const before = await notion.pages.retrieveMarkdown({ page_id: home.id })
+        const replaced = await notion.pages.updateMarkdown({ page_id: home.id, type: 'replace_content', replace_content: { new_str: `${before.markdown}\n바꾼 글 ${stamp}\n` } })
+        check('★ SDK pages.updateMarkdown 의 replace_content — 지원(page_markdown · 새 글이 본문)',
+          replaced.object === 'page_markdown' && replaced.markdown.includes(`바꾼 글 ${stamp}`), JSON.stringify(replaced).slice(0, 300))
       } finally {
         await browseAs(session)
       }

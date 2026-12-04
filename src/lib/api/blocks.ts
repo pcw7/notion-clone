@@ -467,10 +467,11 @@ function replaceFailureText(at: string, failure: ReplaceTextFailure): string {
 export async function editPageDoc<T>(
   ctx: SessionContext,
   pageId: string,
-  compute: (doc: EditorDoc) => Promise<{ readonly ok: true; readonly doc: EditorDoc; readonly extra: T } | { readonly ok: false; readonly reply: V1Reply }>,
+  compute: (doc: EditorDoc, seq: string) => Promise<{ readonly ok: true; readonly doc: EditorDoc; readonly extra: T } | { readonly ok: false; readonly reply: V1Reply }>,
 ): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly reply: V1Reply }> {
   const done = await editBody(ctx, pageId, async (_tx, body, current): Promise<Step<T>> => {
-    const made = await compute(current)
+    // `seq` — 잠근 뒤 읽은 본문의 마지막 seq. `If-Match` 가 이것과 같아야 쓴다(MD-3 · 같은 잠금 안이라 읽고-쓰기 사이에 끼어들 틈이 없다)
+    const made = await compute(current, body.seq)
     if (!made.ok) return no(made.reply)
     for (const op of diffDocs(current, made.doc)) {
       const outcome = applyEdit(body, (tr, pm) => {
