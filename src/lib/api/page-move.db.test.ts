@@ -273,7 +273,6 @@ describe('③ SDK 에 있지만 받지 않는 주소', () => {
     if (skipReason) return t.skip(skipReason)
     const { mate } = await team('API-10 받지 않는 주소')
     const gap = async (method: string, path: string) => call(mate, 'invalid', method, path, {}, method === 'GET' || method === 'DELETE' ? undefined : {})
-    assertError(await gap('PATCH', '/v1/pages/0f1e/markdown'), 400, 'validation_error', /^pages\.updateMarkdown \(PATCH \/v1\/pages\/\{page_id\}\/markdown\) is not supported by this server: /)
     assertError(await gap('POST', '/v1/views'), 400, 'validation_error', /^views\.create .*create and edit views in the app/)
     assertError(await gap('POST', '/v1/blocks/meeting_notes'), 400, 'validation_error', /meeting notes/)
     assertError(await gap('GET', '/v1/async_tasks/t1'), 400, 'validation_error', /async tasks/)

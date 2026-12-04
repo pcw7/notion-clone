@@ -29,6 +29,7 @@ import { specOf, type BlockType } from '../block/types.ts'
 import { trashRow } from '../database/row.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
+import { diffDocs } from '../export/markdown-edit.ts'
 import { asBlockId } from '../ids.ts'
 import { recordCoalescedActivity } from '../notification/activity.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
@@ -456,6 +457,32 @@ function replaceFailureText(at: string, failure: ReplaceTextFailure): string {
     case 'spans_format':
       return `${at}: the text runs across parts with different formatting (bold, italic, code or a link) near "${failure.sample}". Replace each formatted part with its own shorter "find".`
   }
+}
+
+/**
+ * 본문을 **문서 단위**로 고친다(MD-2 · Markdown API) — `compute` 가 본문 세션이 읽은 문서에서 고친 문서를 만들고, 그 차이(블록 id 로 견준 지우기 → 고치기 → 붙이기)를
+ * 기존의 쓰기 길(`appendBlocksIn` · `updateBlockIn` · `deleteBlockIn`)로 같은 본문 세션에 쓴다. 쓰기 길은 `editBody` 하나다 — 잠금 · 권한 · 출처 `api` · 활동 ·
+ * 편집 기록을 두 벌 만들지 않는다. `compute` 가 거절하면 아무것도 쓰지 않는다.
+ */
+export async function editPageDoc<T>(
+  ctx: SessionContext,
+  pageId: string,
+  compute: (doc: EditorDoc) => Promise<{ readonly ok: true; readonly doc: EditorDoc; readonly extra: T } | { readonly ok: false; readonly reply: V1Reply }>,
+): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly reply: V1Reply }> {
+  const done = await editBody(ctx, pageId, async (_tx, body, current): Promise<Step<T>> => {
+    const made = await compute(current)
+    if (!made.ok) return no(made.reply)
+    for (const op of diffDocs(current, made.doc)) {
+      const outcome = applyEdit(body, (tr, pm) => {
+        if (op.op === 'delete') return deleteBlockIn(tr, pm, op.id)
+        if (op.op === 'update') return updateBlockIn(tr, pm, op.block, { textChanged: op.textChanged, cellsChanged: op.cellsChanged })
+        return appendBlocksIn(tr, pm, op.parentId, op.after === null ? { kind: 'start' } : { kind: 'after', id: op.after }, op.blocks)
+      })
+      if (outcome !== 'ok') return no(conflict())
+    }
+    return yes(made.extra)
+  })
+  return done.ok ? { ok: true, value: done.value } : { ok: false, reply: done.reply }
 }
 
 /**

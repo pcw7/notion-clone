@@ -129,10 +129,39 @@ export function emptyLosses(): MarkdownLosses {
   return { color: 0, flattened: 0, unsafeLink: 0, unsupported: 0, omittedPages: 0, omittedImages: 0, omittedFiles: 0, omittedSyncedBlocks: 0 }
 }
 
+/**
+ * 블록 하나가 글의 어느 구간인가 (MD-2 · 정본 [보강 MD-2] ③) — 글 안의 글자 위치. 구간은 포함 관계로 중첩한다(부모 ⊃ 자식).
+ * `start` 는 첫 줄의 **줄 머리**(들여쓰기 · 인용 표지 포함) · `end` 는 마지막 줄의 끝(줄바꿈 앞).
+ */
+export type BlockSpan = {
+  readonly id: string
+  readonly start: number
+  readonly end: number
+  /** 이 블록의 모든 줄 앞에 붙은 들여쓰기 · 인용 표지(`> ` · 공백) — 떼어 내면 혼자 읽는 글이 된다. */
+  readonly prefix: string
+  /** 자리 표시 주석 한 줄뿐인 블록(지원 안 함 · 볼 수 없음 · 사본 생략) — 글로 건드릴 수 없다. */
+  readonly opaque: boolean
+}
+
+/** 글 속의 "볼 수 없는 멘션" 자리(`MENTION_OPEN n MENTION_CLOSE` 표지를 걷어 낸 글자 구간) — 원래 멘션으로 되돌리려고 번호를 남긴다. */
+export type HiddenRange = { readonly start: number; readonly end: number; readonly index: number }
+
 export type MarkdownResult = {
   readonly markdown: string
   readonly losses: MarkdownLosses
+  /** `options.map` 일 때만 — 블록마다의 구간(글 순서). */
+  readonly spans?: readonly BlockSpan[]
+  readonly hidden?: readonly HiddenRange[]
 }
+
+/** 볼 수 없는(또는 없는) 페이지를 멘션한 자리의 글자 — 저장된 제목을 쓰지 않는다(MD-1). */
+export const INACCESSIBLE_MENTION_TEXT = '(inaccessible page)'
+
+/** 구간 맵용 표지 줄 — 렌더 중에만 끼우고 곧 걷어 낸다. */
+const MAP_MARK = '\u0001'
+/** 볼 수 없는 멘션의 글 앞에 붙이는 표지(사설 영역 문자) — `OPEN 번호 CLOSE`. 맵 모드에서만. */
+export const MENTION_OPEN = ''
+export const MENTION_CLOSE = ''
 
 export type MarkdownPage = {
   readonly title: readonly RichTextRun[]
@@ -152,18 +181,78 @@ export function pageToMarkdown(
     readonly untitled: string
     /** `false` 면 첫 줄 `# 제목` 을 쓰지 않는다 — 본문만(공개 API 의 `markdown` · 제목은 페이지 객체의 것이다). 기본 `true`. 빈 본문은 빈 글. */
     readonly heading?: boolean
+    /** 블록마다의 구간 맵을 함께 낸다(MD-2) — 글은 이 옵션이 없을 때와 한 글자도 다르지 않다. */
+    readonly map?: boolean
   },
 ): MarkdownResult {
   const losses = emptyLosses() as Counters
   let toc: readonly TocEntry[] | null = null
-  const ctx: Ctx = { links, losses, rewrite: links.href ?? keepLink, toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))) }
+  const ctx: Ctx = {
+    links,
+    losses,
+    rewrite: links.href ?? keepLink,
+    toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))),
+    mapped: options.map === true,
+  }
 
   const body = renderSiblings(page.doc.blocks, ctx).lines
-  if (options.heading === false) return { markdown: body.length === 0 ? '' : `${body.join('\n')}\n`, losses: { ...losses } }
-  const title = toPlainText(page.title).trim() === '' ? [textRun(options.untitled)] : page.title
-  const lines = [headingLine(1, title, ctx), ...(body.length > 0 ? ['', ...body] : [])]
+  let lines: string[]
+  if (options.heading === false) {
+    lines = body
+  } else {
+    const title = toPlainText(page.title).trim() === '' ? [textRun(options.untitled)] : page.title
+    lines = [headingLine(1, title, ctx), ...(body.length > 0 ? ['', ...body] : [])]
+  }
+  if (!ctx.mapped) return { markdown: lines.length === 0 ? '' : `${lines.join('\n')}\n`, losses: { ...losses } }
+  const mapped = stripMarks(lines)
+  return { markdown: mapped.lines.length === 0 ? '' : `${mapped.lines.join('\n')}\n`, losses: { ...losses }, spans: mapped.spans, hidden: mapped.hidden }
+}
 
-  return { markdown: `${lines.join('\n')}\n`, losses: { ...losses } }
+const MARK_LINE = /^([ >]*)\u0001([SE])(.*)$/
+const OPEN_MARK = new RegExp(`${MENTION_OPEN}(\\d+)${MENTION_CLOSE}`, 'g')
+const PLACEHOLDER_LINE = /^[ >]*<!-- (?:unsupported block|unknown block|synced block omitted)/
+
+/** 표지 줄과 멘션 표지를 걷어 내고 블록 구간을 모은다 — 걷어 낸 글은 표지 없이 그린 글과 같다. */
+function stripMarks(input: readonly string[]): { lines: string[]; spans: BlockSpan[]; hidden: HiddenRange[] } {
+  const lines: string[] = []
+  const lineStart: number[] = []
+  const hidden: HiddenRange[] = []
+  const open: { id: string; line: number; prefix: string; slot: number }[] = []
+  const spans: (BlockSpan | null)[] = []
+  let pos = 0
+  for (const raw of input) {
+    const mark = MARK_LINE.exec(raw)
+    if (mark !== null) {
+      if (mark[2] === 'S') {
+        open.push({ id: mark[3]!, line: lines.length, prefix: mark[1]!, slot: spans.length })
+        spans.push(null)
+      } else {
+        const at = open.findLastIndex((o) => o.id === mark[3])
+        const o = open[at]
+        if (o === undefined) continue
+        open.splice(at, 1)
+        const last = lines.length - 1
+        if (last < o.line) continue
+        const opaque = last === o.line && PLACEHOLDER_LINE.test(lines[o.line]!)
+        spans[o.slot] = { id: o.id, start: lineStart[o.line]!, end: lineStart[last]! + lines[last]!.length, prefix: o.prefix, opaque }
+      }
+      continue
+    }
+    let line = raw
+    if (line.includes(MENTION_OPEN)) {
+      let removed = 0
+      line = raw.replace(OPEN_MARK, (whole, n: string, offset: number) => {
+        const start = pos + offset - removed
+        hidden.push({ start, end: start + INACCESSIBLE_MENTION_TEXT.length, index: Number(n) })
+        removed += whole.length
+        return ''
+      })
+    }
+    lineStart.push(pos)
+    lines.push(line)
+    pos += line.length + 1
+  }
+  return { lines, spans: spans.filter((s): s is BlockSpan => s !== null), hidden }
 }
 
 // ── 글자 분류 ─────────────────────────────────────────────────────────
@@ -473,6 +562,8 @@ type Ctx = {
   readonly rewrite: LinkRewrite
   /** 이 페이지의 목차 줄(8b-1) — 목차 블록이 있을 때만 한 번 센다. 편집기와 같은 규칙이다(`block/toc.ts`). */
   readonly toc: () => readonly TocEntry[]
+  /** 구간 맵을 낸다(MD-2) — 블록마다 표지 줄을 끼운다. */
+  readonly mapped: boolean
 }
 
 /** 같은 목록으로 이어지는 표지. 할 일과 글머리표는 둘 다 `-` 라 한 목록이 된다. */
@@ -519,13 +610,19 @@ function tableCellMarkdown(runs: readonly RichTextRun[], losses: Counters, rewri
  * (노션 enhanced markdown 의 탭 들여쓰기가 다른 렌더러에서 그렇게 보인다), 지우면
  * 같은 층이 된다. 코드 블록으로 보이는 백업보다 층을 잃은 백업이 낫다. 센다.
  */
-function flattenNonContainers(blocks: readonly EditorBlock[], losses: Counters): EditorBlock[] {
+/** 자식을 펴는 블록인가(문단 · 제목 · 코드 … 밑의 자식) — 글에서는 형제로 보인다. */
+export const liftsChildren = (block: EditorBlock): boolean => (block.children ?? []).length > 0 && !NESTS.has(block.type)
+
+function flattenNonContainers(blocks: readonly EditorBlock[], losses: Counters, groups?: Map<EditorBlock, number>): EditorBlock[] {
   const out: EditorBlock[] = []
   for (const block of blocks) {
     const children = block.children ?? []
     if (children.length > 0 && !NESTS.has(block.type)) {
       losses.flattened += children.length
-      out.push({ ...block, children: [] }, ...flattenNonContainers(children, losses))
+      const copy = { ...block, children: [] }
+      const rest = flattenNonContainers(children, losses, groups)
+      groups?.set(copy, rest.length)
+      out.push(copy, ...rest)
     } else {
       out.push(block)
     }
@@ -544,7 +641,15 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
   let previousType: string | null = null
   let number = 0
 
-  for (const block of flattenNonContainers(blocks, ctx.losses)) {
+  // 구간 맵 — 펴진 자식은 부모의 구간 안에 둔다(부모의 닫는 표지는 마지막 펴진 자손 뒤에 낸다)
+  const groups = ctx.mapped ? new Map<EditorBlock, number>() : undefined
+  const closers: { id: string; left: number }[] = []
+  const closeDone = (): void => {
+    for (const c of closers) c.left -= 1
+    while (closers.length > 0 && closers[closers.length - 1]!.left <= 0) lines.push(`${MAP_MARK}E${closers.pop()!.id}`)
+  }
+
+  for (const block of flattenNonContainers(blocks, ctx.losses, groups)) {
     // 번호는 바로 앞 형제가 번호 목록일 때만 잇는다 — 에디터가 보여주는 번호와 같다.
     number = block.type === 'numbered_list_item' ? (previousType === block.type ? number + 1 : 1) : 0
     previousType = block.type
@@ -552,6 +657,7 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
     const own = renderBlock(block, ctx, number)
     if (own.length === 0) {
       skipped = true
+      closeDone()
       continue
     }
 
@@ -574,7 +680,16 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
       firstType = block.type
     }
 
-    lines.push(...own)
+    if (ctx.mapped) {
+      lines.push(`${MAP_MARK}S${block.id}`, ...own)
+      const desc = groups?.get(block) ?? 0
+      // 자식이 없으면 바로 닫고, 있으면 마지막 펴진 자손 뒤에 닫는다. 앞서 연 부모들은 이 블록도 세어 한 칸 줄이고, 다 센 부모는 이 블록 뒤에 닫는다
+      if (desc === 0) lines.push(`${MAP_MARK}E${block.id}`)
+      closeDone()
+      if (desc > 0) closers.push({ id: block.id, left: desc })
+    } else {
+      lines.push(...own)
+    }
     last = block
     skipped = false
   }

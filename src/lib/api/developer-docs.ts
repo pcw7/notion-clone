@@ -218,7 +218,21 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
       '블록 약 20,000개까지 — 넘으면 얕은 층부터 자르고 truncated: true · unknown_block_ids(최대 100) · 끝에 <!-- unknown blocks reason="truncated" … -->.',
       '빈 곳은 사유를 적는다 — <!-- unsupported block type="…" id="…" --> (표현 못 함) · <!-- unknown block type="page" reason="forbidden" --> (볼 수 없음 · 제목 · id 없음).',
       '볼 수 없는 페이지의 멘션은 (inaccessible page) 글자 하나로 — 저장된 제목을 쓰지 않는다.',
-      '쓰기(PATCH)는 아직 없다 · 내보내기 정책이 꺼지면 소유자만.',
+      '내보내기 정책이 꺼지면 소유자만. markdown_version · include_transcript 는 받지 않는다(400) — 우리 문법은 노션의 v1 · v2 어느 쪽도 아니다.',
+    ],
+  },
+  {
+    title: '페이지 Markdown 쓰기 (MD-2)',
+    items: [
+      'PATCH /v1/pages/{page_id}/markdown — { type: "insert_content" | "update_content", … }. 응답은 쓴 뒤의 page_markdown(+ 있을 때만 warnings). allow_async 는 받지만 늘 동기로 끝난다.',
+      'insert_content { content, after? | position? } — after 는 "앞 글...끝 글" 선택(블록 중간도 된다) · position 은 start · end(기본 end) · 둘 다 주면 400 · 선택이 없거나 여럿이면 400.',
+      'update_content { content_updates: [{ old_str, new_str, replace_all_matches? }] (최대 100), allow_deleting_content? } — 정확 · 대소문자 구분 · 여럿에 맞으면 replace_all_matches 가 필요하다.',
+      '맞지 않는 항목은 건너뛰고 warnings: [{ code: "no_match" }] — 하나도 안 맞으면 400 이고 아무것도 바꾸지 않는다. 한 요청의 편집은 전부 되거나 전부 안 된다.',
+      '글에서 찾고 바뀐 구간에 걸린 블록만 다시 읽는다 — 손대지 않은 블록은 id · 색 · 속성 · 댓글 닻이 그대로다. 한 블록 안의 글만 바뀌면 그 블록의 id 를 지킨다.',
+      '보이지 않는 곳(<!-- unsupported … --> · <!-- unknown … --> · (inaccessible page))에 걸리면 400 · 표 · 열 · 동기화 블록 · 목차가 걸려도 400(블록 API 로).',
+      '하위 페이지 · 데이터베이스를 지우게 되는 편집은 allow_deleting_content: true 가 있어야 한다(400 이 이름을 적는다) · 볼 수 없는 하위 페이지는 그래도 못 지운다.',
+      '새 글이 표현 못 하는 것(변환기의 losses)을 담으면 400 — 조용히 버리지 않는다. replace_content · replace_content_range 는 아직 400(MD-3).',
+      'POST /v1/pages 의 markdown — children · content 와 함께 줄 수 없다 · properties.title 이 없으면 첫 # 제목이 제목이 된다 · 블록 5,000개까지.',
     ],
   },
   {
