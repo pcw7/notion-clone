@@ -147,12 +147,12 @@ describe('/v1 의 문', () => {
     if (skipReason) return t.skip(skipReason)
     const { token } = await member('본문')
     const post = (body: string, extra: Record<string, string> = {}) =>
-      call(ECHO, { method: 'POST', headers: { ...headersFor(token), 'content-type': 'application/json', ...extra }, body }, 'http://localhost/v1/echo')
+      call(ECHO, { method: 'POST', headers: { ...headersFor(token), 'content-type': 'application/json', ...extra }, body }, 'http://localhost/v1/search')
     const big = JSON.stringify({ text: 'x'.repeat(API_MAX_BODY_BYTES) })
     assertError(await post(big), 400, 'validation_error')
     // content-length 를 속여도(작게) 읽으며 센다
     const streamed = await ECHO(
-      new Request('http://localhost/v1/echo', {
+      new Request('http://localhost/v1/search', {
         method: 'POST',
         headers: { ...headersFor(token), 'content-type': 'application/json' },
         body: new ReadableStream({

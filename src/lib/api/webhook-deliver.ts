@@ -39,6 +39,7 @@ import {
   signWebhookBody,
   webhookRetryDelayMs,
 } from './webhook-format.ts'
+import { capabilityAllows, webhookEventCapability } from './token-capabilities.ts'
 import { defaultWebhookSender, skipPendingApiWebhookEventsIn, type ApiWebhookSender } from './webhooks.ts'
 
 /** 한 판에 잡는 구독의 수. */
@@ -81,6 +82,8 @@ type Skip =
   | 'entity_not_visible'
   | 'webhooks_disabled'
   | 'unseal_failed'
+  /** 토큰의 능력이 이 이벤트를 받기에 모자란다(MC-4) — 내용 이벤트는 `read_content` · 코멘트 이벤트는 `read_comments`. */
+  | 'capability_missing'
 
 /** 컨텍스트를 얻지 못한 까닭 → 건너뛴 까닭. 폐기 · 만료 밖은 모두 "볼 수 없게 됐다"(사람 · 멤버십 · 게스트 · SSO · 지운 워크스페이스). */
 function skipOfDenial(reason: SessionDenialReason): Skip {
@@ -252,6 +255,12 @@ async function deliverSubscription(
     if (url === null || secret === null) {
       await skipAll('unseal_failed')
       return false
+    }
+    // 능력(MC-4) — 지금 토큰의 능력으로 받을 수 없는 이벤트는 보내지 않는다(만든 뒤에 능력이 줄었다). 노션도 능력이 없으면 그 이벤트를 받지 못한다
+    const needed = webhookEventCapability(head.type)
+    if (needed !== null && !capabilityAllows(resolved.context.apiToken?.capabilities ?? [], needed)) {
+      if (await finishOne(head.id, subscriptionId, lease, { status: 'skipped', reason: 'capability_missing', now })) tally.skipped += 1
+      continue
     }
     if (!(await entityVisible(resolved.context, subscriptionId, head))) {
       if (await finishOne(head.id, subscriptionId, lease, { status: 'skipped', reason: 'entity_not_visible', now })) tally.skipped += 1

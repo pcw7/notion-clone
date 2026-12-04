@@ -26,6 +26,7 @@ import { isUuid } from '../ids.ts'
 import { postJsonText, type OutboundResult, type OutboundUrlProblem } from '../net/outbound.ts'
 import { sealWebhookSecret, sealWebhookUrl, unsealWebhookSecret, unsealWebhookUrl, webhookUrlHint } from '../net/url-seal.ts'
 import { webhooksAllowedIn } from '../notification/webhook-switch.ts'
+import { eventsBeyondCapabilities, parseCapabilities, type TokenCapability } from './token-capabilities.ts'
 import { parseEventTypes, TEST_EVENT_TYPE } from './webhook-events.ts'
 import {
   checkWebhookUrl,
@@ -53,6 +54,8 @@ export type ApiWebhookFailure =
   | 'invalid_url'
   /** 이벤트가 없거나 카탈로그 밖이다. */
   | 'invalid_events'
+  /** 고른 이벤트 중 이 토큰의 능력으로 받을 수 없는 것이 있다(MC-4). */
+  | 'events_not_allowed'
   /** 이 토큰의 구독이 이미 5개다. */
   | 'too_many'
   /** 이 워크스페이스의 구독이 이미 50개다. */
@@ -133,16 +136,16 @@ async function tokenGate(
   ctx: SessionContext,
   tokenId: string,
   lock: boolean,
-): Promise<{ readonly ok: true; readonly expired: boolean } | ReturnType<typeof fail>> {
+): Promise<{ readonly ok: true; readonly expired: boolean; readonly capabilities: readonly TokenCapability[] } | ReturnType<typeof fail>> {
   if (!isLoginSession(ctx)) return fail('forbidden')
   if (!isUuid(tokenId)) return fail('not_found')
-  const row = await tx.queryMaybe<{ expired: boolean }>(
-    `SELECT (expires_at IS NOT NULL AND expires_at <= now()) AS expired FROM api_token
+  const row = await tx.queryMaybe<{ expired: boolean; capabilities: string[] }>(
+    `SELECT (expires_at IS NOT NULL AND expires_at <= now()) AS expired, capabilities FROM api_token
       WHERE id = $1 AND workspace_id = $2 AND user_id = $3 AND revoked_at IS NULL
       ${lock ? 'FOR UPDATE' : ''}`,
     [tokenId, ctx.workspaceId, ctx.userId],
   )
-  return row === null ? fail('not_found') : { ok: true, expired: row.expired }
+  return row === null ? fail('not_found') : { ok: true, expired: row.expired, capabilities: parseCapabilities(row.capabilities) ?? [] }
 }
 
 type SubRow = {
@@ -341,6 +344,9 @@ export async function createApiWebhook(
     if (!(await webhooksAllowedIn(tx, ctx.workspaceId))) return fail('webhooks_disabled')
     if (!checked.ok) return fail('invalid_url', checked.problem)
     if (events === null) return fail('invalid_events')
+    // 능력(MC-4) — 토큰이 못 읽는 것의 이벤트는 받을 수 없다: 내용 이벤트는 `read_content` · 코멘트 이벤트는 `read_comments`. 조용히 거르지 않고
+    // 거부한다(구독이 됐는데 아무것도 안 오는 것보다 낫다) · 만든 뒤에 능력이 줄면 배달이 건너뛴다(`capability_missing`)
+    if (eventsBeyondCapabilities(events, gate.capabilities).length > 0) return fail('events_not_allowed')
     const perToken = await tx.queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM api_webhook_subscription WHERE api_token_id = $1`, [tokenId])
     if (perToken.n >= MAX_WEBHOOKS_PER_TOKEN) return fail('too_many')
     // 워크스페이스마다 세기 — 다른 사람 · 토큰의 동시 만들기와 줄 선다

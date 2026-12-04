@@ -6,11 +6,24 @@
  *   DELETE → { ok } · 내 (살아 있는) 토큰이 아니면 404 `not_found`
  */
 
-import { revokeApiToken } from '@/lib/api/api-token'
-import { requireWorkspaceSession } from '@/lib/auth/route-session'
+import { revokeApiToken, updateApiTokenCapabilities } from '@/lib/api/api-token'
+import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { apiTokenFailure } from '../http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/api-tokens/[tokenId]'>
+
+/** PATCH { capabilities } → { ok, summary } — 능력을 고친다(MC-4 · 정본 ⑮). 로그인 세션만 · 감사 로그에 남는다. */
+export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
+  const { workspaceId, tokenId } = await ctx.params
+  const session = await requireWorkspaceSession(workspaceId)
+  if (!session.ok) return session.response
+  const parsed = await readJsonBody(request)
+  if (!parsed.ok) return parsed.response
+  const body = (typeof parsed.body === 'object' && parsed.body !== null ? parsed.body : {}) as { capabilities?: unknown }
+  const result = await updateApiTokenCapabilities(session.ctx, tokenId, body.capabilities)
+  if (!result.ok) return apiTokenFailure(result.reason)
+  return Response.json({ ok: true, summary: result.value }, { headers: { 'cache-control': 'no-store' } })
+}
 
 export async function DELETE(_request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId, tokenId } = await ctx.params

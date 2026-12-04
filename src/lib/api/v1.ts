@@ -10,6 +10,7 @@
  *   3. 발급자 — `resolveSessionContext({ apiToken })`(발급자는 그대로 둘이다 · 같은 0단계 게이트). 모르는 · 폐기한 · 만료된 토큰과 게이트가
  *      막은 토큰(내보낸 멤버 · 멈춘 사람 · 지운 워크스페이스 · 지운 계정)은 모두 401 `unauthorized` — 어느 쪽인지 말하지 않는다.
  *   4. 레이트리밋 — 토큰마다(`API_RATE_RULE`) · 넘으면 429 `rate_limited` + `Retry-After`. 저장소 장애면 연다(`rate-limit.ts` 의 판단).
+ *   4b. 능력 — 이 주소가 요구하는 능력(`endpoints.ts` 의 `capability`)이 토큰에 없으면 403 `restricted_resource`(MC-4 · 정본 ⑮). 핸들러 앞이다.
  *   5. 본문 — 500KB 까지 읽는다(넘으면 400 `validation_error`) · JSON 이 아니면 400 `invalid_json`. 파일 보내기(API-7 — `{ body: 'multipart' }`)는
  *      `multipart/form-data` 만 · 상한은 파일 하나의 상한 + 64KB(`API_MAX_MULTIPART_BYTES`) · 핸들러는 `FormData` 를 받는다.
  *   6. 처리 — 볼 수 없는 것은 404 `object_not_found`(있는지 새지 않는다 · 403 으로 답하지 않는다).
@@ -24,7 +25,8 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { asActorOf } from '../db/actor.ts'
 import { bearerApiToken, consumeTokenRate, readCappedBody, resolveApiTokenContext } from './api-door.ts'
-import { unsupportedEndpoint, unsupportedMessage } from './endpoints.ts'
+import { endpointCapability, unsupportedEndpoint, unsupportedMessage } from './endpoints.ts'
+import { contextAllows, MISSING_CAPABILITY_MESSAGE } from './token-capabilities.ts'
 import {
   API_MAX_BODY_BYTES,
   API_MAX_MULTIPART_BYTES,
@@ -124,6 +126,13 @@ export function v1Route(handler: V1Handler, options: V1RouteOptions = {}): V1Rou
       const limit = await consumeTokenRate(ctx, API_RATE_NAMESPACE, API_RATE_RULE)
       if (!limit.allowed) {
         return error(429, 'rate_limited', API_MESSAGES.rateLimited, requestId, { 'retry-after': String(limit.retryAfter) })
+      }
+
+      // 능력 — 토큰의 능력은 사람의 권한과 곱이다(MC-4 · 정본 [보강 API-1] ⑮). 핸들러 앞에서 문이 한 번에 묻는다. 표(`API_ENDPOINTS`)에 없는
+      // 주소는 닫는다(받지 않는 주소를 400 으로 말하는 `v1InvalidUrl` 만 지난다 — 그것은 아무것도 읽거나 쓰지 않는다)
+      if (handler !== v1InvalidUrl) {
+        const needed = endpointCapability(request.method, new URL(request.url).pathname)
+        if (needed === null || !contextAllows(ctx, needed)) return error(403, 'restricted_resource', MISSING_CAPABILITY_MESSAGE, requestId)
       }
 
       let body: unknown = undefined

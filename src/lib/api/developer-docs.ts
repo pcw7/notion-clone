@@ -61,7 +61,7 @@ export const ERROR_CODES = {
   missing_version: { status: 400, when: 'Notion-Version 머리가 없다' },
   validation_error: { status: 400, when: '본문 · 매개변수가 틀렸다 · 지원하지 않는 기능 · 잠긴 페이지 쓰기' },
   unauthorized: { status: 401, when: '토큰이 없거나 · 틀렸거나 · 폐기 · 만료됐다(어느 쪽인지 말하지 않는다)' },
-  restricted_resource: { status: 403, when: '볼 수는 있지만 고칠 권한이 없다 · 내보내기 정책이 막았다' },
+  restricted_resource: { status: 403, when: '볼 수는 있지만 고칠 권한이 없다 · 내보내기 정책이 막았다 · 토큰의 능력이 모자라다(읽기 전용 토큰의 쓰기)' },
   object_not_found: { status: 404, when: '없거나 볼 권한이 없다(있는지 새지 않는다)' },
   conflict_error: { status: 409, when: '동시에 쓴 것과 부딪쳤다 — 다시 보낸다' },
   rate_limited: { status: 429, when: '요청이 너무 잦다 — Retry-After 만큼 기다린다' },

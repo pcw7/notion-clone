@@ -6136,6 +6136,22 @@ try {
     const strangerWs = randomUUID()
     await client.query(`INSERT INTO workspace (id, name, region_id, created_at) VALUES ($1, '토큰의 남', 'local', now())`, [strangerWs])
     await rejectsBy('★ 멤버였던 적 없는 워크스페이스의 토큰', insertToken, tok({ ws: strangerWs }), 'fk_api_token_member')
+
+    // 능력(0178 · MC-4 · §3.1 [보강 API-1] ⑮) — 기본은 전부 · 알려진 값만 · 비지 않음 · 이메일은 사용자 읽기를 전제 · 겹침 · NULL 원소
+    const defaulted = (await client.query(`SELECT capabilities FROM api_token WHERE token_hash = $1`, [okHash])).rows[0]
+    const ALL7 = ['read_content', 'update_content', 'insert_content', 'read_comments', 'insert_comments', 'read_users', 'read_user_emails']
+    if (defaulted && JSON.stringify(defaulted.capabilities) === JSON.stringify(ALL7)) ok('★ 능력을 안 적은 토큰은 전부(기존 토큰의 동작 그대로)')
+    else fail(`능력의 기본이 전부가 아니다 — ${JSON.stringify(defaulted)}`)
+    const insertCaps = `INSERT INTO api_token (id, user_id, workspace_id, name, token_hash, last4, created_at, capabilities)
+                        VALUES ($1, $2, $3, '능력 프로브', $4, 'Ab9z', '2026-11-16T00:00:00Z', $5::text[])`
+    const caps = (list) => [randomUUID(), userId, wsId, hex(Math.floor(Math.random() * 1e15)), list]
+    await client.query(insertCaps, caps(['read_content', 'read_comments', 'read_users']))
+    await client.query(insertCaps, caps(['read_users', 'read_user_emails']))
+    ok('능력 정상 삽입 (읽기 전용 · 사용자 + 이메일)')
+    await rejectsBy('★ 모르는 능력', insertCaps, caps(['read_content', 'delete_everything']), 'ck_api_token_capabilities_known')
+    await rejectsBy('★ 빈 능력(아무것도 못 하는 토큰)', insertCaps, caps([]), 'ck_api_token_capabilities_nonempty')
+    await rejectsBy('★ 이메일만(사용자 읽기 없이)', insertCaps, caps(['read_content', 'read_user_emails']), 'ck_api_token_capabilities_emails')
+    await rejectsBy('능력에 NULL 원소', insertCaps, caps(['read_content', null]), 'ck_api_token_capabilities_known')
   }
 
   {
@@ -6876,7 +6892,7 @@ try {
         'ck_api_webhook_event_delivered', 'ck_api_webhook_event_failed', 'ck_api_webhook_event_skipped', 'ck_api_webhook_event_attempted',
         'ck_api_webhook_event_test',
       ],
-      api_token: ['uq_api_token_owner'],
+      api_token: ['uq_api_token_owner', 'ck_api_token_capabilities_known', 'ck_api_token_capabilities_nonempty', 'ck_api_token_capabilities_emails'],
     }
     for (const [table, names] of Object.entries(HOOK_CONSTRAINTS)) {
       for (const name of names) {
@@ -7006,6 +7022,9 @@ try {
     await rejectsBy('★ 까닭 없는 건너뜀', insertEvent, ev({ status: 'skipped', next: null, finished: at }), 'ck_api_webhook_event_skipped')
     await rejectsBy('보냈는데 건너뜀의 까닭', insertEvent, ev({ status: 'delivered', attempts: 1, next: null, last: at, http: 200, finished: at, skip: 'paused' }), 'ck_api_webhook_event_skipped')
     await rejectsBy('모르는 건너뜀의 까닭', insertEvent, ev({ status: 'skipped', next: null, finished: at, skip: 'bored' }), 'ck_api_webhook_event_skip_reason')
+    // 0178 — 능력이 모자라 건너뛴 이벤트(MC-4)는 받는다
+    await client.query(insertEvent, ev({ status: 'skipped', next: null, finished: at, skip: 'capability_missing' }))
+    ok('건너뜀의 까닭 capability_missing(0178)을 받는다')
     await rejectsBy('시도했는데 시도 시각이 없다', insertEvent, ev({ attempts: 1 }), 'ck_api_webhook_event_attempted')
     await rejectsBy('시도한 적 없는데 시도 시각', insertEvent, ev({ last: at }), 'ck_api_webhook_event_attempted')
     await rejectsBy('HTTP 상태가 아니다', insertEvent, ev({ attempts: 1, last: at, http: 42 }), 'ck_api_webhook_event_http')

@@ -28,7 +28,9 @@ import {
   sdkSample,
 } from '@/lib/api/developer-docs'
 import { API_ENDPOINT_GROUPS, API_ENDPOINTS, API_UNSUPPORTED, UNSUPPORTED_FAMILIES, type UnsupportedFamily } from '@/lib/api/endpoints'
+import { CAPABILITY_LABEL, TOKEN_CAPABILITIES } from '@/lib/api/token-capabilities'
 import { MCP_RATE_RULE, MCP_SEARCH_RATE_RULE, MCP_TOOLS } from '@/lib/mcp/server'
+import { MCP_TOOL_VISIBLE_WITH } from '@/lib/mcp/tool-capabilities'
 import { MCP_SUPPORTED_VERSIONS } from '@/lib/mcp/protocol'
 import { SCREEN_TITLES } from '@/lib/nav/screen-title'
 
@@ -138,7 +140,57 @@ export default async function DevelopersPage() {
           </li>
           <li>설정에서 폐기하면 곧바로 401 이 됩니다. 저장은 해시만 하므로 잃어버린 값은 되찾을 수 없습니다 — 새로 만드세요.</li>
           <li>비밀번호 · 2단계 인증 · 세션 · 토큰 · 멤버 · 요금제 관리는 토큰으로 하지 않습니다. 쿠키는 보지 않습니다(토큰만).</li>
+          <li data-testid="developer-docs-capabilities-note">
+            <strong>토큰마다 능력을 고릅니다</strong>(만들 때 · 만든 뒤에도). 능력은 노션 통합의 것과 같은 이름이고, 사람의 권한과 <strong>곱</strong>입니다 — 둘 다
+            있어야 됩니다. 기본은 전부, <strong>AI 에이전트에는 읽기 전용 토큰을 먼저 쓰세요.</strong> 능력이 모자란 주소는 403{' '}
+            <Code>restricted_resource</Code>입니다.
+          </li>
         </ul>
+        <div className="overflow-x-auto" data-testid="developer-docs-capabilities">
+          <table className="mt-1 w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                <th className={TH}>능력</th>
+                <th className={TH}>되는 주소 · 도구</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TOKEN_CAPABILITIES.map((c) => (
+                <tr key={c} data-testid="api-capability-row" data-capability={c}>
+                  <td className={`${TD} whitespace-nowrap`}>
+                    <span className="font-mono text-xs">{c}</span>
+                    <span className={`block text-xs ${MUTED}`}>{CAPABILITY_LABEL[c]}</span>
+                  </td>
+                  <td className={TD}>
+                    {c === 'read_user_emails' ? (
+                      <span className={`text-xs ${MUTED}`}>사용자 객체의 이메일(없으면 person 이 빈 객체) — read_users 가 있어야 합니다</span>
+                    ) : (
+                      <span className="break-all font-mono text-xs">
+                        {API_ENDPOINTS.filter((e) => e.capability === c)
+                          .map((e) => `${e.method} ${e.path}`)
+                          .join(' · ') || '—'}
+                      </span>
+                    )}
+                    {MCP_TOOLS.some((t) => MCP_TOOL_VISIBLE_WITH[t.name]?.includes(c)) && (
+                      <span className={`block text-xs ${MUTED}`}>
+                        MCP: {MCP_TOOLS.filter((t) => MCP_TOOL_VISIBLE_WITH[t.name]?.includes(c)).map((t) => t.name).join(' · ')}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              <tr>
+                <td className={`${TD} whitespace-nowrap font-mono text-xs`}>(어느 토큰이나)</td>
+                <td className={`${TD} break-all font-mono text-xs`}>
+                  {API_ENDPOINTS.filter((e) => e.capability === 'self')
+                    .map((e) => `${e.method} ${e.path}`)
+                    .join(' · ')}
+                  <span className={`block font-sans ${MUTED}`}>MCP: fetch &quot;self&quot;</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </Section>
 
       <Section id="version" title="판(Notion-Version)">
@@ -317,7 +369,8 @@ export default async function DevelopersPage() {
         <p className={MUTED}>삭제 · 휴지통 · 옮기기 도구는 없습니다. 호출은 설정의 토큰 줄 &quot;MCP 호출&quot;에서 최근 50개까지 볼 수 있습니다.</p>
         <p role="note" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
           <strong>보안 주의</strong> — 페이지의 글이 에이전트를 조종할 수 있습니다(프롬프트 인젝션). 믿지 못할 글이 든 페이지를 읽게 하면 에이전트가 그 글의
-          지시대로 쓰기 도구를 부를 수 있으니, 쓰기 도구는 클라이언트에서 호출마다 확인을 받도록 켜 두세요.
+          지시대로 쓰기 도구를 부를 수 있으니, <strong>에이전트에는 읽기 전용 토큰을 먼저 쓰세요</strong>(설정 → API 토큰에서 &quot;읽기 전용&quot;으로
+          만듭니다 — 도구 목록에 쓰기 도구가 아예 보이지 않고, 불러도 거부합니다). 쓰기가 필요하면 클라이언트에서 쓰기 도구를 호출마다 확인받도록 켜 두세요.
         </p>
       </Section>
 
