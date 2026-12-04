@@ -9250,6 +9250,41 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑧ **하지 않는 것** — 자동 매칭 · 질문에서 스킬 추천 · 대화 단위로 스킬 고정 · 스킬 안의 `@` 가 가리킨 일반 페이지의 글 싣기(스킬이 아닌 페이지는
 > 지시가 되지 않는다) · 스킬이 도구 · 쓰기를 부르는 것(F-10-09 의 일 — 이 대화는 읽기만) · 스킬 실행 상한의 별도 한도(응답 하나의 한도가 그대로).
 
+**[보강 MD-1] Markdown API — 읽기 `GET /v1/pages/{page_id}/markdown`** ⟨69번 트랙 첫 조각 · 09 F-09-22 · 2026-12-05 · 마이그레이션 없음⟩
+> 트랙: MD-1(읽기) → MD-2(쓰기 `PATCH …/markdown` · `POST /v1/pages` 의 `markdown`) → MD-3(앱의 "Markdown 으로 복사" 등 남은 것).
+> ① **문법 판결 — 12번 판결의 문법을 그대로 쓴다**(CommonMark + GFM + HTML 블록 `<details>` · `<aside>` · `<u>`). **직렬화기는 하나다** —
+> 익스포트(ZIP) · MCP `fetch` · 이 API 가 `markdown.ts` 의 `pageToMarkdown` 을 공유한다(09: *"따로 만들면 왕복 불일치 버그가 영구적으로
+> 남는다"*). 노션의 enhanced markdown 태그(`<callout>` · `<columns>` · `<page url>` …)를 **새로 만들지 않는다**(09 의 클론 대안과 같다 · 노션
+> 클라이언트가 받아도 CommonMark 로 읽힌다). 같은 경로로 MCP `fetch` 와 API 의 본문이 **한 함수**(`export/page-markdown.ts` `readPageMarkdown`)에서
+> 나온다 — MCP 는 첫 줄 `# 제목` 을 쓰고(`heading: true`) API 는 쓰지 않는다(`heading: false` — 제목은 페이지 객체의 것 · 노션의 응답도 본문만이다).
+> ② **응답** `{ object: 'page_markdown', id, markdown, truncated, unknown_block_ids }` · 빈 페이지는 `markdown: ''`. 문은 공용 `v1Route`: 능력
+> `read_content`(읽기 전용 토큰은 된다 · 없으면 403 `restricted_resource`) · 없거나 볼 수 없거나 휴지통이면 404 `object_not_found` · 호출 기록 · 분당 상한은
+> 기존 `/v1` 규칙 그대로. 하위 페이지는 펼치지 않고 링크 한 줄이다(순환 없음). 올린 이미지 · 파일은 읽을 수 있을 때 **1시간 사는 서명 주소**(블록 API 와
+> 같다 — 전에는 MCP `fetch` 가 올린 파일을 조용히 뺐다) · 바깥 주소는 그대로.
+> ③ **크기 상한 = 그 페이지 자기 본문 20,000 블록**(`PAGE_MARKDOWN_MAX_BLOCKS` — 노션의 공식 값과 같다 · SDK 로 옮겨 쓰던 코드가 같은 크기를 가정한다 ·
+> 한 요청이 메모리에 올려도 되는 선이고 MCP `fetch` 의 상한과 같은 수다). 하위 페이지 안은 세지 않는다(얕은 읽기 — `readExportSnapshot` `shallow`). 넘으면
+> **거절하지 않고 자른다**(API 만 — MCP 는 모델의 문맥보다 큰 것을 거절하는 기존 동작 그대로 `truncate: false`): 얕은 층(깊이 → 순서 키 → id)부터 상한까지
+> 읽는다(부모가 늘 자식보다 앞이라 잘린 뒤에도 트리가 이어진다 · 루트 포함) · `truncated: true` · `unknown_block_ids` = **못 읽은 블록의 앞쪽 id 최대 100**
+> (같은 순서) · 본문 끝에 `<!-- unknown blocks reason="truncated" limit="N" -->`. 동기화 블록 펼침 · 볼 수 없는 자리 표시가 상한을 넘어도 잘린 것으로 센다.
+> ④ **`<unknown>` 사유 셋 — 빈 곳이 조용히 생기지 않는다**(09 의 권고 · 노션보다 나은 지점). 노션의 `<unknown>` 은 사유를 가르지 않는다. 표기는 12번 판결의 문법
+> 안의 HTML 주석이다: (a) **지원 안 함** — 익스포트와 같은 기존 주석 `<!-- unsupported block type="x" id="…" -->`(`id` 가 있어 MD-2 가 원본을 찾는다 · 표현 못 하는
+> 블록 · 링크 대상이 아닌 인라인 데이터베이스) (b) **볼 수 없음** — `<!-- unknown block type="page" reason="forbidden" -->`(볼 수 없는 하위 페이지 ·
+> 못 읽는 올린 이미지 · 파일은 `type="image"` · `"file"`) — **id 도 제목도 싣지 않는다**(있다는 사실만 · 노션과 같다) (c) **잘림** — 위 ③. 셋을 한 표기로 합치지
+> 않는다. `<unknown url=… alt=…/>` 같은 노션 태그는 쓰지 않는다.
+> ⑤ **볼 수 없는 페이지를 멘션하면 — 제목을 쓰지 않는다.** 멘션 런의 `plain_text` 는 만든 때의 제목이라 그대로 쓰면 권한이 없는 사람에게 제목이 샌다(익스포트 ·
+> 이전 MCP `fetch` 도 같은 구멍이었다 — 아래 남은 위험). 직렬화 **전에** 본문 · 표 칸 · 제목의 페이지 · 데이터베이스 멘션 id 를 모아 한 번의 읽기로 `readableScopes`
+> 안의 것만 현재 제목으로 정한다: 읽을 수 있으면 `[현재 제목](앱 주소)`(저장된 글이 아니라 **지금의 제목**) · 읽을 수 없거나 없거나 휴지통이면 **같은 글자
+> `(inaccessible page)`**(볼 수 없는 것과 없는 것을 가르지 않는다 — 있는지 새지 않는다 · 식별자도 싣지 않는다). 사용자 멘션은 그대로(이름 글자).
+> ⑥ **익스포트 정책(`allow_export`)은 이 길에도 건다** — 꺼지면 소유자가 아닌 사람은 403 `restricted_resource`(`policyBlock` — 블록 API · MCP `fetch` 와 같은
+> 게이트 · 토큰의 사람 기준). 본문 전체를 한 번에 내주는 길이라 파일 내보내기와 같은 위험이다.
+> ⑦ **SDK 대조** — `pages.retrieveMarkdown` 은 "지원"(표 `API_ENDPOINTS` · 능력 `read_content`)으로 옮겼다. `pages.updateMarkdown`(PATCH)은 MD-2 까지 받지 않는 주소
+> (400 `validation_error` · `API_UNSUPPORTED`). SDK 의 `Client` 로 실제 응답을 받는 시험이 있다.
+> ⑧ **이번 조각이 하지 않는 것** — 쓰기(MD-2) · 앱의 "Markdown 으로 복사"(MD-3) · 왕복(`unsupported` 주석의 id 로 원본 복원 — MD-2). **남은 위험**: (a) ZIP 익스포트도
+> 멘션 글자를 저장된 `plain_text` 로 쓴다 — 같은 해결(직렬화 전 멘션 정리)을 익스포트에 걸지는 이번에 하지 않았다 (b) 볼 수 없는 **데이터베이스**를 본문에서
+> 가리킨 자리는 스냅숏에 자리 표시조차 없어 표시 없이 빠진다(하위 페이지만 자리 표시를 읽는다) (c) 얕은 층부터 자르므로 깊게 중첩된 큰 페이지는 위쪽 블록의
+> 아래가 먼저 잘린다 — 순서 키를 층 사이에서 견주지 않는다(같은 부모끼리만 의미가 있다) (d) 서명 주소는 1시간 뒤 죽는다(저장한 마크다운의 이미지 링크가 썩는다 —
+> 노션도 같다).
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**

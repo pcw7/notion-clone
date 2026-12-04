@@ -92,6 +92,11 @@ export type MarkdownLinks = {
    * 않으면 그대로. 안전한 주소인지는 바꾼 **뒤에** 본다(상대 경로는 안전하다 · 바꾸지 못한 `javascript:` 는 여전히 뺀다).
    */
   readonly href?: (url: string) => string
+  /**
+   * 위 `page` · `image` · `file` 이 뺀 자리에 **남길 한 줄**(MD-1 · 공개 API) — 주석 한 줄이다. 없거나 null 이면 아무것도 남기지 않는다(ZIP 의
+   * 익스포트는 `losses` 로만 센다). API 는 빈 곳이 조용히 생기지 않게 사유를 적는다.
+   */
+  readonly omitted?: (kind: 'page' | 'image' | 'file', id: string) => string | null
 }
 
 /** 글자 링크의 주소를 바꾸는 함수 — 기본은 그대로. */
@@ -143,14 +148,19 @@ export type MarkdownPage = {
 export function pageToMarkdown(
   page: MarkdownPage,
   links: MarkdownLinks,
-  options: { readonly untitled: string },
+  options: {
+    readonly untitled: string
+    /** `false` 면 첫 줄 `# 제목` 을 쓰지 않는다 — 본문만(공개 API 의 `markdown` · 제목은 페이지 객체의 것이다). 기본 `true`. 빈 본문은 빈 글. */
+    readonly heading?: boolean
+  },
 ): MarkdownResult {
   const losses = emptyLosses() as Counters
   let toc: readonly TocEntry[] | null = null
   const ctx: Ctx = { links, losses, rewrite: links.href ?? keepLink, toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))) }
 
-  const title = toPlainText(page.title).trim() === '' ? [textRun(options.untitled)] : page.title
   const body = renderSiblings(page.doc.blocks, ctx).lines
+  if (options.heading === false) return { markdown: body.length === 0 ? '' : `${body.join('\n')}\n`, losses: { ...losses } }
+  const title = toPlainText(page.title).trim() === '' ? [textRun(options.untitled)] : page.title
   const lines = [headingLine(1, title, ctx), ...(body.length > 0 ? ['', ...body] : [])]
 
   return { markdown: `${lines.join('\n')}\n`, losses: { ...losses } }
@@ -744,7 +754,7 @@ function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
       const href = links.image(source)
       if (href === null) {
         losses.omittedImages += 1
-        return []
+        return gapLines(links.omitted?.('image', block.id))
       }
       // 대체 텍스트(10d-1a) — 장식이면 빈 말 · 있으면 그것 · 없으면 캡션(편집기 · 공개 화면과 같은 함수)
       const alt = escapeText(imageAltText(block.format, block.properties).replace(/\s+/g, ' ').trim())
@@ -765,7 +775,7 @@ function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
             : null
       if (target === null) {
         losses.omittedFiles += 1
-        return []
+        return gapLines(links.omitted?.('file', block.id))
       }
       const name = escapeText(target.name.replace(/\s+/g, ' ').trim() || '파일')
       return [`[${name}](${linkDestination(target.href)})`]
@@ -793,7 +803,7 @@ function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
       const target = links.page(block.id)
       if (target === null) {
         losses.omittedPages += 1
-        return []
+        return gapLines(links.omitted?.('page', block.id))
       }
       const label = escapeText(target.title.replace(/\s+/g, ' ').trim())
       return [`[${label}](${linkDestination(target.href)})`]
@@ -813,13 +823,15 @@ function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
   }
 }
 
+const gapLines = (line: string | null | undefined): string[] => (line === null || line === undefined ? [] : [line])
+
 /**
  * 모르는 블록의 흔적. 렌더러에는 보이지 않고, 임포터(F-09-12)가 원본을 찾을 단서가 된다
  * (F-09-22 클론 대안: *"미지원 블록은 주석으로 보존"*).
  *
  * 타입 이름은 저장된 문자열이라 `-->` 가 들어 있으면 주석 밖으로 나온다. 모양을 강제한다.
  */
-function unsupportedComment(type: string, id: string): string {
+export function unsupportedComment(type: string, id: string): string {
   const safeType = /^[a-z0-9_]{1,64}$/.test(type) ? type : 'unknown'
   const safeId = isUuid(id) ? ` id="${id}"` : ''
   return `<!-- unsupported block type="${safeType}"${safeId} -->`

@@ -157,13 +157,14 @@ test('★ SDK 대조(⑭ ②) — 공식 SDK 의 메서드는 모두 받는 주�
     assert.ok(!(ours.has(sdk) && gaps.has(sdk)), `${sdk} 가 두 표에 다 있다`)
   }
   for (const sdk of [...ours.keys(), ...gaps.keys()]) assert.ok(calls.has(sdk), `${sdk} 는 SDK 에 없다`)
-  // 이 조각이 센 수 — ✅ 33 · 400 29 · 해당 없음(OAuth) 3
+  // 센 수 — ✅ 34(MD-1 이 pages.retrieveMarkdown 을 더했다) · 400 28 · 해당 없음(OAuth) 3
   const na = API_UNSUPPORTED.filter((e) => !UNSUPPORTED_FAMILIES[e.family].applicable).length
-  assert.deepEqual([ours.size, gaps.size - na, na], [33, 29, 3])
+  assert.deepEqual([ours.size, gaps.size - na, na], [34, 28, 3])
 })
 
 test('받지 않는 주소 — 메서드 · 주소 틀로 맞추고(끝의 / 는 뗀다) · 받는 주소와 겹치지 않는다 · 글은 SDK 메서드와 까닭', () => {
-  assert.equal(unsupportedEndpoint('GET', '/v1/pages/abc/markdown')?.sdk, 'pages.retrieveMarkdown')
+  assert.equal(unsupportedEndpoint('GET', '/v1/pages/abc/markdown'), null) // MD-1 — 읽기는 받는다
+  assert.equal(endpointCapability('GET', '/v1/pages/abc/markdown'), 'read_content')
   assert.equal(unsupportedEndpoint('patch', '/v1/pages/abc/markdown/')?.sdk, 'pages.updateMarkdown')
   assert.equal(unsupportedEndpoint('POST', '/v1/blocks/meeting_notes')?.sdk, 'blocks.meetingNotes.create')
   assert.equal(unsupportedEndpoint('POST', '/v1/sessions')?.sdk, 'sessions.update')

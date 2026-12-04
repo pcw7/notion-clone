@@ -110,6 +110,10 @@ export type ExportSnapshot = {
   readonly excluded?: Readonly<Record<string, number>>
   /** 본문 북마크의 제목(F-4b) — 열쇠는 해시를 뗀 주소. 메타 캐시를 읽기만 한 것 · 없으면 주소가 제목이다. */
   readonly bookmarkTitles?: ReadonlyMap<string, string>
+  /** 본문 자리만 읽은(볼 수 없는) 하위 페이지의 id — 제목 · 내용은 읽지 않았다. 마크다운 API 가 "볼 수 없음"으로 표시한다(MD-1). */
+  readonly unreadablePageIds?: ReadonlySet<string>
+  /** 잘라서 읽었다(`truncate` — MD-1) — 못 읽은 블록의 앞쪽 id(최대 100). 없으면 다 읽었다. */
+  readonly truncation?: { readonly omittedBlockIds: readonly string[] }
 }
 
 // ── 계획 (출력) ───────────────────────────────────────────────────────
