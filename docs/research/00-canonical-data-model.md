@@ -3395,7 +3395,7 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > 아니다). **인자 원문 · 검색어 · 결과를 남기지 않는다** — `args_digest` = (워크스페이스 id + 도구 이름 + 열쇠를 정렬한 인자 JSON)의 **HMAC-SHA256** hex(키는 `AUTH_SECRET` 에서 hkdf 로 유도 · info `notion-clone/mcp-args/v1` — 짧은 검색어를 sha256 사전 대입으로 되돌릴 수 없다) · `target_id` 는 읽은 페이지 · 데이터베이스 id
 > (`search` · `self` · 볼 수 없었던 것은 NULL). 상태 `ok` · `error` · `denied`(볼 수 없다 · 정책) · `rate_limited`(검색 한도 · 요청 한도에 걸린 호출). 기록 실패는 응답을 막지
 > 않는다(삼키고 한 줄 로그). 보존 **90일** — 공용 스케줄러 `data_retention` ⑮(`MCP_TOOL_CALL_DAYS`)이 지운다. 기록을 보는 화면은 MC-3.
-> ⑦ **시험** — 순수(`lib/mcp/protocol.test.ts`) · HTTP 수준 DB(`mcp.db.test.ts` — 두 판 · 인증 · 권한 · 제한 · 기록 · 정책). 공식 SDK 클라이언트로 붙는 호환 검사는 devDependency 추가 승인 뒤.
+> ⑦ **시험** — 순수(`lib/mcp/protocol.test.ts`) · HTTP 수준 DB(`mcp.db.test.ts` — 두 판 · 인증 · 권한 · 제한 · 기록 · 정책). 공식 SDK 클라이언트로 붙는 호환 검사는 `mcp-sdk.db.test.ts` — `@modelcontextprotocol/sdk` 1.32.2(devDependency)의 `Client` + Streamable HTTP 트랜스포트가 프로토콜 판 2025-11-25(SDK 가 고르는 최신)로 협상해 붙고, listTools · 읽기 · 쓰기 도구 · 볼 수 없는 페이지의 isError · 틀린 토큰의 401 을 확인한다.
 
 **[보강 MCP-2] MCP 서버 — 쓰기 도구 셋** ⟨67번 트랙 둘째 조각 · MC-2 · 09 F-09-19 · 2026-12-04 · 새 마이그레이션 없음⟩
 
