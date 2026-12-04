@@ -20,6 +20,7 @@ import type { UpdateOp } from './write-tools.ts'
 export const MCP_TOOL_VISIBLE_WITH: Readonly<Record<string, readonly TokenCapability[]>> = {
   search: ['read_content'],
   fetch: ['read_content'],
+  'search-skills': ['read_content'],
   'query-data-source': ['read_content'],
   'create-pages': ['insert_content'],
   'update-page': ['update_content', 'insert_content'],
@@ -36,6 +37,7 @@ export function toolVisible(name: string, capabilities: readonly TokenCapability
 const ACTION: Readonly<Record<string, string>> = {
   search: 'search',
   fetch: 'read pages',
+  'search-skills': 'search skills',
   'query-data-source': 'query data sources',
   'create-pages': 'create pages',
   'update-page': 'update pages',
@@ -46,9 +48,15 @@ const ACTION: Readonly<Record<string, string>> = {
  * `update-page` 한 호출이 필요로 하는 능력 — 연산별이다: `append` 는 `insert_content` · 제목 · 속성 · `replace_text` 는 `update_content`.
  * 한 호출에 필요한 능력을 **모두** 갖춰야 한다(중복 없이 · 고정된 차례).
  */
-export function updatePageCapabilities(input: { readonly title: string | undefined; readonly properties: unknown; readonly content: readonly UpdateOp[] }): TokenCapability[] {
+export function updatePageCapabilities(input: {
+  readonly title: string | undefined
+  readonly properties: unknown
+  readonly content: readonly UpdateOp[]
+  /** 스킬 표시를 바꾸는가(SK-1) — 있으면 `update_content`(만들 때의 `create-pages` 는 `insert_content` 하나다). */
+  readonly skill?: unknown
+}): TokenCapability[] {
   const needed = new Set<TokenCapability>()
-  if (input.title !== undefined || input.properties !== undefined) needed.add('update_content')
+  if (input.title !== undefined || input.properties !== undefined || (input.skill !== undefined && input.skill !== null)) needed.add('update_content')
   for (const op of input.content) needed.add(op.op === 'append' ? 'insert_content' : 'update_content')
   return (['update_content', 'insert_content'] as const).filter((c) => needed.has(c))
 }
@@ -58,6 +66,7 @@ export function fixedToolCapability(name: string): TokenCapability | null {
   switch (name) {
     case 'search':
     case 'fetch':
+    case 'search-skills':
     case 'query-data-source':
       return 'read_content'
     case 'create-pages':

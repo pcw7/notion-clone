@@ -196,7 +196,7 @@ describe('쓰기 도구 — 목록 · 주석 · 없는 도구', () => {
     const { member } = await workspace('MC2 목록')
     const l = await modern(member, 'tools/list')
     const tools = l.body.result.tools as { name: string; description: string; annotations: Record<string, boolean>; inputSchema: { required: string[] } }[]
-    assert.deepEqual(tools.map((x) => x.name), ['search', 'fetch', 'query-data-source', 'create-pages', 'update-page', 'create-comment'])
+    assert.deepEqual(tools.map((x) => x.name), ['search', 'fetch', 'search-skills', 'query-data-source', 'create-pages', 'update-page', 'create-comment'])
     const by = Object.fromEntries(tools.map((x) => [x.name, x]))
     assert.deepEqual(
       ['create-pages', 'update-page', 'create-comment'].map((n) => [by[n].annotations.readOnlyHint, by[n].annotations.destructiveHint, by[n].annotations.idempotentHint]),

@@ -93,6 +93,7 @@ export type PageErrorCode =
   | 'invalid_cover' // 커버가 내장 커버 · 이미지 주소 · 이 워크스페이스에 올린 이미지가 아니다(PC-1 · PC-2)
   | 'invalid_cover_position' // 위치가 0~1 의 수가 아니거나 그림 커버가 없다(PC-3)
   | 'invalid_appearance' // 모습의 값이 틀렸거나 데이터베이스 행이다(PL-1)
+  | 'invalid_skill' // 스킬 설명이 1~300자가 아니다 · 스킬이 아닌 페이지에 설명만 주었다(SK-1)
 
 export class PageError extends Error {
   // 파라미터 프로퍼티(`constructor(readonly code: ...)`)를 쓰지 않는다 —

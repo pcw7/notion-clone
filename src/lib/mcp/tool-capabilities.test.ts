@@ -18,10 +18,11 @@ test('★ 능력 표가 도구 목록과 하나도 다르지 않다 — 도구�
 
 test('★ 읽기 전용 토큰의 목록에는 읽는 도구뿐이다 — 쓰기 도구는 아예 보이지 않는다', () => {
   const visible = MCP_TOOLS.filter((t) => toolVisible(t.name, READ_ONLY_CAPABILITIES)).map((t) => t.name)
-  assert.deepEqual(visible, ['search', 'fetch', 'query-data-source'])
+  assert.deepEqual(visible, ['search', 'fetch', 'search-skills', 'query-data-source'])
   assert.deepEqual(MCP_TOOLS.filter((t) => toolVisible(t.name, ['read_content', 'insert_content'])).map((t) => t.name), [
     'search',
     'fetch',
+    'search-skills',
     'query-data-source',
     'create-pages',
     'update-page',
@@ -33,6 +34,7 @@ test('★ 읽기 전용 토큰의 목록에는 읽는 도구뿐이다 — 쓰기
 test('고정 도구의 능력 — 읽기 셋은 read_content · create-pages 는 insert_content · create-comment 는 insert_comments', () => {
   assert.equal(fixedToolCapability('search'), 'read_content')
   assert.equal(fixedToolCapability('fetch'), 'read_content')
+  assert.equal(fixedToolCapability('search-skills'), 'read_content')
   assert.equal(fixedToolCapability('query-data-source'), 'read_content')
   assert.equal(fixedToolCapability('create-pages'), 'insert_content')
   assert.equal(fixedToolCapability('create-comment'), 'insert_comments')
