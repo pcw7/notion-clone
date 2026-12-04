@@ -193,7 +193,7 @@ describe('③ · ④ 권한 — 답하는 순간에 다시 본다', () => {
     // 범위 안의 못 보는 하위 페이지 · @ 로 고른 못 보는 개인 페이지 · @ 로 고른 범위 밖의 볼 수 있는 페이지
     const { done, sessionId } = await ask(member, { message: '자두 출시 숫자는?', scope: { kind: 'page', pageId: root }, mentions: [secret, open] })
     assert.deepEqual(done.sources.map((s) => [s.n, s.pageId, s.title]), [[1, root, '자두 출시'], [2, open, '자두 공개 메모']], '범위의 페이지 다음에 볼 수 있는 @ 만')
-    assert.ok(!sentText().includes('4242') && !sentText().includes('5353') && !sentText().includes('자두 비밀') && sentText().includes('자두 공개 숫자 777'), sentText())
+    assert.ok(!sentText().includes('숫자 4242') && !sentText().includes('숫자 5353') && !sentText().includes('자두 비밀') && sentText().includes('자두 공개 숫자 777'), sentText())
 
     // 질문이 @ 를 남긴다 — 다시 열면 볼 수 있는 것은 제목 · 못 보는 것은 제목 없이
     const view = await getChatSession(member.ctx, sessionId)

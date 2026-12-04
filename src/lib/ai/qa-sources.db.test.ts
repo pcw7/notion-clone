@@ -221,7 +221,8 @@ describe('③ · ④ 턴마다 다시 본다', () => {
     const second = await ask(member, { message: '자몽 출시는 언제?', sessionId, scope })
     assert.deepEqual(second.opened.dropped, { pageIds: [hidden], teamspaceIds: [teamId] }, '뺀 것은 보낸 id 뿐')
     assert.deepEqual(new Set(second.ids), new Set([a, a1]), JSON.stringify(second.done.sources.map((s) => s.title)))
-    for (const leak of ['자몽 비밀', '9191', '4747', '자몽 팀 메모', '6363', '출처 팀']) {
+    // 숫자는 앞 낱말과 함께 찾는다 — '6363' 같은 16진수 글자만의 표지는 사건 속 UUID 에 우연히 나온다(CI 에서 실제로 떨어졌다)
+    for (const leak of ['자몽 비밀', '숫자 9191', '하위 4747', '자몽 팀 메모', '숫자 6363', '출처 팀']) {
       assert.ok(!sentText().includes(leak), `공급자의 글에 ${leak} 가 없다`)
       assert.ok(!second.raw.includes(leak), `사건에 ${leak} 가 없다`)
     }

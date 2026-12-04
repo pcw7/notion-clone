@@ -169,7 +169,7 @@ describe('② 더 좁은 블록 규칙 — 동기화 사본(SY10)', () => {
     ])
 
     const leaks = (sent: string, sources: Source[]) => [
-      sent.includes('9191') || sent.includes('키위비밀'),
+      sent.includes('숫자 9191') || sent.includes('키위비밀'),
       sources.some((s) => s.blockId === inner.id || s.blockId === copy || s.pageId === secretPage),
     ]
     // 검색(검색 창에서) · 페이지 범위 · @ — 모두 같은 읽기를 지난다

@@ -271,7 +271,7 @@ describe('⑥ · ⑦ 출처 · 페이지 범위', () => {
     const sources = (dataOf(es, 'done') as { sources: { pageId: string }[] }).sources
     assert.deepEqual(sources.map((s) => s.pageId), [open])
     assert.ok(sentText().includes('바나나 수확은 6월'))
-    assert.ok(!sentText().includes('4242') && !sentText().includes('바나나 계획 비밀'), '볼 수 없는 페이지의 글 · 제목이 새지 않는다')
+    assert.ok(!sentText().includes('숫자 4242') && !sentText().includes('바나나 계획 비밀'), '볼 수 없는 페이지의 글 · 제목이 새지 않는다')
     // 소유자는 둘 다 본다
     const mine = await events(await call(owner, { message: '바나나 계획' }))
     assert.deepEqual(new Set((dataOf(mine, 'done') as { sources: { pageId: string }[] }).sources.map((s) => s.pageId)), new Set([open, secret]))
