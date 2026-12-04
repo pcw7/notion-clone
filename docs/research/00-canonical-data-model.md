@@ -3433,6 +3433,27 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > (새 값이 필요 없어 마이그레이션 없음).
 > ⑧ **시험** — 순수(`api/text-replace.test.ts` · `mcp/write-values.test.ts`) · HTTP 수준 DB(`mcp/mcp-write.db.test.ts` — 도구마다 성공 · `fetch` 로 다시 읽기 · 원자성 · 델타만 · 권한 · 정책 · 출처 `api` · 호출 기록).
 
+**[보강 MCP-3] MCP 서버 — 데이터 소스 질의 · 내 호출 기록 화면 · 개발자 문서의 MCP 절** ⟨67번 트랙 셋째 조각 · MC-3 · 09 F-09-19 · 2026-12-04 · 새 마이그레이션 없음⟩
+
+> ① **`query-data-source { data_source_id? | view_id?, filter?, sorts?, properties?, limit?, cursor? }`**(읽기 · `readOnlyHint:true`) — `data_source_id` 와 `view_id` 중 **정확히 하나**. 새 질의기를
+> 만들지 않는다. 데이터 소스 경로는 공개 API 질의(`POST /v1/data_sources/{id}/query`)와 **같은 번역기**(`translateFilter` · `translateSorts` — `filter` · `sorts` 는 노션 API JSON 그대로)와
+> 같은 행 읽기(`queryRows` — 행 단위 권한이 필터보다 먼저 · "만들기만" 은 행을 받지 못한다)와 **같은 커서 인코딩**(`encodeQueryCursor` · 질의 지문이 다르면 거부)이다. 뷰 경로는 **한 쪽만 읽는** `readViewRowsPage`
+> (화면 · 뷰 CSV 와 같은 질의 옵션 `viewQueryOptions` — 개인 필터 · 정렬 · 수동 순서 · 하위 항목 — 에 keyset 커서 · 쪽 크기만 걸린다. 뷰 CSV · ZIP 의 `readViewRows` 와 같은 옵션을 쓰고 1만 행 상한(`too_large`)은 뷰 경로에 없다)이고, 폼 · 차트 · 대시보드는 내보내기처럼 거부하며(`isExportableViewType`) `filter` · `sorts` 를 같이 받지
+> 않는다. 뷰 커서는 앱의 keyset 커서를 뷰 id 에 묶어 감싼 것이다(다른 뷰에는 못 쓴다 → "처음부터 다시" 문장).
+> ② **출력은 Markdown 표** — 열은 제목(늘 첫째) + `properties` 로 고른 속성(없으면 스키마 · 뷰의 보이는 열 앞 6개)이고 끝 열이 행 id(`fetch` 로 이어 읽는다). 칸의 글자는 `fetch` 와 같은
+> `propertyText`(공개 API 속성 객체 → 사람이 읽는 값 — 사람 이름 · 수식 · rollup · relation 이 한 길). **결정(브리프의 `cellPlainText` 와 다르다)**: `cellPlainText` 는 캐시 값만 읽어 사람 이름 ·
+> relation 제목 · 수식 · rollup 이 비므로(뷰 CSV 가 그것들을 따로 계산해 끼운다) 두 번째 길을 만들지 않고 공개 API 의 행 객체 읽기(`readApiRowPages`)를 썼다. 칸 안의 `|` 는 `\|` · 줄바꿈은
+> `<br>`. 끝에 `Rows returned: N. has_more: …` 과 더 있으면 `Next cursor: …`. 0건은 명시적 문장. 한 번에 1~100행(기본 25).
+> ③ **오류(`isError` · 영어)** — 모르는 속성은 있는 속성 이름 · 종류 목록을 붙이고, 틀린 필터 · 정렬은 번역기의 문장 + 같은 목록. 데이터베이스 id 를 데이터 소스 자리에 주면 "fetch 로 소스 id 를 보라".
+> 볼 수 없는 것 = 없는 것은 같은 글. 정책(`allow_export`)이 꺼지면 소유자가 아닌 사람은 막힌다. 기록(`mcp_tool_call`)의 `target_id` 는 **그 데이터 소스 · 뷰가 속한 데이터베이스 id**.
+> ④ **설정의 "MCP 호출"**(설정 → 내 계정 → API 토큰의 토큰 줄 · 지연 로드) — **자기 토큰의 최근 50개**(시각 · 도구 · 대상 · 상태). 읽기 길은 `listMyMcpCalls`(`mcp/call-history.ts`) +
+> `GET /api/workspaces/{ws}/api-tokens/{tokenId}/mcp-calls`. **세션에 매인 명령**([보강 API-1] ②)이라 토큰 · 위임 컨텍스트는 `forbidden` · 남의 토큰 id 는 `not_found`. 다른 사람 · 관리자 보기는
+> 범위 밖(조직 콘솔은 영구 제외 F-09-20). **대상 제목은 지금 볼 수 있을 때만** — 읽기 범위(`readableScopes`) 안의 살아 있는 블록이면 제목 · 범위 밖이면 "볼 수 없는 페이지"(지웠는지조차 말하지 않는다) ·
+> 범위 안인데 휴지통이거나 행이 아예 없으면 "지운 페이지". 화면이 가져오는 글 · 모양은 의존성 없는 `call-history-format.ts` 하나.
+> ⑤ **개발자 문서의 "MCP 서버" 절**(`/developers#mcp`) — 주소(앱 출처 + `/mcp`) · 개인 토큰 Bearer(OAuth 없음) · Claude Code · JSON 설정 예시(토큰 자리는 `ntn_…`) · 받는 판 · 제한(분당 180 · search 30) ·
+> **도구 표는 코드의 `MCP_TOOLS` 에서 뽑아 그린다**(이름 · 읽기/쓰기 · 설명 — 손으로 베끼지 않는다) · 프롬프트 인젝션 주의와 쓰기 도구는 클라이언트에서 확인을 켜라는 안내.
+> ⑥ **시험** — 순수(`mcp/query-tool.db.test.ts` 앞쪽) · DB(`query-tool.db.test.ts` · `call-history.db.test.ts`) · e2e '**MCP — 호출 기록 · 개발자 문서 (MC-3 · F-09-19)**'.
+
 **정본 상수**
 
 | 상수 | 값 | 근거 |

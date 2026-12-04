@@ -38,11 +38,12 @@ import {
   type Era,
   type RpcId,
 } from './protocol.ts'
+import { MCP_QUERY_TOOLS, runQueryDataSource } from './query-tool.ts'
 import { MCP_TOOLS as READ_TOOLS, runFetch, runSearch, type ToolOutcome } from './tools.ts'
 import { MCP_WRITE_TOOLS, runCreateComment, runCreatePages, runUpdatePage } from './write-tools.ts'
 
-/** 도구 목록 — 읽기 둘 다음 쓰기 셋(결정적인 순서). */
-export const MCP_TOOLS = [...READ_TOOLS, ...MCP_WRITE_TOOLS] as const
+/** 도구 목록 — 읽기 둘 · 질의 하나 다음 쓰기 셋(결정적인 순서). */
+export const MCP_TOOLS = [...READ_TOOLS, ...MCP_QUERY_TOOLS, ...MCP_WRITE_TOOLS] as const
 const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(MCP_WRITE_TOOLS.map((t) => t.name))
 
 export const MCP_RATE_NAMESPACE = 'mcp'
@@ -100,6 +101,7 @@ async function runTool(
     }
     return runSearch(ctx, args)
   }
+  if (name === 'query-data-source') return runQueryDataSource(ctx, args, request)
   // 쓰기 — 공개 API 의 쓰기 길 그대로(`write-tools.ts`)
   if (name === 'create-pages') return runCreatePages(ctx, args, request)
   if (name === 'update-page') return runUpdatePage(ctx, args, request)

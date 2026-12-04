@@ -34,7 +34,7 @@ export const META_SERVER_INFO = 'io.modelcontextprotocol/serverInfo'
 
 export const MCP_SERVER_INFO = { name: 'notion-clone', title: 'Notion Clone', version: '1.0.0' } as const
 export const MCP_INSTRUCTIONS =
-  'Access to a workspace. Call search to find pages and databases by keyword, then fetch (with an id, an app URL, or "self") to read one as Markdown. To write, use create-pages (new pages or database rows), update-page (title, properties, and content deltas: append or replace_text — fetch first) and create-comment. There is no delete, trash or move.'
+  'Access to a workspace. Call search to find pages and databases by keyword, then fetch (with an id, an app URL, or "self") to read one as Markdown. To list the rows of a database, use query-data-source (a data source with a filter and sorts, or a view). To write, use create-pages (new pages or database rows), update-page (title, properties, and content deltas: append or replace_text — fetch first) and create-comment. There is no delete, trash or move.'
 
 /** JSON-RPC 의 코드 · MCP 가 정한 코드(2026-07-28 — 오류 코드 표). */
 export const RPC = {

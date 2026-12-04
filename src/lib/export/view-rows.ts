@@ -10,7 +10,7 @@
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { MAX_QUERY_LIMIT } from '../database/limits.ts'
-import { queryRows, type QueriedRow } from '../database/query.ts'
+import { queryRows, type QueriedRow, type QueryRowsInput } from '../database/query.ts'
 import type { ViewDetail } from '../database/view.ts'
 import { cardParentsOnlyPair, nestsSubItems, showsParentsOnly, subItemPairOf } from '../database/view-columns.ts'
 import type { CsvColumn } from './csv.ts'
@@ -30,27 +30,57 @@ export type ViewRowsResult =
   | { readonly ok: true; readonly value: { readonly rows: QueriedRow[]; readonly columns: CsvColumn[] } }
   | { readonly ok: false; readonly reason: 'not_found' | 'forbidden' | 'too_large' }
 
+/**
+ * 이 뷰가 이 사람에게 보여 주는 행의 질의 옵션(쪽 크기 · 커서 제외) — 전부 읽는 길(`readViewRows`)과 한 쪽만 읽는 길(`readViewRowsPage`)이 같이 쓴다.
+ * 하위 항목: 화면이 들이는 행과 같게(행 라우트와 같은 판정) — 펴는 표 · 목록은 평평한 포함 규칙, 부모만 그리는 카드 뷰는 최상위만.
+ */
+export function viewQueryOptions(view: ViewDetail, today?: string | null): QueryRowsInput {
+  const nest = nestsSubItems(view.type) ? subItemPairOf(view.columns) : null
+  const parentsOnly = showsParentsOnly(view.type) ? cardParentsOnlyPair(view.columns, view.subItemDisplay) : null
+  return {
+    filter: view.effectiveFilter,
+    sorts: view.effectiveSorts,
+    manualOrderViewId: view.id,
+    ...(nest === null ? {} : { flatScope: { parentPropertyId: nest.parentPropertyId, scope: view.subItemFilterScope } }),
+    ...(parentsOnly === null ? {} : { tree: { parentPropertyId: parentsOnly.parentPropertyId, under: null } }),
+    ...(today === undefined ? {} : { today }),
+  }
+}
+
+export type ViewRowsPageResult =
+  | {
+      readonly ok: true
+      readonly value: { readonly rows: QueriedRow[]; readonly columns: CsvColumn[]; readonly nextCursor: string | null; readonly hasMore: boolean }
+    }
+  | { readonly ok: false; readonly reason: 'not_found' | 'forbidden' }
+
+/** 이 뷰의 행을 keyset 커서로 **한 쪽만** — 쪽마다 처음부터 읽지 않는다 · 행 수 상한이 없다(쪽 크기만). 한 쪽 안의 겹침은 뺀다. */
+export async function readViewRowsPage(
+  ctx: SessionContext,
+  view: ViewDetail,
+  options: { readonly cursor?: string | null; readonly limit?: number; readonly today?: string | null } = {},
+): Promise<ViewRowsPageResult> {
+  const page = await queryRows(ctx, view.dataSourceId, {
+    ...viewQueryOptions(view, options.today),
+    limit: options.limit ?? MAX_QUERY_LIMIT,
+    cursor: options.cursor ?? null,
+  })
+  if (!page.ok) return { ok: false, reason: page.reason === 'forbidden' ? 'forbidden' : 'not_found' }
+  const seen = new Set<string>()
+  const rows = page.value.rows.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)))
+  return { ok: true, value: { rows, columns: viewCsvColumns(view.columns), nextCursor: page.value.nextCursor, hasMore: page.value.hasMore } }
+}
+
 /** 이 사람이 이 뷰에서 지금 보는 행 전부(평평하게 · 한 번씩)와 파일의 열. */
 export async function readViewRows(ctx: SessionContext, view: ViewDetail, options: ViewRowsOptions = {}): Promise<ViewRowsResult> {
   const maxRows = options.maxRows ?? MAX_VIEW_EXPORT_ROWS
 
-  // 하위 항목: 화면이 들이는 행과 같게(행 라우트와 같은 판정) — 펴는 표 · 목록은 평평한 포함 규칙, 부모만 그리는 카드 뷰는 최상위만
-  const nest = nestsSubItems(view.type) ? subItemPairOf(view.columns) : null
-  const parentsOnly = showsParentsOnly(view.type) ? cardParentsOnlyPair(view.columns, view.subItemDisplay) : null
+  const base = viewQueryOptions(view, options.today)
   const rows: QueriedRow[] = []
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
-    const page = await queryRows(ctx, view.dataSourceId, {
-      filter: view.effectiveFilter,
-      sorts: view.effectiveSorts,
-      manualOrderViewId: view.id,
-      limit: MAX_QUERY_LIMIT,
-      cursor,
-      ...(nest === null ? {} : { flatScope: { parentPropertyId: nest.parentPropertyId, scope: view.subItemFilterScope } }),
-      ...(parentsOnly === null ? {} : { tree: { parentPropertyId: parentsOnly.parentPropertyId, under: null } }),
-      ...(options.today === undefined ? {} : { today: options.today }),
-    })
+    const page = await queryRows(ctx, view.dataSourceId, { ...base, limit: MAX_QUERY_LIMIT, cursor })
     if (!page.ok) return { ok: false, reason: page.reason === 'forbidden' ? 'forbidden' : 'not_found' }
     for (const row of page.value.rows) {
       if (seen.has(row.id)) continue
