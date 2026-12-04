@@ -18,10 +18,8 @@
 import type { SessionContext } from '../auth/session-context.ts'
 import { apiLinks } from '../api/pages.ts'
 import { plainTitleOf } from '../block/page.ts'
-import { withReadTransaction } from '../db/tx.ts'
+import { listVisibleSkills } from '../block/skill-list.ts'
 import { exportPolicyAllows } from '../export/download.ts'
-import { readableScopes } from '../permissions/effective.ts'
-import { notTemplateRow } from '../search/template-rows.ts'
 import { normalizeQuery } from '../search/search.ts'
 import { POLICY_TEXT, SEARCH_DEFAULT_LIMIT, SEARCH_MAX_LIMIT, type ToolOutcome } from './tools.ts'
 
@@ -77,34 +75,8 @@ export function parseSearchSkillsArgs(
   return { ok: true, terms, query, limit }
 }
 
-type SkillRow = { id: string; properties: { title?: unknown } | null; skill_description: string | null; last_edited_at: Date }
-
-/** 이 사람이 볼 수 있는 스킬 — 질의가 있으면 낱말마다 제목 · 설명에 든 것(제목에 든 것이 먼저), 없으면 최근 고친 순. */
-export async function listVisibleSkills(ctx: SessionContext, terms: readonly string[], limit: number): Promise<SkillRow[]> {
-  return withReadTransaction(async (tx) => {
-    const scopes = await readableScopes(tx, ctx)
-    const params: unknown[] = [ctx.workspaceId, scopes, limit]
-    const where: string[] = []
-    const titleHits: string[] = []
-    for (const term of terms) {
-      params.push(term)
-      const n = params.length
-      where.push(`lower(coalesce(s.title_text, '') || ' ' || coalesce(b.skill_description, '')) LIKE likequery(lower($${n}))`)
-      titleHits.push(`(lower(coalesce(s.title_text, '')) LIKE likequery(lower($${n})))::int`)
-    }
-    return tx.query<SkillRow>(
-      `SELECT b.id, b.properties, b.skill_description, b.last_edited_at
-         FROM live_block b
-         LEFT JOIN search_document s ON s.doc_id = b.id
-        WHERE b.workspace_id = $1 AND b.is_skill AND b.perm_scope_id = ANY($2::uuid[])
-          AND ${notTemplateRow('b.id')}
-          ${where.map((w) => `AND ${w}`).join('\n          ')}
-        ORDER BY ${titleHits.length === 0 ? '' : `${titleHits.join(' + ')} DESC, `}b.last_edited_at DESC, b.id
-        LIMIT $3`,
-      params,
-    )
-  })
-}
+// 찾는 읽기는 앱의 설정 "스킬" 절과 같은 함수다(SK-2 — `block/skill-list.ts`)
+export { listVisibleSkills }
 
 export async function runSearchSkills(ctx: SessionContext, args: unknown, request: Request): Promise<ToolOutcome> {
   const parsed = parseSearchSkillsArgs(args)

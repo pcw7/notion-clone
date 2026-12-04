@@ -52,6 +52,8 @@ import { AiChatMenuLink } from './ai-chat-menu-link'
 import { DeletePageButton } from './delete-page-button'
 import { NoAccess } from './no-access'
 import { LockButton } from './lock-button'
+import { SkillBadge, SkillMenuRows } from './skill-control'
+import { readSkillView } from '@/lib/block/page-skill'
 import { PageMenu, PageMenuDivider } from './page-menu'
 import { OfflineToggle } from './offline-toggle'
 import { PageAppearanceControl } from './page-appearance-control'
@@ -136,7 +138,7 @@ export async function PageContentBase({
 
   // 본문은 Y.Doc 이 정본이다(판결 X-1 · CRDT 6d) — 협업 편집기가 그 상태로 시작하고 협업 서버에 붙는다. 행으로 만든 문서는
   // 더 이상 화면이 읽지 않고, 참조 제목만 따로 받는다(참조 노드는 제목을 싣지 않는다 — §3.2-22).
-  const [ancestors, children, state, pageRefs, access, moveTargets, moveTeamspaces, favorite, openThreads, lock, history, rowPage, subscription, offlineAllowed, aiEntry] = await Promise.all([
+  const [ancestors, children, state, pageRefs, access, moveTargets, moveTeamspaces, favorite, openThreads, lock, history, rowPage, subscription, offlineAllowed, aiEntry, skillView] = await Promise.all([
     listAncestors(ctx, page),
     listChildPages(ctx, page.id),
     loadDocState(ctx, page.id),
@@ -159,6 +161,8 @@ export async function PageContentBase({
     mayDownloadOffline(ctx),
     // AI 에게 묻기의 입구(AI-2) — 빈 줄의 안내 · 스페이스 · `/ai` 의 까닭
     aiEntryFor(ctx, readAiConfig()),
+    // 스킬(SK-2 · F-10-19) — 표시 · 설명 · 이 사람이 켜거나 끌 수 있는가(워크스페이스 설정 포함). 명령이 다시 판정한다
+    readSkillView(ctx, page.id),
   ])
 
   // 방문 기록(F-07-04). **`getPage` 를 통과한 뒤**에 남긴다 — 볼 수 없는 페이지를
@@ -349,6 +353,18 @@ export async function PageContentBase({
               part="toggle"
               commandPageId={page.id}
             />
+            {/* 스킬로 만들기(SK-2 · F-10-19) — 편집 권한이 있는 멤버 · "관리자만" 설정이면 꺼진 채 사유 · 끄기는 늘 된다 */}
+            {skillView !== null && (
+              <SkillMenuRows
+                workspaceId={workspaceId}
+                pageId={page.id}
+                isSkill={skillView.isSkill}
+                description={skillView.description}
+                canSet={skillView.canSet}
+                canUnset={skillView.canUnset}
+                adminsOnly={skillView.adminsOnly}
+              />
+            )}
             {rowPage === null && (
               <MovePageControl
                 workspaceId={workspaceId}
@@ -454,6 +470,9 @@ export async function PageContentBase({
           <PageTitle workspaceId={workspaceId} pageId={page.id} initialTitle={page.plainTitle} readOnly={access !== 'edit'} />
         )}
       </div>
+
+      {/* 스킬 칩(SK-2) — 제목 아래. 올려 보면 · 누르면 설명 */}
+      {skillView?.isSkill === true && <SkillBadge description={skillView.description} />}
 
       {rowPage !== null && rowAccess !== null && verificationColumn !== null && (
         <div className="flex items-center gap-2">

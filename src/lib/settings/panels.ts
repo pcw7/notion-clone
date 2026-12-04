@@ -17,6 +17,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { canSeeAiSettings } from '../ai/usage.ts'
 import { canOpenWorkspaceAnalytics } from '../analytics/workspace-analytics.ts'
 import { canReadAudit } from '../audit/audit.ts'
+import { canSeeSkillList } from '../block/skill-list.ts'
 import { canSeePlan } from '../billing/overview.ts'
 import { canSeeEmojiLibrary } from '../emoji/custom-emoji.ts'
 import { canExportWorkspace } from '../export/download.ts'
@@ -66,6 +67,8 @@ export const SETTING_PANELS = [
   { id: 'site', section: 'workspace.sites', visible: (ctx: SessionContext) => canManageSiteDomain(ctx) },
   // AI(AI-1) — 게스트가 아닌 사람. 스위치는 소유자만(패널이 가리고 `setAiEnabled` 가 다시 판정한다).
   { id: 'ai', section: 'workspace.ai', visible: (ctx: SessionContext) => canSeeAiSettings(ctx) },
+  // 스킬(SK-2) — 게스트가 아닌 사람. 목록은 내가 볼 수 있는 스킬만(`block/skill-list.ts` — MCP 의 search-skills 와 같은 읽기).
+  { id: 'skills', section: 'workspace.skills', visible: (ctx: SessionContext) => canSeeSkillList(ctx.role) },
   // 워크스페이스 분석(VA-3 · VA-4) — 탭이 하나라도 있는 사람(로그인 세션 · 소유자는 멤버 + 콘텐츠 · 게스트가 아닌 멤버는 콘텐츠 하나 —
   // `workspaceAnalyticsTabs`). 요금제(Enterprise)가 아니면 패널이 그렇다고 말한다. 판정은 탭마다의 읽기가 다시 한다.
   { id: 'analytics', section: 'workspace.analytics', visible: (ctx: SessionContext) => canOpenWorkspaceAnalytics(ctx) },

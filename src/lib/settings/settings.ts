@@ -21,6 +21,8 @@ import { entitlement } from '../billing/entitlement.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import {
   readSecurityPolicyIn,
+  readSkillCreatorsIn,
+  writeSkillCreatorsIn,
   writeExportPolicyIn,
   writeMemberInviteGuestsPolicyIn,
   writeNonmemberRequestPolicyIn,
@@ -177,6 +179,11 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
   'workspace.emoji_owners_only': storedWorkspaceSetting('workspace.emoji_owners_only', false, isBoolean),
   // 웹훅 스위치(10n-70) — 기본은 켜짐. 끄면 걸기 · 쌓기 · 보내기가 모두 선다(`notification/webhook-switch.ts`)
   'workspace.allow_webhooks': storedWorkspaceSetting('workspace.allow_webhooks', true, isBoolean),
+  // 스킬을 만들 수 있는 사람(SK-2 · 0180) — 바꿔도 이미 있는 스킬은 그대로다
+  'workspace.skill_creators': {
+    read: (tx, ctx) => readSkillCreatorsIn(tx, ctx.workspaceId),
+    write: (tx, ctx, value) => writeSkillCreatorsIn(tx, ctx.workspaceId, value),
+  },
   'workspace.allow_member_invite_guests': {
     read: async (tx, ctx) => (await readSecurityPolicyIn(tx, ctx.workspaceId)).allowMemberInviteGuests,
     write: (tx, ctx, value) => writeMemberInviteGuestsPolicyIn(tx, ctx.workspaceId, value),

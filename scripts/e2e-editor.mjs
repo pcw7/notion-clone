@@ -11343,7 +11343,7 @@ async function main() {
         await waitFor(`location.pathname === ${JSON.stringify(`/w/${workspaceId}/settings`)} && document.querySelector('[data-testid="settings-title"]')?.textContent === '프로필'`, 15000),
         JSON.stringify([await evaluate('location.pathname'), await title()]))
       check('★ 소유자의 내비 — 내 계정(프로필 · 환경설정 · 보안 · 오프라인) · 워크스페이스(일반 · 사람 · 보안 · 사이트 · AI · 요금제 · 분석 · 감사 로그)',
-        JSON.stringify(await navSections()) === JSON.stringify(['account.profile', 'account.preferences', 'account.security', 'account.offline', 'account.api', 'workspace.general', 'workspace.people', 'workspace.security', 'workspace.emoji', 'workspace.sites', 'workspace.ai', 'workspace.plan', 'workspace.analytics', 'workspace.audit']),
+        JSON.stringify(await navSections()) === JSON.stringify(['account.profile', 'account.preferences', 'account.security', 'account.offline', 'account.api', 'workspace.general', 'workspace.people', 'workspace.security', 'workspace.emoji', 'workspace.sites', 'workspace.ai', 'workspace.plan', 'workspace.analytics', 'workspace.audit', 'workspace.skills']),
         JSON.stringify(await navSections()))
 
       // 내 이름 — Enter 로 저장 · 공백을 정리한 값이 남는다
@@ -11524,7 +11524,7 @@ async function main() {
       // 분석(VA-4) — 게스트가 아닌 멤버에게 콘텐츠 탭이 선다(감사 로그 · 사이트처럼 소유자만의 절은 여전히 없다)
       check('★ 멤버 관리자 — 사람 절의 패널 넷 · 내보내기와 보안 절은 없다',
         JSON.stringify(panelsIn(adminPeople)) === JSON.stringify(PANELS) && !adminGeneral.includes('data-testid="export-button"')
-          && JSON.stringify(navIn(adminPeople)) === JSON.stringify(['account.profile', 'account.preferences', 'account.security', 'account.offline', 'account.api', 'workspace.general', 'workspace.people', 'workspace.emoji', 'workspace.ai', 'workspace.plan', 'workspace.analytics']),
+          && JSON.stringify(navIn(adminPeople)) === JSON.stringify(['account.profile', 'account.preferences', 'account.security', 'account.offline', 'account.api', 'workspace.general', 'workspace.people', 'workspace.emoji', 'workspace.ai', 'workspace.plan', 'workspace.analytics', 'workspace.skills']),
         JSON.stringify([panelsIn(adminPeople), navIn(adminPeople)]))
 
       const mate = await joinAs(workspaceId, await createUser(`사람 절의 멤버 ${stamp}`), 'member')
@@ -45663,6 +45663,101 @@ async function main() {
         } catch {
           /* 임시 폴더 */
         }
+      }
+    } catch (thrown) { await sectionThrew(thrown) } }
+
+    if (sectionIf('스킬 — 메뉴 · 배지 · 목록 · 설정 (SK-2 · F-10-19)')) { try {
+      // 정본 §3.10 [보강 SK-2] · 68번 트랙 SK-2. 규칙(설정 · 거부 · 목록 · 복제)은 `skill-creators.db.test.ts` 가 본다.
+      // 여기서는 화면: ··· → 스킬로 만들기 → 설명 → 칩 → 설정의 목록 → 끄면 사라진다 · "관리자만"이면 멤버의 줄이 막힌다 · 375px.
+      // 스스로 데이터를 만든다 — E2E_ONLY 로 홀로 돈다.
+      const lib = (p) => new URL(`../src/lib/${p}`, import.meta.url).href
+      const { createPage, titleFromPlainText } = await import(lib('block/page.ts'))
+      const { query: dbQuery } = await import(lib('db/pool.ts'))
+      const stamp = Date.now()
+      const boss = await joinAs(workspaceId, await createUser(`SK-2 소유자 ${stamp}`), 'member')
+      const asBoss = { ...json, cookie: `nc_session=${boss.token}` }
+      const ws = (await (await fetch(`${BASE}/api/workspaces`, { method: 'POST', headers: asBoss, body: JSON.stringify({ name: `SK-2 ${stamp}` }) })).json()).workspaceId
+      const resolvedBoss = await resolveSessionContext(boss.token, ws)
+      if (!resolvedBoss.ok) throw new Error(`소유자의 세션을 풀지 못했다: ${resolvedBoss.reason}`)
+      const bossCtx = resolvedBoss.context
+      const mate = await joinAs(ws, await createUser(`SK-2 멤버 ${stamp}`), 'member')
+      const pageTitle = `주간 리포트 절차 ${stamp}`
+      const page = await createPage(bossCtx, { title: titleFromPlainText(pageTitle) })
+      const skillState = async () => (await dbQuery(`SELECT is_skill, skill_description FROM block WHERE id = $1`, [page.id]))[0]
+      const browseAs = (token) => send('Network.setCookie', { name: 'nc_session', value: token, domain: 'localhost', path: '/', httpOnly: true })
+      const description = '매주 월요일에 지난주 일을 정리해 리포트를 만든다'
+      try {
+        await browseAs(boss.token)
+        await send('Page.navigate', { url: `${BASE}/w/${ws}/${page.id}` })
+        check('페이지가 열리고 메뉴에 "스킬로 만들기" 줄이 있다', await waitFor(`!!document.querySelector('[data-testid="page-skill-toggle"]')`, 20000))
+        check('처음에는 스킬 칩이 없다', await evaluate(`!document.querySelector('[data-testid="page-skill-badge"]')`))
+        await clickSelector('[data-testid="page-skill-toggle"]')
+        check('★ 켜면 설명 입력이 바로 열린다', await waitFor(`!!document.querySelector('[data-testid="page-skill-description"]')`, 8000))
+        await clickSelector('[data-testid="page-skill-description"]')
+        await send('Input.insertText', { text: description })
+        await clickSelector('[data-testid="page-skill-save"]')
+        check('★ 저장하면 스킬이 되고 설명이 남는다(DB)', await waitFor(`!!document.querySelector('[data-testid="page-skill-badge"]')`, 10000) && (await skillState()).is_skill === true && (await skillState()).skill_description === description, JSON.stringify(await skillState()))
+        check('★ 제목 아래 "스킬" 칩 — 올리면(title) 설명이 보인다', await evaluate(`document.querySelector('[data-testid="page-skill-badge"]')?.title === ${JSON.stringify(description)}`))
+        await clickSelector('[data-testid="page-skill-badge"]')
+        check('★ 칩을 누르면 설명이 펼쳐진다', await waitFor(`document.querySelector('[data-testid="page-skill-badge-description"]')?.textContent === ${JSON.stringify(description)}`, 4000))
+
+        // 설정의 "스킬" 절 — 목록에 보인다
+        await send('Page.navigate', { url: `${BASE}/w/${ws}/settings?s=workspace.skills` })
+        check('★ 설정의 스킬 목록에 이름(링크) · 설명이 있다', await waitFor(`(() => { const r = document.querySelector('[data-testid="skills-row"]'); return !!r && r.textContent.includes(${JSON.stringify(pageTitle)}) && r.textContent.includes(${JSON.stringify(description)}) && r.querySelector('a')?.getAttribute('href') === ${JSON.stringify(`/w/${ws}/${page.id}`)} })()`, 15000))
+        // 375px — 가로 스크롤 없음(목록 · 설정 항목)
+        await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: false })
+        await sleep(300)
+        // 목록(내 몫)은 화면 안이다. 문서 폭은 설정 화면 공통의 모양(선택 컨트롤 — 이미 있는 테마 절과 같다)이라 아래에서 그 절과 견준다
+        const skillsDocWidth = await evaluate(`document.documentElement.scrollWidth`)
+        check('★ 375px — 스킬 목록이 화면 안(오른쪽 끝이 창 안)', await evaluate(`(() => { const l = document.querySelector('[data-testid="skills-list"]'); return !!l && l.getBoundingClientRect().right <= window.innerWidth + 1 && [...l.querySelectorAll('*')].every((e) => e.getBoundingClientRect().right <= window.innerWidth + 1) })()`))
+        // 비교 기준 — 이미 있는 선택 설정(테마)의 절도 같은 폭에서 같은가(설정 화면 공통의 모양인지 이 절만의 문제인지)
+        await send('Page.navigate', { url: `${BASE}/w/${ws}/settings?s=account.preferences` })
+        await waitFor(`!!document.querySelector('[data-testid="setting-control"]')`, 15000)
+        const themeDocWidth = await evaluate(`document.documentElement.scrollWidth`)
+        check('★ 375px — 스킬 절의 문서 폭이 테마 절(같은 선택 컨트롤)보다 넓지 않다', skillsDocWidth <= themeDocWidth, `스킬 ${skillsDocWidth} · 테마 ${themeDocWidth}`)
+        await send('Page.navigate', { url: `${BASE}/w/${ws}/${page.id}` })
+        await waitFor(`!!document.querySelector('[data-testid="page-skill-badge"]')`, 15000)
+        check('★ 375px — 칩이 있는 페이지도 가로 스크롤이 없다', await evaluate(`document.documentElement.scrollWidth <= window.innerWidth + 1`))
+        await send('Emulation.clearDeviceMetricsOverride')
+
+        // 끄기 — 확인 없이
+        await clickSelector('[data-testid="page-skill-toggle"]')
+        check('★ 끄면(확인 없이) 칩이 사라지고 DB 도 스킬이 아니다', await waitFor(`!document.querySelector('[data-testid="page-skill-badge"]')`, 10000) && (await skillState()).is_skill === false && (await skillState()).skill_description === null, JSON.stringify(await skillState()))
+        await send('Page.navigate', { url: `${BASE}/w/${ws}/settings?s=workspace.skills` })
+        check('★ 목록에서 사라지고 빈 안내가 선다', await waitFor(`!!document.querySelector('[data-testid="skills-empty"]') && !document.querySelector('[data-testid="skills-row"]') && /스킬로 만들기/.test(document.querySelector('[data-testid="skills-empty"]').textContent)`, 15000))
+
+        // 설정을 "관리자만" 으로 — 소유자가 화면에서 바꾼다
+        const sel = '[data-setting-key="workspace.skill_creators"] [data-testid="setting-control"]'
+        check('소유자의 스킬 절에 "스킬을 만들 수 있는 사람" 설정이 있다', await waitFor(`!!document.querySelector(${JSON.stringify(sel)})`, 10000))
+        await evaluate(`(() => {
+          const s = document.querySelector(${JSON.stringify(sel)})
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'admins')
+          s.dispatchEvent(new Event('change', { bubbles: true }))
+        })()`)
+        let policy = null
+        for (let i = 0; i < 40 && policy !== 'admins'; i += 1) {
+          await sleep(150)
+          policy = (await dbQuery(`SELECT skill_creators FROM security_policy WHERE workspace_id = $1`, [ws]))[0]?.skill_creators ?? null
+        }
+        check('★ 고르면 저장된다(DB) · 감사 로그가 남는다', policy === 'admins' && (await dbQuery(`SELECT 1 FROM audit_event WHERE workspace_id = $1 AND event_type = 'workspace.setting_changed' AND setting_key = 'workspace.skill_creators'`, [ws])).length === 1)
+
+        // 멤버의 메뉴 — 켜기 줄이 꺼진 채 사유
+        await browseAs(mate.token)
+        await send('Page.navigate', { url: `${BASE}/w/${ws}/${page.id}` })
+        check('★ "관리자만" — 멤버의 "스킬로 만들기" 줄이 꺼져 있고 사유가 보인다', await waitFor(`(() => { const b = document.querySelector('[data-testid="page-skill-toggle"]'); return !!b && b.disabled && /관리자만/.test(b.textContent) })()`, 20000))
+        const refused = await fetch(`${BASE}/api/workspaces/${ws}/pages/${page.id}/skill`, { method: 'PUT', headers: { ...json, cookie: `nc_session=${mate.token}` }, body: JSON.stringify({ isSkill: true }) })
+        check('★ 서버도 막는다 — 멤버의 PUT 은 403 · 아무것도 바뀌지 않는다', refused.status === 403 && (await skillState()).is_skill === false, String(refused.status))
+        // 소유자는 그대로 켠다 → 멤버는 끌 수 있다(끄기는 설정과 무관)
+        const turnedOn = await fetch(`${BASE}/api/workspaces/${ws}/pages/${page.id}/skill`, { method: 'PUT', headers: asBoss, body: JSON.stringify({ isSkill: true, description: '소유자가 세움' }) })
+        await send('Page.navigate', { url: `${BASE}/w/${ws}/${page.id}` })
+        await waitFor(`!!document.querySelector('[data-testid="page-skill-badge"]')`, 15000)
+        check('"관리자만" — 멤버에게도 칩은 보이고 "스킬 끄기" 줄이 켜져 있다 · 설명 고치기 줄은 없다',
+          turnedOn.ok && await evaluate(`(() => { const b = document.querySelector('[data-testid="page-skill-toggle"]'); return !!b && !b.disabled && /스킬 끄기/.test(b.textContent) && !document.querySelector('[data-testid="page-skill-describe"]') })()`))
+        await clickSelector('[data-testid="page-skill-toggle"]')
+        check('★ 멤버가 끈다 — 끄기는 "관리자만" 에서도 된다', await waitFor(`!document.querySelector('[data-testid="page-skill-badge"]')`, 10000) && (await skillState()).is_skill === false, JSON.stringify(await skillState()))
+      } finally {
+        await send('Emulation.clearDeviceMetricsOverride').catch(() => undefined)
+        await browseAs(session).catch(() => undefined)
       }
     } catch (thrown) { await sectionThrew(thrown) } }
 
