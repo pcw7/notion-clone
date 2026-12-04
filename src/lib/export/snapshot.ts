@@ -72,6 +72,9 @@ import type { FormulaValue } from '../formula/formula.ts'
  */
 export const MAX_EXPORT_BLOCKS = 200_000
 
+/** 잘라 주는 읽기(`truncate`)가 "못 읽은 블록"으로 남기는 id 의 상한 — 노션의 `unknown_block_ids` 와 같은 100. */
+export const TRUNCATION_ID_LIMIT = 100
+
 export type ExportScopeInput = { readonly kind: 'page'; readonly rootId: string } | { readonly kind: 'workspace' }
 
 export type SnapshotFailure =
@@ -115,9 +118,16 @@ export async function readExportSnapshot(
      * 담고 그 안의 본문 · 행은 읽지 않는다(루트와 자기 사이에 다른 page · database 가 낀 블록은 범위 밖). 내보내기(ZIP · CSV)는 주지 않는다.
      */
     readonly shallow?: boolean
+    /**
+     * 잘라서 돌려준다(MD-1 · 공개 API `GET /v1/pages/{id}/markdown`) — `shallow` 페이지 범위에서만. 상한을 넘으면 `too_large` 로 거절하는 대신
+     * 얕은 층(깊이)부터 `maxBlocks` 개까지 읽고(부모는 늘 자식보다 앞이라 잘린 뒤에도 트리가 이어진다) `value.truncation` 에 못 읽은 블록의
+     * 앞쪽 id 를 싣는다. 동기화 블록의 펼침이 상한을 넘으면 펼치지 않는다(사본은 "생략"으로 센다).
+     */
+    readonly truncate?: boolean
   } = {},
 ): Promise<SnapshotResult> {
   const maxBlocks = options.maxBlocks ?? MAX_EXPORT_BLOCKS
+  const truncate = options.truncate === true && options.shallow === true
 
   return withReadTransaction(async (tx) => {
     // 첫 문장이 스냅샷을 정한다. 익스포트 시각도 그 시점이다.
@@ -149,29 +159,42 @@ export async function readExportSnapshot(
     const rangeParams = rootId === null ? [] : [rootId]
 
     // ── ① 읽을 수 있는 블록 전부 — 페이지 · 표 · 본문 ──
-    const blocks = await tx.query<BlockRow>(
+    // 잘라 주는 모드는 얕은 층부터(깊이 → 순서 키 → id) 읽어 앞 `maxBlocks` 개를 쓰고, 뒤 `UNKNOWN_IDS_MAX` 개의 id 를 "못 읽은 블록"으로 남긴다
+    const fetched = await tx.query<BlockRow>(
       `SELECT b.id, b.type, b.parent_type, b.parent_id, b.order_key, b.ancestor_path, b.properties, b.format
          FROM live_block b
         WHERE b.workspace_id = $1 AND b.perm_scope_id = ANY($2::uuid[]) ${subtree}
+        ${truncate ? 'ORDER BY cardinality(b.ancestor_path), b.order_key, b.id' : ''}
         LIMIT $3`,
-      [ctx.workspaceId, scopes, maxBlocks + 1, ...rangeParams],
+      [ctx.workspaceId, scopes, maxBlocks + (truncate ? TRUNCATION_ID_LIMIT : 1), ...rangeParams],
     )
-    if (blocks.length > maxBlocks) return { ok: false, reason: 'too_large' } as const
+    if (fetched.length > maxBlocks && !truncate) return { ok: false, reason: 'too_large' } as const
+    const blocks = fetched.slice(0, maxBlocks)
+    let truncated = fetched.length > maxBlocks
+    const omittedBlockIds = fetched.slice(maxBlocks).map((b) => b.id)
 
     // ── ② 볼 수 없는 하위 페이지의 자리 — 제목 · 본문 없이 ──
-    const placeholders = await tx.query<PlaceholderRow>(
+    const placeholderRows = await tx.query<PlaceholderRow>(
       `SELECT b.id, b.parent_id, b.order_key, b.ancestor_path
          FROM live_block b
         WHERE b.workspace_id = $1 AND b.type = 'page' AND b.parent_type = 'block'
           AND NOT (b.perm_scope_id = ANY($2::uuid[])) ${subtree}
+        ${truncate ? 'ORDER BY cardinality(b.ancestor_path), b.order_key, b.id' : ''}
         LIMIT $3`,
       [ctx.workspaceId, scopes, maxBlocks + 1, ...rangeParams],
     )
-    if (placeholders.length > maxBlocks) return { ok: false, reason: 'too_large' } as const
+    if (placeholderRows.length > maxBlocks && !truncate) return { ok: false, reason: 'too_large' } as const
+    // 잘라 주는 모드 — 자리 표시는 읽은 블록과 함께 상한을 나눠 쓰지 않는다(따로 `maxBlocks` 까지 · 넘으면 잘린 것이다)
+    const placeholders = placeholderRows.slice(0, maxBlocks)
+    if (placeholderRows.length > maxBlocks) truncated = true
 
     // ── ②' 동기화 블록 사본이 가리키는 원본의 내용(SB-5 · 정본 [보강 SB-0] ⑰ [SB-5 고침] ⓐ) — 같은 스냅숏 · 같은 범위 술어 ──
-    const synced = await readSyncedContents(tx, ctx.workspaceId, scopes, blocks, maxBlocks - blocks.length)
-    if (synced === null) return { ok: false, reason: 'too_large' } as const
+    let synced = await readSyncedContents(tx, ctx.workspaceId, scopes, blocks, maxBlocks - blocks.length)
+    if (synced === null) {
+      if (!truncate) return { ok: false, reason: 'too_large' } as const
+      synced = { contents: new Map(), rows: [] }
+      truncated = true
+    }
 
     // ── ③ DB 행의 셀. 템플릿 행은 내보내지 않는다(불변식 R1) ──
     // 고유 ID 는 셀이 아니다(C1) — 행의 번호(`unique_seq`)와 표의 접두사를 함께 읽어 그 행의 ID 칸에 끼운다(`uniqueIdCell` · 2a-2b).
@@ -358,6 +381,9 @@ export async function readExportSnapshot(
         // 북마크의 제목(F-4b) — 메타 캐시를 읽기만
         bookmarkTitles: await readBookmarkTitles([...blocks, ...synced.rows]),
         excluded: {},
+        // 볼 수 없는 하위 페이지의 id(본문 자리만 있다) — 마크다운이 "볼 수 없음"으로 표시한다(MD-1). 제목은 읽지 않았다
+        unreadablePageIds: new Set(placeholders.map((p) => p.id)),
+        ...(truncated ? { truncation: { omittedBlockIds } } : {}),
       },
     } as const
   })

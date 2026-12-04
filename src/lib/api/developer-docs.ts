@@ -156,7 +156,7 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
   {
     title: '토큰과 범위',
     items: [
-      '개인 토큰만 있다 — 통합(봇) · OAuth 는 없다. 공식 SDK 에 있지만 받지 않는 주소(뷰 · 페이지 마크다운 · AI 에이전트 등)는 400 validation_error 로 까닭을 말한다(주소 절의 "받지 않는 주소").',
+      '개인 토큰만 있다 — 통합(봇) · OAuth 는 없다. 공식 SDK 에 있지만 받지 않는 주소(뷰 · 페이지 마크다운 쓰기 · AI 에이전트 등)는 400 validation_error 로 까닭을 말한다(주소 절의 "받지 않는 주소").',
       `웹훅은 설정 → 내 계정 → API 토큰의 그 토큰 줄에서 만든다(API 로는 만들지 않는다) · 토큰을 폐기하거나 만료되면 구독은 멈추고 ${API_WEBHOOK_STOPPED_DAYS}일 뒤 지워진다.`,
       '토큰은 만든 사람 그대로다 — 노션은 개인 토큰의 사용자 목록을 막지만 여기서는 연다(앱의 멤버 화면과 같다).',
       `받는 판은 ${NOTION_VERSION} 하나다.`,
@@ -208,6 +208,17 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
       '한 요청이 한 트랜잭션이다 — 속성 하나라도 거부되면 아무것도 바뀌지 않는다.',
       '선택 옵션은 id 로 잡으면 이름도 바꾼다(노션은 못 한다) · 빠진 옵션은 지운다.',
       '수식 · relation · rollup 으로의 타입 바꾸기, 버튼 · 장소 속성 만들기, 데이터베이스 옮기기는 400.',
+    ],
+  },
+  {
+    title: '페이지 Markdown 읽기 (MD-1)',
+    items: [
+      'GET /v1/pages/{page_id}/markdown — 본문만(첫 줄 제목이 없다) · 문법은 CommonMark + GFM + <details> · <aside> · <u> 다. 노션의 <callout> · <columns> 같은 태그는 쓰지 않는다.',
+      '하위 페이지는 펼치지 않고 링크 한 줄 · 올린 이미지 · 파일은 1시간 사는 서명 주소.',
+      '블록 약 20,000개까지 — 넘으면 얕은 층부터 자르고 truncated: true · unknown_block_ids(최대 100) · 끝에 <!-- unknown blocks reason="truncated" … -->.',
+      '빈 곳은 사유를 적는다 — <!-- unsupported block type="…" id="…" --> (표현 못 함) · <!-- unknown block type="page" reason="forbidden" --> (볼 수 없음 · 제목 · id 없음).',
+      '볼 수 없는 페이지의 멘션은 (inaccessible page) 글자 하나로 — 저장된 제목을 쓰지 않는다.',
+      '쓰기(PATCH)는 아직 없다 · 내보내기 정책이 꺼지면 소유자만.',
     ],
   },
   {

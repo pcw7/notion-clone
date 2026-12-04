@@ -90,6 +90,15 @@ export const API_ENDPOINT_GROUPS: readonly ApiEndpointGroup[] = [
       },
       {
         method: 'GET',
+        path: '/v1/pages/{page_id}/markdown',
+        handler: 'retrievePageMarkdown',
+        capability: 'read_content',
+        sdk: 'pages.retrieveMarkdown',
+        summary: '본문을 Markdown 글 하나로',
+        note: '하위 페이지는 링크로만 · 블록 약 20,000개까지(넘으면 truncated) · 쓰기(PATCH)는 아직 없다',
+      },
+      {
+        method: 'GET',
         path: '/v1/pages/{page_id}/properties/{property_id}',
         handler: 'retrievePageProperty',
         capability: 'read_content',
@@ -252,8 +261,8 @@ export const UNSUPPORTED_FAMILIES: Readonly<
 > = {
   markdown: {
     title: '페이지 마크다운',
-    reason: '노션의 "enhanced markdown" 판이다 — 본문은 블록 API(blocks.children)로 읽고 쓴다',
-    message: 'read and write page content with the blocks API (blocks.children.list / blocks.children.append).',
+    reason: '읽기(GET)는 받는다 — 쓰기(PATCH)는 아직 없다. 본문은 블록 API(blocks.children)로 쓴다',
+    message: 'writing page content as markdown is not available yet; write page content with the blocks API (blocks.children.append).',
     applicable: true,
   },
   meeting_notes: {
@@ -301,7 +310,6 @@ const unsupported = (family: UnsupportedFamily, rows: readonly (readonly [ApiMet
 /** SDK 5 판의 메서드 중 받지 않는 것 — 차례는 SDK 의 묶음. 같은 주소의 두 메서드(`sessions.update` · `stream`)는 앞의 것이 답한다. */
 export const API_UNSUPPORTED: readonly UnsupportedEndpoint[] = [
   ...unsupported('markdown', [
-    ['GET', '/v1/pages/{page_id}/markdown', 'pages.retrieveMarkdown'],
     ['PATCH', '/v1/pages/{page_id}/markdown', 'pages.updateMarkdown'],
   ]),
   ...unsupported('meeting_notes', [

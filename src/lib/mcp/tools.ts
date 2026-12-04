@@ -5,7 +5,7 @@
  *
  * **새 조회를 만들지 않는다** — 앱이 쓰는 길을 그대로 부른다:
  *   · `search` → 앱의 검색(`searchPages` — 권한 스코프가 `WHERE` 안 · 휴지통 · 템플릿 행 제외 · 공개 API 의 `/v1/search` 와 같은 길)
- *   · `fetch` 페이지 → 공개 API 의 페이지 읽기(`readApiPage` — 볼 수 있어야 한다) + 내보내기의 스냅숏 · `pageToMarkdown`(같은 문법)
+ *   · `fetch` 페이지 → 공개 API 의 페이지 읽기(`readApiPage` — 볼 수 있어야 한다) + `readPageMarkdown`(내보내기의 스냅숏 · `pageToMarkdown` — 공개 API 의 `GET /v1/pages/{id}/markdown` 과 같은 함수 · MD-1)
  *   · `fetch` 데이터베이스 → 공개 API 의 데이터 소스 객체(스키마) · `listViews` · `queryRows`(행 질의 — 권한 술어가 먼저)
  *
  * 입출력은 **Markdown 글**이다(블록 JSON 을 모델에 주지 않는다 — 토큰을 태우고 정확도도 낮다). 도구의 오류는 JSON-RPC 오류가 아니라 `isError`
@@ -27,8 +27,7 @@ import { listViews } from '../database/view.ts'
 import { query, queryMaybe } from '../db/pool.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import { exportPolicyAllows } from '../export/download.ts'
-import { pageToMarkdown, type MarkdownLinks } from '../export/markdown.ts'
-import { readExportSnapshot } from '../export/snapshot.ts'
+import { PAGE_MARKDOWN_MAX_BLOCKS, readPageMarkdown } from '../export/page-markdown.ts'
 import { readableScopes } from '../permissions/effective.ts'
 import { normalizeQuery, searchPages } from '../search/search.ts'
 import type { McpCallStatus } from './call-log.ts'
@@ -45,7 +44,7 @@ export type ToolOutcome = {
 export const SEARCH_DEFAULT_LIMIT = 10
 export const SEARCH_MAX_LIMIT = 25
 /** `fetch` 가 한 번에 읽는 블록의 상한 — 그 페이지 **자기 본문**만 센다(하위 페이지 안은 읽지 않는다). 넘으면 거절한다(모델의 문맥보다 큰 페이지다). */
-export const FETCH_MAX_BLOCKS = 20_000
+export const FETCH_MAX_BLOCKS = PAGE_MARKDOWN_MAX_BLOCKS
 /** 데이터베이스 `fetch` 가 보여 주는 행의 수 · 행 수를 세는 상한. */
 export const FETCH_ROW_PREVIEW = 25
 const ROW_COUNT_CAP = 1000
@@ -233,35 +232,17 @@ async function fetchSelf(ctx: SessionContext): Promise<ToolOutcome> {
 
 async function fetchPage(ctx: SessionContext, id: string, page: Record<string, unknown>, links: ApiLinks, maxBlocks: number): Promise<ToolOutcome> {
   // 얕게 — 그 페이지의 본문만(하위 페이지 · 인라인 데이터베이스는 제목 · 링크용 노드뿐 · 그 안은 읽지 않는다)
-  const snapshot = await readExportSnapshot(ctx, { kind: 'page', rootId: id }, { maxBlocks, shallow: true })
-  if (!snapshot.ok) {
-    if (snapshot.reason === 'too_large') {
+  // 본문 글은 공개 API 의 `GET /v1/pages/{id}/markdown` 과 같은 함수가 만든다(MD-1 — `export/page-markdown.ts`). 여기는 거절(잘라 주지 않는다)만 다르다
+  const read = await readPageMarkdown(ctx, id, links, { maxBlocks, heading: true, truncate: false })
+  if (!read.ok) {
+    if (read.reason === 'too_large') {
       return fail('This page (with everything under it) is too large to read at once. Use search to find a smaller sub-page and fetch that by id.', 'error', id)
     }
     return fail(NOT_FOUND, 'denied')
   }
-  const nodes = snapshot.value.nodes
-  const root = nodes.get(id)
-  if (root === undefined || root.kind !== 'page') return fail(NOT_FOUND, 'denied')
+  const body = truncateText(read.markdown, MCP_FETCH_MAX_CHARS)
 
-  const nodeTitle = (nodeId: string): string | null => {
-    const n = nodes.get(nodeId)
-    if (n === undefined) return null
-    return (n.kind === 'page' ? toPlainText(n.title) : n.name).trim() || 'Untitled'
-  }
-  const mdLinks: MarkdownLinks = {
-    // 하위 페이지 · 인라인 데이터베이스 — 주소에 id 가 든다(`fetch` 가 그 주소를 받는다). 읽을 수 없어 스냅숏에 없는 것은 뺀다
-    page: (pageId) => {
-      const title = nodeTitle(pageId)
-      return title === null ? null : { href: links.pageUrl(pageId), title }
-    },
-    image: (source) => (source.kind === 'external' ? source.url : null),
-    file: (source) => (source.kind === 'external' ? { href: source.url, name: source.url.split('/').pop() || 'file' } : null),
-  }
-  const md = pageToMarkdown({ title: root.title, doc: root.doc }, mdLinks, { untitled: 'Untitled' })
-  const body = truncateText(md.markdown, MCP_FETCH_MAX_CHARS)
-
-  const title = toPlainText(root.title).trim() || 'Untitled'
+  const title = toPlainText(read.title).trim() || 'Untitled'
   const path = await pathOf(ctx, id)
   const head = [`Page: ${title}`, `ID: ${id}`, `URL: ${typeof page.url === 'string' ? page.url : links.pageUrl(id)}`, `Path: ${path.length === 0 ? '(top level)' : path.join(' / ')}`]
   if (typeof page.last_edited_time === 'string') head.push(`Last edited: ${page.last_edited_time}`)
@@ -275,8 +256,7 @@ async function fetchPage(ctx: SessionContext, id: string, page: Record<string, u
     .filter((p) => p.value !== '')
     .map((p) => `- ${p.name}: ${p.value}`)
   if (propLines.length > 0) head.push('', 'Properties:', ...propLines)
-  const subs = root.childIds.map((c) => ({ id: c, title: nodeTitle(c) })).filter((c): c is { id: string; title: string } => c.title !== null)
-  if (subs.length > 0) head.push('', 'Sub-pages:', ...subs.map((s) => `- ${s.title} — id: ${s.id}`))
+  if (read.subPages.length > 0) head.push('', 'Sub-pages:', ...read.subPages.map((s) => `- ${s.title} — id: ${s.id}`))
   return { text: `${head.join('\n')}\n\n---\n\n${body.text}`, isError: false, status: 'ok', targetId: id }
 }
 
