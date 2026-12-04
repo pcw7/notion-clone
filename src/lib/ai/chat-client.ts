@@ -58,6 +58,8 @@ export type ChatOpened = {
   readonly dropped?: { readonly pageIds: readonly string[]; readonly teamspaceIds: readonly string[] }
   /** 이 턴에서 뺀 붙인 파일(FI-4 — 출처 페이지를 이제 볼 수 없다 · id 뿐 · 있을 때만). */
   readonly droppedFiles?: readonly string[]
+  /** 고른 스킬이 길어 앞부분만 썼다(SK-3 — 있을 때만). */
+  readonly skillTruncated?: true
 }
 
 /** 고른 출처 중 볼 수 없는 것을 뺐다는 말(QA-4) — 한 번 · 수만(제목은 말하지 않는다). `turn` 이면 이 턴 · 아니면 다시 연 대화. */
@@ -72,6 +74,7 @@ export type ChatFailure =
   | AskFailure
   | { readonly kind: 'model_not_allowed' }
   | { readonly kind: 'plan_required' }
+  | { readonly kind: 'skill_unusable'; readonly reason: 'skill_not_found' | 'not_a_skill' | 'skill_empty' }
   | { readonly kind: 'attachment_not_found' }
   | { readonly kind: 'chat_files_full' }
   /** 같은 페이지 파일이 이 대화에 이미 붙었다(FI-4 · 409). */
@@ -107,6 +110,7 @@ export function chatFailureOf(body: unknown): ChatFailure {
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
   if (b.error === 'model_not_allowed') return { kind: 'model_not_allowed' }
   if (b.error === 'plan_required') return { kind: 'plan_required' }
+  if (b.error === 'skill_not_found' || b.error === 'not_a_skill' || b.error === 'skill_empty') return { kind: 'skill_unusable', reason: b.error }
   if (b.error === 'attachment_not_found') return { kind: 'attachment_not_found' }
   if (b.error === 'chat_files_full') return { kind: 'chat_files_full' }
   if (b.error === 'already_attached') return { kind: 'already_attached' }
@@ -124,6 +128,11 @@ export const CHAT_ALREADY_ATTACHED_NOTE = '이 파일은 이미 붙어 있습니
 export function chatFailureMessage(f: ChatFailure): string {
   if (f.kind === 'model_not_allowed') return '그 모델은 이 워크스페이스에서 쓸 수 없습니다 — 다른 모델을 고르세요.'
   if (f.kind === 'plan_required') return `${CHAT_TEAMSPACE_PLAN_NOTE} 범위를 바꿔 다시 물어 보세요.`
+  if (f.kind === 'skill_unusable') {
+    if (f.reason === 'skill_not_found') return '고른 스킬을 찾을 수 없습니다 — 지웠거나 볼 수 없게 됐습니다. 칩을 빼고 다시 고르세요.'
+    if (f.reason === 'not_a_skill') return '고른 페이지가 더 이상 스킬이 아닙니다. 칩을 빼고 다시 고르세요.'
+    return '고른 스킬에 글이 없습니다 — 지시문을 적은 뒤 다시 고르세요.'
+  }
   if (f.kind === 'attachment_not_found') return '붙인 파일을 찾을 수 없습니다 — 지웠거나 하루가 지났습니다. 빼고 다시 올려 주세요.'
   if (f.kind === 'chat_files_full') return `이 대화에는 파일을 ${CHAT_FILES_PER_CHAT}개까지 붙입니다 — 새 대화에서 물어 보세요.`
   if (f.kind === 'already_attached') return `${CHAT_ALREADY_ATTACHED_NOTE} 그 칩을 빼고 다시 물어 보세요.`
@@ -445,7 +454,8 @@ export function chatOpenedOf(data: unknown): ChatOpened | null {
   const dropped = raw === null ? null : { pageIds: ids(raw.pageIds), teamspaceIds: ids(raw.teamspaceIds) }
   // 뺀 파일(FI-4) — id 뿐 · 있을 때만
   const droppedFiles = ids(d.droppedFiles)
-  const withFiles = droppedFiles.length === 0 ? opened : { ...opened, droppedFiles }
+  const withSkill = d.skillTruncated === true ? { ...opened, skillTruncated: true as const } : opened
+  const withFiles = droppedFiles.length === 0 ? withSkill : { ...withSkill, droppedFiles }
   return dropped === null || dropped.pageIds.length + dropped.teamspaceIds.length === 0 ? withFiles : { ...withFiles, dropped }
 }
 

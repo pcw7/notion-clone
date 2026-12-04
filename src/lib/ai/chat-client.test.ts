@@ -195,3 +195,12 @@ test('★ FI-2 PDF 의 거부 — 글 층 없음 · 시간 넘김은 서버의 �
   assert.match(chatFileUploadMessage('unsupported_type'), /PDF · 그림\(PNG · JPEG · GIF · WebP\)을 올릴 수 있습니다/)
   assert.ok(CHAT_FILE_ACCEPT.split(',').includes('.pdf'))
 })
+
+test('SK-3 스킬의 거부 — 404 · 400 셋이 각자의 말로 · session 사건의 skillTruncated', () => {
+  assert.deepEqual(chatFailureOf({ error: 'skill_not_found' }), { kind: 'skill_unusable', reason: 'skill_not_found' })
+  assert.match(chatFailureMessage(chatFailureOf({ error: 'skill_not_found' })), /고른 스킬을 찾을 수 없습니다/)
+  assert.match(chatFailureMessage(chatFailureOf({ error: 'not_a_skill' })), /더 이상 스킬이 아닙니다/)
+  assert.match(chatFailureMessage(chatFailureOf({ error: 'skill_empty' })), /글이 없습니다/)
+  assert.equal(chatOpenedOf({ sessionId: 's', title: 't', messageId: 'm', skillTruncated: true })?.skillTruncated, true)
+  assert.equal(chatOpenedOf({ sessionId: 's', title: 't', messageId: 'm', skillTruncated: false })?.skillTruncated, undefined)
+})

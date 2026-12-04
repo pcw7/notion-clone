@@ -39,6 +39,13 @@ export const CHAT_SCOPE_SOURCES_MAX = 10
  * 넘는 페이지는 찾기로 닿는다(그 페이지 자신도 찾기의 범위다).
  */
 export const CHAT_SCOPE_HEADS_MAX = 4
+/**
+ * 고른 스킬 글에서 싣는 글자(SK-3 · 정본 [보강 SK-3] ④) — 고른 스킬과 그것이 가리킨 스킬을 합쳐서. 기본 입력 상한(6,000)에서 고정 지시를 뺀
+ * 자리(≈ 4,000)를 사람이 고른 지시 하나가 다 먹지 않게 · 내 AI 지시(1,500)의 두 배 반.
+ */
+export const CHAT_SKILL_MAX = 4000
+/** 스킬이 길어 앞부분만 썼다는 말(SK-3) — 칩 · 보낸 메시지가 같이 쓴다. */
+export const CHAT_SKILL_TRUNCATED_NOTE = '스킬이 길어 앞부분만 썼습니다.'
 
 /**
  * 검색이 싣는 출처 수(QA-4) — 넷까지 · 범위의 페이지 머리와 `@` 가 번호를 쓴 뒤 남은 자리(합 여덟 — 머리 넷 + `@` 셋이어도 하나는 남는다).
@@ -484,6 +491,9 @@ export type ChatSourceView = ChatSource & { readonly viewable: boolean; readonly
 /** 질문에 `@` 로 더한 페이지(QA-1) — 지금 볼 수 없으면 제목 없이(`title` null · 있는지 새지 않는다). */
 export type ChatMentionView = { readonly pageId: string; readonly title: string | null; readonly viewable: boolean }
 
+/** 질문에 쓴 스킬(SK-3) — 지금 볼 수 있을 때만 제목(못 보면 null · "볼 수 없는 스킬"). */
+export type ChatSkillView = { readonly pageId: string; readonly title: string | null; readonly viewable: boolean; readonly truncated?: boolean }
+
 export type ChatMessageView = {
   readonly id: string
   readonly role: 'user' | 'assistant'
@@ -495,6 +505,8 @@ export type ChatMessageView = {
   readonly model?: string | null
   /** 질문의 `@` 페이지(QA-1) — 사람의 말만. */
   readonly mentions?: readonly ChatMentionView[]
+  /** 그 질문에서 고른 스킬(SK-3) — 사람의 말만 · 없으면 없다. */
+  readonly skill?: ChatSkillView
   /** 그 질문과 함께 붙인 파일(FI-1) — 사람의 말만 · 그사이 지운 것은 없다. */
   readonly attachments?: readonly ChatAttachmentView[]
   /** 답의 👍 · 👎(QA-1) — AI 의 답만 · 없으면 null. */

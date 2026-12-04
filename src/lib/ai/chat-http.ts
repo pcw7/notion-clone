@@ -13,6 +13,10 @@
  * 그림은 질문 메시지에 `data:` 주소로 붙고(번호를 받은 것만) 출처는 `{ n, attachmentId, title, at: 0, image: true, cited }`. 앞 턴의 그림은
  * 다시 보내지 않는다(이름만 한 줄로). 응답 하나 = 예약 하나는 그대로.
  *
+ * 스킬(SK-3 · 정본 [보강 SK-3]) — 본문 `skill`(페이지 id 하나)은 **이번 질문의 지시**다(`@` 는 글). 예약 **전에** 한 번 읽는다(스냅숏) — 볼 수 없다 ·
+ * 없다 · 휴지통이다 404 `skill_not_found` · 스킬이 아니다 400 `not_a_skill` · 글이 없다 400 `skill_empty`(AI 를 부르지 않고 셈에 들지 않는다). 글은
+ * `<skill>` 로 실리고(스킬이 가리킨 스킬 포함 · 4,000자까지) 이 턴에만 쓴다. 잘렸으면 `session` 사건에 `skillTruncated: true`. 질문에 `skill_id` 를 남긴다.
+ *
  * 페이지의 파일(FI-4 · 정본 [FI-4]) — 이번에 붙인 것 · 그 대화의 것 중 출처 페이지를 이 턴에 볼 수 없는 것은 문맥에서 빠지고(글 · 이름 ·
  * 바이트를 읽지 않는다) `session` 사건에 `droppedFiles: [id …]`(id 뿐 — 있을 때만). 같은 페이지 파일이 그 대화에 이미 있으면 예약 전에 409
  * `already_attached`.
@@ -51,6 +55,7 @@
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { buildChatMessages, groundingRequired, hasGrounding, parseChatBody, type ChatBuild } from './chat-prompt.ts'
+import { readChatSkill, type ChatSkill } from './chat-skill-store.ts'
 import { checkChatTurnFiles, loadChatTurnFiles } from './chat-files.ts'
 import { CHAT_IMAGE_MIME, chatNoSourcesAnswer, markCited, type ChatImageFormat, type ChatMessageStatus, type ChatScope } from './chat-shared.ts'
 import { findChatSources, findOwnChatSession, finishChatTurn, loadChatHistory, readChatInstructions, startChatTurn } from './chat-store.ts'
@@ -107,6 +112,7 @@ async function noSourcesResponse(
     readonly model: string | null
     readonly mentions: readonly string[]
     readonly attachments: readonly string[]
+    readonly skill?: string | null
   },
   reservationId: string,
   now: Date,
@@ -143,7 +149,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
 
   const parsed = parseChatBody(body, config.maxInputChars)
   if (!parsed.ok) return refuse(parsed.error)
-  const { sessionId, question, scope, model, mentions, attachments } = parsed.value
+  const { sessionId, question, scope, model, mentions, attachments, skill: skillId } = parsed.value
   const strict = groundingRequired(parsed.value)
 
   // 이어 가는 대화 — 그 사람의 것만(남의 것은 없는 것과 같다 · 예약 전). 게스트는 게이트가 `forbidden` 으로 말한다
@@ -160,6 +166,14 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     const checked = await checkChatTurnFiles(ctx, sessionId, attachments)
     if (!checked.ok) return refuse(checked.reason)
     images = checked.images
+  }
+  // 고른 스킬(SK-3 · 정본 [보강 SK-3] ②) — **보낼 때 한 번** 읽는다(실행 시점 스냅숏 — 이 턴 안에서 다시 읽지 않는다). 볼 수 없거나 · 없거나 · 휴지통이면
+  // 404 `skill_not_found` · 스킬이 아니면 400 `not_a_skill` · 글이 없으면 400 `skill_empty` — 예약 전이라 응답에 들지 않고 AI 를 부르지 않는다
+  let skill: ChatSkill | null = null
+  if (skillId !== null && canUseAi(ctx)) {
+    const read = await readChatSkill(ctx, skillId)
+    if (!read.ok) return refuse(read.reason)
+    skill = read.skill
   }
   // 그림 턴(FI-3) — 그림을 읽는 모델이 없으면 닫힌 쪽(예약 전 · 올린 뒤 설정을 지웠을 때)
   const vision = images > 0
@@ -231,11 +245,17 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
     // 적다가 실패해도)
     if (strict && !hasGrounding(context)) {
       await finish('failed', null)
-      return await noSourcesResponse(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions, attachments }, reservationId, clock(), dropped, droppedFiles)
+      return await noSourcesResponse(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions, attachments, skill: skill?.pageId ?? null }, reservationId, clock(), dropped, droppedFiles)
     }
     const history = sessionId === null ? [] : await loadChatHistory(ctx, sessionId)
     build = buildChatMessages(
-      { question, instructions: instructions === null ? null : { title: instructions.title, text: instructions.text }, context, history },
+      {
+        question,
+        instructions: instructions === null ? null : { title: instructions.title, text: instructions.text },
+        skill: skill === null ? null : { title: skill.title, text: skill.text, truncated: skill.truncated },
+        context,
+        history,
+      },
       config.maxInputChars,
     )
   } catch (e) {
@@ -267,7 +287,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   // 턴을 연다 — 대화(첫 턴이면 만든다) · 질문. 그사이 대화가 지워졌으면 404(그 응답은 셈에서 뺀다)
   let turn: Awaited<ReturnType<typeof startChatTurn>>
   try {
-    turn = await startChatTurn(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions, attachments })
+    turn = await startChatTurn(ctx, { sessionId, question, scope: turnScope, model: sessionModel, mentions, attachments, skill: skill?.pageId ?? null })
   } catch (e) {
     stop.abort()
     await finish('failed', null)
@@ -283,6 +303,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   const encoder = new TextEncoder()
   const cap = maxOutputChars(config)
   const sources = build.sources
+  const skillTruncated = build.skillTruncated
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let open = true
@@ -314,6 +335,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
         model: usedModel,
         ...(dropped === null ? {} : { dropped }),
         ...(droppedFiles.length === 0 ? {} : { droppedFiles }),
+        ...(skillTruncated ? { skillTruncated: true } : {}),
       })
       try {
         for await (const event of events) {
