@@ -342,6 +342,8 @@ function connect(url) {
   // 캘린더는 `router.refresh()`) 바쁘면 미루고 느린 판에서는 늦게 시작한다. 600ms 조용함만 보면 그보다 늦게 시작한 다시 읽기를 떠나며
   // 끊는다("The destination stream closed early" — 갤러리 2f-1 의 새 카드 뒤 검색 이동 · CPU 6배에서 재현 · #376 판).
   let changedAt = null
+  // 이 탭의 쓰기 요청에 실린 기원(`x-view-origin` — 문서마다 하나 · RT-3 의 `personal` 이 그 값을 `origin` 으로 돌려준다)
+  const ownOrigins = new Set()
   // 요청마다 종류 · 경로 — 취소로 끝나면 `recentAborts` 에 남긴다(서버 오류의 단서)
   const requests = new Map()
   // Next 의 링크 미리받기 요청 수(`next-router-prefetch` 머리) — 보이는 링크마다 미리받지 않는지 본다(10n-7)
@@ -358,6 +360,7 @@ function connect(url) {
       pending.delete(msg.id)
     } else if (msg.method === 'Network.requestWillBeSent') {
       requests.set(msg.params.requestId, { type: msg.params.type, path: String(msg.params.request.url).replace(/^https?:\/\/[^/]+/, '').slice(0, 160) })
+      for (const [k, v] of Object.entries(msg.params.request.headers ?? {})) if (k.toLowerCase() === 'x-view-origin') ownOrigins.add(String(v))
       const prefetch = Object.keys(msg.params.request.headers ?? {}).some((k) => k.toLowerCase() === 'next-router-prefetch')
       if (prefetch) prefetches += 1
       else if (/_rsc=|\/changes\/delta\?/.test(String(msg.params.request.url))) rscStarted += 1
@@ -369,7 +372,14 @@ function connect(url) {
       }
       if (msg.params.type === 'EventSource') eventStreams.add(msg.params.requestId)
     } else if (msg.method === 'Network.eventSourceMessageReceived') {
-      if (msg.params.eventName === 'changed') changedAt = Date.now()
+      // 화면이 다시 읽는 신호는 `changed` 만이 아니다 — 내 개인 필터 · 정렬(RT-3 · `personal`)과 구독 전의 틈에 그것이 바뀐 `ready`
+      // (`personal: true`)도 다시 읽는다(`use-table-changes.ts`). `changed` 만 보던 때 RT-3 절 끝의 `Page.reload` 가 띠의 "봤다" 뒤
+      // `personal` 로 시작된 다시 읽기를 끊어 "The destination stream closed early" 를 찍었다(67 · 68 끝 전체 판 연속 — HANDOFF §7)
+      // 이 탭이 바꾼 것(`origin` 이 이 탭의 쓰기 요청에 실린 `x-view-origin`)은 화면이 버린다 — 기다리지 않는다(기다리면 떠날 때마다 상한 8초)
+      const name = msg.params.eventName
+      const data = String(msg.params.data ?? '')
+      const fromThisTab = name === 'personal' && [...ownOrigins].some((o) => data.includes(`"origin":"${o}"`))
+      if (name === 'changed' || (name === 'personal' && !fromThisTab) || (name === 'ready' && /"personal":true/.test(data))) changedAt = Date.now()
     } else if (msg.method === 'Network.loadingFinished' || msg.method === 'Network.loadingFailed') {
       const request = requests.get(msg.params.requestId)
       requests.delete(msg.params.requestId)
