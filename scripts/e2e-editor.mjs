@@ -45697,7 +45697,8 @@ async function main() {
         await send('Input.insertText', { text: description })
         await clickSelector('[data-testid="page-skill-save"]')
         check('★ 저장하면 스킬이 되고 설명이 남는다(DB)', await waitFor(`!!document.querySelector('[data-testid="page-skill-badge"]')`, 10000) && (await skillState()).is_skill === true && (await skillState()).skill_description === description, JSON.stringify(await skillState()))
-        check('★ 제목 아래 "스킬" 칩 — 올리면(title) 설명이 보인다', await evaluate(`document.querySelector('[data-testid="page-skill-badge"]')?.title === ${JSON.stringify(description)}`))
+        // 켜기와 설명 저장이 각각 서버 렌더를 다시 받는다(router.refresh) — 칩은 켜기 뒤의 렌더(설명 없음)에서 먼저 선다. 설명이 실린 렌더를 기다린다
+        check('★ 제목 아래 "스킬" 칩 — 올리면(title) 설명이 보인다', await waitFor(`document.querySelector('[data-testid="page-skill-badge"]')?.title === ${JSON.stringify(description)}`, 8000), await evaluate(`document.querySelector('[data-testid="page-skill-badge"]')?.title ?? '(칩 없음)'`))
         await clickSelector('[data-testid="page-skill-badge"]')
         check('★ 칩을 누르면 설명이 펼쳐진다', await waitFor(`document.querySelector('[data-testid="page-skill-badge-description"]')?.textContent === ${JSON.stringify(description)}`, 4000))
 
