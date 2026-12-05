@@ -42634,6 +42634,9 @@ async function main() {
         check('★ 같은 페이지 — 사본의 Ctrl+Z 는 사본에서 친 것만 · 원본을 바깥에서 친 것은 남는다', sameUndo.original === `${want} 바깥A` && sameUndo.copy === `${want} 바깥A`, JSON.stringify(sameUndo))
 
         // ⑥ 읽기 전용 B(잠금) — 사본도 고칠 수 없다(A 는 고칠 수 있어도 · B 의 편집 가능을 본다)
+        // 기준값은 서버가 가라앉은 뒤에 잡는다 — 바로 앞 Ctrl+Z 의 저장이 늦게 닿으면 아래 "쳐도 A 에 없다" 가 제품과 상관없이 떨어진다(75번 트랙 끝 판 · §7)
+        const settledA = await until(xText, (t) => t === `${want} 바깥A`)
+        check('전제 — 같은 페이지의 되돌리기가 서버에 닿았다', settledA === `${want} 바깥A`, settledA)
         check('전제 — B 를 잠갔다', (await lock(pageB, true)).ok)
         check('다시 B 를 연다', await openB())
         const lockedB = await waitFor(`document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'false' && document.querySelector('${COPY_B} .blk-synced-nested')?.getAttribute('contenteditable') === 'false'`, 10000)
@@ -42641,7 +42644,7 @@ async function main() {
         await typeInCopy(IN_B, '몰래B')
         await sleep(1200)
         check('★ 읽기 전용 B — 사본의 중첩 편집기가 읽기 전용 · 쳐도 A 에 없다', lockedB && (await xText()) === beforeLockedB && !(await textIn(IN_B)).includes('몰래B'),
-          JSON.stringify({ lockedB, nested: await nestedEditable(COPY_B), a: await xText() }))
+          JSON.stringify({ lockedB, nested: await nestedEditable(COPY_B), before: beforeLockedB, a: await xText() }))
         check('전제 — B 의 잠금을 풀었다', (await lock(pageB, false)).ok)
         check('잠금을 풀면 사본을 다시 고칠 수 있다(새로 열지 않아도)', await waitFor(`document.querySelector('${COPY_B} .blk-synced-nested')?.getAttribute('contenteditable') === 'true'`, 15000),
           String(await nestedEditable(COPY_B)))
