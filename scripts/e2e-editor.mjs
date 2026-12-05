@@ -353,6 +353,9 @@ function connect(url) {
   let rscStarted = 0
   // 붙잡힌 요청(`Fetch.enable` 의 패턴에 걸린 것) — 검사가 놓아 줄 때까지 서버에 닿지 않는다(표 변경 알림의 구독 전 틈 · #250)
   const paused = []
+  // 진단(RT-3) — 이 탭이 받은 SSE 이벤트(최근 40) · 보낸 다시 읽기 · "봤다" 요청(최근 60). 판정에는 쓰지 않고 실패 글에만 싣는다.
+  const eventLog = []
+  const requestLog = []
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data)
     if (msg.id && pending.has(msg.id)) {
@@ -364,6 +367,10 @@ function connect(url) {
       const prefetch = Object.keys(msg.params.request.headers ?? {}).some((k) => k.toLowerCase() === 'next-router-prefetch')
       if (prefetch) prefetches += 1
       else if (/_rsc=|\/changes\/delta\?/.test(String(msg.params.request.url))) rscStarted += 1
+      if (!prefetch && /_rsc=|\/changes\/delta\?|\/notices(\?|$)/.test(String(msg.params.request.url))) {
+        requestLog.push({ at: Date.now(), method: msg.params.request.method, path: String(msg.params.request.url).replace(/^https?:\/\/[^/]+/, '').slice(0, 120) })
+        if (requestLog.length > 60) requestLog.shift()
+      }
       if (msg.params.type === 'Fetch' || msg.params.type === 'XHR') {
         inflight.add(msg.params.requestId)
         // 신호 뒤의 다시 읽기가 시작됐다 — 이제 진행 중인 요청으로 기다린다. 링크의 미리받기는 다시 읽기가 아니다(올려 둔 링크가 미리받으면
@@ -378,6 +385,8 @@ function connect(url) {
       // 이 탭이 바꾼 것(`origin` 이 이 탭의 쓰기 요청에 실린 `x-view-origin`)은 화면이 버린다 — 기다리지 않는다(기다리면 떠날 때마다 상한 8초)
       const name = msg.params.eventName
       const data = String(msg.params.data ?? '')
+      eventLog.push({ name, at: Date.now(), data: data.slice(0, 160) })
+      if (eventLog.length > 40) eventLog.shift()
       const fromThisTab = name === 'personal' && [...ownOrigins].some((o) => data.includes(`"origin":"${o}"`))
       if (name === 'changed' || (name === 'personal' && !fromThisTab) || (name === 'ready' && /"personal":true/.test(data))) changedAt = Date.now()
     } else if (msg.method === 'Network.loadingFinished' || msg.method === 'Network.loadingFailed') {
@@ -488,6 +497,9 @@ function connect(url) {
     pausedCount: () => paused.length,
     prefetchCount: () => prefetches,
     rscCount: () => rscStarted,
+    // 진단 — `sinceMs`(Date.now() 기준) 이후 받은 SSE 이벤트 · 보낸 다시 읽기/봤다 요청을 "이름 +Nms data" 꼴 글로(RT-3)
+    recentEvents: (sinceMs = 0) => eventLog.filter((e) => e.at >= sinceMs).map((e) => `${e.name} +${e.at - sinceMs}ms ${e.data}`),
+    recentRequests: (sinceMs = 0) => requestLog.filter((r) => r.at >= sinceMs).map((r) => `${r.method} +${r.at - sinceMs}ms ${r.path}`),
     // 진행 중인 fetch · XHR(EventSource 는 빼고) — `clickSelector` 가 누르기 전에 끝나기를 잠깐 기다린다(도구-7)
     inflightCount: () => inflight.size,
   }
@@ -802,8 +814,10 @@ async function main() {
      * 멈추고 마우스 사건이 들어올 때만 한 프레임씩 돈다(`visibilityState` 는 그래도 `visible` 이라 속는다). 열어 둔 채였던 동안 그 뒤의
      * 절이 모두 그렇게 돌았고, 층(`AnchoredLayer`)이 자기 폭 변화를 재지 못하다 클릭이 강제한 첫 프레임에 뛰어 수식 절의 클릭이 빗나갔다.
      */
-    const openTab = async (url) => {
-      const { targetId } = await send('Target.createTarget', { url })
+    // `network: true` — 그 탭의 SSE 이벤트 · 요청을 기록한다(`recentEvents` · `recentRequests` — RT-3 진단). 구독이 열리기 **전에** 켜야
+    // 받으므로 빈 페이지로 연 뒤 `Network.enable` 하고 이동한다. 켜지 않은 탭은 두 기록이 늘 비어 있다(기본 — 다른 절의 동작을 바꾸지 않는다)
+    const openTab = async (url, { network = false } = {}) => {
+      const { targetId } = await send('Target.createTarget', { url: network ? 'about:blank' : url })
       let info = null
       for (let i = 0; i < 100 && info === null; i += 1) {
         const list = await (await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`)).json()
@@ -818,6 +832,10 @@ async function main() {
       tabs.push(tab)
       await tab.send('Runtime.enable')
       await tab.send('Page.enable')
+      if (network) {
+        await tab.send('Network.enable')
+        await tab.send('Page.navigate', { url })
+      }
       const inTab = evaluator(tab.send, () => tab.ws.readyState === WebSocket.OPEN, 'evaluate(tab)')
       const evaluateIn = inTab.evaluate
       const waitForIn = (expression, ms = 10000) => inTab.waitFor(expression, ms)
@@ -825,6 +843,8 @@ async function main() {
         send: tab.send,
         evaluate: evaluateIn,
         waitFor: waitForIn,
+        recentEvents: tab.recentEvents,
+        recentRequests: tab.recentRequests,
         /**
          * 이 탭의 본문 첫 블록 **끝**에 캐럿을 두고 친다.
          *
@@ -18653,6 +18673,7 @@ async function main() {
         await waitFor(`(() => { const s = ${syncJs}; return !!s && s.delta + s.full > ${warm.delta + warm.full} })()`, 10000), JSON.stringify(await sync()))
       await sleep(500)
       const ownerBase = await sync()
+      const ownerBaseAt = Date.now()
 
       await send('Network.setCookie', { name: 'nc_session', value: mate.token, domain: 'localhost', path: '/', httpOnly: true })
       const tabA = await openTab(`${BASE}/w/${workspaceId}/db/${db.id}`)
@@ -18660,7 +18681,7 @@ async function main() {
       let tabB = null
       try {
         await tabA.waitFor(`${titlesJs} === '가,나,다,라'`, 15000)
-        tabB = await openTab(`${BASE}/w/${workspaceId}/db/${db.id}`)
+        tabB = await openTab(`${BASE}/w/${workspaceId}/db/${db.id}`, { network: true }) // 띠 검사의 진단(받은 이벤트 · 요청)
         await tabB.waitFor(`${titlesJs} === '가,나,다,라'`, 15000)
         await sleep(1000) // 두 탭의 구독이 붙을 때까지
         check('전제 — 동료의 두 탭이 열렸다 · 개인 필터 없음', !(await tabB.evaluate(`!!document.querySelector('[data-testid="db-personal"]')`)), String(await tabB.evaluate(titlesJs)))
@@ -18685,10 +18706,15 @@ async function main() {
         await send('Page.bringToFront')
         await sleep(800)
         const ownerAfter = await sync()
+        const ownerOk = JSON.stringify(ownerAfter) === JSON.stringify(ownerBase) && (await evaluate(titlesJs)) === '가,나,다,라'
+          && !(await evaluate(`!!document.querySelector('[data-testid="db-personal"]')`))
         check('★ 다른 사람(주인)의 탭은 다시 읽지 않는다 — data-sync 그대로 · 행 그대로 · 칩 없음',
-          JSON.stringify(ownerAfter) === JSON.stringify(ownerBase) && (await evaluate(titlesJs)) === '가,나,다,라'
-            && !(await evaluate(`!!document.querySelector('[data-testid="db-personal"]')`)),
-          JSON.stringify({ ownerBase, ownerAfter, titles: await evaluate(titlesJs) }))
+          ownerOk,
+          // 진단(실패 때만) — ownerBase 를 잡은 뒤 주인 탭이 받은 SSE 이벤트 · 시작한 다시 읽기 요청(시각은 ownerBase 로부터)
+          ownerOk ? '' : JSON.stringify({
+            ownerBase, ownerAfter, titles: await evaluate(titlesJs), sinceBaseMs: Date.now() - ownerBaseAt,
+            ownerEvents: cdp.recentEvents(ownerBaseAt), ownerRequests: cdp.recentRequests(ownerBaseAt),
+          }))
         await api('PATCH', `/rows/${da}`, { cells: [{ propertyId: qty, value: { type: 'number', number: 14 } }] })
         // 전체 판의 부하에서 10초가 모자란 적이 있다(홀로는 통과) — 살아 있음만 보면 되므로 넉넉히
         check('대조 — 주인의 탭은 살아 있다(행을 고치면 맞춘다)',
@@ -18696,11 +18722,35 @@ async function main() {
 
         // ── ③ 주인이 그 개인 필터가 쓰는 속성(단계)을 지운다 → B 에 띠가 한 번 · 남은 조건(5 초과)은 그대로 ──
         await tabB.send('Page.bringToFront')
+        // 진단 — 띠가 서고 사라지는 것을 적는다(한순간 서고 곧 사라지면 폴링이 놓친다). 판정에는 쓰지 않는다.
+        await tabB.evaluate(`(() => {
+          window.__noticeLog = []
+          let last = undefined
+          const note = () => {
+            const el = document.querySelector('[data-testid="db-filter-notice"]')
+            const text = el ? el.textContent : null
+            if (text === last) return
+            last = text
+            window.__noticeLog.push({ t: Date.now(), text })
+          }
+          note()
+          new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true })
+        })()`)
+        const removedAt = Date.now()
         const removed = await api('DELETE', `${props}/${stage}`)
         check('전제 — 주인이 단계를 지웠다', removed.status === 200, String(removed.status))
-        check('★ 동료의 화면에 띠가 선다 — 나만 보는 필터에서 삭제된 속성 \'단계\'의 조건을 뺐다',
-          await tabB.waitFor(`[...document.querySelectorAll('${NOTICE}')].some((e) => e.textContent.includes('나만 보는 필터') && e.textContent.includes("'단계'"))`, 15000),
-          String(await tabB.evaluate(`document.querySelector('[data-testid="db-filter-notice"]')?.textContent ?? '(띠 없음)'`)))
+        const noticeOk = await tabB.waitFor(`[...document.querySelectorAll('${NOTICE}')].some((e) => e.textContent.includes('나만 보는 필터') && e.textContent.includes("'단계'"))`, 15000)
+        let noticeDetail = ''
+        if (!noticeOk) {
+          const log = await tabB.evaluate(`window.__noticeLog ?? null`).catch(() => null)
+          const flickered = Array.isArray(log) && log.some((l) => l.text !== null) && log[log.length - 1]?.text === null
+          noticeDetail = `${flickered ? '띠가 섰다가 사라졌다 — ' : ''}${JSON.stringify({
+            now: String(await tabB.evaluate(`document.querySelector('[data-testid="db-filter-notice"]')?.textContent ?? '(띠 없음)'`)),
+            noticeLog: Array.isArray(log) ? log.map((l) => ({ at: `+${l.t - removedAt}ms`, text: l.text === null ? null : l.text.slice(0, 80) })) : log,
+            bEvents: tabB.recentEvents(removedAt), bRequests: tabB.recentRequests(removedAt),
+          })}`
+        }
+        check('★ 동료의 화면에 띠가 선다 — 나만 보는 필터에서 삭제된 속성 \'단계\'의 조건을 뺐다', noticeOk, noticeDetail)
         check('★ 나머지 조건(수량 5 초과)은 그대로 걸린다 — 뷰 전체가 풀리지 않았다(가 3 은 빠진 채)',
           await tabB.waitFor(`${titlesJs} === '나,다,라' && !!document.querySelector('[data-testid="db-personal"]')`, 10000),
           String(await tabB.evaluate(titlesJs)))
