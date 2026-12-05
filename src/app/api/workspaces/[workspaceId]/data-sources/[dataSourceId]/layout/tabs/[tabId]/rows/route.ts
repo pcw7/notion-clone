@@ -8,8 +8,8 @@
  */
 
 import { isUuid } from '@/lib/ids'
-import { requireWorkspaceSession } from '@/lib/auth/route-session'
-import { readLayoutTabRows } from '@/lib/database/layout-tab'
+import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
+import { createLayoutTabRow, readLayoutTabRows } from '@/lib/database/layout-tab'
 import { failureResponse, layoutTabFailureStatus, rowJson } from '@/lib/database/http'
 import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 
@@ -39,7 +39,29 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
       rows: read.value.rows.map(rowJson),
       hasMore: read.value.hasMore,
       nextCursor: read.value.nextCursor,
+      canCreate: read.value.canCreate,
+      ...read.value.extras,
     },
     { headers },
   )
+}
+
+/**
+ * POST `{ currentPageId, title? }` — 탭 안의 새 행(LT-3 · F-16-08): 대상 표에 행을 만들고 그 행의 짝 relation 에 현재 행을 넣는다(한 트랜잭션).
+ * 권한은 보통 행 만들기 · relation 쓰기와 같다 — 만들 수 없으면 403 · 탭이 서지 않거나 현재 행을 볼 수 없으면 404. 응답은 `{ ok, rowId }`.
+ */
+export async function POST(request: Request, ctx: Ctx): Promise<Response> {
+  const { workspaceId, dataSourceId, tabId } = await ctx.params
+  const session = await requireWorkspaceSession(workspaceId)
+  if (!session.ok) return session.response
+  if (!isUuid(dataSourceId) || !isUuid(tabId)) return Response.json({ error: 'not_found' }, { status: 404 })
+
+  const parsed = await readJsonBody(request)
+  if (!parsed.ok) return parsed.response
+  const body = (typeof parsed.body === 'object' && parsed.body !== null ? parsed.body : {}) as { currentPageId?: unknown; title?: unknown }
+  if (typeof body.currentPageId !== 'string') return Response.json({ error: 'invalid_tab' }, { status: 400 })
+
+  const created = await createLayoutTabRow(session.ctx, dataSourceId, tabId, { currentPageId: body.currentPageId, title: body.title })
+  if (!created.ok) return failureResponse(layoutTabFailureStatus(created.reason), created)
+  return Response.json({ ok: true, rowId: created.value.rowId }, { status: 201 })
 }
