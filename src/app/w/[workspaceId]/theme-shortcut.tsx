@@ -10,12 +10,13 @@
  * 설정 화면의 고르개가 따라온다). 한글 조합 중의 키는 건드리지 않는다. 그리는 것이 없다. 하는 일은 커맨드 팔레트의 "테마 바꾸기"
  * (CP-1)와 같다 — `toggleThemeNow`(`app-commands.ts`).
  *
- * @shortcut toggle-theme
+ * 키 판정은 레지스트리의 전역 키 하나다(`matchesShortcut` · KS-3).
  */
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { matchesShortcut } from '@/lib/shortcuts/match'
 import { toggleThemeNow } from './app-commands'
 
 export function ThemeShortcut({ workspaceId }: { workspaceId: string }) {
@@ -23,7 +24,7 @@ export function ThemeShortcut({ workspaceId }: { workspaceId: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.isComposing || e.key.toLowerCase() !== 'l') return
+      if (!matchesShortcut(e, 'toggle-theme')) return
       e.preventDefault()
       toggleThemeNow(workspaceId, () => router.refresh())
     }

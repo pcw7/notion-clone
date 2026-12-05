@@ -364,6 +364,19 @@ CREATE UNIQUE INDEX ux_setting_value_workspace ON setting_value (workspace_id, k
 > 것에 기댔다). `createKeydownHandler` 가 `view.editable === false` 이면 **허용 목록**(`READ_ONLY_KEYS` — Esc · ↑↓ · Shift+↑↓(블록 고르기) · `Mod-a` · `Mod-/` · `Mod-Alt-t`)의 키만 돌린다 —
 > 새 키는 기본이 "막힘"이다. 선택 · 복사 · 이동 키는 살아 있다는 명세(엣지 케이스)와 맞는다.
 
+**[보강] 전역 단축키를 레지스트리에서 읽는 한 길 [보강 KS-3]** ⟨70번 트랙 KS-3조각 · F-12-01 / 마이그레이션 없음⟩
+
+> KS-1 의 전역 키는 듣는 파일마다 따로 `keydown` 을 달고 키 비교 · 한글 조합 검사가 제각각이었다(`nav-shortcut` 은 조합 검사가 없었다). 판정을 한 길로 모은다 — **동작은 바꾸지 않는다**(같은 키 · 같은 범위 · 같은 `preventDefault` · 같은 입력칸 예외).
+> ① **판정 하나 `matchesShortcut(e, id)` · `matchedShortcutKey(e, id)`**(`lib/shortcuts/match.ts` · 순수). 규칙: **한글 조합 중(`isComposing` · keyCode 229)이면 늘 거짓** · Shift · Alt 는 **정확히 일치**(표기에 없으면 눌려 있지 않아야 한다 — 전에는 `Mod+Shift+K` 가 검색을 열고 `Mod+Shift+\` 가 사이드바를 접었다 · 이제 아니다) ·
+> 글쇠는 **`code`(물리 키) 먼저, 아니면 `key`**(Shift 로 `key` 가 `?` · `!` 로 바뀌는 키 · 한글 배열의 `ㅏ` · 맥의 Alt 가 바꾼 `key` 를 `code` 가 받는다) · Mod 는 플랫폼을 알려 주면 맥은 meta · 그 밖은 ctrl 만, **알리지 않으면 `ctrl || meta`**(편집기의 `Mod-` 바인딩과 같다 — 이 판정이 전에 쓰던 것이라 기본을 바꾸지 않는다). `defaultPrevented` 는 보지 않는다(앞선 처리를 비켜서는 호출자 —
+> `navKeyOf` · `workspaceShortcutIndex` · `isOpenShortcutsEvent` — 가 따로 거른다).
+> ② **첫 JS 에 드는 것은 전역 키만의 작은 표 `GLOBAL_KEYS`(id → 키 표기)와 이 판정뿐**이다 — 레지스트리 표(설명 · 절 · 편집기 키 52 항목)는 끌어오지 않는다(`registry.ts` 는 도움말 패널이 지연 로드). 작은 표가 레지스트리의 `source: 'global'` 항목과 id · 키까지 같은지는 시험이 막는다.
+> ③ **듣는 파일은 모두 이 판정으로 묻는다**: `nav-keys.ts`(`navKeyOf` — 뒤로 · 앞으로 · 위 · 링크 복사) · `switcher.ts`(`workspaceShortcutIndex`) · `open-key.ts` · `theme-shortcut` · `ai-shortcut` · `search-overlay`(검색 열기 · 열린 창의 AI) · `sidebar` · `suggestion-mode-control`.
+> **`@shortcut <id>` 파일 머리 표시는 걷었다.** 시험(`registry.test.ts`)은 이제 소스를 읽어 넷을 강제한다 — (a) 레지스트리의 `global` 항목마다 `matchesShortcut(e, '<id>')` · `matchedShortcutKey(e, '<id>')` 로 묻는 곳이 있다 · (b) 거기 넘기는 id 가 모두 레지스트리의 전역 항목이다(타입 `GlobalShortcutId` 도 막는다) · (c) `GLOBAL_KEYS` = 레지스트리의 전역 항목 ·
+> (d) `addEventListener('keydown'` 이 있는 파일이 Mod 키를 직접 비교(`(e.metaKey || e.ctrlKey)` 꼴)하면 실패한다. 예외 목록은 이유와 함께 시험 안에 둔다 — 지금은 `body-editor.tsx` 의 `Mod+F`(페이지 안 찾기 · 레지스트리에 아직 없는 키)뿐.
+> ④ **고친 것** — `nav-shortcut` 의 한글 조합 검사 누락(`navKeyOf` 가 `isComposing` 만 봤고 keyCode 229 는 안 봤다 · 이제 둘 다) · `open-search` · `toggle-sidebar` 의 한글 조합 검사 없음 · 레지스트리 `workspace-switch` 가 `Mod-Shift-1~8` 만 갖고 있던 것(표시는 `1~9`) → 1~9.
+> ⑤ **남김** — 슬래시 메뉴 · 마크다운 입력 규칙 · 브라우저가 하는 일은 `source: 'display'` 로 남는다(검사하지 않는다) · `Mod+F` 는 레지스트리에 올리고 직접 비교 예외를 걷는 일을 다음으로 미룬다 · 사용자 키 재지정은 범위 밖.
+
 ---
 
 ### 3.2 계정 · 인증 · 세션 ⟨14 소유, V-8 로 경계 확정⟩

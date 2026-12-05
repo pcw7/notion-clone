@@ -10,9 +10,12 @@
  *   · 그 자리에 워크스페이스가 없거나 지금 있는 곳이면 아무 일도 없다
  */
 
+import { matchedShortcutKey } from '../shortcuts/match.ts'
+
 export const MAX_WORKSPACE_SHORTCUTS = 9
 
 type KeyLike = {
+  readonly key?: string
   readonly code: string
   readonly ctrlKey: boolean
   readonly metaKey: boolean
@@ -24,9 +27,10 @@ type KeyLike = {
 
 /** 스위처 단축키이면 목록의 자리(0부터), 아니면 null. */
 export function workspaceShortcutIndex(e: KeyLike): number | null {
-  if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.isComposing === true || e.defaultPrevented === true) return null
-  const digit = /^Digit([1-9])$/.exec(e.code)
-  return digit === null ? null : Number(digit[1]) - 1
+  if (e.defaultPrevented === true) return null
+  // 조합 · Shift · Alt 검사는 레지스트리의 전역 키 판정(KS-3) — 맞는 표기(`Mod-Shift-3`)의 끝 숫자가 자리다
+  const matched = matchedShortcutKey(e, 'workspace-switch')
+  return matched === null ? null : Number(matched.slice(-1)) - 1
 }
 
 /** 단축키가 갈 곳 — 그 자리에 워크스페이스가 없거나 지금 있는 곳이면 null. */

@@ -7,6 +7,7 @@ import { describe, test } from 'node:test'
 import { COMMAND_ACTIONS } from '../nav/command-actions.ts'
 import { createEditorKeymap } from '../editor/keymap.ts'
 import { FORMAT_BUTTONS } from '../editor/format-toolbar.ts'
+import { GLOBAL_KEYS } from './match.ts'
 import { isOpenShortcutsEvent } from './open-key.ts'
 import {
   SHORTCUTS,
@@ -128,30 +129,57 @@ describe('범위 안 중복', () => {
   })
 })
 
-describe('전역 키 — 듣는 파일의 표시(@shortcut)', () => {
+describe('전역 키 — 판정은 레지스트리에서 읽는 한 길(KS-3)', () => {
   function sources(dir: string): { file: string; text: string }[] {
     return readdirSync(dir, { recursive: true, encoding: 'utf8' })
       .filter((f) => /\.(ts|tsx)$/.test(f) && !/\.test\.ts$/.test(f))
       .map((f) => ({ file: f, text: readFileSync(join(dir, f), 'utf8') }))
   }
-  const tagged = (): Map<string, string[]> => {
+  const all = (): { file: string; text: string }[] => [...sources(join(import.meta.dirname, '..', '..', 'app')), ...sources(join(import.meta.dirname, '..'))]
+  /** 소스에서 `matchesShortcut(e, '<id>')` · `matchedShortcutKey(e, '<id>')` 로 판정을 묻는 id 들(정의가 있는 match.ts 는 인자가 형식이라 걸리지 않는다). */
+  const asked = (): Map<string, string[]> => {
     const found = new Map<string, string[]>()
-    for (const { file, text } of [...sources(join(import.meta.dirname, '..', '..', 'app')), ...sources(join(import.meta.dirname, '..'))]) {
-      for (const m of text.matchAll(/@shortcut ([a-z][a-z0-9-]*)/g)) found.set(m[1]!, [...(found.get(m[1]!) ?? []), file])
+    for (const { file, text } of all()) {
+      for (const m of text.matchAll(/(?:matchesShortcut|matchedShortcutKey)\(\s*[\w.]+\s*,\s*'([a-z][a-z0-9-]*)'/g)) found.set(m[1]!, [...(found.get(m[1]!) ?? []), file])
     }
     return found
   }
+  const globalEntries = () => SHORTCUTS.filter((s) => s.source === 'global')
 
-  test('★ 전역 항목(source: global)마다 그 키를 듣는 파일이 @shortcut <id> 로 표시돼 있다', () => {
-    const found = tagged()
-    const missing = SHORTCUTS.filter((s) => s.source === 'global' && !found.has(s.id)).map((s) => s.id)
-    assert.deepEqual(missing, [], '레지스트리에는 있는데 듣는 파일이 없다 — 파일 머리에 @shortcut 을 적는다')
+  test('★ 전역 항목(source: global)마다 matchesShortcut(e, <id>) 를 부르는 곳이 소스에 있다', () => {
+    const found = asked()
+    const missing = globalEntries().filter((s) => !found.has(s.id)).map((s) => s.id)
+    assert.deepEqual(missing, [], '레지스트리에는 있는데 그 키를 판정하는 곳이 없다')
   })
 
-  test('★ 표시된 id 는 모두 레지스트리의 전역 항목이다(옛 id 가 남지 않는다)', () => {
-    const globals = new Set(SHORTCUTS.filter((s) => s.source === 'global').map((s) => s.id as string))
-    const stale = [...tagged().keys()].filter((id) => !globals.has(id))
+  test('★ 판정에 넘기는 id 는 모두 레지스트리의 전역 항목이다(옛 · 없는 id 가 남지 않는다)', () => {
+    const globals = new Set(globalEntries().map((s) => s.id as string))
+    const stale = [...asked().keys()].filter((id) => !globals.has(id))
     assert.deepEqual(stale, [])
+  })
+
+  test('★ 첫 JS 의 작은 표(GLOBAL_KEYS)가 레지스트리의 전역 항목과 id · 키까지 같다', () => {
+    const fromRegistry = Object.fromEntries(globalEntries().map((s) => [s.id, [...s.keys]]))
+    const fromSmallTable = Object.fromEntries(Object.entries(GLOBAL_KEYS).map(([id, keys]) => [id, [...keys]]))
+    assert.deepEqual(fromSmallTable, fromRegistry)
+  })
+
+  /**
+   * `keydown` 을 듣는 파일이 Mod 키를 직접 비교(`(e.metaKey || e.ctrlKey)`)하면 실패한다 — 전역 키는 `matchesShortcut` 으로 묻는다(조합 검사가 한 곳이다).
+   * 예외는 이유와 함께 — 레지스트리에 아직 없는 키뿐이다.
+   */
+  const DIRECT_MOD_ALLOWED: Readonly<Record<string, string>> = {
+    'body-editor.tsx': 'Mod+F(페이지 안 찾기 — 레지스트리에 아직 없는 키 · 에디터 화면 전용). 레지스트리에 올릴 때 걷는다',
+  }
+
+  test('★ keydown 을 듣는 파일이 Mod 키를 직접 비교하지 않는다(예외는 이유와 함께)', () => {
+    const direct = /\w+\.(?:metaKey\s*\|\|\s*\w+\.ctrlKey|ctrlKey\s*\|\|\s*\w+\.metaKey)\s*\)/
+    const offenders = all()
+      .filter(({ text }) => /addEventListener\(\s*'keydown'/.test(text) && direct.test(text))
+      .map(({ file }) => file.split(/[\\/]/).pop()!)
+      .filter((name) => !(name in DIRECT_MOD_ALLOWED))
+    assert.deepEqual(offenders, [], 'Mod 키는 matchesShortcut(e, <id>) 로 — 레지스트리에 키가 없으면 먼저 더한다')
+    for (const reason of Object.values(DIRECT_MOD_ALLOWED)) assert.ok(reason.length > 10)
   })
 })
 

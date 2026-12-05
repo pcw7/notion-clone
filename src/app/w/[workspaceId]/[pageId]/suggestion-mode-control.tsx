@@ -7,10 +7,12 @@
  * 건다(항목이 없는 사람에게는 단축키도 없다). 켜는 것은 화면 상태다(`suggestion-mode-store.ts` — 저장하지 않는다). 편집기는 그 값을
  * 보고 입력을 제안으로 바꾼다(`body-editor.tsx` → `editor/suggestion-mode.ts`).
  *
- * @shortcut suggestion-mode
+ * 키 판정은 레지스트리의 전역 키 하나다(`matchesShortcut` · KS-3).
  */
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
+
+import { matchesShortcut } from '@/lib/shortcuts/match'
 
 import { MENU_ROW, PageMenuDivider, usePageMenu } from './page-menu'
 import { usePageCommand } from '../page-commands'
@@ -70,7 +72,7 @@ export function SuggestionModeToggle({ pageId }: { pageId: string }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.code !== 'KeyS' || !(event.ctrlKey || event.metaKey) || !event.shiftKey || !event.altKey) return
+      if (!matchesShortcut(event, 'suggestion-mode')) return
       event.preventDefault()
       toggle()
     }

@@ -41,6 +41,7 @@ describe('navKeyOf — 이동 단축키를 고른다', () => {
     assert.equal(navKeyOf(ev('[', 'BracketLeft', { ctrlKey: false })), null)
     assert.equal(navKeyOf(ev('[', 'Digit8', { altKey: true })), null)
     assert.equal(navKeyOf(ev('[', 'BracketLeft', { isComposing: true })), null)
+    assert.equal(navKeyOf({ ...ev('[', 'BracketLeft'), keyCode: 229 }), null, 'keyCode 229(조합 중)도 — KS-3')
     assert.equal(navKeyOf(ev('[', 'BracketLeft', { defaultPrevented: true })), null)
   })
 

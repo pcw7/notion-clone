@@ -12,6 +12,7 @@
  */
 
 import type { BreadcrumbTrail } from '../block/breadcrumb.ts'
+import { matchesShortcut } from '../shortcuts/match.ts'
 
 export type NavKey = 'back' | 'forward' | 'up' | 'copy-link'
 
@@ -29,12 +30,12 @@ export type NavKeyEvent = {
 
 /** 이 키가 이동 단축키인가 — 아니면 null. */
 export function navKeyOf(e: NavKeyEvent): NavKey | null {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing || e.defaultPrevented) return null
-  const key = e.key.toLowerCase()
-  if (e.shiftKey) return e.code === 'KeyU' || key === 'u' ? 'up' : null
-  if (e.code === 'BracketLeft' || key === '[') return 'back'
-  if (e.code === 'BracketRight' || key === ']') return 'forward'
-  if (e.code === 'KeyL' || key === 'l') return 'copy-link'
+  // 조합 · Shift · Alt 검사와 `code` 우선은 레지스트리의 전역 키 판정 하나가 한다(KS-3)
+  if (e.defaultPrevented) return null
+  if (matchesShortcut(e, 'nav-up')) return 'up'
+  if (matchesShortcut(e, 'nav-back')) return 'back'
+  if (matchesShortcut(e, 'nav-forward')) return 'forward'
+  if (matchesShortcut(e, 'copy-link')) return 'copy-link'
   return null
 }
 

@@ -50,6 +50,7 @@ import Link from '@/app/link'
 import { usePathname, useRouter } from 'next/navigation'
 
 import { DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
+import { matchesShortcut } from '@/lib/shortcuts/match'
 import dynamic from 'next/dynamic'
 import { WorkspaceSwitcher, type SwitcherOtherAccount, type SwitcherWorkspace } from './workspace-switcher'
 import { ImportButton } from './import-button'
@@ -265,10 +266,10 @@ export function Sidebar({
   const toggle = useCallback((id: string) => store.toggleExpanded(id), [store])
   const toggleSidebar = useCallback(() => store.toggleCollapsed(), [store])
 
-  // F-02-03 / F-07-16: `cmd/ctrl + \` 로 사이드바 토글. @shortcut toggle-sidebar
+  // F-02-03 / F-07-16: `cmd/ctrl + \` 로 사이드바 토글(판정은 레지스트리의 전역 키 · KS-3)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === '\\' && (event.metaKey || event.ctrlKey)) {
+      if (matchesShortcut(event, 'toggle-sidebar')) {
         event.preventDefault()
         toggleSidebar()
       }

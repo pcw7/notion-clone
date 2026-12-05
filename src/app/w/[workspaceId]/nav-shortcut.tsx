@@ -13,9 +13,7 @@
  *
  * 링크 복사(`Ctrl/Cmd + L` · ⑤)는 팔레트의 "링크 복사"와 같은 일이라 그 알림과 함께 검색 오버레이에 있다(`search-overlay.tsx`).
  *
- * @shortcut nav-back
- * @shortcut nav-forward
- * @shortcut nav-up
+ * 키 판정은 레지스트리의 전역 키 하나다(`navKeyOf` → `matchesShortcut` · KS-3) — 한글 조합 중의 키는 건드리지 않는다.
  */
 
 import { useEffect } from 'react'
