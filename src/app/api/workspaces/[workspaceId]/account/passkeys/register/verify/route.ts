@@ -7,7 +7,7 @@
  *   400 verification_failed · invalid_label  409 limit_reached · already_registered  403 session_required
  */
 
-import { finishPasskeyRegistration, relyingPartyFor } from '@/lib/auth/passkey'
+import { finishPasskeyRegistration, passkeyAppUrl, relyingPartyFor } from '@/lib/auth/passkey'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { fieldsOf, passkeyFailure, passkeyJson } from '../../http'
 
@@ -21,7 +21,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   if (!parsed.ok) return parsed.response
   const body = fieldsOf(parsed.body)
 
-  const rp = relyingPartyFor(process.env.NEXT_PUBLIC_APP_URL ?? new URL(request.url).origin)
+  const rp = relyingPartyFor(passkeyAppUrl(request))
   const result = await finishPasskeyRegistration(session.ctx, { response: body.response, label: body.label }, rp)
   if (!result.ok) return passkeyFailure(result.reason)
   return Response.json({ passkey: passkeyJson(result.value) }, { status: 201 })

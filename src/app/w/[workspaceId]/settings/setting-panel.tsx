@@ -16,7 +16,10 @@ import { emailsStatus } from '@/lib/auth/account-email'
 import { listDevices } from '@/lib/auth/devices'
 import { readProfile } from '@/lib/auth/profile'
 import { MAX_TOTP_METHODS, mfaStatus } from '@/lib/auth/mfa'
+import { listPasskeys } from '@/lib/auth/passkey'
 import { passwordStatus } from '@/lib/auth/password'
+import { MAX_PASSKEYS } from '@/lib/auth/constants'
+import { dayLabel, lastUsedLabel } from './passkey-messages'
 import { listWorkspaceAudit } from '@/lib/audit/audit'
 import { entitlement } from '@/lib/billing/entitlement'
 import { planOverview } from '@/lib/billing/overview'
@@ -58,6 +61,7 @@ import {
   MemberPanel,
   MfaPanel,
   OfflinePanel,
+  PasskeyPanel,
   PasswordPanel,
   PendingInviteList,
   SitePanel,
@@ -108,6 +112,27 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
           backupCodesLeft={status.backupCodesLeft}
           hasPassword={status.hasPassword}
           maxMethods={MAX_TOTP_METHODS}
+        />
+      )
+    }
+    case 'passkeys': {
+      // 패스키(PK-2) — 목록은 서버가 읽는다(공개 키 · cred_id 없음). 날짜는 보는 사람의 시간대 글로 — 서버 렌더와 하이드레이션이 같다.
+      // 위임 · API 토큰이면 그리지 않는다(설정 화면은 로그인 세션이 연다). 비밀번호가 있는가는 재인증 칸을 보일지 정한다.
+      const [list, status, timeZone] = await Promise.all([listPasskeys(ctx), passwordStatus(ctx), readViewerTimeZone()])
+      if (!list.ok) return null
+      return (
+        <PasskeyPanel
+          workspaceId={ctx.workspaceId}
+          passkeys={list.value.map((p) => ({
+            id: p.id,
+            label: p.label,
+            createdLabel: dayLabel(p.createdAt.toISOString(), timeZone),
+            lastUsedLabel: lastUsedLabel(p.lastUsedAt?.toISOString() ?? null, timeZone),
+            everUsed: p.lastUsedAt !== null,
+            backupEligible: p.backupEligible,
+          }))}
+          max={MAX_PASSKEYS}
+          hasPassword={status.hasPassword}
         />
       )
     }

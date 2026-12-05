@@ -12,7 +12,7 @@
 
 import { finishLogin, readAccounts } from '@/lib/auth/accounts-cookie'
 import { establishLogin } from '@/lib/auth/establish-login'
-import { finishPasskeyLogin, relyingPartyFor } from '@/lib/auth/passkey'
+import { finishPasskeyLogin, passkeyAppUrl, relyingPartyFor } from '@/lib/auth/passkey'
 import { clearPasskeyLoginCookie, readPasskeyLoginCookie } from '@/lib/auth/passkey-cookie'
 import { requestMeta } from '@/lib/auth/request-meta'
 import { deviceKeyForLogin, setDeviceCookie } from '@/lib/auth/session-cookie'
@@ -28,7 +28,7 @@ export async function POST(request: Request): Promise<Response> {
     }
     const { response, addAccount } = (typeof body === 'object' && body !== null ? body : {}) as { response?: unknown; addAccount?: unknown }
 
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? new URL(request.url).origin
+    const appUrl = passkeyAppUrl(request)
     const meta = requestMeta(request)
     const challengeId = await readPasskeyLoginCookie()
     // 성패와 무관하게 쿠키를 지운다 — 도전값은 Valkey 에서 이미 일회용이다.

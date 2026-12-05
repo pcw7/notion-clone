@@ -150,7 +150,7 @@ describe('⑤ 패널', () => {
     const admin = await joinAs(fx.workspaceId, await createUser('설정의 멤버 관리자'), 'membership_admin')
     const ids = (who: Actor) => visiblePanels(who.ctx).map((panel) => panel.id)
     // 이메일 주소(AC-1) — 누구나 · 보안 절의 맨 위 · 로그인한 기기(AC-3) — 누구나 · 2단계 인증 다음
-    const mine = ['avatar', 'emails', 'password', 'mfa', 'devices', 'account-delete', 'accessibility', 'offline', 'api-tokens']
+    const mine = ['avatar', 'emails', 'password', 'mfa', 'passkeys', 'devices', 'account-delete', 'accessibility', 'offline', 'api-tokens']
     // AI(AI-1) — 게스트가 아닌 사람 모두(스위치는 패널이 소유자에게만 세운다)
     // 워크스페이스 분석(VA-3 · VA-4) — 감사 로그 앞 · 소유자는 멤버 + 콘텐츠 탭 · 게스트가 아닌 멤버는 콘텐츠 탭(볼 수 있는 페이지만)
     assert.deepEqual(ids(fx.owner), [...mine, 'members', 'invites', 'guests', 'groups', 'export', 'leave', 'delete', 'plan', 'emoji', 'site', 'ai', 'skills', 'analytics', 'audit'])

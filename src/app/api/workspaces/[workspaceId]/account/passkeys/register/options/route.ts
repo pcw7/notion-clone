@@ -6,7 +6,7 @@
  *   POST { currentPassword? } → { options }   브라우저의 `navigator.credentials.create` 에 그대로 준다
  */
 
-import { beginPasskeyRegistration, relyingPartyFor } from '@/lib/auth/passkey'
+import { beginPasskeyRegistration, passkeyAppUrl, relyingPartyFor } from '@/lib/auth/passkey'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { fieldsOf, passkeyFailure } from '../../http'
 
@@ -19,7 +19,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   const parsed = await readJsonBody(request)
   if (!parsed.ok) return parsed.response
 
-  const rp = relyingPartyFor(process.env.NEXT_PUBLIC_APP_URL ?? new URL(request.url).origin)
+  const rp = relyingPartyFor(passkeyAppUrl(request))
   let result
   try {
     result = await beginPasskeyRegistration(session.ctx, rp, { currentPassword: fieldsOf(parsed.body).currentPassword })
