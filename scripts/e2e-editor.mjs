@@ -31562,8 +31562,21 @@ async function main() {
         ready && /\/api\/workspaces\/[^/]+\/files\/[0-9a-f-]+\/content$/.test(videoSrc), JSON.stringify(await evaluate(`(() => { const f = document.querySelector('[data-block-id="${blockId}"] .blk-video'); return { state: f?.dataset.state, src: f?.querySelector('video')?.getAttribute('src'), alert: f?.querySelector('[role="alert"]')?.textContent ?? '' } })()`)))
 
       // 정렬 — 이미지의 format 키(block_align) 로 서버에 남는다
-      await clickSelector(`[data-block-id="${blockId}"] [data-testid="video-align-center"]`)
-      const centered = await waitFor(`document.querySelector('[data-block-id="${blockId}"] .blk-video')?.dataset.align === 'center'`, 5000)
+      // 올리기가 끝난 직후에는 출처(file_id)가 문서에 들어가며 노드 뷰가 다시 그려진다 — 그 사이의 클릭은 버려졌다(부하가 겹친 판에서 가끔 ·
+      // HANDOFF §7). 출처가 서버에 남을 때까지 기다린 뒤 누르고, 그래도 정렬이 서지 않으면 두 번까지 다시 누른다 — 다시 눌렀으면 한 줄 남긴다
+      for (let i = 0; i < 60; i += 1) {
+        const found = (await loadPageBody(ctx, page))?.doc.blocks.find((b) => b.id === blockId)
+        if (found?.properties?.source?.type === 'file') break
+        await sleep(250)
+      }
+      let alignClicks = 0
+      let centered = false
+      while (!centered && alignClicks < 3) {
+        alignClicks += 1
+        await clickSelector(`[data-block-id="${blockId}"] [data-testid="video-align-center"]`)
+        centered = await waitFor(`document.querySelector('[data-block-id="${blockId}"] .blk-video')?.dataset.align === 'center'`, alignClicks < 3 ? 2000 : 5000)
+      }
+      if (alignClicks > 1) console.log(`      (가운데 정렬 단추를 ${alignClicks}번 눌렀다 — 앞의 클릭이 버려졌다)`)
       const saved = await (async () => {
         for (let i = 0; i < 60; i += 1) {
           const body = await loadPageBody(ctx, page)
@@ -31574,7 +31587,7 @@ async function main() {
         return null
       })()
       check('★ 가운데 정렬 — 이미지와 같은 format.block_align 으로 서버에 남는다(출처는 file_id)', centered && saved !== null,
-        JSON.stringify({ centered, saved: saved === null ? null : { format: saved.format, source: saved.properties?.source } }))
+        JSON.stringify({ centered, alignClicks, saved: saved === null ? null : { format: saved.format, source: saved.properties?.source } }))
 
       // 공개 화면 — 토큰 경로(inline) · 본문의 <video>
       const { publishPage } = await import(new URL('../src/lib/publish/public-link.ts', import.meta.url).href)
