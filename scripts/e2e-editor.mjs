@@ -18225,12 +18225,24 @@ async function main() {
       check('★ 다른 곳에서 행을 더하면 새로고침 없이 선다 · 열 집계도(3)',
         await waitFor(`${titlesJs} === '가,나,다' && (${footerJs}).includes('3')`, 8000),
         JSON.stringify({ titles: await titles(), footer: await evaluate(footerJs) }))
+      // 진단(실패 때만 — §7 "표 변경 알림 2k-2") — 전체 판의 부하에서 표가 한동안 변경을 따라오지 않는다. 그 구간에 이 탭이 받은 신호 ·
+      // 시작한 다시 읽기 · 표의 맞추기 수(`data-sync*`)를 싣는다
+      const syncStateJs = `(() => { const t = document.querySelector('[data-testid="db-table"]'); return t ? { last: t.dataset.sync ?? null, delta: t.dataset.syncDelta ?? null, full: t.dataset.syncFull ?? null } : null })()`
+      const followed = async (expected, since) => {
+        const ok = await waitFor(`${titlesJs} === ${JSON.stringify(expected)}`, 8000)
+        const now = await titles()
+        return { ok, detail: ok ? now : JSON.stringify({ titles: now, sinceMs: Date.now() - since, sync: await evaluate(syncStateJs), events: cdp.recentEvents(since), requests: cdp.recentRequests(since) }) }
+      }
+      const titleAt = Date.now()
       await api('PATCH', `/rows/${na}`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun('나!')] } }] })
-      check('★ 다른 곳에서 제목을 고치면 따라 바뀐다', await waitFor(`${titlesJs} === '가,나!,다'`, 8000), await titles())
+      const titleFollowed = await followed('가,나!,다', titleAt)
+      check('★ 다른 곳에서 제목을 고치면 따라 바뀐다', titleFollowed.ok, titleFollowed.detail)
 
       // ── 뷰 필터가 바뀌면 행이 맞춰진다(수량 > 10) ──
+      const filterAt = Date.now()
       await api('PATCH', `/views/${view}`, { filter: { property_id: qty, operator: 'greater_than', value: 10 } })
-      check('★ 뷰의 필터가 바뀌면 행이 맞춰진다(가 빠짐)', await waitFor(`${titlesJs} === '나!,다'`, 8000), await titles())
+      const filterFollowed = await followed('나!,다', filterAt)
+      check('★ 뷰의 필터가 바뀌면 행이 맞춰진다(가 빠짐)', filterFollowed.ok, filterFollowed.detail)
 
       // ── 내가 고쳐 조건 밖이 된 행은 남고 "조건 밖" ──
       await clickOn(`tr[data-row-id="${da}"] td[data-property-id="${qty}"]`)
@@ -18715,10 +18727,13 @@ async function main() {
             ownerBase, ownerAfter, titles: await evaluate(titlesJs), sinceBaseMs: Date.now() - ownerBaseAt,
             ownerEvents: cdp.recentEvents(ownerBaseAt), ownerRequests: cdp.recentRequests(ownerBaseAt),
           }))
+        const liveAt = Date.now()
         await api('PATCH', `/rows/${da}`, { cells: [{ propertyId: qty, value: { type: 'number', number: 14 } }] })
         // 전체 판의 부하에서 10초가 모자란 적이 있다(홀로는 통과) — 살아 있음만 보면 되므로 넉넉히
-        check('대조 — 주인의 탭은 살아 있다(행을 고치면 맞춘다)',
-          await waitFor(`(() => { const s = ${syncJs}; return !!s && s.delta + s.full > ${ownerAfter.delta + ownerAfter.full} })()`, 20000), JSON.stringify(await sync()))
+        const ownerLive = await waitFor(`(() => { const s = ${syncJs}; return !!s && s.delta + s.full > ${ownerAfter.delta + ownerAfter.full} })()`, 20000)
+        check('대조 — 주인의 탭은 살아 있다(행을 고치면 맞춘다)', ownerLive,
+          // 진단(실패 때만 — §7 "표 변경 알림 2k-2" 와 같은 줄기) — 고친 뒤 이 탭이 받은 신호 · 시작한 다시 읽기
+          ownerLive ? JSON.stringify(await sync()) : JSON.stringify({ sync: await sync(), sinceMs: Date.now() - liveAt, events: cdp.recentEvents(liveAt), requests: cdp.recentRequests(liveAt) }))
 
         // ── ③ 주인이 그 개인 필터가 쓰는 속성(단계)을 지운다 → B 에 띠가 한 번 · 남은 조건(5 초과)은 그대로 ──
         await tabB.send('Page.bringToFront')
