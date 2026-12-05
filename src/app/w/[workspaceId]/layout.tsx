@@ -122,6 +122,7 @@ export default async function WorkspaceLayout({
           canCreatePages: teamspace.canCreatePages,
           pages: pages.map(toSidebarNode),
         }))}
+        aiBuild={aiEntry.state === 'ready'}
         canCreateTeamspace={canCreateTeamspace(ctx.role)}
         privateTeamspaceAllowed={privateTeamspaceAllowed}
         canBrowseTeamspaces={canBrowseTeamspaces(ctx.role)}

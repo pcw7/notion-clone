@@ -24,32 +24,8 @@ import { Highlighted } from './search-term'
 import { fileContentHref, isImageName } from '@/lib/database/file-chip'
 import type { AppPropertyType, CellValue, ContactType, FileRef, OptionColor, RelationValue, SelectOption } from '@/lib/database/property-types'
 
-export const TYPE_LABEL: Readonly<Record<AppPropertyType, string>> = {
-  title: '제목',
-  rich_text: '텍스트',
-  number: '숫자',
-  select: '선택',
-  status: '상태',
-  checkbox: '체크박스',
-  date: '날짜',
-  people: '사람',
-  multi_select: '다중 선택',
-  url: 'URL',
-  email: '이메일',
-  phone_number: '전화',
-  files: '파일과 미디어',
-  place: '장소',
-  created_time: '만든 시각',
-  created_by: '만든 사람',
-  last_edited_time: '마지막 편집 시각',
-  last_edited_by: '마지막 편집 사람',
-  relation: '관계형',
-  rollup: '롤업',
-  formula: '수식',
-  unique_id: 'ID',
-  button: '버튼',
-  verification: '검증',
-}
+// 타입 이름 라벨은 순수 모듈 하나에 둔다(AI 로 만들기 미리보기도 같은 글 — BA-2)
+export { TYPE_LABEL } from '@/lib/database/property-type-label'
 
 /** 헤더의 타입 아이콘. 장식이다 — 스크린리더에는 `TYPE_LABEL` 이 간다. */
 export const TYPE_ICON: Readonly<Record<AppPropertyType, string>> = {
