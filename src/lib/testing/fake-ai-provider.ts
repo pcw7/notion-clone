@@ -129,6 +129,29 @@ export function fakeBuildAnswer(prompt: string): string {
   return prompt.includes('[fence]') ? `다음은 제안입니다.\n\`\`\`json\n${json}\n\`\`\`\n확인해 주세요.` : json
 }
 
+/**
+ * 데이터베이스 더하기(BA-3)의 답 — 시스템 프롬프트가 `You extend an existing database` 로 시작할 때. 사용자 메시지의 `<existing>` 에서 **있는 제목 아닌 속성 하나**의 이름을
+ * 읽어 그 이름을 다른 타입(checkbox)으로 다시 낸다(정규화가 빼는지 보려고). 기본은 새 속성 둘(select 하나 · date 하나) + 그 date 로 캘린더 뷰 하나 + 그 있는 이름 하나 ·
+ * `[bad]` 는 JSON 이 아닌 글 · `[nothing]` 은 있는 이름뿐.
+ */
+export const FAKE_AI_EXTEND_NEW = { select: '우선순위', date: '시작일', view: '시작일 캘린더' } as const
+
+export function fakeExtendAnswer(prompt: string): string {
+  if (prompt.includes('[bad]')) return '죄송합니다. 지금은 더할 수 없습니다.'
+  const block = /Properties:\n([\s\S]*?)\nViews:/.exec(prompt)?.[1] ?? ''
+  const existingName = /^- (.+?) \((?!title\))[a-z_]+/m.exec(block)?.[1] ?? '이름'
+  const clash = { name: existingName, type: 'checkbox' }
+  if (prompt.includes('[nothing]')) return JSON.stringify({ properties: [clash], views: [] })
+  return JSON.stringify({
+    properties: [
+      { name: FAKE_AI_EXTEND_NEW.select, type: 'select', options: [{ name: '높음', color: 'red' }, { name: '보통', color: 'yellow' }, { name: '낮음', color: 'gray' }] },
+      { name: FAKE_AI_EXTEND_NEW.date, type: 'date' },
+      clash,
+    ],
+    views: [{ name: FAKE_AI_EXTEND_NEW.view, type: 'calendar', dateProperty: FAKE_AI_EXTEND_NEW.date }],
+  })
+}
+
 /** `[md]` 의 답 — 블록으로 옮기면 heading_2 · paragraph · bulleted ×2 · paragraph · to_do 다. */
 export const FAKE_AI_MARKDOWN = '## 회의 요약\n\n오늘 정한 것입니다.\n\n- 첫째 안건\n- 둘째 안건\n\n다음 할 일:\n\n- [ ] 다음 회의 잡기\n'
 
@@ -379,6 +402,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, record: FakeAiR
     delay = 50
   } else if (prompt.includes('[echo]')) {
     pieces = piecesOf(JSON.stringify(record.body.messages ?? null), 3)
+  } else if (/^You extend an existing database/.test(systemTextOf(record.body))) {
+    pieces = piecesOf(fakeExtendAnswer(prompt), 6)
+    delay = 30
   } else if (/^You design a database/.test(systemTextOf(record.body))) {
     pieces = piecesOf(fakeBuildAnswer(prompt), 6)
     delay = 30
