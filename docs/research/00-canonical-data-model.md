@@ -6737,6 +6737,33 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 `activity_event` → ① 대상자 산출(`subscription.level` + 직접 트리거) → ② **배달 시점 권한 재검사** → ③ presence 조회로 활성 뷰어 억제 → `notification_delivery` 스케줄.
 ②를 팬아웃 시점이 아니라 배달 시점에 두는 이유: 이벤트와 배달 사이에 권한이 회수될 수 있고, 알림 본문(멘션 스니펫)이 곧 콘텐츠 유출 경로다.
 
+**[보강 NE-1] 알림 메일 채널 — 건수만 싣는다 · 5분 뒤 · 읽으면 취소 · 받는 사람 · 워크스페이스별 한 통** ⟨71번 트랙 NE-1 · F-11-11 / 마이그레이션 0182⟩
+
+> 11 F-11-11 클론 대안 *"이메일은 5분 지연 큐 + 읽음 시 취소 한 가지 규칙만"*. 파이프라인 ② 의 **권한 재검사를 메일에서는 하지 않는다 — 내용을 싣지 않기 때문이다.**
+>
+> ① **내용을 싣지 않는다(노션과 다른 점)** — 메일은 "<워크스페이스 이름> 에 읽지 않은 알림이 N건" + 종류별 수 + 인박스 링크뿐이다. 페이지 제목 ·
+>    코멘트 발췌 · 보낸 사람은 싣지 않는다. 까닭: 보내기 직전 ② 를 하려면 세션 없는 워커가 받는 사람의 권한을 물어야 하고 그것은 A9(`effective()` 의
+>    입력은 user_id 가 아니다)와 "`SessionContext` 발급자는 둘뿐" 을 어긴다. 내용은 사용자가 로그인해 인박스를 열 때 그 세션의 권한으로 보인다
+>    (`inbox.ts` 그대로). 노션은 메일에 내용을 싣는다 — 이 차이는 의도다. 워크스페이스 이름은 받는 사람이 그 워크스페이스의 활성 멤버인 동안만
+>    싣는다(보내기 직전 `workspace_member.status='active'` 행 조회 — 권한 판정이 아니라 0단계 게이트와 같은 멤버십 사실 · 지운 워크스페이스는 아니다).
+> ② **표** — `notification_delivery`(정본 DDL + `attempts` 0~3 · `last_error`) · `user_notification_pref`(정본 DDL 그대로 · 행이 없으면 기본값 · 이 조각은
+>    `email` · `always_send_email` 만 읽는다). `suppress_reason` 은 CHECK — `user_active` · `read_before_send` · `channel_disabled` · `not_member` ·
+>    `no_address`(정본 주석의 3종 + 둘). `(state='suppressed') ⟺ suppress_reason` · `(state='sent') ⟺ sent_at` · `channel='email'` 이면 `target_email_id`(A4 —
+>    `is_primary` 주소 · 주소가 지워지면 그 배달도 CASCADE). `(notification_id, channel)` UNIQUE.
+> ③ **예약은 한 곳 — `AFTER INSERT` 트리거**(`schedule_notification_email`). 알림을 만드는 곳이 여덟이라(fanout 4 · 리마인더 · 검증 만료 · 반복 템플릿 ·
+>    자동화) 앱의 함수 하나로 모으면 다음에 생길 아홉째가 빠뜨린다 — 행 자체에 건다. `scheduled_at = now() + 5분` · **예약하지 않는 것**: 만들 때 이미
+>    읽음(presence 로 읽음 처리된 것) · `pref.email = false`(행이 없으면 켜짐) · 대표 주소가 없다.
+> ④ **보내기 — 워커 잡 `notification_email_send`**(공용 스케줄러의 열다섯 번째 소비자 · 1분마다 · 남았으면 곧바로). `scheduled_at <= now()` 인 `pending` ·
+>    `failed`(attempts < 3)를 **(받는 사람 · 워크스페이스) 묶음마다** 한 통. 묶음은 `pg_try_advisory_xact_lock` 으로 한 워커만 잡고(두 워커가 한 묶음을 쪼개
+>    두 통을 보내지 않게) 그 안의 배달은 `FOR UPDATE … SKIP LOCKED`. 보내기 직전에 다시 본다 — 순서: 읽음 → `read_before_send` · 지금 앱을 보고 있다
+>    (Valkey `presence:*` 를 페이지 무관하게 훑는다 · 읽지 못하면 보고 있지 않다) → `user_active`(단 `always_send_email` 이면 보낸다) · 예약 뒤에 메일을 껐다 →
+>    `channel_disabled` · 멤버가 아니다 → `not_member` · 대표 주소가 없다 → `no_address`. 남은 것이 한 통이 되고 그 배달들이 `sent`. 보내기 · 기록은 한
+>    트랜잭션이라 보낸 뒤 커밋이 실패하면 다시 보낸다(적어도 한 번).
+> ⑤ **재시도** — 발송이 던지면 `failed` · `attempts + 1` · `scheduled_at` 을 5분 · 15분 · 45분 뒤로. 3번째에서 끝(다시 집지 않는다 · 인박스에는 남아 있다).
+> ⑥ **발송기 — 로그인 코드와 큐를 분리**(F-14-02). `mailer.ts` 의 `sendNotificationDigest` 는 다른 함수 · 다른 머리말이다. 지금은 콘솔 출력뿐(실제 메일
+>    없음) — 한 줄로 고정: `[알림 메일] 받는 사람 : … · 워크스페이스 : … · 읽지 않은 알림 : N · 종류 : 멘션 2 · 코멘트 1 · 열기 : <앱 주소>/w/<id>/inbox`.
+> ⑦ **설정 값 쓰기 API 는 NE-2 에서 연다**(설정 레지스트리 `account.notify_email` · `account.notify_always_email` — 화면과 함께). NE-1 은 읽기만 한다.
+
 
 **[보강] 감사 로그 — 보안 이벤트 11종 · 쌓기만 한다 · 365일** ⟨게시 · 공유 6d-1 · F-11-12 / 마이그레이션 0087⟩
 
