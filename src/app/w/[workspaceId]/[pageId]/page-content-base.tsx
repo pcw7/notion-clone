@@ -47,6 +47,7 @@ import { SharePanel } from './share-panel'
 import { CommentPanel } from './comment-panel'
 import { FavoriteButton } from './favorite-button'
 import { DuplicatePageButton } from './duplicate-page-button'
+import { CopyMarkdownButton } from './copy-markdown-button'
 import { TranslatePageButton } from './translate-page-button'
 import { AiChatMenuLink } from './ai-chat-menu-link'
 import { DeletePageButton } from './delete-page-button'
@@ -391,6 +392,8 @@ export async function PageContentBase({
             {/* 업데이트 및 분석(4d-3 · F-11-04 · VA-2) — 볼 수 있는 사람 모두 · 행도. 분석 탭은 고칠 수 있는 사람만 — 기록과 같은 문(`edit_content` ·
                 정본 §3.8 [보강 VA-0] ⑦)이라 그 판정을 그대로 쓴다(한 번 덜 묻는다 · 같음은 `page-view.db.test.ts` ⑥ 이 지킨다) */}
             <PageUpdatesButton workspaceId={workspaceId} pageId={page.id} analytics={history} />
+            {/* Markdown 으로 복사(MD-5 · F-09-22) — 볼 수 있는 사람 모두 · 행도(서버가 내보내기 정책을 다시 묻는다) */}
+            <CopyMarkdownButton workspaceId={workspaceId} pageId={page.id} />
             {rowPage === null && <ExportButton workspaceId={workspaceId} rootId={page.id} />}
             {/* 오프라인으로 쓰기(OF-2 · F-12-04) — 이 기기에만 · 페이지만(데이터베이스는 OF-4) · 내려받을 수 있는 사람만(내보내기 정책) */}
             {rowPage === null && offlineAllowed && <OfflineToggle workspaceId={workspaceId} pageId={page.id} userId={ctx.userId} />}
