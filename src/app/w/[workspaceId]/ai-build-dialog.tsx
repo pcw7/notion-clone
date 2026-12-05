@@ -18,25 +18,31 @@ import { useRouter } from 'next/navigation'
 import { createPortal } from 'react-dom'
 
 import {
-  AI_BUILD_COST_NOTE,
-  AI_BUILD_EXAMPLES,
   AI_BUILD_NETWORK_ERROR,
   AI_BUILD_PROMPT_MAX,
   AI_BUILD_VIEWS_EMPTY_NOTE,
+  AI_EXTEND_EMPTY_NOTE,
   allViewsRemoved,
   buildApplyBody,
+  buildDialogText,
+  buildExtendApplyBody,
   buildFailureMessage,
   canRemoveProperty,
   draftOf,
+  droppedHeading,
+  droppedReasonText,
+  extendDraftOf,
+  nothingLeftToAdd,
   promptRemaining,
   promptSendable,
   propertyTypeLabel,
   viewTypeLabel,
   type Draft,
+  type ProposedExtend,
   type ProposedSpec,
 } from './ai-build-messages'
 
-type Dropped = { readonly kind: string; readonly name: string; readonly type: string; readonly message: string }
+type Dropped = { readonly kind: string; readonly name: string; readonly type: string; readonly message: string; readonly reason?: string }
 type Phase = 'input' | 'waiting' | 'preview' | 'creating'
 
 const INPUT = 'rounded-md border border-neutral-300 bg-transparent px-2 py-1 text-sm dark:border-neutral-700'
@@ -46,13 +52,18 @@ const PRIMARY = 'rounded-md bg-neutral-900 px-3 py-1.5 text-sm text-white hover:
 export function AiBuildDialog({
   workspaceId,
   teamspaceId = null,
+  databaseId = null,
   onClose,
 }: {
   workspaceId: string
   teamspaceId?: string | null
+  /** 있으면 더하기 모드(BA-4) — 그 데이터베이스에 프로퍼티 · 뷰를 더한다. 없으면 새 데이터베이스 만들기. */
+  databaseId?: string | null
   onClose: () => void
 }) {
   const router = useRouter()
+  const mode = databaseId === null ? 'create' : 'extend'
+  const text = buildDialogText(mode)
   const [phase, setPhase] = useState<Phase>('input')
   const [prompt, setPrompt] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -92,23 +103,23 @@ export function AiBuildDialog({
     setPhase('waiting')
     setError(null)
     try {
-      const res = await fetch(base, {
+      const res = await fetch(mode === 'extend' ? `${base}/extend` : base, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: prompt.trim() }),
+        body: JSON.stringify(mode === 'extend' ? { databaseId, prompt: prompt.trim() } : { prompt: prompt.trim() }),
         signal: controller.signal,
       })
       const data = (await res.json().catch(() => null)) as
-        | { ok?: boolean; error?: unknown; run?: { id: string; spec: ProposedSpec; dropped?: Dropped[] } }
+        | { ok?: boolean; error?: unknown; run?: { id: string; spec: ProposedSpec | ProposedExtend; dropped?: Dropped[] } }
         | null
       if (!res.ok || data?.ok !== true || data.run === undefined) {
-        const message = buildFailureMessage(data)
+        const message = buildFailureMessage(data, mode)
         setError(message === '' ? null : message)
         setPhase('input')
         return
       }
       runRef.current = data.run.id
-      setDraft(draftOf(data.run.spec))
+      setDraft(mode === 'extend' ? extendDraftOf(data.run.spec) : draftOf(data.run.spec as ProposedSpec))
       setDropped(data.run.dropped ?? [])
       setPhase('preview')
     } catch (e) {
@@ -131,17 +142,18 @@ export function AiBuildDialog({
       const res = await fetch(`${base}/${id}/apply`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(buildApplyBody(draft, { teamspaceId })),
+        body: JSON.stringify(mode === 'extend' ? buildExtendApplyBody(draft) : buildApplyBody(draft, { teamspaceId })),
       })
       const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: unknown; databaseId?: string } | null
       if (!res.ok || data?.ok !== true || typeof data.databaseId !== 'string') {
-        setError(buildFailureMessage(data))
+        setError(buildFailureMessage(data, mode))
         setPhase('preview')
         return
       }
       runRef.current = null // 만들었으니 버릴 제안이 없다
       onClose()
-      router.push(`/w/${workspaceId}/db/${data.databaseId}`)
+      // 더하기는 그 화면에 머문다 — 새로 그려 새 프로퍼티 · 뷰 탭이 보이게 한다. 만들기는 새 데이터베이스로 간다.
+      if (mode === 'create') router.push(`/w/${workspaceId}/db/${data.databaseId}`)
       router.refresh()
     } catch {
       setError(AI_BUILD_NETWORK_ERROR)
@@ -162,29 +174,30 @@ export function AiBuildDialog({
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-20" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
         role="dialog"
-        aria-label="AI로 데이터베이스 만들기"
+        aria-label={text.title}
         data-testid="ai-build-dialog"
         data-phase={phase}
+        data-mode={mode}
         className="flex max-h-[80vh] w-[34rem] max-w-[95vw] flex-col gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-4 shadow-xl dark:border-neutral-800 dark:bg-neutral-950"
       >
-        <h2 className="text-sm font-medium">AI로 데이터베이스 만들기</h2>
+        <h2 className="text-sm font-medium">{text.title}</h2>
 
         {(phase === 'input' || phase === 'waiting') && (
           <>
             <textarea
               data-testid="ai-build-prompt"
-              aria-label="만들 데이터베이스 설명"
+              aria-label={text.promptLabel}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               disabled={phase === 'waiting'}
               rows={4}
-              placeholder="어떤 데이터베이스가 필요한지 적어 주세요."
+              placeholder={text.placeholder}
               className={`${INPUT} resize-none`}
               autoFocus
             />
             <div className="flex items-center justify-between text-xs text-neutral-500">
               <div className="flex flex-wrap gap-1">
-                {AI_BUILD_EXAMPLES.map((example) => (
+                {text.examples.map((example) => (
                   <button
                     key={example}
                     type="button"
@@ -201,7 +214,7 @@ export function AiBuildDialog({
                 {remaining}자 남음
               </span>
             </div>
-            <p className="text-xs text-neutral-500">{AI_BUILD_COST_NOTE}</p>
+            <p className="text-xs text-neutral-500">{text.costNote}</p>
           </>
         )}
 
@@ -213,17 +226,24 @@ export function AiBuildDialog({
 
         {draft !== null && (phase === 'preview' || phase === 'creating') && (
           <section data-testid="ai-build-preview" className="flex flex-col gap-3">
-            <div className="flex items-center gap-2">
-              <span aria-hidden>{draft.icon ?? '▦'}</span>
-              <input
-                data-testid="ai-build-name"
-                aria-label="데이터베이스 이름"
-                value={draft.name}
-                onChange={(e) => edit((d) => ({ ...d, name: e.target.value }))}
-                className={`${INPUT} flex-1`}
-              />
-            </div>
+            {mode === 'create' && (
+              <div className="flex items-center gap-2">
+                <span aria-hidden>{draft.icon ?? '▦'}</span>
+                <input
+                  data-testid="ai-build-name"
+                  aria-label="데이터베이스 이름"
+                  value={draft.name}
+                  onChange={(e) => edit((d) => ({ ...d, name: e.target.value }))}
+                  className={`${INPUT} flex-1`}
+                />
+              </div>
+            )}
 
+            {text.propsHead !== null && draft.properties.some((p) => !p.removed) && (
+              <p data-testid="ai-build-props-head" className="text-xs font-medium text-neutral-600">
+                {text.propsHead}
+              </p>
+            )}
             <ul data-testid="ai-build-props" className="flex flex-col gap-1">
               {draft.properties.map((p, i) =>
                 p.removed ? null : (
@@ -245,7 +265,7 @@ export function AiBuildDialog({
                         </span>
                       ))}
                     </span>
-                    {canRemoveProperty(i) && (
+                    {canRemoveProperty(i, mode) && (
                       <button
                         type="button"
                         data-testid="ai-build-prop-remove"
@@ -261,6 +281,11 @@ export function AiBuildDialog({
               )}
             </ul>
 
+            {text.viewsHead !== null && draft.views.some((v) => !v.removed) && (
+              <p data-testid="ai-build-views-head" className="text-xs font-medium text-neutral-600">
+                {text.viewsHead}
+              </p>
+            )}
             <ul data-testid="ai-build-views" className="flex flex-col gap-1">
               {draft.views.map((v, i) =>
                 v.removed ? null : (
@@ -280,21 +305,26 @@ export function AiBuildDialog({
                 ),
               )}
             </ul>
-            {allViewsRemoved(draft) && (
+            {mode === 'create' && allViewsRemoved(draft) && (
               <p data-testid="ai-build-views-empty" className="text-xs text-neutral-500">
                 {AI_BUILD_VIEWS_EMPTY_NOTE}
+              </p>
+            )}
+            {mode === 'extend' && nothingLeftToAdd(draft) && (
+              <p data-testid="ai-build-views-empty" className="text-xs text-neutral-500">
+                {AI_EXTEND_EMPTY_NOTE}
               </p>
             )}
 
             {dropped.length > 0 && (
               <div data-testid="ai-build-dropped" className="rounded-md bg-neutral-50 p-2 text-xs text-neutral-600 dark:bg-neutral-900">
-                <p className="font-medium">만들 수 없어 뺀 것</p>
+                <p className="font-medium">{droppedHeading(mode, dropped.map((d) => d.reason))}</p>
                 <ul className="mt-1 flex flex-col gap-0.5">
                   {dropped.map((d, i) => (
                     <li key={`${i}:${d.name}`} data-testid="ai-build-dropped-item">
                       {d.name === '' ? '' : <strong>{d.name}</strong>}
                       {d.name === '' ? '' : ' — '}
-                      {d.message}
+                      {droppedReasonText(d.reason, d.message)}
                     </li>
                   ))}
                 </ul>
@@ -334,8 +364,8 @@ export function AiBuildDialog({
               <button type="button" data-testid="ai-build-retry" disabled={phase === 'creating'} onClick={() => void propose()} className={BUTTON} title="AI 응답 1회를 씁니다">
                 다시 제안
               </button>
-              <button type="button" data-testid="ai-build-apply" disabled={phase === 'creating' || (draft?.name.trim() ?? '') === ''} onClick={() => void apply()} className={PRIMARY}>
-                {phase === 'creating' ? '만드는 중…' : '만들기'}
+              <button type="button" data-testid="ai-build-apply" disabled={phase === 'creating' || (mode === 'create' ? (draft?.name.trim() ?? '') === '' : draft === null || nothingLeftToAdd(draft))} onClick={() => void apply()} className={PRIMARY}>
+                {phase === 'creating' ? text.applying : text.apply}
               </button>
             </>
           )}

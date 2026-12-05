@@ -16,7 +16,74 @@ export const AI_BUILD_PROMPT_MAX = 2000
 /** 예시 칩 — 누르면 설명 칸을 채운다. */
 export const AI_BUILD_EXAMPLES: readonly string[] = ['프로젝트 관리', '독서 기록', '채용 지원자 관리']
 
+/** 창의 모드 — 새 데이터베이스 만들기(BA-2) · 있는 데이터베이스에 더하기(BA-4 · 추가만). */
+export type BuildMode = 'create' | 'extend'
+
 export const AI_BUILD_ENTRY_LABEL = 'AI로 만들기'
+export const AI_EXTEND_ENTRY_LABEL = 'AI로 속성 · 뷰 추가'
+export const AI_EXTEND_NOTHING_TO_ADD = '더할 것이 없습니다 — 설명을 바꿔 보세요.'
+export const AI_EXTEND_COST_NOTE = '제안을 받을 때마다 AI 응답 1회를 씁니다. 있는 속성 · 뷰는 고치거나 지우지 않고 새것만 더합니다. 추가를 누르기 전까지 아무것도 바뀌지 않습니다.'
+export const AI_EXTEND_EXAMPLES: readonly string[] = ['우선순위와 마감일', '진행 상태와 담당자', '일정을 보는 캘린더']
+export const AI_EXTEND_EMPTY_NOTE = '더할 프로퍼티와 뷰를 모두 지웠습니다. 추가할 것이 없습니다.'
+
+/** 창의 말 — 모드마다 다른 글을 한곳에 둔다. */
+export function buildDialogText(mode: BuildMode): {
+  readonly title: string
+  readonly promptLabel: string
+  readonly placeholder: string
+  readonly costNote: string
+  readonly examples: readonly string[]
+  readonly propsHead: string | null
+  readonly viewsHead: string | null
+  readonly apply: string
+  readonly applying: string
+} {
+  return mode === 'extend'
+    ? {
+        title: 'AI로 속성 · 뷰 추가',
+        promptLabel: '더할 속성 · 뷰 설명',
+        placeholder: '이 데이터베이스에 어떤 속성이나 뷰를 더할지 적어 주세요.',
+        costNote: AI_EXTEND_COST_NOTE,
+        examples: AI_EXTEND_EXAMPLES,
+        propsHead: '더할 프로퍼티',
+        viewsHead: '더할 뷰',
+        apply: '추가',
+        applying: '추가하는 중…',
+      }
+    : {
+        title: 'AI로 데이터베이스 만들기',
+        promptLabel: '만들 데이터베이스 설명',
+        placeholder: '어떤 데이터베이스가 필요한지 적어 주세요.',
+        costNote: AI_BUILD_COST_NOTE,
+        examples: AI_BUILD_EXAMPLES,
+        propsHead: null,
+        viewsHead: null,
+        apply: '만들기',
+        applying: '만드는 중…',
+      }
+}
+
+/** "이미 있어" 빠진 까닭(더하기 전용) — 그 밖의 까닭은 "만들 수 없어" 다. */
+export function isAlreadyThere(reason: string | undefined): boolean {
+  return reason === 'exists' || reason === 'title_exists'
+}
+
+/** 뺀 것 목록의 머리 — 만들기는 늘 "만들 수 없어 뺀 것". 더하기는 까닭이 모두 "이미 있음"이면 "이미 있어 뺀 것" · 섞이면 "뺀 것". */
+export function droppedHeading(mode: BuildMode, reasons: readonly (string | undefined)[]): string {
+  if (mode === 'create' || reasons.length === 0) return '만들 수 없어 뺀 것'
+  const there = reasons.filter(isAlreadyThere).length
+  if (there === reasons.length) return '이미 있어 뺀 것'
+  if (there === 0) return '만들 수 없어 뺀 것'
+  return '이미 있거나 만들 수 없어 뺀 것'
+}
+
+/** 뺀 것의 까닭 글 — 서버의 `message` 가 있으면 그것 · 없으면(옛 서버) 코드로 짓는다. */
+export function droppedReasonText(reason: string | undefined, message: string): string {
+  if (message !== '') return message
+  if (reason === 'exists') return '같은 이름의 속성이 이미 있어 뺐습니다. 있는 속성은 고치지 않습니다.'
+  if (reason === 'title_exists') return '제목 속성은 이미 있어 뺐습니다.'
+  return '만들 수 없어 뺐습니다.'
+}
 export const AI_BUILD_COST_NOTE = '제안을 받을 때마다 AI 응답 1회를 씁니다. 제안은 만들기를 누르기 전까지 아무것도 만들지 않습니다.'
 export const AI_BUILD_VIEWS_EMPTY_NOTE = '뷰를 모두 지우면 표 하나를 만듭니다.'
 
@@ -42,7 +109,7 @@ export type BuildFailure = {
  * 실패 코드 → 한국어. 한도 · 바쁨은 기존 AI 문구를 그대로 쓴다. 모르는 코드는 일반 문구 — 서버의 말(공급자의 원문)을 싣지 않는다.
  * `stopped` 는 사람이 멈춘 것이라 오류가 아니다(빈 글 — 화면은 문구를 띄우지 않는다).
  */
-export function buildFailureMessage(failure: BuildFailure | null | undefined): string {
+export function buildFailureMessage(failure: BuildFailure | null | undefined, mode: BuildMode = 'create'): string {
   const code = typeof failure?.error === 'string' ? failure.error : ''
   switch (code) {
     case 'ai_limit_reached':
@@ -62,10 +129,12 @@ export function buildFailureMessage(failure: BuildFailure | null | undefined): s
     case 'discarded':
       return '이미 버린 제안입니다. 다시 제안을 받아 주세요.'
     case 'build_failed':
-      return '만들지 못했습니다. 아무것도 만들어지지 않았습니다.'
+      return mode === 'extend' ? '더하지 못했습니다. 아무것도 바뀌지 않았습니다.' : '만들지 못했습니다. 아무것도 만들어지지 않았습니다.'
+    case 'nothing_to_add':
+      return AI_EXTEND_NOTHING_TO_ADD
     case 'not_found':
     case 'forbidden':
-      return '여기에 만들 수 없습니다.'
+      return mode === 'extend' ? '이 데이터베이스의 구조를 고칠 수 없습니다.' : '여기에 만들 수 없습니다.'
     case 'ai_provider_failed':
       return 'AI 서비스에서 답을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.'
     default:
@@ -117,9 +186,31 @@ export function draftOf(spec: ProposedSpec): Draft {
   }
 }
 
-/** 첫 프로퍼티(제목)는 지울 수 없다. */
-export function canRemoveProperty(index: number): boolean {
-  return index > 0
+/** 더하기의 제안 꼴 — 이름 · 아이콘이 없다(서버가 넣으면 `invalid_input`). */
+export type ProposedExtend = { readonly properties: readonly ProposedProperty[]; readonly views: readonly ProposedView[] }
+
+/** 더하기 제안 → 고칠 수 있는 상태(`name` 은 비어 있고 쓰지 않는다). */
+export function extendDraftOf(spec: ProposedExtend): Draft {
+  return draftOf({ name: '', properties: spec.properties, views: spec.views })
+}
+
+/** 만들기는 첫 프로퍼티(제목)를 지울 수 없다. 더하기의 프로퍼티는 모두 새것이라 지울 수 있다. */
+export function canRemoveProperty(index: number, mode: BuildMode = 'create'): boolean {
+  return mode === 'extend' || index > 0
+}
+
+/** 더하기에서 프로퍼티 · 뷰를 모두 지웠는가 — "추가" 가 잠기고 안내가 선다. */
+export function nothingLeftToAdd(draft: Draft): boolean {
+  return draft.properties.every((p) => p.removed) && draft.views.every((v) => v.removed)
+}
+
+/**
+ * 고친 구조 → 더하기 적용의 본문 — `{ spec: { properties, views } }`(이름 · 아이콘 없음). 지운 것은 빠지고 새 프로퍼티의 고친 이름이 실린다.
+ * 뷰의 짝은 **있는 프로퍼티 이름도** 가리킬 수 있어, 새 프로퍼티가 아닌 이름은 그대로 두고 새 프로퍼티의 이름만 따라간다.
+ */
+export function buildExtendApplyBody(draft: Draft): { spec: ProposedExtend } {
+  const { spec } = buildApplyBody(draft)
+  return { spec: { properties: spec.properties, views: spec.views } }
 }
 
 /** 지우지 않고 남은 뷰가 하나도 없는가 — 서버가 표 하나를 만든다는 안내를 낸다. */

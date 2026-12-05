@@ -142,6 +142,9 @@ import { RowPeek } from './row-peek'
 import { peekNeighbors, rowOpenHref } from '@/lib/database/open-pages'
 import { contentTitle } from '@/lib/nav/screen-title'
 import { DocumentTitle } from '../../document-title'
+import { AiBuildButton } from '../../ai-build-button'
+import { readAiConfig } from '@/lib/ai/config'
+import { aiEntryFor } from '@/lib/ai/usage'
 
 /** "데이터 소스" 창의 항목 — 소스마다 그 소스를 보는 첫 뷰(열기 · 떼기 뒤의 이동)를 단다. */
 function panelSourcesOf(
@@ -563,6 +566,11 @@ async function renderView({
   // 원본 데이터베이스의 것이다 — 붙인 소스면 원본의 잠금.
   const automationBadge = widget ? null : await dbAutomationBadge(ctx, view.value.dataSourceId)
   const automationLocked = (ownerId === null ? lock : originalLock)?.locked ?? false
+  // AI 로 속성 · 뷰 추가(BA-4) — 구조를 고칠 수 있고(잠김 포함 · 위 `access`) AI 를 쓸 수 있을 때만(표시 전용 — 서버가 다시 묻는다). 더하는 표는 데이터베이스가
+  // 소유한 **첫 소스**라서, 지금 보는 뷰가 그 소스의 것일 때만 선다(붙인 남의 표 · 둘째 소스를 보면서 다른 표에 더하는 어긋남을 막는다).
+  const showsFirstOwnedSource = sources.find((source) => source.owned)?.id === view.value.dataSourceId
+  const aiExtend =
+    !widget && access.canEditStructure && showsFirstOwnedSource && (await aiEntryFor(ctx, readAiConfig())).state === 'ready'
   const columns = view.value.columns
   // 지워진 속성의 정렬 키를 뺀다. 그대로 두면 다른 키를 고친 저장까지 서버가 거부한다
   // (`filter-draft.ts` 머리말).
@@ -898,6 +906,8 @@ async function renderView({
           {/* 지운 속성의 조건을 뺐다는 띠 — 한 번만(RT-3 · F-05-16). 늘 세운다(알림이 비어 와도 받은 것은 닫을 때까지 남는다) · 뷰마다 새로 */}
           {!isDashboard && <FilterNoticeBanner key={view.value.id} workspaceId={workspaceId} viewId={view.value.id} notices={filterNotices} />}
         </div>
+        {/* AI 로 속성 · 뷰 추가(BA-4) — 모든 뷰 종류에 공통인 자리(도구줄 줄). 창은 누른 뒤에야 받는다. */}
+        {aiExtend && <AiBuildButton workspaceId={workspaceId} databaseId={databaseId} />}
         {/* 데이터 소스(8e-2)는 데이터베이스의 구조다 — 고칠 수 있는 사람에게만 선다(잠기면 `access` 가 이미 닫는다). */}
         {access.canEditStructure && (
           <DataSourcePanel
