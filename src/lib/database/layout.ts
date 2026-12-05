@@ -221,7 +221,7 @@ type LayoutDraft = {
  * 구조의 문 — 소스 행을 FOR UPDATE 로 잠근다. 같은 소스의 적용 둘이 여기서 줄을 서므로 버전을 읽고 쓰는 사이에 끼어들 수 없다. 버전이
  * 다르면 `layout_conflict`(지금 버전과 함께).
  */
-async function openForWrite(
+export async function openForWrite(
   tx: Tx,
   ctx: SessionContext,
   dataSourceId: string,
@@ -483,7 +483,7 @@ async function insertModules(
  * 머리 · content 탭 · heading · 그룹을 한 벌로 만든다 — 이미 있으면 그것을 준다(정본 [보강] ②). T1 · M1 · M2 의 "적어도 1개"를
  * 지키는 곳이 여기 하나다("1개 이하"는 부분 UNIQUE). 소스 행이 잠긴 뒤에 부른다(`applyRecordLayout`) — 둘이 동시에 만들 수 없다.
  */
-async function ensureLayout(
+export async function ensureLayout(
   tx: Tx,
   dataSourceId: string,
   userId: string,

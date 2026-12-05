@@ -194,6 +194,11 @@ export type FilterContext = {
   readonly today: string
   /** 검증의 만료를 가르는 "지금"(VF-2b) — 없으면 컴파일할 때의 시각. 테스트가 고정한다. */
   readonly now?: Date
+  /**
+   * "이 뷰가 놓인 행"(LT-1 · 16 R3) — 관련 데이터베이스 탭의 뷰를 어느 행 페이지에서 읽는가. **없으면 `current_page` 조건은 아무것도 맞지 않는다**
+   * (닫힌 쪽 — 모든 행을 보여 주지 않는다). 탭 뷰의 질의만 준다(`layout-tab.ts`).
+   */
+  readonly currentPage?: string | null
 }
 
 /** 보는 사람이 없는 길(공개 화면 · 자동화의 조건) — "나" 는 아무도 아니고 오늘은 UTC 의 것이다(보는 사람마다 달라지지 않는다). */
@@ -206,6 +211,17 @@ export const ME_NODE = Object.freeze({ $context: 'me' }) as { readonly $context:
 
 export function isMeNode(value: unknown): value is typeof ME_NODE {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && (value as { $context?: unknown }).$context === 'me' &&
+    Object.keys(value).length === 1
+}
+
+/**
+ * "이 뷰가 놓인 행"의 컨텍스트 노드(LT-1 · 16 R3) — relation 의 포함 값 자리에만 선다. **`owner_kind='layout_tab'` 뷰의 필터에서만** 받는다
+ * (`validateFilter` 의 `allowCurrentPage` — 보통 DB 뷰 · 대시보드 위젯 · 공개 API 는 거부한다). `me` 와 같은 바인딩 길이다(`FilterContext`).
+ */
+export const CURRENT_PAGE_NODE = Object.freeze({ $context: 'current_page' }) as { readonly $context: 'current_page' }
+
+export function isCurrentPageNode(value: unknown): value is typeof CURRENT_PAGE_NODE {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && (value as { $context?: unknown }).$context === 'current_page' &&
     Object.keys(value).length === 1
 }
 
@@ -594,6 +610,7 @@ export function validateFilter(
   types: PropertyTypes,
   path = 'filter',
   depth = 1,
+  options: { readonly allowCurrentPage?: boolean } = {},
 ): ValidationIssue[] {
   if (typeof node !== 'object' || node === null || Array.isArray(node)) {
     return [{ path, message: '객체여야 합니다' }]
@@ -617,7 +634,7 @@ export function validateFilter(
       ]
     }
     return obj.children.flatMap((child, i) =>
-      validateFilter(child, types, `${path}.children[${i}]`, depth + 1),
+      validateFilter(child, types, `${path}.children[${i}]`, depth + 1, options),
     )
   }
 
@@ -664,7 +681,9 @@ export function validateFilter(
     return [{ path: `${path}.value`, message: '옵션 id(uuid) 여야 합니다' }]
   }
   // relation 의 포함(10n-45) — 값은 대상 표의 행 id 하나(그 표의 행인지는 묻지 않는다 — 아니면 맞는 칸이 없을 뿐이다)
-  if (resolved.type === 'relation' && spec.arity === 1 && !(typeof obj.value === 'string' && UUID_RE.test(obj.value))) {
+  // 탭 뷰(LT-1)는 "이 뷰가 놓인 행"(`current_page`)도 받는다 — 포함에만(포함하지 않음은 자동 조건이 아니다)
+  const currentPage = options.allowCurrentPage === true && obj.operator === 'contains' && isCurrentPageNode(obj.value)
+  if (resolved.type === 'relation' && spec.arity === 1 && !currentPage && !(typeof obj.value === 'string' && UUID_RE.test(obj.value))) {
     return [{ path: `${path}.value`, message: '행 id(uuid) 여야 합니다' }]
   }
   // 검증(VF-2b) — 값은 세 상태 중 하나
@@ -802,7 +821,9 @@ export function compileFilter(
   // 포함(10n-45)은 그 행 하나로 — 휴지통의 행이면 칸이 보여 주지 않으므로 포함도 아니다.
   if (rawType === 'relation') {
     const prop = params.bind(node.property_id)
-    const which = spec.arity === 1 ? `\n            AND e.to_page_id = ${params.bind(bindValue(rawType, node.value))}::uuid` : ''
+    // "이 뷰가 놓인 행"(LT-1) — 행이 없으면 아무 행도 아닌 id 로 묶는다(닫힌 쪽 · 모든 행을 보여 주지 않는다)
+    const wanted = isCurrentPageNode(node.value) ? (context.currentPage ?? NOBODY) : node.value
+    const which = spec.arity === 1 ? `\n            AND e.to_page_id = ${params.bind(bindValue(rawType, wanted))}::uuid` : ''
     const linked = `EXISTS (SELECT 1 FROM relation_edge e
           JOIN page tp ON tp.id = e.to_page_id JOIN block tb ON tb.id = tp.id
           WHERE e.from_page_id = p.id AND e.property_id = ${prop}${which}

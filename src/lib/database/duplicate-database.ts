@@ -200,7 +200,8 @@ async function duplicateCore(
     const views = await readRows(tx,
       `SELECT to_jsonb(v) AS row FROM view v
         WHERE ((v.database_id = $1 AND v.owner_kind IN ('database_view', 'dashboard_widget') AND v.data_source_id = ANY($2::uuid[]))
-            OR (v.owner_kind = 'layout_tab' AND v.data_source_id = ANY($3::uuid[])))
+            -- 관련 탭(LT-1)의 뷰는 대상 표 T 를 본다 — 레이아웃의 소스가 아니다. 탭이 가리키는 뷰로 고른다
+            OR v.id IN (SELECT t.view_id FROM layout_tab t WHERE t.data_source_id = ANY($3::uuid[]) AND t.view_id IS NOT NULL))
         ORDER BY v.order_idx, v.id`, [databaseId, [...sourceIds, ...linkedIds], sourceIds])
     const viewIds = views.map((v) => String(v.id))
     const viewProperties = await readRows(tx, `SELECT to_jsonb(vp) AS row FROM view_property vp WHERE vp.view_id = ANY($1::uuid[])`, [viewIds])

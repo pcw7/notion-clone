@@ -6050,6 +6050,47 @@ CREATE TABLE form_question (                    -- [보강 7a-1] 질문 = 그 �
 > 뺀다(폼처럼 — 뒤로).
 > 조각: DB-1 서버(0143 · 명령 · 복제) → DB-2 그리기 → DB-3 편집 모드.
 
+**[보강 LT-1] 관련 데이터베이스 탭 — 저장된 linked view + "현재 행" 필터** ⟨73번 트랙 첫 조각 · 16 F-16-08 · F-16-06 · 0044 의
+`layout_tab(kind='linked_view')` · 0015 의 `owner_kind='layout_tab'` / 마이그레이션 0183⟩
+
+> 0044 · 0015 가 자리만 만들어 둔 것을 쓴다. 탭은 **레이아웃에 저장되어 데이터베이스의 모든 행에서 같고**, 필터만 그 행 기준으로 다시 평가된다.
+>
+> ① **양방향 relation 만 탭이 된다** — 이 소스의 relation 속성 P 가 대상 소스 T 를 가리키고 `synced_property_id`(T 쪽 짝 Q)가 **서로** 가리켜야 한다
+> (아니면 `relation_not_two_way` · 화면은 피커에서 회색으로 두고 까닭을 적는다). 자기 표를 가리키는 양방향도 된다. 관계 없는 표는 붙이지 않는다
+> (16 클론 권고). P 는 **이 레이아웃의 소스의 속성**이어야 한다(0183 ① 의 복합 FK `fk_layout_tab_relation_source`).
+> ② **탭 뷰** — `owner_kind='layout_tab'` · `type='table'` · `data_source_id` = T · **`database_id` NULL · 대시보드 부모 없음**(0183 ④ `ck_view_layout_tab_detached`
+> — VW2 의 두 번째 그물: DB 뷰 목록은 `database_id` 로 읽으므로 이 뷰가 들어갈 길이 없다) · 대상 표의 속성이 보이는 채로 시드(VW3) · 이름은 탭과 같다.
+> 탭의 뷰는 `owner_kind='layout_tab'` 이어야 하고(0183 ② 트리거 `trg_layout_tab_view`) 한 뷰는 한 탭의 것이다(0183 ③ `layout_tab_one_view`). 뷰 목록 ·
+> 뷰 읽기 · 고치기 · 옮기기 · 지우기 · 열 · 공개 표 · 복제의 뷰 열거에는 서지 않는다 — 탭 경로(`…/layout/tabs/{tabId}`)로만 읽고 고친다.
+> ③ **자동 조건 = 보통 relation 조건 + 컨텍스트 노드 하나.** `{ property_id: Q, operator: 'contains', value: { "$context": "current_page" } }` — T 의 Q 가 현재 행을
+> 품는다. 평가기는 새 노드(`CURRENT_PAGE_NODE`) 하나만 더한다(`FilterContext.currentPage` — `me` 와 같은 바인딩 길 · 16 R3). **저장 검증은 탭 뷰의 필터에서만**
+> 받는다(`validateFilter` 의 `allowCurrentPage` — 보통 DB 뷰 · 대시보드 위젯 · 공개 API 는 지금처럼 거부) · **현재 행이 없으면 그 조건은 아무것도 맞지
+> 않는다**(NOBODY — 닫힌 쪽 · 모든 행을 보여 주지 않는다).
+> ④ **자동 조건은 지우지 못한다 — 서버가 늘 다시 넣는다.** 저장된 필터는 `AND(자동 조건, …사용자 조건)` 이고 사용자는 **자기 몫만** 보낸다(`filter` · `null` 은
+> 사용자 몫 비우기 — 지울 입력이 없다). 읽을 때도 지금의 Q 로 자동 조건을 앞에 다시 붙인다(속성 삭제의 조건 정리 · 손으로 고친 행에도 닫혀 있다 —
+> 중복은 해롭지 않다). 목록 응답의 `filter` 도 사용자 몫이다.
+> ⑤ **한 트랜잭션 · 같은 잠금 · 같은 권한.** 탭을 만들면 `page_layout`(없으면 lazy) → 뷰 → `layout_tab`(맨 뒤) 가 한 번에 선다. 낙관적 잠금은 기존 레이아웃과
+> **같은 장치**(`page_layout.version` · `openForWrite` — 만들기 · 이름 · 아이콘 · 사용자 조건 · 정렬 · 순서 · 지우기 모두 `version` 을 받고 한 번에 +1 ·
+> 낡으면 409 `layout_conflict` + `currentVersion`)이고 권한도 같다(주인 데이터베이스의 `edit_structure` · 잠기면 `locked`). 직전 버전 되돌리기(3e-1)는
+> 탭을 되돌리지 않는다 — 탭 명령이 버전을 올리므로 그 뒤의 되돌리기는 `layout_conflict` 가 된다. 탭은 20개까지(`too_many_tabs`). 아이콘은 이모지 ·
+> 외부 주소만(파일 · 사용자 이모지는 참조 검사가 필요해 LT-2 가 더한다).
+> ⑥ **API** — `GET/POST/PUT …/data-sources/{ds}/layout/tabs`(목록 · 만들기 · 순서 전체 교체) · `PATCH/DELETE …/layout/tabs/{tabId}`(이름 · 아이콘 ·
+> 사용자 조건 · 정렬 / 지우기 `?version=`) · `GET …/layout/tabs/{tabId}/rows?currentPageId=&cursor=&limit=`. 기존 `PUT …/layout`(속성 쪽 전체 교체)과 **섞지 않는다**
+> — 속성 쪽 PUT 은 탭을 모르고 탭 쪽 명령은 속성 쪽을 건드리지 않는다. 둘이 한 `version` 을 쓰므로 서로의 낡은 판을 거부한다.
+> ⑦ **그릴 때는 보는 사람 기준이다**(16 의 핵심 경고). 목록은 행 페이지를 여는 사람마다 다시 판정한다 — **대상 T 를 볼 수 없으면 탭은 목록에서 빠진다**
+> (빈 탭으로 보이지 않는다 · 이름도 정보다). 탭 뷰 행 질의의 `currentPageId` 는 **이 레이아웃의 소스의 살아 있는 행**이고 **보는 사람이 볼 수 있는 행**이어야
+> 한다(아니면 `not_found` — 볼 수 없는 행의 relation 을 캐낼 수 없게). T 의 행은 평소 뷰와 같이 행 단위로 거른다. **결과는 캐시하지 않는다**
+> (`Cache-Control: private, no-store` — 키가 행 수만큼 곱해진다 · 16).
+> ⑧ **상태 · 구조(F-16-06)** — 탭마다 `state`. `ok` · `config_error`(P 가 지워졌다 — `relation_property_id` 가 SET NULL 이거나 soft delete · Q 가 없다 · 한쪽이
+> 됐다 — 편집자에게만 보이고 보는 사람에게는 빠진다 · 행을 주지 않는다 · 구성이 먼저라 T 가 돌아와도 구성 오류다) · `inaccessible`(T 의 소스 · 데이터베이스가
+> 휴지통 — 편집자에게만 · **복원되면 저절로 `ok`**). **자동으로 지우지 않는다**(편집자가 지운다). 구조는 저장하지 않고 **파생**한다 — 보는 사람에게 보이는
+> linked_view 탭이 하나라도 있으면 `tabbed`, 아니면 `simple`(`page_layout.structure` 열은 `simple` 로 두고 읽지 않는다 · 정본 §3.2-146 의 "지금은 늘 Simple" 을
+> 파생으로 대체).
+> ⑨ **복제** — 데이터베이스 복제는 탭 행이 가리키는 뷰를 옮긴다(`layout_tab.view_id` 로 고른다 — 탭 뷰의 소스는 T 라 레이아웃의 소스로 고를 수 없다). 대상이
+> 복제에 들지 않으면 사본의 P 는 짝을 잃어 한쪽이 되므로 사본의 탭은 `config_error` 다(자동으로 지우지 않는다).
+> 조각: LT-1 서버(0183 · 탭 명령 · 필터 노드 · 권한) → LT-2 화면(탭 바 · `+` 피커 · 탭 안의 뷰 · 탭 메뉴 · e2e) → LT-3(탭 안의 "새로 만들기" 의 relation 자동 연결 ·
+> 탭 뷰의 레이아웃 종류 · 그룹).
+
 ---
 
 ### 3.7 동기화 · 버전 ⟨C-11/V-3 · C-12 · V-5 · U-2 · U-9 · X-1 · X-5⟩

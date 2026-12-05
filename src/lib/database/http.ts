@@ -14,6 +14,7 @@ import type { PageIcon } from '../block/page-icon.ts'
 import type { DatabaseFailure } from './database.ts'
 import type { DataSourceFailure } from './data-source.ts'
 import type { LayoutFailure } from './layout.ts'
+import type { LayoutTabFailure } from './layout-tab.ts'
 import type { PropertyFailure } from './property.ts'
 import type { ConvertFailure } from './property-convert.ts'
 import type { RowCell, RowFailure } from './row.ts'
@@ -168,6 +169,26 @@ export function layoutFailureStatus(reason: LayoutFailure): number {
     case 'invalid_layout':
     case 'too_many_pinned':
     case 'panel_type':
+      return 400
+  }
+}
+
+/** 관련 데이터베이스 탭(LT-1) — 잠김 · 남이 먼저 적용했다는 지금 상태의 문제(409) · 입력의 문제는 400. */
+export function layoutTabFailureStatus(reason: LayoutTabFailure): number {
+  switch (reason) {
+    case 'not_found':
+      return 404
+    case 'forbidden':
+      return 403
+    case 'locked':
+    case 'layout_conflict':
+    // 상한에 닿았다 — 지금 상태가 허락하지 않는다(탭을 지우면 풀린다)
+    case 'too_many_tabs':
+      return 409
+    case 'invalid_tab':
+    case 'relation_not_two_way':
+    case 'invalid_filter':
+    case 'invalid_sorts':
       return 400
   }
 }
