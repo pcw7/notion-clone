@@ -5,8 +5,7 @@
  *
  * 레이아웃에 두고 첫 JS 에 드는 것은 **키 듣기뿐**이다 — 패널(표 · 검색 칸)은 열 때 받는다(`dynamic`). 열기는 셋: 이 단축키 · 팔레트의
  * "키보드 단축키" 줄 · 사이드바의 줄(둘은 `openShortcutsPanel` 의 DOM 이벤트). 한글 조합 중의 키는 듣지 않는다(`isOpenShortcutsEvent`).
- *
- * @shortcut open-shortcuts
+ * 키 판정은 레지스트리의 전역 키 하나다(KS-3).
  */
 
 import dynamic from 'next/dynamic'

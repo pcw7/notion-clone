@@ -6,6 +6,8 @@
  *
  * 한글 조합 중(`isComposing` · keyCode 229)에는 듣지 않는다. 미국 배열에서 Shift+/ 의 `key` 는 `?` 이고 다른 배열에서는 다르므로 `code` 를 먼저 본다.
  */
+import { matchesShortcut } from './match.ts'
+
 export type OpenShortcutsEvent = {
   readonly ctrlKey: boolean
   readonly metaKey: boolean
@@ -19,7 +21,6 @@ export type OpenShortcutsEvent = {
 }
 
 export function isOpenShortcutsEvent(e: OpenShortcutsEvent): boolean {
-  if (e.isComposing === true || e.keyCode === 229 || e.defaultPrevented === true) return false
-  if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return false
-  return e.code === 'Slash' || e.key === '/' || e.key === '?'
+  if (e.defaultPrevented === true) return false
+  return matchesShortcut(e, 'open-shortcuts')
 }

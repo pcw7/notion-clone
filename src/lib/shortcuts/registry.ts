@@ -7,7 +7,8 @@
  * 둘이 어긋나면 `registry.test.ts` 가 막는다.
  *
  *   · `source: 'keymap'` — `createEditorKeymap` 이 실제로 묶는 키. 키맵의 모든 키가 이 표에 있고, 이 표의 keymap 키가 모두 키맵에 있다.
- *   · `source: 'global'` — 소스의 `keydown` 듣는 파일이 판정한다. 그 파일에 `@shortcut <id>` 표시가 있고(시험이 소스를 읽는다), 표시는 이 표의 id 여야 한다.
+ *   · `source: 'global'` — 듣는 파일이 `matchesShortcut(e, '<id>')`(`match.ts` — 첫 JS 의 작은 표 `GLOBAL_KEYS`)로 판정한다(KS-3). 시험이 소스를 읽어 모든 전역 항목이
+ *     그렇게 판정되고, 넘기는 id 가 모두 이 표에 있고, `GLOBAL_KEYS` 가 이 표와 같고, keydown 을 듣는 파일이 Mod 키를 직접 비교하지 않음을 막는다.
  *   · `source: 'display'` — 도움말에만 적는 것(마크다운 입력 규칙 · 브라우저가 하는 일 따위). 검사하지 않는다.
  *
  * 같은 범위(`scope`) 안에서 같은 키가 둘이면 시험이 실패한다 — 범위가 다르면 같은 키가 다른 일을 해도 된다(`Mod-k` 는 전역에서 팔레트 · 편집기에서 링크).
@@ -57,7 +58,7 @@ export const SHORTCUTS = [
   { id: 'nav-forward', keys: ['Mod-]'], scope: 'global', group: 'navigation', label: '앞으로', source: 'global' },
   { id: 'nav-up', keys: ['Mod-Shift-U'], scope: 'global', group: 'navigation', label: '상위 페이지로', source: 'global' },
   { id: 'copy-link', keys: ['Mod-L'], scope: 'global', group: 'navigation', label: '이 페이지의 링크 복사', source: 'global' },
-  { id: 'workspace-switch', keys: DIGITS.slice(1).map((d) => `Mod-Shift-${d}`), display: 'Mod-Shift-1~9', scope: 'global', group: 'navigation', label: '워크스페이스 옮기기(목록의 n 번째)', source: 'global' },
+  { id: 'workspace-switch', keys: [...DIGITS.slice(1), '9'].map((d) => `Mod-Shift-${d}`), display: 'Mod-Shift-1~9', scope: 'global', group: 'navigation', label: '워크스페이스 옮기기(목록의 n 번째)', source: 'global' },
 
   // ── AI ───────────────────────────────────────────────────────────────
   { id: 'ai-chat', keys: ['Mod-Shift-J'], scope: 'global', group: 'ai', label: 'AI 채팅 열기', source: 'global' },

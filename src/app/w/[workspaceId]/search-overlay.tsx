@@ -5,8 +5,7 @@
  *
  * 정본: 07-search-navigation.md F-07-01 · F-07-04
  *
- * @shortcut open-search
- * @shortcut copy-link
+ * 전역 키(검색 열기 · 링크 복사 · 열린 창에서 AI 에게 묻기)의 판정은 레지스트리의 전역 키 하나다(`matchedShortcutKey` · `matchesShortcut` · KS-3).
  *
  * ──────────────────────────────────────────────────────────────────────
  * 같은 컴포넌트가 "이동"과 "검색" 둘을 한다
@@ -91,6 +90,7 @@ import { appActionsFor, formatCommandShortcut, rankByQuery, type CommandAction, 
 import { navKeyOf } from '@/lib/nav/nav-keys'
 import { usePageCommands, type PageCommand } from './page-commands'
 import { openShortcutsPanel, requestSidebarToggle, toggleThemeNow } from './app-commands'
+import { matchedShortcutKey, matchesShortcut } from '@/lib/shortcuts/match'
 import { isMacPlatform } from '@/lib/shortcuts/platform'
 
 /** 사이드바 버튼처럼 오버레이 밖에서 여는 경로. */
@@ -379,13 +379,12 @@ export function SearchOverlay({
   // ── 여는 단축키 ─────────────────────────────────────────────────────
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return
-      const key = event.key.toLowerCase()
-      if (key !== 'k' && key !== 'p') return
+      const matched = matchedShortcutKey(event, 'open-search')
+      if (matched === null) return
 
       // ★ `cmd+K` 는 **선택이 있으면** 링크 편집이다(F-07-01). 그때는 비켜준다.
       //   `cmd+P` 에는 그 충돌이 없다.
-      if (key === 'k') {
+      if (matched.endsWith('k')) {
         const selection = window.getSelection()
         const hasSelection = selection !== null && !selection.isCollapsed && selection.toString() !== ''
         if (hasSelection) return
@@ -550,7 +549,7 @@ export function SearchOverlay({
       if (event.isComposing) return
       // Shift + Ctrl/Cmd + J(QA-1 · 노션의 Q&A 단축키) — 열린 검색 창의 글을 AI 에게 묻는다. 여기(window 의 capture)서 멈춰 AI-6 의 단축키
       // (window 의 bubble)가 빈 채팅 화면으로 한 번 더 가지 않게 한다
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && (event.code === 'KeyJ' || event.key.toLowerCase() === 'j')) {
+      if (matchesShortcut(event, 'ai-chat')) {
         event.preventDefault()
         event.stopPropagation()
         askAi(askQuery)

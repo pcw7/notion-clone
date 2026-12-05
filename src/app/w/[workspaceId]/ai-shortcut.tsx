@@ -6,19 +6,19 @@
  * 앱 안에서 이 조합은 비어 있다(편집기의 Ctrl/Cmd + J 는 Shift 없이 — 고치기 AI-3). 브라우저의 같은 조합(Chrome 의 콘솔 열기)보다 앞서 받아
  * 막는다(노션과 같다). 한글 조합 중의 키는 건드리지 않는다. 그리는 것이 없다.
  *
- * @shortcut ai-chat
+ * 키 판정은 레지스트리의 전역 키 하나다(`matchesShortcut` · KS-3).
  */
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { matchesShortcut } from '@/lib/shortcuts/match'
 export function AiShortcut({ workspaceId }: { workspaceId: string }) {
   const router = useRouter()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.isComposing) return
-      if (e.code !== 'KeyJ' && e.key.toLowerCase() !== 'j') return
+      if (!matchesShortcut(e, 'ai-chat')) return
       e.preventDefault()
       router.push(`/w/${workspaceId}/ai`)
     }
