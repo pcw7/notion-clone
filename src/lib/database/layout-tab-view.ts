@@ -7,6 +7,8 @@
  * 여기는 **미리 알려 주는 것**이다: 한쪽 relation 을 피커에서 회색으로 두는 것 · 탭 순서를 한 칸 옮긴 목록 · 상태의 안내 글.
  */
 
+import { isCellColumn, type ViewColumn } from './view-columns.ts'
+
 /** 이 데이터 소스의 속성 목록에서 읽는 만큼만 — `PropertySummary` 의 부분집합이다. */
 export type PickerProperty = {
   readonly id: string
@@ -84,3 +86,15 @@ export const showsTabBar = (structure: 'simple' | 'tabbed'): boolean => structur
 
 /** 행 질의의 디바운스(ms) — 행을 빠르게 넘길 때 매번 묻지 않는다. */
 export const TAB_ROWS_DEBOUNCE_MS = 200
+
+/** 탭 안의 표에 그리는 속성의 수 — 이름 말고 몇 개만(좁은 피크에서도 읽힌다). */
+export const TAB_SHOWN_COLUMNS = 4
+
+/**
+ * 탭 안의 표에 그리는 열(LT-3) — 보이는 속성 중 제목 아닌 것 앞에서 {@link TAB_SHOWN_COLUMNS} 개. 셀 값이 있는 열(사람 · 파일 포함)과 관계 · 롤업이다
+ * (수식 · 버튼 · 자동 메타 · 고유 ID · 검증은 이 표에 그리지 않는다). **서버가 그 열의 사람 이름 · 관계 제목 · 롤업 값을 싣는 기준도 이 함수 하나다**
+ * (화면이 그리는 열과 서버가 준비하는 열이 어긋나지 않게).
+ */
+export function tabShownColumns(columns: readonly ViewColumn[]): ViewColumn[] {
+  return columns.filter((c) => c.visible && c.type !== 'title' && (isCellColumn(c) || c.type === 'relation' || c.type === 'rollup')).slice(0, TAB_SHOWN_COLUMNS)
+}

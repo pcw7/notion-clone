@@ -34,7 +34,14 @@ import { CURRENT_PAGE_NODE, isCurrentPageNode, validateFilter, validateSorts, is
 import { ensureLayout, openForWrite, type LayoutResult } from './layout.ts'
 import { readRelationConfig } from './property-types.ts'
 import { queryRows, readPropertyTypes, type QueriedRow } from './query.ts'
-import { canViewDataSource } from './relation.ts'
+import { titleFromPlainText } from '../block/page.ts'
+import { tabShownColumns } from './layout-tab-view.ts'
+import { loadPeopleNames, peopleIdsOf } from './people.ts'
+import { canViewDataSource, linkRowsIn, loadRelationLabels, relationIdsIn, type RelationLabelSet } from './relation.ts'
+import { computeRollups } from './rollup.ts'
+import { EMPTY_ROLLUP_PAGE, MAX_ROLLUP_ROWS, type RollupPage } from './rollup-functions.ts'
+import { createRowIn } from './row.ts'
+import type { ViewColumn } from './view-columns.ts'
 import { readView, seedViewProperties, type ViewDetail } from './view.ts'
 
 /** 한 레이아웃의 관련 탭 상한 — 탭마다 뷰 하나 · 행 페이지를 열 때마다 목록을 판정한다. */
@@ -478,6 +485,42 @@ export type LayoutTabRows = {
   readonly rows: readonly QueriedRow[]
   readonly hasMore: boolean
   readonly nextCursor: string | null
+  /** 보는 사람이 대상 표에 새 행을 만들 수 있는가(현재 행이 있을 때만) — 화면이 `+ 새로 만들기` 를 보일지. 판정은 만들 때 다시 한다. */
+  readonly canCreate: boolean
+  /** 이 쪽의 행에 든 사람 이름 · 관계 제목 · 롤업 값 — 화면이 그리는 열(`tabShownColumns`)에 대해서만, 이 쪽의 행에 대해서만(LT-3). */
+  readonly extras: TabRowExtras
+}
+
+export type TabRowExtras = {
+  readonly relationLabels: RelationLabelSet['labels']
+  readonly relationIcons: RelationLabelSet['icons']
+  readonly peopleNames: Readonly<Record<string, string>>
+  readonly rollups: RollupPage
+}
+
+/**
+ * 그려질 열의 보조 값 — 사람 이름(`loadPeopleNames` · 활동 중인 사람만) · 관계 제목(`loadRelationLabels` · 권한 · 휴지통을 거른다) · 롤업(`computeRollups` ·
+ * 보는 사람 기준). 데이터베이스 표 화면이 첫 화면에 싣는 것과 같은 함수다(권한 규칙을 새로 만들지 않는다). 해당 열이 없으면 질의하지 않는다.
+ */
+async function extrasFor(
+  ctx: SessionContext,
+  targetDataSourceId: string,
+  columns: readonly ViewColumn[],
+  rows: readonly QueriedRow[],
+): Promise<TabRowExtras> {
+  const shown = tabShownColumns(columns)
+  const idsOf = (type: string) => shown.filter((c) => c.type === type).map((c) => c.propertyId)
+  const [relationIds, peopleIds, rollupIds] = [idsOf('relation'), idsOf('people'), idsOf('rollup')]
+  const relation =
+    relationIds.length === 0 ? { labels: {}, icons: {} } : await loadRelationLabels(ctx, relationIdsIn(rows, relationIds))
+  const peopleNames =
+    peopleIds.length === 0 ? {} : await loadPeopleNames(ctx, peopleIdsOf(rows.flatMap((row) => peopleIds.map((id) => row.properties[id]))))
+  let rollups: RollupPage = EMPTY_ROLLUP_PAGE
+  if (rollupIds.length > 0 && rows.length > 0) {
+    const computed = await computeRollups(ctx, targetDataSourceId, rows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id))
+    if (computed.ok) rollups = computed.value
+  }
+  return { relationLabels: relation.labels, relationIcons: relation.icons, peopleNames, rollups }
 }
 
 /**
@@ -515,7 +558,9 @@ export async function readLayoutTabRows(
       if (row === null || !can(await effectiveCaps(tx, ctx, currentPageId), 'view')) return null
     }
     const view = await readView(tx, tab.view_id, null)
-    return view === null ? null : { tab, counterpartId: diagnosis.counterpartId, view }
+    // `+ 새로 만들기` 를 보일지 — 새 행을 만들 때 묻는 것과 같은 권한(`create_child`)과 현재 행 · 잠금 없는 구조
+    const canCreate = currentPageId !== null && (await canCreateIn(tx, ctx, tab.target_ds))
+    return view === null ? null : { tab, counterpartId: diagnosis.counterpartId, view, canCreate }
   })
   if (gate === null) return fail('not_found')
 
@@ -546,6 +591,68 @@ export async function readLayoutTabRows(
       rows: page.value.rows,
       hasMore: page.value.hasMore,
       nextCursor: page.value.nextCursor,
+      canCreate: gate.canCreate,
+      extras: await extrasFor(ctx, gate.tab.target_ds, gate.view.columns, page.value.rows),
     },
   } as const
+}
+
+/** 대상 소스에 새 행을 만들 수 있는가 — `createRowIn` 이 묻는 것(주인 데이터베이스의 `create_child`)과 같다. 화면이 버튼을 보일지만 정한다. */
+async function canCreateIn(tx: Tx, ctx: SessionContext, dataSourceId: string): Promise<boolean> {
+  const ds = await tx.queryMaybe<{ container_id: string }>(
+    `SELECT ds.owner_database_id AS container_id FROM data_source ds JOIN block b ON b.id = ds.owner_database_id
+      WHERE ds.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND ds.lifecycle = 'live'`,
+    [dataSourceId, ctx.workspaceId],
+  )
+  return ds !== null && can(await effectiveCaps(tx, ctx, ds.container_id), 'create_child')
+}
+
+/**
+ * 탭 안의 새 행(F-16-08 *"관련 항목 0개인 행 → `+ New`(생성 시 relation 자동 연결)"* · LT-3) — 대상 표 T 에 행을 만들고, 그 행의 Q(짝)에 현재 행을
+ * 넣는다. 양방향이라 현재 행의 P 에도 선다. **한 트랜잭션**이다 — 행 만들기(`createRowIn`)와 잇기(`linkRowsIn`)를 그대로 부른다(권한 규칙을
+ * 새로 만들지 않는다 · `relation-create.ts` 와 같은 모양). 하나라도 거부하면 되돌린다(이어지지 않은 행이 남지 않는다).
+ *
+ * 거부: 탭이 `ok` 가 아니다 · 대상 표를 볼 수 없다 · 현재 행이 이 레이아웃의 소스의 행이 아니거나 볼 수 없다 → `not_found`(행 질의와 같은 확인) ·
+ * 대상 표에 만들 수 없다 → `forbidden`(만들기 권한 · 잠금).
+ */
+export async function createLayoutTabRow(
+  ctx: SessionContext,
+  dataSourceId: string,
+  tabId: string,
+  input: { readonly currentPageId: string; readonly title?: unknown },
+): Promise<LayoutTabResult<{ readonly rowId: string }>> {
+  if (!isUuid(dataSourceId) || !isUuid(tabId) || !isUuid(input.currentPageId)) return fail('not_found')
+  return withCommandTransaction(async (tx) => {
+    if (!(await canViewDataSource(tx, ctx, dataSourceId))) return fail('not_found')
+    const [tab] = await readTabRows(tx, dataSourceId, tabId)
+    if (tab === undefined) return fail('not_found')
+    const diagnosis = await diagnose(tx, dataSourceId, tab)
+    if (diagnosis.state !== 'ok') return fail('not_found')
+    if (!(await canViewDataSource(tx, ctx, tab.target_ds))) return fail('not_found')
+    const row = await tx.queryMaybe<{ one: number }>(
+      `SELECT 1 AS one FROM page p JOIN block b ON b.id = p.id
+        WHERE p.id = $1 AND p.data_source_id = $2 AND p.is_template = false AND b.workspace_id = $3 AND b.lifecycle = 'live'`,
+      [input.currentPageId, dataSourceId, ctx.workspaceId],
+    )
+    if (row === null || !can(await effectiveCaps(tx, ctx, input.currentPageId), 'view')) return fail('not_found')
+
+    const title = titleFromPlainText(input.title)
+    const titleProperty =
+      title.length === 0
+        ? null
+        : await tx.queryMaybe<{ id: string }>(`SELECT id FROM property WHERE data_source_id = $1 AND type = 'title' AND deleted_at IS NULL LIMIT 1`, [
+            tab.target_ds,
+          ])
+    const created = await createRowIn(tx, ctx, tab.target_ds, {
+      cells: titleProperty === null ? [] : [{ propertyId: titleProperty.id, value: { type: 'title', title } }],
+    })
+    if (!created.ok) {
+      // 행 만들기의 거부를 탭의 말로 — 만들 수 없다(권한 · 잠금)는 forbidden, 못 본다는 not_found, 나머지는 입력 문제
+      const reason = created.reason === 'forbidden' || created.reason === 'locked' ? 'forbidden' : created.reason === 'not_found' ? 'not_found' : 'invalid_tab'
+      return fail(reason)
+    }
+    const linked = await linkRowsIn(tx, ctx, created.value.id, diagnosis.counterpartId, [input.currentPageId], [])
+    if (!linked.ok) return fail(linked.reason === 'forbidden' ? 'forbidden' : linked.reason === 'not_found' ? 'not_found' : 'invalid_tab')
+    return { ok: true, value: { rowId: created.value.id } } as const
+  })
 }
