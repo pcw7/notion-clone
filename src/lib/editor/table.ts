@@ -23,7 +23,7 @@
 
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
-import { addColumn, addRow, goToNextCell, isInTable, removeColumn, removeRow, selectedRect, TableMap, type TableRect } from '@tiptap/pm/tables'
+import { addColumn, addRow, CellSelection, goToNextCell, isInTable, removeColumn, removeRow, selectedRect, TableMap, type TableRect } from '@tiptap/pm/tables'
 
 import { COLUMN_HEADER_KEY, NEW_TABLE_COLUMNS, NEW_TABLE_ROWS, ROW_HEADER_KEY } from '../block/table.ts'
 import { newBlockId } from './pm-adapter.ts'
@@ -223,6 +223,40 @@ export function tableSoftBreakCommand(): Command {
   return (state, dispatch) => {
     if (!inTableCell(state.selection.$from) || !state.selection.$from.sameParent(state.selection.$to)) return false
     if (dispatch) dispatch(state.tr.insertText('\n').scrollIntoView())
+    return true
+  }
+}
+
+/**
+ * 채우기 — `Mod+D`(아래로) · `Mod+R`(오른쪽으로) (KS-2 · F-12-01). **칸 선택(`CellSelection`)일 때만** — 그 밖은 false 라 키가 원래 일로 간다
+ * (`Mod+D` 는 블록 복제). 고른 사각의 첫 행(아래로) · 첫 열(오른쪽으로) 칸의 내용을 나머지 칸에 복사한다 — 서식 · 인라인 원자 그대로.
+ * 한 트랜잭션이라 undo 한 번으로 돌아온다. 고른 것이 한 줄뿐이면 채울 곳이 없어 키만 먹는다(`Mod+R` 이 새로고침이 되지 않게).
+ */
+export function tableFillCommand(direction: 'down' | 'right'): Command {
+  return (state, dispatch) => {
+    if (!(state.selection instanceof CellSelection)) return false
+    if (!dispatch) return true
+    const rect = selectedRect(state)
+    const { map, tableStart, left, right, top, bottom } = rect
+    const at = (row: number, column: number): number => tableStart + map.map[row * map.width + column]!
+    const edits: { readonly from: number; readonly to: number; readonly content: PmNode['content'] }[] = []
+    for (let row = top; row < bottom; row += 1) {
+      for (let column = left; column < right; column += 1) {
+        if (direction === 'down' ? row === top : column === left) continue
+        const sourcePos = direction === 'down' ? at(top, column) : at(row, left)
+        const targetPos = at(row, column)
+        if (sourcePos === targetPos) continue // 병합된 칸이 겹친다
+        const source = state.doc.nodeAt(sourcePos)
+        const target = state.doc.nodeAt(targetPos)
+        if (source === null || target === null || source.content.eq(target.content)) continue
+        edits.push({ from: targetPos + 1, to: targetPos + 1 + target.content.size, content: source.content })
+      }
+    }
+    if (edits.length === 0) return true
+    const tr = state.tr
+    // 뒤에서부터 — 앞 칸의 길이가 바뀌어도 뒤 칸의 자리가 밀리지 않는다.
+    for (const edit of edits.sort((a, b) => b.from - a.from)) tr.replaceWith(edit.from, edit.to, edit.content)
+    dispatch(tr.scrollIntoView())
     return true
   }
 }

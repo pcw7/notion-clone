@@ -1734,6 +1734,14 @@ export function BodyEditor({
         else collapsedRef.current.add(id)
         viewRef.current?.dispatch(viewRef.current.state.tr)
       },
+      // 이 페이지의 토글을 모두 열기 · 닫기(KS-2 · Mod+Alt+T) — 접힘 집합을 한 번에 고치고 한 번 다시 그린다
+      setCollapsedAll: (ids, collapsed) => {
+        for (const id of ids) {
+          if (collapsed) collapsedRef.current.add(id)
+          else collapsedRef.current.delete(id)
+        }
+        viewRef.current?.dispatch(viewRef.current.state.tr)
+      },
       openPage: (id) => router.push(`/w/${workspaceId}/${id}`),
       // 인라인 데이터베이스(I-2) — 데이터베이스 화면으로
       openDatabase: (id) => router.push(`/w/${workspaceId}/db/${id}`),
