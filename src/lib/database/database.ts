@@ -172,11 +172,23 @@ export async function createDatabase(
   ctx: SessionContext,
   input: CreateDatabaseInput = {},
 ): Promise<DatabaseResult<CreatedDatabase>> {
+  return withCommandTransaction((tx) => createDatabaseIn(tx, ctx, input))
+}
+
+/**
+ * 같은 일을 **주어진 트랜잭션 안에서** 한다 — AI 로 만들기(BA-1)가 데이터베이스 · 속성 · 뷰를 한 트랜잭션에 묶는다(하나라도 거부되면 아무것도 남지
+ * 않는다 — 부르는 쪽이 `withCommandTransaction` 이다). 자리 규칙 · 게이트는 `createDatabase` 와 같다 — 그 몸이 이 함수다.
+ */
+export async function createDatabaseIn(
+  tx: Tx,
+  ctx: SessionContext,
+  input: CreateDatabaseInput = {},
+): Promise<DatabaseResult<CreatedDatabase>> {
   const name = normalizeName(input.name)
   const teamspaceId = input.teamspaceId ?? null
   const privateTop = input.privateTop === true
 
-  return withCommandTransaction(async (tx) => {
+  {
     const id = randomUUID()
 
     if (privateTop && (teamspaceId !== null || ctx.role === 'guest')) {
@@ -237,7 +249,7 @@ export async function createDatabase(
     const value = await insertDatabaseRows(tx, { id, name, isInline: false })
     await emitDatabaseCreatedIn(tx, ctx, id, value.dataSourceId)
     return { ok: true, value: { ...value, teamspaceId, ownerUserId } } as const
-  })
+  }
 }
 
 /** 웹훅 — 데이터베이스와 그것이 가진 첫 소스가 생겼다(API-9 · 정본 ⑬). 붙인 소스(linked)는 새 소스가 아니다. */

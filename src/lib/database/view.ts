@@ -735,12 +735,22 @@ export async function createView(
   databaseId: string,
   input: CreateViewInput = {},
 ): Promise<ViewResult<ViewDetail>> {
+  return withCommandTransaction((tx) => createViewIn(tx, ctx, databaseId, input))
+}
+
+/** 같은 일을 주어진 트랜잭션 안에서(AI 로 만들기 BA-1 — 데이터베이스 · 속성 · 뷰를 한 트랜잭션에 묶는다 · `createDatabaseIn` 과 같은 까닭). */
+export async function createViewIn(
+  tx: Tx,
+  ctx: SessionContext,
+  databaseId: string,
+  input: CreateViewInput = {},
+): Promise<ViewResult<ViewDetail>> {
   const type = input.type ?? 'table'
   if (!CREATE_VIEW_TYPES.includes(type)) return fail('unsupported_type')
   const name = normalizeName(input.name, type === 'dashboard' ? DEFAULT_DASHBOARD_NAME : DEFAULT_VIEW_NAME)
   if (name === null) return fail('invalid_name')
 
-  return withCommandTransaction(async (tx) => {
+  {
     const gate = await openDatabase(tx, ctx, databaseId, 'edit_structure')
     if (isFailure(gate)) return gate
 
@@ -787,7 +797,7 @@ export async function createView(
 
     const view = await readView(tx, viewId, ctx.userId)
     return view === null ? fail('not_found') : ({ ok: true, value: view } as const)
-  })
+  }
 }
 
 export type InsertViewRowInput = {

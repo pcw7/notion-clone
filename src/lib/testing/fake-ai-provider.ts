@@ -99,6 +99,36 @@ export type FakeAiProvider = {
 /** 보통의 답 — 질문을 되돌려 준다. */
 export const fakeAnswer = (prompt: string): string => `가짜 답: ${prompt}`
 
+/** 이 구조를 데이터베이스 만들기(BA-1)의 기본 답으로 낸다 — 선택 · 날짜 · 체크박스 속성 · 표 · 보드 · 캘린더 뷰. */
+export const FAKE_AI_BUILD_SPEC = {
+  name: '프로젝트 관리',
+  icon: '📋',
+  properties: [
+    { name: '작업', type: 'title' },
+    { name: '상태', type: 'select', options: [{ name: '할 일', color: 'gray' }, { name: '진행 중', color: 'blue' }, { name: '완료', color: 'green' }] },
+    { name: '마감일', type: 'date' },
+    { name: '완료 여부', type: 'checkbox' },
+  ],
+  views: [
+    { name: '전체', type: 'table' },
+    { name: '상태별', type: 'board', groupBy: '상태' },
+    { name: '일정', type: 'calendar', dateProperty: '마감일' },
+  ],
+} as const
+
+/**
+ * 데이터베이스 만들기(BA-1)의 답 — 시스템 프롬프트가 `You design a database` 로 시작할 때. 기본은 결정적인 구조(`FAKE_AI_BUILD_SPEC`) 하나의 JSON ·
+ * `[formula]` 는 수식 · 관계 속성을 섞는다(빠지는지 보려고) · `[bad]` 는 JSON 이 아닌 글 · `[fence]` 는 ```json 울타리와 앞뒤 글.
+ */
+export function fakeBuildAnswer(prompt: string): string {
+  if (prompt.includes('[bad]')) return '죄송합니다. 지금은 그런 데이터베이스를 설계할 수 없습니다.'
+  const spec = prompt.includes('[formula]')
+    ? { ...FAKE_AI_BUILD_SPEC, properties: [...FAKE_AI_BUILD_SPEC.properties, { name: '점수', type: 'formula' }, { name: '관련 작업', type: 'relation' }] }
+    : FAKE_AI_BUILD_SPEC
+  const json = JSON.stringify(spec)
+  return prompt.includes('[fence]') ? `다음은 제안입니다.\n\`\`\`json\n${json}\n\`\`\`\n확인해 주세요.` : json
+}
+
 /** `[md]` 의 답 — 블록으로 옮기면 heading_2 · paragraph · bulleted ×2 · paragraph · to_do 다. */
 export const FAKE_AI_MARKDOWN = '## 회의 요약\n\n오늘 정한 것입니다.\n\n- 첫째 안건\n- 둘째 안건\n\n다음 할 일:\n\n- [ ] 다음 회의 잡기\n'
 
@@ -349,6 +379,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, record: FakeAiR
     delay = 50
   } else if (prompt.includes('[echo]')) {
     pieces = piecesOf(JSON.stringify(record.body.messages ?? null), 3)
+  } else if (/^You design a database/.test(systemTextOf(record.body))) {
+    pieces = piecesOf(fakeBuildAnswer(prompt), 6)
+    delay = 30
   } else if (/^You fill (?:one property|several properties)/.test(systemTextOf(record.body))) {
     pieces = piecesOf(fakeAutofillAnswer(prompt, systemTextOf(record.body)), 4)
     delay = 60

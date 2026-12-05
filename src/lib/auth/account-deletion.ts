@@ -139,6 +139,8 @@ export async function deleteAccount(userId: string, input: { readonly confirmEma
     await tx.query(`DELETE FROM ai_chat_attachment WHERE user_id = $1`, [userId])
     await tx.query(`DELETE FROM ai_chat_session WHERE user_id = $1`, [userId])
     await tx.query(`DELETE FROM ai_user_setting WHERE user_id = $1`, [userId])
+    // AI 로 만들기의 제안 · 적용 기록(BA-1 · 정본 [보강 BA-1]) — 그 사람이 쓴 프롬프트다
+    await tx.query(`DELETE FROM ai_build_run WHERE user_id = $1`, [userId])
     return { ok: true, workspaces }
   })
   if (result.ok) await dropAvatarBytes(userId, photo)
