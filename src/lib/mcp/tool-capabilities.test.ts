@@ -52,6 +52,14 @@ test('★ update-page 는 연산별이다 — append 는 insert_content · 제�
   assert.deepEqual(updatePageCapabilities({ title: undefined, properties: undefined, content: [append, replace, append] }), ['update_content', 'insert_content'])
 })
 
+test('★ MD-4 — insert 는 insert_content · update 는 update_content (MD-2 와 같다)', () => {
+  const insert = { op: 'insert', markdown: 'x', place: { kind: 'end' } } as const
+  const update = { op: 'update', oldStr: 'a', newStr: 'b', replaceAll: false } as const
+  assert.deepEqual(updatePageCapabilities({ title: undefined, properties: undefined, content: [insert] }), ['insert_content'])
+  assert.deepEqual(updatePageCapabilities({ title: undefined, properties: undefined, content: [update] }), ['update_content'])
+  assert.deepEqual(updatePageCapabilities({ title: undefined, properties: undefined, content: [insert, update] }), ['update_content', 'insert_content'])
+})
+
 test('거부 글 — 고칠 수 있는 글(무엇을 어디서 켜는가)', () => {
   assert.equal(
     deniedText('create-pages', ['insert_content']),

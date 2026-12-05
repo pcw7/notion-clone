@@ -211,6 +211,18 @@ describe(`공식 SDK 클라이언트 → /mcp (SDK 가 고르는 판 ${LATEST_PR
       const after = textOf(await callTool(client, owner, 'fetch', { id: created }))
       assert.ok(after.includes('첫 문단입니다') && after.includes('덧붙인 문단입니다'), after)
 
+      // MD-4 — Markdown 엔진의 `update` · `insert`(공식 SDK 가 입력 스키마를 통과시킨다)
+      const rewritten = await callTool(client, owner, 'update-page', {
+        page_id: created,
+        content: [
+          { op: 'update', old_str: '덧붙인 문단입니다', new_str: '**고친** 문단입니다' },
+          { op: 'insert', markdown: '끼운 문단입니다', position: 'start' },
+        ],
+      })
+      assert.notEqual(rewritten.isError, true, textOf(rewritten))
+      const engine = textOf(await callTool(client, owner, 'fetch', { id: created }))
+      assert.ok(engine.includes('**고친** 문단입니다') && engine.includes('끼운 문단입니다') && engine.includes('첫 문단입니다') && !engine.includes('덧붙인'), engine)
+
       const comment = await callTool(client, owner, 'create-comment', { page_id: created, text: 'SDK 에서 단 댓글' })
       assert.notEqual(comment.isError, true, textOf(comment))
     } finally {

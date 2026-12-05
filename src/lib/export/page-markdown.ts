@@ -22,6 +22,7 @@ import { pageMentionRun, toPlainText, type RichTextRun } from '../contracts/rich
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
+import { collectMentions, rewriteMentions } from './mentions.ts'
 import { readableScopes } from '../permissions/effective.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import {
@@ -65,38 +66,6 @@ export type PageMarkdownRead =
       readonly subPages: readonly { readonly id: string; readonly title: string }[]
     }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-/** 페이지 · 데이터베이스 멘션 런이 가리키는 id — 아니면 null. */
-function mentionTarget(value: Record<string, unknown>): string | null {
-  if (value.type !== 'mention' || !isRecord(value.mention)) return null
-  const kind = value.mention.type
-  if (kind !== 'page' && kind !== 'database') return null
-  const target = value.mention[kind]
-  return isRecord(target) && typeof target.id === 'string' && isUuid(target.id) ? target.id.toLowerCase() : null
-}
-
-function collectMentions(value: unknown, out: Set<string>): void {
-  if (Array.isArray(value)) {
-    for (const v of value) collectMentions(v, out)
-  } else if (isRecord(value)) {
-    const id = mentionTarget(value)
-    if (id !== null) out.add(id)
-    else for (const v of Object.values(value)) collectMentions(v, out)
-  }
-}
-
-function rewriteMentions<T>(value: T, replace: (run: Record<string, unknown>, id: string) => unknown): T {
-  const walk = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(walk)
-    if (!isRecord(v)) return v
-    const id = mentionTarget(v)
-    if (id !== null) return replace(v, id)
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
-  }
-  return walk(value) as T
-}
-
 /**
  * 본문 · 제목의 페이지 멘션을 **지금 읽을 수 있는 페이지만** 현재 제목 + 링크로, 나머지(권한 없음 · 없음 · 휴지통)는 같은 한 글자열로 바꾼다 —
  * 볼 수 없는 것과 없는 것을 가르지 않는다. 멘션 런의 `plain_text` 는 만든 때의 제목이라 그대로 쓰면 제목이 샌다.
@@ -108,8 +77,8 @@ async function resolveMentions(ctx: SessionContext, page: MarkdownPage, links: A
   return applyMentions(page, await loadMentionTitles(ctx, ids), links)
 }
 
-/** 지금 읽을 수 있는 멘션 대상의 현재 제목(id → 제목). 없는 id 는 볼 수 없거나 없는 것이다. */
-async function loadMentionTitles(ctx: SessionContext, ids: ReadonlySet<string>): Promise<Map<string, string>> {
+/** 지금 읽을 수 있는 멘션 대상의 현재 제목(id → 제목). 없는 id 는 볼 수 없거나 없는 것이다. ZIP 내보내기(MD-4)도 이 함수를 쓴다. */
+export async function loadMentionTitles(ctx: SessionContext, ids: ReadonlySet<string>): Promise<Map<string, string>> {
   if (ids.size === 0) return new Map()
   return withReadTransaction(async (tx) => {
     const scopes = await readableScopes(tx, ctx)

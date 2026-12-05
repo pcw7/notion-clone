@@ -53,8 +53,39 @@ import { readViewRows } from './view-rows.ts'
 import { streamExportZip } from './archive.ts'
 import { toReadableStream } from './http.ts'
 import { safeFileName } from './names.ts'
-import { estimateExport, planExport, type ExportEstimate, type ExportPlan, type ExportSnapshot } from './plan.ts'
+import { INACCESSIBLE_MENTION_TEXT } from './markdown.ts'
+import { collectMentions, MENTION_LINK_PREFIX, rewriteMentions } from './mentions.ts'
+import { loadMentionTitles } from './page-markdown.ts'
+import { estimateExport, planExport, type ExportEstimate, type ExportNode, type ExportPlan, type ExportSnapshot } from './plan.ts'
 import { readExportSnapshot, type ExportScopeInput } from './snapshot.ts'
+
+/**
+ * 스냅숏의 페이지 · 데이터베이스 멘션을 **내보내는 사람이 지금 읽을 수 있는지**로 풀어 쓴다(MD-4 · 정본 [보강 MD-4]) — 제목 · 본문 · 행 속성 칸 모두.
+ * 읽을 수 있으면 지금의 제목(링크는 `mention:<id>` 표지 — 계획이 이 ZIP 안이면 상대 경로로 · 밖이면 떼고 글자만) · 아니면 `(inaccessible page)`(볼 수 없는 것과
+ * 없는 것을 가르지 않는다). 멘션 런의 글자는 만든 때의 제목이라 그대로 두면 권한 없는 사람의 제목이 ZIP 에 새고 옛 제목이 남는다. Markdown API · MCP `fetch` 와
+ * 같은 제목 읽기(`loadMentionTitles`)를 쓴다 — 읽기 길을 두 벌 만들지 않는다.
+ */
+export async function resolveExportMentions(ctx: SessionContext, snapshot: ExportSnapshot): Promise<ExportSnapshot> {
+  const ids = new Set<string>()
+  for (const node of snapshot.nodes.values()) if (node.kind === 'page') collectMentions({ title: node.title, doc: node.doc, cells: node.cells ?? {} }, ids)
+  if (ids.size === 0) return snapshot
+  const titles = await loadMentionTitles(ctx, ids)
+  const resolve = (run: Record<string, unknown>, id: string): unknown => {
+    const title = titles.get(id)
+    if (title === undefined) return { ...run, type: 'text', plain_text: INACCESSIBLE_MENTION_TEXT, href: null, text: { content: INACCESSIBLE_MENTION_TEXT, link: null }, mention: undefined }
+    return { ...run, type: 'text', plain_text: title, href: null, text: { content: title, link: { url: `${MENTION_LINK_PREFIX}${id}` } }, mention: undefined }
+  }
+  const nodes = new Map<string, ExportNode>()
+  for (const [id, node] of snapshot.nodes) {
+    if (node.kind !== 'page') {
+      nodes.set(id, node)
+      continue
+    }
+    const next = rewriteMentions({ title: node.title, doc: node.doc, cells: node.cells }, resolve)
+    nodes.set(id, { ...node, title: next.title, doc: next.doc, ...(node.cells === undefined ? {} : { cells: next.cells }) })
+  }
+  return { ...snapshot, nodes }
+}
 
 /** 제목 없는 페이지 · 표의 이름. 화면의 표시 문구와 같은 글자다. */
 export const UNTITLED = '제목 없음'
@@ -161,6 +192,8 @@ export async function prepareExport(
     view = { id: options.viewId, rows: narrowed.rows }
   }
 
+  // 멘션을 내보내는 사람의 권한으로 풀어 쓴다 — 볼 수 없는 페이지의 제목이 ZIP 에 새지 않게(MD-4). 워크스페이스 · 페이지 · 뷰 ZIP 이 모두 이 길을 지난다
+  source = await resolveExportMentions(ctx, source)
   const plan = planExport(source, { untitled: UNTITLED })
   const estimate = estimateExport(plan, options.maxBytes)
   if (!estimate.fits) return { ok: false, reason: 'too_large' }

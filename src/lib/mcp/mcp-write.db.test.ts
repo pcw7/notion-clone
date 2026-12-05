@@ -19,7 +19,7 @@ import { createApiToken } from '../api/api-token.ts'
 import { createPage } from '../block/page.ts'
 import { trashPage } from '../block/trash.ts'
 import { loadPageBody, savePageBody } from '../block/save-page-body.ts'
-import { textRun } from '../contracts/rich-text.ts'
+import { pageMentionRun, textRun } from '../contracts/rich-text.ts'
 import { createDatabase } from '../database/database.ts'
 import { addProperty, addSelectOption, getSchema } from '../database/property.ts'
 import { addRelationProperty } from '../database/relation.ts'
@@ -28,7 +28,7 @@ import { query } from '../db/pool.ts'
 import { withTransaction } from '../db/tx.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { asBlockId } from '../ids.ts'
-import { grantAccess } from '../permissions/acl.ts'
+import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { setPageLock } from '../permissions/lock.ts'
 import { reset } from '../rate-limit.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
@@ -549,6 +549,178 @@ describe('update-page — 본문 델타', () => {
     assert.equal(await errText(owner, 'create-comment', { page_id: gone.id, text: 'x' }), missing)
     const statuses = (await callRows(member.apiId)).map((r) => r.status)
     assert.deepEqual(statuses.slice(-2), ['denied', 'denied'])
+  })
+})
+
+// ── update-page — Markdown 엔진 (MD-4) ────────────────────────
+
+/** 본문 블록들(id 로 견주려고). */
+async function blocksOf(who: Actor, pageId: string): Promise<EditorBlock[]> {
+  const body = await loadPageBody(who.ctx, pageId as never)
+  assert.ok(body !== null)
+  return [...body.doc.blocks]
+}
+const plainOf = (b: EditorBlock): string => b.title.map((r) => r.plain_text).join('')
+
+async function hide(owner: Actor, pageId: string): Promise<void> {
+  assert.equal((await stopInheriting(owner.ctx, pageId)).ok, true)
+  assert.equal((await grantAccess(owner.ctx, pageId, { type: 'user', id: owner.userId }, 'full_access')).ok, true)
+  assert.equal((await revokeAccess(owner.ctx, pageId, { type: 'workspace_everyone' })).ok, true)
+}
+
+describe('update-page — Markdown 엔진(update · insert · allow_deleting_content · MD-4)', () => {
+  test('★ tools/list — 입력 스키마에 update · insert · allow_deleting_content · 설명에 replace_text 와의 차이 · replace_content 는 열지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { member } = await workspace('MD4 목록')
+    const l = await modern(member, 'tools/list')
+    const tool = (l.body.result.tools as { name: string; description: string; inputSchema: { properties: Record<string, { items?: { properties: { op: { enum: string[] } } } }> } }[]).find((x) => x.name === 'update-page')!
+    assert.deepEqual(tool.inputSchema.properties.content!.items!.properties.op.enum, ['update', 'insert', 'append', 'replace_text'])
+    assert.ok('allow_deleting_content' in tool.inputSchema.properties)
+    assert.match(tool.description, /update.*finds text exactly as fetch shows it/)
+    assert.match(tool.description, /replace_text.*inside one formatting run of one block \(use update/)
+    assert.doesNotMatch(tool.description, /replace_content/)
+    assert.match(await errText(member, 'update-page', { page_id: randomUUID(), content: [{ op: 'replace_content', markdown: 'x' }] }), /There is no operation that replaces the whole page/)
+  })
+
+  test('★ update — 블록을 넘는 일치 · 손대지 않은 블록의 id 와 색 · 여럿은 오류 · replace_all_matches · no_match 는 오류(아무것도 안 바뀐다)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('MD4 바꾸기')
+    const a = para(textRun('첫째 문단'))
+    const b = para(textRun('둘째 '), textRun('굵은', { bold: true }), textRun(' 문단'))
+    const c = { ...para(textRun('셋째 문단')), format: { block_color: 'red' } } as EditorBlock
+    const d = para(textRun('반복 반복'))
+    const page = await createPage(owner.ctx, { title: [textRun('엔진 바꾸기')] })
+    await setBody(owner, page.id, [a, b, c, d])
+    const before = await updateOrigins(page.id)
+
+    // 서식 · 블록 경계를 넘는 일치 — fetch 가 보여 주는 글 그대로
+    const out = await okText(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: '둘째 **굵은** 문단\n\n셋째', new_str: '둘째 바뀐 글\n\n셋째' }] })
+    assert.match(out, /edited text with 1 update/)
+    assert.equal(await bodyOf(member, page.id), '첫째 문단\n\n둘째 바뀐 글\n\n셋째 문단\n\n반복 반복')
+    const after = await blocksOf(owner, page.id)
+    assert.equal(after[0]!.id, a.id, '손대지 않은 첫 블록은 id 그대로')
+    assert.equal(after[3]!.id, d.id, '손대지 않은 끝 블록은 id 그대로')
+    assert.equal((await updateOrigins(page.id)).at(-1)?.origin, 'api')
+    assert.ok((await updateOrigins(page.id)).length > before.length)
+
+    // 여럿 — 오류 · 아무것도 안 바뀐다
+    const many = await run(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: '반복', new_str: '한번' }] })
+    assert.equal(many.isError, true)
+    assert.match(many.text, /content\[0\]: old_str "반복" matches 2 places/)
+    assert.match(many.text, /Nothing was changed/)
+    assert.equal(await bodyOf(member, page.id), '첫째 문단\n\n둘째 바뀐 글\n\n셋째 문단\n\n반복 반복')
+    // replace_all_matches
+    await okText(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: '반복', new_str: '한번', replace_all_matches: true }] })
+    assert.equal(plainOf((await blocksOf(owner, page.id))[3]!), '한번 한번')
+    // no_match
+    const none = await run(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: '없는 글', new_str: 'x' }] })
+    assert.equal(none.isError, true)
+    assert.match(none.text, /content\[0\]: old_str "없는 글" was not found in the page/)
+    assert.match(none.text, /Nothing was changed/)
+    assert.equal(await bodyOf(member, page.id), '첫째 문단\n\n둘째 바뀐 글\n\n셋째 문단\n\n한번 한번')
+  })
+
+  test('★ 엄격 파서 거절 · 보이지 않는 것(자리 표시 · 볼 수 없는 멘션) 막기', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('MD4 엄격')
+    const odd = { id: randomUUID(), type: 'unsupported', title: [], properties: { original_type: 'future_widget' } } as unknown as EditorBlock
+    const secret = await createPage(owner.ctx, { title: [textRun('엄격 비밀')] })
+    await hide(owner, secret.id)
+    const ment = para(textRun('보라: '), { ...pageMentionRun(secret.id), plain_text: '엄격 비밀' }, textRun(' 끝'))
+    const page = await createPage(owner.ctx, { title: [textRun('엄격 페이지')] })
+    await setBody(owner, page.id, [para(textRun('앞쪽')), odd, para(textRun('뒤쪽')), ment])
+
+    // 엄격 파서 — 우리가 못 담는 HTML 은 거절(조용히 버리지 않는다)
+    const html = await errText(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: '앞쪽', new_str: '<span style="color:red">앞</span>' }] })
+    assert.match(html, /content\[0\]: .*parts the page can't hold exactly.*HTML/)
+    assert.match(await errText(member, 'update-page', { page_id: page.id, content: [{ op: 'insert', markdown: '<div>x</div>' }] }), /parts the page can't hold exactly/)
+    // 자리 표시 주석 · 볼 수 없는 멘션은 못 건드린다
+    assert.match(await errText(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: 'future_widget', new_str: 'x' }] }), /placeholder comment/)
+    assert.match(await errText(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: 'inaccessible', new_str: 'x' }] }), /mention of a page you can't see/)
+    // 같은 블록의 다른 글을 고쳐도 멘션은 남는다
+    await okText(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: '끝', new_str: '마침' }] })
+    const kept = (await blocksOf(owner, page.id)).find((b) => b.id === ment.id)!
+    assert.equal(kept.title.find((r) => r.type === 'mention')?.mention?.page && (kept.title.find((r) => r.type === 'mention')!.mention!.page as { id: string }).id, secret.id)
+    assert.ok(plainOf(kept).endsWith('마침'))
+  })
+
+  test('★ 하위 페이지를 지우는 편집은 allow_deleting_content 가 필요하다(오류 글에 이름) · 볼 수 없는 것은 플래그로도 못 지운다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('MD4 지우기')
+    const parent = await createPage(owner.ctx, { title: [textRun('지우기 부모')] })
+    const child = await createPage(owner.ctx, { title: [textRun('지울 하위 페이지')], parentPageId: parent.id })
+    const secret = await createPage(owner.ctx, { title: [textRun('숨은 하위 페이지')], parentPageId: parent.id })
+    await hide(owner, secret.id)
+    const body0 = await blocksOf(owner, parent.id)
+    const keep = para(textRun('남는 글'))
+    await setBody(owner, parent.id, [keep, body0.find((b) => b.id === child.id)!, body0.find((b) => b.id === secret.id)!])
+    const seen = await bodyOf(member, parent.id)
+    const link = seen.split('\n').find((l) => l.startsWith('[지울 하위 페이지]'))!
+
+    const refused = await errText(member, 'update-page', { page_id: parent.id, content: [{ op: 'update', old_str: link, new_str: '' }] })
+    assert.match(refused, /would delete a child page or database: "지울 하위 페이지"/)
+    assert.match(refused, /Set allow_deleting_content to true/)
+    assert.ok((await bodyOf(member, parent.id)).includes('[지울 하위 페이지]'), '거절은 아무것도 지우지 않는다')
+    // 볼 수 없는 하위 페이지의 자리 표시 — 플래그가 있어도 막힌다
+    assert.match(
+      await errText(member, 'update-page', { page_id: parent.id, allow_deleting_content: true, content: [{ op: 'update', old_str: '<!-- unknown block type="page" reason="forbidden" -->', new_str: '' }] }),
+      /placeholder comment/,
+    )
+    // 보이는 하위 페이지는 플래그가 있으면 지워진다 · 숨은 하위는 그 자리에 남는다
+    await okText(member, 'update-page', { page_id: parent.id, allow_deleting_content: true, content: [{ op: 'update', old_str: link, new_str: '' }] })
+    assert.deepEqual((await blocksOf(owner, parent.id)).map((b) => b.id), [keep.id, secret.id])
+    assert.match(await errText(member, 'update-page', { page_id: parent.id, allow_deleting_content: 'yes', content: [{ op: 'update', old_str: 'a', new_str: 'b' }] }), /allow_deleting_content" must be true or false/)
+  })
+
+  test('★ insert — start · end · after(블록 끝이면 새 블록) · 없는 자리는 오류 · 손댄 블록만 바뀐다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('MD4 끼우기')
+    const a = { ...para(textRun('가 문단 끝')), format: { block_color: 'red' } } as EditorBlock
+    const b = para(textRun('나 문단 끝'))
+    const page = await createPage(owner.ctx, { title: [textRun('엔진 끼우기')] })
+    await setBody(owner, page.id, [a, b])
+    const done = await okText(member, 'update-page', { page_id: page.id, content: [{ op: 'insert', markdown: '처음 글', position: 'start' }, { op: 'insert', markdown: '끝 글' }, { op: 'insert', markdown: '사이 글', after: '가...문단 끝' }] })
+    assert.match(done, /inserted Markdown 3 times/)
+    assert.equal(await bodyOf(member, page.id), '처음 글\n\n가 문단 끝\n\n사이 글\n\n나 문단 끝\n\n끝 글')
+    const after = await blocksOf(owner, page.id)
+    assert.equal(after[1]!.id, a.id)
+    assert.equal(after[1]!.format?.block_color, 'red')
+    assert.equal(after[3]!.id, b.id)
+    assert.match(await errText(member, 'update-page', { page_id: page.id, content: [{ op: 'insert', markdown: 'x', after: '없는 글...없는 끝' }] }), /content\[0\]: after "없는 글\.\.\.없는 끝" was not found/)
+    assert.match(await errText(member, 'update-page', { page_id: page.id, content: [{ op: 'insert', markdown: 'x', after: '가', position: 'end' }] }), /takes "after" or "position", not both/)
+  })
+
+  test('★ 원자성 — 뒤 연산이 틀리면 앞 연산(옛 연산 · 새 연산 섞어서)도 적용되지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('MD4 원자성')
+    const page = await createPage(owner.ctx, { title: [textRun('엔진 원자성')] })
+    await setBody(owner, page.id, [para(textRun('기준 글')), para(textRun('다음 글'))])
+    const before = await updateOrigins(page.id)
+    const failed = await run(member, 'update-page', {
+      page_id: page.id,
+      content: [{ op: 'append', markdown: '들어가면 안 되는 글' }, { op: 'update', old_str: '기준 글', new_str: '바뀐 글' }, { op: 'insert', markdown: '들어가면 안 되는 글 둘', position: 'start' }, { op: 'update', old_str: '없는 글', new_str: 'x' }],
+    })
+    assert.equal(failed.isError, true)
+    assert.match(failed.text, /content\[3\]: old_str "없는 글" was not found/)
+    assert.match(failed.text, /Nothing was changed/)
+    assert.equal(await bodyOf(member, page.id), '기준 글\n\n다음 글')
+    assert.equal((await updateOrigins(page.id)).length, before.length, '본문 로그에 아무것도 쌓이지 않았다')
+    // 앞 연산의 결과를 뒤 연산이 본다(차례대로)
+    await okText(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: '기준 글', new_str: '새 글' }, { op: 'update', old_str: '새 글', new_str: '최종 글' }, { op: 'replace_text', find: '다음', replace: '그다음' }, { op: 'append', markdown: '끝에' }] })
+    assert.equal(await bodyOf(member, page.id), '최종 글\n\n그다음 글\n\n끝에')
+  })
+
+  test('★ 옛 연산은 그대로 된다 — append(느슨한 Markdown) · replace_text(평문 한 서식 조각 안) (읽기 전용 토큰이 update-page 를 못 보는 것은 token-capabilities.db.test.ts 가 지킨다)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('MD4 호환')
+    const page = await createPage(owner.ctx, { title: [textRun('호환 페이지')] })
+    await setBody(owner, page.id, [para(textRun('사과 '), textRun('배', { bold: true }))])
+    await okText(member, 'update-page', { page_id: page.id, content: [{ op: 'replace_text', find: '사과', replace: '귤' }, { op: 'append', markdown: '덧붙임' }] })
+    assert.equal(await bodyOf(member, page.id), '귤 **배**\n\n덧붙임')
+    // replace_text 는 서식 조각을 넘지 못한다 — 같은 글을 update 는 넘는다
+    assert.match(await errText(member, 'update-page', { page_id: page.id, content: [{ op: 'replace_text', find: '귤 배', replace: '감' }] }), /different formatting/)
+    await okText(member, 'update-page', { page_id: page.id, content: [{ op: 'update', old_str: '귤 **배**', new_str: '감' }] })
+    assert.equal(await bodyOf(member, page.id), '감\n\n덧붙임')
   })
 })
 

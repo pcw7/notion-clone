@@ -45,7 +45,7 @@ const ACTION: Readonly<Record<string, string>> = {
 }
 
 /**
- * `update-page` 한 호출이 필요로 하는 능력 — 연산별이다: `append` 는 `insert_content` · 제목 · 속성 · `replace_text` 는 `update_content`.
+ * `update-page` 한 호출이 필요로 하는 능력 — 연산별이다: `append` · `insert` 는 `insert_content` · 제목 · 속성 · `replace_text` · `update` 는 `update_content`.
  * 한 호출에 필요한 능력을 **모두** 갖춰야 한다(중복 없이 · 고정된 차례).
  */
 export function updatePageCapabilities(input: {
@@ -57,7 +57,7 @@ export function updatePageCapabilities(input: {
 }): TokenCapability[] {
   const needed = new Set<TokenCapability>()
   if (input.title !== undefined || input.properties !== undefined || (input.skill !== undefined && input.skill !== null)) needed.add('update_content')
-  for (const op of input.content) needed.add(op.op === 'append' ? 'insert_content' : 'update_content')
+  for (const op of input.content) needed.add(op.op === 'append' || op.op === 'insert' ? 'insert_content' : 'update_content')
   return (['update_content', 'insert_content'] as const).filter((c) => needed.has(c))
 }
 

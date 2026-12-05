@@ -19,14 +19,14 @@ import { join } from 'node:path'
 
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { findPython, runPythonJson, unavailable } from '../testing/external-tools.ts'
-import { createPage, titleFromPlainText } from '../block/page.ts'
+import { createPage, renamePage, titleFromPlainText } from '../block/page.ts'
 import { loadPageBody, savePageBody } from '../block/save-page-body.ts'
-import { textRun } from '../contracts/rich-text.ts'
+import { pageMentionRun, textRun } from '../contracts/rich-text.ts'
 import { createDatabase } from '../database/database.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { uploadFile } from '../file/file.ts'
 import { setFileStorage, type FileStorage } from '../file/storage.ts'
-import { grantAccess, revokeAccess } from '../permissions/acl.ts'
+import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { canExportWorkspace, exportZipStream, prepareExport, type PrepareResult, type PreparedExport } from './download.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -243,5 +243,49 @@ describe('③ 스트림', () => {
     assert.equal(holed.bad, null)
     assert.deepEqual(holed.names, ['사진첩.md', '_export_report.json'])
     assert.equal(holed.report.missing_attachments, 1)
+  })
+})
+
+// ── ⑤ 페이지 멘션 — API 와 같은 표기 (MD-4) ────────────────────────────
+
+describe('⑤ 페이지 멘션 — 볼 수 없으면 (inaccessible page) · 볼 수 있으면 지금의 제목(ZIP 안이면 상대 링크)', () => {
+  const texts = (ready: PreparedExport): string => ready.plan.entries.flatMap((e) => (e.kind === 'text' ? [`${e.path}\n${e.text}`] : [])).join('\n=====\n')
+
+  test('★ 내보내는 사람이 볼 수 없는 페이지의 멘션은 (inaccessible page) · 읽을 수 있으면 지금의 제목 · 옛 제목은 ZIP 어디에도 없다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await freshWorkspace()
+    const outside = await mkPage(owner, '옛 제목 바깥')
+    const hidden = await mkPage(owner, '옛 제목 비밀')
+    assert.equal((await stopInheriting(owner.ctx, hidden.id)).ok, true)
+    assert.equal((await grantAccess(owner.ctx, hidden.id, { type: 'user', id: owner.userId }, 'full_access')).ok, true)
+    assert.equal((await revokeAccess(owner.ctx, hidden.id, { type: 'workspace_everyone' })).ok, true)
+    const root = await mkPage(owner, '멘션 루트')
+    const inside = await mkPage(owner, '옛 제목 안쪽', root.id)
+    const mention = (id: string, old: string) => ({ ...pageMentionRun(id), plain_text: old })
+    await saveBody(owner, root.id, (doc) => ({
+      blocks: [
+        ...doc.blocks,
+        { id: randomUUID(), type: 'paragraph', title: [textRun('바깥 '), mention(outside.id, '옛 제목 바깥'), textRun(' 안쪽 '), mention(inside.id, '옛 제목 안쪽'), textRun(' 비밀 '), mention(hidden.id, '옛 제목 비밀')] },
+      ],
+    }))
+    // 멘션을 만든 뒤에 제목을 바꾼다 — 멘션 런의 글자는 만든 때의 제목이다
+    await renamePage(owner.ctx, outside.id as never, titleFromPlainText('현재 바깥'))
+    await renamePage(owner.ctx, inside.id as never, titleFromPlainText('현재 안쪽'))
+    await renamePage(owner.ctx, hidden.id as never, titleFromPlainText('현재 비밀'))
+
+    const all = texts(prepared(await prepareExport(member.ctx, { kind: 'page', rootId: root.id })))
+    const main = all.split('\n=====\n').find((s) => s.startsWith('멘션 루트.md'))!
+    // 볼 수 없는 멘션 — 같은 글자 · 제목이 새지 않는다
+    assert.ok(main.includes('비밀 (inaccessible page)'), main)
+    // 이 ZIP 밖의 읽을 수 있는 페이지 — 지금의 제목 · 링크 없이 글자만
+    assert.ok(main.includes('바깥 현재 바깥 안쪽'), main)
+    // ZIP 안의 페이지 — 지금의 제목 · 상대 링크
+    assert.match(main, /안쪽 \[현재 안쪽\]\(멘션%20루트\/현재%20안쪽\.md\) 비밀/, main)
+    for (const old of ['옛 제목 바깥', '옛 제목 안쪽', '옛 제목 비밀', '현재 비밀']) assert.equal(all.includes(old), false, `ZIP 어디에도 "${old}" 가 없다`)
+
+    // 소유자는 비밀 페이지도 읽을 수 있다 — 그 사람에게는 지금의 제목이 나온다(워크스페이스 전체 ZIP 도 같은 길)
+    const full = texts(prepared(await prepareExport(owner.ctx, { kind: 'workspace' })))
+    assert.ok(full.includes('현재 비밀'), '소유자의 ZIP 에는 읽을 수 있는 비밀 페이지의 지금 제목')
+    assert.equal(full.includes('옛 제목'), false)
   })
 })

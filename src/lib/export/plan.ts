@@ -47,6 +47,7 @@ import { cellPlainText, tableToCsv, type CsvColumn } from './csv.ts'
 import { emptyLosses, pageToMarkdown, type MarkdownLinks, type MarkdownLosses } from './markdown.ts'
 import { encodeHrefSegment, resolveNames, safeFileName, type NameRequest } from './names.ts'
 import { internalTargetOf, relativeHref } from './internal-links.ts'
+import { mentionLinkTarget } from './mentions.ts'
 import { MAX_ZIP_BYTES, MAX_ZIP_ENTRIES } from './zip.ts'
 
 export const REPORT_PATH = '_export_report.json'
@@ -287,6 +288,12 @@ export function planExport(snapshot: ExportSnapshot, options: { readonly untitle
       },
       // 글자에 건 앱 링크(10n-66) — 이 ZIP 안의 페이지 · 데이터베이스면 이 파일이 있는 폴더(`folder`)에서의 상대 경로 · 해시(블록)는 뗀다
       href: (url) => {
+        // 멘션이 풀린 글 런(MD-4) — 이 ZIP 안이면 상대 경로 · 밖이면 링크 없이 제목 글자만
+        const mentioned = mentionLinkTarget(url)
+        if (mentioned !== null) {
+          const there = zipPathOf.get(mentioned)
+          return there === undefined ? null : relativeHref(folder, there)
+        }
         const target = internalTargetOf(url)
         const to = target === null ? undefined : zipPathOf.get(target)
         return to === undefined ? url : relativeHref(folder, to)
