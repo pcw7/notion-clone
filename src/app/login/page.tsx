@@ -26,6 +26,15 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 
+// `passkey-client` 는 라이브러리를 단추를 눌렀을 때 `import()` 로 부른다 — 첫 JS 에는 이 얇은 층만 든다.
+import { getPasskey, passkeySupported } from '@/lib/auth/passkey-client'
+import {
+  PASSKEY_CANCELLED,
+  PASSKEY_LOGIN_FAILED,
+  PASSKEY_LOGIN_LOCKED,
+  PASSKEY_LOGIN_UNAVAILABLE,
+} from '@/app/w/[workspaceId]/settings/passkey-messages'
+
 const CODE_LENGTH = 6
 const RESEND_COOLDOWN_SECONDS = 60
 
@@ -42,6 +51,8 @@ export default function LoginPage() {
   const router = useRouter()
   const search = useSyncExternalStore(subscribeNothing, urlSearch, () => '')
   const mfaFromUrl = paramOf(search, 'mfa') === '1'
+  // 브라우저가 패스키를 지원하는가(PK-2) — 서버 렌더는 "아니오"로 그리고 하이드레이션 뒤에 브라우저가 말한다. 없으면 단추를 그리지 않는다.
+  const passkeyAvailable = useSyncExternalStore(subscribeNothing, passkeySupported, () => false)
   // 다른 계정 더하기(8j-3) — 지금 계정을 로그아웃하지 않는다.
   const addAccount = paramOf(search, 'add') === '1'
   // 고른 단계가 없으면 주소가 정한다 — 둘째 단계를 안 거친 세션으로 돌아왔으면 그 단계부터.
@@ -207,6 +218,44 @@ export default function LoginPage() {
           : '이메일 또는 비밀번호가 맞지 않습니다.',
       )
       setPassword('')
+    } catch {
+      setError('연결에 실패했습니다. 잠시 후 다시 시도해주세요.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 패스키로 — 이메일 없이. options → 브라우저의 인증 창 → verify → 다른 로그인과 같은 곳으로([보강 PK-2]). */
+  async function submitPasskey() {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const begun = await fetch('/api/auth/passkey/login/options', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+      if (!begun.ok) {
+        setError(PASSKEY_LOGIN_UNAVAILABLE)
+        return
+      }
+      const { options } = (await begun.json()) as { options?: unknown }
+      const got = await getPasskey(options)
+      if (got.kind === 'cancelled') {
+        setNotice(PASSKEY_CANCELLED)
+        return
+      }
+      if (got.kind === 'failed') {
+        setError(PASSKEY_LOGIN_FAILED)
+        return
+      }
+      const res = await fetch('/api/auth/passkey/login/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ response: got.response, addAccount }),
+      })
+      if (res.ok) {
+        afterFirstStep(await res.json().catch(() => null))
+        return
+      }
+      setError(res.status === 429 ? PASSKEY_LOGIN_LOCKED : PASSKEY_LOGIN_FAILED)
     } catch {
       setError('연결에 실패했습니다. 잠시 후 다시 시도해주세요.')
     } finally {
@@ -408,6 +457,17 @@ export default function LoginPage() {
           >
             비밀번호로 로그인
           </button>
+          {passkeyAvailable && (
+            <button
+              type="button"
+              data-testid="login-passkey"
+              disabled={busy}
+              onClick={() => void submitPasskey()}
+              className="text-sm text-neutral-500 underline underline-offset-4 disabled:no-underline disabled:opacity-40"
+            >
+              패스키로 로그인
+            </button>
+          )}
         </form>
       ) : step === 'password' ? (
         <form

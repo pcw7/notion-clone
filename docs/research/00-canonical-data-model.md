@@ -3204,6 +3204,31 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > 이메일과 같은 자리): `GET …/account/passkeys` · `POST …/account/passkeys/register/options` · `POST …/account/passkeys/register/verify` ·
 > `PATCH|DELETE …/account/passkeys/{passkeyId}`.
 
+**[보강 PK-2] 패스키 화면 — 계정 보안의 "패스키" · 로그인 화면의 "패스키로 로그인"** ⟨72번 트랙 PK-2 · 14 F-14-04 / 마이그레이션 없음⟩
+
+> ① **지연 import** — 브라우저 쪽은 `@simplewebauthn/browser`(MIT · 하위 의존성 없음 · 서버 쪽과 같은 14.x)다. `src/lib/auth/passkey-client.ts` 가
+> 얇은 층이고 라이브러리는 **버튼을 누를 때** `import()` 로 부른다 — 로그인 화면의 첫 JS 에는 그 층(몇 줄)만 든다. 서버 options 를 그대로 넘기고 결과를
+> 그대로 돌려줄 뿐 이 층은 판정하지 않는다. `window.PublicKeyCredential` 이 없으면 단추를 그리지 않는다(서버 렌더는 "없음" 으로 그리고 하이드레이션 뒤에 브라우저가 말한다).
+>
+> ② **취소는 오류가 아니다** — 인증 창을 닫거나 거절하거나 UV 가 실패하면(`NotAllowedError` · `AbortError` · `ERROR_CEREMONY_ABORTED`) 계정 보안은
+> "패스키 사용을 취소했습니다"(`role=status` · `data-kind="cancelled"` — 경고가 아니다) · 로그인 화면은 같은 말을 안내로 보인다. 목록은 그대로다.
+>
+> ③ **재인증** — 서버가 `reauth_required` 를 주면(추가 · 삭제) 비밀번호가 있는 계정은 "지금 비밀번호" 칸을 보여 같은 명령을 다시 보낸다(`currentPassword`).
+> 비밀번호가 없는 계정은 "다시 로그인한 뒤 추가하세요" 안내만 한다(코드 로그인으로 새 세션을 받으면 10분간 재인증이 필요 없다). 화면은 재인증이 필요한지 미리 판정하지 않는다 — 서버의 말을 옮긴다.
+>
+> ④ **패널** — 설정 패널 `passkeys`(`account.security` · 2단계 인증 다음 · 누구나). 줄마다 이름 · 만든 날 · 마지막 사용(없으면 "사용 안 함") · `backup_eligible` 이면
+> "동기화됨" · 이름 바꾸기(1~60자 — 서버 `invalid_label`) · 지우기(앱 안의 확인 단추 — `confirm()` 을 쓰지 않는다). 다섯 개면 "패스키 추가" 를 끄고 "패스키는 다섯 개까지 둘 수 있습니다".
+> 날짜는 서버가 보는 사람의 시간대로 써서 넘긴다(서버 렌더 = 하이드레이션). 로그인 화면은 이메일 단계의 "패스키로 로그인"(이메일 없이) → 성공하면 다른 로그인과 같은 곳으로;
+> 실패(`invalid_credentials`)는 "패스키로 로그인하지 못했습니다" · `too_many_attempts` 는 비밀번호 로그인과 같은 결의 "코드로 들어오세요" 안내.
+>
+> ⑤ **e2e 가 보는 것**(`패스키 화면 … (PK-2 · F-14-04)` 게이트) — CDP 가상 인증기(ctap2 · internal · resident · UV)를 달고 실제 클릭으로: 추가(재인증 없이 · 목록 한 줄 · "사용 안 함" · 인증기에
+> resident 자격증명 하나) · UV 실패 → 취소 안내 · 로그아웃 → 패스키로 로그인(최신 세션 `auth_method='passkey'`) → 마지막 사용이 채워짐 → 이름 바꾸기(새로고침 뒤에도) → 지우기 →
+> 지운 패스키로는 로그인 실패. 인증기는 `try/finally` 로 치운다.
+>
+> ⑥ **RP 출처는 실행할 때 덮을 수 있다**(`passkeyAppUrl`) — `PASSKEY_RP_ORIGIN`(비어 있으면) → `NEXT_PUBLIC_APP_URL` → 요청의 출처. `NEXT_PUBLIC_` 값은 Next 가 빌드 때 서버 번들에 박아
+> 실행할 때 못 바꾼다 — e2e 서버(다른 포트 · 가상 인증기는 그 출처로 서명한다)에서 `expectedOrigin` 이 어긋나 등록이 `verification_failed` 가 된다(PK-2 의 첫 e2e 가 잡았다).
+> e2e 는 서버 환경에 `PASSKEY_RP_ORIGIN=<이 판의 주소>` 를 준다. 배포에서는 두지 않으면 PK-1 과 같다. 2단계 인증을 켠 사용자의 TOTP 건너뛰기는 DB 시험(`passkey.db.test.ts`)이 본다.
+
 **[보강 API-1] 공개 API — 개인 토큰 · 노션 API 호환** ⟨53번 트랙 · 09 F-09-01 · F-09-02 · F-09-05 · F-09-16 · F-09-17 · 2026-11-16 사용자 결정 /
 마이그레이션 0145~⟩
 

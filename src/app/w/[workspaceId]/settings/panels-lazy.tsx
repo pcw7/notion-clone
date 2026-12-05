@@ -25,6 +25,7 @@ export const EmailsPanel = dynamic(() => import('./emails-panel').then((m) => m.
 export const EmojiPanel = dynamic(() => import('./emoji-panel').then((m) => m.EmojiPanel))
 export const MfaPanel = dynamic(() => import('./mfa-panel').then((m) => m.MfaPanel))
 export const OfflinePanel = dynamic(() => import('./offline-panel').then((m) => m.OfflinePanel))
+export const PasskeyPanel = dynamic(() => import('./passkey-panel').then((m) => m.PasskeyPanel))
 export const PasswordPanel = dynamic(() => import('./password-panel').then((m) => m.PasswordPanel))
 export const SitePanel = dynamic(() => import('./site-panel').then((m) => m.SitePanel))
 // 사람(멤버 · 초대 · 게스트 · 그룹) · 나가기 · 삭제 · 워크스페이스 내보내기 — 워크스페이스 홈의 절이던 부품들

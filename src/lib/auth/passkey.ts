@@ -53,6 +53,14 @@ export type RelyingParty = { readonly rpID: string; readonly origin: string; rea
  * 앱 주소(`NEXT_PUBLIC_APP_URL` · 없으면 요청의 출처 — 초대 링크 · 새 기기 알림과 같은 값)에서 RP 를 만든다. `rpID` 는 그 호스트,
  * `expectedOrigin` 은 그 출처 — 둘 다 **요청이 아니라 서버 설정에서** 온다(클라이언트가 말한 출처를 믿지 않는다).
  */
+/**
+ * RP 의 앱 주소 — `PASSKEY_RP_ORIGIN`(실행할 때의 서버 설정 · 비어 있으면) → `NEXT_PUBLIC_APP_URL` → 요청의 출처. `NEXT_PUBLIC_` 값은 Next 가 빌드 때
+ * 서버 번들에 박아 버려 실행할 때 못 바꾼다 — 다른 포트로 서버를 띄우는 e2e(가상 인증기가 그 출처로 서명한다)에서 `expectedOrigin` 이 어긋난다([보강 PK-2] ⑥).
+ * 배포에서는 `PASSKEY_RP_ORIGIN` 을 두지 않으면 지금과 같다.
+ */
+export const passkeyAppUrl = (request: Request): string =>
+  process.env.PASSKEY_RP_ORIGIN || process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin
+
 export function relyingPartyFor(appUrl: string): RelyingParty {
   const url = new URL(appUrl)
   return { rpID: url.hostname, origin: url.origin, rpName: APP_NAME }

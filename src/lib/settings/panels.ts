@@ -40,6 +40,8 @@ export const SETTING_PANELS = [
   { id: 'password', section: 'account.security', visible: () => true },
   // 2단계 인증(8i-2b) — 누구나 본다(켜려면 비밀번호가 있어야 한다는 것은 패널이 말한다). 판정 · 쓰기는 `auth/mfa.ts`.
   { id: 'mfa', section: 'account.security', visible: () => true },
+  // 패스키(PK-2 · F-14-04) — 누구나(게스트 포함). 목록 · 추가 · 이름 바꾸기 · 지우기의 판정은 `auth/passkey.ts`(로그인 세션만 · 재인증).
+  { id: 'passkeys', section: 'account.security', visible: () => true },
   // 로그인한 기기(AC-3 · F-14-08) — 누구나(게스트 포함). 목록 · 끊기의 판정은 `auth/devices.ts`(자기 세션만 · 위임 · API 토큰은 거부).
   { id: 'devices', section: 'account.security', visible: () => true },
   // 계정 삭제(AD-3) — 누구나(게스트 포함). "내 계정" 절의 끝(위험 구역). 막힘 판정 · 삭제는 `/api/account/deletion` 이 한다.

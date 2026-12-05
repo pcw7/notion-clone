@@ -7,11 +7,11 @@
  *   503 passkey_unavailable  Valkey 를 못 쓴다(닫힌 쪽 — 코드 · 비밀번호 로그인은 그대로다)
  */
 
-import { relyingPartyFor, beginPasskeyLogin } from '@/lib/auth/passkey'
+import { passkeyAppUrl, relyingPartyFor, beginPasskeyLogin } from '@/lib/auth/passkey'
 import { setPasskeyLoginCookie } from '@/lib/auth/passkey-cookie'
 
 export async function POST(request: Request): Promise<Response> {
-  const rp = relyingPartyFor(process.env.NEXT_PUBLIC_APP_URL ?? new URL(request.url).origin)
+  const rp = relyingPartyFor(passkeyAppUrl(request))
   let begun
   try {
     begun = await beginPasskeyLogin(rp)
