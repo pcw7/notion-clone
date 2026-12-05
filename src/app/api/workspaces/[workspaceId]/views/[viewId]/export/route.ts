@@ -33,7 +33,7 @@ export async function GET(
   if (!session.ok) return session.response
   if (!isUuid(viewId)) return Response.json({ error: 'not_found' }, { status: 404 })
 
-  const result = await exportViewCsv(session.ctx, viewId, { today: await readViewerToday() })
+  const result = await exportViewCsv(session.ctx, viewId, { today: await readViewerToday(session.ctx) })
   if (!result.ok) {
     return Response.json(
       result.reason === 'too_large'

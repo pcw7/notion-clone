@@ -63,7 +63,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const delta = await readRowDelta(session.ctx, dataSourceId, viewId, params.get('after'), {
     search: params.get('q'),
     // 보는 사람의 오늘(R-1) — 상대 날짜 필터의 `inView` 가 표의 다시 읽기와 같은 날로 거른다
-    today: await readViewerToday(),
+    today: await readViewerToday(session.ctx),
     place: params.get('place') === '1',
     page: params.get('page'),
     calculations: params.get('calc') === '1',

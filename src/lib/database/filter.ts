@@ -192,6 +192,8 @@ export function isGroup(node: FilterNode): node is FilterGroup {
 export type FilterContext = {
   readonly me: string | null
   readonly today: string
+  /** 보는 사람의 주 시작(LR-1 — "이번 주" 필터) — 없으면 월요일(지금까지의 규칙). */
+  readonly weekStart?: 'monday' | 'sunday'
   /** 검증의 만료를 가르는 "지금"(VF-2b) — 없으면 컴파일할 때의 시각. 테스트가 고정한다. */
   readonly now?: Date
   /**
@@ -863,7 +865,7 @@ export function compileFilter(
     const time = isAutoMetaTimeType(rawType)
     const raw = !time && isMeNode(node.value) ? (context.me ?? NOBODY) : node.value
     const valueParam = spec.relative
-      ? relativeBounds(node.operator as RelativeDateOperator, context.today, params)
+      ? relativeBounds(node.operator as RelativeDateOperator, context.today, params, context.weekStart)
       : spec.arity === 1
         ? params.bind(bindValue(rawType, raw))
         : ''
@@ -877,7 +879,7 @@ export function compileFilter(
   const raw = rawType === 'people' && isMeNode(node.value) ? (context.me ?? NOBODY) : node.value
   const value = spec.arity === 1 ? bindValue(rawType, raw) : undefined
   const valueParam = spec.relative
-    ? relativeBounds(node.operator as RelativeDateOperator, context.today, params)
+    ? relativeBounds(node.operator as RelativeDateOperator, context.today, params, context.weekStart)
     : spec.arity === 1
       ? params.bind(spec.like ? escapeLike(String(value)) : value)
       : ''
@@ -891,8 +893,8 @@ export function compileFilter(
 }
 
 /** 상대 날짜의 범위를 묶는다 — 하루의 시작끼리 비교하므로 양 끝 날짜를 그대로(`::timestamptz` 는 그날 0시). */
-function relativeBounds(operator: RelativeDateOperator, today: string, params: ParamBag): string {
-  const { from, to } = relativeRange(operator, today)
+function relativeBounds(operator: RelativeDateOperator, today: string, params: ParamBag, weekStart?: 'monday' | 'sunday'): string {
+  const { from, to } = relativeRange(operator, today, weekStart)
   return `date_trunc('day', ${params.bind(from)}::timestamptz) AND date_trunc('day', ${params.bind(to)}::timestamptz)`
 }
 

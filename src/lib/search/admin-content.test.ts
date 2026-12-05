@@ -64,7 +64,8 @@ test('② 필터 — 비면 거르지 않는다 · 다듬는다 · 틀린 값은
     statuses: ['trashed'],
   })
   assert.ok(f !== null)
-  assert.equal(f.createdFrom, '2026-01-01T00:00:00.000Z')
+  assert.equal(f.createdFrom, '2026-01-01', '날은 날로 둔다 — 시간대는 질의가 정한다(LR-1)')
+  assert.equal(f.createdTo, '2026-12-31T00:00:00.000Z', '시각은 UTC ISO 로')
   assert.equal(f.createdBy, USER)
   assert.deepEqual(f.audiences, ['public', 'private'])
   assert.deepEqual(f.statuses, ['trashed'])

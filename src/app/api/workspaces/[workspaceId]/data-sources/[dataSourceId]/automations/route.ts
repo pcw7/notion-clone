@@ -41,7 +41,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     name: body.name,
     triggers: body.triggers,
     actions: body.actions,
-    timeZone: await readViewerTimeZone(),
+    timeZone: await readViewerTimeZone(session.ctx),
   })
   if (!made.ok) return failure(made)
   return Response.json({ ok: true, automation: made.value }, { status: 201 })

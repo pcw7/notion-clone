@@ -35,6 +35,7 @@ import { plainTitleOf } from '../block/page.ts'
 import { decodeCursor, encodeCursor } from '../contracts/pagination.ts'
 import { withTransaction, type Tx } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
+import { readTimeZoneSettingFor } from '../settings/locale-read.ts'
 import { parseQuery } from './query.ts'
 import { detectScript, minQueryLength } from './script.ts'
 import { normalizeQuery } from './search.ts'
@@ -46,6 +47,7 @@ import {
   NO_ADMIN_CONTENT_FILTERS,
   adminContentCsv,
   audienceOf,
+  isDayOnly,
   normalizeAdminContentFilters,
   type AdminAudience,
   type AdminContentFilters,
@@ -102,6 +104,27 @@ export type AdminContentSearchInput = {
   readonly query?: unknown
   readonly filters?: unknown
   readonly cursor?: unknown
+  /**
+   * 보는 사람의 시간대(IANA · 라우트가 `readViewerTimeZone` 으로 준다) — 필터의 **날**(`YYYY-MM-DD`)이 이 시간대의 하루가 된다(LR-1). 안 주면 소유자의
+   * `account.time_zone` 설정 · 그것도 `auto` 면 UTC. DB 가 모르는 이름이어도 UTC.
+   */
+  readonly timeZone?: unknown
+}
+
+/**
+ * 날의 경계를 잡을 시간대 — 주어진 것 > 소유자의 설정 > UTC 중 DB(`pg_timezone_names`)가 아는 첫 이름. 필터에 **날**(`YYYY-MM-DD`)이 없으면 시간대가
+ * 쓰이지 않으므로 묻지 않는다(`pg_timezone_names` 는 시간대 파일을 훑는 느린 뷰다).
+ */
+async function zoneFor(tx: Tx, grant: AdminContentGrant, given: unknown, filters: { readonly createdFrom: string | null; readonly createdTo: string | null }): Promise<string> {
+  const usesDay = (filters.createdFrom !== null && isDayOnly(filters.createdFrom)) || (filters.createdTo !== null && isDayOnly(filters.createdTo))
+  if (!usesDay) return 'UTC'
+  const candidates = [given, await readTimeZoneSettingFor(tx, grant.ownerUserId)]
+  for (const name of candidates) {
+    if (typeof name !== 'string' || name.length === 0 || name.length > 64) continue
+    const known = await tx.queryMaybe<{ name: string }>(`SELECT name FROM pg_timezone_names WHERE name = $1`, [name])
+    if (known !== null) return known.name
+  }
+  return 'UTC'
 }
 
 export type AdminContentSearchFailure = 'query_too_short' | 'invalid_filter'
@@ -237,6 +260,7 @@ async function queryItems(
   norm: Normalized,
   cursor: { readonly sortKey: string; readonly id: string } | null,
   limit: number,
+  zone: string = 'UTC',
 ): Promise<AdminContentPage> {
   const params: unknown[] = [grant.workspaceId]
   const p = (value: unknown): string => {
@@ -247,8 +271,21 @@ async function queryItems(
   const { match, titleHit, bodyHit } = matchOf(norm.query, p)
   const policy = p(await loadPolicyAllows(tx, grant.workspaceId))
   const conditions: string[] = []
-  if (filters.createdFrom !== null) conditions.push(`b.created_at >= ${p(filters.createdFrom)}::timestamptz`)
-  if (filters.createdTo !== null) conditions.push(`b.created_at <= ${p(filters.createdTo)}::timestamptz`)
+  // 만든 때 — 시각(ISO)은 그대로, 날(`YYYY-MM-DD`)은 보는 사람의 시간대로 그날의 처음 · 끝(`workspace-content.ts` 와 같은 `AT TIME ZONE` 꼴 — LR-1)
+  if (filters.createdFrom !== null) {
+    conditions.push(
+      isDayOnly(filters.createdFrom)
+        ? `b.created_at >= (${p(filters.createdFrom)}::date::timestamp AT TIME ZONE ${p(zone)})`
+        : `b.created_at >= ${p(filters.createdFrom)}::timestamptz`,
+    )
+  }
+  if (filters.createdTo !== null) {
+    conditions.push(
+      isDayOnly(filters.createdTo)
+        ? `b.created_at < ((${p(filters.createdTo)}::date + 1)::timestamp AT TIME ZONE ${p(zone)})`
+        : `b.created_at <= ${p(filters.createdTo)}::timestamptz`,
+    )
+  }
   if (filters.createdBy !== null) conditions.push(`b.created_by = ${p(filters.createdBy)}::uuid`)
   if (filters.statuses.length > 0) conditions.push(`b.lifecycle::text = ANY(${p([...filters.statuses])}::text[])`)
   // 마지막 거름 — 공개 범위는 모은 뒤에야 알고 · 커서는 정렬 키 뒤다
@@ -385,7 +422,7 @@ export async function searchAdminContent(
   if (typeof norm === 'string') return { ok: false, reason: norm }
   const cursor = input.cursor === undefined || input.cursor === null ? null : decodeCursor(input.cursor)
   const value = await withTransaction(async (tx) => {
-    const result = await queryItems(tx, grant, norm, cursor, ADMIN_CONTENT_PAGE)
+    const result = await queryItems(tx, grant, norm, cursor, ADMIN_CONTENT_PAGE, await zoneFor(tx, grant, input.timeZone, norm.filters))
     await recordAuditIn(tx, {
       type: 'admin.content_searched',
       workspaceId: grant.workspaceId,
@@ -419,7 +456,7 @@ export async function exportAdminContentCsv(
   const norm = normalizeInput(input)
   if (typeof norm === 'string') return { ok: false, reason: norm }
   return withTransaction(async (tx) => {
-    const result = await queryItems(tx, grant, norm, null, ADMIN_CONTENT_CSV_MAX)
+    const result = await queryItems(tx, grant, norm, null, ADMIN_CONTENT_CSV_MAX, await zoneFor(tx, grant, input.timeZone, norm.filters))
     await recordAuditIn(tx, {
       type: 'admin.content_exported',
       workspaceId: grant.workspaceId,

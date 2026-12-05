@@ -26,7 +26,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     actions: body.actions,
     enabled: body.enabled,
     // 트리거를 다시 저장하면 그 사람의 시간대(A-1)
-    timeZone: await readViewerTimeZone(),
+    timeZone: await readViewerTimeZone(session.ctx),
   })
   if (!updated.ok) {
     const { ok: _ok, ...rest } = updated

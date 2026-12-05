@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
+import { readTimeZoneSettingFor } from '../settings/locale-read.ts'
 import { isLocked } from '../permissions/lock.ts'
 import { leadsFor } from './reminder-leads.ts'
 import { isRowFailure, openDataSource } from './row.ts'
@@ -137,9 +138,11 @@ export async function setDateReminder(
     if (typeof cell === 'string') return fail(cell)
     if (cell.start === null) return fail('no_date')
     if (typeof input.leadMinutes !== 'number' || !leadsFor(cell.start).includes(input.leadMinutes)) return fail('invalid_lead')
+    // 시간대를 안 보냈으면 이 사람의 시간대 설정(LR-1 · 정본 [보강 LR-1] ⑤ — 새로 거는 것만 · 저장된 것은 옮기지 않는다). 설정이 `auto` 면 틀린 것이다
+    const wanted = input.timeZone === undefined || input.timeZone === null ? await readTimeZoneSettingFor(tx, ctx.userId) : input.timeZone
     const zone =
-      typeof input.timeZone === 'string' && input.timeZone.length > 0 && input.timeZone.length <= 64
-        ? await tx.queryMaybe<{ name: string }>(`SELECT name FROM pg_timezone_names WHERE name = $1`, [input.timeZone])
+      typeof wanted === 'string' && wanted.length > 0 && wanted.length <= 64
+        ? await tx.queryMaybe<{ name: string }>(`SELECT name FROM pg_timezone_names WHERE name = $1`, [wanted])
         : null
     if (zone === null) return fail('invalid_time_zone')
 

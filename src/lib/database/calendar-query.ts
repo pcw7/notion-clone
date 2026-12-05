@@ -20,6 +20,7 @@ import { daysBetween, isYmd, MAX_CALENDAR_ROWS, MAX_CALENDAR_SPAN_DAYS } from '.
 import { MAX_TIMELINE_ROWS, MAX_TIMELINE_SPAN_DAYS } from './timeline.ts'
 import { compileFilter, ParamBag, propertyIdsIn, type FilterNode } from './filter.ts'
 import { todayOrUtc } from './relative-date.ts'
+import { weekStartForFilter } from '../settings/locale-read.ts'
 import { refreshDerivedValues } from './derived-values.ts'
 import { compileTree, queryRows, readPropertyTypes, toQueriedRow, type QueryPage, type QueriedRow, type RowRow } from './query.ts'
 import { ROW_ORIGIN_COLUMNS } from './row-origin.ts'
@@ -150,7 +151,7 @@ async function queryWindow(ctx: SessionContext, viewId: string, input: WindowInp
     const params = new ParamBag(2)
     // 권한이 필터보다 먼저다(F-03-17) — 달력의 행과 "날짜 없음" 의 수가 같은 WHERE 를 쓴다
     const accessSql = restrictedRowsSql(access, params)
-    const filterSql = compileFilter(filter, types, params, { me: ctx.userId, today: todayOrUtc(input.today) })
+    const filterSql = compileFilter(filter, types, params, { me: ctx.userId, today: todayOrUtc(input.today), weekStart: await weekStartForFilter(tx, ctx.userId, filter) })
     const searchSql = input.search ? compileSearch(input.search, types, params, await readableScopes(tx, ctx)) : null
     // 카드 속성이면 부모만 · 평평한 목록이면 모든 행(K-1 — "날짜 없음" 과 같은 조건)
     const pair = cardParentsOnlyPair(columns, view.value.subItemDisplay)

@@ -24,7 +24,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   if (!isUuid(viewId)) return Response.json({ error: 'not_found' }, { status: 404 })
 
   const search = normalizeSearch(new URL(request.url).searchParams.get('q'))
-  const result = await queryMapPins(session.ctx, viewId, { search, today: await readViewerToday() })
+  const result = await queryMapPins(session.ctx, viewId, { search, today: await readViewerToday(session.ctx) })
   if (!result.ok) return Response.json({ error: result.reason }, { status: STATUS[result.reason] })
   return Response.json({ ok: true, ...result.value })
 }

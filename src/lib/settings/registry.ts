@@ -24,13 +24,14 @@
 
 import type { WorkspaceRole } from '../auth/session-context.ts'
 import type { BooleanEntitlementKey } from '../billing/entitlement.ts'
+import { isTimeZoneSetting } from './time-zone.ts'
 
 /** 지금 쓰는 범위 — `device`(12 의 테마 · 고대비)와 `organization`(조직 기능)은 그것이 생길 때 더한다(정본 ③). */
 export type SettingScope = 'account' | 'workspace'
 
 export type SettingControl =
   /** 한 줄 글자 — 앞뒤 공백을 떼고 연속 공백을 하나로 접은 뒤 1 ~ `maxLength` 자. */
-  | { readonly kind: 'text'; readonly maxLength: number }
+  | { readonly kind: 'text'; readonly maxLength: number; readonly check?: (text: string) => boolean }
   /** 켜고 끄기. */
   | { readonly kind: 'toggle' }
   /** 몇 가지 중 하나 고르기(8h) — 값은 `options` 의 `value` 중 하나. */
@@ -153,6 +154,37 @@ export const SETTINGS = [
     label: '테마',
     description: '모든 워크스페이스에서 같습니다. 어디서든 Ctrl/Cmd + Shift + L 로 밝게와 어둡게를 바꿀 수 있습니다.',
     control: { kind: 'choice', options: THEMES.map((value) => ({ value, label: THEME_LABEL[value] })) },
+    viewers: 'everyone',
+    editors: 'everyone',
+  },
+  {
+    // 언어와 지역(LR-1 · 정본 [보강 LR-1]) — `auto` 는 지금처럼 기기(쿠키)의 시간대. 이름이면 계정 설정이 기기보다 이긴다. 판정은 `time-zone-cookie.ts` 의 `resolveViewerTimeZone`
+    key: 'account.time_zone',
+    scope: 'account',
+    section: 'account.preferences',
+    label: '시간대',
+    description:
+      '"오늘" · 상대 날짜 필터 · 새로 거는 리마인더와 예약의 시각이 이 시간대를 따릅니다. auto 면 지금 쓰는 기기의 시간대를 따르고, ' +
+      'Asia/Seoul 같은 이름을 적으면 어느 기기에서든 그 시간대입니다.',
+    control: { kind: 'text', maxLength: 64, check: isTimeZoneSetting },
+    viewers: 'everyone',
+    editors: 'everyone',
+  },
+  {
+    // 언어와 지역(LR-1) — 뷰가 명시적으로 고른 주 시작이 이 설정보다 이긴다(`week-start.ts`)
+    key: 'account.week_start',
+    scope: 'account',
+    section: 'account.preferences',
+    label: '한 주의 시작',
+    description: '날짜 그룹 · 캘린더 · "이번 주" 필터가 한 주를 시작하는 요일입니다. 자동이면 각 화면의 기본값을 따릅니다. 뷰에서 따로 고른 값이 있으면 그것이 먼저입니다.',
+    control: {
+      kind: 'choice',
+      options: [
+        { value: 'auto', label: '자동' },
+        { value: 'sunday', label: '일요일' },
+        { value: 'monday', label: '월요일' },
+      ],
+    },
     viewers: 'everyone',
     editors: 'everyone',
   },
@@ -371,7 +403,8 @@ export function normalizeSettingValue(definition: SettingDefinition, raw: unknow
   if (typeof raw !== 'string') return null
   if (control.kind === 'choice') return control.options.some((option) => option.value === raw) ? raw : null
   const text = raw.trim().replace(/\s+/g, ' ')
-  return text.length === 0 || text.length > control.maxLength ? null : text
+  if (text.length === 0 || text.length > control.maxLength) return null
+  return control.check !== undefined && !control.check(text) ? null : text
 }
 
 /**

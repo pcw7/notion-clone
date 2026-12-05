@@ -23,7 +23,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   if (!isUuid(viewId)) return Response.json({ error: 'not_found' }, { status: 404 })
 
   const search = normalizeSearch(new URL(request.url).searchParams.get('q'))
-  const page = await queryGroupSummary(session.ctx, viewId, { search, today: await readViewerToday() })
+  const page = await queryGroupSummary(session.ctx, viewId, { search, today: await readViewerToday(session.ctx) })
   if (!page.ok) return failureResponse(groupFailureStatus(page.reason), page)
   return Response.json({ ok: true, ...page.value })
 }

@@ -18,6 +18,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import { clearDateReminder, reminderJson, setDateReminder, type ReminderFailure } from '@/lib/database/reminder'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/rows/[rowId]/reminders/[propertyId]'>
@@ -44,7 +45,8 @@ export async function PUT(request: Request, ctx: Ctx): Promise<Response> {
 
   const set = await setDateReminder(session.ctx, rowId, decodeURIComponent(propertyId), {
     leadMinutes: body.leadMinutes,
-    timeZone: body.timeZone,
+    // 안 보냈으면 이 사람의 시간대(LR-1 — 설정 > 기기 쿠키 > UTC). 보낸 값은 그대로 검사한다
+    timeZone: body.timeZone ?? (await readViewerTimeZone(session.ctx)),
   })
   if (!set.ok) return Response.json({ error: set.reason }, { status: STATUS[set.reason] })
   return Response.json({ ok: true, reminder: reminderJson(set.value) })

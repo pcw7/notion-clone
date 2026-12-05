@@ -44,6 +44,8 @@ import {
   type SettingValue,
   type SettingValueOf,
 } from './registry.ts'
+import { TIME_ZONE_AUTO, isTimeZoneSetting } from './time-zone.ts'
+import { DEFAULT_WEEK_START_SETTING, isWeekStartSetting, type WeekStartSetting } from './week-start.ts'
 
 /** 사람 전용 표지(레지스트리의 `humanOnly`)가 붙은 설정인가. */
 const isHumanOnly = (definition: SettingDefinition): boolean => definition.humanOnly === true
@@ -148,6 +150,9 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
     },
   },
   'account.theme': storedAccountSetting('account.theme', DEFAULT_THEME, isTheme),
+  // 언어와 지역(LR-1) — 기본은 `auto`(기기의 쿠키 · 각 화면의 기본 주 시작). 읽은 값이 맞지 않으면 `auto`
+  'account.time_zone': storedAccountSetting('account.time_zone', TIME_ZONE_AUTO, isTimeZoneSetting),
+  'account.week_start': storedAccountSetting('account.week_start', DEFAULT_WEEK_START_SETTING, isWeekStartSetting),
   // 프라이버시(AC-5) — 조회 기록은 0002 의 `analytics_opt_out`(17 F-17-03 의 계정 층)을 뒤집어 · 발견 가능성은 전용 칸(0160). 둘 다 사람 전용
   // 칸이다(`tg_human_only_actor` — 토큰 행위자는 DB 가 거부한다)
   'account.show_view_history': {
@@ -225,6 +230,16 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
 
 /** 키로 고른 자리 — 값의 모양은 레지스트리가 이미 맞췄다(`normalizeSettingValue`). */
 const storeOf = (key: SettingKey): Store<SettingValue> => STORES[key] as Store<SettingValue>
+
+/** 보는 사람의 지역 설정 — 시간대 · 주 시작(LR-1). 읽기만(권한은 `SessionContext` 가 이미 증명). 한 번의 읽기 트랜잭션. */
+export type ViewerLocalePreferences = { readonly timeZone: string; readonly weekStart: WeekStartSetting }
+
+export async function readViewerLocalePreferences(ctx: SessionContext): Promise<ViewerLocalePreferences> {
+  return withReadTransaction(async (tx) => ({
+    timeZone: await STORES['account.time_zone'].read(tx, ctx),
+    weekStart: await STORES['account.week_start'].read(tx, ctx),
+  }))
+}
 
 /** 설정 화면의 한 항목. */
 export type SettingItem = {

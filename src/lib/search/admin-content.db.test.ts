@@ -27,6 +27,7 @@ import type { EditorDoc } from '../editor/document.ts'
 import type { BlockId } from '../ids.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { publishPage } from '../publish/public-link.ts'
+import { updateSetting } from '../settings/settings.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { inviteGuestToPage } from '../workspace/guest.ts'
 import { addTeamspaceMember, createTeamspace } from '../workspace/teamspace.ts'
@@ -422,6 +423,42 @@ describe('⑦ 쪽 · 필터', () => {
     await query(`UPDATE block SET created_at = '2026-03-15T00:00:00Z' WHERE id = $1`, [a])
     assert.deepEqual(idsOf(await find(grant, { query: '필터', filters: { createdFrom: '2026-03-01', createdTo: '2026-03-31' } })), [a])
     assert.ok(ws.length > 0)
+  })
+
+  test('★ 날짜(YYYY-MM-DD)는 보는 사람의 시간대로 그날의 처음 · 끝 — 시각(ISO)은 그대로 (LR-1)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await office()
+    const a = await pageBy(member, `경계 가 ${RUN}`, { privateTop: true })
+    const b = await pageBy(member, `경계 나 ${RUN}`, { privateTop: true })
+    const c = await pageBy(member, `경계 다 ${RUN}`, { privateTop: true })
+    // 서울 3월 15일 하루 = 3/14 15:00Z ~ 3/15 14:59:59Z — 처음 직전(a) · 처음(b) · 끝(c)
+    await query(`UPDATE block SET created_at = '2026-03-14T14:59:59Z' WHERE id = $1`, [a])
+    await query(`UPDATE block SET created_at = '2026-03-14T15:00:00Z' WHERE id = $1`, [b])
+    await query(`UPDATE block SET created_at = '2026-03-15T14:59:59Z' WHERE id = $1`, [c])
+    const grant = await grantOf(owner)
+    const day = { createdFrom: '2026-03-15', createdTo: '2026-03-15' }
+    const ids = async (filters: Record<string, unknown>, timeZone?: string) =>
+      idsOf(await find(grant, { query: '경계', filters, ...(timeZone === undefined ? {} : { timeZone }) })).sort()
+    assert.deepEqual(await ids(day, 'Asia/Seoul'), [b, c].sort(), '서울의 3월 15일 — 처음 직전(a)은 빠지고 처음(b)과 끝(c)은 든다')
+    assert.deepEqual(await ids(day, 'UTC'), [c], 'UTC 의 3월 15일에는 c 뿐')
+    assert.deepEqual(await ids({ createdFrom: '2026-03-14T15:00:00Z', createdTo: '2026-03-15T14:59:59Z' }, 'Pacific/Kiritimati'), [b, c].sort(), '시각(ISO)은 시간대와 상관없다')
+  })
+
+  test('★ 시간대를 안 주면 소유자의 설정 · auto 면 UTC — 틀린 이름도 UTC', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await office()
+    const p = await pageBy(member, `설정 경계 ${RUN}`, { privateTop: true })
+    await query(`UPDATE block SET created_at = '2026-03-14T20:00:00Z' WHERE id = $1`, [p]) // 서울 3/15 05:00 · UTC 3/14 · 뉴욕 3/14 16:00
+    const grant = await grantOf(owner)
+    const onTheFifteenth = async (timeZone?: string) =>
+      idsOf(await find(grant, { query: '설정 경계', filters: { createdFrom: '2026-03-15', createdTo: '2026-03-15' }, ...(timeZone === undefined ? {} : { timeZone }) }))
+    assert.deepEqual(await onTheFifteenth(), [], '설정 auto · 시간대 없음 → UTC — 3월 14일의 것')
+    assert.deepEqual(await onTheFifteenth('Nowhere/Fake'), [], '틀린 이름은 UTC')
+    assert.deepEqual(await onTheFifteenth('Asia/Seoul'), [p])
+    assert.deepEqual(await onTheFifteenth('America/New_York'), [], '뉴욕에서는 14일')
+    assert.equal((await updateSetting(owner.ctx, 'account.time_zone', 'Asia/Seoul')).ok, true)
+    assert.deepEqual(await onTheFifteenth(), [p], '소유자의 설정(서울)이 기본')
+    assert.deepEqual(await onTheFifteenth('America/New_York'), [], '준 시간대가 설정보다 먼저')
   })
 })
 

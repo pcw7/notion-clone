@@ -18,6 +18,7 @@ import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { deleteTemplateRepeat, getTemplateRepeat, setTemplateRepeat, type TemplateRepeatView } from '@/lib/database/template-repeat'
 import { failureResponse, templateFailureStatus } from '@/lib/database/http'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/templates/[templateId]/repeat'>
 
@@ -58,7 +59,12 @@ export async function PUT(request: Request, ctx: Ctx): Promise<Response> {
   const parsed = await readJsonBody(request)
   if (!parsed.ok) return parsed.response
 
-  const set = await setTemplateRepeat(session.ctx, templateId, parsed.body)
+  // 시간대를 안 보냈으면 이 사람의 시간대(LR-1 — 설정 > 기기 쿠키 > UTC). 보낸 값은 그대로 검사한다
+  const body =
+    typeof parsed.body === 'object' && parsed.body !== null && !Array.isArray(parsed.body) && (parsed.body as { timeZone?: unknown }).timeZone === undefined
+      ? { ...parsed.body, timeZone: await readViewerTimeZone(session.ctx) }
+      : parsed.body
+  const set = await setTemplateRepeat(session.ctx, templateId, body)
   if (!set.ok) return failureResponse(templateFailureStatus(set.reason), set)
   return Response.json({ repeat: repeatJson(set.value) })
 }

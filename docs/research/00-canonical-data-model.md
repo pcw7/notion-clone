@@ -9716,6 +9716,37 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑩ **화면** — 표의 줄마다 `•••` 메뉴: 공유 보기(항목마다 회수) · 게시 취소(공개일 때만) · 영구 삭제(휴지통일 때만). 모두 앱 안의 확인 창(대상 이름 · 되돌릴 수 없다는 말) — 취소하면 아무 일도 없다.
 > **남은 일**: 공유 보기(읽기)는 감사를 쌓지 않는다(새 이벤트가 필요해 마이그레이션이 따른다 — 필요하면 별도 조각) · 행 규칙 부여(`page_access_rule`)는 공유 보기에도 없다(CS-1 의 같은 제외).
 
+**[보강 LR-1] 언어와 지역 — 사용자 시간대 · 주 시작 요일, 서버** ⟨75번 트랙 첫 조각 · 12 F-12-14 축소 · 2026-12-06 · 마이그레이션 없음⟩
+
+> ① **언어는 한국어 고정 · RTL 없음 — 축소.** 화면 문자열이 한국어로 박혀 있어 22개 언어 · RTL 은 범위 밖이다. 설정의 "언어" 항목은 화면에 "한국어" 로만 보인다(LR-2 · 값 칸은 없다).
+> 사용자 콘텐츠는 번역하지 않는다(명세 그대로).
+> ② **계정 설정 두 키**(`setting_value` · scope `account` · 값 jsonb 스칼라 — `0045` 의 표 그대로라 마이그레이션이 없다 · 절 `account.preferences` · 누구나 보고 고친다 · 사람 로그인 세션만 쓴다 — 위임 ·
+> 개인 토큰은 `forbidden`): `account.time_zone` = `'auto'`(기본 — 지금처럼 **기기의 쿠키 `nc_tz`**) 또는 IANA 이름(서버가 `Intl` 로 검증 — 모르면 `invalid_value`) · `account.week_start` =
+> `'auto'`(기본) · `'sunday'` · `'monday'`. 읽은 값이 지금의 모양에 맞지 않으면(선택지가 줄었다 · 깨졌다) `auto` 로 읽는다(행은 그대로 둔다 — 테마와 같은 규칙). 레지스트리의 `text` 컨트롤이
+> 값 검사(`check`)를 받는다.
+> ③ **시간대 해석은 한 곳** — **계정 설정(이름) > 기기 쿠키 > UTC**. 순수 규칙은 `settings/time-zone.ts` 의 `resolveTimeZone`, 설정을 읽어 쿠키와 잇는 것은 `settings/viewer-locale.ts`
+> (`resolveViewerTimeZoneWith(ctx, cookie)` — 쿠키를 인자로 받아 DB 시험이 요청 없이 순서를 본다), 쿠키를 읽는 얇은 겹이 `time-zone-cookie.ts` 의 `resolveViewerTimeZone(ctx?)` ·
+> `readViewerToday(ctx?)`(`readViewerTimeZone` 은 이전 이름)다. 요청마다 한 번 읽는다(React `cache` — 같은 `ctx`). **세션이 없는 길(공개 화면 등)은 `ctx` 를 주지 않아** 지금처럼 쿠키뿐이다.
+> 서버가 오늘을 셈하는 모든 길(뷰 rows · groups · calendar · timeline · chart · map · export · 행 · delta · offline · workspace export · db 페이지 · 자동화 저장 · edit-info · 설정 화면)이 `session.ctx` 를 넘긴다.
+> ④ **주 시작의 우선순위** — **뷰가 명시적으로 고른 값 > 사용자 설정(`sunday`/`monday`) > 그 자리의 지금 기본값**(캘린더 일요일 · 그룹 월요일 · "이번 주" 월요일 · 타임라인 일요일). 설정이 `auto` 면
+> 기본값 그대로다. 순수 함수는 `settings/week-start.ts` 의 `resolveWeekStart(explicit, setting, fallback)`. 적용 자리: **(a) 상대 날짜 필터의 "이번 주"**(`relativeRange(op, today, weekStart)` ·
+> `FilterContext.weekStart` — 필터에는 뷰의 값이 없으므로 설정 > 월요일 · "이번 주" 규칙이 있을 때만 설정을 읽는다 `usesThisWeek`; 지난 · 다음 1주는 주 시작과 상관없는 7일이다) · **(b) 날짜 그룹의 주 버킷**
+> (`readDataBucket(…, defaultWeekStart)`) · **(c) 캘린더의 `week_start`**(`readCalendarLayout(…, defaultWeekStart)` — `readView` 가 캘린더일 때 보는 사람의 설정을 읽는다 · **읽기는 저장값을 바꾸지 않는다** —
+> 쓰기 길은 기본값 없이 읽어 병합하므로 설정의 값이 뷰에 새지 않는다). **타임라인의 눈금은 클라이언트 몫이라 LR-2**(`timeline-geometry.ts` 의 일요일 고정).
+> ⑤ **뷰가 "명시적으로" 골랐는지는 지금 구분할 수 없는 경우가 있다**(한계 — 바꾸지 않았다): 캘린더는 **월요일일 때만** 저장하고(없음 = 일요일), 그룹은 **일요일일 때만** 저장한다(없음 = 월요일 · `normalizeGroupBy`).
+> 그래서 *캘린더에서 사용자가 일부러 고른 일요일* 과 *그룹에서 일부러 고른 월요일* 은 "고른 적 없음" 과 같아 설정을 따른다. **구분하는 최소의 방법(제안만)**: 두 값 모두 선택한 값을 그대로 저장한다 —
+> 캘린더 `week_start: 'sunday'` · 그룹 `week_start: 'monday'` 도 싣는다(읽기는 이미 두 값 다 받는다 · 기존 뷰는 "고른 적 없음" 으로 남는다 · 저장 키가 늘 뿐 마이그레이션 없다). LR-2 에서 설정 화면과 함께 정한다.
+> ⑥ **새로 거는 시각의 기본 시간대** — 리마인더(`setDateReminder` — `timeZone` 을 안 보내면 그 사람의 `account.time_zone`, `auto` 면 `invalid_time_zone`) · 템플릿 반복(`setTemplateRepeat` — 본문에 `timeZone` 이
+> 없으면 같은 규칙) · 자동화 예약(라우트가 `resolveViewerTimeZone` 으로 채운다). 라우트는 설정이 `auto` 여도 기기 쿠키로 채워 주므로(`설정 > 쿠키 > UTC`) 브라우저는 시간대를 안 보내도 된다. **보낸 값은 그대로
+> 검사한다**(틀리면 설정으로 덮지 않고 거부). **이미 저장된 것은 옮기지 않는다**(`reminder.timezone` · `template_repeat.time_zone` · 자동화).
+> ⑦ **관리자 콘텐츠 검색의 날짜 필터**(CS-1 의 `createdFrom` · `createdTo`) — 값이 **시각(ISO)** 이면 그대로, **날(`YYYY-MM-DD`)** 이면 보는 사람의 시간대로 그날의 처음(`>= d::date AT TIME ZONE tz`) · 끝
+> (`< (d+1)::date AT TIME ZONE tz` — 양끝 포함)이다(`analytics/workspace-content.ts` 와 같은 꼴). 전에는 날짜 문자열이 UTC 자정으로 읽혀 `createdTo` 가 그날을 포함하지 못했다. 시간대는 입력의
+> `timeZone`(라우트가 `readViewerTimeZone` 으로 준다) > 소유자의 `account.time_zone` > UTC 중 `pg_timezone_names` 가 아는 첫 이름이다. 필터가 날과 시각이 섞이면 거꾸로 된 기간 검사는 건너뛴다.
+> **CS-2 화면은 이미 시각을 보낸다**(`dayBoundary` — **브라우저의** 시간대 자정) — 서버는 둘 다 받으므로 깨지지 않지만 계정 설정이 이름이어도 이 화면은 기기의 시간대로 가른다. LR-2 에서 화면이 날짜
+> 문자열을 그대로 보내게 바꿔 하나로 맞춘다.
+> **LR-2 에 넘기는 것**: 설정 화면의 시간대 · 주 시작 · 언어("한국어") 항목 · 브라우저의 `browserTimeZone()` 대체(자동 모드에서만 쿠키를 쓴다 · 이름이면 쿠키를 쓰지 않는다) · 타임라인 눈금의 주 시작 ·
+> 캘린더 · 그룹 도구막대가 "뷰에서 따로 고른 값" 과 "설정을 따름" 을 가르는 표시 · ⑤ 의 명시 저장.
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**

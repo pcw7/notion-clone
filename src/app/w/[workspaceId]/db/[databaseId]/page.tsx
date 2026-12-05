@@ -276,7 +276,7 @@ export default async function DatabasePage({
     q: firstOf(q),
     m: firstOf(m),
   })
-  const viewerToday = await readViewerToday()
+  const viewerToday = await readViewerToday(ctx)
   const { name, icon } = database.value
   const sources = database.value.dataSources
   const multiSource = sources.length > 1
@@ -502,7 +502,7 @@ async function renderView({
   // 갤러리는 부모만(2f-1 · 행 라우트와 같은 규칙) — 펴지 않는다.
   const parentsOnly = showsParentsOnly(view.value.type) ? cardParentsOnlyPair(view.value.columns, view.value.subItemDisplay) : null
   // 보는 사람의 오늘(시간대 쿠키 · `time-zone-cookie.tsx` 가 쓴다) — 상대 날짜 그룹(B-3)과 상대 날짜 필터(R-1)가 같은 날을 쓴다
-  const viewerToday = await readViewerToday()
+  const viewerToday = await readViewerToday(ctx)
   const [tablePage, catalog, board, chartPage, mapPage] = await Promise.all([
     isBoard || isCalendar || isForm || isChart || isTimeline || isMap || isDashboard
       ? null

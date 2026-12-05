@@ -8,6 +8,7 @@
  */
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import { ADMIN_CONTENT_CSV_FILENAME } from '@/lib/search/admin-content-model'
 import { exportAdminContentCsv, openAdminContentGrant, type AdminContentGateFailure, type AdminContentSearchFailure } from '@/lib/search/admin-content'
 
@@ -37,7 +38,7 @@ export async function POST(request: Request, ctx: RouteContext<'/api/workspaces/
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return Response.json({ error: 'invalid_body' }, { status: 400, headers: NO_STORE })
   const input = body as Record<string, unknown>
 
-  const result = await exportAdminContentCsv(grant.value, { query: input.query, filters: input.filters })
+  const result = await exportAdminContentCsv(grant.value, { query: input.query, filters: input.filters, timeZone: await readViewerTimeZone(session.ctx) })
   if (!result.ok) return Response.json({ error: result.reason }, { status: STATUS[result.reason], headers: NO_STORE })
   return new Response(result.csv, {
     headers: {

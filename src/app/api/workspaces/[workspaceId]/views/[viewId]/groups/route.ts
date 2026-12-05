@@ -45,7 +45,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const group = params.get('group')
   const search = normalizeSearch(params.get('q'))
   // 상대 날짜 그룹(B-3)의 오늘 — 보는 사람의 시간대(쿠키)
-  const today = await readViewerToday()
+  const today = await readViewerToday(session.ctx)
 
   if (params.get('calculations') === '1') {
     const calculated = await queryGroupCalculations(session.ctx, viewId, { search, today })
@@ -138,7 +138,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     ...(typeof body.subGroupKey === 'string' ? { subGroupKey: body.subGroupKey } : {}),
     ...(typeof body.fromGroupKey === 'string' ? { fromGroupKey: body.fromGroupKey } : {}),
     // 상대 날짜 그룹(B-3)의 오늘 — 보는 사람의 시간대(쿠키)
-    today: await readViewerToday(),
+    today: await readViewerToday(session.ctx),
   })
   if (!moved.ok) return failureResponse(groupFailureStatus(moved.reason), moved)
   return Response.json({

@@ -22,7 +22,7 @@ export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
 
-  const read = await readOfflineDatabase(session.ctx, databaseId, { today: await readViewerToday() })
+  const read = await readOfflineDatabase(session.ctx, databaseId, { today: await readViewerToday(session.ctx) })
   if (!read.ok) {
     return Response.json({ error: read.reason }, { status: read.reason === 'policy_disabled' ? 403 : 404, headers: PRIVATE })
   }

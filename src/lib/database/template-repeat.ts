@@ -38,6 +38,8 @@
 
 import { isLoginSession, type SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
+import { readTimeZoneSettingFor } from '../settings/locale-read.ts'
+import { isKnownTimeZone } from '../settings/time-zone.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { isUuid } from '../ids.ts'
@@ -195,6 +197,12 @@ export async function getTemplateRepeat(
   })
 }
 
+async function withDefaultTimeZone(tx: Tx, ctx: SessionContext, raw: unknown): Promise<unknown> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || (raw as { timeZone?: unknown }).timeZone !== undefined) return raw
+  const setting = await readTimeZoneSettingFor(tx, ctx.userId)
+  return isKnownTimeZone(setting) ? { ...raw, timeZone: setting } : raw
+}
+
 /**
  * 반복을 정한다(있으면 바꾼다). 받은 규칙은 엄격히 본다(`parseRepeatRule` — 틀리면 invalid_value). 다음 회차는 **지금 뒤의** 첫 회차다 —
  * 시작일이 지났어도 지난 회차를 만들지 않는다. 정한 사람이 이 사람으로 바뀌고 멈춘 까닭이 지워진다. 마지막 회차(`last_run_at`)는 남는다 —
@@ -213,7 +221,8 @@ export async function setTemplateRepeat(
     const opened = await openTemplate(tx, ctx, templateId, 'edit_structure')
     if (isFailure(opened)) return opened
     if (!can(await effectiveCaps(tx, ctx, opened.containerId), 'create_child')) return fail('forbidden')
-    const rule = parseRepeatRule(raw)
+    // 시간대를 안 보냈으면 이 사람의 시간대 설정(LR-1 · 정본 [보강 LR-1] ⑤ — 보낸 값은 그대로) — `auto` 면 규칙이 틀린 것이다
+    const rule = parseRepeatRule(await withDefaultTimeZone(tx, ctx, raw))
     if (rule === null) return fail('invalid_value')
 
     // 상한 — 세기 전에 워크스페이스마다 줄을 세운다(RP-3). 잠그지 않으면 199개에서 둘이 함께 세고 함께 넣어 201개가 된다(커밋 전의 줄은
