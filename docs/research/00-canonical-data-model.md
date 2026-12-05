@@ -9828,6 +9828,32 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > 대화 상자(`role="dialog"` · Esc · 바깥 눌러 닫기)다 — Radix Dialog 의존성은 이 앱에 없다.
 > ⑥ **이 조각이 하지 않은 것** — 기존 데이터베이스에 "추가만" · 예시 페이지 참조 · 견본 행 · 프로퍼티 타입 바꾸기(미리보기는 이름 · 지우기만 고친다) · 뷰 이름 고치기 · 아이콘 고치기.
 
+**[보강 BA-3] AI 로 기존 데이터베이스에 속성 · 뷰 더하기(추가만) — 서버** ⟨76번 트랙 셋째 조각 · 10 F-10-15 · 마이그레이션 0186⟩
+
+> BA-1 의 `ai_build_run` · 기능 `build` 를 그대로 쓰고 "있는 데이터베이스 하나에 더하기" 를 연다. 화면은 BA-4 다. 판결 8 개(오케스트레이터 · 2026-12-06).
+> ① **범위 — 추가만** — 기존 데이터베이스 하나에 프로퍼티 · 뷰를 더한다. **있는 프로퍼티 · 뷰 · 옵션 · 이름은 절대 고치거나 지우지 않는다**(같은 이름을 다른 타입으로 내도 있는 것은 그대로 · 이름을 바꿔 붙이지도
+>    않는다). 예시 페이지 참조 · 견본 행 · 페이지 구조 만들기는 **축소**한다(76번 트랙은 BA-4 화면 뒤 닫는다).
+> ② **게이트가 먼저** — `proposeExtend` 는 사람 판정(`canCallAi`) 뒤 **그 데이터베이스의 `edit_structure`**(`openDatabase` — 기존 데이터베이스 게이트 그대로 · 잠기면 막는다)를 **예약보다 먼저** 본다. 못 하면
+>    `forbidden`(잠김 포함) · 안 보이면 `not_found`(존재를 알리지 않는다) — **예약도 공급자도 없다**. 통과하면 `reserveAiResponse('build')`(기능을 늘리지 않는다 · 한도가 모자라면 공급자 없이 거부).
+> ③ **LLM 에 주는 것은 구조뿐** — 프로퍼티 이름 · 타입 · select 옵션 이름 · 뷰 이름 · 타입(`<existing>` 블록 · 이름은 100자 · 속성 100 · 옵션 20 · 뷰 30 까지). **행 내용은 주지 않는다.** 시스템 프롬프트 첫 문장
+>    `You extend an existing database`(가짜 공급자가 알아본다 · 만들기의 `You design a database` 와 다르다) — "이미 있는 것은 다시 내지 말고 더할 것만".
+> ④ **`normalizeExtendSpec(raw, existing, { maxTotalProperties })`(순수 · `build-spec.ts`)** — 꼴 `{ properties, views }`(이름 · 아이콘 없음). `normalizeBuildSpec` 과 같되: title 은 뺀다(`title_exists`) · **있는 이름과 같은
+>    프로퍼티(대소문자 무시 · 타입 무관)는 뺀다**(`exists`) · 뷰의 `groupBy` · `dateProperty` 는 **있는 것 + 새것**에서 찾는다(못 찾으면 첫 선택/상태 · 첫 날짜 · 없으면 표로/뺀다) · 새 뷰 이름은 있는 뷰와도 " 2" 로 가른다 ·
+>    새 프로퍼티 20 · 새 뷰 4 · 더한 뒤 총수는 `MAX_PROPERTIES_PER_DATA_SOURCE`(500)를 넘지 않는다(넘치는 것은 `limit`). 뷰가 없어도 표를 채워 넣지 않는다. **멱등.** 더할 것이 하나도 없으면 `nothing_to_add`(422 ·
+>    `dropped` 를 함께 준다 · 예약은 `failed` 로 마감해 셈에서 빠진다 · run 은 남기지 않는다 — `unparseable` 과 같은 규칙). `DroppedReason` 에 `exists` · `title_exists` 를 더했다.
+> ⑤ **마이그레이션 0186** — `ai_build_run` 에 `kind text NOT NULL DEFAULT 'create'`(`ck_ai_build_run_kind` — `create | extend`) · `target_id uuid NULL REFERENCES block(id) ON DELETE CASCADE`(더할 데이터베이스 · 영구 삭제되면
+>    그 제안도 같이 지운다). `ck_ai_build_run_target` — `kind = 'extend'` ⇔ `target_id IS NOT NULL`. `ck_ai_build_run_extend_result` — extend 를 적용하면 `database_id = target_id`(기존 `ck_ai_build_run_database` 는 그대로).
+>    부분 인덱스 `ix_ai_build_run_target`. 모두 `verify-schema` 에 거부 프로브 · CASCADE 프로브.
+> ⑥ **적용 `applyExtend(ctx, { runId, spec? })`** — run 을 `FOR UPDATE`(이 사람 · 이 워크스페이스 · kind extend — 아니면 `invalid_input`) → `discarded` 거부 · `applied` 는 그대로(멱등 · 저장된 구조로 `added`) →
+>    화면이 보낸 구조에 **이름 · 아이콘이 있으면 `invalid_input`**(만들기의 꼴) → `edit_structure` 를 **지금 다시** 보고(`forbidden` · `not_found`) **지금의 구조로 다시 정규화**(제안 뒤 누가 같은 이름을 더했으면 그때 빠진다 ·
+>    다 빠지면 `nothing_to_add`) → 한 트랜잭션에서 `addPropertyIn` · `addSelectOptionIn` · `createViewIn`(이 표의 소스로 · 날짜 속성은 BA-1 과 같은 길 `setViewDateProperty`) → run 을 `applied`(`database_id = target_id` · 적용한 구조를
+>    `spec` 에 덮어 적는다). 하나라도 거부되면 전부 되돌린다. AI 를 다시 부르지 않는다(크레딧 없음). 더하는 표는 그 데이터베이스가 **소유한 첫 소스**다(붙인 남의 표가 아니다). 결과 `{ runId, databaseId, created, added: { properties, views }, dropped }`.
+>    만들기 run 에 더하기 꼴을 보내거나(이름 없는 구조) 더하기 run 을 `applyBuild` 로 · 만들기 run 을 `applyExtend` 로 보내면 `invalid_input`.
+> ⑦ **HTTP** — `POST …/ai/build/extend`(`{ databaseId, prompt }` · 200 `{ ok, run(kind extend · targetId), usage, remaining, quota }` · 403 `forbidden` · 404 `not_found` · 422 `nothing_to_add` + `dropped` · 나머지 실패는 BA-1 과 같다).
+>    적용 · 버리기는 기존 `…/ai/build/{runId}/apply` · `discard` 가 run 의 종류를 보고 가른다(본문 `{ spec? }` 그대로 · 더하기 적용 응답에 `added`).
+> ⑧ **가짜 공급자** — `fakeExtendAnswer`: 기본은 새 프로퍼티 둘(select `우선순위` · date `시작일`) + 그 date 의 캘린더 뷰 + **<existing> 의 있는 속성 이름 하나를 checkbox 로 다시 낸다**(빠지는지 보려고) ·
+>    `[bad]` 는 JSON 아님 · `[nothing]` 은 있는 이름뿐. **BA-4 에 넘긴 것**: 화면(입구 · 미리보기에서 지우기 · `exists` 안내 · `nothing_to_add` 문구) · 문구 모듈에 `not_found` · `nothing_to_add` 를 더하기.
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
