@@ -116,6 +116,27 @@ function storedWorkspaceSetting<V extends SettingValue>(
   }
 }
 
+/**
+ * 알림 설정 한 칸 — `user_notification_pref` 의 불리언 칸(NE-2). 행이 없으면 DDL 기본값을 돌려주려고 `COALESCE` 대신 같은 기본값을 여기 둔다
+ * (`email` 켬 · `always_send_email` 끔 — 0182 의 DEFAULT 와 같아야 한다). 쓰기는 그 칸만 upsert — 행이 없으면 만들고 다른 칸은 DDL 기본값.
+ */
+function notificationPrefStore(column: 'email' | 'always_send_email'): Store<boolean> {
+  const fallback = column === 'email'
+  return {
+    read: async (tx, ctx) => {
+      const row = await tx.queryMaybe<{ v: boolean }>(`SELECT ${column} AS v FROM user_notification_pref WHERE user_id = $1`, [ctx.userId])
+      return row === null ? fallback : row.v
+    },
+    write: async (tx, ctx, value) => {
+      await tx.query(
+        `INSERT INTO user_notification_pref (user_id, ${column}) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET ${column} = EXCLUDED.${column}`,
+        [ctx.userId, value],
+      )
+    },
+  }
+}
+
 const isBoolean = (raw: unknown): raw is boolean => typeof raw === 'boolean'
 
 /** 키마다 값이 사는 자리. 키를 더하면 타입이 여기를 요구한다. */
@@ -143,6 +164,10 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
       await tx.query(`UPDATE "user" SET discoverable_by_email = $2 WHERE id = $1`, [ctx.userId, value])
     },
   },
+  // 알림 메일(NE-2) — 값은 `user_notification_pref`(0182). 행이 없으면 DDL 기본값(email 켬 · always 끔)이고, 쓰기는 upsert 라 다른 칸은 그대로다.
+  // `setting_value` 에 두지 않는다 — 예약 트리거(`schedule_notification_email`)가 이 표를 읽는다
+  'account.notify_email': notificationPrefStore('email'),
+  'account.notify_always_email': notificationPrefStore('always_send_email'),
   'workspace.name': {
     read: async (tx, ctx) =>
       (await tx.queryOne<{ name: string }>(`SELECT name FROM workspace WHERE id = $1`, [ctx.workspaceId])).name,

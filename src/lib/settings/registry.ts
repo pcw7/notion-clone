@@ -71,6 +71,8 @@ export const SETTING_GROUPS = [
     sections: [
       { id: 'account.profile', label: '프로필' },
       { id: 'account.preferences', label: '환경설정' },
+      // 알림(NE-2 · F-11-11) — 알림 메일 · 앱을 보고 있어도 받기. 누구에게나(게스트 포함 — 내 계정의 설정이다).
+      { id: 'account.notifications', label: '알림' },
       { id: 'account.security', label: '보안' },
       // 오프라인(OF-5 · F-12-04) — 이 기기에 내려받은 것 · 자동 내려받기. 누구에게나(패널 하나로 선다 · 이 브라우저의 값이다).
       { id: 'account.offline', label: '오프라인' },
@@ -174,6 +176,28 @@ export const SETTINGS = [
     description:
       '켜면 내 이메일 주소를 아는 사람이 공유 · 초대할 때 내 이름과 사진을 봅니다. 끄면 나와 워크스페이스를 함께 쓰지 않는 사람에게는 ' +
       '아무의 것도 아닌 주소와 똑같이 보이고, 페이지 공유는 내가 메일의 초대를 받아들일 때 들어옵니다. 같은 워크스페이스의 사람은 그대로 봅니다.',
+    control: { kind: 'toggle' },
+    viewers: 'everyone',
+    editors: 'everyone',
+  },
+  {
+    // 알림 메일(NE-2 · F-11-11) — 값은 `user_notification_pref.email`(정본 [보강 NE-1]). 예약 트리거가 읽고, 보내기 직전에도 다시 본다
+    key: 'account.notify_email',
+    scope: 'account',
+    section: 'account.notifications',
+    label: '이메일 알림',
+    description: '읽지 않은 알림이 있으면 5분 뒤 메일로 알려 줍니다. 메일에는 건수만 실립니다.',
+    control: { kind: 'toggle' },
+    viewers: 'everyone',
+    editors: 'everyone',
+  },
+  {
+    // 값은 `user_notification_pref.always_send_email` — 첫째가 꺼져 있으면 메일 자체가 가지 않는다(의존 표현은 없다 · 설명으로만 알린다)
+    key: 'account.notify_always_email',
+    scope: 'account',
+    section: 'account.notifications',
+    label: '앱을 보고 있어도 메일 받기',
+    description: '끄면 앱을 보고 있는 동안에는 메일을 보내지 않습니다. "이메일 알림" 이 꺼져 있으면 이 설정과 상관없이 메일이 가지 않습니다.',
     control: { kind: 'toggle' },
     viewers: 'everyone',
     editors: 'everyone',
