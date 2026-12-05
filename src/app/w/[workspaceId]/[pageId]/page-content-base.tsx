@@ -40,7 +40,7 @@ import { PageTitle } from './page-title'
 import { PageIconControl } from './page-icon-control'
 import { PageCoverAddButton, PageCoverBanner, PageCoverProvider } from './page-cover'
 import { PageIconView } from '../page-icon-view'
-import type { ComponentProps, ComponentType } from 'react'
+import type { ComponentProps, ComponentType, ReactNode } from 'react'
 import type { BodyEditor } from './body-editor'
 import { MovePageControl } from './move-page-control'
 import { SharePanel } from './share-panel'
@@ -73,7 +73,8 @@ import { formulaPlanOf } from '@/lib/database/formula-plan'
 import { rowJson } from '@/lib/database/http'
 import type { feedClock } from '@/lib/database/row-feed'
 // 행 페이지에만 서는 머리 부품은 지연 로드를 거친다(BD-1) — 서버 렌더는 그대로 · 보통 페이지의 첫 JS 에 들지 않는다
-import { RowProperties, RowTitle, VerificationBadge } from './row-page-lazy'
+import { RowProperties, RowTabs, RowTitle, VerificationBadge } from './row-page-lazy'
+import { listLayoutTabs } from '@/lib/database/layout-tab'
 import { toVerificationCell } from '@/lib/database/verification-cell'
 import { SCREEN_TITLES, contentTitle } from '@/lib/nav/screen-title'
 import { DocumentTitle } from '../document-title'
@@ -90,6 +91,11 @@ const UNTITLED = '제목 없음'
 
 /** 페이지 화면 전체 · 데이터베이스 화면의 피크 패널. */
 export type PageFrame = 'page' | 'peek'
+
+/** 행 페이지의 몸을 관련 데이터베이스 탭(LT-2)으로 감싼다 — 보통 페이지 · 목록을 못 읽은 때는(null) 그대로 둔다. */
+function TabsWrap({ rowTabs, children }: { rowTabs: Omit<ComponentProps<typeof RowTabs>, 'children'> | null; children: ReactNode }) {
+  return rowTabs === null ? <>{children}</> : <RowTabs {...rowTabs}>{children}</RowTabs>
+}
 
 /** 볼 수 없거나 없는 페이지 — 페이지면 404, 피크면 패널 안의 한 줄(정본 [보강] 페이지 열기 모드 ②). */
 function missing(frame: PageFrame) {
@@ -234,6 +240,15 @@ export async function PageContentBase({
   const verificationCell =
     rowPage === null || verificationColumn === null ? null : toVerificationCell(rowPage.row.properties[verificationColumn.propertyId], new Date())
   const verificationNames = verificationCell === null ? {} : await loadPeopleNames(ctx, [verificationCell.verified_by])
+
+  // 관련 데이터베이스 탭(LT-2) — 보는 사람 기준의 목록(대상 표를 볼 수 없는 탭은 빠져 있다). 보통 페이지 · 못 읽으면 감싸지 않는다
+  const tabList = rowPage === null ? null : await listLayoutTabs(ctx, rowPage.dataSourceId)
+  const tabsOf = rowPage !== null && tabList?.ok === true ? tabList.value : null
+  const hasRelationProperty = rowPage?.columns.some((c) => c.type === 'relation') ?? false
+  const rowTabs =
+    rowPage !== null && tabsOf !== null
+      ? { workspaceId, dataSourceId: rowPage.dataSourceId, pageId: page.id, initial: tabsOf, hasRelation: hasRelationProperty }
+      : null
 
   // 틀만 다르다 — 페이지는 화면 전체(`main`) · 피크는 데이터베이스 화면의 패널 안(`div`)
   const Frame = frame === 'page' ? 'main' : 'div'
@@ -491,6 +506,8 @@ export async function PageContentBase({
         </div>
       )}
 
+      {/* 관련 데이터베이스 탭(LT-2 · F-16-08) — 속성 묶음 · 백링크 · 본문을 "내용" 탭으로 감싼다. 보이는 탭이 없으면 탭 바 없이 지금 화면 그대로 */}
+      <TabsWrap rowTabs={rowTabs}>
       {/*
         행의 속성 묶음(8f-1 · F-16-03) — 본문 위에 선다(F-16-07 *"제목 아래 … 모듈들 → 자유 본문 블록 순"*). 제목은 위의 제목 칸이라
         여기서 뺀다. 남는 속성이 없으면 그리지 않는다(F-16-03 *"잔여 0개 … 읽기 모드에서는 렌더 생략"*). 숨긴 속성 · 레이아웃 편집은
@@ -571,6 +588,7 @@ export async function PageContentBase({
         // AI 에게 묻기의 입구(AI-2) — 스위치 · 공급자 · 게스트. 판정은 부를 때 게이트가 다시 한다
         ai={aiEntry}
       />
+      </TabsWrap>
       {/* 하위 페이지는 본문의 페이지 블록으로만 보인다 — 노션과 같다(만들기는 `/페이지` · 사이드바의 +). 본문 아래의 따로 쓰는 목록은
           본문에 페이지 블록을 넣을 수 없던 MVP 때의 것이었다 · 하위 페이지를 만들면 서버가 부모 본문에 참조를 넣는다 */}
       </div>
