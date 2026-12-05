@@ -96,7 +96,7 @@ export function normalizeAccountEmail(raw: unknown): string | null {
 // ── 재인증 ─────────────────────────────────────────────────────────────
 
 /** 최근 재인증의 문 — 통과하면 null(정본 ⑦). 10분 안에 로그인한 세션이면 묻지 않고, 아니면 지금 비밀번호(있을 때만)를 본다. */
-async function reauthFailure(tx: Tx, ctx: SessionContext, currentPassword: unknown): Promise<EmailFailure | null> {
+export async function reauthFailure(tx: Tx, ctx: SessionContext, currentPassword: unknown): Promise<EmailFailure | null> {
   const session = await tx.queryMaybe<{ fresh: boolean }>(
     `SELECT created_at > now() - make_interval(mins => $2) AS fresh FROM user_session WHERE id = $1 AND user_id = $3`,
     [ctx.sessionId, EMAIL_REAUTH_MINUTES, ctx.userId],
