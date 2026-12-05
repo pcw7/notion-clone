@@ -11,6 +11,7 @@ import type { AdminContentItem } from '../../../../lib/search/admin-content-mode
 import {
   NO_ADMIN_CONDITIONS,
   activeAdminFilters,
+  adminActionErrorLabel,
   adminContentErrorLabel,
   appendAdminItems,
   dayBoundary,
@@ -18,8 +19,14 @@ import {
   locationLabel,
   matchedLabel,
   orderedDays,
+  principalLabel,
+  purgeConfirmLabel,
+  removeAdminItem,
+  replaceAdminItem,
   requestBodyOf,
+  revokeConfirmLabel,
   sharesLabel,
+  unpublishConfirmLabel,
 } from './admin-content-messages.ts'
 
 const USER = '3f1c8a52-0000-4000-8000-000000000001'
@@ -36,6 +43,8 @@ const item = (pageId: string): AdminContentItem => ({
   audience: 'private',
   directShares: 0,
   inheritedShares: 0,
+  publishRootId: null,
+  publishRootTitle: null,
   matched: { title: false, body: false },
 })
 
@@ -97,4 +106,28 @@ test('② 어디에 걸렸나 · 위치 · 공유 · 빈 결과', () => {
 test('③ 더 보기 — 겹친 줄은 한 번만', () => {
   const joined = appendAdminItems([item('a'), item('b')], [item('b'), item('c')])
   assert.deepEqual(joined.map((i) => i.pageId), ['a', 'b', 'c'])
+})
+
+test('④ 동작(CS-3) — 확인 문구는 대상 이름 · 되돌릴 수 없다는 말 · 게시 루트 제목을 말한다', () => {
+  const own = { ...item('p'), title: '재무', publishRootId: 'p', publishRootTitle: '재무' }
+  const below = { ...item('c'), title: '예산', publishRootId: 'r', publishRootTitle: '회사' }
+  assert.match(unpublishConfirmLabel(own), /"재무"/)
+  assert.match(unpublishConfirmLabel(own), /되돌릴 수 없고/)
+  assert.match(unpublishConfirmLabel(below), /상위 페이지 "회사"/)
+  assert.match(purgeConfirmLabel(own), /영구 삭제/)
+  assert.match(purgeConfirmLabel(own), /되살릴 수 없습니다/)
+  assert.match(revokeConfirmLabel(own, { principalType: 'user', name: '손님', email: 'g@x.com' }), /손님 \(g@x\.com\)/)
+  assert.equal(principalLabel({ principalType: 'workspace_everyone', name: null, email: null }), '워크스페이스 모두')
+  assert.equal(principalLabel({ principalType: 'group', name: '디자인', email: null }), '그룹 디자인')
+})
+
+test('⑤ 동작 오류 말 · 줄 바꾸기 · 줄 빼기', () => {
+  for (const code of ['not_found', 'not_published', 'not_in_trash', 'not_a_trash_root', 'not_direct', 'would_orphan', 'forbidden']) {
+    assert.notEqual(adminActionErrorLabel(code), adminActionErrorLabel('unknown'), code)
+  }
+  const a = item('a')
+  const b = item('b')
+  const changed = { ...a, audience: 'public' as const }
+  assert.deepEqual(replaceAdminItem([a, b], changed).map((i) => i.audience), ['public', 'private'])
+  assert.deepEqual(removeAdminItem([a, b], 'a').map((i) => i.pageId), ['b'])
 })

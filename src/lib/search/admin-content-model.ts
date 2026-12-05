@@ -147,7 +147,25 @@ export type AdminContentItem = {
   /** 그 페이지에 직접 걸린 공유 항목 수 · 상속으로 걸린 수. */
   readonly directShares: number
   readonly inheritedShares: number
+  /**
+   * 웹 게시 중이면 그 공개를 여는 **게시 루트**(가장 가까운 게시 페이지 — 이 페이지 자신일 수도 있고 위 페이지일 수도 있다)와 그 제목. 게시 중이
+   * 아니면 둘 다 null. "게시 취소" 는 이 루트를 끈다(CS-3).
+   */
+  readonly publishRootId: string | null
+  readonly publishRootTitle: string | null
   readonly matched: { readonly title: boolean; readonly body: boolean }
+}
+
+/** 한 페이지의 공유 항목 한 줄(CS-3 — "공유 보기") — 직접 걸린 것만 회수할 수 있다(상속은 읽기 전용). */
+export type AdminAccessEntry = {
+  readonly principalType: 'user' | 'group' | 'teamspace' | 'workspace_everyone'
+  readonly principalId: string | null
+  readonly name: string | null
+  readonly email: string | null
+  /** 사람이면 이 워크스페이스에서의 역할(owner · membership_admin · member · guest …) — 멤버가 아니면 null. */
+  readonly memberRole: string | null
+  readonly level: string
+  readonly inherited: boolean
 }
 
 export const ADMIN_CONTENT_CSV_HEADER = [

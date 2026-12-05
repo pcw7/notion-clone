@@ -287,14 +287,22 @@ export async function unpublishPage(ctx: SessionContext, pageId: string): Promis
     if (!can(caps, 'view')) return { ok: false, reason: 'not_found' } as const
     if (!can(caps, 'manage_perm')) return { ok: false, reason: 'forbidden' } as const
 
-    const turnedOff = await tx.query<{ node_id: string }>(
-      `UPDATE public_link SET enabled = false, updated_by = $2, updated_at = now() WHERE node_id = $1 AND enabled RETURNING node_id`,
-      [pageId, ctx.userId],
-    )
-    if (turnedOff.length > 0) await auditPublish(tx, ctx, pageId, { change: 'unpublish' })
+    if (await disableLinkIn(tx, pageId, ctx.userId)) await auditPublish(tx, ctx, pageId, { change: 'unpublish' })
     const policy = await readSecurityPolicyIn(tx, ctx.workspaceId)
     return { ok: true, value: await stateIn(tx, ctx, node, await loadLink(tx, pageId), policy.allowPublish, true) } as const
   })
+}
+
+/**
+ * 게시 해제의 몸 — `enabled := false`. **게이트는 부르는 쪽이 지났다**(일반 경로는 `manage_perm`, 관리자 콘텐츠 검색의 동작은 소유자의 허가 — CS-3).
+ * 꺼졌으면 true(이미 꺼져 있었으면 false — 감사는 켜졌다 꺼진 때만 쌓는다).
+ */
+export async function disableLinkIn(tx: Tx, pageId: string, userId: string): Promise<boolean> {
+  const turnedOff = await tx.query<{ node_id: string }>(
+    `UPDATE public_link SET enabled = false, updated_by = $2, updated_at = now() WHERE node_id = $1 AND enabled RETURNING node_id`,
+    [pageId, userId],
+  )
+  return turnedOff.length > 0
 }
 
 /**

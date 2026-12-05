@@ -9690,6 +9690,32 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑥ **CSV** — 같은 조건으로 `POST …/csv` → 파일. 응답 머리 `x-truncated: 1` 이면 "10,000줄까지만 담겼습니다 — 필터로 나누어 받으세요". 한 번에 감사 `admin.content_exported` 한 줄.
 > ⑦ 감사 로그 화면의 새 이벤트 둘("관리자 콘텐츠 검색" · "관리자 콘텐츠 검색 내려받기")은 CS-1 이 라벨을 더했고 이 조각의 e2e 가 화면에서 본다. 동작(게시 취소 · 접근 회수 · 즉시 영구 삭제)은 CS-3.
 
+**[보강 CS-3] 관리자 콘텐츠 검색 — 동작 (게시 취소 · 접근 회수 · 휴지통 페이지 즉시 영구 삭제)** ⟨74번 트랙 셋째 조각 · 07 F-07-15 · 11 F-11-06 나머지 · 2026-12-06 · 마이그레이션 없음⟩
+
+> ① **몸을 가른다** — 일반 명령은 *게이트 → 몸* 이고, 관리자 동작은 *허가(`AdminContentGrant`) → 같은 몸* 이다. 몸은 일반 명령에서 갈라 낸 같은 함수다:
+> `disableLinkIn`(`unpublishPage`) · `revokeAccessBodyIn`(`revokeAccess` — 마지막 관리자 규칙 · 스코프 재계산 포함) · `purgeTrashRootIn`(`purgePage`) · 목록 `accessEntriesIn`(`listAccess`).
+> 그래서 동작 · 색인 · 알림 · 감사가 일반 경로와 어긋나지 않는다. 일반 명령의 시그니처 · 동작은 그대로다(기존 시험이 그대로 통과한다). 관리자 명령(`src/lib/search/admin-content-actions.ts` —
+> `unpublishAsAdmin` · `listAccessAsAdmin` · `revokeAccessAsAdmin` · `purgeAsAdmin`)은 **`AdminContentGrant` 만 받는다**(`SessionContext` 가 아니다 — 셋째 발급자가 아니다). 소유자가 그 페이지에
+> 권한이 없어도 된다(그 페이지에서 `effective()` 를 묻지 않는다 — 허가가 워크스페이스 단위의 증명이다). 정해 둔 곳 밖에서 `admin-content-actions` 를 import 하면 CS-1 의 단위 시험이 떨어진다.
+> ② **페이지는 허가의 워크스페이스의 것** — 아니면(다른 워크스페이스 · 영구 삭제된 것 · 모양이 틀린 id) `not_found`. 대상은 검색이 보는 집합(이 워크스페이스의 `type='page'` · 템플릿 제외 ·
+> 살아 있음과 휴지통)과 같다 — 동작 직전에 같은 질의로 그 줄을 다시 읽는다(`adminItemIn` · 감사를 쌓지 않는다).
+> ③ **게시 취소는 게시 루트를 끈다** — 이 페이지가 위 페이지의 하위 게시로 공개이면 *공개를 여는 가장 가까운 루트*(`publishRootId` — 공개 경로 `chainOpens` 와 같은 조건 · 이제 검색 결과의 열이다)의
+> `public_link.enabled` 를 끈다. 하위 페이지만 따로 취소하는 길은 없다(게시는 루트의 일이다). 확인 창이 **루트의 제목**을 말한다. 위에 다른 게시 루트가 더 있으면 줄이 여전히 `public` 일 수 있다 —
+> 화면이 그렇다고 말하고 한 번 더 취소할 수 있다. 게시 중이 아니면 `not_published`. 감사는 루트를 대상으로 `page.publish_changed`(`change: 'unpublish'`, 요청한 페이지가 루트와 다르면 `requestedPageId`).
+> ④ **접근 회수는 직접 걸린 항목만** — 상속 항목은 읽기 전용으로 보이고("상위 페이지에서 걸린 공유") 회수하면 `not_direct`(그 상위 페이지에서 회수한다 — 상속 항목을 지우려 상속을 끊거나 복사하는 일은
+> 관리자 동작에 두지 않는다). **`would_orphan` 은 관리자 경로에도 그대로다** — 마지막 관리자를 빼면 아무도 그 페이지의 권한을 못 고치고 되돌릴 길이 DB 직접 수정뿐이라서, 소유자라도 이 검색 화면에서는
+> 못 뺀다(상속이 끊긴 페이지에서 묻는다 — 일반 경로의 규칙 그대로). 공유 보기(`listAccessAsAdmin`)는 직접 · 상속 · 이름 · 이메일 · 역할을 우회 경로 안에서 읽는다(소유자가 누구에게 걸렸는지 알아야 회수한다).
+> ⑤ **즉시 영구 삭제의 뜻은 `purgePage` 와 같다** — 휴지통의 **삭제 루트**만(`not_a_trash_root` 그대로 — 상위와 함께 삭제된 것은 그 상위를 지운다) · 지금 `purged` 로 옮긴다(자손 포함) ·
+> 행의 물리 삭제는 기존 잡(`trash-hard-delete.ts`)이 +30일에 한다. "보관 기간을 기다리지 않는다" 일 뿐 더 영구적이지 않다. 살아 있는 페이지는 `not_in_trash`. 감사는 `page.permanently_deleted`.
+> ⑥ **대량 동작은 하지 않는다** — 명세의 "대량 회수" 는 **축소**한다: 한 번에 한 페이지 · 한 항목. 대량은 확인 단계 · 부분 실패 · 감사 한 줄의 뜻이 한꺼번에 어려워지고, 소유자의 실수가 되돌릴 수 없다.
+> ⑦ **감사는 같은 이벤트에 표지를 더한다** — 새 이벤트도 마이그레이션도 없다. 일반 경로와 같은 `page.publish_changed` · `page.permission_changed` · `page.permanently_deleted` 에 metadata `admin: true` ·
+> `via: 'content_search'`. 감사 로그 화면은 세부 끝에 "관리자 콘텐츠 검색에서" 를 붙여 사람이 한 것과 가른다. 거부된 동작은 아무것도 쓰지 않고 감사도 쌓지 않는다(`withCommandTransaction`).
+> ⑧ **동작 뒤** — 검색을 다시 부르지 않는다(검색은 감사 한 줄을 남긴다). 응답이 그 줄의 새 메타데이터(`item` — audience · 공유 수 · 게시 루트)를 돌려주고 화면이 그 줄만 바꾼다(영구 삭제는 줄을 뺀다).
+> ⑨ **라우트** — `…/admin/content-search/pages/{pageId}/unpublish`(POST) · `…/access`(GET 공유 보기 · DELETE 한 항목 회수 — 본문 `{ principal }`) · `…/purge`(POST). 오류: `forbidden`·`plan_required` 403 ·
+> `not_found` 404 · `not_published` · `not_in_trash` · `not_a_trash_root` · `not_direct` · `would_orphan` 409 · `invalid_body` 400. 판정은 모두 `openAdminContentGrant`(소유자 · 로그인 세션 · Enterprise).
+> ⑩ **화면** — 표의 줄마다 `•••` 메뉴: 공유 보기(항목마다 회수) · 게시 취소(공개일 때만) · 영구 삭제(휴지통일 때만). 모두 앱 안의 확인 창(대상 이름 · 되돌릴 수 없다는 말) — 취소하면 아무 일도 없다.
+> **남은 일**: 공유 보기(읽기)는 감사를 쌓지 않는다(새 이벤트가 필요해 마이그레이션이 따른다 — 필요하면 별도 조각) · 행 규칙 부여(`page_access_rule`)는 공유 보기에도 없다(CS-1 의 같은 제외).
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**

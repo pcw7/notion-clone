@@ -88,8 +88,18 @@ function principalText(raw: unknown): string {
   return typeof p.id === 'string' ? `${kind} ${p.id.slice(0, 8)}` : kind
 }
 
-/** 세부 한 줄 — 무엇이 어떻게. */
+/**
+ * 세부 한 줄 — 무엇이 어떻게. 관리자 콘텐츠 검색에서 한 동작(CS-3 — 같은 이벤트에 `admin: true` · `via: 'content_search'`)은 그 말을 덧붙인다 —
+ * 같은 "영구 삭제" 라도 사람이 휴지통에서 한 것과 소유자가 검색 화면에서 한 것이 감사에서 갈려야 한다.
+ */
 export function auditDetail(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string {
+  const base = detailOf(row)
+  const m = row.metadata as Record<string, unknown>
+  if (m.admin !== true || m.via !== 'content_search') return base
+  return base === '' ? '관리자 콘텐츠 검색에서' : `${base} · 관리자 콘텐츠 검색에서`
+}
+
+function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string {
   const m = row.metadata as Record<string, unknown>
   switch (row.type) {
     case 'account.login':

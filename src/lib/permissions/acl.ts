@@ -73,6 +73,10 @@ export type AclResult<T = void> =
 type NodeRow = { id: string; type: string; ancestor_path: string[]; perm_scope_id: string; parent_type: string; parent_id: string }
 
 async function loadNode(tx: Tx, ctx: SessionContext, nodeId: string): Promise<NodeRow | null> {
+  return loadNodeIn(tx, ctx.workspaceId, nodeId)
+}
+
+async function loadNodeIn(tx: Tx, workspaceId: string, nodeId: string): Promise<NodeRow | null> {
   return tx.queryMaybe<NodeRow>(
     // `type IN ('page','database')` — ACL 은 **블록 트리**에 걸리고
     // (`acl_entry.node_kind = 'block'`) 데이터베이스도 블록이다(C-3 · X-2).
@@ -84,7 +88,7 @@ async function loadNode(tx: Tx, ctx: SessionContext, nodeId: string): Promise<No
     // 본문 편집마다 일어난다.
     `SELECT id, type, ancestor_path, perm_scope_id, parent_type, parent_id
        FROM block WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database')`,
-    [nodeId, ctx.workspaceId],
+    [nodeId, workspaceId],
   )
 }
 
@@ -190,12 +194,16 @@ async function isCut(tx: Tx, nodeId: string): Promise<boolean> {
 
 /** 부모가 따르는 스코프. 상속을 다시 시작할 때 돌아갈 자리다. */
 async function parentScope(tx: Tx, ctx: SessionContext, node: NodeRow): Promise<string> {
+  return parentScopeIn(tx, ctx.workspaceId, node)
+}
+
+async function parentScopeIn(tx: Tx, workspaceId: string, node: NodeRow): Promise<string> {
   // teamspace 최상위의 부모는 그 teamspace 다 — 정본 §3.11 이 경계가 없는 노드의 스코프를 *"teamspace 루트"* 로 정했다.
   // 자기 자신으로 돌아가면 행이 하나도 없는 노드가 경계로 남아 목록(스코프)이 그 페이지를 잃는다.
   if (node.parent_type === 'teamspace') return node.parent_id
   const parent = await tx.queryMaybe<{ perm_scope_id: string }>(
     `SELECT perm_scope_id FROM block WHERE id = $1 AND workspace_id = $2`,
-    [node.parent_id, ctx.workspaceId],
+    [node.parent_id, workspaceId],
   )
   // 워크스페이스 직속 페이지는 돌아갈 상위 스코프가 없다 — 자기 자신이다.
   return parent?.perm_scope_id ?? node.id
@@ -416,29 +424,61 @@ export async function revokeAccess(
     const denied = await gate(tx, ctx, pageId, 'manage_perm')
     if (denied !== null) return { ok: false, reason: denied } as const
 
-    const p = principalColumns(principal)
-    const cut = await isCut(tx, pageId)
-
-    if (cut && (await wouldOrphan(tx, pageId, p))) {
-      return { ok: false, reason: 'would_orphan' } as const
-    }
-
-    await tx.query(
-      `DELETE FROM acl_entry
-        WHERE node_kind = 'block' AND node_id = $1
-          AND principal_type = $2 AND principal_id IS NOT DISTINCT FROM $3`,
-      [pageId, p.type, p.id],
+    return revokeAccessBodyIn(tx, ctx.workspaceId, node, principal, (metadata) =>
+      recordForContextIn(tx, ctx, 'page.permission_changed', { target: { type: 'page', id: pageId }, metadata }),
     )
-
-    // 트리거 ②: 마지막 ACL 삭제 → 경계가 아니게 된다(절단돼 있으면 여전히 경계다).
-    if (!(await hasEntries(tx, pageId)) && !cut) {
-      await rescope(tx, ctx.workspaceId, node, node.id, await parentScope(tx, ctx, node))
-    }
-
-    await recordForContextIn(tx, ctx, 'page.permission_changed', { target: { type: 'page', id: pageId }, metadata: { change: 'revoke', principal: p } })
-    return { ok: true } as const
   })
 }
+
+/**
+ * 회수의 몸 — **게이트는 부르는 쪽이 지났다**(일반 경로는 `manage_perm`, 관리자 콘텐츠 검색의 동작은 소유자의 허가 — CS-3).
+ * 마지막 관리자 규칙 · 스코프 재계산 · 감사는 어느 쪽에서 불러도 같다(`audit` 가 감사 한 줄을 쌓는다 — 부르는 쪽이 metadata 를 덧붙인다).
+ */
+export async function revokeAccessBodyIn(
+  tx: Tx,
+  workspaceId: string,
+  node: NodeRow,
+  principal: PrincipalRef,
+  audit: (metadata: Record<string, unknown>) => Promise<void>,
+): Promise<AclResult> {
+  const pageId = node.id
+  const p = principalColumns(principal)
+  const cut = await isCut(tx, pageId)
+
+  if (cut && (await wouldOrphan(tx, pageId, p))) {
+    return { ok: false, reason: 'would_orphan' } as const
+  }
+
+  await tx.query(
+    `DELETE FROM acl_entry
+      WHERE node_kind = 'block' AND node_id = $1
+        AND principal_type = $2 AND principal_id IS NOT DISTINCT FROM $3`,
+    [pageId, p.type, p.id],
+  )
+
+  // 트리거 ②: 마지막 ACL 삭제 → 경계가 아니게 된다(절단돼 있으면 여전히 경계다).
+  if (!(await hasEntries(tx, pageId)) && !cut) {
+    await rescope(tx, workspaceId, node, node.id, await parentScopeIn(tx, workspaceId, node))
+  }
+
+  await audit({ change: 'revoke', principal: p })
+  return { ok: true } as const
+}
+
+/** 이 페이지에 **직접** 걸린 항목이 있는가 — 관리자 회수가 상속 항목을 거절하려고 먼저 묻는다(CS-3). */
+export async function hasDirectEntryIn(tx: Tx, pageId: string, principal: PrincipalRef): Promise<boolean> {
+  const p = principalColumns(principal)
+  const row = await tx.queryMaybe<{ one: number }>(
+    `SELECT 1 AS one FROM acl_entry
+      WHERE node_kind = 'block' AND node_id = $1 AND principal_type = $2 AND principal_id IS NOT DISTINCT FROM $3`,
+    [pageId, p.type, p.id],
+  )
+  return row !== null
+}
+
+/** 관리자 경로가 쓰는 노드 읽기 — 이 워크스페이스의 페이지 · 데이터베이스(없으면 null). */
+export { loadNodeIn as loadAclNodeIn }
+export type { NodeRow as AclNodeRow }
 
 /**
  * 이 행을 지우면 이 노드를 관리할 수 있는 사람이 아무도 안 남는가.
@@ -812,31 +852,36 @@ export async function listAccess(
     const denied = await gate(tx, ctx, pageId, 'view')
     if (denied !== null) return { ok: false, reason: denied } as const
 
-    const direct = await tx.query<AclRow>(
-      `SELECT node_id, principal_type, principal_id, level
-         FROM acl_entry WHERE node_kind = 'block' AND node_id = $1
-         ORDER BY principal_type, principal_id`,
-      [pageId],
-    )
-    const value: AccessEntry[] = direct.map((row) => ({
-      principalType: row.principal_type,
-      principalId: row.principal_id,
-      level: row.level as Level,
-      inherited: false,
-    }))
-
-    if (!(await isCut(tx, pageId))) {
-      const inherited = await inheritedGrants(tx, [...node.ancestor_path].reverse(), await teamspaceOf(tx, node))
-      for (const [key, level] of inherited) {
-        const [type, id] = key.split(' ')
-        const principalId = id === '' ? null : id
-        if (value.some((v) => v.principalType === type && v.principalId === principalId)) continue
-        value.push({ principalType: type, principalId, level, inherited: true })
-      }
-    }
-
-    return { ok: true, value } as const
+    return { ok: true, value: await accessEntriesIn(tx, node) } as const
   })
+}
+
+/** 목록의 몸 — 게이트는 부르는 쪽이 지났다(일반 경로는 `view` · 관리자 콘텐츠 검색은 소유자의 허가 — CS-3). */
+export async function accessEntriesIn(tx: Tx, node: NodeRow): Promise<AccessEntry[]> {
+  const pageId = node.id
+  const direct = await tx.query<AclRow>(
+    `SELECT node_id, principal_type, principal_id, level
+       FROM acl_entry WHERE node_kind = 'block' AND node_id = $1
+       ORDER BY principal_type, principal_id`,
+    [pageId],
+  )
+  const value: AccessEntry[] = direct.map((row) => ({
+    principalType: row.principal_type,
+    principalId: row.principal_id,
+    level: row.level as Level,
+    inherited: false,
+  }))
+
+  if (!(await isCut(tx, pageId))) {
+    const inherited = await inheritedGrants(tx, [...node.ancestor_path].reverse(), await teamspaceOf(tx, node))
+    for (const [key, level] of inherited) {
+      const [type, id] = key.split(' ')
+      const principalId = id === '' ? null : id
+      if (value.some((v) => v.principalType === type && v.principalId === principalId)) continue
+      value.push({ principalType: type, principalId, level, inherited: true })
+    }
+  }
+  return value
 }
 
 export { principalsOf }
