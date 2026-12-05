@@ -22,7 +22,7 @@ export async function GET(
   const url = new URL(request.url)
   const viewId = exportViewOf(url)
   const prepared = await prepareExport(session.ctx, exportScopeOf(url), {
-    ...(viewId === undefined ? {} : { viewId, today: await readViewerToday() }),
+    ...(viewId === undefined ? {} : { viewId, today: await readViewerToday(session.ctx) }),
   })
   if (!prepared.ok) {
     return Response.json({ error: prepared.reason }, { status: exportRejectionStatus(prepared.reason) })

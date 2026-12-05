@@ -23,6 +23,31 @@ export function normalizeTimeZone(raw: string | undefined | null): string {
   }
 }
 
+/** 계정 설정 `account.time_zone` 의 "기기를 따른다" 값(기본 · 정본 [보강 LR-1]). */
+export const TIME_ZONE_AUTO = 'auto'
+
+/** 진짜 IANA 시간대 이름인가 — `normalizeTimeZone` 과 달리 틀리면 false(설정 쓰기가 거부하려고 묻는다). `auto` 는 이름이 아니다. */
+export function isKnownTimeZone(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length > 64 || !SHAPE.test(raw)) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: raw })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** `account.time_zone` 에 쓸 수 있는 값인가 — `auto` 이거나 진짜 시간대 이름. */
+export const isTimeZoneSetting = (raw: unknown): raw is string => raw === TIME_ZONE_AUTO || isKnownTimeZone(raw)
+
+/**
+ * 보는 사람의 시간대 — **계정 설정이 기기(쿠키)보다 이긴다**(정본 [보강 LR-1] ②). 설정이 이름이면 그것, `auto`(또는 모르는 값)면 쿠키,
+ * 쿠키도 없거나 틀리면 UTC. 순수 함수 — 해석 순서의 진실은 여기 하나다.
+ */
+export function resolveTimeZone(setting: unknown, cookie: string | undefined | null): string {
+  return isKnownTimeZone(setting) ? setting : normalizeTimeZone(cookie)
+}
+
 /** 브라우저가 쓰는 쿠키 한 줄. */
 export function timeZoneCookie(timeZone: string): string {
   return `${TIME_ZONE_COOKIE}=${encodeURIComponent(normalizeTimeZone(timeZone))}; Path=/; Max-Age=${MAX_AGE}; SameSite=Lax`

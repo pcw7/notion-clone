@@ -27,7 +27,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     currentPageId: params.get('currentPageId'),
     cursor: params.get('cursor'),
     ...(Number.isFinite(rawLimit) && rawLimit > 0 ? { limit: rawLimit } : {}),
-    today: await readViewerToday(),
+    today: await readViewerToday(session.ctx),
   })
   if (!read.ok) return failureResponse(layoutTabFailureStatus(read.reason), read)
   const headers = { 'Cache-Control': 'private, no-store' }

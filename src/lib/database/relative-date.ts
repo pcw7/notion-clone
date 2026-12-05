@@ -8,7 +8,8 @@
  *
  * - 지난 1주 · 1개월 · 1년 안 = [오늘 − 그만큼, 오늘]
  * - 다음 1주 · 1개월 · 1년 안 = [오늘, 오늘 + 그만큼]
- * - 이번 주 = 오늘이 든 주의 월요일 ~ 일요일(ISO — 그룹의 주 기본값과 같다)
+ * - 이번 주 = 오늘이 든 주의 첫날 ~ 끝날. 기본은 월요일 ~ 일요일(ISO — 그룹의 주 기본값과 같다) · 보는 사람이 일요일 시작을 골랐으면
+ *   일요일 ~ 토요일(LR-1 · 정본 [보강 LR-1] — `account.week_start`)
  * - 달 · 해를 더하고 빼면 그 달에 없는 날은 그 달의 끝으로 맞춘다(3월 31일 − 1개월 = 2월 28일 · 2월 29일 − 1년 = 2월 28일)
  *
  * 화면(자동화 편집기의 고르개)도 이 목록을 쓰므로 서버 전용 의존을 두지 않는다.
@@ -60,7 +61,7 @@ function addMonths(key: string, months: number): string {
 }
 
 /** 그 연산자의 범위 — 보는 사람의 오늘(`today`)에서. */
-export function relativeRange(operator: RelativeDateOperator, today: string): DateRange {
+export function relativeRange(operator: RelativeDateOperator, today: string, weekStart: 'monday' | 'sunday' = 'monday'): DateRange {
   const day = todayOrUtc(today)
   switch (operator) {
     case 'past_week':
@@ -76,12 +77,20 @@ export function relativeRange(operator: RelativeDateOperator, today: string): Da
     case 'next_year':
       return { from: day, to: addMonths(day, 12) }
     case 'this_week': {
-      // 월요일 = 0 … 일요일 = 6
-      const back = (parse(day).getUTCDay() + 6) % 7
-      const monday = addDays(day, -back)
-      return { from: monday, to: addDays(monday, 6) }
+      // 시작 요일 = 0 … (월요일 시작이면 일요일 = 6 · 일요일 시작이면 토요일 = 6) — 보는 사람의 주 시작(LR-1 · 기본 월요일)
+      const weekday = parse(day).getUTCDay()
+      const back = weekStart === 'sunday' ? weekday : (weekday + 6) % 7
+      const first = addDays(day, -back)
+      return { from: first, to: addDays(first, 6) }
     }
   }
+}
+
+/** 필터에 "이번 주" 규칙이 있는가 — 보는 사람의 주 시작(LR-1)이 필요한지(없으면 설정을 읽지 않는다). */
+export function usesThisWeek(node: FilterNode | null | undefined): boolean {
+  if (node === null || node === undefined) return false
+  if ('op' in node) return node.children.some((child) => usesThisWeek(child))
+  return node.operator === 'this_week'
 }
 
 /** 필터에 상대 날짜 규칙이 있는가 — 화면이 서버의 오늘을 이 기기의 오늘과 맞출지 정한다. */

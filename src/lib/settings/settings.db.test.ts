@@ -66,6 +66,8 @@ describe('① 읽기', () => {
     const mine = [
       ['account.name', true],
       ['account.theme', true],
+      ['account.time_zone', true], // 언어와 지역(LR-1) — 누구나
+      ['account.week_start', true],
       ['account.show_view_history', true],
       ['account.discoverable_by_email', true],
       ['account.notify_email', true], // 알림 메일(NE-2) — 누구나(게스트 포함)

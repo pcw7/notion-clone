@@ -80,7 +80,10 @@ export function audienceOfEntries(entries: readonly ShareEntry[], published: boo
 // ── 필터 ──────────────────────────────────────────────────────────────
 
 export type AdminContentFilters = {
-  /** 만든 시각 범위(ISO · 양끝 포함) — 없으면 null. */
+  /**
+   * 만든 때의 범위(양끝 포함) — 없으면 null. 값은 시각(ISO)이거나 날(`YYYY-MM-DD`)이다. 날이면 보는 사람의 시간대로 그날의 처음(`createdFrom`) ·
+   * 끝(`createdTo`)이다(LR-1 · `admin-content.ts` 의 `queryItems`).
+   */
   readonly createdFrom: string | null
   readonly createdTo: string | null
   /** 만든 사람 id(소문자 uuid). */
@@ -92,9 +95,16 @@ export type AdminContentFilters = {
 
 export const NO_ADMIN_CONTENT_FILTERS: AdminContentFilters = { createdFrom: null, createdTo: null, createdBy: null, audiences: [], statuses: [] }
 
+const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+/** `YYYY-MM-DD` — 달력에 있는 날만. 이것은 시각이 아니라 **날**이다: 보는 사람의 시간대로 그날의 처음 · 끝이 된다(LR-1 · 정본 [보강 LR-1] ⑥). */
+export const isDayOnly = (raw: string): boolean => DAY_ONLY.test(raw) && new Date(`${raw}T00:00:00Z`).toISOString().slice(0, 10) === raw
+
+/** 날짜(`YYYY-MM-DD`)는 그대로 · 시각(ISO)은 UTC ISO 로 · 비면 null · 틀리면 undefined. */
 function isoOrNull(raw: unknown): string | null | undefined {
   if (raw === undefined || raw === null || raw === '') return null
   if (typeof raw !== 'string') return undefined
+  if (DAY_ONLY.test(raw)) return isDayOnly(raw) ? raw : undefined
   const at = Date.parse(raw)
   return Number.isNaN(at) ? undefined : new Date(at).toISOString()
 }
@@ -118,7 +128,8 @@ export function normalizeAdminContentFilters(raw: unknown): AdminContentFilters 
   const createdFrom = isoOrNull(input.createdFrom)
   const createdTo = isoOrNull(input.createdTo)
   if (createdFrom === undefined || createdTo === undefined) return null
-  if (createdFrom !== null && createdTo !== null && createdFrom > createdTo) return null
+  // 거꾸로 된 기간 — 날짜끼리 · 시각끼리만 견준다(날짜와 시각이 섞이면 시간대가 정해야 해서 견주지 않는다)
+  if (createdFrom !== null && createdTo !== null && isDayOnly(createdFrom) === isDayOnly(createdTo) && createdFrom > createdTo) return null
   let createdBy: string | null = null
   if (input.createdBy !== undefined && input.createdBy !== null && input.createdBy !== '') {
     if (typeof input.createdBy !== 'string' || !isUuid(input.createdBy)) return null

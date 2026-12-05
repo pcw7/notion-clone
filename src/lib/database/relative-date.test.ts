@@ -56,6 +56,17 @@ describe('③ 이번 주', () => {
     assert.deepEqual(relativeRange('this_week', '2026-03-22'), week, '일요일 — 다음 주가 아니다')
   })
 
+  test('★ 일요일 시작(LR-1) — 보는 사람이 고르면 일요일 ~ 토요일 · 일요일이 오늘이면 그 일요일이 첫날', () => {
+    const week = { from: '2026-03-15', to: '2026-03-21' }
+    assert.deepEqual(relativeRange('this_week', '2026-03-18', 'sunday'), week, '수요일')
+    assert.deepEqual(relativeRange('this_week', '2026-03-15', 'sunday'), week, '일요일 — 그 주의 첫날')
+    assert.deepEqual(relativeRange('this_week', '2026-03-21', 'sunday'), week, '토요일 — 그 주의 끝날')
+    assert.deepEqual(relativeRange('this_week', '2026-03-22', 'sunday'), { from: '2026-03-22', to: '2026-03-28' }, '월요일 시작이라면 같은 주였던 일요일')
+    assert.deepEqual(relativeRange('this_week', '2026-03-18', 'monday'), { from: '2026-03-16', to: '2026-03-22' }, '월요일 시작은 그대로')
+    assert.deepEqual(relativeRange('this_week', '2026-03-18'), { from: '2026-03-16', to: '2026-03-22' }, '안 주면 월요일')
+    assert.deepEqual(relativeRange('past_week', '2026-03-18', 'sunday'), relativeRange('past_week', '2026-03-18'), '지난 · 다음 1주는 주 시작과 상관없다')
+  })
+
   test('해를 넘는 주 — 2027-01-01(금)은 2026-12-28(월) ~ 2027-01-03(일)', () => {
     assert.deepEqual(relativeRange('this_week', '2027-01-01'), { from: '2026-12-28', to: '2027-01-03' })
   })

@@ -101,6 +101,8 @@ import {
 import { isNumberBucketKey, isNumberSize, shiftNumber } from './number-group.ts'
 import { isInitialKey, isTextMode, type TextMode } from './text-group.ts'
 import { SORTABLE_GROUP_TYPES, bucketKeySql, isDataBucket, orderBuckets, readDataBucket } from './group-bucket.ts'
+import { readWeekStartSettingFor } from '../settings/locale-read.ts'
+import { resolveWeekStart } from '../settings/week-start.ts'
 import { readSubItemPair } from './sub-items.ts'
 import {
   compileTree,
@@ -580,13 +582,15 @@ async function openBoard(
   const types = await readPropertyTypes(tx, view.data_source_id)
   // 상대 날짜(B-3)의 오늘 — 부르는 쪽이 보는 사람의 시간대로 셈해 준다(`readViewerToday`). 모양이 틀리면 UTC 의 오늘
   const todayKey = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : todayIn('UTC')
-  const axis = await readAxis(tx, groupBy, types, todayKey)
+  // 주 시작(LR-1) — 뷰가 고른 값이 없을 때만 보는 사람의 설정(없으면 월요일 = 그룹 · "이번 주" 필터의 기본값)
+  const weekDefault = resolveWeekStart(null, await readWeekStartSettingFor(tx, ctx.userId), 'monday')
+  const axis = await readAxis(tx, groupBy, types, todayKey, weekDefault)
   if (axis === null) return fail('not_grouped')
   // 하위 그룹(B-4a) — 보드에서만 · 살아 있는 · 그룹 기준과 다른 속성일 때만(아니면 저장값은 두고 읽지 않는다)
   const rawSub = view.sub_group_by as GroupBy | null
   let sub =
     (view.type === 'board' || view.type === 'chart') && rawSub !== null && typeof rawSub === 'object' && typeof rawSub.property_id === 'string' && rawSub.property_id !== groupBy.property_id
-      ? await readAxis(tx, rawSub, types, todayKey)
+      ? await readAxis(tx, rawSub, types, todayKey, weekDefault)
       : null
   // 다중 선택은 가로줄이 되지 못한다(PT-1b) — 한 행이 여러 가로줄에 서면 칸의 곱이 된다. 저장값은 두고 읽지 않는다
   if (sub !== null && sub.propertyType === 'multi_select') sub = null
@@ -607,7 +611,7 @@ async function openBoard(
     search,
     access,
     // 상대 날짜 필터(R-1)도 그 오늘로 — 상대 날짜 그룹(B-3)과 같은 날
-    context: { me: ctx.userId, today: todayKey },
+    context: { me: ctx.userId, today: todayKey, weekStart: weekDefault },
     ...axis,
     sub,
     // 뷰 검색의 relation 제목(V-2) — 검색어가 있을 때만 읽기 범위를 묻는다
@@ -616,7 +620,7 @@ async function openBoard(
 }
 
 /** 축 하나를 읽는다 — 묶을 수 없는 속성(지워졌거나 타입이 바뀌었다)이면 null. */
-async function readAxis(tx: Tx, groupBy: GroupBy, types: PropertyTypes, today: string): Promise<GroupAxis | null> {
+async function readAxis(tx: Tx, groupBy: GroupBy, types: PropertyTypes, today: string, weekDefault: WeekStart): Promise<GroupAxis | null> {
   const propertyType = types.get(groupBy.property_id)
   if (!isGroupableType(propertyType)) return null
   // 범주 단위(10n-27) — status 에서만 산다(타입을 바꾼 뒤의 저장값은 옵션 단위로 읽는다)
@@ -631,7 +635,7 @@ async function readAxis(tx: Tx, groupBy: GroupBy, types: PropertyTypes, today: s
     statusByGroup,
     defaultOptionId,
     // 버킷 설정(B-1 · B-2 · B-2b · B-3 · S-1) — 공개 화면(PV-6)과 같은 읽기(`group-bucket.ts`)
-    ...readDataBucket(groupBy, propertyType, today),
+    ...readDataBucket(groupBy, propertyType, today, weekDefault),
   }
 }
 

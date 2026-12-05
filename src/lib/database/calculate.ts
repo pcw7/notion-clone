@@ -17,6 +17,7 @@ import { AUTO_META_COLUMN, isAutoMetaType } from './property-types.ts'
 import { calculationResult, canCalculateColumn, type Calculation, type CalculationResult, type ColumnStats } from './calculations.ts'
 import { compileFilter, ParamBag, propertyIdsIn, type FilterContext, type FilterNode } from './filter.ts'
 import { todayOrUtc } from './relative-date.ts'
+import { weekStartForFilter } from '../settings/locale-read.ts'
 import { refreshDerivedValues } from './derived-values.ts'
 import { levelSql, readPropertyTypes } from './query.ts'
 import type { SubItemFilterScope } from './sub-item-scope.ts'
@@ -61,7 +62,7 @@ export async function computeCalculations(
     if (access === null) return {}
     // relation 의 제목(V-2)을 찾을 읽기 범위 — 검색어가 있을 때만
     const scopes = search === null ? null : await readableScopes(tx, ctx)
-    const stats = await readStats(tx, dataSourceId, access, filter, { me: ctx.userId, today: todayOrUtc(today) }, search, wanted.map((c) => c.propertyId), scopes, level)
+    const stats = await readStats(tx, dataSourceId, access, filter, { me: ctx.userId, today: todayOrUtc(today), weekStart: await weekStartForFilter(tx, ctx.userId, filter) }, search, wanted.map((c) => c.propertyId), scopes, level)
     const out: Record<string, CalculationResult> = {}
     for (const column of wanted) {
       const s = stats.get(column.propertyId)

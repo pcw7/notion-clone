@@ -89,7 +89,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const parentsOnly = showsParentsOnly(view.value.type) ? cardParentsOnlyPair(view.value.columns, view.value.subItemDisplay) : null
 
   // 보는 사람의 오늘(R-1) — 상대 날짜 필터가 이것으로 범위를 편다(서버 렌더와 같은 날)
-  const today = await readViewerToday()
+  const today = await readViewerToday(session.ctx)
   const page = await queryRows(session.ctx, view.value.dataSourceId, {
     // 이 사람이 실제로 보는 필터 · 정렬 — 개인 것이 있으면 그것(2h-1 · F-04-17)
     filter: view.value.effectiveFilter,

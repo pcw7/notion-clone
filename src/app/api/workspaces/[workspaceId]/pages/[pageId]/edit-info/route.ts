@@ -19,7 +19,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const read = await readBlockEditInfo(session.ctx, pageId, new URL(request.url).searchParams.get('block') ?? '')
   if (!read.ok) return Response.json({ error: read.reason }, { status: 404 })
   if (read.edited === null) return Response.json({ ok: true, edited: null })
-  const timeZone = await readViewerTimeZone()
+  const timeZone = await readViewerTimeZone(session.ctx)
   return Response.json({
     ok: true,
     edited: { label: read.edited.label, at: read.edited.at.toISOString(), stamp: formatEditStampRelative(read.edited.at, new Date(), timeZone), absolute: formatEditStamp(read.edited.at, timeZone) },

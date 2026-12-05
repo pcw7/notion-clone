@@ -47,13 +47,14 @@ export type StoredBucketKeys = {
  * 저장된 `group_by` 에서 버킷 설정을 읽는다 — 지금 타입의 키만(타입을 바꾼 뒤의 저장값은 읽지 않는다) · 없거나 틀리면 기본값(월 · 10 ·
  * 글 그대로 · 월요일 · 오름).
  */
-export function readDataBucket(groupBy: StoredBucketKeys, propertyType: string, today: string): DataBucket {
+export function readDataBucket(groupBy: StoredBucketKeys, propertyType: string, today: string, defaultWeekStart: WeekStart = DEFAULT_WEEK_START): DataBucket {
   return {
     dateUnit: propertyType === 'date' ? (isDateUnit(groupBy.date_unit) ? groupBy.date_unit : DEFAULT_DATE_UNIT) : null,
     numberSize: propertyType === 'number' ? (isNumberSize(groupBy.number_size) ? groupBy.number_size : DEFAULT_NUMBER_SIZE) : null,
     textMode: propertyType === 'rich_text' ? (isTextMode(groupBy.text_by) ? groupBy.text_by : DEFAULT_TEXT_MODE) : null,
     today,
-    weekStart: isWeekStart(groupBy.week_start) ? groupBy.week_start : DEFAULT_WEEK_START,
+    // 뷰가 고른 값(저장은 일요일뿐 — 월요일은 기본값이라 싣지 않는다 · `normalizeGroupBy`)이 먼저, 없으면 보는 사람의 설정(LR-1 · `defaultWeekStart`)
+    weekStart: isWeekStart(groupBy.week_start) ? groupBy.week_start : defaultWeekStart,
     // 그룹의 순서(S-1) — 데이터에서 나온 그룹만(타입을 바꾼 뒤의 저장값은 오름으로 읽는다)
     sort: SORTABLE_GROUP_TYPES.includes(propertyType) && groupBy.sort === 'descending' ? 'descending' : 'ascending',
   }

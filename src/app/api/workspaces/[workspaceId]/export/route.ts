@@ -30,7 +30,7 @@ export async function GET(
   const scope = exportScopeOf(url)
   const viewId = exportViewOf(url)
   const prepared = await prepareExport(session.ctx, scope, {
-    ...(viewId === undefined ? {} : { viewId, today: await readViewerToday() }),
+    ...(viewId === undefined ? {} : { viewId, today: await readViewerToday(session.ctx) }),
   })
   if (!prepared.ok) {
     return Response.json({ error: prepared.reason }, { status: exportRejectionStatus(prepared.reason) })

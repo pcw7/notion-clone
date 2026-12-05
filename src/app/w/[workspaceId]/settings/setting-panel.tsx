@@ -120,7 +120,7 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
     case 'passkeys': {
       // 패스키(PK-2) — 목록은 서버가 읽는다(공개 키 · cred_id 없음). 날짜는 보는 사람의 시간대 글로 — 서버 렌더와 하이드레이션이 같다.
       // 위임 · API 토큰이면 그리지 않는다(설정 화면은 로그인 세션이 연다). 비밀번호가 있는가는 재인증 칸을 보일지 정한다.
-      const [list, status, timeZone] = await Promise.all([listPasskeys(ctx), passwordStatus(ctx), readViewerTimeZone()])
+      const [list, status, timeZone] = await Promise.all([listPasskeys(ctx), passwordStatus(ctx), readViewerTimeZone(ctx)])
       if (!list.ok) return null
       return (
         <PasskeyPanel
@@ -150,7 +150,7 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
     }
     case 'skills': {
       // 스킬 목록(SK-2 · F-10-19) — **내가 볼 수 있는** 스킬만(MCP 의 search-skills 와 같은 읽기 · `block/skill-list.ts`). 서버 렌더 · 클라이언트 JS 없음
-      const [rows, timeZone] = await Promise.all([listVisibleSkills(ctx, [], SKILL_LIST_LIMIT), readViewerTimeZone()])
+      const [rows, timeZone] = await Promise.all([listVisibleSkills(ctx, [], SKILL_LIST_LIMIT), readViewerTimeZone(ctx)])
       return (
         <section className="mt-8" data-testid="skills-panel">
           <h2 className={HEADING}>스킬</h2>

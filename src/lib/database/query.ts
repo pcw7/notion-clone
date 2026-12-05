@@ -51,6 +51,7 @@ import {
   type SortKey,
 } from './filter.ts'
 import { todayOrUtc } from './relative-date.ts'
+import { weekStartForFilter } from '../settings/locale-read.ts'
 import { refreshDerivedValues } from './derived-values.ts'
 import { compileSearch } from './search.ts'
 import { restrictedRowsSql, rowsAccessIn } from './row-access.ts'
@@ -312,6 +313,7 @@ async function compileRowsQuery(tx: Tx, ctx: SessionContext, dataSourceId: strin
   const filterSql = compileFilter(input.filter ?? null, types, params, {
     me: ctx.userId,
     today: todayOrUtc(input.today),
+    weekStart: await weekStartForFilter(tx, ctx.userId, input.filter),
     currentPage: input.currentPageId ?? null,
   })
   const sorted = compileSorts(input.sorts ?? [], types, params)

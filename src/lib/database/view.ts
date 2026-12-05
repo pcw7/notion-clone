@@ -65,8 +65,11 @@ import {
   readCalendarLayout,
   validateCalendarPatch,
   type CalendarLayout,
+  type CalendarWeekStart,
   type LiveCalendarLayout,
 } from './calendar.ts'
+import { readWeekStartSettingFor } from '../settings/locale-read.ts'
+import { resolveWeekStart } from '../settings/week-start.ts'
 import { hasOptionRegistry, isAutoMetaType, isMvpPropertyType, readStatusDefault } from './property-types.ts'
 import { canCalculateColumn, isCalculation } from './calculations.ts'
 import { relationOf, rollupOf, type ViewColumn } from './view-columns.ts'
@@ -548,7 +551,14 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
     gallery: readGalleryLayout(row.configuration),
     chart: readChartLayout(row.configuration),
     map: readMapLayout(row.configuration),
-    calendar: liveCalendarLayout(row.configuration, columns),
+    // 주 시작(LR-1) — 뷰가 고른 값(월요일뿐 저장 · `readCalendarLayout`)이 없으면 보는 사람의 설정 · 없으면 일요일
+    calendar: liveCalendarLayout(
+      row.configuration,
+      columns,
+      row.type === 'calendar' && userId !== null
+        ? resolveWeekStart(null, await readWeekStartSettingFor(tx, userId), 'sunday')
+        : 'sunday',
+    ),
     timeline: liveTimelineLayout(row.configuration, columns),
     personal: personalFilter === null && personalSorts === null ? null : { filter: personalFilter !== null, sorts: personalSorts !== null },
     effectiveFilter: personalFilter !== null ? personalFilter : sharedFilter,
@@ -558,8 +568,8 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
 }
 
 /** 저장된 캘린더 레이아웃 — 날짜 속성이 살아 있는 날짜 컬럼일 때만 그 id(`ViewDetail.calendar` 주석). */
-function liveCalendarLayout(configuration: unknown, columns: readonly ViewColumn[]): LiveCalendarLayout {
-  const stored = readCalendarLayout(configuration)
+function liveCalendarLayout(configuration: unknown, columns: readonly ViewColumn[], defaultWeekStart: CalendarWeekStart = 'sunday'): LiveCalendarLayout {
+  const stored = readCalendarLayout(configuration, defaultWeekStart)
   const id = stored.date_property_id
   return id !== null && columns.some((c) => c.propertyId === id && c.type === 'date') ? stored : { ...stored, date_property_id: null }
 }

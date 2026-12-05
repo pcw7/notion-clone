@@ -32,7 +32,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     search: normalizeSearch(params.get('q')),
     cursor: params.get('cursor'),
     // 보는 사람의 오늘(R-1 · 상대 날짜 필터) — 달력 · 수와 같은 날
-    today: await readViewerToday(),
+    today: await readViewerToday(session.ctx),
   })
   if (!result.ok) return Response.json({ error: result.reason }, { status: STATUS[result.reason] })
   return Response.json({

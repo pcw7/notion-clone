@@ -57,13 +57,14 @@ export const MAX_CALENDAR_ROWS = 1000
 const isOneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === 'string' && (list as readonly string[]).includes(v)
 
 /** 저장된 `configuration` 에서 캘린더 레이아웃을 읽는다. 없으면 날짜 속성 null · 달. 살아 있는지는 부르는 쪽이 본다. */
-export function readCalendarLayout(configuration: unknown): LiveCalendarLayout {
+export function readCalendarLayout(configuration: unknown, defaultWeekStart: CalendarWeekStart = 'sunday'): LiveCalendarLayout {
   const c = (configuration as { calendar?: unknown } | null | undefined)?.calendar as Record<string, unknown> | undefined
-  if (typeof c !== 'object' || c === null) return { date_property_id: null, view_range: 'month', week_start: 'sunday', show_weekends: true }
+  if (typeof c !== 'object' || c === null) return { date_property_id: null, view_range: 'month', week_start: defaultWeekStart, show_weekends: true }
   return {
     date_property_id: typeof c.date_property_id === 'string' ? c.date_property_id : null,
     view_range: isOneOf(CALENDAR_RANGES, c.view_range) ? c.view_range : 'month',
-    week_start: c.week_start === 'monday' ? 'monday' : 'sunday',
+    // 저장된 값은 월요일뿐이다(없으면 "고른 적 없음") — 그때는 보는 사람의 설정(LR-1 · `defaultWeekStart`) · 없으면 일요일
+    week_start: c.week_start === 'monday' ? 'monday' : defaultWeekStart,
     show_weekends: c.show_weekends !== false,
   }
 }

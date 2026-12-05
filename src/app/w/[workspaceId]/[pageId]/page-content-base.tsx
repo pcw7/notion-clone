@@ -223,7 +223,7 @@ export async function PageContentBase({
   // 편집 이력(ED-1 · F-11-15) — 만든 사람 · 마지막으로 고친 사람 · 시각(열람자의 시간대). 이름은 게스트에게 보이지 않는다(`canListMembers`)
   const editNames = await editorNames(ctx, [page.createdBy, page.lastEditedBy])
   const seesNames = canListMembers(ctx.role)
-  const viewerTimeZone = await readViewerTimeZone()
+  const viewerTimeZone = await readViewerTimeZone(ctx)
   const editNow = new Date() // 편집 시각 상대 표기의 "지금"(ED-3 — 그릴 때 한 번)
   const rowRelation =
     rowPage === null || rowRelationIds.length === 0

@@ -15,6 +15,7 @@
  */
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import { openAdminContentGrant, searchAdminContent, type AdminContentGateFailure, type AdminContentSearchFailure } from '@/lib/search/admin-content'
 
 const STATUS: Readonly<Record<AdminContentGateFailure | AdminContentSearchFailure, number>> = {
@@ -43,7 +44,7 @@ export async function POST(request: Request, ctx: RouteContext<'/api/workspaces/
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return Response.json({ error: 'invalid_body' }, { status: 400, headers: NO_STORE })
   const input = body as Record<string, unknown>
 
-  const result = await searchAdminContent(grant.value, { query: input.query, filters: input.filters, cursor: input.cursor })
+  const result = await searchAdminContent(grant.value, { query: input.query, filters: input.filters, cursor: input.cursor, timeZone: await readViewerTimeZone(session.ctx) })
   if (!result.ok) return Response.json({ error: result.reason }, { status: STATUS[result.reason], headers: NO_STORE })
   return Response.json({ items: result.value.items, nextCursor: result.value.nextCursor }, { headers: NO_STORE })
 }
