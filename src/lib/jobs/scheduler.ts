@@ -35,6 +35,8 @@
  *     `ai/chat-file-gc.ts`) — GC 들의 주기(남았으면 1분 · 다 했으면 한 시간)
  *   · `template_repeat_dispatch` — 다음 회차가 지난 반복 템플릿마다 정한 사람으로 행 하나를 만들고 다음 회차를 지금 뒤로 민다(RP-1 · F-08-04 ·
  *     `database/template-repeat-run.ts`) — 남았으면 곧바로, 아니면 1분 뒤(시각이 분 단위다)
+ *   · `notification_email_send` — 5분이 지난 알림 메일 배달을 다시 보고(읽음 · 지금 보는가 · 멤버십 · 주소) 받는 사람 · 워크스페이스별 한 통으로
+ *     보낸다(NE-1 · F-11-11 · `notification/email-delivery.ts`) — 남았으면 곧바로, 아니면 1분 뒤
  *
  * 일 넣기(`enqueueJob`)는 가벼운 반쪽 `enqueue.ts` 에 있다(행 쓰기와 같은 트랜잭션에서 넣는 쪽이 이 모듈을 끌어오지 않게).
  */
@@ -45,6 +47,7 @@ import { runTrashHardDelete } from '../block/trash-hard-delete.ts'
 import { runTrashPurge } from '../block/trash-purge.ts'
 import { runVersionGc } from '../history/gc.ts'
 import { runReminderFire } from '../notification/reminder-fire.ts'
+import { runNotificationEmailSend } from '../notification/email-delivery.ts'
 import { runVerificationExpire } from '../notification/verification-expire.ts'
 import { runDataRetention } from '../notification/retention.ts'
 import { runWebhookDelivery } from '../notification/webhook-delivery.ts'
@@ -104,6 +107,8 @@ const HANDLERS: Readonly<Record<JobKind, JobHandler>> = {
   ai_chat_file_gc: async (_payload, now) => ({ again: nextSweep(now, (await runChatFileGc(now)).more) }),
   // 반복 템플릿(RP-1) — 회차의 시각이 분 단위다. 남았으면 곧바로, 아니면 1분 뒤(정본 [보강 RP-0] ③)
   template_repeat_dispatch: async (_payload, now) => ({ again: new Date(now.getTime() + ((await runTemplateRepeats(now)).more ? 0 : 60_000)) }),
+  // 알림 메일(NE-1) — 지연이 5분이라 분 단위면 충분하다. 남았으면 곧바로, 아니면 1분 뒤(정본 [보강 NE-1] ④)
+  notification_email_send: async (_payload, now) => ({ again: new Date(now.getTime() + ((await runNotificationEmailSend(now)).more ? 0 : 60_000)) }),
 }
 
 /** 워커가 뜰 때 넣어 보는 주기 일 — 이미 살아 있으면 그대로다(키의 부분 UNIQUE). */
@@ -120,6 +125,7 @@ export const RECURRING: readonly { readonly kind: JobKind; readonly dedupeKey: s
   { kind: 'ai_autofill_dispatch', dedupeKey: 'ai_autofill_dispatch' },
   { kind: 'ai_chat_file_gc', dedupeKey: 'ai_chat_file_gc' },
   { kind: 'template_repeat_dispatch', dedupeKey: 'template_repeat_dispatch' },
+  { kind: 'notification_email_send', dedupeKey: 'notification_email_send' },
 ]
 
 /** 다섯 번째 실패면 멈춘다. */

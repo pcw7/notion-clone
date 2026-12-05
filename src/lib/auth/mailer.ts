@@ -94,3 +94,34 @@ export async function sendEmailVerifyCode(mail: LoginCodeMail): Promise<string |
       throw new Error('메일 발송기가 설정되지 않았습니다. 운영 환경에서는 MAIL_TRANSPORT 를 반드시 지정하세요.')
   }
 }
+
+/**
+ * 알림 메일(NE-1 · F-11-11 · 정본 §3.8 [보강 NE-1]) — **내용을 싣지 않는다**. 워크스페이스 이름 · 읽지 않은 알림의 종류별 수 · 인박스 링크뿐이다.
+ * 페이지 제목 · 코멘트 발췌 · 보낸 사람은 싣지 않는다 — 보내기 직전에 받는 사람의 권한을 다시 물을 세션이 워커에 없기 때문이다(A9).
+ * 로그인 코드와 **다른 함수 · 다른 머리말**이다(정본 F-14-02 "큐를 분리" — 알림 폭주가 로그인 코드를 늦추지 않게 부르는 길이 다르다).
+ *
+ * 콘솔의 모양은 한 줄로 고정한다(e2e 가 서버 출력에서 찾는다):
+ *   `[알림 메일] 받는 사람 : … · 워크스페이스 : … · 읽지 않은 알림 : N · 종류 : 멘션 2 · 코멘트 1 · 열기 : …`
+ */
+export type NotificationDigestMail = {
+  readonly to: string
+  readonly workspaceName: string
+  readonly total: number
+  /** 종류의 이름(한글) → 수. */
+  readonly counts: ReadonlyArray<{ readonly label: string; readonly count: number }>
+  readonly inboxUrl: string
+}
+
+export async function sendNotificationDigest(mail: NotificationDigestMail): Promise<void> {
+  switch (transport()) {
+    case 'console': {
+      const kinds = mail.counts.map((c) => `${c.label} ${c.count}`).join(' · ')
+      console.info(
+        `[알림 메일] 받는 사람 : ${mail.to} · 워크스페이스 : ${mail.workspaceName} · 읽지 않은 알림 : ${mail.total} · 종류 : ${kinds} · 열기 : ${mail.inboxUrl}`,
+      )
+      return
+    }
+    case 'none':
+      throw new Error('메일 발송기가 설정되지 않았습니다. 운영 환경에서는 MAIL_TRANSPORT 를 반드시 지정하세요.')
+  }
+}
