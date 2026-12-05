@@ -88,7 +88,7 @@ process.env.AI_API_KEY = FAKE_AI_KEY
 process.env.AI_MODEL = FAKE_AI_MODEL
 // 그림을 읽는 모델(FI-3) — 가짜 공급자는 그림을 이 모델에만 받는다(`.env` 의 것을 덮는다 — 진짜 비전 모델을 부르지 않는다)
 process.env.AI_VISION_MODEL = FAKE_AI_VISION_MODEL
-process.env.AI_DAILY_CAP = '100000000' // 앱 전체 하루 카운터는 개발 DB 의 다른 판 · 시험과 함께 쓴다 — 이 판에서 막히지 않게
+process.env.AI_DAILY_CAP = '10000000' // 앱 전체 하루 카운터는 개발 DB 의 다른 판 · 시험과 함께 쓴다 — 이 판에서 막히지 않게(⚠ 상한 10,000,000 — 넘으면 `intIn` 이 기본 900 으로 돌아가 이 줄이 헛돈다)
 const BASE = `http://localhost:${PORT}`
 const COLLAB_URL = `ws://localhost:${COLLAB_PORT}`
 const HEADFUL = process.env.E2E_HEADFUL === '1'
@@ -40997,15 +40997,22 @@ async function main() {
         check('전제 — AI 블록 뒤의 빈 줄에 캐럿', after !== null && (await caretIn(after)))
         const todoOption = await slash('ai할일')
         await waitFor(`!!document.querySelector('${inBlock(after, 'ai-block-generate')}')`, 10000)
+        const todoClickAt = Date.now()
         await clickSelector(inBlock(after, 'ai-block-generate'))
         const todos = await settled(after, (g) => g.kids.length === 3)
+        // 진단 — 떨어질 때 그 블록의 상태 · 안내 글 · 클릭 뒤 나간 AI 요청(넣자마자 누른 것이 저장 전이라 404 였는지 가린다)
+        const todoDiag = async () => JSON.stringify({
+          todoOption, todos,
+          ui: await evaluate(`(() => { const r = document.querySelector('[data-block-id="${after}"] > .blk-ai_block'); return { state: r?.dataset.state ?? null, note: r?.querySelector('[data-testid="ai-block-note"]')?.textContent ?? null } })()`),
+          requests: cdp.recentRequests(todoClickAt).filter((r) => r.includes('/ai/') || r.includes('/api/')).slice(-12),
+        })
         check('★ /AI할일 — 결과는 할 일만 · 원문은 다른 AI 블록의 결과를 빼고 읽었다("요약:" 이 없다)',
           String(todoOption).startsWith('AI 할 일') && todos.ok && todos.got.kind === 'action_items' && todos.got.kids.every(([type, t]) => type === 'to_do' && t.startsWith('할 일: ') && !t.includes('요약'))
             && (await waitFor(`document.querySelectorAll('[data-block-id="${after}"] > .blk-group input.blk-checkbox').length === 3`, 5000)),
-          JSON.stringify({ todoOption, todos }))
+          await todoDiag())
         const usage = await dbQuery(`SELECT feature, status FROM ai_usage WHERE workspace_id = $1`, [ws])
         check('★ 생성마다 응답 하나 · 기능 block — 넷(요약 · 다시 · 다시 · 할 일) · 묻고 취소한 것은 세지 않는다',
-          usage.length === 4 && usage.every((u) => u.feature === 'block' && u.status === 'completed'), JSON.stringify(usage))
+          usage.length === 4 && usage.every((u) => u.feature === 'block' && u.status === 'completed'), JSON.stringify({ usage, diag: usage.length === 4 ? null : await todoDiag() }))
 
         // ⑥ 보기만 하는 사람 — 결과는 보이고 단추는 꺼졌다(까닭)
         const viewer = await joinAs(ws, await createUser(`AI 블록을 보기만 ${stamp}`), 'member')
