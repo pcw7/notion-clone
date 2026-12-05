@@ -29,7 +29,8 @@ import { specOf, type BlockType } from '../block/types.ts'
 import { trashRow } from '../database/row.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
-import { diffDocs } from '../export/markdown-edit.ts'
+import { applyContentUpdates, diffDocs, insertContent, type InsertPlace } from '../export/markdown-edit.ts'
+import type { PageRenderer } from '../export/page-markdown.ts'
 import { asBlockId } from '../ids.ts'
 import { recordCoalescedActivity } from '../notification/activity.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
@@ -442,8 +443,15 @@ export const deleteApiBlock: V1Handler = async ({ ctx, params, request }) => {
 export type ContentOp =
   | { readonly op: 'append'; readonly blocks: readonly EditorBlock[] }
   | { readonly op: 'replace_text'; readonly find: string; readonly replace: string; readonly all: boolean }
+  /** MD-4 — Markdown 글에서 찾아 바꾼다(MD-2 `update_content` 와 같은 엔진 · 한 항목). */
+  | { readonly op: 'update'; readonly oldStr: string; readonly newStr: string; readonly replaceAll: boolean; readonly allowDeleting: boolean }
+  /** MD-4 — Markdown 을 처음 · 끝 · 고른 글 뒤에 끼운다(MD-2 `insert_content` 와 같은 엔진). */
+  | { readonly op: 'insert'; readonly markdown: string; readonly place: InsertPlace }
 
-export type ContentEdit = { readonly appended: number; readonly replaced: number }
+export type ContentEdit = { readonly appended: number; readonly replaced: number; readonly updated: number; readonly inserted: number }
+
+/** `update` · `insert` 연산이 쓰는 렌더러 공급자 — 지금 문서로 글을 그리는 쪽(없으면 그 연산은 못 쓴다). */
+export type RendererFor = (doc: EditorDoc) => Promise<{ readonly ok: true; readonly value: PageRenderer } | { readonly ok: false; readonly reply: V1Reply }>
 
 /** 연산의 실패 글 — `at` 은 `content[i]`. 모델이 읽고 고친다(영어). */
 function replaceFailureText(at: string, failure: ReplaceTextFailure): string {
@@ -460,9 +468,24 @@ function replaceFailureText(at: string, failure: ReplaceTextFailure): string {
 }
 
 /**
- * 본문을 **문서 단위**로 고친다(MD-2 · Markdown API) — `compute` 가 본문 세션이 읽은 문서에서 고친 문서를 만들고, 그 차이(블록 id 로 견준 지우기 → 고치기 → 붙이기)를
- * 기존의 쓰기 길(`appendBlocksIn` · `updateBlockIn` · `deleteBlockIn`)로 같은 본문 세션에 쓴다. 쓰기 길은 `editBody` 하나다 — 잠금 · 권한 · 출처 `api` · 활동 ·
- * 편집 기록을 두 벌 만들지 않는다. `compute` 가 거절하면 아무것도 쓰지 않는다.
+ * 두 문서의 차이(블록 id 로 견준 지우기 → 고치기 → 붙이기)를 기존의 쓰기 길(`appendBlocksIn` · `updateBlockIn` · `deleteBlockIn`)로 같은 본문 세션에 쓴다.
+ * 충돌(앞서 붙지 못함)이면 false.
+ */
+function writeDocDiff(body: PageBodyWrite, before: EditorDoc, after: EditorDoc): boolean {
+  for (const op of diffDocs(before, after)) {
+    const outcome = applyEdit(body, (tr, pm) => {
+      if (op.op === 'delete') return deleteBlockIn(tr, pm, op.id)
+      if (op.op === 'update') return updateBlockIn(tr, pm, op.block, { textChanged: op.textChanged, cellsChanged: op.cellsChanged })
+      return appendBlocksIn(tr, pm, op.parentId, op.after === null ? { kind: 'start' } : { kind: 'after', id: op.after }, op.blocks)
+    })
+    if (outcome !== 'ok') return false
+  }
+  return true
+}
+
+/**
+ * 본문을 **문서 단위**로 고친다(MD-2 · Markdown API) — `compute` 가 본문 세션이 읽은 문서에서 고친 문서를 만들고, 그 차이를 `writeDocDiff` 로 같은 본문 세션에 쓴다.
+ * 쓰기 길은 `editBody` 하나다 — 잠금 · 권한 · 출처 `api` · 활동 · 편집 기록을 두 벌 만들지 않는다. `compute` 가 거절하면 아무것도 쓰지 않는다.
  */
 export async function editPageDoc<T>(
   ctx: SessionContext,
@@ -473,14 +496,7 @@ export async function editPageDoc<T>(
     // `seq` — 잠근 뒤 읽은 본문의 마지막 seq. `If-Match` 가 이것과 같아야 쓴다(MD-3 · 같은 잠금 안이라 읽고-쓰기 사이에 끼어들 틈이 없다)
     const made = await compute(current, body.seq)
     if (!made.ok) return no(made.reply)
-    for (const op of diffDocs(current, made.doc)) {
-      const outcome = applyEdit(body, (tr, pm) => {
-        if (op.op === 'delete') return deleteBlockIn(tr, pm, op.id)
-        if (op.op === 'update') return updateBlockIn(tr, pm, op.block, { textChanged: op.textChanged, cellsChanged: op.cellsChanged })
-        return appendBlocksIn(tr, pm, op.parentId, op.after === null ? { kind: 'start' } : { kind: 'after', id: op.after }, op.blocks)
-      })
-      if (outcome !== 'ok') return no(conflict())
-    }
+    if (!writeDocDiff(body, current, made.doc)) return no(conflict())
     return yes(made.extra)
   })
   return done.ok ? { ok: true, value: done.value } : { ok: false, reply: done.reply }
@@ -490,11 +506,37 @@ export async function editPageDoc<T>(
  * 한 페이지 본문에 델타들을 **차례대로 한 번에** 적용한다 — 같은 본문 세션 · 같은 잠금 · 같은 권한(`editBody`) · 출처 `api`.
  * 하나라도 실패하면 아무것도 쓰지 않는다(세션의 변경은 `finish` 에서만 쌓인다). 준 순서대로 적용하므로 뒤 연산은 앞 연산의 결과를 본다.
  */
-export async function editPageContent(ctx: SessionContext, pageId: string, ops: readonly ContentOp[]): Promise<{ readonly ok: true; readonly value: ContentEdit } | { readonly ok: false; readonly reply: V1Reply }> {
+export async function editPageContent(
+  ctx: SessionContext,
+  pageId: string,
+  ops: readonly ContentOp[],
+  /** `update` · `insert` 연산이 있을 때만 쓴다 — 지금 문서의 글 렌더러(MD-4). */
+  rendererFor?: RendererFor,
+): Promise<{ readonly ok: true; readonly value: ContentEdit } | { readonly ok: false; readonly reply: V1Reply }> {
   const done = await editBody(ctx, pageId, async (_tx, body): Promise<Step<ContentEdit>> => {
     let appended = 0
     let replaced = 0
+    let updated = 0
+    let inserted = 0
     for (const [i, op] of ops.entries()) {
+      if (op.op === 'update' || op.op === 'insert') {
+        if (rendererFor === undefined) return no(invalid(`content[${i}]: this operation needs a Markdown renderer.`))
+        const current = body.read()
+        const made = await rendererFor(current)
+        if (!made.ok) return no(made.reply)
+        if (op.op === 'update') {
+          const out = applyContentUpdates(current, made.value, [{ oldStr: op.oldStr, newStr: op.newStr, replaceAll: op.replaceAll }], op.allowDeleting)
+          if (!out.ok) return no(invalid(`content[${i}]: ${out.message.replace('None of the 1 content_updates matched the page, so nothing was changed. ', '').replace(/content_updates\[0\]: /g, '')}`))
+          if (!writeDocDiff(body, current, out.doc)) return no(conflict())
+          updated += 1
+        } else {
+          const out = insertContent(current, made.value, op.markdown, op.place)
+          if (!out.ok) return no(invalid(`content[${i}]: ${out.message}`))
+          if (!writeDocDiff(body, current, out.doc)) return no(conflict())
+          inserted += 1
+        }
+        continue
+      }
       if (op.op === 'append') {
         const outcome = applyEdit(body, (tr, pm) => appendBlocksIn(tr, pm, null, { kind: 'end' }, op.blocks))
         if (outcome !== 'ok') return no(notFound(pageId))
@@ -513,7 +555,7 @@ export async function editPageContent(ctx: SessionContext, pageId: string, ops: 
       }
       replaced += result.count
     }
-    return yes({ appended, replaced })
+    return yes({ appended, replaced, updated, inserted })
   })
   return done.ok ? { ok: true, value: done.value } : { ok: false, reply: done.reply }
 }

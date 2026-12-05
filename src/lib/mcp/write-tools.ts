@@ -10,16 +10,19 @@
  *   · `create-comment` → `createApiComment`(`POST /v1/comments`)
  *
  * 삭제 · 휴지통 · 옮기기 도구는 **만들지 않는다**(되돌리기 어려운 동작을 에이전트에 열지 않는다). `update-page` 는 **델타만** 준다(끝에 붙이기 · 글 바꾸기) — 페이지 전체를
- * 갈아 끼우는 연산은 없다(에이전트가 읽고-고쳐-쓰는 사이 사람이 쓴 것이 날아간다).
+ * 갈아 끼우는 연산은 없다(에이전트가 읽고-고쳐-쓰는 사이 사람이 쓴 것이 날아간다 — MD-4 에서도 `replace_content` 는 MCP 에 열지 않는다).
+ * MD-4: `update`(= MD-2 `update_content` 한 항목) · `insert`(= `insert_content`) 는 Markdown API 와 **같은 엔진 함수**(`export/markdown-edit.ts`)를 탄다.
  *
  * 볼 수 없는 것 · 없는 것 · 휴지통에 있는 것은 같은 글이다(`NOT_FOUND`). 잠긴 페이지 · 읽기만 되는 사람은 모델이 따라 할 수 있는 문장으로 쓴다. 영어.
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { editPageContent, type ContentOp } from '../api/blocks.ts'
+import { editPageContent, type ContentOp, type RendererFor } from '../api/blocks.ts'
+import { createPageRenderer, PAGE_MARKDOWN_MAX_BLOCKS } from '../export/page-markdown.ts'
+import type { InsertPlace } from '../export/markdown-edit.ts'
 import { createApiComment } from '../api/comments.ts'
 import { loadPageIn, readApiOptions, readApiPage, readApiProperties } from '../api/page-object.ts'
-import { apiLinks, createApiPageWith, LOCKED_MESSAGE, updateApiPage } from '../api/pages.ts'
+import { apiLinks, createApiPageWith, invalid, LOCKED_MESSAGE, notFound, updateApiPage } from '../api/pages.ts'
 import { TITLE_PROPERTY_ID, type ApiProperty } from '../api/property-values.ts'
 import type { V1Reply } from '../api/v1.ts'
 import { parseApiId } from '../api/v1-protocol.ts'
@@ -157,7 +160,11 @@ function fetchedId(raw: string): string {
   return target.kind === 'id' ? target.id : raw
 }
 
-export type UpdateOp = { readonly op: 'append'; readonly markdown: string } | { readonly op: 'replace_text'; readonly find: string; readonly replace: string; readonly all: boolean }
+export type UpdateOp =
+  | { readonly op: 'append'; readonly markdown: string }
+  | { readonly op: 'replace_text'; readonly find: string; readonly replace: string; readonly all: boolean }
+  | { readonly op: 'update'; readonly oldStr: string; readonly newStr: string; readonly replaceAll: boolean }
+  | { readonly op: 'insert'; readonly markdown: string; readonly place: InsertPlace }
 
 export function parseUpdatePageArgs(
   args: unknown,
@@ -168,13 +175,16 @@ export function parseUpdatePageArgs(
       readonly title: string | undefined
       readonly properties: unknown
       readonly content: readonly UpdateOp[]
+      /** `update` 연산이 하위 페이지 · 데이터베이스를 지워도 되는가(MD-4 — 기본 false). */
+      readonly allowDeleting: boolean
       /** 스킬 표시(SK-1) — 없으면 건드리지 않는다. `description` 은 undefined = 그대로 · null = 지움 · 글 = 고침(저장할 모양). */
       readonly skill: { readonly isSkill: boolean | undefined; readonly description: string | null | undefined } | null
     }
   | { readonly ok: false; readonly message: string } {
   if (!isObject(args)) return { ok: false, message: 'Invalid arguments: expected {"page_id": "<uuid>", "title"?, "properties"?, "content"?: [ops]}.' }
-  const extra = Object.keys(args).find((k) => !['page_id', 'title', 'properties', 'content', 'is_skill', 'skill_description'].includes(k))
-  if (extra !== undefined) return { ok: false, message: `Invalid arguments: "${extra}" is not a field. Use page_id, title, properties, content, is_skill and skill_description.` }
+  const extra = Object.keys(args).find((k) => !['page_id', 'title', 'properties', 'content', 'allow_deleting_content', 'is_skill', 'skill_description'].includes(k))
+  if (extra !== undefined) return { ok: false, message: `Invalid arguments: "${extra}" is not a field. Use page_id, title, properties, content, allow_deleting_content, is_skill and skill_description.` }
+  if (args.allow_deleting_content !== undefined && typeof args.allow_deleting_content !== 'boolean') return { ok: false, message: 'Invalid arguments: "allow_deleting_content" must be true or false.' }
   if (typeof args.page_id !== 'string') return { ok: false, message: 'Invalid arguments: "page_id" must be a page UUID or an app URL (use search to find it).' }
   const target = fetchTargetOf(args.page_id)
   if (target.kind !== 'id') return { ok: false, message: 'Invalid arguments: "page_id" must be a page UUID or an app URL (use search to find it).' }
@@ -182,7 +192,9 @@ export function parseUpdatePageArgs(
   if (args.properties !== undefined && !isObject(args.properties)) return { ok: false, message: 'Invalid arguments: "properties" must be an object like {"Status": "Done"}.' }
   const content: UpdateOp[] = []
   if (args.content !== undefined) {
-    if (!Array.isArray(args.content)) return { ok: false, message: 'Invalid arguments: "content" must be an array of operations: {"op": "append", "markdown": …} or {"op": "replace_text", "find": …, "replace": …}.' }
+    if (!Array.isArray(args.content)) {
+      return { ok: false, message: 'Invalid arguments: "content" must be an array of operations: {"op": "update", "old_str": …, "new_str": …}, {"op": "insert", "markdown": …}, {"op": "append", "markdown": …} or {"op": "replace_text", "find": …, "replace": …}.' }
+    }
     for (const [i, raw] of args.content.entries()) {
       const at = `content[${i}]`
       if (!isObject(raw)) return { ok: false, message: `Invalid arguments: ${at} must be an object with an "op".` }
@@ -198,8 +210,29 @@ export function parseUpdatePageArgs(
         if (typeof raw.replace !== 'string') return { ok: false, message: `Invalid arguments: ${at}.replace must be a string (use "" to delete the text).` }
         if (raw.all !== undefined && typeof raw.all !== 'boolean') return { ok: false, message: `Invalid arguments: ${at}.all must be true or false.` }
         content.push({ op: 'replace_text', find: raw.find, replace: raw.replace, all: raw.all === true })
+      } else if (raw.op === 'update') {
+        const unknown = Object.keys(raw).find((k) => !['op', 'old_str', 'new_str', 'replace_all_matches'].includes(k))
+        if (unknown !== undefined) return { ok: false, message: `Invalid arguments: ${at}.${unknown} is not a field of "update" (use old_str, new_str, replace_all_matches).` }
+        if (typeof raw.old_str !== 'string' || raw.old_str === '') return { ok: false, message: `Invalid arguments: ${at}.old_str must be a non-empty string.` }
+        if (typeof raw.new_str !== 'string') return { ok: false, message: `Invalid arguments: ${at}.new_str must be a string (use "" to delete the text).` }
+        if (raw.replace_all_matches !== undefined && typeof raw.replace_all_matches !== 'boolean') return { ok: false, message: `Invalid arguments: ${at}.replace_all_matches must be true or false.` }
+        content.push({ op: 'update', oldStr: raw.old_str, newStr: raw.new_str, replaceAll: raw.replace_all_matches === true })
+      } else if (raw.op === 'insert') {
+        const unknown = Object.keys(raw).find((k) => !['op', 'markdown', 'after', 'position'].includes(k))
+        if (unknown !== undefined) return { ok: false, message: `Invalid arguments: ${at}.${unknown} is not a field of "insert" (use markdown, after or position).` }
+        if (typeof raw.markdown !== 'string' || raw.markdown.trim() === '') return { ok: false, message: `Invalid arguments: ${at}.markdown must be a non-empty Markdown string.` }
+        if (raw.after !== undefined && raw.position !== undefined) return { ok: false, message: `Invalid arguments: ${at} takes "after" or "position", not both.` }
+        let place: InsertPlace = { kind: 'end' }
+        if (raw.after !== undefined) {
+          if (typeof raw.after !== 'string') return { ok: false, message: `Invalid arguments: ${at}.after must be a string (text from the page, or "start...end").` }
+          place = { kind: 'after', selection: raw.after }
+        } else if (raw.position !== undefined) {
+          if (raw.position !== 'start' && raw.position !== 'end') return { ok: false, message: `Invalid arguments: ${at}.position must be "start" or "end".` }
+          place = { kind: raw.position }
+        }
+        content.push({ op: 'insert', markdown: raw.markdown, place })
       } else {
-        return { ok: false, message: `Invalid arguments: ${at}.op must be "append" or "replace_text". There is no operation that replaces the whole page — edit only the parts you mean to change.` }
+        return { ok: false, message: `Invalid arguments: ${at}.op must be "update", "insert", "append" or "replace_text". There is no operation that replaces the whole page — edit only the parts you mean to change.` }
       }
     }
   }
@@ -224,7 +257,7 @@ export function parseUpdatePageArgs(
   if (args.title === undefined && args.properties === undefined && content.length === 0 && skill === null) {
     return { ok: false, message: 'Nothing to update: pass "title", "properties", "content", "is_skill" and/or "skill_description".' }
   }
-  return { ok: true, pageId: target.id, title: args.title, properties: args.properties, content, skill }
+  return { ok: true, pageId: target.id, title: args.title, properties: args.properties, content, allowDeleting: args.allow_deleting_content === true, skill }
 }
 
 export function parseCreateCommentArgs(args: unknown): { readonly ok: true; readonly pageId: string; readonly text: string } | { readonly ok: false; readonly message: string } {
@@ -356,16 +389,30 @@ export async function runUpdatePage(ctx: SessionContext, args: unknown, request:
       const md = markdownToBlocks(op.markdown)
       if (!md.ok) return fail(`content[${i}]: ${md.message} Nothing was changed.`, 'error', pageId)
       ops.push({ op: 'append', blocks: md.blocks })
+    } else if (op.op === 'update') {
+      ops.push({ ...op, allowDeleting: parsed.allowDeleting })
     } else {
       ops.push(op)
+    }
+  }
+  // `update` · `insert` 는 Markdown 엔진(MD-2)을 탄다 — 본문 세션이 읽은 지금 문서로 글을 그리는 렌더러(`GET …/markdown` 과 같은 직렬화기 · 같은 멘션 거르기)
+  const links = apiLinks(ctx, request)
+  const rendererFor: RendererFor = async (doc) => {
+    const made = await createPageRenderer(ctx, pageId, links, doc)
+    if (made.ok) return made
+    return {
+      ok: false,
+      reply: made.reason === 'too_large' ? invalid(`The page has more than ${PAGE_MARKDOWN_MAX_BLOCKS} blocks, so part of it can't be seen as Markdown. Use append or replace_text.`) : notFound('page', pageId),
     }
   }
 
   // 본문 델타가 먼저다 — 한 본문 세션에서 한 번에(하나라도 실패하면 아무것도 쓰지 않는다). 속성은 위에서 같은 검사를 이미 통과했다
   let appended = 0
   let replaced = 0
+  let updated = 0
+  let inserted = 0
   if (ops.length > 0) {
-    const edited = await editPageContent(ctx, pageId, ops)
+    const edited = await editPageContent(ctx, pageId, ops, rendererFor)
     if (!edited.ok) {
       if (edited.reply.ok) return fail('Unexpected reply.', 'error', pageId)
       const failed = failureOf(edited.reply, NOT_FOUND, pageId)
@@ -373,6 +420,8 @@ export async function runUpdatePage(ctx: SessionContext, args: unknown, request:
     }
     appended = edited.value.appended
     replaced = edited.value.replaced
+    updated = edited.value.updated
+    inserted = edited.value.inserted
   }
   if (properties !== null) {
     const reply = await updateApiPage({ ctx, request, params: { page_id: pageId }, body: { properties }, requestId: 'mcp' })
@@ -410,6 +459,8 @@ export async function runUpdatePage(ctx: SessionContext, args: unknown, request:
     changes.push(`properties (${Object.keys(properties).filter((k) => parsed.title === undefined || k !== head.schema.find((p) => p.type === 'title')?.name).join(', ')})`)
   }
   if (ops.some((o) => o.op === 'replace_text')) changes.push(`replaced ${replaced} occurrence${replaced === 1 ? '' : 's'} of text`)
+  if (updated > 0) changes.push(`edited text with ${updated} update${updated === 1 ? '' : 's'}`)
+  if (inserted > 0) changes.push(`inserted Markdown ${inserted} time${inserted === 1 ? '' : 's'}`)
   if (ops.some((o) => o.op === 'append')) changes.push(`appended ${appended} block${appended === 1 ? '' : 's'}`)
   if (skillNote !== null) changes.push(skillNote)
   const text = [`Updated page:`, pageLine(title, pageId, url), `Changed: ${changes.join('; ')}.`, '', 'Use fetch to read the page again.']
@@ -477,7 +528,7 @@ export const MCP_WRITE_TOOLS = [
     name: 'update-page',
     title: 'Update page',
     description:
-      'Change a page with deltas only. Set title and/or properties (plain values by property name), and/or apply content operations in order: {"op":"append","markdown":"..."} adds Markdown at the end; {"op":"replace_text","find":"...","replace":"...","all"?:true} replaces text inside one block. There is no whole-page replace. Fetch the page first to read its current text, because people may have edited it. All operations apply together or not at all.',
+      'Change a page with deltas only. Set title and/or properties (plain values by property name), and/or apply content operations in order: {"op":"update","old_str":"...","new_str":"...","replace_all_matches"?:true} finds text exactly as fetch shows it (Markdown, may span formatting and blocks) and rewrites only the blocks it touches; {"op":"insert","markdown":"...","after"?:"text" | "start...end","position"?:"start"|"end"} inserts Markdown (default: at the end); {"op":"append","markdown":"..."} adds lenient Markdown at the end; {"op":"replace_text","find":"...","replace":"...","all"?:true} replaces plain text inside one formatting run of one block (use update for anything wider). update and insert refuse placeholder comments and mentions of pages you cannot see; deleting child pages or databases needs allow_deleting_content: true. There is no whole-page replace. Fetch the page first to read its current text, because people may have edited it. All operations apply together or not at all.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -486,14 +537,20 @@ export const MCP_WRITE_TOOLS = [
         properties: { type: 'object', description: 'Database row values by property name, like {"Status": "Done"}.' },
         is_skill: { type: 'boolean', description: 'true makes this page a skill (instructions for a repeatable workflow, found with search-skills); false turns it back into a normal page. Needs edit access; not available to guests.' },
         skill_description: { type: ['string', 'null'], description: `One-line description of when to use the skill (at most ${SKILL_DESCRIPTION_MAX} characters); null clears it. For skill pages only.` },
+        allow_deleting_content: { type: 'boolean', description: 'Allow update operations to delete child pages or databases (default false). Pages you cannot see can never be deleted.' },
         content: {
           type: 'array',
           description: 'Operations applied in order.',
           items: {
             type: 'object',
             properties: {
-              op: { type: 'string', enum: ['append', 'replace_text'] },
-              markdown: { type: 'string', description: 'For append: Markdown to add at the end of the page.' },
+              op: { type: 'string', enum: ['update', 'insert', 'append', 'replace_text'] },
+              old_str: { type: 'string', description: 'For update: text to find in the Markdown that fetch shows (exact, case-sensitive; one match unless replace_all_matches).' },
+              new_str: { type: 'string', description: 'For update: the new Markdown text ("" deletes).' },
+              replace_all_matches: { type: 'boolean', description: 'For update: rewrite every match (otherwise exactly one match is required).' },
+              after: { type: 'string', description: 'For insert: put the Markdown after this text of the page (or "start of text...end of text").' },
+              position: { type: 'string', enum: ['start', 'end'], description: 'For insert: start or end of the page (default end).' },
+              markdown: { type: 'string', description: 'For append and insert: the Markdown to add.' },
               find: { type: 'string', description: 'For replace_text: text to find (matches inside one block, within one formatting run).' },
               replace: { type: 'string', description: 'For replace_text: the new text ("" deletes).' },
               all: { type: 'boolean', description: 'For replace_text: replace every match (otherwise exactly one match is required).' },

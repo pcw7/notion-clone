@@ -91,7 +91,7 @@ export type MarkdownLinks = {
    * 본문 글자에 건 링크의 주소를 바꾼다(10n-66) — 이 앱의 주소가 이 내보내기 안의 페이지를 가리키면 ZIP 안의 상대 경로로(`plan.ts`). 주지
    * 않으면 그대로. 안전한 주소인지는 바꾼 **뒤에** 본다(상대 경로는 안전하다 · 바꾸지 못한 `javascript:` 는 여전히 뺀다).
    */
-  readonly href?: (url: string) => string
+  readonly href?: (url: string) => string | null // null — 링크 없이 글자만 남긴다(손실로 세지 않는다 · MD-4: 이 ZIP 밖 페이지의 멘션)
   /**
    * 위 `page` · `image` · `file` 이 뺀 자리에 **남길 한 줄**(MD-1 · 공개 API) — 주석 한 줄이다. 없거나 null 이면 아무것도 남기지 않는다(ZIP 의
    * 익스포트는 `losses` 로만 센다). API 는 빈 곳이 조용히 생기지 않게 사유를 적는다.
@@ -100,7 +100,7 @@ export type MarkdownLinks = {
 }
 
 /** 글자 링크의 주소를 바꾸는 함수 — 기본은 그대로. */
-type LinkRewrite = (url: string) => string
+type LinkRewrite = (url: string) => string | null
 const keepLink: LinkRewrite = (url) => url
 
 /** Markdown 으로 옮기지 못한 것. 전부 0 이면 무손실이다. */

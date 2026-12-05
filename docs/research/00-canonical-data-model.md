@@ -9348,6 +9348,41 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > 잇지만 같은 종류끼리 앞에서부터 짝짓기 때문에 순서가 크게 바뀌면 엉뚱한 블록이 id 를 잇는다 — MD-2 ⑧ a 와 같다) (d) 표 · 열이 든 구간은 표만 되고 열 · 자식이 펴지는 블록이 구간에 들면 `replace_content` 가 400 이다
 > — 이런 페이지는 `replace_content_range` 로 그 둘레만 바꾼다.
 
+**[보강 MD-4] Markdown — MCP `update-page` 에 같은 엔진의 두 연산 · ZIP 내보내기의 멘션 표기** ⟨69번 트랙 넷째 조각 · 09 F-09-22 · F-09-19 · F-09-14 · 2026-12-05 · 마이그레이션 없음⟩
+> ① **MCP `update-page` 의 `content` 연산에 `update` · `insert` 를 더한다 — Markdown API 와 같은 엔진 함수**(`export/markdown-edit.ts` 의 `applyContentUpdates` · `insertContent`
+> — 새 편집 엔진 · 새 쓰기 길 없음). `{"op":"update","old_str","new_str","replace_all_matches"?}` 는 `fetch` 가 보여 주는 글에서 정확히 찾는다(서식 · 블록 경계를 넘어도 된다) — MD-2
+> `update_content` 의 **한 항목**이다(엄격 파서 · 보이지 않는 것 막기 · 구간 맵 · 손대지 않은 블록의 id 보존 · 일치 없음/여럿 오류가 같다). 한 연산이 일치 없음이면 **오류**다
+> (API 의 `warnings: no_match` 는 "건너뛰고 나머지는 한다" 였지만 한 연산 = 한 항목이고 "전부 되거나 전부 안 된다" 가 앞서므로 오류 글 `content[i]: old_str "…" was not found …`).
+> `{"op":"insert","markdown","after"?|"position"?}`(`position` 은 `"start"` · `"end"` — 기본 끝 · 둘을 같이 주면 거절)는 MD-2 `insert_content` 와 같다. 도구 인자에
+> `allow_deleting_content?`(기본 false)를 더한다 — `update` 가 **하위 페이지 · 데이터베이스를 지우게 되면** 없으면 거절(오류 글에 이름 · id)이고, **볼 수 없는 것**은 플래그가 있어도
+> 못 지운다(자리 표시 주석 · 볼 수 없는 멘션 규칙 그대로 — MD-2 ④ 와 같은 함수). 지우는 편집의 허락은 연산이 아니라 **호출**의 인자다(에이전트가 연산 하나만 슬쩍 허락받지 못한다).
+> ② **MCP 에는 `replace_content` · `replace_content_range` 를 열지 않는다 — MC-2 의 "본문 전체를 바꾸는 연산은 없다" 판결을 지킨다.** 까닭은 그대로다: 에이전트가 읽고-고쳐-쓰는 사이
+> 사람이 쓴 것이 날아간다. MD-3 가 `If-Match` 로 API 쪽은 막았지만 MCP 의 `fetch` 는 `ETag` 를 주지 않고 모델이 버전을 들고 다니는 것을 믿을 수 없다. 델타(`update` · `insert` ·
+> `append` · `replace_text`)는 읽은 뒤에 사람이 쓴 것이 남는다(MC-2 ③). 모르는 `op`(`replace_content` 포함)는 "There is no operation that replaces the whole page" 로 거절한다.
+> ③ **옛 연산 `append` · `replace_text` 는 남긴다(호환).** 둘 다 **엔진으로 옮기지 않았다** — 뜻이 다르기 때문이다:
+> `append` ≠ `insert` 의 `position: end`: `append` 는 가져오기의 **느슨한 변환기**(`markdownToDoc` — `create-pages` 의 `content` 와 같은 읽기 · 못 담는 것은 조용히 버린다)로 블록을
+> 만들어 끝에 붙인다. `insert` 는 **엄격 파서**(못 담는 것이 있으면 거절)를 쓰고 볼 수 없는 멘션 표지를 되돌린다. 에이전트가 이미 쓰던 `append` 의 결과가 조용히 달라지거나
+> 거절되기 시작하면 안 된다. `replace_text` ≠ `update`: `replace_text` 는 **평문** 찾기이고 한 블록 · 한 서식 조각 안이다(서식을 이어받는다 · 걸치면 거절) — 블록 구조를 건드리지 않는다는
+> 것이 보장이다. `update` 는 Markdown 글에서 찾아 서식 · 블록을 넘는다. `update-page` 설명에 한 줄로 적는다("replace_text replaces plain text inside one formatting run of one block (use update
+> for anything wider)").
+> ④ **원자성 — 한 요청의 연산들은 차례대로이고 전부 되거나 전부 안 된다.** `update` · `insert` 도 `editPageContent` 의 **같은 본문 세션**(`editBody` — 같은 잠금 · 같은 권한 · 출처 `api`)에서
+> 돈다: 연산마다 그 시점의 본문으로 글을 그려(렌더러 — `GET …/markdown` 과 같은 직렬화기 · 멘션 거르기) 고친 문서의 차이를 쓴다(`writeDocDiff` — API 의 `editPageDoc` 과 한 함수).
+> 뒤 연산은 앞 연산의 결과를 본다(옛 연산과 섞어도). 하나라도 틀리면 세션이 쌓지 않으므로 앞 연산도 없던 일이다. 속성 · 제목은 쓰기 전에 모두 옮겨 보고 본문 뒤에 쓴다(MC-2 와 같다).
+> ⑤ **능력** — 연산별(`update` · `replace_text` = `update_content` · `insert` · `append` = `insert_content` · MD-2 와 같다 · 지금의 `updatePageCapabilities`). 읽기 전용 토큰은 `update-page` 를
+> 목록에서 못 본다(지금과 같다). `tools/list` 의 입력 스키마(`op` enum · `old_str` · `new_str` · `replace_all_matches` · `after` · `position` · `allow_deleting_content`) · 설명 · `initialize` 의 안내가 따라온다.
+> ⑥ **ZIP 내보내기의 페이지 멘션 — MD-1 의 남은 위험 (a) 를 닫는다.** 전에는 ZIP 이 멘션에 저장된 글자(만든 때의 제목)를 썼다 — 권한 없는 사람에게 제목이 새고 이름을 바꿔도 옛 제목이 남았다.
+> 이제 **`prepareExport` 가 계획을 짜기 전에** 스냅숏의 모든 페이지(제목 · 본문 · 행 속성 칸)의 페이지 · 데이터베이스 멘션을 **내보내는 사람의 권한으로** 푼다(`export/download.ts`
+> `resolveExportMentions` — 멘션 찾기 · 바꾸기는 `export/mentions.ts` 의 순수 함수 하나를 Markdown API · MCP `fetch`(`export/page-markdown.ts`)와 **같이 쓰고**, 제목 읽기도 같은 함수
+> `loadMentionTitles`): 읽을 수 없으면(권한 없음 · 없음 · 휴지통 — 가르지 않는다) `(inaccessible page)` · 읽을 수 있으면 **지금의 제목**. 링크는 표지 `mention:<id>` 로 걸어 두고 계획(`plan.ts` 의 `href`)이
+> **이 ZIP 안의 페이지 · 데이터베이스면 상대 경로**(하위 페이지 링크와 같은 인코딩)로, **밖이면 링크 없이 제목 글자만**(앱 주소는 풀린 ZIP 에서 열리지 않으므로 — 전의 "멘션에 링크 없음" 과 같은 모양) 쓴다
+> (`LinkRewrite` 가 `null` 을 돌려주면 링크를 떼되 손실로 세지 않는다). 워크스페이스 · 페이지 · 뷰 ZIP(VE-2)이 모두 `prepareExport` 한 길이라 한 곳에서 걸린다 — CSV 의 속성 칸도 같다.
+> ⑦ **시험** — `mcp/mcp-write.db.test.ts`(블록을 넘는 일치 · no_match · 여럿 · `replace_all_matches` · 엄격 파서 · 자리 표시 · 볼 수 없는 멘션 · 지우기 플래그 · 숨은 하위 · 원자성 · id 보존 ·
+> insert 셋 · 옛 연산 · 스키마) · `mcp/mcp-sdk.db.test.ts`(공식 SDK 로 `update` · `insert`) · `mcp/tool-capabilities.test.ts` · `export/download.db.test.ts` ⑤(볼 수 없는 멘션 · 지금의 제목 · 상대 링크 ·
+> 옛 제목이 ZIP 어디에도 없다). 반사실: MCP 의 `allow_deleting_content` 를 늘 참으로 · ZIP 의 멘션 권한 거르기를 빼면 각 시험이 떨어진다.
+> ⑧ **남은 위험**: (a) MCP `fetch` 는 `ETag` 를 주지 않아 `update` 는 "읽은 글에서 찾는다" 가 유일한 동시성 보호다(찾는 글이 이미 바뀌었으면 `no_match` — 안전한 쪽 · 다른 곳을 사람이 고친 것은 남는다).
+> (b) 한 호출 안 연산마다 렌더러를 다시 만든다(스냅숏 읽기 + 멘션 제목 읽기) — 연산이 많은 호출은 느리다(연산 수 상한 없음 · 요청 본문 500KB 가 간접 상한). (c) ZIP 은 같은 쪽 데이터베이스의 **볼 수 없는
+> 데이터베이스** 멘션도 `(inaccessible page)` 로 쓴다(MD-1 의 (b) 와 같은 표기).
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
