@@ -10,6 +10,13 @@ import { isTheme, toggledTheme } from '@/lib/settings/registry'
 /** 사이드바를 접거나 편다 — 사이드바가 듣는다(`sidebar.tsx` · Ctrl/Cmd+\ 와 같은 일). */
 export const SIDEBAR_TOGGLE_EVENT = 'nc:toggle-sidebar'
 
+/** "키보드 단축키" 도움말을 연다 — `shortcuts-host.tsx` 가 듣는다(KS-1 · 팔레트의 작업 줄 · 사이드바의 줄이 부른다). */
+export const SHORTCUTS_OPEN_EVENT = 'nc:open-shortcuts'
+
+export function openShortcutsPanel(): void {
+  window.dispatchEvent(new CustomEvent(SHORTCUTS_OPEN_EVENT))
+}
+
 export function requestSidebarToggle(): void {
   window.dispatchEvent(new CustomEvent(SIDEBAR_TOGGLE_EVENT))
 }

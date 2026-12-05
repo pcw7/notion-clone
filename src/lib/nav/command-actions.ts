@@ -11,11 +11,16 @@
  * 앞으로 → 낱말 안, 같으면 이 목록의 차례. 입력이 비면 작업을 보이지 않는다(빈 입력은 "이동 모드" — 최근 방문이다 · F-07-01).
  */
 
-export const COMMAND_ACTION_IDS = ['new-page', 'copy-link', 'toggle-theme', 'toggle-sidebar', 'open-settings', 'open-inbox', 'go-home'] as const
+import { formatShortcut, type ShortcutId } from '../shortcuts/registry.ts'
+
+export const COMMAND_ACTION_IDS = ['new-page', 'copy-link', 'toggle-theme', 'toggle-sidebar', 'open-settings', 'open-inbox', 'go-home', 'open-shortcuts'] as const
 export type CommandActionId = (typeof COMMAND_ACTION_IDS)[number]
 
-/** 단축키(학습 유도 — 07 *"각 항목에 해당 단축키 표시"*) — 화면이 쓰는 기기(⌘ · Ctrl)에 맞춰 적는다. */
-export type CommandShortcut = { readonly mod: true; readonly shift?: boolean; readonly key: string }
+/**
+ * 단축키(학습 유도 — 07 *"각 항목에 해당 단축키 표시"*) — **레지스트리의 id**다(KS-1 · 키 정의는 `shortcuts/registry.ts` 한 곳).
+ * 화면이 쓰는 기기(⌘ · Ctrl)에 맞춰 `formatCommandShortcut` 이 적는다.
+ */
+export type CommandShortcut = ShortcutId
 
 export type CommandAction = {
   readonly id: CommandActionId
@@ -30,12 +35,13 @@ export type CommandAction = {
 export const COMMAND_ACTIONS: readonly CommandAction[] = [
   { id: 'new-page', label: '새 페이지', keywords: ['만들기', '추가', 'new page', 'create'], shortcut: null, needsPage: false },
   // 단축키는 NV-1(F-07-12 · 정본 §3.9 [보강 NV-0] ⑤) — 페이지가 열린 화면에서만 가로챈다
-  { id: 'copy-link', label: '링크 복사', keywords: ['주소', 'url', 'copy link', '공유'], shortcut: { mod: true, key: 'L' }, needsPage: true },
-  { id: 'toggle-theme', label: '테마 바꾸기(밝게 · 어둡게)', keywords: ['다크 모드', '어둡게', '밝게', 'theme', 'dark mode'], shortcut: { mod: true, shift: true, key: 'L' }, needsPage: false },
-  { id: 'toggle-sidebar', label: '사이드바 접기 · 펴기', keywords: ['사이드바', '숨기기', 'sidebar', 'toggle sidebar'], shortcut: { mod: true, key: '\\' }, needsPage: false },
+  { id: 'copy-link', label: '링크 복사', keywords: ['주소', 'url', 'copy link', '공유'], shortcut: 'copy-link', needsPage: true },
+  { id: 'toggle-theme', label: '테마 바꾸기(밝게 · 어둡게)', keywords: ['다크 모드', '어둡게', '밝게', 'theme', 'dark mode'], shortcut: 'toggle-theme', needsPage: false },
+  { id: 'toggle-sidebar', label: '사이드바 접기 · 펴기', keywords: ['사이드바', '숨기기', 'sidebar', 'toggle sidebar'], shortcut: 'toggle-sidebar', needsPage: false },
   { id: 'open-settings', label: '설정 열기', keywords: ['설정', '환경설정', 'settings', 'preferences'], shortcut: null, needsPage: false },
   { id: 'open-inbox', label: '인박스 열기', keywords: ['알림', '받은 편지', 'inbox', 'notifications'], shortcut: null, needsPage: false },
   { id: 'go-home', label: '홈으로', keywords: ['처음', '시작', 'home'], shortcut: null, needsPage: false },
+  { id: 'open-shortcuts', label: '키보드 단축키', keywords: ['단축키', '키보드', '도움말', '핫키', 'shortcuts', 'keyboard', 'hotkeys', 'help'], shortcut: 'open-shortcuts', needsPage: false },
 ]
 
 export type CommandContext = {
@@ -77,5 +83,5 @@ export function matchCommandActions(query: string, ctx: CommandContext): Command
 
 /** 단축키를 글로 — 맥은 ⌘ · ⇧, 다른 기기는 Ctrl+ · Shift+. */
 export function formatCommandShortcut(shortcut: CommandShortcut, mac: boolean): string {
-  return mac ? `⌘${shortcut.shift === true ? '⇧' : ''}${shortcut.key}` : `Ctrl+${shortcut.shift === true ? 'Shift+' : ''}${shortcut.key}`
+  return formatShortcut(shortcut, mac)
 }

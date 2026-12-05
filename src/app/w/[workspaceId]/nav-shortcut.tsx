@@ -12,6 +12,10 @@
  *     권한으로 거른 줄에서 나온다 — 여기서 새로 판정하지 않는다.
  *
  * 링크 복사(`Ctrl/Cmd + L` · ⑤)는 팔레트의 "링크 복사"와 같은 일이라 그 알림과 함께 검색 오버레이에 있다(`search-overlay.tsx`).
+ *
+ * @shortcut nav-back
+ * @shortcut nav-forward
+ * @shortcut nav-up
  */
 
 import { useEffect } from 'react'

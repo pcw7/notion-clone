@@ -17,6 +17,7 @@ import type { EditorState } from '@tiptap/pm/state'
 import { TextSelection } from '@tiptap/pm/state'
 
 import { MAX_LINK_URL, type Color } from '../contracts/rich-text.ts'
+import { shortcutDisplay } from '../shortcuts/registry.ts'
 import { activeColor, activeFormats } from './marks.ts'
 import { blockSchema, isPlainTextNode, type BooleanMark } from './schema.ts'
 
@@ -70,9 +71,9 @@ export function normalizeLinkInput(raw: string): LinkInput {
 
 /** 툴바 버튼 — 화면이 이 순서로 그린다. 라벨은 스크린리더 · 툴팁, 기호는 버튼의 글자. */
 export const FORMAT_BUTTONS: readonly { readonly mark: BooleanMark; readonly label: string; readonly glyph: string; readonly shortcut: string }[] = [
-  { mark: 'bold', label: '굵게', glyph: 'B', shortcut: 'Mod-B' },
-  { mark: 'italic', label: '기울임', glyph: 'I', shortcut: 'Mod-I' },
-  { mark: 'underline', label: '밑줄', glyph: 'U', shortcut: 'Mod-U' },
-  { mark: 'strikethrough', label: '취소선', glyph: 'S', shortcut: 'Mod-Shift-S' },
-  { mark: 'code', label: '코드', glyph: '<>', shortcut: 'Mod-E' },
+  { mark: 'bold', label: '굵게', glyph: 'B', shortcut: shortcutDisplay('bold') },
+  { mark: 'italic', label: '기울임', glyph: 'I', shortcut: shortcutDisplay('italic') },
+  { mark: 'underline', label: '밑줄', glyph: 'U', shortcut: shortcutDisplay('underline') },
+  { mark: 'strikethrough', label: '취소선', glyph: 'S', shortcut: shortcutDisplay('strikethrough') },
+  { mark: 'code', label: '코드', glyph: '<>', shortcut: shortcutDisplay('code') },
 ]
