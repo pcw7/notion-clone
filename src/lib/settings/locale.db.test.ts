@@ -222,11 +222,65 @@ describe('⑥ 캘린더', () => {
 
     unwrap(await updateView(fx.owner.ctx, view.id, { calendar: { week_start: 'monday' } }))
     assert.equal(await weekStart(), 'monday', '★ 뷰가 월요일을 골랐다 — 설정 sunday 보다 먼저')
-    // 다른 키를 바꿔 저장해도 설정의 기본값이 뷰의 저장값으로 새지 않는다
+    // 다른 키를 바꿔 저장해도 설정의 기본값이 뷰의 저장값으로 새지 않는다 — 없던 키를 만들지 않는다(LR-2)
+    unwrap(await updateView(fx.owner.ctx, view.id, { calendar: { week_start: null } }))
+    assert.equal((await stored())?.week_start, undefined, 'null 은 키를 지운다("설정을 따름")')
     await setOk('account.week_start', 'monday')
-    unwrap(await updateView(fx.owner.ctx, view.id, { calendar: { week_start: 'sunday' } }))
     unwrap(await updateView(fx.owner.ctx, view.id, { calendar: { show_weekends: false } }))
     assert.equal((await stored())?.week_start, undefined, '설정(monday)이 저장값으로 새지 않았다')
+    await reset()
+  })
+
+  test('★ LR-2 일요일을 명시 저장하면 설정이 월요일이어도 일요일 · 키를 지우면 설정', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    await reset()
+    const w = await table([['월요일', '2026-03-16']])
+    const view = unwrap(await createView(fx.owner.ctx, w.databaseId, { type: 'calendar' }))
+    const weekStart = async () => unwrap(await getView(fx.owner.ctx, view.id)).calendar
+    const stored = async () =>
+      (await query<{ configuration: { calendar?: Record<string, unknown> } }>(`SELECT configuration FROM view WHERE id = $1`, [view.id]))[0]!.configuration.calendar
+
+    assert.equal((await stored())?.week_start, undefined, '새 캘린더 뷰는 고른 값이 없다')
+    await setOk('account.week_start', 'monday')
+    unwrap(await updateView(fx.owner.ctx, view.id, { calendar: { week_start: 'sunday' } }))
+    assert.equal((await stored())?.week_start, 'sunday', '일요일도 그대로 저장한다(기본값이어도)')
+    const chosen = await weekStart()
+    assert.deepEqual([chosen.week_start, chosen.week_start_chosen], ['sunday', true], '★ 설정 monday 여도 뷰가 명시한 일요일')
+
+    // 다른 키를 바꿔도 명시한 값은 남는다
+    unwrap(await updateView(fx.owner.ctx, view.id, { calendar: { show_weekends: false } }))
+    assert.equal((await stored())?.week_start, 'sunday')
+
+    unwrap(await updateView(fx.owner.ctx, view.id, { calendar: { week_start: null } }))
+    assert.equal((await stored())?.week_start, undefined, 'null — 키를 지운다')
+    const followed = await weekStart()
+    assert.deepEqual([followed.week_start, followed.week_start_chosen], ['monday', false], '★ 키가 없으면 설정을 따른다')
+    await reset()
+  })
+})
+
+describe('⑤b 그룹의 주 시작 — 명시 저장 (LR-2)', () => {
+  test('★ 월요일을 명시 저장하면 설정이 일요일이어도 월요일 · 키를 지우면 설정', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    await reset()
+    const w = await table([
+      ['일', '2026-10-25'],
+      ['월', '2026-10-26'],
+      ['토', '2026-10-31'],
+    ])
+    const view = unwrap(await createView(fx.owner.ctx, w.databaseId, { type: 'table' }))
+    const keys = async () => unwrap(await queryGroups(fx.owner.ctx, view.id)).groups.map((g) => [g.key, g.count])
+    const storedWeek = async () =>
+      (await query<{ group_by: { week_start?: string } | null }>(`SELECT group_by FROM view WHERE id = $1`, [view.id]))[0]!.group_by?.week_start
+
+    await setOk('account.week_start', 'sunday')
+    unwrap(await updateView(fx.owner.ctx, view.id, { groupBy: { property_id: w.due, date_unit: 'week', week_start: 'monday' } }))
+    assert.equal(await storedWeek(), 'monday', '월요일도 그대로 저장한다(기본값이어도)')
+    assert.deepEqual(await keys(), [['', 0], ['2026-10-19', 1], ['2026-10-26', 2]], '★ 설정 sunday 여도 뷰가 명시한 월요일')
+
+    unwrap(await updateView(fx.owner.ctx, view.id, { groupBy: { property_id: w.due, date_unit: 'week' } }))
+    assert.equal(await storedWeek(), undefined, '키를 지운다("설정을 따름")')
+    assert.deepEqual(await keys(), [['', 0], ['2026-10-25', 3]], '★ 키가 없으면 설정 sunday')
     await reset()
   })
 })

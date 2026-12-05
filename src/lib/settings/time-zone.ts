@@ -48,6 +48,14 @@ export function resolveTimeZone(setting: unknown, cookie: string | undefined | n
   return isKnownTimeZone(setting) ? setting : normalizeTimeZone(cookie)
 }
 
+/**
+ * 클라이언트가 푸는 "보는 사람의 시간대"(LR-2) — 서버의 `resolveTimeZone` 과 **같은 순서**다(설정의 이름 > 기기 > UTC). 서버가 쿠키(= 기기의
+ * 시간대라는 사실)로 읽는 자리에 브라우저는 기기를 직접 넣는다. 두 쪽이 같은 순서라야 "오늘" 이 어긋나지 않는다.
+ */
+export function resolveClientTimeZone(setting: unknown, device: string | undefined | null): string {
+  return resolveTimeZone(setting, device)
+}
+
 /** 브라우저가 쓰는 쿠키 한 줄. */
 export function timeZoneCookie(timeZone: string): string {
   return `${TIME_ZONE_COOKIE}=${encodeURIComponent(normalizeTimeZone(timeZone))}; Path=/; Max-Age=${MAX_AGE}; SameSite=Lax`

@@ -18,6 +18,8 @@ import {
   type WeekStart,
 } from '@/lib/database/date-group'
 import type { GroupBy } from '@/lib/database/group'
+import { useViewerWeekStartSetting } from '@/lib/settings/viewer-locale-client'
+import { FOLLOW_WEEK_START, followWeekStartLabel } from '@/lib/settings/week-start'
 import { DEFAULT_NUMBER_SIZE, isNumberSize } from '@/lib/database/number-group'
 import { DEFAULT_TEXT_MODE, TEXT_MODES, TEXT_MODE_LABEL, type TextMode } from '@/lib/database/text-group'
 
@@ -85,6 +87,7 @@ export function BucketControls({
   axisLabel: string
   onChange: (patch: Partial<GroupBy>) => void
 }) {
+  const weekStartSetting = useViewerWeekStartSetting()
   // 순서(S-1)는 단위 · 방식 · 구간을 바꿔도 남긴다 — 방향은 키 공간과 상관없다
   const change = (patch: Partial<GroupBy>) => onChange({ ...(value.sort === 'descending' ? { sort: 'descending' as const } : {}), ...patch })
   // 순서를 바꾸면 키 공간이 그대로다 — 지금의 단위 · 방식 · 구간 · 숨김을 그대로 싣는다
@@ -158,11 +161,15 @@ export function BucketControls({
             <select
               aria-label={`${axisLabel}주의 시작 요일`}
               data-testid={`${testPrefix}-week-start`}
-              value={value.week_start ?? DEFAULT_WEEK_START}
+              // 고른 값은 그대로 저장한다(기본값이어도 · LR-2) — "설정을 따름" 이면 키가 없다
+              value={value.week_start ?? FOLLOW_WEEK_START}
               disabled={locked}
-              onChange={(e) => change({ date_unit: 'week', week_start: e.target.value as WeekStart })}
+              onChange={(e) =>
+                change(e.target.value === FOLLOW_WEEK_START ? { date_unit: 'week' } : { date_unit: 'week', week_start: e.target.value as WeekStart })
+              }
               className={FIELD}
             >
+              <option value={FOLLOW_WEEK_START}>{followWeekStartLabel(weekStartSetting, DEFAULT_WEEK_START)}</option>
               {WEEK_STARTS.map((start) => (
                 <option key={start} value={start}>
                   {WEEK_START_LABEL[start]}

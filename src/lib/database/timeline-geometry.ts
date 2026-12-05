@@ -7,7 +7,7 @@
  * 하루의 폭은 줌마다 고정이고, 창(서버에 묻는 기간)은 줌마다 한 화면 남짓이다. 모든 창은 서버 상한(`MAX_TIMELINE_SPAN_DAYS`) 안이다.
  */
 
-import { addDays, daysBetween, resizeDateValue, shiftDateValue, weekStartOf } from './calendar.ts'
+import { addDays, daysBetween, resizeDateValue, shiftDateValue, weekStartOf, type CalendarWeekStart } from './calendar.ts'
 import { MAX_TIMELINE_SPAN_DAYS, type TimelineZoom } from './timeline.ts'
 
 /** 하루의 폭(px) — day 넓음 → year 좁음. */
@@ -99,10 +99,10 @@ function nextStart(day: string, zoom: TimelineZoom): string {
 }
 
 /** 창을 품는 첫 눈금의 첫 날 — 창의 시작보다 앞일 수 있다(그 눈금은 잘라 그린다). */
-function firstStart(from: string, zoom: TimelineZoom): string {
+function firstStart(from: string, zoom: TimelineZoom, weekStart: CalendarWeekStart): string {
   const { y, m } = parts(from)
   if (zoom === 'day') return from
-  if (zoom === 'week') return weekStartOf(from, 'sunday')
+  if (zoom === 'week') return weekStartOf(from, weekStart)
   if (zoom === 'month') return ymd(y, m)
   if (zoom === 'quarter') return ymd(y, Math.floor((m - 1) / 3) * 3 + 1)
   return ymd(y, 1)
@@ -117,11 +117,14 @@ function labelOf(day: string, zoom: TimelineZoom): string {
   return `${y}년`
 }
 
-/** 머리의 눈금 — 줌에 맞게 날 · 주(일요일 시작) · 달 · 분기 · 해. 창 밖으로 걸친 눈금은 잘라 그린다(좌우가 창 안). */
-export function headerTicks(win: TimelineWindow, zoom: TimelineZoom): Tick[] {
+/**
+ * 머리의 눈금 — 줌에 맞게 날 · 주 · 달 · 분기 · 해. 창 밖으로 걸친 눈금은 잘라 그린다(좌우가 창 안).
+ * 주 눈금의 시작 요일은 `weekStart`(LR-2 — 보는 사람의 `account.week_start` · 없으면 일요일). 눈금이 **7일씩** 가는 것은 같다.
+ */
+export function headerTicks(win: TimelineWindow, zoom: TimelineZoom, weekStart: CalendarWeekStart = 'sunday'): Tick[] {
   const px = DAY_PX[zoom]
   const ticks: Tick[] = []
-  let start = firstStart(win.from, zoom)
+  let start = firstStart(win.from, zoom, weekStart)
   while (start <= win.to) {
     const next = nextStart(start, zoom)
     const s = start < win.from ? win.from : start

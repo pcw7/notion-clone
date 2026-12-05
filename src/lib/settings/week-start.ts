@@ -16,6 +16,18 @@ export const DEFAULT_WEEK_START_SETTING: WeekStartSetting = 'auto'
 export const isWeekStartSetting = (raw: unknown): raw is WeekStartSetting =>
   typeof raw === 'string' && (WEEK_START_SETTINGS as readonly string[]).includes(raw)
 
+/** 뷰 도구막대의 "설정을 따름" 칸 값(LR-2) — 저장되는 값이 아니다(고르면 뷰의 `week_start` 키를 지운다). */
+export const FOLLOW_WEEK_START = 'follow'
+
+const WEEK_DAY_LABEL: Readonly<Record<WeekDay, string>> = { sunday: '일요일', monday: '월요일' }
+
+/**
+ * "설정을 따름(지금: 일요일)" — 뷰가 값을 고르지 않았을 때 실제로 쓰이는 요일을 함께 말한다(설정이 `auto` 면 그 자리의 기본값 `fallback`).
+ */
+export function followWeekStartLabel(setting: WeekStartSetting | null | undefined, fallback: WeekDay): string {
+  return `설정을 따름(지금: ${WEEK_DAY_LABEL[resolveWeekStart(null, setting, fallback)]})`
+}
+
 /**
  * 주 시작을 정한다.
  *

@@ -23,7 +23,7 @@ import { useEffect, useId, useMemo, useState, type KeyboardEvent as ReactKeyboar
 import { EyeOff } from 'lucide-react'
 
 import type { MemberActivity, WorkspaceAnalyticsTab, WorkspaceMembersAnalytics } from '@/lib/analytics/workspace-analytics'
-import { browserTimeZone } from '@/lib/analytics/time-zone'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import { DayChart } from '@/app/day-chart'
 import { PersonAvatar } from '@/app/person-avatar'
 import { AnalyticsOff, ContentTab } from './analytics-content'
@@ -152,11 +152,13 @@ function MembersTab({ id, workspaceId }: { id: string; workspaceId: string }) {
   const [data, setData] = useState<WorkspaceMembersAnalytics | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // 날의 경계는 보는 사람의 시간대(계정 설정 > 기기 · LR-2)
+  const viewerZone = useViewerTimeZone()
 
   useEffect(() => {
     let live = true
     const run = async () => {
-      let tz = browserTimeZone()
+      let tz = viewerZone
       let res = await fetch(membersUrl(workspaceId, days, tz))
       // DB 가 모르는 시간대(드물다)면 UTC 로 한 번 더 — 날의 경계만 달라진다
       if (res.status === 400 && tz !== 'UTC') {
@@ -181,7 +183,7 @@ function MembersTab({ id, workspaceId }: { id: string; workspaceId: string }) {
     return () => {
       live = false
     }
-  }, [workspaceId, days])
+  }, [workspaceId, days, viewerZone])
 
   return (
     <>

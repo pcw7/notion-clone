@@ -19,7 +19,7 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 
 import type { AnalyticsDay, AnalyticsPerson, PageAnalytics as Analytics, ViewHistoryState } from '@/lib/analytics/page-view'
-import { browserTimeZone } from '@/lib/analytics/time-zone'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import { formatVersionTime } from '@/lib/history/format'
 import { DayChart } from '@/app/day-chart'
 import { PersonAvatar } from '@/app/person-avatar'
@@ -49,13 +49,15 @@ export function PageAnalytics({ workspaceId, pageId }: { workspaceId: string; pa
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
+  // 날의 경계는 보는 사람의 시간대(계정 설정 > 기기 · LR-2)
+  const viewerZone = useViewerTimeZone()
 
   useEffect(() => {
     let live = true
     const base = `/api/workspaces/${workspaceId}/pages/${pageId}/analytics?days=${days}`
     const read = (tz: string) => fetch(`${base}&tz=${encodeURIComponent(tz)}`)
     const run = async () => {
-      const zone = browserTimeZone()
+      const zone = viewerZone
       let res = await read(zone)
       // DB 가 모르는 시간대(드물다)면 UTC 로 한 번 더 — 날의 경계만 달라진다
       if (res.status === 400 && zone !== 'UTC') res = await read('UTC')
@@ -76,7 +78,7 @@ export function PageAnalytics({ workspaceId, pageId }: { workspaceId: string; pa
     return () => {
       live = false
     }
-  }, [workspaceId, pageId, days])
+  }, [workspaceId, pageId, days, viewerZone])
 
   const setMine = (mine: ViewHistoryState) => setData((prev) => (prev === null ? prev : { ...prev, mine }))
 

@@ -33,6 +33,8 @@ import {
 } from 'react'
 
 import { cellDays, daysBetween } from '@/lib/database/calendar'
+import { todayIn } from '@/lib/database/date-group'
+import { useViewerTimeZone, useViewerWeekStart } from '@/lib/settings/viewer-locale-client'
 import { rowOpenHref } from '@/lib/database/open-pages'
 import { MOVED_OUT_OF_VIEW_NOTICE } from '@/lib/database/out-of-view'
 import type { RowJson } from '@/lib/database/http'
@@ -89,14 +91,12 @@ const ARROW_GAP_PX = 8
 const BUTTON =
   'rounded border border-neutral-300 px-2 py-0.5 text-sm hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-800'
 
-/** 보는 사람의 오늘(`YYYY-MM-DD`). 서버 렌더에서는 서버가 정한 오늘(보는 사람의 시간대 쿠키)이다. */
+/** 보는 사람의 오늘(`YYYY-MM-DD` · 계정 설정 > 기기의 시간대 — LR-2). 서버 렌더에서는 서버가 정한 오늘(같은 순서로 푼 시간대)이다. */
 function useToday(serverToday: string): string {
+  const zone = useViewerTimeZone()
   return useSyncExternalStore(
     () => () => {},
-    () => {
-      const d = new Date()
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-    },
+    () => todayIn(zone),
     () => serverToday,
   )
 }
@@ -145,6 +145,8 @@ export function DatabaseTimeline(props: {
   const canEditContent = props.canEditContent === true
   const router = useRouter()
   const today = useToday(props.today)
+  // 주 눈금의 시작 요일 — 보는 사람의 설정(없으면 일요일 · LR-2). 타임라인 뷰는 따로 고른 값이 없다
+  const weekStart = useViewerWeekStart(null, 'sunday')
   const [win, setWin] = useState<TimelineWindow>({ from: props.from, to: props.to })
   const [zoom, setZoom] = useState<TimelineZoom>(props.zoom)
   const [showTable, setShowTable] = useState(props.showTable)
@@ -421,7 +423,7 @@ export function DatabaseTimeline(props: {
   }
 
   const width = windowWidth(win, zoom)
-  const ticks = headerTicks(win, zoom)
+  const ticks = headerTicks(win, zoom, weekStart)
   const nowX = todayX(today, win, zoom)
   const bodyHeight = rows.length * ROW_PX
 

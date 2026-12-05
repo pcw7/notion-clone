@@ -53,7 +53,7 @@ import {
 } from '@/lib/ai/autofill-client'
 import type { AutofillSchedule } from '@/lib/ai/autofill-schedule'
 import { EDIT_LANGUAGE_LABEL, type EditLanguage } from '@/lib/ai/edit-prompt'
-import { browserTimeZone } from '@/lib/analytics/time-zone'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import type { RowJson } from '@/lib/database/http'
 import { AutofillActivityList } from './autofill-activity'
 import { AutofillAgentFields, AutofillScheduleFields, type AutofillPeer, type ScheduleDraft } from './autofill-agent-fields'
@@ -87,14 +87,14 @@ function kindHint(kind: AutofillKind, type: AutofillType): string {
   }
 }
 
-/** 저장된 예약 → 입력 상태(없으면 매일 09:00 · 이 기기의 시간대). */
-function scheduleDraftOf(s: AutofillSchedule | null | undefined): ScheduleDraft {
+/** 저장된 예약 → 입력 상태(없으면 매일 09:00 · 보는 사람의 시간대 — 계정 설정 > 기기 · LR-2). */
+function scheduleDraftOf(s: AutofillSchedule | null | undefined, viewerZone: string): ScheduleDraft {
   return {
     every: s?.every ?? 'day',
     weekday: s?.weekday ?? 1,
     monthday: s?.monthday ?? 1,
     time: s?.time ?? '09:00',
-    timeZone: s?.timeZone ?? browserTimeZone(),
+    timeZone: s?.timeZone ?? viewerZone,
   }
 }
 
@@ -187,7 +187,8 @@ export function AutofillPanel({
   const [agentText, setAgentText] = useState(agentSaved ? (current?.instruction ?? '') : '')
   const [targets, setTargets] = useState<string[]>(agentSaved ? [...(current?.targets ?? [])] : [])
   const [dailyCap, setDailyCap] = useState<number>(agentSaved ? (current?.dailyCap ?? AUTOFILL_AGENT_DAILY_CAP_DEFAULT) : AUTOFILL_AGENT_DAILY_CAP_DEFAULT)
-  const [schedule, setSchedule] = useState<ScheduleDraft>(() => scheduleDraftOf(agentSaved ? current?.schedule : null))
+  const viewerZone = useViewerTimeZone()
+  const [schedule, setSchedule] = useState<ScheduleDraft>(() => scheduleDraftOf(agentSaved ? current?.schedule : null, viewerZone))
   const [language, setLanguage] = useState<EditLanguage>(current?.language ?? 'en')
   const [source, setSource] = useState<string>(current?.sourcePropertyId ?? '')
   const [instruction, setInstruction] = useState(current?.instruction ?? '')

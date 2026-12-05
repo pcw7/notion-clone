@@ -21,7 +21,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import dynamic from 'next/dynamic'
 
 import type { ContentPage, ContentSortKey, WorkspaceContentAnalytics } from '@/lib/analytics/workspace-content'
-import { browserTimeZone } from '@/lib/analytics/time-zone'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import Link from '@/app/link'
 import type { PeopleNames } from '../db/[databaseId]/cell-view'
 import { PageIconView } from '../page-icon-view'
@@ -135,6 +135,8 @@ export function ContentTab({ id, workspaceId }: { id: string; workspaceId: strin
   // 늦게 온 옛 답은 버린다 — 조건을 바꿀 때마다 번호가 는다
   const generation = useRef(0)
   const zoneRef = useRef<string | null>(null)
+  // 첫 요청의 시간대 — 보는 사람의 것(계정 설정 > 기기 · LR-2). 서버가 받아들인 이름은 `zoneRef` 가 쥔다
+  const viewerZone = useViewerTimeZone()
   const chipRef = useRef<HTMLButtonElement>(null)
 
   // 이름으로 찾기 — 치기를 멈추면 묻는다
@@ -152,7 +154,7 @@ export function ContentTab({ id, workspaceId }: { id: string; workspaceId: strin
   useEffect(() => {
     const mine = ++generation.current
     const run = async () => {
-      const got = await readContent(workspaceId, conditions, zoneRef.current ?? browserTimeZone(), 0)
+      const got = await readContent(workspaceId, conditions, zoneRef.current ?? viewerZone, 0)
       if (mine !== generation.current) return
       if ('error' in got) setError(got.error)
       else {
@@ -169,7 +171,7 @@ export function ContentTab({ id, workspaceId }: { id: string; workspaceId: strin
       setError(READ_FAILED)
       setLoadedKey(key)
     })
-  }, [workspaceId, conditions, key])
+  }, [workspaceId, conditions, key, viewerZone])
 
   // 조건을 바꾸면 앞의 그림을 흐리게 둔 채 다시 읽는다(틀이 흔들리지 않게) — 치는 중(쉼을 기다린다)도 읽는 중이다
   const loading = loadedKey !== key

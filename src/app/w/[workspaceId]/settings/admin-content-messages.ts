@@ -43,15 +43,19 @@ export type AdminContentRequestBody = {
 
 const YMD = /^(\d{4})-(\d{2})-(\d{2})$/
 
-/** 날짜 칸 → 이 브라우저의 시간대로 그날의 처음(`start`) 또는 끝(`end`)의 ISO. 날짜가 아니면 null(서버가 거절하지 않고 칸이 비었다고 본다). */
-export function dayBoundary(ymd: string, edge: 'start' | 'end'): string | null {
-  const m = YMD.exec(ymd.trim())
+/**
+ * 날짜 칸 → 보낼 날(`YYYY-MM-DD` 그대로). 달력에 없는 날이거나 날짜가 아니면 null(서버가 거절하지 않고 칸이 비었다고 본다).
+ *
+ * 시각으로 바꾸지 않는다(LR-2) — 서버가 그 사람의 계정 시간대(설정 > 기기 쿠키 > UTC)로 그날의 처음 · 끝을 가른다(정본 [보강 LR-1] ⑦). 브라우저가
+ * 자정을 계산하면 계정 설정이 이름일 때 기기의 시간대로 갈라 어긋난다.
+ */
+export function dayBoundary(ymd: string): string | null {
+  const text = ymd.trim()
+  const m = YMD.exec(text)
   if (m === null) return null
-  const year = Number(m[1])
-  const month = Number(m[2]) - 1
-  const day = Number(m[3])
-  const at = edge === 'start' ? new Date(year, month, day, 0, 0, 0, 0) : new Date(year, month, day, 23, 59, 59, 999)
-  return Number.isNaN(at.getTime()) ? null : at.toISOString()
+  const at = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  const real = at.getUTCFullYear() === Number(m[1]) && at.getUTCMonth() === Number(m[2]) - 1 && at.getUTCDate() === Number(m[3])
+  return real ? text : null
 }
 
 /** 만든 때의 양끝이 거꾸로면 바꿔 놓는다(서버는 거꾸로 된 범위를 `invalid_filter` 로 거절한다 — 화면이 먼저 바로잡는다). */
@@ -61,8 +65,8 @@ export function orderedDays(from: string, to: string): { readonly from: string; 
 
 export function requestBodyOf(c: AdminContentConditions, cursor?: string): AdminContentRequestBody {
   const days = orderedDays(c.createdFrom.trim(), c.createdTo.trim())
-  const createdFrom = days.from === '' ? null : dayBoundary(days.from, 'start')
-  const createdTo = days.to === '' ? null : dayBoundary(days.to, 'end')
+  const createdFrom = days.from === '' ? null : dayBoundary(days.from)
+  const createdTo = days.to === '' ? null : dayBoundary(days.to)
   const filters: { -readonly [K in keyof AdminContentRequestBody['filters']]: AdminContentRequestBody['filters'][K] } = {}
   if (createdFrom !== null) filters.createdFrom = createdFrom
   if (createdTo !== null) filters.createdTo = createdTo

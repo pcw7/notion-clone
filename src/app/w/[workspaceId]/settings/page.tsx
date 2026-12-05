@@ -11,6 +11,7 @@
  * 생길 때 — 정본 ③). 절은 `?s=` 로 고른다.
  */
 
+import { Fragment } from 'react'
 import type { Metadata } from 'next'
 import Link from '@/app/link'
 
@@ -20,6 +21,8 @@ import { visiblePanels } from '@/lib/settings/panels'
 import { readSettings } from '@/lib/settings/settings'
 import { SettingPanelView } from './setting-panel'
 import { SettingRow } from './setting-row'
+import { LanguageRow } from './language-row'
+import { TimeZoneRow } from './time-zone-row'
 import { SETTING_PLAN_NOTE } from './settings-messages'
 import { SCREEN_TITLES } from '@/lib/nav/screen-title'
 
@@ -78,6 +81,15 @@ export default async function SettingsPage({ params, searchParams }: PageProps<'
         </h1>
         {items.map((item) => {
           const definition = settingDefinition(item.key)
+          // 시간대(LR-2) — 검색되는 목록이 있는 전용 컨트롤(일반 글자 행을 비틀지 않는다). 그 앞에 읽기 전용 "언어" 한 줄
+          if (item.key === 'account.time_zone' && item.editable && typeof item.value === 'string') {
+            return (
+              <Fragment key={item.key}>
+                <LanguageRow />
+                <TimeZoneRow workspaceId={workspaceId} settingKey={item.key} label={item.label} description={item.description} value={item.value} />
+              </Fragment>
+            )
+          }
           return (
             <SettingRow
               key={item.key}

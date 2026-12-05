@@ -32,6 +32,8 @@
  */
 
 import { rowOpenHref } from '@/lib/database/open-pages'
+import { todayIn } from '@/lib/database/date-group'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import Link from '@/app/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -104,14 +106,12 @@ type Drag = {
 
 const notOlder = (incoming: string, current: string): boolean => BigInt(incoming) >= BigInt(current)
 
-/** 보는 사람의 오늘(`YYYY-MM-DD`). 서버 렌더에서는 null — 붙은 뒤에 선다(시간대가 서버와 다를 수 있다). */
+/** 보는 사람의 오늘(`YYYY-MM-DD` · 계정 설정 > 기기의 시간대 — LR-2). 서버 렌더에서는 null — 붙은 뒤에 선다(시간대가 서버와 다를 수 있다). */
 function useToday(): string | null {
+  const zone = useViewerTimeZone()
   return useSyncExternalStore(
     () => () => {},
-    () => {
-      const d = new Date()
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-    },
+    () => todayIn(zone),
     () => null,
   )
 }

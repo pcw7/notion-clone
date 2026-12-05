@@ -12,9 +12,11 @@
  */
 
 import { repeatPausedText, repeatSummary, type TemplateRepeatBriefJson } from '@/lib/database/repeat-summary'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 
 export function TemplateRepeatLine({ repeat }: { readonly repeat: TemplateRepeatBriefJson }) {
-  const summary = repeatSummary(repeat, Intl.DateTimeFormat().resolvedOptions().timeZone)
+  // 보는 사람의 시간대(계정 설정 > 기기 · LR-2) — 저장된 반복의 시각은 정한 사람의 시간대 그대로 두고 다르면 붙인다
+  const summary = repeatSummary(repeat, useViewerTimeZone())
   const paused = repeat.pausedReason
   return (
     <span className="mt-0.5 block text-xs font-normal" data-testid="db-template-repeat" data-paused={paused === null ? 'false' : 'true'}>

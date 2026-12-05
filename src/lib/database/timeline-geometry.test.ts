@@ -88,6 +88,12 @@ test('눈금 — 줌마다 날 · 주 · 달 · 분기 · 해이고 폭의 합�
   const week = headerTicks(win, 'week')
   assert.equal(week[0]!.label, '11/1') // 일요일로 시작 — 첫 눈금은 잘라 그린다
   assert.equal(week[0]!.width, 4 * DAY_PX.week) // 11/4(수) ~ 11/7(토)
+  // LR-2 — 주 시작이 월요일이면 주 눈금이 월요일에 선다(7일씩 가는 것은 같다)
+  const mondayWeek = headerTicks(win, 'week', 'monday')
+  assert.equal(mondayWeek[0]!.label, '11/2', '창의 시작(11/4 수)을 품는 주의 월요일')
+  assert.equal(mondayWeek[0]!.width, 5 * DAY_PX.week, '11/4(수) ~ 11/8(일) — 첫 눈금은 잘려 그린다')
+  assert.equal(mondayWeek[1]!.label, '11/9', '7일씩 간다')
+  assert.equal(headerTicks(win, 'week', 'sunday')[0]!.label, '11/1', '일요일 시작')
   assert.deepEqual(
     headerTicks(win, 'month').map((t) => t.label),
     ['2026년 11월', '2026년 12월', '2027년 1월', '2027년 2월'],

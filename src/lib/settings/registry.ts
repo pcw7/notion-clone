@@ -164,8 +164,8 @@ export const SETTINGS = [
     section: 'account.preferences',
     label: '시간대',
     description:
-      '"오늘" · 상대 날짜 필터 · 새로 거는 리마인더와 예약의 시각이 이 시간대를 따릅니다. auto 면 지금 쓰는 기기의 시간대를 따르고, ' +
-      'Asia/Seoul 같은 이름을 적으면 어느 기기에서든 그 시간대입니다.',
+      '"오늘" · 상대 날짜 필터 · 새로 거는 리마인더와 예약의 시각이 이 시간대를 따릅니다. 자동이면 지금 쓰는 기기의 시간대를 따르고, ' +
+      '직접 고르면 어느 기기에서든 그 시간대입니다.',
     control: { kind: 'text', maxLength: 64, check: isTimeZoneSetting },
     viewers: 'everyone',
     editors: 'everyone',
