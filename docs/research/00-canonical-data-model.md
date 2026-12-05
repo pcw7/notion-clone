@@ -342,6 +342,28 @@ CREATE UNIQUE INDEX ux_setting_value_workspace ON setting_value (workspace_id, k
 > · Esc · 배경 누름으로 닫기 · 닫으면 열기 전의 자리로 포커스. 패널은 `dynamic` 지연 로드 — 첫 JS 에 드는 것은 키 듣기(`shortcuts-host.tsx` · `open-key.ts`)뿐이다.
 > ⑤ **한글 조합 중**(`isComposing` · keyCode 229)에는 여는 키가 듣지 않는다 · 패널 안의 Esc 도 조합 중이면 조합의 것이다.
 
+**[보강] 빠진 에디터 단축키 [보강 KS-2]** ⟨70번 트랙 KS-2조각 · F-12-01 / 마이그레이션 없음⟩
+
+> 명세(12-platform-ux F-12-01)와 견줘 빠진 키. 새 키는 모두 레지스트리(`editor/keymap.ts` 와 양방향 시험)에 있어 도움말에 저절로 나온다.
+> ① **`Mod+Alt+T` — 토글 모두 열기 · 닫기.** 접힘은 **문서에 없다**(F-01-13 — 보는 사람의 화면 상태 · `body-editor` 의 `collapsedRef`) — 그래서 이 명령은
+> **트랜잭션을 만들지 않는다**(Y.Doc 에 쓰지 않는다 · undo 에 쌓이지 않는다 · 서버 본문 그대로 · 읽기 전용에서도 된다). 키맵 의존 `setCollapsedAll(ids, collapsed)`
+> 하나가 접힘 집합을 한 번에 고치고 한 번 다시 그린다. 규칙: **자식 있는 토글 가운데 하나라도 닫혀 있으면 모두 연다 · 모두 열려 있으면 모두 닫는다**(뒤집기가 아니다) ·
+> 중첩 토글까지 · 자식 없는 토글은 세지 않는다 · 대상이 없거나 `setCollapsedAll` 이 없으면(기록 미리보기 · 동기화 사본) 키를 넘긴다. **제목 토글(`is_toggleable` 헤딩)은 이
+> 앱의 스키마에 없다** — 생기면 `toggle-all.ts` 의 `isToggleContent` 한 곳에 더한다.
+> ② **`Mod+Alt+9` — 새 페이지로 바꾸기: 넣지 않는다.** 이 앱에는 블록을 하위 페이지로 바꾸는 기능(Turn into page)이 없다(`/페이지` 는 새 하위 페이지를 **만들 뿐** 이고
+> 블록 바꾸기 목록에 `page` 가 없다 — 하위 페이지는 `page` 행이 따로 서고 `page_ref` 가 가리키는 구조라 "바꾸기" 가 곧 페이지 만들기 + 본문 옮기기 + 블록 지우기다). 이 키 때문에 새
+> 변환 기능을 만들지 않는다 — 노션 F-12-01 의 `9=새 페이지` 는 "다음"(변환 기능이 생길 때)이다. `NUMBER_SHORTCUTS` 의 9 는 일부러 비어 있다.
+> ③ **표 채우기 `Mod+D`(아래로) · `Mod+R`(오른쪽으로)** — 대상은 **단순 표 블록**(`CellSelection`)이다. 데이터베이스 표(행 · 칸 편집 · 열 채우기)는 범위가 달라 **다음**으로 둔다.
+> 고른 사각의 **첫 행(아래로) · 첫 열(오른쪽으로)** 칸의 내용(서식 · 인라인 원자 그대로)을 나머지에 복사 — **한 트랜잭션 = undo 한 번**. **문맥으로 가른다**: `state.selection` 이 `CellSelection`
+> 일 때만 채우고, 아니면 `Mod+D` 는 원래 블록 복제(`chain(채우기, 복제)`) · `Mod+R` 은 키를 넘긴다(브라우저 새로고침). 한 줄만 골랐으면 채울 곳이 없어 문서는 그대로이고 키만
+> 먹는다(실수로 새로고침되지 않게). 레지스트리는 `scope: 'table'` 로 따로 둔다(`table-fill-down` · `table-fill-right`) — 같은 키 `Mod-D` 가 `editor` 범위의 복제와 겹쳐도 범위가 달라 중복이 아니다
+> (KS-1 의 중복 시험이 범위별이다).
+> ④ **코드 블록의 `Tab` · `Shift+Tab`** — 이미 있었다(F-01-14 · `plainTextIndentCommand` · `plainTextOutdentCommand` — 블록 들여쓰기보다 앞). 레지스트리에는 `code-indent` 만 있었으므로
+> `code-outdent`(`Shift-Tab` · 범위 `code`)를 더했다. 동작은 바꾸지 않았다.
+> ⑤ **읽기 전용에서는 문서를 바꾸는 키가 아무 일도 하지 않는다** — 이전에는 키맵이 편집 가능 여부를 묻지 않았다(보기 권한 · 잠긴 페이지 · 기록 미리보기는 `contenteditable=false` 로 포커스를 못 받는다는
+> 것에 기댔다). `createKeydownHandler` 가 `view.editable === false` 이면 **허용 목록**(`READ_ONLY_KEYS` — Esc · ↑↓ · Shift+↑↓(블록 고르기) · `Mod-a` · `Mod-/` · `Mod-Alt-t`)의 키만 돌린다 —
+> 새 키는 기본이 "막힘"이다. 선택 · 복사 · 이동 키는 살아 있다는 명세(엣지 케이스)와 맞는다.
+
 ---
 
 ### 3.2 계정 · 인증 · 세션 ⟨14 소유, V-8 로 경계 확정⟩

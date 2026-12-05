@@ -60,7 +60,9 @@ import {
   type KeyBindings,
 } from './commands.ts'
 import { undoInputRuleCommand } from './input-rules.ts'
-import { tableEdgeDeleteCommand, tableEnterCommand, tableSoftBreakCommand, tableTabCommand } from './table.ts'
+import { tableEdgeDeleteCommand, tableEnterCommand, tableFillCommand, tableSoftBreakCommand, tableTabCommand } from './table.ts'
+import { normalizeKeys } from '../shortcuts/registry.ts'
+import { toggleAllTogglesCommand,type ToggleAllDeps } from './toggle-all.ts'
 import { toggleFormat } from './marks.ts'
 import { reapplyColorCommand } from './block-color.ts'
 import { lastColor } from './last-color.ts'
@@ -81,7 +83,8 @@ export function chain(...commands: readonly Command[]): Command {
  * "Mac 은 `cmd + option + <숫자>`, Windows/Linux 는 `ctrl + shift + <숫자>`" 라고
  * 정본이 적었지만, `prosemirror-keymap` 의 `Mod-Alt-` 가 두 플랫폼을 함께
  * 처리하므로 하나만 선언한다. 0=텍스트, 1/2/3=H1/H2/H3, 4=to-do, 5=불릿,
- * 6=번호, 7=토글, 8=코드(8a-1). 9(새 페이지)는 비어 있다.
+ * 6=번호, 7=토글, 8=코드(8a-1). 9(새 페이지)는 **일부러 비어 있다** — 이 앱에는 블록을 하위 페이지로 바꾸는 기능이 없고 이 키 때문에
+ * 새로 만들지 않는다(정본 [보강 KS-2] ②).
  */
 const NUMBER_SHORTCUTS: Readonly<Record<string, BlockType>> = {
   '0': 'paragraph',
@@ -95,7 +98,7 @@ const NUMBER_SHORTCUTS: Readonly<Record<string, BlockType>> = {
   '8': 'code',
 }
 
-export type EditorKeymapDeps = CommandDeps & {
+export type EditorKeymapDeps = CommandDeps & Pick<ToggleAllDeps, 'setCollapsedAll'> & {
   /** Cmd+K. 링크 URL 을 물어보는 것은 UI 의 일이므로 밖에서 받는다. */
   promptLink?: () => void
   /** Mod+/. 블록 메뉴를 여는 것도 UI 의 일이다(F-12-01 "블록 컨텍스트 메뉴"). */
@@ -181,7 +184,11 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
     'Mod-Shift-ArrowUp': moveBlocksCommand(-1, deps),
     'Mod-Shift-ArrowDown': moveBlocksCommand(1, deps),
 
-    'Mod-d': duplicateBlockSelectionCommand(deps),
+    // 칸을 고른 상태의 Mod-d · Mod-r 은 채우기(KS-2) — 그 밖의 Mod-d 는 그대로 블록 복제 · Mod-r 은 브라우저에 넘긴다.
+    'Mod-d': chain(tableFillCommand('down'), duplicateBlockSelectionCommand(deps)),
+    'Mod-r': tableFillCommand('right'),
+    // 이 페이지의 토글을 모두 열기 · 닫기(KS-2) — 접힘은 화면 상태라 문서를 바꾸지 않는다(`toggle-all.ts`).
+    'Mod-Alt-t': toggleAllTogglesCommand(deps),
     'Mod-a': selectAllBlocksCommand(),
 
     'Mod-b': toggleFormat('bold'),
@@ -237,6 +244,11 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
   return bindings
 }
 
+/** 읽기 전용에서도 도는 키 — 문서를 바꾸지 않는 것(블록 고르기 · 모두 고르기 · 블록 메뉴 · 토글 모두 열기 · 닫기). */
+const READ_ONLY_KEYS: ReadonlySet<string> = new Set(
+  ['Escape', 'ArrowUp', 'ArrowDown', 'Shift-ArrowUp', 'Shift-ArrowDown', 'Mod-a', 'Mod-/', 'Mod-Alt-t'].map(normalizeKeys),
+)
+
 /**
  * `handleKeyDown` prop 으로 넣을 함수.
  *
@@ -247,13 +259,20 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
 export function createKeydownHandler(
   deps: EditorKeymapDeps,
 ): (
-  view: { composing: boolean; state: EditorState; dispatch: (tr: Transaction) => void },
+  view: { composing: boolean; editable?: boolean; state: EditorState; dispatch: (tr: Transaction) => void },
   event: KeyboardEvent,
 ) => boolean {
-  const handler = keydownHandler(createEditorKeymap(deps) as Record<string, Command>)
+  const keymap = createEditorKeymap(deps) as Record<string, Command>
+  const handler = keydownHandler(keymap)
+  // 읽기 전용(보기 권한 · 잠긴 페이지 · 기록 미리보기)에서는 **문서를 바꾸는 키가 아무 일도 하지 않는다**(F-12-01 엣지 — KS-2). 고르기 · 이동 ·
+  // 메뉴 · 접힘처럼 문서를 안 바꾸는 키만 남긴다. 목록에 없는 키는 새 키가 생겨도 기본이 "막힘"이다.
+  const readOnlyHandler = keydownHandler(
+    Object.fromEntries(Object.entries(keymap).filter(([key]) => READ_ONLY_KEYS.has(normalizeKeys(key)))),
+  )
 
   return (view, event) => {
     if (isComposingEvent(view, event)) return false
+    if (view.editable === false) return readOnlyHandler(view as never, event)
     // keydownHandler 는 prosemirror-view 의 EditorView 를 기대하지만 실제로
     // 쓰는 것은 state·dispatch 뿐이다. 테스트에서 view 없이 돌리기 위해 좁힌다.
     if (!deps.swallowCommandErrors) return handler(view as never, event)

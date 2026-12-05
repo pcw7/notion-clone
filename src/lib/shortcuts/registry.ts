@@ -87,6 +87,7 @@ export const SHORTCUTS = [
   { id: 'move-blocks-up', keys: ['Mod-Shift-ArrowUp'], scope: 'editor', group: 'blocks', label: '블록을 위로 옮기기', source: 'keymap' },
   { id: 'move-blocks-down', keys: ['Mod-Shift-ArrowDown'], scope: 'editor', group: 'blocks', label: '블록을 아래로 옮기기', source: 'keymap' },
   { id: 'duplicate', keys: ['Mod-d'], display: 'Mod-D', scope: 'editor', group: 'blocks', label: '블록 복제', source: 'keymap' },
+  { id: 'toggle-all', keys: ['Mod-Alt-t'], display: 'Mod-Alt-T', scope: 'editor', group: 'blocks', label: '이 페이지의 토글을 모두 열기 · 닫기(하나라도 닫혀 있으면 모두 연다)', source: 'keymap' },
   { id: 'block-menu', keys: ['Mod-/'], scope: 'editor', group: 'blocks', label: '블록 메뉴 열기', source: 'keymap' },
   { id: 'select-block', keys: ['Escape'], display: 'Esc', scope: 'editor', group: 'blocks', label: '지금 블록 고르기', source: 'keymap' },
   { id: 'select-all-blocks', keys: ['Mod-a'], display: 'Mod-A', scope: 'editor', group: 'blocks', label: '모든 블록 고르기', source: 'keymap' },
@@ -104,7 +105,10 @@ export const SHORTCUTS = [
   { id: 'table-next-cell', keys: ['Tab'], scope: 'table', group: 'table', label: '다음 칸으로(끝 칸이면 행 더하기)', source: 'keymap' },
   { id: 'table-prev-cell', keys: ['Shift-Tab'], scope: 'table', group: 'table', label: '앞 칸으로', source: 'keymap' },
   { id: 'table-cell-break', keys: ['Shift-Enter'], scope: 'table', group: 'table', label: '칸 안에서 줄 바꾸기', source: 'keymap' },
+  { id: 'table-fill-down', keys: ['Mod-d'], display: 'Mod-D', scope: 'table', group: 'table', label: '고른 칸을 첫 행의 값으로 아래로 채우기', source: 'keymap' },
+  { id: 'table-fill-right', keys: ['Mod-r'], display: 'Mod-R', scope: 'table', group: 'table', label: '고른 칸을 첫 열의 값으로 오른쪽으로 채우기', source: 'keymap' },
   { id: 'code-indent', keys: ['Tab'], scope: 'code', group: 'table', label: '코드 들여쓰기(탭 글자)', source: 'keymap' },
+  { id: 'code-outdent', keys: ['Shift-Tab'], scope: 'code', group: 'table', label: '코드 내어쓰기', source: 'keymap' },
   { id: 'code-exit', keys: ['Mod-Enter'], display: 'Mod-Enter', scope: 'code', group: 'table', label: '코드 블록에서 나가기', source: 'keymap' },
 ] as const satisfies readonly Shortcut[]
 
