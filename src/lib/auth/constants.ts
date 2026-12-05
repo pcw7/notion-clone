@@ -17,6 +17,12 @@ export const MIN_UNIQUE_CHARS = 4 // 1차 출처
 export const PASSWORD_ALNUM_REQUIRED_BELOW = 15 // 8~14자에만 문자1+숫자1 요구. 1차 출처
 export const MAX_EMAILS_PER_ACCOUNT = 5 // 1차 출처 [모순] — 14 § 미해결 참조
 export const MAX_PASSKEYS = 5 // 1차 출처
+/** 패스키 이름의 길이(문자) — 1~60. */
+export const PASSKEY_LABEL_MAX = 60
+/** 패스키 도전값이 Valkey 에 사는 시간(초) — 한 번 쓰면 사라진다([보강 PK-1] ②). */
+export const PASSKEY_CHALLENGE_TTL_SECONDS = 5 * 60
+/** 패스키 로그인 도전값을 찾는 임의 id 의 쿠키(httpOnly · SameSite=Lax · 로그인 경로에만 간다) — 아직 사용자를 모르므로 이 id 로 찾는다. */
+export const PASSKEY_LOGIN_COOKIE = 'nc_passkey_login'
 export const MAX_MFA_METHODS = 4 // TOTP 2 + SMS 2. 1차 출처
 export const BACKUP_CODE_COUNT = 6 // 1회용. 1차 출처
 

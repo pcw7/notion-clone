@@ -30,6 +30,11 @@ const SECURITY_CHANGE: Readonly<Record<string, string>> = {
   password_set: '비밀번호를 정했다',
   password_changed: '비밀번호를 바꿨다',
   password_removed: '비밀번호를 지웠다',
+  // 패스키(PK-1 · 정본 [보강 PK-1]) — 이름은 싣지 않는다
+  passkey_added: '패스키를 더했다',
+  passkey_renamed: '패스키 이름을 바꿨다',
+  passkey_removed: '패스키를 지웠다',
+  passkey_clone_suspected: '패스키의 카운터가 뒤로 갔다(복제 의심)',
   mfa_enabled: '2단계 인증을 켰다',
   mfa_method_added: '2단계 인증 수단을 더했다',
   mfa_disabled: '2단계 인증을 껐다',

@@ -3157,6 +3157,53 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 | `discussion.parent_block_id` = 본문 블록 | 코멘트 `parent: {"type":"block_id", ...}` |
 | `discussion.resolved = true` · `comment.deleted_at` 있음 | 코멘트 목록에 없다 |
 
+**[보강 PK-1] 패스키(WebAuthn) 서버 — 등록 · 로그인 · 목록 · 이름 바꾸기 · 삭제** ⟨72번 트랙 PK-1 · 14 F-14-04 · 불변식 A6 / 마이그레이션 없음 —
+`credential` 의 칸이 이미 다 있다⟩
+
+> 패스키는 `credential(kind='passkey')` 한 줄이다. **화면은 PK-2**(계정 보안 절의 "패스키 추가" · 로그인 화면의 "패스키로 로그인" · 가상
+> 인증기 e2e) — 이 조각은 서버 · API · 시험만이다. 코드는 `src/lib/auth/passkey.ts` · `passkey-challenge.ts` · `passkey-cookie.ts`.
+>
+> ① **라이브러리** — `@simplewebauthn/server`(MIT)를 쓴다. CBOR · COSE · 서명 검증을 손으로 짜지 않는다. 하위 의존성(`@peculiar/*` ·
+> `@levischuck/tiny-cbor` · `@hexagon/base64` — MIT · `reflect-metadata` — Apache-2.0)은 모두 허용 라이선스이고 `npm run check:licenses` 가
+> 통과한다. 서버 코드에서만 import 한다(클라이언트 번들 밖). 브라우저 쪽 라이브러리는 이 조각에 없다(PK-2 가 정한다).
+>
+> ② **도전값(challenge)** — Valkey 에 **5분 TTL · 한 번만**(`GETDEL` — 읽으면서 지운다. 읽기와 지우기를 나누면 같은 도전값을 둘이 쓸 틈이
+> 생긴다). 등록은 `passkey:reg:{userId}`(사람마다 하나 · 새 시작이 덮는다). 로그인은 아직 사용자를 모르므로 무작위 256비트 id 를 쿠키
+> `nc_passkey_login`(httpOnly · SameSite=Lax · 경로 `/api/auth/passkey/login` · 5분)으로 주고 `passkey:login:{id}` 로 찾는다. **Valkey 를 못 쓰면
+> 닫힌 쪽** — 시작은 503 `passkey_unavailable`, 마무리는 도전값이 없는 것과 같은 실패. 코드 · 비밀번호 로그인은 Valkey 에 기대지 않아 그대로다.
+>
+> ③ **RP** — `rpID` = 앱 주소의 호스트 · `expectedOrigin` = 그 출처 · 앱 주소는 `NEXT_PUBLIC_APP_URL`, 없으면 요청의 출처(초대 링크 · 새 기기
+> 알림과 같은 값). `rpName` = `APP_NAME`. 둘 다 **서버 설정에서** 온다(클라이언트가 말한 출처를 믿지 않는다).
+>
+> ④ **2단계 인증** — 사용자 확인(UV)을 **요구한**(`userVerification=required` · 서버가 `requireUserVerification` 으로 검증) 패스키는 소유(기기) +
+> 지식 · 생체(UV)의 **두 요소가 한 번에** 증명된다. 그래서 패스키 로그인은 `establishLogin({ authMethod: 'passkey', mfaSatisfied: true })` 로 세션을
+> 만들어 **TOTP 단계를 건너뛴다**(응답 `mfaRequired` 는 늘 false). 코드 · 비밀번호는 첫 요소 하나라 기본값(`mfaSatisfied=false`)이 그대로다. UV 없는
+> 응답은 검증에서 거부되므로 이 건너뛰기가 UV 없는 패스키로 새지 않는다.
+>
+> ⑤ **등록** — 로그인 세션에서만(`isLoginSession` — 개인 토큰 · 위임은 403 `session_required` · 비밀번호 바꾸기와 같다). 재인증은 이메일 바꾸기의 것
+> (`reauthFailure` — 10분 안의 세션이거나 지금 비밀번호)을 **등록 시작 · 삭제**에 쓴다. 옵션: `residentKey='required'` · `userVerification='required'` ·
+> `attestation='none'` · `excludeCredentials` = 그 사람의 기존 패스키 · `user.id` = 사용자 id(uuid)의 **16바이트**(로그인 때 `userHandle` 로 돌아온다).
+> **A6 — 다섯 개까지**: 마무리에서 `"user"` 행을 `FOR UPDATE` 로 잡고 센 뒤 넣는다(동시 등록 둘이 여섯을 만들지 않는다 — 시작의 검사는 친절일 뿐 문은
+> 잠금 안이다). 여섯째는 409 `limit_reached`. 같은 패스키 두 번은 `UNIQUE(kind, cred_id)` → 409 `already_registered`. 저장: `cred_id` · `public_key`(COSE) ·
+> `sign_count` · `aaguid` · `transports`(아는 값만) · `backup_eligible`(`multiDevice`) · `label`(1~60자 · 없으면 "패스키 N").
+> 감사: `auth_event('passkey_added' · 'passkey_renamed' · 'passkey_removed')` + `account.security_changed`(이름은 싣지 않는다).
+>
+> ⑥ **로그인**(세션 없음 · 사용자 이름 없이 · `allowCredentials` 없음 · `userVerification=required`) — `cred_id` 로 `kind='passkey'` 줄을 잠그고 찾는다 →
+> **`userHandle` 이 그 줄의 사용자와 같아야 한다**(없어도 거부) → 사용자가 `active` 여야 한다(지운 · 정지된 계정 거부 — 비밀번호 로그인과 같다) → 서명 ·
+> 출처 · rpID · UP · UV 검증 → **카운터**: 저장 값과 새 값이 둘 다 0 이 아닌데 새 값이 더 크지 않으면 거부하고 `auth_event('passkey_clone_suspected')` +
+> 감사를 남긴다(0 은 "세지 않는 인증기"라 통과 — 라이브러리의 카운터 검사는 켜지 않고 이쪽이 유일한 검사다) → `sign_count` · `last_used_at` 갱신 →
+> `establishLogin`(기기 열쇠 · 새 기기 알림 그대로). 못 찾은 자격증명 · 서명 실패 · 쿠키 없음 · 도전값 없음 · userHandle 다름 · 지운 계정 · 카운터는
+> **모두 같은 401 `invalid_credentials`** (응답 시간도 `withMinimumDuration`). 속도 제한은 비밀번호 로그인의 수(`PASSWORD_FAILURE_LIMIT` ·
+> 15분)를 따르되 이메일을 모르므로 **IP 기준**이다(`auth_event('passkey_failed')` — IP 는 위조할 수 있으니 1차 방어가 아니라 보조다 · 도전값이 일회용이라
+> 서명 시도 자체가 비싸다).
+>
+> ⑦ **목록 · 이름 바꾸기 · 삭제** — 그 사람 자신의 것만(남의 id · 없는 id · uuid 모양이 아닌 id 는 404 `not_found`). 목록은 `id` · `label` · `created_at` ·
+> `last_used_at` · `backup_eligible` 만 — 공개 키 · cred_id 를 내보내지 않는다. 마지막 패스키를 지워도 막지 않는다(이메일 코드 로그인이 늘 있다).
+>
+> ⑧ **경로** — 로그인 전: `POST /api/auth/passkey/login/options` · `POST /api/auth/passkey/login/verify`. 계정 명령(워크스페이스 세션으로 — 비밀번호 ·
+> 이메일과 같은 자리): `GET …/account/passkeys` · `POST …/account/passkeys/register/options` · `POST …/account/passkeys/register/verify` ·
+> `PATCH|DELETE …/account/passkeys/{passkeyId}`.
+
 **[보강 API-1] 공개 API — 개인 토큰 · 노션 API 호환** ⟨53번 트랙 · 09 F-09-01 · F-09-02 · F-09-05 · F-09-16 · F-09-17 · 2026-11-16 사용자 결정 /
 마이그레이션 0145~⟩
 

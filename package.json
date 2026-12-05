@@ -44,6 +44,7 @@
   "dependencies": {
     "@hocuspocus/provider": "^4.7.0",
     "@hocuspocus/server": "^4.7.0",
+    "@simplewebauthn/server": "^14.1.0",
     "@tiptap/pm": "^3.31.3",
     "emojibase": "~17.0.0",
     "emojibase-data": "~17.0.0",

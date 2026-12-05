@@ -33,6 +33,11 @@ export type EstablishLoginInput = {
   readonly deviceKey?: string | null
   /** 알림 속 "내가 아니에요" 링크의 앱 주소 — `NEXT_PUBLIC_APP_URL` 또는 요청의 출처(초대 링크와 같은 값). */
   readonly appUrl?: string
+  /**
+   * 이 로그인이 둘째 요소까지 이미 증명했는가 — **사용자 확인(UV)을 요구한 패스키뿐이다**(정본 [보강 PK-1] ③). 켜면 세션이 2단계 인증의
+   * TOTP 단계를 건너뛴다. 기본은 거짓(코드 · 비밀번호는 첫 요소 하나다).
+   */
+  readonly mfaSatisfied?: boolean
 }
 
 export type EstablishLoginResult = {
@@ -105,9 +110,9 @@ function establishInTransaction(input: EstablishLoginInput): Promise<EstablishLo
     const session = await createSession(tx, {
       userId,
       authMethod: input.authMethod,
-      // 2FA 는 F-14-05. 아직 없으므로 false 로 둔다 — true 로 두면 나중에
-      // MFA 가 붙었을 때 이미 발급된 세션들이 MFA 를 통과한 것으로 취급된다.
-      mfaSatisfied: false,
+      // 기본은 false — 코드 · 비밀번호는 첫 요소 하나라 2단계 인증을 켠 사람은 둘째 단계(mfa-verify)를 거쳐야 한다.
+      // UV 를 요구한 패스키만 true 로 넘긴다(그 자체로 두 요소 · [보강 PK-1] ③).
+      mfaSatisfied: input.mfaSatisfied === true,
       ip: input.ip,
       userAgent: input.userAgent,
       deviceId,
