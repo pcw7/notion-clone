@@ -336,12 +336,7 @@ export type PurgeResult = {
  */
 export async function purgePage(ctx: SessionContext, pageId: BlockId): Promise<PurgeResult> {
   return withTransaction(async (tx) => {
-    const target = await tx.queryMaybe<{ id: string; type: string; trash_root_id: string | null }>(
-      `SELECT id, type, trash_root_id FROM block
-        WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND lifecycle = 'trashed'
-        FOR UPDATE`,
-      [pageId, ctx.workspaceId],
-    )
+    const target = await lockTrashedIn(tx, ctx.workspaceId, pageId)
     if (!target) throw new TrashError('not_found', '휴지통에서 페이지를 찾을 수 없습니다.')
     // 삭제 루트인지 알려주기 전에 본다(머리말 "권한").
     await assertCanChange(tx, ctx, target.id, '휴지통에서 페이지를 찾을 수 없습니다.')
@@ -354,29 +349,59 @@ export async function purgePage(ctx: SessionContext, pageId: BlockId): Promise<P
       )
     }
 
-    const descendants = await tx.query<{ id: string }>(
-      `UPDATE block
-          SET lifecycle = 'purged', purged_at = now()
-        WHERE workspace_id = $2 AND lifecycle = 'trashed'
-          AND trash_root_id = $1 AND id <> $1
-        RETURNING id`,
-      [target.id, ctx.workspaceId],
+    const purgedDescendants = await purgeTrashRootIn(tx, ctx.workspaceId, target, (metadata) =>
+      // 감사 로그(F-11-12 — 6d-1) — 사람이 휴지통에서 지운 것만(GC 의 일괄 삭제는 사람의 행위가 아니다)
+      recordForContextIn(tx, ctx, 'page.permanently_deleted', {
+        // 인라인 데이터베이스(I-1b)도 블록 id 로 적는다 — 감사 대상의 종류에 데이터베이스가 없다. 무엇이었는지는 metadata 가 말한다
+        target: { type: 'page', id: target.id },
+        metadata,
+      }),
     )
 
-    await tx.query(
-      `UPDATE block SET lifecycle = 'purged', purged_at = now()
-        WHERE id = $1 AND workspace_id = $2`,
-      [target.id, ctx.workspaceId],
-    )
-    // 감사 로그(F-11-12 — 6d-1) — 사람이 휴지통에서 지운 것만(GC 의 일괄 삭제는 사람의 행위가 아니다)
-    await recordForContextIn(tx, ctx, 'page.permanently_deleted', {
-      // 인라인 데이터베이스(I-1b)도 블록 id 로 적는다 — 감사 대상의 종류에 데이터베이스가 없다. 무엇이었는지는 metadata 가 말한다
-      target: { type: 'page', id: target.id },
-      metadata: { descendants: descendants.length, kind: target.type },
-    })
-
-    return { pageId: asBlockId(target.id), purgedDescendants: descendants.length }
+    return { pageId: asBlockId(target.id), purgedDescendants }
   })
+}
+
+/**
+ * 영구 삭제의 몸 — 잠근 **삭제 루트**를 `purged` 로(자손 포함). **게이트는 부르는 쪽이 지났다**(일반 경로는 `edit_content` · 루트 확인,
+ * 관리자 콘텐츠 검색의 동작은 소유자의 허가 · 루트 확인 — CS-3). 감사는 `audit` 가 쌓는다(부르는 쪽이 metadata 를 덧붙인다). 자손의 수를 돌려준다.
+ */
+export async function purgeTrashRootIn(
+  tx: Tx,
+  workspaceId: string,
+  target: { readonly id: string; readonly type: string },
+  audit: (metadata: Record<string, unknown>) => Promise<void>,
+): Promise<number> {
+  const descendants = await tx.query<{ id: string }>(
+    `UPDATE block
+        SET lifecycle = 'purged', purged_at = now()
+      WHERE workspace_id = $2 AND lifecycle = 'trashed'
+        AND trash_root_id = $1 AND id <> $1
+      RETURNING id`,
+    [target.id, workspaceId],
+  )
+
+  await tx.query(
+    `UPDATE block SET lifecycle = 'purged', purged_at = now()
+      WHERE id = $1 AND workspace_id = $2`,
+    [target.id, workspaceId],
+  )
+  await audit({ descendants: descendants.length, kind: target.type })
+  return descendants.length
+}
+
+/** 휴지통에 있는 페이지 · 데이터베이스 한 행을 잠가 읽는다(영구 삭제) — 없으면 null. */
+export async function lockTrashedIn(
+  tx: Tx,
+  workspaceId: string,
+  pageId: string,
+): Promise<{ id: string; type: string; trash_root_id: string | null } | null> {
+  return tx.queryMaybe<{ id: string; type: string; trash_root_id: string | null }>(
+    `SELECT id, type, trash_root_id FROM block
+      WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND lifecycle = 'trashed'
+      FOR UPDATE`,
+    [pageId, workspaceId],
+  )
 }
 
 // ── 조회 ──────────────────────────────────────────────────────────────

@@ -90,6 +90,8 @@ const item = (over: Partial<AdminContentItem> = {}): AdminContentItem => ({
   audience: 'internal',
   directShares: 1,
   inheritedShares: 2,
+  publishRootId: null,
+  publishRootTitle: null,
   matched: { title: true, body: false },
   ...over,
 })
@@ -135,7 +137,7 @@ test('④ ★ 일반 검색 경로는 관리자 콘텐츠 검색을 import 하�
   for (const file of sourceFiles(root)) {
     const rel = relative(root, file)
     if (allowed(rel)) continue
-    if (/(?:from|import)\s*\(?\s*['"][^'"]*admin-content(?:-model)?(?:\.ts)?['"]/.test(readFileSync(file, 'utf8'))) offenders.push(rel)
+    if (/(?:from|import)\s*\(?\s*['"][^'"]*admin-content(?:-model|-actions)?(?:\.ts)?['"]/.test(readFileSync(file, 'utf8'))) offenders.push(rel)
   }
   assert.deepEqual(offenders, [], `관리자 콘텐츠 검색을 가져오는 곳이 더 있다 — 허가 없이 우회가 새는 길이 된다: ${offenders.join(', ')}`)
 })

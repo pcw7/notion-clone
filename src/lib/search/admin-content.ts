@@ -140,6 +140,7 @@ type Row = {
   title_hit: boolean
   body_hit: boolean
   published: boolean
+  publish_root_id: string | null
   has_external: boolean
   has_internal: boolean
   direct_n: string
@@ -170,14 +171,17 @@ function matchOf(query: string, p: (value: unknown) => string): { match: string;
   return { match: [...match, ...excluded].join(' AND '), titleHit: hit('s.title_text'), bodyHit: hit('s.body_text') }
 }
 
-/** 이 페이지가 지금 웹에서 열리는가 — 공개 경로의 사슬 조건(`chainOpens`)과 같다. `$policy` 는 정책이 게시를 허용하는가. */
-const PUBLISHED_SQL = (policy: string): string => `(
-  ${policy} AND EXISTS (
-    SELECT 1
-      FROM unnest(c.ancestor_path || c.id) WITH ORDINALITY AS r(node_id, pos)
-      JOIN public_link pl ON pl.node_id = r.node_id AND pl.enabled AND (pl.expires_at IS NULL OR pl.expires_at > now())
-      JOIN block rb ON rb.id = r.node_id AND rb.type IN ('page', 'database')
-     WHERE NOT EXISTS (
+/**
+ * 이 페이지를 지금 웹에서 여는 **게시 루트**의 id(없으면 NULL) — 공개 경로의 사슬 조건(`chainOpens`)과 같다. 가장 가까운 루트(이 페이지에서 가장 가까운 조상)다.
+ * `$policy` 는 정책이 게시를 허용하는가. NULL 이 아니면 웹 게시 중이다(CS-3 — "게시 취소" 가 이 루트를 끈다).
+ */
+const PUBLISH_ROOT_SQL = (policy: string): string => `(
+  SELECT r.node_id
+    FROM unnest(c.ancestor_path || c.id) WITH ORDINALITY AS r(node_id, pos)
+    JOIN public_link pl ON pl.node_id = r.node_id AND pl.enabled AND (pl.expires_at IS NULL OR pl.expires_at > now())
+    JOIN block rb ON rb.id = r.node_id AND rb.type IN ('page', 'database')
+   WHERE ${policy}
+     AND NOT EXISTS (
        SELECT 1
          FROM unnest(c.ancestor_path || c.id) WITH ORDINALITY AS k(node_id, pos2)
          JOIN block cb ON cb.id = k.node_id
@@ -188,7 +192,8 @@ const PUBLISHED_SQL = (policy: string): string => `(
            OR coalesce(cp.is_template, false)
            OR (k.pos2 > r.pos AND NOT coalesce(cm.inherits_from_parent, true))
      )
-  )
+   ORDER BY r.pos DESC
+   LIMIT 1
 )`
 
 async function loadPolicyAllows(tx: Tx, workspaceId: string): Promise<boolean> {
@@ -270,7 +275,7 @@ async function queryItems(
       SELECT c.*,
              to_char(c.edited_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS sort_key,
              f.direct_n, f.inherited_n, f.has_external, f.has_internal,
-             ${PUBLISHED_SQL(`${policy}::boolean`)} AS published
+             ${PUBLISH_ROOT_SQL(`${policy}::boolean`)} AS publish_root_id
         FROM cand c
         CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM block_acl_meta m WHERE m.node_id = c.id AND NOT m.inherits_from_parent) AS cut) pc
         LEFT JOIN LATERAL (
@@ -309,13 +314,14 @@ async function queryItems(
         ) f
     ), ladder AS (
       SELECT facts.*,
-             CASE WHEN published THEN 'public' WHEN has_external THEN 'external' WHEN has_internal THEN 'internal' ELSE 'private' END AS audience
+             (publish_root_id IS NOT NULL) AS published,
+             CASE WHEN publish_root_id IS NOT NULL THEN 'public' WHEN has_external THEN 'external' WHEN has_internal THEN 'internal' ELSE 'private' END AS audience
         FROM facts
     )
     SELECT l.id, l.ancestor_path, l.lifecycle, l.properties,
            l.created_by, cu.name AS created_by_name, l.created_at,
            l.last_edited_by, eu.name AS last_edited_by_name, l.last_edited_at,
-           l.title_hit, l.body_hit, l.published, l.has_external, l.has_internal, l.direct_n, l.inherited_n, l.sort_key
+           l.title_hit, l.body_hit, l.published, l.publish_root_id, l.has_external, l.has_internal, l.direct_n, l.inherited_n, l.sort_key
       FROM ladder l
       LEFT JOIN "user" cu ON cu.id = l.created_by
       LEFT JOIN "user" eu ON eu.id = l.last_edited_by
@@ -327,6 +333,15 @@ async function queryItems(
   const hasMore = rows.length > limit
   const page = hasMore ? rows.slice(0, limit) : rows
   const locations = await loadLocations(tx, grant.workspaceId, page)
+  const rootIds = [...new Set(page.flatMap((row) => (row.publish_root_id === null ? [] : [row.publish_root_id])))]
+  const rootTitles = new Map<string, string>()
+  if (rootIds.length > 0) {
+    const found = await tx.query<{ id: string; properties: { title?: unknown } | null }>(
+      `SELECT id, properties FROM block WHERE workspace_id = $1 AND id = ANY($2::uuid[])`,
+      [grant.workspaceId, rootIds],
+    )
+    for (const f of found) rootTitles.set(f.id, plainTitleOf(f.properties))
+  }
   const items = page.map<AdminContentItem>((row) => ({
     pageId: row.id,
     title: plainTitleOf(row.properties),
@@ -339,6 +354,8 @@ async function queryItems(
     audience: audienceOf({ published: row.published, external: row.has_external, internal: row.has_internal }),
     directShares: Number(row.direct_n),
     inheritedShares: Number(row.inherited_n),
+    publishRootId: row.publish_root_id,
+    publishRootTitle: row.publish_root_id === null ? null : (rootTitles.get(row.publish_root_id) ?? ''),
     matched: { title: row.title_hit, body: row.body_hit },
   }))
   const last = page[page.length - 1]
@@ -418,6 +435,18 @@ export async function exportAdminContentCsv(
     })
     return { ok: true as const, csv: adminContentCsv(result.items), rowCount: result.items.length, truncated: result.nextCursor !== null }
   })
+}
+
+/**
+ * 한 페이지의 지금 줄(메타데이터) — 동작(CS-3)이 허가를 받은 트랜잭션 안에서 대상의 현재 상태를 읽는다. **감사를 쌓지 않는다**(동작이 자기 감사를 쌓는다 ·
+ * 검색이 아니다). 이 워크스페이스의 살아 있음 · 휴지통 페이지가 아니면(없음 · 영구 삭제 · 다른 워크스페이스 · 템플릿 · 페이지 아님) null.
+ */
+export async function adminItemIn(tx: Tx, grant: AdminContentGrant, pageId: string): Promise<AdminContentItem | null> {
+  if (!isUuid(pageId)) return null
+  const norm = normalizeInput({ query: pageId })
+  if (typeof norm === 'string') return null
+  const page = await queryItems(tx, grant, norm, null, 1)
+  return page.items[0] ?? null
 }
 
 export type { AdminAudience, AdminContentFilters, AdminContentItem, AdminContentStatus }

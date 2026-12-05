@@ -10,6 +10,7 @@
 import {
   ADMIN_AUDIENCE_LABEL,
   ADMIN_CONTENT_CSV_MAX,
+  type AdminAccessEntry,
   type AdminAudience,
   type AdminContentItem,
   type AdminContentStatus,
@@ -138,4 +139,73 @@ export function sharesLabel(item: Pick<AdminContentItem, 'directShares' | 'inher
 
 export function audienceLabel(audience: AdminAudience): string {
   return ADMIN_AUDIENCE_LABEL[audience]
+}
+
+// ── 동작(CS-3) ────────────────────────────────────────────────────────
+
+/** 동작의 서버 오류 코드 → 말. */
+export function adminActionErrorLabel(code: string | undefined): string {
+  switch (code) {
+    case 'not_found':
+      return '이 페이지를 찾을 수 없습니다 — 이미 지워졌을 수 있습니다. 다시 찾아 보세요.'
+    case 'not_published':
+      return '지금 웹에 열려 있지 않습니다 — 이미 취소됐을 수 있습니다.'
+    case 'not_in_trash':
+      return '휴지통에 있는 페이지가 아닙니다 — 살아 있는 페이지는 영구 삭제하지 않습니다.'
+    case 'not_a_trash_root':
+      return '상위 페이지와 함께 삭제된 페이지입니다 — 그 상위 페이지를 영구 삭제하세요.'
+    case 'not_direct':
+      return '이 페이지에 직접 걸린 공유가 아닙니다 — 상위 페이지에서 걸린 공유는 그 상위 페이지에서 회수하세요.'
+    case 'would_orphan':
+      return '이 페이지를 관리할 수 있는 사람이 아무도 남지 않아 회수할 수 없습니다 — 먼저 다른 사람에게 전체 권한을 주세요.'
+    case 'forbidden':
+      return '이 동작은 워크스페이스 소유자만 할 수 있습니다.'
+    case 'plan_required':
+      return ADMIN_CONTENT_PLAN_REQUIRED
+    default:
+      return '동작하지 못했습니다. 잠시 뒤 다시 시도하세요.'
+  }
+}
+
+export const ADMIN_ACTION_IRREVERSIBLE = '이 동작은 되돌릴 수 없고, 감사 로그에 남습니다.'
+
+/** 게시 취소의 확인 문구 — 하위 게시로 공개된 페이지면 게시 루트의 제목을 말한다. */
+export function unpublishConfirmLabel(item: Pick<AdminContentItem, 'pageId' | 'title' | 'publishRootId' | 'publishRootTitle'>): string {
+  const own = adminTitle(item.title)
+  if (item.publishRootId !== null && item.publishRootId !== item.pageId) {
+    return `"${own}" 은(는) 상위 페이지 "${adminTitle(item.publishRootTitle ?? '')}" 의 웹 게시로 공개되어 있습니다. 게시를 취소하면 그 상위 페이지와 그 아래 모든 페이지가 웹에서 닫힙니다. ${ADMIN_ACTION_IRREVERSIBLE}`
+  }
+  return `"${own}" 의 웹 게시를 취소하면 공개 주소가 닫히고 그 아래 하위 페이지도 함께 닫힙니다. ${ADMIN_ACTION_IRREVERSIBLE}`
+}
+
+export function purgeConfirmLabel(item: Pick<AdminContentItem, 'title'>): string {
+  return `"${adminTitle(item.title)}" 을(를) 보관 기간을 기다리지 않고 지금 영구 삭제합니다 — 되살릴 수 없습니다. ${ADMIN_ACTION_IRREVERSIBLE}`
+}
+
+/** 공유 항목의 이름 — 사람은 이름(이메일) · 그룹 · 팀스페이스 · 워크스페이스 모두. */
+export function principalLabel(entry: Pick<AdminAccessEntry, 'principalType' | 'name' | 'email'>): string {
+  switch (entry.principalType) {
+    case 'workspace_everyone':
+      return '워크스페이스 모두'
+    case 'group':
+      return `그룹 ${entry.name ?? ''}`.trim()
+    case 'teamspace':
+      return `팀스페이스 ${entry.name ?? ''}`.trim()
+    case 'user':
+      return `${entry.name ?? '(이름 없음)'}${entry.email === null ? '' : ` (${entry.email})`}`
+  }
+}
+
+export function revokeConfirmLabel(item: Pick<AdminContentItem, 'title'>, entry: Pick<AdminAccessEntry, 'principalType' | 'name' | 'email'>): string {
+  return `"${adminTitle(item.title)}" 에서 ${principalLabel(entry)} 의 접근을 회수합니다 — 그 사람(들)은 이 페이지를 더 볼 수 없게 됩니다. ${ADMIN_ACTION_IRREVERSIBLE}`
+}
+
+/** 동작 뒤 줄을 바꾼다 — 같은 페이지의 줄을 새 것으로(없으면 그대로). */
+export function replaceAdminItem(shown: readonly AdminContentItem[], next: AdminContentItem): AdminContentItem[] {
+  return shown.map((i) => (i.pageId === next.pageId ? next : i))
+}
+
+/** 영구 삭제 뒤 그 줄을 뺀다. */
+export function removeAdminItem(shown: readonly AdminContentItem[], pageId: string): AdminContentItem[] {
+  return shown.filter((i) => i.pageId !== pageId)
 }

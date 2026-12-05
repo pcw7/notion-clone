@@ -57,6 +57,11 @@ test('세부 한 줄 — 종류마다', () => {
   assert.equal(auditDetail(row('page.publish_changed', { change: 'form_respondent_access', level: null })), '폼 응답자 권한 — 없음')
   assert.equal(auditDetail(row('page.permanently_deleted', { descendants: 3 })), '하위 페이지 3개와 함께')
   assert.equal(auditDetail(row('account.security_changed', { change: 'constructor' })), 'constructor', '원형의 이름을 꺼내지 않는다')
+  // 관리자 콘텐츠 검색에서 한 동작(CS-3)은 같은 이벤트에 표지가 붙는다
+  const viaSearch = { admin: true, via: 'content_search' }
+  assert.equal(auditDetail(row('page.permanently_deleted', { descendants: 3, ...viaSearch })), '하위 페이지 3개와 함께 · 관리자 콘텐츠 검색에서')
+  assert.equal(auditDetail(row('page.permission_changed', { change: 'revoke', principal: { type: 'workspace_everyone', id: null }, ...viaSearch })), '거두기 — 모든 멤버 · 관리자 콘텐츠 검색에서')
+  assert.equal(auditDetail(row('page.permanently_deleted', { descendants: 3, admin: true })), '하위 페이지 3개와 함께', 'admin 만으로는 표지가 아니다')
 })
 
 test('누가 — 이름(메일) · 없으면 시스템', () => {
