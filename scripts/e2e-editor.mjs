@@ -13175,14 +13175,28 @@ async function main() {
         await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유')`, 15000)
         await clickText('공유')
         await waitFor(`!!document.querySelector(${JSON.stringify(EMAIL)})`, 10000)
+        // 패널이 살아나기 전에 치면 초대가 가지 않는다(전체 판 a0ad1f2 · 홀로 다시 한 판 — 대기 초대가 10 그대로 · 둘째 초대도 같이 떨어졌다)
+        await waitHydrated(EMAIL)
         const newcomer = `newcomer-${stamp}@example.com`
+        // 진단 — 떨어지면 패널의 글 · 칸의 값 · 단추 상태 · 그 사이에 나간 요청을 싣는다(waitHydrated 뒤에도 a0ad1f2 뒤 홀로 세 판 중 한 판)
+        const inviteState = async (since) => JSON.stringify({
+          pending: await pending(),
+          panel: await evaluate(`(document.querySelector('${DIALOG}')?.textContent ?? '(패널 없음)').slice(-200)`),
+          input: await evaluate(`document.querySelector(${JSON.stringify(EMAIL)})?.value ?? '(칸 없음)'`),
+          submit: await evaluate(`(() => { const b = document.querySelector('[data-testid="share-invite-guest-submit"]'); return b ? { disabled: b.disabled, text: b.textContent } : null })()`),
+          requests: cdp.recentRequests(since).filter((r) => !r.includes('/_next/')).slice(-12),
+        })
+        const firstAt = Date.now()
         await inviteInPanel(newcomer)
+        const limitSaid = await panelSays('게스트 한도에 닿았습니다')
         check('★ 게스트 한도에서 이메일 초대가 한도의 말을 하고 초대는 남지 않는다',
-          (await panelSays('게스트 한도에 닿았습니다')) && (await pending()) === 10, String(await pending()))
+          limitSaid && (await pending()) === 10, await inviteState(firstAt))
 
         await setWorkspacePlan(freeWs, 'business')
+        const secondAt = Date.now()
         await inviteInPanel(newcomer)
-        check('요금제를 올리면(운영자 명령) 같은 초대가 된다', (await panelSays('초대 메일을 보냈습니다')) && (await pending()) === 11, String(await pending()))
+        const sentSaid = await panelSays('초대 메일을 보냈습니다')
+        check('요금제를 올리면(운영자 명령) 같은 초대가 된다', sentSaid && (await pending()) === 11, await inviteState(secondAt))
       } finally {
         await browseAs(session)
       }
