@@ -6,6 +6,8 @@
  * 본문 투영과 **같은 트랜잭션**에서 돈다(`block/body-write.ts` `finish` — 곧바로 투영 · 밀린 투영 · 명령 · 통째 저장이 모두 거기를 지난다).
  *
  *   - 문서에 있는데 표에 없는 sid → `open`(종류 · 사람 · 그 글의 앞 80자 · 처음 본 시각)
+ *   - 이미 있는 `open` · 되살아나는 `stale` 은 **미리보기를 지금의 글로 고친다** — 글은 여러 번의 저장에 걸쳐 자란다(천천히 친 글 · 한 자씩
+ *     지운 낱말). 처음 본 글로 묶어 두면 목록에 낱말 끝 몇 글자만 남았다(정본 [보강 SG-1] ④ "그 글의 앞 80자" · 전체 판 b960cf6 에서 찾았다)
  *   - 표에서 `open` 인데 문서에 sid 마크가 없다 → `stale`(S8 — 앵커를 잃은 것이 아니라 마크가 사라졌다). 다시 나타나면(되돌리기) `open`
  *   - `accepted` · `rejected` 는 건드리지 않는다 — 수락 · 거절(SG-3)이 쓴다. 다른 페이지의 행도 건드리지 않는다(같은 sid 를 써도)
  *
@@ -61,8 +63,9 @@ export async function projectSuggestions(
        FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[]) AS m(id, author_id, kind, preview)
       WHERE EXISTS (SELECT 1 FROM workspace_member w
                      WHERE w.workspace_id = $6 AND w.user_id = m.author_id AND w.status = 'active')
-     ON CONFLICT (id) DO UPDATE SET state = 'open'
-      WHERE suggestion.state = 'stale' AND suggestion.page_id = EXCLUDED.page_id
+     ON CONFLICT (id) DO UPDATE SET state = 'open', preview = EXCLUDED.preview
+      WHERE suggestion.page_id = EXCLUDED.page_id
+        AND (suggestion.state = 'stale' OR (suggestion.state = 'open' AND suggestion.preview IS DISTINCT FROM EXCLUDED.preview))
      RETURNING id, author_id, (xmax = 0) AS inserted`,
     [
       pageId,
