@@ -24,6 +24,8 @@ export const AUDIT_TYPE_LABEL: Readonly<Record<AuditEventType, string>> = {
   'page.permission_changed': '페이지 권한 변경',
   'page.publish_changed': '웹 게시 변경',
   'page.permanently_deleted': '영구 삭제',
+  'admin.content_searched': '관리자 콘텐츠 검색',
+  'admin.content_exported': '관리자 콘텐츠 검색 내려받기',
 }
 
 const SECURITY_CHANGE: Readonly<Record<string, string>> = {
@@ -138,6 +140,11 @@ export function auditDetail(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>
         .join(' · ')
     case 'page.permanently_deleted':
       return typeof m.descendants === 'number' && m.descendants > 0 ? `하위 페이지 ${m.descendants}개와 함께` : ''
+    case 'admin.content_searched':
+      // 질의 글은 사용자가 쓴 것이라 그대로 보인다(제목 · 본문 글은 싣지 않았다) — 빈 질의는 필터만으로 본 것
+      return `${typeof m.query === 'string' && m.query !== '' ? `"${m.query}"` : '필터만'} · 결과 ${typeof m.resultCount === 'number' ? m.resultCount : 0}건`
+    case 'admin.content_exported':
+      return `${typeof m.query === 'string' && m.query !== '' ? `"${m.query}"` : '필터만'} · ${typeof m.rowCount === 'number' ? m.rowCount : 0}줄`
   }
 }
 
