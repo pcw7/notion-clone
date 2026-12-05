@@ -21,6 +21,8 @@ import {
   MAX_FILTER_GROUP_ITEMS,
   MAX_SORT_KEYS,
   ME_NODE,
+  CURRENT_PAGE_NODE,
+  isCurrentPageNode,
   noViewer,
   ParamBag,
   compileCursor,
@@ -646,5 +648,44 @@ describe('행 자신의 시각(API-4 · 노션의 timestamp 필터 · 정렬)', 
     assert.ok(keys[0]!.expr.includes('fb.created_at'))
     assert.equal(compileSorts([{ property_id: ROW_TIMESTAMP_KEYS.created_time, direction: 'desc' }], TYPES, new ParamBag(1)).keys.length, 0)
     assert.equal(validateFilter({ property_id: ROW_TIMESTAMP_KEYS.created_time, operator: 'is_empty' }, TYPES).length, 1)
+  })
+})
+
+describe('current_page — 관련 데이터베이스 탭의 컨텍스트 노드 (LT-1 · 16 R3)', () => {
+  const REL = new Map<string, string>([...TYPES, ['pRel', 'relation']])
+  const leaf = (value: unknown, operator = 'contains'): FilterNode => ({ property_id: 'pRel', operator, value })
+  const PAGE = '11111111-2222-4333-8444-555555555555'
+  const bind = (currentPage?: string | null) => {
+    const params = new ParamBag(1)
+    const sql = compileFilter(leaf(CURRENT_PAGE_NODE), REL, params, { me: null, today: '2026-03-15', ...(currentPage === undefined ? {} : { currentPage }) })
+    return { sql, values: params.values }
+  }
+
+  test('노드의 모양 — 키 하나 · 값은 current_page', () => {
+    assert.equal(isCurrentPageNode({ $context: 'current_page' }), true)
+    assert.equal(isCurrentPageNode({ $context: 'me' }), false)
+    assert.equal(isCurrentPageNode({ $context: 'current_page', extra: 1 }), false)
+    assert.equal(isCurrentPageNode(['current_page']), false)
+    assert.equal(isCurrentPageNode(null), false)
+  })
+
+  test('★ 보통 뷰의 저장 검증은 거부한다 — 탭 뷰만 받는다(allowCurrentPage)', () => {
+    assert.equal(validateFilter(leaf(CURRENT_PAGE_NODE), REL).length, 1)
+    assert.deepEqual(validateFilter(leaf(CURRENT_PAGE_NODE), REL, 'filter', 1, { allowCurrentPage: true }), [])
+    // 포함에만 · relation 에만
+    assert.equal(validateFilter(leaf(CURRENT_PAGE_NODE, 'does_not_contain'), REL, 'filter', 1, { allowCurrentPage: true }).length, 1)
+    assert.equal(validateFilter({ property_id: 'pText', operator: 'contains', value: CURRENT_PAGE_NODE }, REL, 'filter', 1, { allowCurrentPage: true }).length, 0, '글 칸은 값이 아무 것이나 — 노드를 끼워도 평가기가 글로 본다')
+    assert.equal(validateFilter({ property_id: 'pPeople', operator: 'contains', value: CURRENT_PAGE_NODE }, REL, 'filter', 1, { allowCurrentPage: true }).length, 1)
+    // 묶음 안에서도 같은 규칙
+    assert.equal(validateFilter({ op: 'and', children: [leaf(CURRENT_PAGE_NODE)] }, REL).length, 1)
+    assert.deepEqual(validateFilter({ op: 'and', children: [leaf(CURRENT_PAGE_NODE)] }, REL, 'filter', 1, { allowCurrentPage: true }), [])
+  })
+
+  test('★ 현재 행이 있으면 그 행으로 묶고 · 없으면 아무 행도 아닌 id 로 묶는다(닫힌 쪽)', () => {
+    assert.ok(bind(PAGE).values.includes(PAGE))
+    const none = bind()
+    assert.ok(none.sql !== null && none.values.includes('00000000-0000-0000-0000-000000000000'), '행이 없으면 모든 행이 아니라 아무 행도 아니다')
+    assert.ok(bind(null).values.includes('00000000-0000-0000-0000-000000000000'))
+    assert.equal(bind(PAGE).values.includes('[object Object]'), false)
   })
 })

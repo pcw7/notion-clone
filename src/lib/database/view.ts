@@ -501,7 +501,8 @@ async function toColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<ViewColumn
   return columns
 }
 
-async function readView(tx: Tx, viewId: string, userId: string | null = null): Promise<ViewDetail | null> {
+/** 뷰 한 줄을 읽는다 — **권한을 묻지 않는다**(부르는 쪽이 이미 물었다). 탭 뷰(`layout-tab.ts` · LT-1)도 같은 읽기를 쓴다. */
+export async function readView(tx: Tx, viewId: string, userId: string | null = null): Promise<ViewDetail | null> {
   const row = await tx.queryMaybe<ViewRow>(
     `SELECT v.id, v.database_id, v.data_source_id, v.name, v.type, v.order_idx,
             v.filter, v.sorts, v.group_by, v.sub_group_by, v.load_limit, v.configuration, v.open_pages_in,

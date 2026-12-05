@@ -2720,6 +2720,39 @@ try {
     await mustRejectBy('★ 다른 소스의 속성을 숨긴다', 'fk_layout_module_property_source', mod, [randomUUID(), a, la.tab, 'property', 'main', la.group, pb, false, null])
     await mustRejectBy('★ 부모 모듈이 다른 탭의 것', 'fk_layout_module_parent_tab', mod, [randomUUID(), b, lb.tab, 'property', 'main', la.group, pb, false, null])
 
+    // ── 관련 데이터베이스 탭(0183 · LT-1) — linked_view 탭의 뷰 · 관계 속성 · 뷰의 모양 ──
+    const tabViewSql = `INSERT INTO view (id, owner_kind, database_id, data_source_id, type, order_idx, configuration, created_at, updated_at)
+                        VALUES ($1, $2, $3, $4, 'table', 'a0', '{}'::jsonb, now(), now())`
+    const tabView = randomUUID()
+    await client.query(tabViewSql, [tabView, 'layout_tab', null, b])
+    ok('탭 뷰(owner_kind=layout_tab · database_id NULL)가 통과한다')
+    const dbView = randomUUID()
+    await client.query(tabViewSql, [dbView, 'database_view', dbId, a])
+    const tabSql = `INSERT INTO layout_tab (id, data_source_id, kind, name, view_id, relation_property_id, order_idx)
+                    VALUES ($1, $2, 'linked_view', '관련', $3, $4, $5)`
+    await mustRejectBy('★ 탭 뷰가 데이터베이스에 붙어 있다', 'ck_view_layout_tab_detached', tabViewSql, [randomUUID(), 'layout_tab', dbId, a])
+    await mustRejectBy('★ linked_view 탭의 관계 속성이 다른 소스의 것', 'fk_layout_tab_relation_source', tabSql, [randomUUID(), a, tabView, pb, 'a1'])
+    await mustRejectBy('★ linked_view 탭의 뷰가 보통 DB 뷰다(VW2 가 뒤집힌다)', 'trg_layout_tab_view', tabSql, [randomUUID(), a, dbView, pa, 'a1'])
+    await mustRejectBy('★ linked_view 탭의 뷰가 없는 id 다', 'trg_layout_tab_view', tabSql, [randomUUID(), a, randomUUID(), pa, 'a1'])
+    const goodTab = randomUUID()
+    await client.query(tabSql, [goodTab, a, tabView, pa, 'a1'])
+    ok('linked_view 탭(탭 뷰 · 이 소스의 관계 속성)이 통과한다')
+    await mustRejectBy('★ 한 뷰를 두 탭이 나눠 쓴다', 'layout_tab_one_view', tabSql, [randomUUID(), a, tabView, pa, 'a2'])
+    // 관계 속성을 지우면 그 칸만 비운다 — 탭 · 뷰는 남는다("구성 오류"로 보인다 · 자동으로 지우지 않는다)
+    await client.query('SAVEPOINT tabprop')
+    await client.query(`DELETE FROM property WHERE id = $1`, [pa])
+    const orphan = (await client.query(`SELECT relation_property_id, data_source_id FROM layout_tab WHERE id = $1`, [goodTab])).rows[0]
+    if (orphan && orphan.relation_property_id === null && orphan.data_source_id === a) ok('관계 속성을 지워도 탭은 남고 그 칸만 비워진다(ON DELETE SET NULL (relation_property_id))')
+    else fail(`관계 속성 삭제 뒤 탭이 ${JSON.stringify(orphan)}`)
+    await client.query('ROLLBACK TO SAVEPOINT tabprop')
+    // 뷰를 지우면 탭도 함께(CASCADE) — 탭 뷰가 DB 뷰 목록에 없으니 사용자가 뷰를 지울 길은 탭 지우기뿐이다
+    await client.query('SAVEPOINT tabview')
+    await client.query(`DELETE FROM view WHERE id = $1`, [tabView])
+    const gone = (await client.query(`SELECT count(*)::int AS n FROM layout_tab WHERE id = $1`, [goodTab])).rows[0].n
+    if (gone === 0) ok('탭 뷰를 지우면 탭 행이 CASCADE 로 함께 사라진다')
+    else fail('탭 뷰를 지웠는데 탭이 남았다')
+    await client.query('ROLLBACK TO SAVEPOINT tabview')
+
     // CASCADE — 속성을 영구히 지우면 그 모듈만, 소스를 영구히 지우면 레이아웃 한 벌이 사라진다.
     const count = async (sql, params) => (await client.query(sql, params)).rows[0].n
     await client.query('SAVEPOINT cascade')

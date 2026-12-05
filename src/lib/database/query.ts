@@ -138,6 +138,11 @@ export type QueryRowsInput = {
    * 거르면 휴지통 행은 마지막으로 채운 캐시 값으로 걸린다(캐시를 채우는 것은 살아 있는 행뿐 — `derived-values.ts`).
    */
   readonly trashed?: boolean
+  /**
+   * 관련 데이터베이스 탭(LT-1)의 "현재 행" — 필터의 `{ "$context": "current_page" }` 가 이 행 id 로 묶인다. 주지 않으면 그 조건은 아무것도 맞지
+   * 않는다. **이 행을 볼 수 있는지 · 이 레이아웃의 소스의 행인지는 부르는 쪽이 이미 물었다**(`layout-tab.ts`).
+   */
+  readonly currentPageId?: string | null
 }
 
 export type QueryPage = {
@@ -304,7 +309,11 @@ async function compileRowsQuery(tx: Tx, ctx: SessionContext, dataSourceId: strin
   const params = new ParamBag(2)
   const accessSql = restrictedRowsSql(access, params)
   // "나"(6g-2c)는 이 세션의 사람이다
-  const filterSql = compileFilter(input.filter ?? null, types, params, { me: ctx.userId, today: todayOrUtc(input.today) })
+  const filterSql = compileFilter(input.filter ?? null, types, params, {
+    me: ctx.userId,
+    today: todayOrUtc(input.today),
+    currentPage: input.currentPageId ?? null,
+  })
   const sorted = compileSorts(input.sorts ?? [], types, params)
   // 살아 있는 정렬이 없으면 이 뷰의 수동 순서(10n-59) — 지워진 속성의 정렬 키는 `compileSorts` 가 이미 뺐다
   const compiledSort =
