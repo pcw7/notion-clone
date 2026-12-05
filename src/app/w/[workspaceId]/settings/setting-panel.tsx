@@ -41,6 +41,7 @@ import { readDevicePreferences } from '@/lib/settings/device-preferences-cookie'
 import { AiUsagePanel } from './ai-lazy'
 // 클라이언트 패널은 지연 로드를 거친다(BD-1) — 서버 렌더는 그대로 · 열지 않은 패널은 첫 JS 에 들지 않는다(`panels-lazy.tsx`)
 import {
+  AdminContentPanel,
   AccountDeletePanel,
   AccessibilityPanel,
   AiInstructionsPanel,
@@ -67,6 +68,7 @@ import {
   SitePanel,
 } from './panels-lazy'
 import { PLAN_REQUIRED } from './analytics-messages'
+import { ADMIN_CONTENT_PLAN_REQUIRED } from './admin-content-messages'
 import { PlanPanel } from './plan-panel'
 
 /** 설정의 스킬 목록에 한 번에 싣는 수 — 넘치면 더 최근 것부터 이만큼(MCP 의 search-skills 한도와 같은 읽기). */
@@ -247,6 +249,19 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
         )
       }
       return first.ok ? <AuditPanel workspaceId={ctx.workspaceId} initial={[...first.value]} /> : null
+    }
+    case 'content-search': {
+      // 관리자 콘텐츠 검색(CS-2) — 이 화면은 읽지 않는다(찾을 때마다 감사 한 줄이 남는다 — 패널이 Enter 에서만 찾는다). 요금제가 막으면 그렇다고만 말한다.
+      if (!(await entitlement(ctx.workspaceId, 'admin.content_search'))) {
+        return (
+          <section data-testid="admin-content-plan-required" className="mt-6 text-sm">
+            <p>{ADMIN_CONTENT_PLAN_REQUIRED}</p>
+          </section>
+        )
+      }
+      const people = await listMembers(ctx.workspaceId)
+      const creators = people.filter((m) => m.status === 'active').map((m) => ({ userId: m.userId, name: m.name, email: m.email }))
+      return <AdminContentPanel workspaceId={ctx.workspaceId} members={creators} />
     }
     case 'members': {
       const members = await listMembers(ctx.workspaceId)

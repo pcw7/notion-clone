@@ -17,6 +17,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { canSeeAiSettings } from '../ai/usage.ts'
 import { canOpenWorkspaceAnalytics } from '../analytics/workspace-analytics.ts'
 import { canReadAudit } from '../audit/audit.ts'
+import { canOpenAdminContent } from '../search/admin-content.ts'
 import { canSeeSkillList } from '../block/skill-list.ts'
 import { canSeePlan } from '../billing/overview.ts'
 import { canSeeEmojiLibrary } from '../emoji/custom-emoji.ts'
@@ -76,6 +77,8 @@ export const SETTING_PANELS = [
   { id: 'analytics', section: 'workspace.analytics', visible: (ctx: SessionContext) => canOpenWorkspaceAnalytics(ctx) },
   // 감사 로그(6d-2) — 소유자. 요금제(Enterprise)가 아니면 패널이 그렇다고 말한다. 판정은 `listWorkspaceAudit` 가 다시 한다.
   { id: 'audit', section: 'workspace.audit', visible: (ctx: SessionContext) => canReadAudit(ctx) },
+  // 관리자 콘텐츠 검색(CS-2 · F-07-15) — 소유자 · 로그인 세션만(`canOpenAdminContent`). 요금제(Enterprise)가 아니면 패널이 그렇다고 말한다. 판정은 라우트의 `openAdminContentGrant` 가 다시 한다.
+  { id: 'content-search', section: 'workspace.content', visible: (ctx: SessionContext) => canOpenAdminContent(ctx) },
 ] as const satisfies readonly {
   readonly id: string
   readonly section: SettingSectionId

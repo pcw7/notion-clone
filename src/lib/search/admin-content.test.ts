@@ -125,8 +125,12 @@ function* sourceFiles(dir: string): Generator<string> {
 
 test('④ ★ 일반 검색 경로는 관리자 콘텐츠 검색을 import 하지 않는다 — 허용된 곳은 이 조각의 파일 · 라우트뿐', () => {
   const root = join(process.cwd(), 'src')
+  // 화면(CS-2) — 설정 절을 세우는 `panels.ts`(허가 판정 `canOpenAdminContent`만) · 화면 파일(`admin-content-*` — 순수한 모델의 라벨 · 타입뿐 · 우회 질의는 부르지 않는다)
   const allowed = (rel: string): boolean =>
-    rel.startsWith(`lib${sep}search${sep}admin-content`) || rel.startsWith(join('app', 'api', 'workspaces', '[workspaceId]', 'admin', 'content-search') + sep)
+    rel.startsWith(`lib${sep}search${sep}admin-content`) ||
+    rel.startsWith(join('app', 'api', 'workspaces', '[workspaceId]', 'admin', 'content-search') + sep) ||
+    rel === join('lib', 'settings', 'panels.ts') ||
+    rel.startsWith(join('app', 'w', '[workspaceId]', 'settings', 'admin-content'))
   const offenders: string[] = []
   for (const file of sourceFiles(root)) {
     const rel = relative(root, file)

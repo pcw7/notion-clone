@@ -153,7 +153,7 @@ describe('⑤ 패널', () => {
     const mine = ['avatar', 'emails', 'password', 'mfa', 'passkeys', 'devices', 'account-delete', 'accessibility', 'offline', 'api-tokens']
     // AI(AI-1) — 게스트가 아닌 사람 모두(스위치는 패널이 소유자에게만 세운다)
     // 워크스페이스 분석(VA-3 · VA-4) — 감사 로그 앞 · 소유자는 멤버 + 콘텐츠 탭 · 게스트가 아닌 멤버는 콘텐츠 탭(볼 수 있는 페이지만)
-    assert.deepEqual(ids(fx.owner), [...mine, 'members', 'invites', 'guests', 'groups', 'export', 'leave', 'delete', 'plan', 'emoji', 'site', 'ai', 'skills', 'analytics', 'audit'])
+    assert.deepEqual(ids(fx.owner), [...mine, 'members', 'invites', 'guests', 'groups', 'export', 'leave', 'delete', 'plan', 'emoji', 'site', 'ai', 'skills', 'analytics', 'audit', 'content-search'])
     assert.deepEqual(ids(admin), [...mine, 'members', 'invites', 'guests', 'groups', 'leave', 'plan', 'emoji', 'ai', 'skills', 'analytics'])
     assert.deepEqual(ids(member), [...mine, 'members', 'groups', 'leave', 'emoji', 'ai', 'skills', 'analytics'])
     assert.deepEqual(ids(guest), mine)
