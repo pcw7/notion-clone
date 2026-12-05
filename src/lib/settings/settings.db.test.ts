@@ -17,7 +17,9 @@
 
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 
+import type { SessionContext } from '../auth/session-context.ts'
 import { probeDatabase, makeFixture, createBareWorkspace, createUser, joinAs, type Actor, type Fixture } from '../testing/db-fixtures.ts'
 import { query, queryOne } from '../db/pool.ts'
 import { setWorkspacePlan } from '../billing/plan.ts'
@@ -66,6 +68,8 @@ describe('① 읽기', () => {
       ['account.theme', true],
       ['account.show_view_history', true],
       ['account.discoverable_by_email', true],
+      ['account.notify_email', true], // 알림 메일(NE-2) — 누구나(게스트 포함)
+      ['account.notify_always_email', true],
     ]
     assert.deepEqual(await rows(fx.owner), [
       ...mine,
@@ -232,5 +236,61 @@ describe('⑦ 휴지통 보관 기간(4b-3)', () => {
     await setWorkspacePlan(ws, 'free')
     assert.deepEqual([(await item())?.value, (await item())?.editable, (await item())?.planRequired], [7, false, true], '내려도 값은 그대로')
     assert.deepEqual(await updateSetting(owner.ctx, 'workspace.trash_days', 30), { ok: false, reason: 'plan_required' })
+  })
+})
+
+describe('⑧ 알림 메일(NE-2 · F-11-11)', () => {
+  const pref = (userId: string) =>
+    query<{ email: boolean; always_send_email: boolean; desktop_push: boolean; slack: boolean }>(
+      `SELECT email, always_send_email, desktop_push, slack FROM user_notification_pref WHERE user_id = $1`,
+      [userId],
+    )
+  const valueOf = async (who: Actor, key: string) => (await readSettings(who.ctx)).find((item) => item.key === key)?.value
+
+  test('★ 행이 없으면 기본(켬 · 끔) · 읽기만으로 행이 생기지 않는다 · 쓰면 upsert — 다른 칸은 보존', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const user = await createUser('알림 메일을 만지는 사람')
+    const who = await joinAs(fx.workspaceId, user, 'guest')
+
+    assert.deepEqual([await valueOf(who, 'account.notify_email'), await valueOf(who, 'account.notify_always_email')], [true, false])
+    assert.equal((await pref(user.userId)).length, 0, '읽기만 했는데 행이 생겼다')
+
+    // 행이 없을 때 쓰기 — 만들고, 다른 칸은 DDL 기본값
+    assert.deepEqual(await updateSetting(who.ctx, 'account.notify_always_email', true), { ok: true, value: true })
+    assert.deepEqual(await pref(user.userId), [{ email: true, always_send_email: true, desktop_push: true, slack: false }])
+    assert.equal(await valueOf(who, 'account.notify_always_email'), true)
+
+    // 다른 칸을 덮지 않는다 — email 을 끄면 always_send_email 은 그대로 · 이 조각이 모르는 칸(slack)도 그대로
+    await query(`UPDATE user_notification_pref SET slack = true, desktop_push = false WHERE user_id = $1`, [user.userId])
+    assert.deepEqual(await updateSetting(who.ctx, 'account.notify_email', false), { ok: true, value: false })
+    assert.deepEqual(await pref(user.userId), [{ email: false, always_send_email: true, desktop_push: false, slack: true }])
+    assert.equal(await query(`SELECT 1 FROM setting_value WHERE user_id = $1`, [user.userId]).then((r) => r.length), 0, 'setting_value 에 갔다')
+
+    assert.deepEqual(await updateSetting(who.ctx, 'account.notify_email', true), { ok: true, value: true })
+    assert.deepEqual(await updateSetting(who.ctx, 'account.notify_always_email', false), { ok: true, value: false })
+    assert.deepEqual(await pref(user.userId), [{ email: true, always_send_email: false, desktop_push: false, slack: true }])
+  })
+
+  test('★ 남의 값은 못 쓴다 · 모양이 틀리면 invalid_value · 개인 토큰 · 위임 컨텍스트는 forbidden — 아무것도 쓰지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const a = await joinAs(fx.workspaceId, await createUser('알림 메일 가'), 'member')
+    const b = await joinAs(fx.workspaceId, await createUser('알림 메일 나'), 'member')
+
+    // 쓰는 곳은 늘 ctx.userId — 가의 쓰기는 나의 값을 건드리지 않는다
+    assert.deepEqual(await updateSetting(a.ctx, 'account.notify_email', false), { ok: true, value: false })
+    assert.equal(await valueOf(b, 'account.notify_email'), true)
+    assert.equal((await pref(b.userId)).length, 0)
+
+    for (const bad of ['false', 0, 1, null, undefined]) {
+      assert.deepEqual(await updateSetting(a.ctx, 'account.notify_always_email', bad), { ok: false, reason: 'invalid_value' }, JSON.stringify(bad))
+    }
+
+    const token = { ...a.ctx, apiToken: { tokenId: randomUUID() } } as SessionContext
+    const delegated = { ...a.ctx, delegation: { automationId: randomUUID() } } as unknown as SessionContext
+    for (const who of [token, delegated]) {
+      assert.deepEqual(await updateSetting(who, 'account.notify_email', true), { ok: false, reason: 'forbidden' })
+      assert.deepEqual(await updateSetting(who, 'account.notify_always_email', true), { ok: false, reason: 'forbidden' })
+    }
+    assert.deepEqual(await pref(a.userId), [{ email: false, always_send_email: false, desktop_push: true, slack: false }], '거부가 썼다')
   })
 })

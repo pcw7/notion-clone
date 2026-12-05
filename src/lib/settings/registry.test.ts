@@ -78,24 +78,24 @@ describe('④ 내비', () => {
 
   test('★ 보이는 항목이 있는 절만 · 절이 있는 묶음만 — 항목이 없는 사람 절은 패널 없이는 서지 않는다', () => {
     assert.deepEqual(sectionsOf('owner'), [
-      ['account', ['account.profile', 'account.preferences']],
+      ['account', ['account.profile', 'account.preferences', 'account.notifications']],
       ['workspace', ['workspace.general', 'workspace.security', 'workspace.skills']],
     ])
     // 멤버에게는 보안 절이 없다(정책은 소유자만 본다) — 일반 절은 읽기 전용으로 선다.
     assert.deepEqual(sectionsOf('member'), [
-      ['account', ['account.profile', 'account.preferences']],
+      ['account', ['account.profile', 'account.preferences', 'account.notifications']],
       ['workspace', ['workspace.general']],
     ])
-    assert.deepEqual(sectionsOf('guest'), [['account', ['account.profile', 'account.preferences']]], '게스트에게 워크스페이스 묶음이 섰다')
+    assert.deepEqual(sectionsOf('guest'), [['account', ['account.profile', 'account.preferences', 'account.notifications']]], '게스트에게 워크스페이스 묶음이 섰다')
   })
 
   test('★ 패널이 선 절은 항목이 없어도 선다 — 선언의 순서로(8g-2)', () => {
     assert.deepEqual(sectionsOf('owner', ['workspace.people', 'workspace.general']), [
-      ['account', ['account.profile', 'account.preferences']],
+      ['account', ['account.profile', 'account.preferences', 'account.notifications']],
       ['workspace', ['workspace.general', 'workspace.people', 'workspace.security', 'workspace.skills']],
     ])
     assert.deepEqual(sectionsOf('member', ['workspace.people']), [
-      ['account', ['account.profile', 'account.preferences']],
+      ['account', ['account.profile', 'account.preferences', 'account.notifications']],
       ['workspace', ['workspace.general', 'workspace.people']],
     ])
   })
@@ -149,6 +149,22 @@ describe('⑥ 읽기 전용의 안내', () => {
   test('모두가 고치면 없다 · 아니면 누가 바꾸는지', () => {
     assert.equal(editorsNote(settingDefinition('account.name')!), null)
     assert.equal(editorsNote(settingDefinition('workspace.name')!), '소유자만 바꿀 수 있습니다.')
+  })
+})
+
+describe('⑨ 알림 메일(NE-2)', () => {
+  test('★ 새 절 하나에 토글 둘 · 내 계정의 것 — 누구나(게스트도) 보고 고친다 · 참거짓만', () => {
+    assert.ok(SETTING_GROUPS[0].sections.some((s) => s.id === 'account.notifications' && s.label === '알림'))
+    const keys = SETTINGS.filter((d) => d.section === 'account.notifications').map((d) => d.key)
+    assert.deepEqual(keys, ['account.notify_email', 'account.notify_always_email'])
+    for (const key of keys) {
+      const definition = settingDefinition(key)!
+      assert.deepEqual([definition.scope, definition.control.kind, definition.viewers, definition.editors], ['account', 'toggle', 'everyone', 'everyone'])
+      assert.equal(normalizeSettingValue(definition, false), false)
+      assert.equal(normalizeSettingValue(definition, 'true'), null)
+    }
+    assert.equal(settingDefinition('account.notify_email')!.label, '이메일 알림')
+    assert.equal(settingDefinition('account.notify_always_email')!.label, '앱을 보고 있어도 메일 받기')
   })
 })
 
