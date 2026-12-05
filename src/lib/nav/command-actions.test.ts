@@ -37,9 +37,9 @@ describe('맞추기', () => {
 describe('목록 · 단축키', () => {
   test('작업의 id 는 목록과 같고 겹치지 않는다 · 단축키는 기기에 맞춰', () => {
     assert.deepEqual(COMMAND_ACTIONS.map((a) => a.id), [...COMMAND_ACTION_IDS])
-    assert.equal(formatCommandShortcut({ mod: true, shift: true, key: 'L' }, true), '⌘⇧L')
-    assert.equal(formatCommandShortcut({ mod: true, shift: true, key: 'L' }, false), 'Ctrl+Shift+L')
-    assert.equal(formatCommandShortcut({ mod: true, key: '\\' }, false), 'Ctrl+\\')
+    assert.equal(formatCommandShortcut('toggle-theme', true), '⌘⇧L')
+    assert.equal(formatCommandShortcut('toggle-theme', false), 'Ctrl+Shift+L')
+    assert.equal(formatCommandShortcut('toggle-sidebar', false), 'Ctrl+\\')
     assert.equal(normalizeCommandText(' 새  페이지 '), '새페이지')
   })
 })

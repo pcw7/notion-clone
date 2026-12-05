@@ -55,10 +55,10 @@ import { WorkspaceSwitcher, type SwitcherOtherAccount, type SwitcherWorkspace } 
 import { ImportButton } from './import-button'
 import { teamspaceIcon } from './teamspace-messages'
 import { TrashPanel, type TrashRow } from './trash-panel'
-import { SIDEBAR_TOGGLE_EVENT } from './app-commands'
+import { SIDEBAR_TOGGLE_EVENT, openShortcutsPanel } from './app-commands'
 import { getSidebarStore } from './sidebar-state'
 import { getVisitHistory } from './visit-history'
-import { ChevronRight, Home, Inbox, Library, Search, Settings, Sparkles } from 'lucide-react'
+import { ChevronRight, Home, Inbox, Keyboard, Library, Search, Settings, Sparkles } from 'lucide-react'
 import { SIDEBAR_ICON, SIDEBAR_ICON_STROKE, SIDEBAR_ROW, SIDEBAR_ROW_CURRENT, SIDEBAR_SECTION_HEAD } from './sidebar-style'
 import { openSearchOverlay } from './search-overlay'
 import { PageIconView } from './page-icon-view'
@@ -265,7 +265,7 @@ export function Sidebar({
   const toggle = useCallback((id: string) => store.toggleExpanded(id), [store])
   const toggleSidebar = useCallback(() => store.toggleCollapsed(), [store])
 
-  // F-02-03 / F-07-16: `cmd/ctrl + \` 로 사이드바 토글.
+  // F-02-03 / F-07-16: `cmd/ctrl + \` 로 사이드바 토글. @shortcut toggle-sidebar
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === '\\' && (event.metaKey || event.ctrlKey)) {
@@ -515,6 +515,12 @@ export function Sidebar({
         <Settings aria-hidden className={SIDEBAR_ICON} strokeWidth={SIDEBAR_ICON_STROKE} />
         <span>설정</span>
       </Link>
+
+      {/* 키보드 단축키 도움말(KS-1 · F-12-01) — 패널은 열 때 받는다. 단축키는 Ctrl/Cmd + Shift + / */}
+      <button type="button" onClick={openShortcutsPanel} data-testid="sidebar-shortcuts" title="키보드 단축키 (Ctrl/Cmd + Shift + /)" className={SIDEBAR_ROW}>
+        <Keyboard aria-hidden className={SIDEBAR_ICON} strokeWidth={SIDEBAR_ICON_STROKE} />
+        <span>키보드 단축키</span>
+      </button>
 
       {/* 가져오기(8m-1 · F-09-12) — 마크다운 · 텍스트 파일을 내 개인 페이지로. 개인 페이지를 만들 수 있는 사람만(게스트는 아니다). */}
       {canCreatePrivatePage && <ImportButton workspaceId={workspaceId} />}

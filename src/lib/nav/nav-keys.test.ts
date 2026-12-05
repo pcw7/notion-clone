@@ -6,6 +6,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { breadcrumbTrail, databaseTrail, rowTrail, templateTrail } from '../block/breadcrumb.ts'
+import { shortcutDisplay, splitKeys } from '../shortcuts/registry.ts'
 import { COMMAND_ACTIONS } from './command-actions.ts'
 import { mayStep, navKeyOf, noticeBackOf, upHrefOf, type NavKeyEvent } from './nav-keys.ts'
 
@@ -50,9 +51,10 @@ describe('navKeyOf — 이동 단축키를 고른다', () => {
   })
 
   test('★ 팔레트가 "링크 복사" 줄에 적은 단축키가 실제로 링크 복사다(학습 유도가 거짓말하지 않게)', () => {
-    const shortcut = COMMAND_ACTIONS.find((a) => a.id === 'copy-link')?.shortcut
-    assert.ok(shortcut)
-    assert.equal(navKeyOf(ev(shortcut.key, `Key${shortcut.key.toUpperCase()}`, { shiftKey: shortcut.shift === true })), 'copy-link')
+    const id = COMMAND_ACTIONS.find((a) => a.id === 'copy-link')?.shortcut
+    assert.ok(id)
+    const shortcut = splitKeys(shortcutDisplay(id))
+    assert.equal(navKeyOf(ev(shortcut.key, `Key${shortcut.key.toUpperCase()}`, { shiftKey: shortcut.shift })), 'copy-link')
   })
 
   test('Shift 없는 U(밑줄)는 위 칸이 아니다 · 다른 글자는 아무것도 아니다', () => {

@@ -6,6 +6,8 @@
  * 고칠 수 있는 사람(`edit_content`)에게만 선다 — 페이지 화면이 그 사람에게만 그린다. 단축키 `Ctrl/Cmd+Shift+Alt+S` 도 이 항목이
  * 건다(항목이 없는 사람에게는 단축키도 없다). 켜는 것은 화면 상태다(`suggestion-mode-store.ts` — 저장하지 않는다). 편집기는 그 값을
  * 보고 입력을 제안으로 바꾼다(`body-editor.tsx` → `editor/suggestion-mode.ts`).
+ *
+ * @shortcut suggestion-mode
  */
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react'

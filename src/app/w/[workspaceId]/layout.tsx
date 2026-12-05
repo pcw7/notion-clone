@@ -44,6 +44,7 @@ import { OfflineResync } from './offline-resync'
 import { collabServerUrl } from '@/lib/collab/collab-url'
 import { WorkspaceShortcut } from './workspace-shortcut'
 import { AiShortcut } from './ai-shortcut'
+import { ShortcutsHost } from './shortcuts-host'
 import { NavShortcut } from './nav-shortcut'
 
 /**
@@ -148,6 +149,8 @@ export default async function WorkspaceLayout({
       <ThemeShortcut workspaceId={workspaceId} />
       {/* AI 단축키(AI-6 · F-10-17) — 어디서든 Ctrl/Cmd + Shift + J 가 AI 채팅 화면으로(검색 창이 열려 있고 글이 있으면 그 글을 묻는다 — QA-1) */}
       <AiShortcut workspaceId={workspaceId} />
+      {/* 키보드 단축키 도움말(KS-1 · F-12-01) — 어디서든 Ctrl/Cmd + Shift + / · 팔레트의 "키보드 단축키" · 사이드바의 줄. 패널은 열 때 받는다 */}
+      <ShortcutsHost />
       {/* 이동 단축키(NV-1 · F-07-12) — 어디서든 Ctrl/Cmd + [ 뒤로 · ] 앞으로(브라우저 히스토리 그대로 · 이 탭의 첫 앱 항목이면 무시) */}
       <NavShortcut />
       {/* 소프트 키보드(10j-4 · F-12-12) — 보이는 영역만 줄이는 브라우저(iOS Safari)에서 캐럿이 키보드 아래에 남지 않게. 터치 기기에서만 듣는다 */}

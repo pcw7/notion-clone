@@ -5,6 +5,8 @@
  *
  * 판정은 `lib/workspace/switcher.ts` 에 있다(자리로 읽는다 · 편집기가 쓴 키와 조합 중의 키는 건드리지 않는다). 사이드바 밖(레이아웃)에
  * 두는 이유는 테마 단축키와 같다 — 사이드바를 접어도 돈다. 그리는 것이 없다.
+ *
+ * @shortcut workspace-switch
  */
 
 import { useEffect } from 'react'

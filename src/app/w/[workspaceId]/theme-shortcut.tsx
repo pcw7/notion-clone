@@ -9,6 +9,8 @@
  * 먼저 칠하고(`<html data-theme>`) 저장한다 — 거부되거나 끊기면 되돌린다. 저장되면 서버가 다시 그린다(루트 레이아웃이 같은 값을 싣고,
  * 설정 화면의 고르개가 따라온다). 한글 조합 중의 키는 건드리지 않는다. 그리는 것이 없다. 하는 일은 커맨드 팔레트의 "테마 바꾸기"
  * (CP-1)와 같다 — `toggleThemeNow`(`app-commands.ts`).
+ *
+ * @shortcut toggle-theme
  */
 
 import { useEffect } from 'react'

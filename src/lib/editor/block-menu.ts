@@ -51,6 +51,7 @@ import { canWrapInSyncedBlock } from './synced-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { tableShape, type TableEdit } from './table.ts'
 import { reducesMotion } from '../settings/device-preferences.ts'
+import { shortcutDisplay } from '../shortcuts/registry.ts'
 
 // ── 항목 ──────────────────────────────────────────────────────────────
 
@@ -210,7 +211,7 @@ export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: 
     {
       id: 'turn_into',
       label: '변환',
-      shortcut: 'Mod-Alt-숫자',
+      shortcut: shortcutDisplay('turn-into'),
       enabled: turnInto.some((i) => i.enabled),
       children: turnInto,
     },
@@ -222,7 +223,7 @@ export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: 
     {
       id: 'duplicate',
       label: '복제',
-      shortcut: 'Mod-D',
+      shortcut: shortcutDisplay('duplicate'),
       // 하위 페이지는 삭제·복제를 거부한다(#27). 커맨드도 거부하지만 메뉴에서
       // 먼저 꺼 두면 눌러보고 나서야 안 되는 줄 아는 일이 없다.
       enabled: blocks.length > 0 && !hasPageRef,
@@ -237,7 +238,7 @@ export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: 
     {
       id: 'delete',
       label: '삭제',
-      shortcut: 'Del',
+      shortcut: shortcutDisplay('selection-delete'),
       enabled: blocks.length > 0 && !hasPageRef,
       action: { kind: 'delete' },
     },

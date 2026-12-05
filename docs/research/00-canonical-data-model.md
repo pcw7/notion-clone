@@ -323,6 +323,25 @@ CREATE UNIQUE INDEX ux_setting_value_workspace ON setting_value (workspace_id, k
 > ⑤ **세션 게이트는 한 요청에 한 번** — 레이아웃과 화면이 같은 세션을 묻는다 — React `cache` 로 요청마다 한 번(`requirePageVisitor` 하나를
 > `requirePageSession` 이 나눠 쓴다). `SessionContext` 의 발급자는 그대로 둘이다 — 같은 요청의 결과를 다시 줄 뿐이다
 
+**[보강] 단축키 레지스트리 · "키보드 단축키" 도움말 [보강 KS-1]** ⟨70번 트랙 KS-1조각 · F-12-01 / 마이그레이션 없음 — 코드 상수 표⟩
+
+> 단축키의 **사람이 읽는 정의**는 `lib/shortcuts/registry.ts` 한 곳이다. 편집기 바인딩(`editor/keymap.ts`)과 전역 `keydown` 은 옮기지 않았다
+> (전역 키를 레지스트리에서 읽게 하는 통합은 KS-3).
+>
+> ① **모양** — 항목 = `id` · `keys`(실제 바인딩 여럿 · `Mod-Shift-L` 꼴) · `display`(줄여 적을 때만 — `Mod-Alt-숫자`) · `scope`(`editor` · `block-selection` ·
+> `table` · `code` · `global`) · `group`(도움말의 절 일곱: 일반 · 이동 · 글자 꾸미기 · 블록 · 블록 고르기 · 표·코드 · AI) · 한국어 `label` · `source`.
+> `source` 는 일치를 어떻게 강제하는가: `keymap`(키맵이 실제로 묶는 키 — 양방향 시험) · `global`(듣는 파일 머리의 `@shortcut <id>` 표시 — 시험이 소스를
+> 읽어 양방향으로 맞춘다) · `display`(도움말에만 — 검사 없음).
+> ② **표시** — `formatShortcutKeys`: 맥 `⌘⇧L`(붙여 쓴다) · 그 밖 `Ctrl+Shift+L`. 기기 판정은 `isMacPlatform()` 하나(`userAgentData` 우선 · 표시 전용 — 바인딩은
+> `Mod-` 가 알아서). 팔레트의 `CommandAction.shortcut`(레지스트리 id) · 블록 메뉴 · 서식 툴바의 `shortcut` 글이 모두 여기서 읽는다 — 표시 정의를 두 벌 두지 않는다.
+> ③ **시험이 막는 것** — 키맵의 모든 키가 레지스트리에 있다 · 레지스트리의 `keymap` 키가 모두 키맵에 있다 · **같은 범위 안에서 같은 키가 둘이면 실패**(범위가
+> 다르면 같은 키여도 된다 — `Mod-K` 는 전역 팔레트 · 편집기 링크) · `global` 항목마다 듣는 파일의 `@shortcut` 표시가 있고 표시된 id 는 모두 레지스트리에 있다.
+> 새 전역 `keydown` 을 만들면 그 파일 머리에 표시를 단다(표시가 없는 리스너는 시험이 못 본다 — KS-3 이 이것을 레지스트리 읽기로 바꾼다).
+> ④ **도움말 패널** — 열기 셋: `Ctrl/Cmd + Shift + /`(비어 있었다 — `Mod-/` 는 블록 메뉴 · `ai-shortcut` 은 `Shift+J` · 테마 `Shift+L`) · 팔레트의 "키보드 단축키"
+> 작업 줄 · 사이드바의 줄. 절별 표 · 검색 칸 하나(설명 · 키 글 — 맥 · Ctrl 글자 둘 다 맞는다) · `role="dialog"` · `aria-modal` · 제목 · Tab 이 안을 도는 포커스 가둠
+> · Esc · 배경 누름으로 닫기 · 닫으면 열기 전의 자리로 포커스. 패널은 `dynamic` 지연 로드 — 첫 JS 에 드는 것은 키 듣기(`shortcuts-host.tsx` · `open-key.ts`)뿐이다.
+> ⑤ **한글 조합 중**(`isComposing` · keyCode 229)에는 여는 키가 듣지 않는다 · 패널 안의 Esc 도 조합 중이면 조합의 것이다.
+
 ---
 
 ### 3.2 계정 · 인증 · 세션 ⟨14 소유, V-8 로 경계 확정⟩

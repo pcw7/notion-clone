@@ -5,6 +5,9 @@
  *
  * 정본: 07-search-navigation.md F-07-01 · F-07-04
  *
+ * @shortcut open-search
+ * @shortcut copy-link
+ *
  * ──────────────────────────────────────────────────────────────────────
  * 같은 컴포넌트가 "이동"과 "검색" 둘을 한다
  * ──────────────────────────────────────────────────────────────────────
@@ -87,7 +90,8 @@ const prefetchPeopleEditor = (): void => {
 import { appActionsFor, formatCommandShortcut, rankByQuery, type CommandAction, type CommandShortcut } from '@/lib/nav/command-actions'
 import { navKeyOf } from '@/lib/nav/nav-keys'
 import { usePageCommands, type PageCommand } from './page-commands'
-import { requestSidebarToggle, toggleThemeNow } from './app-commands'
+import { openShortcutsPanel, requestSidebarToggle, toggleThemeNow } from './app-commands'
+import { isMacPlatform } from '@/lib/shortcuts/platform'
 
 /** 사이드바 버튼처럼 오버레이 밖에서 여는 경로. */
 const OPEN_EVENT = 'nc:open-search'
@@ -530,6 +534,10 @@ export function SearchOverlay({
         case 'go-home':
           router.push(`/w/${workspaceId}`)
           return
+        case 'open-shortcuts':
+          // 오버레이가 닫히며 포커스를 돌려준 뒤에 연다 — 패널이 "열기 전의 자리"를 팔레트의 입력칸으로 잡지 않게(KS-1)
+          window.setTimeout(openShortcutsPanel, 0)
+          return
       }
     },
     [close, copyPageLink, currentPageId, router, workspaceId],
@@ -618,7 +626,7 @@ export function SearchOverlay({
       </div>
     )
   if (!open) return noticeView
-  const mac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform)
+  const mac = isMacPlatform()
 
   /** 사람 필터 값의 이름 — 나 · 고른 사람(모르면 떠난 사용자). */
   const personName = (value: string): string => (value === SEARCH_ME ? '나' : Object.hasOwn(names, value) ? names[value]! : LEFT_USER)
