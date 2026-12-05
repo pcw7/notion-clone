@@ -9383,6 +9383,22 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > (b) 한 호출 안 연산마다 렌더러를 다시 만든다(스냅숏 읽기 + 멘션 제목 읽기) — 연산이 많은 호출은 느리다(연산 수 상한 없음 · 요청 본문 500KB 가 간접 상한). (c) ZIP 은 같은 쪽 데이터베이스의 **볼 수 없는
 > 데이터베이스** 멘션도 `(inaccessible page)` 로 쓴다(MD-1 의 (b) 와 같은 표기).
 
+**[보강 MD-5] 앱의 "Markdown 으로 복사"** ⟨69번 트랙 다섯째 · 마지막 조각 · 09 F-09-22 · F-09-14 · 2026-12-05 · 마이그레이션 없음⟩
+> ① **페이지 "···" 메뉴에 "Markdown 으로 복사"**(노션의 *Copy as Markdown*). 누르면 서버에서 지금 페이지의 글을 받아 `navigator.clipboard.writeText` 로 쓰고 알림("Markdown 을 복사했습니다.")을
+> 띄운다. 클라이언트는 `fetch` + 클립보드뿐이다 — 직렬화기는 서버에만 있다(번들에 들어가지 않는다 · 항목은 아주 작은 부품 하나).
+> ② **읽는 길 하나** — `GET /api/workspaces/{ws}/pages/{id}/markdown` → `{ markdown, truncated }`(`cache-control: no-store`). 세션(`requireWorkspaceSession` → `SessionContext`)으로만 묻고
+> 내용은 `export/page-markdown-copy.ts` 의 `copyPageMarkdown` 이 `readPageMarkdown` **한 함수**로 읽는다 — 공개 API `GET /v1/pages/{id}/markdown` · MCP `fetch` 와 같은 직렬화기 · 같은 멘션 거르기
+> (볼 수 없는 멘션은 `(inaccessible page)` · 저장된 제목을 쓰지 않는다) · 같은 자리 표시 주석. 직렬화를 두 벌 만들지 않는다. 읽기 능력은 스냅숏이 건다(볼 수 없는 페이지 · 없음 · 휴지통은 가르지 않고 404).
+> ③ **내보내기 정책(`allow_export`)** — 복사는 내용을 바깥으로 내는 길이라 ZIP · 공개 API 와 같은 문이다: 꺼지면 소유자만, 멤버는 403 `policy_disabled`.
+> ④ **글의 모양** — 공개 API 와 **본문은 같고 첫 줄만 다르다**: 복사는 `# 제목` 머리줄을 달고(`heading: true` — 붙여 넣는 글이 한 문서로 서야 한다 · MCP `fetch` 와 같다) 공개 API 는 달지 않는다
+> (제목은 페이지 객체의 것). **링크 주소는 같다** — 하위 페이지 · 멘션은 앱 주소의 절대 URL(`<origin>/w/<ws>/<page>` · `NEXT_PUBLIC_APP_URL` 있으면 그것 · 없으면 요청의 출처)이라 붙여 넣은 곳에서
+> 눌러 열 수 있다(`apiLinks` 를 그대로 쓴다). 올린 파일(이미지 · 첨부)은 1시간 사는 서명 주소다(공개 API 와 같다).
+> ⑤ **상한** — 블록 `PAGE_MARKDOWN_MAX_BLOCKS`(20,000)를 넘으면 공개 API 처럼 **잘라서** 주고(`truncated: true` · 끝에 `<!-- unknown blocks reason="truncated" limit="N" -->`) 알림이 "일부만
+> 복사했습니다 — 페이지가 너무 커서 앞부분만 담겼습니다." 이다(거절하지 않는다 — 앞부분이라도 쓸 수 있다). 실패(권한 · 없음 · 정책 · 네트워크 · 클립보드 거부)는 이유를 알린다.
+> ⑥ **행 페이지(DB 행)도 된다** — `readPageMarkdown` 이 행 페이지도 읽는다. 행 속성은 본문이 아니라 글에 들지 않는다(공개 API 와 같다).
+> ⑦ **시험** — `export/page-markdown-copy.db.test.ts`(보이는 페이지 · 볼 수 없는 페이지 거절 · 볼 수 없는 멘션 · 공개 API 본문과 같음 · 상한 · 정책) · e2e "MD-5". 반사실: 권한 거르기 · 멘션 거르기를 빼면 각 시험이 떨어진다.
+> ⑧ **남은 위험**: (a) 올린 파일 주소가 1시간 뒤 죽는다(공개 API 와 같다). (b) 클립보드는 브라우저가 막을 수 있다(보안 맥락 · 포커스) — 막히면 알린다. (c) 한 번에 한 페이지의 글을 응답으로 싣는다(최대 수 MB).
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
