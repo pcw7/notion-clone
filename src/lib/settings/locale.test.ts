@@ -10,8 +10,8 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { isKnownTimeZone, isTimeZoneSetting, resolveTimeZone } from './time-zone.ts'
-import { isWeekStartSetting, resolveWeekStart } from './week-start.ts'
+import { isKnownTimeZone, isTimeZoneSetting, resolveClientTimeZone, resolveTimeZone } from './time-zone.ts'
+import { followWeekStartLabel, isWeekStartSetting, resolveWeekStart } from './week-start.ts'
 import { normalizeSettingValue, settingDefinition } from './registry.ts'
 
 describe('① 시간대 설정의 검증', () => {
@@ -83,5 +83,26 @@ describe('④ 레지스트리', () => {
     const d = settingDefinition('account.week_start')!
     for (const ok of ['auto', 'sunday', 'monday']) assert.equal(normalizeSettingValue(d, ok), ok)
     assert.equal(normalizeSettingValue(d, 'saturday'), null)
+  })
+})
+
+describe('⑤ 클라이언트 해석 (LR-2)', () => {
+  test('★ 설정의 이름 > 기기 > UTC — 서버의 resolveTimeZone 과 같은 순서', () => {
+    assert.equal(resolveClientTimeZone('Pacific/Kiritimati', 'Asia/Seoul'), 'Pacific/Kiritimati', '설정이 이름이면 기기보다 이긴다')
+    assert.equal(resolveClientTimeZone('auto', 'Asia/Seoul'), 'Asia/Seoul', '자동이면 기기')
+    assert.equal(resolveClientTimeZone('Nowhere/Fake', 'Asia/Seoul'), 'Asia/Seoul', '모르는 설정은 자동으로')
+    assert.equal(resolveClientTimeZone('auto', undefined), 'UTC')
+    assert.equal(resolveClientTimeZone('auto', 'Nowhere/Fake'), 'UTC')
+    for (const [setting, device] of [['Asia/Tokyo', 'Asia/Seoul'], ['auto', 'America/New_York'], ['auto', null]] as const) {
+      assert.equal(resolveClientTimeZone(setting, device), resolveTimeZone(setting, device), '두 쪽이 어긋나지 않는다')
+    }
+  })
+
+  test('"설정을 따름(지금: …)" — 설정이 있으면 그 요일 · 자동이면 그 자리의 기본값', () => {
+    assert.equal(followWeekStartLabel('monday', 'sunday'), '설정을 따름(지금: 월요일)')
+    assert.equal(followWeekStartLabel('sunday', 'monday'), '설정을 따름(지금: 일요일)')
+    assert.equal(followWeekStartLabel('auto', 'sunday'), '설정을 따름(지금: 일요일)', '캘린더의 기본')
+    assert.equal(followWeekStartLabel('auto', 'monday'), '설정을 따름(지금: 월요일)', '그룹의 기본')
+    assert.equal(followWeekStartLabel(null, 'monday'), '설정을 따름(지금: 월요일)')
   })
 })

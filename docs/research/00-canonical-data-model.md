@@ -9746,6 +9746,33 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > 문자열을 그대로 보내게 바꿔 하나로 맞춘다.
 > **LR-2 에 넘기는 것**: 설정 화면의 시간대 · 주 시작 · 언어("한국어") 항목 · 브라우저의 `browserTimeZone()` 대체(자동 모드에서만 쿠키를 쓴다 · 이름이면 쿠키를 쓰지 않는다) · 타임라인 눈금의 주 시작 ·
 > 캘린더 · 그룹 도구막대가 "뷰에서 따로 고른 값" 과 "설정을 따름" 을 가르는 표시 · ⑤ 의 명시 저장.
+>
+> **[보강 LR-2] 화면 판결** ⟨75번 트랙 둘째 조각 · 닫기 · 2026-12-06 · 마이그레이션 없음⟩
+> ⑧ **설정 화면 "환경설정" 절** — **언어**: 읽기 전용 "한국어" 한 줄 + "다른 언어는 아직 지원하지 않습니다" 안내(설정 키가 아니다 · 바꾸는 컨트롤 없음). **시간대**: 이 키 하나만 전용 컨트롤
+> (`time-zone-row.tsx` — 레지스트리의 `text` 컨트롤은 그대로 두고 화면이 그 키만 다르게 그린다 · 일반 행을 비틀지 않는다) — 모드 고르개 "자동(지금 기기: Asia/Seoul)" ↔ "직접 고르기" + 검색 칸 + 목록
+> (`Intl.supportedValuesOf('timeZone')` + `UTC` · 표시 `(UTC+09:00) Asia/Seoul` · 오프셋은 **지금** 기준 · 검색은 이름 조각 · 밑줄=공백 · 오프셋). 목록에서 고르는 즉시 같은 설정 라우트로 저장하고 `router.refresh()`.
+> **한 주의 시작**: 기존 choice 행 그대로(자동 · 일요일 · 월요일).
+> ⑨ **클라이언트의 "보는 사람의 시간대" 는 한 곳** — 워크스페이스 레이아웃이 `viewerLocalePreferences(ctx)` 로 두 설정을 읽어 `ViewerLocaleProvider`(`settings/viewer-locale-client.tsx`)로 내려주고, 훅
+> `useViewerTimeZone()`(설정의 이름 > 기기 `browserTimeZone()` > UTC — 순수 `resolveClientTimeZone` · 서버 `resolveTimeZone` 과 같은 순서) · `useViewerTimeZoneAfterMount()`(렌더가 시각을 글자로 찍는
+> 자리의 하이드레이션 안전판) · `useViewerWeekStart(explicit, fallback)` · `useViewerWeekStartSetting()` 이 푼다. `Intl...resolvedOptions().timeZone` 을 직접 부르는 곳은 없다(기기의 사실을 쿠키에
+> 쓰는 `time-zone-cookie.tsx` · `use-viewer-today.ts` 의 `browserTimeZone()` 만). 바꾼 사용처: 분석 화면 넷(`analytics-panel` · `analytics-content` · `analytics-search-ai` · `page-analytics` — 날의 경계),
+> `autofill-panel`(예약의 기본 시간대) · `template-repeat-editor` · `template-repeat-line` · `verification-picker`(오늘 · 만료일 끝) · `reminder-bell`(→ `setReminder` 가 `timeZone` 을 인자로 받는다) ·
+> `cell-view`(만든 · 고친 시각) · 캘린더 · 타임라인의 "오늘" 표시(`todayIn(zone)`) · `use-viewer-today`. 설정을 바꾸면 설정 화면의 `router.refresh()` 가 레이아웃을 다시 그려 Provider 값이 바뀐다 — 새로 고침 없이 반영.
+> ⑩ **쿠키 `nc_tz` 는 "이 기기의 시간대" 라는 사실** — LR-1 이 넘긴 "자동 모드에서만 쿠키를 쓴다" 를 **바꾼다**: 모드와 상관없이 지금처럼 늘 쓴다. 까닭: 우선순위(설정 > 쿠키 > UTC)는 서버의 한
+> 곳(`resolveTimeZone`)이 이미 가르므로 쿠키에 모드를 섞으면 두 군데가 같은 일을 하게 되고, 세션이 없는 공개 화면은 기기 시간대가 맞다. 단 `use-viewer-today` 가 "오늘이 바뀌었나" 를 견주는 기준은
+> 기기가 아니라 **계정 시간대**(훅이 푼 값)다 — 설정이 이름이면 서버의 오늘과 같아 불필요한 새로 받기가 없다.
+> ⑪ **주 시작이 먹는 화면** — 캘린더 뷰(뷰가 고르지 않았을 때 · 서버가 읽기에서 푼다 · 설정을 바꾸면 `router.refresh()` 로 격자가 바뀐다) · **타임라인 주 눈금**(`headerTicks(win, zoom, weekStart)` ·
+> 클라이언트의 `useViewerWeekStart(null, 'sunday')` · 공개 화면은 인자 없이 일요일) · 그룹 기본(서버) · "이번 주" 필터(서버). **날짜 고르기 작은 달력은 없다**(네이티브 `<input type="date">` — 브라우저가
+> 그린다 · 이 앱이 정할 수 없다).
+> ⑫ **관리자 콘텐츠 검색 날짜 필터** — 화면이 브라우저 자정의 ISO 대신 **날 문자열(`YYYY-MM-DD`)을 그대로** 보낸다(`dayBoundary(ymd)` — 달력에 없는 날은 빈 칸으로). 서버가 계정 시간대로 하루 경계를
+> 가른다(⑦) — 계정이 이름이어도 하나로 맞는다.
+> ⑬ **뷰 도구막대의 주 시작 — ⑤ 의 명시 저장을 한다** — 캘린더 · 그룹의 고르개는 "설정을 따름(지금: 일요일)" · 일요일 · 월요일 셋. 일 · 월을 고르면 **그 값을 그대로 저장**(기본값이어도 —
+> 캘린더 `week_start: 'sunday'` · 그룹 `week_start: 'monday'` 도) · "설정을 따름" 이면 키를 지운다(캘린더 패치의 `week_start: null` · 그룹은 키 없는 `groupBy` 를 저장). **옛 뷰의 "없음" 은 "고른 적 없음"
+> = 설정을 따름**(이미 읽기가 그렇게 읽었다 · 옛 월요일(캘린더) · 일요일(그룹)은 그대로 명시로 읽힌다). 서버: `readCalendarLayout` 이 저장된 두 값을 모두 명시로 읽고(`storedCalendarWeekStart` — 쓰기 길이
+> **저장값 그대로** 병합하려고 · 읽기의 기본값이 새지 않게), `resolveCalendarLayout` 이 sunday · monday 를 싣고(없으면 키 없음 — 새 캘린더 뷰도 키 없이 시작), `normalizeGroupBy` 가 monday 도 싣는다.
+> `ViewDetail.calendar` 는 `week_start_chosen`(저장된 값이 있는가)을 더 싣는다 — 도구막대가 "설정을 따름" 과 명시를 가른다(`ViewCalendarLayout`). 마이그레이션 없음(`ck_view_calendar_layout` 는 이미 두 값을
+> 받는다).
+> **남은 일**: 언어 고르기 · RTL(범위 밖 — ①) · 공개 화면(세션 없음)의 주 시작은 계속 기본값 · 일부 서버 렌더 시각은 여전히 UTC 글(설정을 읽지 않는 자리).
 
 ### 3.11 알고리즘 정본
 

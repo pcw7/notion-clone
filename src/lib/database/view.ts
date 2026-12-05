@@ -63,10 +63,12 @@ import { readFormulaConfig } from './formula-schema.ts'
 import { displayFormula } from '../formula/formula.ts'
 import {
   readCalendarLayout,
+  storedCalendarWeekStart,
   validateCalendarPatch,
   type CalendarLayout,
+  type CalendarLayoutPatch,
   type CalendarWeekStart,
-  type LiveCalendarLayout,
+  type ViewCalendarLayout,
 } from './calendar.ts'
 import { readWeekStartSettingFor } from '../settings/locale-read.ts'
 import { resolveWeekStart } from '../settings/week-start.ts'
@@ -181,7 +183,7 @@ export type ViewDetail = {
    * 캘린더 레이아웃(2g-1 · `configuration.calendar`). 날짜 속성이 살아 있는 날짜 컬럼이 아니면(지워졌다 · 타입을 바꿨다) `date_property_id`
    * 가 null 이다 — 저장값은 남는다(그룹 속성과 같은 규칙). 캘린더가 아닌 뷰는 날짜 속성 null · 달.
    */
-  readonly calendar: LiveCalendarLayout
+  readonly calendar: ViewCalendarLayout
   /**
    * 타임라인 레이아웃(TL-1 · `configuration.timeline`) — 캘린더와 같은 규칙: 날짜 속성이 살아 있는 날짜 컬럼이 아니면(저장 전 · 지워졌다)
    * `date_property_id` 가 null 이다. 타임라인이 아닌 뷰에도 온다(기본 줌 · 표 보임).
@@ -568,8 +570,8 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
 }
 
 /** 저장된 캘린더 레이아웃 — 날짜 속성이 살아 있는 날짜 컬럼일 때만 그 id(`ViewDetail.calendar` 주석). */
-function liveCalendarLayout(configuration: unknown, columns: readonly ViewColumn[], defaultWeekStart: CalendarWeekStart = 'sunday'): LiveCalendarLayout {
-  const stored = readCalendarLayout(configuration, defaultWeekStart)
+function liveCalendarLayout(configuration: unknown, columns: readonly ViewColumn[], defaultWeekStart: CalendarWeekStart = 'sunday'): ViewCalendarLayout {
+  const stored = { ...readCalendarLayout(configuration, defaultWeekStart), week_start_chosen: storedCalendarWeekStart(configuration) !== null }
   const id = stored.date_property_id
   return id !== null && columns.some((c) => c.propertyId === id && c.type === 'date') ? stored : { ...stored, date_property_id: null }
 }
@@ -614,11 +616,12 @@ async function resolveTimelineLayout(tx: Tx, dataSourceId: string, stored: LiveT
 async function resolveCalendarLayout(
   tx: Tx,
   dataSourceId: string,
-  stored: Pick<LiveCalendarLayout, 'date_property_id' | 'view_range'> & Partial<Pick<LiveCalendarLayout, 'week_start' | 'show_weekends'>>,
+  stored: Pick<ViewCalendarLayout, 'date_property_id' | 'view_range'> &
+    Partial<Pick<ViewCalendarLayout, 'show_weekends'>> & { readonly week_start?: CalendarWeekStart | null },
 ): Promise<CalendarLayout | null> {
-  // 주의 시작 · 주말(C-3) — 기본값(일요일 · 그린다)은 싣지 않는다
+  // 주의 시작(LR-2) — 고른 값은 그대로 싣는다(일요일도 · 없으면 "설정을 따름"). 주말(C-3)은 기본값(그린다)을 싣지 않는다
   const week = {
-    ...(stored.week_start === 'monday' ? { week_start: 'monday' as const } : {}),
+    ...(stored.week_start === 'monday' || stored.week_start === 'sunday' ? { week_start: stored.week_start } : {}),
     ...(stored.show_weekends === false ? { show_weekends: false } : {}),
   }
   const id = await pickDateProperty(tx, dataSourceId, stored.date_property_id)
@@ -807,7 +810,7 @@ export async function insertViewRow(tx: Tx, input: InsertViewRowInput): Promise<
   if (isFailure(grouped)) return grouped
 
   // 캘린더는 날짜 속성이 필수다(2g-1) — 첫 날짜 속성을 고르고, 없으면 거부한다.
-  const calendar = type === 'calendar' ? await resolveCalendarLayout(tx, dataSourceId, readCalendarLayout(null)) : null
+  const calendar = type === 'calendar' ? await resolveCalendarLayout(tx, dataSourceId, { ...readCalendarLayout(null), week_start: null }) : null
   if (type === 'calendar' && calendar === null) return fail('date_required')
   // 타임라인도 날짜 속성이 필수다(TL-1) — 같은 규칙. 세 키를 모두 쓴다.
   const timeline = type === 'timeline' ? await resolveTimelineLayout(tx, dataSourceId, readTimelineLayout(null)) : null
@@ -938,7 +941,7 @@ export type UpdateViewInput = {
    * 캘린더 레이아웃의 바꿀 키만(2g-1) — 갤러리와 같은 규칙(지금 값 위에 합쳐 `configuration.calendar` 한 키만). 날짜 속성은 이 표의 살아 있는
    * 날짜 속성이어야 한다.
    */
-  readonly calendar?: Partial<CalendarLayout>
+  readonly calendar?: CalendarLayoutPatch
   /** 타임라인 레이아웃의 바꿀 키만(TL-1) — 캘린더와 같은 규칙(지금 값 위에 합쳐 `configuration.timeline` 한 키만 · 날짜 속성은 살아 있는 날짜 속성). */
   readonly timeline?: Partial<TimelineLayout>
   /** 행을 여는 방식(8n-1 · F-02-20) — 사이드 피크 · 가운데 피크 · 전체 페이지. 생략하면 그대로 둔다. */
@@ -1067,7 +1070,8 @@ export async function updateView(
       input.chart === undefined ? null : mergeChartLayout(readChartLayout(current.configuration), input.chart)
     const map = input.map === undefined ? null : mergeMapLayout(readMapLayout(current.configuration), input.map)
     // 캘린더 레이아웃 — 바꿀 키를 얹거나(2g-1), 캘린더로 **바꿀 때** 날짜 속성을 고른다(저장된 것이 살아 있으면 그대로).
-    const storedCalendar = readCalendarLayout(current.configuration)
+    // 주 시작은 **저장된 값 그대로**(없으면 null) 병합한다 — 읽기의 기본값(일요일)이 저장값에 새지 않게(LR-2)
+    const storedCalendar = { ...readCalendarLayout(current.configuration), week_start: storedCalendarWeekStart(current.configuration) }
     const patchedCalendar = input.calendar === undefined ? storedCalendar : { ...storedCalendar, ...input.calendar }
     const becomesCalendar = input.type === 'calendar' && current.type !== 'calendar'
     const calendar =

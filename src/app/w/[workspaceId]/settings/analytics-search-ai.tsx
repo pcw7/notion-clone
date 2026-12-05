@@ -21,7 +21,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { WorkspaceSearchAnalytics } from '@/lib/analytics/search-log'
 import type { WorkspaceAiAnalytics } from '@/lib/analytics/workspace-ai'
 import { actionsPerMember, clickRatePercent } from '@/lib/analytics/search-shared'
-import { browserTimeZone } from '@/lib/analytics/time-zone'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import { DayChart } from '@/app/day-chart'
 import { PersonAvatar } from '@/app/person-avatar'
 import { AnalyticsOff } from './analytics-content'
@@ -64,11 +64,13 @@ function useTabRead<T>(workspaceId: string, tab: Tab) {
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // 날의 경계는 보는 사람의 시간대(계정 설정 > 기기 · LR-2)
+  const viewerZone = useViewerTimeZone()
 
   useEffect(() => {
     let live = true
     const run = async () => {
-      let tz = browserTimeZone()
+      let tz = viewerZone
       let res = await fetch(tabUrl(workspaceId, tab, days, tz))
       if (res.status === 400 && tz !== 'UTC') {
         tz = 'UTC'
@@ -92,7 +94,7 @@ function useTabRead<T>(workspaceId: string, tab: Tab) {
     return () => {
       live = false
     }
-  }, [workspaceId, tab, days])
+  }, [workspaceId, tab, days, viewerZone])
 
   const chooseDays = (next: number) => {
     setDays(next)

@@ -88,7 +88,6 @@ import {
 } from './property-types.ts'
 import { readOptionsOf } from './options.ts'
 import {
-  DEFAULT_WEEK_START,
   isBucketKey,
   isDateUnit,
   isWeekStart,
@@ -292,7 +291,8 @@ export function normalizeGroupBy(raw: GroupBy): GroupBy {
     ...(raw.hide_empty ? { hide_empty: true } : {}),
     ...(raw.status_by === 'group' ? { status_by: 'group' as const } : {}),
     ...(isDateUnit(raw.date_unit) ? { date_unit: raw.date_unit } : {}),
-    ...(isWeekStart(raw.week_start) && raw.week_start !== DEFAULT_WEEK_START ? { week_start: raw.week_start } : {}),
+    // 고른 값은 그대로 저장한다(월요일도 · LR-2) — 없으면 "고른 적 없음"이라 보는 사람의 설정을 따른다
+    ...(isWeekStart(raw.week_start) ? { week_start: raw.week_start } : {}),
     ...(isNumberSize(raw.number_size) ? { number_size: raw.number_size } : {}),
     ...(isTextMode(raw.text_by) ? { text_by: raw.text_by } : {}),
     ...(raw.sort === 'descending' ? { sort: 'descending' as const } : {}),

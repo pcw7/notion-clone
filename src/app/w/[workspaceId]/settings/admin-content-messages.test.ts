@@ -59,14 +59,15 @@ test('① 고른 조건만 싣는다 · 상태 "모두" 는 싣지 않는다 · 
   assert.deepEqual(requestBodyOf({ ...NO_ADMIN_CONDITIONS, status: 'live' }).filters, { statuses: ['live'] })
 })
 
-test('① 날짜 — 시작은 그날의 처음 · 끝은 그날의 끝(양끝 포함) · 날짜가 아니면 비운 것으로', () => {
-  assert.equal(dayBoundary('2026-03-05', 'start'), new Date(2026, 2, 5, 0, 0, 0, 0).toISOString())
-  assert.equal(dayBoundary('2026-03-05', 'end'), new Date(2026, 2, 5, 23, 59, 59, 999).toISOString())
-  assert.equal(dayBoundary('', 'start'), null)
-  assert.equal(dayBoundary('내일', 'end'), null)
+test('① 날짜 — 날 문자열을 그대로 보낸다(서버가 계정 시간대로 가른다 · LR-2) · 날짜가 아니면 비운 것으로', () => {
+  assert.equal(dayBoundary('2026-03-05'), '2026-03-05')
+  assert.equal(dayBoundary(' 2026-03-05 '), '2026-03-05')
+  assert.equal(dayBoundary(''), null)
+  assert.equal(dayBoundary('내일'), null)
+  assert.equal(dayBoundary('2026-02-30'), null, '달력에 없는 날')
   const body = requestBodyOf({ ...NO_ADMIN_CONDITIONS, createdFrom: '2026-03-05', createdTo: '2026-03-06' })
-  assert.equal(body.filters.createdFrom, new Date(2026, 2, 5).toISOString())
-  assert.equal(body.filters.createdTo, new Date(2026, 2, 6, 23, 59, 59, 999).toISOString())
+  assert.equal(body.filters.createdFrom, '2026-03-05')
+  assert.equal(body.filters.createdTo, '2026-03-06')
 })
 
 test('① 거꾸로 된 날짜 범위는 바로잡는다', () => {

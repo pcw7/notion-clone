@@ -34,11 +34,17 @@ export type CalendarWeekStart = (typeof CALENDAR_WEEK_STARTS)[number]
 export type CalendarLayout = {
   readonly date_property_id: string
   readonly view_range: CalendarRange
-  /** 주의 시작 요일(C-3) — 월요일일 때만 저장한다(없으면 일요일). */
+  /**
+   * 주의 시작 요일(C-3 · LR-2) — **고른 값을 그대로** 저장한다(일요일도). 없으면 "고른 적 없음"이라 보는 사람의 설정(`account.week_start`)을
+   * 따르고, 설정도 자동이면 일요일. (LR-2 전의 뷰는 월요일일 때만 저장했다 — 그 값은 그대로 명시로 읽힌다.)
+   */
   readonly week_start?: CalendarWeekStart
   /** 주말을 그리는가(C-3) — 숨길 때만(`false`) 저장한다(없으면 그린다). */
   readonly show_weekends?: boolean
 }
+
+/** 바꿀 키만(LR-2) — `week_start: null` 은 키를 지운다("설정을 따름"). */
+export type CalendarLayoutPatch = Partial<Omit<CalendarLayout, 'week_start'>> & { readonly week_start?: CalendarWeekStart | null }
 
 /** 읽은 모양 — 날짜 속성이 살아 있지 않으면 null. */
 export type LiveCalendarLayout = {
@@ -47,6 +53,12 @@ export type LiveCalendarLayout = {
   readonly week_start: CalendarWeekStart
   readonly show_weekends: boolean
 }
+
+/**
+ * 뷰 상세가 싣는 모양(LR-2) — `week_start_chosen` 은 뷰가 주 시작을 **직접 골랐는가**(저장된 값이 있다). 거짓이면 `week_start` 는 보는 사람의
+ * 설정(또는 기본)에서 온 값이라 도구막대가 "설정을 따름" 으로 보인다.
+ */
+export type ViewCalendarLayout = LiveCalendarLayout & { readonly week_start_chosen: boolean }
 
 /** 한 번에 그리는 기간의 상한(일) — 달 격자는 6주(42일)다. 그보다 긴 기간을 묻는 요청은 거부한다(전체 로드 금지 · 04). */
 export const MAX_CALENDAR_SPAN_DAYS = 62
@@ -63,10 +75,16 @@ export function readCalendarLayout(configuration: unknown, defaultWeekStart: Cal
   return {
     date_property_id: typeof c.date_property_id === 'string' ? c.date_property_id : null,
     view_range: isOneOf(CALENDAR_RANGES, c.view_range) ? c.view_range : 'month',
-    // 저장된 값은 월요일뿐이다(없으면 "고른 적 없음") — 그때는 보는 사람의 설정(LR-1 · `defaultWeekStart`) · 없으면 일요일
-    week_start: c.week_start === 'monday' ? 'monday' : defaultWeekStart,
+    // 저장된 값(일요일 · 월요일 — LR-2 부터 둘 다)이 먼저, 없으면 "고른 적 없음" — 보는 사람의 설정(LR-1 · `defaultWeekStart`) · 없으면 일요일
+    week_start: isOneOf(CALENDAR_WEEK_STARTS, c.week_start) ? c.week_start : defaultWeekStart,
     show_weekends: c.show_weekends !== false,
   }
+}
+
+/** 뷰가 **저장해 둔** 주 시작 — 없으면 null("고른 적 없음"). 쓰기 길이 병합할 때 읽는다(읽기 기본값이 저장값에 새지 않게). */
+export function storedCalendarWeekStart(configuration: unknown): CalendarWeekStart | null {
+  const c = (configuration as { calendar?: { week_start?: unknown } | null } | null | undefined)?.calendar
+  return isOneOf(CALENDAR_WEEK_STARTS, c?.week_start) ? c.week_start : null
 }
 
 /** 바꿀 키만 — 모르는 키 · 값은 거부. 날짜 속성이 이 표의 살아 있는 날짜 속성인지는 명령이 본다(타입 맵이 필요하다). */
@@ -84,7 +102,10 @@ export function validateCalendarPatch(raw: unknown, types: ReadonlyMap<string, s
     } else if (key === 'view_range') {
       if (!isOneOf(CALENDAR_RANGES, c.view_range)) issues.push({ path: 'calendar.view_range', message: `${CALENDAR_RANGES.join(' · ')} 중 하나여야 합니다` })
     } else if (key === 'week_start') {
-      if (!isOneOf(CALENDAR_WEEK_STARTS, c.week_start)) issues.push({ path: 'calendar.week_start', message: `${CALENDAR_WEEK_STARTS.join(' · ')} 중 하나여야 합니다` })
+      // null 은 키를 지운다("설정을 따름" · LR-2)
+      if (c.week_start !== null && !isOneOf(CALENDAR_WEEK_STARTS, c.week_start)) {
+        issues.push({ path: 'calendar.week_start', message: `${CALENDAR_WEEK_STARTS.join(' · ')} 중 하나이거나 null 이어야 합니다` })
+      }
     } else if (key === 'show_weekends') {
       if (typeof c.show_weekends !== 'boolean') issues.push({ path: 'calendar.show_weekends', message: 'true · false 여야 합니다' })
     } else {

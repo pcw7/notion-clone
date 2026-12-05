@@ -4,7 +4,7 @@
  * 글자를 만드는 규칙은 `cell-format.ts` 에 있다. 여기는 그 글자에 모양만 입힌다.
  */
 
-import { useSyncExternalStore } from 'react'
+import { useViewerTimeZoneAfterMount } from '@/lib/settings/viewer-locale-client'
 
 import { cellText, formatAutoMetaTime } from '@/lib/database/cell-format'
 import type { RowJson } from '@/lib/database/http'
@@ -254,17 +254,14 @@ export function FileChips({ files, workspaceId }: { files: readonly FileRef[]; w
   )
 }
 
-const subscribeNothing = () => () => {}
-const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
-const serverTimeZone = () => null
-
 /**
  * 만든 · 고친 시각과 사람 칸(PT-3) — 날짜 칸과 같은 글(상대 시각 없음) · 사람 칸과 같은 칩. 시각은 보는 사람의 시간대로 — 서버 렌더는
  * 그 시간대를 몰라(쿠키는 "오늘" 에만 읽는다) 마운트 뒤에 그린다. 사람은 이름표 지도(`labels` — 게스트에게는 "멤버")가 올 때까지, 만든
  * 사람이 없는 행(익명 폼)은 빈 칸.
  */
 export function AutoMetaDisplay({ type, row, labels }: { type: AutoMetaType; row: RowJson; labels: PeopleNames }) {
-  const timeZone = useSyncExternalStore(subscribeNothing, browserTimeZone, serverTimeZone)
+  // 계정 설정의 시간대 > 기기(LR-2) — 설정이 이름이면 서버 렌더도 알지만, 자동이면 기기를 아는 마운트 뒤에 그린다
+  const timeZone = useViewerTimeZoneAfterMount()
   if (isAutoMetaTimeType(type)) {
     const iso = type === 'created_time' ? row.createdAt : row.lastEditedAt
     return (

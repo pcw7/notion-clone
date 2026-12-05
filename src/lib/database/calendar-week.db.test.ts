@@ -54,18 +54,27 @@ async function calendarView() {
 }
 
 describe('① 읽기 · 저장', () => {
-  test('★ 읽기는 늘 두 값 · 저장은 기본값이면 싣지 않는다 · 바꿀 키만', async (t) => {
+  test('★ 읽기는 늘 두 값 · 주 시작은 고른 값을 그대로 저장한다(LR-2) · 주말은 기본값이면 싣지 않는다 · 바꿀 키만', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const v = await calendarView()
-    assert.deepEqual(unwrap(await getView(fx.owner.ctx, v.viewId)).calendar, { date_property_id: v.due, view_range: 'month', week_start: 'sunday', show_weekends: true })
-    assert.deepEqual(await v.stored(), { date_property_id: v.due, view_range: 'month' }, '만들 때 — 기본값은 없다')
+    assert.deepEqual(unwrap(await getView(fx.owner.ctx, v.viewId)).calendar, {
+      date_property_id: v.due,
+      view_range: 'month',
+      week_start: 'sunday',
+      week_start_chosen: false,
+      show_weekends: true,
+    })
+    assert.deepEqual(await v.stored(), { date_property_id: v.due, view_range: 'month' }, '만들 때 — 기본값은 없다(주 시작도 고른 적 없음)')
 
     const saved = unwrap(await updateView(fx.owner.ctx, v.viewId, { calendar: { week_start: 'monday', show_weekends: false } }))
-    assert.deepEqual(saved.calendar, { date_property_id: v.due, view_range: 'month', week_start: 'monday', show_weekends: false })
+    assert.deepEqual(saved.calendar, { date_property_id: v.due, view_range: 'month', week_start: 'monday', week_start_chosen: true, show_weekends: false })
     assert.deepEqual(await v.stored(), { date_property_id: v.due, view_range: 'month', week_start: 'monday', show_weekends: false })
 
-    // 일요일로 돌리면 그 키만 빠진다 — 주말 숨김은 그대로
+    // 일요일을 고르면 그 값을 그대로 저장한다(LR-2 — 기본값이어도) · 주말 숨김은 그대로
     unwrap(await updateView(fx.owner.ctx, v.viewId, { calendar: { week_start: 'sunday' } }))
+    assert.deepEqual(await v.stored(), { date_property_id: v.due, view_range: 'month', week_start: 'sunday', show_weekends: false })
+    // null 이면 키가 빠진다("설정을 따름")
+    unwrap(await updateView(fx.owner.ctx, v.viewId, { calendar: { week_start: null } }))
     assert.deepEqual(await v.stored(), { date_property_id: v.due, view_range: 'month', show_weekends: false })
     unwrap(await updateView(fx.owner.ctx, v.viewId, { calendar: { show_weekends: true } }))
     assert.deepEqual(await v.stored(), { date_property_id: v.due, view_range: 'month' })

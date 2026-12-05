@@ -53,7 +53,7 @@ export function readDataBucket(groupBy: StoredBucketKeys, propertyType: string, 
     numberSize: propertyType === 'number' ? (isNumberSize(groupBy.number_size) ? groupBy.number_size : DEFAULT_NUMBER_SIZE) : null,
     textMode: propertyType === 'rich_text' ? (isTextMode(groupBy.text_by) ? groupBy.text_by : DEFAULT_TEXT_MODE) : null,
     today,
-    // 뷰가 고른 값(저장은 일요일뿐 — 월요일은 기본값이라 싣지 않는다 · `normalizeGroupBy`)이 먼저, 없으면 보는 사람의 설정(LR-1 · `defaultWeekStart`)
+    // 뷰가 고른 값(LR-2 부터 일요일 · 월요일 둘 다 저장 · 옛 뷰는 일요일뿐 — `normalizeGroupBy`)이 먼저, 없으면 보는 사람의 설정(LR-1 · `defaultWeekStart`)
     weekStart: isWeekStart(groupBy.week_start) ? groupBy.week_start : defaultWeekStart,
     // 그룹의 순서(S-1) — 데이터에서 나온 그룹만(타입을 바꾼 뒤의 저장값은 오름으로 읽는다)
     sort: SORTABLE_GROUP_TYPES.includes(propertyType) && groupBy.sort === 'descending' ? 'descending' : 'ascending',

@@ -15,7 +15,7 @@ import type { FilterLeaf, FilterNode, SortKey } from '@/lib/database/filter'
 import type { GroupBy } from '@/lib/database/group'
 import type { CalculationResult } from '@/lib/database/calculations'
 import type { GalleryLayout } from '@/lib/database/gallery'
-import type { CalendarLayout } from '@/lib/database/calendar'
+import type { CalendarLayoutPatch } from '@/lib/database/calendar'
 import type { TimelineLayout } from '@/lib/database/timeline'
 import type { ChartLayout } from '@/lib/database/chart'
 import type { MapLayout } from '@/lib/database/map'
@@ -1108,7 +1108,7 @@ export function updateView(
     /** 지도 레이아웃의 바꿀 키만(MP-2). */
     readonly map?: Partial<MapLayout>
     /** 캘린더 레이아웃의 바꿀 키만(2g-2). */
-    readonly calendar?: Partial<CalendarLayout>
+    readonly calendar?: CalendarLayoutPatch
     /** 타임라인 레이아웃의 바꿀 키만(TL-2). */
     readonly timeline?: Partial<TimelineLayout>
     /** 행을 여는 방식(8n-2 · F-02-20). */
@@ -1277,9 +1277,8 @@ export function loadReminders(workspaceId: string, dataSourceId: string, rowIds:
   return call(`${base(workspaceId)}/data-sources/${dataSourceId}/reminders?rows=${rows}`, { method: 'GET' }, (body) => (body.reminders ?? {}) as ReminderMap)
 }
 
-/** 날짜 칸에 리마인더를 건다(이미 있으면 바꾼다) — 타임존은 이 브라우저의 것. */
-export function setReminder(workspaceId: string, rowId: string, propertyId: string, leadMinutes: number): Promise<ApiResult<DateReminderJson>> {
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+/** 날짜 칸에 리마인더를 건다(이미 있으면 바꾼다) — 타임존은 보는 사람의 것(계정 설정 > 기기 · `useViewerTimeZone` · LR-2). */
+export function setReminder(workspaceId: string, rowId: string, propertyId: string, leadMinutes: number, timeZone: string): Promise<ApiResult<DateReminderJson>> {
   return call(
     `${base(workspaceId)}/rows/${rowId}/reminders/${encodeURIComponent(propertyId)}`,
     { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ leadMinutes, timeZone }) },

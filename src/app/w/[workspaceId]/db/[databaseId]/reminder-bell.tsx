@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { DateReminderJson } from '@/lib/database/reminder'
 import { isDateOnlyStart, leadLabel, leadsFor } from '@/lib/database/reminder-leads'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import * as api from './table-api'
 
@@ -63,6 +64,7 @@ export function ReminderBell(props: {
   onChange: (next: DateReminderJson | null) => void
 }) {
   const { reminder, start } = props
+  const zone = useViewerTimeZone()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -92,7 +94,7 @@ export function ReminderBell(props: {
     const result =
       lead === null
         ? await api.clearReminder(props.workspaceId, props.rowId, props.propertyId)
-        : await api.setReminder(props.workspaceId, props.rowId, props.propertyId, lead)
+        : await api.setReminder(props.workspaceId, props.rowId, props.propertyId, lead, zone)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)

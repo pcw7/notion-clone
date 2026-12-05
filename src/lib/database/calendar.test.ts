@@ -31,6 +31,7 @@ import {
   weekStartOf,
   weekTitle,
   readCalendarLayout,
+  storedCalendarWeekStart,
   shiftDateValue,
   shiftMonth,
   validateCalendarPatch,
@@ -49,6 +50,21 @@ describe('① 읽기', () => {
       { date_property_id: 'pDate', view_range: 'month', week_start: 'monday', show_weekends: false },
     )
     assert.equal(readCalendarLayout({ calendar: { date_property_id: 'pDate', week_start: 'friday', show_weekends: 'no' } }).show_weekends, true, '모르는 값은 기본')
+  })
+
+  test('★ LR-2 저장된 일요일도 명시로 읽는다 — 없을 때만 기본값(설정)', () => {
+    assert.equal(readCalendarLayout({ calendar: { week_start: 'sunday' } }, 'monday').week_start, 'sunday', '명시한 일요일이 기본(monday)보다 먼저')
+    assert.equal(readCalendarLayout({ calendar: { week_start: 'monday' } }, 'sunday').week_start, 'monday')
+    assert.equal(readCalendarLayout({ calendar: {} }, 'monday').week_start, 'monday', '없으면 기본')
+    assert.equal(storedCalendarWeekStart({ calendar: { week_start: 'sunday' } }), 'sunday')
+    assert.equal(storedCalendarWeekStart({ calendar: { week_start: 'friday' } }), null)
+    assert.equal(storedCalendarWeekStart({}), null)
+    assert.equal(storedCalendarWeekStart(null), null)
+  })
+
+  test('★ LR-2 null 은 키를 지우는 바꿈으로 받는다', () => {
+    assert.deepEqual(validateCalendarPatch({ week_start: null }, TYPES), [])
+    assert.deepEqual(validateCalendarPatch({ week_start: 'sunday' }, TYPES), [])
   })
 })
 

@@ -40,6 +40,7 @@ import {
   type TemplateRepeatBriefJson,
 } from '@/lib/database/repeat-summary'
 import { normalizeTimeZone } from '@/lib/settings/time-zone'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 
 /** `GET | PUT …/templates/{id}/repeat` 의 `repeat`(RP-1 route 의 `repeatJson`). */
 type RepeatViewJson = TemplateRepeatBriefJson & {
@@ -89,9 +90,10 @@ export function TemplateRepeatEditor(props: {
 }) {
   const { workspaceId, templateId, templateName, initial, onDone } = props
   const url = `/api/workspaces/${workspaceId}/templates/${templateId}/repeat`
-  // 이 기기의 시간대 · 연 때의 "지금" — 미리보기 · 기본 시작일이 이것으로 센다(여는 동안 바뀌지 않는다)
+  // 보는 사람의 시간대(계정 설정 > 기기 · LR-2) · 연 때의 "지금" — 미리보기 · 기본 시작일이 이것으로 센다(여는 동안 바뀌지 않는다)
+  const viewerZone = useViewerTimeZone()
   const [opened] = useState(() => {
-    const zone = normalizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    const zone = normalizeTimeZone(viewerZone)
     const now = new Date()
     return { zone, now, today: localOf(now, zone).date }
   })

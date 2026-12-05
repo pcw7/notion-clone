@@ -13,6 +13,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 
+import { todayIn } from '@/lib/database/date-group'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import { verificationTitle, type VerificationCell } from '@/lib/database/verification-cell'
 import { VERIFY_PRESET_DAYS, endOfDayExpiresAt, presetExpiresAt } from '@/lib/database/verification-ui'
 import { AnchoredLayer } from '../../anchored-layer'
@@ -21,11 +23,6 @@ import type { PeopleNames } from './cell-view'
 
 const OPTION = 'w-full rounded px-2 py-1 text-left hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800'
 
-/** 오늘(보는 사람의 시간대) `YYYY-MM-DD` — 날짜 고르기의 가장 이른 날. */
-function todayLocal(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 
 export function VerificationPicker({
   workspaceId,
@@ -48,6 +45,8 @@ export function VerificationPicker({
   onChanged: (next: VerificationCell | null, known: PeopleNames) => void
   onClose: () => void
 }) {
+  // 보는 사람의 시간대(계정 설정 > 기기 · LR-2) — 오늘 · 만료일의 끝이 이것으로 센다
+  const zone = useViewerTimeZone()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [date, setDate] = useState('')
@@ -100,7 +99,7 @@ export function VerificationPicker({
   }
 
   const pickDate = () => {
-    const iso = endOfDayExpiresAt(date, Intl.DateTimeFormat().resolvedOptions().timeZone)
+    const iso = endOfDayExpiresAt(date, zone)
     if (iso === null) {
       setError('날짜를 확인하세요.')
       return
@@ -151,7 +150,7 @@ export function VerificationPicker({
           <input
             type="date"
             value={date}
-            min={todayLocal()}
+            min={todayIn(zone)}
             onChange={(e) => setDate(e.target.value)}
             aria-label="날짜 고르기"
             data-testid="db-verification-date"

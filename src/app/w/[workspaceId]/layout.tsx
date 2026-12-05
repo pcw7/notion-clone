@@ -39,6 +39,8 @@ import { ReleaseWatcher } from './release-watcher'
 import { ThemeShortcut } from './theme-shortcut'
 import { KeyboardCaret } from './keyboard-caret'
 import { TimeZoneCookie } from './time-zone-cookie'
+import { ViewerLocaleProvider } from '@/lib/settings/viewer-locale-client'
+import { viewerLocalePreferences } from '@/lib/settings/viewer-locale'
 import { OfflineUserMark } from './offline-user-mark'
 import { OfflineResync } from './offline-resync'
 import { collabServerUrl } from '@/lib/collab/collab-url'
@@ -71,7 +73,7 @@ export default async function WorkspaceLayout({
   if ('outsider' in visitor) return <div className="min-h-screen">{children}</div>
   const ctx = visitor.member
 
-  const [tree, teamspaces, trash, recent, favorites, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry] = await Promise.all([
+  const [tree, teamspaces, trash, recent, favorites, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
     listPageTree(ctx),
     listMyTeamspaces(ctx),
     listTrash(ctx),
@@ -91,11 +93,14 @@ export default async function WorkspaceLayout({
     entitlement(ctx.workspaceId, 'search.teamspace_filter'),
     // 검색 창의 "AI 에게 묻기"(QA-1 · 정본 [보강 QA-0] ②) — AI 를 지금 쓸 수 있을 때만(공급자 · 스위치 · 게스트가 아님 · 표시 전용 — 게이트가 다시 본다)
     aiEntryFor(ctx, readAiConfig()),
+    // 언어와 지역(LR-2) — 계정의 시간대 · 주 시작 설정을 클라이언트의 한 곳(`ViewerLocaleProvider`)으로 내려준다(요청마다 한 번 읽는다)
+    viewerLocalePreferences(ctx),
   ])
   // 루트를 섹션으로 가른다(F-07-16 의 파생 섹션 · 판결문 C-9 — Teamspaces · 공유됨 · 개인 · 워크스페이스 · 7c-7).
   const sections = groupSidebarRoots(tree, teamspaces)
 
   return (
+    <ViewerLocaleProvider timeZone={locale.timeZone} weekStart={locale.weekStart}>
     <div className="flex min-h-screen">
       <Sidebar
         workspaceId={workspaceId}
@@ -174,5 +179,6 @@ export default async function WorkspaceLayout({
         aiAsk={aiEntry.state === 'ready'}
       />
     </div>
+    </ViewerLocaleProvider>
   )
 }
