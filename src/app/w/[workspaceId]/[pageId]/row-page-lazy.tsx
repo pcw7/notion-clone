@@ -12,4 +12,6 @@ import dynamic from 'next/dynamic'
 
 export const RowTitle = dynamic(() => import('../db/[databaseId]/row-title').then((m) => m.RowTitle))
 export const RowProperties = dynamic(() => import('./row-properties').then((m) => m.RowProperties))
+// 관련 데이터베이스 탭(LT-2) — 몸을 감싸는 탭 바 · 탭 안의 표. 몸은 서버가 그려 `children` 으로 온다
+export const RowTabs = dynamic(() => import('./row-tabs').then((m) => m.RowTabs))
 export const VerificationBadge = dynamic(() => import('./verification-badge').then((m) => m.VerificationBadge))
