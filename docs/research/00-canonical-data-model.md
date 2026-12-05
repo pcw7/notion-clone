@@ -9774,6 +9774,43 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > 받는다).
 > **남은 일**: 언어 고르기 · RTL(범위 밖 — ①) · 공개 화면(세션 없음)의 주 시작은 계속 기본값 · 일부 서버 렌더 시각은 여전히 UTC 글(설정을 읽지 않는 자리).
 
+**[보강 BA-1] AI 로 데이터베이스 만들기 — 서버** ⟨76번 트랙 첫 조각 · 10 F-10-15 · F-10-12 · 마이그레이션 0185⟩
+
+> 10 F-10-15 의 "구조를 만드는 AI" 를 **새 풀페이지 데이터베이스 하나**로 좁혀 연다. 화면은 BA-2 다. 판결 8 개(오케스트레이터 · 2026-12-06).
+> ① **범위** — 새 풀페이지 데이터베이스 하나(이름 · 아이콘 · 프로퍼티 · 뷰). **기존 데이터베이스 고치기 · 예시 페이지 참조("이 페이지처럼") · 견본 행 · 페이지 구조 만들기는 이 조각 밖**이다(BA-3 이나 축소 —
+> 기존 DB 변경은 파괴성이 달라 "추가만" 규칙이 따로 필요하다). relation 은 대상 DB 위상 정렬이 필요해 만들지 않는다(⑤).
+> ② **두 단계 — 제안 · 적용(생성 전 확인 단계)** — 제안은 **아무것도 만들지 않는다**. `proposeBuild`: 사람 판정 `canCallAi(ctx, 'build')`(로그인 세션만 — 토큰 · 위임 · 게스트 거부) → `reserveAiResponse`(기능
+> `build` · 한도가 모자라면 **공급자를 부르지 않고** 거부 — fail-closed) → `openChatStream`(스트리밍뿐 · `response_format` 을 쓰지 않는다 — 프롬프트로 JSON 을 시키고 스트림을 다 모아 파싱한다 · 출력 상한 ·
+> 시간 상한은 공급자 설정) → **첫 JSON 객체**(```json 울타리 · 앞뒤 글 허용 — `extractJsonObject`) → **정규화**(③) → `ai_build_run` 에 `proposed` → 응답 마감(`completed`). 구조가 아닌 글이면 `unparseable`
+> (예약은 `failed` — 셈에서 빠진다 · run 을 남기지 않는다). 요청이 끊기면 공급자 연결도 닫고 `stopped`(셈에 든다 · 받은 답은 쓰지 않는다). 제안 하나 = 응답 하나(예약 하나).
+> `applyBuild(ctx, { runId, spec?, teamspaceId?, privateTop? })`: 그 run 이 **이 사람 · 이 워크스페이스의 것**인가(아니면 `not_found` — 남의 것과 없는 것을 가르지 않는다) → 화면이 고친 `spec` 을 **다시 정규화**
+> (클라이언트를 믿지 않는다) → **한 트랜잭션**에서 `createDatabaseIn` → 제목 속성 이름 → `addPropertyIn` · `addSelectOptionIn` → `createViewIn`(뷰마다) → 만들 때 생긴 기본 뷰 삭제(제안의 첫 뷰가 첫 탭이 된다) →
+> run 을 `applied`(+ `database_id` · `applied_at` · 적용한 구조를 `spec` 에 덮어 적는다). 하나라도 거부되면 **전부 되돌린다**(`withCommandTransaction` — 거부는 롤백이다 · 예외도 같다 · 부분 생성물 없음). 같은 run 을 다시
+> 적용할 수 있다(되돌린 run 은 `proposed` 그대로). **멱등** — run 줄을 `FOR UPDATE` 로 잠가 이미 `applied` 면 그 데이터베이스를 그대로 돌려준다(`created: false` · 두 번 · 동시에 눌러도 하나). `discarded` 는 `discarded` 로
+> 거부. **AI 를 다시 부르지 않는다**(적용은 크레딧을 쓰지 않는다). 권한은 `createDatabase` 와 같은 게이트 — 그 몸(`createDatabaseIn` · `createViewIn`)을 **그대로** 부른다(자리 규칙 teamspace · 개인 최상위 · 게스트 거부 ·
+> `edit_structure`). 적용 자체도 `canUseAi`(로그인 세션 · 게스트 아님)를 한 번 더 본다. `discardBuild` — `proposed` → `discarded`(이미 버렸으면 그대로 · `applied` 면 `already_applied`).
+> ③ **정규화 `normalizeBuildSpec`(`src/lib/ai/build-spec.ts` · 순수 · 진실은 이 한 함수)** — 꼴 `{ name, icon?, properties: [{ name, type, options? }], views: [{ name, type, groupBy?, dateProperty? }] }`(첫 프로퍼티는 늘 제목).
+> **프로퍼티 타입은 `MVP_PROPERTY_TYPES` 만**(title 은 정확히 하나 — 없으면 "이름" · 둘 이상이면 첫 것만). 그 밖은 **빼고 `dropped`(`{ kind, name, type, reason, message }`)에 싣는다 — 전체를 거부하지 않는다**:
+> 수식 · 롤업 · 관계 · 버튼 · 고유 ID · 검증 · 자동(만든/고친 때 · 사람)은 `executable`("실행되는 속성은 AI 가 만들지 않는다 — F-10-15 의 선: 선언적인 것만 AI · 실행 로직은 사람이 승인"), 모르는 타입은 `unsupported_type`.
+> 선택 · 다중 선택 옵션은 이름과 허용 색(`OPTION_COLORS`)만(모르는 색은 기본 · 같은 이름은 합친다) · **상태는 기존 기본 옵션 그대로**(주어진 옵션 무시). 뷰 타입은 `table · board · list · gallery · calendar · timeline`
+> 만(차트 · 지도 · 대시보드 · 폼은 `unsupported_type`). 보드의 `groupBy` 는 select · status 프로퍼티 **이름**(틀리면 첫 select/status · 그것도 없으면 보드를 표로 — `board_as_table`) · 캘린더 · 타임라인의 `dateProperty` 는
+> date 프로퍼티 이름(틀리면 첫 날짜 속성 · 날짜 속성이 없으면 그 뷰를 빼고 `no_date`). **상한** — 프로퍼티 30(제목 포함) · 뷰 6 · 옵션 50 · 이름 100자 · 데이터베이스 이름 200자 · 프롬프트 2000자(넘으면 거부
+> `input_too_long`) · 넘친 프로퍼티 · 뷰는 `limit`. 이름은 공백을 접고 · 빈 이름은 빼고(`name_empty` · 제목만 "이름") · **같은 이름(대소문자 무시)은 " 2" · " 3" 을 붙여 가른다**(제목이 먼저 이름을 가진다 · 뷰의 빈 이름은
+> 종류 이름). 뷰가 하나도 없으면 표 하나. 아이콘은 이모지 한 글자만. **정규화는 멱등**이다 — 적용이 저장된 제안을 다시 지나도 변하지 않는다.
+> ④ **마이그레이션 0185** — `ai_usage.feature` 에 `'build'`(`ck_ai_usage_feature` 를 0164 꼴로 갈아 끼움) · 표 `ai_build_run(id, workspace_id → workspace ON DELETE CASCADE, user_id → user ON DELETE CASCADE, prompt 1 ~ 2000자,
+> spec jsonb 객체, dropped jsonb 배열(기본 []), status proposed|applied|discarded(기본 proposed), database_id NULL → block ON DELETE SET NULL, created_at, applied_at NULL)`. CHECK: 상태 집합 ·
+> **`applied` ⇔ `applied_at` 있음**(`ck_ai_build_run_applied`) · **`database_id` 는 `applied` 만 가진다**(`ck_ai_build_run_database` — 블록이 영구 삭제돼 NULL 이 된 `applied` 는 정상) · 프롬프트 길이 · spec 객체 · dropped 배열.
+> 색인 `ix_ai_build_run_user (workspace_id, user_id, created_at DESC)`. 쓰는 사람이 그 워크스페이스의 멤버였다는 복합 FK 는 두지 않는다(`ai_usage` 와 달리 — 나간 사람의 기록은 계정 삭제 · 워크스페이스 삭제가 지운다).
+> 계정 삭제(`account-deletion`)는 그 사람의 `ai_build_run` 을 지운다(프롬프트는 그 사람의 글이다). 기능 목록을 열거하는 곳 — `AI_FEATURES`(`quota.ts`) · `AI_FEATURE_LABEL`('AI로 만들기') · 사용량 화면의 색 · `verify-schema` 의 기능 프로브 —
+> 을 함께 넓혔다. **표 수가 늘었다**: `verify-schema` 의 기대 표 96 → 97(정본 시작의 "73개" 는 기획 시점의 수라 갱신하지 않는다 — 실제 목록은 `EXPECTED_TABLES`).
+> ⑤ **HTTP** — `POST /api/workspaces/{id}/ai/build`(제안 · 200 `{ ok, run, usage, remaining, quota }`) · `POST …/ai/build/{runId}/apply`(201 만들었다 · 200 이미 만든 것 `{ ok, runId, databaseId, created, dropped }`) ·
+> `POST …/ai/build/{runId}/discard`. 로그인 세션만. 실패의 꼴은 기존 AI 라우트(`{ ok: false, error }`) 그대로 — 429 `ai_limit_reached`(+ `limit` · `resetsAt` · `Retry-After`) · 503 `ai_unavailable` · 403 `ai_disabled` · `forbidden` ·
+> 503 `ai_busy`(+ `retryAfter`) · 502 `ai_provider_failed`; 이 기능만: 422 `unparseable` · 409 `stopped` · 409 `discarded` · 409 `already_applied` · 422 `build_failed`(+ `detail` — 전부 되돌렸다) · 400 `invalid_input` · `input_too_long` · 404 `not_found`.
+> ⑥ **가짜 서버** — 시스템 프롬프트가 `You design a database` 로 시작하면 `fakeBuildAnswer`: 기본은 결정적인 구조(`FAKE_AI_BUILD_SPEC` — select · date · checkbox · 표 · 보드 · 캘린더) · 프롬프트 `[formula]` 는 수식 · 관계를 섞음 ·
+> `[bad]` 는 JSON 이 아닌 글 · `[fence]` 는 울타리와 앞뒤 글. 자동 시험 · e2e 는 이것만 부른다.
+> ⑦ **이 조각이 하지 않은 것(BA-2 · BA-3 에 넘긴다)** — 화면(입구 · 프롬프트 · 미리보기 카드 · 고치기 · 만든 뒤 이동) · 워크스페이스 AI 지침(F-10-22 `내 AI 지시`)을 이 기능의 프롬프트에 싣기(지금은 **채팅만** 싣는다 — 다른 기능도
+> 싣지 않으므로 같은 꼴로 두었다) · 기존 데이터베이스에 추가 · 예시 페이지 참조 · 견본 행 · relation · 비동기 잡(속성 30 · 뷰 6 상한이라 동기로 충분).
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**

@@ -101,6 +101,8 @@ const EXPECTED_TABLES = [
   'workspace_ai_setting', 'ai_usage', 'ai_grant', 'ai_daily_usage',
   // AI 채팅 · 내 AI 지시 AI-6 (0148)
   'ai_chat_session', 'ai_chat_message', 'ai_user_setting',
+  // AI 로 데이터베이스 만들기의 제안 · 적용 기록 BA-1 (0185)
+  'ai_build_run',
   // AI 채팅에 붙인 파일 FI-1 (0171)
   'ai_chat_attachment',
   // 조회 분석 VA-1 (0161)
@@ -6290,11 +6292,11 @@ try {
         created: '2031-01-01T00:00:00Z', finished: '2031-01-01T00:00:05Z', ...over }
       return [randomUUID(), u.ws, u.user, u.feature, u.status, u.quota, u.grant, u.model, u.inT, u.outT, u.page, u.created, u.finished]
     }
-    for (const feature of ['ask', 'edit', 'translate', 'block', 'chat', 'autofill']) await client.query(insertUsage, usageRow({ feature }))
+    for (const feature of ['ask', 'edit', 'translate', 'block', 'chat', 'autofill', 'build']) await client.query(insertUsage, usageRow({ feature }))
     await client.query(insertUsage, usageRow({ status: 'reserved', finished: null, inT: null, outT: null }))
     await client.query(insertUsage, usageRow({ status: 'stopped', quota: 'plan', finished: '2031-01-01T00:00:00Z' }))
     await client.query(insertUsage, usageRow({ status: 'failed', quota: 'grant', grant: okGrant }))
-    ok('ai_usage 정상 삽입 (기능 여섯 — 자동 채우기 0164 · 예약 · 같은 순간의 멈춤 · 보충의 실패)')
+    ok('ai_usage 정상 삽입 (기능 일곱 — 자동 채우기 0164 · 만들기 0185 · 예약 · 같은 순간의 멈춤 · 보충의 실패)')
     await rejectsBy('★ 모르는 기능', insertUsage, usageRow({ feature: 'summarize' }), 'ck_ai_usage_feature')
     await rejectsBy('★ 모르는 상태', insertUsage, usageRow({ status: 'pending' }), 'ck_ai_usage_status')
     await rejectsBy('★ 모르는 몫(크레딧 과금)', insertUsage, usageRow({ quota: 'credit' }), 'ck_ai_usage_quota')
@@ -6848,6 +6850,49 @@ try {
       if (def.includes(`(${cols})`)) ok(`${index} — 활동 기록(최근 것부터 · 키셋)`)
       else fail(`${index} 가 (${cols}) 가 아니다 — ${def || '없다'}`)
     }
+  }
+
+  {
+    // AI 로 데이터베이스 만들기 — 제안 · 적용 기록(0185 · BA-1 · §3.10 [보강 BA-1]) — 상태 셋 · applied ⇔ applied_at · 데이터베이스는 적용한 기록만 · 프롬프트 1 ~ 2000자 ·
+    // spec 은 객체 · dropped 는 배열 · 워크스페이스 · 사용자를 따라간다. ai_usage.feature 에 `build`(위 기능 여섯 + build)
+    const BUILD_CONSTRAINTS = ['ck_ai_build_run_prompt', 'ck_ai_build_run_spec', 'ck_ai_build_run_dropped', 'ck_ai_build_run_status', 'ck_ai_build_run_applied', 'ck_ai_build_run_database']
+    for (const name of BUILD_CONSTRAINTS) {
+      const has = (await client.query(`SELECT 1 FROM pg_constraint WHERE conname = $1 AND conrelid = 'ai_build_run'::regclass`, [name])).rowCount
+      if (has === 1) ok(`${name} 이 있다`)
+      else fail(`${name} 이 ai_build_run 에 없다`)
+    }
+    const rejectsBy = async (label, sql, params, ...names) => {
+      await client.query('SAVEPOINT probe')
+      try {
+        await client.query(sql, params)
+        await client.query('ROLLBACK TO SAVEPOINT probe')
+        fail(`${label} — 거부되어야 하는데 통과했다`)
+      } catch (e) {
+        await client.query('ROLLBACK TO SAVEPOINT probe')
+        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
+        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
+      }
+    }
+    const insertRun = `INSERT INTO ai_build_run (id, workspace_id, user_id, prompt, spec, dropped, status, database_id, applied_at)
+                       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9)`
+    const runRow = (over = {}) => {
+      const r = { prompt: '프로젝트 관리', spec: '{"name":"x"}', dropped: '[]', status: 'proposed', database: null, applied: null, ...over }
+      return [randomUUID(), wsId, userId, r.prompt, r.spec, r.dropped, r.status, r.database, r.applied]
+    }
+    await client.query(insertRun, runRow())
+    await client.query(insertRun, runRow({ status: 'applied', applied: '2031-01-01T00:00:00Z' }))
+    await client.query(insertRun, runRow({ status: 'discarded' }))
+    await client.query(insertRun, runRow({ prompt: '가'.repeat(2000) }))
+    ok('ai_build_run 정상 삽입 (제안 · 적용(데이터베이스가 지워져 NULL) · 버림 · 프롬프트 2000자)')
+    await rejectsBy('★ 모르는 상태', insertRun, runRow({ status: 'pending' }), 'ck_ai_build_run_status')
+    await rejectsBy('★ 적용했는데 적용 시각이 없다', insertRun, runRow({ status: 'applied' }), 'ck_ai_build_run_applied')
+    await rejectsBy('★ 제안인데 적용 시각이 있다', insertRun, runRow({ applied: '2031-01-01T00:00:00Z' }), 'ck_ai_build_run_applied')
+    await rejectsBy('★ 버렸는데 적용 시각이 있다', insertRun, runRow({ status: 'discarded', applied: '2031-01-01T00:00:00Z' }), 'ck_ai_build_run_applied')
+    await rejectsBy('★ 적용하지 않은 기록이 데이터베이스를 가리킨다', insertRun, runRow({ database: randomUUID() }), 'ck_ai_build_run_database')
+    await rejectsBy('★ 프롬프트가 비었다', insertRun, runRow({ prompt: '' }), 'ck_ai_build_run_prompt')
+    await rejectsBy('프롬프트 2001자', insertRun, runRow({ prompt: '가'.repeat(2001) }), 'ck_ai_build_run_prompt')
+    await rejectsBy('★ 구조가 객체가 아니다', insertRun, runRow({ spec: '[]' }), 'ck_ai_build_run_spec')
+    await rejectsBy('★ 뺀 것이 배열이 아니다', insertRun, runRow({ dropped: '{}' }), 'ck_ai_build_run_dropped')
   }
 
   {

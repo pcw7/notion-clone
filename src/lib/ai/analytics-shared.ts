@@ -20,6 +20,7 @@ export const AI_FEATURE_LABEL: Readonly<Record<AiFeature, string>> = {
   block: 'AI 블록',
   chat: '채팅',
   autofill: '자동 채우기',
+  build: 'AI로 만들기',
 }
 
 export type AiUsageStatus = 'reserved' | 'completed' | 'stopped' | 'failed'
