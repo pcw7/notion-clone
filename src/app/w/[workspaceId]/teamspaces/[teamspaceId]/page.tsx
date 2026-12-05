@@ -19,6 +19,8 @@
 import Link from '@/app/link'
 import { notFound } from 'next/navigation'
 
+import { readAiConfig } from '@/lib/ai/config'
+import { aiEntryFor } from '@/lib/ai/usage'
 import { requirePageSession } from '@/lib/auth/page-session'
 import { entitlement } from '@/lib/billing/entitlement'
 import { listTeamspacePages } from '@/lib/block/page'
@@ -28,6 +30,7 @@ import { isUuid } from '@/lib/ids'
 import { listGroups } from '@/lib/workspace/group'
 import { listMembers } from '@/lib/workspace/list'
 import { canAdministerTeamspaces, getTeamspace, listTeamspaceMembers } from '@/lib/workspace/teamspace'
+import { AiBuildButton } from '../../ai-build-button'
 import { NewDatabaseButton } from '../../new-database-button'
 import { NewPageButton } from '../../new-page-button'
 import { teamspaceIcon } from '../../teamspace-messages'
@@ -47,7 +50,7 @@ export default async function TeamspacePage({ params }: PageProps<'/w/[workspace
   const teamspace = await getTeamspace(ctx, teamspaceId)
   if (!teamspace.ok) notFound()
 
-  const [members, pages, databases, people, groups, privateAllowed] = await Promise.all([
+  const [members, pages, databases, people, groups, privateAllowed, aiEntry] = await Promise.all([
     listTeamspaceMembers(ctx, teamspaceId),
     listTeamspacePages(ctx, teamspaceId),
     listTeamspaceDatabases(ctx, teamspaceId),
@@ -55,6 +58,8 @@ export default async function TeamspacePage({ params }: PageProps<'/w/[workspace
     listGroups(ctx),
     // 설정의 private 고르개(8k-3 · 표시 전용 — 서버가 다시 묻는다).
     entitlement(ctx.workspaceId, 'teamspace.private'),
+    // AI 로 만들기(BA-2)의 진입점 — 켜져 있을 때만(표시 전용)
+    aiEntryFor(ctx, readAiConfig()),
   ])
   // getTeamspace 가 통과했으므로 여기서 실패하면 그 사이에 빠졌거나 보관된 것이다.
   if (!members.ok) notFound()
@@ -124,6 +129,7 @@ export default async function TeamspacePage({ params }: PageProps<'/w/[workspace
           <div data-testid="teamspace-create" className="flex gap-2">
             <NewPageButton workspaceId={workspaceId} teamspaceId={teamspaceId} />
             <NewDatabaseButton workspaceId={workspaceId} teamspaceId={teamspaceId} />
+            {aiEntry.state === 'ready' && <AiBuildButton workspaceId={workspaceId} teamspaceId={teamspaceId} />}
           </div>
         )}
       </section>

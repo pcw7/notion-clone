@@ -53,6 +53,7 @@ import { DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { matchesShortcut } from '@/lib/shortcuts/match'
 import dynamic from 'next/dynamic'
 import { WorkspaceSwitcher, type SwitcherOtherAccount, type SwitcherWorkspace } from './workspace-switcher'
+import { AiBuildButton } from './ai-build-button'
 import { ImportButton } from './import-button'
 import { teamspaceIcon } from './teamspace-messages'
 import { TrashPanel, type TrashRow } from './trash-panel'
@@ -132,7 +133,10 @@ export function Sidebar({
   recent,
   favorites,
   inboxUnread,
+  aiBuild = false,
 }: {
+  /** AI 로 데이터베이스 만들기를 보일까(BA-2 — `aiEntry.state === 'ready'` · 표시 전용 · 서버가 다시 묻는다). */
+  aiBuild?: boolean
   workspaceId: string
   /** 머리에 서는 워크스페이스 이름(설정에서 바꾼다 · 8g-1). 비면 "워크스페이스". */
   workspaceName?: string
@@ -789,6 +793,7 @@ export function Sidebar({
         >
           + 새 데이터베이스
         </button>
+        {aiBuild && <AiBuildButton workspaceId={workspaceId} variant="sidebar" />}
       </div>
 
       <NavSection label="최근" rows={shownRecent} workspaceId={workspaceId} currentPageId={currentPageId} countKey="recent" counts={counts} onCount={store.setCount} />
