@@ -168,6 +168,31 @@ describe('① 투영이 open 행을 세우고 행은 원문이다', () => {
     })
     assert.equal((await metasOf(pageId)).get(sid)?.preview, long.slice(0, 80))
   })
+
+  test('★ 글이 여러 저장에 걸쳐 자라면 미리보기도 따라간다 — 넣자는 글 · 긋자는 낱말(전체 판 b960cf6)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, pageId, blockId } = await setup()
+    const [insSid, delSid] = [randomUUID(), randomUUID()]
+    // 첫 저장 — 넣자는 글은 앞 두 글자 · 긋자는 것은 원문의 끝 한 글자(Backspace 는 끝부터 지운다)
+    await send(owner, pageId, (tr, doc) => {
+      const end = textStart(doc, blockId) + ORIGINAL.length
+      tr.addMark(end - 1, end, del(delSid, owner.userId))
+      tr.insert(end, blockSchema.text('천천', [ins(insSid, owner.userId)]))
+    })
+    let metas = await metasOf(pageId)
+    assert.equal(metas.get(insSid)?.preview, '천천')
+    assert.equal(metas.get(delSid)?.preview, ORIGINAL.slice(-1))
+    // 둘째 저장 — 넣자는 글이 자라고 · 긋는 범위가 앞으로 자란다
+    await send(owner, pageId, (tr, doc) => {
+      const end = textStart(doc, blockId) + ORIGINAL.length
+      tr.addMark(end - 3, end, del(delSid, owner.userId))
+      tr.insert(end + '천천'.length, blockSchema.text('히 친 글', [ins(insSid, owner.userId)]))
+    })
+    metas = await metasOf(pageId)
+    assert.equal(metas.get(insSid)?.preview, '천천히 친 글')
+    assert.equal(metas.get(delSid)?.preview, ORIGINAL.slice(-3))
+    assert.deepEqual([metas.get(insSid)?.state, metas.get(delSid)?.state], ['open', 'open'])
+  })
 })
 
 // ── ② stale ──────────────────────────────────────────────────────────
@@ -196,7 +221,7 @@ describe('② 마크가 사라지면 stale (S8)', () => {
     })
     metas = await metasOf(pageId)
     assert.equal(metas.get(insSid)?.state, 'open')
-    assert.equal(metas.get(insSid)?.preview, '새 글', '처음 본 미리보기가 그대로다')
+    assert.equal(metas.get(insSid)?.preview, '새', '되살아나면 미리보기는 지금의 글이다')
   })
 })
 
