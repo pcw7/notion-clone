@@ -14,6 +14,7 @@ import dynamic from 'next/dynamic'
 
 export const AccountDeletePanel = dynamic(() => import('./account-delete-panel').then((m) => m.AccountDeletePanel))
 export const AccessibilityPanel = dynamic(() => import('./accessibility-panel').then((m) => m.AccessibilityPanel))
+export const AdminContentPanel = dynamic(() => import('./admin-content-panel').then((m) => m.AdminContentPanel))
 export const AiPanel = dynamic(() => import('./ai-panel').then((m) => m.AiPanel))
 export const AiInstructionsPanel = dynamic(() => import('./ai-instructions-panel').then((m) => m.AiInstructionsPanel))
 export const AnalyticsPanel = dynamic(() => import('./analytics-panel').then((m) => m.AnalyticsPanel))

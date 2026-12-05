@@ -99,6 +99,8 @@ export const SETTING_GROUPS = [
       { id: 'workspace.analytics', label: '분석' },
       // 감사 로그(6d-2 · F-11-12) — 소유자에게만(패널 하나로 선다 · 요금제는 패널이 말한다).
       { id: 'workspace.audit', label: '감사 로그' },
+      // 관리자 콘텐츠 검색(CS-2 · F-07-15) — 소유자에게만(패널 하나로 선다 · 요금제는 패널이 말한다).
+      { id: 'workspace.content', label: '콘텐츠 검색' },
       // 스킬(SK-2 · F-10-19) — 내가 볼 수 있는 스킬의 목록(패널) · "스킬을 만들 수 있는 사람"(소유자만 바꾼다). 게스트가 아닌 사람에게.
       // 끝에 둔다 — 기존 절들의 이웃 관계(사이트 다음 AI · AI 다음 요금제)를 건드리지 않는다.
       { id: 'workspace.skills', label: '스킬' },
