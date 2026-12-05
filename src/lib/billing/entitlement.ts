@@ -53,6 +53,8 @@ export const ENTITLEMENTS = {
   'ai.window_responses': 'limit',
   /** 워크스페이스 분석(설정 → 분석)을 읽을 수 있는가(F-17-02 · VA-3 — 정본 목록의 `workspace_analytics`) — Enterprise 만. 쌓는 것은 요금제와 무관하다. */
   'analytics.workspace': 'boolean',
+  /** 관리자 콘텐츠 검색을 열 수 있는가(F-07-15 · CS-1) — Enterprise 만. 소유자 · 로그인 세션 게이트 다음에 묻는다(`plan_required`). */
+  'admin.content_search': 'boolean',
 } as const
 
 export type EntitlementKey = keyof typeof ENTITLEMENTS

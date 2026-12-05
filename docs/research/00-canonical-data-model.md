@@ -9650,6 +9650,31 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑦ **시험** — `export/page-markdown-copy.db.test.ts`(보이는 페이지 · 볼 수 없는 페이지 거절 · 볼 수 없는 멘션 · 공개 API 본문과 같음 · 상한 · 정책) · e2e "MD-5". 반사실: 권한 거르기 · 멘션 거르기를 빼면 각 시험이 떨어진다.
 > ⑧ **남은 위험**: (a) 올린 파일 주소가 1시간 뒤 죽는다(공개 API 와 같다). (b) 클립보드는 브라우저가 막을 수 있다(보안 맥락 · 포커스) — 막히면 알린다. (c) 한 번에 한 페이지의 글을 응답으로 싣는다(최대 수 MB).
 
+**[보강 CS-1] 관리자 콘텐츠 검색 — 서버 (권한 필터를 우회하는 유일한 검색 경로)** ⟨74번 트랙 첫 조각 · 07 F-07-15 · 11 F-11-06 나머지 · 2026-12-06 · 마이그레이션 0184⟩
+
+> 07 은 *"검색 함수의 권한 인자를 `viewer_id | ADMIN_OVERRIDE` 로 명시적 타입 분기해서 우회 경로가 일반 검색에 새지 않게"* 라고만 했고, 본문 노출 범위 · 감사는
+> `[확인필요]` 로 남겼다. 아래 정본 3.11 의 *"관리자 콘텐츠 검색 · 감사는 `effective()` 의 항이 아니라 별도 경로"* 를 이렇게 구현한다.
+> ① **누가** — 워크스페이스 소유자 · **로그인 세션만**(개인 토큰 · 위임 컨텍스트는 소유자여도 `forbidden`) · 요금제 키 `admin.content_search`(Enterprise 만 · 0184 시드).
+> 거부 순서는 `forbidden` → `plan_required`(감사 로그 화면과 같다). 설정 절이 설지는 `canOpenAdminContent(ctx)` · 판정은 매번 `openAdminContentGrant` 가 다시 한다.
+> ② **우회는 타입으로 가른다** — `src/lib/search/admin-content.ts` 의 `openAdminContentGrant(ctx)` 만이 브랜디드 값 `AdminContentGrant`(워크스페이스 · 소유자 · 로그인 세션)를
+> 발급한다. 우회 질의(`searchAdminContent` · `exportAdminContentCsv`)는 **`AdminContentGrant` 만 받고 `SessionContext` 를 받지 않는다.** 이것은 `SessionContext` 의 셋째 발급자가
+> 아니다 — 세션에서 파생한 허가일 뿐 `effective()` 에 넣을 수 없다. 일반 검색(`search.ts` · `searchPages` · `readableScopes`)은 손대지 않았고, 정해 둔 곳 밖에서
+> `admin-content*` 를 import 하면 단위 시험이 떨어진다(화면이 쓰려면 그 목록에 더한다).
+> ③ **찾는 것** — 이 워크스페이스의 `type='page'` 블록(데이터베이스 행 포함 · 템플릿 제외) · 살아 있음과 휴지통(`purged` 는 뺀다). uuid 면 page id 정확히, 아니면 제목 · 본문
+> bigm(일반 검색과 같은 정규화) · 빈 질의는 필터만. 틀린 필터는 버리지 않고 `invalid_filter`(감사에 남는 필터가 실제와 같아야 한다) · 찾는 말이 없으면 `query_too_short`.
+> ④ **결과는 메타데이터만** — **본문 조각을 싣지 않는다**(`matched { title, body }` 로 어디에 걸렸는지만). 열: id · 제목 · 위치(조상 제목 경로 — 소유자가 볼 수 없는 조상도) · 상태 ·
+> 만든 사람 · 시각 · 마지막 고친 사람 · 시각 · audience · 공유 항목 수(직접 · 상속). 열어 보는 권한은 주지 않는다(07 의 프라이버시 경고).
+> ⑤ **audience** — 가장 넓은 것 하나: `public`(웹 게시 중 — 공개 경로의 `chainOpens` 와 같은 조건: 사슬이 모두 live · 모더레이션 없음 · 템플릿 아님 · 게시 루트 아래 상속이 안
+> 끊김 · 정책 허용) > `external`(유효 공유 항목에 게스트 · 비멤버 사용자) > `internal`(만든 사람 말고 멤버 사용자 · 그룹 · teamspace · 워크스페이스 모두) > `private`.
+> 상속은 `ancestor_path` 와 `block_acl_meta` 의 절단을 따르고 teamspace ACL 도 센다. SQL 이 모으고 순수 함수 `audienceOf` 가 매긴다.
+> **행 규칙 부여(`page_access_rule` — 만든 사람 · 사람 속성)는 세지 않는다** — 직접 · 상속 ACL 만(규칙은 행마다 달라 "가장 넓은 것" 이 되지 않는다 · 남은 일).
+> ⑥ **필터 · 쪽** — 만든 시각 범위 · 만든 사람 · audience(여럿) · 상태 · 고친 시각 내림차순 keyset 50건.
+> ⑦ **감사** — 쪽마다 `admin.content_searched` 한 줄(질의 글 200자까지 · 필터 · 결과 수 · 다음 쪽이면 `paged: true`) · CSV 마다 `admin.content_exported`(필터 · 행 수) — 같은
+> 트랜잭션. 제목 · 본문은 metadata 에 싣지 않는다. 0184 가 `ck_audit_event_type` 에 둘을 더했다.
+> ⑧ **라우트** — `POST /api/workspaces/{ws}/admin/content-search`(부작용(감사)이 있으니 GET 이 아니다 · `no-store`) · `POST …/content-search/csv`(상한 10,000 ·
+> 넘으면 `x-truncated: 1` · `textTableToCsv` 로 수식 주입을 막는다).
+> ⑨ 화면은 CS-2 · 동작(게시 취소 · 접근 회수 · 휴지통 페이지 즉시 영구 삭제 — `AdminContentGrant` 를 받는 별도 명령 · 새 감사 이벤트)은 CS-3.
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
