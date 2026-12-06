@@ -42,6 +42,35 @@ export function withButtonLabel(props: Readonly<Record<string, unknown>>, label:
   return next
 }
 
+/**
+ * "어디서 왔나" 표시(BB-1 · 정본 [보강 BB-1]) — 편집기가 버튼 블록을 복제 · 붙여넣어 새 id 를 줄 때 **버튼 노드에만** 옛 블록 id 를 남긴다.
+ * 서버가 그 블록의 automation 이 없을 때 이 표시를 보고 옛 블록의 액션을 복사한다(한 번 — `ux_automation_button_block`). 다른 타입의
+ * props 에는 남지 않는다(정화가 지운다).
+ */
+export const COPIED_FROM_KEY = 'copied_from' as const
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** 표시된 옛 블록 id(소문자) — 없거나 모양이 틀리면 null. */
+export function copiedFromOf(props: Readonly<Record<string, unknown>> | null | undefined): string | null {
+  const value = props?.[COPIED_FROM_KEY]
+  return typeof value === 'string' && UUID_SHAPE.test(value) ? value.toLowerCase() : null
+}
+
+/** 표시를 단 새 props — 옛 id 가 uuid 가 아니면 표시 없이 그대로. */
+export function withCopiedFrom(props: Readonly<Record<string, unknown>>, oldBlockId: string): Record<string, unknown> {
+  if (!UUID_SHAPE.test(oldBlockId)) return { ...props }
+  return { ...props, [COPIED_FROM_KEY]: oldBlockId.toLowerCase() }
+}
+
+/** 표시를 뺀 props — 표시가 없으면 같은 객체. */
+export function withoutCopiedFrom<T extends Readonly<Record<string, unknown>>>(props: T): T {
+  if (!Object.hasOwn(props, COPIED_FROM_KEY)) return props
+  const next: Record<string, unknown> = { ...props }
+  delete next[COPIED_FROM_KEY]
+  return next as T
+}
+
 /** 평문으로 — 내보내기 · 복사(정본 ⑰ — `[버튼: ‹라벨›]`). */
 export function buttonPlainText(props: Readonly<Record<string, unknown>>): string {
   return `[버튼: ${buttonDisplayLabel(props)}]`
