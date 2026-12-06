@@ -440,6 +440,14 @@ function connect(url) {
         })`,
         awaitPromise: true,
       }).catch(() => undefined)
+      // 살아 있는 표 화면(`data-sync-full` — 표 · 보드 · 갤러리)인데 구독이 아직 안 열렸으면 열리기를 먼저(상한 4초) — 아래의 "조용함" 은
+      // 열린 구독이 있을 때만 기다린다. 부하에서 하이드레이션이 길면 구독은 유휴 뒤에 열려 렌더 뒤의 변경을 그때 받고 다시 읽기를 시작한다 —
+      // 구독이 없다고 기다림을 건너뛰면 그 다시 읽기를 떠나며 만난다(FL-2 · 떠나기 전 대기 절의 전체 판 `whileLeaving` +1)
+      if (eventStreams.size === 0) {
+        const live = await rawSend('Runtime.evaluate', { expression: `!!document.querySelector('[data-sync-full]')`, returnByValue: true })
+          .then((r) => r?.result?.value === true).catch(() => false)
+        if (live) for (let waited = 0; eventStreams.size === 0 && waited < 4000; waited += 50) await sleep(50)
+      }
       // 표 변경 알림이 열려 있으면 — 방금의 쓰기가 일으킬 다시 읽기가 시작될 틈(서버가 250ms 모은다)까지 조용하기를 기다린다. 그 사이에
       // 온 신호도 본다(조용함을 기다리는 도중에 온 "바뀌었다"의 다시 읽기는 그 뒤에 시작된다)
       if (eventStreams.size > 0) {
@@ -18459,13 +18467,19 @@ async function main() {
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
       await waitFor(`${titlesJs} === '가,나'`, 15000)
-      await sleep(800) // 구독이 붙을 때까지
+      await evaluate(SYNC_TRACE_JS) // 진단(FL-2) — `data-sync` 가 바뀐 때를 쌓는다
+      // 구독(SSE)이 실제로 열린 것을 본다 — 시간만 기다리면 부하에서 구독이 열리기 전에 쓰고, 그 신호는 아무도 받지 않는다(FL-2)
+      for (let i = 0; i < 100 && !(cdp.openStreams() > 0); i++) await sleep(100)
+      await sleep(800) // 구독이 붙은 뒤 서버의 구독 등록이 끝날 때까지
 
       // ── 새 행 · 제목 · 집계 ──
+      const addWrites = []
+      const addAt = Date.now()
       const da = await rowOf('다', 12)
+      addWrites.push({ what: '행 다 추가', at: Date.now(), status: 201, ms: Date.now() - addAt })
       check('★ 다른 곳에서 행을 더하면 새로고침 없이 선다 · 열 집계도(3)',
         await waitFor(`${titlesJs} === '가,나,다' && (${footerJs}).includes('3')`, 8000),
-        JSON.stringify({ titles: await titles(), footer: await evaluate(footerJs) }))
+        JSON.stringify({ titles: await titles(), footer: await evaluate(footerJs), diag: JSON.parse(await syncDiag(mainView, addAt, addWrites)) }))
       // 진단(실패 때만 — §7 "표 변경 알림 2k-2") — 전체 판의 부하에서 표가 한동안 변경을 따라오지 않는다. 그 구간에 이 탭이 받은 신호 ·
       // 시작한 다시 읽기 · 표의 맞추기 수(`data-sync*`)를 싣는다
       const syncStateJs = `(() => { const t = document.querySelector('[data-testid="db-table"]'); return t ? { last: t.dataset.sync ?? null, delta: t.dataset.syncDelta ?? null, full: t.dataset.syncFull ?? null } : null })()`
@@ -18628,6 +18642,7 @@ async function main() {
         for (let i = 0; i < 600 && pausedCount() === 0; i += 1) await sleep(50)
         const held = pausedCount() > 0
         const atLeave = rscCount()
+        const streamsAtLeave = cdp.openStreams()
         // 옛 화면은 아직 살아 있다 — 붙잡은 채 3초 지켜본다(살아나는 중이었다면 그 사이 구독을 열고 그 신호에 다시 읽기를 시작한다 —
         // 기다리지 않는 반사실에서 0.5초 안에 시작했다). 그동안은 `evaluate` 로 옛 화면에 묻지 못한다 — `Page.navigate` 가 걸려 있는 동안
         // `Runtime.evaluate` 는 돌아오지 않았다(옛 화면의 JS 는 돈다 — 구독 · 다시 읽기가 나갔다). 그래서 네트워크 사건으로만 센다.
@@ -18640,7 +18655,8 @@ async function main() {
         // 끊긴 다시 읽기의 수는 보지 않는다 — 이 장면(CPU 10배)에서는 떠나기 전의 다시 읽기도 데이터를 다 받은 직후 브라우저가
         // `net::ERR_ABORTED` 로 닫는 일이 잦았다(화면의 JS 는 abort · cancel 을 부르지 않았다 · 서버 오류는 없었다 — HANDOFF §7). 떠나는 이동과
         // 무관한 현상이라 이 절의 주장이 아니다.
-        const seen = JSON.stringify({ before, atLeave, whileLeaving })
+        // 상세(FL-2) — 각 셈이 오른 시각과 그때 도우미가 본 것(열린 구독 수 · 받은 신호 · 시작한 다시 읽기) — 도우미가 "조용함" 을 일찍 판정했는가
+        const seen = JSON.stringify({ before, atLeave, whileLeaving, streamsAtLeave, events: cdp.recentEvents(stamp), requests: cdp.recentRequests(stamp), sinceMs: Date.now() - stamp })
         check('전제 — 떠날 때 다음 문서를 붙잡았다', held)
         check('전제 — 렌더 뒤의 변경이 다시 읽기를 불렀다(떠나기 전이든 떠나는 동안이든)', whileLeaving > before, seen)
         check('★ 떠나는 동안 옛 화면이 다시 읽기를 시작하지 않았다 — 판 도구가 화면이 살아나 신호의 다시 읽기를 끝낼 때까지 기다렸다',
@@ -45685,18 +45701,34 @@ async function main() {
         await clickSelector('[data-testid="ai-chat-send"]')
       }
       // 단계 줄은 답 글이 오면 접힌다 — 그 사이를 관찰자가 기록한다(켜 둔 뒤 보내기 전에 건다)
+      // 기록은 **변경 기록(MutationRecord)마다** 한다(FL-2) — 콜백이 도는 때의 DOM 만 읽으면, React 가 한 작업 안에서 "찾는 중" → 다음 단계로 잇달아
+      // 그릴 때(부하에서 스트림 조각이 한 번에 온다) 사라진 가운데 단계를 못 본다. 지운 노드는 글이 그대로 남아 있고 · 글자 바뀜은 옛 값(oldValue)이 남는다.
+      // `log` 는 실패 상세용 — 단계 · 질의가 기록된 시각(보내기 뒤 ms)
       const watchSteps = () => evaluate(`(() => {
-        window.__rs = { steps: [], queries: [] }
-        const seen = () => {
-          for (const s of document.querySelectorAll('[data-testid="ai-research-step"]')) {
-            const t = s.querySelector('span')?.textContent ?? ''
-            if (!window.__rs.steps.includes(t)) window.__rs.steps.push(t)
+        const rs = (window.__rs = { steps: [], queries: [], log: [], t0: Date.now() })
+        const addStep = (t) => { if (t !== '' && !rs.steps.includes(t)) { rs.steps.push(t); rs.log.push(Date.now() - rs.t0 + 'ms ' + t) } }
+        const addQuery = (t) => { if (t !== '' && !rs.queries.includes(t)) rs.queries.push(t) }
+        const scan = (root) => {
+          if (root.nodeType !== 1) return
+          const steps = root.matches('[data-testid="ai-research-step"]') ? [root] : []
+          for (const s of root.querySelectorAll('[data-testid="ai-research-step"]')) steps.push(s)
+          for (const s of steps) addStep(s.querySelector('span')?.textContent ?? '')
+          const queries = root.matches('[data-testid="ai-research-query"]') ? [root] : []
+          for (const q of root.querySelectorAll('[data-testid="ai-research-query"]')) queries.push(q)
+          for (const q of queries) addQuery(q.textContent ?? '')
+        }
+        const seen = (records) => {
+          for (const r of records ?? []) {
+            for (const n of r.addedNodes) scan(n)
+            for (const n of r.removedNodes) scan(n)
+            // 제자리에서 글만 바뀐 단계 — 바뀌기 전의 값
+            if (r.type === 'characterData' && r.oldValue && r.target.parentElement?.closest('[data-testid="ai-research-step"]')) addStep(r.oldValue)
           }
-          for (const q of document.querySelectorAll('[data-testid="ai-research-query"]')) if (!window.__rs.queries.includes(q.textContent)) window.__rs.queries.push(q.textContent)
+          scan(document.body)
         }
         window.__rsObs?.disconnect()
         window.__rsObs = new MutationObserver(seen)
-        window.__rsObs.observe(document.body, { subtree: true, childList: true, characterData: true })
+        window.__rsObs.observe(document.body, { subtree: true, childList: true, characterData: true, characterDataOldValue: true })
       })()`)
       const seenSteps = () => evaluate(`window.__rs ?? { steps: [], queries: [] }`)
       const ledger = () => dbQuery(`SELECT feature, status FROM ai_usage WHERE workspace_id = $1 AND user_id = $2 ORDER BY created_at`, [ws, mate.userId])
