@@ -57,6 +57,9 @@ const SECURITY_CHANGE: Readonly<Record<string, string>> = {
   api_webhook_created: 'API 웹훅을 만들었다',
   api_webhook_verified: 'API 웹훅을 확인했다',
   api_webhook_deleted: 'API 웹훅을 지웠다',
+  // 페이지 웹훅 · 자동화 웹훅의 서명 키(WH-1) — 이름 자리에 받는 주소의 힌트(키 값은 싣지 않는다)
+  webhook_signing_key_created: '웹훅 서명 키를 만들었다',
+  webhook_signing_key_rotated: '웹훅 서명 키를 다시 만들었다',
 }
 
 const PRINCIPAL: Readonly<Record<string, string>> = {

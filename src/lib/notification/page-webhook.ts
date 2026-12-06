@@ -19,7 +19,9 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { withReadTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
 import { checkOutboundUrl, type OutboundUrlProblem } from '../net/outbound.ts'
-import { sealWebhookUrl, webhookUrlHint } from '../net/url-seal.ts'
+import { sealWebhookSecret, sealWebhookUrl, webhookUrlHint } from '../net/url-seal.ts'
+import { recordForContextIn } from '../audit/audit.ts'
+import { newSigningKey } from './webhook-signing.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { webhooksAllowedIn } from './webhook-switch.ts'
@@ -34,6 +36,8 @@ export type PageWebhook = {
   /** 호스트와 끝 4자 — 원문은 주지 않는다. */
   readonly urlHint: string
   readonly createdAt: Date
+  /** 서명 키를 만든 날(WH-1) — 키 자체는 만든 그 순간 한 번만 준다. 없으면 null(서명 없이 보낸다). */
+  readonly signedAt: Date | null
   /** 건 사람의 지금 이름. 탈퇴했으면 빈 글이다. */
   readonly createdBy: { readonly id: string; readonly name: string }
   readonly paused: { readonly at: Date; readonly reason: WebhookPauseReason } | null
@@ -74,6 +78,7 @@ type Row = {
   url_hint: string
   created_at: Date
   created_by: string
+  sign_created_at: Date | null
   creator_name: string | null
   creator_deleted: boolean | null
   paused_at: Date | null
@@ -83,7 +88,7 @@ type Row = {
   last_http: number | null
 }
 
-const SELECT = `SELECT w.id, w.url_hint, w.created_at, w.created_by, w.paused_at, w.pause_reason,
+const SELECT = `SELECT w.id, w.url_hint, w.created_at, w.created_by, w.paused_at, w.pause_reason, w.sign_created_at,
                        u.name AS creator_name, u.deleted_at IS NOT NULL AS creator_deleted,
                        ld.status AS last_end, ld.finished_at AS last_at, ld.last_status AS last_http
                   FROM page_webhook w
@@ -99,6 +104,7 @@ const toWebhook = (r: Row): PageWebhook => ({
   id: r.id,
   urlHint: r.url_hint,
   createdAt: r.created_at,
+  signedAt: r.sign_created_at,
   createdBy: { id: r.created_by, name: r.creator_deleted ? '' : (r.creator_name ?? '') },
   paused: r.paused_at === null || r.pause_reason === null ? null : { at: r.paused_at, reason: r.pause_reason },
   lastDelivery: r.last_end === null || r.last_at === null ? null : { status: r.last_end, at: r.last_at, httpStatus: r.last_http },
@@ -160,6 +166,40 @@ export async function setPageWebhookPaused(
     )
     if (updated.length === 0) return fail('not_found')
     return { ok: true, value: toWebhook(await tx.queryOne<Row>(`${SELECT} WHERE w.id = $1`, [webhookId])) } as const
+  })
+}
+
+/**
+ * 서명 키를 만든다 — 이미 있으면 새로 만들어 **바로 바꾼다**(겹치는 기간 없음 · 정본 [보강 WH-1]). 키는 이 반환에서 **한 번만** 준다 —
+ * 목록 · 읽기는 만든 날만 돌려준다. 같은 권한(전체 권한)만. 감사에는 키 값을 싣지 않는다.
+ */
+export async function createPageWebhookSigningKey(
+  ctx: SessionContext,
+  pageId: string,
+  webhookId: string,
+): Promise<WebhookResult<{ readonly webhook: PageWebhook; readonly key: string }>> {
+  return withTransaction(async (tx) => {
+    const denied = await gate(tx, ctx, pageId, true)
+    if (denied !== null) return fail(denied)
+    if (!isUuid(webhookId)) return fail('not_found')
+    const before = await tx.queryMaybe<{ url_hint: string; signed: boolean }>(
+      `SELECT url_hint, sign_sealed IS NOT NULL AS signed FROM page_webhook WHERE id = $1 AND page_id = $2 FOR UPDATE`,
+      [webhookId, pageId],
+    )
+    if (before === null) return fail('not_found')
+    const key = newSigningKey()
+    await tx.query(`UPDATE page_webhook SET sign_sealed = $2, sign_created_at = now() WHERE id = $1`, [webhookId, sealWebhookSecret(key)])
+    await recordForContextIn(tx, ctx, 'account.security_changed', {
+      metadata: {
+        change: before.signed ? 'webhook_signing_key_rotated' : 'webhook_signing_key_created',
+        webhook: 'page',
+        webhookId,
+        pageId,
+        name: before.url_hint,
+      },
+    })
+    const row = await tx.queryOne<Row>(`${SELECT} WHERE w.id = $1`, [webhookId])
+    return { ok: true, value: { webhook: toWebhook(row), key } } as const
   })
 }
 

@@ -102,7 +102,7 @@ describe('① 봉인', () => {
     assert.equal(unseal((row.config.headers as { valueSealed: string }[])[0].valueSealed), 'tok-123')
     for (const actions of [saved.actions, unwrap(await readButtonActions(fx.owner.ctx, tb.ds, tb.button)).actions]) {
       assert.deepEqual(actions, [
-        { type: 'send_webhook', config: { v: 1, ref: row.id, urlHint: 'hooks.example.com/…et-a', headers: [{ name: 'x-token' }], properties: [tb.qty] } },
+        { type: 'send_webhook', config: { v: 1, ref: row.id, urlHint: 'hooks.example.com/…et-a', headers: [{ name: 'x-token' }], properties: [tb.qty], signedAt: null } },
       ])
     }
   })

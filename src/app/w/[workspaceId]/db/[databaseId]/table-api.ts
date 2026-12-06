@@ -1377,6 +1377,20 @@ export async function saveDbAutomation(
   }
 }
 
+/** 웹훅 액션의 서명 키를 만든다(WH-1) — 있으면 다시 만든다. 키는 이 응답에서 한 번만 온다. */
+export function createDbAutomationWebhookKey(
+  workspaceId: string,
+  dataSourceId: string,
+  automationId: string,
+  ref: string,
+): Promise<ApiResult<{ readonly key: string; readonly signedAt: string }>> {
+  return call(
+    `${automationsUrl(workspaceId, dataSourceId)}/${automationId}/webhook-key`,
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ ref }) },
+    (body) => ({ key: String(body.key ?? ''), signedAt: String(body.signedAt ?? '') }),
+  )
+}
+
 export function deleteDbAutomation(workspaceId: string, dataSourceId: string, automationId: string): Promise<ApiResult<null>> {
   return call(`${automationsUrl(workspaceId, dataSourceId)}/${automationId}`, { method: 'DELETE' }, () => null)
 }

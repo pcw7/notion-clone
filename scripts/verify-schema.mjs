@@ -8251,6 +8251,37 @@ try {
     ok('일의 종류 notification_email_send 가 통과한다(0182)')
   }
 
+  console.log('\n[WH-1] 웹훅 서명 키 (0188 / §3.10 [보강 WH-1])')
+  {
+    const hookPage = randomUUID()
+    await client.query(
+      `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, order_key, ancestor_path, perm_scope_id, properties, format,
+                          created_at, last_edited_at)
+       VALUES ($1, $2, 'page', 'block', $3, 'a0', '{}', $1, '{}'::jsonb, '{}'::jsonb, now(), now())`,
+      [hookPage, wsId, randomUUID()],
+    )
+    const put = `INSERT INTO page_webhook (id, workspace_id, page_id, url_sealed, url_hint, created_by, sign_sealed, sign_created_at)
+                 VALUES ($1, $2, $3, '\\x01'::bytea, 'h', $4, $5, $6)`
+    await client.query(put, [randomUUID(), wsId, hookPage, userId, null, null])
+    await client.query(put, [randomUUID(), wsId, hookPage, userId, Buffer.from([1, 2, 3]), new Date()])
+    ok('웹훅 둘(서명 없음 · 서명 키 있음) — 정상 경로가 통과한다')
+    for (const [label, params] of [
+      ['★ 서명 키만 있고 만든 날이 없다', [randomUUID(), wsId, hookPage, userId, Buffer.from([1]), null]],
+      ['★ 만든 날만 있고 서명 키가 없다', [randomUUID(), wsId, hookPage, userId, null, new Date()]],
+    ]) {
+      await client.query('SAVEPOINT probe')
+      try {
+        await client.query(put, params)
+        await client.query('ROLLBACK TO SAVEPOINT probe')
+        fail(`${label} — 거부되어야 하는데 통과했다`)
+      } catch (e) {
+        await client.query('ROLLBACK TO SAVEPOINT probe')
+        if (e.constraint === 'ck_page_webhook_sign_pair') ok(`${label} — ck_page_webhook_sign_pair 가 거부함 (${e.code})`)
+        else fail(`${label} — ck_page_webhook_sign_pair 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
+      }
+    }
+  }
+
   await client.query('ROLLBACK')
   console.log('\n  · 검증 데이터는 롤백됨 (DB 는 깨끗한 상태)')
 } catch (e) {

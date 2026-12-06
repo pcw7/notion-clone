@@ -55,6 +55,8 @@ export type ActionDraft =
       readonly kind: 'webhook'
       readonly ref: string | null
       readonly urlHint: string | null
+      /** 서명 키를 만든 날(WH-1) — 키는 서버가 다시 주지 않는다. 보낼 때는 쓰지 않는다(서버가 `keep` 으로 옮긴다). */
+      readonly signedAt: string | null
       readonly url: string
       readonly headers: readonly HeaderDraft[]
       readonly properties: readonly string[]
@@ -139,6 +141,7 @@ export const toDraft = (action: api.ButtonActionJson): ActionDraft => {
       kind: 'webhook',
       ref: c.ref,
       urlHint: typeof c.urlHint === 'string' ? c.urlHint : null,
+      signedAt: typeof c.signedAt === 'string' ? c.signedAt : null,
       url: '',
       headers,
       properties: Array.isArray(c.properties) ? c.properties.filter((p): p is string => typeof p === 'string') : [],
@@ -201,6 +204,7 @@ export function ActionListEditor({
   rowLabel,
   testIdPrefix,
   allowInsertBlocks = false,
+  makeWebhookKey,
 }: {
   workspaceId: string
   dataSourceId: string
@@ -210,6 +214,8 @@ export function ActionListEditor({
   rowLabel: string
   testIdPrefix: string
   allowInsertBlocks?: boolean
+  /** 웹훅 서명 키 만들기(WH-1) — 저장된 웹훅(`ref` 가 있다)에서만 서는 칸. 주지 않으면 칸이 서지 않는다(DB automation 만 준다). */
+  makeWebhookKey?: (ref: string) => Promise<api.ApiResult<{ readonly key: string; readonly signedAt: string }>>
 }) {
   const p = testIdPrefix
   /**
@@ -300,7 +306,7 @@ export function ActionListEditor({
             {draft.kind === 'edit' && (
               <Cells p={p} fields={own} sources={own} rowLabel={rowLabel} cells={draft.cells} require onChange={(cells) => update(index, { ...draft, cells })} />
             )}
-            {draft.kind === 'webhook' && <Webhook p={p} fields={own} draft={draft} onChange={(next) => update(index, next)} />}
+            {draft.kind === 'webhook' && <Webhook p={p} fields={own} draft={draft} onChange={(next) => update(index, next)} makeKey={makeWebhookKey} />}
             {draft.kind === 'insert' && <InsertRows p={p} draft={draft} onChange={(next) => update(index, next)} />}
             {draft.kind === 'add' && (
               <div className="flex flex-col gap-1">
@@ -397,7 +403,7 @@ export function ActionListEditor({
         <button
           type="button"
           data-testid={`${p}-add-webhook-action`}
-          onClick={() => onChange([...drafts, { kind: 'webhook', ref: null, urlHint: null, url: '', headers: [], properties: [] }])}
+          onClick={() => onChange([...drafts, { kind: 'webhook', ref: null, urlHint: null, signedAt: null, url: '', headers: [], properties: [] }])}
           className="rounded border border-neutral-300 px-2 py-0.5 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
         >
           + 웹훅 보내기

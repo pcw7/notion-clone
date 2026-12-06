@@ -186,6 +186,15 @@ export function AutomationPanel(props: {
                 )
                 setEditing(null)
               }}
+              onKeyMade={(automationId, ref, signedAt) =>
+                setAutomations((current) =>
+                  (current ?? []).map((a) =>
+                    a.id === automationId
+                      ? { ...a, actions: a.actions.map((x) => (x.config.ref === ref ? { ...x, config: { ...x.config, signedAt } } : x)) }
+                      : a,
+                  ),
+                )
+              }
               onCancel={() => setEditing(null)}
             />
           )}

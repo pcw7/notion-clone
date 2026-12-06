@@ -33,6 +33,8 @@ test('세부 한 줄 — 종류마다', () => {
   assert.equal(auditDetail(row('account.security_changed', { change: 'api_webhook_created', name: 'hooks.example.com/…/abc' })), 'API 웹훅을 만들었다 · hooks.example.com/…/abc', 'API-8')
   assert.equal(auditDetail(row('account.security_changed', { change: 'api_webhook_verified', name: 'h.example.com' })), 'API 웹훅을 확인했다 · h.example.com')
   assert.equal(auditDetail(row('account.security_changed', { change: 'api_webhook_deleted', name: 'h.example.com' })), 'API 웹훅을 지웠다 · h.example.com')
+  assert.equal(auditDetail(row('account.security_changed', { change: 'webhook_signing_key_created', name: 'h.example.com' })), '웹훅 서명 키를 만들었다 · h.example.com', 'WH-1')
+  assert.equal(auditDetail(row('account.security_changed', { change: 'webhook_signing_key_rotated', name: 'h.example.com' })), '웹훅 서명 키를 다시 만들었다 · h.example.com')
   assert.equal(auditDetail(row('workspace.member_invited', { email: 'a@b.c', role: 'member', renewed: true })), 'a@b.c · 멤버 · 다시 보냄')
   assert.equal(auditDetail(row('workspace.member_joined', { role: 'guest', via: 'access_request' })), '게스트 · 접근 요청 허락')
   assert.equal(auditDetail(row('workspace.member_role_changed', { from: 'guest', to: 'member' })), '게스트 → 멤버')

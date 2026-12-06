@@ -19,10 +19,11 @@
 import { query } from '../db/pool.ts'
 import { withTransaction } from '../db/tx.ts'
 import { plainTitleOf } from '../block/page.ts'
-import { postJson, type OutboundResult } from '../net/outbound.ts'
+import { postJsonText, type OutboundResult } from '../net/outbound.ts'
 import { unsealWebhookUrl } from '../net/url-seal.ts'
 import { isPageActivityType } from './page-activity-types.ts'
 import { buildWebhookPayload, type PayloadEvent, type WebhookPayload } from './webhook-payload.ts'
+import { signatureHeaders } from './webhook-signing.ts'
 import { webhooksAllowedIn } from './webhook-switch.ts'
 
 /** 한 판에 잡는 묶음의 수. */
@@ -37,7 +38,10 @@ export const retryDelayMs = (attempts: number) => 60_000 * 2 ** Math.max(0, atte
 export type DeliveryOutcome = { readonly sent: number; readonly retried: number; readonly failed: number; readonly dropped: number; readonly more: boolean }
 
 /** 보내기를 바꿔 끼운다 — 검사가 받는 쪽을 흉내 낸다(워커는 주지 않는다). */
-export type Sender = (url: string, payload: WebhookPayload) => Promise<OutboundResult>
+export type Sender = (url: string, payload: WebhookPayload, wire: WireBody) => Promise<OutboundResult>
+
+/** 실제로 나가는 것(WH-1) — `body` 는 보내는 바이트 그대로의 글(서명한 그 글) · `headers` 는 서명 머리글(키가 없으면 비었다). */
+export type WireBody = { readonly body: string; readonly headers: Readonly<Record<string, string>> }
 
 type Claimed = { id: string; webhook_id: string; event_ids: string[]; attempts: number }
 
@@ -51,7 +55,7 @@ export async function runWebhookDelivery(
 ): Promise<DeliveryOutcome> {
   const batch = options.batch ?? DELIVERY_BATCH
   const lease = new Date(now.getTime() + LEASE_MS)
-  const send: Sender = options.send ?? ((url, payload) => postJson(url, payload))
+  const send: Sender = options.send ?? ((url, _payload, wire) => postJsonText(url, wire.body, { headers: wire.headers }))
 
   // ① 잡기
   const claimed = await withTransaction(async (tx) => {
@@ -90,7 +94,8 @@ export async function runWebhookDelivery(
       continue
     }
     // ③ 보내기 — 트랜잭션 밖에서
-    const result = await send(prepared.url, prepared.payload)
+    // 몸의 글은 한 번만 만든다 — 그 글로 서명하고 그 글을 그대로 보낸다(WH-1)
+    const result = await send(prepared.url, prepared.payload, { body: prepared.body, headers: prepared.headers })
     const attempts = delivery.attempts + 1
     if (result.ok) {
       await finish(delivery.id, lease, { status: 'sent', now, attempts, httpStatus: result.status })
@@ -116,9 +121,12 @@ export async function runWebhookDelivery(
 /** ② 다시 보기 · 본문 만들기 — 보내지 않을 까닭이 있으면 `drop`. */
 async function prepare(
   delivery: Claimed,
-): Promise<{ readonly drop: string } | { readonly drop: null; readonly url: string; readonly payload: WebhookPayload }> {
-  const [hook] = await query<{ url_sealed: Buffer; paused_at: Date | null; page_id: string; workspace_id: string; lifecycle: string | null; properties: { title?: unknown } | null }>(
-    `SELECT w.url_sealed, w.paused_at, w.page_id, w.workspace_id, b.lifecycle, b.properties
+): Promise<
+  | { readonly drop: string }
+  | { readonly drop: null; readonly url: string; readonly payload: WebhookPayload; readonly body: string; readonly headers: Readonly<Record<string, string>> }
+> {
+  const [hook] = await query<{ url_sealed: Buffer; sign_sealed: Buffer | null; paused_at: Date | null; page_id: string; workspace_id: string; lifecycle: string | null; properties: { title?: unknown } | null }>(
+    `SELECT w.url_sealed, w.sign_sealed, w.paused_at, w.page_id, w.workspace_id, b.lifecycle, b.properties
        FROM page_webhook w
        LEFT JOIN block b ON b.id = w.page_id
       WHERE w.id = $1`,
@@ -152,17 +160,18 @@ async function prepare(
       : [],
   )
   if (events.length === 0) return { drop: 'no_events' }
-  return {
-    drop: null,
-    url,
-    payload: buildWebhookPayload({
-      deliveryId: delivery.id,
-      workspaceId: hook.workspace_id,
-      page: { id: hook.page_id, title: plainTitleOf(hook.properties) },
-      events,
-      appUrl: process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
-    }),
-  }
+  const payload = buildWebhookPayload({
+    deliveryId: delivery.id,
+    workspaceId: hook.workspace_id,
+    page: { id: hook.page_id, title: plainTitleOf(hook.properties) },
+    events,
+    appUrl: process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
+  })
+  const body = JSON.stringify(payload)
+  // 서명 키가 있으면 서명한다 — 봉인을 풀지 못하면 보내지 않는다(WH-1)
+  const headers = signatureHeaders(body, hook.sign_sealed)
+  if (headers === null) return { drop: 'unseal_failed' }
+  return { drop: null, url, payload, body, headers }
 }
 
 /** ④ 적기 — 내 임대일 때만(임대가 지나 다른 워커가 가져갔으면 그쪽이 적는다). 실패로 끝나면 웹훅을 멈춘다. */

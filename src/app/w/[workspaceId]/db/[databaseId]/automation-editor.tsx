@@ -47,6 +47,7 @@ export function AutomationEditor({
   catalog,
   initial,
   onSaved,
+  onKeyMade,
   onCancel,
 }: {
   workspaceId: string
@@ -57,6 +58,8 @@ export function AutomationEditor({
   /** 고칠 것 — null 이면 새로 만든다. */
   initial: api.DbAutomationJson | null
   onSaved: (automation: api.DbAutomationJson) => void
+  /** 웹훅 서명 키를 만들었다(WH-1) — 목록이 그 액션의 만든 날을 고친다. */
+  onKeyMade?: (automationId: string, ref: string, signedAt: string) => void
   onCancel: () => void
 }) {
   const fields = columns.filter((c) => isAutomationCellType(c.type))
@@ -251,6 +254,15 @@ export function AutomationEditor({
         editLabel="트리거된 행의 값 바꾸기"
         rowLabel="트리거된 행"
         testIdPrefix="db-automation"
+        makeWebhookKey={
+          initial === null
+            ? undefined
+            : async (ref) => {
+                const made = await api.createDbAutomationWebhookKey(workspaceId, dataSourceId, initial.id, ref)
+                if (made.ok) onKeyMade?.(initial.id, ref, made.value.signedAt) // 저장하지 않고 닫아도 목록이 만든 날을 안다
+                return made
+              }
+        }
       />
 
       {error !== null && (
