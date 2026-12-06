@@ -88,6 +88,35 @@ test('★ 조사의 단계 사건(RS-1 · event: stage)은 지금 대화 화면�
   assert.equal(outcome.kind, 'done')
 })
 
+test('★ 조사(RS-2) — 요청에 mode 를 싣고 stage 사건을 onStage 로 넘긴다 · 모양이 틀린 단계는 무시', async () => {
+  const stages: unknown[] = []
+  let sent: unknown = null
+  const outcome = await streamChat(
+    'ws',
+    { sessionId: null, message: '알파?', scope: { kind: 'workspace' }, mode: 'research' },
+    new AbortController().signal,
+    { onOpened: () => undefined, onDelta: () => undefined, onStage: (s) => stages.push(s) },
+    async (_url, init) => {
+      sent = JSON.parse(String(init.body))
+      return new Response(
+        streamOf(
+          sse(
+            ['stage', { stage: 'expand' }],
+            ['stage', { stage: 'search', queries: ['알파', '마감'] }],
+            ['stage', { stage: 'nope' }],
+            ['stage', { stage: 'write', pages: 2 }],
+            ['done', { status: 'completed', truncated: false, quota: null, sources: [], messageId: 'm2', model: null }],
+          ),
+        ),
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    },
+  )
+  assert.deepEqual(sent, { sessionId: null, message: '알파?', scope: { kind: 'workspace' }, mode: 'research' })
+  assert.deepEqual(stages, [{ stage: 'expand' }, { stage: 'search', queries: ['알파', '마감'] }, { stage: 'write', pages: 2 }])
+  assert.equal(outcome.kind, 'done')
+})
+
 test('★ 빈 결과(QA-2) — done 의 status no_sources · 알림 글은 delta 로 · 출처의 블록을 읽는다 · 검색에서 물었으면 fromSearch 를 싣는다', async () => {
   const pieces: string[] = []
   const block = '66666666-7777-4888-8999-aaaaaaaaaaaa'

@@ -87,6 +87,7 @@ import {
   citationParts,
   highlightParts,
   isFileSource,
+  isChatImageFormat,
   isGrounded,
   normalizeChatSearch,
   splitPinned,
@@ -100,7 +101,19 @@ import {
   type ChatSessionSummary,
   type ChatSessionView,
   type ChatSourceView,
+  type ResearchProgress,
 } from '@/lib/ai/chat-shared'
+import {
+  researchAdvance,
+  researchQueryChips,
+  researchStart,
+  researchSteps,
+  researchSummary,
+  RESEARCH_COST_NOTE,
+  RESEARCH_LOCKED_NOTE,
+  RESEARCH_PLACEHOLDER,
+  RESEARCH_TOGGLE_LABEL,
+} from '@/lib/ai/research-messages'
 import { DraftFileChips, FilePassage, MessageFileChips, type DraftFile, type FilePassageView } from './file-chips'
 import { PageFilePicker, type PickedPageFile } from './page-file-picker'
 import { PagePicker, type PickedPage } from './page-picker'
@@ -119,6 +132,26 @@ const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode =
 const pending = (id: string) => id.startsWith('pending-')
 const CHIP = 'max-w-[16rem] truncate rounded border px-1.5 py-0.5 text-xs'
 const SAVE_PRIMARY = 'rounded bg-blue-600 px-2 py-0.5 text-xs text-white hover:bg-blue-700 disabled:opacity-40'
+
+/** 조사의 진행 줄들(RS-2) — 답 글이 오기 전. 질의는 작은 칩(원래 질문은 뺀다). */
+function ResearchSteps({ progress }: { progress: ResearchProgress }) {
+  const chips = researchQueryChips(progress)
+  return (
+    <ol data-testid="ai-research-steps" className="flex flex-col gap-1 text-neutral-500">
+      {researchSteps(progress).map((s) => (
+        <li key={s.key} data-testid="ai-research-step" data-stage={s.key} data-active={s.active ? 'true' : 'false'} className="flex flex-wrap items-center gap-1">
+          <span>{s.text}</span>
+          {s.key === 'search' &&
+            chips.map((q) => (
+              <span key={q} data-testid="ai-research-query" className="max-w-[12rem] truncate rounded bg-neutral-100 px-1.5 py-0.5 text-xs dark:bg-neutral-800">
+                {q}
+              </span>
+            ))}
+        </li>
+      ))}
+    </ol>
+  )
+}
 
 /** 행의 범위 표지(QA-4) — 고른 출처의 수만. 워크스페이스 전체는 없다. */
 function ScopeBadge({ scope }: { scope: ChatScope }) {
@@ -232,6 +265,9 @@ export function ChatView({
   const [pageFilePicking, setPageFilePicking] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const uploading = drafts.some((d) => d.state === 'uploading')
+  // 조사(RS-2) — 한 번 쓰는 모드(보내면 꺼진다 · 저장하지 않는다) · 그림이 붙어 있으면 켤 수 없다(서버가 400 으로 거부한다)
+  const [research, setResearch] = useState(false)
+  const hasImage = drafts.some((d) => d.state === 'ready' && isChatImageFormat(d.attachment.format))
   const router = useRouter()
   const stopRef = useRef<AbortController | null>(null)
   const rootRef = useRef<HTMLElement>(null)
@@ -321,6 +357,9 @@ export function ChatView({
     // 붙인 파일(FI-1) — 붙은 것만 보낸다(읽지 못한 칩은 보내지 않는다 · 보내면 칩을 비운다)
     const turnDrafts = drafts
     const turnFiles = drafts.flatMap((d) => (d.state === 'ready' ? [d.attachment] : []))
+    // 조사(RS-2) — 검색 창에서 온 질문은 보통 대화 · 그림이 붙었으면 켜져 있어도 보통 대화
+    const turnResearch = research && !fromSearch && !hasImage
+    setResearch(false)
     setMessages((m) => [
       ...m,
       {
@@ -333,7 +372,7 @@ export function ChatView({
         ...(turnSkill === null ? {} : { skill: { pageId: turnSkill.id, title: turnSkill.title, viewable: true } }),
         attachments: turnFiles,
       },
-      { id: answerId, role: 'assistant', content: '', status: null, sources: [], feedback: null },
+      { id: answerId, role: 'assistant', content: '', status: null, sources: [], feedback: null, ...(turnResearch ? { research: researchStart() } : {}) },
     ])
     setInput('')
     setMentions([])
@@ -353,6 +392,7 @@ export function ChatView({
       ...(turnSkill === null ? {} : { skill: turnSkill.id }),
       ...(fromSearch ? { fromSearch: true } : {}),
       ...(turnFiles.length === 0 ? {} : { attachments: turnFiles.map((f) => f.id) }),
+      ...(turnResearch ? { mode: 'research' as const } : {}),
     }
     const outcome = await streamChat(
       workspaceId,
@@ -398,6 +438,7 @@ export function ChatView({
           syncUrl(o.sessionId)
         },
         onDelta: (t) => setMessages((m) => m.map((x) => (x.id === answerId ? { ...x, content: x.content + t } : x))),
+        onStage: (s) => setMessages((m) => m.map((x) => (x.id === answerId && x.research !== undefined ? { ...x, research: researchAdvance(x.research, s) } : x))),
       },
     )
     stopRef.current = null
@@ -418,6 +459,7 @@ export function ChatView({
       setMentions(turnMentions)
       setSkill(turnSkill)
       setDrafts(turnDrafts)
+      setResearch(turnResearch)
       if (outcome.kind === 'failed') setFailure(outcome.failure)
       return
     }
@@ -948,6 +990,12 @@ export function ChatView({
               const grounded = isGrounded(m.sources)
               return (
                 <li key={m.id} data-testid="ai-chat-message" data-role="assistant" data-status={m.status ?? 'streaming'} data-grounded={settledAnswer ? String(grounded) : undefined} className="flex flex-col gap-1.5">
+                  {m.research !== undefined && !(m.content === '' && m.status === null) && researchSummary(m.research) !== null && (
+                    // 조사가 지나간 길(RS-2) — 접힌 한 줄 · 이 턴이 화면에 있는 동안만(저장하지 않는다)
+                    <p data-testid="ai-research-summary" className={NOTE}>
+                      {researchSummary(m.research)}
+                    </p>
+                  )}
                   <div
                     data-testid="ai-chat-answer"
                     aria-busy={m.status === null}
@@ -959,7 +1007,11 @@ export function ChatView({
                     }
                   >
                     {m.content === '' && m.status === null ? (
-                      <span className="text-neutral-400">AI 가 쓰는 중…</span>
+                      m.research !== undefined ? (
+                        <ResearchSteps progress={m.research} />
+                      ) : (
+                        <span className="text-neutral-400">AI 가 쓰는 중…</span>
+                      )
                     ) : m.status === null || m.sources.length === 0 ? (
                       m.content
                     ) : (
@@ -1302,6 +1354,20 @@ export function ChatView({
                   e.target.value = ''
                 }}
               />
+              {ready && (
+                // 조사(RS-2) — 앞 칸(범위 · @ 페이지 · 스킬 · 파일)의 자리를 밀지 않게 끝에 둔다
+                <button
+                  type="button"
+                  data-testid="ai-chat-research"
+                  aria-pressed={research && !hasImage}
+                  disabled={streaming || hasImage}
+                  title={hasImage ? RESEARCH_LOCKED_NOTE : '켜면 다음 질문을 여러 질의로 나눠 찾아 보고서로 씁니다'}
+                  className={`rounded px-2 py-0.5 disabled:opacity-40 ${research && !hasImage ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-100' : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}
+                  onClick={() => setResearch((r) => !r)}
+                >
+                  {RESEARCH_TOGGLE_LABEL}
+                </button>
+              )}
               {models !== null && (
                 <label className="ml-auto flex min-w-0 items-center gap-1">
                   <span className="shrink-0 text-neutral-500">모델</span>
@@ -1408,6 +1474,11 @@ export function ChatView({
               </div>
             )}
             <DraftFileChips workspaceId={workspaceId} drafts={drafts} disabled={streaming} onRemove={removeDraft} />
+            {ready && (hasImage || research) && (
+              <p data-testid="ai-chat-research-note" data-locked={hasImage ? 'true' : 'false'} className={NOTE}>
+                {hasImage ? RESEARCH_LOCKED_NOTE : RESEARCH_COST_NOTE}
+              </p>
+            )}
             {failure !== null && (
               <p data-testid="ai-chat-error" role="alert" className="text-sm text-red-600 dark:text-red-400">
                 {chatFailureMessage(failure)}
@@ -1423,7 +1494,7 @@ export function ChatView({
                 ref={inputRef}
                 data-testid="ai-chat-input"
                 aria-label="AI 에게 물을 것"
-                placeholder={ready ? 'AI 에게 무엇이든 물어보세요… (@ 페이지 더하기 · Shift+Enter 줄바꿈)' : 'AI 를 쓸 수 없습니다'}
+                placeholder={ready ? (research && !hasImage ? RESEARCH_PLACEHOLDER : 'AI 에게 무엇이든 물어보세요… (@ 페이지 더하기 · Shift+Enter 줄바꿈)') : 'AI 를 쓸 수 없습니다'}
                 rows={2}
                 maxLength={CHAT_QUESTION_MAX}
                 disabled={!ready}

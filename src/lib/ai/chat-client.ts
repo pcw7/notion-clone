@@ -19,6 +19,9 @@ import {
   CHAT_SCOPE_SOURCES_MAX,
   fileSizeText,
   readChatSources,
+  readResearchStage,
+  type ChatMode,
+  type ResearchStage,
   type ChatAttachmentView,
   type ChatPageFileView,
   type ChatFeedback,
@@ -43,6 +46,8 @@ export type ChatTurnRequest = {
   readonly fromSearch?: boolean
   /** 이번 질문에 붙이는 파일(FI-1) — 올려 둔 초안의 id · 넷까지. */
   readonly attachments?: readonly string[]
+  /** 조사로 보낸다(RS-2 · 없으면 보통 대화) — 서버가 `stage` 사건을 먼저 보낸다. */
+  readonly mode?: ChatMode
 }
 
 /**
@@ -466,7 +471,12 @@ export async function streamChat(
   workspaceId: string,
   body: ChatTurnRequest,
   signal: AbortSignal,
-  handlers: { readonly onOpened: (opened: ChatOpened) => void; readonly onDelta: (text: string) => void },
+  handlers: {
+    readonly onOpened: (opened: ChatOpened) => void
+    readonly onDelta: (text: string) => void
+    /** 조사의 진행 단계(RS-2) — 조사 모드에서만 온다 · 모양이 틀린 것은 무시한다. */
+    readonly onStage?: (stage: ResearchStage) => void
+  },
   fetchImpl: FetchLike = fetch,
 ): Promise<ChatOutcome> {
   let res: Response
@@ -502,7 +512,10 @@ export async function streamChat(
           const opened = chatOpenedOf(data)
           if (opened !== null) handlers.onOpened(opened)
         } else if (event.event === 'delta' && typeof data.text === 'string') handlers.onDelta(data.text)
-        else if (event.event === 'done') {
+        else if (event.event === 'stage') {
+          const stage = readResearchStage(data)
+          if (stage !== null) handlers.onStage?.(stage)
+        } else if (event.event === 'done') {
           return {
             kind: 'done',
             status: data.status === 'no_sources' ? 'no_sources' : 'completed',
