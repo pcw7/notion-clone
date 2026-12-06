@@ -134,6 +134,8 @@ export type SaveBodyResult =
    * 모르는 노드는 협업 참여자만 넣으므로 본문 저장에서는 드물다.
    */
   | { readonly ok: false; readonly reason: 'page_ref_unknown' }
+  /** 쓰고 나면 문서가 크기 상한(`limit` 바이트)을 넘는다(DS-1 · `collab/doc-store.ts` `MAX_DOC_BYTES`). */
+  | { readonly ok: false; readonly reason: 'doc_too_large'; readonly limit: number }
 
 // ── 안정 비교 ─────────────────────────────────────────────────────────
 

@@ -69,7 +69,7 @@ import {
 import { excludedAt } from '@/lib/editor/synced-block'
 import { copyKeyHandler, createCopyEditorState, watchSyncedGroup } from '@/lib/editor/synced-copy-binding'
 import { createCollabEditorState } from '@/lib/collab/collab-editor'
-import { memoryPendingEditStore, openCollabConnection, type CollabConnection, type CollabSnapshot, type DiscardedDoc } from '@/lib/collab/collab-connection'
+import { discardedNotice, memoryPendingEditStore, openCollabConnection, type CollabConnection, type CollabSnapshot, type DiscardedDoc } from '@/lib/collab/collab-connection'
 import { decodeBodyState } from '@/lib/collab/collab-protocol'
 import { openPendingEditStore, pendingEditKey } from '@/lib/collab/pending-store'
 import { BODY_FRAGMENT, readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
@@ -2029,7 +2029,7 @@ export function BodyEditor({
           const text = plainTextForBlocks(readBodyYDocWithSuggestions(discarded.doc, pageId).blocks)
           setStatus({
             kind: 'error',
-            message: '서버가 받지 못한 편집이 있어 본문을 다시 불러왔습니다. 아래에서 내용을 확인해 복사해 주세요.',
+            message: discardedNotice(discarded.reason),
             unsaved: text,
           })
         },

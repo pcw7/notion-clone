@@ -39,6 +39,7 @@ import { isLocked } from '../permissions/lock.ts'
 import {
   blockObjectsIn,
   databaseBlockObject,
+  docTooLargeText,
   indexBody,
   locateIn,
   newApiBlockId,
@@ -138,6 +139,7 @@ async function editBody<T>(
       const result = await body.finish({ origin: 'api', missingPageRefs: 'trash' })
       if (!result.ok) {
         if (result.reason === 'page_ref_forbidden') return no(restricted())
+        if (result.reason === 'doc_too_large') return no(invalid(docTooLargeText(result.limit)))
         return no(invalid(`The page content could not be saved (${result.reason}).`))
       }
       // 활동 — 사람이 본문을 고쳤다(정본 ⑤ — 활동의 행위자는 그 사람 · 같은 사람 · 같은 페이지 5분 안이면 접는다)

@@ -299,7 +299,13 @@ export async function writeNewPageBodyIn(tx: Tx, ctx: SessionContext, pageId: st
   })
   const result = await body.finish({ origin: 'api' })
   if (result.ok) return null
+  if (result.reason === 'doc_too_large') return docTooLargeText(result.limit)
   return result.reason === 'page_ref_too_deep' ? 'The page is nested too deeply for these blocks.' : `The page content could not be saved (${result.reason}).`
+}
+
+/** 쌓인 본문이 크기 상한을 넘는 쓰기의 거부 글(DS-1 · 영어 — 공개 API · MCP) — 메시지에 상한을 담는다. */
+export function docTooLargeText(limit: number): string {
+  return `The page is too large to add more (limit ${limit} bytes encoded). Move part of it to a sub-page, or delete content first.`
 }
 
 /** 새 블록 id — 서버가 만든다(노션처럼 받은 id 는 없다). */

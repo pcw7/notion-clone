@@ -137,6 +137,16 @@ export function rejectionAction(reason: string): RejectionAction {
   }
 }
 
+/**
+ * 서버가 받지 못해 버린 편집을 알리는 화면 말(`onDiscarded` 의 이유 → 글). 문서가 크기 상한(`doc_too_large` · DS-1)을 넘어 거부됐으면 그 까닭을
+ * 말한다 — 같은 말로 "다시 불러왔다" 고만 하면 사용자가 왜 안 되는지 모른다. 그 밖의 이유는 지금의 말 그대로다.
+ */
+export function discardedNotice(reason: string): string {
+  return reason === 'doc_too_large'
+    ? '문서가 너무 커서 더 쓸 수 없습니다 — 일부를 하위 페이지로 옮기세요. 방금 쓴 내용은 아래에서 확인해 복사해 주세요.'
+    : '서버가 받지 못한 편집이 있어 본문을 다시 불러왔습니다. 아래에서 내용을 확인해 복사해 주세요.'
+}
+
 export type CollabSnapshot = {
   /** 편집기가 바인딩할 문서. 버리고 다시 열면 바뀐다. */
   readonly doc: Y.Doc
