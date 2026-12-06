@@ -18,8 +18,9 @@
  */
 
 import { withTransaction } from '../db/tx.ts'
-import { postJson, type OutboundResult } from '../net/outbound.ts'
+import { postJsonText, type OutboundResult } from '../net/outbound.ts'
 import { unsealWebhookUrl } from '../net/url-seal.ts'
+import { signatureHeaders, withSignature } from '../notification/webhook-signing.ts'
 import { MAX_DELIVERY_ATTEMPTS, retryDelayMs } from '../notification/webhook-delivery.ts'
 import { webhooksOffSql } from '../notification/webhook-switch.ts'
 
@@ -31,13 +32,21 @@ const LEASE_MS = 2 * 60_000
 export type SendOutcome = { readonly sent: number; readonly retried: number; readonly failed: number; readonly dropped: number; readonly more: boolean }
 
 /** 보내기를 바꿔 끼운다 — 검사가 받는 쪽을 흉내 낸다(워커는 주지 않는다). */
-export type WebhookSender = (url: string, payload: unknown, headers: Readonly<Record<string, string>>) => Promise<OutboundResult>
+export type WebhookSender = (
+  url: string,
+  payload: unknown,
+  headers: Readonly<Record<string, string>>,
+  /** 보내는 바이트 그대로의 몸(WH-1) — 서명한 그 글이다. */
+  body: string,
+) => Promise<OutboundResult>
 
 type Claimed = {
   id: string
   automation_id: string
   attempts: number
   url_sealed: Buffer
+  /** 쌓을 때의 서명 키 봉인(WH-1) — 없으면 서명 없이. */
+  sign_sealed: Buffer | null
   headers: { name: string; valueSealed: string }[]
   payload: Record<string, unknown>
   enabled: boolean
@@ -55,12 +64,12 @@ export async function runAutomationWebhooks(
 ): Promise<SendOutcome> {
   const batch = options.batch ?? SEND_BATCH
   const lease = new Date(now.getTime() + LEASE_MS)
-  const send: WebhookSender = options.send ?? ((url, payload, headers) => postJson(url, payload, { headers }))
+  const send: WebhookSender = options.send ?? ((url, _payload, headers, body) => postJsonText(url, body, { headers }))
 
   // ① 잡기
   const claimed = await withTransaction(async (tx) => {
     const due = await tx.query<Claimed>(
-      `SELECT d.id, d.automation_id, d.attempts, d.url_sealed, d.headers, d.payload, a.enabled, ${webhooksOffSql('d.workspace_id')} AS switched_off
+      `SELECT d.id, d.automation_id, d.attempts, d.url_sealed, d.sign_sealed, d.headers, d.payload, a.enabled, ${webhooksOffSql('d.workspace_id')} AS switched_off
          FROM automation_delivery d
          JOIN automation a ON a.id = d.automation_id
         WHERE d.status = 'pending' AND d.next_attempt_at <= $1
@@ -106,8 +115,16 @@ export async function runAutomationWebhooks(
       dropped += 1
       continue
     }
+    // 서명(WH-1) — 몸의 글은 한 번만 만들고 그 글로 서명해 그대로 보낸다. 사용자 머리글의 같은 이름은 버린다(서명이 이긴다). 봉인을 못 풀면 보내지 않는다
+    const body = JSON.stringify(delivery.payload)
+    const signature = signatureHeaders(body, delivery.sign_sealed)
+    if (signature === null) {
+      await finish(delivery.id, lease, { status: 'dropped', now, error: 'unseal_failed' })
+      dropped += 1
+      continue
+    }
     // ③ 보내기 — 트랜잭션 밖에서
-    const result = await send(url, delivery.payload, headers)
+    const result = await send(url, delivery.payload, withSignature(headers, signature), body)
     const attempts = delivery.attempts + 1
     if (result.ok) {
       await finish(delivery.id, lease, { status: 'sent', now, attempts, httpStatus: result.status })

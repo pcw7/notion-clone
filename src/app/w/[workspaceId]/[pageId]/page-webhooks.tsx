@@ -21,6 +21,8 @@ import { lastDeliveryLabel, WEBHOOK_NOTICE, WEBHOOKS_OFF_NOTICE, webhookErrorMes
 type Hook = {
   readonly id: string
   readonly urlHint: string
+  /** 서명 키를 만든 날(WH-1) — 키 자체는 서버가 다시 주지 않는다. */
+  readonly signedAt: string | null
   readonly createdBy: { readonly id: string; readonly name: string }
   readonly paused: { readonly at: string; readonly reason: string } | null
   readonly lastDelivery: { readonly status: string; readonly at: string; readonly httpStatus: number | null } | null
@@ -37,6 +39,9 @@ export function PageWebhooks({ workspaceId, pageId }: { workspaceId: string; pag
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState<string | null>(null)
+  /** 방금 만든 서명 키 — 이 한 번만 보인다(WH-1). 닫으면 다시 볼 수 없다. */
+  const [shownKey, setShownKey] = useState<{ readonly id: string; readonly key: string } | null>(null)
+  const [copied, setCopied] = useState(false)
   const base = `/api/workspaces/${workspaceId}/pages/${pageId}/webhooks`
 
   // 바꾸고 나면 다시 읽는다 — 번호를 올리면 아래 이펙트가 돈다
@@ -80,6 +85,28 @@ export function PageWebhooks({ workspaceId, pageId }: { workspaceId: string; pag
 
   if (hooks === null) return null
 
+  /** 서명 키를 만든다(있으면 다시 만든다) — 응답의 키를 한 번만 보여 준다. */
+  const makeKey = async (hook: Hook) => {
+    setBusy(true)
+    setError(null)
+    setCopied(false)
+    try {
+      const res = await fetch(`${base}/${hook.id}/signing-key`, { method: 'POST' })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as ErrorBody
+        setError(webhookErrorMessage(body.error, body.problem))
+        return
+      }
+      const body = (await res.json().catch(() => ({}))) as { key?: unknown }
+      if (typeof body.key === 'string') setShownKey({ id: hook.id, key: body.key })
+      setReloads((n) => n + 1)
+    } catch {
+      setError('서명 키를 만들지 못했습니다.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <section data-testid="page-webhooks" aria-label="웹훅" className="mt-2 flex flex-col gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-700">
       <h3 className="text-xs font-semibold">웹훅</h3>
@@ -106,6 +133,52 @@ export function PageWebhooks({ workspaceId, pageId }: { workspaceId: string; pag
               <div data-testid="page-webhook-last" className="text-neutral-500">
                 {lastDeliveryLabel(hook.lastDelivery, (iso) => formatVersionTime(iso))}
               </div>
+              <div data-testid="page-webhook-sign" data-signed={hook.signedAt === null ? 'no' : 'yes'} className="mt-1 flex flex-wrap items-center gap-1 text-neutral-500">
+                <span data-testid="page-webhook-sign-state">
+                  {hook.signedAt === null ? '서명 키 없음' : `서명 키 설정됨 (${formatVersionTime(hook.signedAt)})`}
+                </span>
+                <button
+                  type="button"
+                  data-testid="page-webhook-sign-make"
+                  disabled={busy}
+                  onClick={() => void makeKey(hook)}
+                  className="rounded border border-neutral-300 px-2 py-0.5 text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  {hook.signedAt === null ? '서명 키 만들기' : '다시 만들기'}
+                </button>
+              </div>
+              {shownKey?.id === hook.id && (
+                <div data-testid="page-webhook-key-box" role="status" className="mt-1 rounded bg-amber-50 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                  <code data-testid="page-webhook-key" className="block break-all select-all">
+                    {shownKey.key}
+                  </code>
+                  <p className="mt-1">이 창을 닫으면 다시 볼 수 없습니다. 다시 만들면 이전 키는 바로 쓸 수 없게 됩니다.</p>
+                  <p className="mt-1">
+                    검증: 받은 몸 그대로에 키로 HMAC-SHA256 을 계산해 헤더 <code>X-Notion-Signature</code>(<code>sha256=…</code>)와 비교하세요.
+                  </p>
+                  <div className="mt-1 flex gap-1">
+                    <button
+                      type="button"
+                      data-testid="page-webhook-key-copy"
+                      onClick={() => void navigator.clipboard?.writeText(shownKey.key).then(() => setCopied(true), () => setCopied(false))}
+                      className="rounded border border-amber-400 px-2 py-0.5"
+                    >
+                      {copied ? '복사됨' : '복사'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="page-webhook-key-close"
+                      onClick={() => {
+                        setShownKey(null)
+                        setCopied(false)
+                      }}
+                      className="rounded border border-amber-400 px-2 py-0.5"
+                    >
+                      닫기
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="mt-1 flex gap-1">
                 <button
                   type="button"

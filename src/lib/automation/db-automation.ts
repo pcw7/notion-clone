@@ -28,6 +28,9 @@ import { can } from '../permissions/levels.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { loadRelationLabels } from '../database/relation.ts'
 import { AUTOMATION_RUN_CAP } from '../notification/retention.ts'
+import { newSigningKey } from '../notification/webhook-signing.ts'
+import { recordForContextIn } from '../audit/audit.ts'
+import { sealWebhookSecret } from '../net/url-seal.ts'
 import { parseActions, type ActionInput, type ActionProblem } from './actions.ts'
 import type { Step } from './engine.ts'
 import { checkActions, readPublicActions, writeActions, type ActionSchemaProblem, type PublicAction, type SchemaGate } from './action-check.ts'
@@ -341,6 +344,49 @@ export async function updateDbAutomation(
     if (actions !== undefined) await writeActions(tx, automationId, actions)
     const [updated] = await readAutomations(tx, dataSourceId, automationId)
     return { ok: true, value: updated } as const
+  })
+}
+
+/**
+ * 웹훅 액션의 서명 키를 만든다 — 있으면 새로 만들어 바로 바꾼다(겹치는 기간 없음 · 정본 [보강 WH-1]). 액션은 화면이 받은 `ref`(액션 id)로 가리킨다.
+ * 키는 이 반환에서 **한 번만** 준다 — 읽기는 만든 날(`signedAt`)만. 고치는 것과 같은 권한(전체 권한). 감사에는 키 값을 싣지 않는다.
+ */
+export async function createDbAutomationWebhookKey(
+  ctx: SessionContext,
+  dataSourceId: string,
+  automationId: string,
+  actionRef: unknown,
+): Promise<DbAutomationResult<{ readonly key: string; readonly signedAt: string }>> {
+  return withCommandTransaction(async (tx) => {
+    const g = await gate(tx, ctx, dataSourceId, false)
+    if (typeof g === 'string') return fail(g)
+    if (!isUuid(automationId) || typeof actionRef !== 'string' || !isUuid(actionRef)) return fail('not_found')
+    const found = await tx.queryMaybe<{ id: string }>(
+      `SELECT id FROM automation WHERE id = $1 AND host_data_source_id = $2 AND kind = 'db_automation' FOR UPDATE`,
+      [automationId, dataSourceId],
+    )
+    if (found === null) return fail('not_found')
+    const action = await tx.queryMaybe<{ config: { urlHint?: unknown; signSealed?: unknown } }>(
+      `SELECT config FROM automation_action WHERE id = $1 AND automation_id = $2 AND type = 'send_webhook' FOR UPDATE`,
+      [actionRef, automationId],
+    )
+    if (action === null) return fail('not_found')
+    const key = newSigningKey()
+    const signedAt = new Date().toISOString()
+    await tx.query(
+      `UPDATE automation_action SET config = config || jsonb_build_object('signSealed', $2::text, 'signedAt', $3::text) WHERE id = $1`,
+      [actionRef, sealWebhookSecret(key).toString('base64'), signedAt],
+    )
+    await recordForContextIn(tx, ctx, 'account.security_changed', {
+      metadata: {
+        change: typeof action.config.signSealed === 'string' ? 'webhook_signing_key_rotated' : 'webhook_signing_key_created',
+        webhook: 'automation',
+        webhookId: actionRef,
+        automationId,
+        name: typeof action.config.urlHint === 'string' ? action.config.urlHint : '',
+      },
+    })
+    return { ok: true, value: { key, signedAt } } as const
   })
 }
 

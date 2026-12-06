@@ -224,9 +224,19 @@ async function queueWebhook(tx: Tx, ctx: SessionContext, config: SendWebhookStor
   }
   const deliveryId = randomUUID()
   await tx.query(
-    `INSERT INTO automation_delivery (id, run_id, automation_id, workspace_id, url_sealed, url_hint, headers, payload, status, next_attempt_at)
-     VALUES ($1, $2, $3, $4, decode($5, 'base64'), $6, $7::jsonb, $8::jsonb, 'pending', now())`,
-    [deliveryId, env.runId, env.automationId, ctx.workspaceId, config.urlSealed, config.urlHint, JSON.stringify(config.headers), JSON.stringify(payload)],
+    `INSERT INTO automation_delivery (id, run_id, automation_id, workspace_id, url_sealed, url_hint, headers, payload, status, next_attempt_at, sign_sealed)
+     VALUES ($1, $2, $3, $4, decode($5, 'base64'), $6, $7::jsonb, $8::jsonb, 'pending', now(), decode($9, 'base64'))`,
+    [
+      deliveryId,
+      env.runId,
+      env.automationId,
+      ctx.workspaceId,
+      config.urlSealed,
+      config.urlHint,
+      JSON.stringify(config.headers),
+      JSON.stringify(payload),
+      config.signSealed ?? null, // 서명 키의 그때 봉인(WH-1) — 없으면 서명 없이 나간다
+    ],
   )
   return { deliveryId }
 }

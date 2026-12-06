@@ -9933,6 +9933,18 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑤ **78번 트랙을 닫는다** — F-10-10 은 **줄인 판**으로 닫는다. 줄인 것: 웹 검색 · 외부 커넥터 근거 없음(워크스페이스 안의 앱 검색뿐) · 고정 3단계(질의 확장 → 병렬 검색 → 1회 종합 · 동기 30초) · 질의 목록 · 진행 단계는 저장하지 않음 · 조사 전용 화면 · 이어 묻는 조사 · 그림이 붙은 조사 없음. 다시 열 조건은 [보강 RD-1] 의 것을 따른다.
 > ⑥ **시험** — 단위 `research-messages.test.ts`(단계 → 문구 · 질의 칩 · 접힌 요약) · `chat-client.test.ts`(`mode` 를 싣고 `stage` 를 넘긴다) · e2e "AI 조사 — 화면 (RS-2 · F-10-10)"(가짜 서버 — 켜기 · 단계 · 인용 · 출처 9개 이상 · 요약 · 꺼짐 · 보통 대화 · 답을 페이지로 · 근거 없음 · `[bad]` · 그림 잠금 · 한도).
 
+**[보강 WH-1] 페이지 웹훅 · 자동화 "웹훅 보내기"의 서명 — 80번 트랙 첫 조각** ⟨F-08-13 · F-11-19 · 마이그레이션 0188 · 2026-12-06⟩
+
+> HANDOFF §7 의 "수신 측이 출처를 확인할 서명이 없다" 를 닫는다. 공개 API 웹훅(API-8)이 이미 쓰는 서명을 **그대로 다시 쓴다**(`api/webhook-format.ts` 의 `signWebhookBody` · `verifyWebhookSignature` — 셋이 같은 검증 코드로 확인된다).
+>
+> ① **키** — 웹훅(페이지 웹훅 한 줄 · 자동화의 `send_webhook` 액션 하나)마다 서명 키: `whsec_` + `node:crypto` 무작위 32바이트(base64url). **봉인해 저장**(`net/url-seal.ts` 의 비밀 봉인 — AES-256-GCM, 평문 저장 금지). 페이지 웹훅은 `page_webhook.sign_sealed` · `sign_created_at`(둘은 함께 있거나 함께 없다 — `ck_page_webhook_sign_pair`). 자동화는 액션 설정(`automation_action.config` jsonb)의 `signSealed`(base64) · `signedAt` — 새 칸 없음. 쌓인 배달은 쌓을 때의 봉인을 `automation_delivery.sign_sealed` 에 옮겨 싣는다(`url_sealed` · `headers` 와 같다 — 나중에 고쳐도 쌓인 배달은 그때의 것). **있는 웹훅은 백필하지 않는다**(아무도 그 키를 볼 수 없으니) — 사람이 "서명 키 만들기" 를 눌러 생긴다.
+> ② **보낼 때** — 키가 있으면 `X-Notion-Signature: sha256=<hex HMAC-SHA256(키, 보내는 몸의 바이트 그대로)>`. 몸은 **글 한 번만** 만든다(`JSON.stringify` 한 번 → 그 글로 서명 → 그 글을 `postJsonText` 로 그대로 보낸다 · 서명한 뒤 다시 직렬화하지 않는다). 키가 없으면 지금과 같다(머리글 없음). 봉인을 풀지 못하면 보내지 않는다(`dropped` · `unseal_failed` — 기존 규칙). **충돌 규칙: 자동화 사용자 머리글에 같은 이름(대소문자 무시)이 있으면 서명이 이긴다 — 사용자 값은 버린다**(저장된 것은 그대로 두고 보낼 때만 버린다).
+> ③ **만들기 · 다시 만들기** — 페이지 웹훅: `POST …/pages/:pageId/webhooks/:webhookId/signing-key`(권한은 웹훅 목록과 같다 — 전체 권한). 자동화: `POST …/data-sources/:ds/automations/:id/webhook-key` `{ ref }`(`ref` = 읽기가 주는 액션 id · 권한은 automation 을 고치는 것과 같다). 응답의 `key` 는 **이 한 번뿐** — 목록 · 읽기는 키를 돌려주지 않고 **만든 날**(`signedAt`)만 준다. **다시 만들면 바로 바뀐다 — 겹치는 기간 없음**(옛 키로 서명한 배달은 없다 · 이미 쌓인 자동화 배달은 쌓을 때의 옛 키로 나간다 — 아래 축소). 액션을 고쳐 저장해도(`keep`) 키는 그대로 따라간다(주소를 바꿔도 같다) · `keep` 없이 새로 넣은 웹훅은 키가 없다.
+> ④ **화면** — 두 편집기(페이지 웹훅 칸 · DB automation 의 웹훅 액션)에 "서명 키" 한 줄: 없으면 "서명 키 만들기" · 있으면 "서명 키 설정됨 (만든 날) · 다시 만들기". 만든 직후 **한 번만** 키를 보여 준다(복사 단추 · "이 창을 닫으면 다시 볼 수 없습니다" · 검증 한 줄 안내 — 받은 몸 그대로에 HMAC-SHA256 → 헤더 `X-Notion-Signature` 와 비교). 저장하지 않은 새 웹훅 액션에는 "저장한 뒤에 만들 수 있습니다".
+> ⑤ **감사** — `account.security_changed` 의 `change` = `webhook_signing_key_created` · `webhook_signing_key_rotated`(`webhook` = `page` | `automation` · `webhookId` · `name` = 주소 힌트). **키 값은 싣지 않는다.** (기존 API 웹훅의 `api_webhook_*` 꼴을 따른다.)
+> ⑥ **축소** — (a) 버튼 속성 · 버튼 블록의 웹훅 액션에는 키를 만드는 화면이 없다(`makeWebhookKey` 를 주지 않으면 칸이 서지 않는다) — 키가 있는 액션이면 저장해도 `keep` 으로 따라가고 보낼 때 서명은 한다. 만들기 서버는 DB automation 에만 있다. (b) 이미 쌓인(`pending`) 자동화 배달은 다시 만들기 전의 키로 나간다 — 배달은 몇 분 안에 끝나므로 겹침은 그 사이뿐이다. (c) 페이지 웹훅 보내기는 매번 지금의 키를 읽는다(쌓인 묶음도 다시 만든 키로 나간다). (d) 시각 · 재전송 방지(타임스탬프 머리글)는 없다 — 받는 쪽은 몸의 `delivery_id` · `run_id` 로 겹침을 거른다.
+> ⑦ **시험** — DB `notification/webhook-signing.db.test.ts` · `automation/webhook-signing.db.test.ts`(봉인 · 읽기에 키 없음 · 진짜 받는 서버가 **받은 바이트로** 검증 · 키 없으면 머리글 없음 · 다시 만들면 옛 키 불일치 · 권한 · 감사에 키 없음 · 사용자 머리글 충돌 · `keep`) · 단위(서명 도우미 · `withSignature`) · `db:verify:schema`(`ck_page_webhook_sign_pair` 거부 프로브) · e2e "웹훅 서명 (WH-1 · F-08-13)". 반사실: 서명한 뒤 몸을 다시 직렬화하면 "받은 바이트" · 목록이 키를 돌려주면 "봉인 · 읽기" · 평문으로 저장하면 "봉인" 시험이 떨어진다.
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**

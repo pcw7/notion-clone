@@ -117,6 +117,9 @@ export type SendWebhookStored = {
   readonly urlHint: string
   readonly headers: readonly { readonly name: string; readonly valueSealed: string }[]
   readonly properties: readonly string[]
+  /** 서명 키의 봉인(base64)과 만든 날(ISO) — WH-1. 둘은 함께 있다. 없으면 서명 없이 보낸다. `keep` 이 옮긴다. */
+  readonly signSealed?: string
+  readonly signedAt?: string
 }
 
 /** 미리 적어 둔 블록 묶음을 본문에 복제해 넣는다(정본 ⑱ — 버튼 블록에서만). */
@@ -328,7 +331,8 @@ function parseSendWebhookStored(config: Record<string, unknown>): StoredAction |
   }
   const properties = parseProperties(config.properties ?? [])
   if (properties === null) return 'invalid'
-  return { type: 'send_webhook', config: { v: 1, urlSealed: config.urlSealed, urlHint: config.urlHint, headers, properties } }
+  const signed = typeof config.signSealed === 'string' && typeof config.signedAt === 'string' ? { signSealed: config.signSealed, signedAt: config.signedAt } : {}
+  return { type: 'send_webhook', config: { v: 1, urlSealed: config.urlSealed, urlHint: config.urlHint, headers, properties, ...signed } }
 }
 
 function parseList<T extends { readonly type: ActionType }>(

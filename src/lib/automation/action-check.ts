@@ -194,6 +194,8 @@ function toStoredWebhook(config: SendWebhookInput, stored: ReadonlyMap<string, S
       return kept
     }),
     properties: config.properties,
+    // 서명 키는 `keep` 이 옮긴다(WH-1) — 주소를 바꿔도 키는 그대로다. `keep` 이 없으면 새 웹훅이라 키가 없다
+    ...(from?.signSealed !== undefined && from.signedAt !== undefined ? { signSealed: from.signSealed, signedAt: from.signedAt } : {}),
   }
 }
 
@@ -237,8 +239,12 @@ export async function readPublicActions(tx: Tx, automationId: string): Promise<P
       out.push(action)
       continue
     }
-    const { urlHint, headers, properties } = action.config
-    out.push({ type: 'send_webhook', config: { v: 1, ref: row.id, urlHint, headers: headers.map((h) => ({ name: h.name })), properties } })
+    const { urlHint, headers, properties, signedAt } = action.config
+    // 서명 키는 주지 않는다 — 만든 날만(WH-1)
+    out.push({
+      type: 'send_webhook',
+      config: { v: 1, ref: row.id, urlHint, headers: headers.map((h) => ({ name: h.name })), properties, signedAt: signedAt ?? null },
+    })
   }
   return out
 }
