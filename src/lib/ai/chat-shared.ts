@@ -80,7 +80,17 @@ export type ResearchStage =
   | { readonly stage: 'search'; readonly queries: readonly string[] }
   | { readonly stage: 'write'; readonly pages: number }
 
-/** 단계 사건의 데이터를 읽는다 — 모양이 틀리면 null(화면은 모르는 사건처럼 무시한다). */
+/**
+ * 조사 한 턴의 화면 쪽 진행(RS-2) — 지금 단계 · 찾은 질의(원래 질문이 맨 앞) · 읽을 페이지 수(`write` 가 온 뒤에만 · 없으면 null).
+ * 화면의 그 턴에만 있다(저장하지 않는다).
+ */
+export type ResearchProgress = {
+  readonly phase: 'expand' | 'search' | 'write'
+  readonly queries: readonly string[]
+  readonly pages: number | null
+}
+
+/** 단계 사건의 데이터를 읽는다— 모양이 틀리면 null(화면은 모르는 사건처럼 무시한다). */
 export function readResearchStage(data: unknown): ResearchStage | null {
   if (typeof data !== 'object' || data === null) return null
   const d = data as Record<string, unknown>
@@ -547,6 +557,8 @@ export type ChatMessageView = {
   readonly attachments?: readonly ChatAttachmentView[]
   /** 답의 👍 · 👎(QA-1) — AI 의 답만 · 없으면 null. */
   readonly feedback?: ChatFeedback | null
+  /** 조사의 진행(RS-2) — 이 화면에서 조사로 보낸 턴의 답만 · 저장하지 않는다. */
+  readonly research?: ResearchProgress
 }
 
 /**
