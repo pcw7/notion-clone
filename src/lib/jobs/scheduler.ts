@@ -33,6 +33,8 @@
  *     예약 시각에 기다리던 묶음을 차례로 N 개 디스패처에 넘긴 뒤 다음 시각으로 다시(`ai/autofill-dispatch.ts` `runAutofillSchedule`)
  *   · `ai_chat_file_gc` — AI 채팅에 붙인 파일 중 하루 지난 초안(모두의 것)을 지우고 30일 지난 보낸 그림의 바이트를 비운다(FI-4 · F-10-16 ·
  *     `ai/chat-file-gc.ts`) — GC 들의 주기(남았으면 1분 · 다 했으면 한 시간)
+ *   · `file_gc` — 참조가 0 이 된 지 7일이 넘은 파일의 줄 · 바이트를 지운다(`ref_count` 밖의 참조는 뺀다 — GC-1 · F-09-08 ·
+ *     `file/file-gc.ts`) — GC 들의 주기(남았으면 1분 · 다 했으면 한 시간)
  *   · `template_repeat_dispatch` — 다음 회차가 지난 반복 템플릿마다 정한 사람으로 행 하나를 만들고 다음 회차를 지금 뒤로 민다(RP-1 · F-08-04 ·
  *     `database/template-repeat-run.ts`) — 남았으면 곧바로, 아니면 1분 뒤(시각이 분 단위다)
  *   · `notification_email_send` — 5분이 지난 알림 메일 배달을 다시 보고(읽음 · 지금 보는가 · 멤버십 · 주소) 받는 사람 · 워크스페이스별 한 통으로
@@ -56,6 +58,7 @@ import { runAutomationWebhooks } from '../automation/webhook-send.ts'
 import { runApiWebhookDelivery } from '../api/webhook-deliver.ts'
 import { runAutofillDispatch, runAutofillSchedule } from '../ai/autofill-dispatch.ts'
 import { runChatFileGc } from '../ai/chat-file-gc.ts'
+import { runFileGc } from '../file/file-gc.ts'
 import { runTemplateRepeats } from '../database/template-repeat-run.ts'
 import { readAiConfig } from '../ai/config.ts'
 import { enqueueJob, type JobKind } from './enqueue.ts'
@@ -105,6 +108,8 @@ const HANDLERS: Readonly<Record<JobKind, JobHandler>> = {
   ai_autofill_schedule: async (payload, now) => ({ again: (await runAutofillSchedule(payload, now)).again }),
   // AI 채팅에 붙인 파일(FI-4) — 하루 지난 초안 · 30일 지난 보낸 그림의 바이트. GC 들의 주기(정본 [FI-4] ⑤)
   ai_chat_file_gc: async (_payload, now) => ({ again: nextSweep(now, (await runChatFileGc(now)).more) }),
+  // 아무도 가리키지 않는 파일(GC-1) — 참조가 0 이 된 지 7일이 넘은 줄 · 바이트. GC 들의 주기(정본 [보강 GC-1])
+  file_gc: async (_payload, now) => ({ again: nextSweep(now, (await runFileGc(now)).more) }),
   // 반복 템플릿(RP-1) — 회차의 시각이 분 단위다. 남았으면 곧바로, 아니면 1분 뒤(정본 [보강 RP-0] ③)
   template_repeat_dispatch: async (_payload, now) => ({ again: new Date(now.getTime() + ((await runTemplateRepeats(now)).more ? 0 : 60_000)) }),
   // 알림 메일(NE-1) — 지연이 5분이라 분 단위면 충분하다. 남았으면 곧바로, 아니면 1분 뒤(정본 [보강 NE-1] ④)
@@ -124,6 +129,7 @@ export const RECURRING: readonly { readonly kind: JobKind; readonly dedupeKey: s
   { kind: 'api_webhook_deliver', dedupeKey: 'api_webhook_deliver' },
   { kind: 'ai_autofill_dispatch', dedupeKey: 'ai_autofill_dispatch' },
   { kind: 'ai_chat_file_gc', dedupeKey: 'ai_chat_file_gc' },
+  { kind: 'file_gc', dedupeKey: 'file_gc' },
   { kind: 'template_repeat_dispatch', dedupeKey: 'template_repeat_dispatch' },
   { kind: 'notification_email_send', dedupeKey: 'notification_email_send' },
 ]

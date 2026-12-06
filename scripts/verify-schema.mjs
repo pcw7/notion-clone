@@ -6792,6 +6792,31 @@ try {
       await client.query(`INSERT INTO scheduled_job (id, kind, run_at, payload, dedupe_key) VALUES ($1, 'ai_chat_file_gc', now(), '{}'::jsonb, $2)`, [randomUUID(), `probe-${randomUUID()}`])
       await client.query('ROLLBACK TO SAVEPOINT file_gc_kind')
       ok('★ 일의 종류에 ai_chat_file_gc 가 있다(0174)')
+
+      // 파일 GC(0189 · GC-1) — 일의 종류 · 시계 칸의 CHECK · 트리거
+      await client.query('SAVEPOINT file_gc_job')
+      await client.query(`INSERT INTO scheduled_job (id, kind, run_at, payload, dedupe_key) VALUES ($1, 'file_gc', now(), '{}'::jsonb, $2)`, [randomUUID(), `probe-${randomUUID()}`])
+      await client.query('ROLLBACK TO SAVEPOINT file_gc_job')
+      ok('★ 일의 종류에 file_gc 가 있다(0189)')
+      const gcZero = randomUUID()
+      const gcHeld = randomUUID()
+      for (const [f, refs] of [[gcZero, 0], [gcHeld, 1]]) {
+        await client.query(
+          `INSERT INTO file (id, workspace_id, region_id, storage_key, mime, size_bytes, ref_count, created_at)
+           VALUES ($1, $2, (SELECT region_id FROM workspace WHERE id = $2), $3, 'image/png', 3, $4, now())`,
+          [f, wsId, `probe/${f}`, refs],
+        )
+      }
+      const gcAt = async (id) => (await client.query(`SELECT unreferenced_at FROM file WHERE id = $1`, [id])).rows[0].unreferenced_at
+      if ((await gcAt(gcZero)) !== null && (await gcAt(gcHeld)) === null) ok('★ 0 으로 넣으면 시계가 서고 0 보다 크면 NULL(트리거 · 0189)')
+      else fail('file.unreferenced_at 트리거가 넣을 때 시계를 세우지 않았다(0189)')
+      await rejectsBy('★ 참조가 0 인데 시계가 없다(0189)', `UPDATE file SET unreferenced_at = NULL WHERE id = $1`, [gcZero], 'ck_file_unreferenced_at')
+      await rejectsBy('★ 참조가 있는데 시계가 있다(0189)', `UPDATE file SET unreferenced_at = now() WHERE id = $1`, [gcHeld], 'ck_file_unreferenced_at')
+      await client.query(`UPDATE file SET ref_count = 1 WHERE id = $1`, [gcZero])
+      const gcHeldNow = (await gcAt(gcZero)) === null
+      await client.query(`UPDATE file SET ref_count = 0 WHERE id = $1`, [gcZero])
+      if (gcHeldNow && (await gcAt(gcZero)) !== null) ok('★ 0 → 1 이면 NULL · 1 → 0 이면 다시 시계가 선다(트리거 · 0189)')
+      else fail('file.unreferenced_at 트리거가 0 ↔ 1 에서 어긋났다(0189)')
       await client.query(`DELETE FROM ai_chat_attachment WHERE workspace_id = $1 AND user_id = $2`, [wsId, userId])
     }
 

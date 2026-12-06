@@ -9945,6 +9945,33 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑥ **축소** — (a) 버튼 속성 · 버튼 블록의 웹훅 액션에는 키를 만드는 화면이 없다(`makeWebhookKey` 를 주지 않으면 칸이 서지 않는다) — 키가 있는 액션이면 저장해도 `keep` 으로 따라가고 보낼 때 서명은 한다. 만들기 서버는 DB automation 에만 있다. (b) 이미 쌓인(`pending`) 자동화 배달은 다시 만들기 전의 키로 나간다 — 배달은 몇 분 안에 끝나므로 겹침은 그 사이뿐이다. (c) 페이지 웹훅 보내기는 매번 지금의 키를 읽는다(쌓인 묶음도 다시 만든 키로 나간다). (d) 시각 · 재전송 방지(타임스탬프 머리글)는 없다 — 받는 쪽은 몸의 `delivery_id` · `run_id` 로 겹침을 거른다.
 > ⑦ **시험** — DB `notification/webhook-signing.db.test.ts` · `automation/webhook-signing.db.test.ts`(봉인 · 읽기에 키 없음 · 진짜 받는 서버가 **받은 바이트로** 검증 · 키 없으면 머리글 없음 · 다시 만들면 옛 키 불일치 · 권한 · 감사에 키 없음 · 사용자 머리글 충돌 · `keep`) · 단위(서명 도우미 · `withSignature`) · `db:verify:schema`(`ck_page_webhook_sign_pair` 거부 프로브) · e2e "웹훅 서명 (WH-1 · F-08-13)". 반사실: 서명한 뒤 몸을 다시 직렬화하면 "받은 바이트" · 목록이 키를 돌려주면 "봉인 · 읽기" · 평문으로 저장하면 "봉인" 시험이 떨어진다.
 
+**[보강 GC-1] 아무도 가리키지 않는 파일을 지우는 잡 — 80번 트랙 둘째 조각** ⟨F-09-08 · 불변식 FS1 · 마이그레이션 0189 · 2026-12-06⟩
+
+> HANDOFF §7 의 "`ref_count = 0` 파일 GC" 를 닫는다. 공용 스케줄러 소비자 `file_gc`(`file/file-gc.ts` · 시스템 주체 · 실행기의 `now` · 한 판 200줄 · `more` · 남았으면 1분 / 다 했으면 한 시간 뒤).
+>
+> ① **시계는 "참조가 0 이 된 때"** — `file.unreferenced_at timestamptz NULL`(트리거 `tg_file_unreferenced_at` BEFORE INSERT OR UPDATE OF ref_count: 0 보다 크면 NULL · 0 으로 넣거나 0 보다 크다가 0 이 되면 `now()` · 0 → 0 은 그대로) + CHECK `ck_file_unreferenced_at` `(ref_count = 0) = (unreferenced_at IS NOT NULL)`. `created_at` 이 시계가 아니다 — 오래된 파일의 마지막 블록을 방금 지웠으면(실행 취소) 바로 지우지 않는다. 있는 행의 백필은 마이그레이션 시각(보수적). 옛 `ix_file_unreferenced` 는 `ix_file_unreferenced_at (unreferenced_at, id) WHERE ref_count = 0` 으로 대신했다.
+> ② **유예 7일**(`FILE_GC_GRACE_DAYS`) — `unreferenced_at < now − 7일`.
+> ③ **`ref_count` 밖의 참조 목록**(파일 id 가 살 수 있는 곳 전부를 코드로 확인했다):
+>
+> | 곳 | ref_count 가 세는가 | GC 의 다룸 | 근거 |
+> |---|---|---|---|
+> | 본문 블록 `properties.source.file_id`(이미지 · 파일 · 동영상 …) | 센다(프로젝터 — 같은 트랜잭션) | ref_count 로 | `block/save-page-body.ts` · `block/image.ts countFileReferences` |
+> | 페이지 · DB 아이콘 · 커버 `file_id` | 센다(명령이 같은 트랜잭션) | ref_count 로 | `file/icon-reference.ts` · `block/page-cover.ts` |
+> | 파일 속성 칸 | 센다(0139 트리거 `tg_ppv_files_refs`) | ref_count 로 | `database/file-cells.ts` |
+> | 버전 스냅숏(`page_version`) | 센다(S5) | ref_count 로 | `history/record.ts` · `history/gc.ts` |
+> | 물리 삭제 | 내린다 | ref_count 로 | `block/trash-hard-delete.ts` (휴지통 `purged` 는 내리지 않는다 — 덜 지우는 쪽) |
+> | 커스텀 이모지 `custom_emoji.file_id`(FK) | 센다(올릴 때 +1 · 지우면 −1) — **지운 이모지는 줄이 남고 쓰인 곳이 id 로 가리킨다** | **뺀다**(`NOT EXISTS`, `deleted_at` 무관) | `emoji/custom-emoji.ts` · 0096 |
+> | AI 대화 첨부 출처 `ai_chat_attachment.source_file_id`(FK **ON DELETE CASCADE**) | 세지 않는다 | **뺀다** — 지우면 대화의 첨부 줄까지 사라진다. 그 줄은 자기 정리 잡(`ai_chat_file_gc`)이 지우고 그 뒤 이 잡이 줍는다 | 0174 |
+> | 공개 API 올리기 세션 `api_file_upload.file_id`(FK) | 세지 않는다(붙으면 본문 블록이 센다) | **파일과 함께 세션 줄을 지운다** — 만료 · 붙었다가 떨어진 세션을 지우는 잡이 없다(0150 ③). 유예(7일)가 만료(1시간)보다 길어 살아 있는 세션은 오지 않는다 | `api/file-uploads.ts` · `api/upload-claim.ts` |
+> | 프로필 사진 · 버전 바이트 · 내보내기 | 파일 표 밖(저장소 키를 따로 쓴다) | 해당 없음 | `auth/profile.ts` · `history/*` |
+>
+> 파일을 만드는 곳(`uploadFile` · `storeFileIn` · `uploadFileIn` — 올리기 라우트 · 에디터 파일 보기 · 가져오기 · API 올리기)은 모두 `ref_count = 0` 으로 낳고 뒤의 투영 · 명령이 올린다 — 그 사이는 유예가 덮는다. 저장 용량을 `file` 에서 세는 곳은 없다(`SUM(size_bytes)` 없음).
+>
+> ④ **한 판** — 고를 때 `FOR UPDATE OF f SKIP LOCKED` → **잠근 뒤 조건 전체를 새 문장으로 다시 건다**(그사이 커밋된 이모지 · 첨부 · 참조가 보인다) → 줄(과 API 세션 줄)을 지움 → **커밋 뒤에** 저장소 `remove`. 순서가 반대면 줄이 없는 바이트를 가리킨다. 바이트 지우기가 실패하면 객체가 새는 것뿐이다(`leaked` 로 세고 경고 · 판은 끝난다). 줄마다 감사를 쓰지 않는다(`history/gc.ts` · `chat-file-gc.ts` 와 같다).
+> ④-1 **FK 안전망** — 줄마다 SAVEPOINT 안에서 지운다(API 세션 줄과 함께). 목록에 없던 **RESTRICT · NO ACTION FK** 참조가 있으면 23503 이 나고 **그 파일만 건너뛴다**(지우지 않는다 · 결과의 `blocked` 로 세고 경고 한 줄 · 같은 판의 나머지는 진행). 다른 오류는 던진다. 그래서 FK 가 "모르는 참조가 있으면 지우지 않는다" 의 안전망이다. **CASCADE FK 는 안전망이 아니다**(지우면 참조한 줄까지 사라진다) — 목록(`DOOMED`)으로 반드시 뺀다. **새로 `file(id)` 를 가리키는 표를 만들면 CASCADE 로 걸지 말고**(걸어야 하면 `DOOMED` 에 `NOT EXISTS` 를 함께 더한다) 이 표에 한 줄을 더한다. 막힌 파일은 매 판 다시 골라진다 — `more` 는 이번 판에 하나라도 지웠을 때만 참이라 막힌 줄만 남으면 한 시간 뒤로 물러나지만, 막힌 줄이 한 판(200)을 채우면 뒤 줄이 굶는다(알려진 한계 — `blocked` 경고로 본다).
+> ⑤ **남는 위험** — 줄을 지운 뒤 같은 id 를 다시 참조하는 쓰기(7일 넘게 열어 둔 탭의 실행 취소)는 부서진 그림이 된다(ref_count 를 올리는 UPDATE 가 0줄). 유예가 줄인다. 새는 바이트(`leaked`)와, 프로젝터가 아직 세지 않은 Y.Doc 안의 새 id(유예가 덮는다)도 같은 부류다. `purged` 페이지의 파일은 `ref_count` 가 내려가지 않아 영영 남는다(덜 지우는 쪽).
+> ⑥ **시험** — DB `file/file-gc.db.test.ts`(트리거 · 유예 · 방금 0 이 된 오래된 파일 · 뺀 곳 · 잠근 뒤 다시 보기 · 잡힌 줄 건너뜀 · 두 번째 판 0 · 바이트 실패 · `more`) · `verify-schema` 의 `ck_file_unreferenced_at` 프로브 · 일의 종류 `file_gc`. 반사실: 시계를 `created_at` 으로 → ③ 떨어짐 · AI 대화 첨부 빼기를 지움 → ④ · 잠근 뒤 다시 보기를 뺌 → ⑤ 의 다시 보기.
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
