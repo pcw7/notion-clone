@@ -24,6 +24,8 @@
  *              값을 고르는 칸(`Output:` 줄 · AF-3)은 페이지에 `[answer=…]` 가 있으면 그 글을 그대로(`;` 는 줄바꿈 — 없는 옵션 · 주입 · 태그 수를 볼
  *              때) · 없으면 선택은 페이지에 이름이 든 옵션(하나 / 다중은 모두) · 숫자는 페이지의 첫 수 · 날짜는 첫 `YYYY-MM-DD` · 없으면 NONE.
  *              에이전트(`Kind: agent` · AF-4)는 `<targets>` 의 대상마다 값을 지은 JSON 객체(`fakeAgentAnswer` · `[agent=…=agent]` 면 그 글)
+ *   조사 확장  시스템 프롬프트가 `You expand a research question` 이면(RS-1) — 질문의 낱말로 `{"queries":[…]}`(`fakeResearchExpandAnswer` · `[bad]` 는
+ *              JSON 아님 · `[none]` 은 빈 배열 · `[fence]` · `[many]`). 종합은 보통의 대화 답(`가짜 답: …`)이다
  *   [429once]  처음 보는 그 요청만 429 + `Retry-After: 1`(같은 요청을 다시 보내면 답한다 — 바쁨 뒤 다시 시도를 볼 때)
  *   그 밖      `가짜 답: <질문>` — 세 조각 + (요청했으면) 사용량 조각 + `[DONE]`
  *
@@ -150,6 +152,21 @@ export function fakeExtendAnswer(prompt: string): string {
     ],
     views: [{ name: FAKE_AI_EXTEND_NEW.view, type: 'calendar', dateProperty: FAKE_AI_EXTEND_NEW.date }],
   })
+}
+
+/**
+ * 조사의 질의 확장(RS-1)의 답 — 시스템 프롬프트가 `You expand a research question` 으로 시작할 때. 기본은 질문의 낱말(두 글자 이상 · 표지 `[…]` 는 뺀다)을
+ * 하나씩 질의로 낸 `{"queries": […]}`(넷까지 · 셋이 안 되면 `<낱말> 정리` 로 채운다 — 결정적이다) · `[bad]` 는 JSON 이 아닌 글 · `[none]` 은 빈 배열 ·
+ * `[fence]` 는 ```json 울타리와 앞뒤 글 · `[many]` 는 질의 일곱 개(다섯만 쓰는지 본다).
+ */
+export function fakeResearchExpandAnswer(prompt: string): string {
+  if (prompt.includes('[bad]')) return '죄송합니다. 지금은 질문을 나눌 수 없습니다.'
+  if (prompt.includes('[none]')) return JSON.stringify({ queries: [] })
+  const words = [...new Set(prompt.replace(/\[[^\]]*\]/g, ' ').split(/\s+/).filter((w) => [...w].length >= 2))]
+  const queries = prompt.includes('[many]') ? Array.from({ length: 7 }, (_, i) => `질의${i + 1}`) : words.slice(0, 4)
+  for (let i = 0; queries.length < 3 && i < 3; i += 1) queries.push(`${words[0] ?? '조사'} 정리${i === 0 ? '' : i}`)
+  const json = JSON.stringify({ queries })
+  return prompt.includes('[fence]') ? `다음은 질의입니다.\n\`\`\`json\n${json}\n\`\`\`` : json
 }
 
 /** `[md]` 의 답 — 블록으로 옮기면 heading_2 · paragraph · bulleted ×2 · paragraph · to_do 다. */
@@ -408,6 +425,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, record: FakeAiR
   } else if (/^You design a database/.test(systemTextOf(record.body))) {
     pieces = piecesOf(fakeBuildAnswer(prompt), 6)
     delay = 30
+  } else if (/^You expand a research question/.test(systemTextOf(record.body))) {
+    pieces = piecesOf(fakeResearchExpandAnswer(prompt), 3)
+    delay = 20
   } else if (/^You fill (?:one property|several properties)/.test(systemTextOf(record.body))) {
     pieces = piecesOf(fakeAutofillAnswer(prompt, systemTextOf(record.body)), 4)
     delay = 60

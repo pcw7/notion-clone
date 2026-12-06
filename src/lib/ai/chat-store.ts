@@ -39,7 +39,7 @@ import {
   CHAT_PIN_MAX,
   CHAT_SCOPE_HEADS_MAX,
   CHAT_SEARCH_LIMIT,
-  CHAT_SOURCES_STORED_MAX,
+  RESEARCH_SOURCES_MAX,
   WORKSPACE_SCOPE,
   chatFoundMax,
   chatScopeItems,
@@ -62,6 +62,7 @@ import {
   type ChatSessionView,
   type ChatSource,
 } from './chat-shared.ts'
+import { mergeResearchPages, researchTerms } from './research.ts'
 import type { TokenUsage } from './sse.ts'
 import { canUseAi } from './usage.ts'
 
@@ -503,7 +504,8 @@ export async function finishChatTurn(
         input.sessionId,
         ctx.workspaceId,
         input.content.slice(0, CHAT_CONTENT_MAX),
-        JSON.stringify(input.sources.slice(0, CHAT_SOURCES_STORED_MAX)),
+        // 보통의 답은 여덟까지 지었다 · 조사의 답(RS-1)은 열여섯까지 — 지을 때 이미 그 안이다(DB CHECK 16 이 마지막 그물)
+        JSON.stringify(input.sources.slice(0, RESEARCH_SOURCES_MAX)),
         input.status,
         tokens(input.usage?.inputTokens),
         tokens(input.usage?.outputTokens),
@@ -551,7 +553,7 @@ export type ChatSourcesResult = { readonly ok: true; readonly value: ChatSources
 
 const NONE_DROPPED = { pageIds: [], teamspaceIds: [] } as const
 
-type ScopeCheck =
+export type ScopeCheck =
   | { readonly ok: false; readonly reason: 'not_found' | 'plan_required' }
   | {
       readonly ok: true
@@ -597,7 +599,11 @@ async function checkSourcesScope(ctx: SessionContext, scope: Extract<ChatScope, 
   }
 }
 
-/** 범위를 지금 다시 본다 — 하나짜리(QA-1)는 못 보면 거부 · 출처 여러 개(QA-4)는 못 보는 것을 뺀다. */
+/** 범위를 지금 다시 본다 — 하나짜리(QA-1)는 못 보면 거부 · 출처 여러 개(QA-4)는 못 보는 것을 뺀다. 조사(RS-1)가 스트림을 열기 전에 먼저 부른다. */
+export async function checkChatScope(ctx: SessionContext, scope: ChatScope): Promise<ScopeCheck> {
+  return checkScope(ctx, scope)
+}
+
 async function checkScope(ctx: SessionContext, scope: ChatScope): Promise<ScopeCheck> {
   switch (scope.kind) {
     case 'workspace':
@@ -672,6 +678,80 @@ export async function findChatSources(
     if (page !== null) found.push({ pageId, page })
   }
   return { ok: true, value: { terms, scopePages, mentions, found, scope: checked.scope, dropped: checked.dropped } }
+}
+
+/** 마감(`Date.now()` 의 ms)까지만 기다린다 — 넘으면 기다림을 그만두고(일은 계속 돈다) 돌아온다. 마감이 없으면 끝까지. */
+async function untilDeadline(work: Promise<unknown>, deadlineAt: number | null): Promise<void> {
+  if (deadlineAt === null) {
+    await work
+    return
+  }
+  work.catch(() => undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([work.then(() => undefined), new Promise<void>((resolve) => (timer = setTimeout(resolve, Math.max(0, deadlineAt - Date.now()))))])
+  clearTimeout(timer)
+}
+
+/**
+ * 조사의 출처 찾기(RS-1 · 정본 [보강 RS-1] ②) — 원래 질문 + 확장 질의마다 Q&A 의 근거 찾기(`findChatSources` 의 ③)를 **같은 범위 · 같은 권한 필터**로
+ * 병렬로 돌려 페이지를 합친다(`mergeResearchPages` — 질의 순서 · 한 질의 6 · 같은 페이지는 한 번 · 전체 16). 범위는 미리 본 것(`checkChatScope` — 스트림을 열기
+ * 전에 못 보면 거부했다)을 받는다. `@` 페이지는 Q&A 와 같다(턴마다 다시 읽는다). 찾은 페이지는 모두 `readAskPage` 로 **다시 읽는다**(`view` · 살아 있는
+ * 페이지 — 검색의 필터와 겹겹).
+ *
+ * `deadlineAt`(ms) — 넘으면 그때까지 끝난 질의 · 읽은 페이지로 돌아온다(③ 종합이 그것으로 간다).
+ */
+export async function findResearchSources(
+  ctx: SessionContext,
+  checked: Extract<ScopeCheck, { ok: true }>,
+  queries: readonly string[],
+  options: { readonly mentions?: readonly string[]; readonly exclude?: readonly string[]; readonly deadlineAt?: number | null } = {},
+): Promise<ChatSourcesFound> {
+  const deadlineAt = options.deadlineAt ?? null
+  const { scopePages } = checked
+  const taken = new Set<string>(scopePages.map((p) => p.pageId))
+  const mentions: ChatFoundPage[] = []
+  for (const pageId of options.mentions ?? []) {
+    if (taken.has(pageId)) continue
+    const page = await readAskPage(ctx, pageId)
+    if (page === null) continue
+    taken.add(pageId)
+    mentions.push({ pageId, page })
+  }
+  const skip = new Set([...taken, ...(options.exclude ?? [])])
+
+  // 질의마다 병렬 — 각자 자기 칸에 적는다(마감에 걸려도 끝난 칸은 쓴다)
+  const slots: string[][] = queries.map(() => [])
+  const searches = Promise.all(
+    queries.map(async (query, i) => {
+      const ids: string[] = []
+      // 질의마다 순위대로 16까지 가져온다 — 합칠 때 한 질의가 **새로** 보태는 수를 6 으로 자른다(앞 질의와 겹치는 위쪽 순위를 건너뛰고 아래쪽을 보태게)
+      for (const q of chatSearchQueries(chatSearchTerms(query))) {
+        if (ids.length >= RESEARCH_SOURCES_MAX) break
+        const result = await searchPages(ctx, { query: q, kind: 'page', limit: RESEARCH_SOURCES_MAX + skip.size, filters: checked.filters, union: checked.union })
+        if (!result.ok) continue
+        for (const hit of result.results.results) {
+          if (ids.length >= RESEARCH_SOURCES_MAX) break
+          if (hit.kind === 'page' && !ids.includes(hit.pageId) && !skip.has(hit.pageId)) ids.push(hit.pageId)
+        }
+      }
+      slots[i] = ids
+    }),
+  )
+  await untilDeadline(searches, deadlineAt)
+
+  // 합친 페이지를 병렬로 다시 읽는다(차례는 합친 차례) — 마감에 걸리면 읽은 것까지
+  const want = Math.max(0, RESEARCH_SOURCES_MAX - scopePages.length - mentions.length)
+  const ids = mergeResearchPages(slots.map((s) => [...s]), { skip, max: want })
+  const read: (ChatFoundPage | null)[] = ids.map(() => null)
+  const reading = Promise.all(
+    ids.map(async (pageId, i) => {
+      const page = await readAskPage(ctx, pageId)
+      read[i] = page === null ? null : { pageId, page }
+    }),
+  )
+  await untilDeadline(reading, deadlineAt)
+  const found = read.filter((p): p is ChatFoundPage => p !== null)
+  return { terms: researchTerms(queries), scopePages, mentions, found, scope: checked.scope, dropped: checked.dropped }
 }
 
 export type ChatFeedbackResult =

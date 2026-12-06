@@ -54,6 +54,42 @@ export const CHAT_SKILL_TRUNCATED_NOTE = '스킬이 길어 앞부분만 썼습�
 export const chatFoundMax = (heads: number, mentions: number): number =>
   Math.max(0, Math.min(CHAT_MAX_SOURCES, CHAT_SOURCES_STORED_MAX - Math.min(heads, CHAT_SCOPE_HEADS_MAX) - Math.min(mentions, CHAT_MENTIONS_MAX)))
 
+// ── 조사(RS-1 · 정본 [보강 RS-1]) ──────────────────────────────────────
+
+/** 대화 요청의 모드 — `research` 는 같은 대화의 한 모드다(없으면 `chat` — 지금과 같다). */
+export type ChatMode = 'chat' | 'research'
+/** 조사의 답이 싣고 저장하는 출처(구절)의 상한 — 보통의 8 의 두 배(DB CHECK 16 · 0187). 실제로는 `AI_MAX_INPUT_CHARS` 가 먼저 줄일 수 있다. */
+export const RESEARCH_SOURCES_MAX = 16
+/** 합칠 때 한 질의가 **새로** 보태는 페이지 수 — 첫 질의(원래 질문)가 16을 다 차지해 확장 질의가 쓸모없어지지 않게(질의 순서대로 합치되 몫을 둔다 · 앞 질의와 겹치는 것은 세지 않는다). */
+export const RESEARCH_PER_QUERY_MAX = 6
+/** 조사의 출처 페이지 하나가 싣는 글자 — 보통의 600 보다 줄인 몫(출처가 두 배라 입력 상한 안에 들게). */
+export const RESEARCH_SOURCE_MAX = 400
+/** 확장 질의의 수(3~5 를 부탁하고 5 를 넘는 것은 버린다) · 한 질의의 글자. */
+export const RESEARCH_QUERIES_MAX = 5
+export const RESEARCH_QUERY_CHARS = 100
+/** ① 질의 확장의 시간 상한 · 시작부터 ③ 의 첫 글자까지의 상한(ms) · ① 의 출력 토큰 상한. */
+export const RESEARCH_EXPAND_MS = 10_000
+export const RESEARCH_TOTAL_MS = 30_000
+export const RESEARCH_EXPAND_MAX_TOKENS = 300
+/** 조사 하나가 쓰는 응답 수 — 시작 전에 이만큼 남았는지 본다(근거가 없으면 하나만 쓴다). */
+export const RESEARCH_RESPONSES = 2
+
+/** 조사의 진행 단계 사건(`event: stage`) — 답 글보다 먼저 `expand` → `search` → `write` 순. */
+export type ResearchStage =
+  | { readonly stage: 'expand' }
+  | { readonly stage: 'search'; readonly queries: readonly string[] }
+  | { readonly stage: 'write'; readonly pages: number }
+
+/** 단계 사건의 데이터를 읽는다 — 모양이 틀리면 null(화면은 모르는 사건처럼 무시한다). */
+export function readResearchStage(data: unknown): ResearchStage | null {
+  if (typeof data !== 'object' || data === null) return null
+  const d = data as Record<string, unknown>
+  if (d.stage === 'expand') return { stage: 'expand' }
+  if (d.stage === 'search' && Array.isArray(d.queries) && d.queries.every((q) => typeof q === 'string')) return { stage: 'search', queries: d.queries as string[] }
+  if (d.stage === 'write' && typeof d.pages === 'number' && Number.isInteger(d.pages) && d.pages >= 0) return { stage: 'write', pages: d.pages }
+  return null
+}
+
 // ── 붙인 파일(FI-1 · 정본 [보강 FI-0]) ─────────────────────────────────
 
 /** 한 메시지에 붙이는 파일 수(FI-0 ② — 파일이 받는 번호 넷(여덟의 절반)과 맞물린다 · 이번에 붙인 것은 모두 번호를 받는다 · DB 트리거). */
