@@ -30,6 +30,8 @@ import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, r
 import { basename, join, resolve } from 'node:path'
 import pg from 'pg'
 
+import { trimTurboCache } from './trim-turbo-cache.mjs'
+
 const { databaseOf, formatSeconds, parseDotEnv, parseRunSummary, withDatabase, withRedisDb } = await import('../src/lib/testing/e2e-report.ts')
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -161,6 +163,9 @@ if (only === null) {
 if (only === null) {
   const t = Date.now()
   const log = join(LOGS, `${stamp}-build.log`)
+  // 복사본의 Turbopack 캐시도 상한을 넘으면 지운다 — 여기는 `next build` 를 직접 불러 `prebuild` 가 돌지 않는다
+  const trimmed = trimTurboCache(DIR)
+  if (trimmed !== null) say(trimmed)
   if ((await runLogged(process.execPath, [join('node_modules', 'next', 'dist', 'bin', 'next'), 'build'], { cwd: DIR, env, log })) !== 0) fail(`빌드 실패\n${tail(log, 40)}`)
   say(`빌드 ${formatSeconds(Date.now() - t)}`)
 }
