@@ -14,6 +14,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import Link from '@/app/link'
 import { useRouter } from 'next/navigation'
 
@@ -33,9 +34,36 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
   const [done, setDone] = useState<Done | null>(null)
   const boxRef = useRef<HTMLDivElement | null>(null)
 
+  // 포커스 — 열면 창 안으로 · Tab 은 창 안에서만 돈다 · 닫으면 연 단추로 돌아간다(UI-1)
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    boxRef.current?.focus()
+    return () => {
+      if (opener !== null && opener.isConnected) opener.focus()
+    }
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        onClose()
+        return
+      }
+      if (e.key !== 'Tab') return
+      const box = boxRef.current
+      if (box === null) return
+      const items = [...box.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled])')]
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      if (!box.contains(active) || (e.shiftKey && (active === first || active === box))) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -66,14 +94,16 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/30 pt-24" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+  // 문서 맨 위로 띄운다 — 사이드바(쌓임 맥락) 안에 그리면 데이터베이스 화면의 도구줄 아래로 깔리고 사이드바가 접히면 함께 잘린다(AI 만들기 창과 같다)
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-24" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         ref={boxRef}
         role="dialog"
         aria-label="가져오기"
+        tabIndex={-1}
         data-testid="import-dialog"
-        className="flex w-96 flex-col gap-3 rounded-lg border border-neutral-200 bg-white p-4 shadow-xl dark:border-neutral-800 dark:bg-neutral-950"
+        className="flex w-96 max-w-[95vw] flex-col outline-none gap-3 rounded-lg border border-neutral-200 bg-white p-4 shadow-xl dark:border-neutral-800 dark:bg-neutral-950"
       >
         <h2 className="text-sm font-medium">가져오기</h2>
         <p className="text-xs text-neutral-500">
@@ -154,6 +184,7 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

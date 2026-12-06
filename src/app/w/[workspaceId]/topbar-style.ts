@@ -10,6 +10,12 @@
 export const TOPBAR_BUTTON =
   'inline-flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-md px-2 text-sm text-[rgb(44,44,43)] hover:bg-[rgba(33,27,23,0.05)] disabled:opacity-40 aria-expanded:bg-[rgba(33,27,23,0.05)] dark:text-neutral-200 dark:hover:bg-white/5 dark:aria-expanded:bg-white/5'
 
+/**
+ * 좁은 화면(md 미만)의 팝오버 자리 — 단추 기준이 아니라 화면 기준으로 고정하고 좌우 여백 12px(UI-1 · VA-2 의 업데이트 패널과 같은 꼴).
+ * 단추가 오른쪽 끝에 있지 않거나 패널이 단추 왼쪽 자리보다 넓으면 단추 기준 자리는 화면 왼쪽 밖으로 넘친다. 넓은 화면은 그대로.
+ */
+export const NARROW_POPOVER = 'max-md:fixed max-md:inset-x-3 max-md:top-14 max-md:mt-0 max-md:w-auto max-md:max-w-none'
+
 /** 아이콘 단추(즐겨찾기 …) — 28×28. */
 export const TOPBAR_ICON_BUTTON =
   'inline-flex h-7 w-7 flex-none items-center justify-center rounded-md text-base text-[rgb(44,44,43)] hover:bg-[rgba(33,27,23,0.05)] disabled:opacity-40 dark:text-neutral-200 dark:hover:bg-white/5'

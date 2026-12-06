@@ -17,14 +17,14 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { TOPBAR_ICON_BUTTON } from '../topbar-style'
+import { NARROW_POPOVER, TOPBAR_ICON_BUTTON } from '../topbar-style'
 
 /** 메뉴 줄(노션 실측: 높이 28px · 둥글기 6px · 글자 14px · 마우스를 올리면 따뜻한 회색 5%). 메뉴 안의 부품이 쓴다. */
 export const MENU_ROW =
   'flex h-7 w-full items-center gap-2 whitespace-nowrap rounded-md px-2 text-left text-sm text-[rgb(44,44,43)] hover:bg-[rgba(33,27,23,0.05)] disabled:opacity-40 dark:text-neutral-200 dark:hover:bg-white/5'
 
 /** 메뉴 안에서 열린 패널의 자리 — 카드의 오른쪽 위 · 조상의 숨김을 이긴다. */
-export const MENU_PANEL_PLACE = 'absolute right-0 top-0 z-20 visible'
+export const MENU_PANEL_PLACE = `absolute right-0 top-0 z-20 visible ${NARROW_POPOVER}`
 
 type PageMenuApi = {
   /** 이 부품의 패널이 열렸는가 — 열리면 목록을 닫고 카드가 패널 자리가 된다. */
@@ -139,7 +139,7 @@ export function PageMenu({ children }: { children: ReactNode }) {
         aria-label="페이지 메뉴"
         hidden={!open && !held}
         data-holding={held || undefined}
-        className={`absolute right-0 top-full z-40 mt-1 w-64 ${
+        className={`absolute right-0 top-full z-40 mt-1 w-64 ${NARROW_POPOVER} ${
           held
             ? ''
             : 'popover-surface p-1'
