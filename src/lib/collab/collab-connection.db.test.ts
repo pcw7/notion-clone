@@ -45,6 +45,7 @@ import { edit, findBlock } from '../testing/collab-peers.ts'
 import { APP_ORIGIN, cookieOf, holdableFeed, join, ready, startServer, waitFor, type Running } from '../testing/collab-server-harness.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import {
+  discardedNotice,
   memoryPendingEditStore,
   openCollabConnection,
   rejectionAction,
@@ -54,7 +55,7 @@ import {
   type DiscardedDoc,
 } from './collab-connection.ts'
 import { collabDocumentName } from './collab-protocol.ts'
-import { loadDocState } from './doc-store.ts'
+import { loadDocState, overrideMaxDocBytes } from './doc-store.ts'
 import { readBodyYDoc } from './ydoc.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -348,6 +349,36 @@ describe('④ 쓰기가 거부되면', () => {
     await waitFor('새 문서의 편집이 확인됐다', async () => store.entries.size === 0 && (await logTexts(pageId, '다시 ')))
     assert.equal(me.connection.snapshot().closed, null)
   })
+
+  test('★ 문서가 크기 상한을 넘으면(DS-1) 같은 길로 버리고 다시 연다 — 이유는 doc_too_large · 화면 말이 까닭을 말하고 · 새 문서의 작은 편집은 쌓인다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { workspaceId, owner, pageId, blockId } = await fixture()
+    const loaded = await loadDocState(owner.ctx, pageId)
+    assert.ok(loaded.ok)
+    const restore = overrideMaxDocBytes(Y.encodeStateAsUpdate(loaded.value.ydoc).byteLength + 400)
+    t.after(restore)
+    const running = await startServer(t)
+    const store = memoryPendingEditStore()
+    const me = await open(t, running, owner, { workspaceId, pageId }, store)
+    await waitFor('연결', settled(me))
+    const logBefore = await logLength(pageId)
+    const first = me.doc()
+
+    edit(first, typeAt(blockId, 'x'.repeat(3000)))
+    await waitFor('버렸다', () => me.discarded.length === 1)
+    assert.deepEqual(
+      me.discarded.map((d) => [d.reason, d.unconfirmed, d.doc === first]),
+      [['doc_too_large', true, true]],
+    )
+    assert.match(discardedNotice('doc_too_large'), /문서가 너무 커서 더 쓸 수 없습니다 — 일부를 하위 페이지로 옮기세요/)
+    assert.doesNotMatch(discardedNotice('forbidden'), /너무 커서/)
+    assert.equal(store.entries.size, 0, '버린 편집의 보존본이 남았다')
+    await waitFor('새 문서로 바꿨다', () => me.doc() !== first && settled(me)())
+    assert.equal(await logLength(pageId), logBefore, '거부된 편집이 쌓였다')
+
+    edit(me.doc(), typeAt(blockId, '작은 '))
+    await waitFor('새 문서의 편집이 확인됐다', async () => store.entries.size === 0 && (await logTexts(pageId, '작은 ')))
+  })
 })
 
 // ── ⑤ 읽기 전용 ────────────────────────────────────────────────────
@@ -495,7 +526,7 @@ describe('⑦ 서버가 판정하지 못해 닫으면', () => {
 
 describe('닫힌 이유 → 하는 일', () => {
   test('쓰기 거부 · 강등 · 모르는 이유는 버리고 다시 열기 — 세션 · 권한 · 설정 · 판정 실패는 각자', () => {
-    const reopen = ['forbidden', 'too_large', 'invalid_update', 'missing_dependencies', 'page_ref_forbidden', 'page_ref_too_deep', 'page_ref_unknown', '처음 보는 이유']
+    const reopen = ['forbidden', 'too_large', 'doc_too_large', 'invalid_update', 'missing_dependencies', 'page_ref_forbidden', 'page_ref_too_deep', 'page_ref_unknown', '처음 보는 이유']
     for (const reason of reopen) assert.equal(rejectionAction(reason), 'reopen', reason)
     assert.equal(rejectionAction('not_found'), 'not_found')
     assert.equal(rejectionAction('unauthenticated'), 'login')

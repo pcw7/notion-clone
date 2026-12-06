@@ -48,6 +48,7 @@ import {
   projectionLag,
   type BodyCommit,
   type DocOrigin,
+  type DocSizeVerdict,
 } from '../collab/doc-store.ts'
 import { hasUnknownBodyContent } from '../collab/repair.ts'
 import { readBodyPm } from '../collab/ydoc.ts'
@@ -76,6 +77,8 @@ export type BodyWriteResult =
   | (Extract<ProjectBodyResult, { ok: true }> & { readonly commit: BodyCommit })
   | Exclude<ProjectBodyResult, { ok: true }>
   | Extract<SaveBodyResult, { reason: 'page_ref_unknown' }>
+  /** 쓰고 나면 문서가 크기 상한(`limit` 바이트)을 넘는다(DS-1) — 투영하기 전에 거부한다. 행도 로그도 그대로다. */
+  | { readonly ok: false; readonly reason: 'doc_too_large'; readonly limit: number }
 
 export type FinishOptions = {
   /** 압축 기준. 없으면 `COMPACT_EVERY`. */
@@ -119,6 +122,8 @@ export type PageBodyWrite = {
   change(change: EditorChange): void
   /** 참여자가 보낸 update 를 적용한다(`appendDocUpdate`). 실패를 돌려주면 이 단위는 끝낼 수 없다. */
   applyUpdate(update: Uint8Array): 'applied' | 'invalid_update' | 'missing_dependencies'
+  /** 지금 본문이 크기 상한 안인가(DS-1 · `doc-store.ts` `judgeDocSize`) — `finish` 가 먼저 본다. 쓰고 나서 부르면 그 쓰기를 판정한다. */
+  checkDocSize(): DocSizeVerdict
   /** 바뀐 본문을 행으로 투영하고, 받아들여지면 로그에 쌓는다. 거부면 아무것도 쌓지 않고 거부를 돌려준다. */
   finish(options?: FinishOptions): Promise<BodyWriteResult>
   /**
@@ -158,7 +163,11 @@ export async function openPageBody(
     read: () => session.read().doc,
     change: (change) => session.change(change),
     applyUpdate: (update) => session.applyUpdate(update),
+    checkDocSize: () => session.checkDocSize(),
     async finish(options = {}) {
+      // 크기 상한(DS-1) — 적용한 뒤 · **투영하기 전에**. 투영한 뒤에 거부하면 행을 되돌려야 한다.
+      const size = session.checkDocSize()
+      if (!size.ok) return { ok: false, reason: 'doc_too_large', limit: size.limit } as const
       // ③의 행 쓰기가 페이지 행을 바꿨을 수 있다(경로 · 버전) — 잠근 행을 다시 읽는다.
       const page = await tx.queryOne<ProjectablePage>(
         `SELECT id, ancestor_path, perm_scope_id, version, properties
@@ -358,6 +367,8 @@ export type AppendFailure =
   /** 고칠 수 있지만 페이지가 잠겼다(7f-1 · F-06-16) — 풀어야 고친다. */
   | 'locked'
   | 'too_large'
+  /** 쓰고 나면 문서가 크기 상한(`MAX_DOC_BYTES`)을 넘는다 — 연결을 닫고 브라우저가 버린 내용을 보여 준다(DS-1). 키우지 않는 쓰기는 받는다. */
+  | 'doc_too_large'
   /** Yjs update 로 읽히지 않는다. */
   | 'invalid_update'
   /** 앞선 update 가 없어 전부 적용되지 않는다. 보낸 쪽이 state vector 로 다시 맞춰야 한다. */
@@ -454,6 +465,8 @@ export async function appendDocUpdate(
     const applied = body.applyUpdate(update)
     if (applied !== 'applied') return { ok: false, reason: applied } as const
     if (!body.changed) return { ok: true, seq: body.seq, appended: false, repair: null } as const
+    // 쌓인 본문의 크기 상한(DS-1) — 적용한 뒤 · 쌓기 전에. 거부하면 세션(Y.Doc)은 버려지고 아무것도 쌓이지 않는다(다음 update 는 그대로 받는다)
+    if (!body.checkDocSize().ok) return { ok: false, reason: 'doc_too_large' } as const
     if (before !== null && suggestOnlyViolation(before, readBodyPm(body.ydoc), ctx.userId) !== null) {
       return { ok: false, reason: 'suggest_only' } as const
     }

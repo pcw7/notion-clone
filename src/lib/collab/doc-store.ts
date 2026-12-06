@@ -120,6 +120,111 @@ export type DocOrigin = (typeof DOC_ORIGINS)[number]
  */
 export const MAX_DOC_UPDATE_BYTES = 1024 * 1024
 
+/**
+ * 문서 한 개의 인코딩된 상태(`Y.encodeStateAsUpdate` 길이) 상한 — F-12-16 의 본문 한도 가운데 "쌓인 본문" 몫이다(DS-1 · 정본 [보강 DS-1]).
+ * update 한 개의 상한(위)은 쌓이는 크기를 막지 못한다.
+ *
+ * 16 MiB — LP-1 의 측정(블록 1만 · 헤딩 1천 = 2.2MB)의 7배다. 1만 블록 페이지가 여유 있게 들어가고, 협업 서버가 문서를 통째로 들고(힙은 이것의
+ * 십수 배) 첫 동기가 이 크기를 한 번에 보내는 비용이 감당되는 위쪽이다. **쓰기에만 건다** — 이미 넘은 문서는 열고 읽는다.
+ */
+export const MAX_DOC_BYTES = 16 * 1024 * 1024
+
+let docBytesLimit = MAX_DOC_BYTES
+
+/**
+ * 지금 적용되는 상한. 시험이 작게 바꾼다(`overrideMaxDocBytes`) — 실제로 16 MiB 를 만들지 않으려고 모듈 값 하나를 바꾸는 쪽을 골랐다: 상한을
+ * 보는 곳이 공개 API · 자동화 · AI · 복원 · 가져오기까지 열 곳이 넘어 옵션으로 흘리면 곳곳이 새고, 시험 파일마다 프로세스가 따로라 섞이지 않는다.
+ */
+export function currentMaxDocBytes(): number {
+  return docBytesLimit
+}
+
+/** 시험 전용 — 상한을 바꾸고 되돌리는 함수를 돌려준다. 앱 코드는 부르지 않는다. */
+export function overrideMaxDocBytes(limit: number): () => void {
+  const previous = docBytesLimit
+  docBytesLimit = limit
+  return () => {
+    docBytesLimit = previous
+  }
+}
+
+/**
+ * update 한 바이트가 합쳐 인코딩할 때 키울 수 있는 크기의 위쪽 배수(어림 `estimateDocBytes` 의 꼬리 몫).
+ *
+ * 조각을 그냥 더하면 **작게 어린다**: 앞선 구조체의 한가운데에 끼우거나 지우면 Yjs 가 그 구조체를 둘로 가르고, 갈라진 오른쪽 조각에 머리가 새로 붙는다
+ * (info 1 + origin 10 + rightOrigin 10 + 길이 5 = 최대 26바이트 — 클라이언트 id · clock 이 varint 최대 5바이트일 때). update 한 구조체(≥ 5바이트) ·
+ * 지움 범위(≥ 2바이트)는 앞선 구조체를 많아야 둘 가른다 → 최대 52 / 2 = 26 배. 실제 편집은 한두 배도 안 되지만 **상한을 지나치지 않게** 위쪽으로 잡는다.
+ * 스냅샷은 쓸 때 그 시점의 전체 인코딩이라 이 배수가 필요 없다 — 꼬리(스냅샷 뒤 update ≤ `COMPACT_EVERY` 개)만 곱하므로 어림은 여전히 싸고, 상한에서
+ * 멀리 떨어진 문서는 정확히 재지 않는다(`judgeDocSize`).
+ */
+export const UPDATE_GROWTH_FACTOR = 32
+
+/**
+ * 문서의 인코딩 크기를 싸게 어림한다 — 스냅샷 바이트 + (그 뒤 update · 이 세션의 변경 바이트) × `UPDATE_GROWTH_FACTOR`. 인코딩하지 않고 이미 아는 값으로
+ * 센다. **실제 크기 이상이어야 한다**(작게 어리면 상한을 지나친다 — `doc-size-cap.db.test.ts` 가 쌓아 가며 고정한다).
+ *
+ * @param snapshot 스냅샷 바이트(문서를 만든 첫 조각 · 그 시점의 전체 인코딩)
+ * @param tail 그 뒤의 update · 이 세션의 변경
+ */
+export function estimateDocBytes(snapshot: { readonly byteLength: number }, tail: readonly { readonly byteLength: number }[]): number {
+  let tailBytes = 0
+  for (const part of tail) tailBytes += part.byteLength
+  return snapshot.byteLength + tailBytes * UPDATE_GROWTH_FACTOR
+}
+
+export type DocSizeVerdict = { readonly ok: true } | { readonly ok: false; readonly limit: number; readonly bytes: number }
+
+/** 쓰기가 문서를 상한 너머로 키웠다 — `commit` 이 던진다(호출자의 트랜잭션이 되돌아간다). 호출자는 먼저 `checkDocSize` 로 거른다. */
+export class DocTooLargeError extends Error {
+  readonly limit: number
+  readonly bytes: number
+  constructor(limit: number, bytes: number) {
+    super(`문서가 상한(${limit}바이트)을 넘는다: ${bytes}바이트`)
+    this.name = 'DocTooLargeError'
+    this.limit = limit
+    this.bytes = bytes
+  }
+}
+
+/** 지우기만 한 쓰기가 문서를 키워도 되는 천장 — 상한의 이 배수까지(아래 ③). */
+export const DELETE_CEILING_FACTOR = 2
+
+/**
+ * 세션이 쓴 뒤 문서가 상한 안인가(DS-1). 받는 쓰기는 셋 가운데 하나다.
+ *
+ *   ① 어림(`estimateDocBytes` — 스냅샷 + 꼬리 × 배수 · 실제 이상)이 상한 안이다 — 인코딩하지 않는다(보통의 편집은 여기서 끝난다)
+ *   ② 어림은 넘었지만 정확히 재니 상한 안이다(합쳐 인코딩하면 어림보다 작다)
+ *   ③ **키우지 않는 쓰기** — 이미 상한을 넘은 문서에서도 줄이는 길은 열어 둔다:
+ *      · 적용 뒤 크기 ≤ 적용 전 크기(정확히 잰다)
+ *      · **지우기만 한 쓰기**(state vector 가 그대로 — 새 구조체가 없다)는 **상한의 두 배(`DELETE_CEILING_FACTOR`)까지** 받는다. 지우면 가운데가
+ *        갈라져 머리가 늘고 무덤이 생겨 인코딩이 몇 바이트 **커질 수** 있다 — 이 줄이 없으면 상한 근처의 문서에서 글자 하나를 못 지운다.
+ *        **천장을 두는 까닭**: 지우기를 통째로 풀어 주면 긴 글을 한 글자씩 건너뛰며 지워 남은 글자를 낱낱의 구조체로 가를 수 있다 — 남은 글자마다
+ *        머리가 붙어 문서가 몇 배로 커진다(지울 글이 있는 만큼). 보통의 쓰기는 상한을 못 넘으니 천장 위의 문서는 상한 전부터 컸던 것뿐이고,
+ *        거기서는 줄이는 지우기(위 줄)만 받는다(오케스트레이터 검토에서 고침 — 외주는 크기를 보지 않고 받았다)
+ *
+ * 쓰지 않은 세션(읽기 · 재전송)은 늘 받는다. 수선(`repairBodyYDoc`)이 쌓기 직전에 덧붙이는 몇 바이트는 이 판정 밖이다.
+ */
+export function judgeDocSize(input: {
+  readonly ydoc: Y.Doc
+  readonly changed: boolean
+  readonly estimate: number
+  readonly openedVector: Uint8Array
+  readonly baseParts: readonly Uint8Array[]
+}): DocSizeVerdict {
+  const limit = docBytesLimit
+  if (!input.changed || input.estimate <= limit) return { ok: true }
+  const after = Y.encodeStateAsUpdate(input.ydoc).byteLength
+  if (after <= limit) return { ok: true }
+  const vector = Y.encodeStateVector(input.ydoc)
+  const deleteOnly = vector.byteLength === input.openedVector.byteLength && vector.every((byte, i) => byte === input.openedVector[i])
+  if (deleteOnly && after <= limit * DELETE_CEILING_FACTOR) return { ok: true }
+  const base = new Y.Doc()
+  for (const part of input.baseParts) Y.applyUpdate(base, part)
+  const before = Y.encodeStateAsUpdate(base).byteLength
+  base.destroy()
+  return after <= before ? { ok: true } : { ok: false, limit, bytes: after }
+}
+
 /** 합치지 않은 update 가 이만큼 쌓이면 쓰기가 스냅샷을 새로 쓴다. */
 export const COMPACT_EVERY = 100
 
@@ -181,6 +286,13 @@ export type BodyDocSession = {
   readonly touchedMentions: boolean
   /** 지금 본문을 정규화해 읽는다(`readBodyYDoc`). 투영이 이것으로 읽었으면 쌓을 때 같은 것을 넘긴다(`CommitOptions`). */
   read(options?: BodyReadOptions): BodyRead
+  /** 지금 문서의 인코딩 크기를 싸게 어림한다(스냅샷 + 꼬리 × 배수 · 실제 이상) — `estimateDocBytes`. */
+  docSizeEstimate(): number
+  /**
+   * 문서 크기 상한(`MAX_DOC_BYTES`)을 넘겼는가 — 적용한 뒤 · 쌓기 전에 본다(DS-1). 넘겼으면 이 세션은 쌓을 수 없다(`commit` 이 던진다).
+   * 이 세션이 본문을 바꾸지 않았으면 늘 통과한다(이미 상한을 넘은 문서도 읽고 · 지우고 · 서식을 바꾼다 — `judgeDocSize`).
+   */
+  checkDocSize(): DocSizeVerdict
   /** ProseMirror 변경을 쓴다 — 서버 명령 경로 ②(`body-edit.ts`). */
   change(change: EditorChange): void
   /** 참여자가 보낸 update 를 적용한다 — 경로 ①. 실패를 돌려준 세션은 쌓을 수 없다. */
@@ -249,9 +361,12 @@ export async function openBodyDoc(
   if (locked === null) throw new Error(`옮긴 직후의 스냅샷이 없다: ${pageId}`)
   const lockedMergedSeq = locked.merged_seq
 
-  const state = await readState(tx, pageId)
-  if (state === null) throw new Error(`잠근 스냅샷을 읽지 못했다: ${pageId}`)
+  const read = await readStateParts(tx, pageId)
+  if (read === null) throw new Error(`잠근 스냅샷을 읽지 못했다: ${pageId}`)
+  const { state, parts: baseParts } = read
   const { ydoc } = state
+  // 크기 상한(DS-1) — 연 순간의 state vector 로 "새 구조체를 넣었는가"를 가른다(지우기만 했으면 같다)
+  const openedVector = Y.encodeStateVector(ydoc)
   // 버전 기록(8d-1) — 이번 변경을 적용하기 **전에**, 아직 버전이 담지 않은 편집이 있고 남길 때가 되었으면 지금 상태를 남긴다. 판정이
   // 이 잠금 안이라 쓰기가 몇 프로세스에서 오든 버전이 둘 생기지 않는다(`history/record.ts` 머리말).
   await recordVersionIfDue(tx, { workspaceId: ctx.workspaceId, pageId, ydoc, seq: state.seq, intent: options.versionIntent ?? 'write' })
@@ -269,6 +384,14 @@ export async function openBodyDoc(
   const assertOpen = (): void => {
     if (status === 'committed') throw new Error(`이미 쌓은 본문 세션이다: ${pageId}`)
   }
+  let sizeVerdict: { readonly changes: number; readonly verdict: DocSizeVerdict } | null = null
+  const estimate = (): number => estimateDocBytes(baseParts[0], [...baseParts.slice(1), ...changes])
+  const checkDocSize = (): DocSizeVerdict => {
+    if (sizeVerdict?.changes === changes.length) return sizeVerdict.verdict
+    const verdict = judgeDocSize({ ydoc, changed: changes.length > 0, estimate: estimate(), openedVector, baseParts })
+    sizeVerdict = { changes: changes.length, verdict }
+    return verdict
+  }
 
   return {
     pageId,
@@ -285,6 +408,8 @@ export async function openBodyDoc(
       return touchedMentions
     },
     read: (options) => readBodyYDoc(ydoc, pageId, options),
+    docSizeEstimate: estimate,
+    checkDocSize,
     change(change) {
       assertOpen()
       writeEditorChange(ydoc, change, SERVER_COMMAND_ORIGIN)
@@ -314,6 +439,10 @@ export async function openBodyDoc(
     async commit(options) {
       assertOpen()
       if (status === 'broken') throw new Error(`적용하지 못한 update 가 있는 세션은 쌓을 수 없다: ${pageId}`)
+      // 크기 상한(DS-1) — 모든 쓰기가 지나는 문. 호출자가 먼저 `checkDocSize` 로 거르지만(투영 전에) 거르지 않은 길도 여기서 막힌다.
+      // 던지면 호출자의 트랜잭션이 통째로 되돌아가고 이 세션의 Y.Doc 은 버려진다(세션은 트랜잭션마다 새로 읽는다).
+      const size = checkDocSize()
+      if (!size.ok) throw new DocTooLargeError(size.limit, size.bytes)
       status = 'committed'
       ydoc.off('update', collect)
       if (changes.length === 0 && options.repairWithoutChanges !== true) return { appended: false, seq: state.seq }
@@ -424,6 +553,11 @@ export async function readBodyState(tx: Tx, pageId: string): Promise<DocState | 
 
 /** 스냅샷 + 그 뒤의 update. 옮기지 않은 페이지면 null. */
 async function readState(tx: Tx, pageId: string): Promise<DocState | null> {
+  return (await readStateParts(tx, pageId))?.state ?? null
+}
+
+/** `readState` 와 같되 문서를 만든 바이트(스냅샷 + 그 뒤 update)도 돌려준다 — 크기 어림(DS-1)이 쓴다. */
+async function readStateParts(tx: Tx, pageId: string): Promise<{ readonly state: DocState; readonly parts: readonly Uint8Array[] } | null> {
   const snapshot = await tx.queryMaybe<{ state: Buffer; merged_seq: string }>(
     `SELECT state, merged_seq FROM doc_snapshot WHERE page_id = $1`,
     [pageId],
@@ -436,7 +570,10 @@ async function readState(tx: Tx, pageId: string): Promise<DocState | null> {
   const ydoc = new Y.Doc()
   Y.applyUpdate(ydoc, snapshot.state)
   for (const row of updates) Y.applyUpdate(ydoc, row.payload)
-  return { ydoc, seq: updates.at(-1)?.seq ?? snapshot.merged_seq }
+  return {
+    state: { ydoc, seq: updates.at(-1)?.seq ?? snapshot.merged_seq },
+    parts: [snapshot.state, ...updates.map((row) => row.payload)],
+  }
 }
 
 async function lockSnapshot(tx: Tx, pageId: string): Promise<{ merged_seq: string; projected_seq: string } | null> {
