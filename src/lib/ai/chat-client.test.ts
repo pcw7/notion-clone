@@ -69,6 +69,25 @@ test('★ session → delta… → done — 대화가 먼저 서고 조각이 �
   })
 })
 
+test('★ 조사의 단계 사건(RS-1 · event: stage)은 지금 대화 화면이 모르는 사건 — 무시하고 글 · 끝은 그대로 받는다', async () => {
+  const pieces: string[] = []
+  let opened = 0
+  const body = sse(
+    ['session', { sessionId: PAGE, title: '알파', created: true, messageId: 'm1', model: 'fake-model' }],
+    ['stage', { stage: 'expand' }],
+    ['stage', { stage: 'search', queries: ['알파', '마감'] }],
+    ['stage', { stage: 'write', pages: 2 }],
+    ['delta', { text: '보고서 [1]' }],
+    ['done', { status: 'completed', truncated: false, quota: null, sources: [{ n: 1, pageId: PAGE, title: '계획', cited: true }], messageId: 'm2', model: 'fake-model' }],
+  )
+  const outcome = await streamChat('ws', { sessionId: null, message: '알파?', scope: { kind: 'workspace' } }, new AbortController().signal, { onOpened: () => (opened += 1), onDelta: (t) => pieces.push(t) }, async () =>
+    new Response(streamOf(body), { headers: { 'content-type': 'text/event-stream' } }),
+  )
+  assert.equal(opened, 1)
+  assert.deepEqual(pieces, ['보고서 [1]'])
+  assert.equal(outcome.kind, 'done')
+})
+
 test('★ 빈 결과(QA-2) — done 의 status no_sources · 알림 글은 delta 로 · 출처의 블록을 읽는다 · 검색에서 물었으면 fromSearch 를 싣는다', async () => {
   const pieces: string[] = []
   const block = '66666666-7777-4888-8999-aaaaaaaaaaaa'

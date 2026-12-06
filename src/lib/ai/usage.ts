@@ -193,6 +193,28 @@ export type AiGateRefusal =
 
 export type AiReserveResult = { readonly ok: true; readonly reservation: AiReservation } | AiGateRefusal
 
+export type AiPeek = { readonly ok: true } | { readonly ok: false; readonly limit: AiLimitKind; readonly resetsAt: string | null }
+
+/**
+ * 지금 응답 하나를 더 예약할 수 있는가 — **아무것도 쓰지 않고** 같은 판정(`decideAiQuota` — 앱 전체 하루 · 창 · 월 · 체험 · 보충)만 본다. 조사(RS-1)가 응답
+ * 둘을 쓰므로, 첫 응답을 예약한 **직후** 이것으로 "하나 더" 가 되는지 보고 모자라면 공급자를 하나도 부르지 않고 한도 오류로 닫는다(fail-closed — 두 번째
+ * 예약이 경합으로 실패해도 거기서 멈춘다 · 이것은 시작 전에 막는 그물일 뿐 진짜 게이트는 여전히 `reserveAiResponse`).
+ */
+export async function peekAiLimit(workspaceId: string, options: { readonly config: AiConfig; readonly now?: Date }): Promise<AiPeek> {
+  const now = options.now ?? new Date()
+  return withReadTransaction(async (tx) => {
+    const daily = await tx.queryMaybe<{ responses: number }>(`SELECT responses FROM ai_daily_usage WHERE day = $1::date`, [utcDayOf(now)])
+    const decision = decideAiQuota(
+      now,
+      await aiLimitsIn(tx, workspaceId),
+      await aiCountsIn(tx, workspaceId, now),
+      await aiGrantsIn(tx, workspaceId, now),
+      { used: daily?.responses ?? 0, cap: options.config.dailyCap },
+    )
+    return decision.ok ? { ok: true } : { ok: false, limit: decision.limit, resetsAt: decision.resetsAt?.toISOString() ?? null }
+  })
+}
+
 /**
  * 응답 하나를 예약한다 — 공급자를 부르기 **전에**. 거부면 아무것도 쓰지 않는다.
  *

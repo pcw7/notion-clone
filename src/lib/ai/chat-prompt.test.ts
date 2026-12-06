@@ -78,7 +78,7 @@ test('★ ① 요청 — 질문은 비지 않는다 · 범위는 워크스페이
   const ok = parseChatBody({ message: '  알파 마감은?  ' }, 6000)
   assert.deepEqual(ok, {
     ok: true,
-    value: { sessionId: null, question: '알파 마감은?', scope: { kind: 'workspace' }, model: undefined, mentions: [], fromSearch: false, attachments: [], skill: null },
+    value: { sessionId: null, question: '알파 마감은?', scope: { kind: 'workspace' }, model: undefined, mentions: [], fromSearch: false, attachments: [], skill: null, mode: 'chat' },
   })
   // 검색에서 물었는가(QA-2) — 참 · 거짓 · 없음(거짓) · 다른 모양은 틀렸다
   const from = (v: unknown) => parseChatBody({ message: 'q', fromSearch: v }, 6000)
