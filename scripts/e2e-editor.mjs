@@ -46448,16 +46448,35 @@ async function main() {
         await send('Page.navigate', { url: DB_URL })
         return waitFor(has('[data-testid="db-templates-button"]'), 15000)
       }
+      // FL-4 — `▾` 에 React 가 붙기 전의 누름은 버려진다(서버가 그린 단추가 먼저 선다 · 첫 판 · 375px 로 다시 연 화면에서 목록이 열리지 않았다). 붙을 때까지 기다린 뒤 누른다
       const openList = async () => {
+        await waitHydrated('[data-testid="db-add-row-menu"]', 15000)
         await clickSelector('[data-testid="db-add-row-menu"]')
         return waitFor(has(ROW('[data-testid="db-new-template"]')), 8000)
       }
+      const MORE = ROW('[data-testid="db-new-template-more"]')
+      const ITEM = ROW('[data-testid="db-new-template-repeat-open"]')
+      // FL-4 — `•••` 의 상태를 한 줄로(실패 상세에 싣는다): 붙었나 · 크기 · 보이나 · 펼쳐졌나 · 하위 메뉴가 DOM 에 있나 · 포커스 · 목록이 열려 있나
+      const moreState = () => evaluate(`(() => { const b = document.querySelector(${JSON.stringify(MORE)}); const a = document.activeElement
+        const r = b?.getBoundingClientRect(); const s = b ? getComputedStyle(b) : null
+        return { present: !!b, hydrated: !!b && Object.keys(b).some((k) => k.startsWith('__reactProps')), w: r ? Math.round(r.width) : null, h: r ? Math.round(r.height) : null,
+          x: r ? Math.round(r.x) : null, y: r ? Math.round(r.y) : null, visibility: s?.visibility ?? null, expanded: b?.getAttribute('aria-expanded') ?? null,
+          actions: !!document.querySelector('[data-testid="db-new-template-actions"]'), item: !!document.querySelector(${JSON.stringify(ITEM)}),
+          listOpen: !!document.querySelector('[data-testid="db-new-menu"]'), active: a?.dataset?.testid ?? a?.tagName ?? null, inflight: ${inflightCount()} } })()`)
       const openEditor = async () => {
-        await clickSelector(ROW('[data-testid="db-new-template-more"]'))
+        // 누르기 전에 `•••` 가 붙었나 · 보이나(FL-4) — 못 서면 누르지 않고 상세를 싣는다
+        const hydrated = await waitHydrated(MORE, 10000)
+        const before = await moreState()
+        // 첫 전제(`•••` 가 서 있다)가 없으면 누르지 않고 멈춘다 — 뒤 줄이 연쇄로 떨어지지 않게(상세는 `before`). 누름은 다시 하지 않는다(토글이라 두 번째가 닫는다)
+        if (!before.present) return { itemFocused: false, ready: false, hydrated, before }
+        await clickSelector(MORE)
+        const actionsUp = await waitFor(has(ITEM), 5000)
         const itemFocused = await focusIs('db-new-template-repeat-open', T)
-        await clickSelector(ROW('[data-testid="db-new-template-repeat-open"]'))
+        const afterMore = itemFocused ? null : await moreState()
+        if (!actionsUp) return { itemFocused, ready: false, hydrated, before, afterMore }
+        await clickSelector(ITEM)
         const ready = await waitFor(`document.querySelector(${JSON.stringify(EDITOR)})?.dataset.loading === 'false'`, 10000)
-        return { itemFocused, ready }
+        return ready && itemFocused ? { itemFocused, ready } : { itemFocused, ready, hydrated, before, afterMore, afterItem: await moreState() }
       }
       // 칸의 값 — React 가 듣는 input · change 를 함께(날짜 · 시각 · 숫자 칸 · 고르개)
       const setField = (testId, value) => evaluate(`(() => {
