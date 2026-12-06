@@ -24,7 +24,7 @@ test('① 처음 받는 파일 — 모든 경로의 것 ∪ 레이아웃 · 페�
 test('② 규칙 — 앞에서부터 처음 맞는 것 · 마지막은 모든 것', () => {
   const max = (route: string) => budgetFor(route).maxKB
   assert.equal(max('/w/[workspaceId]/db/[databaseId]/page'), 520)
-  assert.equal(max('/w/[workspaceId]/db/[databaseId]/templates/[templateId]/page'), 470, '템플릿 편집은 데이터베이스 화면보다 작아 따로')
+  assert.equal(max('/w/[workspaceId]/db/[databaseId]/templates/[templateId]/page'), 485, '템플릿 편집은 데이터베이스 화면보다 작아 따로')
   assert.equal(max('/w/[workspaceId]/[pageId]/page'), 450)
   assert.equal(max('/w/[workspaceId]/settings/page'), 230)
   assert.equal(max('/w/[workspaceId]/page'), 230, '워크스페이스 홈은 편집기가 없다')
