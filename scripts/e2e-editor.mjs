@@ -122,8 +122,10 @@ function check(name, ok, detail = '') {
  *   E2E_ONLY="보관,개인 페이지" npm run e2e   # 여러 절
  *   E2E_ONLY="relation 5b-1" npm run e2e     # 안긴 절(데이터베이스 표 게이트 안의 아홉) — 바깥 게이트의 몸도 함께 돈다(도구-6 · 안긴 다른 절은 건너뛴다)
  *   npm run e2e:affected -- --run            # 바꾼 파일이 닿는 게이트를 골라 돈다(testid · 주소 · 이 파일의 바뀐 줄)
- *   E2E_PERF=1 npm run e2e                   # 측정 판(10k-2) — 큰 페이지의 열기 · 스크롤 · 입력을 CDP 트레이스로 잰다. 검사는 돌지 않는다.
- *                                            #   E2E_PERF_BLOCKS="2000,3000" 으로 문단 페이지의 크기를 고른다(기본 2000)
+ *   E2E_PERF=1 npm run e2e                   # 측정 판(10k-2 · LP-1) — 큰 페이지의 열기 · 스크롤 · 입력 · 목차 클릭을 CDP 트레이스로 잰다. 검사는 돌지 않는다.
+ *                                            #   E2E_PERF_BLOCKS="2000,10000" 으로 페이지의 크기를 고른다(기본 2000). 기본 모양은 섞인 것(LP-1 — 맨 위 목차 + N 블록 ·
+ *                                            #   10개마다 헤딩 · 할 일 · 글머리 2 · 인용 · 문단 5). E2E_PERF_SHAPE=paragraph 면 예전의 문단 N · 코드 1만 줄
+ *                                            #   입력 구간의 CPU 프로파일을 패키지별로 묶으려면 소스맵이 든 빌드로 — PERF_SOURCEMAPS=1 npm run build
  *   PERF_SQL=1 E2E_PERF=1 npm run e2e        # 열기 장면에 서버의 쿼리 워터폴(10l-1) — 쿼리 수 · 단계 · 머리별 횟수 · 합(pool.ts 의 [sql] 줄)
  *
  * 조각마다는 **바꾼 것이 닿는 게이트**만 돈다(`npm run e2e:affected` — 조각 이름으로 고르면 바꾼 부품을 함께 쓰는 다른 절을
@@ -1023,25 +1025,144 @@ async function main() {
       const runs = (text) => { const out = []; for (let i = 0; i < text.length; i += 2000) out.push(textRun(text.slice(i, i + 2000))); return out }
       const paragraphs = (n) => Array.from({ length: n }, (_, i) => block(randomUUID(), 'paragraph', `문단 ${i} — 여기에 글이 조금 있다. 긴 페이지의 그리기 비용을 잰다.`))
       const codeLines = Array.from({ length: 10_000 }, (_, i) => `const v${i} = ${i} // c${i}`).join('\n')
-      const pages = [['작은 페이지(블록 5)', pageId, 'D']]
+      // ── 섞인 페이지(LP-1) — 맨 위에 목차 · 이어서 N 블록(10개마다 헤딩 1 · 할 일 1 · 글머리 2 · 인용 1 · 문단 5 — 헤딩은 N/10 개 · 1~3 단계가 돈다) ──
+      const mixedBlocks = (n) => {
+        const out = [{ id: randomUUID(), type: 'table_of_contents', title: [], properties: {}, format: {}, children: [] }]
+        let headings = 0
+        for (let i = 0; i < n; i += 1) {
+          const id = randomUUID()
+          const slot = i % 10
+          if (slot === 0) { headings += 1; out.push(block(id, `heading_${(headings % 3) + 1}`, `제목 ${headings} — 블록 ${i} 부터의 절`)) }
+          else if (slot === 1) out.push({ ...block(id, 'to_do', `블록 ${i} — 할 일 하나`), properties: { checked: i % 20 === 1 } })
+          else if (slot === 2 || slot === 3) out.push(block(id, 'bulleted_list_item', `블록 ${i} — 글머리 항목이다`))
+          else if (slot === 4) out.push(block(id, 'quote', `블록 ${i} — 인용 한 줄이다`))
+          else out.push(block(id, 'paragraph', `블록 ${i} — 여기에 글이 조금 있다. 긴 페이지의 그리기 비용을 잰다.`))
+        }
+        return out
+      }
+      /** 한 번의 쓰기 상한(1MiB)을 넘지 않게 앞에서부터 늘려 가며 쓴다 — 같은 앞부분은 건너뛰므로 늘어난 조각만 쓴다. */
+      const saveGrowing = async (page, all) => {
+        for (let cut = 1500; ; cut += 1500) {
+          await saveBody(page, { blocks: all.slice(0, Math.min(cut, all.length)) })
+          if (cut >= all.length) break
+        }
+      }
+      // 판이 크기를 반영하는지(반사실 · LP-1) — 만든 뒤 화면의 블록 수 · 목차 줄 수를 요청한 크기에서 센 기대와 맞대 본다. 다르면 판이 멈춘다.
+      const pages = [['작은 페이지(블록 5)', pageId, 'D', null]]
+      const shape = process.env.E2E_PERF_SHAPE === 'paragraph' ? 'paragraph' : 'mixed'
       for (const raw of (process.env.E2E_PERF_BLOCKS ?? '2000').split(',')) {
         const n = Number(raw.trim())
         if (!Number.isInteger(n) || n <= 0) continue
         const page = await newPage()
-        await saveBody(page, { blocks: paragraphs(n) })
-        pages.push([`문단 ${n}`, page, `문단 ${n - 1} `])
+        if (shape === 'paragraph') {
+          await saveBody(page, { blocks: paragraphs(n) })
+          pages.push([`문단 ${n}`, page, `문단 ${n - 1} `, null])
+        } else {
+          await saveGrowing(page, mixedBlocks(n))
+          pages.push([`섞인 ${n}(+목차)`, page, `블록 ${n - 1} `, { blocks: n + 1, headings: Math.ceil(n / 10) }])
+        }
       }
-      {
+      if (shape === 'paragraph') {
         const codePage = await newPage()
         await saveBody(codePage, { blocks: [...paragraphs(3), { id: randomUUID(), type: 'code', title: runs(codeLines), properties: { language: 'javascript' }, format: {}, children: [] }] })
-        pages.push(['코드 1만 줄(+문단 3)', codePage, '// c9999'])
+        pages.push(['코드 1만 줄(+문단 3)', codePage, '// c9999', null])
       }
-      for (const [label, page, lastText] of pages) {
+      // 협업 소켓이 받은 프레임(시각 · 바이트)을 쪽 안에서 적는다 — 새 문서마다 다시 걸린다
+      await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => { const W = window.WebSocket; window.__wsLog = []; window.WebSocket = new Proxy(W, { construct(t, a) { const s = new t(...a); s.addEventListener('message', (e) => { window.__wsLog.push([Math.round(performance.now()), typeof e.data === 'string' ? e.data.length : (e.data.byteLength ?? e.data.size ?? 0)]) }); return s } }) })()`,
+      })
+      const { query: perfQuery } = await import(new URL('../src/lib/db/pool.ts', import.meta.url).href)
+      const Y = await import('yjs')
+      let sourceMaps = null
+      const sourceMapOf = async (url) => {
+        if (sourceMaps === null) sourceMaps = new Map()
+        if (sourceMaps.has(url)) return sourceMaps.get(url)
+        let consumer = null
+        try {
+          const { SourceMapConsumer } = await import('source-map-js')
+          // 터보팩의 소스맵 이름은 청크 이름과 다르다 — 청크 끝의 `//# sourceMappingURL=` 줄을 따른다
+          const js = await (await fetch(url)).text()
+          const ref = /sourceMappingURL=(\S+)\s*$/.exec(js.slice(-300))?.[1]
+          if (ref) {
+            const res = await fetch(new URL(ref, url))
+            if (res.ok) consumer = new SourceMapConsumer(await res.json())
+          }
+        } catch { consumer = null }
+        sourceMaps.set(url, consumer)
+        return consumer
+      }
+      /** 소스 경로 → 묶음 이름(패키지 · 우리 src 의 파일). */
+      const groupOf = (source) => {
+        const s = source.replace(/\\/g, '/')
+        const nm = s.lastIndexOf('node_modules/')
+        if (nm !== -1) { const rest = s.slice(nm + 13).split('/'); return rest[0].startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0] }
+        const src = s.indexOf('/src/')
+        return src !== -1 ? `src${s.slice(src + 4)}` : s
+      }
+      /** CPU 프로파일의 자기 시간을 묶음 단위로 — 소스맵이 있으면 소스 경로로, 없으면 청크 URL · 압축된 함수 이름으로(짐작). */
+      const profileGroups = async (profile) => {
+        const byId = new Map(profile.nodes.map((nd) => [nd.id, nd]))
+        const selfUs = new Map()
+        profile.samples.forEach((id, i) => selfUs.set(id, (selfUs.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0)))
+        const groups = new Map()
+        let mapped = 0
+        let total = 0
+        for (const [id, us] of selfUs) {
+          const cf = byId.get(id).callFrame
+          if (cf.functionName === '(idle)' || cf.functionName === '(program)') continue
+          total += us
+          let key
+          if (cf.url.startsWith('http')) {
+            const consumer = await sourceMapOf(cf.url)
+            const pos = consumer?.originalPositionFor({ line: cf.lineNumber + 1, column: cf.columnNumber })
+            if (pos?.source) { key = groupOf(pos.source); mapped += us }
+            else key = `?${cf.url.split('/').pop()}`
+          } else key = cf.functionName === '(garbage collector)' ? 'GC' : cf.functionName || '(네이티브)'
+          groups.set(key, (groups.get(key) ?? 0) + us)
+        }
+        const top = [...groups.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, us]) => `${k} ${Math.round(us / 1000)}`).join(' · ')
+        return `합 ${Math.round(total / 1000)}ms(소스맵으로 되짚은 비율 ${total === 0 ? 0 : Math.round((mapped / total) * 100)}%) 상위 15: ${top}`
+      }
+      const profiled = async (label, fn) => {
+        await send('Profiler.enable')
+        await send('Profiler.setSamplingInterval', { interval: 200 })
+        await send('Profiler.start')
+        await fn()
+        const { profile } = await send('Profiler.stop')
+        console.log(`        [프로파일] ${label} — ${await profileGroups(profile)}`)
+      }
+      /** 캐럿을 둘 컨테이너를 고르는 식(`blocks` 는 컨테이너 배열)으로 캐럿을 끝에 두고 다섯 글자를 친다. */
+      const typeAt = async (pick) => {
+        await evaluate(`(() => {
+          const blocks = [...document.querySelectorAll('.blk-editor .blk-container')]
+          const el = (${pick})(blocks).firstElementChild
+          el.scrollIntoView({ block: 'center' })
+          const r = document.createRange(); r.selectNodeContents(el); r.collapse(false)
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r)
+          document.querySelector('.blk-editor').focus()
+        })()`)
+        await sleep(600)
+        const times = []
+        for (let i = 0; i < 5; i += 1) {
+          const t0 = Date.now()
+          await send('Input.insertText', { text: 'x' })
+          const t1 = Date.now()
+          await evaluate('0')
+          times.push(`${t1 - t0}+${Date.now() - t1}`)
+        }
+        return times
+      }
+      for (const [label, page, lastText, expected] of pages) {
         await traced(`${label} · 열기`, async () => {
           const sqlMark = serverOutput.length
+          const navAt = Date.now()
           await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
+          const editableOk = await waitFor(`document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 90000)
+          const editableMs = Date.now() - navAt
           const ok = await waitFor(`!!document.querySelector('.blk-editor') && document.querySelector('.blk-editor').textContent.includes(${JSON.stringify(lastText)})`, 90000)
+          const textMs = Date.now() - navAt
           await sleep(500)
+          const wsStat = await evaluate(`(() => { const l = window.__wsLog ?? []; return l.length === 0 ? '협업 프레임 없음' : '협업 수신 ' + l.length + '프레임 · ' + Math.round(l.reduce((s, f) => s + f[1], 0) / 1024) + 'KB · 첫 ' + l[0][0] + 'ms · 마지막 ' + l[l.length - 1][0] + 'ms(쪽 시작 기준)' })()`)
           // 서버의 쿼리 워터폴(PERF_SQL=1 · pool.ts 의 [sql] 줄 · 10l-1) — 시작 시각순으로 걸으며 앞의 것들과 겹치지 않는 쿼리가 새 단계를 연다.
           // 창은 열기부터 본문이 설 때까지라 그 뒤 클라이언트의 요청(perf 비컨 · 협업 연결)과 협업 서버의 배경 작업(투영)도 섞인다 — 프로세스
           // 표지(app · collab)와 큰 틈(>40ms)으로 가른다.
@@ -1078,9 +1199,26 @@ async function main() {
             console.log(`        합 상위: ${[...heads.entries()].sort((a, b) => b[1].sum - a[1].sum).slice(0, 6).map(([k, h]) => `${h.sum.toFixed(0)}ms/${h.n}× ${k.slice(0, 48)}`).join(' | ')}`)
           }
           const nodes = await evaluate(`document.querySelectorAll('.blk-editor .blk-container').length`)
+          const tocItems = await evaluate(`document.querySelectorAll('.blk-editor nav.blk-table_of_contents .blk-toc-item').length`)
+          if (expected && (nodes !== expected.blocks || tocItems !== expected.headings)) {
+            throw new Error(`판이 요청한 크기를 못 만들었다 — 블록 ${nodes}(기대 ${expected.blocks}) · 목차 줄 ${tocItems}(기대 ${expected.headings})`)
+          }
           const paint = await evaluate(`(() => { const n = performance.getEntriesByType('navigation')[0]; const p = performance.getEntriesByType('paint'); return 'FCP ' + Math.round(p.find((x) => x.name === 'first-contentful-paint')?.startTime ?? -1) + 'ms · DCL ' + Math.round(n?.domContentLoadedEventEnd ?? -1) + 'ms' })()`)
-          return `${ok ? '본문 끝까지' : '⚠ 90초 안에 못 봤다'} · 블록 ${nodes} · ${paint}`
+          return `${ok && editableOk ? '본문 끝까지' : '⚠ 90초 안에 못 봤다'} · 블록 ${nodes} · 목차 줄 ${tocItems} · 입력 가능(contenteditable) +${editableMs}ms · 끝 글자 보임 +${textMs}ms · ${paint} · ${wsStat}`
         })
+        // 크기(LP-1) — 힙(GC 뒤) · DOM 요소 수 · 페이지 Y.Doc 의 상태 크기 · doc_update 의 행 수와 바이트
+        {
+          await send('HeapProfiler.collectGarbage')
+          await send('Performance.enable')
+          const metrics = Object.fromEntries((await send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]))
+          const elements = await evaluate(`document.getElementsByTagName('*').length`)
+          const rows = await perfQuery(`SELECT seq, payload FROM doc_update WHERE page_id = $1 ORDER BY seq`, [page])
+          const ydoc = new Y.Doc()
+          for (const r of rows) Y.applyUpdate(ydoc, new Uint8Array(r.payload))
+          const state = Y.encodeStateAsUpdate(ydoc).byteLength
+          const logBytes = rows.reduce((s, r) => s + r.payload.length, 0)
+          console.log(`      [크기] ${label} — JS 힙 ${(metrics.JSHeapUsedSize / 1048576).toFixed(1)}MB · DOM 요소 ${elements} · Y.Doc 상태 ${(state / 1024).toFixed(0)}KB · doc_update ${rows.length}행 합 ${(logBytes / 1024).toFixed(0)}KB`)
+        }
         await traced(`${label} · 스크롤(휠 30번)`, async () => {
           const box = await rect('.blk-editor')
           for (let i = 0; i < 30; i += 1) {
@@ -1090,6 +1228,25 @@ async function main() {
           await sleep(400)
           return `문서 ${await evaluate('Math.round(document.scrollingElement.scrollTop)')}px`
         })
+        if (expected) {
+          // 목차 스크롤 스파이의 비용 — 맨 위로 돌아가 같은 휠 30번을 CPU 프로파일로(자기 시간을 묶음으로)
+          await evaluate('window.scrollTo(0, 0)')
+          await sleep(500)
+          await profiled(`${label} · 스크롤(휠 30번)`, async () => {
+            const box = await rect('.blk-editor')
+            for (let i = 0; i < 30; i += 1) {
+              await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: box.x + 100, y: 300, deltaX: 0, deltaY: 800 })
+              await sleep(60)
+            }
+            await sleep(400)
+          })
+          await traced(`${label} · 가운데 블록에서 다섯 글자`, async () => {
+            const times = await typeAt(`(b) => b[Math.floor(b.length / 2) + 6]`)
+            return `한 글자(insertText+evaluate) ${times.join(', ')}ms`
+          })
+          await profiled(`${label} · 가운데 다섯 글자`, async () => { await typeAt(`(b) => b[Math.floor(b.length / 2) + 6]`) })
+          await profiled(`${label} · 끝 다섯 글자`, async () => { await typeAt(`(b) => b[b.length - 1]`) })
+        }
         await traced(`${label} · 끝에서 다섯 글자`, async () => {
           await evaluate(`(() => {
             const blocks = document.querySelectorAll('.blk-editor .blk-container')
@@ -1112,6 +1269,28 @@ async function main() {
           return `한 글자(insertText+evaluate) ${times.join(', ')}ms · 끝 ${JSON.stringify(tail)}`
         })
         // 줄을 더하면(Enter) 뒤의 줄 머리가 모두 밀린다 — 글자 조각(50줄 · 줄 머리에서 가름)이 뒤의 조각을 전부 다시 쓰는지 본다(10k-3).
+        if (expected) {
+          // 목차 클릭 — 마지막(N/10 번째) 헤딩의 항목으로. 항목이 화면에 오게 굴려 둔 뒤(굴리기는 재지 않는다) 실제 클릭 → 그 헤딩이 화면 안에 서고 주소의 해시가 바뀔 때까지
+          // (마지막 헤딩은 문서 끝 가까이라 화면 위쪽까지는 못 올라온다 — "화면 안"이 도착이다)
+          await evaluate('window.scrollTo(0, 0)')
+          await sleep(500)
+          await evaluate(`(() => { const links = [...document.querySelectorAll('.blk-editor nav.blk-table_of_contents a.blk-toc-link')]; links[links.length - 1].scrollIntoView({ block: 'center' }) })()`)
+          await sleep(1000)
+          const target = await evaluate(`(() => {
+            const links = [...document.querySelectorAll('.blk-editor nav.blk-table_of_contents a.blk-toc-link')]
+            const a = links[links.length - 1]
+            const r = a.getBoundingClientRect()
+            return { x: r.x + 10, y: r.y + r.height / 2, id: a.getAttribute('href').slice(1), count: links.length, h: window.innerHeight }
+          })()`)
+          await traced(`${label} · 목차 클릭(마지막 헤딩 — ${target.count}번째)`, async () => {
+            const t0 = Date.now()
+            await click(target.x, target.y)
+            const landedOk = await waitFor(`(() => { const c = document.querySelector('[data-block-id="${target.id}"]'); if (!c) return false; const t = c.getBoundingClientRect().top; return t >= 0 && t < window.innerHeight - 40 && window.location.hash === '#${target.id}' })()`, 20000)
+            const info = landedOk ? '' : ` · 클릭 자리 (${Math.round(target.x)}, ${Math.round(target.y)}) 창 높이 ${target.h} · 지금 ${await evaluate(`(() => { const c = document.querySelector('[data-block-id="${target.id}"]'); return JSON.stringify({ top: c ? Math.round(c.getBoundingClientRect().top) : null, hash: location.hash.slice(0, 12), y: Math.round(scrollY) }) })()`)}`
+            return `${landedOk ? '도착' : '⚠ 20초 안에 못 도착'} +${Date.now() - t0}ms${info}`
+          })
+          continue
+        }
         const anchor = label.startsWith('코드') ? '// c99' : label.startsWith('문단') ? '문단 99 —' : 'C'
         await traced(`${label} · 100째 줄 끝에서 Enter 다섯 번`, async () => {
           const found = await evaluate(`(() => {
