@@ -23,7 +23,7 @@
  * 맥락이 그 자리에 있기 때문이다. 마지막 살아 있는 코멘트를 지우면 스레드째 사라진다(서버가 한다).
  */
 
-import { TOPBAR_BUTTON } from '../topbar-style'
+import { NARROW_POPOVER, TOPBAR_BUTTON } from '../topbar-style'
 import { PersonAvatar } from '@/app/person-avatar'
 import { useCallback, useEffect, useState } from 'react'
 
@@ -233,7 +233,7 @@ export function CommentPanel({
         <div
           role="dialog"
           aria-label="코멘트"
-          className="absolute right-0 z-20 mt-2 flex max-h-[32rem] w-96 flex-col gap-3 overflow-y-auto popover-surface p-4"
+          className={`absolute right-0 z-20 mt-2 flex max-h-[32rem] w-96 flex-col gap-3 overflow-y-auto popover-surface p-4 ${NARROW_POPOVER} max-md:max-h-[calc(100dvh-4.5rem)]`}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex gap-1" role="group" aria-label="코멘트 필터">

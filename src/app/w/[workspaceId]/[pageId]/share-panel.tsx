@@ -20,7 +20,7 @@
  * "이제 이 페이지는 따로 관리됩니다".
  */
 
-import { TOPBAR_BUTTON } from '../topbar-style'
+import { NARROW_POPOVER, TOPBAR_BUTTON } from '../topbar-style'
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
@@ -343,7 +343,7 @@ export function SharePanel({
         <div
           role="dialog"
           aria-label="공유 설정"
-          className="absolute right-0 z-20 mt-2 w-96 popover-surface p-4"
+          className={`absolute right-0 z-20 mt-2 w-96 popover-surface p-4 ${NARROW_POPOVER} max-md:max-h-[calc(100dvh-4.5rem)] max-md:overflow-y-auto`}
         >
           {state === null && !error && <p className="text-sm text-neutral-500">불러오는 중…</p>}
 
