@@ -35,7 +35,7 @@ import { isPlainRecord, jsonSafe } from '../contracts/json-safe.ts'
 import { sanitizeRichText } from '../contracts/rich-text.ts'
 import { MAX_CODE_LANGUAGE_LENGTH } from './code.ts'
 import { clampExpression } from './equation.ts'
-import { clampButtonLabel } from './button.ts'
+import { BUTTON_TYPE, clampButtonLabel, COPIED_FROM_KEY, copiedFromOf } from './button.ts'
 import { COLUMN_HEADER_KEY, ROW_HEADER_KEY } from './table.ts'
 import { CALLOUT_ICON_KEY, CALLOUT_TYPE, isCalloutIcon } from './callout.ts'
 import { AI_BLOCK_TYPE, sanitizeAiBlockProps } from './ai-block.ts'
@@ -73,6 +73,13 @@ export function sanitizeBlockAttrs(type: BlockType, props: Record<string, unknow
   else if (Object.hasOwn(nextProps, SYNCED_FROM_KEY)) {
     nextProps = { ...nextProps }
     delete nextProps[SYNCED_FROM_KEY]
+  }
+  // 버튼 복제 표시(BB-1)는 버튼 블록에만 산다 — 다른 타입에 남으면 지운다 · 버튼의 것은 uuid 모양일 때만 남긴다
+  if (Object.hasOwn(nextProps, COPIED_FROM_KEY) && (type !== BUTTON_TYPE || copiedFromOf(nextProps) === null)) {
+    nextProps = { ...nextProps }
+    delete nextProps[COPIED_FROM_KEY]
+  } else if (type === BUTTON_TYPE && copiedFromOf(nextProps) !== null && nextProps[COPIED_FROM_KEY] !== copiedFromOf(nextProps)) {
+    nextProps = { ...nextProps, [COPIED_FROM_KEY]: copiedFromOf(nextProps) }
   }
   // 페이지 커버(PC-1)도 같다 — 그 페이지 행의 모습이다(정본 §3.4 [보강 PC-1] ③)
   if (type === PAGE_TYPE && [PAGE_ICON_KEY, PAGE_COVER_KEY, PAGE_COVER_POSITION_KEY, ...PAGE_APPEARANCE_KEYS].some((key) => Object.hasOwn(safeFormat, key))) {

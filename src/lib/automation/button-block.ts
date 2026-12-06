@@ -28,6 +28,7 @@ import { BUTTON_TYPE } from '../block/button.ts'
 import { parseActions, type ActionProblem } from './actions.ts'
 import { checkActions, readActions, readPublicActions, writeActions, type ActionSchemaProblem, type PublicAction, type SchemaGate } from './action-check.ts'
 import { runAutomation, type RunOutcome } from './engine.ts'
+import { adoptCopiedButton, hasPendingCopy } from './button-copy.ts'
 
 export type ButtonBlockFailure = 'not_found' | 'forbidden' | 'locked' | 'invalid_action' | 'disabled' | 'invalid_key'
 
@@ -79,6 +80,19 @@ async function catchUp(ctx: SessionContext, pageId: string, blockId: string): Pr
   if (editable) await projectPendingBody(ctx, pageId)
 }
 
+/**
+ * 복제 · 붙여넣기로 온 버튼이면(automation 없음 + `copied_from`) 옛 블록의 액션을 복사한다(BB-1 · 정본 [보강 BB-1] ⓑ).
+ * 읽는 길은 읽기 전용 트랜잭션이라 쓰기를 따로 연다 — 대기 중인 표시가 있을 때만이고, 그 페이지를 고칠 수 있는 사람일 때만 복사된다.
+ */
+async function adoptIfPending(ctx: SessionContext, pageId: string, blockId: string): Promise<void> {
+  const pending = await withReadTransaction((tx) => hasPendingCopy(tx, ctx, blockId))
+  if (!pending) return
+  await withCommandTransaction(async (tx) => {
+    if ((await gate(tx, ctx, pageId, blockId, 'edit_content')) === null) await adoptCopiedButton(tx, ctx, pageId, blockId)
+    return { ok: true } as const
+  })
+}
+
 async function findAutomation(tx: Tx, blockId: string, lock = false) {
   return tx.queryMaybe<{ id: string; enabled: boolean; disabled_reason: string | null }>(
     `SELECT id, enabled, disabled_reason FROM automation WHERE host_page_id = $1 AND kind = 'button_block' ${lock ? 'FOR UPDATE' : ''}`,
@@ -105,6 +119,7 @@ const stateOf = async (tx: Tx, a: { id: string; enabled: boolean; disabled_reaso
 export async function readButtonBlock(ctx: SessionContext, pageId: string, blockId: string): Promise<ButtonBlockResult<ButtonBlockState>> {
   if (!isUuid(pageId) || !isUuid(blockId)) return fail('not_found')
   await catchUp(ctx, pageId, blockId)
+  await adoptIfPending(ctx, pageId, blockId)
   return withReadTransaction(async (tx) => {
     const denied = await gate(tx, ctx, pageId, blockId, 'view')
     if (denied !== null) return fail(denied)
@@ -126,6 +141,7 @@ export async function setButtonBlockActions(
     const denied = await gate(tx, ctx, pageId, blockId, 'edit_content')
     if (denied !== null) return fail(denied)
     if (!parsed.ok) return fail('invalid_action', parsed.problem, parsed.index)
+    await adoptCopiedButton(tx, ctx, pageId, blockId)
     const existing = await findAutomation(tx, blockId, true)
     const problem = await checkActions(tx, ctx, NO_TABLE, parsed.actions, existing?.id ?? null, { insertBlocks: true })
     if (problem !== null) return fail('invalid_action', problem.problem, problem.index)
@@ -148,6 +164,7 @@ export async function setButtonBlockEnabled(
   return withCommandTransaction(async (tx) => {
     const denied = await gate(tx, ctx, pageId, blockId, 'edit_content')
     if (denied !== null) return fail(denied)
+    await adoptCopiedButton(tx, ctx, pageId, blockId)
     const automation = await ensureAutomation(tx, ctx, blockId)
     await tx.query(`UPDATE automation SET enabled = $2, disabled_reason = NULL, updated_at = now() WHERE id = $1`, [automation.id, enabled])
     return { ok: true, value: await stateOf(tx, { ...automation, enabled, disabled_reason: null }) } as const
@@ -167,6 +184,7 @@ export async function pressButtonBlock(
   const prepared = await withCommandTransaction(async (tx) => {
     const denied = await gate(tx, ctx, pageId, blockId, 'edit_content')
     if (denied !== null) return fail(denied)
+    await adoptCopiedButton(tx, ctx, pageId, blockId)
     const automation = await ensureAutomation(tx, ctx, blockId)
     if (!automation.enabled) return fail('disabled')
     return { ok: true, value: { automationId: automation.id, actions: await readActions(tx, automation.id) } } as const

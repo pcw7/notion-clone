@@ -62,6 +62,7 @@ import { fileDisplayName, readFileSource } from '../block/file-block.ts'
 import { readBookmarkUrl } from '../block/bookmark-block.ts'
 import { readEmbedUrl } from '../block/embed-block.ts'
 import { cellsOf, TABLE_TYPE } from '../block/table.ts'
+import { BUTTON_TYPE, COPIED_FROM_KEY, withCopiedFrom, withoutCopiedFrom } from '../block/button.ts'
 import { isKnownBlockType, isRefType, specOf } from '../block/types.ts'
 import { textRun, toPlainText } from '../contracts/rich-text.ts'
 import {
@@ -327,6 +328,12 @@ export function withFreshBlockIds(
   return blocks.map((block) => ({
     ...block,
     id: keep.has(block.id) ? block.id : newId(),
+    // 버튼 블록만 "어디서 왔나"를 남긴다(BB-1) — 서버가 그 표시로 액션을 복사한다. 다른 블록은 표시를 달지 않고 묻어 온 표시도 뺀다.
+    ...(block.type === BUTTON_TYPE
+      ? { properties: keep.has(block.id) ? block.properties : withCopiedFrom(block.properties ?? {}, block.id) }
+      : block.properties !== undefined && Object.hasOwn(block.properties, COPIED_FROM_KEY)
+        ? { properties: withoutCopiedFrom(block.properties) }
+        : {}),
     children: withFreshBlockIds(block.children ?? [], newId, keep),
   }))
 }

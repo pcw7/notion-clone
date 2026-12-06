@@ -64,6 +64,7 @@ import {
 import type { Mappable } from '@tiptap/pm/transform'
 
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from '../block/synced-block.ts'
+import { BUTTON_TYPE, withCopiedFrom } from '../block/button.ts'
 import type { BlockType } from '../block/types.ts'
 import { applyTurnInto, type CommandDeps } from './commands.ts'
 import { newBlockId } from './pm-adapter.ts'
@@ -618,7 +619,15 @@ function withFreshIds(node: PmNode, newId: () => string): PmNode {
   if (name !== CONTAINER && name !== GROUP) return node
 
   const children: PmNode[] = []
-  node.forEach((child) => children.push(withFreshIds(child, newId)))
+  node.forEach((child, _offset, index) => {
+    // 버튼 블록은 "어디서 왔나"를 단다(BB-1) — 서버가 그 표시로 액션을 복사한다. 다른 블록은 달지 않는다.
+    if (name === CONTAINER && index === 0 && child.type.name === BUTTON_TYPE) {
+      const props = withCopiedFrom((child.attrs.props ?? {}) as Record<string, unknown>, String(node.attrs.blockId ?? ''))
+      children.push(child.type.create({ ...child.attrs, props }, child.content, child.marks))
+      return
+    }
+    children.push(withFreshIds(child, newId))
+  })
   const content = Fragment.fromArray(children)
 
   return name === CONTAINER

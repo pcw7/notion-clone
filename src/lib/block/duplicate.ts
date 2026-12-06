@@ -67,6 +67,7 @@ import { addFormatFileReferences } from '../file/icon-reference.ts'
 import { MAX_TREE_DEPTH, PAGE_TYPE } from './types.ts'
 import type { RichTextRun } from '../contracts/rich-text.ts'
 import { duplicateDatabaseUnder } from '../database/duplicate-database.ts'
+import { copyButtonAutomation } from '../automation/button-copy.ts'
 
 /** 한 번에 복제할 수 있는 페이지 수(자기 포함). 넘으면 거부한다 — 비동기 잡은 아직 없다(머리말). */
 export const MAX_DUPLICATE_PAGES = 50
@@ -332,7 +333,9 @@ export async function duplicateSubtree(
   for (const row of byDepth) {
     const body = bodies.get(row.id)
     if (body === undefined) continue
-    const remapped = remapBody(body, copies, randomUUID)
+    // 버튼 블록의 (옛 id, 새 id) — 본문을 쓴 뒤 액션을 같은 트랜잭션에서 복사한다(BB-1)
+    const buttons: Array<readonly [string, string]> = []
+    const remapped = remapBody(body, copies, randomUUID, (oldId, newId) => buttons.push([oldId, newId]))
     // 빈 본문에 빈 문서를 쓰면 바뀌는 것이 없다 — 세션을 열 이유도 없다.
     if (remapped.blocks.length === 0) continue
     const write = await openPageBody(tx, ctx, copies.get(row.id) as string)
@@ -346,6 +349,18 @@ export async function duplicateSubtree(
         throw new DuplicateError('too_deep', `페이지 깊이가 상한(${MAX_TREE_DEPTH})에 도달했습니다.`)
       }
       throw new Error(`사본 본문의 투영이 거부됐다(${result.reason}): ${copies.get(row.id)}`)
+    }
+    // ── ③' 버튼 블록의 액션 — 사본의 새 블록으로(BB-1 · 정본 [보강 BB-1] ⓐ) ──
+    // 원본 페이지도 고칠 수 있어야 한다 — 볼 수만 있는 사람은 원본 버튼을 누를 수 없다(누르기의 문턱이 `edit_content`). 그 사람이 복제로
+    // 원본의 웹훅(봉인된 주소 · 머리글)을 제 사본에서 부를 수 있게 되면 안 된다. 사본 페이지를 고칠 수 없어도 복사하지 않는다 — 조용히 "설정 없음".
+    if (
+      buttons.length > 0 &&
+      can(await effectiveCaps(tx, ctx, row.id), 'edit_content') &&
+      can(await effectiveCaps(tx, ctx, copies.get(row.id) as string), 'edit_content')
+    ) {
+      for (const [oldId, newId] of buttons) {
+        await copyButtonAutomation(tx, { workspaceId: ctx.workspaceId, fromBlockId: oldId, toBlockId: newId, createdBy: ctx.userId, pages: copies })
+      }
     }
   }
 

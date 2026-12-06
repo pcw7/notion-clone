@@ -38,6 +38,7 @@
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 
+import { BUTTON_TYPE, withCopiedFrom } from '../block/button.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { TABLE_ROW_NODE } from './schema.ts'
 
@@ -46,7 +47,8 @@ export const blockIdPluginKey = new PluginKey('blockId')
 /** id 를 진 노드 → 그 attr. 표의 행(Phase 2 1d)은 블록이지만 컨테이너가 아니다 — 같은 이름 공간이다(행 id 와 블록 id 가 겹치면 안 된다). */
 const ID_ATTR: Readonly<Record<string, string>> = { blockContainer: 'blockId', [TABLE_ROW_NODE]: 'rowId' }
 
-type Fix = { pos: number; id: string; attr: string }
+/** `copiedFrom` — 겹친 id 를 새로 받는 **버튼 블록**이면 옛 id(BB-1 · 서버가 그 표시로 액션을 복사한다). 비어 있던 id 에는 없다. */
+type Fix = { pos: number; id: string; attr: string; copiedFrom?: string }
 
 /**
  * 비었거나 중복된 blockId 를 찾는다.
@@ -63,7 +65,8 @@ export function findBlockIdFixes(doc: PmNode): Fix[] {
     if (attr === undefined) return !node.isTextblock
     const id = String(node.attrs[attr] ?? '')
     if (id === '' || seen.has(id)) {
-      fixes.push({ pos, id: newBlockId(), attr })
+      const head = node.type.name === 'blockContainer' ? node.firstChild : null
+      fixes.push({ pos, id: newBlockId(), attr, ...(id !== '' && head?.type.name === BUTTON_TYPE ? { copiedFrom: id } : {}) })
     } else {
       seen.add(id)
     }
@@ -87,6 +90,11 @@ export function blockIdPlugin(): Plugin {
         const node = tr.doc.nodeAt(fix.pos)
         if (!node || ID_ATTR[node.type.name] !== fix.attr) continue
         tr.setNodeMarkup(fix.pos, undefined, { ...node.attrs, [fix.attr]: fix.id })
+        // 속(내용) 노드의 attrs 만 바꾸므로 위치가 밀리지 않는다.
+        const head = fix.copiedFrom === undefined ? null : tr.doc.nodeAt(fix.pos + 1)
+        if (fix.copiedFrom !== undefined && head?.type.name === BUTTON_TYPE) {
+          tr.setNodeMarkup(fix.pos + 1, undefined, { ...head.attrs, props: withCopiedFrom((head.attrs.props ?? {}) as Record<string, unknown>, fix.copiedFrom) })
+        }
       }
       // attrs 만 바꾸므로 위치가 밀리지 않는다 — 매핑이 필요 없다.
       return tr

@@ -47,6 +47,7 @@ import { mentionTarget, pageMentionRun, sanitizeRichText, type RichTextRun } fro
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY, syncedFromOf } from './synced-block.ts'
 import { TABLE_CELLS_KEY } from './table.ts'
+import { BUTTON_TYPE, withoutCopiedFrom } from './button.ts'
 import { isRefType } from './types.ts'
 
 /** 원본 페이지 id → 사본 페이지 id. 이 맵에 있는 것이 "서브트리 안"이다. */
@@ -67,6 +68,9 @@ function remapRun(run: RichTextRun, pages: PageIdMap): RichTextRun {
 
 const remapRuns = (runs: readonly RichTextRun[], pages: PageIdMap): RichTextRun[] =>
   runs.map((run) => remapRun(run, pages))
+
+/** 런 목록의 페이지 멘션을 사본으로 — 액션 안의 글(알림 메시지 등)이 복제된 서브트리를 가리키면 사본으로 옮긴다(BB-1). */
+export const remapRunList = remapRuns
 
 /** rich text 를 담는 프로퍼티만 훑는다. 나머지(`source` · `checked` · 보존된 원본)는 그대로 옮긴다. */
 function remapProperties(
@@ -99,14 +103,18 @@ function remapProperties(
  * @param pages   원본 페이지 id → 사본 페이지 id. **복제 대상 서브트리 전체**가 들어 있어야 한다(자기 자신 포함).
  * @param newBlockId 새 블록 id 를 만드는 함수. 호출자가 주는 이유는 이 모듈이 순수해야 해서다(검사가 결정론적으로 돈다).
  */
-export function remapBody(doc: EditorDoc, pages: PageIdMap, newBlockId: () => string): EditorDoc {
-  return { blocks: remapBlocks(doc.blocks, pages, newBlockId) }
+export function remapBody(doc: EditorDoc, pages: PageIdMap, newBlockId: () => string, onButton?: ButtonCopied): EditorDoc {
+  return { blocks: remapBlocks(doc.blocks, pages, newBlockId, onButton) }
 }
+
+/** 버튼 블록을 사본으로 옮길 때 부른다 — (옛 블록 id, 새 블록 id). 서버의 복제는 이 짝으로 액션을 같은 트랜잭션에서 복사한다(BB-1). */
+export type ButtonCopied = (oldBlockId: string, newBlockId: string) => void
 
 function remapBlocks(
   blocks: readonly EditorBlock[],
   pages: PageIdMap,
   newBlockId: () => string,
+  onButton?: ButtonCopied,
 ): EditorBlock[] {
   const out: EditorBlock[] = []
   for (const block of blocks) {
@@ -123,12 +131,16 @@ function remapBlocks(
       if (from !== null) out.push({ ...block, id: newBlockId(), title: [], properties: { [SYNCED_FROM_KEY]: from }, children: [] })
       continue
     }
+    const id = newBlockId()
+    if (block.type === BUTTON_TYPE) onButton?.(block.id, id)
+    // 사본의 버튼은 서버가 액션을 직접 복사하므로 묻어 온 "어디서 왔나"는 뺀다(BB-1)
+    const properties = block.properties === undefined ? undefined : remapProperties(withoutCopiedFrom(block.properties), pages)
     out.push({
       ...block,
-      id: newBlockId(),
+      id,
       title: remapRuns(block.title, pages),
-      ...(block.properties === undefined ? {} : { properties: remapProperties(block.properties, pages) }),
-      ...(block.children === undefined ? {} : { children: remapBlocks(block.children, pages, newBlockId) }),
+      ...(properties === undefined ? {} : { properties }),
+      ...(block.children === undefined ? {} : { children: remapBlocks(block.children, pages, newBlockId, onButton) }),
     })
   }
   return out
