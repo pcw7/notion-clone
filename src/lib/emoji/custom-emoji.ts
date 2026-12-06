@@ -19,8 +19,11 @@ import { randomUUID } from 'node:crypto'
 
 import type { SessionContext, WorkspaceRole } from '../auth/session-context.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
-import { readFile } from '../file/file.ts'
+import { getFile, type StoredFile } from '../file/file.ts'
 import { ALLOWED_IMAGE_MIME } from '../file/limits.ts'
+import { storageRedirect } from '../file/redirect.ts'
+import { fileOverrides } from '../file/serve.ts'
+import { fileStorage } from '../file/storage.ts'
 import { isUuid } from '../ids.ts'
 import { MAX_CUSTOM_EMOJI, MAX_EMOJI_BYTES, normalizeEmojiName } from './custom-emoji-rules.ts'
 
@@ -216,6 +219,14 @@ export async function readCustomEmojiImage(
   ctx: SessionContext,
   id: string,
 ): Promise<{ readonly bytes: Uint8Array; readonly mime: string; readonly sizeBytes: number } | null> {
+  const file = await findCustomEmojiFile(ctx, id)
+  if (file === null) return null
+  const bytes = await fileStorage().read(file.storageKey)
+  return bytes === null ? null : { bytes, mime: file.mime, sizeBytes: file.sizeBytes }
+}
+
+/** 살아 있는 이모지의 파일 행(바이트 없이) — 권한 판정은 여기까지다. */
+async function findCustomEmojiFile(ctx: SessionContext, id: string): Promise<StoredFile | null> {
   if (!isUuid(id)) return null
   const row = await withReadTransaction((tx) =>
     tx.queryMaybe<{ file_id: string }>(
@@ -224,8 +235,30 @@ export async function readCustomEmojiImage(
     ),
   )
   if (row === null) return null
-  const found = await readFile(ctx, row.file_id)
-  return found === null ? null : { bytes: found.bytes, mime: found.file.mime, sizeBytes: found.file.sizeBytes }
+  return getFile(ctx, row.file_id)
+}
+
+/**
+ * 이모지 그림의 응답(R2-2) — 살아 있는 이모지를 **먼저** 확인하고(아니면 404) 그 뒤에 S3 드라이버면 서명 URL 로 302 · 로컬이면 바이트.
+ * 캐시는 5분 그대로다(302 도 — 만료 900초보다 짧다 · 지운 이모지가 내려가는 시간).
+ */
+export async function customEmojiImageResponse(ctx: SessionContext, id: string): Promise<Response> {
+  const file = await findCustomEmojiFile(ctx, id)
+  if (file === null) return new Response(null, { status: 404 })
+  const redirect = storageRedirect(file.storageKey, fileOverrides(file), { cacheControl: 'private, max-age=300' })
+  if (redirect !== null) return redirect
+  const bytes = await fileStorage().read(file.storageKey)
+  if (bytes === null) return new Response(null, { status: 404 })
+  return new Response(bytes as BodyInit, {
+    headers: {
+      'content-type': file.mime,
+      'content-length': String(file.sizeBytes),
+      'cache-control': 'private, max-age=300',
+      // 파일 경로와 같다 — 이미지라고 하고 HTML 을 흘려보내는 경로를 막는다
+      'x-content-type-options': 'nosniff',
+      'content-disposition': 'inline',
+    },
+  })
 }
 
 /**

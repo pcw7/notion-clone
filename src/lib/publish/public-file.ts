@@ -52,8 +52,25 @@ export type PublicFile = {
 
 type BlockRow = { id: string; type: string; ancestor_path: string[]; properties: Record<string, unknown> | null; format: Record<string, unknown> | null }
 
+/** 바이트 없이 — 열린 파일의 행(R2-2: S3 드라이버면 바이트를 읽지 않고 서명 URL 로 302 한다). */
+export type PublicFileRef = Omit<PublicFile, 'bytes'> & { readonly storageKey: string }
+
+async function readBytesOf(ref: PublicFileRef | null): Promise<PublicFile | null> {
+  if (ref === null) return null
+  // 바이트는 스냅샷 밖에서 읽는다 — 파일은 id 로 불변이다(내용을 바꾸면 새 파일이다)
+  const bytes = await fileStorage().read(ref.storageKey)
+  if (bytes === null) return null
+  const { storageKey: _storageKey, ...rest } = ref
+  return { ...rest, bytes }
+}
+
 /** 토큰 · 블록 id · 종류로 공개 파일을 연다. 열 수 없으면 null. */
 export async function readPublicBlockFile(token: string, blockId: string, kind: PublicFileKind): Promise<PublicFile | null> {
+  return readBytesOf(await findPublicBlockFile(token, blockId, kind))
+}
+
+/** 토큰 · 블록 id · 종류로 공개 파일의 **행**을 연다(판정은 여기서 끝난다). 열 수 없으면 null. */
+export async function findPublicBlockFile(token: string, blockId: string, kind: PublicFileKind): Promise<PublicFileRef | null> {
   if (!isUuid(blockId)) return null
   const found = await withReadTransaction(async (tx) => {
     const access = await resolvePublicPageIn(tx, token)
@@ -118,11 +135,7 @@ export async function readPublicBlockFile(token: string, blockId: string, kind: 
     return file === null ? null : { file, robots: root.robots, aiCrawler: root.aiCrawler }
   })
   if (found === null) return null
-
-  // 바이트는 스냅샷 밖에서 읽는다 — 파일은 id 로 불변이다(내용을 바꾸면 새 파일이다)
-  const bytes = await fileStorage().read(found.file.storage_key)
-  if (bytes === null) return null
-  return { bytes, mime: found.file.mime, sizeBytes: Number(found.file.size_bytes), originalName: found.file.original_name, robots: found.robots, aiCrawler: found.aiCrawler }
+  return { storageKey: found.file.storage_key, mime: found.file.mime, sizeBytes: Number(found.file.size_bytes), originalName: found.file.original_name, robots: found.robots, aiCrawler: found.aiCrawler }
 }
 
 /**
@@ -134,6 +147,11 @@ export async function readPublicBlockFile(token: string, blockId: string, kind: 
  * 그래서 공개 주소를 알아도 다른 이모지를 찍어 읽을 수 없고, 본문에서 지우거나 이모지를 지우면 그 주소도 닫힌다. 열 수 없으면 null.
  */
 export async function readPublicEmojiFile(token: string, blockId: string, emojiId: string): Promise<PublicFile | null> {
+  return readBytesOf(await findPublicEmojiFile(token, blockId, emojiId))
+}
+
+/** 위와 같다 — 바이트 없이 행만(R2-2). */
+export async function findPublicEmojiFile(token: string, blockId: string, emojiId: string): Promise<PublicFileRef | null> {
   if (!isUuid(blockId) || !isUuid(emojiId)) return null
   const wanted = emojiId.toLowerCase()
   const found = await withReadTransaction(async (tx) => {
@@ -162,9 +180,7 @@ export async function readPublicEmojiFile(token: string, blockId: string, emojiI
     return file === null ? null : { file, robots: root.robots, aiCrawler: root.aiCrawler }
   })
   if (found === null) return null
-  const bytes = await fileStorage().read(found.file.storage_key)
-  if (bytes === null) return null
-  return { bytes, mime: found.file.mime, sizeBytes: Number(found.file.size_bytes), originalName: null, robots: found.robots, aiCrawler: found.aiCrawler }
+  return { storageKey: found.file.storage_key, mime: found.file.mime, sizeBytes: Number(found.file.size_bytes), originalName: null, robots: found.robots, aiCrawler: found.aiCrawler }
 }
 
 /**

@@ -2,7 +2,20 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { attachmentDisposition, fileResponseHeaders, servesInline } from './serve.ts'
+import { attachmentDisposition, fileOverrides, fileResponseHeaders, servesInline } from './serve.ts'
+
+describe('서명 URL 의 덮어쓰기(R2-2)', () => {
+  test('fileResponseHeaders 와 같은 형식 · 같은 내려받기 이름', () => {
+    for (const file of [
+      { mime: 'image/png', originalName: 'a.png' },
+      { mime: 'text/html', originalName: '악성.html' },
+      { mime: 'application/pdf', originalName: null },
+    ]) {
+      const headers = fileResponseHeaders(file)
+      assert.deepEqual(fileOverrides(file), { contentType: headers['content-type'], contentDisposition: headers['content-disposition'] })
+    }
+  })
+})
 
 describe('파일 응답의 머리', () => {
   test('받는 이미지 4종만 inline', () => {
