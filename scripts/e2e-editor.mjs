@@ -444,9 +444,17 @@ function connect(url) {
       // 열린 구독이 있을 때만 기다린다. 부하에서 하이드레이션이 길면 구독은 유휴 뒤에 열려 렌더 뒤의 변경을 그때 받고 다시 읽기를 시작한다 —
       // 구독이 없다고 기다림을 건너뛰면 그 다시 읽기를 떠나며 만난다(FL-2 · 떠나기 전 대기 절의 전체 판 `whileLeaving` +1)
       if (eventStreams.size === 0) {
-        const live = await rawSend('Runtime.evaluate', { expression: `!!document.querySelector('[data-sync-full]')`, returnByValue: true })
-          .then((r) => r?.result?.value === true).catch(() => false)
-        if (live) for (let waited = 0; eventStreams.size === 0 && waited < 4000; waited += 50) await sleep(50)
+        const kinds = await rawSend('Runtime.evaluate', { expression: `[...document.querySelectorAll('[data-sync-full]')].map((e) => (e.dataset.testid ?? '') + '/' + (e.dataset.variant ?? '') + (e.closest('[data-testid="db-grouped"]') && e !== e.closest('[data-testid="db-grouped"]') ? '/그룹 안' : ''))`, returnByValue: true })
+          .then((r) => r?.result?.value ?? []).catch(() => [])
+        const live = kinds.length > 0
+        if (live) {
+          // 비용을 센다(FL-3) — 이 기다림이 몇 번 · 얼마나 · 상한까지 갔는지 판 끝 요약이 보인다(판정에는 쓰지 않는다)
+          const startedAt = Date.now()
+          for (let waited = 0; eventStreams.size === 0 && waited < 4000; waited += 50) await sleep(50)
+          const path = await rawSend('Runtime.evaluate', { expression: 'location.pathname', returnByValue: true })
+            .then((r) => String(r?.result?.value ?? '')).catch(() => '')
+          ;(globalThis.__subWaits ??= []).push({ ms: Date.now() - startedAt, capped: eventStreams.size === 0, path, section: currentSection, kinds })
+        }
       }
       // 표 변경 알림이 열려 있으면 — 방금의 쓰기가 일으킬 다시 읽기가 시작될 틈(서버가 250ms 모은다)까지 조용하기를 기다린다. 그 사이에
       // 온 신호도 본다(조용함을 기다리는 도중에 온 "바뀌었다"의 다시 읽기는 그 뒤에 시작된다)
@@ -44006,6 +44014,41 @@ async function main() {
       const ROW = '[data-testid="setting-row"][data-setting-key="workspace.analytics_enabled"]'
       const CONTROL = `${ROW} [data-testid="setting-control"]`
       const ready = (sel = '[data-testid="page-topbar"] nav[aria-label="상위 경로"]') => waitHydrated(sel, 15000)
+      // 스위치를 누르고 서버(DB)가 바라는 값이 될 때까지 기다린다(FL-3). 전체 판에서 다시 켜기 클릭이 먹지 않아 뒤 두 줄이 `blockedBy:"workspace"` 로
+      // 연쇄했다. 누르기 전에 **붙었고 누를 수 있다**(disabled 아님 · 저장 중 아님 · 첫 값이 섰다 = 바라는 값의 반대)를 기다린다. 그래도 안 되면
+      // **이 절을 멈춘다**(전제 실패 하나 — 다시 누르면 늦게 온 첫 응답과 겹쳐 도로 돌릴 수 있다). 실패 상세에 누르기 직전의 스위치 · 쓰기 요청과 응답.
+      const pressSwitch = async (want, what) => {
+        const hydrated = await waitHydrated(CONTROL, 15000)
+        const stateJs = `(() => { const e = document.querySelector(${JSON.stringify(CONTROL)}); return e ? { checked: e.checked, ariaChecked: e.getAttribute('aria-checked'), disabled: e.disabled, ariaBusy: e.getAttribute('aria-busy') } : null })()`
+        const pressable = await waitFor(`(() => { const s = ${stateJs}; return !!s && !s.disabled && s.ariaBusy === null && s.checked === ${JSON.stringify(!want)} })()`, 10000)
+        await evaluate(`(() => {
+          if (window.__switchWrites) return true
+          window.__switchWrites = []
+          const original = window.fetch
+          window.fetch = async (...args) => {
+            const method = String(args[1]?.method ?? 'GET')
+            const note = method !== 'GET' && String(args[0]).includes('/settings/') ? { method, sentAt: Date.now() } : null
+            if (note) window.__switchWrites.push(note)
+            const response = await original(...args)
+            if (note) { note.status = response.status; note.doneAt = Date.now() }
+            return response
+          }
+          return true
+        })()`)
+        const before = await evaluate(stateJs)
+        const clickedAt = Date.now()
+        await evaluate(`document.querySelector(${JSON.stringify(CONTROL)})?.click()`)
+        const got = await waitSwitch(want)
+        if (!got) {
+          const after = await evaluate(stateJs).catch((e) => ({ error: String(e) }))
+          const writes = await evaluate(`window.__switchWrites ?? null`).catch(() => null)
+          throw new Error(`★ 조회 분석 스위치를 ${what} 못했다 — 이 절을 멈춘다(전제 실패 하나): ${JSON.stringify({
+            want, hydrated, pressable, before, after, sinceClickMs: Date.now() - clickedAt, lastSeenInDb: await switchInDb(),
+            writes: writes?.map((w) => ({ method: w.method, status: w.status ?? null, sentAfterClickMs: w.sentAt - clickedAt, doneAfterClickMs: w.doneAt ? w.doneAt - clickedAt : null })) ?? null,
+          })}`)
+        }
+        return got
+      }
       try {
         const pageA = await newPage({ title: `조회 부모 ${stamp}` })
         const pageB = await newPage({ title: `조회 자식 ${stamp}`, parentPageId: pageA })
@@ -44040,8 +44083,7 @@ async function main() {
         const darkColor = await colorAs('dark')
         check('설정 → 일반에 "페이지 조회 분석" 토글(기본 켬) · 폰 폭(390)에서 칸 밖으로 넘치지 않는다 · 어두운 테마에서 글자색이 바뀐다',
           rowReady && shown.label && shown.on === true && fits && lightColor !== darkColor, JSON.stringify({ rowReady, shown, fits, lightColor, darkColor }))
-        await evaluate(`document.querySelector(${JSON.stringify(CONTROL)})?.click()`)
-        const off = await waitSwitch(false)
+        const off = await pressSwitch(false, '끄지')
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageC}` })
         await ready()
         await sleep(1500) // 화면이 알릴 것이 있었다면 알릴 시간
@@ -44051,9 +44093,7 @@ async function main() {
             && offRead.a.viewers.length === 0 && (await viewsIn(pageA)) === 1,
           JSON.stringify({ off, c: await viewsIn(pageC), status: offRead.status, enabled: offRead.a?.enabled, total: offRead.a?.total }))
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/settings?s=workspace.general` })
-        await waitHydrated(CONTROL, 15000)
-        await evaluate(`document.querySelector(${JSON.stringify(CONTROL)})?.click()`)
-        const onAgain = await waitSwitch(true)
+        const onAgain = await pressSwitch(true, '다시 켜지')
         const back = await analyticsOf(pageA)
         check('다시 켜면 남아 있던 A 의 조회가 돌아온다', onAgain && back.a?.enabled === true && back.a.total === 1, JSON.stringify({ onAgain, total: back.a?.total }))
 
@@ -48401,5 +48441,14 @@ console.log(`\n${countsLine(split.fresh.length, split.known.length)}`)
 const rerun = rerunGates(split.fresh)
 if (rerun.gates.length > 0) console.log(rerunLine(rerun.gates))
 if (rerun.outside > 0) console.log(`게이트 밖 실패 ${rerun.outside}개 — 늘 도는 절이라 고를 게이트가 없다(어느 판에서든 함께 돈다)`)
+{
+  // 구독 기다림의 비용(FL-3) — `send` 가 살아 있는 표 화면에서 구독이 열리기를 기다린 횟수 · 합 · 상한(4초)까지 간 횟수와 그 경로
+  const waits = globalThis.__subWaits ?? []
+  const capped = waits.filter((w) => w.capped)
+  const shortPath = (p) => p.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '…')
+  const where = [...new Set(capped.map((w) => shortPath(w.path)))].slice(0, 4).join(' · ')
+  for (const w of capped) console.log(`  상한 — ${w.section} · ${shortPath(w.path)} · ${[...new Set(w.kinds)].join(',')}`)
+  console.log(`구독 기다림 ${waits.length}번 · 합 ${formatSeconds(waits.reduce((sum, w) => sum + w.ms, 0))} · 상한 ${capped.length}번${where ? `(${where})` : ''}`)
+}
 console.log(`\n${results.length - failed} / ${results.length} 통과`)
 process.exit(split.fresh.length === 0 ? 0 : 1)
