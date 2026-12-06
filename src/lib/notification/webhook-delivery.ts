@@ -19,7 +19,7 @@
 import { query } from '../db/pool.ts'
 import { withTransaction } from '../db/tx.ts'
 import { plainTitleOf } from '../block/page.ts'
-import { postJsonText, type OutboundResult } from '../net/outbound.ts'
+import { OUTBOUND_TIMEOUT_MS, postJsonText, type OutboundResult } from '../net/outbound.ts'
 import { unsealWebhookUrl } from '../net/url-seal.ts'
 import { isPageActivityType } from './page-activity-types.ts'
 import { buildWebhookPayload, type PayloadEvent, type WebhookPayload } from './webhook-payload.ts'
@@ -31,11 +31,28 @@ export const DELIVERY_BATCH = 20
 /** 시도 상한 — 첫 시도 + 다시 세 번(정본 ⓔ). */
 export const MAX_DELIVERY_ATTEMPTS = 4
 /** 보내는 동안의 임대 — 바깥 요청의 시간 상한(10초)보다 넉넉히. */
-const LEASE_MS = 2 * 60_000
+export const LEASE_MS = 2 * 60_000
+/**
+ * 한 판에서 보낼 곳(구독 · automation) 하나가 잡는 배달의 상한(WC-1) — 한 곳이 쌓여도 다른 곳이 같은 판에 든다. 남은 것은 다음 판(버리지 않는다).
+ * 받는 주소는 봉인돼 SQL 에서 묶을 수 없어 구독 · automation 을 엔드포인트의 대리로 쓴다.
+ */
+export const PER_SOURCE = 5
+/** 한 판에서 워크스페이스 하나가 잡는 배달의 상한(WC-1). */
+export const PER_WORKSPACE = 10
+/** 판의 시간 예산(WC-1) — 이 시간을 넘으면 남은 것은 보내지 않고 임대를 푼다. 마지막 요청이 상한(10초)까지 매달려도 임대 안에 끝나게 20초를 더 남긴다. */
+export const PASS_BUDGET_MS = LEASE_MS - OUTBOUND_TIMEOUT_MS - 20_000
 /** n 번째 실패 뒤 다시 보낼 때까지 — 1 · 2 · 4분. */
 export const retryDelayMs = (attempts: number) => 60_000 * 2 ** Math.max(0, attempts - 1)
 
-export type DeliveryOutcome = { readonly sent: number; readonly retried: number; readonly failed: number; readonly dropped: number; readonly more: boolean }
+export type DeliveryOutcome = {
+  readonly sent: number
+  readonly retried: number
+  readonly failed: number
+  readonly dropped: number
+  /** 시간 예산을 넘어 보내지 않고 임대를 푼 수(WC-1) */
+  readonly deferred: number
+  readonly more: boolean
+}
 
 /** 보내기를 바꿔 끼운다 — 검사가 받는 쪽을 흉내 낸다(워커는 주지 않는다). */
 export type Sender = (url: string, payload: WebhookPayload, wire: WireBody) => Promise<OutboundResult>
@@ -51,27 +68,54 @@ type Claimed = { id: string; webhook_id: string; event_ids: string[]; attempts: 
  */
 export async function runWebhookDelivery(
   now: Date,
-  options: { readonly workspaces?: readonly string[]; readonly send?: Sender; readonly batch?: number } = {},
+  options: {
+    readonly workspaces?: readonly string[]
+    readonly send?: Sender
+    readonly batch?: number
+    /** 시계(ms)와 판의 시간 예산 — 검사가 실제로 자지 않고 느린 보내기를 흉내 낸다 */
+    readonly clock?: () => number
+    readonly budgetMs?: number
+  } = {},
 ): Promise<DeliveryOutcome> {
   const batch = options.batch ?? DELIVERY_BATCH
+  const clock = options.clock ?? Date.now
+  const budgetMs = options.budgetMs ?? PASS_BUDGET_MS
   const lease = new Date(now.getTime() + LEASE_MS)
   const send: Sender = options.send ?? ((url, _payload, wire) => postJsonText(url, wire.body, { headers: wire.headers }))
 
   // ① 잡기
+  let total = 0 // 보낼 차례인 배달의 수(몫을 적용하기 전) — 잡은 것보다 많으면 남은 것이 있다
+  const startedAt = clock()
   const claimed = await withTransaction(async (tx) => {
-    const due = await tx.query<Claimed>(
-      `SELECT d.id, d.webhook_id, d.event_ids, d.attempts
-         FROM webhook_delivery d
-         JOIN page_webhook w ON w.id = d.webhook_id
+    // 몫(WC-1) — 구독 하나당 PER_SOURCE · 워크스페이스 하나당 PER_WORKSPACE. 창 함수와 FOR UPDATE 는 한 층에 못 쓰므로 하위 질의로 고른 뒤 바깥에서 잠근다
+    const due = await tx.query<Claimed & { total: string }>(
+      `WITH eligible AS (
+         SELECT d.id, w.workspace_id, d.webhook_id, coalesce(d.next_attempt_at, d.window_end) AS due_at,
+                row_number() OVER (PARTITION BY d.webhook_id ORDER BY coalesce(d.next_attempt_at, d.window_end), d.id) AS rs,
+                count(*) OVER () AS total
+           FROM webhook_delivery d
+           JOIN page_webhook w ON w.id = d.webhook_id
+          WHERE ((d.status = 'collecting' AND d.window_end <= $1) OR (d.status = 'pending' AND d.next_attempt_at <= $1))
+            AND (d.locked_until IS NULL OR d.locked_until < $1)
+            AND ($3::uuid[] IS NULL OR w.workspace_id = ANY($3::uuid[]))
+            AND NOT EXISTS (SELECT 1 FROM workspace dw WHERE dw.id = w.workspace_id AND dw.deleted_at IS NOT NULL) -- 지운 워크스페이스의 일은 건너뛴다(AD-1 ③)
+       ), per_source AS (
+         SELECT *, row_number() OVER (PARTITION BY workspace_id ORDER BY due_at, id) AS rw FROM eligible WHERE rs <= $4
+       ), picked AS (
+         SELECT id, due_at, total FROM per_source WHERE rw <= $5 ORDER BY due_at, id LIMIT $2
+       )
+       SELECT d.id, d.webhook_id, d.event_ids, d.attempts, p.total
+         FROM picked p
+         JOIN webhook_delivery d ON d.id = p.id
+        -- 같은 층에서 다시 본다 — 하위 질의가 본 뒤 다른 워커가 잡고 커밋한 행은 잠글 때 최신 판으로 이 조건을 다시 검사해 걸러진다
+        -- (READ COMMITTED 의 다시 검사는 FOR UPDATE 와 같은 층의 조건에만 걸린다 — 하위 질의에만 두면 같은 배달을 두 워커가 잡는다)
         WHERE ((d.status = 'collecting' AND d.window_end <= $1) OR (d.status = 'pending' AND d.next_attempt_at <= $1))
           AND (d.locked_until IS NULL OR d.locked_until < $1)
-          AND ($3::uuid[] IS NULL OR w.workspace_id = ANY($3::uuid[]))
-          AND NOT EXISTS (SELECT 1 FROM workspace dw WHERE dw.id = w.workspace_id AND dw.deleted_at IS NOT NULL) -- 지운 워크스페이스의 일은 건너뛴다(AD-1 ③)
-        ORDER BY coalesce(d.next_attempt_at, d.window_end), d.id
-        LIMIT $2
+        ORDER BY p.due_at, d.id
         FOR UPDATE OF d SKIP LOCKED`,
-      [now, batch, options.workspaces ?? null],
+      [now, batch, options.workspaces ?? null, PER_SOURCE, PER_WORKSPACE],
     )
+    total = due.length === 0 ? 0 : Number(due[0].total)
     if (due.length === 0) return []
     await tx.query(
       `UPDATE webhook_delivery
@@ -86,7 +130,13 @@ export async function runWebhookDelivery(
   let retried = 0
   let failed = 0
   let dropped = 0
-  for (const delivery of claimed) {
+  let deferred = 0
+  for (const [index, delivery] of claimed.entries()) {
+    // 시간 예산(WC-1) — 넘었으면 남은 것은 보내지 않고 임대를 푼다(다음 판이 잡는다). 보내다 임대가 지나 다른 워커와 겹쳐 보내는 것을 막는다
+    if (clock() - startedAt > budgetMs) {
+      deferred = await releaseLeases(claimed.slice(index).map((d) => d.id), lease)
+      break
+    }
     const prepared = await prepare(delivery)
     if (prepared.drop !== null) {
       await finish(delivery.id, lease, { status: 'dropped', now, error: prepared.drop })
@@ -115,7 +165,16 @@ export async function runWebhookDelivery(
       retried += 1
     }
   }
-  return { sent, retried, failed, dropped, more: claimed.length === batch }
+  // more — 몫이나 예산 때문에 남긴 것이 있어도 "곧바로 다음 판"이다(다른 곳의 것이 섞여 있다 · 몫에 걸린 곳만 남아도 다음 판은 그곳만 몫만큼 보낸다)
+  return { sent, retried, failed, dropped, deferred, more: claimed.length === batch || deferred > 0 || total > claimed.length }
+}
+
+/** 시간 예산을 넘어 보내지 못한 배달의 임대를 푼다 — 내 임대일 때만(다른 워커가 가져간 것은 그쪽 것이다). 푼 수. */
+async function releaseLeases(ids: readonly string[], lease: Date): Promise<number> {
+  const released = await withTransaction((tx) =>
+    tx.query<{ id: string }>(`UPDATE webhook_delivery SET locked_until = NULL WHERE id = ANY($1::uuid[]) AND locked_until = $2 RETURNING id`, [ids, lease]),
+  )
+  return released.length
 }
 
 /** ② 다시 보기 · 본문 만들기 — 보내지 않을 까닭이 있으면 `drop`. */

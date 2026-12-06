@@ -329,3 +329,86 @@ describe('ⓖ 끝난 묶음의 수명', () => {
     assert.ok(left.includes(recent) && left.includes(collecting.id))
   })
 })
+
+// WC-1 — 한 판의 몫 · 시간 예산. 이 아래 시험은 새 워크스페이스에서 한다(앞 시험이 남긴 묶음이 몫을 먹지 않게) — 마지막 describe 여야 한다.
+describe('ⓗ 한 판의 몫 · 시간 예산 (WC-1)', () => {
+  /** 웹훅 n 개 — 각각 이벤트가 하나 모인 묶음이 있다. */
+  async function hooks(n: number): Promise<{ id: string; url: string }[]> {
+    const out: { id: string; url: string }[] = []
+    for (let i = 0; i < n; i++) {
+      const target = await page(`몫 ${i}`)
+      const hook = await hookOn(target)
+      await record(target)
+      out.push(hook)
+    }
+    return out
+  }
+  const statusesOf = async (hs: readonly { id: string }[]) => (await Promise.all(hs.map((h) => deliveriesOf(h.id)))).flat().map((d) => d.status)
+
+  test('★ 구독 하나는 한 판에 5개까지 — 나머지는 다음 판(버리지 않는다) · 순서는 시각 순', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    fx = await makeFixture()
+    const [hook] = await hooks(1)
+    const [collecting] = await deliveriesOf(hook.id)
+    const ids: string[] = []
+    for (let i = 0; i < 7; i++) {
+      const id = randomUUID()
+      ids.push(id)
+      await query(
+        `INSERT INTO webhook_delivery (id, webhook_id, event_ids, window_end, status, next_attempt_at)
+         VALUES ($1, $2, $3::uuid[], now(), 'pending', now() - make_interval(secs => $4))`,
+        [id, hook.id, collecting.event_ids, 100 - i],
+      )
+    }
+    const first = receiver()
+    const one = await run(minutes(1), first.send) // 모으는 중인 것은 아직 아니다
+    assert.equal(one.sent, 5)
+    assert.equal(one.more, true, '남은 것이 있으니 곧바로 다음 판')
+    const sentIds = (await deliveriesOf(hook.id)).filter((d) => d.status === 'sent').map((d) => d.id)
+    assert.deepEqual(sentIds.sort(), ids.slice(0, 5).sort(), '시각이 이른 것부터')
+    const two = await run(minutes(1), receiver().send)
+    assert.equal(two.sent, 2)
+    assert.equal(two.more, false)
+  })
+
+  test('★ 워크스페이스 하나는 한 판에 10개까지', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    fx = await makeFixture()
+    const hs = await hooks(12)
+    const one = await run(minutes(6), receiver().send)
+    assert.equal(one.sent, 10)
+    assert.equal(one.more, true)
+    assert.equal((await statusesOf(hs)).filter((s) => s !== 'sent').length, 2, '나머지는 보낼 차례로 남는다(아직 잡지 않았다)')
+    assert.equal((await run(minutes(6), receiver().send)).sent, 2)
+    assert.ok((await statusesOf(hs)).every((s) => s === 'sent'))
+  })
+
+  test('★ 시간 예산을 넘으면 남은 것은 보내지 않고 임대를 푼다 — 시도는 그대로 · 다음 판이 보낸다 · 남의 임대는 풀지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    fx = await makeFixture()
+    const hs = await hooks(5)
+    let clock = 0
+    const slow: Sender = async () => {
+      clock += 40_000 // 느린 받는 쪽 — 실제로 자지 않는다
+      return { ok: true, status: 200 }
+    }
+    // 마지막 묶음은 이미 다른 워커가 다시 잡았다(임대가 지나 다시 잡은 것 흉내)
+    const lastHook = hs[4]
+    const [lastDelivery] = await deliveriesOf(lastHook.id)
+    const theirs = new Date(Date.now() + 10 * 60_000)
+    const wrapped: Sender = async (url, payload, wire) => {
+      if (clock === 0) await query(`UPDATE webhook_delivery SET locked_until = $2 WHERE id = $1`, [lastDelivery.id, theirs])
+      return slow(url, payload, wire)
+    }
+    const outcome = await runWebhookDelivery(minutes(6), { workspaces: [fx.workspaceId], send: wrapped, clock: () => clock })
+    assert.equal(outcome.sent, 3, '40초씩 — 예산(90초)을 넘기 전에 셋')
+    assert.equal(outcome.deferred, 1, '미룬 것 둘 중 내 임대인 것만 푼다')
+    assert.equal(outcome.more, true)
+    const rest = (await Promise.all(hs.slice(3).map((h) => query<{ id: string; status: string; attempts: number; locked_until: Date | null }>(`SELECT id, status, attempts, locked_until FROM webhook_delivery WHERE webhook_id = $1`, [h.id])))).flat()
+    const mine = rest.find((d) => d.id !== lastDelivery.id)!
+    assert.deepEqual([mine.status, mine.attempts, mine.locked_until], ['pending', 0, null])
+    const other = rest.find((d) => d.id === lastDelivery.id)!
+    assert.equal(other.locked_until?.getTime(), theirs.getTime(), '남의 임대는 그대로')
+    assert.equal((await run(minutes(6), receiver().send)).sent, 1, '풀린 것은 다음 판이 보낸다')
+  })
+})

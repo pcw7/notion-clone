@@ -70,21 +70,21 @@ const MIN = 60_000
 type Button = { databaseId: string; ds: string; qty: string; button: string; row: string; automationId: string }
 
 /** 표 하나 · 수량 7 인 행 · 그 행의 수량을 보내는 버튼. */
-async function button(name: string, url = URL_A): Promise<Button> {
-  const db = unwrap(await createDatabase(fx.owner.ctx, { name }))
+async function button(name: string, url = URL_A, f: Fixture = fx): Promise<Button> {
+  const db = unwrap(await createDatabase(f.owner.ctx, { name }))
   const ds = db.dataSourceId
   const idOf = (props: readonly { id: string; name: string }[], n: string) => props.find((p) => p.name === n)!.id
-  const qty = idOf(unwrap(await addProperty(fx.owner.ctx, ds, { name: '수량', type: 'number' })).properties, '수량')
-  const buttonId = idOf(unwrap(await addProperty(fx.owner.ctx, ds, { name: '보내기', type: 'button' })).properties, '보내기')
-  const row = unwrap(await createRow(fx.owner.ctx, ds)).id
-  unwrap(await updateCells(fx.owner.ctx, row, { cells: [{ propertyId: qty, value: { type: 'number', number: 7 } }] }))
-  const saved = unwrap(await setButtonActions(fx.owner.ctx, ds, buttonId, [
+  const qty = idOf(unwrap(await addProperty(f.owner.ctx, ds, { name: '수량', type: 'number' })).properties, '수량')
+  const buttonId = idOf(unwrap(await addProperty(f.owner.ctx, ds, { name: '보내기', type: 'button' })).properties, '보내기')
+  const row = unwrap(await createRow(f.owner.ctx, ds)).id
+  unwrap(await updateCells(f.owner.ctx, row, { cells: [{ propertyId: qty, value: { type: 'number', number: 7 } }] }))
+  const saved = unwrap(await setButtonActions(f.owner.ctx, ds, buttonId, [
     { type: 'send_webhook', config: { v: 1, url, headers: [{ name: 'X-Token', value: 'tok-1' }], properties: [qty] } },
   ]))
   return { databaseId: db.id, ds, qty, button: buttonId, row, automationId: saved.automationId }
 }
 
-const press = async (b: Button) => unwrap(await pressButton(fx.owner.ctx, b.row, b.button, randomUUID()))
+const press = async (b: Button, f: Fixture = fx) => unwrap(await pressButton(f.owner.ctx, b.row, b.button, randomUUID()))
 const deliveriesOf = (automationId: string) =>
   query<{ id: string; status: string; attempts: number; next_attempt_at: Date | null; last_error: string | null; finished_at: Date | null }>(
     `SELECT id, status, attempts, next_attempt_at, last_error, finished_at FROM automation_delivery WHERE automation_id = $1 ORDER BY created_at, id`,
@@ -225,6 +225,120 @@ describe('⑤ 보관', () => {
     const purged = await runDataRetention(new Date(Date.now() + 8 * 86_400_000), { workspaces: [fx.workspaceId], partitions: false })
     assert.ok(purged.automationDeliveries >= 1)
     assert.deepEqual((await deliveriesOf(b.automationId)).map((d) => d.status), ['pending'])
+  })
+})
+
+/** 새 워크스페이스(요금제 plus) — 앞 시험이 남긴 배달이 몫을 먹지 않게 */
+async function fresh(): Promise<Fixture> {
+  const f = await makeFixture()
+  assert.equal((await setWorkspacePlan(f.workspaceId, 'plus')).ok, true)
+  return f
+}
+/** 버튼을 n 번 누른다 — 누른 차례대로 runId. */
+async function pressN(b: Button, f: Fixture, n: number): Promise<string[]> {
+  const ids: string[] = []
+  for (let i = 0; i < n; i++) ids.push((await press(b, f)).runId)
+  return ids
+}
+const runIdsOf = (got: readonly Got[]) => got.map((g) => String(g.payload.run_id))
+
+describe('⑦ 한 판의 몫 (WC-1)', () => {
+  test('★ automation 하나는 한 판에 5개 — A 12 · B 3 이면 5+3 · 5 · 2 · 모두 sent · automation 안에서는 시각 순', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const f = await fresh()
+    const a = await button('몫 A', URL_A, f)
+    const b = await button('몫 B', URL_A, f)
+    const runsA = await pressN(a, f, 12)
+    const runsB = await pressN(b, f, 3)
+    const { send, got } = sender(() => OK)
+    const run = (at: number) => runAutomationWebhooks(new Date(at), { workspaces: [f.workspaceId], send })
+    const t0 = Date.now() + 1000
+    const one = await run(t0)
+    assert.equal(one.sent, 8, 'A 5 + B 3')
+    assert.equal(one.more, true, '남은 것이 있으니 곧바로 다음 판')
+    assert.equal(runIdsOf(got).filter((r) => runsA.includes(r)).length, 5)
+    assert.equal(runIdsOf(got).filter((r) => runsB.includes(r)).length, 3)
+    assert.equal((await run(t0)).sent, 5)
+    const last = await run(t0)
+    assert.equal(last.sent, 2)
+    assert.equal(last.more, false)
+    assert.deepEqual(runIdsOf(got).filter((r) => runsA.includes(r)), runsA, 'automation 안에서는 시각 순')
+    assert.deepEqual(runIdsOf(got).filter((r) => runsB.includes(r)), runsB)
+    for (const x of [a, b]) assert.ok((await deliveriesOf(x.automationId)).every((d) => d.status === 'sent'))
+  })
+
+  test('★ 워크스페이스 하나는 한 판에 10개 — 다른 워크스페이스의 것은 같은 판에 든다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const f1 = await fresh()
+    const f2 = await fresh()
+    const hogs = [await button('큰 1', URL_A, f1), await button('큰 2', URL_A, f1), await button('큰 3', URL_A, f1)]
+    for (const h of hogs) await pressN(h, f1, 5)
+    const small = await button('작은', URL_A, f2)
+    const runsSmall = await pressN(small, f2, 2)
+    const { send, got } = sender(() => OK)
+    const outcome = await runAutomationWebhooks(new Date(Date.now() + 1000), { workspaces: [f1.workspaceId, f2.workspaceId], send })
+    assert.equal(outcome.sent, 12, 'f1 10 + f2 2')
+    assert.equal(runIdsOf(got).filter((r) => runsSmall.includes(r)).length, 2, '다른 워크스페이스의 것은 막히지 않는다')
+    assert.equal(outcome.more, true)
+    const pending = (await Promise.all(hogs.map((h) => deliveriesOf(h.automationId)))).flat().filter((d) => d.status === 'pending')
+    assert.equal(pending.length, 5, '나머지는 보낼 차례로 남는다')
+  })
+})
+
+describe('⑧ 판의 시간 예산 (WC-1)', () => {
+  const lockOf = (automationId: string) =>
+    query<{ id: string; status: string; attempts: number; locked_until: Date | null }>(
+      `SELECT id, status, attempts, locked_until FROM automation_delivery WHERE automation_id = $1 ORDER BY created_at, id`,
+      [automationId],
+    )
+
+  test('★ 예산을 넘으면 남은 것은 보내지 않고 임대를 푼다 — 시도는 그대로 · deferred · 다음 판이 보낸다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const f = await fresh()
+    const b = await button('예산 표', URL_A, f)
+    await pressN(b, f, 5)
+    let clock = 0
+    const slow: WebhookSender = async () => {
+      clock += 40_000 // 느린 받는 쪽 — 실제로 자지 않는다
+      return OK
+    }
+    const outcome = await runAutomationWebhooks(new Date(Date.now() + 1000), { workspaces: [f.workspaceId], send: slow, clock: () => clock })
+    assert.equal(outcome.sent, 3, '40초씩 — 예산(90초)을 넘기 전에 셋')
+    assert.equal(outcome.deferred, 2)
+    assert.equal(outcome.more, true)
+    const rows = await lockOf(b.automationId)
+    assert.deepEqual(rows.slice(3).map((d) => [d.status, d.attempts, d.locked_until]), [['pending', 0, null], ['pending', 0, null]])
+    const next = sender(() => OK)
+    assert.equal((await runAutomationWebhooks(new Date(Date.now() + 2000), { workspaces: [f.workspaceId], send: next.send })).sent, 2, '풀린 것은 다음 판이 보낸다')
+  })
+
+  test('★ 남의 임대는 풀지 않는다 — 임대가 지나 다른 워커가 다시 잡은 배달', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const f = await fresh()
+    const b = await button('남의 임대 표', URL_A, f)
+    await pressN(b, f, 5)
+    const theirs = new Date(Date.now() + 10 * 60_000)
+    let clock = 0
+    let stolen = false
+    const slow: WebhookSender = async () => {
+      if (!stolen) {
+        stolen = true
+        // 마지막 배달을 다른 워커가 잡았다(내 임대가 지난 것 흉내)
+        await query(
+          `UPDATE automation_delivery SET locked_until = $2
+            WHERE id = (SELECT id FROM automation_delivery WHERE automation_id = $1 ORDER BY next_attempt_at DESC, id DESC LIMIT 1)`,
+          [b.automationId, theirs],
+        )
+      }
+      clock += 40_000
+      return OK
+    }
+    const outcome = await runAutomationWebhooks(new Date(Date.now() + 1000), { workspaces: [f.workspaceId], send: slow, clock: () => clock })
+    assert.equal(outcome.sent, 3)
+    assert.equal(outcome.deferred, 1, '미룬 둘 중 내 임대인 것만')
+    const rows = await lockOf(b.automationId)
+    assert.equal(rows[4].locked_until?.getTime(), theirs.getTime(), '남의 임대는 그대로')
+    assert.equal(rows[3].locked_until, null)
   })
 })
 
