@@ -10,12 +10,11 @@
  * 바이트를 어디에 두는지는 배포마다 다르다. `file.storage_key` 하나로 가리키고,
  * 실제 읽고 쓰는 일은 드라이버가 한다. 지금 있는 것은 로컬 디스크 드라이버 하나다.
  *
- * **R2(S3 호환) 드라이버는 아직 없다.** 자격증명 없이 쓰면 한 번도 돌려보지 못한 코드가
- * 들어가는데, 그건 없는 것보다 나쁘다 — 있다고 믿게 만든다. 들어올 자리는 아래
- * `FileStorage` 세 함수이고, 그때 `/content` 라우트는 바이트를 흘려보내는 대신
- * **그 자리에서 만든 서명 URL 로 302** 하면 된다(정본 불변식: 서명 URL 은 저장하지
- * 않는다). CLAUDE.md 절대 제약 1: 자체 호스팅이 필요하면 SeaweedFS(Apache-2.0),
- * 기본은 Cloudflare R2. **MinIO 는 금지**(AGPLv3 · 2026-04 아카이브).
+ * 드라이버는 둘이다 — 로컬 디스크(기본)와 S3 호환(`s3-storage.ts` · R2-1 · 시험 안의 가짜
+ * 서버로만 돌려 봤다). `/content` 라우트가 그 자리에서 만든 서명 URL 로 302 하는 것은
+ * 다음 조각(R2-2)이다(정본 불변식: 서명 URL 은 저장하지 않는다). CLAUDE.md 절대 제약 1:
+ * 자체 호스팅이 필요하면 SeaweedFS(Apache-2.0), 기본은 Cloudflare R2. **MinIO 는 금지**
+ * (AGPLv3 · 2026-04 아카이브).
  *
  * ──────────────────────────────────────────────────────────────────────
  * 키는 바깥에서 온다 — 그래서 여기서 한 번 더 막는다
@@ -29,6 +28,9 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 
+import { s3ConfigFromEnv, s3FileStorage } from './s3-storage.ts'
+import { safeKey } from './storage-key.ts'
+
 export type FileStorage = {
   /** 진단·로그용 이름. */
   readonly kind: string
@@ -36,32 +38,12 @@ export type FileStorage = {
   /** 없으면 null — 예외로 만들지 않는다. 지워진 파일을 읽는 일은 정상 경로다. */
   read(key: string): Promise<Uint8Array | null>
   remove(key: string): Promise<void>
+  /** 미리 서명한 읽기 URL — S3 호환 드라이버만 있다(로컬은 없다). 저장하지 않는다(FS2). 쓰는 곳은 R2-2. */
+  signedGetUrl?(key: string, opts: { expiresSec: number; contentType?: string; contentDisposition?: string }): string
 }
 
-/**
- * 역슬래시(U+005C). **소스에 직접 쓰지 않는다** — 이 저장소를 고치는 도구들이
- * 이스케이프를 한 겹 먹어서 문자열이 닫히지 않는 일을 실제로 겪었다.
- */
-const BACKSLASH = String.fromCharCode(0x5c)
-
-/**
- * 키가 저장 폴더 안을 가리키는가. 아니면 null.
- *
- * **경로 정규화(`path.normalize`)를 쓰지 않는다.** 스토리지 키는 플랫폼 경로가 아니라
- * S3 식 키라 구분자가 늘 `/` 다. 정규화하면 윈도우에서 `ws/a.png` 가 역슬래시 형태로
- * 바뀌어 **들어온 키와 나간 키가 달라진다** — 키를 비교하거나 기록하는 쪽이 조용히
- * 어긋난다(실제로 테스트가 이걸 잡았다). 대신 세그먼트를 직접 본다.
- */
-export function safeKey(key: string): string | null {
-  if (key === '' || key.startsWith('/')) return null
-  // 역슬래시는 리눅스에서 파일명의 일부로 통과해 버리므로 아예 받지 않는다.
-  if (key.includes(BACKSLASH)) return null
-  // `C:` 같은 드라이브 접두어.
-  if (/^[a-zA-Z]:/.test(key)) return null
-  const segments = key.split('/')
-  if (segments.some((s) => s === '' || s === '.' || s === '..')) return null
-  return key
-}
+// 키 검사는 `storage-key.ts` 에 산다(S3 드라이버와 함께 쓰고 순환을 피한다) — 부르는 쪽을 위해 여기서도 내보낸다.
+export { safeKey }
 
 /**
  * 로컬 디스크. 개발과 단일 서버 자체 호스팅용이다.
@@ -110,16 +92,28 @@ export function localFileStorage(root: string): FileStorage {
 let shared: FileStorage | null = null
 
 /**
- * 이 배포의 드라이버. `FILE_STORAGE_DIR` 로 폴더를 바꾼다(기본 `var/uploads`).
+ * 환경 변수로 드라이버를 고른다(R2-1). `FILE_STORAGE_DRIVER` 는 `local`(기본) 또는 `s3`.
+ * `s3` 인데 설정이 비면 던진다 — 조용히 로컬로 떨어지지 않는다. 모르는 값도 던진다.
+ */
+export function selectFileStorage(env: Record<string, string | undefined>): FileStorage {
+  const driver = (env.FILE_STORAGE_DRIVER ?? '').trim() || 'local'
+  if (driver === 'local') {
+    return localFileStorage(env.FILE_STORAGE_DIR ?? join(process.cwd(), 'var', 'uploads'))
+  }
+  if (driver === 's3') return s3FileStorage(s3ConfigFromEnv(env))
+  throw new Error(`FILE_STORAGE_DRIVER 는 local 또는 s3 여야 합니다: ${driver}`)
+}
+
+/**
+ * 이 배포의 드라이버. 기본은 로컬 — `FILE_STORAGE_DIR` 로 폴더를 바꾼다(기본 `var/uploads`).
+ * `FILE_STORAGE_DRIVER=s3` 면 S3 호환(R2 · SeaweedFS).
  *
  * 저장 폴더는 저장소에 커밋하지 않는다(`.gitignore`). 개발 데이터를 지우려면 그 폴더를
  * 지우면 되고, DB 의 `file` 행은 남아 읽을 때 404 가 된다 — 그 상태를 조용히 넘기지
  * 않으려고 `read` 가 null 을 돌려준다.
  */
 export function fileStorage(): FileStorage {
-  if (shared === null) {
-    shared = localFileStorage(process.env.FILE_STORAGE_DIR ?? join(process.cwd(), 'var', 'uploads'))
-  }
+  if (shared === null) shared = selectFileStorage(process.env)
   return shared
 }
 
