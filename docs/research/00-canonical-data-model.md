@@ -9978,6 +9978,14 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ② **가져오기 창은 `document.body` 로 포털한다**(BA-2 의 AI 만들기 창과 같은 방법 · `z-[60]`). 사이드바 안에 그리면 쌓임 맥락에 갇혀 데이터베이스 화면의 도구줄과 겨룬다. 창은 열면 포커스를 안으로 받고 Tab 은 창 안에서만 돌고 닫으면 연 단추로 돌려준다(Esc 포함).
 > ③ **시험** — e2e "좁은 화면의 메뉴 · 가져오기 창 (UI-1)"(375 · 768 에서 카드와 패널 둘이 화면 안 · 1280 에서 카드는 단추 아래 오른쪽 맞춤 · 가져오기 창의 가운데 점 · Esc · 포커스 복귀). 남은 것: 좁은 화면의 설정 화면(왼쪽 내비가 자리를 먹어 표가 가로로 밀림 — VA-3)은 이 조각이 다루지 않는다.
 
+**[보강 R2-1] S3 호환 저장소 드라이버(Cloudflare R2 · SeaweedFS) — 80번 트랙** ⟨마이그레이션 없음 · 2026-12-06⟩
+
+> ① **이 조각은 드라이버와 고르기까지다.** `/content` 라우트가 서명 URL 로 302 하는 것은 **R2-2**(다음 조각) — 지금 라우트는 그대로 `read` 로 바이트를 준다. 드라이버에는 `signedGetUrl(key, { expiresSec, contentType?, contentDisposition? })` 가 만들어져 있고(시험만 — 쓰는 곳 없음) `FileStorage.signedGetUrl` 은 선택(`?`)이다(로컬은 없다). 서명 URL 은 저장하지 않는다(FS2) — 부를 때마다 만든다.
+> ② **고르기는 환경 변수** — `FILE_STORAGE_DRIVER=local|s3`(기본 `local` · 모르는 값은 던진다). `s3` 면 `S3_ENDPOINT` · `S3_BUCKET` · `S3_REGION`(R2 는 `auto`) · `S3_ACCESS_KEY_ID` · `S3_SECRET_ACCESS_KEY` — **하나라도 비면 기동(첫 `fileStorage()` 호출) 때 비어 있는 이름을 적어 던진다**(조용히 로컬로 떨어지지 않는다 · 비밀은 메시지 · 로그에 싣지 않는다). 경로 꼴(path-style) `<endpoint>/<bucket>/<key>` — R2 · SeaweedFS 둘 다 받는다.
+> ③ **서명은 `src/lib/file/s3-sign.ts`**(SigV4 · `node:crypto` · 순수 — 시각은 인자) — 머리글 서명(PUT · GET · DELETE · `x-amz-content-sha256` 은 몸의 sha256 hex) · 쿼리 서명(미리 서명한 GET · `X-Amz-Expires` 1~604800 · `response-content-type` · `response-content-disposition`). 경로의 `/` 는 인코딩하지 않고 나머지는 RFC 3986. AWS SDK 를 들이지 않는다. 시험은 AWS 문서의 두 벡터(GET Object Range · 미리 서명한 GET)와 같은 바이트여야 하고, 가짜 S3 서버가 서명을 모듈 밖의 독립 계산으로 다시 맞춘다.
+> ④ **드라이버(`s3-storage.ts`)** — `put`(`Content-Type: application/octet-stream` — 받는 쪽이 정하지 않는다) · `read`(404 → null · 그 밖의 실패는 던진다) · `remove`(404 도 성공 — 멱등) · 시간 제한 30초 · 재시도 없음 · 키는 `safeKey` 를 지난 것만(로컬과 같은 동작).
+> ⑤ **RG1 과의 관계** — `region.endpoints.blob` 은 이 배포의 드라이버 이름(`local` · `s3`)과 같아야 한다는 것이 뜻이다. 엔드포인트 URL 자체는 코드에 박지 않고 환경 변수에서만 읽는다(한 배포 = 한 저장소 · 리전 · 샤딩은 범위 밖). 둘의 일치를 기동 때 검사하는 일은 하지 않았다(`region` 은 DB 행이고 드라이버는 DB 를 모른다) — R2-2 에서 `/content` 가 두 값을 함께 볼 때 다르면 경고한다.
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
