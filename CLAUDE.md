@@ -113,6 +113,7 @@ npm run worker          # 공용 스케줄러 워커(버전 GC 등 "시각이 �
 
 npm run check           # typecheck + lint + license
 npm run check:bundle    # 경로마다 처음 받는 JS(gzip)가 예산 안인가 — build 먼저(CI 는 빌드 바로 뒤에 돈다)
+npm run build           # 앞의 prebuild 가 .next/cache/turbopack 이 10GB(TURBO_CACHE_MAX_GB · 0 이면 끔)를 넘으면 그 폴더만 지운다 — e2e:full 의 복사본 빌드도 같다
 npm run e2e             # 실제 브라우저(Edge·Chrome 헤드리스)로 에디터 검증. build · db:up 먼저
 npm run e2e:affected    # 바꾼 파일이 닿는 e2e 게이트를 골라 E2E_ONLY 를 만든다(-- --run 이면 바로 돈다) — 전체 판은 4조각마다 · 트랙 끝에
 npm run e2e:full        # 전체 판을 머지된 main 의 복사본(worktree)에서 — 따로 DB · 포트 3200 대 · 그동안 다음 조각을 한다(-- --ref=<커밋>)
