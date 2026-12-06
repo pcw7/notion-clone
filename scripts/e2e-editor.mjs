@@ -505,6 +505,8 @@ function connect(url) {
     recentRequests: (sinceMs = 0) => requestLog.filter((r) => r.at >= sinceMs).map((r) => `${r.method} +${r.at - sinceMs}ms ${r.path}`),
     // 진행 중인 fetch · XHR(EventSource 는 빼고) — `clickSelector` 가 누르기 전에 끝나기를 잠깐 기다린다(도구-7)
     inflightCount: () => inflight.size,
+    // 열려 있는 EventSource(구독) 수 — FL-1 진단(`Network.enable` 한 탭에서만 센다)
+    openStreams: () => eventStreams.size,
   }
 }
 
@@ -848,6 +850,7 @@ async function main() {
         waitFor: waitForIn,
         recentEvents: tab.recentEvents,
         recentRequests: tab.recentRequests,
+        openStreams: tab.openStreams,
         /**
          * 이 탭의 본문 첫 블록 **끝**에 캐럿을 두고 친다.
          *
@@ -1447,6 +1450,50 @@ async function main() {
      */
     const waitHydrated = (sel, ms = 10000) =>
       waitFor(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && Object.keys(e).some((k) => k.startsWith('__reactProps')) })()`, ms)
+    /**
+     * DB 실시간 절(RT-2 · RT-3 · RT-4)의 진단(FL-1) — 표의 `data-sync` 세 값이 바뀔 때마다 시각과 함께 쌓는다(`window.__syncTrace`).
+     * 전체 판에서만 떨어지는 까닭이 "신호가 늦다 · 델타가 늦다 · 그리기가 늦다" 중 무엇인지 실패 글이 말하지 못했다. 문서마다 다시 부른다
+     * (이동하면 사라진다). 판정에는 쓰지 않는다.
+     */
+    const SYNC_TRACE_JS = `(() => {
+      if (window.__syncTrace) return true
+      const log = (window.__syncTrace = [])
+      let last
+      const note = () => {
+        const t = document.querySelector('[data-testid="db-table"]')
+        const s = t ? [t.dataset.sync ?? '', t.dataset.syncDelta ?? '', t.dataset.syncFull ?? ''].join('/') : null
+        if (s === last) return
+        last = s
+        log.push({ t: Date.now(), s })
+        if (log.length > 40) log.shift()
+      }
+      note()
+      new MutationObserver(note).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-sync', 'data-sync-delta', 'data-sync-full'] })
+      return true
+    })()`
+    /**
+     * 그 화면(`view` — 주 탭이면 `mainView`)의 지금 상태를 JSON 으로: `data-sync` 와 바뀐 때(`since` 로부터 ms) · 받은 SSE 이벤트 ·
+     * 열린 구독 수 · 보이는가 · 포커스 · 그 뒤 시작한 다시 읽기 요청 · 이 절이 적어 둔 쓰기(`writes` — 쓰기 응답 시각).
+     */
+    const syncDiag = async (view, since, writes = []) => {
+      const page = await view.evaluate(`(() => {
+        const t = document.querySelector('[data-testid="db-table"]')
+        return {
+          sync: t ? { last: t.dataset.sync ?? null, delta: Number(t.dataset.syncDelta), full: Number(t.dataset.syncFull) } : null,
+          trace: window.__syncTrace ?? null, visible: document.visibilityState, focused: document.hasFocus(), online: navigator.onLine,
+        }
+      })()`).catch((e) => ({ error: String(e) }))
+      return JSON.stringify({
+        ...page,
+        trace: Array.isArray(page.trace) ? page.trace.map((l) => `${l.s} @${l.t - since}ms`).slice(-8) : null,
+        streams: view.openStreams?.() ?? null,
+        events: view.recentEvents(since).slice(-8),
+        requests: view.recentRequests(since).filter((r) => !r.includes('/_next/')).slice(-8),
+        writes: writes.map((w) => `${w.what} @${w.at - since}ms 응답 ${w.status ?? '?'} ${w.ms ?? '?'}ms`),
+        sinceMs: Date.now() - since,
+      })
+    }
+    const mainView = { evaluate: (js) => evaluate(js), recentEvents: (s) => cdp.recentEvents(s), recentRequests: (s) => cdp.recentRequests(s), openStreams: () => cdp.openStreams() }
     /**
      * 편집기에 포커스를 준 클릭 **뒤에**, 키로 선택을 바꾸기 전에 부른다. ProseMirror 의 포커스 처리기는 20ms 타이머를 걸고, 그것이 돌 때
      * DOM 의 선택이 자기가 마지막으로 읽은 것과 다르면 **자기 상태의 선택을 DOM 에 다시 쓴다**(prosemirror-view `handlers.focus`).
@@ -18689,7 +18736,10 @@ async function main() {
       const sync = () => evaluate(syncJs)
       // 델타로 맞췄고 그동안 다시 읽지 않았다 — 기준(`base`)보다 델타가 늘고 다시 읽기는 그대로
       const byDelta = (base) => `(() => { const s = ${syncJs}; return !!s && s.last === 'delta' && s.delta > ${base.delta} && s.full === ${base.full} })()`
-      const seen = async () => JSON.stringify({ titles: await titles(), sync: await sync() })
+      // 실패 상세(FL-1) — 제목 · B 의 `data-sync` 가 바뀐 때 · 받은 SSE 이벤트 · 구독 수 · A 의 쓰기 응답 시각(`writes`)
+      const writes = []
+      const t0 = Date.now()
+      const seen = async () => JSON.stringify({ titles: await titles(), diag: JSON.parse(await syncDiag(mainView, t0, writes)) })
       // 맞추기 한 번을 치르고 기준을 잡는다 — 렌더 커서(읽기 전의 xid 지평)가 다른 트랜잭션에 묶여 앞선 쓰기(뷰 · 속성)를 아직 넘지 못했으면
       // 첫 델타가 그것을 실어 와 다시 읽기가 된다(맞는 동작이다). 나의 수량만 올린다 — 차례 · 제목은 그대로
       let warm = 31
@@ -18701,6 +18751,7 @@ async function main() {
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
       await waitFor(`${titlesJs} === '가,다,나'`, 15000)
+      await evaluate(SYNC_TRACE_JS)
       await sleep(800) // 구독이 붙을 때까지
       check('전제 — B 가 맞추기를 한 번 치렀다', await settleB(), await seen())
 
@@ -18709,9 +18760,14 @@ async function main() {
       try {
         await tabA.waitFor(`${titlesJs} === '가,다,나'`, 15000)
         await sleep(800)
-        const apiA = (method, path, body) => tabA.evaluate(`fetch(${JSON.stringify(`/api/workspaces/${workspaceId}${path}`)}, {
-          method: ${JSON.stringify(method)}, headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))},
-        }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }))`)
+        const apiA = async (method, path, body) => {
+          const at = Date.now()
+          const r = await tabA.evaluate(`fetch(${JSON.stringify(`/api/workspaces/${workspaceId}${path}`)}, {
+            method: ${JSON.stringify(method)}, headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))},
+          }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }))`)
+          writes.push({ what: `${method} ${path.replace(/[0-9a-f-]{36}/g, '…')}`, at, ms: Date.now() - at, status: r?.status })
+          return r
+        }
         const keyA = async (name) => {
           const [vk, code] = { Enter: [13, 'Enter'] }[name]
           const k = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }
@@ -18741,6 +18797,7 @@ async function main() {
         if (editingA) {
           await tabA.evaluate(`document.querySelector('[data-testid="db-cell-input"]').select()`)
           await tabA.send('Input.insertText', { text: '다!' })
+          writes.push({ what: 'A 화면에서 Enter(칸 저장)', at: Date.now() })
           await keyA('Enter')
         }
         check('전제 — A 의 화면에서 칸을 고쳤다', editingA && (await tabA.waitFor(`${titlesJs} === '가,다!,나'`, 8000)), String(await tabA.evaluate(titlesJs)))
@@ -18889,10 +18946,16 @@ async function main() {
         await tabA.waitFor(`${titlesJs} === '가,나,다,라'`, 15000)
         tabB = await openTab(`${BASE}/w/${workspaceId}/db/${db.id}`, { network: true }) // 띠 검사의 진단(받은 이벤트 · 요청)
         await tabB.waitFor(`${titlesJs} === '가,나,다,라'`, 15000)
+        await tabB.evaluate(SYNC_TRACE_JS)
         await sleep(1000) // 두 탭의 구독이 붙을 때까지
         check('전제 — 동료의 두 탭이 열렸다 · 개인 필터 없음', !(await tabB.evaluate(`!!document.querySelector('[data-testid="db-personal"]')`)), String(await tabB.evaluate(titlesJs)))
 
         // ── ① A 가 개인 필터를 건다 → B 가 따라온다(칩 · 행) ──
+        // 실패 상세(FL-1) — B 의 제목 · `data-sync` 가 바뀐 때 · 받은 SSE 이벤트 · 구독 수 · A 의 쓰기 응답 시각
+        const writes = []
+        const t0 = Date.now()
+        const diagB = async () => JSON.stringify({ titles: String(await tabB.evaluate(titlesJs)), diag: JSON.parse(await syncDiag(tabB, t0, writes)) })
+        writes.push({ what: 'A 개인 필터 PATCH', at: Date.now() })
         const set = await tabA.evaluate(`fetch(${JSON.stringify(`/api/workspaces/${workspaceId}/views/${view}/personal`)}, {
           method: 'PATCH', headers: { 'content-type': 'application/json' },
           body: ${JSON.stringify(JSON.stringify({ filter: { op: 'and', children: [
@@ -18900,10 +18963,12 @@ async function main() {
             { property_id: qty, operator: 'greater_than', value: 5 },
           ] } }))},
         }).then((r) => r.status)`)
+        writes[0].status = set
+        writes[0].ms = Date.now() - writes[0].at
         check('전제 — A 가 개인 필터를 걸었다(200)', set === 200, String(set))
+        const followed = await tabB.waitFor(`${titlesJs} === '나,라' && !!document.querySelector('[data-testid="db-personal"]')`, 10000)
         check('★ 같은 사람의 다른 탭(B)이 따라온다 — 개인 필터의 행(기획 · 5 초과) · "나만 보는 필터" 칩',
-          await tabB.waitFor(`${titlesJs} === '나,라' && !!document.querySelector('[data-testid="db-personal"]')`, 10000),
-          String(await tabB.evaluate(titlesJs)))
+          followed, followed ? '' : await diagB())
         await sleep(1500) // 주인에게 늦게 가는 것이 없는지 — 그동안 A 는 쓸 일이 끝났다(닫는다 — 뒤로 밀린 탭 · 연결 수를 줄인다)
         await tabA.close().catch(() => undefined)
         tabAOpen = false
@@ -18947,6 +19012,7 @@ async function main() {
         })()`)
         const removedAt = Date.now()
         const removed = await api('DELETE', `${props}/${stage}`)
+        writes.push({ what: '주인이 단계 속성 DELETE', at: removedAt, ms: Date.now() - removedAt, status: removed.status })
         check('전제 — 주인이 단계를 지웠다', removed.status === 200, String(removed.status))
         const noticeOk = await tabB.waitFor(`[...document.querySelectorAll('${NOTICE}')].some((e) => e.textContent.includes('나만 보는 필터') && e.textContent.includes("'단계'"))`, 15000)
         let noticeDetail = ''
@@ -18957,12 +19023,13 @@ async function main() {
             now: String(await tabB.evaluate(`document.querySelector('[data-testid="db-filter-notice"]')?.textContent ?? '(띠 없음)'`)),
             noticeLog: Array.isArray(log) ? log.map((l) => ({ at: `+${l.t - removedAt}ms`, text: l.text === null ? null : l.text.slice(0, 80) })) : log,
             bEvents: tabB.recentEvents(removedAt), bRequests: tabB.recentRequests(removedAt),
+            diag: JSON.parse(await diagB()),
           })}`
         }
         check('★ 동료의 화면에 띠가 선다 — 나만 보는 필터에서 삭제된 속성 \'단계\'의 조건을 뺐다', noticeOk, noticeDetail)
+        const kept = await tabB.waitFor(`${titlesJs} === '나,다,라' && !!document.querySelector('[data-testid="db-personal"]')`, 10000)
         check('★ 나머지 조건(수량 5 초과)은 그대로 걸린다 — 뷰 전체가 풀리지 않았다(가 3 은 빠진 채)',
-          await tabB.waitFor(`${titlesJs} === '나,다,라' && !!document.querySelector('[data-testid="db-personal"]')`, 10000),
-          String(await tabB.evaluate(titlesJs)))
+          kept, kept ? '' : await diagB())
         await sleep(800) // 띠가 "봤다"를 적을 때까지(띄우자마자 보낸다)
         await tabB.send('Page.reload')
         await tabB.waitFor(`${titlesJs} === '나,다,라'`, 15000)
@@ -19047,6 +19114,11 @@ async function main() {
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
       await waitFor(`${titlesJs} === '하나,둘,셋'`, 15000)
+      await evaluate(SYNC_TRACE_JS)
+      // 실패 상세(FL-1) — A 의 `data-sync` 가 바뀐 때 · 받은 SSE 이벤트 · 구독 수 · B 의 쓰기 응답 시각 · 칠한 칸
+      const writes = []
+      const t0 = Date.now()
+      const diagA = async () => JSON.stringify({ titles: String(await evaluate(titlesJs)), marks: await marks(), diag: JSON.parse(await syncDiag(mainView, t0, writes)) })
       await sleep(800) // 구독이 붙을 때까지
       // 맞추기 한 번을 치른다 — 렌더 커서가 앞선 쓰기(속성 · 정렬)를 아직 넘지 못했으면 첫 델타가 그것을 실어 와 조용한 다시 읽기가 된다(RT-2 절과 같다)
       const warm = await sync()
@@ -19058,9 +19130,14 @@ async function main() {
       try {
         await tabB.waitFor(`${titlesJs} === '하나,둘,셋'`, 15000)
         await sleep(800)
-        const apiB = (method, path, body) => tabB.evaluate(`fetch(${JSON.stringify(`/api/workspaces/${workspaceId}${path}`)}, {
-          method: ${JSON.stringify(method)}, headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))},
-        }).then((r) => r.status)`)
+        const apiB = async (method, path, body) => {
+          const at = Date.now()
+          const status = await tabB.evaluate(`fetch(${JSON.stringify(`/api/workspaces/${workspaceId}${path}`)}, {
+            method: ${JSON.stringify(method)}, headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))},
+          }).then((r) => r.status)`)
+          writes.push({ what: `B ${method} ${path.replace(/[0-9a-f-]{36}/g, '…')}`, at, ms: Date.now() - at, status })
+          return status
+        }
         const keyB = async (name) => {
           const [vk, code] = { Enter: [13, 'Enter'] }[name]
           const k = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }
@@ -19090,14 +19167,15 @@ async function main() {
         const editingB = await tabB.waitFor(`document.activeElement?.matches('${EDITOR}')`, 5000)
         if (editingB) {
           await tabB.send('Input.insertText', { text: 'B가 씀' })
+          writes.push({ what: 'B 화면에서 Enter(칸 저장)', at: Date.now() })
           await keyB('Enter')
         }
         check('전제 — B 가 화면에서 둘의 메모를 고쳤다', editingB && (await tabB.waitFor(`(document.querySelector('${cellOf(r2, memo)}')?.textContent ?? '').includes('B가 씀')`, 8000)))
         await send('Page.bringToFront') // A 가 프레임을 받는다
+        const painted = (await waitFor(`${marked(r2, memo)} && (document.querySelector('${cellOf(r2, memo)}')?.textContent ?? '').includes('B가 씀')`, 10000))
+          && (await marks()) === `${r2}/${memo}`
         check('★ A 에서 B 가 고친 그 칸만 칠한다(data-remote-changed) — 같은 행의 다른 칸 · 이웃 행은 아니다',
-          (await waitFor(`${marked(r2, memo)} && (document.querySelector('${cellOf(r2, memo)}')?.textContent ?? '').includes('B가 씀')`, 10000))
-            && (await marks()) === `${r2}/${memo}`,
-          `칠한 칸 ${await marks()} · ${JSON.stringify(await sync())}`)
+          painted, painted ? '' : await diagA())
         check('★ 화면 낭독기에는 한 줄 요약만(role=status — 칸마다 알리지 않는다)',
           (await evaluate(`document.querySelector('[data-testid="db-remote-summary"]')?.getAttribute('role') === 'status'
             && window.__rt4Summary.length > 0 && window.__rt4Summary.every((t) => t === '다른 곳에서 바뀐 칸 1개')`)) === true,
@@ -19150,9 +19228,9 @@ async function main() {
         await record()
         const base3 = await sync()
         check('전제 — B 가 셋의 순서를 0 으로', (await apiB('PATCH', `/rows/${r3}`, { cells: [{ propertyId: order, value: orderValue(0) }] })) === 200)
+        const movedThree = await waitFor(`${titlesJs} === '셋,하나,둘' && ${editorHolds('초안')}`, 10000)
         check('★ 편집 중에도 다른 행은 바로 옮긴다(셋이 맨 앞으로) — A 의 편집기는 열린 채 초안 그대로 · 포커스도',
-          await waitFor(`${titlesJs} === '셋,하나,둘' && ${editorHolds('초안')}`, 10000),
-          `${await evaluate(titlesJs)} · ${JSON.stringify(await evaluate(editorJs))} · ${JSON.stringify(await sync())}`)
+          movedThree, movedThree ? '' : `${JSON.stringify(await evaluate(editorJs))} · ${await diagA()}`)
         check('★ 편집칸은 포커스를 한 번도 잃지 않았다 — 위로 건너간 셋을 새로 그리고 편집 중인 줄은 옮기지 않았다',
           (await evaluate(`window.__rt4Blur`)) === 0, `focusout ${await evaluate(`window.__rt4Blur`)}번`)
         check('★ 옮긴 셋의 순서 칸은 칠했다', (await marks()).includes(`${r3}/${order}`), await marks())
@@ -19164,10 +19242,10 @@ async function main() {
         // ── ④ B 가 둘의 순서를 -1 로 → A 가 편집하는 동안 둘은 제자리 · 닫으면(Esc) 서버의 자리(맨 앞)로 ──
         const base4 = await sync()
         check('전제 — B 가 둘의 순서를 -1 로', (await apiB('PATCH', `/rows/${r2}`, { cells: [{ propertyId: order, value: orderValue(-1) }] })) === 200)
+        const valueOnly = await waitFor(`${synced(base4)} && (document.querySelector('${cellOf(r2, order)}')?.textContent ?? '').includes('-1')`, 10000)
+          && (await evaluate(titlesJs)) === '셋,하나,둘' && (await evaluate(editorHolds('초안'))) === true
         check('★ 편집 중인 둘은 값만 새것(-1) · 자리는 그대로(셋,하나,둘) · 편집기 · 초안 그대로',
-          await waitFor(`${synced(base4)} && (document.querySelector('${cellOf(r2, order)}')?.textContent ?? '').includes('-1')`, 10000)
-            && (await evaluate(titlesJs)) === '셋,하나,둘' && (await evaluate(editorHolds('초안'))) === true,
-          `${await evaluate(titlesJs)} · ${JSON.stringify(await evaluate(editorJs))} · ${JSON.stringify(await sync())}`)
+          valueOnly, valueOnly ? '' : `${JSON.stringify(await evaluate(editorJs))} · ${await diagA()}`)
         await sleep(800)
         check('대조 — 조금 더 기다려도 둘은 제자리 · 편집기 그대로 · 포커스를 잃은 적 없다',
           (await evaluate(titlesJs)) === '셋,하나,둘' && (await evaluate(editorHolds('초안'))) === true && (await evaluate(`window.__rt4Blur`)) === 0,
@@ -36655,6 +36733,16 @@ async function main() {
         })
         return { status: r.status, body: await r.json().catch(() => null) }
       }
+      // 앞 절이 닫지 못한 탭을 거둔다(FL-1) — 열린 탭이 있으면 브라우저가 화면을 캐시에 넣지 않을 수 있다(메모리 · 프로세스 압박). 거둔 수를 상세에 적는다
+      const leftoverTabs = tabs.length
+      for (const tab of tabs.splice(0)) {
+        await send('Target.closeTarget', { targetId: tab.targetId }).catch(() => undefined)
+        tab.ws.close()
+      }
+      const pageTargets = async () => {
+        const list = await (await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`)).json().catch(() => [])
+        return list.filter((t) => t.type === 'page').length
+      }
       const dbs = []
       for (let i = 0; i < 2; i += 1) dbs.push((await api('POST', '/databases', { name: `캐시 ${i} ${stamp}` })).body.database)
       // 문서마다 먼저 도는 기록기 — 캐시에서 돌아왔는지(pageshow · persisted) · EventSource 의 열기 · 닫기 수
@@ -36677,7 +36765,16 @@ async function main() {
       await api('POST', `/views/${dbs[0].defaultViewId}/rows`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun(hidden)] } }] })
       await evaluate('history.back()')
       const restored = await waitFor(`(window.__restored ?? 0) >= 1 && location.pathname.includes(${JSON.stringify(dbs[0].id)})`, 8000)
-      check('전제 — 뒤로 가면 화면이 캐시에서 돌아온다(pageshow · persisted)', restored, String(await evaluate('window.__restored ?? 0')))
+      // 실패 상세(FL-1) — 브라우저가 캐시를 거부한 까닭(`notRestoredReasons` — 캐시에서 돌아오지 못한 문서의 이동 기록에만 선다 · 돌아왔으면 null) ·
+      // 열린 탭 수 · `window.__restored` · 돌아온 문서의 `navigation.type`
+      const cacheDetail = async () => JSON.stringify(await evaluate(`(() => {
+        const nav = performance.getEntriesByType('navigation')[0]
+        return {
+          restored: window.__restored ?? 0, navType: nav?.type ?? null, path: location.pathname,
+          notRestoredReasons: nav && 'notRestoredReasons' in nav ? JSON.parse(JSON.stringify(nav.notRestoredReasons)) : '(이 브라우저는 notRestoredReasons 를 모른다)',
+        }
+      })()`).catch((e) => ({ error: String(e) })).then(async (page) => ({ ...page, pageTargets: await pageTargets(), leftoverTabs })))
+      check('전제 — 뒤로 가면 화면이 캐시에서 돌아온다(pageshow · persisted)', restored, restored ? String(await evaluate('window.__restored ?? 0')) : await cacheDetail())
       const es = await evaluate('({ opened: window.__esOpened, closed: window.__esClosed })')
       check('★ 캐시에 들 때 구독을 닫았고 돌아와 다시 열었다 — 얼어 있는 동안 연결을 붙들지 않는다(닫기 ≥ 1 · 열기 ≥ 2)',
         es.closed >= 1 && es.opened >= 2, JSON.stringify(es))
@@ -40589,9 +40686,38 @@ async function main() {
             && (await trialLine()) === '체험 0 / 20회 (다시 채워지지 않습니다)',
           JSON.stringify([disclosure, await trialLine()]))
 
+        // 서버가 그린 스위치는 React 가 붙기 전에 먼저 서고, 그 전의 클릭은 버려진다 — 전체 판의 부하에서 첫 클릭이 먹지 않았고(감사 `[]`) 뒤 아홉 줄이
+        // `403 ai_disabled` 로 연쇄했다(FL-1). 붙기를 기다리고 누른 뒤 서버 상태(켜짐 · 감사 한 줄)가 설 때까지 기다린다. 그래도 켜지지 않으면
+        // **이 절을 멈춘다**(전제 하나가 곧 절의 실패 하나 — 클릭을 다시 누르면 늦게 온 첫 응답과 겹쳐 도로 끌 수 있다).
+        const switchHydrated = await waitHydrated('[data-testid="ai-switch"]', 15000)
+        await evaluate(`(() => {
+          window.__aiWrites = []
+          const original = window.fetch
+          window.fetch = async (...args) => {
+            const response = await original(...args)
+            const method = String(args[1]?.method ?? 'GET')
+            if (method !== 'GET' && String(args[0]).includes('/ai')) window.__aiWrites.push({ method, status: response.status, at: Date.now() })
+            return response
+          }
+          return true
+        })()`)
+        const hydratedAtClick = await evaluate(`(() => { const e = document.querySelector('[data-testid="ai-switch"]'); return !!e && Object.keys(e).some((k) => k.startsWith('__reactProps')) })()`)
+        const clickedAt = Date.now()
         await clickSelector('[data-testid="ai-switch"]')
         const on = await waitFor(`document.querySelector('[data-testid="ai-panel"]')?.dataset.enabled === 'true'`, 10000)
-        const audit = await dbQuery(`SELECT value_before, value_after, actor_user_id FROM audit_event WHERE workspace_id = $1 AND setting_key = 'ai.enabled'`, [ws])
+        let audit = []
+        for (const end = Date.now() + 10000; Date.now() < end; await sleep(150)) {
+          audit = await dbQuery(`SELECT value_before, value_after, actor_user_id FROM audit_event WHERE workspace_id = $1 AND setting_key = 'ai.enabled'`, [ws])
+          if (audit.length >= 1) break
+        }
+        if (!on || audit.length === 0) {
+          const state = await evaluate(`(() => { const e = document.querySelector('[data-testid="ai-switch"]'); return {
+            checked: e?.checked ?? null, ariaChecked: e?.getAttribute('aria-checked') ?? null, enabled: document.querySelector('[data-testid="ai-panel"]')?.dataset.enabled ?? null,
+            writes: window.__aiWrites ?? null } })()`).catch((e) => ({ error: String(e) }))
+          throw new Error(`★ 소유자가 켜지 못했다 — 이 절을 멈춘다(전제 실패 하나): ${JSON.stringify({
+            switchHydrated, hydratedAtClick, sinceClickMs: Date.now() - clickedAt, on, audit, ...state,
+          })}`)
+        }
         check('★ 소유자가 켠다 — 스위치가 켜지고 감사 한 줄(ai.enabled false → true · 소유자)',
           on && audit.length === 1 && audit[0].value_before === false && audit[0].value_after === true && audit[0].actor_user_id === boss.userId,
           JSON.stringify(audit))
