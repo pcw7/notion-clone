@@ -9,7 +9,7 @@
  */
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
-import { readCustomEmojiImage } from '@/lib/emoji/custom-emoji'
+import { customEmojiImageResponse } from '@/lib/emoji/custom-emoji'
 
 export async function GET(
   _request: Request,
@@ -19,17 +19,6 @@ export async function GET(
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
 
-  const found = await readCustomEmojiImage(session.ctx, emojiId)
-  if (found === null) return new Response(null, { status: 404 })
-
-  return new Response(found.bytes as BodyInit, {
-    headers: {
-      'content-type': found.mime,
-      'content-length': String(found.sizeBytes),
-      'cache-control': 'private, max-age=300',
-      // 파일 경로와 같다 — 이미지라고 하고 HTML 을 흘려보내는 경로를 막는다
-      'x-content-type-options': 'nosniff',
-      'content-disposition': 'inline',
-    },
-  })
+  // S3 드라이버면 살아 있는 이모지를 확인한 뒤 서명 URL 로 302(R2-2) · 로컬이면 바이트
+  return customEmojiImageResponse(session.ctx, emojiId)
 }

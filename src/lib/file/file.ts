@@ -234,7 +234,15 @@ export async function readFile(
  * 먼저 본다. 행이 없거나 · 지운 워크스페이스의 것이거나 · 객체가 없으면 null(404).
  */
 export async function readSignedFile(fileId: string): Promise<{ file: StoredFile; bytes: Uint8Array } | null> {
-  const file = await withReadTransaction(async (tx) => {
+  const file = await findSignedFile(fileId)
+  if (file === null) return null
+  const bytes = await fileStorage().read(file.storageKey)
+  return bytes === null ? null : { file, bytes }
+}
+
+/** 서명 주소의 파일 행만(바이트 없이) — S3 드라이버면 서명 URL 로 302 하므로 바이트를 읽지 않는다(R2-2). */
+export async function findSignedFile(fileId: string): Promise<StoredFile | null> {
+  return withReadTransaction(async (tx) => {
     const row = await tx.queryMaybe<FileRow>(
       `SELECT f.id, f.workspace_id, f.storage_key, f.mime, f.size_bytes, f.original_name, f.checksum, f.ref_count
          FROM file f JOIN workspace w ON w.id = f.workspace_id
@@ -243,7 +251,4 @@ export async function readSignedFile(fileId: string): Promise<{ file: StoredFile
     )
     return row === null ? null : toStoredFile(row)
   })
-  if (file === null) return null
-  const bytes = await fileStorage().read(file.storageKey)
-  return bytes === null ? null : { file, bytes }
 }

@@ -13,13 +13,12 @@
  * 않고, 인증은 URL 에 실린 서명이 아니라 **세션**이 한다 — 유출된 링크가 한 시간 동안
  * 유효한 bearer 가 되는 문제(F-09-08 엣지 케이스)가 아예 생기지 않는다.
  *
- * R2 드라이버가 들어오면 여기서 바이트를 흘리는 대신 **그 자리에서 만든 서명 URL 로
- * 302** 한다. 문서에 들어가는 값은 그대로다.
+ * S3 호환 드라이버(R2 · SeaweedFS)면 바이트를 흘리는 대신 **그 자리에서 만든 서명 URL 로
+ * 302** 한다(R2-2). 문서에 들어가는 값은 그대로다. 본문은 `lib/file/file-response.ts`.
  */
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
-import { readFile } from '@/lib/file/file'
-import { fileResponseHeaders } from '@/lib/file/serve'
+import { workspaceFileResponse } from '@/lib/file/file-response'
 
 export async function GET(
   _request: Request,
@@ -29,19 +28,5 @@ export async function GET(
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
 
-  const found = await readFile(session.ctx, fileId)
-  // 다른 워크스페이스의 파일과 "없는 파일"을 구분하지 않는다 — id 를 찍어보는 것으로
-  // 존재를 알아낼 수 없어야 한다.
-  if (found === null) return new Response(null, { status: 404 })
-
-  return new Response(found.bytes as BodyInit, {
-    headers: {
-      // 받는 이미지 4종은 inline · 그 밖은 내려받기(`application/octet-stream` · attachment — 정본 §3.4 [보강 F-1] ③). 이미지라고 하고
-      // HTML 을 흘려보내는 경로를 막는다(nosniff) — SVG 를 받지 않는 것과 한 쌍이다.
-      ...fileResponseHeaders(found.file),
-      'content-length': String(found.file.sizeBytes),
-      // 같은 id 의 내용은 바뀌지 않는다. `private` — 공용 캐시에는 두지 않는다.
-      'cache-control': 'private, max-age=31536000, immutable',
-    },
-  })
+  return workspaceFileResponse(session.ctx, fileId)
 }

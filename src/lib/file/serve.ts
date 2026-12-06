@@ -34,3 +34,13 @@ export function fileResponseHeaders(file: { readonly mime: string; readonly orig
   }
   return { 'content-type': OCTET_STREAM, 'content-disposition': attachmentDisposition(file.originalName), 'x-content-type-options': 'nosniff' }
 }
+
+/**
+ * 서명 URL 로 302 할 때 저장소에 시키는 덮어쓰기(`response-content-type` · `response-content-disposition` — R2-2).
+ * `fileResponseHeaders` 에서 뽑아 **같은 형식 · 같은 내려받기 이름**을 낸다(이미지 · 비디오만 inline · 그 밖은 octet-stream + attachment).
+ * `nosniff` 는 실을 수 없다 — 저장소 응답의 머리는 저장소가 정한다(다른 출처라 앱 출처의 위험이 아니다 · 정본 [보강 R2-2]).
+ */
+export function fileOverrides(file: { readonly mime: string; readonly originalName: string | null }): { readonly contentType: string; readonly contentDisposition: string } {
+  const headers = fileResponseHeaders(file)
+  return { contentType: headers['content-type']!, contentDisposition: headers['content-disposition']! }
+}

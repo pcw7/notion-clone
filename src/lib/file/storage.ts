@@ -11,8 +11,8 @@
  * 실제 읽고 쓰는 일은 드라이버가 한다. 지금 있는 것은 로컬 디스크 드라이버 하나다.
  *
  * 드라이버는 둘이다 — 로컬 디스크(기본)와 S3 호환(`s3-storage.ts` · R2-1 · 시험 안의 가짜
- * 서버로만 돌려 봤다). `/content` 라우트가 그 자리에서 만든 서명 URL 로 302 하는 것은
- * 다음 조각(R2-2)이다(정본 불변식: 서명 URL 은 저장하지 않는다). CLAUDE.md 절대 제약 1:
+ * 서버로만 돌려 봤다). 파일을 내려주는 라우트들이 그 자리에서 만든 서명 URL 로 302 한다
+ * (`redirect.ts` · R2-2 — 정본 불변식: 서명 URL 은 저장하지 않는다). CLAUDE.md 절대 제약 1:
  * 자체 호스팅이 필요하면 SeaweedFS(Apache-2.0), 기본은 Cloudflare R2. **MinIO 는 금지**
  * (AGPLv3 · 2026-04 아카이브).
  *
@@ -38,7 +38,7 @@ export type FileStorage = {
   /** 없으면 null — 예외로 만들지 않는다. 지워진 파일을 읽는 일은 정상 경로다. */
   read(key: string): Promise<Uint8Array | null>
   remove(key: string): Promise<void>
-  /** 미리 서명한 읽기 URL — S3 호환 드라이버만 있다(로컬은 없다). 저장하지 않는다(FS2). 쓰는 곳은 R2-2. */
+  /** 미리 서명한 읽기 URL — S3 호환 드라이버만 있다(로컬은 없다). 저장하지 않는다(FS2). 쓰는 곳은 `redirect.ts`(R2-2). */
   signedGetUrl?(key: string, opts: { expiresSec: number; contentType?: string; contentDisposition?: string }): string
 }
 

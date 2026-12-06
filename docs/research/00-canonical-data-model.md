@@ -9986,6 +9986,27 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ④ **드라이버(`s3-storage.ts`)** — `put`(`Content-Type: application/octet-stream` — 받는 쪽이 정하지 않는다) · `read`(404 → null · 그 밖의 실패는 던진다) · `remove`(404 도 성공 — 멱등) · 시간 제한 30초 · 재시도 없음 · 키는 `safeKey` 를 지난 것만(로컬과 같은 동작).
 > ⑤ **RG1 과의 관계** — `region.endpoints.blob` 은 이 배포의 드라이버 이름(`local` · `s3`)과 같아야 한다는 것이 뜻이다. 엔드포인트 URL 자체는 코드에 박지 않고 환경 변수에서만 읽는다(한 배포 = 한 저장소 · 리전 · 샤딩은 범위 밖). 둘의 일치를 기동 때 검사하는 일은 하지 않았다(`region` 은 DB 행이고 드라이버는 DB 를 모른다) — R2-2 에서 `/content` 가 두 값을 함께 볼 때 다르면 경고한다.
 
+**[보강 R2-2] 파일 내려주기를 미리 서명한 URL 로 302 — 80번 트랙** ⟨마이그레이션 없음 · 2026-12-06⟩
+
+> ① **규칙** — 브라우저로 저장소 바이트를 흘리던 라우트는 **권한 확인을 지금 그대로 먼저** 하고, 그 **뒤에** 드라이버에 `signedGetUrl` 이 있으면 302(`Location` = 그 자리에서 만든 URL) · 없으면(로컬) 지금처럼 바이트. 판정 전에 서명 URL 을 만들지 않는다(권한 없는 요청은 지금과 같은 404 / 403 — 시험이 서명 호출 횟수 0 을 본다). 서명 URL 은 저장하지 않는다(FS2). 본체는 `lib/file/redirect.ts`(`storageRedirect`) — 라우트마다 판정과 응답을 `lib` 함수로 빼 두었다(시험이 라우트가 부르는 함수를 그대로 부른다).
+> ② **라우트 표**
+>
+> | 라우트 | 함수 | 결정 |
+> |---|---|---|
+> | `/api/workspaces/{ws}/files/{id}/content` | `workspaceFileResponse` | 302 · 캐시 `private, max-age=600` |
+> | `/api/workspaces/{ws}/emoji/{id}/image` | `customEmojiImageResponse` | 302 · `private, max-age=300`(지운 이모지가 5분 안에 내려간다 — 만료보다 짧다) |
+> | `/p/{token}/blocks/{block}/{kind}` (image · icon · file · video · cover) | `publicBlockFileResponse` | 302 · `private, max-age=60` · `x-robots-tag` · `referrer-policy` 를 302 에도 싣는다 |
+> | `/p/{token}/blocks/{block}/emoji/{emoji}` | `publicEmojiFileResponse` | 302 · 위와 같다 |
+> | `/api/files/{id}?expires&signature`(공개 API 서명 주소) | `serveSignedFile` | 서명 · 만료 · 행을 본 뒤 302 · `private, max-age=min(남은 시간, 600)` |
+> | `/api/avatars/{user}/{file}` | `readAvatarBytes` | **바이트 그대로** — 응답에 자기 CSP(`default-src 'none'; sandbox`)가 꼭 필요하고(저장소 응답에는 실을 수 없다) · 주소가 올릴 때마다 바뀌어 `immutable 1년` 캐시가 이득이며 · 파일이 작다 |
+> | 서버 안에서 바이트가 필요한 곳 — 내보내기 묶기 · AI 대화(`chat-page-files`) · 버전 · 휴지통 삭제 · GC | `read` | **그대로** — 브라우저로 가는 길이 아니다 |
+>
+> ③ **머리글** — 서명 URL 의 덮어쓰기 `response-content-type` · `response-content-disposition` 는 `fileOverrides`(`serve.ts`)가 `fileResponseHeaders` 에서 뽑는다: 받는 이미지 · 비디오만 inline · 그 밖은 `application/octet-stream` + `attachment; filename=… ; filename*=UTF-8''…` — 바이트 응답과 같은 형식 · 같은 내려받기 이름. **`nosniff` 는 저장소 응답에 실을 수 없다**(저장소가 정하는 머리다) — 저장소는 앱과 다른 출처이고 덮어쓰기가 이미지가 아닌 것을 octet-stream · attachment 로 못박으므로 앱 출처의 위험이 아니다(다른 출처에서 열려도 앱의 쿠키 · 세션에 닿지 않는다). 이름의 글자는 서명에 들어가므로 저장소는 덮어쓰기를 바꿔도 서명이 깨진다.
+> ④ **만료와 캐시** — 서명 만료 `FILE_URL_EXPIRES_SEC` = **900초**(상수). **302 의 `cache-control` 은 항상 만료보다 짧다**(기본 `private, max-age=600` · 공개 화면 60 · 이모지 300) — 바이트 응답의 `immutable · 1년` 을 302 에 붙이면 브라우저가 죽은 URL 로 간다(시험 ⓑ). 공개 화면 라우트는 지금 캐시(`private, max-age=60` — 해제 · 정책 · 휴지통이 곧 닿아야 한다)를 그대로 두었다 — 공용 캐시가 서명 URL 을 오래 들고 있지 않게 `private`.
+> ⑤ **RG1 확인** — `/content`(앱의 파일)가 302 할 때 워크스페이스마다 **처음 한 번** `region.endpoints.blob` 과 `fileStorage().kind` 를 견주고 다르면 `console.warn` 한 줄(프로세스에서 한 번 · 요청을 막지 않는다 · 조회가 실패해도 조용하다 — `lib/file/region-blob.ts`). 시드 리전의 `blob` 은 `local` 이라 `FILE_STORAGE_DRIVER=s3` 배포는 운영자가 `region.endpoints.blob` 을 `s3` 로 고쳐야 경고가 멎는다.
+> ⑥ **남긴 위험** — 302 는 객체가 있는지 보지 않는다(HEAD 를 하지 않는다): 행은 있는데 객체가 없으면 저장소의 오류 응답(404 XML)이 브라우저에 보인다(바이트 경로는 404 빈 응답). 아바타는 R2 에서도 서버를 거친다. 저장소 주소가 브라우저에 보인다(서명 URL — 15분).
+> ⑦ **시험** — `file-redirect.db.test.ts`(가짜 `signedGetUrl` 드라이버 — 302 · 덮어쓰기 · 캐시 · 권한 없음은 서명 없이 404/403 · 로컬은 바이트 · RG1) · `serve.test.ts`(덮어쓰기가 머리와 같다).
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
