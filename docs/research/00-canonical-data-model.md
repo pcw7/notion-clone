@@ -10051,6 +10051,9 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 **[보강 IV-1] 초대 발급은 세션을 받고 트랜잭션 안에서 지금 역할로 판정한다** ⟨80번 트랙 · A9 · F-14-10⟩
 > `createEmailInvite(ctx: SessionContext, { email, role })` — 역할 문자열 · `UserId` 를 받지 않는다(불변식 A9). ① **로그인 세션만**: 개인 토큰 · 위임 컨텍스트는 `forbidden`(`isLoginSession` — 멤버 관리는 토큰으로 못 한다 · [보강 API-1] ②). ② 초대한 사람의 멤버십을 **트랜잭션 안에서 지금 다시 읽는다**(`workspace_member` · `status='active'` · `FOR SHARE` — 역할 바꾸기 · 내보내기가 같은 행을 `FOR UPDATE` 로 잡으므로 맞물린다). 세션의 역할(`ctx.role`)은 요청을 받을 때의 스냅숏이라 그 사이에 내려갔거나(owner → member) 정지됐을 수 있다 — **다르면 지금 것이 이긴다**. 활성 멤버가 아니면 `forbidden`. ③ 그 지금 역할로 `canInvite` · 관리 역할 규칙(owner · membership_admin 으로 들이는 것은 owner 만)을 판정한다. 응답 모양과 이유 셋(`forbidden` · `already_member` · `already_invited`)은 그대로. 시험 `workspace/invite.db.test.ts`(낡은 owner 세션 · 정지 · 개인 토큰 · `pg_locks` 로 기다림을 확인하는 경합).
 
+**[보강 PG-1] 그룹 주체의 ACL 행을 쓰는 모든 길이 그룹 행을 `FOR SHARE` 로 잡는다** ⟨80번 트랙 · F-06-03⟩
+> 그룹 지우기(`deleteGroup`)는 그룹 행을 `FOR UPDATE` 로 잡은 뒤 그 그룹의 ACL 행을 모아 지운다. 그룹을 주체로 새 ACL 행을 만드는 길은 **모두** 같은 행을 `FOR SHARE`(살아 있는 그룹만)로 잡아야 한다 — 안 잡으면 지우기가 모은 **뒤에** 행이 끼어들어 지운 그룹의 부여가 남는다. 길: ① `grantAccessIn`(공유 부여 · `lockLiveGroup`) ② teamspace 멤버 · owner 로 그룹 넣기(`teamspace.ts`) ③ **`stopInheriting` — 조상의 그룹 행을 자식으로 복사하는 길(PG-1 이 `lockLiveGroup` 을 더했다 · 지운 그룹은 복사하지 않는다 · id 순으로 잠가 교착을 피한다)**. 시험 `workspace/group-race.db.test.ts`(① 부여가 먼저 ② 지우기가 먼저 ③ 상속 끊기 — `pg_locks` 로 기다림을 확인).
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
