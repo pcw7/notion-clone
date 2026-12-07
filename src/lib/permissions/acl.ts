@@ -527,8 +527,12 @@ export async function stopInheriting(ctx: SessionContext, pageId: string): Promi
     const ancestors = [...node.ancestor_path].reverse()
     const inherited = await inheritedGrants(tx, ancestors, await teamspaceOf(tx, node))
 
-    for (const [key, level] of inherited) {
+    // 그룹 주체는 **살아 있는 그룹만** 복사한다 — `grantAccessIn` 과 같은 `FOR SHARE`(PG-1). 잠그지 않으면 지우기가 그 그룹의 ACL 행을
+    // 모은 뒤에 이 복사가 끼어들어 지운 그룹의 행이 남는다. 읽은 뒤에 지워졌으면 잠금이 기다렸다가 지운 그룹을 본다. 교착을 피해 id 순으로.
+    const entries = [...inherited].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    for (const [key, level] of entries) {
       const [type, id] = key.split(' ')
+      if (type === 'group' && !(await lockLiveGroup(tx, ctx, id))) continue
       await tx.query(
         `INSERT INTO acl_entry (id, node_kind, node_id, principal_type, principal_id, level, granted_by)
          VALUES ($1, 'block', $2, $3, $4, $5, $6)
