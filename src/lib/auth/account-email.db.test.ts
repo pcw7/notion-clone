@@ -148,7 +148,7 @@ describe('② 확인 전의 주소', () => {
     const asked = await requestEmailVerification(who.ctx, { email: alias }, req())
     assert.ok(asked.ok && asked.value.devCode)
 
-    const invited = await inv.createEmailInvite({ workspaceId: other, inviterUserId: boss.userId, inviterRole: 'owner', email: alias, role: 'member' })
+    const invited = await inv.createEmailInvite(boss.ctx, { email: alias, role: 'member' })
     assert.ok(invited.ok)
     const early = await inv.acceptInvite(invited.token, who.userId)
     assert.equal((early as { reason?: string }).reason, 'email_mismatch', '확인 전에는 그 주소의 초대가 이 계정의 것이 아니다')

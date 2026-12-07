@@ -73,13 +73,7 @@ export async function POST(
     return Response.json({ error: 'invalid_input' }, { status: 400 })
   }
 
-  const result = await createEmailInvite({
-    workspaceId: session.context.workspaceId,
-    inviterUserId: session.context.userId,
-    inviterRole: session.context.role,
-    email,
-    role,
-  })
+  const result = await createEmailInvite(session.context, { email, role })
 
   if (!result.ok) {
     const status = result.reason === 'forbidden' ? 403 : 409

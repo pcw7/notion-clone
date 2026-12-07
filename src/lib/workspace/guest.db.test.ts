@@ -452,7 +452,7 @@ describe('⑧ 계정이 없는 이메일 — 대기 초대', () => {
     assert.equal(await previewInvite(first), null, '다시 초대했는데 옛 링크가 산다')
     assert.equal((await previewInvite(second))?.role, 'guest')
 
-    const member = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email, role: 'member' })
+    const member = await createEmailInvite(boss.ctx, { email, role: 'member' })
     assert.ok(member.ok)
     assert.deepEqual(
       (await invitesOf(doc)).map((r) => [r.role, r.page_level]),

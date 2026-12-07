@@ -55,13 +55,7 @@ async function office() {
 
 /** 멤버 초대 하나 — id · 토큰. */
 async function memberInvite(by: Actor, email: string) {
-  const made = await createEmailInvite({
-    workspaceId: by.ctx.workspaceId,
-    inviterUserId: by.userId,
-    inviterRole: by.ctx.role,
-    email,
-    role: 'member',
-  })
+  const made = await createEmailInvite(by.ctx, { email, role: 'member' })
   assert.ok(made.ok)
   return { inviteId: made.inviteId, token: made.token }
 }

@@ -105,7 +105,7 @@ describe('① ★ 누가', () => {
     if (skipReason) return t.skip(skipReason)
     const { ws, boss, admin } = await office()
     const invite = (inviter: Actor, role: 'owner' | 'membership_admin' | 'member') =>
-      createEmailInvite({ workspaceId: ws, inviterUserId: inviter.userId, inviterRole: inviter.ctx.role, email: `${unique('초대')}@example.com`.replace(/\s/g, ''), role })
+      createEmailInvite(inviter.ctx, { email: `${unique('초대')}@example.com`.replace(/\s/g, ''), role })
     assert.equal(reasonOf(await invite(admin, 'owner')), 'forbidden')
     assert.equal(reasonOf(await invite(admin, 'membership_admin')), 'forbidden')
     assert.equal(reasonOf(await invite(admin, 'member')), 'ok')
@@ -226,7 +226,7 @@ describe('④ ★ 내보내기는 M1', () => {
     assert.equal((await resolveSessionContext(mate.token, ws)).ok, false, '★ 0단계 게이트가 막는다')
     assert.notEqual(await gen(), genBefore, '권한 세대가 오른다')
 
-    const again = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email: mate.email, role: 'member' })
+    const again = await createEmailInvite(boss.ctx, { email: mate.email, role: 'member' })
     assert.ok(again.ok, JSON.stringify(again))
     assert.equal((await acceptInvite(again.token, mate.userId)).ok, true)
     const back = await resolveSessionContext(mate.token, ws)

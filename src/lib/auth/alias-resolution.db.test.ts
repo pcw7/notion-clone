@@ -134,7 +134,7 @@ describe('① 별칭은 대표와 같다 — 초대 · 공유 · 수락', () => 
     const { id: aliasId, email: alias } = await addAlias(who)
     const stranger = await personWithHome('링크를 가진 남')
 
-    const invited = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email: alias, role: 'member' })
+    const invited = await createEmailInvite(boss.ctx, { email: alias, role: 'member' })
     assert.ok(invited.ok, JSON.stringify(invited))
     const preview = await previewInvite(invited.token)
     assert.ok(preview)
@@ -157,8 +157,8 @@ describe('① 별칭은 대표와 같다 — 초대 · 공유 · 수락', () => 
     const { ws, boss } = await office()
     const member = await joinAs(ws, await createUser('이미 멤버'), 'member')
     const { email: alias } = await addAlias(member)
-    const byPrimary = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email: member.email, role: 'member' })
-    const byAlias = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email: alias, role: 'member' })
+    const byPrimary = await createEmailInvite(boss.ctx, { email: member.email, role: 'member' })
+    const byAlias = await createEmailInvite(boss.ctx, { email: alias, role: 'member' })
     assert.deepEqual(byAlias, byPrimary)
     assert.deepEqual(byAlias, { ok: false, reason: 'already_member' })
     const invites = await query(`SELECT 1 FROM workspace_invite WHERE workspace_id = $1 AND email = $2`, [ws, alias])
@@ -236,7 +236,7 @@ describe('② 대기 초대의 승계 — 받는 때는 수락이다', () => {
     if (skipReason) return t.skip(skipReason)
     const { ws, boss } = await office()
     const address = fresh('wait')
-    const invited = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email: address, role: 'member' })
+    const invited = await createEmailInvite(boss.ctx, { email: address, role: 'member' })
     assert.ok(invited.ok)
 
     const who = await personWithHome('나중에 확인하는 사람')
@@ -322,7 +322,7 @@ describe('④ 열거 방지', () => {
 
     const shapes = []
     for (const email of [alias, outsider.email, nobody]) {
-      const result = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email, role: 'member' })
+      const result = await createEmailInvite(boss.ctx, { email, role: 'member' })
       assert.ok(result.ok, `${email}: ${JSON.stringify(result)}`)
       shapes.push(Object.keys(result).sort().join(','))
       const pending = await query(`SELECT 1 FROM workspace_invite WHERE workspace_id = $1 AND email = $2 AND accepted_at IS NULL`, [ws, email])
