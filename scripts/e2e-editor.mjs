@@ -46478,6 +46478,11 @@ async function main() {
         const ready = await waitFor(`document.querySelector(${JSON.stringify(EDITOR)})?.dataset.loading === 'false'`, 10000)
         return ready && itemFocused ? { itemFocused, ready } : { itemFocused, ready, hydrated, before, afterMore, afterItem: await moreState() }
       }
+      // FL-4 — 반복 화면이 열리지 않으면 이 절을 멈춘다(전제 실패 하나 · FL-2 와 같은 모양). 뒤 줄은 열린 화면을 전제하므로 이어 가면 연쇄로 떨어진다
+      const mustOpen = (where, r) => {
+        if (!r.ready) throw new Error(`★ 반복 화면이 열리지 않았다(${where}) — 이 절을 멈춘다(전제 실패 하나): ${JSON.stringify(r)}`)
+        return r
+      }
       // 칸의 값 — React 가 듣는 input · change 를 함께(날짜 · 시각 · 숫자 칸 · 고르개)
       const setField = (testId, value) => evaluate(`(() => {
         const el = document.querySelector('[data-testid="${testId}"]'); if (!el) return false
@@ -46505,7 +46510,7 @@ async function main() {
         // ① `New ▾` → `•••` → 반복… → 기본값 · 포커스
         await openList()
         const noRepeatYet = await evaluate(`!document.querySelector(${JSON.stringify(`${MENU} [data-testid="db-template-repeat"]`)})`)
-        const opened = await openEditor()
+        const opened = mustOpen('처음', await openEditor())
         const firstFocus = await focusIs('db-template-repeat-frequency')
         const defaults = await fieldsOf()
         const zoneText = await textOf('[data-testid="db-template-repeat-zone"]')
@@ -46554,7 +46559,7 @@ async function main() {
         const focusToggle = await focusIs('db-add-row-menu')
         await openList()
         const lineAgain = await textOf(LINE)
-        const again = await openEditor()
+        const again = mustOpen('다시 열기', await openEditor())
         const savedFields = await fieldsOf()
         const setBy = await textOf('[data-testid="db-template-repeat-set-by"]')
         await key('Escape')
@@ -46611,7 +46616,7 @@ async function main() {
         await evaluate(`document.documentElement.dataset.theme = 'dark'`)
         await openList()
         const pausedInList = await evaluate(`document.querySelector(${JSON.stringify(LINE_BOX)})?.dataset.paused ?? null`)
-        const narrow = await openEditor()
+        const narrow = mustOpen('375px', await openEditor())
         const editorPaused = await textOf('[data-testid="db-template-repeat-editor-paused"]')
         const fits = await fitsOf(`${MENU}, ${EDITOR}, ${EDITOR} select, ${EDITOR} input, [data-testid="db-template-repeat-save"], [data-testid="db-template-repeat-off"]`)
         const light = await colorOf(MENU, 'light')
