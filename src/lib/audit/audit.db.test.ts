@@ -111,8 +111,8 @@ describe('① 11종이 그 명령에서 쌓인다', () => {
     const { ws, boss } = await office()
     const newcomer = await createUser('새 사람')
     const email = (await queryOne<{ email: string }>(`SELECT email FROM user_email WHERE user_id = $1`, [newcomer.userId])).email
-    const first = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email, role: 'member' })
-    const again = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email, role: 'member' })
+    const first = await createEmailInvite(boss.ctx, { email, role: 'member' })
+    const again = await createEmailInvite(boss.ctx, { email, role: 'member' })
     assert.ok(first.ok && again.ok)
     const invited = await eventsIn(ws, 'workspace.member_invited')
     assert.deepEqual(invited.map((r) => [r.actor_user_id, r.metadata.email, r.metadata.renewed]), [[boss.userId, email, false], [boss.userId, email, true]])

@@ -1324,13 +1324,7 @@ describe('⑯ 기본 teamspace (7c-11)', () => {
   /** 초대하고 받아들인다 — 앱의 가입 경로 그대로(`acceptInvite`). */
   async function arrive(ws: string, boss: Actor, name: string) {
     const newcomer = await createUser(name)
-    const invited = await createEmailInvite({
-      workspaceId: ws,
-      inviterUserId: boss.userId,
-      inviterRole: 'owner',
-      email: newcomer.email,
-      role: 'member',
-    })
+    const invited = await createEmailInvite(boss.ctx, { email: newcomer.email, role: 'member' })
     assert.ok(invited.ok, JSON.stringify(invited))
     const accepted = await acceptInvite(invited.token, newcomer.userId)
     assert.ok(accepted.ok, JSON.stringify(accepted))
@@ -1400,13 +1394,7 @@ describe('⑯ 기본 teamspace (7c-11)', () => {
     if (skipReason) return t.skip(skipReason)
     const { ws, boss, teamspace } = await office()
     const newcomer = await createUser('엇갈린 사람')
-    const invited = await createEmailInvite({
-      workspaceId: ws,
-      inviterUserId: boss.userId,
-      inviterRole: 'owner',
-      email: newcomer.email,
-      role: 'member',
-    })
+    const invited = await createEmailInvite(boss.ctx, { email: newcomer.email, role: 'member' })
     assert.ok(invited.ok)
 
     // 켜는 명령의 앞 절반을 붙들어 둔다 — 행을 잠그고 `is_default` 를 바꿨지만 아직 커밋하지 않았다. 그 명령의 배치 삽입은

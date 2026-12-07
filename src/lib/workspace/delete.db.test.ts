@@ -177,7 +177,7 @@ describe('③ 문 밖의 길', () => {
     const keep = await createBareWorkspace('남는 곳')
     await joinAs(keep, { userId: mate.userId }, 'member')
     const invitee = await createUser('초대받은 사람')
-    const invite = await createEmailInvite({ workspaceId: ws, inviterUserId: boss.userId, inviterRole: 'owner', email: invitee.email, role: 'member' })
+    const invite = await createEmailInvite(boss.ctx, { email: invitee.email, role: 'member' })
     assert.ok(invite.ok)
     const inviteToken = invite.ok ? invite.token : ''
     assert.ok((await previewInvite(inviteToken)) !== null)

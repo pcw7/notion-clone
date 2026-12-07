@@ -10048,6 +10048,9 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑧ **남긴 것** — 상한을 못 지나는 한 번의 큰 가져오기 · 복원은 거부로 나간다(그 길의 오류). 워크스페이스 단위 총량 상한(요금제 저장 용량)은 이 조각이 아니다. 협업 서버의 메모리 문서가 이미 상한을 넘은 채 떠 있는 경우는 지우기만 받는다(천장까지 · 그 위는 줄이는 지우기만).
 > ⑨ **시험** — `collab/doc-size-cap.db.test.ts`(① 거부 · 세션 · 로그 그대로 · 다음 update 정상 ② 이미 넘은 문서: 읽기 · 키우는 쓰기 거부 · 지우기(인코딩이 커져도) · 짧게 바꾸기 ③ 공개 API 400 · 본문 저장 · 서버 명령 · `commit` 이 던짐(출처 7값 전부) · 키우지 않는 서버 쓰기 ④ 어림 함수 · 쌓아 가며 어림 ≥ 실제 · 잘게 가르는 편집) · `collab/collab-connection.db.test.ts` ④(브라우저가 `doc_too_large` 로 버리고 다시 열며 화면 말이 까닭을 말한다) · `rejectionAction('doc_too_large')` = `reopen`.
 
+**[보강 IV-1] 초대 발급은 세션을 받고 트랜잭션 안에서 지금 역할로 판정한다** ⟨80번 트랙 · A9 · F-14-10⟩
+> `createEmailInvite(ctx: SessionContext, { email, role })` — 역할 문자열 · `UserId` 를 받지 않는다(불변식 A9). ① **로그인 세션만**: 개인 토큰 · 위임 컨텍스트는 `forbidden`(`isLoginSession` — 멤버 관리는 토큰으로 못 한다 · [보강 API-1] ②). ② 초대한 사람의 멤버십을 **트랜잭션 안에서 지금 다시 읽는다**(`workspace_member` · `status='active'` · `FOR SHARE` — 역할 바꾸기 · 내보내기가 같은 행을 `FOR UPDATE` 로 잡으므로 맞물린다). 세션의 역할(`ctx.role`)은 요청을 받을 때의 스냅숏이라 그 사이에 내려갔거나(owner → member) 정지됐을 수 있다 — **다르면 지금 것이 이긴다**. 활성 멤버가 아니면 `forbidden`. ③ 그 지금 역할로 `canInvite` · 관리 역할 규칙(owner · membership_admin 으로 들이는 것은 owner 만)을 판정한다. 응답 모양과 이유 셋(`forbidden` · `already_member` · `already_invited`)은 그대로. 시험 `workspace/invite.db.test.ts`(낡은 owner 세션 · 정지 · 개인 토큰 · `pg_locks` 로 기다림을 확인하는 경합).
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**

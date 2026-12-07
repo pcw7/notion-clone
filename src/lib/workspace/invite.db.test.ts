@@ -42,6 +42,12 @@ async function makeUser(email = freshEmail()): Promise<{ userId: string; email: 
   return { userId, email }
 }
 
+/** 이 사람을 그 워크스페이스에 그 역할로 들이고 세션(`SessionContext`)을 만든다 — 시험 도우미 `joinAs`. */
+async function sessionOf(workspaceId: string, userId: string, role: 'owner' | 'membership_admin' | 'member') {
+  const { joinAs } = await import('../testing/db-fixtures.ts')
+  return (await joinAs(workspaceId as never, { userId: userId as never }, role)).ctx
+}
+
 before(async () => {
   try {
     pool = await import('../db/pool.ts')
@@ -103,10 +109,8 @@ describe('createEmailInvite — 권한과 중복', () => {
 
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'perm' })
-    const result = await inv.createEmailInvite({
-      workspaceId: w.workspaceId,
-      inviterUserId: owner.userId,
-      inviterRole: 'member',
+    const plain = await makeUser()
+    const result = await inv.createEmailInvite(await sessionOf(w.workspaceId, plain.userId, 'member'), {
       email: freshEmail(),
       role: 'member',
     })
@@ -119,14 +123,13 @@ describe('createEmailInvite — 권한과 중복', () => {
 
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'perm2' })
-    for (const role of ['owner', 'membership_admin']) {
-      const r = await inv.createEmailInvite({
-        workspaceId: w.workspaceId,
-        inviterUserId: owner.userId,
-        inviterRole: role,
-        email: freshEmail(),
-        role: 'member',
-      })
+    const admin = await makeUser()
+    const sessions = {
+      owner: await sessionOf(w.workspaceId, owner.userId, 'owner'),
+      membership_admin: await sessionOf(w.workspaceId, admin.userId, 'membership_admin'),
+    }
+    for (const role of ['owner', 'membership_admin'] as const) {
+      const r = await inv.createEmailInvite(sessions[role], { email: freshEmail(), role: 'member' })
       assert.equal(r.ok, true, `${role} 이 초대하지 못한다`)
     }
   })
@@ -136,10 +139,7 @@ describe('createEmailInvite — 권한과 중복', () => {
 
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'dup' })
-    const result = await inv.createEmailInvite({
-      workspaceId: w.workspaceId,
-      inviterUserId: owner.userId,
-      inviterRole: 'owner',
+    const result = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), {
       email: owner.email,
       role: 'member',
     })
@@ -153,14 +153,9 @@ describe('createEmailInvite — 권한과 중복', () => {
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'reinvite' })
     const target = freshEmail()
 
-    const first = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target, role: 'member',
-    })
-    const second = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target, role: 'membership_admin',
-    })
+    const boss = await sessionOf(w.workspaceId, owner.userId, 'owner')
+    const first = await inv.createEmailInvite(boss, { email: target, role: 'member' })
+    const second = await inv.createEmailInvite(boss, { email: target, role: 'membership_admin' })
 
     assert.ok(first.ok && second.ok)
     assert.equal(second.inviteId, first.inviteId, '행은 하나만 유지한다')
@@ -173,16 +168,104 @@ describe('createEmailInvite — 권한과 중복', () => {
   })
 })
 
+describe('createEmailInvite — 세션을 받고 지금 역할로 판정한다(IV-1 · A9)', () => {
+  /** 이 워크스페이스에 owner 둘 — 하나를 내려도 "활성 owner 하나 이상" 이 지켜진다. */
+  async function twoOwners() {
+    const a = await makeUser()
+    const w = await ws.createWorkspace({ ownerUserId: a.userId, name: 'iv1' })
+    const b = await makeUser()
+    return {
+      w,
+      a,
+      b,
+      aCtx: await sessionOf(w.workspaceId, a.userId, 'owner'),
+      bCtx: await sessionOf(w.workspaceId, b.userId, 'owner'),
+    }
+  }
+
+  test('★ 세션의 역할은 owner 인데 DB 에서 member 로 내려갔다 — owner 초대는 forbidden', async (t) => {
+    if (!available) return t.skip(skipReason)
+    const { w, a, aCtx } = await twoOwners()
+    assert.equal(aCtx.role, 'owner')
+    await pool.query(`UPDATE workspace_member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, [w.workspaceId, a.userId])
+
+    const r = await inv.createEmailInvite(aCtx, { email: freshEmail(), role: 'owner' })
+    assert.deepEqual(r, { ok: false, reason: 'forbidden' }, '옛 세션의 역할로 owner 를 들일 수 없다')
+    const pending = await pool.query(`SELECT 1 FROM workspace_invite WHERE workspace_id = $1`, [w.workspaceId])
+    assert.equal(pending.length, 0)
+  })
+
+  test('★ 정지된(suspended) 사람의 세션 — forbidden', async (t) => {
+    if (!available) return t.skip(skipReason)
+    const { w, a, aCtx } = await twoOwners()
+    await pool.query(`UPDATE workspace_member SET status = 'suspended' WHERE workspace_id = $1 AND user_id = $2`, [w.workspaceId, a.userId])
+
+    const r = await inv.createEmailInvite(aCtx, { email: freshEmail(), role: 'member' })
+    assert.deepEqual(r, { ok: false, reason: 'forbidden' })
+  })
+
+  test('★ 개인 토큰으로 얻은 컨텍스트 — forbidden (멤버 관리는 토큰으로 못 한다)', async (t) => {
+    if (!available) return t.skip(skipReason)
+    const { aCtx } = await twoOwners()
+    const { createApiToken } = await import('../api/api-token.ts')
+    const { resolveSessionContext } = await import('../auth/session-context.ts')
+    const made = await createApiToken(aCtx, { name: 'IV-1 시험' })
+    assert.ok(made.ok)
+    const resolved = await resolveSessionContext({ apiToken: made.value.token })
+    assert.ok(resolved.ok)
+    assert.notEqual(resolved.context.apiToken, undefined)
+
+    const r = await inv.createEmailInvite(resolved.context, { email: freshEmail(), role: 'member' })
+    assert.deepEqual(r, { ok: false, reason: 'forbidden' })
+    // (위임 컨텍스트는 DB automation 을 먼저 만들어야 해서 여기서는 다루지 않는다 — `isLoginSession` 이 둘을 같은 한 줄로 막는다)
+  })
+
+  test('★ 경합 — 역할 내리기가 그 멤버 행을 잡고 있는 동안 초대가 기다렸다가 커밋 뒤의 역할로 거부된다', async (t) => {
+    if (!available) return t.skip(skipReason)
+    const { w, a, aCtx } = await twoOwners()
+    const { withTransaction } = await import('../db/tx.ts')
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let locked!: () => void
+    const holding = new Promise<void>((resolve) => (locked = resolve))
+    const demote = withTransaction(async (tx) => {
+      await tx.query(`UPDATE workspace_member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, [w.workspaceId, a.userId])
+      locked()
+      await gate
+    })
+    await holding
+
+    const waiting = async () => {
+      const [row] = await pool.query<{ n: string }>(
+        `SELECT count(*) AS n FROM pg_stat_activity act JOIN pg_locks l ON l.pid = act.pid
+          WHERE NOT l.granted AND act.query LIKE '%FROM workspace_member%FOR SHARE%'`,
+      )
+      return Number(row.n)
+    }
+    const baseline = await waiting()
+    let settled = false
+    const invite = inv.createEmailInvite(aCtx, { email: freshEmail(), role: 'owner' }).finally(() => (settled = true))
+    try {
+      const end = Date.now() + 5000
+      while (Date.now() < end && (await waiting()) <= baseline) await new Promise((r) => setTimeout(r, 25))
+      assert.ok((await waiting()) > baseline, '초대가 멤버 행의 잠금을 기다린다(pg_locks)')
+      assert.equal(settled, false, '내리기가 끝나기 전에는 판정이 나지 않는다')
+    } finally {
+      release() // 단언이 떨어져도 내리기 트랜잭션을 끝낸다 — 안 그러면 시험이 매달린다
+    }
+    await demote
+    assert.deepEqual(await invite, { ok: false, reason: 'forbidden' }, '커밋 뒤의 역할(member)로 거부된다')
+  })
+})
+
 describe('토큰은 해시로만 저장된다', () => {
   test('DB 에 원문이 남지 않는다', async (t) => {
     if (!available) return t.skip(skipReason)
 
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'hash' })
-    const r = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: freshEmail(), role: 'member',
-    })
+    const r = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: freshEmail(), role: 'member' })
     assert.ok(r.ok)
 
     const [row] = await pool.query<{ token_hash: string }>(
@@ -206,10 +289,7 @@ describe('acceptInvite — 실패 경로', () => {
 
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'mismatch' })
-    const invited = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: freshEmail(), role: 'member',
-    })
+    const invited = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: freshEmail(), role: 'member' })
     assert.ok(invited.ok)
 
     // 초대받지 않은 사람이 링크를 손에 넣었다
@@ -225,10 +305,7 @@ describe('acceptInvite — 실패 경로', () => {
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'unverified' })
     const target = freshEmail()
-    const invited = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target, role: 'member',
-    })
+    const invited = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: target, role: 'member' })
     assert.ok(invited.ok)
 
     // 그 주소를 별칭으로 **확인하는 중인**(코드를 아직 맞히지 않은) 사용자 — 대기는 otp_challenge 에만 있다(AC-0 ① · 미검증
@@ -251,10 +328,7 @@ describe('acceptInvite — 실패 경로', () => {
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'revoked' })
     const target = await makeUser()
-    const invited = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target.email, role: 'member',
-    })
+    const invited = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: target.email, role: 'member' })
     assert.ok(invited.ok)
 
     // 취소는 세션으로 묻는다(7g-3 · A9) — 역할 문자열을 받던 옛 모양이 아니다. 자세한 검사는 invite-revoke.db.test.ts.
@@ -271,10 +345,7 @@ describe('acceptInvite — 실패 경로', () => {
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'expired' })
     const target = await makeUser()
-    const invited = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target.email, role: 'member',
-    })
+    const invited = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: target.email, role: 'member' })
     assert.ok(invited.ok)
     await pool.query(
       `UPDATE workspace_invite SET expires_at = now() - interval '1 second' WHERE id = $1`,
@@ -293,10 +364,7 @@ describe('acceptInvite — 성공 경로', () => {
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'accept' })
     const target = await makeUser()
-    const invited = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target.email, role: 'member',
-    })
+    const invited = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: target.email, role: 'member' })
     assert.ok(invited.ok)
 
     const r = await inv.acceptInvite(invited.token, target.userId)
@@ -323,10 +391,7 @@ describe('acceptInvite — 성공 경로', () => {
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'twice' })
     const target = await makeUser()
-    const invited = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target.email, role: 'member',
-    })
+    const invited = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: target.email, role: 'member' })
     assert.ok(invited.ok)
 
     assert.equal((await inv.acceptInvite(invited.token, target.userId)).ok, true)
@@ -339,10 +404,7 @@ describe('acceptInvite — 성공 경로', () => {
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'race' })
     const target = await makeUser()
-    const invited = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target.email, role: 'member',
-    })
+    const invited = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: target.email, role: 'member' })
     assert.ok(invited.ok)
 
     const results = await Promise.all([
@@ -365,10 +427,8 @@ describe('acceptInvite — 성공 경로', () => {
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'rejoin' })
     const target = await makeUser()
 
-    const first = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target.email, role: 'member',
-    })
+    const boss = await sessionOf(w.workspaceId, owner.userId, 'owner')
+    const first = await inv.createEmailInvite(boss, { email: target.email, role: 'member' })
     assert.ok(first.ok)
     await inv.acceptInvite(first.token, target.userId)
 
@@ -379,10 +439,7 @@ describe('acceptInvite — 성공 경로', () => {
       [w.workspaceId, target.userId],
     )
 
-    const second = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target.email, role: 'member',
-    })
+    const second = await inv.createEmailInvite(boss, { email: target.email, role: 'member' })
     assert.ok(second.ok, '제거된 멤버는 다시 초대할 수 있어야 한다')
     const r = await inv.acceptInvite(second.token, target.userId)
     assert.equal(r.ok, true)
@@ -401,10 +458,7 @@ describe('acceptInvite — 성공 경로', () => {
     const owner = await makeUser()
     const w = await ws.createWorkspace({ ownerUserId: owner.userId, name: 'gen' })
     const target = await makeUser()
-    const invited = await inv.createEmailInvite({
-      workspaceId: w.workspaceId, inviterUserId: owner.userId, inviterRole: 'owner',
-      email: target.email, role: 'member',
-    })
+    const invited = await inv.createEmailInvite(await sessionOf(w.workspaceId, owner.userId, 'owner'), { email: target.email, role: 'member' })
     assert.ok(invited.ok)
 
     const before = await pool.query<{ perm_gen: string }>(

@@ -64,9 +64,6 @@ function tokenMatches(token: string, storedHash: string): boolean {
 // ── 발급 ──────────────────────────────────────────────────────────────
 
 export type CreateInviteInput = {
-  readonly workspaceId: string
-  readonly inviterUserId: string
-  readonly inviterRole: string
   readonly email: string
   readonly role: InvitableRole
 }
@@ -78,23 +75,36 @@ export type CreateInviteOutcome =
       readonly reason: 'forbidden' | 'already_member' | 'already_invited'
     }
 
+/**
+ * 초대 발급(IV-1 · A9) — 세션을 받는다. 워크스페이스 · 초대한 사람은 `ctx` 에서. 로그인 세션만(개인 토큰 · 위임은 사람을 다루지 않는다).
+ * 권한은 트랜잭션 **안에서** 초대한 사람의 멤버십을 지금 다시 읽어 판정한다(`FOR SHARE` — 역할 바꾸기 · 내보내기의 `FOR UPDATE` 와
+ * 맞물린다). 세션의 역할은 요청을 받을 때의 것이라 그 사이에 내려갔거나 정지됐을 수 있다 — 다르면 지금 것이 이긴다.
+ */
 export async function createEmailInvite(
+  ctx: SessionContext,
   input: CreateInviteInput,
 ): Promise<CreateInviteOutcome> {
-  // 초대 권한은 역할로 판정한다. ACL 은 페이지 축이고 멤버십은 워크스페이스 축이라
-  // acl_entry 를 거치지 않는다.
-  if (!CAN_INVITE.has(input.inviterRole)) {
-    return { ok: false, reason: 'forbidden' }
-  }
-  // 관리 역할(owner · membership_admin)로 들이는 것은 owner 만(정본 §3.3 [보강] 멤버 내보내기 · 역할 바꾸기 ① · 10o-1) — 전에는
-  // membership_admin 이 다른 사람을 owner 로 초대할 수 있었다(자기보다 높은 역할을 만드는 길)
-  if ((input.role === 'owner' || input.role === 'membership_admin') && input.inviterRole !== 'owner') {
-    return { ok: false, reason: 'forbidden' }
-  }
+  if (!isLoginSession(ctx)) return { ok: false, reason: 'forbidden' }
 
   const email = input.email.trim()
 
   return withTransaction(async (tx) => {
+    // 초대 권한은 역할로 판정한다. ACL 은 페이지 축이고 멤버십은 워크스페이스 축이라 acl_entry 를 거치지 않는다.
+    const inviter = await tx.queryMaybe<{ role: string }>(
+      `SELECT role FROM workspace_member WHERE workspace_id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
+      [ctx.workspaceId, ctx.userId],
+    )
+    if (inviter === null || !CAN_INVITE.has(inviter.role)) {
+      return { ok: false, reason: 'forbidden' } as const
+    }
+    // 관리 역할(owner · membership_admin)로 들이는 것은 owner 만(정본 §3.3 [보강] 멤버 내보내기 · 역할 바꾸기 ① · 10o-1) — 전에는
+    // membership_admin 이 다른 사람을 owner 로 초대할 수 있었다(자기보다 높은 역할을 만드는 길)
+    if ((input.role === 'owner' || input.role === 'membership_admin') && inviter.role !== 'owner') {
+      return { ok: false, reason: 'forbidden' } as const
+    }
+    const workspaceId: string = ctx.workspaceId
+    const inviterUserId: string = ctx.userId
+
     // 이미 멤버인가. 이메일이 그 계정의 **별칭**일 수도 있으므로 주소 → 계정 해석을 지난다(AC-2 · 정본 [보강 AC-0] ④).
     // (F-14-10 엣지 케이스: "초대된 주소가 이미 그 계정의 별칭 → 이미 멤버로 판정.
     //  좌석 중복 금지") 멤버가 아닌 계정의 주소(대표 · 별칭)와 아무의 것도 아닌 주소는 응답이 같다 — 초대는 주소로 기다린다.
@@ -103,7 +113,7 @@ export async function createEmailInvite(
       account === null
         ? null
         : await tx.queryMaybe<{ status: string }>(`SELECT status FROM workspace_member WHERE workspace_id = $1 AND user_id = $2`, [
-            input.workspaceId,
+            workspaceId,
             account.userId,
           ])
     if (member && member.status === 'active') {
@@ -118,7 +128,7 @@ export async function createEmailInvite(
         WHERE workspace_id = $1 AND email = $2 AND role <> 'guest'
           AND revoked_at IS NULL AND accepted_at IS NULL
           AND (expires_at IS NULL OR expires_at > now())`,
-      [input.workspaceId, email],
+      [workspaceId, email],
     )
 
     const token = randomBytes(32).toString('base64url')
@@ -131,9 +141,9 @@ export async function createEmailInvite(
             SET role = $2, token_hash = $3, created_by = $4, created_at = now(),
                 expires_at = now() + ($5 || ' days')::interval
           WHERE id = $1`,
-        [pending.id, input.role, hashInviteToken(token), input.inviterUserId, String(INVITE_TTL_DAYS)],
+        [pending.id, input.role, hashInviteToken(token), inviterUserId, String(INVITE_TTL_DAYS)],
       )
-      await auditInvited(tx, input.workspaceId, input.inviterUserId, pending.id, email, input.role, true)
+      await auditInvited(tx, workspaceId, inviterUserId, pending.id, email, input.role, true)
       return { ok: true, inviteId: pending.id, token } as const
     }
 
@@ -144,16 +154,16 @@ export async function createEmailInvite(
                now() + ($6 || ' days')::interval)
        RETURNING id`,
       [
-        input.workspaceId,
+        workspaceId,
         email,
         hashInviteToken(token),
         input.role,
-        input.inviterUserId,
+        inviterUserId,
         String(INVITE_TTL_DAYS),
       ],
     )
 
-    await auditInvited(tx, input.workspaceId, input.inviterUserId, row.id, email, input.role, false)
+    await auditInvited(tx, workspaceId, inviterUserId, row.id, email, input.role, false)
     return { ok: true, inviteId: row.id, token } as const
   })
 }
