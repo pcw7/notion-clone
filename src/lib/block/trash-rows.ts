@@ -83,3 +83,29 @@ export async function trashSubtreeRows(tx: Tx, ctx: SessionContext, pageId: stri
 
   return { purgeAfter: moved.purge_after, trashedDescendants: descendants.length }
 }
+
+/**
+ * 소스가 `purged` 가 될 때 그 소스에서 **따로 먼저 버려져** 아직 `trashed` 인 행(제 루트)과 그 하위 페이지를 함께 `purged` 로 (TR-1).
+ * 소스가 없어지면 그 행은 돌아갈 곳이 없다(되살리기가 `source_purged` 로 막힌다) — 소스 묶음(⑩)을 "그 소스를 부모로 하는 버린 행 전부"로
+ * 넓힌 것이다. 소스 묶음 자신(`trash_root_id = 소스`)은 부르는 쪽이 이미 바꿨다. 이미 `purged` 인 것 · 살아 있는 것은 건드리지 않는다.
+ * 부르는 쪽이 소스 행을 잠갔다 — 여기서는 대상 행을 id 순서로 잠근다(수동 영구 삭제와 같은 쪽에서 교착하지 않게). `at` 이 없으면 `now()`.
+ *
+ * @returns `purged` 가 된 블록(행 · 하위 페이지) 수
+ */
+export async function purgeSourceOrphanRowsIn(tx: Tx, dataSourceId: string, at: Date | null): Promise<number> {
+  const roots = await tx.query<{ id: string }>(
+    `SELECT id FROM block
+      WHERE parent_type = 'data_source' AND parent_id = $1 AND lifecycle = 'trashed' AND trash_root_id = id
+      ORDER BY id
+      FOR UPDATE`,
+    [dataSourceId],
+  )
+  if (roots.length === 0) return 0
+  const purged = await tx.query<{ id: string }>(
+    `UPDATE block SET lifecycle = 'purged', purged_at = COALESCE($2::timestamptz, now())
+      WHERE lifecycle = 'trashed' AND trash_root_id = ANY($1::uuid[])
+      RETURNING id`,
+    [roots.map((r) => r.id), at],
+  )
+  return purged.length
+}

@@ -129,6 +129,8 @@ export function trashErrorReply(e: TrashError, id: string): V1Reply {
       return invalid(`This page was moved to trash together with ${e.trashRootId ?? 'its parent'}. Restore that page instead.`)
     case 'source_trashed':
       return invalid('The data source of this page is in trash. Restore the data source first.')
+    case 'source_purged':
+      return invalid('The data source of this page was permanently deleted, so the page cannot be restored.')
   }
 }
 
