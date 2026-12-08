@@ -2481,6 +2481,8 @@ async function main() {
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/settings?s=workspace.people` })
       await waitFor(`!!document.querySelector('[data-testid="group-panel"]')`, 15000)
+      // 막 연 화면 — 서버가 그린 단추를 React 가 붙기 전에 누르면 버려진다(FX-3 · ca0567f 판에서 ① 만들기 · ⑥ 지우기 클릭이 버려졌다 · 2669 와 같다)
+      await waitSteady('[data-testid="group-create"]')
       check('설정의 사람 절에 그룹 패널이 있고 소유자에게는 만들기 칸이 있다(8g-2 — 홈에서 옮겼다)',
         await evaluate(`!!document.querySelector('[data-testid="group-create-name"]')`))
 
@@ -2556,6 +2558,7 @@ async function main() {
         keptEntries.length === 1 && keptEntries[0].principalType === 'group', JSON.stringify(keptEntries))
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/settings?s=workspace.people` })
       await waitFor(`!!document.querySelector('${row(keeper)}')`, 15000)
+      await waitSteady(`${row(keeper)} [data-testid="group-delete"]`) // FX-3 — 위와 같다(이동 뒤 첫 클릭)
       await clickOnSel(`${row(keeper)} [data-testid="group-delete"]`)
       await clickOnSel(`${row(keeper)} [data-testid="group-delete-confirm"]`)
       check('★ 관리자가 남지 않는 페이지가 생기는 지우기는 거부되고 그 수를 말한다',
