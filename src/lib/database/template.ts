@@ -67,6 +67,7 @@ import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.t
 import { titleFromPlainText } from '../block/page.ts'
 import { readPageIcon, type PageIcon } from '../block/page-icon.ts'
 import { orderKeysBetween } from '../block/order-key.ts'
+import { trashSubtreeRows } from '../block/trash-rows.ts'
 import { DuplicateError, duplicateSubtree, type SubtreeRow } from '../block/duplicate.ts'
 import { readableScopes } from '../permissions/effective.ts'
 import { isUuid } from '../ids.ts'
@@ -277,16 +278,8 @@ export async function deleteTemplate(ctx: SessionContext, templateId: string): P
     const gate = await openDataSource(tx, ctx, row.data_source_id, 'edit_structure')
     if (isRowFailure(gate)) return fromRowFailure(gate)
 
-    await tx.query(
-      `UPDATE block
-          SET lifecycle = 'trashed', trashed_at = now(), trashed_by = $2,
-              trash_root_id = id, trash_reason = 'user',
-              purge_after = now() + make_interval(days => (
-                SELECT trash_days FROM workspace WHERE id = $3)),
-              last_edited_by = $2, last_edited_at = now(), version = version + 1
-        WHERE id = $1`,
-      [templateId, ctx.userId, ctx.workspaceId],
-    )
+    // TR-2 — 템플릿 행도 하위 페이지를 가질 수 있다 · 행과 같은 한 길(활동 · 웹훅은 템플릿이면 내지 않는다 — 웹훅은 안에서 거른다)
+    await trashSubtreeRows(tx, ctx, templateId)
     return { ok: true, value: null } as const
   })
 }
