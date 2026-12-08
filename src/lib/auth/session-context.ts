@@ -94,6 +94,11 @@ export type SessionContext = {
    * 토큰의 길(`resolveApiTokenCredential`)이 유일한 읽는 곳이다. 문이 이것을 물어 거른다(사람의 권한과 곱).
    */
   readonly apiToken?: { readonly tokenId: string; readonly capabilities: readonly TokenCapability[] }
+  /**
+   * 이 세션(또는 개인 토큰)이 만료되는 시각(CR-1) — 해석한 순간의 `expires_at` 이다. 읽기 전용 사실이고 판정의 입력이 아니다.
+   * 협업 서버가 그 시각에 연결을 다시 판정하는 데만 쓴다. 없으면(만료 없는 토큰 · 위임) 만료로 닫을 일이 없다.
+   */
+  readonly expiresAt?: Date
 }
 
 /**
@@ -197,6 +202,7 @@ type SessionRow = GateRow & {
   is_expired: boolean
   is_revoked: boolean
   touch_due: boolean
+  expires_at: Date
 }
 
 /**
@@ -249,6 +255,7 @@ export async function resolveSessionContext(
            EXISTS (SELECT 1 FROM mfa_method mm
                     WHERE mm.user_id = s.user_id AND mm.confirmed_at IS NOT NULL) AS mfa_enabled,
            (s.expires_at <= now())       AS is_expired,
+           s.expires_at                  AS expires_at,
            (s.revoked_at IS NOT NULL)    AS is_revoked,
            (s.last_seen_at <= now() - make_interval(secs => $3)) AS touch_due,
            m.role                        AS role,
@@ -296,6 +303,7 @@ export async function resolveSessionContext(
       authMethod,
       mfaSatisfied: row.mfa_satisfied,
       role: gate.role,
+      expiresAt: new Date(row.expires_at),
     } as SessionContext,
   }
 }
@@ -318,6 +326,7 @@ async function resolveApiTokenCredential(
       workspace_id: string
       is_revoked: boolean
       is_expired: boolean
+      expires_at: Date | null
       user_gone: boolean
       touch_due: boolean
       capabilities: string[]
@@ -329,6 +338,7 @@ async function resolveApiTokenCredential(
             t.workspace_id                                      AS workspace_id,
             (t.revoked_at IS NOT NULL)                          AS is_revoked,
             (t.expires_at IS NOT NULL AND t.expires_at <= now()) AS is_expired,
+            t.expires_at                                        AS expires_at,
             (u.deleted_at IS NOT NULL OR u.status <> 'active')  AS user_gone,
             (t.last_used_at IS NULL OR t.last_used_at <= now() - make_interval(secs => $2)) AS touch_due,
             m.role                                              AS role,
@@ -373,6 +383,7 @@ async function resolveApiTokenCredential(
       role: gate.role,
       // 읽을 수 없는 값이면 능력 없음(닫힌 쪽) — DB 의 CHECK 가 막으므로 오지 않는 길이다
       apiToken: { tokenId: row.token_id, capabilities },
+      ...(row.expires_at === null ? {} : { expiresAt: new Date(row.expires_at) }),
     } as SessionContext,
   }
 }

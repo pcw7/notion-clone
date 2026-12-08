@@ -82,7 +82,11 @@
  *   - 볼 수만 있던 연결이 고칠 수 있게 됐으면 `upgraded` 로 닫는다(10n-67 · HANDOFF §3.2-300) — 읽기 전용 플래그를 그 자리에서 풀지
  *     않는다(읽기 전용 동안 서버가 버린 update 에 기대는 다음 update 가 `missing_dependencies` 로 닫힌다). 참여자는 문서를 버리지 않고
  *     곧바로 다시 붙어 고칠 수 있는 연결로 받는다(`collab-connection.ts` — 읽기 전용이라 버릴 편집이 없다)
- *   - 판정하지 못하면(DB 오류) `unavailable` 로 닫는다 — 회수를 모른 채 두지 않는다. 판정 중 DB 오류를 끼우는 검사는 없다
+ *   - 판정하지 못하면(DB 오류) `unavailable` 로 닫는다 — 회수를 모른 채 두지 않는다. `beforeRecheckVerdict` 가 판정 중 오류를 끼운다(CR-1 ④)
+ *   - **세션이 시간이 지나 만료되는 것**은 DB 신호가 없다(0016 은 쓰기만 본다). 그래서 연결마다 만료 타이머 하나를 둔다(CR-1) — 첫 판정을
+ *     지날 때 건다 · 해석이 준 `expiresAt` + 1초에 그 사람의 연결을 다시 판정한다(`user:` 줄) · 해석이 `expired` 로 거부하면 `unauthenticated`
+ *     로 닫힌다. 그대로 두는 연결은 새 만료 시각으로 다시 건다(연장) · DB 시계가 아직 만료 전이면 최소 1초 뒤 다시 본다 · 24.8일을 넘는
+ *     만료는 상한에서 다시 건다 · 연결이 닫히거나 서버가 내려가면 걷는다. 협업 연결은 로그인 세션 쿠키만 받는다(개인 토큰은 오지 않는다)
  *
  * 거부 이유(`CollabRejection`)가 provider 와의 계약이다: 연결을 받을 때는 `authenticationFailed` 로, 받은 뒤에는 `close` 로 간다.
  *
@@ -121,6 +125,13 @@ const LOG_ORIGIN: LocalTransactionOrigin = { source: 'local', skipStoreHooks: tr
 /** 서버가 문서 연결을 닫을 때의 코드. provider 는 코드를 1000 으로 바꾸고 이유만 받는다(5a 진단) — 계약은 이유다. */
 const CLOSE_CODE = 4403
 
+/** 만료 시각 직후(DB 시계 오차를 감안)에 다시 판정한다(CR-1). */
+const EXPIRY_SKEW_MS = 1000
+/** 판정이 통과했는데 만료 시각이 이미 지났을 때(DB 시계가 느리다) 다시 보기까지의 최소 간격 — 빠른 반복을 막는다. */
+const EXPIRY_MIN_RETRY_MS = 1000
+/** `setTimeout` 의 상한(2^31-1ms ≈ 24.8일) — 넘는 만료는 상한에서 다시 건다. */
+const MAX_TIMER_MS = 2 ** 31 - 1
+
 export type CollabServerOptions = {
   /** 0 이면 OS 가 고른다(검사). */
   readonly port: number
@@ -140,6 +151,13 @@ export type CollabServerOptions = {
   readonly presenceStore?: PresenceStore
   /** 첫 동기화의 판정 직전에 기다린다 — 검사가 "등록됐지만 아직 판정 전" 인 창을 붙잡아 둔다(10n-55). 없으면 기다리지 않는다. */
   readonly beforeFirstSyncVerdict?: (context: CollabContext) => Promise<void>
+  /**
+   * 받은 뒤의 다시 판정(`recheck`)이 연결 하나를 판정하기 직전에 부른다 — 검사가 던져 "판정 중 DB 오류" 를 만든다(CR-1 ④ — 그러면 연결은
+   * `unavailable` 로 닫힌다). 없으면 아무것도 하지 않는다. 제품 경로는 쓰지 않는다.
+   */
+  readonly beforeRecheckVerdict?: (context: CollabContext) => Promise<void>
+  /** 만료 타이머를 건 연결의 수가 바뀔 때마다 부른다 — 검사가 "끊은 연결의 타이머가 남지 않는다" 를 본다(CR-1 ③). 제품 경로는 쓰지 않는다. */
+  readonly onExpiryTimers?: (count: number) => void
 }
 
 export type CollabContext = {
@@ -278,15 +296,64 @@ export function createCollabServer(options: CollabServerOptions): Server<CollabC
     await Promise.all(
       targets.map(async (connection) => {
         let verdict: CollabRejection | null
+        let expiresAt: Date | undefined
         try {
-          verdict = await connectionVerdict(connection.context as CollabContext)
+          const context = connection.context as CollabContext
+          await options.beforeRecheckVerdict?.(context)
+          ;({ reason: verdict, expiresAt } = await connectionVerdict(context))
         } catch (error) {
           console.error('[collab] 연결의 권한을 다시 판정하지 못했다 — 닫는다:', error)
           verdict = 'unavailable'
         }
         if (verdict !== null) connection.close({ code: CLOSE_CODE, reason: verdict })
+        // 그대로 두는 연결은 새 만료 시각으로 타이머를 다시 건다(세션이 연장됐을 수 있다 · DB 시계가 아직 만료 전이면 곧 다시 본다)
+        else if (expiryTimers.has(connection)) armExpiry(connection, expiresAt)
       }),
     )
+  }
+
+  /**
+   * 연결마다 만료 타이머 하나(CR-1) — 세션이 쓰기 없이 `expires_at` 을 지나가는 것은 DB 신호가 없다. 그 시각(+`EXPIRY_SKEW_MS`)에 그 사람의
+   * 연결을 다시 판정한다(`requestRecheck` 의 줄 — 해석이 `expired` 로 거부하면 `unauthenticated` 로 닫힌다). 연결이 닫히면 걷는다.
+   */
+  const expiryTimers = new Map<Connection, ReturnType<typeof setTimeout>>()
+
+  const disarmExpiry = (connection: Connection): void => {
+    const timer = expiryTimers.get(connection)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    expiryTimers.delete(connection)
+    options.onExpiryTimers?.(expiryTimers.size)
+  }
+
+  const isOpen = (connection: Connection): boolean => {
+    for (const document of loaded.values()) {
+      for (const open of document.getConnections()) if (open === connection) return true
+    }
+    return false
+  }
+
+  const armExpiry = (connection: Connection, expiresAt: Date | undefined): void => {
+    const known = expiryTimers.has(connection)
+    const old = expiryTimers.get(connection)
+    if (old !== undefined) clearTimeout(old)
+    if (expiresAt === undefined) {
+      if (known) disarmExpiry(connection)
+      return
+    }
+    // 이미 지난 시각이면(DB 시계가 아직 만료 전이라 판정이 통과했다) 최소 간격으로 — 빠른 반복이 아니다
+    const wait = Math.max(expiresAt.getTime() + EXPIRY_SKEW_MS - Date.now(), EXPIRY_MIN_RETRY_MS)
+    const timer = setTimeout(() => {
+      if (!isOpen(connection)) return disarmExpiry(connection) // 닫힌 연결의 타이머가 남지 않게
+      if (wait > MAX_TIMER_MS) return armExpiry(connection, expiresAt) // 상한에서 다시 건다
+      requestRecheck(`user:${(connection.context as CollabContext).session.userId}`)
+    }, Math.min(wait, MAX_TIMER_MS))
+    timer.unref()
+    expiryTimers.set(connection, timer)
+    if (!known) {
+      connection.onClose(() => disarmExpiry(connection))
+      options.onExpiryTimers?.(expiryTimers.size)
+    }
   }
 
   /** 끊긴 사이의 신호를 잃었다 — 꼬리를 먼저 읽고, 모든 연결을 다시 판정하고, 먼저 읽은 꼬리를 적용한다(머리말). */
@@ -349,6 +416,7 @@ export function createCollabServer(options: CollabServerOptions): Server<CollabC
     },
 
     async onDestroy() {
+      for (const connection of [...expiryTimers.keys()]) disarmExpiry(connection)
       await projector.flush()
       await feed?.close()
       feed = null
@@ -451,9 +519,10 @@ export function createCollabServer(options: CollabServerOptions): Server<CollabC
       if (type === SYNC_STEP_1) {
         // 첫 동기화에 본문을 답하기 전에 다시 판정한다(머리말 "연결을 받을 때"). 지나야 방송도 받는다 — 곧이은 SyncStep2 가 그때의 상태를 준다.
         await options.beforeFirstSyncVerdict?.(context)
-        const verdict = await connectionVerdict(context)
-        if (verdict !== null) throw rejection(verdict)
+        const { reason, expiresAt } = await connectionVerdict(context)
+        if (reason !== null) throw rejection(reason)
         passedFirstSync.add(connection)
+        armExpiry(connection, expiresAt)
         // 연결 모드를 알린다(SG-5b) — 곧이은 SyncStep2 보다 먼저 간다. 읽기 전용 연결은 Hocuspocus 의 scope 로 이미 안다
         if (context.mode !== 'view') connection.sendStateless(modeNotice(context.mode))
         // 등록할 때 미뤄 둔 지금의 awareness 를 이제 보낸다(머리말 · 10n-56)
@@ -527,18 +596,19 @@ const MODE_RANK: Readonly<Record<CollabContext['mode'], number>> = { view: 0, su
 const embedMode = (access: Exclude<PageAccess, 'none'>): 'edit' | 'view' => (access === 'edit' ? 'edit' : 'view')
 
 /** 이 연결이 지금 권한으로도 그대로 있어도 되는가 — 아니면 닫을 이유. 연결을 받을 때와 같은 판정이다. */
-async function connectionVerdict(context: CollabContext): Promise<CollabRejection | null> {
+async function connectionVerdict(context: CollabContext): Promise<{ readonly reason: CollabRejection | null; readonly expiresAt?: Date }> {
   const resolved = await resolveSessionContext(context.token, context.workspaceId)
-  if (!resolved.ok) return sessionRejection(resolved.reason)
+  if (!resolved.ok) return { reason: sessionRejection(resolved.reason) }
   const access = await pageAccess(resolved.context, context.pageId)
   // "볼 수 없음" 이 먼저다 — 사본의 연결도 권한을 잃으면 닫는다(SB-2 §3.3-749 ③)
-  if (access === 'none') return 'not_found'
+  if (access === 'none') return { reason: 'not_found' }
   // 사본의 연결(SB-3)은 모드 둘(`edit` · `view`)로 견준다 — 제안만으로 내려가면 읽기 전용으로 다시 연다
   const now = context.embed ? embedMode(access) : access
-  if (MODE_RANK[now] < MODE_RANK[context.mode]) return 'forbidden'
+  if (MODE_RANK[now] < MODE_RANK[context.mode]) return { reason: 'forbidden' }
   // 올라갔다(10n-67 · SG-5b) — 연결의 모드를 그 자리에서 바꾸지 않고 닫는다(머리말). 받을 때는 지금 권한으로 정하므로 첫 동기화에서는 드물다
-  if (MODE_RANK[now] > MODE_RANK[context.mode]) return 'upgraded'
-  return null
+  if (MODE_RANK[now] > MODE_RANK[context.mode]) return { reason: 'upgraded' }
+  // 그대로 둔다 — 이 세션의 만료 시각을 함께 준다(CR-1 · 만료 타이머가 쓴다)
+  return { reason: null, expiresAt: resolved.context.expiresAt }
 }
 
 /** Hocuspocus 는 던진 값의 `reason` 을 provider 에 보낸다 — 연결을 받을 때는 permission denied 로, 받은 뒤에는 닫기로. */

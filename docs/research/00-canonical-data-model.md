@@ -10054,6 +10054,9 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 **[보강 PG-1] 그룹 주체의 ACL 행을 쓰는 모든 길이 그룹 행을 `FOR SHARE` 로 잡는다** ⟨80번 트랙 · F-06-03⟩
 > 그룹 지우기(`deleteGroup`)는 그룹 행을 `FOR UPDATE` 로 잡은 뒤 그 그룹의 ACL 행을 모아 지운다. 그룹을 주체로 새 ACL 행을 만드는 길은 **모두** 같은 행을 `FOR SHARE`(살아 있는 그룹만)로 잡아야 한다 — 안 잡으면 지우기가 모은 **뒤에** 행이 끼어들어 지운 그룹의 부여가 남는다. 길: ① `grantAccessIn`(공유 부여 · `lockLiveGroup`) ② teamspace 멤버 · owner 로 그룹 넣기(`teamspace.ts`) ③ **`stopInheriting` — 조상의 그룹 행을 자식으로 복사하는 길(PG-1 이 `lockLiveGroup` 을 더했다 · 지운 그룹은 복사하지 않는다 · id 순으로 잠가 교착을 피한다)**. 시험 `workspace/group-race.db.test.ts`(① 부여가 먼저 ② 지우기가 먼저 ③ 상속 끊기 — `pg_locks` 로 기다림을 확인).
 
+**[보강 CR-1] 협업 연결은 세션의 만료 시각에 다시 판정해 닫는다** ⟨80번 트랙 · F-05-19⟩
+> 세션이 쓰기 없이 `expires_at` 을 지나가는 것은 DB 신호(0016)가 없다. ① `SessionContext.expiresAt`(읽기 전용 · 해석이 읽은 `expires_at` — 판정의 입력이 아니다 · 개인 토큰은 NULL 이면 없다 · 협업 연결은 로그인 세션 쿠키만 받는다). ② 협업 서버는 첫 판정을 지난 연결마다 만료 타이머 하나를 건다 — `expiresAt`+1초에 그 사람의 연결을 `user:` 줄로 다시 판정한다(해석이 `expired` 로 거부 → `unauthenticated` 로 닫힘). 그대로 두는 연결은 새 만료 시각으로 다시 건다(연장) · DB 시계가 아직 만료 전이면 최소 1초 뒤 다시 본다 · 24.8일(setTimeout 상한)을 넘는 만료는 상한에서 다시 건다 · 연결이 닫히거나 서버가 내려가면 걷는다. ③ 다시 판정 중 오류는 `unavailable` 로 닫는다(전부터 그랬고 이제 시험이 본다 — `beforeRecheckVerdict` 시험용 훅). 시험 `collab/collab-session-expiry.db.test.ts`.
+
 ### 3.11 알고리즘 정본
 
 **유효 권한 `effective()`**
