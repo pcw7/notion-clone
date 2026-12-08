@@ -293,7 +293,8 @@ async function readChainRows(
 ): Promise<ChainRows> {
   const nodeIds = [...new Set(items.flatMap((item) => item.chain))]
   const teamspaceIds = [...new Set(items.map((item) => item.teamspaceId).filter((id): id is string => id !== null))]
-  const [acl, cuts, rules] = await Promise.all([
+  // 한 트랜잭션의 쿼리는 차례로 낸다(TX-1 — 같은 클라이언트에 동시에 내면 pg 가 줄을 세울 뿐이고 pg 9 는 오류다).
+  const acl = await
     // teamspace 노드의 행은 `node_kind` 가 다르다 — 블록 id 와 겹칠 일은 없지만 종류까지 맞춰 읽는다.
     //
     // **보관된 teamspace 의 행은 읽지 않는다**(7c-6). 멤버는 이미 잃는다 — `principalsFor` 가 보관된 teamspace 를 주체로
@@ -308,14 +309,13 @@ async function readChainRows(
            OR (node_kind = 'teamspace' AND node_id = ANY($2::uuid[])
                AND EXISTS (SELECT 1 FROM teamspace t WHERE t.id = acl_entry.node_id AND t.archived_at IS NULL))`,
       [nodeIds, teamspaceIds],
-    ),
-    tx.query<{ node_id: string }>(
-      `SELECT node_id FROM block_acl_meta
+    )
+  const cuts = await tx.query<{ node_id: string }>(
+    `SELECT node_id FROM block_acl_meta
         WHERE node_id = ANY($1::uuid[]) AND inherits_from_parent = false`,
-      [nodeIds],
-    ),
-    accessRuleEntries(tx, nodeIds),
-  ])
+    [nodeIds],
+  )
+  const rules = await accessRuleEntries(tx, nodeIds)
   return { acl, cutSet: new Set(cuts.map((c) => c.node_id)), rules }
 }
 
@@ -398,7 +398,8 @@ export async function scopesWith(
 }
 
 async function readScopesWith(tx: Tx, ctx: SessionContext, required: readonly Capability[]): Promise<string[]> {
-  const [candidates, teamspaces] = await Promise.all([
+  // 차례로 낸다(TX-1).
+  const candidates = await
     // 후보는 **이 워크스페이스의 블록이 가리키는 스코프**다 — `perm_scope_id` 를 겹치지 않게(색인 `ix_block_perm_scope` 만 읽는다 ·
     // 10l-2). 블록마다 경계인지 묻던 질의(EXISTS 둘)는 블록 수에 비례했고, 절단 표를 통째로 해시하는 바닥 비용(블록 28개에도
     // 4.6ms)이 있었다 — 개발 DB 의 블록 5,014개 워크스페이스에서 22~29ms → 1ms. teamspace 를 가리키는 값은 블록이 아니라 조인에서 빠진다.
@@ -407,11 +408,11 @@ async function readScopesWith(tx: Tx, ctx: SessionContext, required: readonly Ca
          FROM ${CHAIN_FROM}
         WHERE b.id IN (SELECT DISTINCT s.perm_scope_id FROM block s WHERE s.workspace_id = $1)`,
       [ctx.workspaceId],
-    ),
-    tx.query<{ id: string }>(`SELECT id FROM teamspace WHERE workspace_id = $1 AND archived_at IS NULL`, [
-      ctx.workspaceId,
-    ]),
-  ])
+    )
+  const teamspaces = await tx.query<{ id: string }>(
+    `SELECT id FROM teamspace WHERE workspace_id = $1 AND archived_at IS NULL`,
+    [ctx.workspaceId],
+  )
 
   // 주체 집합은 한 번만 읽는다 — 스코프마다 읽으면 스코프 수만큼 질의가 는다. 사슬의 행도 한 번에(`readChainRows` · 10l-1).
   const principals = await principalsFor(tx, ctx)
@@ -484,31 +485,30 @@ export async function membersWith(
   const out = new Map<string, Set<string>>(nodeIds.map((id) => [id, new Set<string>()]))
   if (nodeIds.length === 0 || only?.length === 0) return out
 
-  const [members, groupRows, teamspaceRows, nodes] = await Promise.all([
-    tx.query<{ user_id: string; role: WorkspaceRole }>(
-      `SELECT user_id, role FROM workspace_member
+  // 차례로 낸다(TX-1).
+  const members = await tx.query<{ user_id: string; role: WorkspaceRole }>(
+    `SELECT user_id, role FROM workspace_member
         WHERE workspace_id = $1 AND status = 'active' AND ($2::uuid[] IS NULL OR user_id = ANY($2::uuid[]))`,
-      [workspaceId, only ?? null],
-    ),
-    tx.query<{ user_id: string; group_id: string }>(
-      `SELECT gm.user_id, g.id AS group_id
+    [workspaceId, only ?? null],
+  )
+  const groupRows = await tx.query<{ user_id: string; group_id: string }>(
+    `SELECT gm.user_id, g.id AS group_id
          FROM group_member gm
          JOIN "group" g ON g.id = gm.group_id
         WHERE g.workspace_id = $1 AND g.deleted_at IS NULL AND gm.removed_at IS NULL`,
-      [workspaceId],
-    ),
-    tx.query<{ principal_type: 'user' | 'group'; principal_id: string; teamspace_id: string }>(
-      `SELECT tm.principal_type, tm.principal_id, t.id AS teamspace_id
+    [workspaceId],
+  )
+  const teamspaceRows = await tx.query<{ principal_type: 'user' | 'group'; principal_id: string; teamspace_id: string }>(
+    `SELECT tm.principal_type, tm.principal_id, t.id AS teamspace_id
          FROM teamspace_member tm
          JOIN teamspace t ON t.id = tm.teamspace_id
         WHERE t.workspace_id = $1 AND t.archived_at IS NULL AND tm.removed_at IS NULL`,
-      [workspaceId],
-    ),
-    tx.query<ChainRow>(`SELECT ${CHAIN_COLUMNS} FROM ${CHAIN_FROM} WHERE b.id = ANY($1::uuid[]) AND b.workspace_id = $2`, [
-      nodeIds,
-      workspaceId,
-    ]),
-  ])
+    [workspaceId],
+  )
+  const nodes = await tx.query<ChainRow>(
+    `SELECT ${CHAIN_COLUMNS} FROM ${CHAIN_FROM} WHERE b.id = ANY($1::uuid[]) AND b.workspace_id = $2`,
+    [nodeIds, workspaceId],
+  )
 
   // 사람마다의 주체 집합 — `principalsFor` 와 같은 조건(그룹을 거친 teamspace 는 그 사람의 살아 있는 그룹으로).
   const groupsOf = new Map<string, string[]>()

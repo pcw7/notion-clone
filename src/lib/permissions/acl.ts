@@ -573,23 +573,23 @@ async function inheritedGrants(
   const chain = teamspaceId === null ? ancestors : [...ancestors, teamspaceId]
   if (chain.length === 0) return result
 
-  const [acl, cuts, rules] = await Promise.all([
+  // 차례로 낸다(TX-1).
+  const acl = await
     tx.query<AclRow>(
       `SELECT node_id, principal_type, principal_id, level
          FROM acl_entry
         WHERE (node_kind = 'block' AND node_id = ANY($1::uuid[]))
            OR (node_kind = 'teamspace' AND node_id = $2)`,
       [ancestors, teamspaceId],
-    ),
-    tx.query<{ node_id: string }>(
-      `SELECT node_id FROM block_acl_meta
+    )
+  const cuts = await tx.query<{ node_id: string }>(
+    `SELECT node_id FROM block_acl_meta
         WHERE node_id = ANY($1::uuid[]) AND inherits_from_parent = false`,
-      [ancestors],
-    ),
+    [ancestors],
+  )
     // 조상 행의 규칙 부여도 상속분이다 — 행 아래 페이지를 끊으면 그 순간의 것을 복사한다(P1 · 6f-2a ①). 끊는 노드 자신의 규칙 부여는
     // 조상이 아니므로 여기 오지 않는다 — 그 행을 끊어도 자기 규칙은 그대로 판정에 남는다(노드 로컬 · P4).
-    accessRuleEntries(tx, ancestors),
-  ])
+  const rules = await accessRuleEntries(tx, ancestors)
   const entries = [...acl, ...rules]
   const cutSet = new Set(cuts.map((c) => c.node_id))
 

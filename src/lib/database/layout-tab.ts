@@ -215,7 +215,9 @@ async function canEditStructure(tx: Tx, ctx: SessionContext, dataSourceId: strin
  * 대상 T 를 볼 수 없는 탭은 빠진다 · 구성 오류와 접근 불가는 편집자에게만 보인다.
  */
 async function listFor(tx: Tx, ctx: SessionContext, dataSourceId: string): Promise<LayoutTabList> {
-  const [version, editor, rows] = await Promise.all([readVersion(tx, dataSourceId), canEditStructure(tx, ctx, dataSourceId), readTabRows(tx, dataSourceId)])
+  const version = await readVersion(tx, dataSourceId)
+  const editor = await canEditStructure(tx, ctx, dataSourceId)
+  const rows = await readTabRows(tx, dataSourceId)
   const viewable = new Map<string, boolean>()
   const canSee = async (id: string) => {
     const known = viewable.get(id)
