@@ -4726,6 +4726,12 @@ ALTER TABLE select_option ADD FOREIGN KEY (property_id, group_id)
 > `purged` 인 것은 건드리지 않는다). 소스를 만료 전에 되살리면 R 은 그대로 제 루트다(B3). 이미 갇힌 행(고치기 전 데이터)은 되살리기가
 > `source_trashed` 가 아니라 **`source_purged`**("원본 데이터베이스가 영구 삭제되어 되살릴 수 없습니다")로 답하고, 수동 영구 삭제는 그대로 되며 R 자신의
 > `purge_after` 가 오면 만료 비우기도 비운다.
+>
+> **[보강 TR-2]** 행은 `type='page'` 블록이라 본문에 하위 페이지(그 아래 데이터베이스 · 그 행들까지)를 가진다 — "DB 행에는 자손이 없다"는 옛 전제는
+> 틀렸다. `trashRow` 가 행 하나만 `trashed` 로 바꿔 하위 페이지가 `live` 로 남았고(검색 · 링크로 열림), 행이 영구 삭제되면 고아였다. 이제 `trashRow` 도
+> `trashPage` 와 같은 `trashSubtreeRows` 로 버린다: 살아 있는 하위 페이지 전체가 `trashed`(`trash_root_id` = 그 행) · 이미 따로 버린 자손은 제 루트
+> 그대로(B3) · 활동 · 웹훅은 루트에 한 번 · 권한은 소스의 `edit_content` 그대로(하위 페이지는 따로 묻지 않는다 — `trashPage` 도 대상만 묻는다). 되살리기
+> (`restorePage`)는 `trash_root_id` 로 되살리므로 하위 페이지도 함께 돌아오고 B3 의 자손은 안 돌아온다.
 
 **DB 상수**
 

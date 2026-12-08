@@ -59,6 +59,7 @@ import { recordActivity, recordCoalescedActivity, type ActivityActor } from '../
 import { apiPropertyIdsOf, emitNodeEventIn, emitPropertiesChangedIn } from '../api/webhook-emit.ts'
 import { notifyAssigned } from '../notification/fanout.ts'
 import { orderKeyBetween } from '../block/order-key.ts'
+import { trashSubtreeRows } from '../block/trash-rows.ts'
 import { titleFromPlainText } from '../block/page.ts'
 import { readPageIcon, type PageIcon } from '../block/page-icon.ts'
 import { toPlainText, type ValidationIssue } from '../contracts/rich-text.ts'
@@ -1021,9 +1022,9 @@ export async function listRows(
  * 행은 `type='page'` 블록이므로 `lifecycle` 축을 그대로 쓴다(X-3). 셀은
  * 건드리지 않는다 — 복원하면 값이 돌아와야 한다.
  *
- * `trash.ts` 의 `trashPage` 를 쓰지 않는 이유: 그 함수는 **페이지 트리**의
- * 삭제 루트·자손 개수를 계산하는데, DB 행에는 자손이 없고 "삭제 루트"도
- * 자기 자신뿐이다. 빌려 쓰면 그 함수가 행까지 신경 쓰게 된다.
+ * **행도 하위 페이지를 가진다**(TR-2) — 행은 `type='page'` 블록이라 본문에 하위 페이지(그 아래 데이터베이스 · 그 행들까지)를 둘 수 있다.
+ * 그래서 `trashPage` 와 같은 `trashSubtreeRows` 로 버린다: 그 아래 살아 있는 페이지가 함께 `trashed`(`trash_root_id` = 이 행) · 이미 따로
+ * 버린 것은 그대로(B3). `trashPage` 자체를 쓰지 않는 것은 행의 게이트가 소스의 `edit_content` 이고 부모 본문에서 뗄 참조 노드가 없어서다.
  *
  * **템플릿 행은 이 길로 버리지 않는다**(`is_template = false` · F-08-02). 템플릿을 목록에서 빼는 것은 모두의
  * `New ▾` 를 바꾸는 일이라 `edit_structure` 를 묻는다 — `deleteTemplate`(`template.ts`)이 그 길이다. 행 목록에
@@ -1043,20 +1044,9 @@ export async function trashRow(ctx: SessionContext, rowId: string): Promise<RowR
     const gate = await openDataSource(tx, ctx, row.data_source_id, 'edit_content')
     if (isRowFailure(gate)) return gate
 
-    await tx.query(
-      `UPDATE block
-          SET lifecycle = 'trashed', trashed_at = now(), trashed_by = $2,
-              trash_root_id = id, trash_reason = 'user',
-              purge_after = now() + make_interval(days => (
-                SELECT trash_days FROM workspace WHERE id = $3)),
-              last_edited_by = $2, last_edited_at = now(), version = version + 1
-        WHERE id = $1`,
-      [rowId, ctx.userId, ctx.workspaceId],
-    )
-    // 활동 — 버렸다(4d-2 · 행은 제 묶음의 루트다)
-    await recordActivity(tx, ctx, { pageId: rowId, type: 'page.trashed' })
-    // 웹훅 — 행(페이지)이 휴지통으로 · 그 소스의 행이 바뀌었다(API-9)
-    await emitNodeEventIn(tx, ctx, 'deleted', rowId, 'page')
+    // TR-2 — 행의 하위 페이지(그 아래 데이터베이스 · 그 행들까지)도 함께 버린다. `trashPage` 와 같은 한 길이다(`trashSubtreeRows` —
+    // 이미 따로 버린 자손은 그대로(B3) · 루트는 이 행 · 활동 `page.trashed` · 웹훅 `deleted` 도 거기서 루트에 한 번).
+    await trashSubtreeRows(tx, ctx, rowId)
     return { ok: true, value: null } as const
   })
 }
