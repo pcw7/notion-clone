@@ -3373,9 +3373,9 @@ async function main() {
       const { createSession } = await import(new URL('../src/lib/auth/session.ts', import.meta.url).href)
       const { withTransaction } = await import(new URL('../src/lib/db/tx.ts', import.meta.url).href)
       const arrival = await createUser('기본 뒤 가입자')
-      const invited = await createEmailInvite({
-        workspaceId, inviterUserId: ctx.userId, inviterRole: 'owner', email: arrival.email, role: 'member',
-      })
+      // IV-1(#774) — 발급은 세션을 받는다(소유자의 로그인 세션 · 트랜잭션 안에서 지금 역할로 판정)
+      const invited = await createEmailInvite(ctx, { email: arrival.email, role: 'member' })
+      if (!invited.ok) throw new Error(`초대를 만들지 못했다: ${JSON.stringify(invited)}`)
       const arrivalSession = await withTransaction((tx) => createSession(tx, {
         userId: arrival.userId, authMethod: 'login_code', mfaSatisfied: false, ip: null, userAgent: 'e2e',
       }))
