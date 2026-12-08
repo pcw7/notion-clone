@@ -348,7 +348,10 @@ describe('공개 API 서명 주소', () => {
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
 
     storage.signed = 0
-    assert.equal((await open(signed.replace(/signature=./, 'signature=A'), now)).status, 403)
+    // 첫 글자를 **다른** 글자로 — 원래 'A' 였으면 'A' 로 바꿔도 그대로라 64분의 1 로 302 가 났다(FX-2 · `file-uploads.db.test.ts` 와 같은 모양)
+    const tampered = signed.replace(/signature=(.)/, (_m, c: string) => `signature=${c === 'A' ? 'B' : 'A'}`)
+    assert.notEqual(tampered, signed)
+    assert.equal((await open(tampered, now)).status, 403)
     assert.equal((await open(signed, new Date(now.getTime() + 2 * 3600_000))).status, 403)
     const ghost = signedFileUrl('http://localhost', fileUrlKey(), crypto.randomUUID(), now).url
     assert.equal((await open(ghost, now)).status, 404)
