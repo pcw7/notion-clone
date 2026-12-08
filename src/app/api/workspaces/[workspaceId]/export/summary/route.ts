@@ -7,8 +7,9 @@
  */
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
-import { prepareExport } from '@/lib/export/download'
+import { exportMayPrepare, prepareExport } from '@/lib/export/download'
 import { exportRejectionStatus, exportScopeOf, exportSummaryJson, exportViewOf } from '@/lib/export/http'
+import { exportRateGate } from '@/lib/export/rate'
 import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 
 export async function GET(
@@ -21,7 +22,11 @@ export async function GET(
 
   const url = new URL(request.url)
   const viewId = exportViewOf(url)
-  const prepared = await prepareExport(session.ctx, exportScopeOf(url), {
+  const scope = exportScopeOf(url)
+  // 세션 · 권한 → 속도 제한 → 스냅샷(EX-1 · `lib/export/rate.ts`)
+  const limited = await exportRateGate(session.ctx, 'summary', await exportMayPrepare(session.ctx, scope))
+  if (limited !== null) return limited
+  const prepared = await prepareExport(session.ctx, scope, {
     ...(viewId === undefined ? {} : { viewId, today: await readViewerToday(session.ctx) }),
   })
   if (!prepared.ok) {
