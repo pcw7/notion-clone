@@ -252,6 +252,14 @@ export function groupSidebarRoots<T extends { readonly id: string }>(
 }
 
 /**
+ * `listPageTree` 선택지. 기본(없음)은 읽을 수 있는 노드 전부.
+ *
+ * `scope: 'sidebar'` — 결과를 `groupSidebarRoots` 로만 쓰는 호출자용. 멤버가 아닌 open teamspace 의 서브트리를 싣지 않는다
+ * (어차피 가르기가 버린다 · 7c-9). 읽을 수 있는 범위는 그대로이고 "사이드바에 안 설 것"만 덜 싣는다 — 권한을 넓히거나 좁히지 않는다.
+ */
+export type ListPageTreeOptions = { readonly scope?: 'sidebar' }
+
+/**
  * 워크스페이스의 살아 있는 페이지 전부. **제목과 위치만.**
  *
  * `live_block` 뷰를 쓴다 — 휴지통·영구삭제 페이지가 사이드바에 나타나면
@@ -261,7 +269,19 @@ export function groupSidebarRoots<T extends { readonly id: string }>(
  * 사이드바에 렌더하지 않음(**존재도 노출 금지**)"* 이라고 못박는다. 지금은
  * 워크스페이스 멤버 전원이 모든 페이지를 보므로 `workspace_id` 가 전부다.
  */
-export async function listPageTree(ctx: SessionContext): Promise<PageTreeNode[]> {
+export async function listPageTree(ctx: SessionContext, options: ListPageTreeOptions = {}): Promise<PageTreeNode[]> {
+  // [보강 ST-1] scope 'sidebar' — `groupSidebarRoots` 가 버릴 노드(멤버가 아닌 open teamspace 의 서브트리)를 처음부터 싣지 않는다.
+  // 그 규칙은 `listMyTeamspaces` 의 멤버 판정(archived 아님 · 멤버십이 유저 또는 내가 든 그룹 · 게스트는 없음)을 SQL 로 그대로 옮긴 것이다.
+  const sidebarOnly = options.scope === 'sidebar'
+  const sidebarFilter = sidebarOnly
+    ? `AND NOT (coalesce(t.visibility = 'open', false) AND NOT ($4::boolean AND t.archived_at IS NULL AND t.workspace_id = $1 AND EXISTS (
+                 SELECT 1 FROM teamspace_member tm
+                  WHERE tm.teamspace_id = t.id AND tm.removed_at IS NULL
+                    AND ((tm.principal_type = 'user' AND tm.principal_id = $3)
+                      OR (tm.principal_type = 'group' AND tm.principal_id IN (
+                            SELECT g.id FROM group_member gm JOIN "group" g ON g.id = gm.group_id
+                             WHERE gm.user_id = $3 AND gm.removed_at IS NULL AND g.deleted_at IS NULL AND g.workspace_id = $1))))))`
+    : ''
   // ★ W6-b: 볼 수 없는 페이지는 **제목도 나가지 않는다.**
   //
   // F-02-03: *"접근 권한 없는 페이지 → **존재도 노출 금지**."* 사이드바는 제목을
@@ -306,8 +326,10 @@ export async function listPageTree(ctx: SessionContext): Promise<PageTreeNode[]>
          LEFT JOIN database d ON b.type = 'database' AND d.id = b.id
         WHERE b.workspace_id = $1 AND b.type IN ('page', 'database') AND b.parent_type <> 'data_source'
           AND b.perm_scope_id = ANY($2::uuid[])
+          ${sidebarFilter}
         ORDER BY b.order_key, b.id`,
-      [ctx.workspaceId, scopes, ctx.userId],
+      // $4 — 멤버가 될 수 있는 역할인가(게스트는 teamspace 멤버가 아니다 · `listMyTeamspaces` 와 같다). 'sidebar' 가 아니면 안 쓴다.
+      sidebarOnly ? [ctx.workspaceId, scopes, ctx.userId, ctx.role !== 'guest'] : [ctx.workspaceId, scopes, ctx.userId],
     )
   })
 

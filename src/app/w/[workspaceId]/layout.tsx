@@ -74,7 +74,7 @@ export default async function WorkspaceLayout({
   const ctx = visitor.member
 
   const [tree, teamspaces, trash, recent, favorites, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
-    listPageTree(ctx),
+    listPageTree(ctx, { scope: 'sidebar' }),
     listMyTeamspaces(ctx),
     listTrash(ctx),
     // 최근(10n-68) — 고를 수 있는 가장 큰 수까지 보내고 화면이 자른다(기본 표시는 7 그대로 · 사이드바의 "···")

@@ -46,7 +46,7 @@ export default async function WorkspacePage({ params }: PageProps<'/w/[workspace
 
   // Home 의 목록 — 모두 이미 있는 것이고 각자 권한 · 휴지통을 거른다. 한 번에 읽는다(07 *"여러 쿼리 → 묶을 것"*).
   const [tree, teamspaces, recent, favorites, workspaceName] = await Promise.all([
-    listPageTree(ctx),
+    listPageTree(ctx, { scope: 'sidebar' }),
     listMyTeamspaces(ctx),
     listRecent(ctx, HOME_RECENT_LIMIT),
     listFavorites(ctx),

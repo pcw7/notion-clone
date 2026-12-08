@@ -40,7 +40,7 @@ const fromNav = (entry: NavEntry): LibraryItem => ({ id: entry.id, title: entry.
 async function itemsOf(ctx: SessionContext, tab: LibraryTab): Promise<LibraryItem[]> {
   if (tab === 'recent') return (await listRecent(ctx, LIBRARY_RECENT_LIMIT)).map(fromNav)
   if (tab === 'favorites') return (await listFavorites(ctx)).map(fromNav)
-  const [tree, teamspaces] = await Promise.all([listPageTree(ctx), tab === 'teamspaces' ? listMyTeamspaces(ctx) : Promise.resolve([])])
+  const [tree, teamspaces] = await Promise.all([listPageTree(ctx, { scope: 'sidebar' }), tab === 'teamspaces' ? listMyTeamspaces(ctx) : Promise.resolve([])])
   const grouped = groupSidebarRoots(tree, teamspaces)
   switch (tab) {
     case 'teamspaces':
