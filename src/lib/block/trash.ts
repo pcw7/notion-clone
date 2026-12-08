@@ -82,6 +82,8 @@ export type TrashErrorCode =
   | 'not_a_trash_root'
   /** 데이터베이스 행 · 템플릿인데 그 data source 가 휴지통에 있다 — 소스를 먼저 되살린다(8e-3a · 불변식 DSL1). */
   | 'source_trashed'
+  /** 데이터베이스 행 · 템플릿인데 그 data source 가 영구 삭제됐다 — 돌아갈 곳이 없다(TR-1 · 되살릴 수 없고 영구 삭제만 된다). */
+  | 'source_purged'
 
 export class TrashError extends Error {
   readonly code: TrashErrorCode
@@ -226,6 +228,10 @@ export async function restorePage(ctx: SessionContext, pageId: BlockId): Promise
         `SELECT lifecycle::text AS lifecycle FROM data_source WHERE id = $1`,
         [target.parent_id],
       )
+      // 영구 삭제된 소스는 되살릴 수 없다 — "먼저 복원하세요"가 갇힌 안내가 되지 않게 이유를 가른다(TR-1)
+      if (source !== null && source.lifecycle === 'purged') {
+        throw new TrashError('source_purged', '원본 데이터베이스가 영구 삭제되어 되살릴 수 없습니다.')
+      }
       if (source !== null && source.lifecycle !== 'live') {
         throw new TrashError('source_trashed', '이 항목의 데이터 소스가 휴지통에 있습니다. 데이터 소스를 먼저 복원하세요.')
       }

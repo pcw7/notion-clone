@@ -21,6 +21,7 @@
 
 import { withTransaction } from '../db/tx.ts'
 import { query } from '../db/pool.ts'
+import { purgeSourceOrphanRowsIn } from './trash-rows.ts'
 
 /** 한 판에 비우는 묶음 수 — 꽉 차면 스케줄러가 곧 다시 부른다. */
 export const TRASH_PURGE_BATCH = 100
@@ -96,10 +97,13 @@ export async function runTrashPurge(
           RETURNING id`,
         [root, now],
       )
+      let orphans = 0
       if (source?.due === true) {
         await tx.query(`UPDATE data_source SET lifecycle = 'purged', purged_at = $2, updated_at = $2 WHERE id = $1`, [root, now])
+        // TR-1 — 소스보다 먼저 따로 버린 행도 돌아갈 곳이 없다. 같은 트랜잭션에서 함께
+        orphans = await purgeSourceOrphanRowsIn(tx, root, now)
       }
-      return { pages: purged.length, sources: source?.due === true ? 1 : 0 }
+      return { pages: purged.length + orphans, sources: source?.due === true ? 1 : 0 }
     })
     if (swept === null) {
       skipped += 1

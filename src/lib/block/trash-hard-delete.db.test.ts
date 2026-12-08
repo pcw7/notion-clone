@@ -278,6 +278,14 @@ describe('③ 소스 묶음', () => {
     unwrap(await trashRow(fx.owner.ctx, early)) // 소스보다 먼저 따로 버린 행 — 제 묶음
     unwrap(await trashDataSource(fx.owner.ctx, source))
     unwrap(await purgeDataSource(fx.owner.ctx, source))
+    // TR-1 — 소스를 비우면 따로 먼저 버린 행도 함께 purged 가 된다. 이 검사가 지키는 "기다린다"는 고치기 전에 남은 데이터(소스만 purged ·
+    // 행은 trashed)의 몫이므로 그 모양을 DML 로 되돌려 꾸민다
+    assert.deepEqual(
+      (await query<{ lifecycle: string }>(`SELECT lifecycle::text AS lifecycle FROM block WHERE id = $1`, [early])).map((r) => r.lifecycle),
+      ['purged'],
+      '전제 — 소스를 비우면 따로 버린 행도 purged',
+    )
+    await query(`UPDATE block SET lifecycle = 'trashed', purged_at = NULL WHERE id = $1`, [early])
 
     const waiting = await hardDelete(now)
     assert.equal(waiting.units, 0, '소스 아래 다른 묶음의 행이 남았다 — 기다린다')

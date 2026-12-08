@@ -67,6 +67,7 @@ import { effectiveCaps } from '../permissions/effective.ts'
 import { isLocked } from '../permissions/lock.ts'
 import { orderKeyBetween } from '../block/order-key.ts'
 import { plainTitleOf } from '../block/page.ts'
+import { purgeSourceOrphanRowsIn } from '../block/trash-rows.ts'
 import { newPropertyId } from './property.ts'
 import { DEFAULT_VIEW_NAME } from './view.ts'
 import { isUuid } from '../ids.ts'
@@ -508,8 +509,10 @@ export async function purgeDataSource(
         RETURNING id`,
       [dataSourceId, ctx.workspaceId],
     )
+    // TR-1 — 소스보다 먼저 따로 버린 행도 돌아갈 곳이 없다. 함께 purged
+    const orphans = await purgeSourceOrphanRowsIn(tx, dataSourceId, null)
     await touchDatabase(tx, ctx, source.owner_database_id)
-    return { ok: true, value: { dataSourceId, purgedRows: purged.length } } as const
+    return { ok: true, value: { dataSourceId, purgedRows: purged.length + orphans } } as const
   })
 }
 
