@@ -8,6 +8,7 @@
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { TextSelection, type EditorState } from '@tiptap/pm/state'
 
+import { attrString } from '@/lib/editor/attr-read'
 import type { SuggestionKind } from '@/lib/editor/suggestion-original'
 
 /** 카드에 보일 제안 하나. */
@@ -46,7 +47,7 @@ export function suggestionsAtCaret(state: EditorState): CardSuggestion[] {
   if (node === null) return []
   return node.marks
     .filter((m) => m.type.name.startsWith(PREFIX) && KINDS.has(m.type.name.slice(PREFIX.length)))
-    .map((m) => ({ sid: String(m.attrs.sid), kind: m.type.name.slice(PREFIX.length) as SuggestionKind, authorId: String(m.attrs.author_id) }))
+    .map((m) => ({ sid: attrString(m, 'sid'), kind: m.type.name.slice(PREFIX.length) as SuggestionKind, authorId: attrString(m, 'author_id') }))
 }
 
 /** 본문의 제안 수(sid) — 메뉴의 "제안 n개". */
@@ -54,7 +55,7 @@ export function countSuggestions(doc: PmNode): number {
   const sids = new Set<string>()
   doc.descendants((node) => {
     if (!node.isInline) return true
-    for (const mark of node.marks) if (mark.type.name.startsWith(PREFIX)) sids.add(String(mark.attrs.sid))
+    for (const mark of node.marks) if (mark.type.name.startsWith(PREFIX)) sids.add(attrString(mark, 'sid'))
     return false
   })
   return sids.size

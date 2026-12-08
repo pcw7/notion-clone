@@ -14,6 +14,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import type { Command } from '@tiptap/pm/state'
 
 import type { CommandDeps } from './commands.ts'
@@ -31,7 +32,7 @@ export function collapsibleToggleIds(doc: PmNode): string[] {
     if (name === 'blockGroup') return true
     // 블록 내용(paragraph · heading …) 안에는 컨테이너가 없다 — 들어가지 않는다.
     if (name !== 'blockContainer') return false
-    const id = String(node.attrs.blockId ?? '')
+    const id = blockIdOf(node)
     if (id !== '' && node.childCount > 1 && isToggleContent(node.child(0))) ids.push(id)
     return true
   })

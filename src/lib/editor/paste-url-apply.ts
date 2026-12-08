@@ -10,6 +10,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import type { EditorState, PluginKey, Transaction } from '@tiptap/pm/state'
 
 import type { PasteUrlChoice } from './paste-url-choices.ts'
@@ -53,7 +54,7 @@ export function containerOfPos(doc: PmNode, pos: number): PasteUrlContainer | nu
     const at = $pos.before(depth)
     const contentNode = node.child(0)
     return {
-      id: String(node.attrs.blockId ?? ''),
+      id: blockIdOf(node),
       pos: at,
       node,
       contentPos: at + 1,

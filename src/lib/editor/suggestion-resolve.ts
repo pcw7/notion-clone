@@ -12,6 +12,7 @@
  */
 
 import type { Mark, Node as PmNode } from '@tiptap/pm/model'
+import { attrString } from './attr-read.ts'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
 
 import { SUGGESTION_DELETE_MARK, SUGGESTION_FORMAT_MARK, SUGGESTION_INSERT_MARK } from './schema.ts'
@@ -48,10 +49,10 @@ export function docSuggestions(doc: PmNode): DocSuggestion[] {
     for (const mark of node.marks) {
       const kind = KIND_OF[mark.type.name]
       if (kind === undefined) continue
-      const sid = String(mark.attrs.sid)
+      const sid = attrString(mark, 'sid')
       const text = node.isText ? (node.text ?? '') : node.textContent
       const seen = found.get(sid)
-      if (seen === undefined) found.set(sid, { kind, authorId: String(mark.attrs.author_id), text, from: pos, to: pos + node.nodeSize })
+      if (seen === undefined) found.set(sid, { kind, authorId: attrString(mark, 'author_id'), text, from: pos, to: pos + node.nodeSize })
       else {
         seen.text += text
         seen.to = pos + node.nodeSize
@@ -65,7 +66,7 @@ export function docSuggestions(doc: PmNode): DocSuggestion[] {
 const FORMAT_NAME: Readonly<Record<string, string>> = { bold: '굵게', italic: '기울임', underline: '밑줄', strikethrough: '취소선', code: '코드' }
 
 const formatName = (mark: Mark): string =>
-  mark.type.name === 'color' ? (String(mark.attrs.color).endsWith('_background') ? '배경색' : '글자색') : (FORMAT_NAME[mark.type.name] ?? mark.type.name)
+  mark.type.name === 'color' ? (attrString(mark, 'color').endsWith('_background') ? '배경색' : '글자색') : (FORMAT_NAME[mark.type.name] ?? mark.type.name)
 
 /**
  * 서식 제안이 바꾼 것을 한 줄로 — "굵게 · 기울임 더함" · "밑줄 뺌" · "글자색 바꿈"(더하고 뺀 것). 그 sid 의 조각을 모두 모은다. 그 sid 의
@@ -77,7 +78,7 @@ export function formatChangeLabel(doc: PmNode, sid: string): string | null {
   let found = false
   doc.descendants((node) => {
     if (!node.isInline) return true
-    const mark = node.marks.find((m) => m.type.name === SUGGESTION_FORMAT_MARK && String(m.attrs.sid) === sid)
+    const mark = node.marks.find((m) => m.type.name === SUGGESTION_FORMAT_MARK && attrString(m, 'sid') === sid)
     if (mark !== undefined) {
       found = true
       const change = formatChangeOf(mark)
@@ -107,7 +108,7 @@ export function resolveSuggestionsIn(tr: Transaction, doc: PmNode, sids: Readonl
   const remove: { from: number; to: number }[] = []
   doc.descendants((node, pos) => {
     if (!node.isInline) return true
-    const ours = node.marks.filter((m) => KIND_OF[m.type.name] !== undefined && sids.has(String(m.attrs.sid)))
+    const ours = node.marks.filter((m) => KIND_OF[m.type.name] !== undefined && sids.has(attrString(m, 'sid')))
     if (ours.length === 0) return false
     const range = { from: pos, to: pos + node.nodeSize }
     if (ours.some((m) => drops(KIND_OF[m.type.name]!, action))) remove.push(range)

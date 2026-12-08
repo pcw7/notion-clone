@@ -36,6 +36,7 @@
  */
 
 import { Fragment, Node as PmNode, Mark } from '@tiptap/pm/model'
+import { attrRecord, attrString, blockIdOf } from './attr-read.ts'
 
 import { sanitizeBlockAttrs } from '../block/props.ts'
 import { cellsOf, rowPropsWithoutCells, TABLE_CELLS_KEY, TABLE_ROW_TYPE, TABLE_TYPE } from '../block/table.ts'
@@ -322,15 +323,15 @@ export function blockFromContainer(container: PmNode): EditorBlock {
   // ProseMirror 가 새로 만든 컨테이너(예: `splitBlock`)는 id 가 비어 있으므로
   // 여기서 찍는다. 에디터의 스탬프 플러그인이 먼저 찍어 두는 것이 정상 경로이고
   // 이건 마지막 방어선이다 — 빈 id 가 서버로 가면 `validateDoc` 이 거부한다.
-  const blockId = String(container.attrs.blockId || '') || newBlockId()
+  const blockId = blockIdOf(container) || newBlockId()
 
   const children: EditorBlock[] = []
   if (group) {
     group.forEach((child) => children.push(blockFromContainer(child)))
   }
 
-  const props = { ...((content.attrs.props ?? {}) as Record<string, unknown>) }
-  const format = { ...((content.attrs.format ?? {}) as BlockFormat) }
+  const props = { ...(attrRecord(content, 'props') as Record<string, unknown>) }
+  const format = { ...(attrRecord(content, 'format') as BlockFormat) }
 
   if (isRefNodeName(content.type.name)) {
     // 참조 노드(하위 페이지 · 인라인 데이터베이스)는 순서만 의미가 있다. 제목 · 이름은 프로젝터가 무시한다.
@@ -348,7 +349,7 @@ export function blockFromContainer(container: PmNode): EditorBlock {
       })
       const rowProps = isPlainRecord(row.attrs.props) ? { ...row.attrs.props } : {}
       rows.push({
-        id: String(row.attrs.rowId || '') || newBlockId(),
+        id: attrString(row, 'rowId') || newBlockId(),
         type: TABLE_ROW_TYPE,
         title: [],
         properties: { ...rowProps, [TABLE_CELLS_KEY]: cells },

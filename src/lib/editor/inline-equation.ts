@@ -16,6 +16,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { attrString } from './attr-read.ts'
 import { InputRule } from '@tiptap/pm/inputrules'
 import { NodeSelection, TextSelection, type Command, type EditorState } from '@tiptap/pm/state'
 
@@ -54,7 +55,7 @@ export function findInlineEquation(state: EditorState, ref: InlineEquationRef): 
   const info = findContainerById(state.doc, ref.blockId)
   if (!info) return null
   const found = equationsIn(info.contentNode, info.contentPos)[ref.index]
-  return found ? { ...found, expression: String(found.node.attrs.expression ?? '') } : null
+  return found ? { ...found, expression: attrString(found.node, 'expression') } : null
 }
 
 /** 식을 쓴다 — 비면(공백뿐이어도) 그 수식을 지운다 · 상한까지 자른다 · 같으면 쓰지 않는다. */

@@ -11,6 +11,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { FILE_TYPE, fileDisplayName, formatFileSize, isSafeFileUrl, readFileSource, type FileSource } from '../block/file-block.ts'
@@ -37,7 +38,7 @@ function containerIdAt(view: EditorView, getPos: () => number | undefined): stri
   const $pos = view.state.doc.resolve(pos)
   for (let depth = $pos.depth; depth > 0; depth -= 1) {
     const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return String(node.attrs.blockId ?? '')
+    if (node.type.name === 'blockContainer') return blockIdOf(node)
   }
   return ''
 }

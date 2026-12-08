@@ -30,6 +30,7 @@
  */
 
 import { Fragment, Mark, type MarkType, type Node as PmNode, type Slice } from '@tiptap/pm/model'
+import { attrString } from './attr-read.ts'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { AddMarkStep, AddNodeMarkStep, RemoveMarkStep, RemoveNodeMarkStep, ReplaceStep } from '@tiptap/pm/transform'
 
@@ -80,7 +81,7 @@ export function adjacentSid(doc: PmNode, from: number, to: number, type: MarkTyp
   const $to = doc.resolve(to)
   for (const node of [$from.parent.inlineContent ? $from.nodeBefore : null, $to.parent.inlineContent ? $to.nodeAfter : null]) {
     const mark = node === null ? null : ownSuggestion(node.marks, type, authorId)
-    if (mark !== null) return String(mark.attrs.sid)
+    if (mark !== null) return attrString(mark, 'sid')
   }
   return null
 }
@@ -90,7 +91,7 @@ function ownSidIn(doc: PmNode, from: number, to: number, type: MarkType, authorI
   const found: string[] = []
   doc.nodesBetween(from, to, (node) => {
     const mark = found.length === 0 && node.isInline ? ownSuggestion(node.marks, type, authorId) : null
-    if (mark !== null) found.push(String(mark.attrs.sid))
+    if (mark !== null) found.push(attrString(mark, 'sid'))
     return found.length === 0
   })
   return found[0] ?? null
@@ -266,7 +267,7 @@ export function rewriteAsSuggestion(
     const children: PmNode[] = []
     inserted.forEach((node) => children.push(node))
     const carried = children.map((node) => ownSuggestion(node.marks, INSERT, authorId)).find((m) => m !== null)
-    const sid = carried ? String(carried.attrs.sid) : (adjacentSid(out.doc, at, at, INSERT, authorId) ?? newId())
+    const sid = carried ? attrString(carried, 'sid') : (adjacentSid(out.doc, at, at, INSERT, authorId) ?? newId())
     const mark = INSERT.create({ sid, author_id: authorId })
     const nodes = children.map((node) => {
       const base = node.marks.filter((m) => m.type !== DELETE)

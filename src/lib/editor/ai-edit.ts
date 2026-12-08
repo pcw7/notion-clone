@@ -18,6 +18,7 @@
  */
 
 import { Selection, TextSelection, type Command, type EditorState } from '@tiptap/pm/state'
+import { blockIdOf } from './attr-read.ts'
 import type { Node as PmNode } from '@tiptap/pm/model'
 
 import type { EditBlock, EditBlockKind, EditPreset, EditSelection } from '../ai/edit-prompt.ts'
@@ -195,7 +196,7 @@ function blocksSpan(doc: PmNode, infos: readonly ContainerInfo[]): { from: numbe
     const $pos = doc.resolve(pos)
     for (let d = $pos.depth; d > 0; d -= 1) {
       const n = $pos.node(d)
-      if (n.type.name === 'blockContainer' && ids.has(String(n.attrs.blockId ?? ''))) return true
+      if (n.type.name === 'blockContainer' && ids.has(blockIdOf(n))) return true
     }
     return false
   }
@@ -211,7 +212,7 @@ function blocksSpan(doc: PmNode, infos: readonly ContainerInfo[]): { from: numbe
   let clean = true
   doc.nodesBetween(from, to, (node, pos) => {
     if (!clean) return false
-    if (pos >= from && node.type.name === 'blockContainer' && !ids.has(String(node.attrs.blockId ?? ''))) clean = false
+    if (pos >= from && node.type.name === 'blockContainer' && !ids.has(blockIdOf(node))) clean = false
     return clean
   })
   return clean ? { from, to } : null

@@ -43,6 +43,7 @@
  */
 
 import type { Node as PmNode, NodeType } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { chainCommands } from '@tiptap/pm/commands'
 import { NodeSelection, TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { liftTarget } from '@tiptap/pm/transform'
@@ -455,7 +456,7 @@ export function indentCommand(deps: CommandDeps = NO_COLLAPSE): Command {
     if (parentGroup.type.name !== 'blockGroup' || index === 0) return false
 
     const prevSibling = parentGroup.child(index - 1)
-    const prevInfo = findContainerById(state.doc, String(prevSibling.attrs.blockId ?? ''))
+    const prevInfo = findContainerById(state.doc, blockIdOf(prevSibling))
     if (!prevInfo) return false
 
     // 자식을 가질 수 없는 블록 밑으로 넣지 않는다 — heading 뿐 아니라 하위 페이지

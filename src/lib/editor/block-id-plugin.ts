@@ -39,6 +39,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 
 import { BUTTON_TYPE, withCopiedFrom } from '../block/button.ts'
+import { attrRecord, attrString } from './attr-read.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { TABLE_ROW_NODE } from './schema.ts'
 
@@ -63,7 +64,8 @@ export function findBlockIdFixes(doc: PmNode): Fix[] {
   doc.descendants((node, pos) => {
     const attr = ID_ATTR[node.type.name]
     if (attr === undefined) return !node.isTextblock
-    const id = String(node.attrs[attr] ?? '')
+    // 남이 보낸 attr 이다(AT-1) — 글이 아니면 빈 센티널(새 id 를 받는다). `String()` 은 `{"toString":1}` 에 던진다
+    const id = attrString(node, attr)
     if (id === '' || seen.has(id)) {
       const head = node.type.name === 'blockContainer' ? node.firstChild : null
       fixes.push({ pos, id: newBlockId(), attr, ...(id !== '' && head?.type.name === BUTTON_TYPE ? { copiedFrom: id } : {}) })
@@ -93,7 +95,7 @@ export function blockIdPlugin(): Plugin {
         // 속(내용) 노드의 attrs 만 바꾸므로 위치가 밀리지 않는다.
         const head = fix.copiedFrom === undefined ? null : tr.doc.nodeAt(fix.pos + 1)
         if (fix.copiedFrom !== undefined && head?.type.name === BUTTON_TYPE) {
-          tr.setNodeMarkup(fix.pos + 1, undefined, { ...head.attrs, props: withCopiedFrom((head.attrs.props ?? {}) as Record<string, unknown>, fix.copiedFrom) })
+          tr.setNodeMarkup(fix.pos + 1, undefined, { ...head.attrs, props: withCopiedFrom(attrRecord(head, 'props') as Record<string, unknown>, fix.copiedFrom) })
         }
       }
       // attrs 만 바꾸므로 위치가 밀리지 않는다 — 매핑이 필요 없다.

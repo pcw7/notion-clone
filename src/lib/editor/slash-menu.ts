@@ -38,6 +38,7 @@
  */
 
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
+import { blockIdOf } from './attr-read.ts'
 
 import { AI_BLOCK_TYPE, type AiBlockKind } from '../block/ai-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
@@ -523,7 +524,7 @@ export function runSyncedBlockSlashCommand(
   const synced = CONTAINER!.create({ blockId: id }, [blockSchema.nodes[SYNCED_BLOCK_TYPE]!.create({ props: {}, format: {} }), GROUP!.create(null, [child])])
   if (blank) tr.replaceWith(at.pos, at.pos + at.node.nodeSize, synced)
   else tr.insert(at.pos + at.node.nodeSize, synced)
-  const inner = findContainerById(tr.doc, String(child.attrs.blockId ?? ''))
+  const inner = findContainerById(tr.doc, blockIdOf(child))
   if (inner !== null) tr.setSelection(TextSelection.create(tr.doc, inner.contentPos + 1))
   dispatch?.(tr.scrollIntoView())
   return id

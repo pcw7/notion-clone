@@ -8,6 +8,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { NodeSelection, type Command, type EditorState } from '@tiptap/pm/state'
 
 import { EQUATION_TYPE, equationExpressionOf, withEquationExpression } from '../block/equation.ts'
@@ -63,13 +64,13 @@ export function selectedEquationId(state: EditorState): string | null {
   if (selection instanceof NodeSelection) {
     if (blockTypeOf(selection.node) !== EQUATION_TYPE) return null
     const container = selection.$from.parent
-    return container.type.name === 'blockContainer' ? String(container.attrs.blockId ?? '') || null : null
+    return container.type.name === 'blockContainer' ? blockIdOf(container) || null : null
   }
   if (isBlockSelection(selection) && selection.rootPositions.length === 1) {
     const container = state.doc.nodeAt(selection.rootPositions[0]!)
     const content = container?.firstChild
     if (!container || !content || blockTypeOf(content) !== EQUATION_TYPE) return null
-    return String(container.attrs.blockId ?? '') || null
+    return blockIdOf(container) || null
   }
   return null
 }
