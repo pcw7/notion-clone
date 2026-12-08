@@ -323,19 +323,17 @@ function toSummary(
 }
 
 export async function readSchema(tx: Tx, dataSourceId: string): Promise<SchemaSnapshot> {
-  const [ds, rows] = await Promise.all([
-    tx.queryOne<{ schema_version: string; unique_id_prefix: string | null }>(
-      `SELECT schema_version, unique_id_prefix FROM data_source WHERE id = $1`,
-      [dataSourceId],
-    ),
-    tx.query<PropertyRow>(
-      `SELECT id, name, description, type, config, order_idx
+  const ds = await tx.queryOne<{ schema_version: string; unique_id_prefix: string | null }>(
+    `SELECT schema_version, unique_id_prefix FROM data_source WHERE id = $1`,
+    [dataSourceId],
+  )
+  const rows = await tx.query<PropertyRow>(
+    `SELECT id, name, description, type, config, order_idx
          FROM property
         WHERE data_source_id = $1 AND deleted_at IS NULL
         ORDER BY order_idx, id`,
-      [dataSourceId],
-    ),
-  ])
+    [dataSourceId],
+  )
   const optionsOf = await readOptionsOf(tx, rows.filter((r) => hasOptionRegistry(r.type)).map((r) => r.id))
   return {
     dataSourceId,

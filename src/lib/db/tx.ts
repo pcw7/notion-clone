@@ -10,6 +10,13 @@ import type { PoolClient, QueryResultRow } from 'pg'
 import { stampActor } from './actor.ts'
 import { getPool, logSql, perfSqlEnabled } from './pool.ts'
 
+/**
+ * TX-1 — 시험(`node --test` 의 자식 프로세스 · `NODE_TEST_CONTEXT`)이거나 `TX_STRICT=1` 이면 한 트랜잭션에서 쿼리를 동시에 낼 때 던진다.
+ * 앱 · 워커는 바꾸지 않는다(`TX_STRICT=0` 이면 시험에서도 끈다).
+ */
+const txStrict =
+  process.env.TX_STRICT === '1' || (process.env.TX_STRICT !== '0' && process.env.NODE_TEST_CONTEXT !== undefined)
+
 /** 트랜잭션 안에서만 쓰는 실행기. 풀이 아니라 고정된 커넥션을 쓴다. */
 export type Tx = {
   /**
@@ -68,11 +75,30 @@ function wrapClient(
   deferred: Deferred[],
   flushers: Map<object, (tx: Tx, items: readonly unknown[]) => Promise<void>>,
 ): Tx {
+  // TX-1 — 이 클라이언트로 지금 도는 쿼리(SAVEPOINT 포함). 하나가 도는 중에 또 부르면 pg 8 은 줄을 세우며 경고하고 pg 9 는 오류다.
+  let inFlight: string | null = null
+  const guarded = async <R>(sql: string, go: () => Promise<R>): Promise<R> => {
+    if (inFlight !== null) {
+      if (txStrict) {
+        throw new Error(
+          `한 트랜잭션에서 쿼리를 동시에 냈다(Promise.all · map). 차례로 await 하라. 앞선 쿼리: "${inFlight.slice(0, 80)}" · 새 쿼리: "${sql.slice(0, 80)}"`,
+        )
+      }
+      // 앱 · 워커는 지금처럼 pg 가 줄을 세운다(동작을 바꾸지 않는다)
+    }
+    if (inFlight !== null) return go()
+    inFlight = sql
+    try {
+      return await go()
+    } finally {
+      inFlight = null
+    }
+  }
   // 계측(`PERF_SQL=1` · pool.ts) — 트랜잭션의 쿼리는 `tx:` 표지로
   const run = async <T extends QueryResultRow>(sql: string, params: readonly unknown[]): Promise<T[]> => {
-    if (!perfSqlEnabled) return (await client.query<T>(sql, params as unknown[])).rows
+    if (!perfSqlEnabled) return (await guarded(sql, () => client.query<T>(sql, params as unknown[]))).rows
     const startedAt = performance.now()
-    const result = await client.query<T>(sql, params as unknown[])
+    const result = await guarded(sql, () => client.query<T>(sql, params as unknown[]))
     logSql(startedAt, result.rowCount, sql, 'tx:')
     return result.rows
   }
@@ -106,13 +132,13 @@ function wrapClient(
         throw new Error(`savepoint 이름은 [a-z_][a-z0-9_]* 여야 합니다: ${name}`)
       }
       const mark = deferred.length
-      await client.query(`SAVEPOINT ${name}`)
+      await guarded(`SAVEPOINT ${name}`, () => client.query(`SAVEPOINT ${name}`))
       try {
         const r = await fn()
-        await client.query(`RELEASE SAVEPOINT ${name}`)
+        await guarded(`RELEASE SAVEPOINT ${name}`, () => client.query(`RELEASE SAVEPOINT ${name}`))
         return r
       } catch (e) {
-        await client.query(`ROLLBACK TO SAVEPOINT ${name}`)
+        await guarded(`ROLLBACK TO SAVEPOINT ${name}`, () => client.query(`ROLLBACK TO SAVEPOINT ${name}`))
         // 되돌린 일이 미룬 쓰기도 버린다
         deferred.length = mark
         throw e

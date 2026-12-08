@@ -86,15 +86,13 @@ export async function readRowPage(ctx: SessionContext, pageId: string): Promise<
     )
     const summary = await readRow(tx, pageId)
     if (view === null || summary === null) return null
-    const [columns, layout, locked, kept] = await Promise.all([
-      readRecordColumns(tx, row.data_source_id),
-      readRecordLayout(tx, row.data_source_id),
-      isLocked(tx, row.database_id),
-      tx.queryMaybe<{ after_version: string }>(
-        `SELECT after_version::text AS after_version FROM page_layout_history WHERE data_source_id = $1`,
-        [row.data_source_id],
-      ),
-    ])
+    const columns = await readRecordColumns(tx, row.data_source_id)
+    const layout = await readRecordLayout(tx, row.data_source_id)
+    const locked = await isLocked(tx, row.database_id)
+    const kept = await tx.queryMaybe<{ after_version: string }>(
+      `SELECT after_version::text AS after_version FROM page_layout_history WHERE data_source_id = $1`,
+      [row.data_source_id],
+    )
     const hidden = new Set(layout.hidden)
     return {
       ...row,
