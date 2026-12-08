@@ -41,7 +41,12 @@ type RowChoice = 'all' | 'default' | 'current'
 export type ExportViewChoice = { readonly id: string; readonly name: string; readonly type: string }
 
 /** 실패 문구는 여기 한 곳. 상태 코드는 `lib/export/http.ts` 가 정한다. 같은 403 이라도 정책(6e-1)은 코드로 가른다. */
-function failureMessage(status: number, error?: unknown): string {
+function failureMessage(status: number, error?: unknown, retryAfterSeconds?: unknown): string {
+  if (status === 429) {
+    // 속도 제한(EX-1) — 요약이 내려받기 몫까지 읽어 내려받기 단추 앞에서 여기로 막는다(내려받기 링크의 429 는 다운로드 목록에 "실패"로만 보인다)
+    const seconds = typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0 ? Math.ceil(retryAfterSeconds) : null
+    return seconds === null ? '요청이 너무 잦습니다. 잠시 뒤 다시 시도하세요.' : `요청이 너무 잦습니다. 잠시 뒤 다시 시도하세요(${seconds}초 뒤).`
+  }
   if (error === 'policy_disabled') return '워크스페이스 정책이 멤버의 내보내기를 막았습니다 — 소유자만 내보낼 수 있습니다.'
   if (error === 'not_exportable') return '이 뷰는 내보낼 수 없습니다 — 폼 · 차트 · 대시보드 뷰이거나 다른 데이터베이스에서 붙인 표를 보는 뷰입니다.'
   switch (status) {
@@ -127,8 +132,8 @@ export function ExportButton({
       try {
         const res = await fetch(summaryUrl, { signal: controller.signal, cache: 'no-store' })
         if (!res.ok) {
-          const body = (await res.json().catch(() => null)) as { error?: unknown } | null
-          setPanel({ kind: 'error', message: failureMessage(res.status, body?.error) })
+          const body = (await res.json().catch(() => null)) as { error?: unknown; retryAfterSeconds?: unknown } | null
+          setPanel({ kind: 'error', message: failureMessage(res.status, body?.error, body?.retryAfterSeconds) })
           return
         }
         const data = (await res.json()) as { counts: Counts; bytesAtMost: number; view?: { rows: number } }

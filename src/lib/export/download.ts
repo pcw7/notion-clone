@@ -150,6 +150,15 @@ export async function exportPolicyAllows(ctx: SessionContext): Promise<boolean> 
   return (await withReadTransaction((tx) => readSecurityPolicyIn(tx, ctx.workspaceId))).allowExport
 }
 
+/**
+ * `prepareExport` 가 스냅샷을 읽기 **전에** 거는 두 권한 문(워크스페이스 전체는 소유자만 · 보안 정책)을 라우트가 속도 제한 앞에서 묻는다
+ * (EX-1 — 권한이 없는 요청이 남의 몫을 깎지 않게). 거부의 코드는 여전히 `prepareExport` 가 준다.
+ */
+export async function exportMayPrepare(ctx: SessionContext, scope: ExportScopeInput): Promise<boolean> {
+  if (scope.kind === 'workspace' && !canExportWorkspace(ctx)) return false
+  return exportPolicyAllows(ctx)
+}
+
 export async function prepareExport(
   ctx: SessionContext,
   scope: ExportScopeInput,
