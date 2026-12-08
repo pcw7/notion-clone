@@ -87,6 +87,7 @@ import {
 } from '@hocuspocus/provider'
 
 import { collabDocumentName, confirmationRequest, parseConfirmationReply, parseModeNotice, type CollabMode } from './collab-protocol.ts'
+import { jitteredDelay } from './retry-delay.ts'
 
 /** 서버가 확인하지 않은 편집의 보존본. 페이지 · 사용자마다 합친 update 하나다. */
 export type PendingEditStore = {
@@ -194,7 +195,7 @@ export type CollabConnectionOptions = {
   readonly WebSocketPolyfill?: HocuspocusProviderWebsocketConfiguration['WebSocketPolyfill']
   /** 마지막 로컬 편집에서 확인을 청하기까지. 기본 1s. */
   readonly confirmDelayMs?: number
-  /** `unavailable` 뒤 다시 붙기까지의 첫 간격 — 거듭되면 두 배씩, 최대 30s. 기본 1s. */
+  /** `unavailable` 뒤 다시 붙기까지의 첫 간격 — 거듭되면 두 배씩, 최대 30s. 기본 1s. 실제 기다림은 그 절반 ~ 전부(RJ-1 흩뜨림). */
   readonly retryDelayMs?: number
   /** "연결이 돌아왔다"(`online`)를 알리는 곳. 기본은 브라우저의 `window` — 브라우저 밖(검사)에서는 넣어 준다. */
   readonly onlineSource?: EventTarget
@@ -532,10 +533,11 @@ export async function openCollabConnection(options: CollabConnectionOptions): Pr
         return
       case 'retry':
         dropProvider()
+        // 간격의 절반 ~ 전부(RJ-1) — 서버가 한꺼번에 닫은 연결들이 같은 순간에 다시 몰리지 않게. 두 배씩 늘리는 것은 흩뜨리기 전 값으로
         retryTimer = setTimeout(() => {
           retryTimer = null
           if (!destroyed && closed === null) connect(reopening ? new Y.Doc() : doc, reopening)
-        }, retryDelayMs)
+        }, jitteredDelay(retryDelayMs))
         retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_DELAY_MS)
         emit()
         return
