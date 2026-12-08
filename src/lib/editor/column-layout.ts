@@ -13,6 +13,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 
@@ -26,7 +27,7 @@ export function columnDecorations(doc: PmNode): DecorationSet {
   const decorations: Decoration[] = []
   doc.descendants((node, pos) => {
     if (node.type.name !== 'blockContainer' || node.firstChild?.type.name !== 'column_list' || node.childCount < 2) return true
-    const listId = String(node.attrs.blockId ?? '')
+    const listId = blockIdOf(node)
     const columns: { pos: number; node: PmNode }[] = []
     let at = pos + 1 + node.firstChild.nodeSize + 1
     node.child(1).forEach((column) => {

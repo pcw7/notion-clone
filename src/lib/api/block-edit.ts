@@ -15,6 +15,7 @@
  */
 
 import type { Fragment, Node as PmNode } from '@tiptap/pm/model'
+import { attrString } from '../editor/attr-read.ts'
 import type { Transaction } from '@tiptap/pm/state'
 
 import { sanitizeBlockAttrs } from '../block/props.ts'
@@ -53,7 +54,7 @@ function findRow(doc: PmNode, id: string): { pos: number; node: PmNode; table: P
   let found: { pos: number; node: PmNode; table: PmNode } | null = null
   doc.descendants((node, pos, parent) => {
     if (found !== null) return false
-    if (node.type.name === TABLE_ROW_NODE && String(node.attrs.rowId ?? '') === id && parent !== null) {
+    if (node.type.name === TABLE_ROW_NODE && attrString(node, 'rowId') === id && parent !== null) {
       found = { pos, node, table: parent }
       return false
     }
@@ -98,7 +99,7 @@ export function appendBlocksIn(tr: Transaction, doc: PmNode, parentId: string | 
     else {
       let at: number | null = null
       table.forEach((row, offset) => {
-        if (at === null && String(row.attrs.rowId ?? '') === place.id) at = host.contentPos + 1 + offset + row.nodeSize
+        if (at === null && attrString(row, 'rowId') === place.id) at = host.contentPos + 1 + offset + row.nodeSize
       })
       if (at === null) return 'after_not_found'
       tr.insert(at, rows)

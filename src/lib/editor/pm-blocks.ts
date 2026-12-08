@@ -13,6 +13,7 @@
  */
 
 import type { Node as PmNode, ResolvedPos } from '@tiptap/pm/model'
+import { attrRecord, blockIdOf } from './attr-read.ts'
 
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { isRefType, specOf, type BlockFormat, type BlockType } from '../block/types.ts'
@@ -39,7 +40,7 @@ export function describeContainer(node: PmNode, pos: number): ContainerInfo {
   const contentPos = pos + 1
   const hasGroup = node.childCount > 1
   return {
-    id: String(node.attrs.blockId ?? ''),
+    id: blockIdOf(node),
     pos,
     node,
     contentPos,
@@ -87,7 +88,7 @@ export function findContainerById(doc: PmNode, id: string): ContainerInfo | null
   let found: ContainerInfo | null = null
   doc.descendants((node, pos) => {
     if (found) return false
-    if (node.type.name === 'blockContainer' && String(node.attrs.blockId ?? '') === id) {
+    if (node.type.name === 'blockContainer' && blockIdOf(node) === id) {
       found = describeContainer(node, pos)
       return false
     }
@@ -129,7 +130,7 @@ export function canNestUnder(info: ContainerInfo): boolean {
 export function columnIdAt($pos: ResolvedPos): string | null {
   for (let depth = $pos.depth; depth > 0; depth -= 1) {
     const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer' && node.firstChild?.type.name === 'column') return String(node.attrs.blockId ?? '')
+    if (node.type.name === 'blockContainer' && node.firstChild?.type.name === 'column') return blockIdOf(node)
   }
   return null
 }
@@ -149,8 +150,8 @@ export function toRuleBlock(info: ContainerInfo, isCollapsed: (id: string) => bo
   return {
     type,
     title: specOf(type).hasRichText ? inlineToRuns(info.contentNode.content) : [],
-    properties: (info.contentNode.attrs.props ?? {}) as Record<string, unknown>,
-    format: (info.contentNode.attrs.format ?? {}) as BlockFormat,
+    properties: attrRecord(info.contentNode, 'props') as Record<string, unknown>,
+    format: attrRecord(info.contentNode, 'format') as BlockFormat,
     hasChildren: info.groupNode !== null && info.groupNode.childCount > 0,
     collapsed: isCollapsed(info.id),
   }

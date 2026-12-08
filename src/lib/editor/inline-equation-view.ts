@@ -14,6 +14,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { attrString } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { loadKatex, renderEquation } from './equation-render.ts'
@@ -27,7 +28,7 @@ export type InlineEquationViewDeps = {
 /** 빈 인라인 수식의 자리 표시. */
 export const INLINE_EQUATION_EMPTY = '빈 수식'
 
-const expressionOf = (node: PmNode): string => String(node.attrs.expression ?? '')
+const expressionOf = (node: PmNode): string => attrString(node, 'expression')
 
 export function inlineEquationNodeView(
   initial: PmNode,

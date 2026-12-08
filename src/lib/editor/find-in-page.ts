@@ -15,6 +15,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
@@ -108,7 +109,7 @@ export function collapsedAncestorsAt(doc: PmNode, pos: number, isCollapsed: (blo
     const node = $pos.node(depth)
     if (node.type.name !== 'blockContainer') continue
     if ($pos.node(depth + 1).type.name !== 'blockGroup') continue
-    const id = String(node.attrs.blockId ?? '')
+    const id = blockIdOf(node)
     if (id !== '' && isCollapsed(id)) hidden.push(id)
   }
   return hidden

@@ -19,6 +19,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
@@ -110,7 +111,7 @@ function build(doc: PmNode, prev: TocState): TocState {
     if (content !== null) {
       const type = blockTypeOfNode(content.type.name)
       const level = headingLevelOf(type)
-      if (level !== null) headings.push({ id: String(node.attrs.blockId ?? ''), level, content })
+      if (level !== null) headings.push({ id: blockIdOf(node), level, content })
       else if (type === TOC_TYPE) tocs.push({ pos: pos + 1, node: content })
     }
     return true

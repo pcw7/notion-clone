@@ -15,6 +15,7 @@
  */
 
 import type { Node as PmNode, ResolvedPos } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { Plugin, PluginKey, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
 
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from '../block/synced-block.ts'
@@ -248,8 +249,8 @@ export function wrapInSyncedBlockCommand(newId: () => string = newBlockId): Comm
 /** 블록 id 들이 제자리에 놓인 뒤 처음 ~ 끝을 블록 선택으로. */
 function replaceSelecting(state: EditorState, from: number, to: number, nodes: readonly PmNode[]): Transaction {
   const tr = state.tr.replaceWith(from, to, nodes)
-  const first = findContainerById(tr.doc, String(nodes[0]!.attrs.blockId ?? ''))
-  const last = findContainerById(tr.doc, String(nodes[nodes.length - 1]!.attrs.blockId ?? ''))
+  const first = findContainerById(tr.doc, blockIdOf(nodes[0]!))
+  const last = findContainerById(tr.doc, blockIdOf(nodes[nodes.length - 1]!))
   if (first !== null && last !== null) tr.setSelection(BlockSelection.create(tr.doc, first.pos, last.pos))
   return tr.scrollIntoView()
 }
@@ -295,7 +296,7 @@ export function syncedOriginalsIn(doc: PmNode, rootPositions: readonly number[])
   const ids: string[] = []
   const visit = (node: PmNode): boolean => {
     if (isContainer(node) && isSyncedOriginal(node)) {
-      ids.push(String(node.attrs.blockId ?? ''))
+      ids.push(blockIdOf(node))
       return false
     }
     return !node.isTextblock && !node.isAtom

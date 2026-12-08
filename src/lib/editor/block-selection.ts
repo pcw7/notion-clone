@@ -52,6 +52,7 @@
  */
 
 import { Fragment, Slice, type Node as PmNode, type ResolvedPos } from '@tiptap/pm/model'
+import { asString, attrRecord, blockIdOf } from './attr-read.ts'
 import {
   Selection,
   SelectionRange,
@@ -197,7 +198,7 @@ export class BlockSelection extends Selection {
   /** 선택된 최상위 블록들의 `block.id`. 문서 순서. */
   get blockIds(): string[] {
     const doc = this.$anchorBlock.node(0)
-    return this.rootPositions.map((pos) => String(doc.nodeAt(pos)?.attrs.blockId ?? ''))
+    return this.rootPositions.map((pos) => asString(doc.nodeAt(pos)?.attrs.blockId))
   }
 
   eq(other: Selection): boolean {
@@ -612,7 +613,7 @@ export function turnSelectionIntoCommand(type: BlockType, deps: CommandDeps): Co
 function withFreshIds(node: PmNode, newId: () => string): PmNode {
   const head = node.type.name === CONTAINER ? node.firstChild : null
   if (head?.type.name === SYNCED_BLOCK_TYPE && !isSyncedCopyProps(head.attrs.props)) {
-    const props = { [SYNCED_FROM_KEY]: String(node.attrs.blockId ?? '').toLowerCase() }
+    const props = { [SYNCED_FROM_KEY]: blockIdOf(node).toLowerCase() }
     return node.type.create({ ...node.attrs, blockId: newId() }, head.type.create({ ...head.attrs, props }), node.marks)
   }
   const name = node.type.name
@@ -622,7 +623,7 @@ function withFreshIds(node: PmNode, newId: () => string): PmNode {
   node.forEach((child, _offset, index) => {
     // 버튼 블록은 "어디서 왔나"를 단다(BB-1) — 서버가 그 표시로 액션을 복사한다. 다른 블록은 달지 않는다.
     if (name === CONTAINER && index === 0 && child.type.name === BUTTON_TYPE) {
-      const props = withCopiedFrom((child.attrs.props ?? {}) as Record<string, unknown>, String(node.attrs.blockId ?? ''))
+      const props = withCopiedFrom(attrRecord(child, 'props') as Record<string, unknown>, blockIdOf(node))
       children.push(child.type.create({ ...child.attrs, props }, child.content, child.marks))
       return
     }
@@ -664,7 +665,7 @@ export function duplicateBlockSelectionCommand(deps: CommandDeps): Command {
       const node = state.doc.nodeAt(pos)
       if (!node) continue
       const copy = withFreshIds(node, newId)
-      copyIds.unshift(String(copy.attrs.blockId ?? ''))
+      copyIds.unshift(blockIdOf(copy))
       tr.insert(pos + node.nodeSize, copy)
     }
     if (copyIds.length === 0) return false

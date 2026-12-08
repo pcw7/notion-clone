@@ -13,6 +13,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { AI_ASK_DISABLED, AI_ASK_FORBIDDEN, AI_ASK_UNAVAILABLE, askFailureMessage, clockText, streamAi, type AskFailure } from '../ai/ask-client.ts'
@@ -105,7 +106,7 @@ function containerIdOf(view: EditorView, getPos: () => number | undefined): stri
   const $pos = view.state.doc.resolve(pos)
   for (let depth = $pos.depth; depth > 0; depth -= 1) {
     const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return String(node.attrs.blockId ?? '')
+    if (node.type.name === 'blockContainer') return blockIdOf(node)
   }
   return ''
 }

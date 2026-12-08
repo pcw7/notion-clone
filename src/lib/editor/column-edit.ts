@@ -12,6 +12,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { Selection, TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
 
 import { COLUMN_RATIO_KEY, isColumnRatio, MIN_COLUMNS, type BlockFormat } from '../block/types.ts'
@@ -37,7 +38,7 @@ export function columnListInfo(doc: PmNode, listId: string): ColumnListInfo | nu
   let pos = info.groupPos + 1
   info.groupNode.forEach((column) => {
     const format = (column.firstChild?.attrs.format ?? {}) as BlockFormat
-    columns.push({ id: String(column.attrs.blockId ?? ''), pos, node: column, ratio: format[COLUMN_RATIO_KEY] })
+    columns.push({ id: blockIdOf(column), pos, node: column, ratio: format[COLUMN_RATIO_KEY] })
     pos += column.nodeSize
   })
   return { id: listId, pos: info.pos, node: info.node, columns }
@@ -109,7 +110,7 @@ export function setColumnRatiosCommand(listId: string, ratios: readonly number[]
 export function tidyColumns(tr: Transaction): boolean {
   const lists: string[] = []
   tr.doc.descendants((node) => {
-    if (node.type.name === 'blockContainer' && node.firstChild?.type.name === 'column_list') lists.push(String(node.attrs.blockId ?? ''))
+    if (node.type.name === 'blockContainer' && node.firstChild?.type.name === 'column_list') lists.push(blockIdOf(node))
     return true
   })
   let changed = false
@@ -156,8 +157,8 @@ export function removeEmptyColumnCommand(): Command {
     const column = $block.node($block.depth - 1)
     if (column.type.name !== 'blockContainer' || column.firstChild?.type.name !== 'column' || column.child(1).childCount !== 1) return false
     const listContainer = $block.node($block.depth - 3)
-    const list = columnListInfo(state.doc, String(listContainer.attrs.blockId ?? ''))
-    const columnId = String(column.attrs.blockId ?? '')
+    const list = columnListInfo(state.doc, blockIdOf(listContainer))
+    const columnId = blockIdOf(column)
     const index = list?.columns.findIndex((c) => c.id === columnId) ?? -1
     if (list === null || index < 0) return false
     if (!dispatch) return true
@@ -171,7 +172,7 @@ export function removeEmptyColumnCommand(): Command {
       keep.node.child(1).forEach((child) => blocks.push(child))
       tr.replaceWith(list.pos, list.pos + list.node.nodeSize, blocks)
       const lastOrFirst = index > 0 ? blocks[blocks.length - 1]! : blocks[0]!
-      const at = findContainerById(tr.doc, String(lastOrFirst.attrs.blockId ?? ''))
+      const at = findContainerById(tr.doc, blockIdOf(lastOrFirst))
       if (at) caretIn(tr, at, index > 0)
     } else {
       const removed = list.columns[index]!

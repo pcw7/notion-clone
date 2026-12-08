@@ -16,6 +16,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { blockIdOf } from '../editor/attr-read.ts'
 
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
@@ -75,7 +76,7 @@ function expandIn(tr: Transaction, x: string, content: readonly EditorBlock[], u
     if (node.type.name !== 'blockContainer') return !node.isTextblock && !node.isAtom
     const head = node.firstChild
     if (head?.type.name !== SYNCED_BLOCK_TYPE) return true
-    const id = String(node.attrs.blockId ?? '').toLowerCase()
+    const id = blockIdOf(node).toLowerCase()
     const copy = isSyncedCopyProps(head.attrs.props)
     if (copy ? syncedFromOf(head.attrs.props, id) === x : id === x) targets.push({ pos, node, copy })
     return false

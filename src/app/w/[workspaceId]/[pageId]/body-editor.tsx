@@ -34,6 +34,7 @@ import { EditorView } from '@tiptap/pm/view'
 import type * as Y from 'yjs'
 
 import { textRun } from '@/lib/contracts/rich-text'
+import { asString } from '@/lib/editor/attr-read'
 import { blockIdFromHash, revealBlockCommand } from '@/lib/editor/block-menu'
 import { plainTextForBlocks } from '@/lib/editor/block-clipboard'
 import { BlockSelection, selectedBlockCount } from '@/lib/editor/block-selection'
@@ -442,7 +443,7 @@ function pageRefIds(view: EditorView): string[] {
   const ids: string[] = []
   view.state.doc.descendants((node, _pos, parent) => {
     if (!isRefNodeName(node.type.name)) return true
-    const id = String(parent?.attrs.blockId ?? '')
+    const id = asString(parent?.attrs.blockId)
     if (id !== '') ids.push(id)
     return false
   })

@@ -8,6 +8,7 @@
  */
 
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
+import { blockIdOf } from './attr-read.ts'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 
 import { presenceInitial, type LocalPresence, type PresencePeer } from '../collab/presence.ts'
@@ -51,7 +52,7 @@ function decorationsOf(state: EditorState, markers: PresenceMarkers): Decoration
   const decorations: Decoration[] = []
   state.doc.descendants((node, pos) => {
     if (node.type.name !== 'blockContainer') return true
-    const peers = markers.get(String(node.attrs.blockId ?? ''))
+    const peers = markers.get(blockIdOf(node))
     if (peers !== undefined && peers.length > 0) {
       const first = peers[0] as PresencePeer
       decorations.push(

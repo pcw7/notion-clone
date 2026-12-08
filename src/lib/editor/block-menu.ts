@@ -31,6 +31,7 @@
  */
 
 import type { Command, EditorState } from '@tiptap/pm/state'
+import { blockIdOf } from './attr-read.ts'
 
 import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
 import { CODE_TYPE } from '../block/code.ts'
@@ -119,7 +120,7 @@ function selectedBlocks(state: EditorState) {
     const container = state.doc.nodeAt(pos)
     if (!container) return []
     const content = container.child(0)
-    return [{ pos, id: String(container.attrs.blockId ?? ''), content, type: blockTypeOf(content) }]
+    return [{ pos, id: blockIdOf(container), content, type: blockTypeOf(content) }]
   })
 }
 
@@ -437,7 +438,7 @@ export function revealBlockCommand(blockId: string, deps: CommandDeps, options: 
     for (let depth = $pos.depth; depth > 0; depth -= 1) {
       const node = $pos.node(depth)
       if (node.type.name !== 'blockContainer') continue
-      const id = String(node.attrs.blockId ?? '')
+      const id = blockIdOf(node)
       if (deps.isCollapsed(id)) collapsedAncestors.push(id)
     }
 

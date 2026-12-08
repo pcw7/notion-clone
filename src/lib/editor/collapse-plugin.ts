@@ -37,6 +37,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
@@ -58,7 +59,7 @@ export function decorateCollapsed(
     // 트랜잭션마다 도는 자리라 인라인까지 훑으면 긴 문서에서 비싸다.
     if (name !== 'blockContainer') return false
 
-    const id = String(node.attrs.blockId ?? '')
+    const id = blockIdOf(node)
     // 자식이 없는 블록은 접을 것이 없다. 접힘 집합에 남아 있어도(자식을 다 지운
     // 경우) 그리지 않는다.
     if (id !== '' && node.childCount > 1 && isCollapsed(id)) {

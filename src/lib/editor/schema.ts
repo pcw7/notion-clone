@@ -56,6 +56,7 @@ import {
   type BlockType,
   type BodyBlockType,
 } from '../block/types.ts'
+import { asString, attrRecord, attrString, blockIdOf } from './attr-read.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
 import { COLORS } from '../contracts/rich-text.ts'
 
@@ -198,12 +199,13 @@ function blockContentSpec(type: BodyBlockType): NodeSpec {
       : { atom: true, selectable: true, draggable: true }),
     parseDOM: [{ tag: `${tag}[data-block-type="${type}"]` }],
     toDOM: (node) => {
-      const format = (node.attrs.format ?? {}) as { block_color?: string }
+      // 남이 보낸 attr 이다(AT-1) — 글이 아니면 색을 달지 않는다(DOM 속성에 객체를 넣으면 글로 바꾸다 던진다)
+      const color = asString(attrRecord(node, 'format').block_color)
       const attrs: Record<string, string> = {
         'data-block-type': type,
         class: `blk blk-${type}`,
       }
-      if (format.block_color) attrs['data-color'] = format.block_color
+      if (color !== '') attrs['data-color'] = color
       if (tag === 'li') attrs.role = 'listitem'
       return spec.hasRichText ? [tag, attrs, 0] : [tag, attrs]
     },
@@ -253,7 +255,7 @@ const nodes: Record<string, NodeSpec> = {
     parseDOM: [{ tag: 'div[data-block-id]' }],
     toDOM: (node) => [
       'div',
-      { 'data-block-id': String(node.attrs.blockId), class: 'blk-container' },
+      { 'data-block-id': blockIdOf(node), class: 'blk-container' },
       0,
     ],
   },
@@ -268,7 +270,7 @@ const nodes: Record<string, NodeSpec> = {
     // 정한 것과 짝을 이룬다 — ProseMirror 의 inline atom 도 nodeSize 1 이다.
     // `marks` — 이 노드에 건 서식의 거울. 협업 바인딩이 Y.Doc 에 싣는 것은 attr 뿐이다(`atom-marks.ts`).
     attrs: { mention: { default: {} }, plainText: { default: '' }, marks: { default: null } },
-    toDOM: (node) => ['span', { class: 'blk-mention' }, String(node.attrs.plainText)],
+    toDOM: (node) => ['span', { class: 'blk-mention' }, attrString(node, 'plainText')],
   },
 
   [EQUATION_NODE]: {
@@ -276,7 +278,7 @@ const nodes: Record<string, NodeSpec> = {
     inline: true,
     atom: true,
     attrs: { expression: { default: '' }, marks: { default: null } },
-    toDOM: (node) => ['span', { class: 'blk-equation' }, String(node.attrs.expression)],
+    toDOM: (node) => ['span', { class: 'blk-equation' }, attrString(node, 'expression')],
   },
 
 }
@@ -332,7 +334,7 @@ nodes[TABLE_NODE] = {
     },
   ],
   toDOM: (node) => {
-    const props = (node.attrs.props ?? {}) as Record<string, unknown>
+    const props = attrRecord(node, 'props')
     const attrs: Record<string, string> = { 'data-block-type': TABLE_NODE, class: 'blk blk-table' }
     if (props.has_column_header === true) attrs['data-column-header'] = 'true'
     if (props.has_row_header === true) attrs['data-row-header'] = 'true'
@@ -371,7 +373,7 @@ nodes[AI_BLOCK_TYPE] = {
   ],
   toDOM: (node) => [
     'div',
-    { 'data-block-type': AI_BLOCK_TYPE, 'data-ai-kind': String((node.attrs.props as { kind?: unknown })?.kind ?? 'custom'), class: `blk blk-${AI_BLOCK_TYPE}` },
+    { 'data-block-type': AI_BLOCK_TYPE, 'data-ai-kind': asString(attrRecord(node, 'props').kind, 'custom'), class: `blk blk-${AI_BLOCK_TYPE}` },
   ],
 } as NodeSpec
 
@@ -423,7 +425,7 @@ nodes[UNSUPPORTED_TYPE] = {
   toDOM: (node) => [
     'div',
     { class: 'blk blk-unsupported' },
-    `지원하지 않는 블록: ${String((node.attrs.props as { original_type?: string })?.original_type ?? '알 수 없음')}`,
+    `지원하지 않는 블록: ${asString(attrRecord(node, 'props').original_type, '알 수 없음')}`,
   ],
 }
 
@@ -454,7 +456,7 @@ const marks: Record<string, MarkSpec> = {
   },
   color: {
     attrs: { color: {} },
-    toDOM: (mark) => ['span', { class: 'blk-color', 'data-color': String(mark.attrs.color) }, 0],
+    toDOM: (mark) => ['span', { class: 'blk-color', 'data-color': attrString(mark, 'color') }, 0],
   },
 }
 
@@ -526,8 +528,8 @@ for (const [name, kind] of SUGGESTION_KINDS) {
       {
         class: `blk-suggest blk-suggest-${kind}`,
         'data-suggestion': kind,
-        'data-sid': String(mark.attrs.sid),
-        'data-author': String(mark.attrs.author_id),
+        'data-sid': attrString(mark, 'sid'),
+        'data-author': attrString(mark, 'author_id'),
       },
       0,
     ],

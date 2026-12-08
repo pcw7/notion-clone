@@ -13,6 +13,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { attrRecord, blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { buttonDisplayLabel } from '../block/button.ts'
@@ -33,12 +34,12 @@ function containerIdAt(view: EditorView, getPos: () => number | undefined): stri
   const $pos = view.state.doc.resolve(pos)
   for (let depth = $pos.depth; depth > 0; depth -= 1) {
     const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return String(node.attrs.blockId ?? '')
+    if (node.type.name === 'blockContainer') return blockIdOf(node)
   }
   return ''
 }
 
-const labelOf = (node: PmNode): string => buttonDisplayLabel((node.attrs.props ?? {}) as Record<string, unknown>)
+const labelOf = (node: PmNode): string => buttonDisplayLabel(attrRecord(node, 'props') as Record<string, unknown>)
 
 export function buttonNodeView(initial: PmNode, view: EditorView, getPos: () => number | undefined, deps: ButtonViewDeps): NodeView {
   let node = initial

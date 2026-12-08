@@ -83,6 +83,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 
@@ -316,7 +317,7 @@ function forEachCodeBlock(doc: PmNode, visit: (node: PmNode, contentStart: numbe
     if (name !== 'blockContainer') return false
     const content = node.firstChild
     // 컨테이너 앞이 `pos` → 내용 노드 앞이 `pos + 1` → 글자의 시작이 `pos + 2`. 평문 노드는 레지스트리의 칸으로 묻는다(타입 이름이 아니라).
-    if (content !== null && isPlainTextNode(content)) visit(content, pos + 2, String(node.attrs.blockId ?? ''))
+    if (content !== null && isPlainTextNode(content)) visit(content, pos + 2, blockIdOf(node))
     return true
   })
 }

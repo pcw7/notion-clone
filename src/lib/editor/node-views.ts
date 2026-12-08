@@ -14,6 +14,7 @@
  */
 
 import type { InlinePreview, InlinePreviewSource } from '../database/inline-preview.ts'
+import { attrString, blockIdOf } from './attr-read.ts'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { Decoration, EditorView, NodeView } from '@tiptap/pm/view'
 
@@ -140,7 +141,7 @@ function containerIdAt(view: EditorView, getPos: () => number | undefined): stri
   const $pos = view.state.doc.resolve(pos)
   for (let depth = $pos.depth; depth > 0; depth -= 1) {
     const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return String(node.attrs.blockId ?? '')
+    if (node.type.name === 'blockContainer') return blockIdOf(node)
   }
   return ''
 }
@@ -451,7 +452,7 @@ function mentionNodeView(node: PmNode, _view: EditorView, _getPos: () => number 
     const dom = document.createElement('span')
     dom.className = 'blk-mention'
     dom.contentEditable = 'false'
-    dom.textContent = String(node.attrs.plainText || '@')
+    dom.textContent = attrString(node, 'plainText') || '@'
     return { dom, stopEvent: () => true }
   }
   // 글자는 목차의 줄과 같은 규칙이다(`mention-label.ts`). 페이지 칩은 그 앞에 아이콘(8c-2 — 볼 수 없으면 없다).

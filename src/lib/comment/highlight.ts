@@ -32,6 +32,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from '../editor/attr-read.ts'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type * as Y from 'yjs'
@@ -69,7 +70,7 @@ function rangeInDoc(doc: PmNode, blockId: string, start: number, end: number): {
   let found: { from: number; to: number } | null = null
   doc.descendants((node, pos) => {
     if (found !== null) return false
-    if (node.type.name !== 'blockContainer' || String(node.attrs.blockId ?? '') !== blockId) return true
+    if (node.type.name !== 'blockContainer' || blockIdOf(node) !== blockId) return true
     // 컨테이너 앞이 `pos` → 내용 노드 앞이 `pos + 1` → 글자의 시작이 `pos + 2`(`anchor.ts` 와 같은 셈).
     const first = pos + 2
     const last = pos + 1 + node.child(0).nodeSize - 1

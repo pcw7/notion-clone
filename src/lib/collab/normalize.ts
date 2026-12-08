@@ -56,6 +56,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from '../editor/attr-read.ts'
 
 import { sanitizeBlockAttrs } from '../block/props.ts'
 import { isSyncedCopyProps, syncedFromOf, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
@@ -628,7 +629,7 @@ export function normalizeBody(input: PmNode, options: NormalizeOptions): Normali
 
   /** 이 컨테이너가 `depth` 에 놓이면 받은 깊이를 넘는 하위 페이지 참조인가. */
   const deeperThanAllowed = (container: PmNode, depth: number): boolean => {
-    const limit = options.pageRefDepth?.get(String(container.attrs.blockId))
+    const limit = options.pageRefDepth?.get(blockIdOf(container))
     return limit !== undefined && depth > limit && isRefNodeName(container.firstChild?.type.name ?? '')
   }
 

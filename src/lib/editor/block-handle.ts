@@ -48,6 +48,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import { TextSelection, type Command, type EditorState } from '@tiptap/pm/state'
 
 import { isColumnRatio } from '../block/types.ts'
@@ -119,7 +120,7 @@ export function subtreeIds(doc: PmNode, rootIds: readonly string[]): Set<string>
     if (!info) continue
     out.add(info.id)
     info.node.descendants((node) => {
-      if (node.type.name === 'blockContainer') out.add(String(node.attrs.blockId ?? ''))
+      if (node.type.name === 'blockContainer') out.add(blockIdOf(node))
       return true
     })
   }
@@ -359,7 +360,7 @@ export function applyDrop(
       break
   }
 
-  return moving.map((node) => String(node.attrs.blockId ?? ''))
+  return moving.map((node) => blockIdOf(node))
 }
 
 /**
@@ -387,7 +388,7 @@ function placeBeside(
   // 컬럼의 직속 블록 — 컬럼 목록 컨테이너 > 그룹 > 컬럼 컨테이너 > 그룹 > 이 블록.
   const $dest = tr.doc.resolve(dest.pos)
   const columnNode = $dest.node($dest.depth - 1)
-  const listId = String($dest.node($dest.depth - 3).attrs.blockId ?? '')
+  const listId = blockIdOf($dest.node($dest.depth - 3))
   const before = columnListInfo(tr.doc, listId)
   tr.insert($dest.before($dest.depth - 1) + columnNode.nodeSize, fresh)
   const after = columnListInfo(tr.doc, listId)
@@ -395,7 +396,7 @@ function placeBeside(
   const old = resolvedRatios(before.columns.map((c) => c.ratio))
   const n = before.columns.length
   const share = new Map(before.columns.map((c, i) => [c.id, (old[i]! * n) / (n + 1)]))
-  const freshId = String(fresh.attrs.blockId ?? '')
+  const freshId = blockIdOf(fresh)
   writeRatios(tr, after, balancedRatios(after.columns.map((c) => (c.id === freshId ? 1 / (n + 1) : share.get(c.id) ?? 1 / (n + 1)))))
 }
 
@@ -455,7 +456,7 @@ export function handleTargets(state: EditorState, blockPos: number): string[] {
     if (inside) return sel.blockIds
   }
   const node = doc.nodeAt(blockPos)
-  return node ? [String(node.attrs.blockId ?? '')] : []
+  return node ? [blockIdOf(node)] : []
 }
 
 /** 핸들 클릭 — 잡은 것을 블록 선택으로. 다음 PR 의 핸들 메뉴가 이 선택에 동작한다. */

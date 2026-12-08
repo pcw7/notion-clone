@@ -44,6 +44,7 @@
  */
 
 import * as Y from 'yjs'
+import { blockIdOf } from '../editor/attr-read.ts'
 import { absolutePositionToRelativePosition, initProseMirrorDoc, relativePositionToAbsolutePosition } from 'y-prosemirror'
 import type { Node as PmNode } from '@tiptap/pm/model'
 
@@ -104,7 +105,7 @@ function boundsOf(doc: PmNode, blockId: string): BlockBounds | null {
   let bounds: BlockBounds | null = null
   doc.descendants((node, pos) => {
     if (bounds !== null) return false
-    if (node.type.name !== 'blockContainer' || String(node.attrs.blockId ?? '') !== blockId) return true
+    if (node.type.name !== 'blockContainer' || blockIdOf(node) !== blockId) return true
     const content = node.child(0)
     // 컨테이너 앞이 `pos` → 내용 노드 앞이 `pos + 1` → 글자의 시작이 `pos + 2`(`testing/collab-peers.ts` 와 같은 셈).
     bounds = { from: pos + 2, to: pos + 1 + content.nodeSize - 1 }

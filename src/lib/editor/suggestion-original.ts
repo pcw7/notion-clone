@@ -13,6 +13,7 @@
  */
 
 import { Fragment, type Mark, type Node as PmNode } from '@tiptap/pm/model'
+import { attrString } from './attr-read.ts'
 
 import { SUGGESTION_DELETE_MARK, SUGGESTION_FORMAT_MARK, SUGGESTION_INSERT_MARK } from './schema.ts'
 import { formatChangeOf, undoFormat } from './suggestion-format.ts'
@@ -42,10 +43,10 @@ const kindOf = (mark: Mark): SuggestionKind | undefined => KIND_OF[mark.type.nam
 export function originalOf(doc: PmNode): { readonly doc: PmNode; readonly suggestions: readonly SuggestionMark[] } {
   const found = new Map<string, { kind: SuggestionKind; authorId: string; text: string }>()
   const note = (mark: Mark, kind: SuggestionKind, node: PmNode): void => {
-    const sid = String(mark.attrs.sid)
+    const sid = attrString(mark, 'sid')
     const text = node.isText ? (node.text ?? '') : node.textContent
     const seen = found.get(sid)
-    if (seen === undefined) found.set(sid, { kind, authorId: String(mark.attrs.author_id), text })
+    if (seen === undefined) found.set(sid, { kind, authorId: attrString(mark, 'author_id'), text })
     else seen.text += text
   }
 

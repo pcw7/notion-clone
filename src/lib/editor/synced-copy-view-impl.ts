@@ -21,6 +21,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
+import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 import type * as Y from 'yjs'
 
@@ -68,7 +69,7 @@ async function resolveCopy(workspaceId: string, originalId: string): Promise<Res
 function copyContainerView(node: PmNode): NodeView {
   const dom = document.createElement('div')
   dom.className = 'blk-container'
-  dom.dataset.copyBlockId = String(node.attrs.blockId ?? '')
+  dom.dataset.copyBlockId = blockIdOf(node)
   return { dom, contentDOM: dom }
 }
 
