@@ -64,6 +64,17 @@ export async function trashSubtreeRows(tx: Tx, ctx: SessionContext, pageId: stri
     [pageId, ctx.workspaceId, ctx.userId, String(ws.trash_days)],
   )
 
+  // LK-1 — 자손 페이지를 **조상 먼저** 잡는다. 아래 UPDATE 는 행을 물리 순서로 잡으므로 자식이 부모보다 앞에 있으면 "자식 → 부모" 가 되어,
+  // 본문 페이지(부모)를 잡고 그 아래 대상(자식)을 잡는 명령(`trashPage` · `appendDocUpdate` · 하위 페이지 만들기)과 서로를 기다린다(40P01).
+  // 깊이 순 · 같은 깊이는 id 순이 모든 명령의 공통 순서다(`move-page.ts` `lockRowsInOrder`).
+  await tx.query(
+    `SELECT id FROM block
+      WHERE ancestor_path @> ARRAY[$1::uuid] AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'
+      ORDER BY cardinality(ancestor_path), id
+      FOR UPDATE`,
+    [pageId, ctx.workspaceId],
+  )
+
   const descendants = await tx.query<{ id: string }>(
     `UPDATE block
         SET lifecycle = 'trashed',
