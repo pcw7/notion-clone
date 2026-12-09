@@ -264,6 +264,21 @@ type MovePlan =
       readonly caps: CapSet
     }
 
+/**
+ * 행들을 **깊이 순(같은 깊이는 id 순)** 으로 `FOR UPDATE` 한다 — 여러 행을 잡는 모든 명령의 공통 순서다(LK-1). 조상이 자손보다 늘 앞이라
+ * "본문 페이지 → 그 아래 대상" 으로 잡는 명령(`trashPage` · `restorePage` · `appendDocUpdate`)과 같은 줄에 선다. 없는 행 · 다른 워크스페이스의
+ * 행은 건너뛴다(검사는 뒤의 몫이다). 이미 쥔 행은 그대로다(같은 트랜잭션의 재잠금).
+ */
+async function lockRowsInOrder(tx: Tx, ctx: SessionContext, ids: readonly string[]): Promise<void> {
+  await tx.query(
+    `SELECT id FROM block
+      WHERE id = ANY($1::uuid[]) AND workspace_id = $2
+      ORDER BY cardinality(ancestor_path), id
+      FOR UPDATE`,
+    [[...new Set(ids)], ctx.workspaceId],
+  )
+}
+
 async function planMove(tx: Tx, ctx: SessionContext, pageId: BlockId, destination: MoveDestination): Promise<MovePlan> {
   const targetParentId = isTeamspaceTarget(destination) || isPrivateTarget(destination) ? null : destination
   {
@@ -295,7 +310,7 @@ async function planMove(tx: Tx, ctx: SessionContext, pageId: BlockId, destinatio
     //
     // 페이지의 자리는 부모 본문의 참조 노드다. 옮기면 옛 자리의 본문에서 빼고 새 자리의 본문에 넣는다. 대상이 어느
     // 페이지 본문에도 속하지 않으면(워크스페이스 직속 데이터베이스 같은 것) 참조를 둘 곳이 없다 — 옮길 위치가 아니다.
-    // 두 본문 페이지를 옮길 행 · 대상보다 먼저, id 순으로 잡는다(잠금 순서: 본문 페이지 행 → 옮길 행 · 대상 → 스냅샷).
+    // 두 본문 페이지 · 옮길 행 · 대상을 깊이 순으로 잡는다(아래 LK-1 — 잠금 순서: 본문 페이지 행 → 옮길 행 · 대상 → 스냅샷).
     // 워크스페이스 · teamspace 최상위에는 본문이 없다 — 새 자리의 본문은 블록 대상일 때만이다.
     // 풀페이지 데이터베이스의 부모는 늘 최상위(workspace · teamspace)다 — 본문 참조가 없다(7c-4 · 7c-8).
     const oldOwner = peek.parent_type === 'block' ? await ownerPageOf(tx, ctx, peek.parent_id) : null
@@ -303,8 +318,12 @@ async function planMove(tx: Tx, ctx: SessionContext, pageId: BlockId, destinatio
     if (targetParentId !== null && newOwner === null) {
       throw new MoveError('target_not_found', '옮길 위치를 찾을 수 없습니다.')
     }
+    // LK-1 — 두 본문 페이지 · 옮길 행 · 대상 블록을 **깊이 순(같으면 id 순)** 으로 한 번에 잡는다. 예전에는 두 본문 페이지를 id 순으로만 잡아,
+    // 새 자리가 옛 자리의 자손이고 id 가 더 작으면 "자손 → 부모" 가 되어 `trashPage(새 자리)`(부모 본문 → 자손)와 교착했다. 또 서로의
+    // 자리로 가는 두 이동(X→Y · Y→X)은 "본문(대상) → 옮길 행" 이 서로 어긋나 교착했다. 깊이 순은 조상이 늘 자손보다 앞서므로
+    // "본문 페이지 → 그 아래 행" 으로 잡는 다른 모든 명령과 한 줄에 선다.
     const owners = [...new Set([oldOwner, newOwner].filter((id): id is string => id !== null))].sort()
-    for (const owner of owners) await tx.query(`SELECT id FROM block WHERE id = $1 FOR UPDATE`, [owner])
+    await lockRowsInOrder(tx, ctx, [...owners, pageId, ...(targetParentId === null ? [] : [targetParentId])])
 
     const moving = await tx.queryMaybe<MovingRow>(
       `SELECT id, type, parent_type, parent_id, ancestor_path, perm_scope_id, owner_user_id
@@ -707,6 +726,15 @@ export async function relocateSubtree(
     //    스코프 = 자기라 아무것도 바뀌지 않는다.
     // ④ version 은 `type='page'` 인 자손만 올린다 — 경로가 바뀌면 breadcrumb 과
     //    검색 문서가 달라지므로 인덱서가 다시 읽어야 한다.
+    // LK-1 — 서브트리의 행을 깊이 순으로 먼저 잡는다. 아래 UPDATE 가 물리 순서로 잡으면 "자식 → 부모" 가 되어, 서브트리 안 페이지를 잡고 그 아래를
+    // 잡는 명령(`trashPage` · `appendDocUpdate`)과 서로를 기다린다.
+    await tx.query(
+      `SELECT id FROM block
+        WHERE ancestor_path @> ARRAY[$1::uuid] AND workspace_id = $2
+        ORDER BY cardinality(ancestor_path), id
+        FOR UPDATE`,
+      [moving.id, ctx.workspaceId],
+    )
     const descendants = await tx.query<{ id: string }>(
       `UPDATE block
           SET ancestor_path = $3::uuid[] || ancestor_path[$4:],
