@@ -4981,6 +4981,15 @@ CREATE INDEX ON row_position (view_id, group_key, order_idx);
 -- 서로를 대체하지 않는다. <C-3 경계선언>
 ```
 
+**[보강 CW-1] 컬럼 폭 · 줄바꿈 · 순서 — 표 그리드의 화면 ⟨F-04-02 / 마이그레이션 없음⟩**
+
+- ① `width` 는 **40 이상 2000 이하의 정수**(`COLUMN_WIDTH_MIN/MAX` — `cell-format.ts`, 화면도 읽는 순수 모듈). `NULL` 은 자동 폭(타입별 기본 폭을 써 넣지 않는다).
+  밖이거나 정수가 아니면 `setViewColumn` 이 `invalid_width`(400)로 거부한다 — 전에는 양의 정수면 무엇이든 받았고 사유 이름도 `invalid_sorts` 였다.
+- ② `wrap` 은 **표 그리드(`variant='table'`)만** 그린다 — 보드 · 갤러리 · List · 레코드 모양은 이 값을 읽지 않는다. 켜면 칸이 글을 자르지 않고 행 높이가 는다.
+- ③ 순서는 `view_property.order_idx` 다(C-6 — 스키마 순서 `property.order_idx` 와 **별개 축**, 이 뷰의 것). 화면은 머리의 이름 자리를 끌거나 메뉴의 "왼쪽 ·
+  오른쪽으로 옮기기"로 `beforeId`(화면에서 바로 뒤의 **보이는** 컬럼, 맨 뒤면 `null`)를 보내고, 숨긴 컬럼 사이의 키는 서버가 계산한다(V1 — 한 행 UPDATE).
+- ④ 셋 다 `edit_structure` 가 있는 사람의 손잡이 · 끌기 · 메뉴로만 서고, 낙관적으로 로컬을 바꾼 뒤 실패면 되돌린다(서버 렌더를 다시 받지 않는다).
+
 **[보강] 열 집계(`view_property.calculation`) — 함수 이름 · 타입별 허용 · 필터를 지난 행 전부** ⟨DB 심화 2d-1조각 · F-04-16 / 마이그레이션 0054⟩
 
 초판은 `calculation text NULL` 자리만 두었다.

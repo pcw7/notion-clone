@@ -332,13 +332,19 @@ describe('setViewColumn (불변식 V1 — 단일 행 UPDATE)', () => {
     assert.equal(view.columns.find((c) => c.name === 'B')?.visible, false)
   })
 
-  test('폭이 0 이하면 거부', async (t) => {
+  test('★ 폭은 40~2000 의 정수만 — 밖 · 소수 · 0 은 invalid_width, 경계 · null 은 통과 (CW-1)', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const table = await newTable([{ name: 'A', type: 'number' }])
-    assert.equal(
-      (await setViewColumn(fx.owner.ctx, table.defaultViewId, table.prop('A'), { width: 0 })).ok,
-      false,
-    )
+    const p = table.prop('A')
+    for (const width of [39, 2001, 1.5, 0, -5]) {
+      const r = await setViewColumn(fx.owner.ctx, table.defaultViewId, p, { width })
+      assert.equal(r.ok, false, `폭 ${width}`)
+      if (!r.ok) assert.equal(r.reason, 'invalid_width', `폭 ${width}`)
+    }
+    for (const width of [40, 2000, null]) {
+      const r = await setViewColumn(fx.owner.ctx, table.defaultViewId, p, { width })
+      assert.equal(r.ok, true, `폭 ${width}`)
+    }
   })
 
   test('★ 제목 컬럼은 숨길 수 없다 — 행으로 들어가는 길이 사라진다 (F-04-12)', async (t) => {
@@ -654,6 +660,15 @@ describe('★ 권한 — 뷰 설정은 공유 상태다', () => {
       assert.equal(r.ok, false)
       if (!r.ok) assert.equal(r.reason, 'forbidden')
     }
+  })
+
+  test('★ 볼 수만 있으면 범위 안의 폭도 못 바꾼다 (CW-1)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const table = await newTable([{ name: 'A', type: 'number' }])
+    await makePrivate(table.databaseId, 'view')
+    const denied = await setViewColumn(other.ctx, table.defaultViewId, table.prop('A'), { width: 100 })
+    assert.equal(denied.ok, false)
+    if (!denied.ok) assert.equal(denied.reason, 'forbidden')
   })
 
   test('edit 레벨이면 뷰 설정을 바꿀 수 있다', async (t) => {

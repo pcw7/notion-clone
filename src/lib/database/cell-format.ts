@@ -288,6 +288,16 @@ function canonical(v: unknown): string {
  * F-04-12: *"`width` 미설정 → NULL 유지 + 렌더 시 타입별 기본 폭 계산. **기본값을
  * 물리적으로 써 넣지 말 것.**"* 써 넣으면 기본 폭 정책을 나중에 바꿀 수 없다.
  */
+/** 컬럼 폭의 허용 범위(px · CW-1) — 서버가 이 밖의 값을 거부하고 화면이 끌 때 같은 값으로 자른다. */
+export const COLUMN_WIDTH_MIN = 40
+export const COLUMN_WIDTH_MAX = 2000
+
+/** 끈 폭을 저장할 수 있는 정수로 자른다(NaN 은 최솟값). */
+export function clampColumnWidth(px: number): number {
+  if (!Number.isFinite(px)) return COLUMN_WIDTH_MIN
+  return Math.min(COLUMN_WIDTH_MAX, Math.max(COLUMN_WIDTH_MIN, Math.round(px)))
+}
+
 export function defaultColumnWidth(type: AppPropertyType): number {
   switch (type) {
     case 'title':

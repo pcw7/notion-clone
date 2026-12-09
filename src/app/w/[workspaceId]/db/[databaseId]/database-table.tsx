@@ -186,6 +186,8 @@ import {
 import { GroupLanesContext, GroupSyncContext, type GroupLane } from './group-lanes'
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { ColumnMenu } from './column-menu'
+import { ColumnResizeHandle } from './column-resize-handle'
+import { columnDropAt, COLUMN_DRAG_THRESHOLD_PX, reorderIds, stepBeforeId, type ColumnDrop } from './column-drag'
 import { ButtonCell } from './button-cell'
 import { VerificationPickerLazy } from './verification-lazy'
 import { ReminderBell } from './reminder-bell'
@@ -201,6 +203,13 @@ const samePos = (a: CellPos, b: CellPos): boolean => a.row === b.row && a.col ==
  * 줄이기면 이대로 2초 가만히 있다가 표시가 떨어진다. 전역 CSS 를 건드리지 않으려 애니메이션은 Web Animations 로 한다.
  */
 const REMOTE_CELL = 'data-[remote-changed]:bg-amber-100 dark:data-[remote-changed]:bg-amber-400/20'
+
+/**
+ * 줄바꿈을 켠 컬럼의 칸(CW-1) — 칸 안의 `truncate` 글(글 · 제목 · 숫자 · URL · 이메일 · 전화 · 수식 · 칩의 이름)을 자르지 않고 접는다.
+ * 칸마다 표시 컴포넌트에 `wrap` 을 흘리는 대신 칸이 자손의 자르기만 뒤집는다(고정 높이 칩 `h-5` 는 그대로 둔다). 칩 목록은 이미 flex-wrap 이다.
+ */
+const WRAP_CELL =
+  '[&_.truncate:not(.h-5)]:overflow-visible [&_.truncate:not(.h-5)]:text-clip [&_.truncate:not(.h-5)]:whitespace-pre-wrap [&_.truncate:not(.h-5)]:break-words'
 
 /**
  * `record` 에서 **값이 놓이는 자리**. 켜지면 값만 감싸고, 꺼지면 아무것도 감싸지 않는다.
@@ -1323,6 +1332,23 @@ export function DatabaseTable(props: {
             return result.ok ? result.value : null
           },
         }),
+    // 줄바꿈 · 옮기기(CW-1) — 폭 손잡이 · 머리 끌기의 키보드 대안. 로컬을 먼저 바꾸고 실패면 되돌린다
+    wrap: column.wrap,
+    onWrap: async (next: boolean) => {
+      patchColumn(column.propertyId, { wrap: next })
+      const result = await api.setColumnWrap(workspaceId, viewId, column.propertyId, next)
+      if (result.ok) return null
+      patchColumn(column.propertyId, { wrap: !next })
+      return result.message
+    },
+    canMove: {
+      left: stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, 'left') !== undefined,
+      right: stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, 'right') !== undefined,
+    },
+    onMove: async (direction: 'left' | 'right') => {
+      const before = stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, direction)
+      return before === undefined ? null : moveColumnTo(column.propertyId, before)
+    },
     onHide: async () =>
       afterStructure(await api.setColumnVisible(workspaceId, viewId, column.propertyId, false)),
     onDelete: async () =>
@@ -1836,6 +1862,72 @@ export function DatabaseTable(props: {
    */
   const heldOutside = (rowId: string) => props.group != null && outside.has(rowId)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  // ── 컬럼 폭 · 순서 · 줄바꿈(CW-1 · F-04-02) ─────────────────────────────────────────────────────
+  //
+  // 이 뷰의 공유 설정(뷰의 그릇)이라 구조를 고칠 수 있는 사람에게만 손잡이 · 끌기 · 메뉴가 선다. 낙관적이다 — 로컬 상태를 먼저 바꾸고 요청이
+  // 실패하면 되돌려 오류 자리에 말한다. 서버 렌더를 다시 받지 않는다(`afterStructure` 의 새로고침은 표를 새로 세워 스크롤 · 선택을 잃는다 —
+  // 폭 · 줄바꿈 · 순서는 칸의 값에 영향이 없다). 컬럼 하나의 한 행 UPDATE 라 두 사람이 다른 컬럼을 고쳐도 서로를 지우지 않는다(V1).
+  const canLayout = access.canEditStructure && viewAccess.canEditStructure && isGrid
+  const theadRef = useRef<HTMLTableSectionElement>(null)
+  const colGrab = useRef<{ id: string; startX: number; active: boolean } | null>(null)
+  const [colDrag, setColDrag] = useState<{ id: string; drop: ColumnDrop | null } | null>(null)
+
+  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap'>>) =>
+    setColumns((current) => current.map((c) => (c.propertyId === propertyId ? ({ ...c, ...patch } as ViewColumn) : c)))
+  const commitColumnWidth = async (propertyId: string, width: number, base: number | null) => {
+    setError(null)
+    const result = await api.setColumnWidth(workspaceId, viewId, propertyId, width)
+    if (!result.ok) {
+      patchColumn(propertyId, { width: base })
+      setError(result.message)
+    }
+  }
+  /** 컬럼을 `beforeId` 앞으로(`null` 이면 맨 뒤) — 로컬 순서를 먼저 바꾸고 실패면 되돌린다. 실패 이유를 돌려준다(없으면 `null`). */
+  const moveColumnTo = async (propertyId: string, beforeId: string | null): Promise<string | null> => {
+    const before = columns.map((c) => c.propertyId)
+    const after = reorderIds(before, propertyId, beforeId)
+    if (after.every((id, i) => id === before[i])) return null
+    const byId = (ids: readonly string[]) => (current: ViewColumn[]) =>
+      ids.flatMap((id) => current.find((c) => c.propertyId === id) ?? [])
+    setColumns(byId(after))
+    const result = await api.moveColumn(workspaceId, viewId, propertyId, beforeId)
+    if (result.ok) return null
+    setColumns(byId(before))
+    return result.message
+  }
+  const onColumnGrab = (id: string, e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    colGrab.current = { id, startX: e.clientX, active: false }
+  }
+  const dropForColumn = (id: string, x: number): ColumnDrop | null => {
+    const spans = [...(theadRef.current?.querySelectorAll<HTMLElement>('th[data-property-id]') ?? [])].map((th) => {
+      const rect = th.getBoundingClientRect()
+      return { id: th.dataset.propertyId ?? '', left: rect.left, right: rect.right }
+    })
+    return columnDropAt(spans, id, x)
+  }
+  const onColumnGrabMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = colGrab.current
+    if (g === null) return
+    if (!g.active && Math.abs(e.clientX - g.startX) < COLUMN_DRAG_THRESHOLD_PX) return
+    g.active = true
+    setColDrag({ id: g.id, drop: dropForColumn(g.id, e.clientX) })
+  }
+  const endColumnGrab = (e: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
+    const g = colGrab.current
+    colGrab.current = null
+    if (g === null) return
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+    setColDrag(null)
+    if (!g.active || cancelled) return
+    const drop = dropForColumn(g.id, e.clientX)
+    if (drop === null) return // 제자리 — 요청하지 않는다
+    void moveColumnTo(g.id, drop.beforeId).then((failure) => {
+      if (failure !== null) setError(failure)
+    })
+  }
   /** 잡은 행 · 잡은 y · 끌기가 시작됐는가(4px 를 넘었다) · 지금 줄을 그리게 한 다른 덩이(G-2c — 떠나면 그 줄을 지운다). */
   const rowGrab = useRef<{ id: string; startY: number; active: boolean; lane: GroupLane | null } | null>(null)
   const [draggingRow, setDraggingRow] = useState<string | null>(null)
@@ -2091,23 +2183,48 @@ export function DatabaseTable(props: {
           className={isList || isRecordRow ? 'block w-full text-sm' : 'table-fixed border-collapse text-sm'}
         >
           {/* List 는 머리 행을 화면에서 감춘다. 컬럼 이름은 스크린 리더에 남는다. */}
-          <thead role="rowgroup" className={isGrid ? undefined : 'sr-only'}>
+          <thead ref={theadRef} role="rowgroup" className={isGrid ? undefined : 'sr-only'}>
             <tr role="row">
-              {columns.map((column) => (
+              {columns.map((column) => {
+                const dropSide = colDrag?.drop?.markId === column.propertyId ? colDrag.drop.side : undefined
+                return (
                 <th
                   key={column.propertyId}
                   scope="col"
                   data-property-id={column.propertyId}
+                  // 끌고 있는 칸 · 놓을 자리의 표시선(칸 안쪽 가장자리 — 표 상자 밖으로 그리지 않는다)
+                  data-col-dragging={colDrag?.id === column.propertyId ? 'true' : undefined}
+                  data-col-drop={dropSide}
                   style={{ width: column.width ?? defaultColumnWidth(column.type) }}
                   // 머리 칸 — 디자인-6a(노션 실측: 높이 36px · 14px · 굵기 400 · 흐린 글자 · 아래 선만 — 머리에는 세로선이 없다)
-                  className="h-9 border-b border-[rgba(42,28,0,0.07)] px-2 text-left text-sm font-normal text-[rgb(125,122,117)] dark:border-[rgba(255,255,243,0.082)] dark:text-[#ada9a3]"
+                  className={`relative h-9 border-b border-[rgba(42,28,0,0.07)] px-2 text-left text-sm font-normal text-[rgb(125,122,117)] dark:border-[rgba(255,255,243,0.082)] dark:text-[#ada9a3] ${
+                    colDrag?.id === column.propertyId ? 'opacity-50' : ''
+                  } ${
+                    dropSide === 'before'
+                      ? 'shadow-[inset_2px_0_0_theme(colors.blue.500)]'
+                      : dropSide === 'after'
+                        ? 'shadow-[inset_-2px_0_0_theme(colors.blue.500)]'
+                        : ''
+                  }`}
                 >
                   {/*
                     `th` 에 truncate(overflow: hidden)를 걸지 않는다 — 머리 메뉴 팝오버가
                     잘린다. 자르는 것은 이름 칸뿐이다.
                   */}
                   <div className="flex items-center gap-1">
-                    <span className="min-w-0 flex-1 truncate">
+                    <span
+                      className={`min-w-0 flex-1 truncate ${canLayout && columns.length > 1 ? 'cursor-grab touch-none select-none' : ''}`}
+                      data-testid="db-column-grab"
+                      {...(canLayout && columns.length > 1
+                        ? {
+                            // 이름 자리를 끌어 순서를 바꾼다(CW-1) — 4px 이상 움직여야 끌기, 그 전에 떼면 그냥 클릭이다
+                            onPointerDown: (e: ReactPointerEvent<HTMLElement>) => onColumnGrab(column.propertyId, e),
+                            onPointerMove: onColumnGrabMove,
+                            onPointerUp: (e: ReactPointerEvent<HTMLElement>) => endColumnGrab(e, false),
+                            onPointerCancel: (e: ReactPointerEvent<HTMLElement>) => endColumnGrab(e, true),
+                          }
+                        : {})}
+                    >
                       <span aria-hidden className="mr-1.5 text-[rgb(142,139,134)] dark:text-neutral-500">
                         {TYPE_ICON[column.type]}
                       </span>
@@ -2126,7 +2243,7 @@ export function DatabaseTable(props: {
                     </span>
                     {/* 감춘 머리 안의 버튼은 Tab 으로는 닿는데 보이지 않는다 — List 에는 두지 않는다. 속성(원본)과 뷰 설정(그릇)을 함께
                         여는 메뉴라 둘 다 있어야 선다(N-2). */}
-                    {access.canEditStructure && viewAccess.canEditStructure && isGrid && (
+                    {canLayout && (
                       <ColumnMenu
                         name={column.name}
                         isTitle={column.type === 'title'}
@@ -2135,8 +2252,20 @@ export function DatabaseTable(props: {
                       />
                     )}
                   </div>
+                  {/* 폭 손잡이(CW-1) — `th` 안 오른쪽 끝(absolute). 구조를 고칠 수 있는 사람에게만 */}
+                  {canLayout && (
+                    <ColumnResizeHandle
+                      propertyId={column.propertyId}
+                      name={column.name}
+                      width={column.width ?? defaultColumnWidth(column.type)}
+                      savedWidth={column.width}
+                      onLive={(width) => patchColumn(column.propertyId, { width })}
+                      onCommit={(width, base) => void commitColumnWidth(column.propertyId, width, base)}
+                    />
+                  )}
                 </th>
-              ))}
+                )
+              })}
               {access.canEditStructure && isGrid && (
                 <th className="w-11 border-b border-[rgba(42,28,0,0.07)] p-0 dark:border-[rgba(255,255,243,0.082)]">
                   <AddColumn
@@ -2423,6 +2552,8 @@ export function DatabaseTable(props: {
                       // 남이 바꾼 칸(RT-4 ⑳) — 칠한 차례. 바탕은 아래 클래스 · 흐리기는 효과가 한다
                       data-remote-changed={remoteCells.get(`${row.id}/${column.propertyId}`)}
                       data-collapsed={collapsed || undefined}
+                      // 줄바꿈(CW-1) — 표 그리드의 켠 컬럼만. 칸이 자르던 글(`truncate`)을 펼쳐 행 높이가 는다
+                      data-wrap={isGrid && column.wrap ? 'true' : undefined}
                       title={isList && column.type !== 'title' ? column.name : undefined}
                       onMouseDown={(e) => onCellMouseDown(at, e)}
                       onFocus={() => onCellFocus(at)}
@@ -2445,7 +2576,7 @@ export function DatabaseTable(props: {
                             // 칸 — 디자인-6a(노션 실측: 오른쪽 · 아래 선만 · 옅은 따뜻한 회색 · 줄 37px — 겹친 선(border-collapse)은 칸 높이에 든다)
                             : `relative h-[37px] border-b border-r border-[rgba(42,28,0,0.07)] px-2 align-middle outline-none dark:border-[rgba(255,255,243,0.082)] ${
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
-                              } ${REMOTE_CELL}`
+                              } ${REMOTE_CELL} ${column.wrap ? WRAP_CELL : ''}`
                       }
                     >
                       {/*
