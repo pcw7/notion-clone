@@ -27,6 +27,7 @@ import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
 import { COLUMN_RATIO_KEY, DATABASE_TYPE, PAGE_TYPE } from '@/lib/block/types'
 import { isSafeLinkUrl } from '@/lib/contracts/link-url'
 import { customEmojiIdOfRun, mentionTarget, toPlainText, type RichTextRun } from '@/lib/contracts/rich-text'
+import { dateMentionLabel, dateMentionTitle, readDateMention } from '@/lib/editor/date-mention'
 import type { EditorBlock } from '@/lib/editor/document'
 import { codeSegments, grammarOf, loadGrammar } from '@/lib/editor/code-grammars'
 import { renderEquation } from '@/lib/editor/equation-render'
@@ -131,6 +132,9 @@ function RunView({ run, view, blockId }: { run: RichTextRun; view: PublicPageVie
       const name = view.people.get(target.id)
       return decorate(run, <span className="pub-mention">@{name ?? '알 수 없는 사람'}</span>)
     }
+    // 날짜 멘션(RM-1) — 보는 사람마다 "오늘" 이 다르므로 절대 날짜로(오늘 · 내일을 쓰지 않는다)
+    const date = readDateMention(run.mention)
+    if (date !== null) return decorate(run, <span className="pub-mention pub-mention-date" title={dateMentionTitle(date)}>{dateMentionLabel(date, null)}</span>)
     return decorate(run, run.plain_text ?? '')
   }
   const text = run.text?.content ?? run.plain_text ?? ''

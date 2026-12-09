@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto'
 import { micromark } from 'micromark'
 import { gfm, gfmHtml } from 'micromark-extension-gfm'
 
-import { DEFAULT_ANNOTATIONS, textRun, type Annotations, type RichTextRun } from '../contracts/rich-text.ts'
+import { DEFAULT_ANNOTATIONS, dateMentionRun, textRun, type Annotations, type RichTextRun } from '../contracts/rich-text.ts'
 import type { BlockType } from '../block/types.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import {
@@ -309,6 +309,13 @@ describe('② 서식은 이웃 글자와 무관하게 서식으로 읽힌다', (
     const { html } = convert([block('paragraph', [equation, run(' '), mention])])
     assert.deepEqual(tagTexts(html, 'code'), ['$a*b*c$'], html)
     assert.equal(textOf(html), '$a*b*c$ @박*씨')
+  })
+
+  test('날짜 멘션(RM-1)은 plain_text 그대로 — 링크 없이 글자(범위는 `시작 → 끝`)', () => {
+    const date = (start: string, end: string | null): RichTextRun => dateMentionRun({ start, end })
+    const { markdown, html } = convert([block('paragraph', [run('마감 '), date('2026-12-25', null), run(' · '), date('2026-12-25', '2026-12-28')])])
+    assert.equal(textOf(html), '마감 2026-12-25 · 2026-12-25 → 2026-12-28')
+    assert.ok(!markdown.includes('](') && !markdown.includes('mention:'), markdown)
   })
 })
 

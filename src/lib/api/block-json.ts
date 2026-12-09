@@ -304,7 +304,7 @@ const PAYLOAD_KEYS: Readonly<Record<WritableType, readonly string[]>> = {
 }
 
 function richText(raw: unknown, path: string): RichTextRun[] {
-  const parsed = parseApiRichText(raw, path)
+  const parsed = parseApiRichText(raw, path, { allowDate: true })
   return parsed.ok ? parsed.runs : fail(parsed.message)
 }
 

@@ -20,7 +20,7 @@ import type { Transaction } from '@tiptap/pm/state'
 import type * as Y from 'yjs'
 
 import { loadDocState } from '../collab/doc-store.ts'
-import { pageMentionRun, textRun, userMentionRun } from '../contracts/rich-text.ts'
+import { dateMentionRun, pageMentionRun, textRun, userMentionRun } from '../contracts/rich-text.ts'
 import { query, queryOne } from '../db/pool.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
@@ -121,6 +121,29 @@ describe('본문 저장이 멘션을 투영한다', () => {
       [pageId],
     )
     assert.deepEqual(events, [{ type: 'user.mentioned', payload: { block_id: blockId } }], 'payload 는 id 만 담는다')
+  })
+
+  test('★ 날짜 멘션(RM-1) — 행의 rich_text 에 그대로 남고 link_edge · 알림을 만들지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace()
+    const pageId = await mk(owner, '일정')
+    const blockId = randomUUID()
+    const date = dateMentionRun({ start: '2026-12-25', end: '2026-12-28' })
+    await save(owner, pageId, { blocks: [para([textRun('마감 '), date, textRun(' '), userMentionRun(member.userId)], blockId)] })
+
+    // 사람 멘션은 edge 한 줄 — 날짜 멘션은 아무 줄도 만들지 않는다
+    assert.deepEqual(await edgesOf(pageId), [{ source_block_id: blockId, target_kind: 'user', target_id: member.userId }])
+    const row = await queryOne<{ properties: { title?: { type: string; plain_text: string; mention?: unknown }[] } }>(`SELECT properties FROM block WHERE id = $1`, [blockId])
+    const kept = row?.properties.title?.find((run) => run.type === 'mention' && (run.mention as { type?: string }).type === 'date')
+    assert.ok(kept, '날짜 멘션이 행에 남는다')
+    assert.deepEqual(kept.mention, { type: 'date', date: { start: '2026-12-25', end: '2026-12-28', time_zone: null } })
+    assert.equal(kept.plain_text, '2026-12-25 → 2026-12-28', 'plain_text 가 그대로 남는다(검색 · 익스포트 · AI 읽기)')
+    assert.equal((await listInbox(owner.ctx)).length, 0, '날짜는 알림을 만들지 않는다')
+
+    // 날짜만 있는 페이지는 edge 가 비어 있다
+    const lone = await mk(owner, '날짜만')
+    await save(owner, lone, { blocks: [para([date])] })
+    assert.deepEqual(await edgesOf(lone), [])
   })
 
   test('나 자신을 멘션하면 edge 는 남고 알림은 없다', async (t) => {

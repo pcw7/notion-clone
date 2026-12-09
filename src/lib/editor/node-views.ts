@@ -14,7 +14,8 @@
  */
 
 import type { InlinePreview, InlinePreviewSource } from '../database/inline-preview.ts'
-import { attrString, blockIdOf } from './attr-read.ts'
+import { asRecord, attrString, blockIdOf } from './attr-read.ts'
+import { dateMentionNodeView, type DateMentionViewDeps } from './date-mention-view.ts'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { Decoration, EditorView, NodeView } from '@tiptap/pm/view'
 
@@ -46,7 +47,7 @@ import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { syncedBlockNodeView, type SyncedBlockViewDeps } from './synced-block-view.ts'
 import { atomLinkClick } from '../nav/link-click.ts'
 
-export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & BookmarkViewDeps & EmbedViewDeps & CodeViewDeps & TocViewDeps & BreadcrumbViewDeps & EquationViewDeps & InlineEquationViewDeps & ButtonViewDeps & CalloutViewDeps & AiBlockViewDeps & SyncedBlockViewDeps & {
+export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & BookmarkViewDeps & EmbedViewDeps & CodeViewDeps & TocViewDeps & BreadcrumbViewDeps & EquationViewDeps & InlineEquationViewDeps & ButtonViewDeps & CalloutViewDeps & AiBlockViewDeps & SyncedBlockViewDeps & DateMentionViewDeps & {
   isCollapsed: (blockId: string) => boolean
   toggleCollapsed: (blockId: string) => void
   /** 하위 페이지로 이동. */
@@ -443,12 +444,14 @@ function renderInlinePreview(box: HTMLElement, preview: InlinePreview | null, da
  * mention — 사람 · 페이지 칩. 이름은 노드에 없다(`schema.ts` — `plainText` 는 비어 있다). 권한으로 거른 맵에서 읽고,
  * 볼 수 없는 페이지는 자리만 보이고 열리지 않는다(하위 페이지 참조와 같은 규칙 · §3.2-22).
  */
-function mentionNodeView(node: PmNode, _view: EditorView, _getPos: () => number | undefined, deps: NodeViewDeps): NodeView {
+function mentionNodeView(node: PmNode, view: EditorView, getPos: () => number | undefined, deps: NodeViewDeps): NodeView {
   const emojiId = customEmojiIdOf(node.attrs.mention)
   if (emojiId !== null) return customEmojiNodeView(emojiId, deps)
+  // 날짜 멘션(RM-1) — 라벨은 그 자리에서 만들고 누르면 고르개(망가진 attr 은 `plainText` 나 "날짜" 로 그린다)
+  if (asRecord(node.attrs.mention).type === 'date') return dateMentionNodeView(node, view, getPos, deps)
   const target = mentionTargetOf(node.attrs.mention)
   if (target === null) {
-    // 날짜 등 아직 그리지 않는 멘션 — 저장된 평문이 있으면 그것, 없으면 표식만.
+    // 그 밖에 아직 그리지 않는 멘션 — 저장된 평문이 있으면 그것, 없으면 표식만.
     const dom = document.createElement('span')
     dom.className = 'blk-mention'
     dom.contentEditable = 'false'

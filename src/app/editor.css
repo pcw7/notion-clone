@@ -2206,6 +2206,10 @@ span.blk-equation {
 .blk-mention-page,
 .blk-editor a.blk-mention-page { cursor: pointer; text-decoration: underline; text-decoration-color: #9ca3af; text-underline-offset: 3px; }
 .blk-mention-denied { color: #9ca3af; cursor: default; text-decoration: none; }
+/* 날짜 칩(RM-1) — 편집할 수 있을 때만 누르는 손 모양 · 고르개는 편집기 밖(body)에 뜨는 작은 팝오버 */
+.blk-editor[contenteditable='true'] .blk-mention-date { cursor: pointer; }
+.blk-date-popover { position: fixed; z-index: 60; padding: 6px; }
+.blk-date-input { padding: 3px 6px; border: 1px solid #d4d4d4; border-radius: 4px; font-size: 0.8125rem; background: transparent; color: inherit; }
 /*
   커스텀 이모지(7c-3a) — 같은 멘션 노드다. 그림은 칩의 바탕 없이 글자 한 칸 높이로(유니코드 이모지처럼). 지웠거나 그림을 못 불러오면
   `:이름:` 글자(지운 것은 흐리게).

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 
 import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state'
 
-import { textRun } from '../contracts/rich-text.ts'
+import { textRun, validateRichText } from '../contracts/rich-text.ts'
 import type { EditorBlock } from './document.ts'
 import { docToPm, pmToDoc } from './pm-adapter.ts'
 import { findContainerById } from './pm-blocks.ts'
@@ -114,6 +114,24 @@ describe('넣기', () => {
     )
     assert.equal(runs[1].plain_text, '', '표시 텍스트를 싣지 않는다')
     assert.equal(mentionMenuState(done).active, false, '넣은 뒤 닫힌다')
+  })
+
+  test('★ 날짜 멘션(RM-1) — 한 트랜잭션 · 뒤 공백 · 값이 곧 내용이라 plain_text 가 start · 노션 API 모양', () => {
+    const s = type(caretAt(stateWith([blk(A, '마감 ')]), A, 3), '@내')
+    const dispatched: Transaction[] = []
+    const ok = insertMention(s, (tr: Transaction) => dispatched.push(tr), { kind: 'date', start: '2026-12-10' })
+    assert.equal(ok, true)
+    assert.equal(dispatched.length, 1, '한 트랜잭션 — Cmd+Z 한 번에 돌아온다')
+    const done = s.apply(dispatched[0])
+
+    const runs = pmToDoc(done.doc).blocks[0].title
+    assert.deepEqual(
+      runs.map((r) => (r.type === 'mention' ? `mention:${JSON.stringify(r.mention)}` : r.plain_text)),
+      ['마감 ', 'mention:{"type":"date","date":{"start":"2026-12-10","end":null,"time_zone":null}}', ' '],
+    )
+    assert.equal(runs[1].plain_text, '2026-12-10')
+    assert.equal(mentionMenuState(done).active, false, '넣은 뒤 닫힌다')
+    assert.equal(validateRichText(runs).length, 0, '계약 검증을 통과한다')
   })
 
   test('메뉴가 열려 있지 않으면 아무것도 하지 않는다', () => {

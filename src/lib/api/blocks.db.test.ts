@@ -261,6 +261,35 @@ describe('읽기', () => {
 // ── 쓰기 ──────────────────────────────────────────────────────────────
 
 describe('쓰기', () => {
+  test('★ 날짜 멘션(RM-1) — 쓰고 읽는다(노션 모양 · plain_text) · 틀린 날짜는 400 이고 아무것도 쌓지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const fx = await fixture('날짜 멘션')
+    const dated = (date: unknown) => ({
+      object: 'block',
+      type: 'paragraph',
+      paragraph: { rich_text: [{ type: 'text', text: { content: '마감 ' } }, { type: 'mention', mention: { type: 'date', date } }] },
+    })
+    const ok = await append(fx.member, fx.pageId, { children: [dated({ start: '2026-12-25' }), dated({ start: '2026-12-25', end: '2026-12-28', time_zone: 'Asia/Seoul' })] })
+    assert.equal(ok.status, 200, JSON.stringify(ok.body))
+    const [single, ranged] = results(ok)
+    assert.deepEqual(dig(single, 'paragraph', 'rich_text', 1, 'mention'), { type: 'date', date: { start: '2026-12-25', end: null, time_zone: null } })
+    assert.equal(plain(single, 'paragraph'), '마감 2026-12-25', 'plain_text 는 start')
+    assert.equal(plain(ranged, 'paragraph'), '마감 2026-12-25 → 2026-12-28', '범위면 start → end')
+
+    // 다시 읽어도 같다(본문 세션을 거쳐 Y.Doc 에서 투영된 값)
+    const again = results(await getChildren(fx.member, fx.pageId)).filter((x) => plain(x, 'paragraph').startsWith('마감'))
+    assert.equal(again.length, 2)
+    assert.deepEqual(dig(again[1], 'paragraph', 'rich_text', 1, 'mention'), { type: 'date', date: { start: '2026-12-25', end: '2026-12-28', time_zone: 'Asia/Seoul' } })
+    await assertBodyMatchesYDoc(fx.owner.ctx, fx.pageId)
+
+    // 틀린 날짜는 400 — 아무것도 쌓지 않는다
+    const settled = (await logOf(fx.pageId)).length
+    assertError(await append(fx.member, fx.pageId, { children: [dated({ start: '2026-02-30' })] }), 400, 'validation_error', /mention\.date\.start is invalid/)
+    assertError(await append(fx.member, fx.pageId, { children: [dated({ start: '2026-12-25', end: '2026-12-01' })] }), 400, 'validation_error', /mention\.date is invalid/)
+    assertError(await append(fx.member, fx.pageId, { children: [dated('내일')] }), 400, 'validation_error', /mention\.date should be an object/)
+    assert.equal((await logOf(fx.pageId)).length, settled, '거부한 쓰기는 update 를 남기지 않는다')
+  })
+
   test('★ 붙이기 — 끝 · after · position start · 블록 밑 · 표의 행 · 본문 세션 하나(출처 api · 토큰의 사람) · 거부', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const fx = await fixture('블록 붙이기')

@@ -134,6 +134,8 @@ import { openCommentThread } from './comment-events'
 import { PageIconView } from '../page-icon-view'
 import { PersonAvatar } from '@/app/person-avatar'
 import { customEmojiIdOf, type EmojiLabel } from '@/lib/editor/mention-label'
+import { dateMentionCandidates } from '@/lib/editor/date-mention-candidates'
+import { localDateString } from '@/lib/editor/date-mention'
 import { closeMentionMenu, insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
 import { collapsedAncestorsAt, findCounter, findStateOf, setFindQuery, stepFind } from '@/lib/editor/find-in-page'
 import { MENU_IDS, comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, setComboboxTarget } from '@/lib/editor/combobox-a11y'
@@ -189,6 +191,8 @@ type MentionLabelMap = {
 }
 
 type MentionCandidate = { kind: 'user' | 'page'; id: string; label: string; icon: PageIcon | null; avatarUrl?: string | null }
+/** `@` 메뉴의 한 줄 — 사람 · 페이지(서버가 준 후보) 또는 날짜(RM-1 · 친 글에서 그 자리에서 읽은 것 · `id` 는 `start`). */
+type MentionRow = MentionCandidate | { kind: 'date'; id: string; label: string; start: string }
 
 /**
  * 맵에 서버가 준 아이콘을 넣는다(8c-2) — `asked` 의 id 는 먼저 지운다. 서버는 **볼 수 있고 아이콘이 있는 것만** 주므로, 그사이 아이콘을
@@ -1246,9 +1250,15 @@ export function BodyEditor({
    * 이름을 맵에 **먼저** 넣는다. 노드에는 id 뿐이라 맵에 없으면 노드 뷰가 "…" 을 그린다 — 방금 고른 이름을 서버에 다시
    * 물을 이유가 없다. 역인덱스는 여기서 쓰지 않는다 — 프로젝터가 쓴다(정본 L1).
    */
-  const pickMention = useCallback((candidate: MentionCandidate) => {
+  const pickMention = useCallback((candidate: MentionRow) => {
     const view = viewRef.current
     if (!view) return
+    if (candidate.kind === 'date') {
+      // 날짜는 값 자체가 내용이다 — 맵에 넣을 이름이 없다(라벨은 그리는 쪽이 만든다 · RM-1)
+      insertMention(view.state, view.dispatch.bind(view), { kind: 'date', start: candidate.start })
+      view.focus()
+      return
+    }
     const map = candidate.kind === 'user' ? mentionLabelsRef.current.users : mentionLabelsRef.current.pages
     map.set(candidate.id, candidate.label)
     // 아이콘도 — 후보는 서버가 권한으로 거른 것이다(8c-2).
@@ -1767,6 +1777,8 @@ export function BodyEditor({
       pageIcon: (id) => pageIconsRef.current.get(id) ?? null,
       pageVerified: (id) => pageVerifiedRef.current.has(id),
       mentionLabel: (kind, id) => (kind === 'user' ? mentionLabelsRef.current.users : mentionLabelsRef.current.pages).get(id),
+      // 날짜 칩의 고르개(RM-1) — 편집할 수 있고 제안 모드가 아닐 때만(직접 고치기는 제안이 아니다)
+      dateEditable: () => editableRef.current && !suggestingRef.current,
       emojiLabel: (id) => mentionLabelsRef.current.emoji.get(id),
       onBlocked: (plan) => setStatus({ kind: 'error', message: plan.detail }),
       onRefused: (detail) => setStatus({ kind: 'error', message: detail }),
@@ -2135,6 +2147,14 @@ export function BodyEditor({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [menu.open, menu.index, items, execute])
 
+  // `@` 메뉴의 줄들 — 날짜(친 글에서 곧바로 읽는다 · 서버에 묻지 않는다)가 사람 · 페이지 **위에**. 위/아래 · Enter 가 이 한 줄 목록으로 돈다.
+  const mentionRows = useMemo<MentionRow[]>(() => {
+    if (!mentionUi.open) return mentionCandidates
+    const dates = dateMentionCandidates(mentionUi.query, localDateString()).map((d) => ({ kind: 'date' as const, id: d.start, label: d.label, start: d.start }))
+    return [...dates, ...mentionCandidates]
+  }, [mentionUi.open, mentionUi.query, mentionCandidates])
+  const dateRowCount = mentionRows.length - mentionCandidates.length
+
   // `@` 메뉴의 키 조작 — 슬래시 메뉴와 같은 규칙(IME 조합 중엔 손대지 않고, 먹은 키는 에디터까지 보내지 않는다).
   useEffect(() => {
     if (!mentionUi.open) return
@@ -2143,7 +2163,7 @@ export function BodyEditor({
       if (event.target !== viewRef.current?.dom) return
       if (event.isComposing) return
       if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) event.stopPropagation()
-      const count = Math.max(mentionCandidates.length, 1)
+      const count = Math.max(mentionRows.length, 1)
       if (event.key === 'ArrowDown') {
         event.preventDefault()
         setMentionUi((m) => ({ ...m, index: (m.index + 1) % count }))
@@ -2152,7 +2172,7 @@ export function BodyEditor({
         setMentionUi((m) => ({ ...m, index: (m.index - 1 + count) % count }))
       } else if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault()
-        const candidate = mentionCandidates[mentionUi.index]
+        const candidate = mentionRows[mentionUi.index]
         if (candidate) pickMention(candidate)
       } else if (event.key === 'Escape') {
         event.preventDefault()
@@ -2163,7 +2183,7 @@ export function BodyEditor({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [mentionUi.open, mentionUi.index, mentionCandidates, pickMention])
+  }, [mentionUi.open, mentionUi.index, mentionRows, pickMention])
 
   // `:` 메뉴의 후보 — 쿼리가 한 글자 이상일 때만(정본 ⑧). 목록이 로컬이라 곧바로 찾는다.
   const emojiCandidates = useMemo(
@@ -2181,12 +2201,12 @@ export function BodyEditor({
     if (!view) return
     const target = comboboxTarget({
       slash: { open: slashListOpen, index: menu.index, count: items.length },
-      mention: { open: mentionUi.open, index: mentionUi.index, count: mentionCandidates.length },
+      mention: { open: mentionUi.open, index: mentionUi.index, count: mentionRows.length },
       emoji: { open: emojiListOpen, index: emojiUi.index, count: emojiCandidates.length },
     })
     if (sameTarget(comboboxStateOf(view.state), target)) return
     view.dispatch(setComboboxTarget(view.state.tr, target))
-  }, [slashListOpen, menu.index, items.length, mentionUi.open, mentionUi.index, mentionCandidates.length, emojiListOpen, emojiUi.index, emojiCandidates.length])
+  }, [slashListOpen, menu.index, items.length, mentionUi.open, mentionUi.index, mentionRows.length, emojiListOpen, emojiUi.index, emojiCandidates.length])
 
   // `:` 메뉴의 키 조작 — 후보가 보일 때만 화살표 · Enter · Tab · Esc 를 먹는다(0건이면 Enter 는 줄바꿈 그대로 · 정본 ⑧). 닫는 `:` 는
   // 여기서 잡지 않는다 — 글자가 들어온 뒤 트랜잭션에서 본다(`syncEmojiMenu` · keydown 없이 들어오는 입력도 있다).
@@ -2601,14 +2621,21 @@ export function BodyEditor({
           style={{ left: mentionUi.left, top: mentionUi.top }}
           className="absolute z-10 max-h-72 w-64 overflow-auto popover-surface py-1"
         >
-          {mentionCandidates.length === 0 && (
+          {mentionRows.length === 0 && (
             // 07 F-07-08: 후보 0건이어도 팝업을 닫지 않는다 — 비어 있다고 말해 준다.
             <li className="px-3 py-1.5 text-sm text-neutral-500">
               {mentionUi.query === '' ? '사람이나 페이지 이름을 입력하세요' : '일치하는 사람 · 페이지가 없습니다'}
             </li>
           )}
-          {mentionCandidates.map((candidate, i) => (
+          {mentionRows.map((candidate, i) => (
             <li key={`${candidate.kind}:${candidate.id}`}>
+              {i === 0 && dateRowCount > 0 && (
+                // 날짜 묶음 머리(RM-1) — 날짜 후보가 있을 때만, 사람 · 페이지 위에
+                <div className="px-3 pt-1 text-xs text-neutral-400" aria-hidden="true">날짜</div>
+              )}
+              {i === dateRowCount && dateRowCount > 0 && mentionCandidates.length > 0 && (
+                <div className="mt-1 border-t border-neutral-200 px-3 pt-1 text-xs text-neutral-400 dark:border-neutral-700" aria-hidden="true">사람 · 페이지</div>
+              )}
               <button
                 type="button"
                 id={MENU_IDS.mention.option(i)}
@@ -2622,10 +2649,17 @@ export function BodyEditor({
                 }`}
               >
                 {/* 꼬리표 · 아이콘은 줄어들지 않는다 — 긴 제목이 꼬리표를 "페이 / 지"로 꺾었다(8c-2 화면 확인). */}
-                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'user' ? '사람' : '페이지'}</span>
+                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'date' ? '날짜' : candidate.kind === 'user' ? '사람' : '페이지'}</span>
                 {candidate.kind === 'page' && <PageIconView icon={candidate.icon} fallback />}
                 {candidate.kind === 'user' && <PersonAvatar userId={candidate.id} name={candidate.label} avatarUrl={candidate.avatarUrl} size={18} />}
-                <span>{candidate.kind === 'user' ? `@${candidate.label}` : candidate.label || '제목 없음'}</span>
+                {candidate.kind === 'date' ? (
+                  <span data-testid="mention-date-option" data-date={candidate.start}>
+                    {candidate.label}
+                    <span className="ml-2 text-xs text-neutral-400">{candidate.start}</span>
+                  </span>
+                ) : (
+                  <span>{candidate.kind === 'user' ? `@${candidate.label}` : candidate.label || '제목 없음'}</span>
+                )}
               </button>
             </li>
           ))}
