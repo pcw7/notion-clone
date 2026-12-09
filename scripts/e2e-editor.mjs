@@ -39542,7 +39542,8 @@ async function main() {
       const favPage = await sharedPage('OF5 즐겨찾기 문서', favText)
       const bothPage = await sharedPage('OF5 직접이자 즐겨찾기', `직접 받은 본문 ${stamp}`)
       const recentPages = []
-      for (let i = 0; i <= 10; i += 1) recentPages.push(await sharedPage(`OF5 최근 ${String(i).padStart(2, '0')}`, `최근 본문 ${i} ${stamp}`))
+      // 제목의 번호에 "번" 을 붙인다 — 뒤에 붙는 도장(숫자)에 "10" 이 들어 있으면 찾기(낱말마다 포함)가 열한 개 모두에 맞는다(FX-4 · 454988c 판)
+      for (let i = 0; i <= 10; i += 1) recentPages.push(await sharedPage(`OF5 최근 ${String(i).padStart(2, '0')}번`, `최근 본문 ${i} ${stamp}`))
       const SETTINGS = `${BASE}/w/${workspaceId}/settings?s=account.offline`
       const prefix = `${mate.userId}:`
 
@@ -39767,7 +39768,7 @@ async function main() {
           JSON.stringify(rows.slice(0, 3)))
 
         // 찾기
-        await setSearch('최근 10')
+        await setSearch('최근 10번')
         const found = await waitFor(`document.querySelectorAll('[data-testid="offline-item"]').length === 1`, 5000)
         check('★ 찾기 — 제목의 낱말로 거른다', found && (await listed())[0]?.id === recentPages[10], JSON.stringify((await listed()).map((r) => r.title)))
         await setSearch('없는 제목 낱말')
