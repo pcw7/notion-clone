@@ -41,6 +41,22 @@ function ymdOf(year: number, month: number, day: number): string | null {
   return parseDate(text) === null ? null : text
 }
 
+/**
+ * `@` 메뉴의 리마인더 후보(RM-2) — 쿼리가 `remind` · `reminder` · `리마인더` · `알림` 으로 시작하면 **뒤의 글을 날짜로 읽는다**(`dateMentionCandidates` 와
+ * 같은 규칙). 메뉴가 공백에서 닫히므로 띄어 쓸 수 없다 — `remind내일` · `리마인더내일` · `알림12월25일` 꼴이다(앞머리와 날짜 사이의 `:` 는 받는다).
+ * 후보는 리드 0 · 날짜만이다(오전 9시 — 서버의 `reminder_target_at`). 뒤가 비었거나 날짜가 아니면 빈 배열.
+ */
+const REMINDER_WORDS = ['reminder', 'remind', '리마인더', '알림'] as const
+
+export function reminderMentionCandidates(query: string, today: string): DateCandidate[] {
+  const q = query.replace(/\s+/g, '').toLowerCase()
+  const word = REMINDER_WORDS.find((w) => q.startsWith(w))
+  if (word === undefined) return []
+  const rest = q.slice(word.length).replace(/^[:：]/, '')
+  if (rest === '') return []
+  return dateMentionCandidates(rest, today).map((c) => ({ label: `리마인더: ${c.label} 오전 9시`, start: c.start }))
+}
+
 export function dateMentionCandidates(query: string, today: string): DateCandidate[] {
   const q = query.replace(/\s+/g, '').toLowerCase()
   if (q === '') return []

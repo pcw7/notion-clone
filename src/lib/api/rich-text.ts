@@ -82,7 +82,10 @@ export function toApiRichText(runs: readonly RichTextRun[], links: ApiLinks): Ap
       } else if (m.type === 'page' && typeof m.page?.id === 'string') {
         out.push({ type: 'mention', mention: { type: 'page', page: { id: m.page.id } }, annotations, plain_text: plain, href: links.pageUrl(m.page.id) })
       } else {
-        out.push({ type: 'mention', mention: { ...run.mention }, annotations, plain_text: plain, href: null })
+        // 칩의 리마인더(RM-2 — `mention.reminder`)는 내보내지 않는다: 노션 API 에도 없고, 남의 알림 설정이다
+        const shown: Record<string, unknown> = { ...run.mention }
+        delete shown.reminder
+        out.push({ type: 'mention', mention: shown, annotations, plain_text: plain, href: null })
       }
       continue
     }

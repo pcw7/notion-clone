@@ -5,14 +5,17 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { dateMentionCandidates } from './date-mention-candidates.ts'
+import { dateMentionCandidates, reminderMentionCandidates } from './date-mention-candidates.ts'
 import {
   addDays,
+  chipReminderOf,
+  chipReminderPast,
   dateChip,
   dateLabel,
   dateMentionLabel,
   dateMentionTitle,
   localDateString,
+  readChipReminder,
   readDateMention,
   withNewStart,
 } from './date-mention.ts'
@@ -169,6 +172,67 @@ describe('칩이 그릴 것 (dateChip) · 망가진 attr', () => {
   test('end · time_zone 이 망가져도 start 는 그린다', () => {
     const date = readDateMention({ type: 'date', date: { start: '2026-12-10', end: '2026-02-30', time_zone: 7 } })
     assert.deepEqual(date, { start: '2026-12-10', end: null, timeZone: null })
+  })
+})
+
+describe('칩의 리마인더 attr (RM-2)', () => {
+  const SEOUL = { lead_minutes: 1440, time_zone: 'Asia/Seoul' }
+
+  test('★ readChipReminder — 날짜만 0 · 1440 · 2880 · 10080 / 시각 0 · 5 · 10 · 15 · 30 · 60 · 120 · 1440 만', () => {
+    for (const lead of [0, 1440, 2880, 10080]) assert.deepEqual(readChipReminder({ lead_minutes: lead, time_zone: 'Asia/Seoul' }, '2026-12-25'), { lead_minutes: lead, time_zone: 'Asia/Seoul' })
+    for (const lead of [5, 30, 60, 120]) assert.equal(readChipReminder({ lead_minutes: lead, time_zone: 'Asia/Seoul' }, '2026-12-25'), null, '날짜만이면 분 단위가 없다')
+    for (const lead of [0, 5, 10, 15, 30, 60, 120, 1440]) assert.notEqual(readChipReminder({ lead_minutes: lead, time_zone: 'Asia/Seoul' }, '2026-12-25T10:00'), null)
+    assert.equal(readChipReminder({ lead_minutes: 2880, time_zone: 'Asia/Seoul' }, '2026-12-25T10:00'), null)
+    assert.equal(readChipReminder(SEOUL, null), null, '날짜가 없으면 리마인더도 없다')
+  })
+
+  test('망가진 값은 null · 던지지 않는다 · 정규형은 두 키만', () => {
+    for (const raw of [null, undefined, 1, 'x', [], { lead_minutes: '1440', time_zone: 'Asia/Seoul' }, { lead_minutes: 1440.5, time_zone: 'Asia/Seoul' }, { lead_minutes: 1440 }, { lead_minutes: 1440, time_zone: 7 }, { lead_minutes: 1440, time_zone: '../etc' }, { lead_minutes: 1440, time_zone: 'A'.repeat(65) }, { toString: 1 }]) {
+      assert.equal(readChipReminder(raw, '2026-12-25'), null)
+    }
+    assert.deepEqual(readChipReminder({ ...SEOUL, id: 'x', extra: 1 }, '2026-12-25'), SEOUL, '여분의 키는 떨어진다(id 를 받지 않는다)')
+  })
+
+  test('날짜 멘션이 아니면 리마인더가 없다 (chipReminderOf)', () => {
+    assert.deepEqual(chipReminderOf({ mention: { type: 'date', date: { start: '2026-12-25' } }, reminder: SEOUL }), SEOUL)
+    assert.equal(chipReminderOf({ mention: { type: 'user', user: { id: 'u' } }, reminder: SEOUL }), null)
+    assert.equal(chipReminderOf({ mention: { type: 'date', date: { start: 'nope' } }, reminder: SEOUL }), null)
+    assert.equal(chipReminderOf({ mention: {}, reminder: SEOUL }), null)
+  })
+
+  test('지남 — 날짜만이면 그날 09:00(리마인더의 타임존) − 리드', () => {
+    const date = { start: '2026-12-25', end: null, timeZone: null }
+    const zero = { lead_minutes: 0, time_zone: 'Asia/Seoul' }
+    // 서울 12-25 09:00 = 00:00Z
+    assert.equal(chipReminderPast(date, zero, new Date('2026-12-24T23:59:00Z')), false)
+    assert.equal(chipReminderPast(date, zero, new Date('2026-12-25T00:00:00Z')), true)
+    // 하루 전이면 12-24 09:00 서울 = 12-24 00:00Z
+    assert.equal(chipReminderPast(date, SEOUL, new Date('2026-12-23T23:59:00Z')), false)
+    assert.equal(chipReminderPast(date, SEOUL, new Date('2026-12-24T00:00:00Z')), true)
+    // 오프셋이 있는 시각은 그대로
+    const timed = { start: '2026-12-25T10:00:00+09:00', end: null, timeZone: null }
+    assert.equal(chipReminderPast(timed, { lead_minutes: 30, time_zone: 'Asia/Seoul' }, new Date('2026-12-25T00:29:00Z')), false)
+    assert.equal(chipReminderPast(timed, { lead_minutes: 30, time_zone: 'Asia/Seoul' }, new Date('2026-12-25T00:30:00Z')), true)
+  })
+})
+
+describe('@ 메뉴의 리마인더 후보 (reminderMentionCandidates · RM-2)', () => {
+  const labels = (q: string): string[] => reminderMentionCandidates(q, TODAY).map((c) => c.label)
+
+  test('★ remind · reminder · 리마인더 · 알림 으로 시작하면 뒤의 날짜를 읽는다', () => {
+    assert.deepEqual(reminderMentionCandidates('remind내일', TODAY), [{ label: '리마인더: 내일 오전 9시', start: '2026-12-10' }])
+    assert.deepEqual(labels('리마인더내일'), ['리마인더: 내일 오전 9시'])
+    assert.deepEqual(labels('알림내일'), ['리마인더: 내일 오전 9시'])
+    assert.deepEqual(labels('reminder12월25일'), ['리마인더: 12월 25일 오전 9시'])
+    assert.deepEqual(labels('Remind:오늘'), ['리마인더: 오늘 오전 9시'])
+  })
+
+  test('뒤가 비었거나 날짜가 아니면 · 앞머리가 다르면 없다', () => {
+    assert.deepEqual(labels('remind'), [])
+    assert.deepEqual(labels('리마인더'), [])
+    assert.deepEqual(labels('remind아무말'), [])
+    assert.deepEqual(labels('내일'), [], '날짜만 친 것은 날짜 후보의 몫이다')
+    assert.deepEqual(labels('알림장'), [])
   })
 })
 

@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto'
 
 import * as Y from 'yjs'
 
-import { pageMentionRun, textRun, DEFAULT_ANNOTATIONS, type RichTextRun } from '../contracts/rich-text.ts'
+import { dateMentionRun, pageMentionRun, textRun, DEFAULT_ANNOTATIONS, type RichTextRun } from '../contracts/rich-text.ts'
 import type { EditorDeps } from '../editor/create-editor.ts'
 import { createCollabEditorState } from './collab-editor.ts'
 import type { EditorBlock } from '../editor/document.ts'
@@ -187,6 +187,39 @@ describe('④ 인라인 원자', () => {
     assert.deepEqual(title[1]?.mention, { type: 'page', page: { id: target } })
     assert.equal(title[1]?.plain_text, '')
     assertRepaired(ydoc, 'invalid_inline_fixed')
+  })
+
+  test('★ 칩의 리마인더(RM-2) — 멀쩡하면 그대로 · 목록 밖 리드 · 날짜 아닌 멘션의 reminder · 망가진 값은 지운다', () => {
+    const date = dateMentionRun({ start: '2099-06-15' })
+    const para = block('paragraph', [textRun('앞 '), date, textRun(' '), pageMentionRun(randomUUID())])
+    const ydoc = createBodyYDoc({ blocks: [para] })
+    const atoms = contentOf(ydoc, para.id).toArray().filter((c): c is Y.XmlElement => c instanceof Y.XmlElement && c.nodeName === 'mention')
+    const [chip, page] = atoms
+    assert.ok(chip && page)
+
+    // 멀쩡한 리마인더는 고칠 것이 없다
+    write(chip, 'reminder', { lead_minutes: 1440, time_zone: 'Asia/Seoul' })
+    assert.deepEqual(readBodyYDoc(ydoc, PAGE).fixes, [], '멀쩡한 리마인더를 고쳤다')
+    const kept = readBodyYDoc(ydoc, PAGE).doc.blocks[0]?.title?.find((r) => r.type === 'mention' && (r.mention as { type?: string }).type === 'date')
+    assert.deepEqual((kept?.mention as { reminder?: unknown }).reminder, { lead_minutes: 1440, time_zone: 'Asia/Seoul' })
+
+    // 목록 밖 리드 · 날짜가 아닌 멘션의 reminder · 망가진 값 · 여분의 키(id)
+    for (const [target, value] of [
+      [chip, { lead_minutes: 7, time_zone: 'Asia/Seoul' }],
+      [chip, { lead_minutes: 1440, time_zone: 'x'.repeat(200) }],
+      [chip, 'text'],
+      [chip, { lead_minutes: 1440, time_zone: 'Asia/Seoul', id: randomUUID() }],
+      [page, { lead_minutes: 1440, time_zone: 'Asia/Seoul' }],
+    ] as const) {
+      write(target, 'reminder', value)
+      assert.doesNotThrow(() => JSON.stringify(pmToDoc(readBodyPm(ydoc))))
+      assertRepaired(ydoc, 'invalid_inline_fixed')
+      const title = readBodyYDoc(ydoc, PAGE).doc.blocks[0]?.title ?? []
+      const reminders = title.flatMap((r) => (r.type === 'mention' && (r.mention as { reminder?: unknown }).reminder !== undefined ? [(r.mention as { reminder: unknown }).reminder] : []))
+      // 날짜 멘션이 정규형이 된 값(여분의 키만 떨어진 경우)이거나 아예 없다 — 목록 밖 · 다른 멘션의 것은 없다
+      for (const r of reminders) assert.deepEqual(Object.keys(r as object).sort(), ['lead_minutes', 'time_zone'])
+      assert.equal(page.getAttribute('reminder' as never) ?? null, null, '날짜가 아닌 멘션에 리마인더가 남았다')
+    }
   })
 })
 

@@ -85,12 +85,16 @@ export async function runReminderFire(
       )
       if (claimed === null) return 'lost'
 
-      // 페이지가 살아 있고 · (날짜 속성이면) 그 속성이 살아 있는 날짜 속성이어야 울린다
+      // 페이지가 살아 있고 · (날짜 속성이면) 그 속성이 살아 있는 날짜 속성이어야 울린다. 속성이 없으면(본문 칩 — RM-2) 그 블록이 이 페이지의
+      // **살아 있는 본문 블록**이어야 한다(블록 행이 있고 · 이 페이지에 속하고 · 휴지통이 아니다)
       const alive = await tx.queryMaybe<{ ok: boolean }>(
         `SELECT true AS ok FROM block b
           WHERE b.id = $1 AND b.lifecycle = 'live'
-            AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM property p WHERE p.id = $2 AND p.deleted_at IS NULL AND p.type = 'date'))`,
-        [claimed.page_id, claimed.property_id],
+            AND (CASE WHEN $2::text IS NOT NULL
+                      THEN EXISTS (SELECT 1 FROM property p WHERE p.id = $2 AND p.deleted_at IS NULL AND p.type = 'date')
+                      ELSE EXISTS (SELECT 1 FROM block cb WHERE cb.id = $3 AND cb.workspace_id = b.workspace_id AND b.id = ANY(cb.ancestor_path))
+                 END)`,
+        [claimed.page_id, claimed.property_id, claimed.block_id],
       )
       if (alive === null) return 'suppressed'
 

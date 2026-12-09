@@ -134,8 +134,8 @@ import { openCommentThread } from './comment-events'
 import { PageIconView } from '../page-icon-view'
 import { PersonAvatar } from '@/app/person-avatar'
 import { customEmojiIdOf, type EmojiLabel } from '@/lib/editor/mention-label'
-import { dateMentionCandidates } from '@/lib/editor/date-mention-candidates'
-import { localDateString } from '@/lib/editor/date-mention'
+import { dateMentionCandidates, reminderMentionCandidates } from '@/lib/editor/date-mention-candidates'
+import { browserTimeZone, localDateString } from '@/lib/editor/date-mention'
 import { closeMentionMenu, insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
 import { collapsedAncestorsAt, findCounter, findStateOf, setFindQuery, stepFind } from '@/lib/editor/find-in-page'
 import { MENU_IDS, comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, setComboboxTarget } from '@/lib/editor/combobox-a11y'
@@ -192,7 +192,7 @@ type MentionLabelMap = {
 
 type MentionCandidate = { kind: 'user' | 'page'; id: string; label: string; icon: PageIcon | null; avatarUrl?: string | null }
 /** `@` 메뉴의 한 줄 — 사람 · 페이지(서버가 준 후보) 또는 날짜(RM-1 · 친 글에서 그 자리에서 읽은 것 · `id` 는 `start`). */
-type MentionRow = MentionCandidate | { kind: 'date'; id: string; label: string; start: string }
+type MentionRow = MentionCandidate | { kind: 'date'; id: string; label: string; start: string; remind?: boolean }
 
 /**
  * 맵에 서버가 준 아이콘을 넣는다(8c-2) — `asked` 의 id 는 먼저 지운다. 서버는 **볼 수 있고 아이콘이 있는 것만** 주므로, 그사이 아이콘을
@@ -1255,7 +1255,12 @@ export function BodyEditor({
     if (!view) return
     if (candidate.kind === 'date') {
       // 날짜는 값 자체가 내용이다 — 맵에 넣을 이름이 없다(라벨은 그리는 쪽이 만든다 · RM-1)
-      insertMention(view.state, view.dispatch.bind(view), { kind: 'date', start: candidate.start })
+      // 리마인더 후보(RM-2)는 리드 0 · 지금 브라우저의 타임존 — 받는 사람은 이 update 를 쓰는 사람이다(서버가 투영에서 정한다)
+      insertMention(view.state, view.dispatch.bind(view), {
+        kind: 'date',
+        start: candidate.start,
+        ...(candidate.remind === true ? { reminder: { lead_minutes: 0, time_zone: browserTimeZone() } } : {}),
+      })
       view.focus()
       return
     }
@@ -2150,8 +2155,11 @@ export function BodyEditor({
   // `@` 메뉴의 줄들 — 날짜(친 글에서 곧바로 읽는다 · 서버에 묻지 않는다)가 사람 · 페이지 **위에**. 위/아래 · Enter 가 이 한 줄 목록으로 돈다.
   const mentionRows = useMemo<MentionRow[]>(() => {
     if (!mentionUi.open) return mentionCandidates
-    const dates = dateMentionCandidates(mentionUi.query, localDateString()).map((d) => ({ kind: 'date' as const, id: d.start, label: d.label, start: d.start }))
-    return [...dates, ...mentionCandidates]
+    const today = localDateString()
+    const dates = dateMentionCandidates(mentionUi.query, today).map((d) => ({ kind: 'date' as const, id: d.start, label: d.label, start: d.start }))
+    // `remind내일` · `리마인더내일` · `알림내일`(RM-2) — 날짜 후보 위에 "리마인더: 내일 오전 9시"
+    const reminds = reminderMentionCandidates(mentionUi.query, today).map((d) => ({ kind: 'date' as const, id: `remind:${d.start}`, label: d.label, start: d.start, remind: true }))
+    return [...reminds, ...dates, ...mentionCandidates]
   }, [mentionUi.open, mentionUi.query, mentionCandidates])
   const dateRowCount = mentionRows.length - mentionCandidates.length
 
@@ -2649,11 +2657,11 @@ export function BodyEditor({
                 }`}
               >
                 {/* 꼬리표 · 아이콘은 줄어들지 않는다 — 긴 제목이 꼬리표를 "페이 / 지"로 꺾었다(8c-2 화면 확인). */}
-                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'date' ? '날짜' : candidate.kind === 'user' ? '사람' : '페이지'}</span>
+                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'date' ? (candidate.remind === true ? '리마인더' : '날짜') : candidate.kind === 'user' ? '사람' : '페이지'}</span>
                 {candidate.kind === 'page' && <PageIconView icon={candidate.icon} fallback />}
                 {candidate.kind === 'user' && <PersonAvatar userId={candidate.id} name={candidate.label} avatarUrl={candidate.avatarUrl} size={18} />}
                 {candidate.kind === 'date' ? (
-                  <span data-testid="mention-date-option" data-date={candidate.start}>
+                  <span data-testid={candidate.remind === true ? 'mention-remind-option' : 'mention-date-option'} data-date={candidate.start}>
                     {candidate.label}
                     <span className="ml-2 text-xs text-neutral-400">{candidate.start}</span>
                   </span>

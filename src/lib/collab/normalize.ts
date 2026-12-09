@@ -64,6 +64,7 @@ import { isRefType, MAX_TREE_DEPTH, MIN_COLUMNS, specOf, type BlockFormat, type 
 import { isPlainRecord, jsonSafe, sameJsonValue, withoutNul } from '../contracts/json-safe.ts'
 import { isUuid } from '../ids.ts'
 import { ATOM_MARKS_ATTR, atomMarksAttr, INLINE_ATOM_NODES } from '../editor/atom-marks.ts'
+import { chipReminderOf } from '../editor/date-mention.ts'
 import {
   blockSchema,
   blockTypeOfNode,
@@ -245,6 +246,10 @@ function cleanInline(child: PmNode): PmNode | null {
     if (mention !== child.attrs.mention) set('mention', mention)
     const plainText = typeof child.attrs.plainText === 'string' ? withoutNul(child.attrs.plainText) : ''
     if (plainText !== child.attrs.plainText) set('plainText', plainText)
+    // 칩의 리마인더(RM-2) — 날짜 멘션의 것만 · 목록의 리드 · 모양이 맞는 타임존만. 아니면 지운다(수선이 Y.Doc 에 쓴다).
+    // 읽기는 `mention` 을 고친 값이 아니라 attr 그대로 본다 — 위에서 고친 `mention` 도 같은 날짜를 말한다.
+    const reminder = chipReminderOf({ mention, reminder: child.attrs.reminder })
+    if (!sameJsonValue(child.attrs.reminder ?? null, reminder)) set('reminder', reminder)
   }
   return attrs === child.attrs ? child : child.type.create(attrs, null, child.marks)
 }

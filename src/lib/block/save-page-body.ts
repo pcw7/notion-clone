@@ -66,6 +66,7 @@ import { plainTitleOf } from './page.ts'
 import { pageIconOfFormat, readPageIcon, type PageIcon } from './page-icon.ts'
 import { indexPageText } from '../search/index-page.ts'
 import { notifyMentions } from '../notification/fanout.ts'
+import { projectChipReminders } from './chip-reminders.ts'
 import { projectLinkEdges } from './link-edges.ts'
 import { countFileReferences, fileReferenceDelta } from './image.ts'
 import { can } from '../permissions/levels.ts'
@@ -751,6 +752,12 @@ async function projectRows(
   if (edges.newUserIds.length > 0 && !quietMentions) {
     await notifyMentions(tx, ctx, { pageId, blockId: edges.firstBlockId, userIds: edges.newUserIds })
   }
+
+  // ── 본문 칩의 리마인더 (RM-2 · F-11-10) ────────────────────────────
+  //
+  // 링크 역인덱스 옆 — 같은 까닭 · 같은 트랜잭션이다. 문서의 (블록 · 날짜 · 리드 · 타임존) 집합에 `reminder` 행을 맞춘다. 받는 사람은 행위자
+  // `ctx`: 리마인더 attr 을 넣거나 바꾸거나 지운 update 는 미루지 않으므로(`doc-store.ts` `touchedMentions`) 그 참여자의 세션이 여기까지 온다.
+  await projectChipReminders(tx, ctx, pageId, projection.blocks)
 
   return {
     ok: true,
