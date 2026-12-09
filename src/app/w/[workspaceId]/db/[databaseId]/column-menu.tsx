@@ -5,7 +5,8 @@
  *
  *   *"헤더 `···` → `Wrap column` / `Freeze up to column` / `Hide in view`"* (F-04-02)
  *
- * 정렬 · 이름 바꾸기 · 보기에서 숨기기 · 속성 삭제. 줄바꿈 · 고정 · 폭은 아직 없다.
+ * 정렬 · 이름 바꾸기 · 보기에서 숨기기 · 속성 삭제 · 줄바꿈 · 왼쪽 · 오른쪽으로 옮기기(CW-1 — 폭은 머리 칸의 손잡이, 순서는 머리를
+ * 끌어서도 바꾼다 · 이 둘이 키보드 대안이다). 고정(freeze)은 아직 없다.
  *
  * ──────────────────────────────────────────────────────────────────────
  * 삭제는 메뉴 안에서 한 번 더 묻는다
@@ -59,6 +60,10 @@ export function ColumnMenu({
   onPrefix,
   onHide,
   onDelete,
+  wrap,
+  onWrap,
+  canMove,
+  onMove,
   formulaEdit,
   buttonEdit,
   rollupFunctions,
@@ -87,6 +92,12 @@ export function ColumnMenu({
   onPrefix?: (prefix: string) => Promise<string | null>
   onHide: () => Promise<string | null>
   onDelete: () => Promise<string | null>
+  /** 이 뷰에서 이 열을 줄바꿈하는가(CW-1). 없으면 항목이 서지 않는다. */
+  wrap?: boolean
+  onWrap?: (wrap: boolean) => Promise<string | null>
+  /** 한 칸 왼쪽 · 오른쪽으로 옮긴다(CW-1) — 갈 곳이 없는 쪽(양 끝)은 `false`(항목은 서되 비활성). `onMove` 가 없으면 두 항목이 서지 않는다. */
+  canMove?: { readonly left: boolean; readonly right: boolean }
+  onMove?: (direction: 'left' | 'right') => Promise<string | null>
   /** 수식 속성의 "식 고치기"(2i-3b) — 편집기를 그린다. 끝나면(저장 · 취소) `close` 를 부른다. 없으면 항목이 서지 않는다. */
   formulaEdit?: (close: () => void) => ReactNode
   /** 버튼 속성의 "버튼 설정"(5a-3) — 편집기를 그린다. 끝나면(저장 · 취소) `close` 를 부른다. 없으면 항목이 서지 않는다. */
@@ -289,6 +300,29 @@ export function ColumnMenu({
                 <MenuItem testId="db-column-autofill" disabled={busy} onClick={() => setStep('autofill')}>
                   AI 자동 채우기{autofillOn === true ? ' ✦' : ''}
                 </MenuItem>
+              )}
+              {wrap !== undefined && onWrap !== undefined && (
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={wrap}
+                  data-testid="db-column-wrap"
+                  disabled={busy}
+                  onClick={() => void run(() => onWrap(!wrap))}
+                  className="rounded px-2 py-1 text-left hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
+                >
+                  {wrap ? '✓ ' : ''}줄바꿈
+                </button>
+              )}
+              {canMove !== undefined && onMove !== undefined && (
+                <>
+                  <MenuItem testId="db-column-move-left" disabled={busy || !canMove.left} onClick={() => void run(() => onMove('left'))}>
+                    왼쪽으로 옮기기
+                  </MenuItem>
+                  <MenuItem testId="db-column-move-right" disabled={busy || !canMove.right} onClick={() => void run(() => onMove('right'))}>
+                    오른쪽으로 옮기기
+                  </MenuItem>
+                </>
               )}
               {!isTitle && (
                 <MenuItem testId="db-column-hide" disabled={busy} onClick={() => void run(onHide)}>

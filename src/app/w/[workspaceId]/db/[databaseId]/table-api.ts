@@ -81,6 +81,8 @@ export function messageOf(status: number, body: ErrorBody): string {
       return '필터를 확인하세요.'
     case 'invalid_sorts':
       return '정렬을 확인하세요.'
+    case 'invalid_width':
+      return '컬럼 폭은 40~2000px 사이여야 합니다.'
     case 'title_required':
       return '제목 속성은 숨길 수 없습니다.'
     case 'title_immutable':
@@ -1136,6 +1138,48 @@ export function setColumnVisible(
   return call(
     `${base(workspaceId)}/views/${viewId}/columns/${encodeURIComponent(propertyId)}`,
     { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ visible }) },
+    () => null,
+  )
+}
+
+/** 이 뷰에서 이 열의 폭(px)을 바꾼다(CW-1). `null` 이면 자동 폭. 범위 밖은 서버가 `invalid_width` 로 거부한다. */
+export function setColumnWidth(
+  workspaceId: string,
+  viewId: string,
+  propertyId: string,
+  width: number | null,
+): Promise<ApiResult<null>> {
+  return call(
+    `${base(workspaceId)}/views/${viewId}/columns/${encodeURIComponent(propertyId)}`,
+    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ width }) },
+    () => null,
+  )
+}
+
+/** 이 뷰에서 이 열의 줄바꿈을 켜고 끈다(CW-1). */
+export function setColumnWrap(
+  workspaceId: string,
+  viewId: string,
+  propertyId: string,
+  wrap: boolean,
+): Promise<ApiResult<null>> {
+  return call(
+    `${base(workspaceId)}/views/${viewId}/columns/${encodeURIComponent(propertyId)}`,
+    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ wrap }) },
+    () => null,
+  )
+}
+
+/** 이 뷰에서 컬럼을 `beforeId` 앞으로 옮긴다(CW-1 · `null` 이면 맨 뒤). 숨긴 컬럼 사이의 자리는 서버가 계산한다. */
+export function moveColumn(
+  workspaceId: string,
+  viewId: string,
+  propertyId: string,
+  beforeId: string | null,
+): Promise<ApiResult<null>> {
+  return call(
+    `${base(workspaceId)}/views/${viewId}/columns/${encodeURIComponent(propertyId)}`,
+    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ beforeId }) },
     () => null,
   )
 }

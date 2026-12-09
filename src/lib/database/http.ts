@@ -227,6 +227,7 @@ export function viewFailureStatus(reason: ViewFailure): number {
     case 'unsupported_type':
     case 'invalid_filter':
     case 'invalid_sorts':
+    case 'invalid_width':
     case 'title_required':
     case 'invalid_group':
     case 'group_required':

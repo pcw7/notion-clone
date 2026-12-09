@@ -87,6 +87,7 @@ import {
   type SubItemDisplay,
   type SubItemFilterScope,
 } from './sub-item-scope.ts'
+import { COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN } from './cell-format.ts'
 import { readLiveTemplate } from './template.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
 import type { ValidationIssue } from '../contracts/rich-text.ts'
@@ -230,6 +231,8 @@ export type ViewFailure =
   | 'unsupported_type'
   | 'invalid_filter'
   | 'invalid_sorts'
+  /** 컬럼 폭이 정수가 아니거나 `COLUMN_WIDTH_MIN`~`COLUMN_WIDTH_MAX` 밖이다(CW-1). */
+  | 'invalid_width'
   | 'last_view'
   /** 제목 컬럼은 숨길 수 없다(F-04-12). */
   | 'title_required'
@@ -1429,8 +1432,13 @@ export async function setViewColumn(
   propertyId: string,
   input: SetColumnInput,
 ): Promise<ViewResult<ViewDetail>> {
-  if (input.width !== undefined && input.width !== null && !(Number.isInteger(input.width) && input.width > 0)) {
-    return fail('invalid_sorts')
+  // CW-1: 폭은 정수이고 [COLUMN_WIDTH_MIN, COLUMN_WIDTH_MAX] 안이어야 한다(`null` 은 자동 폭).
+  if (
+    input.width !== undefined &&
+    input.width !== null &&
+    !(Number.isInteger(input.width) && input.width >= COLUMN_WIDTH_MIN && input.width <= COLUMN_WIDTH_MAX)
+  ) {
+    return fail('invalid_width')
   }
 
   return withCommandTransaction(async (tx) => {
