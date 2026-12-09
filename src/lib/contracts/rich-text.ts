@@ -13,6 +13,7 @@
  */
 
 import { isUuid } from '../ids.ts'
+import { datePlainText, validateDateObject } from './date-value.ts'
 import { jsonSafe } from './json-safe.ts'
 
 // ── 색 ────────────────────────────────────────────────────────────────
@@ -290,6 +291,14 @@ export function validateRichText(value: unknown, path = 'rich_text'): Validation
       } else if (m.type === 'custom_emoji' && customEmojiIdOfRun(run as RichTextRun) === null) {
         // 커스텀 이모지(7c-3a)도 id 가 전부다 — 이름 · 주소는 싣지 않는다(정본 §3.4 [보강] 커스텀 이모지 ⑦).
         issues.push({ path: `${p}.mention.custom_emoji.id`, message: '이모지 id 가 uuid 여야 합니다' })
+      } else if (m.type === 'date') {
+        // 날짜 멘션(RM-1)은 DB 날짜 속성과 같은 문법 · 같은 함수다(`date-value.ts`). 모르는 필드는 무시한다(다른 멘션과 같다).
+        const d = m.date
+        if (typeof d !== 'object' || d === null || Array.isArray(d)) {
+          issues.push({ path: `${p}.mention.date`, message: '객체여야 합니다' })
+        } else {
+          issues.push(...validateDateObject(d as Record<string, unknown>, `${p}.mention.date`))
+        }
       }
     }
   })
@@ -415,6 +424,24 @@ export function customEmojiMentionRun(emojiId: string, annotations: Partial<Anno
     plain_text: '',
     href: null,
     mention: { type: 'custom_emoji', custom_emoji: { id: emojiId } },
+  }
+}
+
+/**
+ * 날짜 멘션 런(RM-1) — 노션 API 모양 `mention: { type: 'date', date: { start, end, time_zone } }`. 사람 · 페이지 멘션과 달리 날짜는 값 자체가
+ * 내용이라 `plain_text` 를 저장한다(`start` · 범위면 `start → end`) — 익스포트 · 검색 · AI 읽기가 그대로 글자를 얻는다. 정본 §3.8 [보강 RM-1].
+ */
+export function dateMentionRun(
+  date: { start: string; end?: string | null; time_zone?: string | null },
+  annotations: Partial<Annotations> = {},
+): RichTextRun {
+  const end = date.end ?? null
+  return {
+    type: 'mention',
+    annotations: { ...DEFAULT_ANNOTATIONS, ...annotations },
+    plain_text: datePlainText(date.start, end),
+    href: null,
+    mention: { type: 'date', date: { start: date.start, end, time_zone: date.time_zone ?? null } },
   }
 }
 

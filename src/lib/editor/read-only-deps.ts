@@ -57,6 +57,8 @@ export function readOnlyEditorDeps(workspaceId: string, labels: PreviewLabels): 
     breadcrumbTrail: () => null,
     pageRefTitle: (id) => lookup(labels.pages, id),
     mentionLabel: (kind, id) => lookup(kind === 'user' ? labels.users : labels.pages, id),
+    // 날짜 칩의 고르개(RM-1)는 미리보기에서 열리지 않는다
+    dateEditable: () => false,
     emojiLabel: (id) => (labels.emoji !== undefined && Object.hasOwn(labels.emoji, id) ? labels.emoji[id] : undefined),
     pageIcon: (id) => (Object.hasOwn(labels.pageIcons, id) ? labels.pageIcons[id] : null),
   }

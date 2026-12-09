@@ -9,8 +9,8 @@
  *   · 멘션의 `plain_text` 는 저장된 것 그대로다 — 이름 · 제목을 싣지 않는다(저장하지 않는 값이다 · `contracts/rich-text.ts` 멘션 절)
  *
  * 받기 — 노션의 요청 모양(`type` 생략 · `annotations` 일부만 · `plain_text` · `href` 없음)을 우리 런으로 채운다. **엄격하게** — 틀리면 그
- * 자리를 영어로 말한다(노션의 `body failed validation` 말투). 받는 것: 글자(링크 포함) · 수식 · 사람 멘션 · 페이지 멘션. 그 밖의 멘션(날짜 ·
- * 데이터베이스 · 링크 미리보기 …)은 `validation_error`(우리 칸이 그리지 않는다).
+ * 자리를 영어로 말한다(노션의 `body failed validation` 말투). 받는 것: 글자(링크 포함) · 수식 · 사람 멘션 · 페이지 멘션 · (블록 본문만 —
+ * `allowDate`) 날짜 멘션(RM-1). 그 밖의 멘션(데이터베이스 · 링크 미리보기 …)과 코멘트 · 속성 값의 날짜 멘션은 `validation_error`(우리 칸이 그리지 않는다).
  */
 
 import {
@@ -19,6 +19,7 @@ import {
   MAX_LINK_URL,
   MAX_RICH_TEXT_RUNS,
   MAX_RUN_CONTENT,
+  dateMentionRun,
   equationRun,
   isColor,
   normalizeRichText,
@@ -28,6 +29,7 @@ import {
   type Annotations,
   type RichTextRun,
 } from '../contracts/rich-text.ts'
+import { validateDateObject } from '../contracts/date-value.ts'
 import { canonicalizeRuns } from '../editor/rich-text-ops.ts'
 import { parseApiId, shownValue } from './v1-protocol.ts'
 
@@ -126,7 +128,7 @@ function kindOf(item: Record<string, unknown>): unknown {
  * 노션의 rich text 배열(요청) → 우리 런. 빈 배열은 "비운다" 다. 이웃한 같은 서식의 글자 런은 합친다(`normalizeRichText` — 노션도 합쳐
  * 돌려줄 수 있다). `path` 는 오류 글의 자리(`body.properties.Name.title`).
  */
-export function parseApiRichText(raw: unknown, path: string): RichTextParse {
+export function parseApiRichText(raw: unknown, path: string, options: { readonly allowDate?: boolean } = {}): RichTextParse {
   if (!Array.isArray(raw)) return bad(`${path} should be an array, instead was ${shownValue(raw)}.`)
   if (raw.length > MAX_RICH_TEXT_RUNS) return bad(`${path} should have at most ${MAX_RICH_TEXT_RUNS} items, instead had ${raw.length}.`)
   const runs: RichTextRun[] = []
@@ -173,6 +175,18 @@ export function parseApiRichText(raw: unknown, path: string): RichTextParse {
         const id = parseApiId(target?.id)
         if (id === null) return bad(`${at}.mention.${mentionKind}.id should be a valid uuid, instead was ${shownValue(target?.id)}.`)
         runs.push(mentionKind === 'user' ? userMentionRun(id, annotations) : pageMentionRun(id, annotations))
+        continue
+      }
+      if (mentionKind === 'date' && options.allowDate === true) {
+        // 날짜 멘션(RM-1) — 블록 본문만 받는다(코멘트 · 속성 값은 아래 400 그대로). 문법은 DB 날짜 속성과 같은 함수다.
+        const date = mention.date
+        if (typeof date !== 'object' || date === null || Array.isArray(date)) {
+          return bad(`${at}.mention.date should be an object, instead was ${shownValue(date)}.`)
+        }
+        const issues = validateDateObject(date as Record<string, unknown>, `${at}.mention.date`)
+        if (issues.length > 0) return bad(`${issues[0].path} is invalid: ${issues[0].message}.`)
+        const d = date as { start: string; end?: string | null; time_zone?: string | null }
+        runs.push(dateMentionRun({ start: d.start, end: d.end ?? null, time_zone: d.time_zone ?? null }, annotations))
         continue
       }
       return bad(`${at}.mention.type ${shownValue(mentionKind)} is not supported. Use "user" or "page".`)

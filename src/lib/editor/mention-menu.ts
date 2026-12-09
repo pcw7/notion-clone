@@ -30,6 +30,7 @@
 
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 
+import { dateMentionAttr } from './date-mention.ts'
 import { isPlainTextNode, MENTION_NODE } from './schema.ts'
 
 export type MentionMenuState = {
@@ -118,7 +119,10 @@ export function mentionMenuState(state: EditorState): MentionMenuState {
 
 // ── 넣기 ──────────────────────────────────────────────────────────────
 
-export type MentionPick = { readonly kind: 'user' | 'page'; readonly id: string }
+/** 사람 · 페이지(id 만) 또는 날짜(RM-1 — `start` 는 `YYYY-MM-DD`). 날짜는 값 자체가 내용이라 `plainText` 도 함께 넣는다. */
+export type MentionPick =
+  | { readonly kind: 'user' | 'page'; readonly id: string }
+  | { readonly kind: 'date'; readonly start: string }
 
 /**
  * `@쿼리` 를 멘션 노드로 바꾼다 — 한 트랜잭션이다(Cmd+Z 한 번에 돌아온다).
@@ -133,10 +137,14 @@ export function insertMention(
 ): boolean {
   const menu = mentionMenuState(state)
   if (!menu.active) return false
-  const node = state.schema.nodes[MENTION_NODE]?.create({
-    mention: pick.kind === 'user' ? { type: 'user', user: { id: pick.id } } : { type: 'page', page: { id: pick.id } },
-    plainText: '',
-  })
+  const attrs =
+    pick.kind === 'date'
+      ? { mention: dateMentionAttr(pick.start), plainText: pick.start }
+      : {
+          mention: pick.kind === 'user' ? { type: 'user', user: { id: pick.id } } : { type: 'page', page: { id: pick.id } },
+          plainText: '',
+        }
+  const node = state.schema.nodes[MENTION_NODE]?.create(attrs)
   if (node === undefined) return false
   if (dispatch === undefined) return true
   const tr = state.tr.replaceWith(menu.from, state.selection.head, [node, state.schema.text(' ')])
