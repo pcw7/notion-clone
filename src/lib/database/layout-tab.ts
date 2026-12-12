@@ -653,7 +653,7 @@ export async function createLayoutTabRow(
       const reason = created.reason === 'forbidden' || created.reason === 'locked' ? 'forbidden' : created.reason === 'not_found' ? 'not_found' : 'invalid_tab'
       return fail(reason)
     }
-    const linked = await linkRowsIn(tx, ctx, created.value.id, diagnosis.counterpartId, [input.currentPageId], [])
+    const linked = await linkRowsIn(tx, ctx, created.value.id, diagnosis.counterpartId, [input.currentPageId], [], null)
     if (!linked.ok) return fail(linked.reason === 'forbidden' ? 'forbidden' : linked.reason === 'not_found' ? 'not_found' : 'invalid_tab')
     return { ok: true, value: { rowId: created.value.id } } as const
   })

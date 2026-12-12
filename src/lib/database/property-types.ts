@@ -95,6 +95,14 @@ export function isAutomationCellType(t: unknown): t is Exclude<MvpPropertyType, 
   return isMvpPropertyType(t) && t !== 'people'
 }
 
+/**
+ * DB automation 의 "속성이 바뀌면" 이 보는 타입(DA-2) — 자동화 셀 타입 **또는** relation(조건은 없다 · 값이 엣지다).
+ * `isAutomationCellType` 은 버튼 · 액션이 쓰는 셀 타입이라 넓히지 않는다 — 트리거 검사만 이것을 쓴다.
+ */
+export function isAutomationTriggerType(t: unknown): boolean {
+  return isAutomationCellType(t) || t === 'relation'
+}
+
 export function isMvpPropertyType(t: unknown): t is MvpPropertyType {
   return typeof t === 'string' && MVP_SET.has(t)
 }
