@@ -1,0 +1,225 @@
+'use client'
+
+/**
+ * "업데이트 및 분석" 패널의 몸(BD-3 — `page-updates.tsx` 에서 떼어 냈다). 단추 · 여닫기 · 메뉴와의 약속(`register` · `hold`)은 단추 쪽에 남고,
+ * 이 패널(활동 목록 · 탭 · 웹훅 칸)은 연 뒤에야 받는다 — 로드되기 전에 Esc 를 눌러도 닫는 쪽은 단추라 그대로 닫힌다.
+ *
+ * 열 때 읽는다(마운트 = 연 순간) — 실시간으로 따라오지 않고, 다시 열면 다시 읽는다(⑦). 자세한 규칙은 `page-updates.tsx` 머리말 그대로다.
+ */
+
+import dynamic from 'next/dynamic'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { MENU_PANEL_PLACE } from './page-menu'
+
+import type { PageActivityType } from '@/lib/notification/page-activity'
+import { formatVersionTime } from '@/lib/history/format'
+import { ACTIVITY_ERRORS, activityActorLabel, activityLine } from './activity-messages'
+
+// 웹훅 칸(BD-2) — 패널을 연 뒤에야 선다 · 메뉴가 열리거나 단추에 올리면 미리 받는다(`page-updates.tsx`)
+const PageWebhooks = dynamic(() => import('./page-webhooks').then((m) => m.PageWebhooks))
+// 분석 탭 · 내 조회 기록(VA-2) — 그 탭(칸)이 설 때만 받는다 · 탭에 올리면 미리 받는다
+const PageAnalytics = dynamic(() => import('./page-analytics').then((m) => m.PageAnalytics))
+const PageViewHistory = dynamic(() => import('./page-view-history').then((m) => m.PageViewHistory))
+const prefetchAnalytics = (): void => {
+  void import('./page-analytics').catch(() => undefined)
+}
+
+type Tab = 'updates' | 'analytics'
+const TABS: readonly { readonly tab: Tab; readonly label: string }[] = [
+  { tab: 'updates', label: '업데이트' },
+  { tab: 'analytics', label: '분석' },
+]
+const TITLE = '업데이트 및 분석'
+
+type Item = {
+  readonly id: string
+  readonly type: PageActivityType
+  readonly at: string
+  readonly actor: { readonly id: string; readonly name: string; readonly deleted: boolean; readonly viaApi?: boolean } | null
+  readonly movedTo: { readonly id: string; readonly title: string } | null
+}
+
+type Listed = { readonly items: readonly Item[]; readonly nextCursor: string | null }
+
+type ReadResult = { readonly items: readonly Item[]; readonly nextCursor: string | null } | { readonly error: string }
+
+/** 활동 한 쪽을 읽는다 — 상태를 건드리지 않는다(실패는 문구로 돌려준다). */
+async function readActivity(workspaceId: string, pageId: string, cursor: string | null): Promise<ReadResult> {
+  try {
+    const url = `/api/workspaces/${workspaceId}/pages/${pageId}/activity${cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`}`
+    const res = await fetch(url)
+    const body = (await res.json().catch(() => ({}))) as Partial<Listed> & { error?: string }
+    if (!res.ok || !Array.isArray(body.items)) {
+      return { error: ACTIVITY_ERRORS[body.error ?? ''] ?? '업데이트를 읽지 못했습니다.' }
+    }
+    return { items: body.items, nextCursor: body.nextCursor ?? null }
+  } catch {
+    return { error: '업데이트를 읽지 못했습니다.' }
+  }
+}
+
+export function PageUpdatesPanel({
+  workspaceId,
+  pageId,
+  analytics,
+  inMenu,
+  onClose,
+}: {
+  workspaceId: string
+  pageId: string
+  analytics: boolean
+  /** 페이지 메뉴("···") 안인가 — 패널이 카드 자리에 선다. */
+  inMenu: boolean
+  /** Esc · 단추로 닫는다(포커스를 단추로 돌리는 것까지 단추 쪽이 한다). */
+  onClose(): void
+}) {
+  const [tab, setTab] = useState<Tab>('updates')
+  const [listed, setListed] = useState<Listed | null>(null)
+  // 마운트 = 연 순간이라 처음부터 읽는 중이다
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const ticket = useRef(0)
+  const id = useId()
+  const tabId = (t: Tab) => `${id}-tab-${t}`
+
+  /** 한 번 읽은 답을 받아 적는다 — `mine` 이 마지막 번호일 때만(상태는 답이 온 뒤에만 바꾼다 · 효과 안의 동기 setState 는 렌더를 연쇄시킨다). */
+  const apply = useCallback((cursor: string | null, mine: number, read: ReadResult) => {
+    if (mine !== ticket.current) return
+    if ('error' in read) setError(read.error)
+    else {
+      setListed((prev) => ({
+        items: cursor === null || prev === null ? read.items : [...prev.items, ...read.items],
+        nextCursor: read.nextCursor,
+      }))
+    }
+    setLoading(false)
+  }, [])
+
+  /** "더 보기" — 읽는 중 · 오류를 먼저 세우고 이어 읽는다. */
+  const more = (cursor: string) => {
+    const mine = ++ticket.current
+    setLoading(true)
+    setError(null)
+    void readActivity(workspaceId, pageId, cursor).then((read) => apply(cursor, mine, read))
+  }
+
+  // 마운트 = 연 순간 — 처음부터 읽는다 · 닫히면(언마운트) 마지막 요청의 답을 버린다
+  useEffect(() => {
+    const ticketRef = ticket
+    const mine = ++ticketRef.current
+    void readActivity(workspaceId, pageId, null).then((read) => apply(null, mine, read))
+    return () => {
+      ticketRef.current++
+    }
+  }, [workspaceId, pageId, apply])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  // 탭 사이는 화살표 · Home · End(탭 목록의 키보드 규약) — 고르면 그 탭으로 포커스도 옮긴다
+  const onTabKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const next: Tab | null =
+      e.key === 'Home' ? 'updates' : e.key === 'End' ? 'analytics' : e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? (tab === 'updates' ? 'analytics' : 'updates') : null
+    if (next === null) return
+    e.preventDefault()
+    setTab(next)
+    document.getElementById(tabId(next))?.focus()
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-label={TITLE}
+      data-testid="page-updates"
+      data-tab={tab}
+      // 좁은 화면(md 미만)에서는 상단 바의 단추 묶음이 둘째 줄 왼쪽으로 감겨 "···" 기준의 오른쪽 맞춤이 화면 왼쪽 밖으로 나간다 —
+      // 그때는 화면 기준으로 양옆 12px 에 고정한다(그래프 · 목록이 폭을 다 쓴다)
+      className={`${inMenu ? MENU_PANEL_PLACE : 'absolute right-0 z-20 mt-2'} flex max-h-[32rem] w-80 flex-col gap-2 overflow-y-auto popover-surface p-4 max-md:fixed max-md:inset-x-3 max-md:top-14 max-md:w-auto max-md:max-h-[calc(100dvh-4.5rem)]`}
+    >
+      {analytics ? (
+        <div role="tablist" aria-label={TITLE} onKeyDown={onTabKey} className="-mx-1 flex gap-1">
+          {TABS.map(({ tab: t, label }) => (
+            <button
+              key={t}
+              id={tabId(t)}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              aria-controls={`${id}-panel`}
+              tabIndex={tab === t ? 0 : -1}
+              data-testid={`page-updates-tab-${t}`}
+              onClick={() => setTab(t)}
+              onPointerEnter={t === 'analytics' ? prefetchAnalytics : undefined}
+              onFocus={t === 'analytics' ? prefetchAnalytics : undefined}
+              className={`rounded-md px-2 py-1 text-sm ${tab === t ? 'bg-neutral-100 font-semibold dark:bg-neutral-800' : 'text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-800/60'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <h2 className="text-sm font-semibold">업데이트</h2>
+      )}
+      <div
+        id={`${id}-panel`}
+        role={analytics ? 'tabpanel' : undefined}
+        aria-labelledby={analytics ? tabId(tab) : undefined}
+        className="flex flex-col gap-2"
+      >
+        {tab === 'analytics' ? (
+          <PageAnalytics workspaceId={workspaceId} pageId={pageId} />
+        ) : (
+          <>
+            {error !== null && (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                {error}
+              </p>
+            )}
+            {listed !== null && listed.items.length === 0 && (
+              <p data-testid="page-updates-empty" className="text-xs text-neutral-500">
+                아직 활동이 없습니다.
+              </p>
+            )}
+            {listed !== null && listed.items.length > 0 && (
+              <ol className="flex flex-col gap-2" aria-label="활동">
+                {listed.items.map((item) => (
+                  <li key={item.id} data-testid="page-update-item" data-type={item.type} className="text-xs">
+                    <span className="font-medium">{activityActorLabel(item.actor)}</span>
+                    <span className="text-neutral-700 dark:text-neutral-300"> — {activityLine(item)}</span>
+                    <time dateTime={item.at} className="block text-neutral-500">
+                      {formatVersionTime(item.at)}
+                    </time>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {loading && <p className="text-xs text-neutral-500">읽는 중…</p>}
+            {!loading && listed?.nextCursor && (
+              <button
+                type="button"
+                data-testid="page-updates-more"
+                onClick={() => more(listed.nextCursor!)}
+                className="self-start rounded border border-neutral-300 px-2 py-1 text-xs hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+              >
+                더 보기
+              </button>
+            )}
+            {/* 웹훅(4e-3 · F-11-19) — 전체 권한이 없으면 서버가 거절하고 칸이 서지 않는다 */}
+            <PageWebhooks workspaceId={workspaceId} pageId={pageId} />
+          </>
+        )}
+      </div>
+      {/* 내 조회 기록(VA-2) — 분석 탭이 없는 사람에게만 여기(있는 사람은 그 탭의 설정 칸) · 분석의 수는 보이지 않는다 */}
+      {!analytics && (
+        <div className="mt-1 border-t border-neutral-200 pt-3 dark:border-neutral-700">
+          <PageViewHistory workspaceId={workspaceId} pageId={pageId} />
+        </div>
+      )}
+    </div>
+  )
+}

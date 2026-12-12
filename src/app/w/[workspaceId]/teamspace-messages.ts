@@ -38,12 +38,8 @@ export const TEAMSPACE_ICON_CHOICES: readonly string[] = [
   '🚀', '📚', '💡', '🎨', '🛠️', '📈', '🧪', '🏠', '🌱', '🎯', '📣', '🤝', '💼', '🧭', '🔒', '⭐',
 ]
 
-/** 아이콘이 없을 때의 표시 — 7c-2 부터 사이드바가 쓰던 그 글자. */
-export const DEFAULT_TEAMSPACE_ICON = '▣'
-
-export function teamspaceIcon(icon: string | null | undefined): string {
-  return icon ?? DEFAULT_TEAMSPACE_ICON
-}
+// 기본 아이콘 글자 · `teamspaceIcon` 은 `teamspace-icon.ts`(BD-3 — 사이드바가 이 문구 모듈 전체를 끌지 않게) — 여기서도 그대로 내보낸다
+export { DEFAULT_TEAMSPACE_ICON, teamspaceIcon } from './teamspace-icon.ts'
 
 export type TeamspaceMemberLevelName = 'full_access' | 'edit' | 'comment' | 'view'
 

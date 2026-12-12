@@ -11,7 +11,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useState } from 'react'
 
-import { AI_BUILD_ENTRY_LABEL, AI_EXTEND_ENTRY_LABEL } from './ai-build-messages'
+import { AI_BUILD_ENTRY_LABEL, AI_EXTEND_ENTRY_LABEL } from './ai-build-labels'
 
 const AiBuildDialog = dynamic(() => import('./ai-build-dialog').then((m) => m.AiBuildDialog))
 const prefetchDialog = (): void => {
