@@ -78,7 +78,10 @@ import { listMyTeamspaces } from '../workspace/teamspace.ts'
 import { specOf, isKnownBlockType, MAX_TREE_DEPTH } from './types.ts'
 import { nextSiblingKey } from './page.ts'
 import { finishOrThrow, openPageBody, ownerPageOf, type PageBodyWrite } from './body-write.ts'
-import { appendPageRef, removePageRef } from './page-refs.ts'
+import { appendPageRef, insertPageRefAfter, insertPageRefBefore, removePageRef } from './page-refs.ts'
+import { orderKeyBetween } from './order-key.ts'
+import { findContainerById } from '../editor/pm-blocks.ts'
+import type { EditorChange } from '../collab/body-edit.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { readPageIcon, type PageIcon } from './page-icon.ts'
 import { recordActivity } from '../notification/activity.ts'
@@ -99,6 +102,11 @@ export type MoveErrorCode =
   | 'needs_full_access'
   /** 그 대상 종류가 이 노드에 맞지 않는다 — 데이터베이스를 페이지 밑으로(7c-8). */
   | 'invalid_target'
+  /**
+   * 자리 지정(`position`)의 형제가 맞지 않는다(SD-1) — 없는 것 · 남의 워크스페이스 · 휴지통 · 다른 부모의 것 · 최상위 묶음이 다른 것이
+   * **같은 답**이다(있는지를 알려 주지 않는다).
+   */
+  | 'invalid_position'
 
 export class MoveError extends Error {
   readonly code: MoveErrorCode
@@ -115,6 +123,14 @@ export type TeamspaceTarget = { readonly teamspaceId: string }
 
 /** **내 개인 최상위** — 옮길 곳의 네 번째 종류(7c-7). 정본 §3.11 `move_to_private`: 나만 보게 된다. */
 export type PrivateTarget = { readonly privateTop: true }
+
+/**
+ * 형제 사이의 자리(SD-1) — 새 부모의 **바로 아래 페이지 · 데이터베이스** 하나의 앞 또는 뒤. 없으면 맨 끝(지금까지처럼).
+ * 형제가 부모 본문의 토글 · 컬럼 안에 있으면 그 컨테이너 안 같은 자리다(사이드바는 둘을 같은 줄에 그린다).
+ */
+export type MovePosition = { readonly before: BlockId } | { readonly after: BlockId }
+
+const INVALID_POSITION_MESSAGE = '그 자리로 옮길 수 없습니다.'
 
 /** 옮길 곳 — 블록(페이지 · 본문 블록) · `null`(워크스페이스 최상위) · teamspace 최상위 · 내 개인 최상위. */
 export type MoveDestination = BlockId | null | TeamspaceTarget | PrivateTarget
@@ -262,7 +278,94 @@ type MovePlan =
       readonly newOwner: string | null
       /** 옮기는 사람이 옮길 페이지에 가진 권한. */
       readonly caps: CapSet
+      /** 자리 지정(SD-1) — 없으면 끝. */
+      readonly place: { readonly siblingId: string; readonly before: boolean } | null
+      /** 같은 부모 안에서 순서만 바꾼다(SD-1) — 옮기기가 아니다(활동 · 웹훅 · 서브트리 경로 없음). */
+      readonly reorder: boolean
     }
+
+/**
+ * `position` 의 형제를 읽고 맞는지 본다(SD-1). 맞지 않으면 어떤 까닭이든 **같은** `invalid_position` 이다.
+ *
+ * 형제는 새 부모의 바로 아래 살아 있는 페이지 · 데이터베이스(같은 워크스페이스)여야 한다 — 새 부모가
+ *   · 워크스페이스 직속이면 공용 최상위(주인 없음) · 개인이면 내 개인 최상위 · teamspace 면 그 teamspace 의 최상위
+ *     (사이드바가 한 줄로 그리는 묶음과 같다 — 다른 묶음의 것을 형제로 주면 거부)
+ *   · 페이지면 그 본문의 참조 — 그 페이지 바로 아래거나 본문의 토글 · 컬럼 같은 컨테이너 안(가장 가까운 페이지 조상이 그 페이지)
+ *   · 본문 블록(토글 등)이면 그 블록 바로 아래
+ * 형제가 컨테이너 안이면 그 컨테이너가 실제 부모다(`container`). 형제가 옮기는 페이지 자신이면 `self`(자리 그대로).
+ */
+async function resolveSibling(
+  tx: Tx,
+  ctx: SessionContext,
+  movingId: string,
+  target: TargetRow | TeamspaceTarget | PrivateTarget | null,
+  position: MovePosition,
+): Promise<{ readonly siblingId: string; readonly before: boolean; readonly self: boolean; readonly container: TargetRow | null }> {
+  const siblingId = 'before' in position ? position.before : position.after
+  const fail = () => new MoveError('invalid_position', INVALID_POSITION_MESSAGE)
+  const row = await tx.queryMaybe<{ id: string; parent_type: string; parent_id: string; owner_user_id: string | null }>(
+    `SELECT id, parent_type, parent_id, owner_user_id FROM block
+      WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND lifecycle = 'live'`,
+    [siblingId, ctx.workspaceId],
+  )
+  if (row === null) throw fail()
+
+  let container: TargetRow | null = null
+  let ok: boolean
+  if (target === null) ok = row.parent_type === 'workspace' && row.owner_user_id === null
+  else if (isPrivateTarget(target)) ok = row.parent_type === 'workspace' && row.owner_user_id === ctx.userId
+  else if (isTeamspaceTarget(target)) ok = row.parent_type === 'teamspace' && row.parent_id === target.teamspaceId
+  else {
+    ok =
+      row.parent_type === 'block' &&
+      (row.parent_id === target.id || (target.type === 'page' && (await ownerPageOf(tx, ctx, row.parent_id)) === target.id))
+    if (ok && row.parent_id !== target.id) {
+      container = await tx.queryMaybe<TargetRow>(
+        `SELECT id, type, ancestor_path, perm_scope_id FROM block WHERE id = $1 AND workspace_id = $2 AND lifecycle = 'live'`,
+        [row.parent_id, ctx.workspaceId],
+      )
+      if (container === null) ok = false
+    }
+  }
+  if (!ok) throw fail()
+  return { siblingId, before: 'before' in position, self: siblingId === movingId, container }
+}
+
+/**
+ * 최상위 자리의 `order_key` — 형제 바로 앞 · 뒤(SD-1). 이웃은 **같은 `parent_id` 의 모든 행**에서 고른다(묶음 · 소유자 · 휴지통을 가리지
+ * 않는다): `ux_block_sibling_order` 가 `(parent_id, order_key)` 전체에 걸린 UNIQUE 라, 사이드바 묶음의 이웃만 보면 보이지 않는 행과
+ * 같은 키가 나올 수 있다. 숨은 행까지 보면 새 키는 형제와 가장 가까운 이웃 사이에 있어 묶음 안의 순서도 맞는다. 옮기는 행은 뺀다 — 제 자리를
+ * 이웃으로 삼으면 틈이 생긴다. 호출자가 최상위 행(workspace · teamspace)을 이미 잠갔으므로 같은 키가 둘 나오지 않는다.
+ */
+async function topLevelKeyAt(
+  tx: Tx,
+  parentId: string,
+  movingId: string,
+  place: { readonly siblingId: string; readonly before: boolean },
+): Promise<string> {
+  const sibling = await tx.queryOne<{ order_key: string }>(`SELECT order_key FROM block WHERE id = $1`, [place.siblingId])
+  if (place.before) {
+    const prev = await tx.queryOne<{ k: string | null }>(
+      `SELECT max(order_key) AS k FROM block WHERE parent_id = $1 AND order_key < $2 AND id <> $3`,
+      [parentId, sibling.order_key, movingId],
+    )
+    return orderKeyBetween(prev.k, sibling.order_key)
+  }
+  const next = await tx.queryOne<{ k: string | null }>(
+    `SELECT min(order_key) AS k FROM block WHERE parent_id = $1 AND order_key > $2 AND id <> $3`,
+    [parentId, sibling.order_key, movingId],
+  )
+  return orderKeyBetween(sibling.order_key, next.k)
+}
+
+/** 본문에 형제 참조 앞 · 뒤로 넣는다 — 형제 참조가 본문에 없으면(행과 Y.Doc 이 어긋났다) `invalid_position`. */
+function placeRefNextTo(pageId: string, parentBlockId: string | null, siblingId: string, before: boolean): EditorChange {
+  const insert = before ? insertPageRefBefore(pageId, siblingId) : insertPageRefAfter(pageId, parentBlockId, siblingId)
+  return (tr, doc) => {
+    if (findContainerById(tr.doc, siblingId) === null) throw new MoveError('invalid_position', INVALID_POSITION_MESSAGE)
+    insert(tr, doc)
+  }
+}
 
 /**
  * 행들을 **깊이 순(같은 깊이는 id 순)** 으로 `FOR UPDATE` 한다 — 여러 행을 잡는 모든 명령의 공통 순서다(LK-1). 조상이 자손보다 늘 앞이라
@@ -279,7 +382,13 @@ async function lockRowsInOrder(tx: Tx, ctx: SessionContext, ids: readonly string
   )
 }
 
-async function planMove(tx: Tx, ctx: SessionContext, pageId: BlockId, destination: MoveDestination): Promise<MovePlan> {
+async function planMove(
+  tx: Tx,
+  ctx: SessionContext,
+  pageId: BlockId,
+  destination: MoveDestination,
+  position?: MovePosition,
+): Promise<MovePlan> {
   const targetParentId = isTeamspaceTarget(destination) || isPrivateTarget(destination) ? null : destination
   {
     const peek = await tx.queryMaybe<{ type: string; parent_type: string; parent_id: string; properties: { title?: unknown } | null }>(
@@ -349,8 +458,19 @@ async function planMove(tx: Tx, ctx: SessionContext, pageId: BlockId, destinatio
       throw new MoveError('invalid_target', '풀페이지 데이터베이스는 워크스페이스 · teamspace · 개인 최상위로만 옮길 수 있습니다.')
     }
 
-    const target = await lockTarget(tx, ctx, destination)
-    const blockTarget = target === null || isTeamspaceTarget(target) || isPrivateTarget(target) ? null : target
+    // 새 부모를 잡고 권한(`create_child`)을 본 **뒤에** 형제를 본다 — 부모를 못 고치는 사람은 순서만 바꾸는 것도 같은 거부를 받는다(SD-1).
+    let target = await lockTarget(tx, ctx, destination)
+    let blockTarget = target === null || isTeamspaceTarget(target) || isPrivateTarget(target) ? null : target
+
+    let sibling: Awaited<ReturnType<typeof resolveSibling>> | null = null
+    if (position !== undefined) {
+      sibling = await resolveSibling(tx, ctx, moving.id, target, position)
+      // 형제가 본문의 컨테이너(토글 · 컬럼) 안이면 그 컨테이너가 부모다. 같은 본문이라 본문 소유 페이지 · 권한 스코프는 그대로다.
+      if (sibling.container !== null) {
+        target = sibling.container
+        blockTarget = sibling.container
+      }
+    }
 
     if (blockTarget !== null && blockTarget.ancestor_path.includes(moving.id)) {
       throw new MoveError('cycle', '페이지를 자기 하위 페이지 안으로 옮길 수 없습니다.')
@@ -385,7 +505,8 @@ async function planMove(tx: Tx, ctx: SessionContext, pageId: BlockId, destinatio
           : isPrivateTarget(target)
             ? moving.parent_type === 'workspace' && moving.owner_user_id === ctx.userId
             : moving.parent_type === 'block' && moving.parent_id === target.id
-    if (alreadyThere) {
+    // 자리를 지정했으면 같은 부모여도 순서를 바꾼다. 형제가 자기 자신이면 그 자리 그대로다.
+    if (alreadyThere && (sibling === null || sibling.self)) {
       return {
         noop: true,
         result: {
@@ -402,7 +523,18 @@ async function planMove(tx: Tx, ctx: SessionContext, pageId: BlockId, destinatio
         } satisfies MoveResult,
       }
     }
-    return { noop: false, moving, target, blockTarget, owners, oldOwner, newOwner, caps }
+    return {
+      noop: false,
+      moving,
+      target,
+      blockTarget,
+      owners,
+      oldOwner,
+      newOwner,
+      caps,
+      place: sibling === null ? null : { siblingId: sibling.siblingId, before: sibling.before },
+      reorder: alreadyThere,
+    }
   }
 }
 
@@ -411,30 +543,48 @@ async function planMove(tx: Tx, ctx: SessionContext, pageId: BlockId, destinatio
  *
  * @param destination 새 부모 블록 · `null`(워크스페이스 최상위) · `{ teamspaceId }`(그 teamspace 의 최상위).
  *
- * 순서는 **맨 뒤**에 붙는다. 형제 사이의 정확한 위치 지정은 드래그 앤 드롭
- * (F-01-08 / W5-b)과 함께 온다 — 노션의 "Move to" 도 맨 뒤에 붙인다.
+ * 순서는 **맨 뒤**에 붙는다 — 노션의 "Move to" 도 맨 뒤에 붙인다. `position`(SD-1 · 사이드바 끌기)이 있으면 그 형제의 앞 · 뒤다:
+ * 새 부모가 페이지면 부모 본문의 참조 노드를 형제 참조 바로 앞 · 뒤에 넣고(순서의 정본은 Y.Doc · X-1), 최상위면 이웃 사이의 `order_key` 다.
+ * **같은 부모 안**에서도 `position` 이 있으면 순서만 바꾼다 — 그것은 옮기기가 아니어서 활동 · 웹훅이 없고 서브트리 경로 · 권한 스코프를 건드리지
+ * 않는다(본문이면 한 본문 쓰기 · 최상위면 `order_key` 한 행). 권한은 그 부모로 옮길 때와 같은 판정이다.
  */
 export async function movePage(
   ctx: SessionContext,
   pageId: BlockId,
   destination: MoveDestination,
+  position?: MovePosition,
 ): Promise<MoveResult> {
   return withTransaction(async (tx) => {
-    const plan = await planMove(tx, ctx, pageId, destination)
+    const plan = await planMove(tx, ctx, pageId, destination, position)
     if (plan.noop) return plan.result
-    const { moving, target, blockTarget, owners, oldOwner, newOwner } = plan
+    const { moving, target, blockTarget, owners, oldOwner, newOwner, place, reorder } = plan
 
     // 본문을 행을 쓰기 전에 연다(`body-write.ts` 머리말).
     const bodies = new Map<string, PageBodyWrite>()
     for (const owner of owners) bodies.set(owner, await openPageBody(tx, ctx, owner))
 
-    const placed = await relocateSubtree(tx, ctx, moving, target)
+    // 최상위 자리 — 형제 곁의 `order_key`(본문 부모의 순서는 아래 본문 쓰기가 정한다).
+    const topParentId = blockTarget !== null ? null : isTeamspaceTarget(target) ? target.teamspaceId : ctx.workspaceId
+    const topKey = place !== null && topParentId !== null ? await topLevelKeyAt(tx, topParentId, moving.id, place) : undefined
+
+    let placed: RelocateResult
+    if (reorder) {
+      // 순서만 — 부모 · 경로 · 스코프는 그대로다(`relocateSubtree` 를 부르지 않는다). 본문 부모면 순서는 본문이 정하므로 행은 건드리지 않는다.
+      if (topKey !== undefined) {
+        await tx.query(`UPDATE block SET order_key = $2, version = version + 1 WHERE id = $1`, [moving.id, topKey])
+      }
+      placed = { ancestors: moving.ancestor_path, permScopeId: moving.perm_scope_id, orderKey: '', version: '', movedDescendants: 0 }
+    } else {
+      placed = await relocateSubtree(tx, ctx, moving, target, topKey === undefined ? {} : { orderKey: topKey })
+    }
 
     if (oldOwner !== null) bodies.get(oldOwner)?.change(removePageRef(moving.id))
     if (newOwner !== null && blockTarget !== null) {
       // 대상이 그 본문을 가진 페이지 자신이면 본문 최상위, 본문 안의 블록이면 그 블록의 자식 끝이다.
       const parentBlockId = blockTarget.id === newOwner ? null : blockTarget.id
-      bodies.get(newOwner)?.change(appendPageRef(parentBlockId, moving.id))
+      bodies
+        .get(newOwner)
+        ?.change(place === null ? appendPageRef(parentBlockId, moving.id) : placeRefNextTo(moving.id, parentBlockId, place.siblingId, place.before))
     }
     for (const owner of owners) {
       const body = bodies.get(owner)
@@ -446,8 +596,10 @@ export async function movePage(
       `SELECT order_key, version, parent_id FROM block WHERE id = $1`,
       [moving.id],
     )
-    // 활동 — 옮겼다(4d-2 · 어디서 어디로 — id 만)
-    await recordActivity(tx, ctx, { pageId: moving.id, type: 'page.moved', payload: { from: moving.parent_id, to: final.parent_id } })
+    // 활동 — 옮겼다(4d-2 · 어디서 어디로 — id 만). 같은 부모 안에서 순서만 바꾼 것은 옮기기가 아니다 — 남기지 않는다(SD-1).
+    if (!reorder) {
+      await recordActivity(tx, ctx, { pageId: moving.id, type: 'page.moved', payload: { from: moving.parent_id, to: final.parent_id } })
+    }
     // 웹훅 — `page.moved` · `database.moved`(API-9 · 부모가 바뀌었을 때만 — 같은 부모 안의 순서는 옮기기가 아니다)
     if (final.parent_id !== moving.parent_id) await emitNodeEventIn(tx, ctx, 'moved', moving.id, moving.type === 'database' ? 'database' : 'page')
 

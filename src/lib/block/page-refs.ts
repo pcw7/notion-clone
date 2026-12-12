@@ -106,6 +106,21 @@ export function insertPageRefAfter(
 }
 
 /**
+ * `beforeBlockId` 바로 **앞**에 참조를 넣는다 — 사이드바 끌기의 "이 형제 앞"(SD-1). 그 블록이 본문에 없으면 던진다 — 자리를 못 찾은 것을
+ * 맨 뒤로 얼버무리지 않는다(`invalid_position` 의 근거: 호출자가 형제 존재를 이미 확인했으므로 여기서 없으면 행과 Y.Doc 이 어긋난 것이다).
+ *
+ * @throws 그 블록이 본문에 없으면
+ */
+export function insertPageRefBefore(pageId: string, beforeBlockId: string, kind: RefKind = 'page'): EditorChange {
+  return (tr) => {
+    if (findContainerById(tr.doc, pageId) !== null) return
+    const before = findContainerById(tr.doc, beforeBlockId)
+    if (before === null) throw new Error(`참조를 넣을 앞 형제가 본문에 없다: ${beforeBlockId}`)
+    tr.insert(before.pos, refNode(pageId, kind))
+  }
+}
+
+/**
  * `atBlockId` 자리에 참조를 넣는다 — 편집기에서 하위 페이지를 만들 때 캐럿이 있던 블록(F-02-13 · CRDT 6b조각).
  *
  * 그 블록이 비었으면(`isBlankLeaf`) **대체하고**, 아니면 **바로 뒤 형제**로 넣는다.

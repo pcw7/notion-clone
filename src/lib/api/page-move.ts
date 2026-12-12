@@ -65,6 +65,7 @@ function moveErrorReply(e: MoveError, pageId: string, targetId: string): V1Reply
     case 'too_deep':
       return invalid(TOO_DEEP_MESSAGE)
     case 'invalid_target':
+    case 'invalid_position': // 공개 API 는 자리를 받지 않는다 — 올 수 없지만 닫는다
       return invalid('This page cannot be moved there.')
   }
 }
