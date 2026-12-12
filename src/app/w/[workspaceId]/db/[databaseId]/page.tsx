@@ -1067,6 +1067,13 @@ async function renderView({
             dataLabels={view.value.chart.data_labels}
             cumulative={view.value.chart.cumulative}
             groupSort={groupBy?.sort ?? null}
+            look={{
+              color: view.value.chart.color,
+              x_axis_name: view.value.chart.x_axis_name,
+              y_axis_name: view.value.chart.y_axis_name,
+              legend: view.value.chart.legend,
+              grid_lines: view.value.chart.grid_lines,
+            }}
             summary={chartSummary}
           />
         ) : (

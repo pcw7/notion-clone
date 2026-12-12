@@ -18,7 +18,7 @@ import { createDatabase } from './database.ts'
 import { addProperty, addSelectOption } from './property.ts'
 import type { CellValue } from './property-types.ts'
 import { createRow } from './row.ts'
-import { createView, updateView } from './view.ts'
+import { createView, getView, updateView } from './view.ts'
 import { queryGroupSummary } from './group.ts'
 import { DEFAULT_CHART_LAYOUT } from './chart.ts'
 
@@ -244,11 +244,31 @@ describe('③ 차트 설정', () => {
     const { created, s } = await fixture()
     const view = unwrap(await createView(fx.owner.ctx, created.id, { type: 'chart', groupBy: { property_id: s } }))
     const donut = unwrap(await updateView(fx.owner.ctx, view.id, { chart: { kind: 'donut' } }))
-    assert.deepEqual(donut.chart, { kind: 'donut', data_labels: false, cumulative: false })
+    assert.deepEqual(donut.chart, { ...DEFAULT_CHART_LAYOUT, kind: 'donut' })
     const labeled = unwrap(await updateView(fx.owner.ctx, view.id, { chart: { data_labels: true } }))
-    assert.deepEqual(labeled.chart, { kind: 'donut', data_labels: true, cumulative: false })
+    assert.deepEqual(labeled.chart, { ...DEFAULT_CHART_LAYOUT, kind: 'donut', data_labels: true })
     const bad = await updateView(fx.owner.ctx, view.id, { chart: { kind: 'pie' as never } })
     assert.deepEqual(bad.ok ? null : bad.reason, 'invalid_layout')
+  })
+
+  test('★ 꾸밈(CH-7) — 저장 · 정리 · 거부 · 다른 키를 덮지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { created, s } = await fixture()
+    const view = unwrap(await createView(fx.owner.ctx, created.id, { type: 'chart', groupBy: { property_id: s } }))
+    const a = unwrap(
+      await updateView(fx.owner.ctx, view.id, { chart: { color: 'red', x_axis_name: '  달  ', y_axis_name: '건수', legend: false, grid_lines: false } }),
+    )
+    assert.deepEqual([a.chart.color, a.chart.x_axis_name, a.chart.y_axis_name, a.chart.legend, a.chart.grid_lines], ['red', '달', '건수', false, false])
+    // 다른 키만 바꾸면 꾸밈은 그대로 · 빈 글은 null
+    const b = unwrap(await updateView(fx.owner.ctx, view.id, { chart: { kind: 'bar', x_axis_name: '   ' } }))
+    assert.deepEqual([b.chart.kind, b.chart.color, b.chart.x_axis_name, b.chart.y_axis_name, b.chart.grid_lines], ['bar', 'red', null, '건수', false])
+    // 새로 읽어도 같다
+    const again = unwrap(await getView(fx.owner.ctx, view.id))
+    assert.deepEqual(again.chart, b.chart)
+    for (const patch of [{ color: 'magenta' }, { x_axis_name: 'a'.repeat(61) }, { legend: 'yes' }, { grid_lines: null }, { y_axis_name: 3 }]) {
+      const bad = await updateView(fx.owner.ctx, view.id, { chart: patch as never })
+      assert.deepEqual(bad.ok ? null : bad.reason, 'invalid_layout', JSON.stringify(patch))
+    }
   })
 
   test('표로 바꿔도 configuration.chart 는 남는다', async (t) => {

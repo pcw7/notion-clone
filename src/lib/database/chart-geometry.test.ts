@@ -13,6 +13,10 @@ import {
   chartSummaryLabel,
   donutSlices,
   fillOf,
+  axisNameLayout,
+  lineStroke,
+  tickLineOpacity,
+  ACCENT_FILL,
   stackedData,
   stackSpans,
   niceCeil,
@@ -286,4 +290,46 @@ test('stackedData — 하위 그룹 차례로 조각 · 숨긴 것과 빈 칸은
   assert.equal(stackedData(summary([g('a', 1)])), null)
   const avg = stackedData(summary([g('a', 5)], { sub, calculation: { property_id: 'p', function: 'average' } }))
   assert.equal(avg?.bars[0].total, null, '평균은 합하지 않는다')
+})
+
+test('CH-7 단색 — 막대 · 선은 단색이 옵션 색을 이기고 도넛은 읽지 않는다', () => {
+  const colored = { key: 'a', label: 'A', value: 1, text: '1', color: 'red' as const }
+  assert.equal(fillOf(colored, 0, false, true, 'auto'), OPTION_FILL.red, 'auto 는 지금 그대로(옵션 색)')
+  assert.equal(fillOf(colored, 0, false, true, 'green'), OPTION_FILL.green)
+  assert.equal(fillOf({ ...colored, color: null }, 3, false, true, 'purple'), OPTION_FILL.purple)
+  assert.equal(fillOf({ ...colored, color: null }, 0, false), ACCENT_FILL, '인자를 안 주면 지금 그대로')
+  assert.equal(fillOf(colored, 0, true, true, 'green'), OPTION_FILL.red, '도넛은 단색을 읽지 않는다')
+  assert.equal(lineStroke(), ACCENT_FILL)
+  assert.equal(lineStroke('orange'), OPTION_FILL.orange)
+})
+
+test('CH-7 눈금선 — 끄면 0 의 기준선만 남는다', () => {
+  assert.equal(tickLineOpacity(0, true), 0.5)
+  assert.equal(tickLineOpacity(0, false), 0.5)
+  assert.equal(tickLineOpacity(5, true), 0.15)
+  assert.equal(tickLineOpacity(5, false), null)
+  assert.equal(tickLineOpacity(-5, false), null)
+})
+
+test('CH-7 축 이름 — 이름이 없으면 여백이 그대로 · 있으면 그 쪽만 넓어진다', () => {
+  const base = { l: 56, r: 16, t: 16, b: 44 }
+  const none = axisNameLayout(false, null, null, base, 640, () => 320)
+  assert.deepEqual(none.margins, base)
+  assert.deepEqual(none.spots, [])
+  assert.equal(none.height, 320)
+  // 세로 막대 — X(그룹) 이름은 아래 · Y(값) 이름은 왼쪽(세워서)
+  const v = axisNameLayout(false, '달', '건수', base, 640, () => 320)
+  assert.equal(v.margins.b, 44 + 18)
+  assert.equal(v.margins.l, 56 + 18)
+  const vx = v.spots.find((s) => s.axis === 'x')
+  const vy = v.spots.find((s) => s.axis === 'y')
+  assert.deepEqual([vx?.text, vx?.rotate, vy?.text, vy?.rotate], ['달', false, '건수', true])
+  assert.ok((vx?.y ?? 0) > 320 - 44 && (vx?.y ?? 999) < 320, 'X 이름은 그림 안 아래')
+  assert.ok((vy?.x ?? 999) < 56, 'Y 이름은 눈금 글자 왼쪽')
+  // 가로 막대 — X(그룹) 이름은 왼쪽 · Y(값) 이름은 아래, 높이는 여백을 따라 늘어난다
+  const h = axisNameLayout(true, '달', '건수', { l: 128, r: 24, t: 8, b: 28 }, 640, (m) => m.t + m.b + 3 * 30)
+  assert.equal(h.height, 8 + 28 + 18 + 90)
+  assert.deepEqual([h.spots.find((s) => s.axis === 'x')?.rotate, h.spots.find((s) => s.axis === 'y')?.rotate], [true, false])
+  // 하나만 있어도 그 쪽만
+  assert.equal(axisNameLayout(false, '달', null, base, 640, () => 320).margins.l, 56)
 })

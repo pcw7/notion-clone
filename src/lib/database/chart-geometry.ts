@@ -6,6 +6,7 @@
  * 화면(`database-chart.tsx`)은 이 모듈이 낸 좌표 · 글자 · 색만 SVG 로 옮긴다. 라이브러리 없이 손으로 그리므로 수학은 여기서 DOM 없이 검사한다.
  */
 
+import type { ChartColor } from './chart.ts'
 import { OPTION_DOT_RGB } from './option-dot.ts'
 import { groupLabel } from './board-drag.ts'
 import { formatCalculation, calculationsFor, type Calculation, type CalculationResult } from './calculations.ts'
@@ -240,10 +241,60 @@ export function chartData(summary: SummaryInput): ChartData {
  * 마크의 색 — 옵션 색이 있으면 그것, 도넛이면 차례로 도는 색, 아니면 한 색. 도넛은 `optionColors`(= `donutUsesOptionColors`)가 거짓이면
  * 옵션 색을 버리고 도는 색으로 — 조각끼리 구분되어야 읽힌다.
  */
-export function fillOf(datum: ChartDatum, index: number, cycle: boolean, optionColors = true): string {
+export function fillOf(datum: ChartDatum, index: number, cycle: boolean, optionColors = true, solid: ChartColor = 'auto'): string {
+  // 단색(CH-7)은 막대 · 점만 — 도넛(cycle)은 조각끼리 구분되어야 해서 읽지 않는다
+  if (!cycle && solid !== 'auto') return OPTION_FILL[solid]
   if (datum.color !== null && (!cycle || optionColors)) return OPTION_FILL[datum.color]
   if (cycle) return OPTION_FILL[DONUT_CYCLE[index % DONUT_CYCLE.length]]
   return ACCENT_FILL
+}
+
+/** 선의 색 — 단색이면 그것, 아니면 기본 파랑(점은 `fillOf`). */
+export function lineStroke(solid: ChartColor = 'auto'): string {
+  return solid === 'auto' ? ACCENT_FILL : OPTION_FILL[solid]
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 꾸밈 — 축 이름 · 눈금선 (CH-7 · 정본 [보강 CH-7])
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 눈금선 하나의 투명도 — 0 의 기준선은 늘 그린다(0.5) · 나머지는 격자선이 켜져 있을 때만(0.15) · 아니면 null(그리지 않는다). */
+export function tickLineOpacity(tick: number, gridLines: boolean): number | null {
+  if (tick === 0) return 0.5
+  return gridLines ? 0.15 : null
+}
+
+/** 축 이름이 차지하는 폭 · 높이. */
+export const AXIS_NAME_SPACE = 18
+
+export type AxisMargins = { readonly l: number; readonly r: number; readonly t: number; readonly b: number }
+
+export type AxisNameSpot = { readonly text: string; readonly x: number; readonly y: number; readonly rotate: boolean; readonly axis: 'x' | 'y' }
+
+/**
+ * 축 이름의 자리와 그만큼 넓힌 여백. X축 이름은 **그룹 기준** 축의 이름이다 — 세로 막대 · 선은 아래 · 가로 막대는 왼쪽(그룹 이름 옆).
+ * Y 이름은 값 축 — 세로는 왼쪽 · 가로는 아래. 이름이 없는 쪽은 여백을 늘리지 않는다. 왼쪽은 글을 90° 돌려 세운다.
+ */
+export function axisNameLayout(
+  horizontal: boolean,
+  xName: string | null,
+  yName: string | null,
+  margins: AxisMargins,
+  width: number,
+  height: (m: AxisMargins) => number,
+): { margins: AxisMargins; height: number; spots: readonly AxisNameSpot[] } {
+  const left = horizontal ? xName : yName
+  const bottom = horizontal ? yName : xName
+  const m: AxisMargins = {
+    ...margins,
+    l: margins.l + (left === null ? 0 : AXIS_NAME_SPACE),
+    b: margins.b + (bottom === null ? 0 : AXIS_NAME_SPACE),
+  }
+  const h = height(m)
+  const spots: AxisNameSpot[] = []
+  if (left !== null) spots.push({ text: left, x: 11, y: (m.t + h - m.b) / 2, rotate: true, axis: horizontal ? 'x' : 'y' })
+  if (bottom !== null) spots.push({ text: bottom, x: (m.l + width - m.r) / 2, y: h - 5, rotate: false, axis: horizontal ? 'y' : 'x' })
+  return { margins: m, height: h, spots }
 }
 
 /**
