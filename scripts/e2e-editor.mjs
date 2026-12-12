@@ -21747,6 +21747,20 @@ async function main() {
         await waitFor(`location.pathname.endsWith('/${parent}') && ${landed(lastOfParent)} && !document.querySelector('${DIALOG}')`, 15000),
         await evaluate(`JSON.stringify({ path: location.pathname.slice(-8), hash: location.hash.slice(0, 10) })`))
 
+      // UP-2 — 편집 항목(`block.updated`)도 바뀐 블록(열 `block_id`)이 있으면 그 블록으로 간다
+      const editedBlock = parentDoc.blocks[30].id
+      await dbQuery(
+        `INSERT INTO activity_event (id, workspace_id, page_id, block_id, actor_id, type, payload) VALUES (gen_random_uuid(), $1, $2, $3, $4, 'block.updated', $5::jsonb)`,
+        [workspaceId, parent, editedBlock, ctx.userId, JSON.stringify({ block_id: editedBlock })],
+      )
+      await openParent()
+      await openUpdates()
+      await waitFor(`!!document.querySelector('${ITEMS}[data-type="block.updated"] [data-testid="updates-item-jump"]')`, 8000)
+      check('★ 편집 항목을 누르면 그 블록이 화면에 서고 패널이 닫힌다 (UP-2)', await (async () => {
+        await clickSelector(`${ITEMS}[data-type="block.updated"] [data-testid="updates-item-jump"]`)
+        return waitFor(`location.pathname.endsWith('/${parent}') && ${landed(editedBlock)} && !document.querySelector('${DIALOG}')`, 15000)
+      })(), await evaluate(`JSON.stringify({ path: location.pathname.slice(-8), hash: location.hash.slice(0, 10) })`))
+
       // 패널을 다시 열면 토글은 꺼져 있다
       check('★ 패널을 다시 열면 "하위 페이지 포함"은 꺼져 있다',
         (await openUpdates()) && (await waitFor(`document.querySelector('[data-testid="updates-include-subpages"]')?.checked === false`, 5000)))

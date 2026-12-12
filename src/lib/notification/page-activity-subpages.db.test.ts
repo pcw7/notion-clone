@@ -181,7 +181,7 @@ describe('UP-1 하위 페이지 포함', () => {
     await record(parent, 'comment.created', parent)
     if (realBlock !== undefined) await record(parent, 'comment.created', realBlock)
     const comments = (await read(mate, parent, false)).items.filter((i) => i.type === 'comment.created')
-    assert.ok(comments.every((i) => i.blockId === null || i.blockId === realBlock))
-    assert.equal(comments.filter((i) => i.blockId !== null).length, realBlock === undefined ? 0 : 1)
+    // UP-2 — 다른 페이지의 블록 id 도 null(그 항목의 페이지 안의 블록일 때만). 이 페이지 안의 블록은 `page-activity-edit-block.db.test.ts`
+    assert.ok(comments.every((i) => i.blockId === null))
   })
 })

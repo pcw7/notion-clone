@@ -150,7 +150,7 @@ export async function listPageActivity(
           movedTo: typeof to === 'string' ? (destinations.get(to) ?? null) : null,
           pageId: r.page_id,
           pageTitle: r.page_id === pageId ? null : (subpages.titles.get(r.page_id) ?? ''),
-          blockId: r.block_id !== null && blocks.has(r.block_id) ? r.block_id : null,
+          blockId: r.block_id !== null && blocks.has(`${r.page_id}:${r.block_id}`) ? r.block_id : null,
         }
       }),
       nextCursor: more && last !== undefined ? encodeCursor({ sortKey: last.at_micros, id: last.id }) : null,
@@ -198,12 +198,21 @@ async function readSubpages(tx: Tx, ctx: SessionContext, pageId: string): Promis
   }
 }
 
-/** 항목이 가리키는 블록 중 아직 있는 것(UP-1) — 지워졌으면 눌러도 페이지만 열린다. 페이지 스레드의 "블록"(= 페이지 id)은 블록이 아니다. */
+/**
+ * 항목이 가리키는 블록 중 아직 있는 것(UP-1 · UP-2) — 지워졌으면 눌러도 페이지만 열린다. 페이지 스레드의 "블록"(= 페이지 id)은 블록이 아니다.
+ * **그 항목의 페이지 안의 블록**일 때만이다(UP-2 — 다른 페이지의 블록 id 로 이동하게 하지 않는다). 키는 `페이지id:블록id`.
+ */
 async function readExistingBlocks(tx: Tx, ctx: SessionContext, rows: readonly Row[]): Promise<Set<string>> {
-  const ids = [...new Set(rows.filter((r) => r.block_id !== null && r.block_id !== r.page_id).map((r) => r.block_id as string))]
-  if (ids.length === 0) return new Set()
-  const found = await tx.query<{ id: string }>(`SELECT id FROM block WHERE id = ANY($1::uuid[]) AND workspace_id = $2 AND type <> 'page'`, [ids, ctx.workspaceId])
-  return new Set(found.map((b) => b.id))
+  const pairs = rows.filter((r) => r.block_id !== null && r.block_id !== r.page_id)
+  if (pairs.length === 0) return new Set()
+  const found = await tx.query<{ page_id: string; id: string }>(
+    `SELECT p.page_id, b.id
+       FROM unnest($1::uuid[], $2::uuid[]) AS p(page_id, block_id)
+       JOIN block b ON b.id = p.block_id
+      WHERE b.workspace_id = $3 AND b.type <> 'page' AND b.lifecycle = 'live' AND b.ancestor_path @> ARRAY[p.page_id]`,
+    [pairs.map((r) => r.page_id), pairs.map((r) => r.block_id as string), ctx.workspaceId],
+  )
+  return new Set(found.map((b) => `${b.page_id}:${b.id}`))
 }
 
 /** 옮기기의 목적지 중 읽는 사람이 볼 수 있는 살아 있는 페이지의 제목(정본 ⑤ — 사이드바 · 휴지통과 같은 규칙). */
