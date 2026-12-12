@@ -169,3 +169,33 @@ test('★ ⑥ 개요 — 소유자 · 멤버 관리자만 · 가격 순 · 값�
   await setWorkspacePlan(fx.workspaceId, 'business')
   assert.equal((await planOverview(fx.owner.ctx))?.current, 'business')
 })
+
+test('★ ⑦ 개요의 좌석 — 멤버 · 제한된 멤버는 센다 · 초대 대기 · 게스트 · 임시 멤버는 안 센다 · 내보내면 준다 · 상한 없음(SE-1)', async (t) => {
+  if (skipReason) return t.skip(skipReason)
+  const fx = await makeFixture()
+  const seats = async () => (await planOverview(fx.owner.ctx))?.usage.seats
+  const base = (await seats()) ?? -1
+  assert.ok(base >= 1, '소유자는 좌석 하나다')
+
+  const member = await joinAs(fx.workspaceId, await createUser('좌석의 멤버'), 'member')
+  await joinAs(fx.workspaceId, await createUser('좌석의 제한된 멤버'), 'restricted_member')
+  assert.equal(await seats(), base + 2, '멤버 · 제한된 멤버는 센다')
+
+  // 세지 않는 것 — 게스트 · 임시 멤버 · 초대 대기
+  await joinAs(fx.workspaceId, await createUser('좌석의 게스트'), 'guest')
+  const temp = await joinAs(fx.workspaceId, await createUser('좌석의 임시'), 'member')
+  await query(`UPDATE workspace_member SET is_temporary = true, expires_at = now() + interval '30 days' WHERE workspace_id = $1 AND user_id = $2`, [fx.workspaceId, temp.userId])
+  const invited = await createUser('좌석의 초대 대기')
+  await query(
+    `INSERT INTO workspace_member (workspace_id, user_id, role, status) VALUES ($1, $2, 'member', 'invited')`,
+    [fx.workspaceId, invited.userId],
+  )
+  assert.equal(await seats(), base + 2, '게스트 · 임시 멤버 · 초대 대기는 세지 않는다')
+
+  // 내보내면(상태 전이) 준다
+  await query(`UPDATE workspace_member SET status = 'removed', removed_at = now() WHERE workspace_id = $1 AND user_id = $2`, [
+    fx.workspaceId,
+    member.userId,
+  ])
+  assert.equal(await seats(), base + 1, '내보내면 준다')
+})

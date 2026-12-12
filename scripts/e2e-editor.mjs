@@ -13772,6 +13772,13 @@ async function main() {
           (await textOf('[data-testid="plan-current"]')) === 'Free' && (await textOf('[data-testid="plan-usage-guests"]')) === '게스트 1 / 10명'
             && String(await textOf('[data-testid="plan-panel"]')).includes('운영자가 정합니다'),
           JSON.stringify([await textOf('[data-testid="plan-current"]'), await textOf('[data-testid="plan-usage-guests"]')]))
+        // 좌석 — 서버가 아는 수(workspace_seat_count 뷰)와 같다 · 상한 없이 세기만 한다(SE-1)
+        const { query: seatQuery } = await import(new URL('../src/lib/db/pool.ts', import.meta.url).href)
+        const knownSeats = Number((await seatQuery(`SELECT seats FROM workspace_seat_count WHERE workspace_id = $1`, [ws]))[0]?.seats ?? 0)
+        const seatsShown = await evaluate(`document.querySelector('[data-testid="plan-seats"]')?.getAttribute('data-seats') ?? null`)
+        check('★ 요금제 절 — 좌석 수가 서버가 아는 수와 같다(대표 + 멤버 · 게스트 · 대기 초대는 안 센다)',
+          knownSeats === 2 && seatsShown === String(knownSeats) && String(await textOf('[data-testid="plan-seats"]')).startsWith(`좌석 ${knownSeats}`),
+          JSON.stringify([knownSeats, seatsShown, await textOf('[data-testid="plan-seats"]')]))
         const header = await evaluate(`[...document.querySelectorAll('[data-testid="plan-compare"] thead th[data-plan]')].map((th) => th.dataset.plan + (th.getAttribute('aria-current') === 'true' ? '*' : ''))`)
         check('★ 비교 표 — 네 요금제(가격 순 · 지금 것 표시) · 값은 엔타이틀먼트 표 그대로',
           JSON.stringify(header) === JSON.stringify(['free*', 'plus', 'business', 'enterprise'])

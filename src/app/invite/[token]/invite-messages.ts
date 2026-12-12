@@ -30,8 +30,6 @@ export function acceptFailureMessage(error: unknown): string {
       return '이미 이 워크스페이스의 멤버입니다.'
     case 'email_mismatch':
       return '이 초대는 다른 이메일 앞으로 왔습니다.'
-    case 'seat_limit':
-      return '워크스페이스의 좌석이 가득 찼습니다.'
     case 'page_unavailable':
       return '초대받은 페이지를 이제 받을 수 없습니다. 페이지가 지워졌거나 초대한 사람이 더는 공유할 수 없습니다.'
     case 'unavailable':

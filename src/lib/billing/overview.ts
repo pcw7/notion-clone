@@ -34,7 +34,8 @@ export type PlanOverview = {
   readonly plans: readonly PlanSummary[]
   /** 키마다 요금제별 값 — 비교 표(`ENTITLEMENTS` 의 순서). */
   readonly entitlements: readonly { readonly key: EntitlementKey; readonly values: Readonly<Record<PlanCode, unknown>> }[]
-  readonly usage: { readonly guests: number }
+  /** `seats` — 센 좌석(상한은 없다 · 정본 [보강 SE-1]). */
+  readonly usage: { readonly guests: number; readonly seats: number }
 }
 
 const toNumber = (value: string | number | null): number | null => (value === null ? null : Number(value))
@@ -42,7 +43,7 @@ const toNumber = (value: string | number | null): number | null => (value === nu
 /** 이 워크스페이스의 요금제 개요 — 볼 수 없는 역할이면 null. */
 export async function planOverview(ctx: SessionContext): Promise<PlanOverview | null> {
   if (!canSeePlan(ctx.role)) return null
-  const [workspace, plans, rows, guests] = await Promise.all([
+  const [workspace, plans, rows, guests, seatRows] = await Promise.all([
     query<{ plan_code: PlanCode }>(`SELECT plan_code FROM workspace WHERE id = $1`, [ctx.workspaceId]),
     query<{ code: PlanCode; display_name: string; price_monthly: string | null; price_annual: string | null; currency: string | null }>(
       `SELECT code, display_name, price_monthly, price_annual, currency FROM plan`,
@@ -51,6 +52,8 @@ export async function planOverview(ctx: SessionContext): Promise<PlanOverview | 
       `SELECT p.code, e.key, e.value FROM plan_entitlement e JOIN plan p ON p.id = e.plan_id`,
     ),
     guestSeatsUsed(ctx.workspaceId),
+    // 좌석 — 정본의 `workspace_seat_count` 뷰 하나(행이 없으면 0)
+    query<{ seats: string }>(`SELECT seats FROM workspace_seat_count WHERE workspace_id = $1`, [ctx.workspaceId]),
   ])
   const order = (code: PlanCode) => PLAN_CODES.indexOf(code)
   const keys = Object.keys(ENTITLEMENTS) as EntitlementKey[]
@@ -72,6 +75,6 @@ export async function planOverview(ctx: SessionContext): Promise<PlanOverview | 
         unknown
       >,
     })),
-    usage: { guests: guests },
+    usage: { guests: guests, seats: Number(seatRows[0]?.seats ?? 0) },
   }
 }
