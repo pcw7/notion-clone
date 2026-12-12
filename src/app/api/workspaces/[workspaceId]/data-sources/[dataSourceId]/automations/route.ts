@@ -40,6 +40,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   const made = await createDbAutomation(session.ctx, dataSourceId, {
     name: body.name,
     triggers: body.triggers,
+    triggerMode: body.triggerMode,
     actions: body.actions,
     timeZone: await readViewerTimeZone(session.ctx),
   })

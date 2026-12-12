@@ -36,6 +36,11 @@ test('★ 트리거 요약 — 행 추가 · 속성 편집 · 조건은 칩 · �
     triggerSummary([{ type: 'property_edited', propertyId: 'state', condition: { operator: 'equals' } }, { type: 'page_added' }], names),
     '‘상태’가 바뀌면 (state 칩) 또는 새 항목이 추가되면',
   )
+  // 모드 all(DA-1) — "그리고"
+  assert.equal(
+    triggerSummary([{ type: 'property_edited', propertyId: 'qty', condition: null }, { type: 'page_added' }], names, 'all'),
+    '‘수량’이 바뀌면 그리고 새 항목이 추가되면',
+  )
   assert.equal(triggerSummary([{ type: 'property_edited', propertyId: 'gone', condition: null }], names), '‘지워진 속성’이 바뀌면')
   assert.equal(triggerSummary([], names), '트리거가 없습니다')
 })
@@ -77,7 +82,7 @@ test('★ 트리거된 항목 — 제목 · 제목 없음 · 볼 수 없음 · �
 test('★ 저장 거절 — 이름 · 상한 · 몇 번째 트리거의 무엇 · 액션과 모르는 까닭은 부르는 쪽에', () => {
   assert.equal(automationProblemMessage('invalid_name', undefined, undefined), '이름은 1~100자로 넣으세요.')
   assert.equal(automationProblemMessage('too_many', undefined, undefined), '한 표의 자동화는 50개까지입니다.')
-  assert.equal(automationProblemMessage('invalid_trigger', 'invalid_condition', 1), '2번째 트리거: 조건이 그 속성에 맞지 않습니다.')
+  assert.equal(automationProblemMessage('invalid_trigger', 'invalid_condition', 1), '2번째 트리거: 조건이 그 속성에 맞지 않습니다(여러 옵션은 서로 다른 옵션 2~10개까지입니다).')
   assert.equal(automationProblemMessage('invalid_trigger', 'no_triggers', undefined), '트리거를 하나 이상 넣으세요.')
   assert.equal(automationProblemMessage('invalid_action', 'invalid_value', 0), null)
   assert.equal(automationProblemMessage('forbidden', undefined, undefined), null)

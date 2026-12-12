@@ -1,7 +1,7 @@
 /**
  * /api/workspaces/[workspaceId]/data-sources/[dataSourceId]/automations/[automationId] — DB automation 하나 (자동화 5b-1 · F-08-09)
  *
- *   PATCH  — `{ name?, triggers?, actions?, enabled? }` 준 것만 고친다. 켜면 꺼진 까닭이 지워진다. 실행 주체(만든 사람)는 바뀌지 않는다.
+ *   PATCH  — `{ name?, triggers?, triggerMode?, actions?, enabled? }` 준 것만 고친다. 켜면 꺼진 까닭이 지워진다. 실행 주체(만든 사람)는 바뀌지 않는다.
  *   DELETE — 지운다(트리거 · 액션 · 실행 기록이 함께).
  *
  * 권한은 목록과 같다(`../route.ts`).
@@ -23,6 +23,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   const updated = await updateDbAutomation(session.ctx, dataSourceId, automationId, {
     name: body.name,
     triggers: body.triggers,
+    triggerMode: body.triggerMode,
     actions: body.actions,
     enabled: body.enabled,
     // 트리거를 다시 저장하면 그 사람의 시간대(A-1)

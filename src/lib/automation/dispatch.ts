@@ -13,14 +13,17 @@
  *   ④ 실행 — 엔진(`kind: 'db_automation'` — origin `automation` · depth 1 · 쓰기는 다른 automation 을 깨우지 않는다). 멱등 키는 `event:{묶음}`.
  *   ⑤ 실패가 이어지면 끈다 — 최근 실행 셋이 모두 `failed`(정본 ⓔ · `partial` 은 실패가 아니다).
  *
+ *      (DA-1) `all` 이면 **모든** 트리거가 같은 묶음 안에서 맞아야 한다(하나면 `any` 와 같다) · 조건이 `{ or: [잎…] }` 면 잎들의 OR.
+ *
  * 세션 없는 시스템 주체가 묶음을 잡고, 판정 · 실행은 위임 컨텍스트로 한다(권한은 그 사람의 지금 권한 — 액션이 부르는 명령이 묻는다).
  */
 
 import { asWorkspaceId } from '../ids.ts'
 import { query } from '../db/pool.ts'
-import { withReadTransaction, withTransaction } from '../db/tx.ts'
+import { withReadTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { resolveDelegatedContext } from '../auth/session-context.ts'
-import { compileFilter, noViewer, ParamBag, type FilterLeaf } from '../database/filter.ts'
+import { compileFilter, noViewer, ParamBag, type FilterNode } from '../database/filter.ts'
+import { isOrCondition, isTriggerMode, judgeTriggers, type TriggerCondition, type TriggerMode } from './trigger-judge.ts'
 import { todayIn } from '../database/date-group.ts'
 import { isEmptyValue, type CellValue } from '../database/property-types.ts'
 import { isLocked } from '../permissions/lock.ts'
@@ -99,7 +102,40 @@ async function disable(automationId: string, reason: DisabledReason): Promise<vo
   )
 }
 
-type Trigger = { type: string; property_id: string | null; condition: FilterLeaf | null }
+type Trigger = { type: string; property_id: string | null; condition: TriggerCondition | null }
+
+/**
+ * 트리거 하나가 이 묶음에서 맞았나. `page_added` 는 묶음이 행 추가를 담았으면. `property_edited` 는 창 안에서 건드렸고 · 순변화가 있고 ·
+ * 조건이 지금 값에 맞으면 — 조건이 or 면 잎들의 OR(DA-1 · 같은 `ParamBag`).
+ */
+async function triggerHit(
+  tx: Tx,
+  event: Claimed,
+  trigger: Trigger,
+  live: ReadonlyMap<string, string>,
+  timeZone: string,
+): Promise<boolean> {
+  if (trigger.type === 'page_added') return event.page_added
+  if (trigger.type !== 'property_edited' || trigger.property_id === null) return false
+  const propertyId = trigger.property_id
+  if (!(propertyId in event.before)) return false // 창 안에서 건드리지 않았다
+  const now = await tx.queryMaybe<{ value: unknown }>(`SELECT value FROM page_property_value WHERE page_id = $1 AND property_id = $2`, [
+    event.page_id,
+    propertyId,
+  ])
+  // 순변화 — 창 전 값과 지금 값이 같으면(되돌렸으면) 아니다
+  if (comparable(now?.value) === comparable(event.before[propertyId])) return false
+  if (trigger.condition === null) return true
+  // 조건 — 보기와 같은 필터 컴파일러가 그 행 하나에 묻는다. 잎이 여럿이면 OR 묶음
+  const params = new ParamBag(2)
+  // 조건은 사람 속성을 받지 않는다(정본 §3.5 [보강] 사람 속성 ⑤) — "나" 도 없다
+  // 보는 사람이 없다 — "나" 는 아무도 아니다 · 오늘은 자동화를 저장한 사람의 시간대의 것(A-1 · 없으면 UTC)
+  const node: FilterNode = isOrCondition(trigger.condition) ? { op: 'or', children: trigger.condition.or } : trigger.condition
+  const predicate = compileFilter(node, live, params, noViewer(todayIn(timeZone)))
+  if (predicate === null) return false
+  const hit = await tx.queryMaybe<{ one: number }>(`SELECT 1 AS one FROM page p WHERE p.id = $1 AND ${predicate}`, [event.page_id, ...params.values])
+  return hit !== null
+}
 
 /**
  * 셀 값의 비교용 모양 — 셀이 없는 것과 빈 값의 셀(숫자 null · 빈 글 · 체크 안 함 …)은 같은 상태다. 그대로 비교하면 값을 비웠다가
@@ -123,9 +159,10 @@ async function dispatchOne(event: Claimed): Promise<'ran' | 'no_match' | 'droppe
 
   // ② 다시 보기 · ③ 판정 — 한 읽기 트랜잭션에서
   const judged = await withReadTransaction(async (tx) => {
-    const automation = await tx.queryMaybe<{ enabled: boolean; time_zone: string | null }>(`SELECT enabled, time_zone FROM automation WHERE id = $1`, [
-      event.automation_id,
-    ])
+    const automation = await tx.queryMaybe<{ enabled: boolean; time_zone: string | null; trigger_mode: string }>(
+      `SELECT enabled, time_zone, trigger_mode FROM automation WHERE id = $1`,
+      [event.automation_id],
+    )
     if (automation === null || !automation.enabled) return 'dropped' as const
     const row = await tx.queryMaybe<{ data_source_id: string; is_template: boolean; lifecycle: string; container_id: string }>(
       `SELECT p.data_source_id, p.is_template, b.lifecycle, ds.owner_database_id AS container_id
@@ -151,28 +188,16 @@ async function dispatchOne(event: Claimed): Promise<'ran' | 'no_match' | 'droppe
     // 트리거의 속성이 사라졌으면 정의가 깨졌다 — 끈다
     if (triggers.some((t) => t.type === 'property_edited' && (t.property_id === null || !live.has(t.property_id)))) return 'broken' as const
 
+    // 트리거마다 맞았나 — `any` 는 하나라도 · `all` 은 모두(DA-1 · 같은 묶음 안). 트리거가 하나면 같다
+    const mode: TriggerMode = isTriggerMode(automation.trigger_mode) ? automation.trigger_mode : 'any'
+    const hits: boolean[] = []
     for (const trigger of triggers) {
-      if (trigger.type === 'page_added' && event.page_added) return 'match' as const
-      if (trigger.type !== 'property_edited' || trigger.property_id === null) continue
-      const propertyId = trigger.property_id
-      if (!(propertyId in event.before)) continue // 창 안에서 건드리지 않았다
-      const now = await tx.queryMaybe<{ value: unknown }>(`SELECT value FROM page_property_value WHERE page_id = $1 AND property_id = $2`, [
-        event.page_id,
-        propertyId,
-      ])
-      // 순변화 — 창 전 값과 지금 값이 같으면(되돌렸으면) 아니다
-      if (comparable(now?.value) === comparable(event.before[propertyId])) continue
-      if (trigger.condition === null) return 'match' as const
-      // 조건 — 보기와 같은 필터 컴파일러가 그 행 하나에 묻는다
-      const params = new ParamBag(2)
-      // 조건은 사람 속성을 받지 않는다(정본 §3.5 [보강] 사람 속성 ⑤) — "나" 도 없다
-      // 보는 사람이 없다 — "나" 는 아무도 아니다 · 오늘은 자동화를 저장한 사람의 시간대의 것(A-1 · 없으면 UTC)
-      const predicate = compileFilter(trigger.condition, live, params, noViewer(todayIn(automation.time_zone ?? 'UTC')))
-      if (predicate === null) continue
-      const hit = await tx.queryMaybe<{ one: number }>(`SELECT 1 AS one FROM page p WHERE p.id = $1 AND ${predicate}`, [event.page_id, ...params.values])
-      if (hit !== null) return 'match' as const
+      const hit = await triggerHit(tx, event, trigger, live, automation.time_zone ?? 'UTC')
+      hits.push(hit)
+      if (mode === 'any' && hit) break // 하나라도 맞으면 더 묻지 않는다
+      if (mode === 'all' && !hit) break // 하나라도 안 맞으면 더 묻지 않는다
     }
-    return 'no_match' as const
+    return judgeTriggers(mode, hits) ? ('match' as const) : ('no_match' as const)
   })
   if (judged === 'broken') {
     await disable(event.automation_id, 'trigger_broken')

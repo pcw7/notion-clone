@@ -9,7 +9,8 @@
  *   - 문 — 그 데이터베이스의 **전체 권한**(`manage_perm`). 볼 수 없으면 `not_found`, 볼 수 있지만 전체 권한이 없으면 `forbidden`. 읽기도
  *     같다 — 액션이 남의 권한(만든 사람)으로 돌고 바깥으로 나갈 수 있다(5c).
  *   - 만든 사람(`created_by`)이 실행 주체다(정본 ①) — 고쳐도 바뀌지 않는다.
- *   - 트리거 — `page_added`(조건 없음) · `property_edited`(그 표의 셀 속성 · 조건은 보기의 필터와 같은 잎 하나 — `validateFilter`). 1~5개.
+ *   - 트리거 — `page_added`(조건 없음) · `property_edited`(그 표의 셀 속성 · 조건은 보기의 필터와 같은 잎 하나 — `validateFilter` — 또는
+ *     `{ or: [잎 2~10개] }`(DA-1)). 1~5개. 모드 `any`(하나라도) · `all`(모두 — 같은 묶음 안 · 하나면 같다).
  *     `schedule` · `manual_click` 은 받지 않는다(`unsupported_trigger`).
  *   - 액션 — 버튼과 같은 등록부 · 같은 저장 검사(`action-check.ts` — `edit_property` 는 트리거된 행).
  *   - 표마다 50개 — data_source 행을 잠그고 센다.
@@ -32,6 +33,15 @@ import { newSigningKey } from '../notification/webhook-signing.ts'
 import { recordForContextIn } from '../audit/audit.ts'
 import { sealWebhookSecret } from '../net/url-seal.ts'
 import { parseActions, type ActionInput, type ActionProblem } from './actions.ts'
+import {
+  conditionLeaves,
+  isOrCondition,
+  isTriggerMode,
+  MAX_OR_LEAVES,
+  MIN_OR_LEAVES,
+  type TriggerCondition,
+  type TriggerMode,
+} from './trigger-judge.ts'
 import type { Step } from './engine.ts'
 import { checkActions, readPublicActions, writeActions, type ActionSchemaProblem, type PublicAction, type SchemaGate } from './action-check.ts'
 
@@ -41,7 +51,7 @@ export const MAX_AUTOMATION_NAME = 100
 
 export type TriggerInput =
   | { readonly type: 'page_added' }
-  | { readonly type: 'property_edited'; readonly propertyId: string; readonly condition: FilterLeaf | null }
+  | { readonly type: 'property_edited'; readonly propertyId: string; readonly condition: TriggerCondition | null }
 
 export type TriggerProblem = 'invalid' | 'unsupported_trigger' | 'no_triggers' | 'too_many_triggers' | 'unknown_property' | 'invalid_condition'
 
@@ -57,6 +67,8 @@ export type DbAutomation = {
   /** 실행 주체(정본 ①). 탈퇴했으면 이름이 빈 글이다. */
   readonly createdBy: { readonly id: string; readonly name: string }
   readonly triggers: readonly TriggerInput[]
+  /** 트리거 모드(DA-1) — `any` 하나라도 · `all` 모두(같은 묶음 안). 트리거가 하나면 같다. */
+  readonly triggerMode: TriggerMode
   /** 화면 · API 에 주는 모양(`send_webhook` 의 URL · 헤더 값은 없다 — 정본 [보강] 자동화 엔진 ⑫). */
   readonly actions: readonly PublicAction[]
   readonly updatedAt: Date
@@ -78,6 +90,35 @@ const fail = (reason: DbAutomationFailure, problem?: TriggerProblem | ActionProb
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** 조건의 잎 하나 — 그 트리거의 속성 · 연산자는 글. 아니면 null. */
+function parseLeaf(raw: unknown, propertyId: string): FilterLeaf | null {
+  if (!isRecord(raw) || raw.property_id !== propertyId || typeof raw.operator !== 'string') return null
+  return { property_id: propertyId, operator: raw.operator, ...('value' in raw ? { value: raw.value } : {}) }
+}
+
+/** 조건의 모양 — 잎 하나 또는 `{ or: [잎 2~10개] }`(DA-1). 모든 잎이 그 트리거의 속성이다. */
+function parseCondition(raw: unknown, propertyId: string): TriggerCondition | null | 'invalid' {
+  if (raw === null) return null
+  if (isRecord(raw) && 'or' in raw) {
+    const list = raw.or
+    if (!Array.isArray(list) || list.length < MIN_OR_LEAVES || list.length > MAX_OR_LEAVES) return 'invalid'
+    const leaves: FilterLeaf[] = []
+    for (const item of list) {
+      const leaf = parseLeaf(item, propertyId)
+      if (leaf === null) return 'invalid'
+      leaves.push(leaf)
+    }
+    return { or: leaves }
+  }
+  return parseLeaf(raw, propertyId) ?? 'invalid'
+}
+
+/** 트리거 모드 — 없으면 `any`(기존 클라이언트 그대로). 틀리면 null. */
+export function parseTriggerMode(raw: unknown): TriggerMode | null {
+  if (raw === undefined || raw === null) return 'any'
+  return isTriggerMode(raw) ? raw : null
+}
+
 /** 트리거의 모양 — 속성 · 조건이 그 표에 맞는지는 보지 않는다(`checkTriggers`). */
 export function parseTriggers(
   raw: unknown,
@@ -94,15 +135,9 @@ export function parseTriggers(
     }
     if (item.type === 'schedule' || item.type === 'manual_click') return { ok: false, problem: 'unsupported_trigger', index }
     if (item.type !== 'property_edited' || typeof item.propertyId !== 'string') return { ok: false, problem: 'invalid', index }
-    const condition = item.condition ?? null
-    if (condition !== null && (!isRecord(condition) || condition.property_id !== item.propertyId || typeof condition.operator !== 'string')) {
-      return { ok: false, problem: 'invalid_condition', index }
-    }
-    triggers.push({
-      type: 'property_edited',
-      propertyId: item.propertyId,
-      condition: condition === null ? null : ({ property_id: item.propertyId, operator: condition.operator, ...('value' in condition ? { value: condition.value } : {}) } as FilterLeaf),
-    })
+    const condition = parseCondition(item.condition ?? null, item.propertyId)
+    if (condition === 'invalid') return { ok: false, problem: 'invalid_condition', index }
+    triggers.push({ type: 'property_edited', propertyId: item.propertyId, condition })
   }
   return { ok: true, triggers }
 }
@@ -125,7 +160,18 @@ function conditionValueOk(type: string, value: unknown): boolean {
   }
 }
 
-/** 트리거를 그 표의 스키마에 대어 본다 — 살아 있는 셀 속성 · 조건은 보기의 필터와 같은 검사 + 값의 모양. 맞으면 null. */
+/** or 의 잎들이 "여러 옵션 중 하나" 인가 — select · status · 모두 `equals` · 값은 서로 다른 옵션 id(글). */
+function isOptionChoice(type: string, leaves: readonly FilterLeaf[]): boolean {
+  if (type !== 'select' && type !== 'status') return false
+  const values = new Set<string>()
+  for (const leaf of leaves) {
+    if (leaf.operator !== 'equals' || typeof leaf.value !== 'string' || leaf.value === '' || values.has(leaf.value)) return false
+    values.add(leaf.value)
+  }
+  return true
+}
+
+/** 트리거를 그 표의 스키마에 대어 본다 —살아 있는 셀 속성 · 조건은 보기의 필터와 같은 검사 + 값의 모양. 맞으면 null. */
 function checkTriggers(gate: SchemaGate, triggers: readonly TriggerInput[]): { readonly problem: TriggerProblem; readonly index: number } | null {
   const types = new Map([...gate.properties].map(([id, meta]) => [id, meta.type]))
   for (const [index, trigger] of triggers.entries()) {
@@ -133,8 +179,14 @@ function checkTriggers(gate: SchemaGate, triggers: readonly TriggerInput[]): { r
     const meta = gate.properties.get(trigger.propertyId)
     if (meta === undefined || !isAutomationCellType(meta.type)) return { problem: 'unknown_property', index }
     // 상대 날짜(R-1)도 받는다(A-1) — 워커가 저장한 사람의 시간대(`automation.time_zone`)로 오늘을 편다
-    if (trigger.condition !== null && (validateFilter(trigger.condition, types).length > 0 || !conditionValueOk(meta.type, trigger.condition.value))) {
-      return { problem: 'invalid_condition', index }
+    // 잎마다 같은 검사(DA-1 — or 의 잎도)
+    if (trigger.condition !== null) {
+      for (const leaf of conditionLeaves(trigger.condition)) {
+        if (validateFilter(leaf, types).length > 0 || !conditionValueOk(meta.type, leaf.value)) return { problem: 'invalid_condition', index }
+      }
+      // or 는 "여러 옵션 중 하나" 만 — select · status 의 `equals` · 서로 다른 옵션. 편집기가 펼 수 있는 모양만 받는다
+      // (아니면 고치기를 열어 저장하는 순간 연산자 · 값이 바뀐다 — §3.3-850 의 왕복)
+      if (isOrCondition(trigger.condition) && !isOptionChoice(meta.type, trigger.condition.or)) return { problem: 'invalid_condition', index }
     }
   }
   return null
@@ -156,6 +208,7 @@ type Row = {
   name: string
   enabled: boolean
   disabled_reason: DisabledReason | null
+  trigger_mode: string
   created_by: string
   creator_name: string | null
   creator_deleted: boolean | null
@@ -164,7 +217,7 @@ type Row = {
 
 async function readAutomations(tx: Tx, dataSourceId: string, only: string | null): Promise<DbAutomation[]> {
   const rows = await tx.query<Row>(
-    `SELECT a.id, a.name, a.enabled, a.disabled_reason, a.created_by, a.updated_at,
+    `SELECT a.id, a.name, a.enabled, a.disabled_reason, a.trigger_mode, a.created_by, a.updated_at,
             u.name AS creator_name, u.deleted_at IS NOT NULL AS creator_deleted
        FROM automation a
        LEFT JOIN "user" u ON u.id = a.created_by
@@ -174,7 +227,7 @@ async function readAutomations(tx: Tx, dataSourceId: string, only: string | null
   )
   const out: DbAutomation[] = []
   for (const r of rows) {
-    const triggers = await tx.query<{ type: string; property_id: string | null; condition: FilterLeaf | null }>(
+    const triggers = await tx.query<{ type: string; property_id: string | null; condition: TriggerCondition | null }>(
       `SELECT type, property_id, condition FROM automation_trigger WHERE automation_id = $1 ORDER BY type, property_id, id`,
       [r.id],
     )
@@ -184,6 +237,7 @@ async function readAutomations(tx: Tx, dataSourceId: string, only: string | null
       enabled: r.enabled,
       disabledReason: r.disabled_reason,
       createdBy: { id: r.created_by, name: r.creator_deleted ? '' : (r.creator_name ?? '') },
+      triggerMode: isTriggerMode(r.trigger_mode) ? r.trigger_mode : 'any',
       triggers: triggers.flatMap((t): TriggerInput[] =>
         t.type === 'page_added'
           ? [{ type: 'page_added' }]
@@ -231,6 +285,8 @@ export async function listDbAutomations(ctx: SessionContext, dataSourceId: strin
 export type DbAutomationInput = {
   readonly name: unknown
   readonly triggers: unknown
+  /** 트리거 모드(DA-1) — 없으면 `any`. */
+  readonly triggerMode?: unknown
   readonly actions: unknown
   /** 저장하는 사람의 시간대(A-1 · 요청의 시간대 쿠키) — 상대 날짜 조건을 그 날로 판정한다. 없거나 틀리면 UTC. */
   readonly timeZone?: unknown
@@ -249,6 +305,8 @@ export async function createDbAutomation(
     if (name === null) return fail('invalid_name')
     const triggers = parseTriggers(input.triggers)
     if (!triggers.ok) return fail('invalid_trigger', triggers.problem, triggers.index)
+    const triggerMode = parseTriggerMode(input.triggerMode)
+    if (triggerMode === null) return fail('invalid_body')
     const actions = parseActions(input.actions)
     if (!actions.ok) return fail('invalid_action', actions.problem, actions.index)
     const triggerProblem = checkTriggers(g, triggers.triggers)
@@ -263,9 +321,9 @@ export async function createDbAutomation(
 
     const id = randomUUID()
     await tx.query(
-      `INSERT INTO automation (id, workspace_id, kind, host_data_source_id, name, created_by, time_zone)
-       VALUES ($1, $2, 'db_automation', $3, $4, $5, $6)`,
-      [id, ctx.workspaceId, dataSourceId, name, ctx.userId, normalizeTimeZone(typeof input.timeZone === 'string' ? input.timeZone : undefined)],
+      `INSERT INTO automation (id, workspace_id, kind, host_data_source_id, name, created_by, time_zone, trigger_mode)
+       VALUES ($1, $2, 'db_automation', $3, $4, $5, $6, $7)`,
+      [id, ctx.workspaceId, dataSourceId, name, ctx.userId, normalizeTimeZone(typeof input.timeZone === 'string' ? input.timeZone : undefined), triggerMode],
     )
     await writeTriggers(tx, id, triggers.triggers)
     await writeActions(tx, id, actions.actions, dataSourceId)
@@ -277,6 +335,8 @@ export async function createDbAutomation(
 export type DbAutomationPatch = {
   readonly name?: unknown
   readonly triggers?: unknown
+  /** 트리거 모드(DA-1) — 준 것만 바꾼다. */
+  readonly triggerMode?: unknown
   readonly actions?: unknown
   /** 저장하는 사람의 시간대(A-1) — 트리거를 다시 저장할 때만 적는다(조건을 마지막으로 정한 사람의 날). */
   readonly timeZone?: unknown
@@ -314,6 +374,11 @@ export async function updateDbAutomation(
       if (problem !== null) return fail('invalid_trigger', problem.problem, problem.index)
       triggers = parsed.triggers
     }
+    let triggerMode: TriggerMode | undefined
+    if (patch.triggerMode !== undefined) {
+      if (!isTriggerMode(patch.triggerMode)) return fail('invalid_body')
+      triggerMode = patch.triggerMode
+    }
     let actions: readonly ActionInput[] | undefined
     if (patch.actions !== undefined) {
       const parsed = parseActions(patch.actions)
@@ -330,6 +395,7 @@ export async function updateDbAutomation(
               enabled = coalesce($3::boolean, enabled),
               disabled_reason = CASE WHEN $3::boolean IS NULL THEN disabled_reason ELSE NULL END,
               time_zone = coalesce($4, time_zone),
+              trigger_mode = coalesce($5, trigger_mode),
               updated_at = now()
         WHERE id = $1`,
       [
@@ -338,6 +404,7 @@ export async function updateDbAutomation(
         patch.enabled === undefined ? null : patch.enabled,
         // 트리거를 다시 저장하면 그 사람의 시간대(A-1) — 켜고 끄기 · 이름만 바꾸기는 그대로
         triggers === undefined ? null : normalizeTimeZone(typeof patch.timeZone === 'string' ? patch.timeZone : undefined),
+        triggerMode ?? null,
       ],
     )
     if (triggers !== undefined) await writeTriggers(tx, automationId, triggers)

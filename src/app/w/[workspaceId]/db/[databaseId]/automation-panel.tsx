@@ -33,12 +33,12 @@ const columnsOf = (properties: readonly PropertySummary[]): RuleColumn[] =>
 
 const namesOf = (columns: readonly RuleColumn[], catalog: readonly OperatorCatalogEntry[]): TriggerNames => ({
   property: (id) => columns.find((c) => c.propertyId === id)?.name ?? null,
-  condition: ({ propertyId, condition }) =>
-    describeRule(
-      condition as FilterLeaf,
-      columns.find((c) => c.propertyId === propertyId),
-      catalog,
-    ),
+  condition: ({ propertyId, condition }) => {
+    const column = columns.find((c) => c.propertyId === propertyId)
+    // 여러 옵션(DA-1)은 잎마다 말하고 "또는" 으로 잇는다
+    const leaves = 'or' in condition ? (condition as { or: FilterLeaf[] }).or : [condition as FilterLeaf]
+    return leaves.map((leaf) => describeRule(leaf, column, catalog)).join(' 또는 ')
+  },
 })
 
 export function AutomationPanel(props: {
@@ -228,7 +228,7 @@ export function AutomationPanel(props: {
                       </button>
                     </div>
                     <p data-testid="db-automation-triggers" className="text-xs text-neutral-600 dark:text-neutral-300">
-                      {triggerSummary(a.triggers, names)}
+                      {triggerSummary(a.triggers, names, a.triggerMode ?? 'any')}
                     </p>
                     <p data-testid="db-automation-actions" className="text-xs text-neutral-500">
                       → {actionSummary(a.actions)}
