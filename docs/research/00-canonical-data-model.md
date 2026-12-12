@@ -6697,6 +6697,39 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    멘션 옆의 리마인더를 값의 일부가 아니라 따로 둔다)에 두는 것을 제안한다. 그래야 API 의 `mention.date` 모양이 그대로이고 `validateDateObject` 를
 >    건드리지 않는다. 같은 `reminder` 표를 쓴다(`block_id` = 그 블록 · `property_id` null — 아래 리마인더 머리).
 
+**[보강 RM-2] 본문 날짜 칩의 리마인더 — 집합 비교 · 받는 사람 = 쓴 사람 · 미루지 않는다** ⟨F-11-10 / 마이그레이션 0190(색인)⟩
+
+> ① **attr** — 멘션 노드의 별도 attr `reminder: { lead_minutes, time_zone } | null`(기본 null — 옛 문서는 그대로). **id 가 없다**(복사 · 붙여넣기가 id 를
+>    겹치게 하고, 참여자가 남의 리마인더 id 를 적을 수 있다). `lead_minutes` 는 그 날짜 값의 모양에 맞는 목록만(`leadsFor` — 날짜만 0 · 1440 · 2880 ·
+>    10080 / 시각 0 · 5 · 10 · 15 · 30 · 60 · 120 · 1440), `time_zone` 은 건 사람의 브라우저 IANA 이름(모양만 — `^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$`).
+>    **정규화가 지운다**(`invalid_inline_fixed` — 수선이 Y.Doc 에 쓴다): 날짜 멘션이 아닌 멘션의 `reminder` · 목록 밖 리드 · 망가진 값 · 여분의 키(정규형은
+>    두 키뿐). 저장된 런(`properties.title`)에서는 `mention.reminder` 에 실려 오고 노드에서는 별도 attr 이다(`pm-adapter.ts` 가 가른다) — `mention.date` 는
+>    API 모양 그대로다. **공개 API 의 블록 읽기는 내보내지 않는다**(`toApiRichText` 가 뗀다 — 노션 API 에도 없다) · 쓰기로 들어온 날짜 멘션에는 없다.
+> ② **투영 = 집합 비교**(`block/chip-reminders.ts` `projectChipReminders` — `projectLinkEdges` 옆 · 같은 트랜잭션): 이 페이지의 `property_id IS NULL` 행을
+>    문서의 **(블록 · 울릴 시각 · 리드 · 타임존)** 집합에 맞춘다. 울릴 시각은 `reminder_target_at(start, 날짜의 타임존, 리마인더의 타임존)` 이 정한다 — 행의
+>    `(block_id, target_at, lead_minutes, timezone)` 과 문서에서 같은 함수로 계산한 값을 비교한다. 같은 값의 행은 **그대로**(`id` · `fired_at` ·
+>    `created_by` 를 지킨다 — 이미 울렸으면 다시 울리지 않고 건 사람이 바뀌지 않는다) · 문서에 없는 행은 지우고 · 새 값은 넣는다(`id` 는 서버가 만든다 ·
+>    `created_by` = `recipient_ids` = [투영의 행위자] · 지난 시각이면 "지남" = `fired_at` 이 지금 — 정본 ④). 같은 블록의 같은 값은 하나. 읽는 곳은
+>    `mentionsOf` 와 같다(블록의 제목 런 · 표의 셀 런). 서버가 모르는 타임존의 칩은 걸리지 않는다(함수가 던지면 투영 트랜잭션이 죽는다). 한 페이지에
+>    `MAX_CHIP_REMINDERS`(100)개까지만 센다. **0072 의 부분 UNIQUE(`page_id, property_id`)는 `property_id` NULL 에 걸리지 않는다** — 칩 행의 겹침은 이 집합 비교가
+>    막는다(DB 가 막지 않는다). 날짜를 바꾸면 값이 달라져 새 행이 걸린다(다시 울린다).
+> ③ **받는 사람 = 그 update 를 쓴 사람** — 투영 `ctx`. 그래서 멘션 요소의 **attr 을 넣거나 · 바꾸거나 · 지운** 참여자 update 는 투영을 미루지 않는다
+>    (`doc-store.ts` `touchedMentions` ← `touchesElement`(넣기 · 지우기) **또는** `changesElementAttrs`(`transaction.changed` 의 이름 있는 키)). y-prosemirror 는
+>    attr 만 바꾸는 `setNodeMarkup` 을 **요소를 지우고 다시 넣지 않고 제자리 `setAttribute`** 로 쓴다(시험으로 확인 — `touchesElement` 만으로는 못 본다).
+>    밀린 투영(창의 마지막 참여자)으로 가면 다른 사람이 받는 사람이 된다. **같은 값의 칩은 사람이 바뀌지 않는다**(②) — 날짜만 바꿔 새 행이 걸리면 그 사람이 받는다.
+> ④ **발화** — `reminder-fire.ts` 의 살아 있음 검사: `property_id` NULL 이면 페이지가 살아 있고 **그 블록이 이 페이지 아래의 블록 행으로 있다**(`ancestor_path`).
+>    본문 블록은 물리 삭제라 FK CASCADE 가 지우지만 검사도 본다. 활동 payload 는 `reminder_id` 뿐 · 인박스는 속성이 없으면 "리마인더가 울렸습니다."
+>    + 페이지 제목(⑨ ⓓ — 그대로). 권한은 인박스가 읽을 때 본다(⑧ ⓒ).
+> ⑤ **화면** — 날짜 고르개(RM-1)에 "리마인더" 고르기(없음 + `leadsFor` 의 목록). 날짜와 **한 트랜잭션**으로 쓴다(§3.3-843 — Enter · 바깥 · 포커스 이탈에 저장 ·
+>    Esc 취소). 같은 리드를 고르면 건 사람 · 타임존을 그대로 둔다. 칩의 종은 CSS 글리프(`data-reminder="true"`), 지난 것은 `data-reminder-past="true"`(클라이언트
+>    계산 — 표를 읽지 않는다). 읽기 전용에서도 종은 보이고 고를 수 없다. **공개 페이지는 종을 그리지 않는다**(남의 알림 설정을 밖에 내보이지 않는다).
+> ⑥ **`@` 메뉴** — `remind` · `reminder` · `리마인더` · `알림` 으로 시작하면 뒤를 `dateMentionCandidates` 로 읽어 "리마인더: 내일 오전 9시"(리드 0 · 지금 브라우저의
+>    타임존). 메뉴가 공백에서 닫히므로 `remind내일` · `리마인더내일` · `알림12월25일` 꼴이다(앞머리 뒤 `:` 는 받는다).
+> ⑦ **색인(마이그레이션 0190)** — ②의 조회(`page_id = $1 AND property_id IS NULL`)는 **본문 투영마다** 돈다. 0072 의 부분 UNIQUE 는
+>    `property_id IS NOT NULL` 이라 쓰이지 않아, 색인이 없으면 투영마다 표 전체를 훑는다 — `ix_reminder_page (page_id)`(전체 — 페이지
+>    FK CASCADE 의 길도 같다). `block_id` FK(CASCADE)도 투영이 블록 행을 지울 때마다 찾는다 — `ix_reminder_block (block_id)`(0072 부터
+>    없던 것 · 검토에서 찾음).
+
 **[보강] 리마인더 — 날짜 속성 먼저 · 시각은 셀과 함께 움직인다** ⟨히스토리 · 활동 4c-1 · F-11-10 / 마이그레이션 0072⟩
 
 > 11 F-11-10 은 두 길을 적었다 — 본문의 `@remind` 칩과 데이터베이스 날짜 속성의 "Remind". 본문의 날짜 멘션은 계약(`MentionType 'date'`)에

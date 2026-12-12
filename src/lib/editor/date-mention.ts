@@ -11,6 +11,7 @@
  */
 
 import { datePlainText, parseDate } from '../contracts/date-value.ts'
+import { leadsFor } from '../database/reminder-leads.ts'
 import { asRecord, asString } from './attr-read.ts'
 
 export type DateMention = {
@@ -36,6 +37,89 @@ export function readDateMention(attrs: unknown): DateMention | null {
   const end = rawEnd !== '' && rawEnd.length <= 40 && parseDate(rawEnd) !== null ? rawEnd : null
   const tz = asString(d.time_zone)
   return { start, end, timeZone: tz === '' ? null : tz.slice(0, 64) }
+}
+
+/**
+ * 칩의 리마인더(RM-2 · 정본 §3.8 [보강 RM-2]) — 노드의 **별도 attr** `reminder`(`mention.date` 는 API 모양 그대로다). id 는 없다:
+ * 복사 · 붙여넣기가 id 를 겹치게 하고, 참여자가 남의 리마인더 id 를 적을 수 있다. 행은 투영이 (블록 · 날짜 · 리드 · 타임존) 집합으로 맞춘다.
+ */
+export type ChipReminder = { readonly lead_minutes: number; readonly time_zone: string }
+
+/** IANA 이름의 모양(`Asia/Seoul` · `America/Argentina/Buenos_Aires` · `Etc/GMT+9`) — 아는 이름인지는 서버 함수가 본다(모르면 물러난다). */
+const TIME_ZONE_SHAPE = /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/
+
+/**
+ * attr 에서 리마인더를 읽는다 — 정규형(`{ lead_minutes, time_zone }` 두 키만)이거나 null. **던지지 않는다**(적대적 attr · AT-1).
+ * 리드는 그 날짜 값의 모양에 맞는 목록(`leadsFor` — 날짜만 0 · 1440 · 2880 · 10080 / 시각 0 · 5 · 10 · 15 · 30 · 60 · 120 · 1440)에서만 받는다.
+ * `start` 가 null 이면(날짜 멘션이 아니다 · 망가졌다) 항상 null — 정규화가 그런 attr 을 지운다.
+ */
+export function readChipReminder(raw: unknown, start: string | null): ChipReminder | null {
+  if (start === null) return null
+  const r = asRecord(raw)
+  const lead = r.lead_minutes
+  const zone = r.time_zone
+  if (typeof lead !== 'number' || !Number.isInteger(lead) || !leadsFor(start).includes(lead)) return null
+  if (typeof zone !== 'string' || !TIME_ZONE_SHAPE.test(zone)) return null
+  return { lead_minutes: lead, time_zone: zone }
+}
+
+/** 이 브라우저의 IANA 타임존 — 못 읽거나 모양이 아니면 `UTC`. 리마인더를 건 사람의 것이다(값에 타임존이 없을 때 날짜를 읽는 기준). */
+export function browserTimeZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return typeof zone === 'string' && TIME_ZONE_SHAPE.test(zone) ? zone : 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
+/** 노드(멘션 attr 둘)의 리마인더 — 날짜 멘션이 아니면 null. */
+export function chipReminderOf(attrs: { readonly mention?: unknown; readonly reminder?: unknown }): ChipReminder | null {
+  const date = readDateMention(attrs.mention)
+  return date === null ? null : readChipReminder(attrs.reminder, date.start)
+}
+
+/**
+ * 칩의 날짜(+리드를 뺀 시각)가 지났는가 — 화면의 흐림 · 빨강(`data-reminder-past`)이 쓴다(클라이언트 계산 · 표를 읽지 않는다).
+ * 날짜만이면 그날 09:00 을 기준으로 한다(서버의 `reminder_target_at` 과 같다). 어림이다 — 시각의 타임존은 값의 것 → 리마인더의 것 순서.
+ */
+export function chipReminderPast(date: DateMention, reminder: ChipReminder, now: Date = new Date()): boolean {
+  const target = reminderTargetMs(date, reminder)
+  return target === null ? false : target - reminder.lead_minutes * 60_000 <= now.getTime()
+}
+
+function reminderTargetMs(date: DateMention, reminder: ChipReminder): number | null {
+  const start = date.start
+  if (/(Z|[+-]\d{2}:\d{2})$/.test(start)) {
+    const t = new Date(start).getTime()
+    return Number.isNaN(t) ? null : t
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(start)
+  if (m === null) return null
+  const wall = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), m[4] === undefined ? 9 : Number(m[4]), m[5] === undefined ? 0 : Number(m[5]))
+  const zone = date.timeZone ?? reminder.time_zone
+  return wall - zoneOffsetMs(wall, zone)
+}
+
+/** 그 시각(벽시계를 UTC 로 읽은 값)에 `zone` 이 UTC 보다 앞선 만큼(ms) — 모르는 이름이면 0. */
+function zoneOffsetMs(wallAsUtc: number, zone: string): number {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+    }).formatToParts(new Date(wallAsUtc))
+    const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value ?? 0)
+    const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'))
+    return asUtc - wallAsUtc
+  } catch {
+    return 0
+  }
 }
 
 /** 노드가 저장할 `mention` attr — 날짜만(`end` · `time_zone` 은 null). */

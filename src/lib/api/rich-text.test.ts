@@ -112,3 +112,16 @@ test('★ 거부 — 자리를 영어로 말한다', () => {
     if (!r.ok) assert.match(r.message, pattern)
   }
 })
+
+test('★ 날짜 멘션의 리마인더(RM-2 · mention.reminder)는 내보내지 않는다 — 노션 모양(mention.date)만', () => {
+  const run: RichTextRun = {
+    type: 'mention',
+    annotations: { ...DEFAULT_ANNOTATIONS },
+    plain_text: '2026-12-25',
+    href: null,
+    mention: { type: 'date', date: { start: '2026-12-25', end: null, time_zone: null }, reminder: { lead_minutes: 1440, time_zone: 'Asia/Seoul' } },
+  }
+  const [out] = toApiRichText([run], links)
+  assert.deepEqual(out.mention, { type: 'date', date: { start: '2026-12-25', end: null, time_zone: null } })
+  assert.ok(!JSON.stringify(out).includes('lead_minutes'))
+})

@@ -14,6 +14,8 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
+import { Fragment } from '@tiptap/pm/model'
+
 import { DEFAULT_ANNOTATIONS, textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import type { BlockType } from '../block/types.ts'
 import { unitLength } from './rich-text-ops.ts'
@@ -132,6 +134,32 @@ describe('runsToInline ↔ inlineToRuns', () => {
 })
 
 // ── 오프셋 일치 ───────────────────────────────────────────────────────
+
+describe('칩의 리마인더 왕복 (RM-2)', () => {
+  const REMINDER = { lead_minutes: 1440, time_zone: 'Asia/Seoul' }
+  const chipRun = (type: string, extra: Record<string, unknown> = {}): RichTextRun => ({
+    type: 'mention',
+    annotations: { ...DEFAULT_ANNOTATIONS },
+    plain_text: '2099-06-15',
+    href: null,
+    mention: { type, date: { start: '2099-06-15', end: null, time_zone: null }, ...extra } as RichTextRun['mention'],
+  })
+
+  test('★ 런의 mention.reminder ↔ 노드의 별도 attr `reminder` — mention attr 에는 들어가지 않는다', () => {
+    const nodes = runsToInline([chipRun('date', { reminder: REMINDER })])
+    assert.deepEqual(nodes[0].attrs.reminder, REMINDER)
+    assert.equal('reminder' in (nodes[0].attrs.mention as object), false, 'mention.date 는 API 모양 그대로다')
+    const back = inlineToRuns(Fragment.from(nodes))
+    assert.deepEqual((back[0].mention as { reminder?: unknown }).reminder, REMINDER)
+  })
+
+  test('날짜 멘션이 아니거나 목록 밖 리드면 노드에 reminder 가 없다 · 노드의 mention 안 reminder 는 런에서 떨어진다', () => {
+    assert.equal(runsToInline([chipRun('page', { reminder: REMINDER })])[0].attrs.reminder, null)
+    assert.equal(runsToInline([chipRun('date', { reminder: { lead_minutes: 7, time_zone: 'Asia/Seoul' } })])[0].attrs.reminder, null)
+    const forged = blockSchema.nodes.mention.create({ mention: { type: 'date', date: { start: '2099-06-15' }, reminder: REMINDER }, plainText: '2099-06-15', reminder: null })
+    assert.equal((inlineToRuns(Fragment.from([forged]))[0].mention as { reminder?: unknown }).reminder, undefined, '별도 attr 이 아닌 자리는 읽지 않는다')
+  })
+})
 
 describe('오프셋이 두 모델에서 같다 (원자 길이 1 판결의 회수)', () => {
   test('텍스트블록의 content 크기 = unitLength', () => {

@@ -16,7 +16,26 @@
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
-import { dateChip, dateMentionAttr, dateMentionPlainText, localDateString, readDateMention, withNewStart } from './date-mention.ts'
+import { isDateOnlyStart, leadLabel, leadsFor } from '../database/reminder-leads.ts'
+import {
+  browserTimeZone,
+  chipReminderOf,
+  chipReminderPast,
+  dateChip,
+  dateMentionAttr,
+  dateMentionPlainText,
+  localDateString,
+  readChipReminder,
+  readDateMention,
+  withNewStart,
+  type ChipReminder,
+} from './date-mention.ts'
+
+/** 고르개의 리드 이름 — 날짜만이면 "당일 오전 9시 · 1일 전 · 2일 전 · 1주 전", 시각이 있으면 "정시 · 5분 전 …". */
+const DATE_ONLY_LEAD_NAMES: Readonly<Record<number, string>> = { 0: '당일 오전 9시', 1440: '1일 전', 2880: '2일 전', 10080: '1주 전' }
+export function reminderLeadName(lead: number, start: string): string {
+  return isDateOnlyStart(start) ? (DATE_ONLY_LEAD_NAMES[lead] ?? leadLabel(lead, true)) : leadLabel(lead, false)
+}
 
 export type DateMentionViewDeps = {
   /** 날짜를 고칠 수 있는가 — 없으면 `view.editable` 만 본다. 편집기는 제안 모드도 막는다(직접 고치기는 제안이 아니다). */
@@ -41,6 +60,15 @@ export function dateMentionNodeView(
   dom.textContent = chip.text
   if (chip.title !== null) dom.title = chip.title
   if (chip.start !== null) dom.dataset.date = chip.start
+  // 종(RM-2) — 날짜 멘션의 리마인더만. 종 글자는 CSS(`::after`)가 그린다. 지남은 클라이언트가 계산한다(표를 읽지 않는다).
+  const initialDate = readDateMention(initial.attrs.mention)
+  const initialReminder = chipReminderOf(initial.attrs)
+  if (initialDate !== null && initialReminder !== null) {
+    dom.dataset.reminder = 'true'
+    dom.dataset.reminderLead = String(initialReminder.lead_minutes)
+    if (chipReminderPast(initialDate, initialReminder)) dom.dataset.reminderPast = 'true'
+    dom.title = `${dom.title === '' ? '' : `${dom.title} · `}리마인더 ${reminderLeadName(initialReminder.lead_minutes, initialDate.start)}`
+  }
 
   let closePopover: (() => void) | null = null
   /** 열려 있는 고르개의 저장 — 칩을 다시 누르면 바깥 누르기와 같다(저장하고 닫는다). */
@@ -67,7 +95,24 @@ export function dateMentionNodeView(
     input.className = 'blk-date-input'
     input.dataset.testid = 'date-mention-input'
     input.value = date.start.slice(0, 10)
-    pop.append(input)
+    // 리마인더 고르기(RM-2) — 없음 + 그 날짜 값의 모양에 맞는 리드 목록(서버가 받는 목록과 같다 · `leadsFor`)
+    const currentReminder = node === null ? null : chipReminderOf(node.attrs)
+    const select = document.createElement('select')
+    select.className = 'blk-date-input blk-date-reminder'
+    select.dataset.testid = 'date-mention-reminder'
+    select.setAttribute('aria-label', '리마인더')
+    const none = document.createElement('option')
+    none.value = ''
+    none.textContent = '리마인더 없음'
+    select.append(none)
+    for (const lead of leadsFor(date.start)) {
+      const option = document.createElement('option')
+      option.value = String(lead)
+      option.textContent = reminderLeadName(lead, date.start)
+      select.append(option)
+    }
+    select.value = currentReminder === null ? '' : String(currentReminder.lead_minutes)
+    pop.append(input, select)
 
     const rect = dom.getBoundingClientRect()
     pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 220))}px`
@@ -93,25 +138,43 @@ export function dateMentionNodeView(
     input.addEventListener('change', () => {
       pending = input.value
     })
+    // 리마인더도 값을 들고만 있는다 — 날짜와 **한 트랜잭션**으로 쓴다(null = 건드리지 않았다 · '' = 없음)
+    let pendingLead: string | null = null
+    select.addEventListener('change', () => {
+      pendingLead = select.value
+    })
 
     const commit = (restoreFocus: boolean): void => {
       if (closePopover === null) return
       const value = pending
+      const lead = pendingLead
       pending = ''
+      pendingLead = null
       const year = Number(value.slice(0, 4))
       const at = getPos()
       const current = at === undefined ? null : view.state.doc.nodeAt(at)
       const now = current === null ? null : readDateMention(current.attrs.mention)
-      // 값이 없거나 지금과 같거나 · 치다 만 연도(1000 미만) · 그 사이 노드가 사라졌거나 편집할 수 없게 됐으면 쓰지 않는다
-      const next =
-        value === '' || year < 1000 || at === undefined || current === null || now === null || !canEdit() || value === now.start.slice(0, 10)
-          ? null
-          : withNewStart(now, value)
+      const writable = at !== undefined && current !== null && now !== null && canEdit()
+      // 날짜 — 값이 없거나 지금과 같거나 · 치다 만 연도(1000 미만)이면 바꾸지 않는다
+      const moved = !writable || value === '' || year < 1000 || value === now.start.slice(0, 10) ? null : withNewStart(now, value)
+      // 리마인더 — 같은 리드면 건 사람 · 타임존을 그대로 둔다(고르개를 열었다 닫는다고 건 사람이 바뀌지 않는다)
+      const before = writable ? chipReminderOf(current.attrs) : null
+      let reminder: ChipReminder | null = before
+      if (writable && lead !== null) {
+        const wanted = lead === '' ? null : Number(lead)
+        reminder =
+          wanted === null ? null : before !== null && before.lead_minutes === wanted ? before : readChipReminder({ lead_minutes: wanted, time_zone: browserTimeZone() }, (moved ?? now).start)
+      }
+      const reminderChanged = before?.lead_minutes !== reminder?.lead_minutes || before?.time_zone !== reminder?.time_zone
       // 먼저 닫는다 — 쓰는 순간 이 노드 뷰가 다시 그려지며 사라진다
       close(restoreFocus)
-      if (next === null || at === undefined || current === null) return
-      const mention = next.end === null && next.timeZone === null ? dateMentionAttr(next.start) : { type: 'date', date: { start: next.start, end: next.end, time_zone: next.timeZone } }
-      view.dispatch(view.state.tr.setNodeMarkup(at, undefined, { ...current.attrs, mention, plainText: dateMentionPlainText(next) }))
+      if (!writable || (moved === null && !reminderChanged)) return
+      const attrs: Record<string, unknown> = { ...current.attrs, reminder }
+      if (moved !== null) {
+        attrs.mention = moved.end === null && moved.timeZone === null ? dateMentionAttr(moved.start) : { type: 'date', date: { start: moved.start, end: moved.end, time_zone: moved.timeZone } }
+        attrs.plainText = dateMentionPlainText(moved)
+      }
+      view.dispatch(view.state.tr.setNodeMarkup(at, undefined, attrs))
     }
     commitRef = commit
 
@@ -126,11 +189,12 @@ export function dateMentionNodeView(
         event.stopPropagation()
         pending = ''
         close(true)
-      } else if (event.key === 'Enter' && event.target === input) {
+      } else if (event.key === 'Enter' && (event.target === input || event.target === select)) {
         event.preventDefault()
         event.stopPropagation()
         // Enter 가 칸을 확정하는 `change` 보다 먼저 올 수 있다 — 지금 입력의 값을 들고 있는 값으로 삼는다
         pending = input.value
+        pendingLead = select.value
         commit(true)
       }
     }

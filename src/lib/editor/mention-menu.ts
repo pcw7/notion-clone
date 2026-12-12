@@ -30,7 +30,7 @@
 
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 
-import { dateMentionAttr } from './date-mention.ts'
+import { dateMentionAttr, readChipReminder, type ChipReminder } from './date-mention.ts'
 import { isPlainTextNode, MENTION_NODE } from './schema.ts'
 
 export type MentionMenuState = {
@@ -122,7 +122,7 @@ export function mentionMenuState(state: EditorState): MentionMenuState {
 /** 사람 · 페이지(id 만) 또는 날짜(RM-1 — `start` 는 `YYYY-MM-DD`). 날짜는 값 자체가 내용이라 `plainText` 도 함께 넣는다. */
 export type MentionPick =
   | { readonly kind: 'user' | 'page'; readonly id: string }
-  | { readonly kind: 'date'; readonly start: string }
+  | { readonly kind: 'date'; readonly start: string; readonly reminder?: ChipReminder }
 
 /**
  * `@쿼리` 를 멘션 노드로 바꾼다 — 한 트랜잭션이다(Cmd+Z 한 번에 돌아온다).
@@ -139,7 +139,7 @@ export function insertMention(
   if (!menu.active) return false
   const attrs =
     pick.kind === 'date'
-      ? { mention: dateMentionAttr(pick.start), plainText: pick.start }
+      ? { mention: dateMentionAttr(pick.start), plainText: pick.start, reminder: readChipReminder(pick.reminder, pick.start) }
       : {
           mention: pick.kind === 'user' ? { type: 'user', user: { id: pick.id } } : { type: 'page', page: { id: pick.id } },
           plainText: '',

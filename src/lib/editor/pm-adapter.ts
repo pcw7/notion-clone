@@ -58,6 +58,7 @@ import {
   type BlockType,
 } from '../block/types.ts'
 import { createInlineAtom } from './atom-marks.ts'
+import { chipReminderOf } from './date-mention.ts'
 import { canonicalizeRuns } from './rich-text-ops.ts'
 import {
   blockSchema,
@@ -117,11 +118,13 @@ export function runsToInline(runs: readonly RichTextRun[]): PmNode[] {
       continue
     }
 
-    const mention = jsonSafe(run.mention ?? {})
+    // 칩의 리마인더(RM-2)는 저장된 런에서 `mention.reminder` 에 실려 오고, 노드에서는 별도 attr 이다(`mention.date` 는 API 모양 그대로)
+    const safe = jsonSafe(run.mention ?? {})
+    const { reminder, ...mention } = isPlainRecord(safe) ? safe : ({} as Record<string, unknown>)
     out.push(
       createInlineAtom(
         blockSchema.nodes[MENTION_NODE],
-        { mention: isPlainRecord(mention) ? mention : {}, plainText: withoutNul(run.plain_text ?? '') },
+        { mention, plainText: withoutNul(run.plain_text ?? ''), reminder: chipReminderOf({ mention, reminder }) },
         marks,
       ),
     )
@@ -192,13 +195,16 @@ export function inlineToRuns(fragment: Fragment): RichTextRun[] {
 
     if (node.type.name === MENTION_NODE) {
       const safe = jsonSafe(node.attrs.mention)
-      const mention = (isPlainRecord(safe) ? safe : {}) as { type?: MentionType }
+      const mention = { ...(isPlainRecord(safe) ? safe : {}) } as { type?: MentionType; reminder?: unknown }
+      delete mention.reminder
+      // 칩의 리마인더(RM-2) — 저장된 런에서는 `mention.reminder` 에 싣는다(읽는 쪽이 공개 응답에서 뺀다)
+      const reminder = chipReminderOf({ mention, reminder: node.attrs.reminder })
       runs.push({
         type: 'mention',
         annotations,
         plain_text: typeof node.attrs.plainText === 'string' ? node.attrs.plainText : '',
         href: null,
-        mention: { type: mention.type ?? 'page', ...mention },
+        mention: { type: mention.type ?? 'page', ...mention, ...(reminder === null ? {} : { reminder }) },
       })
     }
   })

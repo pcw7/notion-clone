@@ -419,7 +419,9 @@ export async function openBodyDoc(
       const watch = (transaction: Y.Transaction): void => {
         // 인라인 데이터베이스 참조(I-1)도 같다 — 지움이 미뤄지면 거부할 수 없다
         if (touchesElement(ydoc, transaction, PAGE_REF_NODE) || touchesElement(ydoc, transaction, DATABASE_REF_NODE)) touchedPageRefs = true
-        if (touchesElement(ydoc, transaction, MENTION_NODE)) touchedMentions = true
+        // 멘션 요소를 넣거나 지웠거나 **그 attr 을 바꿨다** — 칩의 리마인더(RM-2)를 걸고 · 바꾸고 · 푸는 것은 y-prosemirror 가 요소를
+        // 지우고 다시 넣지 않고 제자리에서 `setAttribute` 한다. 받는 사람은 그 update 를 쓴 사람이라 미뤄 다른 사람의 세션으로 가면 안 된다.
+        if (touchesElement(ydoc, transaction, MENTION_NODE) || changesElementAttrs(transaction, MENTION_NODE)) touchedMentions = true
       }
       ydoc.on('afterTransaction', watch)
       try {
@@ -523,6 +525,18 @@ function touchesElement(ydoc: Y.Doc, transaction: Y.Transaction, nodeName: strin
     for (let i = structs.length - 1; i >= 0 && structs[i].id.clock + structs[i].length > before; i -= 1) {
       if (structs[i].id.clock < after && isPageRef(structs[i])) return true
     }
+  }
+  return false
+}
+
+/**
+ * 이 Y 트랜잭션이 이름이 `nodeName` 인 요소의 **attr 을 바꿨는가**(넣기 · 고치기 · 지우기) — `transaction.changed` 의 키가 이름 있는 것(null 은
+ * 자식 목록의 변경이다 — 요소를 넣고 지우는 것은 `touchesElement` 가 본다). 멘션 칩의 날짜 · 리마인더 · 서식 거울이 이 길이다.
+ */
+export function changesElementAttrs(transaction: Y.Transaction, nodeName: string): boolean {
+  for (const [type, keys] of transaction.changed) {
+    if (!(type instanceof Y.XmlElement) || type.nodeName !== nodeName) continue
+    for (const key of keys) if (key !== null) return true
   }
   return false
 }
