@@ -39,7 +39,9 @@ const NotifyEditor = dynamic(() => import('./notify-editor'))
 const Webhook = dynamic(() => import('./webhook-editor'))
 
 /** 동적 값의 출처(⑯ — 서버 `DynamicSource` 와 같은 모양). */
-type Source = { readonly kind: 'now' } | { readonly kind: 'row_property'; readonly propertyId: string } | { readonly kind: 'actor' }
+type Source = { readonly kind: 'now' } | { readonly kind: 'row_property'; readonly propertyId: string } | { readonly kind: 'actor' } | { readonly kind: 'formula'; readonly expression: string }
+/** 수식 슬롯이 받는 속성 타입과 그 결과 타입 이름(서버 `formulaTypeForSlotTarget` 과 같다 · VS-2). */
+const FORMULA_RESULT_LABEL: Readonly<Record<string, string>> = { number: '수', title: '글', rich_text: '글', url: '글', email: '글', phone_number: '글', checkbox: '참거짓', date: '날짜' }
 /** 셀 초안 — 고정 값 또는 동적 값(서버 `ActionCell` 과 같은 모양). */
 type CellDraft = { readonly propertyId: string; readonly value: CellValue } | { readonly propertyId: string; readonly from: Source }
 /** 일하는 행의 속성으로 채울 수 없는 타입 — 옵션이 속성마다 다르다(서버와 같다). */
@@ -506,7 +508,7 @@ function InsertRows({
 
 /** 출처 고르기의 값 — `literal` · `now` · `row:{속성 id}`. */
 const sourceKey = (cell: CellDraft): string =>
-  'from' in cell ? (cell.from.kind === 'now' ? 'now' : cell.from.kind === 'actor' ? 'actor' : `row:${cell.from.propertyId}`) : 'literal'
+  'from' in cell ? (cell.from.kind === 'now' ? 'now' : cell.from.kind === 'actor' ? 'actor' : cell.from.kind === 'formula' ? 'formula' : `row:${cell.from.propertyId}`) : 'literal'
 
 /**
  * 값 목록 — 속성 고르기 + 출처(⑯) + 그 타입의 값 칸. `require` 면 마지막 하나는 뺄 수 없다(값 바꾸기는 값이 하나 이상).
@@ -576,6 +578,8 @@ function Cells({
                       ? { propertyId: cell.propertyId, from: { kind: 'now' } }
                       : key === 'actor'
                         ? { propertyId: cell.propertyId, from: { kind: 'actor' } }
+                        : key === 'formula'
+                        ? { propertyId: cell.propertyId, from: { kind: 'formula', expression: '' } }
                         : key.startsWith('row:')
                         ? { propertyId: cell.propertyId, from: { kind: 'row_property', propertyId: key.slice(4) } }
                         : { propertyId: cell.propertyId, value: emptyValue(field.type) }
@@ -586,6 +590,7 @@ function Cells({
                 {field.type !== 'people' && <option value="literal">값</option>}
                 {field.type === 'date' && <option value="now">지금</option>}
                 {field.type === 'people' && <option value="actor">{actorLabel}</option>}
+                {FORMULA_RESULT_LABEL[field.type] !== undefined && <option value="formula">수식</option>}
                 {field.type !== 'people' && !NOT_COPYABLE.has(field.type) &&
                   sources
                     .filter((s) => s.type === field.type)
@@ -598,6 +603,18 @@ function Cells({
                   <option value={sourceKey(cell)}>(없는 속성)</option>
                 )}
               </select>
+            )}
+            {field !== undefined && 'from' in cell && cell.from.kind === 'formula' && (
+              <input
+                type="text"
+                aria-label={`${field.name} 수식`}
+                data-testid={`${p}-formula`}
+                placeholder={`예: prop("가격") * 2 — 결과: ${FORMULA_RESULT_LABEL[field.type] ?? ''}`}
+                title={`${rowLabel}의 속성으로 계산합니다. 결과가 ${FORMULA_RESULT_LABEL[field.type] ?? ''}이어야 저장됩니다.`}
+                value={cell.from.expression}
+                onChange={(e) => onChange(cells.map((x, i) => (i === c ? { propertyId: x.propertyId, from: { kind: 'formula', expression: e.target.value } } : x)))}
+                className="min-w-0 flex-1 rounded border border-neutral-300 px-1 py-0.5 font-mono dark:border-neutral-700 dark:bg-neutral-900"
+              />
             )}
             {field !== undefined && 'value' in cell && (
               <ValueInput p={p} field={field} value={cell.value} onChange={(value) => onChange(cells.map((x, i) => (i === c ? { propertyId: x.propertyId, value } : x)))} />

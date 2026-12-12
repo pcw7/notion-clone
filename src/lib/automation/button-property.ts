@@ -66,7 +66,7 @@ export async function readButtonActions(ctx: SessionContext, dataSourceId: strin
         automationId: button.automation_id,
         enabled: button.enabled,
         disabledReason: button.disabled_reason,
-        actions: await readPublicActions(tx, button.automation_id),
+        actions: await readPublicActions(tx, button.automation_id, dataSourceId),
       },
     } as const
   })
@@ -92,7 +92,7 @@ export async function setButtonEnabled(
     await tx.query(`UPDATE automation SET enabled = $2, disabled_reason = NULL, updated_at = now() WHERE id = $1`, [button.automation_id, enabled])
     return {
       ok: true,
-      value: { automationId: button.automation_id, enabled, disabledReason: null, actions: await readPublicActions(tx, button.automation_id) },
+      value: { automationId: button.automation_id, enabled, disabledReason: null, actions: await readPublicActions(tx, button.automation_id, dataSourceId) },
     } as const
   })
 }
@@ -117,7 +117,7 @@ export async function setButtonActions(
     // 셀이 쓰일 표의 스키마에 대어 본다(`action-check.ts` — DB automation 과 같은 검사)
     const problem = await checkActions(tx, ctx, gate, parsed.actions, button.automation_id)
     if (problem !== null) return fail('invalid_action', problem.problem, problem.index)
-    await writeActions(tx, button.automation_id, parsed.actions)
+    await writeActions(tx, button.automation_id, parsed.actions, dataSourceId)
     await tx.query(`UPDATE automation SET updated_at = now() WHERE id = $1`, [button.automation_id])
     return {
       ok: true,
@@ -125,7 +125,7 @@ export async function setButtonActions(
         automationId: button.automation_id,
         enabled: button.enabled,
         disabledReason: button.disabled_reason,
-        actions: await readPublicActions(tx, button.automation_id),
+        actions: await readPublicActions(tx, button.automation_id, dataSourceId),
       },
     } as const
   })

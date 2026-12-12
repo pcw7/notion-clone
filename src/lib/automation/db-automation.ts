@@ -191,7 +191,7 @@ async function readAutomations(tx: Tx, dataSourceId: string, only: string | null
             ? [{ type: 'property_edited', propertyId: t.property_id, condition: t.condition }]
             : [],
       ),
-      actions: await readPublicActions(tx, r.id),
+      actions: await readPublicActions(tx, r.id, dataSourceId),
       updatedAt: r.updated_at,
     })
   }
@@ -268,7 +268,7 @@ export async function createDbAutomation(
       [id, ctx.workspaceId, dataSourceId, name, ctx.userId, normalizeTimeZone(typeof input.timeZone === 'string' ? input.timeZone : undefined)],
     )
     await writeTriggers(tx, id, triggers.triggers)
-    await writeActions(tx, id, actions.actions)
+    await writeActions(tx, id, actions.actions, dataSourceId)
     const [made] = await readAutomations(tx, dataSourceId, id)
     return { ok: true, value: made } as const
   })
@@ -341,7 +341,7 @@ export async function updateDbAutomation(
       ],
     )
     if (triggers !== undefined) await writeTriggers(tx, automationId, triggers)
-    if (actions !== undefined) await writeActions(tx, automationId, actions)
+    if (actions !== undefined) await writeActions(tx, automationId, actions, dataSourceId)
     const [updated] = await readAutomations(tx, dataSourceId, automationId)
     return { ok: true, value: updated } as const
   })

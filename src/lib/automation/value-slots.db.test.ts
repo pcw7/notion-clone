@@ -20,10 +20,10 @@ import { randomUUID } from 'node:crypto'
 import { probeDatabase, makeFixture, createUser, joinAs, type Fixture } from '../testing/db-fixtures.ts'
 import { query } from '../db/pool.ts'
 import { createDatabase } from '../database/database.ts'
-import { addProperty } from '../database/property.ts'
+import { addProperty, updateProperty } from '../database/property.ts'
 import { createRow, updateCells } from '../database/row.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
-import { pressButton, setButtonActions } from './button-property.ts'
+import { pressButton, readButtonActions, setButtonActions } from './button-property.ts'
 import { createDbAutomation } from './db-automation.ts'
 import { runAutomationDispatch } from './dispatch.ts'
 
@@ -238,5 +238,135 @@ describe('⑤ 현재 사용자(actor · VS-1)', () => {
     assert.deepEqual(await peopleOf(tb.row, tb.who), [], '내보내진 사람은 넣지 않는다 — 빈 값')
     const runs = await query<{ status: string }>(`SELECT status FROM automation_run WHERE automation_id = $1`, [auto.id])
     assert.deepEqual(runs.map((r) => r.status), ['success'])
+  })
+})
+
+describe('⑥ 수식(formula · VS-2)', () => {
+  const formula = (propertyId: string, expression: string) => ({ propertyId, from: { kind: 'formula', expression } })
+  const bad = { ok: false, reason: 'invalid_action', problem: 'invalid_dynamic', index: 0 }
+  const withCheck = async (name: string) => {
+    const tb = await table(name)
+    const check = unwrap(await addProperty(fx.owner.ctx, tb.ds, { name: '확인', type: 'checkbox' })).properties.find((x) => x.name === '확인')!.id
+    return { ...tb, check }
+  }
+
+  test('★ 저장 검사 — 컴파일 오류 · 결과 타입이 다르면 · 받을 수 없는 속성(선택)이면 invalid_dynamic', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await withCheck('수식 검사 표')
+    const save = (cell: unknown) => setButtonActions(fx.owner.ctx, tb.ds, tb.button, [edit([cell])])
+    assert.ok((await save(formula(tb.p.사본, 'prop("수량") * 2'))).ok, '수 → 수')
+    assert.ok((await save(formula(tb.p.메모, '"총 " + format(prop("수량"))'))).ok, '글 → 글')
+    assert.ok((await save(formula(tb.check, 'prop("수량") > 5'))).ok, '참거짓 → 체크박스')
+    assert.ok((await save(formula(tb.p.마감, 'dateAdd(now(), 1, "days")'))).ok, '날짜 → 날짜')
+    assert.deepEqual(await save(formula(tb.p.메모, 'prop("수량") * 2')), bad, '수를 글 칸에')
+    assert.deepEqual(await save(formula(tb.p.사본, '"가나다"')), bad, '글을 수 칸에')
+    assert.deepEqual(await save(formula(tb.p.사본, 'prop("수량" *')), bad, '문법 오류')
+    assert.deepEqual(await save(formula(tb.p.사본, 'prop("없는 속성")')), bad, '없는 속성')
+    assert.deepEqual(await save(formula(tb.p.단계, '"a"')), bad, '선택을 받는 칸')
+    assert.equal((await save(formula(tb.p.사본, '   '))).ok, false, '빈 식')
+    // 앞뒤 공백은 뗀 채 저장된다
+    assert.ok((await save(formula(tb.p.사본, '  prop("수량") + 1  '))).ok)  })
+
+  test('★ 실행 — 수 · 글 · 체크박스 · 날짜가 그 칸에 계산값으로 들어간다 · 빈 값 전파 · 계산 오류는 빈 값', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await withCheck('수식 실행 표')
+    unwrap(await updateCells(fx.owner.ctx, tb.row, { cells: [{ propertyId: tb.p.수량, value: { type: 'number', number: 7 } }] }))
+    unwrap(await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [
+      edit([
+        formula(tb.p.사본, 'prop("수량") * 2'),
+        formula(tb.p.메모, '"총 " + format(prop("수량"))'),
+        formula(tb.check, 'prop("수량") > 5'),
+        formula(tb.p.마감, 'dateAdd(now(), 1, "days")'),
+      ]),
+    ]))
+    const before = Date.now()
+    const run = unwrap(await pressButton(fx.owner.ctx, tb.row, tb.button, randomUUID()))
+    const after = Date.now()
+    assert.equal(run.status, 'success', JSON.stringify(run))
+    assert.deepEqual(await cellOf(tb.row, tb.p.사본), { type: 'number', number: 14 })
+    assert.equal(JSON.stringify(await cellOf(tb.row, tb.p.메모)).includes('총 7'), true, JSON.stringify(await cellOf(tb.row, tb.p.메모)))
+    assert.deepEqual(await cellOf(tb.row, tb.check), { type: 'checkbox', checkbox: true })
+    const due = (await cellOf(tb.row, tb.p.마감)) as { date: { start: string } } | null
+    const at = Date.parse(due?.date.start ?? '')
+    const day = 24 * 3600 * 1000
+    assert.ok(at >= before + day - 2000 && at <= after + day + 2000, `now()+1일 — ${due?.date.start}`)
+
+    // 수량을 비우면(빈 값 전파) 사본은 빈 값 — 오류가 아니다
+    unwrap(await updateCells(fx.owner.ctx, tb.row, { cells: [{ propertyId: tb.p.수량, value: { type: 'number', number: null } }] }))
+    assert.equal(unwrap(await pressButton(fx.owner.ctx, tb.row, tb.button, randomUUID())).status, 'success')
+    const emptied = await cellOf(tb.row, tb.p.사본)
+    assert.ok(emptied === null || (emptied as { number: unknown }).number === null, JSON.stringify(emptied))
+  })
+
+  test('★ 일하는 행을 볼 수 없는 사람이 누르면 건너뛴다 · 참조한 속성을 지우면 실패한다(앞 액션도 되돌린다)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const mate = await joinAs(fx.workspaceId, await createUser('수식 행을 못 보는 동료'), 'member')
+    const tb = await table('수식 가린 표')
+    const other = await table('수식 받는 표')
+    unwrap(await updateCells(fx.owner.ctx, tb.row, { cells: [{ propertyId: tb.p.수량, value: { type: 'number', number: 5 } }] }))
+    unwrap(await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [
+      { type: 'add_page_to', config: { v: 1, dataSourceId: other.ds, cells: [formula(other.p.수량, 'prop("수량") * 10')] } },
+    ]))
+    // 다른 표에 행 추가 — 받는 속성은 그 표의 것, 식은 이 표의 속성으로
+    const first = unwrap(await pressButton(fx.owner.ctx, tb.row, tb.button, randomUUID()))
+    assert.equal(first.status, 'success', JSON.stringify(first))
+    assert.deepEqual(await cellOf(first.steps[0].pageId!, other.p.수량), { type: 'number', number: 50 })
+
+    assert.equal((await stopInheriting(fx.owner.ctx, tb.row)).ok, true)
+    assert.equal((await grantAccess(fx.owner.ctx, tb.row, { type: 'user', id: fx.owner.userId }, 'full_access')).ok, true)
+    await revokeAccess(fx.owner.ctx, tb.row, { type: 'workspace_everyone' })
+    const run = unwrap(await pressButton(mate.ctx, tb.row, tb.button, randomUUID()))
+    assert.deepEqual(run.steps, [{ index: 0, type: 'add_page_to', status: 'skipped', reason: 'not_found' }])
+
+    // 참조한 속성을 지웠다 — 정의가 깨졌다(실패 · 앞 액션도 되돌린다)
+    const tb2 = await table('수식 깨진 표')
+    unwrap(await setButtonActions(fx.owner.ctx, tb2.ds, tb2.button, [edit([now(tb2.p.마감)]), edit([formula(tb2.p.사본, 'prop("수량") * 2')])]))
+    await query(`UPDATE property SET deleted_at = now() WHERE id = $1`, [tb2.p.수량])
+    const broken = unwrap(await pressButton(fx.owner.ctx, tb2.row, tb2.button, randomUUID()))
+    assert.equal(broken.status, 'failed')
+    assert.deepEqual(broken.steps.at(-1), { index: 1, type: 'edit_property', status: 'failed', reason: 'invalid_formula' })
+    assert.equal(await cellOf(tb2.row, tb2.p.마감), null, '앞 액션도 되돌렸다')
+  })
+
+  test('★ 식은 ⟦id⟧ 로 저장된다 · 속성 이름을 바꿔도 같은 값 · 편집기용 읽기는 바뀐 이름 · 지우면 실패', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await table('수식 이름 표')
+    unwrap(await updateCells(fx.owner.ctx, tb.row, { cells: [{ propertyId: tb.p.수량, value: { type: 'number', number: 6 } }] }))
+    unwrap(await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [edit([formula(tb.p.사본, 'prop("수량") * 2')])]))
+    const saved = await query<{ config: { cells: { from: { expression: string } }[] } }>(
+      `SELECT x.config FROM automation_action x JOIN automation a ON a.id = x.automation_id WHERE a.host_property_id = $1`,
+      [tb.button],
+    )
+    const expression = saved[0].config.cells[0].from.expression
+    assert.ok(expression.includes(`⟦${tb.p.수량}⟧`) && !expression.includes('수량'), expression)
+    // 이름을 바꾼다 — 같은 값을 쓴다
+    unwrap(await updateProperty(fx.owner.ctx, tb.ds, tb.p.수량, { name: '개수' }))
+    assert.equal(unwrap(await pressButton(fx.owner.ctx, tb.row, tb.button, randomUUID())).status, 'success')
+    assert.deepEqual(await cellOf(tb.row, tb.p.사본), { type: 'number', number: 12 })
+    // 편집기가 받는 읽기는 바뀐 이름 · 그것을 그대로 다시 저장해도 된다
+    const read = unwrap(await readButtonActions(fx.owner.ctx, tb.ds, tb.button))
+    const shown = JSON.stringify(read.actions)
+    assert.ok(shown.includes('prop(\\"개수\\")') && !shown.includes('⟦'), shown)
+    assert.ok((await setButtonActions(fx.owner.ctx, tb.ds, tb.button, read.actions as unknown[])).ok, '읽은 모양으로 다시 저장')
+    // ⟦id⟧ 그대로 와도 읽힌다
+    assert.ok((await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [edit([formula(tb.p.사본, `⟦${tb.p.수량}⟧ + 1`)])])).ok, '⟦id⟧ 식')
+    // 지우면 실패
+    await query(`UPDATE property SET deleted_at = now() WHERE id = $1`, [tb.p.수량])
+    const run = unwrap(await pressButton(fx.owner.ctx, tb.row, tb.button, randomUUID()))
+    assert.equal(run.status, 'failed')
+    assert.equal(run.steps.at(-1)?.reason, 'invalid_formula')
+  })
+
+  test('★ DB 자동화도 트리거된 행의 속성으로 계산한다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await table('수식 자동화 표')
+    unwrap(await createDbAutomation(fx.owner.ctx, tb.ds, {
+      name: '두 배로 적기',
+      triggers: [{ type: 'property_edited', propertyId: tb.p.수량, condition: null }],
+      actions: [edit([formula(tb.p.사본, 'prop("수량") * 2')])],
+    }))
+    unwrap(await updateCells(fx.owner.ctx, tb.row, { cells: [{ propertyId: tb.p.수량, value: { type: 'number', number: 4 } }] }))
+    await runAutomationDispatch(new Date(Date.now() + 10_000), { workspaces: [fx.workspaceId] })
+    assert.deepEqual(await cellOf(tb.row, tb.p.사본), { type: 'number', number: 8 })
   })
 })

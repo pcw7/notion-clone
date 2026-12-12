@@ -19,6 +19,7 @@
  */
 
 import type { RowCell } from '../database/row.ts'
+import { MAX_FORMULA_LENGTH } from '../formula/formula.ts'
 import { checkOutboundUrl } from '../net/outbound.ts'
 import { validateDoc, type EditorBlock } from '../editor/document.ts'
 import { sanitizeRichText, toPlainText, validateRichText, type RichTextRun } from '../contracts/rich-text.ts'
@@ -82,6 +83,8 @@ export type DynamicSource =
   | { readonly kind: 'row_property'; readonly propertyId: string }
   /** 실행을 일으킨 사람 — 버튼은 누른 사람 · DB 자동화는 창의 마지막으로 바꾼 사람(people 속성만 · VS-1). */
   | { readonly kind: 'actor' }
+  /** 일하는 행의 속성으로 계산한 값(수식 · VS-2) — 받는 속성은 수 · 글 · 체크박스 · 날짜, 식의 결과 타입이 맞아야 한다. */
+  | { readonly kind: 'formula'; readonly expression: string }
 /** 동적 값의 셀 — 실행할 때 고정 값으로 푼다. */
 export type DynamicCell = { readonly propertyId: string; readonly from: DynamicSource }
 /** 액션의 셀 — 고정 값(셀 쓰기 API 의 `CellValue` 그대로) 또는 동적 값. */
@@ -89,7 +92,7 @@ export type ActionCell = RowCell | DynamicCell
 
 export const isDynamicCell = (cell: ActionCell): cell is DynamicCell => 'from' in cell
 
-/** 그 행의 셀을 바꾼다(정본 ⑥ · 동적 값은 ⑯ · 수식 슬롯은 v2). */
+/** 그 행의 셀을 바꾼다(정본 ⑥ · 동적 값 · 수식 슬롯은 ⑯). */
 export type EditPropertyConfig = { readonly v: 1; readonly cells: readonly ActionCell[] }
 
 /**
@@ -184,6 +187,12 @@ function parseSource(raw: unknown): DynamicSource | null {
   if (!isRecord(raw)) return null
   if (raw.kind === 'now') return { kind: 'now' }
   if (raw.kind === 'actor') return { kind: 'actor' }
+  if (raw.kind === 'formula') {
+    // 앞뒤 공백은 뗀다 · 빈 것과 수식 속성의 상한(`MAX_FORMULA_LENGTH`)을 넘는 것은 거부
+    if (typeof raw.expression !== 'string') return null
+    const expression = raw.expression.trim()
+    return expression === '' || expression.length > MAX_FORMULA_LENGTH ? null : { kind: 'formula', expression }
+  }
   if (raw.kind === 'row_property' && typeof raw.propertyId === 'string' && raw.propertyId !== '') return { kind: 'row_property', propertyId: raw.propertyId }
   return null
 }

@@ -20,6 +20,9 @@ import type { Tx } from '../db/tx.ts'
 import { isRowFailure, openDataSource } from '../database/row.ts'
 import { isAutomationCellType, validateCellValue } from '../database/property-types.ts'
 import { readLiveTemplate } from '../database/template.ts'
+import { readLiveProperties } from '../database/formula-property.ts'
+import { formulaSchemaOf, formulaTypeForSlotTarget } from '../database/formula-schema.ts'
+import { compileFormula, displayFormula, type FormulaSchema } from '../formula/formula.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { webhooksAllowedIn } from '../notification/webhook-switch.ts'
 import { sealWebhookUrl, webhookUrlHint } from '../net/url-seal.ts'
@@ -28,6 +31,7 @@ import {
   parseStoredActions,
   type ActionCell,
   type ActionInput,
+  type DynamicCell,
   type SendWebhookInput,
   type SendWebhookStored,
   type StoredAction,
@@ -87,6 +91,11 @@ export function cellProblem(gate: SchemaGate, cells: readonly ActionCell[], inde
         if (!actorTarget) return 'invalid_dynamic'
         continue
       }
+      if (cell.from.kind === 'formula') {
+        // 받는 속성이 수 · 글 · 체크박스 · 날짜일 때만 — 식 자체(컴파일 · 결과 타입)는 `formulaSlotProblem` 이 본다(VS-2)
+        if (formulaTypeForSlotTarget(meta.type) === null) return 'invalid_dynamic'
+        continue
+      }
       const from = source.properties.get(cell.from.propertyId)
       if (from === undefined || from.type !== meta.type || NOT_COPYABLE.has(meta.type)) return 'invalid_dynamic'
       continue
@@ -94,6 +103,23 @@ export function cellProblem(gate: SchemaGate, cells: readonly ActionCell[], inde
     if (validateCellValue(meta.type, cell.value, `actions.${index}.${cell.propertyId}`).length > 0) return 'invalid_value'
   }
   return null
+}
+
+/**
+ * 셀들의 수식 슬롯이 맞는가(VS-2) — 일하는 행의 표(`source`)의 지금 스키마로 컴파일되고, 결과 타입이 받는 속성과 같다.
+ * 수식 속성과 같은 스키마 · 타입 판정을 쓴다. 표가 없는 자리(버튼 블록)는 일하는 행이 없어 거부한다.
+ */
+async function formulaSlotsOk(tx: Tx, target: SchemaGate, cells: readonly ActionCell[], source: SchemaGate): Promise<boolean> {
+  const slots = cells.filter((c): c is DynamicCell & { readonly from: { readonly kind: 'formula'; readonly expression: string } } => isDynamicCell(c) && c.from.kind === 'formula')
+  if (slots.length === 0) return true
+  if (source.dataSourceId === '') return false
+  const schema = formulaSchemaOf(await readLiveProperties(tx, source.dataSourceId))
+  for (const cell of slots) {
+    const compiled = compileFormula(cell.from.expression, schema)
+    const want = formulaTypeForSlotTarget(target.properties.get(cell.propertyId)?.type ?? '')
+    if (!compiled.ok || want === null || compiled.value.resultType !== want) return false
+  }
+  return true
 }
 
 /** 그 automation 의 저장된 `send_webhook` — 액션 id → 봉인된 설정. 새로 만드는 automation 이면 빈 것. */
@@ -176,6 +202,7 @@ export async function checkActions(
     }
     const problem = cellProblem(target, action.config.cells, index, gate)
     if (problem !== null) return { problem, index }
+    if (!(await formulaSlotsOk(tx, target, action.config.cells, gate))) return { problem: 'invalid_dynamic', index }
     if (action.type === 'add_page_to' && action.config.templateId !== null) {
       if ((await readLiveTemplate(tx, ctx, target.dataSourceId, action.config.templateId)) === null) return { problem: 'unknown_template', index }
     }
@@ -206,8 +233,36 @@ function toStoredWebhook(config: SendWebhookInput, stored: ReadonlyMap<string, S
   }
 }
 
+/**
+ * 액션들의 수식 슬롯의 식을 바꾼다(저장 때 `⟦id⟧` 로 · 읽을 때 이름으로 — VS-2). 식은 일하는 행의 표(`dataSourceId`)의 지금 스키마로 읽는다.
+ * 수식 슬롯이 없거나 표가 없으면 그대로 돌려준다.
+ */
+async function mapFormulaSlots<A extends ActionInput | StoredAction>(
+  tx: Tx,
+  dataSourceId: string | null,
+  actions: readonly A[],
+  convert: (expression: string, schema: FormulaSchema) => string,
+): Promise<A[]> {
+  const isSlot = (c: ActionCell) => isDynamicCell(c) && c.from.kind === 'formula'
+  const has = actions.some((a) => (a.type === 'edit_property' || a.type === 'add_page_to') && a.config.cells.some(isSlot))
+  if (!has || dataSourceId === null || dataSourceId === '') return [...actions]
+  const schema = formulaSchemaOf(await readLiveProperties(tx, dataSourceId))
+  return actions.map((a) => {
+    if (a.type !== 'edit_property' && a.type !== 'add_page_to') return a
+    const cells = a.config.cells.map((c): ActionCell =>
+      isDynamicCell(c) && c.from.kind === 'formula' ? { propertyId: c.propertyId, from: { kind: 'formula', expression: convert(c.from.expression, schema) } } : c,
+    )
+    return { ...a, config: { ...a.config, cells } } as A
+  })
+}
+
 /** 액션을 통째로 바꿔 쓴다 — 지우기 전에 옮길 봉인을 읽는다. */
-export async function writeActions(tx: Tx, automationId: string, actions: readonly ActionInput[]): Promise<void> {
+export async function writeActions(tx: Tx, automationId: string, input: readonly ActionInput[], dataSourceId: string | null = null): Promise<void> {
+  const actions = await mapFormulaSlots(tx, dataSourceId, input, (expression, schema) => {
+    // 수식 속성처럼 `⟦id⟧` 로 저장한다 — 속성 이름을 바꿔도 깨지지 않는다(이미 `⟦id⟧` 인 식도 그대로 읽힌다)
+    const compiled = compileFormula(expression, schema)
+    return compiled.ok ? compiled.value.stored : expression
+  })
   const stored = actions.some((a) => a.type === 'send_webhook') ? await storedWebhooks(tx, automationId) : new Map<string, SendWebhookStored>()
   await tx.query(`DELETE FROM automation_action WHERE automation_id = $1`, [automationId])
   for (const [index, action] of actions.entries()) {
@@ -232,7 +287,7 @@ export async function readActions(tx: Tx, automationId: string): Promise<StoredA
 /** 화면 · API 에 주는 액션 — `send_webhook` 은 봉인 대신 힌트 · 헤더 이름 · `ref`(고칠 때 `keep` 으로 돌려준다 · 정본 ⑫). */
 export type PublicAction = { readonly type: string; readonly config: Readonly<Record<string, unknown>> }
 
-export async function readPublicActions(tx: Tx, automationId: string): Promise<PublicAction[]> {
+export async function readPublicActions(tx: Tx, automationId: string, dataSourceId: string | null = null): Promise<PublicAction[]> {
   const rows = await tx.query<{ id: string; type: string; config: unknown }>(
     `SELECT id, type, config FROM automation_action WHERE automation_id = $1 ORDER BY order_idx`,
     [automationId],
@@ -243,7 +298,9 @@ export async function readPublicActions(tx: Tx, automationId: string): Promise<P
     if (!parsed.ok) continue
     const action = parsed.actions[0]
     if (action.type !== 'send_webhook') {
-      out.push(action)
+      // 수식 슬롯의 식은 지금 이름의 `prop("이름")` 으로 되돌려 준다(지워진 속성은 "(지워진 속성)")
+      const [shown] = await mapFormulaSlots(tx, dataSourceId, [action], (expression, schema) => displayFormula(expression, (id) => schema.byId(id)?.name ?? null))
+      out.push(shown)
       continue
     }
     const { urlHint, headers, properties, signedAt } = action.config
