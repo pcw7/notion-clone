@@ -9857,7 +9857,14 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > 같은 트랜잭션에서 먼저 `clearAdminRoleIn` 으로 푼다(CHECK 이 막아 주므로 빠뜨리면 실패로 드러난다). 내보낸 뒤 30일 안에 돌아와도 배정은 되살리지 않는다(권한은 새로 준다).
 > ⑨ **감사** — 이벤트 다섯: `admin_role.created` · `.updated` · `.deleted`(대상 = 워크스페이스 · metadata 에 `roleId` · `name` · `caps`(고치면 `before` 도) · 지울 때 `unassigned` 수) ·
 > `admin_role.assigned` · `.revoked`(대상 = 그 사람 · `why` = `revoked | role_changed | removed | left`). 0192 가 `ck_audit_event_type` 에 다섯을 더했다. 감사 로그를 읽는 사람이 `audit.read` 를 가진 멤버여도 이 줄이 보인다.
-> ⑩ **남은 것** — 화면(AR-2) · 역할을 받은 사람에게 알림은 없다 · 권한이 더 필요해지면(예: 멤버 목록 열람) 이 표에 한 줄씩 더하되 **스스로 권한을 올리는 길은 계속 넣지 않는다**.
+> ⑪ **화면(AR-2 · 80번 트랙)** — **패널** `admin-roles`(절 `workspace.people` · `canManageAdminRoles(ctx)` = owner ∧ 로그인 세션 — 명령의 사람 문과 **같은 함수**를 `admin-role.ts` 가 내보낸다).
+> 역할마다 이름 · 권한(넷의 한국어 이름) · 받은 사람 수 · 만들기와 고치기는 한 칸(체크박스 넷 — `content.moderate` 를 켜면 `content.read` 도 켜지고 `content.read` 를 끄면 `content.moderate` 도 꺼진다 ·
+> `toggleAdminCap`). **지우기는 두 번 누른다** — 누르기 전에 "받은 N명의 권한이 바로 사라집니다"(받은 이가 없으면 달라지는 것이 없다고). 요금제가 Enterprise 가 아니면 패널은 그렇다고만 말한다(`admin-roles-plan-required`).
+> 거부 코드 아홉에 한국어 문구(`admin-role-messages.ts` — 시험이 빠진 코드를 센다). **멤버 목록의 배정** — 보는 사람이 `canManageAdminRoles` ∧ 요금제가 켜졌을 때(서버가 선택지를 줄 때)만,
+> 활성이고 `canHoldAdminRole` 인 줄(member · membership_admin)에 고르개(`member-admin-role-select` — "관리 역할 없음" + 역할들)를 둔다. 고르면 PUT · DELETE · 거부는 `member-error` 자리. 그 밖의 보는 사람에게는
+> 받은 역할 이름을 글로만(`member-admin-role`). `listMembers` 가 `adminRoleId` · `adminRoleName`(선택 필드)을 돌려준다. 역할을 게스트 · 제한된 멤버로 바꾸면 서버가 배정을 풀고 응답 뒤 서버 렌더가 새 목록을 줘 고르개가 사라진다.
+> 정의 · 배정은 요금제가 내려가도 남으므로 이름 글은 요금제와 상관없이 보인다(효력만 꺼진다).
+> ⑩ **남은 것** — 역할을 받은 사람에게 알림은 없다 · 권한이 더 필요해지면(예: 멤버 목록 열람) 이 표에 한 줄씩 더하되 **스스로 권한을 올리는 길은 계속 넣지 않는다**.
 
 **[보강 CS-2] 관리자 콘텐츠 검색 — 화면 (설정 → 워크스페이스 → 콘텐츠 검색)** ⟨74번 트랙 둘째 조각 · 07 F-07-15 · 2026-12-06 · 마이그레이션 없음⟩
 

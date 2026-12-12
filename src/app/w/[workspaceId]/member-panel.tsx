@@ -18,7 +18,9 @@ import { useRouter } from 'next/navigation'
 
 import { PersonAvatar } from '@/app/person-avatar'
 import { roleLabel } from '@/lib/settings/registry'
+import { canHoldAdminRole } from '@/lib/auth/admin-caps'
 import { assignableRoles, mayManage } from '@/lib/workspace/member-rules'
+import { NO_ADMIN_ROLE_LABEL, adminRoleAssignedNotice, adminRoleFailureMessage } from './settings/admin-role-messages'
 import {
   REMOVE_MEMBER_NOTICE,
   memberManageFailureMessage,
@@ -35,22 +37,36 @@ export function MemberPanel({
   viewerId,
   viewerRole,
   members,
+  adminRoles = null,
 }: {
   workspaceId: string
   viewerId: string
   viewerRole: string
   members: MemberView[]
+  /** 줄 수 있는 관리 역할(AR-2) — owner 의 로그인 세션 · 요금제가 켜졌을 때만 서버가 준다. null 이면 고르개 없이 받은 이름만 글로. */
+  adminRoles?: readonly { readonly id: string; readonly name: string }[] | null
 }) {
   const router = useRouter()
   const [confirming, setConfirming] = useState<string | null>(null)
   // 고른 역할 — 서버 렌더가 새 값을 줄 때까지 고르개가 옛 값으로 튀지 않게 붙든다. 거부되면 버린다(원래 역할로 돌아간다)
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({})
+  // 고른 관리 역할('' = 없음) — 위와 같은 이유로 붙든다
+  const [chosenAdmin, setChosenAdmin] = useState<Readonly<Record<string, string>>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const base = `/api/workspaces/${workspaceId}/members`
   const forget = (userId: string) =>
     setChosen((now) => Object.fromEntries(Object.entries(now).filter(([id]) => id !== userId)))
+
+  const forgetAdmin = (userId: string) =>
+    setChosenAdmin((now) => Object.fromEntries(Object.entries(now).filter(([id]) => id !== userId)))
+
+  // 고른 값이 이제 없는 역할(그동안 지웠다)이면 서버의 값으로 돌아간다
+  const adminChoiceOf = (userId: string, serverId: string | null, roles: readonly { readonly id: string }[] | null): string => {
+    const picked = chosenAdmin[userId]
+    return picked !== undefined && (picked === '' || (roles?.some((r) => r.id === picked) ?? false)) ? picked : (serverId ?? '')
+  }
 
   async function send(member: MemberView, request: { method: 'PATCH' | 'DELETE'; role?: string }): Promise<void> {
     setBusy(true)
@@ -79,6 +95,30 @@ export function MemberPanel({
     } finally {
       setBusy(false)
       setConfirming(null)
+    }
+  }
+
+  /** 관리 역할을 주거나(roleId) 거둔다(null) — 거부되면 고른 값을 버려 서버의 값으로 돌아간다. 끝나면 서버 렌더를 다시 받는다. */
+  async function sendAdminRole(member: MemberView, roleId: string | null): Promise<void> {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await fetch(`${base}/${member.userId}/admin-role`, {
+        method: roleId === null ? 'DELETE' : 'PUT',
+        ...(roleId === null ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId }) }),
+      })
+      const data = (await res.json().catch(() => ({}))) as { error?: unknown }
+      if (!res.ok) {
+        setError(adminRoleFailureMessage(data.error))
+        forgetAdmin(member.userId)
+      } else setNotice(adminRoleAssignedNotice(member.name, roleId === null ? null : (adminRoles?.find((r) => r.id === roleId)?.name ?? null)))
+      router.refresh()
+    } catch {
+      setError('연결에 실패했습니다.')
+      forgetAdmin(member.userId)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -125,6 +165,35 @@ export function MemberPanel({
                     <span data-testid="member-role" className="text-xs text-neutral-500">
                       {memberRoleText(m)}
                     </span>
+                  )}
+                  {active && adminRoles !== null && canHoldAdminRole(m.role) ? (
+                    // 관리 역할(AR-2) — 받을 수 있는 사람(member · membership_admin)의 줄에만. 판정은 서버가 다시 한다
+                    <select
+                      aria-label={`${m.name} 님의 관리 역할`}
+                      data-testid="member-admin-role-select"
+                      value={adminChoiceOf(m.userId, m.adminRoleId ?? null, adminRoles)}
+                      disabled={busy}
+                      onChange={(event) => {
+                        const roleId = event.target.value
+                        setChosenAdmin((now) => ({ ...now, [m.userId]: roleId }))
+                        void sendAdminRole(m, roleId === '' ? null : roleId)
+                      }}
+                      className="rounded border border-neutral-300 bg-transparent px-1 py-0.5 text-xs dark:border-neutral-700"
+                    >
+                      <option value="">{NO_ADMIN_ROLE_LABEL}</option>
+                      {adminRoles.map((role) => (
+                        <option key={role.id} value={role.id}>
+                          {role.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    active &&
+                    m.adminRoleName != null && (
+                      <span data-testid="member-admin-role" className="text-xs text-neutral-500">
+                        {m.adminRoleName}
+                      </span>
+                    )
                   )}
                   {removable && !asking && (
                     <button type="button" data-testid="member-remove" disabled={busy} onClick={() => setConfirming(m.userId)} className={SMALL}>

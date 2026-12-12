@@ -42,6 +42,7 @@ import { AiUsagePanel } from './ai-lazy'
 // 클라이언트 패널은 지연 로드를 거친다(BD-1) — 서버 렌더는 그대로 · 열지 않은 패널은 첫 JS 에 들지 않는다(`panels-lazy.tsx`)
 import {
   AdminContentPanel,
+  AdminRolesPanel,
   AccountDeletePanel,
   AccessibilityPanel,
   AiInstructionsPanel,
@@ -69,6 +70,8 @@ import {
 } from './panels-lazy'
 import { PLAN_REQUIRED } from './analytics-messages'
 import { ADMIN_CONTENT_PLAN_REQUIRED } from './admin-content-messages'
+import { ADMIN_ROLE_PLAN_REQUIRED } from './admin-role-messages'
+import { canManageAdminRoles, listAdminRoles } from '@/lib/workspace/admin-role'
 import { PlanPanel } from './plan-panel'
 
 /** 설정의 스킬 목록에 한 번에 싣는 수 — 넘치면 더 최근 것부터 이만큼(MCP 의 search-skills 한도와 같은 읽기). */
@@ -263,8 +266,25 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
       const creators = people.filter((m) => m.status === 'active').map((m) => ({ userId: m.userId, name: m.name, email: m.email }))
       return <AdminContentPanel workspaceId={ctx.workspaceId} members={creators} />
     }
+    case 'admin-roles': {
+      // 관리 역할(AR-2) — 목록은 여기서 읽는다(명령과 같은 `listAdminRoles`). 요금제가 막으면 그렇다고만 말한다(정의 · 배정은 남아 있다).
+      const listed = await listAdminRoles(ctx)
+      if (!listed.ok && listed.reason === 'plan_required') {
+        return (
+          <section data-testid="admin-roles-plan-required" className="mt-8 text-sm">
+            <p>{ADMIN_ROLE_PLAN_REQUIRED}</p>
+          </section>
+        )
+      }
+      if (!listed.ok) return null
+      const roles = listed.value.roles.map((r) => ({ id: r.id, name: r.name, caps: r.caps, memberCount: r.memberCount }))
+      return <AdminRolesPanel workspaceId={ctx.workspaceId} initialRoles={roles} />
+    }
     case 'members': {
       const members = await listMembers(ctx.workspaceId)
+      // 관리 역할을 줄 수 있는 사람(owner 의 로그인 세션 · 요금제가 켜졌을 때)에게만 고르개의 선택지를 준다(AR-2) — 같은 `listAdminRoles` 다
+      const assignable = canManageAdminRoles(ctx) ? await listAdminRoles(ctx) : null
+      const adminRoleChoices = assignable?.ok === true ? assignable.value.roles.map((r) => ({ id: r.id, name: r.name })) : null
       // 역할 고르개 · 내보내기는 다룰 수 있는 줄에만(10o-2 · 정본 §3.3 [보강] 멤버 내보내기 ⑧) — 판정은 명령과 같은 함수다
       return (
         <section data-testid="workspace-members" className="mt-8">
@@ -273,7 +293,17 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
             workspaceId={ctx.workspaceId}
             viewerId={ctx.userId}
             viewerRole={ctx.role}
-            members={members.map((m) => ({ userId: m.userId, name: m.name, email: m.email, role: m.role, status: m.status, avatarUrl: m.avatarUrl }))}
+            adminRoles={adminRoleChoices}
+            members={members.map((m) => ({
+              userId: m.userId,
+              name: m.name,
+              email: m.email,
+              role: m.role,
+              status: m.status,
+              avatarUrl: m.avatarUrl,
+              adminRoleId: m.adminRoleId ?? null,
+              adminRoleName: m.adminRoleName ?? null,
+            }))}
           />
         </section>
       )

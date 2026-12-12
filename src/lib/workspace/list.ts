@@ -82,6 +82,9 @@ export type WorkspaceMember = {
   readonly role: string
   readonly status: string
   readonly avatarUrl: string | null
+  /** 받은 관리 역할(AR-2) — 없으면 null · 생략. 요금제가 내려가도 배정은 남는다(효력만 꺼진다). */
+  readonly adminRoleId?: string | null
+  readonly adminRoleName?: string | null
 }
 
 /**
@@ -110,11 +113,14 @@ export async function listMembers(workspaceId: string): Promise<WorkspaceMember[
     role: string
     status: string
     avatar_url: string | null
+    admin_role_id: string | null
+    admin_role_name: string | null
   }>(
-    `SELECT u.id AS user_id, u.name, u.avatar_url, ue.email::text AS email, m.role, m.status
+    `SELECT u.id AS user_id, u.name, u.avatar_url, ue.email::text AS email, m.role, m.status, m.admin_role_id, ar.name AS admin_role_name
        FROM workspace_member m
        JOIN "user" u ON u.id = m.user_id
        LEFT JOIN user_email ue ON ue.id = u.primary_email_id
+       LEFT JOIN admin_role ar ON ar.id = m.admin_role_id AND ar.workspace_id = m.workspace_id
       WHERE m.workspace_id = $1 AND m.status <> 'removed'
       ORDER BY m.accepted_at NULLS LAST, u.name`,
     [workspaceId],
@@ -126,6 +132,8 @@ export async function listMembers(workspaceId: string): Promise<WorkspaceMember[
     role: r.role,
     status: r.status,
     avatarUrl: r.avatar_url,
+    adminRoleId: r.admin_role_id,
+    adminRoleName: r.admin_role_name,
   }))
 }
 
