@@ -32,7 +32,8 @@ import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { applyContentUpdates, diffDocs, insertContent, type InsertPlace } from '../export/markdown-edit.ts'
 import type { PageRenderer } from '../export/page-markdown.ts'
 import { asBlockId } from '../ids.ts'
-import { recordCoalescedActivity } from '../notification/activity.ts'
+import { recordCoalescedActivity, wouldCoalesce } from '../notification/activity.ts'
+import { blockUpdatedInput, firstChangedBlockId } from '../block/changed-block.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { isLocked } from '../permissions/lock.ts'
@@ -133,6 +134,8 @@ async function editBody<T>(
       if (await isLocked(tx, ownerId)) return no(invalid(LOCKED_MESSAGE))
 
       const body = await openPageBody(tx, ctx, ownerId, 'api')
+      // 편집 활동이 가리킬 블록(UP-2) — 접힐 편집이면 알아낼 필요가 없어 본문을 견주지 않는다
+      const docBefore = (await wouldCoalesce(tx, ctx, { pageId: ownerId, type: 'block.updated' })) ? null : body.read()
       const step = await edit(tx, body, body.read(), owner)
       if (!step.ok || !body.changed) return step
       // 빠진 하위 페이지 참조는 휴지통으로 — 블록을 지우면 그 안의 하위 페이지도 간다(참여자 편집과 같은 규칙 · 버릴 권한을 본다)
@@ -146,7 +149,7 @@ async function editBody<T>(
       // 편집 수(VA-3) — 그 사람의 편집이다(토큰이면 "API 로" · 60초 창으로 접는다)
       // AI 자동 채우기(AF-2) — 행 페이지의 본문을 고쳤다(토큰의 쓰기도 그 사람의 편집이다)
       if (result.commit.appended) {
-        await recordCoalescedActivity(tx, ctx, { pageId: ownerId, type: 'block.updated' })
+        await recordCoalescedActivity(tx, ctx, blockUpdatedInput(ownerId, docBefore === null ? null : firstChangedBlockId(docBefore, body.read())))
         await recordPageEditIn(tx, ctx, ownerId)
         await routeAutofillEdited(tx, { pageId: ownerId, origin: 'user', propertyIds: null })
       }

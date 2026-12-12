@@ -57,7 +57,8 @@ import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { isUuid } from '../ids.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { isLocked } from '../permissions/lock.ts'
-import { recordCoalescedActivity } from '../notification/activity.ts'
+import { recordCoalescedActivity, wouldCoalesce } from '../notification/activity.ts'
+import { blockUpdatedInput, firstChangedBlockId } from './changed-block.ts'
 import { can } from '../permissions/levels.ts'
 import { projectSuggestions } from '../suggestion/project.ts'
 import { suggestOnlyViolation } from '../suggestion/suggest-only.ts'
@@ -462,6 +463,9 @@ export async function appendDocUpdate(
 
     const body = await openPageBody(tx, ctx, pageId, options.origin)
     const before = suggestOnly ? readBodyPm(body.ydoc) : null
+    // 편집 활동이 가리킬 블록(UP-2) — 접힐 편집이면 알아낼 필요가 없어 본문을 읽지 않는다(update 마다 읽는 비용)
+    const docBefore =
+      options.origin === 'editor' && !(await wouldCoalesce(tx, ctx, { pageId, type: 'block.updated' })) ? body.read() : null
     const applied = body.applyUpdate(update)
     if (applied !== 'applied') return { ok: false, reason: applied } as const
     if (!body.changed) return { ok: true, seq: body.seq, appended: false, repair: null } as const
@@ -479,7 +483,7 @@ export async function appendDocUpdate(
     // 밖의 원문만 읽는다 — 같은 글로 응답 하나를 쓰지 않게)
     const recordEdit = async () => {
       if (options.origin !== 'editor') return
-      await recordCoalescedActivity(tx, ctx, { pageId, type: 'block.updated' })
+      await recordCoalescedActivity(tx, ctx, blockUpdatedInput(pageId, docBefore === null ? null : firstChangedBlockId(docBefore, body.read())))
       await recordPageEditIn(tx, ctx, pageId)
       if (!suggestOnly) await routeAutofillEdited(tx, { pageId, origin: 'user', propertyIds: null })
     }
