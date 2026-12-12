@@ -47,17 +47,17 @@ export type PageWebhook = {
 
 export type DeliveryEnd = 'sent' | 'failed' | 'dropped'
 
-export type WebhookFailure = 'not_found' | 'forbidden' | 'row_page' | 'invalid_url' | 'too_many' | 'webhooks_disabled'
+export type WebhookFailure = 'not_found' | 'forbidden' | 'row_page' | 'invalid_url' | 'too_many' | 'webhooks_disabled' | 'too_many_tests'
 
 export type WebhookResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly reason: WebhookFailure; readonly problem?: OutboundUrlProblem }
 
-const fail = (reason: WebhookFailure, problem?: OutboundUrlProblem) =>
+export const fail = (reason: WebhookFailure, problem?: OutboundUrlProblem) =>
   ({ ok: false, reason, ...(problem === undefined ? {} : { problem }) }) as const
 
-/** 문 — 살아 있는 페이지 · 볼 수 있음 · 전체 권한 · 행이 아님. 바꾸는 명령은 페이지 행을 잠근다(상한을 세는 줄을 세운다). */
-async function gate(tx: Tx, ctx: SessionContext, pageId: string, lock: boolean): Promise<WebhookFailure | null> {
+/** 문 — 살아 있는 페이지 · 볼 수 있음 · 전체 권한 · 행이 아님. 바꾸는 명령은 페이지 행을 잠근다(상한을 세는 줄을 세운다). 시험 보내기 · 배달 기록(WH-2)도 같은 문이다. */
+export async function gate(tx: Tx, ctx: SessionContext, pageId: string, lock: boolean): Promise<WebhookFailure | null> {
   if (!isUuid(pageId)) return 'not_found'
   const page = await tx.queryMaybe<{ parent_type: string }>(
     `SELECT parent_type FROM block
@@ -214,7 +214,7 @@ export async function removePageWebhook(ctx: SessionContext, pageId: string, web
   })
 }
 
-/** 실패를 HTTP 로 — 없음 404 · 권한 403 · 행 · URL · 상한 · 꺼진 워크스페이스 400. */
+/** 실패를 HTTP 로 — 없음 404 · 권한 403 · 시험 속도 제한 429 · 행 · URL · 상한 · 꺼진 워크스페이스 400. */
 export function webhookFailureStatus(reason: WebhookFailure): number {
-  return reason === 'not_found' ? 404 : reason === 'forbidden' ? 403 : 400
+  return reason === 'not_found' ? 404 : reason === 'forbidden' ? 403 : reason === 'too_many_tests' ? 429 : 400
 }

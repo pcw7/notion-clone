@@ -27,6 +27,7 @@ const ERRORS: Record<string, string> = {
   not_found: '이 페이지를 찾을 수 없습니다.',
   row_page: '데이터베이스 행에는 웹훅을 걸 수 없습니다.',
   webhooks_disabled: WEBHOOKS_OFF_NOTICE,
+  too_many_tests: '시험은 30초에 한 번만 보낼 수 있습니다.',
 }
 
 /** 거절의 까닭 — 주소 모양이면 그 까닭을, 아니면 오류를. */
@@ -39,6 +40,44 @@ export function webhookErrorMessage(error: string | undefined, problem: string |
 export function webhookStateLabel(paused: { readonly reason: string } | null): string {
   if (paused === null) return '켜짐'
   return paused.reason === 'failures' ? '멈춤 — 보내기가 계속 실패했습니다' : '멈춤'
+}
+
+/** 시험 보내기의 결과 한 줄(WH-2) — 연결 실패의 세부는 말하지 않는다(서버도 주지 않는다). */
+export function testResultLabel(outcome: string | undefined, httpStatus: number | null | undefined): string {
+  if (outcome === 'sent') return `보냈습니다(${httpStatus ?? '-'})`
+  if (outcome === 'http_error') return httpStatus == null ? '상대가 오류를 돌려줬습니다' : `상대가 ${httpStatus} 을 돌려줬습니다`
+  if (outcome === 'blocked') return '보낼 수 없는 주소입니다'
+  return '연결하지 못했습니다'
+}
+
+/** 시험 보내기가 거절된 까닭(WH-2) — 속도 제한은 남은 초를 말한다. */
+export function testErrorMessage(error: string | undefined, retryAfterSeconds: number | undefined): string {
+  if (error === 'too_many_tests') {
+    return retryAfterSeconds === undefined ? '시험은 30초에 한 번만 보낼 수 있습니다.' : `시험은 30초에 한 번만 보낼 수 있습니다. ${retryAfterSeconds}초 뒤에 다시 눌러 주세요.`
+  }
+  return webhookErrorMessage(error, undefined)
+}
+
+/** 배달 기록 한 줄(WH-2) — 상태 · 시도 수 · HTTP 코드 · 시각 · 이벤트 수. `time` 은 시각 글자를 만드는 함수다. */
+export function deliveryRowLabel(
+  d: {
+    readonly status: string
+    readonly attempts: number
+    readonly httpStatus: number | null
+    readonly finishedAt: string | null
+    readonly nextAttemptAt: string | null
+    readonly eventCount: number
+  },
+  time: (iso: string) => string,
+): string {
+  const code = d.httpStatus === null ? '' : ` · HTTP ${d.httpStatus}`
+  const tries = d.attempts > 0 ? ` · ${d.attempts}번 시도` : ''
+  const events = ` · 이벤트 ${d.eventCount}개`
+  if (d.status === 'collecting') return `모으는 중${events}`
+  if (d.status === 'pending') return `${d.nextAttemptAt === null ? '보낼 차례' : `다시 보낼 시각 ${time(d.nextAttemptAt)}`}${tries}${code}${events}`
+  const when = d.finishedAt === null ? '' : ` · ${time(d.finishedAt)}`
+  const head = d.status === 'sent' ? '보냄' : d.status === 'failed' ? '실패' : '보내지 않음'
+  return `${head}${when}${tries}${code}${events}`
 }
 
 /** 마지막 배달(정본 ⓙ) — 보냄 · 실패(HTTP 코드) · 보내지 않음 + 시각. `time` 은 시각 글자를 만드는 함수다. */

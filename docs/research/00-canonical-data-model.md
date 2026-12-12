@@ -10159,6 +10159,18 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑥ **축소** — (a) 버튼 속성 · 버튼 블록의 웹훅 액션에는 키를 만드는 화면이 없다(`makeWebhookKey` 를 주지 않으면 칸이 서지 않는다) — 키가 있는 액션이면 저장해도 `keep` 으로 따라가고 보낼 때 서명은 한다. 만들기 서버는 DB automation 에만 있다. (b) 이미 쌓인(`pending`) 자동화 배달은 다시 만들기 전의 키로 나간다 — 배달은 몇 분 안에 끝나므로 겹침은 그 사이뿐이다. (c) 페이지 웹훅 보내기는 매번 지금의 키를 읽는다(쌓인 묶음도 다시 만든 키로 나간다). (d) 시각 · 재전송 방지(타임스탬프 머리글)는 없다 — 받는 쪽은 몸의 `delivery_id` · `run_id` 로 겹침을 거른다.
 > ⑦ **시험** — DB `notification/webhook-signing.db.test.ts` · `automation/webhook-signing.db.test.ts`(봉인 · 읽기에 키 없음 · 진짜 받는 서버가 **받은 바이트로** 검증 · 키 없으면 머리글 없음 · 다시 만들면 옛 키 불일치 · 권한 · 감사에 키 없음 · 사용자 머리글 충돌 · `keep`) · 단위(서명 도우미 · `withSignature`) · `db:verify:schema`(`ck_page_webhook_sign_pair` 거부 프로브) · e2e "웹훅 서명 (WH-1 · F-08-13)". 반사실: 서명한 뒤 몸을 다시 직렬화하면 "받은 바이트" · 목록이 키를 돌려주면 "봉인 · 읽기" · 평문으로 저장하면 "봉인" 시험이 떨어진다.
 
+**[보강 WH-2] 페이지 웹훅의 "시험 보내기"와 최근 배달 기록** ⟨F-11-19 · 마이그레이션 0193 · 2026-12-13⟩
+
+> HANDOFF §7 의 "웹훅 시험 보내기 · 배달 기록 화면이 없다" 를 닫는다. 문은 웹훅 목록과 **같은 판정**(`page-webhook.ts` 의 `gate` — 전체 권한 · 볼 수 없으면 `not_found`).
+>
+> ① **시험 보내기** — `POST …/pages/:pageId/webhooks/:webhookId/test` → `{ ok, httpStatus | null, outcome: 'sent' | 'http_error' | 'unreachable' | 'blocked' }`. 합성 이벤트 하나(`type: 'webhook.test'` · 페이지 id · 보낸 시각 · 본문 내용은 싣지 않는다)를 **진짜 배달과 같은 길**(같은 서명 · `Sender` · `net/outbound.ts` 의 바깥 요청 방어 · 10초 시간 제한)로 **바로** 보낸다. 워크스페이스가 웹훅을 껐으면 `webhooks_disabled`(400) · 멈춘 웹훅도 보낸다(사람이 누른 것이다) · 감사 · 활동은 남기지 않는다(상태를 바꾸지 않는다).
+> ② **큐에 넣지 않는다** — `webhook_delivery` 는 "활동을 모아 보내는" 묶음이고 `event_ids` 는 `activity_event` 를 가리킨다. 합성 이벤트는 활동이 아니며, 시험은 결과를 바로 보는 것이라 큐에 넣으면 재시도 · 자동 멈춤(`failures`)이 시험 한 번에 걸리고 기록 목록에 섞인다.
+> ③ **속도 제한** — 웹훅마다 30초에 한 번: `page_webhook.last_test_at`(0193) — 웹훅 행을 `FOR UPDATE` 로 잠그고 남은 초를 DB 시계로 계산해 비교 · 통과하면 시각을 쓰고 **커밋한 뒤** 보낸다(실패한 시험도 센다 · 동시에 눌러도 하나만 간다). 넘으면 429 `too_many_tests` + `retryAfterSeconds`(+ `Retry-After`). Valkey 제한기(`rate-limit.ts` — 고정 윈도우 · 장애 시 fail-open)를 쓰지 않는 까닭: 바깥으로 요청을 쏘는 길이라 저장소가 죽었을 때 열려 버리면 안 되고, 고정 윈도우는 경계에서 2배가 통과하며, 웹훅 행을 어차피 잠그므로 DB 한 칼럼이 정확하고 fail-closed 다.
+> ④ **`last_error` 를 숨긴다** — 연결 실패의 원문(`ECONNREFUSED 10.x…` · DNS 오류)은 사설망 탐침의 단서가 된다. 결과는 네 갈래뿐: 연결 · DNS · 시간 초과 · 네트워크는 `unreachable` 하나로, 막힌 모양 · 주소는 `blocked`, 상대의 4xx · 5xx · 3xx 는 코드만(`http_error`). 배달 기록도 `last_error` 를 고르지 않는다.
+> ⑤ **배달 기록** — `GET …/webhooks/:webhookId/deliveries?limit=20` — 최근 순(`created_at DESC, id DESC`) 최대 20건, 끝난 것(`sent` · `failed` · `dropped`)과 진행 중(`pending` · `collecting`): 상태 · 시도 수 · 마지막 HTTP 코드 · 끝난 시각(진행 중은 다음 시도 시각) · 이벤트 수. 보존은 `retention.ts`(끝난 묶음 7일) 그대로. 색인 `ix_webhook_delivery_history (webhook_id, created_at DESC, id DESC)`(0193) — 기존 색인이 모두 상태 · 시각의 부분 색인이라 webhook_id 로 시작하는 것이 없었다.
+> ⑥ **화면** — `page-webhooks.tsx`(이미 지연 로드) 의 웹훅 줄마다 "시험 보내기"(`webhook-test` · 누르는 동안 비활성 · 결과 한 줄 `webhook-test-result`)와 "배달 기록" 펼치기(`webhook-deliveries` · 줄마다 `webhook-delivery-row`). 글은 `webhook-messages.ts`.
+> ⑦ **시험** — DB `notification/webhook-test.db.test.ts` · 단위 `webhook-messages.test.ts` · `db:verify:schema`(칼럼 · 색인) · e2e "웹훅 시험 보내기 · 배달 기록 (WH-2)". 반사실: 문을 빼면 ① · 큐에 넣으면 "큐에 행이 생기지 않는다" · `last_test_at` 을 쓰지 않으면 속도 제한 · `last_error` 를 고르면 "원문이 없다" 가 떨어진다.
+
 **[보강 GC-1] 아무도 가리키지 않는 파일을 지우는 잡 — 80번 트랙 둘째 조각** ⟨F-09-08 · 불변식 FS1 · 마이그레이션 0189 · 2026-12-06⟩
 
 > HANDOFF §7 의 "`ref_count = 0` 파일 GC" 를 닫는다. 공용 스케줄러 소비자 `file_gc`(`file/file-gc.ts` · 시스템 주체 · 실행기의 `now` · 한 판 200줄 · `more` · 남았으면 1분 / 다 했으면 한 시간 뒤).
