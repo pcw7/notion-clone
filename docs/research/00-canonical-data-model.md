@@ -5429,6 +5429,19 @@ CREATE INDEX ON row_position (view_id, group_key, order_idx);
   ⑧) 그대로이고, 놓을 자리를 세는 법과 그 표시는 **받는 덩이가 맡는다** — 표는 세로 줄 · 갤러리는 격자의 세로 막대(빈 덩이는 격자의 머리에).
   뷰의 조건 밖이 되면 받은 덩이가 안내한다(10n-16 과 같은 말).
 
+**[보강 BC-1] 보드의 카드 미리보기 · 크기 · 맞춤** ⟨F-04-04 *"Card preview · Card size · Fit image"* / 마이그레이션 없음⟩
+
+- ① **새 키를 만들지 않는다** — 보드도 갤러리의 `view.configuration.gallery = { cover, cover_size, cover_aspect }` 를 그대로 읽고 쓴다(`readGalleryLayout`
+  · `updateView({ gallery })`). 뷰 종류를 갤러리 ↔ 보드로 바꿔도 설정이 남는다(노션과 같다).
+- ② **저장된 `cover` 가 없을 때의 기본은 보드면 `'none'`이다**(`DEFAULT_BOARD_LAYOUT`) — 이미 있는 보드의 모양이 바뀌지 않게(미리보기를 켜면 모든 카드에
+  빈 그림 자리가 생겨 높이가 달라진다 · 서버는 `cover` 가 none 이면 표지를 읽지 않아 지금 보드의 비용이 0이다). `cover_size` · `cover_aspect` 의 기본은 갤러리와
+  같다. 읽는 함수가 뷰 종류를 받는다(`readGalleryLayout(configuration, viewType)` — 안 주면 갤러리의 기본). 저장은 지금 값(그 종류의 기본) 위에 바꿀 키를
+  합쳐 세 키 모두 쓴다.
+- ③ **표지는 같은 읽기로** — 첫 화면(모든 열의 첫 페이지 카드 한 번에) · 열의 "더 보기"(그룹 행 라우트) · 새로 선 카드(델타)가 `readGalleryCovers` 를
+  부른다(권한 · 휴지통 거르기도 그 안). 하위 그룹 보드의 가로줄도 같다.
+- ④ **카드 크기는 열 폭이다** — small · medium · large = 14 · 16 · 20rem(medium 이 지금의 폭). 공개 화면의 보드는 표지를 그리지 않는다(공개 갤러리의
+  미리보기(PV-5)는 갤러리 레이아웃만 읽는다 — 새 공개 읽기 경로를 만들지 않는다).
+
 **[보강 10n-59] 묶지 않는 뷰(표 · 목록 · 갤러리)의 수동 순서 — `group_key = '*'`** ⟨§7 정리 10n-59 · F-04-01 *"행 드래그 재정렬"* / 마이그레이션 없음⟩
 
 - **키는 `'*'`** — 어떤 버킷 키도 될 수 없는 글자다(옵션 id 는 uuid · checkbox `'true'`/`'false'` · status 범주 kind · 값 없음 `''`). 그래서

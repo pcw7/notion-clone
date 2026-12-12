@@ -38,14 +38,27 @@ export const DEFAULT_GALLERY_LAYOUT: GalleryLayout = { cover: 'page_content', co
 
 const isOneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === 'string' && (list as readonly string[]).includes(v)
 
-/** 저장된 `configuration` 에서 갤러리 레이아웃을 읽는다 — 없거나 모르는 값이면 기본값(읽기 경로는 너그럽다). */
-export function readGalleryLayout(configuration: unknown): GalleryLayout {
+/**
+ * 보드의 기본 레이아웃(BC-1) — 저장된 `cover` 가 없을 때 보드는 미리보기가 **없음**이다(지금 있는 보드의 모양이 바뀌지 않게). 크기 · 맞춤의
+ * 기본은 갤러리와 같다. 저장된 값이 있으면(갤러리에서 고른 것도) 종류와 상관없이 그것이다.
+ */
+export const DEFAULT_BOARD_LAYOUT: GalleryLayout = { ...DEFAULT_GALLERY_LAYOUT, cover: 'none' }
+
+/** 이 뷰 종류가 카드 미리보기를 그리는가 — 갤러리 · 보드. */
+export const showsCardCovers = (viewType: string): boolean => viewType === 'gallery' || viewType === 'board'
+
+/**
+ * 저장된 `configuration` 에서 갤러리 레이아웃을 읽는다 — 없거나 모르는 값이면 기본값(읽기 경로는 너그럽다). `viewType` 이 보드면 `cover` 의
+ * 기본이 'none' 이다(BC-1) — 안 주면 갤러리의 기본.
+ */
+export function readGalleryLayout(configuration: unknown, viewType?: string): GalleryLayout {
+  const base = viewType === 'board' ? DEFAULT_BOARD_LAYOUT : DEFAULT_GALLERY_LAYOUT
   const g = (configuration as { gallery?: unknown } | null | undefined)?.gallery as Record<string, unknown> | undefined
-  if (typeof g !== 'object' || g === null) return DEFAULT_GALLERY_LAYOUT
+  if (typeof g !== 'object' || g === null) return base
   return {
-    cover: isOneOf(GALLERY_COVERS, g.cover) ? g.cover : DEFAULT_GALLERY_LAYOUT.cover,
-    cover_size: isOneOf(GALLERY_SIZES, g.cover_size) ? g.cover_size : DEFAULT_GALLERY_LAYOUT.cover_size,
-    cover_aspect: isOneOf(GALLERY_ASPECTS, g.cover_aspect) ? g.cover_aspect : DEFAULT_GALLERY_LAYOUT.cover_aspect,
+    cover: isOneOf(GALLERY_COVERS, g.cover) ? g.cover : base.cover,
+    cover_size: isOneOf(GALLERY_SIZES, g.cover_size) ? g.cover_size : base.cover_size,
+    cover_aspect: isOneOf(GALLERY_ASPECTS, g.cover_aspect) ? g.cover_aspect : base.cover_aspect,
   }
 }
 

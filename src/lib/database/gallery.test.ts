@@ -14,12 +14,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 import {
+  DEFAULT_BOARD_LAYOUT,
   DEFAULT_GALLERY_LAYOUT,
   GALLERY_ASPECTS,
   GALLERY_COVERS,
   GALLERY_SIZES,
   mergeGalleryLayout,
   readGalleryLayout,
+  showsCardCovers,
   validateGalleryPatch,
 } from './gallery.ts'
 
@@ -32,6 +34,20 @@ describe('① 읽기', () => {
       cover_size: DEFAULT_GALLERY_LAYOUT.cover_size,
       cover_aspect: DEFAULT_GALLERY_LAYOUT.cover_aspect,
     })
+  })
+})
+
+describe('①b 보드의 기본(BC-1)', () => {
+  test('저장된 것이 없으면 보드는 미리보기 없음 · 갤러리와 종류를 안 주면 page_content · 저장된 값은 종류와 상관없이 그대로', () => {
+    assert.deepEqual(readGalleryLayout({}, 'board'), DEFAULT_BOARD_LAYOUT)
+    assert.equal(DEFAULT_BOARD_LAYOUT.cover, 'none')
+    assert.equal(readGalleryLayout({}, 'gallery').cover, 'page_content')
+    assert.equal(readGalleryLayout({}).cover, 'page_content')
+    assert.equal(readGalleryLayout({ gallery: { cover: 'page_cover' } }, 'board').cover, 'page_cover')
+    // 저장된 모양에서 모르는 값 · 빠진 키는 보드의 기본으로
+    assert.deepEqual(readGalleryLayout({ gallery: { cover_size: 'large' } }, 'board'), { cover: 'none', cover_size: 'large', cover_aspect: 'cover' })
+    assert.equal(showsCardCovers('board') && showsCardCovers('gallery'), true)
+    assert.equal(showsCardCovers('table'), false)
   })
 })
 

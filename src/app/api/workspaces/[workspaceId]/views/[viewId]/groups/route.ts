@@ -26,6 +26,7 @@ import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { moveRow, queryGroupCalculations, queryGroupColumnCalculations, queryGroupRows, queryGroups } from '@/lib/database/group'
 import { getView } from '@/lib/database/view'
 import { readGalleryCovers } from '@/lib/database/gallery-covers'
+import { showsCardCovers } from '@/lib/database/gallery'
 import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 import { failureResponse, groupFailureStatus, rowJson } from '@/lib/database/http'
 import { normalizeSearch } from '@/lib/database/search'
@@ -64,8 +65,8 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
       ...(params.get('sub') !== null ? { subKey: params.get('sub') ?? '' } : {}),
     })
     if (!page.ok) return failureResponse(groupFailureStatus(page.reason), page)
-    // 뷰의 모양에 따라 함께 싣는 것 — 표면 첫 페이지에 덩이의 열 집계(G-2d · 대상은 그 그룹의 행 전부라 페이지마다 같다) · 갤러리면 그
-    // 페이지 카드의 미리보기(G-3a ②). 목록 · 보드는 싣지 않는다
+    // 뷰의 모양에 따라 함께 싣는 것 — 표면 첫 페이지에 덩이의 열 집계(G-2d · 대상은 그 그룹의 행 전부라 페이지마다 같다) · 갤러리 · 보드면 그
+    // 페이지 카드의 미리보기(G-3a ② · BC-1). 목록은 싣지 않는다
     const view = await getView(session.ctx, viewId)
     let calculations: Readonly<Record<string, unknown>> | undefined
     if (view.ok && view.value.type === 'table' && params.get('cursor') === null) {
@@ -73,7 +74,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
       if (calculated.ok) calculations = calculated.value[group] ?? {}
     }
     const covers =
-      view.ok && view.value.type === 'gallery' && view.value.gallery.cover !== 'none'
+      view.ok && showsCardCovers(view.value.type) && view.value.gallery.cover !== 'none'
         ? await readGalleryCovers(session.ctx, view.value.gallery.cover, page.value.rows.map((r) => r.id))
         : undefined
     return Response.json({

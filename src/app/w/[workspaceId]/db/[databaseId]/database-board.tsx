@@ -109,12 +109,25 @@ import { useViewDeltaSync } from './use-view-delta-sync'
 import { groupedDeltaFallback, groupPages, mergeGroupedDelta } from '@/lib/database/grouped-delta-merge'
 import { ownWrites } from '@/lib/database/remote-cells'
 import { CARD_FLASH_LAYER, flashablePropertyIds, useCardFlash } from './card-flash'
+import { CardCoverBox } from './card-cover'
+import type { CardCover, CardCovers } from '@/lib/database/gallery-covers'
+import { DEFAULT_BOARD_LAYOUT, type GalleryLayout } from '@/lib/database/gallery'
 import { BoardLanesContext, type BoardLane, type LanePoint } from './group-lanes'
 import { insertRow } from '@/lib/database/row-drag'
 import { Highlighted } from './search-term'
 import { useViewerToday } from './use-viewer-today'
 
 /** `GET /groups` 의 그룹 하나 — 행은 `rowJson`. 서버 렌더(`page.tsx`)도 같은 모양으로 내려준다. */
+/** 미리보기를 안 받은 보드의 빈 맵 — 늘 같은 참조여야 서버 값 받아들이기(`useAdoptServerValue`)가 흔들리지 않는다. */
+const NO_COVERS: CardCovers = {}
+
+/** 열 폭(BC-1) — 카드 크기. 보통이 지금의 폭(16rem)이다. 노션은 대략 220 · 260 · 320px. */
+const COLUMN_WIDTH: Readonly<Record<GalleryLayout['cover_size'], string>> = {
+  small: 'w-56',
+  medium: 'w-64',
+  large: 'w-80',
+}
+
 export type BoardGroupJson = {
   readonly key: string
   readonly option: SelectOption | null
@@ -235,6 +248,10 @@ export function DatabaseBoard(props: {
   } | null
   /** 표 변경을 스스로 구독하는가(기본 참) — 가로줄들은 바깥이 하나로 한다(B-4b). */
   live?: boolean
+  /** 카드 미리보기 · 크기 · 맞춤(BC-1) — 갤러리와 같은 `configuration.gallery`. 없으면 보드의 기본(미리보기 없음 · 보통 폭). */
+  layout?: GalleryLayout
+  /** 첫 화면 카드의 미리보기(행 id → 그림 · 배경). `layout.cover` 가 'none' 이면 비었다. */
+  covers?: CardCovers
 }) {
   const { workspaceId, viewId, dataSourceId, tableName, columns, property, groupBy, manualOrder, access } = props
   // 뷰 안의 일(카드의 자리 · 그룹 숨기기 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
@@ -246,6 +263,15 @@ export function DatabaseBoard(props: {
   const boardLanes = useContext(BoardLanesContext)
 
   const [groups, setGroupsState] = useState<readonly BoardGroupJson[]>(props.groups)
+  const layout = props.layout ?? DEFAULT_BOARD_LAYOUT
+  const showCover = layout.cover !== 'none'
+  const [covers, setCovers] = useState<CardCovers>(props.covers ?? {})
+  /** 불러오다 깨진 이미지 — 빈 자리로 돌린다(같은 주소를 다시 묻지 않는다). */
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set())
+  const markBroken = (src: string) => setBroken((current) => (current.has(src) ? current : new Set(current).add(src)))
+  const addCovers = (more: CardCovers | undefined) => {
+    if (more !== undefined) setCovers((current) => ({ ...current, ...more }))
+  }
   const [error, setError] = useState<string | null>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [drop, setDrop] = useState<DropTarget | null>(null)
@@ -284,6 +310,7 @@ export function DatabaseBoard(props: {
     boardBusyRef.current = boardBusy
   })
   useAdoptServerValue(props.groups, boardBusy, (next) => update(() => next))
+  useAdoptServerValue(props.covers ?? NO_COVERS, boardBusy, setCovers)
 
   /** 머리 값을 다시 받은 횟수 — 늦게 온 옛 답을 버린다(머리말). */
   const calcSeq = useRef(0)
@@ -607,6 +634,7 @@ export function DatabaseBoard(props: {
       setError(result.message)
       return
     }
+    addCovers(result.value.covers)
     update((current) =>
       current.map((g) =>
         g.key === key
@@ -626,6 +654,7 @@ export function DatabaseBoard(props: {
       setError(result.message)
       return
     }
+    addCovers(result.value.covers)
     update((current) =>
       current.map((g) => {
         if (g.key !== group.key) return g
@@ -777,7 +806,7 @@ export function DatabaseBoard(props: {
       const at = localSeq.current
       const pages = groupPages(groupsRef.current)
       if (pages === null) return { kind: 'full', cursor: null }
-      const result = await api.loadDelta(workspaceId, dataSourceId, viewId, after, { search: props.search ?? null, pages })
+      const result = await api.loadDelta(workspaceId, dataSourceId, viewId, after, { search: props.search ?? null, pages, covers: showCover })
       // 묻는 사이 이 화면에서 옮기거나 더 읽었다 — 그 답은 옛 목록의 것이다
       if (localSeq.current !== at || boardBusyRef.current) return { kind: 'retry' }
       if (!result.ok || result.value === null) return { kind: 'full', cursor: null }
@@ -786,6 +815,8 @@ export function DatabaseBoard(props: {
       if (delta.rows.length > 0) {
         const merged = mergeGroupedDelta(groupsRef.current, delta.rows)
         if (merged === null) return { kind: 'full', cursor: delta.cursor }
+        // 새로 선 카드의 미리보기(BC-1) — 델타가 싣는다
+        addCovers(delta.covers)
         const heads = new Map((delta.groups ?? []).map((h) => [h.key, h]))
         const previous = groupsRef.current.flatMap((g) => g.rows)
         // 머리(개수 · 계산)는 서버의 것으로 — 다시 읽지 않는다(㉔)
@@ -892,8 +923,9 @@ export function DatabaseBoard(props: {
               data-group-key={group.key}
               data-testid="db-board-column"
               data-drop-target={isTarget || undefined}
+              data-card-size={layout.cover_size}
               aria-label={label}
-              className={`flex w-64 flex-none flex-col gap-2 rounded-md p-2 ${
+              className={`flex ${COLUMN_WIDTH[layout.cover_size]} flex-none flex-col gap-2 rounded-md p-2 ${
                 isTarget ? 'bg-blue-50 dark:bg-blue-950/40' : 'bg-neutral-50 dark:bg-neutral-900'
               }`}
             >
@@ -973,6 +1005,11 @@ export function DatabaseBoard(props: {
                     dragging={draggingId === row.id}
                     flashed={cardFlash.flashed.get(row.id)}
                     dropBefore={isTarget && drop.beforeRowId === row.id}
+                    coverBox={
+                      showCover
+                        ? { cover: covers[row.id], aspect: layout.cover_aspect, isBroken: (src) => broken.has(src), onBroken: markBroken }
+                        : null
+                    }
                     editing={editing?.rowId === row.id ? editing : null}
                     canDrag={canMoveCards}
                     inputRef={titleInputRef}
@@ -1089,6 +1126,7 @@ function BoardCard({
   dragging,
   flashed,
   dropBefore,
+  coverBox,
   editing,
   canDrag,
   inputRef,
@@ -1121,6 +1159,13 @@ function BoardCard({
   /** 남이 바꾼 카드의 칠한 차례(RT-5 ㉖) — 없으면 칠하지 않았다. */
   flashed: number | undefined
   dropBefore: boolean
+  /** 카드의 미리보기(BC-1) — 미리보기를 끈 보드는 null(자리도 없다). */
+  coverBox: {
+    readonly cover: CardCover | undefined
+    readonly aspect: GalleryLayout['cover_aspect']
+    readonly isBroken: (src: string) => boolean
+    readonly onBroken: (src: string) => void
+  } | null
   editing: Editing | null
   canDrag: boolean
   inputRef: RefObject<HTMLInputElement | null>
@@ -1156,6 +1201,15 @@ function BoardCard({
         } ${dragging ? 'opacity-40' : ''}`}
       >
         {flashed !== undefined && <span aria-hidden data-card-flash={flashed} className={CARD_FLASH_LAYER} />}
+        {coverBox !== null && (
+          // 카드 가장자리까지 — 카드의 안쪽 여백(px-2.5 py-2)만큼 당겨 붙인다
+          <CardCoverBox
+            {...coverBox}
+            className="-mx-2.5 -mt-2 mb-1 h-24 !w-[calc(100%+1.25rem)] overflow-hidden rounded-t-md"
+            testId="db-board-cover"
+            imageTestId="db-board-cover-image"
+          />
+        )}
         {editing !== null ? (
           <input
             ref={inputRef}

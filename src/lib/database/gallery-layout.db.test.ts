@@ -25,6 +25,7 @@ import { uploadFile } from '../file/file.ts'
 import { createDatabase } from './database.ts'
 import { createRow, trashRow } from './row.ts'
 import { createView, getView, updateView } from './view.ts'
+import { addProperty } from './property.ts'
 import { DEFAULT_GALLERY_LAYOUT, type GalleryLayout } from './gallery.ts'
 import { readCardCovers, readGalleryCovers } from './gallery-covers.ts'
 import { coverBackground } from '../block/page-cover.ts'
@@ -80,6 +81,47 @@ describe('① 레이아웃', () => {
       const r = await updateView(fx.owner.ctx, view.id, { gallery: bad as Partial<GalleryLayout> })
       assert.equal(!r.ok && r.reason, 'invalid_layout', JSON.stringify(bad))
     }
+  })
+})
+
+describe('④ 보드의 카드 미리보기(BC-1)', () => {
+  test('★ 보드 기본은 없음 · 저장하면 보드에서도 그 값 · 종류를 바꿔도 남는다 · 표지는 볼 수 있는 행의 것만', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const db = unwrap(await createDatabase(fx.owner.ctx, { name: `보드 카드 ${Date.now()}` }))
+    unwrap(await addProperty(fx.owner.ctx, db.dataSourceId, { name: '상태', type: 'select' }))
+    const board = unwrap(await createView(fx.owner.ctx, db.id, { type: 'board' }))
+    assert.deepEqual(board.gallery, { cover: 'none', cover_size: 'medium', cover_aspect: 'cover' }, '보드의 기본 — 지금 보드의 모양이 안 바뀐다')
+
+    // 크기만 바꿔도 미리보기 기본(없음)은 그대로 저장된다
+    unwrap(await updateView(fx.owner.ctx, board.id, { gallery: { cover_size: 'large' } }))
+    assert.deepEqual(unwrap(await getView(fx.owner.ctx, board.id)).gallery, { cover: 'none', cover_size: 'large', cover_aspect: 'cover' })
+    unwrap(await updateView(fx.owner.ctx, board.id, { gallery: { cover: 'page_cover', cover_aspect: 'contain' } }))
+    const saved: GalleryLayout = { cover: 'page_cover', cover_size: 'large', cover_aspect: 'contain' }
+    assert.deepEqual(unwrap(await getView(fx.owner.ctx, board.id)).gallery, saved)
+
+    // 갤러리 ↔ 보드로 바꿔도 설정이 남는다
+    unwrap(await updateView(fx.owner.ctx, board.id, { type: 'gallery' }))
+    assert.deepEqual(unwrap(await getView(fx.owner.ctx, board.id)).gallery, saved)
+    unwrap(await updateView(fx.owner.ctx, board.id, { type: 'board' }))
+    assert.deepEqual(unwrap(await getView(fx.owner.ctx, board.id)).gallery, saved)
+
+    // 표지 읽기 — cover 면 싣고 none 이면 싣지 않는다 · 휴지통의 행 · 다른 워크스페이스의 세션은 빠진다
+    const row = async () => unwrap(await createRow(fx.owner.ctx, db.dataSourceId, {})).id
+    const [shown, trashed] = [await row(), await row()]
+    await withTransaction(async (tx) => {
+      for (const id of [shown, trashed]) {
+        await tx.query(`UPDATE block SET format = format || jsonb_build_object('page_cover', $2::jsonb) WHERE id = $1`, [
+          id,
+          JSON.stringify({ type: 'external', url: 'https://example.com/board.png' }),
+        ])
+      }
+    })
+    unwrap(await trashRow(fx.owner.ctx, trashed))
+    const layout = unwrap(await getView(fx.owner.ctx, board.id)).gallery
+    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, layout.cover, [shown, trashed]), { [shown]: 'https://example.com/board.png' })
+    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, 'none', [shown]), {}, '없음이면 싣지 않는다')
+    const other = await makeFixture()
+    assert.deepEqual(await readGalleryCovers(other.owner.ctx, layout.cover, [shown]), {}, '볼 수 없는 세션')
   })
 })
 

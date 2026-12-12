@@ -172,8 +172,8 @@ export type ViewDetail = {
   /** 스키마 순서가 아니라 **뷰 순서**다. 숨긴 컬럼도 들어 있다(화면이 거른다). */
   readonly columns: readonly ViewColumn[]
   /**
-   * 갤러리 레이아웃(2f-2 · `configuration.gallery`) — 저장된 것이 없으면 기본값이다(`readGalleryLayout`). 갤러리가 아닌 뷰에도 온다 —
-   * 갤러리로 바꾸면 그대로 쓰인다.
+   * 갤러리 레이아웃(2f-2 · `configuration.gallery`) — 저장된 것이 없으면 기본값이다(`readGalleryLayout` — 보드는 미리보기 없음 · BC-1). 갤러리가 아닌 뷰에도 온다 —
+   * 갤러리 · 보드로 바꾸면 그대로 쓰인다.
    */
   readonly gallery: GalleryLayout
   /** 차트 레이아웃(CH-1 · `configuration.chart`) — 저장된 것이 없으면 기본값이다(`readChartLayout`). 차트가 아닌 뷰에도 온다. */
@@ -553,7 +553,7 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
     subGroupBy: liveSubGroupBy(row.type, row.group_by, row.sub_group_by, columns),
     defaultTemplateId: row.default_template_page_id,
     columns,
-    gallery: readGalleryLayout(row.configuration),
+    gallery: readGalleryLayout(row.configuration, row.type),
     chart: readChartLayout(row.configuration),
     map: readMapLayout(row.configuration),
     // 주 시작(LR-1) — 뷰가 고른 값(월요일뿐 저장 · `readCalendarLayout`)이 없으면 보는 사람의 설정 · 없으면 일요일
@@ -1078,7 +1078,7 @@ export async function updateView(
     }
     // 갤러리 레이아웃 — 잠근 행의 지금 값 위에 바꿀 키만 얹는다(동시에 다른 키를 바꾼 사람의 것을 덮지 않는다).
     const gallery =
-      input.gallery === undefined ? null : mergeGalleryLayout(readGalleryLayout(current.configuration), input.gallery)
+      input.gallery === undefined ? null : mergeGalleryLayout(readGalleryLayout(current.configuration, input.type ?? current.type), input.gallery)
     const chart =
       input.chart === undefined ? null : mergeChartLayout(readChartLayout(current.configuration), input.chart)
     const map = input.map === undefined ? null : mergeMapLayout(readMapLayout(current.configuration), input.map)
