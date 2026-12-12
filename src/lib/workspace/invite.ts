@@ -247,43 +247,12 @@ export type AcceptInviteOutcome =
       readonly reason:
         | 'invalid'
         | 'email_mismatch'
-        | 'seat_limit'
         | 'already_member'
         /** 게스트 초대인데 페이지가 살아 있지 않거나, 초대한 사람이 이제 그 페이지를 공유할 수 없다(7g-1 · 정본 게스트 ⑨ (c)). */
         | 'page_unavailable'
         /** 받는 사람의 멤버십이 멈춰 있다. */
         | 'unavailable'
     }
-
-/**
- * 좌석 한도 확인 — **수락 트랜잭션이 강제 지점이다.**
- *
- * F-14-10: "좌석 한도 초과 상태에서 수락 → 수락 시점에 좌석을 소비하므로
- * 수락을 막거나 과금을 늘린다. 13-18 F-13-18의 강제 지점 = 수락 트랜잭션."
- *
- * 한도 자체는 `plan_entitlement`(정본 §3.10)에서 오는데 그 테이블은 아직
- * 마이그레이션되지 않았다. 지금은 **좌석을 세기만 하고 막지 않는다.**
- * 함수를 지금 만들어 두는 이유는, 한도가 생겼을 때 붙일 자리를 코드에
- * 남겨두기 위해서다 — 나중에 "어디서 막지?"를 다시 찾지 않도록.
- */
-async function checkSeatAvailable(
-  tx: Tx,
-  workspaceId: string,
-  role: InvitableRole,
-): Promise<{ available: true; seats: number } | { available: false }> {
-  // guest 는 좌석을 소비하지 않는다(불변식 M2). 초대 가능 역할에 guest 는 없지만
-  // 나중에 추가될 때를 대비해 규칙을 여기 명시해 둔다.
-  const consumesSeat = role !== ('guest' as string)
-
-  const row = await tx.queryMaybe<{ seats: string }>(
-    `SELECT seats FROM workspace_seat_count WHERE workspace_id = $1`,
-    [workspaceId],
-  )
-  const seats = Number(row?.seats ?? 0) + (consumesSeat ? 1 : 0)
-
-  // TODO(F-13-18): plan_entitlement 마이그레이션 후 여기서 한도를 읽어 막는다.
-  return { available: true, seats }
-}
 
 /**
  * 초대를 수락한다.
@@ -336,11 +305,8 @@ export async function acceptInvite(
       return { ok: false, reason: 'already_member' } as const
     }
 
+    // 좌석 상한은 없다 — 좌석은 세기만 한다(정본 [보강 SE-1]).
     const role = invite.role as InvitableRole
-    const seat = await checkSeatAvailable(tx, invite.workspace_id, role)
-    if (!seat.available) {
-      return { ok: false, reason: 'seat_limit' } as const
-    }
 
     // 멤버십은 삭제가 아니라 상태 전이다(불변식 M1). 30일 내 재가입이면
     // 이전 행이 status='removed' 로 남아 있으므로 UPSERT 한다.

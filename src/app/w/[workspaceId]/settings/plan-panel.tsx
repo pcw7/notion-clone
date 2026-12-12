@@ -30,6 +30,11 @@ export function PlanPanel({ overview }: { overview: PlanOverview }) {
         {guestUsageLine(overview.usage.guests, guestLimit)}
       </p>
 
+      <p data-testid="plan-seats" data-seats={overview.usage.seats} className="text-sm">
+        좌석 {overview.usage.seats}
+        <span className="ml-2 text-xs text-neutral-500">멤버 · 제한된 멤버만 센다 — 게스트 · 임시 멤버 · 초대 대기는 세지 않는다. 상한은 없다.</span>
+      </p>
+
       <div className="overflow-x-auto">
         <table data-testid="plan-compare" className="w-full min-w-[32rem] border-collapse text-xs">
           <thead>

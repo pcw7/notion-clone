@@ -8266,6 +8266,13 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 --             게스트·공개 링크 접근자는 write-back 불가.
 ```
 
+**[보강 SE-1] 좌석은 세기만 한다 — 상한 없음** ⟨마이그레이션 없음 · F-13-18⟩
+
+> 좌석 **상한은 두지 않는다.** 노션은 좌석을 막지 않고 좌석마다 과금하는데, 이 클론은 결제가 금지다(CLAUDE.md 절대 제약 1 — 요금제는 운영자
+> 명령 `plan:set`). 막을 근거가 없으므로 좌석은 **세기만** 한다. 산식은 `workspace_seat_count` 뷰 하나(`active ∧ ¬temporary ∧ role≠guest` —
+> restricted_member 는 센다 · invited 는 안 센다 · 불변식 M2 · M3 · PE2). 요금제 패널(`planOverview().usage.seats`)이 그 수를 보인다.
+> 초대 수락에는 좌석 검사가 없다 — 늘 통과하던 `checkSeatAvailable` · 거부 이유 `seat_limit` 갈래를 지웠다.
+
 **[보강] 엔타이틀먼트 — 표 · 조회 하나 · 운영자 명령** ⟨잔여 묶음 8k-1 / 마이그레이션 0047⟩
 
 > 13 F-13-18 *"엔타이틀먼트는 코드가 아니라 데이터여야 한다 … `entitlement(workspace_id, 'charts.max')` 하나의 조회 함수로 통일 … 모든 한도
