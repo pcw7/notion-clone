@@ -2374,7 +2374,11 @@ async function main() {
       const firstLabel = `그룹 · ${firstName} (1명)`
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${groupPage}` })
       await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유')`, 15000)
-      await clickText('공유')
+      // 하이드레이션 전의 클릭은 버려진다 — 패널이 설 때까지 3번까지 다시 누른다(전체 판 f1dfc1d 에서 "(패널 없음)" · FX-6)
+      for (let i = 0; i < 3; i += 1) {
+        await clickText('공유')
+        if (await waitFor(`!!document.querySelector('[role="dialog"][aria-label="공유 설정"]')`, 5000)) break
+      }
       check('★ 공유 패널이 그룹을 이름과 인원으로 보여 준다',
         await waitFor(`(document.querySelector('[role="dialog"][aria-label="공유 설정"]')?.textContent ?? '').includes(${JSON.stringify(firstLabel)})`, 5000),
         await panelText())
@@ -3648,8 +3652,12 @@ async function main() {
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${doc}` })
       await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유')`, 15000)
-      await clickText('공유')
-      await waitFor(`!!document.querySelector(${JSON.stringify(EMAIL)})`, 10000)
+      // 버튼은 서버가 그려 하이드레이션 전에도 보인다 — 그때 누르면 버려진다(전체 판 f1dfc1d · 28e8890 에서 "(패널 없음)" · FX-6).
+      // 패널이 설 때까지 3번까지 다시 누른다.
+      for (let i = 0; i < 3; i += 1) {
+        await clickText('공유')
+        if (await waitFor(`!!document.querySelector(${JSON.stringify(EMAIL)})`, 5000)) break
+      }
       check('공유 패널에 "이메일로 초대" 줄이 있고 · 게스트에게 줄 권한은 편집까지다',
         await evaluate(`(() => {
           const s = document.querySelector('${DIALOG} select[aria-label="게스트에게 줄 권한"]')
@@ -14239,8 +14247,11 @@ async function main() {
 
         await send('Page.navigate', { url: `${BASE}/w/${freeWs}/${doc}` })
         await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유')`, 15000)
-        await clickText('공유')
-        await waitFor(`!!document.querySelector(${JSON.stringify(EMAIL)})`, 10000)
+        // 하이드레이션 전의 클릭은 버려진다 — 패널이 설 때까지 3번까지 다시 누른다(전체 판 f1dfc1d · 28e8890 에서 "(패널 없음)" · FX-6)
+        for (let i = 0; i < 3; i += 1) {
+          await clickText('공유')
+          if (await waitFor(`!!document.querySelector(${JSON.stringify(EMAIL)})`, 5000)) break
+        }
         // 패널이 살아나기 전에 치면 초대가 가지 않는다(전체 판 a0ad1f2 · 홀로 다시 한 판 — 대기 초대가 10 그대로 · 둘째 초대도 같이 떨어졌다)
         await waitHydrated(EMAIL)
         const newcomer = `newcomer-${stamp}@example.com`
