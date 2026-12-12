@@ -56,7 +56,7 @@ import { safeFileName } from './names.ts'
 import { INACCESSIBLE_MENTION_TEXT } from './markdown.ts'
 import { collectMentions, MENTION_LINK_PREFIX, rewriteMentions } from './mentions.ts'
 import { loadMentionTitles } from './page-markdown.ts'
-import { estimateExport, planExport, type ExportEstimate, type ExportNode, type ExportPlan, type ExportSnapshot } from './plan.ts'
+import { estimateExport, planExport, type ExportEstimate, type ExportFormat, type ExportNode, type ExportPlan, type ExportSnapshot } from './plan.ts'
 import { readExportSnapshot, type ExportScopeInput } from './snapshot.ts'
 
 /**
@@ -107,6 +107,9 @@ export type PreparedExport = {
   readonly estimate: ExportEstimate
   /** 내려받을 ZIP 의 이름(`.zip` 포함). */
   readonly fileName: string
+  /** 만든 형식 · 하위 페이지 포함 여부(EX-2). */
+  readonly format: ExportFormat
+  readonly subpages: boolean
   /** 뷰를 골랐다면 그 뷰와 루트 데이터베이스 CSV 의 행 수(VE-2) — 감사 로그에 남는다. */
   readonly view?: ExportedView
 }
@@ -131,6 +134,10 @@ export type PrepareOptions = {
   readonly maxViewRows?: number
   /** 보는 사람의 오늘(`YYYY-MM-DD`) — 상대 날짜 필터용. */
   readonly today?: string | null
+  /** 형식(EX-2) — 기본 `markdown`. 같은 권한 · 속도 제한 · 크기 문을 지난다. */
+  readonly format?: ExportFormat
+  /** `false` 면 범위의 루트 페이지만(EX-2) — 페이지 범위에서만 뜻이 있다. 기본 `true`. */
+  readonly subpages?: boolean
 }
 
 /**
@@ -203,11 +210,15 @@ export async function prepareExport(
 
   // 멘션을 내보내는 사람의 권한으로 풀어 쓴다 — 볼 수 없는 페이지의 제목이 ZIP 에 새지 않게(MD-4). 워크스페이스 · 페이지 · 뷰 ZIP 이 모두 이 길을 지난다
   source = await resolveExportMentions(ctx, source)
-  const plan = planExport(source, { untitled: UNTITLED })
+  const format = options.format ?? 'markdown'
+  // 워크스페이스 범위 · 데이터베이스 루트에는 하위 페이지 고르개가 없다 — 늘 포함(EX-2)
+  const root = scope.kind === 'page' ? source.nodes.get(scope.rootId) : undefined
+  const subpages = options.subpages !== false || root?.kind !== 'page'
+  const plan = planExport(source, { untitled: UNTITLED, format, subpages })
   const estimate = estimateExport(plan, options.maxBytes)
   if (!estimate.fits) return { ok: false, reason: 'too_large' }
 
-  return { ok: true, value: { plan, estimate, fileName: zipFileName(source), ...(view === undefined ? {} : { view }) } }
+  return { ok: true, value: { plan, estimate, fileName: zipFileName(source), format, subpages, ...(view === undefined ? {} : { view }) } }
 }
 
 /**

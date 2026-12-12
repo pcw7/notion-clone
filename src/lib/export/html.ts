@@ -1,0 +1,368 @@
+/**
+ * 페이지 본문 → HTML 문서 — F-09-14 (HTML 익스포트 · EX-2)
+ *
+ * 정본: 00-canonical-data-model.md [보강 EX-2] · 09-api-integrations.md F-09-14
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * Markdown 과 같은 판단을 쓴다
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 무엇을 남기고 무엇을 뺄 것인가 · 무엇을 손실로 세는가는 형식과 무관하다. 그 판단은 `markdown.ts` 가 내보내는 것을 그대로 쓴다 —
+ * 같은 층 펴기(`flattenNonContainers`) · 이미지 · 파일 · 하위 페이지 · 북마크의 남김/뺌(`resolve*Block`) · 블록 색 · 글자 서식과 링크 소독
+ * (`richTextToHtml`). 이 파일은 그 결과를 HTML 로 옮기는 일만 한다. 그래서 같은 입력의 손실 수는 두 형식이 같다.
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 보안 — 파일은 우리 앱 밖의 브라우저가 연다
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ *   - 모든 글은 이스케이프한다. 속성값은 큰따옴표로 감싸고 `"` · `&` · `<` · `>` 를 이스케이프한다
+ *   - `href` · `src` 는 `isSafeLinkUrl` 을 지난 것만 쓴다. 아니면 글만 남기고 `unsafeLink` 로 센다(`javascript:` · `data:` 등)
+ *   - `<script>` · 이벤트 속성 · `style` 속성이 없다. 사용자 값은 `class` 에도 들어가지 않는다(언어 이름은 `[a-z0-9_+#.-]` 로 거른다)
+ *   - 스타일은 고정된 `<style>` 하나다. 외부 자원(글꼴 · 스크립트 · 스타일시트)을 부르지 않는다
+ *
+ * 첨부 · 그림의 주소는 Markdown 내보내기가 정한 그대로다(`MarkdownLinks`) — 새 주소를 만들지 않는다.
+ */
+
+import { codeCaptionRuns, codeLanguageOf } from '../block/code.ts'
+import { BUTTON_TYPE, buttonPlainText } from '../block/button.ts'
+import { BREADCRUMB_TYPE } from '../block/breadcrumb.ts'
+import { EQUATION_TYPE, equationDisplayLines } from '../block/equation.ts'
+import { FILE_TYPE } from '../block/file-block.ts'
+import { VIDEO_TYPE } from '../block/video-block.ts'
+import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
+import { EMBED_TYPE } from '../block/embed-block.ts'
+import { TOC_TYPE, headingsOfBlocks, tocEntries, type TocEntry } from '../block/toc.ts'
+import { calloutEmojiOf } from '../block/callout.ts'
+import { cellsOf, TABLE_TYPE } from '../block/table.ts'
+import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
+import { isSafeLinkUrl } from '../contracts/link-url.ts'
+import { DATABASE_TYPE, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
+import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
+import type { EditorBlock } from '../editor/document.ts'
+import { cellPlainText, type CsvColumn } from './csv.ts'
+import {
+  emptyLosses,
+  escapeHtml,
+  flattenNonContainers,
+  linkDestination,
+  noteBlockColor,
+  resolveFileBlock,
+  resolveImageBlock,
+  resolveLinkCardBlock,
+  resolvePageBlock,
+  richTextToHtml,
+  unsupportedComment,
+  type Counters,
+  type MarkdownLinks,
+  type MarkdownLosses,
+  type MarkdownPage,
+} from './markdown.ts'
+
+export type HtmlResult = {
+  readonly html: string
+  readonly losses: MarkdownLosses
+}
+
+/** 문서 안 고정 스타일 — 사용자 값이 들어가지 않는다. */
+const STYLE = [
+  'body{font-family:system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif;line-height:1.6;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#222}',
+  'h1{font-size:2rem;margin:0 0 1rem}',
+  'img{max-width:100%}',
+  'pre{background:#f5f5f5;padding:.75rem;overflow:auto;border-radius:4px}',
+  'code{background:#f5f5f5;padding:0 .2em;border-radius:3px}pre code{background:none;padding:0}',
+  'blockquote{margin:1rem 0;padding-left:1rem;border-left:3px solid #ccc;color:#555}',
+  'aside.callout{margin:1rem 0;padding:.75rem 1rem;background:#f5f5f5;border-radius:4px}',
+  'table{border-collapse:collapse;margin:1rem 0}th,td{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;vertical-align:top}',
+  '.caption{color:#666;font-size:.9em}',
+  'ul.todo{list-style:none;padding-left:1rem}',
+  '.toc-d1{margin-left:1.5rem}.toc-d2{margin-left:3rem}',
+].join('')
+
+/** 완결된 HTML 문서 한 장 — `<title>` 은 글자만이다. */
+function documentOf(title: string, body: string): string {
+  return [
+    '<!doctype html>',
+    '<html lang="ko">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(title)}</title>`,
+    `<style>${STYLE}</style>`,
+    '</head>',
+    '<body>',
+    body,
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n')
+}
+
+type Ctx = {
+  readonly links: MarkdownLinks
+  readonly losses: Counters
+  readonly rewrite: (url: string) => string | null
+  readonly toc: () => readonly TocEntry[]
+}
+
+/** 속성에 넣을 주소 — 안전하지 않으면 null(센다). */
+function hrefOf(url: string, losses: Counters): string | null {
+  if (!isSafeLinkUrl(url)) {
+    losses.unsafeLink += 1
+    return null
+  }
+  return escapeHtml(linkDestination(url))
+}
+
+/** 인라인 HTML — 앞뒤의 `<br>` 는 뗀다(Markdown 의 `trimBreaks` 와 같다). */
+function inline(runs: readonly RichTextRun[], ctx: Ctx): string {
+  return richTextToHtml(runs, ctx.losses, ctx.rewrite).replace(/^(?:<br>)+/, '').replace(/(?:<br>)+$/, '')
+}
+
+/** 링크 하나 — 주소가 안전하지 않으면 글만. */
+function anchor(url: string, labelHtml: string, ctx: Ctx): string {
+  const href = hrefOf(url, ctx.losses)
+  return href === null ? labelHtml : `<a href="${href}">${labelHtml}</a>`
+}
+
+/**
+ * 페이지 하나를 완결된 HTML 문서로. 같은 입력이면 같은 글자가 나온다. 끝은 줄바꿈 하나다.
+ * 문서의 `<h1>` 이 제목이고 본문의 제목 1 · 2 · 3 은 `<h2>` · `<h3>` · `<h4>` 다.
+ */
+export function pageToHtml(page: MarkdownPage, links: MarkdownLinks, options: { readonly untitled: string }): HtmlResult {
+  const losses = emptyLosses() as Counters
+  let toc: readonly TocEntry[] | null = null
+  const ctx: Ctx = { links, losses, rewrite: links.href ?? ((url) => url), toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))) }
+  const plainTitle = toPlainText(page.title).trim()
+  const heading = `<h1>${plainTitle === '' ? escapeHtml(options.untitled) : inline(page.title, ctx)}</h1>`
+  const body = renderSiblings(page.doc.blocks, ctx)
+  const html = documentOf(plainTitle === '' ? options.untitled : plainTitle, ['<article>', heading, ...(body === '' ? [] : [body]), '</article>'].join('\n'))
+  return { html, losses: { ...losses } }
+}
+
+/** 데이터베이스(소스 하나)의 표 — 첫 열(제목)은 행 문서로 잇는다(`rowHref` 가 null 이면 글만). 뷰 · 행 고르기는 호출자가 이미 했다. */
+export function tableToHtml(
+  table: {
+    readonly name: string
+    readonly columns: readonly CsvColumn[]
+    readonly rows: readonly { readonly cells: Readonly<Record<string, unknown>>; readonly href: string | null }[]
+  },
+  untitled: string,
+): string {
+  const text = (s: string): string => escapeHtml(s).replace(/\r?\n/g, '<br>')
+  const head = table.columns.map((c) => `<th>${text(c.name)}</th>`).join('')
+  const rows = table.rows.map((row) => {
+    const cells = table.columns.map((column) => {
+      const value = text(cellPlainText(column, row.cells[column.propertyId], untitled))
+      // 행 문서의 주소는 이름에서 우리가 만든 상대 경로다 — 그래도 같은 소독을 지난다
+      const href = column.type === 'title' && row.href !== null && isSafeLinkUrl(row.href) ? escapeHtml(linkDestination(row.href)) : null
+      return `<td>${href === null ? value : `<a href="${href}">${value}</a>`}</td>`
+    })
+    return `<tr>${cells.join('')}</tr>`
+  })
+  const name = table.name.trim() === '' ? untitled : table.name.trim()
+  const body = [
+    '<article>',
+    `<h1>${escapeHtml(name)}</h1>`,
+    '<table>',
+    `<thead><tr>${head}</tr></thead>`,
+    '<tbody>',
+    ...rows,
+    '</tbody>',
+    '</table>',
+    '</article>',
+  ].join('\n')
+  return documentOf(name, body)
+}
+
+// ── 블록 ──────────────────────────────────────────────────────────────
+
+/** 목록으로 묶는 종류 — 같은 종류가 이어지면 한 `<ul>` · `<ol>` 이다. */
+const LIST_TAG: Readonly<Record<string, { readonly tag: 'ul' | 'ol'; readonly cls: string }>> = {
+  bulleted_list_item: { tag: 'ul', cls: '' },
+  to_do: { tag: 'ul', cls: ' class="todo"' },
+  numbered_list_item: { tag: 'ol', cls: '' },
+}
+
+function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): string {
+  const out: string[] = []
+  let open: { readonly type: string; readonly tag: 'ul' | 'ol'; readonly items: string[]; readonly cls: string } | null = null
+  const flush = (): void => {
+    if (open === null) return
+    out.push(`<${open.tag}${open.cls}>`, ...open.items, `</${open.tag}>`)
+    open = null
+  }
+
+  for (const block of flattenNonContainers(blocks, ctx.losses)) {
+    const list = LIST_TAG[block.type]
+    if (list !== undefined) {
+      noteBlockColor(block, ctx.losses)
+      if (open !== null && open.type !== block.type) flush()
+      open ??= { type: block.type, tag: list.tag, cls: list.cls, items: [] }
+      open.items.push(listItem(block, ctx))
+      continue
+    }
+    const own = renderBlock(block, ctx)
+    // 빈 문단 · 뺀 참조는 아무것도 내지 않는다 — 목록을 끊지도 않는다
+    if (own === '') continue
+    flush()
+    out.push(own)
+  }
+  flush()
+  return out.join('\n')
+}
+
+function listItem(block: EditorBlock, ctx: Ctx): string {
+  const checked = block.type === 'to_do' && (block.properties as { checked?: unknown } | undefined)?.checked === true
+  const box = block.type === 'to_do' ? `<input type="checkbox" disabled${checked ? ' checked' : ''}> ` : ''
+  const children = renderSiblings(block.children ?? [], ctx)
+  return `<li>${box}${inline(block.title ?? [], ctx)}${children === '' ? '' : `\n${children}\n`}</li>`
+}
+
+/** 문단 한 줄. 비었으면 빈 글. */
+const paragraph = (runs: readonly RichTextRun[], ctx: Ctx, cls = ''): string => {
+  const html = inline(runs, ctx)
+  return html === '' ? '' : `<p${cls}>${html}</p>`
+}
+
+/** 블록 하나. 아무것도 낼 것이 없으면 빈 글. */
+function renderBlock(block: EditorBlock, ctx: Ctx): string {
+  const { links, losses } = ctx
+  noteBlockColor(block, losses)
+
+  switch (block.type) {
+    case 'paragraph':
+      return paragraph(block.title ?? [], ctx)
+
+    case 'heading_1':
+    case 'heading_2':
+    case 'heading_3': {
+      const n = Number(block.type.slice(-1)) + 1
+      return `<h${n}>${inline(block.title ?? [], ctx)}</h${n}>`
+    }
+
+    case 'toggle': {
+      const children = renderSiblings(block.children ?? [], ctx)
+      return ['<details>', `<summary>${inline(block.title ?? [], ctx)}</summary>`, ...(children === '' ? [] : [children]), '</details>'].join('\n')
+    }
+
+    case 'quote': {
+      const text = paragraph(block.title ?? [], ctx)
+      const children = renderSiblings(block.children ?? [], ctx)
+      return ['<blockquote>', ...(text === '' ? [] : [text]), ...(children === '' ? [] : [children]), '</blockquote>'].join('\n')
+    }
+
+    case 'callout': {
+      // 아이콘은 저장된 것만(Markdown 과 같다) — 기본 이모지를 만들어 넣지 않는다
+      const emoji = calloutEmojiOf(block.properties)
+      const text = inline(block.title ?? [], ctx)
+      const first = emoji === null ? text : text === '' ? escapeHtml(emoji) : `${escapeHtml(emoji)} ${text}`
+      const children = renderSiblings(block.children ?? [], ctx)
+      return ['<aside class="callout">', ...(first === '' ? [] : [`<p>${first}</p>`]), ...(children === '' ? [] : [children]), '</aside>'].join('\n')
+    }
+
+    case 'divider':
+      return '<hr>'
+
+    case BREADCRUMB_TYPE:
+      return ''
+
+    case 'column_list':
+      // 컬럼은 순차 나열(Markdown 과 같다 — 내용은 다 있고 배치만 없다)
+      return (block.children ?? []).map((column) => renderSiblings(column.children ?? [], ctx)).filter((html) => html !== '').join('\n')
+
+    case 'column':
+    case 'ai_block':
+      return renderSiblings(block.children ?? [], ctx)
+
+    case SYNCED_BLOCK_TYPE:
+      if (isSyncedCopyProps(block.properties) && (block.children ?? []).length === 0) {
+        losses.omittedSyncedBlocks += 1
+        return '<!-- synced block omitted -->'
+      }
+      return renderSiblings(block.children ?? [], ctx)
+
+    case TABLE_TYPE: {
+      const rows = (block.children ?? []).map((row) => cellsOf(row.properties).map((cell) => inline(cell, ctx)))
+      if (rows.length === 0) return ''
+      const width = Math.max(1, ...rows.map((cells) => cells.length))
+      const line = (cells: readonly string[]): string => `<tr>${Array.from({ length: width }, (_, i) => `<td>${cells[i] ?? ''}</td>`).join('')}</tr>`
+      return ['<table>', '<tbody>', ...rows.map(line), '</tbody>', '</table>'].join('\n')
+    }
+
+    case EQUATION_TYPE: {
+      const lines = equationDisplayLines((block.properties ?? {}) as Record<string, unknown>)
+      return lines.length === 0 ? '' : `<pre class="equation">${escapeHtml(lines.join('\n'))}</pre>`
+    }
+
+    case BUTTON_TYPE:
+      return `<p>${escapeHtml(buttonPlainText((block.properties ?? {}) as Record<string, unknown>))}</p>`
+
+    case TOC_TYPE: {
+      const items: string[] = []
+      let previous = -1
+      for (const entry of ctx.toc()) {
+        const depth = Math.min(entry.depth, previous + 1)
+        previous = depth
+        // 글자의 손실은 헤딩이 이미 셌다
+        const label = richTextToHtml(entry.title, emptyLosses()).replace(/<br>/g, ' ').trim()
+        items.push(`<li class="toc-d${Math.min(depth, 2)}">${label}</li>`)
+      }
+      return items.length === 0 ? '' : ['<ul class="toc">', ...items, '</ul>'].join('\n')
+    }
+
+    case 'code': {
+      const language = codeLanguageOf(block.properties)
+      // 언어는 글자 몇 개로 거른 것만 class 에 둔다 — 저장된 값이 속성을 깨지 못하게
+      const cls = language !== null && /^[A-Za-z0-9_+#.-]{1,64}$/.test(language) ? ` class="language-${escapeHtml(language.toLowerCase())}"` : ''
+      const code = `<pre><code${cls}>${escapeHtml(toPlainText(block.title ?? []))}</code></pre>`
+      const caption = paragraph(codeCaptionRuns(block.properties), ctx, ' class="caption"')
+      return caption === '' ? code : `${code}\n${caption}`
+    }
+
+    case 'image': {
+      const image = resolveImageBlock(block, links, losses)
+      if (image.kind === 'none') return ''
+      if (image.kind === 'omitted') return image.note ?? ''
+      const src = hrefOf(image.value.href, losses)
+      // 안전하지 않은 그림 주소 — 그림은 쓰지 않고 대체 글만 남긴다(글자로 센 것이 아니라 링크 손실로 센다)
+      if (src === null) return image.value.alt === '' ? '' : `<p>${escapeHtml(image.value.alt)}</p>`
+      return `<p><img src="${src}" alt="${escapeHtml(image.value.alt)}"></p>`
+    }
+
+    // 비디오(F-2)는 마크다운처럼 파일과 같은 링크다
+    case FILE_TYPE:
+    case VIDEO_TYPE: {
+      const file = resolveFileBlock(block, links, losses)
+      if (file.kind === 'none') return ''
+      if (file.kind === 'omitted') return file.note ?? ''
+      return `<p>${anchor(file.value.href, escapeHtml(file.value.name), ctx)}</p>`
+    }
+
+    case BOOKMARK_TYPE:
+    case EMBED_TYPE: {
+      const card = resolveLinkCardBlock(block, links)
+      if (card === null) return ''
+      const caption = paragraph(card.caption, ctx, ' class="caption"')
+      const line = `<p>${anchor(card.url, escapeHtml(card.title), ctx)}</p>`
+      return caption === '' ? line : `${line}\n${caption}`
+    }
+
+    case PAGE_TYPE:
+    case DATABASE_TYPE: {
+      const page = resolvePageBlock(block, links, losses)
+      if (page.kind !== 'ok') return page.kind === 'omitted' ? (page.note ?? '') : ''
+      // href 가 null — 하위 페이지를 뺀 내보내기(EX-2): 링크 없이 제목 글만
+      return `<p>${page.value.href === null ? escapeHtml(page.value.title) : anchor(page.value.href, escapeHtml(page.value.title), ctx)}</p>`
+    }
+
+    case UNSUPPORTED_TYPE: {
+      const original = (block.properties as { original_type?: unknown } | undefined)?.original_type
+      losses.unsupported += 1
+      return unsupportedComment(typeof original === 'string' ? original : '', block.id)
+    }
+
+    default:
+      losses.unsupported += 1
+      return unsupportedComment(block.type, block.id)
+  }
+}

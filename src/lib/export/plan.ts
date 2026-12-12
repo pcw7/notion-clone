@@ -44,6 +44,7 @@ import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.t
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { inlineExtensionFor, isAllowedMime, isVideoMime } from '../file/limits.ts'
 import { cellPlainText, tableToCsv, type CsvColumn } from './csv.ts'
+import { pageToHtml, tableToHtml } from './html.ts'
 import { emptyLosses, pageToMarkdown, type MarkdownLinks, type MarkdownLosses } from './markdown.ts'
 import { encodeHrefSegment, resolveNames, safeFileName, type NameRequest } from './names.ts'
 import { internalTargetOf, relativeHref } from './internal-links.ts'
@@ -174,8 +175,24 @@ const PROPERTY_BLOCK_ID = '00000000-0000-4000-8000-000000000000'
 
 type Counters = { -readonly [K in keyof MarkdownLosses]: number }
 
-export function planExport(snapshot: ExportSnapshot, options: { readonly untitled: string }): ExportPlan {
+/** 내보내기 형식(EX-2) — 같은 ZIP 구조에 페이지 파일의 확장자만 다르다. */
+export type ExportFormat = 'markdown' | 'html'
+
+export type PlanOptions = {
+  readonly untitled: string
+  /** 기본 `markdown`. */
+  readonly format?: ExportFormat
+  /**
+   * `false` 면 범위의 루트 **페이지**만 — 그 아래 페이지 · 데이터베이스는 빠지고 본문의 그 자리는 링크 없이 제목 글만 남는다(EX-2).
+   * 루트가 데이터베이스이거나 워크스페이스 범위면 이 값은 쓰이지 않는다(늘 포함). 기본 `true`.
+   */
+  readonly subpages?: boolean
+}
+
+export function planExport(snapshot: ExportSnapshot, options: PlanOptions): ExportPlan {
   const { untitled } = options
+  const html = options.format === 'html'
+  const pageExt = html ? '.html' : '.md'
   const entries: ExportEntry[] = []
   const visited = new Set<string>()
   const losses: Counters = { ...emptyLosses() }
@@ -211,7 +228,8 @@ export function planExport(snapshot: ExportSnapshot, options: { readonly untitle
         key: `node:${node.id}`,
         id: node.id,
         base: safeFileName(plainTitle(node), untitled),
-        extensions: node.kind === 'page' ? ['.md', ''] : ['.csv', ''],
+        // HTML 은 데이터베이스마다 표(`.html`)와 CSV 가 함께 나간다 — 이름은 둘이 같다
+        extensions: node.kind === 'page' ? [pageExt, ''] : html ? ['.html', '.csv', ''] : ['.csv', ''],
       })),
       ...files.map((file) => ({
         key: `file:${file.id}`,
@@ -252,8 +270,11 @@ export function planExport(snapshot: ExportSnapshot, options: { readonly untitle
     else counts.rows += 1
 
     const path = joinPath(folder, base)
-    zipPathOf.set(page.id, `${path}.md`)
-    const children = page.childIds.map(nodeOf)
+    zipPathOf.set(page.id, `${path}${pageExt}`)
+    // 하위 페이지 빼기(EX-2) — 범위의 루트 페이지만. 빠진 자식은 본문에 제목 글만 남는다(없는 파일로 가는 링크를 만들지 않는다)
+    const cutChildren = options.subpages === false && snapshot.scope.kind === 'page' && snapshot.scope.rootId === page.id
+    const cutIds = new Set(cutChildren ? page.childIds : [])
+    const children = cutChildren ? [] : page.childIds.map(nodeOf)
     const files = attachmentsOf(page.doc, snapshot.files)
     const names = nameFolder(children, files)
     // 이 페이지의 `.md` 는 폴더 옆에 있으므로 폴더 안의 것은 `폴더이름/항목` 이다.
@@ -265,10 +286,11 @@ export function planExport(snapshot: ExportSnapshot, options: { readonly untitle
         // 스냅샷의 자식이 아닌 참조 — 권한 · 범위 때문에 읽는 단계가 뺀 페이지다.
         if (!childIds.has(id)) return null
         const child = nodeOf(id)
+        if (cutIds.has(id)) return { href: null, title: plainTitle(child) || untitled }
         const name = nameIn(names, `node:${id}`)
-        // 인라인 데이터베이스(I-4a) — 소스가 하나면 그 표의 `.csv` · 여럿이면 그 폴더(`emitDatabase` 와 같은 자리)
-        if (child.kind === 'database') return { href: inFolder(child.sources.length === 1 ? `${name}.csv` : name), title: plainTitle(child) || untitled }
-        return { href: inFolder(`${name}.md`), title: plainTitle(child) || untitled }
+        // 인라인 데이터베이스(I-4a) — 소스가 하나면 그 표의 파일(`.csv` · HTML 은 `.html`) · 여럿이면 그 폴더(`emitDatabase` 와 같은 자리)
+        if (child.kind === 'database') return { href: inFolder(child.sources.length === 1 ? `${name}${html ? '.html' : '.csv'}` : name), title: plainTitle(child) || untitled }
+        return { href: inFolder(`${name}${pageExt}`), title: plainTitle(child) || untitled }
       },
       image: (source) => {
         if (source.kind === 'external') return source.url
@@ -301,12 +323,12 @@ export function planExport(snapshot: ExportSnapshot, options: { readonly untitle
     }
 
     const at = entries.length
-    entries.push({ kind: 'text', path: `${path}.md`, text: '' })
+    entries.push({ kind: 'text', path: `${path}${pageExt}`, text: '' })
     deferred.push(() => {
       const doc = rowColumns === null ? page.doc : withPropertyLines(page.doc, rowColumns, page.cells ?? {}, untitled)
-      const result = pageToMarkdown({ title: page.title, doc }, links, { untitled })
-      for (const key of Object.keys(losses) as (keyof Counters)[]) losses[key] += result.losses[key]
-      entries[at] = { kind: 'text', path: `${path}.md`, text: result.markdown }
+      const rendered = html ? pageToHtml({ title: page.title, doc }, links, { untitled }) : pageToMarkdown({ title: page.title, doc }, links, { untitled })
+      for (const key of Object.keys(losses) as (keyof Counters)[]) losses[key] += rendered.losses[key]
+      entries[at] = { kind: 'text', path: `${path}${pageExt}`, text: 'html' in rendered ? rendered.html : rendered.markdown }
     })
 
     for (const file of files) {
@@ -322,8 +344,8 @@ export function planExport(snapshot: ExportSnapshot, options: { readonly untitle
 
     const only = database.sources.length === 1 ? database.sources[0] : undefined
     if (only !== undefined) {
-      zipPathOf.set(database.id, `${joinPath(folder, base)}.csv`)
-      emitTable(only, folder, base)
+      zipPathOf.set(database.id, `${joinPath(folder, base)}${html ? '.html' : '.csv'}`)
+      emitTable(only, folder, base, database.name)
       return
     }
     // 소스가 여럿이면 데이터베이스 이름의 폴더 안에 소스마다 한 벌 — 이름은 그 폴더 안에서 짓는다(같은 이름 · 금지 글자 규칙이 같다).
@@ -341,11 +363,11 @@ export function planExport(snapshot: ExportSnapshot, options: { readonly untitle
     for (const source of database.sources) {
       const name = nameIn(names, `source:${source.id}`)
       if (source.name.trim().normalize('NFC') !== name) renamedFiles += 1
-      emitTable(source, path, name)
+      emitTable(source, path, name, source.name)
     }
   }
 
-  const emitTable = (source: ExportTable, folder: string, base: string): void => {
+  const emitTable = (source: ExportTable, folder: string, base: string, title: string): void => {
     const path = joinPath(folder, base)
     const columns = titleFirst(source.columns)
     const rows = source.rowIds.map((id) => {
@@ -356,9 +378,17 @@ export function planExport(snapshot: ExportSnapshot, options: { readonly untitle
 
     const table = tableToCsv(columns, rows.map((row) => ({ cells: row.cells ?? {} })), untitled)
     guardedFormulas += table.guardedFormulas
-    entries.push({ kind: 'text', path: `${path}.csv`, text: table.csv })
-
     const names = nameFolder(rows, [])
+    if (html) {
+      // HTML 은 표 문서가 먼저 · CSV 가 뒤따른다(백업의 원본 모양). 제목 칸은 행 문서(`이름/행.html`)로 잇는다
+      const rowHref = (id: string): string => `${encodeHrefSegment(base)}/${encodeHrefSegment(nameIn(names, `node:${id}`))}.html`
+      entries.push({
+        kind: 'text',
+        path: `${path}.html`,
+        text: tableToHtml({ name: title, columns, rows: rows.map((row) => ({ cells: row.cells ?? {}, href: rowHref(row.id) })) }, untitled),
+      })
+    }
+    entries.push({ kind: 'text', path: `${path}.csv`, text: table.csv })
     for (const row of rows) emitPage(row, path, nameIn(names, `node:${row.id}`), columns)
   }
 

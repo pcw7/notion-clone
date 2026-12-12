@@ -9865,6 +9865,111 @@ async function main() {
           /* 임시 폴더 */
         }
       }
+      if (sectionIf('내보내기 — HTML 형식 · 하위 페이지 빼기 (EX-2 · F-09-14)')) { try {
+        // 규칙(HTML 의 이스케이프 · 링크 소독 · 손실 · `.html` 상대 링크)은 `html.test.ts` 가, 권한 거르기 · 정책 · 하위 페이지 빼기의 서버는
+        // `download-html.db.test.ts` 가 본다. 여기서는 창에서 형식을 **고르고** 브라우저가 실제로 받은 ZIP 을 python zipfile 로 열어 본다.
+        const downloads = mkdtempSync(join(tmpdir(), 'nc-e2e-download-html-'))
+        try {
+          await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+          const { findPython, runPythonJson } = await import(new URL('../src/lib/testing/external-tools.ts', import.meta.url).href)
+          const python = findPython()
+          const readZip = (file) => python === null
+            ? { bad: 'python 없음', names: [], texts: {}, error: 'python 을 찾지 못해 받은 ZIP 을 읽지 못했다' }
+            : runPythonJson(python, [
+                'import sys, json, zipfile',
+                'z = zipfile.ZipFile(sys.argv[1])',
+                'names = [i.filename for i in z.infolist()]',
+                "texts = {n: z.read(n).decode('utf-8') for n in names if n.endswith(('.md', '.html', '.csv', '.json'))}",
+                'print(json.dumps({"bad": z.testzip(), "names": names, "texts": texts}))',
+              ].join('\n'), [file])
+          const downloaded = async (match) => {
+            for (let i = 0; i < 150; i += 1) {
+              const found = readdirSync(downloads).find((name) => match(name))
+              if (found) return found
+              await sleep(100)
+            }
+            return null
+          }
+          const exportPanelText = () => evaluate(`document.querySelector('[data-testid="export-panel"]')?.textContent ?? '(패널 없음)'`)
+          const summaryMatches = (pattern, ms = 15000) =>
+            waitFor(`${pattern}.test(document.querySelector('[data-testid="export-summary"]')?.textContent ?? '')`, ms)
+          const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+          const stamp = Date.now()
+          const htmlTitle = `HTML 내보내기 ${stamp}`
+          const childTitle = `HTML 하위 ${stamp}`
+          const newPage = async (body) =>
+            (await (await fetch(`${BASE}/api/workspaces/${workspaceId}/pages`, { method: 'POST', headers: authed, body: JSON.stringify(body) })).json()).page.id
+          const htmlPage = await newPage({ title: htmlTitle })
+          await newPage({ parentPageId: htmlPage, title: childTitle })
+          const current = await readBody(htmlPage)
+          const prepared = await savePageBody(ctx, htmlPage, {
+            blocks: [block(randomUUID(), 'paragraph', 'HTML 본문 <b>한 줄</b>'), ...current.doc.blocks],
+          }, { expectedVersion: current.version })
+          check('HTML 로 내보낼 페이지를 준비했다 — 본문 한 줄 + 하위 페이지', prepared.ok, JSON.stringify(prepared))
+
+          // 열 때마다 창이 새로 마운트된다 — 단추를 누른 뒤 창 · 고르개가 서길 기다린다(창은 누를 때 받는 청크다)
+          const openPanel = async () => {
+            await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${htmlPage}` })
+            await waitFor(`!!document.querySelector('[data-testid="export-button"]')`, 15000)
+            for (let i = 0; i < 5; i += 1) {
+              await clickOn('[data-testid="export-button"]')
+              if (await waitFor(`!!document.querySelector('[data-testid="export-format-html"]')`, 5000)) return true
+            }
+            return false
+          }
+
+          check('★ 내보내기 창에 형식 고르개(Markdown & CSV · HTML)와 "하위 페이지 포함"(기본 켜짐)이 선다',
+            (await openPanel())
+              && (await evaluate(`document.querySelector('[data-testid="export-format-markdown"]')?.checked === true && document.querySelector('[data-testid="export-subpages"]')?.checked === true`)),
+            await exportPanelText())
+          check('기본은 Markdown 이다 — 요약이 페이지 2개', await summaryMatches('/^페이지 2 · 최대 /'), await exportPanelText())
+
+          await clickOn('[data-testid="export-format-html"]')
+          check('★ HTML 을 고르면 요약을 다시 받는다 — 같은 페이지 2개 · 제목이 HTML 로 바뀐다',
+            (await waitFor(`document.querySelector('[data-testid="export-panel"]')?.textContent.includes('HTML · ZIP')`, 5000)) && (await summaryMatches('/^페이지 2 · 최대 /')),
+            await exportPanelText())
+          check('요약이 내려받기 링크에 format=html 을 싣는다', await evaluate(`(document.querySelector('[data-testid="export-download"]')?.getAttribute('href') ?? '').includes('format=html')`))
+          // 내려받기는 한 번만 받는다 — 사용자당 10분에 10번(EX-1)이 전체 판의 다른 내보내기 절과 한 몫이다. 하위 페이지를 포함한 HTML ZIP 의 파일 목록 ·
+          // `.html` 상대 링크는 `download-html.db.test.ts` 가 본다
+
+          // ── 하위 페이지 빼기 ──
+          await clickOn('[data-testid="export-subpages"]')
+          check('★ "하위 페이지 포함"을 끄면 요약을 다시 센다 — 페이지 1개', await summaryMatches('/^페이지 1 · 최대 /'), await exportPanelText())
+          check('내려받기 링크에 subpages=0 이 실린다', await evaluate(`(document.querySelector('[data-testid="export-download"]')?.getAttribute('href') ?? '').includes('subpages=0')`))
+          await clickOn('[data-testid="export-download"]')
+          const soloZip = await downloaded((name) => name === `${htmlTitle}.zip`)
+          check('★ 고른 페이지만 담은 ZIP 을 받는다', soloZip !== null, readdirSync(downloads).join(', ') || '(빈 폴더)')
+          if (soloZip) {
+            const zip = readZip(join(downloads, soloZip))
+            check('★ 하위 페이지 파일이 없다 — 페이지 · 보고서뿐', zip.bad === null && same(zip.names, [`${htmlTitle}.html`, '_export_report.json']), zip.error ?? JSON.stringify(zip.names))
+            const doc = zip.texts[`${htmlTitle}.html`] ?? ''
+            check('★ 완결된 HTML 문서 — 제목이 있고 본문 글자는 이스케이프돼 태그로 서지 않는다',
+              doc.startsWith('<!doctype html>') && doc.includes(`<title>${htmlTitle}</title>`) && doc.includes(`<h1>${htmlTitle}</h1>`)
+                && doc.includes('HTML 본문 &lt;b&gt;한 줄&lt;/b&gt;') && !doc.includes('<b>한'),
+              doc.slice(0, 600))
+            check('★ 본문의 하위 페이지 자리는 링크 없이 제목 글만 — 없는 파일로 가는 링크가 없다',
+              doc.includes(childTitle) && !doc.includes('<a ') && !doc.includes('.html"'), doc.slice(0, 600))
+          }
+
+          // 워크스페이스 전체에는 이 고르개가 없다(늘 포함) — 형식 고르개는 있다
+          await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/settings?s=workspace.general` })
+          await waitFor(`document.querySelector('[data-testid="export-button"]')?.textContent === '워크스페이스 내보내기'`, 15000)
+          let wsOpen = false
+          for (let i = 0; i < 5 && !wsOpen; i += 1) {
+            await clickOn('[data-testid="export-button"]')
+            wsOpen = await waitFor(`!!document.querySelector('[data-testid="export-format-html"]')`, 5000)
+          }
+          check('워크스페이스 내보내기 창에는 형식 고르개만 있고 "하위 페이지 포함"은 없다',
+            wsOpen && (await evaluate(`!document.querySelector('[data-testid="export-subpages"]')`)), await exportPanelText())
+        } finally {
+          try {
+            rmSync(downloads, { recursive: true, force: true })
+          } catch {
+            /* 임시 폴더 */
+          }
+        }
+      } catch (thrown) { await sectionThrew(thrown) } }
       if (sectionIf('데이터베이스 보드 (보드 4b · F-04-03 · F-04-11)')) { try {
       // 규칙(드롭 자리 · 상태 · 되돌리기)은 `board-drag.test.ts` 가, 서버(셀 값 + 자리 한 트랜잭션 · 그룹 질의 · 커서)는
       // `group.db.test.ts` 가 본다. 여기서는 **실제 포인터로** 카드를 끌어 놓는 길과, 그 결과가 서버에 남는지를 본다.

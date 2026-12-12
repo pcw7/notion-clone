@@ -13,7 +13,7 @@
  */
 
 import type { ExportRejection, PreparedExport } from './download.ts'
-import type { ExportReport } from './plan.ts'
+import type { ExportFormat, ExportReport } from './plan.ts'
 import type { ExportScopeInput } from './snapshot.ts'
 
 /**
@@ -35,6 +35,18 @@ export function exportViewOf(url: URL): string | undefined {
   return url.searchParams.get('view') ?? undefined
 }
 
+/**
+ * 쿼리의 `format`(`markdown` 기본 · `html`) · `subpages`(`1` 기본 · `0` 이면 고른 페이지만 — 페이지 범위에서만 뜻이 있다)(EX-2).
+ * 모르는 값은 조용히 기본으로 바꾸지 않는다 — `null`(라우트가 400 으로 거부한다). 요약 · 내려받기가 같은 함수로 읽는다.
+ */
+export function exportShapeOf(url: URL): { readonly format: ExportFormat; readonly subpages: boolean } | null {
+  const format = url.searchParams.get('format') ?? 'markdown'
+  const subpages = url.searchParams.get('subpages') ?? '1'
+  if (format !== 'markdown' && format !== 'html') return null
+  if (subpages !== '0' && subpages !== '1') return null
+  return { format, subpages: subpages === '1' }
+}
+
 export function exportRejectionStatus(reason: ExportRejection): number {
   switch (reason) {
     case 'not_found':
@@ -53,6 +65,9 @@ export type ExportSummaryJson = {
   readonly ok: true
   readonly fileName: string
   readonly counts: ExportReport['counts']
+  /** 요약이 센 형식 · 하위 페이지 포함 여부(EX-2) — `counts` 는 이 둘을 반영한다. */
+  readonly format: ExportFormat
+  readonly subpages: boolean
   /** ZIP 크기의 상한(바이트). deflate 로 줄어드는 몫을 세지 않으므로 실제 ZIP 은 이보다 작다. */
   readonly bytesAtMost: number
   /** 뷰를 골랐다면 — 루트 데이터베이스 CSV 의 행 수(VE-2). `counts.rows` 는 중첩 데이터베이스의 행까지 센다. */
@@ -64,6 +79,8 @@ export function exportSummaryJson(prepared: PreparedExport): ExportSummaryJson {
     ok: true,
     fileName: prepared.fileName,
     counts: prepared.plan.report.counts,
+    format: prepared.format,
+    subpages: prepared.subpages,
     bytesAtMost: prepared.estimate.bytes,
     ...(prepared.view === undefined ? {} : { view: prepared.view }),
   }

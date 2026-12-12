@@ -18,9 +18,24 @@ import {
   csvResponseHeaders,
   exportRejectionStatus,
   exportScopeOf,
+  exportShapeOf,
   exportViewOf,
   toReadableStream,
 } from './http.ts'
+
+describe('형식 · 하위 페이지 고르기(EX-2)', () => {
+  test('기본은 markdown · 포함 · html 과 subpages=0 을 읽는다', () => {
+    assert.deepEqual(exportShapeOf(new URL('http://x/export?root=a')), { format: 'markdown', subpages: true })
+    assert.deepEqual(exportShapeOf(new URL('http://x/export?root=a&format=html&subpages=0')), { format: 'html', subpages: false })
+    assert.deepEqual(exportShapeOf(new URL('http://x/export?format=markdown&subpages=1')), { format: 'markdown', subpages: true })
+  })
+
+  test('★ 모르는 값은 기본으로 바꾸지 않고 null(400)', () => {
+    for (const q of ['format=pdf', 'format=', 'format=HTML', 'subpages=', 'subpages=false', 'subpages=2']) {
+      assert.equal(exportShapeOf(new URL(`http://x/export?${q}`)), null, q)
+    }
+  })
+})
 
 describe('뷰 고르기(VE-2)', () => {
   test('view 가 없으면 undefined(백업) · 있으면 그 값 · ★ 빈 값은 "없음"이 아니다', () => {
