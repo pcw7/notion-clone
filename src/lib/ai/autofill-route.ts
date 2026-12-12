@@ -106,15 +106,15 @@ export async function syncAutofillSchedule(
 /** 행이 생겼다(템플릿이 아닌 행 — 부르는 쪽이 가른다). 쌓은 묶음의 수. */
 export async function routeAutofillRowAdded(
   tx: Tx,
-  input: { readonly dataSourceId: string; readonly pageId: string; readonly origin: WriteOrigin },
+  input: { readonly dataSourceId: string; readonly pageId: string; readonly origin: WriteOrigin; readonly actorUserId?: string | null },
 ): Promise<number> {
   if (input.origin === 'automation') return 0
   // 예약(AF-4)이면 창이 끝나지 않는다(infinity — 예약 시각에 `runAutofillSchedule` 이 차례로 당긴다) · 이미 있으면 그대로(처음 바뀐 때가 차례다)
   const routed = await tx.query<{ id: string }>(
-    `INSERT INTO automation_event (id, automation_id, page_id, page_added, window_end, status)
+    `INSERT INTO automation_event (id, automation_id, page_id, page_added, window_end, status, actor_user_id)
      SELECT gen_random_uuid(), a.id, $2, true,
             CASE WHEN pr.config -> 'ai_autofill' ->> 'trigger' = 'schedule' THEN 'infinity'::timestamptz ELSE now() + make_interval(secs => $3) END,
-            'collecting'
+            'collecting', $5::uuid
        FROM property pr
        JOIN automation a ON a.host_property_id = pr.id AND a.kind = 'ai_autofill' AND a.enabled
       WHERE pr.data_source_id = $1 AND pr.deleted_at IS NULL
@@ -125,7 +125,7 @@ export async function routeAutofillRowAdded(
                    window_end = CASE WHEN EXCLUDED.window_end = 'infinity'::timestamptz THEN automation_event.window_end
                                      ELSE LEAST(now() + make_interval(secs => $3), automation_event.created_at + make_interval(secs => $4)) END
      RETURNING id`,
-    [input.dataSourceId, input.pageId, AUTOFILL_DEBOUNCE_SECONDS, AUTOFILL_MAX_WAIT_SECONDS],
+    [input.dataSourceId, input.pageId, AUTOFILL_DEBOUNCE_SECONDS, AUTOFILL_MAX_WAIT_SECONDS, input.actorUserId ?? null],
   )
   return routed.length
 }
@@ -139,6 +139,8 @@ export async function routeAutofillEdited(
   input: {
     readonly pageId: string
     readonly origin: WriteOrigin
+    /** 바꾼 사람 — 없으면 NULL(VS-1). */
+    readonly actorUserId?: string | null
     /** 칸을 쓴 이 — AI 가 쓴 것(`ai`)은 트리거가 아니다. */
     readonly filledBy?: string | null
     /** 바뀐 칸 — null 이면 본문. */
@@ -169,9 +171,9 @@ export async function routeAutofillEdited(
        RETURNING e.id
      ),
      added AS (
-       INSERT INTO automation_event (id, automation_id, page_id, window_end, status)
+       INSERT INTO automation_event (id, automation_id, page_id, window_end, status, actor_user_id)
        SELECT gen_random_uuid(), t.automation_id, $1,
-              CASE WHEN t.trig = 'schedule' THEN 'infinity'::timestamptz ELSE now() + make_interval(secs => $3) END, 'collecting'
+              CASE WHEN t.trig = 'schedule' THEN 'infinity'::timestamptz ELSE now() + make_interval(secs => $3) END, 'collecting', $5::uuid
          FROM targets t
         WHERE t.trig IN ('edit', 'schedule')
        ON CONFLICT (automation_id, page_id) WHERE status = 'collecting'
@@ -181,7 +183,7 @@ export async function routeAutofillEdited(
        RETURNING id
      )
      SELECT ((SELECT count(*) FROM pushed) + (SELECT count(*) FROM added))::int AS n`,
-    [input.pageId, input.propertyIds === null ? null : [...input.propertyIds], AUTOFILL_DEBOUNCE_SECONDS, AUTOFILL_MAX_WAIT_SECONDS],
+    [input.pageId, input.propertyIds === null ? null : [...input.propertyIds], AUTOFILL_DEBOUNCE_SECONDS, AUTOFILL_MAX_WAIT_SECONDS, input.actorUserId ?? null],
   )
   return row?.n ?? 0
 }

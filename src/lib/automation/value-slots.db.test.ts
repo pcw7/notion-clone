@@ -7,6 +7,7 @@
  *   ② 실행 — 지금은 실행한 시각 · 일하는 행의 속성은 그때의 값 · 비었으면 빈 값 · 다른 표에 행 추가도
  *   ③ 깨진 정의 — 원본 속성이 사라졌으면 실패하고 아무것도 바뀌지 않는다
  *   ④ 권한 — 일하는 행을 볼 수 없는 사람이 누르면 그 값을 읽지 않는다(건너뛴다)
+ *   ⑤ 현재 사용자(VS-1) — 사람 속성에만 · 버튼은 누른 사람 · DB 자동화는 창의 마지막으로 바꾼 사람(만든 사람이 아니다) · 나간 사람은 빈 값
  *
  * 반사실(HANDOFF §3.3): 타입을 보지 않으면 ①, 원본을 그 automation 의 표에서 찾지 않으면 ①, 동적 값을 풀지 않으면 ②, 원본이 사라진 것을
  * 빈 값으로 덮으면 ③, 행을 볼 수 있는지 묻지 않으면 ④ 가 실패한다.
@@ -23,6 +24,8 @@ import { addProperty } from '../database/property.ts'
 import { createRow, updateCells } from '../database/row.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { pressButton, setButtonActions } from './button-property.ts'
+import { createDbAutomation } from './db-automation.ts'
+import { runAutomationDispatch } from './dispatch.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -156,5 +159,84 @@ describe('④ 권한', () => {
       [other.ds, other.p.수량],
     )
     assert.equal(leaked[0].n, 0, '가린 행의 값이 다른 표로 새지 않았다')
+  })
+})
+
+describe('⑤ 현재 사용자(actor · VS-1)', () => {
+  const actor = (propertyId: string) => ({ propertyId, from: { kind: 'actor' } })
+  /** 사람 속성의 사람들 — 셀이 없거나 비었으면 []. */
+  const peopleOf = async (row: string, property: string) => {
+    const v = (await cellOf(row, property)) as { people?: { id: string }[] } | null
+    return (v?.people ?? []).map((x) => x.id)
+  }
+  const withWho = async (name: string) => {
+    const tb = await table(name)
+    const who = unwrap(await addProperty(fx.owner.ctx, tb.ds, { name: '담당', type: 'people' })).properties.find((x) => x.name === '담당')!.id
+    return { ...tb, who }
+  }
+
+  test('★ 저장 검사 — 사람 속성에만 · 다른 속성에 actor 는 invalid_dynamic', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await withWho('사람 검사 표')
+    const bad = { ok: false, reason: 'invalid_action', problem: 'invalid_dynamic', index: 0 }
+    assert.deepEqual(await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [edit([actor(tb.p.수량)])]), bad, '숫자에 actor')
+    assert.deepEqual(await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [edit([actor(tb.p.메모)])]), bad, '글에 actor')
+    assert.ok((await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [edit([actor(tb.who)])])).ok, '사람에 actor')
+    // 사람 속성에 고정 값 · 다른 출처는 여전히 받지 않는다
+    const fixed = edit([{ propertyId: tb.who, value: { type: 'people', people: [{ id: fx.owner.userId }] } }])
+    assert.equal((await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [fixed])).ok, false, '사람에 고정 값')
+    assert.equal((await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [edit([copy(tb.who, tb.who)])])).ok, false, '사람에 속성 복사')
+  })
+
+  test('★ 버튼 — 누른 사람이 들어간다 · 다른 사람이 누르면 그 사람', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const mate = await joinAs(fx.workspaceId, await createUser('누르는 동료'), 'member')
+    const tb = await withWho('버튼 사람 표')
+    unwrap(await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [edit([actor(tb.who)])]))
+    assert.equal(unwrap(await pressButton(fx.owner.ctx, tb.row, tb.button, randomUUID())).status, 'success')
+    assert.deepEqual(await peopleOf(tb.row, tb.who), [fx.owner.userId])
+    assert.equal(unwrap(await pressButton(mate.ctx, tb.row, tb.button, randomUUID())).status, 'success')
+    assert.deepEqual(await peopleOf(tb.row, tb.who), [mate.userId], '동료가 누르면 동료')
+  })
+
+  test('★ DB 자동화 — 트리거한 사람(위임된 만든 사람이 아니다) · 창 안에서 두 사람이 바꾸면 마지막 사람', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const mate = await joinAs(fx.workspaceId, await createUser('바꾸는 동료'), 'member')
+    const tb = await withWho('트리거 사람 표')
+    const make = async (name: string) =>
+      unwrap(await createDbAutomation(fx.owner.ctx, tb.ds, { name, triggers: [{ type: 'property_edited', propertyId: tb.p.수량, condition: null }], actions: [edit([actor(tb.who)])] }))
+    const auto = await make('바꾼 사람 적기')
+    const dispatch = () => runAutomationDispatch(new Date(Date.now() + 10_000), { workspaces: [fx.workspaceId] })
+    const setQty = (who: { ctx: typeof fx.owner.ctx }, n: number) =>
+      updateCells(who.ctx, tb.row, { cells: [{ propertyId: tb.p.수량, value: { type: 'number', number: n } }] })
+    unwrap(await setQty(mate, 1))
+    await dispatch()
+    assert.deepEqual(await peopleOf(tb.row, tb.who), [mate.userId], '동료가 바꿨다 — 만든 사람(소유자)이 아니다')
+    // 같은 창 안에서 동료 다음에 소유자 — 마지막 사람
+    unwrap(await setQty(mate, 2))
+    unwrap(await setQty(fx.owner, 3))
+    const [ev] = await query<{ actor_user_id: string }>(`SELECT actor_user_id FROM automation_event WHERE automation_id = $1`, [auto.id])
+    assert.equal(ev.actor_user_id, fx.owner.userId, '창이 겹치면 마지막으로 바꾼 사람으로 덮는다')
+    await dispatch()
+    assert.deepEqual(await peopleOf(tb.row, tb.who), [fx.owner.userId])
+  })
+
+  test('★ 그 사람이 내보내졌으면 빈 값 — 오류가 아니다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const gone = await joinAs(fx.workspaceId, await createUser('곧 나가는 동료'), 'member')
+    const tb = await withWho('내보낸 사람 표')
+    const auto = unwrap(await createDbAutomation(fx.owner.ctx, tb.ds, {
+      name: '바꾼 사람 적기',
+      triggers: [{ type: 'property_edited', propertyId: tb.p.수량, condition: null }],
+      actions: [edit([actor(tb.who)])],
+    }))
+    // 먼저 소유자 이름을 적어 두고(빈 값으로 덮이는지 보려고) 그 뒤 나갈 사람이 바꾼다
+    unwrap(await updateCells(fx.owner.ctx, tb.row, { cells: [{ propertyId: tb.who, value: { type: 'people', people: [{ id: fx.owner.userId }] } }], noShift: true }))
+    unwrap(await updateCells(gone.ctx, tb.row, { cells: [{ propertyId: tb.p.수량, value: { type: 'number', number: 9 } }] }))
+    await query(`UPDATE workspace_member SET status = 'removed', removed_at = now() WHERE workspace_id = $1 AND user_id = $2`, [fx.workspaceId, gone.userId])
+    await runAutomationDispatch(new Date(Date.now() + 10_000), { workspaces: [fx.workspaceId] })
+    assert.deepEqual(await peopleOf(tb.row, tb.who), [], '내보내진 사람은 넣지 않는다 — 빈 값')
+    const runs = await query<{ status: string }>(`SELECT status FROM automation_run WHERE automation_id = $1`, [auto.id])
+    assert.deepEqual(runs.map((r) => r.status), ['success'])
   })
 })

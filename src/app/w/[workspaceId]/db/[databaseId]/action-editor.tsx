@@ -39,7 +39,7 @@ const NotifyEditor = dynamic(() => import('./notify-editor'))
 const Webhook = dynamic(() => import('./webhook-editor'))
 
 /** 동적 값의 출처(⑯ — 서버 `DynamicSource` 와 같은 모양). */
-type Source = { readonly kind: 'now' } | { readonly kind: 'row_property'; readonly propertyId: string }
+type Source = { readonly kind: 'now' } | { readonly kind: 'row_property'; readonly propertyId: string } | { readonly kind: 'actor' }
 /** 셀 초안 — 고정 값 또는 동적 값(서버 `ActionCell` 과 같은 모양). */
 type CellDraft = { readonly propertyId: string; readonly value: CellValue } | { readonly propertyId: string; readonly from: Source }
 /** 일하는 행의 속성으로 채울 수 없는 타입 — 옵션이 속성마다 다르다(서버와 같다). */
@@ -67,7 +67,7 @@ export type ActionDraft =
 /** 값을 넣을 수 있는 속성(셀 타입) — 이름 · 타입 · 선택지. */
 export type Field = { readonly id: string; readonly name: string; readonly type: MvpPropertyType; readonly options: readonly SelectOption[] }
 /** 표 하나의 값 칸 재료 — 속성들과 템플릿들. */
-type Table = { readonly fields: readonly Field[]; readonly templates: readonly { readonly id: string; readonly title: string }[] }
+type Table = { readonly fields: readonly Field[]; readonly peopleFields: readonly Field[]; readonly templates: readonly { readonly id: string; readonly title: string }[] }
 
 /** 넣을 줄 — 타입과 평문(⑱ — v1 은 한 단계). */
 type InsertRow = { readonly type: string; readonly text: string }
@@ -185,6 +185,10 @@ export const toAction = (draft: ActionDraft): api.ButtonActionJson =>
 const fieldsOf = (properties: readonly PropertySummary[]): Field[] =>
   properties.flatMap((p) => (isAutomationCellType(p.type) ? [{ id: p.id, name: p.name, type: p.type, options: p.options ?? [] }] : []))
 
+/** 사람 속성 — 값 슬롯 `actor`(누른 사람 · 트리거한 사람)의 받는 칸으로만 고를 수 있다(VS-1 · 서버 저장 검사와 같다). */
+const peopleFieldsOf = (properties: readonly PropertySummary[]): Field[] =>
+  properties.flatMap((p) => (p.type === 'people' ? [{ id: p.id, name: p.name, type: 'people' as const, options: [] }] : []))
+
 /**
  * 액션 목록 편집 — 초안은 부르는 쪽이 들고 있다(저장도 부르는 쪽).
  *
@@ -253,6 +257,7 @@ export function ActionListEditor({
                 ...prev,
                 [id]: {
                   fields: props.ok ? fieldsOf(props.value) : [],
+                  peopleFields: props.ok ? peopleFieldsOf(props.value) : [],
                   templates: templates.ok ? templates.value.map((t) => ({ id: t.id, title: t.title })) : [],
                 },
               },
@@ -267,6 +272,8 @@ export function ActionListEditor({
   const update = (index: number, next: ActionDraft | null) =>
     onChange(next === null ? drafts.filter((_, i) => i !== index) : drafts.map((d, i) => (i === index ? next : d)))
   const own = tables[dataSourceId]?.fields ?? []
+  const ownPeople = tables[dataSourceId]?.peopleFields ?? []
+  const actorLabel = rowLabel === '트리거된 행' ? '트리거한 사람' : '누른 사람'
 
   return (
     <div className="flex flex-col gap-2">
@@ -304,7 +311,7 @@ export function ActionListEditor({
                 <p className="text-neutral-500">이 편집기에서는 고치지 않습니다 — 저장해도 그대로 남습니다.</p>
               ))}
             {draft.kind === 'edit' && (
-              <Cells p={p} fields={own} sources={own} rowLabel={rowLabel} cells={draft.cells} require onChange={(cells) => update(index, { ...draft, cells })} />
+              <Cells p={p} fields={own} peopleFields={ownPeople} actorLabel={actorLabel} sources={own} rowLabel={rowLabel} cells={draft.cells} require onChange={(cells) => update(index, { ...draft, cells })} />
             )}
             {draft.kind === 'webhook' && <Webhook p={p} fields={own} draft={draft} onChange={(next) => update(index, next)} makeKey={makeWebhookKey} />}
             {draft.kind === 'insert' && <InsertRows p={p} draft={draft} onChange={(next) => update(index, next)} />}
@@ -354,6 +361,8 @@ export function ActionListEditor({
                 <Cells
                   p={p}
                   fields={tables[draft.dataSourceId]?.fields ?? []}
+                  peopleFields={tables[draft.dataSourceId]?.peopleFields ?? []}
+                  actorLabel={actorLabel}
                   sources={own}
                   rowLabel={rowLabel}
                   cells={draft.cells}
@@ -496,7 +505,8 @@ function InsertRows({
 }
 
 /** 출처 고르기의 값 — `literal` · `now` · `row:{속성 id}`. */
-const sourceKey = (cell: CellDraft): string => ('from' in cell ? (cell.from.kind === 'now' ? 'now' : `row:${cell.from.propertyId}`) : 'literal')
+const sourceKey = (cell: CellDraft): string =>
+  'from' in cell ? (cell.from.kind === 'now' ? 'now' : cell.from.kind === 'actor' ? 'actor' : `row:${cell.from.propertyId}`) : 'literal'
 
 /**
  * 값 목록 — 속성 고르기 + 출처(⑯) + 그 타입의 값 칸. `require` 면 마지막 하나는 뺄 수 없다(값 바꾸기는 값이 하나 이상).
@@ -505,7 +515,9 @@ const sourceKey = (cell: CellDraft): string => ('from' in cell ? (cell.from.kind
  */
 function Cells({
   p,
-  fields,
+  fields: ownFields,
+  peopleFields,
+  actorLabel,
   sources,
   rowLabel,
   cells,
@@ -514,13 +526,19 @@ function Cells({
 }: {
   p: string
   fields: readonly Field[]
+  /** 사람 속성 — 출처가 실행한 사람(`actor`)일 때만 받는 칸이 된다. */
+  peopleFields: readonly Field[]
+  actorLabel: string
   sources: readonly Field[]
   rowLabel: string
   cells: readonly CellDraft[]
   require: boolean
   onChange: (cells: readonly CellDraft[]) => void
 }) {
+  const fields = [...ownFields, ...peopleFields]
   const free = fields.find((f) => !cells.some((c) => c.propertyId === f.id))
+  /** 새 칸의 처음 모양 — 사람 속성은 고정 값이 없다(실행한 사람뿐). */
+  const initial = (f: Field): CellDraft => (f.type === 'people' ? { propertyId: f.id, from: { kind: 'actor' } } : { propertyId: f.id, value: emptyValue(f.type) })
   return (
     <div className="flex flex-col gap-1">
       {cells.map((cell, c) => {
@@ -533,7 +551,7 @@ function Cells({
               value={cell.propertyId}
               onChange={(e) => {
                 const next = fields.find((f) => f.id === e.target.value)
-                if (next !== undefined) onChange(cells.map((x, i) => (i === c ? { propertyId: next.id, value: emptyValue(next.type) } : x)))
+                if (next !== undefined) onChange(cells.map((x, i) => (i === c ? initial(next) : x)))
               }}
               className="min-w-0 max-w-[8rem] rounded border border-neutral-300 px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-900"
             >
@@ -556,16 +574,19 @@ function Cells({
                   const next: CellDraft =
                     key === 'now'
                       ? { propertyId: cell.propertyId, from: { kind: 'now' } }
-                      : key.startsWith('row:')
+                      : key === 'actor'
+                        ? { propertyId: cell.propertyId, from: { kind: 'actor' } }
+                        : key.startsWith('row:')
                         ? { propertyId: cell.propertyId, from: { kind: 'row_property', propertyId: key.slice(4) } }
                         : { propertyId: cell.propertyId, value: emptyValue(field.type) }
                   onChange(cells.map((x, i) => (i === c ? next : x)))
                 }}
                 className="min-w-0 max-w-[9rem] rounded border border-neutral-300 px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-900"
               >
-                <option value="literal">값</option>
+                {field.type !== 'people' && <option value="literal">값</option>}
                 {field.type === 'date' && <option value="now">지금</option>}
-                {!NOT_COPYABLE.has(field.type) &&
+                {field.type === 'people' && <option value="actor">{actorLabel}</option>}
+                {field.type !== 'people' && !NOT_COPYABLE.has(field.type) &&
                   sources
                     .filter((s) => s.type === field.type)
                     .map((s) => (
@@ -593,7 +614,7 @@ function Cells({
         <button
           type="button"
           data-testid={`${p}-add-value`}
-          onClick={() => onChange([...cells, { propertyId: free.id, value: emptyValue(free.type) }])}
+          onClick={() => onChange([...cells, initial(free)])}
           className="self-start text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
         >
           + 값

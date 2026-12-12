@@ -77,7 +77,12 @@ export type RunOutcome = { readonly runId: string; readonly status: RunStatus; r
  * 액션이 일하는 자리 — 버튼 속성이면 누른 행 · DB automation 이면 트리거된 행 · 버튼 블록이면 그 페이지. `hostBlockId` 는 버튼 블록 자신
  * (블록 넣기가 그 아래에 넣는다 · 정본 ⑱).
  */
-export type RunContext = { readonly triggerPageId: string; readonly hostBlockId?: string }
+export type RunContext = {
+  readonly triggerPageId: string
+  readonly hostBlockId?: string
+  /** DB automation 이 쓴다 — 창의 마지막으로 바꾼 사람(`automation_event.actor_user_id`). 값 슬롯 `actor` 의 출처(VS-1). 버튼은 세션 사용자다. */
+  readonly actorUserId?: string | null
+}
 
 /**
  * 실행의 종류 — 버튼 속성 · 버튼 블록(누른 사람 · origin `user` · depth 0 · 쓰기는 `button` — DB automation 이 받는다 · 버튼 블록은 ⑰) 또는
@@ -149,6 +154,21 @@ async function resolveCells(tx: Tx, ctx: SessionContext, cells: readonly ActionC
     }
     if (cell.from.kind === 'now') {
       out.push({ propertyId: cell.propertyId, value: { type: 'date', date: { start: env.startedAt } } })
+      continue
+    }
+    if (cell.from.kind === 'actor') {
+      // 실행을 일으킨 사람 — 버튼은 누른 사람(세션) · DB 자동화는 이벤트가 실어 온 사람(위임된 만든 사람이 아니다).
+      // 기록이 없거나 지금 워크스페이스의 active 멤버(게스트 포함)가 아니면 빈 값(폴백 · 오류 아님).
+      const actorId = env.kind === 'db_automation' ? (context.actorUserId ?? null) : ctx.userId
+      const present =
+        actorId === null
+          ? null
+          : await tx.queryMaybe<{ one: number }>(
+              `SELECT 1 AS one FROM workspace_member m JOIN "user" u ON u.id = m.user_id
+                WHERE m.user_id = $1 AND m.workspace_id = $2 AND m.status = 'active' AND u.deleted_at IS NULL`,
+              [actorId, ctx.workspaceId],
+            )
+      out.push({ propertyId: cell.propertyId, value: { type: 'people', people: present === null || actorId === null ? [] : [{ id: actorId }] } })
       continue
     }
     if (row === undefined || types === undefined) {
