@@ -27,6 +27,8 @@ export const AiEditBarLazy = dynamic(() => import('./ai-ask-bar').then((m) => m.
 export const FormatToolbarLazy = dynamic(() => import('./format-toolbar').then((m) => m.FormatToolbar))
 export const FindBarLazy = dynamic(() => import('./find-bar').then((m) => m.FindBar))
 export const BlockMenuLazy = dynamic(() => import('./block-menu').then((m) => m.BlockMenu))
+// BD-3 — 표의 손잡이(포인터가 표 위에 올 때에야 그려진다) — 표가 없는 문서도 첫 JS 에 싣지 않는다. 편집기가 준비되면 함께 받는다.
+export const TableControlsLazy = dynamic(() => import('./table-controls').then((m) => m.TableControls))
 
 let prefetched = false
 /**
@@ -36,7 +38,7 @@ let prefetched = false
 export function prefetchEditorPopups(): void {
   if (prefetched || typeof window === 'undefined') return
   prefetched = true
-  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu')]).catch(() => {
+  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls')]).catch(() => {
     prefetched = false
   })
 }

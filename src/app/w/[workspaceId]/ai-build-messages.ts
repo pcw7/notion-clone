@@ -19,8 +19,8 @@ export const AI_BUILD_EXAMPLES: readonly string[] = ['프로젝트 관리', '독
 /** 창의 모드 — 새 데이터베이스 만들기(BA-2) · 있는 데이터베이스에 더하기(BA-4 · 추가만). */
 export type BuildMode = 'create' | 'extend'
 
-export const AI_BUILD_ENTRY_LABEL = 'AI로 만들기'
-export const AI_EXTEND_ENTRY_LABEL = 'AI로 속성 · 뷰 추가'
+// 진입 단추의 이름은 `ai-build-labels.ts`(BD-3 — 단추가 문구 모듈 전체를 끌지 않게) — 여기서도 그대로 내보낸다
+export { AI_BUILD_ENTRY_LABEL, AI_EXTEND_ENTRY_LABEL } from './ai-build-labels.ts'
 export const AI_EXTEND_NOTHING_TO_ADD = '더할 것이 없습니다 — 설명을 바꿔 보세요.'
 export const AI_EXTEND_COST_NOTE = '제안을 받을 때마다 AI 응답 1회를 씁니다. 있는 속성 · 뷰는 고치거나 지우지 않고 새것만 더합니다. 추가를 누르기 전까지 아무것도 바뀌지 않습니다.'
 export const AI_EXTEND_EXAMPLES: readonly string[] = ['우선순위와 마감일', '진행 상태와 담당자', '일정을 보는 캘린더']

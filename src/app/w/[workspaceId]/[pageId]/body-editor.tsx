@@ -86,7 +86,6 @@ import { customEmojiImagePath, type PageIcon } from '@/lib/block/page-icon'
 import { searchCustomEmoji } from '@/lib/emoji/custom-emoji-rules'
 import { closeEmojiMenu, emojiMenuState, insertCustomEmoji, replaceColonEmoji } from '@/lib/editor/emoji-menu'
 import { BlockGutter } from './block-gutter'
-import { TableControls } from './table-controls'
 import type { FormatToolbarAt } from './format-toolbar'
 import type { DatabaseListItem } from '@/lib/database/database'
 import type { AiEntry } from '@/lib/ai/usage'
@@ -105,6 +104,7 @@ import {
   prefetchEditorPopups,
   SuggestionCardLazy,
   SuggestionPanelLazy,
+  TableControlsLazy as TableControls,
 } from './body-popups-lazy'
 import { countSuggestions, suggestionsAtCaret, suggestionSpansAt, type CardSuggestion, type SuggestionCardAt } from './suggestion-trigger'
 import { loadEmojiCatalog } from './emoji-catalog-loader'
