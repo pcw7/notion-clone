@@ -6892,6 +6892,13 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    페이지 스레드의 "블록"은 페이지 id 라 null). **[보강 UP-2] `block.updated` 는 이번 쓰기에서 바뀐 블록 중 문서 순서로 첫 블록의 id 를 `block_id`(열 + payload)로 싣는다**
 >    (새 이벤트를 만들 때만 — 접힌 편집은 이미 있는 이벤트를 고치지 않는다 · 지운 블록 · 순서만 바뀜 · 제목 편집은 싣지 않는다 · 본문 쓰기 세 자리 중 협업 투영 · 공개 API 가 싣는다 ·
 >    `block/changed-block.ts`). 없는 `block_id` 는 읽을 때 null 이라 이 페이지의 항목은 누를 수 없고 하위 페이지의 항목은 그 페이지로 간다. 블록 id 가 없는 항목(만들기 · 옮기기 · 버리기 · 속성)도 같다.
+>
+> **[보강 UP-3] 열린 패널은 새 활동을 받는다**(⑦ 의 "실시간으로 따라오지 않는다"를 고친다 — **패널이 열려 있는 동안만**) — 마이그레이션 0195 가 `activity_event` 의 AFTER INSERT 트리거
+>    (`tg_collab_activity_event` · 파티션 표 부모에 한 번)로 채널 `collab_activity` 에 **`워크스페이스id:페이지id`** 만 싣는다(내용 · 사람 · 종류 없음 — 커밋 뒤에만 간다 · 하위 포함 구독도 같은 워크스페이스의 신호만 받고, 라우트는 하위 범위를 구독 때 한 번 계산해 들고 있다가 범위 밖 신호가 오면 10초에 한 번까지 다시 계산한다 — `access` 신호에도). 프로세스에 LISTEN 하나(`notification/activity-feed.ts` ·
+>    `collab/change-feed.ts` 의 `CollabSignal` `activity`)가 구독(상한 2000)에게 나눈다. 라우트 `GET …/pages/[pageId]/activity/stream?subpages=1`(SSE)은 구독 때 그 페이지의 `view` 를 보고(아니면 404),
+>    `access` 신호에 다시 봐 잃으면 `revoked` 로 닫는다(§3.7). **`changed`(데이터 없음)는 신호의 페이지가 이 페이지이거나, `subpages=1` 일 때 읽는 사람이 지금 볼 수 있는 하위(`readSubpages` 와 같은 규칙 · 깊이 3)일 때만**
+>    보낸다 — 볼 수 없는 하위의 신호는 보내지 않는다(언제 무언가 일어났는지도 새는 정보다). 같은 연결의 신호는 500ms 안에 하나로 접는다. 화면은 `changed` 가 오면 첫 쪽을 다시 읽어 **없던 항목만 위에 얹고**
+>    (아래쪽은 그대로 · id 중복 제거), 다시 붙으면 첫 쪽을 한 번 읽는다(틈). 토글을 바꾸면 다시 연다.
 
 **[보강] 페이지 웹훅 — 활동을 바깥으로** ⟨히스토리 · 활동 4e · F-11-19 / 마이그레이션 0075~⟩
 

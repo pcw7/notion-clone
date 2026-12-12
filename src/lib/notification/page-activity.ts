@@ -160,6 +160,23 @@ export async function listPageActivity(
 }
 
 /**
+ * 열린 패널이 "다시 읽어라"를 받을 페이지들(UP-3) — 이 페이지 + (`includeSubpages` 이면) 읽는 사람이 **지금** 볼 수 있는 하위 페이지(목록과 같은
+ * 규칙 `readSubpages`). 이 페이지를 볼 수 없으면 null — 구독을 닫을 신호다. 볼 수 없는 하위는 들어 있지 않다(언제 무언가 일어났는지도 새지 않게).
+ */
+export async function activityScopePageIds(ctx: SessionContext, pageId: string, includeSubpages: boolean): Promise<ReadonlySet<string> | null> {
+  if (!isUuid(pageId)) return null
+  return withReadTransaction(async (tx) => {
+    const page = await tx.queryMaybe<{ id: string }>(
+      `SELECT id FROM block WHERE id = $1 AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
+      [pageId, ctx.workspaceId],
+    )
+    if (page === null || !can(await effectiveCaps(tx, ctx, pageId), 'view')) return null
+    const subpages = includeSubpages ? await readSubpages(tx, ctx, pageId) : null
+    return new Set([pageId, ...(subpages?.titles.keys() ?? [])])
+  })
+}
+
+/**
  * 이 페이지의 하위 페이지 — 정본 [보강 UP-1]. **본문으로 이어진 살아 있는 하위 페이지**만(DB 행 페이지 · 그 아래는 뺀다), 깊이 `SUBPAGE_MAX_DEPTH`
  * (페이지 단위) · 최대 `SUBPAGE_LIMIT` 개(얕은 것 · 오래된 것부터). 읽는 사람이 볼 수 있는 곳(`readableScopes` — 사이드바 · 검색과 같은
  * `perm_scope_id = ANY(scopes)`)에 있는 것만 — 볼 수 없는 하위 페이지의 제목 · 활동은 나오지 않는다. 질의 하나(`ancestor_path @> {페이지}` — GIN).

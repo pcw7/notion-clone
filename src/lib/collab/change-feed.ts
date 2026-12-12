@@ -31,6 +31,8 @@ export const DOC_CHANNEL = 'collab_doc'
 export const ACCESS_CHANNEL = 'collab_access'
 /** 표(data source)가 바뀌었다 — 0063 · 뷰 결과 실시간 동기화(F-04-24 · 2k-1). */
 export const ROWS_CHANNEL = 'db_rows'
+/** 페이지에 활동이 남았다 — 0195 · 열린 업데이트 패널(UP-3). 페이지 id 만 싣는다. */
+export const ACTIVITY_CHANNEL = 'collab_activity'
 
 /** `pg_stat_activity` 에서 이 연결을 알아본다. */
 export const FEED_APPLICATION_NAME = 'notion-clone-collab-feed'
@@ -44,6 +46,8 @@ export type CollabSignal =
   | { readonly kind: 'session'; readonly userId: string }
   /** 그 표의 행 · 속성 · 뷰가 바뀌었다(2k-1). 무엇이 바뀌었는지는 싣지 않는다 — 받는 쪽이 다시 읽는다. */
   | { readonly kind: 'rows'; readonly dataSourceId: string }
+  /** 그 페이지에 활동이 남았다(UP-3). 무엇이 · 누가는 싣지 않는다 — 받는 쪽이 다시 읽는다. */
+  | { readonly kind: 'activity'; readonly workspaceId: string; readonly pageId: string }
   /**
    * 그 사람의 그 뷰 개인 설정이 바뀌었다(RT-3 · 0154 — `p:<표>:<뷰>:<사람>:<보낸 탭>`). 그 사람의 구독에게만 간다. `origin` 은 바꾼 탭(없으면
    * null) — 그 탭은 이미 스스로 다시 그렸다.
@@ -86,6 +90,10 @@ export function parseCollabSignal(channel: string, payload: string | undefined):
   if (channel === ACCESS_CHANNEL) {
     if (payload.startsWith('ws:') && isUuid(payload.slice(3))) return { kind: 'access', workspaceId: payload.slice(3) }
     if (payload.startsWith('user:') && isUuid(payload.slice(5))) return { kind: 'session', userId: payload.slice(5) }
+  }
+  if (channel === ACTIVITY_CHANNEL) {
+    const [workspaceId = '', pageId = ''] = payload.split(':')
+    return isUuid(workspaceId) && isUuid(pageId) ? { kind: 'activity', workspaceId, pageId } : null
   }
   if (channel === ROWS_CHANNEL) {
     if (payload.startsWith('p:')) {

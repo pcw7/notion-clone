@@ -21764,6 +21764,24 @@ async function main() {
       // 패널을 다시 열면 토글은 꺼져 있다
       check('★ 패널을 다시 열면 "하위 페이지 포함"은 꺼져 있다',
         (await openUpdates()) && (await waitFor(`document.querySelector('[data-testid="updates-include-subpages"]')?.checked === false`, 5000)))
+
+      // UP-3 — 패널을 연 채 활동이 남으면 새로고침 없이 항목이 선다(다른 쪽에서 남긴 코멘트 활동 — DB 트리거가 신호를 보낸다)
+      const countItems = () => evaluate(`document.querySelectorAll('${ITEMS}').length`)
+      const before = await countItems()
+      await dbQuery(
+        `INSERT INTO activity_event (id, workspace_id, page_id, block_id, actor_id, type) VALUES (gen_random_uuid(), $1, $2, $3, $4, 'comment.created')`,
+        [workspaceId, parent, lastOfParent, ctx.userId],
+      )
+      check('★ 패널을 연 채 활동이 남으면 새로고침 없이 항목이 선다 (UP-3)', await waitFor(`document.querySelectorAll('${ITEMS}').length === ${before + 1}`, 10000), String(before))
+      // 하위 포함을 켜면 하위 페이지의 활동도 받는다
+      await clickSelector('[data-testid="updates-include-subpages"]')
+      await waitFor(`!!document.querySelector('${ITEMS} [data-testid="updates-item-page"]')`, 8000)
+      const withChild = await countItems()
+      await dbQuery(
+        `INSERT INTO activity_event (id, workspace_id, page_id, block_id, actor_id, type) VALUES (gen_random_uuid(), $1, $2, $3, $4, 'comment.created')`,
+        [workspaceId, child, lastOfChild, ctx.userId],
+      )
+      check('★ 하위 포함을 켜면 하위 페이지의 새 활동도 새로고침 없이 선다 (UP-3)', await waitFor(`document.querySelectorAll('${ITEMS}').length === ${withChild + 1}`, 10000), String(withChild))
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('페이지 웹훅 — 화면 (4e-3 · F-11-19)')) { try {
