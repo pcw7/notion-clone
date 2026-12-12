@@ -29,7 +29,10 @@ import { teamspaceIcon } from '../teamspace-messages'
 import { PageIconView } from '../page-icon-view'
 import { moveFailureMessage, moveNeedsConfirm, movePreviewLines, type MovePreviewView } from './move-messages'
 
-type MoveBody = { targetParentId: string | null } | { targetTeamspaceId: string } | { targetPrivate: true }
+/** `position` 은 옮기기 라우트만 읽는다 — 형제 사이의 자리(SD-1 · 사이드바 끌기 SD-2 가 쓴다). 이 컨트롤은 맨 끝이라 넣지 않는다. */
+type MoveBody = ({ targetParentId: string | null } | { targetTeamspaceId: string } | { targetPrivate: true }) & {
+  position?: { before: string } | { after: string }
+}
 
 export type MoveTargetOption = {
   id: string

@@ -8,10 +8,11 @@
  *   `{ "targetTeamspaceId": "<uuid>" }`     — 그 teamspace 의 최상위(7c-3)
  *   `{ "targetPrivate": true }`             — 내 개인 최상위(7c-7)
  *   자리 지정을 둘 이상 함께 주면 400
+ *   `position: { before: uuid } | { after: uuid }` — 형제 사이의 자리(SD-1 · 옮기기 라우트만)
  */
 
 import { asBlockId, isUuid } from '../ids.ts'
-import { MoveError, type MoveDestination } from './move-page.ts'
+import { MoveError, type MoveDestination, type MovePosition } from './move-page.ts'
 
 /** MoveError 를 HTTP 로. 존재를 유출하지 않는 쪽으로 고른다. */
 export function moveStatusFor(code: MoveError['code']): number {
@@ -28,8 +29,30 @@ export function moveStatusFor(code: MoveError['code']): number {
     case 'too_deep':
     // 그 대상 종류가 이 노드에 맞지 않는다 — 데이터베이스를 페이지 밑으로(7c-8).
     case 'invalid_target':
+    // 자리 지정의 형제가 맞지 않는다 — 없는 것 · 남의 것 · 다른 부모의 것 · 휴지통의 것이 같은 답이다(SD-1).
+    case 'invalid_position':
       return 400
   }
+}
+
+/**
+ * 몸체의 자리 지정 — `position: { before: uuid } | { after: uuid }`(SD-1 · 앱 라우트만 · 공개 API 에는 없다).
+ * 없으면(`undefined`) 맨 끝이다. 모양이 틀리면(객체가 아니다 · 둘 다 · 둘 다 없다 · uuid 가 아니다) 400 `invalid_position`.
+ */
+export function readMovePosition(
+  raw: unknown,
+): { readonly ok: true; readonly position: MovePosition | undefined } | { readonly ok: false; readonly response: Response } {
+  const body = (raw ?? {}) as { position?: unknown }
+  if (body.position === undefined || body.position === null) return { ok: true, position: undefined }
+  const reject = { ok: false, response: Response.json({ error: 'invalid_position' }, { status: 400 }) } as const
+  const value = body.position
+  if (typeof value !== 'object' || Array.isArray(value)) return reject
+  const { before, after, ...rest } = value as { before?: unknown; after?: unknown }
+  if (Object.keys(rest).length > 0) return reject
+  if ((before === undefined) === (after === undefined)) return reject // 둘 다 있거나 둘 다 없다
+  const id = before === undefined ? after : before
+  if (typeof id !== 'string' || !isUuid(id)) return reject
+  return { ok: true, position: before === undefined ? { after: asBlockId(id) } : { before: asBlockId(id) } }
 }
 
 export function moveErrorResponse(e: MoveError): Response {
