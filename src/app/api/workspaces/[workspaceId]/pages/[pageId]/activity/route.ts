@@ -16,11 +16,14 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
 
-  const listed = await listPageActivity(session.ctx, pageId, { cursor: new URL(request.url).searchParams.get('cursor') })
+  const params = new URL(request.url).searchParams
+  // `?subpages=1` — 하위 페이지의 활동도 한 목록으로(UP-1 · 볼 수 있는 것만 · 상한이 넘으면 `truncated`)
+  const listed = await listPageActivity(session.ctx, pageId, { cursor: params.get('cursor'), includeSubpages: params.get('subpages') === '1' })
   if (!listed.ok) return Response.json({ error: listed.reason }, { status: listed.reason === 'not_found' ? 404 : 400 })
   return Response.json({
     ok: true,
     items: listed.items.map((item) => ({ ...item, at: item.at.toISOString() })),
     nextCursor: listed.nextCursor,
+    truncated: listed.truncated,
   })
 }

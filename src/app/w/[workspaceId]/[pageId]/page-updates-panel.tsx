@@ -8,6 +8,7 @@
  */
 
 import dynamic from 'next/dynamic'
+import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { MENU_PANEL_PLACE } from './page-menu'
 
@@ -37,22 +38,27 @@ type Item = {
   readonly at: string
   readonly actor: { readonly id: string; readonly name: string; readonly deleted: boolean; readonly viaApi?: boolean } | null
   readonly movedTo: { readonly id: string; readonly title: string } | null
+  /** 어느 페이지의 활동인가(UP-1) · 하위 페이지의 지금 제목(읽는 그 페이지면 null) · 눌러 갈 블록(없으면 null). */
+  readonly pageId: string
+  readonly pageTitle: string | null
+  readonly blockId: string | null
 }
 
-type Listed = { readonly items: readonly Item[]; readonly nextCursor: string | null }
+type Listed = { readonly items: readonly Item[]; readonly nextCursor: string | null; readonly truncated?: boolean }
 
-type ReadResult = { readonly items: readonly Item[]; readonly nextCursor: string | null } | { readonly error: string }
+type ReadResult = Listed | { readonly error: string }
 
 /** 활동 한 쪽을 읽는다 — 상태를 건드리지 않는다(실패는 문구로 돌려준다). */
-async function readActivity(workspaceId: string, pageId: string, cursor: string | null): Promise<ReadResult> {
+async function readActivity(workspaceId: string, pageId: string, cursor: string | null, subpages: boolean): Promise<ReadResult> {
   try {
-    const url = `/api/workspaces/${workspaceId}/pages/${pageId}/activity${cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`}`
+    const query = [cursor === null ? '' : `cursor=${encodeURIComponent(cursor)}`, subpages ? 'subpages=1' : ''].filter(Boolean).join('&')
+    const url = `/api/workspaces/${workspaceId}/pages/${pageId}/activity${query === '' ? '' : `?${query}`}`
     const res = await fetch(url)
     const body = (await res.json().catch(() => ({}))) as Partial<Listed> & { error?: string }
     if (!res.ok || !Array.isArray(body.items)) {
       return { error: ACTIVITY_ERRORS[body.error ?? ''] ?? '업데이트를 읽지 못했습니다.' }
     }
-    return { items: body.items, nextCursor: body.nextCursor ?? null }
+    return { items: body.items, nextCursor: body.nextCursor ?? null, truncated: body.truncated === true }
   } catch {
     return { error: '업데이트를 읽지 못했습니다.' }
   }
@@ -78,6 +84,9 @@ export function PageUpdatesPanel({
   // 마운트 = 연 순간이라 처음부터 읽는 중이다
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // "하위 페이지 포함"(UP-1) — 기본 꺼짐 · 패널을 다시 열면(마운트) 꺼진다
+  const [subpages, setSubpages] = useState(false)
+  const router = useRouter()
   const ticket = useRef(0)
   const id = useId()
   const tabId = (t: Tab) => `${id}-tab-${t}`
@@ -90,6 +99,7 @@ export function PageUpdatesPanel({
       setListed((prev) => ({
         items: cursor === null || prev === null ? read.items : [...prev.items, ...read.items],
         nextCursor: read.nextCursor,
+        truncated: read.truncated,
       }))
     }
     setLoading(false)
@@ -100,18 +110,39 @@ export function PageUpdatesPanel({
     const mine = ++ticket.current
     setLoading(true)
     setError(null)
-    void readActivity(workspaceId, pageId, cursor).then((read) => apply(cursor, mine, read))
+    void readActivity(workspaceId, pageId, cursor, subpages).then((read) => apply(cursor, mine, read))
+  }
+
+  /** 토글 — 목록을 비우고 읽는 중으로 세운 뒤 값을 바꾼다(아래 효과가 처음부터 다시 읽는다). */
+  const toggleSubpages = (on: boolean) => {
+    setListed(null)
+    setError(null)
+    setLoading(true)
+    setSubpages(on)
+  }
+
+  /** 항목을 눌러 간다(UP-1) — 이 페이지의 블록이면 `#블록id` 로 그 블록을(편집기가 해시를 받는다), 다른 페이지면 그 페이지로(블록이 있으면 그 블록까지). */
+  const jump = (item: Item) => {
+    const hash = item.blockId === null ? '' : `#${item.blockId}`
+    if (item.pageId === pageId) {
+      if (hash === '') return
+      window.history.replaceState(window.history.state, '', hash)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    } else {
+      router.push(`/w/${workspaceId}/${item.pageId}${hash}`)
+    }
+    onClose()
   }
 
   // 마운트 = 연 순간 — 처음부터 읽는다 · 닫히면(언마운트) 마지막 요청의 답을 버린다
   useEffect(() => {
     const ticketRef = ticket
     const mine = ++ticketRef.current
-    void readActivity(workspaceId, pageId, null).then((read) => apply(null, mine, read))
+    void readActivity(workspaceId, pageId, null, subpages).then((read) => apply(null, mine, read))
     return () => {
       ticketRef.current++
     }
-  }, [workspaceId, pageId, apply])
+  }, [workspaceId, pageId, subpages, apply])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -175,6 +206,15 @@ export function PageUpdatesPanel({
           <PageAnalytics workspaceId={workspaceId} pageId={pageId} />
         ) : (
           <>
+            <label className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+              <input
+                type="checkbox"
+                data-testid="updates-include-subpages"
+                checked={subpages}
+                onChange={(e) => toggleSubpages(e.target.checked)}
+              />
+              하위 페이지 포함
+            </label>
             {error !== null && (
               <p role="alert" className="text-xs text-red-600 dark:text-red-400">
                 {error}
@@ -187,16 +227,46 @@ export function PageUpdatesPanel({
             )}
             {listed !== null && listed.items.length > 0 && (
               <ol className="flex flex-col gap-2" aria-label="활동">
-                {listed.items.map((item) => (
-                  <li key={item.id} data-testid="page-update-item" data-type={item.type} className="text-xs">
-                    <span className="font-medium">{activityActorLabel(item.actor)}</span>
-                    <span className="text-neutral-700 dark:text-neutral-300"> — {activityLine(item)}</span>
-                    <time dateTime={item.at} className="block text-neutral-500">
-                      {formatVersionTime(item.at)}
-                    </time>
-                  </li>
-                ))}
+                {listed.items.map((item) => {
+                  const body = (
+                    <>
+                      <span className="font-medium">{activityActorLabel(item.actor)}</span>
+                      <span className="text-neutral-700 dark:text-neutral-300"> — {activityLine(item)}</span>
+                      {item.pageTitle !== null && (
+                        <span data-testid="updates-item-page" className="block truncate text-neutral-500">
+                          {item.pageTitle || '제목 없음'}
+                        </span>
+                      )}
+                      <time dateTime={item.at} className="block text-neutral-500">
+                        {formatVersionTime(item.at)}
+                      </time>
+                    </>
+                  )
+                  // 블록을 가리키거나 다른(하위) 페이지의 항목만 누를 수 있다(UP-1)
+                  const pressable = item.blockId !== null || item.pageId !== pageId
+                  return (
+                    <li key={item.id} data-testid="page-update-item" data-type={item.type} className="text-xs">
+                      {pressable ? (
+                        <button
+                          type="button"
+                          data-testid="updates-item-jump"
+                          onClick={() => jump(item)}
+                          className="-mx-1 block w-[calc(100%+0.5rem)] rounded px-1 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
+                        >
+                          {body}
+                        </button>
+                      ) : (
+                        body
+                      )}
+                    </li>
+                  )
+                })}
               </ol>
+            )}
+            {listed?.truncated === true && (
+              <p data-testid="updates-truncated" className="text-xs text-neutral-500">
+                하위 페이지가 많아 일부만 보입니다.
+              </p>
             )}
             {loading && <p className="text-xs text-neutral-500">읽는 중…</p>}
             {!loading && listed?.nextCursor && (
