@@ -36,8 +36,10 @@
  */
 
 import {
+  createContext,
   startTransition,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -69,9 +71,12 @@ import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, type TabBox } from '@/
 import { RECENT_FETCH_LIMIT, SECTION_COUNT_OPTIONS, sectionCount, sectionCountLabel, visibleRowCount, type NavSectionKey, type SectionCounts } from '@/lib/nav/section-count'
 import { overlayVisits } from '@/lib/nav/recent-overlay'
 import { AnchoredLayer, containsAcrossLayers } from './anchored-layer'
+import type { TreeDragEnv, TreeDragState, TreeMoveRequest } from './sidebar-tree-drag'
 
 // teamspace 만들기 폼(BD-2) — "+" 를 누른 뒤에야 선다 · 단추에 올리거나 포커스하면 미리 받는다
 const TeamspaceCreateForm = dynamic(() => import('./teamspace-create').then((m) => m.TeamspaceCreateForm))
+// 끌어 놓기가 볼 수 있는 사람을 바꿀 때의 확인(SD-2 · 7c-13) — 그때서야 받는다
+const TreeMoveConfirm = dynamic(() => import('./sidebar-move-confirm').then((m) => m.TreeMoveConfirm))
 const prefetchTeamspaceCreate = (): void => {
   void import('./teamspace-create').catch(() => undefined)
 }
@@ -95,6 +100,21 @@ export type SidebarNode = {
 export type SidebarTeamspace = { id: string; name: string; icon: string | null; canCreatePages: boolean; pages: SidebarNode[] }
 
 const UNTITLED = '제목 없음'
+
+/**
+ * 페이지 트리 끌어 놓기(SD-2 · F-02-08) — 포인터 추적 · 놓을 자리 판정 · 서버 호출은 **지연 로드 모듈**(`sidebar-tree-drag.ts`)이다.
+ * 사이드바는 모든 `/w/` 화면의 처음 받는 JS 에 들어 있어 번들 예산이 빠듯하다 — 여기에는 줄에 붙일 핸들러 · 표시 상태만 둔다.
+ */
+const loadTreeDrag = () => import('./sidebar-tree-drag')
+const TREE_IDLE: TreeDragState = { dragging: null, drop: null }
+type TreeDragHandlers = {
+  warm: () => void
+  pointerDown: (event: ReactPointerEvent<HTMLElement>, id: string) => void
+  keyDown: (event: ReactKeyboardEvent<HTMLElement>, id: string) => void
+  click: (event: { preventDefault: () => void }) => void
+}
+/** null 이면 끌 수 없는 줄("공유됨") — 핸들러 · 표시가 없다. */
+const TreeDragContext = createContext<{ state: TreeDragState; handlers: TreeDragHandlers } | null>(null)
 
 /** 트리에서 대상까지의 조상 id 들. 현재 페이지가 보이도록 자동으로 펼친다. */
 function ancestorsOf(nodes: readonly SidebarNode[], targetId: string): string[] {
@@ -224,6 +244,12 @@ export function Sidebar({
   /** 복제가 할 말 한 줄 — 빠진 하위 페이지 · 실패. 트리 아래에 선다. */
   const [note, setNote] = useState<{ readonly text: string; readonly tone: 'status' | 'error' } | null>(null)
 
+  // 트리 끌어 놓기(SD-2) — 표시 상태 · 지금 값을 돌려주는 환경(끄는 동안 트리가 새로 와도 낡지 않게 렌더마다 갱신) · 끌기 뒤 클릭 삼키기
+  const [treeDrag, setTreeDrag] = useState<TreeDragState>(TREE_IDLE)
+  const [treeConfirm, setTreeConfirm] = useState<TreeMoveRequest | null>(null)
+  const dragEnv = useRef<TreeDragEnv | null>(null)
+  const swallowTreeClick = useRef(false)
+
   // 펼침·접힘은 React 밖(localStorage)에 산다. useSyncExternalStore 가 서버·
   // 클라이언트 스냅샷을 따로 주므로 하이드레이션 불일치도, effect 안 setState 도 없다.
   const store = useMemo(() => getSidebarStore(workspaceId), [workspaceId])
@@ -269,6 +295,52 @@ export function Sidebar({
 
   const toggle = useCallback((id: string) => store.toggleExpanded(id), [store])
   const toggleSidebar = useCallback(() => store.toggleCollapsed(), [store])
+
+  useEffect(() => {
+    dragEnv.current = {
+      workspaceId,
+      parts: () => ({ tree, privatePages, teamspaces }),
+      busy: () => busy,
+      isExpanded: (id) => store.getSnapshot().expanded.has(id),
+      onState: setTreeDrag,
+      onError: (text) => setNote(text === null ? null : { text, tone: 'error' }),
+      onExpand: (id) => store.expandAll([id]),
+      onConfirm: setTreeConfirm,
+      onMoved: () => router.refresh(),
+      swallowClick: swallowTreeClick,
+    }
+  }, [workspaceId, tree, privatePages, teamspaces, busy, store, router])
+  const treeHandlers = useMemo<TreeDragHandlers>(
+    () => ({
+      warm: () => {
+        void loadTreeDrag()
+      },
+      // 마우스 · 펜만 — 터치는 스크롤과 싸운다(터치 손은 페이지의 옮기기 고르개를 쓴다)
+      pointerDown: (event, id) => {
+        const env = dragEnv.current
+        if (env === null || event.button !== 0 || event.pointerType === 'touch') return
+        const start = { x: event.clientX, y: event.clientY }
+        void loadTreeDrag().then((m) => m.startTreeDrag(env, start, id))
+      },
+      keyDown: (event, id) => {
+        const env = dragEnv.current
+        if (env === null || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+        event.preventDefault()
+        const row = event.currentTarget.closest<HTMLElement>('[data-tree-id]')
+        if (row === null) return
+        const direction = event.key === 'ArrowUp' ? -1 : 1
+        void loadTreeDrag().then((m) => m.moveByKey(env, id, row, direction))
+      },
+      click: (event) => {
+        if (!swallowTreeClick.current) return
+        swallowTreeClick.current = false
+        event.preventDefault()
+      },
+    }),
+    [],
+  )
+  const treeDragValue = useMemo(() => ({ state: treeDrag, handlers: treeHandlers }), [treeDrag, treeHandlers])
 
   // F-02-03 / F-07-16: `cmd/ctrl + \` 로 사이드바 토글(판정은 레지스트리의 전역 키 · KS-3)
   useEffect(() => {
@@ -417,6 +489,7 @@ export function Sidebar({
   return (
     <>
     {drawerControls}
+    <TreeDragContext.Provider value={treeDragValue}>
     <nav
       aria-label="페이지 트리"
       data-testid="sidebar-nav"
@@ -672,22 +745,25 @@ export function Sidebar({
         {shared.length > 0 && (
           <section aria-label="공유됨" data-testid="sidebar-shared" className="flex flex-col gap-0.5">
             <h2 className={`px-2 ${SIDEBAR_SECTION_HEAD}`}>공유됨</h2>
-            <ul>
-              {shared.map((node) => (
-                <TreeItem
-                  key={node.id}
-                  node={node}
-                  depth={0}
-                  workspaceId={workspaceId}
-                  currentPageId={currentPageId}
-                  expanded={expanded}
-                  busy={busy}
-                  onToggle={toggle}
-                  onAddChild={addChild}
-                  onDuplicate={duplicate}
-                />
-              ))}
-            </ul>
+            {/* 공유됨은 끌 수도 놓을 수도 없다(SD-2) — 끌기 맥락을 끊는다 */}
+            <TreeDragContext.Provider value={null}>
+              <ul>
+                {shared.map((node) => (
+                  <TreeItem
+                    key={node.id}
+                    node={node}
+                    depth={0}
+                    workspaceId={workspaceId}
+                    currentPageId={currentPageId}
+                    expanded={expanded}
+                    busy={busy}
+                    onToggle={toggle}
+                    onAddChild={addChild}
+                    onDuplicate={duplicate}
+                  />
+                ))}
+              </ul>
+            </TreeDragContext.Provider>
           </section>
         )}
 
@@ -776,6 +852,8 @@ export function Sidebar({
         </p>
       )}
 
+      {treeConfirm !== null && <TreeMoveConfirm request={treeConfirm} onClose={() => setTreeConfirm(null)} />}
+
       <div className="flex flex-col">
         <button
           type="button"
@@ -801,6 +879,7 @@ export function Sidebar({
       <TrashPanel workspaceId={workspaceId} entries={trash} />
       </div>
     </nav>
+    </TreeDragContext.Provider>
     </>
   )
 }
@@ -828,15 +907,33 @@ function TreeItem({
 }) {
   const isOpen = expanded.has(node.id)
   const isCurrent = node.id === currentPageId
+  // 끌어 놓기(SD-2) — null 이면 끌 수 없는 줄(공유됨)
+  const drag = useContext(TreeDragContext)
+  const dropZone = drag?.state.drop?.id === node.id ? drag.state.drop.zone : null
+  const dragged = drag?.state.dragging === node.id
 
   return (
     <li>
       <div
-        className={`group flex h-[30px] items-center gap-0.5 rounded-md px-1 text-[rgb(95,94,89)] dark:text-[rgb(188,186,182)] ${
+        data-tree-id={drag === null ? undefined : node.id}
+        data-tree-kind={drag === null ? undefined : node.kind}
+        data-tree-has-children={drag === null ? undefined : node.hasChildren}
+        data-tree-drop={dropZone ?? undefined}
+        data-dragging={dragged ? 'true' : undefined}
+        className={`group relative flex h-[30px] items-center gap-0.5 rounded-md px-1 text-[rgb(95,94,89)] dark:text-[rgb(188,186,182)] ${
           isCurrent ? SIDEBAR_ROW_CURRENT : 'hover:bg-[rgba(33,27,23,0.05)] dark:hover:bg-white/5'
-        }`}
+        }${dropZone === 'inside' ? ' ring-2 ring-inset ring-blue-500' : ''}${dragged ? ' opacity-50' : ''}`}
         style={{ paddingLeft: `${depth * 12 + 4}px` }}
       >
+        {(dropZone === 'before' || dropZone === 'after') && (
+          <span
+            aria-hidden
+            data-testid="tree-drop-line"
+            data-zone={dropZone}
+            style={{ left: `${depth * 12 + 4 + 22}px` }}
+            className={`pointer-events-none absolute right-1 z-10 h-0.5 rounded bg-blue-500 ${dropZone === 'before' ? '-top-px' : '-bottom-px'}`}
+          />
+        )}
         {node.hasChildren ? (
           <button
             type="button"
@@ -854,6 +951,13 @@ function TreeItem({
         <Link
           href={node.kind === 'database' ? `/w/${workspaceId}/db/${node.id}` : `/w/${workspaceId}/${node.id}`}
           aria-current={isCurrent ? 'page' : undefined}
+          aria-keyshortcuts={drag === null ? undefined : 'Alt+ArrowUp Alt+ArrowDown'}
+          // 링크의 브라우저 끌기(주소 끌어 놓기)는 끈다 — 줄 끌기와 겹친다
+          draggable={drag === null ? undefined : false}
+          onPointerEnter={drag?.handlers.warm}
+          onPointerDown={drag === null ? undefined : (event) => drag.handlers.pointerDown(event, node.id)}
+          onKeyDown={drag === null ? undefined : (event) => drag.handlers.keyDown(event, node.id)}
+          onClick={drag?.handlers.click}
           className="min-w-0 flex-1 truncate py-1 text-sm"
         >
           <PageIconView
