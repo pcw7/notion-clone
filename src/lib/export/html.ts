@@ -78,8 +78,23 @@ const STYLE = [
   '.toc-d1{margin-left:1.5rem}.toc-d2{margin-left:3rem}',
 ].join('')
 
-/** 완결된 HTML 문서 한 장 — `<title>` 은 글자만이다. */
-function documentOf(title: string, body: string): string {
+/**
+ * 인쇄용 덧 스타일(EX-3) — 고정 문자열이다(사용자 값 없음). 브라우저 인쇄 대화상자의 "PDF로 저장"이 이 규칙으로 쪽을 나눈다.
+ * 화면 규칙 위에 얹는다: 쪽 여백 · 제목 뒤에서 끊지 않기 · 표 머리 반복 · 그림 · 표가 쪽 안에 들게.
+ */
+export const PRINT_STYLE = [
+  '@page{margin:18mm 16mm}',
+  'body{max-width:none;margin:0;padding:0;color:#000}',
+  'h1,h2,h3,h4{break-after:avoid;page-break-after:avoid}',
+  'img{max-width:100%;break-inside:avoid;page-break-inside:avoid}',
+  'pre,blockquote,aside.callout,tr{break-inside:avoid;page-break-inside:avoid}',
+  'pre{white-space:pre-wrap;overflow:visible}',
+  'table{max-width:100%}thead{display:table-header-group}tfoot{display:table-footer-group}',
+  'a{color:inherit;text-decoration:underline}',
+].join('')
+
+/** 완결된 HTML 문서 한 장 — `<title>` 은 글자만이다. `extraStyle` 은 고정 문자열만(인쇄용 · EX-3). */
+function documentOf(title: string, body: string, extraStyle = ''): string {
   return [
     '<!doctype html>',
     '<html lang="ko">',
@@ -87,7 +102,7 @@ function documentOf(title: string, body: string): string {
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${escapeHtml(title)}</title>`,
-    `<style>${STYLE}</style>`,
+    `<style>${STYLE}${extraStyle}</style>`,
     '</head>',
     '<body>',
     body,
@@ -128,14 +143,18 @@ function anchor(url: string, labelHtml: string, ctx: Ctx): string {
  * 페이지 하나를 완결된 HTML 문서로. 같은 입력이면 같은 글자가 나온다. 끝은 줄바꿈 하나다.
  * 문서의 `<h1>` 이 제목이고 본문의 제목 1 · 2 · 3 은 `<h2>` · `<h3>` · `<h4>` 다.
  */
-export function pageToHtml(page: MarkdownPage, links: MarkdownLinks, options: { readonly untitled: string }): HtmlResult {
+export function pageToHtml(
+  page: MarkdownPage,
+  links: MarkdownLinks,
+  options: { readonly untitled: string; /** 인쇄용 스타일을 더한다(EX-3). */ readonly print?: boolean },
+): HtmlResult {
   const losses = emptyLosses() as Counters
   let toc: readonly TocEntry[] | null = null
   const ctx: Ctx = { links, losses, rewrite: links.href ?? ((url) => url), toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))) }
   const plainTitle = toPlainText(page.title).trim()
   const heading = `<h1>${plainTitle === '' ? escapeHtml(options.untitled) : inline(page.title, ctx)}</h1>`
   const body = renderSiblings(page.doc.blocks, ctx)
-  const html = documentOf(plainTitle === '' ? options.untitled : plainTitle, ['<article>', heading, ...(body === '' ? [] : [body]), '</article>'].join('\n'))
+  const html = documentOf(plainTitle === '' ? options.untitled : plainTitle, ['<article>', heading, ...(body === '' ? [] : [body]), '</article>'].join('\n'), options.print === true ? PRINT_STYLE : '')
   return { html, losses: { ...losses } }
 }
 

@@ -36,7 +36,7 @@
  *     SSRF 진입점이다(HANDOFF §7 "OG 크롤러")
  */
 
-import { readImageSource } from '../block/image.ts'
+import { imageContentPath, readImageSource } from '../block/image.ts'
 import { FILE_TYPE, UNTITLED_FILE, attachmentExtensionOf, externalFileName, fileDisplayName } from '../block/file-block.ts'
 import { VIDEO_TYPE } from '../block/video-block.ts'
 import { bookmarkCacheUrl } from '../block/bookmark-block.ts'
@@ -187,6 +187,11 @@ export type PlanOptions = {
    * 루트가 데이터베이스이거나 워크스페이스 범위면 이 값은 쓰이지 않는다(늘 포함). 기본 `true`.
    */
   readonly subpages?: boolean
+  /**
+   * 브라우저 인쇄용 한 장(EX-3) — `format: 'html'` · 페이지 범위 · `subpages: false` 와 함께 쓴다. ZIP 이 아니라 앱 안에서 열리므로 올린 파일 ·
+   * 멘션은 ZIP 상대 경로가 아니라 **앱 주소**(`/api/workspaces/{ws}/files/{id}/content` · `/w/{ws}/{id}`)로 잇고, 문서에 인쇄 스타일을 더한다.
+   */
+  readonly print?: { readonly workspaceId: string }
 }
 
 export function planExport(snapshot: ExportSnapshot, options: PlanOptions): ExportPlan {
@@ -295,7 +300,8 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
       image: (source) => {
         if (source.kind === 'external') return source.url
         const file = snapshot.files.get(source.fileId)
-        return file === undefined ? null : inFolder(fileName(names, file))
+        if (file === undefined) return null
+        return options.print === undefined ? inFolder(fileName(names, file)) : imageContentPath(options.print.workspaceId, file.id)
       },
       // 북마크(F-4b) — 메타 캐시의 제목(없으면 주소)
       bookmarkTitle: (url) => {
@@ -306,13 +312,17 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
       file: (source) => {
         if (source.kind === 'external') return { href: source.url, name: externalFileName(source.url) }
         const file = snapshot.files.get(source.fileId)
-        return file === undefined ? null : { href: inFolder(fileName(names, file)), name: fileDisplayName(source, file.originalName) }
+        if (file === undefined) return null
+        const href = options.print === undefined ? inFolder(fileName(names, file)) : imageContentPath(options.print.workspaceId, file.id)
+        return { href, name: fileDisplayName(source, file.originalName) }
       },
       // 글자에 건 앱 링크(10n-66) — 이 ZIP 안의 페이지 · 데이터베이스면 이 파일이 있는 폴더(`folder`)에서의 상대 경로 · 해시(블록)는 뗀다
       href: (url) => {
         // 멘션이 풀린 글 런(MD-4) — 이 ZIP 안이면 상대 경로 · 밖이면 링크 없이 제목 글자만
         const mentioned = mentionLinkTarget(url)
         if (mentioned !== null) {
+          // 인쇄(EX-3) — 문서가 앱 안에서 열리므로 읽을 수 있는 페이지의 멘션은 앱 주소다(읽을 수 없는 것은 풀 때 이미 제목 글만이다)
+          if (options.print !== undefined) return `/w/${options.print.workspaceId}/${mentioned}`
           const there = zipPathOf.get(mentioned)
           return there === undefined ? null : relativeHref(folder, there)
         }
@@ -326,7 +336,7 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
     entries.push({ kind: 'text', path: `${path}${pageExt}`, text: '' })
     deferred.push(() => {
       const doc = rowColumns === null ? page.doc : withPropertyLines(page.doc, rowColumns, page.cells ?? {}, untitled)
-      const rendered = html ? pageToHtml({ title: page.title, doc }, links, { untitled }) : pageToMarkdown({ title: page.title, doc }, links, { untitled })
+      const rendered = html ? pageToHtml({ title: page.title, doc }, links, { untitled, ...(options.print === undefined ? {} : { print: true }) }) : pageToMarkdown({ title: page.title, doc }, links, { untitled })
       for (const key of Object.keys(losses) as (keyof Counters)[]) losses[key] += rendered.losses[key]
       entries[at] = { kind: 'text', path: `${path}${pageExt}`, text: 'html' in rendered ? rendered.html : rendered.markdown }
     })

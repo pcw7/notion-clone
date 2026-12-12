@@ -19,7 +19,7 @@
  * - 형식 · 하위 페이지 · 행 범위를 고르면 요약을 다시 받는다(주소가 바뀌어 효과가 다시 돈다)
  */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 // 클라이언트 묶음에 들어가는 모듈이다 — `view-export-types` 는 의존성이 없다(`view-csv-columns` 는 names → zip → node:zlib 을 끌고 온다)
 import { isExportableViewType } from '@/lib/export/view-export-types'
 import { MENU_PANEL_PLACE, usePageMenu } from './[pageId]/page-menu'
@@ -34,8 +34,26 @@ type PanelState =
 /** 데이터베이스 행의 범위(VE-2) — 모든 행(백업 · 기본) · 이 데이터베이스의 첫 뷰 · 지금 보는 뷰. */
 type RowChoice = 'all' | 'default' | 'current'
 
-/** 내보내기 형식(EX-2). */
-type FormatChoice = 'markdown' | 'html'
+/** 내보내기 형식(EX-2) · `print` — 브라우저 인쇄로 PDF(EX-3 · 페이지일 때만 · ZIP 이 아니다). */
+type FormatChoice = 'markdown' | 'html' | 'print'
+
+/** 인쇄 문서 대신 거부 JSON 이 온 경우(iframe 에서 읽는다) — 오류 코드에서 상태를 되짚어 같은 실패 문구를 쓴다(`lib/export/http.ts` 의 매핑). */
+function statusOfRejection(error: unknown): number {
+  switch (error) {
+    case 'rate_limited':
+      return 429
+    case 'not_found':
+      return 404
+    case 'forbidden':
+    case 'policy_disabled':
+      return 403
+    case 'too_large':
+    case 'not_exportable':
+      return 422
+    default:
+      return 400
+  }
+}
 
 /** 표 화면이 아는 뷰 — 이름 · 종류. 폼 · 차트 · 대시보드는 행을 내보낼 수 없다. */
 export type ExportViewChoice = { readonly id: string; readonly name: string; readonly type: string }
@@ -107,16 +125,72 @@ export function ExportPanel({
   const chosenView = views === null || rowChoice === 'all' ? null : rowChoice === 'default' ? views.default : views.current
   // 하위 페이지 고르개는 페이지 범위에서만 — 워크스페이스는 늘 포함 · 데이터베이스(`views` 가 있다)는 행이 곧 내용이다
   const showSubpages = rootId !== null && views === null
+  // PDF(인쇄)도 페이지일 때만(EX-3) — 고르면 하위 페이지 고르개 · 요약은 없다(한 장 · 하위 페이지 없음)
+  const printMode = format === 'print' && showSubpages
   const params: string[] = []
   if (rootId !== null) params.push(`root=${encodeURIComponent(rootId)}`)
   if (chosenView !== null) params.push(`view=${encodeURIComponent(chosenView.id)}`)
-  if (format !== 'markdown') params.push(`format=${format}`)
+  if (format === 'html') params.push('format=html')
   if (showSubpages && !subpages) params.push('subpages=0')
   const query = params.length === 0 ? '' : `?${params.join('&')}`
   const downloadUrl = `/api/workspaces/${workspaceId}/export${query}`
   const summaryUrl = `/api/workspaces/${workspaceId}/export/summary${query}`
+  const printUrl = `/api/workspaces/${workspaceId}/export/print?root=${encodeURIComponent(rootId ?? '')}`
+
+  // 인쇄(EX-3) — 숨은 iframe 하나. 문서 안에서는 스크립트를 돌리지 않는다: 부모가 load 뒤에 print() 를 부른다
+  const [printing, setPrinting] = useState<{ kind: 'idle' } | { kind: 'working' } | { kind: 'error'; message: string }>({ kind: 'idle' })
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const removeFrame = useCallback((): void => {
+    frameRef.current?.remove()
+    frameRef.current = null
+  }, [])
+  useEffect(() => removeFrame, [removeFrame])
+
+  const startPrint = (): void => {
+    removeFrame()
+    setPrinting({ kind: 'working' })
+    const frame = document.createElement('iframe')
+    frame.setAttribute('sandbox', 'allow-same-origin allow-modals')
+    frame.setAttribute('aria-hidden', 'true')
+    frame.setAttribute('tabindex', '-1')
+    frame.setAttribute('data-testid', 'export-print-frame')
+    // display:none 이면 일부 브라우저가 빈 쪽을 찍는다 — 화면 밖에 둔다
+    frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;visibility:hidden'
+    frame.addEventListener('load', () => {
+      const win = frame.contentWindow
+      const doc = frame.contentDocument
+      // 붙이는 순간의 빈 문서(about:blank)의 load 는 거른다
+      if (win === null || doc === null || doc.location.href === 'about:blank') return
+      // 거부(정책 · 권한 · 너무 큼 · 속도 제한)는 JSON 이다 — 문서가 아니라 그 문구를 보인다
+      if (doc.contentType !== 'text/html') {
+        let error: unknown
+        let retryAfterSeconds: unknown
+        try {
+          const body = JSON.parse(doc.body.textContent ?? '') as { error?: unknown; retryAfterSeconds?: unknown }
+          error = body.error
+          retryAfterSeconds = body.retryAfterSeconds
+        } catch {
+          // 읽을 수 없는 응답 — 아래 기본 문구
+        }
+        removeFrame()
+        setPrinting({ kind: 'error', message: failureMessage(statusOfRejection(error), error, retryAfterSeconds) })
+        return
+      }
+      win.addEventListener('afterprint', () => {
+        removeFrame()
+        setPrinting({ kind: 'idle' })
+      })
+      setPrinting({ kind: 'idle' })
+      win.print()
+    })
+    frameRef.current = frame
+    document.body.append(frame)
+    frame.src = printUrl
+  }
 
   useEffect(() => {
+    // 인쇄는 요약을 받지 않는다 — 한 장이고 하위 페이지 · 첨부 묶음이 없다
+    if (printMode) return
     const controller = new AbortController()
     const load = async (): Promise<void> => {
       try {
@@ -143,7 +217,7 @@ export function ExportPanel({
       controller.abort()
       window.removeEventListener('keydown', onKey)
     }
-  }, [summaryUrl, onClose])
+  }, [summaryUrl, onClose, printMode])
 
   // 고르면 요약을 다시 센다(주소가 바뀌어 효과가 다시 돈다)
   const reload = (): void => {
@@ -182,11 +256,15 @@ export function ExportPanel({
       data-testid="export-panel"
       className={`${menu ? MENU_PANEL_PLACE : `absolute ${align === 'right' ? 'right-0' : 'left-0'} z-10 mt-1`} w-72 rounded-lg border border-neutral-200 bg-white p-3 text-sm shadow-lg dark:border-neutral-700 dark:bg-neutral-900`}
     >
-      <p className="font-medium">{format === 'html' ? 'HTML · ZIP' : 'Markdown & CSV · ZIP'}</p>
-      <p className="mt-1 text-xs text-neutral-500">
-        하위 페이지 · 표 · 이미지까지 들어갑니다. 볼 수 없는 페이지는 빠지고, 빠진 것과 옮기지 못한 것은 ZIP 안의
-        _export_report.json 에 적힙니다.
-      </p>
+      <p className="font-medium">{printMode ? 'PDF · 인쇄' : format === 'html' ? 'HTML · ZIP' : 'Markdown & CSV · ZIP'}</p>
+      {printMode ? (
+        <p className="mt-1 text-xs text-neutral-500">이 페이지 한 장만 인쇄합니다(하위 페이지는 넣지 않습니다).</p>
+      ) : (
+        <p className="mt-1 text-xs text-neutral-500">
+          하위 페이지 · 표 · 이미지까지 들어갑니다. 볼 수 없는 페이지는 빠지고, 빠진 것과 옮기지 못한 것은 ZIP 안의
+          _export_report.json 에 적힙니다.
+        </p>
+      )}
 
       <fieldset data-testid="export-format" className="mt-3 flex flex-col gap-1 border-0 p-0">
         <legend className="mb-1 text-xs font-medium text-neutral-700 dark:text-neutral-300">형식</legend>
@@ -194,6 +272,7 @@ export function ExportPanel({
           [
             ['markdown', 'Markdown & CSV'],
             ['html', 'HTML'],
+            ...(showSubpages ? ([['print', 'PDF (인쇄)']] as const) : []),
           ] as const
         ).map(([value, label]) => (
           <label key={value} className="flex items-start gap-2 text-xs text-neutral-700 dark:text-neutral-300">
@@ -211,7 +290,7 @@ export function ExportPanel({
         ))}
       </fieldset>
 
-      {showSubpages && (
+      {showSubpages && !printMode && (
         <label className="mt-3 flex items-start gap-2 text-xs text-neutral-700 dark:text-neutral-300">
           <input
             type="checkbox"
@@ -260,15 +339,37 @@ export function ExportPanel({
         </fieldset>
       )}
 
-      {panel.kind === 'loading' && <p className="mt-3 text-xs text-neutral-500">내보낼 내용을 세는 중…</p>}
+      {printMode && (
+        <>
+          <p data-testid="export-print-hint" className="mt-3 text-xs text-neutral-700 dark:text-neutral-300">
+            인쇄 창에서 &lsquo;PDF로 저장&rsquo; 을 고르세요.
+          </p>
+          <button
+            type="button"
+            onClick={startPrint}
+            disabled={printing.kind === 'working'}
+            data-testid="export-print"
+            className="mt-3 inline-block rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300"
+          >
+            {printing.kind === 'working' ? '인쇄 문서를 준비하는 중…' : '인쇄'}
+          </button>
+          {printing.kind === 'error' && (
+            <p role="alert" data-testid="export-error" className="mt-3 text-xs text-red-600">
+              {printing.message}
+            </p>
+          )}
+        </>
+      )}
 
-      {panel.kind === 'error' && (
+      {!printMode && panel.kind === 'loading' && <p className="mt-3 text-xs text-neutral-500">내보낼 내용을 세는 중…</p>}
+
+      {!printMode && panel.kind === 'error' && (
         <p role="alert" data-testid="export-error" className="mt-3 text-xs text-red-600">
           {panel.message}
         </p>
       )}
 
-      {panel.kind === 'ready' && (
+      {!printMode && panel.kind === 'ready' && (
         <>
           <p data-testid="export-summary" className="mt-3 text-xs text-neutral-700 dark:text-neutral-300">
             {countsText(panel.counts)} · 최대 {formatBytes(panel.bytesAtMost)}

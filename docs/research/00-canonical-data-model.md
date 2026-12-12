@@ -1035,6 +1035,22 @@ CREATE TABLE access_request (
 > ④ **`subpages=0`** — 범위의 루트 **페이지**만. 그 아래 페이지 · 데이터베이스 파일은 없고 본문의 하위 페이지 자리는 링크 대신 **제목 글만**(`PageLinkTarget.href = null` — 없는 파일로 가는 링크를 만들지 않는다 ·
 > 손실로 세지 않는다 — 사용자가 고른 것이다). 첨부는 그 페이지 것만. **워크스페이스 전체 · 데이터베이스 루트에는 이 고르개가 없다**(늘 포함 · 응답의 `subpages` 가 그렇게 돌아온다).
 > ⑤ **응답** — 요약에 `format` · `subpages` 가 실려 화면이 센 것을 알린다. 화면은 내보내기 창을 지연 로드(`export-panel.tsx`)하고 단추만 `[pageId]` 묶음에 둔다.
+>
+> **[보강 EX-3] 페이지 PDF = 브라우저 인쇄** ⟨마이그레이션 없음 · F-09-14⟩ — **서버는 PDF 파일을 만들지 않는다.** 헤드리스 브라우저(배포마다 Chrome) 또는 PDF 레이아웃 엔진 + 한글 글꼴 내장(수 MB)이
+> 필요한데, 무료 라이브러리 제약 안에서 품질(한글 글꼴 · 쪽 나눔)을 낼 수 없다. 대신 EX-2 의 HTML 렌더러로 **한 페이지 문서**를 주고 사용자의 브라우저 인쇄("PDF로 저장")가 PDF 를 만든다.
+> ① **라우트** — `GET /api/workspaces/{ws}/export/print?root=<pageId>`. 페이지만(루트 없음 · 데이터베이스 = 400 `invalid_query`). 내려받기와 **같은 문**(`exportMayPrepare` → `exportRateGate('download')` →
+> `prepareExport` — 권한 · `allow_export` · `too_large`)을 지나고 거부 코드도 같다(404 · 403 `policy_disabled` · 422 · 429). 성공하면 감사 로그 `workspace.exported` 를 내려받기와 같이 남긴다.
+> ② **속도 제한 몫** — 내려받기 열쇠(`export:download:user` · `…:workspace`)를 **같이 쓴다**(새 열쇠 · 새 한도 없음 — 인쇄도 스냅샷 읽기 · 조립을 하므로 같은 무게다). 인쇄 한 번 = 몫 1.
+> ③ **하위 페이지 없음** — `format=html` · `subpages=false` 와 같다: 본문의 하위 페이지 자리는 링크 없이 제목 글만. 올린 파일 · 이미지는 ZIP 상대 경로 대신 앱 주소
+> (`/api/workspaces/{ws}/files/{id}/content`), 읽을 수 있는 멘션은 `/w/{ws}/{id}`, 글자에 건 앱 링크는 그대로(`PlanOptions.print`). 안전 검사(`isSafeLinkUrl`)는 같다. 문서에 고정 인쇄 스타일이 더해진다
+> (`@page` 여백 · 제목 뒤에서 끊지 않기 · 표 머리 반복 · 그림 `max-width:100%` · 코드 · 인용 · 표 줄 쪽 안에 두기 — `PRINT_STYLE`, 인라인 `<style>` 하나).
+> ④ **응답 머리** — `Content-Type: text/html; charset=utf-8` · `Content-Security-Policy: default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline'; frame-ancestors 'self'` ·
+> `X-Content-Type-Options: nosniff` · `Cache-Control: no-store` · `Content-Disposition: inline`. **문서에 스크립트는 한 줄도 없고** CSP 가 스크립트를 막는다 — 렌더러의 이스케이프에 실수가 있어도 스크립트가
+> 돌지 않는 이중 방어. `frame-ancestors 'self'` 라 우리 화면만 감쌀 수 있다.
+> ⑤ **화면** — 내보내기 창의 형식에 *PDF (인쇄)*(페이지일 때만). 고르면 "하위 페이지 포함" · 요약은 숨고 "인쇄 창에서 'PDF로 저장' 을 고르세요" 안내. 단추를 누르면 화면 밖의 숨은
+> `<iframe sandbox="allow-same-origin allow-modals">`(**`allow-scripts` 없음**)에 그 라우트를 싣고, `load` 뒤 **부모가** `contentWindow.print()` 를 부른다. 요청은 iframe 의 한 번뿐이다 —
+> 거부는 JSON 이라 iframe 의 `contentDocument.contentType` 이 `text/html` 이 아니면 그 본문의 `error` 로 기존 내보내기 거부 문구를 보인다(상태는 코드에서 되짚는다). `afterprint` 에 iframe 을 치운다.
+> 창은 지연 로드(`export-panel.tsx`)라 `[pageId]` 첫 JS 가 늘지 않는다. 데이터베이스 · 워크스페이스 전체의 PDF 는 두지 않는다(쪽 수 · 크기를 알 수 없다).
 
 **[보강] 데이터베이스의 레벨 — 레벨의 뜻은 레벨이 정한다 · 부여는 노드의 종류가 정한다** ⟨게시 · 공유 6f-1 · F-06-10 / 마이그레이션 없음⟩
 
