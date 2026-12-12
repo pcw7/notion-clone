@@ -321,8 +321,9 @@ describe('LK-1 잠금 순서 — 실제 명령끼리 동시에 부른다', () =>
       ])
       noDeadlock('부모 버리기 ‖ 자식 이동', trashing, moving)
       // 이동은 먼저 끝났거나 버려진 뒤라 찾지 못한다 · 버리기는 늘 끝난다
+      // (`codeOf` 는 오류의 `code` 를 먼저 읽는다 — `MoveError` 는 이름이 아니라 `'not_found'` 로 온다. 전에는 이름 · 문구로 견줘 버리기가 이기는 순서에서만 떨어졌다)
       assert.deepEqual(trashing, { ok: true })
-      assert.ok(moving.ok || moving.code === 'MoveError' || moving.code.includes('찾을 수 없'), JSON.stringify(moving))
+      assert.ok(moving.ok || moving.code === 'not_found', JSON.stringify(moving))
       for (const id of [g, p]) assert.equal((await rowOf(id)).lifecycle, 'trashed', id)
       // 자식은 이동이 먼저면 새 자리(살아 있다) · 버리기가 먼저면 부모와 함께 버려져 있다 — 부모는 버려졌는데 자식만 살아 있는 상태는 없다
       const child = await rowOf(c)
