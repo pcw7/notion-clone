@@ -736,7 +736,7 @@ async function renderView({
     // 들어(`useState(props.rows)`) 새로 받은 서버 렌더의 행을 그대로는 받지 않는다 — 오늘이 바뀌면 다시 선다(R-1b · 판이 잡은 흔들림)
     usesRelativeDate(view.value.effectiveFilter) ? viewerToday : null,
     // 갤러리 레이아웃(2f-2) — 미리보기를 켜고 끄면 서버 렌더가 미리보기를 다시 읽는다. 갤러리 컴포넌트는 미리보기를 상태로 든다.
-    isGallery ? view.value.gallery : null,
+    isGallery || isBoard ? view.value.gallery : null,
     // 캘린더(2g-2) — 보이는 달 · 날짜 속성이 바뀌면 읽은 행이 무효다.
     isCalendar ? [calendarMonth, view.value.calendar, isYmd(w) ? w : null] : null,
   ])
@@ -770,13 +770,13 @@ async function renderView({
       ? await queryCalendar(ctx, view.value.id, { from: calendarGrid.from, to: calendarGrid.to, search, today: viewerToday })
       : null
   // 갤러리의 카드 미리보기(2f-2) — 첫 페이지의 행마다 본문의 첫 이미지. 그 뒤("더 보기")의 것은 행 라우트가 함께 준다.
-  // 그룹 덩이(G-3a ②)면 모든 그룹의 첫 페이지 카드의 것을 한 번에
+  // 그룹 덩이(G-3a ②) · 보드(BC-1 — 미리보기를 켠 보드만)면 모든 그룹의 첫 페이지 카드의 것을 한 번에
   const galleryCardIds =
-    isGroupedGallery && board !== null && board.ok
+    (isGroupedGallery || isBoard) && board !== null && board.ok
       ? board.value.groups.flatMap((g) => g.rows.map((r) => r.id))
       : (tablePage?.value.rows.map((r) => r.id) ?? [])
   const galleryCovers =
-    isGallery && view.value.gallery.cover !== 'none' ? await readGalleryCovers(ctx, view.value.gallery.cover, galleryCardIds) : {}
+    (isGallery || isBoard) && view.value.gallery.cover !== 'none' ? await readGalleryCovers(ctx, view.value.gallery.cover, galleryCardIds) : {}
   const variant = variantOf(view.value.type)
 
   // ── relation 칸의 제목 ──
@@ -894,7 +894,7 @@ async function renderView({
             canEdit={access.canEditStructure}
             board={boardSettings}
             search={search}
-            {...(isGallery ? { gallery: view.value.gallery } : {})}
+            {...(isGallery || isBoard ? { gallery: view.value.gallery } : {})}
             {...(isCalendar ? { calendar: view.value.calendar } : {})}
             {...(chartSettings !== undefined ? { chart: chartSettings } : {})}
             {...(mapSettings !== undefined ? { map: mapSettings } : {})}
@@ -1018,6 +1018,8 @@ async function renderView({
               search,
               peekBase,
               renderedAt,
+              layout: view.value.gallery,
+              covers: galleryCovers,
             }}
           />
         ) : groupBy !== null && groupProperty !== null && board !== null && board.ok ? (
@@ -1044,6 +1046,8 @@ async function renderView({
             search={search}
             peekBase={peekBase}
             renderedAt={renderedAt}
+            layout={view.value.gallery}
+            covers={galleryCovers}
           />
         ) : (
           <p className="px-2 text-sm text-neutral-500" data-testid="db-board-needs-group">

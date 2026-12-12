@@ -25,7 +25,8 @@
  * 자리 `group-lanes.ts` — 표의 덩이 사이 끌기와 같다). 구독은 바깥이 하나로 한다(`live` 거짓).
  */
 
-import type { CardCover, CardCovers } from '@/lib/database/gallery-covers'
+import type { CardCovers } from '@/lib/database/gallery-covers'
+import { CardCoverBox } from './card-cover'
 import { rowOpenHref } from '@/lib/database/open-pages'
 import Link from '@/app/link'
 import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
@@ -88,10 +89,6 @@ const CARD_GAP = 12
 
 /** 표시 순서가 뒤에 오는 응답인가. 버전은 bigint 문자열이다. */
 const notOlder = (incoming: string, current: string): boolean => BigInt(incoming) >= BigInt(current)
-
-/** 카드 미리보기가 내장 커버(배경)면 그 CSS — 그림 주소 · 없음이면 null. */
-const coverBackgroundOf = (cover: CardCover | undefined): string | null =>
-  cover !== undefined && typeof cover !== 'string' ? cover.background : null
 
 export function DatabaseGallery(props: {
   workspaceId: string
@@ -552,31 +549,15 @@ export function DatabaseGallery(props: {
               />
             )}
             {showCover && (
-              <div
-                data-testid="db-gallery-cover"
-                className="h-32 w-full shrink-0 bg-neutral-100 dark:bg-neutral-900"
-                // 내장 커버(PC-5) — 단색 · 그라디언트는 그림이 아니라 자리의 배경이다
-                {...(coverBackgroundOf(covers[row.id]) === null
-                  ? {}
-                  : { 'data-cover-background': '', style: { background: coverBackgroundOf(covers[row.id]) ?? undefined } })}
-              >
-                {typeof covers[row.id] === 'string' && !broken.has(covers[row.id] as string) && (
-                  // eslint-disable-next-line @next/next/no-img-element -- 우리 파일 경로(세션 인증)와 외부 URL 을 그대로 그린다. 썸네일 파이프라인은 아직이다(§7).
-                  <img
-                    src={covers[row.id] as string}
-                    alt=""
-                    loading="lazy"
-                    data-testid="db-gallery-cover-image"
-                    // 화면이 붙기(hydration) 전에 이미 깨진 이미지에는 `onError` 가 오지 않는다 — 붙는 순간 한 번 본다(`complete` 인데 폭이
-                    // 0 이면 깨졌다). 서버 렌더가 `<img>` 를 내보내므로 브라우저는 스크립트보다 먼저 그것을 받는다(#219 의 전체 판이 잡았다).
-                    ref={(el) => {
-                      if (el !== null && el.complete && el.naturalWidth === 0) markBroken(covers[row.id] as string)
-                    }}
-                    onError={() => markBroken(covers[row.id] as string)}
-                    className={`h-full w-full ${layout.cover_aspect === 'contain' ? 'object-contain' : 'object-cover'}`}
-                  />
-                )}
-              </div>
+              <CardCoverBox
+                cover={covers[row.id]}
+                aspect={layout.cover_aspect}
+                className="h-32"
+                testId="db-gallery-cover"
+                imageTestId="db-gallery-cover-image"
+                isBroken={(src) => broken.has(src)}
+                onBroken={markBroken}
+              />
             )}
             <div className="flex flex-col gap-1.5 p-3">
               {editing !== null && editing.rowId === row.id ? (
