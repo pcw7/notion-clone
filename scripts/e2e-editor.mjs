@@ -22526,6 +22526,47 @@ async function main() {
       const pressed = (await api('GET', `/views/${db.defaultViewId}/rows`)).body?.rows?.find((r) => r.id === row)?.properties ?? {}
       check('★ 누르면 담당 칸에 누른 사람(나)이 들어간다',
         pressed[who]?.people?.length === 1 && pressed[who].people[0].id === ctx.userId, JSON.stringify(pressed[who]))
+
+      // ⑤ 수식(VS-2) — 숫자 속성 ← 수식: 출처에 "수식" 이 서고(선택지 · 상태엔 없다), 식을 적어 저장하면 누를 때 그 행의 속성으로 계산한 값이 들어간다
+      const total = await prop('합계', 'number')
+      const stage = await prop('단계', 'select')
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
+      await waitFor(`!!document.querySelector('tr[data-row-id="${row}"] [data-testid="db-button-cell"]')`, 15000)
+      await openEditor()
+      await waitFor(`document.querySelectorAll('${PROPERTY}').length === 3`, 5000)
+      await clickSelector(`${EDITOR} [data-testid="db-button-add-value"]`)
+      await waitFor(`document.querySelectorAll('${PROPERTY}').length === 4`, 3000)
+      await setSelectAt(PROPERTY, 3, total)
+      await waitFor(`!!document.querySelectorAll('${SOURCE}')[3]?.querySelector('option[value="formula"]')`, 3000)
+      const totalOptions = await optionsAt(3)
+      await setSelectAt(SOURCE, 3, 'formula')
+      const FORMULA = `${EDITOR} [data-testid="db-button-formula"]`
+      await waitFor(`!!document.querySelector('${FORMULA}')`, 3000)
+      await evaluate(`(() => {
+        const input = document.querySelector('${FORMULA}')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'prop("수량") * 3')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })()`)
+      // 선택지 칸에는 "수식" 이 없다 — 한 칸 더 열어 본다
+      await clickSelector(`${EDITOR} [data-testid="db-button-add-value"]`)
+      await waitFor(`document.querySelectorAll('${PROPERTY}').length === 5`, 3000)
+      await setSelectAt(PROPERTY, 4, stage)
+      await waitFor(`document.querySelectorAll('${SOURCE}')[4]?.value === 'literal'`, 3000)
+      const stageOptions = await optionsAt(4)
+      check('★ 출처에 "수식" — 숫자엔 있고 선택지엔 없다 · 고르면 식 입력이 선다',
+        totalOptions.includes('formula') && !stageOptions.includes('formula'), JSON.stringify([totalOptions, stageOptions]))
+      await evaluate(`[...document.querySelectorAll('${EDITOR} button[aria-label="이 값 빼기"]')].at(-1)?.click()`)
+      await clickSelector(`${EDITOR} [data-testid="db-button-save"]`)
+      await waitFor(`!document.querySelector('${EDITOR}')`, 8000)
+      const formulaCells = (await api('GET', `/data-sources/${ds}/properties/${buttonId}/actions`)).body?.actions?.[0]?.config?.cells ?? []
+      check('★ 저장하면 합계 ← { kind: formula, expression } 으로 남는다(서버)',
+        formulaCells.length === 4 && formulaCells[3].propertyId === total && formulaCells[3].from?.kind === 'formula' && formulaCells[3].from?.expression === 'prop("수량") * 3',
+        JSON.stringify(formulaCells))
+      await evaluate(`(() => { const r = document.querySelector('tr[data-row-id="${row}"] [data-testid="db-button-result"]'); if (r) r.textContent = '' })()`)
+      await clickSelector(`tr[data-row-id="${row}"] [data-testid="db-button-cell"]`)
+      await waitFor(`(document.querySelector('tr[data-row-id="${row}"] [data-testid="db-button-result"]')?.textContent ?? '') === '완료'`, 10000)
+      const computed = (await api('GET', `/views/${db.defaultViewId}/rows`)).body?.rows?.find((r) => r.id === row)?.properties ?? {}
+      check('★ 누르면 합계 칸이 계산값(수량 7 × 3 = 21)이 된다', computed[total]?.number === 21, JSON.stringify(computed[total]))
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('버튼 블록 (5e-1 · F-08-06)')) { try {

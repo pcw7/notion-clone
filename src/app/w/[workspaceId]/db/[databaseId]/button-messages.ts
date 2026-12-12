@@ -61,7 +61,7 @@ const PROBLEM: Record<string, string> = {
   invalid_input: '알림을 받을 멤버나 사람 칸을 하나 이상 고르세요 — 메시지는 500자까지입니다.',
   too_many_recipients: '알림을 받을 멤버는 20명까지입니다.',
   unknown_recipient: '이 워크스페이스의 멤버가 아닌 사람(게스트 포함)은 고를 수 없습니다.',
-  invalid_dynamic: '값의 출처가 그 속성에 맞지 않습니다 — "지금"은 날짜에만, 행의 속성은 같은 타입만(선택지 · 상태 제외) 넣을 수 있습니다.',
+  invalid_dynamic: '값의 출처가 그 속성에 맞지 않습니다 — "지금"은 날짜에만, 행의 속성은 같은 타입만(선택지 · 상태 제외) 넣을 수 있습니다. 수식은 식이 읽히고(속성 이름 · 문법) 결과 타입이 받는 속성(수 · 글 · 체크박스 · 날짜)과 같아야 합니다.',
 }
 
 const DISABLED: Record<string, string> = {

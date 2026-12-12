@@ -24,11 +24,11 @@
  * 수식의 깊이도 바뀐다. 표에 수식이 몇 개 안 되므로 캐시(`ref_depth`)를 두지 않는다(§7).
  */
 
-import { toPlainText } from '../contracts/rich-text.ts'
+import { MAX_RUN_CONTENT, textRun, toPlainText } from '../contracts/rich-text.ts'
 import { compileFormula, evaluateFormula, type CompiledFormula, type FormulaSchema, type FormulaType, type FormulaValue } from '../formula/formula.ts'
 import type { FormulaEnv } from '../formula/formula.ts'
 import { readCell } from './cell-format.ts'
-import { isMvpPropertyType, type MvpPropertyType } from './property-types.ts'
+import { emptyValue, isMvpPropertyType, validateCellValue, type CellValue, type MvpPropertyType } from './property-types.ts'
 
 /** 참조 깊이의 상한 — 노션의 15(2024년 8월부터). 넘으면 저장을 거부한다. */
 export const MAX_FORMULA_DEPTH = 15
@@ -63,6 +63,53 @@ export function formulaTypeOfCell(type: string): FormulaType | null {
     default:
       return null
   }
+}
+
+/**
+ * 값 슬롯 "수식"(VS-2 · 정본 §3.10 ⑯)이 받는 속성 타입 → 식이 내야 하는 결과 타입. 받을 수 없는 타입(선택 · 상태 · 사람 · relation …)이면 null.
+ * 글은 제목 · 글 · URL · 이메일 · 전화가 받는다.
+ */
+export function formulaTypeForSlotTarget(type: string): FormulaType | null {
+  switch (type) {
+    case 'number':
+      return 'number'
+    case 'title':
+    case 'rich_text':
+    case 'url':
+    case 'email':
+    case 'phone_number':
+      return 'text'
+    case 'checkbox':
+      return 'boolean'
+    case 'date':
+      return 'date'
+    default:
+      return null
+  }
+}
+
+/**
+ * 수식 결과 → 받는 속성의 칸 값. 빈 값 · 그 칸이 받지 않는 글(URL 이 아닌 글 등)은 빈 값이다(폴백 — 오류가 아니다).
+ * 부르는 쪽이 결과 타입을 `formulaTypeForSlotTarget` 과 맞춰 두었다.
+ */
+export function formulaToCellValue(type: string, v: FormulaValue): CellValue {
+  const empty = isMvpPropertyType(type) ? emptyValue(type) : null
+  if (empty === null) throw new Error(`수식 슬롯이 받을 수 없는 타입 — ${type}`)
+  if (v === null) return empty
+  let value: CellValue | null = null
+  if (type === 'number' && v.type === 'number') value = { type: 'number', number: v.value }
+  else if (type === 'checkbox' && v.type === 'boolean') value = { type: 'checkbox', checkbox: v.value }
+  else if (type === 'date' && v.type === 'date') value = { type: 'date', date: v.value.end === undefined ? { start: v.value.start } : { start: v.value.start, end: v.value.end } }
+  else if (v.type === 'text') {
+    const s = v.value
+    if (type === 'title' || type === 'rich_text') {
+      const runs = s === '' ? [] : [textRun(type === 'title' ? s.replace(/\r?\n/g, ' ').slice(0, MAX_RUN_CONTENT) : s.slice(0, MAX_RUN_CONTENT))]
+      value = type === 'title' ? { type: 'title', title: runs } : { type: 'rich_text', rich_text: runs }
+    } else if (type === 'url') value = { type: 'url', url: s }
+    else if (type === 'email') value = { type: 'email', email: s }
+    else if (type === 'phone_number') value = { type: 'phone_number', phone_number: s }
+  }
+  return value !== null && validateCellValue(type as MvpPropertyType, value).length === 0 ? value : empty
 }
 
 /** 수식이 보는 속성 하나 — 살아 있는 것만 넘긴다. */

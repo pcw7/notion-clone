@@ -51,7 +51,7 @@ import {
 const fail = (reason: 'invalid_name' | 'invalid_formula' | 'formula_cycle' | 'formula_too_deep' | 'not_found' | 'unsupported_type'): PropertyResult<never> => ({ ok: false, reason })
 
 /** 표의 살아 있는 속성(수식이 볼 수 있는 후보 · 수식 자신 포함). */
-async function readLiveProperties(tx: Tx, dataSourceId: string): Promise<FormulaSourceProperty[]> {
+export async function readLiveProperties(tx: Tx, dataSourceId: string): Promise<FormulaSourceProperty[]> {
   return tx.query<FormulaSourceProperty>(
     `SELECT id, name, type::text AS type, config FROM property
       WHERE data_source_id = $1 AND deleted_at IS NULL

@@ -27,7 +27,18 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { withTransaction, type Tx } from '../db/tx.ts'
 import { createRowIn, isRowFailure, openDataSource, readRow, updateCellsIn, type RowCell, type RowSummary } from '../database/row.ts'
-import { emptyValue, isAutomationCellType, type CellValue } from '../database/property-types.ts'
+import { emptyValue, isAutomationCellType, isMvpPropertyType, isOptionType, type CellValue } from '../database/property-types.ts'
+import { readOptionsOf } from '../database/options.ts'
+import {
+  cellToFormulaValue,
+  compileLiveFormulas,
+  evaluateRowFormulas,
+  formulaSchemaOf,
+  formulaToCellValue,
+  formulaTypeForSlotTarget,
+  type FormulaSourceProperty,
+} from '../database/formula-schema.ts'
+import { compileFormula, evaluateFormula, type FormulaValue } from '../formula/formula.ts'
 import { createRowFromTemplateIn, readLiveTemplate } from '../database/template.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { cellToText } from '../database/type-conversion.ts'
@@ -142,10 +153,21 @@ const NOT_COPYABLE: ReadonlySet<string> = new Set(['select', 'status'])
  * 동적 값을 고정 값으로 푼다(⑧ · 정본 ⑯). 고정 값만이면 그대로. 일하는 행은 처음 필요할 때 한 번 읽는다 — 실행하는 사람이 볼 수 없으면 그
  * 액션을 건너뛴다(웹훅과 같다).
  */
-async function resolveCells(tx: Tx, ctx: SessionContext, cells: readonly ActionCell[], context: RunContext, env: RunEnv): Promise<RowCell[]> {
+async function resolveCells(
+  tx: Tx,
+  ctx: SessionContext,
+  cells: readonly ActionCell[],
+  context: RunContext,
+  env: RunEnv,
+  /** 받는 표 — 수식 슬롯이 결과 타입을 맞출 속성들. 없으면 일하는 행의 표(`edit_property`). */
+  targetDataSourceId: string | null = null,
+): Promise<RowCell[]> {
   if (!cells.some(isDynamicCell)) return cells as RowCell[]
   let row: RowSummary | undefined
   let types: Map<string, string> | undefined
+  let props: FormulaSourceProperty[] = []
+  let optionNames: Map<string, string> | undefined
+  let rowFormulas: Record<string, FormulaValue> | undefined
   const out: RowCell[] = []
   for (const cell of cells) {
     if (!isDynamicCell(cell)) {
@@ -176,14 +198,48 @@ async function resolveCells(tx: Tx, ctx: SessionContext, cells: readonly ActionC
       const read = await readRow(tx, context.triggerPageId)
       if (read === null) throw new StepSkipped('not_found')
       row = read
-      types = new Map(
-        (
-          await tx.query<{ id: string; type: string }>(
-            `SELECT pr.id, pr.type FROM property pr JOIN page p ON p.data_source_id = pr.data_source_id WHERE p.id = $1 AND pr.deleted_at IS NULL`,
-            [context.triggerPageId],
-          )
-        ).map((p) => [p.id, p.type]),
+      props = await tx.query<FormulaSourceProperty>(
+        `SELECT pr.id, pr.name, pr.type::text AS type, pr.config FROM property pr JOIN page p ON p.data_source_id = pr.data_source_id
+          WHERE p.id = $1 AND pr.deleted_at IS NULL`,
+        [context.triggerPageId],
       )
+      types = new Map(props.map((p) => [p.id, p.type]))
+    }
+    if (cell.from.kind === 'formula') {
+      // 수식 — 일하는 행의 속성으로 지금 스키마에서 다시 컴파일한다. 속성이 사라졌거나 타입이 바뀌어 깨지면 정의가 깨진 것이다(실패 · ④)
+      const targetTypes =
+        targetDataSourceId === null
+          ? types
+          : new Map(
+              (
+                await tx.query<{ id: string; type: string }>(`SELECT id, type::text AS type FROM property WHERE data_source_id = $1 AND deleted_at IS NULL`, [targetDataSourceId])
+              ).map((p) => [p.id, p.type]),
+            )
+      const want = formulaTypeForSlotTarget(targetTypes.get(cell.propertyId) ?? '')
+      const compiled = compileFormula(cell.from.expression, formulaSchemaOf(props))
+      if (want === null || !compiled.ok || compiled.value.resultType !== want) throw new StepFailed('invalid_formula')
+      if (optionNames === undefined) {
+        const lists = await readOptionsOf(tx, props.filter((p) => isOptionType(p.type)).map((p) => p.id))
+        optionNames = new Map([...lists.values()].flatMap((list) => list.map((o): [string, string] => [o.id, o.name])))
+      }
+      const names = optionNames
+      const cellsOfRow = row.properties
+      const typeOf = types
+      rowFormulas ??= evaluateRowFormulas(compileLiveFormulas(props), (id) => typeOf.get(id) ?? null, cellsOfRow, (id) => names.get(id) ?? null, { now: new Date(env.startedAt) })
+      const formulas = rowFormulas
+      const read = (id: string): FormulaValue => {
+        if (id in formulas) return formulas[id] ?? null
+        const type = typeOf.get(id)
+        return type !== undefined && isMvpPropertyType(type) ? cellToFormulaValue(type, cellsOfRow[id], (o) => names.get(o) ?? null) : null
+      }
+      let result: FormulaValue = null
+      try {
+        result = evaluateFormula(compiled.value, read, { now: new Date(env.startedAt) })
+      } catch {
+        result = null // 계산 오류는 빈 값(폴백 · 오류 아님)
+      }
+      out.push({ propertyId: cell.propertyId, value: formulaToCellValue(targetTypes.get(cell.propertyId) ?? '', result) })
+      continue
     }
     // 원본 속성이 사라졌거나 옮길 수 없는 타입이 됐다 — 정의가 깨졌다(실패 · ④)
     const type = types.get(cell.from.propertyId)
@@ -378,7 +434,7 @@ async function execute(tx: Tx, ctx: SessionContext, action: StoredAction, contex
       const { dataSourceId, templateId } = action.config
       const gate = await openDataSource(tx, ctx, dataSourceId, 'create_child')
       if (isRowFailure(gate)) return rejected(gate.ok ? 'not_found' : gate.reason)
-      const cells = await resolveCells(tx, ctx, action.config.cells, context, env)
+      const cells = await resolveCells(tx, ctx, action.config.cells, context, env, dataSourceId)
       if (templateId === null) {
         const made = await createRowIn(tx, ctx, dataSourceId, { cells, filledBy: 'automation', origin })
         return made.ok ? { pageId: made.value.id } : rejected(made.reason)

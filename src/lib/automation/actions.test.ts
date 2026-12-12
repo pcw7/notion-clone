@@ -122,6 +122,17 @@ test('★ 값 슬롯 — 고정 값 또는 동적 값(지금 · 일하는 행의
   assert.ok(parseActions([{ type: 'add_page_to', config: { v: 1, dataSourceId: ds, cells: [copy] } }]).ok, '다른 표에 행 추가도 동적 값을 받는다')
 })
 
+test('★ 값 슬롯 수식(VS-2) — 앞뒤 공백을 떼고 · 빈 식 · 문자열이 아닌 것 · 상한을 넘는 것은 거부', () => {
+  const formula = (expression: unknown) => ({ propertyId: 'x', from: { kind: 'formula', expression } })
+  assert.deepEqual(parseActions([edit([formula('  prop("a") * 2 ')])]), {
+    ok: true,
+    actions: [{ type: 'edit_property', config: { v: 1, cells: [{ propertyId: 'x', from: { kind: 'formula', expression: 'prop("a") * 2' } }] } }],
+  })
+  for (const bad of ['', '   ', 5, null, 'x'.repeat(10_001)]) {
+    assert.deepEqual(parseActions([edit([formula(bad)])]), { ok: false, problem: 'invalid', index: 0 }, String(bad).slice(0, 10))
+  }
+})
+
 const para = (id: string, children: unknown[] = [], type = 'paragraph') => ({ id, type, title: [], properties: {}, format: {}, children })
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const insert = (config: Record<string, unknown>) => ({ type: 'insert_blocks', config: { v: 1, ...config } })
