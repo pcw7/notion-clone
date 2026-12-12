@@ -228,7 +228,7 @@ export async function readRowDelta(
   const coverIds = rows.filter((r) => r.kind === 'row_upsert' && r.inView).map((r) => r.id)
   const covers =
     options.covers === true && view.value.gallery.cover !== 'none' && coverIds.length > 0
-      ? await readGalleryCovers(ctx, view.value.gallery.cover, coverIds)
+      ? await readGalleryCovers(ctx, view.value.gallery, coverIds)
       : undefined
   return {
     ok: true,

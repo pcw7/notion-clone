@@ -75,6 +75,11 @@ export function publicFileHref(view: Pick<PublicPageView, 'token'>, blockId: str
   return `/p/${view.token}/blocks/${blockId}/${kind}`
 }
 
+/** 갤러리 카드의 파일 속성 미리보기(GF-1) — 행 id + 속성 id 로 연다(파일 id 는 싣지 않는다). */
+export function publicCardHref(view: Pick<PublicPageView, 'token'>, rowId: string, propertyId: string): string {
+  return `/p/${view.token}/blocks/${rowId}/card?p=${encodeURIComponent(propertyId)}`
+}
+
 /** 블록 제목 안의 커스텀 이모지 그림(7c-3c) — 블록 id 로 연다(정본 §3.4 [보강] 커스텀 이모지 ⑨). */
 export function publicEmojiHref(view: Pick<PublicPageView, 'token'>, blockId: string, emojiId: string): string {
   return `/p/${view.token}/blocks/${blockId}/emoji/${emojiId}`

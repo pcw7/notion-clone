@@ -26,7 +26,7 @@ import { addDataSource, trashDataSource } from '../database/data-source.ts'
 import { applyRecordLayout } from '../database/layout.ts'
 import { addProperty, addSelectOption, deleteProperty, getSchema } from '../database/property.ts'
 import type { CellValue } from '../database/property-types.ts'
-import { createRow, trashRow } from '../database/row.ts'
+import { createRow, trashRow, updateCells } from '../database/row.ts'
 import { createTemplate } from '../database/template.ts'
 import { createView, setPersonalView, setViewColumn, updateView } from '../database/view.ts'
 import { withReadTransaction } from '../db/tx.ts'
@@ -750,6 +750,54 @@ describe('⑨ ★ 갤러리의 미리보기 그림 (PV-5)', () => {
     const files = await query<{ id: string }>(`SELECT id FROM file WHERE workspace_id = $1`, [g.boss.ctx.workspaceId])
     const out = JSON.stringify([...previews])
     assert.ok(files.every((f) => !out.includes(f.id)), '파일 id 는 싣지 않는다')
+  })
+
+  test('★ 파일 속성의 첫 이미지(GF-1) — card · 이미지가 아닌 파일은 건너뛴다 · 주소가 실제로 열린다 · 고르지 않은 속성 · 닫힌 행은 닫혀 있다 · 속성을 지우면 없음', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const g = await gallery()
+    const ctx = g.boss.ctx
+    const ds = g.db.dataSourceId
+    unwrap(await addProperty(ctx, ds, { name: '첨부', type: 'files' }))
+    unwrap(await addProperty(ctx, ds, { name: '다른 첨부', type: 'files' }))
+    const props = unwrap(await getSchema(ctx, ds)).properties
+    const chosen = props.find((p) => p.name === '첨부')!.id
+    const unchosen = props.find((p) => p.name === '다른 첨부')!.id
+    const text = await uploadFile(ctx, { bytes: new Uint8Array(16).fill(7), mime: 'text/plain', originalName: 'a.txt', kind: 'file' })
+    assert.ok(text.ok)
+    const img21 = await upload(g.boss, 21)
+    const img22 = await upload(g.boss, 22)
+    const put = async (rowId: string, propertyId: string, ...ids: string[]) =>
+      unwrap(await updateCells(ctx, rowId, { cells: [{ propertyId, value: { type: 'files', files: ids.map((id, i) => ({ id, name: `f${i}` })) } as CellValue }] }))
+    await put(g.ids.C, chosen, text.file.id, img21, img22) // 글 파일을 건너뛰고 첫 이미지 = img21
+    await put(g.ids.I, chosen, img22)
+    await put(g.ids.X, chosen, text.file.id) // 이미지가 하나도 없다
+    await put(g.ids.K, chosen, img21) // 상속을 끊은 행(표에 없다)
+    await put(g.ids.N, unchosen, img21) // 고르지 않은 속성에만 있다
+    unwrap(await updateView(ctx, g.db.defaultViewId, { gallery: { cover: 'property', cover_property_id: chosen } }))
+
+    const previews = await previewsOf(g.token)
+    assert.deepEqual(previews.get(g.ids.C), { kind: 'card', propertyId: chosen })
+    assert.deepEqual(previews.get(g.ids.I), { kind: 'card', propertyId: chosen })
+    assert.equal(previews.get(g.ids.X), null, '이미지가 아닌 파일뿐이면 없음')
+    assert.equal(previews.get(g.ids.N), null, '고르지 않은 속성의 이미지는 쓰지 않는다')
+    assert.ok(![g.ids.K, g.ids.T, g.template].some((id) => previews.has(id)), '공개로 열리지 않는 행')
+    const files = await query<{ id: string }>(`SELECT id FROM file WHERE workspace_id = $1`, [ctx.workspaceId])
+    const out = JSON.stringify([...previews])
+    assert.ok(files.every((f) => !out.includes(f.id)), '파일 id 는 싣지 않는다')
+
+    // 만든 주소가 실제로 열린다 — 행 id + 속성 id
+    assert.equal((await readPublicBlockFile(g.token, g.ids.C, 'card', chosen))?.bytes[8], 21)
+    assert.equal((await readPublicBlockFile(g.token, g.ids.I, 'card', chosen))?.bytes[8], 22)
+    assert.equal(await readPublicBlockFile(g.token, g.ids.X, 'card', chosen), null, '이미지 없는 행')
+    assert.equal(await readPublicBlockFile(g.token, g.ids.K, 'card', chosen), null, '상속을 끊은 행')
+    assert.equal(await readPublicBlockFile(g.token, g.ids.N, 'card', unchosen), null, '뷰가 고르지 않은 속성은 열지 않는다')
+    assert.equal(await readPublicBlockFile(g.token, g.ids.C, 'card'), null, '속성 id 가 없다')
+    assert.equal(await readPublicBlockFile(g.token, g.ids.C, 'card', 'x'.repeat(21)), null, '모르는 속성 id')
+
+    // 속성을 지우면 없음(오류 아님) — 설정은 그대로 남는다
+    unwrap(await deleteProperty(ctx, ds, chosen))
+    assert.ok([...(await previewsOf(g.token)).values()].every((p) => p === null))
+    assert.equal(await readPublicBlockFile(g.token, g.ids.C, 'card', chosen), null, '지운 속성')
   })
 
   test('미리보기 "없음" — 어떤 행에도 그림이 없다', async (t) => {

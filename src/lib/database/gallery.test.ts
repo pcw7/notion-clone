@@ -19,6 +19,7 @@ import {
   GALLERY_ASPECTS,
   GALLERY_COVERS,
   GALLERY_SIZES,
+  galleryMergeIssues,
   mergeGalleryLayout,
   readGalleryLayout,
   showsCardCovers,
@@ -71,9 +72,42 @@ describe('③ 합치기', () => {
   })
 })
 
+describe('⑤ 파일 속성 미리보기(GF-1)', () => {
+  const id = 'a'.repeat(21)
+  const types = new Map([[id, 'files'], ['b'.repeat(21), 'text']])
+
+  test('읽기 — property 는 속성 id 와 함께만 · id 가 없으면(손상) 없음', () => {
+    assert.deepEqual(readGalleryLayout({ gallery: { cover: 'property', cover_property_id: id, cover_size: 'small' } }), {
+      cover: 'property', cover_size: 'small', cover_aspect: 'cover', cover_property_id: id,
+    })
+    assert.equal(readGalleryLayout({ gallery: { cover: 'property' } }).cover, 'none')
+    // property 가 아니면 속성 id 는 읽지 않는다
+    assert.equal('cover_property_id' in readGalleryLayout({ gallery: { cover: 'page_cover', cover_property_id: id } }), false)
+  })
+
+  test('검증 — 이 표의 files 속성만 · 글이 아니면 거부', () => {
+    assert.deepEqual(validateGalleryPatch({ cover: 'property', cover_property_id: id }, types), [])
+    assert.equal(validateGalleryPatch({ cover: 'property', cover_property_id: 'b'.repeat(21) }, types)[0]?.path, 'gallery.cover_property_id')
+    assert.equal(validateGalleryPatch({ cover: 'property', cover_property_id: 'c'.repeat(21) }, types).length, 1)
+    assert.equal(validateGalleryPatch({ cover: 'property', cover_property_id: 7 }, types).length, 1)
+    assert.equal(validateGalleryPatch({ cover: 'property', cover_property_id: '' }, types).length, 1)
+  })
+
+  test('합치기 — property 가 아니면 속성 id 는 버린다 · 일관성(galleryMergeIssues)', () => {
+    const withProp = { cover: 'property', cover_size: 'medium', cover_aspect: 'cover', cover_property_id: id } as const
+    assert.deepEqual(mergeGalleryLayout(withProp, { cover_size: 'large' }), { ...withProp, cover_size: 'large' })
+    assert.deepEqual(mergeGalleryLayout(withProp, { cover: 'page_cover' }), { cover: 'page_cover', cover_size: 'medium', cover_aspect: 'cover' })
+    assert.deepEqual(galleryMergeIssues(withProp, { cover_size: 'large' }), [])
+    const noId = mergeGalleryLayout(DEFAULT_GALLERY_LAYOUT, { cover: 'property' })
+    assert.equal(galleryMergeIssues(noId, { cover: 'property' }).length, 1, "'property' 인데 속성이 없다")
+    const stray = mergeGalleryLayout(DEFAULT_GALLERY_LAYOUT, { cover_property_id: id })
+    assert.equal(galleryMergeIssues(stray, { cover_property_id: id }).length, 1, 'property 가 아닌데 속성만')
+  })
+})
+
 describe('④ 저장 CHECK 과 같은 목록', () => {
-  test('CHECK 을 마지막으로 세운 0125 의 값들과 같다', () => {
-    const sql = readFileSync(new URL('../../../db/migrations/0125_gallery_page_cover.sql', import.meta.url), 'utf8')
+  test('CHECK 을 마지막으로 세운 0196 의 값들과 같다', () => {
+    const sql = readFileSync(new URL('../../../db/migrations/0196_gallery_property_cover.sql', import.meta.url), 'utf8')
     const listOf = (key: string) => {
       const m = sql.match(new RegExp(`'${key}'\\) IN \\(([^)]*)\\)`))
       assert.ok(m, key)

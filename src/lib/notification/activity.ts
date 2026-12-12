@@ -102,14 +102,19 @@ export const ACTIVITY_COALESCE_MINUTES = 5
  * 이벤트가 `ACTIVITY_COALESCE_MINUTES` 분 안에 있으면 남기지 않고 null. 접기는 저장할 때 한다 — 조회 때 접으면 타자 하나마다 행이 쌓인다.
  */
 export async function recordCoalescedActivity(tx: Tx, ctx: ActivityActor, input: ActivityInput): Promise<ActivityEvent | null> {
+  if (await wouldCoalesce(tx, ctx, input)) return null
+  return recordActivity(tx, ctx, input)
+}
+
+/** 지금 남기려 하면 접히는가 — 접히면 바뀐 블록을 알아내는 일(본문 읽기)을 건너뛸 수 있다(UP-2). 접는 조건은 `recordCoalescedActivity` 와 같다. */
+export async function wouldCoalesce(tx: Tx, ctx: ActivityActor, input: Pick<ActivityInput, 'pageId' | 'type'>): Promise<boolean> {
   const recent = await tx.queryMaybe<{ id: string }>(
     `SELECT id FROM activity_event
       WHERE page_id = $1 AND actor_id = $2 AND type = $3 AND created_at > now() - make_interval(mins => $4)
       LIMIT 1`,
     [input.pageId, ctx.userId, input.type, ACTIVITY_COALESCE_MINUTES],
   )
-  if (recent !== null) return null
-  return recordActivity(tx, ctx, input)
+  return recent !== null
 }
 
 export type StoredEvent = {
