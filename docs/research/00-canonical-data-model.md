@@ -6697,7 +6697,7 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    멘션 옆의 리마인더를 값의 일부가 아니라 따로 둔다)에 두는 것을 제안한다. 그래야 API 의 `mention.date` 모양이 그대로이고 `validateDateObject` 를
 >    건드리지 않는다. 같은 `reminder` 표를 쓴다(`block_id` = 그 블록 · `property_id` null — 아래 리마인더 머리).
 
-**[보강 RM-2] 본문 날짜 칩의 리마인더 — 집합 비교 · 받는 사람 = 쓴 사람 · 미루지 않는다** ⟨F-11-10 / 마이그레이션 없음⟩
+**[보강 RM-2] 본문 날짜 칩의 리마인더 — 집합 비교 · 받는 사람 = 쓴 사람 · 미루지 않는다** ⟨F-11-10 / 마이그레이션 0190(색인)⟩
 
 > ① **attr** — 멘션 노드의 별도 attr `reminder: { lead_minutes, time_zone } | null`(기본 null — 옛 문서는 그대로). **id 가 없다**(복사 · 붙여넣기가 id 를
 >    겹치게 하고, 참여자가 남의 리마인더 id 를 적을 수 있다). `lead_minutes` 는 그 날짜 값의 모양에 맞는 목록만(`leadsFor` — 날짜만 0 · 1440 · 2880 ·
@@ -6725,6 +6725,10 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    계산 — 표를 읽지 않는다). 읽기 전용에서도 종은 보이고 고를 수 없다. **공개 페이지는 종을 그리지 않는다**(남의 알림 설정을 밖에 내보이지 않는다).
 > ⑥ **`@` 메뉴** — `remind` · `reminder` · `리마인더` · `알림` 으로 시작하면 뒤를 `dateMentionCandidates` 로 읽어 "리마인더: 내일 오전 9시"(리드 0 · 지금 브라우저의
 >    타임존). 메뉴가 공백에서 닫히므로 `remind내일` · `리마인더내일` · `알림12월25일` 꼴이다(앞머리 뒤 `:` 는 받는다).
+> ⑦ **색인(마이그레이션 0190)** — ②의 조회(`page_id = $1 AND property_id IS NULL`)는 **본문 투영마다** 돈다. 0072 의 부분 UNIQUE 는
+>    `property_id IS NOT NULL` 이라 쓰이지 않아, 색인이 없으면 투영마다 표 전체를 훑는다 — `ix_reminder_page (page_id)`(전체 — 페이지
+>    FK CASCADE 의 길도 같다). `block_id` FK(CASCADE)도 투영이 블록 행을 지울 때마다 찾는다 — `ix_reminder_block (block_id)`(0072 부터
+>    없던 것 · 검토에서 찾음).
 
 **[보강] 리마인더 — 날짜 속성 먼저 · 시각은 셀과 함께 움직인다** ⟨히스토리 · 활동 4c-1 · F-11-10 / 마이그레이션 0072⟩
 
