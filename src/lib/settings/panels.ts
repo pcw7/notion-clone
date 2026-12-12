@@ -23,6 +23,7 @@ import { canSeePlan } from '../billing/overview.ts'
 import { canSeeEmojiLibrary } from '../emoji/custom-emoji.ts'
 import { canExportWorkspace } from '../export/download.ts'
 import { canManageSiteDomain } from '../publish/site.ts'
+import { canManageAdminRoles } from '../workspace/admin-role.ts'
 import { canDeleteWorkspace } from '../workspace/delete.ts'
 import { canSeeGroups } from '../workspace/group.ts'
 import { canManageGuests } from '../workspace/guest.ts'
@@ -57,6 +58,8 @@ export const SETTING_PANELS = [
   { id: 'invites', section: 'workspace.people', visible: (ctx: SessionContext) => canInvite(ctx.role) },
   { id: 'guests', section: 'workspace.people', visible: (ctx: SessionContext) => canManageGuests(ctx.role) },
   { id: 'groups', section: 'workspace.people', visible: (ctx: SessionContext) => canSeeGroups(ctx.role) },
+  // 관리 역할(AR-2 · F-17-13) — owner 의 로그인 세션만(`canManageAdminRoles` — 명령의 사람 문과 같은 함수). 요금제(Enterprise)가 아니면 패널이 그렇다고 말한다.
+  { id: 'admin-roles', section: 'workspace.people', visible: (ctx: SessionContext) => canManageAdminRoles(ctx) },
   { id: 'export', section: 'workspace.general', visible: (ctx: SessionContext) => canExportWorkspace(ctx) },
   // 스스로 나가기(10o-3) — 게스트 아닌 멤버. 일반 절의 끝("위험 구역"). 마지막 owner 인지는 명령(`leaveWorkspace`)이 센다.
   { id: 'leave', section: 'workspace.general', visible: (ctx: SessionContext) => canLeaveWorkspace(ctx.role) },

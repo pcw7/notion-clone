@@ -73,6 +73,14 @@ const toRole = (row: RoleRow, memberCount: number): AdminRole => ({
 const isOwnerSession = (ctx: SessionContext): boolean => ctx.role === 'owner' && isLoginSession(ctx)
 
 /**
+ * 관리 역할을 만들고 · 주고 · 거둘 수 있는 사람인가(AR-2) — 설정의 패널 · 멤버 목록의 고르개가 서는지 정한다. 명령의 사람 문과 **같은 판정**이다
+ * (요금제는 따로 — 명령이 다시 묻고, 화면은 요금제가 아니라고 말한다).
+ */
+export function canManageAdminRoles(ctx: SessionContext): boolean {
+  return isOwnerSession(ctx)
+}
+
+/**
  * 트랜잭션 안의 문 — owner 인가(지금 역할을 다시 읽는다) · 요금제. 통과하면 null.
  */
 async function gateIn(tx: Tx, ctx: SessionContext, lock = true): Promise<AdminRoleFailure | null> {
