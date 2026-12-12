@@ -70,7 +70,7 @@ export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & Bookma
    * 멘션 노드가 그릴 이름 — 사람이면 이름, 페이지면 제목. 볼 수 없거나 없으면 `null`, 모르면 `undefined`. 노드에는 id 뿐이다
    * (정본 §3.9 `link_edge` 절) — 서버가 권한으로 거른 맵에서 읽는다(`block/mention-candidates.ts` `loadMentionLabels`).
    */
-  mentionLabel: (kind: 'user' | 'page', id: string) => string | null | undefined
+  mentionLabel: (kind: 'user' | 'page' | 'group', id: string) => string | null | undefined
   /**
    * 커스텀 이모지 멘션(7c-3a)이 그릴 이름 — 이 워크스페이스의 것이면 `{ name, deleted }`(지운 것도), 아니면 `null`, 모르면 `undefined`.
    * 노드에는 id 뿐이다 — 서버의 이름 맵(`loadMentionLabels` 의 `emoji` · 정본 §3.4 [보강] 커스텀 이모지 ⑦).
@@ -480,7 +480,8 @@ function mentionNodeView(node: PmNode, view: EditorView, getPos: () => number | 
     mark.textContent = ' ✓'
     dom.append(mark)
   }
-  if (target.kind === 'user') {
+  if (target.kind === 'user' || target.kind === 'group') {
+    // 그룹 멘션(GM-1)도 사람 칩과 같은 모양 — `@그룹이름`(링크가 아니다)
     dom.classList.add('blk-mention-user')
     return { dom, stopEvent: () => true }
   }

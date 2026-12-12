@@ -5,7 +5,7 @@
  * 옮기는 것이 여기다: 볼 수 있으면 이름, 볼 수 없으면(`null`) 그렇다고, 아직 모르면(`undefined`) 자리 표시.
  */
 
-export type MentionKind = 'user' | 'page'
+export type MentionKind = 'user' | 'page' | 'group'
 
 export type MentionDisplay = {
   readonly text: string
@@ -15,13 +15,15 @@ export type MentionDisplay = {
 
 export function mentionDisplay(kind: MentionKind, label: string | null | undefined): MentionDisplay {
   if (kind === 'user') return { text: `@${label ?? (label === null ? '알 수 없는 사용자' : '…')}`, denied: false }
+  if (kind === 'group') return { text: `@${label ?? (label === null ? '알 수 없는 그룹' : '…')}`, denied: false }
   if (label === null) return { text: '볼 수 없는 페이지', denied: true }
   return { text: label === undefined ? '페이지' : label || '제목 없음', denied: false }
 }
 
 /** 멘션 attr 이 가리키는 대상 — 노션 공개 API 모양(`mention.user.id` · `mention.page.id`). 그 밖의 멘션(날짜 …)이면 null. */
 export function mentionTargetOf(attrs: unknown): { kind: MentionKind; id: string } | null {
-  const m = attrs as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown } } | null
+  const m = attrs as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown }; group?: { id?: unknown } } | null
+  if (m?.type === 'group' && typeof m.group?.id === 'string') return { kind: 'group', id: m.group.id }
   if (m?.type === 'user' && typeof m.user?.id === 'string') return { kind: 'user', id: m.user.id }
   if (m?.type === 'page' && typeof m.page?.id === 'string') return { kind: 'page', id: m.page.id }
   return null

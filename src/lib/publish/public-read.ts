@@ -56,6 +56,8 @@ export type PublicPageView = {
   readonly pages: ReadonlyMap<string, readonly RichTextRun[]>
   /** 멘션된 이 워크스페이스 사람의 이름. */
   readonly people: ReadonlyMap<string, string>
+  /** 멘션된 이 워크스페이스의 살아 있는 그룹의 이름(GM-1) — 사람 이름과 같게 싣는다. 없는 id 는 "알 수 없는 그룹". */
+  readonly groups: ReadonlyMap<string, string>
   /**
    * 문서(본문 · 페이지 제목)에 나오는 커스텀 이모지의 이름(7c-3c) — id(소문자) → `{ name, deleted }`. 지운 것도 이름을 준다(`:이름:`
    * 글자로 그린다). 이 워크스페이스에 없는 id 는 없다(그리지 않는다). 정본 §3.4 [보강] 커스텀 이모지 ⑨.
@@ -151,6 +153,15 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
             [mentions.people, target.workspaceId],
           )
 
+    // 그룹 멘션(GM-1) — 사람 멘션과 같게(이름을 싣는다 · 이 워크스페이스의 살아 있는 그룹만 · 아니면 "알 수 없는 그룹")
+    const groups =
+      mentions.groups.length === 0
+        ? []
+        : await tx.query<{ id: string; name: string }>(
+            `SELECT id, name FROM "group" WHERE id = ANY($1::uuid[]) AND workspace_id = $2 AND deleted_at IS NULL`,
+            [mentions.groups, target.workspaceId],
+          )
+
     return {
       ok: true,
       value: {
@@ -165,6 +176,7 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
         doc,
         pages: new Map(titles.map((row) => [row.id, readTitle(row.properties)])),
         people: new Map(people.map((row) => [row.id, row.name])),
+        groups: new Map(groups.map((row) => [row.id, row.name])),
         emoji: new Map(emoji.map((row) => [row.id, { name: row.name, deleted: row.deleted }])),
         table: isDatabase ? await readPublicTableIn(tx, target, options.window ?? {}, options.window?.v ?? []) : null,
         query: options.window ?? {},
@@ -324,9 +336,10 @@ function bookmarkUrlsOf(blocks: readonly EditorBlock[]): string[] {
   return [...out]
 }
 
-function mentionsOf(blocks: readonly EditorBlock[]): { pages: string[]; people: string[]; emoji: string[] } {
+function mentionsOf(blocks: readonly EditorBlock[]): { pages: string[]; people: string[]; groups: string[]; emoji: string[] } {
   const pages = new Set<string>()
   const people = new Set<string>()
+  const groups = new Set<string>()
   const emoji = new Set<string>()
   const visitRuns = (runs: readonly RichTextRun[]): void => {
     for (const id of emojiIdsOf(runs)) emoji.add(id)
@@ -334,6 +347,7 @@ function mentionsOf(blocks: readonly EditorBlock[]): { pages: string[]; people: 
       const target = mentionTarget(run)
       if (target?.kind === 'page') pages.add(target.id)
       else if (target?.kind === 'user') people.add(target.id)
+      else if (target?.kind === 'group') groups.add(target.id)
     }
   }
   const visit = (block: EditorBlock): void => {
@@ -344,7 +358,7 @@ function mentionsOf(blocks: readonly EditorBlock[]): { pages: string[]; people: 
     for (const child of block.children ?? []) visit(child)
   }
   for (const block of blocks) visit(block)
-  return { pages: [...pages], people: [...people], emoji: [...emoji] }
+  return { pages: [...pages], people: [...people], groups: [...groups], emoji: [...emoji] }
 }
 
 /**

@@ -7525,6 +7525,28 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >       칸 안에서 민다 · 패널을 96px 로 묶어도 탭이 넘치지 않는다 · 분석 패널과 함께 지연 로드). 검색창의 기록은 페이지 화면의 첫 JS 에 든다(검색창이
 >       레이아웃에 있다 — 함수 하나와 effect 하나).
 
+**[보강 GM-1] 그룹 멘션 — 본문 · 코멘트의 `@그룹` 이 그 그룹의 살아 있는 멤버에게 멘션 알림을 보낸다** ⟨F-05-09 · 마이그레이션 0194 · 2026-12-13⟩
+
+> 사람 멘션이 지나는 길에 그룹을 더한다. 화면(고르개 · 칩의 모양)은 GM-2.
+>
+> ① **런 모양** — 사람 멘션과 같은 꼴: `{ type:'mention', mention:{ type:'group', group:{ id } } }`. `mentionTarget()` 이 `kind:'group'` 으로 읽고
+>    문서 · 코멘트 계약 검증은 id 가 uuid 가 아니면 거부한다. 표시 텍스트는 싣지 않는다(`plain_text` 비움 — 사람 · 페이지와 같다).
+> ② **`link_edge.target_kind` 에 `'group'`**(0194 — CHECK 를 `('page','user','group')` 으로 · 모르는 값은 계속 거부). 투영은 **이 워크스페이스의 살아
+>    있는 그룹**(`deleted_at IS NULL`)만 엣지로 만든다 — 남의 워크스페이스 · 지운 · 없는 id 는 엣지가 없다(사람 멘션은 엣지를 만들고 알림에서 거르지만,
+>    그룹은 id 가 곧 조직 구조라 엣지 단계에서 거른다). 새 그룹 멘션 = 엣지의 전후 차이(사람의 `usersBefore` 와 같은 방식 · L3) — 다시 저장해도 다시 알리지 않는다.
+> ③ **알림** — 새 그룹 멘션마다 그 그룹의 **살아 있는 멤버**(`group_member.removed_at IS NULL` · 이 워크스페이스의 활동 중인 멤버)에게 `mention`.
+>    한 사람당 한 행 · 나 자신 제외 · **같은 저장에서 직접 멘션도 받은 사람 · 그룹 둘에 든 사람도 한 번**(받는 사람을 한 집합으로 모은 뒤 한 번에 넣는다).
+>    받는 사람이 몇이든 `INSERT … SELECT` 한 문장이다. 뮤트(`none`) · 활성 뷰어 억제(AW-2)는 사람 멘션과 같다. **볼 수 없는 사람**은 알림이 만들어져도
+>    인박스가 읽을 때 권한을 다시 검사해 거른다(§3.8 ② · `inbox.ts`) — 그 거르기를 여기서 되풀이하지 않는다.
+>    **게스트가 넣은 그룹 멘션은 알리지 않는다**(엣지는 남는다 — 게스트는 그룹 목록을 보지 못한다). 판정은 `SessionContext.role`.
+>    코멘트 안의 그룹 멘션도 같은 규칙이다(고칠 때는 새로 든 그룹만 · 멘션된 그룹의 멤버는 코멘트 알림을 따로 받지 않는다).
+> ④ **후보**(`mention-candidates`) — `kind:'group'` · 이 워크스페이스의 살아 있는 그룹 중 이름이 검색어를 담는 것 · 최대 5개 · `memberCount`(활동 중인 멤버 수).
+>    빈 `@` 에는 싣지 않는다 · **게스트에게는 주지 않는다**(`canListMembers`). 사람 다음 · 페이지 앞.
+> ⑤ **이름** — `loadMentionLabels` 가 `groups`(id → 이름 · 지웠거나 모르면 null → "알 수 없는 그룹")를 준다. 사람 이름과 같게 게스트에게도 준다(본문의 칩이
+>    그리는 글자). 공개 화면(`public-read`)도 사람 이름과 같은 규칙으로 이 워크스페이스의 살아 있는 그룹 이름을 싣는다.
+> ⑥ **안 더한 길** — Markdown 내보내기 · 가져오기 · 검색 색인 · 번역 · 공개 API 의 멘션 입력은 사람 멘션과 같이 `plain_text` 가 비어 있어 같은 경로로 지난다
+>    (공개 API 의 읽기는 알 수 없는 멘션을 그대로 보인다 · 쓰기는 `user` · `page` 만 받는다).
+
 ---
 
 ### 3.9 코멘트 · 검색 ⟨U-6 · X-8⟩
@@ -7901,7 +7923,7 @@ CREATE INDEX ON favorite (user_id, workspace_id, order_key);
 CREATE TABLE link_edge (
   source_page_id  uuid NOT NULL REFERENCES block(id) ON DELETE CASCADE,
   source_block_id uuid NOT NULL,               -- 본문 블록. FK 없음 — 그 행은 Y.Doc 의 투영이다 [X-1]
-  target_kind     text NOT NULL CHECK (target_kind IN ('page','user')),
+  target_kind     text NOT NULL CHECK (target_kind IN ('page','user','group')),   -- 'group' 은 0194 · [보강 GM-1]
   target_id       uuid NOT NULL,               -- 다형. FK 없음 — 지워진 대상은 조회가 거른다
   created_at      timestamptz NOT NULL,
   PRIMARY KEY (source_block_id, target_kind, target_id)

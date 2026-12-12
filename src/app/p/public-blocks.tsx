@@ -132,6 +132,10 @@ function RunView({ run, view, blockId }: { run: RichTextRun; view: PublicPageVie
       const name = view.people.get(target.id)
       return decorate(run, <span className="pub-mention">@{name ?? '알 수 없는 사람'}</span>)
     }
+    if (target?.kind === 'group') {
+      const name = view.groups.get(target.id)
+      return decorate(run, <span className="pub-mention">@{name ?? '알 수 없는 그룹'}</span>)
+    }
     // 날짜 멘션(RM-1) — 보는 사람마다 "오늘" 이 다르므로 절대 날짜로(오늘 · 내일을 쓰지 않는다)
     const date = readDateMention(run.mention)
     if (date !== null) return decorate(run, <span className="pub-mention pub-mention-date" title={dateMentionTitle(date)}>{dateMentionLabel(date, null)}</span>)

@@ -103,6 +103,7 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
           labels: {
             users: (body.users ?? {}) as PreviewLabels['users'],
             pages: (body.pages ?? {}) as PreviewLabels['pages'],
+            groups: (body.groups ?? {}) as NonNullable<PreviewLabels['groups']>,
             pageIcons: (body.pageIcons ?? {}) as PreviewLabels['pageIcons'],
           },
         })

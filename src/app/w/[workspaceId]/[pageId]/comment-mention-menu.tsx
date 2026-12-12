@@ -41,7 +41,8 @@ export default function CommentMentionMenu({
       fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(query)}`, { signal: stop.signal })
         .then((res) => (res.ok ? res.json() : { candidates: [] }))
         .then((data: { candidates?: Candidate[] }) => {
-          setItems((data.candidates ?? []).slice(0, 8))
+          // 그룹 후보(GM-1)는 고르개 화면(GM-2)이 생길 때까지 올리지 않는다
+          setItems((data.candidates ?? []).filter((c) => (c.kind as string) !== 'group').slice(0, 8))
           setActive(0)
           setLoaded(true)
         })

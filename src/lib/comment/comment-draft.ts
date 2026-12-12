@@ -12,6 +12,7 @@
  */
 
 import {
+  groupMentionRun,
   mentionTarget,
   pageMentionRun,
   sameAnnotations,
@@ -38,7 +39,7 @@ const UNKNOWN_PAGE = '접근할 수 없는 페이지'
 /** 입력 글에 넣을 이름표 — 줄바꿈은 공백으로(이름표가 줄을 가르지 않게). */
 export function mentionLabel(name: string | null, kind: MentionTarget['kind']): string {
   const base = (name ?? '').replace(/\s+/g, ' ').trim()
-  return `@${base === '' ? (kind === 'user' ? UNKNOWN_USER : UNKNOWN_PAGE) : base}`
+  return `@${base === '' ? (kind === 'user' ? UNKNOWN_USER : kind === 'group' ? '알 수 없는 그룹' : UNKNOWN_PAGE) : base}`
 }
 
 const isPlain = (run: RichTextRun): boolean =>
@@ -97,7 +98,7 @@ export function draftToRuns(text: string, mentions: readonly DraftMention[]): Ri
         const k = seen.get(label) ?? 0
         seen.set(label, k + 1)
         const target = targets[Math.min(k, targets.length - 1)]
-        out.push(target.kind === 'user' ? userMentionRun(target.id) : pageMentionRun(target.id))
+        out.push(target.kind === 'user' ? userMentionRun(target.id) : target.kind === 'group' ? groupMentionRun(target.id) : pageMentionRun(target.id))
         i += label.length
         from = i
         continue

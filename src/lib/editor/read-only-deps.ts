@@ -18,6 +18,8 @@ import type { EmojiLabel } from './mention-label.ts'
 
 export type PreviewLabels = {
   readonly users: Readonly<Record<string, string | null>>
+  /** 그룹 id → 이름(GM-1) — 없으면 비어 있는 것으로 읽는다. */
+  readonly groups?: Readonly<Record<string, string | null>>
   readonly pages: Readonly<Record<string, string | null>>
   readonly pageIcons: Readonly<Record<string, PageIcon>>
   /** 커스텀 이모지의 이름(7c-3a) — 본문의 이름 맵과 같은 모양. 없으면 모르는 것. */
@@ -56,7 +58,7 @@ export function readOnlyEditorDeps(workspaceId: string, labels: PreviewLabels): 
     uploadVideo: async () => ({ ok: false, message: '미리보기에서는 올릴 수 없습니다.' }),
     breadcrumbTrail: () => null,
     pageRefTitle: (id) => lookup(labels.pages, id),
-    mentionLabel: (kind, id) => lookup(kind === 'user' ? labels.users : labels.pages, id),
+    mentionLabel: (kind, id) => lookup(kind === 'user' ? labels.users : kind === 'group' ? (labels.groups ?? {}) : labels.pages, id),
     // 날짜 칩의 고르개(RM-1)는 미리보기에서 열리지 않는다
     dateEditable: () => false,
     emojiLabel: (id) => (labels.emoji !== undefined && Object.hasOwn(labels.emoji, id) ? labels.emoji[id] : undefined),

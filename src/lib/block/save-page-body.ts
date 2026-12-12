@@ -749,8 +749,8 @@ async function projectRows(
   // 상태가 없다. 차분이 낸 "처음 멘션된 사람"이 곧 알림 대상이다(L3). 행위자는 `ctx` — 멘션을 넣은 update 는
   // 미루지 않으므로 그 참여자의 세션이 여기까지 온다(`body-write.ts`).
   const edges = await projectLinkEdges(tx, pageId, projection.blocks)
-  if (edges.newUserIds.length > 0 && !quietMentions) {
-    await notifyMentions(tx, ctx, { pageId, blockId: edges.firstBlockId, userIds: edges.newUserIds })
+  if ((edges.newUserIds.length > 0 || edges.newGroupIds.length > 0) && !quietMentions) {
+    await notifyMentions(tx, ctx, { pageId, blockId: edges.firstBlockId, userIds: edges.newUserIds, groupIds: edges.newGroupIds })
   }
 
   // ── 본문 칩의 리마인더 (RM-2 · F-11-10) ────────────────────────────

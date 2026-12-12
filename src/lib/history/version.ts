@@ -157,7 +157,7 @@ export async function readVersion(ctx: SessionContext, pageId: string, versionId
   ydoc.destroy()
 
   const ids = mentionIdsOf(doc)
-  const labels = await loadMentionLabels(ctx, { userIds: ids.userIds, pageIds: [...ids.pageIds, ...pageRefIdsOf(doc.blocks)], emojiIds: ids.emojiIds })
+  const labels = await loadMentionLabels(ctx, { userIds: ids.userIds, pageIds: [...ids.pageIds, ...pageRefIdsOf(doc.blocks)], groupIds: ids.groupIds, emojiIds: ids.emojiIds })
   return { ok: true, value: { version: found.value.summary, doc, labels } }
 }
 
