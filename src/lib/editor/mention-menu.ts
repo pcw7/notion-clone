@@ -121,7 +121,7 @@ export function mentionMenuState(state: EditorState): MentionMenuState {
 
 /** 사람 · 페이지(id 만) 또는 날짜(RM-1 — `start` 는 `YYYY-MM-DD`). 날짜는 값 자체가 내용이라 `plainText` 도 함께 넣는다. */
 export type MentionPick =
-  | { readonly kind: 'user' | 'page'; readonly id: string }
+  | { readonly kind: 'user' | 'page' | 'group'; readonly id: string }
   | { readonly kind: 'date'; readonly start: string; readonly reminder?: ChipReminder }
 
 /**
@@ -141,7 +141,12 @@ export function insertMention(
     pick.kind === 'date'
       ? { mention: dateMentionAttr(pick.start), plainText: pick.start, reminder: readChipReminder(pick.reminder, pick.start) }
       : {
-          mention: pick.kind === 'user' ? { type: 'user', user: { id: pick.id } } : { type: 'page', page: { id: pick.id } },
+          mention:
+            pick.kind === 'user'
+              ? { type: 'user', user: { id: pick.id } }
+              : pick.kind === 'group'
+                ? { type: 'group', group: { id: pick.id } }
+                : { type: 'page', page: { id: pick.id } },
           plainText: '',
         }
   const node = state.schema.nodes[MENTION_NODE]?.create(attrs)

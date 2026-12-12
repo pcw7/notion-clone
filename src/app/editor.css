@@ -2202,6 +2202,8 @@ span.blk-equation {
   노드에는 id 뿐이고 이름은 노드 뷰가 권한으로 거른 맵에서 그린다(`node-views.ts`). 볼 수 없는 페이지는 자리만.
 */
 .blk-mention-user { color: #1d4ed8; font-weight: 500; }
+/* 그룹 칩(GM-2) — 사람 칩과 같은 글자색에 옅은 배경만 더해 구별한다 */
+.blk-mention-group { background: rgba(29, 78, 216, 0.1); border-radius: 3px; padding: 0 2px; }
 /* 볼 수 있는 페이지 칩은 `<a href>` 다(NV-3) — 글 속 링크의 밑줄(`.blk-editor a` — 글자색 밑줄)보다 앞선다 */
 .blk-mention-page,
 .blk-editor a.blk-mention-page { cursor: pointer; text-decoration: underline; text-decoration-color: #9ca3af; text-underline-offset: 3px; }
@@ -2226,6 +2228,7 @@ span.blk-equation {
 :root {
   @variant dark {
     .blk-mention-user { color: #93c5fd; }
+    .blk-mention-group { background: rgba(147, 197, 253, 0.16); }
     .blk-mention-denied { color: #6b7280; }
     .blk-mention-emoji-deleted { color: #6b7280; }
   }

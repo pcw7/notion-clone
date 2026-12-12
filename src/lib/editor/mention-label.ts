@@ -20,6 +20,12 @@ export function mentionDisplay(kind: MentionKind, label: string | null | undefin
   return { text: label === undefined ? '페이지' : label || '제목 없음', denied: false }
 }
 
+/** `@` 고르개의 그룹 행 부제 — "멤버 3명" (그룹 멘션 GM-2). 모르는 값은 0 으로 본다. */
+export function groupMemberCountLabel(count: number | null | undefined): string {
+  const n = typeof count === 'number' && Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
+  return `멤버 ${n}명`
+}
+
 /** 멘션 attr 이 가리키는 대상 — 노션 공개 API 모양(`mention.user.id` · `mention.page.id`). 그 밖의 멘션(날짜 …)이면 null. */
 export function mentionTargetOf(attrs: unknown): { kind: MentionKind; id: string } | null {
   const m = attrs as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown }; group?: { id?: unknown } } | null

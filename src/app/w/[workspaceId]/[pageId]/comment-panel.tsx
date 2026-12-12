@@ -121,6 +121,7 @@ export function CommentPanel({
   const [editing, setEditing] = useState<{ id: string; value: FieldValue; lossy: boolean } | null>(null)
   /** 페이지 멘션의 지금 제목(모르거나 볼 수 없으면 null) — 사람은 `members` 에서 읽는다. */
   const [pageTitles, setPageTitles] = useState<Record<string, string | null>>({})
+  const [groupNames, setGroupNames] = useState<Record<string, string | null>>({})
   /** 본문에서 눌러 들어온 스레드 — 테두리로 표시하고 그리로 스크롤한다. */
   const [focused, setFocused] = useState<string | null>(null)
 
@@ -211,30 +212,38 @@ export function CommentPanel({
   useEffect(() => {
     if (state === null) return
     const missing = new Set<string>()
+    const missingGroups = new Set<string>()
     for (const t of state.discussions)
       for (const c of t.comments)
         for (const r of c.richText) {
           const m = mentionTarget(r)
           if (m?.kind === 'page' && !Object.hasOwn(pageTitles, m.id)) missing.add(m.id)
+          if (m?.kind === 'group' && !Object.hasOwn(groupNames, m.id)) missingGroups.add(m.id)
         }
-    if (missing.size === 0) return
+    if (missing.size === 0 && missingGroups.size === 0) return
     const ids = [...missing]
+    const groupIds = [...missingGroups]
     let alive = true
-    fetch(`/api/workspaces/${workspaceId}/mention-labels?pages=${ids.join(',')}`)
+    fetch(`/api/workspaces/${workspaceId}/mention-labels?pages=${ids.join(',')}&groups=${groupIds.join(',')}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { pages?: Record<string, string | null> } | null) => {
+      .then((data: { pages?: Record<string, string | null>; groups?: Record<string, string | null> } | null) => {
         if (!alive || data === null) return
-        setPageTitles((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, data.pages?.[id] ?? null])) }))
+        if (ids.length > 0) setPageTitles((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, data.pages?.[id] ?? null])) }))
+        if (groupIds.length > 0) setGroupNames((prev) => ({ ...prev, ...Object.fromEntries(groupIds.map((id) => [id, data.groups?.[id] ?? null])) }))
       })
       .catch(() => undefined)
     return () => {
       alive = false
     }
-  }, [state, pageTitles, workspaceId])
+  }, [state, pageTitles, groupNames, workspaceId])
 
-  /** 멘션이 가리키는 지금 이름 — 사람은 멤버 목록에서, 페이지는 제목 맵에서. 모르면 null. */
+  /** 멘션이 가리키는 지금 이름 — 사람은 멤버 목록에서, 그룹은 이름 맵에서, 페이지는 제목 맵에서. 모르면 null. */
   const targetName = (t: MentionTarget): string | null =>
-    t.kind === 'user' ? (state?.members.find((m) => m.userId === t.id)?.name ?? null) : (pageTitles[t.id] ?? null)
+    t.kind === 'user'
+      ? (state?.members.find((m) => m.userId === t.id)?.name ?? null)
+      : t.kind === 'group'
+        ? (groupNames[t.id] ?? null)
+        : (pageTitles[t.id] ?? null)
 
   /** 코멘트 본문 — 멘션은 칩(사람)이나 링크(페이지)로. */
   const bodyOf = (runs: readonly RichTextRun[]) =>
@@ -243,6 +252,13 @@ export function CommentPanel({
       if (t === null) return <span key={i}>{run.plain_text ?? ''}</span>
       const label = runsToDraft([run], targetName).text
       const chip = 'rounded bg-neutral-100 px-1 text-blue-700 dark:bg-neutral-800 dark:text-blue-300'
+      if (t.kind === 'group') {
+        return (
+          <span key={i} data-testid="comment-mention" data-mention-kind="group" data-group-id={t.id} className={`${chip} ring-1 ring-blue-200 dark:ring-blue-900`}>
+            {label}
+          </span>
+        )
+      }
       return t.kind === 'user' ? (
         <span key={i} data-testid="comment-mention" data-user-id={t.id} className={chip}>
           {label}
