@@ -7846,7 +7846,13 @@ async function main() {
 
       await send('Page.reload')
       await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('코멘트'))`, 15000)
-      check('패널을 연다', await clickText('코멘트'))
+      // 하이드레이션 전의 클릭은 버려진다 — 패널이 설 때까지 다시 누른다(CM-1 절의 openPanel 과 같다 · 전체 판 f1dfc1d 에서 홀로 돌려도 떨어졌다)
+      let panelOpened = false
+      for (let i = 0; i < 3 && !panelOpened; i += 1) {
+        await clickText('코멘트')
+        panelOpened = await waitFor(`!!document.querySelector('[role="dialog"][aria-label="코멘트"]')`, 4000)
+      }
+      check('패널을 연다', panelOpened)
       check('★ 스레드는 살아남아 "원본 없음"으로 보인다',
         await waitFor(`(document.querySelector('[role="dialog"][aria-label="코멘트"]')?.textContent ?? '').includes('원본 없음')`, 8000),
         await panelText())
