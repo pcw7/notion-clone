@@ -776,7 +776,7 @@ async function renderView({
       ? board.value.groups.flatMap((g) => g.rows.map((r) => r.id))
       : (tablePage?.value.rows.map((r) => r.id) ?? [])
   const galleryCovers =
-    (isGallery || isBoard) && view.value.gallery.cover !== 'none' ? await readGalleryCovers(ctx, view.value.gallery.cover, galleryCardIds) : {}
+    (isGallery || isBoard) && view.value.gallery.cover !== 'none' ? await readGalleryCovers(ctx, view.value.gallery, galleryCardIds) : {}
   const variant = variantOf(view.value.type)
 
   // ── relation 칸의 제목 ──

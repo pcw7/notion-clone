@@ -35310,6 +35310,33 @@ async function main() {
         check('★ 다시 열어도 페이지 커버의 카드다(서버 렌더)', await waitFor(`(() => {
           const g = document.querySelector('${card(withGallery)} [data-testid="db-gallery-cover"]')
           return !!g && g.style.background.includes('linear-gradient') && !!document.querySelector('${card(withImage)} [data-testid="db-gallery-cover-image"]') })()`, 15000))
+
+        // GF-1 — 파일 속성의 첫 이미지(정본 §3.6 [보강 GF-1]): 미리보기 고르개에 "속성: 첨부" 가 서고, 고르면 그 행의 첫 이미지가 카드에 선다 — 저장 · 다시 열어도
+        const form = new FormData()
+        form.append('file', new Blob([PNG], { type: 'image/png' }), 'gf1.png')
+        const up = await (await fetch(`${BASE}/api/workspaces/${workspaceId}/files`, { method: 'POST', headers: { cookie: authed.cookie, origin: BASE }, body: form })).json()
+        const filesProp = (await api('POST', `/data-sources/${db.dataSourceId}/properties`, { name: '첨부', type: 'files' })).body.property.id
+        await api('PATCH', `/rows/${plain}`, { cells: [{ propertyId: filesProp, value: { type: 'files', files: [{ id: up.file.id, name: 'gf1.png' }] } }] })
+        const fileSrc = `/api/workspaces/${workspaceId}/files/${up.file.id}/content`
+        await send('Page.reload', {})
+        await waitFor(`document.querySelectorAll('[data-testid="db-gallery-card"]').length === 3`, 15000)
+        await waitHydrated('[data-testid="db-gallery-layout-button"]')
+        await clickSelector('[data-testid="db-gallery-layout-button"]')
+        await waitFor(`!!document.querySelector('[data-testid="db-gallery-cover-select"]')`, 3000)
+        check('★ 미리보기 고르개에 그 표의 파일 속성이 "속성: 첨부" 로 선다',
+          await evaluate(`[...document.querySelectorAll('[data-testid="db-gallery-cover-select"] option')].some((o) => o.value === ${JSON.stringify(`property:${filesProp}`)} && o.textContent === '속성: 첨부')`))
+        await setSelect('[data-testid="db-gallery-cover-select"]', `property:${filesProp}`)
+        const fromFile = await waitFor(`(() => {
+          const img = document.querySelector('${card(plain)} [data-testid="db-gallery-cover-image"]')
+          return !!img && img.getAttribute('src') === ${JSON.stringify(fileSrc)} && img.complete && img.naturalWidth > 0
+            && !document.querySelector('${card(withImage)} [data-testid="db-gallery-cover-image"]') && !document.querySelector('${card(withGallery)} [data-testid="db-gallery-cover-image"]') })()`, 10000)
+        const savedGallery = (await api('GET', `/views/${gallery.id}`)).body?.view?.gallery
+        check('★ 파일 속성을 고르면 그 행의 첫 이미지가 카드에 선다 — 속성이 없는 행은 빈 자리 · 저장된다',
+          fromFile && savedGallery?.cover === 'property' && savedGallery?.cover_property_id === filesProp, JSON.stringify(savedGallery))
+        await send('Page.reload', {})
+        check('★ 다시 열어도 파일 속성의 카드다(서버 렌더)', await waitFor(`(() => {
+          const img = document.querySelector('${card(plain)} [data-testid="db-gallery-cover-image"]')
+          return !!img && img.getAttribute('src') === ${JSON.stringify(fileSrc)} })()`, 15000))
       } finally {
         images.closeAllConnections()
         await new Promise((r) => images.close(() => r()))

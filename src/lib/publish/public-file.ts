@@ -25,6 +25,7 @@ import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
 import { VIDEO_TYPE, readVideoSource } from '../block/video-block.ts'
 import { PAGE_TYPE } from '../block/types.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
+import { firstImageFileIdsOf } from '../database/gallery-covers.ts'
 import { fileStorage } from '../file/storage.ts'
 import { isUuid } from '../ids.ts'
 import { SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from '../block/synced-block.ts'
@@ -32,7 +33,7 @@ import { openablePagesIn, resolvePublicPageIn, webExposureIn, type PublicTarget 
 import type { AiCrawler, RobotsDirective } from './public-token.ts'
 
 /** 공개 파일의 종류 — 본문의 이미지 블록 · 페이지의 이미지 아이콘 · 본문의 파일 블록(F-1a — 내려받기로만 연다) · 비디오 · 페이지의 올린 이미지 커버(PC-4). */
-export const PUBLIC_FILE_KINDS = ['image', 'icon', 'file', 'video', 'cover'] as const
+export const PUBLIC_FILE_KINDS = ['image', 'icon', 'file', 'video', 'cover', 'card'] as const
 export type PublicFileKind = (typeof PUBLIC_FILE_KINDS)[number]
 
 export function isPublicFileKind(value: string): value is PublicFileKind {
@@ -65,12 +66,15 @@ async function readBytesOf(ref: PublicFileRef | null): Promise<PublicFile | null
 }
 
 /** 토큰 · 블록 id · 종류로 공개 파일을 연다. 열 수 없으면 null. */
-export async function readPublicBlockFile(token: string, blockId: string, kind: PublicFileKind): Promise<PublicFile | null> {
-  return readBytesOf(await findPublicBlockFile(token, blockId, kind))
+export async function readPublicBlockFile(token: string, blockId: string, kind: PublicFileKind, propertyId?: string): Promise<PublicFile | null> {
+  return readBytesOf(await findPublicBlockFile(token, blockId, kind, propertyId))
 }
 
-/** 토큰 · 블록 id · 종류로 공개 파일의 **행**을 연다(판정은 여기서 끝난다). 열 수 없으면 null. */
-export async function findPublicBlockFile(token: string, blockId: string, kind: PublicFileKind): Promise<PublicFileRef | null> {
+/**
+ * 토큰 · 블록 id · 종류로 공개 파일의 **행**을 연다(판정은 여기서 끝난다). 열 수 없으면 null.
+ * `card`(GF-1)만 속성 id 를 더 받는다 — 그 행이 든 표의 **갤러리 뷰가 그 files 속성을 미리보기로 고른 때만** 그 행의 첫 이미지를 연다.
+ */
+export async function findPublicBlockFile(token: string, blockId: string, kind: PublicFileKind, propertyId?: string): Promise<PublicFileRef | null> {
   if (!isUuid(blockId)) return null
   const found = await withReadTransaction(async (tx) => {
     const access = await resolvePublicPageIn(tx, token)
@@ -109,6 +113,20 @@ export async function findPublicBlockFile(token: string, blockId: string, kind: 
       // 페이지 커버(PC-4) — 페이지 행의 올린 이미지 커버만(데이터베이스 · 본문 블록 · 내장 커버 · 주소 커버는 없다)
       pageId = block.id
       fileId = block.type === PAGE_TYPE ? coverFileId(pageCoverOfFormat(block.format)) : null
+    } else if (kind === 'card') {
+      // 갤러리 카드의 파일 속성 미리보기(GF-1) — 행 페이지 + 그 표의 갤러리 뷰가 이 속성을 고른 때만(다른 속성 · 다른 파일 id 를 찍어 읽을 수 없다)
+      pageId = block.id
+      fileId = null
+      if (block.type === PAGE_TYPE && propertyId !== undefined && propertyId.length > 0) {
+        const chosen = await tx.queryMaybe<{ one: number }>(
+          `SELECT 1 AS one FROM view v JOIN page pg ON pg.data_source_id = v.data_source_id
+            WHERE pg.id = $1 AND v.owner_kind = 'database_view' AND v.type::text = 'gallery'
+              AND v.configuration #>> '{gallery,cover}' = 'property' AND v.configuration #>> '{gallery,cover_property_id}' = $2
+            LIMIT 1`,
+          [block.id, propertyId],
+        )
+        if (chosen !== null) fileId = (await firstImageFileIdsOf(tx, propertyId, [block.id])).get(block.id) ?? null
+      }
     } else {
       // 본문 블록 — 종류와 블록 타입이 맞아야 한다(image ↔ 이미지 블록 · file ↔ 파일 블록 — F-1a). 어긋나면 없는 것과 같다.
       const source =
@@ -123,7 +141,7 @@ export async function findPublicBlockFile(token: string, blockId: string, kind: 
       fileId = source?.kind === 'file' ? source.fileId : null
     }
     if (pageId === null || fileId === null) return null
-    const opens = kind === 'icon' || kind === 'cover'
+    const opens = kind === 'icon' || kind === 'cover' || kind === 'card'
       ? (await openablePagesIn(tx, root.workspaceId, root.rootId, [pageId])).has(pageId)
       : await bodyPageOpensIn(tx, root, block.ancestor_path, pageId)
     if (!opens) return null

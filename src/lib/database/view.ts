@@ -58,7 +58,7 @@ import { fitGroupByToType, isGroupableType, normalizeGroupBy, validateGroupBy, t
 import { isColorType, mergeTimelineLayout, readTimelineLayout, validateTimelinePatch, type LiveTimelineLayout, type TimelineLayout } from './timeline.ts'
 import { mergeChartLayout, readChartLayout, validateChartPatch, type ChartLayout } from './chart.ts'
 import { mergeMapLayout, readMapLayout, validateMapPatch, type MapLayout } from './map.ts'
-import { mergeGalleryLayout, readGalleryLayout, validateGalleryPatch, type GalleryLayout } from './gallery.ts'
+import { galleryMergeIssues, mergeGalleryLayout, readGalleryLayout, validateGalleryPatch, type GalleryLayout } from './gallery.ts'
 import { readFormulaConfig } from './formula-schema.ts'
 import { displayFormula } from '../formula/formula.ts'
 import {
@@ -1040,7 +1040,8 @@ export async function updateView(
       if (issues.length > 0) return fail('invalid_sorts', issues)
     }
     if (input.gallery !== undefined) {
-      const issues = validateGalleryPatch(input.gallery)
+      // 속성 id 는 이 데이터베이스의 살아 있는 files 속성이어야 한다(GF-1) — `types` 는 살아 있는 속성만 담는다
+      const issues = validateGalleryPatch(input.gallery, types)
       if (issues.length > 0) return fail('invalid_layout', issues)
     }
     if (input.chart !== undefined) {
@@ -1079,6 +1080,10 @@ export async function updateView(
     // 갤러리 레이아웃 — 잠근 행의 지금 값 위에 바꿀 키만 얹는다(동시에 다른 키를 바꾼 사람의 것을 덮지 않는다).
     const gallery =
       input.gallery === undefined ? null : mergeGalleryLayout(readGalleryLayout(current.configuration, input.type ?? current.type), input.gallery)
+    if (gallery !== null && input.gallery !== undefined) {
+      const issues = galleryMergeIssues(gallery, input.gallery)
+      if (issues.length > 0) return fail('invalid_layout', issues)
+    }
     const chart =
       input.chart === undefined ? null : mergeChartLayout(readChartLayout(current.configuration), input.chart)
     const map = input.map === undefined ? null : mergeMapLayout(readMapLayout(current.configuration), input.map)

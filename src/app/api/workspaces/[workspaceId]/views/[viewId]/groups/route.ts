@@ -75,7 +75,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     }
     const covers =
       view.ok && showsCardCovers(view.value.type) && view.value.gallery.cover !== 'none'
-        ? await readGalleryCovers(session.ctx, view.value.gallery.cover, page.value.rows.map((r) => r.id))
+        ? await readGalleryCovers(session.ctx, view.value.gallery,page.value.rows.map((r) => r.id))
         : undefined
     return Response.json({
       ok: true,
