@@ -21,7 +21,7 @@ import { useState } from 'react'
 
 import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 import { isComplete, operatorsOf, ruleFor, withOperator, type FilterRule, type RuleColumn } from '@/lib/database/filter-draft'
-import { isAutomationCellType } from '@/lib/database/property-types'
+import { isAutomationTriggerType } from '@/lib/database/property-types'
 import { isOrCondition, MAX_OR_LEAVES, type TriggerMode } from '@/lib/automation/trigger-judge'
 import * as api from './table-api'
 import { ActionListEditor, toAction, toDraft, type ActionDraft } from './action-editor'
@@ -78,7 +78,8 @@ export function AutomationEditor({
   onKeyMade?: (automationId: string, ref: string, signedAt: string) => void
   onCancel: () => void
 }) {
-  const fields = columns.filter((c) => isAutomationCellType(c.type))
+  // 트리거가 보는 속성 — 셀 속성 또는 relation(DA-2 · relation 은 조건 칸이 없다)
+  const fields = columns.filter((c) => isAutomationTriggerType(c.type))
   const [name, setName] = useState(initial?.name ?? '새 자동화')
   const [triggers, setTriggers] = useState<readonly TriggerDraft[]>(() => initial?.triggers.map(toTriggerDraft) ?? [{ kind: 'page_added' }])
   const [triggerMode, setTriggerMode] = useState<TriggerMode>(initial?.triggerMode ?? 'any')
@@ -179,7 +180,7 @@ export function AutomationEditor({
                   ))}
                 </select>
               )}
-              {trigger.kind === 'edited' && column !== undefined && trigger.condition === null && (
+              {trigger.kind === 'edited' && column !== undefined && column.type !== 'relation' && trigger.condition === null && (
                 <button
                   type="button"
                   data-testid="db-automation-condition-add"
@@ -189,7 +190,7 @@ export function AutomationEditor({
                   + 조건
                 </button>
               )}
-              {trigger.kind === 'edited' && column !== undefined && trigger.condition !== null && (
+              {trigger.kind === 'edited' && column !== undefined && column.type !== 'relation' && trigger.condition !== null && (
                 <span data-testid="db-automation-condition" className="flex flex-wrap items-center gap-1">
                   <span className="text-neutral-500">— 조건</span>
                   <select

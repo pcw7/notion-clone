@@ -119,6 +119,14 @@ async function triggerHit(
   if (trigger.type !== 'property_edited' || trigger.property_id === null) return false
   const propertyId = trigger.property_id
   if (!(propertyId in event.before)) return false // 창 안에서 건드리지 않았다
+  if (live.get(propertyId) === 'relation') {
+    // relation(DA-2) — 값이 엣지다. 지금 연결을 창 전 값과 같은 모양(정렬한 대상 id 의 배열 · 없으면 `[]`)으로 읽어 견준다. 조건은 없다
+    const edges = await tx.queryOne<{ ids: unknown }>(
+      `SELECT COALESCE(jsonb_agg(to_page_id::text ORDER BY to_page_id::text), '[]'::jsonb) AS ids
+         FROM relation_edge WHERE property_id = $1 AND from_page_id = $2`,
+      [propertyId, event.page_id],
+    )
+    return JSON.stringify(edges.ids) !== JSON.stringify(event.before[propertyId] ?? [])  }
   const now = await tx.queryMaybe<{ value: unknown }>(`SELECT value FROM page_property_value WHERE page_id = $1 AND property_id = $2`, [
     event.page_id,
     propertyId,

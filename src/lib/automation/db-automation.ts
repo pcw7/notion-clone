@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { isRowFailure, openDataSource } from '../database/row.ts'
-import { isAutomationCellType } from '../database/property-types.ts'
+import { isAutomationTriggerType } from '../database/property-types.ts'
 import { validateFilter, type FilterLeaf } from '../database/filter.ts'
 import { normalizeTimeZone } from '../settings/time-zone.ts'
 import { isUuid } from '../ids.ts'
@@ -177,7 +177,12 @@ function checkTriggers(gate: SchemaGate, triggers: readonly TriggerInput[]): { r
   for (const [index, trigger] of triggers.entries()) {
     if (trigger.type !== 'property_edited') continue
     const meta = gate.properties.get(trigger.propertyId)
-    if (meta === undefined || !isAutomationCellType(meta.type)) return { problem: 'unknown_property', index }
+    if (meta === undefined || !isAutomationTriggerType(meta.type)) return { problem: 'unknown_property', index }
+    // relation(DA-2)은 조건이 없다 — 연결이 바뀌면 깨어난다. 조건을 주면 거부
+    if (meta.type === 'relation') {
+      if (trigger.condition !== null) return { problem: 'invalid_condition', index }
+      continue
+    }
     // 상대 날짜(R-1)도 받는다(A-1) — 워커가 저장한 사람의 시간대(`automation.time_zone`)로 오늘을 편다
     // 잎마다 같은 검사(DA-1 — or 의 잎도)
     if (trigger.condition !== null) {
