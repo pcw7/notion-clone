@@ -138,6 +138,8 @@ export type PrepareOptions = {
   readonly format?: ExportFormat
   /** `false` 면 범위의 루트 페이지만(EX-2) — 페이지 범위에서만 뜻이 있다. 기본 `true`. */
   readonly subpages?: boolean
+  /** 브라우저 인쇄용 한 장(EX-3) — 링크가 앱 주소 · 인쇄 스타일. `format: 'html'` · `subpages: false` 와 함께(`print.ts` 가 묶는다). */
+  readonly print?: boolean
 }
 
 /**
@@ -214,7 +216,7 @@ export async function prepareExport(
   // 워크스페이스 범위 · 데이터베이스 루트에는 하위 페이지 고르개가 없다 — 늘 포함(EX-2)
   const root = scope.kind === 'page' ? source.nodes.get(scope.rootId) : undefined
   const subpages = options.subpages !== false || root?.kind !== 'page'
-  const plan = planExport(source, { untitled: UNTITLED, format, subpages })
+  const plan = planExport(source, { untitled: UNTITLED, format, subpages, ...(options.print === true ? { print: { workspaceId: ctx.workspaceId } } : {}) })
   const estimate = estimateExport(plan, options.maxBytes)
   if (!estimate.fits) return { ok: false, reason: 'too_large' }
 

@@ -9970,6 +9970,71 @@ async function main() {
           }
         }
       } catch (thrown) { await sectionThrew(thrown) } }
+      if (sectionIf('내보내기 — PDF(인쇄) (EX-3 · F-09-14)')) { try {
+        // 규칙(권한 · 정책 · 하위 페이지 없음 · 스크립트 없음 · 응답 머리 · 앱 주소 링크)은 `print.db.test.ts` 가 본다. 여기서는 창에서 PDF(인쇄)를 **고르고** 숨은
+        // iframe 이 서서 그 안에 페이지가 있고 부모가 print() 를 **한 번** 부르는 길과, 정책이 막으면 거부 문구를 보이는 길을 본다. 실제 인쇄 대화상자는 띄우지 않는다 —
+        // 모든 프레임의 `window.print` 를 기록용으로 바꾼다. 내려받기 몫(사용자당 10분 10번 · EX-1)을 다른 내보내기 절과 나눠 쓰므로 두 번만 부른다
+        const stamp = Date.now()
+        const printTitle = `인쇄 ${stamp}`
+        const printChild = `인쇄 하위 ${stamp}`
+        const printBoss = await joinAs(workspaceId, await createUser(`EX-3 소유자 ${stamp}`), 'member')
+        const asPrintBoss = { ...json, cookie: `nc_session=${printBoss.token}` }
+        const printWs = (await (await fetch(`${BASE}/api/workspaces`, { method: 'POST', headers: asPrintBoss, body: JSON.stringify({ name: `EX-3 ${stamp}` }) })).json()).workspaceId
+        const printMate = await joinAs(printWs, await createUser(`EX-3 멤버 ${stamp}`), 'member')
+        const lib = (p) => new URL(`../src/lib/${p}`, import.meta.url).href
+        const { withTransaction } = await import(lib('db/tx.ts'))
+        const { writeExportPolicyIn } = await import(lib('workspace/security-policy.ts'))
+        const browseAs = (token) => send('Network.setCookie', { name: 'nc_session', value: token, domain: 'localhost', path: '/', httpOnly: true })
+        const newPage = async (body) =>
+          (await (await fetch(`${BASE}/api/workspaces/${printWs}/pages`, { method: 'POST', headers: asPrintBoss, body: JSON.stringify(body) })).json()).page.id
+        const printPage = await newPage({ title: printTitle })
+        await newPage({ parentPageId: printPage, title: printChild })
+
+        const stub = await send('Page.addScriptToEvaluateOnNewDocument', {
+          source: `(() => { const log = () => { try { (window.top.__printLog = window.top.__printLog || []).push(location.pathname) } catch (e) {} }; window.print = log })()`,
+        })
+        const exportPanelText = () => evaluate(`document.querySelector('[data-testid="export-panel"]')?.textContent ?? '(패널 없음)'`)
+        const openPanel = async () => {
+          await send('Page.navigate', { url: `${BASE}/w/${printWs}/${printPage}` })
+          await waitFor(`!!document.querySelector('[data-testid="export-button"]')`, 15000)
+          for (let i = 0; i < 5; i += 1) {
+            await clickOn('[data-testid="export-button"]')
+            if (await waitFor(`!!document.querySelector('[data-testid="export-format-print"]')`, 5000)) return true
+          }
+          return false
+        }
+        try {
+          await browseAs(printBoss.token)
+          check('★ 내보내기 창의 형식에 "PDF (인쇄)" 가 선다(페이지일 때)', await openPanel(), await exportPanelText())
+          await clickOn('[data-testid="export-format-print"]')
+          check('★ PDF(인쇄)를 고르면 "하위 페이지 포함" · 요약이 사라지고 \'PDF로 저장\' 안내가 선다',
+            (await waitFor(`!!document.querySelector('[data-testid="export-print"]')`, 5000))
+              && (await evaluate(`!document.querySelector('[data-testid="export-subpages"]') && !document.querySelector('[data-testid="export-summary"]') && (document.querySelector('[data-testid="export-print-hint"]')?.textContent ?? '').includes('PDF로 저장')`)),
+            await exportPanelText())
+          await clickOn('[data-testid="export-print"]')
+          check('★ 숨은 sandbox iframe 이 서고 그 안에 페이지 제목이 있다 · 하위 페이지는 제목 글만 · 스크립트 없음',
+            await waitFor(`(() => { const f = document.querySelector('[data-testid="export-print-frame"]'); const d = f && f.contentDocument; return !!d && d.title === ${JSON.stringify(printTitle)} && d.body.textContent.includes(${JSON.stringify(printChild)}) && !d.querySelector('script, a') && f.getAttribute('sandbox') === 'allow-same-origin allow-modals' })()`, 15000),
+            await evaluate(`document.querySelector('[data-testid="export-print-frame"]')?.contentDocument?.documentElement?.outerHTML?.slice(0, 400) ?? '(iframe 없음)'`))
+          check('★ 부모가 load 뒤에 print() 를 한 번 불렀다(문서 안에서 부른 것이 아니다)',
+            await waitFor(`(window.__printLog ?? []).length === 1`, 10000), await evaluate(`JSON.stringify(window.__printLog ?? null)`))
+
+          // 정책이 막으면(멤버) 문서 대신 거부 문구 — iframe 은 치워진다
+          await withTransaction((tx) => writeExportPolicyIn(tx, printWs, false))
+          await browseAs(printMate.token)
+          check('멤버도 PDF(인쇄)를 고르는 창은 연다', await openPanel(), await exportPanelText())
+          await clickOn('[data-testid="export-format-print"]')
+          await waitFor(`!!document.querySelector('[data-testid="export-print"]')`, 5000)
+          await clickOn('[data-testid="export-print"]')
+          check('★ 내보내기 정책이 막으면 인쇄 문서 대신 정책 문구가 서고 iframe 은 없다 · print 도 부르지 않았다',
+            (await waitFor(`(document.querySelector('[data-testid="export-error"]')?.textContent ?? '').includes('정책')`, 15000))
+              && (await evaluate(`!document.querySelector('[data-testid="export-print-frame"]') && (window.__printLog ?? []).length === 0`)),
+            await exportPanelText())
+        } finally {
+          await withTransaction((tx) => writeExportPolicyIn(tx, printWs, true)).catch(() => undefined)
+          await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: stub.identifier }).catch(() => undefined)
+          await browseAs(session).catch(() => undefined)
+        }
+      } catch (thrown) { await sectionThrew(thrown) } }
       if (sectionIf('데이터베이스 보드 (보드 4b · F-04-03 · F-04-11)')) { try {
       // 규칙(드롭 자리 · 상태 · 되돌리기)은 `board-drag.test.ts` 가, 서버(셀 값 + 자리 한 트랜잭션 · 그룹 질의 · 커서)는
       // `group.db.test.ts` 가 본다. 여기서는 **실제 포인터로** 카드를 끌어 놓는 길과, 그 결과가 서버에 남는지를 본다.
