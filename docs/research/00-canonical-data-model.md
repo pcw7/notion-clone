@@ -7672,6 +7672,17 @@ CREATE INDEX ON search_document USING gin (body_text  gin_bigm_ops);
 > 서버가 준 `canComment` 하나로 — 패널의 규칙).
 > ④ 스레드 자체의 반응(`target_kind='discussion'`)은 화면에 세우지 않는다 — 노션의 반응은 코멘트에 붙는다. 명령 · 읽기는 그대로 둔다.
 
+**[보강 HL-1] 겹친 하이라이트 — 그 자리의 스레드 고르기** ⟨F-05-07 / 마이그레이션 없음 · 서버 변경 없음⟩
+
+> 05 F-05-07 의 "두 스레드가 겹치는 범위 → 하이라이트 중첩 렌더" 는 그리기만 정했고, 누르면 `at(-1)` 하나만 열렸다.
+>
+> ① **모으기** — `handleClick` 이 그 자리 데코레이션의 **모든** 스레드 id 를 모은다(`discussionIdsAt` — 순수 함수 · 중복 없이 ·
+> **맨 뒤 데코레이션이 맨 앞** = 예전에 `at(-1)` 이 고르던 것이 처음 열린다). 하나면 예전과 같이 `openCommentThread(id)`,
+> 둘 이상이면 `openCommentThreadsAt(ids)`(`comment-events.ts` — DOM 이벤트 `nc:comment-focus-many`). 캐럿은 그대로.
+> ② **고르개** — 패널(이미 지연 로드)이 여럿을 받으면 스레드 목록 위에 "이 자리의 코멘트 N개" + 스레드마다 단추(작성자 · 첫 코멘트
+> 첫 줄 앞부분 · `data-testid="comment-overlap-choice"` · `aria-pressed`). 처음에는 첫 스레드에 초점, 단추를 누르면 그 스레드로 옮긴다.
+> 하나만 여는 경로(하이라이트 하나 · 방금 만든 스레드)는 고르개를 지운다. 고르개는 패널 안에만 있어 본문 편집기의 첫 JS 는 늘지 않는다.
+
 **[정정] GIN 인덱스 식 → 고정 regconfig 의 GENERATED 컬럼 + pg_bigm 2축** ⟨W7 / 마이그레이션 0012⟩
 
 > 초판의 `USING gin (to_tsvector(lang, …))` 는 **PostgreSQL 16 에서 생성 자체가

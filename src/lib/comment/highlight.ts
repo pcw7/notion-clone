@@ -112,11 +112,28 @@ export function commentDecorations(doc: PmNode, ydoc: Y.Doc, threads: readonly A
   return out
 }
 
+/**
+ * 그 자리를 덮는 스레드 id — 중복 없이, **맨 뒤 데코레이션이 맨 앞**(HL-1).
+ *
+ * `find` 는 그리기 순서로 준다 — 겹치면 나중에 그려진(= 지금까지 `at(-1)` 로 열던) 것이 뒤에 온다. 그것을 맨 앞에 둬
+ * 하나일 때의 동작 · 여럿일 때 처음 여는 스레드가 예전과 같다.
+ */
+export function discussionIdsAt(decorations: readonly { readonly spec: unknown }[]): string[] {
+  const ids: string[] = []
+  for (let i = decorations.length - 1; i >= 0; i -= 1) {
+    const id = (decorations[i]!.spec as { discussionId?: string } | undefined)?.discussionId
+    if (id !== undefined && !ids.includes(id)) ids.push(id)
+  }
+  return ids
+}
+
 export type HighlightOptions = {
   /** 앵커를 푸는 본문. 편집기가 붙어 있는 바로 그 Y.Doc 이어야 한다. */
   readonly ydoc: Y.Doc
   /** 하이라이트를 누르면 부른다 — 패널이 그 스레드를 연다. */
   readonly onOpen?: (discussionId: string) => void
+  /** 겹친 하이라이트(스레드 둘 이상)를 누르면 onOpen 대신 부른다 — 패널이 고르개를 세운다. 없으면 맨 앞 하나만 onOpen. */
+  readonly onOpenMany?: (discussionIds: readonly string[]) => void
 }
 
 type Dispatcher = {
@@ -165,10 +182,10 @@ export function commentHighlightPlugin(options: HighlightOptions): Plugin {
       decorations: (state) => commentHighlightKey.getState(state)?.set,
       handleClick(view, pos) {
         if (options.onOpen === undefined) return false
-        const hit = commentHighlightKey.getState(view.state)?.set.find(pos, pos).at(-1)
-        const id = (hit?.spec as { discussionId?: string } | undefined)?.discussionId
-        if (id === undefined) return false
-        options.onOpen(id)
+        const ids = discussionIdsAt(commentHighlightKey.getState(view.state)?.set.find(pos, pos) ?? [])
+        if (ids.length === 0) return false
+        if (ids.length > 1 && options.onOpenMany !== undefined) options.onOpenMany(ids)
+        else options.onOpen(ids[0]!)
         // 캐럿은 그대로 둔다 — 하이라이트를 눌러도 글을 계속 쓸 수 있어야 한다.
         return false
       },
