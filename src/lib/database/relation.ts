@@ -70,6 +70,7 @@
 import type { SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { emitRowPropertyChangedIn } from '../api/webhook-emit.ts'
+import { routeRelationEdited, type WriteOrigin } from '../automation/trigger-route.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps, readableScopes } from '../permissions/effective.ts'
 import { isLocked } from '../permissions/lock.ts'
@@ -454,6 +455,10 @@ async function visibleLinksOf(tx: Tx, ctx: SessionContext, rowId: string, proper
  * `linkRows` 의 트랜잭션 안쪽 — 입력 모양은 이미 검사됐다(id 목록 · 상한 · 겹침). **연결을 쓰는 다른 명령이 같은 트랜잭션에서 부른다**
  * — 하위 항목 `+`(`sub-item-rows.ts`)가 행을 만들고 바로 부모를 둔다. 규칙(권한 · 순환 · 옮기기 · 거울상 · 잠금)을 그쪽에 복사하지
  * 않는다(`row.ts` `updateCellsIn` 과 같은 이유).
+ *
+ * `routeOrigin` — DB automation 의 "속성이 바뀌면" 에 알리는 출처(DA-2 · 기본 `'user'` = 사람이 직접 고쳤다 · 공개 API · MCP · 앱이 모두
+ * 이 길이다). 방금 만든 행에 첫 연결을 잇는 길(하위 항목 `+` · 필터가 걸린 뷰의 행 · 연결 탭의 새 행)은 `null` — 행을 만들 때의 첫 값이라
+ * 셀의 첫 값처럼 "바뀐 것" 이 아니다(그 행은 `page_added` 가 받는다). 양방향의 반대쪽 칸은 어느 쪽이든 받지 않는다.
  */
 export async function linkRowsIn(
   tx: Tx,
@@ -462,6 +467,7 @@ export async function linkRowsIn(
   propertyId: string,
   add: readonly string[],
   remove: readonly string[],
+  routeOrigin: WriteOrigin | null = 'user',
 ): Promise<RelationResult<RowSummary>> {
   {
     const open = await openRelation(tx, ctx, rowId, propertyId, 'edit_content')
@@ -544,6 +550,11 @@ export async function linkRowsIn(
     // ── 잠금: 건드리는 행 전부를 id 순서로(머리말) ──
     const touched = synced === null ? [rowId] : [rowId, ...toAdd, ...toRemove, ...reparented.map((r) => r.from)]
     await tx.query(`SELECT id FROM block WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [[...new Set(touched)]])
+
+    // DB automation — 이 칸의 연결이 바뀐다(DA-2). **쓰기 전에** — 창 전 값을 붙든다
+    if (routeOrigin !== null) {
+      await routeRelationEdited(tx, { dataSourceId: open.dataSourceId, pageId: rowId, propertyId, origin: routeOrigin, actorUserId: ctx.userId })
+    }
 
     // ── 빼기: 엣지와 그 거울상 ──
     if (toRemove.length > 0) {
@@ -811,7 +822,7 @@ export async function linkPrefilledIn(
   for (const [i, link] of links.entries()) {
     try {
       current = await tx.savepoint(`prefill_link_${i}`, async () => {
-        const linked = await linkRowsIn(tx, ctx, row.id, link.propertyId, link.ids, [])
+        const linked = await linkRowsIn(tx, ctx, row.id, link.propertyId, link.ids, [], null)
         if (!linked.ok) throw new PrefillLinkRefused(linked.reason)
         return linked.value
       })

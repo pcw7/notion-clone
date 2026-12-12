@@ -333,7 +333,15 @@ async function claimCellsIn(tx: Tx, ctx: SessionContext, writes: readonly ApiWri
  * relation 쓰기 — 노션처럼 **통째로 바꾼다**: 지금 보이는 연결과 견주어 더할 것 · 뺄 것을 `linkRowsIn` 에 준다. 볼 수 없는 연결은 남는다
  * (앱의 "비우기" 와 같다 — 보지 못한 것을 지우지 않는다).
  */
-async function applyRelationsIn(tx: Tx, ctx: SessionContext, rowId: string, writes: readonly ApiWrite[], schema: readonly ApiProperty[]): Promise<V1Reply | null> {
+async function applyRelationsIn(
+  tx: Tx,
+  ctx: SessionContext,
+  rowId: string,
+  writes: readonly ApiWrite[],
+  schema: readonly ApiProperty[],
+  /** 새로 만든 행의 첫 연결이면 false — DB automation 의 "속성이 바뀌면" 에 알리지 않는다(DA-2 · 셀의 첫 값과 같다). */
+  edit = true,
+): Promise<V1Reply | null> {
   for (const write of writes) {
     if (write.kind !== 'relation') continue
     const property = schema.find((p) => p.id === write.propertyId)
@@ -345,7 +353,7 @@ async function applyRelationsIn(tx: Tx, ctx: SessionContext, rowId: string, writ
     if (add.length + remove.length > MAX_LINKS_PER_REQUEST) {
       return bodyInvalid(`body.properties.${property.name}.relation changes more than ${MAX_LINKS_PER_REQUEST} links at once.`)
     }
-    const linked = await linkRowsIn(tx, ctx, rowId, property.id, add, remove)
+    const linked = await linkRowsIn(tx, ctx, rowId, property.id, add, remove, edit ? 'user' : null)
     if (!linked.ok) return rowFailureReply(linked, rowId, schema, property.name)
   }
   return null
@@ -412,7 +420,7 @@ async function createRowUnder(
       if (claimed !== null) return stepFail(claimed)
       const made = await createRowIn(tx, ctx, dataSourceId, { cells: cellsOf(plan.value) })
       if (!made.ok) return stepFail(made.reason === 'not_found' ? notFound('data source', dataSourceId) : rowFailureReply(made, dataSourceId, schema))
-      const linked = await applyRelationsIn(tx, ctx, made.value.id, plan.value, schema)
+      const linked = await applyRelationsIn(tx, ctx, made.value.id, plan.value, schema, false)
       if (linked !== null) return stepFail(linked)
       const look = await applyLookIn(tx, ctx, made.value.id, icon, cover)
       if (look !== null) return stepFail(look)

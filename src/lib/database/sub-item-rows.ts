@@ -42,6 +42,6 @@ export async function createSubItem(
     }
     // 뷰의 필터가 정하는 relation 도 잇는다(10n-47 · [보강] 필터가 걸린 뷰에서 만든 행 ⑧) — 하위 항목 짝은 이 요청이 정한다(⑤ 요청이 이긴다)
     await linkPrefilledIn(tx, ctx, created.value, dataSourceId, input.viewFilter, new Set([pair.parentPropertyId, pair.childrenPropertyId]))
-    return linkRowsIn(tx, ctx, created.value.id, pair.parentPropertyId, [parentId], [])
+    return linkRowsIn(tx, ctx, created.value.id, pair.parentPropertyId, [parentId], [], null)
   })
 }
