@@ -10,7 +10,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { customEmojiIdOf, customEmojiText, mentionDisplay, mentionTargetOf } from './mention-label.ts'
+import { customEmojiIdOf, customEmojiText, groupMemberCountLabel, mentionDisplay, mentionTargetOf } from './mention-label.ts'
 
 const ID = '0A1B2C3D-0000-4000-8000-00000000E0E0'
 
@@ -33,6 +33,14 @@ describe('③ 그룹 멘션(GM-1)', () => {
     assert.equal(mentionDisplay('group', null).text, '@알 수 없는 그룹')
     assert.equal(mentionDisplay('group', undefined).text, '@…')
     assert.equal(mentionDisplay('group', null).denied, false)
+  })
+
+  test('"멤버 N명" 문구(GM-2) · 모르거나 음수면 0명', () => {
+    assert.equal(groupMemberCountLabel(1), '멤버 1명')
+    assert.equal(groupMemberCountLabel(12), '멤버 12명')
+    assert.equal(groupMemberCountLabel(0), '멤버 0명')
+    assert.equal(groupMemberCountLabel(undefined), '멤버 0명')
+    assert.equal(groupMemberCountLabel(-3), '멤버 0명')
   })
 })
 

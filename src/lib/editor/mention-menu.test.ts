@@ -116,6 +116,18 @@ describe('넣기', () => {
     assert.equal(mentionMenuState(done).active, false, '넣은 뒤 닫힌다')
   })
 
+  test('★ 그룹 멘션(GM-2) — `{type:group, group:{id}}` 런이 들어가고 표시 텍스트는 비어 있다', () => {
+    const s = type(caretAt(stateWith([blk(A, '담당 ')]), A, 3), '@기획')
+    let after: EditorState | null = null
+    assert.equal(insertMention(s, (tr: Transaction) => (after = s.apply(tr)), { kind: 'group', id: USER }), true)
+    const runs = pmToDoc((after as unknown as EditorState).doc).blocks[0].title
+    assert.deepEqual(
+      runs.map((r) => (r.type === 'mention' ? `mention:${JSON.stringify(r.mention)}` : r.plain_text)),
+      ['담당 ', 'mention:{"type":"group","group":{"id":"' + USER + '"}}', ' '],
+    )
+    assert.equal(runs[1].plain_text, '')
+  })
+
   test('★ 날짜 멘션(RM-1) — 한 트랜잭션 · 뒤 공백 · 값이 곧 내용이라 plain_text 가 start · 노션 API 모양', () => {
     const s = type(caretAt(stateWith([blk(A, '마감 ')]), A, 3), '@내')
     const dispatched: Transaction[] = []

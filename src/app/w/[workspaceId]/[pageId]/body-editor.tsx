@@ -133,7 +133,7 @@ import { rememberColor } from '@/lib/editor/last-color'
 import { openCommentThread } from './comment-events'
 import { PageIconView } from '../page-icon-view'
 import { PersonAvatar } from '@/app/person-avatar'
-import { customEmojiIdOf, type EmojiLabel } from '@/lib/editor/mention-label'
+import { customEmojiIdOf, groupMemberCountLabel, type EmojiLabel } from '@/lib/editor/mention-label'
 import { dateMentionCandidates, reminderMentionCandidates } from '@/lib/editor/date-mention-candidates'
 import { browserTimeZone, localDateString } from '@/lib/editor/date-mention'
 import { closeMentionMenu, insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
@@ -192,7 +192,7 @@ type MentionLabelMap = {
   readonly emoji?: Readonly<Record<string, EmojiLabel | null>>
 }
 
-type MentionCandidate = { kind: 'user' | 'page'; id: string; label: string; icon: PageIcon | null; avatarUrl?: string | null }
+type MentionCandidate = { kind: 'user' | 'page' | 'group'; id: string; label: string; icon: PageIcon | null; avatarUrl?: string | null; memberCount?: number }
 /** `@` 메뉴의 한 줄 — 사람 · 페이지(서버가 준 후보) 또는 날짜(RM-1 · 친 글에서 그 자리에서 읽은 것 · `id` 는 `start`). */
 type MentionRow = MentionCandidate | { kind: 'date'; id: string; label: string; start: string; remind?: boolean }
 
@@ -1160,8 +1160,7 @@ export function BodyEditor({
             // 늦게 온 답은 버린다 — 그 사이 쿼리가 바뀌었을 수 있다.
             setMentionUi((m) => {
               if (!m.open || m.query !== query) return m
-              // 그룹 후보(GM-1)는 서버가 주지만 고르개 화면은 GM-2 다 — 그때까지 메뉴에 올리지 않는다
-              setMentionCandidates((data.candidates ?? []).filter((c) => (c.kind as string) !== 'group'))
+              setMentionCandidates(data.candidates ?? [])
               return m
             })
           } catch {
@@ -1278,7 +1277,8 @@ export function BodyEditor({
       view.focus()
       return
     }
-    const map = candidate.kind === 'user' ? mentionLabelsRef.current.users : mentionLabelsRef.current.pages
+    const map =
+      candidate.kind === 'user' ? mentionLabelsRef.current.users : candidate.kind === 'group' ? mentionLabelsRef.current.groups : mentionLabelsRef.current.pages
     map.set(candidate.id, candidate.label)
     // 아이콘도 — 후보는 서버가 권한으로 거른 것이다(8c-2).
     if (candidate.kind === 'page') mergePageIcons(pageIconsRef.current, [candidate.id], candidate.icon === null ? {} : { [candidate.id]: candidate.icon })
@@ -2647,7 +2647,7 @@ export function BodyEditor({
           {mentionRows.length === 0 && (
             // 07 F-07-08: 후보 0건이어도 팝업을 닫지 않는다 — 비어 있다고 말해 준다.
             <li className="px-3 py-1.5 text-sm text-neutral-500">
-              {mentionUi.query === '' ? '사람이나 페이지 이름을 입력하세요' : '일치하는 사람 · 페이지가 없습니다'}
+              {mentionUi.query === '' ? '사람이나 페이지 이름을 입력하세요' : '일치하는 사람 · 그룹 · 페이지가 없습니다'}
             </li>
           )}
           {mentionRows.map((candidate, i) => (
@@ -2672,13 +2672,18 @@ export function BodyEditor({
                 }`}
               >
                 {/* 꼬리표 · 아이콘은 줄어들지 않는다 — 긴 제목이 꼬리표를 "페이 / 지"로 꺾었다(8c-2 화면 확인). */}
-                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'date' ? (candidate.remind === true ? '리마인더' : '날짜') : candidate.kind === 'user' ? '사람' : '페이지'}</span>
+                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'date' ? (candidate.remind === true ? '리마인더' : '날짜') : candidate.kind === 'user' ? '사람' : candidate.kind === 'group' ? '그룹' : '페이지'}</span>
                 {candidate.kind === 'page' && <PageIconView icon={candidate.icon} fallback />}
                 {candidate.kind === 'user' && <PersonAvatar userId={candidate.id} name={candidate.label} avatarUrl={candidate.avatarUrl} size={18} />}
                 {candidate.kind === 'date' ? (
                   <span data-testid={candidate.remind === true ? 'mention-remind-option' : 'mention-date-option'} data-date={candidate.start}>
                     {candidate.label}
                     <span className="ml-2 text-xs text-neutral-400">{candidate.start}</span>
+                  </span>
+                ) : candidate.kind === 'group' ? (
+                  <span data-testid="mention-group-option" data-group-id={candidate.id}>
+                    @{candidate.label}
+                    <span className="ml-2 text-xs text-neutral-400" data-testid="mention-group-count">{groupMemberCountLabel(candidate.memberCount)}</span>
                   </span>
                 ) : (
                   <span>{candidate.kind === 'user' ? `@${candidate.label}` : candidate.label || '제목 없음'}</span>

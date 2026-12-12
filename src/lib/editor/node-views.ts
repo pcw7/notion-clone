@@ -481,8 +481,9 @@ function mentionNodeView(node: PmNode, view: EditorView, getPos: () => number | 
     dom.append(mark)
   }
   if (target.kind === 'user' || target.kind === 'group') {
-    // 그룹 멘션(GM-1)도 사람 칩과 같은 모양 — `@그룹이름`(링크가 아니다)
+    // 그룹 멘션(GM-1 · GM-2) — 사람 칩 위에 배경만 더한다(`blk-mention-group` · `data-mention-kind="group"`) · `@그룹이름`(링크가 아니다)
     dom.classList.add('blk-mention-user')
+    if (target.kind === 'group') dom.classList.add('blk-mention-group')
     return { dom, stopEvent: () => true }
   }
   dom.classList.add('blk-mention-page')

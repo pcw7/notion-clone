@@ -7546,6 +7546,11 @@ CREATE INDEX ON reminder (target_at) WHERE fired_at IS NULL;
 >    그리는 글자). 공개 화면(`public-read`)도 사람 이름과 같은 규칙으로 이 워크스페이스의 살아 있는 그룹 이름을 싣는다.
 > ⑥ **안 더한 길** — Markdown 내보내기 · 가져오기 · 검색 색인 · 번역 · 공개 API 의 멘션 입력은 사람 멘션과 같이 `plain_text` 가 비어 있어 같은 경로로 지난다
 >    (공개 API 의 읽기는 알 수 없는 멘션을 그대로 보인다 · 쓰기는 `user` · `page` 만 받는다).
+> ⑦ **화면 — GM-2** — 본문 `@` 고르개(`body-editor.tsx`)와 코멘트 `@` 고르개(`comment-mention-menu.tsx`)가 `kind:'group'` 후보를 그대로 보인다:
+>    "그룹" 꼬리표 · `@그룹이름` · "멤버 N명"(`groupMemberCountLabel` — 모르는 값은 0명). 키보드 이동 · Enter 는 사람 · 페이지 행과 같다. 고르면 본문은
+>    `{type:'group', group:{id}}` 노드(`insertMention` — 표시 텍스트 비움), 코멘트는 `groupMentionRun`(`comment-draft.ts` 의 왕복이 이미 받는다 — 고치기로 열었다 저장해도 남는다).
+>    칩은 사람 칩 위에 배경만 더한다 — 본문 `blk-mention-group` + `data-mention-kind="group"` · 코멘트 칩 `data-mention-kind="group"` · 공개 화면 `pub-mention-group`.
+>    코멘트 패널의 그룹 이름은 `mention-labels?groups=` 로 읽는다. e2e: `그룹 멘션 — 본문 · 코멘트 (GM-2)`.
 
 ---
 

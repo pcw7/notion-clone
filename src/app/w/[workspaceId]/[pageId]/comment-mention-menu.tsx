@@ -11,10 +11,11 @@
  */
 
 import { useEffect, useState, type KeyboardEvent } from 'react'
+import { groupMemberCountLabel } from '@/lib/editor/mention-label'
 
-export type PickedCandidate = { readonly kind: 'user' | 'page'; readonly id: string; readonly label: string }
+export type PickedCandidate = { readonly kind: 'user' | 'page' | 'group'; readonly id: string; readonly label: string }
 
-type Candidate = PickedCandidate & { readonly avatarUrl?: string | null }
+type Candidate = PickedCandidate & { readonly avatarUrl?: string | null; readonly memberCount?: number }
 
 export type MentionKeyHandler = (e: KeyboardEvent<HTMLTextAreaElement>) => boolean
 
@@ -41,8 +42,7 @@ export default function CommentMentionMenu({
       fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(query)}`, { signal: stop.signal })
         .then((res) => (res.ok ? res.json() : { candidates: [] }))
         .then((data: { candidates?: Candidate[] }) => {
-          // 그룹 후보(GM-1)는 고르개 화면(GM-2)이 생길 때까지 올리지 않는다
-          setItems((data.candidates ?? []).filter((c) => (c.kind as string) !== 'group').slice(0, 8))
+          setItems((data.candidates ?? []).slice(0, 8))
           setActive(0)
           setLoaded(true)
         })
@@ -104,8 +104,9 @@ export default function CommentMentionMenu({
           onMouseEnter={() => setActive(i)}
           className={`flex cursor-pointer items-center gap-2 truncate rounded px-2 py-1 ${i === active ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
         >
-          <span className="text-xs text-neutral-500">{c.kind === 'user' ? '사람' : '페이지'}</span>
+          <span className="text-xs text-neutral-500">{c.kind === 'user' ? '사람' : c.kind === 'group' ? '그룹' : '페이지'}</span>
           <span className="truncate">{c.label || '제목 없음'}</span>
+          {c.kind === 'group' && <span className="text-xs text-neutral-400" data-testid="comment-mention-group-count">{groupMemberCountLabel(c.memberCount)}</span>}
         </li>
       ))}
     </ul>
