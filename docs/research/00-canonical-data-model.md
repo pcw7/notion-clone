@@ -8505,12 +8505,17 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 >      지워진다(5b-1 과 같다). 버튼 칸은 꺼진 버튼을 누르면 *"꺼진 버튼입니다"* 라 답한다(5a-3).
 > ⑯ **값 슬롯 — 고정 값 · 동적 값**(5d-1 · 08 F-08-11) — 액션의 셀(`edit_property` · `add_page_to` 의 `cells`)은 고정 값 `{ propertyId, value }`
 >    또는 **동적 값** `{ propertyId, from }` 이다. 08 의 클론 대안(*"v1 은 `Define variables` 없이 mention 만: 현재 사용자 · 현재 시각 · 트리거 페이지의
->    ‹property›"*)을 따르되, 사람(person) 속성이 아직 없어 *현재 사용자*는 그 속성이 올 때 더한다(§7). 08 이 P0 로 짚은 **"값 슬롯의 스키마"**가
+>    ‹property›"*)을 따른다. *현재 사용자*는 사람 속성이 온 뒤 `actor` 로 더했다(VS-1 — 아래). 08 이 P0 로 짚은 **"값 슬롯의 스키마"**가
 >    이것이다 — 셀이 처음부터 판(`v`)을 가진 객체라 평문 마이그레이션이 없다.
 >    - `from: { kind: 'now' }` — **실행한 시각**(그 실행의 시작 · ISO 날짜와 시각). **날짜 속성에만**.
 >    - `from: { kind: 'row_property', propertyId }` — **일하는 행**(버튼 — 누른 행 · DB automation — 트리거된 행)의 그 속성 값. 받는 속성과 **같은 타입**
 >      이어야 하고 선택지 · 상태는 못 쓴다(옵션은 속성마다 다르다 — 이름으로 맞추는 것은 v2). 값이 비었으면 빈 값을 쓴다(08 *"빈 값 참조 —
 >      폴백, 오류 아님"*).
+>    - `from: { kind: 'actor' }` — **실행을 일으킨 사람**(VS-1 · F-08-11 · ⟨마이그레이션 0191⟩). **받는 속성이 people 일 때만**(아니면 저장 검사가
+>      `invalid_dynamic` — 사람 속성은 이 출처로만 받는다) · 값은 `{ type: 'people', people: [그 사람] }`. 버튼(속성 · 블록)은 **누른 사람**(그 실행의
+>      세션 사용자). DB automation 은 **트리거한 사람** — 위임된 만든 사람이 아니라 `automation_event.actor_user_id`(그 창에서 **마지막으로 바꾼
+>      사람** — 창이 겹치면 덮는다 · AI 자동 채우기의 묶음도 사람이 있으면 싣는다). 사람이 없거나(기록 없음) 지금 워크스페이스의 active 멤버(게스트
+>      포함)가 아니면 **빈 people 값**을 쓴다(*"빈 값 참조 — 폴백, 오류 아님"* — 실행할 때 DB 로 본다).
 >    - **저장할 때** — 받는 속성은 기존 셀 검사(살아 있는 셀 속성 · 읽기 전용 아님), 동적 값의 짝(지금은 날짜 · 같은 타입 · 선택지 아님)은
 >      `invalid_dynamic`. 원본 속성은 **그 automation 의 표**의 셀 속성이다(`add_page_to` 면 받는 표와 다르다).
 >    - **실행할 때** — 그때의 값으로 풀어 기존 명령(`updateCellsIn` · `createRowIn`)에 넘긴다(⑤ 의 권한 · ⑦ 의 `filled_by` 그대로). 원본 값은
@@ -8588,7 +8593,8 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 >   window_end    timestamptz NOT NULL,           -- 첫 일 + 3초
 >   status        text NOT NULL CHECK (status IN ('collecting','dispatching')),
 >   locked_until  timestamptz NULL,               -- dispatching 일 때만(임대)
->   created_at    timestamptz NOT NULL DEFAULT now()
+>   created_at    timestamptz NOT NULL DEFAULT now(),
+>   actor_user_id uuid NULL REFERENCES "user"(id) ON DELETE SET NULL   -- 0191 · 창의 마지막으로 바꾼 사람(값 슬롯 actor · ⑯) · 부분 색인 ix_automation_event_actor
 > );
 > CREATE UNIQUE INDEX ux_automation_event_collecting ON automation_event (automation_id, page_id) WHERE status = 'collecting';
 > ```

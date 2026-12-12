@@ -73,11 +73,18 @@ const NOT_COPYABLE: ReadonlySet<string> = new Set(['select', 'status'])
 export function cellProblem(gate: SchemaGate, cells: readonly ActionCell[], index: number, source: SchemaGate = gate): ActionSchemaProblem | null {
   for (const cell of cells) {
     const meta = gate.properties.get(cell.propertyId)
-    if (meta === undefined || !isAutomationCellType(meta.type)) return 'unknown_property'
+    // 사람 속성은 값 슬롯 `actor` 의 받는 칸으로만 열린다(VS-1) — 고정 값 · 다른 출처는 받지 않는다
+    const actorTarget = meta !== undefined && meta.type === 'people' && isDynamicCell(cell) && cell.from.kind === 'actor'
+    if (meta === undefined || (!actorTarget && !isAutomationCellType(meta.type))) return 'unknown_property'
     if (meta.writable === 'readonly') return 'readonly_property'
     if (isDynamicCell(cell)) {
       if (cell.from.kind === 'now') {
         if (meta.type !== 'date') return 'invalid_dynamic'
+        continue
+      }
+      if (cell.from.kind === 'actor') {
+        // 실행을 일으킨 사람 — 받는 속성이 people 일 때만(VS-1)
+        if (!actorTarget) return 'invalid_dynamic'
         continue
       }
       const from = source.properties.get(cell.from.propertyId)

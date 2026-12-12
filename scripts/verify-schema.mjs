@@ -8307,6 +8307,24 @@ try {
     }
   }
 
+  // 0191 — automation_event.actor_user_id: 값 슬롯 actor 의 출처(VS-1). NULL 가능 · 사용자 FK ON DELETE SET NULL · FK 칼럼 부분 색인
+  {
+    const col = (await client.query(
+      `SELECT is_nullable, data_type FROM information_schema.columns WHERE table_name = 'automation_event' AND column_name = 'actor_user_id'`,
+    )).rows[0]
+    if (col?.data_type === 'uuid' && col.is_nullable === 'YES') ok('automation_event.actor_user_id — uuid NULL (0191)')
+    else fail(`automation_event.actor_user_id 가 다르다: ${JSON.stringify(col)}`)
+    const fk = (await client.query(
+      `SELECT pg_get_constraintdef(c.oid) AS def FROM pg_constraint c
+        WHERE c.conrelid = 'automation_event'::regclass AND c.contype = 'f' AND pg_get_constraintdef(c.oid) LIKE '%(actor_user_id)%'`,
+    )).rows[0]?.def ?? ''
+    if (/REFERENCES "user"\(id\) ON DELETE SET NULL/.test(fk)) ok('actor_user_id → "user"(id) ON DELETE SET NULL (0191)')
+    else fail(`actor_user_id 의 FK 가 다르다: ${fk}`)
+    const idx = (await client.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_automation_event_actor'`)).rows[0]?.indexdef ?? ''
+    if (idx.includes('(actor_user_id)') && idx.includes('actor_user_id IS NOT NULL')) ok('ix_automation_event_actor — FK 칼럼의 부분 색인(0191)')
+    else fail(`ix_automation_event_actor 가 다르다: ${idx}`)
+  }
+
   await client.query('ROLLBACK')
   console.log('\n  · 검증 데이터는 롤백됨 (DB 는 깨끗한 상태)')
 } catch (e) {

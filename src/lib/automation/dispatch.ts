@@ -44,6 +44,7 @@ type Claimed = {
   page_id: string
   page_added: boolean
   before: Record<string, unknown>
+  actor_user_id: string | null
 }
 
 /**
@@ -57,7 +58,7 @@ export async function runAutomationDispatch(
   const lease = new Date(now.getTime() + LEASE_MS)
   const claimed = await withTransaction(async (tx) => {
     const due = await tx.query<Claimed>(
-      `SELECT e.id, e.automation_id, a.workspace_id, e.page_id, e.page_added, e.before
+      `SELECT e.id, e.automation_id, a.workspace_id, e.page_id, e.page_added, e.before, e.actor_user_id
          FROM automation_event e
          JOIN automation a ON a.id = e.automation_id
         WHERE ((e.status = 'collecting' AND e.window_end <= $1) OR (e.status = 'dispatching' AND e.locked_until < $1))
@@ -184,7 +185,7 @@ async function dispatchOne(event: Claimed): Promise<'ran' | 'no_match' | 'droppe
   const outcome = await runAutomation(ctx, {
     automationId: event.automation_id,
     idempotencyKey: `event:${event.id}`,
-    context: { triggerPageId: event.page_id },
+    context: { triggerPageId: event.page_id, actorUserId: event.actor_user_id },
     actions,
     kind: 'db_automation',
   })

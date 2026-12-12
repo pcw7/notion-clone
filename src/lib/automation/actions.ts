@@ -77,7 +77,11 @@ export const NOTIFY_SLOT = /\{\{row:([^{}\s]{1,64})\}\}/g
 export const RESERVED_WEBHOOK_HEADERS: readonly string[] = ['host', 'content-length', 'content-type', 'connection', 'transfer-encoding', 'user-agent']
 
 /** 동적 값의 출처(정본 ⑯) — 실행한 시각 · 일하는 행(누른 행 · 트리거된 행)의 그 속성. */
-export type DynamicSource = { readonly kind: 'now' } | { readonly kind: 'row_property'; readonly propertyId: string }
+export type DynamicSource =
+  | { readonly kind: 'now' }
+  | { readonly kind: 'row_property'; readonly propertyId: string }
+  /** 실행을 일으킨 사람 — 버튼은 누른 사람 · DB 자동화는 창의 마지막으로 바꾼 사람(people 속성만 · VS-1). */
+  | { readonly kind: 'actor' }
 /** 동적 값의 셀 — 실행할 때 고정 값으로 푼다. */
 export type DynamicCell = { readonly propertyId: string; readonly from: DynamicSource }
 /** 액션의 셀 — 고정 값(셀 쓰기 API 의 `CellValue` 그대로) 또는 동적 값. */
@@ -179,6 +183,7 @@ type Parsed<T> = { readonly ok: true; readonly actions: readonly T[] } | { reado
 function parseSource(raw: unknown): DynamicSource | null {
   if (!isRecord(raw)) return null
   if (raw.kind === 'now') return { kind: 'now' }
+  if (raw.kind === 'actor') return { kind: 'actor' }
   if (raw.kind === 'row_property' && typeof raw.propertyId === 'string' && raw.propertyId !== '') return { kind: 'row_property', propertyId: raw.propertyId }
   return null
 }

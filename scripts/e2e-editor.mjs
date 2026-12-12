@@ -22330,6 +22330,32 @@ async function main() {
       check('★ 누르면 그때의 값으로 — 마감은 지금 · 사본은 그 행의 수량(7)',
         filled[copy]?.number === 7 && at >= before - 5000 && at <= Date.now() + 5000,
         JSON.stringify([filled[due], filled[copy]]))
+
+      // ④ 사람 속성 ← 누른 사람(VS-1) — 사람 속성은 출처가 "누른 사람" 하나뿐이고, 누르면 그 칸에 내가 들어간다
+      const who = await prop('담당', 'people')
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
+      await waitFor(`!!document.querySelector('tr[data-row-id="${row}"] [data-testid="db-button-cell"]')`, 15000)
+      await openEditor()
+      await waitFor(`document.querySelectorAll('${PROPERTY}').length === 2`, 5000)
+      await clickSelector(`${EDITOR} [data-testid="db-button-add-value"]`)
+      await waitFor(`document.querySelectorAll('${PROPERTY}').length === 3`, 3000)
+      await setSelectAt(PROPERTY, 2, who)
+      await waitFor(`!!document.querySelectorAll('${SOURCE}')[2]?.querySelector('option[value="actor"]')`, 3000)
+      const whoOptions = await optionsAt(2)
+      const whoLabel = await evaluate(`document.querySelectorAll('${SOURCE}')[2]?.selectedOptions?.[0]?.textContent ?? ''`)
+      check('★ 사람 속성의 출처는 "누른 사람" 하나 — 고정 값 · 지금 · 행 속성은 없다',
+        JSON.stringify(whoOptions) === JSON.stringify(['actor']) && whoLabel === '누른 사람', JSON.stringify([whoOptions, whoLabel]))
+      await clickSelector(`${EDITOR} [data-testid="db-button-save"]`)
+      await waitFor(`!document.querySelector('${EDITOR}')`, 8000)
+      const actorCells = (await api('GET', `/data-sources/${ds}/properties/${buttonId}/actions`)).body?.actions?.[0]?.config?.cells ?? []
+      check('★ 저장하면 담당 ← { kind: actor } 로 남는다(서버)',
+        actorCells.length === 3 && actorCells[2].propertyId === who && actorCells[2].from?.kind === 'actor', JSON.stringify(actorCells))
+      await evaluate(`(() => { const r = document.querySelector('tr[data-row-id="${row}"] [data-testid="db-button-result"]'); if (r) r.textContent = '' })()`)
+      await clickSelector(`tr[data-row-id="${row}"] [data-testid="db-button-cell"]`)
+      await waitFor(`(document.querySelector('tr[data-row-id="${row}"] [data-testid="db-button-result"]')?.textContent ?? '') === '완료'`, 10000)
+      const pressed = (await api('GET', `/views/${db.defaultViewId}/rows`)).body?.rows?.find((r) => r.id === row)?.properties ?? {}
+      check('★ 누르면 담당 칸에 누른 사람(나)이 들어간다',
+        pressed[who]?.people?.length === 1 && pressed[who].people[0].id === ctx.userId, JSON.stringify(pressed[who]))
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('버튼 블록 (5e-1 · F-08-06)')) { try {

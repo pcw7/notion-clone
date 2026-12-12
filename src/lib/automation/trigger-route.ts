@@ -28,20 +28,20 @@ const SILENT: ReadonlySet<WriteOrigin> = new Set(['automation', 'repeat'])
 /** 행이 생겼다. 쌓은 묶음의 수. */
 export async function routeRowAdded(
   tx: Tx,
-  input: { readonly dataSourceId: string; readonly pageId: string; readonly origin: WriteOrigin },
+  input: { readonly dataSourceId: string; readonly pageId: string; readonly origin: WriteOrigin; readonly actorUserId?: string | null },
 ): Promise<number> {
   if (SILENT.has(input.origin)) return 0
   const routed = await tx.query<{ id: string }>(
-    `INSERT INTO automation_event (id, automation_id, page_id, page_added, window_end, status)
-     SELECT gen_random_uuid(), a.id, $2, true, now() + make_interval(secs => $3), 'collecting'
+    `INSERT INTO automation_event (id, automation_id, page_id, page_added, window_end, status, actor_user_id)
+     SELECT gen_random_uuid(), a.id, $2, true, now() + make_interval(secs => $3), 'collecting', $4::uuid
        FROM automation a
       WHERE a.host_data_source_id = $1 AND a.kind = 'db_automation' AND a.enabled
         AND EXISTS (SELECT 1 FROM automation_trigger t WHERE t.automation_id = a.id AND t.type = 'page_added')
         AND NOT EXISTS (SELECT 1 FROM page WHERE id = $2 AND is_template)
      ON CONFLICT (automation_id, page_id) WHERE status = 'collecting'
-     DO UPDATE SET page_added = true
+     DO UPDATE SET page_added = true, actor_user_id = COALESCE(EXCLUDED.actor_user_id, automation_event.actor_user_id)
      RETURNING id`,
-    [input.dataSourceId, input.pageId, AUTOMATION_WINDOW_SECONDS],
+    [input.dataSourceId, input.pageId, AUTOMATION_WINDOW_SECONDS, input.actorUserId ?? null],
   )
   return routed.length
 }
@@ -49,7 +49,14 @@ export async function routeRowAdded(
 /** 셀이 바뀐다 — **쓰기 전에** 부른다(창 전 값을 읽는다). 쌓은 묶음의 수. */
 export async function routeCellsEdited(
   tx: Tx,
-  input: { readonly dataSourceId: string; readonly pageId: string; readonly propertyIds: readonly string[]; readonly origin: WriteOrigin },
+  input: {
+    readonly dataSourceId: string
+    readonly pageId: string
+    readonly propertyIds: readonly string[]
+    readonly origin: WriteOrigin
+    /** 바꾼 사람 — 창이 겹치면 마지막으로 바꾼 사람이 이긴다(VS-1). */
+    readonly actorUserId?: string | null
+  },
 ): Promise<number> {
   if (SILENT.has(input.origin) || input.propertyIds.length === 0) return 0
   const routed = await tx.query<{ id: string }>(
@@ -70,13 +77,14 @@ export async function routeCellsEdited(
          LEFT JOIN page_property_value v ON v.page_id = $2 AND v.property_id = prop.id
         GROUP BY w.automation_id
      )
-     INSERT INTO automation_event (id, automation_id, page_id, before, window_end, status)
-     SELECT gen_random_uuid(), s.automation_id, $2, s.before, now() + make_interval(secs => $4), 'collecting'
+     INSERT INTO automation_event (id, automation_id, page_id, before, window_end, status, actor_user_id)
+     SELECT gen_random_uuid(), s.automation_id, $2, s.before, now() + make_interval(secs => $4), 'collecting', $5::uuid
        FROM snap s
      ON CONFLICT (automation_id, page_id) WHERE status = 'collecting'
-     DO UPDATE SET before = EXCLUDED.before || automation_event.before
+     DO UPDATE SET before = EXCLUDED.before || automation_event.before,
+                   actor_user_id = COALESCE(EXCLUDED.actor_user_id, automation_event.actor_user_id)
      RETURNING id`,
-    [input.dataSourceId, input.pageId, input.propertyIds, AUTOMATION_WINDOW_SECONDS],
+    [input.dataSourceId, input.pageId, input.propertyIds, AUTOMATION_WINDOW_SECONDS, input.actorUserId ?? null],
   )
   return routed.length
 }
