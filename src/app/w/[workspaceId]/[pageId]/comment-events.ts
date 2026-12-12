@@ -16,3 +16,10 @@ export const COMMENT_FOCUS_EVENT = 'nc:comment-focus'
 export function openCommentThread(discussionId: string): void {
   window.dispatchEvent(new CustomEvent(COMMENT_FOCUS_EVENT, { detail: discussionId }))
 }
+
+export const COMMENT_FOCUS_MANY_EVENT = 'nc:comment-focus-many'
+
+/** 겹친 하이라이트를 눌렀다(HL-1) — 그 자리의 스레드 여럿. 패널이 고르개를 세운다. 맨 앞이 처음 열리는 것. */
+export function openCommentThreadsAt(discussionIds: readonly string[]): void {
+  window.dispatchEvent(new CustomEvent(COMMENT_FOCUS_MANY_EVENT, { detail: discussionIds }))
+}
