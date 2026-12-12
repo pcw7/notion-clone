@@ -103,7 +103,7 @@ const TRIGGER_PROBLEM: Record<string, string> = {
   no_triggers: '트리거를 하나 이상 넣으세요.',
   too_many_triggers: '트리거는 5개까지입니다.',
   unknown_property: '없는 속성이거나 트리거로 쓸 수 없는 속성입니다.',
-  invalid_condition: '조건이 그 속성에 맞지 않습니다(여러 옵션은 2~10개까지입니다).',
+  invalid_condition: '조건이 그 속성에 맞지 않습니다(여러 옵션은 서로 다른 옵션 2~10개까지입니다).',
 }
 
 /**
