@@ -22,6 +22,7 @@ import { useState } from 'react'
 import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 import { isComplete, operatorsOf, ruleFor, withOperator, type FilterRule, type RuleColumn } from '@/lib/database/filter-draft'
 import { isAutomationCellType } from '@/lib/database/property-types'
+import { isOrCondition, MAX_OR_LEAVES, type TriggerMode } from '@/lib/automation/trigger-judge'
 import * as api from './table-api'
 import { ActionListEditor, toAction, toDraft, type ActionDraft } from './action-editor'
 import { RuleValue } from './view-toolbar'
@@ -29,14 +30,29 @@ import { RuleValue } from './view-toolbar'
 /** 트리거는 5개까지(서버 `MAX_TRIGGERS` 와 같다 — 넘으면 서버도 거절한다). */
 const MAX_TRIGGERS = 5
 
+/** `more` — 여러 옵션(DA-1): 조건의 옵션 말고 더 고른 옵션 id. 비어 있으면 잎 하나 · 아니면 `{ or: [잎…] }` 로 저장한다. */
 type TriggerDraft =
   | { readonly kind: 'page_added' }
-  | { readonly kind: 'edited'; readonly propertyId: string; readonly condition: FilterRule | null }
+  | { readonly kind: 'edited'; readonly propertyId: string; readonly condition: FilterRule | null; readonly more: readonly string[] }
 
-const toTriggerDraft = (t: api.DbAutomationTriggerJson): TriggerDraft =>
-  t.type === 'page_added' ? { kind: 'page_added' } : { kind: 'edited', propertyId: t.propertyId, condition: t.condition }
-const toTrigger = (d: TriggerDraft): api.DbAutomationTriggerJson =>
-  d.kind === 'page_added' ? { type: 'page_added' } : { type: 'property_edited', propertyId: d.propertyId, condition: d.condition }
+const toTriggerDraft = (t: api.DbAutomationTriggerJson): TriggerDraft => {
+  if (t.type === 'page_added') return { kind: 'page_added' }
+  if (t.condition !== null && isOrCondition(t.condition)) {
+    const [first, ...rest] = t.condition.or
+    return { kind: 'edited', propertyId: t.propertyId, condition: first, more: rest.flatMap((leaf) => (typeof leaf.value === 'string' ? [leaf.value] : [])) }
+  }
+  return { kind: 'edited', propertyId: t.propertyId, condition: t.condition, more: [] }
+}
+const toTrigger = (d: TriggerDraft): api.DbAutomationTriggerJson => {
+  if (d.kind === 'page_added') return { type: 'page_added' }
+  const { condition } = d
+  const values = condition === null || typeof condition.value !== 'string' ? [] : [...new Set(d.more.filter((v) => v !== '' && v !== condition.value))]
+  if (condition === null || values.length === 0) return { type: 'property_edited', propertyId: d.propertyId, condition }
+  return { type: 'property_edited', propertyId: d.propertyId, condition: { or: [condition, ...values.map((value) => ({ ...condition, value }))] } }
+}
+
+/** 여러 옵션을 고를 수 있는 조건인가 — select · status 의 "이다"(그룹 단위 · 부정은 아니다). */
+const canPickMany = (type: string | undefined, operator: string): boolean => (type === 'select' || type === 'status') && operator === 'equals'
 
 const FIELD = 'min-w-0 rounded border border-neutral-300 px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-900'
 
@@ -65,6 +81,7 @@ export function AutomationEditor({
   const fields = columns.filter((c) => isAutomationCellType(c.type))
   const [name, setName] = useState(initial?.name ?? '새 자동화')
   const [triggers, setTriggers] = useState<readonly TriggerDraft[]>(() => initial?.triggers.map(toTriggerDraft) ?? [{ kind: 'page_added' }])
+  const [triggerMode, setTriggerMode] = useState<TriggerMode>(initial?.triggerMode ?? 'any')
   const [actions, setActions] = useState<readonly ActionDraft[]>(() => initial?.actions.map(toDraft) ?? [])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -91,6 +108,7 @@ export function AutomationEditor({
     const saved = await api.saveDbAutomation(workspaceId, dataSourceId, initial?.id ?? null, {
       name: name.trim(),
       triggers: triggers.map(toTrigger),
+      triggerMode,
       actions: actions.map(toAction),
     })
     setBusy(false)
@@ -136,7 +154,7 @@ export function AutomationEditor({
                     e.target.value === 'page_added'
                       ? { kind: 'page_added' }
                       : fields.length > 0
-                        ? { kind: 'edited', propertyId: fields[0].propertyId, condition: null }
+                        ? { kind: 'edited', propertyId: fields[0].propertyId, condition: null, more: [] }
                         : trigger,
                   )
                 }
@@ -150,7 +168,7 @@ export function AutomationEditor({
                   aria-label="바뀌는 속성"
                   data-testid="db-automation-trigger-property"
                   value={trigger.propertyId}
-                  onChange={(e) => updateTrigger(index, { kind: 'edited', propertyId: e.target.value, condition: null })}
+                  onChange={(e) => updateTrigger(index, { kind: 'edited', propertyId: e.target.value, condition: null, more: [] })}
                   className={FIELD}
                 >
                   {column === undefined && <option value={trigger.propertyId}>지워진 속성</option>}
@@ -180,7 +198,11 @@ export function AutomationEditor({
                     value={trigger.condition.operator}
                     onChange={(e) =>
                       trigger.condition !== null &&
-                      updateTrigger(index, { ...trigger, condition: withOperator(trigger.condition, e.target.value, column.type, catalog) })
+                      updateTrigger(index, {
+                        ...trigger,
+                        condition: withOperator(trigger.condition, e.target.value, column.type, catalog),
+                        more: canPickMany(column.type, e.target.value) ? trigger.more : [],
+                      })
                     }
                     className={FIELD}
                   >
@@ -207,11 +229,53 @@ export function AutomationEditor({
                       }}
                     />
                   )}
+                  {canPickMany(column.type, trigger.condition.operator) && trigger.condition.value !== undefined && trigger.condition.value !== '' && (
+                    <>
+                      {trigger.more.map((optionId, at) => (
+                        <span key={at} className="flex items-center gap-0.5">
+                          <span className="text-neutral-500">또는</span>
+                          <select
+                            aria-label="다른 옵션"
+                            data-testid="db-automation-condition-more"
+                            value={optionId}
+                            onChange={(e) => updateTrigger(index, { ...trigger, more: trigger.more.map((v, i) => (i === at ? e.target.value : v)) })}
+                            className={FIELD}
+                          >
+                            <option value="">옵션 선택…</option>
+                            {column.options.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            aria-label="이 옵션 빼기"
+                            data-testid="db-automation-condition-more-remove"
+                            onClick={() => updateTrigger(index, { ...trigger, more: trigger.more.filter((_, i) => i !== at) })}
+                            className="px-1 text-neutral-400 hover:text-red-600"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      {trigger.more.length + 1 < MAX_OR_LEAVES && (
+                        <button
+                          type="button"
+                          data-testid="db-automation-condition-more-add"
+                          onClick={() => updateTrigger(index, { ...trigger, more: [...trigger.more, ''] })}
+                          className="text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
+                        >
+                          + 옵션
+                        </button>
+                      )}
+                    </>
+                  )}
                   <button
                     type="button"
                     aria-label="조건 빼기"
                     data-testid="db-automation-condition-remove"
-                    onClick={() => updateTrigger(index, { ...trigger, condition: null })}
+                    onClick={() => updateTrigger(index, { ...trigger, condition: null, more: [] })}
                     className="px-1 text-neutral-400 hover:text-red-600"
                   >
                     ×
@@ -233,7 +297,22 @@ export function AutomationEditor({
           )
         })}
       </ol>
-      {triggers.length > 1 && <p className="text-neutral-500">하나라도 일어나면 실행합니다.</p>}
+      {triggers.length > 1 && (
+        <label className="flex flex-wrap items-center gap-1 text-neutral-500">
+          <span>다음 중</span>
+          <select
+            aria-label="트리거 모드"
+            data-testid="db-automation-trigger-mode"
+            value={triggerMode}
+            onChange={(e) => setTriggerMode(e.target.value === 'all' ? 'all' : 'any')}
+            className={FIELD}
+          >
+            <option value="any">하나라도 일어날 때</option>
+            <option value="all">모두 일어날 때</option>
+          </select>
+          <span>{triggerMode === 'all' ? '— 같은 3초 안에 모두 일어나야 실행합니다.' : '실행합니다.'}</span>
+        </label>
+      )}
       {triggers.length < MAX_TRIGGERS && (
         <button
           type="button"

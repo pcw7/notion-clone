@@ -28,8 +28,8 @@ export type TriggerNames = {
   readonly condition: (trigger: { readonly propertyId: string; readonly condition: object }) => string
 }
 
-/** 트리거 한 줄 — 여럿이면 "또는"(하나라도 맞으면 실행한다 · 정본 받기 · 실행 ⓓ). */
-export function triggerSummary(triggers: readonly TriggerLike[], names: TriggerNames): string {
+/** 트리거 한 줄 — 여럿이면 "또는"(하나라도 맞으면 실행한다 · 정본 받기 · 실행 ⓓ) · 모드가 `all` 이면 "그리고"(같은 묶음 안에서 모두 · DA-1). */
+export function triggerSummary(triggers: readonly TriggerLike[], names: TriggerNames, mode: 'any' | 'all' = 'any'): string {
   if (triggers.length === 0) return '트리거가 없습니다'
   return triggers
     .map((trigger) => {
@@ -38,7 +38,7 @@ export function triggerSummary(triggers: readonly TriggerLike[], names: TriggerN
       const edited = `‘${name}’${subjectParticle(name)} 바뀌면`
       return trigger.condition === null ? edited : `${edited} (${names.condition({ propertyId: trigger.propertyId, condition: trigger.condition })})`
     })
-    .join(' 또는 ')
+    .join(mode === 'all' ? ' 그리고 ' : ' 또는 ')
 }
 
 const ACTION_NAME: Record<string, string> = {
@@ -103,7 +103,7 @@ const TRIGGER_PROBLEM: Record<string, string> = {
   no_triggers: '트리거를 하나 이상 넣으세요.',
   too_many_triggers: '트리거는 5개까지입니다.',
   unknown_property: '없는 속성이거나 트리거로 쓸 수 없는 속성입니다.',
-  invalid_condition: '조건이 그 속성에 맞지 않습니다.',
+  invalid_condition: '조건이 그 속성에 맞지 않습니다(여러 옵션은 2~10개까지입니다).',
 }
 
 /**

@@ -11,7 +11,7 @@
 import type { CardCovers } from '@/lib/database/gallery-covers'
 import type { OpenPagesIn } from '@/lib/database/open-pages'
 import type { SubItemDisplay, SubItemFilterScope } from '@/lib/database/sub-item-scope'
-import type { FilterLeaf, FilterNode, SortKey } from '@/lib/database/filter'
+import type { FilterNode, SortKey } from '@/lib/database/filter'
 import type { GroupBy } from '@/lib/database/group'
 import type { CalculationResult } from '@/lib/database/calculations'
 import type { GalleryLayout } from '@/lib/database/gallery'
@@ -34,6 +34,7 @@ import type { PropertyDependents } from '@/lib/database/property-dependents'
 import type { PageSettings } from '@/lib/database/page-settings'
 import type { DateReminderJson } from '@/lib/database/reminder'
 import type { VerificationCell } from '@/lib/database/verification-cell'
+import type { TriggerCondition, TriggerMode } from '@/lib/automation/trigger-judge'
 import { MAX_PINNED_PROPERTIES } from '@/lib/database/limits'
 import { parseDelta, type DeltaJson } from '@/lib/database/delta-merge'
 import { VIEW_ORIGIN_HEADER, viewOrigin } from '@/lib/database/view-origin'
@@ -1339,7 +1340,7 @@ export function clearReminder(workspaceId: string, rowId: string, propertyId: st
 
 export type DbAutomationTriggerJson =
   | { readonly type: 'page_added' }
-  | { readonly type: 'property_edited'; readonly propertyId: string; readonly condition: FilterLeaf | null }
+  | { readonly type: 'property_edited'; readonly propertyId: string; readonly condition: TriggerCondition | null }
 
 export type DbAutomationJson = {
   readonly id: string
@@ -1348,6 +1349,8 @@ export type DbAutomationJson = {
   readonly disabledReason: string | null
   readonly createdBy: { readonly id: string; readonly name: string }
   readonly triggers: readonly DbAutomationTriggerJson[]
+  /** 트리거 모드(DA-1) — 옛 응답에는 없다(`any`). */
+  readonly triggerMode?: TriggerMode
   readonly actions: readonly ButtonActionJson[]
   readonly updatedAt: string
 }
@@ -1392,6 +1395,7 @@ export function setDbAutomationEnabled(
 export type DbAutomationBody = {
   readonly name: string
   readonly triggers: readonly DbAutomationTriggerJson[]
+  readonly triggerMode: TriggerMode
   readonly actions: readonly ButtonActionJson[]
 }
 
