@@ -22,6 +22,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const labels = await loadMentionLabels(session.ctx, {
     userIds: listOf(params.get('users')),
     pageIds: listOf(params.get('pages')),
+    groupIds: listOf(params.get('groups')),
     emojiIds: listOf(params.get('emoji')),
   })
   return Response.json({ ok: true, ...labels })

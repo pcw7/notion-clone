@@ -135,6 +135,8 @@ export type MentionEvent = {
   readonly blockId: string | null
   /** 이 투영에서 이 페이지에 처음 멘션된 사람들(`block/link-edges.ts` 가 차분으로 냈다). 코멘트면 그 코멘트에 새로 든 사람들. */
   readonly userIds: readonly string[]
+  /** 이 투영에서 새로 멘션된 그룹들(GM-1) — 그 그룹의 살아 있는 멤버가 받는다. 게스트가 넣은 것은 알리지 않는다. */
+  readonly groupIds?: readonly string[]
   /**
    * 코멘트 안의 멘션(API-5 — `comment/discussion.ts`)이면 그 코멘트 · 스레드. 인박스가 미리보기로 그 코멘트의 글을 읽고 그 스레드를 연다
    * (코멘트 알림과 같은 칸 — 글을 복제하지 않는다).
@@ -144,6 +146,23 @@ export type MentionEvent = {
 
 /** 한 페이지의 멘션 알림을 조회 시점에 묶는 열쇠 — 스레드가 아니라 페이지 단위다. */
 export const mentionGroupKey = (pageId: string): string => `mention:${pageId}`
+
+/**
+ * 그룹 멘션을 받을 사람들(GM-1) — 이 워크스페이스의 살아 있는 그룹(`deleted_at IS NULL`)의 살아 있는 멤버(`removed_at IS NULL`) 중 이 워크스페이스의
+ * 활동 중인 사람 · 나 자신은 뺀다. 문장 하나(그룹이 커도 왕복 하나). 게스트가 넣은 멘션이면 빈 목록이다(게스트는 그룹 목록을 보지 못한다).
+ */
+export async function groupMemberIds(tx: Tx, ctx: SessionContext, groupIds: readonly string[]): Promise<string[]> {
+  if (groupIds.length === 0 || ctx.role === 'guest') return []
+  const rows = await tx.query<{ user_id: string }>(
+    `SELECT DISTINCT gm.user_id
+       FROM group_member gm
+       JOIN "group" g ON g.id = gm.group_id AND g.workspace_id = $1 AND g.deleted_at IS NULL
+       JOIN workspace_member wm ON wm.user_id = gm.user_id AND wm.workspace_id = $1 AND wm.status = 'active'
+      WHERE gm.group_id = ANY($2::uuid[]) AND gm.removed_at IS NULL AND gm.user_id <> $3`,
+    [ctx.workspaceId, [...groupIds], ctx.userId],
+  )
+  return rows.map((r) => r.user_id)
+}
 
 /**
  * 본문에 사람 멘션이 새로 생겼을 때의 알림. 투영과 같은 트랜잭션에서(`save-page-body.ts`). 코멘트 안의 멘션도 같다 — 코멘트를 쓰는 명령의
@@ -157,15 +176,23 @@ export const mentionGroupKey = (pageId: string): string => `mention:${pageId}`
  */
 export async function notifyMentions(tx: Tx, ctx: SessionContext, event: MentionEvent): Promise<number> {
   const candidates = event.userIds.filter((id) => id !== ctx.userId)
-  if (candidates.length === 0) return 0
+  // 그룹 멘션(GM-1 · 정본 [보강 GM-1]) — 게스트가 넣은 것은 알리지 않는다(게스트는 그룹 목록을 보지 못한다 · 후보에도 없다)
+  const groupIds = ctx.role === 'guest' ? [] : [...new Set(event.groupIds ?? [])]
+  if (candidates.length === 0 && groupIds.length === 0) return 0
 
-  const members = await tx.query<{ user_id: string }>(
-    `SELECT user_id FROM workspace_member
-      WHERE workspace_id = $1 AND status = 'active' AND user_id = ANY($2::uuid[])`,
-    [ctx.workspaceId, candidates],
-  )
+  const people = new Set<string>()
+  if (candidates.length > 0) {
+    const members = await tx.query<{ user_id: string }>(
+      `SELECT user_id FROM workspace_member
+        WHERE workspace_id = $1 AND status = 'active' AND user_id = ANY($2::uuid[])`,
+      [ctx.workspaceId, candidates],
+    )
+    for (const m of members) people.add(m.user_id)
+  }
+  // 그룹이 둘이어도 한 사람은 한 번(DISTINCT), 직접 멘션과도 한 번(Set)
+  for (const id of await groupMemberIds(tx, ctx, groupIds)) people.add(id)
   const levels = await subscribersOf(tx, event.pageId)
-  const recipients = members.map((m) => m.user_id).filter((id) => levels.get(id) !== 'none')
+  const recipients = [...people].filter((id) => levels.get(id) !== 'none')
   if (recipients.length === 0) return 0
 
   const activity = await recordActivity(tx, ctx, {
@@ -179,13 +206,13 @@ export async function notifyMentions(tx: Tx, ctx: SessionContext, event: Mention
   })
   const groupKey = mentionGroupKey(event.pageId)
   const viewing = await activeViewersOf(event.pageId, recipients)
-  for (const userId of recipients) {
-    await tx.query(
-      `INSERT INTO notification (id, recipient_id, workspace_id, page_id, event_ids, kind, group_key, created_at, read_at)
-       VALUES ($1, $2, $3, $4, ARRAY[$5::uuid], 'mention', $6, now(), CASE WHEN $7::boolean THEN now() END)`,
-      [randomUUID(), userId, ctx.workspaceId, event.pageId, activity.id, groupKey, viewing.has(userId)],
-    )
-  }
+  // 받는 사람이 몇이든 문장 하나(그룹이 커도 행마다 왕복하지 않는다 · GM-1)
+  await tx.query(
+    `INSERT INTO notification (id, recipient_id, workspace_id, page_id, event_ids, kind, group_key, created_at, read_at)
+     SELECT gen_random_uuid(), r.user_id, $2, $3, ARRAY[$4::uuid], 'mention', $5, now(), CASE WHEN r.user_id = ANY($6::uuid[]) THEN now() END
+       FROM unnest($1::uuid[]) AS r(user_id)`,
+    [recipients, ctx.workspaceId, event.pageId, activity.id, groupKey, [...viewing]],
+  )
   return recipients.length
 }
 

@@ -10,7 +10,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { customEmojiIdOf, customEmojiText, mentionTargetOf } from './mention-label.ts'
+import { customEmojiIdOf, customEmojiText, mentionDisplay, mentionTargetOf } from './mention-label.ts'
 
 const ID = '0A1B2C3D-0000-4000-8000-00000000E0E0'
 
@@ -22,6 +22,17 @@ describe('① id 꺼내기', () => {
     for (const other of [{ type: 'user', user: { id: ID } }, { type: 'custom_emoji' }, { type: 'custom_emoji', custom_emoji: { id: 7 } }, null, {}]) {
       assert.equal(customEmojiIdOf(other), null, JSON.stringify(other))
     }
+  })
+})
+
+describe('③ 그룹 멘션(GM-1)', () => {
+  test('attr → 대상 · 이름이 있으면 @이름 · 모르면(null) 알 수 없는 그룹 · 아직이면 @…', () => {
+    assert.deepEqual(mentionTargetOf({ type: 'group', group: { id: ID } }), { kind: 'group', id: ID })
+    assert.equal(mentionTargetOf({ type: 'group', group: {} }), null)
+    assert.equal(mentionDisplay('group', '디자인팀').text, '@디자인팀')
+    assert.equal(mentionDisplay('group', null).text, '@알 수 없는 그룹')
+    assert.equal(mentionDisplay('group', undefined).text, '@…')
+    assert.equal(mentionDisplay('group', null).denied, false)
   })
 })
 

@@ -37,6 +37,8 @@ export type LinkEdgeDelta = {
   readonly deleted: number
   /** 이 투영에서 이 페이지에 **처음** 멘션된 사람들 — 알림 대상. */
   readonly newUserIds: readonly string[]
+  /** 이 투영에서 이 페이지에 **처음** 멘션된 그룹들(GM-1) — 그 그룹의 살아 있는 멤버가 알림 대상이다. */
+  readonly newGroupIds: readonly string[]
   /** 그 멘션이 든 블록 중 하나 — 알림이 미리보기로 쓴다. */
   readonly firstBlockId: string | null
 }
@@ -81,12 +83,27 @@ export async function projectLinkEdges(
   )
   const have = new Map<string, EdgeRow>()
   const usersBefore = new Set<string>()
+  const groupsBefore = new Set<string>()
   for (const row of current) {
     have.set(`${row.source_block_id}|${row.target_kind}|${row.target_id}`, row)
     if (row.target_kind === 'user') usersBefore.add(row.target_id)
+    if (row.target_kind === 'group') groupsBefore.add(row.target_id)
   }
 
-  const wanted = mentionsOf(blocks)
+  // 그룹 멘션(GM-1) — 이 워크스페이스의 살아 있는 그룹만 엣지가 된다(남의 워크스페이스 · 지운 그룹 · 없는 id 는 엣지가 없다)
+  const mentioned = mentionsOf(blocks)
+  const groupIds = [...new Set(mentioned.filter((m) => m.target.kind === 'group').map((m) => m.target.id))]
+  const liveGroups = new Set<string>()
+  if (groupIds.length > 0) {
+    const rows = await tx.query<{ id: string }>(
+      `SELECT g.id FROM "group" g
+         JOIN block p ON p.id = $2 AND p.workspace_id = g.workspace_id
+        WHERE g.id = ANY($1::uuid[]) AND g.deleted_at IS NULL`,
+      [groupIds, pageId],
+    )
+    for (const r of rows) liveGroups.add(r.id)
+  }
+  const wanted = mentioned.filter((m) => m.target.kind !== 'group' || liveGroups.has(m.target.id))
   const wantedKeys = new Set(wanted.map((m) => keyOf(m.blockId, m.target)))
 
   const toInsert = wanted.filter((m) => !have.has(keyOf(m.blockId, m.target)))
@@ -108,13 +125,18 @@ export async function projectLinkEdges(
   }
 
   const newUserIds: string[] = []
+  const newGroupIds: string[] = []
   let firstBlockId: string | null = null
   for (const m of toInsert) {
-    if (m.target.kind !== 'user' || usersBefore.has(m.target.id) || newUserIds.includes(m.target.id)) continue
-    newUserIds.push(m.target.id)
-    firstBlockId ??= m.blockId
+    if (m.target.kind === 'user' && !usersBefore.has(m.target.id) && !newUserIds.includes(m.target.id)) {
+      newUserIds.push(m.target.id)
+      firstBlockId ??= m.blockId
+    } else if (m.target.kind === 'group' && !groupsBefore.has(m.target.id) && !newGroupIds.includes(m.target.id)) {
+      newGroupIds.push(m.target.id)
+      firstBlockId ??= m.blockId
+    }
   }
-  return { inserted: toInsert.length, deleted: toDelete.length, newUserIds, firstBlockId }
+  return { inserted: toInsert.length, deleted: toDelete.length, newUserIds, newGroupIds, firstBlockId }
 }
 
 export type Backlink = {

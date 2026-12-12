@@ -10,7 +10,7 @@ import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
-import { customEmojiMentionRun, pageMentionRun, textRun, userMentionRun } from '../contracts/rich-text.ts'
+import { customEmojiMentionRun, groupMentionRun, pageMentionRun, textRun, userMentionRun } from '../contracts/rich-text.ts'
 import { query } from '../db/pool.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
@@ -177,9 +177,10 @@ describe('이름 맵', () => {
     const u = randomUUID()
     const p = randomUUID()
     const e = randomUUID()
+    const g = randomUUID()
     const ids = mentionIdsOf({
       blocks: [
-        { id: randomUUID(), type: 'paragraph', title: [textRun('a '), userMentionRun(u), pageMentionRun(p), customEmojiMentionRun(e)] },
+        { id: randomUUID(), type: 'paragraph', title: [textRun('a '), userMentionRun(u), pageMentionRun(p), customEmojiMentionRun(e), groupMentionRun(g)] },
         {
           id: randomUUID(),
           type: 'toggle',
@@ -188,7 +189,7 @@ describe('이름 맵', () => {
         },
       ],
     })
-    assert.deepEqual(ids, { userIds: [u], pageIds: [p], emojiIds: [e] })
+    assert.deepEqual(ids, { userIds: [u], pageIds: [p], groupIds: [g], emojiIds: [e] })
   })
 
   test('★ 커스텀 이모지(7c-3a) — 이름 · 지웠는가(지운 것도 이름) · 다른 워크스페이스 · 없는 id 는 null · 권한 필터가 없다(게스트도)', async (t) => {

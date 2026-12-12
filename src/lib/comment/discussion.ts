@@ -71,7 +71,7 @@ import { withTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { customEmojiIdOfReaction, customEmojiReactionKey } from '../emoji/custom-emoji-rules.ts'
 import { isUuid } from '../ids.ts'
-import { notifyComment, notifyMentions } from '../notification/fanout.ts'
+import { groupMemberIds, notifyComment, notifyMentions } from '../notification/fanout.ts'
 import { autoSubscribe } from '../notification/subscription.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can, type Capability } from '../permissions/levels.ts'
@@ -146,6 +146,24 @@ export function mentionedUsers(runs: readonly RichTextRun[]): string[] {
     if (target?.kind === 'user' && !out.includes(target.id)) out.push(target.id)
   }
   return out
+}
+
+/** 코멘트에 멘션된 그룹들(GM-1) — 나오는 차례 · 겹침 없이. 그 그룹의 살아 있는 멤버가 멘션 알림을 받는다(`groupMemberIds`). */
+export function mentionedGroups(runs: readonly RichTextRun[]): string[] {
+  const out: string[] = []
+  for (const run of runs) {
+    const target = mentionTarget(run)
+    if (target?.kind === 'group' && !out.includes(target.id)) out.push(target.id)
+  }
+  return out
+}
+
+/** 코멘트 알림에서 뺄 "멘션된 사람" — 직접 멘션 + 멘션된 그룹의 멤버(같은 코멘트로 알림 둘을 보내지 않는다). */
+async function mentionedPeople(tx: Tx, ctx: SessionContext, runs: readonly RichTextRun[]): Promise<string[]> {
+  const direct = mentionedUsers(runs)
+  const groups = mentionedGroups(runs)
+  if (groups.length === 0) return direct
+  return [...new Set([...direct, ...(await groupMemberIds(tx, ctx, groups))])]
 }
 
 // ── 권한 ──────────────────────────────────────────────────────────────
@@ -273,7 +291,7 @@ export async function createDiscussion(
     // 없는 상태를 만들지 않는다(`notification/fanout.ts`).
     await autoSubscribe(tx, ctx.userId, input.pageId, 'auto_edited', 'replies_and_mentions')
     // 코멘트 안의 사람 멘션은 멘션 알림이다(API-5 — 본문의 멘션과 같은 팬아웃) · 멘션된 사람은 코멘트 알림을 따로 받지 않는다
-    const mentioned = mentionedUsers(text.value)
+    const mentioned = await mentionedPeople(tx, ctx, text.value)
     await notifyComment(tx, ctx, {
       pageId: input.pageId,
       discussionId,
@@ -282,7 +300,13 @@ export async function createDiscussion(
       blockId,
       mentioned,
     })
-    await notifyMentions(tx, ctx, { pageId: input.pageId, blockId, userIds: mentioned, comment: { discussionId, commentId } })
+    await notifyMentions(tx, ctx, {
+      pageId: input.pageId,
+      blockId,
+      userIds: mentionedUsers(text.value),
+      groupIds: mentionedGroups(text.value),
+      comment: { discussionId, commentId },
+    })
     // 웹훅 — 댓글이 달렸다(API-9 · 묶지 않는다)
     await emitCommentEventIn(tx, ctx, 'created', { id: commentId, pageId: input.pageId, blockId })
     return { ok: true, discussionId, commentId } as const
@@ -335,7 +359,7 @@ export async function replyToDiscussion(
       [commentId, discussionId, ctx.userId, JSON.stringify(text.value)],
     )
     await autoSubscribe(tx, ctx.userId, row.page_id, 'auto_edited', 'replies_and_mentions')
-    const mentioned = mentionedUsers(text.value)
+    const mentioned = await mentionedPeople(tx, ctx, text.value)
     await notifyComment(tx, ctx, {
       pageId: row.page_id,
       discussionId,
@@ -347,7 +371,8 @@ export async function replyToDiscussion(
     await notifyMentions(tx, ctx, {
       pageId: row.page_id,
       blockId: row.parent_block_id,
-      userIds: mentioned,
+      userIds: mentionedUsers(text.value),
+      groupIds: mentionedGroups(text.value),
       comment: { discussionId, commentId },
     })
     if (row.resolved) {
@@ -435,11 +460,14 @@ export async function editComment(
       JSON.stringify(text.value),
     ])
     // 고치며 **새로** 멘션한 사람만 알린다(API-5) — 이미 멘션돼 알림을 받은 사람에게 다시 보내지 않는다
-    const before = new Set(mentionedUsers(readCommentText(row.rich_text)))
+    const beforeRuns = readCommentText(row.rich_text)
+    const before = new Set(mentionedUsers(beforeRuns))
+    const groupsBefore = new Set(mentionedGroups(beforeRuns))
     await notifyMentions(tx, ctx, {
       pageId: row.page_id,
       blockId: row.parent_block_id,
       userIds: mentionedUsers(text.value).filter((id) => !before.has(id)),
+      groupIds: mentionedGroups(text.value).filter((id) => !groupsBefore.has(id)),
       comment: { discussionId: row.discussion_id, commentId },
     })
     await emitCommentEventIn(tx, ctx, 'updated', { id: commentId, pageId: row.page_id, blockId: row.parent_block_id })

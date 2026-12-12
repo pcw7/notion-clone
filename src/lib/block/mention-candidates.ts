@@ -57,9 +57,11 @@ export const MENTION_CANDIDATE_LIMIT = 20
 export const MENTION_LABEL_LIMIT = 200
 
 export type MentionCandidate = {
-  readonly kind: 'user' | 'page'
+  readonly kind: 'user' | 'page' | 'group'
   readonly id: string
   readonly label: string
+  /** 그룹 후보의 멤버 수(GM-1) — 화면이 "멤버 12명" 을 보인다. 그룹 후보만 있다. */
+  readonly memberCount?: number
   /** 페이지 후보의 아이콘(8c-2) — 후보는 이미 권한으로 걸렀다. 사람 · 아이콘 없는 페이지는 null. */
   readonly icon: PageIcon | null
   /** 사람 후보의 프로필 사진(AC-5) — 페이지 후보는 없다. */
@@ -123,8 +125,31 @@ export async function searchMentionCandidates(
     return rows.map((r): MentionCandidate => ({ kind: 'page', id: r.doc_id, label: r.title_text ?? '', icon: readPageIcon(r.page_icon) }))
   })
 
-  // 07: `@` 는 사람 우선이다("사람, 페이지, 날짜 … `@`는 사람 우선").
-  return [...members, ...pages].slice(0, cap)
+  // 그룹(GM-1) — 이름이 검색어를 담는 살아 있는 그룹 최대 5개. 빈 `@` 에는 싣지 않는다(최근 항목이 기본 노출 · 그룹이 자리를 채우지 않게).
+  // **게스트에게는 주지 않는다** — 게스트는 그룹 목록을 보지 못한다(멤버 목록과 같은 까닭 · `canListMembers`).
+  const groups = query === '' || !canListMembers(ctx.role) ? [] : await groupCandidates(ctx, query)
+
+  // 07: `@` 는 사람 우선이다("사람, 페이지, 날짜 … `@`는 사람 우선"). 그룹은 사람 다음 · 페이지 앞.
+  return [...members, ...groups, ...pages].slice(0, cap)
+}
+
+export const MENTION_GROUP_LIMIT = 5
+
+async function groupCandidates(ctx: SessionContext, query: string): Promise<MentionCandidate[]> {
+  const rows = await withReadTransaction((tx) =>
+    tx.query<{ id: string; name: string; member_count: string }>(
+      `SELECT g.id, g.name,
+              (SELECT count(*) FROM group_member gm
+                 JOIN workspace_member wm ON wm.user_id = gm.user_id AND wm.workspace_id = g.workspace_id AND wm.status = 'active'
+                WHERE gm.group_id = g.id AND gm.removed_at IS NULL) AS member_count
+         FROM "group" g
+        WHERE g.workspace_id = $1 AND g.deleted_at IS NULL AND g.name ILIKE $2
+        ORDER BY (g.name ILIKE $3) DESC, lower(g.name), g.id
+        LIMIT $4`,
+      [ctx.workspaceId, containsPattern(query), prefixPattern(query), MENTION_GROUP_LIMIT],
+    ),
+  )
+  return rows.map((r): MentionCandidate => ({ kind: 'group', id: r.id, label: r.name, icon: null, memberCount: Number(r.member_count) }))
 }
 
 export type MentionLabels = {
@@ -132,6 +157,8 @@ export type MentionLabels = {
   readonly users: Readonly<Record<string, string | null>>
   /** 페이지 id → 제목. 볼 수 없거나 없거나 휴지통이면 null(가르지 않는다). */
   readonly pages: Readonly<Record<string, string | null>>
+  /** 그룹 id → 이름(GM-1). 지웠거나 이 워크스페이스에 없으면 null("알 수 없는 그룹"). 사람 이름과 같이 게스트에게도 준다 — 본문의 칩이 그리는 글자다. */
+  readonly groups: Readonly<Record<string, string | null>>
   /** 페이지 id → 아이콘(8c-2) — **볼 수 있고 아이콘이 있는 것만**(제목과 같은 필터). */
   readonly pageIcons: Readonly<Record<string, PageIcon>>
   /** 페이지 id → true(VF-4) — **볼 수 있고 지금 검증된 것만**(제목과 같은 필터 · 만료는 빠진다). */
@@ -141,9 +168,10 @@ export type MentionLabels = {
 }
 
 /** 본문에 나오는 사람 · 페이지 멘션 · 커스텀 이모지의 id — 그릴 이름을 물을 때 쓴다. */
-export function mentionIdsOf(doc: EditorDoc): { userIds: string[]; pageIds: string[]; emojiIds: string[] } {
+export function mentionIdsOf(doc: EditorDoc): { userIds: string[]; pageIds: string[]; groupIds: string[]; emojiIds: string[] } {
   const users = new Set<string>()
   const pages = new Set<string>()
+  const groups = new Set<string>()
   const emoji = new Set<string>()
   const walk = (blocks: readonly EditorBlock[]): void => {
     for (const block of blocks) {
@@ -152,20 +180,26 @@ export function mentionIdsOf(doc: EditorDoc): { userIds: string[]; pageIds: stri
         if (emojiId !== null) emoji.add(emojiId)
         const target = mentionTarget(run)
         if (target === null) continue
-        ;(target.kind === 'user' ? users : pages).add(target.id)
+        ;(target.kind === 'user' ? users : target.kind === 'group' ? groups : pages).add(target.id)
       }
       if (block.children !== undefined) walk(block.children)
     }
   }
   walk(doc.blocks)
-  return { userIds: [...users], pageIds: [...pages], emojiIds: [...emoji] }
+  return { userIds: [...users], pageIds: [...pages], groupIds: [...groups], emojiIds: [...emoji] }
 }
 
 export async function loadMentionLabels(
   ctx: SessionContext,
-  ids: { readonly userIds: readonly string[]; readonly pageIds: readonly string[]; readonly emojiIds?: readonly string[] },
+  ids: {
+    readonly userIds: readonly string[]
+    readonly pageIds: readonly string[]
+    readonly groupIds?: readonly string[]
+    readonly emojiIds?: readonly string[]
+  },
 ): Promise<MentionLabels> {
   const userIds = [...new Set(ids.userIds.filter(isUuid))].slice(0, MENTION_LABEL_LIMIT)
+  const groupIds = [...new Set((ids.groupIds ?? []).filter(isUuid))].slice(0, MENTION_LABEL_LIMIT)
   const pageIds = [...new Set(ids.pageIds.filter(isUuid))].slice(0, MENTION_LABEL_LIMIT)
   const emojiIds = [...new Set((ids.emojiIds ?? []).filter(isUuid).map((id) => id.toLowerCase()))].slice(0, MENTION_LABEL_LIMIT)
   return withReadTransaction(async (tx) => {
@@ -173,11 +207,24 @@ export async function loadMentionLabels(
     return {
       users: await userLabels(tx, ctx, userIds),
       pages: pages.titles,
+      groups: await groupLabels(tx, ctx, groupIds),
       pageIcons: pages.icons,
       pageVerified: pages.verified,
       emoji: await emojiLabelsIn(tx, ctx.workspaceId, emojiIds),
     }
   })
+}
+
+/** 그룹 id → 이름(GM-1) — 이 워크스페이스의 살아 있는 그룹만. 지웠거나 남의 워크스페이스 · 없는 id 는 null(가르지 않는다). */
+async function groupLabels(tx: Tx, ctx: SessionContext, ids: readonly string[]): Promise<Record<string, string | null>> {
+  const out: Record<string, string | null> = Object.fromEntries(ids.map((id) => [id, null]))
+  if (ids.length === 0) return out
+  const rows = await tx.query<{ id: string; name: string }>(
+    `SELECT id, name FROM "group" WHERE workspace_id = $1 AND deleted_at IS NULL AND id = ANY($2::uuid[])`,
+    [ctx.workspaceId, ids],
+  )
+  for (const r of rows) out[r.id] = r.name
+  return out
 }
 
 async function userLabels(tx: Tx, ctx: SessionContext, ids: readonly string[]): Promise<Record<string, string | null>> {

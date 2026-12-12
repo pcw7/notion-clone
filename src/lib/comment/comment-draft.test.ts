@@ -7,7 +7,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { mentionTarget, textRun, userMentionRun, pageMentionRun, toPlainText } from '../contracts/rich-text.ts'
+import { groupMentionRun, mentionTarget, textRun, userMentionRun, pageMentionRun, toPlainText } from '../contracts/rich-text.ts'
 import { draftToRuns, runsToDraft, pruneMentions, type DraftMention } from './comment-draft.ts'
 
 const A = '11111111-1111-4111-8111-111111111111'
@@ -28,6 +28,15 @@ describe('runsToDraft', () => {
       ['@기획 문서', 'page', P],
     ])
     assert.equal(d.lossy, false)
+  })
+
+  test('그룹 멘션(GM-1) — @이름 글로 펼쳤다 같은 런으로 되돌린다 · 이름을 모르면 알 수 없는 그룹', () => {
+    const G = '55555555-5555-4555-8555-555555555555'
+    const d = runsToDraft([groupMentionRun(G)], () => '디자인팀')
+    assert.equal(d.text, '@디자인팀')
+    assert.deepEqual(targets(draftToRuns(d.text, d.mentions)), [{ kind: 'group', id: G }])
+    assert.deepEqual(draftToRuns(d.text, d.mentions)[0]!.mention, { type: 'group', group: { id: G } })
+    assert.equal(runsToDraft([groupMentionRun(G)], () => null).text, '@알 수 없는 그룹')
   })
 
   test('이름을 모르면 대신 글을 쓴다', () => {

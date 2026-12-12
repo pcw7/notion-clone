@@ -184,6 +184,8 @@ type MenuUi = { open: boolean; query: string; index: number; left: number; top: 
 type MentionLabelMap = {
   readonly users: Readonly<Record<string, string | null>>
   readonly pages: Readonly<Record<string, string | null>>
+  /** 그룹 이름(GM-1) — 지웠거나 모르면 null. */
+  readonly groups?: Readonly<Record<string, string | null>>
   /** 검증된 페이지(VF-4) — 칩 뒤에 "✓". */
   readonly pageVerified?: Readonly<Record<string, true>>
   /** 커스텀 이모지의 이름(7c-3a) — 지운 것도 이름이 있다. 이 워크스페이스에 없으면 null. */
@@ -226,20 +228,22 @@ type ListedEmoji = { readonly id: string; readonly name: string }
 const MENTION_DEBOUNCE_MS = 150
 
 /** 본문에 있는 멘션 노드의 대상 id — 이름 맵에 없는 것을 찾을 때. 커스텀 이모지(7c-3a)도 같은 노드다. */
-function mentionIdsIn(view: EditorView): { users: string[]; pages: string[]; emoji: string[] } {
+function mentionIdsIn(view: EditorView): { users: string[]; pages: string[]; groups: string[]; emoji: string[] } {
   const users: string[] = []
   const pages: string[] = []
+  const groups: string[] = []
   const emoji: string[] = []
   view.state.doc.descendants((node) => {
     if (node.type.name !== MENTION_NODE) return true
-    const m = node.attrs.mention as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown } } | null
+    const m = node.attrs.mention as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown }; group?: { id?: unknown } } | null
     const emojiId = customEmojiIdOf(node.attrs.mention)
     if (emojiId !== null) emoji.push(emojiId)
     else if (m?.type === 'user' && typeof m.user?.id === 'string') users.push(m.user.id)
     else if (m?.type === 'page' && typeof m.page?.id === 'string') pages.push(m.page.id)
+    else if (m?.type === 'group' && typeof m.group?.id === 'string') groups.push(m.group.id)
     return false
   })
-  return { users, pages, emoji }
+  return { users, pages, groups, emoji }
 }
 
 /**
@@ -538,8 +542,14 @@ export function BodyEditor({
   /** 제목을 다시 읽는 중인가 — 한 번에 하나만. */
   const refreshingTitlesRef = useRef(false)
   /** 멘션 노드의 이름 맵 — 문서에 없다. 서버가 권한으로 거른 것에서 시작하고, 모르는 id 를 받으면 다시 읽는다. */
-  const mentionLabelsRef = useRef<{ users: Map<string, string | null>; pages: Map<string, string | null>; emoji: Map<string, EmojiLabel | null> }>({
+  const mentionLabelsRef = useRef<{
+    users: Map<string, string | null>
+    groups: Map<string, string | null>
+    pages: Map<string, string | null>
+    emoji: Map<string, EmojiLabel | null>
+  }>({
     users: new Map(Object.entries(initialMentionLabels.users)),
+    groups: new Map(Object.entries(initialMentionLabels.groups ?? {})),
     pages: new Map(Object.entries(initialMentionLabels.pages)),
     emoji: new Map(Object.entries(initialMentionLabels.emoji ?? {})),
   })
@@ -1087,21 +1097,23 @@ export function BodyEditor({
 
   /** 모르는 멘션 id 를 받았으면 이름 맵을 다시 읽는다 — 노드 뷰는 맵이 바뀌어도 스스로 다시 그리지 않는다. */
   const refreshMentionLabels = useCallback(
-    async (users: readonly string[], pages: readonly string[], emoji: readonly string[]) => {
+    async (users: readonly string[], pages: readonly string[], emoji: readonly string[], groups: readonly string[] = []) => {
       if (refreshingLabelsRef.current) return
       refreshingLabelsRef.current = true
       try {
-        const params = new URLSearchParams({ users: users.join(','), pages: pages.join(','), emoji: emoji.join(',') })
+        const params = new URLSearchParams({ users: users.join(','), pages: pages.join(','), emoji: emoji.join(','), groups: groups.join(',') })
         const res = await fetch(`/api/workspaces/${workspaceId}/mention-labels?${params.toString()}`)
         if (!res.ok) return
         const data = (await res.json()) as {
           users?: Record<string, string | null>
           pages?: Record<string, string | null>
+          groups?: Record<string, string | null>
           pageIcons?: Record<string, PageIcon>
           pageVerified?: Record<string, true>
           emoji?: Record<string, EmojiLabel | null>
         }
         for (const [id, label] of Object.entries(data.users ?? {})) mentionLabelsRef.current.users.set(id, label)
+        for (const [id, label] of Object.entries(data.groups ?? {})) mentionLabelsRef.current.groups.set(id, label)
         for (const [id, label] of Object.entries(data.pages ?? {})) mentionLabelsRef.current.pages.set(id, label)
         for (const [id, label] of Object.entries(data.emoji ?? {})) mentionLabelsRef.current.emoji.set(id, label)
         mergePageIcons(pageIconsRef.current, pages, data.pageIcons)
@@ -1127,7 +1139,8 @@ export function BodyEditor({
       const users = ids.users.filter((id) => !mentionLabelsRef.current.users.has(id))
       const pages = ids.pages.filter((id) => !mentionLabelsRef.current.pages.has(id))
       const emoji = ids.emoji.filter((id) => !mentionLabelsRef.current.emoji.has(id))
-      if (users.length > 0 || pages.length > 0 || emoji.length > 0) void refreshMentionLabels(users, pages, emoji)
+      const groups = ids.groups.filter((id) => !mentionLabelsRef.current.groups.has(id))
+      if (users.length > 0 || pages.length > 0 || emoji.length > 0 || groups.length > 0) void refreshMentionLabels(users, pages, emoji, groups)
     },
     [refreshMentionLabels],
   )
@@ -1147,7 +1160,8 @@ export function BodyEditor({
             // 늦게 온 답은 버린다 — 그 사이 쿼리가 바뀌었을 수 있다.
             setMentionUi((m) => {
               if (!m.open || m.query !== query) return m
-              setMentionCandidates(data.candidates ?? [])
+              // 그룹 후보(GM-1)는 서버가 주지만 고르개 화면은 GM-2 다 — 그때까지 메뉴에 올리지 않는다
+              setMentionCandidates((data.candidates ?? []).filter((c) => (c.kind as string) !== 'group'))
               return m
             })
           } catch {
@@ -1781,7 +1795,8 @@ export function BodyEditor({
       pageRefTitle: (id) => pageRefTitlesRef.current.get(id),
       pageIcon: (id) => pageIconsRef.current.get(id) ?? null,
       pageVerified: (id) => pageVerifiedRef.current.has(id),
-      mentionLabel: (kind, id) => (kind === 'user' ? mentionLabelsRef.current.users : mentionLabelsRef.current.pages).get(id),
+      mentionLabel: (kind, id) =>
+        (kind === 'user' ? mentionLabelsRef.current.users : kind === 'group' ? mentionLabelsRef.current.groups : mentionLabelsRef.current.pages).get(id),
       // 날짜 칩의 고르개(RM-1) — 편집할 수 있고 제안 모드가 아닐 때만(직접 고치기는 제안이 아니다)
       dateEditable: () => editableRef.current && !suggestingRef.current,
       emojiLabel: (id) => mentionLabelsRef.current.emoji.get(id),

@@ -76,6 +76,7 @@ export type Annotations = {
 export type MentionType =
   | 'user'
   | 'page'
+  | 'group'
   | 'database'
   | 'date'
   | 'link_preview'
@@ -285,7 +286,7 @@ export function validateRichText(value: unknown, path = 'rich_text'): Validation
       const m = run.mention as Record<string, unknown> | undefined
       if (typeof m?.type !== 'string') {
         issues.push({ path: `${p}.mention.type`, message: 'mention 타입이 필요합니다' })
-      } else if ((m.type === 'user' || m.type === 'page') && mentionTarget(run as RichTextRun) === null) {
+      } else if ((m.type === 'user' || m.type === 'page' || m.type === 'group') && mentionTarget(run as RichTextRun) === null) {
         // 사람 · 페이지 멘션은 대상 id 가 전부다 — 표시 텍스트는 저장하지 않는다(정본 §3.9 link_edge 절).
         issues.push({ path: `${p}.mention.${m.type}.id`, message: '대상 id 가 uuid 여야 합니다' })
       } else if (m.type === 'custom_emoji' && customEmojiIdOfRun(run as RichTextRun) === null) {
@@ -373,15 +374,27 @@ export function normalizeRichText(runs: readonly RichTextRun[]): RichTextRun[] {
 // 바꾸는 순간 전부 낡고, 볼 수 없는 페이지의 제목이 본문에 실린다(§3.2-22 와 같은 누출). `plain_text` 는 비운다 —
 // 그래서 검색 색인에도 들어가지 않는다(07 F-07-08: "워크스페이스 검색은 멘션을 찾지 못한다").
 
-export type MentionTarget = { readonly kind: 'user' | 'page'; readonly id: string }
+export type MentionTarget = { readonly kind: 'user' | 'page' | 'group'; readonly id: string }
 
-/** 사람 · 페이지 멘션이 가리키는 대상. 그 밖의 멘션(날짜 등)이거나 id 가 uuid 가 아니면 null. */
+/** 사람 · 페이지 · 그룹(GM-1) 멘션이 가리키는 대상. 그 밖의 멘션(날짜 등)이거나 id 가 uuid 가 아니면 null. */
 export function mentionTarget(run: RichTextRun): MentionTarget | null {
   if (run.type !== 'mention' || run.mention === undefined) return null
-  const m = run.mention as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown } }
+  const m = run.mention as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown }; group?: { id?: unknown } }
   if (m.type === 'user' && typeof m.user?.id === 'string' && isUuid(m.user.id)) return { kind: 'user', id: m.user.id }
   if (m.type === 'page' && typeof m.page?.id === 'string' && isUuid(m.page.id)) return { kind: 'page', id: m.page.id }
+  if (m.type === 'group' && typeof m.group?.id === 'string' && isUuid(m.group.id)) return { kind: 'group', id: m.group.id }
   return null
+}
+
+/** 그룹 멘션 런(GM-1) — 사람 멘션과 같은 꼴 · id 만 싣는다(이름은 렌더 때 조인). */
+export function groupMentionRun(groupId: string, annotations: Partial<Annotations> = {}): RichTextRun {
+  return {
+    type: 'mention',
+    annotations: { ...DEFAULT_ANNOTATIONS, ...annotations },
+    plain_text: '',
+    href: null,
+    mention: { type: 'group', group: { id: groupId } },
+  }
 }
 
 export function userMentionRun(userId: string, annotations: Partial<Annotations> = {}): RichTextRun {

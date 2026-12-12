@@ -1947,10 +1947,22 @@ try {
        VALUES ($1, $2, 'user', $3, now())`,
       [sourcePage, blockId, userId],
     )
+    await client.query(
+      `INSERT INTO link_edge (source_page_id, source_block_id, target_kind, target_id, created_at)
+       VALUES ($1, $2, 'group', $3, now())`,
+      [sourcePage, randomUUID(), randomUUID()],
+    )
+    ok("대상 종류 'group' 은 받는다 (GM-1 · 0194)")
     await mustReject(
-      '대상 종류는 page · user 둘뿐이다',
+      '대상 종류는 page · user · group 셋뿐이다',
       `INSERT INTO link_edge (source_page_id, source_block_id, target_kind, target_id, created_at)
        VALUES ($1, $2, 'database', $3, now())`,
+      [sourcePage, randomUUID(), randomUUID()],
+    )
+    await mustReject(
+      "모르는 대상 종류('team')",
+      `INSERT INTO link_edge (source_page_id, source_block_id, target_kind, target_id, created_at)
+       VALUES ($1, $2, 'team', $3, now())`,
       [sourcePage, randomUUID(), randomUUID()],
     )
     await mustReject(
