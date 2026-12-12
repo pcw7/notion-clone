@@ -28,6 +28,8 @@ import { adminItemIn, type AdminContentGrant } from './admin-content.ts'
 import type { AdminAccessEntry, AdminContentItem } from './admin-content-model.ts'
 
 export type AdminActionFailure =
+  /** 열람만 허락한 허가다 — 조치는 `content.moderate` 를 물어 발급한 허가만 한다(AR-1). 라우트가 먼저 거르므로 안전망이다. */
+  | 'forbidden'
   /** 이 워크스페이스에 없는(또는 이미 영구 삭제된 · 다른 워크스페이스의) 페이지 · 항목이다. */
   | 'not_found'
   /** 지금 웹에 열려 있지 않다 — 취소할 게시가 없다. */
@@ -77,6 +79,7 @@ export async function unpublishAsAdmin(
   grant: AdminContentGrant,
   pageId: string,
 ): Promise<AdminActionResult<{ readonly item: AdminContentItem; readonly rootId: string }>> {
+  if (!grant.moderate) return { ok: false, reason: 'forbidden' }
   if (!isUuid(pageId)) return { ok: false, reason: 'not_found' }
   return withCommandTransaction(async (tx) => {
     if (!(await lockPage(tx, grant.workspaceId, pageId))) return { ok: false, reason: 'not_found' } as const
@@ -156,6 +159,7 @@ export async function revokeAccessAsAdmin(
   pageId: string,
   principal: PrincipalRef,
 ): Promise<AdminActionResult<{ readonly item: AdminContentItem }>> {
+  if (!grant.moderate) return { ok: false, reason: 'forbidden' }
   if (!isUuid(pageId)) return { ok: false, reason: 'not_found' }
   return withCommandTransaction(async (tx) => {
     if (!(await lockPage(tx, grant.workspaceId, pageId))) return { ok: false, reason: 'not_found' } as const
@@ -181,6 +185,7 @@ export async function purgeAsAdmin(
   grant: AdminContentGrant,
   pageId: string,
 ): Promise<AdminActionResult<{ readonly pageId: string; readonly purgedDescendants: number }>> {
+  if (!grant.moderate) return { ok: false, reason: 'forbidden' }
   if (!isUuid(pageId)) return { ok: false, reason: 'not_found' }
   return withCommandTransaction(async (tx) => {
     const target = await lockTrashedIn(tx, grant.workspaceId, pageId)

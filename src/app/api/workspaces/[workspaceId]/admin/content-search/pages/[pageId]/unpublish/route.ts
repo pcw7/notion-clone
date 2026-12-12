@@ -11,7 +11,7 @@ import { NO_STORE, errorResponse, grantOf } from '../../../_actions'
 
 export async function POST(_request: Request, ctx: RouteContext<'/api/workspaces/[workspaceId]/admin/content-search/pages/[pageId]/unpublish'>): Promise<Response> {
   const { workspaceId, pageId } = await ctx.params
-  const granted = await grantOf(workspaceId)
+  const granted = await grantOf(workspaceId, { moderate: true })
   if (!granted.ok) return granted.response
   const result = await unpublishAsAdmin(granted.grant, pageId)
   if (!result.ok) return errorResponse(result.reason)

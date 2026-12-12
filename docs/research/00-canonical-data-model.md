@@ -9825,6 +9825,40 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > 넘으면 `x-truncated: 1` · `textTableToCsv` 로 수식 주입을 막는다).
 > ⑨ 화면은 CS-2 · 동작(게시 취소 · 접근 회수 · 휴지통 페이지 즉시 영구 삭제 — `AdminContentGrant` 를 받는 별도 명령 · 새 감사 이벤트)은 CS-3.
 
+**[보강 AR-1] 관리 역할 — 소유자가 관리 권한의 부분집합을 묶어 멤버에게 준다 (서버 · 스키마)** ⟨80번 트랙 · 14 F-17-13 · 마이그레이션 0192 · 2026-12-13⟩
+
+> 노션 Enterprise 의 "커스텀 관리자 역할"을 **워크스페이스 단위로** 만든다. 화면(설정의 관리 역할 패널 · 멤버 목록의 배정)은 AR-2.
+> ① **조직 일괄 적용 · 잠금은 만들지 않는다** — [보강 RD-1] ③ 이 조직(Organization) 계층과 조직 단위 정책을 범위 밖으로 판결했다(워크스페이스 하나 = 조직). F-17-13 의 그 부분은 그 판결로 닫힌다.
+> ② **관리 권한은 넷뿐이다** — `audit.read`(감사 로그 열람 · CSV · [6d] `canReadAudit`) · `content.read`(관리자 콘텐츠 검색의 목록 · 보기 · [CS-1] `canOpenAdminContent`) ·
+> `content.moderate`(콘텐츠 검색의 조치 — 공유 회수 · 게시 취소 · 즉시 영구 삭제 · [CS-3] · `content.read` 를 함께 가져야 한다) · `analytics.read`(워크스페이스 분석의 모든 탭 ·
+> `workspaceAnalyticsTabs`). **멤버 관리 · 역할 바꾸기 · 보안 설정 · 요금제 · 관리 역할 자체의 관리는 넣지 않는다** — 스스로 권한을 올리는 길을 만들지 않는다(그것은 소유자 · 멤버 관리자의 몫 그대로).
+> 레벨이 아니라 **부분집합**이다(규칙 A2 와 같은 결 — 정수로 견주지 않는다). 순수 모듈 `src/lib/auth/admin-caps.ts`.
+> ③ **테이블** — `admin_role(id, workspace_id → workspace ON DELETE CASCADE, name, caps text[], created_by → user ON DELETE SET NULL, created_at, updated_at)` ·
+> `UNIQUE (workspace_id, id)`(복합 FK 의 닻) · `ux_admin_role_name (workspace_id, lower(name))`(대소문자 무시 유일 · 부분 아님 — 지우기는 행 삭제) ·
+> `workspace_member.admin_role_id uuid NULL` + 복합 FK `(workspace_id, admin_role_id) → admin_role (workspace_id, id) ON DELETE SET NULL (admin_role_id)`(PG15+ 의 열 목록 —
+> 워크스페이스 칸은 그대로 두고 배정만 푼다 · 같은 워크스페이스의 역할만 가리킨다).
+> ④ **불변식(CHECK)** — `caps` 는 비지 않고(`ck_admin_role_caps_nonempty`) · 넷의 부분집합이고(`_known`) · 중복이 없고(`_distinct` — CHECK 는 하위 질의를 못 써서 넷의 등장 횟수 ≤ 1) ·
+> `content.moderate` 면 `content.read` 를 포함한다(`_moderate_needs_read`) · 이름은 1~100자에 앞뒤 공백 없음(`ck_admin_role_name`) ·
+> **`admin_role_id IS NULL OR role IN ('member','membership_admin')`**(`ck_workspace_member_admin_role` — 게스트 · 제한된 멤버 · owner 는 받지 않는다. owner 는 이미 넷을 다 가진다).
+> 색인: `ix_workspace_member_admin_role (workspace_id, admin_role_id) WHERE admin_role_id IS NOT NULL` · `ix_admin_role_created_by`(§3.3 — FK 칼럼은 부모 행을 지울 때 훑지 않게).
+> ⑤ **요금제** — 새 권리 키 `admin.custom_roles`(boolean · **Enterprise 만** · 0192 시드). **내려가면 정의 · 배정은 남고 효력만 꺼진다 — 읽을 때 판정한다**:
+> `resolveSessionContext` 가 로그인 세션일 때 그 멤버의 역할(`admin_role.caps`)을 같은 질의에 조인해 읽고, **역할을 받은 멤버만** 요금제를 묻고(나머지 요청은 질의가 늘지 않는다) 켜져 있을 때만
+> `SessionContext.adminCaps`(읽기 전용 사실)를 싣는다. 역할을 지우면 · 고치면 · 요금제가 내려가면 **다음 요청부터** 바로 반영된다.
+> ⑥ **판정** — 입력은 여전히 `SessionContext` 다. `hasAdminCap(ctx, cap)` = **로그인 세션 ∧ (owner ∨ `ctx.adminCaps` 에 그 권한)**. 개인 토큰 · 위임 컨텍스트에는 `adminCaps` 를 싣지 않고 owner 여도 거짓이다
+> (감사 · 콘텐츠 검색이 로그인 세션만 받는 것과 같다). **새 `SessionContext` 발급자를 만들지 않는다**(발급자는 둘 그대로). 게이트 셋(`canReadAudit` · `canOpenAdminContent` · `workspaceAnalyticsTabs`)이
+> 이 함수 하나로 바뀌었고, 설정의 절 목록(`panels.ts`)은 같은 함수를 써서 따로 고칠 것이 없다. 요금제 키(`audit.log` · `admin.content_search` · `analytics.workspace`)는 그대로 그 다음에 묻는다.
+> 조치는 `AdminContentGrant.moderate` 로 가른다 — `openAdminContentGrant(ctx, { moderate: true })` 가 `content.moderate` 를 묻고, 조치 명령(`unpublishAsAdmin` · `revokeAccessAsAdmin` · `purgeAsAdmin`)은
+> 그 허가가 아니면 `forbidden`(안전망). 분석은 `analytics.read` 가 있으면 네 탭 모두(`members` · `content` · `ai` · `search`), 없으면 멤버급의 `content` 탭 하나 그대로.
+> ⑦ **명령**(`src/lib/workspace/admin-role.ts`) — 만들기 · 이름/권한 바꾸기 · 지우기 · 목록 · 주기 · 거두기. **owner 의 로그인 세션만**(멤버 관리자 · 멤버 · 위임 · 토큰은 `forbidden` — 트랜잭션 안에서 owner 역할을 다시 읽는다) ·
+> 요금제가 아니면 `plan_required`(순서는 `forbidden` → `plan_required`). 이름을 정하는 명령은 워크스페이스 단위의 어드바이저리 잠금으로 줄을 세운다 · 역할은 워크스페이스마다 50 개까지.
+> 받을 수 있는 사람은 활성 `member` · `membership_admin`(아니면 `not_assignable`) · 한 사람에 역할 하나(다른 것을 주면 바꾼다). 라우트: `/api/workspaces/{ws}/admin-roles`(GET 목록 · POST) ·
+> `…/admin-roles/{roleId}`(PATCH · DELETE) · `…/members/{userId}/admin-role`(PUT `{ roleId }` · DELETE).
+> ⑧ **배정이 풀리는 길** — 역할을 지우면 FK 가(④) · **역할이 member · membership_admin 이 아니게 되면**(`changeMemberRole` 의 강등 · 초대 수락 upsert 의 역할 변경) · **내보내기 · 스스로 나가기**(`retireIn`)는
+> 같은 트랜잭션에서 먼저 `clearAdminRoleIn` 으로 푼다(CHECK 이 막아 주므로 빠뜨리면 실패로 드러난다). 내보낸 뒤 30일 안에 돌아와도 배정은 되살리지 않는다(권한은 새로 준다).
+> ⑨ **감사** — 이벤트 다섯: `admin_role.created` · `.updated` · `.deleted`(대상 = 워크스페이스 · metadata 에 `roleId` · `name` · `caps`(고치면 `before` 도) · 지울 때 `unassigned` 수) ·
+> `admin_role.assigned` · `.revoked`(대상 = 그 사람 · `why` = `revoked | role_changed | removed | left`). 0192 가 `ck_audit_event_type` 에 다섯을 더했다. 감사 로그를 읽는 사람이 `audit.read` 를 가진 멤버여도 이 줄이 보인다.
+> ⑩ **남은 것** — 화면(AR-2) · 역할을 받은 사람에게 알림은 없다 · 권한이 더 필요해지면(예: 멤버 목록 열람) 이 표에 한 줄씩 더하되 **스스로 권한을 올리는 길은 계속 넣지 않는다**.
+
 **[보강 CS-2] 관리자 콘텐츠 검색 — 화면 (설정 → 워크스페이스 → 콘텐츠 검색)** ⟨74번 트랙 둘째 조각 · 07 F-07-15 · 2026-12-06 · 마이그레이션 없음⟩
 
 > ① **절이 서는 조건** — `canOpenAdminContent(ctx)`(소유자 · 로그인 세션 — 패널 목록 `content-search` · 절 `workspace.content`). 멤버 관리자 · 멤버 · 게스트에게는 절도 내비도 없다.

@@ -35,7 +35,7 @@ export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
 
 export async function DELETE(request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId, pageId } = await ctx.params
-  const granted = await grantOf(workspaceId)
+  const granted = await grantOf(workspaceId, { moderate: true })
   if (!granted.ok) return granted.response
   let body: unknown
   try {

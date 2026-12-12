@@ -44,6 +44,8 @@ export function entitlementLabel(key: EntitlementKey | string): string {
       return '워크스페이스 분석'
     case 'admin.content_search':
       return '관리자 콘텐츠 검색'
+    case 'admin.custom_roles':
+      return '관리 역할'
     default:
       return key
   }

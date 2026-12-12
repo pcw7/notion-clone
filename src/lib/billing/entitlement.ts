@@ -55,6 +55,8 @@ export const ENTITLEMENTS = {
   'analytics.workspace': 'boolean',
   /** 관리자 콘텐츠 검색을 열 수 있는가(F-07-15 · CS-1) — Enterprise 만. 소유자 · 로그인 세션 게이트 다음에 묻는다(`plan_required`). */
   'admin.content_search': 'boolean',
+  /** 관리 역할(`admin_role`)이 효력을 갖는가(F-17-13 · AR-1) — Enterprise 만. 내려가면 정의 · 배정은 남고 효력만 꺼진다(읽을 때 판정). */
+  'admin.custom_roles': 'boolean',
 } as const
 
 export type EntitlementKey = keyof typeof ENTITLEMENTS

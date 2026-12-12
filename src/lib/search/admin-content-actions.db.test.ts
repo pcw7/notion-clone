@@ -65,7 +65,7 @@ const pageBy = async (who: Actor, title: string, place: { parentPageId?: BlockId
   (await createPage(who.ctx, { title: titleFromPlainText(title), ...place })).id
 
 async function grantOf(actor: Actor): Promise<AdminContentGrant> {
-  const grant = await openAdminContentGrant(actor.ctx)
+  const grant = await openAdminContentGrant(actor.ctx, { moderate: true }) // 조치 허가(AR-1 — 열람 허가로는 조치가 forbidden)
   assert.ok(grant.ok, JSON.stringify(grant))
   return grant.value
 }

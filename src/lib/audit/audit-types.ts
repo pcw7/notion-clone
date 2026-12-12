@@ -24,6 +24,12 @@ export const AUDIT_EVENT_TYPES = [
   // 관리자 콘텐츠 검색(CS-1 · F-07-15) — 검색 한 번 · CSV 한 번마다 한 줄(내용은 싣지 않는다)
   'admin.content_searched',
   'admin.content_exported',
+  // 관리 역할(AR-1 · F-17-13) — 역할 정의 셋 · 멤버에게 주고 거두기 둘
+  'admin_role.created',
+  'admin_role.updated',
+  'admin_role.deleted',
+  'admin_role.assigned',
+  'admin_role.revoked',
 ] as const
 export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number]
 

@@ -13,7 +13,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { isLoginSession, loginSessionIdOf, type SessionContext } from '../auth/session-context.ts'
+import { hasAdminCap, loginSessionIdOf, type SessionContext } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
 
@@ -108,7 +108,7 @@ export const AUDIT_CSV_MAX = 10_000
 
 /** 감사 로그를 볼 수 있는 역할인가 — 설정의 절이 설지 정한다(요금제는 패널이 따로 말한다). 판정은 `listWorkspaceAudit` 가 다시 한다. */
 export function canReadAudit(ctx: SessionContext): boolean {
-  return ctx.role === 'owner' && isLoginSession(ctx)
+  return hasAdminCap(ctx, 'audit.read') // owner ∨ 관리 역할의 `audit.read`(AR-1) — 로그인 세션만
 }
 
 /**

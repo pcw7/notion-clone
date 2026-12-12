@@ -103,6 +103,8 @@ const EXPECTED_TABLES = [
   'ai_chat_session', 'ai_chat_message', 'ai_user_setting',
   // AI 로 데이터베이스 만들기의 제안 · 적용 기록 BA-1 (0185)
   'ai_build_run',
+  // 관리 역할 AR-1 (0192)
+  'admin_role',
   // AI 채팅에 붙인 파일 FI-1 (0171)
   'ai_chat_attachment',
   // 조회 분석 VA-1 (0161)
@@ -8323,6 +8325,118 @@ try {
     const idx = (await client.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_automation_event_actor'`)).rows[0]?.indexdef ?? ''
     if (idx.includes('(actor_user_id)') && idx.includes('actor_user_id IS NOT NULL')) ok('ix_automation_event_actor — FK 칼럼의 부분 색인(0191)')
     else fail(`ix_automation_event_actor 가 다르다: ${idx}`)
+  }
+
+  // 0192 — 관리 역할(AR-1): admin_role · workspace_member.admin_role_id · 감사 이벤트 다섯 · 요금제 키
+  console.log('\n[AR-1] 관리 역할 (0192 / §3.3 [보강 AR-1] · AR-1조각)')
+  {
+    const rejectsBy = async (label, sql, params, ...names) => {
+      await client.query('SAVEPOINT probe')
+      try {
+        await client.query(sql, params)
+        await client.query('ROLLBACK TO SAVEPOINT probe')
+        fail(`${label} — 거부되어야 하는데 통과했다`)
+      } catch (e) {
+        await client.query('ROLLBACK TO SAVEPOINT probe')
+        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
+        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
+      }
+    }
+    const mkUser = async (name) => {
+      const id = randomUUID()
+      const eid = randomUUID()
+      await client.query(`INSERT INTO "user" (id, name, primary_email_id, created_at) VALUES ($1,$2,$3, now())`, [id, name, eid])
+      await client.query(
+        `INSERT INTO user_email (id, user_id, email, verified_at, is_primary, added_at) VALUES ($1,$2,$3, now(), true, now())`,
+        [eid, id, `${name}-${id.slice(0, 8)}@example.com`],
+      )
+      return id
+    }
+    const memberOf = async (ws, role) => {
+      const id = await mkUser(`ar1-${role}`)
+      await client.query(`INSERT INTO workspace_member (workspace_id, user_id, role, status) VALUES ($1,$2,$3,'active')`, [ws, id, role])
+      return id
+    }
+    const otherWs = randomUUID()
+    await client.query(`INSERT INTO workspace (id, name, region_id, created_at) VALUES ($1,'다른 워크스페이스','local', now())`, [otherWs])
+    const putRole = `INSERT INTO admin_role (id, workspace_id, name, caps) VALUES ($1, $2, $3, $4::text[])`
+    const role = randomUUID()
+    await client.query(putRole, [role, wsId, '감사 담당', ['audit.read']])
+    const roleB = randomUUID()
+    await client.query(putRole, [roleB, wsId, '검색 담당', ['content.read', 'content.moderate']])
+    const roleOther = randomUUID()
+    await client.query(putRole, [roleOther, otherWs, '감사 담당', ['audit.read']]) // 다른 워크스페이스에는 같은 이름이 된다
+    ok('관리 역할 — 정상 경로(권한 하나 · 조치+열람 · 다른 워크스페이스의 같은 이름)가 통과한다')
+
+    await rejectsBy('★ 권한이 비었다', putRole, [randomUUID(), wsId, '빈 역할', []], 'ck_admin_role_caps_nonempty')
+    await rejectsBy('★ 모르는 권한', putRole, [randomUUID(), wsId, '모르는 권한', ['audit.read', 'members.manage']], 'ck_admin_role_caps_known')
+    await rejectsBy('★ 중복된 권한', putRole, [randomUUID(), wsId, '중복', ['audit.read', 'audit.read']], 'ck_admin_role_caps_distinct')
+    await rejectsBy('★ 조치만 있고 열람이 없다', putRole, [randomUUID(), wsId, '조치만', ['content.moderate']], 'ck_admin_role_moderate_needs_read')
+    await rejectsBy('★ 이름이 비었다', putRole, [randomUUID(), wsId, '', ['audit.read']], 'ck_admin_role_name')
+    await rejectsBy('★ 이름 앞뒤에 공백', putRole, [randomUUID(), wsId, ' 앞공백', ['audit.read']], 'ck_admin_role_name')
+    await rejectsBy('★ 이름이 100자를 넘는다', putRole, [randomUUID(), wsId, 'ㄱ'.repeat(101), ['audit.read']], 'ck_admin_role_name')
+    await rejectsBy('★ 같은 워크스페이스에 같은 이름', putRole, [randomUUID(), wsId, '감사 담당', ['audit.read']], 'ux_admin_role_name')
+    await client.query(putRole, [randomUUID(), wsId, 'Auditor', ['audit.read']])
+    await rejectsBy('★ 영문 이름은 대소문자만 달라도 같다', putRole, [randomUUID(), wsId, 'AUDITOR', ['audit.read']], 'ux_admin_role_name')
+
+    // 배정 — 멤버 · 멤버 관리자만, 같은 워크스페이스의 역할만
+    const member = await memberOf(wsId, 'member')
+    const admin = await memberOf(wsId, 'membership_admin')
+    const restricted = await memberOf(wsId, 'restricted_member')
+    const guestM = await memberOf(wsId, 'guest')
+    const ownerM = await memberOf(wsId, 'owner')
+    const assign = `UPDATE workspace_member SET admin_role_id = $3 WHERE workspace_id = $1 AND user_id = $2`
+    await client.query(assign, [wsId, member, role])
+    await client.query(assign, [wsId, admin, roleB])
+    ok('관리 역할 배정 — member · membership_admin 에게 같은 워크스페이스의 역할이 들어간다')
+    await rejectsBy('★ 게스트에게 배정', assign, [wsId, guestM, role], 'ck_workspace_member_admin_role')
+    await rejectsBy('★ 제한된 멤버에게 배정', assign, [wsId, restricted, role], 'ck_workspace_member_admin_role')
+    await rejectsBy('★ owner 에게 배정', assign, [wsId, ownerM, role], 'ck_workspace_member_admin_role')
+    await rejectsBy('★ 다른 워크스페이스의 역할을 가리킨다', assign, [wsId, member, roleOther], 'fk_workspace_member_admin_role')
+    await rejectsBy(
+      '★ 배정을 지니고 게스트로 강등(그 명령이 먼저 푼다)',
+      `UPDATE workspace_member SET role = 'guest' WHERE workspace_id = $1 AND user_id = $2`,
+      [wsId, member],
+      'ck_workspace_member_admin_role',
+    )
+
+    // 역할을 지우면 배정이 풀린다 — 워크스페이스 칸은 그대로
+    await client.query(`DELETE FROM admin_role WHERE id = $1`, [roleB])
+    const after = (await client.query(`SELECT workspace_id, admin_role_id FROM workspace_member WHERE user_id = $1`, [admin])).rows[0]
+    if (after?.admin_role_id === null && after.workspace_id === wsId) ok('★ 역할을 지우면 배정이 풀린다(ON DELETE SET NULL (admin_role_id) — 워크스페이스 칸은 그대로)')
+    else fail(`역할을 지웠는데 배정이 ${JSON.stringify(after)}`)
+    // 워크스페이스를 지우면(물리) 역할도 같이 — 멤버 행이 먼저 막아 직접 확인하지 않고 FK 정의로 본다
+    const wsFk = (await client.query(
+      `SELECT pg_get_constraintdef(c.oid) AS def FROM pg_constraint c WHERE c.conrelid = 'admin_role'::regclass AND c.contype = 'f' ORDER BY 1`,
+    )).rows.map((r) => r.def)
+    if (wsFk.some((d) => /FOREIGN KEY \(workspace_id\) REFERENCES workspace\(id\) ON DELETE CASCADE/.test(d)) && wsFk.some((d) => /FOREIGN KEY \(created_by\) REFERENCES "user"\(id\) ON DELETE SET NULL/.test(d))) {
+      ok('admin_role FK — workspace ON DELETE CASCADE · created_by ON DELETE SET NULL')
+    } else fail(`admin_role 의 FK 가 다르다: ${JSON.stringify(wsFk)}`)
+
+    // 색인
+    for (const [name, needles] of [
+      ['ix_workspace_member_admin_role', ['(workspace_id, admin_role_id)', 'admin_role_id IS NOT NULL']],
+      ['ix_admin_role_created_by', ['(created_by)', 'created_by IS NOT NULL']],
+      ['ux_admin_role_name', ['UNIQUE', '(workspace_id, lower(name))']],
+    ]) {
+      const def = (await client.query(`SELECT indexdef FROM pg_indexes WHERE indexname = $1`, [name])).rows[0]?.indexdef ?? ''
+      if (needles.every((n) => def.includes(n))) ok(`${name} — 있다(0192)`)
+      else fail(`${name} 가 다르다: ${def}`)
+    }
+
+    // 감사 이벤트 다섯 · 요금제 키
+    const put = `INSERT INTO audit_event (id, scope, workspace_id, event_type, setting_key, occurred_at) VALUES ($1, 'workspace', $2, $3, NULL, now())`
+    for (const type of ['admin_role.created', 'admin_role.updated', 'admin_role.deleted', 'admin_role.assigned', 'admin_role.revoked']) {
+      await client.query(put, [randomUUID(), wsId, type])
+    }
+    ok('AR-1 ④ 관리 역할의 감사 이벤트 다섯이 들어간다')
+    await rejectsBy('AR-1 ④ 모르는 admin_role 이벤트', put, [randomUUID(), wsId, 'admin_role.promoted'], 'ck_audit_event_type')
+    const { rows: ent } = await client.query(
+      `SELECT p.code, e.kind, e.value FROM plan_entitlement e JOIN plan p ON p.id = e.plan_id WHERE e.key = 'admin.custom_roles' ORDER BY p.code`,
+    )
+    if (JSON.stringify(ent.map((r) => [r.code, r.kind, r.value])) === JSON.stringify([['business', 'boolean', false], ['enterprise', 'boolean', true], ['free', 'boolean', false], ['plus', 'boolean', false]])) {
+      ok('AR-1 ⑤ 엔타이틀먼트 admin.custom_roles — Enterprise 만 true')
+    } else fail(`AR-1 ⑤ 엔타이틀먼트 admin.custom_roles 가 요금제와 맞지 않는다 — ${JSON.stringify(ent)}`)
   }
 
   await client.query('ROLLBACK')

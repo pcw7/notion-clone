@@ -37,10 +37,14 @@ export function errorResponse(reason: keyof typeof ACTION_STATUS): Response {
 }
 
 /** 세션 → 허가. 둘 중 하나가 막으면 그 응답을 돌려준다. */
-export async function grantOf(workspaceId: string): Promise<{ ok: true; grant: AdminContentGrant } | { ok: false; response: Response }> {
+export async function grantOf(
+  workspaceId: string,
+  options: { readonly moderate?: boolean } = {},
+): Promise<{ ok: true; grant: AdminContentGrant } | { ok: false; response: Response }> {
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return { ok: false, response: session.response }
-  const grant = await openAdminContentGrant(session.ctx)
+  // 조치 라우트는 `moderate: true` — `content.moderate`(owner ∨ 관리 역할)를 묻는다(AR-1). 열람만 받은 사람은 403.
+  const grant = await openAdminContentGrant(session.ctx, options)
   if (!grant.ok) return { ok: false, response: errorResponse(grant.reason) }
   return { ok: true, grant: grant.value }
 }
