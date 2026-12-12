@@ -4,7 +4,7 @@
  * "업데이트 및 분석" 패널의 몸(BD-3 — `page-updates.tsx` 에서 떼어 냈다). 단추 · 여닫기 · 메뉴와의 약속(`register` · `hold`)은 단추 쪽에 남고,
  * 이 패널(활동 목록 · 탭 · 웹훅 칸)은 연 뒤에야 받는다 — 로드되기 전에 Esc 를 눌러도 닫는 쪽은 단추라 그대로 닫힌다.
  *
- * 열 때 읽는다(마운트 = 연 순간) — 실시간으로 따라오지 않고, 다시 열면 다시 읽는다(⑦). 자세한 규칙은 `page-updates.tsx` 머리말 그대로다.
+ * 열 때 읽는다(마운트 = 연 순간) — 열려 있는 동안은 새 활동 신호(SSE · UP-3)로 첫 쪽을 다시 읽어 새 항목만 위에 얹고, 닫으면 끊는다. 자세한 규칙은 `page-updates.tsx` 머리말 그대로다.
  */
 
 import dynamic from 'next/dynamic'
@@ -143,6 +143,39 @@ export function PageUpdatesPanel({
       ticketRef.current++
     }
   }, [workspaceId, pageId, subpages, apply])
+
+  // 열려 있는 동안 새 활동을 받는다(UP-3) — 패널이 서 있는 동안만 연결하고(닫으면 끊긴다) 토글이 바뀌면 다시 연다. `changed` 가 오면 첫 쪽을
+  // 다시 읽어 **이미 있는 항목 위에 새 것만** 얹는다(더 불러온 아래쪽은 그대로 · id 로 중복 제거). 끊겼다 다시 붙으면 첫 쪽을 한 번 읽는다(틈).
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    let live = true
+    let readies = 0
+    const refreshHead = () => {
+      void readActivity(workspaceId, pageId, null, subpages).then((read) => {
+        if (!live || 'error' in read) return
+        setListed((prev) => {
+          if (prev === null) return prev // 처음 읽기가 아직이다 — 그 읽기가 최신을 가져온다
+          const have = new Set(prev.items.map((i) => i.id))
+          const fresh = read.items.filter((i) => !have.has(i.id))
+          if (fresh.length === 0) return prev
+          // 첫 쪽이 전부 새 것이면 위와 아래 사이에 빠진 것이 있을 수 있다 — 이어 붙이지 않고 첫 쪽으로 바꾼다
+          if (fresh.length === read.items.length) return { items: read.items, nextCursor: read.nextCursor, truncated: read.truncated }
+          return { ...prev, items: [...fresh, ...prev.items], truncated: read.truncated }
+        })
+      })
+    }
+    const es = new EventSource(`/api/workspaces/${workspaceId}/pages/${pageId}/activity/stream${subpages ? '?subpages=1' : ''}`)
+    es.addEventListener('ready', () => {
+      readies++
+      if (readies > 1) refreshHead() // 다시 붙었다 — 끊긴 사이의 틈
+    })
+    es.addEventListener('changed', refreshHead)
+    es.addEventListener('revoked', () => es.close())
+    return () => {
+      live = false
+      es.close()
+    }
+  }, [workspaceId, pageId, subpages])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -1679,6 +1679,8 @@ try {
       ['teamspace', 'tg_collab_access_teamspace'],
       // 7f-1조각 — 잠금이 협업 접속 판정의 입력이 됐다(0034)
       ['node_lock', 'tg_collab_access_node_lock'],
+      // UP-3(0195) — 활동이 남으면 열린 업데이트 패널에 알린다(파티션 표 부모의 행 트리거)
+      ['activity_event', 'tg_collab_activity_event'],
     ]
     const { rows } = await client.query(
       `SELECT c.relname AS tbl, t.tgname AS name, t.tgenabled AS enabled
