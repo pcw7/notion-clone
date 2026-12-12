@@ -45,6 +45,8 @@ import type { SessionId, UserId, WorkspaceId } from '../ids.ts'
 import { asSessionId, asUserId, asWorkspaceId } from '../ids.ts'
 import { query, queryMaybe } from '../db/pool.ts'
 import { parseCapabilities, type TokenCapability } from '../api/token-capabilities.ts'
+import { entitlement } from '../billing/entitlement.ts'
+import { normalizeAdminCaps, type AdminCap } from './admin-caps.ts'
 
 export const AUTH_METHODS = [
   'login_code',
@@ -99,6 +101,21 @@ export type SessionContext = {
    * 협업 서버가 그 시각에 연결을 다시 판정하는 데만 쓴다. 없으면(만료 없는 토큰 · 위임) 만료로 닫을 일이 없다.
    */
   readonly expiresAt?: Date
+  /**
+   * 이 멤버가 받은 관리 권한(AR-1 · 정본 [보강 AR-1]) — **로그인 세션일 때만** `resolveSessionContext` 가 싣는다(개인 토큰 · 위임에는 없다).
+   * 요금제(`admin.custom_roles` — Enterprise)가 효력을 갖게 할 때만 싣는다(내려가면 정의 · 배정은 남고 여기서 빠진다). 읽기 전용 사실이고
+   * **발급자를 늘리지 않는다** — 판정은 `hasAdminCap` 이다. owner 는 이 필드 없이 다 가진다.
+   */
+  readonly adminCaps?: readonly AdminCap[]
+}
+
+/**
+ * 이 컨텍스트가 그 관리 권한을 갖는가 — **로그인 세션만**(위임 · 개인 토큰은 owner 여도 거짓) · owner 는 넷 모두 · 그 밖은 받은 권한만(AR-1).
+ * 감사 로그 · 콘텐츠 검색 · 분석의 문이 이것 하나를 묻는다.
+ */
+export function hasAdminCap(ctx: SessionContext, cap: AdminCap): boolean {
+  if (!isLoginSession(ctx)) return false
+  return ctx.role === 'owner' || (ctx.adminCaps?.includes(cap) ?? false)
 }
 
 /**
@@ -194,6 +211,8 @@ function passGate(
 }
 
 type SessionRow = GateRow & {
+  /** 준 관리 역할의 권한 — 역할이 없으면 null(AR-1). 요금제 효력은 이 값을 읽은 뒤에 묻는다. */
+  admin_caps: string[] | null
   session_id: string
   user_id: string
   auth_method: string
@@ -261,10 +280,13 @@ export async function resolveSessionContext(
            m.role                        AS role,
            m.status                      AS member_status,
            COALESCE(sc.enforced, false)  AS sso_enforced,
-           COALESCE(w.deleted_at IS NOT NULL, false) AS workspace_deleted
+           COALESCE(w.deleted_at IS NOT NULL, false) AS workspace_deleted,
+           ar.caps                       AS admin_caps
       FROM user_session s
       LEFT JOIN workspace_member m
              ON m.user_id = s.user_id AND m.workspace_id = $2
+      LEFT JOIN admin_role ar
+             ON ar.workspace_id = m.workspace_id AND ar.id = m.admin_role_id
       LEFT JOIN sso_config sc
              ON sc.workspace_id = $2
       LEFT JOIN workspace w
@@ -294,6 +316,10 @@ export async function resolveSessionContext(
     )
   }
 
+  // 관리 권한(AR-1) — 역할을 받은 멤버만 요금제를 묻는다(대부분의 요청은 질의가 늘지 않는다). 효력이 꺼진 요금제면 싣지 않는다.
+  const adminCaps =
+    row.admin_caps !== null && (await entitlement(workspaceId, 'admin.custom_roles')) ? normalizeAdminCaps(row.admin_caps) : []
+
   return {
     ok: true,
     context: {
@@ -304,6 +330,7 @@ export async function resolveSessionContext(
       mfaSatisfied: row.mfa_satisfied,
       role: gate.role,
       expiresAt: new Date(row.expires_at),
+      ...(adminCaps.length === 0 ? {} : { adminCaps }),
     } as SessionContext,
   }
 }

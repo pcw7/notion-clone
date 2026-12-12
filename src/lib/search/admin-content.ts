@@ -28,7 +28,7 @@
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { isLoginSession, loginSessionIdOf } from '../auth/session-context.ts'
+import { hasAdminCap, loginSessionIdOf } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { recordAuditIn } from '../audit/audit.ts'
 import { plainTitleOf } from '../block/page.ts'
@@ -70,29 +70,39 @@ export type AdminContentGrant = {
   readonly ownerUserId: string
   /** 로그인 세션 id — 감사의 IP 를 읽는다. */
   readonly sessionId: string | null
+  /** 조치(`admin-content-actions.ts`)를 해도 되는 허가인가 — `content.moderate` 를 물어 발급했을 때만 참(AR-1). 열람만 한 허가로는 조치가 거부된다. */
+  readonly moderate: boolean
 }
 
 export type AdminContentGateFailure =
-  /** 소유자가 아니다(멤버 관리자 · 멤버 · 위임 · 개인 토큰 컨텍스트도). */
+  /** 소유자도 그 관리 권한을 받은 멤버도 아니다(멤버 관리자 · 멤버 · 위임 · 개인 토큰 컨텍스트도 — AR-1). */
   | 'forbidden'
   /** 이 워크스페이스의 요금제가 관리자 콘텐츠 검색을 열지 않는다(`admin.content_search` — Enterprise 만). */
   | 'plan_required'
 
 /** 설정의 절이 설지 정한다(요금제는 따로 말한다). 판정은 `openAdminContentGrant` 가 다시 한다. */
 export function canOpenAdminContent(ctx: SessionContext): boolean {
-  return ctx.role === 'owner' && isLoginSession(ctx)
+  return hasAdminCap(ctx, 'content.read') // owner ∨ 관리 역할의 `content.read`(AR-1) — 로그인 세션만
 }
 
-/** 게이트 — `forbidden` 먼저 · `plan_required` 다음(감사 로그와 같은 순서). */
+/** 조치(공유 회수 · 게시 취소 · 즉시 영구 삭제)를 할 수 있는가 — owner ∨ 관리 역할의 `content.moderate`(그 역할은 `content.read` 도 가진다 · AR-1). */
+export function canModerateAdminContent(ctx: SessionContext): boolean {
+  return hasAdminCap(ctx, 'content.moderate')
+}
+
+/** 게이트 — `forbidden` 먼저 · `plan_required` 다음(감사 로그와 같은 순서). `moderate` 면 조치의 권한까지 묻는다. */
 export async function openAdminContentGrant(
   ctx: SessionContext,
+  options: { readonly moderate?: boolean } = {},
 ): Promise<{ readonly ok: true; readonly value: AdminContentGrant } | { readonly ok: false; readonly reason: AdminContentGateFailure }> {
   if (!canOpenAdminContent(ctx)) return { ok: false, reason: 'forbidden' }
+  if (options.moderate === true && !canModerateAdminContent(ctx)) return { ok: false, reason: 'forbidden' }
   if (!(await entitlement(ctx.workspaceId, 'admin.content_search'))) return { ok: false, reason: 'plan_required' }
   const grant = {
     workspaceId: ctx.workspaceId,
-    ownerUserId: ctx.userId,
+    ownerUserId: ctx.userId, // 행위자 — 소유자 또는 관리 역할을 받은 멤버(이름이 굳어 그대로 둔다)
     sessionId: loginSessionIdOf(ctx),
+    moderate: options.moderate === true,
   } as unknown as AdminContentGrant // 브랜드는 이 한 곳에서만 붙는다
   return { ok: true, value: grant }
 }

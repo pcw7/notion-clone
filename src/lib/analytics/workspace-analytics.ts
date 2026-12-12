@@ -19,7 +19,7 @@
  *     거른다(VA-4).
  */
 
-import { isLoginSession, type SessionContext } from '../auth/session-context.ts'
+import { hasAdminCap, isLoginSession, type SessionContext } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
 import { isMemberRole } from '../workspace/member-rules.ts'
@@ -41,7 +41,8 @@ export type WorkspaceAnalyticsTab = (typeof WORKSPACE_ANALYTICS_TABS)[number]
  */
 export function workspaceAnalyticsTabs(ctx: SessionContext): WorkspaceAnalyticsTab[] {
   if (!isLoginSession(ctx) || !isMemberRole(ctx.role)) return []
-  return ctx.role === 'owner' ? [...WORKSPACE_ANALYTICS_TABS] : ['content']
+  // owner ∨ 관리 역할의 `analytics.read`(AR-1)는 모든 탭 · 그 밖의 멤버급은 콘텐츠 탭 하나
+  return hasAdminCap(ctx, 'analytics.read') ? [...WORKSPACE_ANALYTICS_TABS] : ['content']
 }
 
 /** 이 탭을 열 수 있는가(기본은 멤버 탭 — VA-3 의 판정 그대로). */

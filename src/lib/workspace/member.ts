@@ -18,6 +18,8 @@
 import { isLoginSession, loginSessionIdOf, type SessionContext, type WorkspaceRole } from '../auth/session-context.ts'
 import { recordAuditIn, recordForContextIn } from '../audit/audit.ts'
 import { withCommandTransaction, type Tx } from '../db/tx.ts'
+import { canHoldAdminRole } from '../auth/admin-caps.ts'
+import { clearAdminRoleIn } from './admin-role.ts'
 import { DEFAULT_TEAMSPACE_ROLES, joinDefaultTeamspaces, lastOwnedTeamspaces } from './teamspace.ts'
 // 누가 누구를 무엇으로 — 화면과 같은 함수(DB 없는 순수 모듈 · 정본 ⑧)
 import { canManageMembers, isMemberRole, mayManage, type MemberRole } from './member-rules.ts'
@@ -103,6 +105,8 @@ export async function changeMemberRole(
     if (from === role) return { ok: true, value: { from, to: role, teamspaces: 0 } } as const
     if (from === 'owner' && owners.filter((id) => id !== userId).length === 0) return refuse('last_owner')
 
+    // 관리 역할(AR-1)은 member · membership_admin 만 가진다(`ck_workspace_member_admin_role`) — 그 밖으로 내려가면 같은 문장에서 배정을 푼다
+    if (!canHoldAdminRole(role)) await clearAdminRoleIn(tx, auditActorOf(ctx), userId, 'role_changed')
     await tx.query(`UPDATE workspace_member SET role = $3 WHERE workspace_id = $1 AND user_id = $2`, [ctx.workspaceId, userId, role])
     // ⑤ — 기본 teamspace 에 들지 않는 역할(restricted_member)에서 드는 역할로 오르면 들어간다. 내려갈 때는 멤버십을 그대로 둔다
     const joins = !DEFAULT_TEAMSPACE_ROLES.includes(from) && DEFAULT_TEAMSPACE_ROLES.includes(role)
@@ -209,6 +213,8 @@ async function retireIn(
   const blocked = await leaveBlocker(tx, actor.workspaceId, userId, role, owners)
   if (blocked !== null) return refuse(blocked.reason, blocked.reason === 'teamspace_last_owner' ? blocked.teamspaces : undefined)
 
+  // 관리 역할(AR-1) — 내보내면(스스로 나가도) 배정을 푼다. 30일 안에 돌아와도 되살리지 않는다(권한은 새로 준다)
+  await clearAdminRoleIn(tx, actor, userId, extra.left === true ? 'left' : 'removed')
   await tx.query(
     `UPDATE workspace_member SET status = 'removed', removed_at = now() WHERE workspace_id = $1 AND user_id = $2`,
     [actor.workspaceId, userId],

@@ -133,6 +133,8 @@ test('④ ★ 일반 검색 경로는 관리자 콘텐츠 검색을 import 하�
     rel.startsWith(`lib${sep}search${sep}admin-content`) ||
     rel.startsWith(join('app', 'api', 'workspaces', '[workspaceId]', 'admin', 'content-search') + sep) ||
     rel === join('lib', 'settings', 'panels.ts') ||
+    // 관리 역할(AR-1)의 시험 — 받은 권한이 허가 발급(`openAdminContentGrant`)에 닿는지 확인한다(우회 질의는 부르지 않는다)
+    rel === join('lib', 'workspace', 'admin-role.db.test.ts') ||
     rel.startsWith(join('app', 'w', '[workspaceId]', 'settings', 'admin-content'))
   const offenders: string[] = []
   for (const file of sourceFiles(root)) {

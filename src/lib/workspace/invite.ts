@@ -316,6 +316,8 @@ export async function acceptInvite(
        VALUES ($1, $2, $3, 'active', 'invite_email', $4, $5, now())
        ON CONFLICT (workspace_id, user_id) DO UPDATE
           SET role = EXCLUDED.role,
+              -- 관리 역할(AR-1)은 member · membership_admin 만 가진다 — 그 밖의 역할로 바뀌면 같이 푼다
+              admin_role_id = CASE WHEN EXCLUDED.role IN ('member', 'membership_admin') THEN workspace_member.admin_role_id ELSE NULL END,
               status = 'active',
               join_method = EXCLUDED.join_method,
               accepted_at = now(),

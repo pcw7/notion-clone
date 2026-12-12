@@ -26,6 +26,11 @@ export const AUDIT_TYPE_LABEL: Readonly<Record<AuditEventType, string>> = {
   'page.permanently_deleted': '영구 삭제',
   'admin.content_searched': '관리자 콘텐츠 검색',
   'admin.content_exported': '관리자 콘텐츠 검색 내려받기',
+  'admin_role.created': '관리 역할 만듦',
+  'admin_role.updated': '관리 역할 변경',
+  'admin_role.deleted': '관리 역할 삭제',
+  'admin_role.assigned': '관리 역할 줌',
+  'admin_role.revoked': '관리 역할 거둠',
 }
 
 const SECURITY_CHANGE: Readonly<Record<string, string>> = {
@@ -158,6 +163,15 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
       return `${typeof m.query === 'string' && m.query !== '' ? `"${m.query}"` : '필터만'} · 결과 ${typeof m.resultCount === 'number' ? m.resultCount : 0}건`
     case 'admin.content_exported':
       return `${typeof m.query === 'string' && m.query !== '' ? `"${m.query}"` : '필터만'} · ${typeof m.rowCount === 'number' ? m.rowCount : 0}줄`
+    case 'admin_role.created':
+    case 'admin_role.updated':
+    case 'admin_role.deleted':
+    case 'admin_role.assigned':
+    case 'admin_role.revoked': {
+      // 역할 이름(사용자가 쓴 짧은 글 · 100자까지) · 권한 목록 — 본문은 싣지 않는다
+      const caps = Array.isArray(m.caps) ? m.caps.filter((c): c is string => typeof c === 'string').join(', ') : ''
+      return [typeof m.name === 'string' ? `"${m.name}"` : '', caps].filter((x) => x !== '').join(' · ')
+    }
   }
 }
 
