@@ -44,7 +44,7 @@ import { cellDays, readCalendarLayout, shiftMonth, type CalendarWeekStart } from
 import { readTimelineLayout, type TimelineZoom } from '../database/timeline.ts'
 import { shiftWindow, type TimelineWindow } from '../database/timeline-geometry.ts'
 import { isCalculation, type Calculation, type CalculationResult } from '../database/calculations.ts'
-import { readChartLayout, type ChartKind } from '../database/chart.ts'
+import { readChartLayout, type ChartKind, type ChartLook } from '../database/chart.ts'
 import { MAX_MAP_PINS, readMapLayout, resolveMapBy, selectPins } from '../database/map.ts'
 import { bucketKeySql, readDataBucket, type DataBucket, type StoredBucketKeys } from '../database/group-bucket.ts'
 import type { PublicTarget } from './public-access.ts'
@@ -130,6 +130,8 @@ export type PublicChart = {
   readonly kind: ChartKind
   readonly dataLabels: boolean
   readonly cumulative: boolean
+  /** 꾸밈(CH-7) — 색 · 축 이름 · 범례 · 격자선. 앱과 같은 순수 기하로 그린다. */
+  readonly look: ChartLook
   /** X축(그룹)의 정렬 — 누적을 그릴 수 있나 가를 때만 쓴다. */
   readonly groupSort: string | null
   /** 살아 있는 Y 계산(없으면 개수) — 숫자 종류의 이름줄에 쓴다. */
@@ -621,6 +623,13 @@ async function readChart(
     kind: layout.kind,
     dataLabels: layout.data_labels,
     cumulative: layout.cumulative,
+    look: {
+      color: layout.color,
+      x_axis_name: layout.x_axis_name,
+      y_axis_name: layout.y_axis_name,
+      legend: layout.legend,
+      grid_lines: layout.grid_lines,
+    },
     groupSort: typeof g?.sort === 'string' ? g.sort : null,
     calculation: fn === null ? null : { function: fn, propertyName: calcName },
     // 데이터 버킷(PV-6)의 막대는 집계에 나온 버킷(행이 든 것) — 앱과 같은 차례 · 이름

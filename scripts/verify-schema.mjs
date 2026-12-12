@@ -5333,6 +5333,26 @@ try {
       await rejects('★ data_labels 가 boolean 이 아니다', chart({ data_labels: 'yes' }))
       await rejects('★ cumulative 가 빠졌다(NULL 이면 통과하는 구멍)', JSON.stringify({ kind: 'bar', data_labels: true }))
       await rejects('차트 키가 객체가 아니다', JSON.stringify('column'))
+      // 0197 — 꾸밈 다섯 키(선택 · 있으면 모양이 맞아야 한다)
+      await client.query(set, [viewRow.id, JSON.stringify({ kind: 'column', data_labels: false, cumulative: false })])
+      ok('★ 꾸밈 키가 없는 옛 모양(세 키) — 그대로 통과한다')
+      await client.query(set, [
+        viewRow.id,
+        chart({ color: 'red', x_axis_name: '달', y_axis_name: null, legend: false, grid_lines: false }),
+      ])
+      ok('★ 꾸밈 다섯 키가 올바른 값 — 통과한다')
+      await client.query(set, [viewRow.id, chart({ x_axis_name: 'a'.repeat(60) })])
+      ok('★ 축 이름 60자 — 통과한다')
+      await rejects('★ 모르는 색(magenta)', chart({ color: 'magenta' }))
+      await rejects('★ default 색(회색과 구분되지 않아 뺐다)', chart({ color: 'default' }))
+      await rejects('★ 색이 글이 아니다', chart({ color: 1 }))
+      await rejects('★ 축 이름이 61자', chart({ x_axis_name: 'a'.repeat(61) }))
+      await rejects('★ 축 이름이 빈 글(null 로 저장해야 한다)', chart({ y_axis_name: '' }))
+      await rejects('★ 축 이름 앞뒤에 공백', chart({ x_axis_name: ' 달 ' }))
+      await rejects('★ 축 이름이 숫자', chart({ x_axis_name: 3 }))
+      await rejects('★ legend 가 boolean 이 아니다', chart({ legend: 'yes' }))
+      await rejects('★ grid_lines 가 null', chart({ grid_lines: null }))
+      await rejects('★ 모르는 키(axis)는 새 키가 늘어도 거부', chart({ axis: 'x' }))
     }
   }
 

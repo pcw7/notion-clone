@@ -15,12 +15,12 @@
 
 import { useMemo } from 'react'
 
-import type { ChartKind } from '@/lib/database/chart'
+import type { ChartKind, ChartLook } from '@/lib/database/chart'
 import { CALCULATION_LABEL, formatCalculation } from '@/lib/database/calculations'
 import {
-  ACCENT_FILL,
   accumulate,
   arcPath,
+  axisNameLayout,
   chartData,
   chartSummaryLabel,
   cumulativeAllowed,
@@ -28,8 +28,11 @@ import {
   donutSlices,
   donutUsesOptionColors,
   fillOf,
+  lineStroke,
   niceScale,
   stackSpans,
+  tickLineOpacity,
+  type AxisNameSpot,
   stackedData,
   type StackBar,
   type StackedData,
@@ -52,6 +55,7 @@ export function DatabaseChart({
   dataLabels,
   cumulative,
   groupSort,
+  look,
   summary,
 }: {
   workspaceId: string
@@ -64,6 +68,8 @@ export function DatabaseChart({
   /** 저장된 누적 — 그릴 수 있을 때만 그린다(`cumulativeAllowed`). */
   cumulative: boolean
   groupSort: string | null
+  /** 꾸밈(CH-7) — 색 · 축 이름 · 범례 · 격자선. */
+  look: ChartLook
   summary: SummaryInput
 }) {
   useLiveServerRefresh(workspaceId, dataSourceId, false, renderedAt)
@@ -83,17 +89,17 @@ export function DatabaseChart({
       {kind === 'number' ? (
         <NumberTile summary={summary} />
       ) : stack !== null && !chart.empty ? (
-        <Stacked stack={stack} horizontal={kind === 'bar'} labels={dataLabels} />
+        <Stacked stack={stack} horizontal={kind === 'bar'} labels={dataLabels} look={look} />
       ) : chart.empty ? (
         <p data-testid="db-chart-empty" className="px-2 py-8 text-center text-sm text-neutral-500">
           데이터가 없습니다
         </p>
       ) : kind === 'donut' ? (
-        <Donut data={data} labels={dataLabels} />
+        <Donut data={data} labels={dataLabels} legend={look.legend} />
       ) : kind === 'bar' ? (
-        <HBars data={data} integer={chart.integer} labels={dataLabels} />
+        <HBars data={data} integer={chart.integer} labels={dataLabels} look={look} />
       ) : (
-        <VChart data={data} integer={chart.integer} line={kind === 'line'} labels={dataLabels} />
+        <VChart data={data} integer={chart.integer} line={kind === 'line'} labels={dataLabels} look={look} />
       )}
     </div>
   )
@@ -121,11 +127,40 @@ const LABEL_FONT = 11
 
 const markTitle = (d: ChartDatum) => `${d.label} · ${d.text}`
 
+/** 축 이름(CH-7) — 왼쪽 것은 세워 쓴다. */
+function AxisNames({ spots }: { spots: readonly AxisNameSpot[] }) {
+  return (
+    <>
+      {spots.map((s) => (
+        <text
+          key={s.axis}
+          data-testid="chart-axis-name"
+          data-axis={s.axis}
+          x={s.x}
+          y={s.y}
+          textAnchor="middle"
+          fontSize={11}
+          fill="currentColor"
+          transform={s.rotate ? `rotate(-90 ${s.x} ${s.y})` : undefined}
+        >
+          {s.text}
+        </text>
+      ))}
+    </>
+  )
+}
+
+/** 눈금선 하나 — 격자선을 끄면 0 의 기준선만 남는다(`tickLineOpacity`). */
+function TickLine({ tick, gridLines, x1, x2, y1, y2 }: { tick: number; gridLines: boolean; x1: number; x2: number; y1: number; y2: number }) {
+  const opacity = tickLineOpacity(tick, gridLines)
+  if (opacity === null) return null
+  return <line data-testid="chart-grid-line" data-zero={tick === 0} x1={x1} x2={x2} y1={y1} y2={y2} stroke="currentColor" strokeOpacity={opacity} />
+}
+
 /** 세로 막대 · 선 — 같은 축을 쓴다. */
-function VChart({ data, integer, line, labels }: { data: readonly ChartDatum[]; integer: boolean; line: boolean; labels: boolean }) {
+function VChart({ data, integer, line, labels, look }: { data: readonly ChartDatum[]; integer: boolean; line: boolean; labels: boolean; look: ChartLook }) {
   const rotate = data.length > 8
-  const m = { l: 56, r: 16, t: 16, b: rotate ? 72 : 44 }
-  const H = 320
+  const { margins: m, height: H, spots } = axisNameLayout(false, look.x_axis_name, look.y_axis_name, { l: 56, r: 16, t: 16, b: rotate ? 72 : 44 }, W, () => 320)
   const scale = niceScale(
     data.map((d) => d.value),
     integer,
@@ -146,12 +181,13 @@ function VChart({ data, integer, line, labels }: { data: readonly ChartDatum[]; 
     >
       {scale.ticks.map((t) => (
         <g key={t}>
-          <line x1={m.l} x2={W - m.r} y1={y(t)} y2={y(t)} stroke="currentColor" strokeOpacity={t === 0 ? 0.5 : 0.15} />
+          <TickLine tick={t} gridLines={look.grid_lines} x1={m.l} x2={W - m.r} y1={y(t)} y2={y(t)} />
           <text x={m.l - 6} y={y(t)} textAnchor="end" dominantBaseline="middle" fontSize={11} fill="currentColor">
             {tickText(t)}
           </text>
         </g>
       ))}
+      <AxisNames spots={spots} />
       {data.map((d, i) => (
         <text
           key={d.key}
@@ -169,7 +205,7 @@ function VChart({ data, integer, line, labels }: { data: readonly ChartDatum[]; 
         <>
           <polyline
             fill="none"
-            stroke={ACCENT_FILL}
+            stroke={lineStroke(look.color)}
             strokeWidth={2}
             strokeLinejoin="round"
             points={data.map((d, i) => `${cx(i)},${y(d.value)}`).join(' ')}
@@ -183,7 +219,7 @@ function VChart({ data, integer, line, labels }: { data: readonly ChartDatum[]; 
               cx={cx(i)}
               cy={y(d.value)}
               r={5}
-              fill={fillOf(d, i, false)}
+              fill={fillOf(d, i, false, true, look.color)}
               stroke="var(--background, white)"
               strokeWidth={1.5}
             >
@@ -203,7 +239,7 @@ function VChart({ data, integer, line, labels }: { data: readonly ChartDatum[]; 
             width={barW}
             height={Math.abs(zero - y(d.value))}
             rx={2}
-            fill={fillOf(d, i, false)}
+            fill={fillOf(d, i, false, true, look.color)}
           >
             <title>{markTitle(d)}</title>
           </rect>
@@ -229,10 +265,9 @@ function VChart({ data, integer, line, labels }: { data: readonly ChartDatum[]; 
 }
 
 /** 가로 막대. */
-function HBars({ data, integer, labels }: { data: readonly ChartDatum[]; integer: boolean; labels: boolean }) {
-  const m = { l: 128, r: 24, t: 8, b: 28 }
+function HBars({ data, integer, labels, look }: { data: readonly ChartDatum[]; integer: boolean; labels: boolean; look: ChartLook }) {
   const row = 30
-  const H = m.t + m.b + data.length * row
+  const { margins: m, height: H, spots } = axisNameLayout(true, look.x_axis_name, look.y_axis_name, { l: 128, r: 24, t: 8, b: 28 }, W, (mm) => mm.t + mm.b + data.length * row)
   const scale = niceScale(
     data.map((d) => d.value),
     integer,
@@ -244,12 +279,13 @@ function HBars({ data, integer, labels }: { data: readonly ChartDatum[]; integer
     <svg role="img" aria-label={chartSummaryLabel('bar', data.length)} viewBox={`0 0 ${W} ${H}`} className={`h-auto w-full max-w-3xl ${TEXT}`}>
       {scale.ticks.map((t) => (
         <g key={t}>
-          <line x1={x(t)} x2={x(t)} y1={m.t} y2={H - m.b} stroke="currentColor" strokeOpacity={t === 0 ? 0.5 : 0.15} />
+          <TickLine tick={t} gridLines={look.grid_lines} x1={x(t)} x2={x(t)} y1={m.t} y2={H - m.b} />
           <text x={x(t)} y={H - m.b + 16} textAnchor="middle" fontSize={11} fill="currentColor">
             {tickText(t)}
           </text>
         </g>
       ))}
+      <AxisNames spots={spots} />
       {data.map((d, i) => {
         const top = m.t + i * row
         return (
@@ -266,7 +302,7 @@ function HBars({ data, integer, labels }: { data: readonly ChartDatum[]; integer
               width={Math.abs(x(d.value) - zero)}
               height={row - 10}
               rx={2}
-              fill={fillOf(d, i, false)}
+              fill={fillOf(d, i, false, true, look.color)}
             >
               <title>{markTitle(d)}</title>
             </rect>
@@ -292,7 +328,7 @@ function HBars({ data, integer, labels }: { data: readonly ChartDatum[]; integer
 }
 
 /** 도넛 — 양수인 값만 조각이 된다(0 은 호가 없다). 조각 이름 · 값은 옆의 범례에도 모두 적는다. */
-function Donut({ data, labels }: { data: readonly ChartDatum[]; labels: boolean }) {
+function Donut({ data, labels, legend }: { data: readonly ChartDatum[]; labels: boolean; legend: boolean }) {
   const size = 240
   const c = size / 2
   const slices = donutSlices(data.map((d) => d.value))
@@ -349,15 +385,17 @@ function Donut({ data, labels }: { data: readonly ChartDatum[]; labels: boolean 
           {total.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}
         </text>
       </svg>
-      <ul aria-label="범례" className="flex min-w-0 flex-col gap-1 text-sm" data-testid="chart-legend">
-        {data.map((d, i) => (
-          <li key={d.key} className="flex items-center gap-2">
-            <span aria-hidden className="inline-block size-3 shrink-0 rounded-sm" style={{ background: fillOf(d, i, true, optionColors) }} />
-            <span className="truncate">{d.label}</span>
-            <span className="tabular-nums text-neutral-500">{d.text}</span>
-          </li>
-        ))}
-      </ul>
+      {legend && (
+        <ul aria-label="범례" className="flex min-w-0 flex-col gap-1 text-sm" data-testid="chart-legend">
+          {data.map((d, i) => (
+            <li key={d.key} className="flex items-center gap-2">
+              <span aria-hidden className="inline-block size-3 shrink-0 rounded-sm" style={{ background: fillOf(d, i, true, optionColors) }} />
+              <span className="truncate">{d.label}</span>
+              <span className="tabular-nums text-neutral-500">{d.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -365,15 +403,25 @@ function Donut({ data, labels }: { data: readonly ChartDatum[]; labels: boolean 
 const spanTitle = (bar: StackBar, label: string, text: string) => `${bar.label} · ${label} · ${text}`
 
 /** 쌓은 막대(CH-5) — 세로 · 가로. 조각은 하위 그룹 차례로 · 막대 꼭대기의 라벨은 조각의 합(합할 수 있는 계산일 때만). */
-function Stacked({ stack, horizontal, labels }: { stack: StackedData; horizontal: boolean; labels: boolean }) {
+function Stacked({ stack, horizontal, labels, look }: { stack: StackedData; horizontal: boolean; labels: boolean; look: ChartLook }) {
   const { bars } = stack
   const spans = bars.map((b) => stackSpans(b.segments))
   const extents = spans.flatMap((sp) => [Math.max(0, ...sp.map((x) => x.to)), Math.min(0, ...sp.map((x) => x.from))])
   const scale = niceScale(extents, stack.integer)
   const rotate = !horizontal && bars.length > 8
-  const m = horizontal ? { l: 128, r: 40, t: 8, b: 28 } : { l: 56, r: 16, t: 20, b: rotate ? 72 : 44 }
   const row = 30
-  const H = horizontal ? m.t + m.b + bars.length * row : 320
+  const {
+    margins: m,
+    height: H,
+    spots,
+  } = axisNameLayout(
+    horizontal,
+    look.x_axis_name,
+    look.y_axis_name,
+    horizontal ? { l: 128, r: 40, t: 8, b: 28 } : { l: 56, r: 16, t: 20, b: rotate ? 72 : 44 },
+    W,
+    (mm) => (horizontal ? mm.t + mm.b + bars.length * row : 320),
+  )
   const v = horizontal ? scaleLinear(scale, m.l, W - m.r) : scaleLinear(scale, H - m.b, m.t)
   const band = (W - m.l - m.r) / bars.length
   const cx = (i: number) => m.l + band * (i + 0.5)
@@ -392,14 +440,14 @@ function Stacked({ stack, horizontal, labels }: { stack: StackedData; horizontal
           <g key={t}>
             {horizontal ? (
               <>
-                <line x1={v(t)} x2={v(t)} y1={m.t} y2={H - m.b} stroke="currentColor" strokeOpacity={t === 0 ? 0.5 : 0.15} />
+                <TickLine tick={t} gridLines={look.grid_lines} x1={v(t)} x2={v(t)} y1={m.t} y2={H - m.b} />
                 <text x={v(t)} y={H - m.b + 16} textAnchor="middle" fontSize={11} fill="currentColor">
                   {tickText(t)}
                 </text>
               </>
             ) : (
               <>
-                <line x1={m.l} x2={W - m.r} y1={v(t)} y2={v(t)} stroke="currentColor" strokeOpacity={t === 0 ? 0.5 : 0.15} />
+                <TickLine tick={t} gridLines={look.grid_lines} x1={m.l} x2={W - m.r} y1={v(t)} y2={v(t)} />
                 <text x={m.l - 6} y={v(t)} textAnchor="end" dominantBaseline="middle" fontSize={11} fill="currentColor">
                   {tickText(t)}
                 </text>
@@ -407,6 +455,7 @@ function Stacked({ stack, horizontal, labels }: { stack: StackedData; horizontal
             )}
           </g>
         ))}
+        <AxisNames spots={spots} />
         {bars.map((b, i) => {
           const top = m.t + i * row
           const topEnd = Math.max(0, ...spans[i].map((x) => x.to))
@@ -468,14 +517,16 @@ function Stacked({ stack, horizontal, labels }: { stack: StackedData; horizontal
           )
         })}
       </svg>
-      <ul aria-label="범례" className="flex min-w-0 flex-col gap-1 text-sm" data-testid="chart-legend">
-        {stack.legend.map((l) => (
-          <li key={l.key} className="flex items-center gap-2" data-sub={l.key}>
-            <span aria-hidden className="inline-block size-3 shrink-0 rounded-sm" style={{ background: l.fill }} />
-            <span className="truncate">{l.label}</span>
-          </li>
-        ))}
-      </ul>
+      {look.legend && (
+        <ul aria-label="범례" className="flex min-w-0 flex-col gap-1 text-sm" data-testid="chart-legend">
+          {stack.legend.map((l) => (
+            <li key={l.key} className="flex items-center gap-2" data-sub={l.key}>
+              <span aria-hidden className="inline-block size-3 shrink-0 rounded-sm" style={{ background: l.fill }} />
+              <span className="truncate">{l.label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

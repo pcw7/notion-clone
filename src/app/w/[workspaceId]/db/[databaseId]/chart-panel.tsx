@@ -5,14 +5,60 @@
  * (`next/dynamic` · 번들 예산 `check:bundle`). 테스트 id 와 하는 일은 도구줄에 있을 때와 같다.
  */
 
-import { CHART_KINDS, type ChartLayout } from '@/lib/database/chart'
-import { CHART_KIND_LABEL, chartCalculationsFor, cumulativeAllowed, defaultChartCalculation, isNumericCalculation } from '@/lib/database/chart-geometry'
+import { CHART_AXIS_NAME_MAX, CHART_COLORS, CHART_COLOR_LABEL, CHART_KINDS, normalizeAxisName, type ChartLayout } from '@/lib/database/chart'
+import {
+  CHART_KIND_LABEL,
+  OPTION_FILL,
+  chartCalculationsFor,
+  cumulativeAllowed,
+  defaultChartCalculation,
+  isNumericCalculation,
+} from '@/lib/database/chart-geometry'
 import { CALCULATION_LABEL, type Calculation } from '@/lib/database/calculations'
 import type { GroupBy } from '@/lib/database/group'
 import { isGroupableType } from '@/lib/database/property-types'
 import type { ViewColumn } from '@/lib/database/view-columns'
 import { BucketControls, FIELD, Popover, SubGroupDetail } from './group-controls'
 import type { ChartSettings } from './view-toolbar'
+
+/** 축 이름 칸(CH-7) — 칸을 떠나거나 Enter 를 칠 때 한 번 저장한다(글자마다 저장하면 서버 렌더가 매번 돈다). */
+function AxisNameField({
+  label,
+  testId,
+  saved,
+  disabled,
+  onSave,
+}: {
+  label: string
+  testId: string
+  saved: string | null
+  disabled: boolean
+  onSave: (v: string | null) => void
+}) {
+  const commit = (raw: string) => {
+    const next = normalizeAxisName(raw)
+    if (next !== saved) onSave(next)
+  }
+  return (
+    <label className="flex items-center gap-2">
+      {label}
+      <input
+        // 저장된 값이 바뀌면(다른 사람이 고침 · 내가 저장함) 칸을 새로 세운다
+        key={saved ?? ''}
+        type="text"
+        data-testid={testId}
+        defaultValue={saved ?? ''}
+        maxLength={CHART_AXIS_NAME_MAX}
+        disabled={disabled}
+        onBlur={(e) => commit(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit(e.currentTarget.value)
+        }}
+        className={`${FIELD} w-32`}
+      />
+    </label>
+  )
+}
 
 /**
  * 차트 패널(CH-2) — 종류 넷 · X축(= 묶을 속성 · 보드의 그룹 기준과 같은 후보 · 같은 버킷 고르개) · Y값(개수 또는 속성 + 수로 나오는 계산) · 그룹 보이기.
@@ -47,6 +93,12 @@ export default function ChartPanel({
   const stacked = chart.subGroupBy !== null && chart.subGroupBy.property_id !== current?.property_id
   const cumulativeOk = cumulativeAllowed(chart.layout.kind, calc?.function ?? null, current?.sort, stacked)
   const savedNonNumeric = calc !== null && !isNumericCalculation(calc.function)
+  // 꾸밈(CH-7) — 축이 있는 종류(막대 · 선) · 범례가 있는 종류(도넛 · 쌓은 막대) · 단색을 읽는 종류(쌓지 않은 막대 · 선)
+  const look = chart.layout
+  const kind = look.kind
+  const axisOk = kind === 'column' || kind === 'bar' || kind === 'line'
+  const legendOk = kind === 'donut' || (stacked && (kind === 'column' || kind === 'bar'))
+  const colorOk = axisOk && !(stacked && (kind === 'column' || kind === 'bar'))
 
   const toggleHidden = (key: string, hidden: boolean) => {
     if (current === null) return
@@ -101,6 +153,72 @@ export default function ChartPanel({
         />
         누적
         {!cumulativeOk && <span className="text-xs text-neutral-400">개수 · 합계를 오름차순으로 볼 때만</span>}
+      </label>
+
+      {/* 꾸밈(CH-7) — 색 · 축 이름 · 범례 · 격자선. 그릴 데가 없는 종류에서는 막아 두되 저장값은 그대로다 */}
+      <div className="flex flex-wrap items-center gap-1 text-sm" role="group" aria-label="차트 색">
+        <span className="mr-1">색</span>
+        {CHART_COLORS.map((color) => (
+          <button
+            key={color}
+            type="button"
+            data-testid={`chart-color-${color}`}
+            aria-label={CHART_COLOR_LABEL[color]}
+            title={CHART_COLOR_LABEL[color]}
+            aria-pressed={look.color === color}
+            disabled={locked || !colorOk}
+            onClick={() => {
+              if (look.color !== color) void onSaveLayout({ color })
+            }}
+            className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1 text-xs disabled:opacity-40 ${
+              look.color === color ? 'ring-2 ring-neutral-500' : 'hover:bg-[rgba(33,27,23,0.05)] dark:hover:bg-white/5'
+            }`}
+          >
+            {color === 'auto' ? (
+              CHART_COLOR_LABEL.auto
+            ) : (
+              <span aria-hidden className="inline-block size-4 rounded-sm" style={{ background: OPTION_FILL[color] }} />
+            )}
+          </button>
+        ))}
+        {!colorOk && <span className="text-xs text-neutral-400">도넛 · 쌓기 · 숫자는 자동 색만</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <AxisNameField
+          label="X축 이름"
+          testId="chart-x-axis-name"
+          saved={look.x_axis_name}
+          disabled={locked || !axisOk}
+          onSave={(v) => void onSaveLayout({ x_axis_name: v })}
+        />
+        <AxisNameField
+          label="Y축 이름"
+          testId="chart-y-axis-name"
+          saved={look.y_axis_name}
+          disabled={locked || !axisOk}
+          onSave={(v) => void onSaveLayout({ y_axis_name: v })}
+        />
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          data-testid="chart-legend-toggle"
+          checked={look.legend && legendOk}
+          disabled={locked || !legendOk}
+          onChange={(e) => void onSaveLayout({ legend: e.target.checked })}
+        />
+        범례
+        {!legendOk && <span className="text-xs text-neutral-400">도넛 · 쌓은 막대에만 있습니다</span>}
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          data-testid="chart-grid-toggle"
+          checked={look.grid_lines && axisOk}
+          disabled={locked || !axisOk}
+          onChange={(e) => void onSaveLayout({ grid_lines: e.target.checked })}
+        />
+        격자선
       </label>
 
       <label className="flex items-center gap-2 text-sm">
