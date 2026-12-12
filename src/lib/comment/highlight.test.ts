@@ -24,7 +24,38 @@ import { textRun } from '../contracts/rich-text.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { bind, edit, findBlock } from '../testing/collab-peers.ts'
 import { textRangeAnchor, type TextRangeAnchor } from './anchor.ts'
-import { commentDecorations, commentHighlightPlugin, drawnHighlights, setCommentThreads, type AnchoredThread } from './highlight.ts'
+import { commentDecorations, commentHighlightPlugin, discussionIdsAt, drawnHighlights, setCommentThreads, type AnchoredThread } from './highlight.ts'
+
+describe('그 자리의 스레드 모으기 (HL-1)', () => {
+  const deco = (id?: string) => ({ spec: id === undefined ? {} : { discussionId: id } })
+
+  test('없으면 빈 목록', () => {
+    assert.deepEqual(discussionIdsAt([]), [])
+    assert.deepEqual(discussionIdsAt([deco()]), [], 'discussionId 없는 데코레이션은 건너뛴다')
+  })
+
+  test('하나면 그것 — 예전의 at(-1)', () => {
+    assert.deepEqual(discussionIdsAt([deco('d1')]), ['d1'])
+  })
+
+  test('★ 맨 뒤 데코레이션이 맨 앞 · 중복은 한 번', () => {
+    assert.deepEqual(discussionIdsAt([deco('d1'), deco('d2'), deco('d1'), deco('d3')]), ['d3', 'd1', 'd2'])
+  })
+
+  test('★ 겹친 범위를 실제 편집기에서 누른 자리로 모은다', () => {
+    const ydoc = body()
+    const editor = bind(ydoc, collabSchema, [commentHighlightPlugin({ ydoc })])
+    setCommentThreads(editor, [
+      thread('d1', A, anchorOn(ydoc, A, 1, 5)),
+      thread('d2', A, anchorOn(ydoc, A, 3, 7)),
+    ])
+    const at = (offset: number) =>
+      discussionIdsAt(drawnHighlights(editor.state).find(findBlock(editor.state.doc, A).pos + 2 + offset, findBlock(editor.state.doc, A).pos + 2 + offset))
+    assert.deepEqual(at(4).sort(), ['d1', 'd2'], '겹친 글자')
+    assert.deepEqual(at(2), ['d1'], '앞쪽만')
+    assert.deepEqual(at(6), ['d2'], '뒤쪽만')
+  })
+})
 
 const A = 'aaaaaaaa-1111-4111-8111-111111111111'
 const B = 'bbbbbbbb-1111-4111-8111-111111111111'

@@ -30,7 +30,8 @@ import { useCallback, useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import type { EmojiLabel, ReactionView } from './comment-reactions'
 // 여는 이벤트는 따로 둔다(BD-1) — 본문 편집기가 이 패널 모듈 전체를 끌고 오지 않게
-import { COMMENT_FOCUS_EVENT as FOCUS_EVENT } from './comment-events'
+import { COMMENT_FOCUS_EVENT as FOCUS_EVENT, COMMENT_FOCUS_MANY_EVENT as FOCUS_MANY_EVENT } from './comment-events'
+import { overlapMessages, previewOf } from '@/lib/comment/overlap-messages'
 import { withViaApi } from '@/lib/api/via-api'
 import Link from '@/app/link'
 import { CommentField, type FieldValue } from './comment-field'
@@ -124,6 +125,8 @@ export function CommentPanel({
   const [groupNames, setGroupNames] = useState<Record<string, string | null>>({})
   /** 본문에서 눌러 들어온 스레드 — 테두리로 표시하고 그리로 스크롤한다. */
   const [focused, setFocused] = useState<string | null>(null)
+  /** 겹친 하이라이트를 눌렀을 때 그 자리의 스레드들(HL-1) — 하나만 열면 null. */
+  const [choices, setChoices] = useState<string[] | null>(null)
 
   const pageUrl = `/api/workspaces/${workspaceId}/pages/${pageId}/discussions`
   const actionUrl = `/api/workspaces/${workspaceId}/discussions`
@@ -170,11 +173,25 @@ export function CommentPanel({
       setOpen(true)
       setResolved(false)
       setFocused(id)
+      setChoices(null)
+      setError(null)
+      void load(false)
+    }
+    const onFocusMany = (e: Event) => {
+      const ids = (e as CustomEvent<string[]>).detail
+      setOpen(true)
+      setResolved(false)
+      setFocused(ids[0] ?? null)
+      setChoices(ids)
       setError(null)
       void load(false)
     }
     window.addEventListener(FOCUS_EVENT, onFocus)
-    return () => window.removeEventListener(FOCUS_EVENT, onFocus)
+    window.addEventListener(FOCUS_MANY_EVENT, onFocusMany)
+    return () => {
+      window.removeEventListener(FOCUS_EVENT, onFocus)
+      window.removeEventListener(FOCUS_MANY_EVENT, onFocusMany)
+    }
   }, [load])
 
   const send = useCallback(
@@ -359,6 +376,41 @@ export function CommentPanel({
           {state !== null && state.discussions.length === 0 && (
             <p className="text-sm text-neutral-500">{resolved ? '해결된 스레드가 없습니다.' : '아직 코멘트가 없습니다.'}</p>
           )}
+
+          {state !== null && choices !== null && !resolved && (() => {
+            const picks = choices
+              .map((id) => state.discussions.find((d) => d.id === id))
+              .filter((d): d is DiscussionView => d !== undefined)
+            if (picks.length < 2) return null
+            return (
+              <div role="group" aria-label={overlapMessages.groupLabel} className="flex flex-col gap-1">
+                <p className="text-xs font-medium text-neutral-500">{overlapMessages.title(picks.length)}</p>
+                {picks.map((d) => {
+                  const first = d.comments.find((c) => !c.deleted)
+                  const author = first === undefined ? '' : nameOf(first.authorId)
+                  const preview = previewOf(first?.richText.map((r) => r.plain_text ?? '').join('') ?? '')
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      data-testid="comment-overlap-choice"
+                      data-discussion-id={d.id}
+                      aria-label={overlapMessages.choiceLabel(author, preview)}
+                      aria-pressed={focused === d.id}
+                      onClick={() => setFocused(d.id)}
+                      className={`truncate rounded border px-2 py-1 text-left text-xs ${
+                        focused === d.id
+                          ? 'border-neutral-900 dark:border-neutral-100'
+                          : 'border-neutral-200 dark:border-neutral-800'
+                      }`}
+                    >
+                      {author} · {preview}
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })()}
 
           {state !== null &&
             state.discussions.map((thread) => (

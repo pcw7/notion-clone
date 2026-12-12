@@ -130,7 +130,7 @@ import { runColumnsSlashCommand } from '@/lib/editor/columns'
 import { runTableSlashCommand } from '@/lib/editor/table'
 import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
-import { openCommentThread } from './comment-events'
+import { openCommentThread, openCommentThreadsAt } from './comment-events'
 import { PageIconView } from '../page-icon-view'
 import { PersonAvatar } from '@/app/person-avatar'
 import { customEmojiIdOf, groupMemberCountLabel, type EmojiLabel } from '@/lib/editor/mention-label'
@@ -1950,7 +1950,7 @@ export function BodyEditor({
       lastDocRef.current = null
       // 하이라이트 플러그인은 **이 Y.Doc** 으로 앵커를 푼다 — 연결이 문서를 버리고 다시 열면 여기서 새 문서로 다시 붙는다.
       const collab = createCollabEditorState(ydoc.getXmlFragment(BODY_FRAGMENT), deps, [
-        commentHighlightPlugin({ ydoc, onOpen: openCommentThread }),
+        commentHighlightPlugin({ ydoc, onOpen: openCommentThread, onOpenMany: openCommentThreadsAt }),
       ])
       editorDepsRef.current = collab.deps
       boundDocRef.current = ydoc
