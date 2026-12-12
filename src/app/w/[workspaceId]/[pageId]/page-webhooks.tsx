@@ -16,7 +16,16 @@
 import { useEffect, useState } from 'react'
 
 import { formatVersionTime } from '@/lib/history/format'
-import { lastDeliveryLabel, WEBHOOK_NOTICE, WEBHOOKS_OFF_NOTICE, webhookErrorMessage, webhookStateLabel } from './webhook-messages'
+import {
+  deliveryRowLabel,
+  lastDeliveryLabel,
+  testErrorMessage,
+  testResultLabel,
+  WEBHOOK_NOTICE,
+  WEBHOOKS_OFF_NOTICE,
+  webhookErrorMessage,
+  webhookStateLabel,
+} from './webhook-messages'
 
 type Hook = {
   readonly id: string
@@ -26,6 +35,16 @@ type Hook = {
   readonly createdBy: { readonly id: string; readonly name: string }
   readonly paused: { readonly at: string; readonly reason: string } | null
   readonly lastDelivery: { readonly status: string; readonly at: string; readonly httpStatus: number | null } | null
+}
+
+type Delivery = {
+  readonly id: string
+  readonly status: string
+  readonly attempts: number
+  readonly httpStatus: number | null
+  readonly finishedAt: string | null
+  readonly nextAttemptAt: string | null
+  readonly eventCount: number
 }
 
 type ErrorBody = { error?: string; problem?: string }
@@ -83,7 +102,46 @@ export function PageWebhooks({ workspaceId, pageId }: { workspaceId: string; pag
     }
   }
 
+  // 시험 보내기(WH-2) — 누르는 동안 그 줄만 비활성 · 결과는 한 줄. 같은 웹훅을 다시 누르면 지난 결과를 치우고 새로 낸다.
+  const [testing, setTesting] = useState<string | null>(null)
+  const [testResult, setTestResult] = useState<{ readonly id: string; readonly text: string; readonly ok: boolean } | null>(null)
+  // 배달 기록(WH-2) — 한 번에 하나만 펼친다 · 펼칠 때(그리고 목록을 다시 읽을 때) 읽는다
+  const [openLog, setOpenLog] = useState<string | null>(null)
+  const [log, setLog] = useState<{ readonly id: string; readonly rows: readonly Delivery[] | null } | null>(null)
+
+  useEffect(() => {
+    if (openLog === null) return
+    let alive = true
+    fetch(`${base}/${openLog}/deliveries?limit=20`)
+      .then(async (res) => {
+        const body = res.ok ? ((await res.json().catch(() => ({}))) as { deliveries?: Delivery[] }) : {}
+        if (alive) setLog({ id: openLog, rows: Array.isArray(body.deliveries) ? body.deliveries : null })
+      })
+      .catch(() => {
+        if (alive) setLog({ id: openLog, rows: null })
+      })
+    return () => {
+      alive = false
+    }
+  }, [base, openLog, reloads])
+
   if (hooks === null) return null
+
+  /** 시험 보내기 — 진짜 배달과 같은 길로 바로 보내고 결과를 한 줄로 보인다. */
+  const sendTest = async (hook: Hook) => {
+    setTesting(hook.id)
+    setTestResult(null)
+    try {
+      const res = await fetch(`${base}/${hook.id}/test`, { method: 'POST' })
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; outcome?: string; httpStatus?: number | null; error?: string; retryAfterSeconds?: number }
+      if (!res.ok) setTestResult({ id: hook.id, text: testErrorMessage(body.error, body.retryAfterSeconds), ok: false })
+      else setTestResult({ id: hook.id, text: testResultLabel(body.outcome, body.httpStatus), ok: body.ok === true })
+    } catch {
+      setTestResult({ id: hook.id, text: '시험을 보내지 못했습니다.', ok: false })
+    } finally {
+      setTesting(null)
+    }
+  }
 
   /** 서명 키를 만든다(있으면 다시 만든다) — 응답의 키를 한 번만 보여 준다. */
   const makeKey = async (hook: Hook) => {
@@ -178,6 +236,53 @@ export function PageWebhooks({ workspaceId, pageId }: { workspaceId: string; pag
                     </button>
                   </div>
                 </div>
+              )}
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="webhook-test"
+                  disabled={testing === hook.id}
+                  onClick={() => void sendTest(hook)}
+                  className="rounded border border-neutral-300 px-2 py-0.5 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                >
+                  시험 보내기
+                </button>
+                <button
+                  type="button"
+                  data-testid="webhook-deliveries-toggle"
+                  aria-expanded={openLog === hook.id}
+                  onClick={() => setOpenLog(openLog === hook.id ? null : hook.id)}
+                  className="rounded border border-neutral-300 px-2 py-0.5 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                >
+                  배달 기록
+                </button>
+                {testResult?.id === hook.id && (
+                  <span
+                    role="status"
+                    data-testid="webhook-test-result"
+                    data-ok={testResult.ok ? 'yes' : 'no'}
+                    className={testResult.ok ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'}
+                  >
+                    {testResult.text}
+                  </span>
+                )}
+              </div>
+              {openLog === hook.id && (
+                <ul data-testid="webhook-deliveries" className="mt-1 flex flex-col gap-0.5 text-neutral-500">
+                  {log?.id !== hook.id ? (
+                    <li>불러오는 중…</li>
+                  ) : log.rows === null ? (
+                    <li>배달 기록을 읽지 못했습니다.</li>
+                  ) : log.rows.length === 0 ? (
+                    <li data-testid="webhook-deliveries-empty">아직 배달 기록이 없습니다.</li>
+                  ) : (
+                    log.rows.map((row) => (
+                      <li key={row.id} data-testid="webhook-delivery-row" data-status={row.status}>
+                        {deliveryRowLabel(row, (iso) => formatVersionTime(iso))}
+                      </li>
+                    ))
+                  )}
+                </ul>
               )}
               <div className="mt-1 flex gap-1">
                 <button

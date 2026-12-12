@@ -8327,6 +8327,18 @@ try {
     else fail(`ix_automation_event_actor 가 다르다: ${idx}`)
   }
 
+  // 0193 — 웹훅 시험 보내기의 속도 제한 칼럼 · 배달 기록 색인(WH-2)
+  {
+    const col = (await client.query(
+      `SELECT is_nullable, data_type FROM information_schema.columns WHERE table_name = 'page_webhook' AND column_name = 'last_test_at'`,
+    )).rows[0]
+    if (col?.data_type === 'timestamp with time zone' && col.is_nullable === 'YES') ok('page_webhook.last_test_at — timestamptz NULL (0193)')
+    else fail(`page_webhook.last_test_at 가 다르다: ${JSON.stringify(col)}`)
+    const idx = (await client.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_webhook_delivery_history'`)).rows[0]?.indexdef ?? ''
+    if (idx.includes('(webhook_id, created_at DESC, id DESC)')) ok('ix_webhook_delivery_history — (webhook_id, created_at DESC, id DESC) (0193)')
+    else fail(`ix_webhook_delivery_history 가 다르다: ${idx}`)
+  }
+
   // 0192 — 관리 역할(AR-1): admin_role · workspace_member.admin_role_id · 감사 이벤트 다섯 · 요금제 키
   console.log('\n[AR-1] 관리 역할 (0192 / §3.3 [보강 AR-1] · AR-1조각)')
   {
