@@ -72,8 +72,8 @@ import { isUuid } from '../ids.ts'
 // ── 계약 ──────────────────────────────────────────────────────────────
 
 export type PageLinkTarget = {
-  /** 문서에 넣을 주소. ZIP 안이면 상대 경로다. */
-  readonly href: string
+  /** 문서에 넣을 주소. ZIP 안이면 상대 경로다. `null` 이면 링크 없이 제목 글만 남긴다(하위 페이지를 뺀 내보내기 · EX-2) — 손실로 세지 않는다. */
+  readonly href: string | null
   /** 링크 글자. 권한을 통과한 제목이어야 한다 — 호출자가 고른다. */
   readonly title: string
 }
@@ -123,7 +123,8 @@ export type MarkdownLosses = {
   readonly omittedSyncedBlocks: number
 }
 
-type Counters = { -readonly [K in keyof MarkdownLosses]: number }
+/** 손실을 세는 가변 판 — Markdown · HTML 렌더러가 함께 쓴다(EX-2). */
+export type Counters = { -readonly [K in keyof MarkdownLosses]: number }
 
 export function emptyLosses(): MarkdownLosses {
   return { color: 0, flattened: 0, unsafeLink: 0, unsupported: 0, omittedPages: 0, omittedImages: 0, omittedFiles: 0, omittedSyncedBlocks: 0 }
@@ -330,7 +331,7 @@ function trimBreaks(inline: string): string {
   return inline.replace(/^(?:\\\n)+/, '').replace(/(?:\\\n)+$/, '')
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
@@ -365,7 +366,7 @@ function codeSpan(content: string): string {
 export { isSafeLinkUrl }
 
 /** 링크 목적지. 공백 · 괄호 · 꺾쇠 · 역슬래시 · 따옴표 · 제어 문자를 퍼센트 인코딩한다. */
-function linkDestination(url: string): string {
+export function linkDestination(url: string): string {
   let out = ''
   for (const ch of url) {
     const code = ch.charCodeAt(0)
@@ -613,7 +614,7 @@ function tableCellMarkdown(runs: readonly RichTextRun[], losses: Counters, rewri
 /** 자식을 펴는 블록인가(문단 · 제목 · 코드 … 밑의 자식) — 글에서는 형제로 보인다. */
 export const liftsChildren = (block: EditorBlock): boolean => (block.children ?? []).length > 0 && !NESTS.has(block.type)
 
-function flattenNonContainers(blocks: readonly EditorBlock[], losses: Counters, groups?: Map<EditorBlock, number>): EditorBlock[] {
+export function flattenNonContainers(blocks: readonly EditorBlock[], losses: Counters, groups?: Map<EditorBlock, number>): EditorBlock[] {
   const out: EditorBlock[] = []
   for (const block of blocks) {
     const children = block.children ?? []
@@ -735,8 +736,7 @@ function listItem(marker: string, block: EditorBlock, ctx: Ctx): string[] {
 
 function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
   const { links, losses } = ctx
-  const blockColor = block.format?.block_color
-  if (blockColor !== undefined && blockColor !== 'default') losses.color += 1
+  noteBlockColor(block, losses)
 
   switch (block.type) {
     case 'paragraph':
@@ -863,65 +863,40 @@ function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
     }
 
     case 'image': {
-      const source = readImageSource(block.properties)
-      // 출처가 없는 이미지 블록은 정상 상태다(빈 블록). 잃은 것이 없다.
-      if (source === null) return []
-      const href = links.image(source)
-      if (href === null) {
-        losses.omittedImages += 1
-        return gapLines(links.omitted?.('image', block.id))
-      }
-      // 대체 텍스트(10d-1a) — 장식이면 빈 말 · 있으면 그것 · 없으면 캡션(편집기 · 공개 화면과 같은 함수)
-      const alt = escapeText(imageAltText(block.format, block.properties).replace(/\s+/g, ' ').trim())
-      return [`![${alt}](${linkDestination(href)})`]
+      const image = resolveImageBlock(block, links, losses)
+      if (image.kind === 'none') return []
+      if (image.kind === 'omitted') return gapLines(image.note)
+      return [`![${escapeText(image.value.alt)}](${linkDestination(image.value.href)})`]
     }
     // 비디오(F-2) — 마크다운에는 비디오가 없어 파일과 같은 링크로(정본 §3.4 [보강 F-2] ⑤)
     case FILE_TYPE:
     case VIDEO_TYPE: {
       // 파일 블록(F-1a · 정본 §3.4 [보강 F-1] ⑥) — `[이름](주소)`. 올린 파일은 `links.file` 이 첨부의 자리를 준다(없으면 뺀다) ·
       // 바깥 주소는 그대로. 출처가 없는 빈 블록은 잃은 것이 없다.
-      const source = readFileSource(block.properties)
-      if (source === null) return []
-      const target =
-        links.file !== undefined
-          ? links.file(source)
-          : source.kind === 'external'
-            ? { href: source.url, name: externalFileName(source.url) }
-            : null
-      if (target === null) {
-        losses.omittedFiles += 1
-        return gapLines(links.omitted?.('file', block.id))
-      }
-      const name = escapeText(target.name.replace(/\s+/g, ' ').trim() || '파일')
-      return [`[${name}](${linkDestination(target.href)})`]
+      const file = resolveFileBlock(block, links, losses)
+      if (file.kind === 'none') return []
+      if (file.kind === 'omitted') return gapLines(file.note)
+      return [`[${escapeText(file.value.name)}](${linkDestination(file.value.href)})`]
     }
 
-    case BOOKMARK_TYPE: {
-      // 북마크(F-3 · 정본 §3.4 [보강 F-3] ④) — `[제목](주소)` 한 줄 · 캡션은 그 뒤의 문단(코드 캡션과 같은 이스케이프). 주소는 http · https 뿐이다.
-      const url = readBookmarkUrl(block.properties)
-      if (url === null) return []
-      const line = `[${escapeText(bookmarkTitle(url, links.bookmarkTitle?.(url)))}](${linkDestination(url)})`
-      const caption = trimBreaks(richTextToMarkdown(codeCaptionRuns(block.properties), ctx.losses, ctx.rewrite))
-      return caption === '' ? [line] : [line, '', ...escapeLineStarts(caption).split('\n')]
-    }
+    case BOOKMARK_TYPE:
     case EMBED_TYPE: {
-      // 임베드(EM-1 · 정본 §3.4 [보강 EM-1] ⑤) — 북마크와 같다: `[주소](주소)` 한 줄 · 캡션은 그 뒤의 문단
-      const url = readEmbedUrl(block.properties)
-      if (url === null) return []
-      const line = `[${escapeText(url)}](${linkDestination(url)})`
-      const caption = trimBreaks(richTextToMarkdown(codeCaptionRuns(block.properties), ctx.losses, ctx.rewrite))
+      // 북마크(F-3 · 정본 §3.4 [보강 F-3] ④) — `[제목](주소)` 한 줄 · 캡션은 그 뒤의 문단(코드 캡션과 같은 이스케이프). 주소는 http · https 뿐이다.
+      // 임베드(EM-1 · [보강 EM-1] ⑤)는 같은 모양이고 제목이 주소다.
+      const card = resolveLinkCardBlock(block, links)
+      if (card === null) return []
+      const line = `[${escapeText(card.title)}](${linkDestination(card.url)})`
+      const caption = trimBreaks(richTextToMarkdown(card.caption, ctx.losses, ctx.rewrite))
       return caption === '' ? [line] : [line, '', ...escapeLineStarts(caption).split('\n')]
     }
     // 인라인 데이터베이스(I-4a)도 하위 페이지와 같이 링크 한 줄 — 표는 그 옆의 CSV 다(노션의 Markdown & CSV 내보내기와 같다)
     case PAGE_TYPE:
     case DATABASE_TYPE: {
-      const target = links.page(block.id)
-      if (target === null) {
-        losses.omittedPages += 1
-        return gapLines(links.omitted?.('page', block.id))
-      }
-      const label = escapeText(target.title.replace(/\s+/g, ' ').trim())
-      return [`[${label}](${linkDestination(target.href)})`]
+      const page = resolvePageBlock(block, links, losses)
+      if (page.kind !== 'ok') return gapLines(page.kind === 'omitted' ? page.note : null)
+      const label = escapeText(page.value.title)
+      // href 가 null — 하위 페이지를 뺀 내보내기(EX-2): 링크 없이 제목 글만. 줄머리 이스케이프를 지난다
+      return [page.value.href === null ? escapeLineStart(label) : `[${label}](${linkDestination(page.value.href)})`]
     }
 
     case UNSUPPORTED_TYPE: {
@@ -939,6 +914,71 @@ function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
 }
 
 const gapLines = (line: string | null | undefined): string[] => (line === null || line === undefined ? [] : [line])
+
+// ── 블록 판단 — Markdown · HTML 렌더러가 함께 쓴다(EX-2) ──────────────────
+//
+// "무엇을 남기고 무엇을 뺄 것인가 · 무엇을 손실로 세는가" 는 형식과 무관하다. 글자로 옮기는 일만 렌더러마다 다르다.
+
+/** 판단의 결과 — 비어 있다(정상) · 뺐다(손실로 셌고 자리에 남길 주석이 있을 수 있다) · 남긴다. */
+export type Resolved<T> =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'omitted'; readonly note: string | null }
+  | { readonly kind: 'ok'; readonly value: T }
+
+/** 블록 색은 어느 형식에도 옮기지 않는다 — 센다. */
+export function noteBlockColor(block: EditorBlock, losses: Counters): void {
+  const blockColor = block.format?.block_color
+  if (blockColor !== undefined && blockColor !== 'default') losses.color += 1
+}
+
+export function resolveImageBlock(block: EditorBlock, links: MarkdownLinks, losses: Counters): Resolved<{ href: string; alt: string }> {
+  const source = readImageSource(block.properties)
+  // 출처가 없는 이미지 블록은 정상 상태다(빈 블록). 잃은 것이 없다.
+  if (source === null) return { kind: 'none' }
+  const href = links.image(source)
+  if (href === null) {
+    losses.omittedImages += 1
+    return { kind: 'omitted', note: links.omitted?.('image', block.id) ?? null }
+  }
+  // 대체 텍스트(10d-1a) — 장식이면 빈 말 · 있으면 그것 · 없으면 캡션(편집기 · 공개 화면과 같은 함수)
+  return { kind: 'ok', value: { href, alt: imageAltText(block.format, block.properties).replace(/\s+/g, ' ').trim() } }
+}
+
+export function resolveFileBlock(block: EditorBlock, links: MarkdownLinks, losses: Counters): Resolved<{ href: string; name: string }> {
+  const source = readFileSource(block.properties)
+  if (source === null) return { kind: 'none' }
+  const target =
+    links.file !== undefined
+      ? links.file(source)
+      : source.kind === 'external'
+        ? { href: source.url, name: externalFileName(source.url) }
+        : null
+  if (target === null) {
+    losses.omittedFiles += 1
+    return { kind: 'omitted', note: links.omitted?.('file', block.id) ?? null }
+  }
+  return { kind: 'ok', value: { href: target.href, name: target.name.replace(/\s+/g, ' ').trim() || '파일' } }
+}
+
+/** 하위 페이지 · 인라인 데이터베이스 참조. `href` 가 null 이면 제목 글만(손실이 아니다). */
+export function resolvePageBlock(block: EditorBlock, links: MarkdownLinks, losses: Counters): Resolved<{ href: string | null; title: string }> {
+  const target = links.page(block.id)
+  if (target === null) {
+    losses.omittedPages += 1
+    return { kind: 'omitted', note: links.omitted?.('page', block.id) ?? null }
+  }
+  return { kind: 'ok', value: { href: target.href, title: target.title.replace(/\s+/g, ' ').trim() } }
+}
+
+/** 북마크 · 임베드 — 주소 · 보일 제목 · 캡션. 주소가 없으면 빈 블록이다. */
+export function resolveLinkCardBlock(block: EditorBlock, links: MarkdownLinks): { url: string; title: string; caption: readonly RichTextRun[] } | null {
+  if (block.type === BOOKMARK_TYPE) {
+    const url = readBookmarkUrl(block.properties)
+    return url === null ? null : { url, title: bookmarkTitle(url, links.bookmarkTitle?.(url)), caption: codeCaptionRuns(block.properties) }
+  }
+  const url = readEmbedUrl(block.properties)
+  return url === null ? null : { url, title: url, caption: codeCaptionRuns(block.properties) }
+}
 
 /**
  * 모르는 블록의 흔적. 렌더러에는 보이지 않고, 임포터(F-09-12)가 원본을 찾을 단서가 된다

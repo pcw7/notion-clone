@@ -8,7 +8,7 @@
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { exportMayPrepare, prepareExport } from '@/lib/export/download'
-import { exportRejectionStatus, exportScopeOf, exportSummaryJson, exportViewOf } from '@/lib/export/http'
+import { exportRejectionStatus, exportScopeOf, exportShapeOf, exportSummaryJson, exportViewOf } from '@/lib/export/http'
 import { exportRateGate } from '@/lib/export/rate'
 import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 
@@ -23,10 +23,15 @@ export async function GET(
   const url = new URL(request.url)
   const viewId = exportViewOf(url)
   const scope = exportScopeOf(url)
+  // 형식 · 하위 페이지(EX-2) — 내려받기와 같은 읽기 · 같은 400
+  const shape = exportShapeOf(url)
+  if (shape === null) return Response.json({ error: 'invalid_query' }, { status: 400 })
   // 세션 · 권한 → 속도 제한 → 스냅샷(EX-1 · `lib/export/rate.ts`)
   const limited = await exportRateGate(session.ctx, 'summary', await exportMayPrepare(session.ctx, scope))
   if (limited !== null) return limited
   const prepared = await prepareExport(session.ctx, scope, {
+    format: shape.format,
+    subpages: shape.subpages,
     ...(viewId === undefined ? {} : { viewId, today: await readViewerToday(session.ctx) }),
   })
   if (!prepared.ok) {

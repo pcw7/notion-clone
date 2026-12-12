@@ -1021,6 +1021,20 @@ CREATE TABLE access_request (
 > 다운로드 목록에 "실패"로만 보이기 때문이다. **세는 자리는 세션 · 권한(워크스페이스 전체 = 소유자 · `allow_export`) 뒤, 스냅샷 앞** —
 > 권한이 없는 요청은 세지 않는다(남의 몫을 깎지 못한다). 사용자 열쇠가 거절되면 워크스페이스 열쇠는 세지 않는다. 넘으면 429 +
 > `Retry-After`(초 · 1 이상) · 본문 `{ error: 'rate_limited', retryAfterSeconds }`. **저장소 장애면 통과(fail-open)** — `consume` 의 규칙 그대로.
+>
+> **[보강 EX-2] 익스포트의 형식 · 하위 페이지** ⟨마이그레이션 없음⟩ — 요약 · 내려받기 둘 다 쿼리 `format=markdown`(기본)|`html` · `subpages=1`(기본)|`0` 을 받는다.
+> 모르는 값은 기본으로 바꾸지 않고 400 `invalid_query`(속도 제한 앞 — 읽지도 세지도 않는다). 권한(`allow_export` · 워크스페이스 전체 = 소유자) · 속도 제한(EX-1) ·
+> `too_large` 는 형식과 무관하게 **같은 문**을 지난다(`exportMayPrepare` → `exportRateGate` → `prepareExport`) — 형식은 계획(`planExport`)만 바꾼다.
+> ① **HTML** — ZIP 구조 · 폴더 · 파일 이름 · 첨부는 Markdown 과 같고 페이지 파일의 확장자만 `.html`. 내부 링크는 ZIP 안의 `.html` 상대 경로(`internal-links.ts` 공용).
+> 페이지 하나 = 완결된 문서(`<!doctype html>` · `<meta charset>` · `<title>` · 고정 인라인 `<style>` 하나 · 외부 자원 없음). 블록 순회 · 손실 규칙 · 멘션 처리는 `markdown.ts` 와
+> **같은 판단**을 공용으로 쓴다(`flattenNonContainers` · `resolveImage|File|Page|LinkCardBlock` · `richTextToHtml`) — 같은 입력의 손실 수는 두 형식이 같다.
+> ② **보안** — 모든 글은 이스케이프 · 속성값은 큰따옴표 + 이스케이프 · `href`/`src` 는 `isSafeLinkUrl` 을 지난 것만(아니면 글만 남기고 `unsafe_link` 로 센다) ·
+> `<script>` · 이벤트 속성 · `style` 속성 없음 · 사용자 값은 `class` 에도 들어가지 않는다(코드 언어는 `[A-Za-z0-9_+#.-]` 로 거른 것만) · 첨부 · 그림 주소는 Markdown 이 정한 그대로(새 주소를 만들지 않는다).
+> ③ **데이터베이스는 HTML 표** — `이름.html`(열 머리 · 제목 칸은 행 문서 `이름/행.html` 로 링크) **과** `이름.csv` 가 함께 나간다(백업의 원본 모양을 잃지 않는다 · 이름은 두 확장자가 한 몫으로 겹침을 푼다).
+> 행 고르기(모든 행 · 뷰)는 CSV 와 같은 규칙. 행 문서의 속성 줄은 Markdown 과 같은 글(`cellPlainText`).
+> ④ **`subpages=0`** — 범위의 루트 **페이지**만. 그 아래 페이지 · 데이터베이스 파일은 없고 본문의 하위 페이지 자리는 링크 대신 **제목 글만**(`PageLinkTarget.href = null` — 없는 파일로 가는 링크를 만들지 않는다 ·
+> 손실로 세지 않는다 — 사용자가 고른 것이다). 첨부는 그 페이지 것만. **워크스페이스 전체 · 데이터베이스 루트에는 이 고르개가 없다**(늘 포함 · 응답의 `subpages` 가 그렇게 돌아온다).
+> ⑤ **응답** — 요약에 `format` · `subpages` 가 실려 화면이 센 것을 알린다. 화면은 내보내기 창을 지연 로드(`export-panel.tsx`)하고 단추만 `[pageId]` 묶음에 둔다.
 
 **[보강] 데이터베이스의 레벨 — 레벨의 뜻은 레벨이 정한다 · 부여는 노드의 종류가 정한다** ⟨게시 · 공유 6f-1 · F-06-10 / 마이그레이션 없음⟩
 
