@@ -28,8 +28,8 @@ async function respond(file: PublicFileRef, overrides: { contentType: string; co
   })
 }
 
-export async function publicBlockFileResponse(token: string, blockId: string, kind: PublicFileKind): Promise<Response> {
-  const file = await findPublicBlockFile(token, blockId, kind)
+export async function publicBlockFileResponse(token: string, blockId: string, kind: PublicFileKind, propertyId?: string): Promise<Response> {
+  const file = await findPublicBlockFile(token, blockId, kind, propertyId)
   if (file === null) return notFound()
   // 이미지 · 아이콘은 inline · 파일 블록(F-1a)은 내려받기(octet-stream · attachment — 정본 §3.4 [보강 F-1] ③ ⑤)
   return respond(file, fileOverrides(file), fileResponseHeaders(file))

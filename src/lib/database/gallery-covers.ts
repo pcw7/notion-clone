@@ -1,5 +1,5 @@
 /**
- * 갤러리 카드의 미리보기 — 행 페이지 본문의 첫 이미지 · 행 페이지의 커버 (DB 심화 2f-2조각 · 34번 트랙 PC-5 · F-04-05 · F-02-06)
+ * 갤러리 카드의 미리보기 — 행 페이지 본문의 첫 이미지 · 행 페이지의 커버 · 파일 속성의 첫 이미지 (DB 심화 2f-2조각 · 34번 트랙 PC-5 · GF-1 · F-04-05 · F-02-06)
  *
  * 정본: 00-canonical-data-model.md §3.6 [보강] 갤러리 ④ · 04-database-views.md F-04-05 *"`page_content`: 페이지 본문의 첫 이미지
  *       블록을 썸네일로 사용 [추정]"*
@@ -18,7 +18,8 @@
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { withReadTransaction } from '../db/tx.ts'
+import { withReadTransaction, type Tx } from '../db/tx.ts'
+import { ALLOWED_IMAGE_MIME } from '../file/limits.ts'
 import { readableScopes } from '../permissions/effective.ts'
 import { imageContentPath, imageDisplayUrl, readImageSource } from '../block/image.ts'
 import { coverBackground, readPageCover } from '../block/page-cover.ts'
@@ -36,11 +37,69 @@ export type CardCover = string | { readonly background: string }
 /** 행 id → 카드에 넣을 미리보기. 없는 행은 빠진다. */
 export type CardCovers = Readonly<Record<string, CardCover>>
 
-/** 레이아웃의 미리보기(`gallery.cover`)대로 읽는다 — 본문의 첫 이미지 · 행 페이지의 커버 · 없음. */
-export async function readGalleryCovers(ctx: SessionContext, cover: GalleryLayout['cover'], rowIds: readonly string[]): Promise<CardCovers> {
-  if (cover === 'page_content') return readCardCovers(ctx, rowIds)
-  if (cover === 'page_cover') return readPageCoverCards(ctx, rowIds)
+/** 레이아웃의 미리보기(`gallery.cover`)대로 읽는다 — 본문의 첫 이미지 · 행 페이지의 커버 · 파일 속성의 첫 이미지(GF-1) · 없음. */
+export async function readGalleryCovers(
+  ctx: SessionContext,
+  layout: Pick<GalleryLayout, 'cover' | 'cover_property_id'>,
+  rowIds: readonly string[],
+): Promise<CardCovers> {
+  if (layout.cover === 'page_content') return readCardCovers(ctx, rowIds)
+  if (layout.cover === 'page_cover') return readPageCoverCards(ctx, rowIds)
+  if (layout.cover === 'property' && layout.cover_property_id !== undefined) return readPropertyCoverCards(ctx, layout.cover_property_id, rowIds)
   return {}
+}
+
+/**
+ * 행들의 files 속성에서 **첫 이미지**의 파일 id (GF-1 · 정본 §3.6 [보강 GF-1]) — 질의 하나(N+1 아님). 공개 화면(`publish/public-file.ts` ·
+ * `publish/public-database.ts`)도 이 질의를 쓴다 — 두 길이 같은 답이어야 한다.
+ *
+ * 그 속성은 **행이 든 표의 살아 있는 files 속성**이어야 한다(다른 표의 속성 · 지운 속성 · 타입을 바꾼 속성이면 행이 모두 빠진다 — 죽은 키는 읽기가
+ * 무시). 값의 파일을 **칸의 차례대로** 보고 이 워크스페이스의 파일 중 MIME 이 받는 이미지 4종인 처음 것을 고른다(이미지가 아닌 파일은 건너뛴다 —
+ * 저장된 MIME 은 올릴 때 바이트로 가린 값이라 믿을 수 있다 · `storedMimeOf`). 부르는 쪽이 행의 스코프 · 공개 여부를 먼저 걸러야 한다.
+ */
+export async function firstImageFileIdsOf(
+  tx: Tx,
+  propertyId: string,
+  rowIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  const out = new Map<string, string>()
+  if (rowIds.length === 0) return out
+  const rows = await tx.query<{ row_id: string; file_id: string }>(
+    `SELECT DISTINCT ON (ppv.page_id) ppv.page_id AS row_id, f.id AS file_id
+       FROM page pg
+       JOIN block rb ON rb.id = pg.id
+       JOIN property p ON p.id = $2 AND p.data_source_id = pg.data_source_id AND p.deleted_at IS NULL AND p.type = 'files'
+       JOIN page_property_value ppv ON ppv.page_id = pg.id AND ppv.property_id = p.id
+       CROSS JOIN LATERAL jsonb_array_elements(
+         CASE WHEN jsonb_typeof(ppv.value -> 'files') = 'array' THEN ppv.value -> 'files' ELSE '[]'::jsonb END
+       ) WITH ORDINALITY AS e(item, ord)
+       -- 기본 키로 잇는다(f.id::text = … 는 인덱스를 못 써 워크스페이스의 파일을 훑는다) — uuid 모양이 아닌 id 는 캐스트 전에 거른다
+       JOIN file f ON f.id = (CASE WHEN (e.item ->> 'id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (e.item ->> 'id')::uuid END)
+                  AND f.workspace_id = rb.workspace_id AND f.mime = ANY($3::text[])
+      WHERE pg.id = ANY($1::uuid[])
+      ORDER BY ppv.page_id, e.ord`,
+    [rowIds, propertyId, [...ALLOWED_IMAGE_MIME]],
+  )
+  for (const r of rows) out.set(r.row_id, r.file_id)
+  return out
+}
+
+/** 파일 속성의 첫 이미지(GF-1) — 우리 파일이라 `imageContentPath`(세션으로 인증). 이미지가 없는 행 · 읽을 수 없는 스코프의 행은 빠진다. */
+export async function readPropertyCoverCards(ctx: SessionContext, propertyId: string, rowIds: readonly string[]): Promise<Readonly<Record<string, string>>> {
+  if (rowIds.length === 0) return {}
+  return withReadTransaction(async (tx) => {
+    const scopes = await readableScopes(tx, ctx)
+    if (scopes.length === 0) return {}
+    // 읽을 수 있는 스코프의 살아 있는 행 페이지만(본문의 첫 이미지 · 페이지 커버와 같은 까닭)
+    const visible = await tx.query<{ id: string }>(
+      `SELECT id FROM live_block WHERE id = ANY($1::uuid[]) AND workspace_id = $2 AND type = 'page' AND perm_scope_id = ANY($3::uuid[])`,
+      [rowIds, ctx.workspaceId, scopes],
+    )
+    const found = await firstImageFileIdsOf(tx, propertyId,visible.map((r) => r.id))
+    const out: Record<string, string> = {}
+    for (const [rowId, fileId] of found) out[rowId] = imageContentPath(ctx.workspaceId, fileId)
+    return out
+  })
 }
 
 /**

@@ -9,15 +9,17 @@
  * 빠진 키를 짐작하지 않게. 모양은 CHECK(`ck_view_gallery_layout` · 0057)이 막는다.
  *
  *   cover         'page_content' — 본문의 첫 이미지(최상위 블록 중 처음) · 'page_cover' — 행 페이지의 커버(PC-5 · 0125) · 'none' — 미리보기 없음
+ *                 'property' — 파일 속성의 첫 이미지(GF-1 · 0196) — 이때만 `cover_property_id`(그 속성의 id · nanoid 21자)가 함께 있다
  *   cover_size    카드 폭 — small · medium · large
  *   cover_aspect  'cover' — 잘라서 채운다 · 'contain' — 전체를 보인다(여백)
  *
- * 노션의 새 갤러리는 미리보기가 "페이지 내용"이다 — 기본값도 그렇다. 페이지 커버(F-02-06)는 34번 트랙 PC-5 가 더했다. 파일 속성이 생기면 더한다.
+ * 노션의 새 갤러리는 미리보기가 "페이지 내용"이다 — 기본값도 그렇다. 페이지 커버(F-02-06)는 34번 트랙 PC-5 가, 파일 속성(F-03 files)은 GF-1 이 더했다.
+ * 속성이 지워졌거나 files 가 아니게 되면 읽기가 'none' 처럼 다룬다(죽은 키는 읽기가 무시 — 설정은 그대로 둔다).
  */
 
 import type { ValidationIssue } from '../contracts/rich-text.ts'
 
-export const GALLERY_COVERS = ['page_content', 'page_cover', 'none'] as const
+export const GALLERY_COVERS = ['page_content', 'page_cover', 'property', 'none'] as const
 export const GALLERY_SIZES = ['small', 'medium', 'large'] as const
 export const GALLERY_ASPECTS = ['cover', 'contain'] as const
 
@@ -29,6 +31,8 @@ export type GalleryLayout = {
   readonly cover: GalleryCover
   readonly cover_size: GallerySize
   readonly cover_aspect: GalleryAspect
+  /** `cover === 'property'` 일 때만 있다 — 미리보기로 쓰는 files 속성의 id. */
+  readonly cover_property_id?: string
 }
 
 /** 본문에서 첫 이미지를 찾는 깊이의 상한(Y-1) — 앱의 카드와 공개 카드(PV-5)가 같은 값을 쓴다. */
@@ -55,15 +59,17 @@ export function readGalleryLayout(configuration: unknown, viewType?: string): Ga
   const base = viewType === 'board' ? DEFAULT_BOARD_LAYOUT : DEFAULT_GALLERY_LAYOUT
   const g = (configuration as { gallery?: unknown } | null | undefined)?.gallery as Record<string, unknown> | undefined
   if (typeof g !== 'object' || g === null) return base
-  return {
-    cover: isOneOf(GALLERY_COVERS, g.cover) ? g.cover : base.cover,
-    cover_size: isOneOf(GALLERY_SIZES, g.cover_size) ? g.cover_size : base.cover_size,
-    cover_aspect: isOneOf(GALLERY_ASPECTS, g.cover_aspect) ? g.cover_aspect : base.cover_aspect,
-  }
+  const cover = isOneOf(GALLERY_COVERS, g.cover) ? g.cover : base.cover
+  const propertyId = typeof g.cover_property_id === 'string' && g.cover_property_id !== '' ? g.cover_property_id : null
+  const size = isOneOf(GALLERY_SIZES, g.cover_size) ? g.cover_size : base.cover_size
+  const aspect = isOneOf(GALLERY_ASPECTS, g.cover_aspect) ? g.cover_aspect : base.cover_aspect
+  // 'property' 인데 속성 id 가 없다(손상) — 미리보기 없음으로 읽는다
+  if (cover === 'property') return propertyId === null ? { cover: 'none', cover_size: size, cover_aspect: aspect } : { cover, cover_size: size, cover_aspect: aspect, cover_property_id: propertyId }
+  return { cover, cover_size: size, cover_aspect: aspect }
 }
 
 /** 바꾸려는 키만 보낸다(부분) — 모르는 키 · 모르는 값은 거부한다. 빈 객체도 거부한다(바꿀 것이 없다). */
-export function validateGalleryPatch(raw: unknown): ValidationIssue[] {
+export function validateGalleryPatch(raw: unknown, types?: ReadonlyMap<string, string>): ValidationIssue[] {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return [{ path: 'gallery', message: '객체여야 합니다' }]
   const g = raw as Record<string, unknown>
   const keys = Object.keys(g)
@@ -76,6 +82,11 @@ export function validateGalleryPatch(raw: unknown): ValidationIssue[] {
       if (!isOneOf(GALLERY_SIZES, g.cover_size)) issues.push({ path: 'gallery.cover_size', message: `${GALLERY_SIZES.join(' · ')} 중 하나여야 합니다` })
     } else if (key === 'cover_aspect') {
       if (!isOneOf(GALLERY_ASPECTS, g.cover_aspect)) issues.push({ path: 'gallery.cover_aspect', message: `${GALLERY_ASPECTS.join(' · ')} 중 하나여야 합니다` })
+    } else if (key === 'cover_property_id') {
+      // 이 데이터베이스(데이터 소스)의 살아 있는 files 속성이어야 한다 — 남의 표 · 다른 타입 · 지운 속성의 id 는 거부(`types` 는 살아 있는 속성만 담는다)
+      const id = g.cover_property_id
+      if (typeof id !== 'string' || id === '') issues.push({ path: 'gallery.cover_property_id', message: '속성 id(글)여야 합니다' })
+      else if (types !== undefined && types.get(id) !== 'files') issues.push({ path: 'gallery.cover_property_id', message: '이 데이터베이스의 파일 속성이어야 합니다' })
     } else {
       issues.push({ path: `gallery.${key}`, message: '모르는 키입니다' })
     }
@@ -83,11 +94,28 @@ export function validateGalleryPatch(raw: unknown): ValidationIssue[] {
   return issues
 }
 
-/** 지금 레이아웃 위에 바꾸려는 키만 얹는다. `validateGalleryPatch` 를 지난 값만. */
+/**
+ * 지금 레이아웃 위에 바꾸려는 키만 얹는다. `validateGalleryPatch` 를 지난 값만. `cover` 가 'property' 가 아니면 속성 id 는 버린다(CHECK — 그때만 있다).
+ * 합친 결과가 'property' 인데 id 가 없으면 `cover_property_id` 가 없는 채로 나온다 — 부르는 쪽이 `galleryMergeIssues` 로 거른다.
+ */
 export function mergeGalleryLayout(current: GalleryLayout, patch: Partial<GalleryLayout>): GalleryLayout {
-  return {
-    cover: patch.cover ?? current.cover,
+  const cover = patch.cover ?? current.cover
+  const base = {
+    cover,
     cover_size: patch.cover_size ?? current.cover_size,
     cover_aspect: patch.cover_aspect ?? current.cover_aspect,
   }
+  const propertyId = patch.cover_property_id ?? current.cover_property_id
+  return cover === 'property' && propertyId !== undefined ? { ...base, cover_property_id: propertyId } : base
+}
+
+/** 합친 뒤의 일관성 — 'property' 면 속성이 있어야 하고, 속성을 보냈는데 미리보기가 'property' 가 아니면 거부한다. */
+export function galleryMergeIssues(merged: GalleryLayout, patch: Partial<GalleryLayout>): ValidationIssue[] {
+  if (merged.cover === 'property' && merged.cover_property_id === undefined) {
+    return [{ path: 'gallery.cover_property_id', message: "미리보기가 '속성' 이면 파일 속성을 골라야 합니다" }]
+  }
+  if (merged.cover !== 'property' && patch.cover_property_id !== undefined) {
+    return [{ path: 'gallery.cover_property_id', message: "미리보기가 '속성' 일 때만 속성을 고를 수 있습니다" }]
+  }
+  return []
 }

@@ -37,6 +37,7 @@ import {
 import { toVerificationCell } from '../database/verification-cell.ts'
 import type { Tx } from '../db/tx.ts'
 import { GALLERY_COVER_MAX_DEPTH, readGalleryLayout, type GalleryAspect, type GalleryLayout, type GallerySize } from '../database/gallery.ts'
+import { firstImageFileIdsOf } from '../database/gallery-covers.ts'
 import { readImageSource } from '../block/image.ts'
 import { coverBackground, coverFileId, pageCoverOfFormat } from '../block/page-cover.ts'
 import { cellDays, readCalendarLayout, shiftMonth, type CalendarWeekStart } from '../database/calendar.ts'
@@ -89,6 +90,8 @@ export type PublicColumn = {
  */
 export type PublicPreview =
   | { readonly kind: 'cover' }
+  /** 파일 속성의 첫 이미지(GF-1) — 행 id + 속성 id 로 공개 파일 길(`card`)이 연다(파일 id 는 내보내지 않는다). */
+  | { readonly kind: 'card'; readonly propertyId: string }
   | { readonly kind: 'image'; readonly blockId: string }
   | { readonly kind: 'url'; readonly url: string }
   | { readonly kind: 'background'; readonly background: string }
@@ -348,7 +351,7 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
     .filter(({ span }) => dated === null || (span !== null && overlapsWindow(span.start, span.end, dated.window)))
   // 갤러리 카드의 미리보기 그림(PV-5) — 위에서 OPENABLE_ROW 로 고른 행만 묻는다(공개로 열리지 않는 행의 그림은 질의에 들지 않는다)
   const gallery = readGalleryLayout(view.configuration)
-  const previews = layout === 'gallery' ? await readPublicPreviews(tx, gallery.cover, kept.map(({ row }) => ({ id: row.id, format: row.format }))) : new Map<string, PublicPreview>()
+  const previews = layout === 'gallery' ? await readPublicPreviews(tx, gallery, kept.map(({ row }) => ({ id: row.id, format: row.format }))) : new Map<string, PublicPreview>()
   return {
     ...head,
     layout,
@@ -380,17 +383,26 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
 /**
  * 갤러리 카드의 미리보기 그림(PV-5) — 뷰의 설정(`gallery.cover`)대로. **부르는 쪽이 공개로 열리는 행(`OPENABLE_ROW`)만 넘긴다** — 이 함수는
  * 받은 행의 것만 읽는다. 파일 id 는 내보내지 않는다(커버는 행 id · 본문 이미지는 그 블록 id 로 공개 파일 길이 연다).
+ *   · property — 파일 속성의 첫 이미지(GF-1): `card` 공개 파일 길이 행 id + 속성 id 로 연다
  *   · page_cover — 행 페이지의 커버: 올린 이미지 → cover · 주소 → url · 내장 → background (앱의 `readPageCoverCards` 와 같은 갈래)
  *   · page_content — 본문의 깊이 우선 첫 이미지(앱의 `readCardCovers` 와 같은 걸음 · 하위 페이지 · 데이터베이스 안으로는 내려가지 않는다 ·
  *     빈 이미지 블록은 건너뛰지 않고 "없음"): 올린 이미지 → 그 블록 id · 주소 → url
  */
 async function readPublicPreviews(
   tx: Tx,
-  mode: GalleryLayout['cover'],
+  layout: Pick<GalleryLayout, 'cover' | 'cover_property_id'>,
   rows: readonly { readonly id: string; readonly format: Record<string, unknown> | null }[],
 ): Promise<Map<string, PublicPreview>> {
   const out = new Map<string, PublicPreview>()
+  const mode = layout.cover
   if (rows.length === 0 || mode === 'none') return out
+  if (mode === 'property') {
+    // 파일 속성의 첫 이미지(GF-1) — 앱과 같은 질의(`firstImageFileIdsOf`). 속성이 지워졌거나 files 가 아니면 행이 빠진다(= 없음)
+    if (layout.cover_property_id === undefined) return out
+    const propertyId = layout.cover_property_id
+    for (const rowId of (await firstImageFileIdsOf(tx, propertyId, rows.map((r) => r.id))).keys()) out.set(rowId, { kind: 'card', propertyId })
+    return out
+  }
   if (mode === 'page_cover') {
     for (const row of rows) {
       const cover = pageCoverOfFormat(row.format)

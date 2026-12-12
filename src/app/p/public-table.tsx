@@ -19,7 +19,7 @@ import type { PublicBoard, PublicColumn, PublicRow, PublicRowProperties, PublicT
 import { PUBLIC_TABLE_MAX_ROWS } from '@/lib/publish/public-database'
 import { monthCells, PUBLIC_WINDOW_MAX_ROWS, tabHref, windowHref } from '@/lib/publish/public-window'
 import type { PublicPageView } from '@/lib/publish/public-read'
-import { RichText, UNTITLED, publicFileHref, publicHref, titleText } from './public-blocks'
+import { RichText, UNTITLED, publicCardHref, publicFileHref, publicHref, titleText } from './public-blocks'
 import { checkboxLabel, publicCell } from './public-cells'
 import { PublicChartView } from './public-chart'
 import { PublicMap } from './public-map-lazy'
@@ -128,7 +128,15 @@ function CardPreview({ table, row, view }: { table: PublicTable; row: PublicRow;
           referrerPolicy="no-referrer"
           data-testid="public-card-image"
           style={{ objectFit: fit }}
-          src={preview.kind === 'url' ? preview.url : preview.kind === 'cover' ? publicFileHref(view, row.id, 'cover') : publicFileHref(view, preview.blockId, 'image')}
+          src={
+            preview.kind === 'url'
+              ? preview.url
+              : preview.kind === 'cover'
+                ? publicFileHref(view, row.id, 'cover')
+                : preview.kind === 'card'
+                  ? publicCardHref(view, row.id, preview.propertyId)
+                  : publicFileHref(view, preview.blockId, 'image')
+          }
         />
       )}
     </div>

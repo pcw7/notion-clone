@@ -23,9 +23,10 @@ import { loadPageBody, savePageBody } from '../block/save-page-body.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { uploadFile } from '../file/file.ts'
 import { createDatabase } from './database.ts'
-import { createRow, trashRow } from './row.ts'
+import { createRow, trashRow, updateCells } from './row.ts'
 import { createView, getView, updateView } from './view.ts'
-import { addProperty } from './property.ts'
+import { addProperty, deleteProperty, getSchema } from './property.ts'
+import type { CellValue } from './property-types.ts'
 import { DEFAULT_GALLERY_LAYOUT, type GalleryLayout } from './gallery.ts'
 import { readCardCovers, readGalleryCovers } from './gallery-covers.ts'
 import { coverBackground } from '../block/page-cover.ts'
@@ -118,10 +119,10 @@ describe('④ 보드의 카드 미리보기(BC-1)', () => {
     })
     unwrap(await trashRow(fx.owner.ctx, trashed))
     const layout = unwrap(await getView(fx.owner.ctx, board.id)).gallery
-    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, layout.cover, [shown, trashed]), { [shown]: 'https://example.com/board.png' })
-    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, 'none', [shown]), {}, '없음이면 싣지 않는다')
+    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, layout, [shown, trashed]), { [shown]: 'https://example.com/board.png' })
+    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, { cover: 'none' }, [shown]), {}, '없음이면 싣지 않는다')
     const other = await makeFixture()
-    assert.deepEqual(await readGalleryCovers(other.owner.ctx, layout.cover, [shown]), {}, '볼 수 없는 세션')
+    assert.deepEqual(await readGalleryCovers(other.owner.ctx, layout, [shown]), {}, '볼 수 없는 세션')
   })
 })
 
@@ -218,12 +219,111 @@ describe('③ 카드 미리보기 — 행 페이지의 커버(PC-5)', () => {
     })
     unwrap(await trashRow(fx.owner.ctx, trashed))
 
-    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, 'page_cover', [gallery, external, file, none, trashed]), {
+    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, { cover: 'page_cover' }, [gallery, external, file, none, trashed]), {
       [gallery]: { background: coverBackground({ type: 'gallery', gallery: 'gradient_3' }) },
       [external]: 'https://example.com/cover.png',
       [file]: `/api/workspaces/${fx.owner.ctx.workspaceId}/files/${fileId}/content`,
     })
-    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, 'none', [gallery]), {}, '미리보기 없음')
-    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, 'page_content', [gallery]), {}, '본문의 첫 이미지 — 커버는 본문이 아니다')
+    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, { cover: 'none' }, [gallery]), {}, '미리보기 없음')
+    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, { cover: 'page_content' }, [gallery]), {}, '본문의 첫 이미지 — 커버는 본문이 아니다')
+  })
+})
+
+describe('⑤ 카드 미리보기 — 파일 속성의 첫 이미지(GF-1)', () => {
+  const filesCell = (...ids: string[]): CellValue => ({ type: 'files', files: ids.map((id, i) => ({ id, name: `f${i}` })) })
+
+  async function setup(viewType: 'gallery' | 'board' = 'gallery') {
+    const db = unwrap(await createDatabase(fx.owner.ctx, { name: `파일 미리보기 ${Date.now()} ${Math.random()}` }))
+    const ds = db.dataSourceId
+    unwrap(await addProperty(fx.owner.ctx, ds, { name: '첨부', type: 'files' }))
+    unwrap(await addProperty(fx.owner.ctx, ds, { name: '메모', type: 'rich_text' }))
+    if (viewType === 'board') unwrap(await addProperty(fx.owner.ctx, ds, { name: '상태', type: 'select' })) // 보드는 묶을 속성이 있어야 선다
+    const props = unwrap(await getSchema(fx.owner.ctx, ds)).properties
+    const files = props.find((p) => p.name === '첨부')!.id
+    const memo = props.find((p) => p.name === '메모')!.id
+    const view = unwrap(await createView(fx.owner.ctx, db.id, { type: viewType }))
+    const row = async () => unwrap(await createRow(fx.owner.ctx, ds, {})).id
+    const put = async (rowId: string, propertyId: string, value: CellValue) => unwrap(await updateCells(fx.owner.ctx, rowId, { cells: [{ propertyId, value }] }))
+    const png = async (who: Fixture = fx) => {
+      const r = await uploadFile(who.owner.ctx, { bytes: randomBytes(64), mime: 'image/png', originalName: 'a.png' })
+      assert.ok(r.ok)
+      return r.file.id
+    }
+    const text = async () => {
+      const r = await uploadFile(fx.owner.ctx, { bytes: new Uint8Array(16).fill(7), mime: 'text/plain', originalName: 'a.txt', kind: 'file' })
+      assert.ok(r.ok)
+      return r.file.id
+    }
+    return { db, ds, files, memo, view, row, put, png, text }
+  }
+  const path = (fileId: string) => `/api/workspaces/${fx.owner.ctx.workspaceId}/files/${fileId}/content`
+
+  test('★ 첫 이미지가 카드의 미리보기 — 이미지가 아닌 파일은 건너뛴다 · 이미지가 없는 행은 빠진다 · 여러 행을 한 번에 · 휴지통의 행은 빠진다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const s = await setup()
+    const [a, b, none, textOnly, empty, trashed] = [await s.row(), await s.row(), await s.row(), await s.row(), await s.row(), await s.row()]
+    const [img1, img2, img3, doc] = [await s.png(), await s.png(), await s.png(), await s.text()]
+    await s.put(a, s.files, filesCell(doc, img1, img2)) // 글 파일을 건너뛰고 첫 이미지 = img1(두 번째 이미지가 아니다)
+    await s.put(b, s.files, filesCell(img3))
+    await s.put(textOnly, s.files, filesCell(doc))
+    await s.put(empty, s.files, filesCell())
+    await s.put(trashed, s.files, filesCell(img1))
+    unwrap(await trashRow(fx.owner.ctx, trashed))
+
+    unwrap(await updateView(fx.owner.ctx, s.view.id, { gallery: { cover: 'property', cover_property_id: s.files } }))
+    const layout = unwrap(await getView(fx.owner.ctx, s.view.id)).gallery
+    assert.deepEqual(layout, { cover: 'property', cover_size: 'medium', cover_aspect: 'cover', cover_property_id: s.files })
+
+    const covers = await readGalleryCovers(fx.owner.ctx, layout, [a, b, none, textOnly, empty, trashed])
+    assert.deepEqual(covers, { [a]: path(img1), [b]: path(img3) })
+
+    // 다른 워크스페이스의 세션 · 아무 행도 없다
+    const other = await makeFixture()
+    assert.deepEqual(await readGalleryCovers(other.owner.ctx, layout, [a, b]), {}, '볼 수 없는 세션')
+    assert.deepEqual(await readGalleryCovers(fx.owner.ctx, layout, []), {})
+  })
+
+  test('★ 쓰기 검증 — 다른 표의 속성 · files 가 아닌 속성 · 지운 속성 · 속성 id 없는 property · property 가 아닌데 id 가 있다는 거부(invalid_layout)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const s = await setup()
+    const foreign = await setup()
+    const rejected = async (gallery: Partial<GalleryLayout>, label: string) => {
+      const r = await updateView(fx.owner.ctx, s.view.id, { gallery })
+      assert.equal(!r.ok && r.reason, 'invalid_layout', label)
+    }
+    await rejected({ cover: 'property', cover_property_id: foreign.files }, '다른 표의 files 속성')
+    await rejected({ cover: 'property', cover_property_id: s.memo }, 'files 가 아닌 속성')
+    await rejected({ cover: 'property', cover_property_id: 'x'.repeat(21) }, '없는 속성')
+    await rejected({ cover: 'property' }, "'property' 인데 속성 id 가 없다")
+    await rejected({ cover: 'page_cover', cover_property_id: s.files }, "property 가 아닌데 속성 id 가 있다")
+    await rejected({ cover_property_id: s.files }, '지금 미리보기가 property 가 아닌데 속성 id 만')
+    assert.equal(unwrap(await getView(fx.owner.ctx, s.view.id)).gallery.cover, 'page_content', '거부는 아무것도 바꾸지 않는다')
+
+    unwrap(await updateView(fx.owner.ctx, s.view.id, { gallery: { cover: 'property', cover_property_id: s.files } }))
+    // 크기만 바꿔도 속성은 남는다 · 다른 미리보기로 바꾸면 속성 id 가 사라진다(CHECK — 그때만 있다)
+    unwrap(await updateView(fx.owner.ctx, s.view.id, { gallery: { cover_size: 'large' } }))
+    assert.deepEqual(unwrap(await getView(fx.owner.ctx, s.view.id)).gallery, { cover: 'property', cover_size: 'large', cover_aspect: 'cover', cover_property_id: s.files })
+    unwrap(await updateView(fx.owner.ctx, s.view.id, { gallery: { cover: 'page_cover' } }))
+    assert.deepEqual(unwrap(await getView(fx.owner.ctx, s.view.id)).gallery, { cover: 'page_cover', cover_size: 'large', cover_aspect: 'cover' })
+    const stored = await withTransaction((tx) => tx.queryOne<{ g: Record<string, unknown> }>(`SELECT configuration -> 'gallery' AS g FROM view WHERE id = $1`, [s.view.id]))
+    assert.equal('cover_property_id' in stored.g, false)
+  })
+
+  test('★ 속성을 지우면 커버 없음(오류 아님) — 설정은 남고 읽기가 무시한다 · 보드도 같은 길', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    for (const type of ['gallery', 'board'] as const) {
+      const s = await setup(type)
+      const row = await s.row()
+      const img = await s.png()
+      await s.put(row, s.files, filesCell(img))
+      unwrap(await updateView(fx.owner.ctx, s.view.id, { gallery: { cover: 'property', cover_property_id: s.files } }))
+      const layout = unwrap(await getView(fx.owner.ctx, s.view.id)).gallery
+      assert.deepEqual(await readGalleryCovers(fx.owner.ctx, layout, [row]), { [row]: path(img) }, `${type} — 첫 이미지`)
+
+      unwrap(await deleteProperty(fx.owner.ctx, s.ds, s.files))
+      const after = unwrap(await getView(fx.owner.ctx, s.view.id)).gallery
+      assert.equal(after.cover, 'property', `${type} — 설정은 남는다`)
+      assert.deepEqual(await readGalleryCovers(fx.owner.ctx, after, [row]), {}, `${type} — 지운 속성은 커버 없음`)
+    }
   })
 })

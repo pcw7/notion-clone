@@ -411,6 +411,7 @@ export function ViewToolbar({
         {panel === 'gallery' && gallery !== undefined && (
           <GalleryPanel
             layout={gallery}
+            columns={columns}
             locked={!canEdit || busy}
             onSave={(patch) => run(() => updateView(workspaceId, viewId, { gallery: patch }))}
             onClose={close}
@@ -1302,7 +1303,9 @@ function SubGroupSection({
 
 // ── 카드 (갤러리) ─────────────────────────────────────────────────────
 
-const COVER_LABEL: Readonly<Record<GalleryLayout['cover'], string>> = { page_content: '본문의 첫 이미지', page_cover: '페이지 커버', none: '없음' }
+const COVER_LABEL: Readonly<Record<GalleryLayout['cover'], string>> = { page_content: '본문의 첫 이미지', page_cover: '페이지 커버', property: '속성', none: '없음' }
+/** 고르개의 값 — 파일 속성은 `property:<id>`(GF-1). */
+const PROPERTY_COVER_PREFIX = 'property:'
 const SIZE_LABEL: Readonly<Record<GalleryLayout['cover_size'], string>> = { small: '작게', medium: '보통', large: '크게' }
 const ASPECT_LABEL: Readonly<Record<GalleryLayout['cover_aspect'], string>> = { cover: '채우기', contain: '전체 보이기' }
 
@@ -1313,15 +1316,26 @@ const ASPECT_LABEL: Readonly<Record<GalleryLayout['cover_aspect'], string>> = { 
  */
 function GalleryPanel({
   layout,
+  columns,
   locked,
   onSave,
   onClose,
 }: {
   layout: GalleryLayout
+  /** 이 표의 컬럼 — 그중 files 속성이 미리보기 후보다(GF-1 · "속성: 이름"). */
+  columns: readonly ViewColumn[]
   locked: boolean
   onSave: (patch: Partial<GalleryLayout>) => Promise<boolean>
   onClose: () => void
 }) {
+  const fileColumns = columns.filter((c) => c.type === 'files')
+  // 고른 속성이 지워졌거나 files 가 아니게 됐으면 읽기가 '없음' 처럼 다룬다 — 고르개도 그렇게 보인다
+  const coverValue =
+    layout.cover === 'property'
+      ? fileColumns.some((c) => c.propertyId === layout.cover_property_id)
+        ? `${PROPERTY_COVER_PREFIX}${layout.cover_property_id}`
+        : 'none'
+      : layout.cover
   return (
     <Popover label="카드" testId="db-gallery-layout-panel" onClose={onClose}>
       <label className="flex items-center gap-2 text-sm">
@@ -1329,14 +1343,26 @@ function GalleryPanel({
         <select
           aria-label="카드 미리보기"
           data-testid="db-gallery-cover-select"
-          value={layout.cover}
+          value={coverValue}
           disabled={locked}
-          onChange={(e) => void onSave({ cover: e.target.value as GalleryLayout['cover'] })}
+          onChange={(e) => {
+            const v = e.target.value
+            void onSave(
+              v.startsWith(PROPERTY_COVER_PREFIX)
+                ? { cover: 'property', cover_property_id: v.slice(PROPERTY_COVER_PREFIX.length) }
+                : { cover: v as GalleryLayout['cover'] },
+            )
+          }}
           className={FIELD}
         >
-          {GALLERY_COVERS.map((c) => (
+          {GALLERY_COVERS.filter((c) => c !== 'property').map((c) => (
             <option key={c} value={c}>
               {COVER_LABEL[c]}
+            </option>
+          ))}
+          {fileColumns.map((c) => (
+            <option key={c.propertyId} value={`${PROPERTY_COVER_PREFIX}${c.propertyId}`} data-testid="db-gallery-cover-property-option">
+              {COVER_LABEL.property}: {c.name}
             </option>
           ))}
         </select>

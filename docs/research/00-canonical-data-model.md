@@ -2959,6 +2959,23 @@ CREATE INDEX ix_block_synced_copies ON block (workspace_id, (properties ->> 'syn
 > ③ 고르는 곳은 도구줄의 "카드" 패널 그대로("페이지 커버"). 행 라우트 · 그룹 라우트 · 서버 렌더가 같은 함수(`readGalleryCovers`)로 레이아웃대로 읽는다.
 > ④ **아직 없는 것** — 공개 화면의 표(게시한 데이터베이스)는 갤러리를 그리지 않는다(표로 그린다 — 6a-2c-2) · 카드의 커버 위치.
 
+**[보강 GF-1] 갤러리 · 보드 카드의 미리보기 — 파일 속성의 첫 이미지** ⟨04 F-04-07 · F-04-09 / 마이그레이션 0196⟩
+
+> ① **미리보기의 넷째 값 `property`** — `view.configuration.gallery.cover` = `page_content` · `page_cover` · `property` · `none`. `property` 일 때**만**
+> `cover_property_id`(그 속성의 id — `property.id` 는 uuid 가 아니라 nanoid 21자 base62 · 정본 C-4)가 함께 있고 그때는 반드시 있다. 0196 이 0125 의 CHECK 을
+> 다시 세운다(`ck_view_gallery_layout` — 한 키 · 모르는 키 없음 · `IS TRUE`). 속성은 지워졌다 돌아올 수 있으므로 FK 로 묶지 않는다(캘린더 · 지도와 같다).
+> 갤러리 · 보드가 같은 키를 읽고 쓴다(BC-1 ①).
+> ② **쓰기 검증**(`updateView({ gallery })`) — 속성은 **그 데이터베이스(데이터 소스)의 살아 있는 `files` 속성**이어야 한다(다른 표 · 다른 타입 · 지운 속성은
+> `invalid_layout`). 합친 결과가 `property` 인데 속성이 없거나, `property` 가 아닌데 속성을 보내면 거부. `cover` 를 다른 값으로 바꾸면 속성 id 는 키째 사라진다.
+> ③ **읽기** = 그 행의 그 속성 값의 파일을 **칸의 차례대로** 보고, 이 워크스페이스의 파일 중 저장된 MIME 이 받는 이미지 4종(`ALLOWED_IMAGE_MIME` — 올릴 때
+> 바이트로 가린 값)인 **처음 것**. 이미지가 아닌 파일은 건너뛴다. 이미지가 없으면 빈 자리(= 지금의 "미리보기 켜짐 · 이미지 없음"). 속성이 지워졌거나 files 가 아니게
+> 되면 'none' 처럼 — **죽은 키는 읽기가 무시한다**(설정은 그대로 남고 오류가 아니다 · LWW). 주소는 `page_cover` 와 같은 길(`imageContentPath` — 세션으로 인증).
+> 질의 하나로 행 전부(`firstImageFileIdsOf` — 앱과 공개 화면이 같은 함수). 읽을 수 있는 스코프의 살아 있는 행만.
+> ④ **공개 화면** — 갤러리 레이아웃의 `property` 도 그린다. 재료는 `{ kind: 'card', propertyId }`(파일 id 는 싣지 않는다) · 주소는 `/p/{token}/blocks/{rowId}/card?p={propertyId}`
+> (공개 파일 종류 `card`). 열 조건: 그 행이 이 토큰으로 열리고(`openablePagesIn`) · 그 행이 든 표에 **그 속성을 고른 갤러리 뷰가 있고** · 속성이 지금 살아 있는 files
+> 속성이어야 한다 — 고르지 않은 속성 id · 닫힌 행 · 지운 속성은 모두 404(이유 없이).
+> ⑤ **화면** — "카드" 패널의 미리보기 고르개에 그 표의 files 속성이 "속성: 이름" 으로 선다(없으면 항목 없음). 고른 속성이 지워졌으면 고르개는 "없음" 으로 보인다.
+
 **[보강 PL-1] 페이지의 모습 — 서체 · 작은 글씨 · 전체 폭** ⟨36번 트랙 PL-1 · 02 F-02-07 / 마이그레이션 0126⟩
 
 > 02 F-02-07 *"페이지 단위로 서체(Default / Serif / Mono) · Small text · Full width 를 전환 · 전 페이지 기본값은 없다"*. 값이 페이지 속성인지 열람자별
@@ -5140,7 +5157,7 @@ CREATE INDEX ON row_position (view_id, group_key, order_idx);
 - ④ **레이아웃은 `view.configuration.gallery = { cover, cover_size, cover_aspect }`** ⟨2f-2조각 / 마이그레이션 0057⟩ — `configuration`
   의 첫 손님이다. 한 키 아래에 두고(다른 종류의 키와 섞이지 않게) 세 키를 늘 함께 쓴다 · 명령은 잠근 행의 지금 값 위에 **바꿀 키만** 얹어
   `jsonb_set` 으로 그 한 키만 쓴다(04 *"JSON 전체 교체 금지"*). `cover` = `page_content`(본문의 첫 이미지 — 기본) · `none`. 페이지 커버
-  (F-02-06 — **[보강 PC-5] `page_cover` 로 더했다 · 0125**) · 파일 속성은 생기면 더한다. `cover_size` = small · medium · large(카드 폭) · `cover_aspect` = cover(잘라 채움) · contain.
+  (F-02-06 — **[보강 PC-5] `page_cover` 로 더했다 · 0125**) · 파일 속성(**[보강 GF-1] `property` + `cover_property_id` 로 더했다 · 0196**). `cover_size` = small · medium · large(카드 폭) · `cover_aspect` = cover(잘라 채움) · contain.
   모양은 CHECK(`ck_view_gallery_layout` — 묶음 전체를 `IS TRUE`).
 - ⑤ **본문의 첫 이미지** = 행 페이지 본문을 **깊이 우선 차례**로 걸어 처음 오는 `image` ⟨갤러리의 나머지 트랙 Y-1 — 처음엔 최상위만⟩ — 토글 ·
   컬럼 · 콜아웃 · 목록 · 인용 안도 본다(화면에서 위에서 아래로 보이는 차례 — 부모 다음에 그 자식들, 그다음 형제). **하위 페이지 · 데이터베이스
