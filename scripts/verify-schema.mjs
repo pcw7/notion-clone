@@ -8555,6 +8555,57 @@ try {
     await client.query(put, [randomUUID(), wsId, 'workspace.member_add_requested'])
     ok('RQ-3 감사 이벤트 workspace.member_add_requested 가 들어간다(0201)')
     await rejectsBy('RQ-3 모르는 member 감사 이벤트', put, [randomUUID(), wsId, 'member.add_request'], 'ck_audit_event_type')
+
+    // RQ-4(0202) — 게스트 추가 요청: 페이지 · 요청한 사람 · 레벨 · 들일 이메일 · 한 페이지 한 이메일에 대기 하나 · 알림 · 활동 · 감사 종류
+    const guestPage = randomUUID()
+    await client.query(
+      `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, order_key, ancestor_path, perm_scope_id, properties, format, created_at, last_edited_at)
+       VALUES ($1, $2, 'page', 'workspace', $2, 'rq4a', '{}', $1, '{}'::jsonb, '{}'::jsonb, now(), now())`,
+      [guestPage, wsId],
+    )
+    const guestPageB = randomUUID()
+    await client.query(
+      `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, order_key, ancestor_path, perm_scope_id, properties, format, created_at, last_edited_at)
+       VALUES ($1, $2, 'page', 'workspace', $2, 'rq4b', '{}', $1, '{}'::jsonb, '{}'::jsonb, now(), now())`,
+      [guestPageB, wsId],
+    )
+    const addGuest = `INSERT INTO access_request (id, workspace_id, kind, node_id, requester_id, invitee_email, requested_level, status)
+                      VALUES ($1, $2, 'add_guest', $3, $4, $5, $6, 'pending')`
+    const addGuestId = randomUUID()
+    await client.query(addGuest, [addGuestId, wsId, guestPage, userId, 'Guest-Probe@Example.com', 'view'])
+    ok('RQ-4 게스트 추가 요청 한 줄이 들어간다(0202)')
+    // 같은 사람이 같은 페이지에 다른 이메일로 둘째 요청 — 옛 (node_id, requester_id, kind) 유일성은 게스트 요청을 비운다
+    await client.query(addGuest, [randomUUID(), wsId, guestPage, userId, 'guest-probe-2@example.com', 'edit'])
+    ok('RQ-4 같은 사람이 같은 페이지에 다른 이메일로 둘째 대기 요청을 낼 수 있다(ux_access_request_pending 은 add_guest 를 비운다)')
+    await rejectsBy('★ RQ-4 같은 페이지 · 같은 이메일(대소문자만 다르다)의 둘째 대기 요청', addGuest, [randomUUID(), wsId, guestPage, userId, 'guest-probe@example.com', 'view'], 'ux_access_request_add_guest_pending')
+    await client.query(addGuest, [randomUUID(), wsId, guestPageB, userId, 'guest-probe@example.com', 'view'])
+    ok('RQ-4 다른 페이지에는 같은 이메일의 대기 요청이 따로 선다')
+    await rejectsBy('RQ-4 레벨 없는 add_guest', addGuest, [randomUUID(), wsId, guestPage, userId, 'nolevel@example.com', null], 'ck_access_request_add_guest_target')
+    await rejectsBy('RQ-4 페이지 없는 add_guest', addGuest, [randomUUID(), wsId, null, userId, 'nopage@example.com', 'view'], 'ck_access_request_add_guest_target')
+    await rejectsBy('RQ-4 요청한 사람 없는 add_guest', addGuest, [randomUUID(), wsId, guestPage, null, 'nobody2@example.com', 'view'], 'ck_access_request_add_guest_target')
+    await rejectsBy('RQ-4 이메일 없는 add_guest', addGuest, [randomUUID(), wsId, guestPage, userId, null, 'view'], 'ck_access_request_invitee')
+    await client.query(`UPDATE access_request SET status = 'approved', decided_by = $2, decided_at = now() WHERE id = $1`, [addGuestId, userId])
+    await client.query(addGuest, [randomUUID(), wsId, guestPage, userId, 'guest-probe@example.com', 'view'])
+    ok('RQ-4 처리된 뒤에는 같은 페이지 · 같은 이메일로 다시 요청할 수 있다')
+    // 접근 요청의 유일성은 그대로다 — (페이지, 사람, 종류)마다 대기 하나
+    const pageAccess = `INSERT INTO access_request (id, workspace_id, kind, node_id, requester_id, status) VALUES ($1, $2, 'page_access', $3, $4, 'pending')`
+    await client.query(pageAccess, [randomUUID(), wsId, guestPage, userId])
+    await rejectsBy('★ RQ-4 뒤에도 접근 요청의 둘째 대기 요청은 거부된다', pageAccess, [randomUUID(), wsId, guestPage, userId], 'ux_access_request_pending')
+    const guestEventId = randomUUID()
+    await client.query(
+      `INSERT INTO activity_event (id, workspace_id, page_id, actor_id, type, payload, created_at)
+       VALUES ($1, $2, $3, $4, 'access.guest_requested', '{}'::jsonb, now())`,
+      [guestEventId, wsId, guestPage, userId],
+    )
+    ok('RQ-4 활동 이벤트 access.guest_requested 가 들어간다(0202)')
+    const putNotice = `INSERT INTO notification (id, recipient_id, workspace_id, page_id, event_ids, kind, group_key, created_at)
+                       VALUES ($1, $2, $3, $4, ARRAY[$5::uuid], $6, 'guest_request:x', now())`
+    await client.query(putNotice, [randomUUID(), userId, wsId, guestPage, guestEventId, 'guest_requested'])
+    ok('RQ-4 알림 종류 guest_requested 가 들어간다(0202)')
+    await rejectsBy('RQ-4 모르는 알림 종류(0202 뒤에도)', putNotice, [randomUUID(), userId, wsId, guestPage, guestEventId, 'guest_denied'], 'notification_kind_check')
+    await client.query(put, [randomUUID(), wsId, 'workspace.guest_add_requested'])
+    ok('RQ-4 감사 이벤트 workspace.guest_add_requested 가 들어간다(0202)')
+    await rejectsBy('RQ-4 모르는 guest 감사 이벤트', put, [randomUUID(), wsId, 'guest.add_request'], 'ck_audit_event_type')
   }
 
   await client.query('ROLLBACK')

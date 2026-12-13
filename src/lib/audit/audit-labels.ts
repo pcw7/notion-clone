@@ -38,6 +38,7 @@ export const AUDIT_TYPE_LABEL: Readonly<Record<AuditEventType, string>> = {
   'moderation.publishing_blocked': '운영 조치 — 웹 게시 막음',
   'moderation.publishing_unblocked': '운영 조치 — 웹 게시 막음 풂',
   'workspace.member_add_requested': '멤버 추가 요청',
+  'workspace.guest_add_requested': '게스트 추가 요청',
 }
 
 const SECURITY_CHANGE: Readonly<Record<string, string>> = {
@@ -192,6 +193,8 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
     case 'moderation.publishing_unblocked':
       return ''
     case 'workspace.member_add_requested':
+      return str(m.email)
+    case 'workspace.guest_add_requested':
       return str(m.email)
     case 'moderation.publishing_blocked': {
       // 까닭(고정 문구) · 내린 공개 링크와 닫은 폼의 수 — 함수가 아는 것만

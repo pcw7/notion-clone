@@ -332,6 +332,19 @@ export const SETTINGS = [
     editors: OWNER,
   },
   {
+    // 게스트 추가 요청(RQ-4 · F-06-15) — 06 *"Allow members to request adding guests"*. 판정은 `guest-request.ts` 의 `requestAddGuest` 가 읽는다
+    key: 'workspace.allow_member_request_add_guests',
+    scope: 'workspace',
+    section: 'workspace.security',
+    label: '멤버의 게스트 초대 요청',
+    description:
+      '멤버가 게스트 초대를 관리자에게 요청할 수 있다. 위의 "멤버의 게스트 초대"가 꺼져 있을 때만 뜻이 있습니다. 끄면 새 요청을 받지 않습니다' +
+      '(공유 패널의 요청 단추도 사라집니다). 이미 들어온 요청은 소유자 · 멤버 관리자가 계속 처리합니다.',
+    control: { kind: 'toggle' },
+    viewers: OWNER,
+    editors: OWNER,
+  },
+  {
     // 스킬을 만들 수 있는 사람(SK-2 · F-10-19) — 판정은 `block/page-skill.ts` 의 `setPageSkillIn` 이 읽는다(앱 화면 · MCP 가 같은 명령)
     key: 'workspace.skill_creators',
     scope: 'workspace',

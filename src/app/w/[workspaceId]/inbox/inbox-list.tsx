@@ -60,7 +60,15 @@ export type InboxRow = {
   preview: string | null
   deleted: boolean
   /** 접근 · 편집 요청(7e-1 · 7e-2)의 지금 상태 — 서버가 요청 행에서 읽어 준다. 다른 알림은 null. */
-  access: { requesterName: string | null; status: string; kind: string; message: string | null } | null
+  access: {
+    requesterName: string | null
+    status: string
+    kind: string
+    message: string | null
+    /** 게스트 추가 요청(RQ-4)의 들일 이메일 · 요청한 레벨. */
+    inviteeEmail?: string | null
+    level?: string | null
+  } | null
   /** 리마인더(4c-3) — 울린 날짜 속성의 지금 이름. 다른 알림은 null. */
   reminder: { propertyName: string | null } | null
   /** 담당(6h) — 회원님을 넣은 사람 속성의 지금 이름. 다른 알림은 null. */
@@ -93,6 +101,7 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
   page_update: '페이지 변경',
   access_requested: '접근 요청',
   access_granted: '요청 허락',
+  guest_requested: '게스트 초대 요청',
   invite: '초대',
   reminder: '리마인더',
   person_property_assigned: '담당',
@@ -349,7 +358,7 @@ export function InboxList({
                   (item.deleted ? <span className="text-neutral-400">삭제된 코멘트</span> : (item.preview ?? ''))}
               </p>
               {/* 요청한 사람이 붙인 글(RQ-1) — 사람이 쓴 글이라 React 의 기본 이스케이프로만 그린다(HTML 로 넣지 않는다). 세 줄에서 자른다 */}
-              {item.kind === 'access_requested' && item.access?.message != null && (
+              {(item.kind === 'access_requested' || item.kind === 'guest_requested') && item.access?.message != null && (
                 <blockquote
                   data-testid="inbox-request-message"
                   className="line-clamp-3 whitespace-pre-wrap border-l-2 border-neutral-300 pl-2 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-400"

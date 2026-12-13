@@ -93,6 +93,9 @@ export type InboxItem = {
     readonly kind: string
     /** 요청한 사람이 붙인 글(RQ-1) — 지금 행에서 읽는다(N3). 그 페이지를 공유할 수 있는 사람에게만(아니면 null). */
     readonly message: string | null
+    /** 게스트 추가 요청(RQ-4 · `guest_requested`)의 들일 이메일 · 요청한 레벨 — 메시지와 같은 문(그 페이지를 공유할 수 있는 사람에게만). 다른 요청은 null. */
+    readonly inviteeEmail?: string | null
+    readonly level?: string | null
   } | null
   /**
    * 리마인더(4c-2 · `reminder`) — 울린 날짜 속성의 **지금** 이름(N3 — 복제하지 않는다). 속성이 없어졌거나 날짜 속성의 것이 아니면 이름이
@@ -271,7 +274,7 @@ export async function listInboxPage(ctx: SessionContext, options: ListInboxOptio
       tx,
       ctx,
       groups
-        .filter((g) => g.kind === 'access_requested' && g.latest_event !== null)
+        .filter((g) => (g.kind === 'access_requested' || g.kind === 'guest_requested') && g.latest_event !== null)
         .map((g) => events.get(g.latest_event as string)?.payload.request_id)
         .filter((id): id is string => typeof id === 'string'),
     )
@@ -282,7 +285,7 @@ export async function listInboxPage(ctx: SessionContext, options: ListInboxOptio
       const comment = commentId === null ? undefined : comments.get(commentId)
       const blockId = typeof event?.payload.block_id === 'string' ? event.payload.block_id : null
       const blockText = commentId === null && blockId !== null ? (blocks.get(blockId) ?? null) : null
-      const requestId = g.kind === 'access_requested' && typeof event?.payload.request_id === 'string' ? event.payload.request_id : null
+      const requestId = (g.kind === 'access_requested' || g.kind === 'guest_requested') && typeof event?.payload.request_id === 'string' ? event.payload.request_id : null
       return {
         groupKey: g.group_key,
         kind: g.kind as NotificationKind,
@@ -364,21 +367,38 @@ async function readAccessRequests(
   tx: Tx,
   ctx: SessionContext,
   ids: readonly string[],
-): Promise<Map<string, { requesterName: string | null; status: string; kind: string; message: string | null }>> {
+): Promise<Map<string, NonNullable<InboxItem['access']>>> {
   if (ids.length === 0) return new Map()
-  const rows = await tx.query<{ id: string; status: string; kind: string; name: string | null; node_id: string | null; message: string | null }>(
-    `SELECT r.id, r.status, r.kind, u.name, r.node_id, r.message
+  const rows = await tx.query<{
+    id: string
+    status: string
+    kind: string
+    name: string | null
+    node_id: string | null
+    message: string | null
+    invitee_email: string | null
+    requested_level: string | null
+  }>(
+    `SELECT r.id, r.status, r.kind, u.name, r.node_id, r.message, r.invitee_email::text AS invitee_email, r.requested_level
        FROM access_request r
        LEFT JOIN "user" u ON u.id = r.requester_id
       WHERE r.id = ANY($1::uuid[]) AND r.workspace_id = $2`,
     [[...new Set(ids)], ctx.workspaceId],
   )
   const named = canListMembers(ctx.role)
-  const out = new Map<string, { requesterName: string | null; status: string; kind: string; message: string | null }>()
+  const out = new Map<string, NonNullable<InboxItem['access']>>()
   for (const r of rows) {
     // 메시지는 사람이 쓴 글이다(RQ-1 · N3) — 목록(`listAccessRequests`)과 같은 문: 그 페이지를 공유할 수 있는 사람에게만 내려간다.
-    const message = r.message !== null && r.node_id !== null && (await shareGateIn(tx, ctx, r.node_id)) === null ? r.message : null
-    out.set(r.id, { requesterName: named ? r.name : null, status: r.status, kind: r.kind, message })
+    // 들일 이메일 · 레벨(RQ-4)도 같은 문이다 — 사람의 주소다.
+    const open = r.node_id !== null && (await shareGateIn(tx, ctx, r.node_id)) === null
+    out.set(r.id, {
+      requesterName: named ? r.name : null,
+      status: r.status,
+      kind: r.kind,
+      message: open ? r.message : null,
+      // 게스트 추가 요청에만(다른 요청의 모양은 그대로)
+      ...(r.kind === 'add_guest' ? { inviteeEmail: open ? r.invitee_email : null, level: open ? r.requested_level : null } : {}),
+    })
   }
   return out
 }

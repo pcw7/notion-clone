@@ -76,8 +76,8 @@ export const REREQUEST_AFTER_IGNORE_HOURS = 24
 export const ACCESS_REQUEST_KINDS = ['page_access', 'edit_access'] as const
 export type AccessRequestKind = (typeof ACCESS_REQUEST_KINDS)[number]
 
-/** 요청한 사람 하나의 수 제한이 세는 종류 — 페이지 접근 · 편집 권한 + 멤버 추가(RQ-3). */
-const RATE_LIMITED_KINDS: readonly string[] = [...ACCESS_REQUEST_KINDS, 'add_member']
+/** 요청한 사람 하나의 수 제한이 세는 종류 — 페이지 접근 · 편집 권한 + 멤버 추가(RQ-3) + 게스트 추가(RQ-4). */
+const RATE_LIMITED_KINDS: readonly string[] = [...ACCESS_REQUEST_KINDS, 'add_member', 'add_guest']
 
 export function isAccessRequestKind(raw: unknown): raw is AccessRequestKind {
   return typeof raw === 'string' && (ACCESS_REQUEST_KINDS as readonly string[]).includes(raw)
@@ -121,7 +121,7 @@ export type RequestNodeKind = 'page' | 'database'
  * **인라인 데이터베이스는 아니다**(RQ-2 · 정본 [보강 I-1] ① — 부모 페이지의 권한을 상속하고 자기 ACL 행을 갖지 않는다). 공유할 곳이
  * 부모 페이지이므로 그 주소는 여전히 404 다.
  */
-async function liveNode(tx: Tx, workspaceId: string, nodeId: string): Promise<RequestNodeKind | null> {
+export async function liveNode(tx: Tx, workspaceId: string, nodeId: string): Promise<RequestNodeKind | null> {
   const row = await tx.queryMaybe<{ type: RequestNodeKind }>(
     `SELECT b.type
        FROM block b
@@ -318,7 +318,7 @@ async function openRequest(
   const row = await tx.queryMaybe<{ id: string }>(
     `INSERT INTO access_request (id, workspace_id, kind, node_id, requester_id, requested_level, message, status, created_at)
      VALUES ($1, $2, $5, $3, $4, $6, $7, 'pending', now())
-     ON CONFLICT (node_id, requester_id, kind) WHERE status = 'pending' DO NOTHING
+     ON CONFLICT (node_id, requester_id, kind) WHERE status = 'pending' AND kind <> 'add_guest' DO NOTHING
      RETURNING id`,
     [randomUUID(), who.workspaceId, pageId, who.userId, kind, requestedLevelOf(kind, node), message],
   )

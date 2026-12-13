@@ -15,6 +15,8 @@ import {
   approveLevelOptions,
   approvedNotice,
   defaultApproveLevel,
+  guestRequestApprovedNotice,
+  guestRequestIgnoredNotice,
   ignoredNotice,
   inboxHref,
   requestKindLabel,
@@ -97,4 +99,24 @@ test('★ (7g-2) 워크스페이스 밖의 사람 — 요청 줄은 "워크스�
   assert.match(OUTSIDER_NO_ACCESS_HINT, /게스트로/)
   assert.notEqual(OUTSIDER_REQUEST_SENT, REQUEST_SENT, '밖의 사람에게는 아직 이 워크스페이스의 인박스가 없다')
   assert.doesNotMatch(OUTSIDER_REQUEST_SENT, /인박스/)
+})
+
+test('★ (RQ-4) 게스트 추가 요청 — 종류 이름 · 인박스 줄은 누가 · 누구를 · 어떤 레벨로 · 지금 상태 · 허락 뒤의 말 · 인박스에서 공유 패널로', () => {
+  assert.equal(requestKindLabel('add_guest'), '게스트 초대 요청')
+  const access = { requesterName: '동료', status: 'pending', kind: 'add_guest', inviteeEmail: 'g@x.io', level: 'comment' }
+  assert.equal(accessInboxLine('guest_requested', access), '동료 님이 g@x.io 을(를) 게스트(댓글)로 초대해 달라고 요청했습니다 — 공유에서 처리하세요')
+  assert.match(accessInboxLine('guest_requested', { ...access, status: 'approved' }) ?? '', /허락됨$/)
+  assert.match(accessInboxLine('guest_requested', { ...access, status: 'ignored' }) ?? '', /무시함$/)
+  assert.equal(accessInboxLine('guest_requested', { ...access, requesterName: null, inviteeEmail: null }), '게스트 초대 요청이 왔습니다 — 공유에서 처리하세요')
+  assert.equal(accessInboxLine('guest_requested', null), '게스트 초대 요청이 왔습니다 — 공유에서 처리하세요')
+  assert.equal(inboxHref('w1', 'p1', 'guest_requested'), '/w/w1/p1?share=1')
+  assert.match(guestRequestApprovedNotice('g@x.io', 'edit', 'pending'), /초대 메일/)
+  assert.match(guestRequestApprovedNotice('g@x.io', 'edit', 'guest'), /게스트로 초대/)
+  assert.match(guestRequestApprovedNotice('g@x.io', 'edit', 'member'), /이미 .* 멤버/)
+  assert.match(guestRequestIgnoredNotice('g@x.io'), /알리지 않/)
+  for (const code of ['already_in_workspace', 'already_requested', 'not_needed', 'unavailable', 'invalid_email']) {
+    assert.notEqual(accessRequestFailureMessage(code), '처리하지 못했습니다.', code)
+  }
+  // 허락할 레벨은 게스트 레벨만(전체 권한 · 내용 편집 없음)
+  assert.deepEqual(approveLevelOptions(true, false).map((o) => o.value), ['view', 'comment', 'edit'])
 })

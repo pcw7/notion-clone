@@ -41,6 +41,8 @@ export type SecurityPolicy = {
   readonly allowMemberInviteGuests: boolean
   /** 초대할 수 없는 멤버가 관리자에게 "이 사람을 들여 주세요" 요청할 수 있는가(정본 기본값 true · RQ-3) — 끄면 요청 화면이 없고 새 요청을 받지 않는다. */
   readonly allowMemberRequestAddMembers: boolean
+  /** 게스트를 못 들이는 멤버가 공유 패널에서 관리자에게 "이 사람을 게스트로 들여 주세요" 요청할 수 있는가(정본 기본값 true · RQ-4) — 끄면 요청 단추가 없고 새 요청을 받지 않는다. */
+  readonly allowMemberRequestAddGuests: boolean
 }
 
 /** 행이 없을 때의 정책 — 정본 DDL 의 DEFAULT 그대로. */
@@ -52,6 +54,7 @@ export const DEFAULT_SECURITY_POLICY: SecurityPolicy = {
   allowExport: true,
   allowMemberInviteGuests: true,
   allowMemberRequestAddMembers: true,
+  allowMemberRequestAddGuests: true,
 }
 
 /** 이 워크스페이스의 정책 — 행이 없으면 기본값. 판정이 아니라 설정을 읽는다(누가 묻는지와 무관하다). */
@@ -63,10 +66,11 @@ export async function readSecurityPolicyIn(tx: Tx, workspaceId: string): Promise
     allow_export: boolean | null
     allow_member_invite_guests: boolean | null
     allow_member_request_add_members: boolean | null
+    allow_member_request_add_guests: boolean | null
     publishing_blocked: boolean
   }>(
     `SELECT sp.allow_nonmember_page_access_request, sp.allow_publish_sites_and_forms, sp.allow_export, sp.allow_member_invite_guests,
-            sp.allow_member_request_add_members,
+            sp.allow_member_request_add_members, sp.allow_member_request_add_guests,
             (w.publishing_blocked_at IS NOT NULL) AS publishing_blocked
        FROM workspace w LEFT JOIN security_policy sp ON sp.workspace_id = w.id
       WHERE w.id = $1`,
@@ -82,6 +86,7 @@ export async function readSecurityPolicyIn(tx: Tx, workspaceId: string): Promise
     allowExport: row.allow_export ?? DEFAULT_SECURITY_POLICY.allowExport,
     allowMemberInviteGuests: row.allow_member_invite_guests ?? DEFAULT_SECURITY_POLICY.allowMemberInviteGuests,
     allowMemberRequestAddMembers: row.allow_member_request_add_members ?? DEFAULT_SECURITY_POLICY.allowMemberRequestAddMembers,
+    allowMemberRequestAddGuests: row.allow_member_request_add_guests ?? DEFAULT_SECURITY_POLICY.allowMemberRequestAddGuests,
   }
 }
 
@@ -128,6 +133,15 @@ export async function writeMemberRequestAddMembersPolicyIn(tx: Tx, workspaceId: 
   await tx.query(
     `INSERT INTO security_policy (workspace_id, allow_member_request_add_members) VALUES ($1, $2)
      ON CONFLICT (workspace_id) DO UPDATE SET allow_member_request_add_members = EXCLUDED.allow_member_request_add_members`,
+    [workspaceId, allow],
+  )
+}
+
+/** 멤버의 "게스트 추가 요청"을 허용하고 막는다(RQ-4). 권한은 부르는 쪽(설정)이 이미 물었다. 이미 있는 대기 요청은 건드리지 않는다. */
+export async function writeMemberRequestAddGuestsPolicyIn(tx: Tx, workspaceId: string, allow: boolean): Promise<void> {
+  await tx.query(
+    `INSERT INTO security_policy (workspace_id, allow_member_request_add_guests) VALUES ($1, $2)
+     ON CONFLICT (workspace_id) DO UPDATE SET allow_member_request_add_guests = EXCLUDED.allow_member_request_add_guests`,
     [workspaceId, allow],
   )
 }

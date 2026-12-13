@@ -26,6 +26,7 @@ import {
   writeExportPolicyIn,
   writeMemberInviteGuestsPolicyIn,
   writeMemberRequestAddMembersPolicyIn,
+  writeMemberRequestAddGuestsPolicyIn,
   writeNonmemberRequestPolicyIn,
   writePublishPolicyIn,
 } from '../workspace/security-policy.ts'
@@ -223,6 +224,11 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
   'workspace.allow_member_request_add_members': {
     read: async (tx, ctx) => (await readSecurityPolicyIn(tx, ctx.workspaceId)).allowMemberRequestAddMembers,
     write: (tx, ctx, value) => writeMemberRequestAddMembersPolicyIn(tx, ctx.workspaceId, value),
+  },
+  // 게스트 추가 요청(RQ-4) — 끄면 새 요청을 받지 않는다 · 이미 있는 요청은 관리자가 계속 처리한다
+  'workspace.allow_member_request_add_guests': {
+    read: async (tx, ctx) => (await readSecurityPolicyIn(tx, ctx.workspaceId)).allowMemberRequestAddGuests,
+    write: (tx, ctx, value) => writeMemberRequestAddGuestsPolicyIn(tx, ctx.workspaceId, value),
   },
   // 휴지통 보관 기간(4b-3) — 버리는 명령이 이 칸을 읽어 `purge_after` 를 적는다. 바꿔도 이미 버린 것은 그대로다(정본 [보강] ③)
   'workspace.trash_days': {

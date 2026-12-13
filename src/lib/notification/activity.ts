@@ -52,6 +52,8 @@ export const ACTIVITY_TYPES = [
   // 운영자가 페이지의 웹 공개를 내렸다 · 되살렸다(MN-1 · 0200) — payload 는 까닭 코드(`reason`) 하나(되살리기는 비었다). 행위자는 없다(null).
   'moderation.taken_down',
   'moderation.reinstated',
+  // 멤버가 게스트 초대를 요청했다(RQ-4 · 0202) — payload 는 요청 id 하나(들일 이메일 · 레벨 · 메시지는 읽을 때 요청 행에서).
+  'access.guest_requested',
 ] as const
 export type ActivityType = (typeof ACTIVITY_TYPES)[number]
 

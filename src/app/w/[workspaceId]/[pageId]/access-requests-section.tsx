@@ -25,6 +25,8 @@ export type AccessRequestRow = {
   requestedLevel: string | null
   /** 요청한 사람이 붙인 글(RQ-1) — 없으면 null. */
   message: string | null
+  /** 게스트 추가 요청(RQ-4)의 들일 이메일 — 다른 요청은 null. 이 요청의 허락은 게스트 레벨만 고른다. */
+  inviteeEmail: string | null
 }
 
 export function AccessRequestsSection({
@@ -49,7 +51,8 @@ export function AccessRequestsSection({
       <h3 className="text-xs font-medium text-neutral-500">접근 요청 {requests.length}</h3>
       <ul className="flex flex-col gap-2">
         {requests.map((r) => {
-          const options = approveLevelOptions(r.guest, database)
+          const guestInvite = r.kind === 'add_guest' // 들일 사람은 게스트가 된다 — 게스트 레벨만(전체 권한 · 내용 편집 없음)
+          const options = approveLevelOptions(r.guest || guestInvite, database && !guestInvite)
           const level = requestLevels[r.id] ?? defaultApproveLevel(options, r.requestedLevel)
           return (
             <li
@@ -63,10 +66,15 @@ export function AccessRequestsSection({
                 <span data-testid="access-request-kind" className="ml-1 text-xs text-neutral-400">
                   {requestKindLabel(r.kind)}
                 </span>
+                {r.inviteeEmail !== null && (
+                  <span data-testid="access-request-invitee" className="ml-1">
+                    → {r.inviteeEmail}
+                  </span>
+                )}
               </span>
               <span className="flex flex-none items-center gap-1">
                 <select
-                  aria-label={`${r.name} 님에게 줄 권한`}
+                  aria-label={`${r.inviteeEmail ?? r.name} 님에게 줄 권한`}
                   data-testid="access-request-level"
                   value={level}
                   disabled={busy}
