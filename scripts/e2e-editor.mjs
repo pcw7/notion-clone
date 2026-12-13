@@ -11612,6 +11612,76 @@ async function main() {
           await browseAs(session).catch(() => undefined)
         }
       } catch (thrown) { await sectionThrew(thrown) } }
+      if (sectionIf('행 페이지 내보내기 (RX-1 · F-09-14 · F-16-07)')) { try {
+        // 행 페이지의 페이지 메뉴("···")에 내보내기가 선다 — 받은 Markdown 첫머리에 속성 줄(데이터베이스 내보내기 속 같은 행과 같은 글은 `download-row.db.test.ts`
+        // 가 본다). 공유 · 옮기기는 여전히 없다(행의 권한 · 자리는 데이터베이스가 정한다). 내려받기는 한 번만 받는다 — 사용자당 10분에 10번(EX-1)이 다른
+        // 내보내기 절과 한 몫이다. 자기 데이터를 스스로 만들고 끝에 치운다.
+        const downloads = mkdtempSync(join(tmpdir(), 'nc-e2e-download-row-'))
+        const api = `${BASE}/api/workspaces/${workspaceId}`
+        let dbId = null
+        try {
+          await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+          const { findPython, runPythonJson } = await import(new URL('../src/lib/testing/external-tools.ts', import.meta.url).href)
+          const python = findPython()
+          const stamp = Date.now()
+          const rowTitle = `행 내보내기 ${stamp}`
+          const created = (await (await fetch(`${api}/databases`, { method: 'POST', headers: authed, body: JSON.stringify({ name: `RX1표${stamp}`, privateTop: true }) })).json()).database
+          dbId = created?.id ?? null
+          const addProp = async (name, type) =>
+            (await (await fetch(`${api}/data-sources/${created.dataSourceId}/properties`, { method: 'POST', headers: authed, body: JSON.stringify({ name, type }) })).json())
+          await addProp('수량', 'number')
+          const schema = await addProp('메모', 'rich_text')
+          const idOf = (name) => (schema?.schema?.properties ?? []).find((p) => p.name === name)?.id
+          const row = (await (await fetch(`${api}/views/${created.defaultViewId}/rows`, {
+            method: 'POST',
+            headers: authed,
+            body: JSON.stringify({ cells: [
+              { propertyId: idOf('이름'), value: { type: 'title', title: [textRun(rowTitle)] } },
+              { propertyId: idOf('수량'), value: { type: 'number', number: 42 } },
+              { propertyId: idOf('메모'), value: { type: 'rich_text', rich_text: [textRun('내보낼 메모')] } },
+            ] }),
+          })).json()).row
+          check('내보낼 행을 준비했다 — 표 · 열 둘 · 행 하나', !!dbId && !!row?.id, JSON.stringify({ dbId, row }))
+
+          await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${row?.id}` })
+          check('행 페이지가 열린다 — 속성 묶음이 선다', await waitFor(`!!document.querySelector('[data-testid="row-properties"]')`, 15000), String(await evaluate('location.pathname')))
+          await waitHydrated('[data-testid="page-menu"]', 15000)
+          check('★ 행 페이지의 페이지 메뉴에 내보내기가 있다', await evaluate(`!!document.querySelector('[data-testid="export-button"]')`))
+          check('공유 · 옮기기는 여전히 없다 — 행의 권한 · 자리는 데이터베이스가 정한다',
+            await evaluate(`!document.querySelector('[data-testid="move-open"]') && ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유')`))
+
+          await clickSelector('[data-testid="export-button"]')
+          const summaryOk = await waitFor(`/^페이지 1 · 최대 /.test(document.querySelector('[data-testid="export-summary"]')?.textContent ?? '')`, 15000)
+          check('★ 누르면 센다 — 페이지 1개(행은 표의 행으로 세지 않는다)', summaryOk, await evaluate(`document.querySelector('[data-testid="export-panel"]')?.textContent ?? '(패널 없음)'`))
+          await clickSelector('[data-testid="export-download"]')
+          let zipName = null
+          for (let i = 0; i < 150 && zipName === null; i += 1) {
+            zipName = readdirSync(downloads).find((name) => name === `${rowTitle}.zip`) ?? null
+            if (zipName === null) await sleep(100)
+          }
+          check('★ 행의 ZIP 을 받는다', zipName !== null, readdirSync(downloads).join(', ') || '(빈 폴더)')
+          if (zipName !== null && python !== null) {
+            const zip = runPythonJson(python, [
+              'import sys, json, zipfile',
+              'z = zipfile.ZipFile(sys.argv[1])',
+              'names = [i.filename for i in z.infolist()]',
+              "texts = {n: z.read(n).decode('utf-8') for n in names if n.endswith(('.md', '.json'))}",
+              'print(json.dumps({"bad": z.testzip(), "names": names, "texts": texts}))',
+            ].join('\n'), [join(downloads, zipName)])
+            const text = zip.texts[`${rowTitle}.md`] ?? ''
+            check('★ 파일은 행 하나 — 행 · 보고서뿐', zip.bad === null && JSON.stringify(zip.names) === JSON.stringify([`${rowTitle}.md`, '_export_report.json']), JSON.stringify(zip.names))
+            check('★ 첫머리에 속성 줄 — 열의 이름 · 값이 있고 제목 열은 줄이 아니다',
+              text.includes('**수량**: 42') && text.includes('**메모**: 내보낼 메모') && !text.includes('**이름**'), text.slice(0, 400))
+          }
+        } finally {
+          if (dbId !== null) await fetch(`${api}/pages/${dbId}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => {})
+          try {
+            rmSync(downloads, { recursive: true, force: true })
+          } catch {
+            /* 임시 폴더 */
+          }
+        }
+      } catch (thrown) { await sectionThrew(thrown) } }
       if (sectionIf('데이터베이스 보드 (보드 4b · F-04-03 · F-04-11)')) { try {
       // 규칙(드롭 자리 · 상태 · 되돌리기)은 `board-drag.test.ts` 가, 서버(셀 값 + 자리 한 트랜잭션 · 그룹 질의 · 커서)는
       // `group.db.test.ts` 가 본다. 여기서는 **실제 포인터로** 카드를 끌어 놓는 길과, 그 결과가 서버에 남는지를 본다.
@@ -13395,14 +13465,15 @@ async function main() {
           return !!p && !!e && (p.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 })()`, 15000),
         await evaluate(`JSON.stringify({ properties: !!document.querySelector('[data-testid="row-properties"]'), editor: !!document.querySelector('.blk-editor[aria-label="페이지 본문"]') })`))
       // 머리 단추 — 보통 페이지에는 서는 것(대조)이 행 페이지에는 없다. 공유 단추는 testid 가 없어 글자로 고른다.
-      const headTestIds = ['move-open', 'export-button', 'page-duplicate']
+      // 내보내기는 행에도 선다(RX-1 · 별도 절 "행 페이지 내보내기") — 대조는 공유 · 옮기기 · 페이지 복제만
+      const headTestIds = ['move-open', 'page-duplicate']
       const plainHtml = await (await fetch(`${BASE}/w/${workspaceId}/${pageId}`, { headers: { cookie: authed.cookie } })).text()
       const plainHas = headTestIds.every((id) => plainHtml.includes(`data-testid="${id}"`)) && plainHtml.includes('>공유</button>')
       const rowHeads = `(() => ({ testIds: ${JSON.stringify(headTestIds)}.filter((id) => !!document.querySelector('[data-testid="' + id + '"]')),
           share: [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유') }))()`
       const rowHas = await evaluate(rowHeads)
       // 복제는 행에도 선다(DR-1) — 다만 페이지 복제 단추(`page-duplicate`)가 아니라 행 복제(`row-duplicate`)다
-      check('행에 맞지 않는 머리 단추(공유 · 옮기기 · 내보내기 · 페이지 복제)가 서지 않는다 — 보통 페이지에는 선다',
+      check('행에 맞지 않는 머리 단추(공유 · 옮기기 · 페이지 복제)가 서지 않는다 — 보통 페이지에는 선다',
         plainHas && rowHas.testIds.length === 0 && rowHas.share === false, JSON.stringify({ plainHas, rowHas }))
 
       // 셀 편집 — 숫자
@@ -13542,8 +13613,8 @@ async function main() {
       check('사본 행은 같은 표의 새 행이고(4개) 원본 바로 뒤다',
         after.length === 4 && after.map((r) => r.id).indexOf(second) === 1 && after.find((r) => r.id === second)?.title === '원본 행',
         JSON.stringify(after.map((r) => [r.id, r.title])))
-      check('행에 맞지 않는 머리 단추(공유 · 옮기기 · 내보내기)는 여전히 서지 않는다',
-        !(await evaluate(`!!document.querySelector('[data-testid="move-open"], [data-testid="export-button"]') || [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유')`)))
+      check('행에 맞지 않는 머리 단추(공유 · 옮기기)는 여전히 서지 않는다',
+        !(await evaluate(`!!document.querySelector('[data-testid="move-open"]') || [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유')`)))
       // 페이지 복제 길에 행 id — 거부(평범한 페이지가 되지 않는다)
       const viaPage = await api('POST', `/pages/${source}/duplicate`, {})
       check('★ 페이지 복제 길에 행 id 를 주면 400 is_row 로 거부한다', viaPage.status === 400 && viaPage.body?.error === 'is_row', `${viaPage.status} ${JSON.stringify(viaPage.body)}`)

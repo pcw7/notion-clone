@@ -221,6 +221,33 @@ describe('데이터베이스', () => {
     assert.equal(p.report.csv_guarded_formulas, 1)
   })
 
+  test('★ 행이 범위의 루트(RX-1) — 데이터베이스 안의 행과 같은 글 · 개수는 페이지 1 · 열이 없으면(데이터베이스를 못 읽는다) 속성 줄이 없다', () => {
+    const cells = {
+      title: { type: 'title', title: [textRun('첫 행')] },
+      status: { type: 'select', select: { id: 'doing' } },
+      done: { type: 'checkbox', checkbox: true },
+    }
+    const inTable = pageNode('첫 행', [para('행 본문')], [], { cells })
+    const database: ExportDatabaseNode = {
+      kind: 'database',
+      id: randomUUID(),
+      name: '할 일',
+      sources: [{ id: randomUUID(), name: '할 일', columns, rowIds: [inTable.id] }],
+    }
+    const viaTable = textAt(plan(snapshot([database.id], [database, inTable])), '할 일/첫 행.md')
+
+    const root = pageNode('첫 행', [para('행 본문')], [], { cells, rowColumns: columns })
+    const p = plan(snapshot([root.id], [root], [], { scope: { kind: 'page', rootId: root.id } }))
+    assert.deepEqual(paths(p), ['첫 행.md'])
+    assert.equal(textAt(p, '첫 행.md'), viaTable)
+    assert.ok(textAt(p, '첫 행.md').includes('**상태**: 진행 중'), textAt(p, '첫 행.md'))
+    assert.deepEqual(p.report.counts, { pages: 1, databases: 0, rows: 0, attachments: 0 })
+
+    const bare = pageNode('첫 행', [para('행 본문')], [], { cells })
+    const q = plan(snapshot([bare.id], [bare], [], { scope: { kind: 'page', rootId: bare.id } }))
+    assert.equal(textAt(q, '첫 행.md'), '# 첫 행\n\n행 본문\n')
+  })
+
   test('행이 없어도 헤더만 있는 CSV 가 생긴다', () => {
     const database: ExportDatabaseNode = {
       kind: 'database',

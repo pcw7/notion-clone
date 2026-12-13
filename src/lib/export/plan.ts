@@ -67,6 +67,11 @@ export type ExportPageNode = {
   readonly childIds: readonly string[]
   /** 데이터베이스 행이면 `properties_cache`(프로퍼티 id → 셀). */
   readonly cells?: Readonly<Record<string, unknown>>
+  /**
+   * 행이 **범위의 루트**일 때(RX-1) — 그 행의 데이터베이스의 열(데이터베이스 내보내기가 행에 쓰는 같은 열 · 같은 순서). 있으면 본문 앞에 속성 줄을 싣는다.
+   * 데이터베이스 안의 행은 표(`ExportTable.columns`)가 열을 주므로 여기에 두지 않는다. 행의 데이터베이스를 읽을 수 없으면 없다(열 이름이 새지 않는다).
+   */
+  readonly rowColumns?: readonly CsvColumn[]
 }
 
 export type ExportDatabaseNode = {
@@ -260,7 +265,8 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
     `${nameIn(names, `file:${file.id}`)}.${extensionOf(file)}`
 
   const emitNode = (node: ExportNode, folder: string, base: string): void => {
-    if (node.kind === 'page') emitPage(node, folder, base, null)
+    // 행이 루트면(RX-1) 데이터베이스 안의 행과 같은 속성 줄 · 개수는 페이지 한 장이다(표의 행으로 세지 않는다 — 인쇄 · 요약이 "페이지 1"로 읽는다)
+    if (node.kind === 'page') emitPage(node, folder, base, node.rowColumns ?? null, false)
     else emitDatabase(node, folder, base)
   }
 
@@ -269,10 +275,11 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
     folder: string,
     base: string,
     rowColumns: readonly CsvColumn[] | null,
+    tableRow: boolean,
   ): void => {
     enter(page.id)
-    if (rowColumns === null) counts.pages += 1
-    else counts.rows += 1
+    if (tableRow) counts.rows += 1
+    else counts.pages += 1
 
     const path = joinPath(folder, base)
     zipPathOf.set(page.id, `${path}${pageExt}`)
@@ -399,7 +406,7 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
       })
     }
     entries.push({ kind: 'text', path: `${path}.csv`, text: table.csv })
-    for (const row of rows) emitPage(row, path, nameIn(names, `node:${row.id}`), columns)
+    for (const row of rows) emitPage(row, path, nameIn(names, `node:${row.id}`), columns, true)
   }
 
   const roots = snapshot.rootIds.map(nodeOf)
@@ -488,7 +495,7 @@ function attachmentsOf(doc: EditorDoc, files: ReadonlyMap<string, ExportFile>): 
  * 글자는 CSV 와 **같은 함수**(`cellPlainText`)로 만든다. 문단 블록으로 넣어 Markdown 직렬화기가
  * 이스케이프하게 한다 — 값에 `*` 가 있어도 서식이 되지 않는다.
  */
-function withPropertyLines(
+export function withPropertyLines(
   doc: EditorDoc,
   columns: readonly CsvColumn[],
   cells: Readonly<Record<string, unknown>>,

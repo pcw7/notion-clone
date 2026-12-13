@@ -204,6 +204,7 @@ export async function readExportSnapshot(
       ? []
       : await tx.query<{
           id: string
+          data_source_id: string
           is_template: boolean
           properties_cache: Record<string, unknown> | null
           unique_seq: string | null
@@ -215,7 +216,7 @@ export async function readExportSnapshot(
           last_edited_by: string | null
           meta_properties: { id: string; type: string }[] | null
         }>(
-          `SELECT p.id, p.is_template, p.properties_cache, p.unique_seq, ds.unique_id_prefix,
+          `SELECT p.id, p.data_source_id, p.is_template, p.properties_cache, p.unique_seq, ds.unique_id_prefix,
                   (SELECT pr.id FROM property pr
                     WHERE pr.data_source_id = p.data_source_id AND pr.type = 'unique_id' AND pr.deleted_at IS NULL) AS unique_id_property,
                   rb.created_at, rb.created_by, rb.last_edited_at, rb.last_edited_by,
@@ -311,31 +312,37 @@ export async function readExportSnapshot(
     // 없는 칸도 빈 묶음을 끼운다 — 캐시의 봉투를 남기지 않는다.
     // rollup 칸(10n-37) — 저장하지 않는 값이다. 같은 트랜잭션에서 표 화면과 같은 함수(`computeRollupsIn`)로 **내보내는 사람의 권한으로**
     // 계산해 끼운다(볼 수 없는 연결은 빼고 개수만). 설정이 끊긴 rollup 은 끼우지 않는다(빈 칸).
-    const relationTitles = await readRelationTitles(tx, ctx.workspaceId, scopes, rowIds, [...tables.values()].flat())
-    for (const databaseId of databaseIds) {
-      for (const table of tables.get(databaseId) ?? []) {
-        const relations = table.columns.filter((c) => c.type === 'relation').map((c) => c.propertyId)
-        const rollupColumns = table.columns.filter((c) => c.type === 'rollup').map((c) => c.propertyId)
-        if (table.formulasOf === null && relations.length === 0 && rollupColumns.length === 0) continue
-        const tableRows = (rowsOf.get(databaseId) ?? []).filter((row) => row.parent_id === table.dataSourceId)
-        const computed =
-          rollupColumns.length === 0 || tableRows.length === 0
-            ? null
-            : await computeRollupsIn(tx, ctx, table.dataSourceId, tableRows.map((row) => row.id))
-        const rollups = computed !== null && computed.ok ? computed.value : null
-        for (const row of tableRows) {
-          const cells = cellsOf.get(row.id) ?? {}
-          const linked = Object.fromEntries(relations.map((p) => [p, relationTitles.get(`${row.id} ${p}`) ?? EMPTY_RELATION]))
-          const rolled: Record<string, ExportRollupCell> = {}
-          for (const p of rollupColumns) {
-            const info = rollups?.columns[p]
-            const cell = rollups?.values[row.id]?.[p]
-            if (info?.state === 'ok' && cell !== undefined) {
-              rolled[p] = { type: 'rollup_export', cell, targetType: info.targetType, targetOptions: info.targetOptions }
-            }
+    // 행이 범위의 루트면(RX-1) 그 행도 같은 길로 — 그 행의 데이터베이스의 표(열 · 식)가 있으면 한 묶음으로 더한다. 데이터베이스 내보내기가 행에 쓰는 것과 같은 열 · 같은 계산이다.
+    const rootRow = nodeRows.find((b) => b.id === rootId && b.parent_type === 'data_source') ?? null
+    const rootTable = rootRow === null ? null : await readRowTable(tx, ctx.workspaceId, scopes, pageRows.find((r) => r.id === rootRow.id)?.data_source_id ?? null, now)
+    const groups: { readonly table: Table; readonly rows: readonly BlockRow[] }[] = [
+      ...databaseIds.flatMap((databaseId) =>
+        (tables.get(databaseId) ?? []).map((table) => ({ table, rows: (rowsOf.get(databaseId) ?? []).filter((row) => row.parent_id === table.dataSourceId) })),
+      ),
+      ...(rootRow !== null && rootTable !== null ? [{ table: rootTable, rows: [rootRow] }] : []),
+    ]
+    const relationTitles = await readRelationTitles(tx, ctx.workspaceId, scopes, rowIds, groups.map((g) => g.table))
+    for (const { table, rows: tableRows } of groups) {
+      const relations = table.columns.filter((c) => c.type === 'relation').map((c) => c.propertyId)
+      const rollupColumns = table.columns.filter((c) => c.type === 'rollup').map((c) => c.propertyId)
+      if (table.formulasOf === null && relations.length === 0 && rollupColumns.length === 0) continue
+      const computed =
+        rollupColumns.length === 0 || tableRows.length === 0
+          ? null
+          : await computeRollupsIn(tx, ctx, table.dataSourceId, tableRows.map((row) => row.id))
+      const rollups = computed !== null && computed.ok ? computed.value : null
+      for (const row of tableRows) {
+        const cells = cellsOf.get(row.id) ?? {}
+        const linked = Object.fromEntries(relations.map((p) => [p, relationTitles.get(`${row.id} ${p}`) ?? EMPTY_RELATION]))
+        const rolled: Record<string, ExportRollupCell> = {}
+        for (const p of rollupColumns) {
+          const info = rollups?.columns[p]
+          const cell = rollups?.values[row.id]?.[p]
+          if (info?.state === 'ok' && cell !== undefined) {
+            rolled[p] = { type: 'rollup_export', cell, targetType: info.targetType, targetOptions: info.targetOptions }
           }
-          cellsOf.set(row.id, { ...withVerificationExpiry(cells, now), ...linked, ...rolled, ...(table.formulasOf?.(cells) ?? {}) })
         }
+        cellsOf.set(row.id, { ...withVerificationExpiry(cells, now), ...linked, ...rolled, ...(table.formulasOf?.(cells) ?? {}) })
       }
     }
 
@@ -350,6 +357,7 @@ export async function readExportSnapshot(
         doc,
         childIds: inDocumentOrder(childrenOf.get(node.id) ?? [], doc),
         ...(cellsOf.has(node.id) ? { cells: cellsOf.get(node.id) } : {}),
+        ...(node.id === rootRow?.id && rootTable !== null ? { rowColumns: rootTable.columns } : {}),
       })
     }
 
@@ -478,6 +486,31 @@ type Table = {
   readonly columns: CsvColumn[]
   /** 이 표의 수식을 한 행의 칸으로 계산한다(10n-35) — 수식이 없으면 null. */
   readonly formulasOf: ((cells: Readonly<Record<string, unknown>>) => Record<string, FormulaValue>) | null
+}
+
+/**
+ * 행이 범위의 루트일 때(RX-1) 그 행의 표 — 행이 든 data source 를 **소유한** 데이터베이스가 있고 **내보내는 사람이 그 데이터베이스를 읽을 수 있을 때만**.
+ * 못 읽으면 null — 열 이름 · 식 · 옵션(다른 행의 값이 아니라 데이터베이스의 구조)이 파일에 실리지 않는다. 행만 읽을 수 있는 사람은 본문만 받는다.
+ * 읽는 것은 데이터베이스 내보내기와 같은 `readTables` 다 — 열 · 순서 · 숨김 규칙(숨긴 열 없음 · 내보내기는 뷰가 아니다)이 같다.
+ */
+async function readRowTable(
+  tx: Tx,
+  workspaceId: string,
+  scopes: readonly string[],
+  dataSourceId: string | null,
+  now: Date,
+): Promise<Table | null> {
+  if (dataSourceId === null) return null
+  const owner = await tx.queryMaybe<{ owner_database_id: string }>(
+    `SELECT ds.owner_database_id
+       FROM data_source ds
+       JOIN live_block d ON d.id = ds.owner_database_id
+      WHERE ds.id = $1 AND ds.lifecycle = 'live' AND d.workspace_id = $2 AND d.type = 'database' AND d.perm_scope_id = ANY($3::uuid[])`,
+    [dataSourceId, workspaceId, scopes],
+  )
+  if (owner === null) return null
+  const tables = await readTables(tx, workspaceId, [owner.owner_database_id], now)
+  return (tables.get(owner.owner_database_id) ?? []).find((table) => table.dataSourceId === dataSourceId) ?? null
 }
 
 /**
