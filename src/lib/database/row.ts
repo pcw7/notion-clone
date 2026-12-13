@@ -122,6 +122,8 @@ export type RowSummary = {
   readonly lastEditedViaApi?: true
   /** AI 자동 채우기가 쓴 칸의 속성 id(AF-1 · `filled_by = 'ai'` — 있을 때만 싣는다). 칸의 "AI 로 채움" 표. */
   readonly aiFilled?: readonly string[]
+  /** 행 페이지가 잠겼다(LO-1 · `row-origin.ts` — 잠겼을 때만 싣는다). */
+  readonly locked?: true
   /** `block.version` [X-6]. 낙관적 잠금에 쓴다. */
   readonly version: string
   /** 종속 관계로 따라 옮겨진 행 id(TL-5 ⑤) — 쓰기 응답에만 있다. 없으면 옮긴 행이 없다. */
@@ -918,6 +920,7 @@ type RowRow = {
   last_edited_by: string | null
   created_via_api?: boolean
   last_edited_via_api?: boolean
+  row_locked?: boolean
   ai_filled?: string[] | null
   version: string
 }

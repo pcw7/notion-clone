@@ -27,6 +27,8 @@ import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.t
 import { effectiveCaps } from './effective.ts'
 import { can, type Capability } from './levels.ts'
 import { emitNodeEventIn } from '../api/webhook-emit.ts'
+import { editorLabel, editorNames, formatEditStampRelative } from '../block/edit-info.ts'
+import { canListMembers } from '../workspace/list.ts'
 
 /** 잠그는 노드의 종류 — `node_lock.kind` 와 같다(블록의 type · 0034 트리거). */
 export type LockKind = 'page' | 'database'
@@ -50,6 +52,14 @@ export type LockState = {
   readonly locked: boolean
   /** 잠그고 풀 수 있는가 — 잠금이 막는 것을 고칠 수 있는 사람(`TOGGLE_CAPABILITY` · 잠금과 무관하게). */
   readonly canToggle: boolean
+  /**
+   * 누가 · 언제 잠갔나(LO-1 · 정본 [보강 LO-1] ①) — **잠겼고 잠금을 풀 수 있는 사람(`canToggle`)에게만** 있다. 볼 수만 있는 사람은 잠겼다는 것만
+   * 본다(④) — 그 사람의 응답 · 서버 렌더에는 `locked_by` 도 이름도 실리지 않는다(`lockedBy` · `lockedAt` 모두 null).
+   * `lockedBy` 는 **이름표**다(사용자 id 가 아니다) — 이름은 멤버 목록을 받을 수 있는 역할에게만(게스트는 "멤버"), 지운 계정 · 떠난 사람은
+   * "알 수 없는 사람"(`editorLabel` — 편집 이력과 같은 규칙).
+   */
+  readonly lockedBy: string | null
+  readonly lockedAt: Date | null
 }
 
 /** 7f-1 의 이름 — 페이지 화면이 쓴다. */
@@ -66,12 +76,29 @@ export async function databaseLockState(ctx: SessionContext, databaseId: string)
 }
 
 async function lockState(ctx: SessionContext, nodeId: string, kind: LockKind): Promise<LockState | null> {
-  return withReadTransaction(async (tx) => {
+  const read = await withReadTransaction(async (tx) => {
     if (!(await liveNode(tx, ctx, nodeId, kind, false))) return null
     const caps = await effectiveCaps(tx, ctx, nodeId)
     if (!can(caps, 'view')) return null
-    return { locked: await isLocked(tx, nodeId), canToggle: can(caps, TOGGLE_CAPABILITY[kind]) }
+    const canToggle = can(caps, TOGGLE_CAPABILITY[kind])
+    // 누가 · 언제는 풀 수 있는 사람에게만 읽는다 — 볼 수만 있는 사람의 응답에는 `locked_by` 가 닿지도 않게(④)
+    const row = await tx.queryMaybe<{ locked_by: string | null; locked_at: Date }>(
+      `SELECT ${canToggle ? 'locked_by, locked_at' : 'NULL::uuid AS locked_by, locked_at'} FROM node_lock WHERE node_id = $1`,
+      [nodeId],
+    )
+    return { locked: row !== null, canToggle, row }
   })
+  if (read === null) return null
+  const { locked, canToggle, row } = read
+  if (!locked || !canToggle || row === null) return { locked, canToggle, lockedBy: null, lockedAt: null }
+  const names = await editorNames(ctx, [row.locked_by])
+  return { locked, canToggle, lockedBy: editorLabel(row.locked_by, names, canListMembers(ctx.role)), lockedAt: row.locked_at }
+}
+
+/** "OOO 님이 잠금 · 5분 전" — 풀 수 있는 사람에게 보이는 한 줄(LO-1). 누가 · 언제가 없으면(볼 수만 있는 사람 · 잠기지 않음) null. */
+export function lockNote(state: LockState | null, now: Date, timeZone: string): string | null {
+  if (state === null || !state.locked || state.lockedBy === null || state.lockedAt === null) return null
+  return `${state.lockedBy} 님이 잠금 · ${formatEditStampRelative(state.lockedAt, now, timeZone)}`
 }
 
 export type LockFailure =

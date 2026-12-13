@@ -66,7 +66,8 @@ import { requirePageSession } from '@/lib/auth/page-session'
 import { feedClock } from '@/lib/database/row-feed'
 import { currentChangeCursor } from '@/lib/database/change-log'
 import { getDatabase, listDatabaseAncestors, type DatabaseAccess, type DatabaseDetail } from '@/lib/database/database'
-import { databaseLockState, type LockState } from '@/lib/permissions/lock'
+import { databaseLockState, lockNote, type LockState } from '@/lib/permissions/lock'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import type { SessionContext } from '@/lib/auth/session-context'
 import { readForm } from '@/lib/database/form'
 import { frozenEdge } from '@/lib/database/frozen-columns'
@@ -288,6 +289,8 @@ export default async function DatabasePage({
   // 데이터베이스 잠금(7f-2) — 구조를 고칠 수 있어도 잠겨 있으면 구조 화면(속성 · 뷰 · 템플릿 · 이름)을 닫는다. 서버도 `locked` 로
   // 거부한다. 행 · 셀은 그대로다(`canEditContent` · `canCreateRows` 는 건드리지 않는다).
   const lock = await databaseLockState(ctx, databaseId)
+  // 누가 · 언제 잠갔나(LO-1) — 풀 수 있는 사람에게만(`databaseLockState` 가 채운다)
+  const lockNoteText = lockNote(lock, new Date(), await readViewerTimeZone(ctx))
   const access = lock?.locked ? { ...database.value.access, canEditStructure: false } : database.value.access
   const content = await renderView({
     ctx, workspaceId, databaseId, database, views, view, here, search, m, w, peek: firstOf(peek), renderedAt, lock, widget: null,
@@ -315,6 +318,7 @@ export default async function DatabasePage({
             canToggle={lock?.canToggle ?? false}
             reloadOnUnlock={false}
             hint="잠긴 데이터베이스 — 속성 · 뷰 · 템플릿 · 이름을 고칠 수 없습니다(행과 값은 고칩니다)"
+            note={lockNoteText}
           />
           <MovePageControl
             workspaceId={workspaceId}

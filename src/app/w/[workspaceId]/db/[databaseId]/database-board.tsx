@@ -96,6 +96,7 @@ import * as api from './table-api'
 import { OptionChip, type PeopleNames, type RelationIcons, type RelationLabels } from './cell-view'
 import { NewRowMenu } from './new-row-menu'
 import { CardBadges } from './card-badges'
+import { RowLockMark } from './row-lock-mark'
 import { useRelationLabels } from './use-relation-labels'
 import { usePeopleNames } from './use-people-names'
 import { useRollupValues } from './use-rollup-values'
@@ -1232,6 +1233,7 @@ function BoardCard({
             >
               <PageIconView icon={row.icon} fallback className="mt-[0.2em]" />
               <span className="min-w-0">{row.title ? <Highlighted text={row.title} /> : UNTITLED}</span>
+              {row.locked === true && <RowLockMark />}
             </div>
             {/* 그 행 페이지를 연다(8f-1) — 카드를 끄는 누르기로 번지지 않게 막는다. 제목 옆에 둔다(제목의 글자에 섞이지 않게). */}
             <Link

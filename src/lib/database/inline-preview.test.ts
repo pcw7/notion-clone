@@ -136,6 +136,22 @@ test('⑤ ★ 출처의 캐시 — 다시 읽지 않는다 · 시간이 지나�
   assert.deepEqual((await source.load('db'))?.headers, ['이름 4'], '실패는 기억하지 않는다 — 곧바로 다시 읽는다')
 })
 
+test('LO-1 invalidate — 잠금을 바꾼 뒤 신선한 시간 안이어도 곧바로 다시 읽는다 · 읽는 동안 앞의 것을 보여 준다', async () => {
+  let calls = 0
+  const source = inlinePreviewSource(
+    async () => ({ headers: [`읽음 ${++calls}`], rows: [], openAt: 0, more: false, lock: { locked: calls > 1, canToggle: true, note: null } }),
+    () => 0,
+    1000,
+  )
+  assert.equal((await source.load('db'))?.lock?.locked, false)
+  assert.equal((await source.load('db'))?.headers[0], '읽음 1', '신선하면 다시 읽지 않는다')
+  source.invalidate('db')
+  source.invalidate('없는 것') // 읽은 적 없는 것은 아무 일도 없다
+  const next = source.load('db')
+  assert.equal(source.peek('db')?.lock?.locked, false, '다시 읽는 동안 앞의 것')
+  assert.equal((await next)?.lock?.locked, true)
+})
+
 test('⑤ 읽기 함수가 던져도 null — 노드 뷰가 "불러오지 못했습니다" 를 그린다', async () => {
   const source = inlinePreviewSource(async () => {
     throw new Error('네트워크')

@@ -28,6 +28,7 @@ export function LockButton({
   hint,
   part = 'both',
   commandPageId,
+  note = null,
 }: {
   /** `PUT` 이 잠그고 `DELETE` 가 푼다 — `…/pages/{id}/lock` · `…/databases/{id}/lock`. */
   lockUrl: string
@@ -41,6 +42,11 @@ export function LockButton({
   part?: 'badge' | 'toggle' | 'both'
   /** 커맨드 팔레트에 잠그기 · 풀기를 세울 페이지(CP-2) — 페이지 메뉴의 단추가 넘긴다(바꿀 수 있을 때만). 없으면 세우지 않는다. */
   commandPageId?: string
+  /**
+   * "OOO 님이 잠금 · 5분 전"(LO-1 · `lockNote`) — **잠금을 풀 수 있는 사람에게만** 서버가 준다(정본 [보강 LO-1] ①). 볼 수만 있는 사람에게는 null —
+   * 이 부품은 받은 것을 그릴 뿐 판정하지 않는다.
+   */
+  note?: string | null
 }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
@@ -83,8 +89,19 @@ export function LockButton({
   return (
     <span className={menu ? 'flex w-full flex-col' : 'flex flex-none items-center gap-1'}>
       {locked && part !== 'toggle' && (
-        <span data-testid="page-locked" className="text-xs text-neutral-500" title={hint}>
+        <span data-testid="page-locked" className="text-xs text-neutral-500" title={note === null ? hint : `${hint} · ${note}`}>
           🔒 잠김
+          {note !== null && (
+            <span data-testid="page-lock-note" className="hidden md:inline">
+              {' '}
+              · {note}
+            </span>
+          )}
+        </span>
+      )}
+      {locked && part === 'toggle' && note !== null && (
+        <span data-testid="page-lock-note-menu" className={menu ? 'px-2 pb-1 text-xs text-neutral-500' : 'text-xs text-neutral-500'}>
+          {note}
         </span>
       )}
       {canToggle && part !== 'badge' && (

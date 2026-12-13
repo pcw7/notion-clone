@@ -1812,14 +1812,30 @@ export function BodyEditor({
           if (!views.ok) return null
           const first = ((await views.json()).views as { id: string }[] | undefined)?.[0]
           if (first === undefined) return null
-          const res = await fetch(`/api/workspaces/${workspaceId}/views/${first.id}/rows?limit=${INLINE_PREVIEW_ROWS}`)
+          const [res, lockRes] = await Promise.all([
+            fetch(`/api/workspaces/${workspaceId}/views/${first.id}/rows?limit=${INLINE_PREVIEW_ROWS}`),
+            fetch(`/api/workspaces/${workspaceId}/databases/${id}/lock`), // 데이터베이스의 구조 잠금(LO-1) — 못 읽으면 단추를 세우지 않는다
+          ])
           if (!res.ok) return null
           const page = await res.json()
-          return inlinePreviewOf(page.columns ?? [], page.rows ?? [], page.hasMore === true)
+          const preview = inlinePreviewOf(page.columns ?? [], page.rows ?? [], page.hasMore === true)
+          const state = lockRes.ok ? ((await lockRes.json()) as { locked?: boolean; canToggle?: boolean; note?: string | null }) : null
+          return state === null
+            ? preview
+            : { ...preview, lock: { locked: state.locked === true, canToggle: state.canToggle === true, note: state.note ?? null } }
         } catch {
           return null
         }
       }),
+      // 인라인 데이터베이스의 구조 잠금(LO-1) — 잠그기 · 풀기. 판정은 서버(구조를 고칠 수 있는 사람) · 끝나면 true
+      setDatabaseLock: async (id, locked) => {
+        try {
+          const res = await fetch(`/api/workspaces/${workspaceId}/databases/${id}/lock`, { method: locked ? 'PUT' : 'DELETE' })
+          return res.ok
+        } catch {
+          return false
+        }
+      },
       pageRefTitle: (id) => pageRefTitlesRef.current.get(id),
       pageIcon: (id) => pageIconsRef.current.get(id) ?? null,
       pageVerified: (id) => pageVerifiedRef.current.has(id),

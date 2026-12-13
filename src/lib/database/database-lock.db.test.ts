@@ -23,6 +23,7 @@ import { createUser, joinAs, makeFixture, probeDatabase, type Fixture } from '..
 import { createDatabase, renameDatabase } from './database.ts'
 import { addProperty, addSelectOption, deleteProperty, getSchema, updateProperty } from './property.ts'
 import { addRelationProperty, linkRows } from './relation.ts'
+import { queryRows } from './query.ts'
 import { createRow, trashRow, updateCells, type RowCell } from './row.ts'
 import { createRowFromTemplate, createTemplate, deleteTemplate } from './template.ts'
 import { createView, deleteView, setViewColumn, updateView } from './view.ts'
@@ -187,9 +188,77 @@ describe('④ 누가 잠그나', () => {
     ok(await setDatabaseLock(fx.owner.ctx, table.databaseId, true))
     const row = await query<{ kind: string }>(`SELECT kind FROM node_lock WHERE node_id = $1`, [table.databaseId])
     assert.deepEqual(row, [{ kind: 'database' }])
-    assert.deepEqual(await databaseLockState(viewer.ctx, table.databaseId), { locked: true, canToggle: false })
-    assert.deepEqual(await databaseLockState(fx.owner.ctx, table.databaseId), { locked: true, canToggle: true })
+    assert.deepEqual(await databaseLockState(viewer.ctx, table.databaseId), { locked: true, canToggle: false, lockedBy: null, lockedAt: null })
+    const ownerState = await databaseLockState(fx.owner.ctx, table.databaseId)
+    assert.equal(ownerState?.canToggle, true)
+    assert.equal(ownerState?.lockedAt instanceof Date, true)
+    assert.equal(ownerState?.lockedBy, (await query<{ name: string }>(`SELECT name FROM "user" WHERE id = $1`, [fx.owner.userId]))[0]?.name)
     assert.equal(await databaseLockState(stranger.ctx, table.databaseId), null)
+  })
+
+  test('LO-1 ★ 구조를 고칠 수 없는 사람(행만 고치는 사람)은 데이터베이스를 잠근 사람 · 때를 받지 않는다 — 인라인 단추의 판정과 같다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const table = await newTable('인라인 잠금', { privateTop: true })
+    const rowEditor = await joinAs(fx.workspaceId, await createUser('행만'), 'member')
+    // 행 · 값만 고치는 레벨(`edit_content`) — 구조(`edit_structure`)는 `edit` 부터다
+    assert.ok((await grantAccess(fx.owner.ctx, table.databaseId, { type: 'user', id: rowEditor.userId }, 'edit_content')).ok)
+
+    assert.deepEqual(await setDatabaseLock(rowEditor.ctx, table.databaseId, true), { ok: false, reason: 'forbidden' })
+    ok(await setDatabaseLock(fx.owner.ctx, table.databaseId, true))
+    const seen = await databaseLockState(rowEditor.ctx, table.databaseId)
+    assert.deepEqual(seen, { locked: true, canToggle: false, lockedBy: null, lockedAt: null })
+    assert.deepEqual(await setDatabaseLock(rowEditor.ctx, table.databaseId, false), { ok: false, reason: 'forbidden' })
+    assert.equal((await query(`SELECT 1 FROM node_lock WHERE node_id = $1`, [table.databaseId])).length, 1, '풀 수 없는 사람이 풀었다')
+    // 잠근 사람은 풀 수 있다 · 풀면 누가 · 언제도 사라진다(Re-lock 없음 — 풀기와 잠그기 두 동작뿐)
+    ok(await setDatabaseLock(fx.owner.ctx, table.databaseId, false))
+    assert.deepEqual(await databaseLockState(fx.owner.ctx, table.databaseId), { locked: false, canToggle: true, lockedBy: null, lockedAt: null })
+  })
+})
+
+// ── LO-1 ──────────────────────────────────────────────────────────────
+
+describe('LO-1 뷰를 읽는 질의가 행의 잠금 여부를 싣는다', () => {
+  // 행 수만큼 질의하지 않는다 — `ROW_ORIGIN_COLUMNS` 의 `EXISTS` 한 줄이 행 읽기 질의(표 · 보드 · 달력 · 행 하나)에 함께 실린다
+  test('★ 표(queryRows) · 행 하나(쓰기 응답)에 `locked` · 잠기지 않은 행에는 없다 · 풀면 사라진다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const table = await newTable('행 잠금 표시')
+    const c = fx.owner.ctx
+    const locked = ok(await createRow(c, table.dataSourceId, { cells: titled(table, '잠글 행') }))
+    const free = ok(await createRow(c, table.dataSourceId, { cells: titled(table, '그대로') }))
+    ok(await createRow(c, table.dataSourceId, { cells: titled(table, '셋째') }))
+    assert.equal((locked as { locked?: true }).locked, undefined)
+    assert.deepEqual(await setPageLock(c, locked.id, true), { ok: true, value: { changed: true } })
+
+    const read = async () => {
+      const page = ok(await queryRows(c, table.dataSourceId, {}))
+      return Object.fromEntries(page.rows.map((r) => [r.id, r.locked ?? null]))
+    }
+    const marks = await read()
+    assert.equal(marks[locked.id], true)
+    assert.equal(marks[free.id], null, '잠기지 않은 행에 locked 가 실렸다')
+    assert.equal(Object.keys(marks).length, 3)
+
+    // 셀을 고치는 쓰기 응답(행 하나)에도 — 풀고 고치면 없다
+    assert.equal((await updateCells(c, locked.id, { cells: titled(table, '고칠 수 없다') })).ok, false)
+    assert.deepEqual(await setPageLock(c, locked.id, false), { ok: true, value: { changed: true } })
+    const after = ok(await updateCells(c, locked.id, { cells: titled(table, '풀고 고쳤다') }))
+    assert.equal(after.locked, undefined)
+    assert.equal((await read())[locked.id], null)
+  })
+
+  test('볼 수 있는 사람은 누구나 행의 `locked` 를 받는다 — 누가 · 언제는 없다(뷰의 응답에는 `locked_by` 가 실리지 않는다)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const table = await newTable('행 잠금 · 보는 사람', { privateTop: true })
+    const viewer = await joinAs(fx.workspaceId, await createUser('행 보기'), 'member')
+    assert.ok((await grantAccess(fx.owner.ctx, table.databaseId, { type: 'user', id: viewer.userId }, 'view')).ok)
+    const row = ok(await createRow(fx.owner.ctx, table.dataSourceId, { cells: titled(table, '잠긴 행') }))
+    assert.ok((await setPageLock(fx.owner.ctx, row.id, true)).ok)
+
+    const page = ok(await queryRows(viewer.ctx, table.dataSourceId, {}))
+    const seen = page.rows.find((r) => r.id === row.id)
+    assert.equal(seen?.locked, true)
+    const text = JSON.stringify(seen)
+    assert.equal(/locked_by|lockedBy|lockedAt|locked_at/.test(text), false, '행의 응답에 누가 · 언제가 실렸다')
   })
 })
 

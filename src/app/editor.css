@@ -1035,6 +1035,24 @@
 .blk-database-preview a.blk-database-more {
   display: inline-block;
 }
+/* 인라인 데이터베이스의 구조 잠금 줄(LO-1) — 잠김 표시 · 잠그기 · 풀기 단추 */
+.blk-database-lock {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.125rem 0;
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+.blk-database-lock-toggle {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+}
 .blk-database-ref a.blk-database-link,
 .blk-database-preview a.blk-database-row-open,
 .blk-database-preview a.blk-database-more {

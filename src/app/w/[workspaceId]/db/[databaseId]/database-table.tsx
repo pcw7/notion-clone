@@ -62,6 +62,7 @@
 
 import { rowOpenHref } from '@/lib/database/open-pages'
 import Link from '@/app/link'
+import { RowLockMark, ROW_LOCKED_MESSAGE } from './row-lock-mark'
 import {
   useContext,
   useEffect,
@@ -536,6 +537,13 @@ export function DatabaseTable(props: {
       setMode({ kind: 'selected', at })
       return
     }
+    // 잠긴 행(LO-1) — 편집기를 열지 않고 미리 알린다. 서버의 `locked` 거부가 진실이고 이것은 기다리지 않게 하는 것이다
+    if (row.locked === true) {
+      setMode({ kind: 'selected', at })
+      setError(null)
+      setNotice(ROW_LOCKED_MESSAGE)
+      return
+    }
     // relation 칸의 편집기는 초안이 없다 — 고르는 순간마다 저장된다(`relation-editor.tsx`). 여는 것이 전부다.
     if (!isCellColumn(column)) {
       setMode({ kind: 'editing', at })
@@ -598,11 +606,13 @@ export function DatabaseTable(props: {
       case 'clear': {
         const row = target ? rows[target.row] : undefined
         const column = target ? columns[target.col] : undefined
-        if (row && column && isCellColumn(column) && access.canEditContent) {
+        if (row?.locked === true && column !== undefined && access.canEditContent) {
+          setNotice(ROW_LOCKED_MESSAGE) // 잠긴 행(LO-1) — 지우지 않고 미리 알린다
+        } else if (row && column && isCellColumn(column) && access.canEditContent) {
           void saveCell(row.id, column, emptyValue(column.type), valueAt(row, column))
         }
         // relation(10n-38) — 값이 셀이 아니라 엣지라 셀 쓰기로 비울 수 없다. 보이는 연결을 모두 빼는 명령을 보낸다(볼 수 없는 연결은 남는다)
-        if (row && column?.type === 'relation' && access.canEditContent && readRelationValue(row.properties[column.propertyId]).count > 0) {
+        if (row && row.locked !== true && column?.type === 'relation' && access.canEditContent && readRelationValue(row.properties[column.propertyId]).count > 0) {
           void clearRelation(row, column.propertyId)
         }
         setMode(result.mode)
@@ -2538,6 +2548,7 @@ export function DatabaseTable(props: {
                         <span className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="db-row-title">
                           <PageIconView icon={row.icon} fallback />
                           <span className="min-w-0 flex-1">{content}</span>
+                          {row.locked === true && <RowLockMark />}
                         </span>
                         {isContextRow(row.id) && (
                           // 맥락 행(H-1 · P-1) — 회색은 눈으로만 보인다. 읽는 사람에게는 말로(제목 칸의 글자에는 섞지 않는다)
@@ -2601,7 +2612,7 @@ export function DatabaseTable(props: {
                       tabIndex={focusTarget !== null && samePos(focusTarget, at) ? 0 : -1}
                       aria-selected={isSelected}
                       // rollup · 고유 ID 는 누구에게나 읽기 전용이다 — 값을 사람이 쓰지 않는다.
-                      aria-readonly={!access.canEditContent || readOnlyCell || undefined}
+                      aria-readonly={!access.canEditContent || readOnlyCell || row.locked === true || undefined}
                       data-cell={keyOf(at)}
                       data-property-id={column.propertyId}
                       data-editing={isEditing || undefined}

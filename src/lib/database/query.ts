@@ -82,6 +82,8 @@ export type QueriedRow = {
   readonly lastEditedViaApi?: true
   /** "AI 로 채움"(AF-1 · `row-origin.ts`) — AI 자동 채우기가 쓴 칸의 속성 id(있을 때만). */
   readonly aiFilled?: readonly string[]
+  /** 행 페이지가 잠겼다(LO-1 · `row-origin.ts` — 잠겼을 때만 싣는다). */
+  readonly locked?: true
   readonly version: string
   /** 하위 항목 트리의 맞춤(H-1 · P-1)이 걸린 질의에서만 — 스스로 맞았는가 · 아래에 맞은 행이 있는가. 그 밖의 질의에는 없다. */
   readonly treeMatch?: TreeMatch
@@ -181,6 +183,8 @@ export type RowRow = {
   /** 만든 · 마지막 편집이 개인 토큰으로 왔는가(AC-4 · 0159 — DB 가 채운다). 읽는 질의가 `ROW_ORIGIN_COLUMNS` 를 실을 때만 있다. */
   created_via_api?: boolean
   last_edited_via_api?: boolean
+  /** 행 페이지가 잠겼는가(LO-1 — `ROW_ORIGIN_COLUMNS` 의 `EXISTS`). */
+  row_locked?: boolean
   /** AI 로 채운 칸의 속성 id(AF-1 · `filled_by = 'ai'`). */
   ai_filled?: string[] | null
   version: string

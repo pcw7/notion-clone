@@ -33,6 +33,11 @@ export type InlinePreview = {
   readonly openAt: number
   /** 그린 것보다 더 있다(첫 뷰의 다음 페이지가 있다). */
   readonly more: boolean
+  /**
+   * 데이터베이스의 구조 잠금(LO-1 · 7f-2) — 잠겼는가 · 풀 수 있는 사람인가 · 한 줄("OOO 님이 잠금 · …" — 풀 수 있는 사람에게만 서버가 준다).
+   * 읽지 못했으면 없다(단추를 세우지 않는다).
+   */
+  readonly lock?: { readonly locked: boolean; readonly canToggle: boolean; readonly note: string | null }
 }
 
 /** 행 읽기의 응답(보이는 열 · 행 · 더 있는가) → 미리보기. 보이는 열 중 칸 값이 있는 것을 순서대로, 상한까지. */
@@ -63,6 +68,8 @@ export type InlinePreviewSource = {
   readonly peek: (databaseId: string) => InlinePreview | null | undefined
   /** 읽는다 — 방금(`freshMs` 안에) 읽었거나 읽는 중이면 그것을 돌려준다. 실패(null)는 기억하지 않는다(다음에 다시 읽는다). */
   readonly load: (databaseId: string) => Promise<InlinePreview | null>
+  /** 기억을 버린다 — 잠금을 바꾼 뒤 곧바로 다시 읽게(LO-1). */
+  readonly invalidate: (databaseId: string) => void
 }
 
 /** 읽기 함수에 짧은 캐시를 씌운다. 페이지(편집기)마다 하나 — 페이지를 다시 열면 새로 읽는다. */
@@ -74,6 +81,10 @@ export function inlinePreviewSource(
   const entries = new Map<string, { at: number; value: InlinePreview | null | undefined; promise: Promise<InlinePreview | null> }>()
   return {
     peek: (databaseId) => entries.get(databaseId)?.value,
+    invalidate: (databaseId) => {
+      const hit = entries.get(databaseId)
+      if (hit !== undefined) hit.at = Number.NEGATIVE_INFINITY
+    },
     load: (databaseId) => {
       const hit = entries.get(databaseId)
       if (hit !== undefined && now() - hit.at < freshMs) return hit.promise
