@@ -5018,8 +5018,9 @@ async function main() {
         // ① 멤버 — 폼이 서고 요청을 보낸다
         await browseAs(mate.token)
         await send('Page.navigate', { url: PEOPLE })
+        // 폼은 서버가 그린 HTML 에 먼저 선다 — 화면이 살아나기(hydration) 전에 넣은 값은 React 상태에 들지 않아 단추가 막힌 채로 남는다(FX-9 · 전체 판 4f93c8f)
         check('★ 초대할 수 없는 멤버의 사람 절에 "멤버 추가 요청" 폼이 선다 — 멤버 초대 폼은 없다',
-          (await waitFor(`!!document.querySelector('${FORM}')`, 15000)) && !(await evaluate(`!!document.querySelector('[data-testid="invite-form"]')`)))
+          (await waitHydrated(`${FORM} input[type="email"]`, 15000)) && !(await evaluate(`!!document.querySelector('[data-testid="invite-form"]')`)))
         check('입력 — 이메일 · 메시지를 넣는다',
           (await setValue(`${FORM} input[type="email"]`, 'HTMLInputElement', approvedEmail)) && (await setValue(`${FORM} textarea`, 'HTMLTextAreaElement', MESSAGE)))
         await clickSelector('[data-testid="member-request-submit"]')
@@ -5046,6 +5047,7 @@ async function main() {
             && (await evaluate(`(${rowOf(approvedEmail)}?.querySelector('[data-testid="member-request-text"]')?.textContent ?? '') === ${JSON.stringify(MESSAGE)}`)),
           await evaluate(`document.querySelector('[data-testid="member-requests"]')?.textContent ?? '(목록 없음)'`))
 
+        await waitHydrated(`${ROW}[data-invitee="${approvedEmail}"] [data-testid="member-request-approve"]`, 15000)
         await clickSelector(`${ROW}[data-invitee="${approvedEmail}"] [data-testid="member-request-approve"]`)
         check('★ "초대 보내기" — 요청 줄이 빠지고 "대기 중인 초대" 에 그 이메일이 선다',
           (await waitFor(`!${rowOf(approvedEmail)}`, 15000)) && (await waitFor(`!!${inviteRowOf(approvedEmail)}`, 15000)),
@@ -5059,7 +5061,7 @@ async function main() {
 
         // ③ 무시 — 줄이 빠지고 초대는 없다
         await send('Page.navigate', { url: PEOPLE })
-        await waitFor(`!!${rowOf(ignoredEmail)}`, 15000)
+        await waitHydrated(`${ROW}[data-invitee="${ignoredEmail}"] [data-testid="member-request-ignore"]`, 15000)
         await clickSelector(`${ROW}[data-invitee="${ignoredEmail}"] [data-testid="member-request-ignore"]`)
         check('★ "무시" — 요청 줄이 빠지고 초대는 서지 않는다 · 요청한 사람에게 알리지 않는다는 말',
           (await waitFor(`!${rowOf(ignoredEmail)}`, 15000))
