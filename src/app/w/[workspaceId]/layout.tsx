@@ -61,6 +61,7 @@ function toSidebarNode(node: Awaited<ReturnType<typeof listPageTree>>[number]): 
     icon: node.icon,
     kind: node.kind,
     hasChildren: node.hasChildren,
+    canAddChild: node.canAddChild,
     children: node.children.map(toSidebarNode),
   }
 }

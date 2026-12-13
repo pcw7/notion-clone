@@ -89,6 +89,8 @@ export type SidebarNode = {
   /** 풀페이지 데이터베이스는 페이지 라우트로 열리지 않는다 — 링크를 고르는 근거다. */
   kind: 'page' | 'database'
   hasChildren: boolean
+  /** 이 아래에 하위 페이지를 만들 수 있는가([보강 SB-1]) — 아니면 `+` 를 세우지 않는다(서버의 문과 같은 판정). */
+  canAddChild: boolean
   children: SidebarNode[]
 }
 
@@ -970,7 +972,7 @@ function TreeItem({
         </Link>
 
         {/* 데이터베이스 아래에는 하위 페이지를 만들지 않는다 — 그 자리는 표의 행이다. */}
-        {node.kind === 'page' && (
+        {node.kind === 'page' && node.canAddChild && (
           <button
             type="button"
             disabled={busy}
