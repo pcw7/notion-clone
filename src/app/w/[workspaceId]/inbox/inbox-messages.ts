@@ -35,6 +35,28 @@ export function automationInboxLine(automation: { readonly message: string; read
   return automation.senderName ? `${automation.senderName}: ${text}` : text
 }
 
+/** 초대한 레벨의 말(SN-1) — 표시만 한다(판정이 아니다). 모르는 코드면 레벨 말 없이. */
+const INVITE_LEVEL_TEXT: Readonly<Record<string, string>> = {
+  view: '읽기 허용',
+  comment: '댓글 허용',
+  edit_content: '내용 편집 허용',
+  create: '만들기 허용',
+  edit: '편집 허용',
+  full_access: '전체 권한',
+}
+
+/**
+ * 공유 초대 알림의 한 줄(SN-1) — "OOO 님이 「제목」에 초대했습니다 · 편집 허용". 준 사람을 모르면(게스트가 본다 · 떠났다) "「제목」에 초대받았습니다".
+ * 초대 알림이 아니면(서버가 null 을 준다) null.
+ */
+export function inviteInboxLine(invite: { readonly level: string; readonly actorName: string | null } | null, pageTitle: string): string | null {
+  if (invite === null) return null
+  const title = `「${pageTitle === '' ? '제목 없음' : pageTitle}」`
+  const level = Object.hasOwn(INVITE_LEVEL_TEXT, invite.level) ? ` · ${INVITE_LEVEL_TEXT[invite.level]}` : ''
+  const named = invite.actorName !== null && invite.actorName !== ''
+  return `${named ? `${invite.actorName} 님이 ` : ''}${title}에 ${named ? '초대했습니다' : '초대받았습니다'}${level}`
+}
+
 /** 제안 알림의 한 줄(SG-4) — 새 제안이면 "제안했습니다: 미리보기", 수락이면 "제안을 수락했습니다". 제안 알림이 아니면 null. */
 export function suggestionInboxLine(suggestion: { readonly accepted: boolean } | null, preview: string | null): string | null {
   if (suggestion === null) return null

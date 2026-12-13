@@ -41,7 +41,7 @@ import Link from '@/app/link'
 
 import type { PageIcon } from '@/lib/block/page-icon'
 import { accessInboxLine, inboxHref } from '../access-request-messages'
-import { assignmentInboxLine, automationInboxLabel, automationInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine, verificationInboxLine } from './inbox-messages'
+import { assignmentInboxLine, automationInboxLabel, automationInboxLine, inviteInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine, verificationInboxLine } from './inbox-messages'
 import { PageIconView } from '../page-icon-view'
 
 export type InboxRow = {
@@ -65,6 +65,8 @@ export type InboxRow = {
   assignment: { propertyName: string | null } | null
   /** 알림 보내기(AN-1) — 보낸 방식과 메시지. 다른 알림은 null. */
   automation?: { via: 'automation' | 'button'; message: string; senderName: string | null } | null
+  /** 공유 초대(SN-1) — 준 레벨 코드(표시용)와 준 사람의 이름(볼 수 있는 역할일 때만). 다른 알림은 null. */
+  invite?: { level: string; actorName: string | null } | null
   /** 제안(SG-4) — 수락됐다는 알림이면 accepted. 다른 알림은 null. */
   suggestion?: { accepted: boolean } | null
   /** 반복 템플릿의 멈춤(RP-3) — 멈춘 템플릿의 지금 이름과 까닭 코드. 줄의 페이지는 표다. 다른 알림은 null. */
@@ -87,6 +89,7 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
   page_update: '페이지 변경',
   access_requested: '접근 요청',
   access_granted: '요청 허락',
+  invite: '초대',
   reminder: '리마인더',
   person_property_assigned: '담당',
   automation: '자동화',
@@ -332,6 +335,7 @@ export function InboxList({
                   reminderInboxLine(item.reminder) ??
                   assignmentInboxLine(item.assignment) ??
                   (item.automation ? automationInboxLine(item.automation) : null) ??
+                  inviteInboxLine(item.invite ?? null, item.pageTitle) ??
                   verificationInboxLine(item.kind) ??
                   repeatPauseInboxLine(item.repeatPause ?? null, item.pageTitle) ??
                   suggestionInboxLine(item.suggestion ?? null, item.preview) ??

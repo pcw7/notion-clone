@@ -264,6 +264,30 @@ export async function notifyAccessGranted(
   await insertNotifications(tx, ctx, event.pageId, activity.id, 'access_granted', accessGrantedGroupKey(event.pageId), [event.requesterId])
 }
 
+// ── 공유 초대 (SN-1 · F-11-07) ──────────────────────────────────────────
+
+/** 한 페이지에 받은 초대를 조회 시점에 한 줄로 접는 열쇠 — 받은 사람의 인박스. */
+export const inviteGroupKey = (pageId: string): string => `invite:${pageId}`
+
+/**
+ * 누가 이 페이지를 나에게 공유했다 — 받은 사람의 인박스로(정본 §3.8 [보강 SN-1]). 부여와 같은 트랜잭션에서(`permissions/acl.ts`).
+ *
+ * 이벤트 종류는 `access.granted` 를 쓴다(접근 요청의 허락과 같은 "권한이 주어졌다" — 알림의 `kind` 만 `invite` 다 · 마이그레이션이 없다). payload 는
+ * 준 레벨 하나(코드 — 글이 아니다). 구독과 무관하다 — 그 사람에게 온 일이다. 받는 사람이 보고 있는 페이지여도 읽음으로 만들지 않는다.
+ */
+export async function notifyInvited(
+  tx: Tx,
+  ctx: SessionContext,
+  event: { readonly pageId: string; readonly recipientId: string; readonly level: string },
+): Promise<void> {
+  const activity = await recordActivity(tx, ctx, {
+    pageId: event.pageId,
+    type: 'access.granted',
+    payload: { level: event.level },
+  })
+  await insertNotifications(tx, ctx, event.pageId, activity.id, 'invite', inviteGroupKey(event.pageId), [event.recipientId])
+}
+
 // ── 담당 (6h · F-11-08) ─────────────────────────────────────────────────
 
 /** 한 행 · 한 사람 칸의 담당 알림을 조회 시점에 접는 열쇠. */

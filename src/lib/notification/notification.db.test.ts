@@ -270,7 +270,10 @@ describe('배달 파이프라인 ② — 권한 재검사는 조회 안에 있�
     assert.equal(rows[0].n, '1', '행은 지우지 않는다 — 다시 받으면 다시 보인다')
 
     assert.equal((await grantAccess(owner.ctx, pageId, { type: 'user', id: member.userId }, 'view')).ok, true)
-    assert.equal((await listInbox(member.ctx)).length, 2, '다시 볼 수 있게 되면 다시 보인다')
+    // 다시 공유받았으니 초대 줄(SN-1)이 하나 더 선다 — 코멘트 줄이 되살아났는지는 그것을 빼고 센다
+    const back = await listInbox(member.ctx)
+    assert.equal(back.filter((i) => i.kind !== 'invite').length, 2, '다시 볼 수 있게 되면 다시 보인다')
+    assert.equal(back.filter((i) => i.kind === 'invite').length, 1)
   })
 
   test('휴지통에 간 페이지의 알림은 보이지 않는다', async (t) => {

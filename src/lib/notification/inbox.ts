@@ -100,6 +100,11 @@ export type InboxItem = {
    * `actorId`(DB 자동화는 만든 사람). 다른 알림은 null. 모양을 꾸미는 것은 AN-2.
    */
   readonly automation: { readonly via: 'automation' | 'button'; readonly message: string; readonly senderName: string | null } | null
+  /**
+   * 공유 초대(SN-1 · `invite`) — 준 레벨(그때의 코드 — 표시용 글로만 쓴다 · 판정이 아니다)과 준 사람의 이름. 이름은 멤버 목록을 받을 수 있는
+   * 역할일 때만(`automation` 과 같다 — 게스트에게는 이름을 흘리지 않는다). 다른 알림은 null.
+   */
+  readonly invite: { readonly level: string; readonly actorName: string | null } | null
   /** 제안(SG-4 · `suggestion`) — 수락됐다는 알림이면 `accepted`. 글(`preview`)은 제안 행의 지금 미리보기다. 다른 알림은 null. */
   readonly suggestion: { readonly accepted: boolean } | null
   /**
@@ -236,7 +241,7 @@ export async function listInboxPage(ctx: SessionContext, options: ListInboxOptio
       tx,
       ctx.workspaceId,
       groups
-        .filter((g) => g.kind === 'automation' && g.latest_event !== null)
+        .filter((g) => (g.kind === 'automation' || g.kind === 'invite') && g.latest_event !== null)
         .map((g) => events.get(g.latest_event as string)?.actorId)
         .filter((id): id is string => typeof id === 'string'),
     )
@@ -310,6 +315,13 @@ export async function listInboxPage(ctx: SessionContext, options: ListInboxOptio
                 via: event?.payload.via === 'button' ? 'button' : 'automation',
                 message: typeof event?.payload.message === 'string' ? event.payload.message : '',
                 senderName: event?.actorId != null && canListMembers(ctx.role) ? (senderNames.get(event.actorId) ?? null) : null,
+              }
+            : null,
+        invite:
+          g.kind === 'invite'
+            ? {
+                level: typeof event?.payload.level === 'string' ? event.payload.level : '',
+                actorName: event?.actorId != null && canListMembers(ctx.role) ? (senderNames.get(event.actorId) ?? null) : null,
               }
             : null,
         suggestion: g.kind === 'suggestion' ? { accepted: event?.type === 'suggestion.accepted' } : null,

@@ -149,7 +149,7 @@ export async function inviteGuestToPage(
     const active = membership !== null && membership.status === 'active'
     const alreadyMember = active && membership.role !== 'guest'
     const give = async () => {
-      const granted = await grantAccessIn(tx, ctx, pageId, { type: 'user', id: target }, level)
+      const granted = await grantAccessIn(tx, ctx, pageId, { type: 'user', id: target }, level, { invite: true })
       return granted.ok ? null : fail(granted.reason as GuestInviteFailure)
     }
     if (active) {
