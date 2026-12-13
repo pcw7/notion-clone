@@ -64,6 +64,9 @@ test('인박스에서 요청을 누르면 공유 패널을 연 채로 · 나머�
   assert.equal(inboxHref('w', 'p', 'access_granted'), '/w/w/p')
   assert.equal(inboxHref('w', 'p', 'mention'), '/w/w/p')
   assert.equal(inboxHref('w', 'd', 'template_repeat_paused'), '/w/w/db/d', '반복 멈춤은 표 화면으로')
+  assert.equal(inboxHref('w', 'p', 'page_taken_down'), '/w/w/p?share=1', '운영 조치(MN-1)는 공유 패널을 연 채로')
+  assert.equal(inboxHref('w', 'p', 'page_reinstated'), '/w/w/p?share=1')
+  assert.equal(inboxHref('w', 'd', 'page_taken_down', true), '/w/w/db/d?share=1')
 })
 
 test('★ (RQ-2) 데이터베이스 — 인박스 줄은 /db/… 로 · 허락 레벨에 "내용 편집"이 더 선다(페이지에는 없다)', () => {

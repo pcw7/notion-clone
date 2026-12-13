@@ -78,6 +78,21 @@ test('누가 — 이름(메일) · 없으면 시스템', () => {
   assert.equal(auditActor(row('workspace.exported', {}, { actor: { userId: null, name: null, email: null } })), '시스템')
 })
 
+test('★ 운영 조치(MN-1) — 행위자 칸은 "운영팀" · 세부는 고정 문구 · 모르는 까닭은 말없이', () => {
+  const op = (type: AuditRow['type'], metadata: Record<string, unknown> = {}) => row(type, metadata, { actor: { userId: null, name: null, email: null } })
+  assert.equal(auditActor(op('moderation.page_taken_down')), '운영팀')
+  assert.equal(auditActor(op('moderation.publishing_unblocked')), '운영팀')
+  assert.equal(auditDetail(op('moderation.page_taken_down', { reason: 'phishing' })), '피싱')
+  assert.equal(auditDetail(op('moderation.page_taken_down', { reason: '아무 글' })), '', '코드가 아니면 싣지 않는다')
+  assert.equal(auditDetail(op('moderation.page_reinstated')), '')
+  assert.equal(
+    auditDetail(op('moderation.publishing_blocked', { reason: 'spam', unpublishedPages: 3, closedForms: 1 })),
+    '스팸 · 게시 3개 내림 · 폼 1개 닫음',
+  )
+  assert.equal(auditDetail(op('moderation.publishing_blocked', {})), '')
+  assert.equal(auditDetail(op('moderation.publishing_unblocked')), '')
+})
+
 test('★ CSV — BOM · 머리 · 남이 쓴 글자의 수식은 막는다', () => {
   const csv = auditCsv([row('workspace.member_invited', { email: '=HYPERLINK("x")', role: 'member' }, { actor: { userId: 'u', name: '+악성', email: null } })])
   assert.ok(csv.startsWith('﻿시각,종류,누가,대상,세부,IP\r\n'))

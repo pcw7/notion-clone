@@ -392,8 +392,10 @@ async function isOutsider(tx: Tx, workspaceId: string, userId: string): Promise<
  *
  * 공유 권한을 가진 사람 **전원**이 아니다 — 워크스페이스 최상위 페이지는 모두가 전체 권한이라 요청 하나가 멤버 전원의 인박스로
  * 간다. 알림을 받지 못한 공유 가능자도 공유 패널에서 요청을 본다.
+ *
+ * 운영 조치의 알림(MN-1 — 테이크다운 · 되살리기)도 같은 사람들에게 간다 — 공개 링크를 켜고 끌 수 있는 사람이 조치를 알아야 한다.
  */
-async function approversOf(tx: Tx, workspaceId: string, pageId: string): Promise<string[]> {
+export async function approversOf(tx: Tx, workspaceId: string, pageId: string): Promise<string[]> {
   const page = await tx.queryOne<{ created_by: string | null }>(`SELECT created_by FROM block WHERE id = $1`, [pageId])
   const named = new Set(await namedManagersOf(tx, workspaceId, pageId))
   if (page.created_by !== null) named.add(page.created_by)

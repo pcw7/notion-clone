@@ -152,5 +152,6 @@ export function accessInboxLine(
 export function inboxHref(workspaceId: string, pageId: string, kind: string, database = false): string {
   if (kind === 'template_repeat_paused') return `/w/${workspaceId}/db/${pageId}` // 반복 멈춤(RP-3) — 줄의 페이지는 표다
   const base = database ? `/w/${workspaceId}/db/${pageId}` : `/w/${workspaceId}/${pageId}`
-  return kind === 'access_requested' ? `${base}?share=1` : base
+  // 접근 요청 · 운영 조치(MN-1 — 내림 · 되살림) — 공유 패널을 연 채로(웹 게시 상태가 거기 있다)
+  return kind === 'access_requested' || kind === 'page_taken_down' || kind === 'page_reinstated' ? `${base}?share=1` : base
 }

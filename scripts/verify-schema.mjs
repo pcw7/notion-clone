@@ -5612,6 +5612,18 @@ try {
     ok('★ 활동 이벤트 종류 template_repeat.paused — 통과한다(0176)')
     await client.query(put, [randomUUID(), userId, wsId, pageId, repeatEventId, 'template_repeat_paused'])
     ok('★ 알림 종류 template_repeat_paused — 통과한다(0176)')
+    // 0200 — 운영 조치 알림 · 활동(행위자 없음)
+    const moderationEventId = randomUUID()
+    const putModerationEvent = `INSERT INTO activity_event (id, workspace_id, page_id, actor_id, type, payload, created_at)
+       VALUES ($1, $2, $3, NULL, $4, '{}'::jsonb, now())`
+    await client.query(putModerationEvent, [moderationEventId, wsId, pageId, 'moderation.taken_down'])
+    await client.query(putModerationEvent, [randomUUID(), wsId, pageId, 'moderation.reinstated'])
+    ok('★ 활동 이벤트 moderation.taken_down · moderation.reinstated — 행위자 없이 통과한다(0200)')
+    await mustReject('★ 모르는 moderation 활동 이벤트(0200 뒤에도)', putModerationEvent, [randomUUID(), wsId, pageId, 'moderation.deleted'])
+    await client.query(put, [randomUUID(), userId, wsId, pageId, moderationEventId, 'page_taken_down'])
+    await client.query(put, [randomUUID(), userId, wsId, pageId, moderationEventId, 'page_reinstated'])
+    ok('★ 알림 종류 page_taken_down · page_reinstated — 통과한다(0200)')
+    await mustReject('★ 모르는 알림 종류(0200 뒤에도)', put, [randomUUID(), userId, wsId, pageId, moderationEventId, 'page_deleted'])
     await mustReject('★ 모르는 알림 종류(0134 뒤에도)', put, [randomUUID(), userId, wsId, pageId, eventId, 'carrier_pigeon'])
     await mustReject('모르는 활동 이벤트 종류(0134 뒤에도)', `INSERT INTO activity_event (id, workspace_id, page_id, actor_id, type, payload, created_at)
        VALUES ($1, $2, $3, $4, 'verification.exploded', '{}'::jsonb, now())`, [randomUUID(), wsId, pageId, userId])
@@ -8504,6 +8516,13 @@ try {
     ok('AR-1 ④ 관리 역할의 감사 이벤트 다섯이 들어간다')
     await rejectsBy('VH-1 모르는 page 이벤트(되돌리기 이름 철자)', put, [randomUUID(), wsId, 'page.restore_version'], 'ck_audit_event_type')
     await rejectsBy('AR-1 ④ 모르는 admin_role 이벤트', put, [randomUUID(), wsId, 'admin_role.promoted'], 'ck_audit_event_type')
+
+    // MN-1(0200) — 운영 조치의 감사 이벤트 넷 · 활동 이벤트 둘 · 알림 종류 둘
+    for (const type of ['moderation.page_taken_down', 'moderation.page_reinstated', 'moderation.publishing_blocked', 'moderation.publishing_unblocked']) {
+      await client.query(put, [randomUUID(), wsId, type])
+    }
+    ok('MN-1 운영 조치의 감사 이벤트 넷이 들어간다(0200)')
+    await rejectsBy('MN-1 모르는 moderation 감사 이벤트', put, [randomUUID(), wsId, 'moderation.page_deleted'], 'ck_audit_event_type')
     const { rows: ent } = await client.query(
       `SELECT p.code, e.kind, e.value FROM plan_entitlement e JOIN plan p ON p.id = e.plan_id WHERE e.key = 'admin.custom_roles' ORDER BY p.code`,
     )

@@ -25,14 +25,15 @@
 import { randomUUID } from 'node:crypto'
 
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
-import { isUuid } from '../ids.ts'
+import { asWorkspaceId, isUuid } from '../ids.ts'
 
-export const TAKEDOWN_REASONS = ['phishing', 'malware', 'illegal', 'harassment', 'copyright', 'spam', 'other'] as const
-export type TakedownReason = (typeof TAKEDOWN_REASONS)[number]
+import { recordAuditIn } from '../audit/audit.ts'
+import { notifyModerationAction } from '../notification/fanout.ts'
+import { approversOf } from '../permissions/access-request.ts'
+import { isTakedownReason, type TakedownReason } from './takedown-reasons.ts'
 
-export function isTakedownReason(value: unknown): value is TakedownReason {
-  return typeof value === 'string' && (TAKEDOWN_REASONS as readonly string[]).includes(value)
-}
+// 까닭 코드는 순수 모듈로 옮겼다(MN-1 — 인박스 문구가 브라우저에서 읽는다). 기존 import 자리를 위해 다시 내보낸다.
+export { TAKEDOWN_REASONS, isTakedownReason, type TakedownReason } from './takedown-reasons.ts'
 
 /** 운영자의 이름 · 메모 — 0086 의 CHECK 과 같은 상한. */
 export const MAX_ACTOR_LENGTH = 100
@@ -106,6 +107,25 @@ async function insertAction(
 }
 
 /**
+ * 워크스페이스에 알린다(MN-1) — 같은 트랜잭션에서 감사 한 줄 + 활동 이벤트 + 그 페이지를 공유할 수 있는 사람들의 인박스(`approversOf` — 접근 요청의
+ * 승인자와 같다). 행위자는 없다. **운영자 이름 · 메모 · 신고 내용은 싣지 않는다** — 까닭 코드만.
+ */
+async function announce(tx: Tx, page: PageRow, action: 'taken_down' | 'reinstated', reason: TakedownReason | null): Promise<void> {
+  await recordAuditIn(tx, {
+    type: action === 'taken_down' ? 'moderation.page_taken_down' : 'moderation.page_reinstated',
+    workspaceId: page.workspace_id,
+    actorUserId: null,
+    target: { type: 'page', id: page.id },
+    metadata: reason === null ? {} : { reason },
+  })
+  await notifyModerationAction(
+    tx,
+    { workspaceId: asWorkspaceId(page.workspace_id), userId: null },
+    { pageId: page.id, action, reason, recipients: await approversOf(tx, page.workspace_id, page.id) },
+  )
+}
+
+/**
  * 페이지를 내린다(정본 ②) — `moderation_state := 'taken_down'`. 공개 경로가 그 페이지와 그 아래 전체를 닫는다. 워크스페이스 안에서는
  * 그대로다(`lifecycle` 을 건드리지 않는다). 그 페이지의 열린 케이스는 `actioned` 로 닫힌다.
  */
@@ -129,6 +149,7 @@ export async function takeDownPage(pageId: string, reason: unknown, input: Opera
       { caseId: closed?.id ?? null, pageId: page.id, workspaceId: page.workspace_id, action: 'take_down', reason },
       who,
     )
+    await announce(tx, page, 'taken_down', reason)
     return { ok: true, value: { actionId } } as const
   })
 }
@@ -173,6 +194,7 @@ export async function reinstatePage(pageId: string, input: OperatorInput): Promi
       { caseId: null, pageId: page.id, workspaceId: page.workspace_id, action: 'reinstate', reason: null },
       who,
     )
+    await announce(tx, page, 'reinstated', null)
     return { ok: true, value: { actionId } } as const
   })
 }
@@ -228,6 +250,14 @@ export async function blockWorkspacePublishing(
       { caseId: null, targetType: 'workspace', targetId: ws.id, workspaceId: ws.id, action: 'block_publishing', reason },
       who,
     )
+    // 워크스페이스 단위 일은 인박스 알림이 못 된다(`notification.page_id` NOT NULL) — 감사 기록만(MN-1)
+    await recordAuditIn(tx, {
+      type: 'moderation.publishing_blocked',
+      workspaceId: ws.id,
+      actorUserId: null,
+      target: { type: 'workspace', id: ws.id },
+      metadata: { reason, unpublishedPages: pages.length, closedForms: forms.length },
+    })
     return { ok: true, value: { actionId, unpublishedPages: pages.length, closedForms: forms.length } } as const
   })
 }
@@ -246,6 +276,12 @@ export async function unblockWorkspacePublishing(workspaceId: string, input: Ope
       { caseId: null, targetType: 'workspace', targetId: ws.id, workspaceId: ws.id, action: 'unblock_publishing', reason: null },
       who,
     )
+    await recordAuditIn(tx, {
+      type: 'moderation.publishing_unblocked',
+      workspaceId: ws.id,
+      actorUserId: null,
+      target: { type: 'workspace', id: ws.id },
+    })
     return { ok: true, value: { actionId } } as const
   })
 }

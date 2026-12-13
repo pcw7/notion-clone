@@ -32,6 +32,11 @@ export const AUDIT_EVENT_TYPES = [
   'admin_role.deleted',
   'admin_role.assigned',
   'admin_role.revoked',
+  // 운영자의 조치(MN-1 · F-17-09) — 행위자가 없다(운영팀) · 운영자 이름 · 메모는 싣지 않는다
+  'moderation.page_taken_down',
+  'moderation.page_reinstated',
+  'moderation.publishing_blocked',
+  'moderation.publishing_unblocked',
 ] as const
 export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number]
 

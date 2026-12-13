@@ -49,6 +49,9 @@ export const ACTIVITY_TYPES = [
   'template_repeat.paused',
   // 페이지를 스킬로 만들었다 · 풀었다 · 설명을 고쳤다(SK-1 · 0179) — payload 는 `change`('enabled' | 'disabled' | 'described') 코드 하나.
   'page.skill_changed',
+  // 운영자가 페이지의 웹 공개를 내렸다 · 되살렸다(MN-1 · 0200) — payload 는 까닭 코드(`reason`) 하나(되살리기는 비었다). 행위자는 없다(null).
+  'moderation.taken_down',
+  'moderation.reinstated',
 ] as const
 export type ActivityType = (typeof ACTIVITY_TYPES)[number]
 

@@ -1986,6 +1986,36 @@ CREATE UNIQUE INDEX ux_public_link_slug ON public_link (workspace_id, slug) WHER
 >     "운영 정책에 따라 막혔다 — 게시한 페이지는 내려졌다" · 게시 단추는 서지 않는다(정책이 막았을 때와 같다)
 >   · **폼 편집 화면의 공유 절** — 폼 읽기가 잠금을 싣는다(`FormDetail.publishingBlocked`) · 같은 한 줄 · "웹 공개" 는 고를 수 없고
 >     "워크스페이스 멤버만" 은 그대로 고른다(⑥)
+>
+> ⑧ **[MN-1]** 이 ⑦ 의 *"소유자의 감사 로그 · 인박스에 남기지 않는다"* 를 뒤집었다 — 아래 [보강 MN-1].
+
+**[보강 MN-1] 운영 조치를 워크스페이스에 알린다** ⟨80번 트랙 · F-17-09 · F-11-12 / 마이그레이션 0200⟩
+
+> [보강] 모더레이션 조치 ⑤ 의 *"인박스 알림은 활동 이벤트와 함께(§7)"* 의 실행이다. 운영자의 조치는 `moderation_action` 에만 남고 워크스페이스 쪽에는
+> 아무 기록이 없었다 — 소유자는 공유 패널의 "운영 정책에 따라 내려졌다" 를 열어 봐야 알았다. 네 조치를 워크스페이스가 **스스로** 알게 한다.
+>
+> ① **받는 사람 = 접근 요청의 승인자**(`approversOf` — 사슬에서 이름이 걸린 공유 관리자 + 만든 사람 중 지금 `manage_perm` 을 가진 사람 · 없으면 공유할 수 있는
+> owner). 이유: 공개 링크를 켜고 끌 수 있는 사람이 조치를 알아야 하고, 그 사람들은 이미 "이 페이지를 공유할 수 있는 이름 걸린 사람" 으로 한 곳에서 골라진다.
+> 권한을 잃은 사람은 그때 걸러진다. 구독 · 뮤트와 무관하다(접근 요청과 같다 — 그 사람들에게 온 일이다).
+>
+> ② **페이지 조치 둘만 인박스 알림이다** — `takeDownPage` → 활동 `moderation.taken_down` · 알림 `page_taken_down` / `reinstatePage` → 활동 `moderation.reinstated` ·
+> 알림 `page_reinstated`. 조치와 같은 트랜잭션. **기각은 알리지 않는다**(워크스페이스에 바뀐 것이 없다). 받을 사람이 없어도 활동 이벤트는 남는다.
+> 이미 내려져 있어 `already` 로 거부된 두 번째 조치는 아무것도 더 쓰지 않는다(조치 함수가 거부 전에 쓰지 않는다).
+>
+> ③ **싣지 않는 것** — 운영자 이름(`actor`) · 메모(`note`) · 신고 내용 · 신고자는 활동 payload · 알림 · 감사 어디에도 없다(①: 운영자는 주체가 아니고,
+> 신고자 노출은 17 이 막는다). payload 는 까닭 코드(`reason`) 하나뿐(되살리기는 비었다). 행위자는 `NULL` — 화면은 "운영팀" 이라고 쓴다. 까닭의 말은 코드의
+> 고정 문구다(`takedown-reasons.ts`).
+>
+> ④ **게시 차단 · 풀기는 감사만** — `notification.page_id` 가 NOT NULL 이라 워크스페이스 단위 일은 인박스 알림이 될 수 없다. 네 조치 모두 `audit_event` 에
+> 같은 트랜잭션으로 쌓는다(`actor_user_id NULL` · 대상 페이지 또는 워크스페이스): `moderation.page_taken_down`(`{ reason }`) · `moderation.page_reinstated` ·
+> `moderation.publishing_blocked`(`{ reason, unpublishedPages, closedForms }`) · `moderation.publishing_unblocked`. 감사 로그 화면의 행위자 칸은 "운영팀".
+>
+> ⑤ **섞이지 않는 목록** — 활동 이벤트 두 종류는 페이지 활동 목록(Updates) · 페이지 웹훅 · 웹훅 전달이 읽는 **허용 목록**(`PAGE_ACTIVITY_TYPES`)에 없어 거기 나오지
+> 않는다(`access.granted` 와 같은 길). 자동화 트리거 · 업데이트 피드는 활동 표를 읽지 않는다. 시험이 목록 함수로 확인한다.
+>
+> ⑥ **메일** — 알림 행이 생기면 DB 트리거(0182)가 메일을 예약한다(종류와 무관) — 접근 요청과 같은 범주로 두었다: 같은 5분 지연 · 읽으면 취소 · 건수만 싣는 규칙,
+> 사용자의 메일 끄기를 따른다. 종류 이름은 "운영 조치". 알림 문구: 내렸다 *"운영 정책에 따라 이 페이지의 웹 공개가 내려졌습니다"* + 까닭 · 되살렸다 *"이 페이지를
+> 다시 웹에 공개할 수 있습니다"* · 누르면 그 페이지의 공유 패널(`?share=1`).
 
 
 **[보강 PV-1] 공개 화면의 뷰 — 첫 뷰를 그 레이아웃대로** ⟨46번 트랙 · 06 F-06-08 · 13 F-13-08 · [보강] 공개 화면 ⑩ · 차트 [보강 CH-1] ④ / 마이그레이션 없음⟩
@@ -6907,6 +6937,7 @@ CREATE TABLE notification (
   kind text NOT NULL,                          -- 'mention'|'comment'|'comment_reply'|'page_update'
                                                -- |'invite'|'reminder'|'person_property_assigned'|'suggestion'
                                                -- |'access_requested'|'access_granted' [보강 7e-1]
+                                               -- |'page_taken_down'|'page_reinstated' [보강 MN-1]
   group_key text NOT NULL,                     -- 조회 시점 병합 키
   read_at timestamptz NULL, archived_at timestamptz NULL,   -- 반드시 별도 컬럼(인박스 필터 4종)
   created_at timestamptz NOT NULL
