@@ -72,9 +72,12 @@ import { PENDING_REQUESTS_MAX, REQUESTS_PER_HOUR_MAX, parseRequestMessage } from
 /** 무시된 요청 뒤 새 요청을 받지 않는 시간(정본 [보강] 접근 요청 ③). */
 export const REREQUEST_AFTER_IGNORE_HOURS = 24
 
-/** 이 조각들이 다루는 요청 종류(머리말). 정본의 나머지 셋(가입 · 멤버 추가 · 게스트 추가)은 아직 없다. */
+/** 이 조각들이 다루는 요청 종류(머리말). 정본의 나머지 셋(가입 · 멤버 추가 · 게스트 추가) 가운데 멤버 추가는 `workspace/member-request.ts`(RQ-3)가 따로 다룬다(페이지가 없다). */
 export const ACCESS_REQUEST_KINDS = ['page_access', 'edit_access'] as const
 export type AccessRequestKind = (typeof ACCESS_REQUEST_KINDS)[number]
+
+/** 요청한 사람 하나의 수 제한이 세는 종류 — 페이지 접근 · 편집 권한 + 멤버 추가(RQ-3). */
+const RATE_LIMITED_KINDS: readonly string[] = [...ACCESS_REQUEST_KINDS, 'add_member']
 
 export function isAccessRequestKind(raw: unknown): raw is AccessRequestKind {
   return typeof raw === 'string' && (ACCESS_REQUEST_KINDS as readonly string[]).includes(raw)
@@ -270,7 +273,8 @@ export async function requestAccess(
 }
 
 /**
- * 새 요청을 세울 수 있는가 — 요청한 사람 하나(워크스페이스마다)의 수 제한(RQ-1). 페이지 접근 · 편집 권한 · 밖의 사람 요청을 함께 센다.
+ * 새 요청을 세울 수 있는가 — 요청한 사람 하나(워크스페이스마다)의 수 제한(RQ-1). 페이지 접근 · 편집 권한 · 밖의 사람 요청에 **멤버 추가
+ * 요청(RQ-3 · `workspace/member-request.ts` 가 부른다)을 더해** 함께 센다 — 같은 표 · 같은 상한이다.
  *
  *   · 지난 1시간에 **새로 만든** 요청 `REQUESTS_PER_HOUR_MAX`(10) 개 — 결정된 것도 센다(무시 · 허락한 뒤에도 만든 일은 만든 일이다)
  *   · 지금 열린(`pending`) 요청 `PENDING_REQUESTS_MAX`(30) 개
@@ -278,7 +282,7 @@ export async function requestAccess(
  * 같은 사람의 요청 둘이 동시에 세고 둘 다 통과하지 않게 (워크스페이스, 사람)을 트랜잭션 잠금으로 줄 세운다 — 기본 격리(READ COMMITTED)라
  * 잠금을 얻은 **뒤의** 질의는 먼저 끝난 쪽의 새 행을 본다. 잠금은 트랜잭션이 끝나면 풀린다.
  */
-async function underRateLimit(tx: Tx, who: ActivityActor): Promise<boolean> {
+export async function underRateLimit(tx: Tx, who: ActivityActor): Promise<boolean> {
   await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('access-request-rate:' || $1 || ':' || $2, 0))`, [
     who.workspaceId,
     who.userId,
@@ -289,7 +293,7 @@ async function underRateLimit(tx: Tx, who: ActivityActor): Promise<boolean> {
        FROM access_request
       WHERE workspace_id = $1 AND requester_id = $2 AND kind = ANY($3::text[])
         AND (created_at > now() - interval '1 hour' OR status = 'pending')`,
-    [who.workspaceId, who.userId, ACCESS_REQUEST_KINDS],
+    [who.workspaceId, who.userId, RATE_LIMITED_KINDS],
   )
   return Number(row.recent) < REQUESTS_PER_HOUR_MAX && Number(row.pending) < PENDING_REQUESTS_MAX
 }

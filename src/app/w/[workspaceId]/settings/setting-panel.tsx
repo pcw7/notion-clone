@@ -37,6 +37,8 @@ import { canManageGroups, listGroups } from '@/lib/workspace/group'
 import { listGuests } from '@/lib/workspace/guest'
 import { listMembers, listPendingInvites, workspaceNameOf } from '@/lib/workspace/list'
 import { invitableRoles } from '@/lib/workspace/member-rules'
+import { listAddMemberRequests, memberRequestFormAvailable } from '@/lib/workspace/member-request'
+import { MEMBER_REQUEST_HEADING, MEMBER_REQUEST_NOTE } from '../member-request-messages'
 import { readDevicePreferences } from '@/lib/settings/device-preferences-cookie'
 import { AiUsagePanel } from './ai-lazy'
 // 클라이언트 패널은 지연 로드를 거친다(BD-1) — 서버 렌더는 그대로 · 열지 않은 패널은 첫 JS 에 들지 않는다(`panels-lazy.tsx`)
@@ -61,6 +63,8 @@ import {
   InviteForm,
   LeavePanel,
   MemberPanel,
+  MemberRequestForm,
+  MemberRequestList,
   MfaPanel,
   OfflinePanel,
   PasskeyPanel,
@@ -308,12 +312,36 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
         </section>
       )
     }
+    case 'member-request': {
+      // 멤버 추가 요청(RQ-3) — 초대할 수 없는 멤버에게만, 정책이 켜져 있을 때만 폼이 선다(꺼져 있으면 패널이 비어 있다). 서버가 다시 묻는다.
+      if (!(await memberRequestFormAvailable(ctx))) return null
+      return (
+        <section className="mt-8" data-testid="member-request-panel">
+          <h2 className={HEADING}>{MEMBER_REQUEST_HEADING}</h2>
+          <p className={NOTE}>{MEMBER_REQUEST_NOTE}</p>
+          <MemberRequestForm workspaceId={ctx.workspaceId} />
+        </section>
+      )
+    }
     case 'invites': {
-      const invites = await listPendingInvites(ctx.workspaceId)
+      const [invites, requests] = await Promise.all([listPendingInvites(ctx.workspaceId), listAddMemberRequests(ctx)])
       return (
         <section className="mt-8">
           <h2 className={HEADING}>멤버 초대</h2>
           <InviteForm workspaceId={ctx.workspaceId} roles={invitableRoles(ctx.role)} />
+          {/* 멤버가 보낸 "이 사람을 들여 주세요"(RQ-3) — 대기 중인 초대 앞에 선다. 허락하면 아래 대기 중인 초대에 그 이메일이 선다. */}
+          {requests.ok && (
+            <MemberRequestList
+              workspaceId={ctx.workspaceId}
+              initialRequests={requests.value.map((r) => ({
+                id: r.id,
+                requesterName: r.requesterName,
+                requesterEmail: r.requesterEmail,
+                inviteeEmail: r.inviteeEmail,
+                message: r.message,
+              }))}
+            />
+          )}
           {/* 대기 중인 초대와 취소(7g-3) — 게스트의 대기 초대(7g-1)는 제목 없이 "게스트 · 페이지 하나"로 선다. */}
           <PendingInviteList workspaceId={ctx.workspaceId} initialInvites={[...invites]} />
         </section>

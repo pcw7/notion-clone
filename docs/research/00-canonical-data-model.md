@@ -1005,7 +1005,8 @@ CREATE TABLE security_policy (
 );
 -- 행이 없으면 모든 칸이 기본값이다(행은 처음 바꿀 때 생긴다) · 바꾸는 사람은 워크스페이스 owner [보강 7g-2 / 0036]
 -- 지금 읽는 칸: allow_nonmember_page_access_request(접근 요청 ⑩) · allow_publish_sites_and_forms(웹 게시 6a-1) ·
--- allow_export · allow_member_invite_guests(6e-1 — 아래 [보강] 보안 정책). 나머지는 그 기능이 생길 때 건다
+-- allow_export · allow_member_invite_guests(6e-1 — 아래 [보강] 보안 정책) · allow_member_request_add_members(멤버 추가 요청 —
+-- 아래 [보강 RQ-3]). 나머지는 그 기능이 생길 때 건다
 CREATE TABLE org_security_policy (
   org_id uuid REFERENCES organization(id), policy_key text,
   mode text CHECK (mode IN ('workspace_managed','enabled_for_everyone','disabled_for_everyone')),
@@ -1016,12 +1017,14 @@ CREATE TABLE access_request (
   id uuid PRIMARY KEY, workspace_id uuid NOT NULL,
   kind text NOT NULL CHECK (kind IN ('page_access','edit_access','join_workspace','add_member','add_guest')),
   node_id uuid NULL, requester_id uuid NULL, requester_email citext NULL,
+  invitee_email citext NULL,   -- 들일 사람의 이메일 — add_member · add_guest 에만(CHECK) [보강 RQ-3 / 0201]
   requested_level text NULL, message text NULL,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','denied','ignored')),
   decided_by uuid NULL, decided_at timestamptz NULL, created_at timestamptz NOT NULL
 );
 -- 불변식: pending 은 만료되지 않는다(1차 출처는 accept/ignore 2택만 서술).
 -- 대기 중인 요청은 (node_id, requester_id, kind)마다 하나 · 페이지 요청은 node_id · requester_id 가 있다 [보강 7e-1 / 0033]
+-- 멤버 추가 요청(add_member)은 (workspace_id, invitee_email)마다 대기 하나 · requester_id 가 있다 · 지금 읽는 칸 requester_email 은 없다 [보강 RQ-3 / 0201]
 ```
 
 **[보강] 보안 정책 — 내보내기 · 멤버의 게스트 초대** ⟨게시 · 공유 6e-1 · F-06-11 / 마이그레이션 없음⟩
@@ -1588,6 +1591,48 @@ CREATE TABLE access_request (
 > **요청 레벨은 `edit_content`**(행 · 셀을 고치는 레벨 — 판정이 묻는 `edit_content` 능력과 같다 · 페이지는 그대로 `edit`)이고 허락 고르개의 기본이 된다.
 > 편집 권한 요청 줄도 메시지를 붙인다(RQ-1 ② 의 "API 만 받는다"를 바꾼다) — 권한 없음 화면과 같은 접힌 "메시지 붙이기" · 같은 다듬기 · 500자 ·
 > 글자 수. 입력이 있는 줄은 패널을 연 뒤에야 서는 지연 로드 쪽에 둔다(페이지 화면의 처음 받는 JS 예산).
+
+**[보강 RQ-3] 멤버 추가 요청** ⟨F-06-15 · F-14-10 / 마이그레이션 0201⟩
+
+> 06 F-06-15 표 *"멤버 추가 요청 | 멤버 | workspace owner / membership admin | Allow members to request adding other members"*. 초대는 owner ·
+> membership_admin 만 한다(`invite.ts` — 역할 축). 초대할 수 없는 **멤버**가 관리자에게 "이 사람을 들여 주세요" 한다.
+>
+> ① **들일 사람의 이메일은 새 칸 `access_request.invitee_email`(citext NULL)** 이다. `requester_email` 을 쓰지 않는다 — 그 칸은 **요청한 사람**의 것이라
+> 이름과 뜻이 어긋난다(아직 읽고 쓰는 곳이 없어 그대로 둔다 · 뜻을 정하지 않는다). CHECK `ck_access_request_invitee`: `(kind IN ('add_member','add_guest'))
+> = (invitee_email IS NOT NULL)` — 두 종류만 이메일을 갖고 나머지는 갖지 않는다(`add_guest` 는 **다음 조각** — 칸 · CHECK 은 지금 함께 선다).
+> CHECK `ck_access_request_add_member_requester`: `add_member` 는 `requester_id` 가 있다. 부분 UNIQUE `ux_access_request_add_member_pending` ON
+> `(workspace_id, invitee_email) WHERE kind = 'add_member' AND status = 'pending'` — **한 이메일에 대기 요청은 워크스페이스에 하나다**(요청한 사람이 달라도 ·
+> citext 라 대소문자만 다른 이메일도 같다). 처리된 뒤에는 같은 이메일로 다시 요청할 수 있다(무시 뒤 기다림은 두지 않는다 — 페이지 요청의 24시간(③)과 달리
+> 한 이메일을 두고 사람 둘이 번갈아 조르는 길이 없다: 대기는 하나이고 수 제한이 센다).
+>
+> ② **누가 요청하는가** — 역할 `member` 의 **로그인 세션**만(개인 토큰 · 위임은 사람을 다루지 않는다). 게스트 · owner · membership_admin 은 `forbidden`(관리자는
+> 바로 초대한다 · 게스트는 사람을 들일 길이 없다). 트랜잭션 안에서 멤버십을 지금 다시 읽는다. **정책 칸 `security_policy.allow_member_request_add_members`**(0036 이
+> 미리 둔 칸 · 기본 true · **이 조각이 처음 읽는다**)가 꺼져 있으면 `policy_disabled`(403) — 화면의 폼도 없다. 끄는 길은 설정 `workspace.allow_member_request_add_members`
+> (소유자 · 감사 `workspace.setting_changed`). 끄기는 **이미 있는 대기 요청을 건드리지 않는다** — 관리자는 계속 처리한다.
+>
+> ③ **거부 순서** — 로그인 세션 · 입력(이메일 모양 · 메시지 500자 — RQ-1 의 `parseRequestMessage` 그대로) → 지금의 역할 → 정책 → 이미 활성 멤버(`already_member` — 별칭 해석
+> 포함 AC-2) → 대기 멤버 초대(`already_invited`) → 같은 이메일의 대기 요청(`already_requested` — UNIQUE 경합의 진 쪽도 같은 답) → **수 제한**(`rate_limited` · 429).
+> **수 제한은 RQ-1 의 같은 표 · 같은 규칙을 그대로 쓴다** — `underRateLimit`(요청한 사람 하나가 한 워크스페이스에서 지난 1시간 새 요청 10 · 열린 요청 30 ·
+> `pg_advisory_xact_lock`)의 세는 종류에 `add_member` 를 더해 **페이지 접근 · 편집 권한 요청과 합쳐 센다**(새 규칙을 만들지 않는다). 이미 있는 요청을 먼저 보고
+> 제한을 묻는다(같은 이메일을 두 번 눌러도 제한에 걸리지 않는다 — RQ-1 과 같다).
+>
+> ④ **감사 한 줄** — 새 종류 `workspace.member_add_requested`(`audit_event` CHECK 에 0201 이 더한다)를 요청이 만들어진 **같은 트랜잭션**에서 남긴다. 메타데이터는 `{ email }`
+> 뿐이다 — 메시지 글은 싣지 않는다(내용은 감사에 없다 · 이메일은 `workspace.member_invited` 가 싣는 만큼만). 허락이 만드는 초대는 기존 `workspace.member_invited`
+> 가 남긴다(초대한 사람 = 허락한 사람).
+>
+> ⑤ **누가 처리하는가 · 알림이 없다** — 목록 · 허락 · 무시는 owner · membership_admin 만(`canInvite` — 초대와 같은 역할 축 · 멤버는 `forbidden`). **인박스 알림은
+> 만들지 않는다** — `notification.page_id` 가 NOT NULL 이라 페이지에 매이지 않는 알림이 설 자리가 없다(MN-1 의 게시 차단과 같은 판단). 대신 설정의 사람 절 "멤버 초대"
+> (초대할 수 있는 사람에게만 서는 패널)에 "멤버 추가 요청 N건" 줄 + 목록(들일 이메일 · 요청한 사람 · 메시지 · "초대 보내기" · "무시")이 선다 — 대기 중인 초대 옆.
+> 요청하는 멤버의 화면은 같은 절의 "멤버 추가 요청" 패널(역할 `member` · 정책이 켜져 있을 때만 폼 — 꺼져 있으면 패널이 비어 있다).
+>
+> ⑥ **허락 = 같은 트랜잭션의 초대** — `createEmailInvite` 의 본체를 트랜잭션을 받는 `createEmailInviteIn` 으로 나눠 쓴다(역할 `member` · 초대한 사람 = 허락한 사람 ·
+> 처리하는 사람의 지금 역할을 다시 읽는다). 초대 행 · `workspace.member_invited` 감사 · 요청의 `approved`(`decided_by` · `decided_at`)가 **한 트랜잭션**이다 — 초대가
+> 실패하면 요청도 대기로 남는다. **초대 메일은 커밋 뒤에 라우트가 기존 길(`sendWorkspaceInvite`)로 보낸다.** 그사이 그 사람이 멤버가 됐거나 대기 초대가 생겼으면
+> **새 초대를 만들지 않고** 요청만 `approved` 로 닫고 응답이 그렇게 말한다(`{ invited: false, reason: 'already_member' | 'already_invited' }`). 좌석 · 요금제 한도는
+> `createEmailInvite` 가 보는 것(없다)을 그대로 — 허락이 새 규칙을 더하지 않는다. **무시는 요청한 사람에게 알리지 않는다**(접근 요청 ⑥과 같다) — 초대도 알림도 없다.
+>
+> ⑦ **라우트** — `POST/GET /api/workspaces/{id}/member-requests`(요청 · 목록) · `POST …/{requestId}/approve` · `…/ignore`. 거부 코드: `not_found` 404 · `forbidden` ·
+> `policy_disabled` 403 · `invalid_email` · `invalid_message` 400 · `already_member` · `already_invited` · `already_requested` · `decided` 409 · `rate_limited` 429.
 
 **[보강] 잠금이 막는 것 — 판정이 아니라 게이트 · 페이지는 본문과 제목** ⟨Teamspace · 게스트 · 그룹 7f-1 / 마이그레이션 0034⟩
 
