@@ -15,6 +15,7 @@
  *      않는다 · ★ 가입해 받아들이면 멤버십 → 부여를 한 번에 · ★ 초대한 사람이 이제 공유할 수 없거나 페이지가 휴지통이면 받지 못하고
  *      아무것도 안 바뀐다 · 이미 멤버면 역할 그대로 · 멈춘 사람 · 다른 이메일 · 권한을 낮추지 않는다
  *      · owner · membership_admin 만
+ *   ⑨ (GP-1) ★ `noAccess` — 부여가 없다(휴지통의 부여는 있는 것) · ★ 일괄 내보내기 — 부여 없는 게스트만 · 감사 사람마다 · 상한 · 역할
  *
  * 워크스페이스마다 새로 만든다 — 좌석 · 멤버 수를 정확히 센다.
  */
@@ -32,7 +33,7 @@ import type { BlockId } from '../ids.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import { canViewPage } from '../permissions/effective.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { inviteGuestToPage, listGuests, promoteGuest, removeGuest } from './guest.ts'
+import { inviteGuestToPage, listGuests, promoteGuest, removeGuest, removeGuestsWithoutAccess } from './guest.ts'
 import { acceptInvite, createEmailInvite, previewInvite } from './invite.ts'
 import { createTeamspace, setDefaultTeamspace } from './teamspace.ts'
 
@@ -531,5 +532,84 @@ describe('⑧ 계정이 없는 이메일 — 대기 초대', () => {
     const token3 = await pend(boss, doc, newEmail(), 'view')
     const stranger = await person('다른 이메일')
     assert.deepEqual(await acceptInvite(token3, stranger.userId), { ok: false, reason: 'email_mismatch' })
+  })
+})
+
+// ── ⑨ 접근하는 페이지가 없는 게스트 (GP-1) ────────────────────────────
+
+describe('⑨ 접근하는 페이지가 없는 게스트 — 표시하고 한꺼번에 내보낸다', () => {
+  /** 게스트를 들이고 그 부여를 거둔다 — 멤버십만 남은 사람. */
+  async function bare(o: Awaited<ReturnType<typeof office>>, name: string) {
+    const doc = await page(o.boss)
+    const user = await createUser(name)
+    assert.ok((await inviteGuestToPage(o.boss.ctx, doc, user.email, 'view')).ok)
+    assert.ok((await revokeAccess(o.boss.ctx, doc, { type: 'user', id: user.userId })).ok)
+    return user
+  }
+  async function holder(o: Awaited<ReturnType<typeof office>>, name: string) {
+    const doc = await page(o.boss)
+    const user = await createUser(name)
+    assert.ok((await inviteGuestToPage(o.boss.ctx, doc, user.email, 'view')).ok)
+    return { user, doc }
+  }
+  const noAccessOf = async (o: Awaited<ReturnType<typeof office>>) => {
+    const listed = await listGuests(o.boss.ctx)
+    assert.ok(listed.ok)
+    return Object.fromEntries(listed.value.map((g) => [g.userId, g.noAccess]))
+  }
+
+  test('★ noAccess — 부여가 없으면 참 · live 부여가 있으면 거짓 · 휴지통 페이지에만 부여가 있으면 pages 0 이지만 거짓', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const o = await office()
+    const none = await bare(o, '빈 손')
+    const live = await holder(o, '받은 손')
+    const trashed = await holder(o, '휴지통 손')
+    assert.ok((await trashPage(o.boss.ctx, trashed.doc)).ok !== false)
+
+    assert.deepEqual(await noAccessOf(o), { [none.userId]: true, [live.user.userId]: false, [trashed.user.userId]: false })
+    const listed = await listGuests(o.boss.ctx)
+    assert.ok(listed.ok)
+    assert.equal(listed.value.find((g) => g.userId === trashed.user.userId)?.pages, 0, '전제 — 휴지통 페이지는 pages 에서 빠진다')
+  })
+
+  test('★ 부여 없는 게스트만 빠진다 — live · 휴지통 부여가 있는 게스트 · 멤버 · 관리자는 그대로 · 감사가 사람마다 · 두 번째는 0', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const o = await office()
+    const a = await bare(o, '빈 손 가')
+    const b = await bare(o, '빈 손 나')
+    const live = await holder(o, '받은 손')
+    const trashed = await holder(o, '휴지통 손')
+    assert.ok((await trashPage(o.boss.ctx, trashed.doc)).ok !== false)
+    const mate = await o.person('멤버')
+    const admin = await o.person('관리자', 'membership_admin')
+
+    assert.deepEqual(await removeGuestsWithoutAccess(o.boss.ctx), { ok: true, value: { removed: 2, remaining: 0 } })
+    assert.equal((await membershipOf(o.ws, a.userId))?.status, 'removed')
+    assert.equal((await membershipOf(o.ws, b.userId))?.status, 'removed')
+    for (const who of [live.user, trashed.user]) assert.equal((await membershipOf(o.ws, who.userId))?.status, 'active', '부여가 있는 게스트가 빠졌다')
+    assert.equal((await membershipOf(o.ws, mate.userId))?.status, 'active')
+    assert.equal((await membershipOf(o.ws, admin.userId))?.role, 'membership_admin')
+
+    const events = await query<{ target_id: string; metadata: Record<string, unknown> }>(
+      `SELECT target_id, metadata FROM audit_event WHERE workspace_id = $1 AND event_type = 'workspace.member_removed'`,
+      [o.ws],
+    )
+    assert.deepEqual(events.map((e) => e.target_id).sort(), [a.userId, b.userId].sort())
+    for (const e of events) assert.deepEqual(e.metadata, { role: 'guest', pages: 0, reason: 'no_access' })
+
+    assert.deepEqual(await removeGuestsWithoutAccess(o.boss.ctx), { ok: true, value: { removed: 0, remaining: 0 } })
+    // 관리자도 할 수 있다 · 멤버 · 게스트는 못 한다
+    assert.deepEqual(await removeGuestsWithoutAccess(admin.ctx), { ok: true, value: { removed: 0, remaining: 0 } })
+    const guest = await joinAs(o.ws, live.user, 'guest')
+    for (const who of [mate, guest]) assert.deepEqual(await removeGuestsWithoutAccess(who.ctx), { ok: false, reason: 'forbidden' })
+  })
+
+  test('★ 한 번에 상한까지 — 남은 수를 돌려주고 다시 누르면 이어서', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const o = await office()
+    for (const n of ['하나', '둘', '셋']) await bare(o, `빈 손 ${n}`)
+    assert.deepEqual(await removeGuestsWithoutAccess(o.boss.ctx, 2), { ok: true, value: { removed: 2, remaining: 1 } })
+    assert.deepEqual(await removeGuestsWithoutAccess(o.boss.ctx, 2), { ok: true, value: { removed: 1, remaining: 0 } })
+    assert.deepEqual(await removeGuestsWithoutAccess(o.boss.ctx, 2), { ok: true, value: { removed: 0, remaining: 0 } })
   })
 })

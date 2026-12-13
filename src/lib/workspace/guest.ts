@@ -306,16 +306,31 @@ export type GuestRow = {
   readonly name: string
   readonly email: string | null
   readonly pages: number
+  /**
+   * 이 워크스페이스의 **어느 블록에도 이 사람에게 준 부여가 없다**(GP-1) — 휴지통 · 보관의 페이지까지 남아 있는 블록이면 모두 본다.
+   * `pages`(휴지통이 아닌 것만)와 다르다: 휴지통 페이지에만 부여가 있는 게스트는 `pages = 0` 이지만 되살리면 다시 보므로 `noAccess = false`.
+   */
+  readonly noAccess: boolean
 }
 
 const refuse = (reason: GuestManageFailure) => ({ ok: false, reason }) as const
+
+/**
+ * "이 게스트에게 준 부여가 하나라도 남아 있는 블록이 있다" — 휴지통 · 보관 포함(`lifecycle` 을 묻지 않는다). `$1` 은 워크스페이스,
+ * `uid` 는 사용자 id 를 가리키는 표현식. 목록의 `noAccess` 와 일괄 내보내기의 다시 보기가 같은 조각을 쓴다(GP-1).
+ */
+const hasGrantSql = (uid: string) => `EXISTS (
+         SELECT 1 FROM acl_entry a
+           JOIN block b ON b.id = a.node_id AND b.workspace_id = $1
+          WHERE a.node_kind = 'block' AND a.principal_type = 'user' AND a.principal_id = ${uid})`
 
 /** 게스트 목록 — 이름순. 게스트를 다룰 역할이 아니면 `forbidden`(멤버 목록과 달리 누구에게나 주는 목록이 아니다). */
 export async function listGuests(ctx: SessionContext): Promise<GuestManageResult<GuestRow[]>> {
   if (!canManageGuests(ctx.role)) return refuse('forbidden')
   return withReadTransaction(async (tx) => {
-    const rows = await tx.query<{ user_id: string; name: string; email: string | null; pages: number }>(
+    const rows = await tx.query<{ user_id: string; name: string; email: string | null; pages: number; no_access: boolean }>(
       `SELECT m.user_id, u.name, ue.email::text AS email,
+              NOT ${hasGrantSql('m.user_id')} AS no_access,
               (SELECT count(DISTINCT a.node_id)::int
                  FROM acl_entry a
                  JOIN block b ON b.id = a.node_id AND b.workspace_id = m.workspace_id
@@ -328,7 +343,10 @@ export async function listGuests(ctx: SessionContext): Promise<GuestManageResult
         ORDER BY lower(u.name), m.user_id`,
       [ctx.workspaceId],
     )
-    return { ok: true, value: rows.map((r) => ({ userId: r.user_id, name: r.name, email: r.email, pages: r.pages })) } as const
+    return {
+      ok: true,
+      value: rows.map((r) => ({ userId: r.user_id, name: r.name, email: r.email, pages: r.pages, noAccess: r.no_access })),
+    } as const
   })
 }
 
@@ -392,17 +410,68 @@ export async function promoteGuestIn(tx: Tx, ctx: SessionContext, userId: string
  */
 export async function removeGuest(ctx: SessionContext, userId: string): Promise<GuestManageResult<{ pages: number }>> {
   if (!isLoginSession(ctx) || !canManageGuests(ctx.role)) return refuse('forbidden')
+  return withCommandTransaction((tx) => removeGuestIn(tx, ctx, userId))
+}
+
+/**
+ * `removeGuest` 의 본체 — 트랜잭션 안에서(로그인 세션은 부르는 쪽이 물었다). 접근하는 페이지가 없는 게스트의 일괄 내보내기(GP-1)가 같은
+ * 트랜잭션에서 사람마다 부른다 — 역할 게이트 · 잠금 · 부여 걷기 · 권한 세대 · 감사가 이 한 곳에 있다. `reason` 은 감사 메타데이터에 싣는다.
+ */
+export async function removeGuestIn(
+  tx: Tx,
+  ctx: SessionContext,
+  userId: string,
+  reason?: 'no_access',
+): Promise<GuestManageResult<{ pages: number }>> {
+  if (!canManageGuests(ctx.role)) return refuse('forbidden')
+  if (!(await lockGuest(tx, ctx, userId))) return refuse('not_found')
+  const dropped = await dropGrantsOf(tx, ctx, { type: 'user', id: userId })
+  if (!dropped.ok) return refuse('would_orphan')
+  await tx.query(
+    `UPDATE workspace_member SET status = 'removed', removed_at = now()
+      WHERE workspace_id = $1 AND user_id = $2`,
+    [ctx.workspaceId, userId],
+  )
+  await membershipChanged(tx, ctx, userId)
+  await recordForContextIn(tx, ctx, 'workspace.member_removed', {
+    target: { type: 'user', id: userId },
+    metadata: { role: 'guest', pages: dropped.nodes, ...(reason ? { reason } : {}) },
+  })
+  return { ok: true, value: { pages: dropped.nodes } } as const
+}
+
+/** 일괄 내보내기 한 번에 내보내는 사람 수의 상한(GP-1) — 한 트랜잭션이 잠그는 행 · 쓰는 감사 줄을 묶는다. 남은 수는 돌려준다. */
+export const GUESTS_WITHOUT_ACCESS_BATCH = 200
+
+/**
+ * **접근하는 페이지가 없는 게스트를 한꺼번에 내보낸다**(GP-1) — 06 의 *"접근 페이지 0개 게스트는 자동 정리 대상 `[추정]`"* 을 자동으로
+ * 돌리지 않고 관리자가 목록에서 보고 누르게 한다(정본 [보강 GP-1]). 로그인 세션 · `canManageGuests` · 한 트랜잭션.
+ *
+ * 후보(부여가 하나도 없는 활성 게스트 — 휴지통 · 보관의 블록까지 본다)를 `user_id` 순으로 잠그고(두 관리자가 겹쳐 눌러도 교착하지 않게)
+ * **잠근 뒤 다시** 부여를 본다 — 부여를 쓰는 길은 멤버십 행을 `FOR SHARE` 로 잡으므로(`acl.ts` `isPerson`) 그 사이에 들어온 부여는 잠금이 풀린 뒤
+ * 보이고, 그 사람은 건너뛴다. 한 번에 `limit`(기본 200)명까지 — `remaining` 은 이번에 못 다룬 후보의 수다.
+ */
+export async function removeGuestsWithoutAccess(
+  ctx: SessionContext,
+  limit: number = GUESTS_WITHOUT_ACCESS_BATCH,
+): Promise<GuestManageResult<{ removed: number; remaining: number }>> {
+  if (!isLoginSession(ctx) || !canManageGuests(ctx.role)) return refuse('forbidden')
   return withCommandTransaction(async (tx) => {
-    if (!(await lockGuest(tx, ctx, userId))) return refuse('not_found')
-    const dropped = await dropGrantsOf(tx, ctx, { type: 'user', id: userId })
-    if (!dropped.ok) return refuse('would_orphan')
-    await tx.query(
-      `UPDATE workspace_member SET status = 'removed', removed_at = now()
-        WHERE workspace_id = $1 AND user_id = $2`,
-      [ctx.workspaceId, userId],
+    const candidates = await tx.query<{ user_id: string }>(
+      `SELECT m.user_id FROM workspace_member m
+        WHERE m.workspace_id = $1 AND m.role = 'guest' AND m.status = 'active' AND NOT ${hasGrantSql('m.user_id')}
+        ORDER BY m.user_id`,
+      [ctx.workspaceId],
     )
-    await membershipChanged(tx, ctx, userId)
-    await recordForContextIn(tx, ctx, 'workspace.member_removed', { target: { type: 'user', id: userId }, metadata: { role: 'guest', pages: dropped.nodes } })
-    return { ok: true, value: { pages: dropped.nodes } } as const
+    const batch = candidates.slice(0, Math.max(0, limit))
+    let removed = 0
+    for (const { user_id } of batch) {
+      if (!(await lockGuest(tx, ctx, user_id))) continue
+      const stillNone = await tx.queryOne<{ none: boolean }>(`SELECT NOT ${hasGrantSql('$2::uuid')} AS none`, [ctx.workspaceId, user_id])
+      if (!stillNone.none) continue
+      const done = await removeGuestIn(tx, ctx, user_id, 'no_access')
+      if (done.ok) removed += 1
+    }
+    return { ok: true, value: { removed, remaining: candidates.length - batch.length } } as const
   })
 }

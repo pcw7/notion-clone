@@ -43,6 +43,7 @@ test('세부 한 줄 — 종류마다', () => {
   assert.equal(auditDetail(row('workspace.member_role_changed', { from: 'guest', to: 'member' })), '게스트 → 멤버')
   assert.equal(auditDetail(row('workspace.member_removed', { role: 'member' })), '멤버')
   assert.equal(auditDetail(row('workspace.member_removed', { role: 'owner', left: true })), '소유자 · 스스로 나감', '스스로 나간 것(10o-3)')
+  assert.equal(auditDetail(row('workspace.member_removed', { role: 'guest', reason: 'no_access' })), '게스트 · 접근하는 페이지 없음', '일괄 내보내기(GP-1)')
   assert.equal(
     auditDetail(row('workspace.setting_changed', {}, { setting: { key: 'workspace.allow_publish_sites_and_forms', before: true, after: false } })),
     'workspace.allow_publish_sites_and_forms: true → false',
