@@ -156,7 +156,7 @@ function autoMetaValue(type: AutoMetaType): string {
 const UNIQUE_ID_COLUMN = 'p.unique_seq'
 const UNIQUE_ID_CAST = '::numeric'
 
-/** 정본 §3.5 DB 상수. 루트 객체를 layer 1 로 센다 <C-15>. */
+/** 정본 §3.5 DB 상수. 루트 그룹을 layer 1 로 세고 **그룹만** 센다 <C-15 · 결정표 13>(규칙은 층이 아니다). */
 export const MAX_FILTER_DEPTH = 3
 export const MAX_FILTER_GROUP_ITEMS = 100
 /** F-04-10 다중 정렬. 상한이 없으면 정렬 키마다 상관 서브쿼리가 붙는다. */
@@ -617,15 +617,16 @@ export function validateFilter(
   if (typeof node !== 'object' || node === null || Array.isArray(node)) {
     return [{ path, message: '객체여야 합니다' }]
   }
-  if (depth > MAX_FILTER_DEPTH) {
-    return [{ path, message: `필터 깊이가 상한(${MAX_FILTER_DEPTH})을 넘습니다` }]
-  }
-
   const obj = node as Record<string, unknown>
 
   if ('op' in obj) {
     if (obj.op !== 'and' && obj.op !== 'or') {
       return [{ path: `${path}.op`, message: "'and' 또는 'or' 여야 합니다" }]
+    }
+    // 층은 **그룹만** 센다 — 루트 그룹 = 1 · 그 안의 그룹 = 2 · 그 안의 그룹 = 3 · 4층 그룹은 거부. 규칙(잎)은 어느 그룹 안에 있든 층을 늘리지
+    // 않는다(루트가 규칙 하나인 필터도 된다). 정본 결정표 13 · C-15 + 04-database-views.md 630행의 "그룹 안의 그룹 안의 그룹"(헬프센터 3 layers).
+    if (depth > MAX_FILTER_DEPTH) {
+      return [{ path, message: `필터 그룹 깊이가 상한(${MAX_FILTER_DEPTH})을 넘습니다` }]
     }
     if (!Array.isArray(obj.children)) {
       return [{ path: `${path}.children`, message: '배열이어야 합니다' }]

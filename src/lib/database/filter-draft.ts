@@ -8,13 +8,18 @@
  * 목록) 사이를 오간다. DOM 을 모른다 — 규칙 전부가 `node --test` 로 돈다.
  *
  * ──────────────────────────────────────────────────────────────────────
- * 패널은 단일 레벨 AND 만 편집한다 — 편집할 수 없는 필터는 건드리지 않는다
+ * 패널은 필터 트리를 그대로 편집한다 — FG-1 (그리고 · 또는 · 필터 그룹)
  * ──────────────────────────────────────────────────────────────────────
  *
- * 저장 모양은 트리다. API 로 OR 이나 중첩 그룹을 저장할 수 있고, 컴파일러도 그것을
- * 푼다. 그런 필터를 패널이 평평하게 펴서 다시 저장하면 **사용자가 만든 적 없는
- * 뜻으로 바뀐다**(OR 이 AND 가 된다). 그래서 평평하게 읽을 수 없는 필터는 편집할 수
- * 없다고 말하고, 지우기만 허용한다.
+ * 저장 모양이 트리(`FilterGroup { op, children }`)이므로 초안도 트리다 — 그룹(`op` +
+ * 항목 목록)이고 항목은 규칙 또는 하위 그룹이다. **어떤 저장 트리든 그대로 읽고 그대로
+ * 돌려준다**(OR 도 중첩도 뜻이 바뀌지 않는다). 편집할 수 없는 것은 쓰기 검증을 못 넘는
+ * 트리뿐이다 — 그룹 깊이가 `MAX_FILTER_DEPTH`(루트 그룹이 layer 1 · 그룹만 센다 · C-15)를
+ * 넘거나 한 그룹의 항목이 `MAX_FILTER_GROUP_ITEMS` 를 넘는 것(읽기 경로는 검증이 없어
+ * 그런 트리가 이미 저장돼 있을 수 있다). 그것은 지우기만 허용한다.
+ *
+ * 저장할 트리로 바꿀 때: 덜 찬 규칙 · 빈 그룹은 뺀다. 항목이 하나뿐인 하위 그룹은 그대로
+ * 둔다(사용자가 만든 모양을 바꾸지 않는다). 루트가 비면 "필터 없음"(`null`).
  *
  * ──────────────────────────────────────────────────────────────────────
  * 덜 찬 규칙은 보내지 않는다
@@ -34,7 +39,19 @@
  * 프로퍼티 삭제 → 해당 sort 엔트리 제거."*
  */
 
-import { MAX_SORT_KEYS, isGroup, isMeNode, isStatusGroupOperator, type FilterLeaf, type FilterNode, type FilterableType, type SortKey } from './filter.ts'
+import {
+  MAX_FILTER_DEPTH,
+  MAX_FILTER_GROUP_ITEMS,
+  MAX_SORT_KEYS,
+  isGroup,
+  isMeNode,
+  isStatusGroupOperator,
+  type FilterGroup,
+  type FilterLeaf,
+  type FilterNode,
+  type FilterableType,
+  type SortKey,
+} from './filter.ts'
 import { LEFT_USER, formatDate } from './cell-format.ts'
 import type { OperatorCatalogEntry } from './operator-catalog.ts'
 import { STATUS_GROUP_LABEL, isStatusGroupKind, type SelectOption } from './property-types.ts'
@@ -49,18 +66,111 @@ export type RuleColumn = {
   readonly options: readonly SelectOption[]
 }
 
-export type ReadRules =
-  | { readonly editable: true; readonly rules: FilterRule[] }
+// ── 초안 트리 (FG-1) ──────────────────────────────────────────────────
+
+/** 초안의 규칙 한 줄. `key` 는 화면의 안정 키다(인덱스를 키로 쓰면 지울 때 값 입력칸의 초안이 옆 줄로 옮겨 간다). */
+export type DraftRule = { readonly key: number; readonly rule: FilterRule }
+/** 초안의 그룹 — `op` 는 이 그룹의 모든 항목을 묶는다(노션처럼 그룹 하나에 "그리고" 와 "또는" 이 섞이지 않는다). */
+export type DraftGroup = { readonly key: number; readonly op: FilterGroup['op']; readonly items: readonly DraftItem[] }
+export type DraftItem = DraftRule | DraftGroup
+
+export function isDraftGroup(item: DraftItem): item is DraftGroup {
+  return 'items' in item
+}
+
+let draftSeq = 0
+const nextKey = (): number => (draftSeq += 1)
+
+export const draftRule = (rule: FilterRule): DraftRule => ({ key: nextKey(), rule })
+export const draftGroup = (op: FilterGroup['op'] = 'and', items: readonly DraftItem[] = []): DraftGroup => ({ key: nextKey(), op, items })
+
+export type ReadDraft =
+  | { readonly editable: true; readonly root: DraftGroup }
   | { readonly editable: false }
 
-/** 저장된 필터를 규칙 목록으로 편다. 평평한 AND 로 읽을 수 없으면 편집 불가다(머리말). */
-export function readRules(filter: FilterNode | null): ReadRules {
-  if (filter === null) return { editable: true, rules: [] }
-  if (!isGroup(filter)) return { editable: true, rules: [filter] }
-  if (filter.children.some(isGroup)) return { editable: false }
-  // 자식이 하나 이하면 OR 도 AND 와 뜻이 같다.
-  if (filter.op === 'or' && filter.children.length > 1) return { editable: false }
-  return { editable: true, rules: filter.children as FilterLeaf[] }
+/** 저장 트리의 층수 — **그룹만** 센다(루트 그룹 = 1 · 규칙은 층이 아니다 · 결정표 13 · 04 630행 · `validateFilter` 와 같다). */
+function treeDepth(node: FilterNode): number {
+  return isGroup(node) ? 1 + node.children.reduce((max, child) => Math.max(max, treeDepth(child)), 0) : 0
+}
+
+function hasOversizedGroup(node: FilterNode): boolean {
+  return isGroup(node) && (node.children.length > MAX_FILTER_GROUP_ITEMS || node.children.some(hasOversizedGroup))
+}
+
+function draftOf(node: FilterNode): DraftItem {
+  return isGroup(node) ? draftGroup(node.op, node.children.map(draftOf)) : draftRule(node)
+}
+
+/**
+ * 저장된 필터를 초안 트리로 읽는다. 없으면 빈 AND 그룹 · 규칙 하나뿐이면 그 규칙을 든 AND 그룹이다(저장은 그룹 모양으로 돌아간다).
+ * 쓰기 검증을 못 넘는 트리(깊이 · 항목 상한 — 머리말)만 편집 불가다.
+ */
+export function readDraft(filter: FilterNode | null): ReadDraft {
+  if (filter === null) return { editable: true, root: draftGroup('and') }
+  if (treeDepth(filter) > MAX_FILTER_DEPTH || hasOversizedGroup(filter)) return { editable: false }
+  return { editable: true, root: isGroup(filter) ? (draftOf(filter) as DraftGroup) : draftGroup('and', [draftRule(filter)]) }
+}
+
+/** 저장된 필터의 모든 규칙(깊이 상관없이 · 차례대로) — 칩의 수 · 사람 · 행 이름을 물을 때 쓴다. */
+export function filterLeaves(filter: FilterNode | null | undefined): FilterLeaf[] {
+  if (filter === null || filter === undefined) return []
+  return isGroup(filter) ? filter.children.flatMap(filterLeaves) : [filter]
+}
+
+/**
+ * 칩에 쓰는 줄들 — 루트가 AND 면 위의 항목마다 한 줄(평평한 AND 는 예전과 같다) · 루트가 OR(둘 이상)이면 "… 또는 …" 한 줄이다.
+ * 하위 그룹은 괄호로 묶어 한 덩어리로 말한다. `leaf` 가 규칙 하나를 말로 바꾼다(`describeRule`).
+ */
+export function describeFilterChips(filter: FilterNode | null, leaf: (rule: FilterRule) => string): string[] {
+  if (filter === null) return []
+  const say = (node: FilterNode): string =>
+    isGroup(node) ? `(${node.children.map(say).join(node.op === 'or' ? ' 또는 ' : ' 그리고 ')})` : leaf(node)
+  if (!isGroup(filter)) return [leaf(filter)]
+  if (filter.op === 'or' && filter.children.length > 1) return [filter.children.map(say).join(' 또는 ')]
+  return filter.children.map(say)
+}
+
+/** 이 깊이(루트 = 1)의 그룹에 하위 그룹을 둘 수 있나 — 하위 그룹의 층(깊이 + 1)이 `MAX_FILTER_DEPTH` 안이어야 한다(규칙은 층이 아니다). */
+export function canAddGroup(depth: number): boolean {
+  return depth + 1 <= MAX_FILTER_DEPTH
+}
+
+const mapGroup = (root: DraftGroup, key: number, edit: (group: DraftGroup) => DraftGroup): DraftGroup =>
+  root.key === key
+    ? edit(root)
+    : { ...root, items: root.items.map((item) => (isDraftGroup(item) ? mapGroup(item, key, edit) : item)) }
+
+/** 그룹 `groupKey` 의 끝에 항목을 더한다. 항목 상한이면 그대로다. */
+export function addItem(root: DraftGroup, groupKey: number, item: DraftItem): DraftGroup {
+  return mapGroup(root, groupKey, (g) => (g.items.length >= MAX_FILTER_GROUP_ITEMS ? g : { ...g, items: [...g.items, item] }))
+}
+
+/** 그룹 `groupKey`(깊이 `depth`)에 빈 하위 그룹을 더한다. 깊이 상한이면 그대로다. */
+export function addSubGroup(root: DraftGroup, groupKey: number, depth: number): DraftGroup {
+  return canAddGroup(depth) ? addItem(root, groupKey, draftGroup('and')) : root
+}
+
+/** 그룹의 `and`/`or` 를 바꾼다 — 그 그룹 전체의 `op` 가 바뀐다. */
+export function setGroupOp(root: DraftGroup, groupKey: number, op: FilterGroup['op']): DraftGroup {
+  return mapGroup(root, groupKey, (g) => (g.op === op ? g : { ...g, op }))
+}
+
+/** 규칙(또는 그룹) 하나를 뺀다 — 루트는 못 뺀다. */
+export function removeItem(root: DraftGroup, key: number): DraftGroup {
+  return {
+    ...root,
+    items: root.items.filter((item) => item.key !== key).map((item) => (isDraftGroup(item) ? removeItem(item, key) : item)),
+  }
+}
+
+/** 규칙 하나의 내용을 바꾼다(키는 그대로). */
+export function replaceRule(root: DraftGroup, key: number, rule: FilterRule): DraftGroup {
+  return {
+    ...root,
+    items: root.items.map((item) =>
+      isDraftGroup(item) ? replaceRule(item, key, rule) : item.key === key ? { key, rule } : item,
+    ),
+  }
 }
 
 export function operatorsOf(
@@ -102,20 +212,50 @@ export function toFilter(
   types: ReadonlyMap<string, FilterableType>,
   catalog: readonly OperatorCatalogEntry[],
 ): FilterNode | null {
-  const children: FilterLeaf[] = []
-  for (const rule of rules) {
-    const type = types.get(rule.property_id)
-    if (!isComplete(rule, type, catalog)) continue
-    // 값이 필요 없는 연산자(`is_empty`)에는 값을 싣지 않는다. 연산자를 바꾸기 전의
-    // 값이 남아 있으면 저장된 AST 가 뜻과 다른 것을 들고 있게 된다.
-    const arity = entryOf(catalog, type as FilterableType, rule.operator)?.arity
-    children.push(
-      arity === 0
-        ? { property_id: rule.property_id, operator: rule.operator }
-        : { property_id: rule.property_id, operator: rule.operator, value: rule.value },
-    )
+  return toFilterTree(draftGroup('and', rules.map(draftRule)), types, catalog)
+}
+
+/** 규칙 하나 → 저장할 규칙. 덜 찬 · 지워진 속성이면 `null`. */
+function leafOf(
+  rule: FilterRule,
+  types: ReadonlyMap<string, FilterableType>,
+  catalog: readonly OperatorCatalogEntry[],
+): FilterLeaf | null {
+  const type = types.get(rule.property_id)
+  if (!isComplete(rule, type, catalog)) return null
+  // 값이 필요 없는 연산자(`is_empty`)에는 값을 싣지 않는다. 연산자를 바꾸기 전의
+  // 값이 남아 있으면 저장된 AST 가 뜻과 다른 것을 들고 있게 된다.
+  const arity = entryOf(catalog, type as FilterableType, rule.operator)?.arity
+  return arity === 0
+    ? { property_id: rule.property_id, operator: rule.operator }
+    : { property_id: rule.property_id, operator: rule.operator, value: rule.value }
+}
+
+/**
+ * 초안 트리 → 저장할 필터(FG-1). 덜 찬 규칙 · 지워진 속성의 규칙 · 비는 그룹을 뺀다(머리말). 항목이 하나뿐인 하위 그룹은 그대로 둔다.
+ * 규칙을 하나도 못 건지면 `null`. 깊이는 `MAX_FILTER_DEPTH` 를 넘지 않는다 — 규칙을 가질 수 없는 깊이의 그룹은 빠진다(패널이 그런
+ * 그룹을 만들지 않으므로 방어다).
+ */
+export function toFilterTree(
+  root: DraftGroup,
+  types: ReadonlyMap<string, FilterableType>,
+  catalog: readonly OperatorCatalogEntry[],
+): FilterGroup | null {
+  const build = (group: DraftGroup, depth: number): FilterGroup | null => {
+    const children: FilterNode[] = []
+    for (const item of group.items) {
+      if (isDraftGroup(item)) {
+        if (!canAddGroup(depth)) continue
+        const sub = build(item, depth + 1)
+        if (sub !== null) children.push(sub)
+      } else {
+        const leaf = leafOf(item.rule, types, catalog)
+        if (leaf !== null) children.push(leaf)
+      }
+    }
+    return children.length === 0 ? null : { op: group.op, children }
   }
-  return children.length === 0 ? null : { op: 'and', children }
+  return build(root, 1)
 }
 
 /**

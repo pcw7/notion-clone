@@ -337,13 +337,12 @@ describe('validateFilter — 쓰기 경로', () => {
   })
 
   test('★ 깊이 상한', () => {
-    const nest = (depth: number): FilterNode =>
-      depth === 0
-        ? { property_id: 'pNum', operator: 'is_empty' }
-        : { op: 'and', children: [nest(depth - 1)] }
-    // 루트를 layer 1 로 센다 <C-15>.
-    assert.ok(ok(nest(MAX_FILTER_DEPTH - 1)))
-    assert.equal(ok(nest(MAX_FILTER_DEPTH)), false)
+    // 그룹 `groups` 겹 안의 규칙 하나 — 층은 그룹만 센다(루트 그룹 = 1 · 결정표 13 · 04 630행)
+    const nest = (groups: number): FilterNode =>
+      groups === 0 ? { property_id: 'pNum', operator: 'is_empty' } : { op: 'and', children: [nest(groups - 1)] }
+    assert.ok(ok(nest(0)), '루트가 규칙 하나인 필터')
+    assert.ok(ok(nest(MAX_FILTER_DEPTH)), '3층 그룹 안의 규칙은 층을 늘리지 않는다')
+    assert.equal(ok(nest(MAX_FILTER_DEPTH + 1)), false, '4층 그룹은 거부')
   })
 
   test('항목 수 상한', () => {
