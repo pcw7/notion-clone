@@ -1409,6 +1409,34 @@ export function BodyEditor({
     }
   }, [workspaceId, pageId, router])
 
+  /**
+   * 표를 데이터베이스로 바꾸기(TD-1 · F-01-18) — 서버 명령이다. 표를 고친 편집이 서버에 쌓인 뒤에 부른다(서버가 읽는 표가 낡지 않게).
+   * 바뀐 본문(표 자리에 데이터베이스)은 동기화로 온다 — 로컬에는 아무것도 하지 않는다. 되돌리기로는 돌아가지 않는다(버전 기록에 남는다).
+   */
+  const convertTableToDatabase = useCallback(async (tableBlockId: string) => {
+    const connection = connectionRef.current
+    if (!connection) return
+    try {
+      await Promise.race([
+        connection.confirm(),
+        sleep(CONFIRM_TIMEOUT_MS).then(() => {
+          throw new Error('timeout')
+        }),
+      ])
+    } catch {
+      setStatus({ kind: 'error', message: '연결이 끊겨 표를 바꾸지 못했습니다. 연결이 돌아오면 다시 시도해 주세요.' })
+      return
+    }
+    const { requestTableToDatabase } = await import('@/lib/editor/table-to-database-client')
+    const outcome = await requestTableToDatabase(workspaceId, pageId, tableBlockId)
+    if (!outcome.ok) {
+      setStatus({ kind: 'error', message: outcome.message })
+      return
+    }
+    // 사이드바 · 하위 페이지 목록은 서버 렌더다.
+    router.refresh()
+  }, [workspaceId, pageId, router])
+
   // ── 블록 수식의 입력창 (Phase 2 1a) ─────────────────────────────────
 
   /**
@@ -2359,6 +2387,7 @@ export function BodyEditor({
           openMenuRef={openMenuRef}
           onNotice={(message) => setStatus({ kind: 'notice', message })}
           onCodeMenu={openCodeUi}
+          onTableToDatabase={(blockId) => void convertTableToDatabase(blockId)}
         />
 
         {/* 표의 손잡이(Phase 2 1d-2) — 행 · 열 넣기 · 지우기 · 끝에 더하기. 읽기 전용이면 그리지 않는다(컴포넌트가 본다). */}

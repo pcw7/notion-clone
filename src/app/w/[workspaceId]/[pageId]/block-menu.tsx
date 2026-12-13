@@ -64,9 +64,11 @@ export type BlockMenuProps = {
   onNotice: (message: string) => void
   /** 코드 블록의 언어 목록 · 캡션 입력을 연다(8a-2) — 둘 다 편집기 밖의 오버레이다(`body-editor.tsx`). */
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
+  /** 표를 데이터베이스로 바꾼다(TD-1) — 서버에 쌓인 뒤 요청해야 해서 협업 연결을 가진 편집기가 한다(`body-editor.tsx`). */
+  onTableToDatabase?: (blockId: string) => void
 }
 
-export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu }: BlockMenuProps) {
+export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
   const [items] = useState(() => blockMenuItems(view.state, deps, ownHostsOf([window.location.origin])))
   const [cursor, setCursor] = useState<MenuCursor>(() => ({ index: firstEnabled(items), sub: null }))
@@ -142,6 +144,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
         break
       case 'table_edit':
         editTableCommand(action.blockId, action.change, deps.newId)(view.state, dispatch)
+        break
+      case 'table_to_database':
+        onTableToDatabase?.(action.blockId)
         break
       case 'embed_swap':
         swapBookmarkEmbedCommand(action.blockId, ownHostsOf([window.location.origin]))(view.state, dispatch)
@@ -267,6 +272,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
                         </span>
                       )}
                       {child.label}
+                      {child.description !== undefined && <span className="blk-menu-hint">{child.description}</span>}
                     </span>
                     {child.checked && <span aria-hidden>✓</span>}
                   </button>

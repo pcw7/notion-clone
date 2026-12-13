@@ -51,9 +51,9 @@ import { canOpenDatabase } from './row-access.ts'
 import { isLocked } from '../permissions/lock.ts'
 import { orderKeyBetween } from '../block/order-key.ts'
 import { listAncestors, lockParentPage, nextSiblingKey, PageError, titleFromPlainText, plainTitleOf, type PageSummary } from '../block/page.ts'
-import { openPageBody } from '../block/body-write.ts'
+import { openPageBody, type PageBodyWrite } from '../block/body-write.ts'
 import { emitDataSourceEventIn, emitNodeEventIn } from '../api/webhook-emit.ts'
-import { appendPageRef, placePageRefAt } from '../block/page-refs.ts'
+import { appendPageRef, placePageRefAt, replaceBlockWithRef } from '../block/page-refs.ts'
 import { pageIconJson, parsePageIconInput, readPageIcon, samePageIcon, type PageIcon } from '../block/page-icon.ts'
 import { isUsableIcon, moveIconFileReference } from '../file/icon-reference.ts'
 import { indexPageTitle } from '../search/index-page.ts'
@@ -365,6 +365,13 @@ export async function createInlineDatabase(
     readonly linkedDataSourceId?: string
     /** 템플릿(VF-5) — `wiki` 면 위키의 모양(속성 · 뷰 셋)을 같은 트랜잭션에서 입힌다. 연결된 데이터베이스와는 함께 쓰지 않는다. */
     readonly template?: 'wiki'
+    /**
+     * 표를 데이터베이스로 바꾸기(TD-1) — 부르는 쪽이 이미 연(`openPageBody`) 부모 본문. 주면 다시 열지 않고 이것을 쓴다(본문에서 표를
+     * 읽어야 만들 것이 정해지므로 먼저 연다). `createInlineDatabaseIn`(트랜잭션 안)만 받는다.
+     */
+    readonly openedBody?: PageBodyWrite
+    /** 주면 `at` 처럼 그 뒤에 두지 않고 **그 블록을 본문에서 빼고 그 자리에** 참조를 세운다(한 편집 · TD-1). `at` 보다 앞선다. */
+    readonly replaceBlockId?: string
   },
 ): Promise<DatabaseResult<CreatedDatabase>> {
   return withCommandTransaction((tx) => createInlineDatabaseIn(tx, ctx, input))
@@ -397,7 +404,7 @@ export async function createInlineDatabaseIn(
     throw e
   }
   // 하위 페이지와 같다 — 행을 넣기 **전에** 부모 본문을 연다(명령이 자기가 바꾼 것을 자기가 쓰는 순서 · `body-write.ts` 머리말).
-  const parentBody = await openPageBody(tx, ctx, placement.parentId)
+  const parentBody = input.openedBody ?? (await openPageBody(tx, ctx, placement.parentId))
   const orderKey = await nextSiblingKey(tx, placement.parentId)
   const id = randomUUID()
   await tx.query(
@@ -420,7 +427,13 @@ export async function createInlineDatabaseIn(
     await applyWikiTemplate(tx, { workspaceId: ctx.workspaceId, databaseId: id, dataSourceId: value.dataSourceId, defaultViewId: value.defaultViewId })
   }
 
-  parentBody.change(input.at ? placePageRefAt(id, input.at, 'database') : appendPageRef(null, id, 'database'))
+  parentBody.change(
+    input.replaceBlockId
+      ? replaceBlockWithRef(id, input.replaceBlockId, 'database')
+      : input.at
+        ? placePageRefAt(id, input.at, 'database')
+        : appendPageRef(null, id, 'database'),
+  )
   const result = await parentBody.finish()
   if (!result.ok && result.reason === 'page_ref_too_deep') return { ok: false, reason: 'too_deep' } as const
   if (!result.ok) throw new Error(`본문 투영이 인라인 데이터베이스 생성을 거부했다(${result.reason}): ${placement.parentId}`)
