@@ -8,6 +8,9 @@
 
 export const NO_ACCESS_TITLE = '이 페이지를 볼 권한이 없습니다'
 export const NO_ACCESS_HINT = '이 페이지를 공유할 수 있는 사람에게 접근을 요청할 수 있습니다.'
+/** 풀페이지 데이터베이스(RQ-2) — 멤버만(밖의 사람의 데이터베이스 주소는 404). */
+export const DATABASE_NO_ACCESS_TITLE = '이 데이터베이스를 볼 권한이 없습니다'
+export const DATABASE_NO_ACCESS_HINT = '이 데이터베이스를 공유할 수 있는 사람에게 접근을 요청할 수 있습니다.'
 /** 요청을 보낸 뒤 — 무시된 요청도 요청한 사람에게는 이렇게 보인다(무시를 알리지 않는다 · 정본 [보강] 접근 요청 ③). */
 export const REQUEST_SENT = '접근을 요청했습니다. 허락되면 인박스로 알려 드립니다.'
 
@@ -41,6 +44,7 @@ export function requestKindLabel(kind: string): string {
 const LEVEL_LABEL: Readonly<Record<string, string>> = {
   view: '읽기',
   comment: '댓글',
+  edit_content: '내용 편집',
   edit: '편집',
   full_access: '전체 권한',
 }
@@ -49,10 +53,10 @@ export type ApproveLevelOption = { readonly value: string; readonly label: strin
 
 /**
  * 허락할 때 고를 레벨 — 좁은 것부터(첫째가 기본이다 · 요청한 사람은 레벨을 고르지 않았다). **게스트에게는 전체 권한이 없다** —
- * 서버도 거부하지만(`guest_level`) 고를 수 없는 것을 보여 주지 않는다.
+ * 서버도 거부하지만(`guest_level`) 고를 수 없는 것을 보여 주지 않는다. **데이터베이스**(RQ-2)에는 "내용 편집"이 더 선다(페이지에는 없는 레벨).
  */
-export function approveLevelOptions(guest: boolean): ApproveLevelOption[] {
-  const values = guest ? ['view', 'comment', 'edit'] : ['view', 'comment', 'edit', 'full_access']
+export function approveLevelOptions(guest: boolean, database = false): ApproveLevelOption[] {
+  const values = ['view', 'comment', ...(database ? ['edit_content'] : []), 'edit', ...(guest ? [] : ['full_access'])]
   return values.map((value) => ({ value, label: LEVEL_LABEL[value] as string }))
 }
 
@@ -141,8 +145,12 @@ export function accessInboxLine(
   }
 }
 
-/** 인박스에서 그 줄을 누르면 갈 곳 — 요청은 공유 패널을 연 채로(`?share=1`), 나머지는 페이지. */
-export function inboxHref(workspaceId: string, pageId: string, kind: string): string {
+/**
+ * 인박스에서 그 줄을 누르면 갈 곳 — 요청은 공유 패널을 연 채로(`?share=1`), 나머지는 페이지. 줄의 노드가 데이터베이스면(`database` · RQ-2 —
+ * 접근 요청 · 허락) 데이터베이스 주소(`/db/…`)다 — 페이지 주소는 데이터베이스 id 를 열지 않는다.
+ */
+export function inboxHref(workspaceId: string, pageId: string, kind: string, database = false): string {
   if (kind === 'template_repeat_paused') return `/w/${workspaceId}/db/${pageId}` // 반복 멈춤(RP-3) — 줄의 페이지는 표다
-  return kind === 'access_requested' ? `/w/${workspaceId}/${pageId}?share=1` : `/w/${workspaceId}/${pageId}`
+  const base = database ? `/w/${workspaceId}/db/${pageId}` : `/w/${workspaceId}/${pageId}`
+  return kind === 'access_requested' ? `${base}?share=1` : base
 }

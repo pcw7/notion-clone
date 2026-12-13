@@ -15,43 +15,43 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 
-import { REQUEST_MESSAGE_MAX, isRequestMessageTooLong, normalizeRequestMessage } from '@/lib/permissions/access-request-message'
-
 import {
+  DATABASE_NO_ACCESS_HINT,
+  DATABASE_NO_ACCESS_TITLE,
   NO_ACCESS_HINT,
   NO_ACCESS_TITLE,
   OUTSIDER_NO_ACCESS_HINT,
   OUTSIDER_REQUEST_SENT,
-  REQUEST_MESSAGE_LABEL,
-  REQUEST_MESSAGE_PLACEHOLDER,
-  REQUEST_MESSAGE_TOGGLE,
   REQUEST_SENT,
   accessRequestFailureMessage,
-  requestMessageCounter,
 } from '../access-request-messages'
 import { NoticeBack } from '../notice-back'
+import { RequestMessageField, requestMessageOf } from './request-message-field'
 
 export function NoAccess({
   workspaceId,
   pageId,
   requested,
   outsider = false,
+  target = 'page',
 }: {
   workspaceId: string
+  /** 요청의 노드 id — `target` 이 `database` 면 데이터베이스 id 다(요청 라우트가 둘 다 받는다). */
   pageId: string
   requested: boolean
   /** 워크스페이스 밖의 사람인가(7g-2) — 문구만 바뀐다. */
   outsider?: boolean
+  /** 무엇을 열려다 왔나(RQ-2) — 풀페이지 데이터베이스면 문구만 바뀐다(밖의 사람은 데이터베이스에 오지 않는다). */
+  target?: 'page' | 'database'
 }) {
   const router = useRouter()
   const [sent, setSent] = useState(requested)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // 요청에 붙이는 글(RQ-1) — 접힌 채로 시작한다. 길이는 서버와 같은 다듬기 · 코드 포인트로 센다.
-  const [composing, setComposing] = useState(false)
   const [message, setMessage] = useState('')
-  const trimmed = normalizeRequestMessage(message)
-  const tooLong = trimmed !== null && isRequestMessageTooLong(trimmed)
+  const { trimmed, tooLong } = requestMessageOf(message)
+  const database = target === 'database'
 
   async function request(): Promise<void> {
     if (tooLong) return
@@ -86,43 +86,15 @@ export function NoAccess({
       data-testid="no-access"
       className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-4 px-6 py-12 text-center"
     >
-      <h1 className="text-lg font-semibold">{NO_ACCESS_TITLE}</h1>
+      <h1 className="text-lg font-semibold">{database ? DATABASE_NO_ACCESS_TITLE : NO_ACCESS_TITLE}</h1>
       {sent ? (
         <p data-testid="access-requested" role="status" className="text-sm text-neutral-500">
           {outsider ? OUTSIDER_REQUEST_SENT : REQUEST_SENT}
         </p>
       ) : (
         <>
-          <p className="text-sm text-neutral-500">{outsider ? OUTSIDER_NO_ACCESS_HINT : NO_ACCESS_HINT}</p>
-          {composing ? (
-            <div className="flex w-full flex-col gap-1 text-left">
-              <textarea
-                data-testid="access-request-message-input"
-                aria-label={REQUEST_MESSAGE_LABEL}
-                placeholder={REQUEST_MESSAGE_PLACEHOLDER}
-                rows={3}
-                value={message}
-                disabled={busy}
-                onChange={(e) => setMessage(e.target.value)}
-                className="w-full resize-none rounded-md border border-neutral-300 bg-transparent px-2 py-1.5 text-sm dark:border-neutral-700"
-              />
-              <span
-                data-testid="access-request-message-count"
-                className={`text-right text-xs ${tooLong ? 'text-red-600 dark:text-red-400' : 'text-neutral-400'}`}
-              >
-                {requestMessageCounter(trimmed === null ? 0 : [...trimmed].length, REQUEST_MESSAGE_MAX)}
-              </span>
-            </div>
-          ) : (
-            <button
-              type="button"
-              data-testid="access-request-message-toggle"
-              onClick={() => setComposing(true)}
-              className="text-xs text-neutral-500 underline underline-offset-2"
-            >
-              {REQUEST_MESSAGE_TOGGLE}
-            </button>
-          )}
+          <p className="text-sm text-neutral-500">{outsider ? OUTSIDER_NO_ACCESS_HINT : database ? DATABASE_NO_ACCESS_HINT : NO_ACCESS_HINT}</p>
+          <RequestMessageField value={message} onChange={setMessage} disabled={busy} />
           <button
             type="button"
             data-testid="access-request"

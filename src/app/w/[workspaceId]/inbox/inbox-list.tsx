@@ -51,6 +51,8 @@ export type InboxRow = {
   pageTitle: string
   /** 그 페이지의 아이콘(8c-2) — 없으면 null(기본 글리프). */
   pageIcon: PageIcon | null
+  /** 줄의 노드가 데이터베이스인가(RQ-2) — 접근 요청 · 허락 줄이 `/db/…` 로 간다. 옛 응답이면 없다. */
+  database?: boolean
   notificationIds: string[]
   count: number
   unreadCount: number
@@ -317,7 +319,7 @@ export function InboxList({
             <li key={`${item.groupKey}:${item.pageId}`} data-testid="inbox-item" data-group={item.groupKey} className="flex flex-col gap-1 rounded-md px-3 py-3 hover:bg-[rgba(33,27,23,0.05)] dark:hover:bg-white/5">
               <div className="flex items-center justify-between gap-2">
                 <Link
-                  href={inboxHref(workspaceId, item.pageId, item.kind)}
+                  href={inboxHref(workspaceId, item.pageId, item.kind, item.database ?? false)}
                   className="text-sm font-medium hover:underline underline-offset-4"
                 >
                   <PageIconView icon={item.pageIcon} fallback className="mr-1.5 align-[-0.125em]" />

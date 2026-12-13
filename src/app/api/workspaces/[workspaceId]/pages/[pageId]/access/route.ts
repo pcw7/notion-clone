@@ -14,6 +14,8 @@
  * 정확히 "1명 제거가 전원 상실이 되는" 사고다.
  *
  * 그래서 계약을 동작 이름으로 드러낸다: `grant` · `revoke` · `restrict` · `inherit`.
+ *
+ * `pageId` 는 노드 id 다 — 풀페이지 데이터베이스의 공유 패널도 이 라우트를 쓴다(6f-1). 접근 요청 · 편집 권한 요청 상태(RQ-2)도 같다.
  */
 
 import { asBlockId, isUuid } from '@/lib/ids'
