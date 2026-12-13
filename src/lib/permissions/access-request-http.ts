@@ -23,6 +23,10 @@ const STATUS: Readonly<Record<AccessRequestFailure | AccessDecisionFailure, numb
   guest_limit: 403,
   // 보안 정책(6e-1) — 멤버의 게스트 공유를 막았다
   policy_disabled: 403,
+  // 메시지가 500자를 넘는다 · 문자열이 아니다(RQ-1)
+  invalid_message: 400,
+  // 요청한 사람 하나의 수 제한(RQ-1 — 지난 1시간 새 요청 10개 · 열린 요청 30개)
+  rate_limited: 429,
 }
 
 export function accessRequestResponse(failure: { readonly reason: AccessRequestFailure | AccessDecisionFailure }): Response {

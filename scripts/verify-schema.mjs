@@ -8510,6 +8510,16 @@ try {
     if (JSON.stringify(ent.map((r) => [r.code, r.kind, r.value])) === JSON.stringify([['business', 'boolean', false], ['enterprise', 'boolean', true], ['free', 'boolean', false], ['plus', 'boolean', false]])) {
       ok('AR-1 ⑤ 엔타이틀먼트 admin.custom_roles — Enterprise 만 true')
     } else fail(`AR-1 ⑤ 엔타이틀먼트 admin.custom_roles 가 요금제와 맞지 않는다 — ${JSON.stringify(ent)}`)
+
+    // RQ-1(0199) — 요청한 사람 단위의 수 제한이 세는 색인 둘
+    for (const [name, needles] of [
+      ['ix_access_request_rate', ['(workspace_id, requester_id, created_at DESC)']],
+      ['ix_access_request_open_by_requester', ['(workspace_id, requester_id)', "status = 'pending'"]],
+    ]) {
+      const def = (await client.query(`SELECT indexdef FROM pg_indexes WHERE indexname = $1`, [name])).rows[0]?.indexdef ?? ''
+      if (needles.every((n) => def.includes(n))) ok(`${name} — 있다(0199)`)
+      else fail(`${name} 가 다르다: ${def}`)
+    }
   }
 
   await client.query('ROLLBACK')

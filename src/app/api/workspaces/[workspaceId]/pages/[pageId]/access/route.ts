@@ -144,6 +144,8 @@ export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
           kind: r.kind,
           requestedLevel: r.requestedLevel,
           createdAt: r.createdAt.toISOString(),
+          // 요청한 사람이 붙인 글(RQ-1) — 이 목록은 공유할 수 있는 사람에게만 간다(위의 `canManage`)
+          message: r.message,
         }))
       : [],
     editRequest,

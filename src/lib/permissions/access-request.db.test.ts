@@ -449,13 +449,13 @@ describe('⑨ 인박스', () => {
     const before = await line()
     assert.ok(before, '관리자의 인박스에 요청이 없다')
     assert.equal(before.count, 2, '한 페이지의 요청이 한 줄로 접히지 않았다')
-    assert.deepEqual(before.access, { requesterName: '둘째 요청자', status: 'pending', kind: 'page_access' })
+    assert.deepEqual(before.access, { requesterName: '둘째 요청자', status: 'pending', kind: 'page_access', message: null })
     assert.deepEqual(await listInbox(second.ctx), [], '허락 전에 요청한 사람의 인박스에 무언가 있다')
 
     assert.ok((await approveAccessRequest(boss.ctx, id, 'comment')).ok)
     assert.deepEqual(
       (await line())?.access,
-      { requesterName: '둘째 요청자', status: 'approved', kind: 'page_access' },
+      { requesterName: '둘째 요청자', status: 'approved', kind: 'page_access', message: null },
       '지금 상태를 읽지 않는다',
     )
     const mine = await listInbox(second.ctx)
@@ -535,7 +535,7 @@ describe('⑪ 편집 권한 요청 (7e-2)', () => {
     assert.equal(await noAccessState(reader.ctx, doc), null, '볼 수 있는 사람에게 요청 화면은 없다')
 
     const line = (await listInbox(boss.ctx)).find((i) => i.pageId === doc && i.kind === 'access_requested')
-    assert.deepEqual(line?.access, { requesterName: '읽기만', status: 'pending', kind: 'edit_access' })
+    assert.deepEqual(line?.access, { requesterName: '읽기만', status: 'pending', kind: 'edit_access', message: null })
   })
 
   test('★ 목록에 종류 · 요청 레벨이 서고 · 허락하면 고친다 · 이미 고칠 수 있게 된 사람의 요청은 세우지 않는다(다시 잃으면 선다)', async (t) => {
