@@ -23,8 +23,9 @@ import { cache } from 'react'
 import { asWorkspaceId } from '../ids.ts'
 import { enableRequestMemo } from '../permissions/request-memo.ts'
 import { resolveOutsiderContext, type OutsiderContext } from './outsider-context.ts'
-import { loginHref, ORIGINAL_PATH_HEADER } from './next-path.ts'
-import { readSessionToken } from './session-cookie.ts'
+import { accountsForWorkspace, type DeepLinkChoice } from './deeplink-accounts.ts'
+import { deepLinkDestination, loginHref, ORIGINAL_PATH_HEADER } from './next-path.ts'
+import { readAccountTokens, readSessionToken } from './session-cookie.ts'
 import { resolveSessionContext, type SessionContext } from './session-context.ts'
 
 /** proxy 가 싣는 원래 주소(`/w/…` 만) — 머리가 없으면 null(`loginHref` 가 next 를 뺀다). `loginHref` 가 다시 검사한다. */
@@ -56,6 +57,28 @@ export type PageVisitor = { readonly member: SessionContext } | { readonly outsi
  * 요청의 `resolveSessionContext` 결과를 다시 줄 뿐이다(던진 것 — `redirect` · `notFound` — 도 같이 다시 던진다).
  */
 export const requirePageVisitor = cache(async (rawWorkspaceId: string): Promise<PageVisitor> => {
+  const visit = await visitPage(rawWorkspaceId)
+  if ('member' in visit) return visit
+  if ('outsider' in visit) return { outsider: visit.outsider }
+  notFound()
+})
+
+/** 레이아웃이 보는 방문 — 멤버 · 밖의 사람 · 어느 쪽도 아님(`blocked` · 404 로 끝날 사람). 뒤의 둘은 다른 계정으로 열 길(`choice`)을 함께 든다. */
+export type PageVisit =
+  | { readonly member: SessionContext }
+  | { readonly outsider: OutsiderContext; readonly choice: DeepLinkChoice | null }
+  | { readonly blocked: true; readonly choice: DeepLinkChoice }
+
+/**
+ * 딥링크의 계정 고르기(MA-1 · 정본 §3.2 [보강 MA-1]) — 지금 계정이 이 워크스페이스의 멤버가 아니고(`not_a_member` · `member_inactive`) 이
+ * 브라우저에 함께 로그인한 **다른 계정이 들어올 수 있으면** 그 계정들을 `choice` 로 든다. 레이아웃이 밖의 사람 요청 화면 · 404 **보다 먼저**
+ * "다른 계정으로 열 수 있습니다"를 세운다. 어느 계정도 못 들어오면 `choice` 는 없고 지금까지와 같다(없는 워크스페이스와 구별되지 않는다).
+ * 멤버십이 없는 사람이 아니면(로그인 안 됨 · 2단계 인증 · SSO · 지운 워크스페이스) 묻지 않는다. 새 발급자가 아니다 — 계정은 고르기만 하고
+ * 바꾸기는 POST `switch-account` 가 한다.
+ *
+ * 한 요청에 한 번(React `cache`) — 레이아웃과 페이지가 같은 답을 본다.
+ */
+export const visitPage = cache(async (rawWorkspaceId: string): Promise<PageVisit> => {
   let workspaceId
   try {
     workspaceId = asWorkspaceId(rawWorkspaceId)
@@ -76,8 +99,15 @@ export const requirePageVisitor = cache(async (rawWorkspaceId: string): Promise<
     redirect(loginHref(await originalPath()))
   }
   if (session.reason === 'not_a_member' || session.reason === 'member_inactive') {
-    const outsider = await resolveOutsiderContext(token, workspaceId)
-    if (outsider !== null) return { outsider }
+    const [outsider, others] = await Promise.all([resolveOutsiderContext(token, workspaceId), readAccountTokens()])
+    const choice = await accountsForWorkspace(others.filter((t) => t !== token), workspaceId)
+    if (outsider !== null) return { outsider, choice }
+    if (choice !== null) return { blocked: true, choice }
   }
   notFound()
 })
+
+/** 계정 고르기 화면이 쓸 것 — 이름 · 이메일 · 워크스페이스 이름 · 원래 주소(`safeNextPath` · 아니면 그 워크스페이스의 홈). */
+export async function accountChoiceProps(workspaceId: string, choice: DeepLinkChoice) {
+  return { workspaceId, workspaceName: choice.workspaceName, accounts: choice.accounts, destination: deepLinkDestination(await originalPath(), workspaceId) }
+}

@@ -7,7 +7,7 @@
  * 로그인 라우트는 세션 쿠키를 쓰기 **전에** 읽어 두어야 한다(`finishLogin` 의 `before`) — 쓴 뒤에 읽으면 앞의 활성 세션을 잃는다.
  */
 
-import { planLogin, type AccountsPlan, type TokenInfo } from './account-set.ts'
+import { planLogin, planSwitch, type AccountsPlan, type TokenInfo } from './account-set.ts'
 import { describeTokens, revokeTokens } from './accounts.ts'
 import type { IssuedSession } from './session.ts'
 import { clearSessionCookie, readAccountTokens, readSessionToken, setAccountTokens, setSessionCookie } from './session-cookie.ts'
@@ -39,6 +39,20 @@ export async function applyAccountsPlan(plan: AccountsPlan, known: BrowserAccoun
     if (next !== undefined) await setSessionCookie({ sessionId: '', token: next.token, expiresAt: next.expiresAt })
   }
   await setAccountTokens(plan.others)
+}
+
+/**
+ * 목록의 그 사람으로 바꾼다(`planSwitch` → 폐기 · 쿠키) — JSON 길(스위처)과 폼 길(계정 고르기 · MA-1)이 이 하나를 쓴다.
+ * 둘째 단계 전의 세션이어도 바꾸고 `mfaRequired` 로 알린다.
+ */
+export async function switchAccount(
+  userId: string,
+): Promise<{ readonly ok: true; readonly mfaRequired: boolean } | { readonly ok: false; readonly reason: 'not_found' | 'signed_out' }> {
+  const accounts = await readAccounts()
+  const result = planSwitch({ active: accounts.active, others: accounts.others, userId })
+  if (!result.ok) return { ok: false, reason: result.reason }
+  await applyAccountsPlan(result.plan, accounts, 'superseded')
+  return { ok: true, mfaRequired: result.mfaPending }
 }
 
 /**
