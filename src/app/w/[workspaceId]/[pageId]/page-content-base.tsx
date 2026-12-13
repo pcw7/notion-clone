@@ -320,7 +320,6 @@ export async function PageContentBase({
             lockUrl={`/api/workspaces/${workspaceId}/pages/${page.id}/lock`}
             locked={lock?.locked ?? false}
             canToggle={lock?.canToggle ?? false}
-            reloadOnUnlock
             hint="잠긴 페이지 — 본문과 제목을 고칠 수 없습니다"
             note={lockNoteText}
             part="badge"
@@ -367,7 +366,6 @@ export async function PageContentBase({
               lockUrl={`/api/workspaces/${workspaceId}/pages/${page.id}/lock`}
               locked={lock?.locked ?? false}
               canToggle={lock?.canToggle ?? false}
-              reloadOnUnlock
               hint="잠긴 페이지 — 본문과 제목을 고칠 수 없습니다"
               note={lockNoteText}
               part="toggle"

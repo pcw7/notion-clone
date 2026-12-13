@@ -506,6 +506,9 @@ export function BodyEditor({
   template?: boolean
 }) {
   const router = useRouter()
+  /** 연결이 올라갔을 때(PU-1) 서버가 그리는 것을 다시 받는다 — 협업 연결을 만드는 효과가 router 에 매이지 않게 ref 로. */
+  const refreshRef = useRef(() => router.refresh())
+  refreshRef.current = () => router.refresh()
   const mountRef = useRef<HTMLDivElement | null>(null)
   /** 블록 핸들의 좌표 기준. 에디터 DOM 이 아니라 그 바깥 틀이다(`block-gutter.tsx`). */
   const frameRef = useRef<HTMLDivElement | null>(null)
@@ -2103,6 +2106,10 @@ export function BodyEditor({
         },
         // 접속자 표시(AW-1) — 다른 사람들(자기 연결 · 자기 다른 탭은 빼고 · 사람마다 하나)
         onPresence: (states, selfClientId) => setPeers(presencePeers(states, selfClientId, userId)),
+        // 권한이 올랐다(PU-1) — 연결은 새로고침 없이 고칠 수 있는 연결로 다시 붙고, 서버가 그리는 것(잠금 배너 · 머리의 잠금 표시)은 다시 받는다
+        onUpgraded: () => {
+          if (!disposed) refreshRef.current()
+        },
         onDiscarded: (discarded: DiscardedDoc) => {
           if (!discarded.unconfirmed) return
           const text = plainTextForBlocks(readBodyYDocWithSuggestions(discarded.doc, pageId).blocks)
@@ -2315,8 +2322,8 @@ export function BodyEditor({
     if (link.closed === 'misconfigured') return '협업 서버에 연결할 수 없습니다. 설정을 확인해 주세요.'
     if (link.reopening) return '다른 곳의 변경과 맞추는 중입니다. 잠시 편집할 수 없습니다.'
     if (locked) return '잠긴 페이지입니다 — 잠금을 풀어야 고칠 수 있습니다.'
-    // 열어 둔 사이에 권한이 줄었거나 누가 잠갔다 — 서버가 연결을 읽기 전용으로 다시 열었다. 풀리거나 권한이 돌아와도 연결은
-    // 올라가지 않는다(다시 열면 지금 상태로 연다).
+    // 열어 둔 사이에 권한이 줄었거나 누가 잠갔다 — 서버가 연결을 읽기 전용으로 다시 열었다. 풀리거나 권한이 돌아오면 서버가 그 연결을
+    // 다시 닫고(`upgraded`) 연결이 같은 문서로 다시 붙어 고칠 수 있게 된다(PU-1 — 새로고침이 없다).
     if (suggestOnly) return '코멘트 권한이라 제안만 할 수 있습니다 — 고친 내용은 제안으로 남고, 편집할 수 있는 사람이 수락합니다.'
     if (canEdit && link.readOnly === true) return '이 페이지를 고칠 수 없게 되어 읽기 전용입니다 — 권한이 바뀌었거나 페이지가 잠겼습니다.'
     if (!canEdit) return '읽기 전용입니다 — 이 페이지를 고칠 권한이 없습니다.'

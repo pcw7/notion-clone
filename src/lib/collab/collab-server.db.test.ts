@@ -323,6 +323,39 @@ describe('②-b 동기화 블록 사본의 연결(embed=1 · SB-3 · 정본 [보
     await waitFor('볼 수 없게 된 사본의 연결이 닫힌다', () => reader.closed.length > 0)
     assert.deepEqual(reader.closed, ['not_found'])
   })
+
+  test('★ 잠금 풀기(PU-1) — 읽기 전용이던 연결(사본 포함)이 upgraded 로 올라간다 · 볼 수만 있는 사람은 그대로 · 고칠 수 있는 연결은 건드리지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { workspaceId, owner, member, pageId, name } = await pageFixture(['원문'])
+    const viewer = await joinAs(workspaceId, await createUser('보기만'), 'member')
+    const third = await joinAs(workspaceId, await createUser('셋째'), 'member')
+    await restrict(owner, pageId, [[member, 'edit'], [viewer, 'view']])
+    const server = await startServer(t)
+    const embedUrl = `${server.url}?embed=1`
+
+    // 잠근 채로 붙는다 — 고칠 수 있는 사람도 읽기 전용으로 받는다
+    assert.equal((await setPageLock(owner.ctx, pageId, true)).ok, true)
+    const [plain, copy, watching] = [join(t, server.url, name, cookieOf(member)), join(t, embedUrl, name, cookieOf(member)), join(t, server.url, name, cookieOf(viewer))]
+    await ready(plain, copy, watching)
+    for (const connection of [plain, copy, watching]) assert.equal(connection.provider.authorizedScope, 'readonly')
+
+    // 풀면 고칠 수 있는 사람의 연결만 올라간다 — 닫는 이유는 `upgraded`(거부가 아니라 다시 붙으라는 뜻)
+    assert.equal((await setPageLock(owner.ctx, pageId, false)).ok, true)
+    await waitFor('풀면 읽기 전용이던 연결이 올라간다', () => plain.closed.length > 0 && copy.closed.length > 0)
+    assert.deepEqual([plain.closed, copy.closed], [['upgraded'], ['upgraded']])
+    await new Promise((resolve) => setTimeout(resolve, 300)) // 같은 판정 줄 안이다 — 볼 수만 있는 연결이 닫혔다면 이미 닫혔다
+    assert.deepEqual(watching.closed, [], '볼 수만 있는 사람의 연결은 풀어도 그대로다')
+
+    // 다시 붙으면 고칠 수 있는 연결로 받는다(받을 때의 판정이 문이다) · 사본도 같다
+    const [again, againCopy] = [join(t, server.url, name, cookieOf(member)), join(t, embedUrl, name, cookieOf(member))]
+    await ready(again, againCopy)
+    assert.deepEqual([again.provider.authorizedScope, againCopy.provider.authorizedScope], ['read-write', 'read-write'])
+
+    // 고칠 수 있는 연결은 다른 판정이 와도 건드리지 않는다
+    assert.equal((await grantAccess(owner.ctx, pageId, { type: 'user', id: third.userId }, 'view')).ok, true)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    assert.deepEqual([again.closed, againCopy.closed, watching.closed], [[], [], []])
+  })
 })
 
 // ── ③ 편집 ───────────────────────────────────────────────────────────
