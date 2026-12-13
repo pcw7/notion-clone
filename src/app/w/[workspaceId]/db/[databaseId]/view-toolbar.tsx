@@ -37,15 +37,10 @@ import { parseDraft } from '@/lib/database/cell-format'
 import { MAX_SORT_KEYS, isStatusGroupOperator, type FilterNode, type SortKey } from '@/lib/database/filter'
 import {
   addSort,
+  describeFilterChips,
   describeRule,
-  isComplete,
   moveSort,
-  operatorsOf,
-  readRules,
-  ruleFor,
-  toFilter,
-  withOperator,
-  type FilterRule,
+  readDraft,
   type RowTitleMap,
 } from '@/lib/database/filter-draft'
 import type { GroupBy } from '@/lib/database/group'
@@ -98,6 +93,8 @@ import type { MapLayout } from '@/lib/database/map'
 
 // 차트 패널의 내용은 "차트" 단추를 누를 때에야 읽는다(CH-6 · 번들 예산)
 const ChartPanel = dynamic(() => import('./chart-panel'))
+// 필터 패널(트리 편집 · FG-1)도 같다 — 규칙 · 그룹 편집의 JS 를 처음 받는 몫에서 뺀다
+const FilterPanel = dynamic(() => import('./filter-panel'))
 // 지도 패널도 같다(MP-2)
 const MapPanel = dynamic(() => import('./map-panel'))
 // 지운 속성 목록도 속성 패널이 설 때에야 읽는다(PR-1)
@@ -233,7 +230,7 @@ export function ViewToolbar({
     () => new Map<string, FilterableType>(filterColumns.map((c) => [c.propertyId, c.type])),
     [filterColumns],
   )
-  const read = readRules(filter)
+  const read = readDraft(filter)
   const hidden = columns.filter((c) => !c.visible).length
   // 패널에서 방금 고른 사람의 이름 — 저장 뒤 refresh 가 서버의 이름을 주기 전까지 칩이 이것으로 그린다
   const [pickedNames, setPickedNames] = useState<PeopleNames>({})
@@ -285,7 +282,7 @@ export function ViewToolbar({
     filter === null
       ? []
       : read.editable
-        ? read.rules.map((rule) =>
+        ? describeFilterChips(filter, (rule) =>
             describeRule(rule, filterColumns.find((c) => c.propertyId === rule.property_id), catalog, names, titles),
           )
         : ['고급 필터 (여기서 고칠 수 없음)']
@@ -524,185 +521,7 @@ function ToolbarButton({
 
 // ── 필터 ──────────────────────────────────────────────────────────────
 
-/** 규칙 줄의 안정 키. 인덱스를 키로 쓰면 규칙을 지울 때 값 입력칸의 초안이 옆 줄로 옮겨 간다. */
-let rowSeq = 0
-type Row = { readonly key: number; readonly rule: FilterRule }
-const toRow = (rule: FilterRule): Row => ({ key: (rowSeq += 1), rule })
-
-function FilterPanel({
-  workspaceId,
-  columns,
-  catalog,
-  filter,
-  types,
-  names,
-  onKnown,
-  relation,
-  canEdit,
-  onSave,
-  onClose,
-}: {
-  workspaceId: string
-  columns: FilterableColumn[]
-  catalog: OperatorCatalogEntry[]
-  filter: FilterNode | null
-  types: ReadonlyMap<string, FilterableType>
-  /** 사람 값의 이름(6g-2b). */
-  names: PeopleNames
-  onKnown: (known: PeopleNames) => void
-  /** relation 값의 행 고르개가 쓰는 것(10n-45) — 이 뷰의 표 · 고른 행의 제목. */
-  relation: { readonly dataSourceId: string; readonly titles: RowTitleMap; readonly onKnown: (known: RowTitleMap) => void }
-  canEdit: boolean
-  onSave: (next: FilterNode | null) => Promise<boolean>
-  onClose: () => void
-}) {
-  // 열 때 한 번 읽는다(머리말: 패널이 열려 있는 동안은 초안이 진실이다).
-  const [initial] = useState(() => readRules(filter))
-  const [rows, setRows] = useState<Row[]>(() => (initial.editable ? initial.rules.map(toRow) : []))
-  /** 마지막으로 저장한 필터(직렬화). 같으면 보내지 않는다 — 뷰 설정 저장마다 모두의 표가 다시 읽힌다. */
-  const saved = useRef<string | null>(null)
-
-  if (!initial.editable) {
-    return (
-      <Popover label="필터" testId="db-filter-panel" onClose={onClose}>
-        <p className="text-sm text-neutral-600 dark:text-neutral-300" data-testid="db-filter-not-editable">
-          이 뷰의 필터에는 OR 조건이나 묶음이 있어 여기서 고칠 수 없습니다. 이 화면은 모든 조건을 함께 만족하는(AND)
-          규칙만 다룹니다.
-        </p>
-        {canEdit && (
-          <button
-            type="button"
-            data-testid="db-filter-clear"
-            onClick={() => void onSave(null).then((ok) => ok && onClose())}
-            className="self-start rounded-md border border-neutral-300 px-2 py-1 text-sm dark:border-neutral-700"
-          >
-            필터 지우기
-          </button>
-        )}
-      </Popover>
-    )
-  }
-
-  const commit = (next: Row[]) => {
-    setRows(next)
-    const tree = toFilter(
-      next.map((r) => r.rule),
-      types,
-      catalog,
-    )
-    const key = JSON.stringify(tree)
-    const previous = saved.current ?? JSON.stringify(toFilter(initial.rules, types, catalog))
-    if (key === previous) return
-    saved.current = key
-    void onSave(tree).then((ok) => {
-      // 저장이 거부되면 "보냈다"는 기록을 되돌린다. 안 그러면 같은 초안을 다시 보낼 수 없다.
-      if (!ok) saved.current = previous
-    })
-  }
-
-  return (
-    <Popover label="필터" testId="db-filter-panel" onClose={onClose}>
-      {rows.length === 0 && <p className="text-sm text-neutral-400">걸린 필터가 없습니다.</p>}
-
-      <ul className="flex flex-col gap-2">
-        {rows.map(({ key, rule }) => {
-          const column = columns.find((c) => c.propertyId === rule.property_id)
-          const entry = column
-            ? catalog.find((e) => e.propertyType === column.type && e.operator === rule.operator)
-            : undefined
-          const replace = (next: FilterRule) => commit(rows.map((r) => (r.key === key ? { key, rule: next } : r)))
-          return (
-            <li key={key} data-testid="db-filter-rule" className="flex flex-wrap items-center gap-1">
-              <select
-                aria-label="필터 속성"
-                value={rule.property_id}
-                disabled={!canEdit}
-                onChange={(e) => {
-                  const picked = columns.find((c) => c.propertyId === e.target.value)
-                  if (picked) replace(ruleFor(picked.propertyId, picked.type, catalog))
-                }}
-                className={FIELD}
-              >
-                {column === undefined && <option value={rule.property_id}>지워진 속성</option>}
-                {columns.map((c) => (
-                  <option key={c.propertyId} value={c.propertyId}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-
-              {column === undefined ? (
-                // F-03-17: 지워진 속성의 규칙은 "비활성 표시하고 무시".
-                <span className="text-xs text-neutral-400">무시됨</span>
-              ) : (
-                <>
-                  <select
-                    aria-label="필터 조건"
-                    value={rule.operator}
-                    disabled={!canEdit}
-                    onChange={(e) => replace(withOperator(rule, e.target.value, column.type, catalog))}
-                    className={FIELD}
-                  >
-                    {/* 연산자는 카탈로그에서 온다 — 코드에 박지 않는다(F-03-17). */}
-                    {operatorsOf(catalog, column.type).map((o) => (
-                      <option key={o.operator} value={o.operator}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                  {entry?.arity === 1 && (
-                    <RuleValue
-                      key={rule.property_id}
-                      column={column}
-                      operator={rule.operator}
-                      value={rule.value}
-                      people={{ workspaceId, names, onKnown }}
-                      relation={{ workspaceId, propertyId: rule.property_id, ...relation }}
-                      disabled={!canEdit}
-                      onChange={(value) =>
-                        replace(
-                          value === undefined
-                            ? { property_id: rule.property_id, operator: rule.operator }
-                            : { ...rule, value },
-                        )
-                      }
-                    />
-                  )}
-                  {!isComplete(rule, column.type, catalog) && (
-                    <span className="text-xs text-neutral-400">값을 넣으면 적용됩니다</span>
-                  )}
-                </>
-              )}
-
-              {canEdit && (
-                <button
-                  type="button"
-                  aria-label="필터 규칙 삭제"
-                  data-testid="db-filter-remove"
-                  onClick={() => commit(rows.filter((r) => r.key !== key))}
-                  className="px-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
-                >
-                  ×
-                </button>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-
-      {canEdit && columns.length > 0 && (
-        <button
-          type="button"
-          data-testid="db-filter-add"
-          onClick={() => commit([...rows, toRow(ruleFor(columns[0].propertyId, columns[0].type, catalog))])}
-          className="self-start rounded-md px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-        >
-          + 필터 추가
-        </button>
-      )}
-    </Popover>
-  )
-}
+// 필터 패널(트리 편집 · FG-1)은 `filter-panel.tsx` — "필터" 단추를 누를 때에야 읽는다(번들 예산).
 
 /** 필터 규칙의 값 칸 — 타입마다. DB automation 의 트리거 조건(5b-3b)도 이 부품을 쓴다(보기의 필터와 같은 말 · 같은 모양). */
 export function RuleValue({

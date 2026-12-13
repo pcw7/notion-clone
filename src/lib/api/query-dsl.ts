@@ -17,7 +17,7 @@
  *   · 수식은 결과 타입의 열쇠로(`string` · `number` · `checkbox` · `date`) — 결과 타입과 다르면 거부한다
  *   · **rollup 으로는 거르지 않는다** — 앱의 rollup 은 저장된 값이 없어(정본 D1) 필터 컴파일러가 표현하지 못한다. 400 으로 그렇다고 말한다
  *     (장소 · 버튼도 노션에 필터가 없다)
- *   · compound(`and` · `or`)는 두 겹까지(노션 *"up to two levels deep"* — 앱의 `MAX_FILTER_DEPTH` 3 은 잎까지 센 같은 깊이다) · 배열마다 100개
+ *   · compound(`and` · `or`)는 세 겹까지(앱의 `MAX_FILTER_DEPTH` — 노션 API 는 *"up to two levels deep"* 이나 결정표 13 이 넓은 쪽으로 통일했다) · 배열마다 100개
  *   · 상대 날짜(`past_week: {}` …)는 앱의 상대 날짜 연산자 그대로 — 오늘은 앱처럼 보는 사람의 시간대지만 토큰에는 쿠키가 없어 UTC 다
  *
  * 커서는 노션처럼 속을 보이지 않는 글자다 — 속은 앱의 keyset 커서 · 지금까지 준 행 수(10,000 상한을 센다) · **질의의 지문**(소스 · 옮긴
@@ -28,6 +28,7 @@
 import { createHash } from 'node:crypto'
 
 import {
+  MAX_FILTER_DEPTH,
   MAX_FILTER_GROUP_ITEMS,
   ME_NODE,
   ROW_TIMESTAMP_KEYS,
@@ -41,8 +42,8 @@ import type { SelectOption } from '../database/property-types.ts'
 import { findProperty, type ApiProperty } from './property-values.ts'
 import { parseApiId, shownValue } from './v1-protocol.ts'
 
-/** compound 를 몇 겹까지 — 노션의 두 겹. */
-export const API_FILTER_MAX_DEPTH = 2
+/** compound 를 몇 겹까지 — 앱의 `MAX_FILTER_DEPTH`(3 · 그룹만 센다). 노션 API 는 두 겹이나 정본 결정표 13(C-15)은 비대칭을 승계하지 않고 넓은 쪽으로 통일한다. */
+export const API_FILTER_MAX_DEPTH = MAX_FILTER_DEPTH
 /** compound 배열 · 정렬 배열의 상한 — 노션의 `maxItems: 100`. */
 export const API_FILTER_MAX_ITEMS = MAX_FILTER_GROUP_ITEMS
 export const API_MAX_SORTS = 100

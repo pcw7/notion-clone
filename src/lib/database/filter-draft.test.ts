@@ -3,7 +3,7 @@
  *
  * 이 파일이 지키는 것.
  *
- *   ① **OR · 중첩 필터는 편집할 수 없다고 말한다** — 평평하게 펴서 다시 저장하면 뜻이 바뀐다
+ *   ① **어떤 저장 트리든 그대로 읽고 돌려준다**(FG-1) — OR · 중첩도 뜻이 안 바뀐다. 상한을 넘는 트리만 편집 불가
  *   ② **덜 찬 규칙은 보내지 않는다** — 타이핑 중인 규칙이 나머지 저장을 막지 않는다
  *   ③ **지워진 속성의 규칙 · 정렬은 저장 전에 뺀다** — 서버의 쓰기 검증이 통째로 거부한다
  *   ④ 만든 필터 · 정렬은 **서버와 같은 검증 함수**를 통과한다
@@ -13,22 +13,43 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  addItem,
   addSort,
+  addSubGroup,
+  canAddGroup,
+  describeFilterChips,
   describeRule,
+  draftGroup,
+  draftRule,
+  filterLeaves,
   filterPeopleIds,
   filterRowIds,
   isComplete,
   liveSorts,
   moveSort,
-  readRules,
+  readDraft,
+  removeItem,
+  replaceRule,
   ruleFor,
   rowTitleLabel,
+  setGroupOp,
   sortFirst,
   toFilter,
+  toFilterTree,
   withOperator,
+  type DraftGroup,
+  type FilterRule,
   type RuleColumn,
 } from './filter-draft.ts'
-import { MAX_SORT_KEYS, validateFilter, validateSorts, type SortKey } from './filter.ts'
+import {
+  MAX_FILTER_DEPTH,
+  MAX_FILTER_GROUP_ITEMS,
+  MAX_SORT_KEYS,
+  validateFilter,
+  validateSorts,
+  type FilterNode,
+  type SortKey,
+} from './filter.ts'
 import type { OperatorCatalogEntry } from './operator-catalog.ts'
 import type { MvpPropertyType } from './property-types.ts'
 
@@ -52,44 +73,150 @@ const types = new Map<string, MvpPropertyType>([
   ['due', 'date'],
 ])
 
-describe('readRules — ① 평평한 AND 만 편집한다', () => {
-  test('필터가 없으면 빈 목록이다', () => {
-    assert.deepEqual(readRules(null), { editable: true, rules: [] })
+const A = { property_id: 'qty', operator: 'equals', value: 3 }
+const B = { property_id: 'qty', operator: 'equals', value: 4 }
+const C = { property_id: 'memo', operator: 'is_empty' }
+
+/** 읽었다가 그대로 저장 트리로 돌려준다 — 편집할 수 없으면 `undefined`. */
+const roundTrip = (filter: FilterNode | null): FilterNode | null | undefined => {
+  const read = readDraft(filter)
+  return read.editable ? toFilterTree(read.root, types, catalog) : undefined
+}
+
+describe('readDraft — ① 어떤 저장 트리든 그대로 읽는다 (FG-1)', () => {
+  test('필터가 없으면 빈 AND 그룹이다', () => {
+    const read = readDraft(null)
+    assert.ok(read.editable)
+    assert.equal(read.root.op, 'and')
+    assert.equal(read.root.items.length, 0)
+    assert.equal(roundTrip(null), null)
   })
 
-  test('규칙 하나(그룹 없음)도 편다', () => {
-    const leaf = { property_id: 'qty', operator: 'equals', value: 3 }
-    assert.deepEqual(readRules(leaf), { editable: true, rules: [leaf] })
+  test('규칙 하나(그룹 없음)는 그 규칙을 든 AND 그룹이다', () => {
+    assert.deepEqual(roundTrip(A), { op: 'and', children: [A] })
   })
 
-  test('AND 그룹의 규칙들을 편다', () => {
-    const a = { property_id: 'qty', operator: 'equals', value: 3 }
-    const b = { property_id: 'memo', operator: 'is_empty' }
-    assert.deepEqual(readRules({ op: 'and', children: [a, b] }), { editable: true, rules: [a, b] })
+  test('★ 평평한 AND 의 왕복은 예전과 같다 — 저장 모양이 안 바뀐다', () => {
+    const flat: FilterNode = { op: 'and', children: [A, C] }
+    assert.deepEqual(roundTrip(flat), flat)
+    // 예전의 `toFilter(규칙 목록)` 과 같은 결과다
+    assert.deepEqual(toFilter([A, C], types, catalog), flat)
   })
 
-  test('★ OR 그룹은 편집할 수 없다 — 펴서 저장하면 AND 로 뜻이 바뀐다', () => {
-    const r = readRules({
+  test('★ OR 그룹을 읽고 그대로 돌려준다 — 뜻이 바뀌지 않는다', () => {
+    const or: FilterNode = { op: 'or', children: [A, B] }
+    assert.deepEqual(roundTrip(or), or)
+  })
+
+  test('★ 중첩 트리를 읽고 그대로 돌려준다 — A 그리고 (B 또는 C)', () => {
+    const tree: FilterNode = { op: 'and', children: [A, { op: 'or', children: [B, C] }] }
+    assert.deepEqual(roundTrip(tree), tree)
+    // 단일 항목 OR 도 사용자가 만든 모양 그대로다
+    const single: FilterNode = { op: 'or', children: [A] }
+    assert.deepEqual(roundTrip(single), single)
+  })
+
+  test('★ 그룹 깊이 상한을 넘는 트리만 편집할 수 없다 — 루트 그룹이 layer 1 · 규칙은 층이 아니다(쓰기 검증과 같다)', () => {
+    const nest = (groups: number): FilterNode => (groups === 0 ? A : { op: 'and', children: [nest(groups - 1)] })
+    assert.ok(readDraft(nest(0)).editable)
+    assert.ok(readDraft(nest(MAX_FILTER_DEPTH)).editable)
+    assert.equal(readDraft(nest(MAX_FILTER_DEPTH + 1)).editable, false)
+    // 읽을 수 있는 트리는 쓰기 검증도 통과한다
+    assert.deepEqual(validateFilter(nest(MAX_FILTER_DEPTH), types), [])
+    assert.notDeepEqual(validateFilter(nest(MAX_FILTER_DEPTH + 1), types), [])
+  })
+
+  test('★ 한 그룹의 항목 상한을 넘는 트리는 편집할 수 없다', () => {
+    const many = (n: number): FilterNode => ({ op: 'and', children: Array.from({ length: n }, () => A) })
+    assert.ok(readDraft(many(MAX_FILTER_GROUP_ITEMS)).editable)
+    assert.equal(readDraft(many(MAX_FILTER_GROUP_ITEMS + 1)).editable, false)
+  })
+
+  test('filterLeaves — 깊이와 상관없이 규칙을 차례대로', () => {
+    assert.deepEqual(filterLeaves(null), [])
+    assert.deepEqual(filterLeaves(A), [A])
+    assert.deepEqual(filterLeaves({ op: 'and', children: [A, { op: 'or', children: [B, C] }] }), [A, B, C])
+  })
+})
+
+describe('초안 편집 — 그룹 더하기 · 지우기 · op 바꾸기 (FG-1)', () => {
+  const rule = draftRule
+
+  test('★ 그룹의 op 를 바꾸면 그 그룹 전체가 바뀐다 — 다른 그룹은 그대로', () => {
+    const inner = draftGroup('and', [rule(B), rule(C)])
+    const root = draftGroup('and', [rule(A), inner])
+    const changed = setGroupOp(root, inner.key, 'or')
+    assert.deepEqual(toFilterTree(changed, types, catalog), { op: 'and', children: [A, { op: 'or', children: [B, C] }] })
+    assert.deepEqual(toFilterTree(setGroupOp(root, root.key, 'or'), types, catalog), {
       op: 'or',
-      children: [
-        { property_id: 'qty', operator: 'equals', value: 3 },
-        { property_id: 'qty', operator: 'equals', value: 4 },
-      ],
+      children: [A, { op: 'and', children: [B, C] }],
     })
-    assert.equal(r.editable, false)
   })
 
-  test('자식이 하나뿐인 OR 는 AND 와 뜻이 같아 편집할 수 있다', () => {
-    const only = { property_id: 'qty', operator: 'equals', value: 3 }
-    assert.deepEqual(readRules({ op: 'or', children: [only] }), { editable: true, rules: [only] })
+  test('그룹 더하기는 깊이 상한에서 멈춘다 — 루트(1)와 2층 그룹은 되고, 3층 그룹은 안 된다', () => {
+    assert.equal(canAddGroup(1), true)
+    assert.equal(canAddGroup(2), true)
+    assert.equal(canAddGroup(3), false)
+    const root = draftGroup('and', [rule(A)])
+    const withGroup = addSubGroup(root, root.key, 1)
+    assert.equal(withGroup.items.length, 2)
+    const sub = withGroup.items[1] as DraftGroup
+    const withGrand = addSubGroup(withGroup, sub.key, 2)
+    assert.notEqual(withGrand, withGroup)
+    const grand = (withGrand.items[1] as DraftGroup).items[0] as DraftGroup
+    assert.equal(addSubGroup(withGrand, grand.key, 3), withGrand)
   })
 
-  test('★ 중첩 그룹은 편집할 수 없다', () => {
-    const r = readRules({
+  test('항목 상한이면 더하지 않는다', () => {
+    const full = draftGroup('and', Array.from({ length: MAX_FILTER_GROUP_ITEMS }, () => rule(A)))
+    assert.equal(addItem(full, full.key, rule(B)), full)
+  })
+
+  test('규칙 · 그룹을 지우고 규칙을 바꾼다', () => {
+    const r1 = rule(A)
+    const inner = draftGroup('or', [rule(B), rule(C)])
+    const root = draftGroup('and', [r1, inner])
+    assert.deepEqual(toFilterTree(removeItem(root, inner.key), types, catalog), { op: 'and', children: [A] })
+    assert.deepEqual(toFilterTree(replaceRule(root, r1.key, B), types, catalog), {
       op: 'and',
-      children: [{ op: 'or', children: [{ property_id: 'qty', operator: 'equals', value: 3 }] }],
+      children: [B, { op: 'or', children: [B, C] }],
     })
-    assert.equal(r.editable, false)
+  })
+
+  test('칩 — 평평한 AND 는 규칙마다 · OR 은 한 줄 · 하위 그룹은 괄호', () => {
+    const say = (r: FilterRule) => r.property_id
+    assert.deepEqual(describeFilterChips({ op: 'and', children: [A, C] }, say), ['qty', 'memo'])
+    assert.deepEqual(describeFilterChips({ op: 'or', children: [A, C] }, say), ['qty 또는 memo'])
+    assert.deepEqual(describeFilterChips({ op: 'and', children: [A, { op: 'or', children: [B, C] }] }, say), ['qty', '(qty 또는 memo)'])
+    assert.deepEqual(describeFilterChips(null, say), [])
+  })
+})
+
+describe('toFilterTree — 덜 찬 규칙 · 빈 그룹 · 한 항목 그룹 (FG-1)', () => {
+  const draft = draftRule
+
+  test('★ 덜 찬 규칙과 빈 그룹은 뺀다 — 루트가 비면 null', () => {
+    const half = { property_id: 'qty', operator: 'equals' }
+    const root = draftGroup('or', [draft(A), draft(half), draftGroup('and', [draft(half)]), draftGroup('and')])
+    assert.deepEqual(toFilterTree(root, types, catalog), { op: 'or', children: [A] })
+    assert.equal(toFilterTree(draftGroup('and', [draftGroup('and', [draft(half)])]), types, catalog), null)
+  })
+
+  test('★ 항목이 하나뿐인 하위 그룹은 그대로 둔다 · 서버 쓰기 검증을 통과한다', () => {
+    const root = draftGroup('and', [draft(A), draftGroup('or', [draft(B)])])
+    const tree = toFilterTree(root, types, catalog)
+    assert.deepEqual(tree, { op: 'and', children: [A, { op: 'or', children: [B] }] })
+    assert.deepEqual(validateFilter(tree, types), [])
+  })
+
+  test('★ 깊이 상한을 넘는 그룹은 저장 트리에 안 든다', () => {
+    const l4 = draftGroup('and', [draft(C)])
+    const l3 = draftGroup('and', [draft(B), l4])
+    const deep = draftGroup('and', [draft(A), draftGroup('and', [l3])])
+    const tree = toFilterTree(deep, types, catalog)
+    // 3층 그룹(l3)은 규칙을 가질 수 있고, 4층(l4)은 빠진다
+    assert.deepEqual(tree, { op: 'and', children: [A, { op: 'and', children: [{ op: 'and', children: [B] }] }] })
+    assert.deepEqual(validateFilter(tree, types), [])
   })
 })
 

@@ -433,7 +433,7 @@ describe('POST /v1/data_sources/{id}/query', () => {
     // 거부 — rollup · 세 겹 · 없는 속성 · 모르는 키
     assertError(await query(member, fx.ds, { filter: { property: '합', rollup: { number: { greater_than: 1 } } } }), 400, 'validation_error', /rollup property is not supported.*"합"/)
     assertError(
-      await query(member, fx.ds, { filter: { and: [{ or: [{ and: [{ property: '완료', checkbox: { equals: true } }] }] }] } }),
+      await query(member, fx.ds, { filter: { and: [{ or: [{ and: [{ or: [{ property: '완료', checkbox: { equals: true } }] }] }] }] } }),
       400,
       'validation_error',
       /nested too deeply/,

@@ -94,7 +94,7 @@ import { listColumns, variantOf } from '@/lib/database/list-layout'
 import { isGroupableType } from '@/lib/database/property-types'
 import { rowJson } from '@/lib/database/http'
 import { readOperatorCatalog } from '@/lib/database/operator-catalog'
-import { filterPeopleIds, filterRowIds, liveSorts, readRules } from '@/lib/database/filter-draft'
+import { filterLeaves, filterPeopleIds, filterRowIds, liveSorts } from '@/lib/database/filter-draft'
 import { readLiveTemplate } from '@/lib/database/template'
 import { withReadTransaction } from '@/lib/db/tx'
 import { ExportButton } from '../../export-button'
@@ -813,12 +813,13 @@ async function renderView({
       ? {}
       : await loadPeopleNames(ctx, peopleIdsOf(firstRows.flatMap((row) => peoplePropertyIds.map((id) => row.properties[id]))))
   // 필터에 든 사람의 이름(6g-2b) — 칩 · 패널이 이름으로 그린다(숨긴 컬럼으로도 거른다 — 컬럼 전부에서 타입을 본다)
-  const filterRules = readRules(view.value.effectiveFilter)
+  // OR · 묶음이 든 필터도 같다(FG-1 — 패널이 트리를 그대로 편집하므로 규칙이 어느 깊이에 있든 이름을 묻는다)
+  const filterRules = filterLeaves(view.value.effectiveFilter)
   const filterTypes = new Map(filterColumnsOf(columns).map((c) => [c.propertyId, c.type]))
-  const filterPeople = filterRules.editable && !widget ? filterPeopleIds(filterRules.rules, filterTypes) : []
+  const filterPeople = !widget ? filterPeopleIds(filterRules, filterTypes) : []
   const filterPeopleNames = filterPeople.length === 0 ? {} : await loadPeopleNames(ctx, filterPeople)
   // 필터에 든 행의 제목(10n-45) — relation "포함" 의 값은 행 id 라 칩이 제목 맵으로 그린다(볼 수 없는 행 · 지워진 행을 가른다)
-  const filterRows = filterRules.editable && !widget ? filterRowIds(filterRules.rules, filterTypes) : []
+  const filterRows = !widget ? filterRowIds(filterRules, filterTypes) : []
   const filterRowTitles = filterRows.length === 0 ? {} : (await loadRelationLabels(ctx, filterRows)).labels
 
   // ── rollup 칸의 값 ──

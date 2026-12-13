@@ -288,8 +288,9 @@ describe('★ compound', () => {
     })
   })
 
-  test('세 겹은 거부 · 배열은 100개까지 · 한 열쇠만 · 배열이어야 한다', () => {
-    assert.match(refused({ and: [{ or: [{ and: [leaf('완료', 'checkbox', 'equals', true)] }] }] }), /nested too deeply/)
+  test('네 겹은 거부(세 겹까지 · 결정표 13) · 배열은 100개까지 · 한 열쇠만 · 배열이어야 한다', () => {
+    assert.ok(translated({ and: [{ or: [{ and: [leaf('완료', 'checkbox', 'equals', true)] }] }] }) !== null)
+    assert.match(refused({ and: [{ or: [{ and: [{ or: [leaf('완료', 'checkbox', 'equals', true)] }] }] }] }), /nested too deeply/)
     const many = Array.from({ length: API_FILTER_MAX_ITEMS }, () => leaf('완료', 'checkbox', 'equals', true))
     assert.ok(translated({ or: many }) !== null)
     assert.match(refused({ or: [...many, leaf('완료', 'checkbox', 'equals', true)] }), /length should be ≤ 100/)
