@@ -27,6 +27,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { useRouter } from 'next/navigation'
 
 // `passkey-client` 는 라이브러리를 단추를 눌렀을 때 `import()` 로 부른다 — 첫 JS 에는 이 얇은 층만 든다.
+import { safeNextPath } from '@/lib/auth/next-path'
 import { getPasskey, passkeySupported } from '@/lib/auth/passkey-client'
 import {
   PASSKEY_CANCELLED,
@@ -128,9 +129,8 @@ export default function LoginPage() {
     // useSearchParams() 대신 window.location 을 읽는다 — 전자는 정적 렌더 시 Suspense 경계를 요구해서 이 화면을 동적으로 만들어버린다.
     // 이 코드는 하이드레이션 이후 클릭 시점에만 돈다.
     const next = new URLSearchParams(window.location.search).get('next')
-    // 오픈 리다이렉트 방지: "//evil.com" 도 브라우저는 외부로 해석하므로 함께 막는다.
-    const safe = next && next.startsWith('/') && !next.startsWith('//') ? next : '/'
-    router.push(safe)
+    // 오픈 리다이렉트 방지 — 서버와 같은 한 함수가 판정한다(`//` · `/\` · 제어 문자 · 로그인 화면 자체 거부 · LR-1).
+    router.push(safeNextPath(next) ?? '/')
     router.refresh()
   }, [router])
 

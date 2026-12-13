@@ -16,14 +16,21 @@
  * 빼먹어도 안전하다.
  */
 
+import { headers } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
 import { cache } from 'react'
 
 import { asWorkspaceId } from '../ids.ts'
 import { enableRequestMemo } from '../permissions/request-memo.ts'
 import { resolveOutsiderContext, type OutsiderContext } from './outsider-context.ts'
+import { loginHref, ORIGINAL_PATH_HEADER } from './next-path.ts'
 import { readSessionToken } from './session-cookie.ts'
 import { resolveSessionContext, type SessionContext } from './session-context.ts'
+
+/** proxy 가 싣는 원래 주소(`/w/…` 만) — 머리가 없으면 null(`loginHref` 가 next 를 뺀다). `loginHref` 가 다시 검사한다. */
+async function originalPath(): Promise<string | null> {
+  return (await headers()).get(ORIGINAL_PATH_HEADER)
+}
 
 /**
  * 이 워크스페이스의 사람만 — 밖의 사람 · 멈춘 사람 · SSO 가 막은 사람은 404, 로그인이 안 됐으면 `/login`.
@@ -64,9 +71,9 @@ export const requirePageVisitor = cache(async (rawWorkspaceId: string): Promise<
     return { member: session.context }
   }
 
-  if (session.reason === 'mfa_required') redirect('/login?mfa=1')
+  if (session.reason === 'mfa_required') redirect(loginHref(await originalPath(), { mfa: true }))
   if (session.reason === 'no_session' || session.reason === 'expired' || session.reason === 'revoked') {
-    redirect('/login')
+    redirect(loginHref(await originalPath()))
   }
   if (session.reason === 'not_a_member' || session.reason === 'member_inactive') {
     const outsider = await resolveOutsiderContext(token, workspaceId)

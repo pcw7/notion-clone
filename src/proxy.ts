@@ -7,10 +7,12 @@
  * ② 공개 화면의 방문자 쿠키(조회 분석 VA-1 · 정본 §3.8 [보강 VA-0] ⑧) — 공개 **문서** 경로(`/p/{토큰}(/{페이지})` ·
  *    `/s/{주소}/{슬러그}(/{페이지})`)에 `nc_visitor` 가 없거나 모양이 틀리면 만들어 응답에 심고 **그 요청에도 싣는다** — 화면이 첫 조회부터
  *    같은 방문자로 센다. 하위 파일 · 신고 경로에는 만들지 않는다. DB 를 보지 않는다(게이트는 화면이 남길 때 본다).
+ * ③ `/w/…` 요청의 원래 주소 머리(`x-notion-path` · LR-1) — 클라이언트가 보낸 같은 이름의 머리는 버리고 이 요청의 경로 + 쿼리로 덮어쓴다.
  */
 
 import { NextResponse, type NextRequest } from 'next/server'
 import { isPublicDocumentPath, isVisitorKey, newVisitorKey, VISITOR_COOKIE, VISITOR_COOKIE_DAYS } from '@/lib/analytics/visitor'
+import { withOriginalPath } from '@/lib/auth/next-path'
 import { canonicalWorkspacePath } from '@/lib/nav/id-url'
 
 export function proxy(request: NextRequest): NextResponse {
@@ -33,6 +35,12 @@ export function proxy(request: NextRequest): NextResponse {
       maxAge: VISITOR_COOKIE_DAYS * 24 * 60 * 60,
     })
     return response
+  }
+  // ③ `/w/…` 요청에 원래 주소 머리를 언제나 덮어써서 화면에 넘긴다(LR-1) — 세션이 없을 때 `?next=` 로 로그인에 싣는다.
+  if (request.nextUrl.pathname.startsWith('/w/')) {
+    return NextResponse.next({
+      request: { headers: withOriginalPath(request.headers, request.nextUrl.pathname, request.nextUrl.search) },
+    })
   }
   return NextResponse.next()
 }
