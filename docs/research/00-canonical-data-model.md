@@ -1006,7 +1006,7 @@ CREATE TABLE security_policy (
 -- 행이 없으면 모든 칸이 기본값이다(행은 처음 바꿀 때 생긴다) · 바꾸는 사람은 워크스페이스 owner [보강 7g-2 / 0036]
 -- 지금 읽는 칸: allow_nonmember_page_access_request(접근 요청 ⑩) · allow_publish_sites_and_forms(웹 게시 6a-1) ·
 -- allow_export · allow_member_invite_guests(6e-1 — 아래 [보강] 보안 정책) · allow_member_request_add_members(멤버 추가 요청 —
--- 아래 [보강 RQ-3]). 나머지는 그 기능이 생길 때 건다
+-- 아래 [보강 RQ-3]) · allow_member_request_add_guests(게스트 추가 요청 — 아래 [보강 RQ-4]). 나머지는 그 기능이 생길 때 건다
 CREATE TABLE org_security_policy (
   org_id uuid REFERENCES organization(id), policy_key text,
   mode text CHECK (mode IN ('workspace_managed','enabled_for_everyone','disabled_for_everyone')),
@@ -1025,6 +1025,8 @@ CREATE TABLE access_request (
 -- 불변식: pending 은 만료되지 않는다(1차 출처는 accept/ignore 2택만 서술).
 -- 대기 중인 요청은 (node_id, requester_id, kind)마다 하나 · 페이지 요청은 node_id · requester_id 가 있다 [보강 7e-1 / 0033]
 -- 멤버 추가 요청(add_member)은 (workspace_id, invitee_email)마다 대기 하나 · requester_id 가 있다 · 지금 읽는 칸 requester_email 은 없다 [보강 RQ-3 / 0201]
+-- 게스트 추가 요청(add_guest)은 (node_id, invitee_email)마다 대기 하나 · node_id · requester_id · requested_level 이 있다 — 위의 (node_id, requester_id, kind)
+-- 유일성은 add_guest 를 비운다(한 사람이 한 페이지에 이메일마다 여러 요청) [보강 RQ-4 / 0202]
 ```
 
 **[보강] 보안 정책 — 내보내기 · 멤버의 게스트 초대** ⟨게시 · 공유 6e-1 · F-06-11 / 마이그레이션 없음⟩
@@ -1633,6 +1635,45 @@ CREATE TABLE access_request (
 >
 > ⑦ **라우트** — `POST/GET /api/workspaces/{id}/member-requests`(요청 · 목록) · `POST …/{requestId}/approve` · `…/ignore`. 거부 코드: `not_found` 404 · `forbidden` ·
 > `policy_disabled` 403 · `invalid_email` · `invalid_message` 400 · `already_member` · `already_invited` · `already_requested` · `decided` 409 · `rate_limited` 429.
+
+**[보강 RQ-4] 게스트 추가 요청** ⟨F-06-15 · F-06-11 / 마이그레이션 0202⟩
+
+> 06 F-06-15 표 *"게스트 초대 요청 | 멤버 | workspace owner | Allow members to request adding guests"* · [보강] 보안 정책 ②(멤버의 게스트 초대). 정책 `allow_member_invite_guests` 가
+> 꺼져 있으면 멤버의 이메일 초대는 `policy_disabled` 로 끝나고 부탁할 길이 없었다 — 그 자리에 요청이 선다. RQ-3(멤버 추가 요청)의 짝이고, **페이지가 있다**는 점이 다르다.
+>
+> ① **언제 서는가 — 정책이 막았을 때만.** `mayInviteGuestsIn` 이 거짓일 때만 요청을 받는다. 참이면(정책이 켜져 있거나 소유자 · 멤버 관리자 — `POLICY_EXEMPT`) `not_needed`(409)
+> — 바로 초대하면 된다. 정책 칸 `security_policy.allow_member_request_add_guests`(0036 이 미리 둔 칸 · 기본 true · **이 조각이 처음 읽는다**)가 꺼져 있으면 `policy_disabled`(403) —
+> 공유 패널의 "관리자에게 요청" 단추도 없고 지금 문구("…소유자나 멤버 관리자에게 부탁하세요")가 그대로 선다. 끄는 길은 설정 `workspace.allow_member_request_add_guests`(소유자 ·
+> 감사 `workspace.setting_changed` · "멤버의 게스트 초대"가 꺼져 있을 때만 뜻이 있다고 설정이 안내한다). 끄기는 **이미 있는 대기 요청을 건드리지 않는다**.
+>
+> ② **누가 요청하는가** — **그 페이지의 공유 게이트**(`shareGateIn` — `manage_perm`)를 지나는 **로그인 세션**: `inviteGuestToPage` 가 정책보다 먼저 보는 것과 같은 함수다(초대를
+> 시도할 수 있었던 사람). 볼 수만 있으면 `forbidden`, 볼 수 없거나 휴지통 · 지워진 페이지면 `not_found`. 개인 토큰 · 위임은 `forbidden`. 레벨은 **게스트 레벨**(읽기 · 댓글 ·
+> 편집 — `isGuestLevel`)만, 아니면 `invalid_level`. 레벨은 `access_request.requested_level` 에 쓴다. **이미 이 워크스페이스의 사람**(들어와 있거나 멈춘 멤버 · 게스트 — 대소문자 ·
+> 별칭 해석 포함)이면 `already_in_workspace`(409) — 요청이 아니다: 그 사람은 공유 패널에서 바로 공유한다(정책은 이미 있는 사람과의 공유를 막지 않는다).
+>
+> ③ **한 페이지 · 한 이메일에 대기 하나.** 부분 UNIQUE `ux_access_request_add_guest_pending` ON `(node_id, invitee_email) WHERE kind = 'add_guest' AND status = 'pending'`(요청한 사람이 달라도 ·
+> citext). CHECK `ck_access_request_add_guest_target`: `add_guest` 는 `node_id` · `requester_id` · `requested_level` 이 있다. **기존 `ux_access_request_pending`(node_id, requester_id, kind)는
+> `kind <> 'add_guest'` 로 좁힌다** — 한 사람이 한 페이지에 이메일마다 여러 요청을 낼 수 있어야 한다(요청 쓰기의 `ON CONFLICT` 도 같은 술어). 거부 순서: 로그인 세션 · 입력 → 지금의 역할 →
+> 페이지 → 공유 게이트 → 정책이 막았나 → 요청 정책 → 이미 워크스페이스의 사람 → 같은 페이지 · 같은 이메일의 대기 요청(`already_requested`) → **수 제한**(`rate_limited`).
+> **수 제한은 RQ-1 의 표를 그대로** — `underRateLimit` 의 세는 종류에 `add_guest` 를 더해 접근 · 편집 · 멤버 추가 요청과 합쳐 센다. 이미 있는 요청을 먼저 보고 제한을 묻는다.
+>
+> ④ **누가 받는가** — 활성 `owner` · `membership_admin` 가운데 **그 페이지에 `manage_perm` 이 있는 사람**(`membersWith` — 허락하려면 그 페이지를 공유할 수 있어야 한다 · 개인 페이지에서는 대표여도
+> 권한이 없으면 받지 않는다). 요청한 사람 자신은 뺀다. **인박스 알림이 된다**(`notification.page_id` = 그 페이지): 알림 종류 `guest_requested` · 활동 종류 `access.guest_requested`(payload 는 요청 id 하나
+> — 이메일 · 레벨 · 메시지는 읽을 때 요청 행에서 · N3) · 묶음 열쇠 `guest_request:{requestId}`(요청마다 따로 선다 — 접근 요청처럼 페이지로 접지 않는다). 구독과 무관하다. 인박스 카드는
+> 접근 요청 카드처럼 읽기 줄(누가 · 누구를 · 어떤 레벨로 · 지금 상태 + 메시지)이고 누르면 공유 패널(`?share=1`)로 간다 — 허락 · 무시 줄은 공유 패널의 "접근 요청" 절이 그린다(같은 절에
+> 이어 선다). 이메일 · 레벨 · 메시지는 그 페이지를 공유할 수 있는 사람에게만 내려간다(메시지와 같은 문). 감사 한 줄: `workspace.guest_add_requested`(`audit_event` CHECK 에 0202 가 더한다 ·
+> 대상 = 페이지 · 메타데이터 `{ email, level }` — 메시지 글은 싣지 않는다).
+>
+> ⑤ **누가 허락하는가 — 허락은 그 사람의 초대로 모든 게이트를 다시 지난다.** 처리(목록 · 허락 · 무시)는 `owner` · `membership_admin` 이면서 그 페이지 공유 게이트를 지나는 사람(멤버는 `forbidden`).
+> 허락은 **`inviteGuestToPage` 의 본체(`inviteGuestToPageIn` — 트랜잭션을 받는다)를 허락하는 사람의 컨텍스트로 같은 트랜잭션에서** 부른다 — 공유 게이트 · 정책 · **게스트 한도(`guest_limit` — 요청 때가
+> 아니라 허락 때 묻는다)** · 대기 초대의 자리 잡기가 그대로다(우회 · 세탁 없음 · 셋째 `SessionContext` 발급자 없음). 거부면 트랜잭션이 되돌아가 **요청은 대기 그대로**이고 그 까닭을 돌려준다.
+> 성공하면 `approved`(`decided_by` = 허락한 사람) — 계정이 있으면 곧바로 게스트 부여(`as: guest`, 이미 멤버면 `member`), 없으면 대기 초대(`as: pending` · 메일은 **라우트가 커밋 뒤에** 기존 길
+> `sendWorkspaceInvite` 로). 레벨은 요청한 레벨이거나 허락하는 사람이 고른 것(게스트 레벨만). **무시는 요청한 사람에게 알리지 않는다**(접근 요청 ⑥과 같다) — 초대도 알림도 없다.
+>
+> ⑥ **라우트** — `POST /api/workspaces/{id}/pages/{pageId}/guest-requests`(요청) · `POST …/guest-requests/{requestId}/approve` · `…/ignore`. 대기 목록은 공유 패널의 GET(`…/access`)이 `guestRequests` 로
+> 싣는다(처리할 수 있는 사람에게만). 이메일 초대(`…/guests`)의 `policy_disabled` 응답은 `requestable`(요청 길이 열려 있는가)을 함께 실어 패널이 단추를 세울지 가른다. 거부 코드: `not_found` 404 ·
+> `forbidden` · `policy_disabled` · `guest_limit` 403 · `invalid_email` · `invalid_level` · `invalid_message` 400 · `not_needed` · `already_in_workspace` · `already_requested` · `decided` ·
+> `unavailable` 409 · `rate_limited` 429.
 
 **[보강] 잠금이 막는 것 — 판정이 아니라 게이트 · 페이지는 본문과 제목** ⟨Teamspace · 게스트 · 그룹 7f-1 / 마이그레이션 0034⟩
 
@@ -6955,6 +6996,7 @@ CREATE TABLE activity_event (                  -- 알림·피드·웹훅의 단�
                                                -- |'user.mentioned'|'page.created'|'page.moved'|'page.trashed'
                                                -- |'suggestion.created'|'suggestion.accepted'
                                                -- |'access.requested'|'access.granted' [보강 7e-1]
+                                               -- |'access.guest_requested' [보강 RQ-4]
                                                -- |'reminder.fired' [보강 4c-2]|'person.assigned' [보강 6h]|...
   payload jsonb NOT NULL, created_at timestamptz NOT NULL
 ) PARTITION BY RANGE (created_at);             -- <17> (workspace_id, occurred_at) 파티션 요구
@@ -6983,6 +7025,7 @@ CREATE TABLE notification (
                                                -- |'invite'|'reminder'|'person_property_assigned'|'suggestion'
                                                -- |'access_requested'|'access_granted' [보강 7e-1]
                                                -- |'page_taken_down'|'page_reinstated' [보강 MN-1]
+                                               -- |'guest_requested' [보강 RQ-4]
   group_key text NOT NULL,                     -- 조회 시점 병합 키
   read_at timestamptz NULL, archived_at timestamptz NULL,   -- 반드시 별도 컬럼(인박스 필터 4종)
   created_at timestamptz NOT NULL

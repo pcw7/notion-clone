@@ -62,6 +62,8 @@ export const NOTIFICATION_KINDS = [
   // 운영자가 이 페이지의 웹 공개를 내렸다 · 되살렸다(MN-1 · 0200) — 페이지를 공유할 수 있는 사람(접근 요청의 승인자)에게 조치마다 한 번.
   'page_taken_down',
   'page_reinstated',
+  // 멤버가 게스트 초대를 요청했다(RQ-4 · 0202) — 그 페이지를 공유할 수 있는 owner · 멤버 관리자에게 요청마다 한 번.
+  'guest_requested',
 ] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 
@@ -250,6 +252,26 @@ export async function notifyAccessRequested(tx: Tx, ctx: ActivityActor, event: A
   })
   const recipients = [...new Set(event.recipients)].filter((id) => id !== ctx.userId)
   await insertNotifications(tx, ctx, event.pageId, activity.id, 'access_requested', accessRequestGroupKey(event.pageId), recipients)
+  return recipients.length
+}
+
+/** 게스트 초대 요청의 알림 열쇠 — 요청마다 따로 선다(요청마다 들일 이메일이 다르다 · 접근 요청처럼 페이지 하나로 접지 않는다). */
+export const guestRequestGroupKey = (requestId: string): string => `guest_request:${requestId}`
+
+/**
+ * 멤버가 게스트 초대를 요청했다(RQ-4) — 허락할 수 있는 관리자들의 인박스로. 요청과 같은 트랜잭션에서. 구독과 무관하다(접근 요청과 같다).
+ * 요청한 사람 자신은 받지 않는다. payload 는 요청 id 하나 — 이메일 · 레벨 · 메시지는 읽을 때 요청 행에서(N3).
+ *
+ * @returns 만든 알림 수. 받을 사람이 없어도 이벤트는 남는다.
+ */
+export async function notifyGuestRequested(tx: Tx, ctx: ActivityActor, event: AccessRequestEvent): Promise<number> {
+  const activity = await recordActivity(tx, ctx, {
+    pageId: event.pageId,
+    type: 'access.guest_requested',
+    payload: { request_id: event.requestId },
+  })
+  const recipients = [...new Set(event.recipients)].filter((id) => id !== ctx.userId)
+  await insertNotifications(tx, ctx, event.pageId, activity.id, 'guest_requested', guestRequestGroupKey(event.requestId), recipients)
   return recipients.length
 }
 

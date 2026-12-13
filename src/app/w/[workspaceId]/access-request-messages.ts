@@ -38,7 +38,20 @@ export const EDIT_REQUEST_SENT = '편집 권한을 요청했습니다. 허락되
 
 /** 요청 줄의 종류 표시 — 무엇을 달라는 요청인가. */
 export function requestKindLabel(kind: string): string {
+  if (kind === 'add_guest') return '게스트 초대 요청'
   return kind === 'edit_access' ? '편집 요청' : '접근 요청'
+}
+
+/** 게스트 추가 요청(RQ-4)을 허락한 뒤 — 계정이 있으면 곧바로 게스트로, 없으면 초대 메일이 갔다. */
+export function guestRequestApprovedNotice(email: string, level: string, as: unknown): string {
+  const label = LEVEL_LABEL[level] ?? level
+  if (as === 'pending') return `${email} 에게 초대 메일을 보냈습니다 — 가입해 받아들이면 ${label} 권한으로 이 페이지와 그 아래를 봅니다.`
+  if (as === 'member') return `${email} 은(는) 이미 이 워크스페이스의 멤버라 멤버로 공유했습니다.`
+  return `${email} 을(를) 게스트로 초대했습니다 — ${label} 권한으로 이 페이지와 그 아래만 봅니다.`
+}
+
+export function guestRequestIgnoredNotice(email: string): string {
+  return `${email} 의 게스트 초대 요청을 무시했습니다 — 요청한 사람에게는 알리지 않습니다.`
 }
 
 const LEVEL_LABEL: Readonly<Record<string, string>> = {
@@ -113,6 +126,16 @@ export function accessRequestFailureMessage(error: unknown): string {
       return '요청을 너무 많이 보냈습니다 — 잠시 뒤 다시 보내 주세요.'
     case 'policy_disabled':
       return '워크스페이스 정책이 멤버의 게스트 초대를 막았습니다 — 소유자나 멤버 관리자에게 부탁하세요.'
+    case 'already_in_workspace':
+      return '그 사람은 이미 이 워크스페이스에 있습니다 — 공유 패널에서 바로 공유하세요.'
+    case 'already_requested':
+      return '같은 주소로 보낸 요청이 이미 기다리고 있습니다.'
+    case 'not_needed':
+      return '이제 바로 초대할 수 있습니다 — 초대 단추를 누르세요.'
+    case 'unavailable':
+      return '그 사람은 지금 이 워크스페이스에 들어올 수 없습니다.'
+    case 'invalid_email':
+      return '이메일 주소를 다시 확인하세요.'
     case 'guest_limit':
       // 이메일 초대(`[pageId]/share-principals.ts` 의 GUEST_LIMIT_MESSAGE)와 같은 말 — 문구 모듈은 서로 불러오지 않는다(노드 검사).
       return '이 요금제의 게스트 한도에 닿았습니다. 게스트를 정리하거나 요금제를 올리면 더 들일 수 있습니다.'
@@ -127,9 +150,30 @@ export function accessRequestFailureMessage(error: unknown): string {
  */
 export function accessInboxLine(
   kind: string,
-  access: { readonly requesterName: string | null; readonly status: string; readonly kind?: string } | null,
+  access: {
+    readonly requesterName: string | null
+    readonly status: string
+    readonly kind?: string
+    /** 게스트 추가 요청(RQ-4)의 들일 이메일 · 레벨 — 다른 요청은 없다. */
+    readonly inviteeEmail?: string | null
+    readonly level?: string | null
+  } | null,
 ): string | null {
   if (kind === 'access_granted') return '요청한 권한을 받았습니다.'
+  if (kind === 'guest_requested') {
+    const what = access?.inviteeEmail
+      ? `${access.inviteeEmail} 을(를) 게스트(${LEVEL_LABEL[access.level ?? ''] ?? access.level ?? ''})로 초대해 달라고`
+      : '게스트 초대를'
+    const asker = access?.requesterName ? `${access.requesterName} 님이 ${what} 요청했습니다` : `게스트 초대 요청이 왔습니다`
+    switch (access?.status) {
+      case 'approved':
+        return `${asker} — 허락됨`
+      case 'ignored':
+        return `${asker} — 무시함`
+      default:
+        return `${asker} — 공유에서 처리하세요`
+    }
+  }
   if (kind !== 'access_requested') return null
   const edit = access?.kind === 'edit_access'
   const who = access?.requesterName
@@ -153,5 +197,5 @@ export function inboxHref(workspaceId: string, pageId: string, kind: string, dat
   if (kind === 'template_repeat_paused') return `/w/${workspaceId}/db/${pageId}` // 반복 멈춤(RP-3) — 줄의 페이지는 표다
   const base = database ? `/w/${workspaceId}/db/${pageId}` : `/w/${workspaceId}/${pageId}`
   // 접근 요청 · 운영 조치(MN-1 — 내림 · 되살림) — 공유 패널을 연 채로(웹 게시 상태가 거기 있다)
-  return kind === 'access_requested' || kind === 'page_taken_down' || kind === 'page_reinstated' ? `${base}?share=1` : base
+  return kind === 'access_requested' || kind === 'guest_requested' || kind === 'page_taken_down' || kind === 'page_reinstated' ? `${base}?share=1` : base
 }

@@ -83,6 +83,7 @@ describe('① 읽기', () => {
       ['workspace.emoji_owners_only', true],
       ['workspace.allow_member_invite_guests', true],
       ['workspace.allow_member_request_add_members', true], // 멤버 추가 요청(RQ-3) — 소유자만
+      ['workspace.allow_member_request_add_guests', true], // 게스트 추가 요청(RQ-4) — 소유자만
       ['workspace.skill_creators', true], // 스킬을 만들 수 있는 사람(SK-2) — 소유자만
       ['workspace.allow_webhooks', true],
       ['workspace.trash_days', false], // 요금제가 막는다(⑦)

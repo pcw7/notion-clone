@@ -70,5 +70,11 @@ test('주소 → 사람을 찾는 곳이 해석기를 부른다 — 초대 · �
     .filter((file) => readFileSync(file, 'utf8').includes('resolveUserByEmail('))
     .map(toKey)
     .sort()
-  assert.deepEqual(callers, ['lib/auth/account-email.ts', 'lib/auth/resolve-user.ts', 'lib/workspace/guest.ts', 'lib/workspace/invite.ts'])
+  assert.deepEqual(callers, [
+    'lib/auth/account-email.ts',
+    'lib/auth/resolve-user.ts',
+    'lib/workspace/guest-request.ts', // RQ-4 — 들일 이메일이 이미 워크스페이스 사람인가(별칭 포함)
+    'lib/workspace/guest.ts',
+    'lib/workspace/invite.ts',
+  ])
 })

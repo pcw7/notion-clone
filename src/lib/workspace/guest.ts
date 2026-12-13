@@ -77,7 +77,7 @@ export type GuestInviteResult =
 
 const fail = (reason: GuestInviteFailure) => ({ ok: false, reason }) as const
 
-function isGuestLevel(raw: unknown): raw is GuestLevel {
+export function isGuestLevel(raw: unknown): raw is GuestLevel {
   return typeof raw === 'string' && (GUEST_LEVELS as readonly string[]).includes(raw)
 }
 
@@ -107,9 +107,21 @@ export async function inviteGuestToPage(
   const email = normalizeGuestEmail(rawEmail)
   if (email === null) return fail('invalid_email')
   if (!isGuestLevel(rawLevel)) return fail('invalid_level')
-  const level = rawLevel
+  return withCommandTransaction((tx) => inviteGuestToPageIn(tx, ctx, pageId, email, rawLevel))
+}
 
-  return withCommandTransaction(async (tx) => {
+/**
+ * `inviteGuestToPage` 의 본체 — 트랜잭션 안에서(입력은 이미 읽었다 · 로그인 세션은 부르는 쪽이 물었다). 게스트 추가 요청의 허락(RQ-4)이 **허락하는
+ * 사람의 컨텍스트로** 같은 트랜잭션에서 부른다 — 공유 게이트 · 정책 · 게스트 한도가 모두 이 한 곳에서 다시 걸린다(우회 · 세탁 없음).
+ */
+export async function inviteGuestToPageIn(
+  tx: Tx,
+  ctx: SessionContext,
+  pageId: string,
+  email: string,
+  level: GuestLevel,
+): Promise<GuestInviteResult> {
+  {
     // 주소 → 계정 해석(AC-2) — 검증된 별칭도 대표와 같다. 부여는 그 계정(user_id)에 쓴다 — 별칭을 빼도 이 공유는 남는다.
     const account = await resolveUserByEmail(email, { tx })
     const found = account?.userId ?? null
@@ -160,7 +172,7 @@ export async function inviteGuestToPage(
     const admitted = await admitGuestIn(tx, ctx, target, 'invite_email')
     if (admitted !== null) return fail(admitted)
     return (await give()) ?? ({ ok: true, value: { userId: target, as: 'guest', joined: true } } as const)
-  })
+  }
 }
 
 /** 게스트로 들어온 길 — 이메일로 공유받았다(7d-1) · 접근 요청을 허락받았다(7g-2). */

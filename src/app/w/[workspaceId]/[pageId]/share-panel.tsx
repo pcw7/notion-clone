@@ -47,9 +47,12 @@ import {
 import {
   accessRequestFailureMessage,
   approvedNotice,
+  guestRequestApprovedNotice,
+  guestRequestIgnoredNotice,
   ignoredNotice,
 } from '../access-request-messages'
 import type { AccessRequestRow } from './access-requests-section'
+import { GUEST_REQUEST_SENT } from './guest-request-messages'
 
 /**
  * 웹 게시 · 페이지 단위 접근 절은 패널을 열고 목록이 온 뒤에야 선다 — 지연 로드한다(BD-1 · 페이지 화면의 첫 JS 에서 약 4KB). 둘 다
@@ -60,6 +63,8 @@ import type { AccessRequestRow } from './access-requests-section'
 const AccessRequestsSection = dynamic(() => import('./access-requests-section').then((m) => m.AccessRequestsSection))
 // 편집 권한 요청 줄(7e-2 · RQ-2)도 같다 — 볼 수는 있고 고칠 수 없는 사람이 패널을 연 뒤에야 선다. 메시지 입력(RQ-2)이 이 청크에 든다.
 const EditRequestLine = dynamic(() => import('./edit-request-line').then((m) => m.EditRequestLine))
+// 게스트 추가 요청 줄(RQ-4)도 같다 — 이메일 초대가 정책으로 막히고 요청 길이 열려 있을 때에야 선다.
+const GuestRequestForm = dynamic(() => import('./guest-request-form').then((m) => m.GuestRequestForm))
 const PublishSection = dynamic(() => import('./publish-section').then((m) => m.PublishSection))
 const PageAccessSection = dynamic(() => import('./page-access-section').then((m) => m.PageAccessSection))
 const prefetchSections = (kind: 'page' | 'database'): void => {
@@ -100,7 +105,8 @@ async function readAccess(url: string): Promise<AccessState | string> {
       members: data.members,
       groups: data.groups ?? [],
       teamspaces: data.teamspaces ?? [],
-      requests: data.requests ?? [],
+      // 게스트 추가 요청(RQ-4)은 접근 요청의 뒤에 이어 선다 — 같은 절이 허락 · 무시를 그린다
+      requests: [...(data.requests ?? []), ...(data.guestRequests ?? [])],
       editRequest: data.editRequest ?? null,
     }
   } catch {
@@ -131,6 +137,8 @@ export function SharePanel({
   const [addLevel, setAddLevel] = useState('edit')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteLevel, setInviteLevel] = useState('comment')
+  // 정책이 게스트 초대를 막았고 요청 길이 열려 있을 때 — 막힌 그 이메일 · 레벨(RQ-4). 입력을 고치면 거둔다.
+  const [requestOffer, setRequestOffer] = useState<{ email: string; level: string } | null>(null)
 
   const levels = shareLevelOptions(kind)
   const url = `/api/workspaces/${workspaceId}/pages/${pageId}/access`
@@ -228,15 +236,18 @@ export function SharePanel({
     setBusy(true)
     setError(null)
     setNotice(null)
+    setRequestOffer(null)
     try {
       const res = await fetch(guestsUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email, level: inviteLevel }),
       })
-      const data = (await res.json().catch(() => ({}))) as { error?: unknown; as?: unknown }
+      const data = (await res.json().catch(() => ({}))) as { error?: unknown; as?: unknown; requestable?: unknown }
       if (!res.ok) {
-        setError(guestInviteMessage(data.error))
+        // 정책이 막았고 요청 길이 열려 있으면 오류 대신 요청 줄을 세운다(RQ-4) — 닫혀 있으면 지금 문구 그대로
+        if (data.error === 'policy_disabled' && data.requestable === true) setRequestOffer({ email, level: inviteLevel })
+        else setError(guestInviteMessage(data.error))
         return
       }
       setNotice(guestInvitedNotice(data.as, email))
@@ -259,18 +270,30 @@ export function SharePanel({
     setError(null)
     setNotice(null)
     try {
-      const res = await fetch(`/api/workspaces/${workspaceId}/access-requests/${request.id}/${action}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(action === 'approve' ? { level } : {}),
-      })
-      const data = (await res.json().catch(() => ({}))) as { error?: unknown }
+      // 게스트 추가 요청(RQ-4)은 페이지 아래의 길이다 — 허락은 이메일 초대와 같은 본체를 지난다
+      const guestInvite = request.kind === 'add_guest'
+      const res = await fetch(
+        guestInvite
+          ? `/api/workspaces/${workspaceId}/pages/${pageId}/guest-requests/${request.id}/${action}`
+          : `/api/workspaces/${workspaceId}/access-requests/${request.id}/${action}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(action === 'approve' ? { level } : {}),
+        },
+      )
+      const data = (await res.json().catch(() => ({}))) as { error?: unknown; as?: unknown }
       if (!res.ok) {
         setError(accessRequestFailureMessage(data.error))
         await load()
         return
       }
-      setNotice(action === 'approve' ? approvedNotice(request.name, level, request.outsider) : ignoredNotice(request.name))
+      if (guestInvite) {
+        const email = request.inviteeEmail ?? ''
+        setNotice(action === 'approve' ? guestRequestApprovedNotice(email, level, data.as) : guestRequestIgnoredNotice(email))
+      } else {
+        setNotice(action === 'approve' ? approvedNotice(request.name, level, request.outsider) : ignoredNotice(request.name))
+      }
       await load()
       router.refresh()
     } catch {
@@ -289,6 +312,15 @@ export function SharePanel({
     setNotice(null)
     await load()
     if (result.hasAccess) router.refresh()
+  }
+
+  /** 게스트 추가 요청을 보낸 뒤(RQ-4) — 보냈으면 줄을 거두고 "보냈습니다", 아니면 그 줄을 둔 채 오류를 보인다. */
+  async function afterGuestRequest(result: { readonly error: string | null }): Promise<void> {
+    setError(result.error)
+    if (result.error !== null) return
+    setRequestOffer(null)
+    setInviteEmail('')
+    setNotice(GUEST_REQUEST_SENT)
   }
 
   return (
@@ -480,7 +512,10 @@ export function SharePanel({
                       aria-label="초대할 이메일"
                       placeholder="이메일로 초대(게스트)"
                       value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
+                      onChange={(e) => {
+                        setInviteEmail(e.target.value)
+                        setRequestOffer(null)
+                      }}
                       className="min-w-0 flex-1 rounded border border-neutral-300 bg-transparent px-1 py-0.5 text-xs dark:border-neutral-700"
                     />
                     <select
@@ -504,6 +539,18 @@ export function SharePanel({
                       초대
                     </button>
                   </form>
+
+                  {/* 게스트 추가 요청(RQ-4) — 정책이 막았고 요청 길이 열려 있을 때만. 보낸 뒤에는 "보냈습니다"로 바뀐다 */}
+                  {requestOffer !== null && (
+                    <GuestRequestForm
+                      workspaceId={workspaceId}
+                      pageId={pageId}
+                      email={requestOffer.email}
+                      level={requestOffer.level}
+                      busy={busy}
+                      onDone={afterGuestRequest}
+                    />
+                  )}
 
                   <p className="mt-3 border-t border-neutral-200 pt-3 text-xs text-neutral-500 dark:border-neutral-800">
                     {inheriting ? (

@@ -32,6 +32,7 @@ import {
 import { editRequestState, listAccessRequests } from '@/lib/permissions/access-request'
 import { effectiveCaps } from '@/lib/permissions/effective'
 import { can, LEVELS, type Level } from '@/lib/permissions/levels'
+import { listGuestRequests } from '@/lib/workspace/guest-request'
 import { canListMembers, listMembers, onlyPeople } from '@/lib/workspace/list'
 import { listGroups } from '@/lib/workspace/group'
 import { teamspaceNames } from '@/lib/workspace/teamspace'
@@ -122,6 +123,7 @@ export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
   // 접근 요청(7e-1) — 공유할 수 있는 사람에게만. 게스트 여부를 함께 준다(화면이 허락할 레벨을 고른다 · 서버가 다시 거른다).
   const canManage = can(caps, 'manage_perm')
   const requests = canManage ? await listAccessRequests(session.ctx, pageId) : null
+  const guestRequests = canManage ? await listGuestRequests(session.ctx, pageId) : null
   // 편집 권한 요청(7e-2) — 볼 수는 있지만 고칠 수 없는 사람에게만(아니면 null · 관리자는 늘 고칠 수 있다).
   const editRequest = can(caps, 'edit_content') ? null : await editRequestState(session.ctx, pageId)
 
@@ -148,6 +150,23 @@ export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
           createdAt: r.createdAt.toISOString(),
           // 요청한 사람이 붙인 글(RQ-1) — 이 목록은 공유할 수 있는 사람에게만 간다(위의 `canManage`)
           message: r.message,
+          inviteeEmail: null,
+        }))
+      : [],
+    // 게스트 추가 요청(RQ-4) — 같은 목록에 이어 선다(허락 · 무시 줄을 접근 요청과 같은 절이 그린다). 처리할 수 있는 사람에게만(아니면 빈 목록).
+    guestRequests: guestRequests?.ok
+      ? guestRequests.value.map((r) => ({
+          id: r.id,
+          requesterId: r.requesterId,
+          name: r.requesterName,
+          email: r.requesterEmail,
+          guest: false, // 요청한 사람은 멤버다 — 허락할 레벨이 게스트 레벨인 것은 `kind` 로 가른다(화면)
+          outsider: false,
+          kind: 'add_guest',
+          requestedLevel: r.level,
+          createdAt: r.createdAt.toISOString(),
+          message: r.message,
+          inviteeEmail: r.inviteeEmail,
         }))
       : [],
     editRequest,

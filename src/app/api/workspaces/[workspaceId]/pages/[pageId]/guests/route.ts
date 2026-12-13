@@ -10,11 +10,13 @@
  *   invalid_email · invalid_level · guest_level → 400
  *   unavailable                         → 409         (입력은 맞는데 지금 상태가 허락하지 않는다 — 멈춘 사람)
  *   guest_limit                         → 403         (요금제의 게스트 한도 — 8k-2 · 권한 거부와 코드로 가른다)
+ *   policy_disabled                     → 403         (정책이 멤버의 게스트 초대를 막았다 · 본문에 `requestable` — 관리자에게 요청할 수 있는가 · RQ-4)
  */
 
 import { asBlockId } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { inviteGuestToPage, type GuestInviteFailure } from '@/lib/workspace/guest'
+import { guestRequestAvailable } from '@/lib/workspace/guest-request'
 import { sendWorkspaceInvite } from '@/lib/workspace/invite-mailer'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/pages/[pageId]/guests'>
@@ -47,7 +49,13 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   const body = (parsed.body ?? {}) as { email?: unknown; level?: unknown }
 
   const result = await inviteGuestToPage(session.ctx, pageId, body.email, body.level)
-  if (!result.ok) return Response.json({ error: result.reason }, { status: STATUS[result.reason] })
+  if (!result.ok) {
+    // 정책이 막았으면 요청 길이 열려 있는지도 알린다(RQ-4) — 공유 패널이 "관리자에게 요청" 단추를 세울지 가른다. 판정은 요청 명령이 다시 한다.
+    if (result.reason === 'policy_disabled') {
+      return Response.json({ error: result.reason, requestable: await guestRequestAvailable(session.ctx) }, { status: STATUS[result.reason] })
+    }
+    return Response.json({ error: result.reason }, { status: STATUS[result.reason] })
+  }
   if (result.value.as === 'pending') {
     const devLink = await sendWorkspaceInvite({
       to: result.value.email,
