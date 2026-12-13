@@ -30436,8 +30436,8 @@ async function main() {
       check('전제 — 표 셋(이 표 · 열린 표 · 잠긴 표)', lockedStatus === 200, String(lockedStatus))
       const TWOWAY = '[data-testid="db-relation-twoway"]'
       const BLOCKED = '[data-testid="db-relation-twoway-blocked"]'
-      const state = () => evaluate(`JSON.stringify({ checked: document.querySelector('${TWOWAY}')?.checked ?? null, disabled: document.querySelector('${TWOWAY}')?.disabled ?? null, blocked: !!document.querySelector('${BLOCKED}'), inverse: !!document.querySelector('[data-testid="db-relation-inverse-name"]') })`)
-      const stateIs = (want) => waitFor(`JSON.stringify({ checked: document.querySelector('${TWOWAY}')?.checked ?? null, disabled: document.querySelector('${TWOWAY}')?.disabled ?? null, blocked: !!document.querySelector('${BLOCKED}'), inverse: !!document.querySelector('[data-testid="db-relation-inverse-name"]') }) === ${JSON.stringify(JSON.stringify(want))}`, 8000)
+      const state = () => evaluate(`JSON.stringify({ checked: document.querySelector('${TWOWAY}')?.checked ?? null, disabled: document.querySelector('${TWOWAY}')?.disabled ?? null, blocked: !!document.querySelector('${BLOCKED}'), inverse: !!document.querySelector('[data-testid="db-relation-inverse-name"]'), structure: document.querySelector('${TWOWAY}')?.dataset.structure ?? null })`)
+      const stateIs = (want) => waitFor(`JSON.stringify({ checked: document.querySelector('${TWOWAY}')?.checked ?? null, disabled: document.querySelector('${TWOWAY}')?.disabled ?? null, blocked: !!document.querySelector('${BLOCKED}'), inverse: !!document.querySelector('[data-testid="db-relation-inverse-name"]') }) === ${JSON.stringify(JSON.stringify(want))}`, 20000) // 반대쪽 구조 권한을 묻는 답이 전체 판의 부하(옆의 빌드)에서 8초를 넘었다(FX-11 · 세 판 연속)
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${here.id}` })
       await waitHydrated('[data-testid="db-add-column"]', 20000) // 서버가 그린 단추 — React 가 붙기 전의 클릭은 버려진다(10n-11)
