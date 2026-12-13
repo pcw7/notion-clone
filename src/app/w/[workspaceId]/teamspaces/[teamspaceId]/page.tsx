@@ -38,6 +38,7 @@ import { PageIconView } from '../../page-icon-view'
 import { TeamspaceMembers } from './teamspace-members'
 import { TeamspaceSettings } from './teamspace-settings'
 import { contentTitle } from '@/lib/nav/screen-title'
+import { DocumentIcon } from '../../document-icon'
 import { DocumentTitle } from '../../document-title'
 
 const UNTITLED = '제목 없음'
@@ -68,6 +69,8 @@ export default async function TeamspacePage({ params }: PageProps<'/w/[workspace
     <main data-testid="teamspace-page" className="mx-auto flex min-h-screen max-w-3xl flex-col gap-8 px-6 py-12">
       {/* 탭 제목(10d-7b) — 그 teamspace 의 이름 */}
       <DocumentTitle title={contentTitle(teamspace.value.name)} />
+      {/* 탭 아이콘(IC-1) — teamspace 의 아이콘(이모지 글자). 없으면 기본 아이콘(화면의 `▣` 는 앱 글자라 탭에 싣지 않는다) */}
+      <DocumentIcon icon={teamspace.value.icon === null ? null : { type: 'emoji', emoji: teamspace.value.icon }} />
       <header>
         <p className="text-xs text-neutral-500">
           <Link href={`/w/${workspaceId}`} className="hover:underline underline-offset-4">

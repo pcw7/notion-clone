@@ -77,6 +77,7 @@ import { RowProperties, RowTabs, RowTitle, VerificationBadge } from './row-page-
 import { listLayoutTabs } from '@/lib/database/layout-tab'
 import { toVerificationCell } from '@/lib/database/verification-cell'
 import { SCREEN_TITLES, contentTitle } from '@/lib/nav/screen-title'
+import { DocumentIcon } from '../document-icon'
 import { DocumentTitle } from '../document-title'
 import { NavUpShortcut } from '../nav-shortcut'
 import { StandaloneNav } from '../standalone-nav'
@@ -264,6 +265,8 @@ export async function PageContentBase({
     >
       {/* 탭 제목(10d-7b) — 그 페이지의 평문 제목(행 페이지도). 피크는 탭을 바꾸지 않는다(화면은 데이터베이스다) */}
       {frame === 'page' && <DocumentTitle title={contentTitle(page.plainTitle)} />}
+      {/* 탭 아이콘(IC-1) — 그 페이지의 아이콘(행 페이지도). 피크는 탭을 바꾸지 않는다 */}
+      {frame === 'page' && <DocumentIcon icon={page.icon} />}
       {/* 위 칸 단축키(NV-1 · F-07-12) — Ctrl/Cmd + Shift + U 가 경로의 바로 위 칸으로(권한으로 거른 줄 · 행이면 데이터베이스). 피크는 데이터베이스 화면의 것 */}
       {frame === 'page' && <NavUpShortcut href={upHrefOf(trail)} />}
       {/*
