@@ -4945,6 +4945,41 @@ async function main() {
       await sleep(1000)
     } catch (thrown) { await sectionThrew(thrown) } }
 
+    if (sectionIf('다른 사람이 잠그면 머리의 잠김이 선다 (PU-2 · F-06-16)')) { try {
+      // PU-1 의 거울 — 소유자(브라우저)가 본문을 연 채 **다른 사람(API)**이 잠근다 → 새로고침 없이(창에 심은 표지가 그대로) 편집기가 읽기 전용이
+      // 되고 머리의 "잠김" · 잠긴 페이지 배너가 선다(서버 렌더를 다시 받는다). 끝에 풀고 치운다 — E2E_ONLY 로 홀로 돈다.
+      const stamp = Date.now()
+      const pagesUrl = `${BASE}/api/workspaces/${workspaceId}/pages`
+      const doc = (await (await fetch(pagesUrl, { method: 'POST', headers: authed, body: JSON.stringify({ title: `잠길 문서 ${stamp}`, privateTop: true }) })).json()).page.id
+      await saveBody(doc, { blocks: [block(randomUUID(), 'paragraph', '잠기기 전의 본문')] })
+      const mate = await joinAs(workspaceId, await createUser(`잠그는 동료 ${stamp}`), 'member')
+      await fetch(`${pagesUrl}/${doc}/access`, {
+        method: 'POST', headers: authed,
+        body: JSON.stringify({ action: 'grant', principal: { type: 'user', id: mate.userId }, level: 'edit' }),
+      })
+      const as = { ...json, cookie: `nc_session=${mate.token}` }
+      const EDITABLE = `document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`
+      const BANNER = `(document.querySelector('section[aria-label="본문"] > p[role="status"]')?.textContent ?? '')`
+
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${doc}` })
+      check('전제 — 소유자가 연 본문은 고칠 수 있고 머리에 "잠김" 이 없다',
+        (await waitHydrated('[data-testid="page-lock-toggle"], section[aria-label="본문"]', 15000)) && (await waitFor(EDITABLE, 15000))
+          && !(await evaluate(`!!document.querySelector('[data-testid="page-locked"]')`)))
+      await evaluate(`window.__pu2Mark = 'still-here'`)
+
+      const lockedByMate = await fetch(`${pagesUrl}/${doc}/lock`, { method: 'PUT', headers: as })
+      check('동료가 잠근다 (PUT lock)', lockedByMate.ok, String(lockedByMate.status))
+      check('★ 열어 둔 편집기가 새로고침 없이 읽기 전용이 된다', await waitFor(`!(${EDITABLE})`, 15000))
+      check('★ 머리의 "잠김" 과 잠긴 페이지 배너가 선다(서버 렌더를 다시 받는다)',
+        await waitFor(`!!document.querySelector('[data-testid="page-locked"]') && ${BANNER}.includes('잠긴 페이지입니다')`, 15000),
+        await evaluate(BANNER))
+      check('그동안 창의 표지가 그대로다 — 한 번도 다시 열리지 않았다', (await evaluate(`window.__pu2Mark`)) === 'still-here')
+
+      await fetch(`${pagesUrl}/${doc}/lock`, { method: 'DELETE', headers: as })
+      await fetch(`${pagesUrl}/${doc}`, { method: 'DELETE', headers: authed })
+      await sleep(1000)
+    } catch (thrown) { await sectionThrew(thrown) } }
+
     if (sectionIf('데이터베이스 잠금 (7f-2 · F-06-16)')) { try {
       // 소유자(브라우저)가 표를 잠그면 구조 화면(뷰 더하기 · 열 더하기)이 사라지고 구조 요청은 409 `locked` 다. 행과 값은 그대로
       // 고친다. 행 페이지를 잠그면 그 행의 셀만 막힌다. 자기 데이터를 스스로 만든다 — E2E_ONLY 로 홀로 돈다.
