@@ -39,7 +39,9 @@ import type { ViewColumn } from '@/lib/database/view'
 import { cellText, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
 import { MAX_QUERY_PAGINATION } from '@/lib/database/limits'
 import type { GalleryLayout } from '@/lib/database/gallery'
-import { templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
+import { duplicatedRowNote, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
+import { rowMenuItems } from '@/lib/database/row-menu'
+import { RowMenuButton, RowTrashedNotice } from './row-menu-button'
 import { PageIconView } from '../../page-icon-view'
 import * as api from './table-api'
 import type { RowCell } from '@/lib/database/row'
@@ -302,6 +304,68 @@ export function DatabaseGallery(props: {
     }
   }
 
+  // ── 카드 메뉴의 복제 · 휴지통(RW-1) ───────────────────────────────────
+
+  /** 방금 휴지통으로 보낸 카드 — "되돌리기" 의 대상. 다음 복제 · 휴지통 · 되돌림이 이 안내를 갈아 끼운다. */
+  const [trashed, setTrashed] = useState<{ readonly rowId: string; readonly title: string } | null>(null)
+  const [undoing, setUndoing] = useState(false)
+
+  /** 카드 복제(DR-1) — 사본은 원본 바로 뒤 카드다. 서버의 답을 그대로 끼운다(다시 읽지 않는다 — "더 보기" 로 모은 카드를 버리지 않는다). */
+  const duplicateCard = async (rowId: string) => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    setTrashed(null)
+    const result = await api.duplicateRow(workspaceId, rowId)
+    setBusy(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    const { row } = result.value
+    ownWrites.note(row.id)
+    setRows((current) => {
+      const at = current.findIndex((r) => r.id === rowId)
+      if (at < 0 || current.some((r) => r.id === row.id)) return current
+      return [...current.slice(0, at + 1), row, ...current.slice(at + 1)]
+    })
+    setNotice(duplicatedRowNote(result.value.skippedPages, result.value.skippedLinks))
+  }
+
+  /** 카드를 휴지통으로(TR-2) — 성공하면 그 카드를 뺀다(삭제 델타와 같은 결과) · 안내에 "되돌리기". */
+  const trashCard = async (rowId: string) => {
+    const row = rowsRef.current.find((r) => r.id === rowId)
+    if (row === undefined || busy) return
+    setError(null)
+    setNotice(null)
+    const result = await api.trashRow(workspaceId, rowId)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    ownWrites.note(rowId)
+    setRows((current) => current.filter((r) => r.id !== rowId))
+    setTrashed({ rowId, title: row.title })
+  }
+
+  /** 되돌리기 — 휴지통 복원과 같은 서버 길. 되살린 카드는 서버 화면을 다시 불러 제자리에 받는다(표 변경 신호도 같은 결과를 준다). */
+  const undoTrash = async () => {
+    if (trashed === null || undoing) return
+    setUndoing(true)
+    setError(null)
+    const result = await api.restoreRow(workspaceId, trashed.rowId)
+    setUndoing(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    setTrashed(null)
+    router.refresh()
+  }
+
+  const menuItems = rowMenuItems({ canCreateRows: access.canCreateRows, canEditContent: access.canEditContent, peekAvailable: props.peekBase != null })
+
   const commitTitle = async () => {
     const e = editingRef.current
     if (e === null || titleColumn === null) return
@@ -537,6 +601,23 @@ export function DatabaseGallery(props: {
             {cardFlash.flashed.has(row.id) && (
               <span aria-hidden data-card-flash={cardFlash.flashed.get(row.id)} className={`z-20 ${CARD_FLASH_LAYER}`} />
             )}
+            {/* 카드 메뉴(RW-1) — 마우스를 올리면 선다(터치 · 포커스는 늘). 끌기 손잡이는 오른쪽 위 · 메뉴는 왼쪽 위 */}
+            <span className="absolute left-1 top-1 z-10">
+              <RowMenuButton
+                testId="db-gallery-menu"
+                label={`${row.title || UNTITLED} 메뉴`}
+                text="···"
+                className="rounded bg-white/80 px-1 text-xs leading-none text-neutral-500 opacity-0 hover:text-neutral-800 focus:opacity-100 group-hover:opacity-100 touch:opacity-100 aria-expanded:opacity-100 dark:bg-neutral-900/80 dark:hover:text-neutral-200"
+                align="start"
+                items={menuItems}
+                fullHref={rowOpenHref(workspaceId, row.id, null)}
+                peekHref={props.peekBase == null ? null : rowOpenHref(workspaceId, row.id, props.peekBase)}
+                onDuplicate={() => void duplicateCard(row.id)}
+                onTrash={() => void trashCard(row.id)}
+                onNotice={setNotice}
+                onError={setError}
+              />
+            </span>
             {canReorder && (
               // 끌기 손잡이(10n-61) — 마우스를 올리면 선다(터치는 늘). 글리프는 CSS(표의 손잡이와 같다). 키보드는 제목에서 Alt+← · Alt+→
               <button
@@ -659,6 +740,7 @@ export function DatabaseGallery(props: {
           {notice}
         </p>
       )}
+      {trashed !== null && <RowTrashedNotice title={trashed.title} busy={undoing} onUndo={() => void undoTrash()} onDismiss={() => setTrashed(null)} />}
       {/* 남이 바꾼 카드(RT-5 ㉖) — 낭독기에는 한 줄로 */}
       <p role="status" className="sr-only">
         {cardFlash.summary}

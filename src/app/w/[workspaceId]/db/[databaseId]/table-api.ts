@@ -344,6 +344,16 @@ export function duplicateRow(workspaceId: string, rowId: string): Promise<ApiRes
   }))
 }
 
+/** 행을 휴지통으로 보낸다(RW-1 · 서버는 `trashRow` — 행의 하위 페이지도 함께, TR-2). */
+export function trashRow(workspaceId: string, rowId: string): Promise<ApiResult<null>> {
+  return call(`${base(workspaceId)}/rows/${rowId}`, { method: 'DELETE' }, () => null)
+}
+
+/** 방금 휴지통으로 보낸 행을 되살린다(RW-1 "되돌리기") — 휴지통 화면의 복원과 같은 길이다(`restorePage`). */
+export function restoreRow(workspaceId: string, rowId: string): Promise<ApiResult<null>> {
+  return call(`${base(workspaceId)}/pages/${rowId}/trash`, { method: 'DELETE' }, () => null)
+}
+
 export type RowPage = {
   rows: RowJson[]
   hasMore: boolean
