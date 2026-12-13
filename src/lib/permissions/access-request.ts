@@ -65,7 +65,7 @@ import { notifyAccessGranted, notifyAccessRequested } from '../notification/fano
 import { admitGuestIn } from '../workspace/guest.ts'
 import { readSecurityPolicyIn } from '../workspace/security-policy.ts'
 import { directGrantCovers, grantAccessIn, shareGateIn } from './acl.ts'
-import { effectiveCaps, membersWith, namedManagersOf } from './effective.ts'
+import { effectiveCaps, groupManagersOf, membersWith, namedManagersOf } from './effective.ts'
 import { can, type Capability, type Level } from './levels.ts'
 import { PENDING_REQUESTS_MAX, REQUESTS_PER_HOUR_MAX, parseRequestMessage } from './access-request-message.ts'
 
@@ -392,16 +392,25 @@ async function isOutsider(tx: Tx, workspaceId: string, userId: string): Promise<
  * 요청의 알림을 받을 관리자(정본 [보강] 접근 요청 ⑤) — **이름이 걸린** 사람 중 지금 그 페이지를 공유할 수 있는 사람.
  *
  *   후보 = 사슬에서 사람에게 직접 공유를 품은 레벨을 준 행의 그 사람들(`namedManagersOf`) + 페이지를 만든 사람
+ *          + 그룹에 준 그런 행의 작은 그룹 멤버 · teamspace owner(`groupManagersOf` — RQ-6 · 상한을 넘는 그룹은 펼치지 않는다)
  *   없으면 워크스페이스 owner 중 공유할 수 있는 사람
  *
  * 공유 권한을 가진 사람 **전원**이 아니다 — 워크스페이스 최상위 페이지는 모두가 전체 권한이라 요청 하나가 멤버 전원의 인박스로
- * 간다. 알림을 받지 못한 공유 가능자도 공유 패널에서 요청을 본다.
+ * 간다(워크스페이스 주체 · teamspace 멤버 전원 · 큰 그룹은 펼치지 않는다). 알림을 받지 못한 공유 가능자도 공유 패널에서 요청을 본다.
  *
  * 운영 조치의 알림(MN-1 — 테이크다운 · 되살리기)도 같은 사람들에게 간다 — 공개 링크를 켜고 끌 수 있는 사람이 조치를 알아야 한다.
  */
-export async function approversOf(tx: Tx, workspaceId: string, pageId: string): Promise<string[]> {
+export async function approversOf(
+  tx: Tx,
+  workspaceId: string,
+  pageId: string,
+  limits?: { readonly groupLimit?: number; readonly totalLimit?: number },
+): Promise<string[]> {
   const page = await tx.queryOne<{ created_by: string | null }>(`SELECT created_by FROM block WHERE id = $1`, [pageId])
-  const named = new Set(await namedManagersOf(tx, workspaceId, pageId))
+  const named = new Set([
+    ...(await namedManagersOf(tx, workspaceId, pageId)),
+    ...(await groupManagersOf(tx, workspaceId, pageId, limits)),
+  ])
   if (page.created_by !== null) named.add(page.created_by)
   const holding = async (candidates: readonly string[]) =>
     [...((await membersWith(tx, workspaceId, [pageId], 'manage_perm', candidates)).get(pageId) ?? [])]
