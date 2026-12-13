@@ -18,6 +18,16 @@ export const REQUEST_SENT = '접근을 요청했습니다. 허락되면 인박�
 export const OUTSIDER_NO_ACCESS_HINT = '이 워크스페이스의 멤버가 아닙니다. 접근을 요청하면, 허락될 때 게스트로 이 페이지를 봅니다.'
 export const OUTSIDER_REQUEST_SENT = '접근을 요청했습니다. 허락되면 이 주소에서 페이지가 열립니다.'
 
+/** 요청에 붙이는 글(RQ-1) — 권한 없음 화면의 접힌 입력. */
+export const REQUEST_MESSAGE_TOGGLE = '메시지 붙이기'
+export const REQUEST_MESSAGE_LABEL = '요청에 붙일 메시지'
+export const REQUEST_MESSAGE_PLACEHOLDER = '왜 필요한지 짧게 적어 주세요 (선택)'
+
+/** 글자 수 표시 — 다듬은 뒤 코드 포인트. */
+export function requestMessageCounter(length: number, max: number): string {
+  return `${length} / ${max}`
+}
+
 /** 공유 패널 — 볼 수는 있지만 고칠 수 없는 사람에게(7e-2). */
 export const EDIT_REQUEST_HINT = '이 페이지를 고칠 수 없습니다.'
 /** 편집 권한을 요청한 뒤 — 무시된 요청도 하루 동안은 이렇게 보인다(접근 요청과 같은 규칙). */
@@ -93,6 +103,10 @@ export function accessRequestFailureMessage(error: unknown): string {
       return '요청한 사람이 이제 이 워크스페이스에 없습니다.'
     case 'has_access':
       return '이미 이 페이지를 볼 수 있습니다.'
+    case 'invalid_message':
+      return '메시지가 너무 깁니다 — 500자까지 붙일 수 있습니다.'
+    case 'rate_limited':
+      return '요청을 너무 많이 보냈습니다 — 잠시 뒤 다시 보내 주세요.'
     case 'policy_disabled':
       return '워크스페이스 정책이 멤버의 게스트 초대를 막았습니다 — 소유자나 멤버 관리자에게 부탁하세요.'
     case 'guest_limit':

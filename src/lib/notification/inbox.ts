@@ -38,6 +38,7 @@ import { plainTitleOf } from '../block/page.ts'
 import { readPageIcon, type PageIcon } from '../block/page-icon.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { withReadTransaction, withTransaction, type Tx } from '../db/tx.ts'
+import { shareGateIn } from '../permissions/acl.ts'
 import { readableScopes } from '../permissions/effective.ts'
 import { ruleOpensRowSql } from '../database/row-access.ts'
 import { peopleNamesIn } from '../database/people.ts'
@@ -84,7 +85,13 @@ export type InboxItem = {
    * 접근 요청(7e-1 · `access_requested`)의 **지금** 상태 — 마지막 요청의 요청한 사람 · 상태 · 종류(접근 · 편집 — 7e-2). 이름은
    * 멤버 목록을 받을 수 있는 역할일 때만(정본 §3.8 [보강] 접근 요청의 알림 ③). 다른 알림은 null.
    */
-  readonly access: { readonly requesterName: string | null; readonly status: string; readonly kind: string } | null
+  readonly access: {
+    readonly requesterName: string | null
+    readonly status: string
+    readonly kind: string
+    /** 요청한 사람이 붙인 글(RQ-1) — 지금 행에서 읽는다(N3). 그 페이지를 공유할 수 있는 사람에게만(아니면 null). */
+    readonly message: string | null
+  } | null
   /**
    * 리마인더(4c-2 · `reminder`) — 울린 날짜 속성의 **지금** 이름(N3 — 복제하지 않는다). 속성이 없어졌거나 날짜 속성의 것이 아니면 이름이
    * null. 다른 알림은 null.
@@ -345,17 +352,23 @@ async function readAccessRequests(
   tx: Tx,
   ctx: SessionContext,
   ids: readonly string[],
-): Promise<Map<string, { requesterName: string | null; status: string; kind: string }>> {
+): Promise<Map<string, { requesterName: string | null; status: string; kind: string; message: string | null }>> {
   if (ids.length === 0) return new Map()
-  const rows = await tx.query<{ id: string; status: string; kind: string; name: string | null }>(
-    `SELECT r.id, r.status, r.kind, u.name
+  const rows = await tx.query<{ id: string; status: string; kind: string; name: string | null; node_id: string | null; message: string | null }>(
+    `SELECT r.id, r.status, r.kind, u.name, r.node_id, r.message
        FROM access_request r
        LEFT JOIN "user" u ON u.id = r.requester_id
       WHERE r.id = ANY($1::uuid[]) AND r.workspace_id = $2`,
     [[...new Set(ids)], ctx.workspaceId],
   )
   const named = canListMembers(ctx.role)
-  return new Map(rows.map((r) => [r.id, { requesterName: named ? r.name : null, status: r.status, kind: r.kind }]))
+  const out = new Map<string, { requesterName: string | null; status: string; kind: string; message: string | null }>()
+  for (const r of rows) {
+    // 메시지는 사람이 쓴 글이다(RQ-1 · N3) — 목록(`listAccessRequests`)과 같은 문: 그 페이지를 공유할 수 있는 사람에게만 내려간다.
+    const message = r.message !== null && r.node_id !== null && (await shareGateIn(tx, ctx, r.node_id)) === null ? r.message : null
+    out.set(r.id, { requesterName: named ? r.name : null, status: r.status, kind: r.kind, message })
+  }
+  return out
 }
 
 /** 제안 행의 미리보기(앞 80자) — 페이지는 이미 권한으로 걸렀다. */

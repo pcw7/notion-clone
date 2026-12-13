@@ -62,6 +62,7 @@ import { readSecurityPolicyIn } from '../workspace/security-policy.ts'
 import { directGrantCovers, grantAccessIn, shareGateIn } from './acl.ts'
 import { effectiveCaps, membersWith, namedManagersOf } from './effective.ts'
 import { can, type Capability, type Level } from './levels.ts'
+import { PENDING_REQUESTS_MAX, REQUESTS_PER_HOUR_MAX, parseRequestMessage } from './access-request-message.ts'
 
 /** 무시된 요청 뒤 새 요청을 받지 않는 시간(정본 [보강] 접근 요청 ③). */
 export const REREQUEST_AFTER_IGNORE_HOURS = 24
@@ -183,6 +184,10 @@ export type AccessRequestFailure =
   | 'not_found'
   /** 이미 가졌다 — 볼 수 있다(접근 요청) · 고칠 수 있다(편집 요청). 요청할 것이 없다. */
   | 'has_access'
+  /** 메시지가 문자열이 아니거나 다듬은 뒤 500자를 넘는다(RQ-1). */
+  | 'invalid_message'
+  /** 이 사람이 이 워크스페이스에서 요청을 너무 많이 보냈다 — 지난 1시간에 새 요청 10개 · 열린 요청 30개(RQ-1). */
+  | 'rate_limited'
 
 export type AccessRequestResult =
   | {
@@ -193,13 +198,13 @@ export type AccessRequestResult =
   | { readonly ok: false; readonly reason: AccessRequestFailure }
 
 /** 이 페이지의 접근을 요청한다(`page_access` · 요청 화면). */
-export async function requestPageAccess(ctx: SessionContext, pageId: string): Promise<AccessRequestResult> {
-  return requestAccess(ctx, pageId, 'page_access')
+export async function requestPageAccess(ctx: SessionContext, pageId: string, message?: unknown): Promise<AccessRequestResult> {
+  return requestAccess(ctx, pageId, 'page_access', message)
 }
 
 /** 이 페이지의 편집 권한을 요청한다(`edit_access` · 공유 패널 · 7e-2). */
-export async function requestEditAccess(ctx: SessionContext, pageId: string): Promise<AccessRequestResult> {
-  return requestAccess(ctx, pageId, 'edit_access')
+export async function requestEditAccess(ctx: SessionContext, pageId: string, message?: unknown): Promise<AccessRequestResult> {
+  return requestAccess(ctx, pageId, 'edit_access', message)
 }
 
 /**
@@ -207,30 +212,73 @@ export async function requestEditAccess(ctx: SessionContext, pageId: string): Pr
  *
  * 이미 열린 요청(같은 종류 · 대기 · 하루 안에 무시됨)이 있으면 새로 쓰지 않는다. 동시에 두 번 눌러도 부분 UNIQUE 가 하나만
  * 남긴다(`ON CONFLICT DO NOTHING` — 늦은 쪽은 `sent: false`).
+ *
+ * `message` — 선택(RQ-1). 다듬은 뒤 500자를 넘거나 문자열이 아니면 `invalid_message`(아무것도 쓰지 않는다 · 존재 여부도 말하지 않는다 —
+ * 페이지를 보기 전에 거른다). 이미 열린 요청이 있어 새 줄을 만들지 않으면 메시지는 버려진다(덮어쓰지 않는다).
  */
 export async function requestAccess(
   ctx: SessionContext,
   pageId: string,
   kind: AccessRequestKind,
+  rawMessage?: unknown,
 ): Promise<AccessRequestResult> {
+  const parsed = parseRequestMessage(rawMessage)
+  if (!parsed.ok) return { ok: false, reason: 'invalid_message' }
   return withCommandTransaction(async (tx) => {
     if (!(await livePage(tx, ctx.workspaceId, pageId))) return { ok: false, reason: 'not_found' } as const
     const refused = await requestGate(tx, ctx, pageId, kind)
     if (refused !== null) return { ok: false, reason: refused } as const
-    return openRequest(tx, ctx, pageId, kind)
+    return openRequest(tx, ctx, pageId, kind, parsed.message)
   })
 }
 
-/** 요청 행과 알림을 쓴다 — 게이트는 부르는 쪽이 지났다. 이미 열린 요청이 있으면 쓰지 않는다(`sent: false`). */
-async function openRequest(tx: Tx, who: ActivityActor, pageId: string, kind: AccessRequestKind): Promise<AccessRequestResult> {
+/**
+ * 새 요청을 세울 수 있는가 — 요청한 사람 하나(워크스페이스마다)의 수 제한(RQ-1). 페이지 접근 · 편집 권한 · 밖의 사람 요청을 함께 센다.
+ *
+ *   · 지난 1시간에 **새로 만든** 요청 `REQUESTS_PER_HOUR_MAX`(10) 개 — 결정된 것도 센다(무시 · 허락한 뒤에도 만든 일은 만든 일이다)
+ *   · 지금 열린(`pending`) 요청 `PENDING_REQUESTS_MAX`(30) 개
+ *
+ * 같은 사람의 요청 둘이 동시에 세고 둘 다 통과하지 않게 (워크스페이스, 사람)을 트랜잭션 잠금으로 줄 세운다 — 기본 격리(READ COMMITTED)라
+ * 잠금을 얻은 **뒤의** 질의는 먼저 끝난 쪽의 새 행을 본다. 잠금은 트랜잭션이 끝나면 풀린다.
+ */
+async function underRateLimit(tx: Tx, who: ActivityActor): Promise<boolean> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('access-request-rate:' || $1 || ':' || $2, 0))`, [
+    who.workspaceId,
+    who.userId,
+  ])
+  const row = await tx.queryOne<{ recent: string; pending: string }>(
+    `SELECT count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS recent,
+            count(*) FILTER (WHERE status = 'pending') AS pending
+       FROM access_request
+      WHERE workspace_id = $1 AND requester_id = $2 AND kind = ANY($3::text[])
+        AND (created_at > now() - interval '1 hour' OR status = 'pending')`,
+    [who.workspaceId, who.userId, ACCESS_REQUEST_KINDS],
+  )
+  return Number(row.recent) < REQUESTS_PER_HOUR_MAX && Number(row.pending) < PENDING_REQUESTS_MAX
+}
+
+/**
+ * 요청 행과 알림을 쓴다 — 게이트는 부르는 쪽이 지났다. 이미 열린 요청이 있으면 쓰지 않는다(`sent: false` · 수 제한에 세지 않는다 · 메시지도
+ * 덮어쓰지 않는다). 새 줄을 만들 때만 수 제한을 묻는다(`rate_limited`).
+ */
+async function openRequest(
+  tx: Tx,
+  who: ActivityActor,
+  pageId: string,
+  kind: AccessRequestKind,
+  message: string | null,
+): Promise<AccessRequestResult> {
+  // 잠금(수 제한) 다음에 열린 요청을 본다 — 같은 사람이 같은 페이지를 동시에 눌러도 늦은 쪽이 "이미 있다"로 읽고 제한에 걸리지 않는다.
+  const withinLimit = await underRateLimit(tx, who)
   if (await hasOpenRequest(tx, who, pageId, kind)) return { ok: true, value: { sent: false } }
+  if (!withinLimit) return { ok: false, reason: 'rate_limited' }
 
   const row = await tx.queryMaybe<{ id: string }>(
-    `INSERT INTO access_request (id, workspace_id, kind, node_id, requester_id, requested_level, status, created_at)
-     VALUES ($1, $2, $5, $3, $4, $6, 'pending', now())
+    `INSERT INTO access_request (id, workspace_id, kind, node_id, requester_id, requested_level, message, status, created_at)
+     VALUES ($1, $2, $5, $3, $4, $6, $7, 'pending', now())
      ON CONFLICT (node_id, requester_id, kind) WHERE status = 'pending' DO NOTHING
      RETURNING id`,
-    [randomUUID(), who.workspaceId, pageId, who.userId, kind, REQUESTED_LEVEL[kind]],
+    [randomUUID(), who.workspaceId, pageId, who.userId, kind, REQUESTED_LEVEL[kind], message],
   )
   if (row === null) return { ok: true, value: { sent: false } }
 
@@ -265,11 +313,17 @@ export async function outsiderNoAccessState(outsider: OutsiderContext, pageId: s
  * 밖의 사람이 이 페이지의 접근을 요청한다 — 요청 화면의 버튼. 요청할 수 없으면 `not_found`(화면이 404 인 것과 같은 말). 알림 받는
  * 사람 · 열린 요청 · 쿨다운은 멤버의 요청과 같다(`openRequest`).
  */
-export async function requestAccessAsOutsider(outsider: OutsiderContext, pageId: string): Promise<AccessRequestResult> {
+export async function requestAccessAsOutsider(
+  outsider: OutsiderContext,
+  pageId: string,
+  rawMessage?: unknown,
+): Promise<AccessRequestResult> {
+  const parsed = parseRequestMessage(rawMessage)
+  if (!parsed.ok) return { ok: false, reason: 'invalid_message' }
   return withCommandTransaction(async (tx) => {
     if (!(await outsidersMayRequest(tx, outsider.workspaceId))) return { ok: false, reason: 'not_found' } as const
     if (!(await livePage(tx, outsider.workspaceId, pageId))) return { ok: false, reason: 'not_found' } as const
-    return openRequest(tx, outsider, pageId, 'page_access')
+    return openRequest(tx, outsider, pageId, 'page_access', parsed.message)
   })
 }
 
@@ -329,6 +383,11 @@ export type PendingAccessRequest = {
   /** 요청한 레벨 — 편집 요청은 `edit`, 접근 요청은 null. 화면이 허락할 레벨의 기본값으로 쓴다. */
   readonly requestedLevel: Level | null
   readonly createdAt: Date
+  /**
+   * 요청한 사람이 붙인 메시지(RQ-1) — 없으면 null. **허락할 수 있는 사람에게만** 내려간다(이 목록의 게이트 그대로). 알림 · 활동 이벤트
+   * 에는 복제하지 않는다(N3) — 읽을 때 이 행에서 읽는다.
+   */
+  readonly message: string | null
 }
 
 export type AccessRequestListResult =
@@ -359,8 +418,9 @@ export async function listAccessRequests(ctx: SessionContext, pageId: string): P
       kind: AccessRequestKind
       requested_level: Level | null
       created_at: Date
+      message: string | null
     }>(
-      `SELECT r.id, r.requester_id, u.name, ue.email::text AS email, m.role, r.kind, r.requested_level, r.created_at
+      `SELECT r.id, r.requester_id, u.name, ue.email::text AS email, m.role, r.kind, r.requested_level, r.created_at, r.message
          FROM access_request r
          JOIN "user" u ON u.id = r.requester_id
          LEFT JOIN workspace_member m
@@ -396,6 +456,7 @@ export async function listAccessRequests(ctx: SessionContext, pageId: string): P
           kind: r.kind,
           requestedLevel: r.requested_level,
           createdAt: r.created_at,
+          message: r.message,
         })),
     } as const
   })

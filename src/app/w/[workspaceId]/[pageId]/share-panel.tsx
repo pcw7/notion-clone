@@ -48,19 +48,18 @@ import {
   EDIT_REQUEST_HINT,
   EDIT_REQUEST_SENT,
   accessRequestFailureMessage,
-  approveLevelOptions,
   approvedNotice,
-  defaultApproveLevel,
   ignoredNotice,
-  requestKindLabel,
-  requesterLabel,
 } from '../access-request-messages'
+import type { AccessRequestRow } from './access-requests-section'
 
 /**
  * 웹 게시 · 페이지 단위 접근 절은 패널을 열고 목록이 온 뒤에야 선다 — 지연 로드한다(BD-1 · 페이지 화면의 첫 JS 에서 약 4KB). 둘 다
  * 자기 상태를 따로 읽으므로(게시 절은 읽는 동안 아무것도 그리지 않는다) 패널을 여는 순간 청크를 함께 받기 시작하면 목록이 오기 전에
  * 들어온다 — 보이는 차례가 같다.
  */
+// 접근 요청 절(7e-1 · RQ-1)도 같다 — 요청이 있고 공유할 수 있는 사람이 패널을 연 뒤에야 선다.
+const AccessRequestsSection = dynamic(() => import('./access-requests-section').then((m) => m.AccessRequestsSection))
 const PublishSection = dynamic(() => import('./publish-section').then((m) => m.PublishSection))
 const PageAccessSection = dynamic(() => import('./page-access-section').then((m) => m.PageAccessSection))
 const prefetchSections = (kind: 'page' | 'database'): void => {
@@ -87,17 +86,7 @@ type AccessState = {
   editRequest: { requested: boolean } | null
 }
 
-type AccessRequestView = {
-  id: string
-  requesterId: string
-  name: string
-  email: string | null
-  guest: boolean
-  /** 워크스페이스 밖의 사람(7g-2) — 허락하면 게스트로 들어온다. */
-  outsider: boolean
-  kind: string
-  requestedLevel: string | null
-}
+type AccessRequestView = AccessRequestRow
 
 /** 공유 설정을 읽는다 — 목록이거나, 못 읽었으면 보여 줄 문구. 상태를 모른다(클릭과 효과가 나눠 쓴다). */
 async function readAccess(url: string): Promise<AccessState | string> {
@@ -142,8 +131,6 @@ export function SharePanel({
   const [addLevel, setAddLevel] = useState('edit')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteLevel, setInviteLevel] = useState('comment')
-  /** 요청마다 고른 레벨 — 고르지 않았으면 그 요청의 첫 선택지(읽기). */
-  const [requestLevels, setRequestLevels] = useState<Record<string, string>>({})
 
   const levels = shareLevelOptions(kind)
   const url = `/api/workspaces/${workspaceId}/pages/${pageId}/access`
@@ -351,71 +338,7 @@ export function SharePanel({
             <>
               {/* 접근 요청(7e-1) — 공유할 수 있는 사람에게만 온다. 목록 맨 위에 둔다: 인박스가 이것을 처리하라고 데려왔다. */}
               {state.canManage && state.requests.length > 0 && (
-                <section
-                  data-testid="access-requests"
-                  aria-label="접근 요청"
-                  className="mb-3 flex flex-col gap-2 border-b border-neutral-200 pb-3 dark:border-neutral-800"
-                >
-                  <h3 className="text-xs font-medium text-neutral-500">접근 요청 {state.requests.length}</h3>
-                  <ul className="flex flex-col gap-2">
-                    {state.requests.map((r) => {
-                      const options = approveLevelOptions(r.guest)
-                      const level = requestLevels[r.id] ?? defaultApproveLevel(options, r.requestedLevel)
-                      return (
-                        <li
-                          key={r.id}
-                          data-testid="access-request-row"
-                          data-request-id={r.id}
-                          className="flex items-center justify-between gap-2 text-sm"
-                        >
-                          <span className="min-w-0 truncate">
-                            <span data-testid={r.outsider ? 'access-request-outsider' : undefined}>{requesterLabel(r)}</span>
-                            <span data-testid="access-request-kind" className="ml-1 text-xs text-neutral-400">
-                              {requestKindLabel(r.kind)}
-                            </span>
-                          </span>
-                          <span className="flex flex-none items-center gap-1">
-                            <select
-                              aria-label={`${r.name} 님에게 줄 권한`}
-                              data-testid="access-request-level"
-                              value={level}
-                              disabled={busy}
-                              onChange={(e) => {
-                                const value = e.target.value
-                                setRequestLevels((prev) => ({ ...prev, [r.id]: value }))
-                              }}
-                              className="rounded border border-neutral-300 bg-transparent px-1 py-0.5 text-xs dark:border-neutral-700"
-                            >
-                              {options.map((o) => (
-                                <option key={o.value} value={o.value}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              data-testid="access-request-approve"
-                              disabled={busy}
-                              onClick={() => void decide(r, 'approve', level)}
-                              className="rounded border border-neutral-300 px-1.5 py-0.5 text-xs dark:border-neutral-700"
-                            >
-                              허락
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="access-request-ignore"
-                              disabled={busy}
-                              onClick={() => void decide(r, 'ignore', level)}
-                              className="rounded border border-neutral-300 px-1.5 py-0.5 text-xs text-neutral-500 dark:border-neutral-700"
-                            >
-                              무시
-                            </button>
-                          </span>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </section>
+                <AccessRequestsSection requests={state.requests} busy={busy} onDecide={(r, action, level) => void decide(r, action, level)} />
               )}
 
               <ul className="flex flex-col gap-2">
