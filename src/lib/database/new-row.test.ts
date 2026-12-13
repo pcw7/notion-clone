@@ -13,7 +13,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { newRowLabel, templateRowNote } from './new-row.ts'
+import { duplicatedRowNote, newRowLabel, templateRowNote } from './new-row.ts'
 
 describe('newRowLabel', () => {
   test('★ 기본 템플릿이 없으면 빈 항목을 만든다고 말한다', () => {
@@ -54,5 +54,20 @@ describe('templateRowNote', () => {
     assert.equal(templateRowNote(Number.NaN, Number.NaN), null)
     assert.equal(templateRowNote(-1, 0), null)
     assert.ok(!(templateRowNote(Number.NaN, 2) ?? '').includes('NaN'))
+  })
+})
+
+describe('duplicatedRowNote (DR-1)', () => {
+  test('★ 빠진 것이 없으면 null — 잘된 일에 문구를 띄우지 않는다', () => {
+    assert.equal(duplicatedRowNote(0, 0), null)
+  })
+
+  test('★ 빠진 것을 개수로 말하고 NaN · 음수는 새지 않는다', () => {
+    assert.equal(duplicatedRowNote(2, 0), '행을 복제했습니다. 볼 수 없는 하위 페이지 2개는 복제하지 못했습니다.')
+    assert.equal(
+      duplicatedRowNote(1, 3),
+      '행을 복제했습니다. 볼 수 없는 하위 페이지 1개는 복제하지 못했습니다 · 볼 수 없는 항목 3개에는 연결하지 않았습니다.',
+    )
+    assert.equal(duplicatedRowNote(Number.NaN, -1), null)
   })
 })

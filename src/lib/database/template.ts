@@ -123,7 +123,7 @@ const fail = (reason: TemplateFailure): TemplateResult<never> => ({ ok: false, r
  * 권한과 값이고, 모르는 것은 `invalid_value` 로 접는다 — 템플릿 라우트가 행의 어휘를 그대로 내보내면 화면이
  * 두 어휘를 다 알아야 한다.
  */
-function fromRowFailure(v: RowResult<never>): TemplateResult<never> {
+export function fromRowFailure(v: RowResult<never>): TemplateResult<never> {
   // `RowResult<never>` 의 성공 쪽은 `value: never` 라 있을 수 없다. 타입을 좁히려고 둔 가지다.
   if (v.ok) return fail('invalid_value')
   // 잠금(7f-2)도 그대로 싣는다 — `invalid_value` 로 접으면 "값을 확인하세요"가 되어 풀면 되는 일을 입력 탓으로 말한다.
@@ -357,7 +357,7 @@ export type TemplateRow = {
   readonly skippedLinks: number
 }
 
-type TemplateEdge = { property_id: string; to_page_id: string; order_idx: string; readable: boolean }
+type TemplateEdge = { property_id: string; to_page_id: string; order_idx: string; readable: boolean; full: boolean }
 
 export async function createRowFromTemplate(
   ctx: SessionContext,
@@ -390,7 +390,33 @@ export async function createRowFromTemplateIn(
       [isUuid(templateId) ? templateId : null, dataSourceId, ctx.workspaceId],
     )
     if (template === null) return fail('not_found')
+    return copyRowIn(tx, ctx, dataSourceId, gate, template, input)
+  }
+}
 
+/** `openDataSource` 가 연 문 — 행을 복사하는 몸체(`copyRowIn`)가 받는다. */
+export type RowGate = Exclude<Awaited<ReturnType<typeof openDataSource>>, RowResult<never>>
+
+/** 몸체의 입력 — 템플릿으로 만들 때와 같다. 행 복제(DR-1)만 원본 바로 뒤에 놓는다(`placeAfterSource`). */
+export type CopyRowInput = CreateFromTemplateInput & { readonly placeAfterSource?: boolean }
+
+/**
+ * 한 행(템플릿이든 보통 행이든)을 **새 행으로 복사하는 몸체** — 템플릿으로 만들기(F-08-02)와 행 복제(DR-1)가 함께 쓴다.
+ *
+ * 부르는 쪽이 이미 한 것: 문(`gate` — `create_child`) · 원본이 이 표의 살아 있는 행인지 · 원본을 볼 수 있는지. 갈라지는 것은 그 앞뿐이고
+ * (템플릿은 `is_template` 인 행 · 복제는 아닌 행), 셀 · 본문 · 엣지를 옮기는 규칙은 같다 — 그래서 한 곳에 둔다. 두 벌이면 한쪽만 고쳐진다.
+ *
+ * 읽기 전용 · 계산 속성(만든 시각 · 만든 사람 · 마지막 편집 · 수식 · 롤업 · 고유 ID · 검증)은 옮기지 않는다 — 새 행의 규칙대로 새로 정해진다.
+ */
+export async function copyRowIn(
+  tx: Tx,
+  ctx: SessionContext,
+  dataSourceId: string,
+  gate: RowGate,
+  template: SubtreeRow,
+  input: CopyRowInput,
+): Promise<TemplateResult<TemplateRow>> {
+  {
     // ── 셀 ──
     // 지워진 · 읽기 전용이 된 프로퍼티의 값은 **무시한다**(08: *"템플릿에 저장된 property 가 이후 DB 에서 삭제됨 →
     // 해당 값은 무시"*). 남겨 두면 `prepareCells` 가 요청 전체를 거부해 그 템플릿으로는 영영 행을 못 만든다.
@@ -424,9 +450,14 @@ export async function createRowFromTemplateIn(
     // 볼 수 있는지는 제목 맵 · 집계와 같은 축으로 묻는다(`perm_scope_id = ANY(readableScopes)`).
     const edges = await tx.query<TemplateEdge>(
       `SELECT e.property_id, e.to_page_id, e.order_idx,
-              (tb.perm_scope_id = ANY($3::uuid[])) AS readable
+              (tb.perm_scope_id = ANY($3::uuid[])) AS readable,
+              -- 거울 칸이 "하나만"(limit one)인데 그 대상이 이미 다른 행을 가리킨다 — 새 행의 거울상을 더하면 하나를 넘는다(하위 항목의 "상위 항목" 이 그렇다)
+              (sp.config->>'limit' = 'one' AND EXISTS (
+                 SELECT 1 FROM relation_edge m WHERE m.property_id = sp.id AND m.from_page_id = e.to_page_id
+              )) AS full
          FROM relation_edge e
          JOIN property pr ON pr.id = e.property_id
+         LEFT JOIN property sp ON sp.id = pr.config->>'synced_property_id'
          JOIN page tp ON tp.id = e.to_page_id
          JOIN block tb ON tb.id = tp.id
         WHERE e.from_page_id = $1 AND pr.data_source_id = $2
@@ -435,7 +466,8 @@ export async function createRowFromTemplateIn(
         ORDER BY e.property_id, e.order_idx COLLATE "C"`,
       [template.id, dataSourceId, await readableScopes(tx, ctx)],
     )
-    const linkable = edges.filter((e) => e.readable)
+    // 거울 칸이 가득 찬 연결은 잇지 않는다 — 말하지도 않는다(볼 수 없어서 못 잇는 것과 다르다 · 하위 항목은 원본에 남는다)
+    const linkable = edges.filter((e) => e.readable && !e.full)
 
     // ── 복제 — 뿌리만 행으로 만든다 ──
     let created: RowResult<RowSummary> | null = null
@@ -449,7 +481,12 @@ export async function createRowFromTemplateIn(
         //   셀이고(`row.ts`) 그것은 위에서 셀과 함께 복사했다 — 엔진의 제목은 `block.properties.title` 의
         //   투영이라 서식이 없다. 꼬리표가 붙지 않는 것도 여기서 따라 나온다(머리말).
         create: async () => {
-          created = await createRowIn(tx, ctx, dataSourceId, { cells, filledBy: input.filledBy, origin: input.origin })
+          created = await createRowIn(tx, ctx, dataSourceId, {
+            cells,
+            filledBy: input.filledBy,
+            origin: input.origin,
+            ...(input.placeAfterSource === true ? { after: template.id } : {}),
+          })
           if (!created.ok) throw new RowRejected(created)
           return created.value.id
         },
@@ -478,7 +515,7 @@ export async function createRowFromTemplateIn(
     if (summary === null) return fail('not_found')
     return {
       ok: true,
-      value: { row: summary, skippedPages: copied.skipped, skippedLinks: edges.length - linkable.length },
+      value: { row: summary, skippedPages: copied.skipped, skippedLinks: edges.filter((e) => !e.readable).length },
     } as const
   }
 }

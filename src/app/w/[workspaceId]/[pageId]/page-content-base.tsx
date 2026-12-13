@@ -335,7 +335,7 @@ export async function PageContentBase({
             initialOpenCount={openThreads.ok ? openThreads.discussions.length : 0}
             showToggle={settings?.showDiscussions ?? true}
           />
-          {/* 행의 권한 · 자리는 데이터베이스가 정한다 — 공유 · 옮기기 · 내보내기 · 복제는 행에 세우지 않는다(8f-1 · §7). */}
+          {/* 행의 권한 · 자리는 데이터베이스가 정한다 — 공유 · 옮기기 · 내보내기는 행에 세우지 않는다(8f-1 · §7). 복제는 세운다(DR-1 · 페이지 메뉴 안) */}
           {rowPage === null && <SharePanel workspaceId={workspaceId} pageId={page.id} initialOpen={shareOpen} />}
           <FavoriteButton workspaceId={workspaceId} pageId={page.id} initial={favorite} />
           {/*
@@ -403,6 +403,8 @@ export async function PageContentBase({
             )}
             {/* 복제는 원본을 고치지 않는다 — 볼 수만 있는 사람도 누를 수 있다(자리가 없으면 서버가 거부한다). */}
             {rowPage === null && <DuplicatePageButton workspaceId={workspaceId} pageId={page.id} />}
+            {/* 행 복제(DR-1) — 같은 표의 원본 바로 뒤에 새 행(셀 · 본문 · 연결을 옮긴다). 행을 만들 수 있는 사람만(서버가 다시 묻는다) · 누르면 사본 행 페이지로 간다 */}
+            {rowPage !== null && access === 'edit' && <DuplicatePageButton workspaceId={workspaceId} pageId={page.id} row />}
             {/* 번역(AI-4 · F-10-03) — 번역본은 새 하위 페이지 · 고칠 수 있는 사람만(게스트는 AI 를 쓰지 않는다) · 패널은 누를 때 받는다 */}
             {access === 'edit' && aiEntry.state !== 'forbidden' && <TranslatePageButton workspaceId={workspaceId} pageId={page.id} ai={aiEntry} />}
             {/* AI 와 이 페이지 대화(AI-6 · F-10-17) — 볼 수 있는 사람 모두(게스트는 AI 를 쓰지 않는다) · 채팅 화면으로 가는 링크뿐 */}

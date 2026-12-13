@@ -19,9 +19,13 @@ import { usePageCommand } from '../page-commands'
 const DUPLICATE_WORDS = ['복제', '사본', 'duplicate', 'copy page'] as const
 import { useRouter } from 'next/navigation'
 
-import { requestDuplicate, type DuplicateNote } from '../duplicate-page'
+import { requestDuplicate, requestRowDuplicate, type DuplicateNote } from '../duplicate-page'
 
-export function DuplicatePageButton({ workspaceId, pageId }: { workspaceId: string; pageId: string }) {
+/**
+ * `row` 이면 데이터베이스의 **행**을 복제한다(DR-1) — 사본은 같은 표의 원본 바로 뒤 행이고 누르면 그 행 페이지로 간다. 같은 메뉴 줄 · 같은 말(사본 열기 ·
+ * 빠진 것이 있으면 멈춰서 말한다)이라 부품을 따로 만들지 않는다 — 번들을 늘리지 않는다.
+ */
+export function DuplicatePageButton({ workspaceId, pageId, row = false }: { workspaceId: string; pageId: string; row?: boolean }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -37,7 +41,7 @@ export function DuplicatePageButton({ workspaceId, pageId }: { workspaceId: stri
   }, [menu, error, done])
   useEffect(() => () => menu?.hold('duplicate', false), [menu])
   // 커맨드 팔레트의 작업(CP-2) — 이 단추의 복제 그대로(옮겨 가거나 메뉴에 결과를 보인다)
-  usePageCommand('duplicate-page', pageId, '페이지 복제', DUPLICATE_WORDS, () => {
+  usePageCommand('duplicate-page', pageId, row ? '행 복제' : '페이지 복제', DUPLICATE_WORDS, () => {
     if (!busy) void duplicate()
   })
 
@@ -45,7 +49,7 @@ export function DuplicatePageButton({ workspaceId, pageId }: { workspaceId: stri
     setBusy(true)
     setError(null)
     setDone(null)
-    const result = await requestDuplicate(workspaceId, pageId)
+    const result = await (row ? requestRowDuplicate : requestDuplicate)(workspaceId, pageId)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)
@@ -70,7 +74,7 @@ export function DuplicatePageButton({ workspaceId, pageId }: { workspaceId: stri
         type="button"
         onClick={() => void duplicate()}
         disabled={busy}
-        data-testid="page-duplicate"
+        data-testid={row ? 'row-duplicate' : 'page-duplicate'}
         className={menu ? MENU_ROW : TOPBAR_BUTTON}
       >
         {busy ? '복제 중…' : '복제'}
