@@ -358,18 +358,31 @@ async function membershipChanged(tx: Tx, ctx: SessionContext, userId: string): P
  */
 export async function promoteGuest(ctx: SessionContext, userId: string): Promise<GuestManageResult<{ teamspaces: number }>> {
   if (!isLoginSession(ctx) || !canManageGuests(ctx.role)) return refuse('forbidden')
-  return withCommandTransaction(async (tx) => {
-    if (!(await lockGuest(tx, ctx, userId))) return refuse('not_found')
-    await tx.query(
-      `UPDATE workspace_member SET role = 'member', join_method = 'guest_upgrade'
-        WHERE workspace_id = $1 AND user_id = $2`,
-      [ctx.workspaceId, userId],
-    )
-    const teamspaces = await joinDefaultTeamspaces(tx, ctx.workspaceId, userId, 'member')
-    await membershipChanged(tx, ctx, userId)
-    await recordForContextIn(tx, ctx, 'workspace.member_role_changed', { target: { type: 'user', id: userId }, metadata: { from: 'guest', to: 'member' } })
-    return { ok: true, value: { teamspaces } } as const
-  })
+  return withCommandTransaction((tx) => promoteGuestIn(tx, ctx, userId))
+}
+
+/**
+ * `promoteGuest` 의 본체 — 트랜잭션 안에서(로그인 세션은 부르는 쪽이 물었다). 게스트의 멤버 요청의 허락(RQ-5)이 **허락하는 사람의 컨텍스트로**
+ * 같은 트랜잭션에서 부른다 — 역할 게이트 · 잠금 · 기본 teamspace · 감사가 이 한 곳에 있다(우회 · 세탁 없음).
+ */
+export async function promoteGuestIn(tx: Tx, ctx: SessionContext, userId: string): Promise<GuestManageResult<{ teamspaces: number }>> {
+  if (!canManageGuests(ctx.role)) return refuse('forbidden')
+  if (!(await lockGuest(tx, ctx, userId))) return refuse('not_found')
+  await tx.query(
+    `UPDATE workspace_member SET role = 'member', join_method = 'guest_upgrade'
+      WHERE workspace_id = $1 AND user_id = $2`,
+    [ctx.workspaceId, userId],
+  )
+  const teamspaces = await joinDefaultTeamspaces(tx, ctx.workspaceId, userId, 'member')
+  await membershipChanged(tx, ctx, userId)
+  await recordForContextIn(tx, ctx, 'workspace.member_role_changed', { target: { type: 'user', id: userId }, metadata: { from: 'guest', to: 'member' } })
+  // 그 사람이 낸 멤버 요청(RQ-5)이 대기 중이면 이 승격이 곧 그 답이다 — 어느 길로 올렸든 대기를 닫아 둔다(남으면 다시 들어온 게스트 앞에 되살아난다)
+  await tx.query(
+    `UPDATE access_request SET status = 'approved', decided_by = $3, decided_at = now()
+      WHERE workspace_id = $1 AND requester_id = $2 AND kind = 'join_workspace' AND status = 'pending'`,
+    [ctx.workspaceId, userId, ctx.userId],
+  )
+  return { ok: true, value: { teamspaces } } as const
 }
 
 /**

@@ -38,6 +38,7 @@ test('세부 한 줄 — 종류마다', () => {
   assert.equal(auditDetail(row('workspace.member_invited', { email: 'a@b.c', role: 'member', renewed: true })), 'a@b.c · 멤버 · 다시 보냄')
   assert.equal(auditDetail(row('workspace.member_add_requested', { email: 'new@b.c' })), 'new@b.c', 'RQ-3')
   assert.equal(auditDetail(row('workspace.guest_add_requested', { email: 'g@b.c', level: 'view' })), 'g@b.c', 'RQ-4')
+  assert.equal(auditDetail(row('workspace.membership_requested', {})), '', 'RQ-5')
   assert.equal(auditDetail(row('workspace.member_joined', { role: 'guest', via: 'access_request' })), '게스트 · 접근 요청 허락')
   assert.equal(auditDetail(row('workspace.member_role_changed', { from: 'guest', to: 'member' })), '게스트 → 멤버')
   assert.equal(auditDetail(row('workspace.member_removed', { role: 'member' })), '멤버')

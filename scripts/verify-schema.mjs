@@ -8606,6 +8606,21 @@ try {
     await client.query(put, [randomUUID(), wsId, 'workspace.guest_add_requested'])
     ok('RQ-4 감사 이벤트 workspace.guest_add_requested 가 들어간다(0202)')
     await rejectsBy('RQ-4 모르는 guest 감사 이벤트', put, [randomUUID(), wsId, 'guest.add_request'], 'ck_audit_event_type')
+
+    // RQ-5(0203) — 게스트의 멤버 요청: 한 사람에 대기 하나 · 요청한 사람이 있고 페이지가 없다 · 감사 종류
+    const joinReq = `INSERT INTO access_request (id, workspace_id, kind, node_id, requester_id, status) VALUES ($1, $2, 'join_workspace', $3, $4, 'pending')`
+    const joinId = randomUUID()
+    await client.query(joinReq, [joinId, wsId, null, userId])
+    ok('RQ-5 게스트의 멤버 요청 한 줄이 들어간다(0203)')
+    await rejectsBy('★ RQ-5 같은 사람의 둘째 대기 요청', joinReq, [randomUUID(), wsId, null, userId], 'ux_access_request_join_pending')
+    await rejectsBy('RQ-5 요청한 사람 없는 join_workspace', joinReq, [randomUUID(), wsId, null, null], 'ck_access_request_join_target')
+    await rejectsBy('RQ-5 페이지가 달린 join_workspace', joinReq, [randomUUID(), wsId, guestPage, userId], 'ck_access_request_join_target')
+    await client.query(`UPDATE access_request SET status = 'ignored', decided_by = $2, decided_at = now() WHERE id = $1`, [joinId, userId])
+    await client.query(joinReq, [randomUUID(), wsId, null, userId])
+    ok('RQ-5 처리된 뒤에는 같은 사람이 다시 요청할 수 있다')
+    await client.query(put, [randomUUID(), wsId, 'workspace.membership_requested'])
+    ok('RQ-5 감사 이벤트 workspace.membership_requested 가 들어간다(0203)')
+    await rejectsBy('RQ-5 모르는 membership 감사 이벤트', put, [randomUUID(), wsId, 'workspace.membership_asked'], 'ck_audit_event_type')
   }
 
   await client.query('ROLLBACK')

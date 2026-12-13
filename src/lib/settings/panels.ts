@@ -31,6 +31,7 @@ import { canInvite } from '../workspace/invite.ts'
 import { canListMembers } from '../workspace/list.ts'
 import { canRequestAddMember } from '../workspace/member-request.ts'
 import { canLeaveWorkspace } from '../workspace/member-rules.ts'
+import { canRequestMembership } from '../workspace/membership-request.ts'
 import type { SettingSectionId } from './registry.ts'
 
 /** 모든 패널 — 절 안의 순서이기도 하다(값 항목들 뒤에 선다). */
@@ -59,6 +60,8 @@ export const SETTING_PANELS = [
   { id: 'invites', section: 'workspace.people', visible: (ctx: SessionContext) => canInvite(ctx.role) },
   // 멤버 추가 요청(RQ-3 · F-06-15) — 초대할 수 없는 멤버(역할 member · 로그인 세션)에게만. 정책이 꺼져 있으면 패널이 비어 선다(폼 없음) — 서버가 다시 묻는다.
   { id: 'member-request', section: 'workspace.people', visible: (ctx: SessionContext) => canRequestAddMember(ctx.role) && isLoginSession(ctx) },
+  // 게스트의 멤버 요청(RQ-5 · F-06-15) — 게스트(역할 guest · 로그인 세션)에게만. 정책이 꺼져 있으면 패널이 비어 선다(폼 없음) — 서버가 다시 묻는다.
+  { id: 'membership-request', section: 'workspace.people', visible: (ctx: SessionContext) => canRequestMembership(ctx.role) && isLoginSession(ctx) },
   { id: 'guests', section: 'workspace.people', visible: (ctx: SessionContext) => canManageGuests(ctx.role) },
   { id: 'groups', section: 'workspace.people', visible: (ctx: SessionContext) => canSeeGroups(ctx.role) },
   // 관리 역할(AR-2 · F-17-13) — owner 의 로그인 세션만(`canManageAdminRoles` — 명령의 사람 문과 같은 함수). 요금제(Enterprise)가 아니면 패널이 그렇다고 말한다.

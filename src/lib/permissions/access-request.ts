@@ -76,8 +76,8 @@ export const REREQUEST_AFTER_IGNORE_HOURS = 24
 export const ACCESS_REQUEST_KINDS = ['page_access', 'edit_access'] as const
 export type AccessRequestKind = (typeof ACCESS_REQUEST_KINDS)[number]
 
-/** 요청한 사람 하나의 수 제한이 세는 종류 — 페이지 접근 · 편집 권한 + 멤버 추가(RQ-3) + 게스트 추가(RQ-4). */
-const RATE_LIMITED_KINDS: readonly string[] = [...ACCESS_REQUEST_KINDS, 'add_member', 'add_guest']
+/** 요청한 사람 하나의 수 제한이 세는 종류 — 페이지 접근 · 편집 권한 + 멤버 추가(RQ-3) + 게스트 추가(RQ-4) + 게스트의 멤버 요청(RQ-5). */
+const RATE_LIMITED_KINDS: readonly string[] = [...ACCESS_REQUEST_KINDS, 'add_member', 'add_guest', 'join_workspace']
 
 export function isAccessRequestKind(raw: unknown): raw is AccessRequestKind {
   return typeof raw === 'string' && (ACCESS_REQUEST_KINDS as readonly string[]).includes(raw)

@@ -345,6 +345,19 @@ export const SETTINGS = [
     editors: OWNER,
   },
   {
+    // 게스트의 멤버 요청(RQ-5 · F-06-15) — 06 *"Allow page guests to request to be added as members"*. 판정은 `membership-request.ts` 의 `requestMembership` 이 읽는다
+    key: 'workspace.allow_guest_request_membership',
+    scope: 'workspace',
+    section: 'workspace.security',
+    label: '게스트의 멤버 요청',
+    description:
+      '게스트가 "멤버가 되고 싶습니다" 하고 관리자에게 요청할 수 있다. 끄면 새 요청을 받지 않습니다(게스트의 요청 화면도 사라집니다). ' +
+      '이미 들어온 요청은 소유자 · 멤버 관리자가 계속 처리합니다.',
+    control: { kind: 'toggle' },
+    viewers: OWNER,
+    editors: OWNER,
+  },
+  {
     // 스킬을 만들 수 있는 사람(SK-2 · F-10-19) — 판정은 `block/page-skill.ts` 의 `setPageSkillIn` 이 읽는다(앱 화면 · MCP 가 같은 명령)
     key: 'workspace.skill_creators',
     scope: 'workspace',
