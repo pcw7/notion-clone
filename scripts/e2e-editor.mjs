@@ -2405,6 +2405,8 @@ async function main() {
         check('★ 레벨만 바꾸면 새 줄이 없다 — 초대는 여전히 한 번', after.length === 1 && after[0].count === 1, JSON.stringify(after.map((i) => [i.count, i.invite])))
       } finally {
         await browseAs(session)
+        // 뒤 절이 개인 페이지 섹션이 비었다고 기대한다(7c-7) — 이 절이 만든 개인 페이지를 치운다(FX-8).
+        await fetch(`${BASE}/api/workspaces/${workspaceId}/pages/${invitePage}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => {})
       }
     } catch (thrown) { await sectionThrew(thrown) } }
 
@@ -2957,8 +2959,8 @@ async function main() {
         await waitFor(`location.pathname.includes('/db/') && !!document.querySelector('${tsRow} a[href="' + location.pathname + '"]')`, 15000),
         await evaluate('location.pathname'))
       const firstDb = await evaluate(`location.pathname.split('/db/')[1]?.split('/')[0] ?? ''`)
-      check('★ 멤버가 아닌 동료는 그 표를 못 연다 (404) — 만든 사람은 연다',
-        (await dbPageAs(dbMate, firstDb)).status === 404 && (await fetch(`${BASE}/w/${workspaceId}/db/${firstDb}`, { headers: authed })).status === 200)
+      check('★ 멤버가 아닌 동료는 그 표를 못 연다 (접근 요청 화면 — RQ-2) — 만든 사람은 연다',
+        (await shownNoAccess(await dbPageAs(dbMate, firstDb))) && (await fetch(`${BASE}/w/${workspaceId}/db/${firstDb}`, { headers: authed })).status === 200)
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/teamspaces/${dbTeam}` })
       await waitFor(`!!document.querySelector('[data-testid="new-database"]')`, 15000)
@@ -3239,8 +3241,8 @@ async function main() {
           && !!document.querySelector('[data-testid="sidebar-private"] a[href="' + location.pathname + '"]')`, 15000),
         await evaluate('location.pathname'))
       const privateDb = await evaluate(`location.pathname.split('/db/')[1]?.split('/')[0] ?? ''`)
-      check('★ 개인 표는 나만 본다 — 동료에게는 404 다',
-        (await dbPageAs(placeMate, privateDb)).status === 404 &&
+      check('★ 개인 표는 나만 본다 — 동료에게는 접근 요청 화면(제목 없음)이다',
+        (await shownNoAccess(await dbPageAs(placeMate, privateDb))) &&
           (await fetch(`${BASE}/w/${workspaceId}/db/${privateDb}`, { headers: authed })).status === 200)
 
       // ② 표 화면의 "이동" — 개인 → teamspace
@@ -3263,7 +3265,7 @@ async function main() {
       check('★ teamspace 로 옮기면 사이드바의 그 teamspace 아래로 옮겨 간다',
         await waitFor(`!document.querySelector('[data-testid="sidebar-private"] a[href="/w/${workspaceId}/db/${privateDb}"]')
           && !!document.querySelector('[data-testid="sidebar-teamspace"][data-teamspace-id="${placeTeam}"] a[href="/w/${workspaceId}/db/${privateDb}"]')`, 15000))
-      check('멤버가 아닌 동료는 여전히 못 연다 (404)', (await dbPageAs(placeMate, privateDb)).status === 404)
+      check('멤버가 아닌 동료는 여전히 못 연다 (접근 요청 화면 · 제목 없음)', await shownNoAccess(await dbPageAs(placeMate, privateDb)))
 
       // ③ 워크스페이스 최상위로 열기 — 이제 모두가 본다
       check('피커를 다시 연다', await openPicker())
@@ -4533,6 +4535,8 @@ async function main() {
             method: 'PATCH', headers: authed, body: JSON.stringify({ ids, read: true, archived: true }),
           })
         }
+        // 이 절이 만든 개인 페이지를 치운다 — 뒤 절이 개인 페이지 섹션이 비었다고 기대한다(FX-8).
+        await fetch(`${pagesUrl}/${doc}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => {})
       }
       await sleep(1000)
     } catch (thrown) { await sectionThrew(thrown) } }
@@ -4612,6 +4616,8 @@ async function main() {
             method: 'PATCH', headers: authed, body: JSON.stringify({ ids, read: true, archived: true }),
           })
         }
+        // 이 절이 만든 개인 페이지를 치운다 — 뒤 절이 개인 페이지 섹션이 비었다고 기대한다(FX-8).
+        await fetch(`${pagesUrl}/${doc}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => {})
       }
       await sleep(1500)
     } catch (thrown) { await sectionThrew(thrown) } }
@@ -4742,6 +4748,8 @@ async function main() {
         if (ids.length > 0) {
           await fetch(`${api}/inbox`, { method: 'PATCH', headers: authed, body: JSON.stringify({ ids, read: true, archived: true }) })
         }
+        // 이 절이 만든 개인 데이터베이스를 치운다 — 뒤 절이 개인 섹션이 비었다고 기대한다(FX-8).
+        if (typeof dbId === 'string') await fetch(`${api}/pages/${dbId}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => {})
       }
       await sleep(1000)
     } catch (thrown) { await sectionThrew(thrown) } }
@@ -7900,6 +7908,11 @@ async function main() {
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('코멘트 패널 · 인박스 (F-05-08 · F-11-07)')) { try {
+      // 자기 데이터로 시작한다 — 앞 절(공유 등)이 주 사용자에게 남긴 알림(예: SN-1 의 초대)을 모두 읽음 · 보관으로 만든다(FX-8).
+      const { query: inboxDbQuery } = await import(new URL('../src/lib/db/pool.ts', import.meta.url).href)
+      await inboxDbQuery(
+        `UPDATE notification SET read_at = coalesce(read_at, now()), archived_at = coalesce(archived_at, now())
+          WHERE recipient_id = $1 AND workspace_id = $2`, [ctx.userId, workspaceId])
       const commentPage = (await (await fetch(`${BASE}/api/workspaces/${workspaceId}/pages`, {
         method: 'POST',
         headers: authed,
@@ -13059,6 +13072,8 @@ async function main() {
         check('볼 수만 있는 사람의 보드 카드 메뉴에도 복제 · 휴지통이 없다', !(await menuItems()).includes('db-row-menu-duplicate') && !(await menuItems()).includes('db-row-menu-trash'), await menuItems())
       } finally {
         await setSession(session)
+        // 이 절이 만든 개인 데이터베이스를 치운다 — 뒤 절이 개인 섹션이 비었다고 기대할 수 있다(FX-8).
+        await api('POST', `/pages/${db.id}/trash`, {}).catch(() => {})
       }
     } catch (thrown) { await sectionThrew(thrown) } }
 
@@ -14930,6 +14945,7 @@ async function main() {
             String(await evaluate('location.href')))
         }
       } finally {
+        await send('Network.deleteCookies', { name: 'nc_accounts', domain: 'localhost' }) // 로그인이 남긴 계정 목록 쿠키(FX-8)
         await browseAs(session)
       }
     } catch (thrown) { await sectionThrew(thrown) } }
