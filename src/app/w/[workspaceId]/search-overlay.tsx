@@ -90,6 +90,7 @@ import { appActionsFor, formatCommandShortcut, rankByQuery, type CommandAction, 
 import { navKeyOf } from '@/lib/nav/nav-keys'
 import { usePageCommands, type PageCommand } from './page-commands'
 import { openShortcutsPanel, requestSidebarToggle, toggleThemeNow } from './app-commands'
+import { useFocusTrap } from '@/app/use-focus-trap'
 import { matchedShortcutKey, matchesShortcut } from '@/lib/shortcuts/match'
 import { isMacPlatform } from '@/lib/shortcuts/platform'
 
@@ -256,6 +257,7 @@ export function SearchOverlay({
   const mode: Mode = !searching ? { kind: 'recent' } : (result ?? { kind: 'loading' })
 
   const inputRef = useRef<HTMLInputElement>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
   /** 열기 전에 포커스를 갖고 있던 요소. Esc 로 닫으면 여기로 돌려준다(F-07-01). */
   const returnFocusRef = useRef<Element | null>(null)
 
@@ -406,6 +408,9 @@ export function SearchOverlay({
     window.addEventListener(OPEN_EVENT, onOpen)
     return () => window.removeEventListener(OPEN_EVENT, onOpen)
   }, [openNow])
+
+  // Tab 은 창 안에서만 돈다(FT-1) — 돌려주는 일은 위 close() 가 한다(PM 의 캐럿 자리로).
+  useFocusTrap(boxRef, { enabled: open, restoreFocus: false })
 
   // 열리면 입력창으로 포커스를 옮긴다.
   //
@@ -668,6 +673,7 @@ export function SearchOverlay({
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[10vh]"
     >
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-label="검색"

@@ -12,8 +12,9 @@
  * 꺼진 버튼(웹훅이 네 번 실패해 멈췄다)이면 까닭과 "다시 켜기"를 둔다(⑮ 와 같다).
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
+import { useFocusTrap } from '@/app/use-focus-trap'
 import { ActionListEditor, toAction, toDraft, type ActionDraft } from '../db/[databaseId]/action-editor'
 import { buttonActionProblemMessage, buttonDisabledMessage } from '../db/[databaseId]/button-messages'
 import type { ButtonActionJson } from '../db/[databaseId]/table-api'
@@ -50,6 +51,10 @@ export function ButtonBlockSettings({
   const [off, setOff] = useState<string | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const boxRef = useRef<HTMLDivElement>(null)
+
+  // Tab 은 창 안에서만 돈다 · 닫으면 연 요소로(FT-1)
+  useFocusTrap(boxRef)
 
   useEffect(() => {
     let alive = true
@@ -116,7 +121,9 @@ export function ButtonBlockSettings({
   return (
     <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/20 pt-24" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
+        ref={boxRef}
         role="dialog"
+        aria-modal="true"
         aria-label="버튼 설정"
         data-testid="button-block-settings"
         className="flex max-h-[32rem] w-[32rem] flex-col gap-2 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 text-xs shadow-xl dark:border-neutral-800 dark:bg-neutral-950"

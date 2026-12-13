@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from '@/app/link'
+import { useFocusTrap } from '@/app/use-focus-trap'
 import { useRouter } from 'next/navigation'
 
 import { IMPORT_ACCEPT, importFailureMessage, importedNotice, lossesSummary, skipReasonLabel, skippedNotice } from './import-messages'
@@ -34,36 +35,15 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
   const [done, setDone] = useState<Done | null>(null)
   const boxRef = useRef<HTMLDivElement | null>(null)
 
-  // 포커스 — 열면 창 안으로 · Tab 은 창 안에서만 돈다 · 닫으면 연 단추로 돌아간다(UI-1)
+  // 포커스 — 열면 창 안으로 · Tab 은 창 안에서만 돈다 · 닫으면 연 단추로 돌아간다(UI-1 · FT-1 훅). 훅이 먼저 — 연 요소를 기억한 뒤에 옮긴다
+  useFocusTrap(boxRef)
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     boxRef.current?.focus()
-    return () => {
-      if (opener !== null && opener.isConnected) opener.focus()
-    }
   }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose()
-        return
-      }
-      if (e.key !== 'Tab') return
-      const box = boxRef.current
-      if (box === null) return
-      const items = [...box.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled])')]
-      if (items.length === 0) return
-      const first = items[0]
-      const last = items[items.length - 1]
-      const active = document.activeElement
-      if (!box.contains(active) || (e.shiftKey && (active === first || active === box))) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault()
-        first.focus()
-      }
+      if (e.key === 'Escape') onClose()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -100,6 +80,7 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
       <div
         ref={boxRef}
         role="dialog"
+        aria-modal="true"
         aria-label="가져오기"
         tabIndex={-1}
         data-testid="import-dialog"

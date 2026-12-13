@@ -12,6 +12,7 @@
 
 import { useRef, useState } from 'react'
 
+import { useFocusTrap } from '@/app/use-focus-trap'
 import {
   ADMIN_AUDIENCES,
   ADMIN_AUDIENCE_LABEL,
@@ -61,6 +62,7 @@ const when = (iso: string | null): string => (iso === null ? '' : new Date(iso).
 
 export function AdminContentPanel({ workspaceId, members }: { workspaceId: string; members: readonly AdminContentMember[] }) {
   const [form, setForm] = useState<AdminContentConditions>(NO_ADMIN_CONDITIONS)
+  const overlayRef = useRef<HTMLDivElement>(null)
   /** 마지막으로 찾은 조건 — "더 보기" · CSV · 빈 결과의 말이 이것을 본다. 찾기 전에는 null. */
   const [submitted, setSubmitted] = useState<AdminContentConditions | null>(null)
   const [items, setItems] = useState<readonly AdminContentItem[]>([])
@@ -75,6 +77,8 @@ export function AdminContentPanel({ workspaceId, members }: { workspaceId: strin
   const [acting, setActing] = useState(false)
   /** 늦게 온 응답이 새 결과를 덮지 않게 — 찾을 때마다 올린다. */
   const generation = useRef(0)
+  // 공유 보기 · 확인 상자가 서 있는 동안 Tab 은 그 안에서만 돈다 · 닫으면 연 요소로(FT-1)
+  useFocusTrap(overlayRef, { enabled: dialog !== null })
 
   const set = (patch: Partial<AdminContentConditions>) => setForm((prev) => ({ ...prev, ...patch }))
   const toggleAudience = (audience: AdminAudience) =>
@@ -460,9 +464,9 @@ export function AdminContentPanel({ workspaceId, members }: { workspaceId: strin
       )}
 
       {dialog !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="admin-content-dialog-overlay">
+        <div ref={overlayRef} className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="admin-content-dialog-overlay">
           {dialog.kind === 'access' ? (
-            <div role="dialog" aria-label="공유 보기" data-testid="admin-content-access-dialog" className="flex max-h-[80vh] w-full max-w-xl flex-col gap-2 overflow-y-auto rounded bg-white p-4 text-sm shadow-lg dark:bg-neutral-900">
+            <div role="dialog" aria-modal="true" aria-label="공유 보기" data-testid="admin-content-access-dialog" className="flex max-h-[80vh] w-full max-w-xl flex-col gap-2 overflow-y-auto rounded bg-white p-4 text-sm shadow-lg dark:bg-neutral-900">
               <h3 className="font-medium">&quot;{adminTitle(dialog.item.title)}&quot; 의 공유</h3>
               {dialog.entries === null ? (
                 dialogError === null && <p className="text-neutral-500">불러오는 중…</p>
@@ -512,7 +516,7 @@ export function AdminContentPanel({ workspaceId, members }: { workspaceId: strin
               </div>
             </div>
           ) : (
-            <div role="alertdialog" aria-label={dialog.kind === 'unpublish' ? '게시 취소 확인' : '영구 삭제 확인'} data-testid="admin-content-confirm" className="flex w-full max-w-md flex-col gap-3 rounded bg-white p-4 text-sm shadow-lg dark:bg-neutral-900">
+            <div role="alertdialog" aria-modal="true" aria-label={dialog.kind === 'unpublish' ? '게시 취소 확인' : '영구 삭제 확인'} data-testid="admin-content-confirm" className="flex w-full max-w-md flex-col gap-3 rounded bg-white p-4 text-sm shadow-lg dark:bg-neutral-900">
               <p data-testid="admin-content-confirm-text">{dialog.kind === 'unpublish' ? unpublishConfirmLabel(dialog.item) : purgeConfirmLabel(dialog.item)}</p>
               {dialogError !== null && (
                 <p data-testid="admin-content-dialog-error" role="alert" className="text-red-600">

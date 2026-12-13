@@ -17,6 +17,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 
+import { useFocusTrap } from '@/app/use-focus-trap'
 import type { VersionSummary } from '@/lib/history/version'
 import type { EditorDoc } from '@/lib/editor/document'
 import type { PreviewLabels } from '@/lib/editor/read-only-deps'
@@ -63,6 +64,7 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
   const listRef = useRef<HTMLUListElement | null>(null)
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const cancelRef = useRef<HTMLButtonElement | null>(null)
+  const boxRef = useRef<HTMLDivElement | null>(null)
 
   // 목록 — 여는 것이 곧 버전 판정이다(머리말).
   useEffect(() => {
@@ -143,6 +145,9 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
     if (same) cancelRef.current?.focus()
   }, [same])
 
+  // Tab 가두기 · 닫으면 연 요소로(FT-1) — 연 요소를 기억한 뒤에 닫기 단추로 옮기도록 아래 포커스 효과보다 먼저 부른다
+  useFocusTrap(boxRef)
+
   // 열리면 닫기 단추에, 목록이 오면 고른 버전에 포커스 — 키보드 사용자가 창 안에서 시작한다.
   useEffect(() => {
     closeRef.current?.focus()
@@ -201,6 +206,7 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
       className="visible fixed inset-0 z-50 flex items-center justify-center bg-black/30"
     >
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-label="페이지 기록"

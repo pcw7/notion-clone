@@ -17,6 +17,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createPortal } from 'react-dom'
 
+import { useFocusTrap } from '@/app/use-focus-trap'
+
 import {
   AI_BUILD_NETWORK_ERROR,
   AI_BUILD_PROMPT_MAX,
@@ -71,6 +73,7 @@ export function AiBuildDialog({
   const [dropped, setDropped] = useState<readonly Dropped[]>([])
   const runRef = useRef<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
   const base = `/api/workspaces/${workspaceId}/ai/build`
 
   /** 남아 있는 제안을 버린다 — 실패는 무시한다(창을 닫는 길을 막지 않는다). */
@@ -86,6 +89,9 @@ export function AiBuildDialog({
     discardRun()
     onClose()
   }, [discardRun, onClose])
+
+  // Tab 은 창 안에서만 돈다 · 닫으면 연 요소로(FT-1)
+  useFocusTrap(boxRef)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -173,7 +179,9 @@ export function AiBuildDialog({
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/30 pt-20" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
+        ref={boxRef}
         role="dialog"
+        aria-modal="true"
         aria-label={text.title}
         data-testid="ai-build-dialog"
         data-phase={phase}
