@@ -69,6 +69,7 @@ import { getDatabase, listDatabaseAncestors, type DatabaseAccess, type DatabaseD
 import { databaseLockState, type LockState } from '@/lib/permissions/lock'
 import type { SessionContext } from '@/lib/auth/session-context'
 import { readForm } from '@/lib/database/form'
+import { frozenEdge } from '@/lib/database/frozen-columns'
 import { getView, listViewNotices, listViews, type ViewDetail, type ViewSummary } from '@/lib/database/view'
 import { readDashboard } from '@/lib/database/dashboard'
 import { createGate, dashboardGrid, widgetBodyPx, WIDGET_READ_CONCURRENCY, WIDGET_ROW_LIMIT, type Gate } from '@/lib/database/dashboard-grid'
@@ -1262,6 +1263,7 @@ async function renderView({
             defaultTemplate,
             search,
             peekBase,
+            frozenEdge: frozenEdge(view.value.columns, view.value.frozenUptoPropertyId),
             renderedAt,
           }}
         />
@@ -1293,6 +1295,7 @@ async function renderView({
             calculations={calculations}
             search={search}
             peekBase={peekBase}
+            frozenEdge={frozenEdge(view.value.columns, view.value.frozenUptoPropertyId)}
             renderedAt={renderedAt}
           />
         )

@@ -1126,6 +1126,8 @@ export function updateView(
     readonly gallery?: Partial<GalleryLayout>
     /** 차트 레이아웃의 바꿀 키만(CH-2). */
     readonly chart?: Partial<ChartLayout>
+    /** 표의 고정 경계(FZ-1) — 이 속성의 자리까지 고정 · `null` 이 풀기. */
+    readonly frozenUptoPropertyId?: string | null
     /** 지도 레이아웃의 바꿀 키만(MP-2). */
     readonly map?: Partial<MapLayout>
     /** 캘린더 레이아웃의 바꿀 키만(2g-2). */
