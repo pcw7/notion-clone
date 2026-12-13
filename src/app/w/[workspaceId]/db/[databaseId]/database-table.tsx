@@ -119,6 +119,8 @@ import { handleGridKey, type CellPos, type GridMode, type KeyResult } from '@/li
 import { isCollapsed, isRelationCollapsed, isRollupCollapsed, listColumns, type TableVariant } from '@/lib/database/list-layout'
 import { ROLLUP_FUNCTION_LABEL, rollupFunctionsFor, rollupIsEmpty, type RollupPage } from '@/lib/database/rollup-functions'
 import { duplicatedRowNote, newRowLabel, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
+import { rowMenuItems } from '@/lib/database/row-menu'
+import { RowMenuAtLazy, RowTrashedNotice } from './row-menu-button'
 import { toVerificationCell, type VerificationCell } from '@/lib/database/verification-cell'
 import * as api from './table-api'
 import type { RowCell } from '@/lib/database/row'
@@ -353,6 +355,20 @@ export function DatabaseTable(props: {
   }
   /** 다시 읽은 결과에는 없지만 내가 고쳐서 남긴 행 — 제목 옆에 "조건 밖"을 단다. */
   const [outside, setOutside] = useState<ReadonlySet<string>>(new Set())
+
+  // ── 행 메뉴(RW-1 · 정본 [보강 RW-1]) ──
+  /**
+   * 열린 행 메뉴 — 행 · 화면 좌표(단추 · 칸의 왼쪽 아래 · 오른쪽 클릭의 자리) · 열렸을 때 그 행의 번호(자리가 바뀌면 닫힌다 · 아래) · 닫을 때 포커스를 돌려줄 곳.
+   * 지연 로드한 몸(`RowMenuAtLazy`)이 그린다.
+   */
+  const [rowMenu, setRowMenu] = useState<{ readonly rowId: string; readonly x: number; readonly y: number; readonly index: number; readonly back: HTMLElement | null } | null>(null)
+  /** 방금 휴지통으로 보낸 행 — "되돌리기" 의 대상(RW-1). 다음 복제 · 휴지통 · 되돌림이 이 안내를 갈아 끼운다. */
+  const [trashed, setTrashed] = useState<{ readonly rowId: string; readonly title: string } | null>(null)
+  const [undoing, setUndoing] = useState(false)
+  /** 키보드(Shift+F10 · 메뉴 키)로 연 때 — 브라우저가 뒤이어 쏘는 `contextmenu` 사건이 같은 메뉴를 다시 열지 않게(아래 `onRowContextMenu`). */
+  const menuKeyedAt = useRef(0)
+  /** 끌기였던 손잡이 누르기 — 끝에 오는 `click` 이 메뉴를 열지 않게. 다음 누르기에서 지운다. */
+  const gripDragged = useRef(false)
 
   // AI 자동 채우기가 쓴 행(AF-1) — 서버가 준 행으로 갈아 끼운다(셀 쓰기 응답과 같은 버전 거르기 · 이 탭의 쓰기로 적는다 — 돌아온 델타가 칠하지
   // 않는다). 보이지 않는 행(모든 행 채우기)은 그대로 지나간다
@@ -662,6 +678,26 @@ export function DatabaseTable(props: {
       if (source !== undefined) void duplicateRowAt(source.id)
       return
     }
+    // 행 메뉴(RW-1) — 칸을 고른 채(편집 중이 아닐 때) Shift+F10 또는 메뉴 키. 표의 키 규칙 · 위의 Alt+↑↓ · Mod+D 와 겹치지 않는다.
+    if (
+      before.kind === 'selected' &&
+      !isRecord &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      ((event.key === 'F10' && event.shiftKey) || (event.key === 'ContextMenu' && !event.shiftKey)) &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault()
+      const source = rowsRef.current[before.at.row]
+      const cell = cellRefs.current.get(keyOf(before.at))
+      if (source !== undefined && cell !== undefined) {
+        const box = cell.getBoundingClientRect()
+        menuKeyedAt.current = event.nativeEvent.timeStamp
+        openRowMenu(source.id, { x: box.left, y: box.bottom }, cell)
+      }
+      return
+    }
     const result = handleGridKey(
       before,
       {
@@ -697,6 +733,12 @@ export function DatabaseTable(props: {
     // 다른 칸을 누르면 편집하던 칸을 저장하고 옮긴다. 값이 틀리면 옮기지 않는다.
     if (current.kind === 'editing' && !commitEdit(current.at)) {
       event.preventDefault()
+      return
+    }
+
+    // 오른쪽 클릭(RW-1)은 칸을 고르기만 한다 — 이미 고른 칸이어도 편집을 열지 않고 · 체크박스를 토글하지 않는다(뒤따르는 `contextmenu` 가 행 메뉴를 연다)
+    if (event.button === 2) {
+      setMode({ kind: 'selected', at })
       return
     }
 
@@ -993,6 +1035,7 @@ export function DatabaseTable(props: {
     setAddingRow(true)
     setError(null)
     setNotice(null)
+    setTrashed(null)
     const result = await api.duplicateRow(workspaceId, rowId)
     setAddingRow(false)
     if (!result.ok) {
@@ -1011,6 +1054,93 @@ export function DatabaseTable(props: {
     })
     if (depth > 0) setDepthOf((current) => new Map([...current, [row.id, depth]]))
     setNotice(duplicatedRowNote(result.value.skippedPages, result.value.skippedLinks))
+  }
+
+  // ── 행 메뉴(RW-1) ──────────────────────────────────────────────────
+
+  /** 메뉴를 연다 — `at` 은 화면 좌표(층이 그 점의 아래에 선다) · `back` 은 닫을 때 포커스를 돌려줄 곳(단추 · 칸). */
+  const openRowMenu = (rowId: string, at: { readonly x: number; readonly y: number }, back: HTMLElement | null) => {
+    const index = rowsRef.current.findIndex((r) => r.id === rowId)
+    if (index < 0) return
+    setRowMenu({ rowId, x: at.x, y: at.y, index, back })
+  }
+
+  /** 닫는다 — `refocus` 면 연 곳으로 포커스를 돌린다(Esc · Tab · 항목을 골랐을 때). 바깥을 눌러 닫으면 누른 곳이 포커스를 가져간다. */
+  const closeRowMenu = (refocus: boolean) => {
+    const back = rowMenu?.back ?? null
+    setRowMenu(null)
+    if (refocus && back !== null && back.isConnected) back.focus()
+  }
+
+  /** 행 앞의 `⋮⋮` 단추 — 같은 행이 열려 있으면 닫고, 아니면 단추의 왼쪽 아래에 연다. */
+  const toggleRowMenuFrom = (rowId: string, button: HTMLElement) => {
+    if (rowMenu !== null && rowMenu.rowId === rowId) {
+      closeRowMenu(true)
+      return
+    }
+    const box = button.getBoundingClientRect()
+    openRowMenu(rowId, { x: box.left, y: box.bottom }, button)
+  }
+
+  /**
+   * 오른쪽 클릭(또는 브라우저가 쏘는 메뉴 키 사건) — 같은 행 메뉴. 칸을 고치는 중이거나 글을 쓰는 칸 안이면 브라우저의 메뉴(잘라내기 · 붙여넣기)를 그대로
+   * 둔다. 키보드로 방금 연 메뉴(`menuKeyedAt`)의 뒤따르는 사건은 삼킨다.
+   */
+  const onRowContextMenu = (rowId: string, event: MouseEvent<HTMLTableRowElement>) => {
+    if (isRecord || modeRef.current.kind === 'editing') return
+    const target = event.target as HTMLElement
+    if (target.closest('input, textarea, select, [contenteditable="true"]') !== null) return
+    event.preventDefault()
+    if (event.nativeEvent.timeStamp - menuKeyedAt.current < 800) return
+    openRowMenu(rowId, { x: event.clientX, y: event.clientY }, target.closest<HTMLElement>('td'))
+  }
+
+  /**
+   * 행을 휴지통으로(TR-2 — 행의 하위 페이지도 서버가 함께) — 성공하면 그 행을 뺀다(삭제 델타와 같은 결과 · 다시 읽지 않는다). 안내에 "되돌리기". 선택한 행이었으면
+   * 선택은 그 자리의 다음 행으로 · 하위 항목 트리는 자식의 자리가 바뀌므로 다시 읽는다. `touched` 에 올리지 않는다 — 올리면 다시 읽기가 "내가 고친 행" 으로 되살린다.
+   */
+  const trashRowAt = async (rowId: string) => {
+    const previous = rowsRef.current
+    const row = previous.find((r) => r.id === rowId)
+    if (row === undefined) return
+    setError(null)
+    setNotice(null)
+    const result = await api.trashRow(workspaceId, rowId)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    ownWrites.note(rowId)
+    localWrites.current += 1
+    touched.current.delete(rowId)
+    const current = rowsRef.current
+    const next = current.filter((r) => r.id !== rowId)
+    setRows(next)
+    const grid = modeRef.current
+    if (grid.kind === 'selected') {
+      const selectedId = current[grid.at.row]?.id
+      const at = selectedId === undefined ? -1 : next.findIndex((r) => r.id === selectedId)
+      if (at >= 0) setMode({ kind: 'selected', at: { row: at, col: grid.at.col } })
+      else if (next.length > 0) setMode({ kind: 'selected', at: { row: Math.min(grid.at.row, next.length - 1), col: grid.at.col } })
+      else setMode({ kind: 'idle' })
+    }
+    setTrashed({ rowId, title: row.title })
+    if (subItems !== null) reload()
+  }
+
+  /** 되돌리기 — 휴지통 복원과 같은 서버 길(`restorePage`). 되살린 행은 처음부터 다시 읽어 제자리에 받는다(표 변경 신호도 같은 결과를 준다). */
+  const undoTrash = async () => {
+    if (trashed === null || undoing) return
+    setUndoing(true)
+    setError(null)
+    const result = await api.restoreRow(workspaceId, trashed.rowId)
+    setUndoing(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    setTrashed(null)
+    reload()
   }
 
   const addColumn = async (name: string, type: MvpPropertyType | AutoMetaType): Promise<string | null> => {
@@ -2121,6 +2251,7 @@ export function DatabaseTable(props: {
     if (!canReorder || event.button !== 0) return
     // 칸 고르기(mousedown) · 글자 고르기로 번지지 않게
     event.preventDefault()
+    gripDragged.current = false
     rowGrab.current = { id: rowId, startY: event.clientY, active: false, lane: null }
   }
   useEffect(() => {
@@ -2131,6 +2262,7 @@ export function DatabaseTable(props: {
       if (!g.active && Math.abs(event.clientY - g.startY) <= TAB_DRAG_THRESHOLD) return
       if (!g.active) {
         g.active = true
+        gripDragged.current = true
         setDraggingRow(g.id)
       }
       // 다른 덩이 위면(G-2c) 그 덩이가 제 자리 표시를 그린다 — 이 덩이의 줄은 지운다
@@ -2410,6 +2542,8 @@ export function DatabaseTable(props: {
                 data-row-id={row.id}
                 data-depth={subItems === null ? undefined : (depthOf.get(row.id) ?? 0)}
                 data-dragging={draggingRow === row.id ? 'true' : undefined}
+                // 오른쪽 클릭 — 행 메뉴(RW-1). 칸을 고치는 중 · 글을 쓰는 칸 안이면 브라우저의 메뉴를 둔다
+                onContextMenu={(e) => onRowContextMenu(row.id, e)}
                 // 맥락 행(H-1 · P-1 — 맞은 자손 때문에 선 조상)은 회색 — 결과가 아니라 자리라는 표시. 열기 · 고치기는 그대로다
                 data-search-context={isContextRow(row.id) ? 'true' : undefined}
                 style={draggingRow === row.id ? { opacity: 0.5 } : isContextRow(row.id) ? { opacity: 0.55 } : undefined}
@@ -2557,9 +2691,38 @@ export function DatabaseTable(props: {
                             aria-label={`${row.title || '제목 없음'} 끌어서 옮기기`}
                             title="끌어서 옮기기 · 칸을 고르고 Alt+↑ · Alt+↓"
                             tabIndex={-1}
+                            data-row-menu-trigger=""
+                            aria-haspopup="menu"
+                            aria-expanded={rowMenu?.rowId === row.id}
                             onMouseDown={(e) => e.stopPropagation()}
+                            // 메뉴를 닫고 포커스를 이 단추로 돌려줄 때(Esc) 칸이 따라 골라지며 포커스를 가져가지 않게(`onCellFocus`)
+                            onFocus={(e) => e.stopPropagation()}
                             onPointerDown={(e) => onGripPointerDown(e, row.id)}
-                            className="-ml-1 w-3 shrink-0 cursor-grab touch-none text-xs leading-none text-neutral-400 opacity-0 after:content-['⋮⋮'] hover:text-neutral-700 group-hover/title:opacity-100 touch:opacity-100 dark:hover:text-neutral-200"
+                            // 끌지 않고 눌렀다 놓으면 행 메뉴(RW-1) — 끌기였으면(4px 를 넘었다) 열지 않는다
+                            onClick={(e) => {
+                              if (gripDragged.current) {
+                                gripDragged.current = false
+                                return
+                              }
+                              toggleRowMenuFrom(row.id, e.currentTarget)
+                            }}
+                            className="-ml-1 w-3 shrink-0 cursor-grab touch-none text-xs leading-none text-neutral-400 opacity-0 after:content-['⋮⋮'] hover:text-neutral-700 focus:opacity-100 group-hover/title:opacity-100 touch:opacity-100 aria-expanded:opacity-100 dark:hover:text-neutral-200"
+                          />
+                        )}
+                        {!isRecord && !(canReorder && !heldOutside(row.id)) && (
+                          // 손잡이가 없는 뷰(정렬 · 하위 항목 트리 · 볼 수만 있는 사람)의 행 메뉴 단추(RW-1) — 손잡이와 같은 자리 · 같은 모양이고 끌지 못한다
+                          <button
+                            type="button"
+                            data-testid="db-row-menu-trigger"
+                            data-row-menu-trigger=""
+                            aria-label={`${row.title || '제목 없음'} 행 메뉴`}
+                            aria-haspopup="menu"
+                            aria-expanded={rowMenu?.rowId === row.id}
+                            tabIndex={-1}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onFocus={(e) => e.stopPropagation()}
+                            onClick={(e) => toggleRowMenuFrom(row.id, e.currentTarget)}
+                            className="-ml-1 w-3 shrink-0 text-xs leading-none text-neutral-400 opacity-0 after:content-['⋮⋮'] hover:text-neutral-700 focus:opacity-100 group-hover/title:opacity-100 touch:opacity-100 aria-expanded:opacity-100 dark:hover:text-neutral-200"
                           />
                         )}
                         {subItems !== null &&
@@ -2876,6 +3039,26 @@ export function DatabaseTable(props: {
         <p role="status" data-testid="db-notice" className="text-sm text-amber-700 dark:text-amber-300">
           {notice}
         </p>
+      )}
+      {trashed !== null && !isRecord && <RowTrashedNotice title={trashed.title} busy={undoing} onUndo={() => void undoTrash()} onDismiss={() => setTrashed(null)} />}
+      {/*
+        행 메뉴(RW-1 · 정본 [보강 RW-1]) — 몸은 처음 열 때 받는다. 그 행이 사라졌거나(휴지통 · 남이 지웠다 · 뷰 밖) 열릴 때의 자리에 더는 없으면(차례가
+        바뀌었다 — 남의 행 추가 · 옮기기) 그리지 않는다: 층이 가리키던 줄을 잃었다. 표 밖(`<table>` 의 바깥)에 둬서 메뉴 안의 키가 표의 키 규칙을 타지 않는다.
+      */}
+      {rowMenu !== null && !isRecord && rows[rowMenu.index]?.id === rowMenu.rowId && (
+        <RowMenuAtLazy
+          x={rowMenu.x}
+          y={rowMenu.y}
+          title={rows[rowMenu.index]!.title}
+          items={rowMenuItems({ canCreateRows: access.canCreateRows, canEditContent: access.canEditContent, peekAvailable: props.peekBase != null })}
+          fullHref={rowOpenHref(workspaceId, rowMenu.rowId, null)}
+          peekHref={props.peekBase == null ? null : rowOpenHref(workspaceId, rowMenu.rowId, props.peekBase)}
+          onCloseWith={closeRowMenu}
+          onDuplicate={() => void duplicateRowAt(rowMenu.rowId)}
+          onTrash={() => void trashRowAt(rowMenu.rowId)}
+          onNotice={setNotice}
+          onError={setError}
+        />
       )}
       {/* 남이 바꾼 칸의 한 줄 요약(RT-4 ⑳ ⓒ) — 칸마다 알리지 않는다. 늘 두어야 바뀐 글을 읽는다(붙는 순간의 글은 읽지 않는 낭독기가 있다) */}
       {variant !== 'record' && (

@@ -89,12 +89,13 @@ import {
   type DropTarget,
 } from '@/lib/database/board-drag'
 import { EDITED_OUT_OF_VIEW_NOTICE, MOVED_OUT_OF_VIEW_NOTICE } from '@/lib/database/out-of-view'
-import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
-import { templateRowNote, UNTITLED_TEMPLATE, type DefaultTemplate } from '@/lib/database/new-row'
+import { duplicatedRowNote, templateRowNote, UNTITLED_TEMPLATE, type DefaultTemplate } from '@/lib/database/new-row'
 import { CALCULATION_LABEL, formatCalculation, type Calculation, type CalculationResult } from '@/lib/database/calculations'
 import * as api from './table-api'
 import { OptionChip, type PeopleNames, type RelationIcons, type RelationLabels } from './cell-view'
 import { NewRowMenu } from './new-row-menu'
+import { rowMenuItems, type RowMenuItem } from '@/lib/database/row-menu'
+import { RowMenuButton, RowTrashedNotice } from './row-menu-button'
 import { CardBadges } from './card-badges'
 import { RowLockMark } from './row-lock-mark'
 import { useRelationLabels } from './use-relation-labels'
@@ -706,6 +707,88 @@ export function DatabaseBoard(props: {
     }
   }
 
+  // ── 카드 메뉴의 복제 · 휴지통(RW-1) ───────────────────────────────────
+
+  /** 방금 휴지통으로 보낸 카드 — "되돌리기" 의 대상(RW-1). 다음 휴지통 · 복제 · 되돌림이 이 안내를 갈아 끼운다. */
+  const [trashed, setTrashed] = useState<{ readonly rowId: string; readonly title: string } | null>(null)
+  const [undoing, setUndoing] = useState(false)
+
+  /**
+   * 카드 복제(DR-1) — 사본은 원본 바로 뒤 카드다(서버가 그 자리에 만들었다). 같은 열에 원본 뒤로 끼운다(그룹 값이 복사됐다) · 답의 카드를 그대로 붙인다.
+   * 정렬이 자리를 정하는 보드는 그 열을 다시 읽는다(끌기와 같다). 만드는 일과 같은 줄(`busyKey`)에 선다 — 델타가 그 사이 끼어들지 않는다.
+   */
+  const duplicateCard = async (rowId: string, fromKey: string) => {
+    if (busyKey !== null) return
+    setBusyKey(fromKey)
+    setError(null)
+    setNotice(null)
+    setTrashed(null)
+    const result = await api.duplicateRow(workspaceId, rowId)
+    setBusyKey(null)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    const { row } = result.value
+    ownWrites.note(row.id)
+    update((current) =>
+      current.map((g) => {
+        if (g.key !== fromKey || g.rows.some((r) => r.id === row.id)) return g
+        const at = g.rows.findIndex((r) => r.id === rowId)
+        if (at < 0) return g
+        return { ...g, count: g.count + 1, rows: [...g.rows.slice(0, at + 1), row, ...g.rows.slice(at + 1)] }
+      }),
+    )
+    setNotice(duplicatedRowNote(result.value.skippedPages, result.value.skippedLinks))
+    void refreshCalculations()
+    if (!manualOrder) await reloadColumn(fromKey)
+  }
+
+  /** 카드를 휴지통으로(TR-2 — 행의 하위 페이지도 서버가 함께). 성공하면 그 카드를 뺀다(삭제 델타와 같은 결과) · 안내에 "되돌리기". */
+  const trashCard = async (rowId: string) => {
+    const row = findRow(rowId)
+    if (row === null || busyKey !== null) return
+    setError(null)
+    setNotice(null)
+    const result = await api.trashRow(workspaceId, rowId)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    ownWrites.note(rowId)
+    update((current) =>
+      current.map((g) => (g.rows.some((r) => r.id === rowId) ? { ...g, count: Math.max(0, g.count - 1), rows: g.rows.filter((r) => r.id !== rowId) } : g)),
+    )
+    setTrashed({ rowId, title: row.title })
+    void refreshCalculations()
+  }
+
+  /** 되돌리기 — 휴지통 복원과 같은 서버 길. 되살린 카드는 서버 화면을 다시 불러 제자리에 받는다(`router.refresh` — 표 변경 신호도 같은 결과를 준다). */
+  const undoTrash = async () => {
+    if (trashed === null || undoing) return
+    setUndoing(true)
+    setError(null)
+    const result = await api.restoreRow(workspaceId, trashed.rowId)
+    setUndoing(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    setTrashed(null)
+    router.refresh()
+  }
+
+  /** 이 카드의 메뉴 — 서는 항목(권한) · 주소 · 복제 · 휴지통. 피크 항목은 뷰가 피크 방식일 때만(`peekBase`). */
+  const cardMenu = (row: RowJson, groupKey: string): CardMenu => ({
+    items: rowMenuItems({ canCreateRows: access.canCreateRows, canEditContent: access.canEditContent, peekAvailable: props.peekBase != null }),
+    fullHref: rowOpenHref(workspaceId, row.id, null),
+    peekHref: props.peekBase == null ? null : rowOpenHref(workspaceId, row.id, props.peekBase),
+    onDuplicate: () => void duplicateCard(row.id, groupKey),
+    onTrash: () => void trashCard(row.id),
+    onNotice: setNotice,
+    onError: setError,
+  })
+
   const commitTitle = async () => {
     const e = editingRef.current
     if (e === null || titleColumn === null) return
@@ -858,8 +941,16 @@ export function DatabaseBoard(props: {
       bounds: () => boardRef.current?.closest<HTMLElement>('[data-testid="db-lane"]')?.getBoundingClientRect() ?? null,
       label: props.lane.label,
       takes,
-      focus: (rowId) =>
-        requestAnimationFrame(() => boardRef.current?.querySelector<HTMLElement>(`[data-row-id="${rowId}"] [data-testid="db-card-move"]`)?.focus()),
+      // 받은 카드가 아직 그려지기 전이면(무거운 판에서 그림이 커밋보다 먼저 온다) 다음 그림에 다시 — 열 번까지
+      focus: (rowId) => {
+        let tries = 0
+        const go = () => {
+          const button = boardRef.current?.querySelector<HTMLElement>(`[data-row-id="${rowId}"] [data-testid="db-card-move"]`)
+          if (button) button.focus()
+          else if ((tries += 1) < 10) requestAnimationFrame(go)
+        }
+        requestAnimationFrame(go)
+      },
       dropAt: foreignDrop,
       preview: (point) => {
         const target = point === null ? null : foreignDrop(point)
@@ -1027,6 +1118,7 @@ export function DatabaseBoard(props: {
                     onContextMenu={onCardContextMenu}
                     move={canMoveCards ? cardMove(row.id, group.key) : null}
                     onMove={(target) => moveByMenu(row.id, group.key, target)}
+                    menu={cardMenu(row, group.key)}
                   />
                 ))}
                 {isTarget && drop.beforeRowId === null && <DropLine />}
@@ -1099,6 +1191,7 @@ export function DatabaseBoard(props: {
           {notice}
         </p>
       )}
+      {trashed !== null && <RowTrashedNotice title={trashed.title} busy={undoing} onUndo={() => void undoTrash()} onDismiss={() => setTrashed(null)} />}
       {/* 남이 바꾼 카드(RT-5 ㉖) — 낭독기에는 카드마다가 아니라 한 줄로 */}
       <p role="status" className="sr-only">
         {cardFlash.summary}
@@ -1141,6 +1234,7 @@ function BoardCard({
   onContextMenu,
   move,
   onMove,
+  menu,
 }: {
   row: RowJson
   /** 그 행 페이지(8f-1). */
@@ -1181,6 +1275,8 @@ function BoardCard({
   /** 끌지 않고 옮길 자리(10m-2) — 옮길 수 없으면 null(단추가 서지 않는다). */
   move: CardMove | null
   onMove: (target: DropTarget) => void
+  /** 행 메뉴(RW-1) — 열기 · 복제 · 링크 복사 · 휴지통. "옮기기" 와 한 메뉴다. */
+  menu: CardMenu
 }) {
   return (
     <>
@@ -1244,7 +1340,7 @@ function BoardCard({
               onPointerDown={(e) => e.stopPropagation()}
               className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 after:content-['열기'] hover:bg-neutral-50 group-hover/title:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
             />
-            {move !== null && <CardMoveMenu title={row.title || UNTITLED} move={move} onMove={onMove} />}
+            <CardMenuButton title={row.title || UNTITLED} move={move} onMove={onMove} menu={menu} />
           </div>
         )}
         <CardBadges
@@ -1274,119 +1370,101 @@ type CardMove = {
   readonly down: DropTarget | null
 }
 
+/** 카드의 행 메뉴(RW-1)에 쓰는 것 — 서는 항목 · 주소 · 복제 · 휴지통 · 알림. 보드가 카드마다 만든다(`cardMenu`). */
+type CardMenu = {
+  readonly items: readonly RowMenuItem[]
+  readonly fullHref: string
+  readonly peekHref: string | null
+  readonly onDuplicate: () => void
+  readonly onTrash: () => void
+  readonly onNotice: (message: string) => void
+  readonly onError: (message: string) => void
+}
+
 /**
- * 끌지 않고 옮기기(10m-2 · WCAG 2.5.7 끌기 동작의 대안 · 2.1.1 키보드) — 카드의 "옮기기" 단추가 자리 목록을 연다: 같은 열의 위 · 아래
- * (수동 순서일 때) · 다른 열마다(그 열의 맨 뒤). 끌기와 같은 자리라 같은 요청으로 간다(`commitMove`).
+ * 카드 메뉴(RW-1 · 정본 [보강 RW-1] ④) — 카드의 `···` 단추가 연다. 앞에 **끌지 않고 옮기기**(10m-2 · WCAG 2.5.7 끌기 동작의 대안 · 2.1.1 키보드)가
+ * 있다: 같은 열의 위 · 아래(수동 순서일 때) · 다른 열마다(그 열의 맨 뒤) · 다른 가로줄로(B-4e). 끌기와 같은 자리라 같은 요청으로 간다(`commitMove`).
+ * 그 뒤에 행 메뉴(열기 · 복제 · 링크 복사 · 휴지통으로 — `row-menu-button.tsx`)가 선다. 옮길 수 없는 카드(정렬 · 권한)는 행 메뉴만이다.
  *
  * 목록은 몸으로 내보낸 층이다(`AnchoredLayer`) — 그래서 DOM 의 탭 순서가 단추 뒤로 이어지지 않는다. 열 때 첫 항목에 포커스를 두고,
- * Esc 는 단추로 돌려준다 · 포커스가 층과 단추 밖으로 나가면 닫는다 · 바깥을 누르면 닫는다(`containsAcrossLayers`).
+ * Esc 는 단추로 돌려준다 · 포커스가 층과 단추 밖으로 나가면 닫는다 · 바깥을 누르면 닫는다(`RowMenuButton`).
  */
-function CardMoveMenu({ title, move, onMove }: { title: string; move: CardMove; onMove: (target: DropTarget) => void }) {
-  const [open, setOpen] = useState(false)
-  const boxRef = useRef<HTMLSpanElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    listRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
-    const onDown = (e: MouseEvent) => {
-      if (boxRef.current === null || !containsAcrossLayers(boxRef.current, e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [open])
-
-  const pick = (target: DropTarget) => {
-    setOpen(false)
-    onMove(target)
-  }
-  // 다른 가로줄(B-4e) — 열 때 센다
-  const lanes = open ? move.lanes() : []
+function CardMenuButton({ title, move, onMove, menu }: { title: string; move: CardMove | null; onMove: (target: DropTarget) => void; menu: CardMenu }) {
   const item = 'flex w-full items-center rounded px-2 py-1.5 text-left hover:bg-neutral-100 focus:bg-neutral-100 focus:outline-none dark:hover:bg-neutral-800 dark:focus:bg-neutral-800'
-
   return (
-    <span
-      ref={boxRef}
-      className="relative shrink-0"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && open) {
-          e.stopPropagation()
-          setOpen(false)
-          buttonRef.current?.focus()
-        }
-      }}
-      onBlur={(e) => {
-        if (open && boxRef.current !== null && !(e.relatedTarget instanceof Node && containsAcrossLayers(boxRef.current, e.relatedTarget))) setOpen(false)
-      }}
-    >
-      <button
-        ref={buttonRef}
-        type="button"
-        data-testid="db-card-move"
-        aria-label={`${title} 옮기기`}
-        aria-haspopup="true"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 hover:bg-neutral-50 focus:opacity-100 group-hover/title:opacity-100 touch:opacity-100 aria-expanded:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
-      >
-        옮기기
-      </button>
-      {open && (
-        <AnchoredLayer align="end">
-          <div
-            ref={listRef}
-            role="group"
-            aria-label={`${title} 옮길 자리`}
-            data-testid="db-card-move-menu"
-            className="w-52 popover-surface p-1 text-left text-sm font-normal dark:bg-neutral-950"
-          >
-            {move.up !== null && (
-              <button type="button" data-testid="db-card-move-up" className={item} onClick={() => pick(move.up!)}>
-                ↑ 위로
-              </button>
-            )}
-            {move.down !== null && (
-              <button type="button" data-testid="db-card-move-down" className={item} onClick={() => pick(move.down!)}>
-                ↓ 아래로
-              </button>
-            )}
-            {move.others.map((o) => (
-              <button
-                key={o.key}
-                type="button"
-                data-testid="db-card-move-to"
-                data-group-key={o.key}
-                className={item}
-                onClick={() => pick(o.target)}
-              >
-                → {o.label}
-              </button>
-            ))}
-            {lanes.length > 0 && (
-              <p aria-hidden className="px-2 pb-0.5 pt-1.5 text-xs text-neutral-400">
-                다른 가로줄로
-              </p>
-            )}
-            {lanes.map((l) => (
-              <button
-                key={`lane:${l.key}`}
-                type="button"
-                data-testid="db-card-move-lane"
-                data-lane-key={l.key}
-                aria-label={`가로줄 ${l.label} — 같은 열의 맨 뒤로`}
-                className={item}
-                onClick={() => {
-                  setOpen(false)
-                  l.go()
-                }}
-              >
-                ↳ {l.label}
-              </button>
-            ))}
-          </div>
-        </AnchoredLayer>
-      )}
-    </span>
+    <RowMenuButton
+      testId="db-card-move"
+      label={`${title} 메뉴`}
+      text="···"
+      className="rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 hover:bg-neutral-50 focus:opacity-100 group-hover/title:opacity-100 touch:opacity-100 aria-expanded:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
+      items={menu.items}
+      fullHref={menu.fullHref}
+      peekHref={menu.peekHref}
+      onDuplicate={menu.onDuplicate}
+      onTrash={menu.onTrash}
+      onNotice={menu.onNotice}
+      onError={menu.onError}
+      extra={
+        move === null
+          ? undefined
+          : (close) => {
+              // 다른 가로줄(B-4e) — 열 때 센다(이 함수는 층이 서 있는 동안에만 그린다)
+              const lanes = move.lanes()
+              const pick = (target: DropTarget) => {
+                close()
+                onMove(target)
+              }
+              return (
+                <div role="group" aria-label={`${title} 옮길 자리`} data-testid="db-card-move-menu">
+                  {move.up !== null && (
+                    <button type="button" role="menuitem" data-testid="db-card-move-up" className={item} onClick={() => pick(move.up!)}>
+                      ↑ 위로
+                    </button>
+                  )}
+                  {move.down !== null && (
+                    <button type="button" role="menuitem" data-testid="db-card-move-down" className={item} onClick={() => pick(move.down!)}>
+                      ↓ 아래로
+                    </button>
+                  )}
+                  {move.others.map((o) => (
+                    <button
+                      key={o.key}
+                      type="button"
+                      role="menuitem"
+                      data-testid="db-card-move-to"
+                      data-group-key={o.key}
+                      className={item}
+                      onClick={() => pick(o.target)}
+                    >
+                      → {o.label}
+                    </button>
+                  ))}
+                  {lanes.length > 0 && (
+                    <p aria-hidden className="px-2 pb-0.5 pt-1.5 text-xs text-neutral-400">
+                      다른 가로줄로
+                    </p>
+                  )}
+                  {lanes.map((l) => (
+                    <button
+                      key={`lane:${l.key}`}
+                      type="button"
+                      role="menuitem"
+                      data-testid="db-card-move-lane"
+                      data-lane-key={l.key}
+                      aria-label={`가로줄 ${l.label} — 같은 열의 맨 뒤로`}
+                      className={item}
+                      onClick={() => {
+                        close()
+                        l.go()
+                      }}
+                    >
+                      ↳ {l.label}
+                    </button>
+                  ))}
+                </div>
+              )
+            }
+      }
+    />
   )
 }
