@@ -1364,9 +1364,17 @@ async function main() {
       await send('Input.insertText', { text })
       await sleep(60)
     }
+    /**
+     * 누르기 전에 React 가 그 요소에 붙기를 기다린다(FX-7) — 서버가 그린 단추는 하이드레이션 전에도 보이고, 그때 누르면 버려진다. BD-3(#807)이
+     * 패널을 지연 로드로 바꾼 뒤 하이드레이션이 늦어져 "주소 열기 → 글자가 보이면 한 번 누르기" 절이 패널 없이 떨어졌다(FX-5 · FX-6 은 절마다
+     * 다시 누르기로 고쳤다). 편집기(ProseMirror) 안은 React 가 그리지 않으므로 기다리지 않는다. 3초가 지나면 예전처럼 그대로 누른다.
+     */
+    const hydratedCheck = (find) => `(() => { const el = ${find}; return !el || !!el.closest('.ProseMirror') || Object.keys(el).some((k) => k.startsWith('__reactProps')) })()`
     const clickText = async (text, selector = 'button') => {
+      const find = `[...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.trim().includes(${JSON.stringify(text)}))`
+      await waitFor(hydratedCheck(find), 3000)
       const box = await evaluate(`(() => {
-        const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.trim().includes(${JSON.stringify(text)}))
+        const el = ${find}
         if (!el) return null
         el.scrollIntoView({ block: 'center' })
         const r = el.getBoundingClientRect()
@@ -1410,6 +1418,7 @@ async function main() {
     // `settle: false` — 진행 중 요청을 기다리지 않는다(맨 위 요소 · 자리만 본다 · `clickReady` — 끝나지 않는 요청이 있는 화면에서 클릭마다 1.5초를 다 썼다)
     const clickSelector = async (sel, { settle = true } = {}) => {
       await revealInPageMenu(sel)
+      await waitFor(hydratedCheck(`document.querySelector(${JSON.stringify(sel)})`), 3000)
       if (settle) for (let waited = 0; inflightCount() > 0 && waited < 1500; waited += 50) await sleep(50)
       const measure = `new Promise((resolve) => {
         const el = document.querySelector(${JSON.stringify(sel)})
