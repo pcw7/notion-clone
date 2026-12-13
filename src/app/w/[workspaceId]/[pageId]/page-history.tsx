@@ -21,6 +21,7 @@ import type { VersionSummary } from '@/lib/history/version'
 import type { EditorDoc } from '@/lib/editor/document'
 import type { PreviewLabels } from '@/lib/editor/read-only-deps'
 import { formatEditors, formatVersionReason, formatVersionTime } from '@/lib/history/format'
+import { formatBodyDiff, type BodyDiff } from '@/lib/history/body-diff'
 import { VersionPreview } from './version-preview'
 
 const MESSAGES: Record<string, string> = {
@@ -54,11 +55,14 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
   const [canRestore, setCanRestore] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [restoring, setRestoring] = useState(false)
+  /** 묻는 상자가 말하는 차이 수(VH-1) — 세는 동안 · 못 셌으면 null(되돌리기는 막지 않는다 — 서버가 같으면 no-op). */
+  const [diff, setDiff] = useState<{ readonly id: string; readonly value: BodyDiff } | null>(null) // id = `버전:목록 열쇠`
   const [notice, setNotice] = useState<string | null>(null)
   /** 목록을 다시 읽는 열쇠 — 되돌린 뒤에 올린다. 되돌린 버전은 언제나 가장 최근이라 다시 읽은 목록의 맨 위를 고르면 그것이다. */
   const [reloadKey, setReloadKey] = useState(0)
   const listRef = useRef<HTMLUListElement | null>(null)
   const closeRef = useRef<HTMLButtonElement | null>(null)
+  const cancelRef = useRef<HTMLButtonElement | null>(null)
 
   // 목록 — 여는 것이 곧 버전 판정이다(머리말).
   useEffect(() => {
@@ -116,6 +120,28 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
       alive = false
     }
   }, [base, selected])
+
+  // 묻는 상자가 서면 지금 본문과의 차이를 센다(읽기 전용 — 서버가 블록 id 로 견준다).
+  const askedId = confirming ? (preview?.id ?? null) : null
+  useEffect(() => {
+    if (askedId === null) return
+    let alive = true
+    getJson(`${base}/${askedId}/diff`).then(
+      ({ status, body }) => {
+        if (alive && status === 200) setDiff({ id: `${askedId}:${reloadKey}`, value: body.diff as BodyDiff })
+      },
+      () => undefined,
+    )
+    return () => {
+      alive = false
+    }
+  }, [base, askedId, reloadKey])
+  const askedDiff = diff !== null && diff.id === `${askedId}:${reloadKey}` ? diff.value : null
+  const same = askedDiff?.same === true
+  // 같다고 알려지면 되돌리기 단추가 꺼진다 — 포커스는 취소로.
+  useEffect(() => {
+    if (same) cancelRef.current?.focus()
+  }, [same])
 
   // 열리면 닫기 단추에, 목록이 오면 고른 버전에 포커스 — 키보드 사용자가 창 안에서 시작한다.
   useEffect(() => {
@@ -215,6 +241,9 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
                   className="mb-6 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950"
                 >
                   <p>이 버전으로 되돌릴까요? 지금 본문은 기록에 남아, 되돌린 뒤에도 다시 돌아올 수 있습니다. 제목과 하위 페이지는 그대로 둡니다.</p>
+                  <p data-testid="version-restore-diff" data-same={same ? 'true' : undefined} className="mt-1 font-medium">
+                    {askedDiff === null ? '지금 본문과 견주는 중…' : formatBodyDiff(askedDiff)}
+                  </p>
                   {preview.doc.blocks.length === 0 && (
                     <p data-testid="version-restore-empty" className="mt-1 font-medium text-red-700 dark:text-red-400">
                       이 버전은 비어 있습니다 — 되돌리면 지금 본문이 모두 지워집니다.
@@ -225,13 +254,14 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
                       type="button"
                       data-testid="version-restore-confirm"
                       autoFocus
-                      disabled={restoring}
+                      disabled={restoring || same}
                       onClick={() => void restore()}
                       className="rounded-md bg-neutral-900 px-3 py-1 text-xs text-white disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900"
                     >
                       {restoring ? '되돌리는 중…' : '되돌리기'}
                     </button>
                     <button
+                      ref={cancelRef}
                       type="button"
                       data-testid="version-restore-cancel"
                       onClick={() => setConfirming(false)}

@@ -27,6 +27,8 @@ import { PAGE_TYPE } from '../block/types.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { isUuid } from '../ids.ts'
 import { fileStorage } from '../file/storage.ts'
+import { readBodyIn } from '../api/block-body.ts'
+import { diffBodies, type BodyDiff } from './body-diff.ts'
 
 /** 목록의 상한 — 그보다 오래된 버전은 아직 볼 길이 없다(§7). */
 export const MAX_VERSION_LIST = 200
@@ -159,6 +161,34 @@ export async function readVersion(ctx: SessionContext, pageId: string, versionId
   const ids = mentionIdsOf(doc)
   const labels = await loadMentionLabels(ctx, { userIds: ids.userIds, pageIds: [...ids.pageIds, ...pageRefIdsOf(doc.blocks)], groupIds: ids.groupIds, emojiIds: ids.emojiIds })
   return { ok: true, value: { version: found.value.summary, doc, labels } }
+}
+
+/**
+ * 이 버전으로 되돌리면 지금 본문에서 무엇이 바뀌는가 — 읽기 전용(VH-1 · F-11-02). 권한은 버전을 볼 수 있는 사람(미리보기와 같다).
+ * 하위 페이지 · 인라인 데이터베이스 참조는 셈에서 빠진다(`body-diff.ts`).
+ */
+export async function diffVersion(ctx: SessionContext, pageId: string, versionId: string): Promise<VersionResult<BodyDiff>> {
+  const found = await withReadTransaction(async (tx) => {
+    const refused = await gate(tx, ctx, pageId)
+    if (refused !== null) return { ok: false, reason: refused } as const
+    if (!isUuid(versionId)) return { ok: false, reason: 'not_found' } as const
+    const row = await tx.queryMaybe<{ state_ref: string; expired: boolean }>(
+      `SELECT state_ref, expires_at <= now() AS expired FROM page_version WHERE id = $1 AND page_id = $2`,
+      [versionId, pageId],
+    )
+    if (row === null) return { ok: false, reason: 'not_found' } as const
+    if (row.expired) return { ok: false, reason: 'expired' } as const
+    return { ok: true, value: { stateRef: row.state_ref, current: await readBodyIn(tx, ctx, pageId) } } as const
+  })
+  if (!found.ok) return found
+
+  const bytes = await fileStorage().read(found.value.stateRef)
+  if (bytes === null) return { ok: false, reason: 'not_found' }
+  const ydoc = new Y.Doc()
+  Y.applyUpdate(ydoc, bytes)
+  const target = readBodyYDoc(ydoc, pageId).doc
+  ydoc.destroy()
+  return { ok: true, value: diffBodies(found.value.current, target) }
 }
 
 /** 본문의 하위 페이지 참조 id — 그 블록의 id 가 곧 그 페이지다. */

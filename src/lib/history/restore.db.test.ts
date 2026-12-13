@@ -10,6 +10,8 @@
  *   ⑤ ★ 권한 — 볼 수만 있으면 forbidden · 못 보면 not_found · 잠기면 locked · 지난 버전 expired · 다른 페이지의 버전 · 바이트 없음 not_found
  *   ⑥ 되돌리기 취소 — 되돌리기 전의 버전을 다시 되돌린다
  *   ⑦ ★ 멘션 알림을 보내지 않는다 — 백링크(역인덱스)는 되살아난다
+ *   ⑧ ★ 되돌리면 감사 이벤트 하나(행위자 · 대상 · 메타) · no-op 은 남기지 않는다(VH-1)
+ *   ⑨ ★ 바뀌는 블록 수 — 더함 · 지움 · 고침 · 하위 페이지 참조는 빠짐 · 같으면 same · 권한(VH-1)
  */
 
 import { test, describe, before, after } from 'node:test'
@@ -28,6 +30,7 @@ import { setPageLock } from '../permissions/lock.ts'
 import { setFileStorage, type FileStorage } from '../file/storage.ts'
 import type { BlockId } from '../ids.ts'
 import { restoreVersion } from './restore.ts'
+import { diffVersion } from './version.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -272,6 +275,81 @@ describe('⑥ 되돌리기 취소', () => {
     assert.deepEqual(textsOf(await bodyOf(page)), ['지금 것'])
     const [last] = (await versionsOf(page)).slice(-1)
     assert.deepEqual([last.reason, last.restored_from, last.id], ['restore', done.beforeVersionId, undone.restoredVersionId])
+  })
+})
+
+const auditOf = (pageId: string) =>
+  query<{ event_type: string; actor_user_id: string | null; target_type: string | null; target_id: string | null; metadata: Record<string, unknown> }>(
+    `SELECT event_type, actor_user_id, target_type, target_id, metadata FROM audit_event WHERE workspace_id = $1 AND target_id = $2 AND event_type = 'page.restored_version'`,
+    [fx.workspaceId, pageId],
+  )
+
+describe('⑧ 감사 기록(VH-1)', () => {
+  test('★ 되돌리면 감사 이벤트 하나 — 행위자 · 대상 · 메타(대상 버전 · 새 restore 버전 · 바뀐 수) · ★ no-op 은 남기지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const page = await newPage('감사 복원')
+    const keep = randomUUID()
+    await save(page, { blocks: [para('그대로', keep), para('지울 것')] })
+    await age(page)
+    await save(page, { blocks: [para('그대로', keep), para('새것')] })
+    const [first] = await versionsOf(page)
+    assert.equal((await auditOf(page)).length, 0, '전제 — 아직 되돌리지 않았다')
+
+    const done = await restore(page, first.id, mate)
+    const events = await auditOf(page)
+    assert.equal(events.length, 1)
+    assert.deepEqual(
+      [events[0].actor_user_id, events[0].target_type, events[0].target_id],
+      [mate.userId, 'page', page],
+      '행위자는 되돌린 사람 · 대상은 그 페이지',
+    )
+    assert.deepEqual(events[0].metadata, {
+      versionId: first.id,
+      restoredVersionId: done.restoredVersionId,
+      beforeVersionId: done.beforeVersionId,
+      added: 1,
+      removed: 1,
+      changed: 0,
+      many: false,
+    })
+
+    const again = await restoreVersion(mate.ctx, page, first.id)
+    assert.ok(again.ok && again.value.noop)
+    assert.equal((await auditOf(page)).length, 1, 'no-op 은 감사에 남기지 않는다')
+    const refused = await restoreVersion(mate.ctx, randomUUID(), first.id)
+    assert.equal(refused.ok, false)
+  })
+})
+
+describe('⑨ 바뀌는 블록 수(VH-1)', () => {
+  test('★ 더함 · 지움 · 고침을 센다 — 하위 페이지 참조는 빠지고 · 같으면 0(same) · 볼 수 없으면 not_found · 읽기만이면 forbidden', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const page = await newPage('차이 수', { privateTop: true })
+    const [a, b, c, d] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+    await save(page, { blocks: [para('A', a), para('B', b), para('C', c)] })
+    await age(page)
+    await newPage('차이 자식', { parentPageId: page }) // 여는 순간의 판정이 [A · B · C] 를 남긴다 — 그 뒤에 자식 참조가 붙는다
+    const refs = (await bodyOf(page)).filter((blk) => blk.type === 'page')
+    assert.equal(refs.length, 1)
+    await save(page, { blocks: [para('A', a), para('B2', b), para('D', d), ...refs] })
+    const [first] = await versionsOf(page)
+
+    const diff = await diffVersion(fx.owner.ctx, page, first.id)
+    assert.deepEqual(diff, { ok: true, value: { added: 1, removed: 1, changed: 1, many: false, same: false } }, '더함 C · 지움 D · 고침 B — 자식 참조는 셈에서 빠진다')
+
+    const done = await restore(page, first.id)
+    const same = await diffVersion(fx.owner.ctx, page, done.restoredVersionId as string)
+    assert.deepEqual(same, { ok: true, value: { added: 0, removed: 0, changed: 0, many: false, same: true } }, '되돌린 뒤의 버전은 지금과 같다')
+
+    const viewer = await joinAs(fx.workspaceId, await createUser('차이 보기만'), 'member')
+    const stranger = await joinAs(fx.workspaceId, await createUser('차이 못 봄'), 'member')
+    assert.ok((await grantAccess(fx.owner.ctx, page, { type: 'user', id: viewer.userId }, 'view')).ok)
+    assert.deepEqual(await diffVersion(viewer.ctx, page, first.id), { ok: false, reason: 'forbidden' })
+    assert.deepEqual(await diffVersion(stranger.ctx, page, first.id), { ok: false, reason: 'not_found' })
+    assert.deepEqual(await diffVersion(fx.owner.ctx, page, randomUUID()), { ok: false, reason: 'not_found' })
+    assert.deepEqual(await diffVersion(fx.owner.ctx, randomUUID(), first.id), { ok: false, reason: 'not_found' })
+    await query(`UPDATE page_version SET expires_at = now() - interval '1 second' WHERE id = $1`, [first.id])
+    assert.deepEqual(await diffVersion(fx.owner.ctx, page, first.id), { ok: false, reason: 'expired' })
   })
 })
 

@@ -58,6 +58,13 @@ test('세부 한 줄 — 종류마다', () => {
   assert.equal(auditDetail(row('page.publish_changed', { change: 'form_respondent_access', level: 'comment' })), '폼 응답자 권한 — 댓글')
   assert.equal(auditDetail(row('page.publish_changed', { change: 'form_respondent_access', level: null })), '폼 응답자 권한 — 없음')
   assert.equal(auditDetail(row('page.permanently_deleted', { descendants: 3 })), '하위 페이지 3개와 함께')
+  // 버전 되돌리기(VH-1) — 바뀐 블록 수는 셀 수 있을 때만
+  assert.equal(
+    auditDetail(row('page.restored_version', { added: 1, removed: 2, changed: 3, many: false })),
+    '바뀐 블록 6개(더해짐 1 · 지워짐 2 · 고쳐짐 3)',
+  )
+  assert.equal(auditDetail(row('page.restored_version', { added: 0, removed: 0, changed: 0, many: true })), '바뀐 블록 많음')
+  assert.equal(auditDetail(row('page.restored_version', {})), '')
   assert.equal(auditDetail(row('account.security_changed', { change: 'constructor' })), 'constructor', '원형의 이름을 꺼내지 않는다')
   // 관리자 콘텐츠 검색에서 한 동작(CS-3)은 같은 이벤트에 표지가 붙는다
   const viaSearch = { admin: true, via: 'content_search' }
