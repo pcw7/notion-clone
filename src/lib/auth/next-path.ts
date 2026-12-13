@@ -45,6 +45,27 @@ export function loginHref(next: string | null | undefined, options: { readonly m
   return query === '' ? '/login' : `/login?${query}`
 }
 
+/**
+ * 딥링크의 계정 고르기(MA-1)가 "이 계정으로 열기" 뒤에 보낼 곳 — 원래 주소(`x-notion-path`)를 `safeNextPath` 로 다시 검사한 것.
+ * 안전하지 않거나 머리가 없으면 그 워크스페이스의 홈.
+ */
+export function deepLinkDestination(raw: string | null | undefined, workspaceId: string): string {
+  return safeNextPath(raw) ?? `/w/${workspaceId}`
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * 계정 고르기 폼(MA-1)의 POST 가 끝난 뒤 가는 곳(303 의 Location) — 폼이 싣고 온 `next` 를 `safeNextPath` 로 다시 검사한다. 안전하지 않으면 그
+ * 워크스페이스 홈(`workspaceId` 도 uuid 일 때만 — 아니면 `/`). 둘째 단계가 남았으면 그 주소를 들고 로그인 화면(`mfa=1`).
+ * 바꾸기가 실패해도 같은 주소로 보낸다 — 지금 계정으로 다시 판정된다.
+ */
+export function formSwitchLocation(input: { readonly next: unknown; readonly workspaceId: unknown; readonly mfaRequired: boolean }): string {
+  const home = typeof input.workspaceId === 'string' && UUID.test(input.workspaceId) ? `/w/${input.workspaceId}` : '/'
+  const destination = safeNextPath(typeof input.next === 'string' ? input.next : null) ?? home
+  return input.mfaRequired ? loginHref(destination, { mfa: true }) : destination
+}
+
 /** 요청 머리 — proxy 가 `/w/…` 요청마다 덮어써서 화면에 넘기는 원래 주소(경로 + 쿼리). */
 export const ORIGINAL_PATH_HEADER = 'x-notion-path'
 

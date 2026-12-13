@@ -21,7 +21,7 @@ import { readAiConfig } from '@/lib/ai/config'
 import { aiEntryFor } from '@/lib/ai/usage'
 import { signedInAccounts } from '@/lib/auth/accounts'
 import { readAccounts } from '@/lib/auth/accounts-cookie'
-import { requirePageVisitor } from '@/lib/auth/page-session'
+import { accountChoiceProps, visitPage } from '@/lib/auth/page-session'
 import { entitlement } from '@/lib/billing/entitlement'
 import { groupSidebarRoots, listPageTree } from '@/lib/block/page-tree'
 import { listTrash } from '@/lib/block/trash'
@@ -30,6 +30,7 @@ import { RECENT_FETCH_LIMIT } from '@/lib/nav/section-count'
 import { unreadCount } from '@/lib/notification/inbox'
 import { switcherOf, withWorkspaces, workspaceNameOf } from '@/lib/workspace/list'
 import { canBrowseTeamspaces, canCreateTeamspace, listMyTeamspaces } from '@/lib/workspace/teamspace'
+import { AccountChooser } from './account-chooser'
 import { Sidebar, type SidebarNode } from './sidebar'
 import { SearchOverlay } from './search-overlay'
 import { PerfReporter } from './perf-reporter'
@@ -69,9 +70,23 @@ export default async function WorkspaceLayout({
   children,
 }: LayoutProps<'/w/[workspaceId]'>) {
   const { workspaceId } = await params
-  const visitor = await requirePageVisitor(workspaceId)
-  if ('outsider' in visitor) return <div className="min-h-screen">{children}</div>
-  const ctx = visitor.member
+  const visit = await visitPage(workspaceId)
+  if (!('member' in visit)) {
+    // 지금 계정은 멤버가 아니다 — 함께 로그인한 다른 계정이 들어올 수 있으면 요청 화면 · 404 **보다 먼저** 계정 고르기(MA-1 · F-14-07).
+    // "지금 계정으로 계속"(`<details>`)을 펼치면 아래의 children(밖의 사람 요청 화면 · 404)이 보인다. 없으면 지금까지와 같다.
+    if (visit.choice !== null) {
+      const props = await accountChoiceProps(workspaceId, visit.choice)
+      return (
+        <div className="min-h-screen">
+          <AccountChooser workspaceId={props.workspaceId} workspaceName={props.workspaceName} accounts={props.accounts} destination={props.destination}>
+            {children}
+          </AccountChooser>
+        </div>
+      )
+    }
+    return <div className="min-h-screen">{children}</div>
+  }
+  const ctx = visit.member
 
   const [tree, teamspaces, trash, recent, favorites, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
     listPageTree(ctx, { scope: 'sidebar' }),

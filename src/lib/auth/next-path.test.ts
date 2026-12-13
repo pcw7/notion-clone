@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { addAccountHref } from './account-set.ts'
-import { loginHref, ORIGINAL_PATH_HEADER, safeNextPath, withOriginalPath } from './next-path.ts'
+import { deepLinkDestination, formSwitchLocation, loginHref, ORIGINAL_PATH_HEADER, safeNextPath, withOriginalPath } from './next-path.ts'
 
 describe('safeNextPath — 거부', () => {
   const rejected: Array<[string, string | null | undefined]> = [
@@ -59,6 +59,40 @@ describe('loginHref', () => {
     assert.equal(loginHref('/\\evil.com'), '/login')
     assert.equal(loginHref('//evil.com', { mfa: true }), '/login?mfa=1')
     assert.equal(loginHref('/login?next=/w/x'), '/login')
+  })
+})
+
+describe('deepLinkDestination — 계정 고르기 뒤의 돌아갈 곳(MA-1)', () => {
+  it('안전한 원래 주소(쿼리 포함)는 그대로', () => assert.equal(deepLinkDestination('/w/a/b?x=1', 'a'), '/w/a/b?x=1'))
+  it('머리가 없으면 워크스페이스 홈', () => {
+    assert.equal(deepLinkDestination(null, 'abc'), '/w/abc')
+    assert.equal(deepLinkDestination(undefined, 'abc'), '/w/abc')
+    assert.equal(deepLinkDestination('', 'abc'), '/w/abc')
+  })
+  it('안전하지 않으면(바깥 · 로그인 화면) 워크스페이스 홈', () => {
+    assert.equal(deepLinkDestination('//evil.com', 'abc'), '/w/abc')
+    assert.equal(deepLinkDestination('/\\evil.com', 'abc'), '/w/abc')
+    assert.equal(deepLinkDestination('https://evil.com', 'abc'), '/w/abc')
+    assert.equal(deepLinkDestination('/login', 'abc'), '/w/abc')
+  })
+})
+
+describe('formSwitchLocation — 계정 고르기 폼의 303 Location(MA-1)', () => {
+  const ws = '123e4567-e89b-42d3-a456-426614174000'
+  it('성공 — 안전한 원래 주소(쿼리 포함)로', () =>
+    assert.equal(formSwitchLocation({ next: `/w/${ws}/p?x=1`, workspaceId: ws, mfaRequired: false }), `/w/${ws}/p?x=1`))
+  it('안전하지 않은 next 는 그 워크스페이스 홈', () => {
+    for (const bad of ['//evil.com', '/\\evil.com', 'https://evil.com', '/login', '', null, 7]) {
+      assert.equal(formSwitchLocation({ next: bad, workspaceId: ws, mfaRequired: false }), `/w/${ws}`)
+    }
+  })
+  it('워크스페이스 id 가 uuid 가 아니면 `/`', () => {
+    assert.equal(formSwitchLocation({ next: null, workspaceId: '../x', mfaRequired: false }), '/')
+    assert.equal(formSwitchLocation({ next: null, workspaceId: undefined, mfaRequired: false }), '/')
+  })
+  it('2단계 대기 — 그 주소를 들고 로그인 화면(mfa=1)', () => {
+    assert.equal(formSwitchLocation({ next: `/w/${ws}/p`, workspaceId: ws, mfaRequired: true }), `/login?next=${encodeURIComponent(`/w/${ws}/p`)}&mfa=1`)
+    assert.equal(formSwitchLocation({ next: '//evil.com', workspaceId: ws, mfaRequired: true }), `/login?next=${encodeURIComponent(`/w/${ws}`)}&mfa=1`)
   })
 })
 
