@@ -37,7 +37,7 @@ import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } fr
 import { grantAccess } from './acl.ts'
 import { effectiveCaps } from './effective.ts'
 import { can } from './levels.ts'
-import { pageLockState, setPageLock } from './lock.ts'
+import { lockNote, pageLockState, setPageLock } from './lock.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -186,9 +186,60 @@ describe('② 누가 잠그고 푸나', () => {
     const row = await queryOne<{ kind: string; locked_by: string }>(`SELECT kind, locked_by FROM node_lock WHERE node_id = $1`, [doc])
     assert.deepEqual(row, { kind: 'page', locked_by: boss.userId })
 
-    assert.deepEqual(await pageLockState(viewer.ctx, doc), { locked: true, canToggle: false })
-    assert.deepEqual(await pageLockState(boss.ctx, doc), { locked: true, canToggle: true })
+    assert.deepEqual(await pageLockState(viewer.ctx, doc), { locked: true, canToggle: false, lockedBy: null, lockedAt: null })
+    const bossState = await pageLockState(boss.ctx, doc)
+    assert.deepEqual({ ...bossState, lockedAt: bossState?.lockedAt instanceof Date }, { locked: true, canToggle: true, lockedBy: '대표', lockedAt: true })
     assert.equal(await pageLockState(stranger.ctx, doc), null)
+  })
+})
+
+// ── LO-1 ──────────────────────────────────────────────────────────────
+
+describe('LO-1 누가 · 언제 잠갔나 — 고칠 수 있는 사람에게만', () => {
+  test('★ 고칠 수 있는 사람은 잠근 사람 · 때를 받는다 · 볼 수만 있는 사람은 `locked_by` 를 받지 않는다 · 게스트는 "멤버" · 지운 사람은 "알 수 없는 사람"', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { boss, person } = await office()
+    const editor = await person('편집자')
+    const viewer = await person('보기만')
+    const doc = await docOf(boss)
+    await share(boss, doc, editor, 'edit')
+    await share(boss, doc, viewer, 'view')
+
+    // 잠기기 전에는 누가 · 언제가 없다
+    assert.deepEqual(await pageLockState(editor.ctx, doc), { locked: false, canToggle: true, lockedBy: null, lockedAt: null })
+
+    const before = Date.now()
+    assert.ok((await setPageLock(editor.ctx, doc, true)).ok)
+
+    // 고칠 수 있는 사람(대표 · 다른 편집자)은 잠근 사람의 이름과 때를 받는다
+    for (const who of [boss, editor]) {
+      const state = await pageLockState(who.ctx, doc)
+      assert.equal(state?.lockedBy, '편집자')
+      assert.ok(state?.lockedAt instanceof Date && state.lockedAt.getTime() >= before - 5_000 && state.lockedAt.getTime() <= Date.now() + 5_000)
+    }
+    // ★ 볼 수만 있는 사람 — 잠겼다는 것만. 사용자 id 도 이름도 때도 응답에 없다
+    const seen = await pageLockState(viewer.ctx, doc)
+    assert.deepEqual(seen, { locked: true, canToggle: false, lockedBy: null, lockedAt: null })
+    assert.equal(JSON.stringify(seen).includes(editor.userId), false, '보는 사람의 응답에 잠근 사람의 id 가 실렸다')
+    assert.equal(JSON.stringify(seen).includes('편집자'), false, '보는 사람의 응답에 잠근 사람의 이름이 실렸다')
+
+    // 한 줄 — 고칠 수 있는 사람에게만(볼 수만 있는 사람 · 잠기지 않은 페이지는 null)
+    const note = lockNote(await pageLockState(boss.ctx, doc), new Date(), 'Asia/Seoul')
+    assert.match(note ?? '', /^편집자 님이 잠금 · /)
+    assert.equal(lockNote(seen, new Date(), 'Asia/Seoul'), null)
+    assert.equal(lockNote(null, new Date(), 'Asia/Seoul'), null)
+
+    // 게스트로 들어온 편집자는 이름을 보지 못한다("멤버" — 멤버 목록을 못 받는 역할)
+    const guest = await person('게스트편집', 'guest')
+    await share(boss, doc, guest, 'edit')
+    assert.equal((await pageLockState(guest.ctx, doc))?.lockedBy, '멤버')
+
+    // 잠근 계정이 지워졌으면 — 칸이 비어도(`locked_by` NULL) 잠금은 그대로 · 이름은 "알 수 없는 사람"
+    await query(`UPDATE node_lock SET locked_by = NULL WHERE node_id = $1`, [doc])
+    const gone = await pageLockState(boss.ctx, doc)
+    assert.equal(gone?.locked, true)
+    assert.equal(gone?.lockedBy, '알 수 없는 사람')
+    assert.deepEqual(await pageLockState(viewer.ctx, doc), { locked: true, canToggle: false, lockedBy: null, lockedAt: null })
   })
 })
 
@@ -217,7 +268,8 @@ describe('③ 막지 않는 것', () => {
 
     await trashPage(boss.ctx, doc)
     await restorePage(boss.ctx, doc)
-    assert.deepEqual(await pageLockState(boss.ctx, doc), { locked: true, canToggle: true }, '휴지통에서 돌아오니 잠금이 풀렸다')
+    const back = await pageLockState(boss.ctx, doc)
+    assert.deepEqual([back?.locked, back?.canToggle], [true, true], '휴지통에서 돌아오니 잠금이 풀렸다')
   })
 })
 

@@ -62,6 +62,11 @@ export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & Bookma
    */
   inlineDatabasePreview?: InlinePreviewSource
   /**
+   * 인라인 데이터베이스의 구조 잠금을 잠그거나 푼다(LO-1 · 7f-2) — 성공하면 true. 없으면(읽기 전용 미리보기 · 검사) 단추를 세우지 않는다.
+   * 판정은 서버가 한다(구조를 고칠 수 있는 사람 — 미리보기가 `lock.canToggle` 로 알려 준다).
+   */
+  setDatabaseLock?: (databaseId: string, locked: boolean) => Promise<boolean>
+  /**
    * 하위 페이지 참조의 제목 — 볼 수 있으면 평문, 볼 수 없으면 `null`, 모르면 `undefined`. 참조 노드는 제목을 싣지 않는다
    * (`schema.ts`) — 서버가 권한으로 거른 맵에서 읽는다(`loadPageBody` 의 `pageRefTitles`).
    */
@@ -394,6 +399,45 @@ function renderInlinePreview(box: HTMLElement, preview: InlinePreview | null, da
     return
   }
   box.dataset.state = 'ready'
+  // 구조 잠금(LO-1) — 잠겼으면 누구에게나 "잠김" · 구조를 고칠 수 있는 사람에게는 잠그기 · 풀기 단추(+ "OOO 님이 잠금 · …")
+  const lock = preview.lock
+  if (lock !== undefined && (lock.locked || lock.canToggle)) {
+    const bar = document.createElement('div')
+    bar.className = 'blk-database-lock'
+    bar.dataset.testid = 'inline-db-lock-bar'
+    if (lock.locked) {
+      const mark = document.createElement('span')
+      mark.className = 'blk-database-locked'
+      mark.dataset.testid = 'inline-db-locked'
+      mark.title = '잠긴 데이터베이스 — 속성 · 뷰 · 템플릿 · 이름을 고칠 수 없습니다(행과 값은 고칩니다)'
+      mark.textContent = lock.note === null ? '🔒 잠김' : `🔒 잠김 · ${lock.note}`
+      bar.append(mark)
+    }
+    const set = deps.setDatabaseLock
+    if (lock.canToggle && set !== undefined) {
+      const toggle = document.createElement('button')
+      toggle.type = 'button'
+      toggle.className = 'blk-database-lock-toggle'
+      toggle.dataset.testid = 'inline-db-lock-toggle'
+      toggle.textContent = lock.locked ? '잠금 풀기' : '잠그기'
+      toggle.addEventListener('mousedown', (event) => event.preventDefault())
+      toggle.addEventListener('click', () => {
+        toggle.disabled = true
+        void set(databaseId, !lock.locked).then((ok) => {
+          const source = deps.inlineDatabasePreview
+          if (!ok || source === undefined) {
+            toggle.disabled = false
+            if (!ok) toggle.textContent = '바꾸지 못했습니다'
+            return
+          }
+          source.invalidate(databaseId)
+          void source.load(databaseId).then((next) => renderInlinePreview(box, next, databaseId, deps))
+        })
+      })
+      bar.append(toggle)
+    }
+    box.append(bar)
+  }
   if (preview.rows.length === 0) {
     const empty = document.createElement('p')
     empty.className = 'blk-database-empty'

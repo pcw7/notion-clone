@@ -33,7 +33,7 @@ import { readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
 import { withReadTransaction } from '@/lib/db/tx'
 import { isFavorite, recordVisit } from '@/lib/nav/recent'
 import { noAccessState } from '@/lib/permissions/access-request'
-import { pageLockState } from '@/lib/permissions/lock'
+import { lockNote, pageLockState } from '@/lib/permissions/lock'
 import { getTeamspace } from '@/lib/workspace/teamspace'
 import { ExportButton } from '../export-button'
 import { PageTitle } from './page-title'
@@ -225,6 +225,8 @@ export async function PageContentBase({
   const seesNames = canListMembers(ctx.role)
   const viewerTimeZone = await readViewerTimeZone(ctx)
   const editNow = new Date() // 편집 시각 상대 표기의 "지금"(ED-3 — 그릴 때 한 번)
+  // 누가 · 언제 잠갔나(LO-1) — 잠금을 풀 수 있는 사람에게만 서버가 채운다(`pageLockState`). 볼 수만 있는 사람은 null
+  const lockNoteText = lockNote(lock, editNow, viewerTimeZone)
   const rowRelation =
     rowPage === null || rowRelationIds.length === 0
       ? { labels: {}, icons: {} }
@@ -320,6 +322,7 @@ export async function PageContentBase({
             canToggle={lock?.canToggle ?? false}
             reloadOnUnlock
             hint="잠긴 페이지 — 본문과 제목을 고칠 수 없습니다"
+            note={lockNoteText}
             part="badge"
           />
           {/* 제안 모드(SG-1)가 켜진 동안의 표시 — 끄기 단추. 켜는 것은 페이지 메뉴 · 단축키(고칠 수 있는 사람만) */}
@@ -366,6 +369,7 @@ export async function PageContentBase({
               canToggle={lock?.canToggle ?? false}
               reloadOnUnlock
               hint="잠긴 페이지 — 본문과 제목을 고칠 수 없습니다"
+              note={lockNoteText}
               part="toggle"
               commandPageId={page.id}
             />

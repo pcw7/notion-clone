@@ -46,6 +46,7 @@ import type { RowCell } from '@/lib/database/row'
 import { EDITED_OUT_OF_VIEW_NOTICE } from '@/lib/database/out-of-view'
 import type { PeopleNames, RelationIcons, RelationLabels } from './cell-view'
 import { CardBadges } from './card-badges'
+import { RowLockMark } from './row-lock-mark'
 import { NewRowMenu } from './new-row-menu'
 import { SearchEmpty } from './view-search'
 import { useRelationLabels } from './use-relation-labels'
@@ -587,6 +588,7 @@ export function DatabaseGallery(props: {
                   <span className="min-w-0" data-testid="db-gallery-card-title">
                     {row.title ? <Highlighted text={row.title} /> : UNTITLED}
                   </span>
+                  {row.locked === true && <RowLockMark />}
                 </Link>
               )}
               <CardBadges
