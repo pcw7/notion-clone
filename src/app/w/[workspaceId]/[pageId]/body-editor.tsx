@@ -962,8 +962,10 @@ export function BodyEditor({
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       if (event.key.toLowerCase() !== 'f' && event.code !== 'KeyF') return
-      if (document.querySelector('[aria-modal="true"]')) return
       if (!viewRef.current) return
+      // 이 편집기를 품은 모달(행 피크의 가운데 보기)은 비켜서지 않는다 — 다른 모달만
+      const editorDom = viewRef.current.dom
+      if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((modal) => !modal.contains(editorDom))) return
       event.preventDefault()
       setFindOpen(true)
       const input = findInputRef.current
