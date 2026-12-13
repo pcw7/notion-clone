@@ -227,6 +227,7 @@ export function BlockGutter({
   openMenuRef,
   onNotice,
   onCodeMenu,
+  onTableToDatabase,
 }: {
   viewRef: RefObject<EditorView | null>
   /** 에디터를 감싼 프레임. 좌표의 기준이고, 드래그 중 흐림 표시를 다는 곳이다. */
@@ -242,6 +243,8 @@ export function BlockGutter({
   onNotice: (message: string) => void
   /** 코드 블록의 언어 목록 · 캡션 입력을 연다(8a-2 · 블록 메뉴의 코드 항목). */
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
+  /** 표를 데이터베이스로 바꾼다(TD-1 · 블록 메뉴의 '표' 항목). */
+  onTableToDatabase?: (blockId: string) => void
 }) {
   const [hover, setHover] = useState<Hover | null>(null)
   const [guide, setGuide] = useState<Guide | null>(null)
@@ -496,6 +499,7 @@ export function BlockGutter({
           onClose={closeMenu}
           onNotice={onNotice}
           onCodeMenu={onCodeMenu}
+          onTableToDatabase={onTableToDatabase}
         />
       )}
 

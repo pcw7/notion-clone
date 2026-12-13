@@ -666,7 +666,9 @@ async function readBoard(tx: Tx, dataSourceId: string, raw: unknown): Promise<Bo
   const options =
     prop.type === 'select' || prop.type === 'status'
       ? await tx.query<{ id: string; name: string; color: string }>(
-          `SELECT id, name, color::text AS color FROM select_option WHERE property_id = $1 ORDER BY order_idx, id`,
+          // status 는 그룹(할 일 → 진행 중 → 완료)이 먼저 — 앱의 `readOptionsOf` 와 같은 차례(OP-1 · 뒤에 더한 할 일 옵션이 완료 뒤로 가지 않게)
+          `SELECT o.id, o.name, o.color::text AS color FROM select_option o LEFT JOIN status_group sg ON sg.id = o.group_id
+            WHERE o.property_id = $1 ORDER BY sg.kind NULLS FIRST, o.order_idx, o.id`,
           [g.property_id],
         )
       : []
@@ -740,7 +742,8 @@ async function publicColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<Public
     optionIds.length === 0
       ? []
       : await tx.query<{ property_id: string; id: string; name: string; color: string }>(
-          `SELECT property_id, id, name, color::text AS color FROM select_option WHERE property_id = ANY($1::text[]) ORDER BY property_id, order_idx, id`,
+          `SELECT o.property_id, o.id, o.name, o.color::text AS color FROM select_option o LEFT JOIN status_group sg ON sg.id = o.group_id
+            WHERE o.property_id = ANY($1::text[]) ORDER BY o.property_id, sg.kind NULLS FIRST, o.order_idx, o.id`,
           [optionIds],
         )
   return kept.map((r) => ({

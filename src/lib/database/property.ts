@@ -165,6 +165,8 @@ export type PropertyFailure =
   | 'invalid_color'
   /** 옵션의 그룹이 틀렸다 — status 가 아닌데 그룹을 줬거나, 세 범주에 없는 값이다. */
   | 'invalid_group'
+  /** 옵션을 놓을 자리가 틀렸다(OP-1) — 앞 · 뒤를 둘 다 줬거나 하나도 안 줬다 · status 의 다른 그룹 옵션을 기준으로 줬다. */
+  | 'invalid_position'
   /** status 의 `config.default_option_id` 가 이 프로퍼티의 옵션이 아니다(또는 모르는 키가 있다). */
   | 'invalid_config'
   /** relation 의 대상 data_source 가 없거나 볼 수 없다 — 둘을 구분하지 않는다(존재가 샌다). */
@@ -378,6 +380,52 @@ export async function getSchema(
 export async function canEditSchema(ctx: SessionContext, dataSourceId: string): Promise<boolean> {
   if (!isUuid(dataSourceId)) return false
   return withReadTransaction(async (tx) => !isSchemaFailure(await lockSchema(tx, ctx, dataSourceId, undefined, false)))
+}
+
+/** 지운 속성 목록의 상한(PR-1) — 최근에 지운 것부터 이만큼. 영구 삭제 · 보존 기한은 이 조각 밖이다. */
+export const MAX_DELETED_PROPERTIES_LISTED = 100
+
+/** 지운 속성 한 줄(PR-1 · F-03-02) — 되살리기 목록이 읽는 것. */
+export type DeletedPropertySummary = {
+  readonly id: string
+  readonly name: string
+  readonly type: AppPropertyType
+  /** 지운 때(ISO 8601). */
+  readonly deletedAt: string
+}
+
+/**
+ * 이 표의 지운 속성(PR-1 · F-03-02) — 최근에 지운 것부터 · 상한 `MAX_DELETED_PROPERTIES_LISTED`.
+ *
+ * 권한은 지우기 · 되살리기와 **같은 문**이다(`lockSchema` — `edit_structure` + 데이터베이스 잠금 · 잠그지 않고 같은 판정만).
+ * 볼 수만 있는 사람은 `forbidden` · 못 보는 사람은 `not_found`.
+ */
+export async function listDeletedProperties(
+  ctx: SessionContext,
+  dataSourceId: string,
+): Promise<PropertyResult<readonly DeletedPropertySummary[]>> {
+  if (!isUuid(dataSourceId)) return fail('not_found')
+  return withReadTransaction(async (tx) => {
+    const ds = await lockSchema(tx, ctx, dataSourceId, undefined, false)
+    if (isFailure(ds)) return ds
+    const rows = await tx.query<{ id: string; name: string; type: string; deleted_at: Date | string }>(
+      `SELECT id, name, type, deleted_at
+         FROM property
+        WHERE data_source_id = $1 AND deleted_at IS NOT NULL
+        ORDER BY deleted_at DESC, id
+        LIMIT $2`,
+      [dataSourceId, MAX_DELETED_PROPERTIES_LISTED],
+    )
+    return {
+      ok: true,
+      value: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        type: isAppPropertyType(r.type) ? r.type : DEFAULT_PROPERTY_TYPE,
+        deletedAt: new Date(r.deleted_at).toISOString(),
+      })),
+    } as const
+  })
 }
 
 // ── 추가 ──────────────────────────────────────────────────────────────
@@ -1174,6 +1222,81 @@ export async function updateSelectOptionIn(
       schemaVersion: await bumpSchema(tx, dataSourceId, schemaChange(ctx, 'updated', propertyId)),
     },
   } as const
+}
+
+// ── 옵션 순서 바꾸기 (OP-1 · F-03-04 · 정본 §3.5 [보강 OP-1]) ───────────────────────
+
+/** 놓을 자리 — 기준 옵션의 앞(`beforeOptionId`) 또는 뒤(`afterOptionId`). 정확히 하나. */
+export type MoveSelectOptionPosition = {
+  readonly beforeOptionId?: unknown
+  readonly afterOptionId?: unknown
+}
+
+export type MovedSelectOption = {
+  /** 순서가 실제로 바뀌었는가 — 제자리(자기 자신 기준 · 이미 그 자리)면 false 이고 버전도 올리지 않는다. */
+  readonly moved: boolean
+  readonly schemaVersion: string
+}
+
+/**
+ * 옵션 하나를 기준 옵션의 앞 · 뒤로 옮긴다 — `order_idx` 하나만 쓴다(fractional index · `moveProperty` 와 같은 꼴).
+ *
+ * `updateSelectOption` 과 같은 문이다(`lockSchema` = `edit_structure` · 바뀌면 `schema_version` 을 올린다). 바뀐 것이 없으면(자기 자신
+ * 기준 · 이미 그 자리) 아무것도 쓰지 않고 성공이다 — 올리면 남의 낙관적 잠금을 헛되게 깨뜨린다.
+ *
+ * - 기준은 **같은 속성의 옵션**이어야 한다(아니면 `not_found`) · 앞 · 뒤를 둘 다 주거나 하나도 안 주면 `invalid_position`.
+ * - **status 는 같은 그룹 안에서만** 옮긴다 — 목록 · 보드의 열은 그룹 → 순서 키로 읽으므로, 다른 그룹의 옵션 옆으로는 갈 자리가 없다.
+ *   다른 그룹의 옵션을 기준으로 주면 `invalid_position`(그룹을 바꾸는 것은 `updateSelectOption` 의 `group` 이다). 새 키는 **같은 그룹의
+ *   앞 · 뒤 이웃** 사이에서 만든다 — 다른 그룹의 키와는 섞여도 읽는 순서(그룹 → 키)가 같다.
+ */
+export async function moveSelectOption(
+  ctx: SessionContext,
+  dataSourceId: string,
+  propertyId: string,
+  optionId: string,
+  position: MoveSelectOptionPosition,
+  expectedVersion?: string,
+): Promise<PropertyResult<MovedSelectOption>> {
+  const { beforeOptionId, afterOptionId } = position
+  if ((beforeOptionId === undefined) === (afterOptionId === undefined)) return fail('invalid_position')
+  const baseId = beforeOptionId ?? afterOptionId
+  if (typeof baseId !== 'string' || !isUuid(baseId) || !isUuid(optionId)) return fail('not_found')
+  const after = afterOptionId !== undefined
+
+  return withCommandTransaction(async (tx) => {
+    const ds = await lockSchema(tx, ctx, dataSourceId, expectedVersion)
+    if (isFailure(ds)) return ds
+    const found = await optionOf(tx, dataSourceId, propertyId, optionId)
+    if (isSchemaFailure(found)) return found
+
+    if (baseId === optionId) return { ok: true, value: { moved: false, schemaVersion: ds.schema_version } } as const
+
+    const rows = await tx.query<{ id: string; order_idx: string; group_id: string | null }>(
+      `SELECT id, order_idx, group_id FROM select_option WHERE property_id = $1 ORDER BY order_idx, id`,
+      [propertyId],
+    )
+    const moving = rows.find((r) => r.id === optionId)
+    const base = rows.find((r) => r.id === baseId)
+    if (moving === undefined || base === undefined) return fail('not_found')
+    if (base.group_id !== moving.group_id) return fail('invalid_position')
+
+    // 같은 그룹(select 는 전부 한 그룹)의 형제들 — 자신을 뺀 목록에서 자리를 찾는다(자기 앞으로 옮기기가 맨 앞으로 날아가지 않게)
+    const group = rows.filter((r) => r.group_id === moving.group_id)
+    const peers = group.filter((r) => r.id !== optionId)
+    const at = peers.findIndex((r) => r.id === baseId) + (after ? 1 : 0)
+    if (at === group.findIndex((r) => r.id === optionId)) {
+      return { ok: true, value: { moved: false, schemaVersion: ds.schema_version } } as const
+    }
+
+    await tx.query(`UPDATE select_option SET order_idx = $2 WHERE id = $1`, [
+      optionId,
+      orderKeyBetween(peers[at - 1]?.order_idx ?? null, peers[at]?.order_idx ?? null),
+    ])
+    return {
+      ok: true,
+      value: { moved: true, schemaVersion: await bumpSchema(tx, dataSourceId, schemaChange(ctx, 'updated', propertyId)) },
+    } as const
+  })
 }
 
 export type DeletedSelectOption = {

@@ -98,6 +98,9 @@ export function messageOf(status: number, body: ErrorBody): string {
       return '이 보드의 그룹 속성이 지워졌습니다. 그룹 기준을 다시 고르세요.'
     case 'invalid_group':
       return '그룹 설정을 확인하세요.'
+    // 옵션 순서(OP-1) — 상태 옵션은 같은 그룹 안에서만 옮긴다
+    case 'invalid_position':
+      return '그 자리로는 옮길 수 없습니다. 상태 옵션은 같은 그룹 안에서만 옮길 수 있습니다.'
     case 'invalid_config':
       return '속성 설정을 확인하세요.'
     // ── 열 집계 (2d-2) ──
@@ -1065,6 +1068,21 @@ export function updateOption(
     optionPath(workspaceId, dataSourceId, propertyId, optionId),
     { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify(change) },
     (body) => body.option as SelectOption,
+  )
+}
+
+/** 옵션을 기준 옵션의 앞 · 뒤로 옮긴다(OP-1 · 정본 §3.5 [보강 OP-1]). status 는 같은 그룹 안에서만 — 아니면 거부된다. */
+export function moveOptionTo(
+  workspaceId: string,
+  dataSourceId: string,
+  propertyId: string,
+  optionId: string,
+  place: { readonly beforeOptionId: string } | { readonly afterOptionId: string },
+): Promise<ApiResult<null>> {
+  return call(
+    `${optionPath(workspaceId, dataSourceId, propertyId, optionId)}/move`,
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(place) },
+    () => null,
   )
 }
 

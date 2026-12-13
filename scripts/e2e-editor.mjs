@@ -15597,6 +15597,101 @@ async function main() {
       await sleep(1000)
     } catch (thrown) { await sectionThrew(thrown) } }
 
+    if (sectionIf('표를 데이터베이스로 (TD-1 · F-01-18)')) { try {
+      // `/표` 로 만든 표에 글을 치고 머리 줄을 켠 뒤, 블록 메뉴의 '표' → '데이터베이스로 바꾸기'. 서버가 같은 본문 편집에서 표 자리에 인라인
+      // 데이터베이스를 세우고 표를 뺀다 — 표 자리에 데이터베이스 · 머리 글이 열 이름 · 머리 아래 행이 행. 새로고침 뒤에도 남는다.
+      // 자기 데이터를 스스로 만든다 — E2E_ONLY 로 홀로 돈다.
+      const stamp = Date.now()
+      const tPage = (await (await fetch(`${BASE}/api/workspaces/${workspaceId}/pages`, {
+        method: 'POST', headers: authed, body: JSON.stringify({ title: `표를 데이터베이스로 ${stamp}` }),
+      })).json()).page.id
+      const ids = { above: randomUUID(), line: randomUUID(), below: randomUUID() }
+      const para = (id, text) => ({ id, type: 'paragraph', title: text === '' ? [] : [textRun(text)], properties: {}, format: {}, children: [] })
+      await saveBody(tPage, { blocks: [para(ids.above, '표 위'), para(ids.line, ''), para(ids.below, '표 아래')] })
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${tPage}` })
+      await waitFor(`!!document.querySelector('[data-block-id="${ids.below}"] p') && document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
+      let focused = false
+      for (let i = 0; i < 20 && !focused; i += 1) {
+        await clickSelector(`[data-block-id="${ids.line}"] p`)
+        focused = await waitFor(`document.activeElement?.classList.contains('ProseMirror') && document.querySelector('[data-block-id="${ids.line}"]')?.contains(window.getSelection()?.anchorNode ?? null)`, 500)
+      }
+      check('전제 — 빈 줄에 캐럿이 섰다', focused)
+      await typeText('/')
+      await typeText('표')
+      await waitFor(`!!document.querySelector('[role="listbox"][aria-label="블록 삽입"]')`, 3000)
+      await key('Enter')
+      check('전제 — /표 로 3열 × 2행의 표', await waitFor(`document.querySelectorAll('[data-block-id="${ids.line}"] .blk-table td').length === 6`, 5000))
+      for (const [i, text] of ['이름', '분류', '메모', '사과', '과일', '빨강'].entries()) {
+        await typeText(text)
+        if (i < 5) await key('Tab')
+      }
+
+      // 블록 메뉴 → '표' → 항목 — 메뉴를 여는 첫 클릭은 하이드레이션 전이면 버려진다(메뉴가 설 때까지 3번까지 다시 누른다)
+      const openTableSubmenu = async () => {
+        for (let i = 0; i < 3; i += 1) {
+          const tableLine = await line(ids.line)
+          await move(tableLine.x + 30, tableLine.y + 10)
+          await waitFor(`(() => { const gr = document.querySelector('.blk-gutter-grip')?.getBoundingClientRect(); return !!gr && Math.abs(gr.y - ${tableLine.y}) < 12 })()`, 3000)
+          await clickSelector('.blk-gutter-grip')
+          if (await waitFor(`!!document.querySelector('[role="menu"][aria-label="블록 메뉴"]')`, 1500)) break
+        }
+        const item = await evaluate(`(() => {
+          const el = [...document.querySelectorAll('[role="menu"][aria-label="블록 메뉴"] > .blk-menu-row > [role="menuitem"]')].find((b) => b.textContent.trim().startsWith('표'))
+          if (!el) return null
+          const b = el.getBoundingClientRect()
+          return { x: b.x + b.width / 2, y: b.y + b.height / 2, disabled: el.getAttribute('aria-disabled') }
+        })()`)
+        if (item === null || item.disabled !== 'false') return false
+        await click(item.x, item.y)
+        return waitFor(`!!document.querySelector('[role="menu"][aria-label="표"]')`, 3000)
+      }
+      const clickSubmenuItem = async (text) => {
+        const r = await evaluate(`(() => {
+          const el = [...document.querySelectorAll('[role="menu"][aria-label="표"] [role^="menuitem"]')].find((b) => b.textContent.trim().startsWith(${JSON.stringify(text)}))
+          if (!el) return null
+          const b = el.getBoundingClientRect()
+          return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+        })()`)
+        if (r) await click(r.x, r.y)
+        return r !== null
+      }
+
+      check('전제 — 블록 메뉴의 \'표\' 하위 메뉴가 열린다', await openTableSubmenu())
+      check('\'머리 줄\' 을 켠다', await clickSubmenuItem('머리 줄'))
+      check('전제 — 머리 줄 표시', await waitFor(`document.querySelector('[data-block-id="${ids.line}"] .blk-table')?.getAttribute('data-column-header') === 'true'`, 3000))
+
+      check('★ \'표\' 하위 메뉴에 \'데이터베이스로 바꾸기\' · 옆에 설명 한 줄', await openTableSubmenu() && (await evaluate(`(() => {
+        const el = [...document.querySelectorAll('[role="menu"][aria-label="표"] [role^="menuitem"]')].find((b) => b.textContent.trim().startsWith('데이터베이스로 바꾸기'))
+        return !!el && el.textContent.includes('표 내용으로 새 데이터베이스를 만듭니다')
+      })()`)))
+      check('\'데이터베이스로 바꾸기\' 를 누른다', await clickSubmenuItem('데이터베이스로 바꾸기'))
+
+      const PREVIEW = '.blk-editor .blk-database-preview'
+      const converted = await waitFor(`!document.querySelector('[data-block-id="${ids.line}"]') && !!document.querySelector('${PREVIEW}[data-state="ready"]')`, 20000)
+      const seen = () => evaluate(`JSON.stringify({
+        tables: document.querySelectorAll('.blk-editor .blk-table').length,
+        dbs: document.querySelectorAll('.blk-editor .blk-database-ref').length,
+        headers: [...document.querySelectorAll('${PREVIEW} th')].map((e) => e.textContent.trim()),
+        rows: [...document.querySelectorAll('${PREVIEW} tbody tr')].map((e) => [...e.querySelectorAll('td')].map((c) => c.textContent.trim())),
+        order: [...document.querySelectorAll('.blk-editor [data-block-id]')].filter((e) => e.parentElement?.closest('[data-block-id]') === null).map((e) => e.querySelector('.blk-database-ref') ? 'db' : (e.textContent ?? '').trim()).join('|'),
+      })`)
+      const first = JSON.parse(await seen())
+      check('★ 표 자리에 데이터베이스가 선다 — 표는 없고 · 앞뒤 글은 그대로', converted && first.tables === 0 && first.dbs === 1 && first.order === '표 위|db|표 아래', JSON.stringify(first))
+      check('★ 머리 글이 열 이름 · 머리 아래가 행', first.headers.join(',') === '이름,분류,메모' && first.rows.length === 1 && first.rows[0].join(',') === '사과,과일,빨강', JSON.stringify(first))
+
+      // 서버 — 본문에 표가 없고 데이터베이스 참조가 있다
+      const body = (await readBody(tPage)).doc.blocks
+      check('★ 서버 — 본문은 [문단 · 데이터베이스 · 문단](표 블록 없음)', body.map((b) => b.type).join(',') === 'paragraph,database,paragraph', body.map((b) => b.type).join(','))
+
+      // 새로고침 뒤에도 남는다
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${tPage}` })
+      await waitFor(`document.querySelector('${PREVIEW}')?.dataset.state === 'ready'`, 15000)
+      const again = JSON.parse(await seen())
+      check('★ 새로고침 뒤에도 — 데이터베이스 · 열 이름 · 행이 남고 표는 없다',
+        again.tables === 0 && again.dbs === 1 && again.headers.join(',') === '이름,분류,메모' && again.rows.length === 1 && again.rows[0].join(',') === '사과,과일,빨강', JSON.stringify(again))
+      await sleep(500)
+    } catch (thrown) { await sectionThrew(thrown) } }
+
     if (sectionIf('표 — 붙여넣기 · 검색 (Phase 2 1d-3 · F-01-18)')) { try {
       // 바깥(스프레드시트 · 웹)의 HTML 표를 빈 줄에 붙이면 표가 된다(`<thead>` 면 머리 줄). 셀의 글자는 검색에 걸린다. 셀 안에 글자를
       // 붙이면 그 셀의 글자가 된다. 진짜 클립보드 대신 합성 paste 이벤트를 쓴다 — 이 PC 의 헤드리스 브라우저는 클립보드를 못 쓴다(§6).
@@ -19176,6 +19271,106 @@ async function main() {
       check('★ 지우기 단계에서도 Escape 로 메뉴가 닫힌다(포커스가 패널에 남는다)',
         await waitFor(`!document.querySelector('[data-testid="db-column-menu-panel"]')`, 3000),
         await evaluate(`document.activeElement?.outerHTML.slice(0, 80) ?? null`))
+    } catch (thrown) { await sectionThrew(thrown) } }
+
+    if (sectionIf('지운 속성 되살리기 (PR-1 · F-03-02)')) { try {
+      // 컬럼 메뉴로 지운 속성을 "속성" 패널의 "지운 속성"에서 되살린다 — 컬럼과 **원래 셀 값**이 돌아오고 목록에서 빠진다. 이름이 겹치면 거부 알림.
+      // 규칙(최근 것부터 · 권한 · 상한 · 겹침 거부)은 DB 검사(`property-restore-list.db.test.ts`)가 본다. 자기 데이터를 스스로 만든다.
+      const stamp = Date.now()
+      const api = async (method, path, body) => {
+        const r = await fetch(`${BASE}/api/workspaces/${workspaceId}${path}`, {
+          method, headers: authed, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        })
+        return { status: r.status, body: await r.json().catch(() => null) }
+      }
+      const clickOn = async (selector) => {
+        await revealInPageMenu(selector)
+        const p = await evaluate(`(() => {
+          const e = document.querySelector(${JSON.stringify(selector)})
+          if (!e) return null
+          e.scrollIntoView({ block: 'center' })
+          const r = e.getBoundingClientRect()
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+        })()`)
+        if (p) await click(p.x, p.y)
+        return p !== null
+      }
+      const db = (await api('POST', '/databases', { name: `되살리기 ${stamp}` })).body.database
+      const view = db.defaultViewId
+      const props = `/data-sources/${db.dataSourceId}/properties`
+      const memo = (await api('POST', props, { name: '메모', type: 'rich_text' })).body.property.id
+      const titleProp = (await api('GET', `/views/${view}`)).body.view.columns.find((c) => c.type === 'title').propertyId
+      const row = (await api('POST', `/views/${view}/rows`, {
+        cells: [
+          { propertyId: titleProp, value: { type: 'title', title: [textRun('첫 행')] } },
+          { propertyId: memo, value: { type: 'rich_text', rich_text: [textRun('원래값-PR1')] } },
+        ],
+      })).body.row.id
+      const cellText = () => evaluate(`document.querySelector('tr[data-row-id="${row}"] td[data-property-id="${memo}"]')?.textContent ?? null`)
+      const openPanel = async () => {
+        // 패널을 여는 첫 클릭은 하이드레이션 전이면 버려진다 — 설 때까지 3번까지 다시 누른다
+        for (let i = 0; i < 3; i += 1) {
+          await waitHydrated('[data-testid="db-properties-button"]')
+          await clickOn('[data-testid="db-properties-button"]')
+          if (await waitFor(`!!document.querySelector('[data-testid="db-properties-panel"]')`, 3000)) return true
+        }
+        return false
+      }
+      const openDeleted = async () => {
+        if (!(await waitFor(`!!document.querySelector('[data-testid="db-deleted-properties-toggle"]')`, 8000))) return false
+        await clickOn('[data-testid="db-deleted-properties-toggle"]')
+        return waitFor(`!!document.querySelector('[data-testid="db-deleted-properties-list"], [data-testid="db-deleted-properties-empty"], [data-testid="db-deleted-properties-error"]')`, 8000)
+      }
+      const deletedNames = () => evaluate(`[...document.querySelectorAll('[data-testid="db-deleted-property-name"]')].map((e) => e.textContent)`)
+
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
+      await waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
+      check('처음에는 메모 컬럼과 값이 보인다',
+        await waitFor(`!!document.querySelector('th[data-property-id="${memo}"]')`, 8000) && ((await cellText()) ?? '').includes('원래값-PR1'), String(await cellText()))
+
+      // ── 컬럼 메뉴로 지운다 ──
+      await waitHydrated(`th[data-property-id="${memo}"] [data-testid="db-column-menu"]`)
+      await clickOn(`th[data-property-id="${memo}"] [data-testid="db-column-menu"]`)
+      await clickOn('[data-testid="db-column-delete"]')
+      await waitFor(`!!document.querySelector('[data-testid="db-column-delete-confirm"]') && !document.querySelector('[data-testid="db-column-dependents-loading"]')`, 8000)
+      await clickOn('[data-testid="db-column-delete-confirm"]')
+      check('★ 지우면 메모 컬럼이 사라진다',
+        await waitFor(`!document.querySelector('th[data-property-id="${memo}"]')`, 10000))
+
+      // ── "지운 속성"에서 되살린다 ──
+      check('속성 패널이 선다', await openPanel())
+      check('★ "지운 속성"을 열면 지운 이름이 있다',
+        (await openDeleted()) && (await deletedNames()).includes('메모'), JSON.stringify(await deletedNames()))
+      await clickOn(`[data-testid="db-deleted-property"][data-property-id="${memo}"] [data-testid="db-restore-property"]`)
+      check('★ 되살리면 컬럼과 원래 셀 값이 돌아온다',
+        await waitFor(`!!document.querySelector('th[data-property-id="${memo}"]')
+          && (document.querySelector('tr[data-row-id="${row}"] td[data-property-id="${memo}"]')?.textContent ?? '').includes('원래값-PR1')`, 15000),
+        String(await cellText()))
+      check('★ 되살린 속성은 목록에서 빠지고 "지운 속성이 없습니다" 가 선다',
+        await waitFor(`!document.querySelector('[data-testid="db-deleted-property"][data-property-id="${memo}"]')
+          && !!document.querySelector('[data-testid="db-deleted-properties-empty"]')`, 5000),
+        JSON.stringify(await deletedNames()))
+
+      await send('Page.reload')
+      await waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
+      check('★ 새로고침해도 컬럼과 값이 남는다',
+        await waitFor(`!!document.querySelector('th[data-property-id="${memo}"]')
+          && (document.querySelector('tr[data-row-id="${row}"] td[data-property-id="${memo}"]')?.textContent ?? '').includes('원래값-PR1')`, 10000))
+      check('새로고침 뒤에도 목록은 비어 있다', (await openPanel()) && (await openDeleted()) && (await deletedNames()).length === 0, JSON.stringify(await deletedNames()))
+
+      // ── 같은 이름이 살아 있으면 거부하고 말해 준다 ──
+      const old = (await api('POST', props, { name: '겹침', type: 'rich_text' })).body.property.id
+      await api('DELETE', `${props}/${old}`)
+      await api('POST', props, { name: '겹침', type: 'rich_text' })
+      await send('Page.reload')
+      await waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
+      await openPanel()
+      await openDeleted()
+      await clickOn(`[data-testid="db-deleted-property"][data-property-id="${old}"] [data-testid="db-restore-property"]`)
+      check('★ 이름이 겹치면 되살리지 않고 이름을 바꾸라고 알린다',
+        await waitFor(`(document.querySelector('[data-testid="db-deleted-properties-error"]')?.textContent ?? '').includes('이름을 바꾼 뒤 되살리세요')`, 8000)
+          && await evaluate(`!!document.querySelector('[data-testid="db-deleted-property"][data-property-id="${old}"]')`),
+        await evaluate(`document.querySelector('[data-testid="db-deleted-properties-error"]')?.textContent ?? null`))
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('수식으로 거르기 · 정렬 — 서버 (2j-2 · F-03-13)')) { try {
@@ -39132,6 +39327,109 @@ async function main() {
         JSON.stringify({ options: (await serverOptions()).map((o) => o.name), r1: await serverCell(r1), r3: await serverCell(r3) }))
       await key('Escape')
       await send('Network.setBlockedURLs', { urls: [] })
+    } catch (thrown) { await sectionThrew(thrown) } }
+
+    if (sectionIf('옵션 순서 바꾸기 (OP-1 · F-03-04)')) { try {
+      // 선택 속성에 옵션 셋(가 · 나 · 다) → 고르개의 ··· 판에서 "아래로 옮기기"(맨 위 · 맨 아래에선 꺼진다) → 나 · 가 · 다 → 줄의 손잡이를 **끌어서**
+      // 다를 맨 앞으로 → 다 · 나 · 가 → 새로고침 뒤에도 남는다 → 그 속성으로 정렬한 표의 행 순서가 새 옵션 순서를 따른다(정본 §3.5 [보강 OP-1]).
+      const stamp = Date.now()
+      const api = async (method, path, body) => {
+        const r = await fetch(`${BASE}/api/workspaces/${workspaceId}${path}`, {
+          method, headers: authed, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        })
+        return { status: r.status, body: await r.json().catch(() => null) }
+      }
+      const db = (await api('POST', '/databases', { name: `옵션 순서 ${stamp}` })).body.database
+      const view = db.defaultViewId
+      const stage = (await api('POST', `/data-sources/${db.dataSourceId}/properties`, { name: '단계', type: 'select' })).body.property.id
+      const addOpt = async (name) => (await api('POST', `/data-sources/${db.dataSourceId}/properties/${stage}/options`, { name })).body.option.id
+      const optA = await addOpt('가')
+      const optB = await addOpt('나')
+      const optC = await addOpt('다')
+      const names = { [optA]: '가', [optB]: '나', [optC]: '다' }
+      const titleProp = (await api('GET', `/views/${view}`)).body.view.columns.find((c) => c.type === 'title').propertyId
+      const mk = async (title, opt) => (await api('POST', `/views/${view}/rows`, { cells: [
+        { propertyId: titleProp, value: { type: 'title', title: [textRun(title)] } },
+        { propertyId: stage, value: { type: 'select', select: { id: opt } } },
+      ] })).body.row.id
+      // 행은 옵션의 처음 순서(가 · 나 · 다)와 다른 차례로 만든다 — 정렬이 만든 차례가 아니라 옵션 순서를 따르는지 보려고
+      const rC = await mk('다 행', optC)
+      const rA = await mk('가 행', optA)
+      const rB = await mk('나 행', optB)
+      const CELL = (row) => `tr[data-row-id="${row}"] td[data-property-id="${stage}"]`
+      const serverNames = async () => ((await api('GET', `/views/${view}`)).body?.view?.columns?.find((c) => c.propertyId === stage)?.options ?? []).map((o) => o.name).join('')
+      const listNames = () => evaluate(`[...document.querySelectorAll('[data-testid="db-select-editor"] [data-testid="db-option"]')].map((li) => li.dataset.optionId)`)
+        .then((ids) => (ids ?? []).map((id) => names[id] ?? '?').join(''))
+      const until = async (fn, ms = 8000) => {
+        for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if (await fn()) return true
+        return false
+      }
+      const openPicker = async () => {
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
+        await waitFor(`!!document.querySelector('${CELL(rA)} [data-testid="db-option-chip"]')`, 15000)
+        for (let i = 0; i < 5; i += 1) {
+          await clickSelector(CELL(rA))
+          await key('Enter')
+          if (await waitFor(`document.querySelectorAll('[data-testid="db-select-editor"] [data-testid="db-option"]').length === 3`, 2000)) return true
+        }
+        return false
+      }
+
+      check('전제 — 고르개가 열리고 옵션 줄마다 손잡이가 선다(스키마를 고칠 수 있는 사람)',
+        (await openPicker()) && (await evaluate(`document.querySelectorAll('[data-testid="db-select-editor"] [data-testid="db-option-grip"]').length === 3`)))
+      check('처음 순서는 가 · 나 · 다', (await listNames()) === '가나다' && (await serverNames()) === '가나다', `${await listNames()} · ${await serverNames()}`)
+
+      // ① 메뉴 — 위로 · 아래로 옮기기
+      const MENU = (opt) => `[data-testid="db-option"][data-option-id="${opt}"] [data-testid="db-option-menu"]`
+      await clickSelector(MENU(optA))
+      await waitFor(`!!document.querySelector('[data-testid="db-option-edit"]')`, 3000)
+      check('맨 위 옵션은 "위로 옮기기" 가 꺼져 있고 "아래로 옮기기" 는 켜져 있다',
+        await evaluate(`document.querySelector('[data-testid="db-option-move-up"]')?.disabled === true && document.querySelector('[data-testid="db-option-move-down"]')?.disabled === false`))
+      await clickSelector('[data-testid="db-option-move-down"]')
+      check('★ "아래로 옮기기" — 가가 한 칸 내려가 나 · 가 · 다(서버도)',
+        await until(async () => (await serverNames()) === '나가다'), await serverNames())
+      check('옮긴 뒤 판이 그대로 열려 있고 "위로 옮기기" 가 켜진다',
+        await waitFor(`document.querySelector('[data-testid="db-option-move-up"]')?.disabled === false && !!document.querySelector('[data-testid="db-option-edit"]')`, 5000))
+      await clickSelector('[data-testid="db-option-edit-back"]')
+      check('★ 목록도 새 순서 — 나 · 가 · 다', await waitFor(`!!document.querySelector('[data-testid="db-select-input"]')`, 3000) && (await listNames()) === '나가다', await listNames())
+      await clickSelector(MENU(optC))
+      await waitFor(`!!document.querySelector('[data-testid="db-option-edit"]')`, 3000)
+      check('맨 아래 옵션은 "아래로 옮기기" 가 꺼져 있다',
+        await evaluate(`document.querySelector('[data-testid="db-option-move-down"]')?.disabled === true && document.querySelector('[data-testid="db-option-move-up"]')?.disabled === false`))
+      await clickSelector('[data-testid="db-option-edit-back"]')
+      await waitFor(`!!document.querySelector('[data-testid="db-select-input"]')`, 3000)
+
+      // ② 끌기 — 다 의 손잡이를 맨 위 줄 위쪽으로
+      const gripRect = await evaluate(`(() => { const r = document.querySelector('[data-testid="db-option"][data-option-id="${optC}"] [data-testid="db-option-grip"]')?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null })()`)
+      const firstRow = await evaluate(`(() => { const r = document.querySelector('[data-testid="db-select-editor"] [data-testid="db-option"]')?.getBoundingClientRect(); return r ? { top: r.top } : null })()`)
+      check('전제 — 손잡이와 맨 위 줄의 자리를 읽었다', gripRect !== null && firstRow !== null)
+      await move(gripRect.x, gripRect.y)
+      await press(gripRect.x, gripRect.y)
+      const targetY = firstRow.top + 3
+      for (let i = 1; i <= 10; i += 1) {
+        await move(gripRect.x, gripRect.y + ((targetY - gripRect.y) * i) / 10, true)
+        await sleep(16)
+      }
+      check('끄는 동안 놓을 자리 표시선이 선다(맨 위 줄의 앞)',
+        await waitFor(`document.querySelector('[data-testid="db-option"][data-drop="before"]')?.dataset.optionId === '${optB}'`, 3000),
+        String(await evaluate(`document.querySelector('[data-testid="db-option"][data-drop]')?.dataset.optionId ?? null`)))
+      await release(gripRect.x, targetY)
+      check('★ 끌어서 다를 맨 앞으로 — 다 · 나 · 가(서버도)', await until(async () => (await serverNames()) === '다나가'), await serverNames())
+      check('끌어 놓은 뒤에도 고르개는 열려 있고 값은 고르지 않았다(손잡이 click 은 줄에 닿지 않는다)',
+        (await evaluate(`!!document.querySelector('[data-testid="db-select-editor"]')`)) && (await listNames()) === '다나가' &&
+          (await evaluate(`document.querySelector('${CELL(rA)} [data-testid="db-option-chip"]')?.textContent === '가'`)),
+        await listNames())
+      await key('Escape')
+
+      // ③ 새로고침 뒤에도 남는다 · 정렬
+      check('★ 새로고침 뒤에도 다 · 나 · 가', (await openPicker()) && (await listNames()) === '다나가', await listNames())
+      await key('Escape')
+      await api('PATCH', `/views/${view}`, { sorts: [{ property_id: stage, direction: 'asc' }] })
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
+      await waitFor(`document.querySelectorAll('tbody tr[data-row-id]').length === 3`, 15000)
+      const rowsInOrder = await evaluate(`[...document.querySelectorAll('tbody tr[data-row-id]')].map((t) => t.dataset.rowId)`)
+      check('★ 그 속성으로 정렬한 표의 행 순서가 새 옵션 순서를 따른다 — 다 행 · 나 행 · 가 행',
+        JSON.stringify(rowsInOrder) === JSON.stringify([rC, rB, rA]), JSON.stringify(rowsInOrder))
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('다중 선택 속성 (PT-1 · F-03-03)')) { try {

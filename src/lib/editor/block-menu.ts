@@ -93,6 +93,8 @@ export type BlockMenuAction =
   | { readonly kind: 'embed_swap'; readonly blockId: string }
   // 심플 테이블(Phase 2 1d-2 · F-01-18) — 머리 줄 · 머리 열 · 행 · 열. 블록 메뉴의 '표' 와 셀 위 손잡이 메뉴가 같은 동작이다.
   | { readonly kind: 'table_edit'; readonly blockId: string; readonly change: TableEdit }
+  // 표를 데이터베이스로(TD-1) — 서버 명령이다(편집기 안의 편집이 아니다 · 되돌리기로 돌아가지 않는다). 부르는 쪽이 서버에 쌓인 뒤 요청한다.
+  | { readonly kind: 'table_to_database'; readonly blockId: string }
   // 동기화 블록(SB-1 · SB-4) — 고른 블록들을 새 원본으로 감싼다(변환 목록의 끝) · 동기화 해제(그 블록의 머리 단추가 한다 ⑫).
   | { readonly kind: 'synced_wrap' }
   | { readonly kind: 'synced_unsync'; readonly blockId: string }
@@ -107,6 +109,8 @@ export type MenuItem = {
   readonly toggle?: boolean
   /** 화면에 보여줄 단축키. */
   readonly shortcut?: string
+  /** 항목 아래에 한 줄로 보이는 설명(TD-1 — 되돌리기로 돌아가지 않는 서버 명령을 미리 알린다). */
+  readonly description?: string
   /** 하위 메뉴가 있으면 이 항목은 동작이 아니라 열기다. */
   readonly children?: readonly MenuItem[]
   readonly action?: BlockMenuAction
@@ -190,6 +194,10 @@ export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: 
     {
       id: 'table:add_column', label: '맨 오른쪽에 열 더하기', enabled: shape !== null,
       action: { kind: 'table_edit', blockId: tableId, change: { kind: 'add_column', at: shape?.columns ?? 0 } },
+    },
+    {
+      id: 'table:to_database', label: '데이터베이스로 바꾸기', description: '표 내용으로 새 데이터베이스를 만듭니다', enabled: shape !== null,
+      action: { kind: 'table_to_database', blockId: tableId },
     },
   ]
 

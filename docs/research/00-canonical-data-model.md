@@ -2223,6 +2223,17 @@ CREATE VIEW live_block AS SELECT * FROM block WHERE lifecycle = 'live';
 > 켠다 · 칸 수는 marked 가 머리 줄에 맞춘다 · 글자 안의 `<br>` 은 줄바꿈 — 우리 내보내기를 다시 가져오면 같은 격자다). 바깥 HTML 의 맨
 > `<table>` 을 붙이면 표다(`<thead>` 거나 첫 행이 `<th>` 면 머리 줄) — 편집기의 기본 붙여넣기는 글자 블록이 아닌 블록을 지금 블록의 자식으로
 > 끼우므로, HTML 을 블록으로 읽어 블록 붙여넣기의 자리 잡기를 지난다.
+>
+> **[보강 TD-1] 표를 데이터베이스로 바꾸기**(F-01-18 · F-04-01 · `database/table-to-database.ts` · `POST …/pages/[pageId]/table-database`) —
+> ① **한 트랜잭션 · 한 본문 편집**: 페이지 행을 잠그고(인라인 데이터베이스를 만들 때와 같은 순서 — 페이지 행 → 본문) 본문(Y.Doc)에서 표를
+> 읽은 뒤, `createInlineDatabaseIn` 이 **표 컨테이너를 `database_ref` 로 갈아 끼운다**(`replaceBlockWithRef` — 표도 참조도 있는 문서는 없다).
+> 그 뒤 속성 · 행을 만든다 — 하나라도 거부되면 아무것도 바뀌지 않는다. ② 첫 열 → 제목 속성 · 나머지 열 → `rich_text` 속성. 이름은
+> `has_column_header` 면 머리 행의 평문(공백 접기 · 속성 이름 상한), 비었거나 머리가 없으면 `열 N` · 같은 이름은 ` 2` · ` 3`. 머리 행은 행이
+> 되지 않는다. **`has_row_header` 는 버린다**(데이터베이스의 첫 열은 늘 제목이다). ③ 행은 문서 순서로 하나씩 맨 뒤에 — 셀의 RichText 를
+> 그대로 쓰고 속성 값 계약이 받지 않는 run 은 그 run 의 글로 · 빈 셀은 값 없음. ④ **상한 데이터 행 200** · 열은 속성 상한 — 넘으면
+> `too_large`(413). 행마다 행 만들기를 부르는 동안 페이지 행을 잠가 두므로(1,000 행이면 약 30초) 작게 잡았다. ⑤ 권한은 그 페이지의
+> `edit_content` · `create_child` · `edit_structure` · 잠긴 페이지는 `locked` · 표가 그 페이지 본문의 블록이 아니면 `not_found`.
+> ⑥ 서버 명령이라 Ctrl+Z 로 돌아가지 않는다 — 옛 본문은 버전 기록에 남는다(확인 창을 띄우지 않는다).
 
 **[보강] AI 블록(`type='ai_block'`)의 저장 모양** ⟨AI-5 · F-10-04 / 마이그레이션 없음⟩
 
@@ -4375,6 +4386,17 @@ D-2 · D-3 이 더한다.
   옮기지 않는 버전으로 시작"*). 자동 이동(겹칠 때만 · 간격 유지)은 타임라인 뷰와 함께 들인다.
 - ⑤ 끄면 일반 relation 으로 남는다 · 짝의 한쪽을 따로 지울 수 없다 — 하위 항목과 같다.
 
+**[보강 PR-1] 지운 속성 되살리기 화면 — 목록은 그 소스의 지운 속성 · 권한은 지우기와 같다** ⟨F-03-02 / 마이그레이션 없음⟩
+
+> 속성 지우기는 soft delete 다(`property.deleted_at` · 셀 값은 그대로). 되살리는 명령(`restoreProperty`)에 화면을 붙인다.
+>
+> - ① **목록** — `GET …/data-sources/{id}/properties?deleted=1`(기존 GET 의 응답 모양은 그대로). 그 data_source 의 `deleted_at IS NOT NULL` 속성만 ·
+>   **최근에 지운 것부터** · 상한 100(`MAX_DELETED_PROPERTIES_LISTED`). 줄은 id · 이름 · 유형 · 지운 때.
+> - ② **권한은 지우기 · 되살리기와 같은 문**(`lockSchema` — `edit_structure` + 데이터베이스 잠금)이다. 볼 수만 있으면 `forbidden`, 못 보면 `not_found`.
+>   되살리기는 `POST …/properties/{propertyId}/restore`(스키마 버전이 오르고 `created` 신호가 난다 — 지우기와 같은 길로 다른 화면이 스키마를 다시 받는다).
+> - ③ 같은 이름의 살아 있는 속성이 있으면 **이름을 바꿔 주지 않고 거부**한다(`duplicate_name` · 기존 판단). ID · 검증 속성이 이미 있어도 거부(`unique_id_exists` · `verification_exists`).
+> - ④ **영구 삭제 · 보존 기한은 이 조각 밖이다** — 지운 속성은 상한 안에서 계속 되살릴 수 있다.
+
 **[보강] 프로퍼티 타입 바꾸기 — 같은 id · 한 트랜잭션 · 글을 거치는 변환 · 손실은 확인을 받는다** ⟨DB 심화 2c-1조각 · F-03-14 / 마이그레이션 0053⟩
 
 초판은 타입 변환을 다루지 않았다(불변식 P2 *"id 는 바뀌지 않는다"* 와 0025 의 *"타입이 바뀌는 쪽은 보지 않는다"* 뿐). 03 F-03-14 의
@@ -4662,7 +4684,7 @@ ALTER TABLE select_option ADD FOREIGN KEY (property_id, group_id)
 - ⑥ **그 옵션을 가리키던 저장된 것** — 뷰 필터는 남고 결과는 0건이다(03 *"필터가 '삭제된 옵션' 상태가 되어 결과 0건"* · 칩은
   "지워진 옵션"). 자동화 · 버튼의 값 쓰기는 실행 때 옵션 확인에 거부되어 실패로 남는다. 폼의 조건은 맞는 응답이 없다.
 - ⑦ **화면** — 셀 고르개의 옵션 줄마다 `···` → 이름 · 색 · 지우기(지우기는 행 수를 말하고 한 번 더 묻는다). `edit_structure`
-  가 없으면 `···` 가 없다(고르기만 한다). 옵션 순서 바꾸기 · ~~다른 그룹으로 옮기기~~는 아직 없다(그룹 옮기기는 ⑧).
+  가 없으면 `···` 가 없다(고르기만 한다). ~~옵션 순서 바꾸기~~(OP-1 — 아래 [보강 OP-1]) · ~~다른 그룹으로 옮기기~~는 아직 없다(그룹 옮기기는 ⑧).
 - ⑧ **[보강 10n-20] status 옵션의 그룹 바꾸기**(03 F-03-05 시나리오 4 *"옵션을 다른 그룹으로 옮긴다"*) — 고치기와 같은 문(`edit_structure` ·
   스키마 잠금 · `schema_version`). status 옵션만 — select 옵션에 그룹을 주면 `invalid_group`(SG3). 옮긴 옵션은 **새 그룹의 맨 뒤**에 선다 —
   순서 키(`order_idx`)를 그 속성의 맨 뒤로 옮긴다(목록 · 보드의 열은 그룹 → 순서 키로 읽는다 · 화면의 `insertOption` 이 새 옵션을 두는
@@ -4676,6 +4698,27 @@ ALTER TABLE select_option ADD FOREIGN KEY (property_id, group_id)
   화면은 비우지 않는다. 뷰의 status 열이 `defaultOptionId` 를 싣는다(config 를 통째로 싣지 않는다 — 화면이 읽는 것은 이것 하나).
   화면 — 고르개의 status 옵션 줄에 "기본" 표 · 고치기 판의 "새 행의 기본값으로" 단추(이미 기본이면 눌린 채 꺼진다). 기본 옵션을
   지우면 서버가 옮긴 기본(④)을 응답에서 받아 표를 옮긴다. 이미 있는 행의 값은 바뀌지 않는다(기본은 새 행의 초깃값일 뿐 — 위 절).
+
+**[보강 OP-1] 옵션 순서 바꾸기** ⟨F-03-04 · F-03-05 / 마이그레이션 없음 — `select_option.order_idx` 는 0013 부터 있다⟩
+
+- ① **명령** — `moveSelectOption(ctx, dataSourceId, propertyId, optionId, { beforeOptionId | afterOptionId }, expectedVersion?)`.
+  고치기와 같은 문이다(`lockSchema` = `edit_structure` · 데이터베이스 잠금 · 낡은 `expectedVersion` 은 `schema_conflict` · 바뀌면
+  `schema_version` 을 올리고 `data_source.schema_updated` 신호를 낸다). **옮기는 옵션의 `order_idx` 한 줄만** 쓴다(fractional index —
+  `orderKeyBetween`). 앞 · 뒤를 둘 다 주거나 하나도 안 주면 `invalid_position` · 기준이 이 속성의 옵션이 아니면 `not_found` · 자기 자신 기준이거나
+  이미 그 자리면 성공이고 아무것도 쓰지 않는다(버전도 그대로). 라우트는 형제 `POST …/options/{optionId}/move`(몸체 = 같은 두 키 +
+  `expectedVersion`) — PATCH 는 "이름 · 색 · 그룹을 바꾼다" 이고 옮기기는 형제 사이의 자리 이동이라(페이지 `…/move` 와 같은 꼴) 검사가 겹치지 않는다.
+- ② **status 는 같은 그룹 안에서만** — 목록 · 보드의 열은 그룹 → `order_idx` 로 읽으므로 다른 그룹의 옵션 옆으로는 갈 자리가 없다. 다른 그룹의
+  옵션을 기준으로 주면 `invalid_position`(그룹을 바꾸는 것은 ⑧ 의 `group`). 새 키는 **같은 그룹의 앞 · 뒤 이웃** 사이에서 만든다 — 다른
+  그룹의 키와 섞여 있어도 읽는 순서는 같다. select · multi_select 는 전부 한 그룹이다.
+- ③ **옵션 순서를 쓰는 곳**(모두 `order_idx` — status 는 그룹 → `order_idx`) — 셀 고르개 · 필터 값 고르개 · 스키마 응답(`readOptionsOf`) · 보드 · 그룹의 열 순서(`group.ts` 의
+  `readOptions`) · select · status · multi_select **정렬**(`filter.ts` — 옵션의 순서로 · status 는 범주가 먼저 · 10n-46 · PT-1) · 데이터베이스 복제.
+  공개 화면은 select 는 `order_idx` 였고 **status 는 그룹을 안 봐서 뒤에 더한 할 일 옵션이 완료 뒤에 섰다** — 같은 그룹 → `order_idx` 로 고쳤다
+  (`public-database.ts` 의 보드 열 · 공개 열의 옵션).
+- ④ **화면** — 셀 고르개의 옵션 줄 왼쪽 손잡이(`⋮⋮`)로 끌어서(찾는 말이 비었을 때만 · 놓는 자리 표시선 · 제자리면 요청 없음) 옮기고, 고치기 판(`···`)의
+  "위로 · 아래로 옮기기"(맨 위 · 맨 아래에선 꺼진다 — 키보드 · 끌기를 못 쓰는 사람)로 한 칸씩 옮긴다. 화면을 먼저 새 차례로 그리고 보내며, 거절되면 원래
+  차례로 되돌리고 알린다. `edit_structure` 가 없으면 손잡이 · 판이 없다.
+- ⑤ **뒤로 미룬 것** — 한 번에 여러 옵션 옮기기 · 이름순 정렬 단추 · 그룹을 가로질러 끌면 그룹이 바뀌는 끌기(노션은 status 에서 그렇다 — 여기선 그룹 바꾸기가 ⑧
+  의 판 단추다) · 공개 API(`/v1`)의 옵션 순서 바꾸기 · 다중 사용자 동시 옮기기의 실시간 반영(다른 화면은 표 변경 신호로 다시 읽는다).
 
 **[보강] 데이터베이스 아이콘(`database.icon`)** ⟨잔여 묶음 8c-3b · F-02-05 / 마이그레이션 0038⟩
 
