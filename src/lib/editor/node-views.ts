@@ -38,6 +38,7 @@ import { customEmojiIdOf, customEmojiText, mentionDisplay, mentionTargetOf, type
 import { pageIconElement } from './page-icon-dom.ts'
 import { customEmojiImagePath, type PageIcon } from '../block/page-icon.ts'
 import { nodeNameOf } from './schema.ts'
+import { tableNodeView } from './table-view.ts'
 import { tocNodeView, type TocViewDeps } from './toc-view.ts'
 import { paintBlockColor } from './paint-block-color.ts'
 import { calloutNodeView, type CalloutViewDeps } from './callout-view.ts'
@@ -621,6 +622,8 @@ export function createNodeViews(deps: NodeViewDeps): Record<
     // 동기화 블록(SB-1) — 머리 줄(`원본` 표지 · 해제) · 내용은 자식 그룹(보통의 블록) · 틀은 CSS 가 컨테이너에
     [SYNCED_BLOCK_TYPE]: (node, view, getPos) => syncedBlockNodeView(node, view, getPos, deps, createNodeViews),
     mention: (node, view, getPos) => mentionNodeView(node, view, getPos, deps),
+    // 심플 테이블(TW-1) — 열 폭 그리기 · 열 경계 끌기. 행 · 셀은 내용(tbody)이고 PM 이 그린다.
+    table: (node, view, getPos) => tableNodeView(node, view, getPos),
     // 인라인 수식(Phase 2 1b) — rich text 의 원자. 그리기는 블록 수식과 같은 한 곳(`equation-render.ts`).
     equation: (node, view, getPos) => inlineEquationNodeView(node, view, getPos, deps),
   }

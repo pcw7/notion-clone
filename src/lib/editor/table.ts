@@ -25,7 +25,18 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { addColumn, addRow, CellSelection, goToNextCell, isInTable, removeColumn, removeRow, selectedRect, TableMap, type TableRect } from '@tiptap/pm/tables'
 
-import { COLUMN_HEADER_KEY, NEW_TABLE_COLUMNS, NEW_TABLE_ROWS, ROW_HEADER_KEY } from '../block/table.ts'
+import {
+  COLUMN_HEADER_KEY,
+  COLUMN_WIDTHS_KEY,
+  columnWidthsAfterInsert,
+  columnWidthsAfterRemove,
+  fitColumnWidths,
+  NEW_TABLE_COLUMNS,
+  NEW_TABLE_ROWS,
+  ROW_HEADER_KEY,
+  withColumnWidths,
+  type ColumnWidths,
+} from '../block/table.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { containerAt, findContainerById, inTableCell } from './pm-blocks.ts'
 import { blockSchema, TABLE_CELL_NODE, TABLE_NODE, TABLE_ROW_NODE } from './schema.ts'
@@ -97,6 +108,7 @@ export type TableEdit =
   | { readonly kind: 'remove_row'; readonly index: number }
   | { readonly kind: 'remove_column'; readonly index: number }
   | { readonly kind: 'header'; readonly key: typeof COLUMN_HEADER_KEY | typeof ROW_HEADER_KEY; readonly on: boolean }
+  | { readonly kind: 'column_widths'; readonly widths: readonly (number | null)[] }
 
 /** 표 블록 전체의 사각 — prosemirror-tables 의 저수준 함수(`addRow` …)가 받는 모양. 표가 아니면 null. */
 function wholeTable(doc: PmNode, blockId: string): (TableRect & { readonly contentPos: number }) | null {
@@ -111,6 +123,22 @@ function rowPosAt(table: PmNode, contentPos: number, index: number): number {
   let pos = contentPos + 1
   for (let i = 0; i < index; i += 1) pos += table.child(i).nodeSize
   return pos
+}
+
+function propsOf(table: PmNode): Record<string, unknown> {
+  return (table.attrs.props ?? {}) as Record<string, unknown>
+}
+
+/**
+ * 표 노드(`contentPos`)의 속성에 열 폭을 쓴다 — 키가 이미 없고 쓸 것도 없으면(`force` 가 아니면) 건드리지 않는다(폭 없는 표에 헛 스텝을
+ * 만들지 않는다). 모두 null 이면 키를 뺀다.
+ */
+function writeColumnWidths(tr: Transaction, contentPos: number, widths: ColumnWidths | null, force = false): void {
+  const table = tr.doc.nodeAt(contentPos)
+  if (table === null) return
+  const props = propsOf(table)
+  if (!force && !(COLUMN_WIDTHS_KEY in props) && widths === null) return
+  tr.setNodeMarkup(contentPos, undefined, { ...table.attrs, props: withColumnWidths(props, widths) })
 }
 
 /** 트랜잭션에 표 편집을 — 할 수 없으면(자리 밖 · 마지막 행 · 열 · 표가 아님) false 이고 아무것도 쓰지 않는다. */
@@ -129,18 +157,31 @@ export function applyTableEdit(tr: Transaction, blockId: string, change: TableEd
       tr.setNodeMarkup(pos, undefined, { ...table.child(change.at).attrs, rowId: newId() })
       return true
     }
-    case 'add_column':
+    case 'add_column': {
       if (change.at < 0 || change.at > map.width) return false
       addColumn(tr, rect, change.at)
+      // 열 폭(TW-1) — 넣은 열은 null(기본 폭) · 나머지 폭은 자기 열을 따라간다. 같은 트랜잭션이라 undo 한 번에 함께 돌아온다.
+      writeColumnWidths(tr, rect.contentPos, columnWidthsAfterInsert(propsOf(rect.table)[COLUMN_WIDTHS_KEY], change.at, map.width))
       return true
+    }
     case 'remove_row':
       if (map.height <= 1 || change.index < 0 || change.index >= map.height) return false
       removeRow(tr, rect, change.index)
       return true
-    case 'remove_column':
+    case 'remove_column': {
       if (map.width <= 1 || change.index < 0 || change.index >= map.width) return false
       removeColumn(tr, rect, change.index)
+      writeColumnWidths(tr, rect.contentPos, columnWidthsAfterRemove(propsOf(rect.table)[COLUMN_WIDTHS_KEY], change.index, map.width))
       return true
+    }
+    case 'column_widths': {
+      // 끌기가 끝났을 때(놓을 때 한 번 · TW-1) — 열 수에 맞추고 범위를 지킨다. 바뀐 것이 없으면 아무것도 쓰지 않는다.
+      const next = fitColumnWidths(change.widths, map.width)
+      const current = fitColumnWidths(propsOf(rect.table)[COLUMN_WIDTHS_KEY], map.width)
+      if (JSON.stringify(next) === JSON.stringify(current)) return false
+      writeColumnWidths(tr, rect.contentPos, next, true)
+      return true
+    }
     case 'header': {
       const props = { ...((rect.table.attrs.props ?? {}) as Record<string, unknown>) }
       if ((props[change.key] === true) === change.on) return false
@@ -163,11 +204,20 @@ export function editTableCommand(blockId: string, change: TableEdit, newId: () =
 }
 
 /** 표의 크기 · 머리 플래그 — 메뉴가 켜짐을 정한다. 표가 아니면 null. */
-export function tableShape(doc: PmNode, blockId: string): { rows: number; columns: number; columnHeader: boolean; rowHeader: boolean } | null {
+export function tableShape(
+  doc: PmNode,
+  blockId: string,
+): { rows: number; columns: number; columnHeader: boolean; rowHeader: boolean; columnWidths: ColumnWidths | null } | null {
   const rect = wholeTable(doc, blockId)
   if (rect === null) return null
   const props = (rect.table.attrs.props ?? {}) as Record<string, unknown>
-  return { rows: rect.map.height, columns: rect.map.width, columnHeader: props[COLUMN_HEADER_KEY] === true, rowHeader: props[ROW_HEADER_KEY] === true }
+  return {
+    rows: rect.map.height,
+    columns: rect.map.width,
+    columnHeader: props[COLUMN_HEADER_KEY] === true,
+    rowHeader: props[ROW_HEADER_KEY] === true,
+    columnWidths: fitColumnWidths(props[COLUMN_WIDTHS_KEY], rect.map.width),
+  }
 }
 
 /** Tab · Shift+Tab — 옆 셀. 마지막 셀의 Tab 은 행을 더하고 그 첫 셀, 첫 셀의 Shift+Tab 은 키만 삼킨다. 표 밖이면 false. */

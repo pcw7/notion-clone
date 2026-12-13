@@ -15,7 +15,8 @@
  *   · 식(레지스트리 `expression` — 블록 수식 · Phase 2 1a): 문자열이 아니거나 공백뿐이면 지우고, `MAX_EQUATION_LENGTH` 를 넘으면 자른다
  *     (지우면 쓴 식을 통째로 잃는다 — 넘는 것은 입력칸을 거치지 않은 쓰기뿐이다)
  *   · 표의 머리 플래그(레지스트리 `childrenInContent` — 심플 테이블 · Phase 2 1d): `has_column_header` · `has_row_header` 가 참 거짓이
- *     아니면 지운다(거짓과 같다)
+ *     아니면 지운다(거짓과 같다) · 열 폭 `column_widths`(TW-1)는 모양만 — 배열이 아니거나 모두 null 이면 지우고, 칸은 범위 안의 정수 또는
+ *     null(열 수에 맞추는 것은 정규화 · 그리기 — 여기서는 열 수를 모른다)
  *   · 콜아웃 아이콘(디자인-4c — 정본 §3.4 [보강] 콜아웃 아이콘 ③): 콜아웃의 `icon` 이 이모지 아이콘 모양이 아니면 지운다(화면은 💡).
  *     다른 타입의 `icon` 은 건드리지 않는다
  *   · 동기화 블록(SB-1 · 정본 [보강 SB-0] ④): `synced_from` 하나만 남기고(`null` 은 지운다 · 대문자 uuid 는 소문자로), 다른 모든 타입의
@@ -36,7 +37,7 @@ import { sanitizeRichText } from '../contracts/rich-text.ts'
 import { MAX_CODE_LANGUAGE_LENGTH } from './code.ts'
 import { clampExpression } from './equation.ts'
 import { BUTTON_TYPE, clampButtonLabel, COPIED_FROM_KEY, copiedFromOf } from './button.ts'
-import { COLUMN_HEADER_KEY, ROW_HEADER_KEY } from './table.ts'
+import { cleanColumnWidths, COLUMN_HEADER_KEY, COLUMN_WIDTHS_KEY, ROW_HEADER_KEY, sameColumnWidths } from './table.ts'
 import { CALLOUT_ICON_KEY, CALLOUT_TYPE, isCalloutIcon } from './callout.ts'
 import { AI_BLOCK_TYPE, sanitizeAiBlockProps } from './ai-block.ts'
 import { sanitizeSyncedBlockProps, SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from './synced-block.ts'
@@ -129,6 +130,12 @@ export function sanitizeBlockAttrs(type: BlockType, props: Record<string, unknow
   if (spec.childrenInContent) {
     for (const key of [COLUMN_HEADER_KEY, ROW_HEADER_KEY]) {
       if (key in nextProps && typeof nextProps[key] !== 'boolean') delete edit()[key]
+    }
+    // 열 폭(TW-1) — 모양만(열 수는 여기서 모른다 · 열 수에 맞추는 것은 정규화 · 그리기). 배열이 아니거나 모두 null 이면 키를 뺀다.
+    if (COLUMN_WIDTHS_KEY in nextProps) {
+      const widths = cleanColumnWidths(nextProps[COLUMN_WIDTHS_KEY])
+      if (widths === null) delete edit()[COLUMN_WIDTHS_KEY]
+      else if (!sameColumnWidths(nextProps[COLUMN_WIDTHS_KEY], widths)) edit()[COLUMN_WIDTHS_KEY] = widths
     }
   }
 

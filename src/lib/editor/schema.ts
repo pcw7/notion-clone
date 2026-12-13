@@ -56,6 +56,7 @@ import {
   type BlockType,
   type BodyBlockType,
 } from '../block/types.ts'
+import { COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths } from '../block/table.ts'
 import { asString, attrRecord, attrString, blockIdOf } from './attr-read.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
 import { COLORS } from '../contracts/rich-text.ts'
@@ -339,7 +340,11 @@ nodes[TABLE_NODE] = {
     const attrs: Record<string, string> = { 'data-block-type': TABLE_NODE, class: 'blk blk-table' }
     if (props.has_column_header === true) attrs['data-column-header'] = 'true'
     if (props.has_row_header === true) attrs['data-row-header'] = 'true'
-    return ['div', attrs, ['table', ['tbody', 0]]]
+    // 열 폭(TW-1) — 폭이 있으면 고정 배치 + `<colgroup>`. 화면은 노드 뷰(`table-view.ts`)가 같은 모양으로 그린다(클립보드 · 직렬화는 이쪽).
+    const style = columnWidthsStyle(fitColumnWidths(props[COLUMN_WIDTHS_KEY], node.firstChild?.childCount ?? 0))
+    if (style === null) return ['div', attrs, ['table', ['tbody', 0]]]
+    attrs['data-column-widths'] = 'true'
+    return ['div', attrs, ['table', { style: style.table }, ['colgroup', ...style.cols.map((col) => ['col', { style: col }])], ['tbody', 0]]]
   },
 } as NodeSpec
 nodes[TABLE_ROW_NODE] = {

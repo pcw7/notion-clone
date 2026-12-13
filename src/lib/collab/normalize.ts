@@ -75,7 +75,7 @@ import {
   TABLE_NODE,
   TABLE_ROW_NODE,
 } from '../editor/schema.ts'
-import { TABLE_CELLS_KEY } from '../block/table.ts'
+import { COLUMN_WIDTHS_KEY, fitColumnWidths, sameColumnWidths, TABLE_CELLS_KEY, withColumnWidths } from '../block/table.ts'
 
 export type NormalizeFix =
   /** 루트에 그룹이 없다. */
@@ -437,6 +437,16 @@ export function normalizeBody(input: PmNode, options: NormalizeOptions): Normali
       const cleaned = cleanTableRows(content, path)
       if (cleaned.changed) changed = true
       inline.push(...cleaned.rows)
+      // 열 폭(TW-1)을 열 수에 맞춘다 — 폭은 표 블록의 속성 하나라 동시 편집에서 열 수와 어긋날 수 있다(길면 자르고 모자라면 null).
+      const props = isPlainRecord(attrs.props) ? attrs.props : {}
+      if (COLUMN_WIDTHS_KEY in props) {
+        const widths = fitColumnWidths(props[COLUMN_WIDTHS_KEY], cleaned.rows[0]?.childCount ?? 1)
+        if (widths === null || !sameColumnWidths(props[COLUMN_WIDTHS_KEY], widths)) {
+          attrs.props = withColumnWidths(props, widths)
+          changed = true
+          fixes.push('invalid_props_dropped')
+        }
+      }
     } else if (content.childCount > 0) {
       changed = true
       fixes.push('invalid_content_dropped')

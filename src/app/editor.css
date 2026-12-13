@@ -1142,6 +1142,14 @@
 .blk-editor .blk-table[data-row-header='true'] td:first-child { background: #f7f6f3; font-weight: 600; }
 .blk-editor .blk-table td.selectedCell { background: rgba(35, 131, 226, 0.14); }
 /*
+ * 열 폭(TW-1 · `table-view.ts`) — 폭을 가진 표는 고정 배치(`<table>` 의 style 이 `table-layout: fixed` · 열 폭의 합)라 셀의 최소 폭을 푼다.
+ * 열 경계 위(`data-resize`)에서는 커서가 좌우 화살표 — 끄는 동안(`drag`)은 글자가 선택되지 않는다.
+ */
+.blk-editor .blk-table[data-column-widths] td { min-width: 0; }
+.blk-editor .blk-table[data-resize],
+.blk-editor .blk-table[data-resize] td { cursor: col-resize; }
+.blk-editor .blk-table[data-resize='drag'] { user-select: none; }
+/*
  * 표의 손잡이(Phase 2 1d-2 · `table-controls.tsx`) — 프레임 기준 절대 자리. 행 손잡이는 그 행의 왼쪽 끝(셀 안쪽 여백 — 블록 핸들과 겹치지
  * 않는다), 열 손잡이는 그 열의 위 경계, "+" 막대는 표의 아래 · 오른쪽.
  */
