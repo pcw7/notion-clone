@@ -59,7 +59,8 @@ import type { SessionContext } from '../auth/session-context.ts'
 import type { BlockId } from '../ids.ts'
 import { asBlockId } from '../ids.ts'
 import { withReadTransaction } from '../db/tx.ts'
-import { readableScopes } from '../permissions/effective.ts'
+import { readableScopes, scopesWith } from '../permissions/effective.ts'
+import { MAX_TREE_DEPTH } from './types.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { readPageIcon, type PageIcon } from './page-icon.ts'
 
@@ -86,6 +87,8 @@ export type PageTreeRow = {
   readonly teamspaceOpen: boolean
   /** 루트 블록이 워크스페이스 부모일 때 — 공용 · 내 개인 · 남의 개인(7c-7). teamspace 면 null. */
   readonly rootKind: RootKind | null
+  /** 이 노드 아래에 하위 페이지를 둘 수 있는가([보강 SB-1]) — 생략하면 거짓. `listPageTree` 가 서버의 문과 같은 조건으로 채운다. */
+  readonly canAddChild?: boolean
 }
 
 /** 워크스페이스 부모 루트의 세 종류. 주인의 id 는 화면에 보내지 않는다 — 종류만 싣는다. */
@@ -105,6 +108,8 @@ export type PageTreeNode = {
   readonly rootKind: RootKind | null
   /** 진짜 최상위인가 — `ancestor_path` 가 비어 있다. 트리 중간에서 루트가 된 노드(공유받은 하위 페이지)를 가른다. */
   readonly trueRoot: boolean
+  /** 이 노드 아래에 하위 페이지를 만들 수 있는가([보강 SB-1]) — 사이드바의 `+` 를 세울지 가른다. 서버의 문(`lockParent`)과 같은 판정이다. */
+  readonly canAddChild: boolean
   /** 트리상의 부모(가장 가까운 페이지 조상). 최상위면 null. */
   readonly parentId: BlockId | null
   readonly hasChildren: boolean
@@ -145,6 +150,7 @@ export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
     teamspaceOpen: boolean
     rootKind: RootKind | null
     trueRoot: boolean
+    canAddChild: boolean
     parentId: BlockId | null
     hasChildren: boolean
     children: Building[]
@@ -166,6 +172,7 @@ export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
         teamspaceOpen: row.teamspaceOpen,
         rootKind: row.rootKind,
         trueRoot: row.ancestorPath.length === 0,
+        canAddChild: row.canAddChild === true,
         parentId: null,
         hasChildren: false,
         children: [],
@@ -292,8 +299,12 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
   const rows = await withReadTransaction(async (tx) => {
     const scopes = await readableScopes(tx, ctx)
     if (scopes.length === 0) return []
-    return tx.query<{
+    // [보강 SB-1] 하위 페이지를 둘 수 있는 스코프도 한 번에 — 서버의 문(`lockParent`)이 노드마다 `create_child` 를 묻는 것과 같은 답이다
+    // (같은 스코프의 노드는 정의상 권한이 같다). 차례로 낸다(TX-1).
+    const addScopes = new Set(await scopesWith(tx, ctx, ['create_child']))
+    const found = await tx.query<{
       id: string
+      perm_scope_id: string
       type: string
       properties: { title?: unknown } | null
       page_icon: unknown
@@ -311,7 +322,7 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
       // ★ 7c-2: 루트 블록(`r`)을 붙여 teamspace 를 읽는다(머리말).
       // ★ 7c-7: 워크스페이스 부모 루트의 종류(공용 · 내 개인 · 남의 개인)도 함께 읽는다 — 주인의 id 는 내보내지 않는다.
       // ★ 8c-3b: 데이터베이스의 아이콘은 블록의 `format` 이 아니라 `database.icon` 이다(0037 이 그 키를 페이지 행만 갖게 한다).
-      `SELECT b.id, b.type, b.properties,
+      `SELECT b.id, b.type, b.perm_scope_id, b.properties,
               CASE WHEN b.type = 'database' THEN d.icon ELSE b.format -> 'page_icon' END AS page_icon,
               b.ancestor_path, b.order_key,
               CASE WHEN r.parent_type = 'teamspace' THEN r.parent_id END AS teamspace_id,
@@ -331,6 +342,13 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
       // $4 — 멤버가 될 수 있는 역할인가(게스트는 teamspace 멤버가 아니다 · `listMyTeamspaces` 와 같다). 'sidebar' 가 아니면 안 쓴다.
       sidebarOnly ? [ctx.workspaceId, scopes, ctx.userId, ctx.role !== 'guest'] : [ctx.workspaceId, scopes, ctx.userId],
     )
+    // 서버의 문이 거부하는 노드는 거짓이다 — 페이지가 아닌 것(데이터베이스 아래는 표의 행) · 깊이 상한(`lockParent` 의 `too_deep`).
+    // 잠금은 막지 않는다([보강] 잠금이 막는 것 ③ — 하위 페이지 만들기는 트리 연산).
+    return found.map((row) => ({
+      ...row,
+      can_add_child:
+        row.type === 'page' && addScopes.has(row.perm_scope_id) && row.ancestor_path.length + 1 < MAX_TREE_DEPTH,
+    }))
   })
 
   return buildPageTree(
@@ -348,6 +366,7 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
         teamspaceId: row.teamspace_id,
         teamspaceOpen: row.teamspace_open,
         rootKind: row.root_kind,
+        canAddChild: row.can_add_child,
       }
     }),
   )

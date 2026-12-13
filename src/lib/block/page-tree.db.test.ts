@@ -127,7 +127,7 @@ describe('listPageTree', () => {
     // 않는다(layout.tsx `toSidebarNode`). 주인의 **id** 는 여기에도 없다(rootKind 는 세 값뿐이다). 아이콘(8c-1)은 F-02-03 이 적은
     // 그대로 싣는다 — `format` 통째가 아니라 그 키 하나다.
     assert.deepEqual(Object.keys(tree[0]).sort(), [
-      'children', 'hasChildren', 'icon', 'id', 'kind', 'parentId', 'rootKind', 'teamspaceId', 'teamspaceOpen', 'title', 'trueRoot',
+      'canAddChild', 'children', 'hasChildren', 'icon', 'id', 'kind', 'parentId', 'rootKind', 'teamspaceId', 'teamspaceOpen', 'title', 'trueRoot',
     ])
     assert.equal(JSON.stringify(tree).includes('본문 텍스트'), false, '본문이 실려 나왔다')
   })
