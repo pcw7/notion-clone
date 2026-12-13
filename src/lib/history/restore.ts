@@ -12,6 +12,7 @@
  *   ④ 지금 상태를 담은 버전이 없으면 `pre_restore` 로 남긴다 — 있으면(②가 방금 쉼 버전을 남겼다) 그것이 되돌리기 전의 상태다
  *   ⑤ 갈아 끼운 본문을 투영하고 쌓는다 — 행위자는 되돌린 사람 · **멘션 알림은 없다**(정본 ⑤)
  *   ⑥ 그 상태를 `restore` 버전(`restored_from` = 대상)으로 남긴다
+ *   ⑦ 감사 이벤트 `page.restored_version` 하나 — 바꿨을 때만(no-op 은 ③ 에서 끝난다 · 정본 [보강 VH-1] ①)
  *
  * 열린 편집기들은 협업 서버가 쌓인 update 를 퍼뜨려 따라온다(커밋 신호 · CRDT 5c) — 복원은 그 페이지의 다른 쓰기와 같은 한 update 다
  * (F-11-02 엣지 *"서버에서 계산 후 단일 update 로 브로드캐스트"*).
@@ -32,6 +33,8 @@ import { docToPm } from '../editor/pm-adapter.ts'
 import { wrapUnknownTypes, type EditorBlock, type EditorDoc } from '../editor/document.ts'
 import { fileStorage } from '../file/storage.ts'
 import { isUuid } from '../ids.ts'
+import { recordForContextIn } from '../audit/audit.ts'
+import { diffBodies } from './body-diff.ts'
 import { recordVersion } from './record.ts'
 
 export type RestoreFailure =
@@ -95,7 +98,8 @@ export async function restoreVersion(ctx: SessionContext, pageId: string, versio
     // ③ 하위 페이지 규칙으로 고친 본문으로 갈아 끼운다. 되돌리기 전의 상태는 그 전에 떠 둔다(④ 에서 남길지 모른다).
     const before = Y.encodeStateAsUpdate(body.ydoc)
     const beforeSeq = body.seq
-    const next = keepCurrentChildren(target, body.read(), children)
+    const current = body.read()
+    const next = keepCurrentChildren(target, current, children)
     body.change((tr) => {
       tr.replaceWith(0, tr.doc.content.size, docToPm(wrapUnknownTypes(next)).content)
     })
@@ -128,6 +132,13 @@ export async function restoreVersion(ctx: SessionContext, pageId: string, versio
       seq: written.commit.seq,
       reason: 'restore',
       restoredFrom: versionId,
+    })
+
+    // ⑦ 감사(VH-1 · F-11-12) — 실제로 바꿨을 때만, 같은 트랜잭션에서. 내용은 싣지 않는다(id · 수만).
+    const { added, removed, changed, many } = diffBodies(current, next)
+    await recordForContextIn(tx, ctx, 'page.restored_version', {
+      target: { type: 'page', id: pageId },
+      metadata: { versionId, restoredVersionId: restored.id, beforeVersionId, added, removed, changed, many },
     })
     return { ok: true, value: { noop: false, beforeVersionId, restoredVersionId: restored.id } } as const
   })

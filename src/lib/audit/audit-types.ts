@@ -21,6 +21,8 @@ export const AUDIT_EVENT_TYPES = [
   'page.permission_changed',
   'page.publish_changed',
   'page.permanently_deleted',
+  // 버전 되돌리기(VH-1 · F-11-02) — 본문이 실제로 바뀐 되돌리기만(no-op 은 남기지 않는다)
+  'page.restored_version',
   // 관리자 콘텐츠 검색(CS-1 · F-07-15) — 검색 한 번 · CSV 한 번마다 한 줄(내용은 싣지 않는다)
   'admin.content_searched',
   'admin.content_exported',

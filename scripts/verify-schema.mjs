@@ -8494,11 +8494,15 @@ try {
     }
 
     // 감사 이벤트 다섯 · 요금제 키
-    const put = `INSERT INTO audit_event (id, scope, workspace_id, event_type, setting_key, occurred_at) VALUES ($1, 'workspace', $2, $3, NULL, now())`
+    // VH-1(0198) — 버전 되돌리기의 감사 이벤트
+    await client.query(`INSERT INTO audit_event (id, scope, workspace_id, event_type, setting_key, occurred_at) VALUES ($1, 'workspace', $2, 'page.restored_version', NULL, now())`, [randomUUID(), wsId])
+    ok('VH-1 감사 이벤트 page.restored_version 이 들어간다(0198)')
+    const put =`INSERT INTO audit_event (id, scope, workspace_id, event_type, setting_key, occurred_at) VALUES ($1, 'workspace', $2, $3, NULL, now())`
     for (const type of ['admin_role.created', 'admin_role.updated', 'admin_role.deleted', 'admin_role.assigned', 'admin_role.revoked']) {
       await client.query(put, [randomUUID(), wsId, type])
     }
     ok('AR-1 ④ 관리 역할의 감사 이벤트 다섯이 들어간다')
+    await rejectsBy('VH-1 모르는 page 이벤트(되돌리기 이름 철자)', put, [randomUUID(), wsId, 'page.restore_version'], 'ck_audit_event_type')
     await rejectsBy('AR-1 ④ 모르는 admin_role 이벤트', put, [randomUUID(), wsId, 'admin_role.promoted'], 'ck_audit_event_type')
     const { rows: ent } = await client.query(
       `SELECT p.code, e.kind, e.value FROM plan_entitlement e JOIN plan p ON p.id = e.plan_id WHERE e.key = 'admin.custom_roles' ORDER BY p.code`,

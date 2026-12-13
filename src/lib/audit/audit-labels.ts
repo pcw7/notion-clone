@@ -24,6 +24,7 @@ export const AUDIT_TYPE_LABEL: Readonly<Record<AuditEventType, string>> = {
   'page.permission_changed': '페이지 권한 변경',
   'page.publish_changed': '웹 게시 변경',
   'page.permanently_deleted': '영구 삭제',
+  'page.restored_version': '버전 되돌리기',
   'admin.content_searched': '관리자 콘텐츠 검색',
   'admin.content_exported': '관리자 콘텐츠 검색 내려받기',
   'admin_role.created': '관리 역할 만듦',
@@ -158,6 +159,13 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
         .join(' · ')
     case 'page.permanently_deleted':
       return typeof m.descendants === 'number' && m.descendants > 0 ? `하위 페이지 ${m.descendants}개와 함께` : ''
+    case 'page.restored_version':
+      // 바뀐 블록 수는 셀 수 있을 때만(상한을 넘으면 `many`) — 내용은 싣지 않는다
+      return m.many === true
+        ? '바뀐 블록 많음'
+        : typeof m.added === 'number' && typeof m.removed === 'number' && typeof m.changed === 'number'
+          ? `바뀐 블록 ${m.added + m.removed + m.changed}개(더해짐 ${m.added} · 지워짐 ${m.removed} · 고쳐짐 ${m.changed})`
+          : ''
     case 'admin.content_searched':
       // 질의 글은 사용자가 쓴 것이라 그대로 보인다(제목 · 본문 글은 싣지 않았다) — 빈 질의는 필터만으로 본 것
       return `${typeof m.query === 'string' && m.query !== '' ? `"${m.query}"` : '필터만'} · 결과 ${typeof m.resultCount === 'number' ? m.resultCount : 0}건`
