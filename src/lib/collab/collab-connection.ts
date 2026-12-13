@@ -208,6 +208,11 @@ export type CollabConnectionOptions = {
   onChange?(snapshot: CollabSnapshot): void
   onDiscarded?(discarded: DiscardedDoc): void
   /**
+   * 권한이 올라 서버가 읽기 전용 연결을 `upgraded` 로 닫았고 같은 문서로 다시 붙는다(PU-1 · 10n-67) — 연결이 아는 것은 `readOnly` 뿐이라, 서버가 그리는
+   * 것(잠금 배너 · 머리의 잠금 표시 · 제목)을 다시 받을 때를 알린다. 화면이 `router.refresh()` 로 받는다.
+   */
+  onUpgraded?(): void
+  /**
    * 접속자 표시(AW-1) — 이 문서의 awareness 상태들이 바뀔 때(다른 사람이 들어오고 · 움직이고 · 나갈 때). 사람(`user`)은 서버가 채운 것이다.
    * `selfClientId` 는 지금 provider 의 자기 연결 — provider 를 다시 만들면 바뀐다.
    */
@@ -546,6 +551,7 @@ export async function openCollabConnection(options: CollabConnectionOptions): Pr
         dropProvider()
         if (!destroyed && closed === null) connect(reopening ? new Y.Doc() : doc, reopening)
         emit()
+        options.onUpgraded?.()
         return
       case 'not_found':
         close('not_found', reason, true)

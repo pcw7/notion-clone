@@ -6,9 +6,9 @@
  * 잠겼으면 누구에게나 "잠김"이 보이고, 잠금이 막는 것을 고칠 수 있는 사람(`canToggle`)에게는 잠그기 · 풀기 버튼이 있다. 판정은
  * 서버가 한다(`lib/permissions/lock.ts`).
  *
- * **페이지는 풀면 다시 연다**(`reloadOnUnlock`). 잠기는 순간 서버가 열린 편집 연결을 읽기 전용으로 다시 열고(0034 의 협업 신호),
- * 협업 연결은 권한이 늘어도 올라가지 않는다(`collab-server.ts` 머리말 — 다시 열면 편집이다). 그래서 푼 사람의 편집기가 곧바로 고칠
- * 수 있으려면 새로 붙어야 한다. 데이터베이스의 구조는 협업 연결이 아니라 요청으로 고치므로 서버 렌더만 다시 받는다.
+ * 잠기는 순간 서버가 열린 편집 연결을 읽기 전용으로 다시 열고(0034 의 협업 신호), 풀면 읽기 전용이던 연결을 `upgraded` 로 닫아 같은
+ * 문서로 다시 붙게 한다(PU-1 · `collab-server.ts` 머리말) — 푼 사람이든 같은 페이지를 열어 둔 다른 사람이든 새로고침 없이 고칠 수 있게
+ * 된다. 그래서 여기서는 서버 렌더(잠금 표시 · 배너)만 다시 받는다. 데이터베이스의 구조는 협업 연결이 아니라 요청으로 고친다.
  */
 
 import { TOPBAR_BUTTON } from '../topbar-style'
@@ -24,7 +24,6 @@ export function LockButton({
   lockUrl,
   locked,
   canToggle,
-  reloadOnUnlock,
   hint,
   part = 'both',
   commandPageId,
@@ -34,8 +33,6 @@ export function LockButton({
   lockUrl: string
   locked: boolean
   canToggle: boolean
-  /** 풀면 화면을 다시 연다 — 협업 편집기가 있는 페이지(머리말). */
-  reloadOnUnlock: boolean
   /** "잠김"에 걸어 두는 설명 — 무엇이 막히는가. */
   hint: string
   /** 무엇을 그리나(디자인-2b) — 상단 바의 "잠김" 표시(`badge`) · 페이지 메뉴의 단추(`toggle`) · 둘 다(데이터베이스 화면). */
@@ -74,8 +71,7 @@ export function LockButton({
         setError(locked ? '잠금을 풀지 못했습니다.' : '잠그지 못했습니다.')
         return
       }
-      if (locked && reloadOnUnlock) window.location.reload()
-      else router.refresh()
+      router.refresh()
     } catch {
       setError('연결에 실패했습니다.')
     } finally {

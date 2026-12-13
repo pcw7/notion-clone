@@ -329,7 +329,6 @@ export default async function DatabasePage({
             lockUrl={`/api/workspaces/${workspaceId}/databases/${databaseId}/lock`}
             locked={lock?.locked ?? false}
             canToggle={lock?.canToggle ?? false}
-            reloadOnUnlock={false}
             hint="잠긴 데이터베이스 — 속성 · 뷰 · 템플릿 · 이름을 고칠 수 없습니다(행과 값은 고칩니다)"
             note={lockNoteText}
           />
