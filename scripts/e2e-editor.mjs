@@ -30643,13 +30643,32 @@ async function main() {
         if (p) await click(p.x, p.y)
         return p !== null
       }
-      const setSelect = (selector, value) => evaluate(`(() => {
-        const s = document.querySelector(${JSON.stringify(selector)})
-        if (!s) return false
-        s.value = ${JSON.stringify(value)}
-        s.dispatchEvent(new Event('change', { bubbles: true }))
-        return true
-      })()`)
+      // 고른 값이 React 상태에 들었는지 본다 — 제어 select 는 상태에 들지 않은 값을 되돌린다. 전체 판에서만 "잠긴 표를 고르면" 이 네 판 연속
+      // 떨어졌고 진단이 `structure: ok`(앞의 열린 표 그대로)였다 — 서버의 답이 늦은 것이 아니라 고르기가 먹지 않았다(FX-12 · FX-11 의 가설이 틀렸다).
+      // 안 들었으면 다시 고르고, 다시 고른 판은 그때의 모양을 로그에 남긴다(원인을 다음 판에서 본다).
+      const setSelect = async (selector, value) => {
+        const sel = JSON.stringify(selector)
+        const want = JSON.stringify(value)
+        for (let i = 1; i <= 3; i += 1) {
+          const before = await evaluate(`(() => {
+            const all = document.querySelectorAll(${sel})
+            const s = all[0]
+            if (!s) return null
+            const was = { value: s.value, count: all.length, has: [...s.options].some((o) => o.value === ${want}), options: s.options.length, disabled: s.disabled }
+            s.value = ${want}
+            s.dispatchEvent(new Event('change', { bubbles: true }))
+            return JSON.stringify(was)
+          })()`)
+          if (before === null) return false
+          await new Promise((r) => setTimeout(r, 300))
+          if (await evaluate(`document.querySelector(${sel})?.value === ${want}`)) {
+            if (i > 1) console.log(`    · 10n-49 고르기가 ${i}번째에 들었다 — ${selector} · 앞의 모양 ${before}`)
+            return true
+          }
+          console.log(`    · 10n-49 고르기가 들지 않았다(${i}번째) — ${selector} · 앞의 모양 ${before} · 지금 ${await evaluate(`document.querySelector(${sel})?.value ?? null`)}`)
+        }
+        return false
+      }
       const here = (await api('POST', '/databases', { name: `반대쪽 이 표 ${stamp}` })).body.database
       const open = (await api('POST', '/databases', { name: `반대쪽 열린 표 ${stamp}` })).body.database
       const locked = (await api('POST', '/databases', { name: `반대쪽 잠긴 표 ${stamp}` })).body.database
@@ -30657,7 +30676,7 @@ async function main() {
       check('전제 — 표 셋(이 표 · 열린 표 · 잠긴 표)', lockedStatus === 200, String(lockedStatus))
       const TWOWAY = '[data-testid="db-relation-twoway"]'
       const BLOCKED = '[data-testid="db-relation-twoway-blocked"]'
-      const state = () => evaluate(`JSON.stringify({ checked: document.querySelector('${TWOWAY}')?.checked ?? null, disabled: document.querySelector('${TWOWAY}')?.disabled ?? null, blocked: !!document.querySelector('${BLOCKED}'), inverse: !!document.querySelector('[data-testid="db-relation-inverse-name"]'), structure: document.querySelector('${TWOWAY}')?.dataset.structure ?? null })`)
+      const state = () => evaluate(`JSON.stringify({ checked: document.querySelector('${TWOWAY}')?.checked ?? null, disabled: document.querySelector('${TWOWAY}')?.disabled ?? null, blocked: !!document.querySelector('${BLOCKED}'), inverse: !!document.querySelector('[data-testid="db-relation-inverse-name"]'), structure: document.querySelector('${TWOWAY}')?.dataset.structure ?? null, target: document.querySelector('[data-testid="db-relation-target"]')?.value ?? null, ids: { open: ${JSON.stringify(open.dataSourceId)}, locked: ${JSON.stringify(locked.dataSourceId)} } })`)
       const stateIs = (want) => waitFor(`JSON.stringify({ checked: document.querySelector('${TWOWAY}')?.checked ?? null, disabled: document.querySelector('${TWOWAY}')?.disabled ?? null, blocked: !!document.querySelector('${BLOCKED}'), inverse: !!document.querySelector('[data-testid="db-relation-inverse-name"]') }) === ${JSON.stringify(JSON.stringify(want))}`, 20000) // 반대쪽 구조 권한을 묻는 답이 전체 판의 부하(옆의 빌드)에서 8초를 넘었다(FX-11 · 세 판 연속)
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${here.id}` })
