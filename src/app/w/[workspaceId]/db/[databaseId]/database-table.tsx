@@ -118,7 +118,7 @@ import { cellText, defaultColumnWidth, draftOf, parseDraft, readCell, sameValue 
 import { handleGridKey, type CellPos, type GridMode, type KeyResult } from '@/lib/database/grid-nav'
 import { isCollapsed, isRelationCollapsed, isRollupCollapsed, listColumns, type TableVariant } from '@/lib/database/list-layout'
 import { ROLLUP_FUNCTION_LABEL, rollupFunctionsFor, rollupIsEmpty, type RollupPage } from '@/lib/database/rollup-functions'
-import { newRowLabel, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
+import { duplicatedRowNote, newRowLabel, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
 import { toVerificationCell, type VerificationCell } from '@/lib/database/verification-cell'
 import * as api from './table-api'
 import type { RowCell } from '@/lib/database/row'
@@ -646,6 +646,22 @@ export function DatabaseTable(props: {
       if (target !== undefined) moveRowTo(ids[at]!, target)
       return
     }
+    // 행 복제(DR-1) — 칸을 고른 채(편집 중이 아닐 때) Mod+D. 표의 키 규칙은 Mod 조합을 쓰지 않고(`grid-nav.ts`) 브라우저의 "북마크" 를 막는다.
+    if (
+      before.kind === 'selected' &&
+      !isRecord &&
+      access.canCreateRows &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'd' &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault()
+      const source = rowsRef.current[before.at.row]
+      if (source !== undefined) void duplicateRowAt(source.id)
+      return
+    }
     const result = handleGridKey(
       before,
       {
@@ -966,6 +982,35 @@ export function DatabaseTable(props: {
       setDraft(draftOf(valueAt(row, column)))
       setMode({ kind: 'editing', at: { row: index, col: titleCol } })
     }
+  }
+
+  /**
+   * 행 복제(DR-1 · `Mod+D`) — 칸을 고른 행의 사본을 **원본 바로 뒤**에 끼운다(서버가 그 자리에 만들었다). 하위 항목이 펴 있으면 그 자손들 뒤다(같은 부모의
+   * 다음 형제 자리). 답의 행을 그대로 붙인다 — 다시 읽지 않는다("더 보기"로 모은 것을 버리지 않는다). 제목 칸을 편집으로 열지 않는다: 사본의 제목은 이미 있다.
+   */
+  const duplicateRowAt = async (rowId: string) => {
+    if (addingRow) return
+    setAddingRow(true)
+    setError(null)
+    setNotice(null)
+    const result = await api.duplicateRow(workspaceId, rowId)
+    setAddingRow(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    const { row } = result.value
+    markTouched(row.id)
+    const depth = depthOf.get(rowId) ?? 0
+    setRows((current) => {
+      const at = current.findIndex((r) => r.id === rowId)
+      if (at < 0 || current.some((r) => r.id === row.id)) return current
+      let end = at + 1
+      while (end < current.length && (depthOf.get(current[end].id) ?? 0) > depth) end += 1
+      return [...current.slice(0, end), row, ...current.slice(end)]
+    })
+    if (depth > 0) setDepthOf((current) => new Map([...current, [row.id, depth]]))
+    setNotice(duplicatedRowNote(result.value.skippedPages, result.value.skippedLinks))
   }
 
   const addColumn = async (name: string, type: MvpPropertyType | AutoMetaType): Promise<string | null> => {

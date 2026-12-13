@@ -32,6 +32,15 @@ export function newRowLabel(defaultTemplate: DefaultTemplate | null): string {
   return `+ 새 ${defaultTemplate.title.trim() || UNTITLED_TEMPLATE}`
 }
 
+/** 행을 복제한 뒤 할 말(DR-1) — 빠진 것이 없으면 `null`. 표의 `Mod+D` 와 행 페이지의 "복제"가 함께 쓴다(문구 한 벌). */
+export function duplicatedRowNote(skippedPages: number, skippedLinks: number): string | null {
+  const parts: string[] = []
+  if (skippedPages > 0) parts.push(`볼 수 없는 하위 페이지 ${skippedPages}개는 복제하지 못했습니다`)
+  if (skippedLinks > 0) parts.push(`볼 수 없는 항목 ${skippedLinks}개에는 연결하지 않았습니다`)
+  if (parts.length === 0) return null
+  return `행을 복제했습니다. ${parts.join(' · ')}.`
+}
+
 /**
  * 템플릿으로 만든 뒤 할 말. 빠진 것이 없으면 `null` — 잘된 일에 문구를 띄우지 않는다(§3.3-174).
  *

@@ -335,6 +335,15 @@ export function createRowFrom(
   )
 }
 
+/** 행을 복제한다(DR-1 · 표의 `Mod+D`) — 사본은 같은 표의 원본 바로 뒤 행이다. 빠진 것의 개수는 템플릿으로 만든 행과 같은 모양이다. */
+export function duplicateRow(workspaceId: string, rowId: string): Promise<ApiResult<CreatedRow>> {
+  return call(`${base(workspaceId)}/rows/${rowId}/duplicate`, { method: 'POST' }, (body) => ({
+    row: body.row as RowJson,
+    skippedPages: Number(body.skippedPages ?? 0),
+    skippedLinks: Number(body.skippedLinks ?? 0),
+  }))
+}
+
 export type RowPage = {
   rows: RowJson[]
   hasMore: boolean

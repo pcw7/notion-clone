@@ -520,7 +520,11 @@ export async function createRowIn(
   tx: Tx,
   ctx: SessionContext,
   dataSourceId: string,
-  input: CreateRowInput & { readonly isTemplate?: boolean } = {},
+  input: CreateRowInput & {
+    readonly isTemplate?: boolean
+    /** 이 행 **바로 뒤**에 선다(행 복제 · DR-1) — 같은 표의 행이어야 한다. 없거나 찾지 못하면 맨 뒤. */
+    readonly after?: string
+  } = {},
 ): Promise<RowResult<RowSummary>> {
   const isTemplate = input.isTemplate === true
   {
@@ -550,7 +554,12 @@ export async function createRowIn(
     ]
     if (strangers.length > 0) return { ok: false, reason: 'invalid_value', issues: strangers } as const
 
-    return insertRowIn(tx, ctx, gate, dataSourceId, prepared, { isTemplate, origin: input.origin ?? 'user', filledBy: input.filledBy })
+    return insertRowIn(tx, ctx, gate, dataSourceId, prepared, {
+      isTemplate,
+      origin: input.origin ?? 'user',
+      filledBy: input.filledBy,
+      ...(input.after === undefined ? {} : { after: input.after }),
+    })
   }
 }
 
@@ -608,7 +617,7 @@ async function insertRowIn(
   gate: DataSourceGate,
   dataSourceId: string,
   prepared: readonly PreparedCell[],
-  options: { readonly isTemplate: boolean; readonly origin: WriteOrigin; readonly filledBy?: CellFiller },
+  options: { readonly isTemplate: boolean; readonly origin: WriteOrigin; readonly filledBy?: CellFiller; readonly after?: string },
 ): Promise<RowResult<RowSummary>> {
   const { isTemplate } = options
   {
@@ -630,6 +639,22 @@ async function insertRowIn(
       [dataSourceId],
     )
 
+    // 행 복제(DR-1)는 원본 **바로 뒤** — 원본 키와 그 다음 형제 키 사이. 원본이 이 표의 행이 아니면 맨 뒤다.
+    let orderKey = orderKeyBetween(last?.order_key ?? null, null)
+    if (options.after !== undefined) {
+      const anchor = await tx.queryMaybe<{ order_key: string }>(
+        `SELECT order_key FROM block WHERE id = $1 AND parent_id = $2`,
+        [options.after, dataSourceId],
+      )
+      if (anchor !== null) {
+        const next = await tx.queryMaybe<{ order_key: string }>(
+          `SELECT min(order_key) AS order_key FROM block WHERE parent_id = $1 AND order_key > $2`,
+          [dataSourceId, anchor.order_key],
+        )
+        orderKey = orderKeyBetween(anchor.order_key, next?.order_key ?? null)
+      }
+    }
+
     await tx.query(
       `INSERT INTO block (
          id, workspace_id, type, parent_type, parent_id, order_key,
@@ -644,7 +669,7 @@ async function insertRowIn(
         rowId,
         actor.workspaceId,
         dataSourceId,
-        orderKeyBetween(last?.order_key ?? null, null),
+        orderKey,
         // 컨테이너의 경로에 컨테이너 자신을 이어 붙인다 [X-7]. data_source 는
         // 블록이 아니므로 경로에 들어가지 않는다 — 경로는 block id 배열이다.
         [...container.ancestor_path, gate.containerId],

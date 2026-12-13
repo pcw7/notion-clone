@@ -13,6 +13,9 @@
  * 문구를 여기 모으는 이유는 부르는 자리가 둘이어서다(페이지 우상단 · 사이드바). 두 벌이면 한쪽만 고쳐진다.
  */
 
+// 상대 경로 — 옆 시험(`node duplicate-page.test.ts`)은 `@/` 별칭을 풀지 못한다
+import { duplicatedRowNote } from '../../../lib/database/new-row.ts'
+
 /** 복제한 뒤 할 말과, 사본으로 바로 옮겨 갈지. */
 export type DuplicateNote = {
   /** 사람에게 보일 한 줄. 빠진 것이 없으면 `null` — 말할 것이 없다. */
@@ -45,6 +48,11 @@ export function duplicateError(status: number, error: unknown): string {
       return '더 깊은 하위 페이지를 만들 수 없습니다.'
     case 'too_large':
       return '너무 커서 한 번에 복제할 수 없습니다.'
+    case 'is_row':
+      return '데이터베이스의 행은 행 복제로 복제합니다.'
+    // 행 복제(DR-1)의 거부 — 템플릿 길과 같은 말(`templateFailureStatus`)
+    case 'forbidden':
+      return '이 데이터베이스에 행을 만들 권한이 없습니다.'
   }
   return status >= 500 ? '서버에서 처리하지 못했습니다.' : '복제하지 못했습니다.'
 }
@@ -66,6 +74,26 @@ export async function requestDuplicate(workspaceId: string, pageId: string): Pro
       return { ok: false, message: duplicateError(res.status, body?.error) }
     }
     return { ok: true, pageId: body.page.id, note: duplicateNote(Number(body.skipped ?? 0), Number(body.skippedDatabases ?? 0)) }
+  } catch {
+    return { ok: false, message: '연결에 실패했습니다.' }
+  }
+}
+
+/** 행을 복제한 뒤 할 말(DR-1) — 빠진 것이 없으면 사본 행 페이지로 옮겨 간다(페이지 복제와 같은 규칙: 말할 것이 있으면 멈춰서 말한다). */
+export function rowDuplicateNote(skippedPages: number, skippedLinks: number): DuplicateNote {
+  const text = duplicatedRowNote(skippedPages, skippedLinks)
+  return { text, navigate: text === null }
+}
+
+/** 행 복제를 청한다 — 데이터베이스의 행은 이 길이다(`duplicateRow`). 사본은 원본 바로 뒤의 같은 표의 행이다. */
+export async function requestRowDuplicate(workspaceId: string, rowId: string): Promise<DuplicateOutcome> {
+  try {
+    const res = await fetch(`/api/workspaces/${workspaceId}/rows/${rowId}/duplicate`, { method: 'POST' })
+    const body = (await res.json().catch(() => null)) as { row?: { id?: string }; skippedPages?: number; skippedLinks?: number; error?: unknown } | null
+    if (!res.ok || typeof body?.row?.id !== 'string') {
+      return { ok: false, message: duplicateError(res.status, body?.error) }
+    }
+    return { ok: true, pageId: body.row.id, note: rowDuplicateNote(Number(body.skippedPages ?? 0), Number(body.skippedLinks ?? 0)) }
   } catch {
     return { ok: false, message: '연결에 실패했습니다.' }
   }

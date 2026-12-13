@@ -84,6 +84,8 @@ export type DuplicateErrorCode =
   | 'cycle'
   /** 복제하면 어딘가가 깊이 상한을 넘는다. */
   | 'too_deep'
+  /** 데이터베이스의 **행**이다(DR-1) — 페이지 복제는 행을 평범한 페이지로 만들어 셀 · 소속을 잃는다. 행은 `duplicateRow` 가 복제한다. */
+  | 'is_row'
   /** 상한을 넘는다(머리말). */
   | 'too_large'
 
@@ -177,6 +179,10 @@ export async function duplicatePage(
     // 볼 수 없는 페이지는 없는 페이지와 같다(§3.3-31).
     if (source === null || !can(await effectiveCaps(tx, ctx, pageId), 'view')) {
       throw new DuplicateError('not_found', '페이지를 찾을 수 없습니다.')
+    }
+    // 데이터베이스의 행(템플릿 포함)은 이 길로 복제하지 않는다 — 사본이 워크스페이스 최상위의 평범한 페이지가 되어 셀 값과 소속을 잃는다(DR-1).
+    if (source.parent_type === 'data_source') {
+      throw new DuplicateError('is_row', '데이터베이스의 행은 행 복제로 복제합니다.')
     }
 
     // ── 어디에 둘까 ──

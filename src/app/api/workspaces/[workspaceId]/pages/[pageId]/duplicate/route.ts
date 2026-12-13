@@ -28,6 +28,8 @@ function statusFor(code: DuplicateError['code']): number {
       return 404
     case 'cycle':
     case 'too_deep':
+    // 행은 `rows/[rowId]/duplicate` 로 복제한다(DR-1) — 고칠 수 있는 요청이다
+    case 'is_row':
       return 400
     // 상한은 "지금은 못 한다"다 — 고칠 수 있는 요청이 아니라 크기의 문제다.
     case 'too_large':
