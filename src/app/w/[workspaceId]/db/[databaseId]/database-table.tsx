@@ -188,6 +188,7 @@ import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { ColumnMenu } from './column-menu'
 import { ColumnResizeHandle } from './column-resize-handle'
 import { columnDropAt, COLUMN_DRAG_THRESHOLD_PX, reorderIds, stepBeforeId, type ColumnDrop } from './column-drag'
+import { moveOption } from './option-order'
 import { ButtonCell } from './button-cell'
 import { VerificationPickerLazy } from './verification-lazy'
 import { ReminderBell } from './reminder-bell'
@@ -832,6 +833,23 @@ export function DatabaseTable(props: {
             },
           }
         : {}),
+      // 순서 바꾸기(OP-1) — 화면을 먼저 새 차례로 그리고 보낸다. 거절되면 원래 차례로 되돌리고 까닭을 말한다
+      move: async (optionId, place) => {
+        const previous = column.options
+        const next = moveOption(previous, optionId, place)
+        if (next === previous) return true
+        const show = (options: typeof previous) =>
+          setColumns((current) => current.map((c) => (c.propertyId === column.propertyId ? { ...c, options } : c)))
+        show(next)
+        const result = await api.moveOptionTo(workspaceId, dataSourceId, column.propertyId, optionId, place)
+        if (!result.ok) {
+          show(previous)
+          setError(result.message)
+          return false
+        }
+        setError(null)
+        return true
+      },
       usage: async (optionId) => {
         const result = await api.optionUsage(workspaceId, dataSourceId, column.propertyId, optionId)
         if (!result.ok) {
