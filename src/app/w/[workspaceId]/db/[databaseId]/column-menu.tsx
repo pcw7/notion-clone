@@ -6,7 +6,7 @@
  *   *"헤더 `···` → `Wrap column` / `Freeze up to column` / `Hide in view`"* (F-04-02)
  *
  * 정렬 · 이름 바꾸기 · 보기에서 숨기기 · 속성 삭제 · 줄바꿈 · 왼쪽 · 오른쪽으로 옮기기(CW-1 — 폭은 머리 칸의 손잡이, 순서는 머리를
- * 끌어서도 바꾼다 · 이 둘이 키보드 대안이다). 고정(freeze)은 아직 없다.
+ * 끌어서도 바꾼다 · 이 둘이 키보드 대안이다). "여기까지 고정" · "고정 풀기"(FZ-1 — 이 컬럼의 속성이 고정 경계가 된다).
  *
  * ──────────────────────────────────────────────────────────────────────
  * 삭제는 메뉴 안에서 한 번 더 묻는다
@@ -62,6 +62,8 @@ export function ColumnMenu({
   onDelete,
   wrap,
   onWrap,
+  frozen,
+  onFreeze,
   canMove,
   onMove,
   formulaEdit,
@@ -95,6 +97,9 @@ export function ColumnMenu({
   /** 이 뷰에서 이 열을 줄바꿈하는가(CW-1). 없으면 항목이 서지 않는다. */
   wrap?: boolean
   onWrap?: (wrap: boolean) => Promise<string | null>
+  /** 이 컬럼이 지금 고정 범위 안인가 · 고정 경계를 이 컬럼으로(`true`) 또는 풀기(`false`)(FZ-1). `onFreeze` 가 없으면 항목이 서지 않는다. */
+  frozen?: boolean
+  onFreeze?: (freeze: boolean) => Promise<string | null>
   /** 한 칸 왼쪽 · 오른쪽으로 옮긴다(CW-1) — 갈 곳이 없는 쪽(양 끝)은 `false`(항목은 서되 비활성). `onMove` 가 없으면 두 항목이 서지 않는다. */
   canMove?: { readonly left: boolean; readonly right: boolean }
   onMove?: (direction: 'left' | 'right') => Promise<string | null>
@@ -313,6 +318,17 @@ export function ColumnMenu({
                 >
                   {wrap ? '✓ ' : ''}줄바꿈
                 </button>
+              )}
+              {/* 이미 고정 범위 안의 컬럼이면 "고정 풀기" · 아니면 "여기까지 고정" */}
+              {onFreeze !== undefined && frozen === true && (
+                <MenuItem testId="db-column-unfreeze" disabled={busy} onClick={() => void run(() => onFreeze(false))}>
+                  고정 풀기
+                </MenuItem>
+              )}
+              {onFreeze !== undefined && frozen !== true && (
+                <MenuItem testId="db-column-freeze" disabled={busy} onClick={() => void run(() => onFreeze(true))}>
+                  여기까지 고정
+                </MenuItem>
               )}
               {canMove !== undefined && onMove !== undefined && (
                 <>

@@ -112,6 +112,7 @@ import {
   type SelectOption,
   type StatusGroupKind,
 } from '@/lib/database/property-types'
+import { useFrozenOffsets } from './use-frozen-offsets'
 import { cellText, defaultColumnWidth, draftOf, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
 import { handleGridKey, type CellPos, type GridMode, type KeyResult } from '@/lib/database/grid-nav'
 import { isCollapsed, isRelationCollapsed, isRollupCollapsed, listColumns, type TableVariant } from '@/lib/database/list-layout'
@@ -283,6 +284,8 @@ export function DatabaseTable(props: {
   /** 서버 화면이 읽기 전의 시각(ms) — 구독이 붙기 전의 변경을 메운다(#250 · `use-table-changes.ts`). */
   /** 행을 여는 주소의 바탕(8n-1 · F-02-20) — 지금 데이터베이스 화면의 주소면 피크로, null 이면 행 화면으로(전체 페이지). */
   peekBase?: string | null
+  /** 표 모양의 고정 경계(FZ-1) — 마지막으로 고정되는 보이는 컬럼의 속성 id(`frozenEdge`). 없으면 고정 없음. 표 모양(`table`)만 읽는다. */
+  frozenEdge?: string | null
   renderedAt?: number
   /**
    * 레코드 모양의 방향(3a-2) — `column`(기본)은 속성을 세로로 쌓고 이름이 왼쪽에 선다(속성 묶음 · 템플릿 화면). `row` 는 가로로
@@ -1359,6 +1362,9 @@ export function DatabaseTable(props: {
       patchColumn(column.propertyId, { wrap: !next })
       return result.message
     },
+    // 여기까지 고정 · 고정 풀기(FZ-1) — 이 컬럼의 속성 id 가 경계가 된다 · 이미 고정 범위 안의 컬럼이면 풀기만 선다
+    frozen: columns.findIndex((c) => c.propertyId === column.propertyId) < frozenCount,
+    onFreeze: (freeze: boolean) => changeFrozen(freeze ? column.propertyId : null),
     canMove: {
       left: stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, 'left') !== undefined,
       right: stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, 'right') !== undefined,
@@ -1891,6 +1897,26 @@ export function DatabaseTable(props: {
   const colGrab = useRef<{ id: string; startX: number; active: boolean } | null>(null)
   const [colDrag, setColDrag] = useState<{ id: string; drop: ColumnDrop | null } | null>(null)
 
+  // ── 컬럼 고정(FZ-1 · F-04-02) — 보이는 컬럼 앞의 N 개. 같은 뷰 설정(`updateView`)이라 권한 · 변경 신호는 그대로다. 낙관적이고 실패면 되돌린다.
+  // 경계는 속성 id 다(정본 V2 — `view.frozen_upto_property_id`) — 컬럼을 옮기면 고정이 그 컬럼을 따른다. 고정 개수는 경계 컬럼의 자리 + 1 이다.
+  const [edge, setEdge] = useState<string | null>(props.frozenEdge ?? null)
+  const frozenCount = edge === null ? 0 : columns.findIndex((c) => c.propertyId === edge) + 1
+  const frozenAt = useFrozenOffsets(
+    scrollRef,
+    columns.map((c) => c.width ?? defaultColumnWidth(c.type)),
+    isGrid ? frozenCount : 0,
+  )
+  /** 이 컬럼까지 고정(`propertyId`) 또는 풀기(`null`). */
+  const changeFrozen = async (next: string | null): Promise<string | null> => {
+    const before = edge
+    if (next === before) return null
+    setEdge(next)
+    const result = await api.updateView(workspaceId, viewId, { frozenUptoPropertyId: next })
+    if (result.ok) return null
+    setEdge(before)
+    return result.message
+  }
+
   const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap'>>) =>
     setColumns((current) => current.map((c) => (c.propertyId === propertyId ? ({ ...c, ...patch } as ViewColumn) : c)))
   const commitColumnWidth = async (propertyId: string, width: number, base: number | null) => {
@@ -2162,6 +2188,17 @@ export function DatabaseTable(props: {
     columns.reduce((sum, c) => sum + (c.width ?? defaultColumnWidth(c.type)), 0) +
     (access.canEditStructure ? 44 : 0)
 
+  // 고정 컬럼(FZ-1) — 앞의 N 개는 `sticky` + 왼쪽 오프셋(앞 컬럼 폭의 합). 마지막 고정 칸 오른쪽 가장자리에 경계 그림자
+  const frozenStyle = (c: number) => (frozenAt !== null && c < frozenAt.length ? { left: frozenAt[c] } : undefined)
+  const frozenClass = (c: number, z: string): string =>
+    frozenAt === null || c >= frozenAt.length
+      ? 'relative'
+      : `sticky ${z} bg-background${
+          c === frozenAt.length - 1
+            ? " after:pointer-events-none after:absolute after:inset-y-0 after:-right-2 after:w-2 after:content-[''] after:bg-gradient-to-r after:from-black/10 after:to-transparent dark:after:from-black/40"
+            : ''
+        }`
+
   return (
     <section className="flex min-w-0 flex-col gap-3">
       {/*
@@ -2203,19 +2240,20 @@ export function DatabaseTable(props: {
           {/* List 는 머리 행을 화면에서 감춘다. 컬럼 이름은 스크린 리더에 남는다. */}
           <thead ref={theadRef} role="rowgroup" className={isGrid ? undefined : 'sr-only'}>
             <tr role="row">
-              {columns.map((column) => {
+              {columns.map((column, c) => {
                 const dropSide = colDrag?.drop?.markId === column.propertyId ? colDrag.drop.side : undefined
                 return (
                 <th
                   key={column.propertyId}
                   scope="col"
                   data-property-id={column.propertyId}
+                  data-frozen={frozenAt !== null && c < frozenAt.length ? 'true' : undefined}
                   // 끌고 있는 칸 · 놓을 자리의 표시선(칸 안쪽 가장자리 — 표 상자 밖으로 그리지 않는다)
                   data-col-dragging={colDrag?.id === column.propertyId ? 'true' : undefined}
                   data-col-drop={dropSide}
-                  style={{ width: column.width ?? defaultColumnWidth(column.type) }}
+                  style={{ width: column.width ?? defaultColumnWidth(column.type), ...frozenStyle(c) }}
                   // 머리 칸 — 디자인-6a(노션 실측: 높이 36px · 14px · 굵기 400 · 흐린 글자 · 아래 선만 — 머리에는 세로선이 없다)
-                  className={`relative h-9 border-b border-[rgba(42,28,0,0.07)] px-2 text-left text-sm font-normal text-[rgb(125,122,117)] dark:border-[rgba(255,255,243,0.082)] dark:text-[#ada9a3] ${
+                  className={`${frozenClass(c, 'z-[3]')} h-9 border-b border-[rgba(42,28,0,0.07)] px-2 text-left text-sm font-normal text-[rgb(125,122,117)] dark:border-[rgba(255,255,243,0.082)] dark:text-[#ada9a3] ${
                     colDrag?.id === column.propertyId ? 'opacity-50' : ''
                   } ${
                     dropSide === 'before'
@@ -2570,6 +2608,8 @@ export function DatabaseTable(props: {
                       // 남이 바꾼 칸(RT-4 ⑳) — 칠한 차례. 바탕은 아래 클래스 · 흐리기는 효과가 한다
                       data-remote-changed={remoteCells.get(`${row.id}/${column.propertyId}`)}
                       data-collapsed={collapsed || undefined}
+                      data-frozen={isGrid && frozenAt !== null && c < frozenAt.length ? 'true' : undefined}
+                      style={isGrid ? frozenStyle(c) : undefined}
                       // 줄바꿈(CW-1) — 표 그리드의 켠 컬럼만. 칸이 자르던 글(`truncate`)을 펼쳐 행 높이가 는다
                       data-wrap={isGrid && column.wrap ? 'true' : undefined}
                       title={isList && column.type !== 'title' ? column.name : undefined}
@@ -2592,7 +2632,7 @@ export function DatabaseTable(props: {
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
                               }`
                             // 칸 — 디자인-6a(노션 실측: 오른쪽 · 아래 선만 · 옅은 따뜻한 회색 · 줄 37px — 겹친 선(border-collapse)은 칸 높이에 든다)
-                            : `relative h-[37px] border-b border-r border-[rgba(42,28,0,0.07)] px-2 align-middle outline-none dark:border-[rgba(255,255,243,0.082)] ${
+                            : `${frozenClass(c, 'z-[2]')} h-[37px] border-b border-r border-[rgba(42,28,0,0.07)] px-2 align-middle outline-none dark:border-[rgba(255,255,243,0.082)] ${
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
                               } ${REMOTE_CELL} ${column.wrap ? WRAP_CELL : ''}`
                       }
@@ -2733,8 +2773,15 @@ export function DatabaseTable(props: {
           {isGrid && (
             <tfoot className="group/calc" data-testid="db-calc-row">
               <tr>
-                {columns.map((column) => (
-                  <td key={column.propertyId} data-testid="db-calc-cell" data-property-id={column.propertyId} className="px-1 py-0.5 align-top">
+                {columns.map((column, c) => (
+                  <td
+                    key={column.propertyId}
+                    data-testid="db-calc-cell"
+                    data-property-id={column.propertyId}
+                    data-frozen={frozenAt !== null && c < frozenAt.length ? 'true' : undefined}
+                    style={frozenStyle(c)}
+                    className={`${frozenAt !== null && c < frozenAt.length ? frozenClass(c, 'z-[2]') : ''} px-1 py-0.5 align-top`}
+                  >
                     <CalculationCell
                       type={column.type}
                       calculation={column.calculation ?? null}

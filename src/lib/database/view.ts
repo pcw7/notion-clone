@@ -178,6 +178,11 @@ export type ViewDetail = {
   readonly gallery: GalleryLayout
   /** 차트 레이아웃(CH-1 · `configuration.chart`) — 저장된 것이 없으면 기본값이다(`readChartLayout`). 차트가 아닌 뷰에도 온다. */
   readonly chart: ChartLayout
+  /**
+   * 표의 고정 경계(FZ-1 · `view.frozen_upto_property_id` — 정본 C-6 부속 · V2) — 이 속성의 자리까지 앞의 보이는 컬럼을 고정한다. 없으면 null.
+   * 날것의 저장값이다(지운 속성 · 숨긴 속성도 그대로) — 그리는 쪽이 `frozenEdge` 로 풀어 읽는다. 표 모양만 읽는다.
+   */
+  readonly frozenUptoPropertyId: string | null
   /** 지도 레이아웃(MP-2 · `configuration.map`) — 저장된 것이 없으면 기본값이다(`readMapLayout`). 지도가 아닌 뷰에도 온다. */
   readonly map: MapLayout
   /**
@@ -365,6 +370,7 @@ type ViewRow = {
   open_pages_in: OpenPagesIn
   sub_item_filter_scope: string | null
   sub_item_display: string | null
+  frozen_upto_property_id: string | null
   default_template_page_id: string | null
   configuration: unknown
   personal_filter: unknown
@@ -514,7 +520,7 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
   const row = await tx.queryMaybe<ViewRow>(
     `SELECT v.id, v.database_id, v.data_source_id, v.name, v.type, v.order_idx,
             v.filter, v.sorts, v.group_by, v.sub_group_by, v.load_limit, v.configuration, v.open_pages_in,
-            v.sub_item_filter_scope, v.sub_item_display, v.dashboard_view_id,
+            v.sub_item_filter_scope, v.sub_item_display, v.frozen_upto_property_id, v.dashboard_view_id,
             -- 이 사람의 개인 필터 · 정렬(2h-1) — NULL 이면 덮어쓰지 않았다
             o.filter AS personal_filter, o.sorts AS personal_sorts,
             -- 살아 있는 템플릿을 가리킬 때만 준다(ViewDetail.defaultTemplateId). 0026 의 트리거가 "이 표의
@@ -555,6 +561,7 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
     columns,
     gallery: readGalleryLayout(row.configuration, row.type),
     chart: readChartLayout(row.configuration),
+    frozenUptoPropertyId: row.frozen_upto_property_id,
     map: readMapLayout(row.configuration),
     // 주 시작(LR-1) — 뷰가 고른 값(월요일뿐 저장 · `readCalendarLayout`)이 없으면 보는 사람의 설정 · 없으면 일요일
     calendar: liveCalendarLayout(
@@ -948,6 +955,8 @@ export type UpdateViewInput = {
   readonly gallery?: Partial<GalleryLayout>
   /** 차트 레이아웃의 바꿀 키만(CH-1) — 갤러리와 같은 규칙(지금 값 위에 합쳐 `configuration.chart` 한 키만). */
   readonly chart?: Partial<ChartLayout>
+  /** 표의 고정 경계(FZ-1 · `view.frozen_upto_property_id`) — 이 속성의 자리까지 고정 · `null` 이 풀기 · 이 데이터베이스의 살아 있는 속성이 아니면 `invalid_layout`. 생략하면 그대로 둔다. */
+  readonly frozenUptoPropertyId?: string | null
   /** 지도 레이아웃의 바꿀 키만(MP-2) — 같은 규칙(`configuration.map` 한 키만). `map_by` 는 이 표의 장소 속성이어야 한다. */
   readonly map?: Partial<MapLayout>
   /**
@@ -1024,6 +1033,9 @@ export async function updateView(
   if (input.openPagesIn !== undefined && !isOpenPagesIn(input.openPagesIn)) return fail('invalid_layout')
   if (input.subItemFilterScope !== undefined && !isSubItemFilterScope(input.subItemFilterScope)) return fail('invalid_layout')
   if (input.subItemDisplay !== undefined && !isSubItemDisplay(input.subItemDisplay)) return fail('invalid_layout')
+  if (input.frozenUptoPropertyId !== undefined && input.frozenUptoPropertyId !== null && typeof input.frozenUptoPropertyId !== 'string') {
+    return fail('invalid_layout', [{ path: 'frozenUptoPropertyId', message: '속성 id 또는 null 이어야 합니다' }])
+  }
 
   return withCommandTransaction(async (tx) => {
     const gate = await openView(tx, ctx, viewId, 'edit_structure')
@@ -1139,6 +1151,11 @@ export async function updateView(
       subGrouped = rest
     }
 
+    // 고정 경계(FZ-1) — 이 데이터 소스의 살아 있는 속성이어야 한다(`types` 는 살아 있는 속성만 담는다). null 은 풀기
+    if (input.frozenUptoPropertyId !== undefined && input.frozenUptoPropertyId !== null && !types.has(input.frozenUptoPropertyId)) {
+      return fail('invalid_layout', [{ path: 'frozenUptoPropertyId', message: '이 데이터베이스의 살아 있는 속성이어야 합니다' }])
+    }
+
     // 기본 템플릿(F-08-03). 0026 의 트리거와 **같은 조건**을 먼저 묻는다 — 트리거까지 가면 예외라 화면이 받을
     // 말이 없다. 휴지통은 트리거가 보지 못하므로 그것까지 여기서 본다(`readLiveTemplate`).
     if (input.defaultTemplateId !== undefined && input.defaultTemplateId !== null) {
@@ -1163,6 +1180,7 @@ export async function updateView(
               sub_group_by = CASE WHEN $15::boolean THEN $16::jsonb ELSE sub_group_by END,
               sub_item_filter_scope = CASE WHEN $17::boolean THEN $18::text ELSE sub_item_filter_scope END,
               sub_item_display = CASE WHEN $19::boolean THEN $20::text ELSE sub_item_display END,
+              frozen_upto_property_id = CASE WHEN $21::boolean THEN $22::text ELSE frozen_upto_property_id END,
               updated_at = now()
         WHERE id = $1`,
       [
@@ -1186,6 +1204,8 @@ export async function updateView(
         input.subItemFilterScope === undefined ? null : storedSubItemFilterScope(input.subItemFilterScope),
         input.subItemDisplay !== undefined,
         input.subItemDisplay === undefined ? null : storedSubItemDisplay(input.subItemDisplay),
+        input.frozenUptoPropertyId !== undefined,
+        input.frozenUptoPropertyId ?? null,
       ],
     )
 
