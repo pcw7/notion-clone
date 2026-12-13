@@ -371,6 +371,8 @@ export function AddColumn({
                   disabled={twoWayBlocked}
                   onChange={(e) => setTwoWay(e.target.checked)}
                   data-testid="db-relation-twoway"
+                  // 반대쪽 구조 권한을 묻는 상태(FX-11 진단) — 답이 오기 전에는 막지 않는다(서버가 만들 때 다시 묻는다)
+                  data-structure={!asksStructure ? 'none' : structureOf[targetId] === undefined ? 'pending' : structureOf[targetId] ? 'ok' : 'blocked'}
                 />
                 반대쪽에도 표시
               </label>
