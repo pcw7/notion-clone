@@ -15,10 +15,10 @@
  * 협업 서버가 퍼뜨린 update 로 따라온다.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useFocusTrap } from '@/app/use-focus-trap'
-import type { VersionSummary } from '@/lib/history/version'
+import type { VersionChanges, VersionSummary } from '@/lib/history/version'
 import type { EditorDoc } from '@/lib/editor/document'
 import type { PreviewLabels } from '@/lib/editor/read-only-deps'
 import { formatEditors, formatVersionReason, formatVersionTime } from '@/lib/history/format'
@@ -36,6 +36,17 @@ const RESTORE_MESSAGES: Record<string, string> = {
   forbidden: '이 페이지를 고칠 수 있는 사람만 되돌릴 수 있습니다.',
   locked: '잠긴 페이지입니다 — 잠금을 풀어야 되돌릴 수 있습니다.',
   conflict: '이 버전은 지금 되돌릴 수 없습니다 — 하위 페이지가 깊이 상한을 넘는 자리에 있습니다.',
+}
+
+/** 머리의 한 줄 범례 — 이 버전이 바로 앞 버전과 어떻게 다른가(VH-2). */
+function formatChanges(value: VersionChanges | 'error' | null): string {
+  if (value === null) return '바뀐 곳을 불러오는 중…'
+  if (value === 'error') return '바뀐 곳을 불러오지 못했습니다.'
+  if (value.previousId === null) return '가장 오래된 버전입니다 — 견줄 앞 버전이 없습니다'
+  if (value.previousExpired) return '앞 버전이 보관 기간이 지나 견줄 수 없습니다'
+  if (value.many) return '블록이 많아 바뀐 곳을 표시하지 않습니다'
+  if (value.same) return '앞 버전과 같습니다'
+  return `앞 버전보다 더한 블록 ${value.added.length} · 고친 블록 ${value.changed.length} · 지운 블록 ${value.removed}`
 }
 
 type Preview = { readonly id: string; readonly doc: EditorDoc; readonly labels: PreviewLabels }
@@ -58,6 +69,9 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
   const [restoring, setRestoring] = useState(false)
   /** 묻는 상자가 말하는 차이 수(VH-1) — 세는 동안 · 못 셌으면 null(되돌리기는 막지 않는다 — 서버가 같으면 no-op). */
   const [diff, setDiff] = useState<{ readonly id: string; readonly value: BodyDiff } | null>(null) // id = `버전:목록 열쇠`
+  /** 이 버전에서 바뀐 곳(VH-2) — 'error' 는 못 받았다. 창을 닫으면 잊는다(켜고 끄기도). */
+  const [changes, setChanges] = useState<{ readonly id: string; readonly value: VersionChanges | 'error' } | null>(null)
+  const [showChanges, setShowChanges] = useState(true)
   const [notice, setNotice] = useState<string | null>(null)
   /** 목록을 다시 읽는 열쇠 — 되돌린 뒤에 올린다. 되돌린 버전은 언제나 가장 최근이라 다시 읽은 목록의 맨 위를 고르면 그것이다. */
   const [reloadKey, setReloadKey] = useState(0)
@@ -122,6 +136,28 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
       alive = false
     }
   }, [base, selected])
+
+  // 고른 버전에서 바뀐 곳(VH-2) — 바로 앞 버전과의 차이. 못 받아도 미리보기는 그대로 선다.
+  useEffect(() => {
+    if (selected === null) return
+    let alive = true
+    getJson(`${base}/${selected}/changes`).then(
+      ({ status, body }) => {
+        if (alive) setChanges({ id: selected, value: status === 200 ? (body.changes as VersionChanges) : 'error' })
+      },
+      () => {
+        if (alive) setChanges({ id: selected, value: 'error' })
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [base, selected, reloadKey])
+  const changesValue = changes !== null && changes.id === selected ? changes.value : null
+  const marks = useMemo(
+    () => (showChanges && changesValue !== null && changesValue !== 'error' && !changesValue.many ? { added: changesValue.added, changed: changesValue.changed } : null),
+    [showChanges, changesValue],
+  )
 
   // 묻는 상자가 서면 지금 본문과의 차이를 센다(읽기 전용 — 서버가 블록 id 로 견준다).
   const askedId = confirming ? (preview?.id ?? null) : null
@@ -239,6 +275,20 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
                   </button>
                 )}
               </div>
+              <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-600 dark:text-neutral-300">
+                <p data-testid="version-changes-summary" role="status">
+                  {formatChanges(changesValue)}
+                </p>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    data-testid="version-changes-toggle"
+                    checked={showChanges}
+                    onChange={(event) => setShowChanges(event.target.checked)}
+                  />
+                  바뀐 곳 표시
+                </label>
+              </div>
               {confirming && (
                 <div
                   role="group"
@@ -283,7 +333,7 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
                   {notice}
                 </p>
               )}
-              <VersionPreview key={preview.id} workspaceId={workspaceId} doc={preview.doc} labels={preview.labels} />
+              <VersionPreview key={preview.id} workspaceId={workspaceId} doc={preview.doc} labels={preview.labels} changes={marks} />
             </>
           ) : versions !== null && versions.length === 0 ? null : (
             <p className="text-sm text-neutral-400">불러오는 중…</p>

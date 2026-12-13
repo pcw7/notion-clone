@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 
 import { textRun } from '../contracts/rich-text.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
-import { DIFF_BLOCK_CAP, diffBodies, formatBodyDiff } from './body-diff.ts'
+import { DIFF_BLOCK_CAP, diffBodies, formatBodyDiff, markBodyChanges } from './body-diff.ts'
 
 const para = (id: string, text: string, children: EditorBlock[] = []): EditorBlock => ({ id, type: 'paragraph', title: [textRun(text)], properties: {}, format: {}, children })
 const ref = (id: string, type: 'page' | 'database'): EditorBlock => ({ id, type, title: [], properties: {}, format: {}, children: [] })
@@ -65,6 +65,43 @@ test('④ ★ 상한을 넘으면 세지 않고 many — 같은지는 본다', (
   assert.deepEqual(diffBodies(big, other), { added: 0, removed: 0, changed: 0, many: true, same: false })
   const edge = doc(...blocks.slice(0, DIFF_BLOCK_CAP))
   assert.equal(diffBodies(edge, edge).many, false, '상한 그대로는 센다')
+})
+
+test('⑥ ★ VH-2 바뀐 곳의 id — 더해짐 · 고쳐짐(내용 · 부모 · 자리) · 지워짐은 수', () => {
+  const [a, b, c, d, e] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+  const prev = doc(para(a, 'A'), para(b, 'B'), para(c, 'C'))
+  const next = doc(para(a, 'A'), para(b, 'B2'), para(d, 'D'))
+  const m = markBodyChanges(prev, next)
+  assert.deepEqual([m.added, m.changed, m.removed, m.many, m.same], [[d], [b], 1, false, false])
+
+  const moved = markBodyChanges(doc(para(a, 'A'), para(b, 'B'), para(c, 'C')), doc(para(b, 'B'), para(a, 'A'), para(c, 'C')))
+  assert.equal(moved.changed.length, 1, '하나만 옮기면 하나가 고침이다')
+  assert.ok(moved.changed[0] === a || moved.changed[0] === b)
+
+  const parent = markBodyChanges(doc(para(a, 'A', [para(b, 'B')])), doc(para(a, 'A'), para(b, 'B')))
+  assert.deepEqual(parent.changed, [b], '부모가 달라진 블록')
+
+  const nested = markBodyChanges(doc(para(a, 'A')), doc(para(a, 'A', [para(e, 'E')])))
+  assert.deepEqual([nested.added, nested.changed], [[e], []])
+
+  assert.equal(markBodyChanges(prev, prev).same, true)
+})
+
+test('⑥ 참조 블록은 id 에서도 빠진다 · 상한은 many · 수는 diffBodies 와 같다', () => {
+  const [a, p] = [randomUUID(), randomUUID()]
+  const m = markBodyChanges(doc(para(a, 'A')), doc(para(a, 'A'), ref(p, 'page')))
+  assert.deepEqual([m.added, m.changed, m.removed, m.same], [[], [], 0, true])
+
+  const blocks = Array.from({ length: DIFF_BLOCK_CAP + 1 }, (_, i) => para(randomUUID(), `글 ${i}`))
+  const big = markBodyChanges(doc(...blocks.slice(1)), doc(...blocks))
+  assert.deepEqual([big.added, big.changed, big.removed, big.many], [[], [], 0, true])
+
+  const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+  const from = doc(para(ids[0]!, 'A'), para(ids[1]!, 'B'), para(ids[2]!, 'C', [para(ids[3]!, 'D')]))
+  const to = doc(para(ids[1]!, 'B'), para(ids[0]!, 'A2'), para(randomUUID(), 'N'))
+  const d = diffBodies(from, to)
+  const k = markBodyChanges(from, to)
+  assert.deepEqual([k.added.length, k.changed.length, k.removed, k.many, k.same], [d.added, d.changed, d.removed, d.many, d.same])
 })
 
 test('⑤ 묻는 상자의 말', () => {
