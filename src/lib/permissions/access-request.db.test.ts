@@ -29,10 +29,12 @@ import { withReadTransaction } from '../db/tx.ts'
 import type { BlockId } from '../ids.ts'
 import { listInbox } from '../notification/inbox.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { archiveTeamspace, createTeamspace } from '../workspace/teamspace.ts'
+import { addGroupMember, createGroup, removeGroupMember } from '../workspace/group.ts'
+import { addTeamspaceMember, archiveTeamspace, createTeamspace } from '../workspace/teamspace.ts'
 import { grantAccess, revokeAccess } from './acl.ts'
 import {
   approveAccessRequest,
+  approversOf,
   editRequestState,
   ignoreAccessRequest,
   listAccessRequests,
@@ -430,6 +432,89 @@ describe('⑧ 알림을 받는 사람', () => {
 
     await asked(asker, sub)
     assert.deepEqual(await notified(sub, 'access_requested'), sorted([boss.userId, helper.userId]))
+  })
+})
+
+// ── ⑧-2 (RQ-6) ────────────────────────────────────────────────────────
+
+describe('⑧-2 알림을 받는 사람 — 그룹 · teamspace (RQ-6)', () => {
+  const approvers = (ws: string, doc: string, limits?: { groupLimit?: number; totalLimit?: number }) =>
+    withReadTransaction((tx) => approversOf(tx, ws, doc, limits)).then(sorted)
+
+  async function groupOf(boss: Actor, name: string, members: readonly Actor[]): Promise<string> {
+    const g = await createGroup(boss.ctx, unique(name))
+    assert.ok(g.ok)
+    for (const m of members) assert.ok((await addGroupMember(boss.ctx, g.value.id, m.userId)).ok)
+    return g.value.id
+  }
+
+  test('★ 그룹으로만 전체 권한을 가진 사람이 받는다 · 읽기 그룹 · 그룹에서 빠진 사람 · 워크스페이스 멤버 전원은 받지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { boss, person } = await office()
+    const a = await person('그룹 관리자 A')
+    const b = await person('그룹 관리자 B')
+    const left = await person('그룹을 떠난 사람')
+    const reader = await person('읽기 그룹 사람')
+    const other = await person('아무것도 아닌 멤버')
+    const asker = await person('요청하는 사람')
+    const doc = await page(boss, { privateTop: true })
+    const managers = await groupOf(boss, '관리 그룹', [a, b, left])
+    const readers = await groupOf(boss, '읽기 그룹', [reader])
+    assert.ok((await grantAccess(boss.ctx, doc, { type: 'group', id: managers }, 'full_access')).ok)
+    assert.ok((await grantAccess(boss.ctx, doc, { type: 'group', id: readers }, 'view')).ok)
+    assert.ok((await removeGroupMember(boss.ctx, managers, left.userId)).ok)
+
+    await asked(asker, doc)
+    assert.deepEqual(await notified(doc, 'access_requested'), sorted([boss.userId, a.userId, b.userId]))
+    assert.ok(!(await notified(doc, 'access_requested')).includes(other.userId))
+  })
+
+  test('★ 상한을 넘는 그룹은 펼치지 않는다 · 펼친 후보 전체의 상한도 있다 · 직접 부여 · 만든 사람은 그대로', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, boss, person } = await office()
+    const [m1, m2, m3, n1, n2] = [
+      await person('1'), await person('2'), await person('3'), await person('4'), await person('5'),
+    ]
+    const direct = await person('직접 부여')
+    const doc = await page(boss, { privateTop: true })
+    const big = await groupOf(boss, '큰 그룹', [m1, m2, m3])
+    const small = await groupOf(boss, '작은 그룹', [n1, n2])
+    assert.ok((await grantAccess(boss.ctx, doc, { type: 'group', id: big }, 'full_access')).ok)
+    assert.ok((await grantAccess(boss.ctx, doc, { type: 'group', id: small }, 'full_access')).ok)
+    assert.ok((await grantAccess(boss.ctx, doc, { type: 'user', id: direct.userId }, 'full_access')).ok)
+
+    const all = sorted([boss.userId, direct.userId, m1.userId, m2.userId, m3.userId, n1.userId, n2.userId])
+    assert.deepEqual(await approvers(ws, doc), all, '전제 — 기본 상한에서는 모두')
+    assert.deepEqual(await approvers(ws, doc, { groupLimit: 2 }), sorted([boss.userId, direct.userId, n1.userId, n2.userId]), '큰 그룹만 건너뛴다')
+    assert.deepEqual(await approvers(ws, doc, { groupLimit: 1 }), sorted([boss.userId, direct.userId]), '그룹을 하나도 펼치지 않아도 직접 부여 · 만든 사람은 남는다')
+    assert.deepEqual(await approvers(ws, doc, { totalLimit: 3 }), sorted([boss.userId, direct.userId, n1.userId, n2.userId]), '작은 그룹(2명)이 먼저 담겨 큰 그룹이 넘는다')
+  })
+
+  test('★ teamspace 의 owner(사람 · 그룹을 거친)가 받는다 · 일반 member 는 전체 권한이어도 받지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, boss, person } = await office()
+    const owner2 = await person('팀 소유자 2')
+    const groupOwner = await person('그룹으로 소유자')
+    const plain = await person('일반 멤버')
+    const asker = await person('팀 밖의 사람')
+    const team = await createTeamspace(boss.ctx, { name: unique('닫힌 팀'), visibility: 'closed' })
+    assert.ok(team.ok)
+    const owners = await groupOf(boss, '소유자 그룹', [groupOwner])
+    assert.ok((await addTeamspaceMember(boss.ctx, team.value.id, { type: 'user', id: owner2.userId }, 'owner')).ok)
+    assert.ok((await addTeamspaceMember(boss.ctx, team.value.id, { type: 'group', id: owners }, 'owner')).ok)
+    assert.ok((await addTeamspaceMember(boss.ctx, team.value.id, { type: 'user', id: plain.userId }, 'member')).ok)
+    // 일반 member 가 멤버 전원의 행으로 전체 권한을 갖게 한다 — 그래도 이름이 걸린 관리자는 아니다.
+    await query(
+      `UPDATE acl_entry SET level = 'full_access' WHERE node_kind = 'teamspace' AND node_id = $1 AND principal_type = 'teamspace'`,
+      [team.value.id],
+    )
+    const doc = (await createPage(boss.ctx, { teamspaceId: team.value.id, title: titleFromPlainText(unique('팀 문서')) })).id
+    assert.ok(can(await withReadTransaction((tx) => effectiveCaps(tx, plain.ctx, doc)), 'manage_perm'), '전제 — 일반 멤버도 공유할 수 있다')
+
+    assert.deepEqual(await approvers(ws, doc), sorted([boss.userId, owner2.userId, groupOwner.userId]))
+    assert.deepEqual(await approvers(ws, doc, { groupLimit: 0 }), sorted([boss.userId, owner2.userId]), '그룹으로 소유자인 사람은 그룹 상한을 따른다')
+    await asked(asker, doc)
+    assert.deepEqual(await notified(doc, 'access_requested'), sorted([boss.userId, owner2.userId, groupOwner.userId]))
   })
 })
 

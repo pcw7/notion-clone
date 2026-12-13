@@ -560,3 +560,77 @@ export async function namedManagersOf(tx: Tx, workspaceId: string, nodeId: strin
   }
   return [...named]
 }
+
+/** 그룹 하나를 펼쳐 받는 사람 후보로 삼는 멤버 수의 상한(RQ-6) — 이보다 큰 그룹은 건너뛴다(정본 [보강 RQ-6] ②). */
+export const APPROVER_GROUP_LIMIT = 50
+/** 한 페이지에서 그룹 · teamspace 를 펼쳐 얻는 후보 전체의 상한(RQ-6) — 넘기게 되는 그룹은 건너뛴다(정본 [보강 RQ-6] ②). */
+export const APPROVER_EXPANDED_LIMIT = 100
+
+/**
+ * `namedManagersOf` 가 세지 않는 **그룹 · teamspace 로 얻은** 관리자 후보(RQ-6 · 정본 §3.3 [보강 RQ-6]) — 사슬에서 그룹에 준 행 중
+ * 공유(`manage_perm`)를 품은 레벨의 그 그룹의 활성 멤버 + 페이지가 teamspace 안이면 그 teamspace 의 owner(사람 · 그룹을 거친 owner).
+ *
+ * 후보일 뿐 판정이 아니다 — 부르는 쪽이 `membersWith` 로 지금 가진 사람만 남긴다. **큰 그룹은 펼치지 않는다**: 멤버가 `groupLimit` 을
+ * 넘는 그룹은 건너뛰고, 펼친 후보 전체가 `totalLimit` 을 넘게 되는 그룹도 건너뛴다(작은 그룹부터 담는다 — 결정적). 워크스페이스
+ * 주체(`workspace_everyone`)와 teamspace 멤버 전원의 행은 펼치지 않는다. 사람에게 직접 준 행은 `namedManagersOf` 가 센다.
+ */
+export async function groupManagersOf(
+  tx: Tx,
+  workspaceId: string,
+  nodeId: string,
+  limits: { readonly groupLimit?: number; readonly totalLimit?: number } = {},
+): Promise<string[]> {
+  const groupLimit = limits.groupLimit ?? APPROVER_GROUP_LIMIT
+  const totalLimit = limits.totalLimit ?? APPROVER_EXPANDED_LIMIT
+  const node = await tx.queryMaybe<ChainRow>(
+    `SELECT ${CHAIN_COLUMNS} FROM ${CHAIN_FROM} WHERE b.id = $1 AND b.workspace_id = $2`,
+    [nodeId, workspaceId],
+  )
+  if (node === null) return []
+  const { chain, teamspaceId } = chainOf(node)
+  const { cutAt, entries } = await chainInputs(tx, chain, teamspaceId)
+
+  const groupIds = new Set<string>()
+  const people = new Set<string>()
+  for (const id of chain) {
+    for (const row of entries) {
+      if (row.node_id !== id || row.principal_type !== 'group' || row.principal_id === null) continue
+      const granted = grantCapabilities(row.level)
+      if (granted !== null && can(granted, 'manage_perm')) groupIds.add(row.principal_id)
+    }
+    if (cutAt.has(id)) break
+  }
+  if (teamspaceId !== null) {
+    const owners = await tx.query<{ principal_type: 'user' | 'group'; principal_id: string }>(
+      `SELECT tm.principal_type, tm.principal_id
+         FROM teamspace_member tm
+         JOIN teamspace t ON t.id = tm.teamspace_id
+        WHERE t.id = $1 AND t.workspace_id = $2 AND t.archived_at IS NULL AND tm.removed_at IS NULL AND tm.role = 'owner'`,
+      [teamspaceId, workspaceId],
+    )
+    for (const o of owners) (o.principal_type === 'user' ? people : groupIds).add(o.principal_id)
+  }
+
+  if (groupIds.size > 0) {
+    const rows = await tx.query<{ group_id: string; user_id: string }>(
+      `SELECT gm.group_id, gm.user_id
+         FROM group_member gm
+         JOIN "group" g ON g.id = gm.group_id
+        WHERE g.workspace_id = $1 AND g.deleted_at IS NULL AND gm.removed_at IS NULL AND gm.group_id = ANY($2::uuid[])`,
+      [workspaceId, [...groupIds]],
+    )
+    const byGroup = new Map<string, string[]>()
+    for (const r of rows) byGroup.set(r.group_id, [...(byGroup.get(r.group_id) ?? []), r.user_id])
+    const small = [...byGroup.entries()]
+      .filter(([, users]) => users.length <= groupLimit)
+      .sort((a, b) => a[1].length - b[1].length || (a[0] < b[0] ? -1 : 1))
+    const expanded = new Set<string>()
+    for (const [, users] of small) {
+      const next = new Set([...expanded, ...users])
+      if (next.size > totalLimit) continue
+      for (const u of users) expanded.add(u)
+    }
+    for (const u of expanded) people.add(u)
+  }
+  return [...people]
+}
