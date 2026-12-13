@@ -28,7 +28,8 @@ import { setPageLock } from '../permissions/lock.ts'
 import { setFileStorage, type FileStorage } from '../file/storage.ts'
 import { uploadFile } from '../file/file.ts'
 import type { BlockId } from '../ids.ts'
-import { listVersions, readVersion } from './version.ts'
+import { listVersions, readVersion, versionChanges } from './version.ts'
+import { markBodyChanges } from './body-diff.ts'
 import { versionStorageKey } from './record.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -310,5 +311,71 @@ describe('⑧ 미리보기의 이름 맵', () => {
     const read = await readVersion(fx.owner.ctx, page, version.id)
     assert.ok(read.ok, JSON.stringify(read))
     assert.deepEqual(read.value.labels.emoji, { [emojiId]: { name: `old-${emojiId.slice(0, 8)}`, deleted: true } })
+  })
+})
+
+describe('⑨ 이 버전에서 바뀐 곳 (VH-2)', () => {
+  const block = (id: string, text: string): EditorBlock => ({ id, type: 'paragraph', title: [textRun(text)], properties: {}, format: {}, children: [] })
+  const put = async (pageId: string, blocks: EditorBlock[]): Promise<void> => {
+    const saved = await savePageBody(fx.owner.ctx, pageId as BlockId, { blocks })
+    assert.equal(saved.ok, true, JSON.stringify(saved))
+  }
+
+  test('★ 앞 버전이 없으면 previous null · 있으면 더해짐 · 고쳐짐(id) · 지워짐(수) · 만료된 앞 버전은 건너뛰지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const [a, b, c, d, e] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+    const page = await newPage('바뀐 곳')
+    await put(page, [block(a, '가'), block(b, '나'), block(c, '다')])
+    await age(page, '3 minutes')
+    await put(page, [block(a, '가'), block(b, '나 고침'), block(d, '라')]) // 쓰기 전 상태 [가 · 나 · 다] 가 첫 버전
+    await age(page, '3 minutes')
+    await put(page, [block(a, '가'), block(b, '나 고침'), block(d, '라'), block(e, '마')]) // 둘째 버전 [가 · 나 고침 · 라]
+    const [first, second] = await versionsOf(page)
+    assert.ok(first && second)
+
+    const oldest = await versionChanges(fx.owner.ctx, page, first.id)
+    assert.ok(oldest.ok)
+    assert.deepEqual(
+      [oldest.value.previousId, oldest.value.previousExpired, oldest.value.added, oldest.value.changed, oldest.value.removed],
+      [null, false, [], [], 0],
+      '가장 오래된 버전 — 견줄 앞 버전이 없다',
+    )
+
+    const next = await versionChanges(fx.owner.ctx, page, second.id)
+    assert.ok(next.ok)
+    assert.equal(next.value.previousId, first.id, '앞 버전 = through_seq 가 바로 아래인 것')
+    assert.deepEqual([next.value.added, next.value.changed, next.value.removed, next.value.many, next.value.same], [[d], [b], 1, false, false])
+
+    // 수는 본문 두 쪽을 직접 견준 것과 같다
+    const [x, y] = [await readVersion(fx.owner.ctx, page, first.id), await readVersion(fx.owner.ctx, page, second.id)]
+    assert.ok(x.ok && y.ok)
+    const direct = markBodyChanges(x.value.doc, y.value.doc)
+    assert.deepEqual([next.value.added, next.value.changed, next.value.removed], [direct.added, direct.changed, direct.removed])
+
+    // 앞 버전이 만료되면 건너뛰지 않고 견줄 수 없다고 돌려준다
+    await query(`UPDATE page_version SET expires_at = now() - interval '1 second' WHERE id = $1`, [first.id])
+    const gone = await versionChanges(fx.owner.ctx, page, second.id)
+    assert.ok(gone.ok)
+    assert.deepEqual([gone.value.previousId, gone.value.previousExpired, gone.value.added, gone.value.changed], [first.id, true, [], []])
+    // 이 버전 자신이 만료됐으면 미리보기와 같이 expired
+    assert.deepEqual(await versionChanges(fx.owner.ctx, page, first.id), { ok: false, reason: 'expired' })
+  })
+
+  test('★ 권한은 미리보기와 같다 — 볼 수만 있으면 forbidden · 못 보면 not_found · 다른 페이지의 버전 · 잘못된 id 는 not_found', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const page = await newPage('바뀐 곳 권한', { privateTop: true })
+    await write(page, ['비밀'])
+    await age(page, '3 minutes')
+    await write(page, ['비밀', '더'])
+    const [version] = await versionsOf(page)
+    const viewer = await joinAs(fx.workspaceId, await createUser('바뀐 곳 보기만'), 'member')
+    const stranger = await joinAs(fx.workspaceId, await createUser('바뀐 곳 못 보는 사람'), 'member')
+    assert.ok((await grantAccess(fx.owner.ctx, page, { type: 'user', id: viewer.userId }, 'view')).ok)
+
+    assert.deepEqual(await versionChanges(viewer.ctx, page, version.id), { ok: false, reason: 'forbidden' })
+    assert.deepEqual(await versionChanges(stranger.ctx, page, version.id), { ok: false, reason: 'not_found' })
+    const other = await newPage('바뀐 곳 다른 페이지')
+    assert.deepEqual(await versionChanges(fx.owner.ctx, other, version.id), { ok: false, reason: 'not_found' })
+    assert.deepEqual(await versionChanges(fx.owner.ctx, page, 'not-a-uuid'), { ok: false, reason: 'not_found' })
   })
 })

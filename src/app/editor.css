@@ -1796,6 +1796,24 @@ span.blk-equation {
   border-radius: 3px;
 }
 
+/*
+ * 버전 미리보기의 바뀐 곳(VH-2) — 컨테이너에 `data-version-change` 가 붙는다. 색만으로 말하지 않는다: 더해진 블록은 이은 막대 ·
+ * 고쳐진 블록은 끊긴(점선) 막대. 배경은 블록 내용(첫 자식)에만 깔아 자식 블록까지 칠하지 않는다.
+ */
+.blk-editor [data-version-change] > :first-child {
+  background-repeat: no-repeat;
+  background-size: 3px 100%;
+  background-position: left top;
+}
+.blk-editor [data-version-change='added'] > :first-child {
+  background-color: rgba(34, 197, 94, 0.14);
+  background-image: linear-gradient(#16a34a, #16a34a);
+}
+.blk-editor [data-version-change='changed'] > :first-child {
+  background-color: rgba(245, 158, 11, 0.16);
+  background-image: repeating-linear-gradient(to bottom, #d97706 0 4px, transparent 4px 7px);
+}
+
 /* 선택 모드에서는 캐럿이 없다 — 브라우저 선택 잔상도 지운다. */
 .ProseMirror-hideselection ::selection {
   background: transparent;

@@ -16,20 +16,47 @@ import { useEffect, useRef } from 'react'
 import { createDocumentState, createEditor } from '@/lib/editor/create-editor'
 import { readOnlyEditorDeps, type PreviewLabels } from '@/lib/editor/read-only-deps'
 import type { EditorDoc } from '@/lib/editor/document'
+import { setVersionChanges, versionChangesPlugin, type VersionChangeMarks } from '@/lib/editor/version-changes-plugin'
+import type { EditorView } from '@tiptap/pm/view'
 
-export function VersionPreview({ workspaceId, doc, labels }: { workspaceId: string; doc: EditorDoc; labels: PreviewLabels }) {
+/** `changes` — 표시할 블록(VH-2 · 바로 앞 버전과 달라진 곳). `null` 이면 표시하지 않는다. */
+export function VersionPreview({
+  workspaceId,
+  doc,
+  labels,
+  changes = null,
+}: {
+  workspaceId: string
+  doc: EditorDoc
+  labels: PreviewLabels
+  changes?: VersionChangeMarks | null
+}) {
   const mountRef = useRef<HTMLDivElement | null>(null)
+  const viewRef = useRef<EditorView | null>(null)
 
   useEffect(() => {
     const mount = mountRef.current
     if (mount === null) return
     const deps = readOnlyEditorDeps(workspaceId, labels)
-    const view = createEditor({ mount, state: createDocumentState(doc, deps), editable: () => false, deps, onTransaction: () => undefined })
+    const base = createDocumentState(doc, deps)
+    const state = base.reconfigure({ plugins: [...base.plugins, versionChangesPlugin()] })
+    const view = createEditor({ mount, state, editable: () => false, deps, onTransaction: () => undefined })
     // 본문 편집기와 같은 역할 이름을 쓰면 화면 읽는 이가 둘을 가르지 못한다.
     view.dom.setAttribute('aria-label', '버전 미리보기')
     view.dom.setAttribute('aria-readonly', 'true')
-    return () => view.destroy()
+    viewRef.current = view
+    return () => {
+      viewRef.current = null
+      view.destroy()
+    }
   }, [workspaceId, doc, labels])
+
+  // 표시는 문서를 고치지 않는 메타 트랜잭션이다 — 편집기를 다시 만들지 않는다. 편집기를 만드는 효과 뒤에 둔다(마운트 때도 한 번 돈다).
+  useEffect(() => {
+    const view = viewRef.current
+    if (view === null) return
+    view.updateState(view.state.apply(setVersionChanges(view.state.tr, changes)))
+  }, [changes, doc, labels, workspaceId])
 
   return <div ref={mountRef} data-testid="version-preview" />
 }

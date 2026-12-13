@@ -63,34 +63,56 @@ function flatten(doc: EditorDoc): Flat {
   return out
 }
 
-/** 가장 긴 공통 부분 순서의 길이. */
-function lcsLength(a: readonly string[], b: readonly string[]): number {
-  let prev = new Array<number>(b.length + 1).fill(0)
-  for (const x of a) {
-    const row = new Array<number>(b.length + 1).fill(0)
-    for (let j = 1; j <= b.length; j += 1) row[j] = x === b[j - 1] ? prev[j - 1]! + 1 : Math.max(prev[j]!, row[j - 1]!)
-    prev = row
+/** `a` 의 원소 가운데 가장 긴 공통 부분 순서에 드는 것. */
+function lcsKept(a: readonly string[], b: readonly string[]): Set<string> {
+  const w = b.length + 1
+  const table = new Uint16Array((a.length + 1) * w)
+  for (let i = 1; i <= a.length; i += 1) {
+    for (let j = 1; j <= b.length; j += 1) {
+      table[i * w + j] = a[i - 1] === b[j - 1] ? table[(i - 1) * w + j - 1]! + 1 : Math.max(table[(i - 1) * w + j]!, table[i * w + j - 1]!)
+    }
   }
-  return prev[b.length]!
+  const kept = new Set<string>()
+  let i = a.length
+  let j = b.length
+  while (i > 0 && j > 0) {
+    if (a[i - 1] === b[j - 1]) {
+      kept.add(a[i - 1]!)
+      i -= 1
+      j -= 1
+    } else if (table[(i - 1) * w + j]! >= table[i * w + j - 1]!) i -= 1
+    else j -= 1
+  }
+  return kept
 }
 
-/** `from`(지금 본문)에서 `to`(되돌릴 본문)가 되려면 무엇이 바뀌는가. */
-export function diffBodies(from: EditorDoc, to: EditorDoc): BodyDiff {
+type Comparison = {
+  /** `to` 쪽 id. */
+  readonly added: string[]
+  /** 양쪽에 있는데 내용 · 부모 · 자리가 바뀐 블록의 id(같은 id 다). */
+  readonly changed: string[]
+  readonly removed: number
+  readonly many: boolean
+  readonly same: boolean
+}
+
+/** 셈의 한 군데 — `diffBodies`(수)와 `markBodyChanges`(id)가 이것을 나눠 쓴다. */
+function compare(from: EditorDoc, to: EditorDoc): Comparison {
   const a = flatten(from)
   const b = flatten(to)
 
   if (a.ids.length > DIFF_BLOCK_CAP || b.ids.length > DIFF_BLOCK_CAP) {
     const print = (f: Flat): string => f.ids.map((id) => `${id}|${f.parent.get(id) ?? ''}|${f.sig.get(id)}`).join('\n')
-    return { added: 0, removed: 0, changed: 0, many: true, same: print(a) === print(b) }
+    return { added: [], changed: [], removed: 0, many: true, same: print(a) === print(b) }
   }
 
-  let added = 0
+  const added: string[] = []
+  const changed: string[] = []
   let removed = 0
-  let changed = 0
-  for (const id of b.ids) if (!a.sig.has(id)) added += 1
+  for (const id of b.ids) if (!a.sig.has(id)) added.push(id)
   for (const id of a.ids) {
     if (!b.sig.has(id)) removed += 1
-    else if (a.sig.get(id) !== b.sig.get(id) || a.parent.get(id) !== b.parent.get(id)) changed += 1
+    else if (a.sig.get(id) !== b.sig.get(id) || a.parent.get(id) !== b.parent.get(id)) changed.push(id)
   }
 
   // 부모와 내용이 같은 것끼리 형제 사이의 자리를 본다 — 가장 긴 공통 순서 밖의 것이 옮겨진 것이다.
@@ -98,10 +120,34 @@ export function diffBodies(from: EditorDoc, to: EditorDoc): BodyDiff {
   for (const [parentId, list] of a.siblings) {
     const before = list.filter((id) => b.sig.has(id) && steady(id))
     const after = (b.siblings.get(parentId) ?? []).filter((id) => a.sig.has(id) && steady(id))
-    changed += before.length - lcsLength(before, after)
+    const kept = lcsKept(before, after)
+    for (const id of before) if (!kept.has(id)) changed.push(id)
   }
 
-  return { added, removed, changed, many: false, same: added + removed + changed === 0 }
+  return { added, changed, removed, many: false, same: added.length + removed + changed.length === 0 }
+}
+
+/** `from`(지금 본문)에서 `to`(되돌릴 본문)가 되려면 무엇이 바뀌는가. */
+export function diffBodies(from: EditorDoc, to: EditorDoc): BodyDiff {
+  const c = compare(from, to)
+  return { added: c.added.length, removed: c.removed, changed: c.changed.length, many: c.many, same: c.same }
+}
+
+export type BodyChanges = {
+  /** `to` 에서 더해진 블록의 id. */
+  readonly added: readonly string[]
+  /** `to` 에서 고쳐진 블록의 id(내용 · 부모 · 형제 자리). */
+  readonly changed: readonly string[]
+  /** `from` 에 있고 `to` 에 없는 블록 수 — 그릴 곳이 없으니 수만. */
+  readonly removed: number
+  /** 상한을 넘어 세지 않았다 — id 는 비어 있다. */
+  readonly many: boolean
+  readonly same: boolean
+}
+
+/** `from`(앞 버전)에서 `to`(이 버전)가 되기까지 `to` 의 어느 블록이 바뀌었는가 — 셈은 `diffBodies` 와 같다(VH-2). */
+export function markBodyChanges(from: EditorDoc, to: EditorDoc): BodyChanges {
+  return compare(from, to)
 }
 
 /** 묻는 상자의 한 줄 — 서버가 준 차이 수를 말로. */

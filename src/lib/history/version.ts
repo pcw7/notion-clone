@@ -28,7 +28,7 @@ import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { isUuid } from '../ids.ts'
 import { fileStorage } from '../file/storage.ts'
 import { readBodyIn } from '../api/block-body.ts'
-import { diffBodies, type BodyDiff } from './body-diff.ts'
+import { diffBodies, markBodyChanges, type BodyChanges, type BodyDiff } from './body-diff.ts'
 
 /** 목록의 상한 — 그보다 오래된 버전은 아직 볼 길이 없다(§7). */
 export const MAX_VERSION_LIST = 200
@@ -189,6 +189,56 @@ export async function diffVersion(ctx: SessionContext, pageId: string, versionId
   const target = readBodyYDoc(ydoc, pageId).doc
   ydoc.destroy()
   return { ok: true, value: diffBodies(found.value.current, target) }
+}
+
+export type VersionChanges = BodyChanges & {
+  /** 바로 앞(더 오래된) 버전 — 없으면 null(가장 오래된 버전). */
+  readonly previousId: string | null
+  /** 앞 버전이 있으나 보관 기간이 지났다 — 견줄 수 없다(건너뛰어 더 앞 버전과 견주지 않는다). */
+  readonly previousExpired: boolean
+}
+
+/**
+ * 이 버전에서 바뀐 곳 — 바로 앞 버전(같은 페이지에서 `through_seq` 가 이보다 작은 것 가운데 가장 큰 것 · 목록의 정렬 키와 같다)과 견준다(VH-2 · F-11-01).
+ * 권한 · 없음 · 만료는 미리보기(`readVersion`)와 같다. 본문 내용은 싣지 않는다 — id 와 수만.
+ */
+export async function versionChanges(ctx: SessionContext, pageId: string, versionId: string): Promise<VersionResult<VersionChanges>> {
+  const found = await withReadTransaction(async (tx) => {
+    const refused = await gate(tx, ctx, pageId)
+    if (refused !== null) return { ok: false, reason: refused } as const
+    if (!isUuid(versionId)) return { ok: false, reason: 'not_found' } as const
+    const row = await tx.queryMaybe<{ state_ref: string; expired: boolean; through_seq: string }>(
+      `SELECT state_ref, expires_at <= now() AS expired, through_seq FROM page_version WHERE id = $1 AND page_id = $2`,
+      [versionId, pageId],
+    )
+    if (row === null) return { ok: false, reason: 'not_found' } as const
+    if (row.expired) return { ok: false, reason: 'expired' } as const
+    const previous = await tx.queryMaybe<{ id: string; state_ref: string; expired: boolean }>(
+      `SELECT id, state_ref, expires_at <= now() AS expired FROM page_version
+        WHERE page_id = $1 AND through_seq < $2 ORDER BY through_seq DESC LIMIT 1`,
+      [pageId, row.through_seq],
+    )
+    return { ok: true, value: { stateRef: row.state_ref, previous } } as const
+  })
+  if (!found.ok) return found
+
+  const none = { added: [], changed: [], removed: 0, many: false, same: false } as const
+  const { previous } = found.value
+  if (previous === null) return { ok: true, value: { ...none, previousId: null, previousExpired: false } }
+  if (previous.expired) return { ok: true, value: { ...none, previousId: previous.id, previousExpired: true } }
+
+  const [thisBytes, prevBytes] = await Promise.all([fileStorage().read(found.value.stateRef), fileStorage().read(previous.state_ref)])
+  if (thisBytes === null) return { ok: false, reason: 'not_found' }
+  // 앞 버전의 바이트가 없다 — 견줄 수 없다(만료와 같이 말한다).
+  if (prevBytes === null) return { ok: true, value: { ...none, previousId: previous.id, previousExpired: true } }
+  const bodyOf = (bytes: Uint8Array): EditorDoc => {
+    const ydoc = new Y.Doc()
+    Y.applyUpdate(ydoc, bytes)
+    const doc = readBodyYDoc(ydoc, pageId).doc
+    ydoc.destroy()
+    return doc
+  }
+  return { ok: true, value: { ...markBodyChanges(bodyOf(prevBytes), bodyOf(thisBytes)), previousId: previous.id, previousExpired: false } }
 }
 
 /** 본문의 하위 페이지 참조 id — 그 블록의 id 가 곧 그 페이지다. */
