@@ -29,7 +29,7 @@ import { gfm, gfmHtml } from 'micromark-extension-gfm'
 import * as Y from 'yjs'
 
 import { sanitizeBlockAttrs } from '../block/props.ts'
-import { TABLE_CELLS_KEY } from '../block/table.ts'
+import { COLUMN_WIDTHS_KEY, TABLE_CELLS_KEY } from '../block/table.ts'
 import type { BlockType } from '../block/types.ts'
 import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { createBodyYDoc, readBodyYDoc } from '../collab/ydoc.ts'
@@ -564,5 +564,98 @@ describe('⑪ 메뉴', () => {
     assert.deepEqual(columns.map((i) => [i.id, i.enabled]), [['column:left', true], ['column:right', true], ['column:remove', true]])
     assert.deepEqual(columns[2]!.action, { kind: 'table_edit', blockId: t.id, change: { kind: 'remove_column', index: 1 } })
     assert.deepEqual(tableAxisMenuItems(state, 'not-a-table', 'row', 0), [])
+  })
+})
+
+describe('⑫ 열 폭(TW-1)', () => {
+  const widths = (state: EditorState) => tablesOf(state)[0]!.properties?.[COLUMN_WIDTHS_KEY] ?? null
+  const setup = (cols: (number | null)[] | null = [100, null, 300]) => {
+    const t = { ...table(row('a', 'b', 'c'), row('d', 'e', 'f')), properties: cols === null ? {} : { [COLUMN_WIDTHS_KEY]: cols } }
+    return { t, state: stateOf([p('앞'), t]) }
+  }
+  const apply = (state: EditorState, id: string, change: TableEdit) => run(state, editTableCommand(id, change, nextId))
+  /** 디스패치된 트랜잭션 수 — 한 번이어야 실행 취소 한 번에 돌아온다. */
+  const dispatches = (state: EditorState, id: string, change: TableEdit): number => {
+    let n = 0
+    editTableCommand(id, change, nextId)(state, () => {
+      n += 1
+    })
+    return n
+  }
+
+  test('★ 어댑터 — 폭이 편집기 노드 · Y.Doc 을 왕복한다(표 속성 그대로)', () => {
+    const { t, state } = setup()
+    state.doc.check()
+    assert.deepEqual(widths(state), [100, null, 300])
+    const ydoc = readBodyYDoc(createBodyYDoc(pmToDoc(state.doc)), nextId())
+    assert.deepEqual(ydoc.fixes, [], '멀쩡한 폭은 고칠 것이 없다')
+    assert.deepEqual(ydoc.doc.blocks[1]!.properties?.[COLUMN_WIDTHS_KEY], [100, null, 300])
+    assert.equal(ydoc.doc.blocks[1]!.id, t.id)
+    assert.deepEqual(validateDoc(pmToDoc(state.doc)), [])
+  })
+
+  test('★ 놓을 때 한 번 — column_widths 는 한 트랜잭션 · 같은 값이면 하지 않는다 · 범위 밖은 null · 길이는 열 수에 맞춘다', () => {
+    const { t, state } = setup(null)
+    assert.equal(dispatches(state, t.id, { kind: 'column_widths', widths: [150, null, null] }), 1)
+    const r = apply(state, t.id, { kind: 'column_widths', widths: [150, 5000, 40, 77] })
+    assert.ok(r.handled)
+    assert.deepEqual(widths(r.state), [150, null, 40])
+    assert.equal(apply(r.state, t.id, { kind: 'column_widths', widths: [150, null, 40] }).handled, false, '같은 값')
+    assert.equal(apply(state, t.id, { kind: 'column_widths', widths: [null, null, null] }).handled, false, '폭이 없는 표에 모두 null')
+    const cleared = apply(r.state, t.id, { kind: 'column_widths', widths: [null, null, null] })
+    assert.ok(cleared.handled)
+    assert.equal(widths(cleared.state), null, '모두 null 이면 키를 뺀다')
+    assert.equal(COLUMN_WIDTHS_KEY in (tablesOf(cleared.state)[0]!.properties ?? {}), false)
+  })
+
+  test('★ 열 넣기 — 넣은 열은 null · 폭은 자기 열을 따라간다(같은 트랜잭션)', () => {
+    const { t, state } = setup()
+    assert.deepEqual(widths(apply(state, t.id, { kind: 'add_column', at: 0 }).state), [null, 100, null, 300])
+    assert.deepEqual(widths(apply(state, t.id, { kind: 'add_column', at: 2 }).state), [100, null, null, 300])
+    assert.deepEqual(widths(apply(state, t.id, { kind: 'add_column', at: 3 }).state), [100, null, 300, null])
+    assert.equal(dispatches(state, t.id, { kind: 'add_column', at: 1 }), 1)
+    const grown = apply(state, t.id, { kind: 'add_column', at: 1 })
+    assert.deepEqual(gridOf(tablesOf(grown.state)[0]!), [['a', '', 'b', 'c'], ['d', '', 'e', 'f']])
+    assert.deepEqual(readBodyYDoc(createBodyYDoc(pmToDoc(grown.state.doc)), nextId()).fixes, [])
+  })
+
+  test('★ 열 지우기 — 그 칸이 빠진다 · 남은 것이 모두 null 이면 키가 빠진다', () => {
+    const { t, state } = setup()
+    assert.deepEqual(widths(apply(state, t.id, { kind: 'remove_column', index: 1 }).state), [100, 300])
+    assert.deepEqual(widths(apply(state, t.id, { kind: 'remove_column', index: 0 }).state), [null, 300])
+    const lone = setup([null, null, 300])
+    assert.equal(widths(apply(lone.state, lone.t.id, { kind: 'remove_column', index: 2 }).state), null)
+    assert.equal(COLUMN_WIDTHS_KEY in (tablesOf(apply(lone.state, lone.t.id, { kind: 'remove_column', index: 2 }).state)[0]!.properties ?? {}), false)
+  })
+
+  test('폭이 없는 표의 열 명령은 속성을 건드리지 않는다(헛 스텝 없음)', () => {
+    const { t, state } = setup(null)
+    const r = apply(state, t.id, { kind: 'add_column', at: 1 })
+    assert.deepEqual(tablesOf(r.state)[0]!.properties, {})
+    assert.equal(r.state.doc.child(0).child(1).child(0).attrs.props[COLUMN_WIDTHS_KEY], undefined)
+  })
+
+  test('★ 정규화 — 열 수와 어긋난 폭은 읽을 때 고친다(길면 자르고 모자라면 null · 모두 null 이면 키를 뺀다)', () => {
+    const read = (cols: unknown) =>
+      readBodyYDoc(createBodyYDoc({ blocks: [{ ...table(row('a', 'b'), row('c', 'd')), properties: { [COLUMN_WIDTHS_KEY]: cols } }] }), nextId())
+    const long = read([100, 200, 300])
+    assert.deepEqual(long.doc.blocks[0]!.properties?.[COLUMN_WIDTHS_KEY], [100, 200])
+    assert.ok(long.fixes.length > 0)
+    assert.deepEqual(read([100]).doc.blocks[0]!.properties?.[COLUMN_WIDTHS_KEY], [100, null])
+    const dropped = read([null, null, 300])
+    assert.equal(COLUMN_WIDTHS_KEY in (dropped.doc.blocks[0]!.properties ?? {}), false)
+    assert.equal(COLUMN_WIDTHS_KEY in (read('가').doc.blocks[0]!.properties ?? {}), false)
+    assert.deepEqual(read([100, null]).fixes, [], '맞는 폭은 고칠 것이 없다')
+  })
+
+  test('동시 편집 — 한쪽이 열을 넣고 한쪽이 폭을 바꿔도 읽는 쪽이 열 수에 맞춘다', () => {
+    const { t, state } = setup([100, null, 300])
+    const grown = apply(state, t.id, { kind: 'add_column', at: 3 }).state
+    const stale = apply(state, t.id, { kind: 'column_widths', widths: [100, 50, 300] }).state
+    // 폭 배열만 낡은 쪽의 것으로(열은 넷) — 읽을 때 넷으로 맞춰진다
+    const merged = pmToDoc(grown.doc)
+    merged.blocks[1]!.properties = { ...merged.blocks[1]!.properties, [COLUMN_WIDTHS_KEY]: widths(stale) }
+    const read = readBodyYDoc(createBodyYDoc(merged), nextId())
+    assert.deepEqual(read.doc.blocks[1]!.properties?.[COLUMN_WIDTHS_KEY], [100, 50, 300, null])
   })
 })

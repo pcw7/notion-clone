@@ -21,7 +21,7 @@ import { EMBED_TYPE } from '@/lib/block/embed-block'
 import { PublicEmbed } from './public-embed'
 import { EQUATION_TYPE, equationExpressionOf } from '@/lib/block/equation'
 import { calloutGlyph } from '@/lib/block/callout'
-import { cellsOf, COLUMN_HEADER_KEY, ROW_HEADER_KEY, TABLE_TYPE } from '@/lib/block/table'
+import { cellsOf, COLUMN_HEADER_KEY, COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths, ROW_HEADER_KEY, TABLE_TYPE } from '@/lib/block/table'
 import { TOC_TYPE, headingsOfBlocks, tocEntries } from '@/lib/block/toc'
 import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
 import { COLUMN_RATIO_KEY, DATABASE_TYPE, PAGE_TYPE } from '@/lib/block/types'
@@ -281,9 +281,16 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
       const columnHeader = props[COLUMN_HEADER_KEY] === true
       const rowHeader = props[ROW_HEADER_KEY] === true
       const rows = (block.children ?? []).map((row) => ({ id: row.id, cells: cellsOf(row.properties) }))
+      // 열 폭(TW-1) — 읽을 때 열 수(가장 긴 행)에 맞춘다. 있으면 고정 배치 + colgroup(편집기와 같은 모양 — `columnWidthsStyle`).
+      const widths = columnWidthsStyle(fitColumnWidths(props[COLUMN_WIDTHS_KEY], Math.max(0, ...rows.map((row) => row.cells.length))))
       return (
         <div className="pub-block pub-table-wrap">
-          <table className="pub-table">
+          <table className="pub-table" style={widths === null ? undefined : { tableLayout: 'fixed', width: widths.total }} data-column-widths={widths === null ? undefined : 'true'}>
+            {widths !== null && (
+              <colgroup>
+                {widths.px.map((w, i) => <col key={i} style={{ width: w }} />)}
+              </colgroup>
+            )}
             <tbody>
               {rows.map((row, r) => (
                 <tr key={row.id}>

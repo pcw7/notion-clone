@@ -3,7 +3,8 @@
  *
  * 정본: 00-canonical-data-model.md §3.4 [보강] 심플 테이블 · 01-block-editor.md F-01-18
  *
- *   · 표(`type='table'`)의 `properties` 는 머리 플래그 둘(`has_column_header` · `has_row_header` — 공개 API 이름). 열 수
+ *   · 표(`type='table'`)의 `properties` 는 머리 플래그 둘(`has_column_header` · `has_row_header` — 공개 API 이름)과 열 폭(`column_widths`
+ *     — TW-1 · 아래). 열 수
  *     (`table_width`)는 저장하지 않는다 — 행의 셀 수가 정한다(모든 행이 같다)
  *   · 행(`type='table_row'`)의 `properties.cells` 는 **RichText[][]**(가로 표시 순서) — 셀은 rich text 만 담는다(블록 없음).
  *     글(title) · 색 · 자식이 없다
@@ -25,6 +26,86 @@ export const ROW_HEADER_KEY = 'has_row_header'
 /** `/표` 가 만드는 크기 — 열 · 행. */
 export const NEW_TABLE_COLUMNS = 3
 export const NEW_TABLE_ROWS = 2
+
+// ── 열 폭(TW-1 · 정본 [보강 TW-1]) ───────────────────────────────────
+
+/** 표의 `properties` 에 사는 열 폭 — 열마다 px 정수 또는 `null`(기본 폭) 의 배열. 모두 null 이면 키가 없다. */
+export const COLUMN_WIDTHS_KEY = 'column_widths'
+/** 열 폭의 바닥 · 천장(px) — 밖이면 null(기본 폭)로 읽는다. 노션의 최소(약 32px)와 맞춘다. */
+export const MIN_COLUMN_WIDTH_PX = 32
+export const MAX_COLUMN_WIDTH_PX = 1200
+/** 기본 폭(px) — 폭을 가진 표(고정 배치)에서 null 열이 그리는 폭. 폭이 없는 표의 셀 최소 폭(`7.5rem`)과 같다. */
+export const DEFAULT_COLUMN_WIDTH_PX = 120
+/** 배열이 이보다 길면 자른다(열 수의 상한이 따로 없어 입력을 묶는 안전장치). */
+const MAX_COLUMN_WIDTH_ENTRIES = 500
+
+export type ColumnWidths = (number | null)[]
+
+function cleanColumnWidth(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null
+  const px = Math.round(raw)
+  return px >= MIN_COLUMN_WIDTH_PX && px <= MAX_COLUMN_WIDTH_PX ? px : null
+}
+
+/**
+ * 열 폭의 모양만 고친다(열 수를 모르는 곳 — 속성 정화) — 배열이 아니면 · 모두 null 이면 `null`(키를 뺀다), 아니면 칸마다 범위 안의
+ * 정수 또는 null.
+ */
+export function cleanColumnWidths(raw: unknown): ColumnWidths | null {
+  if (!Array.isArray(raw)) return null
+  const clean = raw.slice(0, MAX_COLUMN_WIDTH_ENTRIES).map(cleanColumnWidth)
+  return clean.some((w) => w !== null) ? clean : null
+}
+
+/** 열 폭을 열 수에 맞춘다 — 길면 자르고 모자라면 null 로 채운다. 읽을 때 고친다(동시 편집으로 열 수와 어긋날 수 있다). 모두 null 이면 `null`. */
+export function fitColumnWidths(raw: unknown, columns: number): ColumnWidths | null {
+  const clean = cleanColumnWidths(raw)
+  if (clean === null) return null
+  const fit = Array.from({ length: Math.max(0, columns) }, (_, i) => clean[i] ?? null)
+  return fit.some((w) => w !== null) ? fit : null
+}
+
+/** 저장된 값이 `widths` 와 같은 배열인가(키를 다시 쓸지 정한다). */
+export function sameColumnWidths(raw: unknown, widths: readonly (number | null)[]): boolean {
+  return Array.isArray(raw) && raw.length === widths.length && raw.every((w, i) => w === widths[i])
+}
+
+/** 열을 넣은 뒤의 폭 — 넣은 열은 null(기본 폭) · 나머지는 그 열을 따라간다. `columns` 는 넣기 전의 열 수. 모두 null 이면 `null`. */
+export function columnWidthsAfterInsert(raw: unknown, at: number, columns: number): ColumnWidths | null {
+  const fit = fitColumnWidths(raw, columns)
+  if (fit === null) return null
+  fit.splice(Math.min(Math.max(at, 0), fit.length), 0, null)
+  return fit
+}
+
+/** 열을 지운 뒤의 폭 — 그 칸이 빠진다. `columns` 는 지우기 전의 열 수. 남은 것이 모두 null 이면 `null`. */
+export function columnWidthsAfterRemove(raw: unknown, index: number, columns: number): ColumnWidths | null {
+  const fit = fitColumnWidths(raw, columns)
+  if (fit === null) return null
+  fit.splice(index, 1)
+  return fit.some((w) => w !== null) ? fit : null
+}
+
+/** 표 속성에 열 폭을 쓴다(`null` 이면 키를 뺀다) — 새 객체. */
+export function withColumnWidths(props: Readonly<Record<string, unknown>>, widths: readonly (number | null)[] | null): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...props }
+  if (widths === null) delete next[COLUMN_WIDTHS_KEY]
+  else next[COLUMN_WIDTHS_KEY] = [...widths]
+  return next
+}
+
+/**
+ * 폭을 가진 표의 그리기 — `<table>` 의 style 과 열마다 `<col>` 의 style. 폭이 하나라도 있으면 고정 배치(`table-layout: fixed`) ·
+ * 표 폭은 열 폭의 합(null 은 기본 폭)이다 — 편집기 폭보다 넓으면 감싸개가 가로로 스크롤한다. 없으면 null(지금의 자동 배치).
+ */
+export function columnWidthsStyle(
+  widths: readonly (number | null)[] | null,
+): { table: string; cols: string[]; px: number[]; total: number } | null {
+  if (widths === null) return null
+  const px = widths.map((w) => w ?? DEFAULT_COLUMN_WIDTH_PX)
+  const total = px.reduce((a, b) => a + b, 0)
+  return { table: `table-layout: fixed; width: ${total}px`, cols: px.map((w) => `width: ${w}px`), px, total }
+}
 
 /** 행의 셀들 — 배열이 아닌 것은 빈 셀로 읽는다(검증은 `validateTableRow`). */
 export function cellsOf(properties: Readonly<Record<string, unknown>> | undefined): RichTextRun[][] {

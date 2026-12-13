@@ -33,7 +33,7 @@ import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
 import { EMBED_TYPE } from '../block/embed-block.ts'
 import { TOC_TYPE, headingsOfBlocks, tocEntries, type TocEntry } from '../block/toc.ts'
 import { calloutEmojiOf } from '../block/callout.ts'
-import { cellsOf, TABLE_TYPE } from '../block/table.ts'
+import { cellsOf, COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths, TABLE_TYPE } from '../block/table.ts'
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
 import { DATABASE_TYPE, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
@@ -305,7 +305,17 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
       if (rows.length === 0) return ''
       const width = Math.max(1, ...rows.map((cells) => cells.length))
       const line = (cells: readonly string[]): string => `<tr>${Array.from({ length: width }, (_, i) => `<td>${cells[i] ?? ''}</td>`).join('')}</tr>`
-      return ['<table>', '<tbody>', ...rows.map(line), '</tbody>', '</table>'].join('\n')
+      // 열 폭(TW-1) — 있으면 고정 배치 + colgroup(열 수에 맞춰 읽는다). 없으면 지금의 모양.
+      const widths = columnWidthsStyle(fitColumnWidths(block.properties?.[COLUMN_WIDTHS_KEY], width))
+      if (widths === null) return ['<table>', '<tbody>', ...rows.map(line), '</tbody>', '</table>'].join('\n')
+      return [
+        `<table style="${widths.table}">`,
+        `<colgroup>${widths.cols.map((col) => `<col style="${col}">`).join('')}</colgroup>`,
+        '<tbody>',
+        ...rows.map(line),
+        '</tbody>',
+        '</table>',
+      ].join('\n')
     }
 
     case EQUATION_TYPE: {

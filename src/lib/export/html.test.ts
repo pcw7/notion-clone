@@ -156,6 +156,16 @@ describe('블록 종류', () => {
     assert.match(out, /\[버튼: 실행\]/)
   })
 
+  test('★ 표의 열 폭(TW-1) — 있으면 고정 배치 + colgroup(열 수에 맞춘다 · null 은 기본 폭) · 없으면 지금의 모양', () => {
+    const row = (...cells: string[]): EditorBlock => ({ ...block('table_row'), properties: { cells: cells.map((c) => [textRun(c)]) } }) as EditorBlock
+    const withWidths = (widths: unknown): string =>
+      html([{ ...block('table', '', { children: [row('가', '나'), row('다', '라')] }), properties: { column_widths: widths } } as EditorBlock]).html
+    const out = withWidths([200, null, 999])
+    assert.match(out, /<table style="table-layout: fixed; width: 320px">\n<colgroup><col style="width: 200px"><col style="width: 120px"><\/colgroup>\n<tbody>/)
+    assert.match(withWidths([null, null]), /<table>\n<tbody>/, '모두 null 이면 폭 없는 표')
+    assert.match(withWidths('x'), /<table>\n<tbody>/)
+  })
+
   test('이미지 · 파일 — 주소는 MarkdownLinks 가 준 것 그대로(새 주소를 만들지 않는다)', () => {
     const image = { ...block('image'), properties: { source: { type: 'external', url: 'https://img.example/a.png' } }, format: { alt_text: '그림' } } as EditorBlock
     const file = { ...block('file'), properties: { source: { type: 'external', url: 'https://f.example/doc.pdf' } } } as EditorBlock
