@@ -8539,6 +8539,22 @@ try {
       if (needles.every((n) => def.includes(n))) ok(`${name} — 있다(0199)`)
       else fail(`${name} 가 다르다: ${def}`)
     }
+
+    // RQ-3(0201) — 멤버 추가 요청: 들일 사람의 이메일 칸 · 대기 요청의 유일성 · 감사 종류
+    const addMember = `INSERT INTO access_request (id, workspace_id, kind, requester_id, invitee_email, status) VALUES ($1, $2, $3, $4, $5, 'pending')`
+    const addMemberId = randomUUID()
+    await client.query(addMember, [addMemberId, wsId, 'add_member', userId, 'Invitee-Probe@Example.com'])
+    ok('RQ-3 멤버 추가 요청 한 줄이 들어간다(0201)')
+    await rejectsBy('RQ-3 이메일 없는 add_member', addMember, [randomUUID(), wsId, 'add_member', userId, null], 'ck_access_request_invitee')
+    await rejectsBy('RQ-3 이메일 있는 join_workspace(멤버 추가 요청이 아닌 종류)', addMember, [randomUUID(), wsId, 'join_workspace', userId, 'x@example.com'], 'ck_access_request_invitee')
+    await rejectsBy('RQ-3 요청한 사람 없는 add_member', addMember, [randomUUID(), wsId, 'add_member', null, 'nobody@example.com'], 'ck_access_request_add_member_requester')
+    await rejectsBy('★ RQ-3 같은 이메일(대소문자만 다르다)의 둘째 대기 요청', addMember, [randomUUID(), wsId, 'add_member', userId, 'invitee-probe@example.com'], 'ux_access_request_add_member_pending')
+    await client.query(`UPDATE access_request SET status = 'ignored', decided_by = $2, decided_at = now() WHERE id = $1`, [addMemberId, userId])
+    await client.query(addMember, [randomUUID(), wsId, 'add_member', userId, 'invitee-probe@example.com'])
+    ok('RQ-3 처리된 뒤에는 같은 이메일로 다시 요청할 수 있다')
+    await client.query(put, [randomUUID(), wsId, 'workspace.member_add_requested'])
+    ok('RQ-3 감사 이벤트 workspace.member_add_requested 가 들어간다(0201)')
+    await rejectsBy('RQ-3 모르는 member 감사 이벤트', put, [randomUUID(), wsId, 'member.add_request'], 'ck_audit_event_type')
   }
 
   await client.query('ROLLBACK')

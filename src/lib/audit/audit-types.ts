@@ -37,6 +37,8 @@ export const AUDIT_EVENT_TYPES = [
   'moderation.page_reinstated',
   'moderation.publishing_blocked',
   'moderation.publishing_unblocked',
+  // 멤버 추가 요청(RQ-3 · F-06-15) — 요청이 만들어진 때 한 줄. 메시지 글은 싣지 않는다(들일 이메일은 초대 이벤트가 싣는 만큼만)
+  'workspace.member_add_requested',
 ] as const
 export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number]
 

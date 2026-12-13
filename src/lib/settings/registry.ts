@@ -319,6 +319,19 @@ export const SETTINGS = [
     editors: OWNER,
   },
   {
+    // 멤버 추가 요청(RQ-3 · F-06-15) — 06 *"Allow members to request adding other members"*. 판정은 `member-request.ts` 의 `requestAddMember` 가 읽는다
+    key: 'workspace.allow_member_request_add_members',
+    scope: 'workspace',
+    section: 'workspace.security',
+    label: '멤버의 멤버 추가 요청',
+    description:
+      '멤버가 다른 사람을 들여 달라고 요청할 수 있다. 끄면 새 요청을 받지 않습니다(멤버의 요청 화면도 사라집니다). 이미 들어온 요청은 소유자 · ' +
+      '멤버 관리자가 계속 처리합니다.',
+    control: { kind: 'toggle' },
+    viewers: OWNER,
+    editors: OWNER,
+  },
+  {
     // 스킬을 만들 수 있는 사람(SK-2 · F-10-19) — 판정은 `block/page-skill.ts` 의 `setPageSkillIn` 이 읽는다(앱 화면 · MCP 가 같은 명령)
     key: 'workspace.skill_creators',
     scope: 'workspace',

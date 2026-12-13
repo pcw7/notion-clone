@@ -84,88 +84,117 @@ export async function createEmailInvite(
   ctx: SessionContext,
   input: CreateInviteInput,
 ): Promise<CreateInviteOutcome> {
+  return withTransaction((tx) => createEmailInviteIn(tx, ctx, input))
+}
+
+/**
+ * 초대 발급의 본체 — 부르는 쪽의 트랜잭션 안에서(멤버 추가 요청의 허락이 요청 닫기와 같은 트랜잭션에서 초대를 만든다 · RQ-3).
+ * 판정 · 규칙은 `createEmailInvite` 와 같다 — 초대한 사람의 멤버십을 지금 다시 읽는다. 쓴 뒤에 거부를 돌려주지 않는다(거부는 모두 쓰기 앞).
+ */
+export async function createEmailInviteIn(tx: Tx, ctx: SessionContext, input: CreateInviteInput): Promise<CreateInviteOutcome> {
   if (!isLoginSession(ctx)) return { ok: false, reason: 'forbidden' }
 
   const email = input.email.trim()
 
-  return withTransaction(async (tx) => {
-    // 초대 권한은 역할로 판정한다. ACL 은 페이지 축이고 멤버십은 워크스페이스 축이라 acl_entry 를 거치지 않는다.
-    const inviter = await tx.queryMaybe<{ role: string }>(
-      `SELECT role FROM workspace_member WHERE workspace_id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
-      [ctx.workspaceId, ctx.userId],
+  // 초대 권한은 역할로 판정한다. ACL 은 페이지 축이고 멤버십은 워크스페이스 축이라 acl_entry 를 거치지 않는다.
+  const inviter = await tx.queryMaybe<{ role: string }>(
+    `SELECT role FROM workspace_member WHERE workspace_id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
+    [ctx.workspaceId, ctx.userId],
+  )
+  if (inviter === null || !CAN_INVITE.has(inviter.role)) {
+    return { ok: false, reason: 'forbidden' } as const
+  }
+  // 관리 역할(owner · membership_admin)로 들이는 것은 owner 만(정본 §3.3 [보강] 멤버 내보내기 · 역할 바꾸기 ① · 10o-1) — 전에는
+  // membership_admin 이 다른 사람을 owner 로 초대할 수 있었다(자기보다 높은 역할을 만드는 길)
+  if ((input.role === 'owner' || input.role === 'membership_admin') && inviter.role !== 'owner') {
+    return { ok: false, reason: 'forbidden' } as const
+  }
+  const workspaceId: string = ctx.workspaceId
+  const inviterUserId: string = ctx.userId
+
+  // 이미 멤버인가. 이메일이 그 계정의 **별칭**일 수도 있으므로 주소 → 계정 해석을 지난다(AC-2 · 정본 [보강 AC-0] ④).
+  // (F-14-10 엣지 케이스: "초대된 주소가 이미 그 계정의 별칭 → 이미 멤버로 판정.
+  //  좌석 중복 금지") 멤버가 아닌 계정의 주소(대표 · 별칭)와 아무의 것도 아닌 주소는 응답이 같다 — 초대는 주소로 기다린다.
+  const account = await resolveUserByEmail(email, { tx })
+  const member =
+    account === null
+      ? null
+      : await tx.queryMaybe<{ status: string }>(`SELECT status FROM workspace_member WHERE workspace_id = $1 AND user_id = $2`, [
+          workspaceId,
+          account.userId,
+        ])
+  if (member && member.status === 'active') {
+    return { ok: false, reason: 'already_member' } as const
+  }
+
+  // 대기 중인 초대가 이미 있으면 역할만 갱신한다.
+  // (F-14-10: "초대 수락 전 관리자가 역할 변경 → pending 초대의 role 을 갱신")
+  // 게스트의 대기 초대(7g-1)는 다른 초대다 — 페이지 하나를 받는 초대를 워크스페이스 멤버 초대로 바꾸지 않는다.
+  const pending = await tx.queryMaybe<{ id: string }>(
+    `SELECT id FROM workspace_invite
+      WHERE workspace_id = $1 AND email = $2 AND role <> 'guest'
+        AND revoked_at IS NULL AND accepted_at IS NULL
+        AND (expires_at IS NULL OR expires_at > now())`,
+    [workspaceId, email],
+  )
+
+  const token = randomBytes(32).toString('base64url')
+
+  if (pending) {
+    // 토큰도 새로 발급한다 — 이전 메일의 링크는 무효가 된다.
+    // 역할이 바뀐 초대를 옛 링크로 수락할 수 있으면 안 된다.
+    await tx.query(
+      `UPDATE workspace_invite
+          SET role = $2, token_hash = $3, created_by = $4, created_at = now(),
+              expires_at = now() + ($5 || ' days')::interval
+        WHERE id = $1`,
+      [pending.id, input.role, hashInviteToken(token), inviterUserId, String(INVITE_TTL_DAYS)],
     )
-    if (inviter === null || !CAN_INVITE.has(inviter.role)) {
-      return { ok: false, reason: 'forbidden' } as const
-    }
-    // 관리 역할(owner · membership_admin)로 들이는 것은 owner 만(정본 §3.3 [보강] 멤버 내보내기 · 역할 바꾸기 ① · 10o-1) — 전에는
-    // membership_admin 이 다른 사람을 owner 로 초대할 수 있었다(자기보다 높은 역할을 만드는 길)
-    if ((input.role === 'owner' || input.role === 'membership_admin') && inviter.role !== 'owner') {
-      return { ok: false, reason: 'forbidden' } as const
-    }
-    const workspaceId: string = ctx.workspaceId
-    const inviterUserId: string = ctx.userId
+    await auditInvited(tx, workspaceId, inviterUserId, pending.id, email, input.role, true)
+    return { ok: true, inviteId: pending.id, token } as const
+  }
 
-    // 이미 멤버인가. 이메일이 그 계정의 **별칭**일 수도 있으므로 주소 → 계정 해석을 지난다(AC-2 · 정본 [보강 AC-0] ④).
-    // (F-14-10 엣지 케이스: "초대된 주소가 이미 그 계정의 별칭 → 이미 멤버로 판정.
-    //  좌석 중복 금지") 멤버가 아닌 계정의 주소(대표 · 별칭)와 아무의 것도 아닌 주소는 응답이 같다 — 초대는 주소로 기다린다.
-    const account = await resolveUserByEmail(email, { tx })
-    const member =
-      account === null
-        ? null
-        : await tx.queryMaybe<{ status: string }>(`SELECT status FROM workspace_member WHERE workspace_id = $1 AND user_id = $2`, [
-            workspaceId,
-            account.userId,
-          ])
-    if (member && member.status === 'active') {
-      return { ok: false, reason: 'already_member' } as const
-    }
+  const row = await tx.queryOne<{ id: string }>(
+    `INSERT INTO workspace_invite
+       (id, workspace_id, kind, email, token_hash, role, created_by, created_at, expires_at)
+     VALUES (gen_random_uuid(), $1, 'email', $2, $3, $4, $5, now(),
+             now() + ($6 || ' days')::interval)
+     RETURNING id`,
+    [
+      workspaceId,
+      email,
+      hashInviteToken(token),
+      input.role,
+      inviterUserId,
+      String(INVITE_TTL_DAYS),
+    ],
+  )
 
-    // 대기 중인 초대가 이미 있으면 역할만 갱신한다.
-    // (F-14-10: "초대 수락 전 관리자가 역할 변경 → pending 초대의 role 을 갱신")
-    // 게스트의 대기 초대(7g-1)는 다른 초대다 — 페이지 하나를 받는 초대를 워크스페이스 멤버 초대로 바꾸지 않는다.
-    const pending = await tx.queryMaybe<{ id: string }>(
-      `SELECT id FROM workspace_invite
-        WHERE workspace_id = $1 AND email = $2 AND role <> 'guest'
-          AND revoked_at IS NULL AND accepted_at IS NULL
-          AND (expires_at IS NULL OR expires_at > now())`,
-      [workspaceId, email],
-    )
+  await auditInvited(tx, workspaceId, inviterUserId, row.id, email, input.role, false)
+  return { ok: true, inviteId: row.id, token } as const
+}
 
-    const token = randomBytes(32).toString('base64url')
-
-    if (pending) {
-      // 토큰도 새로 발급한다 — 이전 메일의 링크는 무효가 된다.
-      // 역할이 바뀐 초대를 옛 링크로 수락할 수 있으면 안 된다.
-      await tx.query(
-        `UPDATE workspace_invite
-            SET role = $2, token_hash = $3, created_by = $4, created_at = now(),
-                expires_at = now() + ($5 || ' days')::interval
-          WHERE id = $1`,
-        [pending.id, input.role, hashInviteToken(token), inviterUserId, String(INVITE_TTL_DAYS)],
-      )
-      await auditInvited(tx, workspaceId, inviterUserId, pending.id, email, input.role, true)
-      return { ok: true, inviteId: pending.id, token } as const
-    }
-
-    const row = await tx.queryOne<{ id: string }>(
-      `INSERT INTO workspace_invite
-         (id, workspace_id, kind, email, token_hash, role, created_by, created_at, expires_at)
-       VALUES (gen_random_uuid(), $1, 'email', $2, $3, $4, $5, now(),
-               now() + ($6 || ' days')::interval)
-       RETURNING id`,
-      [
-        workspaceId,
-        email,
-        hashInviteToken(token),
-        input.role,
-        inviterUserId,
-        String(INVITE_TTL_DAYS),
-      ],
-    )
-
-    await auditInvited(tx, workspaceId, inviterUserId, row.id, email, input.role, false)
-    return { ok: true, inviteId: row.id, token } as const
-  })
+/**
+ * 이 이메일이 지금 이 워크스페이스에서 어떤 상태인가 — `member`(이미 활성 멤버 · 별칭 포함 AC-2) · `invited`(대기 중인 멤버 초대가 있다 —
+ * 게스트의 대기 초대는 다른 초대라 세지 않는다) · null. 멤버 추가 요청이 만들 때와 허락할 때 같이 묻는다(RQ-3).
+ */
+export async function emailStateIn(tx: Tx, workspaceId: string, email: string): Promise<'member' | 'invited' | null> {
+  const account = await resolveUserByEmail(email, { tx })
+  if (account !== null) {
+    const member = await tx.queryMaybe<{ status: string }>(`SELECT status FROM workspace_member WHERE workspace_id = $1 AND user_id = $2`, [
+      workspaceId,
+      account.userId,
+    ])
+    if (member !== null && member.status === 'active') return 'member'
+  }
+  const pending = await tx.queryMaybe<{ id: string }>(
+    `SELECT id FROM workspace_invite
+      WHERE workspace_id = $1 AND email = $2 AND role <> 'guest'
+        AND revoked_at IS NULL AND accepted_at IS NULL
+        AND (expires_at IS NULL OR expires_at > now())`,
+    [workspaceId, email],
+  )
+  return pending === null ? null : 'invited'
 }
 
 /** 감사 로그(F-11-12 — 6d-1) — 누구를 들이려 했는가가 감사의 목적이라 받는 주소를 남긴다. */

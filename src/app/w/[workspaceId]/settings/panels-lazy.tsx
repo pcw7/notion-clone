@@ -38,4 +38,6 @@ export const InviteForm = dynamic(() => import('../invite-form').then((m) => m.I
 export const DeleteWorkspacePanel = dynamic(() => import('../delete-workspace-panel').then((m) => m.DeleteWorkspacePanel))
 export const LeavePanel = dynamic(() => import('../leave-panel').then((m) => m.LeavePanel))
 export const MemberPanel = dynamic(() => import('../member-panel').then((m) => m.MemberPanel))
+export const MemberRequestForm = dynamic(() => import('../member-request-form').then((m) => m.MemberRequestForm))
+export const MemberRequestList = dynamic(() => import('../member-request-list').then((m) => m.MemberRequestList))
 export const PendingInviteList = dynamic(() => import('../pending-invite-list').then((m) => m.PendingInviteList))
