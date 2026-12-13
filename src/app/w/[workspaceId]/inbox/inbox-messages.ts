@@ -5,6 +5,7 @@
  * 복제하지 않는다). 속성이 없어졌으면 "리마인더"만. [보강] 담당 알림 ⑤ — 같은 태도로 회원님을 넣은 사람 속성의 지금 이름.
  */
 
+import { takedownReasonText } from '../../../../lib/moderation/takedown-reasons.ts'
 import { REPEAT_PAUSE_TEXT, REPEAT_RESUME_HINT } from '../../../../lib/database/repeat-summary.ts'
 
 /** 리마인더 알림의 한 줄. 리마인더가 아니면(서버가 null 을 준다) null. */
@@ -74,6 +75,18 @@ export function repeatPauseInboxLine(pause: { readonly templateTitle: string; re
   const why = (REPEAT_PAUSE_TEXT as Readonly<Record<string, string>>)[pause.reason]
   const where = databaseTitle === '' ? '' : `${databaseTitle} · `
   return `${where}${name}의 반복이 멈췄습니다${why === undefined ? '' : ` — ${why}`}. ${REPEAT_RESUME_HINT}.`
+}
+
+/**
+ * 운영 조치 알림의 글(MN-1) — 내렸다: "운영 정책에 따라 이 페이지의 웹 공개가 내려졌습니다 — 까닭: 스팸." · 되살렸다: "이 페이지를 다시 웹에 공개할 수
+ * 있습니다." 까닭은 코드의 고정 문구다(운영자의 메모가 아니다 — 어디에도 담기지 않는다). 운영 조치 알림이 아니면 null.
+ */
+export function moderationInboxLine(kind: string, moderation: { readonly reason: string | null } | null): string | null {
+  if (moderation === null) return null
+  if (kind === 'page_reinstated') return '이 페이지를 다시 웹에 공개할 수 있습니다.'
+  if (kind !== 'page_taken_down') return null
+  const why = takedownReasonText(moderation.reason)
+  return `운영 정책에 따라 이 페이지의 웹 공개가 내려졌습니다${why === null ? '' : ` — 까닭: ${why}`}. 이의가 있으면 운영자에게 문의하세요.`
 }
 
 /** 검증 만료 알림의 글(VF-3) — 행 제목은 줄 머리의 링크가 보인다. */

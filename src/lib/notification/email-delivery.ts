@@ -46,6 +46,9 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
   suggestion: '제안',
   access_requested: '접근 요청',
   access_granted: '접근 허락',
+  // 운영 조치(MN-1) — 접근 요청과 같은 범주: 그 사람들에게 온 일이라 구독과 무관하게 같은 메일 규칙(5분 지연 · 읽으면 취소 · 건수만)을 탄다
+  page_taken_down: '운영 조치',
+  page_reinstated: '운영 조치',
 }
 
 export type Mailer = (mail: NotificationDigestMail) => Promise<void>

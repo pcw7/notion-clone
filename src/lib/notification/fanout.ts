@@ -59,6 +59,9 @@ export const NOTIFICATION_KINDS = [
   'verification_expired',
   // 반복 템플릿이 멈췄다(RP-3 · 0176) — 정한 사람(떠났으면 표의 구조를 고칠 수 있는 사람)에게 멈출 때마다 한 번.
   'template_repeat_paused',
+  // 운영자가 이 페이지의 웹 공개를 내렸다 · 되살렸다(MN-1 · 0200) — 페이지를 공유할 수 있는 사람(접근 요청의 승인자)에게 조치마다 한 번.
+  'page_taken_down',
+  'page_reinstated',
 ] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 
@@ -262,6 +265,42 @@ export async function notifyAccessGranted(
     payload: { request_id: event.requestId },
   })
   await insertNotifications(tx, ctx, event.pageId, activity.id, 'access_granted', accessGrantedGroupKey(event.pageId), [event.requesterId])
+}
+
+// ── 운영 조치 (MN-1 · F-17-09) ───────────────────────────────────────────
+
+/** 한 페이지의 운영 조치 알림을 조회 시점에 한 줄로 접는 열쇠. 내림과 되살림은 따로 선다(다른 일이다). */
+export const moderationGroupKey = (action: 'taken_down' | 'reinstated', pageId: string): string => `moderation:${action}:${pageId}`
+
+/**
+ * 운영자가 페이지의 웹 공개를 내렸다 · 되살렸다 — 그 페이지를 공유할 수 있는 사람들의 인박스로(정본 §3.3 [보강 MN-1]). 조치와 같은 트랜잭션에서.
+ *
+ * **행위자는 없다**(`userId: null`) — 운영자는 워크스페이스의 주체가 아니다. 활동 이벤트의 payload 는 까닭 코드 하나뿐이다: 운영자 이름 · 메모 ·
+ * 신고 내용 · 신고자는 어디에도 싣지 않는다. 구독 · 뮤트와 무관하다(접근 요청과 같다 — 그 사람들에게 온 일이다).
+ *
+ * @returns 만든 알림 수. 받을 사람이 없어도 이벤트는 남는다.
+ */
+export async function notifyModerationAction(
+  tx: Tx,
+  ctx: ActivityActor,
+  event: { readonly pageId: string; readonly action: 'taken_down' | 'reinstated'; readonly reason: string | null; readonly recipients: readonly string[] },
+): Promise<number> {
+  const activity = await recordActivity(tx, ctx, {
+    pageId: event.pageId,
+    type: event.action === 'taken_down' ? 'moderation.taken_down' : 'moderation.reinstated',
+    payload: event.reason === null ? {} : { reason: event.reason },
+  })
+  const recipients = [...new Set(event.recipients)]
+  await insertNotifications(
+    tx,
+    ctx,
+    event.pageId,
+    activity.id,
+    event.action === 'taken_down' ? 'page_taken_down' : 'page_reinstated',
+    moderationGroupKey(event.action, event.pageId),
+    recipients,
+  )
+  return recipients.length
 }
 
 // ── 공유 초대 (SN-1 · F-11-07) ──────────────────────────────────────────

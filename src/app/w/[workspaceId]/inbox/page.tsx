@@ -57,6 +57,7 @@ function toRow(item: Awaited<ReturnType<typeof listInboxPage>>['items'][number])
     invite: item.invite,
     suggestion: item.suggestion,
     repeatPause: item.repeatPause,
+    moderation: item.moderation,
     muted: item.muted,
   }
 }

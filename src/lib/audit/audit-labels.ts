@@ -8,6 +8,7 @@
  */
 
 import { withViaApi } from '../api/via-api.ts'
+import { takedownReasonText } from '../moderation/takedown-reasons.ts'
 import type { AuditEventType, AuditRow } from './audit-types.ts'
 
 export const AUDIT_TYPE_LABEL: Readonly<Record<AuditEventType, string>> = {
@@ -32,6 +33,10 @@ export const AUDIT_TYPE_LABEL: Readonly<Record<AuditEventType, string>> = {
   'admin_role.deleted': '관리 역할 삭제',
   'admin_role.assigned': '관리 역할 줌',
   'admin_role.revoked': '관리 역할 거둠',
+  'moderation.page_taken_down': '운영 조치 — 페이지 웹 공개 내림',
+  'moderation.page_reinstated': '운영 조치 — 페이지 웹 공개 되살림',
+  'moderation.publishing_blocked': '운영 조치 — 웹 게시 막음',
+  'moderation.publishing_unblocked': '운영 조치 — 웹 게시 막음 풂',
 }
 
 const SECURITY_CHANGE: Readonly<Record<string, string>> = {
@@ -180,11 +185,26 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
       const caps = Array.isArray(m.caps) ? m.caps.filter((c): c is string => typeof c === 'string').join(', ') : ''
       return [typeof m.name === 'string' ? `"${m.name}"` : '', caps].filter((x) => x !== '').join(' · ')
     }
+    case 'moderation.page_taken_down':
+      return takedownReasonText(m.reason) ?? ''
+    case 'moderation.page_reinstated':
+    case 'moderation.publishing_unblocked':
+      return ''
+    case 'moderation.publishing_blocked': {
+      // 까닭(고정 문구) · 내린 공개 링크와 닫은 폼의 수 — 함수가 아는 것만
+      const counts = [
+        typeof m.unpublishedPages === 'number' ? `게시 ${m.unpublishedPages}개 내림` : '',
+        typeof m.closedForms === 'number' ? `폼 ${m.closedForms}개 닫음` : '',
+      ]
+      return [takedownReasonText(m.reason) ?? '', ...counts].filter((x) => x !== '').join(' · ')
+    }
   }
 }
 
 /** 누가 — 이름(메일). 행위자가 없으면(시스템) "시스템". 개인 토큰으로 한 일이면 뒤에 "(API 로)"(AC-4 — 화면 · CSV 가 같다). */
-export function auditActor(row: Pick<AuditRow, 'actor'>): string {
+export function auditActor(row: Pick<AuditRow, 'actor' | 'type'>): string {
+  // 운영자의 조치는 행위자가 없다 — 워크스페이스의 사람이 아니라 "운영팀"(MN-1)
+  if (row.type.startsWith('moderation.')) return '운영팀'
   const { name, email, viaApi } = row.actor
   if (name === null && email === null) return '시스템'
   return withViaApi(email === null ? (name ?? '') : `${name ?? ''} (${email})`, viaApi)

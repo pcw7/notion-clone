@@ -41,7 +41,7 @@ import Link from '@/app/link'
 
 import type { PageIcon } from '@/lib/block/page-icon'
 import { accessInboxLine, inboxHref } from '../access-request-messages'
-import { assignmentInboxLine, automationInboxLabel, automationInboxLine, inviteInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine, verificationInboxLine } from './inbox-messages'
+import { assignmentInboxLine, automationInboxLabel, automationInboxLine, inviteInboxLine, moderationInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine, verificationInboxLine } from './inbox-messages'
 import { PageIconView } from '../page-icon-view'
 
 export type InboxRow = {
@@ -73,6 +73,8 @@ export type InboxRow = {
   suggestion?: { accepted: boolean } | null
   /** 반복 템플릿의 멈춤(RP-3) — 멈춘 템플릿의 지금 이름과 까닭 코드. 줄의 페이지는 표다. 다른 알림은 null. */
   repeatPause?: { templateTitle: string; reason: string } | null
+  /** 운영 조치(MN-1) — 내린 까닭 코드(되살림은 null). 다른 알림은 null. */
+  moderation?: { reason: string | null } | null
   /** 내가 이 페이지의 알림을 껐는가(NM-2) — 서버가 내 구독 행에서 읽어 준다. */
   muted: boolean
 }
@@ -97,6 +99,8 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
   automation: '자동화',
   verification_expired: '검증 만료',
   template_repeat_paused: '반복 멈춤',
+  page_taken_down: '운영팀',
+  page_reinstated: '운영팀',
   suggestion: '제안',
 }
 
@@ -340,6 +344,7 @@ export function InboxList({
                   inviteInboxLine(item.invite ?? null, item.pageTitle) ??
                   verificationInboxLine(item.kind) ??
                   repeatPauseInboxLine(item.repeatPause ?? null, item.pageTitle) ??
+                  moderationInboxLine(item.kind, item.moderation ?? null) ??
                   suggestionInboxLine(item.suggestion ?? null, item.preview) ??
                   (item.deleted ? <span className="text-neutral-400">삭제된 코멘트</span> : (item.preview ?? ''))}
               </p>

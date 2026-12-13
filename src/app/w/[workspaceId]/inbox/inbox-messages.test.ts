@@ -8,7 +8,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { assignmentInboxLine, automationInboxLabel, automationInboxLine, inviteInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine } from './inbox-messages.ts'
+import { assignmentInboxLine, automationInboxLabel, automationInboxLine, inviteInboxLine, moderationInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine } from './inbox-messages.ts'
+
+test('⑥ 운영 조치(MN-1) — 아니면 null · 내렸다는 까닭 문구와 함께 · 모르는 까닭은 까닭 없이 · 되살렸다 · 모르는 종류는 null', () => {
+  assert.equal(moderationInboxLine('page_taken_down', null), null)
+  assert.equal(
+    moderationInboxLine('page_taken_down', { reason: 'spam' }),
+    '운영 정책에 따라 이 페이지의 웹 공개가 내려졌습니다 — 까닭: 스팸. 이의가 있으면 운영자에게 문의하세요.',
+  )
+  assert.equal(
+    moderationInboxLine('page_taken_down', { reason: 'constructor' }),
+    '운영 정책에 따라 이 페이지의 웹 공개가 내려졌습니다. 이의가 있으면 운영자에게 문의하세요.',
+  )
+  assert.equal(moderationInboxLine('page_reinstated', { reason: null }), '이 페이지를 다시 웹에 공개할 수 있습니다.')
+  assert.equal(moderationInboxLine('mention', { reason: null }), null)
+})
 
 test('⑤ 반복 멈춤(RP-3) — 아니면 null · 표 · 템플릿 · 까닭 · 이어지는 법 · 이름이 없으면 "템플릿" · 모르는 까닭은 까닭 없이', () => {
   assert.equal(repeatPauseInboxLine(null, '할 일'), null)

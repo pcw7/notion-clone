@@ -122,6 +122,11 @@ export type InboxItem = {
    */
   readonly repeatPause: { readonly templateTitle: string; readonly reason: string } | null
   /**
+   * 운영 조치(MN-1 · `page_taken_down` · `page_reinstated`) — 내린 까닭 코드(되살리기는 null). 운영자 이름 · 메모는 어디에도 없다 — 행위자 자리는
+   * 화면이 "운영팀" 이라고 말한다. 다른 알림은 null.
+   */
+  readonly moderation: { readonly reason: string | null } | null
+  /**
    * 내가 이 페이지의 알림을 껐는가(NM-2 · 정본 §3.8 [보강 NM-2] ①) — 내 `subscription` 이 `none` 이면 참, 행이 없거나 다른 수준이면 거짓.
    * 같은 질의에서 함께 읽는다(항목마다 따로 묻지 않는다).
    */
@@ -342,6 +347,10 @@ export async function listInboxPage(ctx: SessionContext, options: ListInboxOptio
                   typeof event?.payload.template_id === 'string' ? (titles.get(event.payload.template_id)?.title ?? '') : '',
                 reason: typeof event?.payload.reason === 'string' ? event.payload.reason : '',
               }
+            : null,
+        moderation:
+          g.kind === 'page_taken_down' || g.kind === 'page_reinstated'
+            ? { reason: typeof event?.payload.reason === 'string' ? event.payload.reason : null }
             : null,
         muted: g.muted,
       }
