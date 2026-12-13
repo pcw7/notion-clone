@@ -46,6 +46,7 @@ import { APP_ORIGIN, cookieOf, holdableFeed, join, ready, startServer, waitFor, 
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import {
   discardedNotice,
+  isDowngradeReason,
   memoryPendingEditStore,
   openCollabConnection,
   rejectionAction,
@@ -534,6 +535,35 @@ describe('닫힌 이유 → 하는 일', () => {
     assert.equal(rejectionAction('unavailable'), 'retry')
     assert.equal(rejectionAction('upgraded'), 'upgrade', '권한이 올랐다 — 버리지 않고 곧바로(10n-67)')
     assert.equal(rejectionAction('forbidden_origin'), 'misconfigured')
+  })
+
+  test('권한이 내려간 까닭은 forbidden 뿐이다 — 다른 reopen 까닭은 내림이 아니다(PU-2)', () => {
+    assert.equal(isDowngradeReason('forbidden'), true)
+    for (const reason of ['too_large', 'doc_too_large', 'invalid_update', 'suggest_only', 'upgraded', 'not_found', 'unavailable', '처음 보는 이유']) {
+      assert.equal(isDowngradeReason(reason), false, reason)
+    }
+  })
+
+  test('★ 내림 알림은 forbidden 으로 닫힐 때만 불린다(PU-2)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { workspaceId, owner, pageId } = await fixture()
+    const running = await startServer(t)
+    let downgraded = 0
+    const me = await open(t, running, owner, { workspaceId, pageId }, memoryPendingEditStore(), { offline: false }, { onDowngraded: () => void downgraded++ })
+    await waitFor('연결', settled(me))
+    const serverConnections = () => [...running.server.hocuspocus.documents.values()].flatMap((document) => document.getConnections())
+    await waitFor('서버가 연결을 문서에 올렸다', () => serverConnections().length === 1)
+
+    let sockets = me.wire.sockets.length
+    for (const connection of serverConnections()) connection.close({ code: 4403, reason: 'too_large' })
+    await waitFor('다시 붙었다', () => me.wire.sockets.length > sockets && settled(me)())
+    assert.equal(downgraded, 0, '다른 reopen 까닭에서는 부르지 않는다')
+
+    await waitFor('서버가 연결을 문서에 올렸다', () => serverConnections().length === 1)
+    sockets = me.wire.sockets.length
+    for (const connection of serverConnections()) connection.close({ code: 4403, reason: 'forbidden' })
+    await waitFor('다시 붙었다', () => me.wire.sockets.length > sockets && settled(me)())
+    assert.equal(downgraded, 1)
   })
 })
 

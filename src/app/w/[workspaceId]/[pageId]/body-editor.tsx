@@ -2110,6 +2110,10 @@ export function BodyEditor({
         onUpgraded: () => {
           if (!disposed) refreshRef.current()
         },
+        // 권한이 내려갔다(PU-2) — 편집기는 바로 읽기 전용이 되고, 서버가 그리는 것(머리의 "잠김" · 잠금 배너)은 다시 받아야 선다
+        onDowngraded: () => {
+          if (!disposed) refreshRef.current()
+        },
         onDiscarded: (discarded: DiscardedDoc) => {
           if (!discarded.unconfirmed) return
           const text = plainTextForBlocks(readBodyYDocWithSuggestions(discarded.doc, pageId).blocks)

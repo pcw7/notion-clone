@@ -138,6 +138,11 @@ export function rejectionAction(reason: string): RejectionAction {
   }
 }
 
+/** 닫힌 까닭이 "권한이 내려갔다" 인가(PU-2) — 서버 `connectionVerdict` 가 모드가 내려가면 `forbidden` 으로 닫는다. */
+export function isDowngradeReason(reason: string): boolean {
+  return reason === 'forbidden'
+}
+
 /**
  * 서버가 받지 못해 버린 편집을 알리는 화면 말(`onDiscarded` 의 이유 → 글). 문서가 크기 상한(`doc_too_large` · DS-1)을 넘어 거부됐으면 그 까닭을
  * 말한다 — 같은 말로 "다시 불러왔다" 고만 하면 사용자가 왜 안 되는지 모른다. 그 밖의 이유는 지금의 말 그대로다.
@@ -212,6 +217,11 @@ export type CollabConnectionOptions = {
    * 것(잠금 배너 · 머리의 잠금 표시 · 제목)을 다시 받을 때를 알린다. 화면이 `router.refresh()` 로 받는다.
    */
   onUpgraded?(): void
+  /**
+   * 권한이 내려가 서버가 `forbidden` 으로 닫았고 버리고 읽기 전용으로 다시 연다(PU-2 · PU-1 의 거울) — 편집기는 바로 읽기 전용이 되지만 서버가 그리는 것
+   * (머리의 잠금 표시 · 잠금 배너)은 다시 받아야 선다. 안 보낸 편집은 `onDiscarded` 가 따로 알린다. 다른 `reopen` 까닭에서는 부르지 않는다.
+   */
+  onDowngraded?(): void
   /**
    * 접속자 표시(AW-1) — 이 문서의 awareness 상태들이 바뀔 때(다른 사람이 들어오고 · 움직이고 · 나갈 때). 사람(`user`)은 서버가 채운 것이다.
    * `selfClientId` 는 지금 provider 의 자기 연결 — provider 를 다시 만들면 바뀐다.
@@ -535,6 +545,7 @@ export async function openCollabConnection(options: CollabConnectionOptions): Pr
     switch (rejectionAction(reason)) {
       case 'reopen':
         discard(reason)
+        if (isDowngradeReason(reason)) options.onDowngraded?.()
         return
       case 'retry':
         dropProvider()
