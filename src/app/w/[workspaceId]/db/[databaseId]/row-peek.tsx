@@ -15,7 +15,9 @@
 
 import Link from '@/app/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
+
+import { useFocusTrap } from '@/app/use-focus-trap'
 
 const BUTTON =
   'rounded border border-neutral-200 px-2 py-1 text-xs text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800'
@@ -44,6 +46,19 @@ export function RowPeek({
   children: ReactNode
 }) {
   const router = useRouter()
+  const boxRef = useRef<HTMLDivElement>(null)
+  const center = mode === 'center'
+
+  // 가운데 보기는 모달이다(FT-2) — Tab 을 상자 안에 가두고(본문 편집기의 Tab · 포털 고르개는 그들의 것으로 둔다) · 닫으면 연 요소로 돌아간다.
+  // 옆 보기는 표와 함께 쓰는 비모달이라 가두지 않는다.
+  useFocusTrap(boxRef, { enabled: center, skipEditable: true })
+
+  // 열릴 때 포커스가 상자 밖이면 상자 자체로(편집기에 바로 커서를 넣지 않는다 — 실수로 글자가 들어가지 않게)
+  useEffect(() => {
+    if (!center) return
+    const box = boxRef.current
+    if (box !== null && !box.contains(document.activeElement)) box.focus({ preventScroll: true })
+  }, [center])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -90,11 +105,14 @@ export function RowPeek({
     return (
       <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/30 px-4 py-10">
         <div
+          ref={boxRef}
           role="dialog"
+          aria-modal="true"
           aria-label="행 미리보기"
+          tabIndex={-1}
           data-testid="row-peek"
           data-mode="center"
-          className="w-full max-w-3xl rounded-lg bg-white shadow-2xl dark:bg-neutral-950"
+          className="w-full max-w-3xl rounded-lg bg-white shadow-2xl outline-none dark:bg-neutral-950"
         >
           {header}
           {children}

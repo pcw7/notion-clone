@@ -12,7 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { FOCUSABLE_SELECTOR, trapTarget } from './focus-trap.ts'
+import { FOCUSABLE_SELECTOR, OTHER_LAYER_SELECTOR, shouldSkipTrap, trapTarget } from './focus-trap.ts'
 
 const t = (count: number, activeIndex: number, shift: boolean, inside = true) => trapTarget({ count, activeIndex, shift, inside })
 
@@ -51,4 +51,26 @@ test('⑥ 선택자 — select · textarea · tabindex · contenteditable 을 �
   for (const part of ['a[href]', 'button:not([disabled])', 'input:not([disabled])', 'select:not([disabled])', 'textarea:not([disabled])', '[tabindex]:not([tabindex="-1"])', '[contenteditable="true"]']) {
     assert.ok(FOCUSABLE_SELECTOR.includes(part), part)
   }
+})
+
+const skip = (skipEditable: boolean, inside: boolean, handled: boolean, inOtherLayer: boolean) => shouldSkipTrap({ skipEditable, inside, handled, inOtherLayer })
+
+test('⑦ 옵션을 끄면 건너뛰지 않는다(기존 모달 9곳)', () => {
+  for (const inside of [true, false]) for (const h of [true, false]) for (const l of [true, false]) assert.equal(skip(false, inside, h, l), false)
+})
+
+test('⑧ 상자 안에서 편집기가 Tab 을 이미 썼으면 건너뛴다 · 안 썼으면 가둔다', () => {
+  assert.equal(skip(true, true, true, false), true)
+  assert.equal(skip(true, true, false, false), false)
+  assert.equal(skip(true, true, false, true), false, '상자 안의 메뉴 표지는 상자 안이라 가둔다')
+})
+
+test('⑨ 상자 밖이면 다른 층일 때만 건너뛴다', () => {
+  assert.equal(skip(true, false, false, true), true)
+  assert.equal(skip(true, false, false, false), false)
+  assert.equal(skip(true, false, true, false), true, '누가 이미 썼으면 건너뛴다')
+})
+
+test('⑩ 다른 층 선택자 — 대화 상자 · 목록 · 메뉴 · 포털 층', () => {
+  for (const part of ['[data-anchored-layer]', '[role="dialog"]', '[role="listbox"]', '[role="menu"]']) assert.ok(OTHER_LAYER_SELECTOR.includes(part), part)
 })
