@@ -144,6 +144,23 @@ export function placePageRefAt(pageId: string, atBlockId: string, kind: RefKind 
   }
 }
 
+/**
+ * `blockId` 블록 **자리에** 참조를 세우고 그 블록은 본문에서 뺀다 — 표를 데이터베이스로 바꾸기(TD-1 · F-01-18). 한 편집이다(같은
+ * 변경 안에서 갈아 끼운다 — 사이에 표도 참조도 있는 문서가 없다). 그 블록이 본문에 없으면 `placePageRefAt` 처럼 맨 뒤에 넣는다.
+ * 같은 참조가 이미 있으면 아무것도 하지 않는다(넣기의 멱등성).
+ */
+export function replaceBlockWithRef(refId: string, blockId: string, kind: RefKind = 'page'): EditorChange {
+  return (tr, doc) => {
+    if (findContainerById(tr.doc, refId) !== null) return
+    const at = findContainerById(tr.doc, blockId)
+    if (at === null) {
+      appendPageRef(null, refId, kind)(tr, doc)
+      return
+    }
+    tr.replaceWith(at.pos, at.pos + at.node.nodeSize, refNode(refId, kind))
+  }
+}
+
 /** 참조를 뺀다 — 휴지통 · 이동. 본문에 없으면 아무것도 하지 않는다. */
 export function removePageRef(pageId: string): EditorChange {
   return (tr) => {

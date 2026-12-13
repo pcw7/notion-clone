@@ -19,7 +19,7 @@ import type { EditorChange } from '../collab/body-edit.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { docToPm, pmToDoc } from '../editor/pm-adapter.ts'
-import { appendPageRef, insertPageRefAfter, placePageRefAt, removePageRef } from './page-refs.ts'
+import { appendPageRef, insertPageRefAfter, placePageRefAt, removePageRef, replaceBlockWithRef } from './page-refs.ts'
 
 const para = (text: string, children: EditorBlock[] = []): EditorBlock => ({
   id: randomUUID(),
@@ -214,5 +214,28 @@ describe('④ 캐럿이 있던 블록 자리에 넣기 (6b)', () => {
     const ref = pageRef()
     const after = apply({ blocks: [a, ref, b] }, placePageRefAt(ref.id, a.id))
     assert.deepEqual(shape(after), [a.id, ref.id, b.id])
+  })
+})
+
+describe('⑤ 블록 자리에 참조를 세우고 그 블록은 뺀다 (TD-1)', () => {
+  test('★ 최상위 · 컨테이너 안 · 유일한 블록 — 그 블록만 사라지고 참조가 그 자리에 선다', () => {
+    const [a, b, c] = [para('가'), para('나'), para('다')]
+    const id = randomUUID()
+    assert.deepEqual(shape(apply({ blocks: [a, b, c] }, replaceBlockWithRef(id, b.id, 'database'))), [a.id, id, c.id])
+
+    const c1 = para('자식 1')
+    const c2 = para('자식 2')
+    const parent = para('부모', [c1, c2])
+    assert.deepEqual(shape(apply({ blocks: [parent] }, replaceBlockWithRef(id, c1.id, 'database'))), [parent.id, `${parent.id}>${id}`, `${parent.id}>${c2.id}`])
+
+    assert.deepEqual(shape(apply({ blocks: [a] }, replaceBlockWithRef(id, a.id, 'database'))), [id])
+  })
+
+  test('그 블록이 본문에 없으면 맨 뒤에 넣는다 · 같은 참조가 이미 있으면 아무것도 하지 않는다(멱등)', () => {
+    const [a, b] = [para('가'), para('나')]
+    const id = randomUUID()
+    assert.deepEqual(shape(apply({ blocks: [a, b] }, replaceBlockWithRef(id, randomUUID(), 'database'))), [a.id, b.id, id])
+    const ref = pageRef()
+    assert.deepEqual(shape(apply({ blocks: [a, ref, b] }, replaceBlockWithRef(ref.id, a.id, 'database'))), [a.id, ref.id, b.id])
   })
 })
