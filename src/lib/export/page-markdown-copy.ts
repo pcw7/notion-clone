@@ -28,6 +28,8 @@ export async function copyPageMarkdown(
     ...(options.maxBlocks === undefined ? {} : { maxBlocks: options.maxBlocks }),
     heading: true,
     truncate: true,
+    // 행이면 속성 줄이 제목 다음에(RX-1) — 내보내기와 같은 열 · 같은 글
+    propertyLines: true,
   })
   // `truncate` 라 `too_large` 는 오지 않는다 — 그래도 읽지 못했으면 없는 것으로 답한다
   if (!read.ok) return { ok: false, reason: 'not_found' }

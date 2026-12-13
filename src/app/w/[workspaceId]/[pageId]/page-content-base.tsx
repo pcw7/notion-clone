@@ -337,7 +337,7 @@ export async function PageContentBase({
             initialOpenCount={openThreads.ok ? openThreads.discussions.length : 0}
             showToggle={settings?.showDiscussions ?? true}
           />
-          {/* 행의 권한 · 자리는 데이터베이스가 정한다 — 공유 · 옮기기 · 내보내기는 행에 세우지 않는다(8f-1 · §7). 복제는 세운다(DR-1 · 페이지 메뉴 안) */}
+          {/* 행의 권한 · 자리는 데이터베이스가 정한다 — 공유 · 옮기기는 행에 세우지 않는다(8f-1 · §7). 복제(DR-1) · 내보내기(RX-1)는 읽는 일이라 세운다(페이지 메뉴 안) */}
           {rowPage === null && <SharePanel workspaceId={workspaceId} pageId={page.id} initialOpen={shareOpen} />}
           <FavoriteButton workspaceId={workspaceId} pageId={page.id} initial={favorite} />
           {/*
@@ -416,7 +416,8 @@ export async function PageContentBase({
             <PageUpdatesButton workspaceId={workspaceId} pageId={page.id} analytics={history} />
             {/* Markdown 으로 복사(MD-5 · F-09-22) — 볼 수 있는 사람 모두 · 행도(서버가 내보내기 정책을 다시 묻는다) */}
             <CopyMarkdownButton workspaceId={workspaceId} pageId={page.id} />
-            {rowPage === null && <ExportButton workspaceId={workspaceId} rootId={page.id} />}
+            {/* 내보내기(F-09-14) — 행도(RX-1). 행을 읽을 수 있으면 그 내용을 파일로 받는다 · 속성 줄은 데이터베이스 내보내기 속 그 행과 같다 · 정책 · 권한은 서버가 다시 묻는다(페이지와 같은 문) */}
+            <ExportButton workspaceId={workspaceId} rootId={page.id} />
             {/* 오프라인으로 쓰기(OF-2 · F-12-04) — 이 기기에만 · 페이지만(데이터베이스는 OF-4) · 내려받을 수 있는 사람만(내보내기 정책) */}
             {rowPage === null && offlineAllowed && <OfflineToggle workspaceId={workspaceId} pageId={page.id} userId={ctx.userId} />}
             <PageMenuDivider />

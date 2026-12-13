@@ -37,7 +37,7 @@ import {
   type MarkdownLosses,
   type MarkdownPage,
 } from './markdown.ts'
-import type { ExportSnapshot } from './plan.ts'
+import { withPropertyLines, type ExportSnapshot } from './plan.ts'
 import { readExportSnapshot } from './snapshot.ts'
 
 /**
@@ -70,7 +70,7 @@ export type PageMarkdownRead =
  * 본문 · 제목의 페이지 멘션을 **지금 읽을 수 있는 페이지만** 현재 제목 + 링크로, 나머지(권한 없음 · 없음 · 휴지통)는 같은 한 글자열로 바꾼다 —
  * 볼 수 없는 것과 없는 것을 가르지 않는다. 멘션 런의 `plain_text` 는 만든 때의 제목이라 그대로 쓰면 제목이 샌다.
  */
-async function resolveMentions(ctx: SessionContext, page: MarkdownPage, links: ApiLinks): Promise<MarkdownPage> {
+async function resolveMentions<T extends MarkdownPage>(ctx: SessionContext, page: T, links: ApiLinks): Promise<T> {
   const ids = new Set<string>()
   collectMentions(page, ids)
   if (ids.size === 0) return page
@@ -95,7 +95,7 @@ export async function loadMentionTitles(ctx: SessionContext, ids: ReadonlySet<st
  * 멘션 런을 글 런으로 — 읽을 수 있으면 현재 제목 + 링크, 아니면 같은 한 글자열. `hiddenSink` 를 주면(쓰기 길의 구간 맵) 볼 수 없는 멘션의 글 앞에
  * 표지(`OPEN 번호 CLOSE`)를 달고 원래 런을 그 번호로 모은다 — 직렬화기가 표지를 걷어 내며 그 자리를 알려 준다.
  */
-function applyMentions(page: MarkdownPage, titles: ReadonlyMap<string, string>, links: ApiLinks, hiddenSink?: RichTextRun[]): MarkdownPage {
+function applyMentions<T extends MarkdownPage>(page: T, titles: ReadonlyMap<string, string>, links: ApiLinks, hiddenSink?: RichTextRun[]): T {
   return rewriteMentions(page, (run, id) => {
     const title = titles.get(id)
     const url = title === undefined ? null : links.pageUrl(id)
@@ -145,6 +145,11 @@ export type PageMarkdownOptions = {
   readonly heading: boolean
   /** 상한을 넘으면 잘라서 준다(공개 API) — 아니면 `too_large`(MCP: 모델의 문맥보다 큰 페이지는 거절한다). */
   readonly truncate: boolean
+  /**
+   * 행이면 본문 앞에 속성 줄(`**상태**: 진행 중`)을 싣는다(RX-1) — 앱의 "Markdown 으로 복사"만 켠다. 데이터베이스 내보내기가 행에 쓰는 것과 같은 열 · 같은
+   * 함수(`withPropertyLines`)다. 공개 API · MCP 는 켜지 않는다 — 그 글은 본문의 쓰기(PATCH)와 같은 구간 맵을 공유하므로 본문만이어야 한다.
+   */
+  readonly propertyLines?: boolean
 }
 
 export async function readPageMarkdown(ctx: SessionContext, pageId: string, links: ApiLinks, options: PageMarkdownOptions): Promise<PageMarkdownRead> {
@@ -156,7 +161,10 @@ export async function readPageMarkdown(ctx: SessionContext, pageId: string, link
   if (root === undefined || root.kind !== 'page') return { ok: false, reason: 'not_found' }
 
   const { mdLinks, nodeTitle } = linksOf(snapshot.value, links)
-  const page = await resolveMentions(ctx, { title: root.title, doc: root.doc }, links)
+  // 속성 칸의 멘션도 본문과 같은 문으로 푼다(볼 수 없는 페이지의 제목이 새지 않게) — 푼 뒤에 글로 만든다
+  const lines = options.propertyLines === true && root.rowColumns !== undefined ? root.rowColumns : null
+  const resolved = await resolveMentions(ctx, { title: root.title, doc: root.doc, cells: lines === null ? {} : (root.cells ?? {}) }, links)
+  const page: MarkdownPage = { title: resolved.title, doc: lines === null ? resolved.doc : withPropertyLines(resolved.doc, lines, resolved.cells, 'Untitled') }
   const md = pageToMarkdown(page, mdLinks, { untitled: 'Untitled', heading: options.heading })
 
   const truncated = truncation !== undefined
