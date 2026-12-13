@@ -45,8 +45,6 @@ import {
   type ShareTeamspace,
 } from './share-principals'
 import {
-  EDIT_REQUEST_HINT,
-  EDIT_REQUEST_SENT,
   accessRequestFailureMessage,
   approvedNotice,
   ignoredNotice,
@@ -60,6 +58,8 @@ import type { AccessRequestRow } from './access-requests-section'
  */
 // 접근 요청 절(7e-1 · RQ-1)도 같다 — 요청이 있고 공유할 수 있는 사람이 패널을 연 뒤에야 선다.
 const AccessRequestsSection = dynamic(() => import('./access-requests-section').then((m) => m.AccessRequestsSection))
+// 편집 권한 요청 줄(7e-2 · RQ-2)도 같다 — 볼 수는 있고 고칠 수 없는 사람이 패널을 연 뒤에야 선다. 메시지 입력(RQ-2)이 이 청크에 든다.
+const EditRequestLine = dynamic(() => import('./edit-request-line').then((m) => m.EditRequestLine))
 const PublishSection = dynamic(() => import('./publish-section').then((m) => m.PublishSection))
 const PageAccessSection = dynamic(() => import('./page-access-section').then((m) => m.PageAccessSection))
 const prefetchSections = (kind: 'page' | 'database'): void => {
@@ -281,28 +281,14 @@ export function SharePanel({
   }
 
   /**
-   * 편집 권한을 요청한다(7e-2). 끝나면 목록을 다시 읽는다 — "요청했습니다"는 서버가 아는 상태로 선다(이미 열린 요청 · 하루 안에
-   * 무시된 요청도 같다). 그 사이에 고칠 수 있게 됐으면(`has_access`) 페이지를 다시 그린다.
+   * 편집 권한 요청을 보낸 뒤(7e-2 · 줄은 `edit-request-line.tsx` 가 보낸다). 끝나면 목록을 다시 읽는다 — "요청했습니다"는 서버가 아는
+   * 상태로 선다(이미 열린 요청 · 하루 안에 무시된 요청도 같다). 그 사이에 고칠 수 있게 됐으면(`has_access`) 페이지를 다시 그린다.
    */
-  async function requestEdit(): Promise<void> {
-    setBusy(true)
-    setError(null)
+  async function afterEditRequest(result: { readonly error: string | null; readonly hasAccess: boolean }): Promise<void> {
+    setError(result.error)
     setNotice(null)
-    try {
-      const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/access-requests`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'edit_access' }),
-      })
-      const data = (await res.json().catch(() => ({}))) as { error?: unknown }
-      if (!res.ok && data.error !== 'has_access') setError(accessRequestFailureMessage(data.error))
-      await load()
-      if (data.error === 'has_access') router.refresh()
-    } catch {
-      setError('연결에 실패했습니다.')
-    } finally {
-      setBusy(false)
-    }
+    await load()
+    if (result.hasAccess) router.refresh()
   }
 
   return (
@@ -338,7 +324,12 @@ export function SharePanel({
             <>
               {/* 접근 요청(7e-1) — 공유할 수 있는 사람에게만 온다. 목록 맨 위에 둔다: 인박스가 이것을 처리하라고 데려왔다. */}
               {state.canManage && state.requests.length > 0 && (
-                <AccessRequestsSection requests={state.requests} busy={busy} onDecide={(r, action, level) => void decide(r, action, level)} />
+                <AccessRequestsSection
+                  requests={state.requests}
+                  busy={busy}
+                  database={kind === 'database'}
+                  onDecide={(r, action, level) => void decide(r, action, level)}
+                />
               )}
 
               <ul className="flex flex-col gap-2">
@@ -546,27 +537,13 @@ export function SharePanel({
 
               {/* 편집 권한 요청(7e-2) — 볼 수는 있지만 고칠 수 없는 사람에게만 서버가 준다. 관리자에게는 오지 않는다. */}
               {state.editRequest !== null && (
-                <p
-                  data-testid="edit-request"
-                  className="mt-3 border-t border-neutral-200 pt-3 text-xs text-neutral-500 dark:border-neutral-800"
-                >
-                  {state.editRequest.requested ? (
-                    <span data-testid="edit-requested">{EDIT_REQUEST_SENT}</span>
-                  ) : (
-                    <>
-                      {EDIT_REQUEST_HINT}{' '}
-                      <button
-                        type="button"
-                        data-testid="edit-request-send"
-                        disabled={busy}
-                        onClick={() => void requestEdit()}
-                        className="underline underline-offset-2"
-                      >
-                        편집 권한 요청
-                      </button>
-                    </>
-                  )}
-                </p>
+                <EditRequestLine
+                  workspaceId={workspaceId}
+                  pageId={pageId}
+                  requested={state.editRequest.requested}
+                  busy={busy}
+                  onDone={afterEditRequest}
+                />
               )}
             </>
           )}

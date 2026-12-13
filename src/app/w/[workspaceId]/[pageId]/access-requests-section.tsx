@@ -30,10 +30,13 @@ export type AccessRequestRow = {
 export function AccessRequestsSection({
   requests,
   busy,
+  database = false,
   onDecide,
 }: {
   requests: AccessRequestRow[]
   busy: boolean
+  /** 데이터베이스의 공유 패널인가(RQ-2) — 허락할 레벨에 "내용 편집"이 더 선다. */
+  database?: boolean
   onDecide: (request: AccessRequestRow, action: 'approve' | 'ignore', level: string) => void
 }) {
   const [requestLevels, setRequestLevels] = useState<Record<string, string>>({})
@@ -46,7 +49,7 @@ export function AccessRequestsSection({
       <h3 className="text-xs font-medium text-neutral-500">접근 요청 {requests.length}</h3>
       <ul className="flex flex-col gap-2">
         {requests.map((r) => {
-          const options = approveLevelOptions(r.guest)
+          const options = approveLevelOptions(r.guest, database)
           const level = requestLevels[r.id] ?? defaultApproveLevel(options, r.requestedLevel)
           return (
             <li

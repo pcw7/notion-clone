@@ -66,6 +66,18 @@ test('인박스에서 요청을 누르면 공유 패널을 연 채로 · 나머�
   assert.equal(inboxHref('w', 'd', 'template_repeat_paused'), '/w/w/db/d', '반복 멈춤은 표 화면으로')
 })
 
+test('★ (RQ-2) 데이터베이스 — 인박스 줄은 /db/… 로 · 허락 레벨에 "내용 편집"이 더 선다(페이지에는 없다)', () => {
+  assert.equal(inboxHref('w', 'd', 'access_requested', true), '/w/w/db/d?share=1')
+  assert.equal(inboxHref('w', 'd', 'access_granted', true), '/w/w/db/d')
+  assert.equal(inboxHref('w', 'd', 'access_requested', false), '/w/w/d?share=1')
+  assert.deepEqual(approveLevelOptions(false, true).map((o) => o.value), ['view', 'comment', 'edit_content', 'edit', 'full_access'])
+  assert.deepEqual(approveLevelOptions(true, true).map((o) => o.value), ['view', 'comment', 'edit_content', 'edit'])
+  assert.equal(approveLevelOptions(false, true)[2]?.label, '내용 편집')
+  // 데이터베이스의 편집 요청은 내용 편집이 기본이다 — 고르개에 그 레벨이 있다
+  assert.equal(defaultApproveLevel(approveLevelOptions(true, true), 'edit_content'), 'edit_content')
+  assert.equal(defaultApproveLevel(approveLevelOptions(false), 'edit_content'), 'view', '페이지에는 없는 레벨이면 가장 좁은 것')
+})
+
 test('거부 코드마다 할 말 · 모르는 코드는 일반 문구', () => {
   for (const code of ['not_found', 'forbidden', 'decided', 'invalid_level', 'guest_level', 'invalid_principal', 'has_access', 'guest_limit']) {
     assert.notEqual(accessRequestFailureMessage(code), '처리하지 못했습니다.', code)

@@ -142,8 +142,10 @@ import { databaseHref } from '@/lib/database/open-pages'
 import { PeekPageContent } from '../../[pageId]/peek-page-content'
 import { RowPeek } from './row-peek'
 import { peekNeighbors, rowOpenHref } from '@/lib/database/open-pages'
-import { contentTitle } from '@/lib/nav/screen-title'
+import { SCREEN_TITLES, contentTitle } from '@/lib/nav/screen-title'
 import { DocumentTitle } from '../../document-title'
+import { noAccessState } from '@/lib/permissions/access-request'
+import { NoAccess } from '../../[pageId]/no-access'
 import { AiBuildButton } from '../../ai-build-button'
 import { readAiConfig } from '@/lib/ai/config'
 import { aiEntryFor } from '@/lib/ai/usage'
@@ -170,7 +172,7 @@ export default async function DatabasePage({
   searchParams,
 }: PageProps<'/w/[workspaceId]/db/[databaseId]'>) {
   const { workspaceId, databaseId } = await params
-  const { v, q, m, w, peek, view: widgetParam } = await searchParams
+  const { v, q, m, w, peek, view: widgetParam, share } = await searchParams
   // 읽기 전의 시각 — 화면이 구독할 때 들고 가 그 사이의 변경을 메운다(#250 · `use-table-changes.ts`)
   const renderedAt = feedClock()
   // 같은 뜻의 변경 기록 커서(RT-1) — 서버가 여럿이어도 · 다시 떠도 맞는 판정. 얻지 못하면 옛 길(`renderedAt`)만
@@ -182,9 +184,20 @@ export default async function DatabasePage({
   // uuid 가 아니면 질의가 pg 형식 오류로 죽는다. "없다"와 구분할 이유가 없다.
   if (!isUuid(databaseId)) notFound()
 
-  // 볼 수 없는 표는 없는 표와 같다(HANDOFF §3.3-31).
+  // 볼 수 없는 표는 없는 표와 같다(HANDOFF §3.3-31) — 단, **이 워크스페이스의 멤버에게** 살아 있는 풀페이지 데이터베이스면 접근 요청 화면이다
+  // (RQ-2 · 정본 [보강 RQ-2] ① — 페이지 화면과 같다 · 제목은 싣지 않는다). 없는 것 · 휴지통 · 인라인 · 다른 워크스페이스는 여전히 404 이고,
+  // 밖의 사람은 이 화면에 들어오지 못한다(`requirePageSession` — 데이터베이스 주소는 밖의 사람에게 404 · 정본 [보강] 접근 요청 ⑩ (b)).
   const database = await getDatabase(ctx, databaseId)
-  if (!database.ok) notFound()
+  if (!database.ok) {
+    const noAccess = await noAccessState(ctx, databaseId, 'database')
+    if (noAccess === null) notFound()
+    return (
+      <>
+        <DocumentTitle title={SCREEN_TITLES.noAccess} />
+        <NoAccess workspaceId={workspaceId} pageId={databaseId} requested={noAccess.requested} target="database" />
+      </>
+    )
+  }
 
   // 옮길 수 있는 teamspace 최상위(7c-8) — 페이지 화면과 같은 목록이다. 페이지 대상은 주지 않는다: 풀페이지 표는
   // 최상위 사이에서만 옮긴다(본문 참조가 없다 · move-page.ts).
@@ -345,7 +358,7 @@ export default async function DatabasePage({
           {/* 오프라인으로 쓰기(OF-4) — 첫 뷰의 처음 50행을 읽기 전용으로. "만들기만"이어도 자기가 열 수 있는 행이 온다(같은 행 질의) */}
           {offline && <OfflineDatabaseButton workspaceId={workspaceId} databaseId={databaseId} userId={ctx.userId} />}
           {/* 공유(6f-1) — 페이지와 같은 패널 · 레벨에 "내용 편집"이 선다 · 웹 게시 절은 없다 */}
-          {access.canViewAllRows && <SharePanel workspaceId={workspaceId} pageId={databaseId} kind="database" />}
+          {access.canViewAllRows && <SharePanel workspaceId={workspaceId} pageId={databaseId} kind="database" initialOpen={firstOf(share) === '1'} />}
           {/* 휴지통으로(28번 트랙 T-2 · 정본 [보강 T-1]) — 그 데이터베이스의 "내용 편집" 이 있을 때만(서버가 다시 묻는다). 지우면 놓인 페이지로
               (인라인이면 그 페이지 — 경로의 마지막 조상) · 최상위면 워크스페이스 홈 */}
           {/* 복제(29번 트랙 D-4) — 원본을 볼 수 있는 사람(복제는 원본을 고치지 않는다 · 사본의 자리에 만들 수 있는지는 서버가 묻는다) */}

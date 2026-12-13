@@ -19,6 +19,11 @@
  *     같은 규칙이다). 하루가 지나면 다시 보낼 수 있다
  *   · 대기 중인 요청은 (페이지, 사람, 종류)마다 하나다(0033 의 부분 UNIQUE) — 다시 눌러도 새 알림이 가지 않는다
  *
+ * **풀페이지 데이터베이스도 요청의 대상이다**(RQ-2) — 데이터베이스는 자기 ACL 을 갖고 따로 공유한다(정본 [보강] 데이터베이스의 레벨 ④).
+ * 요청 · 알림 받는 사람 · 목록 · 허락(부여가 그 데이터베이스 노드에 쓰인다) · 무시가 페이지와 같은 문을 지난다. 인라인 데이터베이스는
+ * 아니다(부모 페이지의 권한을 상속한다 — 그 주소는 404). **밖의 사람은 페이지뿐이다**(정본 [보강] ⑩ (b) — 데이터베이스 주소는 404).
+ * 라우트의 `pageId` 는 노드 id 다 — 데이터베이스 id 도 그대로 받는다.
+ *
  * 볼 수 없는 페이지에 요청을 받는다는 것은 **그 id 의 페이지가 있다**를 알려 준다는 뜻이다. 그 말은 이 워크스페이스의 사람에게만
  * (세션이 0단계를 지났다) · 주소를 가진 사람에게만 하고, 제목은 싣지 않는다(정본 [보강] ②). 휴지통 · 다른 워크스페이스 · 없는
  * id 는 여전히 없는 페이지다.
@@ -81,39 +86,53 @@ const SATISFIED_BY: Readonly<Record<AccessRequestKind, Capability>> = {
   edit_access: 'edit_content',
 }
 
-/** 요청한 레벨 — 접근 요청은 고르지 않는다(허락하는 사람이 고른다), 편집 요청은 편집이다. 허락할 때의 기본값이 된다. */
-const REQUESTED_LEVEL: Readonly<Record<AccessRequestKind, Level | null>> = {
-  page_access: null,
-  edit_access: 'edit',
+/**
+ * 요청한 레벨 — 접근 요청은 고르지 않는다(허락하는 사람이 고른다), 편집 요청은 편집이다. 허락할 때의 기본값이 된다.
+ * 데이터베이스의 편집 요청은 **내용 편집**(`edit_content` — 행 · 셀을 고친다 · 구조는 아니다)이다 — `SATISFIED_BY` 가 묻는 능력과 같은 레벨.
+ */
+function requestedLevelOf(kind: AccessRequestKind, node: RequestNodeKind): Level | null {
+  if (kind === 'page_access') return null
+  return node === 'database' ? 'edit_content' : 'edit'
 }
 
-/** 허락할 때 고를 수 있는 레벨 — 페이지의 네 레벨. 게스트에게 전체 권한은 `grantAccessIn` 이 거부한다(`guest_level`). */
-export const APPROVE_LEVELS = ['view', 'comment', 'edit', 'full_access'] as const
+/**
+ * 허락할 때 고를 수 있는 레벨 — 페이지의 네 레벨 + 데이터베이스의 "내용 편집"(RQ-2). 노드에 줄 수 없는 레벨은 `grantAccessIn` 이
+ * `invalid_level` 로 거부한다(페이지에 `edit_content` · 데이터베이스는 여섯 레벨). 게스트에게 전체 권한은 `guest_level`.
+ * "만들기만"(`create`)은 고르지 않는다 — 접근 요청의 답이 아니다(표를 열되 자기 행만 본다 · 규칙과 함께 쓰는 레벨).
+ */
+export const APPROVE_LEVELS = ['view', 'comment', 'edit_content', 'edit', 'full_access'] as const
 export type ApproveLevel = (typeof APPROVE_LEVELS)[number]
 
 function isApproveLevel(raw: unknown): raw is ApproveLevel {
   return typeof raw === 'string' && (APPROVE_LEVELS as readonly string[]).includes(raw)
 }
 
+/** 요청의 대상이 되는 노드의 종류 — 페이지, 또는 **풀페이지 데이터베이스**(RQ-2). */
+export type RequestNodeKind = 'page' | 'database'
+
 /**
- * 요청의 대상이 될 수 있는 페이지인가 — 이 워크스페이스의 **살아 있는** 페이지. 휴지통의 페이지는 없는 페이지와 같다(정본
- * [보강] ⑧). **보관된 teamspace 의 페이지도 아니다** — 아무도 못 보고 되살릴 사람만 그 존재를 본다(정본 §3.3 [보강]
- * `teamspace.archived_at` · 7c-6). 요청 화면이 그 존재를 알리면 안 되고, 허락할 사람도 없다. 데이터베이스는 아직 아니다 — 그
- * 화면(`/db/…`)은 이 조각이 건드리지 않는다.
+ * 요청의 대상이 될 수 있는 노드인가 — 이 워크스페이스의 **살아 있는** 페이지 또는 풀페이지 데이터베이스(그 종류를 돌려준다 · 아니면
+ * null). 휴지통의 노드는 없는 노드와 같다(정본 [보강] ⑧). **보관된 teamspace 의 노드도 아니다** — 아무도 못 보고 되살릴 사람만 그
+ * 존재를 본다(정본 §3.3 [보강] `teamspace.archived_at` · 7c-6). 요청 화면이 그 존재를 알리면 안 되고, 허락할 사람도 없다.
+ *
+ * **인라인 데이터베이스는 아니다**(RQ-2 · 정본 [보강 I-1] ① — 부모 페이지의 권한을 상속하고 자기 ACL 행을 갖지 않는다). 공유할 곳이
+ * 부모 페이지이므로 그 주소는 여전히 404 다.
  */
-async function livePage(tx: Tx, workspaceId: string, pageId: string): Promise<boolean> {
-  const row = await tx.queryMaybe<{ one: number }>(
-    `SELECT 1 AS one
+async function liveNode(tx: Tx, workspaceId: string, nodeId: string): Promise<RequestNodeKind | null> {
+  const row = await tx.queryMaybe<{ type: RequestNodeKind }>(
+    `SELECT b.type
        FROM block b
        JOIN block r ON r.id = COALESCE(b.ancestor_path[1], b.id)
-      WHERE b.id = $1 AND b.workspace_id = $2 AND b.type = 'page' AND b.lifecycle = 'live'
+       LEFT JOIN database d ON d.id = b.id
+      WHERE b.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live'
+        AND (b.type = 'page' OR (b.type = 'database' AND d.is_inline = false))
         -- 지운 워크스페이스의 페이지는 없는 페이지와 같다(AD-1 ③)
         AND NOT EXISTS (SELECT 1 FROM workspace dw WHERE dw.id = b.workspace_id AND dw.deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM teamspace t
                          WHERE r.parent_type = 'teamspace' AND t.id = r.parent_id AND t.archived_at IS NOT NULL)`,
-    [pageId, workspaceId],
+    [nodeId, workspaceId],
   )
-  return row !== null
+  return row === null ? null : row.type
 }
 
 /**
@@ -138,15 +157,19 @@ async function hasOpenRequest(tx: Tx, who: ActivityActor, pageId: string, kind: 
  *   page_access — 볼 수 있으면 `has_access`
  *   edit_access — 볼 수 없으면 `not_found`(그 사람의 길은 요청 화면의 접근 요청이다 — 공유 패널의 요청 API 가 요청 화면과 다른
  *                 말을 하지 않는다), 고칠 수 있으면 `has_access`
+ *
+ * 데이터베이스(RQ-2)는 표를 여는 문이 "볼 수 있거나 만들기만"이다(`getDatabase` · `canOpenDatabase`) — 열 수 있으면 접근 요청은 필요 없다.
  */
 async function requestGate(
   tx: Tx,
   ctx: SessionContext,
   pageId: string,
   kind: AccessRequestKind,
+  node: RequestNodeKind,
 ): Promise<AccessRequestFailure | null> {
   const caps = await effectiveCaps(tx, ctx, pageId)
   if (kind === 'edit_access' && !can(caps, 'view')) return 'not_found'
+  if (kind === 'page_access' && node === 'database' && can(caps, 'create_child')) return 'has_access'
   return can(caps, SATISFIED_BY[kind]) ? 'has_access' : null
 }
 
@@ -156,26 +179,39 @@ export type NoAccessState = {
 }
 
 /**
- * 볼 수 없는 페이지를 열었을 때의 화면 상태. **요청할 수 있는 페이지가 아니면 null** — 없는 페이지 · 휴지통 · 다른 워크스페이스
- * (그 화면은 404 다), 그리고 이미 볼 수 있는 페이지(부르는 쪽이 페이지를 그린다).
+ * 볼 수 없는 페이지(또는 풀페이지 데이터베이스 — RQ-2)를 열었을 때의 화면 상태. **요청할 수 있는 노드가 아니면 null** — 없는 것 · 휴지통 ·
+ * 다른 워크스페이스 · 인라인 데이터베이스(그 화면은 404 다), 그리고 이미 열 수 있는 것(부르는 쪽이 그린다).
+ *
+ * `node` — 그 화면이 여는 종류다. 페이지 주소(`/w/…/{id}`)는 `'page'`, 데이터베이스 주소(`/w/…/db/{id}`)는 `'database'` — 다른 종류의 id 는
+ * 그 주소에서 없는 것과 같다(주소가 열 수 없는 노드의 존재를 알리지 않는다 · 허락한 뒤 그 주소가 열리지도 않는다).
  */
-export async function noAccessState(ctx: SessionContext, pageId: string): Promise<NoAccessState | null> {
-  return requestState(ctx, pageId, 'page_access')
+export async function noAccessState(
+  ctx: SessionContext,
+  nodeId: string,
+  node: RequestNodeKind = 'page',
+): Promise<NoAccessState | null> {
+  return requestState(ctx, nodeId, 'page_access', node)
 }
 
 /**
- * 공유 패널의 "편집 권한 요청"(7e-2) 상태. **요청할 수 없으면 null** — 볼 수 없거나(패널에 오지 않는다) 이미 고칠 수 있다(관리자
- * 포함) · 살아 있는 페이지가 아니다.
+ * 공유 패널의 "편집 권한 요청"(7e-2) 상태 — 페이지 · 데이터베이스 패널이 같다. **요청할 수 없으면 null** — 볼 수 없거나(패널에 오지 않는다)
+ * 이미 고칠 수 있다(관리자 포함) · 살아 있는 요청 대상이 아니다.
  */
-export async function editRequestState(ctx: SessionContext, pageId: string): Promise<NoAccessState | null> {
-  return requestState(ctx, pageId, 'edit_access')
+export async function editRequestState(ctx: SessionContext, nodeId: string): Promise<NoAccessState | null> {
+  return requestState(ctx, nodeId, 'edit_access', null)
 }
 
-async function requestState(ctx: SessionContext, pageId: string, kind: AccessRequestKind): Promise<NoAccessState | null> {
+async function requestState(
+  ctx: SessionContext,
+  nodeId: string,
+  kind: AccessRequestKind,
+  expect: RequestNodeKind | null,
+): Promise<NoAccessState | null> {
   return withReadTransaction(async (tx) => {
-    if (!(await livePage(tx, ctx.workspaceId, pageId))) return null
-    if ((await requestGate(tx, ctx, pageId, kind)) !== null) return null
-    return { requested: await hasOpenRequest(tx, ctx, pageId, kind) }
+    const node = await liveNode(tx, ctx.workspaceId, nodeId)
+    if (node === null || (expect !== null && node !== expect)) return null
+    if ((await requestGate(tx, ctx, nodeId, kind, node)) !== null) return null
+    return { requested: await hasOpenRequest(tx, ctx, nodeId, kind) }
   })
 }
 
@@ -225,10 +261,11 @@ export async function requestAccess(
   const parsed = parseRequestMessage(rawMessage)
   if (!parsed.ok) return { ok: false, reason: 'invalid_message' }
   return withCommandTransaction(async (tx) => {
-    if (!(await livePage(tx, ctx.workspaceId, pageId))) return { ok: false, reason: 'not_found' } as const
-    const refused = await requestGate(tx, ctx, pageId, kind)
+    const node = await liveNode(tx, ctx.workspaceId, pageId)
+    if (node === null) return { ok: false, reason: 'not_found' } as const
+    const refused = await requestGate(tx, ctx, pageId, kind, node)
     if (refused !== null) return { ok: false, reason: refused } as const
-    return openRequest(tx, ctx, pageId, kind, parsed.message)
+    return openRequest(tx, ctx, pageId, kind, node, parsed.message)
   })
 }
 
@@ -266,6 +303,7 @@ async function openRequest(
   who: ActivityActor,
   pageId: string,
   kind: AccessRequestKind,
+  node: RequestNodeKind,
   message: string | null,
 ): Promise<AccessRequestResult> {
   // 잠금(수 제한) 다음에 열린 요청을 본다 — 같은 사람이 같은 페이지를 동시에 눌러도 늦은 쪽이 "이미 있다"로 읽고 제한에 걸리지 않는다.
@@ -278,7 +316,7 @@ async function openRequest(
      VALUES ($1, $2, $5, $3, $4, $6, $7, 'pending', now())
      ON CONFLICT (node_id, requester_id, kind) WHERE status = 'pending' DO NOTHING
      RETURNING id`,
-    [randomUUID(), who.workspaceId, pageId, who.userId, kind, REQUESTED_LEVEL[kind], message],
+    [randomUUID(), who.workspaceId, pageId, who.userId, kind, requestedLevelOf(kind, node), message],
   )
   if (row === null) return { ok: true, value: { sent: false } }
 
@@ -304,7 +342,8 @@ async function outsidersMayRequest(tx: Tx, workspaceId: string): Promise<boolean
 export async function outsiderNoAccessState(outsider: OutsiderContext, pageId: string): Promise<NoAccessState | null> {
   return withReadTransaction(async (tx) => {
     if (!(await outsidersMayRequest(tx, outsider.workspaceId))) return null
-    if (!(await livePage(tx, outsider.workspaceId, pageId))) return null
+    // 페이지만 — 데이터베이스 주소는 밖의 사람에게 여전히 404 다(정본 [보강] ⑩ (b) · RQ-2)
+    if ((await liveNode(tx, outsider.workspaceId, pageId)) !== 'page') return null
     return { requested: await hasOpenRequest(tx, outsider, pageId, 'page_access') }
   })
 }
@@ -322,8 +361,9 @@ export async function requestAccessAsOutsider(
   if (!parsed.ok) return { ok: false, reason: 'invalid_message' }
   return withCommandTransaction(async (tx) => {
     if (!(await outsidersMayRequest(tx, outsider.workspaceId))) return { ok: false, reason: 'not_found' } as const
-    if (!(await livePage(tx, outsider.workspaceId, pageId))) return { ok: false, reason: 'not_found' } as const
-    return openRequest(tx, outsider, pageId, 'page_access', parsed.message)
+    // 페이지만(위와 같다) — 데이터베이스 id 는 없는 페이지와 같은 답이다
+    if ((await liveNode(tx, outsider.workspaceId, pageId)) !== 'page') return { ok: false, reason: 'not_found' } as const
+    return openRequest(tx, outsider, pageId, 'page_access', 'page', parsed.message)
   })
 }
 
@@ -405,7 +445,7 @@ export type AccessRequestListResult =
  */
 export async function listAccessRequests(ctx: SessionContext, pageId: string): Promise<AccessRequestListResult> {
   return withReadTransaction(async (tx) => {
-    if (!(await livePage(tx, ctx.workspaceId, pageId))) return { ok: false, reason: 'not_found' } as const
+    if ((await liveNode(tx, ctx.workspaceId, pageId)) === null) return { ok: false, reason: 'not_found' } as const
     const denied = await shareGateIn(tx, ctx, pageId)
     if (denied !== null) return { ok: false, reason: denied } as const
 
@@ -508,7 +548,7 @@ async function openDecision(
       FOR UPDATE`,
     [requestId, ctx.workspaceId, ACCESS_REQUEST_KINDS],
   )
-  if (request === null || !(await livePage(tx, ctx.workspaceId, request.node_id))) return { ok: false, reason: 'not_found' }
+  if (request === null || (await liveNode(tx, ctx.workspaceId, request.node_id)) === null) return { ok: false, reason: 'not_found' }
   const denied = await shareGateIn(tx, ctx, request.node_id)
   if (denied !== null) return { ok: false, reason: denied }
   const outsider = await isOutsider(tx, ctx.workspaceId, request.requester_id)
