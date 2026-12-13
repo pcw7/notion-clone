@@ -104,8 +104,8 @@ export default async function WorkspacePage({ params }: PageProps<'/w/[workspace
         </>
       )}
 
-      {/* 사람 절이 서는 사람에게만(게스트에게는 없다) — 판정은 패널의 것이다. */}
-      {visiblePanels(ctx).some((panel) => panel.section === 'workspace.people') && (
+      {/* 멤버 · 초대 · 그룹 패널이 서는 사람에게만 — 판정은 패널의 것이다. 게스트의 사람 절에는 "멤버 요청"(RQ-5) 하나뿐이라 이 안내가 맞지 않는다(FX-10). */}
+      {visiblePanels(ctx).some((panel) => panel.section === 'workspace.people' && panel.id !== 'membership-request') && (
         <p className="text-sm text-neutral-500">
           멤버 · 초대 · 그룹은{' '}
           <Link href={`/w/${workspaceId}/settings?s=workspace.people`} className="underline underline-offset-4">

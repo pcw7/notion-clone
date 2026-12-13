@@ -14052,9 +14052,11 @@ async function main() {
       const visitor = await joinAs(workspaceId, await createUser(`사람 절의 게스트 ${stamp}`), 'guest')
       const guestPeople = await htmlAs(PEOPLE, visitor.token)
       const guestHome = await htmlAs(`${BASE}/w/${workspaceId}`, visitor.token)
-      check('게스트 — 사람 절을 주소로 열어도 내 계정의 프로필 · 홈에 "설정 → 사람" 안내도 없다',
-        panelsIn(guestPeople).length === 0 && /data-testid="settings-title"[^>]*>프로필</.test(guestPeople) && !guestHome.includes('settings?s=workspace.people'),
-        JSON.stringify(panelsIn(guestPeople)))
+      // RQ-5 부터 게스트의 사람 절에는 "멤버 요청" 패널 하나가 선다(정책 기본 켬) — 멤버 · 초대 · 그룹은 여전히 없다. 홈의 "멤버 · 초대 · 그룹은
+      // 설정 → 사람" 안내는 그 패널만으로는 서지 않는다(FX-10 · 전체 판 40e5f23 에서 게스트에게 떴다)
+      check('게스트 — 사람 절에는 "멤버 요청" 하나뿐(멤버 · 초대 · 그룹 없음) · 홈에 "설정 → 사람" 안내도 없다',
+        panelsIn(guestPeople).length === 0 && guestPeople.includes('data-testid="membership-request-panel"') && !guestHome.includes('settings?s=workspace.people'),
+        JSON.stringify({ panels: panelsIn(guestPeople), request: guestPeople.includes('data-testid="membership-request-panel"'), hint: guestHome.includes('settings?s=workspace.people') }))
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('테마 (8h · F-12-03)')) { try {
