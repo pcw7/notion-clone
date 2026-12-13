@@ -143,6 +143,7 @@ import { PeekPageContent } from '../../[pageId]/peek-page-content'
 import { RowPeek } from './row-peek'
 import { peekNeighbors, rowOpenHref } from '@/lib/database/open-pages'
 import { SCREEN_TITLES, contentTitle } from '@/lib/nav/screen-title'
+import { DocumentIcon } from '../../document-icon'
 import { DocumentTitle } from '../../document-title'
 import { noAccessState } from '@/lib/permissions/access-request'
 import { NoAccess } from '../../[pageId]/no-access'
@@ -219,8 +220,9 @@ export default async function DatabasePage({
     const canEditStructure = database.value.access.canEditStructure && !lock?.locked
     return (
       <main className="flex min-h-screen min-w-0 flex-col gap-6 px-10 py-12">
-        {/* 탭 제목(10d-7b) — 그 데이터베이스의 이름 */}
+        {/* 탭 제목(10d-7b) — 그 데이터베이스의 이름 · 탭 아이콘(IC-1) — 그 아이콘 */}
         <DocumentTitle title={contentTitle(database.value.name)} />
+        <DocumentIcon icon={database.value.icon} />
         <DatabaseTrailNav trail={databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name: database.value.name, icon: database.value.icon } })} />
         <div className="group/header flex flex-col gap-2">
           <PageIconControl
@@ -319,6 +321,8 @@ export default async function DatabasePage({
     <main className="flex min-h-screen min-w-0 flex-col gap-6 px-10 py-12">
       {/* 탭 제목(10d-7b) — 그 데이터베이스의 이름(피크로 연 행이 있어도 그대로) */}
       <DocumentTitle title={contentTitle(database.value.name)} />
+      {/* 탭 아이콘(IC-1) — 그 데이터베이스의 아이콘(피크로 연 행의 아이콘은 쓰지 않는다 — 제목과 같다) */}
+      <DocumentIcon icon={icon} />
       {/* 상대 날짜 필터(R-1)면 서버의 오늘을 이 기기의 오늘에 맞춘다 — 처음 방문(쿠키 없음)이면 한 번 새로 받는다 */}
       <ViewerTodaySync today={usesRelativeDate(view.value.effectiveFilter) ? viewerToday : null} />
       {/* 좁은 화면(폰)에서는 감는다 — 단추가 늘면(휴지통 T-2) 한 줄이 화면 폭을 넘어 문서가 가로로 흘렀다(10j-2) */}

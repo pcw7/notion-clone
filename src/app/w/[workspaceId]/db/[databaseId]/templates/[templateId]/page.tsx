@@ -64,6 +64,7 @@ import { RowTitle } from '../../row-title'
 import { PageIconControl } from '../../../../[pageId]/page-icon-control'
 import { PageIconView } from '../../../../page-icon-view'
 import { templateTitle } from '@/lib/nav/screen-title'
+import { DocumentIcon } from '../../../../document-icon'
 import { DocumentTitle } from '../../../../document-title'
 import { readAiConfig } from '@/lib/ai/config'
 import { aiEntryFor } from '@/lib/ai/usage'
@@ -140,6 +141,8 @@ export default async function TemplatePage({
     <main className="mx-auto flex min-h-screen w-full max-w-3xl flex-col gap-6 px-6 py-12">
       {/* 탭 제목(10d-7b) — "템플릿 — 데이터베이스 이름" */}
       <DocumentTitle title={templateTitle(database.value.name)} />
+      {/* 탭 아이콘(IC-1) — 그 데이터베이스의 아이콘 */}
+      <DocumentIcon icon={database.value.icon} />
       {/* 위 칸 단축키(NV-1 · F-07-12) — Ctrl/Cmd + Shift + U 가 그 데이터베이스로 */}
       <NavUpShortcut href={upHrefOf(trail)} />
       {/* 독립 창(PWA)의 뒤로 · 앞으로(NV-3) — 그 창에서만 보인다 · 경로 앞 */}
