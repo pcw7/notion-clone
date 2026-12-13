@@ -10,9 +10,21 @@ import {
   REMOVE_NOTICE,
   guestManageFailureMessage,
   guestPagesLabel,
+  noAccessBanner,
   promotedNotice,
+  removeNoAccessNotice,
+  removedNoAccessNotice,
   removedNotice,
 } from './guest-messages.ts'
+
+test('GP-1 접근하는 페이지가 없는 게스트 — 있을 때만 한 줄 · 확인 문구 · 끝난 뒤(남은 수)', () => {
+  assert.equal(noAccessBanner(0), null)
+  assert.equal(noAccessBanner(3), '접근하는 페이지가 없는 게스트 3명')
+  assert.doesNotMatch(removeNoAccessNotice(3, 200), /한 번에/)
+  assert.match(removeNoAccessNotice(201, 200), /한 번에 200명/)
+  assert.equal(removedNoAccessNotice(2, 0), '2명을 내보냈습니다.')
+  assert.match(removedNoAccessNotice(200, 5), /5명이 남았습니다/)
+})
 
 test('받은 페이지 수 — 0 이면 "받은 페이지 없음"(정리할 사람을 찾는 줄)', () => {
   assert.equal(guestPagesLabel(0), '받은 페이지 없음')

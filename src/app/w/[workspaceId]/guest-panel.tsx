@@ -18,8 +18,13 @@ import {
   PROMOTE_NOTICE,
   REMOVE_NOTICE,
   guestManageFailureMessage,
+  NO_ACCESS_BATCH,
+  NO_ACCESS_LABEL,
   guestPagesLabel,
+  noAccessBanner,
   promotedNotice,
+  removeNoAccessNotice,
+  removedNoAccessNotice,
   removedNotice,
   type GuestView,
 } from './guest-messages'
@@ -34,6 +39,31 @@ export function GuestPanel({ workspaceId, initialGuests }: { workspaceId: string
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const base = `/api/workspaces/${workspaceId}/guests`
+
+  const noAccess = guests.filter((g) => g.noAccess).length
+  const banner = noAccessBanner(noAccess)
+  const [confirmingAll, setConfirmingAll] = useState(false)
+
+  /** 접근하는 페이지가 없는 게스트를 모두 내보낸다(GP-1) — 끝나면 목록을 다시 읽는다. */
+  async function removeAll(): Promise<void> {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await fetch(`${base}/remove-without-access`, { method: 'POST' })
+      const data = (await res.json().catch(() => ({}))) as { error?: unknown; removed?: number; remaining?: number }
+      if (!res.ok) setError(guestManageFailureMessage(data.error))
+      else setNotice(removedNoAccessNotice(data.removed ?? 0, data.remaining ?? 0))
+      const read = await fetch(base)
+      if (read.ok) setGuests(((await read.json()) as { guests: GuestView[] }).guests)
+      router.refresh()
+    } catch {
+      setError('연결에 실패했습니다.')
+    } finally {
+      setBusy(false)
+      setConfirmingAll(false)
+    }
+  }
 
   async function act(guest: GuestView, action: 'promote' | 'remove'): Promise<void> {
     setBusy(true)
@@ -62,6 +92,39 @@ export function GuestPanel({ workspaceId, initialGuests }: { workspaceId: string
 
   return (
     <div data-testid="guest-panel" className="mt-3 flex flex-col gap-2">
+      {banner !== null && (
+        <div data-testid="guest-no-access" className="flex flex-col gap-1 rounded-lg border border-neutral-200 px-4 py-3 dark:border-neutral-800">
+          <span className="flex items-center justify-between gap-3">
+            <span data-testid="guest-no-access-count" className="text-sm">
+              {banner}
+            </span>
+            {!confirmingAll && (
+              <button type="button" data-testid="guest-no-access-remove" disabled={busy} onClick={() => setConfirmingAll(true)} className={SMALL}>
+                모두 내보내기
+              </button>
+            )}
+          </span>
+          {confirmingAll && (
+            <span className="flex flex-col gap-1">
+              <span className="text-xs text-neutral-500">{removeNoAccessNotice(noAccess, NO_ACCESS_BATCH)}</span>
+              <span className="flex gap-1">
+                <button
+                  type="button"
+                  data-testid="guest-no-access-confirm"
+                  disabled={busy}
+                  onClick={() => void removeAll()}
+                  className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+                >
+                  정말 내보내기
+                </button>
+                <button type="button" disabled={busy} onClick={() => setConfirmingAll(false)} className={SMALL}>
+                  취소
+                </button>
+              </span>
+            </span>
+          )}
+        </div>
+      )}
       {guests.length === 0 ? (
         <p data-testid="guest-empty" className="text-sm text-neutral-400">
           게스트가 없습니다. 페이지의 공유 패널에서 이메일로 초대하면 여기에 섭니다.
@@ -80,6 +143,11 @@ export function GuestPanel({ workspaceId, initialGuests }: { workspaceId: string
                   <span data-testid="guest-pages" className="flex-none text-xs text-neutral-500">
                     {guestPagesLabel(g.pages)}
                   </span>
+                  {g.noAccess && (
+                    <span data-testid="guest-row-no-access" className="flex-none rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                      {NO_ACCESS_LABEL}
+                    </span>
+                  )}
                   {asking === null && (
                     <span className="flex flex-none gap-1">
                       <button
