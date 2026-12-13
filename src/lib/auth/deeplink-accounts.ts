@@ -28,6 +28,23 @@ export type DeepLinkChoice = {
   readonly accounts: readonly DeepLinkAccount[]
 }
 
+/**
+ * "들어올 수 있다"의 조건 — 두 함수(딥링크 · 처음 화면 MA-2)가 같은 조각을 쓴다. 한쪽만 고치면 안 되는 조건이라 한 곳에 둔다.
+ * `memberExtra` 는 멤버십 조인에 덧붙는 조건(워크스페이스 하나로 좁힐 때).
+ */
+const entrableFrom = (memberExtra: string): string => `
+       FROM user_session s
+       JOIN "user" u ON u.id = s.user_id AND u.status = 'active' AND u.deleted_at IS NULL
+       JOIN workspace_member m ON m.user_id = s.user_id AND m.status = 'active' ${memberExtra}
+       JOIN workspace w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+       LEFT JOIN sso_config sc ON sc.workspace_id = m.workspace_id
+       LEFT JOIN user_email ue ON ue.id = u.primary_email_id`
+/** 토큰 해시 목록이 `$1` — 살아 있는 세션 · 둘째 단계를 거친 세션. */
+const ENTRABLE_SESSION_WHERE = `
+      WHERE s.token_hash = ANY($1::text[])
+        AND s.revoked_at IS NULL AND s.expires_at > now()
+        AND (s.mfa_satisfied OR NOT EXISTS (SELECT 1 FROM mfa_method mm WHERE mm.user_id = s.user_id AND mm.confirmed_at IS NOT NULL))`
+
 /** 이 워크스페이스에 들어올 수 있는 다른 계정들(쿠키 순서) — 없으면 null. `tokens` 는 지금 계정을 뺀 목록 쿠키의 세션들. */
 export async function accountsForWorkspace(tokens: readonly string[], workspaceId: string): Promise<DeepLinkChoice | null> {
   if (tokens.length === 0) return null
@@ -44,15 +61,8 @@ export async function accountsForWorkspace(tokens: readonly string[], workspaceI
   }>(
     `SELECT s.token_hash, s.user_id, u.name, ue.email, w.name AS workspace_name, m.role, s.auth_method,
             COALESCE(sc.enforced, false) AS sso_enforced
-       FROM user_session s
-       JOIN "user" u ON u.id = s.user_id AND u.status = 'active' AND u.deleted_at IS NULL
-       JOIN workspace_member m ON m.user_id = s.user_id AND m.workspace_id = $2 AND m.status = 'active'
-       JOIN workspace w ON w.id = m.workspace_id AND w.deleted_at IS NULL
-       LEFT JOIN sso_config sc ON sc.workspace_id = m.workspace_id
-       LEFT JOIN user_email ue ON ue.id = u.primary_email_id
-      WHERE s.token_hash = ANY($1::text[])
-        AND s.revoked_at IS NULL AND s.expires_at > now()
-        AND (s.mfa_satisfied OR NOT EXISTS (SELECT 1 FROM mfa_method mm WHERE mm.user_id = s.user_id AND mm.confirmed_at IS NOT NULL))`,
+       ${entrableFrom('AND m.workspace_id = $2')}
+       ${ENTRABLE_SESSION_WHERE}`,
     [hashes, workspaceId],
   )
   const byHash = new Map(rows.map((r) => [r.token_hash, r]))
@@ -68,4 +78,58 @@ export async function accountsForWorkspace(tokens: readonly string[], workspaceI
     accounts.push({ userId: row.user_id, name: row.name, email: row.email ?? '' })
   }
   return accounts.length === 0 ? null : { workspaceName, accounts }
+}
+
+export type OtherAccountWorkspace = { readonly workspaceId: string; readonly name: string; readonly role: string }
+export type OtherAccountWorkspaces = DeepLinkAccount & { readonly workspaces: readonly OtherAccountWorkspace[] }
+
+/**
+ * 처음 화면(MA-2 · F-14-07)의 "다른 계정" — 함께 로그인한 다른 계정마다 들어갈 수 있는 워크스페이스들. 조건은 `accountsForWorkspace` 와
+ * 같다(워크스페이스 조건만 없다). 쿠키 순서 · 같은 사람은 한 번(앞선 토큰) · `activeUserId` 와 같은 사람은 뺀다 · 워크스페이스는 만든 순서 ·
+ * 들어갈 곳이 없는 계정은 뺀다. 토큰은 싣지 않는다. 목록은 권한의 근거가 아니다 — 들어갈 때 게이트를 다시 거친다.
+ */
+export async function workspacesOfOtherAccounts(tokens: readonly string[], activeUserId: string | null): Promise<OtherAccountWorkspaces[]> {
+  if (tokens.length === 0) return []
+  const hashes = tokens.map(hashSessionToken)
+  const rows = await query<{
+    token_hash: string
+    user_id: string
+    name: string
+    email: string | null
+    workspace_id: string
+    workspace_name: string
+    role: string
+    auth_method: string
+    sso_enforced: boolean
+  }>(
+    `SELECT s.token_hash, s.user_id, u.name, ue.email, w.id AS workspace_id, w.name AS workspace_name, m.role, s.auth_method,
+            COALESCE(sc.enforced, false) AS sso_enforced
+       ${entrableFrom('')}
+       ${ENTRABLE_SESSION_WHERE}
+      ORDER BY w.created_at, w.id`,
+    [hashes],
+  )
+  const byHash = new Map<string, typeof rows>()
+  for (const r of rows) {
+    if (!canEnterWorkspace({ ssoEnforced: r.sso_enforced, authMethod: r.auth_method as ContextAuthMethod, role: r.role as WorkspaceRole })) continue
+    const list = byHash.get(r.token_hash)
+    if (list) list.push(r)
+    else byHash.set(r.token_hash, [r])
+  }
+  const seen = new Set<string>()
+  const result: OtherAccountWorkspaces[] = []
+  for (const hash of hashes) {
+    const list = byHash.get(hash)
+    if (list === undefined) continue
+    const first = list[0]!
+    if (first.user_id === activeUserId || seen.has(first.user_id)) continue
+    seen.add(first.user_id)
+    result.push({
+      userId: first.user_id,
+      name: first.name,
+      email: first.email ?? '',
+      workspaces: list.map((r) => ({ workspaceId: r.workspace_id, name: r.workspace_name, role: r.role })),
+    })
+  }
+  return result
 }

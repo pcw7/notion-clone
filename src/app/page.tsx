@@ -3,6 +3,9 @@ import Link from '@/app/link'
 import { redirect } from 'next/navigation'
 
 import { getCurrentUser } from '@/lib/auth/current-user'
+import { workspacesOfOtherAccounts } from '@/lib/auth/deeplink-accounts'
+import { readAccountTokens, readSessionToken } from '@/lib/auth/session-cookie'
+import { OtherAccountWorkspacesSection } from './other-account-workspaces'
 import { collabServerUrl } from '@/lib/collab/collab-url'
 import { LogoutButton } from './logout-guard'
 import { roleLabel } from '@/lib/settings/registry'
@@ -18,7 +21,16 @@ export default async function Home() {
   const user = await getCurrentUser()
   if (!user) redirect('/login')
 
-  const workspaces = await listWorkspacesForUser(user.userId)
+  const [workspaces, accountTokens, activeToken] = await Promise.all([
+    listWorkspacesForUser(user.userId),
+    readAccountTokens(),
+    readSessionToken(),
+  ])
+  // 함께 로그인한 다른 계정의 워크스페이스(MA-2) — 지금 계정의 세션은 뺀다
+  const otherAccounts = await workspacesOfOtherAccounts(
+    accountTokens.filter((t) => t !== activeToken),
+    user.userId,
+  )
 
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center gap-6 px-6 py-12">
@@ -59,6 +71,8 @@ export default async function Home() {
           </details>
         </section>
       )}
+
+      <OtherAccountWorkspacesSection accounts={otherAccounts} />
 
       {/* 로그아웃 전에 이 기기의 오프라인 사본 · 남은 편집을 지운다(OF-3 — 남은 편집은 먼저 보내 보고, 남으면 묻는다) */}
       <LogoutButton userId={user.userId} collabUrl={collabServerUrl()} />
