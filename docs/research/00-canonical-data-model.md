@@ -1006,7 +1006,8 @@ CREATE TABLE security_policy (
 -- 행이 없으면 모든 칸이 기본값이다(행은 처음 바꿀 때 생긴다) · 바꾸는 사람은 워크스페이스 owner [보강 7g-2 / 0036]
 -- 지금 읽는 칸: allow_nonmember_page_access_request(접근 요청 ⑩) · allow_publish_sites_and_forms(웹 게시 6a-1) ·
 -- allow_export · allow_member_invite_guests(6e-1 — 아래 [보강] 보안 정책) · allow_member_request_add_members(멤버 추가 요청 —
--- 아래 [보강 RQ-3]) · allow_member_request_add_guests(게스트 추가 요청 — 아래 [보강 RQ-4]). 나머지는 그 기능이 생길 때 건다
+-- 아래 [보강 RQ-3]) · allow_member_request_add_guests(게스트 추가 요청 — 아래 [보강 RQ-4]) · allow_guest_request_membership(게스트의 멤버
+-- 요청 — 아래 [보강 RQ-5]). 나머지는 그 기능이 생길 때 건다
 CREATE TABLE org_security_policy (
   org_id uuid REFERENCES organization(id), policy_key text,
   mode text CHECK (mode IN ('workspace_managed','enabled_for_everyone','disabled_for_everyone')),
@@ -1027,6 +1028,8 @@ CREATE TABLE access_request (
 -- 멤버 추가 요청(add_member)은 (workspace_id, invitee_email)마다 대기 하나 · requester_id 가 있다 · 지금 읽는 칸 requester_email 은 없다 [보강 RQ-3 / 0201]
 -- 게스트 추가 요청(add_guest)은 (node_id, invitee_email)마다 대기 하나 · node_id · requester_id · requested_level 이 있다 — 위의 (node_id, requester_id, kind)
 -- 유일성은 add_guest 를 비운다(한 사람이 한 페이지에 이메일마다 여러 요청) [보강 RQ-4 / 0202]
+-- 게스트의 멤버 요청(join_workspace)은 (workspace_id, requester_id)마다 대기 하나 · requester_id 가 있고 node_id · invitee_email 이 없다 —
+-- 지금 이 kind 의 뜻은 "게스트가 멤버가 되려는 요청"이다(임의 사용자의 가입 요청이 아니다 — 아래 [보강 RQ-5]) [보강 RQ-5 / 0203]
 ```
 
 **[보강] 보안 정책 — 내보내기 · 멤버의 게스트 초대** ⟨게시 · 공유 6e-1 · F-06-11 / 마이그레이션 없음⟩
@@ -1674,6 +1677,43 @@ CREATE TABLE access_request (
 > 싣는다(처리할 수 있는 사람에게만). 이메일 초대(`…/guests`)의 `policy_disabled` 응답은 `requestable`(요청 길이 열려 있는가)을 함께 실어 패널이 단추를 세울지 가른다. 거부 코드: `not_found` 404 ·
 > `forbidden` · `policy_disabled` · `guest_limit` 403 · `invalid_email` · `invalid_level` · `invalid_message` 400 · `not_needed` · `already_in_workspace` · `already_requested` · `decided` ·
 > `unavailable` 409 · `rate_limited` 429.
+
+**[보강 RQ-5] 게스트의 멤버 요청** ⟨F-06-15 · F-14-10 / 마이그레이션 0203⟩
+
+> 06 F-06-15 표 *"게스트의 멤버 승격 요청 | 게스트 | workspace owner | Allow page guests to request to be added as members"*. 게스트는 받은 페이지만 보는 사람이라 더 넓은 접근을 바랄 길이
+> 없었다 — 그 자리에 요청이 선다. RQ-3(멤버 추가 요청)의 짝이고 **워크스페이스 단위**(페이지 없음)다. 같은 표의 *"워크스페이스 가입 요청 | 임의 사용자"* 는 **이 조각이 아니다** —
+> 들어올 입구(도메인 가입 등)가 먼저 있어야 한다(남은 것).
+>
+> ① **kind 는 `join_workspace`**(0033 이 미리 둔 값 · 새 kind 를 만들지 않는다). **지금의 뜻은 "게스트가 멤버가 되려는 요청"** 이다 — 임의 사용자의 가입 요청이 생기면 그때 그 뜻을 넓히거나
+> 가른다. 행: `workspace_id` · `requester_id`(= 올라갈 사람) · `message` · `status`. `node_id` · `invitee_email` · `requested_level` 은 없다. CHECK `ck_access_request_join_target`:
+> `join_workspace` 는 `requester_id` 가 있고 `node_id` 가 없다(이메일이 없는 것은 0201 의 `ck_access_request_invitee` 가 이미 막는다). 부분 UNIQUE `ux_access_request_join_pending`
+> ON `(workspace_id, requester_id) WHERE kind = 'join_workspace' AND status = 'pending'` — 한 사람에 대기 하나(처리된 뒤에는 다시). 마이그레이션 전에 `join_workspace` 행을 만드는 코드는 없었다.
+>
+> ② **누가 요청하는가** — **지금 역할이 `guest`(활성)인 로그인 세션**(트랜잭션 안에서 역할을 다시 읽는다). 멤버 · 관리자 · 빠진 사람 · 개인 토큰 · 위임은 `forbidden`(403). 정책
+> `security_policy.allow_guest_request_membership`(0036 이 미리 둔 칸 · 기본 true · **이 조각이 처음 읽는다**)이 꺼져 있으면 `policy_disabled`(403). 끄는 길은 설정
+> `workspace.allow_guest_request_membership`(소유자 · 감사 `workspace.setting_changed`). 끄기는 **이미 있는 대기 요청을 건드리지 않는다**(관리자가 계속 처리한다). 메시지는 500자.
+> 거부 순서: 로그인 세션 → 입력 → 지금의 역할 → 정책 → 이미 있는 대기(`already_requested` 409) → **수 제한**(`rate_limited` 429 — `underRateLimit` 의 세는 종류에 `join_workspace` 를
+> 더해 접근 · 편집 · 멤버 추가 · 게스트 추가 요청과 합쳐 센다 · 이미 있는 요청을 먼저 보고 제한을 묻는다).
+>
+> ③ **알림 없음** — `notification.page_id` 가 NOT NULL 이라 페이지 없는 요청은 인박스에 설 수 없다(RQ-3 과 같다). 처리하는 사람은 설정 사람 절의 **"멤버 초대" 아래 "멤버가 되려는 게스트 N건"**
+> 에서 본다. 감사 한 줄: `workspace.membership_requested`(`audit_event` CHECK 에 0203 이 더한다 · 대상 = 워크스페이스 · 메시지 글은 싣지 않는다).
+>
+> ④ **누가 처리하는가 · 목록** — owner · membership_admin(`canManageGuests` — 게스트를 올리고 빼는 역할과 같은 판정). 목록은 **대기 중이고 요청한 사람이 지금 들어와 있는 게스트인 것만**
+> (빠진 사람 · 이미 멤버가 된 사람의 요청은 빠진다) · 최근 순 · 이름 · 이메일 · 메시지 · **그 게스트가 받은 페이지 수**(`listGuests` 와 같은 센 법 — 판단에 도움).
+>
+> ⑤ **허락 = 같은 트랜잭션의 승격** — `promoteGuest` 의 본체를 트랜잭션을 받는 `promoteGuestIn` 으로 나눠 허락하는 사람의 컨텍스트로 부른다(역할 게이트 `canManageGuests` · 잠금 · 역할
+> `member` · `join_method = 'guest_upgrade'` · 기본 teamspace · 권한 세대 · 감사 `workspace.member_role_changed` 가 그 한 곳에 있다 — 셋째 `SessionContext` 발급자 없음). 요청은 `approved`
+> (`decided_by` = 허락한 사람). 좌석 · 요금제 한도는 승격에 이미 있는 것 그대로 — 허락이 새 규칙을 더하지 않는다. **그사이 이미 멤버가 됐으면(역할이 게스트가 아니다) 승격 없이 `approved` 로 닫고**
+> 응답이 `{ promoted: false, reason: 'already_member' }` 로 말한다(요청은 "멤버가 되고 싶다"였고 이미 그렇다 — `ignored` 가 아니라 `approved`). **빠졌으면(떠남 · 멈춤) `not_found`**(404 —
+> 요청은 대기 그대로 · 목록에서도 빠진다 · 다시 초대받아 게스트가 되면 옛 요청이 다시 선다). **어느 길로 승격하든**(`promoteGuest` — 게스트 관리 패널 포함) 그 사람의 대기 `join_workspace`
+> 요청을 같은 트랜잭션에서 `approved` 로 닫는다(남으면 다시 들어온 게스트 앞에 되살아난다). **무시는 요청한 사람에게 알리지 않는다**(접근 요청 ⑥과 같다) — 알림도 역할 변경도 없다.
+>
+> ⑥ **라우트** — `POST/GET /api/workspaces/{id}/membership-requests`(요청 · 목록) · `POST …/{requestId}/approve` · `…/ignore`. 거부 코드: `not_found` 404 · `forbidden` · `policy_disabled` 403 ·
+> `invalid_message` 400 · `already_requested` · `decided` 409 · `rate_limited` 429.
+>
+> ⑦ **화면** — 게스트: 설정 사람 절의 "멤버 요청"(게스트에게만 · 정책이 켜져 있을 때만) — 메시지(선택) · "멤버 요청 보내기" → *"요청을 보냈습니다 — 소유자나 멤버 관리자가 허락하면 멤버가 됩니다"*, 이미
+> 대기가 있으면 *"요청을 보냈습니다(대기 중)…"*. 관리자: 설정 사람 절의 "멤버 초대"에서 멤버 추가 요청 옆에 "멤버가 되려는 게스트 N건" · "멤버로 올리기" · "무시". 보안 절에 소유자용 토글.
+> **남은 것** — 임의 사용자의 워크스페이스 가입 요청(들어올 입구가 먼저) · 인박스 알림(페이지 없는 알림 종류가 생기면).
 
 **[보강] 잠금이 막는 것 — 판정이 아니라 게이트 · 페이지는 본문과 제목** ⟨Teamspace · 게스트 · 그룹 7f-1 / 마이그레이션 0034⟩
 

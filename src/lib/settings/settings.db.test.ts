@@ -84,6 +84,7 @@ describe('① 읽기', () => {
       ['workspace.allow_member_invite_guests', true],
       ['workspace.allow_member_request_add_members', true], // 멤버 추가 요청(RQ-3) — 소유자만
       ['workspace.allow_member_request_add_guests', true], // 게스트 추가 요청(RQ-4) — 소유자만
+      ['workspace.allow_guest_request_membership', true], // 게스트의 멤버 요청(RQ-5) — 소유자만
       ['workspace.skill_creators', true], // 스킬을 만들 수 있는 사람(SK-2) — 소유자만
       ['workspace.allow_webhooks', true],
       ['workspace.trash_days', false], // 요금제가 막는다(⑦)
@@ -161,7 +162,8 @@ describe('⑤ 패널', () => {
     assert.deepEqual(ids(admin), [...mine, 'members', 'invites', 'guests', 'groups', 'leave', 'plan', 'emoji', 'ai', 'skills', 'analytics'])
     // 멤버 추가 요청(RQ-3) — 초대할 수 없는 멤버(역할 member)에게만 · 관리자와 게스트에게는 없다
     assert.deepEqual(ids(member), [...mine, 'members', 'member-request', 'groups', 'leave', 'emoji', 'ai', 'skills', 'analytics'])
-    assert.deepEqual(ids(guest), mine)
+    // 게스트의 멤버 요청(RQ-5) — 게스트에게만(목록 끝)
+    assert.deepEqual(ids(guest), [...mine, 'membership-request'])
   })
 })
 

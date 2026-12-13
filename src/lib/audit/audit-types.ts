@@ -41,6 +41,8 @@ export const AUDIT_EVENT_TYPES = [
   'workspace.member_add_requested',
   // 게스트 추가 요청(RQ-4 · F-06-15) — 요청이 만들어진 때 한 줄(메시지 글은 싣지 않는다 · 들일 이메일 · 레벨 · 페이지만)
   'workspace.guest_add_requested',
+  // 게스트의 멤버 요청(RQ-5 · F-06-15) — 요청이 만들어진 때 한 줄(메시지 글은 싣지 않는다)
+  'workspace.membership_requested',
 ] as const
 export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number]
 

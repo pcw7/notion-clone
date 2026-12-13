@@ -39,6 +39,8 @@ import { listMembers, listPendingInvites, workspaceNameOf } from '@/lib/workspac
 import { invitableRoles } from '@/lib/workspace/member-rules'
 import { listAddMemberRequests, memberRequestFormAvailable } from '@/lib/workspace/member-request'
 import { MEMBER_REQUEST_HEADING, MEMBER_REQUEST_NOTE } from '../member-request-messages'
+import { listMembershipRequests, membershipRequestState } from '@/lib/workspace/membership-request'
+import { MEMBERSHIP_REQUEST_HEADING, MEMBERSHIP_REQUEST_NOTE } from '../membership-request-messages'
 import { readDevicePreferences } from '@/lib/settings/device-preferences-cookie'
 import { AiUsagePanel } from './ai-lazy'
 // 클라이언트 패널은 지연 로드를 거친다(BD-1) — 서버 렌더는 그대로 · 열지 않은 패널은 첫 JS 에 들지 않는다(`panels-lazy.tsx`)
@@ -65,6 +67,8 @@ import {
   MemberPanel,
   MemberRequestForm,
   MemberRequestList,
+  MembershipRequestForm,
+  MembershipRequestList,
   MfaPanel,
   OfflinePanel,
   PasskeyPanel,
@@ -323,8 +327,24 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
         </section>
       )
     }
+    case 'membership-request': {
+      // 게스트의 멤버 요청(RQ-5) — 게스트에게만, 정책이 켜져 있을 때만 폼이 선다(꺼져 있으면 패널이 비어 있다). 서버가 다시 묻는다.
+      const state = await membershipRequestState(ctx)
+      if (state === 'none') return null
+      return (
+        <section className="mt-8" data-testid="membership-request-panel">
+          <h2 className={HEADING}>{MEMBERSHIP_REQUEST_HEADING}</h2>
+          <p className={NOTE}>{MEMBERSHIP_REQUEST_NOTE}</p>
+          <MembershipRequestForm workspaceId={ctx.workspaceId} initialPending={state === 'pending'} />
+        </section>
+      )
+    }
     case 'invites': {
-      const [invites, requests] = await Promise.all([listPendingInvites(ctx.workspaceId), listAddMemberRequests(ctx)])
+      const [invites, requests, membershipRequests] = await Promise.all([
+        listPendingInvites(ctx.workspaceId),
+        listAddMemberRequests(ctx),
+        listMembershipRequests(ctx),
+      ])
       return (
         <section className="mt-8">
           <h2 className={HEADING}>멤버 초대</h2>
@@ -339,6 +359,19 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
                 requesterEmail: r.requesterEmail,
                 inviteeEmail: r.inviteeEmail,
                 message: r.message,
+              }))}
+            />
+          )}
+          {/* 멤버가 되려는 게스트(RQ-5) — "멤버로 올리기"는 그 자리에서 역할을 바꾼다(초대가 아니다) */}
+          {membershipRequests.ok && (
+            <MembershipRequestList
+              workspaceId={ctx.workspaceId}
+              initialRequests={membershipRequests.value.map((r) => ({
+                id: r.id,
+                requesterName: r.requesterName,
+                requesterEmail: r.requesterEmail,
+                message: r.message,
+                pages: r.pages,
               }))}
             />
           )}
