@@ -10,10 +10,9 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import { useFocusTrap } from '@/app/use-focus-trap'
 import { isMacPlatform } from '@/lib/shortcuts/platform'
 import { filterShortcuts, formatEntry, shortcutSections } from '@/lib/shortcuts/registry'
-
-const FOCUSABLE = 'input, button, [href], select, textarea, [tabindex]:not([tabindex="-1"])'
 
 export function ShortcutsPanel({ onClose }: { onClose: () => void }) {
   const titleId = useId()
@@ -22,6 +21,8 @@ export function ShortcutsPanel({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('')
   const [mac] = useState(() => isMacPlatform())
 
+  // Tab 가두기 · 닫으면 연 요소로(FT-1 훅 — 연 요소를 기억한 뒤에 입력으로 옮기도록 먼저 부른다)
+  useFocusTrap(dialogRef)
   useEffect(() => {
     inputRef.current?.focus()
   }, [])
@@ -35,24 +36,6 @@ export function ShortcutsPanel({ onClose }: { onClose: () => void }) {
         e.stopPropagation()
         onClose()
         return
-      }
-      if (e.key !== 'Tab') return
-      const dialog = dialogRef.current
-      if (dialog === null) return
-      const items = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
-      if (items.length === 0) return
-      const first = items[0]!
-      const last = items[items.length - 1]!
-      const active = document.activeElement
-      if (!dialog.contains(active)) {
-        e.preventDefault()
-        first.focus()
-      } else if (e.shiftKey && active === first) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault()
-        first.focus()
       }
     }
     window.addEventListener('keydown', onKey, true)

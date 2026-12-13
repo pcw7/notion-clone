@@ -12,6 +12,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { useFocusTrap } from '@/app/use-focus-trap'
 import { MAX_ALT_TEXT, type ImageAlt } from '@/lib/block/image'
 
 const BUTTON = 'rounded-md border border-neutral-200 px-3 py-1.5 text-sm hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800'
@@ -22,7 +23,10 @@ export function ImageAltDialog({ initial, onSave, onClose }: { initial: ImageAlt
   const textRef = useRef<HTMLTextAreaElement>(null)
   const titleId = useId()
   const helpId = useId()
+  const boxRef = useRef<HTMLDivElement>(null)
 
+  // Tab 가두기 · 닫으면 연 요소로(FT-1) — 연 요소를 기억한 뒤에 글 칸으로 옮기도록 먼저 부른다
+  useFocusTrap(boxRef)
   useEffect(() => {
     textRef.current?.focus()
   }, [])
@@ -37,6 +41,7 @@ export function ImageAltDialog({ initial, onSave, onClose }: { initial: ImageAlt
       }}
     >
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
