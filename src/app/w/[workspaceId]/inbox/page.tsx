@@ -53,6 +53,7 @@ function toRow(item: Awaited<ReturnType<typeof listInboxPage>>['items'][number])
     reminder: item.reminder,
     assignment: item.assignment,
     automation: item.automation,
+    invite: item.invite,
     suggestion: item.suggestion,
     repeatPause: item.repeatPause,
     muted: item.muted,

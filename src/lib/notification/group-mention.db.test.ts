@@ -186,7 +186,8 @@ describe('본문의 그룹 멘션', () => {
     assert.equal((await revokeAccess(owner.ctx, pageId, { type: 'workspace_everyone' })).ok, true)
     await save(owner, pageId, { blocks: [para([groupMentionRun(g)])] })
 
-    assert.equal((await listInbox(a.ctx)).length, 1, '볼 수 있는 멤버')
+    // 위에서 공유받았으니 초대 줄(SN-1)도 있다 — 멘션 줄만 센다
+    assert.equal((await listInbox(a.ctx)).filter((i) => i.kind === 'mention').length, 1, '볼 수 있는 멤버')
     assert.deepEqual(await listInbox(b.ctx), [], '볼 수 없는 멤버는 알림이 있어도 인박스에 보이지 않는다')
   })
 })

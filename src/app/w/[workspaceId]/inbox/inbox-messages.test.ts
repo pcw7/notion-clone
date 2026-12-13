@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { assignmentInboxLine, automationInboxLabel, automationInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine } from './inbox-messages.ts'
+import { assignmentInboxLine, automationInboxLabel, automationInboxLine, inviteInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine } from './inbox-messages.ts'
 
 test('⑤ 반복 멈춤(RP-3) — 아니면 null · 표 · 템플릿 · 까닭 · 이어지는 법 · 이름이 없으면 "템플릿" · 모르는 까닭은 까닭 없이', () => {
   assert.equal(repeatPauseInboxLine(null, '할 일'), null)
@@ -40,6 +40,13 @@ test('② 담당이 아니면 null · 사람 속성 이름 · 이름이 없으�
   assert.equal(assignmentInboxLine(null), null)
   assert.equal(assignmentInboxLine({ propertyName: '담당' }), '"담당"에 회원님을 추가했습니다.')
   assert.equal(assignmentInboxLine({ propertyName: null }), '사람 속성에 회원님을 추가했습니다.')
+})
+
+test('⑥ 공유 초대(SN-1) — 아니면 null · 이름 · 제목 · 레벨 · 이름을 모르면 "초대받았습니다" · 모르는 레벨은 레벨 없이 · 제목이 비면 "제목 없음"', () => {
+  assert.equal(inviteInboxLine(null, '문서'), null)
+  assert.equal(inviteInboxLine({ level: 'edit', actorName: '김하나' }, '기획서'), '김하나 님이 「기획서」에 초대했습니다 · 편집 허용')
+  assert.equal(inviteInboxLine({ level: 'view', actorName: null }, '기획서'), '「기획서」에 초대받았습니다 · 읽기 허용')
+  assert.equal(inviteInboxLine({ level: 'new_level', actorName: '김하나' }, ''), '김하나 님이 「제목 없음」에 초대했습니다')
 })
 
 test('③ 알림 보내기 — 머리는 자동화 · 버튼, 한 줄은 보낸 이: 메시지 (보낸 이를 모르면 메시지만 · 메시지가 비면 알림)', () => {

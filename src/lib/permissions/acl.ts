@@ -37,6 +37,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { recordForContextIn } from '../audit/audit.ts'
 import { withTransaction, type Tx } from '../db/tx.ts'
+import { notifyInvited } from '../notification/fanout.ts'
 import { mayInviteGuestsIn } from '../workspace/security-policy.ts'
 import { can, grantCapabilities, isGrantableLevel, unionCaps, type Level } from './levels.ts'
 import { accessRuleEntries, effectiveCaps, principalsOf, resolveCaps, type AclRow } from './effective.ts'
@@ -222,7 +223,8 @@ export async function grantAccess(
   principal: PrincipalRef,
   level: Level,
 ): Promise<AclResult> {
-  return withTransaction((tx) => grantAccessIn(tx, ctx, pageId, principal, level))
+  // 공유 패널의 부여는 받는 사람에게 초대 알림을 보낸다(SN-1)
+  return withTransaction((tx) => grantAccessIn(tx, ctx, pageId, principal, level, { invite: true }))
 }
 
 /**
@@ -266,6 +268,10 @@ async function isGuest(tx: Tx, workspaceId: string, userId: string): Promise<boo
  *
  * **게스트에게는 전체 권한을 주지 않는다**(`guest_level`) — 전체 권한은 공유를 품어 게스트가 다른 게스트를 초대하게 된다.
  * 사람을 고르는 공유 패널과 이메일로 들이는 게스트 초대가 같은 규칙을 이 한 곳에서 받는다.
+ *
+ * **`options.invite`**(SN-1 · 정본 §3.8 [보강 SN-1]) — 사람 한 명에게 **새로** 주는 부여면 같은 트랜잭션에서 그 사람에게 `invite` 알림을 보낸다.
+ * 나 자신 · 이 페이지에 이미 직접 행이 있던 사람(레벨 바꾸기) · 그룹 · 워크스페이스 전체 · 팀스페이스에는 보내지 않는다. 접근 요청의
+ * 허락은 이 옵션을 켜지 않는다(이미 `access_granted` 가 간다 — 둘을 보내지 않는다).
  */
 export async function grantAccessIn(
   tx: Tx,
@@ -273,6 +279,7 @@ export async function grantAccessIn(
   pageId: string,
   principal: PrincipalRef,
   level: Level,
+  options: { readonly invite?: boolean } = {},
 ): Promise<AclResult> {
   {
     const node = await loadNode(tx, ctx, pageId)
@@ -298,11 +305,16 @@ export async function grantAccessIn(
       return { ok: false, reason: 'policy_disabled' } as const
     }
 
+    const invited =
+      options.invite === true && principal.type === 'user' && principal.id !== ctx.userId && !(await hasDirectEntryIn(tx, pageId, principal))
+        ? principal.id
+        : null
     await writeGrant(tx, ctx.workspaceId, node, principal, level, ctx.userId)
     await recordForContextIn(tx, ctx, 'page.permission_changed', {
       target: { type: 'page', id: pageId },
       metadata: { change: 'grant', principal: principalColumns(principal), level },
     })
+    if (invited !== null) await notifyInvited(tx, ctx, { pageId, recipientId: invited, level })
     return { ok: true } as const
   }
 }
