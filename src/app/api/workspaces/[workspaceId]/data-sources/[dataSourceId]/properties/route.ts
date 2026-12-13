@@ -11,7 +11,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { addProperty, canEditSchema, getSchema, type AddPropertyInput } from '@/lib/database/property'
+import { addProperty, canEditSchema, getSchema, listDeletedProperties, type AddPropertyInput } from '@/lib/database/property'
 import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
 import { addFormulaProperty } from '@/lib/database/formula-property'
 
@@ -23,11 +23,19 @@ type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceI
  *
  * 권한은 그 표의 `view` 다(`getSchema`). 볼 수 없으면 없는 것과 같은 답(404) — 스키마는 그 표의 내용이다.
  */
-export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
+export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId, dataSourceId } = await ctx.params
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
   if (!isUuid(dataSourceId)) return Response.json({ error: 'not_found' }, { status: 404 })
+
+  // `?deleted=1` — 지운 속성 목록(PR-1 · F-03-02). 기존 응답 모양은 그대로 두려고 새 경로 대신 이 갈래로 낸다.
+  // 권한은 지우기 · 되살리기와 같다(`edit_structure` — 볼 수만 있으면 403).
+  if (new URL(request.url).searchParams.get('deleted') === '1') {
+    const deleted = await listDeletedProperties(session.ctx, dataSourceId)
+    if (!deleted.ok) return failureResponse(propertyFailureStatus(deleted.reason), deleted)
+    return Response.json({ ok: true, deleted: deleted.value })
+  }
 
   const schema = await getSchema(session.ctx, dataSourceId)
   if (!schema.ok) return failureResponse(propertyFailureStatus(schema.reason), schema)

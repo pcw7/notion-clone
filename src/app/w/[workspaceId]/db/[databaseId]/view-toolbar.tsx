@@ -100,6 +100,8 @@ import type { MapLayout } from '@/lib/database/map'
 const ChartPanel = dynamic(() => import('./chart-panel'))
 // 지도 패널도 같다(MP-2)
 const MapPanel = dynamic(() => import('./map-panel'))
+// 지운 속성 목록도 속성 패널이 설 때에야 읽는다(PR-1)
+const DeletedProperties = dynamic(() => import('./deleted-properties'))
 
 type Panel = 'filter' | 'sort' | 'properties' | 'group' | 'gallery' | 'calendar' | 'chart' | 'map' | 'open'
 
@@ -387,6 +389,9 @@ export function ViewToolbar({
         )}
         {panel === 'properties' && canEdit && (
           <PropertiesPanel
+            workspaceId={workspaceId}
+            dataSourceId={dataSourceId}
+            onRestored={() => router.refresh()}
             columns={columns}
             busy={busy}
             onToggle={(propertyId, visible) => run(() => setColumnVisible(workspaceId, viewId, propertyId, visible))}
@@ -1536,6 +1541,9 @@ function CalendarPanel({
 // ── 속성(표시) ────────────────────────────────────────────────────────
 
 function PropertiesPanel({
+  workspaceId,
+  dataSourceId,
+  onRestored,
   columns,
   busy,
   onToggle,
@@ -1548,6 +1556,10 @@ function PropertiesPanel({
   onDependencies,
   onClose,
 }: {
+  workspaceId: string
+  dataSourceId: string
+  /** 지운 속성을 되살린 뒤 — 서버 렌더를 다시 받는다(컬럼 · 셀 값). */
+  onRestored: () => void
   columns: ViewColumn[]
   busy: boolean
   onToggle: (propertyId: string, visible: boolean) => Promise<boolean>
@@ -1663,6 +1675,8 @@ function PropertiesPanel({
         종속 관계
         <span className="text-xs text-neutral-400">{dependenciesOn ? '끄면 일반 관계형 속성으로 남습니다' : '작업 사이의 선후를 둡니다'}</span>
       </label>
+      {/* 지운 속성(PR-1 · F-03-02) — 이 패널이 서야 읽는 조각이다(번들 예산). 속성을 고칠 수 있는 사람에게만 패널 자체가 선다. */}
+      <DeletedProperties workspaceId={workspaceId} dataSourceId={dataSourceId} onRestored={onRestored} />
     </Popover>
   )
 }

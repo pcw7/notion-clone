@@ -380,6 +380,52 @@ export async function canEditSchema(ctx: SessionContext, dataSourceId: string): 
   return withReadTransaction(async (tx) => !isSchemaFailure(await lockSchema(tx, ctx, dataSourceId, undefined, false)))
 }
 
+/** 지운 속성 목록의 상한(PR-1) — 최근에 지운 것부터 이만큼. 영구 삭제 · 보존 기한은 이 조각 밖이다. */
+export const MAX_DELETED_PROPERTIES_LISTED = 100
+
+/** 지운 속성 한 줄(PR-1 · F-03-02) — 되살리기 목록이 읽는 것. */
+export type DeletedPropertySummary = {
+  readonly id: string
+  readonly name: string
+  readonly type: AppPropertyType
+  /** 지운 때(ISO 8601). */
+  readonly deletedAt: string
+}
+
+/**
+ * 이 표의 지운 속성(PR-1 · F-03-02) — 최근에 지운 것부터 · 상한 `MAX_DELETED_PROPERTIES_LISTED`.
+ *
+ * 권한은 지우기 · 되살리기와 **같은 문**이다(`lockSchema` — `edit_structure` + 데이터베이스 잠금 · 잠그지 않고 같은 판정만).
+ * 볼 수만 있는 사람은 `forbidden` · 못 보는 사람은 `not_found`.
+ */
+export async function listDeletedProperties(
+  ctx: SessionContext,
+  dataSourceId: string,
+): Promise<PropertyResult<readonly DeletedPropertySummary[]>> {
+  if (!isUuid(dataSourceId)) return fail('not_found')
+  return withReadTransaction(async (tx) => {
+    const ds = await lockSchema(tx, ctx, dataSourceId, undefined, false)
+    if (isFailure(ds)) return ds
+    const rows = await tx.query<{ id: string; name: string; type: string; deleted_at: Date | string }>(
+      `SELECT id, name, type, deleted_at
+         FROM property
+        WHERE data_source_id = $1 AND deleted_at IS NOT NULL
+        ORDER BY deleted_at DESC, id
+        LIMIT $2`,
+      [dataSourceId, MAX_DELETED_PROPERTIES_LISTED],
+    )
+    return {
+      ok: true,
+      value: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        type: isAppPropertyType(r.type) ? r.type : DEFAULT_PROPERTY_TYPE,
+        deletedAt: new Date(r.deleted_at).toISOString(),
+      })),
+    } as const
+  })
+}
+
 // ── 추가 ──────────────────────────────────────────────────────────────
 
 export type AddPropertyInput = {
