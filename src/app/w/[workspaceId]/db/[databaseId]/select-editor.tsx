@@ -37,14 +37,24 @@
  * 저장 · Esc 로 목록) · 색 · 지우기. 지우기는 그 옵션을 쓰는 행 수를 먼저 받아 "N개 행에서 이 값이 빠집니다" 라고 한 번 더 묻는다
  * (지우면 서버가 그 셀을 비운다 — 정본 [보강] 옵션 고치기 · 지우기 ②). 판의 이름 칸도 층 안이라 표는 편집을 닫지 않는다
  * (`containsAcrossLayers`). 판의 Esc 는 목록으로 돌아가고(`preventDefault` — 표의 Esc 는 편집 취소다) 표에 닿지 않는다.
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 옵션 순서 바꾸기 (OP-1 · 정본 §3.5 [보강 OP-1])
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 스키마를 고칠 수 있으면 줄 왼쪽에 손잡이(`⋮⋮`)가 서서 **끌어서** 옮긴다(찾는 말이 비었을 때만 — 걸러진 목록에선 자리를 가늠할 수 없다).
+ * 키보드 · 끌기를 못 쓰는 사람은 고치기 판의 "위로 · 아래로 옮기기" 를 쓴다(맨 위 · 맨 아래에선 꺼진다). status 는 같은 그룹 안에서만 옮긴다 —
+ * 다른 그룹의 줄에 놓으면 그 그룹의 끝 · 처음으로 접힌다(`option-order.ts`). 실패하면 부르는 쪽(표)이 원래 자리로 되돌리고 알린다.
+ * 손잡이의 click 은 줄의 click(고르기)에 닿지 않게 막는다 — 끌고 놓은 뒤에도 click 이 따라온다.
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { colorLabel } from '@/lib/editor/color-names'
 import { OPTION_COLORS, STATUS_GROUP_KINDS, STATUS_GROUP_LABEL, type OptionColor, type SelectOption, type StatusGroupKind } from '@/lib/database/property-types'
 import { AnchoredLayer } from '../../anchored-layer'
 import { OptionChip } from './cell-view'
+import { OPTION_DRAG_THRESHOLD_PX, optionDropAt, stepPlace, type OptionPlace } from './option-order'
 
 /** 옵션 고치기 — 부르는 쪽(표)이 서버에 보내고 목록 · 칸을 갈아 끼운다. 실패하면 false(null)이고 표가 이유를 말한다. */
 export type OptionEditActions = {
@@ -57,6 +67,8 @@ export type OptionEditActions = {
   /** 그 옵션을 쓰는 살아 있는 행 수. */
   readonly usage: (optionId: string) => Promise<number | null>
   readonly remove: (optionId: string) => Promise<boolean>
+  /** 옵션을 기준 옵션의 앞 · 뒤로(OP-1) — 화면은 부르는 쪽이 먼저 새 차례로 그리고, 거절되면 되돌린다. */
+  readonly move: (optionId: string, place: OptionPlace) => Promise<boolean>
 }
 
 export function SelectEditor({
@@ -109,6 +121,10 @@ export function SelectEditor({
   const [busy, setBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   const editing = editingId === null ? undefined : options.find((o) => o.id === editingId)
+  // 끌어서 옮기기(OP-1) — 잡은 줄 · 잡은 y · 끌기가 시작됐는가, 그리고 지금 놓일 자리(표시선)
+  const listRef = useRef<HTMLUListElement>(null)
+  const grab = useRef<{ id: string; startY: number; active: boolean } | null>(null)
+  const [drag, setDrag] = useState<{ id: string; drop: ReturnType<typeof optionDropAt> } | null>(null)
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -136,6 +152,37 @@ export function SelectEditor({
     } finally {
       setBusy(false)
     }
+  }
+
+  const dropFor = (id: string, y: number) => {
+    const spans = [...(listRef.current?.querySelectorAll<HTMLElement>('li[data-option-id]') ?? [])].map((el) => {
+      const rect = el.getBoundingClientRect()
+      return { id: el.dataset.optionId ?? '', top: rect.top, bottom: rect.bottom }
+    })
+    return optionDropAt(options, spans, id, y)
+  }
+  const onGripDown = (e: ReactPointerEvent<HTMLElement>, id: string) => {
+    if (e.button !== 0 || busy) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    grab.current = { id, startY: e.clientY, active: false }
+  }
+  const onGripMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = grab.current
+    if (g === null) return
+    if (!g.active && Math.abs(e.clientY - g.startY) < OPTION_DRAG_THRESHOLD_PX) return
+    g.active = true
+    setDrag({ id: g.id, drop: dropFor(g.id, e.clientY) })
+  }
+  const endGrip = (e: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
+    const g = grab.current
+    grab.current = null
+    if (g === null) return
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+    setDrag(null)
+    if (!g.active || cancelled || edit === undefined) return
+    const drop = dropFor(g.id, e.clientY)
+    if (drop === null) return // 제자리 — 요청하지 않는다
+    void run(() => edit.move(g.id, drop.place))
   }
 
   const q = query.trim()
@@ -244,6 +291,24 @@ export function SelectEditor({
                 <OptionChip option={{ ...editing, name: '가', color }} />
               </button>
             ))}
+          </div>
+          <div role="group" aria-label="순서" className="flex gap-1">
+            {(['up', 'down'] as const).map((direction) => {
+              const place = stepPlace(options, editing.id, direction)
+              return (
+                <button
+                  key={direction}
+                  type="button"
+                  data-testid={`db-option-move-${direction}`}
+                  disabled={busy || place === undefined}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => place !== undefined && void run(() => edit.move(editing.id, place))}
+                  className="flex-1 rounded px-1.5 py-1 text-xs hover:bg-neutral-100 disabled:cursor-default disabled:text-neutral-300 disabled:hover:bg-transparent dark:hover:bg-neutral-800 dark:disabled:text-neutral-600"
+                >
+                  {direction === 'up' ? '위로 옮기기' : '아래로 옮기기'}
+                </button>
+              )
+            })}
           </div>
           {isStatus && edit.regroup !== undefined && editing.group !== undefined && (
             <div role="group" aria-label="그룹" className="flex flex-col gap-1">
@@ -355,7 +420,7 @@ export function SelectEditor({
         className="mb-1 w-full rounded border border-neutral-200 bg-transparent px-2 py-1 text-sm outline-none focus:border-neutral-400 dark:border-neutral-700"
       />
 
-      <ul role="listbox" aria-label="옵션" className="max-h-56 overflow-auto">
+      <ul ref={listRef} role="listbox" aria-label="옵션" className="max-h-56 overflow-auto">
         {matches.map((option, i) => (
           <Fragment key={option.id}>
           {isStatus && option.group !== undefined && option.group !== matches[i - 1]?.group && (
@@ -372,14 +437,40 @@ export function SelectEditor({
             aria-selected={i === active}
             data-testid="db-option"
             data-option-id={option.id}
+            data-dragging={drag?.id === option.id ? 'true' : undefined}
+            data-drop={drag?.drop?.markId === option.id ? drag.drop.side : undefined}
             onMouseEnter={() => setIndex(i)}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => choose(i)}
             className={`flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 ${
               i === active ? 'bg-neutral-100 dark:bg-neutral-800' : ''
+            } ${drag?.id === option.id ? 'opacity-50' : ''} ${
+              drag?.drop?.markId === option.id
+                ? drag.drop.side === 'before'
+                  ? 'shadow-[inset_0_2px_0_0_#3b82f6]'
+                  : 'shadow-[inset_0_-2px_0_0_#3b82f6]'
+                : ''
             }`}
           >
-            <OptionChip option={option} />
+            <span className="flex min-w-0 items-center gap-1">
+              {edit !== undefined && q === '' && options.length > 1 && (
+                <button
+                  type="button"
+                  aria-label={`${option.name} 옮기기`}
+                  data-testid="db-option-grip"
+                  onPointerDown={(e) => onGripDown(e, option.id)}
+                  onPointerMove={onGripMove}
+                  onPointerUp={(e) => endGrip(e, false)}
+                  onPointerCancel={(e) => endGrip(e, true)}
+                  // 끌고 놓은 뒤에도 click 이 따라온다 — 줄의 click(고르기)에 닿지 않게
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex-none cursor-grab touch-none select-none rounded px-0.5 text-xs leading-none text-neutral-300 hover:bg-neutral-200 hover:text-neutral-600 dark:text-neutral-600 dark:hover:bg-neutral-700 dark:hover:text-neutral-300"
+                >
+                  ⋮⋮
+                </button>
+              )}
+              <OptionChip option={option} />
+            </span>
             <span className="flex flex-none items-center gap-1">
               {isStatus && option.id === defaultOptionId && (
                 <span data-testid="db-option-default-mark" title="새 행의 기본값" className="text-xs text-neutral-400">

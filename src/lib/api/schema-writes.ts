@@ -134,6 +134,8 @@ function schemaRefusal(r: Refusal, path: string, dataSourceId: string): V1Reply 
       return invalid(`${path}: the option color is not valid.`)
     case 'invalid_group':
       return invalid(`${path}: groups are only for status options.`)
+    case 'invalid_position':
+      return invalid(`${path}: the option position is not valid.`)
     case 'invalid_config':
       return invalid(`${path}: the property settings are not valid.`)
     case 'invalid_target':

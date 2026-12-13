@@ -4684,7 +4684,7 @@ ALTER TABLE select_option ADD FOREIGN KEY (property_id, group_id)
 - ⑥ **그 옵션을 가리키던 저장된 것** — 뷰 필터는 남고 결과는 0건이다(03 *"필터가 '삭제된 옵션' 상태가 되어 결과 0건"* · 칩은
   "지워진 옵션"). 자동화 · 버튼의 값 쓰기는 실행 때 옵션 확인에 거부되어 실패로 남는다. 폼의 조건은 맞는 응답이 없다.
 - ⑦ **화면** — 셀 고르개의 옵션 줄마다 `···` → 이름 · 색 · 지우기(지우기는 행 수를 말하고 한 번 더 묻는다). `edit_structure`
-  가 없으면 `···` 가 없다(고르기만 한다). 옵션 순서 바꾸기 · ~~다른 그룹으로 옮기기~~는 아직 없다(그룹 옮기기는 ⑧).
+  가 없으면 `···` 가 없다(고르기만 한다). ~~옵션 순서 바꾸기~~(OP-1 — 아래 [보강 OP-1]) · ~~다른 그룹으로 옮기기~~는 아직 없다(그룹 옮기기는 ⑧).
 - ⑧ **[보강 10n-20] status 옵션의 그룹 바꾸기**(03 F-03-05 시나리오 4 *"옵션을 다른 그룹으로 옮긴다"*) — 고치기와 같은 문(`edit_structure` ·
   스키마 잠금 · `schema_version`). status 옵션만 — select 옵션에 그룹을 주면 `invalid_group`(SG3). 옮긴 옵션은 **새 그룹의 맨 뒤**에 선다 —
   순서 키(`order_idx`)를 그 속성의 맨 뒤로 옮긴다(목록 · 보드의 열은 그룹 → 순서 키로 읽는다 · 화면의 `insertOption` 이 새 옵션을 두는
@@ -4698,6 +4698,27 @@ ALTER TABLE select_option ADD FOREIGN KEY (property_id, group_id)
   화면은 비우지 않는다. 뷰의 status 열이 `defaultOptionId` 를 싣는다(config 를 통째로 싣지 않는다 — 화면이 읽는 것은 이것 하나).
   화면 — 고르개의 status 옵션 줄에 "기본" 표 · 고치기 판의 "새 행의 기본값으로" 단추(이미 기본이면 눌린 채 꺼진다). 기본 옵션을
   지우면 서버가 옮긴 기본(④)을 응답에서 받아 표를 옮긴다. 이미 있는 행의 값은 바뀌지 않는다(기본은 새 행의 초깃값일 뿐 — 위 절).
+
+**[보강 OP-1] 옵션 순서 바꾸기** ⟨F-03-04 · F-03-05 / 마이그레이션 없음 — `select_option.order_idx` 는 0013 부터 있다⟩
+
+- ① **명령** — `moveSelectOption(ctx, dataSourceId, propertyId, optionId, { beforeOptionId | afterOptionId }, expectedVersion?)`.
+  고치기와 같은 문이다(`lockSchema` = `edit_structure` · 데이터베이스 잠금 · 낡은 `expectedVersion` 은 `schema_conflict` · 바뀌면
+  `schema_version` 을 올리고 `data_source.schema_updated` 신호를 낸다). **옮기는 옵션의 `order_idx` 한 줄만** 쓴다(fractional index —
+  `orderKeyBetween`). 앞 · 뒤를 둘 다 주거나 하나도 안 주면 `invalid_position` · 기준이 이 속성의 옵션이 아니면 `not_found` · 자기 자신 기준이거나
+  이미 그 자리면 성공이고 아무것도 쓰지 않는다(버전도 그대로). 라우트는 형제 `POST …/options/{optionId}/move`(몸체 = 같은 두 키 +
+  `expectedVersion`) — PATCH 는 "이름 · 색 · 그룹을 바꾼다" 이고 옮기기는 형제 사이의 자리 이동이라(페이지 `…/move` 와 같은 꼴) 검사가 겹치지 않는다.
+- ② **status 는 같은 그룹 안에서만** — 목록 · 보드의 열은 그룹 → `order_idx` 로 읽으므로 다른 그룹의 옵션 옆으로는 갈 자리가 없다. 다른 그룹의
+  옵션을 기준으로 주면 `invalid_position`(그룹을 바꾸는 것은 ⑧ 의 `group`). 새 키는 **같은 그룹의 앞 · 뒤 이웃** 사이에서 만든다 — 다른
+  그룹의 키와 섞여 있어도 읽는 순서는 같다. select · multi_select 는 전부 한 그룹이다.
+- ③ **옵션 순서를 쓰는 곳**(모두 `order_idx` — status 는 그룹 → `order_idx`) — 셀 고르개 · 필터 값 고르개 · 스키마 응답(`readOptionsOf`) · 보드 · 그룹의 열 순서(`group.ts` 의
+  `readOptions`) · select · status · multi_select **정렬**(`filter.ts` — 옵션의 순서로 · status 는 범주가 먼저 · 10n-46 · PT-1) · 데이터베이스 복제.
+  공개 화면은 select 는 `order_idx` 였고 **status 는 그룹을 안 봐서 뒤에 더한 할 일 옵션이 완료 뒤에 섰다** — 같은 그룹 → `order_idx` 로 고쳤다
+  (`public-database.ts` 의 보드 열 · 공개 열의 옵션).
+- ④ **화면** — 셀 고르개의 옵션 줄 왼쪽 손잡이(`⋮⋮`)로 끌어서(찾는 말이 비었을 때만 · 놓는 자리 표시선 · 제자리면 요청 없음) 옮기고, 고치기 판(`···`)의
+  "위로 · 아래로 옮기기"(맨 위 · 맨 아래에선 꺼진다 — 키보드 · 끌기를 못 쓰는 사람)로 한 칸씩 옮긴다. 화면을 먼저 새 차례로 그리고 보내며, 거절되면 원래
+  차례로 되돌리고 알린다. `edit_structure` 가 없으면 손잡이 · 판이 없다.
+- ⑤ **뒤로 미룬 것** — 한 번에 여러 옵션 옮기기 · 이름순 정렬 단추 · 그룹을 가로질러 끌면 그룹이 바뀌는 끌기(노션은 status 에서 그렇다 — 여기선 그룹 바꾸기가 ⑧
+  의 판 단추다) · 공개 API(`/v1`)의 옵션 순서 바꾸기 · 다중 사용자 동시 옮기기의 실시간 반영(다른 화면은 표 변경 신호로 다시 읽는다).
 
 **[보강] 데이터베이스 아이콘(`database.icon`)** ⟨잔여 묶음 8c-3b · F-02-05 / 마이그레이션 0038⟩
 
