@@ -13243,8 +13243,8 @@ async function main() {
       const pendingApi = await readRes(await fetch(`${BASE}/api/workspaces/${workspaceId}/search?q=x`, { headers: { cookie } }))
       check('★ 비밀번호로 새로 들어오면 응답이 "둘째 단계가 남았다"고 말한다', logged.status === 200 && loggedBody?.mfaRequired === true,
         JSON.stringify([logged.status, loggedBody]))
-      check('★ 그 세션으로 워크스페이스 화면을 열면 /login?mfa=1 로 보낸다',
-        [303, 307, 308].includes(pendingHome.status) && (pendingHome.headers.get('location') ?? '').includes('/login?mfa=1'),
+      check('★ 그 세션으로 워크스페이스 화면을 열면 /login?next=…&mfa=1 로 보낸다(LR-1 — 원래 주소를 싣는다)',
+        [303, 307, 308].includes(pendingHome.status) && (pendingHome.headers.get('location') ?? '').endsWith(`/login?next=${encodeURIComponent(`/w/${workspaceId}`)}&mfa=1`),
         JSON.stringify([pendingHome.status, pendingHome.headers.get('location')]))
       check('★ 그 세션의 API 는 401 mfa_required 다', pendingApi.status === 401 && pendingApi.body?.error === 'mfa_required', JSON.stringify(pendingApi))
       const pendingRoot = await fetch(`${BASE}/`, { headers: { cookie }, redirect: 'manual' })
@@ -13372,8 +13372,8 @@ async function main() {
           String(await evaluate('location.href')))
         await typeInto('[data-testid="login-mfa-code"]', (codes[0] ?? 'missing').toUpperCase())
         await clickSelector('[data-testid="login-mfa-submit"]')
-        check('★ 백업 코드(대소문자 가리지 않음)로 통과하면 들어온다 — 처음 화면으로 · 그 코드는 쓴 것이 된다',
-          (await waitFor(`location.pathname === '/'`, 10000))
+        check('★ 백업 코드(대소문자 가리지 않음)로 통과하면 들어온다 — 열려던 워크스페이스로(LR-1) · 그 코드는 쓴 것이 된다',
+          (await waitFor(`location.pathname === '/w/${workspaceId}'`, 10000))
             && Number((await dbQuery(`SELECT count(*)::int AS n FROM mfa_backup_code WHERE user_id = $1 AND used_at IS NULL`, [mate.userId]))[0]?.n) === 5,
           String(await evaluate('location.pathname')))
 
@@ -14361,6 +14361,63 @@ async function main() {
       const form = await fetch(`${BASE}/api/auth/logout`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'scope=all', redirect: 'manual' })
       check('폼으로 보낸 로그아웃은 화면으로 보낸다 — 아무도 남지 않으면 /login',
         form.status === 303 && new URL(form.headers.get('location') ?? '', BASE).pathname === '/login', JSON.stringify([form.status, form.headers.get('location')]))
+    } catch (thrown) { await sectionThrew(thrown) } }
+
+    if (sectionIf('로그인 뒤 돌아오기 (LR-1)')) { try {
+      // 쿠키 없는 브라우저로 워크스페이스 주소(쿼리 포함)를 열면 /login?next=… 로 가고, 비밀번호로 들어오면 그 주소가 열린다. 바깥으로 가는
+      // next(`/\example.com` · `//example.com`)는 처음 화면(/)으로 떨어진다. 자기 데이터를 스스로 만들고 끝에 소유자로 되돌린다.
+      const stamp = Date.now()
+      const browseAs = (token) => send('Network.setCookie', { name: 'nc_session', value: token, domain: 'localhost', path: '/', httpOnly: true })
+      const walker = await createUser(`돌아올 사람 ${stamp}`)
+      const walkerSide = await joinAs(workspaceId, walker, 'member')
+      const PASSWORD = `correct horse ${stamp}`
+      await fetch(`${BASE}/api/workspaces/${workspaceId}/account/password`, { method: 'PUT', headers: { ...json, cookie: `nc_session=${walkerSide.token}` }, body: JSON.stringify({ newPassword: PASSWORD }) })
+      const typeInto = async (sel, text) => {
+        await clickSelector(sel)
+        await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el?.focus(); el?.select() })()`)
+        await typeText(text)
+      }
+      const openUntil = async (button, target) => {
+        for (let i = 0; i < 6; i += 1) {
+          if (await evaluate(`!!document.querySelector(${JSON.stringify(target)})`)) return true
+          await clickSelector(button)
+          if (await waitFor(`!!document.querySelector(${JSON.stringify(target)})`, 1500)) return true
+        }
+        return false
+      }
+      const signIn = async () => {
+        await waitFor(`!!document.querySelector('#email')`, 15000)
+        await typeInto('#email', walker.email)
+        await openUntil('[data-testid="login-password-open"]', '[data-testid="login-password-form"]')
+        await typeInto('[data-testid="login-password"]', PASSWORD)
+        await clickSelector('[data-testid="login-password-submit"]')
+      }
+      try {
+        const target = `/w/${workspaceId}?lr1=${stamp}`
+        await send('Network.deleteCookies', { name: 'nc_session', domain: 'localhost' })
+        await send('Page.navigate', { url: `${BASE}${target}` })
+        check('★ 로그인하지 않고 워크스페이스 주소를 열면 /login?next=<그 주소> 로 온다',
+          await waitFor(`location.pathname === '/login' && new URLSearchParams(location.search).get('next') === ${JSON.stringify(target)}`, 15000),
+          String(await evaluate('location.href')))
+        const forged = await fetch(`${BASE}/w/${workspaceId}`, { redirect: 'manual', headers: { 'x-notion-path': '//example.com' } })
+        check('★ 클라이언트가 보낸 x-notion-path 는 믿지 않는다 — 실제 주소로 덮어쓴다',
+          (forged.headers.get('location') ?? '').endsWith(`/login?next=${encodeURIComponent(`/w/${workspaceId}`)}`), String(forged.headers.get('location')))
+        await signIn()
+        check('★ 로그인하면 열려던 주소(쿼리 포함)가 열린다',
+          await waitFor(`location.pathname.startsWith('/w/${workspaceId}') && location.search.includes('lr1=${stamp}')`, 15000),
+          String(await evaluate('location.href')))
+
+        for (const bad of ['/\\example.com', '//example.com', '/login?next=/w/x']) {
+          await send('Network.deleteCookies', { name: 'nc_session', domain: 'localhost' })
+          await send('Page.navigate', { url: `${BASE}/login?next=${encodeURIComponent(bad)}` })
+          await signIn()
+          check(`★ 바깥 · 로그인 화면으로 가는 next(${bad})는 처음 화면으로 — 출처가 그대로다`,
+            (await waitFor(`location.pathname !== '/login'`, 15000)) && (await evaluate('location.origin')) === BASE,
+            String(await evaluate('location.href')))
+        }
+      } finally {
+        await browseAs(session)
+      }
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('다중 계정 — 화면 (8j-3 · F-14-09)')) { try {
