@@ -1484,6 +1484,50 @@ async function main() {
     const waitHydrated = (sel, ms = 10000) =>
       waitFor(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && Object.keys(e).some((k) => k.startsWith('__reactProps')) })()`, ms)
     /**
+     * 열 추가 폼의 relation 대상 고르기(RL-1 · FX-13) — 목록(`db-relation-target`)은 검색어가 없으면 만든 순서로 200 개까지만 담는다.
+     * 전체 판 · 로컬 DB 는 데이터베이스가 200 을 넘어 새로 만든 표가 목록 밖이다 — 그래서 **목록만 보지 않고 이름으로 찾은 뒤** 본다.
+     * `searchRelationTarget(query)` — 검색 칸에 쓰고, 서버가 거른 목록이 도착하기를(모든 항목이 검색어를 담거나 "맞는 것 없음" 하나) 기다린다.
+     * `pickRelationTarget(name, dataSourceId)` — 이름으로 찾고 · 그 소스의 항목이 서기를 기다리고 · 고르고 · 상태에 들었는지(값) 본다(FX-12).
+     * 둘 다 `{ ok, shape }` — `shape` 는 그 순간의 모양(값 · 항목 값들 · 검색어 · 상한 표시)이라 실패 글에 싣는다.
+     */
+    const relationTargetShape = () => evaluate(`(() => {
+      const s = document.querySelector('[data-testid="db-relation-target"]')
+      return JSON.stringify({ value: s?.value ?? null, options: s ? [...s.options].map((o) => o.value).slice(0, 8) : null, count: s?.options.length ?? null, disabled: s?.disabled ?? null, query: document.querySelector('[data-testid="db-relation-target-search"]')?.value ?? null, capped: !!document.querySelector('[data-testid="db-relation-target-capped"]') })
+    })()`)
+    const searchRelationTarget = async (query) => {
+      const typed = await evaluate(`(() => {
+        const input = document.querySelector('[data-testid="db-relation-target-search"]')
+        if (!input) return false
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(query)})
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        return true
+      })()`)
+      if (!typed) return { ok: false, shape: await relationTargetShape() }
+      const ok = await waitFor(`(() => {
+        const s = document.querySelector('[data-testid="db-relation-target"]')
+        if (!s) return false
+        const q = ${JSON.stringify(query.toLowerCase())}
+        return s.options.length > 0 && [...s.options].every((o) => o.value === '' || o.textContent.toLowerCase().includes(q)) && !(s.options.length === 1 && s.options[0].value === '' && /불러오는/.test(s.options[0].textContent))
+      })()`, 20000)
+      return { ok, shape: await relationTargetShape() }
+    }
+    const pickRelationTarget = async (name, dataSourceId) => {
+      const found = await searchRelationTarget(name)
+      if (!found.ok) return found
+      const want = JSON.stringify(dataSourceId)
+      const has = await waitFor(`[...(document.querySelector('[data-testid="db-relation-target"]')?.options ?? [])].some((o) => o.value === ${want})`, 20000)
+      if (!has) return { ok: false, shape: await relationTargetShape() }
+      await evaluate(`(() => {
+        const s = document.querySelector('[data-testid="db-relation-target"]')
+        if (s.value === ${want}) return true
+        s.value = ${want}
+        s.dispatchEvent(new Event('change', { bubbles: true }))
+        return true
+      })()`)
+      const ok = await waitFor(`document.querySelector('[data-testid="db-relation-target"]')?.value === ${want}`, 20000)
+      return { ok, shape: await relationTargetShape() }
+    }
+    /**
      * DB 실시간 절(RT-2 · RT-3 · RT-4)의 진단(FL-1) — 표의 `data-sync` 세 값이 바뀔 때마다 시각과 함께 쌓는다(`window.__syncTrace`).
      * 전체 판에서만 떨어지는 까닭이 "신호가 늦다 · 델타가 늦다 · 그리기가 늦다" 중 무엇인지 실패 글이 말하지 못했다. 문서마다 다시 부른다
      * (이동하면 사라진다). 판정에는 쓰지 않는다.
@@ -7905,6 +7949,8 @@ async function main() {
       await clickSelector('[data-testid="db-add-column"]')
       await waitFor(`document.activeElement?.getAttribute('aria-label') === '속성 이름'`, 3000)
       await setSelect('select[aria-label="속성 유형"]', 'relation')
+      await waitHydrated('[data-testid="db-relation-target-search"]', 15000)
+      await searchRelationTarget(String(stamp)) // 이름으로 찾아 본다 — 목록은 200 개까지만 담는다(FX-13)
       const optionTexts = `[...(document.querySelector('[data-testid="db-relation-target"]')?.options ?? [])].map((o) => o.textContent)`
       check('★ 관계형의 대상 고르개 — 표의 아이콘이 이름 앞에 · 아이콘 없는 표는 이름만',
         await waitFor(`(() => { const t = ${optionTexts}
@@ -12314,12 +12360,15 @@ async function main() {
         await waitFor(`document.activeElement?.getAttribute('aria-label') === '속성 이름'`, 3000)
         await typeText('고객')
         await setSelect('select[aria-label="속성 유형"]', 'relation')
+        await waitHydrated('[data-testid="db-relation-target-search"]', 15000)
+        await searchRelationTarget(String(stamp)) // 이름으로 찾아 본다 — 목록은 200 개까지만 담는다(FX-13)
         check('★ 유형에서 "관계형"을 고르면 볼 수 있는 데이터베이스가 대상 목록에 선다 — 이 표는 "(이 표)"로 짚는다',
           await waitFor(`(() => { const s = document.querySelector('[data-testid="db-relation-target"]')
             if (!s || s.disabled) return false
             const texts = [...s.options].map((o) => o.textContent)
             return texts.includes(${JSON.stringify(`고객 ${stamp}`)}) && texts.includes(${JSON.stringify(`주문 ${stamp} (이 표)`)}) })()`, 8000))
-        await setSelect('[data-testid="db-relation-target"]', customers.dataSourceId)
+        const pickedCustomers = await pickRelationTarget(`고객 ${stamp}`, customers.dataSourceId)
+        if (!pickedCustomers.ok) console.log(`    · FX-13 고객 표 고르기가 들지 않았다 — ${pickedCustomers.shape}`)
         await clickOn('[data-testid="db-relation-twoway"]')
         check('"반대쪽에도 표시"를 켜면 역방향 이름을 받는다 — 기본값은 이 표의 이름이다',
           await waitFor(`document.querySelector('[data-testid="db-relation-inverse-name"]')?.value === ${JSON.stringify(`주문 ${stamp}`)}`, 3000))
@@ -12402,8 +12451,9 @@ async function main() {
         await waitFor(`document.activeElement?.getAttribute('aria-label') === '속성 이름'`, 3000)
         await typeText('담당 고객')
         await setSelect('select[aria-label="속성 유형"]', 'relation')
-        await waitFor(`document.querySelector('[data-testid="db-relation-target"]')?.disabled === false`, 8000)
-        await setSelect('[data-testid="db-relation-target"]', customers.dataSourceId)
+        await waitHydrated('[data-testid="db-relation-target-search"]', 15000)
+        const pickedAgain = await pickRelationTarget(`고객 ${stamp}`, customers.dataSourceId)
+        if (!pickedAgain.ok) console.log(`    · FX-13 고객 표 고르기가 들지 않았다(하나만 연결) — ${pickedAgain.shape}`)
         await clickOn('[data-testid="db-relation-limit-one"]')
         await clickOn('[data-testid="db-add-column-form"] button[type="submit"]')
         await waitFor(`document.querySelectorAll('[data-testid="db-table"] thead th[data-property-id]').length === 3`, 8000)
@@ -13130,6 +13180,8 @@ async function main() {
       await clickSelector('[data-testid="db-add-column"]')
       await waitFor(`document.activeElement?.getAttribute('aria-label') === '속성 이름'`, 3000)
       await setSelect('select[aria-label="속성 유형"]', 'relation')
+      await waitHydrated('[data-testid="db-relation-target-search"]', 15000)
+      await searchRelationTarget(dbName) // 이름으로 찾아 본다 — 목록은 200 개까지만 담는다(FX-13)
       const optionTexts = `[...(document.querySelector('[data-testid="db-relation-target"]')?.options ?? [])].map((o) => o.textContent)`
       check('★ 관계형의 대상 고르개 — 소스마다 한 항목이고 소스 이름으로 가른다',
         await waitFor(`(() => { const t = ${optionTexts}
@@ -30958,21 +31010,10 @@ async function main() {
       }
       // 대상 표는 이름으로 찾아 고른다(RL-1) — 전체 판 DB 에는 표가 200 개를 넘어 새로 만든 표가 목록 밖에 있었다(FX-12 · 진단 `has:false · options:200`).
       // 검색 칸에 이름을 넣으면 서버가 거른 목록이 그 표 하나로 줄고(첫째가 고른 것이다) 그 값이 상태에 든다. 안 들었으면 그때의 모양을 남긴다.
+      // 공용 도우미 `pickRelationTarget`(파일 위쪽 · FX-13)이 한다.
       const pickTarget = async (table) => {
-        const shape = () => evaluate(`(() => {
-          const s = document.querySelector('[data-testid="db-relation-target"]')
-          return JSON.stringify({ value: s?.value ?? null, options: s?.options.length ?? null, disabled: s?.disabled ?? null, query: document.querySelector('[data-testid="db-relation-target-search"]')?.value ?? null, capped: !!document.querySelector('[data-testid="db-relation-target-capped"]') })
-        })()`)
-        const typed = await evaluate(`(() => {
-          const input = document.querySelector('[data-testid="db-relation-target-search"]')
-          if (!input) return false
-          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(table.name)})
-          input.dispatchEvent(new Event('input', { bubbles: true }))
-          return true
-        })()`)
-        if (!typed) return false
-        const ok = await waitFor(`(() => { const s = document.querySelector('[data-testid="db-relation-target"]'); return !!s && s.options.length === 1 && s.value === ${JSON.stringify(table.dataSourceId)} })()`, 20000)
-        if (!ok) console.log(`    · 10n-49 이름으로 고르기가 들지 않았다 — ${table.name} · 지금 ${await shape()}`)
+        const { ok, shape } = await pickRelationTarget(table.name, table.dataSourceId)
+        if (!ok) console.log(`    · 10n-49 이름으로 고르기가 들지 않았다 — ${table.name} · 지금 ${shape}`)
         return ok
       }
       const made = async (name) => ({ ...(await api('POST', '/databases', { name })).body.database, name })
