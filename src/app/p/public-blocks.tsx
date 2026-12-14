@@ -21,6 +21,7 @@ import { EMBED_TYPE } from '@/lib/block/embed-block'
 import { PublicEmbed } from './public-embed'
 import { EQUATION_TYPE, equationExpressionOf } from '@/lib/block/equation'
 import { calloutGlyph } from '@/lib/block/callout'
+import { DATABASE_GLYPH } from '@/lib/block/page-icon'
 import { cellsOf, COLUMN_HEADER_KEY, COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths, ROW_HEADER_KEY, TABLE_TYPE } from '@/lib/block/table'
 import { TOC_TYPE, headingsOfBlocks, tocEntries } from '@/lib/block/toc'
 import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
@@ -131,7 +132,21 @@ function RunView({ run, view, blockId }: { run: RichTextRun; view: PublicPageVie
       const title = view.pages.get(target.id)
       // 열 수 없는 페이지 — 제목을 싣지 않는다(정본 [보강] 공개 화면 ④)
       if (title === undefined) return decorate(run, <span className="pub-mention pub-mention-hidden">비공개 페이지</span>)
-      return decorate(run, <a className="pub-mention" href={publicHref(view, target.id)}>{titleText(title)}</a>)
+      // 데이터베이스(DM-2) — 같은 공개 주소(범위 안이면 표로 열린다) · 표 글리프. 범위 밖이면 위처럼 가린다
+      const isDb = view.databaseIds.has(target.id)
+      return decorate(
+        run,
+        <a className="pub-mention" href={publicHref(view, target.id)} {...(isDb ? { 'data-mention-database': 'true' } : {})}>
+          {isDb && (
+            <svg aria-hidden data-page-icon="" viewBox={DATABASE_GLYPH.viewBox} width="1em" height="1em" style={{ display: 'inline-block', marginRight: '0.2em', verticalAlign: '-0.125em' }}>
+              {DATABASE_GLYPH.paths.map((d) => (
+                <path key={d} d={d} fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+              ))}
+            </svg>
+          )}
+          {titleText(title)}
+        </a>,
+      )
     }
     if (target?.kind === 'user') {
       const name = view.people.get(target.id)

@@ -175,6 +175,36 @@ describe('③ ★ 멘션 — 공개 밖은 제목을 싣지 않는다', () => {
     assert.equal(view.people.has(outsider.userId), false, '이 워크스페이스의 사람이 아니다')
     void ws
   })
+
+  test('★ 데이터베이스 멘션(DM-2) — 공개 안의 표는 databaseIds 에 · 페이지는 아니다 · 밖의 표는 이름도 종류도 싣지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { boss } = await office()
+    const doc = await pageNamed(boss, unique('표 멘션'))
+    const inside = await pageNamed(boss, '안의 페이지', doc)
+    const front = block('paragraph', [textRun('앞')])
+    assert.ok((await savePageBody(boss.ctx, doc, { blocks: [front, { id: inside, type: 'page', title: [] } as EditorBlock] })).ok)
+    const inner = await createInlineDatabase(boss.ctx, { parentPageId: doc, name: '안의 표', at: front.id })
+    assert.ok(inner.ok, JSON.stringify(inner))
+    const outer = await createDatabase(boss.ctx, { name: unique('밖의 비밀 표'), privateTop: true })
+    assert.ok(outer.ok, JSON.stringify(outer))
+    const saved = await savePageBody(boss.ctx, doc, {
+      blocks: [
+        block('paragraph', [textRun('표 '), pageMentionRun(inner.value.id), textRun(' 쪽 '), pageMentionRun(inside), textRun(' 밖 '), pageMentionRun(outer.value.id)]),
+        { id: inner.value.id, type: 'database', title: [] } as EditorBlock,
+        { id: inside, type: 'page', title: [] } as EditorBlock,
+      ],
+    })
+    assert.ok(saved.ok, JSON.stringify(saved))
+    const token = await tokenOf(boss, doc)
+
+    const view = await readOk(token)
+    assert.equal(view.databaseIds.has(inner.value.id), true, '공개 안의 표')
+    assert.equal(plain(view.pages.get(inner.value.id)), '안의 표')
+    assert.equal(view.databaseIds.has(inside), false, '페이지는 표가 아니다')
+    assert.equal(view.pages.has(outer.value.id), false, '공개 밖의 표는 제목이 없다')
+    assert.equal(view.databaseIds.has(outer.value.id), false, '공개 밖의 표는 종류도 없다')
+    assert.ok(!JSON.stringify([...view.pages.values()]).includes('밖의 비밀 표'))
+  })
 })
 
 // ── ④ 사슬 ────────────────────────────────────────────────────────────

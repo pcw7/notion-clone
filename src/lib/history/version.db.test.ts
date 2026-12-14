@@ -21,7 +21,8 @@ import { query } from '../db/pool.ts'
 import { setWorkspacePlan } from '../billing/plan.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { savePageBody } from '../block/save-page-body.ts'
-import { customEmojiMentionRun, textRun, toPlainText } from '../contracts/rich-text.ts'
+import { customEmojiMentionRun, pageMentionRun, textRun, toPlainText } from '../contracts/rich-text.ts'
+import { createDatabase } from '../database/database.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { grantAccess } from '../permissions/acl.ts'
 import { setPageLock } from '../permissions/lock.ts'
@@ -311,6 +312,26 @@ describe('⑧ 미리보기의 이름 맵', () => {
     const read = await readVersion(fx.owner.ctx, page, version.id)
     assert.ok(read.ok, JSON.stringify(read))
     assert.deepEqual(read.value.labels.emoji, { [emojiId]: { name: `old-${emojiId.slice(0, 8)}`, deleted: true } })
+  })
+
+  test('★ 데이터베이스 멘션(DM-2) — 볼 수 있는 표만 databases 에 · 페이지는 아니다 · 내가 못 보는 표는 제목도 종류도 없다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const page = await newPage('표 멘션 버전')
+    const target = await newPage('도착 페이지')
+    const open = await createDatabase(fx.owner.ctx, { name: '볼 수 있는 표' })
+    const secret = await createDatabase(mate.ctx, { name: '동료의 비밀 표', privateTop: true })
+    assert.ok(open.ok && secret.ok, JSON.stringify([open, secret]))
+    if (!open.ok || !secret.ok) return
+    const mention = (id: string): EditorBlock => ({ id: randomUUID(), type: 'paragraph', title: [pageMentionRun(id as BlockId)], properties: {}, format: {}, children: [] })
+    await write(page, [], fx.owner, [mention(open.value.id), mention(secret.value.id), mention(target)])
+    await age(page, '3 minutes')
+    await write(page, ['고침'])
+    const [version] = await versionsOf(page)
+    const read = await readVersion(fx.owner.ctx, page, version.id)
+    assert.ok(read.ok, JSON.stringify(read))
+    assert.deepEqual(read.value.labels.databases, { [open.value.id]: true })
+    assert.equal(read.value.labels.pages[secret.value.id], null, '못 보는 표는 제목이 없다')
+    assert.equal(read.value.labels.pages[target], '도착 페이지')
   })
 })
 

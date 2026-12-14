@@ -34,6 +34,8 @@ import { COMMENT_FOCUS_EVENT as FOCUS_EVENT, COMMENT_FOCUS_MANY_EVENT as FOCUS_M
 import { overlapMessages, previewOf } from '@/lib/comment/overlap-messages'
 import { withViaApi } from '@/lib/api/via-api'
 import Link from '@/app/link'
+import { PageIconView } from '../page-icon-view'
+import { DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { CommentField, type FieldValue } from './comment-field'
 import { draftToRuns, runsToDraft } from '@/lib/comment/comment-draft'
 import { mentionTarget, type MentionTarget, type RichTextRun } from '@/lib/contracts/rich-text'
@@ -123,6 +125,8 @@ export function CommentPanel({
   /** 페이지 멘션의 지금 제목(모르거나 볼 수 없으면 null) — 사람은 `members` 에서 읽는다. */
   const [pageTitles, setPageTitles] = useState<Record<string, string | null>>({})
   const [groupNames, setGroupNames] = useState<Record<string, string | null>>({})
+  /** 데이터베이스인 멘션(DM-2) — id → 아이콘(없으면 null · 표 글리프). 서버가 볼 수 있는 표만 말한다. */
+  const [databases, setDatabases] = useState<Record<string, PageIcon | null>>({})
   /** 본문에서 눌러 들어온 스레드 — 테두리로 표시하고 그리로 스크롤한다. */
   const [focused, setFocused] = useState<string | null>(null)
   /** 겹친 하이라이트를 눌렀을 때 그 자리의 스레드들(HL-1) — 하나만 열면 null. */
@@ -243,8 +247,10 @@ export function CommentPanel({
     let alive = true
     fetch(`/api/workspaces/${workspaceId}/mention-labels?pages=${ids.join(',')}&groups=${groupIds.join(',')}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { pages?: Record<string, string | null>; groups?: Record<string, string | null> } | null) => {
+      .then((data: { pages?: Record<string, string | null>; groups?: Record<string, string | null>; databases?: Record<string, true>; pageIcons?: Record<string, PageIcon> } | null) => {
         if (!alive || data === null) return
+        const dbIds = ids.filter((id) => data.databases?.[id] === true)
+        if (dbIds.length > 0) setDatabases((prev) => ({ ...prev, ...Object.fromEntries(dbIds.map((id) => [id, data.pageIcons?.[id] ?? null])) }))
         if (ids.length > 0) setPageTitles((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, data.pages?.[id] ?? null])) }))
         if (groupIds.length > 0) setGroupNames((prev) => ({ ...prev, ...Object.fromEntries(groupIds.map((id) => [id, data.groups?.[id] ?? null])) }))
       })
@@ -280,6 +286,11 @@ export function CommentPanel({
         <span key={i} data-testid="comment-mention" data-user-id={t.id} className={chip}>
           {label}
         </span>
+      ) : Object.hasOwn(databases, t.id) ? (
+        <Link key={i} href={`/w/${workspaceId}/db/${t.id}`} data-testid="comment-mention" data-page-id={t.id} data-mention-database="true" className={`${chip} hover:underline`}>
+          <PageIconView icon={databases[t.id]} fallback glyph={DATABASE_GLYPH} className="mr-0.5 align-[-0.125em]" />
+          {label}
+        </Link>
       ) : (
         <Link key={i} href={`/w/${workspaceId}/${t.id}`} data-testid="comment-mention" data-page-id={t.id} className={`${chip} hover:underline`}>
           {label}
