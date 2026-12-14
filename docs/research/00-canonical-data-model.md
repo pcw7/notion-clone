@@ -6804,6 +6804,16 @@ CREATE TABLE device_offline_manifest (         -- 오프라인 권한 회수 축
 > ⑤ **`GET …/versions/[versionId]/changes`** — 읽기 전용 · 권한은 미리보기(`readVersion`)와 똑같다(고칠 수 있는 사람만 · 403 · 404 · 만료 410).
 >    돌려주는 것은 `{ previousId, previousExpired, added: id[], changed: id[], removed: 수, many, same }` — 본문 내용은 싣지 않는다.
 
+**[보강 VH-3] 템플릿의 버전 기록** ⟨91번 트랙 · F-11-01 · F-11-02 / 마이그레이션 없음⟩
+
+> ① **템플릿도 같은 기록이다** — 템플릿은 `page.is_template` 인 행이고 행은 `block(type='page')` 라 본문 버전(`page_version`) · 목록 · 미리보기 · 바뀐 곳 ·
+>    되돌리기(`version.ts` · `restore.ts`)가 템플릿 id 로 그대로 동작한다. 막는 조건이 따로 없고 만들지도 않는다 — 판정 · 문은 페이지와 한 벌이다(템플릿 id 로 물어도
+>    같은 답은 `template-history.db.test.ts` 가 지킨다).
+> ② **권한은 그 데이터베이스의 것이다** — 템플릿의 유효 권한은 표에서 상속된다. 고칠 수 있는 사람(`edit_content`)만 기록을 보고 되돌린다 — 볼 수만 있으면 `forbidden`,
+>    볼 수 없으면 `not_found`(페이지와 같다).
+> ③ **화면** — 템플릿 편집 화면의 머리(경로 줄 오른쪽)에 페이지 화면과 같은 `PageHistoryButton` 이 선다. 판정은 같은 `canViewPageHistory`(표시 전용 · 라우트가 다시 묻는다).
+>    기록 창은 눌 때 받는다(지연 로드). 되돌리면 열린 템플릿 본문이 협업 서버가 퍼뜨린 update 로 따라온다(페이지와 같은 길).
+
 **[보강 RX-1] 행 페이지 내보내기** ⟨88번 트랙 · F-09-14 · F-16-07 / 마이그레이션 없음⟩
 
 > ① **루트가 데이터베이스의 행이면 데이터베이스 안의 행과 같은 모양**이다 — 본문 앞에 속성 줄(`**상태**: 진행 중`)이 붙는다(Markdown · HTML 둘 다). 전에는
