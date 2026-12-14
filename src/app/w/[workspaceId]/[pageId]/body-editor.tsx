@@ -132,6 +132,7 @@ import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
 import { openCommentThread, openCommentThreadsAt } from './comment-events'
 import { PageIconView } from '../page-icon-view'
+import { mergeRefLabels } from '@/lib/editor/ref-labels'
 import { PersonAvatar } from '@/app/person-avatar'
 import { customEmojiIdOf, groupMemberCountLabel, type EmojiLabel } from '@/lib/editor/mention-label'
 import { dateMentionCandidates, reminderMentionCandidates } from '@/lib/editor/date-mention-candidates'
@@ -560,6 +561,36 @@ export function BodyEditor({
   const pageVerifiedRef = useRef<Set<string>>(new Set(Object.keys(initialMentionLabels.pageVerified ?? {})))
   /** 하위 페이지 참조 · 멘션의 아이콘 — 문서에 없다(8c-2). 두 맵을 다시 읽을 때 함께 고친다(`mergePageIcons`). */
   const pageIconsRef = useRef<Map<string, PageIcon>>(new Map(Object.entries(initialPageIcons)))
+  /**
+   * 서버가 다시 그려 새 맵이 오면(다른 사람의 이름 · 아이콘 바꾸기 뒤의 refresh · ST-2) 맵에 합치고 노드 뷰만 다시 그린다.
+   * 문서를 바꾸지 않는다 — 트랜잭션 없음 · 실행 취소 기록에 들지 않는다 · Y.Doc 에 쓰지 않는다. 값이 같으면 아무것도 하지 않는다.
+   */
+  useEffect(() => {
+    const changed = mergeRefLabels(
+      {
+        titles: pageRefTitlesRef.current,
+        users: mentionLabelsRef.current.users,
+        groups: mentionLabelsRef.current.groups,
+        pages: mentionLabelsRef.current.pages,
+        emoji: mentionLabelsRef.current.emoji,
+        icons: pageIconsRef.current,
+        verified: pageVerifiedRef.current,
+      },
+      {
+        titles: initialPageRefTitles,
+        users: initialMentionLabels.users,
+        groups: initialMentionLabels.groups,
+        pages: initialMentionLabels.pages,
+        emoji: initialMentionLabels.emoji,
+        icons: initialPageIcons,
+        verified: initialMentionLabels.pageVerified,
+      },
+    )
+    if (!changed) return
+    const view = viewRef.current
+    const deps = editorDepsRef.current
+    if (view && deps) view.setProps({ nodeViews: createNodeViews(deps) })
+  }, [initialPageRefTitles, initialMentionLabels, initialPageIcons])
   /** 한글 IME 조합 중인가 — 조합 중에는 후보를 묻지 않는다(07 F-07-08: "조합 중 문자열로 질의하면 후보가 요동침"). */
   const composingIme = useRef(false)
   const candidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
