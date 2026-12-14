@@ -20,6 +20,8 @@ export type RefLabelMaps = {
   readonly emoji: Map<string, EmojiLabel | null>
   readonly icons: Map<string, PageIcon>
   readonly verified: Set<string>
+  /** 페이지 멘션이 가리키는 id 중 데이터베이스인 것(DM-1). */
+  readonly databases: Set<string>
 }
 
 export type RefLabelIncoming = {
@@ -30,6 +32,7 @@ export type RefLabelIncoming = {
   readonly emoji?: Readonly<Record<string, EmojiLabel | null>>
   readonly icons: Readonly<Record<string, PageIcon>>
   readonly verified?: Readonly<Record<string, true>>
+  readonly databases?: Readonly<Record<string, true>>
 }
 
 function same(a: unknown, b: unknown): boolean {
@@ -64,12 +67,18 @@ export function mergeRefLabels(maps: RefLabelMaps, incoming: RefLabelIncoming): 
   if (mergeInto(maps.icons, incoming.icons)) changed = true
 
   // 검증 표시 — 물은 페이지 id 마다 서버가 말한 대로.
+  // 데이터베이스인가(DM-1) — 같은 규칙. 볼 수 없게 된 것은 서버가 말하지 않으므로 지워진다(칩은 어차피 "접근 권한 없음").
   for (const id of Object.keys(incoming.pages)) {
     const now = incoming.verified?.[id] === true
     if (now && !maps.verified.has(id)) {
       maps.verified.add(id)
       changed = true
     } else if (!now && maps.verified.delete(id)) changed = true
+    const isDatabase = incoming.databases?.[id] === true
+    if (isDatabase && !maps.databases.has(id)) {
+      maps.databases.add(id)
+      changed = true
+    } else if (!isDatabase && maps.databases.delete(id)) changed = true
   }
   return changed
 }

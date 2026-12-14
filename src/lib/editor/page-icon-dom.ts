@@ -12,13 +12,14 @@
  * 읽는 이에게는 숨긴다(`aria-hidden`) — 이름이 링크의 이름이다.
  */
 
-import { PAGE_GLYPH, pageIconKey, pageIconSrc, type PageIcon } from '../block/page-icon.ts'
+import { PAGE_GLYPH, pageIconKey, pageIconSrc, type IconGlyph, type PageIcon } from '../block/page-icon.ts'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
 export function pageIconElement(
   icon: PageIcon | null | undefined,
-  options: { readonly fallback: boolean; readonly className: string; readonly workspaceId: string },
+  /** `glyph` — 없을 때의 기본 글리프(DM-1 · 데이터베이스는 `DATABASE_GLYPH`). 기본은 문서 글리프. */
+  options: { readonly fallback: boolean; readonly className: string; readonly workspaceId: string; readonly glyph?: IconGlyph },
 ): Element | null {
   // `undefined` 도 없는 것이다(`page-icon-view.tsx` 와 같은 규칙).
   if (icon !== null && icon !== undefined) {
@@ -51,16 +52,17 @@ export function pageIconElement(
   return glyphElement(options)
 }
 
-function glyphElement(options: { readonly fallback: boolean; readonly className: string }): Element | null {
+function glyphElement(options: { readonly fallback: boolean; readonly className: string; readonly glyph?: IconGlyph }): Element | null {
   if (!options.fallback) return null
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('class', `${options.className} page-glyph`)
   svg.setAttribute('aria-hidden', 'true')
   svg.setAttribute('data-page-icon', '')
-  svg.setAttribute('viewBox', PAGE_GLYPH.viewBox)
+  const glyph = options.glyph ?? PAGE_GLYPH
+  svg.setAttribute('viewBox', glyph.viewBox)
   svg.setAttribute('width', '1em')
   svg.setAttribute('height', '1em')
-  for (const d of PAGE_GLYPH.paths) {
+  for (const d of glyph.paths) {
     const path = document.createElementNS(SVG_NS, 'path')
     path.setAttribute('d', d)
     path.setAttribute('fill', 'none')

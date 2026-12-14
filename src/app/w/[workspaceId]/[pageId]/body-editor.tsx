@@ -82,7 +82,7 @@ import { bookmarkMetaOfResponse, bookmarkMetaSource } from '@/lib/editor/bookmar
 import { presencePeers, sameLocalPresence, type LocalPresence, type PresencePeer } from '@/lib/collab/presence'
 import { setPresenceMarkers } from '@/lib/editor/presence-plugin'
 import { PresenceStack } from './presence-stack'
-import { customEmojiImagePath, type PageIcon } from '@/lib/block/page-icon'
+import { customEmojiImagePath, DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { searchCustomEmoji } from '@/lib/emoji/custom-emoji-rules'
 import { closeEmojiMenu, emojiMenuState, insertCustomEmoji, replaceColonEmoji } from '@/lib/editor/emoji-menu'
 import { BlockGutter } from './block-gutter'
@@ -189,11 +189,13 @@ type MentionLabelMap = {
   readonly groups?: Readonly<Record<string, string | null>>
   /** 검증된 페이지(VF-4) — 칩 뒤에 "✓". */
   readonly pageVerified?: Readonly<Record<string, true>>
+  /** 페이지 멘션 중 데이터베이스인 id(DM-1) — 칩이 표 글리프 · `/db/` 주소로 간다. */
+  readonly databases?: Readonly<Record<string, true>>
   /** 커스텀 이모지의 이름(7c-3a) — 지운 것도 이름이 있다. 이 워크스페이스에 없으면 null. */
   readonly emoji?: Readonly<Record<string, EmojiLabel | null>>
 }
 
-type MentionCandidate = { kind: 'user' | 'page' | 'group'; id: string; label: string; icon: PageIcon | null; avatarUrl?: string | null; memberCount?: number }
+type MentionCandidate = { kind: 'user' | 'page' | 'group'; id: string; label: string; icon: PageIcon | null; avatarUrl?: string | null; memberCount?: number; database?: true }
 /** `@` 메뉴의 한 줄 — 사람 · 페이지(서버가 준 후보) 또는 날짜(RM-1 · 친 글에서 그 자리에서 읽은 것 · `id` 는 `start`). */
 type MentionRow = MentionCandidate | { kind: 'date'; id: string; label: string; start: string; remind?: boolean }
 
@@ -559,6 +561,8 @@ export function BodyEditor({
   })
   const refreshingLabelsRef = useRef(false)
   const pageVerifiedRef = useRef<Set<string>>(new Set(Object.keys(initialMentionLabels.pageVerified ?? {})))
+  /** 페이지 멘션 중 데이터베이스인 id(DM-1) — 칩이 표로 간다. 서버가 권한으로 거른 것에서 시작한다. */
+  const mentionDatabasesRef = useRef<Set<string>>(new Set(Object.keys(initialMentionLabels.databases ?? {})))
   /** 하위 페이지 참조 · 멘션의 아이콘 — 문서에 없다(8c-2). 두 맵을 다시 읽을 때 함께 고친다(`mergePageIcons`). */
   const pageIconsRef = useRef<Map<string, PageIcon>>(new Map(Object.entries(initialPageIcons)))
   /**
@@ -575,6 +579,7 @@ export function BodyEditor({
         emoji: mentionLabelsRef.current.emoji,
         icons: pageIconsRef.current,
         verified: pageVerifiedRef.current,
+        databases: mentionDatabasesRef.current,
       },
       {
         titles: initialPageRefTitles,
@@ -584,6 +589,7 @@ export function BodyEditor({
         emoji: initialMentionLabels.emoji,
         icons: initialPageIcons,
         verified: initialMentionLabels.pageVerified,
+        databases: initialMentionLabels.databases,
       },
     )
     if (!changed) return
@@ -1146,6 +1152,7 @@ export function BodyEditor({
           groups?: Record<string, string | null>
           pageIcons?: Record<string, PageIcon>
           pageVerified?: Record<string, true>
+          databases?: Record<string, true>
           emoji?: Record<string, EmojiLabel | null>
         }
         for (const [id, label] of Object.entries(data.users ?? {})) mentionLabelsRef.current.users.set(id, label)
@@ -1156,6 +1163,8 @@ export function BodyEditor({
         for (const id of pages) {
           if (data.pageVerified?.[id]) pageVerifiedRef.current.add(id)
           else pageVerifiedRef.current.delete(id)
+          if (data.databases?.[id]) mentionDatabasesRef.current.add(id)
+          else mentionDatabasesRef.current.delete(id)
         }
         const view = viewRef.current
         const deps = editorDepsRef.current
@@ -1317,7 +1326,11 @@ export function BodyEditor({
       candidate.kind === 'user' ? mentionLabelsRef.current.users : candidate.kind === 'group' ? mentionLabelsRef.current.groups : mentionLabelsRef.current.pages
     map.set(candidate.id, candidate.label)
     // 아이콘도 — 후보는 서버가 권한으로 거른 것이다(8c-2).
-    if (candidate.kind === 'page') mergePageIcons(pageIconsRef.current, [candidate.id], candidate.icon === null ? {} : { [candidate.id]: candidate.icon })
+    if (candidate.kind === 'page') {
+      mergePageIcons(pageIconsRef.current, [candidate.id], candidate.icon === null ? {} : { [candidate.id]: candidate.icon })
+      // 데이터베이스 후보면 칩이 곧바로 표로 그려지게(DM-1) — 후보가 실어 온 사실을 맵에 넣는다
+      if (candidate.database === true) mentionDatabasesRef.current.add(candidate.id)
+    }
     const pick: MentionPick = { kind: candidate.kind, id: candidate.id }
     insertMention(view.state, view.dispatch.bind(view), pick)
     view.focus()
@@ -1875,6 +1888,7 @@ export function BodyEditor({
       pageRefTitle: (id) => pageRefTitlesRef.current.get(id),
       pageIcon: (id) => pageIconsRef.current.get(id) ?? null,
       pageVerified: (id) => pageVerifiedRef.current.has(id),
+      mentionIsDatabase: (id) => mentionDatabasesRef.current.has(id),
       mentionLabel: (kind, id) =>
         (kind === 'user' ? mentionLabelsRef.current.users : kind === 'group' ? mentionLabelsRef.current.groups : mentionLabelsRef.current.pages).get(id),
       // 날짜 칩의 고르개(RM-1) — 편집할 수 있고 제안 모드가 아닐 때만(직접 고치기는 제안이 아니다)
@@ -2761,8 +2775,8 @@ export function BodyEditor({
                 }`}
               >
                 {/* 꼬리표 · 아이콘은 줄어들지 않는다 — 긴 제목이 꼬리표를 "페이 / 지"로 꺾었다(8c-2 화면 확인). */}
-                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'date' ? (candidate.remind === true ? '리마인더' : '날짜') : candidate.kind === 'user' ? '사람' : candidate.kind === 'group' ? '그룹' : '페이지'}</span>
-                {candidate.kind === 'page' && <PageIconView icon={candidate.icon} fallback />}
+                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'date' ? (candidate.remind === true ? '리마인더' : '날짜') : candidate.kind === 'user' ? '사람' : candidate.kind === 'group' ? '그룹' : candidate.database === true ? '데이터베이스' : '페이지'}</span>
+                {candidate.kind === 'page' && <PageIconView icon={candidate.icon} fallback glyph={candidate.database === true ? DATABASE_GLYPH : undefined} />}
                 {candidate.kind === 'user' && <PersonAvatar userId={candidate.id} name={candidate.label} avatarUrl={candidate.avatarUrl} size={18} />}
                 {candidate.kind === 'date' ? (
                   <span data-testid={candidate.remind === true ? 'mention-remind-option' : 'mention-date-option'} data-date={candidate.start}>
