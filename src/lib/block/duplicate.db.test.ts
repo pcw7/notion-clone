@@ -25,6 +25,7 @@ import { query } from '../db/pool.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { mentionTarget, pageMentionRun, textRun, toPlainText } from '../contracts/rich-text.ts'
 import { asBlockId, type BlockId } from '../ids.ts'
+import { createDatabase, createInlineDatabase } from '../database/database.ts'
 import { assertBodyMatchesYDoc } from '../testing/body-invariant.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { createPage, getPage, listChildPages, titleFromPlainText } from './page.ts'
@@ -339,5 +340,47 @@ describe('⑥ 거부하면 아무것도 남지 않는다', () => {
     // 사본은 그 사람이 만들 수 있는 자리(워크스페이스 최상위)에 둔다.
     const copy = await duplicatePage(other.ctx, source.id, { parentPageId: null })
     assert.equal(copy.page.plainTitle, `읽기만${COPY_SUFFIX}`)
+  })
+})
+
+describe('⑦ 데이터베이스 멘션의 다시 매김 (DM-3 · F-07-08)', () => {
+  test('★ 하위(인라인) 표를 가리킨 멘션은 사본 표로, 밖의 표를 가리킨 멘션은 원본 그대로 — 본문도 하위 페이지의 본문도', async (ctx) => {
+    if (skipReason) return ctx.skip(skipReason)
+    const root = await newPage('기획')
+    const child = await newPage('조사', root.id)
+    const inline = await createInlineDatabase(fx.owner.ctx, { parentPageId: root.id, name: 'DM-3 안의 표' })
+    assert.equal(inline.ok, true)
+    if (!inline.ok) return
+    const outside = await createDatabase(fx.owner.ctx, { name: 'DM-3 바깥 표' })
+    assert.equal(outside.ok, true)
+    if (!outside.ok) return
+    const dbRef: EditorBlock = { id: inline.value.id, type: 'database', title: [] }
+    await savePageBody(fx.owner.ctx, root.id, {
+      blocks: [
+        dbRef,
+        { id: randomUUID(), type: 'paragraph', title: [pageMentionRun(inline.value.id), pageMentionRun(outside.value.id)] },
+        ref(child.id),
+      ],
+    })
+    await savePageBody(fx.owner.ctx, child.id, {
+      blocks: [{ id: randomUUID(), type: 'paragraph', title: [pageMentionRun(inline.value.id), pageMentionRun(outside.value.id)] }],
+    })
+
+    const copy = await duplicatePage(fx.owner.ctx, root.id)
+    const copiedChild = (await listChildPages(fx.owner.ctx, copy.page.id))[0]
+    const blocks = (await bodyOf(copy.page.id)).blocks
+    const copiedDb = blocks.find((b) => b.type === 'database')
+    assert.ok(copiedDb !== undefined, '사본 본문에 표 참조가 있다')
+    assert.notEqual(copiedDb.id, inline.value.id, '사본 표는 새 id')
+    const own = blocks.find((b) => b.type === 'paragraph')!.title
+    assert.equal(mentionTarget(own[0])?.id, copiedDb.id, '하위 표 멘션은 사본 표를 가리킨다')
+    assert.equal(mentionTarget(own[1])?.id, outside.value.id, '밖의 표 멘션은 원본 그대로')
+    const inChild = (await bodyOf(copiedChild.id)).blocks[0].title
+    assert.equal(mentionTarget(inChild[0])?.id, copiedDb.id, '하위 페이지 본문의 표 멘션도 사본 표를 가리킨다')
+    assert.equal(mentionTarget(inChild[1])?.id, outside.value.id)
+
+    // 원본은 그대로다
+    const original = (await bodyOf(root.id)).blocks.find((b) => b.type === 'paragraph')!.title
+    assert.equal(mentionTarget(original[0])?.id, inline.value.id)
   })
 })

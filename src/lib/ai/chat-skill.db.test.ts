@@ -18,6 +18,7 @@ import { setPageSkill } from '../block/page-skill.ts'
 import { savePageBody } from '../block/save-page-body.ts'
 import { trashPage } from '../block/trash.ts'
 import { pageMentionRun, textRun } from '../contracts/rich-text.ts'
+import { createDatabase } from '../database/database.ts'
 import { query } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { asBlockId } from '../ids.ts'
@@ -226,6 +227,22 @@ describe('③ 스킬이 다른 스킬을 가리킬 때', () => {
     assert.ok(!text.includes('숨은 지시') && !text.includes('숨은 하위'), '볼 수 없는 하위 스킬은 말없이 빠진다')
     assert.ok(!text.includes('평범한 글'), '스킬이 아닌 페이지는 지시가 되지 않는다')
     assert.ok(!lastSent().some((m) => m.content.includes('숨은 지시')), '공급자의 글 어디에도 없다')
+  })
+
+  test('★ 스킬 글이 데이터베이스를 멘션해도 오류 없이 — 표는 스킬이 아니라 싣지 않고 이름도 새지 않는다 · 옆의 스킬은 그대로 (DM-3)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await aiWorkspace()
+    const db = await createDatabase(owner.ctx, { name: 'DM3 표 이름' })
+    assert.ok(db.ok)
+    const sibling = await pageOf(owner, 'DM3 옆 스킬', [para('옆 스킬의 지시')])
+    const a = await pageOf(owner, 'DM3 가', [para('가의 지시')])
+    await savePageBody(owner.ctx, a, { blocks: [withMentions('가의 지시 ', db.value.id, sibling)] })
+    const res = await call(owner, { message: '해 줘', skill: a })
+    assert.equal(res.status, 200)
+    await events(res)
+    const text = skillMessage()!.content
+    assert.ok(text.includes('가의 지시') && text.includes('(referenced skill) DM3 옆 스킬'), text)
+    assert.ok(!text.includes('DM3 표 이름'), '표는 싣지 않는다')
   })
 })
 
