@@ -25,6 +25,7 @@ import { accountChoiceProps, visitPage } from '@/lib/auth/page-session'
 import { entitlement } from '@/lib/billing/entitlement'
 import { groupSidebarRoots, listPageTree } from '@/lib/block/page-tree'
 import { listTrash } from '@/lib/block/trash'
+import { treeFeedClock } from '@/lib/block/tree-feed'
 import { listFavorites, listRecent } from '@/lib/nav/recent'
 import { RECENT_FETCH_LIMIT } from '@/lib/nav/section-count'
 import { unreadCount } from '@/lib/notification/inbox'
@@ -33,6 +34,7 @@ import { canBrowseTeamspaces, canCreateTeamspace, listMyTeamspaces } from '@/lib
 import { AccountChooser } from './account-chooser'
 import { Sidebar, type SidebarNode } from './sidebar'
 import { SearchOverlay } from './search-overlay'
+import { TreeLive } from './tree-live'
 import { PerfReporter } from './perf-reporter'
 import { normalizeSampleRate } from '@/lib/perf/perf-reporter'
 import { currentRelease } from '@/lib/platform/release-server'
@@ -88,6 +90,8 @@ export default async function WorkspaceLayout({
     return <div className="min-h-screen">{children}</div>
   }
   const ctx = visit.member
+  // 트리를 읽기 **전**의 시각(ST-1) — 사이드바의 실시간 구독이 붙기 전에 바뀐 것을 알아챈다(`tree-feed.ts` "구독이 붙기 전의 틈")
+  const treeRenderedAt = treeFeedClock()
 
   const [tree, teamspaces, trash, recent, favorites, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
     listPageTree(ctx, { scope: 'sidebar' }),
@@ -158,6 +162,8 @@ export default async function WorkspaceLayout({
         inboxUnread={inboxUnread}
       />
       <div className="min-w-0 flex-1">{children}</div>
+      {/* 사이드바 트리의 실시간 갱신(ST-1 · F-07-16) — 다른 사람이 제목 · 아이콘 · 위치 · 휴지통을 바꾸면 새로고침 없이 이 레이아웃을 다시 읽는다 */}
+      <TreeLive workspaceId={workspaceId} since={treeRenderedAt} />
 
       {/*
         검색 오버레이 — W7 / F-07-01. 레이아웃에 두는 이유가 사이드바와 같다:
