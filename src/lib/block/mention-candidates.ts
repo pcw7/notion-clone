@@ -64,6 +64,8 @@ export type MentionCandidate = {
   readonly memberCount?: number
   /** 페이지 후보의 아이콘(8c-2) — 후보는 이미 권한으로 걸렀다. 사람 · 아이콘 없는 페이지는 null. */
   readonly icon: PageIcon | null
+  /** 데이터베이스 후보(DM-1) — `kind` 는 `page` 그대로(노드 모양은 같다 · 멘션 런의 `page.id`)이고 화면이 표 글리프 · `/db/` 주소로 가른다. */
+  readonly database?: true
   /** 사람 후보의 프로필 사진(AC-5) — 페이지 후보는 없다. */
   readonly avatarUrl?: string | null
 }
@@ -102,9 +104,11 @@ export async function searchMentionCandidates(
   const pages = await withReadTransaction(async (tx) => {
     const scopes = await readableScopes(tx, ctx)
     if (scopes.length === 0) return []
-    const rows = await tx.query<{ doc_id: string; title_text: string | null; page_icon: unknown }>(
-      `SELECT s.doc_id, s.title_text,
-              (SELECT b.format -> 'page_icon' FROM block b WHERE b.id = s.doc_id) AS page_icon
+    const rows = await tx.query<{ doc_id: string; title_text: string | null; page_icon: unknown; type: string }>(
+      `SELECT s.doc_id, s.title_text, s.type,
+              CASE WHEN s.type = 'database'
+                   THEN (SELECT d.icon FROM database d WHERE d.id = s.doc_id)   -- 데이터베이스의 아이콘은 \`database.icon\`(8c-3b)
+                   ELSE (SELECT b.format -> 'page_icon' FROM block b WHERE b.id = s.doc_id) END AS page_icon
          FROM search_document s
          -- 내가 최근 연 기록(10n-71) — 차례에만 쓴다(거르지 않는다)
          LEFT JOIN recent_visit rv ON rv.user_id = $6 AND rv.workspace_id = s.workspace_id AND rv.block_id = s.doc_id
@@ -112,9 +116,9 @@ export async function searchMentionCandidates(
           AND s.perm_scope_id = ANY($2::uuid[])   -- ★ 권한. 후처리가 아니다
           AND s.in_trash = false
           AND ${notTemplateRow('s.doc_id')}   -- 템플릿 행은 후보가 아니다(R1 · 10p-1)
-          -- 페이지만(10p-2 · 정본 §3.9 [보강] 데이터베이스 자신의 이름 색인 ⑤) — 0108 부터 색인에 데이터베이스도 있다. 멘션 칩은 페이지
-          -- 주소로 열므로(\`openPage\`) 데이터베이스를 후보에 넣으면 칩이 열리지 않는다 — 칩이 종류를 아는 조각과 함께 넣는다
-          AND s.type = 'page'
+          -- 페이지 · 데이터베이스(DM-1 · 정본 §3.9 [보강] 데이터베이스 자신의 이름 색인 ⑤) — 0108 부터 색인에 데이터베이스도 있고,
+          -- 칩이 이제 종류를 안다(이름 맵의 \`databases\` · \`database: true\` 후보). 권한은 위의 같은 조건이다
+          AND s.type IN ('page', 'database')
           AND ($3 = '' OR s.title_text ILIKE $4)
         ORDER BY ($3 <> '' AND s.title_text ILIKE $7) DESC,   -- 그 글자로 시작하는 제목 먼저
                  rv.last_visited_at DESC NULLS LAST,          -- 내가 최근 연 순서
@@ -122,7 +126,15 @@ export async function searchMentionCandidates(
         LIMIT $5`,
       [ctx.workspaceId, scopes, query, containsPattern(query), cap, ctx.userId, prefixPattern(query)],
     )
-    return rows.map((r): MentionCandidate => ({ kind: 'page', id: r.doc_id, label: r.title_text ?? '', icon: readPageIcon(r.page_icon) }))
+    return rows.map(
+      (r): MentionCandidate => ({
+        kind: 'page',
+        id: r.doc_id,
+        label: r.title_text ?? '',
+        icon: readPageIcon(r.page_icon),
+        ...(r.type === 'database' ? { database: true as const } : {}),
+      }),
+    )
   })
 
   // 그룹(GM-1) — 이름이 검색어를 담는 살아 있는 그룹 최대 5개. 빈 `@` 에는 싣지 않는다(최근 항목이 기본 노출 · 그룹이 자리를 채우지 않게).
@@ -163,6 +175,8 @@ export type MentionLabels = {
   readonly pageIcons: Readonly<Record<string, PageIcon>>
   /** 페이지 id → true(VF-4) — **볼 수 있고 지금 검증된 것만**(제목과 같은 필터 · 만료는 빠진다). */
   readonly pageVerified: Readonly<Record<string, true>>
+  /** 페이지 멘션이 가리키는 id 중 **데이터베이스인 것**(DM-1) — 볼 수 있는 것만(제목과 같은 필터). 칩이 표 글리프 · `/db/` 주소로 간다. */
+  readonly databases: Readonly<Record<string, true>>
   /** 커스텀 이모지 id → 이름 · 지웠는가(7c-3a). 이 워크스페이스에 없으면 null. */
   readonly emoji: Readonly<Record<string, { readonly name: string; readonly deleted: boolean } | null>>
 }
@@ -210,6 +224,7 @@ export async function loadMentionLabels(
       groups: await groupLabels(tx, ctx, groupIds),
       pageIcons: pages.icons,
       pageVerified: pages.verified,
+      databases: pages.databases,
       emoji: await emojiLabelsIn(tx, ctx.workspaceId, emojiIds),
     }
   })
@@ -244,16 +259,22 @@ async function pageLabels(
   tx: Tx,
   ctx: SessionContext,
   ids: readonly string[],
-): Promise<{ titles: Record<string, string | null>; icons: Record<string, PageIcon>; verified: Record<string, true> }> {
+): Promise<{
+  titles: Record<string, string | null>
+  icons: Record<string, PageIcon>
+  verified: Record<string, true>
+  databases: Record<string, true>
+}> {
   const titles: Record<string, string | null> = Object.fromEntries(ids.map((id) => [id, null]))
   const icons: Record<string, PageIcon> = {}
   const verified: Record<string, true> = {}
-  if (ids.length === 0) return { titles, icons, verified }
+  const databases: Record<string, true> = {}
+  if (ids.length === 0) return { titles, icons, verified, databases }
   const scopes = await readableScopes(tx, ctx)
-  if (scopes.length === 0) return { titles, icons, verified }
+  if (scopes.length === 0) return { titles, icons, verified, databases }
   // 데이터베이스를 가리키는 멘션도 이름을 받는다 — 그 아이콘은 `database.icon` 이다(8c-3b · 블록의 `format` 은 페이지 행만 갖는다).
-  const rows = await tx.query<{ id: string; properties: { title?: unknown }; page_icon: unknown; verification: string | null }>(
-    `SELECT b.id, b.properties,
+  const rows = await tx.query<{ id: string; type: string; properties: { title?: unknown }; page_icon: unknown; verification: string | null }>(
+    `SELECT b.id, b.type, b.properties,
             CASE WHEN b.type = 'database' THEN d.icon ELSE b.format -> 'page_icon' END AS page_icon,
             ${verificationBadgeSql('b.id')} AS verification
        FROM block b
@@ -267,6 +288,7 @@ async function pageLabels(
     const icon = readPageIcon(r.page_icon)
     if (icon !== null) icons[r.id] = icon
     if (r.verification === 'verified') verified[r.id] = true
+    if (r.type === 'database') databases[r.id] = true
   }
-  return { titles, icons, verified }
+  return { titles, icons, verified, databases }
 }

@@ -139,7 +139,7 @@ describe('데이터베이스 자신의 이름 색인 (10p-2)', () => {
     assert.ok(!(await idsOf(other, `개인독서표 ${stamp}`)).includes(mine.id), '남의 개인 최상위 데이터베이스는 없다(오타 대체에도)')
   })
 
-  test('★ ⑤ @ 후보에는 데이터베이스가 없다 — 그 행은 그대로 있다', async (t) => {
+  test('★ ⑤ @ 후보에는 데이터베이스도 선다(DM-1) — 그 행은 그대로 있다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const stamp = Date.now().toString(36)
     const db = await newDatabase(`출장표 ${stamp}`)
@@ -155,7 +155,11 @@ describe('데이터베이스 자신의 이름 색인 (10p-2)', () => {
 
     assert.deepEqual((await idsOf(fx.owner, `출장표 ${stamp}`)).sort(), [db.id, row.value.id].sort(), '전역 검색에는 둘 다')
     const candidates = await searchMentionCandidates(fx.owner.ctx, `출장표 ${stamp}`)
-    assert.deepEqual(candidates.filter((c) => c.kind === 'page').map((c) => c.id), [row.value.id], '@ 후보에는 행만')
+    // DM-1 — 이제 후보에도 데이터베이스가 선다(`database: true` · 칩이 `/db/` 로 간다). 행은 그대로 페이지 후보다
+    const pages = candidates.filter((c) => c.kind === 'page')
+    assert.deepEqual(pages.map((c) => c.id).sort(), [db.id, row.value.id].sort(), '@ 후보에는 표와 행')
+    assert.equal(pages.find((c) => c.id === db.id)?.database, true)
+    assert.equal(pages.find((c) => c.id === row.value.id)?.database, undefined, '행은 데이터베이스가 아니다')
   })
 
   test('⑥ 필터만의 검색(내가 만든)에도 선다', async (t) => {

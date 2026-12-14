@@ -28,6 +28,7 @@ function maps(): RefLabelMaps {
     emoji: new Map(),
     icons: new Map([[A, smile], [B, star]]),
     verified: new Set(),
+    databases: new Set(),
   }
 }
 
@@ -84,4 +85,17 @@ test('검증 표시는 서버가 말한 대로', () => {
   assert.equal(m.verified.has(A), true)
   assert.equal(mergeRefLabels(m, { titles: {}, pages: { [A]: '옛 제목' }, icons: { [A]: smile } }), true)
   assert.equal(m.verified.has(A), false)
+})
+
+test('데이터베이스인가(DM-1)도 서버가 말한 대로 · 말하지 않은 id 는 그대로', () => {
+  const m = maps()
+  m.databases.add(B)
+  assert.equal(mergeRefLabels(m, { titles: {}, pages: { [A]: '표' }, icons: {}, databases: { [A]: true } }), true)
+  assert.equal(m.databases.has(A), true)
+  assert.equal(m.databases.has(B), true) // 묻지 않은 id
+  // 같은 값이면 바뀐 것이 없다
+  assert.equal(mergeRefLabels(m, { titles: {}, pages: { [A]: '표' }, icons: {}, databases: { [A]: true } }), false)
+  // 서버가 더는 데이터베이스라 하지 않거나 볼 수 없게 되면 지워진다
+  assert.equal(mergeRefLabels(m, { titles: {}, pages: { [A]: null }, icons: {} }), true)
+  assert.equal(m.databases.has(A), false)
 })

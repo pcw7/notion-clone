@@ -13,7 +13,8 @@ import { withViaApi } from '@/lib/api/via-api'
 import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import { canListMembers } from '@/lib/workspace/list'
 import Link from '@/app/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
+import { getDatabase } from '@/lib/database/database'
 
 import * as Y from 'yjs'
 
@@ -130,6 +131,9 @@ export async function PageContentBase({
 }) {
   const page = await getPage(ctx, pageId)
   if (!page) {
+    // 데이터베이스 id 로 온 옛 주소(DM-1 — 데이터베이스 멘션이 페이지 주소를 쥐고 있던 때의 것 · 가져오기 · 붙여넣기)는 표 화면으로
+    // 보낸다. `getDatabase` 가 볼 수 있을 때만 ok 라 — 볼 수 없는 데이터베이스는 아래 그대로(404)이고 존재를 알리지 않는다.
+    if (frame === 'page' && (await getDatabase(ctx, pageId)).ok) redirect(`/w/${workspaceId}/db/${pageId}`)
     // 볼 수 없는 **살아 있는** 페이지면 접근 요청 화면이다(7e-1 · F-06-15) — 그 주소의 페이지가 있다는 것만 알리고 제목은
     // 싣지 않는다(정본 §3.3 [보강] 접근 요청 ②). 없는 페이지 · 휴지통 · 다른 워크스페이스는 여전히 404 다 — getPage 가
     // workspace_id 를 술어에 넣으므로 다른 워크스페이스의 페이지도 여기로 온다.

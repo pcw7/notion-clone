@@ -36,7 +36,7 @@ import { bookmarkNodeView, type BookmarkViewDeps } from './bookmark-view.ts'
 import { embedNodeView, type EmbedViewDeps } from './embed-view.ts'
 import { customEmojiIdOf, customEmojiText, mentionDisplay, mentionTargetOf, type EmojiLabel } from './mention-label.ts'
 import { pageIconElement } from './page-icon-dom.ts'
-import { customEmojiImagePath, type PageIcon } from '../block/page-icon.ts'
+import { customEmojiImagePath, DATABASE_GLYPH, type PageIcon } from '../block/page-icon.ts'
 import { nodeNameOf } from './schema.ts'
 import { tableNodeView } from './table-view.ts'
 import { tocNodeView, type TocViewDeps } from './toc-view.ts'
@@ -89,6 +89,8 @@ export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & Bookma
   pageIcon: (pageId: string) => PageIcon | null
   /** 페이지 멘션 칩 뒤의 "✓"(VF-4) — 검증된 페이지만(만료는 조용히). 없으면 그리지 않는다. */
   pageVerified?: (pageId: string) => boolean
+  /** 페이지 멘션이 가리키는 id 가 데이터베이스인가(DM-1) — 맞으면 칩이 표 글리프 · `/db/` 주소 · `openDatabase` 로 간다. 없으면 모두 페이지. */
+  mentionIsDatabase?: (id: string) => boolean
   /**
    * 페이지 · 데이터베이스의 앱 안 주소(NV-3 · 정본 §3.9 [보강 NV-0] ⑪ [NV-3 고침]) — 있으면 노드 뷰의 링크(멘션 칩 · 하위 페이지 · 인라인
    * 데이터베이스 · 미리보기 표)가 진짜 `<a href>` 다(`Ctrl/Cmd` · 가운데 클릭 = 새 탭 · `Shift` = 새 창 — 브라우저가 한다). 없으면(버전
@@ -507,16 +509,23 @@ function mentionNodeView(node: PmNode, view: EditorView, getPos: () => number | 
   const label = deps.mentionLabel(target.kind, target.id)
   const shown = mentionDisplay(target.kind, label)
   // 볼 수 있는 페이지 칩은 진짜 링크(NV-3) — 주소를 알 때만. 볼 수 없는 칩 · 사람 칩은 링크가 아니다(주소를 싣지 않는다).
-  const href = target.kind === 'page' && !shown.denied ? deps.linkHref?.('page', target.id) : undefined
+  const isDb = target.kind === 'page' && deps.mentionIsDatabase?.(target.id) === true
+  const href = target.kind === 'page' && !shown.denied ? deps.linkHref?.(isDb ? 'database' : 'page', target.id) : undefined
   const dom = document.createElement(href === undefined ? 'span' : 'a')
   dom.className = 'blk-mention'
   dom.contentEditable = 'false'
   dom.dataset.mentionKind = target.kind
   dom.dataset.mentionId = target.id
   if (target.kind === 'page' && !shown.denied) {
-    const icon = pageIconElement(label === undefined ? null : deps.pageIcon(target.id), { fallback: true, className: 'blk-page-icon', workspaceId: deps.workspaceId })
+    const icon = pageIconElement(label === undefined ? null : deps.pageIcon(target.id), {
+      fallback: true,
+      className: 'blk-page-icon',
+      workspaceId: deps.workspaceId,
+      ...(isDb ? { glyph: DATABASE_GLYPH } : {}),
+    })
     if (icon !== null) dom.append(icon)
   }
+  if (isDb) dom.dataset.mentionDatabase = 'true'
   dom.append(shown.text)
   if (target.kind === 'page' && !shown.denied && deps.pageVerified?.(target.id) === true) {
     const mark = document.createElement('span')
@@ -537,7 +546,9 @@ function mentionNodeView(node: PmNode, view: EditorView, getPos: () => number | 
     return { dom, stopEvent: () => true }
   }
   const open = (): void => {
-    if (deps.mentionLabel('page', target.id) !== null) deps.openPage(target.id)
+    if (deps.mentionLabel('page', target.id) === null) return
+    if (isDb && deps.openDatabase !== undefined) deps.openDatabase(target.id)
+    else deps.openPage(target.id)
   }
   if (dom instanceof HTMLAnchorElement && href !== undefined) {
     // 그냥 누르면 앱 안 · Ctrl/Cmd · 가운데 클릭은 새 탭(브라우저). 탭 순서에는 서지 않는다 — 전의 `span` 과 같다(편집 중 Tab 은 들여쓰기)

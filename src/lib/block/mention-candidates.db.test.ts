@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 
 import { customEmojiMentionRun, groupMentionRun, pageMentionRun, textRun, userMentionRun } from '../contracts/rich-text.ts'
 import { query } from '../db/pool.ts'
+import { createDatabase } from '../database/database.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { loadMentionLabels, mentionIdsOf, searchMentionCandidates } from './mention-candidates.ts'
@@ -225,5 +226,51 @@ describe('이름 맵', () => {
       '대문자 id 는 소문자로 묻고 uuid 가 아닌 것은 버린다',
     )
     assert.deepEqual((await loadMentionLabels(owner.ctx, { userIds: [], pageIds: [] })).emoji, {}, '묻지 않으면 빈 맵')
+  })
+})
+
+describe('데이터베이스 멘션 (DM-1 · F-07-08)', () => {
+  const newDatabase = async (actor: Actor, name: string): Promise<string> => {
+    const created = await createDatabase(actor.ctx, { name })
+    assert.equal(created.ok, true)
+    if (!created.ok) throw new Error('unreachable')
+    return created.value.id
+  }
+
+  test('★ 후보에 데이터베이스가 나온다(database: true · 페이지는 없다) · 볼 수 없는 데이터베이스는 안 나온다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace()
+    const stamp = randomUUID().slice(0, 8)
+    const open = await newDatabase(owner, `분기표${stamp} 공개`)
+    const secret = await newDatabase(owner, `분기표${stamp} 비밀`)
+    const page = await mk(owner, `분기표${stamp} 메모`)
+    await hide(owner, secret)
+
+    const forOwner = (await searchMentionCandidates(owner.ctx, `분기표${stamp}`)).filter((c) => c.kind === 'page')
+    assert.deepEqual(forOwner.map((c) => c.id).sort(), [open, secret, page].sort())
+    assert.equal(forOwner.find((c) => c.id === open)?.database, true)
+    assert.equal(forOwner.find((c) => c.id === page)?.database, undefined)
+
+    const forMember = (await searchMentionCandidates(member.ctx, `분기표${stamp}`)).filter((c) => c.kind === 'page')
+    assert.deepEqual(forMember.map((c) => c.id).sort(), [open, page].sort(), '권한이 쿼리 안에 있다 — 볼 수 없는 표는 빠진다')
+  })
+
+  test('★ 이름 맵이 데이터베이스인 id 를 알린다 — 볼 수 없거나 없는 것은 알리지 않는다(null · 가르지 않는다)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace()
+    const open = await newDatabase(owner, '맵 공개 표')
+    const secret = await newDatabase(owner, '맵 비밀 표')
+    const page = await mk(owner, '맵 페이지')
+    await hide(owner, secret)
+    const missing = randomUUID()
+
+    const asOwner = await loadMentionLabels(owner.ctx, { userIds: [], pageIds: [open, secret, page, missing] })
+    assert.deepEqual(asOwner.databases, { [open]: true, [secret]: true })
+    assert.equal(asOwner.pages[open], '맵 공개 표')
+
+    const asMember = await loadMentionLabels(member.ctx, { userIds: [], pageIds: [open, secret, page, missing] })
+    assert.deepEqual(asMember.databases, { [open]: true })
+    assert.equal(asMember.pages[secret], null)
+    assert.equal(asMember.pages[missing], null)
   })
 })
