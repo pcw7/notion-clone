@@ -1,0 +1,75 @@
+/**
+ * 열린 편집기 안 참조(하위 페이지 블록 · 멘션 칩)의 이름 · 아이콘 맵을, 서버가 다시 읽어 준 값과 합친다(ST-2 · F-07-16).
+ *
+ * - 새 값이 이긴다 — 서버가 권한으로 거른 값이라, 볼 수 없게 된 것도 서버가 주는 모양(null) 그대로 받는다.
+ * - 서버가 말하지 않은 id 는 건드리지 않는다(편집 중 새로 단 참조는 이 읽기 뒤에 생겼을 수 있다).
+ * - 아이콘 맵에는 "아이콘이 있는 것만" 오므로, 서버가 물은 id(제목 · 이름 맵의 열쇠)는 먼저 지우고 온 것만 넣는다.
+ * - 바뀐 것이 없으면 `false` — 호출한 쪽이 노드 뷰를 다시 그리지 않는다.
+ *
+ * 순수 함수다(DOM · React 없음) — 시험이 맵만으로 한다.
+ */
+
+import type { PageIcon } from '../block/page-icon.ts'
+import type { EmojiLabel } from './mention-label.ts'
+
+export type RefLabelMaps = {
+  readonly titles: Map<string, string | null>
+  readonly users: Map<string, string | null>
+  readonly groups: Map<string, string | null>
+  readonly pages: Map<string, string | null>
+  readonly emoji: Map<string, EmojiLabel | null>
+  readonly icons: Map<string, PageIcon>
+  readonly verified: Set<string>
+}
+
+export type RefLabelIncoming = {
+  readonly titles: Readonly<Record<string, string | null>>
+  readonly users?: Readonly<Record<string, string | null>>
+  readonly groups?: Readonly<Record<string, string | null>>
+  readonly pages: Readonly<Record<string, string | null>>
+  readonly emoji?: Readonly<Record<string, EmojiLabel | null>>
+  readonly icons: Readonly<Record<string, PageIcon>>
+  readonly verified?: Readonly<Record<string, true>>
+}
+
+function same(a: unknown, b: unknown): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b)
+}
+
+function mergeInto<V>(map: Map<string, V>, incoming: Readonly<Record<string, V>> | undefined): boolean {
+  let changed = false
+  for (const [id, value] of Object.entries(incoming ?? {})) {
+    if (map.has(id) && same(map.get(id), value)) continue
+    map.set(id, value)
+    changed = true
+  }
+  return changed
+}
+
+/** 서버가 새로 준 맵을 합친다. 하나라도 바뀌었으면 `true`. */
+export function mergeRefLabels(maps: RefLabelMaps, incoming: RefLabelIncoming): boolean {
+  let changed = false
+  if (mergeInto(maps.titles, incoming.titles)) changed = true
+  if (mergeInto(maps.users, incoming.users)) changed = true
+  if (mergeInto(maps.groups, incoming.groups)) changed = true
+  if (mergeInto(maps.pages, incoming.pages)) changed = true
+  if (mergeInto(maps.emoji, incoming.emoji)) changed = true
+
+  // 아이콘 — 물은 id 의 옛 아이콘은 지우고(아이콘을 뗀 것), 온 것만 넣는다.
+  const asked = new Set([...Object.keys(incoming.titles), ...Object.keys(incoming.pages)])
+  for (const id of asked) {
+    if (Object.hasOwn(incoming.icons, id)) continue
+    if (maps.icons.delete(id)) changed = true
+  }
+  if (mergeInto(maps.icons, incoming.icons)) changed = true
+
+  // 검증 표시 — 물은 페이지 id 마다 서버가 말한 대로.
+  for (const id of Object.keys(incoming.pages)) {
+    const now = incoming.verified?.[id] === true
+    if (now && !maps.verified.has(id)) {
+      maps.verified.add(id)
+      changed = true
+    } else if (!now && maps.verified.delete(id)) changed = true
+  }
+  return changed
+}
