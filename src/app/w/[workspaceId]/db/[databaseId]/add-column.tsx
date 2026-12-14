@@ -54,13 +54,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { AUTO_META_TYPES, MVP_PROPERTY_TYPES, type AutoMetaType, type MvpPropertyType } from '@/lib/database/property-types'
 import { DEFAULT_ROLLUP_FUNCTION, ROLLUP_FUNCTION_LABEL, resolveRollupSource, type RollupFunction } from '@/lib/database/rollup-functions'
-import type { DatabaseListItem } from '@/lib/database/database'
 import type { PropertySummary } from '@/lib/database/property'
 import * as api from './table-api'
 import { TYPE_ICON, TYPE_LABEL } from './cell-view'
 import { FormulaEditorLazy as FormulaEditor } from './editors-lazy'
 import { checkFormulaDraft, type FormulaPlan } from '@/lib/database/formula-plan'
 import { AnchoredLayer } from '../../anchored-layer'
+import { useDatabaseSearch } from './use-database-search'
 
 type AddableType = Exclude<MvpPropertyType, 'title'> | AutoMetaType | 'relation' | 'rollup' | 'unique_id' | 'formula' | 'button' | 'verification'
 
@@ -146,8 +146,9 @@ export function AddColumn({
   const [fn, setFn] = useState<RollupFunction>(DEFAULT_ROLLUP_FUNCTION)
 
   // 관계형
-  const [databases, setDatabases] = useState<readonly DatabaseListItem[] | null>(null)
+  // 대상 표 — 폼이 열려 있고 "관계형"일 때 읽는다. 표가 많으면(상한 200) 이름으로 찾는다(RL-1)
   const [target, setTarget] = useState('')
+  const targetSelectRef = useRef<HTMLSelectElement>(null)
   const [twoWay, setTwoWay] = useState(false)
   const [inverseName, setInverseName] = useState(tableName)
   const [limitOne, setLimitOne] = useState(false)
@@ -164,8 +165,12 @@ export function AddColumn({
     if (open) nameRef.current?.focus()
   }, [open])
 
+  const search = useDatabaseSearch(workspaceId, open && type === 'relation')
+  const databases = search.databases
+
   const close = () => {
     setOpen(false)
+    search.setQuery('')
     setName('')
     setType('rich_text')
     setError(null)
@@ -203,18 +208,10 @@ export function AddColumn({
       await loadTargets(relations.find((r) => r.propertyId === relationId) ?? relations[0])
       return
     }
-    if (next !== 'relation' || databases !== null) return
-    const result = await api.listDatabases(workspaceId)
-    if (!result.ok) {
-      setError(result.message)
-      setDatabases([])
-      return
-    }
-    setDatabases(result.value)
   }
 
-  // 고르지 않았으면 첫 표다 — `<select>` 가 그렇게 보이므로 보내는 값도 그래야 한다.
-  const targetId = target !== '' ? target : (databases?.[0]?.dataSourceId ?? '')
+  // 고르지 않았거나 고른 표가 지금 목록(검색 결과)에 없으면 첫 표다 — `<select>` 가 그렇게 보이므로 보내는 값도 그래야 한다.
+  const targetId = databases?.some((d) => d.dataSourceId === target) ? target : (databases?.[0]?.dataSourceId ?? '')
   const isRelation = type === 'relation'
 
   // "반대쪽에도 표시"는 대상 표에 속성을 만든다 — 그 표의 구조를 고칠 수 없으면 미리 끈다(10n-49). 같은 표는 묻지 않는다(이 폼을 연 사람은 고칠 수 있다)
@@ -342,7 +339,25 @@ export function AddColumn({
 
           {isRelation && (
             <>
+              {/* 이름으로 찾기(RL-1) — 서버가 거른다(상한 200 밖의 표도 찾는다). Enter 는 폼을 보내지 않고 아래 목록으로 간다 · ↓ 도 같다 */}
+              <input
+                type="search"
+                value={search.query}
+                onChange={(e) => search.setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === 'ArrowDown') && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    targetSelectRef.current?.focus()
+                  }
+                }}
+                placeholder="데이터베이스 이름으로 찾기"
+                aria-label="연결할 데이터베이스 검색"
+                data-testid="db-relation-target-search"
+                autoComplete="off"
+                className={FIELD}
+              />
               <select
+                ref={targetSelectRef}
                 value={targetId}
                 onChange={(e) => setTarget(e.target.value)}
                 disabled={databases === null || databases.length === 0}
@@ -351,7 +366,9 @@ export function AddColumn({
                 className={FIELD}
               >
                 {databases === null && <option value="">불러오는 중…</option>}
-                {databases !== null && databases.length === 0 && <option value="">연결할 데이터베이스가 없습니다</option>}
+                {databases !== null && databases.length === 0 && (
+                  <option value="">{search.query.trim() === '' ? '연결할 데이터베이스가 없습니다' : '맞는 데이터베이스가 없습니다'}</option>
+                )}
                 {(databases ?? []).map((d) => (
                   <option key={d.dataSourceId} value={d.dataSourceId}>
                     {/* `<option>` 은 글자만 담는다 — 표의 아이콘(8c-3b)이 이모지면 이름 앞의 글자다. 이미지 · 없으면 이름만(그림은 못 싣는다). */}
@@ -363,6 +380,11 @@ export function AddColumn({
                   </option>
                 ))}
               </select>
+              {search.capped && (
+                <p data-testid="db-relation-target-capped" className="text-xs text-neutral-500">
+                  표가 많아 일부만 보입니다 — 이름으로 찾아 좁히세요
+                </p>
+              )}
 
               <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
                 <input
@@ -490,9 +512,9 @@ export function AddColumn({
           >
             {busy ? '추가하는 중…' : '추가'}
           </button>
-          {error && (
+          {(error ?? (isRelation ? search.error : null)) && (
             <p role="alert" className="text-xs text-red-600">
-              {error}
+              {error ?? search.error}
             </p>
           )}
         </form>

@@ -32,6 +32,7 @@ import type { DatabaseListItem } from '@/lib/database/database'
 import { emptyValue, isAutomationCellType, type CellValue, type MvpPropertyType, type SelectOption } from '@/lib/database/property-types'
 import { textRun, toPlainText } from '@/lib/contracts/rich-text'
 import * as api from './table-api'
+import { useDatabaseSearch } from './use-database-search'
 
 /** 알림 보내기의 편집 칸(AN-2 · ③) — 지연 로드: 그 액션을 그릴 때만 받는다(데이터베이스 화면의 번들 예산). `other` 로 서서 설정을 그대로 주고받는다. */
 const NotifyEditor = dynamic(() => import('./notify-editor'))
@@ -319,25 +320,14 @@ export function ActionListEditor({
             {draft.kind === 'insert' && <InsertRows p={p} draft={draft} onChange={(next) => update(index, next)} />}
             {draft.kind === 'add' && (
               <div className="flex flex-col gap-1">
-                <label className="flex items-center gap-1">
-                  <span className="w-10 shrink-0 text-neutral-500">표</span>
-                  <select
-                    aria-label="행을 더할 표"
-                    data-testid={`${p}-target`}
-                    value={draft.dataSourceId}
-                    onChange={(e) => update(index, { kind: 'add', dataSourceId: e.target.value, templateId: null, cells: [] })}
-                    className="min-w-0 flex-1 rounded border border-neutral-300 px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-900"
-                  >
-                    {!(databases ?? []).some((d) => d.dataSourceId === draft.dataSourceId) && (
-                      <option value={draft.dataSourceId}>{draft.dataSourceId === dataSourceId ? '이 표' : '(볼 수 없는 표)'}</option>
-                    )}
-                    {(databases ?? []).map((d) => (
-                      <option key={d.dataSourceId} value={d.dataSourceId}>
-                        {d.dataSourceId === dataSourceId ? `이 표 — ${d.name}` : d.sourceName === null ? d.name : `${d.name} · ${d.sourceName}`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <RowTargetSelect
+                  workspaceId={workspaceId}
+                  p={p}
+                  ownId={dataSourceId}
+                  value={draft.dataSourceId}
+                  initial={databases}
+                  onPick={(id) => update(index, { kind: 'add', dataSourceId: id, templateId: null, cells: [] })}
+                />
                 <label className="flex items-center gap-1">
                   <span className="w-10 shrink-0 text-neutral-500">템플릿</span>
                   <select
@@ -428,6 +418,69 @@ export function ActionListEditor({
           + 알림 보내기
         </button>
       </div>
+    </div>
+  )
+}
+
+/**
+ * "다른 표에 행 추가"의 표 고르기(RL-1) — 표가 많으면(목록 상한 200) 이름으로 찾는다. 검색어가 비면 부모가 읽어 둔 첫 목록이다.
+ * 고른 표가 검색 결과에 없어도 그 표의 이름을 첫 목록에서 찾아 보인다(고른 값은 검색으로 바뀌지 않는다).
+ */
+function RowTargetSelect({
+  workspaceId,
+  p,
+  ownId,
+  value,
+  initial,
+  onPick,
+}: {
+  workspaceId: string
+  p: string
+  ownId: string
+  value: string
+  initial: readonly DatabaseListItem[] | null
+  onPick: (dataSourceId: string) => void
+}) {
+  const search = useDatabaseSearch(workspaceId, true, initial)
+  const listed = search.databases ?? []
+  const labelOf = (d: DatabaseListItem) =>
+    d.dataSourceId === ownId ? `이 표 — ${d.name}` : d.sourceName === null ? d.name : `${d.name} · ${d.sourceName}`
+  const known = listed.find((d) => d.dataSourceId === value) ?? (initial ?? []).find((d) => d.dataSourceId === value)
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex items-center gap-1">
+        <span className="w-10 shrink-0 text-neutral-500">찾기</span>
+        <input
+          type="search"
+          value={search.query}
+          onChange={(e) => search.setQuery(e.target.value)}
+          placeholder="데이터베이스 이름으로 찾기"
+          aria-label="행을 더할 표 검색"
+          data-testid={`${p}-target-search`}
+          autoComplete="off"
+          className="min-w-0 flex-1 rounded border border-neutral-300 px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-900"
+        />
+      </label>
+      <label className="flex items-center gap-1">
+        <span className="w-10 shrink-0 text-neutral-500">표</span>
+        <select
+          aria-label="행을 더할 표"
+          data-testid={`${p}-target`}
+          value={value}
+          onChange={(e) => onPick(e.target.value)}
+          className="min-w-0 flex-1 rounded border border-neutral-300 px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-900"
+        >
+          {!listed.some((d) => d.dataSourceId === value) && (
+            <option value={value}>{value === ownId ? '이 표' : known !== undefined ? labelOf(known) : '(볼 수 없는 표)'}</option>
+          )}
+          {listed.map((d) => (
+            <option key={d.dataSourceId} value={d.dataSourceId}>
+              {labelOf(d)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {search.capped && <p className="text-neutral-500">표가 많아 일부만 보입니다 — 이름으로 찾아 좁히세요</p>}
     </div>
   )
 }

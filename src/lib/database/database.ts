@@ -60,7 +60,7 @@ import { indexPageTitle } from '../search/index-page.ts'
 import { insertLinkedAttachment, insertOwnedDataSource, readDataSources, type DataSourceSummary } from './data-source.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
 import { isShiftMode, type DependencyShiftMode } from './dependency-shift.ts'
-import { normalizeDatabaseQuery } from './linked-picker.ts'
+import { DATABASE_LIST_LIMIT, normalizeDatabaseQuery } from './linked-picker.ts'
 import { applyWikiTemplate, WIKI_DATABASE_NAME } from './wiki-template.ts'
 
 export { DEFAULT_TITLE_PROPERTY_NAME } from './data-source.ts'
@@ -685,7 +685,7 @@ export type DatabaseListItem = {
 }
 
 /** 목록의 상한. relation 의 대상 고르기가 읽는다 — 워크스페이스에 표가 이보다 많으면 검색이 있어야 한다(HANDOFF §7). */
-export const MAX_DATABASE_LIST = 200
+export const MAX_DATABASE_LIST = DATABASE_LIST_LIMIT
 
 /**
  * 이 사람이 **볼 수 있는** 데이터베이스의 data source 들 — relation 프로퍼티의 대상을 고를 때 읽는다(relation 5b-2 · F-03-10 시나리오 1).

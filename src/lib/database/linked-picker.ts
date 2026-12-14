@@ -12,6 +12,9 @@ import type { DatabaseListItem } from './database.ts'
 /** 검색어의 상한 — 이름 검색이라 길 까닭이 없다. */
 export const DATABASE_QUERY_MAX = 100
 
+/** 데이터베이스 목록의 상한(RL-1) — 서버(`MAX_DATABASE_LIST`)와 화면(고르개가 "이름으로 찾아 좁히세요"를 보일 때)이 같은 수를 본다. */
+export const DATABASE_LIST_LIMIT = 200
+
 /** 이름 없는 데이터베이스의 글자 — 본문의 노드 뷰와 같다. */
 export const UNTITLED_DATABASE = '제목 없는 데이터베이스'
 
