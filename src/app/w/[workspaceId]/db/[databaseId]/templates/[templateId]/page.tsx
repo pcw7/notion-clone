@@ -58,6 +58,8 @@ import { upHrefOf } from '@/lib/nav/nav-keys'
 import { NavUpShortcut } from '../../../../nav-shortcut'
 import { StandaloneNav } from '../../../../standalone-nav'
 import { BodyEditor } from '../../../../[pageId]/body-editor'
+import { PageHistoryButton } from '../../../../[pageId]/page-history-button'
+import { canViewPageHistory } from '@/lib/history/version'
 import { DatabaseTable } from '../../database-table'
 import { formulaPlanOf } from '@/lib/database/formula-plan'
 import { RowTitle } from '../../row-title'
@@ -113,10 +115,11 @@ export default async function TemplatePage({
     sources.length > 1 ? (sources.find((ds) => ds.id === dataSourceId)?.name ?? database.value.name) : database.value.name
   const row = rowJson(template)
 
-  const [state, pageRefs, access] = await Promise.all([
+  const [state, pageRefs, access, history] = await Promise.all([
     loadDocState(ctx, template.id),
     loadPageRefLabels(ctx, asBlockId(template.id)),
     pageAccess(ctx, template.id),
+    canViewPageHistory(ctx, template.id),
   ])
   if (!state.ok || pageRefs === null) notFound()
 
@@ -164,6 +167,12 @@ export default async function TemplatePage({
             </span>
           ))}
         </nav>
+        {/* 버전 기록(VH-3 · F-11-01) — 페이지 화면과 같은 단추 · 같은 판정(고칠 수 있는 사람만 · 서버가 다시 묻는다) · 창은 누를 때 받는다 */}
+        {history && (
+          <div className="ml-auto flex items-center">
+            <PageHistoryButton workspaceId={workspaceId} pageId={template.id} />
+          </div>
+        )}
       </div>
 
       {/*
