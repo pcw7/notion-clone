@@ -15,7 +15,7 @@ import { groupMemberCountLabel } from '@/lib/editor/mention-label'
 
 export type PickedCandidate = { readonly kind: 'user' | 'page' | 'group'; readonly id: string; readonly label: string }
 
-type Candidate = PickedCandidate & { readonly avatarUrl?: string | null; readonly memberCount?: number }
+type Candidate = PickedCandidate & { readonly avatarUrl?: string | null; readonly memberCount?: number; readonly database?: boolean }
 
 export type MentionKeyHandler = (e: KeyboardEvent<HTMLTextAreaElement>) => boolean
 
@@ -104,7 +104,7 @@ export default function CommentMentionMenu({
           onMouseEnter={() => setActive(i)}
           className={`flex cursor-pointer items-center gap-2 truncate rounded px-2 py-1 ${i === active ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
         >
-          <span className="text-xs text-neutral-500">{c.kind === 'user' ? '사람' : c.kind === 'group' ? '그룹' : '페이지'}</span>
+          <span className="text-xs text-neutral-500">{c.kind === 'user' ? '사람' : c.kind === 'group' ? '그룹' : c.database === true ? '데이터베이스' : '페이지'}</span>
           <span className="truncate">{c.label || '제목 없음'}</span>
           {c.kind === 'group' && <span className="text-xs text-neutral-400" data-testid="comment-mention-group-count">{groupMemberCountLabel(c.memberCount)}</span>}
         </li>

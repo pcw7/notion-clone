@@ -21,5 +21,5 @@ export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
   const read = await readVersion(session.ctx, pageId, versionId)
   if (!read.ok) return Response.json({ error: read.reason }, { status: versionFailureStatus(read.reason) })
   const { version, doc, labels } = read.value
-  return Response.json({ ok: true, version, doc, users: labels.users, pages: labels.pages, groups: labels.groups, pageIcons: labels.pageIcons })
+  return Response.json({ ok: true, version, doc, users: labels.users, pages: labels.pages, groups: labels.groups, pageIcons: labels.pageIcons, databases: labels.databases })
 }

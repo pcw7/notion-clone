@@ -54,6 +54,8 @@ export type PublicPageView = {
   readonly doc: EditorDoc
   /** 이 토큰으로 열 수 있는 페이지의 제목 — 사슬 · 하위 페이지 참조 · 페이지 멘션. **없는 id 는 열 수 없다**(가린다). */
   readonly pages: ReadonlyMap<string, readonly RichTextRun[]>
+  /** `pages` 중 데이터베이스인 것(DM-2) — 멘션 칩이 표 글리프를 단다. 열 수 있는 범위 안의 것만(`pages` 에 없는 id 는 여기에도 없다 — 범위 밖 표의 존재를 알리지 않는다). */
+  readonly databaseIds: ReadonlySet<string>
   /** 멘션된 이 워크스페이스 사람의 이름. */
   readonly people: ReadonlyMap<string, string>
   /** 멘션된 이 워크스페이스의 살아 있는 그룹의 이름(GM-1) — 사람 이름과 같게 싣는다. 없는 id 는 "알 수 없는 그룹". */
@@ -131,8 +133,8 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
     const bookmarks = await readLinkPreviews(bookmarkUrlsOf(doc.blocks))
 
     const titled = [...new Set([...target.chain, ...shown])]
-    const titles = await tx.query<{ id: string; properties: Record<string, unknown> | null }>(
-      `SELECT id, properties FROM block WHERE id = ANY($1::uuid[])`,
+    const titles = await tx.query<{ id: string; type: string; properties: Record<string, unknown> | null }>(
+      `SELECT id, type, properties FROM block WHERE id = ANY($1::uuid[])`,
       [titled],
     )
     const emojiIds = [...new Set([...mentions.emoji, ...emojiIdsOf(readTitle(page.properties))])]
@@ -175,6 +177,7 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
         appearance: isDatabase || page.parent_type === 'data_source' ? DEFAULT_PAGE_APPEARANCE : pageAppearanceOfFormat(page.format),
         doc,
         pages: new Map(titles.map((row) => [row.id, readTitle(row.properties)])),
+        databaseIds: new Set(titles.filter((row) => row.type === DATABASE_TYPE).map((row) => row.id)),
         people: new Map(people.map((row) => [row.id, row.name])),
         groups: new Map(groups.map((row) => [row.id, row.name])),
         emoji: new Map(emoji.map((row) => [row.id, { name: row.name, deleted: row.deleted }])),

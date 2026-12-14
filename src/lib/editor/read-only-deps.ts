@@ -22,6 +22,8 @@ export type PreviewLabels = {
   readonly groups?: Readonly<Record<string, string | null>>
   readonly pages: Readonly<Record<string, string | null>>
   readonly pageIcons: Readonly<Record<string, PageIcon>>
+  /** 페이지 멘션 중 데이터베이스인 것(DM-2) — 칩이 표 글리프를 단다. 없으면 모두 페이지. */
+  readonly databases?: Readonly<Record<string, true>>
   /** 커스텀 이모지의 이름(7c-3a) — 본문의 이름 맵과 같은 모양. 없으면 모르는 것. */
   readonly emoji?: Readonly<Record<string, EmojiLabel | null>>
 }
@@ -59,6 +61,7 @@ export function readOnlyEditorDeps(workspaceId: string, labels: PreviewLabels): 
     breadcrumbTrail: () => null,
     pageRefTitle: (id) => lookup(labels.pages, id),
     mentionLabel: (kind, id) => lookup(kind === 'user' ? labels.users : kind === 'group' ? (labels.groups ?? {}) : labels.pages, id),
+    mentionIsDatabase: (id) => labels.databases !== undefined && Object.hasOwn(labels.databases, id),
     // 날짜 칩의 고르개(RM-1)는 미리보기에서 열리지 않는다
     dateEditable: () => false,
     emojiLabel: (id) => (labels.emoji !== undefined && Object.hasOwn(labels.emoji, id) ? labels.emoji[id] : undefined),
