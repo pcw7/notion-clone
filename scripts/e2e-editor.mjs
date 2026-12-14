@@ -16527,8 +16527,9 @@ async function main() {
       await key('Escape')
 
       const mention = await readRes(await fetch(`${api}/mention-candidates?q=${encodeURIComponent(newName)}`, { headers: authed }))
-      check('`@` 후보에는 데이터베이스가 없다(칩이 데이터베이스를 열지 못한다)',
-        mention.status === 200 && Array.isArray(mention.body?.candidates) && !mention.body.candidates.some((c) => c.id === dbId),
+      // DM-1 부터 칩이 종류를 알아 `@` 후보에 데이터베이스도 선다 — 표 표시(`database: true`)를 달고, 새 이름으로
+      check('`@` 후보에 데이터베이스가 새 이름 · 표 표시로 선다(DM-1 — 전에는 칩이 표를 열지 못해 뺐다)',
+        mention.status === 200 && Array.isArray(mention.body?.candidates) && mention.body.candidates.some((c) => c.id === dbId && c.database === true && c.label === newName),
         JSON.stringify(mention.body))
     } catch (thrown) { await sectionThrew(thrown) } }
 
