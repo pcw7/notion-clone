@@ -252,3 +252,80 @@ describe('ST-1 허브', () => {
     await closeTreeFeed()
   })
 })
+
+describe('ST-3 teamspace 신호 (마이그레이션 0205)', () => {
+  const newTeamspace = async (name: string): Promise<string> => {
+    const id = randomUUID()
+    await query(`INSERT INTO teamspace (id, workspace_id, name, visibility) VALUES ($1, $2, $3, 'open')`, [id, fx.workspaceId, name])
+    return id
+  }
+
+  test('★ 만들기 · 이름 · 아이콘 · 가시성 · 보관 · 되살리기 · 지우기에서 신호가 온다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    let id = ''
+    assert.ok((await signalsDuring(async () => (id = await newTeamspace('ST-3 팀')))) >= 1, '만들기')
+    assert.ok((await signalsDuring(() => query(`UPDATE teamspace SET name = 'ST-3 새 이름' WHERE id = $1`, [id]))) >= 1, '이름')
+    assert.ok((await signalsDuring(() => query(`UPDATE teamspace SET icon = '🚀' WHERE id = $1`, [id]))) >= 1, '아이콘')
+    assert.ok((await signalsDuring(() => query(`UPDATE teamspace SET visibility = 'closed' WHERE id = $1`, [id]))) >= 1, '가시성')
+    assert.ok((await signalsDuring(() => query(`UPDATE teamspace SET archived_at = now() WHERE id = $1`, [id]))) >= 1, '보관')
+    assert.ok((await signalsDuring(() => query(`UPDATE teamspace SET archived_at = NULL WHERE id = $1`, [id]))) >= 1, '되살리기')
+    assert.ok((await signalsDuring(() => query(`DELETE FROM teamspace WHERE id = $1`, [id]))) >= 1, '지우기')
+  })
+
+  test('★ 설명 · 설정(초대 규칙 · 기본 여부)처럼 사이드바에 안 보이는 칸은 신호가 없다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const id = await newTeamspace('ST-3 조용한 팀')
+    assert.equal(await signalsDuring(() => query(`UPDATE teamspace SET who_can_invite = 'owners' WHERE id = $1`, [id])), 0, '초대 규칙')
+    assert.equal(await signalsDuring(() => query(`UPDATE teamspace SET is_default = true WHERE id = $1`, [id])), 0, '기본 여부')
+    assert.equal(await signalsDuring(() => query(`UPDATE teamspace SET name = name WHERE id = $1`, [id])), 0, '같은 값')
+  })
+
+  test('★ 롤백하면 안 온다 · 한 트랜잭션에서 여러 번 바뀌어도 한 번이다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const id = await newTeamspace('ST-3 몰기')
+    const rolled = await signalsDuring(() =>
+      assert.rejects(
+        withTransaction(async (tx) => {
+          await tx.query(`UPDATE teamspace SET name = '되돌릴 이름' WHERE id = $1`, [id])
+          throw new Error('되돌린다')
+        }),
+      ),
+    )
+    assert.equal(rolled, 0, '롤백')
+    const once = await signalsDuring(() =>
+      withTransaction(async (tx) => {
+        await tx.query(`UPDATE teamspace SET name = '하나' WHERE id = $1`, [id])
+        await tx.query(`UPDATE teamspace SET icon = '🔥' WHERE id = $1`, [id])
+        await tx.query(`UPDATE teamspace SET name = '둘' WHERE id = $1`, [id])
+      }),
+    )
+    assert.equal(once, 1, '여러 문장이어도 커밋 한 번에 신호 하나')
+  })
+
+  test('★ 멤버십은 기존 collab_access 신호가 허브의 onAccess 로 간다 — 새 신호를 더하지 않았다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const id = await newTeamspace('ST-3 멤버십')
+    let access = 0
+    let tree = 0
+    const off = await subscribeTree({
+      workspaceId: fx.workspaceId,
+      userId: fx.owner.userId,
+      onChanged: () => void (tree += 1),
+      onAccess: () => void (access += 1),
+      onSession: () => undefined,
+    })
+    await sleep(150)
+    access = 0
+    tree = 0
+    await query(`INSERT INTO teamspace_member (teamspace_id, principal_type, principal_id, role) VALUES ($1, 'user', $2, 'member')`, [id, fx.owner.userId])
+    await sleep(300)
+    assert.ok(access >= 1, '들어가기 — onAccess')
+    assert.equal(tree, 0, '멤버십 자체는 workspace_tree 를 내지 않는다')
+    access = 0
+    await query(`UPDATE teamspace_member SET removed_at = now() WHERE teamspace_id = $1`, [id])
+    await sleep(300)
+    assert.ok(access >= 1, '나가기 · 빼기 — onAccess')
+    off()
+    await closeTreeFeed()
+  })
+})
