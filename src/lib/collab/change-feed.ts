@@ -33,6 +33,8 @@ export const ACCESS_CHANNEL = 'collab_access'
 export const ROWS_CHANNEL = 'db_rows'
 /** 페이지에 활동이 남았다 — 0195 · 열린 업데이트 패널(UP-3). 페이지 id 만 싣는다. */
 export const ACTIVITY_CHANNEL = 'collab_activity'
+/** 사이드바에 보이는 트리가 바뀌었다 — 0204 · 사이드바 트리의 실시간 갱신(ST-1). 워크스페이스 id 만 싣는다. */
+export const TREE_CHANNEL = 'workspace_tree'
 
 /** `pg_stat_activity` 에서 이 연결을 알아본다. */
 export const FEED_APPLICATION_NAME = 'notion-clone-collab-feed'
@@ -48,6 +50,8 @@ export type CollabSignal =
   | { readonly kind: 'rows'; readonly dataSourceId: string }
   /** 그 페이지에 활동이 남았다(UP-3). 무엇이 · 누가는 싣지 않는다 — 받는 쪽이 다시 읽는다. */
   | { readonly kind: 'activity'; readonly workspaceId: string; readonly pageId: string }
+  /** 그 워크스페이스의 사이드바 트리가 바뀌었다(ST-1). 무엇이 바뀌었는지는 싣지 않는다 — 받는 쪽이 자기 권한으로 다시 읽는다. */
+  | { readonly kind: 'tree'; readonly workspaceId: string }
   /**
    * 그 사람의 그 뷰 개인 설정이 바뀌었다(RT-3 · 0154 — `p:<표>:<뷰>:<사람>:<보낸 탭>`). 그 사람의 구독에게만 간다. `origin` 은 바꾼 탭(없으면
    * null) — 그 탭은 이미 스스로 다시 그렸다.
@@ -95,6 +99,7 @@ export function parseCollabSignal(channel: string, payload: string | undefined):
     const [workspaceId = '', pageId = ''] = payload.split(':')
     return isUuid(workspaceId) && isUuid(pageId) ? { kind: 'activity', workspaceId, pageId } : null
   }
+  if (channel === TREE_CHANNEL) return isUuid(payload) ? { kind: 'tree', workspaceId: payload } : null
   if (channel === ROWS_CHANNEL) {
     if (payload.startsWith('p:')) {
       const [dataSourceId = '', viewId = '', userId = '', origin = ''] = payload.slice(2).split(':')
