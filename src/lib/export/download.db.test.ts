@@ -22,7 +22,7 @@ import { findPython, runPythonJson, unavailable } from '../testing/external-tool
 import { createPage, renamePage, titleFromPlainText } from '../block/page.ts'
 import { loadPageBody, savePageBody } from '../block/save-page-body.ts'
 import { pageMentionRun, textRun } from '../contracts/rich-text.ts'
-import { createDatabase } from '../database/database.ts'
+import { createDatabase, createInlineDatabase } from '../database/database.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { uploadFile } from '../file/file.ts'
 import { setFileStorage, type FileStorage } from '../file/storage.ts'
@@ -287,5 +287,34 @@ describe('⑤ 페이지 멘션 — 볼 수 없으면 (inaccessible page) · 볼 
     const full = texts(prepared(await prepareExport(owner.ctx, { kind: 'workspace' })))
     assert.ok(full.includes('현재 비밀'), '소유자의 ZIP 에는 읽을 수 있는 비밀 페이지의 지금 제목')
     assert.equal(full.includes('옛 제목'), false)
+  })
+
+  test('★ 데이터베이스 멘션 — ZIP 안의 표는 그 표의 파일로 상대 링크 · 밖의 표는 제목 글자만 · 볼 수 없는 표는 (inaccessible page) (DM-3)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await freshWorkspace()
+    const root = await mkPage(owner, 'DM3 루트')
+    const made = await createInlineDatabase(owner.ctx, { parentPageId: root.id, name: '현재 안쪽 표' })
+    assert.equal(made.ok, true)
+    if (!made.ok) return
+    const outside = await createDatabase(owner.ctx, { name: '현재 바깥 표' })
+    assert.equal(outside.ok, true)
+    if (!outside.ok) return
+    const hidden = await createDatabase(owner.ctx, { name: '현재 비밀 표', privateTop: true })
+    assert.equal(hidden.ok, true)
+    if (!hidden.ok) return
+    const mention = (id: string, old: string) => ({ ...pageMentionRun(id), plain_text: old })
+    await saveBody(owner, root.id, (doc) => ({
+      blocks: [
+        ...doc.blocks,
+        { id: randomUUID(), type: 'paragraph', title: [textRun('안 '), mention(made.value.id, '옛 표 안'), textRun(' 바깥 '), mention(outside.value.id, '옛 표 바깥'), textRun(' 비밀 '), mention(hidden.value.id, '옛 표 비밀')] },
+      ],
+    }))
+
+    const all = texts(prepared(await prepareExport(member.ctx, { kind: 'page', rootId: root.id })))
+    const main = all.split('\n=====\n').find((s) => s.startsWith('DM3 루트.md'))!
+    assert.match(main, /안 \[현재 안쪽 표\]\(DM3%20루트\/현재%20안쪽%20표\.csv\) 바깥/, main)
+    assert.ok(main.includes('바깥 현재 바깥 표 비밀'), main)
+    assert.ok(main.includes('비밀 (inaccessible page)'), main)
+    for (const old of ['옛 표', '현재 비밀 표']) assert.equal(all.includes(old), false, `ZIP 어디에도 "${old}" 가 없다`)
   })
 })
