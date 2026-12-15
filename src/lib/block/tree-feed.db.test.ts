@@ -27,15 +27,7 @@ import { createRow, updateCells } from '../database/row.ts'
 import { createPage, renamePage, setPageIcon, titleFromPlainText } from './page.ts'
 import { movePage } from './move-page.ts'
 import { restorePage, trashPage } from './trash.ts'
-import {
-  closeTreeFeed,
-  dispatchTreeSignal,
-  subscribeTree,
-  treeChangedSince,
-  treeFeedClock,
-  treeFeedListenerCount,
-  type TreeFeedListener,
-} from './tree-feed.ts'
+import { answerTreePoll, closeTreeFeed, ensureTreeFeed, recordTreeSignal, treeChangedSince, treeFeedClock } from './tree-feed.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -183,72 +175,79 @@ describe('ST-1 신호', () => {
   })
 })
 
-describe('ST-1 허브', () => {
-  test('★ 그 워크스페이스의 구독에게만 간다 · 끊으면 더 받지 않는다 · 닫으면 구독이 비워진다', async (t) => {
+describe('ST-1 허브 — 묻기의 판정 (FX-15)', () => {
+  test('★ 신호는 그 워크스페이스의 시각으로만 남는다 · 접근은 그 워크스페이스 · 세션은 그 사용자만', async (t) => {
     if (skipReason) return t.skip(skipReason)
+    await closeTreeFeed()
+    await ensureTreeFeed()
+    await sleep(30)
     const other = await createBareWorkspace('ST-1 다른 워크스페이스')
     const stranger = await joinAs(other, await createUser('다른 사람'), 'owner')
-    const got = { mine: 0, other: 0 }
-    const listener = (workspaceId: string, userId: string, key: 'mine' | 'other'): TreeFeedListener => ({
-      workspaceId,
-      userId,
-      onChanged: () => void (got[key] += 1),
-      onAccess: () => undefined,
-      onSession: () => undefined,
-    })
-    const offMine = await subscribeTree(listener(fx.workspaceId, fx.owner.userId, 'mine'))
-    const offOther = await subscribeTree(listener(other, stranger.userId, 'other'))
-    assert.equal(treeFeedListenerCount(), 2)
-
+    const since = treeFeedClock()
+    await sleep(20)
     await make('허브 신호')
     await sleep(300)
-    assert.ok(got.mine >= 1, '내 워크스페이스의 구독')
-    assert.equal(got.other, 0, '다른 워크스페이스의 구독에는 가지 않는다')
-
-    offMine()
-    const before = got.mine
-    await make('끊은 뒤')
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, since), true, '내 워크스페이스')
+    assert.equal(treeChangedSince(other, stranger.userId, since), false, '다른 워크스페이스는 그대로')
+    // 만들기는 접근 신호(collab_access)도 낸다 — 트리 신호만 내는 이름 바꾸기로 트리 시각 자체를 본다
+    const p = await make('이름 바꿀 것')
     await sleep(300)
-    assert.equal(got.mine, before, '끊은 뒤에는 받지 않는다')
-    offOther()
-    assert.equal(treeFeedListenerCount(), 0)
+    const beforeRename = treeFeedClock()
+    await sleep(20)
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, beforeRename), false, '이름을 바꾸기 전 — 그대로')
+    await renamePage(fx.owner.ctx, p, titleFromPlainText('바꾼 이름'))
+    await sleep(300)
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, beforeRename), true, '이름 바꾸기(트리 신호만)')
+
+    // 접근 신호(`collab_access` ws:) — 그 워크스페이스의 사람 모두 · 세션 신호(user:) — 그 사용자만
+    const base = treeFeedClock()
+    await sleep(5)
+    recordTreeSignal({ kind: 'access', workspaceId: other }, treeFeedClock())
+    assert.equal(treeChangedSince(other, stranger.userId, base), true, '접근이 바뀐 워크스페이스')
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, base), false, '다른 워크스페이스는 접근이 안 바뀌었다')
+    const u = randomUUID()
+    recordTreeSignal({ kind: 'session', userId: u }, treeFeedClock())
+    assert.equal(treeChangedSince(fx.workspaceId, u, base), true, '세션이 바뀐 그 사용자')
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, base), false, '다른 사용자는 그대로')
     await closeTreeFeed()
   })
 
-  test('dispatch — 트리는 그 워크스페이스 · 권한은 onAccess · 세션은 그 사용자', () => {
-    const ws = randomUUID()
-    const user = randomUUID()
-    const calls: string[] = []
-    const l: TreeFeedListener = {
-      workspaceId: ws,
-      userId: user,
-      onChanged: () => calls.push('changed'),
-      onAccess: () => calls.push('access'),
-      onSession: () => calls.push('session'),
-    }
-    dispatchTreeSignal({ kind: 'tree', workspaceId: ws }, [l])
-    dispatchTreeSignal({ kind: 'tree', workspaceId: randomUUID() }, [l])
-    dispatchTreeSignal({ kind: 'access', workspaceId: ws }, [l])
-    dispatchTreeSignal({ kind: 'session', userId: user }, [l])
-    dispatchTreeSignal({ kind: 'session', userId: randomUUID() }, [l])
-    dispatchTreeSignal({ kind: 'rows', dataSourceId: randomUUID() }, [l])
-    assert.deepEqual(calls, ['changed', 'access', 'session'])
-  })
-
-  test('★ 구독이 붙기 전의 틈 — 듣기 전이면 바뀐 것으로 · 듣는 중이면 신호를 받은 시각으로 판정한다', async (t) => {
+  test('★ 롤백하면 시각이 움직이지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     await closeTreeFeed()
-    assert.equal(treeChangedSince(fx.workspaceId, treeFeedClock()), true, '듣고 있지 않으면 모른다 — 바뀐 것으로')
-    const off = await subscribeTree({ workspaceId: fx.workspaceId, userId: fx.owner.userId, onChanged: () => undefined, onAccess: () => undefined, onSession: () => undefined })
-    await sleep(50)
-    const renderedAt = treeFeedClock()
+    await ensureTreeFeed()
+    await sleep(30)
+    const p = await make('롤백 전')
+    await sleep(300)
+    const since = treeFeedClock()
     await sleep(20)
-    assert.equal(treeChangedSince(fx.workspaceId, renderedAt), false, '그 뒤에 신호가 없었다')
+    await assert.rejects(
+      withTransaction(async (tx) => {
+        await tx.query(`UPDATE block SET properties = jsonb_set(properties, '{title}', '[]') WHERE id = $1`, [p])
+        throw new Error('되돌린다')
+      }),
+    )
+    await sleep(300)
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, since), false)
+    await closeTreeFeed()
+  })
+
+  test('★ 듣기 전의 since 는 바뀐 것으로 · 듣는 중이면 신호를 받은 시각으로 판정한다 · 답의 at 이 다음 since 다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    await closeTreeFeed()
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, treeFeedClock()), true, '듣고 있지 않으면 모른다 — 바뀐 것으로')
+    const startedBefore = treeFeedClock()
+    const first = await answerTreePoll(fx.workspaceId, fx.owner.userId, startedBefore - 1000)
+    assert.equal(first.changed, true, '허브가 시작되기 전의 since')
+    assert.equal((await answerTreePoll(fx.workspaceId, fx.owner.userId, null)).changed, true, 'since 가 없으면 바뀐 것으로')
+    await sleep(50)
+    const quiet = await answerTreePoll(fx.workspaceId, fx.owner.userId, first.at)
+    assert.equal(quiet.changed, false, '그 뒤에 신호가 없었다')
     await make('틈 신호')
     await sleep(300)
-    assert.equal(treeChangedSince(fx.workspaceId, renderedAt), true, '읽은 뒤에 바뀌었다')
-    assert.equal(treeChangedSince(fx.workspaceId, treeFeedClock()), false, '그 뒤에 읽은 것은 낡지 않았다')
-    off()
+    const loud = await answerTreePoll(fx.workspaceId, fx.owner.userId, quiet.at)
+    assert.equal(loud.changed, true, '읽은 뒤에 바뀌었다')
+    assert.equal((await answerTreePoll(fx.workspaceId, fx.owner.userId, loud.at)).changed, false, '그 뒤에 읽은 것은 낡지 않았다')
     await closeTreeFeed()
   })
 })
@@ -305,27 +304,22 @@ describe('ST-3 teamspace 신호 (마이그레이션 0205)', () => {
   test('★ 멤버십은 기존 collab_access 신호가 허브의 onAccess 로 간다 — 새 신호를 더하지 않았다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const id = await newTeamspace('ST-3 멤버십')
-    let access = 0
-    let tree = 0
-    const off = await subscribeTree({
-      workspaceId: fx.workspaceId,
-      userId: fx.owner.userId,
-      onChanged: () => void (tree += 1),
-      onAccess: () => void (access += 1),
-      onSession: () => undefined,
-    })
+    // 접근 신호는 허브가 접근 시각으로 남긴다 — 묻기가 "바뀌었다"로 답한다. 트리 신호(`signals`)는 멤버십 자체로 오지 않는다
+    await closeTreeFeed()
+    await ensureTreeFeed()
     await sleep(150)
-    access = 0
-    tree = 0
+    signals.length = 0
+    let since = treeFeedClock()
+    await sleep(10)
     await query(`INSERT INTO teamspace_member (teamspace_id, principal_type, principal_id, role) VALUES ($1, 'user', $2, 'member')`, [id, fx.owner.userId])
     await sleep(300)
-    assert.ok(access >= 1, '들어가기 — onAccess')
-    assert.equal(tree, 0, '멤버십 자체는 workspace_tree 를 내지 않는다')
-    access = 0
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, since), true, '들어가기 — 접근 신호')
+    assert.equal(signals.filter((w) => w === fx.workspaceId).length, 0, '멤버십 자체는 workspace_tree 를 내지 않는다')
+    since = treeFeedClock()
+    await sleep(10)
     await query(`UPDATE teamspace_member SET removed_at = now() WHERE teamspace_id = $1`, [id])
     await sleep(300)
-    assert.ok(access >= 1, '나가기 · 빼기 — onAccess')
-    off()
+    assert.equal(treeChangedSince(fx.workspaceId, fx.owner.userId, since), true, '나가기 · 빼기 — 접근 신호')
     await closeTreeFeed()
   })
 })

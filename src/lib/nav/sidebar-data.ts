@@ -3,7 +3,7 @@
  *
  * 정본: [보강 ST-1] · [보강 ST-4]
  *
- * 서버 레이아웃(`/w/[workspaceId]/layout.tsx`)과 `GET /api/workspaces/[id]/sidebar` 가 **같은 함수**를 부른다 — 섹션을 가르는 규칙 ·
+ * 서버 레이아웃(`/w/[workspaceId]/layout.tsx`)과 트리 묻기(`GET /api/workspaces/[id]/tree/changes` — 바뀌었을 때 답에 싣는다 · FX-15)가 **같은 함수**를 부른다 — 섹션을 가르는 규칙 ·
  * 권한 필터(`listPageTree` · `listTrash` · `listRecent` · `listFavorites` 가 각자 거른다)를 두 벌 두지 않는다. 이 함수를 거친 값은
  * 둘 다 그 사람의 권한으로 만들어진 것이다.
  *

@@ -32393,7 +32393,7 @@ async function main() {
 
     if (sectionIf('사이드바 트리의 실시간 갱신 (ST-1 · F-07-16)')) { try {
       // 다른 사람(여기서는 API — 이 탭이 하지 않은 쓰기)이 제목 · 아이콘을 바꾸고 · 휴지통에 넣으면 이 탭의 사이드바가 새로고침 없이 따라간다.
-      // 본문을 치던 편집기의 글자 · 캐럿은 그대로다(ST-4 — 화면 전체를 다시 읽지 않고 사이드바 데이터만 `GET /sidebar` 로 받는다). 정본 [보강 ST-1] · [보강 ST-4].
+      // 본문을 치던 편집기의 글자 · 캐럿은 그대로다(ST-4 — 화면 전체를 다시 읽지 않고 사이드바 데이터만 받는다 — FX-15 부터는 트리 묻기의 답에 실려 온다). 정본 [보강 ST-1] · [보강 ST-4].
       const stamp = Date.now().toString(36)
       const pagesUrl = `${BASE}/api/workspaces/${workspaceId}/pages`
       const mk = async (title, parentPageId) => (await (await fetch(pagesUrl, { method: 'POST', headers: authed, body: JSON.stringify({ title, ...(parentPageId === undefined ? {} : { parentPageId }) }) })).json()).page.id
@@ -32402,11 +32402,11 @@ async function main() {
       const mine = await mk(`실시간 내 글 ${stamp}`, parent)
       const other = await mk(`실시간 남의 글 ${stamp}`)
       const gone = await mk(`실시간 지울 글 ${stamp}`)
-      // 사이드바 데이터 API(ST-4) — 세션 없이는 들어갈 수 없고(401), 있으면 이 사람의 트리를 준다
-      const sideAnon = await fetch(`${BASE}/api/workspaces/${workspaceId}/sidebar`)
-      const sideAuthed = await fetch(`${BASE}/api/workspaces/${workspaceId}/sidebar`, { headers: authed })
-      const sideBody = await sideAuthed.json().catch(() => ({}))
-      check('★ `GET /sidebar` — 세션이 없으면 401 · 있으면 트리와 읽은 시각을 준다',
+      // 사이드바 데이터(ST-4) — 트리 묻기의 답에 실린다(FX-15 · 따로 된 `GET /sidebar` 는 지웠다). 세션 없이는 401, 있으면 이 사람의 트리를 준다
+      const sideAnon = await fetch(`${BASE}/api/workspaces/${workspaceId}/tree/changes?since=0`)
+      const sideAuthed = await fetch(`${BASE}/api/workspaces/${workspaceId}/tree/changes?since=0`, { headers: authed })
+      const sideBody = (await sideAuthed.json().catch(() => ({}))).sidebar ?? {}
+      check('★ 트리 묻기(옛 since) — 세션이 없으면 401 · 있으면 트리와 읽은 시각을 싣는다',
         sideAnon.status === 401 && sideAuthed.status === 200 && typeof sideBody.at === 'number' && Array.isArray(sideBody.tree) && JSON.stringify(sideBody.tree).includes(other),
         JSON.stringify({ anon: sideAnon.status, authed: sideAuthed.status, keys: Object.keys(sideBody) }))
       const link = (id) => `nav[aria-label="페이지 트리"] a[href="/w/${workspaceId}/${id}"]`
@@ -32658,6 +32658,85 @@ async function main() {
         check('★ 옵션 편집기 쪽도 서버 렌더를 다시 받지 않았다', at2 !== null && at3 === at2, `${at2} → ${at3}`)
       } finally {
         for (const id of [db.id, other, ...created]) await fetch(`${pagesUrl}/${id}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => {})
+      }
+    } catch (thrown) { await sectionThrew(thrown) } }
+
+    if (sectionIf('트리 묻기 — 보이는 탭만 · 연결을 붙들지 않는다 (FX-15 · F-07-16)')) { try {
+      // 트리 신호를 상시 연결(SSE)로 받으면 탭마다 호스트당 연결 6개를 갉아 다른 요청이 멈춘다(RT-3). 이제 보이는 탭만 5초마다 묻는다.
+      // 정본 [보강 ST-1] ⑧. 숨김은 `document.visibilityState` 를 덮어 흉내 낸다(이 모듈이 읽는 값 그대로 — 탭을 실제로 가리지 않는다).
+      const stamp = Date.now().toString(36)
+      const api = `${BASE}/api/workspaces/${workspaceId}`
+      const pagesUrl = `${api}/pages`
+      const mk = async (title) => (await (await fetch(pagesUrl, { method: 'POST', headers: authed, body: JSON.stringify({ title }) })).json()).page.id
+      const patch = (id, body) => fetch(`${pagesUrl}/${id}`, { method: 'PATCH', headers: authed, body: JSON.stringify(body) })
+      const here = await mk(`묻기 내 글 ${stamp}`)
+      const other = await mk(`묻기 남의 글 ${stamp}`)
+      const db = (await (await fetch(`${api}/databases`, { method: 'POST', headers: authed, body: JSON.stringify({ name: `묻기표${stamp}` }) })).json()).database
+      const link = (id) => `nav[aria-label="페이지 트리"] a[href$="/${id}"]`
+      const linkHas = (id, text) => `(document.querySelector('${link(id)}')?.textContent ?? '').includes(${JSON.stringify(text)})`
+      const setVisibility = (state) => evaluate(`(() => {
+        if (${JSON.stringify(state)} === 'visible') delete document.visibilityState
+        else Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+        document.dispatchEvent(new Event('visibilitychange'))
+      })()`)
+      const polls = () => evaluate('window.__treePolls ?? 0')
+      try {
+        // ① 묻는 길 — 세션이 없으면 revoked(401) · 있으면 바로 답한다(연결이 아니다)
+        const anon = await fetch(`${api}/tree/changes?since=1`)
+        const anonBody = await anon.json().catch(() => ({}))
+        const asked = await fetch(`${api}/tree/changes?since=${Date.now() + 60_000}`, { headers: authed })
+        const askedBody = await asked.json().catch(() => ({}))
+        const stale = await (await fetch(`${api}/tree/changes?since=1`, { headers: authed })).json().catch(() => ({}))
+        check('★ 묻는 길 — 세션이 없으면 401 · revoked, 있으면 JSON 으로 바로 답한다(미래의 since 는 바뀌지 않음 · 옛 since 는 바뀜 + 사이드바)',
+          anon.status === 401 && anonBody.revoked === true && asked.status === 200 && askedBody.changed === false && typeof askedBody.at === 'number' &&
+            stale.changed === true && typeof stale.at === 'number' && Array.isArray(stale.sidebar?.tree),
+          JSON.stringify({ anon: anon.status, anonBody, asked: asked.status, askedBody, staleKeys: Object.keys(stale) }))
+
+        // ② 보이는 탭은 5초마다 묻는다 · 숨은 탭은 묻지 않는다 · 보이게 되면 곧 따라간다
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${here}` })
+        await waitFor(`!!document.querySelector('${link(other)}')`, 15000)
+        await waitHydrated(link(other), 15000)
+        await evaluate(`(() => { if (window.__treePollsOn) return; window.__treePollsOn = true; window.__treePolls = 0
+          const f = window.fetch; window.fetch = function (input, init) { if (String(typeof input === 'string' ? input : input?.url).includes('/tree/changes')) window.__treePolls += 1; return f.call(this, input, init) } })()`)
+        const asking = await waitFor(`window.__treePolls >= 2`, 14000)
+        check('★ 보이는 탭은 5초마다 묻는다(14초 안에 두 번 이상)', asking, `${await polls()}번`)
+        await setVisibility('hidden')
+        await sleep(500)
+        const before = await polls()
+        const renamed = `묻기 새 이름 ${stamp}`
+        await patch(other, { title: renamed })
+        await sleep(12_000)
+        const during = await polls()
+        const stillOld = !(await evaluate(linkHas(other, renamed)))
+        check('★ 숨은 탭은 묻지 않는다 — 다른 쪽이 바꿔도 12초 동안 요청이 없고 사이드바도 그대로다', during === before && stillOld, `묻기 ${before} → ${during} · 옛 이름 ${stillOld}`)
+        await setVisibility('visible')
+        check('★ 보이게 되면 곧 한 번 묻고 따라간다', await waitFor(linkHas(other, renamed), 8000), String(await evaluate(`document.querySelector('${link(other)}')?.textContent ?? null`)))
+        check('보이게 된 뒤에는 다시 5초마다 묻는다', await waitFor(`window.__treePolls >= ${during + 3}`, 14000), `${await polls()}번`)
+
+        // ③ 표 화면 탭 셋 — 같은 사용자의 표 변경 구독이 탭마다 하나씩 있어도 다른 요청이 멈추지 않는다(트리가 연결을 더 붙들지 않는다)
+        const tabs3 = []
+        try {
+          for (let i = 0; i < 3; i += 1) {
+            const tab = await openTab(`${BASE}/w/${workspaceId}/db/${db.id}`)
+            tabs3.push(tab)
+            await tab.waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
+          }
+          const last = tabs3[tabs3.length - 1]
+          const started = Date.now()
+          const answered = await last.evaluate(`Promise.race([
+            fetch('/api/workspaces/${workspaceId}/pages/${other}/edit-info', { cache: 'no-store' }).then((r) => r.status),
+            new Promise((resolve) => setTimeout(() => resolve('timeout'), 8000)),
+          ])`)
+          check('★ 표 화면 탭 셋을 열어도 다른 요청이 멈추지 않는다(8초 안에 답)', answered === 200, `${answered} · ${Date.now() - started}ms`)
+          const renamed2 = `묻기 둘째 이름 ${stamp}`
+          await patch(other, { title: renamed2 })
+          check('★ 그 탭에서도 사이드바가 따라간다', await last.waitFor(linkHas(other, renamed2), 15000))
+        } finally {
+          for (const tab of tabs3) await tab.close().catch(() => undefined)
+        }
+      } finally {
+        await setVisibility('visible').catch(() => undefined)
+        for (const id of [here, other, db.id]) await fetch(`${pagesUrl}/${id}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => {})
       }
     } catch (thrown) { await sectionThrew(thrown) } }
 
