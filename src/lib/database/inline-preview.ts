@@ -13,16 +13,10 @@
  *     수식 · 고유 ID · 단추는 뺀다 — 미리보기에 틀린 글자(\"떠난 사용자\" 등)를 그리느니 그리지 않는다. 칸을 고치는 것은 데이터베이스 화면에서다.
  */
 
-import { cellText, readCell } from './cell-format.ts'
-import type { RowJson } from './http.ts'
-import { isCellColumn, type ViewColumn } from './view-columns.ts'
-
 /** 본문 안에 그리는 행 수 — 04 의 load limit 의 가장 작은 값. */
 export const INLINE_PREVIEW_ROWS = 10
 /** 그리는 열 수의 상한 — 본문 폭에 맞춘다(제목 포함). */
 export const INLINE_PREVIEW_COLUMNS = 5
-
-const PREVIEW_TYPES: ReadonlySet<string> = new Set(['title', 'rich_text', 'number', 'select', 'multi_select', 'status', 'checkbox', 'date', 'url', 'email', 'phone_number', 'place'])
 
 export type InlinePreview = {
   /** 머리 — 열 이름. */
@@ -40,24 +34,7 @@ export type InlinePreview = {
   readonly lock?: { readonly locked: boolean; readonly canToggle: boolean; readonly note: string | null }
 }
 
-/** 행 읽기의 응답(보이는 열 · 행 · 더 있는가) → 미리보기. 보이는 열 중 칸 값이 있는 것을 순서대로, 상한까지. */
-export function inlinePreviewOf(columns: readonly ViewColumn[], rows: readonly RowJson[], hasMore: boolean): InlinePreview {
-  const shown = columns.filter((c) => c.visible && isCellColumn(c) && PREVIEW_TYPES.has(c.type)).slice(0, INLINE_PREVIEW_COLUMNS)
-  const picked = rows.slice(0, INLINE_PREVIEW_ROWS)
-  return {
-    headers: shown.map((c) => c.name),
-    rows: picked.map((row) => ({
-      id: row.id,
-      cells: shown.map((column) => {
-        if (column.type === 'title') return row.title || '제목 없음'
-        if (!isCellColumn(column)) return ''
-        return cellText(readCell(column.type, row.properties[column.propertyId]), column.options)
-      }),
-    })),
-    openAt: Math.max(0, shown.findIndex((c) => c.type === 'title')),
-    more: hasMore || rows.length > INLINE_PREVIEW_ROWS,
-  }
-}
+// `inlinePreviewOf`(행 읽기 → 칸 글자)는 `inline-preview-rows.ts` — 칸 서식 · 속성 종류를 끌어와 처음 읽을 때 지연 로드한다(BD-4).
 
 /** 같은 데이터베이스를 다시 읽지 않는 시간 — 맵이 바뀌어 노드 뷰가 모두 다시 만들어질 때(`setProps({ nodeViews })`) 왕복이 늘지 않게. */
 export const INLINE_PREVIEW_FRESH_MS = 15_000

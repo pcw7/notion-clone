@@ -50,9 +50,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
   return el
 }
 
-export function fileNodeView(node: PmNode, view: EditorView, getPos: () => number | undefined, deps: FileViewDeps): NodeView {
-  const dom = element('figure', 'blk blk-file')
-  dom.contentEditable = 'false'
+/** 껍데기(`lazy-block-views.ts`)가 만든 `figure` 에 그린다 — 이 파일은 파일 블록이 처음 그려질 때 받는다. */
+export function mountFile(dom: HTMLElement, node: PmNode, view: EditorView, getPos: () => number | undefined, deps: FileViewDeps): Omit<NodeView, 'dom'> {
   const controls = element('div', 'blk-file-controls')
   let current = node
   let uploading = false
@@ -252,7 +251,6 @@ export function fileNodeView(node: PmNode, view: EditorView, getPos: () => numbe
   if (pending !== null) void startUpload(pending)
 
   return {
-    dom,
     update: (updated) => {
       if (updated.type.name !== FILE_TYPE) return false
       current = updated

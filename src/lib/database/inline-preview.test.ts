@@ -13,7 +13,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { INLINE_PREVIEW_COLUMNS, INLINE_PREVIEW_ROWS, inlinePreviewOf, inlinePreviewSource, type InlinePreview } from './inline-preview.ts'
+import { INLINE_PREVIEW_COLUMNS, INLINE_PREVIEW_ROWS, inlinePreviewSource, type InlinePreview } from './inline-preview.ts'
+import { inlinePreviewOf } from './inline-preview-rows.ts'
 import type { RowJson } from './http.ts'
 import type { ViewColumn } from './view-columns.ts'
 

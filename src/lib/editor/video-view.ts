@@ -61,9 +61,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
   return el
 }
 
-export function videoNodeView(node: PmNode, view: EditorView, getPos: () => number | undefined, deps: VideoViewDeps): NodeView {
-  const dom = element('figure', 'blk blk-video')
-  dom.contentEditable = 'false'
+/** 껍데기(`lazy-block-views.ts`)가 만든 `figure` 에 그린다 — 이 파일은 비디오 블록이 처음 그려질 때 받는다. */
+export function mountVideo(dom: HTMLElement, node: PmNode, view: EditorView, getPos: () => number | undefined, deps: VideoViewDeps): Omit<NodeView, 'dom'> {
   const controls = element('div', 'blk-video-controls')
   let current = node
   let uploading = false
@@ -339,7 +338,6 @@ export function videoNodeView(node: PmNode, view: EditorView, getPos: () => numb
   if (pending !== null) void startUpload(pending)
 
   return {
-    dom,
     update: (updated) => {
       if (updated.type.name !== VIDEO_TYPE) return false
       current = updated
