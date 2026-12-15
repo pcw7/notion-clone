@@ -71,7 +71,7 @@ export default async function WorkspaceLayout({
   }
   const ctx = visit.member
   const [side, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
-    // 트리 신호로 바뀔 수 있는 것(트리 · teamspace 머리 · 휴지통 · 최근 · 즐겨찾기) — `GET /sidebar` 와 같은 함수(ST-4)
+    // 트리 신호로 바뀔 수 있는 것(트리 · teamspace 머리 · 휴지통 · 최근 · 즐겨찾기) — 트리 묻기의 답(`tree/changes`)과 같은 함수(ST-4 · FX-15)
     loadSidebarLive(ctx),
     unreadCount(ctx),
     workspaceNameOf(ctx),
