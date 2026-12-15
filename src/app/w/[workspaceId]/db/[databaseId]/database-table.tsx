@@ -154,8 +154,8 @@ import {
   RollupSourceEditorLazy,
   SelectEditorLazy,
 } from './editors-lazy'
+import { AddColumn, ColumnMenu } from './column-controls-lazy'
 import { containsAcrossLayers } from '../../anchored-layer'
-import { AddColumn } from './add-column'
 import { noteSync, syncStatsOf, useRenderedChangeCursor, useTableChanges } from './use-table-changes'
 import { mergeReloaded } from '@/lib/database/live-rows'
 import {
@@ -189,7 +189,6 @@ import {
 } from '@/lib/database/row-drag'
 import { GroupLanesContext, GroupSyncContext, type GroupLane } from './group-lanes'
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
-import { ColumnMenu } from './column-menu'
 import { ColumnResizeHandle } from './column-resize-handle'
 import { columnDropAt, COLUMN_DRAG_THRESHOLD_PX, reorderIds, stepBeforeId, type ColumnDrop } from './column-drag'
 import { moveOption } from './option-order'

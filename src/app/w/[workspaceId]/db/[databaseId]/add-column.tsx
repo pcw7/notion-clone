@@ -104,7 +104,10 @@ export function AddColumn({
   onAddVerification,
   formulaPlan,
   previewCells,
+  defaultOpen = false,
 }: {
+  /** 연 채로 마운트한다 — 지연 로드한 몸이 껍데기(`column-controls-lazy.tsx`)의 누름을 이어받는다(BD-4). */
+  defaultOpen?: boolean
   workspaceId: string
   /** 이 표. 대상 목록에서 "이 표"를 짚어 주는 데만 쓴다. */
   dataSourceId: string
@@ -131,7 +134,7 @@ export function AddColumn({
   /** 미리보기에 쓸 첫 행의 칸. 행이 없으면 null(결과 타입만 보인다). */
   previewCells: Readonly<Record<string, unknown>> | null
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   const [name, setName] = useState('')
   const [type, setType] = useState<AddableType>('rich_text')
   const [busy, setBusy] = useState(false)

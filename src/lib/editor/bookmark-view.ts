@@ -38,9 +38,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
   return el
 }
 
-export function bookmarkNodeView(node: PmNode, view: EditorView, getPos: () => number | undefined, deps: BookmarkViewDeps): NodeView {
-  const dom = element('figure', 'blk blk-bookmark')
-  dom.contentEditable = 'false'
+/** 껍데기(`lazy-block-views.ts`)가 만든 `figure` 에 그린다 — 이 파일은 북마크 블록이 처음 그려질 때 받는다. */
+export function mountBookmark(dom: HTMLElement, node: PmNode, view: EditorView, getPos: () => number | undefined, deps: BookmarkViewDeps): Omit<NodeView, 'dom'> {
   const controls = element('div', 'blk-bookmark-controls')
   let current = node
   let failure = ''
@@ -169,7 +168,6 @@ export function bookmarkNodeView(node: PmNode, view: EditorView, getPos: () => n
   render()
 
   return {
-    dom,
     update: (updated) => {
       if (updated.type.name !== BOOKMARK_TYPE) return false
       current = updated

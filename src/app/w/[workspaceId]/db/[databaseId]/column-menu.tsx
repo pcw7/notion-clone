@@ -77,7 +77,10 @@ export function ColumnMenu({
   loadDependents,
   autofillEdit,
   autofillOn,
+  defaultOpen = false,
 }: {
+  /** 연 채로 마운트한다 — 지연 로드한 몸이 껍데기(`column-controls-lazy.tsx`)의 누름을 이어받는다(BD-4). */
+  defaultOpen?: boolean
   name: string
   isTitle: boolean
   /** 고유 ID 속성의 지금 접두사(없으면 빈 글자). 고유 ID 가 아니면 `undefined` — 접두사 항목이 서지 않는다. */
@@ -125,7 +128,7 @@ export function ColumnMenu({
   /** 자동 채우기가 켜져 있는가 — 항목 끝의 ✦. */
   autofillOn?: boolean
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   const [step, setStep] = useState<
     'menu' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill'
   >('menu')

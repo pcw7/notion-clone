@@ -57,7 +57,7 @@ import { createEditor, type EditorDeps } from '@/lib/editor/create-editor'
 import { createNodeViews } from '@/lib/editor/node-views'
 import { containerAt, findContainerById } from '@/lib/editor/pm-blocks'
 import { isRefNodeName } from '@/lib/editor/schema'
-import { INLINE_PREVIEW_ROWS, inlinePreviewOf, inlinePreviewSource } from '@/lib/database/inline-preview'
+import { INLINE_PREVIEW_ROWS, inlinePreviewSource } from '@/lib/database/inline-preview'
 import {
   closeSlashMenu,
   filterSlashCommands,
@@ -123,7 +123,6 @@ import {
 } from '@/lib/editor/file-block-commands'
 import type { ImageAlt } from '@/lib/block/image'
 import { perfEditorReady, perfEditorStarted } from '../perf-reporter'
-import { buttonRunMessage } from '../db/[databaseId]/button-messages'
 import { BUTTON_TYPE } from '@/lib/block/button'
 import { buttonBlockInfo, setButtonLabelCommand } from '@/lib/editor/button-block'
 import { runColumnsSlashCommand } from '@/lib/editor/columns'
@@ -1907,6 +1906,8 @@ export function BodyEditor({
           ])
           if (!res.ok) return null
           const page = await res.json()
+          // 칸 서식 · 속성 종류를 끌어오는 모듈은 처음 읽을 때 받는다(BD-4 — 인라인 데이터베이스가 없는 페이지의 첫 JS 에 싣지 않는다)
+          const { inlinePreviewOf } = await import('@/lib/database/inline-preview-rows')
           const preview = inlinePreviewOf(page.columns ?? [], page.rows ?? [], page.hasMore === true)
           const state = lockRes.ok ? ((await lockRes.json()) as { locked?: boolean; canToggle?: boolean; note?: string | null }) : null
           return state === null
@@ -1982,6 +1983,8 @@ export function BodyEditor({
             body: JSON.stringify({ idempotencyKey: crypto.randomUUID() }),
           })
           const body = (await res.json().catch(() => null)) as { run?: { status: string; steps: { status: string; reason?: string }[] }; error?: string } | null
+          // 문구 모듈은 단추를 누른 뒤에야 받는다(BD-4)
+          const { buttonRunMessage } = await import('../db/[databaseId]/button-messages')
           return buttonRunMessage(res.ok && body?.run ? body.run : null, body?.error)
         } catch {
           return { text: '연결에 실패했습니다.', tone: 'error' }
