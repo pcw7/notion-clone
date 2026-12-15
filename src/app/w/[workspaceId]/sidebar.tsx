@@ -72,6 +72,7 @@ import { RECENT_FETCH_LIMIT, SECTION_COUNT_OPTIONS, sectionCount, sectionCountLa
 import { overlayVisits } from '@/lib/nav/recent-overlay'
 import { AnchoredLayer, containsAcrossLayers } from './anchored-layer'
 import type { TreeDragEnv, TreeDragState, TreeMoveRequest } from './sidebar-tree-drag'
+import { SIDEBAR_LIVE_EVENT, newerSidebar, type SidebarLive } from './tree-live-events'
 
 // teamspace 만들기 폼(BD-2) — "+" 를 누른 뒤에야 선다 · 단추에 올리거나 포커스하면 미리 받는다
 const TeamspaceCreateForm = dynamic(() => import('./teamspace-create').then((m) => m.TeamspaceCreateForm))
@@ -143,20 +144,23 @@ export function Sidebar({
   collabUrl = null,
   workspaces = [],
   otherAccounts = [],
-  tree,
-  privatePages = [],
-  shared = [],
+  renderedAt = 0,
+  tree: treeProp,
+  privatePages: privateProp = [],
+  shared: sharedProp = [],
   canCreatePrivatePage = false,
-  teamspaces,
+  teamspaces: teamspacesProp,
   canBrowseTeamspaces = false,
   canCreateTeamspace,
   privateTeamspaceAllowed = false,
-  trash,
-  recent,
-  favorites,
+  trash: trashProp,
+  recent: recentProp,
+  favorites: favoritesProp,
   inboxUnread,
   aiBuild = false,
 }: {
+  /** 서버 렌더가 이 값들을 읽기 전의 서버 시각(ms · ST-4) — 실시간으로 받은 데이터가 이보다 새로울 때만 그것을 그린다. */
+  renderedAt?: number
   /** AI 로 데이터베이스 만들기를 보일까(BA-2 — `aiEntry.state === 'ready'` · 표시 전용 · 서버가 다시 묻는다). */
   aiBuild?: boolean
   workspaceId: string
@@ -200,6 +204,21 @@ export function Sidebar({
 }) {
   const router = useRouter()
   const pathname = usePathname()
+  // 트리 실시간(ST-4) — 연결 모듈이 `nc:sidebar-live` 로 새 데이터를 주면 그것을 그린다. 서버 렌더(props)가 더 새로우면 props 가 이긴다
+  const [live, setLive] = useState<SidebarLive | null>(null)
+  useEffect(() => {
+    const on = (event: Event) => setLive((event as CustomEvent<SidebarLive>).detail)
+    window.addEventListener(SIDEBAR_LIVE_EVENT, on)
+    return () => window.removeEventListener(SIDEBAR_LIVE_EVENT, on)
+  }, [])
+  const fresh = newerSidebar(live, renderedAt)
+  const tree = fresh?.tree ?? treeProp
+  const privatePages = fresh?.privatePages ?? privateProp
+  const shared = fresh?.shared ?? sharedProp
+  const teamspaces = fresh?.teamspaces ?? teamspacesProp
+  const trash = fresh?.trash ?? trashProp
+  const recent = fresh?.recent ?? recentProp
+  const favorites = fresh?.favorites ?? favoritesProp
   /** 즐겨찾기 순서 바꾸기(10n-57 · F-07-16) — 이 즐겨찾기를 `before` 앞에(null 이면 맨 뒤). 서버가 거절하면 false(화면은 원래 차례로). */
   const moveFavoriteTo = async (id: string, before: string | null): Promise<boolean> => {
     try {
@@ -495,6 +514,7 @@ export function Sidebar({
     <nav
       aria-label="페이지 트리"
       data-testid="sidebar-nav"
+      data-rendered-at={renderedAt}
       data-drawer={drawerOpen ? 'open' : undefined}
       className={`${navPlacement} flex-none flex-col gap-0.5 border-r border-[rgb(240,239,237)] px-2 py-3 dark:border-[#2c2c2b]`}
     >

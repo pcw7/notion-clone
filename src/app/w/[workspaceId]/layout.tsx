@@ -23,16 +23,12 @@ import { signedInAccounts } from '@/lib/auth/accounts'
 import { readAccounts } from '@/lib/auth/accounts-cookie'
 import { accountChoiceProps, visitPage } from '@/lib/auth/page-session'
 import { entitlement } from '@/lib/billing/entitlement'
-import { groupSidebarRoots, listPageTree } from '@/lib/block/page-tree'
-import { listTrash } from '@/lib/block/trash'
-import { treeFeedClock } from '@/lib/block/tree-feed'
-import { listFavorites, listRecent } from '@/lib/nav/recent'
-import { RECENT_FETCH_LIMIT } from '@/lib/nav/section-count'
+import { loadSidebarLive } from '@/lib/nav/sidebar-data'
 import { unreadCount } from '@/lib/notification/inbox'
 import { switcherOf, withWorkspaces, workspaceNameOf } from '@/lib/workspace/list'
-import { canBrowseTeamspaces, canCreateTeamspace, listMyTeamspaces } from '@/lib/workspace/teamspace'
+import { canBrowseTeamspaces, canCreateTeamspace } from '@/lib/workspace/teamspace'
 import { AccountChooser } from './account-chooser'
-import { Sidebar, type SidebarNode } from './sidebar'
+import { Sidebar } from './sidebar'
 import { SearchOverlay } from './search-overlay'
 import { TreeLive } from './tree-live'
 import { PerfReporter } from './perf-reporter'
@@ -51,22 +47,6 @@ import { WorkspaceShortcut } from './workspace-shortcut'
 import { AiShortcut } from './ai-shortcut'
 import { ShortcutsHost } from './shortcuts-host'
 import { NavShortcut } from './nav-shortcut'
-
-/**
- * 서버 타입에서 클라이언트로 넘길 최소 모양만 남긴다. `teamspaceId` 는 넘기지 않는다 — 섹션은 여기서 이미 갈랐고, 멤버가
- * 아닌 teamspace 에서 공유받은 페이지의 그 id 를 화면에 줄 까닭이 없다(7c-2).
- */
-function toSidebarNode(node: Awaited<ReturnType<typeof listPageTree>>[number]): SidebarNode {
-  return {
-    id: node.id,
-    title: node.title,
-    icon: node.icon,
-    kind: node.kind,
-    hasChildren: node.hasChildren,
-    canAddChild: node.canAddChild,
-    children: node.children.map(toSidebarNode),
-  }
-}
 
 export default async function WorkspaceLayout({
   params,
@@ -90,16 +70,9 @@ export default async function WorkspaceLayout({
     return <div className="min-h-screen">{children}</div>
   }
   const ctx = visit.member
-  // 트리를 읽기 **전**의 시각(ST-1) — 사이드바의 실시간 구독이 붙기 전에 바뀐 것을 알아챈다(`tree-feed.ts` "구독이 붙기 전의 틈")
-  const treeRenderedAt = treeFeedClock()
-
-  const [tree, teamspaces, trash, recent, favorites, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
-    listPageTree(ctx, { scope: 'sidebar' }),
-    listMyTeamspaces(ctx),
-    listTrash(ctx),
-    // 최근(10n-68) — 고를 수 있는 가장 큰 수까지 보내고 화면이 자른다(기본 표시는 7 그대로 · 사이드바의 "···")
-    listRecent(ctx, RECENT_FETCH_LIMIT),
-    listFavorites(ctx),
+  const [side, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
+    // 트리 신호로 바뀔 수 있는 것(트리 · teamspace 머리 · 휴지통 · 최근 · 즐겨찾기) — `GET /sidebar` 와 같은 함수(ST-4)
+    loadSidebarLive(ctx),
     unreadCount(ctx),
     workspaceNameOf(ctx),
     switcherOf(ctx),
@@ -116,8 +89,6 @@ export default async function WorkspaceLayout({
     // 언어와 지역(LR-2) — 계정의 시간대 · 주 시작 설정을 클라이언트의 한 곳(`ViewerLocaleProvider`)으로 내려준다(요청마다 한 번 읽는다)
     viewerLocalePreferences(ctx),
   ])
-  // 루트를 섹션으로 가른다(F-07-16 의 파생 섹션 · 판결문 C-9 — Teamspaces · 공유됨 · 개인 · 워크스페이스 · 7c-7).
-  const sections = groupSidebarRoots(tree, teamspaces)
 
   return (
     <ViewerLocaleProvider timeZone={locale.timeZone} weekStart={locale.weekStart}>
@@ -132,38 +103,24 @@ export default async function WorkspaceLayout({
         collabUrl={collabServerUrl()}
         workspaces={switcher.workspaces}
         otherAccounts={otherAccounts}
-        tree={sections.workspacePages.map(toSidebarNode)}
-        privatePages={sections.privatePages.map(toSidebarNode)}
-        shared={sections.shared.map(toSidebarNode)}
-        teamspaces={sections.teamspaces.map(({ teamspace, pages }) => ({
-          id: teamspace.id,
-          name: teamspace.name,
-          icon: teamspace.icon,
-          canCreatePages: teamspace.canCreatePages,
-          pages: pages.map(toSidebarNode),
-        }))}
+        renderedAt={side.at}
+        tree={side.tree}
+        privatePages={side.privatePages}
+        shared={side.shared}
+        teamspaces={side.teamspaces}
         aiBuild={aiEntry.state === 'ready'}
         canCreateTeamspace={canCreateTeamspace(ctx.role)}
         privateTeamspaceAllowed={privateTeamspaceAllowed}
         canBrowseTeamspaces={canBrowseTeamspaces(ctx.role)}
         canCreatePrivatePage={ctx.role !== 'guest'}
-        trash={trash.map((e) => ({
-          id: e.id,
-          kind: e.kind,
-          databaseName: e.databaseName,
-          title: e.title,
-          icon: e.icon,
-          trashedAt: e.trashedAt.toISOString(),
-          purgeAfter: e.purgeAfter?.toISOString() ?? null,
-          descendantCount: e.descendantCount,
-        }))}
-        recent={recent.map((e) => ({ id: e.id, title: e.title, icon: e.icon }))}
-        favorites={favorites.map((e) => ({ id: e.id, title: e.title, icon: e.icon }))}
+        trash={side.trash}
+        recent={side.recent}
+        favorites={side.favorites}
         inboxUnread={inboxUnread}
       />
       <div className="min-w-0 flex-1">{children}</div>
-      {/* 사이드바 트리의 실시간 갱신(ST-1 · F-07-16) — 다른 사람이 제목 · 아이콘 · 위치 · 휴지통을 바꾸면 새로고침 없이 이 레이아웃을 다시 읽는다 */}
-      <TreeLive workspaceId={workspaceId} since={treeRenderedAt} />
+      {/* 사이드바 트리의 실시간 갱신(ST-1 · F-07-16) — 다른 사람이 제목 · 아이콘 · 위치 · 휴지통을 바꾸면 새로고침 없이 사이드바 데이터만 다시 받는다(ST-4 — 화면 전체를 다시 읽지 않는다) */}
+      <TreeLive workspaceId={workspaceId} since={side.at} />
 
       {/*
         검색 오버레이 — W7 / F-07-01. 레이아웃에 두는 이유가 사이드바와 같다:
@@ -196,8 +153,8 @@ export default async function WorkspaceLayout({
       <ReleaseWatcher release={currentRelease()} />
       <SearchOverlay
         workspaceId={workspaceId}
-        recent={recent.map((e) => ({ id: e.id, title: e.title, icon: e.icon }))}
-        teamspaces={teamspaces.map((t) => ({ id: t.id, name: t.name }))}
+        recent={side.recent}
+        teamspaces={side.teamspaces.map((t) => ({ id: t.id, name: t.name }))}
         teamspaceFilterAllowed={teamspaceFilterAllowed}
         aiAsk={aiEntry.state === 'ready'}
       />

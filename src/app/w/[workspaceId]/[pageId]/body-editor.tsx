@@ -133,6 +133,7 @@ import { rememberColor } from '@/lib/editor/last-color'
 import { openCommentThread, openCommentThreadsAt } from './comment-events'
 import { PageIconView } from '../page-icon-view'
 import { mergeRefLabels } from '@/lib/editor/ref-labels'
+import { TREE_CHANGED_EVENT } from '../tree-live-events'
 import { PersonAvatar } from '@/app/person-avatar'
 import { customEmojiIdOf, groupMemberCountLabel, type EmojiLabel } from '@/lib/editor/mention-label'
 import { dateMentionCandidates, reminderMentionCandidates } from '@/lib/editor/date-mention-candidates'
@@ -569,18 +570,22 @@ export function BodyEditor({
    * 서버가 다시 그려 새 맵이 오면(다른 사람의 이름 · 아이콘 바꾸기 뒤의 refresh · ST-2) 맵에 합치고 노드 뷰만 다시 그린다.
    * 문서를 바꾸지 않는다 — 트랜잭션 없음 · 실행 취소 기록에 들지 않는다 · Y.Doc 에 쓰지 않는다. 값이 같으면 아무것도 하지 않는다.
    */
+  const refLabelMaps = useCallback(
+    () => ({
+      titles: pageRefTitlesRef.current,
+      users: mentionLabelsRef.current.users,
+      groups: mentionLabelsRef.current.groups,
+      pages: mentionLabelsRef.current.pages,
+      emoji: mentionLabelsRef.current.emoji,
+      icons: pageIconsRef.current,
+      verified: pageVerifiedRef.current,
+      databases: mentionDatabasesRef.current,
+    }),
+    [],
+  )
   useEffect(() => {
     const changed = mergeRefLabels(
-      {
-        titles: pageRefTitlesRef.current,
-        users: mentionLabelsRef.current.users,
-        groups: mentionLabelsRef.current.groups,
-        pages: mentionLabelsRef.current.pages,
-        emoji: mentionLabelsRef.current.emoji,
-        icons: pageIconsRef.current,
-        verified: pageVerifiedRef.current,
-        databases: mentionDatabasesRef.current,
-      },
+      refLabelMaps(),
       {
         titles: initialPageRefTitles,
         users: initialMentionLabels.users,
@@ -596,7 +601,42 @@ export function BodyEditor({
     const view = viewRef.current
     const deps = editorDepsRef.current
     if (view && deps) view.setProps({ nodeViews: createNodeViews(deps) })
-  }, [initialPageRefTitles, initialMentionLabels, initialPageIcons])
+  }, [initialPageRefTitles, initialMentionLabels, initialPageIcons, refLabelMaps])
+  /**
+   * 트리가 바뀌면(`nc:tree-changed` — 다른 사람의 이름 · 아이콘 바꾸기 · ST-4) 화면 전체를 다시 읽지 않고 **이 편집기의 이름 맵만** 이미 있는 이름 맵 API 로 받아
+   * 합친다(지연 로드 `tree-labels-refresh.ts`). 겹치면 끝난 뒤 한 번 더. 위의 props 합치기는 그대로다(이동 · 다른 다시 읽기).
+   */
+  useEffect(() => {
+    let busy = false
+    let again = false
+    let stopped = false
+    const run = async (): Promise<void> => {
+      if (busy) {
+        again = true
+        return
+      }
+      busy = true
+      try {
+        const { refreshTreeLabels } = await import('@/lib/editor/tree-labels-refresh')
+        const changed = await refreshTreeLabels({ workspaceId, pageId, maps: refLabelMaps() })
+        const view = viewRef.current
+        const deps = editorDepsRef.current
+        if (changed && !stopped && view && deps) view.setProps({ nodeViews: createNodeViews(deps) })
+      } finally {
+        busy = false
+        if (again && !stopped) {
+          again = false
+          void run()
+        }
+      }
+    }
+    const on = () => void run()
+    window.addEventListener(TREE_CHANGED_EVENT, on)
+    return () => {
+      stopped = true
+      window.removeEventListener(TREE_CHANGED_EVENT, on)
+    }
+  }, [workspaceId, pageId, refLabelMaps])
   /** 한글 IME 조합 중인가 — 조합 중에는 후보를 묻지 않는다(07 F-07-08: "조합 중 문자열로 질의하면 후보가 요동침"). */
   const composingIme = useRef(false)
   const candidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
