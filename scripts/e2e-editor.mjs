@@ -42250,11 +42250,15 @@ async function main() {
           ;(() => { const O = window.EventSource; if (!O) return; window.__esOpened = 0; window.__esClosed = 0
             window.EventSource = function (...args) { const s = new O(...args); window.__esOpened += 1; const close = s.close.bind(s)
               s.close = () => { window.__esClosed += 1; close() }; return s }
-            window.EventSource.prototype = O.prototype })()`,
+            window.EventSource.prototype = O.prototype })()
+          ;(() => { const f = window.fetch; window.__treeAnswered = 0
+            window.fetch = function (input, init) { const p = f.call(this, input, init)
+              if (String(typeof input === 'string' ? input : input?.url).includes('/tree/changes')) p.then(() => { window.__treeAnswered += 1 }, () => {})
+              return p } })()`,
       })
-      // 첫째 표 → 둘째 표(문서째 옮긴다 — 첫째가 캐시에 든다)
+      // 첫째 표 → 둘째 표(문서째 옮긴다 — 첫째가 캐시에 든다). 트리 묻기(FX-15)의 답을 하나 받은 뒤에 옮긴다 — 그 답의 헤더가 캐시를 막을 수 있다(FX-16)
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${dbs[0].id}?v=${dbs[0].defaultViewId}` })
-      await waitFor(`!!document.querySelector('[data-testid="db-table"]') && window.__esOpened >= 1`, 15000)
+      await waitFor(`!!document.querySelector('[data-testid="db-table"]') && window.__esOpened >= 1 && window.__treeAnswered >= 1`, 15000)
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${dbs[1].id}?v=${dbs[1].defaultViewId}` })
       await waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
 

@@ -21,7 +21,13 @@ import { loadSidebarLive } from '@/lib/nav/sidebar-data'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/tree/changes'>
 
-const NO_STORE = { 'cache-control': 'no-store' }
+/**
+ * 캐시에 두지 않되 **`no-store` 는 쓰지 않는다**(FX-16). Chrome 은 JS 요청으로 `no-store` 응답을 받은 페이지를 뒤로 가기 캐시(bfcache)에 넣지
+ * 않는다(`response-cache-control-no-store-with-js-network-request`) — 보이는 탭마다 5초마다 묻는 이 길이 그러면 모든 `/w/` 화면이 캐시에서
+ * 돌아오지 못한다. `no-cache` 는 쓸 때마다 다시 묻게 하므로 낡은 답을 받지 않는다(받는 쪽도 `cache: 'no-store'` 로 묻는다). 이 답에 비밀은 없다 —
+ * 그 사람의 권한으로 읽은 사이드바라 `private`.
+ */
+const NO_CACHE = { 'cache-control': 'private, no-cache' }
 
 /** `?since=` — 0 이상의 정수(ms)만. 아니면 없는 것으로 본다(바뀐 것으로 친다). */
 function sinceOf(request: Request): number | null {
@@ -32,14 +38,14 @@ function sinceOf(request: Request): number | null {
 export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId } = await ctx.params
   const session = await requireWorkspaceSession(workspaceId)
-  if (!session.ok) return Response.json({ revoked: true }, { status: session.response.status, headers: NO_STORE })
+  if (!session.ok) return Response.json({ revoked: true }, { status: session.response.status, headers: NO_CACHE })
   let answer
   try {
     answer = await answerTreePoll(session.ctx.workspaceId, session.ctx.userId, sinceOf(request))
   } catch {
-    return Response.json({ error: 'unavailable' }, { status: 503, headers: NO_STORE })
+    return Response.json({ error: 'unavailable' }, { status: 503, headers: NO_CACHE })
   }
-  if (!answer.changed) return Response.json({ changed: false, at: answer.at }, { headers: NO_STORE })
+  if (!answer.changed) return Response.json({ changed: false, at: answer.at }, { headers: NO_CACHE })
   const sidebar = await loadSidebarLive(session.ctx)
-  return Response.json({ changed: true, at: sidebar.at, sidebar }, { headers: NO_STORE })
+  return Response.json({ changed: true, at: sidebar.at, sidebar }, { headers: NO_CACHE })
 }
