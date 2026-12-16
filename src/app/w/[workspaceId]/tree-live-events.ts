@@ -14,6 +14,8 @@ import type { SidebarLive } from '@/lib/nav/sidebar-data'
 
 export const TREE_CHANGED_EVENT = 'nc:tree-changed'
 export const SIDEBAR_LIVE_EVENT = 'nc:sidebar-live'
+/** 열린 페이지의 경로가 새로 왔다(ST-5 · `detail` = `{ pageId, trail }`) — 머리 경로 부품이 알리고 편집기의 breadcrumb 블록이 받는다. */
+export const PAGE_TRAIL_EVENT = 'nc:page-trail'
 
 /**
  * 서버 렌더가 준 값(props)과 실시간으로 받은 값 중 **더 새로 읽은 것**을 고른다 — 둘 다 읽기 전의 서버 시각(`at` · `renderedAt`)을 갖는다.
