@@ -21,7 +21,7 @@ import * as Y from 'yjs'
 import type { BlockId } from '@/lib/ids'
 import type { SessionContext } from '@/lib/auth/session-context'
 import { getPage, listAncestors, listChildPages } from '@/lib/block/page'
-import { breadcrumbTrail, rowTrail } from '@/lib/block/breadcrumb'
+import { composePageTrail, readTrailTeamspace, trailTeamspaceId } from '@/lib/block/page-trail'
 import { loadPageRefLabels } from '@/lib/block/save-page-body'
 import { loadDocState, pageAccess } from '@/lib/collab/doc-store'
 import { mayDownloadOffline } from '@/lib/offline/offline-page'
@@ -35,7 +35,6 @@ import { withReadTransaction } from '@/lib/db/tx'
 import { isFavorite, recordVisit } from '@/lib/nav/recent'
 import { noAccessState } from '@/lib/permissions/access-request'
 import { lockNote, pageLockState } from '@/lib/permissions/lock'
-import { getTeamspace } from '@/lib/workspace/teamspace'
 import { ExportButton } from '../export-button'
 import { PageTitle } from './page-title'
 import { PageIconControl } from './page-icon-control'
@@ -80,11 +79,10 @@ import { toVerificationCell } from '@/lib/database/verification-cell'
 import { SCREEN_TITLES, contentTitle } from '@/lib/nav/screen-title'
 import { DocumentIcon } from '../document-icon'
 import { DocumentTitle } from '../document-title'
-import { NavUpShortcut } from '../nav-shortcut'
+import { PageTrailNav } from './page-trail-nav'
 import { StandaloneNav } from '../standalone-nav'
 import { ScrollRestore, VisitMark } from './return-trip'
 import { randomUUID } from 'node:crypto'
-import { upHrefOf } from '@/lib/nav/nav-keys'
 import { readAiConfig } from '@/lib/ai/config'
 import { aiEntryFor } from '@/lib/ai/usage'
 
@@ -189,31 +187,15 @@ export async function PageContentBase({
   // 역인덱스(`link_edge`)에서, 볼 수 있는 페이지만(F-07-09).
   // breadcrumb 의 teamspace(7c-2) — 루트 페이지의 부모다. 루트가 보이지 않으면(따로 공유받은 하위 페이지) 모른다. 이름은
   // **멤버에게만** 세운다 — 그 링크(teamspace 화면)는 멤버가 아니면 404 다(`getTeamspace`).
-  const rootTeamspaceId = page.teamspaceId ?? ancestors[0]?.teamspaceId ?? null
   const [mentionLabels, backlinks, teamspace] = await Promise.all([
     loadMentionLabels(ctx, mentionIdsOf(readBodyYDocWithSuggestions(state.value.ydoc, page.id))),
     withReadTransaction((tx) => listBacklinks(tx, ctx, page.id)),
-    rootTeamspaceId === null ? null : getTeamspace(ctx, rootTeamspaceId),
+    readTrailTeamspace(ctx, trailTeamspaceId(page, ancestors)),
   ])
 
-  // 경로 — 머리와 본문의 breadcrumb 블록(8b-2)이 같은 줄을 그린다(`block/breadcrumb.ts` — 볼 수 있는 조상만 · teamspace 는 멤버에게만).
-  // 행이면 그 행의 데이터베이스가 부모 자리다(8f-1) · 인라인 데이터베이스면 그 위에 데이터베이스가 놓인 페이지들(I-4c — `ancestors` 는
-  // 행의 조상 중 볼 수 있는 페이지만이라 데이터베이스는 들지 않는다).
-  const trail =
-    rowPage !== null
-      ? rowTrail({
-          workspaceId,
-          // 못 여는 데이터베이스는 경로에 세우지 않는다(6f-2b-2)
-          database: rowPage.databaseOpenable ? { id: rowPage.databaseId, name: rowPage.databaseName, icon: rowPage.databaseIcon } : null,
-          row: { id: page.id, title: rowPage.row.title, icon: page.icon },
-          ancestors,
-        })
-      : breadcrumbTrail({
-          workspaceId,
-          teamspace: teamspace?.ok ? { id: teamspace.value.id, name: teamspace.value.name, icon: teamspace.value.icon } : null,
-          ancestors,
-          page,
-        })
+  // 경로 — 머리와 본문의 breadcrumb 블록(8b-2)이 같은 줄을 그린다(`block/page-trail.ts` — 볼 수 있는 조상만 · teamspace 는 멤버에게만).
+  // `/trail` API(ST-5)가 같은 함수로 읽는다 — 이미 읽은 값을 넘겨 직렬이 되지 않는다.
+  const trail = composePageTrail({ workspaceId, page, ancestors, rowPage, teamspace })
 
   // ── 행의 속성 묶음(8f-1 · 8f-2) ──
   // 셀을 고칠 수 있는가 — **이 행의** 편집이고(6f-2b-1 — 셀 쓰기는 그 행의 권한으로 묻는다 · 만든 사람 규칙으로 자기 행만 고치는 사람도)
@@ -271,8 +253,6 @@ export async function PageContentBase({
       {frame === 'page' && <DocumentTitle title={contentTitle(page.plainTitle)} />}
       {/* 탭 아이콘(IC-1) — 그 페이지의 아이콘(행 페이지도). 피크는 탭을 바꾸지 않는다 */}
       {frame === 'page' && <DocumentIcon icon={page.icon} />}
-      {/* 위 칸 단축키(NV-1 · F-07-12) — Ctrl/Cmd + Shift + U 가 경로의 바로 위 칸으로(권한으로 거른 줄 · 행이면 데이터베이스). 피크는 데이터베이스 화면의 것 */}
-      {frame === 'page' && <NavUpShortcut href={upHrefOf(trail)} />}
       {/*
         되돌아간 자리(NV-2 · F-07-12) — 이 렌더의 표지: 뒤로 · 앞으로가 받아 둔 렌더를 다시 그리면 방문을 서버에 알린다(위의 `recordVisit` 은 그때
         돌지 않는다 · 같은 `getPage` 규칙). 피크도(행을 연 것도 방문이다). 스크롤 복원은 창을 스크롤하는 페이지 화면만 — 본문이 늦게 붙는다
@@ -294,31 +274,8 @@ export async function PageContentBase({
         {/* 독립 창(PWA)의 뒤로 · 앞으로(NV-3) — 그 창에서만 보인다 · 경로 앞. 피크는 데이터베이스 화면의 것 */}
         <div className="flex min-w-0 items-center gap-1">
           {frame === 'page' && <StandaloneNav />}
-          <nav
-            aria-label="상위 경로"
-            className="flex min-w-0 flex-wrap items-center gap-0.5 text-sm text-[rgb(44,44,43)] dark:text-neutral-200"
-          >
-            {trail.map((item, i) => (
-              <span key={`${item.kind}:${item.id}`} className="flex items-center gap-1">
-                {i > 0 && <span aria-hidden className="text-neutral-300 dark:text-neutral-600">/</span>}
-                {item.href === null ? (
-                  <span className="rounded-md px-1.5 py-0.5 text-neutral-400">
-                    <PageIconView icon={item.icon} className="mr-1" />
-                    {item.label}
-                  </span>
-                ) : (
-                  <Link
-                    href={item.href}
-                    data-testid={item.kind === 'teamspace' ? 'breadcrumb-teamspace' : undefined}
-                    className="rounded-md px-1.5 py-0.5 hover:bg-[rgba(33,27,23,0.05)] dark:hover:bg-white/5"
-                  >
-                    <PageIconView icon={item.icon} className="mr-1" />
-                    {item.label}
-                  </Link>
-                )}
-              </span>
-            ))}
-          </nav>
+          {/* 경로 + 위 칸 단축키(NV-1 · F-07-12 — Ctrl/Cmd + Shift + U 가 바로 위 칸으로 · 피크는 데이터베이스 화면의 것) — 트리 신호를 따라간다(ST-5) */}
+          <PageTrailNav workspaceId={workspaceId} pageId={page.id} trail={trail} upShortcut={frame === 'page'} />
         </div>
 
         <div className="flex flex-wrap items-center gap-0.5 md:flex-none md:flex-nowrap">

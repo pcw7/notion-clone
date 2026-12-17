@@ -132,7 +132,7 @@ import { rememberColor } from '@/lib/editor/last-color'
 import { openCommentThread, openCommentThreadsAt } from './comment-events'
 import { PageIconView } from '../page-icon-view'
 import { mergeRefLabels } from '@/lib/editor/ref-labels'
-import { TREE_CHANGED_EVENT } from '../tree-live-events'
+import { PAGE_TRAIL_EVENT, TREE_CHANGED_EVENT } from '../tree-live-events'
 import { PersonAvatar } from '@/app/person-avatar'
 import { customEmojiIdOf, groupMemberCountLabel, type EmojiLabel } from '@/lib/editor/mention-label'
 import { dateMentionCandidates, reminderMentionCandidates } from '@/lib/editor/date-mention-candidates'
@@ -636,6 +636,18 @@ export function BodyEditor({
       window.removeEventListener(TREE_CHANGED_EVENT, on)
     }
   }, [workspaceId, pageId, refLabelMaps])
+  // 머리의 경로 부품이 새 경로를 받으면(ST-5 · `nc:page-trail`) 자기 페이지 것만 breadcrumb 블록에 넘긴다 — 블록이 없는 문서에서도 해가 없다
+  useEffect(() => {
+    const on = (event: Event) => {
+      const detail = (event as CustomEvent<{ pageId?: string; trail?: BreadcrumbTrail }>).detail
+      if (!detail || detail.pageId !== pageId || !detail.trail || sameTrail(breadcrumbRef.current, detail.trail)) return
+      breadcrumbRef.current = detail.trail
+      const view = viewRef.current
+      if (view) view.dispatch(setBreadcrumbTrail(view.state.tr, detail.trail))
+    }
+    window.addEventListener(PAGE_TRAIL_EVENT, on)
+    return () => window.removeEventListener(PAGE_TRAIL_EVENT, on)
+  }, [pageId])
   /** 한글 IME 조합 중인가 — 조합 중에는 후보를 묻지 않는다(07 F-07-08: "조합 중 문자열로 질의하면 후보가 요동침"). */
   const composingIme = useRef(false)
   const candidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
