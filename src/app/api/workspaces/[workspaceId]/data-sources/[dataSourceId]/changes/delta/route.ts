@@ -72,5 +72,6 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     covers: params.get('covers') === '1',
   })
   if (!delta.ok) return Response.json({ error: delta.reason }, { status: delta.reason === 'forbidden' ? 403 : 404 })
-  return Response.json({ ok: true, ...delta.value }, { headers: { 'cache-control': 'no-store' } })
+  // private, no-cache — no-store 는 JS 로 받은 페이지를 뒤로 가기 캐시에서 뺀다(FX-17 · 정본 [보강 ST-2] ⑧ 끝)
+  return Response.json({ ok: true, ...delta.value }, { headers: { 'cache-control': 'private, no-cache' } })
 }

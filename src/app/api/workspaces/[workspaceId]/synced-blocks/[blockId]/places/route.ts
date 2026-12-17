@@ -14,5 +14,6 @@ export async function GET(_request: Request, ctx: RouteContext<'/api/workspaces/
   if (!session.ok) return session.response
   const places = await listSyncedPlaces(session.ctx, blockId)
   // 권한이 바뀌면 답도 바뀐다 — 담아 두지 않는다
-  return Response.json({ places }, { headers: { 'cache-control': 'no-store' } })
+  // private, no-cache — no-store 는 JS 로 받은 페이지를 뒤로 가기 캐시에서 뺀다(FX-17 · 정본 [보강 ST-2] ⑧ 끝)
+  return Response.json({ places }, { headers: { 'cache-control': 'private, no-cache' } })
 }
