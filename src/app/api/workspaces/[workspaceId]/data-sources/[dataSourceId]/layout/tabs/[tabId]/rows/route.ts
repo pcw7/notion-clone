@@ -30,7 +30,8 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     today: await readViewerToday(session.ctx),
   })
   if (!read.ok) return failureResponse(layoutTabFailureStatus(read.reason), read)
-  const headers = { 'Cache-Control': 'private, no-store' }
+  // private, no-cache — no-store 는 JS 로 받은 페이지를 뒤로 가기 캐시에서 뺀다(FX-17 · 정본 [보강 ST-2] ⑧ 끝)
+  const headers = { 'Cache-Control': 'private, no-cache' }
   return Response.json(
     {
       ok: true,

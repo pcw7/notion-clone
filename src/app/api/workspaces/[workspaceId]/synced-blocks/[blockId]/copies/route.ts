@@ -13,6 +13,7 @@ export async function GET(_request: Request, ctx: RouteContext<'/api/workspaces/
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
   const count = await countSyncedCopies(session.ctx, blockId)
-  if (count === null) return Response.json({ error: 'not_found' }, { status: 404, headers: { 'cache-control': 'no-store' } })
-  return Response.json(count, { headers: { 'cache-control': 'no-store' } })
+  // private, no-cache — no-store 는 JS 로 받은 페이지를 뒤로 가기 캐시에서 뺀다(FX-17 · 정본 [보강 ST-2] ⑧ 끝)
+  if (count === null) return Response.json({ error: 'not_found' }, { status: 404, headers: { 'cache-control': 'private, no-cache' } })
+  return Response.json(count, { headers: { 'cache-control': 'private, no-cache' } })
 }

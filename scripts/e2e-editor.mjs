@@ -359,6 +359,7 @@ function connect(url) {
   // 진단(RT-3) — 이 탭이 받은 SSE 이벤트(최근 40) · 보낸 다시 읽기 · "봤다" 요청(최근 60). 판정에는 쓰지 않고 실패 글에만 싣는다.
   const eventLog = []
   const requestLog = []
+  const noStoreLog = []
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data)
     if (msg.id && pending.has(msg.id)) {
@@ -402,6 +403,14 @@ function connect(url) {
       }
       inflight.delete(msg.params.requestId)
       eventStreams.delete(msg.params.requestId)
+    } else if (msg.method === 'Network.responseReceived') {
+      // 진단(FX-17) — JS 요청(fetch · XHR)으로 `no-store` 응답을 받으면 그 문서는 뒤로 가기 캐시에 들지 못한다. 실패 글에만 싣는다
+      const type = msg.params.type
+      const cc = Object.entries(msg.params.response?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cache-control')?.[1] ?? ''
+      if ((type === 'Fetch' || type === 'XHR') && /no-store/i.test(String(cc))) {
+        noStoreLog.push({ at: Date.now(), path: String(msg.params.response.url).replace(/^https?:\/\/[^/]+/, '').slice(0, 120), cc: String(cc).slice(0, 80) })
+        if (noStoreLog.length > 20) noStoreLog.shift()
+      }
     } else if (msg.method === 'Fetch.requestPaused') {
       paused.push(msg.params.requestId)
     } else if (msg.method === 'Runtime.exceptionThrown') {
@@ -531,6 +540,8 @@ function connect(url) {
     inflightCount: () => inflight.size,
     // 열려 있는 EventSource(구독) 수 — FL-1 진단(`Network.enable` 한 탭에서만 센다)
     openStreams: () => eventStreams.size,
+    // `sinceMs` 이후 `no-store` 로 답받은 JS 요청(FX-17 진단 — 뒤로 가기 캐시를 막는다)
+    noStoreResponses: (sinceMs = 0) => noStoreLog.filter((r) => r.at >= sinceMs).map((r) => `${r.path} [${r.cc}]`),
   }
 }
 
@@ -42289,6 +42300,7 @@ async function main() {
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('뒤로 가기 캐시 — 표 변경 구독 (10n-7 · F-04-24)')) { try {
+      const sectionStart = Date.now()
       // 떠난 표 화면이 뒤로 가기 캐시(bfcache)에 얼어 있는 동안 표 변경 구독(SSE)을 닫는다(`use-table-changes.ts`). 전에는 그 구독이 열린 채
       // 남아 표 화면을 몇 번 옮겨 다니면 호스트당 연결 6개를 다 차지했고, 새 화면의 요청이 서버에 닿지도 못했다(관계형 대상 목록이 8초 넘게
       // 오지 않아 판이 멈췄다 · 링크가 보이기만 해도 미리받던 동안은 떠날 때 진행 중인 요청이 있어 화면이 캐시에 들지 못해 가려졌다).
@@ -42322,9 +42334,10 @@ async function main() {
             window.EventSource = function (...args) { const s = new O(...args); window.__esOpened += 1; const close = s.close.bind(s)
               s.close = () => { window.__esClosed += 1; close() }; return s }
             window.EventSource.prototype = O.prototype })()
-          ;(() => { const f = window.fetch; window.__treeAnswered = 0
-            window.fetch = function (input, init) { const p = f.call(this, input, init)
-              if (String(typeof input === 'string' ? input : input?.url).includes('/tree/changes')) p.then(() => { window.__treeAnswered += 1 }, () => {})
+          ;(() => { const f = window.fetch; window.__treeAnswered = 0; window.__deltaAnswered = 0
+            window.fetch = function (input, init) { const p = f.call(this, input, init); const url = String(typeof input === 'string' ? input : input?.url)
+              if (url.includes('/tree/changes')) p.then(() => { window.__treeAnswered += 1 }, () => {})
+              if (url.includes('/changes/delta')) p.then(() => { window.__deltaAnswered += 1 }, () => {})
               return p } })()`,
       })
       // 첫째 표 → 둘째 표(문서째 옮긴다 — 첫째가 캐시에 든다). 트리 묻기(FX-15)의 답을 하나 받은 뒤에 옮긴다 — 그 답의 헤더가 캐시를 막을 수 있다(FX-16)
@@ -42358,6 +42371,15 @@ async function main() {
       await api('POST', `/views/${dbs[0].defaultViewId}/rows`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun(after)] } }] })
       check('★ 그리고 다시 구독한다 — 돌아온 뒤에 더한 행도 새로고침 없이 선다',
         await waitFor(`(document.querySelector('[data-testid="db-table"]')?.textContent ?? '').includes(${JSON.stringify(after)})`, 8000))
+      // 변경을 받은 뒤(표 변경 따라잡기 `changes/delta` 의 답을 받았다)에도 다시 캐시에 든다 — 그 답이 `no-store` 면 이 문서는 더 캐시에 들지 못한다(FX-17)
+      const deltas = await evaluate('window.__deltaAnswered ?? 0')
+      check('전제 — 이 표가 변경 따라잡기의 답을 받았다', deltas >= 1, String(deltas))
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${dbs[1].id}?v=${dbs[1].defaultViewId}` })
+      await waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
+      await evaluate('history.back()')
+      check('★ 변경을 받은 뒤에도 뒤로 가면 다시 캐시에서 돌아온다(FX-17)',
+        await waitFor(`(window.__restored ?? 0) >= 2 && location.pathname.includes(${JSON.stringify(dbs[0].id)})`, 8000),
+        `${await cacheDetail()} · no-store 로 답받은 JS 요청: ${JSON.stringify(cdp.noStoreResponses(sectionStart))}`)
       await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: restoreWatch })
     } catch (thrown) { await sectionThrew(thrown) } }
 
