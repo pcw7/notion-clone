@@ -12125,6 +12125,82 @@ async function main() {
           JSON.stringify(await boardColumns()) === JSON.stringify(['진행 없음:1', '시작 전:0', '검토:1', '진행 중:0', '완료:0']),
           JSON.stringify(await boardColumns()))
       } catch (thrown) { await sectionThrew(thrown) } }
+      if (sectionIf('늦게 받는 열 추가 · 열 메뉴 (FX-19 · BD-4)')) { try {
+      // 열 추가 · 열 머리 메뉴는 몸을 늦게 받는다(BD-4 `column-controls-lazy.tsx`). 청크가 오기 전에 누르면 `Suspense` 로 기다리고, 온 뒤에
+      // 누르면 받아 둔 몸을 그 자리에서 그린다. 고치기 전에는 그 둘을 **렌더마다** 골랐다 — 기다려서 연 몸이 다음 렌더(열이 붙어 표가 다시
+      // 그려질 때)에 받아 둔 몸으로 바뀌며 새로 마운트되고(`defaultOpen`), 닫은 폼이 다시 열렸다. 누름이 청크보다 먼저일 때만 생겨 4c-1 이
+      // 전체 판(9e60f50 · 3a91b1c)에서만 가끔 떨어졌다 — 다시 열린 "속성 추가" 폼이 상태 칸을 덮어 두 번 누름을 가로챘다.
+      // 여기서는 두 몸의 청크를 **붙잡아** 그 차례를 반드시 만든다(빌드의 청크에서 몸의 testid 로 찾는다).
+        const chunkDir = join(ROOT, '.next', 'static', 'chunks')
+        const chunksWith = (needle) => readdirSync(chunkDir).filter((name) => name.endsWith('.js') && readFileSync(join(chunkDir, name), 'utf8').includes(needle))
+        const lateChunks = [...new Set([...chunksWith('db-add-column-form'), ...chunksWith('db-column-menu-panel')])]
+        check('전제 — 열 추가 · 열 메뉴 몸의 청크를 빌드에서 찾았다', lateChunks.length > 0, JSON.stringify(lateChunks))
+        const lateCreated = await (await fetch(`${BASE}/api/workspaces/${workspaceId}/databases`, {
+          method: 'POST', headers: authed, body: JSON.stringify({ name: `늦은 몸 ${Date.now()}` }),
+        })).json()
+        const lateDb = lateCreated.database
+        const expanded = (sel) => evaluate(`document.querySelector('${sel}')?.getAttribute('aria-expanded') === 'true'`)
+        /** 몸의 청크를 붙잡은 채 표를 열고 껍데기를 누른다 — 하이드레이트 전의 누름은 흘러가므로 눌림(aria-expanded)이 설 때까지 · 놓은 뒤 돌려준다. */
+        const pressWhileHeld = async (sel) => {
+          // 앞 절들이 이미 받은 청크는 캐시 · 서비스 워커(오프라인 OF-*)의 저장소에서 와 가로채기를 거치지 않는다 — 붙잡는 동안 둘 다 건너뛴다
+          await send('Network.setCacheDisabled', { cacheDisabled: true })
+          await send('Network.setBypassServiceWorker', { bypass: true })
+          await send('Fetch.enable', { patterns: lateChunks.map((name) => ({ urlPattern: `*/_next/static/chunks/${name}*`, requestStage: 'Request' })) })
+          let held = false
+          let detail = ''
+          try {
+            await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${lateDb.id}` })
+            await waitFor(`!!document.querySelector('${sel}')`, 15000)
+            for (let i = 0; i < 60 && !(await expanded(sel)); i += 1) {
+              await clickOn(sel)
+              await sleep(150)
+            }
+            held = pausedCount() > 0 && (await expanded(sel))
+            detail = JSON.stringify({ paused: pausedCount(), expanded: await expanded(sel),
+              loaded: await evaluate(`performance.getEntriesByType('resource').filter((e) => ${JSON.stringify(lateChunks)}.some((n) => e.name.includes(n))).map((e) => e.name.split('/').pop() + ':' + e.transferSize)`) })
+          } finally {
+            await send('Fetch.disable')
+            await releasePaused()
+            await send('Network.setBypassServiceWorker', { bypass: false })
+            await send('Network.setCacheDisabled', { cacheDisabled: false })
+          }
+          return { held, detail }
+        }
+
+        // ── 열 추가 — 기다려서 연 폼으로 열을 더하면 폼이 닫힌 채다 ──
+        const addHeld = await pressWhileHeld('[data-testid="db-add-column"]')
+        check('전제 — 몸의 청크가 붙잡힌 채 "+" 가 눌렸다', addHeld.held, addHeld.detail)
+        check('청크가 오면 기다리던 누름대로 "속성 추가" 폼이 열린다',
+          await waitFor(`document.activeElement?.getAttribute('aria-label') === '속성 이름'`, 10000))
+        await typeText('늦은 열')
+        await clickOn('[data-testid="db-add-column-form"] button[type="submit"]')
+        await waitFor(`[...document.querySelectorAll('[data-testid="db-table"] thead th[data-property-id]')].some((th) => th.textContent.includes('늦은 열'))`, 10000)
+        await sleep(800)
+        check('★ 열이 붙어 표가 다시 그려져도 "속성 추가" 폼이 다시 열리지 않는다 — 껍데기가 누른 순간의 길을 지킨다',
+          await evaluate(`!document.querySelector('[data-testid="db-add-column-form"]')`),
+          await evaluate(`document.querySelector('[data-testid="db-add-column-form"]')?.outerHTML.slice(0, 120) ?? ''`))
+
+        // ── 열 머리 메뉴 — 기다려서 연 메뉴를 닫은 뒤 표가 다시 그려져도 닫힌 채다 ──
+        // 메뉴 안의 동작(이름 바꾸기 · 정렬)은 머리 칸을 새로 세워 껍데기까지 새로 마운트하므로 이 결함을 가린다 — Esc 로 닫고 행을 더한다
+        const titleMenu = '[data-testid="db-table"] thead th[data-property-id] [data-testid="db-column-menu"]'
+        const menuHeld = await pressWhileHeld(titleMenu)
+        check('전제 — 몸의 청크가 붙잡힌 채 "⋯" 가 눌렸다', menuHeld.held, menuHeld.detail)
+        check('청크가 오면 기다리던 누름대로 열 메뉴가 열린다',
+          await waitFor(`!!document.querySelector('[data-testid="db-column-menu-panel"]')`, 10000))
+        await key('Escape')
+        await waitFor(`!document.querySelector('[data-testid="db-column-menu-panel"]')`, 3000)
+        const rowsBefore = await evaluate(`document.querySelectorAll('[data-testid="db-table"] tbody tr[data-row-id]').length`)
+        await clickOn('[data-testid="db-add-row"]')
+        await waitFor(`document.querySelectorAll('[data-testid="db-table"] tbody tr[data-row-id]').length > ${rowsBefore}`, 10000)
+        await key('Escape')
+        await sleep(800)
+        check('★ 닫은 뒤 행이 붙어 표가 다시 그려져도 열 메뉴가 다시 열리지 않는다',
+          await evaluate(`!document.querySelector('[data-testid="db-column-menu-panel"]')`))
+      } catch (thrown) {
+        await send('Fetch.disable').catch(() => undefined)
+        await releasePaused()
+        await sectionThrew(thrown)
+      } }
       if (sectionIf('데이터베이스 List 뷰 (보드 4c-2 · F-04-04)')) { try {
       // 어느 칸을 접는지 · 제목이 앞인지는 `list-layout.test.ts` 가, 서버(그룹 없이 만들어진다 · 모양만 바뀐다)는
       // `view.db.test.ts` 가 본다. 여기서는 **같은 격자가 목록 모양으로 그려지는지**와, 표의 키보드 · 편집이 그 모양에서도
