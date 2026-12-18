@@ -29,6 +29,7 @@ import {
   insertBlockBelowCommand,
   planDrop,
   resolveDrop,
+  resolveFileDrop,
   selectHandleTargetsCommand,
   type BlockLine,
   type DropTarget,
@@ -235,6 +236,40 @@ describe('dropGuide — 선은 늘 포인터가 있는 줄의 경계에', () => 
     assert.deepEqual(dropGuide({ target: { kind: 'before', blockId: 'A' }, line }, INDENT), { top: 0, left: 48 })
     assert.deepEqual(dropGuide({ target: { kind: 'after', blockId: 'A' }, line }, INDENT), { top: 20, left: 48 })
     assert.deepEqual(dropGuide({ target: { kind: 'child', blockId: 'A' }, line }, INDENT), { top: 20, left: 72 })
+  })
+})
+
+describe('resolveFileDrop — 파일은 블록 끌기와 같은 위/아래 판정 · 옆과 들여쓴 자리는 없다 (FD-1)', () => {
+  const L = lines([{ id: 'A' }, { id: 'B', visibleChildren: true }, { id: 'C' }])
+  const kind = (x: number, y: number) => {
+    const hit = resolveFileDrop(L, x, y)
+    return hit ? `${hit.target.kind}:${hit.target.blockId}` : null
+  }
+
+  test('위 절반이면 그 블록 앞 · 첫 블록의 위 절반이면 맨 앞', () => {
+    assert.equal(kind(100, 3), 'before:A')
+    assert.equal(kind(100, 24 + 3), 'before:B')
+  })
+
+  test('아래 절반이면 그 블록 뒤 · 보이는 자식이 있으면 첫 자식', () => {
+    assert.equal(kind(100, 15), 'after:A')
+    assert.equal(kind(100, 24 + 15), 'child:B')
+  })
+
+  test('한 단 들여쓴 자리(오른쪽)여도 자식이 되지 않는다 · 블록 끌기는 된다', () => {
+    assert.equal(kind(48 + 24 + 10, 15), 'after:A')
+    assert.equal(resolveDrop(L, 48 + 24 + 10, 15, INDENT)?.target.kind, 'child')
+  })
+
+  test('오른쪽 끝(옆 구역)에서도 옆이 아니다 · 블록 끌기는 옆이 된다', () => {
+    const side = lines([{ id: 'A' }]).map((l) => ({ ...l, canSide: true }))
+    assert.equal(resolveFileDrop(side, 715, 5)?.target.kind, 'before')
+    assert.equal(resolveFileDrop(side, 715, 15)?.target.kind, 'after')
+    assert.equal(resolveDrop(side, 715, 5, INDENT)?.target.kind, 'side')
+  })
+
+  test('후보가 없으면 null', () => {
+    assert.equal(resolveFileDrop([], 0, 0), null)
   })
 })
 

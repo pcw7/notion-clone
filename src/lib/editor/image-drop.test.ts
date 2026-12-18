@@ -281,3 +281,40 @@ describe('비디오 — 드롭 가르기 · 빈 블록 (F-2 · 정본 [보강 F-
     assert.deepEqual(pmToDoc(next.doc).blocks.map((b) => b.type), ['paragraph', 'video', 'file'])
   })
 })
+
+describe('가이드가 가리킨 자리에 들어간다 (FD-1)', () => {
+  const at = (blocks: EditorBlock[], place: { kind: 'before' | 'after' | 'child'; blockId: string }, anchor = blocks[0].id) =>
+    run(caretIn(stateOf(blocks), anchor), insertAtomBlocksCommand([{ id: nextId(), type: 'image' }], deps(), place))
+
+  test('첫 블록 앞 · 그 블록 뒤', () => {
+    const [a, b] = [nextId(), nextId()]
+    const blocks = [blk(a, 'paragraph', 'A'), blk(b, 'paragraph', 'B')]
+    assert.equal(shape(at(blocks, { kind: 'before', blockId: a })!), '[이미지] | A | B')
+    assert.equal(shape(at(blocks, { kind: 'after', blockId: a })!), 'A | [이미지] | B')
+  })
+
+  test('캐럿이 다른 곳에 있어도 가이드의 자리다', () => {
+    const [a, b] = [nextId(), nextId()]
+    const blocks = [blk(a, 'paragraph', 'A'), blk(b, 'paragraph', 'B')]
+    assert.equal(shape(at(blocks, { kind: 'after', blockId: b }, a)!), 'A | B | [이미지]')
+  })
+
+  test('★ 빈 문단의 앞 · 뒤를 가리켰으면 그 문단을 대체하지 않는다', () => {
+    const [a, e] = [nextId(), nextId()]
+    const blocks = [blk(a, 'paragraph', 'A'), blk(e)]
+    assert.equal(shape(at(blocks, { kind: 'before', blockId: e }, e)!), 'A | [이미지] | ·')
+    assert.equal(shape(at(blocks, { kind: 'after', blockId: e }, e)!), 'A | · | [이미지]')
+  })
+
+  test('첫 자식 자리 · 자식이 딸려가지 않는다', () => {
+    const [t, c] = [nextId(), nextId()]
+    const next = at([blk(t, 'toggle', 'T', [blk(c, 'paragraph', 'c1')])], { kind: 'child', blockId: t })
+    assert.equal(shape(next!), 'T | T > [이미지] | T > c1')
+  })
+
+  test('사라진 블록이면 예전 규칙(캐럿 다음 줄)으로 넣는다', () => {
+    const [a, b] = [nextId(), nextId()]
+    const next = at([blk(a, 'paragraph', 'A'), blk(b, 'paragraph', 'B')], { kind: 'before', blockId: nextId() })
+    assert.equal(shape(next!), 'A | [이미지] | B')
+  })
+})

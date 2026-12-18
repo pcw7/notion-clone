@@ -29,7 +29,7 @@ import { gapCursor } from '@tiptap/pm/gapcursor'
 import { history } from '@tiptap/pm/history'
 import { keydownHandler } from '@tiptap/pm/keymap'
 import { DOMSerializer, Fragment } from '@tiptap/pm/model'
-import { EditorState, type Command, type Plugin, type Transaction } from '@tiptap/pm/state'
+import { EditorState, Plugin, type Command, type Transaction } from '@tiptap/pm/state'
 import { tableEditing } from '@tiptap/pm/tables'
 import { EditorView } from '@tiptap/pm/view'
 
@@ -208,7 +208,29 @@ export function copyEditingPlugins(deps: EditorDeps): Plugin[] {
 
 /** 원자 블록(divider·image) 앞뒤에 캐럿을 둘 자리 · 드롭 위치 표시. 기록 플러그인 뒤에 둔다. */
 export function cursorPlugins(): Plugin[] {
-  return [gapCursor(), dropCursor()]
+  return [gapCursor(), fileAwareDropCursor()]
+}
+
+/**
+ * 끌어 놓을 자리 표시 — 단, **파일을 끄는 동안은 그리지 않는다**(FD-1 · F-01-15). 파일은 글자 사이가 아니라 블록 사이로 들어가고, 그 자리는
+ * 블록 끌기와 같은 파란 가이드(`block-gutter.tsx`)가 보인다 — 얇은 선이 겹쳐 서면 두 곳을 가리킨다. 텍스트 · 블록 끌기에는 그대로다.
+ * 기본 플러그인이 `dragover` 를 이름으로 불러 쓰므로(`this[name]`) 그 메서드만 감싼다.
+ */
+function fileAwareDropCursor(): Plugin {
+  const base = dropCursor()
+  const makeView = base.spec.view!
+  return new Plugin({
+    ...base.spec,
+    view: (editorView) => {
+      const inst = makeView(editorView) as unknown as { dragover: (event: DragEvent) => void }
+      const original = inst.dragover.bind(inst)
+      inst.dragover = (event) => {
+        if (event.dataTransfer && Array.from(event.dataTransfer.types).includes('Files')) return
+        original(event)
+      }
+      return inst as unknown as ReturnType<typeof makeView>
+    },
+  })
 }
 
 /** Phase 0 편집기의 상태 — 받은 문서를 편집 스키마로 열고 ProseMirror history 로 되돌린다. */

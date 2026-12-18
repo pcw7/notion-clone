@@ -40,12 +40,13 @@
 
 import { TextSelection } from '@tiptap/pm/state'
 import { Plugin, PluginKey, type Command } from '@tiptap/pm/state'
+import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { isAllowedMime, isVideoMime } from '../file/limits.ts'
 import { specOf } from '../block/types.ts'
 import { containerFor, newBlockId } from './pm-adapter.ts'
-import { blockTypeOf, containerAt } from './pm-blocks.ts'
+import { blockTypeOf, containerAt, findContainerById } from './pm-blocks.ts'
 import { isBlockSelection } from './block-selection.ts'
 import type { CommandDeps } from './commands.ts'
 import type { EditorBlock } from './document.ts'
@@ -122,7 +123,11 @@ export function insertImageBlocksCommand(ids: readonly string[], deps: CommandDe
 }
 
 /** 빈 이미지 · 파일 블록들을 지금 위치에 넣는다(F-1b) — id 는 밖에서 받는다(위와 같은 까닭). */
-export function insertAtomBlocksCommand(entries: readonly { readonly id: string; readonly type: AtomUploadType }[], deps: CommandDeps): Command {
+export function insertAtomBlocksCommand(
+  entries: readonly { readonly id: string; readonly type: AtomUploadType }[],
+  deps: CommandDeps,
+  place: FilePlace | null = null,
+): Command {
   if (entries.length === 0) return () => false
   const ids = entries.map((entry) => entry.id)
 
@@ -130,6 +135,17 @@ export function insertAtomBlocksCommand(entries: readonly { readonly id: string;
     const blocks = entries.map((entry) =>
       entry.type === 'image' ? emptyImageBlock(entry.id) : entry.type === 'video' ? emptyVideoBlock(entry.id) : emptyFileBlock(entry.id),
     )
+
+    // 가이드가 가리킨 자리(FD-1) — 그 블록 앞 · 뒤 · 첫 자식. 보이는 대로 넣는다: 빈 문단 앞 · 뒤를 가리켰는데 그 문단을 대체하면 가이드와 다르다.
+    const at = place === null ? null : placePos(state.doc, place)
+    if (at !== null) {
+      const placed = withFreshBlockIds(blocks, (() => {
+        let next = 0
+        return () => ids[next++] ?? newBlockId()
+      })()).map(containerFor)
+      if (dispatch) dispatch(state.tr.insert(at, placed).scrollIntoView())
+      return true
+    }
 
     // 블록 선택을 대체하는 일은 붙여넣기와 완전히 같다.
     if (isBlockSelection(state.selection)) {
@@ -165,6 +181,32 @@ export function insertAtomBlocksCommand(entries: readonly { readonly id: string;
     if (dispatch) dispatch(tr.scrollIntoView())
     return true
   }
+}
+
+/**
+ * 파일을 놓을 자리(FD-1) — 가이드가 가리킨 곳. `block-handle.ts` 의 `resolveFileDrop` 이 고른다(앞 · 뒤 · 첫 자식 — 옆 · 들여쓴 자리는 없다).
+ * 가이드를 그리는 지연 로드 쪽(`block-gutter.tsx`)이 이 모양으로 적어 두고, 놓을 때 여기서 읽는다.
+ */
+export type FilePlace = { readonly kind: 'before' | 'after' | 'child'; readonly blockId: string }
+
+function placePos(doc: PmNode, place: FilePlace): number | null {
+  const info = findContainerById(doc, place.blockId)
+  if (info === null) return null
+  if (place.kind === 'before') return info.pos
+  if (place.kind === 'after') return info.pos + info.node.nodeSize
+  return info.groupPos !== null ? info.groupPos + 1 : null
+}
+
+const FILE_PLACES = new WeakMap<EditorView, FilePlace>()
+
+/** 지금 가이드가 가리키는 자리를 적는다(null 이면 지운다). 에디터마다 따로. */
+export function setFilePlace(view: EditorView, place: FilePlace | null): void {
+  if (place === null) FILE_PLACES.delete(view)
+  else FILE_PLACES.set(view, place)
+}
+
+export function filePlaceOf(view: EditorView): FilePlace | null {
+  return FILE_PLACES.get(view) ?? null
 }
 
 /** 텍스트를 담는 타입인데 내용도 자식도 없는 줄. 사용자가 비워 둔 자리다. */
@@ -213,11 +255,11 @@ export function takeQueuedUpload(view: EditorView, blockId: string): File | null
  *
  * @returns 하나라도 처리했으면 true — 이벤트를 우리가 먹었다는 뜻이다.
  */
-export function insertDroppedFiles(view: EditorView, dropped: readonly DroppedFile[], deps: CommandDeps): boolean {
+export function insertDroppedFiles(view: EditorView, dropped: readonly DroppedFile[], deps: CommandDeps, place: FilePlace | null = null): boolean {
   if (dropped.length === 0) return false
   const entries = dropped.map((d) => ({ id: (deps.newId ?? newBlockId)(), type: d.type }))
   entries.forEach((entry, i) => queueUpload(view, entry.id, dropped[i].file))
-  const ok = insertAtomBlocksCommand(entries, deps)(view.state, view.dispatch.bind(view))
+  const ok = insertAtomBlocksCommand(entries, deps, place)(view.state, view.dispatch.bind(view))
   if (!ok) for (const entry of entries) takeQueuedUpload(view, entry.id)
   return ok
 }
@@ -268,6 +310,10 @@ export function imageDropPlugin(deps: CommandDeps): Plugin {
         if (dropped.length === 0) return false
 
         event.preventDefault()
+        // 가이드가 서 있었으면 그 자리에(FD-1) — 없으면(지연 로드 전 · 가이드가 없는 자리) 예전처럼 놓은 좌표의 캐럿에.
+        const place = filePlaceOf(view)
+        setFilePlace(view, null)
+        if (place !== null && insertDroppedFiles(view, dropped, deps, place)) return true
         placeCaretAtDrop(view, (event as DragEvent).clientX, (event as DragEvent).clientY)
         return insertDroppedFiles(view, dropped, deps)
       },
