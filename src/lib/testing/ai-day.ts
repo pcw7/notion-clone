@@ -7,6 +7,9 @@
  * 병렬로 돌려도 같은 날을 둘이 가져가지 않는다. 차지한 줄은 `responses = 0` 이라 예약이 그대로 이어 쓴다.
  *
  * 시험이 읽는 것은 날 카운터뿐이다 — `ai_usage` 원장은 시험마다 새 워크스페이스에 쌓여 날로 겹치지 않는다.
+ *
+ * **고른 날 말고 다른 날의 칸도 읽는 시험**(어제 예약한 것이 오늘 실패하면 어제의 자리를 돌려준다)은 그 날도 차지해야 한다 —
+ * `previousDays`. 고른 날만 차지하면 "어제" 가 지난 판이 쓴 날과 겹쳐 `2 !== 1` 로 떨어진다(FX-18 · 2026-12-18 하루에 두 번).
  */
 
 import { query } from '../db/pool.ts'
@@ -20,9 +23,21 @@ export type FreshAiDayOptions = {
   day?: number
   /** UTC 시(기본 10). */
   hour?: number
+  /** 고른 날 **앞의** 이만큼의 날도 함께 비어 있어야 한다(차지한다) — 그 날 칸도 읽는 시험. 하나라도 이미 쓰였으면 다시 고른다. 기본 0. */
+  previousDays?: number
 }
 
 const MAX_ATTEMPTS = 200
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** 그 날의 카운터 줄을 차지한다 — 비어 있었으면(이 호출이 막 만들었으면) true. */
+async function claimDay(at: Date): Promise<boolean> {
+  const claimed = await query<{ day: string }>(
+    `INSERT INTO ai_daily_usage (day, responses) VALUES ($1::date, 0) ON CONFLICT (day) DO NOTHING RETURNING day`,
+    [at.toISOString().slice(0, 10)],
+  )
+  return claimed.length === 1
+}
 
 const pick = (n: number): number => Math.floor(Math.random() * n)
 
@@ -34,11 +49,13 @@ export async function freshAiDay(options: FreshAiDayOptions = {}): Promise<Date>
     const at = new Date(
       Date.UTC(fromYear + pick(toYear - fromYear + 1), options.month ?? pick(12), options.day ?? 1 + pick(28), hour),
     )
-    const claimed = await query<{ day: string }>(
-      `INSERT INTO ai_daily_usage (day, responses) VALUES ($1::date, 0) ON CONFLICT (day) DO NOTHING RETURNING day`,
-      [at.toISOString().slice(0, 10)],
-    )
-    if (claimed.length === 1) return at
+    if (!(await claimDay(at))) continue
+    // 앞의 날들도 — 하나라도 이미 쓰였으면 다시 고른다(차지한 줄은 responses = 0 이라 남아도 해가 없다)
+    let previousFree = true
+    for (let back = 1; back <= (options.previousDays ?? 0) && previousFree; back++) {
+      previousFree = await claimDay(new Date(at.getTime() - back * DAY_MS))
+    }
+    if (previousFree) return at
   }
   throw new Error(`freshAiDay: ${MAX_ATTEMPTS}번 골라도 비어 있는 날이 없다(${JSON.stringify(options)}) — 범위를 넓히거나 ai_daily_usage 의 먼 날을 정리한다`)
 }

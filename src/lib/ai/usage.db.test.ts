@@ -147,7 +147,8 @@ describe('② 셈', () => {
   test('★ 예약이 곧 셈 · completed(토큰) · failed(빠진다 · 하루를 돌려준다) · stopped(든다) · 끝나지 않은 예약도 센다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace('free')
-    const now = await farDay()
+    // 끝에서 "어제" 칸도 읽는다 — 어제도 차지해 둔다(지난 판이 쓴 날과 겹치면 `2 !== 1` · FX-18)
+    const now = await freshAiDay({ previousDays: 1 })
 
     const a = okId(await reserve(owner, now))
     assert.deepEqual(await rowOf(a), { status: 'reserved', quota: 'trial', input_tokens: null, output_tokens: null, finished: false, page_id: null, grant_id: null })
