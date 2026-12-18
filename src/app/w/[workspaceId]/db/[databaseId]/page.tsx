@@ -223,7 +223,11 @@ export default async function DatabasePage({
         {/* 탭 제목(10d-7b) — 그 데이터베이스의 이름 · 탭 아이콘(IC-1) — 그 아이콘 */}
         <DocumentTitle title={contentTitle(database.value.name)} />
         <DocumentIcon icon={database.value.icon} />
-        <DatabaseTrailNav trail={databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name: database.value.name, icon: database.value.icon } })} />
+        <DatabaseTrailNav
+          workspaceId={workspaceId}
+          databaseId={databaseId}
+          trail={databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name: database.value.name, icon: database.value.icon } })}
+        />
         <div className="group/header flex flex-col gap-2">
           <PageIconControl
             workspaceId={workspaceId}
@@ -327,7 +331,7 @@ export default async function DatabasePage({
       <ViewerTodaySync today={usesRelativeDate(view.value.effectiveFilter) ? viewerToday : null} />
       {/* 좁은 화면(폰)에서는 감는다 — 단추가 늘면(휴지통 T-2) 한 줄이 화면 폭을 넘어 문서가 가로로 흘렀다(10j-2) */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <DatabaseTrailNav trail={databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name, icon } })} />
+        <DatabaseTrailNav workspaceId={workspaceId} databaseId={databaseId} trail={databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name, icon } })} />
         <div className="flex flex-wrap items-center gap-2">
           <LockButton
             lockUrl={`/api/workspaces/${workspaceId}/databases/${databaseId}/lock`}

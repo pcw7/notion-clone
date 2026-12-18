@@ -33,7 +33,6 @@
  * 하위 페이지 · 이미지 · 멘션을 넣을 수 있고, 그것이 6c-2 의 복제 엔진을 타고 새 행으로 따라간다.
  */
 
-import Link from '@/app/link'
 import { notFound } from 'next/navigation'
 
 import * as Y from 'yjs'
@@ -46,7 +45,7 @@ import { listColumns } from '@/lib/database/list-layout'
 import { loadRelationLabels, relationIdsIn } from '@/lib/database/relation'
 import { EMPTY_ROLLUP_PAGE } from '@/lib/database/rollup'
 import { rowJson } from '@/lib/database/http'
-import { readLiveTemplate } from '@/lib/database/template'
+import { openTemplateOfDatabase } from '@/lib/database/template'
 import { withReadTransaction } from '@/lib/db/tx'
 import { loadPageRefLabels } from '@/lib/block/save-page-body'
 import { loadDocState, pageAccess } from '@/lib/collab/doc-store'
@@ -54,8 +53,7 @@ import { collabServerUrl } from '@/lib/collab/collab-url'
 import { loadMentionLabels, mentionIdsOf } from '@/lib/block/mention-candidates'
 import { readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
 import { templateTrail } from '@/lib/block/breadcrumb'
-import { upHrefOf } from '@/lib/nav/nav-keys'
-import { NavUpShortcut } from '../../../../nav-shortcut'
+import { TemplateTrailNav } from './template-trail-nav'
 import { StandaloneNav } from '../../../../standalone-nav'
 import { BodyEditor } from '../../../../[pageId]/body-editor'
 import { PageHistoryButton } from '../../../../[pageId]/page-history-button'
@@ -64,7 +62,6 @@ import { DatabaseTable } from '../../database-table'
 import { formulaPlanOf } from '@/lib/database/formula-plan'
 import { RowTitle } from '../../row-title'
 import { PageIconControl } from '../../../../[pageId]/page-icon-control'
-import { PageIconView } from '../../../../page-icon-view'
 import { templateTitle } from '@/lib/nav/screen-title'
 import { DocumentIcon } from '../../../../document-icon'
 import { DocumentTitle } from '../../../../document-title'
@@ -84,18 +81,11 @@ export default async function TemplatePage({
   // "만들기만"(6f-2b-1)은 표의 머리를 열지만 템플릿은 표를 보는 사람의 것이다(목록도 그렇다 · `listTemplates`) — 없는 것과 같다.
   if (!database.ok || !database.value.access.canViewAllRows) notFound()
 
-  // 템플릿은 **data source** 의 것이다(`page.data_source_id`). 데이터베이스가 data source 를 여럿 가지면(8e-1) 첫 뷰의 것이 아닐 수 있다 —
-  // 템플릿 자신의 data source 를 읽고, 그것이 이 데이터베이스에 붙어 있어야 한다(다른 표의 템플릿 id 를 이 주소에 넣어도 열리지 않는다).
-  // 붙인 소스면 원본도 볼 수 있어야 한다(2l-2 — 템플릿은 원본의 행이다 · 아래의 `getView` 도 같은 답을 한다).
-  const source = await withReadTransaction((tx) =>
-    tx.queryMaybe<{ data_source_id: string }>(`SELECT data_source_id FROM page WHERE id = $1`, [templateId]),
-  )
-  if (source === null || !database.value.dataSources.some((ds) => ds.id === source.data_source_id && ds.readable)) notFound()
-  const dataSourceId = source.data_source_id
-
-  // "이 표의 살아 있는 템플릿인가"를 묻는 곳은 한 함수다(`template.ts`) — 권한은 위에서 이미 봤다.
-  const template = await withReadTransaction((tx) => readLiveTemplate(tx, ctx, dataSourceId, templateId))
-  if (template === null) notFound()
+  // 템플릿은 **data source** 의 것이다 · 이 표에 붙은 소스(원본도 볼 수 있는)의 살아 있는 템플릿이어야 한다 — 묻는 곳은 한 함수다
+  // (`openTemplateOfDatabase` · 경로 API 도 같은 문을 지난다 · ST-6). 다른 표의 템플릿 id 를 이 주소에 넣어도 열리지 않는다.
+  const opened = await openTemplateOfDatabase(ctx, database.value, templateId)
+  if (opened === null) notFound()
+  const { dataSourceId, template } = opened
 
   const views = await listViews(ctx, databaseId)
   if (!views.ok) notFound()
@@ -146,27 +136,11 @@ export default async function TemplatePage({
       <DocumentTitle title={templateTitle(database.value.name)} />
       {/* 탭 아이콘(IC-1) — 그 데이터베이스의 아이콘 */}
       <DocumentIcon icon={database.value.icon} />
-      {/* 위 칸 단축키(NV-1 · F-07-12) — Ctrl/Cmd + Shift + U 가 그 데이터베이스로 */}
-      <NavUpShortcut href={upHrefOf(trail)} />
       {/* 독립 창(PWA)의 뒤로 · 앞으로(NV-3) — 그 창에서만 보인다 · 경로 앞 */}
       <div className="flex min-w-0 items-center gap-2">
         <StandaloneNav />
-        <nav aria-label="상위 경로" className="flex flex-wrap items-center gap-1 text-sm text-neutral-500">
-          {trail.map((item, i) => (
-            <span key={`${item.kind}:${item.id}`} className="flex items-center gap-1">
-              {i > 0 && <span aria-hidden>/</span>}
-              {item.href === null ? (
-                <span className="text-neutral-400">{item.label}</span>
-              ) : (
-                <Link href={item.href} className="hover:underline underline-offset-4">
-                  {/* 표의 아이콘(8c-3b) — 경로는 글자의 줄이라 있을 때만 그린다(머리의 경로와 같다). */}
-                  <PageIconView icon={item.icon} className="mr-1" />
-                  {item.label}
-                </Link>
-              )}
-            </span>
-          ))}
-        </nav>
+        {/* 위 칸 단축키(NV-1 · F-07-12) + 경로 — 표 이름 · 아이콘이 바뀌면 새로 고침 없이 따라간다(ST-6) */}
+        <TemplateTrailNav workspaceId={workspaceId} databaseId={databaseId} templateId={template.id} trail={trail} />
         {/* 버전 기록(VH-3 · F-11-01) — 페이지 화면과 같은 단추 · 같은 판정(고칠 수 있는 사람만 · 서버가 다시 묻는다) · 창은 누를 때 받는다 */}
         {history && (
           <div className="ml-auto flex items-center">

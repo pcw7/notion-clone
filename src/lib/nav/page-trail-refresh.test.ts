@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { BreadcrumbTrail } from '../block/breadcrumb.ts'
-import { createTrailRefresher } from './page-trail-refresh.ts'
+import { createTrailRefresher, trailUrlOf } from './page-trail-refresh.ts'
 
 const W = '11111111-1111-4111-8111-111111111111'
 const P = '22222222-2222-4222-8222-222222222222'
@@ -31,8 +31,7 @@ test('다른 경로를 받으면 알린다 · 주소는 그 페이지의 /trail'
   const asked: string[] = []
   const got: BreadcrumbTrail[] = []
   const r = createTrailRefresher({
-    workspaceId: W,
-    pageId: P,
+    target: { kind: 'page', workspaceId: W, pageId: P },
     current: () => trailOf('옛 이름'),
     publish: (t) => got.push(t),
     fetchImpl: fakeFetch([{ status: 200, body: { trail: trailOf('새 이름') } }], asked),
@@ -43,11 +42,33 @@ test('다른 경로를 받으면 알린다 · 주소는 그 페이지의 /trail'
   assert.equal(got[0]![1]!.label, '새 이름')
 })
 
+test('화면마다 주소를 고른다 — 페이지 · 데이터베이스 · 템플릿', () => {
+  assert.equal(trailUrlOf({ kind: 'page', workspaceId: W, pageId: P }), `/api/workspaces/${W}/pages/${P}/trail`)
+  assert.equal(trailUrlOf({ kind: 'database', workspaceId: W, databaseId: P }), `/api/workspaces/${W}/databases/${P}/trail`)
+  assert.equal(
+    trailUrlOf({ kind: 'template', workspaceId: W, databaseId: P, templateId: W }),
+    `/api/workspaces/${W}/databases/${P}/trail?template=${W}`,
+  )
+})
+
+test('데이터베이스 · 템플릿 화면도 같은 규칙 — 다르면 알리고 그 주소를 묻는다', async () => {
+  const asked: string[] = []
+  const got: BreadcrumbTrail[] = []
+  const r = createTrailRefresher({
+    target: { kind: 'template', workspaceId: W, databaseId: P, templateId: W },
+    current: () => trailOf('옛 이름'),
+    publish: (t) => got.push(t),
+    fetchImpl: fakeFetch([{ status: 200, body: { trail: trailOf('새 이름') } }], asked),
+  })
+  await r.run()
+  assert.deepEqual(asked, [`/api/workspaces/${W}/databases/${P}/trail?template=${W}`])
+  assert.equal(got.length, 1)
+})
+
 test('sameTrail 이면 알리지 않는다', async () => {
   const got: BreadcrumbTrail[] = []
   const r = createTrailRefresher({
-    workspaceId: W,
-    pageId: P,
+    target: { kind: 'page', workspaceId: W, pageId: P },
     current: () => trailOf('같은 이름'),
     publish: (t) => got.push(t),
     fetchImpl: fakeFetch([{ status: 200, body: { trail: trailOf('같은 이름') } }], []),
@@ -60,8 +81,7 @@ test('401 · 403 · 404 · 오류 · 모양이 아닌 답이면 아무것도 바
   for (const answer of [{ status: 401 }, { status: 403 }, { status: 404 }, 'throw', { status: 200, body: { trail: 'x' } }, { status: 200, body: {} }] as const) {
     const got: BreadcrumbTrail[] = []
     const r = createTrailRefresher({
-      workspaceId: W,
-      pageId: P,
+      target: { kind: 'page', workspaceId: W, pageId: P },
       current: () => trailOf('옛'),
       publish: (t) => got.push(t),
       fetchImpl: fakeFetch([answer], []),
@@ -84,7 +104,7 @@ test('한 번에 하나 — 묻는 동안 여러 번 와도 끝난 뒤 한 번�
     if (calls === 1) await gate
     return { ok: true, status: 200, json: async () => ({ trail: trailOf('이름') }) }
   }) as unknown as typeof fetch
-  const r = createTrailRefresher({ workspaceId: W, pageId: P, current: () => trailOf('이름'), publish: () => {}, fetchImpl })
+  const r = createTrailRefresher({ target: { kind: 'page', workspaceId: W, pageId: P }, current: () => trailOf('이름'), publish: () => {}, fetchImpl })
   const first = r.run()
   const second = r.run()
   const third = r.run()
