@@ -227,6 +227,15 @@ export function resolveDrop(
 }
 
 /**
+ * 파일을 끌 때의 드롭 자리(FD-1 · F-01-15) — 블록 끌기와 **같은 판정**(`resolveDrop`)에 파일용 입력을 준다: 위 절반이면 그 블록 앞 ·
+ * 아래 절반이면 뒤(보이는 자식이 있으면 첫 자식). **옆(컬럼) 구역과 들여쓴 자리는 쓰지 않는다** — 파일은 블록 하나로 들어가는 것이라
+ * 컬럼을 새로 만들거나 한 단 안으로 들이는 뜻을 담을 수 없고, 가이드와 들어가는 자리가 어긋나지 않게 가짓수를 줄인다.
+ */
+export function resolveFileDrop(lines: readonly BlockLine[], x: number, y: number): DropHit | null {
+  return resolveDrop(lines, x, y, Number.POSITIVE_INFINITY, false)
+}
+
+/**
  * 파란 가이드 라인의 자리. 포인터가 있는 줄의 위 또는 아래 경계다 — 옆(1c-3)이면 그 줄의 오른쪽 끝에 선 **세로** 선(`height`).
  */
 export function dropGuide(hit: DropHit, indent: number): { top: number; left: number; height?: number } {

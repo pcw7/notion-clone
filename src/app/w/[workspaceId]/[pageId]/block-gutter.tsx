@@ -53,12 +53,14 @@ import {
   handleTargets,
   insertBlockBelowCommand,
   resolveDrop,
+  resolveFileDrop,
   selectHandleTargetsCommand,
   type BlockLine,
   type DropHit,
 } from '@/lib/editor/block-handle'
 import { isBlockSelection } from '@/lib/editor/block-selection'
 import type { CommandDeps } from '@/lib/editor/commands'
+import { setFilePlace } from '@/lib/editor/image-drop'
 import { findContainerById } from '@/lib/editor/pm-blocks'
 // 메뉴는 연 뒤에야 받는다(BD-2) — 편집기가 준비되면 미리 받는다(`prefetchEditorPopups`)
 import { BlockMenuLazy as BlockMenu } from './body-popups-lazy'
@@ -317,6 +319,77 @@ export function BlockGutter({
     // endDrag 는 ref 와 setter 만 쓴다 — 렌더마다 새로 붙일 이유가 없다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // ── 파일 끌기 가이드(FD-1 · F-01-15) ────────────────────────────────
+  // 파일을 끌고 들어오면 블록 끌기와 같은 판정(`resolveFileDrop` — 앞 · 뒤 · 첫 자식, 옆 · 들여쓴 자리는 없다)으로 자리를 골라 같은 파란
+  // 가이드를 그린다. 고른 자리는 에디터에 적어 두고(`setFilePlace`) 놓을 때 `image-drop` 이 거기에 넣는다.
+  useEffect(() => {
+    const frame = frameRef.current
+    if (!frame) return
+    let measured: { lines: BlockLine[]; lanes: Map<string, LaneRect> } | null = null
+    let active = false
+
+    const clear = (): void => {
+      measured = null
+      if (!active) return
+      active = false
+      setGuide(null)
+      const view = viewRef.current
+      if (view) setFilePlace(view, null)
+    }
+    const hasFiles = (event: DragEvent): boolean => Array.from(event.dataTransfer?.types ?? []).includes('Files')
+
+    const onDragOver = (event: DragEvent): void => {
+      if (dragRef.current || !hasFiles(event)) return
+      const view = viewRef.current
+      if (!view || !view.editable) return
+      if (measured === null) {
+        const lines = measureLines(view, frame, [], deps.isCollapsed)
+        measured = { lines, lanes: measureLanes(view, frame, lines) }
+      }
+      const box = frame.getBoundingClientRect()
+      const x = event.clientX - box.left
+      const y = event.clientY - box.top
+      const lane = laneAt(measured.lanes, x, y)
+      const hit = resolveFileDrop(measured.lines.filter((l) => l.lane === lane), x, y)
+      active = true
+      if (!hit || hit.target.kind === 'side') {
+        setFilePlace(view, null)
+        setGuide(null)
+        return
+      }
+      setFilePlace(view, { kind: hit.target.kind, blockId: hit.target.blockId })
+      const laneRect = lane === null ? undefined : measured.lanes.get(lane)
+      const g = dropGuide(hit, INDENT_PX)
+      setGuide(laneRect ? { ...g, width: Math.max(0, laneRect.right - g.left) } : g)
+    }
+    const onDragLeave = (event: DragEvent): void => {
+      if (event.relatedTarget instanceof Node && frame.contains(event.relatedTarget)) return
+      clear()
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') clear()
+    }
+
+    frame.addEventListener('dragover', onDragOver)
+    frame.addEventListener('dragleave', onDragLeave)
+    // 놓기는 에디터(PM 의 handleDrop)가 먼저 읽는다 — 프레임은 그 뒤(버블)에 지운다. 프레임 밖에 놓거나 끌기가 끝나도 지운다.
+    frame.addEventListener('drop', clear)
+    window.addEventListener('drop', clear)
+    window.addEventListener('dragend', clear)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      frame.removeEventListener('dragover', onDragOver)
+      frame.removeEventListener('dragleave', onDragLeave)
+      frame.removeEventListener('drop', clear)
+      window.removeEventListener('drop', clear)
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('keydown', onKey, true)
+      clear()
+    }
+    // deps.isCollapsed 는 ref 처럼 쓴다(렌더마다 새로 붙이지 않는다) — 블록 끌기의 Esc 효과와 같다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frameRef, viewRef])
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return
