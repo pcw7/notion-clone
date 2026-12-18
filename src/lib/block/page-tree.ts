@@ -81,6 +81,8 @@ export type PageTreeRow = {
   /** 루트→부모까지의 **블록** id. 본문 블록도 들어 있다 [X-7]. */
   readonly ancestorPath: readonly string[]
   readonly orderKey: string
+  /** `ancestorPath` 와 같은 차례의 각 조상 블록의 `order_key`([보강 SO-1]) — 본문 순서를 만드는 데만 쓴다. 생략하면 자기 키만으로 정렬한다. */
+  readonly ancestorOrderKeys?: readonly string[]
   /** 루트 블록의 부모가 teamspace 면 그 id, 워크스페이스 직속이면 null. */
   readonly teamspaceId: string | null
   /** 그 teamspace 가 open 인가(7c-9) — 멤버가 아닌 open 뿌리는 사이드바에 세우지 않으므로 가르기가 본다. */
@@ -122,11 +124,12 @@ export type PageTreeNode = {
  * 부모는 `ancestorPath` 를 **뒤에서부터** 훑어 처음 만나는 페이지다. 본문
  * 블록(토글 등)은 페이지 집합에 없으므로 자연히 건너뛴다.
  *
- * 형제 정렬은 `order_key, id` 다(B7). ⚠ 본문 안에 중첩된 하위 페이지는
- * `order_key` 가 **다른 형제 이름공간**(그 토글의 자식들)에 속하므로, 페이지
- * 직속 형제들과 섞였을 때 순서가 본문에 보이는 순서와 다를 수 있다. 결정적이긴
- * 하다. 본문 순서까지 맞추려면 페이지가 아니라 블록 트리 전체를 읽어야 하고,
- * 그건 "본문을 싣지 않는다"와 정면으로 충돌한다.
+ * 형제 정렬은 **본문 순서**다([보강 SO-1]). 본문 안에 중첩된 하위 페이지의 `order_key` 는
+ * 그 토글 · 열의 자식들 사이의 키(다른 이름공간)라 직속 형제의 키와 곧바로 견줄 수 없다.
+ * 그래서 정렬 키는 (가장 가까운 상위 페이지 **다음**부터 자기 자신까지의) 블록들의 `order_key`
+ * 열이다 — 직속이면 (자기 키), 토글 안이면 (토글 키, 자기 키), 열 안이면 (열 목록 키, 열 키, 자기 키).
+ * 열을 사전식으로 견주고 같으면 `id`. 읽는 것은 조상 블록의 `order_key` 뿐이다(본문 글은 싣지 않는다 —
+ * `ancestorOrderKeys`). 최상위는 열이 하나라 전과 같다. `ancestorOrderKeys` 가 없으면 자기 키 하나로 본다.
  */
 export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
   const pageIds = new Set(rows.map((r) => r.id))
@@ -158,7 +161,21 @@ export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
 
   // 정렬 키는 **노드 밖에** 둔다. 노드에 얹으면 `PageTreeNode` 에 선언하지 않은
   // 필드가 런타임에 남아 클라이언트까지 직렬화된다(테스트가 실제로 잡았다).
-  const orderKeyById = new Map<string, string>(rows.map((r) => [r.id, r.orderKey]))
+  const orderKeyById = new Map<string, readonly string[]>(
+    rows.map((r) => {
+      const keys = r.ancestorOrderKeys
+      if (!keys || keys.length !== r.ancestorPath.length) return [r.id, [r.orderKey]]
+      let nearest = -1
+      for (let i = r.ancestorPath.length - 1; i >= 0; i -= 1) {
+        if (pageIds.has(r.ancestorPath[i])) {
+          nearest = i
+          break
+        }
+      }
+      // 보이는 페이지 조상이 없으면 루트다(진짜 최상위 · 조각) — 자기 키 하나, 전과 같다.
+      return [r.id, nearest < 0 ? [r.orderKey] : [...keys.slice(nearest + 1), r.orderKey]]
+    }),
+  )
 
   const nodes = new Map<string, Building>(
     rows.map((row) => [
@@ -197,9 +214,12 @@ export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
 
   const finish = (list: Building[]): void => {
     list.sort((a, b) => {
-      const ka = orderKeyById.get(a.id) ?? ''
-      const kb = orderKeyById.get(b.id) ?? ''
-      if (ka !== kb) return ka < kb ? -1 : 1
+      const ka = orderKeyById.get(a.id) ?? []
+      const kb = orderKeyById.get(b.id) ?? []
+      for (let i = 0; i < Math.min(ka.length, kb.length); i += 1) {
+        if (ka[i] !== kb[i]) return ka[i] < kb[i] ? -1 : 1
+      }
+      if (ka.length !== kb.length) return ka.length < kb.length ? -1 : 1
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
     })
     for (const node of list) {
@@ -309,6 +329,7 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
       properties: { title?: unknown } | null
       page_icon: unknown
       ancestor_path: string[]
+      ancestor_order_keys: string[]
       order_key: string
       teamspace_id: string | null
       teamspace_open: boolean
@@ -325,6 +346,8 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
       `SELECT b.id, b.type, b.perm_scope_id, b.properties,
               CASE WHEN b.type = 'database' THEN d.icon ELSE b.format -> 'page_icon' END AS page_icon,
               b.ancestor_path, b.order_key,
+              ARRAY(SELECT coalesce(ab.order_key, '') FROM unnest(b.ancestor_path) WITH ORDINALITY u(aid, n)
+                      LEFT JOIN block ab ON ab.id = u.aid ORDER BY u.n) AS ancestor_order_keys,
               CASE WHEN r.parent_type = 'teamspace' THEN r.parent_id END AS teamspace_id,
               coalesce(t.visibility = 'open', false) AS teamspace_open,
               CASE WHEN r.parent_type <> 'workspace' THEN NULL
@@ -363,6 +386,7 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
         icon: readPageIcon(row.page_icon),
         ancestorPath: row.ancestor_path,
         orderKey: row.order_key,
+        ancestorOrderKeys: row.ancestor_order_keys,
         teamspaceId: row.teamspace_id,
         teamspaceOpen: row.teamspace_open,
         rootKind: row.root_kind,

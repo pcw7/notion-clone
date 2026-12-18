@@ -156,6 +156,83 @@ describe('buildPageTree — 정렬', () => {
   })
 })
 
+describe('buildPageTree — 본문 순서 (SO-1)', () => {
+  /** 조상 키를 함께 단 행 — `keys` 는 ancestorPath 와 같은 차례. */
+  const withKeys = (id: string, title: string, path: string[], keys: string[], orderKey: string): PageTreeRow => ({
+    ...row(id, title, path, orderKey),
+    ancestorOrderKeys: keys,
+  })
+  const titles = (nodes: readonly PageTreeNode[]) => nodes.map((n) => n.title)
+
+  test('직속 · 토글 안 · 직속 — 본문 순서대로 선다(토글 안 키가 작아도)', () => {
+    const p = nextId()
+    const toggle = nextId()
+    // 조상 키의 첫 칸은 P 의 키(쓰지 않는다). 토글 안 B 의 자기 키는 'a0' — 직속 A 와 같다.
+    const tree = buildPageTree([
+      row(p, 'P'),
+      withKeys(nextId(), 'A', [p], ['x'], 'a0'),
+      withKeys(nextId(), 'B', [p, toggle], ['x', 'a1'], 'a0'),
+      withKeys(nextId(), 'C', [p], ['x'], 'a2'),
+    ])
+    // 토글의 키(a1)가 A 다음 · C 앞이므로 B 는 A 와 C 사이다.
+    assert.deepEqual(titles(tree[0].children), ['A', 'B', 'C'])
+  })
+
+  test('토글을 위로 옮기면 그 안의 페이지도 따라 올라간다', () => {
+    const p = nextId()
+    const toggle = nextId()
+    const tree = buildPageTree([
+      row(p, 'P'),
+      withKeys(nextId(), 'A', [p], ['a5'], 'a5'),
+      withKeys(nextId(), 'B', [p, toggle], ['a5', 'a1'], 'a9'),
+    ])
+    assert.deepEqual(titles(tree[0].children), ['B', 'A'])
+  })
+
+  test('열 안 · 토글 안의 토글은 키 열을 앞에서부터 견준다', () => {
+    const p = nextId()
+    const list = nextId()
+    const col1 = nextId()
+    const col2 = nextId()
+    const t1 = nextId()
+    const tree = buildPageTree([
+      row(p, 'P'),
+      withKeys(nextId(), 'X', [p, list, col2], ['x', 'a2', 'a1'], 'a0'),
+      withKeys(nextId(), 'Y', [p, list, col1], ['x', 'a2', 'a0'], 'a5'),
+      withKeys(nextId(), 'Z', [p, list, col1, t1], ['x', 'a2', 'a0', 'a9'], 'a0'),
+      withKeys(nextId(), 'W', [p], ['x'], 'a1'),
+      withKeys(nextId(), 'V', [p], ['x'], 'a3'),
+    ])
+    // 키 열: W(a1) < Y(a2 a0 a5) < Z(a2 a0 a9 a0) < X(a2 a1 a0) < V(a3) — 열 목록이 a2 에 있으므로 W · V 사이에 선다.
+    assert.deepEqual(titles(tree[0].children), ['W', 'Y', 'Z', 'X', 'V'])
+  })
+
+  test('같은 토글 안의 둘은 자기 키로, 키가 모두 같으면 id 로', () => {
+    const p = nextId()
+    const toggle = nextId()
+    const lo = '00000000-0000-4000-8000-0000000000aa'
+    const hi = '00000000-0000-4000-8000-0000000000bb'
+    const tree = buildPageTree([
+      row(p, 'P'),
+      withKeys(hi, 'hi', [p, toggle], ['a0', 'a1'], 'a3'),
+      withKeys(lo, 'lo', [p, toggle], ['a0', 'a1'], 'a3'),
+      withKeys(nextId(), 'first', [p, toggle], ['a0', 'a1'], 'a2'),
+    ])
+    assert.deepEqual(titles(tree[0].children), ['first', 'lo', 'hi'])
+  })
+
+  test('조상 키가 없으면(생략) 전처럼 자기 키로만 정렬한다', () => {
+    const p = nextId()
+    const tree = buildPageTree([row(p, 'P'), row(nextId(), 'B', [p], 'a2'), row(nextId(), 'A', [p], 'a1')])
+    assert.deepEqual(titles(tree[0].children), ['A', 'B'])
+  })
+
+  test('최상위는 자기 키로만 정렬한다(조상 키가 있어도)', () => {
+    const tree = buildPageTree([row(nextId(), 'B', [], 'a2'), row(nextId(), 'A', [], 'a1')])
+    assert.deepEqual(titles(tree), ['A', 'B'])
+  })
+})
+
 describe('buildPageTree — 데이터베이스 (W8)', () => {
   test('데이터베이스도 노드가 되고 종류를 싣는다 — 화면이 링크를 고른다', () => {
     const db = nextId()

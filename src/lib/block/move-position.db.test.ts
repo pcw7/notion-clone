@@ -188,7 +188,7 @@ describe('movePage position — 페이지 부모', () => {
     )
     const [row] = await query<{ parent_id: string }>(`SELECT parent_id FROM block WHERE id = $1`, [x.id])
     assert.equal(row!.parent_id, toggleId, '실제 부모는 토글이다')
-    // 토글 이름공간 안의 order_key 가 본문 순서다. (사이드바가 토글 안 · 밖 형제를 섞을 때의 순서는 `buildPageTree` 의 알려진 한계다.)
+    // 토글 이름공간 안의 order_key 가 본문 순서다. (사이드바도 그 순서를 따른다 — [보강 SO-1].)
     const [inToggle] = await Promise.all([
       query<{ id: string }>(`SELECT id FROM block WHERE parent_id = $1 AND type = 'page' ORDER BY order_key`, [toggleId]),
     ])
