@@ -16,6 +16,25 @@ import { sameTrail, type BreadcrumbTrail } from '@/lib/block/breadcrumb'
 import type { TrailTarget } from '@/lib/nav/page-trail-refresh'
 import { PAGE_TRAIL_EVENT, TREE_CHANGED_EVENT } from './tree-live-events'
 
+/**
+ * 같은 화면의 다른 부품(탭 제목 · 탭 아이콘 · 데이터베이스 제목 — ST-7)이 **받기만** 하는 길 — 묻는 일은 `useLiveTrail`(머리 경로)이 한다.
+ * 새 요청이 없다. 서버가 새로 그려 새 `trail` props 가 오면 그쪽이 이긴다.
+ */
+export function useTrailSignal(eventId: string, trail: BreadcrumbTrail): BreadcrumbTrail {
+  const [live, setLive] = useState<{ readonly base: BreadcrumbTrail; readonly trail: BreadcrumbTrail } | null>(null)
+  useEffect(() => {
+    const onTrail = (event: Event) => {
+      const detail = (event as CustomEvent<{ pageId?: string; trail?: BreadcrumbTrail }>).detail
+      if (!detail || detail.pageId !== eventId || !detail.trail) return
+      const next = detail.trail
+      setLive((prev) => (prev !== null && prev.base === trail && sameTrail(prev.trail, next) ? prev : { base: trail, trail: next }))
+    }
+    window.addEventListener(PAGE_TRAIL_EVENT, onTrail)
+    return () => window.removeEventListener(PAGE_TRAIL_EVENT, onTrail)
+  }, [eventId, trail])
+  return live !== null && live.base === trail ? live.trail : trail
+}
+
 export function useLiveTrail(target: TrailTarget, eventId: string, trail: BreadcrumbTrail): BreadcrumbTrail {
   // 실시간으로 받은 경로는 **어느 props 위에서 받았는지**와 함께 둔다 — 새 props(서버가 다시 그렸다)가 오면 그쪽이 더 새롭다.
   const [live, setLive] = useState<{ readonly base: BreadcrumbTrail; readonly trail: BreadcrumbTrail } | null>(null)
