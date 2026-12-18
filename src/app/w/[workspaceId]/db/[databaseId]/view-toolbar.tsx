@@ -71,7 +71,7 @@ import { TYPE_ICON, type PeopleNames } from './cell-view'
 import { BucketControls, FIELD, Popover, SubGroupDetail } from './group-controls'
 import { PeopleValue } from './people-value'
 import { RelationValue } from './relation-value'
-import { ViewSearch } from './view-search'
+import { ViewSearch } from './view-search-box'
 import { GALLERY_ASPECTS, GALLERY_COVERS, GALLERY_SIZES, type GalleryLayout } from '@/lib/database/gallery'
 import { OPEN_PAGES_IN, openPagesInLabel, type OpenPagesIn } from '@/lib/database/open-pages'
 import {

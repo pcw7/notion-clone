@@ -188,7 +188,7 @@ export function ViewTabs({
     setBusy(true)
     setError(null)
     const result = lastOfSource
-      ? await api.trashDataSource(workspaceId, current.dataSourceId)
+      ? await (await import('./table-api-admin')).trashDataSource(workspaceId, current.dataSourceId)
       : await api.deleteView(workspaceId, current.id)
     setBusy(false)
     if (!result.ok) {

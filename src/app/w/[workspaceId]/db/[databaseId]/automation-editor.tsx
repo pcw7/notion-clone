@@ -23,7 +23,8 @@ import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 import { isComplete, operatorsOf, ruleFor, withOperator, type FilterRule, type RuleColumn } from '@/lib/database/filter-draft'
 import { isAutomationTriggerType } from '@/lib/database/property-types'
 import { isOrCondition, MAX_OR_LEAVES, type TriggerMode } from '@/lib/automation/trigger-judge'
-import * as api from './table-api'
+import type * as api from './table-api'
+import * as automationApi from './table-api-automation'
 import { ActionListEditor, toAction, toDraft, type ActionDraft } from './action-editor'
 import { RuleValue } from './view-toolbar'
 
@@ -106,7 +107,7 @@ export function AutomationEditor({
     }
     setBusy(true)
     setError(null)
-    const saved = await api.saveDbAutomation(workspaceId, dataSourceId, initial?.id ?? null, {
+    const saved = await automationApi.saveDbAutomation(workspaceId, dataSourceId, initial?.id ?? null, {
       name: name.trim(),
       triggers: triggers.map(toTrigger),
       triggerMode,
@@ -338,7 +339,7 @@ export function AutomationEditor({
           initial === null
             ? undefined
             : async (ref) => {
-                const made = await api.createDbAutomationWebhookKey(workspaceId, dataSourceId, initial.id, ref)
+                const made = await automationApi.createDbAutomationWebhookKey(workspaceId, dataSourceId, initial.id, ref)
                 if (made.ok) onKeyMade?.(initial.id, ref, made.value.signedAt) // 저장하지 않고 닫아도 목록이 만든 날을 안다
                 return made
               }

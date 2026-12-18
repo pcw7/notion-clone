@@ -52033,6 +52033,7 @@ async function main() {
         if (!upgraded.ok) throw new Error(`내용 편집 권한을 주지 못했다: ${JSON.stringify(upgraded)}`)
         await openDb()
         await openList()
+        await waitFor(has(LINE_BOX), 8000) // 🔁 요약 줄은 지연 로드다(BD-5) — 목록의 행보다 한 박자 늦게 선다
         const editorView = await evaluate(`(() => { const l = document.querySelector(${JSON.stringify(LINE_BOX)})
           return { paused: l?.dataset.paused ?? null, text: l?.textContent ?? null, more: document.querySelectorAll('[data-testid="db-new-template-more"]').length } })()`)
         check('★ 내용 편집(행은 만들지만 구조는 못 고친다) — `New ▾` 에 🔁 요약 · 멈춘 까닭이 보이고 `•••`(반복…)는 없다',
@@ -52046,6 +52047,7 @@ async function main() {
         await openDb()
         await evaluate(`document.documentElement.dataset.theme = 'dark'`)
         await openList()
+        await waitFor(has(LINE_BOX), 8000)
         const pausedInList = await evaluate(`document.querySelector(${JSON.stringify(LINE_BOX)})?.dataset.paused ?? null`)
         const narrow = mustOpen('375px', await openEditor())
         const editorPaused = await textOf('[data-testid="db-template-repeat-editor-paused"]')

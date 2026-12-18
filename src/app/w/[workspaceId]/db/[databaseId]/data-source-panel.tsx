@@ -38,6 +38,7 @@ import Link from '@/app/link'
 import { useRouter } from 'next/navigation'
 
 import * as api from './table-api'
+import * as adminApi from './table-api-admin'
 import type { DatabaseListItem } from '@/lib/database/database'
 
 const UNTITLED = '제목 없음'
@@ -108,7 +109,7 @@ export function DataSourcePanel(props: {
   const trash = async (source: DataSourceEntry) => {
     setBusy(true)
     setError(null)
-    const trashed = await api.trashDataSource(workspaceId, source.id)
+    const trashed = await adminApi.trashDataSource(workspaceId, source.id)
     setBusy(false)
     if (!trashed.ok) {
       setError(trashed.message)
@@ -131,7 +132,7 @@ export function DataSourcePanel(props: {
   const add = async () => {
     setBusy(true)
     setError(null)
-    const added = await api.addDataSource(workspaceId, databaseId)
+    const added = await adminApi.addDataSource(workspaceId, databaseId)
     setBusy(false)
     if (!added.ok) {
       setError(added.message)
@@ -187,7 +188,7 @@ export function DataSourcePanel(props: {
     if (target === '') return
     setBusy(true)
     setError(null)
-    const linked = await api.attachLinkedSource(workspaceId, databaseId, target)
+    const linked = await adminApi.attachLinkedSource(workspaceId, databaseId, target)
     setBusy(false)
     if (!linked.ok) {
       setError(linked.message)
@@ -201,7 +202,7 @@ export function DataSourcePanel(props: {
   const detach = async (source: DataSourceEntry) => {
     setBusy(true)
     setError(null)
-    const detached = await api.detachLinkedSource(workspaceId, databaseId, source.id)
+    const detached = await adminApi.detachLinkedSource(workspaceId, databaseId, source.id)
     setBusy(false)
     if (!detached.ok) {
       setError(detached.message)
@@ -216,7 +217,7 @@ export function DataSourcePanel(props: {
 
   const rename = async (source: DataSourceEntry, name: string): Promise<boolean> => {
     setError(null)
-    const renamed = await api.renameDataSource(workspaceId, source.id, name)
+    const renamed = await adminApi.renameDataSource(workspaceId, source.id, name)
     if (!renamed.ok) {
       setError(renamed.message)
       return false

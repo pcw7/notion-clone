@@ -45,8 +45,12 @@ import { UNTITLED_TEMPLATE, type DefaultTemplate } from '@/lib/database/new-row'
 import * as api from './table-api'
 import { PageIconView } from '../../page-icon-view'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
-import { TemplateRepeatLine } from './template-repeat-line'
+import dynamic from 'next/dynamic'
 import { TemplateRepeatEditorLazy } from './template-repeat-lazy'
+
+// 🔁 요약 줄(BD-5) — 목록을 연 뒤 템플릿 목록이 온 다음에야 선다. 요약 서식 모듈(`repeat-summary`)을 처음 화면에 싣지 않고, 목록을 여는 순간 받기 시작한다
+const loadRepeatLine = () => import('./template-repeat-line').then((m) => m.TemplateRepeatLine)
+const TemplateRepeatLine = dynamic(loadRepeatLine, { ssr: false })
 
 export function NewRowMenu(props: {
   workspaceId: string
@@ -135,6 +139,7 @@ export function NewRowMenu(props: {
       return
     }
     setOpen(true)
+    void loadRepeatLine().catch(() => undefined)
     setTemplates(null)
     setError(null)
     setMoreFor(null)

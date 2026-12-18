@@ -16,7 +16,6 @@
  * 검색어는 요청마다 서버가 다시 다듬는다(`normalizeSearch`) — 여기서 자르는 것은 화면 편의일 뿐이다.
  */
 
-import { useEffect, useRef, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 
 /** 치다가 이만큼 쉬면 검색한다 — 04 *"디바운스(200~300ms)"*. */
@@ -36,98 +35,7 @@ export function useSetSearch(): (next: string | null) => void {
   }
 }
 
-/**
- * 도구줄의 검색 칸. 검색어가 없으면 "검색" 버튼만, 누르면 입력 칸이 열린다. `Esc` 나 `×` 는 지우고 닫는다. 뷰를 바꾸면(탭) 새로 선다
- * (`key` — 부르는 쪽이 뷰 id 를 준다).
- */
-export function ViewSearch({ search }: { search: string | null }) {
-  const setSearch = useSetSearch()
-  const [open, setOpen] = useState(search !== null)
-  const [draft, setDraft] = useState(search ?? '')
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  // 바깥에서 지워졌으면(결과 없음의 "검색어 지우기") 칸도 비우고 닫는다. 치는 중에 비운 것(칸이 이미 비었다)은 그대로 열어 둔다 —
-  // 서버의 답이 치는 것보다 늦게 와도 칸의 글자를 되돌리지 않으려고 "null 이 되었고 칸에 글자가 있다"만 본다.
-  const [seen, setSeen] = useState(search)
-  if (search !== seen) {
-    setSeen(search)
-    if (search === null && draft.trim() !== '') {
-      setDraft('')
-      setOpen(false)
-    }
-  }
-
-  useEffect(
-    () => () => {
-      if (timer.current !== null) clearTimeout(timer.current)
-    },
-    [],
-  )
-
-  const schedule = (value: string) => {
-    if (timer.current !== null) clearTimeout(timer.current)
-    timer.current = setTimeout(() => setSearch(value), SEARCH_DEBOUNCE_MS)
-  }
-
-  const clear = () => {
-    if (timer.current !== null) clearTimeout(timer.current)
-    setDraft('')
-    setOpen(false)
-    if (search !== null) setSearch(null)
-  }
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        data-testid="db-search-button"
-        aria-label="이 뷰에서 검색"
-        onClick={() => {
-          setOpen(true)
-          requestAnimationFrame(() => inputRef.current?.focus())
-        }}
-        className="rounded px-2 py-1 text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-      >
-        검색
-      </button>
-    )
-  }
-
-  return (
-    <span className="flex items-center gap-1 rounded border border-neutral-300 px-1 dark:border-neutral-700">
-      <input
-        ref={inputRef}
-        type="search"
-        data-testid="db-search-input"
-        aria-label="이 뷰에서 검색"
-        placeholder="제목 · 글 · 선택에서 찾기"
-        value={draft}
-        autoFocus
-        onChange={(e) => {
-          setDraft(e.target.value)
-          schedule(e.target.value)
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            clear()
-          }
-        }}
-        className="w-48 bg-transparent px-1 py-1 text-sm outline-none [&::-webkit-search-cancel-button]:hidden"
-      />
-      <button
-        type="button"
-        data-testid="db-search-clear"
-        aria-label="검색 지우기"
-        onClick={clear}
-        className="px-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
-      >
-        ×
-      </button>
-    </span>
-  )
-}
+// 도구줄의 검색 칸(`ViewSearch`)은 `view-search-box.tsx` 로 떼었다(BD-5) — 이 파일은 표 · 보드가 처음 화면에서 쓰는 것만 둔다.
 
 /**
  * 검색에 맞는 행이 없을 때 — 04 *"매칭 0건 → '검색 결과 없음 + 검색어 지우기' 안내. 빈 테이블만 보이면 필터 버그로 오인된다."*

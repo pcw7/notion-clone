@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from 'react'
 
-import * as api from './table-api'
+import * as api from './table-api-admin'
 import { ActionListEditor, toAction, toDraft, type ActionDraft } from './action-editor'
 import { buttonDisabledMessage } from './button-messages'
 

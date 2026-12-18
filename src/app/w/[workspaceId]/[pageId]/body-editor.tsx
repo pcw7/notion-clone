@@ -85,13 +85,13 @@ import { PresenceStack } from './presence-stack'
 import { customEmojiImagePath, DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { searchCustomEmoji } from '@/lib/emoji/custom-emoji-rules'
 import { closeEmojiMenu, emojiMenuState, insertCustomEmoji, replaceColonEmoji } from '@/lib/editor/emoji-menu'
-import { BlockGutter } from './block-gutter'
 import type { FormatToolbarAt } from './format-toolbar'
 import type { DatabaseListItem } from '@/lib/database/database'
 import type { AiEntry } from '@/lib/ai/usage'
 import {
   AiAskBarLazy,
   AiEditBarLazy,
+  BlockGutterLazy as BlockGutter,
   ButtonBlockSettingsLazy,
   CodeCaptionEditorLazy,
   CodeLanguageMenuLazy,

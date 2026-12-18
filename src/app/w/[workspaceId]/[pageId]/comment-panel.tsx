@@ -23,14 +23,11 @@
  * 맥락이 그 자리에 있기 때문이다. 마지막 살아 있는 코멘트를 지우면 스레드째 사라진다(서버가 한다).
  */
 
-import { NARROW_POPOVER, TOPBAR_BUTTON } from '../topbar-style'
 import { PersonAvatar } from '@/app/person-avatar'
 import { useCallback, useEffect, useState } from 'react'
 
 import dynamic from 'next/dynamic'
 import type { EmojiLabel, ReactionView } from './comment-reactions'
-// 여는 이벤트는 따로 둔다(BD-1) — 본문 편집기가 이 패널 모듈 전체를 끌고 오지 않게
-import { COMMENT_FOCUS_EVENT as FOCUS_EVENT, COMMENT_FOCUS_MANY_EVENT as FOCUS_MANY_EVENT } from './comment-events'
 import { overlapMessages, previewOf } from '@/lib/comment/overlap-messages'
 import { withViaApi } from '@/lib/api/via-api'
 import Link from '@/app/link'
@@ -39,6 +36,9 @@ import { DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { CommentField, type FieldValue } from './comment-field'
 import { draftToRuns, runsToDraft } from '@/lib/comment/comment-draft'
 import { mentionTarget, type MentionTarget, type RichTextRun } from '@/lib/contracts/rich-text'
+
+/** 본문에서 눌러 들어온 스레드(들) — `tick` 이 바뀔 때마다 새 누르기다(`comment-panel-control.tsx` 가 만든다). */
+export type CommentFocus = { readonly tick: number; readonly id: string | null; readonly ids: string[] | null }
 
 // 반응 줄(BD-2) — 패널을 열고 목록이 온 뒤에야 선다 · 단추에 올리거나 패널을 열면 미리 받는다
 const CommentReactions = dynamic(() => import('./comment-reactions').then((m) => m.CommentReactions))
@@ -95,26 +95,25 @@ const runsOf = (v: FieldValue): RichTextRun[] => draftToRuns(v.text, v.mentions)
 
 const when = (iso: string): string => new Date(iso).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })
 
-export function CommentPanel({
+export function CommentPanelBody({
   workspaceId,
   pageId,
-  initialOpenCount,
-  showToggle = true,
+  resolved,
+  setResolved,
+  focus,
+  onOpenCount,
 }: {
   workspaceId: string
   pageId: string
-  /** 열린 스레드 수 — **서버가 그려서 준다.** 버튼에 수를 띄우려고 열기 전에 한 번 읽는 것을 없앤다. */
-  initialOpenCount: number
-  /**
-   * 머리의 "코멘트" 단추를 세운다 — 행 페이지의 레이아웃이 토론을 끄면 거짓이다(3b-2 · F-16-10). 꺼도 창은 남는다 — 본문의 코멘트 표시를
-   * 누르면 그 스레드로 열린다(16 *"알림 클릭으로 진입할 때는 영역을 강제 표시"* 와 같은 예외 · 코멘트는 그대로다).
-   */
-  showToggle?: boolean
+  /** 열림 / 해결됨 탭 — 단추 쪽(`comment-panel-control.tsx`)이 쥔다(닫았다 열어도 남고 · 본문의 코멘트 표시가 열림으로 돌린다). */
+  resolved: boolean
+  setResolved: (next: boolean) => void
+  /** 본문에서 눌러 들어온 스레드(들) — `tick` 이 바뀔 때마다 새 누르기다. */
+  focus: CommentFocus
+  /** 열린 스레드 수를 새로 읽었다 — 단추의 수가 따라간다. */
+  onOpenCount: (count: number) => void
 }) {
-  const [open, setOpen] = useState(false)
-  const [resolved, setResolved] = useState(false)
   const [state, setState] = useState<PanelState | null>(null)
-  const [openCount, setOpenCount] = useState(initialOpenCount)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<FieldValue>(EMPTY_FIELD)
@@ -128,9 +127,17 @@ export function CommentPanel({
   /** 데이터베이스인 멘션(DM-2) — id → 아이콘(없으면 null · 표 글리프). 서버가 볼 수 있는 표만 말한다. */
   const [databases, setDatabases] = useState<Record<string, PageIcon | null>>({})
   /** 본문에서 눌러 들어온 스레드 — 테두리로 표시하고 그리로 스크롤한다. */
-  const [focused, setFocused] = useState<string | null>(null)
+  const [focused, setFocused] = useState<string | null>(focus.id)
   /** 겹친 하이라이트를 눌렀을 때 그 자리의 스레드들(HL-1) — 하나만 열면 null. */
-  const [choices, setChoices] = useState<string[] | null>(null)
+  const [choices, setChoices] = useState<string[] | null>(focus.ids)
+  // 패널이 열려 있는 동안 본문의 표시를 또 누르면 새 누르기다 — 렌더 중에 맞춘다(효과 안의 동기 setState 는 렌더를 연쇄시킨다)
+  const [seenTick, setSeenTick] = useState(focus.tick)
+  if (seenTick !== focus.tick) {
+    setSeenTick(focus.tick)
+    setFocused(focus.id)
+    setChoices(focus.ids)
+    setError(null)
+  }
 
   const pageUrl = `/api/workspaces/${workspaceId}/pages/${pageId}/discussions`
   const actionUrl = `/api/workspaces/${workspaceId}/discussions`
@@ -151,52 +158,41 @@ export function CommentPanel({
         }
         const data = (await res.json()) as PanelState
         setState(data)
-        if (!wantResolved) setOpenCount(data.discussions.length)
+        if (!wantResolved) onOpenCount(data.discussions.length)
       } catch {
         setError('연결에 실패했습니다.')
       }
     },
-    [pageUrl],
+    [pageUrl, onOpenCount],
   )
 
+  // 몸은 패널을 연 순간에야 마운트된다(BD-5) — 마운트가 목록을 읽는다(열 때 읽는다 · 패널을 안 여는 사람에게 질의를 돌리지 않는다).
+  // 탭을 바꾸거나 본문의 코멘트 표시를 누르면(`focus.tick`) 다시 읽는다. 목록이 오기 전에 반응 줄의 청크도 받아 둔다(BD-2).
   useEffect(() => {
-    if (!open) return
-    // 목록이 오기 전에 반응 줄의 청크를 받아 둔다(BD-2)
     prefetchReactions()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
-
-  // 본문의 하이라이트를 누르면 열린 목록에서 그 스레드를 보여준다.
+  }, [])
   useEffect(() => {
-    const onFocus = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail
-      setOpen(true)
-      setResolved(false)
-      setFocused(id)
-      setChoices(null)
-      setError(null)
-      void load(false)
-    }
-    const onFocusMany = (e: Event) => {
-      const ids = (e as CustomEvent<string[]>).detail
-      setOpen(true)
-      setResolved(false)
-      setFocused(ids[0] ?? null)
-      setChoices(ids)
-      setError(null)
-      void load(false)
-    }
-    window.addEventListener(FOCUS_EVENT, onFocus)
-    window.addEventListener(FOCUS_MANY_EVENT, onFocusMany)
+    let alive = true
+    void (async () => {
+      let data: PanelState | null = null
+      let failure: string | null = null
+      try {
+        const res = await fetch(`${pageUrl}?resolved=${resolved}`)
+        if (res.ok) data = (await res.json()) as PanelState
+        else failure = '코멘트를 불러오지 못했습니다.'
+      } catch {
+        failure = '연결에 실패했습니다.'
+      }
+      if (!alive) return
+      if (data !== null) {
+        setState(data)
+        if (!resolved) onOpenCount(data.discussions.length)
+      } else if (failure !== null) setError(failure)
+    })()
     return () => {
-      window.removeEventListener(FOCUS_EVENT, onFocus)
-      window.removeEventListener(FOCUS_MANY_EVENT, onFocusMany)
+      alive = false
     }
-  }, [load])
+  }, [pageUrl, resolved, focus.tick, onOpenCount])
 
   const send = useCallback(
     async (url: string, body: unknown, method = 'POST'): Promise<boolean> => {
@@ -298,42 +294,15 @@ export function CommentPanel({
       )
     })
 
-  const showFilter = async (wantResolved: boolean) => {
+  const showFilter = (wantResolved: boolean) => {
     setResolved(wantResolved)
     setReplyTo(null)
     setEditing(null)
-    await load(wantResolved)
+    // 목록은 위의 효과가 `resolved` 가 바뀐 것을 보고 다시 읽는다
   }
 
   return (
-    <div className="relative">
-      {(showToggle || open) && (
-        <button
-          type="button"
-          data-testid="comment-panel-toggle"
-          onClick={() => {
-            const next = !open
-            setOpen(next)
-            if (next) {
-              setError(null)
-              void load(resolved)
-            }
-          }}
-          aria-expanded={open}
-          onPointerEnter={prefetchReactions}
-          onFocus={prefetchReactions}
-          className={TOPBAR_BUTTON}
-        >
-          코멘트{openCount > 0 ? ` ${openCount}` : ''}
-        </button>
-      )}
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label="코멘트"
-          className={`absolute right-0 z-20 mt-2 flex max-h-[32rem] w-96 flex-col gap-3 overflow-y-auto popover-surface p-4 ${NARROW_POPOVER} max-md:max-h-[calc(100dvh-4.5rem)]`}
-        >
+    <>
           <div className="flex items-center justify-between gap-2">
             <div className="flex gap-1" role="group" aria-label="코멘트 필터">
               {[
@@ -344,7 +313,7 @@ export function CommentPanel({
                   key={tab.label}
                   type="button"
                   aria-pressed={resolved === tab.value}
-                  onClick={() => void showFilter(tab.value)}
+                  onClick={() => showFilter(tab.value)}
                   className={`rounded px-2 py-1 text-xs ${
                     resolved === tab.value
                       ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'
@@ -619,9 +588,7 @@ export function CommentPanel({
               이 페이지에 코멘트를 쓸 권한이 없습니다.
             </p>
           )}
-        </div>
-      )}
-    </div>
+    </>
   )
 }
 

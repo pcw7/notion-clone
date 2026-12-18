@@ -20,7 +20,6 @@
  * "이제 이 페이지는 따로 관리됩니다".
  */
 
-import { NARROW_POPOVER, TOPBAR_BUTTON } from '../topbar-style'
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
@@ -114,21 +113,17 @@ async function readAccess(url: string): Promise<AccessState | string> {
   }
 }
 
-export function SharePanel({
+export function SharePanelBody({
   workspaceId,
   pageId,
-  initialOpen = false,
   kind = 'page',
 }: {
   workspaceId: string
   pageId: string
   /** 페이지 · 데이터베이스(6f-1) — 고를 수 있는 레벨과 웹 게시 절이 갈린다. */
   kind?: 'page' | 'database'
-  /** 연 채로 시작한다 — 인박스의 접근 요청 줄이 `?share=1` 로 데려올 때(7e-1). */
-  initialOpen?: boolean
 }) {
   const router = useRouter()
-  const [open, setOpen] = useState(initialOpen)
   const [state, setState] = useState<AccessState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -158,10 +153,9 @@ export function SharePanel({
     else setState(read)
   }, [url])
 
-  // 연 채로 왔으면(인박스 → `?share=1`) 첫 목록은 효과가 읽는다 — 클릭이 없었으므로. 그 뒤는 여느 때처럼 클릭이 읽는다.
+  // 몸은 패널을 연 순간에야 마운트된다(BD-5) — 첫 목록은 마운트가 읽는다. 패널을 안 여는 사람에게 ACL 질의를 돌릴 이유가 없는 것은 그대로다.
   // 상태는 응답이 온 뒤에만 바꾼다(효과 안의 동기 setState 는 렌더를 연쇄시킨다 — `react-hooks/set-state-in-effect`).
   useEffect(() => {
-    if (!initialOpen) return
     let cancelled = false
     void readAccess(url).then((read) => {
       if (cancelled) return
@@ -171,21 +165,12 @@ export function SharePanel({
     return () => {
       cancelled = true
     }
-  }, [initialOpen, url])
+  }, [url])
 
-  // 열리면 게시 · 접근 절의 청크를 받기 시작한다 — 목록을 읽는 동안 들어온다(BD-1)
+  // 마운트(= 연 순간)에 게시 · 접근 절의 청크를 받기 시작한다 — 목록을 읽는 동안 들어온다(BD-1). Esc 로 닫는 것은 단추 쪽(`share-panel-control.tsx`)이 쥔다.
   useEffect(() => {
-    if (open) prefetchSections(kind)
-  }, [open, kind])
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+    prefetchSections(kind)
+  }, [kind])
 
   /** 한 번의 조작 = 한 번 이상의 요청. 하나라도 실패하면 거기서 멈추고 알린다. */
   const run = useCallback(
@@ -324,32 +309,7 @@ export function SharePanel({
   }
 
   return (
-    <div className="relative">
-      <button
-        type="button"
-        // 열 때 읽는다. 효과(useEffect)가 아니라 **이 클릭**이 부르는 것이 맞다 —
-        // 패널을 안 여는 사람에게 ACL 질의를 돌릴 이유가 없다.
-        onClick={() => {
-          const next = !open
-          setOpen(next)
-          if (next) {
-            setError(null)
-            setNotice(null)
-            void load()
-          }
-        }}
-        aria-expanded={open}
-        className={TOPBAR_BUTTON}
-      >
-        공유
-      </button>
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label="공유 설정"
-          className={`absolute right-0 z-20 mt-2 w-96 popover-surface p-4 ${NARROW_POPOVER} max-md:max-h-[calc(100dvh-4.5rem)] max-md:overflow-y-auto`}
-        >
+    <>
           {state === null && !error && <p className="text-sm text-neutral-500">불러오는 중…</p>}
 
           {state !== null && (
@@ -612,8 +572,6 @@ export function SharePanel({
               {notice}
             </p>
           )}
-        </div>
-      )}
-    </div>
+    </>
   )
 }
