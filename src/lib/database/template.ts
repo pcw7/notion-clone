@@ -591,3 +591,28 @@ export async function readLiveTemplate(
   )
   return found === null ? null : readRow(tx, templateId)
 }
+
+/**
+ * 템플릿 편집 화면과 그 경로 API(ST-6)가 **같이 지나는** 문 — 이 id 가 이 데이터베이스의, 이 사람이 열 수 있는, 살아 있는 템플릿인가.
+ *
+ * 템플릿은 **data source** 의 것이다(`page.data_source_id`). 데이터베이스가 data source 를 여럿 가지면(8e-1) 첫 뷰의 것이 아닐 수 있다 —
+ * 템플릿 자신의 data source 가 이 데이터베이스에 붙어 있고 원본도 볼 수 있어야 한다(2l-2). "만들기만"(6f-2b-1)은 표의 머리를 열지만
+ * 템플릿은 표를 보는 사람의 것이다(`canViewAllRows`). 하나라도 어긋나면 null — 없는 것과 같다(존재를 새지 않는다).
+ */
+export async function openTemplateOfDatabase(
+  ctx: SessionContext,
+  database: {
+    readonly dataSources: readonly { readonly id: string; readonly readable: boolean }[]
+    readonly access: { readonly canViewAllRows: boolean }
+  },
+  templateId: string,
+): Promise<{ readonly dataSourceId: string; readonly template: RowSummary } | null> {
+  if (!database.access.canViewAllRows || !isUuid(templateId)) return null
+  const source = await withReadTransaction((tx) =>
+    tx.queryMaybe<{ data_source_id: string }>(`SELECT data_source_id FROM page WHERE id = $1`, [templateId]),
+  )
+  if (source === null || !database.dataSources.some((ds) => ds.id === source.data_source_id && ds.readable)) return null
+  const dataSourceId = source.data_source_id
+  const template = await withReadTransaction((tx) => readLiveTemplate(tx, ctx, dataSourceId, templateId))
+  return template === null ? null : { dataSourceId, template }
+}

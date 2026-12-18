@@ -13,6 +13,25 @@
 
 import { sameTrail, type BreadcrumbTrail } from '../block/breadcrumb.ts'
 
+/** 경로를 묻는 화면 — 페이지(ST-5) · 데이터베이스 · 템플릿 편집(ST-6). */
+export type TrailTarget =
+  | { readonly kind: 'page'; readonly workspaceId: string; readonly pageId: string }
+  | { readonly kind: 'database'; readonly workspaceId: string; readonly databaseId: string }
+  | { readonly kind: 'template'; readonly workspaceId: string; readonly databaseId: string; readonly templateId: string }
+
+/** 화면마다 묻는 주소 — 한 곳에서 고른다. */
+export function trailUrlOf(target: TrailTarget): string {
+  const base = `/api/workspaces/${target.workspaceId}`
+  switch (target.kind) {
+    case 'page':
+      return `${base}/pages/${target.pageId}/trail`
+    case 'database':
+      return `${base}/databases/${target.databaseId}/trail`
+    case 'template':
+      return `${base}/databases/${target.databaseId}/trail?template=${target.templateId}`
+  }
+}
+
 export type TrailRefresher = {
   /** 한 번 묻는다 — 이미 묻는 중이면 끝난 뒤 한 번 더. 끝나면(다시 묻기까지) 이행한다. */
   readonly run: () => Promise<void>
@@ -30,17 +49,17 @@ async function askTrail(fetchImpl: typeof fetch, url: string): Promise<Breadcrum
 }
 
 export function createTrailRefresher(input: {
-  readonly workspaceId: string
-  readonly pageId: string
+  /** 어느 화면의 경로인가 — 페이지 · 데이터베이스 · 템플릿(`trailUrlOf`). */
+  readonly target: TrailTarget
   /** 지금 그려 둔 경로. */
   readonly current: () => BreadcrumbTrail
   /** 다른 경로를 받았을 때 — 화면에 알린다. */
   readonly publish: (trail: BreadcrumbTrail) => void
   readonly fetchImpl?: typeof fetch
 }): TrailRefresher {
-  const { workspaceId, pageId, current, publish } = input
+  const { target, current, publish } = input
   const fetchImpl = input.fetchImpl ?? fetch
-  const url = `/api/workspaces/${workspaceId}/pages/${pageId}/trail`
+  const url = trailUrlOf(target)
   let running: Promise<void> | null = null
   let again = false
 

@@ -11,11 +11,13 @@
  */
 
 import { getPage, listAncestors, type PageDetail, type PageSummary } from './page.ts'
-import { breadcrumbTrail, rowTrail, type BreadcrumbTrail } from './breadcrumb.ts'
+import { breadcrumbTrail, databaseTrail, rowTrail, templateTrail, type BreadcrumbTrail } from './breadcrumb.ts'
+import { getDatabase, listDatabaseAncestors } from '../database/database.ts'
+import { openTemplateOfDatabase } from '../database/template.ts'
 import { readRowPage, type RowPage } from '../database/row-page.ts'
 import { getTeamspace } from '../workspace/teamspace.ts'
 import type { SessionContext } from '../auth/session-context.ts'
-import type { BlockId } from '../ids.ts'
+import { isUuid, type BlockId } from '../ids.ts'
 
 type TrailTeamspace = { readonly id: string; readonly name: string; readonly icon: string | null } | null
 
@@ -55,6 +57,40 @@ export async function readTrailTeamspace(ctx: SessionContext, teamspaceId: strin
   if (teamspaceId === null) return null
   const found = await getTeamspace(ctx, teamspaceId)
   return found.ok ? { id: found.value.id, name: found.value.name, icon: found.value.icon } : null
+}
+
+/**
+ * 데이터베이스 화면의 경로 (ST-6) — 워크스페이스 · 그 데이터베이스가 놓인 페이지들(볼 수 있는 것만) · 이 데이터베이스.
+ * 데이터베이스 화면은 같은 읽기(`getDatabase` · `listDatabaseAncestors`)를 이미 하고 같은 `databaseTrail` 로 묶는다 — 이 함수는 API 용으로 그 둘을
+ * 스스로 읽는다(화면의 읽기는 늘지도 직렬이 되지도 않는다). 볼 수 없는 데이터베이스면 null(404).
+ */
+export async function loadDatabaseTrail(ctx: SessionContext, databaseId: string): Promise<BreadcrumbTrail | null> {
+  if (!isUuid(databaseId)) return null
+  const database = await getDatabase(ctx, databaseId)
+  if (!database.ok) return null
+  const ancestors = await listDatabaseAncestors(ctx, databaseId)
+  return databaseTrail({
+    workspaceId: ctx.workspaceId,
+    ancestors,
+    database: { id: databaseId, name: database.value.name, icon: database.value.icon },
+  })
+}
+
+/**
+ * 템플릿 편집 화면의 경로 (ST-6) — 워크스페이스 · 그 데이터베이스 · 템플릿. 화면과 **같은 문**(`openTemplateOfDatabase`)을 지난다:
+ * 표를 보는 사람만 · 이 데이터베이스에 붙은 소스의 살아 있는 템플릿만. 하나라도 어긋나면 null(404).
+ */
+export async function loadTemplateTrail(ctx: SessionContext, databaseId: string, templateId: string): Promise<BreadcrumbTrail | null> {
+  if (!isUuid(databaseId) || !isUuid(templateId)) return null
+  const database = await getDatabase(ctx, databaseId)
+  if (!database.ok) return null
+  const opened = await openTemplateOfDatabase(ctx, database.value, templateId)
+  if (opened === null) return null
+  return templateTrail({
+    workspaceId: ctx.workspaceId,
+    database: { id: databaseId, name: database.value.name, icon: database.value.icon },
+    templateId: opened.template.id,
+  })
 }
 
 /** 이 사람이 지금 보는 경로 — 이 페이지를 볼 수 없으면(없다 · 지웠다 · 권한이 없다) null. */
