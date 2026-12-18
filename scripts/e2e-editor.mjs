@@ -36884,11 +36884,11 @@ async function main() {
       check('새 부모를 펴면 그 밑에 선다', await waitFor(`${shapeJs} === '가:0|나:0|옮길 것:1|나의 것:1|다:0'`, 10000), await evaluate(shapeJs))
     } catch (thrown) { await sectionThrew(thrown) } }
 
-    if (sectionIf('하위 항목 트리의 행 끌기 (RD-1 · F-04-01)')) { try {
+    if (sectionIf('하위 항목 트리의 행 끌기 (DT-1 · F-04-01)')) { try {
       // 하위 항목을 켠 표(A[a1 · a2] · B · C)에서 손잡이로 ① a2 를 a1 위로 → 서버의 자식 차례 a2 · a1 ② C 를 A 의 가운데로 → C 의 상위 항목이
       // A(서버) · 트리에서 A 밑 ③ a1 을 최상위 B 앞으로 꺼낸다 → 상위 항목 비움 · 차례 ④ A 를 자기 자식 위로 끌면 가이드가 없고 놓아도 그대로
       // ⑤ A 를 끌면 펼친 자식이 함께 끌리고 놓은 뒤에도 A 밑 ⑥ Alt+↑ 는 형제 사이로(첫 형제에서 멈춘다) · 볼 수만 있는 사람 · 정렬이 걸린 뷰는
-      // 손잡이가 없다. 정본 §3.6 [보강 RD-1]. 자기 데이터를 스스로 만든다(API).
+      // 손잡이가 없다. 정본 §3.6 [보강 DT-1]. 자기 데이터를 스스로 만든다(API).
       const stamp = Date.now()
       const api = async (method, path, body, headers = authed) => {
         const r = await fetch(`${BASE}/api/workspaces/${workspaceId}${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })

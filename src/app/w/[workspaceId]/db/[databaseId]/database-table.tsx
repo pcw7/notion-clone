@@ -187,7 +187,7 @@ import {
   stepTarget,
   type RowBox,
 } from '@/lib/database/row-drag'
-// 하위 항목 트리의 끌기 규칙(RD-1)은 트리를 고칠 수 있을 때만 받는다 — 처음 받는 JS 에 넣지 않는다(아래 `treeDrop`)
+// 하위 항목 트리의 끌기 규칙(DT-1)은 트리를 고칠 수 있을 때만 받는다 — 처음 받는 JS 에 넣지 않는다(아래 `treeDrop`)
 import type { SubItemDrop, TreeDropMark, TreeRowBox } from '@/lib/database/sub-item-drop'
 import { GroupLanesContext, GroupSyncContext, type GroupLane } from './group-lanes'
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
@@ -656,7 +656,7 @@ export function DatabaseTable(props: {
       (event.key === 'ArrowUp' || event.key === 'ArrowDown')
     ) {
       event.preventDefault()
-      // 하위 항목 트리(RD-1)는 형제 사이로만 — 첫 · 끝 형제에서 멈춘다(부모를 넘지 않는다). 규칙을 아직 받지 못했으면 이 키는 흘려보낸다
+      // 하위 항목 트리(DT-1)는 형제 사이로만 — 첫 · 끝 형제에서 멈춘다(부모를 넘지 않는다). 규칙을 아직 받지 못했으면 이 키는 흘려보낸다
       if (subItems !== null) {
         const rowId = rowsRef.current[before.at.row]?.id
         const tree = treeDrop.current
@@ -2069,7 +2069,7 @@ export function DatabaseTable(props: {
   // ── 행 끌기(10n-60 · F-04-01 · HANDOFF §3.2-296) ──────────────────
   /**
    * 손으로 둔 차례를 바꿀 수 있는가 — 고칠 수 있고 · 정렬이 없고(정렬이 차례를 정한다 · 서버도 `sorted` 로 거부) · 표 · 목록이다. 서버는 이
-   * 뷰의 `row_position('*')` 에 둔다(10n-59). 하위 항목 트리(RD-1)는 끌어서 상위 항목도 바꾸므로 행의 칸을 고칠 수 있어야 한다(`access`).
+   * 뷰의 `row_position('*')` 에 둔다(10n-59). 하위 항목 트리(DT-1)는 끌어서 상위 항목도 바꾸므로 행의 칸을 고칠 수 있어야 한다(`access`).
    */
   // 그룹 덩이(G-2b · 정본 [보강 G-1] ⑦)에서는 덩이 안의 차례 — 보드 열의 자리(`group_key`)라 표의 `'*'` 자리와 따로다(`moveRowTo`)
   // 차례는 이 뷰 안의 자리(`row_position`)라 그릇의 권한이다(N-2).
@@ -2258,7 +2258,7 @@ export function DatabaseTable(props: {
     })
   }
 
-  // ── 하위 항목 트리의 행 끌기(RD-1 · 정본 [보강 RD-1]) ──────────────────
+  // ── 하위 항목 트리의 행 끌기(DT-1 · 정본 [보강 DT-1]) ──────────────────
   /** 트리의 끌기 규칙(`sub-item-drop.ts`) — 트리를 고칠 수 있는 화면에서만 받는다(처음 받는 JS 밖). 받기 전의 끌기 · 키는 표시 없이 흘려보낸다. */
   const treeDrop = useRef<typeof import('@/lib/database/sub-item-drop') | null>(null)
   const treeDragOn = canReorder && subItems !== null
@@ -2302,7 +2302,7 @@ export function DatabaseTable(props: {
     for (let i = at + 1; at >= 0 && i < rows.length && (depthOf.get(rows[i]!.id) ?? 0) > depth; i += 1) draggingWith.add(rows[i]!.id)
   }
   /**
-   * 트리의 행을 그 자리로(RD-1) — 화면을 먼저 그 모양으로 그리고(펼친 자손이 함께 · 자식은 부모 관계로 따라가므로 따로 보내지 않는다) 옮기기
+   * 트리의 행을 그 자리로(DT-1) — 화면을 먼저 그 모양으로 그리고(펼친 자손이 함께 · 자식은 부모 관계로 따라가므로 따로 보내지 않는다) 옮기기
    * 줄에 선다. 부모가 바뀌면 **상위 항목을 먼저** 바꾸고(셀 쓰기와 같은 길 — 권한 · 순환은 서버가 판정한다) 그다음 자리를 둔다
    * (`moveViewRow` — 형제의 차례는 전체 순서의 부분이다). 상위 항목이 거절되면 자리를 보내지 않는다. 어느 쪽이든 거절되면 까닭을 말하고 서버의
    * 트리를 다시 읽는다(되돌리기). 부모가 바뀌었으면 끝나고도 다시 읽는다 — 옛 부모 · 새 부모의 하위 항목 수(토글)가 바뀌었다.
@@ -2377,7 +2377,7 @@ export function DatabaseTable(props: {
         gripDragged.current = true
         setDraggingRow(g.id)
       }
-      // 하위 항목 트리(RD-1) — 앞 · 뒤는 그 깊이의 가로 줄 · 안은 그 줄을 두른다 · 자기 자손 위는 표시가 없다
+      // 하위 항목 트리(DT-1) — 앞 · 뒤는 그 깊이의 가로 줄 · 안은 그 줄을 두른다 · 자기 자손 위는 표시가 없다
       if (subItems !== null) {
         showTreeMark(treeDrop.current?.subItemDropAt(treeBoxes(), g.id, event.clientY, hasMore)?.mark ?? null)
         return
@@ -2528,12 +2528,12 @@ export function DatabaseTable(props: {
           <div
             aria-hidden
             data-testid="db-row-drop-line"
-            // 하위 항목 트리(RD-1)는 놓일 깊이만큼 들인다
+            // 하위 항목 트리(DT-1)는 놓일 깊이만큼 들인다
             style={{ top: (rowLineY ?? laneLineY ?? 0) - 1, left: subItems === null ? 0 : rowLineLeft }}
             className="pointer-events-none absolute right-0 z-10 h-0.5 bg-blue-500"
           />
         )}
-        {/* 하위 항목 트리(RD-1)에서 그 행의 안(마지막 자식)에 놓을 때 — 그 행을 두른다 */}
+        {/* 하위 항목 트리(DT-1)에서 그 행의 안(마지막 자식)에 놓을 때 — 그 행을 두른다 */}
         {rowInside !== null && (
           <div
             aria-hidden
@@ -2675,7 +2675,7 @@ export function DatabaseTable(props: {
                 role="row"
                 data-row-id={row.id}
                 data-depth={subItems === null ? undefined : (depthOf.get(row.id) ?? 0)}
-                // 하위 항목 트리(RD-1)는 끄는 행의 펼친 자손도 함께 끌린다(`with`)
+                // 하위 항목 트리(DT-1)는 끄는 행의 펼친 자손도 함께 끌린다(`with`)
                 data-dragging={draggingRow === row.id ? 'true' : draggingWith.has(row.id) ? 'with' : undefined}
                 // 오른쪽 클릭 — 행 메뉴(RW-1). 칸을 고치는 중 · 글을 쓰는 칸 안이면 브라우저의 메뉴를 둔다
                 onContextMenu={(e) => onRowContextMenu(row.id, e)}
