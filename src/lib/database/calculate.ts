@@ -86,6 +86,9 @@ export type StatsRow = {
   checked: number
   /** 완료 그룹에 든 칸 수(10n-30) — 상태 열에만 센다(그 밖은 0). */
   complete: number
+  /** 할 일 · 진행 중 그룹에 든 칸 수(CG-1) — 상태 열에만(그 밖은 0). */
+  todo?: number
+  in_progress?: number
   /** 다중 선택 열의 칩 수의 합(PT-1). */
   values?: number
 }
@@ -96,7 +99,10 @@ export type StatsRow = {
  *
  * LEFT JOIN 으로 칸이 없는 행(NULL)이 섞여도 같은 답이다 — 세기는 `FILTER` 가, 합 · 평균 · 중앙값 · 최소 · 최대는 집계 함수가 NULL 을 뺀다.
  */
-export function statsJsonSql(v: string, completeIds: string | null = null): string {
+export function statsJsonSql(v: string, groupIds: string | null = null): string {
+  // `groupIds` 는 `StatusGroupIds` 를 담은 jsonb 매개변수(`$n`) — 상태 열에만 완료 · 할 일 · 진행 중 칸을 센다(10n-30 · CG-1)
+  const inGroup = (group: keyof StatusGroupIds): string =>
+    groupIds === null ? '0' : `count(*) FILTER (WHERE ${v}.text_value = ANY(ARRAY(SELECT jsonb_array_elements_text(${groupIds}::jsonb -> '${group}'))))`
   return `json_build_object(
                'filled', count(*) FILTER (WHERE ${v}.num_value IS NOT NULL OR ${v}.text_value IS NOT NULL OR ${v}.date_start IS NOT NULL OR ${v}.bool_value),
                'distinct', count(DISTINCT coalesce(${v}.num_value::text, ${v}.text_value, ${v}.date_start::text)),
@@ -106,21 +112,31 @@ export function statsJsonSql(v: string, completeIds: string | null = null): stri
                'dmin', min(${v}.date_start), 'dmax', max(coalesce(${v}.date_end, ${v}.date_start)),
                'checked', count(*) FILTER (WHERE ${v}.bool_value),
                'values', coalesce(sum(CASE WHEN jsonb_typeof(${v}.value -> 'multi_select') = 'array' THEN jsonb_array_length(${v}.value -> 'multi_select') END), 0),
-               'complete', ${completeIds === null ? '0' : `count(*) FILTER (WHERE ${v}.text_value = ANY(${completeIds}::text[]))`})`
+               'complete', ${inGroup('complete')}, 'todo', ${inGroup('todo')}, 'in_progress', ${inGroup('in_progress')})`
 }
 
+/** 상태 속성의 그룹마다 옵션 id(10n-30 · CG-1) — `statsJsonSql` 이 jsonb 매개변수로 받는다. */
+export type StatusGroupIds = { readonly todo: string[]; readonly in_progress: string[]; readonly complete: string[] }
+export const NO_STATUS_GROUP_IDS: StatusGroupIds = { todo: [], in_progress: [], complete: [] }
+
 /**
- * 상태 속성마다 완료 그룹의 옵션 id(10n-30) — 완료 비율을 셀 열에만 묶는다. 그 밖의 열에 하위 질의를 돌리지 않으려고 질의에 목록을
- * 넣는다(옵션은 한 번에 읽는다 · 그룹은 지금 것이라 옵션을 옮기면 따라온다).
+ * 상태 속성마다 그룹(할 일 · 진행 중 · 완료)의 옵션 id(10n-30 · CG-1) — 완료 비율 · 그룹마다 세기를 셀 열에만 묶는다. 그 밖의 열에
+ * 하위 질의를 돌리지 않으려고 질의에 목록을 넣는다(옵션은 한 번에 읽는다 · 그룹은 지금 것이라 옵션을 옮기면 따라온다).
  */
-export async function completeIdsOf(tx: Tx, statusPropertyIds: readonly string[]): Promise<Map<string, string[]>> {
+export async function statusGroupIdsOf(tx: Tx, statusPropertyIds: readonly string[]): Promise<Map<string, StatusGroupIds>> {
   const options = await readOptionsOf(tx, statusPropertyIds)
-  return new Map(statusPropertyIds.map((id) => [id, (options.get(id) ?? []).filter((o) => o.group === 'complete').map((o) => o.id)]))
+  return new Map(
+    statusPropertyIds.map((id) => {
+      const list = options.get(id) ?? []
+      const of = (g: 'todo' | 'in_progress' | 'complete'): string[] => list.filter((o) => o.group === g).map((o) => o.id)
+      return [id, { todo: of('todo'), in_progress: of('in_progress'), complete: of('complete') }]
+    }),
+  )
 }
 
 /** 행이 하나도 없는 묶음의 통계(보드의 빈 그룹 — `GROUP BY` 가 줄을 내지 않는다). */
 export const EMPTY_STATS_ROW: StatsRow = {
-  filled: 0, distinct: 0, sum: null, avg: null, median: null, min: null, max: null, dmin: null, dmax: null, checked: 0, complete: 0,
+  filled: 0, distinct: 0, sum: null, avg: null, median: null, min: null, max: null, dmin: null, dmax: null, checked: 0, complete: 0, todo: 0, in_progress: 0,
 }
 
 /** `statsJsonSql` 의 JSON 한 줄 + 그 묶음의 행 수 → `ColumnStats`. */
@@ -139,6 +155,8 @@ export function columnStatsOf(total: number, s: StatsRow): ColumnStats {
     dateMax: s.dmax === null ? null : new Date(s.dmax).toISOString(),
     checked: Number(s.checked),
     complete: Number(s.complete ?? 0),
+    todo: Number(s.todo ?? 0),
+    inProgress: Number(s.in_progress ?? 0),
     values: Number(s.values ?? 0),
   }
 }
@@ -163,7 +181,7 @@ async function readStats(
   // 표시 범위의 층(P-1 ⑤) — 부모만이면 최상위만, 하위만이면 최상위가 아닌 행만 결과다
   const levelPart = level === null ? null : levelSql(level, params)
   // 상태 열의 완료 그룹(10n-30) — 그 열에만 완료 개수를 센다
-  const completeOf = await completeIdsOf(tx, propertyIds.filter((id) => types.get(id) === 'status'))
+  const completeOf = await statusGroupIdsOf(tx, propertyIds.filter((id) => types.get(id) === 'status'))
   const columns = propertyIds.map((id, i) => {
     // 만든 · 고친 시각과 사람(PT-3) — 칸이 없다. 행 페이지 블록의 열을 사이드카 모양(`date_start` · `text_value`)으로 빌려 같은 통계 식을 쓴다
     const type = types.get(id)

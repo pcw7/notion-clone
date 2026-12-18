@@ -3227,6 +3227,18 @@ try {
     await client.query(`INSERT INTO property (id, data_source_id, name, type, order_idx, created_at, updated_at) VALUES ($1, $2, '이름', 'title', 'a0', now(), now())`, [kid, ds])
     await rejectBy('★ 열 집계의 목록 밖 함수 이름 — 다시 건 제약', 'ck_view_property_calculation',
       `INSERT INTO view_property (view_id, property_id, order_idx, calculation) VALUES ($1, $2, 'a0', 'sum_of_squares')`, [viewId, kid])
+    // 0206 (CG-1) — 상태의 그룹마다 세기 · 비율 이름이 목록에 들었다(모르는 이름은 위에서 여전히 거부된다)
+    for (const fn of ['count_per_group', 'percent_per_group']) {
+      await client.query('SAVEPOINT probe')
+      try {
+        await client.query(`INSERT INTO view_property (view_id, property_id, order_idx, calculation) VALUES ($1, $2, 'a0', $3)`, [viewId, kid, fn])
+        await client.query(setGroup, [viewId, group({ property_id: 'n'.repeat(21), function: fn })])
+        ok(`★ ${fn} — 열 집계 · 그룹 머리 계산의 목록에 든다`)
+      } catch (e) {
+        fail(`${fn} 이 거부됐다 (${e.constraint ?? e.code})`)
+      }
+      await client.query('ROLLBACK TO SAVEPOINT probe')
+    }
   }
 
   console.log('\n[40] 갤러리 레이아웃 (0057 / §3.6 [보강] 갤러리 ④ · 2f-2조각)')

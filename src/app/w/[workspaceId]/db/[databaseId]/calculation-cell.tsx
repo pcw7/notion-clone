@@ -62,6 +62,7 @@ export function CalculationCell({
         data-testid="db-calc-button"
         aria-haspopup="menu"
         aria-expanded={open}
+        title={shown ? `${CALCULATION_LABEL[calculation]} · ${formatCalculation(result)}` : undefined}
         disabled={!canEdit}
         onClick={() => setOpen((v) => !v)}
         className={`w-full truncate rounded px-1 py-0.5 text-right text-xs text-neutral-500 hover:bg-neutral-100 disabled:hover:bg-transparent dark:hover:bg-neutral-800 ${

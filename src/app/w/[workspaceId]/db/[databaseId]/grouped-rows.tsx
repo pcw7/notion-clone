@@ -189,8 +189,8 @@ export function GroupedRows({
               {calculation !== null && group.calculation !== null ? (
                 <span
                   data-testid="db-group-calc"
-                  title={`${calculation.propertyName} · ${CALCULATION_LABEL[calculation.fn]}`}
-                  className="text-xs font-normal tabular-nums text-neutral-500 dark:text-neutral-400"
+                  title={`${calculation.propertyName} · ${CALCULATION_LABEL[calculation.fn]} · ${formatCalculation(group.calculation)}`}
+                  className="truncate text-xs font-normal tabular-nums text-neutral-500 dark:text-neutral-400"
                 >
                   {formatCalculation(group.calculation)}
                 </span>

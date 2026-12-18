@@ -44,6 +44,8 @@ export const CALCULATIONS = [
   'percent_checked',
   'percent_unchecked',
   'percent_complete',
+  'count_per_group',
+  'percent_per_group',
 ] as const
 export type Calculation = (typeof CALCULATIONS)[number]
 
@@ -72,7 +74,15 @@ export const CALCULATION_LABEL: Readonly<Record<Calculation, string>> = {
   percent_checked: '체크 비율',
   percent_unchecked: '체크 안 됨 비율',
   percent_complete: '완료 비율',
+  count_per_group: '그룹마다 세기',
+  percent_per_group: '그룹마다 비율',
 }
+
+/**
+ * 값이 여럿(그룹마다)이라 **하나의 수**를 바라는 곳(차트의 값 축 · rollup · 공개 차트)에서는 고를 수 없는 함수(CG-1). 그런 곳은
+ * 이 목록으로 거른다(차트 `NON_NUMERIC_CALCULATIONS` · 공개 차트는 숫자 속성만이라 애초에 없다 · rollup 은 제 함수 목록이 따로다).
+ */
+export const GROUPED_CALCULATIONS: readonly Calculation[] = ['count_per_group', 'percent_per_group']
 
 const COMMON: readonly Calculation[] = ['count_all', 'count_values', 'count_empty', 'count_unique', 'percent_empty', 'percent_not_empty']
 
@@ -94,7 +104,7 @@ export function calculationsFor(type: MvpPropertyType | AutoMetaType): readonly 
       return ['count_all', 'checked', 'unchecked', 'percent_checked', 'percent_unchecked']
     // 상태(10n-30) — 세기 계열 + 완료 비율(완료 그룹에 든 행의 비율 · rollup 의 완료 비율과 같은 뜻)
     case 'status':
-      return [...COMMON, 'percent_complete']
+      return [...COMMON, 'percent_complete', 'count_per_group', 'percent_per_group']
     // 사람(6g-1) — 세기만. 고유 값 세기는 사이드카(사람 id 의 이음)의 조합을 세게 되어 뜻이 없다(정본 [보강] 사람 속성 ⑤)
     case 'people':
     // 다중 선택(PT-1) — 같다. 고유 값 세기는 옵션 조합을 세게 되어 뜻이 없다. 값 세기는 칩 수의 합이다(`ColumnStats.values`)
@@ -160,6 +170,9 @@ export type ColumnStats = {
   readonly checked: number
   /** 상태 열에서 옵션이 완료 그룹에 든 칸 수(10n-30). 상태가 아니면 0. */
   readonly complete: number
+  /** 상태 열에서 옵션이 할 일 · 진행 중 그룹에 든 칸 수(CG-1 · 그룹마다 세기). 상태가 아니면 없다. */
+  readonly todo?: number
+  readonly inProgress?: number
   /** 다중 선택 열의 칩 수의 합(PT-1) — 그 밖의 열은 0 이거나 없다. `count_values` 가 0 보다 크면 이것을 센다. */
   readonly values?: number
 }
@@ -171,6 +184,13 @@ export type CalculationResult =
   | { readonly kind: 'percent'; readonly value: number | null }
   | { readonly kind: 'date'; readonly value: string | null }
   | { readonly kind: 'days'; readonly value: number | null }
+  /** 상태의 그룹마다 세기(CG-1) — 칸 수. */
+  | { readonly kind: 'groups'; readonly value: GroupValues }
+  /** 상태의 그룹마다 비율(CG-1) — 퍼센트. 행이 0개면 null(빈 값). */
+  | { readonly kind: 'group_percents'; readonly value: GroupValues | null }
+
+/** 상태의 세 그룹마다의 값(칸 수 또는 퍼센트). */
+export type GroupValues = { readonly todo: number; readonly in_progress: number; readonly complete: number }
 
 const percent = (part: number, total: number): CalculationResult => ({ kind: 'percent', value: total === 0 ? null : (part / total) * 100 })
 
@@ -223,6 +243,34 @@ export function calculationResult(fn: Calculation, s: ColumnStats): CalculationR
     case 'percent_complete':
       // 빈 상태도 분모 — "아직 끝나지 않았다"(rollup 의 완료 비율과 같다) · 행이 0개면 빈 값
       return percent(s.complete, s.total)
+    case 'count_per_group':
+      // 빈 칸(옵션 없음)은 어느 그룹에도 세지 않는다
+      return { kind: 'groups', value: { todo: s.todo ?? 0, in_progress: s.inProgress ?? 0, complete: s.complete } }
+    case 'percent_per_group':
+      // 분모는 다른 비율 함수와 같은 필터를 지난 행 수(`total`) — 빈 상태도 분모라 세 비율의 합이 100 이 아닐 수 있다
+      return {
+        kind: 'group_percents',
+        value: s.total === 0 ? null : {
+          todo: ((s.todo ?? 0) / s.total) * 100,
+          in_progress: ((s.inProgress ?? 0) / s.total) * 100,
+          complete: (s.complete / s.total) * 100,
+        },
+      }
+  }
+}
+
+const GROUP_ORDER = ['todo', 'in_progress', 'complete'] as const
+const GROUP_NAME: Readonly<Record<(typeof GROUP_ORDER)[number], string>> = { todo: '할 일', in_progress: '진행 중', complete: '완료' }
+
+/** 차트가 막대의 길이로 쓰는 수 — 날짜 · 그룹마다 값(여럿)은 수가 아니라 null. */
+export function numericValueOf(result: CalculationResult): number | null {
+  switch (result.kind) {
+    case 'date':
+    case 'groups':
+    case 'group_percents':
+      return null
+    default:
+      return result.value
   }
 }
 
@@ -240,5 +288,11 @@ export function formatCalculation(result: CalculationResult): string {
       return result.value.slice(0, 10)
     case 'days':
       return `${result.value.toLocaleString('ko-KR')}일`
+    case 'groups':
+      return GROUP_ORDER.map((g) => `${GROUP_NAME[g]} ${result.value[g].toLocaleString('ko-KR')}`).join(' · ')
+    case 'group_percents': {
+      const v = result.value
+      return GROUP_ORDER.map((g) => `${GROUP_NAME[g]} ${v[g].toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%`).join(' · ')
+    }
   }
 }

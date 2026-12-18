@@ -7,7 +7,7 @@
  * 앱과 같은 `calculationResult` 로 만든다. 이 파일은 DB 도 React 도 모른다.
  */
 
-import { calculationResult, canCalculate, formatCalculation, type Calculation, type CalculationResult, type ColumnStats } from '../database/calculations.ts'
+import { calculationResult, canCalculate, formatCalculation, numericValueOf, type Calculation, type CalculationResult, type ColumnStats } from '../database/calculations.ts'
 import type { ChartDatum } from '../database/chart-geometry.ts'
 import { isOptionColor } from '../database/property-types.ts'
 import { buildBoardColumns, type BoardSpec } from './public-board.ts'
@@ -94,7 +94,7 @@ export function chartSeriesOf(groups: readonly PublicChartGroup[], fn: Calculati
   const data = groups.map((g): ChartDatum => {
     const color = isOptionColor(g.color) ? g.color : null
     if (g.value !== null) {
-      const numeric = g.value.kind === 'date' ? null : g.value.value
+      const numeric = numericValueOf(g.value)
       return { key: g.key, label: g.name, value: numeric ?? 0, text: formatCalculation(g.value), color }
     }
     return { key: g.key, label: g.name, value: g.count, text: g.count.toLocaleString('ko-KR'), color }

@@ -1030,7 +1030,7 @@ export function DatabaseBoard(props: {
                 {calculation !== null && group.calculation !== null ? (
                   <span
                     data-testid="db-board-calc"
-                    title={`${calculation.propertyName} · ${CALCULATION_LABEL[calculation.fn]}`}
+                    title={`${calculation.propertyName} · ${CALCULATION_LABEL[calculation.fn]} · ${formatCalculation(group.calculation)}`}
                     className="truncate text-xs tabular-nums text-neutral-500 dark:text-neutral-400"
                   >
                     {formatCalculation(group.calculation)}
