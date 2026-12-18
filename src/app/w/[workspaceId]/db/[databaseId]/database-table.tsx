@@ -187,6 +187,8 @@ import {
   stepTarget,
   type RowBox,
 } from '@/lib/database/row-drag'
+// 하위 항목 트리의 끌기 규칙(DT-1)은 트리를 고칠 수 있을 때만 받는다 — 처음 받는 JS 에 넣지 않는다(아래 `treeDrop`)
+import type { SubItemDrop, TreeDropMark, TreeRowBox } from '@/lib/database/sub-item-drop'
 import { GroupLanesContext, GroupSyncContext, type GroupLane } from './group-lanes'
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { ColumnResizeHandle } from './column-resize-handle'
@@ -654,6 +656,14 @@ export function DatabaseTable(props: {
       (event.key === 'ArrowUp' || event.key === 'ArrowDown')
     ) {
       event.preventDefault()
+      // 하위 항목 트리(DT-1)는 형제 사이로만 — 첫 · 끝 형제에서 멈춘다(부모를 넘지 않는다). 규칙을 아직 받지 못했으면 이 키는 흘려보낸다
+      if (subItems !== null) {
+        const rowId = rowsRef.current[before.at.row]?.id
+        const tree = treeDrop.current
+        const drop = rowId === undefined || tree === null ? undefined : tree.subItemStep(treeRows(), rowId, event.key === 'ArrowUp' ? 'up' : 'down', hasMore)
+        if (rowId !== undefined && drop !== undefined) moveTreeRowTo(rowId, drop)
+        return
+      }
       // 덩이에 남은 "조건 밖" 행(G-2b)은 한 칸에 세지 않는다 — 옮길 수도, 그 앞에 놓을 수도 없다
       const ids = rowsRef.current.filter((r) => !heldOutside(r.id)).map((r) => r.id)
       const at = ids.indexOf(rowsRef.current[before.at.row]?.id ?? '')
@@ -2058,12 +2068,13 @@ export function DatabaseTable(props: {
 
   // ── 행 끌기(10n-60 · F-04-01 · HANDOFF §3.2-296) ──────────────────
   /**
-   * 손으로 둔 차례를 바꿀 수 있는가 — 고칠 수 있고 · 정렬이 없고(정렬이 차례를 정한다 · 서버도 `sorted` 로 거부) · 표 · 목록이고 · 하위 항목
-   * 트리가 아니다(펼친 자식 묶음을 함께 옮기는 규칙은 아직 없다 — §7). 서버는 이 뷰의 `row_position('*')` 에 둔다(10n-59).
+   * 손으로 둔 차례를 바꿀 수 있는가 — 고칠 수 있고 · 정렬이 없고(정렬이 차례를 정한다 · 서버도 `sorted` 로 거부) · 표 · 목록이다. 서버는 이
+   * 뷰의 `row_position('*')` 에 둔다(10n-59). 하위 항목 트리(DT-1)는 끌어서 상위 항목도 바꾸므로 행의 칸을 고칠 수 있어야 한다(`access`).
    */
   // 그룹 덩이(G-2b · 정본 [보강 G-1] ⑦)에서는 덩이 안의 차례 — 보드 열의 자리(`group_key`)라 표의 `'*'` 자리와 따로다(`moveRowTo`)
   // 차례는 이 뷰 안의 자리(`row_position`)라 그릇의 권한이다(N-2).
-  const canReorder = viewAccess.canEditContent && props.sorts.length === 0 && (variant === 'table' || variant === 'list') && subItems === null
+  const canReorder =
+    viewAccess.canEditContent && props.sorts.length === 0 && (variant === 'table' || variant === 'list') && (subItems === null || access.canEditContent)
   /**
    * 덩이에 남은 "조건 밖" 행(G-1 ④) — 고쳐서 다른 그룹 값이 됐다. 덩이 안에서 옮기면 값이 이 덩이 것으로 되돌아가므로 손잡이를 그리지 않고
    * 놓을 자리 · 키의 한 칸에서 건너뛴다(그사이를 서버의 `within` 이 막는다). 평평한 표의 조건 밖 행은 옮겨도 된다 — 셀이 없다.
@@ -2246,6 +2257,108 @@ export function DatabaseTable(props: {
       lane.receive(result.value.row, before, result.value.inView)
     })
   }
+
+  // ── 하위 항목 트리의 행 끌기(DT-1 · 정본 [보강 DT-1]) ──────────────────
+  /** 트리의 끌기 규칙(`sub-item-drop.ts`) — 트리를 고칠 수 있는 화면에서만 받는다(처음 받는 JS 밖). 받기 전의 끌기 · 키는 표시 없이 흘려보낸다. */
+  const treeDrop = useRef<typeof import('@/lib/database/sub-item-drop') | null>(null)
+  const treeDragOn = canReorder && subItems !== null
+  useEffect(() => {
+    if (!treeDragOn || treeDrop.current !== null) return
+    void import('@/lib/database/sub-item-drop').then((module) => {
+      treeDrop.current = module
+    })
+  }, [treeDragOn])
+  /** 화면의 트리 — 차례와 깊이. */
+  const treeRows = () => rowsRef.current.map((r) => ({ id: r.id, depth: depthRef.current.get(r.id) ?? 0 }))
+  const treeBoxes = (): TreeRowBox[] =>
+    [...(scrollRef.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-id]') ?? [])].map((el) => {
+      const r = el.getBoundingClientRect()
+      return { id: el.dataset.rowId ?? '', depth: Number(el.dataset.depth ?? 0), top: r.top, height: r.height }
+    })
+  /** 트리에서 안에 넣을 줄을 두른 상자 — 표 틀의 위에서 잰 자리. */
+  const [rowInside, setRowInside] = useState<{ readonly top: number; readonly height: number } | null>(null)
+  /** 트리의 가로 줄은 놓일 깊이만큼 들인다 — 표 틀의 왼쪽에서 잰 x(평평한 표는 0). */
+  const [rowLineLeft, setRowLineLeft] = useState(0)
+  const showTreeMark = (mark: TreeDropMark | null) => {
+    const frame = scrollRef.current
+    const box = frame?.getBoundingClientRect()
+    if (mark === null || mark.kind === 'inside') {
+      setRowLineY(null)
+      setRowInside(mark === null ? null : { top: mark.top - (box?.top ?? 0), height: mark.height })
+      return
+    }
+    setRowInside(null)
+    setRowLineY(mark.y - (box?.top ?? 0))
+    const titleId = columns.find((c) => c.type === 'title')?.propertyId
+    const cell = titleId === undefined ? null : frame?.querySelector(`tbody tr[data-row-id] td[data-property-id="${titleId}"]`)
+    const base = cell == null || box === undefined ? 0 : cell.getBoundingClientRect().left - box.left + (frame?.scrollLeft ?? 0)
+    setRowLineLeft(base + mark.depth * 20)
+  }
+  /** 끄는 트리 행의 보이는 자손 — 함께 흐리게 그린다(묶음으로 끌린다는 표시). */
+  const draggingWith = new Set<string>()
+  if (draggingRow !== null && subItems !== null) {
+    const at = rows.findIndex((r) => r.id === draggingRow)
+    const depth = depthOf.get(draggingRow) ?? 0
+    for (let i = at + 1; at >= 0 && i < rows.length && (depthOf.get(rows[i]!.id) ?? 0) > depth; i += 1) draggingWith.add(rows[i]!.id)
+  }
+  /**
+   * 트리의 행을 그 자리로(DT-1) — 화면을 먼저 그 모양으로 그리고(펼친 자손이 함께 · 자식은 부모 관계로 따라가므로 따로 보내지 않는다) 옮기기
+   * 줄에 선다. 부모가 바뀌면 **상위 항목을 먼저** 바꾸고(셀 쓰기와 같은 길 — 권한 · 순환은 서버가 판정한다) 그다음 자리를 둔다
+   * (`moveViewRow` — 형제의 차례는 전체 순서의 부분이다). 상위 항목이 거절되면 자리를 보내지 않는다. 어느 쪽이든 거절되면 까닭을 말하고 서버의
+   * 트리를 다시 읽는다(되돌리기). 부모가 바뀌었으면 끝나고도 다시 읽는다 — 옛 부모 · 새 부모의 하위 항목 수(토글)가 바뀌었다.
+   */
+  const moveTreeRowTo = (rowId: string, drop: SubItemDrop) => {
+    const tree = treeDrop.current
+    if (subItems === null || tree === null) return
+    const previous = rowsRef.current
+    const flat = treeRows()
+    const from = flat.findIndex((r) => r.id === rowId)
+    if (from < 0) return
+    const reparent = tree.treeParentAt(flat, from) !== drop.parentId
+    const placed = tree.moveTreeRows(previous, depthRef.current, expandedRef.current, rowId, drop)
+    if (placed === null) return
+    // 그사이 돌던 다시 읽기(옛 자리)를 버린다 · 선택은 행으로 지킨다(`moveRowTo` 와 같다)
+    localWrites.current += 1
+    const current = modeRef.current
+    const selectedId = current.kind === 'selected' ? previous[current.at.row]?.id : undefined
+    setRows(placed.rows)
+    setDepthOf(placed.depthOf)
+    if (placed.hidden.length > 0) {
+      const gone = new Set(placed.hidden)
+      setExpanded((now) => new Set([...now].filter((id) => !gone.has(id))))
+    }
+    if (current.kind === 'selected') {
+      const at = selectedId === undefined ? -1 : placed.rows.findIndex((r) => r.id === selectedId)
+      setMode(at < 0 ? { kind: 'idle' } : { kind: 'selected', at: { row: at, col: current.at.col } })
+    }
+    setPendingMoves((n) => n + 1)
+    const parentProperty = subItems.parentPropertyId
+    moveChain.current = moveChain.current.then(async () => {
+      try {
+        if (reparent) {
+          // 상위 항목은 하나다(`limit: 'one'`) — 더하면 바뀐다 · 최상위로 꺼내면 비운다
+          const linked = await api.linkRows(workspaceId, rowId, parentProperty, drop.parentId === null ? { clear: true } : { add: [drop.parentId] })
+          if (!linked.ok) {
+            setError(linked.message)
+            void reload()
+            return
+          }
+          onRelationChange(linked.value, {}, {}, parentProperty)
+        }
+        const moved = await api.moveTableRow(workspaceId, viewId, rowId, drop.before)
+        // 두 요청 사이에 출발한 다시 읽기(새 부모 · 옛 자리)를 버린다
+        localWrites.current += 1
+        if (!moved.ok) {
+          setError(reparent ? `상위 항목은 바꿨지만 자리를 두지 못했습니다 — ${moved.message}` : moved.message)
+          void reload()
+          return
+        }
+        if (reparent) void reload()
+      } finally {
+        setPendingMoves((n) => n - 1)
+      }
+    })
+  }
   const onGripPointerDown = (event: ReactPointerEvent<HTMLButtonElement>, rowId: string) => {
     if (!canReorder || event.button !== 0) return
     // 칸 고르기(mousedown) · 글자 고르기로 번지지 않게
@@ -2263,6 +2376,11 @@ export function DatabaseTable(props: {
         g.active = true
         gripDragged.current = true
         setDraggingRow(g.id)
+      }
+      // 하위 항목 트리(DT-1) — 앞 · 뒤는 그 깊이의 가로 줄 · 안은 그 줄을 두른다 · 자기 자손 위는 표시가 없다
+      if (subItems !== null) {
+        showTreeMark(treeDrop.current?.subItemDropAt(treeBoxes(), g.id, event.clientY, hasMore)?.mark ?? null)
+        return
       }
       // 다른 덩이 위면(G-2c) 그 덩이가 제 자리 표시를 그린다 — 이 덩이의 줄은 지운다
       const foreign = lanes !== null && props.group ? lanes.laneAt(event.clientY, props.group.key) : null
@@ -2283,7 +2401,13 @@ export function DatabaseTable(props: {
       if (g === null || !g.active) return
       setDraggingRow(null)
       setRowLineY(null)
+      setRowInside(null)
       g.lane?.preview(null)
+      if (subItems !== null) {
+        const at = treeDrop.current?.subItemDropAt(treeBoxes(), g.id, event.clientY, hasMore) ?? null
+        if (at !== null) moveTreeRowTo(g.id, at.drop)
+        return
+      }
       const foreign = lanes !== null && props.group ? lanes.laneAt(event.clientY, props.group.key) : null
       if (foreign !== null) {
         const { key, lane } = foreign
@@ -2299,6 +2423,7 @@ export function DatabaseTable(props: {
       rowGrab.current = null
       setDraggingRow(null)
       setRowLineY(null)
+      setRowInside(null)
     }
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
@@ -2403,8 +2528,18 @@ export function DatabaseTable(props: {
           <div
             aria-hidden
             data-testid="db-row-drop-line"
-            style={{ top: (rowLineY ?? laneLineY ?? 0) - 1 }}
-            className="pointer-events-none absolute left-0 right-0 z-10 h-0.5 bg-blue-500"
+            // 하위 항목 트리(DT-1)는 놓일 깊이만큼 들인다
+            style={{ top: (rowLineY ?? laneLineY ?? 0) - 1, left: subItems === null ? 0 : rowLineLeft }}
+            className="pointer-events-none absolute right-0 z-10 h-0.5 bg-blue-500"
+          />
+        )}
+        {/* 하위 항목 트리(DT-1)에서 그 행의 안(마지막 자식)에 놓을 때 — 그 행을 두른다 */}
+        {rowInside !== null && (
+          <div
+            aria-hidden
+            data-testid="db-row-drop-inside"
+            style={{ top: rowInside.top, height: rowInside.height }}
+            className="pointer-events-none absolute left-0 right-0 z-10 rounded border-2 border-blue-500 bg-blue-500/10"
           />
         )}
         <table
@@ -2540,12 +2675,13 @@ export function DatabaseTable(props: {
                 role="row"
                 data-row-id={row.id}
                 data-depth={subItems === null ? undefined : (depthOf.get(row.id) ?? 0)}
-                data-dragging={draggingRow === row.id ? 'true' : undefined}
+                // 하위 항목 트리(DT-1)는 끄는 행의 펼친 자손도 함께 끌린다(`with`)
+                data-dragging={draggingRow === row.id ? 'true' : draggingWith.has(row.id) ? 'with' : undefined}
                 // 오른쪽 클릭 — 행 메뉴(RW-1). 칸을 고치는 중 · 글을 쓰는 칸 안이면 브라우저의 메뉴를 둔다
                 onContextMenu={(e) => onRowContextMenu(row.id, e)}
                 // 맥락 행(H-1 · P-1 — 맞은 자손 때문에 선 조상)은 회색 — 결과가 아니라 자리라는 표시. 열기 · 고치기는 그대로다
                 data-search-context={isContextRow(row.id) ? 'true' : undefined}
-                style={draggingRow === row.id ? { opacity: 0.5 } : isContextRow(row.id) ? { opacity: 0.55 } : undefined}
+                style={draggingRow === row.id || draggingWith.has(row.id) ? { opacity: 0.5 } : isContextRow(row.id) ? { opacity: 0.55 } : undefined}
                 className={
                   isList
                     ? 'flex items-center gap-1 border-b border-neutral-100 hover:bg-neutral-50 dark:border-neutral-900 dark:hover:bg-neutral-900/60'
@@ -2709,7 +2845,7 @@ export function DatabaseTable(props: {
                           />
                         )}
                         {!isRecord && !(canReorder && !heldOutside(row.id)) && (
-                          // 손잡이가 없는 뷰(정렬 · 하위 항목 트리 · 볼 수만 있는 사람)의 행 메뉴 단추(RW-1) — 손잡이와 같은 자리 · 같은 모양이고 끌지 못한다
+                          // 손잡이가 없는 뷰(정렬 · 볼 수만 있는 사람 · 행을 고칠 수 없는 사람의 하위 항목 트리)의 행 메뉴 단추(RW-1) — 손잡이와 같은 자리 · 같은 모양이고 끌지 못한다
                           <button
                             type="button"
                             data-testid="db-row-menu-trigger"
