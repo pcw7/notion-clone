@@ -12196,11 +12196,7 @@ async function main() {
         await sleep(800)
         check('★ 닫은 뒤 행이 붙어 표가 다시 그려져도 열 메뉴가 다시 열리지 않는다',
           await evaluate(`!document.querySelector('[data-testid="db-column-menu-panel"]')`))
-      } catch (thrown) {
-        await send('Fetch.disable').catch(() => undefined)
-        await releasePaused()
-        await sectionThrew(thrown)
-      } }
+      } catch (thrown) { await sectionThrew(thrown) } }
       if (sectionIf('데이터베이스 List 뷰 (보드 4c-2 · F-04-04)')) { try {
       // 어느 칸을 접는지 · 제목이 앞인지는 `list-layout.test.ts` 가, 서버(그룹 없이 만들어진다 · 모양만 바뀐다)는
       // `view.db.test.ts` 가 본다. 여기서는 **같은 격자가 목록 모양으로 그려지는지**와, 표의 키보드 · 편집이 그 모양에서도
