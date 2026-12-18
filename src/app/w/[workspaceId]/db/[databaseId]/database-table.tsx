@@ -114,6 +114,7 @@ import {
   type StatusGroupKind,
 } from '@/lib/database/property-types'
 import { useFrozenOffsets } from './use-frozen-offsets'
+import { useListBadgeFit } from './use-list-badge-fit'
 import { cellText, defaultColumnWidth, draftOf, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
 import { handleGridKey, type CellPos, type GridMode, type KeyResult } from '@/lib/database/grid-nav'
 import { isCollapsed, isRelationCollapsed, isRollupCollapsed, listColumns, type TableVariant } from '@/lib/database/list-layout'
@@ -2089,6 +2090,9 @@ export function DatabaseTable(props: {
   // 폭 · 줄바꿈 · 순서는 칸의 값에 영향이 없다). 컬럼 하나의 한 행 UPDATE 라 두 사람이 다른 컬럼을 고쳐도 서로를 지우지 않는다(V1).
   const canLayout = access.canEditStructure && viewAccess.canEditStructure && isGrid
   const theadRef = useRef<HTMLTableSectionElement>(null)
+  // 목록 행의 넘친 배지(LV-1) — 행 id → 숨긴 속성 id. 재기는 `use-list-badge-fit.ts`
+  const tableRef = useRef<HTMLTableElement>(null)
+  const listHidden = useListBadgeFit(tableRef, isList)
   const colGrab = useRef<{ id: string; startX: number; active: boolean } | null>(null)
   const [colDrag, setColDrag] = useState<{ id: string; drop: ColumnDrop | null } | null>(null)
 
@@ -2543,6 +2547,7 @@ export function DatabaseTable(props: {
           />
         )}
         <table
+          ref={tableRef}
           role="grid"
           aria-label={tableName || '제목 없음'}
           aria-rowcount={rows.length + 1}
@@ -2684,7 +2689,7 @@ export function DatabaseTable(props: {
                 style={draggingRow === row.id || draggingWith.has(row.id) ? { opacity: 0.5 } : isContextRow(row.id) ? { opacity: 0.55 } : undefined}
                 className={
                   isList
-                    ? 'flex items-center gap-1 border-b border-neutral-100 hover:bg-neutral-50 dark:border-neutral-900 dark:hover:bg-neutral-900/60'
+                    ? 'relative flex items-center gap-1 border-b border-neutral-100 hover:bg-neutral-50 dark:border-neutral-900 dark:hover:bg-neutral-900/60'
                     : isRecordRow
                       ? 'flex flex-wrap gap-x-2 gap-y-1'
                       : isRecord
@@ -2962,6 +2967,8 @@ export function DatabaseTable(props: {
                       // 남이 바꾼 칸(RT-4 ⑳) — 칠한 차례. 바탕은 아래 클래스 · 흐리기는 효과가 한다
                       data-remote-changed={remoteCells.get(`${row.id}/${column.propertyId}`)}
                       data-collapsed={collapsed || undefined}
+                      // 목록의 배지(제목이 아닌 칸) — 넘침 맞추기가 잰다(LV-1)
+                      data-list-badge={isList && column.type !== 'title' ? '' : undefined}
                       data-frozen={isGrid && frozenAt !== null && c < frozenAt.length ? 'true' : undefined}
                       style={isGrid ? frozenStyle(c) : undefined}
                       // 줄바꿈(CW-1) — 표 그리드의 켠 컬럼만. 칸이 자르던 글(`truncate`)을 펼쳐 행 높이가 는다
@@ -2972,7 +2979,12 @@ export function DatabaseTable(props: {
                       onBlur={(e) => onCellBlur(at, e)}
                       className={
                         isList
-                          ? `relative h-9 items-center rounded px-1.5 outline-none ${collapsed ? 'hidden' : 'flex'} ${
+                          ? `h-9 items-center rounded px-1.5 outline-none ${
+                              // 넘쳐 숨긴 배지(LV-1) — `display:none` 이 아니라 흐름 밖 · 안 보임: 폭을 계속 잴 수 있다. 인쇄에는 그대로 선다.
+                              column.type !== 'title' && !isSelected && listHidden.get(row.id)?.includes(column.propertyId)
+                                ? 'invisible absolute left-0 top-0 pointer-events-none print:visible print:static print:pointer-events-auto'
+                                : 'relative'
+                            } ${collapsed ? 'hidden' : 'flex'} ${
                               column.type === 'title' ? 'min-w-0 flex-1' : 'max-w-[16rem] flex-none'
                             } ${isEditing && column.type !== 'title' ? 'min-w-[11rem]' : ''} ${
                               isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
@@ -3116,6 +3128,22 @@ export function DatabaseTable(props: {
                     </td>
                   )
                 })}
+                {isList && (listHidden.get(row.id)?.length ?? 0) > 0 && (
+                  // `+N`(LV-1) — 넘쳐 숨은 배지의 수. 격자 칸이 아니다(키보드 이동 밖) · 누르면 모든 속성이 보이는 side peek 을 연다.
+                  <td role="presentation" className="flex-none print:hidden">
+                    <Link
+                      href={rowOpenHref(workspaceId, row.id, props.peekBase ?? null)}
+                      scroll={false}
+                      data-testid="db-list-more"
+                      tabIndex={-1}
+                      title={(listHidden.get(row.id) ?? []).map((id) => columns.find((col) => col.propertyId === id)?.name ?? '').join(' · ')}
+                      aria-label={`${row.title || '제목 없음'}: 숨은 속성 ${(listHidden.get(row.id) ?? []).length}개 — 열어서 보기`}
+                      className="inline-flex h-6 w-11 items-center justify-center rounded border border-neutral-200 text-xs text-neutral-500 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                    >
+                      +{listHidden.get(row.id)?.length}
+                    </Link>
+                  </td>
+                )}
                 {access.canEditStructure && isGrid && (
                   <td aria-hidden className="border-b border-[rgba(42,28,0,0.07)] dark:border-[rgba(255,255,243,0.082)]" />
                 )}

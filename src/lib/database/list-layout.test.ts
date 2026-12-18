@@ -14,7 +14,16 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { isCollapsed, isRelationCollapsed, isRollupCollapsed, listColumns, variantOf } from './list-layout.ts'
+import {
+  LIST_MORE_CHIP_PX,
+  LIST_TITLE_MIN_PX,
+  fitListBadges,
+  isCollapsed,
+  isRelationCollapsed,
+  isRollupCollapsed,
+  listColumns,
+  variantOf,
+} from './list-layout.ts'
 import { emptyValue, type CellValue, type MvpPropertyType } from './property-types.ts'
 import { textRun } from '../contracts/rich-text.ts'
 
@@ -156,5 +165,59 @@ describe('record — 템플릿 편집 화면의 모양', () => {
     for (const type of ['table', 'list', 'board', 'calendar', '']) {
       assert.notEqual(variantOf(type), 'record', type)
     }
+  })
+})
+
+describe('fitListBadges (LV-1)', () => {
+  // 제목 200 + 배지마다 (gap 4 + 폭 100) · 칩 (gap 4 + 40)
+  const base = { title: 200, gap: 4, more: 40 }
+
+  test('다 들어가면 숨기지 않는다 — 칩도 없다', () => {
+    assert.deepEqual(fitListBadges({ ...base, available: 200 + 3 * 104, widths: [100, 100, 100] }), [])
+    assert.deepEqual(fitListBadges({ ...base, available: 0, widths: [] }), [])
+  })
+
+  test('넘치면 뒤쪽부터 숨긴다', () => {
+    // 배지 2개(208) + 제목 200 + 칩 44 = 452 ≤ 460 (셋이면 556)
+    assert.deepEqual(fitListBadges({ ...base, available: 460, widths: [100, 100, 100, 100] }), [2, 3])
+  })
+
+  test('칩의 폭을 넣으면 하나 더 숨는다', () => {
+    const w4 = [100, 100, 100, 100]
+    // 넷이 딱 맞는 폭(200+416=616)이면 칩이 없다 · 1 모자라면 하나 숨기고 칩(200+312+44=556)
+    assert.deepEqual(fitListBadges({ ...base, available: 616, widths: w4 }), [])
+    assert.deepEqual(fitListBadges({ ...base, available: 615, widths: w4 }), [3])
+    assert.deepEqual(fitListBadges({ ...base, available: 556, widths: w4 }), [3])
+    // 555 — 칩이 없었다면 셋(512)이 들어갈 폭이지만 칩 폭을 넣으면 하나 더 숨는다
+    assert.deepEqual(fitListBadges({ ...base, available: 555, widths: w4 }), [2, 3])
+    assert.deepEqual(fitListBadges({ ...base, available: 540, widths: w4 }), [2, 3])
+    // 칩이 배지보다 넓으면: 배지 30 짜리 둘 — 숨겨도 칩(44)이 더 들어와 둘 다 숨긴다
+    assert.deepEqual(fitListBadges({ ...base, available: 200 + 2 * 34 - 1, widths: [30, 30] }), [0, 1])
+  })
+
+  test('제목의 최소 폭은 배지에 내주지 않는다', () => {
+    assert.deepEqual(fitListBadges({ ...base, available: 200, widths: [10, 10] }), [0, 1])
+    assert.deepEqual(fitListBadges({ ...base, available: 100, widths: [10] }), [0])
+  })
+
+  test('keep 이 뒤쪽이면 그 앞의 것을 대신 숨긴다', () => {
+    // keep 없이는 [2,3] — 3 을 지켜야 하면 3 은 남기고 앞의 것을 숨긴다(2 → 1)
+    assert.deepEqual(fitListBadges({ ...base, available: 460, widths: [100, 100, 100, 100], keep: [3] }), [1, 2])
+    assert.deepEqual(fitListBadges({ ...base, available: 460, widths: [100, 100, 100, 100], keep: new Set([0, 3]) }), [1, 2])
+  })
+
+  test('keep 하나만으로도 넘치면 나머지를 다 숨기고 그 칸은 남긴다', () => {
+    assert.deepEqual(fitListBadges({ ...base, available: 250, widths: [100, 400, 100], keep: [1] }), [0, 2])
+  })
+
+  test('폭 0 · 잴 수 없는 폭은 0 으로 본다', () => {
+    assert.deepEqual(fitListBadges({ ...base, available: 0, widths: [100, 100] }), [0, 1])
+    assert.deepEqual(fitListBadges({ ...base, available: 208, widths: [0, Number.NaN] }), [])
+    assert.deepEqual(fitListBadges({ title: 0, gap: 0, more: 0, available: 0, widths: [5] }), [0])
+  })
+
+  test('상수 — 제목 최소 폭은 12rem', () => {
+    assert.equal(LIST_TITLE_MIN_PX, 192)
+    assert.equal(LIST_MORE_CHIP_PX, 44)
   })
 })

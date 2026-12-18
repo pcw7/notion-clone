@@ -94,3 +94,57 @@ export function isRelationCollapsed(variant: TableVariant, value: RelationValue,
 export function isRollupCollapsed(variant: TableVariant, cell: RollupCell | undefined, active: boolean): boolean {
   return variant === 'list' && !active && rollupIsEmpty(cell)
 }
+
+/**
+ * 목록 행에서 제목이 지키는 최소 폭(px) — 192 = 12rem.
+ *
+ * 근거: 본문 14px 한글은 한 글자가 14px 안팎이라 12rem 이면 13 자 남짓이 보인다 — 항목을 알아볼 수 있는 가장 짧은 폭이다.
+ * 더 줄면 제목이 "…" 만 남는다(노션도 제목을 1줄 말줄임으로 지키고 배지를 덜어 낸다). 배지 때문에 이보다 줄이지 않는다.
+ */
+export const LIST_TITLE_MIN_PX = 192
+
+/** `+N` 칩의 고정 폭(px) — 2.75rem. `+99` 까지 한 줄에 든다. 칩은 늘 이 폭이라 재지 않고 계산에 넣는다. */
+export const LIST_MORE_CHIP_PX = 44
+
+/** 목록 행의 칸 사이 간격(px) — `gap-1`. */
+export const LIST_GAP_PX = 4
+
+/**
+ * 목록 행의 넘친 배지를 숨긴다(LV-1 · F-04-04 "표시 프로퍼티가 많아 폭 초과 — 우선순위 낮은 배지부터 숨기고 `+N`").
+ *
+ * 배지는 뷰의 순서대로 앞에서부터 놓이고 **뒤쪽부터** 숨긴다. 하나라도 숨기면 `+N` 칩의 폭(`more`)도 자리에 넣어 센다.
+ * 제목은 `title`(최소 폭)을 지킨다. `keep` 의 배지(고른 · 편집 중인 칸)는 숨기지 않는다 — 그 칸이 뒤쪽이면 앞의 것이 대신
+ * 숨는다. `keep` 만으로도 넘치면 나머지를 다 숨기고 그 이상은 하지 못한다(칸이 화면에 있어야 한다는 쪽이 이긴다).
+ *
+ * @param widths 접히지 않은 배지의 폭 · 뷰의 순서(접힌 빈 칸은 처음부터 넣지 않는다).
+ * @returns 숨길 배지의 번호(`widths` 의 자리) — 오름차순.
+ */
+export function fitListBadges(input: {
+  readonly available: number
+  readonly title: number
+  readonly widths: readonly number[]
+  readonly gap: number
+  readonly more: number
+  readonly keep?: ReadonlySet<number> | readonly number[]
+}): number[] {
+  const { available, title, widths, gap, more } = input
+  const keep: ReadonlySet<number> = input.keep instanceof Set ? input.keep : new Set(input.keep ?? [])
+  const w = (i: number): number => {
+    const n = widths[i]
+    return Number.isFinite(n) && n > 0 ? n : 0
+  }
+  const hiddenSet = new Set<number>()
+  const total = (): number => {
+    let sum = title
+    for (let i = 0; i < widths.length; i++) if (!hiddenSet.has(i)) sum += gap + w(i)
+    if (hiddenSet.size > 0) sum += gap + more
+    return sum
+  }
+  if (total() <= available) return []
+  for (let i = widths.length - 1; i >= 0; i--) {
+    if (keep.has(i)) continue
+    hiddenSet.add(i)
+    if (total() <= available) break
+  }
+  return [...hiddenSet].sort((a, b) => a - b)
+}
