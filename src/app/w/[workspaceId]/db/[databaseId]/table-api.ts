@@ -48,7 +48,7 @@ type ErrorBody = {
   formulaError?: { message?: string; start?: number }
 } | null
 
-const JSON_HEADERS = { 'content-type': 'application/json' }
+export const JSON_HEADERS = { 'content-type': 'application/json' }
 
 export function messageOf(status: number, body: ErrorBody): string {
   // 값의 계약 위반은 서버가 필드별로 이유를 준다. 그것이 가장 구체적이다.
@@ -185,7 +185,7 @@ export function messageOf(status: number, body: ErrorBody): string {
   return status >= 500 ? '서버에서 처리하지 못했습니다.' : '처리하지 못했습니다.'
 }
 
-async function call<T>(url: string, init: RequestInit, pick: (body: Record<string, unknown>) => T): Promise<ApiResult<T>> {
+export async function call<T>(url: string, init: RequestInit, pick: (body: Record<string, unknown>) => T): Promise<ApiResult<T>> {
   try {
     const res = await fetch(url, init)
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
@@ -197,7 +197,7 @@ async function call<T>(url: string, init: RequestInit, pick: (body: Record<strin
   }
 }
 
-const base = (workspaceId: string) => `/api/workspaces/${workspaceId}`
+export const base = (workspaceId: string) => `/api/workspaces/${workspaceId}`
 
 /** 사람 칸의 고르개 후보(6g-2) — 게스트에게는 빈 목록이다. */
 export type PersonCandidateJson = { readonly id: string; readonly name: string; readonly guest: boolean; readonly avatarUrl?: string | null }
@@ -735,47 +735,7 @@ export function deleteView(workspaceId: string, viewId: string): Promise<ApiResu
   return call(`${base(workspaceId)}/views/${viewId}`, { method: 'DELETE' }, () => null)
 }
 
-// ── 데이터 소스 (8e-2 · F-04-23) ──────────────────────────────────────
-
-/** 데이터 소스를 더한다 — 함께 태어난 뷰의 id 를 준다(화면이 그 탭으로 옮긴다). 이름은 서버의 기본값이다. */
-export function addDataSource(workspaceId: string, databaseId: string): Promise<ApiResult<{ dataSourceId: string; viewId: string }>> {
-  return call(
-    `${base(workspaceId)}/databases/${databaseId}/data-sources`,
-    { method: 'POST', headers: JSON_HEADERS, body: '{}' },
-    (body) => ({ dataSourceId: (body.dataSource as { id: string }).id, viewId: body.viewId as string }),
-  )
-}
-
-/** 데이터 소스를 휴지통으로 — 그 소스의 항목이 함께 간다(8e-3a). 마지막 소스면 `last_source` 다. */
-export function trashDataSource(workspaceId: string, dataSourceId: string): Promise<ApiResult<null>> {
-  return call(`${base(workspaceId)}/data-sources/${dataSourceId}/trash`, { method: 'POST' }, () => null)
-}
-
-/** 다른 데이터베이스의 소스를 붙인다(2l-3 · F-04-13) — 함께 태어난 뷰의 id 를 준다(화면이 그 탭으로 옮긴다). */
-export function attachLinkedSource(
-  workspaceId: string,
-  databaseId: string,
-  dataSourceId: string,
-): Promise<ApiResult<{ viewId: string }>> {
-  return call(
-    `${base(workspaceId)}/databases/${databaseId}/linked-sources`,
-    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ dataSourceId }) },
-    (body) => ({ viewId: body.viewId as string }),
-  )
-}
-
-/** 붙인 소스를 뗀다 — 그 소스를 보는 뷰가 함께 사라진다(원본은 그대로). 이 데이터베이스의 소스면 `owned_source` 다. */
-export function detachLinkedSource(workspaceId: string, databaseId: string, dataSourceId: string): Promise<ApiResult<null>> {
-  return call(`${base(workspaceId)}/databases/${databaseId}/linked-sources/${dataSourceId}`, { method: 'DELETE' }, () => null)
-}
-
-export function renameDataSource(workspaceId: string, dataSourceId: string, name: string): Promise<ApiResult<null>> {
-  return call(
-    `${base(workspaceId)}/data-sources/${dataSourceId}`,
-    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ name }) },
-    () => null,
-  )
-}
+// 데이터 소스 · 템플릿 만들기/지우기 · 버튼 액션 읽기/쓰기는 `table-api-admin.ts` 로 떼었다(BD-5) — 타입만 여기 둔다.
 
 export function addColumn(
   workspaceId: string,
@@ -829,56 +789,8 @@ export async function pressButton(
 /** 버튼의 액션(서버가 저장한 모양 그대로 — 편집기가 고칠 수 있는 것만 고치고 나머지는 그대로 다시 보낸다). */
 export type ButtonActionJson = { readonly type: string; readonly config: Record<string, unknown> }
 
-export function readButtonActions(
-  workspaceId: string,
-  dataSourceId: string,
-  propertyId: string,
-): Promise<ApiResult<ButtonState>> {
-  return call(`${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}/actions`, { method: 'GET' }, buttonStateOf)
-}
-
-/** 버튼의 액션 · 켜짐 · 꺼진 까닭(웹훅이 실패로 멈췄으면 `webhook_failed` — 5c-3b). */
+/** 버튼의 액션 · 켜짐 · 꺼진 까닭(웹훅이 실패로 멈췄으면 `webhook_failed` — 5c-3b). 읽기 · 쓰기 함수는 `table-api-admin.ts`(BD-5). */
 export type ButtonState = { readonly actions: readonly ButtonActionJson[]; readonly enabled: boolean; readonly disabledReason: string | null }
-const buttonStateOf = (body: Record<string, unknown>): ButtonState => ({
-  actions: (body.actions ?? []) as ButtonActionJson[],
-  enabled: body.enabled !== false,
-  disabledReason: typeof body.disabledReason === 'string' ? body.disabledReason : null,
-})
-
-/** 버튼을 켜거나 끈다 — 켜면 꺼진 까닭이 지워진다(5c-3b). */
-export function setButtonEnabled(workspaceId: string, dataSourceId: string, propertyId: string, enabled: boolean): Promise<ApiResult<ButtonState>> {
-  return call(
-    `${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}/actions`,
-    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ enabled }) },
-    buttonStateOf,
-  )
-}
-
-/** 액션을 통째로 바꾼다. 틀린 액션은 몇 번째 · 무엇이 틀렸는지 말한다. */
-export async function saveButtonActions(
-  workspaceId: string,
-  dataSourceId: string,
-  propertyId: string,
-  actions: readonly ButtonActionJson[],
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
-  try {
-    const res = await fetch(`${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}/actions`, {
-      method: 'PUT',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ actions }),
-    })
-    if (res.ok) return { ok: true }
-    const body = (await res.json().catch(() => null)) as (ErrorBody & { problem?: string; index?: number }) | null
-    if (body?.error === 'invalid_action') {
-      // 단추 문구는 실패했을 때만 받는다(BD-4)
-      const { buttonActionProblemMessage } = await import('./button-messages')
-      return { ok: false, message: buttonActionProblemMessage(body.problem, body.index) }
-    }
-    return { ok: false, message: messageOf(res.status, body) }
-  } catch {
-    return { ok: false, message: '연결에 실패했습니다. 버튼 설정이 저장되지 않았습니다.' }
-  }
-}
 
 /** 수식 속성을 만든다(2i-3a · F-03-12). 식은 사람이 쓴 그대로 — 서버가 읽고 틀리면 자리를 준다. */
 export function addFormula(
@@ -1285,24 +1197,6 @@ export function listTemplates(workspaceId: string, dataSourceId: string): Promis
   )
 }
 
-/** 빈 템플릿을 만든다. 채우는 것은 템플릿 편집 화면이다. */
-export function createTemplate(
-  workspaceId: string,
-  dataSourceId: string,
-  title: string,
-): Promise<ApiResult<TemplateJson>> {
-  return call(
-    `${base(workspaceId)}/data-sources/${dataSourceId}/templates`,
-    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ title }) },
-    (body) => body.template as TemplateJson,
-  )
-}
-
-/** 템플릿을 휴지통으로. 행 라우트로는 버릴 수 없다 — 템플릿의 길은 하나다. */
-export function deleteTemplate(workspaceId: string, templateId: string): Promise<ApiResult<null>> {
-  return call(`${base(workspaceId)}/templates/${templateId}`, { method: 'DELETE' }, () => null)
-}
-
 // ── 행의 레이아웃 (8f-2 · F-16-03 · F-16-01) ─────────────────────────
 
 /**
@@ -1413,25 +1307,7 @@ export type DbAutomationRunsJson = {
   readonly deliveries: Readonly<Record<string, { readonly status: string; readonly lastStatus: number | null }>>
 }
 
-const automationsUrl = (workspaceId: string, dataSourceId: string) => `${base(workspaceId)}/data-sources/${dataSourceId}/automations`
-
-export function listDbAutomations(workspaceId: string, dataSourceId: string): Promise<ApiResult<readonly DbAutomationJson[]>> {
-  return call(automationsUrl(workspaceId, dataSourceId), { method: 'GET' }, (body) => (body.automations ?? []) as DbAutomationJson[])
-}
-
-/** 켜고 끈다 — 켜면 꺼진 까닭이 지워진다. */
-export function setDbAutomationEnabled(
-  workspaceId: string,
-  dataSourceId: string,
-  automationId: string,
-  enabled: boolean,
-): Promise<ApiResult<DbAutomationJson>> {
-  return call(
-    `${automationsUrl(workspaceId, dataSourceId)}/${automationId}`,
-    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ enabled }) },
-    (body) => body.automation as DbAutomationJson,
-  )
-}
+// 함수(목록 · 켜고 끄기 · 저장 · 웹훅 키 · 지우기 · 실행 기록)는 `table-api-automation.ts` 로 떼었다(BD-5) — 타입만 여기 둔다.
 
 /** 만들기 · 고치기의 몸 — 켜짐은 목록의 스위치만 바꾼다(정본 화면 ② ⓐ). */
 export type DbAutomationBody = {
@@ -1439,61 +1315,6 @@ export type DbAutomationBody = {
   readonly triggers: readonly DbAutomationTriggerJson[]
   readonly triggerMode: TriggerMode
   readonly actions: readonly ButtonActionJson[]
-}
-
-/**
- * 만든다(`automationId` 가 null) 또는 고친다. 틀리면 몇 번째 트리거 · 액션의 무엇인지 말한다 — 액션은 버튼과 같은 말이다(정본 화면 ② ⓔ).
- */
-export async function saveDbAutomation(
-  workspaceId: string,
-  dataSourceId: string,
-  automationId: string | null,
-  body: DbAutomationBody,
-): Promise<ApiResult<DbAutomationJson>> {
-  try {
-    const res = await fetch(automationId === null ? automationsUrl(workspaceId, dataSourceId) : `${automationsUrl(workspaceId, dataSourceId)}/${automationId}`, {
-      method: automationId === null ? 'POST' : 'PATCH',
-      headers: JSON_HEADERS,
-      body: JSON.stringify(body),
-    })
-    const json = (await res.json().catch(() => null)) as (ErrorBody & { automation?: DbAutomationJson; problem?: string; index?: number }) | null
-    if (res.ok && json?.automation !== undefined) return { ok: true, value: json.automation }
-    if (json?.error === 'invalid_action') {
-      const { buttonActionProblemMessage } = await import('./button-messages')
-      return { ok: false, message: buttonActionProblemMessage(json.problem, json.index) }
-    }
-    // 자동화 문구는 실패했을 때만 받는다(BD-2) — 표 화면 · 템플릿의 첫 JS 에서 뺀다(자동화 패널은 이미 받아 두었다)
-    const { automationProblemMessage } = await import('./automation-messages')
-    return { ok: false, message: automationProblemMessage(json?.error, json?.problem, json?.index) ?? messageOf(res.status, json) }
-  } catch {
-    return { ok: false, message: '연결에 실패했습니다. 자동화가 저장되지 않았습니다.' }
-  }
-}
-
-/** 웹훅 액션의 서명 키를 만든다(WH-1) — 있으면 다시 만든다. 키는 이 응답에서 한 번만 온다. */
-export function createDbAutomationWebhookKey(
-  workspaceId: string,
-  dataSourceId: string,
-  automationId: string,
-  ref: string,
-): Promise<ApiResult<{ readonly key: string; readonly signedAt: string }>> {
-  return call(
-    `${automationsUrl(workspaceId, dataSourceId)}/${automationId}/webhook-key`,
-    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ ref }) },
-    (body) => ({ key: String(body.key ?? ''), signedAt: String(body.signedAt ?? '') }),
-  )
-}
-
-export function deleteDbAutomation(workspaceId: string, dataSourceId: string, automationId: string): Promise<ApiResult<null>> {
-  return call(`${automationsUrl(workspaceId, dataSourceId)}/${automationId}`, { method: 'DELETE' }, () => null)
-}
-
-export function listDbAutomationRuns(workspaceId: string, dataSourceId: string, automationId: string): Promise<ApiResult<DbAutomationRunsJson>> {
-  return call(`${automationsUrl(workspaceId, dataSourceId)}/${automationId}/runs`, { method: 'GET' }, (body) => ({
-    runs: (body.runs ?? []) as DbAutomationRunsJson['runs'],
-    titles: (body.titles ?? {}) as DbAutomationRunsJson['titles'],
-    deliveries: (body.deliveries ?? {}) as DbAutomationRunsJson['deliveries'],
-  }))
 }
 
 // ── 검증 속성 (VF-2 · F-03-23) ──

@@ -45,6 +45,7 @@ import { useDashboardEdit, type DashboardSourceOption, type EditNotice, type Edi
 import { LinkPicker, candidateLabel } from './data-source-panel'
 import { VIEW_TYPE_ICON } from './view-tabs'
 import * as api from './table-api'
+import * as adminApi from './table-api-admin'
 
 const FULL_MESSAGE = '위젯은 12개 · 줄은 3개까지입니다'
 const CONFLICT_MESSAGE = '다른 사람이 대시보드를 고쳤습니다 — 다시 불러왔습니다'
@@ -261,7 +262,7 @@ function AddPanel({ row }: { readonly row: number | null }) {
     if (target === '') return
     setBusy(true)
     setError(null)
-    const linkedNow = await api.attachLinkedSource(edit.workspaceId, edit.databaseId, target)
+    const linkedNow = await adminApi.attachLinkedSource(edit.workspaceId, edit.databaseId, target)
     setBusy(false)
     if (!linkedNow.ok) {
       setError(linkedNow.message)

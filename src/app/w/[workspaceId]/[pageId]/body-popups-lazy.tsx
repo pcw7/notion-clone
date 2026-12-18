@@ -31,6 +31,8 @@ export const FindBarLazy = dynamic(() => import('./find-bar').then((m) => m.Find
 export const BlockMenuLazy = dynamic(() => import('./block-menu').then((m) => m.BlockMenu))
 // BD-3 — 표의 손잡이(포인터가 표 위에 올 때에야 그려진다) — 표가 없는 문서도 첫 JS 에 싣지 않는다. 편집기가 준비되면 함께 받는다.
 export const TableControlsLazy = dynamic(() => import('./table-controls').then((m) => m.TableControls))
+// BD-5 — 블록 핸들 · 드래그 가이드(`+` · `⋮⋮` — 포인터가 블록 위에 올 때에야 그려진다 · `Mod+/` 로 메뉴를 열 통로도 이것이 채운다). 편집기가 준비되면 함께 받는다.
+export const BlockGutterLazy = dynamic(() => import('./block-gutter').then((m) => m.BlockGutter))
 
 let prefetched = false
 /**
@@ -42,7 +44,7 @@ export function prefetchEditorPopups(): void {
   prefetched = true
   // BD-4 — 비디오 · 파일 · 북마크 블록의 구현도 함께(그 블록이 처음 그려질 때 틀만 서고 비어 보이는 틈을 줄인다)
   prefetchBlockViews()
-  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls')]).catch(() => {
+  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls'), import('./block-gutter')]).catch(() => {
     prefetched = false
   })
 }

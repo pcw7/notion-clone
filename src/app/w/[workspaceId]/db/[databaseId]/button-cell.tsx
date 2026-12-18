@@ -16,7 +16,7 @@
 import { useState } from 'react'
 
 import { ownWrites } from '@/lib/database/remote-cells'
-import { buttonRunMessage, type ButtonTone } from './button-messages'
+import type { ButtonTone } from './button-messages'
 import * as api from './table-api'
 
 const TONE: Record<ButtonTone, string> = {
@@ -49,6 +49,13 @@ export function ButtonCell({
     ownWrites.note(rowId)
     const pressed = await api.pressButton(workspaceId, rowId, propertyId)
     ownWrites.note(rowId)
+    // 결과 문구는 누른 뒤에야 필요하다 — 처음 화면에 문구 모듈을 싣지 않는다(BD-5). 답이 온 뒤라 청크를 기다려도 보이는 차례가 같다.
+    const messages = await import('./button-messages').catch(() => null)
+    if (messages === null) {
+      setBusy(false)
+      return
+    }
+    const { buttonRunMessage } = messages
     setResult(pressed.ok ? buttonRunMessage(pressed.run) : buttonRunMessage(null, pressed.error))
     setBusy(false)
   }

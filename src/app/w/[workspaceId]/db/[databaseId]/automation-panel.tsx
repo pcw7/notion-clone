@@ -22,6 +22,7 @@ import type { FilterLeaf } from '@/lib/database/filter'
 import { isFilterableType } from '@/lib/database/filter'
 import { describeRule, type RuleColumn } from '@/lib/database/filter-draft'
 import * as api from './table-api'
+import * as automationApi from './table-api-automation'
 import { AutomationEditor } from './automation-editor'
 import { actionSummary, deliveryLabel, disabledMessage, runRowLabel, runStatusLabel, stepLine, triggerSummary, type TriggerNames } from './automation-messages'
 
@@ -79,7 +80,7 @@ export function AutomationPanel(props: {
     setRunsFor(null)
     setConfirming(null)
     setEditing(null)
-    const [listed, properties] = await Promise.all([api.listDbAutomations(workspaceId, dataSourceId), api.readProperties(workspaceId, dataSourceId)])
+    const [listed, properties] = await Promise.all([automationApi.listDbAutomations(workspaceId, dataSourceId), api.readProperties(workspaceId, dataSourceId)])
     if (!listed.ok) {
       setError(listed.message)
       return
@@ -103,7 +104,7 @@ export function AutomationPanel(props: {
   const toggleEnabled = async (automation: api.DbAutomationJson) => {
     setBusy(automation.id)
     setError(null)
-    const updated = await api.setDbAutomationEnabled(workspaceId, dataSourceId, automation.id, !automation.enabled)
+    const updated = await automationApi.setDbAutomationEnabled(workspaceId, dataSourceId, automation.id, !automation.enabled)
     setBusy(null)
     if (!updated.ok) setError(updated.message)
     else replace(updated.value)
@@ -112,7 +113,7 @@ export function AutomationPanel(props: {
   const remove = async (automation: api.DbAutomationJson) => {
     setBusy(automation.id)
     setError(null)
-    const removed = await api.deleteDbAutomation(workspaceId, dataSourceId, automation.id)
+    const removed = await automationApi.deleteDbAutomation(workspaceId, dataSourceId, automation.id)
     setBusy(null)
     setConfirming(null)
     if (!removed.ok) {
@@ -130,7 +131,7 @@ export function AutomationPanel(props: {
     }
     setRunsFor(automation.id)
     setRuns(null)
-    const listed = await api.listDbAutomationRuns(workspaceId, dataSourceId, automation.id)
+    const listed = await automationApi.listDbAutomationRuns(workspaceId, dataSourceId, automation.id)
     if (!listed.ok) setError(listed.message)
     else setRuns(listed.value)
   }

@@ -212,3 +212,63 @@ BD-2 가 "단추와 패널을 나눠야 한다"고 적은 바로 그 후보다. 
 - 동기화 블록(`synced-block` 2.3 + 노드 뷰 1.5 + 블록 0.7 ≈ 4.6 — 편집기의 `excludedAt` 도 쓴다) · 제안 모드 ≈ 3.3 · 표 플러그인 7.7(`CellSelection` 을 클립보드가 쓴다).
 - 템플릿: `delta-merge`(1.7 — `mergeDelta` 만 비동기 길이고 장부 함수는 렌더가 쓴다) · `filter-draft`(1.6 — `sortFirst` 하나) · `new-row-menu`(3.2) · 수식 함수(3.7).
 - `skill-control`(1.2) · `document-icon`(0.7).
+
+---
+
+# 번들 줄이기 5 (BD-5) — 페이지 · 템플릿 경로
+
+ST-5 · ST-6 뒤 `[pageId]` 가 436.2 / 450 · 템플릿이 476.3 / 485 였다. 목표 — 각각 약 8KB 이상. 예산은 그대로다. 재는 법은 위와 같다.
+
+## 전 → 후
+
+| 경로 | 전 | 후 | 차 | 예산 |
+|---|---:|---:|---:|---:|
+| `/w/[workspaceId]/[pageId]` | 436.2 | 423.5 | **−12.7** | 450 |
+| `/w/[workspaceId]/db/[databaseId]/templates/[templateId]` | 476.3 | 468.2 | **−8.1** | 485 |
+| `/w/[workspaceId]/db/[databaseId]` | 341.8 | 331.5 | −10.3 | 520 |
+| `/w/[workspaceId]` · inbox · library · teamspaces · settings · ai | 174.8~196.6 | 174.8~196.7 | 0~+0.1 | 230 · 211 |
+| 편집기 없는 화면 | 131.5~137.4 | 그대로 | 0 | 160 |
+
+(`/w` 계열의 +0.1 은 공통 청크 구성 잡음이다 — 새 코드가 든 것이 아니다.)
+
+## 지연으로 옮긴 것 · 떼어 낸 것
+
+단계별 실측(각 단계 뒤 빌드)은 모듈 합 어림보다 작다 — 청크가 갈리는 몫이다(위 BD-2 와 같다).
+
+| 무엇 | 실측 | 어떻게 |
+|---|---|---|
+| 공유 패널의 몸 — 목록 · 조작 · 문구 모듈 셋(`share-principals` · `access-request-messages` · `guest-request-messages`) | 페이지 −5.6 | **지연(몸만)** — `share-panel-control.tsx`(단추 · 여닫기 · Esc · `role=dialog` 틀 — 서버 렌더) + `share-panel.tsx` 의 `SharePanelBody`(`next/dynamic` · 틀 안에 "불러오는 중…"). 몸은 마운트될 때 목록을 읽는다. 단추에 올리거나 포커스하면 미리 받는다 |
+| 코멘트 패널의 몸 — 목록 · 답글 · 멘션 이름 · 쓰기 칸 · `comment-field` · 문구 | 페이지 −3.8 | **지연(몸만)** — `comment-panel-control.tsx`(단추 · 열린 수 · 여닫기 · Esc · **본문의 코멘트 표시가 쏘는 두 이벤트** · 틀) + `comment-panel.tsx` 의 `CommentPanelBody`. 열림 · 해결됨 탭 · 눌러 들어온 스레드(`focus.tick`)는 단추 쪽이 쥐어 몸에 내려 준다 — 이벤트는 몸이 오기 전에도 놓치지 않는다 |
+| 블록 핸들 · 드래그 가이드(`block-gutter` + `block-handle` — 블록 메뉴를 여는 `Mod+/` 통로도 이것이 채운다) | 페이지 −3.3 · 템플릿 −3.4 | **지연** — `body-popups-lazy.tsx` 의 `BlockGutterLazy` · 편집기가 준비되면 곧바로 받는다(`prefetchEditorPopups`) |
+| 필터 초안 모듈(`filter-draft` 1.6)이 `sortFirst` 한 함수 때문에 표에 실렸다 | 템플릿 — 아래 셋 합쳐 −3.7(476.3 → 472.6 · 모듈 합 어림 ≈ 1.6) | **떼기** — `lib/database/sort-first.ts`(`filter-draft.ts` 가 다시 내보낸다 — 기존 import · 시험 그대로) |
+| 버튼 칸의 결과 문구(`button-messages`) | (위와 합쳐) 어림 ≈ 1.4 | **지연** — `button-cell.tsx` 가 누른 뒤 답이 오면 `import()`(받지 못하면 busy 만 풀고 끝) |
+| `New ▾` 목록의 🔁 요약 줄(`repeat-summary` 0.9 + 줄 0.4) | (위와 합쳐) 어림 ≈ 1.3 | **지연** — `new-row-menu.tsx` 의 `dynamic`(`ssr:false`) · 목록을 여는 순간 받기 시작한다 |
+| 자동화 API 여섯 함수 | 템플릿 −0.3 | **떼기** — `table-api-automation.ts`(타입은 `table-api.ts` 에 그대로 — 타입은 번들에 들지 않는다) · 패널 · 편집기만 부른다 |
+| 데이터 소스 · 템플릿 만들기/지우기 · 버튼 액션 API | 템플릿 −0.3 | **떼기** — `table-api-admin.ts`(뷰 탭의 "소스 지우기"는 `import()`) |
+| 도구줄의 검색 칸(`ViewSearch`) | 템플릿 −0.5 | **떼기** — `view-search-box.tsx`(`view-search.tsx` 는 `SearchEmpty` · `useSetSearch` 만) |
+
+`table-api.ts` 는 `import * as api` 로 통째로 들어온다(Turbopack 이 이름공간 가져오기의 안 쓰는 내보내기를 걷어 내지 않는다 — 템플릿 첫 JS 에서 웹훅 · 자동화 주소 문자열이 보였다). 그래서 지연 패널만 쓰는 함수 무리는 떼어야 빠진다.
+
+## 미리 받기를 건 곳
+
+- 공유 · 코멘트 단추: 올리거나 포커스할 때(몸). 코멘트는 몸이 마운트될 때 반응 줄도(BD-2 그대로).
+- 블록 핸들: 편집기가 준비된 순간(`prefetchEditorPopups`에 `./block-gutter` 추가).
+- 🔁 요약 줄: `New ▾` 를 여는 순간. 버튼 결과 문구: 미리 받지 않는다(답이 온 뒤의 길).
+
+## 버린 후보와 이유
+
+- 표 플러그인(prosemirror-tables 7.7) — `tableEditing()` · `CellSelection`(클립보드)이 편집기 생성 · 붙여넣기 길에 박혀 있다. 표가 있는 문서를 여는 순간 필요하다.
+- 동기화 블록(4.6) · 제안 모드(3.6) — 편집기 플러그인 · 클립보드 · 핸들 · 슬래시 메뉴가 같은 모듈의 함수(`excludedAt` · `planSyncedPaste` …)를 동기로 부른다. 쪼개려면 플러그인 구성을 바꿔야 한다.
+- `New ▾` 전체(3.2) · `delta-merge`(1.9) — 표의 서버 렌더 단추 옆에 `dynamic` 을 걸면 하이드레이트가 청크를 기다린다(BD-4 의 교훈) · `mergeDelta` 는 동기로 불리고 반환값으로 다음 갈래를 정한다.
+- 수식 함수 · 파서(≈ 9) — 표가 수식 칸을 처음 그릴 때 계산한다.
+- 검색 오버레이(4.4) · 사이드바(5.3) — 연 상태 · 복사 단축키 · 알림이 한 컴포넌트에 얽혀 있고 이미 BD-1~3 이 나눌 만한 것을 나눴다.
+
+## 측정 도구에 대한 주의
+
+`bundle-breakdown.mjs` 는 분석 청크를 **크기가 가까운 것**과 잇는다 — 첫 JS 에 없는 모듈이 섞여 보일 수 있다(오프라인 동기 모듈 3.5KB 가 템플릿 목록에 올랐지만 실제 첫 파일들에는 없었다 · `import()` 로만 닿는 비동기 청크). 후보를 고를 때 `--cut` 숫자만 믿지 말고 **빌드 뒤 `check:bundle` 의 실측**으로 확인한다.
+
+## 남은 후보
+
+- 템플릿 · 페이지 공통: 동기화 블록 · 제안 모드 · 표 플러그인(위) — 플러그인 구성을 "문서에 그 노드가 생길 때 붙이는" 구조로 바꾸는 별도 조각이 필요하다.
+- 템플릿: 표의 비 `record` 전용 부품(`reminder-bell` 1.3 · `calculation-cell` 0.7 · `row-drag` 0.6 · `column-resize-handle` 0.7 · `row-menu-button` 0.8 …)은 합쳐 ≈ 5KB 지만 서버가 그리는 표 옆이라 껍데기 + 몸 분리가 필요하다.
+- `table-api.ts` 의 남은 큰 무리: 옵션 · 롤업 · 수식 · 뷰 설정 함수(표의 메뉴 몸이 부른다).

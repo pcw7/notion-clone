@@ -30,6 +30,7 @@ import { useEffect, useRef, useState } from 'react'
 import Link from '@/app/link'
 
 import * as api from './table-api'
+import * as adminApi from './table-api-admin'
 import { PageIconView } from '../../page-icon-view'
 import { TemplateRepeatLine } from './template-repeat-line'
 
@@ -77,7 +78,7 @@ export function TemplatePanel(props: {
   const add = async () => {
     setBusy(true)
     setError(null)
-    const made = await api.createTemplate(workspaceId, dataSourceId, '새 템플릿')
+    const made = await adminApi.createTemplate(workspaceId, dataSourceId, '새 템플릿')
     setBusy(false)
     if (!made.ok) {
       setError(made.message)
@@ -90,7 +91,7 @@ export function TemplatePanel(props: {
   const remove = async (template: api.TemplateJson) => {
     setBusy(true)
     setError(null)
-    const removed = await api.deleteTemplate(workspaceId, template.id)
+    const removed = await adminApi.deleteTemplate(workspaceId, template.id)
     setBusy(false)
     if (!removed.ok) {
       setError(removed.message)
