@@ -164,6 +164,42 @@ describe('listPageTree — 본문 안에 중첩된 하위 페이지 (PR #23)', (
   })
 })
 
+describe('listPageTree — 본문 순서 (SO-1)', () => {
+  test('직속 하위 페이지 A · 토글(안에 B) · 하위 페이지 C 는 A · B · C 로 선다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { actor, mk } = await freshWorkspace()
+
+    const parent = await mk('부모')
+    const a = await mk('A', parent.id)
+    const b = await mk('B', parent.id)
+    const c = await mk('C', parent.id)
+    assert.ok(
+      (await savePageBody(actor.ctx, parent.id, {
+        blocks: [
+          { id: a.id, type: 'page', title: [] },
+          { id: randomUUID(), type: 'toggle', title: [textRun('토글')], children: [{ id: b.id, type: 'page', title: [] }] },
+          { id: c.id, type: 'page', title: [] },
+        ],
+      })).ok,
+    )
+    const tree = await listPageTree(actor.ctx)
+    assert.deepEqual(shape(tree), [['부모', [['A', []], ['B', []], ['C', []]]]])
+
+    // 토글(안의 B)을 맨 앞으로 — 사이드바도 따라온다.
+    const toggleId = randomUUID()
+    assert.ok(
+      (await savePageBody(actor.ctx, parent.id, {
+        blocks: [
+          { id: toggleId, type: 'toggle', title: [textRun('토글')], children: [{ id: b.id, type: 'page', title: [] }] },
+          { id: a.id, type: 'page', title: [] },
+          { id: c.id, type: 'page', title: [] },
+        ],
+      })).ok,
+    )
+    assert.deepEqual(shape(await listPageTree(actor.ctx)), [['부모', [['B', []], ['A', []], ['C', []]]]])
+  })
+})
+
 describe('listPageTree — 데이터베이스 행 (W8)', () => {
   test('★ DB 행은 사이드바 최상위로 새지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
