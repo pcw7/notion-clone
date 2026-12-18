@@ -24,6 +24,7 @@ import {
   formatCalculation,
   type ColumnStats,
 } from './calculations.ts'
+import { chartCalculationsFor, isNumericCalculation } from './chart-geometry.ts'
 import { MVP_PROPERTY_TYPES } from './property-types.ts'
 
 const stats = (over: Partial<ColumnStats>): ColumnStats => ({
@@ -140,5 +141,49 @@ describe('완료 비율 (10n-30)', () => {
   test('★ 완료 그룹에 든 칸의 비율 — 행이 0개면 빈 값', () => {
     assert.deepEqual(calculationResult('percent_complete', stats(4, 1)), { kind: 'percent', value: 25 })
     assert.deepEqual(calculationResult('percent_complete', stats(0, 0)), { kind: 'percent', value: null })
+  })
+})
+
+describe('그룹마다 세기 · 비율 (CG-1)', () => {
+  const st = (total: number, todo: number, inProgress: number, complete: number): ColumnStats => ({
+    total, filled: todo + inProgress + complete, distinct: 0, sum: null, avg: null, median: null, min: null, max: null, dateMin: null, dateMax: null,
+    checked: 0, complete, todo, inProgress,
+  })
+
+  test('상태 열에만 있다 — 다른 타입엔 없다', () => {
+    for (const fn of ['count_per_group', 'percent_per_group'] as const) {
+      assert.ok(calculationsFor('status').includes(fn))
+      for (const type of MVP_PROPERTY_TYPES.filter((t) => t !== 'status')) {
+        assert.ok(!calculationsFor(type).includes(fn), `${type} 에 ${fn}`)
+        assert.equal(canCalculate(type, fn), false)
+      }
+      assert.equal(canCalculate('status', fn), true)
+    }
+  })
+
+  test('★ 그룹마다 세기 — 빈 칸은 어느 그룹에도 세지 않는다 · 0 인 그룹도 쓴다', () => {
+    const r = calculationResult('count_per_group', st(10, 3, 2, 5))
+    assert.deepEqual(r, { kind: 'groups', value: { todo: 3, in_progress: 2, complete: 5 } })
+    assert.equal(formatCalculation(r), '할 일 3 · 진행 중 2 · 완료 5')
+    assert.equal(formatCalculation(calculationResult('count_per_group', st(4, 0, 0, 4))), '할 일 0 · 진행 중 0 · 완료 4')
+    assert.equal(formatCalculation(calculationResult('count_per_group', st(0, 0, 0, 0))), '할 일 0 · 진행 중 0 · 완료 0', '행 0 — 세기는 0')
+    // 서버가 todo · inProgress 를 안 내면(상태가 아닌 통계) 0
+    assert.deepEqual(calculationResult('count_per_group', stats({ total: 2, complete: 1 })), { kind: 'groups', value: { todo: 0, in_progress: 0, complete: 1 } })
+  })
+
+  test('★ 그룹마다 비율 — 분모는 행 수 · 행 0 이면 빈 값', () => {
+    const r = calculationResult('percent_per_group', st(10, 3, 2, 5))
+    assert.deepEqual(r, { kind: 'group_percents', value: { todo: 30, in_progress: 20, complete: 50 } })
+    assert.equal(formatCalculation(r), '할 일 30% · 진행 중 20% · 완료 50%')
+    assert.equal(formatCalculation(calculationResult('percent_per_group', st(3, 1, 0, 0))), '할 일 33.3% · 진행 중 0% · 완료 0%')
+    assert.deepEqual(calculationResult('percent_per_group', st(0, 0, 0, 0)), { kind: 'group_percents', value: null })
+    assert.equal(formatCalculation(calculationResult('percent_per_group', st(0, 0, 0, 0))), '—')
+  })
+
+  test('하나의 수를 바라는 곳(차트 값 축)에서는 고를 수 없다', () => {
+    assert.ok(!chartCalculationsFor('status').includes('count_per_group'))
+    assert.ok(!chartCalculationsFor('status').includes('percent_per_group'))
+    assert.ok(chartCalculationsFor('status').includes('percent_complete'), '완료 비율은 하나의 수라 남는다')
+    assert.equal(isNumericCalculation('count_per_group'), false, '저장된 것이 있으면 개수로 그린다')
   })
 })

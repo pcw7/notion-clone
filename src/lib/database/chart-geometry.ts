@@ -9,7 +9,7 @@
 import type { ChartColor } from './chart.ts'
 import { OPTION_DOT_RGB } from './option-dot.ts'
 import { groupLabel } from './board-drag.ts'
-import { formatCalculation, calculationsFor, type Calculation, type CalculationResult } from './calculations.ts'
+import { formatCalculation, calculationsFor, GROUPED_CALCULATIONS, numericValueOf, type Calculation, type CalculationResult } from './calculations.ts'
 import type { DateUnit } from './date-group.ts'
 import { isMvpPropertyType, type GroupableType, type OptionColor, type SelectOption, type StatusGroupKind } from './property-types.ts'
 import type { TextMode } from './text-group.ts'
@@ -140,8 +140,10 @@ const STATUS_GROUP_COLOR: Readonly<Record<StatusGroupKind, OptionColor>> = { tod
 // 값 · 이름
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 막대로 그릴 수 없는 계산(날짜 · 기간) — Y값 고르개에 내지 않고, 저장된 것이 이런 계산이면 개수로 그린다. */
-export const NON_NUMERIC_CALCULATIONS: readonly Calculation[] = ['earliest_date', 'latest_date', 'date_range']
+/**
+ * 막대로 그릴 수 없는 계산(날짜 · 기간 · 그룹마다 값이 여럿인 것 — CG-1) — Y값 고르개에 내지 않고, 저장된 것이 이런 계산이면 개수로 그린다.
+ */
+export const NON_NUMERIC_CALCULATIONS: readonly Calculation[] = ['earliest_date', 'latest_date', 'date_range', ...GROUPED_CALCULATIONS]
 
 export function isNumericCalculation(fn: Calculation): boolean {
   return !NON_NUMERIC_CALCULATIONS.includes(fn)
@@ -224,7 +226,7 @@ export function chartData(summary: SummaryInput): ChartData {
     const color = g.option !== null ? g.option.color : g.statusGroup !== null ? STATUS_GROUP_COLOR[g.statusGroup] : null
     if (useCalc && g.value !== null) {
       const v = g.value
-      const numeric = v.kind === 'date' ? null : v.value
+      const numeric = numericValueOf(v)
       return { key: g.key, label, value: numeric ?? 0, text: formatCalculation(v), color }
     }
     return { key: g.key, label, value: g.count, text: g.count.toLocaleString('ko-KR'), color }
@@ -417,7 +419,7 @@ export function stackedData(summary: SummaryInput): StackedData | null {
       subs.forEach((s, index) => {
         const cell = cells[s.key]
         if (cell === undefined || cell.count === 0) return
-        const numeric = useCalc && cell.value !== null && cell.value.kind !== 'date' ? (cell.value.value ?? 0) : null
+        const numeric = useCalc && cell.value !== null && cell.value.kind !== 'date' ? (numericValueOf(cell.value) ?? 0) : null
         const value = numeric ?? cell.count
         const text = useCalc && cell.value !== null ? formatCalculation(cell.value) : cell.count.toLocaleString('ko-KR')
         segments.push({ sub: s.key, label: asDatum[index].label, value, text, index })

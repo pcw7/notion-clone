@@ -5441,6 +5441,7 @@ CREATE INDEX ON row_position (view_id, group_key, order_idx);
   계산한다(04 *"필터는 반영, 그룹 숨김은 미반영"*). 행이 없는 그룹은 빈 통계(합 0 · 평균 빈 값). 모양과 함수 이름은 CHECK
   (`ck_view_group_by_calculation`)이 막고, 함수 이름의 목록은 함수 하나(`is_calculation_name`)로 모아 ①의 CHECK 도 그것을 본다.
   프로퍼티가 살아 있는지 · 타입에 맞는지는 ①과 같다(고를 때 거부 · 읽을 때 무시).
+- **[보강 CG-1 · 마이그레이션 0206] 상태의 그룹마다 세기 · 비율** — 함수 둘: `count_per_group`(그룹마다 세기) · `percent_per_group`(그룹마다 비율). **상태 열에서만** 고른다(노션의 "Count per group" · "Percent per group"). 통계(`ColumnStats`)에 할 일 · 진행 중 칸 수를 더한다(완료는 `complete` 로 이미 센다) — 세 그룹의 옵션 id 를 한 jsonb 매개변수로 질의에 묶는다(`statusGroupIdsOf` · 그룹은 지금 옵션의 것이라 옵션을 옮기면 따라온다). **빈 칸(옵션 없음)은 어느 그룹에도 세지 않는다.** 비율의 **분모는 다른 비율 함수와 같은 필터를 지난 행 수(`total`)** — 빈 상태도 분모라 세 비율의 합이 100 이 아닐 수 있다(`percent_complete` 와 같은 뜻 · 한 열에서 두 함수의 완료 값이 어긋나지 않는다). 행이 0개면 비율은 빈 값이고 세기는 0 · 0 · 0. 결과 모양은 `{ kind: 'groups', value: { todo, in_progress, complete } }`(칸 수) · `{ kind: 'group_percents', value: {…} | null }`(퍼센트) — 글자는 "할 일 3 · 진행 중 2 · 완료 5" / "할 일 30% · 진행 중 20% · 완료 50%"(0 인 그룹도 쓴다 · 좁으면 말줄임 + `title` 에 전체). 표 아래 · 보드/표 그룹 머리 · 그룹 계산이 같은 통계 식을 쓰므로 모두 고를 수 있다. **값이 여럿이라 하나의 수를 바라는 곳에서는 고를 수 없다** — 차트의 값 축(`NON_NUMERIC_CALCULATIONS` 에 `GROUPED_CALCULATIONS` 를 넣어 고르개에서 빠지고 저장된 것은 개수로 그린다) · 공개 차트(숫자 속성만) · rollup(제 함수 목록이 따로다). 저장된 값이 맞지 않는 곳에 있으면 ①처럼 무시된다.
 - 미룬 것: relation · rollup · 고유 ID 열의 집계 · 집계 캐시. 표의 그룹은 아래 [보강 G-1] 표 · 목록의 그룹.
 
 **[보강] 페이지 열기 모드 — 사이드 피크는 데이터베이스 화면의 표시 상태다** ⟨게시 · 공유 8n-1조각 · F-02-20 · F-04-21 / 마이그레이션 없음⟩

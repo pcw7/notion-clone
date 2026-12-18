@@ -118,7 +118,8 @@ import { MAX_QUERY_LIMIT } from './limits.ts'
 import { calculationResult, canCalculate, isCalculation, type Calculation, type CalculationResult } from './calculations.ts'
 import {
   columnStatsOf,
-  completeIdsOf,
+  statusGroupIdsOf,
+  NO_STATUS_GROUP_IDS,
   EMPTY_STATS_ROW,
   statsJsonSql,
   type CalculatedColumn,
@@ -1063,7 +1064,7 @@ async function readSubSummary(tx: Tx, board: Board): Promise<GroupSummaryPage['s
   const prop = calc === null ? null : params.bind(calc.property_id)
   const completeParam =
     calc !== null && board.types.get(calc.property_id) === 'status'
-      ? params.bind((await completeIdsOf(tx, [calc.property_id])).get(calc.property_id) ?? [])
+      ? params.bind((await statusGroupIdsOf(tx, [calc.property_id])).get(calc.property_id) ?? NO_STATUS_GROUP_IDS)
       : null
   const rows = await tx.query<{ key: string; sub: string; n: number; s: StatsRow | null }>(
     `SELECT ${c.keyExpr} AS key, ${c.subKeyExpr} AS sub, count(*)::int AS n${prop === null ? '' : `, ${statsJsonSql('cv', completeParam)} AS s`}
@@ -1107,7 +1108,7 @@ async function readTotal(tx: Tx, board: Board): Promise<CalculationResult> {
   const prop = calc === null ? null : params.bind(calc.property_id)
   const completeParam =
     calc !== null && board.types.get(calc.property_id) === 'status'
-      ? params.bind((await completeIdsOf(tx, [calc.property_id])).get(calc.property_id) ?? [])
+      ? params.bind((await statusGroupIdsOf(tx, [calc.property_id])).get(calc.property_id) ?? NO_STATUS_GROUP_IDS)
       : null
   const row = await tx.queryOne<{ n: number; s: StatsRow | null }>(
     `WITH r AS (SELECT DISTINCT p.id ${c.from} WHERE ${c.where})
@@ -1175,7 +1176,7 @@ export async function queryGroupColumnCalculations(
     const c = compileBoard(board, params, false)
     const only = input.groupKey === undefined ? null : params.bind(input.groupKey)
     // 상태 열의 완료 그룹(10n-30) — 그 열에만 완료 개수를 센다
-    const completeOf = await completeIdsOf(tx, wanted.filter((w) => w.type === 'status').map((w) => w.propertyId))
+    const completeOf = await statusGroupIdsOf(tx, wanted.filter((w) => w.type === 'status').map((w) => w.propertyId))
     const select = wanted.map((w, i) => {
       const p = params.bind(w.propertyId)
       const complete = completeOf.get(w.propertyId)
@@ -1218,7 +1219,7 @@ async function readGroupCounts(tx: Tx, board: Board): Promise<Map<string, GroupC
   const calc = board.calculation === null ? null : params.bind(board.calculation.property_id)
   // 상태 속성의 머리 계산이면 완료 그룹(10n-30 — 완료 비율)
   const statusCalc = board.calculation !== null && board.types.get(board.calculation.property_id) === 'status' ? board.calculation.property_id : null
-  const completeParam = statusCalc === null ? null : params.bind((await completeIdsOf(tx, [statusCalc])).get(statusCalc) ?? [])
+  const completeParam = statusCalc === null ? null : params.bind((await statusGroupIdsOf(tx, [statusCalc])).get(statusCalc) ?? NO_STATUS_GROUP_IDS)
   const counted = await tx.query<{ key: string; n: number; s: StatsRow | null }>(
     `SELECT ${c.keyExpr} AS key, count(*)::int AS n${calc === null ? '' : `, ${statsJsonSql('cv', completeParam)} AS s`}
        ${c.from}${calc === null ? '' : `
