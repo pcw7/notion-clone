@@ -12,7 +12,34 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildDropSections, dropZone, isReorder, moveBodyForDrop, type DropNode } from './tree-drop.ts'
+import { buildDropSections, dropZone, edgeScrollDelta, isReorder, moveBodyForDrop, type DropNode } from './tree-drop.ts'
+
+describe('가장자리 자동 스크롤 속도 (SD-3)', () => {
+  const opt = { zone: 40, max: 20 }
+  test('가운데는 0 · 영역 안쪽 끝도 0', () => {
+    assert.equal(edgeScrollDelta(300, 100, 500, opt), 0)
+    assert.equal(edgeScrollDelta(140, 100, 500, opt), 0)
+    assert.equal(edgeScrollDelta(460, 100, 500, opt), 0)
+  })
+  test('위 가장자리는 음수 · 아래는 양수 · 가까울수록 빠르다', () => {
+    assert.equal(edgeScrollDelta(120, 100, 500, opt), -10)
+    assert.equal(edgeScrollDelta(480, 100, 500, opt), 10)
+    assert.ok(edgeScrollDelta(110, 100, 500, opt) < edgeScrollDelta(130, 100, 500, opt))
+    assert.ok(edgeScrollDelta(490, 100, 500, opt) > edgeScrollDelta(470, 100, 500, opt))
+  })
+  test('가장자리 · 상자 밖은 최대값으로 묶는다', () => {
+    assert.equal(edgeScrollDelta(100, 100, 500, opt), -20)
+    assert.equal(edgeScrollDelta(500, 100, 500, opt), 20)
+    assert.equal(edgeScrollDelta(-900, 100, 500, opt), -20)
+    assert.equal(edgeScrollDelta(9000, 100, 500, opt), 20)
+  })
+  test('낮은 상자는 영역이 겹치지 않는다 · 높이 0 은 0', () => {
+    assert.equal(edgeScrollDelta(50, 0, 100, { zone: 80, max: 20 }), 0)
+    assert.ok(edgeScrollDelta(10, 0, 100, { zone: 80, max: 20 }) < 0)
+    assert.ok(edgeScrollDelta(90, 0, 100, { zone: 80, max: 20 }) > 0)
+    assert.equal(edgeScrollDelta(10, 100, 100, opt), 0)
+  })
+})
 
 const page = (id: string, children: DropNode[] = []): DropNode => ({ id, kind: 'page', children })
 const database = (id: string): DropNode => ({ id, kind: 'database', children: [] })
