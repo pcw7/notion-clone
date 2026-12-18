@@ -12284,6 +12284,136 @@ async function main() {
             && !!document.querySelector('[data-testid="db-column-menu"]')
             && document.querySelector('td[data-cell="1:1"]')?.textContent === '7'`, 10000))
       } catch (thrown) { await sectionThrew(thrown) } }
+      if (sectionIf('목록 뷰의 넘친 배지 (LV-1 · F-04-04)')) { try {
+      // 맞추기 규칙(뒤쪽부터 · `+N` 폭 · 제목 최소 폭 · keep)은 `list-layout.test.ts` 가 본다. 여기서는 **화면이 그 규칙을 따르는지** —
+      // 좁은 폭에서 `+N` 이 서고, 보이는 배지가 행 안에 들고, 넓히면 줄고, 키보드로 숨은 칸에 가면 서고, `+N` 이 side peek 을 열고, 표에는 없다.
+      // ⚠ 화면 폭을 바꾼다 — 절 끝(finally)에서 되돌린다.
+        const { textRun } = await import(new URL('../src/lib/contracts/rich-text.ts', import.meta.url).href)
+        const api = async (method, path, body) => {
+          const r = await fetch(`${BASE}/api/workspaces/${workspaceId}${path}`, {
+            method,
+            headers: authed,
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          })
+          return { status: r.status, body: await r.json().catch(() => null) }
+        }
+        try {
+          const db = (await api('POST', '/databases', { name: `넘친 배지 ${Date.now()}` })).body.database
+          const viewId = db.defaultViewId
+          const propIds = []
+          for (let i = 1; i <= 8; i += 1) {
+            propIds.push((await api('POST', `/data-sources/${db.dataSourceId}/properties`, { name: `속성${i}`, type: 'rich_text' })).body.property.id)
+          }
+          const titleProp = (await api('GET', `/views/${viewId}`)).body.view.columns.find((c) => c.type === 'title').propertyId
+          const rowA = (await api('POST', `/views/${viewId}/rows`, { cells: [
+            { propertyId: titleProp, value: { type: 'title', title: [textRun('넘치는 항목')] } },
+            ...propIds.map((id, i) => ({ propertyId: id, value: { type: 'rich_text', rich_text: [textRun(`값${i + 1} ${'가나다라마바사'.repeat((i % 3) + 1)}`)] } })),
+          ] })).body.row.id
+          await api('POST', `/views/${viewId}/rows`, { cells: [
+            { propertyId: titleProp, value: { type: 'title', title: [textRun('짧은 항목')] } },
+            { propertyId: propIds[0], value: { type: 'rich_text', rich_text: [textRun('하나')] } },
+          ] })
+
+          await send('Emulation.setDeviceMetricsOverride', { width: 2600, height: 900, deviceScaleFactor: 1, mobile: false })
+          await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
+          await waitFor(`!!document.querySelector('[data-testid="db-table"] tbody tr')`, 15000)
+          // 표 뷰(처음 뷰)에는 칩이 없다 — 폭을 줄여도
+          await send('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 1, mobile: false })
+          await sleep(300)
+          check('★ 표 뷰에는 `+N` 이 없다 — 좁은 폭에서도 표 모양 그대로',
+            await evaluate(`document.querySelector('[data-testid="db-table"]')?.dataset.variant === 'table' && !document.querySelector('[data-testid="db-list-more"]')`))
+          await send('Emulation.setDeviceMetricsOverride', { width: 2600, height: 900, deviceScaleFactor: 1, mobile: false })
+
+          await clickSelector('[data-testid="db-view-add"]')
+          await waitFor(`!!document.querySelector('[data-testid="db-view-add-list"]')`, 3000)
+          await clickSelector('[data-testid="db-view-add-list"]')
+          await waitFor(`document.querySelector('[data-testid="db-table"]')?.dataset.variant === 'list'`, 15000)
+          const rowSel = `tr[data-row-id="${rowA}"]`
+          // 그 행의 숨은 배지 수 · 보이는 배지의 가장 오른쪽 · 칩 · 제목 폭 · 행 오른쪽
+          const probe = `(() => {
+            const tr = document.querySelector(${JSON.stringify(rowSel)})
+            if (!tr) return null
+            const badges = [...tr.querySelectorAll('td[data-list-badge]:not([data-collapsed])')]
+            const hidden = badges.filter((td) => getComputedStyle(td).visibility === 'hidden')
+            const shown = badges.filter((td) => getComputedStyle(td).visibility !== 'hidden')
+            const chip = tr.querySelector('[data-testid="db-list-more"]')
+            const row = tr.getBoundingClientRect()
+            return {
+              total: badges.length, hidden: hidden.length,
+              chipText: chip ? chip.textContent.trim() : null,
+              chipTitle: chip ? chip.getAttribute('title') : null,
+              chipRight: chip ? chip.getBoundingClientRect().right : null,
+              lastRight: shown.length ? Math.max(...shown.map((td) => td.getBoundingClientRect().right)) : 0,
+              titleWidth: tr.querySelector('td[data-cell$=":0"]').getBoundingClientRect().width,
+              rowRight: row.right,
+            }
+          })()`
+          // ③ 먼저 — 넓은 폭의 기준값
+          const wide = await evaluate(probe)
+          await send('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 1, mobile: false })
+          await waitFor(`!!document.querySelector('[data-testid="db-list-more"]')`, 5000)
+          const narrow = await evaluate(probe)
+          check('★ 좁은 폭에서 `+N` 이 서고 N 은 숨은 배지의 수와 같다 — 속성 이름들이 title 에 있다',
+            narrow !== null && narrow.total === 8 && narrow.hidden >= 1 && narrow.chipText === `+${narrow.hidden}`
+              && (narrow.chipTitle ?? '').includes('속성8'),
+            JSON.stringify(narrow))
+          check('★ 보이는 배지 · 칩은 행 안에 있고 제목은 최소 폭(192)을 지킨다',
+            narrow !== null && narrow.lastRight <= narrow.rowRight + 1 && narrow.chipRight <= narrow.rowRight + 1 && narrow.titleWidth >= 191,
+            JSON.stringify(narrow))
+          check('★ 뒤쪽부터 숨는다 — 속성8 은 숨고 속성1 은 보인다',
+            await evaluate(`(() => { const tr = document.querySelector(${JSON.stringify(rowSel)})
+              const vis = (n) => getComputedStyle(tr.querySelector('td[data-property-id="' + n + '"]')).visibility
+              return vis(${JSON.stringify(propIds[7])}) === 'hidden' && vis(${JSON.stringify(propIds[0])}) !== 'hidden' })()`))
+          check('짧은 항목(배지 하나)에는 `+N` 이 없다',
+            await evaluate(`(() => { const trs = [...document.querySelectorAll('[data-testid="db-table"] tbody tr')].filter((tr) => tr.dataset.rowId !== ${JSON.stringify(rowA)})
+              return trs.length === 1 && !trs[0].querySelector('[data-testid="db-list-more"]') })()`))
+          // 700px 에서는 제목 최소 폭이 있든 없든 숨는 배지 수가 같다(반사실이 지나갔다) — 그것이 갈리는 더 좁은 폭에서 한 번 더 잰다.
+          // 최소 폭이 없으면 여기서 배지가 하나 더 남고 제목이 몇 px 로 줄어든다
+          await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 900, deviceScaleFactor: 1, mobile: false })
+          await sleep(400)
+          const narrower = await evaluate(probe)
+          check('★ 더 좁은 폭(480)에서도 제목은 최소 폭을 지키고 배지 · 칩은 행 안에 있다',
+            narrower !== null && narrower.titleWidth >= 191 && narrower.lastRight <= narrower.rowRight + 1 && (narrower.chipRight ?? 0) <= narrower.rowRight + 1,
+            JSON.stringify(narrower))
+          await send('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 1, mobile: false })
+          await sleep(400)
+
+          // ③ 넓히면 줄거나 사라진다
+          await send('Emulation.setDeviceMetricsOverride', { width: 2600, height: 900, deviceScaleFactor: 1, mobile: false })
+          await waitFor(`(() => { const tr = document.querySelector(${JSON.stringify(rowSel)}); return !!tr && tr.getBoundingClientRect().width > 1500 && tr.querySelectorAll('td[data-list-badge]:not([data-collapsed])').length === 8 && [...tr.querySelectorAll('td[data-list-badge]')].filter((td) => getComputedStyle(td).visibility === 'hidden').length < ${narrow?.hidden ?? 0} })()`, 5000)
+          const wide2 = await evaluate(probe)
+          check('★ 넓히면 `+N` 의 N 이 줄거나 칩이 사라진다', wide2 !== null && narrow !== null && wide2.hidden < narrow.hidden && (wide2.hidden === 0 ? wide2.chipText === null : wide2.chipText === `+${wide2.hidden}`),
+            JSON.stringify({ wide, wide2, narrow }))
+
+          // ④ 키보드로 숨은 칸에 옮겨 가면 그 칸이 선다
+          await send('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 1, mobile: false })
+          await waitFor(`!!document.querySelector('[data-testid="db-list-more"]')`, 5000)
+          await clickSelector(`${rowSel} td[data-cell$=":0"]`)
+          const hiddenCell = `td[data-property-id="${propIds[7]}"]`
+          for (let i = 0; i < 8; i += 1) await key('ArrowRight')
+          check('★ 키보드로 숨은 칸(속성8)에 옮겨 가면 그 칸이 화면에 서고 행 안에 든다',
+            await waitFor(`(() => { const td = document.querySelector(${JSON.stringify(`${rowSel} ${hiddenCell}`)}); const tr = document.querySelector(${JSON.stringify(rowSel)})
+              return !!td && document.activeElement === td && getComputedStyle(td).visibility !== 'hidden'
+                && td.getBoundingClientRect().right <= tr.getBoundingClientRect().right + 1 })()`, 4000),
+            JSON.stringify(await evaluate(probe)))
+          await clickSelector(`${rowSel} td[data-cell$=":0"]`)
+          check('다른 칸으로 옮기면 그 칸은 다시 숨는다',
+            await waitFor(`getComputedStyle(document.querySelector(${JSON.stringify(`${rowSel} ${hiddenCell}`)})).visibility === 'hidden'`, 4000))
+
+          // ⑤ `+N` 을 누르면 그 항목의 side peek 이 열린다
+          for (let i = 0; i < 6 && !(await evaluate(`!!document.querySelector('[data-testid="row-peek"]')`)); i += 1) {
+            await clickSelector('[data-testid="db-list-more"]')
+            await waitFor(`!!document.querySelector('[data-testid="row-peek"]')`, 2000)
+          }
+          check('★ `+N` 을 누르면 그 항목의 side peek 이 열린다',
+            await waitFor(`new URLSearchParams(location.search).get('peek') === ${JSON.stringify(rowA)}
+              && document.querySelector('[data-testid="row-peek"]')?.dataset.mode === 'side'
+              && (document.querySelector('[data-testid="row-peek"] [data-testid="row-title"]')?.value ?? null) === '넘치는 항목'`, 8000),
+            String(await evaluate('location.href')))
+        } finally {
+          await send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+        }
+      } catch (thrown) { await sectionThrew(thrown) } }
       if (sectionIf('데이터베이스 relation 칸 (relation 5b-1 · F-03-10)')) { try {
       // 엣지 · 거울상 · 권한 · 제목 맵의 규칙은 `relation.db.test.ts` · `verify-schema` ⑮ 가 본다. 여기서는 화면이 그것을
       // **그리는지**를 본다 — 제목 칩 · 휴지통에 간 연결 · "더 보기"로 온 행의 제목 · 목록과 보드의 배지.
