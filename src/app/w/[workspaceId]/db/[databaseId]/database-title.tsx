@@ -14,45 +14,76 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import type { BreadcrumbTrail } from '@/lib/block/breadcrumb'
+import { liveScreenOf } from '@/lib/nav/live-screen-name'
+import { useTrailSignal } from '../../use-live-trail'
 import { renameDatabase } from './table-api'
 
+/**
+ * `trail` 은 서버가 준 머리 경로 — 처음 이름이 거기서 온다. 다른 사람이 이름을 바꾸면 경로가 받은 새 줄(`nc:page-trail` · ST-7)에서 따라간다.
+ * **이 사람이 편집 중이면**(칸에 포커스가 있거나 저장 안 된 글자가 있으면) 덮어쓰지 않는다 — 편집이 끝나면(저장할 것이 없을 때) 그때 따라간다.
+ */
 export function DatabaseTitle({
   workspaceId,
   databaseId,
-  initialName,
+  trail,
   canEdit,
 }: {
   workspaceId: string
   databaseId: string
-  initialName: string
+  trail: BreadcrumbTrail
   canEdit: boolean
 }) {
   const router = useRouter()
-  const [name, setName] = useState(initialName)
+  const liveName = liveScreenOf('database', useTrailSignal(databaseId, trail))?.name ?? ''
+  const [name, setName] = useState(liveName)
   const [error, setError] = useState<string | null>(null)
   /** 마지막으로 서버에 반영된 값. 같으면 보내지 않는다. */
-  const saved = useRef(initialName)
+  const saved = useRef(liveName)
+  /** 편집 중이라 미뤄 둔, 다른 곳에서 바뀐 이름 — 편집이 끝나면 따라간다. */
+  const pending = useRef<string | null>(null)
+  const nameRef = useRef(name)
+  const focused = useRef(false)
 
-  // 다른 곳에서 이름이 바뀌어 서버 렌더가 새 값을 주면 따라간다. 편집 중인 값을
-  // 덮어쓰지 않도록 저장된 값이 달라졌을 때만 반영한다.
   useEffect(() => {
-    if (initialName !== saved.current) {
-      saved.current = initialName
-      setName(initialName)
+    nameRef.current = name
+  })
+  // 다른 곳에서 이름이 바뀌면 따라간다. 편집 중인 값은 덮어쓰지 않는다.
+  useEffect(() => {
+    if (liveName === saved.current) {
+      pending.current = null
+      return
     }
-  }, [initialName])
+    if (focused.current || nameRef.current !== saved.current) {
+      pending.current = liveName
+      return
+    }
+    pending.current = null
+    saved.current = liveName
+    setName(liveName)
+  }, [liveName])
 
   if (!canEdit) {
     return (
       <h1 className="text-4xl font-bold tracking-tight">
-        {initialName || <span className="text-neutral-300 dark:text-neutral-700">제목 없음</span>}
+        {liveName || <span className="text-neutral-300 dark:text-neutral-700">제목 없음</span>}
       </h1>
     )
   }
 
   async function save() {
     const next = name.replace(/\s+/g, ' ').trim()
-    if (next === saved.current) return
+    if (next === saved.current) {
+      // 저장할 것이 없다 — 편집하는 동안 다른 사람이 바꾼 이름이 있으면 이제 따라간다
+      const later = pending.current
+      pending.current = null
+      if (later !== null && later !== saved.current) {
+        saved.current = later
+        setName(later)
+      }
+      return
+    }
+    pending.current = null
     setError(null)
     const result = await renameDatabase(workspaceId, databaseId, next)
     if (!result.ok) {
@@ -69,7 +100,13 @@ export function DatabaseTitle({
       <input
         value={name}
         onChange={(e) => setName(e.target.value)}
-        onBlur={() => void save()}
+        onFocus={() => {
+          focused.current = true
+        }}
+        onBlur={() => {
+          focused.current = false
+          void save()
+        }}
         onKeyDown={(e) => {
           // IME 조합 중 Enter 는 조합 확정이다. 가로채면 마지막 글자가 사라진다.
           if (e.nativeEvent.isComposing) return

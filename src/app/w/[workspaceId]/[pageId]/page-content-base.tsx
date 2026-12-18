@@ -76,9 +76,9 @@ import type { feedClock } from '@/lib/database/row-feed'
 import { RowProperties, RowTabs, RowTitle, VerificationBadge } from './row-page-lazy'
 import { listLayoutTabs } from '@/lib/database/layout-tab'
 import { toVerificationCell } from '@/lib/database/verification-cell'
-import { SCREEN_TITLES, contentTitle } from '@/lib/nav/screen-title'
-import { DocumentIcon } from '../document-icon'
+import { SCREEN_TITLES } from '@/lib/nav/screen-title'
 import { DocumentTitle } from '../document-title'
+import { LiveScreenHead } from '../live-screen-head'
 import { PageTrailNav } from './page-trail-nav'
 import { StandaloneNav } from '../standalone-nav'
 import { ScrollRestore, VisitMark } from './return-trip'
@@ -250,9 +250,8 @@ export async function PageContentBase({
       data-inline-comments={settings?.inlineComments}
     >
       {/* 탭 제목(10d-7b) — 그 페이지의 평문 제목(행 페이지도). 피크는 탭을 바꾸지 않는다(화면은 데이터베이스다) */}
-      {frame === 'page' && <DocumentTitle title={contentTitle(page.plainTitle)} />}
-      {/* 탭 아이콘(IC-1) — 그 페이지의 아이콘(행 페이지도). 피크는 탭을 바꾸지 않는다 */}
-      {frame === 'page' && <DocumentIcon icon={page.icon} />}
+      {/* 탭 아이콘(IC-1) — 그 페이지의 아이콘(행 페이지도). 피크는 탭을 바꾸지 않는다. 둘 다 트리 신호를 따라간다(ST-7 — 경로의 지금 칸에서 읽는다) */}
+      {frame === 'page' && <LiveScreenHead kind="page" eventId={page.id} trail={trail} />}
       {/*
         되돌아간 자리(NV-2 · F-07-12) — 이 렌더의 표지: 뒤로 · 앞으로가 받아 둔 렌더를 다시 그리면 방문을 서버에 알린다(위의 `recordVisit` 은 그때
         돌지 않는다 · 같은 `getPage` 규칙). 피크도(행을 연 것도 방문이다). 스크롤 복원은 창을 스크롤하는 페이지 화면만 — 본문이 늦게 붙는다

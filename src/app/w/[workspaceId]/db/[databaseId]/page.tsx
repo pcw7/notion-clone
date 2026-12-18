@@ -142,9 +142,9 @@ import { databaseHref } from '@/lib/database/open-pages'
 import { PeekPageContent } from '../../[pageId]/peek-page-content'
 import { RowPeek } from './row-peek'
 import { peekNeighbors, rowOpenHref } from '@/lib/database/open-pages'
-import { SCREEN_TITLES, contentTitle } from '@/lib/nav/screen-title'
-import { DocumentIcon } from '../../document-icon'
+import { SCREEN_TITLES } from '@/lib/nav/screen-title'
 import { DocumentTitle } from '../../document-title'
+import { LiveScreenHead } from '../../live-screen-head'
 import { noAccessState } from '@/lib/permissions/access-request'
 import { NoAccess } from '../../[pageId]/no-access-lazy'
 import { AiBuildButton } from '../../ai-build-button'
@@ -218,16 +218,12 @@ export default async function DatabasePage({
   if (blocked !== undefined) {
     const lock = await databaseLockState(ctx, databaseId)
     const canEditStructure = database.value.access.canEditStructure && !lock?.locked
+    const blockedTrail = databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name: database.value.name, icon: database.value.icon } })
     return (
       <main className="flex min-h-screen min-w-0 flex-col gap-6 px-10 py-12">
         {/* 탭 제목(10d-7b) — 그 데이터베이스의 이름 · 탭 아이콘(IC-1) — 그 아이콘 */}
-        <DocumentTitle title={contentTitle(database.value.name)} />
-        <DocumentIcon icon={database.value.icon} />
-        <DatabaseTrailNav
-          workspaceId={workspaceId}
-          databaseId={databaseId}
-          trail={databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name: database.value.name, icon: database.value.icon } })}
-        />
+        <LiveScreenHead kind="database" eventId={databaseId} trail={blockedTrail} />
+        <DatabaseTrailNav workspaceId={workspaceId} databaseId={databaseId} trail={blockedTrail} />
         <div className="group/header flex flex-col gap-2">
           <PageIconControl
             workspaceId={workspaceId}
@@ -239,7 +235,7 @@ export default async function DatabasePage({
           <DatabaseTitle
             workspaceId={workspaceId}
             databaseId={databaseId}
-            initialName={database.value.name}
+            trail={blockedTrail}
             canEdit={canEditStructure}
           />
         </div>
@@ -316,6 +312,7 @@ export default async function DatabasePage({
   })
   // 오프라인으로 쓰기(OF-4) — 내보내기 정책이 막은 사람에게는 세우지 않는다(라우트가 다시 묻는다 · 페이지의 스위치와 같다)
   const offline = await mayDownloadOffline(ctx)
+  const mainTrail = databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name, icon } })
 
   return (
     // 읽기 전에 받은 변경 기록의 커서(RT-1) — 표 · 보드 · 행 페이지의 구독이 들고 간다(`use-table-changes.ts`)
@@ -324,14 +321,13 @@ export default async function DatabasePage({
     <SearchTermProvider term={search}>
     <main className="flex min-h-screen min-w-0 flex-col gap-6 px-10 py-12">
       {/* 탭 제목(10d-7b) — 그 데이터베이스의 이름(피크로 연 행이 있어도 그대로) */}
-      <DocumentTitle title={contentTitle(database.value.name)} />
-      {/* 탭 아이콘(IC-1) — 그 데이터베이스의 아이콘(피크로 연 행의 아이콘은 쓰지 않는다 — 제목과 같다) */}
-      <DocumentIcon icon={icon} />
+      {/* 탭 아이콘(IC-1) — 그 데이터베이스의 아이콘(피크로 연 행의 아이콘은 쓰지 않는다 — 제목과 같다). 둘 다 경로의 지금 칸을 따라간다(ST-7) */}
+      <LiveScreenHead kind="database" eventId={databaseId} trail={mainTrail} />
       {/* 상대 날짜 필터(R-1)면 서버의 오늘을 이 기기의 오늘에 맞춘다 — 처음 방문(쿠키 없음)이면 한 번 새로 받는다 */}
       <ViewerTodaySync today={usesRelativeDate(view.value.effectiveFilter) ? viewerToday : null} />
       {/* 좁은 화면(폰)에서는 감는다 — 단추가 늘면(휴지통 T-2) 한 줄이 화면 폭을 넘어 문서가 가로로 흘렀다(10j-2) */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <DatabaseTrailNav workspaceId={workspaceId} databaseId={databaseId} trail={databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name, icon } })} />
+        <DatabaseTrailNav workspaceId={workspaceId} databaseId={databaseId} trail={mainTrail} />
         <div className="flex flex-wrap items-center gap-2">
           <LockButton
             lockUrl={`/api/workspaces/${workspaceId}/databases/${databaseId}/lock`}
@@ -388,7 +384,7 @@ export default async function DatabasePage({
         <DatabaseTitle
           workspaceId={workspaceId}
           databaseId={databaseId}
-          initialName={name}
+          trail={mainTrail}
           canEdit={access.canEditStructure}
         />
       </div>
