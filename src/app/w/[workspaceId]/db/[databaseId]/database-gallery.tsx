@@ -74,6 +74,8 @@ import {
 } from '@/lib/database/row-drag'
 import { GroupLanesContext, type GroupLane } from './group-lanes'
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
+import { scrollerOf } from '@/lib/dom/edge-scroll'
+import { startEdgeScroll } from '../../drag-autoscroll'
 import { Highlighted } from './search-term'
 
 const UNTITLED = '제목 없음'
@@ -415,6 +417,11 @@ export function DatabaseGallery(props: {
   const canReorder = viewAccess.canEditContent && props.manualOrder === true
   /** 잡은 카드 · 잡은 자리 · 끌기가 시작됐는가 · 지금 표시를 그리게 한 다른 덩이(G-3b — 떠나면 그 표시를 지운다). */
   const cardGrab = useRef<{ id: string; x: number; y: number; active: boolean; lane: GroupLane | null } | null>(null)
+  /** 카드 끌기의 가장자리 자동 스크롤(AS-1) — 멈추는 함수 · 마지막 포인터 위치 · 지금 렌더의 판정(루프가 낡은 값을 쓰지 않게). */
+  const cardScrollStop = useRef<(() => void) | null>(null)
+  const cardPoint = useRef({ x: 0, y: 0 })
+  const cardTrack = useRef<((grab: NonNullable<typeof cardGrab.current>, x: number, y: number) => void) | null>(null)
+  useEffect(() => () => cardScrollStop.current?.(), [])
   /** 그룹 덩이들이 서로를 찾는 자리(G-3b) — 그룹 화면 밖이면 null. */
   const lanes = useContext(GroupLanesContext)
   /** 다른 덩이에서 끌어 오는 카드가 놓일 세로 막대(G-3b) — 격자의 왼쪽 위에서 잰 자리. */
@@ -477,30 +484,53 @@ export function DatabaseGallery(props: {
   }
   useEffect(() => {
     if (!canReorder) return
-    const onPointerMove = (event: PointerEvent) => {
-      const g = cardGrab.current
-      if (g === null) return
-      if (!g.active && Math.hypot(event.clientX - g.x, event.clientY - g.y) <= TAB_DRAG_THRESHOLD) return
-      if (!g.active) {
-        g.active = true
-        setDraggingCard(g.id)
-      }
+    /** 이 포인터 자리에서 놓으면 어디인가 — 움직였을 때 · 굴린 뒤(자동 스크롤 · 휠 · AS-1)에 같이 쓴다. 카드 자리는 늘 지금 화면에서 잰다. */
+    const track = (g: NonNullable<typeof cardGrab.current>, clientX: number, clientY: number) => {
       // 다른 덩이 위면(G-3b) 그 덩이가 제 막대를 그린다 — 이 덩이의 막대는 지운다
-      const foreign = lanes !== null && props.group ? lanes.laneAt(event.clientY, props.group.key) : null
+      const foreign = lanes !== null && props.group ? lanes.laneAt(clientY, props.group.key) : null
       if (g.lane !== null && g.lane !== foreign?.lane) g.lane.preview(null)
       g.lane = foreign?.lane ?? null
       if (foreign !== null) {
         setCardMark(null)
-        foreign.lane.preview({ x: event.clientX, y: event.clientY })
+        foreign.lane.preview({ x: clientX, y: clientY })
         return
       }
-      const mark = cardDropMark(cardBoxes(), g.id, event.clientX, event.clientY, cursor !== null, CARD_GAP)
+      const mark = cardDropMark(cardBoxes(), g.id, clientX, clientY, cursor !== null, CARD_GAP)
       const origin = gridRef.current?.getBoundingClientRect()
       setCardMark(mark === null || origin === undefined ? null : { x: mark.x - origin.left, top: mark.top - origin.top, height: mark.height })
+    }
+    cardTrack.current = track
+    const onPointerMove = (event: PointerEvent) => {
+      const g = cardGrab.current
+      if (g === null) return
+      if (!g.active && Math.hypot(event.clientX - g.x, event.clientY - g.y) <= TAB_DRAG_THRESHOLD) return
+      cardPoint.current = { x: event.clientX, y: event.clientY }
+      if (!g.active) {
+        g.active = true
+        setDraggingCard(g.id)
+        // 가장자리 자동 스크롤(AS-1) — 세로는 갤러리를 담은 스크롤 틀. 굴리면 포인터 아래 카드가 바뀌니 마지막 포인터 자리로 다시 판정한다
+        const grid = gridRef.current
+        const yBox = grid === null ? document.scrollingElement : scrollerOf(grid)
+        cardScrollStop.current?.()
+        cardScrollStop.current =
+          yBox === null
+            ? null
+            : startEdgeScroll({
+                targets: () => [{ element: yBox, axis: 'y' }],
+                point: () => cardPoint.current,
+                scrolled: () => {
+                  const grab = cardGrab.current
+                  if (grab !== null && grab.active) cardTrack.current?.(grab, cardPoint.current.x, cardPoint.current.y)
+                },
+              })
+      }
+      track(g, event.clientX, event.clientY)
     }
     const onPointerUp = (event: PointerEvent) => {
       const g = cardGrab.current
       cardGrab.current = null
+      cardScrollStop.current?.()
+      cardScrollStop.current = null
       if (g === null || !g.active) return
       setDraggingCard(null)
       setCardMark(null)
@@ -517,6 +547,8 @@ export function DatabaseGallery(props: {
     const onPointerCancel = () => {
       cardGrab.current?.lane?.preview(null)
       cardGrab.current = null
+      cardScrollStop.current?.()
+      cardScrollStop.current = null
       setDraggingCard(null)
       setCardMark(null)
     }

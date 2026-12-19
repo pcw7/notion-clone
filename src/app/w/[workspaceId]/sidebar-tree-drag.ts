@@ -11,7 +11,8 @@
  */
 
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
-import { buildDropSections, dropZone, edgeScrollDelta, isReorder, moveBodyForDrop, type DropNode, type DropZone, type MoveBody } from '@/lib/block/tree-drop'
+import { buildDropSections, dropZone, isReorder, moveBodyForDrop, type DropNode, type DropZone, type MoveBody } from '@/lib/block/tree-drop'
+import { startEdgeScroll } from './drag-autoscroll'
 import { moveFailureMessage, moveNeedsConfirm, type MovePreviewView } from './[pageId]/move-messages'
 
 /** 확인을 기다리는 옮기기 — 볼 수 있는 사람이 바뀔 때(7c-13). `into` 는 "안" 으로 놓았을 때 그 대상(성공 뒤 펼친다). */
@@ -49,9 +50,6 @@ export type TreeDragEnv = {
 let inflight = false
 
 const HOVER_EXPAND_MS = 700
-/** 가장자리 자동 스크롤(SD-3) — 스크롤 상자의 위 · 아래 이 px 안이면 굴리고, 가장자리에서 한 프레임에 이 px(가운데 쪽으로 갈수록 느리다). */
-const EDGE_SCROLL_ZONE = 48
-const EDGE_SCROLL_MAX = 18
 
 async function postMove(env: TreeDragEnv, id: string, body: MoveBody): Promise<boolean> {
   if (inflight) return false
@@ -134,7 +132,7 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
   let body: MoveBody | null = null
   let zone: DropZone | null = null
   let hoverTimer: ReturnType<typeof setTimeout> | undefined
-  let frame: number | undefined
+  let stopLoop: (() => void) | undefined
   let lastX = start.x
   let lastY = start.y
 
@@ -165,28 +163,25 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
     }, 0)
   }
 
-  /** 가장자리 자동 스크롤(SD-3) — 끄는 동안 프레임마다 마지막 포인터 위치로 속도를 구해 사이드바 스크롤 상자를 굴린다. */
+  /**
+   * 가장자리 자동 스크롤(SD-3) — 공용 프레임 루프(`drag-autoscroll.ts` · AS-1)에 사이드바 스크롤 상자를 맡긴다. 사이드바 위에서만 굴리고(본문 쪽으로
+   * 나간 포인터는 굴리지 않는다) · 굴리면 포인터 아래 줄이 바뀌니 포인터가 가만해도 놓을 자리를 다시 판정한다(끝에 닿아 안 굴렸으면 하지 않는다).
+   */
   const stopScroll = (): void => {
-    if (frame !== undefined) cancelAnimationFrame(frame)
-    frame = undefined
+    stopLoop?.()
+    stopLoop = undefined
   }
-  const scrollTick = (): void => {
-    frame = undefined
-    if (!active || cancelled) return
-    const box = document.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]')
-    if (box !== null) {
-      const rect = box.getBoundingClientRect()
-      // 사이드바 위에서만 — 본문 쪽으로 나간 포인터는 굴리지 않는다
-      const inside = lastX >= rect.left && lastX <= rect.right
-      const delta = inside ? edgeScrollDelta(lastY, rect.top, rect.bottom, { zone: EDGE_SCROLL_ZONE, max: EDGE_SCROLL_MAX }) : 0
-      if (delta !== 0) {
-        const before = box.scrollTop
-        box.scrollTop = before + delta
-        // 굴리면 포인터 아래 줄이 바뀐다 — 포인터가 가만해도 놓을 자리를 다시 판정한다. 끝에 닿아 안 굴렸으면 다시 판정하지 않는다
-        if (box.scrollTop !== before) update(lastX, lastY)
-      }
-    }
-    frame = requestAnimationFrame(scrollTick)
+  const startScroll = (): void => {
+    stopLoop = startEdgeScroll({
+      targets: () => {
+        const box = document.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]')
+        return box === null ? [] : [{ element: box, axis: 'y' }]
+      },
+      point: () => ({ x: lastX, y: lastY }),
+      scrolled: () => {
+        if (active && !cancelled) update(lastX, lastY)
+      },
+    })
   }
 
   function onMove(event: PointerEvent): void {
@@ -198,7 +193,7 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
       env.onError(null)
       document.body.style.userSelect = 'none'
       document.getSelection()?.removeAllRanges()
-      frame = requestAnimationFrame(scrollTick)
+      startScroll()
     }
     lastX = event.clientX
     lastY = event.clientY

@@ -12,6 +12,7 @@
 import { useEffect } from 'react'
 
 import { caretScrollDelta, type VerticalSpan } from '@/lib/platform/keyboard-caret'
+import { scrollerOf } from '@/lib/dom/edge-scroll'
 
 /** 포커스가 있는 편집 칸의 캐럿 자리 — 편집기는 선택의 끝(접은 범위), 입력칸은 칸 자신. 알 수 없으면 null. */
 function caretOf(active: HTMLElement): VerticalSpan | null {
@@ -31,15 +32,6 @@ function caretOf(active: HTMLElement): VerticalSpan | null {
   }
   const box = active.getBoundingClientRect()
   return { top: box.top, bottom: box.bottom }
-}
-
-/** 캐럿을 담은 가장 가까운 세로 스크롤 틀 — 없으면 문서. */
-function scrollerOf(element: HTMLElement): Element {
-  for (let node: HTMLElement | null = element.parentElement; node !== null; node = node.parentElement) {
-    const overflow = getComputedStyle(node).overflowY
-    if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight) return node
-  }
-  return document.scrollingElement ?? document.documentElement
 }
 
 export function KeyboardCaret() {
