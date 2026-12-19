@@ -4,7 +4,9 @@
  *
  *   200 `{ state: 'ok', cursor, renderedAt, databaseId, name, icon, lock, views, viewId, contentKey, toolbar, notices, shape: 'table', table }` — 표 · 목록
  *       (처음 10행 · `toolbar` 는 도구줄의 값 · `notices` 는 지운 속성의 조건을 뺐다는 알림 — IB-3)
- *   200 `{ state: 'ok', …머리, contentKey, shape: 'grouped', grouped }` — 그룹이 걸린 표 · 목록(그룹마다 처음 몇 행 — `inlineGroupRows`)
+ *   200 `{ …같다, shape: 'grouped', grouped }` — 그룹이 걸린 표 · 목록(그룹마다 처음 몇 행 — `inlineGroupRows`)
+ *   200 `{ …같다, shape: 'board', board }` — 보드(열마다 처음 몇 장 · 하위 그룹이면 `board.sub` 에 가로줄 · 그룹 속성이 지워졌으면 `board: null` — IB-5a)
+ *   200 `{ …같다, shape: 'gallery', gallery }` · `{ …같다, shape: 'grouped_gallery', groupedGallery }` — 갤러리(처음 11장) · 그룹마다의 갤러리(IB-5a)
  *   200 `{ state: 'unsupported', reason: 'view_type', …머리 }` — 아직 본문 안에서 그리지 않는 뷰(행을 읽지 않는다)
  *   200 `{ state: 'no_views', …머리 }` — 뷰가 하나도 남지 않았다(연결한 원본이 휴지통 등)
  *   200 `{ state: 'no_access', …머리 }` — 고른 뷰의 원본을 볼 수 없다(이름 · 컬럼 · 행을 싣지 않는다)

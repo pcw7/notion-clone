@@ -836,8 +836,8 @@ function nextCursorOf(order: CompiledSort, last: RowRow | undefined, hasMore: bo
 // ── 읽기 ──────────────────────────────────────────────────────────────
 
 /**
- * 그룹마다 처음 읽을 행 수 — 행을 읽을 그룹의 수(보이고 행이 있는 것)를 받아 정한다. 그 수는 여기서 세어 봐야 안다(데이터에서 나온 그룹은 뷰의
- * 설정에 없다).
+ * 그룹마다 처음 읽을 행 수 — 행을 읽을 그룹(하위 그룹이 있으면 칸)의 수(보이고 행이 있는 것)를 받아 정한다. 그 수는 여기서 세어 봐야 안다(데이터에서
+ * 나온 그룹은 뷰의 설정에 없다).
  */
 export type GroupRowLimit = (groups: number) => number
 
@@ -881,8 +881,10 @@ export async function queryGroups(
 
     // ── ② 보이는 그룹(칸)의 상위 N행 — 그룹(칸)마다 limit + 1 ──
     const visibleKeys = catalog.filter((g) => !g.hidden && g.count > 0).map((g) => g.key)
-    const limit = input.rowLimit?.(visibleKeys.length) ?? board.loadLimit
     const visibleLanes = lanes.filter((l) => !l.hidden && l.count > 0).map((l) => l.key)
+    // 하위 그룹이면 행을 읽을 자리는 열이 아니라 칸이다 — 열 셋 · 가로줄 열이면 서른이다
+    const filled = sub === null ? visibleKeys.length : cellCounts.filter((c) => visibleKeys.includes(c.key) && visibleLanes.includes(c.sub)).length
+    const limit = input.rowLimit?.(filled) ?? board.loadLimit
     const rowsByKey = new Map<string, RowRow[]>()
     const params = new ParamBag(2)
     const q = compileBoard(board, params)

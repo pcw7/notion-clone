@@ -89,17 +89,19 @@ export function groupPages(groups: readonly ShownGroup[]): Record<string, string
 
 /**
  * 보드 — 그룹마다 ⑪ 의 합치기(조건 밖으로 남기는 행이 없다 — 보드는 빠진 카드를 남기지 않는다 · 숨긴 그룹은 건너뛴다). 그룹 하나라도
- * 어긋나면 null — 보드 전체를 다시 읽는다. 머리는 부르는 쪽이 델타의 `groups` 로 갈아 끼운다.
+ * 어긋나면 null — 보드 전체를 다시 읽는다. 머리는 부르는 쪽이 델타의 `groups` 로 갈아 끼운다. `made` 는 이 보드에서 만든 카드 — 열 끝에 떠 있는
+ * 것은 "더 보기" 너머여도 남긴다(`delta-merge.ts` 의 머리말 · IB-5a).
  */
 export function mergeGroupedDelta(
   groups: readonly ShownGroup[],
   rows: readonly DeltaRowJson[],
+  made?: ReadonlySet<string>,
 ): { readonly rows: ReadonlyMap<string, RowJson[]>; readonly changed: boolean } | null {
   const merged = new Map<string, RowJson[]>()
   let changed = false
   for (const g of groups) {
     if (g.hidden) continue
-    const result = mergeDelta({ previous: g.rows, outside: new Set(), touched: new Set(), rows: deltaForGroup(rows, g.key), hasMore: g.hasMore })
+    const result = mergeDelta({ previous: g.rows, outside: new Set(), touched: new Set(), rows: deltaForGroup(rows, g.key), hasMore: g.hasMore, made })
     if (!result.ok) return null
     merged.set(g.key, result.rows)
     changed ||= result.changed

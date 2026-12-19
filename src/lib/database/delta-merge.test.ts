@@ -25,6 +25,7 @@ import {
   deltaFallback,
   fullReadCursor,
   heldPlaceIn,
+  appendPage,
   mergeDelta,
   noteSignal,
   parseDelta,
@@ -188,6 +189,50 @@ describe('③ 더 보기가 남은 목록', () => {
   test('내가 고친 행이 읽지 않은 범위로 → 다시 읽기에 맡긴다', () => {
     const merged = merge(list('a', 'b'), [up('a', 'q', 'r', { beyond: true })], { hasMore: true, touched: new Set(['a']) })
     assert.deepEqual(merged, { ok: false, reason: 'beyond_touched' })
+  })
+})
+
+describe('③-2 방금 만든 카드(IB-5a) — 목록 끝에 떠 있다', () => {
+  const made = new Set(['n'])
+  const cards = (previous: RowJson[], rows: DeltaRowJson[], hasMore = true) => mergeDelta({ previous, outside: none, touched: none, rows, hasMore, made })
+
+  test('★ 서버의 자리가 더 보기 너머여도 끝에 남고 값만 바뀐다 — 표시하지 않으면 빠진다', () => {
+    const delta = [up('n', 'z', null, { beyond: true, title: '이름을 지었다' })]
+    const merged = cards(list('a', 'b', 'n'), delta)
+    assert.ok(merged.ok && merged.changed)
+    assert.deepEqual(merged.rows.map((r) => `${r.id}:${r.title}`), ['a:a', 'b:b', 'n:이름을 지었다'])
+    const bare = merge(list('a', 'b', 'n'), delta, { hasMore: true })
+    assert.ok(bare.ok)
+    assert.deepEqual(ids(bare.rows), ['a', 'b'])
+  })
+
+  test('★ 떠 있는 동안 다른 행의 이웃이 되지 않는다 — 읽은 범위의 끝에 새로 선 행은 그 앞에 끼운다', () => {
+    const merged = cards(list('a', 'b', 'n'), [up('c', 'b', 'q')])
+    assert.ok(merged.ok)
+    assert.deepEqual(ids(merged.rows), ['a', 'b', 'c', 'n'])
+  })
+
+  test('읽은 범위 안이면 제자리에 · 조건 밖이거나 지워졌으면 빠진다', () => {
+    const inside = cards(list('a', 'b', 'n'), [up('n', 'a', 'b')])
+    assert.ok(inside.ok)
+    assert.deepEqual(ids(inside.rows), ['a', 'n', 'b'])
+    for (const gone of [out('n'), del('n')]) {
+      const merged = cards(list('a', 'b', 'n'), [gone])
+      assert.ok(merged.ok && merged.changed)
+      assert.deepEqual(ids(merged.rows), ['a', 'b'])
+    }
+  })
+
+  test('더 보기가 없으면 여느 행이다 — 그 뒤에 서는 행의 앞 이웃이 된다', () => {
+    const merged = cards(list('a', 'n'), [up('c', 'n', null)], false)
+    assert.ok(merged.ok)
+    assert.deepEqual(ids(merged.rows), ['a', 'n', 'c'])
+  })
+
+  test('★ 더 보기 — 아직 너머면 다시 끝에 · 읽은 장에 있으면 제자리에 한 번만', () => {
+    assert.deepEqual(ids(appendPage(list('a', 'b', 'n'), list('c', 'd'), made)), ['a', 'b', 'c', 'd', 'n'])
+    assert.deepEqual(ids(appendPage(list('a', 'b', 'n'), list('c', 'n', 'd'), made)), ['a', 'b', 'c', 'n', 'd'])
+    assert.deepEqual(ids(appendPage(list('a', 'b'), list('b', 'c'), none)), ['a', 'b', 'c'])
   })
 })
 

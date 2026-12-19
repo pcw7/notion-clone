@@ -23,8 +23,8 @@
  * 덩이들을 다시 읽고 화면을 다시 부른다. 그룹 갤러리는 다시 읽기 그대로다.
  */
 
-import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
-import { OpenGroupToolsContext, useScreenRouter as useRouter } from './screen-router'
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import { fillKeyOf, groupLabel, prefillCells } from '@/lib/database/board-drag'
 import { CALCULATION_LABEL, formatCalculation, type Calculation } from '@/lib/database/calculations'
@@ -39,6 +39,7 @@ import { useViewDeltaSync } from './use-view-delta-sync'
 import { SearchEmpty } from './view-search'
 import * as api from './table-api'
 import { getGroupCollapseStore } from './group-collapse'
+import { OpenGroupToolsButton } from './group-tools'
 import { createGroupLanes, createGroupSyncs, GroupLanesContext, GroupSyncContext, type GroupChunkPage } from './group-lanes'
 import { useViewerToday } from './use-viewer-today'
 
@@ -66,7 +67,6 @@ export function GroupedRows({
 }) {
   const base = (table ?? gallery)!
   const router = useRouter()
-  const openGroupTools = useContext(OpenGroupToolsContext)
   const [tick, setTick] = useState(0)
   const [lanes] = useState(() => createGroupLanes())
   const [syncs] = useState(() => createGroupSyncs())
@@ -222,7 +222,8 @@ export function GroupedRows({
               <DatabaseGallery
                 {...gallery}
                 access={fill === null ? { ...gallery.access, canCreateRows: false } : gallery.access}
-                rows={[...group.rows]}
+                // 갤러리는 새로 받은 배열을 받아들인다 — 베껴 넘기면 다시 그릴 때마다(접기 · 바깥의 상태) 첫 페이지로 되돌아가 "더 보기"로 읽은 카드를 잃는다
+                rows={group.rows}
                 hasMore={group.hasMore}
                 nextCursor={group.nextCursor}
                 group={{ key: group.key, cells: fill === null ? [] : prefillCells(property.type, property.id, fill), accepts: fill !== null }}
@@ -238,11 +239,7 @@ export function GroupedRows({
       {hiddenCount > 0 && (
         <p data-testid="db-group-hidden" className="px-1 text-sm text-neutral-500">
           숨긴 그룹 {hiddenCount}개 — 도구줄의 &quot;그룹&quot;에서 보이게 할 수 있습니다.
-          {openGroupTools !== null && (
-            <button type="button" data-testid="db-group-hidden-open" onClick={openGroupTools} className="ml-1 rounded px-1 underline underline-offset-2 hover:bg-neutral-100 dark:hover:bg-neutral-800">
-              그룹 열기
-            </button>
-          )}
+          <OpenGroupToolsButton />
         </p>
       )}
     </div>

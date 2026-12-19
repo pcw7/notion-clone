@@ -6,6 +6,7 @@
  *   ③ 타입: 표의 props 와 맞물린다 — 표에 필수 props 가 늘면(이 Pick 에 없으면) 아래 컴파일 검사가 떨어진다
  *   ④ 그룹 덩이 — 재료는 평평한 표와 같은 것 하나 · 행과 커서는 그룹마다 · 왕복이 같다 · ⑤ 그룹으로 그릴 것이 아니면 null
  *   ⑥ 도구줄의 값(IB-3) — 숨긴 컬럼까지 · 왕복이 같다 · 뷰 종류마다 있어야 할 패널의 값만
+ *   ⑦ 카드 뷰(IB-5a) — 보드(하위 그룹까지) · 갤러리 · 그룹마다의 갤러리: 카드의 재료는 하나 · 왕복이 같다 · 그룹 속성이 지워지면 null
  *
  * 반사실: `rows` 를 `rowJson` 없이 그대로 두면 ② 가(Date), `frozenEdge` 를 빼면 ① 이, `peekBase` 같은 주소를 싣는 순간 ③ 이 실패한다.
  */
@@ -14,7 +15,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { DatabaseTable } from '@/app/w/[workspaceId]/db/[databaseId]/database-table'
-import { inlineGroupedJson, inlineScreenJson, toolbarJson, type InlineTableProps } from './inline-screen.ts'
+import { boardJson, galleryJson, groupedGalleryJson, inlineGroupedJson, inlineScreenJson, toolbarJson, type InlineTableProps } from './inline-screen.ts'
 
 // ── ③ 타입 시험 — 컴파일에서만 돈다(`npm run typecheck`) ──
 type TableProps = Parameters<typeof DatabaseTable>[0]
@@ -154,6 +155,65 @@ test('⑤ 그룹으로 그릴 것이 아니면 null — 그룹이 없다 · 그�
   assert.equal(inlineGroupedJson('ws1', view as never, none as never), null)
   const gone = { ...groupedScreen, board: { ok: false, reason: 'not_grouped' }, groupProperty: null, groups: [] }
   assert.equal(inlineGroupedJson('ws1', view as never, gone as never), null)
+})
+
+// ── ⑦ 카드 뷰 (IB-5a) ──
+const cardView = { ...view, gallery: { cover: 'page_cover', cover_property_id: null, cover_size: 'medium', cover_aspect: 'cover' } }
+const cardScreen = {
+  ...groupedScreen,
+  isGroupedRows: false,
+  isGroupedGallery: false,
+  board: { ok: true, value: { manualOrder: true } },
+  groupBy: { property_id: 'p_stage', hidden: ['none'] },
+  subProperty: null,
+  lanes: [],
+  galleryCovers: { r1: '/a.png' },
+  sorts: [],
+}
+const CARD_KEYS = [
+  'access', 'columns', 'covers', 'dataSourceId', 'defaultTemplate', 'formulaPlan', 'layout', 'manualOrder', 'peopleNames', 'relationIcons', 'relationLabels',
+  'rollupValues', 'tableName', 'viewAccess', 'viewId', 'workspaceId',
+]
+const roundTrip = (value: unknown) => assert.deepEqual(JSON.parse(JSON.stringify(value)), value)
+
+test('⑦ ★ 보드 — 카드의 재료 + 열(행 · 커서는 열마다) · 하위 그룹이 있으면 가로줄까지 · 왕복이 같다', () => {
+  const out = boardJson('ws1', cardView as never, cardScreen as never)
+  assert.ok(out !== null)
+  assert.deepEqual(Object.keys(out).sort(), [...CARD_KEYS, 'calculation', 'groupBy', 'groups', 'property', 'sub'].sort())
+  assert.deepEqual([out.sub, out.manualOrder, out.layout], [null, true, cardView.gallery])
+  assert.deepEqual(out.covers, cardScreen.galleryCovers)
+  assert.deepEqual(out.groups.map((g) => [g.key, g.rows.length, g.nextCursor]), [['o1', 1, 'g1'], ['none', 0, null]])
+  roundTrip(out)
+
+  const lanes = [{ key: 'l1', label: '높음', hidden: false, count: 1, cells: { o1: { count: 1, rows: [{ id: 'r1', title: '부모', properties: {} }], hasMore: false, nextCursor: null } } }]
+  const subProperty = { id: 'p_level', name: '우선순위', type: 'select', canAdd: true }
+  const sub = boardJson('ws1', cardView as never, { ...cardScreen, subProperty, lanes } as never)
+  assert.deepEqual(sub?.sub, { property: subProperty, lanes })
+  roundTrip(sub)
+})
+
+test('⑦ 그룹 속성이 지워진 보드는 null — 화면이 "그룹 기준을 고르라"를 그린다', () => {
+  assert.equal(boardJson('ws1', cardView as never, { ...cardScreen, board: { ok: false, reason: 'not_grouped' }, groupProperty: null, groups: [] } as never), null)
+})
+
+test('⑦ ★ 갤러리 — 재료는 보드와 같은 것 하나 · 행은 JSON 으로 · 정렬이 있으면 손으로 둔 차례가 아니다', () => {
+  const out = galleryJson('ws1', cardView as never, pageOf(true, 'c1'), cardScreen as never)
+  assert.deepEqual(Object.keys(out).sort(), [...CARD_KEYS, 'hasMore', 'nextCursor', 'rows'].sort())
+  assert.equal(out.rows[0]!.createdAt, '2026-12-01T00:00:00.000Z')
+  assert.equal(out.manualOrder, true)
+  assert.equal(galleryJson('ws1', cardView as never, pageOf(true, 'c1'), { ...cardScreen, sorts: [{ property_id: 'p_title', direction: 'asc' }] } as never).manualOrder, false)
+  roundTrip(out)
+})
+
+test('⑦ 그룹마다의 갤러리 — 덩이가 함께 쓰는 재료는 갤러리의 것 · 그룹으로 그릴 것이 아니면 null(평평한 갤러리로 선다)', () => {
+  const out = groupedGalleryJson('ws1', cardView as never, { ...cardScreen, isGroupedGallery: true } as never)
+  assert.ok(out !== null)
+  assert.deepEqual(Object.keys(out).sort(), ['calculation', 'gallery', 'groups', 'property'])
+  assert.deepEqual(Object.keys(out.gallery).sort(), CARD_KEYS)
+  roundTrip(out)
+  assert.equal(groupedGalleryJson('ws1', cardView as never, cardScreen as never), null)
+  const gone = { ...cardScreen, isGroupedGallery: true, board: { ok: false, reason: 'not_grouped' }, groupProperty: null, groups: [] }
+  assert.equal(groupedGalleryJson('ws1', cardView as never, gone as never), null)
 })
 
 // ── ⑥ 도구줄 (IB-3) ── 필수 props 가 다 채워지는가는 부르는 두 곳(`page.tsx` · `inline-toolbar.tsx`)의 타입검사가 본다

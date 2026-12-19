@@ -65,7 +65,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import type { DatabaseAccess } from '@/lib/database/database'
 import type { ViewAccess } from '@/lib/database/linked-access'
@@ -110,6 +110,7 @@ import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/da
 import type { FormulaValue } from '@/lib/formula/formula'
 import { useAdoptServerValue } from './use-table-changes'
 import { useViewDeltaSync } from './use-view-delta-sync'
+import { appendPage } from '@/lib/database/delta-merge'
 import { groupedDeltaFallback, groupPages, mergeGroupedDelta } from '@/lib/database/grouped-delta-merge'
 import { ownWrites } from '@/lib/database/remote-cells'
 import { CARD_FLASH_LAYER, flashablePropertyIds, useCardFlash } from './card-flash'
@@ -306,6 +307,8 @@ export function DatabaseBoard(props: {
     groupsRef.current = next(groupsRef.current)
     setGroupsState(groupsRef.current)
   }
+  /** 이 보드에서 만든 카드 — 열에 "더 보기"가 남았으면 서버의 자리는 그 너머지만 열 끝에 남긴다(`delta-merge.ts` 의 머리말 · IB-5a). */
+  const made = useRef(new Set<string>())
   const editingRef = useRef<Editing | null>(null)
   const setEditing = (next: Editing | null) => {
     editingRef.current = next
@@ -718,11 +721,10 @@ export function DatabaseBoard(props: {
     update((current) =>
       current.map((g) => {
         if (g.key !== group.key) return g
-        // 그사이 `+` 로 붙인 카드가 다음 페이지에 또 올 수 있다.
-        const seen = new Set(g.rows.map((r) => r.id))
         return {
           ...g,
-          rows: [...g.rows, ...result.value.rows.filter((r) => !seen.has(r.id))],
+          // 그사이 `+` 로 붙인 카드가 다음 페이지에 또 올 수 있다 — 왔으면 제자리에 선다.
+          rows: appendPage(g.rows, result.value.rows, made.current),
           hasMore: result.value.hasMore,
           nextCursor: result.value.nextCursor,
         }
@@ -753,6 +755,7 @@ export function DatabaseBoard(props: {
     }
     const { row } = result.value
     ownWrites.note(row.id)
+    made.current.add(row.id)
     update((current) =>
       current.map((g) => (g.key === group.key ? { ...g, rows: [...g.rows, row], count: g.count + 1 } : g)),
     )
@@ -884,14 +887,12 @@ export function DatabaseBoard(props: {
   }
 
   const onTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      void commitTitle()
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      setEditing(null)
-    }
+    if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+    event.preventDefault()
+    if (event.key === 'Enter') void commitTitle()
+    else setEditing(null)
+    // 칸이 사라지면 포커스가 body 로 떨어진다 — 그 카드로 돌린다(이어서 키보드로 다닌다 · 본문 안에서는 다음 Esc 가 블록으로 나간다 · IB-5a)
+    event.currentTarget.closest('li')?.focus({ preventScroll: true })
   }
 
   // ── 그룹 숨기기 · 보이기 (edit_structure) ──────────────────────────
@@ -955,7 +956,7 @@ export function DatabaseBoard(props: {
       const delta = result.value
       if (groupedDeltaFallback(delta, groupsRef.current) !== null) return { kind: 'full', cursor: delta.cursor }
       if (delta.rows.length > 0) {
-        const merged = mergeGroupedDelta(groupsRef.current, delta.rows)
+        const merged = mergeGroupedDelta(groupsRef.current, delta.rows, made.current)
         if (merged === null) return { kind: 'full', cursor: delta.cursor }
         // 새로 선 카드의 미리보기(BC-1) — 델타가 싣는다
         addCovers(delta.covers)
@@ -1431,11 +1432,12 @@ function BoardCard({
             {/* 그 행 페이지를 연다(8f-1) — 카드를 끄는 누르기로 번지지 않게 막는다. 제목 옆에 둔다(제목의 글자에 섞이지 않게). */}
             <Link
               href={openHref}
+              scroll={false}
               data-testid="db-row-open"
               aria-label={`${row.title || UNTITLED} 열기`}
               tabIndex={-1}
               onPointerDown={(e) => e.stopPropagation()}
-              className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 after:content-['열기'] hover:bg-neutral-50 group-hover/title:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
+              className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 after:content-['열기'] hover:bg-neutral-50 focus:opacity-100 group-hover/title:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
             />
             {onEdit !== null && (
               <CardEditButton

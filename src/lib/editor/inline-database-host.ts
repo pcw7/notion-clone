@@ -13,7 +13,7 @@
  *
  * ── 모양 ──
  * `loading` 읽는 중 · `table` React 가 세운 것(탭 줄과 그 아래의 표 — IB-2a) · `preview` 떨어지는 길(노드 뷰가 상자를 통째로 쓰는 읽기 전용 미리보기 —
- * 읽기 실패 · 없어진 것). 아직 못 그리는 뷰(보드 · 갤러리 …)는 떨어지지 않는다 — 탭 줄을 둔 채 그 아래에 같은 미리보기를 고른 뷰의 것으로 그린다
+ * 읽기 실패 · 없어진 것). 아직 못 그리는 뷰(캘린더 · 차트 …)는 떨어지지 않는다 — 탭 줄을 둔 채 그 아래에 같은 미리보기를 고른 뷰의 것으로 그린다
  * (`preview()` — 그리는 이는 노드 뷰 하나다).
  *
  * React 를 모른다(`node-views.ts` 와 같다). ⚠ 브라우저에서만 돈다(`document` 를 쓴다 — 만들기만은 서버 렌더에서도 된다).
@@ -95,7 +95,10 @@ function remember(container: HTMLElement): () => void {
   // 날짜 같은 입력칸은 글 선택이 없다(null)
   const from = field?.selectionStart ?? null
   const to = field?.selectionEnd ?? null
-  const scrolled = [...container.querySelectorAll<HTMLElement>('[data-testid="db-table-scroll"], [data-testid="db-view-tabs"]')].map((el) => ({ el, left: el.scrollLeft }))
+  const scrolled = [...container.querySelectorAll<HTMLElement>('[data-testid="db-table-scroll"], [data-testid="db-board"], [data-testid="db-view-tabs"]')].map((el) => ({
+    el,
+    left: el.scrollLeft,
+  }))
   return () => {
     for (const { el, left } of scrolled) if (el.scrollLeft !== left) el.scrollLeft = left
     if (focused === null || document.activeElement === focused) return
@@ -210,13 +213,19 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     enter: (id) => {
       const entry = all.get(id)
       if (entry === undefined || entry.mode !== 'table') return false
-      // 첫 칸 · 행이 없으면 "새로 만들기" · 그것도 없으면(볼 수만 있다 · 못 그리는 뷰) 고른 탭 · 탭 줄도 없으면 자리. 표의 roving tabindex 를 따르지
-      // 않는다 — 그쪽은 마지막에 본 칸이다. 그룹이 걸렸으면(IB-2b) 첫 덩이가 접혀 있을 때 그 머리의 펼침 단추 · 아니면 펼친 덩이에서 같은 차례로 찾는다
+      // 첫 칸 · 첫 카드 · 행이 없으면 "새로 만들기" · 그것도 없으면(볼 수만 있다 · 못 그리는 뷰) 고른 탭 · 탭 줄도 없으면 자리. 표의 roving tabindex 를
+      // 따르지 않는다 — 그쪽은 마지막에 본 칸이다. 그룹 · 보드의 가로줄(IB-2b · IB-5a)이면 첫 덩이가 접혀 있을 때 그 머리의 펼침 단추 · 아니면 펼친
+      // 덩이에서 같은 차례로 찾는다
       const open = ':not([data-collapsed] *)'
       for (const sel of [
         '[data-testid="db-group"][data-collapsed]:first-child [data-testid="db-group-toggle"]',
+        '[data-testid="db-lane"][data-collapsed]:first-child [data-testid="db-lane-toggle"]',
         `[data-testid="db-table"] td[data-cell="0:0"]${open}`,
+        `[data-testid="db-board-card"]${open}`,
+        `[data-testid="db-gallery-open"]${open}`,
         `[data-testid="db-add-row"]${open}`,
+        `[data-testid="db-board-add"]${open}`,
+        `[data-testid="db-gallery-add"]${open}`,
         '[data-testid="db-view-tab"][aria-current]',
       ]) {
         const found = entry.container.querySelector<HTMLElement>(sel)
