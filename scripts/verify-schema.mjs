@@ -1110,6 +1110,27 @@ try {
         fail(`옵션 id 가 검색 벡터에 색인됐다 — 사람이 찾을 수 없는 토큰이다: ${tsv}`)
       }
 
+      // ★ 검색 색인의 속성 값(0207 · PS-1) — 트리거가 사람이 쓴 글만 모은다 · 옵션 id 는 안 넣는다 · 지운 속성은 뺀다
+      {
+        const propText = async () =>
+          (await client.query(`SELECT prop_text FROM search_document WHERE doc_id = $1`, [rowId])).rows[0]?.prop_text ?? null
+        const text = await propText()
+        if (text === '사람이쓴텍스트') ok('★ search_document.prop_text 에 rich_text 셀이 들어간다(트리거 — 옵션 id · 제목은 안 들어간다)')
+        else fail(`prop_text 가 기대와 다르다: ${JSON.stringify(text)}`)
+
+        await client.query(`UPDATE property SET deleted_at = now() WHERE id = $1`, [pid(8)])
+        if ((await propText()) === null) ok('★ 속성을 지우면(soft) prop_text 에서 빠진다')
+        else fail('지운 속성의 값이 prop_text 에 남았다')
+        await client.query(`UPDATE property SET deleted_at = NULL WHERE id = $1`, [pid(8)])
+        if ((await propText()) === '사람이쓴텍스트') ok('속성을 되살리면 prop_text 가 돌아온다')
+        else fail('되살린 속성의 값이 prop_text 에 안 돌아왔다')
+
+        await client.query(`UPDATE page_property_value SET text_value = '고친텍스트' WHERE page_id = $1 AND property_id = $2`, [rowId, pid(8)])
+        if ((await propText()) === '고친텍스트') ok('셀을 고치면 prop_text 가 따라온다')
+        else fail('셀을 고쳤는데 prop_text 가 안 따라왔다')
+        await client.query(`UPDATE page_property_value SET text_value = '사람이쓴텍스트' WHERE page_id = $1 AND property_id = $2`, [rowId, pid(8)])
+      }
+
       // ★ CASCADE 로 셀이 사라져도 캐시가 따라오는가. "CASCADE 는 트리거를 안
       //   돈다"고 착각하기 쉬운 지점이다.
       await client.query(`DELETE FROM property WHERE id = $1`, [pid(8)])
