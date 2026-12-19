@@ -12,7 +12,9 @@
  * (표가 편집을 닫지 않게) 붙인 뒤 되돌린다 — 조합만 잃는다.
  *
  * ── 모양 ──
- * `loading` 읽는 중 · `table` 표 · `preview` 떨어지는 길(노드 뷰가 그리는 읽기 전용 미리보기 — 아직 못 그리는 뷰 · 그룹 · 읽기 실패).
+ * `loading` 읽는 중 · `table` React 가 세운 것(탭 줄과 그 아래의 표 — IB-2a) · `preview` 떨어지는 길(노드 뷰가 상자를 통째로 쓰는 읽기 전용 미리보기 —
+ * 읽기 실패 · 없어진 것). 아직 못 그리는 뷰(보드 · 그룹 …)는 떨어지지 않는다 — 탭 줄을 둔 채 그 아래에 같은 미리보기를 고른 뷰의 것으로 그린다
+ * (`preview()` — 그리는 이는 노드 뷰 하나다).
  *
  * React 를 모른다(`node-views.ts` 와 같다). ⚠ 브라우저에서만 돈다(`document` 를 쓴다 — 만들기만은 서버 렌더에서도 된다).
  */
@@ -22,8 +24,13 @@ export type InlineDatabaseMode = 'loading' | 'table' | 'preview'
 /** 노드 뷰가 주는 자리. */
 export type InlineDatabaseSlot = {
   readonly box: HTMLElement
-  /** 읽기 전용 미리보기를 이 상자에 그린다 — 늦게 온 답은 `live()` 가 거짓이면 그리지 않는다(그사이 표가 섰거나 다른 노드 뷰가 받았다). */
-  readonly preview: (live: () => boolean) => void
+  /**
+   * 읽기 전용 미리보기를 `into` 에 그린다 — `viewId` 가 null 이면 첫 뷰. 늦게 온 답은 `live()` 가 거짓이면 그리지 않는다(그사이 표가 섰거나 다른 노드
+   * 뷰가 받았다).
+   */
+  readonly preview: (into: HTMLElement, viewId: string | null, live: () => boolean) => void
+  /** 그 뷰의 미리보기를 새로 읽어 둔다 — 다음 `preview` 가 빈 자리 없이 곧바로 그린다. */
+  readonly warm: (viewId: string) => Promise<void>
   /** 이 블록을 고르고 편집기로 돌아간다. */
   readonly leave: () => void
 }
@@ -38,12 +45,15 @@ export type InlineDatabaseHost = {
   parkAll(): void
   /** 지금 포커스가 본문 안의 표에 있는가. */
   focused(): boolean
-  /** 표의 첫 칸으로 들어간다 — 표가 서 있지 않으면(읽는 중 · 미리보기) false. */
+  /** 표의 첫 칸(못 그리는 뷰면 고른 탭)으로 들어간다 — 아무것도 서 있지 않으면(읽는 중 · 떨어지는 길) false. */
   enter(id: string): boolean
   /** 표에서 나와 그 블록을 고른다. */
   leave(id: string): void
   /** React 쪽이 정한 모양을 그린다. */
   show(id: string, mode: InlineDatabaseMode): void
+  /** 그 뷰의 읽기 전용 미리보기를 React 가 낸 자리에 그린다(`InlineDatabaseSlot.preview`). */
+  preview(id: string, into: HTMLElement, viewId: string, live: () => boolean): void
+  warm(id: string, viewId: string): Promise<void>
   subscribe(listener: () => void): () => void
   entries(): readonly InlineDatabaseEntry[]
 }
@@ -52,6 +62,8 @@ type Entry = {
   readonly id: string
   readonly container: HTMLElement
   slot: InlineDatabaseSlot | null
+  /** 마지막 노드 뷰의 그리는 손 — 노드 뷰 사이(옮기는 중)에도 미리보기를 청할 수 있게. */
+  draw: Pick<InlineDatabaseSlot, 'preview' | 'warm'> | null
   mode: InlineDatabaseMode
   /** 화면에 한 번이라도 들었다 — 그때부터 React 가 세운다(04 F-04-14 *"뷰포트 진입 시에만 쿼리"*). */
   seen: boolean
@@ -83,7 +95,7 @@ function remember(container: HTMLElement): () => void {
   // 날짜 같은 입력칸은 글 선택이 없다(null)
   const from = field?.selectionStart ?? null
   const to = field?.selectionEnd ?? null
-  const scrolled = [...container.querySelectorAll<HTMLElement>('[data-testid="db-table-scroll"]')].map((el) => ({ el, left: el.scrollLeft }))
+  const scrolled = [...container.querySelectorAll<HTMLElement>('[data-testid="db-table-scroll"], [data-testid="db-view-tabs"]')].map((el) => ({ el, left: el.scrollLeft }))
   return () => {
     for (const { el, left } of scrolled) if (el.scrollLeft !== left) el.scrollLeft = left
     if (focused === null || document.activeElement === focused) return
@@ -107,7 +119,7 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     container.className = 'blk-inline-db'
     // 없으면 빈 자리를 누를 때 포커스가 편집 호스트로 튀어, 이어서 친 글이 본문에 들어간다(재 봤다)
     container.tabIndex = -1
-    const entry: Entry = { id, container, slot: null, mode: 'loading', seen: false, visible: false, observer: null, parked: null }
+    const entry: Entry = { id, container, slot: null, draw: null, mode: 'loading', seen: false, visible: false, observer: null, parked: null }
     all.set(id, entry)
     return entry
   }
@@ -118,7 +130,7 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     if (slot === null) return
     const { box } = slot
     if (mode === 'preview') {
-      slot.preview(() => entry.slot === slot && entry.mode === 'preview')
+      slot.preview(box, null, () => entry.slot === slot && entry.mode === 'preview')
       return
     }
     box.dataset.state = mode === 'table' ? 'ready' : 'loading'
@@ -171,7 +183,7 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
       const entry = all.get(id) ?? create(id)
       // 옛 상자에 있으면 편집기가 곧 그 상자를 떼어 낸다 — 먼저 비켜 세우고, 새 상자가 붙은 뒤 옮긴다
       park(entry)
-      entry.slot = slot
+      entry.slot = entry.draw = slot
       watch(entry, slot.box)
       if (entry.parked === null) paint(entry)
       else {
@@ -198,9 +210,15 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     enter: (id) => {
       const entry = all.get(id)
       if (entry === undefined || entry.mode !== 'table') return false
-      // 첫 칸 · 행이 없으면 "새로 만들기" · 그것도 없으면(볼 수만 있다) 자리. 표의 roving tabindex 를 따르지 않는다 — 그쪽은 마지막에 본 칸이다
-      const cell = entry.container.querySelector<HTMLElement>('[data-testid="db-table"] td[data-cell="0:0"]') ?? entry.container.querySelector<HTMLElement>('[data-testid="db-add-row"]')
-      ;(cell ?? entry.container).focus()
+      // 첫 칸 · 행이 없으면 "새로 만들기" · 그것도 없으면(볼 수만 있다 · 못 그리는 뷰) 고른 탭 · 탭 줄도 없으면 자리. 표의 roving tabindex 를 따르지
+      // 않는다 — 그쪽은 마지막에 본 칸이다
+      for (const sel of ['[data-testid="db-table"] td[data-cell="0:0"]', '[data-testid="db-add-row"]', '[data-testid="db-view-tab"][aria-current]']) {
+        const found = entry.container.querySelector<HTMLElement>(sel)
+        if (found === null) continue
+        found.focus()
+        return true
+      }
+      entry.container.focus()
       return true
     },
     leave: (id) => all.get(id)?.slot?.leave(),
@@ -211,6 +229,8 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
       // 옮기는 중이면 새 상자에 놓을 때 이 모양으로 그린다
       if (entry.parked === null) paint(entry)
     },
+    preview: (id, into, viewId, live) => all.get(id)?.draw?.preview(into, viewId, live),
+    warm: async (id, viewId) => all.get(id)?.draw?.warm(viewId),
     subscribe: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

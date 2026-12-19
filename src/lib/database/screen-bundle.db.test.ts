@@ -7,6 +7,7 @@
  *   ④ 그룹이 걸린 표 · 다른 뷰 종류 — `unsupported`(표 · 행이 없다)
  *   ⑤ 연결 데이터베이스 — 원본의 권한과 그릇의 권한이 갈려 실린다 · 원본을 볼 수 없으면 `no_access`(원본의 이름 · 행이 새지 않는다)
  *   ⑥ 볼 수 없는 관계 대상의 이름이 실리지 않는다
+ *   ⑦ 탭 줄의 값(IB-2a) — 고칠 수 있나 · 내보낼 수 있나 · 고를 소스(주인 · 보기 전용 · 잠김 · 못 그리는 뷰에서도) · 볼 수 없는 원본의 id 는 null 이다
  *
  * 반사실: `readViewScreen` 이 `rowLimit` 을 버리면 ① 의 10행이, `chooseView` 가 숨긴 소스를 건너뛰지 않으면 ⑤ 가, `grouped` 를 행 읽기 뒤로 미루면 ④ 가
  * (행이 실린다), `splitLinkedAccess` 를 거치지 않으면 ⑤ 의 갈림이, 관계 이름을 걸러 주는 `loadRelationLabels` 를 우회하면 ⑥ 이 실패한다.
@@ -19,6 +20,8 @@ import { probeDatabase, makeFixture, createUser, joinAs, type Actor, type Fixtur
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { setDatabaseLock } from '../permissions/lock.ts'
 import { textRun } from '../contracts/rich-text.ts'
+import { withTransaction } from '../db/tx.ts'
+import { writeExportPolicyIn } from '../workspace/security-policy.ts'
 import { createDatabase } from './database.ts'
 import { addProperty, getSchema } from './property.ts'
 import { addRelationProperty, linkRows } from './relation.ts'
@@ -264,6 +267,81 @@ describe('⑤ 연결 데이터베이스', () => {
     const fallback = await okBundle(other, container.id)
     assert.equal(fallback.state, 'ok')
     assert.notEqual(fallback.viewId, attached.viewId)
+  })
+})
+
+describe('⑦ 탭 줄의 값 (IB-2a)', () => {
+  const CLOSED = { canEdit: false, canExport: false, sources: [] }
+
+  test('★ 주인 · 보기 전용 · 잠김 — 못 그리는 뷰(보드)에서도 같다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await world()
+    const board = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'board', groupBy: { property_id: w.stage.propertyId } }))
+    await onlyOtherSees(w.projects.databaseId, 'view')
+    const source = { id: w.projects.dataSourceId, name: '프로젝트', owned: true }
+    for (const v of [null, board.id]) {
+      const mine = await okBundle(fx.owner, w.projects.databaseId, v)
+      assert.equal(mine.state, v === null ? 'ok' : 'unsupported')
+      assert.deepEqual(mine.tabs, { canEdit: true, canExport: true, sources: [source] }, `주인 ${mine.state}`)
+      assert.deepEqual(
+        mine.views.map((view) => [view.id, view.type, view.dataSourceId]),
+        [
+          [w.projects.viewId, 'table', w.projects.dataSourceId],
+          [board.id, 'board', w.projects.dataSourceId],
+        ],
+      )
+      const viewOnly = await okBundle(other, w.projects.databaseId, v)
+      assert.deepEqual(viewOnly.tabs, { canEdit: false, canExport: true, sources: [source] }, `보기 전용 ${viewOnly.state}`)
+    }
+
+    unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, true))
+    for (const v of [null, board.id]) {
+      assert.deepEqual((await okBundle(fx.owner, w.projects.databaseId, v)).tabs, { canEdit: false, canExport: true, sources: [source] }, '잠그면 주인도 뷰를 고치지 못한다')
+    }
+    unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, false))
+  })
+
+  test('내보내기 정책을 끄면 멤버의 canExport 만 닫힌다 · 소유자는 그대로', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await newTable('정책')
+    await withTransaction((tx) => writeExportPolicyIn(tx, fx.workspaceId, false))
+    try {
+      assert.equal((await okBundle(other, w.databaseId)).tabs.canExport, false)
+      assert.equal((await okBundle(fx.owner, w.databaseId)).tabs.canExport, true)
+    } finally {
+      await withTransaction((tx) => writeExportPolicyIn(tx, fx.workspaceId, true))
+    }
+    assert.equal((await okBundle(other, w.databaseId)).tabs.canExport, true)
+  })
+
+  test('★ 볼 수 없는 원본 — 그 뷰의 소스 id 는 null 이고 고를 소스에도 없다(볼 수 있는 뷰를 열었을 때도) · 그 뷰를 열면 고치기가 닫힌다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const secret = await newTable('비밀 원본')
+    const container = unwrap(await createDatabase(fx.owner.ctx, { name: '그릇' }))
+    const attached = unwrap(await attachLinkedDataSource(fx.owner.ctx, container.id, { dataSourceId: secret.dataSourceId }))
+    await onlyOtherSees(container.id, 'full_access')
+
+    const seen = await okBundle(fx.owner, container.id)
+    assert.deepEqual(seen.tabs.sources.map((source) => [source.id, source.name, source.owned]), [
+      [container.dataSourceId, '그릇', true],
+      [secret.dataSourceId, '비밀 원본', false],
+    ])
+    assert.equal(seen.views.find((view) => view.id === attached.viewId)?.dataSourceId, secret.dataSourceId)
+
+    await onlyOtherSees(secret.databaseId, null)
+    const own = await okBundle(other, container.id)
+    assert.equal(own.state, 'ok')
+    assert.deepEqual(own.tabs, { canEdit: true, canExport: true, sources: [{ id: container.dataSourceId, name: '그릇', owned: true }] })
+    const blocked = await okBundle(other, container.id, attached.viewId)
+    assert.equal(blocked.state, 'no_access')
+    assert.deepEqual(blocked.tabs, CLOSED)
+    for (const b of [own, blocked]) {
+      assert.equal(b.views.length, 2, '탭은 그릇의 것이라 선다')
+      assert.equal(b.views.find((view) => view.id === attached.viewId)?.dataSourceId, null)
+      // 그릇의 뷰 이름은 그릇의 것이라 실린다 — 원본의 id 는 어디에도 없다
+      for (const id of [secret.dataSourceId, secret.databaseId]) assert.ok(!JSON.stringify(b).includes(id), `${b.state} 에 원본의 id 가 새었다`)
+      assert.ok(!JSON.stringify(b.tabs).includes('비밀 원본'), `${b.state} 의 고를 소스에 원본의 이름이 새었다`)
+    }
   })
 })
 

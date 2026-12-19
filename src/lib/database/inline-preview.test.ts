@@ -8,6 +8,7 @@
  *   ③ ★ 처음 몇 행만 · 더 있으면 `more` — 응답이 더 있다고 하거나 받은 행이 상한을 넘으면
  *   ④ 행을 여는 칸은 제목 열 — 맨 앞이 아니어도
  *   ⑤ ★ 출처의 캐시 — 방금 읽은 것은 다시 읽지 않는다 · 시간이 지나면 다시 · 실패는 기억하지 않는다 · 다시 읽는 동안 앞의 것을 보여 준다
+ *   ⑥ ★ 탭에서 고른 뷰(IB-2a) — 뷰마다 따로 기억하고 버리기는 모두
  */
 
 import { test } from 'node:test'
@@ -151,6 +152,30 @@ test('LO-1 invalidate — 잠금을 바꾼 뒤 신선한 시간 안이어도 곧
   const next = source.load('db')
   assert.equal(source.peek('db')?.lock?.locked, false, '다시 읽는 동안 앞의 것')
   assert.equal((await next)?.lock?.locked, true)
+})
+
+test('⑥ ★ 탭에서 고른 뷰(IB-2a) — 뷰마다 따로 기억한다 · invalidate 는 그 데이터베이스의 모든 뷰를 버린다', async () => {
+  const calls: (string | null)[][] = []
+  const source = inlinePreviewSource(
+    async (databaseId, viewId) => {
+      calls.push([databaseId, viewId])
+      return { headers: [`${databaseId} ${viewId ?? '첫 뷰'}`], rows: [], openAt: 0, more: false }
+    },
+    () => 0,
+    1000,
+  )
+  assert.equal((await source.load('db'))?.headers[0], 'db 첫 뷰')
+  assert.equal(source.peek('db', '보드'), undefined, '첫 뷰의 것을 다른 뷰의 것으로 주지 않는다')
+  assert.equal((await source.load('db', '보드'))?.headers[0], 'db 보드')
+  assert.equal(source.peek('db')?.headers[0], 'db 첫 뷰')
+  await source.load('db2', '보드')
+  assert.deepEqual(calls, [['db', null], ['db', '보드'], ['db2', '보드']])
+
+  source.invalidate('db')
+  await source.load('db')
+  await source.load('db', '보드')
+  await source.load('db2', '보드')
+  assert.deepEqual(calls.slice(3), [['db', null], ['db', '보드']], '다른 데이터베이스의 기억은 그대로다')
 })
 
 test('⑤ 읽기 함수가 던져도 null — 노드 뷰가 "불러오지 못했습니다" 를 그린다', async () => {

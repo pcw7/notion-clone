@@ -16,12 +16,13 @@
  *               이름 · 뷰 목록은 그릇의 것이고 원본의 이름 · 컬럼 · 행은 싣지 않는다.
  * `not_found`   (실패) 없거나 볼 수 없거나 휴지통(가르지 않는다).
  *
- * 권한은 안에서 부르는 함수들이 저마다 본다 — 표의 `access` · `viewAccess` 는 표시용이다(쓰기는 지금의 라우트가 다시 묻는다).
+ * 권한은 안에서 부르는 함수들이 저마다 본다 — 표의 `access` · `viewAccess` · 머리의 `tabs` 는 표시용이다(쓰기는 지금의 라우트가 다시 묻는다).
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
 import type { PageIcon } from '../block/page-icon.ts'
 import { databaseLockState, lockNote } from '../permissions/lock.ts'
+import { mayDownloadOffline } from '../offline/offline-page.ts'
 import { isUuid } from '../ids.ts'
 import { currentChangeCursor } from './change-log.ts'
 import { getDatabase } from './database.ts'
@@ -29,8 +30,8 @@ import { todayIn } from './date-group.ts'
 import { inlineScreenJson, type InlineTableProps } from './inline-screen.ts'
 import { INLINE_PREVIEW_ROWS } from './inline-preview.ts'
 import { feedClock } from './row-feed.ts'
-import { getView, listViews, type ViewSummary } from './view.ts'
-import { chooseView, readViewScreen } from './view-screen.ts'
+import { getView, listViews } from './view.ts'
+import { chooseView, readViewScreen, viewTabsOf, type ViewTab, type ViewTabsHead } from './view-screen.ts'
 
 /** 어느 답이든 실리는 머리. */
 export type ScreenHead = {
@@ -42,8 +43,10 @@ export type ScreenHead = {
   readonly icon: PageIcon | null
   /** 잠금(LO-1) — `note` 는 잠금을 풀 수 있는 사람에게만 채워진다(`databaseLockState` 가 그 밖에는 누가를 읽지도 않는다). */
   readonly lock: { readonly locked: boolean; readonly canToggle: boolean; readonly note: string | null }
-  /** 탭 줄 — 그릇의 뷰 전부(원본을 못 보는 뷰도 이름은 그릇의 것이다). 소스 id 는 싣지 않는다(원본을 못 보는 사람에게 새지 않게). */
-  readonly views: readonly Pick<ViewSummary, 'id' | 'name' | 'type'>[]
+  /** 탭 줄 — 그릇의 뷰 전부(원본을 못 보는 뷰도 이름은 그릇의 것이다). 볼 수 없는 원본의 소스 id 는 null 이다(새지 않게). */
+  readonly views: readonly ViewTab[]
+  /** 탭 줄의 나머지(IB-2a) — 고칠 수 있나 · 내보낼 수 있나 · 뷰를 더할 소스. 데이터베이스 화면과 같은 함수(`viewTabsOf`)가 정한다. */
+  readonly tabs: Omit<ViewTabsHead, 'views'>
   /** 고른 뷰 — 뷰가 하나도 없으면 null. */
   readonly viewId: string | null
 }
@@ -82,28 +85,38 @@ export async function readScreenBundle(
 
   // 잠금은 화면이 읽는 그대로(`databaseLockState`) — 구조만 닫히고 칸 · 행은 열린다(7f-2)
   const lock = await databaseLockState(ctx, databaseId)
-  const head = async (viewId: string | null): Promise<ScreenHead> => ({
-    cursor,
-    renderedAt,
-    databaseId,
-    name: database.value.name,
-    icon: database.value.icon,
-    lock: {
+  const head = async (viewId: string | null, closed: boolean): Promise<ScreenHead> => {
+    const { views: tabViews, ...tabs } = viewTabsOf({
+      views: views.value,
+      database: database.value,
       locked: lock?.locked ?? false,
-      canToggle: lock?.canToggle ?? false,
-      note: lock !== null && lock.locked && lock.lockedBy !== null ? lockNote(lock, new Date(), await viewer.readTimeZone()) : null,
-    },
-    views: views.value.map((v) => ({ id: v.id, name: v.name, type: v.type })),
-    viewId,
-  })
+      mayExport: !closed && (await mayDownloadOffline(ctx)),
+      closed,
+    })
+    return {
+      cursor,
+      renderedAt,
+      databaseId,
+      name: database.value.name,
+      icon: database.value.icon,
+      lock: {
+        locked: lock?.locked ?? false,
+        canToggle: lock?.canToggle ?? false,
+        note: lock !== null && lock.locked && lock.lockedBy !== null ? lockNote(lock, new Date(), await viewer.readTimeZone()) : null,
+      },
+      views: tabViews,
+      tabs,
+      viewId,
+    }
+  }
 
-  if (views.value.length === 0) return { ok: true, value: { ...(await head(null)), state: 'no_views' } }
+  if (views.value.length === 0) return { ok: true, value: { ...(await head(null, true)), state: 'no_views' } }
   const { blocked, chosen } = chooseView(views.value, database.value.dataSources, viewParam)
-  if (blocked !== undefined) return { ok: true, value: { ...(await head(blocked.id)), state: 'no_access' } }
+  if (blocked !== undefined) return { ok: true, value: { ...(await head(blocked.id, true)), state: 'no_access' } }
 
   const view = await getView(ctx, chosen.id)
   if (!view.ok) return NOT_FOUND
-  const header = await head(chosen.id)
+  const header = await head(chosen.id, false)
 
   // 표 · 목록만 — 그룹이 걸린 표도 아직(IB-2). **행을 읽기 전에** 가른다
   if (view.value.type !== 'table' && view.value.type !== 'list') return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }

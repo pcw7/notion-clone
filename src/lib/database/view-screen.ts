@@ -19,7 +19,7 @@ import type { LaneJson } from '@/app/w/[workspaceId]/db/[databaseId]/sub-grouped
 import { getDatabase, type DatabaseAccess, type DatabaseDetail } from './database.ts'
 import { databaseLockState, type LockState } from '../permissions/lock.ts'
 import { readForm } from './form.ts'
-import { listViewNotices, type ViewDetail } from './view.ts'
+import { listViewNotices, type ViewDetail, type ViewSummary } from './view.ts'
 import { readDashboard } from './dashboard.ts'
 import { cardParentsOnlyPair, filterColumnsOf, nestsSubItems, showsParentsOnly, subItemPairOf } from './view-columns.ts'
 import { queryRows } from './query.ts'
@@ -66,6 +66,42 @@ export function chooseView<V extends { readonly id: string; readonly dataSourceI
     views.find((view) => view.id === v && hiddenSources.has(view.dataSourceId)) ??
     (openable.length === 0 ? views[0] : undefined)
   return { openable, blocked, chosen: openable.find((view) => view.id === v) ?? openable[0] }
+}
+
+/** 탭 하나 — 원본을 볼 수 없는 소스의 뷰는 `dataSourceId` 가 null 이다(그 id 는 원본의 것이다). */
+export type ViewTab = Pick<ViewSummary, 'id' | 'name' | 'type'> & { readonly dataSourceId: string | null }
+
+/** 탭 줄(`view-tabs.tsx`)이 받는 값. */
+export type ViewTabsHead = {
+  readonly views: readonly ViewTab[]
+  /** 뷰를 만들고 · 이름 · 종류 · 차례를 바꾸고 · 지울 수 있나(구조 — 잠그면 닫힌다). */
+  readonly canEdit: boolean
+  /** CSV 로 내보낼 수 있나(VE-1) — 모든 행을 볼 수 있고 내보내기 정책이 막지 않았다. */
+  readonly canExport: boolean
+  /** 뷰를 더할 때 고를 소스 — 볼 수 있는 것만. */
+  readonly sources: readonly { readonly id: string; readonly name: string; readonly owned: boolean }[]
+}
+
+/**
+ * 탭 줄의 값 — 데이터베이스 화면과 본문 안의 표의 묶음이 같은 식이다(IB-2a · 정본 §3.5 [보강 IB-1] ⑮). 모두 표시용이다 — 명령은 서버가 다시 묻는다.
+ * `closed` 는 열 수 있는 뷰가 없는 때(고른 뷰의 원본을 볼 수 없다 · 뷰가 없다) — 탭만 서고 고칠 것이 없다(치우는 길은 "데이터 소스"의 떼기다).
+ */
+export function viewTabsOf(input: {
+  readonly views: readonly ViewSummary[]
+  readonly database: Pick<DatabaseDetail, 'dataSources'> & { readonly access: DatabaseAccess }
+  readonly locked: boolean
+  readonly mayExport: boolean
+  readonly closed: boolean
+}): ViewTabsHead {
+  const { views, database, locked, mayExport, closed } = input
+  const readable = database.dataSources.filter((source) => source.readable)
+  const ids = new Set(readable.map((source) => source.id))
+  return {
+    views: views.map(({ id, name, type, dataSourceId }) => ({ id, name, type, dataSourceId: ids.has(dataSourceId) ? dataSourceId : null })),
+    canEdit: !closed && database.access.canEditStructure && !locked,
+    canExport: !closed && database.access.canViewAllRows && mayExport,
+    sources: closed ? [] : readable.map(({ id, name, owned }) => ({ id, name, owned })),
+  }
 }
 
 export type ViewScreenInput = {
