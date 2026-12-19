@@ -28,7 +28,12 @@ export async function reindexPages(pageIds: readonly string[]): Promise<ReindexR
   const failed: string[] = []
   for (const id of pageIds) {
     try {
-      const done = await withTransaction((tx) => reindexPageFromRows(tx, id))
+      const done = await withTransaction(async (tx) => {
+        const ok = await reindexPageFromRows(tx, id)
+        // 행의 속성 값(PS-1 · `prop_text`) — 트리거와 같은 집계(`search_prop_text_of`)로 다시 모은다. 페이지에는 값이 없어 NULL 로 남는다
+        if (ok) await tx.query(`SELECT search_prop_text_refresh(ARRAY[$1::uuid])`, [id])
+        return ok
+      })
       if (done) indexed += 1
       else missing += 1
     } catch {

@@ -281,11 +281,14 @@ function axisOf(script: Script, query: string, parsed: ParsedQuery, titleOnly: b
     return `likequery($${FIRST_QUERY_PARAM + params.length - 1})`
   }
   const clauses = parsed.clauses.map((alternatives) => alternatives.map((term) => ({ term, p: param(term) })))
-  // 찾는 말은 맨 컬럼에 건다 — pg_bigm 의 GIN(ix_search_title_bigm · ix_search_body_bigm)이 쓰인다.
-  const match = clauses.map((alts) => `(${alts.map((a) => `s.title_text LIKE ${a.p} OR s.body_text LIKE ${a.p}`).join(' OR ')})`)
+  // 찾는 말은 맨 컬럼에 건다 — pg_bigm 의 GIN(ix_search_title_bigm · ix_search_body_bigm · ix_search_prop_bigm)이 쓰인다.
+  // 속성 값(PS-1 · `prop_text`)도 같은 모양으로 — 세 인덱스가 BitmapOr 로 쓰인다.
+  const match = clauses.map(
+    (alts) => `(${alts.map((a) => `s.title_text LIKE ${a.p} OR s.body_text LIKE ${a.p} OR s.prop_text LIKE ${a.p}`).join(' OR ')})`,
+  )
   const excluded = parsed.exclude.map((term) => {
     const p = param(term)
-    return `NOT (coalesce(s.title_text, '') LIKE ${p} OR coalesce(s.body_text, '') LIKE ${p})`
+    return `NOT (coalesce(s.title_text, '') LIKE ${p} OR coalesce(s.body_text, '') LIKE ${p} OR coalesce(s.prop_text, '') LIKE ${p})`
   })
   const titleHit = clauses.map((alts) => `(${alts.map((a) => `coalesce(s.title_text, '') LIKE ${a.p}`).join(' OR ')})`)
   // 제목만(10a-1) — 절마다 제목에 있어야 한다(빼는 말은 그대로 제목 · 본문 어디에도 없어야 한다)
@@ -407,7 +410,7 @@ function buildSql(axis: Axis, sort: SearchSort, narrow: Narrow): string {
   const ascending = isAscending(sort)
   return `
     WITH matched AS (
-      SELECT s.doc_id, s.type, s.title_text, s.body_text, s.ancestor_ids,
+      SELECT s.doc_id, s.type, s.title_text, s.body_text, s.prop_text, s.ancestor_ids,
              -- 두 감사 컬럼이 모두 NULL 이면 정렬 키가 NULL 이 되고 그 행이
              -- 결과에서 조용히 빠진다. 바닥값을 둔다.
              coalesce(s.last_edited_at, s.created_at, 'epoch'::timestamptz) AS edited_at,
@@ -435,6 +438,12 @@ function buildSql(axis: Axis, sort: SearchSort, narrow: Narrow): string {
            ${nodeIconSql('k')} AS page_icon,
            ${verificationBadgeSql('k.doc_id')} AS verification,
            CASE
+             -- 속성 값(PS-1)에서만 그 말이 보이면 그 자리를 보인다 — 본문에 그 말이 있으면 본문이 먼저다
+             WHEN k.prop_text IS NOT NULL AND strpos(lower(k.prop_text), lower($3)) > 0
+                  AND (k.body_text IS NULL OR strpos(lower(k.body_text), lower($3)) = 0)
+               THEN substring(k.prop_text
+                      from greatest(1, strpos(lower(k.prop_text), lower($3)) - ${SNIPPET_LEAD})
+                      for ${SNIPPET_LENGTH})
              WHEN k.body_text IS NULL OR k.body_text = '' THEN ''
              -- 일치 지점 주변을 자른다. 닻($3)은 쿼리의 첫 말이다(8l-1 — 쿼리 전체로
              -- 찾으면 여러 말의 쿼리는 늘 본문 앞부분으로 떨어졌다). 라틴 축은 토큰
