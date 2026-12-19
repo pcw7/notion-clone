@@ -36,10 +36,13 @@ import { viewOrigin } from '@/lib/database/view-origin'
 /**
  * 이 안의 화면은 변경 알림을 구독하지 않는다 — 대시보드의 위젯(DB-2). 위젯마다 열면 위젯 수만큼 연결이 열려 호스트당 연결 수(HTTP/1.1 은 6)를
  * 다 차지한다(아래 bfcache 와 같은 까닭 · 10n-7). 위젯은 연 때의 판이고, 고치거나 따라가려면 "전체로 열기" 다.
+ *
+ * 본문 안의 표(IB-1c)는 같은 까닭으로 **한 페이지에 하나만** 켠다 — `off` 로 켜고 끈다(화면은 그대로 서 있다). 켜진 화면이 받은 신호는
+ * `onSignal` 로도 알린다(같은 소스를 보는 옆 표가 구독 없이 따라오는 길).
  */
-const ChangesOff = createContext(false)
-export function WithoutTableChanges({ children }: { readonly children: ReactNode }) {
-  return createElement(ChangesOff.Provider, { value: true }, children)
+const Switch = createContext<{ readonly off: boolean; readonly onSignal?: () => void } | null>(null)
+export function WithoutTableChanges({ off = true, onSignal, children }: { readonly off?: boolean; readonly onSignal?: () => void; readonly children: ReactNode }) {
+  return createElement(Switch.Provider, { value: { off, onSignal } }, children)
 }
 
 /**
@@ -91,20 +94,26 @@ export function useTableChanges(
   /** 서버 화면이 읽기 전의 시각(ms) — 머리말. 없으면 첫 구독 전의 틈을 메우지 않는다. */
   since?: number,
 ): void {
-  const latest = useRef(handlers)
+  const control = useContext(Switch)
+  const off = control?.off === true
+  const switched = control !== null
+  const latest = useRef({ ...handlers, onSignal: control?.onSignal })
   useEffect(() => {
-    latest.current = handlers
+    latest.current = { ...handlers, onSignal: control?.onSignal }
   })
   const sinceAtMount = useRef(since)
   // 렌더 커서도 마운트 때의 것만(렌더 시각과 같다 — 다시 그린 서버 화면이 새 커서를 주어도 열린 구독이 그 뒤를 받는다)
   const renderedCursor = useContext(RenderedCursor)
   const cursorAtMount = useRef(renderedCursor)
-  const off = useContext(ChangesOff)
 
   useEffect(() => {
     if (!enabled || off || typeof EventSource === 'undefined') return
     let source: EventSource | null = null
     let revoked = false
+    const changed = (signal: ChangeSignal) => {
+      latest.current.onChanged(signal)
+      latest.current.onSignal?.()
+    }
     const open = (at: number | undefined, cursor: string | null) => {
       const query = new URLSearchParams()
       if (at !== undefined) query.set('since', String(Math.floor(at)))
@@ -115,11 +124,18 @@ export function useTableChanges(
       opened.addEventListener('ready', (event) => {
         readyCount += 1
         // 두 번째부터는 다시 붙은 것 — 끊긴 사이를 메운다(커서를 든 화면은 델타로 · 내 개인 설정은 델타의 `personalChanged`)
-        if (readyCount > 1) latest.current.onChanged({ cursor: cursorOf(event), reconnect: true })
+        if (readyCount > 1) changed({ cursor: cursorOf(event), reconnect: true })
         // 첫 `ready` — 렌더 뒤 · 구독 전에 내 개인 설정이 바뀌었다(RT-3)
         else if (fieldOf(event, 'personal') === true) latest.current.onPersonal?.()
       })
-      opened.addEventListener('changed', (event) => latest.current.onChanged({ cursor: cursorOf(event), reconnect: false }))
+      // 켜고 끄는 화면은 선 지 한참 뒤에 켜지기도 한다 — 그사이 볼 수 없게 됐으면 서버가 404 로 거절하고 브라우저는 다시 붙지 않는다(`revoked`
+      // 가 올 길이 없다). 회수로 친다 — 부르는 쪽이 다시 읽어 정한다
+      if (switched) {
+        opened.addEventListener('error', () => {
+          if (readyCount === 0 && opened.readyState === EventSource.CLOSED) latest.current.onRevoked()
+        })
+      }
+      opened.addEventListener('changed', (event) => changed({ cursor: cursorOf(event), reconnect: false }))
       // 내 개인 설정(RT-3) — 이 탭이 바꾼 것은 이미 다시 그렸다
       opened.addEventListener('personal', (event) => {
         if (fieldOf(event, 'origin') !== viewOrigin()) latest.current.onPersonal?.()
@@ -143,20 +159,20 @@ export function useTableChanges(
     const onShow = (event: PageTransitionEvent) => {
       if (!event.persisted || revoked || source !== null) return
       open(undefined, null)
-      latest.current.onChanged({ cursor: null, reconnect: true })
+      changed({ cursor: null, reconnect: true })
     }
     // 끊긴 구독을 새로 열고 그 사이를 메운다(F-05-06) — 렌더 시각 · 커서는 싣지 않는다(화면이 자기 커서로 묻는다)
     const reopen = () => {
       source?.close()
       open(undefined, null)
-      latest.current.onChanged({ cursor: null, reconnect: true })
+      changed({ cursor: null, reconnect: true })
     }
     // 오프라인에서 돌아왔다 — 브라우저가 다시 붙기를 포기했으면(닫힘) · 아직 기다리는 중이면(연결 중) 새로 연다. 열려 있어도 그 사이의 신호가
     // 막혀 있었을 수 있으니 한 번 맞춘다
     const onOnline = () => {
       if (revoked) return
       if (source === null || source.readyState !== EventSource.OPEN) reopen()
-      else latest.current.onChanged({ cursor: null, reconnect: true })
+      else changed({ cursor: null, reconnect: true })
     }
     // 다시 보인다 — 숨은 동안 구독이 닫혔으면(브라우저가 포기했다) 새로 연다. 열려 있거나 다시 붙는 중이면 그 `ready` 가 메운다
     const onVisible = () => {
@@ -175,7 +191,7 @@ export function useTableChanges(
       document.removeEventListener('visibilitychange', onVisible)
       source?.close()
     }
-  }, [workspaceId, dataSourceId, enabled, off])
+  }, [workspaceId, dataSourceId, enabled, off, switched])
 }
 
 /**

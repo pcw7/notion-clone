@@ -312,7 +312,8 @@ export function DatabaseTable(props: {
   group?: { readonly key: string; readonly cells: readonly RowCell[]; readonly accepts?: boolean } | null
   /**
    * 바깥이 표 변경 신호를 나눠 줄 때(G-1 ④) — 있으면 이 표는 스스로 구독하지 않고 이 값이 바뀔 때마다 다시 읽는다. 덩이마다 구독하면
-   * 그룹 수만큼 연결이 열려 브라우저의 서버당 동시 연결 상한에 다른 요청이 막힌다.
+   * 그룹 수만큼 연결이 열려 브라우저의 서버당 동시 연결 상한에 다른 요청이 막힌다. 본문 안의 표는 켜지면 없고 꺼지면 있다(IB-1c) — 오가도
+   * 표는 새로 서지 않는다.
    */
   liveTick?: number
   /**
@@ -479,9 +480,12 @@ export function DatabaseTable(props: {
 
   /** 합치기가 편집 칸의 행 번호만 옮겼다(RT-4 · 정본 ⑲) — 같은 칸이니 캐럿을 끝으로 보내지 않는다. */
   const editRenumbered = useRef(false)
+  /** 맞추기가 고른 칸의 자리를 다시 적었는데 포커스는 다른 곳에 있었다(본문의 글 · 열 이름 칸) — 가져오지 않는다(IB-1c). */
+  const focusAway = useRef(false)
   // 선택이 옮겨지면 그 칸으로 포커스를 옮긴다(roving tabindex).
   useEffect(() => {
-    if (mode.kind === 'selected') cellRefs.current.get(keyOf(mode.at))?.focus()
+    if (mode.kind === 'selected' && !focusAway.current) cellRefs.current.get(keyOf(mode.at))?.focus()
+    focusAway.current = false
     if (mode.kind === 'editing') {
       const input = editorRef.current
       // 남의 변경으로 행 번호만 바뀌었다 — 치던 자리를 그대로 둔다(포커스가 빠졌으면 돌려만 놓는다)
@@ -1788,6 +1792,8 @@ export function DatabaseTable(props: {
     if (current.kind !== 'selected') return
     const id = rowsRef.current[current.at.row]?.id
     const at = id === undefined ? -1 : next.findIndex((r) => r.id === id)
+    // 고른 칸은 포커스가 표를 떠나도 남는다 — 그때 온 변경이 다른 곳에서 치던 캐럿을 뺏지 않게(IB-1c)
+    focusAway.current = cellRefs.current.get(keyOf(current.at))?.contains(document.activeElement) !== true
     setMode(at < 0 ? { kind: 'idle' } : { kind: 'selected', at: { row: at, col: current.at.col } })
   }
 
@@ -2086,12 +2092,13 @@ export function DatabaseTable(props: {
     variant !== 'record' && props.liveTick === undefined,
     props.renderedAt,
   )
-  // 바깥이 나눠 주는 신호(G-1 ④) — 첫 값은 건너뛴다(첫 화면은 서버가 읽었다)
+  // 바깥이 나눠 주는 신호(G-1 ④) — 처음 받은 값은 건너뛴다(첫 화면은 서버가 읽었다 · 켜진 채 선 본문의 표는 꺼질 때 처음 받는다 — IB-1c)
   const tickSeen = useRef(props.liveTick)
   useEffect(() => {
     if (props.liveTick === undefined || props.liveTick === tickSeen.current) return
+    const first = tickSeen.current === undefined
     tickSeen.current = props.liveTick
-    reload()
+    if (!first) reload()
   })
 
   const loadMore = async () => {
