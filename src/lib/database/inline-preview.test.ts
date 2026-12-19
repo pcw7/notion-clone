@@ -15,7 +15,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { INLINE_PREVIEW_COLUMNS, INLINE_PREVIEW_ROWS, inlineGroupRows, inlinePreviewSource, type InlinePreview } from './inline-preview.ts'
+import { INLINE_GALLERY_CARDS, INLINE_PREVIEW_COLUMNS, INLINE_PREVIEW_ROWS, inlineGroupRows, inlinePreviewSource, type InlinePreview } from './inline-preview.ts'
 import { inlinePreviewOf } from './inline-preview-rows.ts'
 import type { RowJson } from './http.ts'
 import type { ViewColumn } from './view-columns.ts'
@@ -183,6 +183,10 @@ test('⑦ ★ 그룹마다 처음 읽는 행 수(IB-2b) — 열 그룹까지 10�
   assert.deepEqual([0, 1, 10].map(inlineGroupRows), [INLINE_PREVIEW_ROWS, INLINE_PREVIEW_ROWS, INLINE_PREVIEW_ROWS])
   assert.deepEqual([11, 20, 50, 100].map(inlineGroupRows), [9, 5, 2, 1])
   assert.deepEqual([101, 5000].map(inlineGroupRows), [1, 1], '그룹을 몰래 비우지 않는다')
+})
+
+test('⑧ 갤러리가 처음 읽는 카드 수(IB-5a) — "+ 새로 만들기" 칸까지 세면 본문 폭의 격자(4 · 3 · 2칸) 어느 것이나 줄이 꽉 찬다', () => {
+  for (const columns of [4, 3, 2]) assert.equal((INLINE_GALLERY_CARDS + 1) % columns, 0, `${columns}칸`)
 })
 
 test('⑤ 읽기 함수가 던져도 null — 노드 뷰가 "불러오지 못했습니다" 를 그린다', async () => {

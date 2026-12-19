@@ -115,8 +115,8 @@ export type ViewScreenInput = {
   /** 처음 읽을 행 수 — null 이면 뷰의 `loadLimit`(대시보드의 위젯 · 본문 안의 표는 작게). */
   readonly rowLimit: number | null
   /**
-   * 그룹이 걸린 표 · 목록에서 그룹마다 처음 읽을 행 수(본문 안의 표 — IB-2b). 주면 그리지 않는 평평한 첫 페이지는 읽지 않는다. 없으면 그룹마다 뷰의
-   * `loadLimit` 이고, 평평한 첫 페이지도 함께 읽어 그 행의 관계 · 사람 이름을 싣는다(데이터베이스 화면 · 위젯).
+   * 그룹마다 처음 읽을 행 수(본문 안 — 그룹이 걸린 표 · 목록 · 갤러리 · 보드의 열 · IB-2b · IB-5a). 주면 그리지 않는 평평한 첫 페이지는 읽지 않는다.
+   * 없으면 그룹마다 뷰의 `loadLimit` 이고, 평평한 첫 페이지도 함께 읽어 그 행의 관계 · 사람 이름을 싣는다(데이터베이스 화면 · 위젯).
    */
   readonly groupRowLimit?: GroupRowLimit
   /** 도구줄만 쓰는 것(필터의 사람 · 행 이름 · 알림, 그리고 아래 `extras` 의 것)을 읽나 — 위젯은 읽지 않는다. */
@@ -188,13 +188,13 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
       today: viewerToday,
     })
   // 그룹마다의 행만 그린다 — 평평한 첫 페이지를 읽지 않는다(입력의 `groupRowLimit` 주석)
-  const groupsOnly = isGroupedRows && groupRowLimit !== undefined
+  const groupsOnly = (isGroupedRows || isGroupedGallery) && groupRowLimit !== undefined
   const [flatPage, catalog, board, chartPage, mapPage] = await Promise.all([
     isBoard || isCalendar || isForm || isChart || isTimeline || isMap || isDashboard || groupsOnly ? null : readFlatPage(),
     // 필터 패널의 연산자 드롭다운이 이것을 그린다 — 코드에 박지 않는다(F-03-17). 위젯에는 도구줄이 없다.
     extras ? readOperatorCatalog() : [],
     isBoard || isGroupedRows || isGroupedGallery
-      ? queryGroups(ctx, view.value.id, { search, today: viewerToday, ...(groupsOnly ? { rowLimit: groupRowLimit } : {}) })
+      ? queryGroups(ctx, view.value.id, { search, today: viewerToday, ...(groupRowLimit === undefined ? {} : { rowLimit: groupRowLimit }) })
       : null,
     isChart ? queryGroupSummary(ctx, view.value.id, { search, today: viewerToday }) : null,
     isMap ? queryMapPins(ctx, view.value.id, { search, today: viewerToday }) : null,
@@ -202,7 +202,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   if (mapPage !== null && !mapPage.ok) return NOT_FOUND
   // 그룹 프로퍼티가 지워진 보드(`not_grouped`)는 아래에서 "그룹 기준을 고르라"로 그린다. 다른 실패는 못 보는 것과 같다.
   if (board !== null && !board.ok && board.reason !== 'not_grouped') return NOT_FOUND
-  // 뷰를 읽은 뒤 그룹 속성이 지워졌다 — 표 · 목록은 평평하게 그리므로 이제 그 페이지가 있어야 한다
+  // 뷰를 읽은 뒤 그룹 속성이 지워졌다 — 표 · 목록 · 갤러리는 평평하게 그리므로 이제 그 페이지가 있어야 한다
   const tablePage = groupsOnly && board !== null && !board.ok ? await readFlatPage() : flatPage
   if (tablePage !== null && !tablePage.ok) return NOT_FOUND
   if (chartPage !== null && !chartPage.ok && chartPage.reason !== 'not_grouped') return NOT_FOUND
@@ -283,6 +283,8 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
         }))
   const groups: BoardGroupJson[] =
     board !== null && board.ok ? board.value.groups.map((g) => ({ ...g, rows: g.rows.map(rowJson) })) : []
+  // 그룹마다의 첫 페이지를 그리는 차례로 — 하위 그룹이 있으면 열의 행은 비어 있고 칸이 싣는다
+  const groupRows = subPage === null ? groups.flatMap((g) => g.rows) : lanes.flatMap((l) => groups.flatMap((g) => l.cells[g.key]?.rows ?? []))
   // 그룹 머리의 계산(2d-3) — 서버가 살아 있다고 본 것만(`liveGroupCalculation`). 이름은 숨긴 컬럼에서도 찾는다.
   const liveCalculation = board !== null && board.ok ? board.value.calculation : null
   const groupCalculation =
@@ -444,7 +446,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   // 그룹 덩이(G-3a ②) · 보드(BC-1 — 미리보기를 켠 보드만)면 모든 그룹의 첫 페이지 카드의 것을 한 번에
   const galleryCardIds =
     (isGroupedGallery || isBoard) && board !== null && board.ok
-      ? board.value.groups.flatMap((g) => g.rows.map((r) => r.id))
+      ? groupRows.map((r) => r.id)
       : (tablePage?.value.rows.map((r) => r.id) ?? [])
   const galleryCovers =
     (isGallery || isBoard) && view.value.gallery.cover !== 'none' ? await readGalleryCovers(ctx, view.value.gallery, galleryCardIds) : {}
@@ -457,7 +459,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   const relationPropertyIds = visibleColumns.filter((c) => c.type === 'relation').map((c) => c.propertyId)
   // 캘린더(CC-1)는 그 달의 행 — 카드에 보이는 속성의 이름 · 값을 같은 길로 준비한다(보이는 속성에 그 종류가 없으면 아래에서 읽지 않는다)
   const calendarRows = calendarPage !== null && calendarPage.ok ? calendarPage.value.rows : null
-  const firstRows = tablePage !== null ? tablePage.value.rows : (calendarRows ?? groups.flatMap((g) => g.rows))
+  const firstRows = tablePage !== null ? tablePage.value.rows : (calendarRows ?? groupRows)
   // 피크의 이전 · 다음 행(8n-3a · 정본 §3.6 [보강] 페이지 열기 모드 ⑦) — 이 화면이 그린 행의 순서(첫 페이지 · 보드는 그룹 차례대로 · 캘린더는
   // 그 달의 행). 그 순서에 없는 행(검색 · 필터에 빠졌다 · "더 보기" 뒤 · 펼친 하위 항목)이면 둘 다 없다.
   const drawnOrder = (calendarPage !== null && calendarPage.ok
@@ -495,7 +497,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   // `POST /rollup-values` 로 받는다(`use-rollup-values.ts`). 보드 · 갤러리의 카드 배지도 이 값으로 선다(10n-33) — 보드는 열마다 첫 페이지라
   // 한 번에 물을 수 있는 수(`MAX_ROLLUP_ROWS`)를 넘을 수 있다 — 넘는 것은 화면이 묻는다(답에 없는 행은 아직 묻지 않은 행이다).
   const computed =
-    (tablePage === null && !isBoard && !isGroupedRows && calendarRows === null) || !visibleColumns.some((c) => c.type === 'rollup')
+    (tablePage === null && !isBoard && !isGroupedRows && !isGroupedGallery && calendarRows === null) || !visibleColumns.some((c) => c.type === 'rollup')
       ? null
       : await computeRollups(ctx, view.value.dataSourceId, firstRows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id))
   const rollupValues = computed !== null && computed.ok ? computed.value : EMPTY_ROLLUP_PAGE

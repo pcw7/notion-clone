@@ -30,7 +30,7 @@ import { CardCoverBox } from './card-cover'
 import { rowOpenHref } from '@/lib/database/open-pages'
 import Link from '@/app/link'
 import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import type { DatabaseAccess } from '@/lib/database/database'
 import type { ViewAccess } from '@/lib/database/linked-access'
@@ -59,7 +59,7 @@ import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/da
 import { usePeopleNames } from './use-people-names'
 import { useAdoptServerValue } from './use-table-changes'
 import { useViewDeltaSync } from './use-view-delta-sync'
-import { deltaFallback, mergeDelta } from '@/lib/database/delta-merge'
+import { appendPage, deltaFallback, mergeDelta } from '@/lib/database/delta-merge'
 import { ownWrites } from '@/lib/database/remote-cells'
 import { CardEditButton, useCardEdit } from './use-card-edit'
 import { showsCardEdit } from '@/lib/database/card-edit'
@@ -104,7 +104,8 @@ export function DatabaseGallery(props: {
   tableName: string
   /** 보이는 컬럼만, 뷰 순서로. 카드의 배지가 이 순서다(제목은 카드 머리라 뺀다). */
   columns: ViewColumn[]
-  rows: RowJson[]
+  /** 첫 페이지 — 새 배열을 주면 받아들인다(서버 화면을 다시 불렀다). 같은 것이면 같은 배열을 준다. */
+  rows: readonly RowJson[]
   hasMore: boolean
   nextCursor: string | null
   relationLabels: RelationLabels
@@ -183,6 +184,8 @@ export function DatabaseGallery(props: {
   useAdoptServerValue(props.covers, galleryBusy, setCovers)
   const { layout } = props
   const showCover = layout.cover !== 'none'
+  /** 이 갤러리에서 만든 카드 — "더 보기"가 남았으면 서버의 자리는 그 너머지만 끝에 남긴다(`delta-merge.ts` 의 머리말 · IB-5a). */
+  const made = useRef(new Set<string>())
   const editingRef = useRef<Editing | null>(null)
   const setEditing = (next: Editing | null) => {
     editingRef.current = next
@@ -190,9 +193,15 @@ export function DatabaseGallery(props: {
   }
   const titleInputRef = useRef<HTMLInputElement>(null)
 
+  /** Enter · Esc 로 제목 칸을 닫은 카드 — 포커스가 body 로 떨어지지 않게 그 카드의 제목으로 돌린다(보드와 같다 · IB-5a). */
+  const closedBy = useRef<string | null>(null)
+  const gridRef = useRef<HTMLUListElement>(null)
   useEffect(() => {
+    const closed = closedBy.current
+    closedBy.current = null
     if (editing !== null) titleInputRef.current?.focus()
-  }, [editing?.rowId]) // eslint-disable-line react-hooks/exhaustive-deps -- 새 카드가 설 때만 포커스를 준다
+    else if (closed !== null) gridRef.current?.querySelector<HTMLElement>(`[data-row-id="${closed}"] [data-testid="db-gallery-open"]`)?.focus({ preventScroll: true })
+  }, [editing?.rowId]) // eslint-disable-line react-hooks/exhaustive-deps -- 새 카드가 설 때 · 제목 칸을 닫을 때만 포커스를 준다
 
   const titleColumn = columns.find((c) => c.type === 'title') ?? null
   const badgeColumns = columns.filter((c) => c.type !== 'title')
@@ -209,7 +218,6 @@ export function DatabaseGallery(props: {
   // ── 바뀐 카드만(RT-5 · 정본 X-5 의 단계 ㉑ ㉖) ──
   // 묶지 않은 갤러리는 평평한 목록이다 — 표와 같은 자리(`place` · 더 보기 커서)와 합치기(`mergeDelta`). 새로 선 카드의 미리보기는 델타가
   // 싣는다. 카드의 부모만(하위 항목)은 서버가 자리를 주지 않는다(`placed: false` → 다시 읽기). 그룹 덩이는 바깥이 다시 읽는다(G-3a).
-  const gridRef = useRef<HTMLUListElement>(null)
   const cardFlash = useCardFlash(gridRef)
   const syncStats = useViewDeltaSync({
     workspaceId,
@@ -232,7 +240,7 @@ export function DatabaseGallery(props: {
       if (delta.rows.length > 0) {
         const previous = rowsRef.current
         // 빠진 카드는 남기지 않는다(조건 밖 표시가 없다 — 고친 카드는 안내만 · 10n-16)
-        const merged = mergeDelta({ previous, outside: new Set(), touched: new Set(), rows: delta.rows, hasMore: page !== null })
+        const merged = mergeDelta({ previous, outside: new Set(), touched: new Set(), rows: delta.rows, hasMore: page !== null, made: made.current })
         if (!merged.ok) return { kind: 'full', cursor: delta.cursor }
         if (delta.covers !== undefined) {
           const more = delta.covers
@@ -304,11 +312,8 @@ export function DatabaseGallery(props: {
       setError(result.message)
       return
     }
-    setRows((current) => {
-      // 그사이 "+ 새로 만들기"로 붙인 행이 다음 페이지에 또 올 수 있다.
-      const seen = new Set(current.map((r) => r.id))
-      return [...current, ...result.value.rows.filter((r) => !seen.has(r.id))]
-    })
+    // 그사이 "+ 새로 만들기"로 붙인 행이 다음 페이지에 또 올 수 있다 — 왔으면 제자리에 선다.
+    setRows((current) => appendPage(current, result.value.rows, made.current))
     setCursor(result.value.hasMore ? result.value.nextCursor : null)
     if (result.value.covers) {
       const more = result.value.covers
@@ -332,6 +337,7 @@ export function DatabaseGallery(props: {
     const { row } = result.value
     // 이 탭의 쓰기 — 돌아온 델타에서 이 카드를 칠하지 않는다(RT-5 ㉖)
     ownWrites.note(row.id)
+    made.current.add(row.id)
     setRows((current) => [...current, row])
     setNotice(templateRowNote(result.value.skippedPages, result.value.skippedLinks))
     // ★ 초안은 그 카드의 **지금 제목**이다 — 템플릿이 준 제목을 빈 글자로 덮지 않는다(표 · 보드와 같은 이유).
@@ -436,14 +442,11 @@ export function DatabaseGallery(props: {
   }
 
   const onTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      void commitTitle()
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      setEditing(null)
-    }
+    if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+    event.preventDefault()
+    closedBy.current = editingRef.current?.rowId ?? null
+    if (event.key === 'Enter') void commitTitle()
+    else setEditing(null)
   }
 
   // ── 카드 끌기(10n-61 · F-04-01 · HANDOFF §3.2-297) ─────────────────

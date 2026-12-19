@@ -1,19 +1,20 @@
 'use client'
 
 /**
- * 본문 안의 표 하나 — 묶음을 읽어 데이터베이스 화면의 표를 그대로 세운다 (IB-1b · F-04-14 · F-04-13 · 정본 §3.5 [보강 IB-1])
+ * 본문 안의 데이터베이스 하나 — 묶음을 읽어 데이터베이스 화면의 부품을 그대로 세운다 (IB-1b · F-04-14 · F-04-13 · 정본 §3.5 [보강 IB-1])
  *
- * 묶음은 `GET …/databases/{db}/screen`(IB-1a)이다 — 데이터베이스 화면의 서버 준비와 같은 함수의 답이라 표는 고치지 않는다. 표가
- * `router.refresh()` 로 청하는 "화면 다시 읽기"는 여기서 **이 묶음만** 다시 읽는 일이 된다(`screen-router.ts`).
+ * 묶음은 `GET …/databases/{db}/screen`(IB-1a)이다 — 데이터베이스 화면의 서버 준비와 같은 함수의 답이라 부품은 고치지 않는다. 부품이
+ * `router.refresh()` 로 청하는 "화면 다시 읽기"는 여기서 **이 묶음만** 다시 읽는 일이 된다(`screen-router.ts`). 아래의 "표"는 따로 가르지 않으면 카드
+ * 뷰까지다.
  *
  * ── 탭(IB-2a) ──
  * 데이터베이스 화면의 탭 줄(`view-tabs.tsx`)이 표 위에 선다. 고른 뷰는 이 부품의 상태다 — 페이지의 주소 · 본문에 남기지 않고 새로 열면 첫 뷰다. 바꾸는
- * 동안 전 표를 두고, 답이 뒤바뀌어 와도 마지막에 고른 것이 선다. 못 읽으면 전 뷰로 돌아가고 한 줄로 말한다. 아직 본문 안에서 그리지 않는 뷰(표 ·
- * 목록이 아니다)는 탭을 둔 채 그 뷰의 읽기 전용 미리보기와 여는 링크, 볼 수 없는 원본이면 안내다.
+ * 동안 전 표를 두고, 답이 뒤바뀌어 와도 마지막에 고른 것이 선다. 못 읽으면 전 뷰로 돌아가고 한 줄로 말한다. 아직 본문 안에서 그리지 않는 뷰(캘린더 ·
+ * 타임라인 · 차트 · 지도 — IB-5b)는 탭을 둔 채 그 뷰의 읽기 전용 미리보기와 여는 링크, 볼 수 없는 원본이면 안내다.
  *
- * ── 그룹(IB-2b) ──
- * 그룹이 걸린 표 · 목록이면 데이터베이스 화면의 그룹 덩이(`grouped-rows.tsx`)가 표 대신 선다 — 그 코드는 그런 뷰를 처음 볼 때 받는다. 덩이들은 구독
- * 하나를 나눠 쓰므로 켜고 끄는 것은 평평한 표와 같다.
+ * ── 모양마다의 부품(IB-2b · IB-5a) ──
+ * 그룹이 걸린 표 · 목록 · 갤러리는 그룹 덩이(`grouped-rows.tsx`), 보드는 `board-view.tsx`(하위 그룹의 가로줄까지), 갤러리는 `database-gallery.tsx` 다.
+ * 저마다 그런 뷰를 처음 볼 때 그 코드만 받는다. 덩이 · 가로줄은 구독 하나를 나눠 쓰므로 켜고 끄는 것은 평평한 표와 같다.
  *
  * ── 도구줄(IB-3) ──
  * 데이터베이스 화면의 도구줄(`view-toolbar.tsx`)이 탭 줄 아래에 펴진다(`inline-toolbar.tsx` · 서는 때는 `inline-tools.ts`). **표의 `key` 바깥에 산다** —
@@ -34,7 +35,8 @@
  * 만졌으면 그 답은 버린다(고치기 전의 값이 되돌아와 보인다). 달라졌을 때만 새로 세우고, 더 불러 둔 행이 있으면 표가 제자리에서 다시 읽는다
  * (`liveTick` — 새로 세우면 처음 10행으로 줄어든다). 켜진 표와 같은 데이터 소스를 보면 그 신호에도 제자리에서 다시 읽는다.
  *
- * 그룹 덩이는 새로 세우지 않는다 — 구독이 받은 것처럼 알리면(`nudge`) 제 커서 뒤의 델타를 한 번 물어 덩이마다 제자리에서 맞춘다.
+ * 그룹 덩이는 새로 세우지 않는다 — 구독이 받은 것처럼 알리면(`nudge`) 제 커서 뒤의 델타를 한 번 물어 덩이마다 제자리에서 맞춘다. 카드 뷰도 새로
+ * 세우지 않는다 — 달라졌으면 새 카드와 새 커서를 함께 받아들이고, 더 불러 둔 카드가 있으면 덩이처럼 알린다(`lib/database/inline-cards.ts`).
  *
  * ── 행 열기(IB-4) ──
  * 행은 그 뷰의 열기 방식대로 페이지 위의 피크로 열린다(`peekPageId` 의 주소에 `?peek=` — `open-pages.ts`). 피크 안의 본문 · 템플릿 편집에서는 행
@@ -48,13 +50,17 @@ import Link from '@/app/link'
 import { createGate, WIDGET_READ_CONCURRENCY } from '@/lib/database/dashboard-grid'
 import { INLINE_PREVIEW_FRESH_MS } from '@/lib/database/inline-preview'
 import { databaseHref, DEFAULT_OPEN_PAGES_IN, pagePeekBase, pickedViewOf } from '@/lib/database/open-pages'
+import { cardsIn, contentText, isCardContent, keepCards } from '@/lib/database/inline-cards'
 import type { InlineTableProps } from '@/lib/database/inline-screen'
 import { FOLDED, hasConditions, settleFold } from '@/lib/database/inline-tools'
 import type { ScreenBundle } from '@/lib/database/screen-bundle'
 
 import { containsAcrossLayers } from '../anchored-layer'
+import type { BoardView } from '../db/[databaseId]/board-view'
+import type { DatabaseGallery } from '../db/[databaseId]/database-gallery'
 import type { DatabaseTable } from '../db/[databaseId]/database-table'
 import { FilterNoticeBanner } from '../db/[databaseId]/filter-notice-banner'
+import { BoardNeedsGroup } from '../db/[databaseId]/group-tools'
 import type { GroupedRows } from '../db/[databaseId]/grouped-rows'
 import { OpenGroupToolsContext, ScreenRouterContext, type ScreenHost } from '../db/[databaseId]/screen-router'
 import { SearchTermProvider } from '../db/[databaseId]/search-term'
@@ -67,10 +73,15 @@ import { isPeekOpen } from './page-keys'
 
 /** 본문에 세우는 묶음 — 표 · 못 그리는 뷰 · 볼 수 없는 원본. 어느 것이든 탭 줄은 선다. */
 type Standing = Exclude<ScreenBundle, { state: 'no_views' }>
-/** 그릴 수 있는 뷰 — 평평한 표이거나 그룹마다 한 덩이. */
+/** 그릴 수 있는 뷰 — 모양(`shape`)마다 부품 하나. */
 type Drawable = Extract<ScreenBundle, { state: 'ok' }>
-/** 표를 그리는 코드 — `Grouped` 는 그룹이 걸린 뷰를 볼 때만 받는다. */
-type Code = { readonly Table: typeof DatabaseTable; readonly Grouped: typeof GroupedRows | null }
+/** 그 모양을 그리는 코드 — 선 묶음의 것 하나만 찬다(그릴 것이 없는 묶음이면 비어 있다). */
+type Code = {
+  readonly Table?: typeof DatabaseTable
+  readonly Grouped?: typeof GroupedRows
+  readonly Board?: typeof BoardView
+  readonly Gallery?: typeof DatabaseGallery
+}
 /** 이 자리가 청하는 것 — 고른 뷰(null 이면 첫 뷰)와 검색어. 주소가 하던 일이다(페이지의 주소는 건드리지 않는다). */
 type Ask = { readonly viewId: string | null; readonly search: string | null }
 /** `code` 가 null 이면 표가 그리다 던졌다 — 그 뷰의 미리보기로 대신한다. `ask` 는 이 묶음을 받아 온 물음(뷰는 서버가 정한 것). */
@@ -86,21 +97,42 @@ function typingIn(container: Element): boolean {
   return !container.contains(active) || active.matches('input:not([type="checkbox"]), textarea, select, [contenteditable="true"]')
 }
 
-/** 모양과 무관한 재료(권한 · 데이터 소스) — 그룹이면 덩이들이 함께 쓰는 것. */
-const materialOf = (bundle: Drawable) => (bundle.shape === 'table' ? bundle.table : bundle.grouped.table)
-
-/** 두 번 읽은 표가 같은지 견줄 글 — 수식의 지금(`now`)은 읽을 때마다 달라 뺀다(표는 새 값을 속성으로 받으니 새로 설 까닭이 아니다). */
-const textOf = (table: InlineTableProps): string =>
-  JSON.stringify(table.formulaPlan == null ? table : { ...table, formulaPlan: { ...table.formulaPlan, now: null } })
+/** 모양과 무관한 재료(권한 · 데이터 소스) — 그룹이면 덩이들이 함께 쓰는 것. null 이면 행을 세우지 않는 안내다(그룹 속성이 지워진 보드). */
+const materialOf = (bundle: Drawable) => {
+  switch (bundle.shape) {
+    case 'table':
+      return bundle.table
+    case 'grouped':
+      return bundle.grouped.table
+    case 'board':
+      return bundle.board
+    case 'gallery':
+      return bundle.gallery
+    case 'grouped_gallery':
+      return bundle.groupedGallery.gallery
+  }
+}
 
 /** 제안 모드의 권한 — 고치는 것은 모두 닫는다(표에 쓰는 것은 제안이 될 수 없다). */
 const CLOSED = { canEditContent: false, canCreateRows: false, canEditStructure: false } as const
 
-/** 표를 그리는 코드 — 그룹 덩이의 것은 청할 때만(평평한 표만 있는 본문은 받지 않는다). 받지 못하면 null. */
-async function loadCode(grouped: boolean): Promise<Code | null> {
+const loadTable = () => import('../db/[databaseId]/database-table')
+
+/** 그 묶음을 그리는 코드만 — 표만 있는 본문은 보드 · 갤러리의 코드를 받지 않는다(이미 받은 것은 다시 받지 않는다). 받지 못하면 null. */
+async function loadCode(bundle: Standing): Promise<Code | null> {
+  if (bundle.state !== 'ok') return {}
   try {
-    const [table, groups] = await Promise.all([import('../db/[databaseId]/database-table'), grouped ? import('../db/[databaseId]/grouped-rows') : null])
-    return { Table: table.DatabaseTable, Grouped: groups === null ? null : groups.GroupedRows }
+    switch (bundle.shape) {
+      case 'table':
+        return { Table: (await loadTable()).DatabaseTable }
+      case 'grouped':
+      case 'grouped_gallery':
+        return { Grouped: (await import('../db/[databaseId]/grouped-rows')).GroupedRows }
+      case 'board':
+        return bundle.board === null ? {} : { Board: (await import('../db/[databaseId]/board-view')).BoardView }
+      case 'gallery':
+        return { Gallery: (await import('../db/[databaseId]/database-gallery')).DatabaseGallery }
+    }
   } catch {
     return null
   }
@@ -191,8 +223,9 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
       const started = (state.at = Date.now())
       state.busy = true
       const ask = wanted.current
-      // 표의 코드는 묶음과 나란히 · 그룹의 코드는 묶음을 본 뒤에(아래 — 이미 받은 것은 다시 받지 않는다)
-      const [bundle] = await Promise.all([readScreen(workspaceId, id, ask), loadCode(false)])
+      // 처음에는 가장 흔한 표의 코드를 묶음과 나란히 받는다 — 다른 모양의 것은 묶음을 본 뒤에(아래)
+      if (readyRef.current === null) void loadTable().catch(() => undefined)
+      const bundle = await readScreen(workspaceId, id, ask)
       // 나중에 고른 것 · 친 것이 있다 — 늦게 온 앞의 답은 버린다
       if (seq !== state.seq) return
       if (bundle !== null && bundle !== 'unfit' && bundle.state === 'unsupported' && bundle.viewId !== null && rowlessView(bundle) === undefined) {
@@ -200,12 +233,16 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
         await host.warm(id, bundle.viewId)
         if (seq !== state.seq) return
       }
-      const code = await loadCode(bundle !== null && bundle !== 'unfit' && bundle.state === 'ok' && bundle.shape === 'grouped')
+      const code = bundle === null || bundle === 'unfit' ? null : await loadCode(bundle)
       if (seq !== state.seq) return
       state.busy = false
       setPicking(null)
       if (automatic && state.at !== started) return
       const shown = readyRef.current
+      if (bundle === 'unfit') {
+        put(null)
+        return
+      }
       if (bundle === null || code === null) {
         if (shown === null) put(null)
         else if (ask.viewId !== shown.ask.viewId) {
@@ -215,19 +252,24 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
         } else if (ask.search !== shown.ask.search) setFailed('search')
         return
       }
-      if (bundle === 'unfit') {
-        put(null)
-        return
-      }
       // 고른 뷰가 그사이 지워졌으면 서버가 첫 뷰를 준다 — 이제 그것이 고른 뷰다
       const stands = (wanted.current = { viewId: bundle.viewId, search: ask.search })
       tell(ask.search)
       setFailed((was) => (was === 'search' ? null : was))
-      const text = bundle.state === 'ok' && bundle.shape === 'table' ? textOf(bundle.table) : ''
+      const text = bundle.state === 'ok' && bundle.shape !== 'grouped' ? contentText(bundle) : ''
       let next: Standing = bundle
       let round = shown?.round ?? 0
       if (bundle.state === 'ok' && shown?.bundle.state === 'ok' && shown.bundle.contentKey === bundle.contentKey) {
-        if (bundle.shape === 'grouped') {
+        if (isCardContent(bundle)) {
+          // 카드는 새 값과 새 커서를 함께 받아들인다(이 자리가 청한 다시 읽기 · 델타로 못 맞춘 보드의 것). 저절로 읽은 것이면 넘기지 않아야 할
+          // 때가 있다(`inline-cards.ts`) — 그대로다 · 더 불러 둔 카드가 있다(첫 묶음으로 줄어든다) · 읽는 사이 켜졌다(구독이 맞춘다)
+          const more = container.querySelectorAll('[data-row-id]').length > cardsIn(bundle)
+          const kept = automatic && (followed() || more || text === state.text) ? keepCards(bundle, shown.bundle) : null
+          if (kept !== null) {
+            next = { ...bundle, cursor: null, ...kept }
+            if (more && !followed()) setTick((n) => n + 1)
+          }
+        } else if (bundle.shape === 'grouped') {
           if (shown.bundle.shape === 'grouped' && shown.code !== null) {
             // 덩이는 저마다 제 행을 들고 있어 새 묶음의 행을 받지 않는다 — 커서는 비운다(덩이가 아는 커서를 그대로 둔다). 새 커서를 주면 화면이
             // 거기까지 안다고 치고 그 사이의 변경을 영영 묻지 않는다. 구조를 고친 뒤(새 선택지 · 열)에는 새 그룹이 서야 하고, 저절로 읽은 것이면
@@ -297,7 +339,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     if (standing) host.show(id, 'table')
   }, [host, id, standing])
   // 구독의 후보는 서 있는 표뿐이다 — 못 그리는 뷰 · 볼 수 없는 원본을 보는 동안은 빠진다
-  const source = ready !== null && ready.code !== null && ready.bundle.state === 'ok' ? materialOf(ready.bundle).dataSourceId : null
+  const source = ready !== null && ready.code !== null && ready.bundle.state === 'ok' ? (materialOf(ready.bundle)?.dataSourceId ?? null) : null
   const seated = source !== null
   useEffect(() => {
     if (source === null) return
@@ -335,7 +377,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   )
   if (ready === null) return null
   const { bundle, code, round, ask } = ready
-  // ── 도구줄 ── 그릴 수 있는 뷰에만 선다(못 그리는 뷰는 IB-5)
+  // ── 도구줄 ── 그릴 수 있는 뷰에만 선다(못 그리는 뷰는 IB-5b)
   const tools = bundle.state === 'ok' ? bundle.toolbar : null
   const conditions = tools !== null && hasConditions(tools)
   const settled = settleFold(fold, bundle.viewId, conditions)
@@ -447,15 +489,16 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
               {bundle.state === 'ok' && code !== null ? (
                 <TableGuard key={`${bundle.contentKey} ${round}`} onError={() => put({ bundle, code: null, round, ask })}>
                   <SearchTermProvider term={searched}>
-                    {bundle.shape === 'table' ? (
-                      <code.Table {...given(bundle.table)} liveTick={live ? undefined : tick} />
-                    ) : (
-                      code.Grouped !== null && (
-                        <OpenGroupToolsContext value={unfolded ? null : () => setFold({ viewId: bundle.viewId, open: true, panel: 'group' })}>
-                          <code.Grouped {...bundle.grouped} table={given(bundle.grouped.table)} />
-                        </OpenGroupToolsContext>
-                      )
-                    )}
+                    <OpenGroupToolsContext value={unfolded ? null : () => setFold({ viewId: bundle.viewId, open: true, panel: 'group' })}>
+                      {bundle.shape === 'table' && code.Table && <code.Table {...given(bundle.table)} liveTick={live ? undefined : tick} />}
+                      {bundle.shape === 'grouped' && code.Grouped && <code.Grouped {...bundle.grouped} table={given(bundle.grouped.table)} />}
+                      {bundle.shape === 'board' && bundle.board === null && <BoardNeedsGroup canEdit={bundle.toolbar.canEdit && !suggesting} />}
+                      {bundle.shape === 'board' && bundle.board !== null && code.Board && <code.Board {...given(bundle.board)} />}
+                      {bundle.shape === 'gallery' && code.Gallery && <code.Gallery {...given(bundle.gallery)} />}
+                      {bundle.shape === 'grouped_gallery' && code.Grouped && (
+                        <code.Grouped {...bundle.groupedGallery} gallery={given(bundle.groupedGallery.gallery)} />
+                      )}
+                    </OpenGroupToolsContext>
                   </SearchTermProvider>
                 </TableGuard>
               ) : bundle.state === 'no_access' ? (
@@ -482,7 +525,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
 }
 
 /**
- * 본문 안에서 아직 그리지 않는 뷰(보드 · 갤러리 …) — 읽기 전용 미리보기를 그 뷰의 것으로(그리는 손은 노드 뷰의 것 하나다 — `host.preview`)
+ * 본문 안에서 아직 그리지 않는 뷰(캘린더 · 타임라인 · 차트 · 지도) — 읽기 전용 미리보기를 그 뷰의 것으로(그리는 손은 노드 뷰의 것 하나다 — `host.preview`)
  * 세우고 그 뷰를 여는 링크를 둔다. `stamp` 가 바뀌면(묶음을 다시 읽었다) 다시 그린다.
  */
 function ViewPreview({

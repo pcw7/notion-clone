@@ -38,9 +38,14 @@ export function touchOnPage(table: Element): void {
   last = table
 }
 
-/** 지금 보이는 행 — 접은 그룹의 것은 DOM 에 있어도 보이지 않는다. */
+/**
+ * 지금 보이는 행 — 표의 줄이거나 보드 · 갤러리의 카드(IB-5a). 접은 그룹 · 가로줄의 것은 DOM 에 있어도 보이지 않는다. 보드는 열마다 위에서 아래로(데이터베이스
+ * 화면의 피크와 같은 차례), 값이 여럿이라 여러 열에 선 카드는 처음 자리로 친다(`findPeekSpot`).
+ */
 const rowsOf = (table: Element): HTMLElement[] =>
-  [...table.querySelectorAll<HTMLElement>('tbody tr[data-row-id]')].filter((row) => row.closest('[data-group-key][data-collapsed]') === null)
+  [...table.querySelectorAll<HTMLElement>('tbody tr[data-row-id], [data-testid="db-board-card"], [data-testid="db-gallery-card"]')].filter(
+    (row) => row.closest('[data-testid="db-group"][data-collapsed], [data-testid="db-lane"][data-collapsed]') === null,
+  )
 
 const spotOf = (rowId: string, pageId: string): PeekSpot<Element> | null =>
   findPeekSpot(
@@ -81,10 +86,10 @@ export function followRow(rowId: string, pageId: string): void {
   if (spot !== null) chooser.touch(spot.key)
 }
 
-/** 그 행의 여는 단추로 포커스를 돌린다 — 표는 굴리지 않는다. */
+/** 그 행의 여는 단추로 포커스를 돌린다(갤러리는 카드의 제목이 그것이다) — 표는 굴리지 않는다. */
 export function focusRow(rowId: string, pageId: string): void {
   const spot = spotOf(rowId, pageId)
   if (spot === null) return
   const row = rowsOf(spot.key).find((each) => each.dataset.rowId === rowId)
-  row?.querySelector<HTMLElement>('[data-testid="db-row-open"]')?.focus({ preventScroll: true })
+  row?.querySelector<HTMLElement>('[data-testid="db-row-open"], [data-testid="db-gallery-open"]')?.focus({ preventScroll: true })
 }

@@ -64,7 +64,7 @@ import type { ReactNode } from 'react'
 import { isUuid } from '@/lib/ids'
 import { requirePageSession } from '@/lib/auth/page-session'
 import { chooseView, readViewScreen, viewTabsOf } from '@/lib/database/view-screen'
-import { inlineGroupedJson, inlineScreenJson, toolbarJson } from '@/lib/database/inline-screen'
+import { boardJson, galleryJson, groupedGalleryJson, inlineGroupedJson, inlineScreenJson, toolbarJson } from '@/lib/database/inline-screen'
 import { feedClock } from '@/lib/database/row-feed'
 import { currentChangeCursor } from '@/lib/database/change-log'
 import { getDatabase, listDatabaseAncestors, type DatabaseAccess, type DatabaseDetail } from '@/lib/database/database'
@@ -87,8 +87,8 @@ import { OfflineDatabaseButton } from './offline-database-button'
 import { DatabaseTitle } from './database-title'
 import { DatabaseTable } from './database-table'
 import { GroupedRows } from './grouped-rows'
-import { SubGroupedBoard } from './sub-grouped-board'
-import { DatabaseBoard } from './database-board'
+import { BoardView } from './board-view'
+import { BoardNeedsGroup } from './group-tools'
 import { listTeamspaceDestinations } from '@/lib/block/move-page'
 import { databaseTrail } from '@/lib/block/breadcrumb'
 import { DatabaseTrailNav } from './database-trail'
@@ -104,7 +104,6 @@ import { ViewToolbar } from './view-toolbar'
 import { FilterNoticeBanner } from './filter-notice-banner'
 import { DatabaseMap } from './database-map-lazy'
 import { mapTileUrl, MAX_MAP_PINS } from '@/lib/database/map'
-import { SearchEmpty } from './view-search'
 import { DatabaseGallery } from './database-gallery'
 import { DatabaseCalendar } from './database-calendar'
 import { DatabaseChart } from './database-chart-lazy'
@@ -465,14 +464,15 @@ async function renderView({
   })
   if (!screen.ok) notFound()
   const {
-    form, dashboard, calendarMonth, calendarWeek, viewerToday, tablePage, catalog, board, mapPage, name, sources, multiSource, tableName,
-    access, contentAccess, viewAccess, automationBadge, automationLocked, aiExtend, columns, sorts, groupBy, groupProperty, subProperty,
-    lanes, groups, groupCalculation, chartSummary, contentKey, visibleColumns, timelineWindow, timelinePage, calendarPage, galleryCovers,
-    drawnOrder, relation, peopleNames, rollupValues, formulaPlan, defaultTemplate, filterNotices,
-    isBoard, isGallery, isGroupedGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
+    form, dashboard, calendarMonth, calendarWeek, viewerToday, tablePage, catalog, mapPage, name, sources, multiSource, tableName,
+    access, contentAccess, automationBadge, automationLocked, aiExtend, columns, groupBy, chartSummary, contentKey, visibleColumns,
+    timelineWindow, timelinePage, calendarPage, drawnOrder, relation, peopleNames, rollupValues, formulaPlan, filterNotices,
+    isBoard, isGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
   } = screen.value
-  // 그룹 덩이의 props 중 데이터인 것(IB-2b) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
+  // 부품의 props 중 데이터인 것(IB-2b · IB-5a) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
   const groupedRows = inlineGroupedJson(workspaceId, view.value, screen.value)
+  const boardView = boardJson(workspaceId, view.value, screen.value)
+  const groupedGallery = groupedGalleryJson(workspaceId, view.value, screen.value)
   // 한 대시보드에서 동시에 읽는 위젯 수를 묶는다 — 연결 풀을 혼자 쓰지 않고 위 줄부터 차례로 흘러 들어온다
   const widgetGate = createGate(WIDGET_READ_CONCURRENCY)
   // 피크의 이전 · 다음 행(8n-3a · 정본 §3.6 [보강] 페이지 열기 모드 ⑦) — 이 화면이 그린 행의 순서(첫 페이지 · 보드는 그룹 차례대로 · 캘린더는
@@ -543,10 +543,6 @@ async function renderView({
           이 표에서는 내가 열 수 있는 행만 보입니다. 행을 더할 수 있지만 다른 사람의 행은 보이지 않고, 개수 · 합계도 내 행만 셉니다.
         </p>
       )}
-      {/* 보드는 열을 남긴다 — 맞는 카드가 하나도 없으면 위에 안내를 둔다(2e-2 · 04 *"빈 테이블만 보이면 필터 버그로 오인"*). */}
-      {isBoard && search !== null && board !== null && board.ok && board.value.groups.every((g) => g.count === 0) && (
-        <SearchEmpty search={search} />
-      )}
       {isDashboard ? (
         dashboard !== null && dashboard.ok && (
           <DashboardView
@@ -586,71 +582,11 @@ async function renderView({
           />
         )
       ) : isBoard ? (
-        groupBy !== null && groupProperty !== null && board !== null && board.ok && subProperty !== null ? (
-          // 하위 그룹이 있는 보드(B-4b) — 가로줄마다 보드 하나
-          <SubGroupedBoard
-            key={contentKey}
-            subProperty={subProperty}
-            lanes={lanes}
-            board={{
-              workspaceId,
-              viewId: view.value.id,
-              dataSourceId: view.value.dataSourceId,
-              tableName,
-              columns: visibleColumns,
-              property: groupProperty,
-              groupBy,
-              manualOrder: board.value.manualOrder,
-              groups,
-              relationLabels: relation.labels,
-              peopleNames,
-              relationIcons: relation.icons,
-              access: contentAccess,
-              viewAccess,
-              defaultTemplate,
-              rollupValues,
-              formulaPlan,
-              search,
-              peekBase,
-              renderedAt,
-              layout: view.value.gallery,
-              covers: galleryCovers,
-            }}
-          />
-        ) : groupBy !== null && groupProperty !== null && board !== null && board.ok ? (
-          <DatabaseBoard
-            key={contentKey}
-            workspaceId={workspaceId}
-            viewId={view.value.id}
-            dataSourceId={view.value.dataSourceId}
-            tableName={tableName}
-            columns={visibleColumns}
-            property={groupProperty}
-            groupBy={groupBy}
-            manualOrder={board.value.manualOrder}
-            groups={groups}
-            relationLabels={relation.labels}
-            peopleNames={peopleNames}
-            relationIcons={relation.icons}
-            access={contentAccess}
-            viewAccess={viewAccess}
-            defaultTemplate={defaultTemplate}
-            calculation={groupCalculation}
-            rollupValues={rollupValues}
-            formulaPlan={formulaPlan}
-            search={search}
-            peekBase={peekBase}
-            renderedAt={renderedAt}
-            layout={view.value.gallery}
-            covers={galleryCovers}
-          />
+        // 보드 · 갤러리도 넘기는 값은 본문 안의 것과 같은 함수가 정한다(IB-5a — `inline-screen.ts`)
+        boardView !== null ? (
+          <BoardView key={contentKey} {...boardView} search={search} peekBase={peekBase} renderedAt={renderedAt} />
         ) : (
-          <p className="px-2 text-sm text-neutral-500" data-testid="db-board-needs-group">
-            이 보드의 그룹 속성이 지워졌습니다.{' '}
-            {access.canEditStructure
-              ? '도구줄의 "그룹"에서 그룹 기준을 다시 고르세요.'
-              : '고칠 수 있는 사람이 그룹 기준을 다시 골라야 합니다.'}
-          </p>
+          <BoardNeedsGroup canEdit={access.canEditStructure} />
         )
       ) : isChart ? (
         chartSummary !== null ? (
@@ -779,63 +715,11 @@ async function renderView({
           </p>
         )
       ) : isGallery ? (
-        isGroupedGallery && groupProperty !== null && board !== null && board.ok ? (
+        groupedGallery !== null ? (
           // 갤러리의 그룹(G-3a) — 그룹마다 한 덩이의 카드 격자. 그룹 속성이 지워졌으면 아래의 평평한 갤러리로 그린다(설정은 남는다)
-          <GroupedRows
-            key={contentKey}
-            property={groupProperty}
-            groups={groups}
-            calculation={groupCalculation}
-            gallery={{
-              workspaceId,
-              viewId: view.value.id,
-              dataSourceId: view.value.dataSourceId,
-              tableName,
-              columns: visibleColumns,
-              relationLabels: relation.labels,
-              peopleNames,
-              relationIcons: relation.icons,
-              access: contentAccess,
-              viewAccess,
-              defaultTemplate,
-              search,
-              layout: view.value.gallery,
-              covers: galleryCovers,
-              rollupValues,
-              formulaPlan,
-              peekBase,
-              renderedAt,
-              // 덩이 안의 차례(보드 열의 자리) — 살아 있는 정렬이 없을 때
-              manualOrder: board.value.manualOrder,
-            }}
-          />
+          <GroupedRows key={contentKey} {...groupedGallery} gallery={{ ...groupedGallery.gallery, search, peekBase, renderedAt }} />
         ) : tablePage !== null && (
-          <DatabaseGallery
-            key={contentKey}
-            workspaceId={workspaceId}
-            viewId={view.value.id}
-            dataSourceId={view.value.dataSourceId}
-            tableName={tableName}
-            columns={visibleColumns}
-            rows={tablePage.value.rows.map(rowJson)}
-            hasMore={tablePage.value.hasMore}
-            nextCursor={tablePage.value.nextCursor}
-            relationLabels={relation.labels}
-            peopleNames={peopleNames}
-            relationIcons={relation.icons}
-            access={contentAccess}
-            viewAccess={viewAccess}
-            defaultTemplate={defaultTemplate}
-            search={search}
-            layout={view.value.gallery}
-            covers={galleryCovers}
-            rollupValues={rollupValues}
-            formulaPlan={formulaPlan}
-            peekBase={peekBase}
-            renderedAt={renderedAt}
-            // 살아 있는 정렬이 없으면 손으로 둔 차례 — 카드 끌기를 연다(10n-61)
-            manualOrder={sorts.length === 0}
-          />
+          <DatabaseGallery key={contentKey} {...galleryJson(workspaceId, view.value, tablePage, screen.value)} search={search} peekBase={peekBase} renderedAt={renderedAt} />
         )
       ) : groupedRows !== null ? (
         // 표 · 목록의 그룹(G-1) — 그룹마다 한 덩이. 그룹 속성이 지워졌으면(`not_grouped`) 아래의 평평한 표로 그린다(설정은 남는다)

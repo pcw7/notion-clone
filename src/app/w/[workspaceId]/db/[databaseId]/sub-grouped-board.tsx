@@ -10,7 +10,7 @@
  * 칸들을 받아들인다. 가로줄 접기는 보는 사람의 이 기기에(열의 접기와 따로 — `group-collapse.ts` 의 다른 키).
  */
 
-import { useState, useSyncExternalStore, type ComponentProps } from 'react'
+import { useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react'
 
 import { fillKeyOf, groupLabel, prefillCells } from '@/lib/database/board-drag'
 import type { RowJson } from '@/lib/database/http'
@@ -19,6 +19,7 @@ import { OptionChip } from './cell-view'
 import { DatabaseBoard, type BoardGroupJson, type GroupProperty } from './database-board'
 import { getGroupCollapseStore } from './group-collapse'
 import { BoardLanesContext, createGroupLanes, type BoardLane } from './group-lanes'
+import { OpenGroupToolsButton } from './group-tools'
 import { useLiveServerRefresh } from './use-table-changes'
 import { useViewerToday } from './use-viewer-today'
 
@@ -56,7 +57,23 @@ export function SubGroupedBoard({
   const collapsed = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot)
   const shown = lanes.filter((l) => !l.hidden)
   const hiddenLanes = lanes.length - shown.length
-  const hiddenColumns = board.groups.filter((g) => g.hidden).length
+  const { groups } = board
+  const hiddenColumns = groups.filter((g) => g.hidden).length
+  // 가로줄마다의 칸들 — 보드는 새로 받은 그룹을 받아들인다. 다시 그릴 때마다(접기 · 바깥의 상태) 새로 만들면 첫 페이지로 되돌아가 "더 보기"로 읽은
+  // 카드를 잃는다
+  const cellsOf = useMemo(
+    () =>
+      new Map(
+        lanes.map((lane): [string, BoardGroupJson[]] => [
+          lane.key,
+          groups.map((g) => {
+            const cell = lane.cells[g.key]
+            return { ...g, count: cell?.count ?? 0, rows: [...(cell?.rows ?? [])], hasMore: cell?.hasMore ?? false, nextCursor: cell?.nextCursor ?? null, calculation: null }
+          }),
+        ]),
+      ),
+    [groups, lanes],
+  )
   return (
     <BoardLanesContext.Provider value={boardLanes}>
     <div data-testid="db-sub-grouped" className="flex flex-col gap-5">
@@ -64,10 +81,6 @@ export function SubGroupedBoard({
         const fill = fillKeyOf(lane, subProperty)
         const label = groupLabel(subProperty.type, subProperty.name, lane, subProperty)
         const folded = collapsed.has(lane.key)
-        const laneGroups: BoardGroupJson[] = board.groups.map((g) => {
-          const cell = lane.cells[g.key]
-          return { ...g, count: cell?.count ?? 0, rows: [...(cell?.rows ?? [])], hasMore: cell?.hasMore ?? false, nextCursor: cell?.nextCursor ?? null, calculation: null }
-        })
         return (
           <section key={lane.key} data-testid="db-lane" data-lane-key={lane.key} data-collapsed={folded || undefined} aria-label={label} className="flex flex-col gap-2">
             <h3 className="flex items-center gap-1 px-1 text-sm font-medium">
@@ -102,7 +115,7 @@ export function SubGroupedBoard({
                 {...board}
                 // 채울 값이 없는 가로줄(옵션 없는 범주 · 첫 글자 · 상대 날짜의 범위)에는 만들 수 없다
                 access={fill === null ? { ...board.access, canCreateRows: false } : board.access}
-                groups={laneGroups}
+                groups={cellsOf.get(lane.key) ?? []}
                 calculation={null}
                 live={false}
                 lane={{
@@ -122,6 +135,7 @@ export function SubGroupedBoard({
         <p data-testid="db-lane-hidden" className="px-1 text-sm text-neutral-500">
           {[hiddenColumns > 0 ? `숨긴 열 ${hiddenColumns}개` : null, hiddenLanes > 0 ? `숨긴 가로줄 ${hiddenLanes}개` : null].filter(Boolean).join(' · ')} —
           도구줄의 &quot;그룹&quot;에서 보이게 할 수 있습니다.
+          <OpenGroupToolsButton />
         </p>
       )}
     </div>

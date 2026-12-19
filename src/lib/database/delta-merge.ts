@@ -32,6 +32,10 @@
  * 같다 — 04 F-04-24). 남이 고친 행은 뺀다. 화면의 행이 더 새 버전이면 그 값을 지킨다(#468 — 같은 버전이면 델타의 것). 내가 고친 행이
  * 아직 읽지 않은 범위로 옮겨 가면 다시 읽기에 맡긴다(그 규칙이 이미 있다).
  *
+ * 카드(보드 · 갤러리)는 조건 밖을 남기지 않는다. 다만 **방금 만든 카드**(`made` · IB-5a)는 목록의 끝에 붙는데, "더 보기"가 남았으면 서버의 자리는
+ * 그 너머(`beyond`)다 — 빼면 이름을 짓자마자 사라진다(본문의 보드는 열마다 열 장이라 흔하다). 그래서 목록 끝에 이어진 만든 카드는 남기고 값만
+ * 바꾸며, 이웃을 볼 때는 없는 것으로 친다(서버의 차례에서 그 자리가 아니다). "더 보기"(`appendPage`)가 닿으면 제자리에 선다.
+ *
  * ──────────────────────────────────────────────────────────────────────
  * 편집 중인 행 — 그 행만 붙든다 (RT-4 · 정본 ⑲)
  * ──────────────────────────────────────────────────────────────────────
@@ -201,6 +205,25 @@ function keepNewer(current: RowJson | undefined, incoming: DeltaRowJson & { kind
   return current !== undefined && newerVersion(current.version, incoming.version) ? current : rowOf(incoming)
 }
 
+/** 목록 끝에 이어진 만든 카드(머리말)가 시작하는 자리 — 없으면 목록의 길이. */
+function madeTailAt(rows: readonly RowJson[], made: ReadonlySet<string>): number {
+  let at = rows.length
+  while (at > 0 && made.has(rows[at - 1]!.id)) at -= 1
+  return at
+}
+
+/**
+ * "더 보기" 로 읽은 장을 카드 목록에 잇는다. 이미 있는 행은 두 번 세우지 않는다 — 끝에 떠 있던 만든 카드(머리말)가 이 장에 있으면 제자리에 서고,
+ * 아직 너머면 다시 끝이다.
+ */
+export function appendPage(current: readonly RowJson[], page: readonly RowJson[], made: ReadonlySet<string>): RowJson[] {
+  const tailAt = madeTailAt(current, made)
+  const head = current.slice(0, tailAt)
+  const seen = new Set(head.map((row) => row.id))
+  const arrived = new Set(page.map((row) => row.id))
+  return [...head, ...page.filter((row) => !seen.has(row.id)), ...current.slice(tailAt).filter((row) => !arrived.has(row.id))]
+}
+
 /**
  * 델타를 평평한 목록에 합친다(머리말). 하위 항목 트리(깊이가 있는 목록)에는 쓰지 않는다 — 부르는 쪽이 다시 읽는다.
  *
@@ -211,6 +234,7 @@ function keepNewer(current: RowJson | undefined, incoming: DeltaRowJson & { kind
  * @param input.hasMore  화면이 목록의 앞부분만 들고 있다("더 보기"가 남았다)
  * @param input.cap      목록의 상한(F-03-17 — 넘으면 다시 읽기가 상한까지 읽는다)
  * @param input.held     칸 편집기가 열린 행(RT-4) — 자리를 지키고 떠 있을 수 있다(머리말)
+ * @param input.made     이 화면에서 만든 카드 — 목록 끝에 떠 있는 것은 "더 보기" 너머여도 남긴다(머리말)
  */
 export function mergeDelta(input: {
   readonly previous: readonly RowJson[]
@@ -220,6 +244,7 @@ export function mergeDelta(input: {
   readonly hasMore: boolean
   readonly cap?: number
   readonly held?: HeldRow | null
+  readonly made?: ReadonlySet<string>
 }): MergedDelta {
   const cap = input.cap ?? MAX_QUERY_PAGINATION
   const shown = new Map(input.previous.map((row) => [row.id, row]))
@@ -242,7 +267,18 @@ export function mergeDelta(input: {
 
   // ① 바뀐 행을 뺀다 — 뷰 밖이 된 내 행은 옛 자리에 남기고 "조건 밖" · 붙든 행은 값만 바꿔 제자리에
   const kept: RowJson[] = []
-  for (const row of input.previous) {
+  // 목록 끝에 떠 있는 만든 카드는 따로 — 아직 너머면 끝에 남고, 읽은 범위 안이면 ② 가 제자리에 세운다
+  const tailAt = input.hasMore && input.made !== undefined ? madeTailAt(input.previous, input.made) : input.previous.length
+  const tail: RowJson[] = []
+  for (const row of input.previous.slice(tailAt)) {
+    const delta = byId.get(row.id)
+    if (delta === undefined) tail.push(row)
+    else {
+      changed = true
+      if (delta.kind === 'row_upsert' && delta.inView && delta.place?.beyond === true) tail.push(keepNewer(row, delta))
+    }
+  }
+  for (const row of input.previous.slice(0, tailAt)) {
     const delta = byId.get(row.id)
     if (delta === undefined) {
       kept.push(row)
@@ -325,6 +361,7 @@ export function mergeDelta(input: {
     rows.push(row)
     put(after.get(row.id))
   }
+  rows.push(...tail)
   if (rows.length > cap) return { ok: false, reason: 'cap' }
   if (!changed && outside.size !== input.outside.size) changed = true
   return { ok: true, rows, outside, changed, ...(heldEntry === undefined ? {} : { heldEntry }) }

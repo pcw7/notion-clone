@@ -9,8 +9,8 @@
  * 그다음 데이터베이스 → 뷰 목록 → 뷰 → 잠금 → 준비.
  *
  * ── 답 ──
- * `ok`          표 · 목록 — `contentKey` 와 모양(`shape`)마다의 재료 하나(화면 부품의 props 중 데이터): `table` 평평한 표 · `grouped` 그룹마다 한 덩이(IB-2b).
- *               두 모양이 함께 쓰는 도구줄의 값(`toolbar`)과 조건을 뺐다는 알림(`notices`)도(IB-3).
+ * `ok`          그릴 수 있는 뷰 — `contentKey` 와 모양(`shape`)마다의 재료 하나(화면 부품의 props 중 데이터): `table` 평평한 표 · `grouped` 그룹마다 한
+ *               덩이(IB-2b) · `board` · `gallery` · `grouped_gallery`(IB-5a). 모양과 상관없이 도구줄의 값(`toolbar`)과 조건을 뺐다는 알림(`notices`)도(IB-3).
  * `unsupported` 그 밖의 뷰 종류(`view_type`) — 아직 본문 안에서 그리지 않는다(IB-5). **행을 읽지 않는다.**
  * `no_views`    뷰가 하나도 남지 않았다(연결한 원본이 휴지통 등 — 되살리면 다시 선다).
  * `no_access`   고른 뷰(또는 열 수 있는 뷰가 하나도 없는 그릇)의 원본을 이 사람이 볼 수 없다 — 데이터베이스 화면의 "접근 권한 없음"과 같다. 머리의
@@ -28,12 +28,25 @@ import { isUuid } from '../ids.ts'
 import { currentChangeCursor } from './change-log.ts'
 import { getDatabase } from './database.ts'
 import { todayIn } from './date-group.ts'
-import { inlineGroupedJson, inlineScreenJson, toolbarJson, type InlineGroupedProps, type InlineTableProps, type ToolbarData } from './inline-screen.ts'
-import { INLINE_PREVIEW_ROWS, inlineGroupRows } from './inline-preview.ts'
+import {
+  boardJson,
+  galleryJson,
+  groupedGalleryJson,
+  inlineGroupedJson,
+  inlineScreenJson,
+  toolbarJson,
+  type InlineBoardProps,
+  type InlineGalleryProps,
+  type InlineGroupedGalleryProps,
+  type InlineGroupedProps,
+  type InlineTableProps,
+  type ToolbarData,
+} from './inline-screen.ts'
+import { INLINE_GALLERY_CARDS, INLINE_PREVIEW_ROWS, inlineGroupRows } from './inline-preview.ts'
 import { feedClock } from './row-feed.ts'
 import { normalizeSearch } from './search.ts'
-import { getView, listViews, type ViewFilterNotice } from './view.ts'
-import { chooseView, readViewScreen, viewTabsOf, type ViewTab, type ViewTabsHead } from './view-screen.ts'
+import { getView, listViews, type ViewDetail, type ViewFilterNotice } from './view.ts'
+import { chooseView, readViewScreen, viewTabsOf, type ViewScreen, type ViewTab, type ViewTabsHead } from './view-screen.ts'
 
 /** 어느 답이든 실리는 머리. */
 export type ScreenHead = {
@@ -57,6 +70,13 @@ export type ScreenHead = {
 export type ScreenContent =
   | { readonly shape: 'table'; readonly table: InlineTableProps }
   | { readonly shape: 'grouped'; readonly grouped: InlineGroupedProps }
+  /** null 이면 그룹 속성이 지워진 보드다 — 화면은 "그룹 기준을 고르라"를 그린다. 하위 그룹의 가로줄은 `board.sub` 에 있다. */
+  | { readonly shape: 'board'; readonly board: InlineBoardProps | null }
+  | { readonly shape: 'gallery'; readonly gallery: InlineGalleryProps }
+  | { readonly shape: 'grouped_gallery'; readonly groupedGallery: InlineGroupedGalleryProps }
+
+/** 본문 안에서 그리는 뷰 종류 — 나머지(캘린더 · 타임라인 · 차트 · 지도 · 폼 · 대시보드)는 `unsupported` 다. */
+const DRAWN: ReadonlySet<ViewDetail['type']> = new Set(['table', 'list', 'board', 'gallery'])
 
 /** 그릴 수 있는 뷰라면 모양과 상관없이 실리는 것(IB-3). */
 export type ScreenTools = {
@@ -136,8 +156,8 @@ export async function readScreenBundle(
   if (!view.ok) return NOT_FOUND
   const header = await head(chosen.id, false)
 
-  // 표 · 목록만 — **행을 읽기 전에** 가른다
-  if (view.value.type !== 'table' && view.value.type !== 'list') return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
+  // 그릴 수 있는 종류만 — **행을 읽기 전에** 가른다
+  if (!DRAWN.has(view.value.type)) return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
 
   const search = normalizeSearch(ask.q)
   const screen = await readViewScreen(ctx, {
@@ -147,18 +167,29 @@ export async function readScreenBundle(
     m: undefined,
     w: undefined,
     lock,
-    rowLimit: INLINE_PREVIEW_ROWS,
+    rowLimit: view.value.type === 'gallery' ? INLINE_GALLERY_CARDS : INLINE_PREVIEW_ROWS,
     groupRowLimit: inlineGroupRows,
     toolbar: true,
     extras: false,
     readToday: async () => todayIn(await viewer.readTimeZone()),
   })
   if (!screen.ok) return NOT_FOUND
-  const { tablePage, contentKey, filterNotices: notices } = screen.value
-  const ready = { ...header, state: 'ok', contentKey, toolbar: toolbarJson(ctx.workspaceId, view.value, screen.value, search), notices } as const
-  // 그룹 속성이 그사이 지워졌으면 평평한 표다 — 데이터베이스 화면과 같은 차례로 가른다
-  const grouped = inlineGroupedJson(ctx.workspaceId, view.value, screen.value)
-  if (grouped !== null) return { ok: true, value: { ...ready, shape: 'grouped', grouped } }
-  if (tablePage === null) return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
-  return { ok: true, value: { ...ready, shape: 'table', table: inlineScreenJson(ctx.workspaceId, view.value, tablePage, screen.value) } }
+  const { contentKey, filterNotices: notices } = screen.value
+  const content = contentOf(ctx.workspaceId, view.value, screen.value)
+  if (content === null) return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
+  return { ok: true, value: { ...header, state: 'ok', contentKey, toolbar: toolbarJson(ctx.workspaceId, view.value, screen.value, search), notices, ...content } }
+}
+
+/** 준비한 값을 모양 하나로 — 데이터베이스 화면(`page.tsx`)과 같은 차례로 가른다. 그룹 속성이 그사이 지워졌으면 표 · 갤러리는 평평하게 선다. */
+function contentOf(workspaceId: string, view: ViewDetail, screen: ViewScreen): ScreenContent | null {
+  if (screen.isBoard) return { shape: 'board', board: boardJson(workspaceId, view, screen) }
+  const { tablePage } = screen
+  if (screen.isGallery) {
+    const groupedGallery = groupedGalleryJson(workspaceId, view, screen)
+    if (groupedGallery !== null) return { shape: 'grouped_gallery', groupedGallery }
+    return tablePage === null ? null : { shape: 'gallery', gallery: galleryJson(workspaceId, view, tablePage, screen) }
+  }
+  const grouped = inlineGroupedJson(workspaceId, view, screen)
+  if (grouped !== null) return { shape: 'grouped', grouped }
+  return tablePage === null ? null : { shape: 'table', table: inlineScreenJson(workspaceId, view, tablePage, screen) }
 }

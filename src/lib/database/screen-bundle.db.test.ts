@@ -4,12 +4,14 @@
  *   ① 주인 — `ok` · 처음 10행 · 다음 커서 · 머리(커서 · 시각 · 뷰 목록 · 잠금) · relation · 사람 · rollup · 수식 계획이 실린다 · JSON 왕복이 같다
  *   ② 볼 수 없는 사람 · uuid 가 아닌 것 · 없는 것은 모두 `not_found`
  *   ③ 보기 전용 — 표의 `access` 가 닫힌다 · 구조 잠금은 `canEditStructure` 만 닫는다(행 · 칸은 열린다)
- *   ④ 표 · 목록이 아닌 뷰 — `unsupported`(표 · 행이 없다) · 그룹이 걸린 표 · 목록(IB-2b) — `shape: 'grouped'` · 그룹마다 첫 수 · 그려지는 행의 관계 ·
+ *   ④ 아직 못 그리는 뷰 — `unsupported`(표 · 행이 없다) · 그룹이 걸린 표 · 목록(IB-2b) — `shape: 'grouped'` · 그룹마다 첫 수 · 그려지는 행의 관계 ·
  *      사람 · rollup · 데이터베이스 화면과 같은 값 · 그룹 속성이 지워졌으면 평평한 표 · 그룹이 많으면 그룹마다의 행이 준다(그룹은 빠지지 않는다)
  *   ⑤ 연결 데이터베이스 — 원본의 권한과 그릇의 권한이 갈려 실린다 · 원본을 볼 수 없으면 `no_access`(원본의 이름 · 행이 새지 않는다)
  *   ⑥ 볼 수 없는 관계 대상의 이름이 실리지 않는다
  *   ⑦ 탭 줄의 값(IB-2a) — 고칠 수 있나 · 내보낼 수 있나 · 고를 소스(주인 · 보기 전용 · 잠김 · 못 그리는 뷰에서도) · 볼 수 없는 원본의 id 는 null 이다
  *   ⑧ 도구줄의 값(IB-3) — 데이터베이스 화면이 넘기는 것과 같다 · 나만의 것 · 잠금 · 다듬은 검색어 · 조건을 뺐다는 알림 · 못 그리는 뷰에는 없다
+ *   ⑨ 보드 · 갤러리(IB-5a) — 열 · 칸 · 덩이마다의 첫 수 · 갤러리는 11장 · 그려지는 카드의 미리보기 · 관계 · 사람 · rollup · 데이터베이스 화면과 같은 값 ·
+ *      칸이 많으면 준다 · 그룹 속성이 지워진 보드는 null(갤러리는 평평하게) · 보기 전용 · 볼 수 없는 대상의 이름 · 검색
  *
  * 반사실: `normalizeSearch` 를 거치지 않으면 ⑧ 의 검색어가, `toolbar: false` 면 ⑧ 의 이름 · 알림이, `readViewScreen` 이 `rowLimit` 을 버리면 ① 의 10행이, `chooseView` 가 숨긴 소스를 건너뛰지 않으면 ⑤ 가, `queryGroups` 가 `rowLimit` 을 버리면 ④ 가
  * (12행 · 7행이 실린다), `splitLinkedAccess` 를 거치지 않으면 ⑤ 의 갈림이, 관계 이름을 걸러 주는 `loadRelationLabels` 를 우회하면 ⑥ 이 실패한다.
@@ -30,11 +32,11 @@ import { addRelationProperty, linkRows } from './relation.ts'
 import { addRollupProperty } from './rollup.ts'
 import { addFormulaProperty } from './formula-property.ts'
 import { attachLinkedDataSource } from './data-source.ts'
-import { createRow } from './row.ts'
+import { createRow, updateCells } from './row.ts'
 import { ackViewNotices, createView, getView, setPersonalView, updateView } from './view.ts'
-import { inlineGroupRows, INLINE_PREVIEW_ROWS } from './inline-preview.ts'
-import { inlineGroupedJson, toolbarJson } from './inline-screen.ts'
-import { readScreenBundle, type ScreenBundle } from './screen-bundle.ts'
+import { INLINE_GALLERY_CARDS, inlineGroupRows, INLINE_PREVIEW_ROWS } from './inline-preview.ts'
+import { boardJson, galleryJson, groupedGalleryJson, inlineGroupedJson, toolbarJson } from './inline-screen.ts'
+import { readScreenBundle, type ScreenBundle, type ScreenContent } from './screen-bundle.ts'
 import { MAX_SEARCH_LENGTH } from './search.ts'
 import { readViewScreen } from './view-screen.ts'
 
@@ -181,17 +183,20 @@ describe('① 주인', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(b)), b)
   })
 
-  test('★ 표가 아닌 뷰 — unsupported 이고 표 · 행이 없다', async (t) => {
+  test('★ 아직 못 그리는 뷰(차트 · 캘린더) — unsupported 이고 재료가 없다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
-    const board = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'board', groupBy: { property_id: w.stage.propertyId } }))
-    const byType = await okBundle(fx.owner, w.projects.databaseId, board.id)
-    assert.equal(byType.state, 'unsupported')
-    if (byType.state === 'unsupported') assert.equal(byType.reason, 'view_type')
-    assert.equal(byType.viewId, board.id)
-    assert.equal(byType.views.length, 2, '머리는 같다 — 탭 줄')
-    assert.ok(!('table' in byType) && !('grouped' in byType) && !('rows' in byType), '행을 읽지 않는다')
-    assert.deepEqual(JSON.parse(JSON.stringify(byType)), byType)
+    unwrap(await addProperty(fx.owner.ctx, w.projects.dataSourceId, { name: '마감', type: 'date' }))
+    for (const type of ['chart', 'calendar'] as const) {
+      const view = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type }))
+      const byType = await okBundle(fx.owner, w.projects.databaseId, view.id)
+      assert.equal(byType.state, 'unsupported')
+      if (byType.state === 'unsupported') assert.equal(byType.reason, 'view_type')
+      assert.equal(byType.viewId, view.id)
+      assert.ok(byType.views.some((v) => v.id === view.id), '머리는 같다 — 탭 줄')
+      for (const key of ['shape', 'table', 'grouped', 'board', 'gallery', 'rows']) assert.ok(!(key in byType), '행을 읽지 않는다')
+      assert.deepEqual(JSON.parse(JSON.stringify(byType)), byType)
+    }
   })
 
   test('없는 v 는 기본 뷰다(데이터베이스 화면과 같다)', async (t) => {
@@ -324,6 +329,171 @@ describe('④ 그룹이 걸린 표 · 목록 (IB-2b)', () => {
   })
 })
 
+/** `shape` 의 묶음만 — 다른 모양의 열쇠는 하나도 없다. */
+async function okShape<S extends ScreenContent['shape']>(actor: Actor, databaseId: string, v: string, shape: S, q: string | null = null) {
+  const b = await okBundle(actor, databaseId, v, q)
+  if (b.state !== 'ok' || b.shape !== shape) throw new Error(`${shape} 의 묶음이어야 한다 — ${b.state} ${b.state === 'ok' ? b.shape : ''}`)
+  assert.equal(['table', 'grouped', 'board', 'gallery', 'groupedGallery'].filter((key) => key in b).length, 1, '모양은 하나다')
+  assert.deepEqual(JSON.parse(JSON.stringify(b)), b, 'JSON 왕복')
+  return b as Extract<typeof b, { shape: S }>
+}
+
+describe('⑨ 보드 · 갤러리 (IB-5a)', () => {
+  const PICTURE = 'https://example.com/late.png'
+  const setCover = (rowId: string) =>
+    withTransaction((tx) => tx.query(`UPDATE block SET format = format || jsonb_build_object('page_cover', $2::jsonb) WHERE id = $1`, [rowId, JSON.stringify({ type: 'external', url: PICTURE })]))
+  /** 화면이 그리는 것 — 같은 준비에서 같은 함수로. */
+  const drawnBy = async (databaseId: string, viewId: string) => ({
+    view: unwrap(await getView(fx.owner.ctx, viewId)),
+    screen: unwrap(await readViewScreen(fx.owner.ctx, await screenInput(fx.owner, databaseId, viewId))),
+  })
+  /** 행 · 커서와 행에 딸린 것(이름 · 미리보기 · rollup)을 뺀 나머지 — 처음 수와 상관없이 화면과 같아야 한다. */
+  const settings = ({ groups, rows, hasMore, nextCursor, covers, relationLabels, relationIcons, peopleNames, rollupValues, formulaPlan, sub, ...rest }: Record<string, unknown>) => {
+    void [groups, rows, hasMore, nextCursor, covers, relationLabels, relationIcons, peopleNames, rollupValues, formulaPlan, sub]
+    return rest
+  }
+  const firstOf = <G extends { rows: readonly unknown[] }>(groups: readonly G[], n: number) => groups.map((g) => ({ ...g, rows: g.rows.slice(0, n), hasMore: null, nextCursor: null }))
+
+  test('★ 보드 — 열마다 처음 10장 · 그려지는 카드의 미리보기 · 관계 · 사람 · rollup · 화면과 같은 값', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    await setCover(w.late)
+    unwrap(await updateView(fx.owner.ctx, w.groupedId, { type: 'board', gallery: { cover: 'page_cover' } }))
+    const { board, toolbar, cursor } = await okShape(fx.owner, w.projects.databaseId, w.groupedId, 'board')
+    assert.ok(board !== null)
+    assert.equal(typeof cursor, 'string')
+    const ga = board.groups.find((g) => g.key === w.ga)!
+    const none = board.groups.find((g) => g.key !== w.ga)!
+    assert.deepEqual([ga.rows.map((r) => r.id), ga.count, ga.hasMore], [[w.late], 1, false])
+    assert.deepEqual([none.rows.map((r) => r.id), none.count, none.hasMore, none.nextCursor !== null], [w.rows.slice(0, INLINE_PREVIEW_ROWS), 12, true, true], '뷰의 loadLimit 이 아니다 · 개수는 전부의 것')
+    assert.deepEqual(board.covers, { [w.late]: PICTURE })
+    assert.deepEqual(board.relationLabels, { [w.secretTask]: '비밀 작업', [w.lateTask]: '늦은 작업' })
+    assert.deepEqual(Object.keys(board.peopleNames ?? {}).sort(), [fx.owner.userId, other.userId].sort())
+    assert.ok(board.rollupValues?.values[w.late] && board.rollupValues.values[w.rows[0]!])
+    assert.deepEqual([board.sub, board.manualOrder, board.layout?.cover], [null, true, 'page_cover'])
+    assert.equal(toolbar.board?.allowNone, false, '보드의 그룹은 비울 수 없다 — 화면과 같다')
+
+    const { view, screen } = await drawnBy(w.projects.databaseId, w.groupedId)
+    const drawn = boardJson(fx.workspaceId, view, screen)!
+    assert.equal(drawn.groups.find((g) => g.key === none.key)!.rows.length, 12, '전제: 화면은 loadLimit 까지')
+    assert.deepEqual(settings(board as never), settings(drawn as never))
+    assert.deepEqual(firstOf(board.groups, INLINE_PREVIEW_ROWS), firstOf(drawn.groups, INLINE_PREVIEW_ROWS))
+  })
+
+  test('★ 하위 그룹이 있는 보드 — 칸마다의 행 · 그 행들의 미리보기 · 관계 이름까지(화면도 같다) · 칸이 많으면 준다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    await setCover(w.late)
+    const level = unwrap(await addProperty(fx.owner.ctx, w.projects.dataSourceId, { name: '우선순위', type: 'select' })).properties.find((p) => p.name === '우선순위')!.id
+    const high = unwrap(await addSelectOption(fx.owner.ctx, w.projects.dataSourceId, level, { name: '높음' })).option.id
+    unwrap(await updateCells(fx.owner.ctx, w.late, { cells: [{ propertyId: level, value: { type: 'select', select: { id: high } } as never }] }))
+    unwrap(await updateView(fx.owner.ctx, w.groupedId, { type: 'board', subGroupBy: { property_id: level }, gallery: { cover: 'page_cover' } }))
+
+    const { board } = await okShape(fx.owner, w.projects.databaseId, w.groupedId, 'board')
+    assert.equal(board?.sub?.property.id, level)
+    const lanes = board!.sub!.lanes
+    const cellOf = (lane: string, column: string) => lanes.find((l) => l.key === lane)!.cells[column]
+    assert.deepEqual(cellOf(high, w.ga)?.rows.map((r) => r.id), [w.late])
+    const noneLane = lanes.find((l) => l.key !== high)!.key
+    const noneColumn = board!.groups.find((g) => g.key !== w.ga)!.key
+    assert.deepEqual([cellOf(noneLane, noneColumn)?.rows.length, cellOf(noneLane, noneColumn)?.count], [INLINE_PREVIEW_ROWS, 12])
+    assert.deepEqual(board!.covers, { [w.late]: PICTURE }, '칸의 카드에도 미리보기가 실린다')
+    assert.deepEqual(board!.relationLabels, { [w.secretTask]: '비밀 작업', [w.lateTask]: '늦은 작업' })
+    assert.ok(board!.rollupValues?.values[w.late])
+
+    const { view, screen } = await drawnBy(w.projects.databaseId, w.groupedId)
+    const drawn = boardJson(fx.workspaceId, view, screen)!
+    assert.deepEqual([drawn.covers, drawn.relationLabels], [board!.covers, board!.relationLabels], '데이터베이스 화면의 첫 그림에도 있다')
+    assert.deepEqual(screen.drawnOrder.map((id) => (typeof id === 'string' ? id : (id as { id: string }).id)).sort(), [...w.rows, w.late].sort(), '피크의 이전 · 다음 행도 칸의 카드를 안다')
+    assert.deepEqual(settings(board as never), settings(drawn as never))
+    assert.deepEqual(lanes.map((l) => [l.key, l.count]), drawn.sub!.lanes.map((l) => [l.key, l.count]))
+  })
+
+  test('★ 칸이 많은 보드 — 행이 있는 칸의 수만큼 준다(행이 있는 칸은 적어도 한 장)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await newTable('칸이 많다')
+    const axis = async (name: string, n: number) => {
+      const id = unwrap(await addProperty(fx.owner.ctx, w.dataSourceId, { name, type: 'select' })).properties.find((p) => p.name === name)!.id
+      const options: string[] = []
+      for (let i = 1; i <= n; i++) options.push(unwrap(await addSelectOption(fx.owner.ctx, w.dataSourceId, id, { name: `${name} ${i}` })).option.id)
+      return { id, options }
+    }
+    const [columns, lanes] = [await axis('열', 4), await axis('줄', 5)]
+    const cell = (propertyId: string, id: string) => ({ propertyId, value: { type: 'select', select: { id } } as never })
+    for (const c of columns.options) for (const l of lanes.options) await w.row('하나', [cell(columns.id, c), cell(lanes.id, l)])
+    for (let n = 1; n <= 7; n++) await w.row(`더 ${n}`, [cell(columns.id, columns.options[0]!), cell(lanes.id, lanes.options[0]!)])
+    const view = unwrap(await createView(fx.owner.ctx, w.databaseId, { type: 'board', groupBy: { property_id: columns.id } }))
+    unwrap(await updateView(fx.owner.ctx, view.id, { subGroupBy: { property_id: lanes.id } }))
+
+    const { board } = await okShape(fx.owner, w.databaseId, view.id, 'board')
+    const cells = board!.sub!.lanes.flatMap((l) => Object.values(l.cells)).filter((c) => c!.count > 0)
+    assert.equal(cells.length, 20)
+    const each = inlineGroupRows(20)
+    assert.ok(each < 8, '전제: 20칸이면 8장보다 적게')
+    assert.deepEqual(cells.map((c) => c!.rows.length).sort((a, b) => b - a).slice(0, 2), [each, 1])
+    assert.ok(cells.every((c) => c!.rows.length >= 1))
+  })
+
+  test('★ 갤러리 — 처음 11장 · 그 카드들의 미리보기 · 화면과 같은 값 · 그룹이 걸리면 덩이마다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    await setCover(w.late)
+    await setCover(w.rows[1]!)
+    const flat = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'gallery' }))
+    unwrap(await updateView(fx.owner.ctx, flat.id, { gallery: { cover: 'page_cover' } }))
+    const { gallery } = await okShape(fx.owner, w.projects.databaseId, flat.id, 'gallery')
+    assert.deepEqual([gallery.rows.length, gallery.hasMore, gallery.nextCursor !== null, gallery.manualOrder], [INLINE_GALLERY_CARDS, true, true, true])
+    assert.deepEqual(gallery.covers, { [w.rows[1]!]: PICTURE }, '그려지는 카드의 것만 — 13째 행은 아직 아니다')
+    const shown = await drawnBy(w.projects.databaseId, flat.id)
+    const drawn = galleryJson(fx.workspaceId, shown.view, shown.screen.tablePage!, shown.screen)
+    assert.deepEqual(settings(gallery as never), settings(drawn as never))
+    assert.deepEqual(gallery.rows, drawn.rows.slice(0, INLINE_GALLERY_CARDS))
+
+    unwrap(await updateView(fx.owner.ctx, flat.id, { groupBy: { property_id: w.stage.propertyId } }))
+    const { groupedGallery } = await okShape(fx.owner, w.projects.databaseId, flat.id, 'grouped_gallery')
+    assert.deepEqual(groupedGallery.groups.map((g) => [g.key === w.ga, g.count, g.rows.length]).sort(), [[false, 12, INLINE_PREVIEW_ROWS], [true, 1, 1]])
+    assert.deepEqual(groupedGallery.gallery.covers, { [w.rows[1]!]: PICTURE, [w.late]: PICTURE })
+    assert.deepEqual(groupedGallery.gallery.relationLabels, { [w.secretTask]: '비밀 작업', [w.lateTask]: '늦은 작업' })
+    const grouped = await drawnBy(w.projects.databaseId, flat.id)
+    const drawnGrouped = groupedGalleryJson(fx.workspaceId, grouped.view, grouped.screen)!
+    assert.deepEqual(settings(groupedGallery.gallery as never), settings(drawnGrouped.gallery as never))
+    assert.deepEqual(firstOf(groupedGallery.groups, INLINE_PREVIEW_ROWS), firstOf(drawnGrouped.groups, INLINE_PREVIEW_ROWS))
+  })
+
+  test('★ 그룹 속성이 지워졌으면 보드는 안내(null) · 갤러리는 평평하게 선다 — 도구줄은 남는다(그룹을 다시 고르는 길)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    unwrap(await updateView(fx.owner.ctx, w.groupedId, { type: 'board' }))
+    const gallery = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'gallery', groupBy: { property_id: w.stage.propertyId } }))
+    unwrap(await deleteProperty(fx.owner.ctx, w.projects.dataSourceId, w.stage.propertyId))
+    const b = await okShape(fx.owner, w.projects.databaseId, w.groupedId, 'board')
+    assert.deepEqual([b.board, b.toolbar.canEdit, b.toolbar.viewId], [null, true, w.groupedId])
+    assert.equal((await okShape(fx.owner, w.projects.databaseId, gallery.id, 'gallery')).gallery.rows.length, INLINE_GALLERY_CARDS)
+  })
+
+  test('★ 못 보는 사람 — not_found · 볼 수만 있으면 고치기가 닫힌다 · 볼 수 없는 관계 대상의 이름이 새지 않는다 · 검색은 카드와 개수를 좁힌다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    unwrap(await updateView(fx.owner.ctx, w.groupedId, { type: 'board' }))
+    const gallery = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'gallery' }))
+    await onlyOtherSees(w.projects.databaseId, null)
+    await onlyOtherSees(w.tasks.databaseId, null)
+    for (const v of [w.groupedId, gallery.id]) assert.deepEqual(await bundle(other, w.projects.databaseId, v), { ok: false, reason: 'not_found' })
+
+    assert.equal((await grantAccess(fx.owner.ctx, w.projects.databaseId, { type: 'user', id: other.userId }, 'view')).ok, true)
+    const seen = await okShape(other, w.projects.databaseId, w.groupedId, 'board')
+    const cards = await okShape(other, w.projects.databaseId, gallery.id, 'gallery')
+    for (const { access, viewAccess } of [seen.board!, cards.gallery]) {
+      assert.deepEqual([access.canEditContent, access.canCreateRows, viewAccess?.canEditStructure], [false, false, false])
+    }
+    assert.deepEqual(seen.board!.relationLabels, { [w.secretTask]: null, [w.lateTask]: null })
+    for (const b of [seen, cards]) for (const secret of ['비밀 작업', '늦은 작업']) assert.ok(!JSON.stringify(b).includes(secret), `${b.shape} 에 ${secret} 가 새었다`)
+
+    const found = await okShape(fx.owner, w.projects.databaseId, w.groupedId, 'board', '늦은')
+    assert.deepEqual(found.board!.groups.map((g) => [g.key === w.ga, g.count]).filter(([, n]) => n !== 0), [[true, 1]])
+  })
+})
+
 describe('② 볼 수 없는 것', () => {
   test('★ 볼 수 없는 사람 · uuid 가 아닌 것 · 없는 것은 not_found', async (t) => {
     if (skipReason) return t.skip(skipReason)
@@ -404,13 +574,13 @@ describe('⑤ 연결 데이터베이스', () => {
 describe('⑦ 탭 줄의 값 (IB-2a)', () => {
   const CLOSED = { canEdit: false, canExport: false, sources: [] }
 
-  test('★ 주인 · 보기 전용 · 잠김 — 못 그리는 뷰(보드)에서도 같다', async (t) => {
+  test('★ 주인 · 보기 전용 · 잠김 — 못 그리는 뷰(차트)에서도 같다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
-    const board = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'board', groupBy: { property_id: w.stage.propertyId } }))
+    const chart = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'chart', groupBy: { property_id: w.stage.propertyId } }))
     await onlyOtherSees(w.projects.databaseId, 'view')
     const source = { id: w.projects.dataSourceId, name: '프로젝트', owned: true }
-    for (const v of [null, board.id]) {
+    for (const v of [null, chart.id]) {
       const mine = await okBundle(fx.owner, w.projects.databaseId, v)
       assert.equal(mine.state, v === null ? 'ok' : 'unsupported')
       assert.deepEqual(mine.tabs, { canEdit: true, canExport: true, sources: [source] }, `주인 ${mine.state}`)
@@ -418,7 +588,7 @@ describe('⑦ 탭 줄의 값 (IB-2a)', () => {
         mine.views.map((view) => [view.id, view.type, view.dataSourceId]),
         [
           [w.projects.viewId, 'table', w.projects.dataSourceId],
-          [board.id, 'board', w.projects.dataSourceId],
+          [chart.id, 'chart', w.projects.dataSourceId],
         ],
       )
       const viewOnly = await okBundle(other, w.projects.databaseId, v)
@@ -426,7 +596,7 @@ describe('⑦ 탭 줄의 값 (IB-2a)', () => {
     }
 
     unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, true))
-    for (const v of [null, board.id]) {
+    for (const v of [null, chart.id]) {
       assert.deepEqual((await okBundle(fx.owner, w.projects.databaseId, v)).tabs, { canEdit: false, canExport: true, sources: [source] }, '잠그면 주인도 뷰를 고치지 못한다')
     }
     unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, false))
@@ -559,11 +729,11 @@ describe('⑧ 도구줄의 값 · 검색어 (IB-3)', () => {
     assert.deepEqual((await okOf(other, w.projects.databaseId)).notices, [])
   })
 
-  test('못 그리는 뷰에는 도구줄의 값이 없다(IB-5)', async (t) => {
+  test('못 그리는 뷰에는 도구줄의 값이 없다(IB-5b)', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
-    const board = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'board', groupBy: { property_id: w.stage.propertyId } }))
-    const b = await okBundle(fx.owner, w.projects.databaseId, board.id, '찾을 글')
+    const chart = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'chart' }))
+    const b = await okBundle(fx.owner, w.projects.databaseId, chart.id, '찾을 글')
     assert.ok(b.state === 'unsupported' && !('toolbar' in b) && !('notices' in b))
   })
 })
