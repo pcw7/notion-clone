@@ -27,11 +27,18 @@
  *
  * 열 때 서버 값을 복사하고, 그 뒤로는 초안을 고쳐 저장한다. 저장 뒤에 오는 서버
  * 렌더로 초안을 덮어쓰면 아직 값을 넣지 않은(그래서 저장되지 않은) 규칙이 사라진다.
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 본문 안의 표에도 그대로 선다 (IB-3 · 정본 §3.5 [보강 IB-1])
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 넘기는 값은 데이터베이스 화면과 같은 함수(`inline-screen.ts` 의 `toolbarJson`)가 정하고, "새로 그린다"는 그 표의 묶음만 다시 읽는 일이다
+ * (`screen-router.ts`). 그 자리가 더 주는 것은 둘이다 — 제안 모드의 `readOnly` 와, 펴면서 열 패널(`initialPanel`).
  */
 
 import { useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import { parseDraft } from '@/lib/database/cell-format'
 import { MAX_SORT_KEYS, isStatusGroupOperator, type FilterNode, type SortKey } from '@/lib/database/filter'
@@ -167,6 +174,8 @@ export function ViewToolbar({
   subItemFilterScope,
   subItemDisplay = 'nested',
   subItemCardView = false,
+  readOnly = false,
+  initialPanel = null,
 }: {
   workspaceId: string
   viewId: string
@@ -217,9 +226,18 @@ export function ViewToolbar({
   subItemDisplay?: SubItemDisplay
   /** 카드 뷰(보드 · 갤러리 · 캘린더 — K-1)인가 — 그러면 "표시" 는 카드 속성 · 평평한 목록이고 범위 고르개가 없다(늘 부모만의 필터). */
   subItemCardView?: boolean
+  /**
+   * 아무것도 저장하지 않는다(IB-3 · 본문의 제안 모드 — 뷰를 고치는 것은 제안이 될 수 없다). `canEdit` 를 내리는 것으로는 모자라다 — 그러면 필터 ·
+   * 정렬이 **나만의 것**으로 저장된다. 걸린 조건의 칩 · 검색 · 잠긴 그룹 패널은 그대로다.
+   */
+  readOnly?: boolean
+  /** 설 때 열어 둘 패널(IB-3) — 본문에서 접혀 있던 도구줄을 "숨긴 그룹" 안내가 폈을 때. 설 때 한 번만 본다. */
+  initialPanel?: 'group' | null
 }) {
   const router = useRouter()
-  const [panel, setPanel] = useState<Panel | null>(null)
+  const [panel, setPanel] = useState<Panel | null>(initialPanel)
+  // 패널을 연 채 제안 모드를 켰다 — 고치는 패널은 닫는다(끈 뒤에 저절로 다시 열려 포커스를 가져가지 않게 상태째). 그룹은 잠긴 채로 보인다
+  if (readOnly && panel !== null && panel !== 'group') setPanel(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -288,10 +306,24 @@ export function ViewToolbar({
         : ['고급 필터 (여기서 고칠 수 없음)']
 
   return (
-    <div ref={rootRef} className="flex flex-col gap-2" data-testid="db-toolbar">
+    <div
+      ref={rootRef}
+      // 패널이 열려 있는데 포커스가 단추에 있다(패널의 코드를 받는 동안 · Shift+Tab 으로 나왔다) — 그때의 Esc 도 패널만 닫는다. 패널 안의 것은 패널이 받는다
+      onKeyDown={(e) => {
+        if (panel === null || e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return
+        e.preventDefault()
+        close()
+      }}
+      className="flex flex-col gap-2"
+      data-testid="db-toolbar"
+    >
       <div className="relative flex flex-wrap items-center gap-1 text-sm">
-        <ToolbarButton label="필터" count={filterChips.length} active={panel === 'filter'} testId="db-filter-button" panel="filter" onClick={() => toggle('filter')} />
-        <ToolbarButton label="정렬" count={sorts.length} active={panel === 'sort'} testId="db-sort-button" panel="sort" onClick={() => toggle('sort')} />
+        {!readOnly && (
+          <>
+            <ToolbarButton label="필터" count={filterChips.length} active={panel === 'filter'} testId="db-filter-button" panel="filter" onClick={() => toggle('filter')} />
+            <ToolbarButton label="정렬" count={sorts.length} active={panel === 'sort'} testId="db-sort-button" panel="sort" onClick={() => toggle('sort')} />
+          </>
+        )}
         {canEdit && (
           <ToolbarButton label="속성" count={hidden} active={panel === 'properties'} testId="db-properties-button" panel="properties" onClick={() => toggle('properties')} />
         )}
@@ -324,15 +356,17 @@ export function ViewToolbar({
         {personal && (
           <span data-testid="db-personal" className="flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs text-violet-800 dark:bg-violet-950 dark:text-violet-200">
             나만 보는 {[personal.filter && '필터', personal.sorts && '정렬'].filter(Boolean).join(' · ')}
-            <button
-              type="button"
-              data-testid="db-personal-reset"
-              disabled={busy}
-              onClick={() => void run(() => resetPersonalView(workspaceId, viewId))}
-              className="rounded px-1 underline-offset-2 hover:underline"
-            >
-              초기화
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                data-testid="db-personal-reset"
+                disabled={busy}
+                onClick={() => void run(() => resetPersonalView(workspaceId, viewId))}
+                className="rounded px-1 underline-offset-2 hover:underline"
+              >
+                초기화
+              </button>
+            )}
             {canEdit && (
               <button
                 type="button"

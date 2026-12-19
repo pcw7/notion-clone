@@ -64,7 +64,7 @@ import type { ReactNode } from 'react'
 import { isUuid } from '@/lib/ids'
 import { requirePageSession } from '@/lib/auth/page-session'
 import { chooseView, readViewScreen, viewTabsOf } from '@/lib/database/view-screen'
-import { inlineGroupedJson, inlineScreenJson } from '@/lib/database/inline-screen'
+import { inlineGroupedJson, inlineScreenJson, toolbarJson } from '@/lib/database/inline-screen'
 import { feedClock } from '@/lib/database/row-feed'
 import { currentChangeCursor } from '@/lib/database/change-log'
 import { getDatabase, listDatabaseAncestors, type DatabaseAccess, type DatabaseDetail } from '@/lib/database/database'
@@ -74,7 +74,6 @@ import type { SessionContext } from '@/lib/auth/session-context'
 import { getView, listViews, type ViewDetail, type ViewSummary } from '@/lib/database/view'
 import { createGate, dashboardGrid, widgetBodyPx, WIDGET_READ_CONCURRENCY, WIDGET_ROW_LIMIT, type Gate } from '@/lib/database/dashboard-grid'
 import { DashboardView, WidgetUnavailable } from './dashboard-view'
-import { isCardView, nestsSubItems } from '@/lib/database/view-columns'
 import { normalizeSearch } from '@/lib/database/search'
 import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 import { usesRelativeDate } from '@/lib/database/relative-date'
@@ -468,10 +467,9 @@ async function renderView({
   const {
     form, dashboard, calendarMonth, calendarWeek, viewerToday, tablePage, catalog, board, mapPage, name, sources, multiSource, tableName,
     access, contentAccess, viewAccess, automationBadge, automationLocked, aiExtend, columns, sorts, groupBy, groupProperty, subProperty,
-    lanes, groups, groupCalculation, boardSettings, chartSummary, chartSettings, contentKey, visibleColumns, mapSettings, timelineWindow,
-    timelinePage, calendarPage, galleryCovers, drawnOrder, relation, peopleNames, filterPeopleNames, filterRowTitles,
-    rollupValues, formulaPlan, defaultTemplate, filterNotices,
-    isBoard, isGroupedRows, isGallery, isGroupedGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
+    lanes, groups, groupCalculation, chartSummary, contentKey, visibleColumns, timelineWindow, timelinePage, calendarPage, galleryCovers,
+    drawnOrder, relation, peopleNames, rollupValues, formulaPlan, defaultTemplate, filterNotices,
+    isBoard, isGallery, isGroupedGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
   } = screen.value
   // 그룹 덩이의 props 중 데이터인 것(IB-2b) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
   const groupedRows = inlineGroupedJson(workspaceId, view.value, screen.value)
@@ -497,34 +495,8 @@ async function renderView({
         <div className="min-w-0 flex-1">
           {/* 대시보드는 필터 · 정렬 · 묶기를 갖지 않는다(DB-1 ①) — 창(데이터 소스 · 템플릿 · 자동화)은 데이터베이스의 것이라 선다 */}
           {!isDashboard && (
-          <ViewToolbar
-            workspaceId={workspaceId}
-            viewId={view.value.id}
-            dataSourceId={view.value.dataSourceId}
-            columns={[...columns]}
-            filter={view.value.effectiveFilter}
-            sorts={sorts}
-            catalog={catalog}
-            // 행을 여는 방식(8n-2) — 행을 그리는 뷰에만(폼은 도구막대가 없다)
-            openPagesIn={view.value.openPagesIn}
-            // 하위 항목의 표시 범위 · 방식(P-2 · P-3) — 하위 항목을 펴는 표 · 목록에만(그룹이 걸린 표는 부모만 평평하게라 없다). 카드 뷰(K-1)는
-            // 표시 방식만(카드 속성 · 평평한 목록 — 범위 고르개는 없다)
-            {...(nestsSubItems(view.value.type) && !isGroupedRows
-              ? { subItemFilterScope: view.value.subItemFilterScope, subItemDisplay: view.value.subItemDisplay }
-              : isCardView(view.value.type)
-                ? { subItemDisplay: view.value.subItemDisplay, subItemCardView: true }
-                : {})}
-            canEdit={access.canEditStructure}
-            board={boardSettings}
-            search={search}
-            {...(isGallery || isBoard ? { gallery: view.value.gallery } : {})}
-            {...(isCalendar ? { calendar: view.value.calendar } : {})}
-            {...(chartSettings !== undefined ? { chart: chartSettings } : {})}
-            {...(mapSettings !== undefined ? { map: mapSettings } : {})}
-            personal={view.value.personal}
-            peopleNames={filterPeopleNames}
-            rowTitles={filterRowTitles}
-          />
+            // 넘기는 값은 본문 안의 표의 도구줄과 같은 함수가 정한다(IB-3 — `inline-screen.ts`)
+            <ViewToolbar {...toolbarJson(workspaceId, view.value, screen.value, search)} catalog={catalog} />
           )}
           {/* 지운 속성의 조건을 뺐다는 띠 — 한 번만(RT-3 · F-05-16). 늘 세운다(알림이 비어 와도 받은 것은 닫을 때까지 남는다) · 뷰마다 새로 */}
           {!isDashboard && <FilterNoticeBanner key={view.value.id} workspaceId={workspaceId} viewId={view.value.id} notices={filterNotices} />}

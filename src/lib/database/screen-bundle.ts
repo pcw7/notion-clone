@@ -1,5 +1,5 @@
 /**
- * 본문 안의 표가 한 번에 받는 묶음 — `GET /api/workspaces/{ws}/databases/{db}/screen?v=` (IB-1a · F-04-14 · F-04-13 · 정본 §3.5 [보강 IB-1])
+ * 본문 안의 표가 한 번에 받는 묶음 — `GET /api/workspaces/{ws}/databases/{db}/screen?v=&q=` (IB-1a · F-04-14 · F-04-13 · 정본 §3.5 [보강 IB-1])
  *
  * 데이터베이스 화면이 서버에서 준비하는 것(`readViewScreen`)을 JSON 으로 — 같은 함수를 부르므로 두 길이 어긋나지 않는다. 라우트는 얇은 껍데기이고
  * 판정은 모두 여기서(시험이 이 함수를 바로 부른다).
@@ -10,6 +10,7 @@
  *
  * ── 답 ──
  * `ok`          표 · 목록 — `contentKey` 와 모양(`shape`)마다의 재료 하나(화면 부품의 props 중 데이터): `table` 평평한 표 · `grouped` 그룹마다 한 덩이(IB-2b).
+ *               두 모양이 함께 쓰는 도구줄의 값(`toolbar`)과 조건을 뺐다는 알림(`notices`)도(IB-3).
  * `unsupported` 그 밖의 뷰 종류(`view_type`) — 아직 본문 안에서 그리지 않는다(IB-5). **행을 읽지 않는다.**
  * `no_views`    뷰가 하나도 남지 않았다(연결한 원본이 휴지통 등 — 되살리면 다시 선다).
  * `no_access`   고른 뷰(또는 열 수 있는 뷰가 하나도 없는 그릇)의 원본을 이 사람이 볼 수 없다 — 데이터베이스 화면의 "접근 권한 없음"과 같다. 머리의
@@ -27,10 +28,11 @@ import { isUuid } from '../ids.ts'
 import { currentChangeCursor } from './change-log.ts'
 import { getDatabase } from './database.ts'
 import { todayIn } from './date-group.ts'
-import { inlineGroupedJson, inlineScreenJson, type InlineGroupedProps, type InlineTableProps } from './inline-screen.ts'
+import { inlineGroupedJson, inlineScreenJson, toolbarJson, type InlineGroupedProps, type InlineTableProps, type ToolbarData } from './inline-screen.ts'
 import { INLINE_PREVIEW_ROWS, inlineGroupRows } from './inline-preview.ts'
 import { feedClock } from './row-feed.ts'
-import { getView, listViews } from './view.ts'
+import { normalizeSearch } from './search.ts'
+import { getView, listViews, type ViewFilterNotice } from './view.ts'
 import { chooseView, readViewScreen, viewTabsOf, type ViewTab, type ViewTabsHead } from './view-screen.ts'
 
 /** 어느 답이든 실리는 머리. */
@@ -56,8 +58,16 @@ export type ScreenContent =
   | { readonly shape: 'table'; readonly table: InlineTableProps }
   | { readonly shape: 'grouped'; readonly grouped: InlineGroupedProps }
 
+/** 그릴 수 있는 뷰라면 모양과 상관없이 실리는 것(IB-3). */
+export type ScreenTools = {
+  /** 도구줄의 값 — 데이터베이스 화면과 같은 함수(`toolbarJson`)가 정한다. 연산자 목록은 없다. `search` 가 이 묶음이 쓴(다듬은) 검색어다. */
+  readonly toolbar: ToolbarData
+  /** 지운 속성의 조건을 뺐다는 알림 중 아직 보지 않은 것(RT-3). */
+  readonly notices: readonly ViewFilterNotice[]
+}
+
 export type ScreenBundle =
-  | (ScreenHead & { readonly state: 'ok'; readonly contentKey: string } & ScreenContent)
+  | (ScreenHead & ScreenTools & { readonly state: 'ok'; readonly contentKey: string } & ScreenContent)
   | (ScreenHead & { readonly state: 'unsupported'; readonly reason: 'view_type' })
   | (ScreenHead & { readonly state: 'no_views' })
   | (ScreenHead & { readonly state: 'no_access' })
@@ -71,10 +81,13 @@ const NOT_FOUND = { ok: false, reason: 'not_found' } as const
 /** 쿠키는 요청 컨텍스트에서만 읽힌다 — 보는 사람의 시간대(`readViewerTimeZone`)를 부르는 쪽이 넘긴다. */
 export type ScreenViewer = { readonly readTimeZone: () => Promise<string> }
 
+/** 주소가 청한 것 그대로 — `v` 고를 뷰 · `q` 검색어(IB-3 · 여기서 다듬는다 — 뷰에 저장하지 않는다). */
+export type ScreenAsk = { readonly v: string | null; readonly q: string | null }
+
 export async function readScreenBundle(
   ctx: SessionContext,
   databaseId: string,
-  viewParam: string | null,
+  ask: ScreenAsk,
   viewer: ScreenViewer,
 ): Promise<ScreenBundleResult> {
   // 읽기 전의 시각 · 변경 기록의 커서 — 먼저(머리말). 얻지 못하면 옛 길(`renderedAt`)만
@@ -116,7 +129,7 @@ export async function readScreenBundle(
   }
 
   if (views.value.length === 0) return { ok: true, value: { ...(await head(null, true)), state: 'no_views' } }
-  const { blocked, chosen } = chooseView(views.value, database.value.dataSources, viewParam)
+  const { blocked, chosen } = chooseView(views.value, database.value.dataSources, ask.v)
   if (blocked !== undefined) return { ok: true, value: { ...(await head(blocked.id, true)), state: 'no_access' } }
 
   const view = await getView(ctx, chosen.id)
@@ -126,21 +139,23 @@ export async function readScreenBundle(
   // 표 · 목록만 — **행을 읽기 전에** 가른다
   if (view.value.type !== 'table' && view.value.type !== 'list') return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
 
+  const search = normalizeSearch(ask.q)
   const screen = await readViewScreen(ctx, {
     database,
     view,
-    search: null,
+    search,
     m: undefined,
     w: undefined,
     lock,
     rowLimit: INLINE_PREVIEW_ROWS,
     groupRowLimit: inlineGroupRows,
-    toolbar: false,
+    toolbar: true,
+    extras: false,
     readToday: async () => todayIn(await viewer.readTimeZone()),
   })
   if (!screen.ok) return NOT_FOUND
-  const { tablePage, contentKey } = screen.value
-  const ready = { ...header, state: 'ok', contentKey } as const
+  const { tablePage, contentKey, filterNotices: notices } = screen.value
+  const ready = { ...header, state: 'ok', contentKey, toolbar: toolbarJson(ctx.workspaceId, view.value, screen.value, search), notices } as const
   // 그룹 속성이 그사이 지워졌으면 평평한 표다 — 데이터베이스 화면과 같은 차례로 가른다
   const grouped = inlineGroupedJson(ctx.workspaceId, view.value, screen.value)
   if (grouped !== null) return { ok: true, value: { ...ready, shape: 'grouped', grouped } }
