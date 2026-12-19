@@ -116,6 +116,8 @@ import type { CardCover, CardCovers } from '@/lib/database/gallery-covers'
 import { DEFAULT_BOARD_LAYOUT, type GalleryLayout } from '@/lib/database/gallery'
 import { BoardLanesContext, type BoardLane, type LanePoint } from './group-lanes'
 import { insertRow } from '@/lib/database/row-drag'
+import { contentPoint, scrollerOf } from '@/lib/dom/edge-scroll'
+import { startEdgeScroll } from '../../drag-autoscroll'
 import { Highlighted } from './search-term'
 import { useViewerToday } from './use-viewer-today'
 
@@ -188,6 +190,11 @@ type Drag = {
   readonly startY: number
   moved: boolean
   layout: readonly ColumnBox[]
+  /**
+   * 좌표를 잰 때(끌기 시작)의 스크롤 — 굴리면(자동 스크롤 · 휠) 포인터를 굴린 만큼 옮겨 `layout` 의 좌표계로 판정한다(AS-1).
+   * 놓을 자리 표시줄이 끼면 카드가 밀려 다시 재면 어긋나므로 사각형은 한 번만 잰다.
+   */
+  scroll: { readonly xBox: HTMLElement; readonly yBox: Element; readonly from: { readonly left: number; readonly top: number } } | null
   target: DropTarget | null
   /** 지금 표시를 그리게 한 다른 가로줄(B-4d) — 떠나면 그 표시를 지운다. */
   foreign: { readonly key: string; readonly lane: BoardLane } | null
@@ -333,6 +340,10 @@ export function DatabaseBoard(props: {
   const dragRef = useRef<Drag | null>(null)
   const pressRef = useRef<Press | null>(null)
   const dropRef = useRef<DropTarget | null>(null)
+  /** 끄는 동안 가장자리 자동 스크롤(AS-1)을 멈추는 함수 · 마지막 포인터 위치 · 지금 렌더의 판정(루프 · 스크롤 이벤트가 낡은 값을 쓰지 않게). */
+  const stopScrollRef = useRef<(() => void) | null>(null)
+  const lastPointRef = useRef({ x: 0, y: 0 })
+  const decideRef = useRef<(x: number, y: number) => void>(() => {})
   const titleInputRef = useRef<HTMLInputElement>(null)
 
   const titleColumn = columns.find((c) => c.type === 'title') ?? null
@@ -389,6 +400,8 @@ export function DatabaseBoard(props: {
 
   const endDrag = (): Drag | null => {
     const d = dragRef.current
+    stopScrollRef.current?.()
+    stopScrollRef.current = null
     // 다른 가로줄에 그리게 한 표시도 지운다(B-4d)
     d?.foreign?.lane.preview(null)
     dragRef.current = null
@@ -454,12 +467,37 @@ export function DatabaseBoard(props: {
       startX: p.startX,
       startY: p.startY,
       moved: true,
-      layout: measure(),
+      layout: [],
+      scroll: null,
       target: null,
       foreign: null,
     }
+    armDrag(dragRef.current, p.startX, p.startY)
     setDraggingId(p.row.id)
   }
+
+  /**
+   * 끌기가 시작됐다 — 좌표는 지금 한 번 잰다(끄는 동안 카드는 자리를 바꾸지 않는다 — 놓을 때 옮긴다). 그때의 스크롤을 적어 두고(굴리면
+   * 포인터를 그만큼 옮겨 판정한다 — `decide`) 가장자리 자동 스크롤을 켠다(AS-1): 가로는 보드 상자 · 세로는 보드를 담은 스크롤 틀. 휠로 굴려도 같은
+   * 판정을 다시 한다(루프가 스크롤 이벤트도 듣는다).
+   */
+  const armDrag = (d: Drag, x: number, y: number): void => {
+    const root = boardRef.current
+    d.layout = measure()
+    lastPointRef.current = { x, y }
+    if (!root) return
+    const yBox = scrollerOf(root)
+    d.scroll = { xBox: root, yBox, from: { left: root.scrollLeft, top: yBox.scrollTop } }
+    stopScrollRef.current = startEdgeScroll({
+      targets: () => [
+        { element: root, axis: 'x' },
+        { element: yBox, axis: 'y' },
+      ],
+      point: () => lastPointRef.current,
+      scrolled: () => decideRef.current(lastPointRef.current.x, lastPointRef.current.y),
+    })
+  }
+  useEffect(() => () => stopScrollRef.current?.(), [])
 
   const onCardPointerDown = (row: RowJson, key: string, event: ReactPointerEvent<HTMLLIElement>) => {
     if (event.button !== 0 || !canMoveCards) return
@@ -491,6 +529,7 @@ export function DatabaseBoard(props: {
       startY: event.clientY,
       moved: false,
       layout: [],
+      scroll: null,
       target: null,
       foreign: null,
     }
@@ -508,12 +547,19 @@ export function DatabaseBoard(props: {
     if (!d.moved) {
       if (Math.hypot(event.clientX - d.startX, event.clientY - d.startY) < DRAG_THRESHOLD_PX) return
       d.moved = true
-      // 좌표는 시작할 때 한 번 잰다 — 끄는 동안 카드는 자리를 바꾸지 않는다(놓을 때 옮긴다).
-      d.layout = measure()
+      armDrag(d, event.clientX, event.clientY)
       setDraggingId(d.id)
     }
+    lastPointRef.current = { x: event.clientX, y: event.clientY }
+    decide(event.clientX, event.clientY)
+  }
+
+  /** 이 포인터 자리에 놓으면 어디인가 — 움직였을 때 · 굴린 뒤(자동 스크롤 · 휠) · 놓을 때 같이 쓴다. 좌표는 화면 좌표다. */
+  const decide = (clientX: number, clientY: number): void => {
+    const d = dragRef.current
+    if (!d || !d.moved) return
     // 다른 가로줄 위면(B-4d) 그 가로줄이 제 자리를 세고 표시한다 — 이 보드의 표시는 지운다
-    const foreign = boardLanes !== null && props.lane ? boardLanes.laneAt(event.clientY, props.lane.key) : null
+    const foreign = boardLanes !== null && props.lane ? boardLanes.laneAt(clientY, props.lane.key) : null
     if (d.foreign !== null && d.foreign.lane !== foreign?.lane) d.foreign.lane.preview(null)
     d.foreign = foreign
     if (foreign !== null) {
@@ -522,17 +568,25 @@ export function DatabaseBoard(props: {
         dropRef.current = null
         setDrop(null)
       }
-      foreign.lane.preview({ x: event.clientX, y: event.clientY })
+      foreign.lane.preview({ x: clientX, y: clientY })
       return
     }
     // 받을 수 없는 열(첫 글자 열 · 옵션이 없는 범주 열 — `fillKeyOf` 가 null)에는 끌어 놓지 못한다(B-2b ③) · 제 열 안의 차례는 바꾼다
     const layout = d.layout.filter((c) => c.key === d.fromKey || accepting.has(c.key))
-    d.target = resolveDrop(layout, { id: d.id, fromKey: d.fromKey }, event.clientX, event.clientY, manualOrder)
+    // 잰 뒤 굴렀으면 포인터를 굴린 만큼 옮겨 잰 좌표계로(AS-1) — 놓는 순간의 자리가 화면에 보인 표시와 같다
+    const at =
+      d.scroll === null
+        ? { x: clientX, y: clientY }
+        : contentPoint({ x: clientX, y: clientY }, d.scroll.from, { left: d.scroll.xBox.scrollLeft, top: d.scroll.yBox.scrollTop })
+    d.target = resolveDrop(layout, { id: d.id, fromKey: d.fromKey }, at.x, at.y, manualOrder)
     if (!sameTarget(dropRef.current, d.target)) {
       dropRef.current = d.target
       setDrop(d.target)
     }
   }
+  useEffect(() => {
+    decideRef.current = decide
+  })
 
   const onCardPointerUp = (event: ReactPointerEvent<HTMLLIElement>) => {
     // 길게 누르기가 차기 전에 뗐다 — 탭이다. 마우스의 누르기처럼 카드에 포커스를 준다.
@@ -540,6 +594,8 @@ export function DatabaseBoard(props: {
       event.currentTarget.focus()
       return
     }
+    // 마지막으로 판정한 뒤에 굴렀을 수 있다(휠) — 놓는 순간의 자리를 다시 센다(AS-1)
+    decide(event.clientX, event.clientY)
     const d = endDrag()
     if (!d || !d.moved) return
     // 다른 가로줄에 놓았다(B-4d) — 그 가로줄이 센 자리로 두 축을 한 번에

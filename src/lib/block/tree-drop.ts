@@ -103,22 +103,8 @@ export function isReorder(sections: readonly DropSection[], draggedId: string, b
   return 'targetPrivate' in body
 }
 
-/**
- * 가장자리 자동 스크롤(SD-3) — 끄는 포인터가 스크롤 상자의 위 · 아래 `zone` px 안에 있으면 그 프레임에 굴릴 px.
- * 위는 음수 · 아래는 양수 · 가장자리에 가까울수록 빠르다(안쪽 끝 0 → 가장자리 `max`) · 상자 밖으로 나간 포인터는 끝값으로 묶는다 ·
- * 영역 밖(가운데)은 0. 상자가 `2 * zone` 보다 낮으면 두 영역이 겹치지 않게 `zone` 을 반으로 줄인다.
- */
-export function edgeScrollDelta(pointerY: number, top: number, bottom: number, options: { readonly zone: number; readonly max: number }): number {
-  const height = bottom - top
-  if (!(height > 0)) return 0
-  const zone = Math.min(options.zone, height / 2)
-  if (!(zone > 0)) return 0
-  const fromTop = top + zone - pointerY
-  if (fromTop > 0) return -options.max * Math.min(1, fromTop / zone)
-  const fromBottom = pointerY - (bottom - zone)
-  if (fromBottom > 0) return options.max * Math.min(1, fromBottom / zone)
-  return 0
-}
+/** 가장자리 자동 스크롤(SD-3)의 속도 — 데이터베이스(AS-1)도 같이 쓰도록 `src/lib/dom/edge-scroll.ts` 로 옮겼다. 기존 import 가 깨지지 않게 다시 내보낸다. */
+export { edgeScrollDelta } from '../dom/edge-scroll.ts'
 
 /** 사이드바의 섹션들 → 판정용 섹션. "공유됨" 은 넣지 않는다. */
 export function buildDropSections(parts: {

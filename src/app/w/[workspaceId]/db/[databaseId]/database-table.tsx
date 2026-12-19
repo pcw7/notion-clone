@@ -192,6 +192,8 @@ import {
 import type { SubItemDrop, TreeDropMark, TreeRowBox } from '@/lib/database/sub-item-drop'
 import { GroupLanesContext, GroupSyncContext, type GroupLane } from './group-lanes'
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
+import { scrollerOf } from '@/lib/dom/edge-scroll'
+import { startEdgeScroll } from '../../drag-autoscroll'
 import { ColumnResizeHandle } from './column-resize-handle'
 import { columnDropAt, COLUMN_DRAG_THRESHOLD_PX, reorderIds, stepBeforeId, type ColumnDrop } from './column-drag'
 import { moveOption } from './option-order'
@@ -2155,12 +2157,31 @@ export function DatabaseTable(props: {
     const g = colGrab.current
     if (g === null) return
     if (!g.active && Math.abs(e.clientX - g.startX) < COLUMN_DRAG_THRESHOLD_PX) return
-    g.active = true
+    colPoint.current = { x: e.clientX, y: e.clientY }
+    if (!g.active) {
+      g.active = true
+      // 가장자리 자동 스크롤(AS-1) — 가로는 표의 가로 상자. 굴리면 머리 칸이 움직이니 마지막 포인터 자리로 놓을 자리를 다시 센다
+      const box = scrollRef.current
+      colScrollStop.current?.()
+      colScrollStop.current =
+        box === null
+          ? null
+          : startEdgeScroll({
+              targets: () => [{ element: box, axis: 'x' }],
+              point: () => colPoint.current,
+              scrolled: () => {
+                const grab = colGrab.current
+                if (grab !== null && grab.active) setColDrag({ id: grab.id, drop: dropForColumn(grab.id, colPoint.current.x) })
+              },
+            })
+    }
     setColDrag({ id: g.id, drop: dropForColumn(g.id, e.clientX) })
   }
   const endColumnGrab = (e: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
     const g = colGrab.current
     colGrab.current = null
+    colScrollStop.current?.()
+    colScrollStop.current = null
     if (g === null) return
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
     setColDrag(null)
@@ -2174,6 +2195,19 @@ export function DatabaseTable(props: {
   /** 잡은 행 · 잡은 y · 끌기가 시작됐는가(4px 를 넘었다) · 지금 줄을 그리게 한 다른 덩이(G-2c — 떠나면 그 줄을 지운다). */
   const rowGrab = useRef<{ id: string; startY: number; active: boolean; lane: GroupLane | null } | null>(null)
   const [draggingRow, setDraggingRow] = useState<string | null>(null)
+  /** 행 끌기의 가장자리 자동 스크롤(AS-1) — 멈추는 함수 · 마지막 포인터 위치 · 지금 렌더의 판정(루프가 낡은 값을 쓰지 않게). 열 머리 끌기도 같다. */
+  const rowScrollStop = useRef<(() => void) | null>(null)
+  const rowPoint = useRef({ x: 0, y: 0 })
+  const rowTrack = useRef<((grab: NonNullable<typeof rowGrab.current>, x: number, y: number) => void) | null>(null)
+  const colScrollStop = useRef<(() => void) | null>(null)
+  const colPoint = useRef({ x: 0, y: 0 })
+  useEffect(
+    () => () => {
+      rowScrollStop.current?.()
+      colScrollStop.current?.()
+    },
+    [],
+  )
   /** 놓일 자리의 가로 줄 — 표 틀의 위에서 잰 y. */
   const [rowLineY, setRowLineY] = useState<number | null>(null)
   /** 그룹 덩이들이 서로를 찾는 자리(G-2c) — 그룹 화면 밖이면 null. */
@@ -2372,36 +2406,59 @@ export function DatabaseTable(props: {
   }
   useEffect(() => {
     if (!canReorder) return
-    const onPointerMove = (event: PointerEvent) => {
-      const g = rowGrab.current
-      if (g === null) return
-      if (!g.active && Math.abs(event.clientY - g.startY) <= TAB_DRAG_THRESHOLD) return
-      if (!g.active) {
-        g.active = true
-        gripDragged.current = true
-        setDraggingRow(g.id)
-      }
+    /** 이 포인터 자리에서 놓으면 어디인가 — 움직였을 때 · 굴린 뒤(자동 스크롤 · 휠 · AS-1)에 같이 쓴다. 행 자리는 늘 지금 화면에서 잰다. */
+    const track = (g: NonNullable<typeof rowGrab.current>, clientX: number, clientY: number) => {
       // 하위 항목 트리(DT-1) — 앞 · 뒤는 그 깊이의 가로 줄 · 안은 그 줄을 두른다 · 자기 자손 위는 표시가 없다
       if (subItems !== null) {
-        showTreeMark(treeDrop.current?.subItemDropAt(treeBoxes(), g.id, event.clientY, hasMore)?.mark ?? null)
+        showTreeMark(treeDrop.current?.subItemDropAt(treeBoxes(), g.id, clientY, hasMore)?.mark ?? null)
         return
       }
       // 다른 덩이 위면(G-2c) 그 덩이가 제 자리 표시를 그린다 — 이 덩이의 줄은 지운다
-      const foreign = lanes !== null && props.group ? lanes.laneAt(event.clientY, props.group.key) : null
+      const foreign = lanes !== null && props.group ? lanes.laneAt(clientY, props.group.key) : null
       if (g.lane !== null && g.lane !== foreign?.lane) g.lane.preview(null)
       g.lane = foreign?.lane ?? null
       if (foreign !== null) {
         setRowLineY(null)
-        foreign.lane.preview({ x: event.clientX, y: event.clientY })
+        foreign.lane.preview({ x: clientX, y: clientY })
         return
       }
-      const y = rowDropLineY(rowBoxes(), g.id, event.clientY, hasMore)
+      const y = rowDropLineY(rowBoxes(), g.id, clientY, hasMore)
       const top = scrollRef.current?.getBoundingClientRect().top ?? 0
       setRowLineY(y === null ? null : y - top)
+    }
+    rowTrack.current = track
+    const onPointerMove = (event: PointerEvent) => {
+      const g = rowGrab.current
+      if (g === null) return
+      if (!g.active && Math.abs(event.clientY - g.startY) <= TAB_DRAG_THRESHOLD) return
+      rowPoint.current = { x: event.clientX, y: event.clientY }
+      if (!g.active) {
+        g.active = true
+        gripDragged.current = true
+        setDraggingRow(g.id)
+        // 가장자리 자동 스크롤(AS-1) — 세로는 표를 담은 스크롤 틀. 굴리면 포인터 아래 행이 바뀌니 마지막 포인터 자리로 다시 판정한다
+        const frame = scrollRef.current
+        const yBox = frame === null ? document.scrollingElement : scrollerOf(frame)
+        rowScrollStop.current?.()
+        rowScrollStop.current =
+          yBox === null
+            ? null
+            : startEdgeScroll({
+                targets: () => [{ element: yBox, axis: 'y' }],
+                point: () => rowPoint.current,
+                scrolled: () => {
+                  const grab = rowGrab.current
+                  if (grab !== null && grab.active) rowTrack.current?.(grab, rowPoint.current.x, rowPoint.current.y)
+                },
+              })
+      }
+      track(g, event.clientX, event.clientY)
     }
     const onPointerUp = (event: PointerEvent) => {
       const g = rowGrab.current
       rowGrab.current = null
+      rowScrollStop.current?.()
+      rowScrollStop.current = null
       if (g === null || !g.active) return
       setDraggingRow(null)
       setRowLineY(null)
@@ -2425,6 +2482,8 @@ export function DatabaseTable(props: {
     const onPointerCancel = () => {
       rowGrab.current?.lane?.preview(null)
       rowGrab.current = null
+      rowScrollStop.current?.()
+      rowScrollStop.current = null
       setDraggingRow(null)
       setRowLineY(null)
       setRowInside(null)
