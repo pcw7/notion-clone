@@ -218,7 +218,8 @@ describe('④ 앱 전체 하루 상한', () => {
     if (skipReason) return t.skip(skipReason)
     const one = await aiWorkspace('free')
     const two = await aiWorkspace('free')
-    const now = await farDay()
+    // 다음 UTC 날의 칸도 읽는다 — 이틀을 함께 차지하고 앞날을 오늘로 쓴다(고른 날만 차지하면 다음 날이 지난 판이 쓴 날과 겹쳐 떨어졌다)
+    const now = new Date((await freshAiDay({ previousDays: 1 })).getTime() - 24 * 60 * 60 * 1000)
     const capped = { ...CONFIG, dailyCap: 2 }
     const first = okId(await reserve(one.owner, now, capped))
     okId(await reserve(one.owner, now, capped))
