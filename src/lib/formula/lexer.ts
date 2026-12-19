@@ -32,9 +32,27 @@ export const PROP_CLOSE = '⟧'
 const TWO_CHAR = new Set(['==', '!=', '>=', '<=', '&&', '||'])
 const ONE_CHAR = new Set(['+', '-', '*', '/', '%', '^', '(', ')', ',', '.', '?', ':', '>', '<', '!'])
 
-const isDigit = (c: string) => c >= '0' && c <= '9'
-const isNameStart = (c: string) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_'
-const isNamePart = (c: string) => isNameStart(c) || isDigit(c)
+// 자동완성(`complete.ts`)이 같은 규칙으로 훑는다 — 규칙을 두 벌로 적지 않는다.
+export const isDigit = (c: string) => c >= '0' && c <= '9'
+export const isNameStart = (c: string) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_'
+export const isNamePart = (c: string) => isNameStart(c) || isDigit(c)
+
+/** `start` 에서 시작하는 수 글자의 끝(`12` · `3.5` · `.5` · `1e3`). 수가 아니면 `start`. */
+export function numberEnd(source: string, start: number): number {
+  const n = source.length
+  let i = start
+  if (!(isDigit(source[i] ?? '') || (source[i] === '.' && isDigit(source[i + 1] ?? '')))) return start
+  while (i < n && isDigit(source[i]!)) i += 1
+  if (source[i] === '.') {
+    i += 1
+    while (i < n && isDigit(source[i]!)) i += 1
+  }
+  if ((source[i] === 'e' || source[i] === 'E') && (isDigit(source[i + 1] ?? '') || ((source[i + 1] === '+' || source[i + 1] === '-') && isDigit(source[i + 2] ?? '')))) {
+    i += 2
+    while (i < n && isDigit(source[i]!)) i += 1
+  }
+  return i
+}
 
 export function tokenize(source: string): { ok: true; tokens: Token[] } | { ok: false; error: FormulaError } {
   const tokens: Token[] = []
@@ -62,15 +80,7 @@ export function tokenize(source: string): { ok: true; tokens: Token[] } | { ok: 
     // 수
     if (isDigit(c) || (c === '.' && isDigit(source[i + 1] ?? ''))) {
       const start = i
-      while (i < n && isDigit(source[i]!)) i += 1
-      if (source[i] === '.') {
-        i += 1
-        while (i < n && isDigit(source[i]!)) i += 1
-      }
-      if ((source[i] === 'e' || source[i] === 'E') && (isDigit(source[i + 1] ?? '') || ((source[i + 1] === '+' || source[i + 1] === '-') && isDigit(source[i + 2] ?? '')))) {
-        i += 2
-        while (i < n && isDigit(source[i]!)) i += 1
-      }
+      i = numberEnd(source, i)
       tokens.push({ kind: 'number', text: source.slice(start, i), start, end: i })
       continue
     }
