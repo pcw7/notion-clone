@@ -5,6 +5,7 @@
  *   ② 결과는 `JSON.stringify` → `JSON.parse` 로 같다 — Map · Set · Date · bigint · undefined 열쇠가 없다(relation · 사람 · rollup · 수식 · 빈 값 · 하위 항목 본보기)
  *   ③ 타입: 표의 props 와 맞물린다 — 표에 필수 props 가 늘면(이 Pick 에 없으면) 아래 컴파일 검사가 떨어진다
  *   ④ 그룹 덩이 — 재료는 평평한 표와 같은 것 하나 · 행과 커서는 그룹마다 · 왕복이 같다 · ⑤ 그룹으로 그릴 것이 아니면 null
+ *   ⑥ 도구줄의 값(IB-3) — 숨긴 컬럼까지 · 왕복이 같다 · 뷰 종류마다 있어야 할 패널의 값만
  *
  * 반사실: `rows` 를 `rowJson` 없이 그대로 두면 ② 가(Date), `frozenEdge` 를 빼면 ① 이, `peekBase` 같은 주소를 싣는 순간 ③ 이 실패한다.
  */
@@ -13,7 +14,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { DatabaseTable } from '@/app/w/[workspaceId]/db/[databaseId]/database-table'
-import { inlineGroupedJson, inlineScreenJson, type InlineTableProps } from './inline-screen.ts'
+import { inlineGroupedJson, inlineScreenJson, toolbarJson, type InlineTableProps } from './inline-screen.ts'
 
 // ── ③ 타입 시험 — 컴파일에서만 돈다(`npm run typecheck`) ──
 type TableProps = Parameters<typeof DatabaseTable>[0]
@@ -153,6 +154,37 @@ test('⑤ 그룹으로 그릴 것이 아니면 null — 그룹이 없다 · 그�
   assert.equal(inlineGroupedJson('ws1', view as never, none as never), null)
   const gone = { ...groupedScreen, board: { ok: false, reason: 'not_grouped' }, groupProperty: null, groups: [] }
   assert.equal(inlineGroupedJson('ws1', view as never, gone as never), null)
+})
+
+// ── ⑥ 도구줄 (IB-3) ── 필수 props 가 다 채워지는가는 부르는 두 곳(`page.tsx` · `inline-toolbar.tsx`)의 타입검사가 본다
+const toolbarView = {
+  id: 'v1', dataSourceId: 'ds1', type: 'table', effectiveFilter: { op: 'and', children: [{ property_id: 'p_people', operator: 'contains', value: 'u1' }] },
+  openPagesIn: 'side_peek', subItemFilterScope: 'parents', subItemDisplay: 'nested', personal: { filter: true, sorts: false }, gallery: { cover: 'none' }, calendar: { date_property_id: null },
+}
+const toolbarScreen = {
+  columns, sorts: [{ property_id: 'p_title', direction: 'asc' }], access: { canEditStructure: true },
+  boardSettings: { allowNone: true, groupBy: null, groups: [] }, chartSettings: undefined, mapSettings: undefined,
+  filterPeopleNames: { u1: '홍길동' }, filterRowTitles: {}, isGroupedRows: false, isGallery: false, isBoard: false, isCalendar: false,
+}
+const toolbarOf = (view: object, screen: object, search: string | null = null) => toolbarJson('ws1', { ...toolbarView, ...view } as never, { ...toolbarScreen, ...screen } as never, search)
+
+test('⑥ ★ 도구줄 — 숨긴 컬럼까지 · 실제로 보는 필터 · 왕복이 같다(없는 패널의 값은 열쇠째 없다)', () => {
+  const out = toolbarOf({}, {}, '찾을 글')
+  assert.ok(out.columns.some((c) => c.propertyId === 'p_hidden'), '숨긴 컬럼으로도 거르고 정렬한다')
+  assert.deepEqual([out.filter, out.personal, out.search, out.canEdit], [toolbarView.effectiveFilter, { filter: true, sorts: false }, '찾을 글', true])
+  assert.deepEqual([out.subItemFilterScope, out.subItemDisplay, out.board?.allowNone], ['parents', 'nested', true])
+  assert.deepEqual(JSON.parse(JSON.stringify(out)), out)
+  for (const key of ['gallery', 'calendar', 'chart', 'map', 'catalog', 'subItemCardView']) assert.ok(!(key in out), `${key} 는 이 뷰의 것이 아니다`)
+})
+
+test('⑥ 뷰 종류마다의 패널 — 데이터베이스 화면이 넘기던 그대로(그룹이 걸리면 하위 항목의 범위가 없다 · 카드 뷰는 표시 방식만)', () => {
+  const keys = (view: object, screen: object) => Object.keys(toolbarOf(view, screen)).filter((key) => /^(subItem|board$|gallery$|calendar$|chart$|map$)/.test(key)).sort()
+  assert.deepEqual(keys({}, { isGroupedRows: true }), ['board'])
+  assert.deepEqual(keys({ type: 'board' }, { isBoard: true }), ['board', 'gallery', 'subItemCardView', 'subItemDisplay'])
+  assert.deepEqual(keys({ type: 'gallery' }, { isGallery: true }), ['board', 'gallery', 'subItemCardView', 'subItemDisplay'])
+  assert.deepEqual(keys({ type: 'calendar' }, { isCalendar: true, boardSettings: undefined }), ['calendar', 'subItemCardView', 'subItemDisplay'])
+  assert.deepEqual(keys({ type: 'chart' }, { boardSettings: undefined, chartSettings: {} }), ['chart'])
+  assert.deepEqual(keys({ type: 'map' }, { boardSettings: undefined, mapSettings: {} }), ['map'])
 })
 
 test('③ Date 가 남으면 왕복이 깨진다 — 시험이 그것을 잡는다(반사실)', () => {

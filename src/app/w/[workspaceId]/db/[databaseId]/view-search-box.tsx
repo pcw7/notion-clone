@@ -1,7 +1,8 @@
 'use client'
 
 /**
- * 도구줄의 검색 칸 — `view-search.tsx` 에서 떼었다(BD-5). 규칙(검색어는 주소의 `q` · 쉬면 검색 · Esc 로 지운다)은 `view-search.tsx` 머리말이 말한다.
+ * 도구줄의 검색 칸 — `view-search.tsx` 에서 떼었다(BD-5). 규칙(검색어는 주소의 `q` — 본문 안의 표에서는 그 자리의 상태 · 쉬면 검색 · Esc 로 지운다)은
+ * `view-search.tsx` 머리말이 말한다.
  *
  * 표 · 템플릿 화면은 "맞는 행 없음"(`SearchEmpty`)과 주소 바꾸기(`useSetSearch`)만 쓴다 — 입력 칸은 도구줄(`view-toolbar.tsx`)이 그린다.
  * 한 파일에 있으면 템플릿(도구줄이 없다)의 첫 JS 에 입력 칸까지 실렸다.
@@ -45,16 +46,20 @@ export function ViewSearch({ search }: { search: string | null }) {
     timer.current = setTimeout(() => setSearch(value), SEARCH_DEBOUNCE_MS)
   }
 
+  const buttonRef = useRef<HTMLButtonElement>(null)
   const clear = () => {
     if (timer.current !== null) clearTimeout(timer.current)
     setDraft('')
     setOpen(false)
+    // 칸이 사라지면 포커스가 문서 처음으로 간다 — 연 단추로 돌려준다(패널과 같다 · WCAG 2.4.3). 본문 안의 표에서는 그 자리를 떠나지 않는 길이기도 하다
+    requestAnimationFrame(() => buttonRef.current?.focus())
     if (search !== null) setSearch(null)
   }
 
   if (!open) {
     return (
       <button
+        ref={buttonRef}
         type="button"
         data-testid="db-search-button"
         aria-label="이 뷰에서 검색"

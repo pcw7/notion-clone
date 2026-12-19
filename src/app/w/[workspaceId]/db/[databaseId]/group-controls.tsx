@@ -46,9 +46,17 @@ export function Popover({
     const first = root.querySelector<HTMLElement>('select:not([disabled]), input:not([disabled]), textarea:not([disabled]), button:not([disabled])')
     ;(first ?? root).focus()
   }, [])
+  // 포커스가 있던 것이 사라졌으면(규칙을 지운 × · "그룹 없애기") 대화상자로 — 아니면 문서 처음으로 떨어져 다음 Esc 가 닿지 않는다(IB-3)
+  const held = useRef<Element | null>(null)
+  useEffect(() => {
+    if (held.current?.isConnected === false && document.activeElement === document.body) ref.current?.focus({ preventScroll: true })
+  })
   return (
     <div
       ref={ref}
+      onFocus={(e) => {
+        held.current = e.target
+      }}
       tabIndex={-1}
       role="dialog"
       aria-label={label}
@@ -59,7 +67,8 @@ export function Popover({
           onClose()
         }
       }}
-      className="absolute left-0 top-full z-30 mt-1 flex w-[36rem] max-w-[90vw] flex-col gap-2 popover-surface p-3"
+      // 도구줄보다 넓어지지 않는다 — 좁은 화면의 본문(양옆 여백이 크다)에서 화면 폭으로만 재면 본문이 가로로 넘쳤다(IB-3)
+      className="absolute left-0 top-full z-30 mt-1 flex w-[36rem] max-w-[min(90vw,100%)] flex-col gap-2 popover-surface p-3"
     >
       {children}
     </div>

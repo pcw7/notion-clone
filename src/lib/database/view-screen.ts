@@ -6,7 +6,8 @@
  * (`GET …/databases/{id}/screen`)도 그것을 부른다. 질의의 수와 차례는 옮기기 전과 같다(글자 그대로 옮겼다).
  *
  * 입력의 `rowLimit` · `toolbar` 는 전에 `widget` 하나가 가르던 두 갈래의 뜻이다 — 처음 몇 행을 읽나(null 이면 뷰의 `loadLimit`) · 도구줄만 쓰는 것
- * (연산자 목록 · automation 배지 · AI 자리 · 필터의 사람 이름 · 알림)을 읽나. 대시보드의 위젯 · 본문 안의 표는 도구줄이 없다.
+ * (필터의 사람 · 행 이름 · 알림 · 연산자 목록 · automation 배지 · AI 자리)을 읽나. 대시보드의 위젯은 도구줄이 없고, 본문 안의 표(IB-3)는 뒤의 셋을 뺀다
+ * (`extras`).
  * `readToday` 는 보는 사람의 오늘(쿠키는 요청 컨텍스트에서만 읽힌다 — 시험이 부르려고 밖에서 받는다 · 읽는 자리는 전과 같다).
  *
  * 권한은 안에서 부르는 함수들이 저마다 본다 — 돌려주는 `access` · `contentAccess` · `viewAccess` 는 표시용이다.
@@ -118,8 +119,13 @@ export type ViewScreenInput = {
    * `loadLimit` 이고, 평평한 첫 페이지도 함께 읽어 그 행의 관계 · 사람 이름을 싣는다(데이터베이스 화면 · 위젯).
    */
   readonly groupRowLimit?: GroupRowLimit
-  /** 도구줄만 쓰는 것(연산자 목록 · automation 배지 · AI 자리 · 필터의 사람 이름 · 알림)을 읽나 — 위젯 · 본문 안의 표는 읽지 않는다. */
+  /** 도구줄만 쓰는 것(필터의 사람 · 행 이름 · 알림, 그리고 아래 `extras` 의 것)을 읽나 — 위젯은 읽지 않는다. */
   readonly toolbar: boolean
+  /**
+   * 데이터베이스 화면의 도구줄에만 서는 것(연산자 목록 · automation 배지 · AI 자리)도 읽나 — 주지 않으면 `toolbar` 와 같다. 본문 안의 표(IB-3)는 읽지
+   * 않는다: 배지와 AI 자리는 서지 않고, 연산자 목록은 뷰와 상관없이 같아 따로 한 번만 받는다(`GET …/filter-operators`).
+   */
+  readonly extras?: boolean
   /** 보는 사람의 오늘 — 화면은 `readViewerToday(ctx)`(쿠키는 요청 컨텍스트에서만 읽힌다). */
   readonly readToday: () => Promise<string>
 }
@@ -130,7 +136,7 @@ const NOT_FOUND = { ok: false, reason: 'not_found' } as const
  * 뷰 하나의 화면에 필요한 서버 읽기 전부. 못 보는 것 · 없는 것은 `not_found` 하나(가르지 않는다 — 화면은 `notFound()`).
  */
 export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput) {
-  const { database, view, search, m, w, lock, rowLimit, groupRowLimit, toolbar } = input
+  const { database, view, search, m, w, lock, rowLimit, groupRowLimit, toolbar, extras = toolbar } = input
   const isBoard = view.value.type === 'board'
   // 표 · 목록의 그룹(G-1 · 정본 [보강 G-1]) — 그룹 기준이 있으면 보드와 같은 읽기로 그룹마다 첫 페이지를 받는다
   const isTableLike = view.value.type === 'table' || view.value.type === 'list'
@@ -186,7 +192,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   const [flatPage, catalog, board, chartPage, mapPage] = await Promise.all([
     isBoard || isCalendar || isForm || isChart || isTimeline || isMap || isDashboard || groupsOnly ? null : readFlatPage(),
     // 필터 패널의 연산자 드롭다운이 이것을 그린다 — 코드에 박지 않는다(F-03-17). 위젯에는 도구줄이 없다.
-    toolbar ? readOperatorCatalog() : [],
+    extras ? readOperatorCatalog() : [],
     isBoard || isGroupedRows || isGroupedGallery
       ? queryGroups(ctx, view.value.id, { search, today: viewerToday, ...(groupsOnly ? { rowLimit: groupRowLimit } : {}) })
       : null,
@@ -229,13 +235,13 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   )
   // DB automation(5b-3a) — 그 표(소스)의 전체 권한이 있을 때만 배지가 온다(정의의 문과 같다 · 없으면 null). 실행 쪽이 보는 잠금은 소스의
   // 원본 데이터베이스의 것이다 — 붙인 소스면 원본의 잠금.
-  const automationBadge = toolbar ? await dbAutomationBadge(ctx, view.value.dataSourceId) : null
+  const automationBadge = extras ? await dbAutomationBadge(ctx, view.value.dataSourceId) : null
   const automationLocked = (ownerId === null ? lock : originalLock)?.locked ?? false
   // AI 로 속성 · 뷰 추가(BA-4) — 구조를 고칠 수 있고(잠김 포함 · 위 `access`) AI 를 쓸 수 있을 때만(표시 전용 — 서버가 다시 묻는다). 더하는 표는 데이터베이스가
   // 소유한 **첫 소스**라서, 지금 보는 뷰가 그 소스의 것일 때만 선다(붙인 남의 표 · 둘째 소스를 보면서 다른 표에 더하는 어긋남을 막는다).
   const showsFirstOwnedSource = sources.find((source) => source.owned)?.id === view.value.dataSourceId
   const aiExtend =
-    toolbar && access.canEditStructure && showsFirstOwnedSource && (await aiEntryFor(ctx, readAiConfig())).state === 'ready'
+    extras && access.canEditStructure && showsFirstOwnedSource && (await aiEntryFor(ctx, readAiConfig())).state === 'ready'
   const columns = view.value.columns
   // 지워진 속성의 정렬 키를 뺀다. 그대로 두면 다른 키를 고친 저장까지 서버가 거부한다
   // (`filter-draft.ts` 머리말).

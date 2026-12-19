@@ -23,8 +23,8 @@
  * 덩이들을 다시 읽고 화면을 다시 부른다. 그룹 갤러리는 다시 읽기 그대로다.
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
-import { useScreenRouter as useRouter } from './screen-router'
+import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
+import { OpenGroupToolsContext, useScreenRouter as useRouter } from './screen-router'
 
 import { fillKeyOf, groupLabel, prefillCells } from '@/lib/database/board-drag'
 import { CALCULATION_LABEL, formatCalculation, type Calculation } from '@/lib/database/calculations'
@@ -36,6 +36,7 @@ import { DatabaseTable } from './database-table'
 import { DatabaseGallery } from './database-gallery'
 import type { BoardGroupJson, GroupProperty } from './database-board'
 import { useViewDeltaSync } from './use-view-delta-sync'
+import { SearchEmpty } from './view-search'
 import * as api from './table-api'
 import { getGroupCollapseStore } from './group-collapse'
 import { createGroupLanes, createGroupSyncs, GroupLanesContext, GroupSyncContext, type GroupChunkPage } from './group-lanes'
@@ -65,6 +66,7 @@ export function GroupedRows({
 }) {
   const base = (table ?? gallery)!
   const router = useRouter()
+  const openGroupTools = useContext(OpenGroupToolsContext)
   const [tick, setTick] = useState(0)
   const [lanes] = useState(() => createGroupLanes())
   const [syncs] = useState(() => createGroupSyncs())
@@ -231,9 +233,16 @@ export function GroupedRows({
           </section>
         )
       })}
+      {/* 빈 그룹을 숨기는 뷰에서 검색에 맞는 행이 하나도 없다 — 덩이가 없어 안내할 표도 없다(덩이가 서 있으면 그 안의 표가 말한다) */}
+      {base.search && shown.length === 0 && groups.every((g) => g.count === 0) && <SearchEmpty search={base.search} />}
       {hiddenCount > 0 && (
         <p data-testid="db-group-hidden" className="px-1 text-sm text-neutral-500">
           숨긴 그룹 {hiddenCount}개 — 도구줄의 &quot;그룹&quot;에서 보이게 할 수 있습니다.
+          {openGroupTools !== null && (
+            <button type="button" data-testid="db-group-hidden-open" onClick={openGroupTools} className="ml-1 rounded px-1 underline underline-offset-2 hover:bg-neutral-100 dark:hover:bg-neutral-800">
+              그룹 열기
+            </button>
+          )}
         </p>
       )}
     </div>

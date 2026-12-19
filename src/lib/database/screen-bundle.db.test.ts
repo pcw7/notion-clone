@@ -9,8 +9,9 @@
  *   ⑤ 연결 데이터베이스 — 원본의 권한과 그릇의 권한이 갈려 실린다 · 원본을 볼 수 없으면 `no_access`(원본의 이름 · 행이 새지 않는다)
  *   ⑥ 볼 수 없는 관계 대상의 이름이 실리지 않는다
  *   ⑦ 탭 줄의 값(IB-2a) — 고칠 수 있나 · 내보낼 수 있나 · 고를 소스(주인 · 보기 전용 · 잠김 · 못 그리는 뷰에서도) · 볼 수 없는 원본의 id 는 null 이다
+ *   ⑧ 도구줄의 값(IB-3) — 데이터베이스 화면이 넘기는 것과 같다 · 나만의 것 · 잠금 · 다듬은 검색어 · 조건을 뺐다는 알림 · 못 그리는 뷰에는 없다
  *
- * 반사실: `readViewScreen` 이 `rowLimit` 을 버리면 ① 의 10행이, `chooseView` 가 숨긴 소스를 건너뛰지 않으면 ⑤ 가, `queryGroups` 가 `rowLimit` 을 버리면 ④ 가
+ * 반사실: `normalizeSearch` 를 거치지 않으면 ⑧ 의 검색어가, `toolbar: false` 면 ⑧ 의 이름 · 알림이, `readViewScreen` 이 `rowLimit` 을 버리면 ① 의 10행이, `chooseView` 가 숨긴 소스를 건너뛰지 않으면 ⑤ 가, `queryGroups` 가 `rowLimit` 을 버리면 ④ 가
  * (12행 · 7행이 실린다), `splitLinkedAccess` 를 거치지 않으면 ⑤ 의 갈림이, 관계 이름을 걸러 주는 `loadRelationLabels` 를 우회하면 ⑥ 이 실패한다.
  */
 
@@ -30,10 +31,11 @@ import { addRollupProperty } from './rollup.ts'
 import { addFormulaProperty } from './formula-property.ts'
 import { attachLinkedDataSource } from './data-source.ts'
 import { createRow } from './row.ts'
-import { createView, getView } from './view.ts'
+import { ackViewNotices, createView, getView, setPersonalView, updateView } from './view.ts'
 import { inlineGroupRows, INLINE_PREVIEW_ROWS } from './inline-preview.ts'
-import { inlineGroupedJson } from './inline-screen.ts'
+import { inlineGroupedJson, toolbarJson } from './inline-screen.ts'
 import { readScreenBundle, type ScreenBundle } from './screen-bundle.ts'
+import { MAX_SEARCH_LENGTH } from './search.ts'
 import { readViewScreen } from './view-screen.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -67,8 +69,8 @@ const unwrap = <T>(r: { ok: true; value: T } | { ok: false; reason: string; issu
 }
 
 const viewer = { readTimeZone: async () => 'UTC' }
-const bundle = async (actor: Actor, databaseId: string, v: string | null = null) => readScreenBundle(actor.ctx, databaseId, v, viewer)
-const okBundle = async (actor: Actor, databaseId: string, v: string | null = null): Promise<ScreenBundle> => unwrap(await bundle(actor, databaseId, v))
+const bundle = async (actor: Actor, databaseId: string, v: string | null = null, q: string | null = null) => readScreenBundle(actor.ctx, databaseId, { v, q }, viewer)
+const okBundle = async (actor: Actor, databaseId: string, v: string | null = null, q: string | null = null): Promise<ScreenBundle> => unwrap(await bundle(actor, databaseId, v, q))
 
 /** 데이터베이스 화면(`page.tsx`)이 넘기는 그대로 — 행 수는 뷰의 `loadLimit`, 그룹마다의 첫 수는 주지 않는다. */
 const screenInput = async (actor: Actor, databaseId: string, viewId: string) => ({
@@ -471,6 +473,98 @@ describe('⑦ 탭 줄의 값 (IB-2a)', () => {
       for (const id of [secret.dataSourceId, secret.databaseId]) assert.ok(!JSON.stringify(b).includes(id), `${b.state} 에 원본의 id 가 새었다`)
       assert.ok(!JSON.stringify(b.tabs).includes('비밀 원본'), `${b.state} 의 고를 소스에 원본의 이름이 새었다`)
     }
+  })
+})
+
+describe('⑧ 도구줄의 값 · 검색어 (IB-3)', () => {
+  const contains = (propertyId: string, value: string) => ({ op: 'and' as const, children: [{ property_id: propertyId, operator: 'contains', value }] })
+  const okOf = async (actor: Actor, databaseId: string, v: string | null = null, q: string | null = null) => {
+    const b = await okBundle(actor, databaseId, v, q)
+    if (b.state !== 'ok') throw new Error('ok 여야 한다')
+    return b
+  }
+
+  test('★ 데이터베이스 화면이 넘기는 것과 같다 — 거르기의 사람 · 행 이름 · 정렬 · 그룹 · JSON 왕복(평평한 표 · 그룹이 걸린 표)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    const taskColumn = unwrap(await getView(fx.owner.ctx, w.projects.viewId)).columns.find((c) => c.name === '작업들')!.propertyId
+    for (const v of [w.projects.viewId, w.groupedId]) {
+      unwrap(
+        await updateView(fx.owner.ctx, v, {
+          filter: { op: 'or', children: [contains(w.who.propertyId, fx.owner.userId).children[0]!, contains(taskColumn, w.lateTask).children[0]!] } as never,
+          sorts: [{ property_id: w.projects.titleId, direction: 'desc' }],
+        }),
+      )
+      const b = await okOf(fx.owner, w.projects.databaseId, v)
+      const screen = unwrap(await readViewScreen(fx.owner.ctx, { ...(await screenInput(fx.owner, w.projects.databaseId, v)), toolbar: true }))
+      assert.ok(screen.catalog.length > 0 && screen.automationBadge !== null, '전제: 화면의 준비는 연산자 목록 · automation 배지도 읽는다')
+      assert.deepEqual(b.toolbar, toolbarJson(fx.workspaceId, unwrap(await getView(fx.owner.ctx, v)), screen, null))
+      assert.deepEqual(JSON.parse(JSON.stringify(b)), b)
+
+      assert.equal(b.toolbar.canEdit, true)
+      assert.deepEqual(b.toolbar.peopleNames, screen.filterPeopleNames)
+      assert.equal(Object.keys(b.toolbar.peopleNames!)[0], fx.owner.userId, '칩이 이름으로 그린다')
+      assert.deepEqual(b.toolbar.rowTitles, { [w.lateTask]: '늦은 작업' })
+      assert.ok(b.toolbar.board?.allowNone, '표는 그룹을 걸고 푼다')
+      assert.equal(b.toolbar.board!.groups.length, v === w.groupedId ? 2 : 0, '그룹 패널의 목록')
+      assert.deepEqual(b.notices, [])
+      assert.ok(!('catalog' in b.toolbar), '연산자 목록은 따로 한 번만 받는다')
+    }
+  })
+
+  test('★ 볼 수만 있는 사람 — 고치기가 닫히고, 자기 거르기는 "나만의 것" 으로 실린다(남의 묶음은 그대로) · 잠그면 주인도 닫힌다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await world()
+    await onlyOtherSees(w.projects.databaseId, 'view')
+    const mine = contains(w.projects.titleId, '프로젝트 01')
+    unwrap(await setPersonalView(other.ctx, w.projects.viewId, { filter: mine }))
+    const b = await okOf(other, w.projects.databaseId)
+    assert.deepEqual([b.toolbar.canEdit, b.toolbar.personal, b.toolbar.filter], [false, { filter: true, sorts: false }, mine])
+    assert.deepEqual(b.shape === 'table' && b.table.rows.map((r) => r.id), [w.rows[0]])
+    const owner = await okOf(fx.owner, w.projects.databaseId)
+    assert.deepEqual([owner.toolbar.canEdit, owner.toolbar.personal, owner.toolbar.filter], [true, null, null])
+
+    unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, true))
+    assert.equal((await okOf(fx.owner, w.projects.databaseId)).toolbar.canEdit, false)
+    unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, false))
+  })
+
+  test('★ 검색어 — 다듬어 쓰고(공백 · 길이) 쓴 것을 실어 준다 · 행과 그룹의 개수가 좁혀지고 · 표가 새로 선다(contentKey)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    const plain = await okOf(fx.owner, w.projects.databaseId)
+    assert.equal(plain.toolbar.search, null)
+    const b = await okOf(fx.owner, w.projects.databaseId, null, '  프로젝트 03 ')
+    assert.equal(b.toolbar.search, '프로젝트 03')
+    assert.deepEqual(b.shape === 'table' && b.table.rows.map((r) => r.id), [w.rows[2]])
+    assert.notEqual(b.contentKey, plain.contentKey)
+    assert.equal((await okOf(fx.owner, w.projects.databaseId, null, '   ')).contentKey, plain.contentKey, '빈 글은 검색이 아니다')
+    const long = await okOf(fx.owner, w.projects.databaseId, null, '가'.repeat(MAX_SEARCH_LENGTH + 50))
+    assert.equal(long.toolbar.search?.length, MAX_SEARCH_LENGTH, '거부하지 않고 자른다')
+
+    const grouped = await okOf(fx.owner, w.projects.databaseId, w.groupedId, '늦은')
+    assert.ok(grouped.shape === 'grouped')
+    assert.deepEqual(grouped.shape === 'grouped' && grouped.grouped.groups.map((g) => [g.key === w.ga, g.count]).filter(([, n]) => n !== 0), [[true, 1]])
+  })
+
+  test('★ 지운 속성의 조건을 뺐다는 알림이 실린다 — 지운 사람이 아니라 보던 사람에게 · 본 뒤에는 없다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await world()
+    unwrap(await updateView(fx.owner.ctx, w.projects.viewId, { filter: contains(w.who.propertyId, fx.owner.userId) as never }))
+    unwrap(await deleteProperty(fx.owner.ctx, w.projects.dataSourceId, w.who.propertyId))
+    const b = await okOf(other, w.projects.databaseId)
+    assert.deepEqual(b.notices.map((n) => [n.propertyName, n.filters]), [['담당', 1]])
+    assert.deepEqual(JSON.parse(JSON.stringify(b)), b)
+    unwrap(await ackViewNotices(other.ctx, w.projects.viewId, b.notices.map((n) => n.id)))
+    assert.deepEqual((await okOf(other, w.projects.databaseId)).notices, [])
+  })
+
+  test('못 그리는 뷰에는 도구줄의 값이 없다(IB-5)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await world()
+    const board = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'board', groupBy: { property_id: w.stage.propertyId } }))
+    const b = await okBundle(fx.owner, w.projects.databaseId, board.id, '찾을 글')
+    assert.ok(b.state === 'unsupported' && !('toolbar' in b) && !('notices' in b))
   })
 })
 

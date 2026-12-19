@@ -14,17 +14,25 @@
  * 도구줄에 있어 다시 서지 않는다 — 치던 글자와 커서가 남는다. 그 뒤의 읽기("더 보기" · 보드의 머리 값)도 같은 검색어를 싣는다.
  *
  * 검색어는 요청마다 서버가 다시 다듬는다(`normalizeSearch`) — 여기서 자르는 것은 화면 편의일 뿐이다.
+ *
+ * 본문 안의 표(IB-3)에서는 주소가 **페이지의** 것이라 건드리지 않는다 — 검색어는 그 자리의 상태이고, 바꾸면 그 표의 묶음만 다시 읽는다
+ * (`ScreenRouterContext` 의 `setSearch`).
  */
 
+import { useContext } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
+
+import { ScreenRouterContext } from './screen-router'
 
 /** 치다가 이만큼 쉬면 검색한다 — 04 *"디바운스(200~300ms)"*. */
 export const SEARCH_DEBOUNCE_MS = 300
 
-/** 주소의 `q` 를 바꾼다(빈 글이면 뺀다). 다른 파라미터(`v` — 지금 뷰)는 그대로 둔다. */
+/** 주소의 `q` 를 바꾼다(빈 글이면 뺀다). 다른 파라미터(`v` — 지금 뷰)는 그대로 둔다. 본문 안의 표에서는 그 자리의 검색어다. */
 export function useSetSearch(): (next: string | null) => void {
   const router = useRouter()
   const pathname = usePathname()
+  const host = useContext(ScreenRouterContext)
+  if (host !== null) return host.setSearch
   return (next) => {
     const query = new URLSearchParams(window.location.search)
     const term = next?.trim() ?? ''

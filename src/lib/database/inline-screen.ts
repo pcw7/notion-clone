@@ -1,10 +1,10 @@
 /**
- * 본문 안의 표에 줄 데이터 — 화면 부품의 props 중 **데이터인 것** (IB-1a · IB-2b · F-04-14 · 정본 §3.5 [보강 IB-1])
+ * 본문 안의 표에 줄 데이터 — 화면 부품의 props 중 **데이터인 것** (IB-1a · IB-2b · IB-3 · F-04-14 · 정본 §3.5 [보강 IB-1])
  *
- * `readViewScreen`(뷰 하나를 그릴 준비)의 결과에서 표(`<DatabaseTable>`)와 그룹 덩이(`<GroupedRows>`)가 받는 props 를 같은 이름 · 같은 모양으로 고른다.
- * 주소(`peekBase`) · 검색어(`search`) · 읽은 시각(`renderedAt`) · 콜백은 데이터가 아니라 화면이 채운다(IB-1b). 화면이 넘기며 하던 손질(보이는 컬럼의
- * 목록 모양 · 행의 JSON · 고정 경계 · 그룹으로 그릴 수 있나)도 **여기 한 곳**이다 — 데이터베이스 화면과 `GET …/databases/{id}/screen` 이 같은 함수를
- * 부른다(따로 손질하면 어긋난다).
+ * `readViewScreen`(뷰 하나를 그릴 준비)의 결과에서 표(`<DatabaseTable>`) · 그룹 덩이(`<GroupedRows>`) · 도구줄(`<ViewToolbar>`)이 받는 props 를 같은
+ * 이름 · 같은 모양으로 고른다. 주소(`peekBase`) · 표의 검색어(`search`) · 읽은 시각(`renderedAt`) · 콜백은 데이터가 아니라 화면이 채운다(IB-1b). 화면이
+ * 넘기며 하던 손질(보이는 컬럼의 목록 모양 · 행의 JSON · 고정 경계 · 그룹으로 그릴 수 있나 · 뷰 종류마다의 패널)도 **여기 한 곳**이다 — 데이터베이스
+ * 화면과 `GET …/databases/{id}/screen` 이 같은 함수를 부른다(따로 손질하면 어긋난다).
  *
  * 돌려주는 값은 `JSON.stringify` → `JSON.parse` 로 같아야 한다(Map · Set · Date · undefined 열쇠 · bigint 가 없다) — `inline-screen.test.ts`.
  * props 의 타입은 부품의 것을 `Pick` 으로 물고 있어 부품의 props 가 바뀌면 타입검사가 먼저 떨어진다.
@@ -12,14 +12,17 @@
 
 import type { DatabaseTable } from '@/app/w/[workspaceId]/db/[databaseId]/database-table'
 import type { GroupedRows } from '@/app/w/[workspaceId]/db/[databaseId]/grouped-rows'
+import type { ViewToolbar } from '@/app/w/[workspaceId]/db/[databaseId]/view-toolbar'
 import { frozenEdge } from './frozen-columns.ts'
 import { rowJson } from './http.ts'
 import { listColumns } from './list-layout.ts'
 import type { ViewDetail } from './view.ts'
+import { isCardView, nestsSubItems } from './view-columns.ts'
 import type { ViewScreen } from './view-screen.ts'
 
 type TableProps = Parameters<typeof DatabaseTable>[0]
 type GroupedProps = Parameters<typeof GroupedRows>[0]
+type ToolbarProps = Parameters<typeof ViewToolbar>[0]
 
 /** 행과 무관한 재료 — 평평한 표도 그룹의 덩이도 같은 것을 받는다. */
 type TableMaterial = Pick<
@@ -120,5 +123,89 @@ export function inlineGroupedJson(
     calculation: screen.groupCalculation,
     columnCalculations: screen.groupColumnCalculations,
     table: tableMaterial(workspaceId, view, screen),
+  }
+}
+
+/**
+ * 도구줄의 props 중 데이터(IB-3). 연산자 목록(`catalog`)은 없다 — 뷰와 상관없이 같고 평평한 묶음 하나보다 크다. 데이터베이스 화면은 읽은 것을 곁에
+ * 넘기고 본문은 따로 한 번만 받는다(`GET …/filter-operators`).
+ */
+export type ToolbarData = Pick<
+  ToolbarProps,
+  | 'workspaceId'
+  | 'viewId'
+  | 'dataSourceId'
+  | 'columns'
+  | 'filter'
+  | 'sorts'
+  | 'canEdit'
+  | 'board'
+  | 'search'
+  | 'gallery'
+  | 'calendar'
+  | 'chart'
+  | 'map'
+  | 'personal'
+  | 'peopleNames'
+  | 'rowTitles'
+  | 'openPagesIn'
+  | 'subItemFilterScope'
+  | 'subItemDisplay'
+  | 'subItemCardView'
+>
+
+/** `search` 는 다듬은 검색어(`normalizeSearch`) — 이 준비가 실제로 쓴 것이다. 뷰 종류에 없는 패널의 값은 열쇠째 싣지 않는다. */
+export function toolbarJson(
+  workspaceId: string,
+  view: Pick<
+    ViewDetail,
+    'id' | 'dataSourceId' | 'type' | 'effectiveFilter' | 'openPagesIn' | 'subItemFilterScope' | 'subItemDisplay' | 'personal' | 'gallery' | 'calendar'
+  >,
+  screen: Pick<
+    ViewScreen,
+    | 'columns'
+    | 'sorts'
+    | 'access'
+    | 'boardSettings'
+    | 'chartSettings'
+    | 'mapSettings'
+    | 'filterPeopleNames'
+    | 'filterRowTitles'
+    | 'isGroupedRows'
+    | 'isGallery'
+    | 'isBoard'
+    | 'isCalendar'
+  >,
+  search: string | null,
+): ToolbarData {
+  return {
+    workspaceId,
+    viewId: view.id,
+    dataSourceId: view.dataSourceId,
+    // 숨긴 컬럼도 — 숨긴 것으로도 거르고 정렬한다
+    columns: [...screen.columns],
+    // 이 사람이 실제로 보는 필터 · 정렬(2h-1 — 개인 것이 공유 것을 대체한다)
+    filter: view.effectiveFilter,
+    sorts: screen.sorts,
+    // 뷰를 고치는 권한 — 그릇의 것이고 잠그면 닫힌다
+    canEdit: screen.access.canEditStructure,
+    search,
+    personal: view.personal,
+    peopleNames: screen.filterPeopleNames,
+    rowTitles: screen.filterRowTitles,
+    // 행을 여는 방식(8n-2) — 행을 그리는 뷰에만(폼은 도구막대가 없다)
+    openPagesIn: view.openPagesIn,
+    // 하위 항목의 표시 범위 · 방식(P-2 · P-3) — 하위 항목을 펴는 표 · 목록에만(그룹이 걸린 표는 부모만 평평하게라 없다). 카드 뷰(K-1)는 표시 방식만
+    // (카드 속성 · 평평한 목록 — 범위 고르개는 없다)
+    ...(nestsSubItems(view.type) && !screen.isGroupedRows
+      ? { subItemFilterScope: view.subItemFilterScope, subItemDisplay: view.subItemDisplay }
+      : isCardView(view.type)
+        ? { subItemDisplay: view.subItemDisplay, subItemCardView: true }
+        : {}),
+    ...(screen.boardSettings !== undefined ? { board: screen.boardSettings } : {}),
+    ...(screen.isGallery || screen.isBoard ? { gallery: view.gallery } : {}),
+    ...(screen.isCalendar ? { calendar: view.calendar } : {}),
+    ...(screen.chartSettings !== undefined ? { chart: screen.chartSettings } : {}),
+    ...(screen.mapSettings !== undefined ? { map: screen.mapSettings } : {}),
   }
 }
