@@ -4,13 +4,14 @@
  *   ① 주인 — `ok` · 처음 10행 · 다음 커서 · 머리(커서 · 시각 · 뷰 목록 · 잠금) · relation · 사람 · rollup · 수식 계획이 실린다 · JSON 왕복이 같다
  *   ② 볼 수 없는 사람 · uuid 가 아닌 것 · 없는 것은 모두 `not_found`
  *   ③ 보기 전용 — 표의 `access` 가 닫힌다 · 구조 잠금은 `canEditStructure` 만 닫는다(행 · 칸은 열린다)
- *   ④ 그룹이 걸린 표 · 다른 뷰 종류 — `unsupported`(표 · 행이 없다)
+ *   ④ 표 · 목록이 아닌 뷰 — `unsupported`(표 · 행이 없다) · 그룹이 걸린 표 · 목록(IB-2b) — `shape: 'grouped'` · 그룹마다 첫 수 · 그려지는 행의 관계 ·
+ *      사람 · rollup · 데이터베이스 화면과 같은 값 · 그룹 속성이 지워졌으면 평평한 표 · 그룹이 많으면 그룹마다의 행이 준다(그룹은 빠지지 않는다)
  *   ⑤ 연결 데이터베이스 — 원본의 권한과 그릇의 권한이 갈려 실린다 · 원본을 볼 수 없으면 `no_access`(원본의 이름 · 행이 새지 않는다)
  *   ⑥ 볼 수 없는 관계 대상의 이름이 실리지 않는다
  *   ⑦ 탭 줄의 값(IB-2a) — 고칠 수 있나 · 내보낼 수 있나 · 고를 소스(주인 · 보기 전용 · 잠김 · 못 그리는 뷰에서도) · 볼 수 없는 원본의 id 는 null 이다
  *
- * 반사실: `readViewScreen` 이 `rowLimit` 을 버리면 ① 의 10행이, `chooseView` 가 숨긴 소스를 건너뛰지 않으면 ⑤ 가, `grouped` 를 행 읽기 뒤로 미루면 ④ 가
- * (행이 실린다), `splitLinkedAccess` 를 거치지 않으면 ⑤ 의 갈림이, 관계 이름을 걸러 주는 `loadRelationLabels` 를 우회하면 ⑥ 이 실패한다.
+ * 반사실: `readViewScreen` 이 `rowLimit` 을 버리면 ① 의 10행이, `chooseView` 가 숨긴 소스를 건너뛰지 않으면 ⑤ 가, `queryGroups` 가 `rowLimit` 을 버리면 ④ 가
+ * (12행 · 7행이 실린다), `splitLinkedAccess` 를 거치지 않으면 ⑤ 의 갈림이, 관계 이름을 걸러 주는 `loadRelationLabels` 를 우회하면 ⑥ 이 실패한다.
  */
 
 import { test, describe, before, after } from 'node:test'
@@ -22,16 +23,18 @@ import { setDatabaseLock } from '../permissions/lock.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { withTransaction } from '../db/tx.ts'
 import { writeExportPolicyIn } from '../workspace/security-policy.ts'
-import { createDatabase } from './database.ts'
-import { addProperty, getSchema } from './property.ts'
+import { createDatabase, getDatabase } from './database.ts'
+import { addProperty, addSelectOption, deleteProperty, getSchema } from './property.ts'
 import { addRelationProperty, linkRows } from './relation.ts'
 import { addRollupProperty } from './rollup.ts'
 import { addFormulaProperty } from './formula-property.ts'
 import { attachLinkedDataSource } from './data-source.ts'
 import { createRow } from './row.ts'
-import { createView } from './view.ts'
-import { INLINE_PREVIEW_ROWS } from './inline-preview.ts'
+import { createView, getView } from './view.ts'
+import { inlineGroupRows, INLINE_PREVIEW_ROWS } from './inline-preview.ts'
+import { inlineGroupedJson } from './inline-screen.ts'
 import { readScreenBundle, type ScreenBundle } from './screen-bundle.ts'
+import { readViewScreen } from './view-screen.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -66,6 +69,19 @@ const unwrap = <T>(r: { ok: true; value: T } | { ok: false; reason: string; issu
 const viewer = { readTimeZone: async () => 'UTC' }
 const bundle = async (actor: Actor, databaseId: string, v: string | null = null) => readScreenBundle(actor.ctx, databaseId, v, viewer)
 const okBundle = async (actor: Actor, databaseId: string, v: string | null = null): Promise<ScreenBundle> => unwrap(await bundle(actor, databaseId, v))
+
+/** 데이터베이스 화면(`page.tsx`)이 넘기는 그대로 — 행 수는 뷰의 `loadLimit`, 그룹마다의 첫 수는 주지 않는다. */
+const screenInput = async (actor: Actor, databaseId: string, viewId: string) => ({
+  database: { value: unwrap(await getDatabase(actor.ctx, databaseId)) },
+  view: { value: unwrap(await getView(actor.ctx, viewId)) },
+  search: null,
+  m: undefined,
+  w: undefined,
+  lock: null,
+  rowLimit: null,
+  toolbar: false,
+  readToday: async () => '2026-12-19',
+})
 
 /** 다른 멤버에게 `level` 만 준다(워크스페이스 전체 상속을 끊고). */
 async function onlyOtherSees(databaseId: string, level: 'view' | 'edit' | 'full_access' | null) {
@@ -163,24 +179,17 @@ describe('① 주인', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(b)), b)
   })
 
-  test('★ 표가 아닌 뷰 · 있는 그룹 — unsupported 이고 표 · 행이 없다', async (t) => {
+  test('★ 표가 아닌 뷰 — unsupported 이고 표 · 행이 없다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
     const board = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'board', groupBy: { property_id: w.stage.propertyId } }))
-    const grouped = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'table', groupBy: { property_id: w.stage.propertyId } }))
-
     const byType = await okBundle(fx.owner, w.projects.databaseId, board.id)
     assert.equal(byType.state, 'unsupported')
     if (byType.state === 'unsupported') assert.equal(byType.reason, 'view_type')
     assert.equal(byType.viewId, board.id)
-    assert.ok(!('table' in byType) && !('rows' in byType), '행을 읽지 않는다')
-
-    const byGroup = await okBundle(fx.owner, w.projects.databaseId, grouped.id)
-    assert.equal(byGroup.state, 'unsupported')
-    if (byGroup.state === 'unsupported') assert.equal(byGroup.reason, 'grouped')
-    assert.ok(!('table' in byGroup))
-    assert.equal(byGroup.views.length, 3, '머리는 같다 — 탭 줄')
-    assert.deepEqual(JSON.parse(JSON.stringify(byGroup)), byGroup)
+    assert.equal(byType.views.length, 2, '머리는 같다 — 탭 줄')
+    assert.ok(!('table' in byType) && !('grouped' in byType) && !('rows' in byType), '행을 읽지 않는다')
+    assert.deepEqual(JSON.parse(JSON.stringify(byType)), byType)
   })
 
   test('없는 v 는 기본 뷰다(데이터베이스 화면과 같다)', async (t) => {
@@ -190,6 +199,126 @@ describe('① 주인', () => {
     assert.equal(b.viewId, w.projects.viewId)
     const junk = await okBundle(fx.owner, w.projects.databaseId, 'not-a-view')
     assert.equal(junk.viewId, w.projects.viewId)
+  })
+})
+
+/** 12행은 "단계"가 비었고(값 없음), 13째 행 하나가 "가" 다 — 작업 · 담당이 걸려 있다. 평평한 처음 10행에는 없는 행이다. */
+async function groupedWorld(type: 'table' | 'list' = 'table') {
+  const w = await world()
+  const ga = unwrap(await addSelectOption(fx.owner.ctx, w.projects.dataSourceId, w.stage.propertyId, { name: '가' })).option.id
+  const late = await w.projects.row('늦은 프로젝트', [
+    { propertyId: w.stage.propertyId, value: { type: 'select', select: { id: ga } } as never },
+    { propertyId: w.who.propertyId, value: { type: 'people', people: [{ id: other.userId }] } as never },
+  ])
+  const lateTask = await w.tasks.row('늦은 작업', [{ propertyId: w.hours.propertyId, value: { type: 'number', number: 5 } as never }])
+  unwrap(await linkRows(fx.owner.ctx, lateTask, w.rel.propertyId, { add: [late] }))
+  const view = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type, groupBy: { property_id: w.stage.propertyId } }))
+  return { ...w, ga, late, lateTask, groupedId: view.id }
+}
+
+const okGrouped = async (actor: Actor, databaseId: string, v: string) => {
+  const b = await okBundle(actor, databaseId, v)
+  assert.equal(b.state, 'ok')
+  if (b.state !== 'ok' || b.shape !== 'grouped') throw new Error('그룹의 묶음이어야 한다')
+  assert.ok(!('table' in b), '모양은 하나 — 평평한 표의 props 는 없다')
+  return b
+}
+
+describe('④ 그룹이 걸린 표 · 목록 (IB-2b)', () => {
+  test('★ 그룹마다 처음 10행 · 그려지는 행의 관계 · 사람 · rollup 이 실린다 · 화면과 같은 값 · JSON 왕복', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    const b = await okGrouped(fx.owner, w.projects.databaseId, w.groupedId)
+    assert.equal(b.viewId, w.groupedId)
+    assert.equal(typeof b.cursor, 'string')
+    assert.deepEqual(JSON.parse(JSON.stringify(b)), b)
+
+    const { property, groups, table } = b.grouped
+    assert.equal(property.id, w.stage.propertyId)
+    assert.equal(table.viewId, w.groupedId)
+    assert.ok(!('rows' in table), '행은 그룹마다')
+    const ga = groups.find((g) => g.key === w.ga)!
+    const none = groups.find((g) => g.key !== w.ga)!
+    assert.equal(groups.length, 2)
+    assert.deepEqual(ga.rows.map((r) => r.id), [w.late])
+    assert.deepEqual([ga.count, ga.hasMore], [1, false])
+    assert.deepEqual(none.rows.map((r) => r.id), w.rows.slice(0, INLINE_PREVIEW_ROWS), '그룹마다의 첫 수 — 뷰의 loadLimit 이 아니다')
+    assert.deepEqual([none.count, none.hasMore, none.nextCursor !== null], [12, true, true], '개수는 전부의 것')
+    // 평평한 처음 10행이 아니라 **그려지는 행**의 것 — 늦은 프로젝트는 13째 행이다
+    assert.deepEqual(table.relationLabels, { [w.secretTask]: '비밀 작업', [w.lateTask]: '늦은 작업' })
+    assert.deepEqual(Object.keys(table.peopleNames).sort(), [fx.owner.userId, other.userId].sort())
+    assert.ok(table.rollupValues.values[w.late] && table.rollupValues.values[w.rows[0]!], '그려지는 행의 rollup')
+
+    // 데이터베이스 화면의 준비(그룹마다 loadLimit)와 같은 값 — 행 수만 다르다
+    const screen = unwrap(await readViewScreen(fx.owner.ctx, await screenInput(fx.owner, w.projects.databaseId, w.groupedId)))
+    assert.notEqual(screen.tablePage, null, '전제: 화면은 평평한 첫 페이지도 읽는다')
+    const drawn = inlineGroupedJson(fx.workspaceId, unwrap(await getView(fx.owner.ctx, w.groupedId)), screen)!
+    assert.deepEqual(property, drawn.property)
+    assert.deepEqual(b.grouped.calculation, drawn.calculation)
+    assert.deepEqual(b.grouped.columnCalculations, drawn.columnCalculations)
+    assert.equal(drawn.groups.find((g) => g.key === none.key)!.rows.length, 12)
+    assert.deepEqual(
+      groups.map((g) => ({ ...g, hasMore: null, nextCursor: null })),
+      drawn.groups.map((g) => ({ ...g, rows: g.rows.slice(0, INLINE_PREVIEW_ROWS), hasMore: null, nextCursor: null })),
+    )
+    assert.deepEqual(table.columns, drawn.table.columns)
+    assert.deepEqual([table.access, table.viewAccess, table.sorts, table.frozenEdge], [drawn.table.access, drawn.table.viewAccess, drawn.table.sorts, drawn.table.frozenEdge])
+  })
+
+  test('★ 그룹 속성이 지워졌으면 평평한 표다 — 뷰를 읽은 뒤에 지워져도(not_grouped)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    const before = await screenInput(fx.owner, w.projects.databaseId, w.groupedId)
+    assert.notEqual(before.view.value.groupBy, null)
+    unwrap(await deleteProperty(fx.owner.ctx, w.projects.dataSourceId, w.stage.propertyId))
+
+    // 뷰는 이미 읽었고(그룹이 걸려 있다) 행은 아직이다 — 그 사이에 지워졌다
+    const raced = unwrap(await readViewScreen(fx.owner.ctx, { ...before, rowLimit: INLINE_PREVIEW_ROWS, groupRowLimit: inlineGroupRows }))
+    assert.equal(inlineGroupedJson(fx.workspaceId, before.view.value, raced), null)
+    assert.equal(raced.tablePage?.value.rows.length, INLINE_PREVIEW_ROWS, '평평한 첫 페이지를 그때 읽는다')
+
+    const b = await okBundle(fx.owner, w.projects.databaseId, w.groupedId)
+    if (b.state !== 'ok' || b.shape !== 'table') throw new Error('평평한 표여야 한다')
+    assert.ok(!('grouped' in b))
+    assert.equal(b.table.rows.length, INLINE_PREVIEW_ROWS)
+    assert.equal(b.table.hasMore, true)
+  })
+
+  test('★ 못 보는 사람 — not_found · 볼 수만 있는 사람은 고치기가 닫힌다 · 볼 수 없는 관계 대상의 이름이 새지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await groupedWorld()
+    await onlyOtherSees(w.projects.databaseId, null)
+    await onlyOtherSees(w.tasks.databaseId, null)
+    assert.deepEqual(await bundle(other, w.projects.databaseId, w.groupedId), { ok: false, reason: 'not_found' })
+
+    assert.equal((await grantAccess(fx.owner.ctx, w.projects.databaseId, { type: 'user', id: other.userId }, 'view')).ok, true)
+    const b = await okGrouped(other, w.projects.databaseId, w.groupedId)
+    assert.equal(b.grouped.table.access.canEditContent, false)
+    assert.equal(b.grouped.groups.length, 2, '행은 보인다')
+    assert.deepEqual(b.grouped.table.relationLabels, { [w.secretTask]: null, [w.lateTask]: null })
+    for (const secret of ['비밀 작업', '늦은 작업']) assert.ok(!JSON.stringify(b).includes(secret), `${secret} 가 새었다`)
+  })
+
+  test('★ 그룹이 많으면 그룹마다의 행이 준다 — 그룹은 하나도 빠지지 않는다(목록도 같다)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await newTable('그룹이 많다')
+    const kind = unwrap(await addProperty(fx.owner.ctx, w.dataSourceId, { name: '갈래', type: 'select' })).properties.find((p) => p.name === '갈래')!.id
+    const keys: string[] = []
+    for (let i = 1; i <= 20; i++) {
+      const id = unwrap(await addSelectOption(fx.owner.ctx, w.dataSourceId, kind, { name: `갈래 ${i}` })).option.id
+      keys.push(id)
+      for (let n = 1; n <= (i === 1 ? 7 : 1); n++) await w.row(`${i}의 ${n}`, [{ propertyId: kind, value: { type: 'select', select: { id } } as never }])
+    }
+    const list = unwrap(await createView(fx.owner.ctx, w.databaseId, { type: 'list', groupBy: { property_id: kind } }))
+    const b = await okGrouped(fx.owner, w.databaseId, list.id)
+    assert.equal(b.grouped.table.variant, 'list')
+    const shown = b.grouped.groups.filter((g) => g.count > 0)
+    assert.deepEqual(shown.map((g) => g.key).sort(), [...keys].sort())
+    const each = inlineGroupRows(20)
+    assert.ok(each < 7, '전제: 20그룹이면 7행보다 적게')
+    const first = shown.find((g) => g.key === keys[0])!
+    assert.deepEqual([first.rows.length, first.count, first.hasMore], [each, 7, true], '나머지는 "더 보기" 로')
+    assert.ok(shown.every((g) => g.rows.length >= 1), '행이 있는 그룹은 적어도 한 행')
   })
 })
 

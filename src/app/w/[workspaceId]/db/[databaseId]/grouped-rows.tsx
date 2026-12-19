@@ -24,7 +24,7 @@
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import { fillKeyOf, groupLabel, prefillCells } from '@/lib/database/board-drag'
 import { CALCULATION_LABEL, formatCalculation, type Calculation } from '@/lib/database/calculations'

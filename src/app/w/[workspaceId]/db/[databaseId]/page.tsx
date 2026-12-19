@@ -64,14 +64,13 @@ import type { ReactNode } from 'react'
 import { isUuid } from '@/lib/ids'
 import { requirePageSession } from '@/lib/auth/page-session'
 import { chooseView, readViewScreen, viewTabsOf } from '@/lib/database/view-screen'
-import { inlineScreenJson } from '@/lib/database/inline-screen'
+import { inlineGroupedJson, inlineScreenJson } from '@/lib/database/inline-screen'
 import { feedClock } from '@/lib/database/row-feed'
 import { currentChangeCursor } from '@/lib/database/change-log'
 import { getDatabase, listDatabaseAncestors, type DatabaseAccess, type DatabaseDetail } from '@/lib/database/database'
 import { databaseLockState, lockNote, type LockState } from '@/lib/permissions/lock'
 import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import type { SessionContext } from '@/lib/auth/session-context'
-import { frozenEdge } from '@/lib/database/frozen-columns'
 import { getView, listViews, type ViewDetail, type ViewSummary } from '@/lib/database/view'
 import { createGate, dashboardGrid, widgetBodyPx, WIDGET_READ_CONCURRENCY, WIDGET_ROW_LIMIT, type Gate } from '@/lib/database/dashboard-grid'
 import { DashboardView, WidgetUnavailable } from './dashboard-view'
@@ -82,7 +81,6 @@ import { usesRelativeDate } from '@/lib/database/relative-date'
 import { ViewerTodaySync } from './viewer-today-sync'
 import { SearchTermProvider } from './search-term'
 import { RenderedChangeCursor } from './use-table-changes'
-import { listColumns } from '@/lib/database/list-layout'
 import { rowJson } from '@/lib/database/http'
 import { ExportButton } from '../../export-button'
 import { mayDownloadOffline } from '@/lib/offline/offline-page'
@@ -471,10 +469,12 @@ async function renderView({
     form, dashboard, calendarMonth, calendarWeek, viewerToday, tablePage, catalog, board, mapPage, name, sources, multiSource, tableName,
     access, contentAccess, viewAccess, automationBadge, automationLocked, aiExtend, columns, sorts, groupBy, groupProperty, subProperty,
     lanes, groups, groupCalculation, boardSettings, chartSummary, chartSettings, contentKey, visibleColumns, mapSettings, timelineWindow,
-    timelinePage, calendarPage, galleryCovers, variant, drawnOrder, relation, peopleNames, filterPeopleNames, filterRowTitles,
-    rollupValues, formulaPlan, groupColumnCalculations, defaultTemplate, filterNotices,
+    timelinePage, calendarPage, galleryCovers, drawnOrder, relation, peopleNames, filterPeopleNames, filterRowTitles,
+    rollupValues, formulaPlan, defaultTemplate, filterNotices,
     isBoard, isGroupedRows, isGallery, isGroupedGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
   } = screen.value
+  // 그룹 덩이의 props 중 데이터인 것(IB-2b) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
+  const groupedRows = inlineGroupedJson(workspaceId, view.value, screen.value)
   // 한 대시보드에서 동시에 읽는 위젯 수를 묶는다 — 연결 풀을 혼자 쓰지 않고 위 줄부터 차례로 흘러 들어온다
   const widgetGate = createGate(WIDGET_READ_CONCURRENCY)
   // 피크의 이전 · 다음 행(8n-3a · 정본 §3.6 [보강] 페이지 열기 모드 ⑦) — 이 화면이 그린 행의 순서(첫 페이지 · 보드는 그룹 차례대로 · 캘린더는
@@ -865,36 +865,9 @@ async function renderView({
             manualOrder={sorts.length === 0}
           />
         )
-      ) : isGroupedRows && groupProperty !== null && board !== null && board.ok ? (
+      ) : groupedRows !== null ? (
         // 표 · 목록의 그룹(G-1) — 그룹마다 한 덩이. 그룹 속성이 지워졌으면(`not_grouped`) 아래의 평평한 표로 그린다(설정은 남는다)
-        <GroupedRows
-          key={contentKey}
-          property={groupProperty}
-          groups={groups}
-          calculation={groupCalculation}
-          columnCalculations={groupColumnCalculations}
-          table={{
-            workspaceId,
-            viewId: view.value.id,
-            dataSourceId: view.value.dataSourceId,
-            tableName,
-            variant,
-            columns: listColumns(variant, visibleColumns),
-            relationLabels: relation.labels,
-            peopleNames,
-            relationIcons: relation.icons,
-            rollupValues,
-            formulaPlan,
-            access: contentAccess,
-            viewAccess,
-            sorts,
-            defaultTemplate,
-            search,
-            peekBase,
-            frozenEdge: frozenEdge(view.value.columns, view.value.frozenUptoPropertyId),
-            renderedAt,
-          }}
-        />
+        <GroupedRows key={contentKey} {...groupedRows} table={{ ...groupedRows.table, search, peekBase, renderedAt }} />
       ) : (
         tablePage !== null && (
           <DatabaseTable

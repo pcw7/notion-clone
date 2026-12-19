@@ -1,8 +1,9 @@
 /**
  * GET /api/workspaces/[workspaceId]/databases/[databaseId]/screen?v=<뷰> — 본문 안의 표가 한 번에 받는 묶음 (IB-1a · F-04-14 · 정본 §3.5 [보강 IB-1])
  *
- *   200 `{ state: 'ok', cursor, renderedAt, databaseId, name, icon, lock, views, viewId, contentKey, table }` — 표 · 목록이고 그룹이 없다(처음 10행)
- *   200 `{ state: 'unsupported', reason: 'view_type' | 'grouped', …머리 }` — 아직 본문 안에서 그리지 않는 뷰(행을 읽지 않는다)
+ *   200 `{ state: 'ok', cursor, renderedAt, databaseId, name, icon, lock, views, viewId, contentKey, shape: 'table', table }` — 표 · 목록(처음 10행)
+ *   200 `{ state: 'ok', …머리, contentKey, shape: 'grouped', grouped }` — 그룹이 걸린 표 · 목록(그룹마다 처음 몇 행 — `inlineGroupRows`)
+ *   200 `{ state: 'unsupported', reason: 'view_type', …머리 }` — 아직 본문 안에서 그리지 않는 뷰(행을 읽지 않는다)
  *   200 `{ state: 'no_views', …머리 }` — 뷰가 하나도 남지 않았다(연결한 원본이 휴지통 등)
  *   200 `{ state: 'no_access', …머리 }` — 고른 뷰의 원본을 볼 수 없다(이름 · 컬럼 · 행을 싣지 않는다)
  *   404 `not_found` — 없거나 볼 수 없거나 휴지통의 데이터베이스(가르지 않는다 · uuid 가 아니어도 같다)
