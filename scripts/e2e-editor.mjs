@@ -59145,7 +59145,11 @@ async function main() {
         await key('Enter')
         const badge = await waitFor(`(document.querySelector('${CARD(db, '가 1')}')?.textContent ?? '').includes('77')`, 8000)
         const edited = await until(() => onServer(db, db.rows['가 1']), (row) => row?.properties?.[db.qty]?.number === 77)
-        for (let i = 0; i < 3 && (await has(POP)); i += 1) await key('Escape')
+        // 팝오버는 칸을 저장하고 한 틱 뒤에 닫힌다 — 누를 때마다 닫히기를 기다린다(세 번을 15ms 안에 누르면 아직 서 있다)
+        for (let i = 0; i < 3 && (await has(POP)); i += 1) {
+          await key('Escape')
+          await waitFor(`!document.querySelector('${POP}')`, 1000)
+        }
         check('★ 카드의 연필로 속성을 고치면 카드와 서버가 바뀐다 — 그동안의 Esc 는 팝오버의 것이다(블록을 고르지 않는다)', badge && edited.ok && !(await has(POP)) && !(await chosen(db)), JSON.stringify({ badge, edited: edited.value?.properties?.[db.qty], chosen: await chosen(db) }))
 
         // ── ⑤ 열의 "새로 만들기" ──
