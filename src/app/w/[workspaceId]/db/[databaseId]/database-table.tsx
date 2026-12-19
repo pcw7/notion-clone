@@ -315,6 +315,18 @@ export function DatabaseTable(props: {
    * 그룹 수만큼 연결이 열려 브라우저의 서버당 동시 연결 상한에 다른 요청이 막힌다.
    */
   liveTick?: number
+  /**
+   * 레코드 모양에서 이 행이 바뀔 때마다(EC-1) — 낙관적으로 칠한 값 · 서버가 돌려준 행 · 되돌림 모두. 보드 · 갤러리의 카드 팝오버가 카드의 배지를
+   * 바로 맞추는 길이다. 레코드 모양만 읽는다.
+   */
+  onRowChange?: (row: RowJson) => void
+  /** 레코드 모양에서 칸 하나를 고친 행이 뷰의 조건 밖으로 나갔다고 서버가 말했다(EC-1 · 10n-16). 있으면 칸 쓰기가 뷰를 실어 보낸다. 레코드 모양만 읽는다. */
+  onOutOfView?: () => void
+  /**
+   * 레코드를 **이미 닫은 뒤에** 칸 저장이 실패했다(EC-1) — 닫힌 레코드에는 되돌릴 칸도 까닭을 말할 곳도 없다. 그 칸만 되돌리는 함수와 까닭을 바깥에
+   * 넘긴다(없으면 카드에 저장되지 않은 값이 말없이 남는다). 레코드 모양만 읽는다.
+   */
+  onLateFailure?: (rowId: string, revert: (row: RowJson) => RowJson, message: string) => void
 }) {
   const { workspaceId, viewId, dataSourceId, tableName, access } = props
   // 뷰 안의 일(차례 · 열 집계 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
@@ -332,6 +344,22 @@ export function DatabaseTable(props: {
 
   const [columns, setColumns] = useState<ViewColumn[]>(props.columns)
   const [rows, setRows] = useState<RowJson[]>(props.rows)
+  // 레코드의 행이 바뀌면 바깥에 알린다(EC-1) — 첫 행은 바깥이 준 것이라 알리지 않는다
+  const reportedRow = useRef<RowJson | undefined>(props.rows[0])
+  useEffect(() => {
+    const row = rows[0]
+    if (!isRecord || props.onRowChange === undefined || row === undefined || row === reportedRow.current) return
+    reportedRow.current = row
+    props.onRowChange(row)
+  })
+  /** 이 표가 아직 서 있는가 — 저장이 가는 중에 레코드를 닫으면 그 답은 바깥(카드)이 받는다(`saveCell`). */
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const [cursor, setCursor] = useState<string | null>(props.nextCursor)
   const [hasMore, setHasMore] = useState(props.hasMore)
   const [mode, setModeState] = useState<GridMode>({ kind: 'idle' })
@@ -502,7 +530,16 @@ export function DatabaseTable(props: {
     column: CellColumn,
     next: CellValue,
     previous: CellValue,
-    send: () => Promise<api.ApiResult<RowJson>> = () => api.updateCell(workspaceId, rowId, column.propertyId, next),
+    send: () => Promise<api.ApiResult<RowJson>> = async () => {
+      // 카드에서 고치는 레코드(EC-1)는 뷰를 실어 보낸다 — 고친 카드가 조건 밖으로 나가면 그 까닭을 카드 쪽이 말한다(10n-16)
+      if (isRecord && props.onOutOfView !== undefined) {
+        const result = await api.updateCellInView(workspaceId, rowId, column.propertyId, next, { id: viewId, search: props.search ?? null })
+        if (!result.ok) return result
+        if (result.value.inView === false) props.onOutOfView()
+        return { ok: true, value: result.value.row }
+      }
+      return api.updateCell(workspaceId, rowId, column.propertyId, next)
+    },
   ) => {
     // 같은 값이면 보내지 않는다 — 셀 쓰기마다 block.version 이 오른다(X-6).
     if (sameValue(previous, next)) return
@@ -520,14 +557,21 @@ export function DatabaseTable(props: {
     const result = await send()
     // 느린 요청이어도 돌아온 델타가 내 칸을 칠하지 않게 — 답을 받은 때부터 다시 센다
     ownWrites.note(rowId, column.propertyId)
+    // 답이 오기 전에 닫힌 레코드(EC-1) — 여기의 행은 이제 아무도 보지 않는다. 카드가 받는다
+    const closed = isRecord && !mounted.current
     if (!result.ok) {
       // 그 칸만 되돌린다. 그사이 같은 칸을 또 고쳤다면(값이 `next` 가 아니면) 두지 않는다.
-      setRows((current) =>
-        current.map((row) =>
-          row.id === rowId && sameValue(valueAt(row, column), next) ? withValue(row, previous) : row,
-        ),
-      )
+      const revert = (row: RowJson): RowJson => (sameValue(valueAt(row, column), next) ? withValue(row, previous) : row)
+      if (closed) {
+        props.onLateFailure?.(rowId, revert, result.message)
+        return
+      }
+      setRows((current) => current.map((row) => (row.id === rowId ? revert(row) : row)))
       setError(result.message)
+      return
+    }
+    if (closed) {
+      props.onRowChange?.(result.value)
       return
     }
     // 늦게 온 응답은 버린다(머리말).

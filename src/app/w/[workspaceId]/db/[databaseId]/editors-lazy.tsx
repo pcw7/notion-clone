@@ -18,5 +18,9 @@ export const ButtonEditFormLazy = dynamic(() => import('./button-editor').then((
 export const RollupSourceEditorLazy = dynamic(() => import('./rollup-source-editor').then((m) => m.RollupSourceEditor))
 // 사람 고르개(BD-2) — 칸을 편집할 때만 선다(템플릿 · 행 페이지의 첫 JS 에서 뺀다)
 export const PeopleEditorLazy = dynamic(() => import('./people-editor').then((m) => m.PeopleEditor))
+// 카드에서 속성 고치기(EC-1) — 카드의 연필을 처음 누를 때만 선다(레코드 = 표를 끌어온다 · 보드 · 갤러리의 첫 JS 에서 뺀다)
+export const CardEditPopoverLazy = dynamic(() => import('./card-edit-popover').then((m) => m.CardEditPopover))
+// 연필에 마우스를 올리면 미리 받는다 — 누르는 순간의 지연을 줄인다(첫 JS 예산 밖)
+export const preloadCardEdit = () => void import('./card-edit-popover')
 // AI 자동 채우기의 설정 · 모든 행 채우기(AF-1) — 속성 메뉴에서 그 항목을 열 때만 선다
 export const AutofillPanelLazy = dynamic(() => import('./autofill-panel').then((m) => m.AutofillPanel))
