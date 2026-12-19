@@ -29,6 +29,17 @@
  * 옮긴 뒤 거부되면 제자리로 되돌린다(04 *"낙관적 이동 → 서버 거절 시 원위치"*). 셀 값을 바꾸는 일이라 `edit_content` 다(04 *"카드
  * 드래그 · 리사이즈는 셀 값 변경이므로 허용 · 날짜 속성 변경은 차단 — 둘을 같은 권한으로 묶으면 안 된다"*). 링크의 기본 끌기(브라우저가
  * 주소를 끄는 것)는 막는다 — 그것이 시작되면 포인터 이벤트가 끊긴다.
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 카드에 보이는 속성 (CC-1)
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 뷰의 보이는 속성을 뷰 순서로, 제목과 배치 기준 날짜 속성은 빼고, 값이 빈 것은 그리지 않는다(`badgeShown` — `CardBadges` 와 같은 판정이라
+ * 세는 쪽과 그리는 쪽이 어긋나지 않는다). 한 줄에 배지 하나 · 긴 것은 줄임표. 월 보기는 카드마다 3줄 · 주 보기는 6줄까지이고 넘으면 마지막
+ * 줄 끝에 "+N"(`cardLines`). 줄(lane)의 높이는 그 줄에 놓인 카드 중 가장 높은 것이다(`laneTops` — 어느 줄에 서는가는 `layoutWeek` 가 그대로
+ * 정한다) — 속성이 하나도 안 보이면 모든 줄이 `CARD_LANE_PX` 라 예전 달력과 픽셀까지 같다. 막대를 끌어 날짜를 정하는 일은 날짜 칸의
+ * 사각형으로 판정하므로(`measureDays`) 줄 높이를 상수로 계산하는 곳이 없다. 이름 · 값(관계 제목 · 사람 이름 · rollup · 수식)은 보드 · 갤러리와
+ * 같은 훅 · 같은 서버 준비(`page.tsx`)다 — 보이는 속성에 그 종류가 없으면 읽지 않는다. 하루 목록(`DayOverflow`)과 "날짜 없음" 목록은 제목만이다.
  */
 
 import { rowOpenHref } from '@/lib/database/open-pages'
@@ -38,6 +49,7 @@ import Link from '@/app/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -48,6 +60,11 @@ import {
 import type { DatabaseAccess } from '@/lib/database/database'
 import type { RowJson } from '@/lib/database/http'
 import {
+  CARD_LANE_PX,
+  CARD_LINE_PX,
+  CARD_MAX_LINES,
+  cardLines,
+  laneTops,
   cellDays,
   daysBetween,
   eventsOn,
@@ -75,15 +92,30 @@ import { useRowReminders } from './use-row-reminders'
 import { ReminderMark } from './reminder-bell'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { Highlighted } from './search-term'
+import { CardBadges } from './card-badges'
+import { useRelationLabels } from './use-relation-labels'
+import { usePeopleNames } from './use-people-names'
+import { useRollupValues } from './use-rollup-values'
+import type { PeopleNames, RelationIcons, RelationLabels } from './cell-view'
+import type { ViewColumn } from '@/lib/database/view'
+import { EMPTY_ROLLUP_PAGE, type RollupPage } from '@/lib/database/rollup-functions'
+import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
+import { shownBadgeColumns } from '@/lib/database/card-badge-shown'
 
 const UNTITLED = '제목 없음'
 /** 한 주에 그리는 막대 줄 수. 넘치면 칸마다 "+N". */
 const MAX_LANES = 3
 /** 주 보기(C-5)는 한 줄이라 막대를 더 그린다. */
 const WEEK_LANES = 8
-/** 막대 한 줄의 높이(px) · 날짜 숫자 줄의 높이(px). */
-const LANE_PX = 22
+/** 날짜 숫자 줄의 높이(px). 막대 한 줄 · 속성 한 줄의 높이는 `CARD_LANE_PX` · `CARD_LINE_PX`(`calendar.ts`). */
 const HEAD_PX = 26
+const LANE_PX = CARD_LANE_PX
+/**
+ * 속성 한 줄(`CARD_LINE_PX` 18px)에 맞춘 배지 — 칩의 보통 높이는 20px · 글자 14px 이고 여럿이면 다음 줄로 접힌다. 그대로 두면 위아래가 잘리고, 접힌
+ * 칩은 두 줄의 가운데만 보인다. 여기서는 16px · 12px 로 낮추고 한 줄로 흐르게 한다(넘친 것은 줄 끝에서 잘린다). "+N" 은 이 칸 밖이라 늘 보인다.
+ */
+const LINE_BADGE =
+  'flex min-w-0 flex-1 items-center overflow-hidden [&_.flex-wrap]:flex-nowrap [&_[data-testid=db-option-chip]]:h-4 [&_[data-testid=db-option-chip]]:text-xs [&_[data-testid=db-option-chip]]:leading-4 [&_[data-testid=db-person-chip]]:py-0 [&_[data-testid=db-relation-chip]]:py-0'
 
 type Editing = { readonly rowId: string; readonly draft: string }
 
@@ -138,6 +170,14 @@ export function DatabaseCalendar(props: {
   /** 제목 컬럼 — 새 행의 제목을 받는다. */
   titlePropertyId: string | null
   rows: RowJson[]
+  /** 뷰의 보이는 컬럼(CC-1) — 제목 · 날짜 속성을 뺀 것이 카드에 제목 아래로 선다. 없으면 속성은 그리지 않는다. */
+  columns?: readonly ViewColumn[]
+  /** 첫 화면의 relation 제목 · 아이콘 · 사람 이름 · rollup 값 · 수식 계획(보드 · 갤러리와 같은 길 — 보이는 속성에 그 종류가 있을 때만 읽는다). */
+  relationLabels?: RelationLabels
+  relationIcons?: RelationIcons
+  peopleNames?: PeopleNames
+  rollupValues?: RollupPage
+  formulaPlan?: FormulaPlan | null
   undated: number
   truncated: boolean
   access: DatabaseAccess
@@ -176,6 +216,36 @@ export function DatabaseCalendar(props: {
   // 막대의 리마인더 종(10n-77) — 보드 · 갤러리와 같은 훅 · 서버가 다시 그릴 때마다(`renderedAt`) 다시 읽는다. 캘린더는 늘 날짜 속성이 있다
   const [reminders] = useRowReminders(workspaceId, props.dataSourceId, rows, true, props.renderedAt)
   useAdoptServerValue(props.rows, calendarBusy, setRows)
+  // 카드의 속성(CC-1) — 보이는 컬럼에서 제목 · 배치 기준 날짜 속성을 뺀 것. 이름 · 값을 따라가는 훅은 보드 · 갤러리와 같은 것이고, 보이는 속성에
+  // 그 종류가 없으면 읽지 않는다(훅이 컬럼의 종류를 본다 — 질의가 늘지 않는다)
+  const badgeColumns = useMemo(
+    () => (props.columns ?? []).filter((c) => c.type !== 'title' && c.propertyId !== datePropertyId),
+    [props.columns, datePropertyId],
+  )
+  const { labels: relationLabels, icons: relationIcons } = useRelationLabels(
+    workspaceId,
+    props.relationLabels ?? {},
+    props.relationIcons ?? {},
+    rows,
+    badgeColumns,
+  )
+  const { names: peopleNames } = usePeopleNames(workspaceId, props.peopleNames ?? {}, rows, badgeColumns)
+  const serverRollups = props.rollupValues ?? EMPTY_ROLLUP_PAGE
+  const { page: rollups, adopt: adoptRollups } = useRollupValues(
+    workspaceId,
+    props.dataSourceId,
+    serverRollups,
+    rows,
+    badgeColumns,
+  )
+  useAdoptServerValue(serverRollups, calendarBusy, adoptRollups)
+  const formulas = useMemo(() => (props.formulaPlan ? formulaEvaluator(props.formulaPlan) : null), [props.formulaPlan])
+  const formulaValues = useMemo(() => formulaValuesByRow(formulas, rows, badgeColumns), [formulas, rows, badgeColumns])
+  /** 이 카드에 서는 배지의 컬럼들(뷰의 순서) — 그리기 전에 줄 수를 알아야 줄 높이를 정한다(`badgeShown` 은 `CardBadges` 와 같은 판정이다). */
+  const shownOf = (row: RowJson): ViewColumn[] =>
+    badgeColumns.length === 0
+      ? []
+      : shownBadgeColumns(row, badgeColumns, { relationLabels, rollups, formulaValues: formulaValues?.get(row.id), formulaErrors: formulas?.errors })
   useEffect(() => {
     if (editing !== null) titleInputRef.current?.focus()
   }, [editing?.rowId]) // eslint-disable-line react-hooks/exhaustive-deps -- 새 행이 설 때만 포커스를 준다
@@ -196,6 +266,14 @@ export function DatabaseCalendar(props: {
     if (days === null) continue
     events.push({ id: row.id, start: days.start, end: days.end })
     rowById.set(row.id, row)
+  }
+  // 카드마다 서는 속성 배지(CC-1) — 월 보기 3줄 · 주 보기 6줄까지, 넘으면 마지막 줄 끝에 "+N"
+  const lineCap = CARD_MAX_LINES[isWeek ? 'week' : 'month']
+  const badgesOf = new Map<string, { columns: ViewColumn[]; more: number }>()
+  for (const row of rowById.values()) {
+    const shown = shownOf(row)
+    const { lines, more } = cardLines(shown.length, lineCap)
+    badgesOf.set(row.id, { columns: shown.slice(0, lines), more })
   }
 
   const goMonth = (next: string) => {
@@ -493,8 +571,10 @@ export function DatabaseCalendar(props: {
           // 그리는 날(주말을 숨기면 다섯) — 막대의 칸도 이 차례로 센다
           const week = visibleDays(fullWeek, showWeekends)
           const { placed, hidden } = layoutWeek(week, events, lanes)
+          // 줄마다 그 줄의 가장 높은 카드의 높이(CC-1) — 속성이 하나도 안 보이면 늘 `LANE_PX`
+          const laneBox = laneTops(placed, (id) => badgesOf.get(id)?.columns.length ?? 0, lanes, LANE_PX, CARD_LINE_PX)
           return (
-            <div key={week[0]} role="row" className="relative grid" style={{ ...columnsStyle, minHeight: HEAD_PX + lanes * LANE_PX + 22 }}>
+            <div key={week[0]} role="row" className="relative grid" style={{ ...columnsStyle, minHeight: HEAD_PX + laneBox.total + 22 }}>
               {week.map((day, i) => {
                 // 그 달 밖의 날은 흐리게 — 주 보기에는 "그 달"이 없다
                 const outside = !isWeek && day.slice(0, 7) !== month
@@ -545,6 +625,7 @@ export function DatabaseCalendar(props: {
               {placed.map((p) => {
                 const row = rowById.get(p.id)!
                 const isEditing = editing !== null && editing.rowId === row.id
+                const badges = badgesOf.get(row.id)!
                 return (
                   <div
                     key={`${week[0]}-${p.id}`}
@@ -559,7 +640,7 @@ export function DatabaseCalendar(props: {
                       e.preventDefault()
                       e.stopPropagation()
                     }}
-                    className={`absolute flex items-center overflow-hidden border border-neutral-200 bg-white px-1.5 text-xs shadow-sm dark:border-neutral-700 dark:bg-neutral-950 ${
+                    className={`absolute flex flex-col overflow-hidden border border-neutral-200 bg-white px-1.5 text-xs shadow-sm dark:border-neutral-700 dark:bg-neutral-950 ${
                       p.continuesBefore ? 'rounded-l-none' : 'rounded-l'
                     } ${p.continuesAfter ? 'rounded-r-none' : 'rounded-r'} ${access.canEditContent ? 'cursor-grab' : ''} ${
                       draggingId === row.id ? 'opacity-40' : ''
@@ -567,10 +648,13 @@ export function DatabaseCalendar(props: {
                     style={{
                       left: `calc(${(p.col * 100) / columnCount}% + 2px)`,
                       width: `calc(${(p.span * 100) / columnCount}% - 4px)`,
-                      top: HEAD_PX + p.lane * LANE_PX,
-                      height: LANE_PX - 3,
+                      top: HEAD_PX + laneBox.tops[p.lane]!,
+                      // 제목 줄 + 속성 줄들(CC-1) — 속성이 없으면 늘 `LANE_PX - 3`(막대 사이 3px 틈)
+                      height: LANE_PX - 3 + badges.columns.length * CARD_LINE_PX,
                     }}
                   >
+                    {/* 제목 줄 — 속성이 없을 때의 막대 한 줄과 같은 높이 · 같은 정렬이다 */}
+                    <div data-testid="db-cal-event-head" className="flex h-[17px] w-full shrink-0 items-center">
                     {isEditing ? (
                       <input
                         ref={titleInputRef}
@@ -600,6 +684,15 @@ export function DatabaseCalendar(props: {
                         </span>
                       </Link>
                     )}
+                    {/* 리마인더 종(10n-77) — 보이기만 · 주를 넘어 잘린 막대는 시작하는 조각에만 */}
+                    {!isEditing && !p.continuesBefore && reminders[row.id]?.[datePropertyId] !== undefined && (
+                      <ReminderMark
+                        reminder={reminders[row.id]![datePropertyId]!}
+                        propertyName={props.datePropertyName ?? '날짜'}
+                        start={(row.properties[datePropertyId] as { date?: { start?: string } } | undefined)?.date?.start ?? null}
+                      />
+                    )}
+                    </div>
                     {/* 가장자리 손잡이(C-4) — 첫 조각의 왼쪽 · 마지막 조각의 오른쪽(주를 넘어 이어진 쪽에는 없다) */}
                     {access.canEditContent && !isEditing && !p.continuesBefore && (
                       <span
@@ -617,14 +710,35 @@ export function DatabaseCalendar(props: {
                         className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize rounded-r hover:bg-blue-400/50"
                       />
                     )}
-                    {/* 리마인더 종(10n-77) — 보이기만 · 주를 넘어 잘린 막대는 시작하는 조각에만 */}
-                    {!isEditing && !p.continuesBefore && reminders[row.id]?.[datePropertyId] !== undefined && (
-                      <ReminderMark
-                        reminder={reminders[row.id]![datePropertyId]!}
-                        propertyName={props.datePropertyName ?? '날짜'}
-                        start={(row.properties[datePropertyId] as { date?: { start?: string } } | undefined)?.date?.start ?? null}
-                      />
-                    )}
+                    {/* 속성 줄(CC-1) — 제목 아래로 보이는 속성을 뷰 순서로 한 줄에 하나씩 · 넘친 수는 마지막 줄 끝에 "+N" */}
+                    {badges.columns.map((column, i) => (
+                      <div
+                        key={column.propertyId}
+                        data-testid="db-cal-event-line"
+                        className="flex w-full min-w-0 shrink-0 items-center gap-1 overflow-hidden"
+                        style={{ height: CARD_LINE_PX }}
+                      >
+                        <span className={LINE_BADGE}>
+                          <CardBadges
+                            row={row}
+                            columns={[column]}
+                            relationLabels={relationLabels}
+                            relationIcons={relationIcons}
+                            peopleNames={peopleNames}
+                            rollups={rollups}
+                            formulaValues={formulaValues?.get(row.id)}
+                            formulaErrors={formulas?.errors}
+                            reminders={reminders[row.id]}
+                            testId="db-cal-badge"
+                          />
+                        </span>
+                        {i === badges.columns.length - 1 && badges.more > 0 && (
+                          <span data-testid="db-cal-event-more" className="ml-auto shrink-0 pl-1 tabular-nums text-neutral-500">
+                            +{badges.more}
+                          </span>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )
               })}

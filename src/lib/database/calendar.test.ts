@@ -16,6 +16,10 @@ import { readFileSync } from 'node:fs'
 
 import {
   addDays,
+  CARD_LANE_PX,
+  CARD_MAX_LINES,
+  cardLines,
+  laneTops,
   CALENDAR_RANGES,
   cellDays,
   eventsOn,
@@ -252,5 +256,58 @@ describe('⑦ 끌어 옮기기 (2g-3)', () => {
     assert.deepEqual(shiftDateValue({ start: '2026-03-06', end: '2026-03-09' }, 7), { start: '2026-03-13', end: '2026-03-16' })
     assert.deepEqual(shiftDateValue({ start: '2026-03-31T09:30:00+09:00', end: null }, 1), { start: '2026-04-01T09:30:00+09:00' })
     assert.deepEqual(shiftDateValue({ start: '2026-03-01', end: '2026-03-02' }, -1), { start: '2026-02-28', end: '2026-03-01' })
+  })
+})
+
+describe('카드의 속성 줄 (CC-1)', () => {
+  test('cardLines — 상한까지 그리고 넘친 수를 센다', () => {
+    assert.deepEqual(cardLines(0, 3), { lines: 0, more: 0 })
+    assert.deepEqual(cardLines(2, 3), { lines: 2, more: 0 })
+    assert.deepEqual(cardLines(3, 3), { lines: 3, more: 0 })
+    assert.deepEqual(cardLines(4, 3), { lines: 3, more: 1 })
+    assert.deepEqual(cardLines(9, 6), { lines: 6, more: 3 })
+    assert.deepEqual(cardLines(5, 0), { lines: 0, more: 5 })
+    assert.deepEqual(CARD_MAX_LINES, { month: 3, week: 6 })
+  })
+
+  test('laneTops — 속성이 없으면 모든 줄이 예전 높이 · 합은 줄 수 × 22', () => {
+    const placed = [
+      { id: 'a', lane: 0 },
+      { id: 'b', lane: 1 },
+    ]
+    const r = laneTops(placed, () => 0, 3)
+    assert.deepEqual(r.heights, [22, 22, 22])
+    assert.deepEqual(r.tops, [0, 22, 44])
+    assert.equal(r.total, 3 * 22)
+    assert.equal(laneTops([], () => 5, 8).total, 8 * CARD_LANE_PX)
+  })
+
+  test('laneTops — 줄마다 그 줄의 가장 높은 카드 · 앞 줄 높이의 합이 top', () => {
+    const lines: Record<string, number> = { a: 1, b: 3, c: 2, d: 0 }
+    // 0줄: a(1) · c(2) → 2줄치 · 1줄: b(3) · 2줄: d(0) → 그대로 · 3줄은 비었다
+    const placed = [
+      { id: 'a', lane: 0 },
+      { id: 'c', lane: 0 },
+      { id: 'b', lane: 1 },
+      { id: 'd', lane: 2 },
+    ]
+    const r = laneTops(placed, (id) => lines[id]!, 4)
+    assert.deepEqual(r.heights, [22 + 2 * 18, 22 + 3 * 18, 22, 22])
+    assert.deepEqual(r.tops, [0, 58, 134, 156])
+    assert.equal(r.total, 178)
+  })
+
+  test('laneTops — 여러 날에 걸쳐 주마다 조각으로 놓인 카드도 같은 규칙(주마다 따로 센다)', () => {
+    const week1 = layoutWeek(['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07'], [{ id: 'long', start: '2026-03-06', end: '2026-03-10' }, { id: 'x', start: '2026-03-06', end: '2026-03-06' }], 3)
+    const heightOf = (id: string) => (id === 'long' ? 2 : 0)
+    const r = laneTops(week1.placed, heightOf, 3)
+    // long(span 긴 쪽)이 0줄 · x 가 1줄
+    assert.equal(week1.placed.find((p) => p.id === 'long')!.lane, 0)
+    assert.deepEqual(r.heights, [22 + 36, 22, 22])
+  })
+
+  test('laneTops — 범위 밖 줄은 무시한다', () => {
+    const r = laneTops([{ id: 'a', lane: 5 }], () => 4, 3)
+    assert.deepEqual(r.heights, [22, 22, 22])
   })
 })
