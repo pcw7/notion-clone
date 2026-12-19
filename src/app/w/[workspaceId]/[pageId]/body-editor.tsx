@@ -1914,23 +1914,27 @@ export function BodyEditor({
       openDatabase: (id) => router.push(`/w/${workspaceId}/db/${id}`),
       // 노드 뷰의 링크가 진짜 `<a href>` 가 되는 주소(NV-3) — 위의 두 길과 같은 주소 · Ctrl/Cmd · 가운데 클릭은 브라우저의 새 탭
       linkHref: (kind, id) => (kind === 'database' ? `/w/${workspaceId}/db/${id}` : `/w/${workspaceId}/${id}`),
-      // 본문 안의 표(I-3) — 그 데이터베이스의 첫 뷰(탭 순서)의 처음 몇 행. 권한은 그 읽기가 묻는다(볼 수 없으면 null)
-      inlineDatabasePreview: inlinePreviewSource(async (id) => {
+      // 본문 안의 표(I-3) — 그 데이터베이스의 첫 뷰(탭 순서 · 탭에서 골랐으면 그 뷰 — IB-2a)의 처음 몇 행. 권한은 그 읽기가 묻는다(볼 수 없으면 null)
+      inlineDatabasePreview: inlinePreviewSource(async (id, picked) => {
         try {
-          const views = await fetch(`/api/workspaces/${workspaceId}/databases/${id}/views`)
-          if (!views.ok) return null
-          const first = ((await views.json()).views as { id: string }[] | undefined)?.[0]
-          if (first === undefined) return null
+          let view = picked
+          if (view === null) {
+            const views = await fetch(`/api/workspaces/${workspaceId}/databases/${id}/views`)
+            if (!views.ok) return null
+            view = ((await views.json()).views as { id: string }[] | undefined)?.[0]?.id ?? null
+            if (view === null) return null
+          }
           const [res, lockRes] = await Promise.all([
-            fetch(`/api/workspaces/${workspaceId}/views/${first.id}/rows?limit=${INLINE_PREVIEW_ROWS}`),
-            fetch(`/api/workspaces/${workspaceId}/databases/${id}/lock`), // 데이터베이스의 구조 잠금(LO-1) — 못 읽으면 단추를 세우지 않는다
+            fetch(`/api/workspaces/${workspaceId}/views/${view}/rows?limit=${INLINE_PREVIEW_ROWS}`),
+            // 데이터베이스의 구조 잠금(LO-1) — 못 읽으면 단추를 세우지 않는다. 고른 뷰의 것이면 탭 줄 위에 이미 서 있다(`inline-database.tsx`)
+            picked === null ? fetch(`/api/workspaces/${workspaceId}/databases/${id}/lock`) : null,
           ])
           if (!res.ok) return null
           const page = await res.json()
           // 칸 서식 · 속성 종류를 끌어오는 모듈은 처음 읽을 때 받는다(BD-4 — 인라인 데이터베이스가 없는 페이지의 첫 JS 에 싣지 않는다)
           const { inlinePreviewOf } = await import('@/lib/database/inline-preview-rows')
           const preview = inlinePreviewOf(page.columns ?? [], page.rows ?? [], page.hasMore === true)
-          const state = lockRes.ok ? ((await lockRes.json()) as { locked?: boolean; canToggle?: boolean; note?: string | null }) : null
+          const state = lockRes?.ok ? ((await lockRes.json()) as { locked?: boolean; canToggle?: boolean; note?: string | null }) : null
           return state === null
             ? preview
             : { ...preview, lock: { locked: state.locked === true, canToggle: state.canToggle === true, note: state.note ?? null } }

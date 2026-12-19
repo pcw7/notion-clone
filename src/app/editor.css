@@ -1003,6 +1003,12 @@
 .blk-editor .blk-inline-db a {
   text-decoration: revert-layer;
 }
+/* 탭에서 고른, 아직 그리지 못하는 뷰의 미리보기(IB-2a) — 바깥 상자가 넘침을 자르지 않으므로 스스로 굴린다 */
+.blk-inline-db-preview {
+  overflow-x: auto;
+}
+.blk-inline-db-preview[data-state='loading'],
+.blk-inline-db-preview[data-state='error'],
 .blk-database-preview[data-state='loading'],
 .blk-database-preview[data-state='error'],
 .blk-database-preview .blk-database-empty {

@@ -47,6 +47,18 @@ export function databaseHref(
 }
 
 /**
+ * 이 데이터베이스 화면의 뷰를 고르는 주소인가 — 그 뷰 id, `?v=` 없이면 null(첫 뷰), 다른 주소면 undefined(IB-2a · 본문 안의 표는 이런 주소로의 이동을
+ * 자기 뷰 바꾸기로 받는다). 다른 값(`view` · `q` · `peek` …)이 함께면 이 화면의 다른 자리라 뷰 고르기가 아니다.
+ */
+export function pickedViewOf(href: string, workspaceId: string, databaseId: string): string | null | undefined {
+  const [path, search = ''] = href.split('?')
+  if (path !== databaseHref(workspaceId, databaseId, {})) return undefined
+  const query = [...new URLSearchParams(search)]
+  if (query.length === 0) return null
+  return query.length === 1 && query[0]![0] === 'v' && query[0]![1] !== '' ? query[0]![1] : undefined
+}
+
+/**
  * 행을 여는 주소 — `peekBase` 가 null 이면(전체 페이지) 행 화면, 아니면 그 주소에 `peek` 을 더한다(이미 있으면 바꾼다 — 피크를 쌓지 않는다).
  */
 export function rowOpenHref(workspaceId: string, rowId: string, peekBase: string | null): string {

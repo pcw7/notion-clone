@@ -60,7 +60,7 @@ export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & Bookma
    */
   openDatabase?: (databaseId: string) => void
   /**
-   * 인라인 데이터베이스의 미리보기(I-3) — 그 데이터베이스의 첫 뷰를 읽어 본문 안의 작은 표로(`inline-preview.ts`). 못 읽으면 null.
+   * 인라인 데이터베이스의 미리보기(I-3) — 그 데이터베이스의 첫 뷰(탭에서 골랐으면 그 뷰)를 읽어 본문 안의 작은 표로(`inline-preview.ts`). 못 읽으면 null.
    * 없으면(읽기 전용 미리보기 · 검사) 표를 그리지 않는다.
    */
   inlineDatabasePreview?: InlinePreviewSource
@@ -331,7 +331,7 @@ function pageRefNodeView(
 /**
  * database_ref — 인라인 데이터베이스(26번 트랙 I-2 · 정본 §3.5 [보강 I-1]). 하위 페이지 링크와 같은 규칙이다: 이름 · 아이콘은 노드에 없고
  * 권한으로 거른 맵(하위 페이지와 같은 맵 — 서버의 `pageRefLabelsOf` 가 데이터베이스도 싣는다)에서 읽는다. 볼 수 없으면 자리만("접근 권한
- * 없음") · 누르면 데이터베이스 화면으로. 그 아래에 첫 뷰를 바로 쓰는 표로 세우거나(IB-1b — `inline-database-host.ts`), 세울 수 없으면 처음 몇 행을
+ * 없음") · 누르면 데이터베이스 화면으로. 그 아래에 뷰를 바로 쓰는 표로 세우거나(IB-1b — `inline-database-host.ts`), 세울 수 없으면 처음 몇 행을
  * 읽기 전용 표로 그린다(I-3 — 화면에 들 때 읽는다 · `inline-preview.ts`).
  */
 function databaseRefNodeView(
@@ -377,23 +377,27 @@ function databaseRefNodeView(
     box.className = 'blk-database-preview'
     dom.append(box)
     // 이미 읽은 것이 있으면 곧바로 — 맵이 바뀌어 노드 뷰가 다시 만들어질 때 표가 비었다 다시 차지 않게
-    const showKnown = (): void => {
-      const known = source.peek(id)
-      if (known !== undefined) renderInlinePreview(box, known, id, deps)
+    const showKnown = (into: HTMLElement, viewId: string | null): void => {
+      const known = source.peek(id, viewId)
+      if (known !== undefined) renderInlinePreview(into, known, id, deps, viewId)
       else {
-        box.dataset.state = 'loading'
-        box.textContent = '불러오는 중…'
+        into.dataset.state = 'loading'
+        into.textContent = '불러오는 중…'
       }
     }
     if (deps.inlineDatabase !== undefined) {
       // 데이터베이스 화면의 표가 선다(IB-1b) — 표는 이 노드 뷰의 것이 아니라 빌려 온 것이다(`inline-database-host.ts`). 미리보기는 떨어지는 길이다.
       const detach = deps.inlineDatabase.attach(id, {
         box,
-        preview: (live) => {
-          showKnown()
-          void source.load(id).then((preview) => {
-            if (live()) renderInlinePreview(box, preview, id, deps)
+        preview: (into, viewId, live) => {
+          showKnown(into, viewId)
+          void source.load(id, viewId).then((preview) => {
+            if (live()) renderInlinePreview(into, preview, id, deps, viewId)
           })
+        },
+        warm: async (viewId) => {
+          source.invalidate(id)
+          await source.load(id, viewId)
         },
         leave: () => {
           if (selectBlockAt(view, getPos)) view.focus()
@@ -411,7 +415,7 @@ function databaseRefNodeView(
         destroy: detach,
       }
     }
-    showKnown()
+    showKnown(box, null)
     const start = (): void => {
       void source.load(id).then((preview) => renderInlinePreview(box, preview, id, deps))
     }
@@ -429,8 +433,11 @@ function databaseRefNodeView(
   return { dom, stopEvent: () => true, destroy: () => observer?.disconnect() }
 }
 
-/** 미리보기 표를 그린다 — 머리 · 행(제목을 누르면 그 행 페이지) · 더 보기(데이터베이스 화면) · 비었으면 그렇다고 · 못 읽으면 그렇다고. */
-function renderInlinePreview(box: HTMLElement, preview: InlinePreview | null, databaseId: string, deps: NodeViewDeps): void {
+/**
+ * 미리보기 표를 그린다 — 머리 · 행(제목을 누르면 그 행 페이지) · 더 보기(데이터베이스 화면) · 비었으면 그렇다고 · 못 읽으면 그렇다고. 탭에서 고른 뷰의
+ * 것(`viewId` · IB-2a)이면 "더 보기" 는 그리지 않는다 — 그 아래에 그 뷰를 여는 링크가 선다(`inline-database.tsx`).
+ */
+function renderInlinePreview(box: HTMLElement, preview: InlinePreview | null, databaseId: string, deps: NodeViewDeps, viewId: string | null = null): void {
   box.replaceChildren()
   if (preview === null) {
     box.dataset.state = 'error'
@@ -513,7 +520,7 @@ function renderInlinePreview(box: HTMLElement, preview: InlinePreview | null, da
   }
   table.append(thead, tbody)
   box.append(table)
-  if (preview.more) {
+  if (preview.more && viewId === null) {
     const opens = deps.openDatabase !== undefined
     const more = atomLinkElement(opens ? deps.linkHref?.('database', databaseId) : undefined, () => deps.openDatabase?.(databaseId))
     more.className = 'blk-database-more'

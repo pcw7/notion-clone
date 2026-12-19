@@ -3,7 +3,7 @@
  *
  * 정본: 00-canonical-data-model.md §3.5 [보강 I-1] ⑥
  *
- * 편집기의 데이터베이스 참조 노드 뷰가 그리는 작은 표의 모양을 정한다. 데이터는 그 데이터베이스의 **첫 뷰**(탭 순서)의 행 읽기
+ * 편집기의 데이터베이스 참조 노드 뷰가 그리는 작은 표의 모양을 정한다. 데이터는 그 데이터베이스의 **첫 뷰**(탭 순서 · 본문의 탭에서 골랐으면 그 뷰)의 행 읽기
  * (`GET /views/{id}/rows`)가 주는 것 그대로다 — 그 뷰의 필터 · 정렬 · 보이는 열 · 수동 순서를 따른다. 여기서는 그것을 머리와 칸의 글자로만
  * 바꾼다(DOM 을 모른다).
  *
@@ -39,31 +39,32 @@ export type InlinePreview = {
 /** 같은 데이터베이스를 다시 읽지 않는 시간 — 맵이 바뀌어 노드 뷰가 모두 다시 만들어질 때(`setProps({ nodeViews })`) 왕복이 늘지 않게. */
 export const INLINE_PREVIEW_FRESH_MS = 15_000
 
-/** 노드 뷰가 쓰는 미리보기 출처 — 이미 읽은 것(`peek`)과 읽기(`load`). */
+/** 노드 뷰가 쓰는 미리보기 출처 — 이미 읽은 것(`peek`)과 읽기(`load`). `viewId` 는 탭에서 고른 뷰(IB-2a) — 없으면 첫 뷰다. 뷰마다 따로 기억한다. */
 export type InlinePreviewSource = {
   /** 마지막으로 읽은 것 — 다시 만들어진 노드 뷰가 곧바로 그린다(표가 비었다 다시 차지 않게). 읽은 적 없으면 undefined. */
-  readonly peek: (databaseId: string) => InlinePreview | null | undefined
+  readonly peek: (databaseId: string, viewId?: string | null) => InlinePreview | null | undefined
   /** 읽는다 — 방금(`freshMs` 안에) 읽었거나 읽는 중이면 그것을 돌려준다. 실패(null)는 기억하지 않는다(다음에 다시 읽는다). */
-  readonly load: (databaseId: string) => Promise<InlinePreview | null>
-  /** 기억을 버린다 — 잠금을 바꾼 뒤 곧바로 다시 읽게(LO-1). */
+  readonly load: (databaseId: string, viewId?: string | null) => Promise<InlinePreview | null>
+  /** 그 데이터베이스의 기억을 모두 버린다 — 잠금을 바꾼 뒤 곧바로 다시 읽게(LO-1) · 표에서 고친 뒤 다른 뷰를 골랐을 때(IB-2a). */
   readonly invalidate: (databaseId: string) => void
 }
 
 /** 읽기 함수에 짧은 캐시를 씌운다. 페이지(편집기)마다 하나 — 페이지를 다시 열면 새로 읽는다. */
 export function inlinePreviewSource(
-  fetchPreview: (databaseId: string) => Promise<InlinePreview | null>,
+  fetchPreview: (databaseId: string, viewId: string | null) => Promise<InlinePreview | null>,
   now: () => number = Date.now,
   freshMs: number = INLINE_PREVIEW_FRESH_MS,
 ): InlinePreviewSource {
   const entries = new Map<string, { at: number; value: InlinePreview | null | undefined; promise: Promise<InlinePreview | null> }>()
+  const keyOf = (databaseId: string, viewId: string | null): string => `${databaseId} ${viewId ?? ''}`
   return {
-    peek: (databaseId) => entries.get(databaseId)?.value,
+    peek: (databaseId, viewId = null) => entries.get(keyOf(databaseId, viewId))?.value,
     invalidate: (databaseId) => {
-      const hit = entries.get(databaseId)
-      if (hit !== undefined) hit.at = Number.NEGATIVE_INFINITY
+      for (const [key, hit] of entries) if (key.startsWith(keyOf(databaseId, null))) hit.at = Number.NEGATIVE_INFINITY
     },
-    load: (databaseId) => {
-      const hit = entries.get(databaseId)
+    load: (databaseId, viewId = null) => {
+      const key = keyOf(databaseId, viewId)
+      const hit = entries.get(key)
       if (hit !== undefined && now() - hit.at < freshMs) return hit.promise
       // 다시 읽는 동안에도 peek 는 앞의 것을 준다
       const entry: { at: number; value: InlinePreview | null | undefined; promise: Promise<InlinePreview | null> } = {
@@ -71,14 +72,14 @@ export function inlinePreviewSource(
         value: hit?.value,
         promise: Promise.resolve(null),
       }
-      entry.promise = fetchPreview(databaseId)
+      entry.promise = fetchPreview(databaseId, viewId)
         .catch(() => null)
         .then((value) => {
           entry.value = value
           if (value === null) entry.at = Number.NEGATIVE_INFINITY
           return value
         })
-      entries.set(databaseId, entry)
+      entries.set(key, entry)
       return entry.promise
     },
   }
