@@ -55,6 +55,8 @@ import { sameTrail, type BreadcrumbTrail } from '@/lib/block/breadcrumb'
 import type { CommandDeps } from '@/lib/editor/commands'
 import { createEditor, type EditorDeps } from '@/lib/editor/create-editor'
 import { createNodeViews } from '@/lib/editor/node-views'
+import { createInlineDatabaseHost } from '@/lib/editor/inline-database-host'
+import { InlineDatabases } from './inline-databases'
 import { containerAt, findContainerById } from '@/lib/editor/pm-blocks'
 import { isRefNodeName } from '@/lib/editor/schema'
 import { INLINE_PREVIEW_ROWS, inlinePreviewSource } from '@/lib/database/inline-preview'
@@ -528,6 +530,20 @@ export function BodyEditor({
   const boundDocRef = useRef<Y.Doc | null>(null)
   /** 협업 편집기가 돌려준 deps — 노드 뷰를 다시 만들 때 그대로 쓴다(되돌리기 짝이 들어 있다). */
   const editorDepsRef = useRef<EditorDeps | null>(null)
+  /** 본문 안의 표의 자리(IB-1b) — 노드 뷰가 끼우고 `InlineDatabases` 가 세운다. */
+  const [inlineHost] = useState(createInlineDatabaseHost)
+  const redrawPendingRef = useRef(false)
+  /**
+   * 노드 뷰를 모두 다시 만든다(이름 맵이 바뀌었다). 본문 안의 표에 포커스가 있는 동안은 미룬다 — 다시 만들면 표가 옮겨진다(포커스는 지키지만
+   * 조합 중인 글자까지는 장담하지 못한다). 포커스가 표를 떠나면 그때 한다(편집기의 `focusout` · `focusin`).
+   */
+  const redrawNodeViews = useCallback(() => {
+    const view = viewRef.current
+    const deps = editorDepsRef.current
+    if (!view || !deps) return
+    redrawPendingRef.current = inlineHost.focused()
+    if (!redrawPendingRef.current) view.setProps({ nodeViews: createNodeViews(deps) })
+  }, [inlineHost])
 
   /** 접힘 상태 — 문서에 없다(F-01-13). */
   const collapsedRef = useRef<Set<string>>(new Set())
@@ -597,10 +613,8 @@ export function BodyEditor({
       },
     )
     if (!changed) return
-    const view = viewRef.current
-    const deps = editorDepsRef.current
-    if (view && deps) view.setProps({ nodeViews: createNodeViews(deps) })
-  }, [initialPageRefTitles, initialMentionLabels, initialPageIcons, refLabelMaps])
+    redrawNodeViews()
+  }, [initialPageRefTitles, initialMentionLabels, initialPageIcons, refLabelMaps, redrawNodeViews])
   /**
    * 트리가 바뀌면(`nc:tree-changed` — 다른 사람의 이름 · 아이콘 바꾸기 · ST-4) 화면 전체를 다시 읽지 않고 **이 편집기의 이름 맵만** 이미 있는 이름 맵 API 로 받아
    * 합친다(지연 로드 `tree-labels-refresh.ts`). 겹치면 끝난 뒤 한 번 더. 위의 props 합치기는 그대로다(이동 · 다른 다시 읽기).
@@ -618,9 +632,7 @@ export function BodyEditor({
       try {
         const { refreshTreeLabels } = await import('@/lib/editor/tree-labels-refresh')
         const changed = await refreshTreeLabels({ workspaceId, pageId, maps: refLabelMaps() })
-        const view = viewRef.current
-        const deps = editorDepsRef.current
-        if (changed && !stopped && view && deps) view.setProps({ nodeViews: createNodeViews(deps) })
+        if (changed && !stopped) redrawNodeViews()
       } finally {
         busy = false
         if (again && !stopped) {
@@ -635,7 +647,7 @@ export function BodyEditor({
       stopped = true
       window.removeEventListener(TREE_CHANGED_EVENT, on)
     }
-  }, [workspaceId, pageId, refLabelMaps])
+  }, [workspaceId, pageId, refLabelMaps, redrawNodeViews])
   // 머리의 경로 부품이 새 경로를 받으면(ST-5 · `nc:page-trail`) 자기 페이지 것만 breadcrumb 블록에 넘긴다 — 블록이 없는 문서에서도 해가 없다
   useEffect(() => {
     const on = (event: Event) => {
@@ -942,15 +954,13 @@ export function BodyEditor({
       const data = (await res.json()) as { pageRefTitles?: Record<string, string | null>; pageIcons?: Record<string, PageIcon> }
       pageRefTitlesRef.current = new Map(Object.entries(data.pageRefTitles ?? {}))
       mergePageIcons(pageIconsRef.current, Object.keys(data.pageRefTitles ?? {}), data.pageIcons)
-      const view = viewRef.current
-      const deps = editorDepsRef.current
-      if (view && deps) view.setProps({ nodeViews: createNodeViews(deps) })
+      redrawNodeViews()
     } catch {
       // 다음 참조가 도착하면 다시 청한다.
     } finally {
       refreshingTitlesRef.current = false
     }
-  }, [workspaceId, pageId])
+  }, [workspaceId, pageId, redrawNodeViews])
 
   const checkUnknownRefs = useCallback(
     (view: EditorView) => {
@@ -1217,16 +1227,14 @@ export function BodyEditor({
           if (data.databases?.[id]) mentionDatabasesRef.current.add(id)
           else mentionDatabasesRef.current.delete(id)
         }
-        const view = viewRef.current
-        const deps = editorDepsRef.current
-        if (view && deps) view.setProps({ nodeViews: createNodeViews(deps) })
+        redrawNodeViews()
       } catch {
         // 다음 멘션이 도착하면 다시 청한다.
       } finally {
         refreshingLabelsRef.current = false
       }
     },
-    [workspaceId],
+    [workspaceId, redrawNodeViews],
   )
 
   const checkUnknownMentions = useCallback(
@@ -1579,7 +1587,8 @@ export function BodyEditor({
   const selectingRef = useRef(false)
   const syncFormatToolbar = useCallback((view: EditorView) => {
     const frame = frameRef.current
-    const state = view.editable && !selectingRef.current ? formatToolbarState(view.state) : null
+    // 본문 안의 표에 포커스가 있으면 서지 않는다(IB-1b) — 편집기의 선택은 들어오기 전의 것이다
+    const state = view.editable && !selectingRef.current && !inlineHost.focused() ? formatToolbarState(view.state) : null
     if (state === null || !frame) {
       setFormatBar((prev) => (prev === null ? prev : null))
       return
@@ -1600,7 +1609,7 @@ export function BodyEditor({
         ? prev
         : { key, at, state, view },
     )
-  }, [])
+  }, [inlineHost])
 
   /**
    * 닫는다. 블록 수식은 코드 오버레이와 같다 — 돌려줄 때 캐럿을 옮기지 않고, 포커스 없이 열었으면 그 블록을 고른다. **인라인 수식은 캐럿을
@@ -1929,6 +1938,9 @@ export function BodyEditor({
           return null
         }
       }),
+      // 그 자리에 바로 쓰는 표를 세운다(IB-1b) — 골라서 Enter 를 치면 첫 칸으로
+      inlineDatabase: inlineHost,
+      enterInlineDatabase: inlineHost.enter,
       // 인라인 데이터베이스의 구조 잠금(LO-1) — 잠그기 · 풀기. 판정은 서버(구조를 고칠 수 있는 사람) · 끝나면 true
       setDatabaseLock: async (id, locked) => {
         try {
@@ -2085,6 +2097,7 @@ export function BodyEditor({
 
     /** 이 Y.Doc 에 편집기를 붙인다 — 연결이 문서를 버리고 다시 열면 다시 부른다. */
     const bind = (ydoc: Y.Doc): void => {
+      inlineHost.parkAll()
       viewRef.current?.destroy()
       // 코드 블록의 오버레이는 옛 편집기의 화면 좌표로 떠 있다 — 닫는다(쓰는 중이던 캡션은 사라진다 · 드문 경우).
       codeUiRef.current = null
@@ -2146,12 +2159,28 @@ export function BodyEditor({
         selectingRef.current = true
         setFormatBar(null)
       })
+      const redrawPending = (): void => {
+        if (redrawPendingRef.current) setTimeout(redrawNodeViews, 0)
+      }
       view.dom.addEventListener('focusout', (event) => {
+        redrawPending()
         const next = event.relatedTarget
         if (next instanceof Element && next.closest('.blk-format-toolbar')) return
         setFormatBar(null)
       })
-      view.dom.addEventListener('focusin', () => syncFormatToolbar(view))
+      view.dom.addEventListener('focusin', () => {
+        redrawPending()
+        syncFormatToolbar(view)
+      })
+      // 되돌리기가 본문으로 번지지 않게(IB-1b) — 본문 안의 표에 포커스를 두고 Ctrl/Cmd+Z 를 누르면 브라우저는 **편집 호스트를** 되돌린다(칸은
+      // 입력칸이 아니다 · 입력칸은 되돌릴 것이 떨어진 뒤). 편집기에 포커스가 있을 때의 되돌리기는 키맵이 받는다.
+      view.dom.addEventListener(
+        'beforeinput',
+        (event) => {
+          if (event.target === view.dom && event.inputType.startsWith('history') && !view.hasFocus()) event.preventDefault()
+        },
+        true,
+      )
       // 제안 카드(SG-3) — 마크에 올리면 서고 · 마크를 떠나면 잠깐 뒤 접는다(카드로 옮겨 가는 길 · 다른 마크면 그 카드)
       view.dom.addEventListener('mouseover', (event) => hoverSuggestion(view, event))
       view.dom.addEventListener('mouseout', (event) => {
@@ -2507,6 +2536,7 @@ export function BodyEditor({
       */}
       <div ref={frameRef} className="relative -ml-16 pl-16">
         <div ref={mountRef} />
+        <InlineDatabases host={inlineHost} workspaceId={workspaceId} suggesting={suggesting} />
         <BlockGutter
           viewRef={viewRef}
           frameRef={frameRef}

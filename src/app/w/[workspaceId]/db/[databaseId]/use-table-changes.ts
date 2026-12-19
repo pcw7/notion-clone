@@ -29,7 +29,7 @@
  */
 
 import { createContext, createElement, useContext, useEffect, useRef, type ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import { viewOrigin } from '@/lib/database/view-origin'
 

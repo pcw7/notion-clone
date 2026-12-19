@@ -8,7 +8,8 @@
  *   404 `not_found` — 없거나 볼 수 없거나 휴지통의 데이터베이스(가르지 않는다 · uuid 가 아니어도 같다)
  *
  * 판정 · 차례(커서를 먼저)는 `readScreenBundle`. `v` 가 없거나 목록에 없으면 데이터베이스 화면과 같은 규칙으로 기본 뷰를 고른다. 응답은 그 사람의 것이라
- * 어디에도 남기지 않는다(`private, no-store` — offline 라우트와 같다).
+ * 쓸 때마다 다시 묻게 한다(`private, no-cache`). `no-store` 가 아니다 — 화면이 불러 그리는 답이 `no-store` 면 Chrome 이 그 페이지를 뒤로 가기 캐시에
+ * 넣지 않는다(정본 [보강 ST-2] ⑧ FX-17 · IB-1b 부터 본문이 이 길을 부른다).
  */
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
@@ -17,7 +18,7 @@ import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/databases/[databaseId]/screen'>
 
-const PRIVATE = { 'cache-control': 'private, no-store' }
+const PRIVATE = { 'cache-control': 'private, no-cache' }
 
 export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId, databaseId } = await ctx.params

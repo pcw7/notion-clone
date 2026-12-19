@@ -51,6 +51,7 @@ import {
 } from './block-selection.ts'
 import { removeEmptyColumnCommand } from './column-edit.ts'
 import { openEquationCommand } from './equation-block.ts'
+import { enterInlineDatabaseCommand } from './inline-database-enter.ts'
 import { insertInlineEquationCommand, openSelectedInlineEquationCommand, type InlineEquationRef } from './inline-equation.ts'
 import {
   createBlockKeymap,
@@ -107,6 +108,8 @@ export type EditorKeymapDeps = CommandDeps & Pick<ToggleAllDeps, 'setCollapsedAl
   openEquation?: (blockId: string) => void
   /** 인라인 수식의 입력창(Phase 2 1b) — 골라진 인라인 수식의 Enter · Ctrl/Cmd+Shift+E 로 넣은 빈 수식. */
   openInlineEquation?: (ref: InlineEquationRef) => void
+  /** 골라진 데이터베이스 블록의 Enter — 본문 안의 표의 첫 칸으로(IB-1b). 표가 서 있지 않으면 false. */
+  enterInlineDatabase?: (databaseId: string) => boolean
   /** 마지막으로 쓴 색(Phase 2 1e-1) — 없으면 이 브라우저의 기억(`last-color.ts`). 검사가 바꿔 끼운다. */
   lastColor?: () => Color | null
   /**
@@ -165,6 +168,8 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
     Enter: chain(
       ...(deps.openEquation ? [openEquationCommand(deps.openEquation)] : []),
       ...(deps.openInlineEquation ? [openSelectedInlineEquationCommand(deps.openInlineEquation)] : []),
+      // 골라진 데이터베이스 블록이면 본문 안의 표의 첫 칸으로(IB-1b) — 표가 서 있지 않으면 아래로
+      ...(deps.enterInlineDatabase ? [enterInlineDatabaseCommand(deps.enterInlineDatabase)] : []),
       exitBlockSelectionCommand(),
       // 셀 안의 Enter 는 아래 셀(Phase 2 1d) — 블록을 쪼개지 않는다.
       tableEnterCommand(deps.newId),

@@ -1,0 +1,220 @@
+/**
+ * 본문 안의 표의 자리 — 표가 사는 요소 하나를 노드 뷰 사이로 옮긴다 (IB-1b · F-04-14 · 정본 §3.5 [보강 IB-1])
+ *
+ * 노드 뷰는 자주 통째로 다시 만들어진다 — 이름 맵이 바뀌면(`setProps({ nodeViews })`) · 블록을 옮기면 · 협업 문서를 다시 열면. 표를 노드 뷰의 것으로
+ * 두면 그때마다 치던 칸 · 펼친 행 · 불러온 행이 사라진다. 그래서 표는 **데이터베이스마다 하나인 container** 에 살고(React 포털 —
+ * `inline-databases.tsx`), 노드 뷰는 그것을 자기 상자에 끼울 뿐이다. 한 본문에 같은 것이 둘일 수 없다(블록 id 가 곧 데이터베이스 id 다).
+ *
+ * ── 옮기기 ──
+ * 떼었다 붙이면 브라우저가 포커스를 뗀다 — 치던 칸이 닫히고, 이어서 친 글이 본문으로 샌다(재 봤다). 새 노드 뷰의 상자는 편집기가 다 그린 뒤에야
+ * 문서에 붙으므로 container 를 **문서에 붙은 채로** 잠깐 비켜 세웠다가(`park`) 마이크로태스크에서 새 상자로 옮긴다(`settle` — 칠해지기 전이다).
+ * 두 번 다 `moveBefore` 라 포커스 · 글 선택 · 조합 · 가로 스크롤이 그대로다. 그것이 없는 브라우저는 떼는 동안의 포커스 사건을 듣는 이에게 보내지 않고
+ * (표가 편집을 닫지 않게) 붙인 뒤 되돌린다 — 조합만 잃는다.
+ *
+ * ── 모양 ──
+ * `loading` 읽는 중 · `table` 표 · `preview` 떨어지는 길(노드 뷰가 그리는 읽기 전용 미리보기 — 아직 못 그리는 뷰 · 그룹 · 읽기 실패).
+ *
+ * React 를 모른다(`node-views.ts` 와 같다). ⚠ 브라우저에서만 돈다(`document` 를 쓴다 — 만들기만은 서버 렌더에서도 된다).
+ */
+
+export type InlineDatabaseMode = 'loading' | 'table' | 'preview'
+
+/** 노드 뷰가 주는 자리. */
+export type InlineDatabaseSlot = {
+  readonly box: HTMLElement
+  /** 읽기 전용 미리보기를 이 상자에 그린다 — 늦게 온 답은 `live()` 가 거짓이면 그리지 않는다(그사이 표가 섰거나 다른 노드 뷰가 받았다). */
+  readonly preview: (live: () => boolean) => void
+  /** 이 블록을 고르고 편집기로 돌아간다. */
+  readonly leave: () => void
+}
+
+/** React 가 세울 것 하나 — 화면에 한 번이라도 든 데이터베이스. */
+export type InlineDatabaseEntry = { readonly id: string; readonly container: HTMLElement; readonly visible: boolean }
+
+export type InlineDatabaseHost = {
+  /** 노드 뷰가 섰다 — 돌려준 함수는 그 노드 뷰가 사라질 때 부른다. */
+  attach(id: string, slot: InlineDatabaseSlot): () => void
+  /** 편집기를 통째로 버리고 다시 만들기 바로 앞 — 표들을 비켜 세운다(편집기가 DOM 을 먼저 떼고 노드 뷰에 알린다). */
+  parkAll(): void
+  /** 지금 포커스가 본문 안의 표에 있는가. */
+  focused(): boolean
+  /** 표의 첫 칸으로 들어간다 — 표가 서 있지 않으면(읽는 중 · 미리보기) false. */
+  enter(id: string): boolean
+  /** 표에서 나와 그 블록을 고른다. */
+  leave(id: string): void
+  /** React 쪽이 정한 모양을 그린다. */
+  show(id: string, mode: InlineDatabaseMode): void
+  subscribe(listener: () => void): () => void
+  entries(): readonly InlineDatabaseEntry[]
+}
+
+type Entry = {
+  readonly id: string
+  readonly container: HTMLElement
+  slot: InlineDatabaseSlot | null
+  mode: InlineDatabaseMode
+  /** 화면에 한 번이라도 들었다 — 그때부터 React 가 세운다(04 F-04-14 *"뷰포트 진입 시에만 쿼리"*). */
+  seen: boolean
+  visible: boolean
+  observer: IntersectionObserver | null
+  /** 비켜 세운 자리 · 그때의 높이 · 포커스 되돌리기 — 옮기는 중에만 있다. */
+  parked: { readonly lot: HTMLElement; readonly height: number; readonly restore: () => void } | null
+}
+
+const FOCUS_EVENTS = ['blur', 'focusout', 'focus', 'focusin'] as const
+
+/** 붙어 있는 자리끼리는 상태를 지키며 옮긴다(머리말). `moveBefore` 는 떼어진 노드 · 떼어진 부모에는 던진다. */
+function move(container: HTMLElement, parent: HTMLElement & { moveBefore?: (node: Node, child: Node | null) => void }): void {
+  if (parent.moveBefore !== undefined && container.isConnected && parent.isConnected) {
+    parent.moveBefore(container, null)
+    return
+  }
+  const hush = (event: Event): void => event.stopImmediatePropagation()
+  for (const type of FOCUS_EVENTS) window.addEventListener(type, hush, true)
+  parent.append(container)
+  for (const type of FOCUS_EVENTS) window.removeEventListener(type, hush, true)
+}
+
+/** 포커스 · 글 선택 · 가로 스크롤을 적어 둔다 — 돌려준 함수가 잃은 것만 되돌린다. */
+function remember(container: HTMLElement): () => void {
+  const active = document.activeElement
+  const focused = active instanceof HTMLElement && container.contains(active) ? active : null
+  const field = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement ? focused : null
+  // 날짜 같은 입력칸은 글 선택이 없다(null)
+  const from = field?.selectionStart ?? null
+  const to = field?.selectionEnd ?? null
+  const scrolled = [...container.querySelectorAll<HTMLElement>('[data-testid="db-table-scroll"]')].map((el) => ({ el, left: el.scrollLeft }))
+  return () => {
+    for (const { el, left } of scrolled) if (el.scrollLeft !== left) el.scrollLeft = left
+    if (focused === null || document.activeElement === focused) return
+    focused.focus({ preventScroll: true })
+    if (field !== null && from !== null) field.setSelectionRange(from, to ?? from)
+  }
+}
+
+export function createInlineDatabaseHost(): InlineDatabaseHost {
+  const all = new Map<string, Entry>()
+  const listeners = new Set<() => void>()
+  let snapshot: readonly InlineDatabaseEntry[] = []
+
+  const emit = (): void => {
+    snapshot = [...all.values()].filter((e) => e.seen).map(({ id, container, visible }) => ({ id, container, visible }))
+    for (const listener of listeners) listener()
+  }
+
+  const create = (id: string): Entry => {
+    const container = document.createElement('div')
+    container.className = 'blk-inline-db'
+    // 없으면 빈 자리를 누를 때 포커스가 편집 호스트로 튀어, 이어서 친 글이 본문에 들어간다(재 봤다)
+    container.tabIndex = -1
+    const entry: Entry = { id, container, slot: null, mode: 'loading', seen: false, visible: false, observer: null, parked: null }
+    all.set(id, entry)
+    return entry
+  }
+
+  /** 지금 모양을 지금 상자에. */
+  const paint = (entry: Entry): void => {
+    const { slot, container, mode } = entry
+    if (slot === null) return
+    const { box } = slot
+    if (mode === 'preview') {
+      slot.preview(() => entry.slot === slot && entry.mode === 'preview')
+      return
+    }
+    box.dataset.state = mode === 'table' ? 'ready' : 'loading'
+    for (const child of [...box.childNodes]) if (child !== container) child.remove()
+    if (mode === 'loading') box.prepend('불러오는 중…')
+    if (container.parentNode !== box) move(container, box)
+  }
+
+  const park = (entry: Entry): void => {
+    const { container } = entry
+    if (entry.parked !== null || !container.isConnected) return
+    const lot = document.createElement('div')
+    // 폭이 달라지면 그 사이에 잰 자리에서 가로 스크롤이 잘린다 — 같은 폭으로 세운다
+    lot.style.cssText = `position:absolute;top:0;left:0;width:${container.offsetWidth}px`
+    document.body.append(lot)
+    entry.parked = { lot, height: container.offsetHeight, restore: remember(container) }
+    move(container, lot)
+  }
+
+  const settle = (entry: Entry): void => {
+    const { parked, slot } = entry
+    if (parked === null || slot === null) return
+    entry.parked = null
+    paint(entry)
+    slot.box.style.minHeight = ''
+    parked.restore()
+    parked.lot.remove()
+  }
+
+  const drop = (entry: Entry): void => {
+    all.delete(entry.id)
+    entry.parked?.lot.remove()
+    emit()
+  }
+
+  const watch = (entry: Entry, box: HTMLElement): void => {
+    entry.observer?.disconnect()
+    entry.observer = new IntersectionObserver((records) => {
+      const visible = records[records.length - 1]?.isIntersecting === true
+      if (visible === entry.visible) return
+      entry.visible = visible
+      entry.seen ||= visible
+      if (entry.seen) emit()
+    })
+    entry.observer.observe(box)
+  }
+
+  return {
+    attach: (id, slot) => {
+      const entry = all.get(id) ?? create(id)
+      // 옛 상자에 있으면 편집기가 곧 그 상자를 떼어 낸다 — 먼저 비켜 세우고, 새 상자가 붙은 뒤 옮긴다
+      park(entry)
+      entry.slot = slot
+      watch(entry, slot.box)
+      if (entry.parked === null) paint(entry)
+      else {
+        // 그사이 문서가 짧아져 화면이 튀지 않게 높이를 잡아 둔다
+        slot.box.style.minHeight = `${entry.parked.height}px`
+        queueMicrotask(() => settle(entry))
+      }
+      return () => {
+        // 새 노드 뷰가 먼저 받았다 — 할 일이 없다
+        if (entry.slot !== slot) return
+        park(entry)
+        entry.slot = null
+        entry.observer?.disconnect()
+        // 같은 자리에서 곧 다시 만들어지지 않으면(블록이 지워졌다) 내린다
+        setTimeout(() => {
+          if (entry.slot === null && all.get(id) === entry) drop(entry)
+        }, 0)
+      }
+    },
+    parkAll: () => {
+      for (const entry of all.values()) park(entry)
+    },
+    focused: () => document.activeElement?.closest('.blk-inline-db') != null,
+    enter: (id) => {
+      const entry = all.get(id)
+      if (entry === undefined || entry.mode !== 'table') return false
+      // 첫 칸 · 행이 없으면 "새로 만들기" · 그것도 없으면(볼 수만 있다) 자리. 표의 roving tabindex 를 따르지 않는다 — 그쪽은 마지막에 본 칸이다
+      const cell = entry.container.querySelector<HTMLElement>('[data-testid="db-table"] td[data-cell="0:0"]') ?? entry.container.querySelector<HTMLElement>('[data-testid="db-add-row"]')
+      ;(cell ?? entry.container).focus()
+      return true
+    },
+    leave: (id) => all.get(id)?.slot?.leave(),
+    show: (id, mode) => {
+      const entry = all.get(id)
+      if (entry === undefined) return
+      entry.mode = mode
+      // 옮기는 중이면 새 상자에 놓을 때 이 모양으로 그린다
+      if (entry.parked === null) paint(entry)
+    },
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    entries: () => snapshot,
+  }
+}
