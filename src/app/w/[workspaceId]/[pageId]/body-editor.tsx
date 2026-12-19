@@ -518,6 +518,8 @@ export function BodyEditor({
   /** 연결이 올라갔을 때(PU-1) 서버가 그리는 것을 다시 받는다 — 협업 연결을 만드는 효과가 router 에 매이지 않게 ref 로. */
   const refreshRef = useRef(() => router.refresh())
   refreshRef.current = () => router.refresh()
+  /** 이 내림은 닫힘(`onDowngraded`)이 알려 이미 다시 받는 중이다 — 고칠 수 있는 연결로 붙으면 풀린다. */
+  const downgradeToldRef = useRef(false)
   const mountRef = useRef<HTMLDivElement | null>(null)
   /** 블록 핸들의 좌표 기준. 에디터 DOM 이 아니라 그 바깥 틀이다(`block-gutter.tsx`). */
   const frameRef = useRef<HTMLDivElement | null>(null)
@@ -755,11 +757,13 @@ export function BodyEditor({
   /**
    * 그린 화면은 고칠 수 있다는데 연결은 읽기 전용이다(PU-2 의 빈틈) — 화면을 그린 뒤 **첫 연결이 붙기 전에** 잠기거나 권한이 내려가면 첫 인증이 바로
    * 읽기 전용이라 닫힘이 없고, 닫힘에 매인 `onDowngraded` 가 오지 않는다. 어긋난 동안 한 번만 다시 받는다(받은 화면이 `canEdit` 를 고친다).
+   * 닫힘이 와서 이미 다시 받는 중이면 부르지 않는다 — 겹친 다시 그리기는 떠나는 이동에 끊긴다.
    */
   const drawnTooOpen = canEdit && link.readOnly === true
   useEffect(() => {
-    if (drawnTooOpen) refreshRef.current()
-  }, [drawnTooOpen])
+    if (link.readOnly === false) downgradeToldRef.current = false
+    if (drawnTooOpen && !downgradeToldRef.current) refreshRef.current()
+  }, [drawnTooOpen, link.readOnly])
   /** 물을 때마다 판단한다 — `createEditor` 가 이 함수를 그대로 쓴다. */
   const editableRef = useRef(editable)
   editableRef.current = editable
@@ -2259,7 +2263,9 @@ export function BodyEditor({
         },
         // 권한이 내려갔다(PU-2) — 편집기는 바로 읽기 전용이 되고, 서버가 그리는 것(머리의 "잠김" · 잠금 배너)은 다시 받아야 선다
         onDowngraded: () => {
-          if (!disposed) refreshRef.current()
+          if (disposed) return
+          downgradeToldRef.current = true
+          refreshRef.current()
         },
         onDiscarded: (discarded: DiscardedDoc) => {
           if (!discarded.unconfirmed) return

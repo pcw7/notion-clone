@@ -5064,7 +5064,10 @@ async function main() {
         await waitFor(`!!document.querySelector('[data-testid="page-locked"]') && ${BANNER}.includes('잠긴 페이지입니다')`, 15000),
         await evaluate(BANNER))
       check('그동안 창의 표지가 그대로다 — 한 번도 다시 열리지 않았다', (await evaluate(`window.__pu2Mark`)) === 'still-here')
+      // 풀면 화면이 다시 받는다(PU-1) — 그것이 끝난 뒤에 떠난다(떠나는 이동이 받던 렌더를 끊지 않게)
       await fetch(`${pagesUrl}/${doc}/lock`, { method: 'DELETE', headers: as })
+      await waitFor(`${EDITABLE} && !document.querySelector('[data-testid="page-locked"]') && !${BANNER}.includes('잠긴 페이지입니다')`, 15000)
+      await sleep(500)
 
       // 그린 뒤 첫 연결이 붙기 전에 잠긴다 — 첫 인증이 바로 읽기 전용이라 닫힘(`forbidden`)이 없다. 소켓이 보내는 것을 붙잡아 그 차례를 만든다
       // (전체 판 936c4ab 에서 우연히 이 차례가 되어 떨어졌다 — 40번에 4번)
@@ -5083,7 +5086,10 @@ async function main() {
         await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
       }
 
+      // 풀면 화면이 다시 받는다(PU-1) — 그것이 끝난 뒤에 떠난다(떠나는 이동이 받던 렌더를 끊지 않게)
       await fetch(`${pagesUrl}/${doc}/lock`, { method: 'DELETE', headers: as })
+      await waitFor(`${EDITABLE} && !document.querySelector('[data-testid="page-locked"]') && !${BANNER}.includes('잠긴 페이지입니다')`, 15000)
+      await sleep(500)
       await fetch(`${pagesUrl}/${doc}`, { method: 'DELETE', headers: authed })
       await sleep(1000)
     } catch (thrown) { await sectionThrew(thrown) } }
@@ -40782,9 +40788,14 @@ async function main() {
       const page = (await (await fetch(pagesUrl, { method: 'POST', headers: authed, body: JSON.stringify({ title }) })).json()).page.id
       const ACTION = (id) => `[data-testid="command-action"][data-action="${id}"]`
       const TITLE = 'input[aria-label="페이지 제목"]'
+      let presses = 0
       const palette = async (text) => {
-        await key('k', MOD)
-        await waitFor(`document.activeElement === document.querySelector('[data-testid="search-input"]')`, 5000)
+        // 단축키는 레이아웃의 효과가 듣는다 — 제목 칸이 살아난 뒤에도 아직 붙지 않았을 수 있다(열에 두셋 · 이전 빌드도 같다). 열릴 때까지 다시 누른다
+        for (let i = 0; i < 6; i += 1) {
+          await key('k', MOD)
+          presses += 1
+          if (await waitFor(`document.activeElement === document.querySelector('[data-testid="search-input"]')`, 1000)) break
+        }
         await typeText(text)
       }
       const label = (id) => evaluate(`document.querySelector('${ACTION(id)}')?.querySelector('span')?.textContent ?? null`)
@@ -40806,7 +40817,7 @@ async function main() {
       await waitFor(`!!document.querySelector('${ACTION('toggle-favorite')}')`, 3000)
       const after = await label('toggle-favorite')
       check('★ 즐겨찾기 — "즐겨찾기에 넣기" 로 넣으면 서버에도 · 다시 열면 이름이 "즐겨찾기에서 빼기"', before === '즐겨찾기에 넣기' && saved && after === '즐겨찾기에서 빼기',
-        JSON.stringify({ before, saved, after }))
+        JSON.stringify({ before, saved, after, presses }))
       await key('Enter')
       let removed = false
       for (let i = 0; i < 40 && !removed; i += 1) { removed = !(await favorited()); if (!removed) await sleep(100) }
