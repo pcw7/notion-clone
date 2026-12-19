@@ -805,7 +805,9 @@ async function renderView({
   // 첫 화면과 함께 내려준다 — 마운트 뒤에 받으면 칩이 빈 채로 한 번 그려졌다가 채워진다. 그 뒤에 온 행("더 보기")의 것은
   // 화면이 `POST /relation-labels` 로 받는다.
   const relationPropertyIds = visibleColumns.filter((c) => c.type === 'relation').map((c) => c.propertyId)
-  const firstRows = tablePage !== null ? tablePage.value.rows : groups.flatMap((g) => g.rows)
+  // 캘린더(CC-1)는 그 달의 행 — 카드에 보이는 속성의 이름 · 값을 같은 길로 준비한다(보이는 속성에 그 종류가 없으면 아래에서 읽지 않는다)
+  const calendarRows = calendarPage !== null && calendarPage.ok ? calendarPage.value.rows : null
+  const firstRows = tablePage !== null ? tablePage.value.rows : (calendarRows ?? groups.flatMap((g) => g.rows))
   // 피크의 이전 · 다음 행(8n-3a · 정본 §3.6 [보강] 페이지 열기 모드 ⑦) — 이 화면이 그린 행의 순서(첫 페이지 · 보드는 그룹 차례대로 · 캘린더는
   // 그 달의 행). 그 순서에 없는 행(검색 · 필터에 빠졌다 · "더 보기" 뒤 · 펼친 하위 항목)이면 둘 다 없다.
   const drawnOrder = (calendarPage !== null && calendarPage.ok
@@ -848,7 +850,7 @@ async function renderView({
   // `POST /rollup-values` 로 받는다(`use-rollup-values.ts`). 보드 · 갤러리의 카드 배지도 이 값으로 선다(10n-33) — 보드는 열마다 첫 페이지라
   // 한 번에 물을 수 있는 수(`MAX_ROLLUP_ROWS`)를 넘을 수 있다 — 넘는 것은 화면이 묻는다(답에 없는 행은 아직 묻지 않은 행이다).
   const computed =
-    (tablePage === null && !isBoard) || !visibleColumns.some((c) => c.type === 'rollup')
+    (tablePage === null && !isBoard && calendarRows === null) || !visibleColumns.some((c) => c.type === 'rollup')
       ? null
       : await computeRollups(ctx, view.value.dataSourceId, firstRows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id))
   const rollupValues = computed !== null && computed.ok ? computed.value : EMPTY_ROLLUP_PAGE
@@ -1184,6 +1186,12 @@ async function renderView({
             datePropertyName={columns.find((c) => c.propertyId === calendarPage.value.datePropertyId)?.name}
             titlePropertyId={columns.find((c) => c.type === 'title')?.propertyId ?? null}
             rows={calendarPage.value.rows.map(rowJson)}
+            columns={visibleColumns}
+            relationLabels={relation.labels}
+            relationIcons={relation.icons}
+            peopleNames={peopleNames}
+            rollupValues={rollupValues}
+            formulaPlan={formulaPlan}
             undated={calendarPage.value.undated}
             truncated={calendarPage.value.truncated}
             access={contentAccess}

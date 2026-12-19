@@ -24,6 +24,7 @@ import type { ViewColumn } from '@/lib/database/view'
 import { isAutoMetaType, isEmptyValue, readRelationValue } from '@/lib/database/property-types'
 import { cellText, readCell } from '@/lib/database/cell-format'
 import { formatUniqueId } from '@/lib/database/unique-id-format'
+import { badgeShown } from '@/lib/database/card-badge-shown'
 import { showsRollupBadge, type RollupPage } from '@/lib/database/rollup-functions'
 import { formulaBadgeCell } from '@/lib/database/formula-plan'
 import type { FormulaValue } from '@/lib/formula/formula'
@@ -67,6 +68,8 @@ export function CardBadges({
   return (
     <>
       {columns.map((column) => {
+        // 서는가의 판정은 한 곳이다(`badgeShown` — 캘린더가 카드 높이를 그리기 전에 같은 함수로 센다 · CC-1). 아래의 빈 값 검사는 TS 좁히기용이다.
+        if (!badgeShown(row, column, { relationLabels, rollups, formulaValues, formulaErrors, hasButton: button !== undefined })) return null
         if (column.type === 'relation') {
           const related = readRelationValue(row.properties[column.propertyId])
           if (related.count === 0) return null

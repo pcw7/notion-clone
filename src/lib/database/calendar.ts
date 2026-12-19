@@ -302,6 +302,51 @@ export function layoutWeek(
   return { placed, hidden }
 }
 
+// ── 카드의 속성 줄 (CC-1) ───────────────────────────────────────────────
+
+/** 막대 한 줄(제목)의 높이(px) · 속성 한 줄의 높이(px). 속성이 없으면 줄 높이는 `CARD_LANE_PX` 그대로다. */
+export const CARD_LANE_PX = 22
+export const CARD_LINE_PX = 18
+/** 카드마다 그리는 속성 줄의 상한 — 월 보기 3 · 주 보기 6. 넘으면 마지막 줄 끝에 "+N". */
+export const CARD_MAX_LINES: Readonly<Record<CalendarRange, number>> = { month: 3, week: 6 }
+
+/**
+ * 카드의 속성 줄 — 서는 배지 `shown` 개를 `cap` 줄까지 그린다. 넘친 수 `more` 는 마지막 줄 끝에 "+N" 으로 단다.
+ * `cap` 이 0 이하이거나 `shown` 이 0 이면 줄도 넘침도 없다.
+ */
+export function cardLines(shown: number, cap: number): { readonly lines: number; readonly more: number } {
+  const limit = Math.max(0, cap)
+  const count = Math.max(0, shown)
+  const lines = Math.min(count, limit)
+  return { lines, more: count - lines }
+}
+
+/**
+ * 한 주의 줄(lane)마다 높이와 위쪽 자리 — **줄마다 그 줄에 놓인 카드 중 가장 높은 것**의 높이를 쓴다(여러 날에 걸친 카드도 같다). 카드가
+ * 놓이지 않은 줄은 속성이 없는 줄의 높이(`lanePx`)다. `tops[i]` 는 앞 줄들의 높이 합 · `total` 은 `laneCount` 줄 전체의 높이다.
+ * 어느 줄에 서는가는 `layoutWeek` 가 정하고 여기서는 바꾸지 않는다.
+ */
+export function laneTops(
+  placed: readonly { readonly id: string; readonly lane: number }[],
+  linesOf: (id: string) => number,
+  laneCount: number,
+  lanePx: number = CARD_LANE_PX,
+  linePx: number = CARD_LINE_PX,
+): { readonly tops: readonly number[]; readonly heights: readonly number[]; readonly total: number } {
+  const heights: number[] = Array.from({ length: Math.max(0, laneCount) }, () => lanePx)
+  for (const p of placed) {
+    if (p.lane < 0 || p.lane >= heights.length) continue
+    heights[p.lane] = Math.max(heights[p.lane]!, lanePx + Math.max(0, linesOf(p.id)) * linePx)
+  }
+  const tops: number[] = []
+  let sum = 0
+  for (const h of heights) {
+    tops.push(sum)
+    sum += h
+  }
+  return { tops, heights, total: sum }
+}
+
 // ── 끌어 옮기기 (2g-3) ──────────────────────────────────────────────────
 
 /**
