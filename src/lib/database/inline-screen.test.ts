@@ -1,9 +1,10 @@
 /**
- * 본문 안의 표에 줄 데이터 — 순수 (IB-1a · F-04-14 · 정본 §3.5 [보강 IB-1])
+ * 본문 안의 표에 줄 데이터 — 순수 (IB-1a · IB-2b · F-04-14 · 정본 §3.5 [보강 IB-1])
  *
  *   ① 화면이 표에 넘기며 하던 손질(보이는 컬럼의 목록 모양 · 행의 JSON · 고정 경계)이 한 함수다
  *   ② 결과는 `JSON.stringify` → `JSON.parse` 로 같다 — Map · Set · Date · bigint · undefined 열쇠가 없다(relation · 사람 · rollup · 수식 · 빈 값 · 하위 항목 본보기)
  *   ③ 타입: 표의 props 와 맞물린다 — 표에 필수 props 가 늘면(이 Pick 에 없으면) 아래 컴파일 검사가 떨어진다
+ *   ④ 그룹 덩이 — 재료는 평평한 표와 같은 것 하나 · 행과 커서는 그룹마다 · 왕복이 같다 · ⑤ 그룹으로 그릴 것이 아니면 null
  *
  * 반사실: `rows` 를 `rowJson` 없이 그대로 두면 ② 가(Date), `frozenEdge` 를 빼면 ① 이, `peekBase` 같은 주소를 싣는 순간 ③ 이 실패한다.
  */
@@ -12,7 +13,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { DatabaseTable } from '@/app/w/[workspaceId]/db/[databaseId]/database-table'
-import { inlineScreenJson, type InlineTableProps } from './inline-screen.ts'
+import { inlineGroupedJson, inlineScreenJson, type InlineTableProps } from './inline-screen.ts'
 
 // ── ③ 타입 시험 — 컴파일에서만 돈다(`npm run typecheck`) ──
 type TableProps = Parameters<typeof DatabaseTable>[0]
@@ -119,6 +120,39 @@ test('② JSON 왕복이 같다 — relation · 사람 · rollup · 수식 · �
   // 본보기가 정말 그 모양들을 담고 있다(빈 본보기가 통과하지 않게)
   assert.ok(out.subItems !== null && out.subItems !== undefined)
   assert.ok(JSON.stringify(out).includes('"p_people"') && JSON.stringify(out).includes('"p_roll"') && JSON.stringify(out).includes('"p_empty":null'))
+})
+
+const groupedScreen = {
+  ...(screen as object),
+  isGroupedRows: true,
+  board: { ok: true, value: {} },
+  groupProperty: { propertyId: 'p_stage', name: '단계', type: 'select', canAdd: true },
+  groups: [
+    { key: 'o1', label: '진행 중', color: 'blue', count: 12, hasMore: true, nextCursor: 'g1', calculation: 3, rows: [{ id: 'r1', title: '부모', properties: {} }] },
+    { key: 'none', label: '값 없음', color: null, count: 0, hasMore: false, nextCursor: null, calculation: null, rows: [] },
+  ],
+  groupCalculation: { propertyId: 'p_roll', propertyName: '합', fn: 'sum' },
+  groupColumnCalculations: { o1: { p_roll: { function: 'sum', value: 2 } } },
+}
+
+test('④ ★ 그룹 — 덩이의 재료는 평평한 표와 같은 것 하나이고, 행 · 커서는 그룹마다다 · 왕복이 같다', () => {
+  const out = inlineGroupedJson('ws1', view as never, groupedScreen as never)
+  assert.ok(out !== null)
+  assert.deepEqual(Object.keys(out).sort(), ['calculation', 'columnCalculations', 'groups', 'property', 'table'])
+  const flat = inlineScreenJson('ws1', view as never, pageOf(false, null), screen) as Record<string, unknown>
+  // 평평한 표의 재료에서 행에 딸린 다섯을 뺀 것이 덩이의 재료다 — 한쪽만 늘면 여기서 떨어진다
+  const material = Object.fromEntries(Object.entries(flat).filter(([key]) => !['rows', 'hasMore', 'nextCursor', 'subItems', 'calculations'].includes(key)))
+  assert.deepEqual(out.table, material)
+  assert.deepEqual(out.groups.map((g) => [g.key, g.rows.length, g.nextCursor]), [['o1', 1, 'g1'], ['none', 0, null]])
+  assert.deepEqual(out.columnCalculations, { o1: { p_roll: { function: 'sum', value: 2 } } })
+  assert.deepEqual(JSON.parse(JSON.stringify(out)), out)
+})
+
+test('⑤ 그룹으로 그릴 것이 아니면 null — 그룹이 없다 · 그룹 속성이 지워졌다(not_grouped)', () => {
+  const none = { ...groupedScreen, isGroupedRows: false, board: null, groupProperty: null, groups: [] }
+  assert.equal(inlineGroupedJson('ws1', view as never, none as never), null)
+  const gone = { ...groupedScreen, board: { ok: false, reason: 'not_grouped' }, groupProperty: null, groups: [] }
+  assert.equal(inlineGroupedJson('ws1', view as never, gone as never), null)
 })
 
 test('③ Date 가 남으면 왕복이 깨진다 — 시험이 그것을 잡는다(반사실)', () => {

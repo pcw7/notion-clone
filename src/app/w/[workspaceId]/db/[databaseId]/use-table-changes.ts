@@ -39,10 +39,14 @@ import { viewOrigin } from '@/lib/database/view-origin'
  *
  * 본문 안의 표(IB-1c)는 같은 까닭으로 **한 페이지에 하나만** 켠다 — `off` 로 켜고 끈다(화면은 그대로 서 있다). 켜진 화면이 받은 신호는
  * `onSignal` 로도 알린다(같은 소스를 보는 옆 표가 구독 없이 따라오는 길).
+ *
+ * `nudge` 는 꺼진 화면에 바깥이 대신 전하는 신호다(IB-2b) — 값이 바뀌면 구독이 받은 "바뀌었다"와 같이 친다. 그룹 덩이는 제 커서 뒤의 델타를 한 번
+ * 물어 그 자리에서 맞춘다(불러 둔 행 · 조건 밖으로 남긴 행이 그대로다). 켜져 있으면 구독이 이미 맞추므로 전하지 않는다.
  */
-const Switch = createContext<{ readonly off: boolean; readonly onSignal?: () => void } | null>(null)
-export function WithoutTableChanges({ off = true, onSignal, children }: { readonly off?: boolean; readonly onSignal?: () => void; readonly children: ReactNode }) {
-  return createElement(Switch.Provider, { value: { off, onSignal } }, children)
+type SwitchValue = { readonly off: boolean; readonly onSignal?: () => void; readonly nudge?: number }
+const Switch = createContext<SwitchValue | null>(null)
+export function WithoutTableChanges({ off = true, onSignal, nudge, children }: Partial<SwitchValue> & { readonly children: ReactNode }) {
+  return createElement(Switch.Provider, { value: { off, onSignal, nudge } }, children)
 }
 
 /**
@@ -192,6 +196,15 @@ export function useTableChanges(
       source?.close()
     }
   }, [workspaceId, dataSourceId, enabled, off, switched])
+
+  // 꺼진 동안 바깥이 전하는 신호(IB-2b) — 켜진 동안 바뀐 값도 본 것으로 친다(꺼질 때 되풀이하지 않게)
+  const nudge = control?.nudge
+  const nudged = useRef(nudge)
+  useEffect(() => {
+    if (nudge === nudged.current) return
+    nudged.current = nudge
+    if (enabled && off) latest.current.onChanged({ cursor: null, reconnect: true })
+  }, [nudge, enabled, off])
 }
 
 /**

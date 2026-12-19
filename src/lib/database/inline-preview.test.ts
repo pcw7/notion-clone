@@ -9,12 +9,13 @@
  *   ④ 행을 여는 칸은 제목 열 — 맨 앞이 아니어도
  *   ⑤ ★ 출처의 캐시 — 방금 읽은 것은 다시 읽지 않는다 · 시간이 지나면 다시 · 실패는 기억하지 않는다 · 다시 읽는 동안 앞의 것을 보여 준다
  *   ⑥ ★ 탭에서 고른 뷰(IB-2a) — 뷰마다 따로 기억하고 버리기는 모두
+ *   ⑦ ★ 그룹마다 처음 읽는 행 수(IB-2b) — 그룹이 많으면 준다 · 한 행은 선다
  */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { INLINE_PREVIEW_COLUMNS, INLINE_PREVIEW_ROWS, inlinePreviewSource, type InlinePreview } from './inline-preview.ts'
+import { INLINE_PREVIEW_COLUMNS, INLINE_PREVIEW_ROWS, inlineGroupRows, inlinePreviewSource, type InlinePreview } from './inline-preview.ts'
 import { inlinePreviewOf } from './inline-preview-rows.ts'
 import type { RowJson } from './http.ts'
 import type { ViewColumn } from './view-columns.ts'
@@ -176,6 +177,12 @@ test('⑥ ★ 탭에서 고른 뷰(IB-2a) — 뷰마다 따로 기억한다 · i
   await source.load('db', '보드')
   await source.load('db2', '보드')
   assert.deepEqual(calls.slice(3), [['db', null], ['db', '보드']], '다른 데이터베이스의 기억은 그대로다')
+})
+
+test('⑦ ★ 그룹마다 처음 읽는 행 수(IB-2b) — 열 그룹까지 10행 · 많으면 준다 · 아무리 많아도 한 행은 선다', () => {
+  assert.deepEqual([0, 1, 10].map(inlineGroupRows), [INLINE_PREVIEW_ROWS, INLINE_PREVIEW_ROWS, INLINE_PREVIEW_ROWS])
+  assert.deepEqual([11, 20, 50, 100].map(inlineGroupRows), [9, 5, 2, 1])
+  assert.deepEqual([101, 5000].map(inlineGroupRows), [1, 1], '그룹을 몰래 비우지 않는다')
 })
 
 test('⑤ 읽기 함수가 던져도 null — 노드 뷰가 "불러오지 못했습니다" 를 그린다', async () => {

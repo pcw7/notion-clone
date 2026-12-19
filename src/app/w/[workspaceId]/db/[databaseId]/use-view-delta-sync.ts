@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import { afterDelta, afterFullRead, createSyncLedger, fullReadCursor, noteSignal, strongerSync, type SyncMode } from '@/lib/database/delta-merge'
 import { noteSync, syncStatsOf, useRenderedChangeCursor, useTableChanges, type SyncStats } from './use-table-changes'

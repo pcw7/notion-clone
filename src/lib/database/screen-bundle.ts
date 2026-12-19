@@ -9,8 +9,8 @@
  * 그다음 데이터베이스 → 뷰 목록 → 뷰 → 잠금 → 준비.
  *
  * ── 답 ──
- * `ok`          표 · 목록이고 그룹이 없다 — `table`(표의 props 중 데이터)과 `contentKey`.
- * `unsupported` 그 밖의 뷰 종류(`view_type`) · 그룹이 걸린 표(`grouped`) — 아직 본문 안에서 그리지 않는다(IB-2 · IB-5). **행을 읽지 않는다.**
+ * `ok`          표 · 목록 — `contentKey` 와 모양(`shape`)마다의 재료 하나(화면 부품의 props 중 데이터): `table` 평평한 표 · `grouped` 그룹마다 한 덩이(IB-2b).
+ * `unsupported` 그 밖의 뷰 종류(`view_type`) — 아직 본문 안에서 그리지 않는다(IB-5). **행을 읽지 않는다.**
  * `no_views`    뷰가 하나도 남지 않았다(연결한 원본이 휴지통 등 — 되살리면 다시 선다).
  * `no_access`   고른 뷰(또는 열 수 있는 뷰가 하나도 없는 그릇)의 원본을 이 사람이 볼 수 없다 — 데이터베이스 화면의 "접근 권한 없음"과 같다. 머리의
  *               이름 · 뷰 목록은 그릇의 것이고 원본의 이름 · 컬럼 · 행은 싣지 않는다.
@@ -27,8 +27,8 @@ import { isUuid } from '../ids.ts'
 import { currentChangeCursor } from './change-log.ts'
 import { getDatabase } from './database.ts'
 import { todayIn } from './date-group.ts'
-import { inlineScreenJson, type InlineTableProps } from './inline-screen.ts'
-import { INLINE_PREVIEW_ROWS } from './inline-preview.ts'
+import { inlineGroupedJson, inlineScreenJson, type InlineGroupedProps, type InlineTableProps } from './inline-screen.ts'
+import { INLINE_PREVIEW_ROWS, inlineGroupRows } from './inline-preview.ts'
 import { feedClock } from './row-feed.ts'
 import { getView, listViews } from './view.ts'
 import { chooseView, readViewScreen, viewTabsOf, type ViewTab, type ViewTabsHead } from './view-screen.ts'
@@ -51,9 +51,14 @@ export type ScreenHead = {
   readonly viewId: string | null
 }
 
+/** 그릴 수 있는 뷰의 재료 — 모양마다 하나다. */
+export type ScreenContent =
+  | { readonly shape: 'table'; readonly table: InlineTableProps }
+  | { readonly shape: 'grouped'; readonly grouped: InlineGroupedProps }
+
 export type ScreenBundle =
-  | (ScreenHead & { readonly state: 'ok'; readonly contentKey: string; readonly table: InlineTableProps })
-  | (ScreenHead & { readonly state: 'unsupported'; readonly reason: 'view_type' | 'grouped' })
+  | (ScreenHead & { readonly state: 'ok'; readonly contentKey: string } & ScreenContent)
+  | (ScreenHead & { readonly state: 'unsupported'; readonly reason: 'view_type' })
   | (ScreenHead & { readonly state: 'no_views' })
   | (ScreenHead & { readonly state: 'no_access' })
 
@@ -118,9 +123,8 @@ export async function readScreenBundle(
   if (!view.ok) return NOT_FOUND
   const header = await head(chosen.id, false)
 
-  // 표 · 목록만 — 그룹이 걸린 표도 아직(IB-2). **행을 읽기 전에** 가른다
+  // 표 · 목록만 — **행을 읽기 전에** 가른다
   if (view.value.type !== 'table' && view.value.type !== 'list') return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
-  if (view.value.groupBy !== null) return { ok: true, value: { ...header, state: 'unsupported', reason: 'grouped' } }
 
   const screen = await readViewScreen(ctx, {
     database,
@@ -130,18 +134,16 @@ export async function readScreenBundle(
     w: undefined,
     lock,
     rowLimit: INLINE_PREVIEW_ROWS,
+    groupRowLimit: inlineGroupRows,
     toolbar: false,
     readToday: async () => todayIn(await viewer.readTimeZone()),
   })
   if (!screen.ok) return NOT_FOUND
-  if (screen.value.tablePage === null) return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
-  return {
-    ok: true,
-    value: {
-      ...header,
-      state: 'ok',
-      contentKey: screen.value.contentKey,
-      table: inlineScreenJson(ctx.workspaceId, view.value, screen.value.tablePage, screen.value),
-    },
-  }
+  const { tablePage, contentKey } = screen.value
+  const ready = { ...header, state: 'ok', contentKey } as const
+  // 그룹 속성이 그사이 지워졌으면 평평한 표다 — 데이터베이스 화면과 같은 차례로 가른다
+  const grouped = inlineGroupedJson(ctx.workspaceId, view.value, screen.value)
+  if (grouped !== null) return { ok: true, value: { ...ready, shape: 'grouped', grouped } }
+  if (tablePage === null) return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
+  return { ok: true, value: { ...ready, shape: 'table', table: inlineScreenJson(ctx.workspaceId, view.value, tablePage, screen.value) } }
 }

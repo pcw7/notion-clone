@@ -9,7 +9,11 @@
  * ── 탭(IB-2a) ──
  * 데이터베이스 화면의 탭 줄(`view-tabs.tsx`)이 표 위에 선다. 고른 뷰는 이 부품의 상태다 — 페이지의 주소 · 본문에 남기지 않고 새로 열면 첫 뷰다. 바꾸는
  * 동안 전 표를 두고, 답이 뒤바뀌어 와도 마지막에 고른 것이 선다. 못 읽으면 전 뷰로 돌아가고 한 줄로 말한다. 아직 본문 안에서 그리지 않는 뷰(표 ·
- * 목록이 아니다 · 그룹)는 탭을 둔 채 그 뷰의 읽기 전용 미리보기와 여는 링크, 볼 수 없는 원본이면 안내다.
+ * 목록이 아니다)는 탭을 둔 채 그 뷰의 읽기 전용 미리보기와 여는 링크, 볼 수 없는 원본이면 안내다.
+ *
+ * ── 그룹(IB-2b) ──
+ * 그룹이 걸린 표 · 목록이면 데이터베이스 화면의 그룹 덩이(`grouped-rows.tsx`)가 표 대신 선다 — 그 코드는 그런 뷰를 처음 볼 때 받는다. 덩이들은 구독
+ * 하나를 나눠 쓰므로 켜고 끄는 것은 평평한 표와 같다.
  *
  * ── 떨어지는 길 ──
  * 뷰가 하나도 없다 · 없어진 것 · 처음 읽기의 실패 → 노드 뷰의 읽기 전용 미리보기(`host.show(id, 'preview')` — 탭도 없다). 이미 선 표는 다시 읽기가
@@ -24,6 +28,8 @@
  * 다시 화면에 들 때 · 탭이 다시 보일 때, 마지막으로 읽거나 **만진**(켜져 있었던 것도) 지 15초가 넘었고 포커스가 표 밖이면 다시 읽는다. 읽는 사이
  * 만졌으면 그 답은 버린다(고치기 전의 값이 되돌아와 보인다). 달라졌을 때만 새로 세우고, 더 불러 둔 행이 있으면 표가 제자리에서 다시 읽는다
  * (`liveTick` — 새로 세우면 처음 10행으로 줄어든다). 켜진 표와 같은 데이터 소스를 보면 그 신호에도 제자리에서 다시 읽는다.
+ *
+ * 그룹 덩이는 새로 세우지 않는다 — 구독이 받은 것처럼 알리면(`nudge`) 제 커서 뒤의 델타를 한 번 물어 덩이마다 제자리에서 맞춘다.
  */
 
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
@@ -34,10 +40,12 @@ import { createGate, WIDGET_READ_CONCURRENCY } from '@/lib/database/dashboard-gr
 import { createLiveChooser } from '@/lib/database/inline-live'
 import { INLINE_PREVIEW_FRESH_MS } from '@/lib/database/inline-preview'
 import { databaseHref, pickedViewOf } from '@/lib/database/open-pages'
+import type { InlineTableProps } from '@/lib/database/inline-screen'
 import type { ScreenBundle } from '@/lib/database/screen-bundle'
 
 import { containsAcrossLayers } from '../anchored-layer'
 import type { DatabaseTable } from '../db/[databaseId]/database-table'
+import type { GroupedRows } from '../db/[databaseId]/grouped-rows'
 import { ScreenRouterContext, type ScreenRouter } from '../db/[databaseId]/screen-router'
 import { RenderedChangeCursor, WithoutTableChanges } from '../db/[databaseId]/use-table-changes'
 import { ViewTabs } from '../db/[databaseId]/view-tabs'
@@ -45,8 +53,12 @@ import type { InlineDatabaseProps } from './inline-databases'
 
 /** 본문에 세우는 묶음 — 표 · 못 그리는 뷰 · 볼 수 없는 원본. 어느 것이든 탭 줄은 선다. */
 type Standing = Exclude<ScreenBundle, { state: 'no_views' }>
-/** `Table` 이 null 이면 표가 그리다 던졌다 — 그 뷰의 미리보기로 대신한다. */
-type Ready = { readonly bundle: Standing; readonly Table: typeof DatabaseTable | null; readonly round: number }
+/** 그릴 수 있는 뷰 — 평평한 표이거나 그룹마다 한 덩이. */
+type Drawable = Extract<ScreenBundle, { state: 'ok' }>
+/** 표를 그리는 코드 — `Grouped` 는 그룹이 걸린 뷰를 볼 때만 받는다. */
+type Code = { readonly Table: typeof DatabaseTable; readonly Grouped: typeof GroupedRows | null }
+/** `code` 가 null 이면 표가 그리다 던졌다 — 그 뷰의 미리보기로 대신한다. */
+type Ready = { readonly bundle: Standing; readonly code: Code | null; readonly round: number }
 
 /** 한 페이지에 여럿이어도 동시에 셋까지(대시보드의 위젯과 같은 수). */
 const gate = createGate(WIDGET_READ_CONCURRENCY)
@@ -61,8 +73,25 @@ function typingIn(container: Element): boolean {
   return !container.contains(active) || active.matches('input:not([type="checkbox"]), textarea, select, [contenteditable="true"]')
 }
 
-/** 표에 넘길 것 — 권한은 제안 모드가 닫으므로 따로 꺼낸다. */
-const tableOf = ({ contentKey, table: { access, viewAccess, ...data } }: Extract<ScreenBundle, { state: 'ok' }>) => ({ contentKey, access, viewAccess, data })
+/** 모양과 무관한 재료(권한 · 데이터 소스) — 그룹이면 덩이들이 함께 쓰는 것. */
+const materialOf = (bundle: Drawable) => (bundle.shape === 'table' ? bundle.table : bundle.grouped.table)
+
+/** 두 번 읽은 표가 같은지 견줄 글 — 수식의 지금(`now`)은 읽을 때마다 달라 뺀다(표는 새 값을 속성으로 받으니 새로 설 까닭이 아니다). */
+const textOf = (table: InlineTableProps): string =>
+  JSON.stringify(table.formulaPlan == null ? table : { ...table, formulaPlan: { ...table.formulaPlan, now: null } })
+
+/** 제안 모드의 권한 — 고치는 것은 모두 닫는다(표에 쓰는 것은 제안이 될 수 없다). */
+const CLOSED = { canEditContent: false, canCreateRows: false, canEditStructure: false } as const
+
+/** 표를 그리는 코드 — 그룹 덩이의 것은 청할 때만(평평한 표만 있는 본문은 받지 않는다). 받지 못하면 null. */
+async function loadCode(grouped: boolean): Promise<Code | null> {
+  try {
+    const [table, groups] = await Promise.all([import('../db/[databaseId]/database-table'), grouped ? import('../db/[databaseId]/grouped-rows') : null])
+    return { Table: table.DatabaseTable, Grouped: groups === null ? null : groups.GroupedRows }
+  } catch {
+    return null
+  }
+}
 
 /** 행이 없는 뷰 — 미리볼 것이 없어 안내 한 줄과 여는 링크만 선다. 그 밖의 뷰면 undefined. */
 const rowlessView = (bundle: Standing): string | undefined => {
@@ -135,7 +164,8 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
       const seq = (state.seq += 1)
       const started = (state.at = Date.now())
       state.busy = true
-      const [bundle, code] = await Promise.all([readScreen(workspaceId, id, wanted.current), import('../db/[databaseId]/database-table').catch(() => null)])
+      // 표의 코드는 묶음과 나란히 · 그룹의 코드는 묶음을 본 뒤에(아래 — 이미 받은 것은 다시 받지 않는다)
+      const [bundle] = await Promise.all([readScreen(workspaceId, id, wanted.current), loadCode(false)])
       // 나중에 고른 것이 있다 — 늦게 온 앞의 답은 버린다
       if (seq !== state.seq) return
       if (bundle !== null && bundle !== 'unfit' && bundle.state === 'unsupported' && bundle.viewId !== null && rowlessView(bundle) === undefined) {
@@ -143,6 +173,8 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
         await host.warm(id, bundle.viewId)
         if (seq !== state.seq) return
       }
+      const code = await loadCode(bundle !== null && bundle !== 'unfit' && bundle.state === 'ok' && bundle.shape === 'grouped')
+      if (seq !== state.seq) return
       state.busy = false
       setPicking(null)
       if (automatic && state.at !== started) return
@@ -162,15 +194,26 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
       }
       // 고른 뷰가 그사이 지워졌으면 서버가 첫 뷰를 준다 — 이제 그것이 고른 뷰다
       wanted.current = bundle.viewId
-      const text = bundle.state === 'ok' ? JSON.stringify(bundle.table) : ''
+      const text = bundle.state === 'ok' && bundle.shape === 'table' ? textOf(bundle.table) : ''
+      let next: Standing = bundle
       let round = shown?.round ?? 0
-      // 읽는 사이 켜졌으면 행은 구독이 맞춘다 — 새로 세우지 않는다
-      if (automatic && !followed() && bundle.state === 'ok' && shown?.bundle.state === 'ok' && shown.bundle.contentKey === bundle.contentKey) {
-        if (container.querySelectorAll('[data-row-id]').length > bundle.table.rows.length) setTick((n) => n + 1)
-        else if (text !== state.text) round += 1
+      if (bundle.state === 'ok' && shown?.bundle.state === 'ok' && shown.bundle.contentKey === bundle.contentKey) {
+        if (bundle.shape === 'grouped') {
+          if (shown.bundle.shape === 'grouped' && shown.code !== null) {
+            // 덩이는 저마다 제 행을 들고 있어 새 묶음의 행을 받지 않는다 — 커서는 비운다(덩이가 아는 커서를 그대로 둔다). 새 커서를 주면 화면이
+            // 거기까지 안다고 치고 그 사이의 변경을 영영 묻지 않는다. 구조를 고친 뒤(새 선택지 · 열)에는 새 그룹이 서야 하고, 저절로 읽은 것이면
+            // 그룹도 그대로 두고 그 사이의 것을 델타로 합친다
+            next = { ...bundle, cursor: null, grouped: automatic ? { ...bundle.grouped, groups: shown.bundle.grouped.groups } : bundle.grouped }
+            if (automatic && !followed()) setTick((n) => n + 1)
+          }
+        } else if (automatic && !followed()) {
+          // 읽는 사이 켜졌으면 행은 구독이 맞춘다 — 새로 세우지 않는다
+          if (container.querySelectorAll('[data-row-id]').length > bundle.table.rows.length) setTick((n) => n + 1)
+          else if (text !== state.text) round += 1
+        }
       }
       state.text = automatic ? text : ''
-      put({ bundle, Table: code.DatabaseTable, round })
+      put({ bundle: next, code, round })
     },
     [container, host, id, put, workspaceId],
   )
@@ -211,7 +254,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     if (standing) host.show(id, 'table')
   }, [host, id, standing])
   // 구독의 후보는 서 있는 표뿐이다 — 못 그리는 뷰 · 볼 수 없는 원본을 보는 동안은 빠진다
-  const source = ready !== null && ready.Table !== null && ready.bundle.state === 'ok' ? ready.bundle.table.dataSourceId : null
+  const source = ready !== null && ready.code !== null && ready.bundle.state === 'ok' ? materialOf(ready.bundle).dataSourceId : null
   const seated = source !== null
   useEffect(() => {
     if (source === null) return
@@ -244,14 +287,20 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     [id, pick, read, router, workspaceId],
   )
   if (ready === null) return null
-  const { bundle, Table, round } = ready
+  const { bundle, code, round } = ready
   // 막 만든 뷰는 아직 탭 목록에 없다 — 답이 올 때까지 서 있던 탭을 둔다
   const wantedTab = picking === null ? null : (picking.viewId ?? bundle.views[0]?.id ?? null)
   const currentTab = bundle.views.some((view) => view.id === wantedTab) ? wantedTab : bundle.viewId
   // 제안 모드에서는 고를 수만 있다 — 뷰를 고치는 것은 제안이 될 수 없다
   const canEditViews = bundle.tabs.canEdit && !suggesting
-  const table = bundle.state === 'ok' ? tableOf(bundle) : null
-  const closed = suggesting && table !== null && (table.access.canEditContent || table.access.canCreateRows || table.access.canEditStructure)
+  const material = bundle.state === 'ok' ? materialOf(bundle) : null
+  const closed = suggesting && material !== null && (material.access.canEditContent || material.access.canCreateRows || material.access.canEditStructure)
+  /** 어느 모양이든 이 자리가 채우는 것 — 제안 모드면 닫힌 권한 · 읽은 시각. */
+  const given = <T extends Pick<InlineTableProps, 'access' | 'viewAccess'>>(data: T) => ({
+    ...data,
+    ...(closed ? { access: { ...data.access, ...CLOSED }, viewAccess: CLOSED } : {}),
+    renderedAt: bundle.renderedAt,
+  })
 
   const enter = () => {
     touch()
@@ -267,7 +316,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   return (
     <ScreenRouterContext value={screenRouter}>
       <RenderedChangeCursor cursor={bundle.cursor}>
-        <WithoutTableChanges off={!live} onSignal={() => chooser.signal(container)}>
+        <WithoutTableChanges off={!live} nudge={tick} onSignal={() => chooser.signal(container)}>
           <div data-live={live ? '' : undefined} onKeyDown={onKeyDown} onFocusCapture={enter} onPointerDownCapture={enter} onKeyDownCapture={touch} onBlurCapture={chooser.review}>
             <LockBar workspaceId={workspaceId} databaseId={id} lock={bundle.lock} onDone={() => void read(false)} />
             {closed && (
@@ -303,15 +352,13 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
               inert={picking !== null}
               className={picking === null ? undefined : 'opacity-50 transition-opacity delay-200'}
             >
-              {table !== null && Table !== null ? (
-                <TableGuard key={`${table.contentKey} ${round}`} onError={() => put({ bundle, Table: null, round })}>
-                  <Table
-                    {...table.data}
-                    access={closed ? { ...table.access, canEditContent: false, canCreateRows: false, canEditStructure: false } : table.access}
-                    viewAccess={closed ? { canEditContent: false, canEditStructure: false } : table.viewAccess}
-                    renderedAt={bundle.renderedAt}
-                    liveTick={live ? undefined : tick}
-                  />
+              {bundle.state === 'ok' && code !== null ? (
+                <TableGuard key={`${bundle.contentKey} ${round}`} onError={() => put({ bundle, code: null, round })}>
+                  {bundle.shape === 'table' ? (
+                    <code.Table {...given(bundle.table)} liveTick={live ? undefined : tick} />
+                  ) : (
+                    code.Grouped !== null && <code.Grouped {...bundle.grouped} table={given(bundle.grouped.table)} />
+                  )}
                 </TableGuard>
               ) : bundle.state === 'no_access' ? (
                 <p role="status" data-testid="inline-db-no-access" className="py-1 text-sm text-neutral-500">
@@ -337,7 +384,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
 }
 
 /**
- * 본문 안에서 아직 그리지 않는 뷰(보드 · 그룹이 걸린 표 …) — 읽기 전용 미리보기를 그 뷰의 것으로(그리는 손은 노드 뷰의 것 하나다 — `host.preview`)
+ * 본문 안에서 아직 그리지 않는 뷰(보드 · 갤러리 …) — 읽기 전용 미리보기를 그 뷰의 것으로(그리는 손은 노드 뷰의 것 하나다 — `host.preview`)
  * 세우고 그 뷰를 여는 링크를 둔다. `stamp` 가 바뀌면(묶음을 다시 읽었다) 다시 그린다.
  */
 function ViewPreview({

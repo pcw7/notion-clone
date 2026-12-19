@@ -24,7 +24,7 @@ import { readDashboard } from './dashboard.ts'
 import { cardParentsOnlyPair, filterColumnsOf, nestsSubItems, showsParentsOnly, subItemPairOf } from './view-columns.ts'
 import { queryRows } from './query.ts'
 import { computeCalculations } from './calculate.ts'
-import { queryGroupColumnCalculations, queryGroups, queryGroupSummary } from './group.ts'
+import { queryGroupColumnCalculations, queryGroups, queryGroupSummary, type GroupRowLimit } from './group.ts'
 import { usesRelativeDate } from './relative-date.ts'
 import { loadRelationLabels, relationIdsIn } from './relation.ts'
 import { loadPeopleNames, peopleIdsOf } from './people.ts'
@@ -113,6 +113,11 @@ export type ViewScreenInput = {
   readonly lock: LockState | null
   /** 처음 읽을 행 수 — null 이면 뷰의 `loadLimit`(대시보드의 위젯 · 본문 안의 표는 작게). */
   readonly rowLimit: number | null
+  /**
+   * 그룹이 걸린 표 · 목록에서 그룹마다 처음 읽을 행 수(본문 안의 표 — IB-2b). 주면 그리지 않는 평평한 첫 페이지는 읽지 않는다. 없으면 그룹마다 뷰의
+   * `loadLimit` 이고, 평평한 첫 페이지도 함께 읽어 그 행의 관계 · 사람 이름을 싣는다(데이터베이스 화면 · 위젯).
+   */
+  readonly groupRowLimit?: GroupRowLimit
   /** 도구줄만 쓰는 것(연산자 목록 · automation 배지 · AI 자리 · 필터의 사람 이름 · 알림)을 읽나 — 위젯 · 본문 안의 표는 읽지 않는다. */
   readonly toolbar: boolean
   /** 보는 사람의 오늘 — 화면은 `readViewerToday(ctx)`(쿠키는 요청 컨텍스트에서만 읽힌다). */
@@ -125,7 +130,7 @@ const NOT_FOUND = { ok: false, reason: 'not_found' } as const
  * 뷰 하나의 화면에 필요한 서버 읽기 전부. 못 보는 것 · 없는 것은 `not_found` 하나(가르지 않는다 — 화면은 `notFound()`).
  */
 export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput) {
-  const { database, view, search, m, w, lock, rowLimit, toolbar } = input
+  const { database, view, search, m, w, lock, rowLimit, groupRowLimit, toolbar } = input
   const isBoard = view.value.type === 'board'
   // 표 · 목록의 그룹(G-1 · 정본 [보강 G-1]) — 그룹 기준이 있으면 보드와 같은 읽기로 그룹마다 첫 페이지를 받는다
   const isTableLike = view.value.type === 'table' || view.value.type === 'list'
@@ -160,34 +165,40 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   const parentsOnly = showsParentsOnly(view.value.type) ? cardParentsOnlyPair(view.value.columns, view.value.subItemDisplay) : null
   // 보는 사람의 오늘(시간대 쿠키 · `time-zone-cookie.tsx` 가 쓴다) — 상대 날짜 그룹(B-3)과 상대 날짜 필터(R-1)가 같은 날을 쓴다
   const viewerToday = await input.readToday()
-  const [tablePage, catalog, board, chartPage, mapPage] = await Promise.all([
-    isBoard || isCalendar || isForm || isChart || isTimeline || isMap || isDashboard
-      ? null
-      : queryRows(ctx, view.value.dataSourceId, {
-          // 이 사람이 실제로 보는 필터 · 정렬(2h-1 — 개인 것이 공유 것을 대체한다)
-          filter: view.value.effectiveFilter,
-          sorts: view.value.effectiveSorts,
-          // 정렬이 없으면 이 뷰의 수동 순서(10n-59)
-          manualOrderViewId: view.value.id,
-          // 위젯은 처음 25줄(DB-2 ④) — 더는 "더 보기" · "전체로 열기"
-          limit: rowLimit ?? view.value.loadLimit,
-          ...(subItems === null ? {} : { tree: { parentPropertyId: subItems.parentPropertyId, under: null } }),
-          ...(subItems === null ? {} : { treeScope: { parentPropertyId: subItems.parentPropertyId, scope: view.value.subItemFilterScope } }),
-          ...(flatSubItems === null ? {} : { flatScope: { parentPropertyId: flatSubItems.parentPropertyId, scope: view.value.subItemFilterScope } }),
-          ...(parentsOnly === null ? {} : { tree: { parentPropertyId: parentsOnly.parentPropertyId, under: null } }),
-          search,
-          today: viewerToday,
-        }),
+  const readFlatPage = () =>
+    queryRows(ctx, view.value.dataSourceId, {
+      // 이 사람이 실제로 보는 필터 · 정렬(2h-1 — 개인 것이 공유 것을 대체한다)
+      filter: view.value.effectiveFilter,
+      sorts: view.value.effectiveSorts,
+      // 정렬이 없으면 이 뷰의 수동 순서(10n-59)
+      manualOrderViewId: view.value.id,
+      // 위젯은 처음 25줄(DB-2 ④) — 더는 "더 보기" · "전체로 열기"
+      limit: rowLimit ?? view.value.loadLimit,
+      ...(subItems === null ? {} : { tree: { parentPropertyId: subItems.parentPropertyId, under: null } }),
+      ...(subItems === null ? {} : { treeScope: { parentPropertyId: subItems.parentPropertyId, scope: view.value.subItemFilterScope } }),
+      ...(flatSubItems === null ? {} : { flatScope: { parentPropertyId: flatSubItems.parentPropertyId, scope: view.value.subItemFilterScope } }),
+      ...(parentsOnly === null ? {} : { tree: { parentPropertyId: parentsOnly.parentPropertyId, under: null } }),
+      search,
+      today: viewerToday,
+    })
+  // 그룹마다의 행만 그린다 — 평평한 첫 페이지를 읽지 않는다(입력의 `groupRowLimit` 주석)
+  const groupsOnly = isGroupedRows && groupRowLimit !== undefined
+  const [flatPage, catalog, board, chartPage, mapPage] = await Promise.all([
+    isBoard || isCalendar || isForm || isChart || isTimeline || isMap || isDashboard || groupsOnly ? null : readFlatPage(),
     // 필터 패널의 연산자 드롭다운이 이것을 그린다 — 코드에 박지 않는다(F-03-17). 위젯에는 도구줄이 없다.
     toolbar ? readOperatorCatalog() : [],
-    isBoard || isGroupedRows || isGroupedGallery ? queryGroups(ctx, view.value.id, { search, today: viewerToday }) : null,
+    isBoard || isGroupedRows || isGroupedGallery
+      ? queryGroups(ctx, view.value.id, { search, today: viewerToday, ...(groupsOnly ? { rowLimit: groupRowLimit } : {}) })
+      : null,
     isChart ? queryGroupSummary(ctx, view.value.id, { search, today: viewerToday }) : null,
     isMap ? queryMapPins(ctx, view.value.id, { search, today: viewerToday }) : null,
   ])
   if (mapPage !== null && !mapPage.ok) return NOT_FOUND
-  if (tablePage !== null && !tablePage.ok) return NOT_FOUND
   // 그룹 프로퍼티가 지워진 보드(`not_grouped`)는 아래에서 "그룹 기준을 고르라"로 그린다. 다른 실패는 못 보는 것과 같다.
   if (board !== null && !board.ok && board.reason !== 'not_grouped') return NOT_FOUND
+  // 뷰를 읽은 뒤 그룹 속성이 지워졌다 — 표 · 목록은 평평하게 그리므로 이제 그 페이지가 있어야 한다
+  const tablePage = groupsOnly && board !== null && !board.ok ? await readFlatPage() : flatPage
+  if (tablePage !== null && !tablePage.ok) return NOT_FOUND
   if (chartPage !== null && !chartPage.ok && chartPage.reason !== 'not_grouped') return NOT_FOUND
 
   const { name, access: granted } = database.value
@@ -478,7 +489,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   // `POST /rollup-values` 로 받는다(`use-rollup-values.ts`). 보드 · 갤러리의 카드 배지도 이 값으로 선다(10n-33) — 보드는 열마다 첫 페이지라
   // 한 번에 물을 수 있는 수(`MAX_ROLLUP_ROWS`)를 넘을 수 있다 — 넘는 것은 화면이 묻는다(답에 없는 행은 아직 묻지 않은 행이다).
   const computed =
-    (tablePage === null && !isBoard && calendarRows === null) || !visibleColumns.some((c) => c.type === 'rollup')
+    (tablePage === null && !isBoard && !isGroupedRows && calendarRows === null) || !visibleColumns.some((c) => c.type === 'rollup')
       ? null
       : await computeRollups(ctx, view.value.dataSourceId, firstRows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id))
   const rollupValues = computed !== null && computed.ok ? computed.value : EMPTY_ROLLUP_PAGE

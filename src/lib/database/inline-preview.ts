@@ -15,6 +15,14 @@
 
 /** 본문 안에 그리는 행 수 — 04 의 load limit 의 가장 작은 값. */
 export const INLINE_PREVIEW_ROWS = 10
+/** 그룹이 걸린 뷰(IB-2b)가 본문 안에서 처음 읽는 행의 합의 어림 — 그룹이 많아도 페이지 하나가 표 화면 몇 개의 무게가 되지 않게. */
+const INLINE_GROUPED_ROWS = 100
+/**
+ * 그룹마다 처음 읽는 행 수 — 평평한 표와 같은 수(10)이고, 그룹이 많으면(행이 있는 것이 열을 넘으면) 그만큼 준다. **그룹은 빼지 않는다**: 행이 있는
+ * 그룹은 적어도 한 행이 서고 머리의 개수는 전부의 것이며 나머지는 덩이의 "더 보기" 로 읽는다.
+ */
+export const inlineGroupRows = (groups: number): number =>
+  Math.max(1, Math.min(INLINE_PREVIEW_ROWS, Math.floor(INLINE_GROUPED_ROWS / groups)))
 /** 그리는 열 수의 상한 — 본문 폭에 맞춘다(제목 포함). */
 export const INLINE_PREVIEW_COLUMNS = 5
 

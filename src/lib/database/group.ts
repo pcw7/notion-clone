@@ -836,9 +836,19 @@ function nextCursorOf(order: CompiledSort, last: RowRow | undefined, hasMore: bo
 // ── 읽기 ──────────────────────────────────────────────────────────────
 
 /**
- * 보드의 그룹 전부와, 보이는 그룹의 첫 페이지 행.
+ * 그룹마다 처음 읽을 행 수 — 행을 읽을 그룹의 수(보이고 행이 있는 것)를 받아 정한다. 그 수는 여기서 세어 봐야 안다(데이터에서 나온 그룹은 뷰의
+ * 설정에 없다).
  */
-export async function queryGroups(ctx: SessionContext, viewId: string, input: BoardReadInput = {}): Promise<GroupResult<GroupsPage>> {
+export type GroupRowLimit = (groups: number) => number
+
+/**
+ * 보드의 그룹 전부와, 보이는 그룹의 첫 페이지 행(`rowLimit` 이 없으면 뷰의 `load_limit`).
+ */
+export async function queryGroups(
+  ctx: SessionContext,
+  viewId: string,
+  input: BoardReadInput & { readonly rowLimit?: GroupRowLimit } = {},
+): Promise<GroupResult<GroupsPage>> {
   // 뷰를 읽기 트랜잭션 안에서 연다 — 수식으로 거르거나 정렬하면 그 캐시를 먼저 채운다(2j-2 · 이 사람의 실제 필터로)
   await refreshDerivedForView(ctx, viewId)
   return withReadTransaction(async (tx) => {
@@ -869,8 +879,9 @@ export async function queryGroups(ctx: SessionContext, viewId: string, input: Bo
             .map((l) => ({ ...l, count: laneTotals.get(l.key) ?? 0, hidden: laneHidden.has(l.key) }))
             .filter((l) => !(sub.groupBy.hide_empty && l.count === 0))
 
-    // ── ② 보이는 그룹(칸)의 상위 N행 — 그룹(칸)마다 load_limit + 1 ──
+    // ── ② 보이는 그룹(칸)의 상위 N행 — 그룹(칸)마다 limit + 1 ──
     const visibleKeys = catalog.filter((g) => !g.hidden && g.count > 0).map((g) => g.key)
+    const limit = input.rowLimit?.(visibleKeys.length) ?? board.loadLimit
     const visibleLanes = lanes.filter((l) => !l.hidden && l.count > 0).map((l) => l.key)
     const rowsByKey = new Map<string, RowRow[]>()
     const params = new ParamBag(2)
@@ -878,7 +889,7 @@ export async function queryGroups(ctx: SessionContext, viewId: string, input: Bo
     if (visibleKeys.length > 0 && (sub === null || visibleLanes.length > 0)) {
       const keysParam = params.bind(visibleKeys)
       const lanesParam = q.subKeyExpr === null ? null : params.bind(visibleLanes)
-      const limitParam = params.bind(board.loadLimit + 1)
+      const limitParam = params.bind(limit + 1)
       // 하위 그룹이면 칸(열 · 가로줄)마다 — 칸 키로 모은다
       const partition = q.subKeyExpr === null ? q.keyExpr : `${q.keyExpr}, ${q.subKeyExpr}`
       const rows = await tx.query<RowRow & { group_key: string; sub_key: string | null; rn: string }>(
@@ -904,8 +915,8 @@ export async function queryGroups(ctx: SessionContext, viewId: string, input: Bo
     /** 그 칸(하위 그룹이 없으면 열)의 첫 페이지. */
     const pageOf = (cell: string) => {
       const fetched = rowsByKey.get(cell) ?? []
-      const hasMore = fetched.length > board.loadLimit
-      const page = fetched.slice(0, board.loadLimit)
+      const hasMore = fetched.length > limit
+      const page = fetched.slice(0, limit)
       return { rows: page.map(toQueriedRow), hasMore, nextCursor: nextCursorOf(q.order, page[page.length - 1], hasMore) }
     }
 
