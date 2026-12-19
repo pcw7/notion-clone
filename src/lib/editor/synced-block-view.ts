@@ -149,8 +149,8 @@ function copyOriginalToClipboard(originalId: string, deps: NodeViewDeps): boolea
   return wrote
 }
 
-/** 이 블록을 블록 선택으로 고른다(바깥 편집기). */
-function selectBlockAt(view: EditorView, getPos: () => number | undefined): boolean {
+/** 이 블록을 블록 선택으로 고른다(바깥 편집기) — 본문 안의 표에서 나올 때도(IB-1b). */
+export function selectBlockAt(view: EditorView, getPos: () => number | undefined): boolean {
   const pos = getPos()
   if (pos === undefined) return false
   const $pos = view.state.doc.resolve(pos)

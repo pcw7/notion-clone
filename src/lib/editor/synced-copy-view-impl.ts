@@ -93,6 +93,9 @@ function copyDeps(outer: EditorDeps, redraw: () => void): EditorDeps {
     onLocalPresence: undefined,
     breadcrumbTrail: undefined,
     syncedCopyHost: undefined,
+    // 본문 안의 표는 바깥 편집기의 자리다(IB-1b) — 사본 안에는 데이터베이스 블록이 없다(수선 전에 있어도 바깥의 표를 가져가지 않게)
+    inlineDatabase: undefined,
+    enterInlineDatabase: undefined,
     // 토글 접힘 — 바깥과 같은 기억(블록 id)이고 중첩 편집기를 다시 그린다
     toggleCollapsed: (id) => {
       outer.toggleCollapsed(id)

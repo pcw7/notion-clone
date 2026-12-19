@@ -982,10 +982,26 @@
   margin-inline-end: 0.375rem;
   color: #9ca3af;
 }
-/* 본문 안의 표(I-3) — 미리보기. 칸을 고치는 것은 데이터베이스 화면에서다. 좁은 본문(컬럼 · 폰)에서는 가로로 굴린다. */
+/* 본문 안의 표(I-3) — 미리보기. 바로 쓰는 표(IB-1b)가 설 수 없을 때의 길이다. 좁은 본문(컬럼 · 폰)에서는 가로로 굴린다. */
 .blk-database-preview {
   overflow-x: auto;
   font-size: 0.875rem;
+}
+/*
+  바로 쓰는 표(IB-1b) — 데이터베이스 화면의 표가 그대로 선다. 본문에서 물려받는 글자 모양(공백 지키기 · 크기)과 글 속 링크의 밑줄을 되돌린다.
+  가로로 굴리는 틀은 표의 것이다 — 상자까지 넘침을 자르면 칸 안의 팝오버가 잘린다. `outline` 은 자리 자신(`tabIndex=-1`)의 것만.
+*/
+.blk-database-preview:has(> .blk-inline-db) {
+  overflow: visible;
+}
+.blk-inline-db {
+  outline: none;
+  font-size: 1rem;
+  line-height: 1.5;
+  white-space: normal;
+}
+.blk-editor .blk-inline-db a {
+  text-decoration: revert-layer;
 }
 .blk-database-preview[data-state='loading'],
 .blk-database-preview[data-state='error'],

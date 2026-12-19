@@ -76,7 +76,7 @@ import {
   type ReactNode,
 } from 'react'
 import { flushSync } from 'react-dom'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import type { DatabaseAccess } from '@/lib/database/database'
 import type { ViewAccess } from '@/lib/database/linked-access'

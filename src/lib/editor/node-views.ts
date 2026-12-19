@@ -46,7 +46,8 @@ import { calloutNodeView, type CalloutViewDeps } from './callout-view.ts'
 import { aiBlockNodeView, type AiBlockViewDeps } from './ai-block-view.ts'
 import { AI_BLOCK_TYPE } from '../block/ai-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
-import { syncedBlockNodeView, type SyncedBlockViewDeps } from './synced-block-view.ts'
+import { selectBlockAt, syncedBlockNodeView, type SyncedBlockViewDeps } from './synced-block-view.ts'
+import type { InlineDatabaseHost } from './inline-database-host.ts'
 import { atomLinkClick } from '../nav/link-click.ts'
 
 export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & BookmarkViewDeps & EmbedViewDeps & CodeViewDeps & TocViewDeps & BreadcrumbViewDeps & EquationViewDeps & InlineEquationViewDeps & ButtonViewDeps & CalloutViewDeps & AiBlockViewDeps & SyncedBlockViewDeps & DateMentionViewDeps & {
@@ -63,6 +64,11 @@ export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & Bookma
    * 없으면(읽기 전용 미리보기 · 검사) 표를 그리지 않는다.
    */
   inlineDatabasePreview?: InlinePreviewSource
+  /**
+   * 본문 안의 표의 자리(IB-1b · `inline-database-host.ts`) — 있으면 미리보기 대신 데이터베이스 화면의 표가 그 상자에 선다. 없으면(읽기 전용
+   * 미리보기 · 동기화 블록의 사본 · 검사) 미리보기뿐이다.
+   */
+  inlineDatabase?: Pick<InlineDatabaseHost, 'attach'>
   /**
    * 인라인 데이터베이스의 구조 잠금을 잠그거나 푼다(LO-1 · 7f-2) — 성공하면 true. 없으면(읽기 전용 미리보기 · 검사) 단추를 세우지 않는다.
    * 판정은 서버가 한다(구조를 고칠 수 있는 사람 — 미리보기가 `lock.canToggle` 로 알려 준다).
@@ -325,8 +331,8 @@ function pageRefNodeView(
 /**
  * database_ref — 인라인 데이터베이스(26번 트랙 I-2 · 정본 §3.5 [보강 I-1]). 하위 페이지 링크와 같은 규칙이다: 이름 · 아이콘은 노드에 없고
  * 권한으로 거른 맵(하위 페이지와 같은 맵 — 서버의 `pageRefLabelsOf` 가 데이터베이스도 싣는다)에서 읽는다. 볼 수 없으면 자리만("접근 권한
- * 없음") · 누르면 데이터베이스 화면으로. 그 아래에 첫 뷰의 처음 몇 행을 읽기 전용 표로 그린다(I-3 — 화면에 들 때 읽는다 ·
- * `inline-preview.ts`).
+ * 없음") · 누르면 데이터베이스 화면으로. 그 아래에 첫 뷰를 바로 쓰는 표로 세우거나(IB-1b — `inline-database-host.ts`), 세울 수 없으면 처음 몇 행을
+ * 읽기 전용 표로 그린다(I-3 — 화면에 들 때 읽는다 · `inline-preview.ts`).
  */
 function databaseRefNodeView(
   node: PmNode,
@@ -371,12 +377,41 @@ function databaseRefNodeView(
     box.className = 'blk-database-preview'
     dom.append(box)
     // 이미 읽은 것이 있으면 곧바로 — 맵이 바뀌어 노드 뷰가 다시 만들어질 때 표가 비었다 다시 차지 않게
-    const known = source.peek(id)
-    if (known !== undefined) renderInlinePreview(box, known, id, deps)
-    else {
-      box.dataset.state = 'loading'
-      box.textContent = '불러오는 중…'
+    const showKnown = (): void => {
+      const known = source.peek(id)
+      if (known !== undefined) renderInlinePreview(box, known, id, deps)
+      else {
+        box.dataset.state = 'loading'
+        box.textContent = '불러오는 중…'
+      }
     }
+    if (deps.inlineDatabase !== undefined) {
+      // 데이터베이스 화면의 표가 선다(IB-1b) — 표는 이 노드 뷰의 것이 아니라 빌려 온 것이다(`inline-database-host.ts`). 미리보기는 떨어지는 길이다.
+      const detach = deps.inlineDatabase.attach(id, {
+        box,
+        preview: (live) => {
+          showKnown()
+          void source.load(id).then((preview) => {
+            if (live()) renderInlinePreview(box, preview, id, deps)
+          })
+        },
+        leave: () => {
+          if (selectBlockAt(view, getPos)) view.focus()
+        },
+      })
+      return {
+        dom,
+        stopEvent: () => true,
+        // React 가 그리는 표의 바뀜 — 편집기가 이 블록을 다시 그릴 까닭이 아니다
+        ignoreMutation: () => true,
+        // 골라져도 `draggable` 을 달지 않는다(편집기의 기본은 단다) — 달면 입력칸 안에서 글을 끌어 고르는 것이 블록 끌기가 된다(재 봤다).
+        // 블록은 왼쪽 핸들로 옮긴다(포인터로 — `block-gutter.tsx`)
+        selectNode: () => dom.classList.add('ProseMirror-selectednode'),
+        deselectNode: () => dom.classList.remove('ProseMirror-selectednode'),
+        destroy: detach,
+      }
+    }
+    showKnown()
     const start = (): void => {
       void source.load(id).then((preview) => renderInlinePreview(box, preview, id, deps))
     }

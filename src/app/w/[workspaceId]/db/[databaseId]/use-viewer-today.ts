@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useRef } from 'react'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 
 import { browserTimeZone } from '@/lib/analytics/time-zone'
 import { todayIn } from '@/lib/database/date-group'
