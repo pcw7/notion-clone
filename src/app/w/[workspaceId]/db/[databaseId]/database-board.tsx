@@ -97,6 +97,8 @@ import { NewRowMenu } from './new-row-menu'
 import { rowMenuItems, type RowMenuItem } from '@/lib/database/row-menu'
 import { RowMenuButton, RowTrashedNotice } from './row-menu-button'
 import { CardBadges } from './card-badges'
+import { CardEditButton, useCardEdit } from './use-card-edit'
+import { showsCardEdit } from '@/lib/database/card-edit'
 import { RowLockMark } from './row-lock-mark'
 import { useRelationLabels } from './use-relation-labels'
 import { usePeopleNames } from './use-people-names'
@@ -978,6 +980,40 @@ export function DatabaseBoard(props: {
   const formulas = useMemo(() => (props.formulaPlan ? formulaEvaluator(props.formulaPlan) : null), [props.formulaPlan])
   const formulaValues = useMemo(() => formulaValuesByRow(formulas, groups.flatMap((g) => g.rows), columns), [formulas, groups, columns])
 
+  // 카드에서 속성 고치기(EC-1) — 레코드(`DatabaseTable variant="record"`)를 카드 곁에 띄운다. 열린 행은 여기(보드)가 들고 있어 카드가 다시 그려져도
+  // 닫히지 않는다. 레코드에서 값이 바뀌면 그 카드의 배지가 바로 바뀐다(`takeRow` — 낙관적인 값 · 서버의 답 · 되돌림 모두)
+  const cardEdit = useCardEdit({
+    columns: badgeColumns,
+    tableProps: {
+      workspaceId,
+      viewId,
+      dataSourceId,
+      access,
+      viewAccess,
+      relationLabels: labels,
+      relationIcons,
+      peopleNames,
+      rollupValues: rollups,
+      formulaPlan: props.formulaPlan,
+      search: props.search ?? null,
+    },
+    onRowChange: (row) => {
+      const shown = groupsRef.current.flatMap((g) => g.rows).find((r) => r.id === row.id)
+      takeRow(row)
+      // 버전이 그대로면 낙관적인 값이거나 되돌림이다 — 서버의 값은 아직 바뀌지 않았으니 묻지 않는다
+      if (shown?.version === row.version) return
+      // 열 머리의 계산 · rollup 은 이 카드의 값으로 만들어졌다 — 다시 받는다(셀 고치기 뒤의 갱신과 같은 길)
+      void refreshCalculations()
+      if (badgeColumns.some((c) => c.type === 'rollup')) refreshRollups([row.id])
+    },
+    onOutOfView: () => setNotice(EDITED_OUT_OF_VIEW_NOTICE),
+    onLateFailure: (rowId, revert, message) => {
+      update((current) => mapRow(current, rowId, revert))
+      setError(message)
+    },
+  })
+  const canEditCard = (row: RowJson) => showsCardEdit({ canEditContent: access.canEditContent, locked: row.locked, columns: badgeColumns })
+
   // 상대 날짜 그룹(B-3) — 서버의 오늘이 이 기기의 오늘과 다르면 쿠키를 맞추고 한 번 새로 받는다
   useViewerToday(property.today)
   const visible = groups.filter((g) => !g.hidden)
@@ -1175,6 +1211,7 @@ export function DatabaseBoard(props: {
                     move={canMoveCards ? cardMove(row.id, group.key) : null}
                     onMove={(target) => moveByMenu(row.id, group.key, target)}
                     menu={cardMenu(row, group.key)}
+                    onEdit={canEditCard(row) ? (anchor) => cardEdit.open(row, anchor) : null}
                   />
                 ))}
                 {isTarget && drop.beforeRowId === null && <DropLine />}
@@ -1252,6 +1289,7 @@ export function DatabaseBoard(props: {
       <p role="status" className="sr-only">
         {cardFlash.summary}
       </p>
+      {cardEdit.node}
     </section>
   )
 }
@@ -1291,7 +1329,10 @@ function BoardCard({
   move,
   onMove,
   menu,
+  onEdit,
 }: {
+  /** 카드에서 속성 고치기(EC-1) — 서지 않는 카드(권한 · 잠금 · 고칠 칸 없음)는 null. 단추도 메뉴 항목도 서지 않는다. */
+  onEdit: ((anchor: HTMLElement | null) => void) | null
   row: RowJson
   /** 그 행 페이지(8f-1). */
   openHref: string
@@ -1396,7 +1437,14 @@ function BoardCard({
               onPointerDown={(e) => e.stopPropagation()}
               className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 after:content-['열기'] hover:bg-neutral-50 group-hover/title:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
             />
-            <CardMenuButton title={row.title || UNTITLED} move={move} onMove={onMove} menu={menu} />
+            {onEdit !== null && (
+              <CardEditButton
+                title={row.title || UNTITLED}
+                onOpen={onEdit}
+                className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 hover:bg-neutral-50 focus:opacity-100 group-hover/title:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
+              />
+            )}
+            <CardMenuButton title={row.title || UNTITLED} move={move} onMove={onMove} menu={menu} onEdit={onEdit === null ? null : () => onEdit(null)} />
           </div>
         )}
         <CardBadges
@@ -1445,7 +1493,20 @@ type CardMenu = {
  * 목록은 몸으로 내보낸 층이다(`AnchoredLayer`) — 그래서 DOM 의 탭 순서가 단추 뒤로 이어지지 않는다. 열 때 첫 항목에 포커스를 두고,
  * Esc 는 단추로 돌려준다 · 포커스가 층과 단추 밖으로 나가면 닫는다 · 바깥을 누르면 닫는다(`RowMenuButton`).
  */
-function CardMenuButton({ title, move, onMove, menu }: { title: string; move: CardMove | null; onMove: (target: DropTarget) => void; menu: CardMenu }) {
+function CardMenuButton({
+  title,
+  move,
+  onMove,
+  menu,
+  onEdit,
+}: {
+  title: string
+  move: CardMove | null
+  onMove: (target: DropTarget) => void
+  menu: CardMenu
+  /** "속성 고치기"(EC-1 · 키보드로 여는 길) — 없으면 그 항목이 서지 않는다. */
+  onEdit: (() => void) | null
+}) {
   const item = 'flex w-full items-center rounded px-2 py-1.5 text-left hover:bg-neutral-100 focus:bg-neutral-100 focus:outline-none dark:hover:bg-neutral-800 dark:focus:bg-neutral-800'
   return (
     <RowMenuButton
@@ -1461,9 +1522,26 @@ function CardMenuButton({ title, move, onMove, menu }: { title: string; move: Ca
       onNotice={menu.onNotice}
       onError={menu.onError}
       extra={
-        move === null
+        move === null && onEdit === null
           ? undefined
           : (close) => {
+              // 속성 고치기(EC-1) — 카드의 연필과 같은 팝오버를 연다(키보드 · 연필이 안 보이는 화면의 길)
+              const editItem =
+                onEdit === null ? null : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="db-card-edit-menu"
+                    className={item}
+                    onClick={() => {
+                      close()
+                      onEdit()
+                    }}
+                  >
+                    ✎ 속성 고치기
+                  </button>
+                )
+              if (move === null) return editItem
               // 다른 가로줄(B-4e) — 열 때 센다(이 함수는 층이 서 있는 동안에만 그린다)
               const lanes = move.lanes()
               const pick = (target: DropTarget) => {
@@ -1471,6 +1549,8 @@ function CardMenuButton({ title, move, onMove, menu }: { title: string; move: Ca
                 onMove(target)
               }
               return (
+                <>
+                {editItem}
                 <div role="group" aria-label={`${title} 옮길 자리`} data-testid="db-card-move-menu">
                   {move.up !== null && (
                     <button type="button" role="menuitem" data-testid="db-card-move-up" className={item} onClick={() => pick(move.up!)}>
@@ -1518,6 +1598,7 @@ function CardMenuButton({ title, move, onMove, menu }: { title: string; move: Ca
                     </button>
                   ))}
                 </div>
+                </>
               )
             }
       }

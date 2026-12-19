@@ -15,6 +15,8 @@
  *
  * 날짜의 종(10n-76) — 리마인더가 걸린 날짜 배지 옆에 종이 선다(보이기만 · `ReminderMark`). 값은 행에 없어서 부르는 쪽이 따로 받아 넘긴다
  * (`useRowReminders` — 표와 같은 훅).
+ *
+ * 배지는 읽기 전용이다 — 고치기는 EC-1(`card-edit-popover.tsx` · 카드의 연필이 레코드를 팝오버로 띄운다).
  */
 
 import type { RowJson } from '@/lib/database/http'

@@ -61,6 +61,8 @@ import { useAdoptServerValue } from './use-table-changes'
 import { useViewDeltaSync } from './use-view-delta-sync'
 import { deltaFallback, mergeDelta } from '@/lib/database/delta-merge'
 import { ownWrites } from '@/lib/database/remote-cells'
+import { CardEditButton, useCardEdit } from './use-card-edit'
+import { showsCardEdit } from '@/lib/database/card-edit'
 import { CARD_FLASH_LAYER, flashablePropertyIds, useCardFlash } from './card-flash'
 import {
   cardDropBefore,
@@ -253,6 +255,38 @@ export function DatabaseGallery(props: {
   /** 서버가 준 행으로 갈아 끼운다. 늦게 온(버전이 낮은) 응답은 버린다. */
   const takeRow = (row: RowJson) =>
     setRows((current) => current.map((r) => (r.id === row.id && notOlder(row.version, r.version) ? row : r)))
+
+  // 카드에서 속성 고치기(EC-1) — 레코드(`DatabaseTable variant="record"`)를 카드 곁에 띄운다. 열린 행은 여기(갤러리)가 들고 있어 카드가 다시
+  // 그려지거나 필터 밖으로 나가도 닫히지 않는다. 레코드에서 값이 바뀌면 카드의 배지가 바로 바뀐다(`takeRow` — 낙관적인 값 · 서버의 답 · 되돌림 모두)
+  const cardEdit = useCardEdit({
+    columns: badgeColumns,
+    tableProps: {
+      workspaceId,
+      viewId,
+      dataSourceId,
+      access,
+      viewAccess,
+      relationLabels: labels,
+      relationIcons,
+      peopleNames,
+      rollupValues: rollups,
+      formulaPlan: props.formulaPlan,
+      search: props.search ?? null,
+    },
+    onRowChange: (row) => {
+      const shown = rows.find((r) => r.id === row.id)
+      takeRow(row)
+      // 버전이 그대로면 낙관적인 값이거나 되돌림이다 — 서버의 값은 아직 바뀌지 않았으니 묻지 않는다
+      if (shown?.version === row.version) return
+      if (badgeColumns.some((c) => c.type === 'rollup')) refreshRollups([row.id])
+    },
+    onOutOfView: () => setNotice(EDITED_OUT_OF_VIEW_NOTICE),
+    onLateFailure: (rowId, revert, message) => {
+      setRows((current) => current.map((r) => (r.id === rowId ? revert(r) : r)))
+      setError(message)
+    },
+  })
+  const canEditCard = (row: RowJson) => showsCardEdit({ canEditContent: access.canEditContent, locked: row.locked, columns: badgeColumns })
 
   // F-03-17: 누적 10,000건 상한. 여기서 멈춘다(표와 같다).
   const reachedCap = rows.length >= MAX_QUERY_PAGINATION
@@ -634,13 +668,32 @@ export function DatabaseGallery(props: {
               <span aria-hidden data-card-flash={cardFlash.flashed.get(row.id)} className={`z-20 ${CARD_FLASH_LAYER}`} />
             )}
             {/* 카드 메뉴(RW-1) — 마우스를 올리면 선다(터치 · 포커스는 늘). 끌기 손잡이는 오른쪽 위 · 메뉴는 왼쪽 위 */}
-            <span className="absolute left-1 top-1 z-10">
+            <span className="absolute left-1 top-1 z-10 flex items-center gap-1">
               <RowMenuButton
                 testId="db-gallery-menu"
                 label={`${row.title || UNTITLED} 메뉴`}
                 text="···"
                 className="rounded bg-white/80 px-1 text-xs leading-none text-neutral-500 opacity-0 hover:text-neutral-800 focus:opacity-100 group-hover:opacity-100 touch:opacity-100 aria-expanded:opacity-100 dark:bg-neutral-900/80 dark:hover:text-neutral-200"
                 align="start"
+                extra={
+                  canEditCard(row)
+                    ? (close) => (
+                        // 속성 고치기(EC-1) — 카드의 연필과 같은 팝오버(키보드로 여는 길)
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="db-card-edit-menu"
+                          className="flex w-full items-center rounded px-2 py-1.5 text-left hover:bg-neutral-100 focus:bg-neutral-100 focus:outline-none dark:hover:bg-neutral-800 dark:focus:bg-neutral-800"
+                          onClick={() => {
+                            close()
+                            cardEdit.open(row, null)
+                          }}
+                        >
+                          ✎ 속성 고치기
+                        </button>
+                      )
+                    : undefined
+                }
                 items={menuItems}
                 fullHref={rowOpenHref(workspaceId, row.id, null)}
                 peekHref={props.peekBase == null ? null : rowOpenHref(workspaceId, row.id, props.peekBase)}
@@ -649,6 +702,13 @@ export function DatabaseGallery(props: {
                 onNotice={setNotice}
                 onError={setError}
               />
+              {canEditCard(row) && (
+                <CardEditButton
+                  title={row.title || UNTITLED}
+                  onOpen={(anchor) => cardEdit.open(row, anchor)}
+                  className="rounded bg-white/80 px-1 text-xs leading-none text-neutral-500 opacity-0 hover:text-neutral-800 focus:opacity-100 group-hover:opacity-100 touch:opacity-100 dark:bg-neutral-900/80 dark:hover:text-neutral-200"
+                />
+              )}
             </span>
             {canReorder && (
               // 끌기 손잡이(10n-61) — 마우스를 올리면 선다(터치는 늘). 글리프는 CSS(표의 손잡이와 같다). 키보드는 제목에서 Alt+← · Alt+→
@@ -777,6 +837,7 @@ export function DatabaseGallery(props: {
       <p role="status" className="sr-only">
         {cardFlash.summary}
       </p>
+      {cardEdit.node}
     </section>
   )
 }
