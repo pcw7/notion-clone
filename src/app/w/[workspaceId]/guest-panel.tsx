@@ -135,7 +135,8 @@ export function GuestPanel({ workspaceId, initialGuests }: { workspaceId: string
             const asking = confirming?.userId === g.userId ? confirming.action : null
             return (
               <li key={g.userId} data-testid="guest-row" data-user-id={g.userId} className="flex flex-col gap-1 px-4 py-3">
-                <span className="flex items-center justify-between gap-3">
+                {/* 좁은 화면(sm 미만 · SV-1)은 줄을 감싼다 — 이름 · 페이지 수 · 단추 둘이 한 줄이면 단추가 화면 오른쪽 밖으로 나갔다 */}
+                <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:flex-nowrap">
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium">{g.name}</span>
                     <span className="block truncate text-xs text-neutral-500">{g.email}</span>
