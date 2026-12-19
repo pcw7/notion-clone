@@ -57,14 +57,15 @@ export function InviteForm({ workspaceId, roles }: { workspaceId: string; roles:
 
   return (
     <form onSubmit={submit} data-testid="invite-form" className="mt-3 flex flex-col gap-2">
-      <div className="flex gap-2">
+      {/* 좁은 화면(sm 미만 · SV-1)은 입력칸 · 역할 · 단추를 쌓는다 — 한 줄이면 단추가 화면 오른쪽 밖으로 나갔다 */}
+      <div className="flex flex-col gap-2 sm:flex-row">
         <input
           type="email"
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="초대할 이메일"
-          className="flex-1 rounded-md border border-neutral-300 px-3 py-2 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:focus:border-neutral-300"
+          className="min-w-0 sm:flex-1 rounded-md border border-neutral-300 px-3 py-2 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:focus:border-neutral-300"
         />
         <select
           value={role}
