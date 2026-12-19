@@ -54209,14 +54209,10 @@ async function main() {
         // 375px — 가로 스크롤 없음(목록 · 설정 항목)
         await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: false })
         await sleep(300)
-        // 목록(내 몫)은 화면 안이다. 문서 폭은 설정 화면 공통의 모양(선택 컨트롤 — 이미 있는 테마 절과 같다)이라 아래에서 그 절과 견준다
-        const skillsDocWidth = await evaluate(`document.documentElement.scrollWidth`)
+        // 문서가 가로로 넘치지 않는다 — 설정 화면은 SV-1 뒤로 좁은 폭에서도 넘치지 않는다. 다른 절의 폭과 견주면 세로 스크롤바가 있고 없고로 어긋난다
+        const skillsOver = await evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`)
+        check('★ 375px — 스킬 절이 가로로 넘치지 않는다', skillsOver <= 0, `넘침 ${skillsOver}px`)
         check('★ 375px — 스킬 목록이 화면 안(오른쪽 끝이 창 안)', await evaluate(`(() => { const l = document.querySelector('[data-testid="skills-list"]'); return !!l && l.getBoundingClientRect().right <= window.innerWidth + 1 && [...l.querySelectorAll('*')].every((e) => e.getBoundingClientRect().right <= window.innerWidth + 1) })()`))
-        // 비교 기준 — 이미 있는 선택 설정(테마)의 절도 같은 폭에서 같은가(설정 화면 공통의 모양인지 이 절만의 문제인지)
-        await send('Page.navigate', { url: `${BASE}/w/${ws}/settings?s=account.preferences` })
-        await waitFor(`!!document.querySelector('[data-testid="setting-control"]')`, 15000)
-        const themeDocWidth = await evaluate(`document.documentElement.scrollWidth`)
-        check('★ 375px — 스킬 절의 문서 폭이 테마 절(같은 선택 컨트롤)보다 넓지 않다', skillsDocWidth <= themeDocWidth, `스킬 ${skillsDocWidth} · 테마 ${themeDocWidth}`)
         await send('Page.navigate', { url: `${BASE}/w/${ws}/${page.id}` })
         await waitFor(`!!document.querySelector('[data-testid="page-skill-badge"]')`, 15000)
         check('★ 375px — 칩이 있는 페이지도 가로 스크롤이 없다', await evaluate(`document.documentElement.scrollWidth <= window.innerWidth + 1`))
@@ -56487,6 +56483,102 @@ async function main() {
       } finally {
         await browseAs(session)
       }
+    } catch (thrown) { await sectionThrew(thrown) } }
+
+    if (sectionIf('본문 표의 묶음 — 서버 (IB-1a · F-04-14)')) { try {
+      // 정본 [보강 IB-1]. 데이터베이스 화면의 준비(`readViewScreen`)를 JSON 으로 주는 `GET …/databases/{id}/screen` — 스스로 데이터를 만든다(API).
+      // 열두 행 중 열 줄 · 뷰의 정렬 · 거르기 그대로 · 다음 커서 · 받은 커서로 행 변경을 이으면 그 뒤의 행이 온다 · 로그인 안 함 401 · 권한 없는 멤버 404 ·
+      // 게스트(공유받은 페이지 안의 인라인) 200 · 그룹 표 · 보드는 unsupported · 답은 어디에도 남지 않는다.
+      const stamp = Date.now()
+      const api = async (method, path, body, headers = authed) => {
+        const r = await fetch(`${BASE}/api/workspaces/${workspaceId}${path}`, {
+          method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        })
+        return { status: r.status, body: await r.json().catch(() => null) }
+      }
+      const screenOf = async (databaseId, view = null, headers = authed) => {
+        const r = await fetch(`${BASE}/api/workspaces/${workspaceId}/databases/${databaseId}/screen${view === null ? '' : `?v=${view}`}`, { headers })
+        return { status: r.status, cache: r.headers.get('cache-control'), body: await r.json().catch(() => null) }
+      }
+
+      const db = (await api('POST', '/databases', { name: `묶음 ${stamp}`, privateTop: true })).body.database
+      const view = db.defaultViewId
+      const qty = (await api('POST', `/data-sources/${db.dataSourceId}/properties`, { name: '수량', type: 'number' })).body.property.id
+      const stage = (await api('POST', `/data-sources/${db.dataSourceId}/properties`, { name: '단계', type: 'select' })).body.property.id
+      const titleProp = (await api('GET', `/views/${view}`)).body.view.columns.find((c) => c.type === 'title').propertyId
+      const addRow = async (n) => (await api('POST', `/views/${view}/rows`, {
+        cells: [
+          { propertyId: titleProp, value: { type: 'title', title: [textRun(`행 ${n}`)] } },
+          { propertyId: qty, value: { type: 'number', number: n } },
+        ],
+      })).body.row.id
+      for (let n = 1; n <= 12; n += 1) await addRow(n)
+      await api('PATCH', `/views/${view}`, { sorts: [{ property_id: qty, direction: 'desc' }] })
+      const qtyOf = (row) => row.properties[qty]?.number
+
+      // ① 열두 행 중 열 줄 — 뷰의 정렬 그대로 · 다음 커서 · 머리
+      const first = await screenOf(db.id)
+      const b = first.body
+      check('★ 열두 행 중 열 줄 — 뷰의 정렬(수량 내림차순) 그대로 · 더 있다 · 다음 커서',
+        first.status === 200 && b?.state === 'ok' && b.table.rows.length === 10 && b.table.rows.map(qtyOf).join() === '12,11,10,9,8,7,6,5,4,3'
+          && b.table.hasMore === true && typeof b.table.nextCursor === 'string',
+        JSON.stringify([first.status, b?.state, b?.table?.rows?.map(qtyOf), b?.table?.hasMore, b?.table?.nextCursor]))
+      check('머리 — 데이터베이스 · 뷰 목록 · 고른 뷰 · 커서 · 시각 · 잠금 · 묶음 키',
+        b?.databaseId === db.id && b.viewId === view && b.views.length === 1 && b.views[0].id === view && typeof b.cursor === 'string' && typeof b.renderedAt === 'number'
+          && b.lock?.locked === false && typeof b.contentKey === 'string' && b.table.workspaceId === workspaceId && b.table.viewId === view && b.table.dataSourceId === db.dataSourceId,
+        JSON.stringify({ ...b, table: undefined }))
+      check('★ 답은 어디에도 남지 않는다(private, no-store)', (first.cache ?? '').includes('no-store') && (first.cache ?? '').includes('private'), String(first.cache))
+
+      // ② 거르기 그대로 — 수량 > 4 이면 8줄 · 더 없다
+      await api('PATCH', `/views/${view}`, { filter: { property_id: qty, operator: 'greater_than', value: 4 } })
+      const filtered = (await screenOf(db.id)).body
+      check('★ 뷰의 거르기 그대로 — 수량 > 4 이면 8줄이고 더 없다', filtered?.state === 'ok' && filtered.table.rows.length === 8 && filtered.table.hasMore === false && filtered.table.nextCursor === null,
+        JSON.stringify([filtered?.state, filtered?.table?.rows?.length, filtered?.table?.hasMore]))
+      check('거른 묶음은 다른 `contentKey` 다(표가 새로 선다)', filtered?.contentKey !== b?.contentKey)
+      await api('PATCH', `/views/${view}`, { filter: null })
+
+      // ③ 커서 — 묶음을 받은 뒤 행을 하나 더하고, 그 커서로 변경을 이으면 그 행이 온다
+      const early = (await screenOf(db.id)).body
+      const lateRow = await addRow(99)
+      let delta = null
+      for (let t = 0; t < 8000; t += 200) {
+        const r = await api('GET', `/data-sources/${db.dataSourceId}/changes/delta?after=${encodeURIComponent(early.cursor)}&view=${view}`)
+        if (r.status === 200 && r.body && !r.body.behind && (r.body.rows ?? []).some((row) => row.id === lateRow)) { delta = r.body; break }
+        await sleep(200)
+      }
+      check('★ 묶음의 커서로 변경을 이으면 그 사이에 더한 행이 온다(커서를 읽기 전에 받는다)',
+        delta !== null && delta.reset !== true && delta.rows.some((row) => row.id === lateRow && row.kind === 'row_upsert'), JSON.stringify(delta))
+
+      // ④ 로그인 안 함 401 · 권한 없는 멤버 404 · uuid 아님 404
+      const anon = await fetch(`${BASE}/api/workspaces/${workspaceId}/databases/${db.id}/screen`)
+      check('★ 로그인하지 않으면 401', anon.status === 401, String(anon.status))
+      const mate = await joinAs(workspaceId, await createUser(`묶음 동료 ${stamp}`), 'member')
+      const mateHeaders = { ...authed, cookie: `nc_session=${mate.token}` }
+      const hidden = await screenOf(db.id, null, mateHeaders) // 데이터베이스는 privateTop — 동료에게 닿지 않는다
+      check('★ 볼 수 없는 멤버에게는 404(없는 것과 같다)', hidden.status === 404 && hidden.body?.error === 'not_found' && !JSON.stringify(hidden.body).includes(`묶음 ${stamp}`), JSON.stringify([hidden.status, hidden.body]))
+      check('uuid 가 아닌 주소도 404', (await screenOf('not-a-uuid')).status === 404)
+
+      // ⑤ 그룹이 걸린 표 · 보드 — unsupported(행을 싣지 않는다)
+      const grouped = (await api('POST', `/databases/${db.id}/views`, { type: 'table', name: '그룹 표', groupBy: { property_id: stage } })).body.view
+      const board = (await api('POST', `/databases/${db.id}/views`, { type: 'board', name: '보드', groupBy: { property_id: stage } })).body.view
+      const g = (await screenOf(db.id, grouped.id)).body
+      const bd = (await screenOf(db.id, board.id)).body
+      check('★ 그룹이 걸린 표는 unsupported · grouped — 표 · 행이 없다', g?.state === 'unsupported' && g.reason === 'grouped' && g.viewId === grouped.id && !('table' in g) && g.views.length === 3, JSON.stringify(g))
+      check('★ 보드는 unsupported · view_type — 표 · 행이 없다', bd?.state === 'unsupported' && bd.reason === 'view_type' && !('table' in bd), JSON.stringify(bd))
+
+      // ⑥ 게스트(공유받은 페이지 안의 인라인) 200 · 공유받지 않은 게스트는 404
+      const host = (await api('POST', '/pages', { title: `묶음 호스트 ${stamp}`, privateTop: true })).body.page.id
+      const inline = (await api('POST', `/pages/${host}/databases`, { name: `인라인 묶음 ${stamp}` })).body.database
+      const guest = await joinAs(workspaceId, await createUser(`묶음 손님 ${stamp}`), 'guest')
+      const outsider = await joinAs(workspaceId, await createUser(`묶음 다른 손님 ${stamp}`), 'guest')
+      const guestHeaders = { ...authed, cookie: `nc_session=${guest.token}` }
+      const before = await screenOf(inline.id, null, guestHeaders)
+      await api('POST', `/pages/${host}/access`, { action: 'grant', principal: { type: 'user', id: guest.userId }, level: 'view' })
+      const shared = await screenOf(inline.id, null, guestHeaders)
+      const stranger = await screenOf(inline.id, null, { ...authed, cookie: `nc_session=${outsider.token}` })
+      check('★ 공유받은 페이지 안의 인라인 데이터베이스는 게스트에게 200 · 공유받기 전에는 404 · 공유받지 않은 게스트도 404',
+        before.status === 404 && shared.status === 200 && shared.body?.state === 'ok' && shared.body.table.access.canEditContent === false && stranger.status === 404,
+        JSON.stringify([before.status, shared.status, shared.body?.state, shared.body?.table?.access, stranger.status]))
     } catch (thrown) { await sectionThrew(thrown) } }
 
     section('전체')

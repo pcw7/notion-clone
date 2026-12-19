@@ -1,0 +1,134 @@
+/**
+ * 본문 안의 표가 한 번에 받는 묶음 — `GET /api/workspaces/{ws}/databases/{db}/screen?v=` (IB-1a · F-04-14 · F-04-13 · 정본 §3.5 [보강 IB-1])
+ *
+ * 데이터베이스 화면이 서버에서 준비하는 것(`readViewScreen`)을 JSON 으로 — 같은 함수를 부르므로 두 길이 어긋나지 않는다. 라우트는 얇은 껍데기이고
+ * 판정은 모두 여기서(시험이 이 함수를 바로 부른다).
+ *
+ * ── 차례 ──
+ * 변경 기록의 커서 · 읽는 시각을 **먼저** 받는다(`page.tsx` 머리의 주석과 같다) — 나중에 받으면 읽는 사이의 변경을 구독이 놓친다.
+ * 그다음 데이터베이스 → 뷰 목록 → 뷰 → 잠금 → 준비.
+ *
+ * ── 답 ──
+ * `ok`          표 · 목록이고 그룹이 없다 — `table`(표의 props 중 데이터)과 `contentKey`.
+ * `unsupported` 그 밖의 뷰 종류(`view_type`) · 그룹이 걸린 표(`grouped`) — 아직 본문 안에서 그리지 않는다(IB-2 · IB-5). **행을 읽지 않는다.**
+ * `no_views`    뷰가 하나도 남지 않았다(연결한 원본이 휴지통 등 — 되살리면 다시 선다).
+ * `no_access`   고른 뷰(또는 열 수 있는 뷰가 하나도 없는 그릇)의 원본을 이 사람이 볼 수 없다 — 데이터베이스 화면의 "접근 권한 없음"과 같다. 머리의
+ *               이름 · 뷰 목록은 그릇의 것이고 원본의 이름 · 컬럼 · 행은 싣지 않는다.
+ * `not_found`   (실패) 없거나 볼 수 없거나 휴지통(가르지 않는다).
+ *
+ * 권한은 안에서 부르는 함수들이 저마다 본다 — 표의 `access` · `viewAccess` 는 표시용이다(쓰기는 지금의 라우트가 다시 묻는다).
+ */
+
+import type { SessionContext } from '../auth/session-context.ts'
+import type { PageIcon } from '../block/page-icon.ts'
+import { databaseLockState, lockNote } from '../permissions/lock.ts'
+import { isUuid } from '../ids.ts'
+import { currentChangeCursor } from './change-log.ts'
+import { getDatabase } from './database.ts'
+import { todayIn } from './date-group.ts'
+import { inlineScreenJson, type InlineTableProps } from './inline-screen.ts'
+import { INLINE_PREVIEW_ROWS } from './inline-preview.ts'
+import { feedClock } from './row-feed.ts'
+import { getView, listViews, type ViewSummary } from './view.ts'
+import { chooseView, readViewScreen } from './view-screen.ts'
+
+/** 어느 답이든 실리는 머리. */
+export type ScreenHead = {
+  /** 읽기 **전에** 받은 변경 기록의 커서 — 못 받으면 null(구독은 옛 길 `renderedAt` 만). */
+  readonly cursor: string | null
+  readonly renderedAt: number
+  readonly databaseId: string
+  readonly name: string
+  readonly icon: PageIcon | null
+  /** 잠금(LO-1) — `note` 는 잠금을 풀 수 있는 사람에게만 채워진다(`databaseLockState` 가 그 밖에는 누가를 읽지도 않는다). */
+  readonly lock: { readonly locked: boolean; readonly canToggle: boolean; readonly note: string | null }
+  /** 탭 줄 — 그릇의 뷰 전부(원본을 못 보는 뷰도 이름은 그릇의 것이다). 소스 id 는 싣지 않는다(원본을 못 보는 사람에게 새지 않게). */
+  readonly views: readonly Pick<ViewSummary, 'id' | 'name' | 'type'>[]
+  /** 고른 뷰 — 뷰가 하나도 없으면 null. */
+  readonly viewId: string | null
+}
+
+export type ScreenBundle =
+  | (ScreenHead & { readonly state: 'ok'; readonly contentKey: string; readonly table: InlineTableProps })
+  | (ScreenHead & { readonly state: 'unsupported'; readonly reason: 'view_type' | 'grouped' })
+  | (ScreenHead & { readonly state: 'no_views' })
+  | (ScreenHead & { readonly state: 'no_access' })
+
+export type ScreenBundleResult =
+  | { readonly ok: true; readonly value: ScreenBundle }
+  | { readonly ok: false; readonly reason: 'not_found' }
+
+const NOT_FOUND = { ok: false, reason: 'not_found' } as const
+
+/** 쿠키는 요청 컨텍스트에서만 읽힌다 — 보는 사람의 시간대(`readViewerTimeZone`)를 부르는 쪽이 넘긴다. */
+export type ScreenViewer = { readonly readTimeZone: () => Promise<string> }
+
+export async function readScreenBundle(
+  ctx: SessionContext,
+  databaseId: string,
+  viewParam: string | null,
+  viewer: ScreenViewer,
+): Promise<ScreenBundleResult> {
+  // 읽기 전의 시각 · 변경 기록의 커서 — 먼저(머리말). 얻지 못하면 옛 길(`renderedAt`)만
+  const renderedAt = feedClock()
+  const cursor = await currentChangeCursor().catch(() => null)
+
+  // uuid 가 아니면 질의가 pg 형식 오류로 죽는다. "없다"와 구분할 이유가 없다.
+  if (!isUuid(databaseId)) return NOT_FOUND
+  const database = await getDatabase(ctx, databaseId)
+  if (!database.ok) return NOT_FOUND
+  const views = await listViews(ctx, databaseId)
+  if (!views.ok) return NOT_FOUND
+
+  // 잠금은 화면이 읽는 그대로(`databaseLockState`) — 구조만 닫히고 칸 · 행은 열린다(7f-2)
+  const lock = await databaseLockState(ctx, databaseId)
+  const head = async (viewId: string | null): Promise<ScreenHead> => ({
+    cursor,
+    renderedAt,
+    databaseId,
+    name: database.value.name,
+    icon: database.value.icon,
+    lock: {
+      locked: lock?.locked ?? false,
+      canToggle: lock?.canToggle ?? false,
+      note: lock !== null && lock.locked && lock.lockedBy !== null ? lockNote(lock, new Date(), await viewer.readTimeZone()) : null,
+    },
+    views: views.value.map((v) => ({ id: v.id, name: v.name, type: v.type })),
+    viewId,
+  })
+
+  if (views.value.length === 0) return { ok: true, value: { ...(await head(null)), state: 'no_views' } }
+  const { blocked, chosen } = chooseView(views.value, database.value.dataSources, viewParam)
+  if (blocked !== undefined) return { ok: true, value: { ...(await head(blocked.id)), state: 'no_access' } }
+
+  const view = await getView(ctx, chosen.id)
+  if (!view.ok) return NOT_FOUND
+  const header = await head(chosen.id)
+
+  // 표 · 목록만 — 그룹이 걸린 표도 아직(IB-2). **행을 읽기 전에** 가른다
+  if (view.value.type !== 'table' && view.value.type !== 'list') return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
+  if (view.value.groupBy !== null) return { ok: true, value: { ...header, state: 'unsupported', reason: 'grouped' } }
+
+  const screen = await readViewScreen(ctx, {
+    database,
+    view,
+    search: null,
+    m: undefined,
+    w: undefined,
+    lock,
+    rowLimit: INLINE_PREVIEW_ROWS,
+    toolbar: false,
+    readToday: async () => todayIn(await viewer.readTimeZone()),
+  })
+  if (!screen.ok) return NOT_FOUND
+  if (screen.value.tablePage === null) return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
+  return {
+    ok: true,
+    value: {
+      ...header,
+      state: 'ok',
+      contentKey: screen.value.contentKey,
+      table: inlineScreenJson(ctx.workspaceId, view.value, screen.value.tablePage, screen.value),
+    },
+  }
+}

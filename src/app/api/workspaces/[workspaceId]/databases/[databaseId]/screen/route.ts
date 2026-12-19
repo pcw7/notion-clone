@@ -1,0 +1,31 @@
+/**
+ * GET /api/workspaces/[workspaceId]/databases/[databaseId]/screen?v=<뷰> — 본문 안의 표가 한 번에 받는 묶음 (IB-1a · F-04-14 · 정본 §3.5 [보강 IB-1])
+ *
+ *   200 `{ state: 'ok', cursor, renderedAt, databaseId, name, icon, lock, views, viewId, contentKey, table }` — 표 · 목록이고 그룹이 없다(처음 10행)
+ *   200 `{ state: 'unsupported', reason: 'view_type' | 'grouped', …머리 }` — 아직 본문 안에서 그리지 않는 뷰(행을 읽지 않는다)
+ *   200 `{ state: 'no_views', …머리 }` — 뷰가 하나도 남지 않았다(연결한 원본이 휴지통 등)
+ *   200 `{ state: 'no_access', …머리 }` — 고른 뷰의 원본을 볼 수 없다(이름 · 컬럼 · 행을 싣지 않는다)
+ *   404 `not_found` — 없거나 볼 수 없거나 휴지통의 데이터베이스(가르지 않는다 · uuid 가 아니어도 같다)
+ *
+ * 판정 · 차례(커서를 먼저)는 `readScreenBundle`. `v` 가 없거나 목록에 없으면 데이터베이스 화면과 같은 규칙으로 기본 뷰를 고른다. 응답은 그 사람의 것이라
+ * 어디에도 남기지 않는다(`private, no-store` — offline 라우트와 같다).
+ */
+
+import { requireWorkspaceSession } from '@/lib/auth/route-session'
+import { readScreenBundle } from '@/lib/database/screen-bundle'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
+
+type Ctx = RouteContext<'/api/workspaces/[workspaceId]/databases/[databaseId]/screen'>
+
+const PRIVATE = { 'cache-control': 'private, no-store' }
+
+export async function GET(request: Request, ctx: Ctx): Promise<Response> {
+  const { workspaceId, databaseId } = await ctx.params
+  const session = await requireWorkspaceSession(workspaceId)
+  if (!session.ok) return session.response
+
+  const v = new URL(request.url).searchParams.get('v')
+  const read = await readScreenBundle(session.ctx, databaseId, v, { readTimeZone: () => readViewerTimeZone(session.ctx) })
+  if (!read.ok) return Response.json({ error: read.reason }, { status: 404, headers: PRIVATE })
+  return Response.json(read.value, { headers: PRIVATE })
+}
