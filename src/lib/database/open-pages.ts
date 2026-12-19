@@ -6,7 +6,11 @@
  * 피크는 데이터베이스 화면의 쿼리(`?peek={행}`)다 — 가로채기 경로를 쓰지 않는다(정본 ①). 행 링크는 뷰의 열기 방식을 따른다: `full_page`
  * 면 행 화면으로, 그 밖이면 지금 화면의 주소(뷰 · 검색 · 달)에 `peek` 을 더한다. 서버(데이터베이스 화면)와 브라우저(표 · 보드 · 갤러리 ·
  * 캘린더)가 함께 쓴다 — DB · 서버 모듈을 가져오지 않는다.
+ *
+ * 본문 안의 표(IB-4)는 그 페이지의 주소에 같은 `peek` 을 싣는다 — `pagePeekBase` 가 만들고 페이지 화면이 `readPagePeek` 로 읽는다.
  */
+
+import { isUuid } from '../ids.ts'
 
 /** 뷰의 열기 방식 — 정본 `view.open_pages_in` 의 CHECK 과 같다. 기본은 사이드 피크. */
 export const OPEN_PAGES_IN = ['side_peek', 'center_peek', 'full_page'] as const
@@ -67,6 +71,26 @@ export function rowOpenHref(workspaceId: string, rowId: string, peekBase: string
   const query = new URLSearchParams(search)
   query.set('peek', rowId)
   return `${path}?${query.toString()}`
+}
+
+/** 페이지 화면에 뜬 행 피크 — 주소의 `pm` 은 가운데 보기만 싣는다(옆 보기가 기본). */
+export type PagePeek = { readonly rowId: string; readonly mode: 'side' | 'center' }
+
+/**
+ * 본문 안의 표에서 행을 여는 바탕(IB-4 · F-04-14) — 그 표가 든 페이지의 주소. 페이지는 표의 뷰를 주소에 지니지 않으므로(표마다 뷰가 다르고 · 본문에
+ * 남기지 않는다) 여는 방식을 함께 싣는다. `full_page` 면 null — 행 화면으로.
+ */
+export function pagePeekBase(workspaceId: string, pageId: string, mode: OpenPagesIn): string | null {
+  if (mode === 'full_page') return null
+  return `/w/${workspaceId}/${pageId}${mode === 'center_peek' ? '?pm=center' : ''}`
+}
+
+/** 페이지 주소의 쿼리 → 피크(IB-4) — id 가 아니거나 그 페이지 자신이면 null(무시한다) · 모르는 방식은 옆 보기. */
+export function readPagePeek(query: { readonly peek?: string | string[]; readonly pm?: string | string[] }, pageId: string): PagePeek | null {
+  const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value)
+  const rowId = first(query.peek)?.toLowerCase()
+  if (rowId === undefined || !isUuid(rowId) || rowId === pageId.toLowerCase()) return null
+  return { rowId, mode: first(query.pm) === 'center' ? 'center' : 'side' }
 }
 
 /**

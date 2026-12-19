@@ -14,8 +14,12 @@
  * 정한다(행을 만들 수 있는가 — `create_child`). 페이지 메뉴("···") 안의 줄 하나다.
  *
  * 몸(`PageContent`)은 데이터베이스 화면의 피크(8n-1 · F-02-20)와 함께 쓴다 — 여기는 세션 · 워크스페이스 밖의 사람 · id 해석만 한다.
+ *
+ * **본문 안의 표에서 연 행**(IB-4 · F-04-14)은 이 페이지 위의 피크다 — `?peek={행}`(가운데 보기면 `&pm=center` · `readPagePeek`). 창도 몸도 데이터베이스
+ * 화면의 것 그대로다. 여닫아도 본문 편집기는 다시 서지 않는다 — 라우터는 쿼리만 다른 주소를 같은 화면으로 본다. 대신 본문 쪽도 서버가 다시 그린다.
  */
 
+import { randomUUID } from 'node:crypto'
 import { notFound } from 'next/navigation'
 
 import { asBlockId } from '@/lib/ids'
@@ -23,9 +27,13 @@ import { requirePageVisitor } from '@/lib/auth/page-session'
 import { outsiderNoAccessState } from '@/lib/permissions/access-request'
 import { feedClock } from '@/lib/database/row-feed'
 import { currentChangeCursor } from '@/lib/database/change-log'
+import { readPagePeek } from '@/lib/database/open-pages'
 import { RenderedChangeCursor } from '../db/[databaseId]/use-table-changes'
 import { NoAccess } from './no-access-lazy'
 import { PageContent } from './page-content'
+import { PagePeek } from './page-peek-lazy'
+import { PeekPageContent } from './peek-page-content'
+import { NewestRender } from './return-trip'
 import { SCREEN_TITLES } from '@/lib/nav/screen-title'
 import { DocumentTitle } from '../document-title'
 
@@ -34,7 +42,7 @@ export default async function PageView({ params, searchParams }: PageProps<'/w/[
   // 읽기 전의 시각 — 행 페이지의 속성 묶음이 구독할 때 들고 가 그 사이의 레이아웃 변경을 메운다(#250)
   const renderedAt = feedClock()
   // 인박스의 접근 요청 줄은 공유 패널을 연 채로 온다(`?share=1` · 7e-1).
-  const { share } = await searchParams
+  const { share, peek, pm } = await searchParams
 
   const visitor = await requirePageVisitor(workspaceId)
 
@@ -60,10 +68,32 @@ export default async function PageView({ params, searchParams }: PageProps<'/w/[
   }
   // 같은 뜻의 변경 기록 커서(RT-1) — 몸을 읽기 전에 받는다. 행 페이지의 속성 묶음 · 본문의 인라인 표가 구독할 때 들고 간다
   const renderedCursor = await currentChangeCursor().catch(() => null)
+  const peeked = readPagePeek({ peek, pm }, pageId)
   // 몸은 데이터베이스 화면의 피크와 함께 쓴다(8n-1 · `page-content.tsx`)
   return (
-    <RenderedChangeCursor cursor={renderedCursor}>
-      <PageContent ctx={visitor.member} workspaceId={workspaceId} pageId={pageId} shareOpen={share === '1'} renderedAt={renderedAt} frame="page" />
-    </RenderedChangeCursor>
+    <>
+      <NewestRender render={randomUUID()}>
+        <RenderedChangeCursor cursor={renderedCursor}>
+          <PageContent ctx={visitor.member} workspaceId={workspaceId} pageId={pageId} shareOpen={share === '1'} renderedAt={renderedAt} frame="page" />
+        </RenderedChangeCursor>
+      </NewestRender>
+      {peeked !== null && (
+        <RenderedChangeCursor cursor={renderedCursor}>
+          <PagePeek workspaceId={workspaceId} pageId={pageId} rowId={peeked.rowId} mode={peeked.mode}>
+            {/* 다른 행으로 옮기면 새로 선다(`key`) · 볼 수 없으면 창 안에서 그렇다고 */}
+            <PeekPageContent
+              key={peeked.rowId}
+              ctx={visitor.member}
+              workspaceId={workspaceId}
+              pageId={asBlockId(peeked.rowId)}
+              shareOpen={false}
+              renderedAt={renderedAt}
+              frame="peek"
+              trashHref={`/w/${workspaceId}/${pageId}`}
+            />
+          </PagePeek>
+        </RenderedChangeCursor>
+      )}
+    </>
   )
 }

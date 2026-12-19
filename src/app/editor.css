@@ -2369,3 +2369,17 @@ span.blk-equation {
 [data-page-small-text] .blk-editor {
   font-size: 14px;
 }
+
+/*
+ * 본문 위에 옆 보기 피크가 뜬 동안(IB-4) 페이지의 오른쪽 720px 는 가려진다(`row-peek.tsx` 의 폭) — 거기 서는 찾기 줄 · 코멘트 패널을 피크의 왼쪽에 세운다.
+ * 가려지면 본문에서 Ctrl+F 를 눌러도 · 코멘트를 눌러도 아무것도 보이지 않는다. 피크가 화면을 다 덮는 좁은 폭에서는 바깥을 만질 수 없어 그대로 둔다.
+ */
+@media (min-width: 900px) {
+  [data-frame='page']:has(~ [data-page-peek='side']) [data-beside-peek] {
+    position: fixed;
+    top: 3.25rem;
+    right: calc(720px + 0.75rem);
+    width: min(24rem, calc(100vw - 720px - 1.5rem));
+    margin-top: 0;
+  }
+}

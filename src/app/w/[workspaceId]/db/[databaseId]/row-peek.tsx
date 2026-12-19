@@ -11,6 +11,8 @@
  *
  * 이전 · 다음 행(8n-3a · 정본 ⑦) — 이웃의 주소는 서버가 준다(이 화면이 그린 행의 순서 · `peekNeighbors`). 없으면 그 단추는 서지 않고 자리만
  * 흐리게 남는다(머리가 흔들리지 않게).
+ *
+ * 페이지 본문의 표에서 연 행(IB-4)도 이 창이다 — 이웃 · 닫은 뒤의 포커스는 `[pageId]/page-peek.tsx` 가 채운다.
  */
 
 import Link from '@/app/link'
@@ -71,7 +73,10 @@ export function RowPeek({
   }, [router, closeHref])
 
   const header = (
-    <div className="sticky top-0 z-10 flex items-center justify-end gap-2 border-b border-neutral-200 bg-white px-4 py-2 dark:border-neutral-800 dark:bg-neutral-950">
+    // 좁은 화면의 옆 보기는 화면을 다 덮는다 — 왼쪽 위에 떠 있는 사이드바 단추(☰)와 "이전 행"이 겹치지 않게 비운다
+    <div
+      className={`sticky top-0 z-10 flex items-center justify-end gap-2 border-b border-neutral-200 bg-white px-4 py-2 dark:border-neutral-800 dark:bg-neutral-950 ${center ? '' : 'max-md:pl-12'}`}
+    >
       <nav aria-label="행 사이 옮기기" className="mr-auto flex items-center gap-1">
         {prevHref !== null ? (
           <Link href={prevHref} scroll={false} data-testid="peek-prev" aria-label="이전 행" className={BUTTON}>

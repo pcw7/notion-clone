@@ -7,12 +7,25 @@
  *   ④ 고르개의 이름(8n-2) — 셋 모두 다른 말
  *   ⑤ ★ 피크의 이전 · 다음 행(8n-3a) — 그린 순서의 이웃 · 끝에서 돌아 감지 않는다 · 순서에 없으면 둘 다 없다
  *   ⑥ ★ 이 데이터베이스의 뷰를 고르는 주소인가(IB-2a) — `?v=` 하나뿐일 때만 · 쿼리가 없으면 첫 뷰 · 다른 표 · 다른 자리(검색 · 피크 · 위젯)는 아니다
+ *   ⑦ ★ 본문 안의 표에서 행을 여는 주소(IB-4) — 그 페이지에 peek · 가운데 보기만 함께 싣는다 · 전체 페이지면 행 화면
+ *   ⑧ ★ 그 주소 읽기(IB-4) — 자기 자신 · id 가 아닌 것은 무시 · 모르는 방식은 옆 보기
  */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { DEFAULT_OPEN_PAGES_IN, OPEN_PAGES_IN, databaseHref, isOpenPagesIn, openPagesInLabel, peekNeighbors, pickedViewOf, rowOpenHref } from './open-pages.ts'
+import {
+  DEFAULT_OPEN_PAGES_IN,
+  OPEN_PAGES_IN,
+  databaseHref,
+  isOpenPagesIn,
+  openPagesInLabel,
+  pagePeekBase,
+  peekNeighbors,
+  pickedViewOf,
+  readPagePeek,
+  rowOpenHref,
+} from './open-pages.ts'
 
 test('① 데이터베이스 화면의 주소', () => {
   assert.equal(databaseHref('ws', 'db', {}), '/w/ws/db/db')
@@ -64,4 +77,27 @@ test('⑥ ★ 이 데이터베이스의 뷰를 고르는 주소(IB-2a)', () => {
     'https://example.com/w/ws/db/db?v=view',
   ]
   for (const href of others) assert.equal(pickedViewOf(href, 'ws', 'db'), undefined, href)
+})
+
+const PAGE = '11111111-2222-4333-8444-55555555555a'
+const ROW = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+
+test('⑦ ★ 본문 안의 표에서 행을 여는 주소(IB-4) — 그 페이지 위에 · 여는 방식을 함께', () => {
+  const open = (mode: (typeof OPEN_PAGES_IN)[number]) => rowOpenHref('ws', ROW, pagePeekBase('ws', PAGE, mode))
+  assert.equal(open('side_peek'), `/w/ws/${PAGE}?peek=${ROW}`)
+  assert.equal(open('center_peek'), `/w/ws/${PAGE}?pm=center&peek=${ROW}`)
+  assert.equal(open('full_page'), `/w/ws/${ROW}`, '전체 페이지 — 행 화면')
+})
+
+test('⑧ ★ 페이지 주소의 행 피크 읽기(IB-4) — 만든 주소가 그대로 읽힌다 · 자기 자신 · id 아님은 무시', () => {
+  for (const [mode, read] of [['side_peek', 'side'], ['center_peek', 'center']] as const) {
+    const query = Object.fromEntries(new URLSearchParams(rowOpenHref('ws', ROW, pagePeekBase('ws', PAGE, mode)).split('?')[1]))
+    assert.deepEqual(readPagePeek(query, PAGE), { rowId: ROW, mode: read }, mode)
+  }
+  assert.deepEqual(readPagePeek({ peek: ROW, pm: 'full' }, PAGE), { rowId: ROW, mode: 'side' }, '모르는 방식은 옆 보기')
+  assert.deepEqual(readPagePeek({ peek: [ROW, PAGE], pm: ['center', 'side'] }, PAGE), { rowId: ROW, mode: 'center' }, '여러 번이면 첫 값')
+  assert.deepEqual(readPagePeek({ peek: ROW.toUpperCase() }, PAGE), { rowId: ROW, mode: 'side' }, '표의 행 id(소문자)와 견줄 수 있게')
+  assert.equal(readPagePeek({ peek: PAGE }, PAGE), null, '자기 자신')
+  assert.equal(readPagePeek({ peek: PAGE.toUpperCase() }, PAGE), null, '자기 자신(큰 글자)')
+  for (const peek of [undefined, '', 'row', `${ROW}x`, '../admin', []]) assert.equal(readPagePeek({ peek, pm: 'center' }, PAGE), null, String(peek))
 })

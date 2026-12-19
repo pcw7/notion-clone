@@ -14,6 +14,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 
 import { matchesShortcut } from '@/lib/shortcuts/match'
 
+import { ownsPageKeys } from './page-keys'
 import { MENU_ROW, PageMenuDivider, usePageMenu } from './page-menu'
 import { usePageCommand } from '../page-commands'
 import {
@@ -72,14 +73,15 @@ export function SuggestionModeToggle({ pageId }: { pageId: string }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!matchesShortcut(event, 'suggestion-mode')) return
+      // 본문 위에 행 피크가 떠 있으면 이 줄도 둘이다 — 한쪽만 바꾼다(IB-4)
+      if (!matchesShortcut(event, 'suggestion-mode') || !ownsPageKeys(pageId)) return
       event.preventDefault()
       toggle()
     }
     // capture — 편집기의 키맵보다 먼저 본다
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [toggle])
+  }, [pageId, toggle])
   useEffect(() => () => setSuggesting(pageId, false), [pageId])
 
   return (

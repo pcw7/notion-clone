@@ -115,6 +115,7 @@ export async function PageContentBase({
   shareOpen,
   renderedAt,
   frame,
+  trashHref,
 }: {
   /** 본문 편집기 — 페이지 화면은 즉시(`PageContent`) · 피크는 지연(`PeekPageContent`)으로 넘긴다. */
   Editor: ComponentType<ComponentProps<typeof BodyEditor>>
@@ -126,6 +127,8 @@ export async function PageContentBase({
   /** 읽기 전의 시각 — 행 페이지의 속성 묶음이 구독할 때 들고 가 그 사이의 레이아웃 변경을 메운다(#250). */
   renderedAt: ReturnType<typeof feedClock>
   frame: PageFrame
+  /** 휴지통으로 보낸 뒤 갈 곳 — 페이지 위의 피크(IB-4)면 그 페이지(창만 닫힌다). 없으면 행의 데이터베이스 · 부모 페이지. */
+  trashHref?: string
 }) {
   const page = await getPage(ctx, pageId)
   if (!page) {
@@ -246,6 +249,9 @@ export async function PageContentBase({
       // 페이지는 상단 바(본문 칸 밖 · 디자인-2a) + 본문 칸 · 피크는 패널 안에 그대로(본문 칸이 `contents` 라 머리와 같은 줄에 선다)
       className={frame === 'page' ? 'flex min-h-screen flex-col' : 'flex flex-col gap-6 px-8 py-6'}
       data-testid={frame === 'peek' ? 'peek-page' : undefined}
+      // 한 화면에 본문이 둘일 때(IB-4) 페이지 단축키를 받을 쪽을 가른다(`page-keys.ts`)
+      data-frame={frame}
+      data-frame-page={page.id}
       data-full-width={settings?.fullWidth ? 'true' : undefined}
       data-inline-comments={settings?.inlineComments}
     >
@@ -289,8 +295,8 @@ export async function PageContentBase({
           />
           {/* 제안 모드(SG-1)가 켜진 동안의 표시 — 끄기 단추. 켜는 것은 페이지 메뉴 · 단축키(고칠 수 있는 사람만) */}
           {(access === 'edit' || access === 'suggest') && <SuggestionModePill pageId={page.id} />}
-          {/* 접속자 줄(AW-1)의 자리 — 본문 편집기가 이 자리에 그린다(포털) */}
-          <div id="page-presence-slot" data-testid="presence-slot" className="flex items-center" />
+          {/* 접속자 줄(AW-1)의 자리 — 이 페이지의 본문 편집기가 이 자리에 그린다(포털 · 피크가 뜨면 머리마다 하나라 페이지 id 로 찾는다) */}
+          <div data-presence-slot={page.id} data-testid="presence-slot" className="flex items-center" />
           <CommentPanel
             workspaceId={workspaceId}
             pageId={page.id}
@@ -386,8 +392,8 @@ export async function PageContentBase({
               pageId={page.id}
               childCount={children.length}
               parentPageId={page.parentPageId}
-              // 행을 지우면 그 표로 돌아간다(행에는 부모 페이지가 없다).
-              returnHref={rowPage === null || !rowPage.databaseOpenable ? undefined : `/w/${workspaceId}/db/${rowPage.databaseId}`}
+              // 행을 지우면 그 표로 돌아간다(행에는 부모 페이지가 없다) — 본문의 표에서 연 피크면 그 본문으로(IB-4).
+              returnHref={trashHref ?? (rowPage === null || !rowPage.databaseOpenable ? undefined : `/w/${workspaceId}/db/${rowPage.databaseId}`)}
               // 커맨드 팔레트의 "휴지통으로 보내기"(CP-2) — 고칠 수 있는 사람에게만
               inPalette={access === 'edit'}
             />
@@ -555,6 +561,8 @@ export async function PageContentBase({
         breadcrumb={trail}
         // AI 에게 묻기의 입구(AI-2) — 스위치 · 공급자 · 게스트. 판정은 부를 때 게이트가 다시 한다
         ai={aiEntry}
+        // 본문의 표에서 연 행은 이 페이지 위의 피크로(IB-4) — 피크 안의 본문에서는 행 화면으로 간다(피크 위에 피크를 쌓지 않는다)
+        peekRows={frame === 'page'}
       />
       </TabsWrap>
       {/* 하위 페이지는 본문의 페이지 블록으로만 보인다 — 노션과 같다(만들기는 `/페이지` · 사이드바의 +). 본문 아래의 따로 쓰는 목록은
