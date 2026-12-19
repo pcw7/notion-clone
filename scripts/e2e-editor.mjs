@@ -5064,6 +5064,24 @@ async function main() {
         await waitFor(`!!document.querySelector('[data-testid="page-locked"]') && ${BANNER}.includes('잠긴 페이지입니다')`, 15000),
         await evaluate(BANNER))
       check('그동안 창의 표지가 그대로다 — 한 번도 다시 열리지 않았다', (await evaluate(`window.__pu2Mark`)) === 'still-here')
+      await fetch(`${pagesUrl}/${doc}/lock`, { method: 'DELETE', headers: as })
+
+      // 그린 뒤 첫 연결이 붙기 전에 잠긴다 — 첫 인증이 바로 읽기 전용이라 닫힘(`forbidden`)이 없다. 소켓이 보내는 것을 붙잡아 그 차례를 만든다
+      // (전체 판 936c4ab 에서 우연히 이 차례가 되어 떨어졌다 — 40번에 4번)
+      const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => { const W = window.WebSocket; window.__held = []; window.WebSocket = new Proxy(W, { construct(t, a) { const s = new t(...a); const out = s.send.bind(s); s.send = (d) => { if (window.__held) window.__held.push(() => out(d)); else out(d) }; return s } }) })()`,
+      })
+      try {
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${doc}` })
+        const held = await waitFor(`(window.__held?.length ?? 0) > 0 && !!document.querySelector('.blk-editor') && !document.querySelector('[data-testid="page-locked"]')`, 15000)
+        const lockedEarly = await fetch(`${pagesUrl}/${doc}/lock`, { method: 'PUT', headers: as })
+        await evaluate(`(() => { window.__pu2Mark = 'early'; const held = window.__held; window.__held = null; for (const go of held) go() })()`)
+        const told = await waitFor(`!!document.querySelector('[data-testid="page-locked"]') && ${BANNER}.includes('잠긴 페이지입니다') && !(${EDITABLE})`, 15000)
+        check('★ 첫 연결이 붙기 전에 잠겨도 머리의 "잠김" 과 배너가 선다 — 새로고침 없이',
+          held && lockedEarly.ok && told && (await evaluate(`window.__pu2Mark`)) === 'early', JSON.stringify({ held, locked: lockedEarly.status, told, banner: await evaluate(BANNER) }))
+      } finally {
+        await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+      }
 
       await fetch(`${pagesUrl}/${doc}/lock`, { method: 'DELETE', headers: as })
       await fetch(`${pagesUrl}/${doc}`, { method: 'DELETE', headers: authed })
@@ -9302,7 +9320,9 @@ async function main() {
       // ② 겹치지 않은 글자(라 = 3 번째, A 만) → 고르개 없이 그 스레드 하나
       check('겹치지 않은 글자를 누르면 패널이 선다', await pressChar(3))
       check('★ 고르개는 없다', await waitFor(`!document.querySelector('[data-testid="comment-overlap-choice"]')`, 3000), String(await choiceCount()))
-      check('그 스레드의 글이 보인다', (await panelTxt()).includes('범위A 코멘트'), await panelTxt())
+      // 다시 연 패널은 글을 새로 읽는다("불러오는 중…") — 설 때까지 기다린다
+      check('그 스레드의 글이 보인다',
+        await waitFor(`(document.querySelector('${PANEL_SEL}')?.textContent ?? '').includes('범위A 코멘트')`, 8000), await panelTxt())
       await key('Escape')
     } catch (thrown) { await sectionThrew(thrown) } }
 
@@ -57985,9 +58005,15 @@ async function main() {
         const off = await onlyStream(near)
         await api('PATCH', `/rows/${db.rows['끝 12']}`, { cells: [titled(db, '남이 고친 끝')] })
         await api('PATCH', `/rows/${db.rows['끝 11']}`, { cells: [staged(db, '진행 중')] })
-        await sleep(1000)
+        // 앞의 끌기가 부른 다시 읽기는 꺼진 뒤에도 늦게 끝날 수 있다(전체 판 936c4ab) — 계수기가 멈춘 뒤의 값을 기준으로 삼는다
+        let quiet = await sync(db)
+        for (let i = 0; i < 12; i += 1) {
+          await sleep(1200)
+          const now = await sync(db)
+          if (now.delta === quiet.delta && now.full === quiet.full) break
+          quiet = now
+        }
         const early = await shape(db)
-        const quiet = await sync(db)
         await evaluate(`(() => { window.__igNow = 16000; document.dispatchEvent(new Event('visibilitychange')) })()`)
         const fresh = await shapeIs(db, `${at(db, '완료')}.rows.length === 13 && ${at(db, '완료')}.count === '13' && ${at(db, '진행 중')}.rows.includes('${db.rows['끝 11']}') && (document.querySelector('${CELL(db, db.rows['끝 12'], db.title)}')?.textContent ?? '').includes('남이 고친 끝')`)
         const woke = await sync(db)

@@ -752,6 +752,14 @@ export function BodyEditor({
   // HANDOFF §3.2-300). 둘은 같은 판정이다(`pageAccess` — 잠기면 view). 화면을 다시 그리지 않는다 — 내 잠금 풀기 · 공유 같은 동작이 이미
   // 다시 그리고, 겹친 다시 그리기는 떠나는 이동에 끊긴다(전체 판이 잡았다).
   const editable = (canEdit || link.readOnly === false) && link.readOnly !== true && !link.reopening && link.closed === null
+  /**
+   * 그린 화면은 고칠 수 있다는데 연결은 읽기 전용이다(PU-2 의 빈틈) — 화면을 그린 뒤 **첫 연결이 붙기 전에** 잠기거나 권한이 내려가면 첫 인증이 바로
+   * 읽기 전용이라 닫힘이 없고, 닫힘에 매인 `onDowngraded` 가 오지 않는다. 어긋난 동안 한 번만 다시 받는다(받은 화면이 `canEdit` 를 고친다).
+   */
+  const drawnTooOpen = canEdit && link.readOnly === true
+  useEffect(() => {
+    if (drawnTooOpen) refreshRef.current()
+  }, [drawnTooOpen])
   /** 물을 때마다 판단한다 — `createEditor` 가 이 함수를 그대로 쓴다. */
   const editableRef = useRef(editable)
   editableRef.current = editable
