@@ -11,9 +11,13 @@
  *     (`fresh` · 조회 분석 VA-1 · 정본 §3.8 [보강 VA-0] ②). 서 있는 부품에 온 새 표지(다시 그림 — `router.refresh`)는 알리지 않는다.
  *   · `ScrollRestore`(페이지 화면만) — 히스토리 항목마다 스크롤 자리를 적고, 같은 항목으로 돌아오면 본문(협업 편집기 — 늦게 붙는다)이 자라는 동안
  *     그 자리로 맞춘다. 사람이 먼저 움직이면 · 5초가 지나면 멈춘다. Navigation API 가 없는 브라우저는 브라우저에 맡긴다.
+ *   · `NewestRender`(페이지 화면 · IB-4) — 본문 위의 행 피크는 같은 페이지의 다른 항목이다(`?peek=`). 여닫아도 화면은 그대로 서 있는데, 뒤로 · 앞으로는
+ *     라우터가 **그 항목을 열 때** 받아 둔 렌더를 다시 준다 — 남이 고쳐 피크를 열 때 새로 받은 제목 · 아이콘이 닫으면서 옛 값으로 돌아간다(이 탭에서
+ *     고친 것은 `router.refresh()` 가 받아 둔 것을 버려 괜찮다). 이미 본 렌더가 다시 오면 가장 늦게 받은 것을 그대로 둔다(다시 서는 화면은 새로
+ *     시작하므로 해당이 없다).
  */
 
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { createRenderMarks, createScrollMemory, restoreTarget, restoreY } from '@/lib/nav/return-trip'
@@ -31,7 +35,17 @@ const HUMAN_INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
 /**
  * Navigation API(TypeScript 의 DOM 타입에 아직 없다) — 읽는 것만. `key` 를 쓴다 — Next 가 라우터 상태마다 `replaceState` 를 불러 `id` 는 바뀐다.
  */
-type NavigationLike = { readonly currentEntry: { readonly key: string } | null }
+type NavigationLike = EventTarget & { readonly currentEntry: { readonly key: string } | null }
+
+/** 서 있는 화면이 기억하는 렌더의 수 — 피크를 여닫은 만큼 는다. */
+const RENDERS_KEPT = 50
+
+export function NewestRender({ render, children }: { render: string; children: ReactNode }) {
+  const [held, setHeld] = useState<{ readonly children: ReactNode; readonly seen: readonly string[] }>({ children, seen: [render] })
+  if (held.seen.includes(render)) return held.children
+  setHeld({ children, seen: [render, ...held.seen].slice(0, RENDERS_KEPT) })
+  return children
+}
 
 export function VisitMark({ workspaceId, pageId, render }: { workspaceId: string; pageId: string; render: string }) {
   const router = useRouter()
@@ -83,10 +97,10 @@ export function ScrollRestore() {
     let restoring = target !== null
 
     const remember = (): void => {
-      // 이 항목 · 이 화면에 있는 동안만 적는다 — 떠나는 사이의 사건이 다음 항목의 자리를 이 항목에 적지 않게
-      if (!restoring && navigation.currentEntry?.key === entryKey && window.location.pathname === path) {
-        scrollMemory.remember(entryKey, { y: window.scrollY, path })
-      }
+      // 이 화면에 있는 동안만 적는다 — 떠나는 사이의 사건이 다음 화면의 자리를 적지 않게. 적는 곳은 **지금 항목**이다 — 본문 위의 피크를 여닫으면
+      // 화면은 그대로인데 항목이 는다(IB-4)
+      const key = navigation.currentEntry?.key
+      if (!restoring && key !== undefined && window.location.pathname === path) scrollMemory.remember(key, { y: window.scrollY, path })
     }
     let observer: ResizeObserver | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -112,9 +126,12 @@ export function ScrollRestore() {
       apply()
     }
     window.addEventListener('scroll', remember, { passive: true })
+    // 굴리지 않고 생긴 항목(피크를 열었다 · 닫았다)에도 그 자리를 남긴다
+    navigation.addEventListener('currententrychange', remember)
     return () => {
       stop()
       window.removeEventListener('scroll', remember)
+      navigation.removeEventListener('currententrychange', remember)
     }
   }, [])
 

@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 
 import { NARROW_POPOVER, TOPBAR_BUTTON } from '../topbar-style'
-import { COMMENT_FOCUS_EVENT as FOCUS_EVENT, COMMENT_FOCUS_MANY_EVENT as FOCUS_MANY_EVENT } from './comment-events'
+import { COMMENT_FOCUS_EVENT as FOCUS_EVENT, COMMENT_FOCUS_MANY_EVENT as FOCUS_MANY_EVENT, type CommentFocusDetail } from './comment-events'
 import type { CommentFocus } from './comment-panel'
 
 const loadBody = () => import('./comment-panel').then((m) => m.CommentPanelBody)
@@ -55,27 +55,23 @@ export function CommentPanel({
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  // 본문의 하이라이트를 누르면 열린 목록에서 그 스레드를 보여준다.
+  // 본문의 하이라이트를 누르면 열린 목록에서 그 스레드를 보여준다 — 이 페이지의 것만(본문 위에 행 피크가 떠 있으면 패널이 둘이다 · IB-4).
   useEffect(() => {
     const onFocus = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail
+      const { detail } = e as CustomEvent<CommentFocusDetail>
+      if (detail.pageId !== pageId) return
+      const many = e.type === FOCUS_MANY_EVENT
       setOpen(true)
       setResolved(false)
-      setFocus((prev) => ({ tick: prev.tick + 1, id, ids: null }))
-    }
-    const onFocusMany = (e: Event) => {
-      const ids = (e as CustomEvent<string[]>).detail
-      setOpen(true)
-      setResolved(false)
-      setFocus((prev) => ({ tick: prev.tick + 1, id: ids[0] ?? null, ids }))
+      setFocus((prev) => ({ tick: prev.tick + 1, id: detail.ids[0] ?? null, ids: many ? detail.ids : null }))
     }
     window.addEventListener(FOCUS_EVENT, onFocus)
-    window.addEventListener(FOCUS_MANY_EVENT, onFocusMany)
+    window.addEventListener(FOCUS_MANY_EVENT, onFocus)
     return () => {
       window.removeEventListener(FOCUS_EVENT, onFocus)
-      window.removeEventListener(FOCUS_MANY_EVENT, onFocusMany)
+      window.removeEventListener(FOCUS_MANY_EVENT, onFocus)
     }
-  }, [])
+  }, [pageId])
 
   return (
     <div className="relative">
@@ -97,6 +93,8 @@ export function CommentPanel({
         <div
           role="dialog"
           aria-label="코멘트"
+          // 옆 보기 피크가 머리의 오른쪽을 덮으면 그 왼쪽에 선다(`editor.css` · IB-4)
+          data-beside-peek
           className={`absolute right-0 z-20 mt-2 flex max-h-[32rem] w-96 flex-col gap-3 overflow-y-auto popover-surface p-4 ${NARROW_POPOVER} max-md:max-h-[calc(100dvh-4.5rem)]`}
         >
           <CommentPanelBody

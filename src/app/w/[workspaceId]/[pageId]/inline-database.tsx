@@ -35,6 +35,10 @@
  * (`liveTick` — 새로 세우면 처음 10행으로 줄어든다). 켜진 표와 같은 데이터 소스를 보면 그 신호에도 제자리에서 다시 읽는다.
  *
  * 그룹 덩이는 새로 세우지 않는다 — 구독이 받은 것처럼 알리면(`nudge`) 제 커서 뒤의 델타를 한 번 물어 덩이마다 제자리에서 맞춘다.
+ *
+ * ── 행 열기(IB-4) ──
+ * 행은 그 뷰의 열기 방식대로 페이지 위의 피크로 열린다(`peekPageId` 의 주소에 `?peek=` — `open-pages.ts`). 피크 안의 본문 · 템플릿 편집에서는 행
+ * 화면으로 간다(피크 위에 피크를 쌓지 않는다). 이전 · 다음 행과 닫은 뒤의 포커스는 이 표가 보여 주는 차례를 쓴다(`inline-seats.ts`).
  */
 
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
@@ -42,9 +46,8 @@ import { useRouter } from 'next/navigation'
 import Link from '@/app/link'
 
 import { createGate, WIDGET_READ_CONCURRENCY } from '@/lib/database/dashboard-grid'
-import { createLiveChooser } from '@/lib/database/inline-live'
 import { INLINE_PREVIEW_FRESH_MS } from '@/lib/database/inline-preview'
-import { databaseHref, pickedViewOf } from '@/lib/database/open-pages'
+import { databaseHref, DEFAULT_OPEN_PAGES_IN, pagePeekBase, pickedViewOf } from '@/lib/database/open-pages'
 import type { InlineTableProps } from '@/lib/database/inline-screen'
 import { FOLDED, hasConditions, settleFold } from '@/lib/database/inline-tools'
 import type { ScreenBundle } from '@/lib/database/screen-bundle'
@@ -58,7 +61,9 @@ import { SearchTermProvider } from '../db/[databaseId]/search-term'
 import { RenderedChangeCursor, WithoutTableChanges } from '../db/[databaseId]/use-table-changes'
 import { ViewTabs } from '../db/[databaseId]/view-tabs'
 import type { InlineDatabaseProps } from './inline-databases'
+import { chooser, seatOnPage, touchOnPage } from './inline-seats'
 import { InlineToolbar } from './inline-toolbar'
+import { isPeekOpen } from './page-keys'
 
 /** 본문에 세우는 묶음 — 표 · 못 그리는 뷰 · 볼 수 없는 원본. 어느 것이든 탭 줄은 선다. */
 type Standing = Exclude<ScreenBundle, { state: 'no_views' }>
@@ -73,9 +78,6 @@ type Ready = { readonly bundle: Standing; readonly code: Code | null; readonly r
 
 /** 한 페이지에 여럿이어도 동시에 셋까지(대시보드의 위젯과 같은 수). */
 const gate = createGate(WIDGET_READ_CONCURRENCY)
-
-/** 구독할 표 하나 — 이 탭의 화면 하나에 하나다(옆 창의 본문도 같이 센다). 차례는 문서의 차례(위에서 아래). */
-const chooser = createLiveChooser<Element>((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
 
 /** 그 표 안에서 치고 있다 — 글을 받는 칸이나 표가 띄운 층에 포커스가 있다(고르기만 한 칸은 아니다). */
 function typingIn(container: Element): boolean {
@@ -142,7 +144,7 @@ class TableGuard extends Component<{ readonly onError?: () => void; readonly chi
   }
 }
 
-export function InlineDatabase({ host, entry: { id, container, visible }, workspaceId, suggesting }: InlineDatabaseProps) {
+export function InlineDatabase({ host, entry: { id, container, visible }, workspaceId, suggesting, peekPageId }: InlineDatabaseProps) {
   const router = useRouter()
   const [ready, setReady] = useState<Ready | null>(null)
   const [tick, setTick] = useState(0)
@@ -308,6 +310,9 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     chooser.seat(container, { source, visible, editing: () => typingIn(container), onSignal })
   }, [container, source, touch, visible])
   useEffect(() => (seated ? () => chooser.leave(container) : undefined), [container, seated])
+  // 이 페이지 위에 뜨는 피크가 이전 · 다음 행을 여기서 찾는다
+  const onPage = peekPageId !== null
+  useEffect(() => (seated && onPage ? seatOnPage(container) : undefined), [container, onPage, seated])
   // 제안 모드를 켰다(단축키) — 치던 칸은 저장하고 닫는다
   useEffect(() => {
     const active = document.activeElement
@@ -347,21 +352,27 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   const closed = suggesting && material !== null && (material.access.canEditContent || material.access.canCreateRows || material.access.canEditStructure)
   /** 이 묶음을 거른 검색어(서버가 다듬은 것) — "더 보기" · 맞추기 · 맞은 글자 · 없음 안내가 같은 것을 쓴다. */
   const searched = tools?.search ?? null
-  /** 어느 모양이든 이 자리가 채우는 것 — 제안 모드면 닫힌 권한 · 검색어 · 읽은 시각. */
+  /** 어느 모양이든 이 자리가 채우는 것 — 제안 모드면 닫힌 권한 · 검색어 · 행을 여는 바탕(뷰의 열기 방식) · 읽은 시각. */
   const given = <T extends Pick<InlineTableProps, 'access' | 'viewAccess'>>(data: T) => ({
     ...data,
     ...(closed ? { access: { ...data.access, ...CLOSED }, viewAccess: CLOSED } : {}),
     search: searched,
+    peekBase: peekPageId === null || tools === null ? null : pagePeekBase(workspaceId, peekPageId, tools.openPagesIn ?? DEFAULT_OPEN_PAGES_IN),
     renderedAt: bundle.renderedAt,
   })
 
   const enter = () => {
     touch()
     chooser.touch(container)
+    if (onPage) touchOnPage(container)
   }
-  /** 표가 쓰지 않은 Esc(편집 취소 · 고르기 풀기 다음) — 나가서 이 블록을 고른다. 층(body 로 나간 팝오버)의 것은 아니다. */
+  /**
+   * 표가 쓰지 않은 Esc(편집 취소 · 고르기 풀기 다음) — 나가서 이 블록을 고른다. 층(body 로 나간 팝오버)의 것은 아니다. 페이지 위에 피크가 떠 있으면
+   * 피크를 닫는 Esc 다(포커스가 막 누른 "열기"에 남아 있다) — 넘긴다.
+   */
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || !container.contains(event.target as Node)) return
+    if (onPage && isPeekOpen()) return
     event.preventDefault()
     event.stopPropagation()
     host.leave(id)

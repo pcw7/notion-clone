@@ -18,12 +18,14 @@ export type InlineDatabaseProps = {
   readonly workspaceId: string
   /** 제안 모드 — 표는 읽기 전용이 된다(표에 쓰는 것은 제안이 될 수 없다). */
   readonly suggesting: boolean
+  /** 행을 피크로 띄울 페이지(IB-4) — 피크 안의 본문 · 템플릿 편집이면 null(행 화면으로 간다). */
+  readonly peekPageId: string | null
 }
 
 const NONE: readonly InlineDatabaseEntry[] = []
 const none = (): readonly InlineDatabaseEntry[] => NONE
 
-export const InlineDatabases = memo(function InlineDatabases({ host, workspaceId, suggesting }: Omit<InlineDatabaseProps, 'entry'>) {
+export const InlineDatabases = memo(function InlineDatabases({ host, ...rest }: Omit<InlineDatabaseProps, 'entry'>) {
   const entries = useSyncExternalStore(host.subscribe, host.entries, none)
   const [View, setView] = useState<ComponentType<InlineDatabaseProps> | null>(null)
   useEffect(() => {
@@ -35,5 +37,5 @@ export const InlineDatabases = memo(function InlineDatabases({ host, workspaceId
       },
     )
   }, [View, entries, host])
-  return View === null ? null : entries.map((entry) => createPortal(<View host={host} entry={entry} workspaceId={workspaceId} suggesting={suggesting} />, entry.container, entry.id))
+  return View === null ? null : entries.map((entry) => createPortal(<View host={host} entry={entry} {...rest} />, entry.container, entry.id))
 })

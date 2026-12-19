@@ -32,8 +32,8 @@ export function FindBar({
 }) {
   const BUTTON = 'rounded px-1.5 py-0.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 disabled:opacity-40 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'
   return (
-    // 높이 0 의 sticky 줄 — 본문을 밀지 않고 굴려도 위에 남는다
-    <div className="sticky top-2 z-30 h-0">
+    // 높이 0 의 sticky 줄 — 본문을 밀지 않고 굴려도 위에 남는다. 옆 보기 피크가 오른쪽을 덮으면 그 왼쪽에 선다(`editor.css` · IB-4)
+    <div data-beside-peek className="sticky top-2 z-30 h-0">
       <div
         role="search"
         aria-label="페이지 안 찾기"

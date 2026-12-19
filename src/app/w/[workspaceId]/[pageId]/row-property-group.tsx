@@ -27,7 +27,7 @@
  * 레이아웃이 새 행으로 다시 그려진다.
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore, useTransition, type ComponentProps } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, useTransition, type ComponentProps } from 'react'
 import { useRouter } from 'next/navigation'
 
 import type { ViewColumn } from '@/lib/database/view-columns'
@@ -106,6 +106,8 @@ export function RowPropertyGroup(
   // 줄에 속성 묶음이 없는 레이아웃은 없다(서버가 막는다) — 그래도 빠졌으면 끝에 둔다
   const line = main.includes(GROUP_MODULE) ? main : [...main, GROUP_MODULE]
   const router = useRouter()
+  /** 행 페이지 위에 다른 행의 피크가 뜨면(IB-4) 묶음이 둘이다 — 패널의 id 는 저마다 다르다. */
+  const panelId = useId()
   const [editing, setEditing] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const panelOpen = useSyncExternalStore(
@@ -280,7 +282,7 @@ export function RowPropertyGroup(
               type="button"
               data-testid="row-panel-toggle"
               aria-expanded={panelOpen}
-              aria-controls="row-panel"
+              aria-controls={panelId}
               onClick={togglePanel}
               className="rounded px-1.5 py-0.5 text-xs text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
             >
@@ -303,7 +305,7 @@ export function RowPropertyGroup(
           </div>
           {panelColumns.length > 0 && (
             <aside
-              id="row-panel"
+              id={panelId}
               aria-label="상세 패널"
               data-testid="row-panel"
               hidden={!panelOpen}

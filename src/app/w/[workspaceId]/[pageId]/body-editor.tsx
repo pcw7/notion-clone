@@ -132,6 +132,7 @@ import { runTableSlashCommand } from '@/lib/editor/table'
 import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
 import { openCommentThread, openCommentThreadsAt } from './comment-events'
+import { ownsPageKeys } from './page-keys'
 import { PageIconView } from '../page-icon-view'
 import { mergeRefLabels } from '@/lib/editor/ref-labels'
 import { PAGE_TRAIL_EVENT, TREE_CHANGED_EVENT } from '../tree-live-events'
@@ -463,11 +464,11 @@ function pageRefIds(view: EditorView): string[] {
   return ids
 }
 
-/** 상단 바의 접속자 줄 자리(AW-1 · `page-content.tsx` 의 `page-presence-slot`) — 서버에서는 없다. */
 /** AI 입구를 받지 않은 화면(검사 · 미리보기) — 안내 · 스페이스 없음 · `/ai` 는 "운영자가 설정하지 않았다". */
 const AI_OFF: AiEntry = { state: 'unavailable', canManage: false }
 const noSubscription = (): (() => void) => () => {}
-const findPresenceSlot = (): HTMLElement | null => document.getElementById('page-presence-slot')
+/** 상단 바의 접속자 줄 자리(AW-1 · `page-content-base.tsx`) — **이 페이지의 것**: 본문 위에 행 피크가 뜨면 머리가 둘이다(IB-4). 서버에서는 없다. */
+const findPresenceSlot = (pageId: string): HTMLElement | null => document.querySelector(`[data-presence-slot="${CSS.escape(pageId)}"]`)
 const noPresenceSlot = (): HTMLElement | null => null
 
 export function BodyEditor({
@@ -484,6 +485,7 @@ export function BodyEditor({
   breadcrumb,
   ai = AI_OFF,
   template = false,
+  peekRows = false,
 }: {
   workspaceId: string
   pageId: string
@@ -509,11 +511,15 @@ export function BodyEditor({
   ai?: AiEntry
   /** 데이터베이스 템플릿의 본문이다 — AI 블록을 만들지 않는다(그 템플릿으로 만든 페이지에서 만든다 · AI-5). */
   template?: boolean
+  /** 본문의 표에서 연 행을 이 페이지 위의 피크로 띄운다(IB-4) — 페이지 화면만. 피크 안의 본문 · 템플릿 편집은 행 화면으로 간다. */
+  peekRows?: boolean
 }) {
   const router = useRouter()
   /** 연결이 올라갔을 때(PU-1) 서버가 그리는 것을 다시 받는다 — 협업 연결을 만드는 효과가 router 에 매이지 않게 ref 로. */
   const refreshRef = useRef(() => router.refresh())
   refreshRef.current = () => router.refresh()
+  /** 이 내림은 닫힘(`onDowngraded`)이 알려 이미 다시 받는 중이다 — 고칠 수 있는 연결로 붙으면 풀린다. */
+  const downgradeToldRef = useRef(false)
   const mountRef = useRef<HTMLDivElement | null>(null)
   /** 블록 핸들의 좌표 기준. 에디터 DOM 이 아니라 그 바깥 틀이다(`block-gutter.tsx`). */
   const frameRef = useRef<HTMLDivElement | null>(null)
@@ -525,7 +531,7 @@ export function BodyEditor({
   const [peers, setPeers] = useState<PresencePeer[]>([])
   const lastPresenceRef = useRef<LocalPresence | null>(null)
   // 상단 바의 자리는 서버가 그린 요소다 — 서버에서는 없고 하이드레이션 뒤 그 요소(바뀌지 않는다 · 구독할 것이 없다)
-  const presenceSlot = useSyncExternalStore(noSubscription, findPresenceSlot, noPresenceSlot)
+  const presenceSlot = useSyncExternalStore(noSubscription, () => findPresenceSlot(pageId), noPresenceSlot)
   /** 지금 편집기가 붙어 있는 Y.Doc — 연결이 문서를 버리고 다시 열면 바뀐다. */
   const boundDocRef = useRef<Y.Doc | null>(null)
   /** 협업 편집기가 돌려준 deps — 노드 뷰를 다시 만들 때 그대로 쓴다(되돌리기 짝이 들어 있다). */
@@ -748,6 +754,16 @@ export function BodyEditor({
   // HANDOFF §3.2-300). 둘은 같은 판정이다(`pageAccess` — 잠기면 view). 화면을 다시 그리지 않는다 — 내 잠금 풀기 · 공유 같은 동작이 이미
   // 다시 그리고, 겹친 다시 그리기는 떠나는 이동에 끊긴다(전체 판이 잡았다).
   const editable = (canEdit || link.readOnly === false) && link.readOnly !== true && !link.reopening && link.closed === null
+  /**
+   * 그린 화면은 고칠 수 있다는데 연결은 읽기 전용이다(PU-2 의 빈틈) — 화면을 그린 뒤 **첫 연결이 붙기 전에** 잠기거나 권한이 내려가면 첫 인증이 바로
+   * 읽기 전용이라 닫힘이 없고, 닫힘에 매인 `onDowngraded` 가 오지 않는다. 어긋난 동안 한 번만 다시 받는다(받은 화면이 `canEdit` 를 고친다).
+   * 닫힘이 와서 이미 다시 받는 중이면 부르지 않는다 — 겹친 다시 그리기는 떠나는 이동에 끊긴다.
+   */
+  const drawnTooOpen = canEdit && link.readOnly === true
+  useEffect(() => {
+    if (link.readOnly === false) downgradeToldRef.current = false
+    if (drawnTooOpen && !downgradeToldRef.current) refreshRef.current()
+  }, [drawnTooOpen, link.readOnly])
   /** 물을 때마다 판단한다 — `createEditor` 가 이 함수를 그대로 쓴다. */
   const editableRef = useRef(editable)
   editableRef.current = editable
@@ -1067,6 +1083,8 @@ export function BodyEditor({
       // 이 편집기를 품은 모달(행 피크의 가운데 보기)은 비켜서지 않는다 — 다른 모달만
       const editorDom = viewRef.current.dom
       if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((modal) => !modal.contains(editorDom))) return
+      // 본문 위에 행 피크가 떠 있으면 편집기가 둘이다 — 찾기 줄은 하나만 연다(IB-4)
+      if (!ownsPageKeys(pageId)) return
       event.preventDefault()
       setFindOpen(true)
       const input = findInputRef.current
@@ -1077,7 +1095,7 @@ export function BodyEditor({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [])
+  }, [pageId])
 
   // 열리면 입력으로 — 처음 여는 순간에는 입력이 아직 그려지지 않았다
   useEffect(() => {
@@ -1191,7 +1209,7 @@ export function BodyEditor({
       setCommentDraft('')
       await loadThreads()
       // 만든 스레드를 패널에서 보여 준다. 서버가 그려 준 개수도 다시 받는다.
-      if (data.discussionId !== undefined) openCommentThread(data.discussionId)
+      if (data.discussionId !== undefined) openCommentThread(pageId, data.discussionId)
       router.refresh()
     } catch {
       setStatus({ kind: 'error', message: '연결에 실패했습니다.' })
@@ -2116,7 +2134,7 @@ export function BodyEditor({
       lastDocRef.current = null
       // 하이라이트 플러그인은 **이 Y.Doc** 으로 앵커를 푼다 — 연결이 문서를 버리고 다시 열면 여기서 새 문서로 다시 붙는다.
       const collab = createCollabEditorState(ydoc.getXmlFragment(BODY_FRAGMENT), deps, [
-        commentHighlightPlugin({ ydoc, onOpen: openCommentThread, onOpenMany: openCommentThreadsAt }),
+        commentHighlightPlugin({ ydoc, onOpen: (id) => openCommentThread(pageId, id), onOpenMany: (ids) => openCommentThreadsAt(pageId, ids) }),
       ])
       editorDepsRef.current = collab.deps
       boundDocRef.current = ydoc
@@ -2245,7 +2263,9 @@ export function BodyEditor({
         },
         // 권한이 내려갔다(PU-2) — 편집기는 바로 읽기 전용이 되고, 서버가 그리는 것(머리의 "잠김" · 잠금 배너)은 다시 받아야 선다
         onDowngraded: () => {
-          if (!disposed) refreshRef.current()
+          if (disposed) return
+          downgradeToldRef.current = true
+          refreshRef.current()
         },
         onDiscarded: (discarded: DiscardedDoc) => {
           if (!discarded.unconfirmed) return
@@ -2540,7 +2560,7 @@ export function BodyEditor({
       */}
       <div ref={frameRef} className="relative -ml-16 pl-16">
         <div ref={mountRef} />
-        <InlineDatabases host={inlineHost} workspaceId={workspaceId} suggesting={suggesting} />
+        <InlineDatabases host={inlineHost} workspaceId={workspaceId} suggesting={suggesting} peekPageId={peekRows ? pageId : null} />
         <BlockGutter
           viewRef={viewRef}
           frameRef={frameRef}
@@ -2971,14 +2991,14 @@ export function BodyEditor({
       <p role="status" aria-live="polite" className="mt-2 h-4 text-xs text-neutral-400">
         {syncing ? '동기화 중…' : ''}
       </p>
-      {/* 접속자 줄(AW-1) — 상단 바의 자리(`page-presence-slot`)에 그린다. 누르면 그 사람이 있는 블록으로. */}
+      {/* 접속자 줄(AW-1) — 상단 바의 자리(`findPresenceSlot`)에 그린다. 누르면 그 사람이 있는 블록으로. */}
       {presenceSlot !== null &&
         createPortal(
           <PresenceStack
             peers={peers}
             onJump={(peer) => {
               if (peer.blockId === null) return
-              document.querySelector(`.blk-editor [data-block-id="${peer.blockId}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+              frameRef.current?.querySelector(`.blk-editor [data-block-id="${peer.blockId}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
             }}
           />,
           presenceSlot,

@@ -38,7 +38,7 @@ import { draftToRuns, runsToDraft } from '@/lib/comment/comment-draft'
 import { mentionTarget, type MentionTarget, type RichTextRun } from '@/lib/contracts/rich-text'
 
 /** 본문에서 눌러 들어온 스레드(들) — `tick` 이 바뀔 때마다 새 누르기다(`comment-panel-control.tsx` 가 만든다). */
-export type CommentFocus = { readonly tick: number; readonly id: string | null; readonly ids: string[] | null }
+export type CommentFocus = { readonly tick: number; readonly id: string | null; readonly ids: readonly string[] | null }
 
 // 반응 줄(BD-2) — 패널을 열고 목록이 온 뒤에야 선다 · 단추에 올리거나 패널을 열면 미리 받는다
 const CommentReactions = dynamic(() => import('./comment-reactions').then((m) => m.CommentReactions))
@@ -129,7 +129,7 @@ export function CommentPanelBody({
   /** 본문에서 눌러 들어온 스레드 — 테두리로 표시하고 그리로 스크롤한다. */
   const [focused, setFocused] = useState<string | null>(focus.id)
   /** 겹친 하이라이트를 눌렀을 때 그 자리의 스레드들(HL-1) — 하나만 열면 null. */
-  const [choices, setChoices] = useState<string[] | null>(focus.ids)
+  const [choices, setChoices] = useState<CommentFocus['ids']>(focus.ids)
   // 패널이 열려 있는 동안 본문의 표시를 또 누르면 새 누르기다 — 렌더 중에 맞춘다(효과 안의 동기 setState 는 렌더를 연쇄시킨다)
   const [seenTick, setSeenTick] = useState(focus.tick)
   if (seenTick !== focus.tick) {
