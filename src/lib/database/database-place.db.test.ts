@@ -2,12 +2,12 @@
  * 데이터베이스의 자리 — 7c-8조각 (F-04-14 · F-06-20 · DB)
  *
  * 개인 데이터베이스(`createDatabase` 의 `privateTop` — 7c-4 의 "최상위 자리를 받는 생성은 둘이고 같은 규칙"이 다시
- * 맞는다)와 **표 옮기기**(`movePage` 가 `type='database'` 를 받는다 — 최상위 사이에서만). 표의 행(row)은 `ancestor_path`
- * 에 표 블록을 지므로 서브트리 이동이 스코프를 함께 옮긴다.
+ * 맞는다)와 **표 옮기기**(`movePage` 가 `type='database'` 를 받는다 — 여기서는 최상위 사이 · 페이지 밑은 TI-2 의
+ * `block/move-database.db.test.ts`). 표의 행(row)은 `ancestor_path` 에 표 블록을 지므로 서브트리 이동이 스코프를 함께 옮긴다.
  *
  *   ① ★ 개인 표 — 나만 본다(행도) · 행은 내 full_access 하나 · 게스트 · 자리 조합은 not_found
  *   ② ★ 워크스페이스 → teamspace → 개인 → 워크스페이스 — 행과 스코프가 자리를 따라간다 · noop 이 아니다
- *   ③ 뿌리 이동은 manage_perm · 페이지 밑으로는 invalid_target — 거부는 아무것도 바꾸지 않는다
+ *   ③ 뿌리 이동은 manage_perm(최상위로도 페이지 밑으로도) — 거부는 아무것도 바꾸지 않는다
  */
 
 import { test, describe, before, after } from 'node:test'
@@ -190,7 +190,7 @@ describe('② 표 옮기기 — 최상위 사이', () => {
     assert.equal((await move(fx.owner, db.id, null)).noop, true, '같은 자리 또 옮기기가 noop 이 아니다')
   })
 
-  test('③ 뿌리 이동은 manage_perm · 페이지 밑으로는 invalid_target — 거부는 아무것도 바꾸지 않는다', async (t) => {
+  test('③ 뿌리 이동은 manage_perm — 최상위로도 페이지 밑으로도(TI-2) · 거부는 아무것도 바꾸지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const mina = await member('표 주인 미나')
     const editor = await member('표 편집자')
@@ -201,7 +201,7 @@ describe('② 표 옮기기 — 최상위 사이', () => {
     const before = { row: await rowOf(db.id), acl: await aclOf(db.id) }
 
     assert.equal(await moveAttempt(editor, db.id, null), 'needs_full_access', '남의 개인 표를 edit 만으로 공용에 열었다')
-    assert.equal(await moveAttempt(mina, db.id, host.id), 'invalid_target', '표가 페이지 밑으로 들어갔다')
+    assert.equal(await moveAttempt(editor, db.id, host.id), 'needs_full_access', '남의 개인 표를 edit 만으로 공용 페이지에 넣었다')
     assert.equal(await moveAttempt(mina, db.id, { teamspaceId: fx.workspaceId }), 'target_not_found')
     assert.deepEqual({ row: await rowOf(db.id), acl: await aclOf(db.id) }, before, '거부됐는데 무언가 바뀌었다')
   })

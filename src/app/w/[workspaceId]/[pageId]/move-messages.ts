@@ -36,8 +36,16 @@ export function previewPeople(side: MovePreviewSideView): string {
   return rest > 0 ? `${side.names.join(' · ')} 외 ${rest}명` : side.names.join(' · ')
 }
 
+/** 무엇을 옮기는가 — 문구가 부르는 이름만 정한다(TI-2). 판정 · 미리보기는 같다. */
+export type MoveKind = 'page' | 'database'
+
+/** 확인의 첫 줄 — 옮기기 창과 사이드바 끌기가 같이 쓴다. */
+export const moveConfirmTitle = (kind: MoveKind = 'page'): string =>
+  `옮기면 이 ${kind === 'database' ? '데이터베이스' : '페이지'}를 볼 수 있는 사람이 바뀝니다`
+
 /** 미리보기를 줄로 — 잃는 사람 · 새로 보는 사람 · 그대로 · 하위의 공유. 없는 것은 말하지 않는다. */
-export function movePreviewLines(preview: MovePreviewView): { readonly key: string; readonly text: string }[] {
+export function movePreviewLines(preview: MovePreviewView, kind: MoveKind = 'page'): { readonly key: string; readonly text: string }[] {
+  const it = kind === 'database' ? '데이터베이스' : '페이지'
   const lines: { key: string; text: string }[] = []
   if (preview.lose.count > 0) lines.push({ key: 'lose', text: `못 보게 되는 사람 — ${previewPeople(preview.lose)}` })
   if (preview.gain.count > 0) lines.push({ key: 'gain', text: `새로 보는 사람 — ${previewPeople(preview.gain)}` })
@@ -45,30 +53,37 @@ export function movePreviewLines(preview: MovePreviewView): { readonly key: stri
   if (preview.keptBelow.pages > 0) {
     lines.push({
       key: 'below',
-      text: `하위 페이지 ${preview.keptBelow.pages}개는 이 페이지를 못 보는 ${preview.keptBelow.people}명이 여전히 봅니다 — 따로 준 공유는 옮겨도 남습니다`,
+      // 데이터베이스의 하위는 항목(행)이다 — 행에 따로 준 공유와 행 단위 접근 규칙이 함께 남는다
+      text:
+        kind === 'database'
+          ? `항목 ${preview.keptBelow.pages}개는 이 데이터베이스를 못 보는 ${preview.keptBelow.people}명이 여전히 봅니다 — 항목에 따로 준 공유 · 접근 규칙은 옮겨도 남습니다`
+          : `하위 페이지 ${preview.keptBelow.pages}개는 이 페이지를 못 보는 ${preview.keptBelow.people}명이 여전히 봅니다 — 따로 준 공유는 옮겨도 남습니다`,
     })
   }
   // 웹 공개(6a-4) — 06 엣지 *"이동 시 공개 상태 경고 필수"*
   if (preview.web.own && preview.web.after) {
-    lines.push({ key: 'web', text: '이 페이지는 웹에 게시되어 있어 옮겨도 주소를 아는 누구나 봅니다 — 게시는 공유 메뉴에서 취소합니다' })
+    lines.push({ key: 'web', text: `이 ${it}는 웹에 게시되어 있어 옮겨도 주소를 아는 누구나 봅니다 — 게시는 공유 메뉴에서 취소합니다` })
   } else if (!preview.web.before && preview.web.after) {
-    lines.push({ key: 'web', text: '옮기면 위 페이지의 웹 게시로 이 페이지와 하위 페이지가 웹에 공개됩니다' })
+    lines.push({ key: 'web', text: `옮기면 위 페이지의 웹 게시로 이 ${it}와 ${kind === 'database' ? '그 항목이' : '하위 페이지가'} 웹에 공개됩니다` })
   } else if (preview.web.before && !preview.web.after) {
     lines.push({ key: 'web', text: '옮기면 웹 게시 밖으로 나가 웹에서 더는 열리지 않습니다' })
   }
   return lines
 }
 
-export function moveFailureMessage(error: unknown): string {
+export function moveFailureMessage(error: unknown, kind: MoveKind = 'page'): string {
+  const it = kind === 'database' ? '데이터베이스' : '페이지'
   switch (error) {
     case 'too_deep':
       return '그 위치로 옮기면 깊이 제한을 넘습니다.'
     case 'cycle':
-      return '자기 하위 페이지 안으로는 옮길 수 없습니다.'
+      return kind === 'database' ? '자기 항목 안으로는 옮길 수 없습니다.' : '자기 하위 페이지 안으로는 옮길 수 없습니다.'
     case 'forbidden':
-      return '이 페이지를 옮길 권한이 없습니다.'
+      return `이 ${it}를 옮길 권한이 없습니다.`
     case 'needs_full_access':
-      return '다른 teamspace · 개인 페이지 · 워크스페이스 최상위로 옮기려면 이 페이지의 전체 권한이 필요합니다 — 볼 수 있는 사람이 바뀝니다.'
+      return `다른 teamspace · 개인 페이지 · 워크스페이스 최상위로 옮기려면 이 ${it}의 전체 권한이 필요합니다 — 볼 수 있는 사람이 바뀝니다.`
+    case 'linked_only':
+      return '연결된 데이터베이스는 페이지 안에만 둘 수 있습니다 — 최상위에 두려면 원본 데이터베이스를 옮기세요.'
     case 'target_not_found':
       return '그 위치로 옮길 수 없습니다.'
     case 'invalid_position':

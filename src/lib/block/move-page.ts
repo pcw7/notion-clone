@@ -64,6 +64,15 @@
  * **뿌리가 바뀌는 이동은 페이지의 전체 권한(`manage_perm`)이 있어야 한다** — 워크스페이스 ↔ teamspace, teamspace A ↔ B. 페이지를
  * 볼 수 있는 사람들이 통째로 바뀌므로 공유를 바꾸는 것과 같다(`edit` 은 공유를 바꾸지 못한다). 같은 뿌리 안의 이동은 전과 같이
  * `edit_content` 다. 뿌리는 루트 블록의 부모로 읽는다(teamspace 는 `ancestor_path` 에 없다 — HANDOFF §3.3-189).
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 데이터베이스 — 같은 명령 · 같은 판정 (7c-8 · TI-2 · F-04-14)
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 데이터베이스도 이 명령으로 최상위 ↔ 페이지 밑 · 페이지 ↔ 페이지를 오간다(정본 §3.5 [보강 TI-2]). 권한 · 잠금 차례 · 거부의 순서 · 깊이
+ * 상한은 페이지와 **같은 줄**을 지난다. 행은 그릇의 서브트리(`ancestor_path` 에 그 데이터베이스가 있다)라 경로 · 스코프가 함께 간다.
+ * 데이터베이스에만 있는 것은 셋이다: 본문의 참조가 데이터베이스 참조다(`refKindOf`) · 자리가 모양을 정한다(`reshapeMovedDatabase`) ·
+ * 연결된 데이터베이스(소유한 소스가 없는 그릇)는 최상위로 꺼내지 못한다(`linked_only`).
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
@@ -71,14 +80,14 @@ import type { BlockId } from '../ids.ts'
 import { asBlockId } from '../ids.ts'
 import { withReadTransaction, withRolledBackTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { enterPrivateRoot, grantToRestorer, inheritFromWorkspace, isScopeBoundary, leavePrivateRoot, leaveWorkspaceRoot } from '../permissions/acl.ts'
-import { effectiveCaps, readableScopes, scopesWith, teamspaceCaps, viewersOf } from '../permissions/effective.ts'
+import { accessRuleEntries, effectiveCaps, readableScopes, scopesWith, teamspaceCaps, viewersOf } from '../permissions/effective.ts'
 import { webExposureIn } from '../publish/public-access.ts'
-import { can, type CapSet } from '../permissions/levels.ts'
+import { can, grantCapabilities, NO_CAPABILITIES, type CapSet } from '../permissions/levels.ts'
 import { listMyTeamspaces } from '../workspace/teamspace.ts'
 import { specOf, isKnownBlockType, MAX_TREE_DEPTH } from './types.ts'
 import { nextSiblingKey } from './page.ts'
 import { finishOrThrow, openPageBody, ownerPageOf, type PageBodyWrite } from './body-write.ts'
-import { appendPageRef, insertPageRefAfter, insertPageRefBefore, removePageRef } from './page-refs.ts'
+import { appendPageRef, insertPageRefAfter, insertPageRefBefore, removePageRef, type RefKind } from './page-refs.ts'
 import { orderKeyBetween } from './order-key.ts'
 import { findContainerById } from '../editor/pm-blocks.ts'
 import type { EditorChange } from '../collab/body-edit.ts'
@@ -100,8 +109,10 @@ export type MoveErrorCode =
   | 'too_deep'
   /** 뿌리가 바뀌는 이동(워크스페이스 ↔ teamspace · teamspace 사이)인데 페이지의 전체 권한이 없다(머리말 "teamspace"). */
   | 'needs_full_access'
-  /** 그 대상 종류가 이 노드에 맞지 않는다 — 데이터베이스를 페이지 밑으로(7c-8). */
+  /** 자리 지정을 둘 이상 함께 주었다 — 몸체의 모양이 틀리다(`move-http.ts`). 명령은 내지 않는다. */
   | 'invalid_target'
+  /** 연결된 데이터베이스(소유한 소스가 없는 그릇 · 정본 [보강 L-1])를 최상위로 꺼내려 했다(TI-2) — 풀페이지가 될 원본이 그릇에 없다. */
+  | 'linked_only'
   /**
    * 자리 지정(`position`)의 형제가 맞지 않는다(SD-1) — 없는 것 · 남의 워크스페이스 · 휴지통 · 다른 부모의 것 · 최상위 묶음이 다른 것이
    * **같은 답**이다(있는지를 알려 주지 않는다).
@@ -161,7 +172,7 @@ export type MoveResult = {
 
 export type MovingRow = {
   id: string
-  /** 'page' 또는 'database'(7c-8) — 데이터베이스는 최상위 사이에서만 옮긴다. */
+  /** 'page' 또는 'database'(7c-8 · TI-2). */
   type: string
   parent_type: string
   parent_id: string
@@ -358,9 +369,32 @@ async function topLevelKeyAt(
   return orderKeyBetween(sibling.order_key, next.k)
 }
 
+/** 본문에 넣을 참조의 종류 — 행의 타입 그대로다. 틀리면 행과 Y.Doc 이 다른 본문이 된다(정본 §3.5 [보강 I-1] ④). */
+const refKindOf = (type: string): RefKind => (type === 'database' ? 'database' : 'page')
+
+/** 소유한 소스가 있는가 — 없으면 붙인 소스만 가진 연결된 데이터베이스다(정본 [보강 L-1] ① · `setDatabaseInlineIn` 과 같은 물음). */
+async function ownsDataSource(tx: Tx, databaseId: string): Promise<boolean> {
+  const row = await tx.queryOne<{ owns: boolean }>(`SELECT EXISTS (SELECT 1 FROM data_source WHERE owner_database_id = $1) AS owns`, [databaseId])
+  return row.owns
+}
+
+/**
+ * 옮긴 데이터베이스의 **모양**(`database.is_inline`)을 새 자리에 맞춘다(TI-2 · 정본 §3.5 [보강 TI-2] ②).
+ *   · 최상위 → 페이지 밑 — 링크 한 줄(false). 연결된 데이터베이스는 링크 한 줄로 서지 않으므로([보강 TI-1] ①) 펼친 표(true)다 — 부모가
+ *     사라져 되살린 것(B4)만 최상위에 있을 수 있다
+ *   · 페이지 → 다른 페이지 — 모양 그대로
+ *   · 페이지 → 최상위 — 본문이 없다(false)
+ * 신호는 따로 보내지 않는다 — 부모가 바뀌었으므로 0204 의 블록 트리거가 같은 트랜잭션에서 이미 보낸다.
+ */
+async function reshapeMovedDatabase(tx: Tx, moving: MovingRow, toPage: boolean): Promise<void> {
+  if (moving.type !== 'database' || (toPage && moving.parent_type === 'block')) return
+  const inline = toPage && !(await ownsDataSource(tx, moving.id))
+  await tx.query(`UPDATE database SET is_inline = $2, updated_at = now() WHERE id = $1 AND is_inline <> $2`, [moving.id, inline])
+}
+
 /** 본문에 형제 참조 앞 · 뒤로 넣는다 — 형제 참조가 본문에 없으면(행과 Y.Doc 이 어긋났다) `invalid_position`. */
-function placeRefNextTo(pageId: string, parentBlockId: string | null, siblingId: string, before: boolean): EditorChange {
-  const insert = before ? insertPageRefBefore(pageId, siblingId) : insertPageRefAfter(pageId, parentBlockId, siblingId)
+function placeRefNextTo(pageId: string, parentBlockId: string | null, siblingId: string, before: boolean, kind: RefKind): EditorChange {
+  const insert = before ? insertPageRefBefore(pageId, siblingId, kind) : insertPageRefAfter(pageId, parentBlockId, siblingId, kind)
   return (tr, doc) => {
     if (findContainerById(tr.doc, siblingId) === null) throw new MoveError('invalid_position', INVALID_POSITION_MESSAGE)
     insert(tr, doc)
@@ -398,14 +432,6 @@ async function planMove(
     )
     if (!peek) throw new MoveError('not_found', '페이지를 찾을 수 없습니다.')
 
-    // ── 풀페이지 데이터베이스는 최상위 사이에서만 옮긴다(7c-8) ─────
-    //
-    // 페이지 밑으로 넣는 것은 부모 본문에 참조 노드를 두는 일이고, 그 참조를 그릴 수 있는 블록이 아직 없다(인라인
-    // DB · §7). 자리 셋(워크스페이스 · teamspace · 개인)은 본문이 없어 행 이동만으로 끝난다. 옮기는 사람은 이미 view
-    // 를 통과했으므로(아래) 타입을 말해 줘도 새는 것이 없다 — 아니, view 검사가 **뒤**라 여기서는 아직 말하면 안 된다.
-    // 그래서 대상 검사는 view 검사 뒤에서 한다(placeOnly).
-    const placeOnly = peek.type === 'database' && targetParentId !== null
-
     // ── I5: 자기 자신 / 자손으로는 못 간다 ──────────────────────────
     //
     // 통과시키면 부모 체인이 순환한다. `ancestor_path` 는 배열이라 순환이
@@ -421,7 +447,7 @@ async function planMove(
     // 페이지 본문에도 속하지 않으면(워크스페이스 직속 데이터베이스 같은 것) 참조를 둘 곳이 없다 — 옮길 위치가 아니다.
     // 두 본문 페이지 · 옮길 행 · 대상을 깊이 순으로 잡는다(아래 LK-1 — 잠금 순서: 본문 페이지 행 → 옮길 행 · 대상 → 스냅샷).
     // 워크스페이스 · teamspace 최상위에는 본문이 없다 — 새 자리의 본문은 블록 대상일 때만이다.
-    // 풀페이지 데이터베이스의 부모는 늘 최상위(workspace · teamspace)다 — 본문 참조가 없다(7c-4 · 7c-8).
+    // 데이터베이스도 같다(TI-2) — 페이지 밑의 것은 본문에 참조가 있고 최상위의 것은 없다.
     const oldOwner = peek.parent_type === 'block' ? await ownerPageOf(tx, ctx, peek.parent_id) : null
     const newOwner = targetParentId === null ? null : await ownerPageOf(tx, ctx, targetParentId)
     if (targetParentId !== null && newOwner === null) {
@@ -448,14 +474,10 @@ async function planMove(
     const caps = await effectiveCaps(tx, ctx, moving.id)
     if (!can(caps, 'view')) throw new MoveError('not_found', '페이지를 찾을 수 없습니다.')
     if (!can(caps, 'edit_content')) throw new MoveError('forbidden', '이 페이지를 옮길 권한이 없습니다.')
-    // 인라인 데이터베이스(I-1b · 정본 §3.5 [보강 I-1])는 이 명령으로 옮기지 않는다 — 자리는 부모 본문의 참조이고, 본문 안에서 끌어 옮기면
-    // 투영이 서브트리째 옮긴다. 최상위로 꺼내는 것은 풀페이지로 바꾸는 일이다(v2 · 04 *"상호 전환은 v2"*). 볼 수 있는 사람에게만 말한다.
-    if (moving.type === 'database' && moving.parent_type === 'block') {
-      throw new MoveError('invalid_target', '인라인 데이터베이스는 페이지 본문 안에서만 옮길 수 있습니다.')
-    }
-    if (placeOnly) {
-      // 볼 수 있는 사람에게만 타입을 말한다(위 주석).
-      throw new MoveError('invalid_target', '풀페이지 데이터베이스는 워크스페이스 · teamspace · 개인 최상위로만 옮길 수 있습니다.')
+    // 연결된 데이터베이스(소유한 소스가 없는 그릇)는 페이지끼리만 옮긴다(TI-2) — 최상위에 설 원본이 없다. 종류를 말하는 거부라 옮길 수 있는
+    // 사람에게만 한다(위 두 줄 뒤). 이미 최상위에 있는 것(B4 로 되살린 것)이 최상위 사이를 오가는 것은 전과 같다 — 꺼내는 일이 아니다.
+    if (moving.type === 'database' && targetParentId === null && moving.parent_type === 'block' && !(await ownsDataSource(tx, moving.id))) {
+      throw new MoveError('linked_only', '연결된 데이터베이스는 페이지 안에만 둘 수 있습니다. 최상위에 두려면 원본 데이터베이스를 옮기세요.')
     }
 
     // 새 부모를 잡고 권한(`create_child`)을 본 **뒤에** 형제를 본다 — 부모를 못 고치는 사람은 순서만 바꾸는 것도 같은 거부를 받는다(SD-1).
@@ -539,7 +561,7 @@ async function planMove(
 }
 
 /**
- * 페이지를 서브트리째 옮긴다.
+ * 페이지 · 데이터베이스를 서브트리째 옮긴다.
  *
  * @param destination 새 부모 블록 · `null`(워크스페이스 최상위) · `{ teamspaceId }`(그 teamspace 의 최상위).
  *
@@ -554,68 +576,84 @@ export async function movePage(
   destination: MoveDestination,
   position?: MovePosition,
 ): Promise<MoveResult> {
-  return withTransaction(async (tx) => {
-    const plan = await planMove(tx, ctx, pageId, destination, position)
-    if (plan.noop) return plan.result
-    const { moving, target, blockTarget, owners, oldOwner, newOwner, place, reorder } = plan
+  return withTransaction((tx) => movePageIn(tx, ctx, pageId, destination, position))
+}
 
-    // 본문을 행을 쓰기 전에 연다(`body-write.ts` 머리말).
-    const bodies = new Map<string, PageBodyWrite>()
-    for (const owner of owners) bodies.set(owner, await openPageBody(tx, ctx, owner))
+/**
+ * 같은 일을 주어진 트랜잭션 안에서 — 공개 API 의 `PATCH /v1/databases/{id}` 가 이름 · 모양을 고치는 것과 **한 트랜잭션**으로 옮긴다(TI-2).
+ * 거부는 던진다(`MoveError`) — 부르는 쪽이 트랜잭션을 되돌린다.
+ */
+export async function movePageIn(
+  tx: Tx,
+  ctx: SessionContext,
+  pageId: BlockId,
+  destination: MoveDestination,
+  position?: MovePosition,
+): Promise<MoveResult> {
+  const plan = await planMove(tx, ctx, pageId, destination, position)
+  if (plan.noop) return plan.result
+  const { moving, target, blockTarget, owners, oldOwner, newOwner, place, reorder } = plan
 
-    // 최상위 자리 — 형제 곁의 `order_key`(본문 부모의 순서는 아래 본문 쓰기가 정한다).
-    const topParentId = blockTarget !== null ? null : isTeamspaceTarget(target) ? target.teamspaceId : ctx.workspaceId
-    const topKey = place !== null && topParentId !== null ? await topLevelKeyAt(tx, topParentId, moving.id, place) : undefined
+  // 본문을 행을 쓰기 전에 연다(`body-write.ts` 머리말).
+  const bodies = new Map<string, PageBodyWrite>()
+  for (const owner of owners) bodies.set(owner, await openPageBody(tx, ctx, owner))
 
-    let placed: RelocateResult
-    if (reorder) {
-      // 순서만 — 부모 · 경로 · 스코프는 그대로다(`relocateSubtree` 를 부르지 않는다). 본문 부모면 순서는 본문이 정하므로 행은 건드리지 않는다.
-      if (topKey !== undefined) {
-        await tx.query(`UPDATE block SET order_key = $2, version = version + 1 WHERE id = $1`, [moving.id, topKey])
-      }
-      placed = { ancestors: moving.ancestor_path, permScopeId: moving.perm_scope_id, orderKey: '', version: '', movedDescendants: 0 }
-    } else {
-      placed = await relocateSubtree(tx, ctx, moving, target, topKey === undefined ? {} : { orderKey: topKey })
+  // 최상위 자리 — 형제 곁의 `order_key`(본문 부모의 순서는 아래 본문 쓰기가 정한다).
+  const topParentId = blockTarget !== null ? null : isTeamspaceTarget(target) ? target.teamspaceId : ctx.workspaceId
+  const topKey = place !== null && topParentId !== null ? await topLevelKeyAt(tx, topParentId, moving.id, place) : undefined
+
+  let placed: RelocateResult
+  if (reorder) {
+    // 순서만 — 부모 · 경로 · 스코프는 그대로다(`relocateSubtree` 를 부르지 않는다). 본문 부모면 순서는 본문이 정하므로 행은 건드리지 않는다.
+    if (topKey !== undefined) {
+      await tx.query(`UPDATE block SET order_key = $2, version = version + 1 WHERE id = $1`, [moving.id, topKey])
     }
+    placed = { ancestors: moving.ancestor_path, permScopeId: moving.perm_scope_id, orderKey: '', version: '', movedDescendants: 0 }
+  } else {
+    placed = await relocateSubtree(tx, ctx, moving, target, topKey === undefined ? {} : { orderKey: topKey })
+    await reshapeMovedDatabase(tx, moving, blockTarget !== null)
+  }
 
-    if (oldOwner !== null) bodies.get(oldOwner)?.change(removePageRef(moving.id))
-    if (newOwner !== null && blockTarget !== null) {
-      // 대상이 그 본문을 가진 페이지 자신이면 본문 최상위, 본문 안의 블록이면 그 블록의 자식 끝이다.
-      const parentBlockId = blockTarget.id === newOwner ? null : blockTarget.id
-      bodies
-        .get(newOwner)
-        ?.change(place === null ? appendPageRef(parentBlockId, moving.id) : placeRefNextTo(moving.id, parentBlockId, place.siblingId, place.before))
-    }
-    for (const owner of owners) {
-      const body = bodies.get(owner)
-      if (body !== undefined) await finishOrThrow(body)
-    }
+  if (oldOwner !== null) bodies.get(oldOwner)?.change(removePageRef(moving.id))
+  if (newOwner !== null && blockTarget !== null) {
+    // 대상이 그 본문을 가진 페이지 자신이면 본문 최상위, 본문 안의 블록이면 그 블록의 자식 끝이다.
+    const parentBlockId = blockTarget.id === newOwner ? null : blockTarget.id
+    const kind = refKindOf(moving.type)
+    bodies
+      .get(newOwner)
+      ?.change(
+        place === null ? appendPageRef(parentBlockId, moving.id, kind) : placeRefNextTo(moving.id, parentBlockId, place.siblingId, place.before, kind),
+      )
+  }
+  for (const owner of owners) {
+    const body = bodies.get(owner)
+    if (body !== undefined) await finishOrThrow(body)
+  }
 
-    // 투영이 순서 키를 본문 위치로 다시 매겼을 수 있다 — 돌려줄 키 · 버전은 다시 읽는다.
-    const final = await tx.queryOne<{ order_key: string; version: string; parent_id: string }>(
-      `SELECT order_key, version, parent_id FROM block WHERE id = $1`,
-      [moving.id],
-    )
-    // 활동 — 옮겼다(4d-2 · 어디서 어디로 — id 만). 같은 부모 안에서 순서만 바꾼 것은 옮기기가 아니다 — 남기지 않는다(SD-1).
-    if (!reorder) {
-      await recordActivity(tx, ctx, { pageId: moving.id, type: 'page.moved', payload: { from: moving.parent_id, to: final.parent_id } })
-    }
-    // 웹훅 — `page.moved` · `database.moved`(API-9 · 부모가 바뀌었을 때만 — 같은 부모 안의 순서는 옮기기가 아니다)
-    if (final.parent_id !== moving.parent_id) await emitNodeEventIn(tx, ctx, 'moved', moving.id, moving.type === 'database' ? 'database' : 'page')
+  // 투영이 순서 키를 본문 위치로 다시 매겼을 수 있다 — 돌려줄 키 · 버전은 다시 읽는다.
+  const final = await tx.queryOne<{ order_key: string; version: string; parent_id: string }>(
+    `SELECT order_key, version, parent_id FROM block WHERE id = $1`,
+    [moving.id],
+  )
+  // 활동 — 옮겼다(4d-2 · 어디서 어디로 — id 만). 같은 부모 안에서 순서만 바꾼 것은 옮기기가 아니다 — 남기지 않는다(SD-1).
+  if (!reorder) {
+    await recordActivity(tx, ctx, { pageId: moving.id, type: 'page.moved', payload: { from: moving.parent_id, to: final.parent_id } })
+  }
+  // 웹훅 — `page.moved` · `database.moved`(API-9 · 부모가 바뀌었을 때만 — 같은 부모 안의 순서는 옮기기가 아니다)
+  if (final.parent_id !== moving.parent_id) await emitNodeEventIn(tx, ctx, 'moved', moving.id, moving.type === 'database' ? 'database' : 'page')
 
-    return {
-      pageId: asBlockId(moving.id),
-      parentBlockId: blockTarget === null ? null : asBlockId(blockTarget.id),
-      teamspaceId: isTeamspaceTarget(target) ? target.teamspaceId : null,
-      privateTop: isPrivateTarget(target),
-      ancestors: placed.ancestors.map(asBlockId),
-      permScopeId: placed.permScopeId,
-      orderKey: final.order_key,
-      version: final.version,
-      movedDescendants: placed.movedDescendants,
-      noop: false,
-    } satisfies MoveResult
-  })
+  return {
+    pageId: asBlockId(moving.id),
+    parentBlockId: blockTarget === null ? null : asBlockId(blockTarget.id),
+    teamspaceId: isTeamspaceTarget(target) ? target.teamspaceId : null,
+    privateTop: isPrivateTarget(target),
+    ancestors: placed.ancestors.map(asBlockId),
+    permScopeId: placed.permScopeId,
+    orderKey: final.order_key,
+    version: final.version,
+    movedDescendants: placed.movedDescendants,
+    noop: false,
+  } satisfies MoveResult
 }
 
 // ── 미리보기 (7c-13 · F-06-20) ──────────────────────────────────────
@@ -654,6 +692,59 @@ const NOOP_PREVIEW: MovePreview = {
   keep: 0,
   keptBelow: { pages: 0, people: 0 },
   web: { own: false, before: false, after: false },
+}
+
+/**
+ * 이 노드 아래에서 **행 단위 접근 규칙으로만** 보는 사람과 그 사람이 보는 페이지의 수(TI-2 · 정본 §3.3 [보강] 행 단위 접근 규칙).
+ *
+ * 규칙의 부여는 ACL 행이 아니라 판정 때 그 행에 합성하므로 `perm_scope_id` 로는 드러나지 않는다 — 스코프로 세는 미리보기가 빠뜨린다.
+ * 규칙을 펼치는 일은 판정과 같은 함수(`accessRuleEntries`)가 하고, 세는 사람은 `viewersOf` 와 같이 활성 멤버다.
+ * 규칙은 그 행의 하위 페이지에도 상속된다 — 그 사이에 스코프가 갈리지 않은 것(`perm_scope_id` 가 그 행과 같은 것)만 여기서 센다.
+ * 갈린 것은 스코프로 센 쪽의 몫이고, 이미 센 스코프(`counted`)의 페이지는 두 번 세지 않는다.
+ *
+ * @param already 옮긴 뒤 이 노드를 보는 사람 — 그 사람은 하위도 본다
+ */
+async function ruleReadersBelow(
+  tx: Tx,
+  workspaceId: string,
+  nodeId: string,
+  already: ReadonlySet<string>,
+  counted: readonly string[],
+): Promise<{ readonly pages: number; readonly people: readonly string[] }> {
+  const rows = await tx.query<{ id: string; scope: string }>(
+    `SELECT b.id, b.perm_scope_id AS scope
+       FROM block b
+       JOIN page p ON p.id = b.id
+      WHERE b.ancestor_path @> ARRAY[$1::uuid] AND b.workspace_id = $2 AND b.lifecycle = 'live' AND NOT p.is_template
+        AND p.data_source_id IN (SELECT data_source_id FROM page_access_rule)`,
+    [nodeId, workspaceId],
+  )
+  if (rows.length === 0) return { pages: 0, people: [] }
+  const granted = (await accessRuleEntries(tx, rows.map((row) => row.id))).filter(
+    (entry) => entry.principal_id !== null && !already.has(entry.principal_id) && can(grantCapabilities(entry.level) ?? NO_CAPABILITIES, 'view'),
+  )
+  if (granted.length === 0) return { pages: 0, people: [] }
+  const members = new Set(
+    (
+      await tx.query<{ user_id: string }>(
+        `SELECT user_id FROM workspace_member WHERE workspace_id = $1 AND status = 'active' AND user_id = ANY($2::uuid[])`,
+        [workspaceId, [...new Set(granted.map((entry) => entry.principal_id))]],
+      )
+    ).map((row) => row.user_id),
+  )
+  const hits = new Set(granted.filter((entry) => members.has(entry.principal_id as string)).map((entry) => entry.node_id))
+  if (hits.size === 0) return { pages: 0, people: [] }
+  const hitRows = rows.filter((row) => hits.has(row.id))
+  const { pages } = await tx.queryOne<{ pages: number }>(
+    `SELECT count(DISTINCT b.id)::int AS pages
+       FROM block b
+       CROSS JOIN LATERAL unnest(b.ancestor_path || b.id) AS up(id)
+       JOIN unnest($3::uuid[], $4::uuid[]) AS hit(id, scope) ON hit.id = up.id AND hit.scope = b.perm_scope_id
+      WHERE b.ancestor_path @> ARRAY[$1::uuid] AND b.workspace_id = $2 AND b.type IN ('page', 'database') AND b.lifecycle = 'live'
+        AND NOT (b.perm_scope_id = ANY($5::uuid[]))`,
+    [nodeId, workspaceId, hitRows.map((row) => row.id), hitRows.map((row) => row.scope), counted],
+  )
+  return { pages, people: [...members] }
 }
 
 /**
@@ -696,12 +787,18 @@ export async function previewMove(ctx: SessionContext, pageId: BlockId, destinat
     const gain = [...now].filter((u) => !before.has(u))
     let pagesBelow = 0
     const peopleBelow = new Set<string>()
+    const countedScopes: string[] = []
     for (const b of below) {
       const extra = [...(after.get(b.scope) ?? [])].filter((u) => !now.has(u))
       if (extra.length === 0) continue
       pagesBelow += b.pages
+      countedScopes.push(b.scope)
       for (const u of extra) peopleBelow.add(u)
     }
+    // 행 단위 접근 규칙은 스코프를 만들지 않는다(판정이 그 행에 합성한다) — 위의 셈에 들지 않으므로 따로 센다(TI-2)
+    const byRule = await ruleReadersBelow(tx, ctx.workspaceId, pageKey, now, countedScopes)
+    pagesBelow += byRule.pages
+    for (const u of byRule.people) peopleBelow.add(u)
 
     const showNames = can(plan.caps, 'share')
     const side = async (ids: string[]): Promise<MovePreviewSide> => {

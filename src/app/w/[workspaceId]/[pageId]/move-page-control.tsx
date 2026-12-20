@@ -28,6 +28,7 @@ import { useEffect, useState } from 'react'
 import { MENU_ROW, usePageMenu, usePageMenuOpen } from './page-menu'
 
 import type { PageIcon } from '@/lib/block/page-icon'
+import type { MoveKind } from './move-messages'
 
 const MovePicker = dynamic(() => import('./move-picker').then((m) => m.MovePicker))
 const prefetchPicker = (): void => {
@@ -48,6 +49,7 @@ export type MoveTeamspaceOption = { id: string; name: string; icon: string | nul
 export function MovePageControl({
   workspaceId,
   pageId,
+  kind = 'page',
   currentParentId,
   currentTeamspaceId,
   currentPrivate = false,
@@ -56,6 +58,9 @@ export function MovePageControl({
 }: {
   workspaceId: string
   pageId: string
+  /** 무엇을 옮기는가 — 문구만 다르다(TI-2). 옮기기의 주소 · 판정은 같다. */
+  kind?: MoveKind
+  /** 지금 놓인 부모 블록(본문 최상위면 그 페이지). 최상위면 null. */
   currentParentId: string | null
   /** 지금 teamspace 의 최상위에 있으면 그 teamspace. */
   currentTeamspaceId: string | null
@@ -99,6 +104,7 @@ export function MovePageControl({
         <MovePicker
           workspaceId={workspaceId}
           pageId={pageId}
+          kind={kind}
           inMenu={menu !== null}
           currentParentId={currentParentId}
           currentTeamspaceId={currentTeamspaceId}

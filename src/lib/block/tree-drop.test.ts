@@ -7,12 +7,13 @@
  *   ② 자기 자신 · 자기 자손 위에는 놓을 수 없다 · 섹션에 없는 줄("공유됨")은 끌 수도 놓을 수도 없다
  *   ③ 앞 · 뒤는 대상 줄의 부모(섹션 최상위면 섹션의 목적지) 아래의 `position` — 안은 `targetParentId`
  *   ④ 결과가 지금 자리와 같으면 null(바로 앞 형제의 뒤 · 바로 뒤 형제의 앞 · 이미 맨 끝 자식 안)
+ *   ⑤ 데이터베이스 줄도 같은 규칙으로 끈다(TI-2) — 페이지 안 · 하위 줄 위아래 · 최상위로 꺼내기
  */
 
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildDropSections, dropZone, edgeScrollDelta, isReorder, moveBodyForDrop, type DropNode } from './tree-drop.ts'
+import { buildDropSections, dropKindOf, dropZone, edgeScrollDelta, isReorder, moveBodyForDrop, type DropNode } from './tree-drop.ts'
 
 describe('가장자리 자동 스크롤 속도 (SD-3)', () => {
   const opt = { zone: 40, max: 20 }
@@ -119,6 +120,48 @@ describe('moveBodyForDrop — 안', () => {
   test('이미 맨 끝 자식이면 null · 맨 끝이 아니면 호출한다', () => {
     assert.equal(moveBodyForDrop(sections, 'A2', 'A', 'inside'), null)
     assert.deepEqual(moveBodyForDrop(sections, 'A1', 'A', 'inside'), { targetParentId: 'A' })
+  })
+})
+
+describe('데이터베이스 줄을 끈다 (TI-2)', () => {
+  // 위의 트리에 페이지 밑의 데이터베이스 E 를 더한 것 — A(A1 E A2) B D
+  const withInner = buildDropSections({
+    tree: [page('A', [page('A1'), database('E'), page('A2')]), page('B'), database('D')],
+    privatePages: [page('P')],
+    teamspaces: [{ id: 'T', pages: [page('X')] }],
+  })
+  const drop = (id: string, target: string, zone: 'before' | 'after' | 'inside') => moveBodyForDrop(withInner, id, target, zone)
+
+  test('★ 페이지 줄의 가운데 — 그 페이지가 새 부모(개인 · teamspace 의 페이지도) · 이미 그 안의 끝이면 null', () => {
+    assert.deepEqual(drop('D', 'B', 'inside'), { targetParentId: 'B' })
+    assert.deepEqual(drop('D', 'A2', 'inside'), { targetParentId: 'A2' })
+    assert.deepEqual(drop('D', 'P', 'inside'), { targetParentId: 'P' })
+    assert.deepEqual(drop('E', 'X', 'inside'), { targetParentId: 'X' })
+    assert.deepEqual(drop('E', 'A', 'inside'), { targetParentId: 'A' }, '맨 끝이 아니면 끝으로')
+  })
+  test('★ 하위 줄의 위 · 아래 — 그 부모 안의 그 자리 · 페이지 줄도 데이터베이스 줄 위아래로', () => {
+    assert.deepEqual(drop('D', 'A1', 'before'), { targetParentId: 'A', position: { before: 'A1' } })
+    assert.deepEqual(drop('D', 'E', 'after'), { targetParentId: 'A', position: { after: 'E' } })
+    assert.deepEqual(drop('B', 'E', 'before'), { targetParentId: 'A', position: { before: 'E' } })
+  })
+  test('★ 최상위 줄의 위 · 아래 — 섹션의 최상위로 꺼낸다(워크스페이스 · 개인 · teamspace)', () => {
+    assert.deepEqual(drop('E', 'B', 'after'), { targetParentId: null, position: { after: 'B' } })
+    assert.deepEqual(drop('E', 'P', 'before'), { targetPrivate: true, position: { before: 'P' } })
+    assert.deepEqual(drop('E', 'X', 'after'), { targetTeamspaceId: 'T', position: { after: 'X' } })
+  })
+  test('★ 데이터베이스 줄의 안에는 아무것도 놓을 수 없다 — 페이지도 데이터베이스도 · 자기 위에도', () => {
+    for (const id of ['B', 'D', 'P']) assert.equal(drop(id, 'E', 'inside'), null, id)
+    assert.equal(drop('E', 'D', 'inside'), null)
+    for (const zone of ['before', 'after', 'inside'] as const) assert.equal(drop('E', 'E', zone), null)
+  })
+  test('부모가 바뀌면 확인을 거친다 · 같은 부모 안의 순서는 거치지 않는다', () => {
+    assert.equal(isReorder(withInner, 'D', drop('D', 'B', 'inside')!), false)
+    assert.equal(isReorder(withInner, 'D', drop('D', 'E', 'after')!), false)
+    assert.equal(isReorder(withInner, 'E', drop('E', 'B', 'after')!), false)
+    assert.equal(isReorder(withInner, 'E', drop('E', 'A1', 'before')!), true)
+  })
+  test('무엇을 옮기는지 — 줄의 종류 · 모르는 줄은 페이지로 부른다', () => {
+    assert.deepEqual(['D', 'E', 'A', 'P', '없는 줄'].map((id) => dropKindOf(withInner, id)), ['database', 'database', 'page', 'page', 'page'])
   })
 })
 

@@ -99,7 +99,7 @@ import { DatabaseTable } from './database-table'
 import { GroupedRows } from './grouped-rows'
 import { BoardView } from './board-view'
 import { BoardNeedsGroup, CalendarNeedsDate, ChartNeedsGroup, MapNeedsPlace, MapTruncated, TimelineNeedsDate } from './group-tools'
-import { listTeamspaceDestinations } from '@/lib/block/move-page'
+import { listMovableTargets, listTeamspaceDestinations } from '@/lib/block/move-page'
 import { databaseTrail } from '@/lib/block/breadcrumb'
 import { DatabaseTrailNav } from './database-trail'
 import { MovePageControl } from '../../[pageId]/move-page-control'
@@ -183,9 +183,8 @@ export default async function DatabasePage({
     )
   }
 
-  // 옮길 수 있는 teamspace 최상위(7c-8) — 페이지 화면과 같은 목록이다. 페이지 대상은 주지 않는다: 풀페이지 표는
-  // 최상위 사이에서만 옮긴다(본문 참조가 없다 · move-page.ts).
-  const moveTeamspaces = await listTeamspaceDestinations(ctx)
+  // 옮길 수 있는 곳 — 페이지(TI-2) · teamspace 최상위(7c-8). 페이지 화면과 같은 두 목록이다. 자기 항목(행)의 페이지는 자손이라 서버가 뺀다.
+  const [moveTargets, moveTeamspaces] = await Promise.all([listMovableTargets(ctx, asBlockId(databaseId)), listTeamspaceDestinations(ctx)])
   // 경로(I-4c) — 인라인 데이터베이스면 그 데이터베이스가 놓인 페이지들(볼 수 있는 것만). 최상위면 빈 목록(전과 같은 두 칸)
   const ancestors = await listDatabaseAncestors(ctx, databaseId)
 
@@ -317,10 +316,11 @@ export default async function DatabasePage({
           <MovePageControl
             workspaceId={workspaceId}
             pageId={databaseId}
-            currentParentId={null}
+            kind="database"
+            currentParentId={database.value.parentBlockId}
             currentTeamspaceId={database.value.teamspaceId}
             currentPrivate={database.value.ownerUserId !== null && database.value.ownerUserId === ctx.userId}
-            targets={[]}
+            targets={moveTargets.map((target) => ({ ...target, path: [...target.path] }))}
             teamspaces={moveTeamspaces}
           />
           {/* 풀페이지 표는 워크스페이스 직속이라 페이지 내보내기로는 닿지 않는다(`lib/export/download.ts`). 내보내기 · 공유는 표를 보는 일이다 —

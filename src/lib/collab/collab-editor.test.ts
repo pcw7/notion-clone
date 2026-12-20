@@ -6,6 +6,7 @@
  *   ① **편집 키가 Y.Doc 에 쓰이고 다른 참여자도 같은 문서를 본다** — 분할 · 들여쓰기 · 병합 · 서식. 스키마는 파사드다
  *   ② **Mod-z 는 내 편집만 되돌린다**(F-05-15) — 다른 참여자의 편집은 남고, Mod-Shift-z 로 다시 한다
  *   ③ **id 없는 블록을 넣은 편집(붙여넣기)도 되돌리기 한 번에 돌아간다** — id 스탬프가 되돌리기 기록을 끄지 않는다(HANDOFF §3.2-15 ④)
+ *   ⑤ **고른 블록이 남의 손에 사라져도 그 변경이 화면에 온다**(TI-2) — 낡은 화면이 다음 편집으로 빠진 참조를 되살리지 않는다
  *   ④ **수선이 오기 전 스키마를 어긴 문서에서 키가 던지지 않는다** — 문서는 그대로이고, 수선을 받은 뒤에는 같은 키가 동작한다
  */
 
@@ -13,14 +14,15 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
 import * as Y from 'yjs'
-import { TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { yUndoPluginKey } from 'y-prosemirror'
 
 import type { EditorDeps } from '../editor/create-editor.ts'
-import type { EditorDoc } from '../editor/document.ts'
+import { removePageRef } from '../block/page-refs.ts'
+import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { createEditorKeymap, createKeydownHandler } from '../editor/keymap.ts'
 import { blockSchema } from '../editor/schema.ts'
-import { exchange, findBlock, headless, peer, type BoundEditor } from '../testing/collab-peers.ts'
+import { edit, exchange, findBlock, headless, peer, type BoundEditor } from '../testing/collab-peers.ts'
 import { mergedPeer, paragraph, violationScenes } from '../testing/collab-scenarios.ts'
 import { collabSchema } from './collab-schema.ts'
 import { createCollabEditorState } from './collab-editor.ts'
@@ -149,6 +151,51 @@ describe('③ id 스탬프와 되돌리기 (§3.2-15 ④)', () => {
     assert.equal(press(me, 'Mod-z'), true, '붙여넣기가 되돌리기 기록에 없다 — id 스탬프가 그 갱신의 기록을 껐다')
     assert.equal(shape(readBodyYDoc(me.ydoc, PAGE).doc), '원문')
   })
+})
+
+describe('⑤ 고른 블록이 남의 손에 사라진다 (TI-2)', () => {
+  // 하위 페이지 · 데이터베이스 참조는 서버가 빼고 넣는다(옮기기 · 휴지통). 그때 그 블록이 골라져 있을 수 있다 — 참조만 있는 페이지는 열자마자
+  // 첫 참조가 골라져 있고, 손잡이(⋮⋮)로 고른 채 사이드바에서 옮기기도 한다.
+  const ref = (type: 'database' | 'page', id: string): EditorBlock => ({ id, type, title: [] })
+  const ids = (editor: BoundEditor): string[] => {
+    const out: string[] = []
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === 'blockContainer') out.push(String(node.attrs.blockId))
+    })
+    return out
+  }
+  const DB = '22222222-2222-4222-8222-222222222222'
+  const CHILD = '33333333-3333-4333-8333-333333333333'
+
+  for (const [label, blocks, gone] of [
+    ['글 뒤 맨 끝의 데이터베이스', [paragraph('앞'), ref('database', DB)], DB],
+    ['글 뒤 맨 끝의 하위 페이지', [paragraph('앞'), ref('page', CHILD)], CHILD],
+    ['참조 둘 가운데 맨 끝', [ref('page', CHILD), ref('database', DB)], DB],
+    ['글 앞의 데이터베이스', [ref('database', DB), paragraph('뒤')], DB],
+    ['하나뿐인 데이터베이스', [ref('database', DB)], DB],
+  ] as const) {
+    test(`★ ${label} — 고른 채 빠져도 화면이 따라오고, 그 뒤에 친 글이 빠진 참조를 되살리지 않는다`, () => {
+      const base = createBodyYDoc({ blocks: [...blocks] })
+      const [me, server] = [participant(base, 50), peer(base, 51)]
+      const at = findBlock(me.editor.state.doc, gone).pos + 1
+      me.editor.dispatch(me.editor.state.tr.setSelection(NodeSelection.create(me.editor.state.doc, at)))
+      edit(server, removePageRef(gone))
+
+      exchange(me.ydoc, server)
+      const left = readBodyYDoc(server, PAGE).doc.blocks.map((b) => b.id)
+      assert.ok(!left.includes(gone), '전제 — 서버가 뺐다')
+      assert.deepEqual(ids(me.editor).filter((id) => id === gone), [], '빠진 참조가 화면에 남았다')
+
+      // 이 참여자가 그다음에 쓴다 — 화면이 낡은 채였다면 낡은 문서가 Y.Doc 에 실려 빠진 참조가 되살아난다
+      const text = blocks.find((b) => b.type === 'paragraph')
+      if (text === undefined) return
+      me.editor.dispatch(me.editor.state.tr.insertText('새 글', findBlock(me.editor.state.doc, text.id).pos + 2))
+      exchange(me.ydoc, server)
+      const read = readBodyYDoc(server, PAGE).doc.blocks
+      assert.ok(read.some((b) => b.title.some((r) => r.plain_text.includes('새 글'))), '친 글이 실리지 않았다')
+      assert.ok(!read.some((b) => b.id === gone), '빠진 참조가 되살아났다')
+    })
+  }
 })
 
 describe('④ 수선이 오기 전 스키마를 어긴 문서', () => {

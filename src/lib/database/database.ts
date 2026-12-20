@@ -734,7 +734,15 @@ type DatabaseRow = {
 export async function getDatabase(
   ctx: SessionContext,
   databaseId: string,
-): Promise<DatabaseResult<DatabaseDetail & { readonly access: DatabaseAccess }>> {
+): Promise<
+  DatabaseResult<
+    DatabaseDetail & {
+      readonly access: DatabaseAccess
+      /** 본문 안에 놓였으면 그 부모 블록(본문 최상위면 그 페이지 — `PageSummary.parentPageId` 와 같은 규칙), 최상위면 null(TI-2 — 옮기기 창의 "현재 위치"). */
+      readonly parentBlockId: string | null
+    }
+  >
+> {
   return withReadTransaction(async (tx) => {
     const row = await loadDatabase(tx, ctx, databaseId)
     if (row === null) return { ok: false, reason: 'not_found' } as const
@@ -753,6 +761,7 @@ export async function getDatabase(
         isInline: row.is_inline,
         teamspaceId: row.parent_type === 'teamspace' ? row.parent_id : null,
         ownerUserId: row.parent_type === 'workspace' ? row.owner_user_id : null,
+        parentBlockId: row.parent_type === 'block' ? row.parent_id : null,
         access: {
           canViewAllRows: can(caps, 'view'),
           canEditContent: can(caps, 'edit_content'),

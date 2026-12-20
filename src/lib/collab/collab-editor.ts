@@ -19,8 +19,10 @@
  */
 
 import type * as Y from 'yjs'
+import { createAbsolutePositionFromRelativePosition } from 'yjs'
 import { redoCommand, undoCommand, ySyncPlugin, ySyncPluginKey, yUndoPlugin } from 'y-prosemirror'
-import { EditorState, type Plugin } from '@tiptap/pm/state'
+import { EditorState, Selection, type Plugin } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
 
 import { cursorPlugins, editingPlugins, type EditorDeps } from '../editor/create-editor.ts'
 import { collabSchema } from './collab-schema.ts'
@@ -35,6 +37,50 @@ export type CollabEditor = {
   readonly state: EditorState
   /** `createEditor` 에 넘길 것 — 받은 것에 되돌리기 짝과 던진 명령 삼키기를 더했다. */
   readonly deps: EditorDeps
+}
+
+/** 바인딩(`ProsemirrorBinding`)에서 쓰는 것만 — y-prosemirror 1.3.7. */
+type SyncBinding = {
+  readonly doc: Y.Doc
+  readonly mux: (run: () => void) => void
+  readonly prosemirrorView: EditorView | null
+  beforeTransactionSelection: { readonly type: string; readonly anchor: Y.RelativePosition | null } | null
+  _observeFunction: (events: unknown, transaction: unknown) => void
+}
+
+/** 고른 노드가 이 변경으로 사라졌는가 — 바인딩이 그 자리에서 노드를 찾지 못한다. */
+function selectedNodeIsGone(binding: SyncBinding): boolean {
+  const selection = binding.beforeTransactionSelection
+  if (selection === null || selection.type !== 'node' || selection.anchor === null) return false
+  const at = createAbsolutePositionFromRelativePosition(selection.anchor, binding.doc)
+  return at === null || at.type._item?.deleted === true || at.index >= at.type._length
+}
+
+/**
+ * 고른 블록이 남의 손에 사라져도 그 변경을 그린다(TI-2).
+ *
+ * y-prosemirror 는 Y.Doc 의 변경을 그린 뒤 선택을 되돌린다. 노드 선택이면 그 자리에 노드가 있는지 보지 않고 `NodeSelection.create` 를 불러
+ * 사라진 노드에서 **던지고**, 그 변경은 화면에 통째로 오지 않는다 — 낡은 화면이 남고, 다음 편집이 낡은 문서를 Y.Doc 에 실어 빠진 블록을 되살린다.
+ * 하위 페이지 · 데이터베이스 참조가 그렇다: 서버가 빼고(옮기기 · 휴지통), 참조만 있는 페이지는 열자마자 첫 참조가 골라져 있다. 사라졌으면 되돌릴
+ * 선택을 비워 변경을 그리게 하고, 그 자리에서 가장 가까운 곳을 고른다(비우기만 하면 본문 끝으로 간다).
+ *
+ * 편집기가 붙기 전에 부른다 — 바인딩은 붙을 때 `_observeFunction` 을 Y 관찰에 건다.
+ */
+function surviveRemovedSelection(state: EditorState): void {
+  const binding = (ySyncPluginKey.getState(state) as { readonly binding: SyncBinding }).binding
+  const observe = binding._observeFunction
+  binding._observeFunction = (events, transaction) => {
+    const view = binding.prosemirrorView
+    if (view === null || !selectedNodeIsGone(binding)) return observe(events, transaction)
+    const was = view.state.selection.from
+    binding.beforeTransactionSelection = null
+    observe(events, transaction)
+    // 선택만 바꾼다 — 잠금 안이라 바인딩이 다시 Y.Doc 에 쓰지 않는다
+    binding.mux(() => {
+      const { doc, tr } = view.state
+      view.dispatch(tr.setSelection(Selection.near(doc.resolve(Math.min(was, doc.content.size)), -1)).setMeta('addToHistory', false))
+    })
+  }
 }
 
 /**
@@ -65,5 +111,6 @@ export function createCollabEditorState(
       ...extra,
     ],
   })
+  surviveRemovedSelection(state)
   return { state, deps: collabDeps }
 }

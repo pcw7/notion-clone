@@ -253,6 +253,9 @@ describe('② 거부', () => {
     const row = must(await createRow(mate.ctx, db.dataSourceId, {}), '행').id
 
     assertError(await move(mate, row, under(a)), 400, 'validation_error', /database row/)
+    // 이 주소는 페이지만 옮긴다(노션과 같다) — 데이터베이스는 `PATCH /v1/databases/{id}` 의 parent 로(TI-2 · `schema-writes.db.test.ts`)
+    assertError(await move(mate, db.id, under(a)), 404, 'object_not_found')
+    assert.notEqual(await parentOf(db.id), a, '★ 페이지 주소로 데이터베이스가 옮겨졌다')
     assertError(await move(mate, b, { type: 'data_source_id', data_source_id: db.dataSourceId }), 400, 'validation_error', /into a data source/)
     assertError(await move(mate, b, { database_id: db.id }), 400, 'validation_error', /into a data source/)
     assertError(await move(mate, b, { type: 'workspace', workspace: true }), 400, 'validation_error', /top of the workspace/)

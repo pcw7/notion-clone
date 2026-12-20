@@ -175,7 +175,7 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
   {
     title: '페이지 옮기기 · 템플릿 · 이모지 (⑭)',
     items: [
-      '옮기기의 부모는 page_id 만 — data_source_id(페이지를 행으로 바꾸기) · 워크스페이스 최상위 · 데이터베이스 행 옮기기는 400.',
+      '옮기기의 부모는 page_id 만 — data_source_id(페이지를 행으로 바꾸기) · 워크스페이스 최상위 · 데이터베이스 행 옮기기는 400. 데이터베이스는 이 주소가 아니라 PATCH /v1/databases/{id} 의 parent 로 옮긴다.',
       '새 부모의 맨 뒤에 붙는다 · 잠긴 페이지도 옮긴다(앱처럼 — 잠금은 내용만 막는다) · 휴지통의 페이지 · 부모는 400.',
       '다른 teamspace · 개인 페이지로 가는 것처럼 볼 수 있는 사람이 바뀌는 옮기기는 그 페이지의 전체 권한이 있어야 한다(아니면 403).',
       '템플릿 목록의 is_default 는 그 데이터베이스의 공유 뷰가 기본으로 둔 템플릿이다(앱의 기본은 뷰마다라 둘 이상일 수 있다).',
@@ -208,7 +208,8 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
       'PATCH 의 is_inline 으로 둘을 바꾼다(행 · 뷰 · 권한은 그대로) — 최상위의 true · 연결된 데이터베이스(소유한 데이터 소스가 없는 것)는 400.',
       '한 요청이 한 트랜잭션이다 — 속성 하나라도 거부되면 아무것도 바뀌지 않는다.',
       '선택 옵션은 id 로 잡으면 이름도 바꾼다(노션은 못 한다) · 빠진 옵션은 지운다.',
-      '수식 · relation · rollup 으로의 타입 바꾸기, 버튼 · 장소 속성 만들기, 데이터베이스 옮기기는 400.',
+      'PATCH 의 parent 로 데이터베이스를 옮긴다 — page_id(그 페이지 본문의 끝) 또는 workspace: true(워크스페이스 최상위 — 모든 멤버가 본다). 최상위에서 페이지로 들어가면 링크 한 줄(is_inline: false)이 된다. 최상위로 옮기는 연결된 데이터베이스 · 자기 행 밑 · 다른 종류의 부모는 400.',
+      '수식 · relation · rollup 으로의 타입 바꾸기, 버튼 · 장소 속성 만들기는 400.',
     ],
   },
   {

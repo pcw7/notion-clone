@@ -9,7 +9,7 @@
  *   ② ★ 되살리기 — 살아나고 참조가 원래 자리(앞 형제 뒤)로 돌아온다
  *   ③ 휴지통 목록 — 삭제 루트로 이름과 함께 · 함께 들어간 행의 수
  *   ④ ★ 영구 삭제 → 물리 삭제 — 데이터베이스 · 소스 · 행이 깨끗이 지워진다(CASCADE 순서로 깨지지 않는다)
- *   ⑤ 이동 명령은 인라인 데이터베이스를 옮기지 않는다(본문 안에서만 — 풀페이지로 바꾸기는 v2)
+ *   ⑤ 이동 명령은 인라인 데이터베이스도 옮긴다(TI-2 — 방향 · 권한의 표는 `move-database.db.test.ts`)
  *   ⑥ ★ 페이지 복제 — 인라인 데이터베이스를 함께 복제한다(30번 트랙 E-1 — 전에는 싣지 않고 수를 말했다): 사본 페이지 밑의 새 데이터베이스 ·
  *      그 행 · 사본 본문의 참조가 그것을 가리킨다 · 이름은 원본 그대로 · 원본 행은 그대로 · 볼 수 없는 데이터베이스는 빠지고 센다
  *      템플릿으로 만든 행도 템플릿 본문의 인라인 데이터베이스를 함께(같은 엔진)
@@ -31,7 +31,7 @@ import { createPage, titleFromPlainText } from './page.ts'
 import { loadPageBody, savePageBody } from './save-page-body.ts'
 import { listTrash, purgePage, restorePage, trashPage } from './trash.ts'
 import { runTrashHardDelete, PURGED_HARD_DELETE_DAYS } from './trash-hard-delete.ts'
-import { movePage, MoveError } from './move-page.ts'
+import { movePage } from './move-page.ts'
 import { duplicatePage } from './duplicate.ts'
 import { createInlineDatabase } from '../database/database.ts'
 import { createRow } from '../database/row.ts'
@@ -134,11 +134,14 @@ describe('④ 영구 삭제 → 물리 삭제', () => {
 })
 
 describe('⑤ 이동 명령', () => {
-  test('인라인 데이터베이스를 옮기지 않는다 — 본문 안에서만', async (t) => {
+  test('인라인 데이터베이스를 최상위로 꺼내면 본문에서 참조가 빠진다 — 행은 함께 간다(TI-2)', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const f = await fixture()
-    await assert.rejects(movePage(f.actor.ctx, f.dbId as never, null), (e) => e instanceof MoveError && e.code === 'invalid_target')
-    assert.deepEqual(await bodyIds(f.actor, f.pageId), [f.front, f.dbId, f.back])
+    await movePage(f.actor.ctx, f.dbId as never, null)
+    assert.deepEqual(await bodyIds(f.actor, f.pageId), [f.front, f.back])
+    for (const row of f.rows) {
+      assert.deepEqual((await queryOne<{ ancestor_path: string[] }>(`SELECT ancestor_path FROM block WHERE id = $1`, [row])).ancestor_path, [f.dbId])
+    }
   })
 })
 
