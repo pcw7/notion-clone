@@ -146,6 +146,9 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     const entry: Entry = { id, container, slot: null, draw: null, mode: 'loading', wide: null, seen: false, visible: false, observer: null, parked: null }
     // 편집기는 포커스를 잃어도 고른 블록을 그대로 둔다 — 누름 · Enter · Tab 어느 길로 들어도 여기를 지난다
     container.addEventListener('focusin', () => entry.slot?.release())
+    // 누르는 순간에도 — 손잡이(⋮⋮)로 고르면 브라우저의 선택이 이 블록을 통째로 덮고, 크롬은 포커스가 든 편집기 안의 **선택된** 단추를 누르면 포커스를 옮기지
+    // 않는다(선택을 끌 수 있게 미룬다). 그러면 위의 `focusin` 이 오지 않아 파란 바탕이 남는다. 기본 동작 앞(캡처)에서 풀면 포커스도 누른 것으로 간다
+    container.addEventListener('mousedown', () => entry.slot?.release(), true)
     all.set(id, entry)
     return entry
   }

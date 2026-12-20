@@ -13,6 +13,10 @@
 
 <img src="docs/media/demo-database.gif" alt="데이터베이스 — 표에서 보드 · 캘린더 · 지도 · 대시보드로 뷰를 바꾸는 모습" width="100%">
 
+**본문 안의 데이터베이스** — 글을 쓰던 페이지에서 표 · 보드 · 캘린더 · 타임라인을 바로 고칩니다
+
+<img src="docs/media/demo-inline-database.gif" alt="본문 안의 데이터베이스 — 표의 칸을 고치고, 보드의 카드를 옮기고, 캘린더 카드에서 속성을 고치고, 타임라인을 페이지 폭 전체로 넓힌 뒤 행을 옆에 여는 모습" width="100%">
+
 **실시간 동시 편집**
 
 <img src="docs/media/demo-collab.gif" alt="두 사람이 같은 페이지를 동시에 고치는 모습 — 왼쪽과 오른쪽 창" width="100%">
