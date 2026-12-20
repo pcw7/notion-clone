@@ -13,8 +13,8 @@
  *
  * ── 모양 ──
  * `loading` 읽는 중 · `table` React 가 세운 것(탭 줄과 그 아래의 표 — IB-2a) · `preview` 떨어지는 길(노드 뷰가 상자를 통째로 쓰는 읽기 전용 미리보기 —
- * 읽기 실패 · 없어진 것). 아직 못 그리는 뷰(캘린더 · 차트 …)는 떨어지지 않는다 — 탭 줄을 둔 채 그 아래에 같은 미리보기를 고른 뷰의 것으로 그린다
- * (`preview()` — 그리는 이는 노드 뷰 하나다).
+ * 읽기 실패 · 없어진 것). 그리다 던진 뷰는 떨어지지 않는다 — 탭 줄을 둔 채 그 아래에 같은 미리보기를 고른 뷰의 것으로 그린다(`preview()` — 그리는 이는
+ * 노드 뷰 하나다).
  *
  * React 를 모른다(`node-views.ts` 와 같다). ⚠ 브라우저에서만 돈다(`document` 를 쓴다 — 만들기만은 서버 렌더에서도 된다).
  */
@@ -29,10 +29,10 @@ export type InlineDatabaseSlot = {
    * 뷰가 받았다).
    */
   readonly preview: (into: HTMLElement, viewId: string | null, live: () => boolean) => void
-  /** 그 뷰의 미리보기를 새로 읽어 둔다 — 다음 `preview` 가 빈 자리 없이 곧바로 그린다. */
-  readonly warm: (viewId: string) => Promise<void>
   /** 이 블록을 고르고 편집기로 돌아간다. */
   readonly leave: () => void
+  /** 골라진 블록을 푼다 — 표 안으로 포커스가 들었다(IB-5b). 글의 캐럿 · 선택은 건드리지 않고 포커스도 가져오지 않는다. */
+  readonly release: () => void
 }
 
 /** React 가 세울 것 하나 — 화면에 한 번이라도 든 데이터베이스. */
@@ -45,7 +45,7 @@ export type InlineDatabaseHost = {
   parkAll(): void
   /** 지금 포커스가 본문 안의 표에 있는가. */
   focused(): boolean
-  /** 표의 첫 칸(못 그리는 뷰면 고른 탭)으로 들어간다 — 아무것도 서 있지 않으면(읽는 중 · 떨어지는 길) false. */
+  /** 표의 첫 칸 · 첫 카드(없으면 첫 단추나 고른 탭)로 들어간다 — 아무것도 서 있지 않으면(읽는 중 · 떨어지는 길) false. */
   enter(id: string): boolean
   /** 표에서 나와 그 블록을 고른다. */
   leave(id: string): void
@@ -53,7 +53,6 @@ export type InlineDatabaseHost = {
   show(id: string, mode: InlineDatabaseMode): void
   /** 그 뷰의 읽기 전용 미리보기를 React 가 낸 자리에 그린다(`InlineDatabaseSlot.preview`). */
   preview(id: string, into: HTMLElement, viewId: string, live: () => boolean): void
-  warm(id: string, viewId: string): Promise<void>
   subscribe(listener: () => void): () => void
   entries(): readonly InlineDatabaseEntry[]
 }
@@ -63,7 +62,7 @@ type Entry = {
   readonly container: HTMLElement
   slot: InlineDatabaseSlot | null
   /** 마지막 노드 뷰의 그리는 손 — 노드 뷰 사이(옮기는 중)에도 미리보기를 청할 수 있게. */
-  draw: Pick<InlineDatabaseSlot, 'preview' | 'warm'> | null
+  draw: Pick<InlineDatabaseSlot, 'preview'> | null
   mode: InlineDatabaseMode
   /** 화면에 한 번이라도 들었다 — 그때부터 React 가 세운다(04 F-04-14 *"뷰포트 진입 시에만 쿼리"*). */
   seen: boolean
@@ -87,7 +86,10 @@ function move(container: HTMLElement, parent: HTMLElement & { moveBefore?: (node
   for (const type of FOCUS_EVENTS) window.removeEventListener(type, hush, true)
 }
 
-/** 포커스 · 글 선택 · 가로 스크롤을 적어 둔다 — 돌려준 함수가 잃은 것만 되돌린다. */
+/** 옮기는 사이 자리를 잃는 틀 — 타임라인 · 차트는 세로로도 구른다(IB-5b). */
+const SCROLLERS = ['db-table-scroll', 'db-board', 'db-view-tabs', 'timeline-scroll', 'inline-db-chart'].map((id) => `[data-testid="${id}"]`).join()
+
+/** 포커스 · 글 선택 · 스크롤을 적어 둔다 — 돌려준 함수가 잃은 것만 되돌린다. */
 function remember(container: HTMLElement): () => void {
   const active = document.activeElement
   const focused = active instanceof HTMLElement && container.contains(active) ? active : null
@@ -95,12 +97,12 @@ function remember(container: HTMLElement): () => void {
   // 날짜 같은 입력칸은 글 선택이 없다(null)
   const from = field?.selectionStart ?? null
   const to = field?.selectionEnd ?? null
-  const scrolled = [...container.querySelectorAll<HTMLElement>('[data-testid="db-table-scroll"], [data-testid="db-board"], [data-testid="db-view-tabs"]')].map((el) => ({
-    el,
-    left: el.scrollLeft,
-  }))
+  const scrolled = [...container.querySelectorAll<HTMLElement>(SCROLLERS)].map((el) => ({ el, left: el.scrollLeft, top: el.scrollTop }))
   return () => {
-    for (const { el, left } of scrolled) if (el.scrollLeft !== left) el.scrollLeft = left
+    for (const { el, left, top } of scrolled) {
+      if (el.scrollLeft !== left) el.scrollLeft = left
+      if (el.scrollTop !== top) el.scrollTop = top
+    }
     if (focused === null || document.activeElement === focused) return
     focused.focus({ preventScroll: true })
     if (field !== null && from !== null) field.setSelectionRange(from, to ?? from)
@@ -123,6 +125,8 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     // 없으면 빈 자리를 누를 때 포커스가 편집 호스트로 튀어, 이어서 친 글이 본문에 들어간다(재 봤다)
     container.tabIndex = -1
     const entry: Entry = { id, container, slot: null, draw: null, mode: 'loading', seen: false, visible: false, observer: null, parked: null }
+    // 편집기는 포커스를 잃어도 고른 블록을 그대로 둔다 — 누름 · Enter · Tab 어느 길로 들어도 여기를 지난다
+    container.addEventListener('focusin', () => entry.slot?.release())
     all.set(id, entry)
     return entry
   }
@@ -213,9 +217,9 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     enter: (id) => {
       const entry = all.get(id)
       if (entry === undefined || entry.mode !== 'table') return false
-      // 첫 칸 · 첫 카드 · 행이 없으면 "새로 만들기" · 그것도 없으면(볼 수만 있다 · 못 그리는 뷰) 고른 탭 · 탭 줄도 없으면 자리. 표의 roving tabindex 를
-      // 따르지 않는다 — 그쪽은 마지막에 본 칸이다. 그룹 · 보드의 가로줄(IB-2b · IB-5a)이면 첫 덩이가 접혀 있을 때 그 머리의 펼침 단추 · 아니면 펼친
-      // 덩이에서 같은 차례로 찾는다
+      // 첫 칸 · 첫 카드(캘린더 · 타임라인은 첫 막대 · 지도는 첫 핀 — IB-5b) · 행이 없으면 "새로 만들기"나 첫 단추 · 그것도 없으면(볼 수만 있다 · 차트 ·
+      // 폼) 고른 탭 · 탭 줄도 없으면 자리. 표의 roving tabindex 를 따르지 않는다 — 그쪽은 마지막에 본 칸이다. 그룹 · 보드의 가로줄(IB-2b · IB-5a)이면
+      // 첫 덩이가 접혀 있을 때 그 머리의 펼침 단추 · 아니면 펼친 덩이에서 같은 차례로 찾는다
       const open = ':not([data-collapsed] *)'
       for (const sel of [
         '[data-testid="db-group"][data-collapsed]:first-child [data-testid="db-group-toggle"]',
@@ -223,9 +227,15 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
         `[data-testid="db-table"] td[data-cell="0:0"]${open}`,
         `[data-testid="db-board-card"]${open}`,
         `[data-testid="db-gallery-open"]${open}`,
+        '[data-testid="db-cal-event-open"]',
+        '[data-testid="timeline-bar"]',
+        '[data-testid="db-map-pin"]',
         `[data-testid="db-add-row"]${open}`,
         `[data-testid="db-board-add"]${open}`,
         `[data-testid="db-gallery-add"]${open}`,
+        '[data-testid="db-cal-prev"]',
+        '[data-testid="timeline-prev"]',
+        '[data-testid="db-map"]',
         '[data-testid="db-view-tab"][aria-current]',
       ]) {
         const found = entry.container.querySelector<HTMLElement>(sel)
@@ -245,7 +255,6 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
       if (entry.parked === null) paint(entry)
     },
     preview: (id, into, viewId, live) => all.get(id)?.draw?.preview(into, viewId, live),
-    warm: async (id, viewId) => all.get(id)?.draw?.warm(viewId),
     subscribe: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

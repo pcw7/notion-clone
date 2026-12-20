@@ -5,6 +5,7 @@
  *
  *   ① ★ 골라진 데이터베이스 — 노드 선택 · 블록 하나의 선택만(둘 이상 · 하위 페이지 · 글은 아니다)
  *   ② ★ Enter — 들어갔으면 처리했다 · 표가 없어 못 들어갔으면 물러서서 다음 명령이 일한다 · 물어보기만 하는 호출(dispatch 없음)은 들어가지 않는다
+ *   ③ ★ 표 안으로 포커스가 들면(IB-5b) 블록 고르기가 풀린다 — 글의 캐럿 · 노드 선택은 그대로
  */
 
 import { test } from 'node:test'
@@ -13,7 +14,7 @@ import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { randomUUID } from 'node:crypto'
 
 import { textRun } from '../contracts/rich-text.ts'
-import { BlockSelection } from './block-selection.ts'
+import { BlockSelection, exitBlockSelectionCommand } from './block-selection.ts'
 import type { EditorBlock } from './document.ts'
 import { enterInlineDatabaseCommand, selectedDatabaseRefId } from './inline-database-enter.ts'
 import { docToPm } from './pm-adapter.ts'
@@ -38,6 +39,23 @@ test('① ★ 골라진 데이터베이스 — 노드 선택 · 블록 하나의
   assert.equal(selectedDatabaseRefId(nodePicked(page.id)), null, '하위 페이지 참조')
   assert.equal(selectedDatabaseRefId(blocksPicked(page.id, page.id)), null)
   assert.equal(selectedDatabaseRefId(inText), null)
+})
+
+test('③ ★ 표 안으로 들면 블록 고르기가 풀린다 — 글의 캐럿 · 노드 선택이면 아무것도 보내지 않는다', () => {
+  const released = (state: EditorState): EditorState | null => {
+    let next: EditorState | null = null
+    exitBlockSelectionCommand()(state, (tr) => {
+      next = state.apply(tr)
+    })
+    return next
+  }
+  // 고른 것이 데이터베이스면 그 블록 자신의 노드 선택으로(파란 바탕은 블록 선택에만 칠해진다 — `block-selection-plugin.ts`)
+  const one = released(blocksPicked(table.id, table.id))
+  assert.ok(one?.selection instanceof NodeSelection)
+  assert.equal(selectedDatabaseRefId(one), table.id)
+  assert.equal(released(blocksPicked(front.id, table.id))?.selection instanceof BlockSelection, false, '여럿을 골랐어도 풀린다')
+  assert.equal(released(inText), null, '치던 글의 캐럿')
+  assert.equal(released(nodePicked(table.id)), null)
 })
 
 test('② ★ Enter — 표가 있으면 들어가고, 없으면 물러선다', () => {

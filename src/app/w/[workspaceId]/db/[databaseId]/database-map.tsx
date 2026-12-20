@@ -10,17 +10,22 @@
  * 주소가 번들러에서 깨진다). 타일(`tileUrl`)은 서버가 환경 변수에서 읽어 넘긴다 — null 이면 타일 없이 핀만(출처 표시도 타일과 함께만 선다).
  * 타일을 받지 못해도 핀은 선다(타일 오류는 무시한다).
  *
- * 이 화면은 상태가 없다 — 핀은 서버 렌더가 준다. 바뀌었다는 신호(`useLiveServerRefresh`)가 오면 서버 렌더를 다시 받는다.
+ * 이 화면은 상태가 없다 — 핀은 서버 렌더가 준다. 바뀌었다는 신호(`useLiveServerRefresh`)가 오면 서버 렌더를 다시 받는다. 받은 핀이 그대로면 지도를 새로
+ * 만들지 않는다 — 보던 자리 · 열어 둔 말풍선이 남는다.
  * 핀은 `data-testid="db-map-pin"` · `data-row-id` · 말풍선의 제목은 `db-map-popup-open`(누르면 뷰의 열기 방식으로 행을 연다).
+ *
+ * 본문 안에서는(`embedded` · IB-5b) 둘이 다르다: 휠은 지도를 누른 뒤(포커스가 안에 있는 동안)에만 확대한다 — 글을 굴리다 지도 위를 지나면 화면이 멈춰
+ * 선다 · Esc 는 열린 말풍선을 먼저 닫는다(그다음 Esc 가 블록으로 나간다).
  */
 
 import 'leaflet/dist/leaflet.css'
 import * as L from 'leaflet'
-import { useRouter } from 'next/navigation'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import { MAP_ATTRIBUTION, pinBounds, type MapPin } from '@/lib/database/map'
 import { rowOpenHref } from '@/lib/database/open-pages'
+import { isPeekOpen } from '../../[pageId]/page-keys'
+import { useScreenRouter as useRouter } from './screen-router'
 import { useLiveServerRefresh } from './use-table-changes'
 
 const UNTITLED = '제목 없음'
@@ -33,10 +38,11 @@ export function DatabaseMap({
   workspaceId,
   dataSourceId,
   renderedAt,
-  pins,
+  pins: given,
   height,
   tileUrl,
   peekBase,
+  embedded = false,
 }: {
   workspaceId: string
   dataSourceId: string
@@ -48,6 +54,8 @@ export function DatabaseMap({
   tileUrl: string | null
   /** 행을 여는 주소의 바탕 — null 이면 전체 페이지(`rowOpenHref`). */
   peekBase: string | null
+  /** 본문 안에 선다(머리말). */
+  embedded?: boolean
 }) {
   useLiveServerRefresh(workspaceId, dataSourceId, false, renderedAt)
   const router = useRouter()
@@ -56,11 +64,18 @@ export function DatabaseMap({
     routerRef.current = router
   })
   const host = useRef<HTMLDivElement>(null)
+  /** 말풍선이 열린 핀. */
+  const opened = useRef<L.Marker | null>(null)
+  const [pins, setPins] = useState(given)
+  if (pins !== given && JSON.stringify(pins) !== JSON.stringify(given)) setPins(given)
 
   useEffect(() => {
     const el = host.current
     if (el === null) return
-    const map = L.map(el, { worldCopyJump: true, attributionControl: tileUrl !== null })
+    const map = L.map(el, { worldCopyJump: true, attributionControl: tileUrl !== null, scrollWheelZoom: !embedded })
+    // Leaflet 의 'focus' · 'blur' 는 지도 자신의 것뿐이다 — 핀 · 말풍선으로 옮겨 간 포커스도 안이다(나갈 때는 `activeElement` 가 잠깐 몸이다)
+    const onFocus = () => (el.contains(document.activeElement) ? map.scrollWheelZoom.enable() : map.scrollWheelZoom.disable())
+    if (embedded) for (const type of ['focusin', 'focusout'] as const) el.addEventListener(type, onFocus)
     if (tileUrl !== null) {
       L.tileLayer(tileUrl, { attribution: MAP_ATTRIBUTION, maxZoom: 19 }).addTo(map)
     }
@@ -96,15 +111,32 @@ export function DatabaseMap({
       place.style.opacity = '0.7'
       body.appendChild(place)
       marker.bindPopup(body)
+      marker.on('popupopen', () => {
+        opened.current = marker
+      })
+      marker.on('popupclose', () => {
+        if (opened.current === marker) opened.current = null
+      })
     }
     return () => {
+      opened.current = null
+      for (const type of ['focusin', 'focusout'] as const) el.removeEventListener(type, onFocus)
       map.remove()
     }
-  }, [pins, tileUrl, workspaceId, peekBase])
+  }, [pins, tileUrl, workspaceId, peekBase, embedded])
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    const marker = opened.current
+    if (!embedded || event.key !== 'Escape' || marker === null || isPeekOpen()) return
+    event.preventDefault()
+    marker.closePopup()
+    marker.getElement()?.focus({ preventScroll: true })
+  }
 
   return (
     <div
       ref={host}
+      onKeyDown={onKeyDown}
       data-testid="db-map"
       data-pin-count={pins.length}
       data-tiles={tileUrl === null ? 'off' : 'on'}

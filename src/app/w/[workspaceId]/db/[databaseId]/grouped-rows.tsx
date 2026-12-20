@@ -39,7 +39,7 @@ import { useViewDeltaSync } from './use-view-delta-sync'
 import { SearchEmpty } from './view-search'
 import * as api from './table-api'
 import { getGroupCollapseStore } from './group-collapse'
-import { OpenGroupToolsButton } from './group-tools'
+import { OpenToolsButton } from './group-tools'
 import { createGroupLanes, createGroupSyncs, GroupLanesContext, GroupSyncContext, type GroupChunkPage } from './group-lanes'
 import { useViewerToday } from './use-viewer-today'
 
@@ -239,7 +239,7 @@ export function GroupedRows({
       {hiddenCount > 0 && (
         <p data-testid="db-group-hidden" className="px-1 text-sm text-neutral-500">
           숨긴 그룹 {hiddenCount}개 — 도구줄의 &quot;그룹&quot;에서 보이게 할 수 있습니다.
-          <OpenGroupToolsButton />
+          <OpenToolsButton panel="group" />
         </p>
       )}
     </div>

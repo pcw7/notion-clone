@@ -51,6 +51,7 @@ import {
   type RowTitleMap,
 } from '@/lib/database/filter-draft'
 import type { GroupBy } from '@/lib/database/group'
+import type { ToolsPanel } from '@/lib/database/inline-tools'
 import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 import type { FilterableType } from '@/lib/database/filter'
 import { STATUS_GROUP_KINDS, STATUS_GROUP_LABEL, isGroupableType, isMvpPropertyType } from '@/lib/database/property-types'
@@ -231,8 +232,8 @@ export function ViewToolbar({
    * 정렬이 **나만의 것**으로 저장된다. 걸린 조건의 칩 · 검색 · 잠긴 그룹 패널은 그대로다.
    */
   readOnly?: boolean
-  /** 설 때 열어 둘 패널(IB-3) — 본문에서 접혀 있던 도구줄을 "숨긴 그룹" 안내가 폈을 때. 설 때 한 번만 본다. */
-  initialPanel?: 'group' | null
+  /** 설 때 열어 둘 패널(IB-3) — 본문에서 접혀 있던 도구줄을 안내("숨긴 그룹" …)가 폈을 때. 설 때 한 번만 본다. */
+  initialPanel?: ToolsPanel | null
 }) {
   const router = useRouter()
   const [panel, setPanel] = useState<Panel | null>(initialPanel)

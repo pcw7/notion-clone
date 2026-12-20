@@ -1,18 +1,22 @@
 /**
- * 본문 안의 표에 줄 데이터 — 화면 부품의 props 중 **데이터인 것** (IB-1a · IB-2b · IB-3 · IB-5a · F-04-14 · 정본 §3.5 [보강 IB-1])
+ * 본문 안의 표에 줄 데이터 — 화면 부품의 props 중 **데이터인 것** (IB-1a · IB-2b · IB-3 · IB-5 · F-04-14 · 정본 §3.5 [보강 IB-1])
  *
  * `readViewScreen`(뷰 하나를 그릴 준비)의 결과에서 표(`<DatabaseTable>`) · 그룹 덩이(`<GroupedRows>`) · 보드(`<BoardView>`) · 갤러리(`<DatabaseGallery>`) ·
- * 도구줄(`<ViewToolbar>`)이 받는 props 를 같은 이름 · 같은 모양으로 고른다. 주소(`peekBase`) · 검색어(`search`) · 읽은 시각(`renderedAt`) · 콜백은
- * 데이터가 아니라 화면이 채운다(IB-1b). 화면이 넘기며 하던 손질(보이는 컬럼의 목록 모양 · 행의 JSON · 고정 경계 · 그룹으로 그릴 수 있나 · 뷰
- * 종류마다의 패널)도 **여기 한 곳**이다 — 데이터베이스 화면과 `GET …/databases/{id}/screen` 이 같은 함수를 부른다(따로 손질하면 어긋난다).
+ * 캘린더 · 타임라인 · 차트 · 지도 · 도구줄(`<ViewToolbar>`)이 받는 props 를 같은 이름 · 같은 모양으로 고른다. 주소(`peekBase`) · 검색어(`search`) · 읽은
+ * 시각(`renderedAt`) · 콜백은 데이터가 아니라 화면이 채운다(IB-1b). 화면이 넘기며 하던 손질(보이는 컬럼의 목록 모양 · 행의 JSON · 고정 경계 · 그룹으로
+ * 그릴 수 있나 · 뷰 종류마다의 패널)도 **여기 한 곳**이다 — 데이터베이스 화면과 `GET …/databases/{id}/screen` 이 같은 함수를 부른다(따로 손질하면 어긋난다).
  *
  * 돌려주는 값은 `JSON.stringify` → `JSON.parse` 로 같아야 한다(Map · Set · Date · undefined 열쇠 · bigint 가 없다) — `inline-screen.test.ts`.
  * props 의 타입은 부품의 것을 `Pick` 으로 물고 있어 부품의 props 가 바뀌면 타입검사가 먼저 떨어진다.
  */
 
 import type { BoardView } from '@/app/w/[workspaceId]/db/[databaseId]/board-view'
+import type { DatabaseCalendar } from '@/app/w/[workspaceId]/db/[databaseId]/database-calendar'
+import type { DatabaseChart } from '@/app/w/[workspaceId]/db/[databaseId]/database-chart'
 import type { DatabaseGallery } from '@/app/w/[workspaceId]/db/[databaseId]/database-gallery'
+import type { DatabaseMap } from '@/app/w/[workspaceId]/db/[databaseId]/database-map'
 import type { DatabaseTable } from '@/app/w/[workspaceId]/db/[databaseId]/database-table'
+import type { DatabaseTimeline } from '@/app/w/[workspaceId]/db/[databaseId]/database-timeline'
 import type { GroupedRows } from '@/app/w/[workspaceId]/db/[databaseId]/grouped-rows'
 import type { ViewToolbar } from '@/app/w/[workspaceId]/db/[databaseId]/view-toolbar'
 import { frozenEdge } from './frozen-columns.ts'
@@ -229,6 +233,185 @@ export function groupedGalleryJson(
     // 덩이 안의 차례는 보드 열의 자리다 — 살아 있는 정렬이 없을 때
     gallery: cardMaterial(workspaceId, view, screen, screen.board.value.manualOrder),
   }
+}
+
+// ── 날짜 · 그림 뷰(IB-5b) ── 캘린더 · 타임라인 · 차트 · 지도. 그릴 속성(날짜 · X축 · 장소)이 지워졌으면 null 이다 — 화면은 그 속성을 다시 고르라는 안내를
+// 그린다(`group-tools.tsx`). 저절로 다른 속성을 고르지 않는다.
+
+type CalendarProps = Parameters<typeof DatabaseCalendar>[0]
+type TimelineProps = Parameters<typeof DatabaseTimeline>[0]
+type ChartProps = Parameters<typeof DatabaseChart>[0]
+type MapProps = Parameters<typeof DatabaseMap>[0]
+
+/** 보이는 달(`month` · 주소의 `m`)과 주(`week` · 주소의 `w`)도 데이터다 — 본문에서는 페이지의 주소가 아니라 그 자리가 든다. */
+export type InlineCalendarProps = Required<
+  Pick<
+    CalendarProps,
+    | 'workspaceId'
+    | 'dataSourceId'
+    | 'viewId'
+    | 'tableName'
+    | 'month'
+    | 'range'
+    | 'week'
+    | 'weekStart'
+    | 'showWeekends'
+    | 'datePropertyId'
+    | 'titlePropertyId'
+    | 'rows'
+    | 'columns'
+    | 'relationLabels'
+    | 'relationIcons'
+    | 'peopleNames'
+    | 'rollupValues'
+    | 'formulaPlan'
+    | 'undated'
+    | 'truncated'
+    | 'access'
+  >
+> &
+  Pick<CalendarProps, 'datePropertyName'>
+
+export function calendarJson(
+  workspaceId: string,
+  view: Pick<ViewDetail, 'id' | 'dataSourceId' | 'calendar'>,
+  screen: Pick<
+    ViewScreen,
+    | 'calendarPage'
+    | 'calendarMonth'
+    | 'calendarWeek'
+    | 'tableName'
+    | 'columns'
+    | 'visibleColumns'
+    | 'relation'
+    | 'peopleNames'
+    | 'rollupValues'
+    | 'formulaPlan'
+    | 'contentAccess'
+  >,
+): InlineCalendarProps | null {
+  if (screen.calendarPage?.ok !== true) return null
+  const { datePropertyId, rows, undated, truncated } = screen.calendarPage.value
+  const datePropertyName = screen.columns.find((c) => c.propertyId === datePropertyId)?.name
+  return {
+    workspaceId,
+    dataSourceId: view.dataSourceId,
+    viewId: view.id,
+    tableName: screen.tableName,
+    month: screen.calendarMonth,
+    range: view.calendar.view_range,
+    week: screen.calendarWeek,
+    weekStart: view.calendar.week_start,
+    showWeekends: view.calendar.show_weekends,
+    datePropertyId,
+    ...(datePropertyName === undefined ? {} : { datePropertyName }),
+    titlePropertyId: screen.columns.find((c) => c.type === 'title')?.propertyId ?? null,
+    rows: rows.map(rowJson),
+    columns: screen.visibleColumns,
+    relationLabels: screen.relation.labels,
+    relationIcons: screen.relation.icons,
+    peopleNames: screen.peopleNames,
+    rollupValues: screen.rollupValues,
+    formulaPlan: screen.formulaPlan,
+    undated,
+    truncated,
+    access: screen.contentAccess,
+  }
+}
+
+/** 처음 창(`from` · `to`)의 것이다 — 그 뒤의 창은 부품이 스스로 묻는다(`GET …/views/{id}/timeline`). */
+export type InlineTimelineProps = Required<
+  Pick<
+    TimelineProps,
+    | 'workspaceId'
+    | 'dataSourceId'
+    | 'viewId'
+    | 'today'
+    | 'from'
+    | 'to'
+    | 'zoom'
+    | 'showTable'
+    | 'colorBy'
+    | 'colorProperties'
+    | 'datePropertyId'
+    | 'dateProperties'
+    | 'rows'
+    | 'undated'
+    | 'truncated'
+    | 'dependencies'
+    | 'dependencyShift'
+    | 'canEditStructure'
+    | 'canEditContent'
+  >
+>
+
+export function timelineJson(
+  workspaceId: string,
+  view: Pick<ViewDetail, 'id' | 'dataSourceId' | 'timeline'>,
+  screen: Pick<ViewScreen, 'timelinePage' | 'timelineWindow' | 'viewerToday' | 'columns' | 'access' | 'contentAccess'>,
+): InlineTimelineProps | null {
+  if (screen.timelinePage?.ok !== true || screen.timelineWindow === null) return null
+  const { datePropertyId, rows, undated, truncated, dependencies, dependencyShift } = screen.timelinePage.value
+  return {
+    workspaceId,
+    dataSourceId: view.dataSourceId,
+    viewId: view.id,
+    today: screen.viewerToday,
+    from: screen.timelineWindow.from,
+    to: screen.timelineWindow.to,
+    zoom: view.timeline.zoom,
+    showTable: view.timeline.show_table,
+    colorBy: view.timeline.color_by,
+    colorProperties: screen.columns
+      .filter((c) => c.type === 'select' || c.type === 'status')
+      .map((c) => ({ id: c.propertyId, name: c.name, options: c.options.map((o) => ({ id: o.id, color: o.color })) })),
+    datePropertyId,
+    dateProperties: screen.columns.filter((c) => c.type === 'date').map((c) => ({ id: c.propertyId, name: c.name })),
+    rows: rows.map(rowJson),
+    undated,
+    truncated,
+    dependencies,
+    dependencyShift,
+    // 줌 · 표 보이기는 뷰의 설정이라 그릇의 권한, 막대 끌기는 셀 쓰기라 원본의 권한이다(N-2 — 캘린더의 카드와 같다)
+    canEditStructure: screen.access.canEditStructure,
+    canEditContent: screen.contentAccess.canEditContent,
+  }
+}
+
+export type InlineChartProps = Pick<ChartProps, 'workspaceId' | 'dataSourceId' | 'kind' | 'dataLabels' | 'cumulative' | 'groupSort' | 'look' | 'summary'>
+
+export function chartJson(
+  workspaceId: string,
+  view: Pick<ViewDetail, 'dataSourceId' | 'chart'>,
+  screen: Pick<ViewScreen, 'chartSummary' | 'groupBy'>,
+): InlineChartProps | null {
+  if (screen.chartSummary === null) return null
+  const { kind, data_labels, cumulative, color, x_axis_name, y_axis_name, legend, grid_lines } = view.chart
+  return {
+    workspaceId,
+    dataSourceId: view.dataSourceId,
+    kind,
+    dataLabels: data_labels,
+    cumulative,
+    groupSort: screen.groupBy?.sort ?? null,
+    look: { color, x_axis_name, y_axis_name, legend, grid_lines },
+    summary: screen.chartSummary,
+  }
+}
+
+/** `mapBy` 는 부품의 `key` 에 쓴다(장소 속성이 바뀌면 새로 그린다). `truncated` 면 "처음 몇 개까지" 안내가 선다. */
+export type InlineMapProps = Pick<MapProps, 'workspaceId' | 'dataSourceId' | 'pins' | 'height' | 'tileUrl'> & { readonly mapBy: string; readonly truncated: boolean }
+
+/** `tileUrl` 은 서버가 환경 변수에서 읽어 넘긴다(`mapTileUrl`) — 빌드에 박지 않는다. null 이면 타일 없이 핀만이다. */
+export function mapJson(
+  workspaceId: string,
+  view: Pick<ViewDetail, 'dataSourceId' | 'map'>,
+  screen: Pick<ViewScreen, 'mapPage'>,
+  tileUrl: string | null,
+): InlineMapProps | null {
+  if (screen.mapPage?.ok !== true || screen.mapPage.value.mapBy === null) return null
+  const { mapBy, pins, truncated } = screen.mapPage.value
+  return { workspaceId, dataSourceId: view.dataSourceId, mapBy, pins, truncated, height: view.map.height, tileUrl }
 }
 
 /**

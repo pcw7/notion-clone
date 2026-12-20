@@ -4,16 +4,18 @@
  *   ① 주인 — `ok` · 처음 10행 · 다음 커서 · 머리(커서 · 시각 · 뷰 목록 · 잠금) · relation · 사람 · rollup · 수식 계획이 실린다 · JSON 왕복이 같다
  *   ② 볼 수 없는 사람 · uuid 가 아닌 것 · 없는 것은 모두 `not_found`
  *   ③ 보기 전용 — 표의 `access` 가 닫힌다 · 구조 잠금은 `canEditStructure` 만 닫는다(행 · 칸은 열린다)
- *   ④ 아직 못 그리는 뷰 — `unsupported`(표 · 행이 없다) · 그룹이 걸린 표 · 목록(IB-2b) — `shape: 'grouped'` · 그룹마다 첫 수 · 그려지는 행의 관계 ·
+ *   ④ 본문 안에서 그리지 않는 뷰(폼 · 대시보드) — `unsupported`(표 · 행이 없다) · 그룹이 걸린 표 · 목록(IB-2b) — `shape: 'grouped'` · 그룹마다 첫 수 · 그려지는 행의 관계 ·
  *      사람 · rollup · 데이터베이스 화면과 같은 값 · 그룹 속성이 지워졌으면 평평한 표 · 그룹이 많으면 그룹마다의 행이 준다(그룹은 빠지지 않는다)
  *   ⑤ 연결 데이터베이스 — 원본의 권한과 그릇의 권한이 갈려 실린다 · 원본을 볼 수 없으면 `no_access`(원본의 이름 · 행이 새지 않는다)
  *   ⑥ 볼 수 없는 관계 대상의 이름이 실리지 않는다
- *   ⑦ 탭 줄의 값(IB-2a) — 고칠 수 있나 · 내보낼 수 있나 · 고를 소스(주인 · 보기 전용 · 잠김 · 못 그리는 뷰에서도) · 볼 수 없는 원본의 id 는 null 이다
- *   ⑧ 도구줄의 값(IB-3) — 데이터베이스 화면이 넘기는 것과 같다 · 나만의 것 · 잠금 · 다듬은 검색어 · 조건을 뺐다는 알림 · 못 그리는 뷰에는 없다
+ *   ⑦ 탭 줄의 값(IB-2a) — 고칠 수 있나 · 내보낼 수 있나 · 고를 소스(주인 · 보기 전용 · 잠김 · 그리지 않는 뷰에서도) · 볼 수 없는 원본의 id 는 null 이다
+ *   ⑧ 도구줄의 값(IB-3) — 데이터베이스 화면이 넘기는 것과 같다 · 나만의 것 · 잠금 · 다듬은 검색어 · 조건을 뺐다는 알림 · 그리지 않는 뷰에는 없다
  *   ⑨ 보드 · 갤러리(IB-5a) — 열 · 칸 · 덩이마다의 첫 수 · 갤러리는 11장 · 그려지는 카드의 미리보기 · 관계 · 사람 · rollup · 데이터베이스 화면과 같은 값 ·
  *      칸이 많으면 준다 · 그룹 속성이 지워진 보드는 null(갤러리는 평평하게) · 보기 전용 · 볼 수 없는 대상의 이름 · 검색
+ *   ⑩ 캘린더 · 타임라인 · 차트 · 지도(IB-5b) — 데이터베이스 화면과 같은 값 · 달 · 주(잘못된 값은 없는 것과 같다) · 보기 전용 · 볼 수 없는 대상의 이름 ·
+ *      검색 · 그릴 속성이 지워졌으면 null · 붙인 소스의 타임라인은 막대를 원본의 권한으로 끈다
  *
- * 반사실: `normalizeSearch` 를 거치지 않으면 ⑧ 의 검색어가, `toolbar: false` 면 ⑧ 의 이름 · 알림이, `readViewScreen` 이 `rowLimit` 을 버리면 ① 의 10행이, `chooseView` 가 숨긴 소스를 건너뛰지 않으면 ⑤ 가, `queryGroups` 가 `rowLimit` 을 버리면 ④ 가
+ * 반사실: `screen-bundle` 이 `m` · `w` 를 넘기지 않으면 ⑩ 의 달이, 타임라인의 `canEditContent` 를 그릇의 것으로 하면 ⑩ 의 붙인 소스가, `normalizeSearch` 를 거치지 않으면 ⑧ 의 검색어가, `toolbar: false` 면 ⑧ 의 이름 · 알림이, `readViewScreen` 이 `rowLimit` 을 버리면 ① 의 10행이, `chooseView` 가 숨긴 소스를 건너뛰지 않으면 ⑤ 가, `queryGroups` 가 `rowLimit` 을 버리면 ④ 가
  * (12행 · 7행이 실린다), `splitLinkedAccess` 를 거치지 않으면 ⑤ 의 갈림이, 관계 이름을 걸러 주는 `loadRelationLabels` 를 우회하면 ⑥ 이 실패한다.
  */
 
@@ -34,8 +36,20 @@ import { addFormulaProperty } from './formula-property.ts'
 import { attachLinkedDataSource } from './data-source.ts'
 import { createRow, updateCells } from './row.ts'
 import { ackViewNotices, createView, getView, setPersonalView, updateView } from './view.ts'
+import { createFormView } from './form.ts'
 import { INLINE_GALLERY_CARDS, inlineGroupRows, INLINE_PREVIEW_ROWS } from './inline-preview.ts'
-import { boardJson, galleryJson, groupedGalleryJson, inlineGroupedJson, toolbarJson } from './inline-screen.ts'
+import {
+  boardJson,
+  calendarJson,
+  chartJson,
+  galleryJson,
+  groupedGalleryJson,
+  inlineGroupedJson,
+  mapJson,
+  timelineJson,
+  toolbarJson,
+} from './inline-screen.ts'
+import { mapTileUrl } from './map.ts'
 import { readScreenBundle, type ScreenBundle, type ScreenContent } from './screen-bundle.ts'
 import { MAX_SEARCH_LENGTH } from './search.ts'
 import { readViewScreen } from './view-screen.ts'
@@ -71,8 +85,11 @@ const unwrap = <T>(r: { ok: true; value: T } | { ok: false; reason: string; issu
 }
 
 const viewer = { readTimeZone: async () => 'UTC' }
-const bundle = async (actor: Actor, databaseId: string, v: string | null = null, q: string | null = null) => readScreenBundle(actor.ctx, databaseId, { v, q }, viewer)
-const okBundle = async (actor: Actor, databaseId: string, v: string | null = null, q: string | null = null): Promise<ScreenBundle> => unwrap(await bundle(actor, databaseId, v, q))
+type Period = { readonly m?: string; readonly w?: string }
+const bundle = async (actor: Actor, databaseId: string, v: string | null = null, q: string | null = null, { m, w }: Period = {}) =>
+  readScreenBundle(actor.ctx, databaseId, { v, q, m: m ?? null, w: w ?? null }, viewer)
+const okBundle = async (actor: Actor, databaseId: string, v: string | null = null, q: string | null = null, period: Period = {}): Promise<ScreenBundle> =>
+  unwrap(await bundle(actor, databaseId, v, q, period))
 
 /** 데이터베이스 화면(`page.tsx`)이 넘기는 그대로 — 행 수는 뷰의 `loadLimit`, 그룹마다의 첫 수는 주지 않는다. */
 const screenInput = async (actor: Actor, databaseId: string, viewId: string) => ({
@@ -183,17 +200,17 @@ describe('① 주인', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(b)), b)
   })
 
-  test('★ 아직 못 그리는 뷰(차트 · 캘린더) — unsupported 이고 재료가 없다', async (t) => {
+  test('★ 본문 안에서 그리지 않는 뷰(폼 · 대시보드) — unsupported 이고 재료가 없다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
-    unwrap(await addProperty(fx.owner.ctx, w.projects.dataSourceId, { name: '마감', type: 'date' }))
-    for (const type of ['chart', 'calendar'] as const) {
-      const view = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type }))
-      const byType = await okBundle(fx.owner, w.projects.databaseId, view.id)
+    const form = unwrap(await createFormView(fx.owner.ctx, w.projects.databaseId)).viewId
+    const dashboard = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'dashboard' })).id
+    for (const viewId of [form, dashboard]) {
+      const byType = await okBundle(fx.owner, w.projects.databaseId, viewId)
       assert.equal(byType.state, 'unsupported')
       if (byType.state === 'unsupported') assert.equal(byType.reason, 'view_type')
-      assert.equal(byType.viewId, view.id)
-      assert.ok(byType.views.some((v) => v.id === view.id), '머리는 같다 — 탭 줄')
+      assert.equal(byType.viewId, viewId)
+      assert.ok(byType.views.some((v) => v.id === viewId), '머리는 같다 — 탭 줄')
       for (const key of ['shape', 'table', 'grouped', 'board', 'gallery', 'rows']) assert.ok(!(key in byType), '행을 읽지 않는다')
       assert.deepEqual(JSON.parse(JSON.stringify(byType)), byType)
     }
@@ -494,6 +511,148 @@ describe('⑨ 보드 · 갤러리 (IB-5a)', () => {
   })
 })
 
+/** 마감(날짜) · 위치(장소)가 있는 프로젝트 — 첫 행은 2026-12-10 ~ 14 · 둘째는 2027-01-05 · 나머지는 날짜가 없다. 첫 행에 담당 · 작업 · 장소가 있다. */
+async function datedWorld() {
+  const w = await world()
+  const add = async (name: string, type: 'date' | 'place') =>
+    unwrap(await addProperty(fx.owner.ctx, w.projects.dataSourceId, { name, type })).properties.find((p) => p.name === name)!.id
+  const due = await add('마감', 'date')
+  const spot = await add('위치', 'place')
+  const put = async (rowId: string, propertyId: string, value: object) =>
+    unwrap(await updateCells(fx.owner.ctx, rowId, { cells: [{ propertyId, value: value as never }] }))
+  await put(w.rows[0]!, due, { type: 'date', date: { start: '2026-12-10', end: '2026-12-14' } })
+  await put(w.rows[1]!, due, { type: 'date', date: { start: '2027-01-05' } })
+  await put(w.rows[0]!, spot, { type: 'place', place: { name: '서울역', address: '', lat: 37.55, lng: 126.97 } })
+  const create = async (input: object) => unwrap(await createView(fx.owner.ctx, w.projects.databaseId, input as never)).id
+  return {
+    ...w,
+    due,
+    spot,
+    views: {
+      calendar: await create({ type: 'calendar' }),
+      timeline: await create({ type: 'timeline' }),
+      chart: await create({ type: 'chart', groupBy: { property_id: w.stage.propertyId } }),
+      map: await create({ type: 'map' }),
+    },
+  }
+}
+
+describe('⑩ 캘린더 · 타임라인 · 차트 · 지도 (IB-5b)', () => {
+  const contentOf = async (actor: Actor, databaseId: string, viewId: string, period: Period = {}) => {
+    const b = await okBundle(actor, databaseId, viewId, null, period)
+    if (b.state !== 'ok') throw new Error(`ok 여야 한다 — ${b.state}`)
+    assert.deepEqual(JSON.parse(JSON.stringify(b)), b, 'JSON 왕복')
+    return b as Extract<ScreenBundle, { state: 'ok' }> & Record<string, never>
+  }
+  /** 화면이 그리는 것 — 같은 오늘 · 같은 달로 준비해 같은 함수로. */
+  const drawnBy = async (databaseId: string, viewId: string, period: Period = {}) => {
+    const input = await screenInput(fx.owner, databaseId, viewId)
+    const screen = unwrap(await readViewScreen(fx.owner.ctx, { ...input, m: period.m, w: period.w, toolbar: true, readToday: async () => new Date().toISOString().slice(0, 10) }))
+    return { view: input.view.value, screen }
+  }
+
+  test('★ 넷 다 데이터베이스 화면과 같은 값이다 — 재료 · 도구줄 · 그려지는 카드의 관계 · 사람 · rollup', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await datedWorld()
+    const id = w.projects.databaseId
+    const period = { m: '2026-12' }
+    const cal = await contentOf(fx.owner, id, w.views.calendar, period)
+    const drawnCal = await drawnBy(id, w.views.calendar, period)
+    const same = calendarJson(fx.workspaceId, drawnCal.view, drawnCal.screen)!
+    // 수식의 "지금"은 읽을 때마다 다르다
+    const still = ({ formulaPlan, ...rest }: Record<string, unknown>) => ({ ...rest, sources: (formulaPlan as { sources: unknown } | null)?.sources })
+    assert.deepEqual(still(cal.calendar), still(same))
+    assert.deepEqual((cal.calendar as typeof same).rows.map((r) => r.id), [w.rows[0], w.rows[1]], '12월의 격자(6주)에 걸친 행')
+    assert.deepEqual([same.undated, same.relationLabels, same.peopleNames], [10, { [w.secretTask]: '비밀 작업' }, { [fx.owner.userId]: Object.values(same.peopleNames!)[0] }])
+    assert.equal(cal.contentKey, drawnCal.screen.contentKey)
+
+    const line = await contentOf(fx.owner, id, w.views.timeline)
+    const drawnLine = await drawnBy(id, w.views.timeline)
+    assert.deepEqual(line.timeline, timelineJson(fx.workspaceId, drawnLine.view, drawnLine.screen))
+    const chart = await contentOf(fx.owner, id, w.views.chart)
+    const drawnChart = await drawnBy(id, w.views.chart)
+    assert.deepEqual(chart.chart, chartJson(fx.workspaceId, drawnChart.view, drawnChart.screen))
+    assert.equal((chart.chart as { summary: { groups: { count: number }[] } }).summary.groups.reduce((n, g) => n + g.count, 0), 12)
+    const map = await contentOf(fx.owner, id, w.views.map)
+    const drawnMap = await drawnBy(id, w.views.map)
+    assert.deepEqual(map.map, mapJson(fx.workspaceId, drawnMap.view, drawnMap.screen, mapTileUrl(process.env.MAP_TILE_URL)))
+    assert.deepEqual((map.map as { pins: { rowId: string }[] }).pins.map((p) => p.rowId), [w.rows[0]])
+
+    const shapes = [cal, line, chart, map]
+    assert.deepEqual(shapes.map((b) => b.shape), ['calendar', 'timeline', 'chart', 'map'])
+    for (const [b, drawn] of [[cal, drawnCal], [line, drawnLine], [chart, drawnChart], [map, drawnMap]] as const) {
+      assert.deepEqual(b.toolbar, toolbarJson(fx.workspaceId, drawn.view, drawn.screen, null), `도구줄 ${b.shape}`)
+    }
+    assert.deepEqual([cal.toolbar.calendar?.view_range, chart.toolbar.chart !== undefined, map.toolbar.map !== undefined], ['month', true, true])
+  })
+
+  test('★ 캘린더의 달 · 주 — 청한 것의 행 · 달마다 새로 선다(contentKey) · 날짜의 모양이 아니면 없는 것과 같다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await datedWorld()
+    const id = w.projects.databaseId
+    const month = async (period: Period) => {
+      const b = await contentOf(fx.owner, id, w.views.calendar, period)
+      const calendar = b.calendar as unknown as { month: string; week: string; rows: { id: string }[] }
+      return { key: b.contentKey, month: calendar.month, week: calendar.week, rows: calendar.rows.map((r) => r.id) }
+    }
+    const december = await month({ m: '2026-12' })
+    const march = await month({ m: '2027-03' })
+    assert.deepEqual([december.month, march.month, march.rows], ['2026-12', '2027-03', []])
+    assert.notEqual(december.key, march.key)
+
+    const plain = await month({})
+    assert.equal(plain.month, new Date().toISOString().slice(0, 7), '청하지 않으면 이번 달')
+    for (const m of ['2026-13', '2026-1', '', 'abc', '2026-12-01', "2026-12'; --"]) assert.deepEqual(await month({ m }), plain, `m=${m}`)
+    for (const bad of ['2026-02-30', '2026-12', 'x']) assert.deepEqual(await month({ w: bad }), plain, `w=${bad}`)
+
+    unwrap(await updateView(fx.owner.ctx, w.views.calendar, { calendar: { view_range: 'week' } }))
+    const week = await month({ w: '2026-12-16' })
+    assert.deepEqual([week.week, week.rows], ['2026-12-13', [w.rows[0]]], '그 날이 든 주 — 일요일부터 · 걸친 행')
+    assert.deepEqual((await month({ w: '2026-12-20' })).rows, [], '그다음 주에는 없다')
+  })
+
+  test('★ 못 보는 사람 — not_found · 볼 수만 있으면 고치기가 닫힌다 · 볼 수 없는 관계 대상의 이름이 새지 않는다 · 검색은 걸러진 행만', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await datedWorld()
+    const id = w.projects.databaseId
+    await onlyOtherSees(id, null)
+    await onlyOtherSees(w.tasks.databaseId, null)
+    for (const viewId of Object.values(w.views)) assert.deepEqual(await bundle(other, id, viewId), { ok: false, reason: 'not_found' })
+    assert.equal((await grantAccess(fx.owner.ctx, id, { type: 'user', id: other.userId }, 'view')).ok, true)
+    const cal = await contentOf(other, id, w.views.calendar, { m: '2026-12' })
+    const calendar = cal.calendar as unknown as { access: { canEditContent: boolean; canCreateRows: boolean }; relationLabels: object }
+    assert.deepEqual([calendar.access.canEditContent, calendar.access.canCreateRows, calendar.relationLabels], [false, false, { [w.secretTask]: null }])
+    assert.ok(!JSON.stringify(cal).includes('비밀 작업'))
+    const line = (await contentOf(other, id, w.views.timeline)).timeline as unknown as { canEditStructure: boolean; canEditContent: boolean }
+    assert.deepEqual([line.canEditStructure, line.canEditContent], [false, false])
+    for (const viewId of [w.views.chart, w.views.map]) assert.equal((await contentOf(other, id, viewId)).toolbar.canEdit, false)
+
+    const found = await okBundle(fx.owner, id, w.views.calendar, '프로젝트 02', { m: '2026-12' })
+    assert.deepEqual(found.state === 'ok' && found.shape === 'calendar' && found.calendar?.rows.map((r) => r.id), [w.rows[1]])
+  })
+
+  test('★ 그릴 속성이 지워졌으면 안내(null) — 도구줄은 남는다(다시 고르는 길)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await datedWorld()
+    for (const propertyId of [w.due, w.spot, w.stage.propertyId]) unwrap(await deleteProperty(fx.owner.ctx, w.projects.dataSourceId, propertyId))
+    for (const [shape, viewId] of Object.entries(w.views)) {
+      const b = await contentOf(fx.owner, w.projects.databaseId, viewId)
+      assert.deepEqual([b.shape, b[shape], b.toolbar.canEdit], [shape, null, true])
+    }
+  })
+
+  test('★ 붙인 소스의 타임라인 — 막대는 원본의 권한으로 끌고, 줌은 그릇의 권한으로 남는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await datedWorld()
+    const container = unwrap(await createDatabase(fx.owner.ctx, { name: '그릇' }))
+    unwrap(await attachLinkedDataSource(fx.owner.ctx, container.id, { dataSourceId: w.projects.dataSourceId }))
+    const view = unwrap(await createView(fx.owner.ctx, container.id, { type: 'timeline', dataSourceId: w.projects.dataSourceId } as never))
+    await onlyOtherSees(container.id, 'view')
+    const line = (await contentOf(other, container.id, view.id)).timeline as unknown as { canEditStructure: boolean; canEditContent: boolean }
+    assert.deepEqual([line.canEditStructure, line.canEditContent], [false, true], '그릇은 볼 수만 있어도 원본은 고칠 수 있다')
+  })
+})
+
 describe('② 볼 수 없는 것', () => {
   test('★ 볼 수 없는 사람 · uuid 가 아닌 것 · 없는 것은 not_found', async (t) => {
     if (skipReason) return t.skip(skipReason)
@@ -574,13 +733,13 @@ describe('⑤ 연결 데이터베이스', () => {
 describe('⑦ 탭 줄의 값 (IB-2a)', () => {
   const CLOSED = { canEdit: false, canExport: false, sources: [] }
 
-  test('★ 주인 · 보기 전용 · 잠김 — 못 그리는 뷰(차트)에서도 같다', async (t) => {
+  test('★ 주인 · 보기 전용 · 잠김 — 그리지 않는 뷰(대시보드)에서도 같다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
-    const chart = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'chart', groupBy: { property_id: w.stage.propertyId } }))
+    const dashboard = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'dashboard' }))
     await onlyOtherSees(w.projects.databaseId, 'view')
     const source = { id: w.projects.dataSourceId, name: '프로젝트', owned: true }
-    for (const v of [null, chart.id]) {
+    for (const v of [null, dashboard.id]) {
       const mine = await okBundle(fx.owner, w.projects.databaseId, v)
       assert.equal(mine.state, v === null ? 'ok' : 'unsupported')
       assert.deepEqual(mine.tabs, { canEdit: true, canExport: true, sources: [source] }, `주인 ${mine.state}`)
@@ -588,7 +747,7 @@ describe('⑦ 탭 줄의 값 (IB-2a)', () => {
         mine.views.map((view) => [view.id, view.type, view.dataSourceId]),
         [
           [w.projects.viewId, 'table', w.projects.dataSourceId],
-          [chart.id, 'chart', w.projects.dataSourceId],
+          [dashboard.id, 'dashboard', w.projects.dataSourceId],
         ],
       )
       const viewOnly = await okBundle(other, w.projects.databaseId, v)
@@ -596,7 +755,7 @@ describe('⑦ 탭 줄의 값 (IB-2a)', () => {
     }
 
     unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, true))
-    for (const v of [null, chart.id]) {
+    for (const v of [null, dashboard.id]) {
       assert.deepEqual((await okBundle(fx.owner, w.projects.databaseId, v)).tabs, { canEdit: false, canExport: true, sources: [source] }, '잠그면 주인도 뷰를 고치지 못한다')
     }
     unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, false))
@@ -729,11 +888,11 @@ describe('⑧ 도구줄의 값 · 검색어 (IB-3)', () => {
     assert.deepEqual((await okOf(other, w.projects.databaseId)).notices, [])
   })
 
-  test('못 그리는 뷰에는 도구줄의 값이 없다(IB-5b)', async (t) => {
+  test('그리지 않는 뷰(폼)에는 도구줄의 값이 없다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
-    const chart = unwrap(await createView(fx.owner.ctx, w.projects.databaseId, { type: 'chart' }))
-    const b = await okBundle(fx.owner, w.projects.databaseId, chart.id, '찾을 글')
+    const form = unwrap(await createFormView(fx.owner.ctx, w.projects.databaseId))
+    const b = await okBundle(fx.owner, w.projects.databaseId, form.viewId, '찾을 글')
     assert.ok(b.state === 'unsupported' && !('toolbar' in b) && !('notices' in b))
   })
 })

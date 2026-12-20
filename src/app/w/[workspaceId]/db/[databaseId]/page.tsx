@@ -64,7 +64,18 @@ import type { ReactNode } from 'react'
 import { isUuid } from '@/lib/ids'
 import { requirePageSession } from '@/lib/auth/page-session'
 import { chooseView, readViewScreen, viewTabsOf } from '@/lib/database/view-screen'
-import { boardJson, galleryJson, groupedGalleryJson, inlineGroupedJson, inlineScreenJson, toolbarJson } from '@/lib/database/inline-screen'
+import {
+  boardJson,
+  calendarJson,
+  chartJson,
+  galleryJson,
+  groupedGalleryJson,
+  inlineGroupedJson,
+  inlineScreenJson,
+  mapJson,
+  timelineJson,
+  toolbarJson,
+} from '@/lib/database/inline-screen'
 import { feedClock } from '@/lib/database/row-feed'
 import { currentChangeCursor } from '@/lib/database/change-log'
 import { getDatabase, listDatabaseAncestors, type DatabaseAccess, type DatabaseDetail } from '@/lib/database/database'
@@ -80,7 +91,6 @@ import { usesRelativeDate } from '@/lib/database/relative-date'
 import { ViewerTodaySync } from './viewer-today-sync'
 import { SearchTermProvider } from './search-term'
 import { RenderedChangeCursor } from './use-table-changes'
-import { rowJson } from '@/lib/database/http'
 import { ExportButton } from '../../export-button'
 import { mayDownloadOffline } from '@/lib/offline/offline-page'
 import { OfflineDatabaseButton } from './offline-database-button'
@@ -88,7 +98,7 @@ import { DatabaseTitle } from './database-title'
 import { DatabaseTable } from './database-table'
 import { GroupedRows } from './grouped-rows'
 import { BoardView } from './board-view'
-import { BoardNeedsGroup } from './group-tools'
+import { BoardNeedsGroup, CalendarNeedsDate, ChartNeedsGroup, MapNeedsPlace, MapTruncated, TimelineNeedsDate } from './group-tools'
 import { listTeamspaceDestinations } from '@/lib/block/move-page'
 import { databaseTrail } from '@/lib/block/breadcrumb'
 import { DatabaseTrailNav } from './database-trail'
@@ -103,7 +113,7 @@ import { FormEditor } from './form-editor'
 import { ViewToolbar } from './view-toolbar'
 import { FilterNoticeBanner } from './filter-notice-banner'
 import { DatabaseMap } from './database-map-lazy'
-import { mapTileUrl, MAX_MAP_PINS } from '@/lib/database/map'
+import { mapTileUrl } from '@/lib/database/map'
 import { DatabaseGallery } from './database-gallery'
 import { DatabaseCalendar } from './database-calendar'
 import { DatabaseChart } from './database-chart-lazy'
@@ -464,15 +474,18 @@ async function renderView({
   })
   if (!screen.ok) notFound()
   const {
-    form, dashboard, calendarMonth, calendarWeek, viewerToday, tablePage, catalog, mapPage, name, sources, multiSource, tableName,
-    access, contentAccess, automationBadge, automationLocked, aiExtend, columns, groupBy, chartSummary, contentKey, visibleColumns,
-    timelineWindow, timelinePage, calendarPage, drawnOrder, relation, peopleNames, rollupValues, formulaPlan, filterNotices,
-    isBoard, isGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
+    form, dashboard, tablePage, catalog, name, sources, multiSource, access, contentAccess, automationBadge, automationLocked, aiExtend, contentKey,
+    drawnOrder, filterNotices, isBoard, isGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
   } = screen.value
-  // 부품의 props 중 데이터인 것(IB-2b · IB-5a) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
+  // 부품의 props 중 데이터인 것(IB-2b · IB-5) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
   const groupedRows = inlineGroupedJson(workspaceId, view.value, screen.value)
   const boardView = boardJson(workspaceId, view.value, screen.value)
   const groupedGallery = groupedGalleryJson(workspaceId, view.value, screen.value)
+  const calendar = calendarJson(workspaceId, view.value, screen.value)
+  const timeline = timelineJson(workspaceId, view.value, screen.value)
+  const chart = chartJson(workspaceId, view.value, screen.value)
+  // 타일 주소는 서버가 환경 변수에서 읽어 넘긴다 — 빌드에 박지 않는다(NEXT_PUBLIC 아님)
+  const map = mapJson(workspaceId, view.value, screen.value, mapTileUrl(process.env.MAP_TILE_URL))
   // 한 대시보드에서 동시에 읽는 위젯 수를 묶는다 — 연결 풀을 혼자 쓰지 않고 위 줄부터 차례로 흘러 들어온다
   const widgetGate = createGate(WIDGET_READ_CONCURRENCY)
   // 피크의 이전 · 다음 행(8n-3a · 정본 §3.6 [보강] 페이지 열기 모드 ⑦) — 이 화면이 그린 행의 순서(첫 페이지 · 보드는 그룹 차례대로 · 캘린더는
@@ -589,130 +602,34 @@ async function renderView({
           <BoardNeedsGroup canEdit={access.canEditStructure} />
         )
       ) : isChart ? (
-        chartSummary !== null ? (
-          <DatabaseChart
-            workspaceId={workspaceId}
-            dataSourceId={view.value.dataSourceId}
-            renderedAt={renderedAt}
-            kind={view.value.chart.kind}
-            dataLabels={view.value.chart.data_labels}
-            cumulative={view.value.chart.cumulative}
-            groupSort={groupBy?.sort ?? null}
-            look={{
-              color: view.value.chart.color,
-              x_axis_name: view.value.chart.x_axis_name,
-              y_axis_name: view.value.chart.y_axis_name,
-              legend: view.value.chart.legend,
-              grid_lines: view.value.chart.grid_lines,
-            }}
-            summary={chartSummary}
-          />
-        ) : (
-          <p className="px-2 text-sm text-neutral-500" data-testid="db-chart-needs-group">
-            X축으로 쓸 속성이 없습니다.{' '}
-            {access.canEditStructure
-              ? '도구줄의 "차트"에서 X축을 다시 고르세요.'
-              : '고칠 수 있는 사람이 X축을 다시 골라야 합니다.'}
-          </p>
-        )
+        chart !== null ? <DatabaseChart {...chart} renderedAt={renderedAt} /> : <ChartNeedsGroup canEdit={access.canEditStructure} />
       ) : isMap ? (
-        mapPage !== null && mapPage.ok && mapPage.value.mapBy !== null ? (
+        map !== null ? (
           <>
-            {mapPage.value.truncated && (
-              <p className="px-2 pb-1 text-xs text-neutral-500" data-testid="db-map-truncated">
-                {MAX_MAP_PINS}개까지 보입니다
-              </p>
-            )}
+            {map.truncated && <MapTruncated shown={map.pins.length} />}
+            {/* 위젯이면 칸에 맞춘다(DB-2 ④) */}
             <DatabaseMap
-              // 핀 · 높이가 바뀌면 새로 그린다
-              key={`${view.value.id}:${mapPage.value.mapBy}`}
-              workspaceId={workspaceId}
-              dataSourceId={view.value.dataSourceId}
-              renderedAt={renderedAt}
-              pins={mapPage.value.pins}
-              // 위젯이면 칸에 맞춘다(DB-2 ④)
-              height={widget !== null ? widgetBodyPx(widget.rowPx) : view.value.map.height}
-              // 서버가 환경 변수에서 읽어 넘긴다 — 빌드에 박지 않는다(NEXT_PUBLIC 아님)
-              tileUrl={mapTileUrl(process.env.MAP_TILE_URL)}
+              key={`${view.value.id}:${map.mapBy}`}
+              {...map}
+              height={widget !== null ? widgetBodyPx(widget.rowPx) : map.height}
               peekBase={peekBase}
+              renderedAt={renderedAt}
             />
           </>
         ) : (
-          <p className="px-2 text-sm text-neutral-500" data-testid="db-map-needs-place">
-            장소 속성을 먼저 만드세요
-          </p>
+          <MapNeedsPlace />
         )
       ) : isTimeline ? (
-        timelinePage !== null && timelinePage.ok && timelineWindow !== null ? (
-          <DatabaseTimeline
-            key={contentKey}
-            workspaceId={workspaceId}
-            dataSourceId={view.value.dataSourceId}
-            viewId={view.value.id}
-            today={viewerToday}
-            from={timelineWindow.from}
-            to={timelineWindow.to}
-            zoom={view.value.timeline.zoom}
-            showTable={view.value.timeline.show_table}
-            colorBy={view.value.timeline.color_by}
-            colorProperties={columns
-              .filter((c) => c.type === 'select' || c.type === 'status')
-              .map((c) => ({ id: c.propertyId, name: c.name, options: c.options.map((o) => ({ id: o.id, color: o.color })) }))}
-            datePropertyId={timelinePage.value.datePropertyId}
-            dateProperties={columns.filter((c) => c.type === 'date').map((c) => ({ id: c.propertyId, name: c.name }))}
-            rows={timelinePage.value.rows.map(rowJson)}
-            undated={timelinePage.value.undated}
-            truncated={timelinePage.value.truncated}
-            dependencies={timelinePage.value.dependencies}
-            dependencyShift={timelinePage.value.dependencyShift}
-            canEditStructure={access.canEditStructure}
-            canEditContent={access.canEditContent}
-            search={search}
-            peekBase={peekBase}
-            renderedAt={renderedAt}
-          />
+        timeline !== null ? (
+          <DatabaseTimeline key={contentKey} {...timeline} search={search} peekBase={peekBase} renderedAt={renderedAt} />
         ) : (
-          <p className="px-2 text-sm text-neutral-500" data-testid="db-timeline-needs-date">
-            이 타임라인의 날짜 속성이 지워졌습니다. 고칠 수 있는 사람이 날짜 속성을 다시 골라야 합니다.
-          </p>
+          <TimelineNeedsDate />
         )
       ) : isCalendar ? (
-        calendarPage !== null && calendarPage.ok ? (
-          <DatabaseCalendar
-            key={contentKey}
-            workspaceId={workspaceId}
-            dataSourceId={view.value.dataSourceId}
-            viewId={view.value.id}
-            tableName={tableName}
-            month={calendarMonth}
-            weekStart={view.value.calendar.week_start}
-            range={view.value.calendar.view_range}
-            week={calendarWeek}
-            showWeekends={view.value.calendar.show_weekends}
-            datePropertyId={calendarPage.value.datePropertyId}
-            datePropertyName={columns.find((c) => c.propertyId === calendarPage.value.datePropertyId)?.name}
-            titlePropertyId={columns.find((c) => c.type === 'title')?.propertyId ?? null}
-            rows={calendarPage.value.rows.map(rowJson)}
-            columns={visibleColumns}
-            relationLabels={relation.labels}
-            relationIcons={relation.icons}
-            peopleNames={peopleNames}
-            rollupValues={rollupValues}
-            formulaPlan={formulaPlan}
-            undated={calendarPage.value.undated}
-            truncated={calendarPage.value.truncated}
-            access={contentAccess}
-            search={search}
-            peekBase={peekBase}
-            renderedAt={renderedAt}
-          />
+        calendar !== null ? (
+          <DatabaseCalendar key={contentKey} {...calendar} search={search} peekBase={peekBase} renderedAt={renderedAt} />
         ) : (
-          <p className="px-2 text-sm text-neutral-500" data-testid="db-cal-needs-date">
-            이 캘린더의 날짜 속성이 지워졌습니다.{' '}
-            {access.canEditStructure
-              ? '도구줄의 "달력"에서 날짜 속성을 다시 고르세요.'
-              : '고칠 수 있는 사람이 날짜 속성을 다시 골라야 합니다.'}
-          </p>
+          <CalendarNeedsDate canEdit={access.canEditStructure} />
         )
       ) : isGallery ? (
         groupedGallery !== null ? (

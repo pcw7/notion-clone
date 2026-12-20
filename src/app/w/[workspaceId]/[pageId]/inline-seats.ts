@@ -38,12 +38,20 @@ export function touchOnPage(table: Element): void {
   last = table
 }
 
+const byTestId = (...ids: readonly string[]): string => ids.map((id) => `[data-testid="${id}"]`).join()
+
+/** 행 하나가 서는 요소 — 표의 줄 · 보드 · 갤러리의 카드(IB-5a) · 캘린더의 막대 · 타임라인의 줄 · 지도의 핀(IB-5b). */
+const ROWS = `tbody tr[data-row-id], ${byTestId('db-board-card', 'db-gallery-card', 'db-cal-event', 'timeline-row', 'db-map-pin')}`
+
+/** 그 안에서 행을 여는 것 — 갤러리 · 캘린더는 카드의 제목 · 타임라인은 막대. 지도의 핀은 자신이다(말풍선을 연다). */
+const OPENERS = byTestId('db-row-open', 'db-gallery-open', 'db-cal-event-open', 'timeline-bar')
+
 /**
- * 지금 보이는 행 — 표의 줄이거나 보드 · 갤러리의 카드(IB-5a). 접은 그룹 · 가로줄의 것은 DOM 에 있어도 보이지 않는다. 보드는 열마다 위에서 아래로(데이터베이스
- * 화면의 피크와 같은 차례), 값이 여럿이라 여러 열에 선 카드는 처음 자리로 친다(`findPeekSpot`).
+ * 지금 보이는 행. 접은 그룹 · 가로줄의 것은 DOM 에 있어도 보이지 않는다. 보드는 열마다 위에서 아래로 · 캘린더는 주마다 날짜 차례이고, 여러 자리에 선
+ * 것(값이 여럿인 카드 · 주를 넘어 잘린 막대)은 처음 자리로 친다(`findPeekSpot`).
  */
 const rowsOf = (table: Element): HTMLElement[] =>
-  [...table.querySelectorAll<HTMLElement>('tbody tr[data-row-id], [data-testid="db-board-card"], [data-testid="db-gallery-card"]')].filter(
+  [...table.querySelectorAll<HTMLElement>(ROWS)].filter(
     (row) => row.closest('[data-testid="db-group"][data-collapsed], [data-testid="db-lane"][data-collapsed]') === null,
   )
 
@@ -86,10 +94,11 @@ export function followRow(rowId: string, pageId: string): void {
   if (spot !== null) chooser.touch(spot.key)
 }
 
-/** 그 행의 여는 단추로 포커스를 돌린다(갤러리는 카드의 제목이 그것이다) — 표는 굴리지 않는다. */
+/** 그 행의 여는 것으로 포커스를 돌린다 — 표는 굴리지 않는다. */
 export function focusRow(rowId: string, pageId: string): void {
   const spot = spotOf(rowId, pageId)
   if (spot === null) return
   const row = rowsOf(spot.key).find((each) => each.dataset.rowId === rowId)
-  row?.querySelector<HTMLElement>('[data-testid="db-row-open"], [data-testid="db-gallery-open"]')?.focus({ preventScroll: true })
+  const opener = row?.matches(byTestId('db-map-pin')) ? row : row?.querySelector<HTMLElement>(OPENERS)
+  opener?.focus({ preventScroll: true })
 }

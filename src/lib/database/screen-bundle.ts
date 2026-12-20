@@ -1,5 +1,5 @@
 /**
- * 본문 안의 표가 한 번에 받는 묶음 — `GET /api/workspaces/{ws}/databases/{db}/screen?v=&q=` (IB-1a · F-04-14 · F-04-13 · 정본 §3.5 [보강 IB-1])
+ * 본문 안의 표가 한 번에 받는 묶음 — `GET /api/workspaces/{ws}/databases/{db}/screen?v=&q=&m=&w=` (IB-1a · F-04-14 · F-04-13 · 정본 §3.5 [보강 IB-1])
  *
  * 데이터베이스 화면이 서버에서 준비하는 것(`readViewScreen`)을 JSON 으로 — 같은 함수를 부르므로 두 길이 어긋나지 않는다. 라우트는 얇은 껍데기이고
  * 판정은 모두 여기서(시험이 이 함수를 바로 부른다).
@@ -10,8 +10,9 @@
  *
  * ── 답 ──
  * `ok`          그릴 수 있는 뷰 — `contentKey` 와 모양(`shape`)마다의 재료 하나(화면 부품의 props 중 데이터): `table` 평평한 표 · `grouped` 그룹마다 한
- *               덩이(IB-2b) · `board` · `gallery` · `grouped_gallery`(IB-5a). 모양과 상관없이 도구줄의 값(`toolbar`)과 조건을 뺐다는 알림(`notices`)도(IB-3).
- * `unsupported` 그 밖의 뷰 종류(`view_type`) — 아직 본문 안에서 그리지 않는다(IB-5). **행을 읽지 않는다.**
+ *               덩이(IB-2b) · `board` · `gallery` · `grouped_gallery`(IB-5a) · `calendar` · `timeline` · `chart` · `map`(IB-5b). 모양과 상관없이 도구줄의
+ *               값(`toolbar`)과 조건을 뺐다는 알림(`notices`)도(IB-3).
+ * `unsupported` 폼 · 대시보드(`view_type`) — 본문 안에서 그리지 않는다(행을 보이는 뷰가 아니다 · 데이터베이스에서 연다). **행을 읽지 않는다.**
  * `no_views`    뷰가 하나도 남지 않았다(연결한 원본이 휴지통 등 — 되살리면 다시 선다).
  * `no_access`   고른 뷰(또는 열 수 있는 뷰가 하나도 없는 그릇)의 원본을 이 사람이 볼 수 없다 — 데이터베이스 화면의 "접근 권한 없음"과 같다. 머리의
  *               이름 · 뷰 목록은 그릇의 것이고 원본의 이름 · 컬럼 · 행은 싣지 않는다.
@@ -30,19 +31,28 @@ import { getDatabase } from './database.ts'
 import { todayIn } from './date-group.ts'
 import {
   boardJson,
+  calendarJson,
+  chartJson,
   galleryJson,
   groupedGalleryJson,
   inlineGroupedJson,
   inlineScreenJson,
+  mapJson,
+  timelineJson,
   toolbarJson,
   type InlineBoardProps,
+  type InlineCalendarProps,
+  type InlineChartProps,
   type InlineGalleryProps,
   type InlineGroupedGalleryProps,
   type InlineGroupedProps,
+  type InlineMapProps,
   type InlineTableProps,
+  type InlineTimelineProps,
   type ToolbarData,
 } from './inline-screen.ts'
 import { INLINE_GALLERY_CARDS, INLINE_PREVIEW_ROWS, inlineGroupRows } from './inline-preview.ts'
+import { mapTileUrl } from './map.ts'
 import { feedClock } from './row-feed.ts'
 import { normalizeSearch } from './search.ts'
 import { getView, listViews, type ViewDetail, type ViewFilterNotice } from './view.ts'
@@ -74,9 +84,14 @@ export type ScreenContent =
   | { readonly shape: 'board'; readonly board: InlineBoardProps | null }
   | { readonly shape: 'gallery'; readonly gallery: InlineGalleryProps }
   | { readonly shape: 'grouped_gallery'; readonly groupedGallery: InlineGroupedGalleryProps }
+  /** 아래 넷도 null 이면 그릴 속성(날짜 · X축 · 장소)이 지워졌다 — 화면은 다시 고르라는 안내를 그린다. 캘린더의 달 · 주는 청한 것(`m` · `w`)이다. */
+  | { readonly shape: 'calendar'; readonly calendar: InlineCalendarProps | null }
+  | { readonly shape: 'timeline'; readonly timeline: InlineTimelineProps | null }
+  | { readonly shape: 'chart'; readonly chart: InlineChartProps | null }
+  | { readonly shape: 'map'; readonly map: InlineMapProps | null }
 
-/** 본문 안에서 그리는 뷰 종류 — 나머지(캘린더 · 타임라인 · 차트 · 지도 · 폼 · 대시보드)는 `unsupported` 다. */
-const DRAWN: ReadonlySet<ViewDetail['type']> = new Set(['table', 'list', 'board', 'gallery'])
+/** 본문 안에서 그리지 않는 뷰 종류 — `unsupported` 다. */
+const NOT_DRAWN: ReadonlySet<ViewDetail['type']> = new Set(['form', 'dashboard'])
 
 /** 그릴 수 있는 뷰라면 모양과 상관없이 실리는 것(IB-3). */
 export type ScreenTools = {
@@ -101,8 +116,11 @@ const NOT_FOUND = { ok: false, reason: 'not_found' } as const
 /** 쿠키는 요청 컨텍스트에서만 읽힌다 — 보는 사람의 시간대(`readViewerTimeZone`)를 부르는 쪽이 넘긴다. */
 export type ScreenViewer = { readonly readTimeZone: () => Promise<string> }
 
-/** 주소가 청한 것 그대로 — `v` 고를 뷰 · `q` 검색어(IB-3 · 여기서 다듬는다 — 뷰에 저장하지 않는다). */
-export type ScreenAsk = { readonly v: string | null; readonly q: string | null }
+/**
+ * 주소가 청한 것 그대로 — `v` 고를 뷰 · `q` 검색어(IB-3 · 여기서 다듬는다 — 뷰에 저장하지 않는다) · `m` 캘린더의 달 · `w` 그 주(IB-5b). 달 · 주가 날짜의
+ * 모양이 아니면 없는 것과 같다(이번 달 · 이번 주 — 데이터베이스 화면의 주소와 같은 규칙). 캘린더가 아니면 쓰지 않는다.
+ */
+export type ScreenAsk = { readonly v: string | null; readonly q: string | null; readonly m: string | null; readonly w: string | null }
 
 export async function readScreenBundle(
   ctx: SessionContext,
@@ -157,15 +175,15 @@ export async function readScreenBundle(
   const header = await head(chosen.id, false)
 
   // 그릴 수 있는 종류만 — **행을 읽기 전에** 가른다
-  if (!DRAWN.has(view.value.type)) return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
+  if (NOT_DRAWN.has(view.value.type)) return { ok: true, value: { ...header, state: 'unsupported', reason: 'view_type' } }
 
   const search = normalizeSearch(ask.q)
   const screen = await readViewScreen(ctx, {
     database,
     view,
     search,
-    m: undefined,
-    w: undefined,
+    m: ask.m ?? undefined,
+    w: ask.w ?? undefined,
     lock,
     rowLimit: view.value.type === 'gallery' ? INLINE_GALLERY_CARDS : INLINE_PREVIEW_ROWS,
     groupRowLimit: inlineGroupRows,
@@ -183,6 +201,10 @@ export async function readScreenBundle(
 /** 준비한 값을 모양 하나로 — 데이터베이스 화면(`page.tsx`)과 같은 차례로 가른다. 그룹 속성이 그사이 지워졌으면 표 · 갤러리는 평평하게 선다. */
 function contentOf(workspaceId: string, view: ViewDetail, screen: ViewScreen): ScreenContent | null {
   if (screen.isBoard) return { shape: 'board', board: boardJson(workspaceId, view, screen) }
+  if (screen.isCalendar) return { shape: 'calendar', calendar: calendarJson(workspaceId, view, screen) }
+  if (screen.isTimeline) return { shape: 'timeline', timeline: timelineJson(workspaceId, view, screen) }
+  if (screen.isChart) return { shape: 'chart', chart: chartJson(workspaceId, view, screen) }
+  if (screen.isMap) return { shape: 'map', map: mapJson(workspaceId, view, screen, mapTileUrl(process.env.MAP_TILE_URL)) }
   const { tablePage } = screen
   if (screen.isGallery) {
     const groupedGallery = groupedGalleryJson(workspaceId, view, screen)
