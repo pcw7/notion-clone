@@ -60348,12 +60348,12 @@ async function main() {
         await clickSelector(`${BLOCK(wide.id)} [data-testid="db-view-tab"]`)
         const freed = await waitFor(`!(${PICKED}) && document.activeElement?.dataset?.testid === 'db-view-tab'`, 3000)
         check('★ 손잡이로 고른 블록의 안을 누르면 파란 바탕이 풀리고 포커스가 누른 것으로 간다', pickedBefore && freed, JSON.stringify({ pickedBefore, picked: await evaluate(PICKED), active: await evaluate(`document.activeElement?.dataset?.testid ?? document.activeElement?.className ?? null`) }))
-        // 안의 빈 자리를 눌러도 — 이어 친 글이 블록을 지우거나 갈아 끼우지 않는다
+        // 지키는 검사다 — 고치기 전에도 블록은 남았다(되돌려 확인했다). 푸는 곳을 바꿔도 이어 친 글이 블록을 건드리면 안 된다
         const again = await pickByHandle()
         await clickSelector(`${BLOCK(wide.id)} [data-testid="inline-db-name"], ${BLOCK(wide.id)} .blk-inline-db`)
         await typeText('가')
         await sleep(300)
-        check('★ 손잡이로 고른 블록 안을 누르고 글을 쳐도 데이터베이스 블록은 남는다', again && (await evaluate(`!!document.querySelector('${BLOCK(wide.id)} .blk-database-ref')`)) === true, JSON.stringify({ again }))
+        check('손잡이로 고른 블록 안을 누르고 글을 쳐도 데이터베이스 블록은 남는다', again && (await evaluate(`!!document.querySelector('${BLOCK(wide.id)} .blk-database-ref')`)) === true, JSON.stringify({ again }))
 
         // 끌기의 놓는 자리 선 — 편 블록의 왼쪽에서 오른쪽 끝까지
         await send('Page.navigate', { url: `${BASE}${here(page)}` })
