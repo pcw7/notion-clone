@@ -15,10 +15,23 @@
 
 import type { DatabaseAccess } from './database.ts'
 
-/** 뷰 안의 일에 쓰는 그릇의 권한 — 차례(`canEditContent`) · 뷰 설정(`canEditStructure`). */
+/**
+ * 뷰 안의 일에 쓰는 권한 — 차례(`canEditContent`) · 이 뷰의 설정(`canEditStructure`).
+ *
+ * 나만 보는 뷰(OV-2 · 정본 [보강 OV-2] ①)에서는 이 뷰의 설정과 표의 구조가 갈린다: 이 뷰의 설정은 볼 수 있으면 열리고(잠겨 있어도), 표의 구조(속성 · 옵션 ·
+ * 소스 · 템플릿 · 자동화 · 하위 항목 · 의존성)는 `DatabaseAccess.canEditStructure` 그대로다. 갈리는 자리는 아래 `splitLinkedAccess` 한 곳이다 — 부품은 이 뷰의
+ * 설정을 고칠 수 있나(`canEditStructure`)와 표의 구조를 고칠 수 있나(`access.canEditStructure`)만 받는다. 아래 둘은 공유 뷰에서는 **없고**(없으면 지금
+ * 규칙 그대로), 나만 보는 뷰에서만 채워진다.
+ */
 export type ViewAccess = {
   readonly canEditContent: boolean
   readonly canEditStructure: boolean
+  /** 열 폭 · 줄바꿈 · 고정 · 순서의 손잡이와 열 메뉴 — 없으면 `canLayoutOf` 가 지금 규칙(그릇 · 원본 둘 다 구조 권한)으로 읽는다. */
+  readonly canEditLayout?: boolean
+  /** 값을 쓸 수 없어도(`access.canEditContent` 가 거짓) 같은 그룹 안의 손 순서는 옮길 수 있다 — 보드 카드가 쓴다. 공유 뷰는 두 권한이 둘 다 있어야 한다(없다). */
+  readonly canReorderAlone?: boolean
+  /** 기본 템플릿 정하기 — 없으면 `canSetDefaultOf` 가 `canEditStructure` 로 읽는다. 나만 보는 뷰에는 설 수 없다(서버가 400 `personal_view`). */
+  readonly canSetDefault?: boolean
 }
 
 /** 원본을 볼 수 없는 사람 — 모든 것이 닫힌다(그 뷰는 "접근 권한 없음"이다 · 2l-3). */
@@ -39,13 +52,37 @@ export const NO_DATABASE_ACCESS: DatabaseAccess = {
 export function splitLinkedAccess(
   container: DatabaseAccess,
   original: DatabaseAccess | 'hidden' | null,
+  /** 보는 뷰가 내 나만 보는 뷰인가(OV-2) — 이 뷰 안의 일을 그릇의 구조 권한이 아니라 "볼 수 있다"로 연다. 내용(`access`)은 그대로다. */
+  personalView = false,
 ): { readonly access: DatabaseAccess; readonly viewAccess: ViewAccess } {
-  if (original === null) return { access: container, viewAccess: viewAccessOf(container) }
   if (original === 'hidden') return { access: NO_DATABASE_ACCESS, viewAccess: viewAccessOf(NO_DATABASE_ACCESS) }
-  return { access: original, viewAccess: viewAccessOf(container) }
+  const access = original ?? container
+  return { access, viewAccess: personalView ? PERSONAL_VIEW_ACCESS : viewAccessOf(container) }
+}
+
+/**
+ * 내 나만 보는 뷰 안의 일(OV-2 · 정본 [보강 OV-2] ①) — 열려 있는 뷰면 볼 수 있으니 이 뷰의 설정 · 손 순서(같은 그룹 안)는 모두 열린다(서버 ②).
+ * 기본 템플릿만은 모두의 설정이라 닫는다(③). 다른 그룹으로 옮기는 값 쓰기는 `access.canEditContent` 가 따로 본다 — 여기서 열지 않는다.
+ */
+const PERSONAL_VIEW_ACCESS: ViewAccess = {
+  canEditContent: true,
+  canEditStructure: true,
+  canEditLayout: true,
+  canSetDefault: false,
+  canReorderAlone: true,
 }
 
 /** 데이터베이스 권한에서 뷰 안의 일에 쓰는 둘만. */
 export function viewAccessOf(access: DatabaseAccess): ViewAccess {
   return { canEditContent: access.canEditContent, canEditStructure: access.canEditStructure }
+}
+
+/** 열 폭 · 줄바꿈 · 고정 · 순서 · 열 메뉴가 서나 — 공유 뷰는 원본(`access`)과 그릇(`viewAccess`) 둘 다의 구조 권한(전과 같다), 나만 보는 뷰는 이 뷰의 것만. */
+export function canLayoutOf(access: Pick<DatabaseAccess, 'canEditStructure'>, viewAccess: ViewAccess): boolean {
+  return viewAccess.canEditLayout ?? (access.canEditStructure && viewAccess.canEditStructure)
+}
+
+/** 기본 템플릿을 정할 수 있나 — 공유 뷰는 이 뷰의 설정 권한 그대로, 나만 보는 뷰는 아니다. */
+export function canSetDefaultOf(viewAccess: ViewAccess): boolean {
+  return viewAccess.canSetDefault ?? viewAccess.canEditStructure
 }

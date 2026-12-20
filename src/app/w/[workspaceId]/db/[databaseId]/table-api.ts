@@ -154,6 +154,11 @@ export function messageOf(status: number, body: ErrorBody): string {
       return '이 데이터베이스의 소스는 뗄 수 없습니다. 휴지통으로 보내세요.'
     case 'last_view':
       return '이 데이터 소스를 보는 마지막 뷰입니다. 소스와 함께 휴지통으로 보내야 합니다.'
+    // ── 나만 보는 뷰 (OV-2) ──
+    case 'too_many_views':
+      return '나만 보는 뷰는 데이터베이스마다 20개까지 만들 수 있습니다.'
+    case 'personal_view':
+      return '나만 보는 뷰에서는 할 수 없는 일입니다.'
     // ── 행의 레이아웃 (8f-2) ──
     case 'layout_conflict':
       return '다른 사람이 먼저 레이아웃을 바꿨습니다. 새로고침한 뒤 다시 하세요.'
@@ -721,13 +726,37 @@ export function rollupValues(
 export function createView(
   workspaceId: string,
   databaseId: string,
-  input: { readonly name?: string; readonly type: MvpViewType; readonly groupBy?: GroupBy; readonly dataSourceId?: string },
+  input: {
+    readonly name?: string
+    readonly type: MvpViewType
+    readonly groupBy?: GroupBy
+    readonly dataSourceId?: string
+    /** 나만 보는 뷰로(OV-1 · OV-2) — 볼 수 있으면 만든다(잠겨도) · 20개까지(`too_many_views`). 없으면 모두의 뷰. */
+    readonly personal?: boolean
+  },
 ): Promise<ApiResult<ViewSummary>> {
   return call(
     `${base(workspaceId)}/databases/${databaseId}/views`,
     { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(input) },
     (body) => body.view as ViewSummary,
   )
+}
+
+/**
+ * 뷰를 복제한다(OV-1 · OV-2) — `personal: true` 면 내가 보던 그대로(내 개인 필터 · 정렬까지) 내 나만 보는 뷰로(볼 수 있으면 된다 · 20개까지), 아니면 모두의 뷰로(구조를
+ * 고칠 수 있는 사람 · 공유 값만). 폼 · 대시보드는 `unsupported_type`. 답은 새 뷰의 id.
+ */
+export function duplicateView(workspaceId: string, viewId: string, personal: boolean): Promise<ApiResult<{ readonly id: string }>> {
+  return call(
+    `${base(workspaceId)}/views/${viewId}/duplicate`,
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ personal }) },
+    (body) => ({ id: (body.view as { id: string }).id }),
+  )
+}
+
+/** 내 나만 보는 뷰를 모두에게 보인다(OV-1 · OV-2) — 구조를 고칠 수 있고 잠기지 않았을 때만. **되돌릴 수 없다**(서버에 거꾸로 가는 길이 없다). */
+export function shareView(workspaceId: string, viewId: string): Promise<ApiResult<null>> {
+  return call(`${base(workspaceId)}/views/${viewId}`, { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ personal: false }) }, () => null)
 }
 
 /** 뷰를 지운다(8e-3b). 그 소스의 마지막 뷰면 서버가 `last_view` 로 거부한다 — 그때는 소스와 함께 휴지통으로 보낸다(`trashDataSource`). */

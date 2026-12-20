@@ -162,6 +162,7 @@ export function ViewToolbar({
   sorts,
   catalog,
   canEdit,
+  canEditStructure = canEdit,
   board,
   search,
   gallery,
@@ -188,7 +189,10 @@ export function ViewToolbar({
   /** 지워진 속성의 키를 뺀 정렬(`liveSorts`). */
   sorts: SortKey[]
   catalog: OperatorCatalogEntry[]
+  /** 이 뷰의 설정(필터 · 정렬 · 그룹 · 속성 보이기 · 카드 · 달력 · 차트 · 지도 · 열기)을 고칠 수 있나 — 내 나만 보는 뷰는 볼 수 있으면 열린다(OV-2). */
   canEdit: boolean
+  /** 모두에게 닿는 표의 구조(하위 항목 켜기 · 종속 관계 · 지운 속성 되살리기)를 고칠 수 있나(OV-2) — 없으면 `canEdit` 과 같다(공유 뷰는 둘이 같다). */
+  canEditStructure?: boolean
   /** 보드 뷰의 그룹 설정. 표에는 없다. */
   board?: BoardSettings
   /** 뷰 검색어(2e-2) — 주소의 `q`. 있으면 검색 칸이 열린 채로 선다. */
@@ -426,6 +430,7 @@ export function ViewToolbar({
             onRestored={() => router.refresh()}
             columns={columns}
             busy={busy}
+            canEditStructure={canEditStructure}
             onToggle={(propertyId, visible) => run(() => setColumnVisible(workspaceId, viewId, propertyId, visible))}
             onSubItems={(on) => run(() => (on ? enableSubItems : disableSubItems)(workspaceId, dataSourceId))}
             filterScope={subItemFilterScope}
@@ -1400,6 +1405,7 @@ function PropertiesPanel({
   onRestored,
   columns,
   busy,
+  canEditStructure,
   onToggle,
   onSubItems,
   filterScope,
@@ -1416,6 +1422,8 @@ function PropertiesPanel({
   onRestored: () => void
   columns: ViewColumn[]
   busy: boolean
+  /** 표의 구조를 고칠 수 있나 — 아니면 하위 항목 · 종속 관계의 스위치와 "지운 속성"이 서지 않는다(나만 보는 뷰의 속성 패널은 보이기 · 표시 방식만 연다 — OV-2). */
+  canEditStructure: boolean
   onToggle: (propertyId: string, visible: boolean) => Promise<boolean>
   /** 하위 항목 켜기 · 끄기(2b-2). 끄면 짝은 일반 relation 으로 남는다(연결은 그대로). */
   onSubItems: (on: boolean) => Promise<boolean>
@@ -1457,18 +1465,21 @@ function PropertiesPanel({
           </li>
         ))}
       </ul>
-      {/* 하위 항목(2b-2 · F-03-18) — 데이터베이스 설정이다. 켜면 "상위 항목" · "하위 항목" 속성이 생기고 표 · 목록이 트리가 된다. */}
-      <label className="mt-1 flex items-center gap-2 border-t border-neutral-200 pt-2 text-sm dark:border-neutral-800">
-        <input
-          type="checkbox"
-          checked={subItemsOn}
-          disabled={busy}
-          onChange={(e) => void onSubItems(e.target.checked)}
-          data-testid="db-subitems-switch"
-        />
-        하위 항목
-        <span className="text-xs text-neutral-400">{subItemsOn ? '끄면 일반 관계형 속성으로 남습니다' : '행 안에 행을 둡니다'}</span>
-      </label>
+      {/* 하위 항목(2b-2 · F-03-18) — 데이터베이스 설정이다. 켜면 "상위 항목" · "하위 항목" 속성이 생기고 표 · 목록이 트리가 된다. 표의 구조라
+          나만 보는 뷰에서도 구조를 고칠 수 있는 사람에게만 선다(OV-2). */}
+      {canEditStructure && (
+        <label className="mt-1 flex items-center gap-2 border-t border-neutral-200 pt-2 text-sm dark:border-neutral-800">
+          <input
+            type="checkbox"
+            checked={subItemsOn}
+            disabled={busy}
+            onChange={(e) => void onSubItems(e.target.checked)}
+            data-testid="db-subitems-switch"
+          />
+          하위 항목
+          <span className="text-xs text-neutral-400">{subItemsOn ? '끄면 일반 관계형 속성으로 남습니다' : '행 안에 행을 둡니다'}</span>
+        </label>
+      )}
       {/* 하위 항목의 표시 방식(P-3 · 정본 §3.5 [보강 P-1] ⑦) — 토글로 중첩 · 평평한 목록. 뷰의 공유 설정이다. */}
       {subItemsOn && displayKind !== null && (
         <label className="flex items-center gap-2 pl-6 text-sm">
@@ -1518,19 +1529,21 @@ function PropertiesPanel({
         </label>
       )}
       {/* 종속 관계(2b-3 · F-03-18) — "선행 작업" · "후행 작업" 속성이 생긴다. 서로를 막는 순환은 거부한다. */}
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={dependenciesOn}
-          disabled={busy}
-          onChange={(e) => void onDependencies(e.target.checked)}
-          data-testid="db-dependencies-switch"
-        />
-        종속 관계
-        <span className="text-xs text-neutral-400">{dependenciesOn ? '끄면 일반 관계형 속성으로 남습니다' : '작업 사이의 선후를 둡니다'}</span>
-      </label>
-      {/* 지운 속성(PR-1 · F-03-02) — 이 패널이 서야 읽는 조각이다(번들 예산). 속성을 고칠 수 있는 사람에게만 패널 자체가 선다. */}
-      <DeletedProperties workspaceId={workspaceId} dataSourceId={dataSourceId} onRestored={onRestored} />
+      {canEditStructure && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={dependenciesOn}
+            disabled={busy}
+            onChange={(e) => void onDependencies(e.target.checked)}
+            data-testid="db-dependencies-switch"
+          />
+          종속 관계
+          <span className="text-xs text-neutral-400">{dependenciesOn ? '끄면 일반 관계형 속성으로 남습니다' : '작업 사이의 선후를 둡니다'}</span>
+        </label>
+      )}
+      {/* 지운 속성(PR-1 · F-03-02) — 이 패널이 서야 읽는 조각이다(번들 예산). 속성을 고칠 수 있는 사람에게만 선다(나만 보는 뷰의 패널에도 구조 권한이 없으면 없다 — OV-2). */}
+      {canEditStructure && <DeletedProperties workspaceId={workspaceId} dataSourceId={dataSourceId} onRestored={onRestored} />}
     </Popover>
   )
 }

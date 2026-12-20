@@ -77,10 +77,16 @@ export function ColumnMenu({
   loadDependents,
   autofillEdit,
   autofillOn,
+  canEditProperty = true,
   defaultOpen = false,
 }: {
   /** 연 채로 마운트한다 — 지연 로드한 몸이 껍데기(`column-controls-lazy.tsx`)의 누름을 이어받는다(BD-4). */
   defaultOpen?: boolean
+  /**
+   * 속성 자체를 고칠 수 있나(OV-2) — 이름 · 유형 · 접두사 · 식 · 버튼 · 계산 · 관계 · 자동 채우기 · 삭제는 모두에게 닿는 표의 구조다. 거짓이면(나만 보는 뷰를 볼 수만
+   * 있는 사람) 이 뷰의 설정(정렬 · 줄바꿈 · 고정 · 옮기기 · 숨기기)만 선다. 없으면 전과 같다.
+   */
+  canEditProperty?: boolean
   name: string
   isTitle: boolean
   /** 고유 ID 속성의 지금 접두사(없으면 빈 글자). 고유 ID 가 아니면 `undefined` — 접두사 항목이 서지 않는다. */
@@ -258,35 +264,37 @@ export function ColumnMenu({
                   ↓ 내림차순 정렬
                 </MenuItem>
               )}
-              <MenuItem testId="db-column-rename" disabled={busy} onClick={() => setStep('rename')}>
-                이름 바꾸기
-              </MenuItem>
-              {convertTo !== undefined && convertTo.length > 0 && onConvert !== undefined && (
+              {canEditProperty && (
+                <MenuItem testId="db-column-rename" disabled={busy} onClick={() => setStep('rename')}>
+                  이름 바꾸기
+                </MenuItem>
+              )}
+              {canEditProperty && convertTo !== undefined && convertTo.length > 0 && onConvert !== undefined && (
                 <MenuItem testId="db-column-convert" disabled={busy} onClick={() => enter('convert')}>
                   유형 바꾸기
                 </MenuItem>
               )}
-              {prefix !== undefined && onPrefix !== undefined && (
+              {canEditProperty && prefix !== undefined && onPrefix !== undefined && (
                 <MenuItem testId="db-column-prefix" disabled={busy} onClick={() => setStep('prefix')}>
                   접두사 바꾸기
                 </MenuItem>
               )}
-              {formulaEdit !== undefined && (
+              {canEditProperty && formulaEdit !== undefined && (
                 <MenuItem testId="db-column-formula" disabled={busy} onClick={() => setStep('formula')}>
                   식 고치기
                 </MenuItem>
               )}
-              {buttonEdit !== undefined && (
+              {canEditProperty && buttonEdit !== undefined && (
                 <MenuItem testId="db-column-button" disabled={busy} onClick={() => setStep('button')}>
                   버튼 설정
                 </MenuItem>
               )}
-              {rollupFunctions !== undefined && rollupFunctions.length > 0 && onRollupFunction !== undefined && (
+              {canEditProperty && rollupFunctions !== undefined && rollupFunctions.length > 0 && onRollupFunction !== undefined && (
                 <MenuItem testId="db-column-rollup-function" disabled={busy} onClick={() => setStep('rollup')}>
                   계산 바꾸기
                 </MenuItem>
               )}
-              {relationLimitOne !== undefined && onRelationLimit !== undefined && (
+              {canEditProperty && relationLimitOne !== undefined && onRelationLimit !== undefined && (
                 <button
                   type="button"
                   role="menuitemcheckbox"
@@ -299,12 +307,12 @@ export function ColumnMenu({
                   {relationLimitOne ? '✓ ' : ''}하나만 연결
                 </button>
               )}
-              {rollupSourceEdit !== undefined && (
+              {canEditProperty && rollupSourceEdit !== undefined && (
                 <MenuItem testId="db-column-rollup-source" disabled={busy} onClick={() => setStep('rollup-source')}>
                   관계 · 대상 바꾸기
                 </MenuItem>
               )}
-              {autofillEdit !== undefined && (
+              {canEditProperty && autofillEdit !== undefined && (
                 <MenuItem testId="db-column-autofill" disabled={busy} onClick={() => setStep('autofill')}>
                   AI 자동 채우기{autofillOn === true ? ' ✦' : ''}
                 </MenuItem>
@@ -348,7 +356,7 @@ export function ColumnMenu({
                   보기에서 숨기기
                 </MenuItem>
               )}
-              {!isTitle && (
+              {canEditProperty && !isTitle && (
                 <MenuItem testId="db-column-delete" disabled={busy} danger onClick={() => enter('delete')}>
                   속성 삭제
                 </MenuItem>

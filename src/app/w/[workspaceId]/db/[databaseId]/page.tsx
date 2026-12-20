@@ -474,7 +474,7 @@ async function renderView({
   })
   if (!screen.ok) notFound()
   const {
-    form, dashboard, tablePage, catalog, name, sources, multiSource, access, contentAccess, automationBadge, automationLocked, aiExtend, contentKey,
+    form, dashboard, tablePage, catalog, name, sources, multiSource, access, viewAccess, contentAccess, automationBadge, automationLocked, aiExtend, contentKey,
     drawnOrder, filterNotices, isBoard, isGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
   } = screen.value
   // 부품의 props 중 데이터인 것(IB-2b · IB-5) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
@@ -599,10 +599,10 @@ async function renderView({
         boardView !== null ? (
           <BoardView key={contentKey} {...boardView} search={search} peekBase={peekBase} renderedAt={renderedAt} />
         ) : (
-          <BoardNeedsGroup canEdit={access.canEditStructure} />
+          <BoardNeedsGroup canEdit={viewAccess.canEditStructure} />
         )
       ) : isChart ? (
-        chart !== null ? <DatabaseChart {...chart} renderedAt={renderedAt} /> : <ChartNeedsGroup canEdit={access.canEditStructure} />
+        chart !== null ? <DatabaseChart {...chart} renderedAt={renderedAt} /> : <ChartNeedsGroup canEdit={viewAccess.canEditStructure} />
       ) : isMap ? (
         map !== null ? (
           <>
@@ -629,7 +629,7 @@ async function renderView({
         calendar !== null ? (
           <DatabaseCalendar key={contentKey} {...calendar} search={search} peekBase={peekBase} renderedAt={renderedAt} />
         ) : (
-          <CalendarNeedsDate canEdit={access.canEditStructure} />
+          <CalendarNeedsDate canEdit={viewAccess.canEditStructure} />
         )
       ) : isGallery ? (
         groupedGallery !== null ? (

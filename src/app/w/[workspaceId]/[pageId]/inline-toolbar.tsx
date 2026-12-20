@@ -65,7 +65,7 @@ export function InlineToolbar({
   }, [parts, state, workspaceId])
 
   if (parts !== null) {
-    return <parts.Toolbar {...data} catalog={parts.catalog} search={search} canEdit={data.canEdit && !readOnly} readOnly={readOnly} initialPanel={initialPanel} />
+    return <parts.Toolbar {...data} catalog={parts.catalog} search={search} canEdit={data.canEdit && !readOnly} canEditStructure={data.canEditStructure && !readOnly} readOnly={readOnly} initialPanel={initialPanel} />
   }
   if (state === 'loading') return <div data-testid="inline-db-tools-loading" aria-busy className="h-7" />
   return (

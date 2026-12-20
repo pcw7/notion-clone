@@ -75,8 +75,13 @@ export type ViewTab = Pick<ViewSummary, 'id' | 'name' | 'type' | 'personal'> & {
 /** 탭 줄(`view-tabs.tsx`)이 받는 값. */
 export type ViewTabsHead = {
   readonly views: readonly ViewTab[]
-  /** 뷰를 만들고 · 이름 · 종류 · 차례를 바꾸고 · 지울 수 있나(구조 — 잠그면 닫힌다). */
+  /** 모두의 뷰를 만들고 · 이름 · 종류 · 차례를 바꾸고 · 지울 수 있나(구조 — 잠그면 닫힌다). 내 나만 보는 뷰는 이것과 상관없이 볼 수 있으면 고친다(OV-2). */
   readonly canEdit: boolean
+  /**
+   * 나만 보는 뷰를 더할 수 있나(OV-2) — 열 수 있는 뷰가 있으면 볼 수만 있는 사람 · 잠긴 데이터베이스에도 선다(서버: 볼 수 있으면 · 잠겨도). 구조를 고칠 수
+   * 있는 사람(`canEdit`)에게는 "모두에게 보이기 · 나만 보기" 고르기가 함께 선다.
+   */
+  readonly canAddPersonal: boolean
   /** CSV 로 내보낼 수 있나(VE-1) — 모든 행을 볼 수 있고 내보내기 정책이 막지 않았다. */
   readonly canExport: boolean
   /** 뷰를 더할 때 고를 소스 — 볼 수 있는 것만. */
@@ -100,6 +105,7 @@ export function viewTabsOf(input: {
   return {
     views: views.map(({ id, name, type, dataSourceId, personal }) => ({ id, name, type, personal, dataSourceId: ids.has(dataSourceId) ? dataSourceId : null })),
     canEdit: !closed && database.access.canEditStructure && !locked,
+    canAddPersonal: !closed,
     canExport: !closed && database.access.canViewAllRows && mayExport,
     sources: closed ? [] : readable.map(({ id, name, owned }) => ({ id, name, owned })),
   }
@@ -223,6 +229,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   const ownerId = currentSource !== null && !currentSource.owned ? currentSource.ownerDatabaseId : null
   const original = ownerId === null ? null : await getDatabase(ctx, ownerId)
   const originalLock = ownerId === null ? null : await databaseLockState(ctx, ownerId)
+  // 나만 보는 뷰(OV-2)면 이 뷰의 설정 · 같은 그룹 안의 손 순서는 볼 수 있으면 열린다 — 구조(`contentAccess` · `access`)는 그대로. 가르는 곳은 이 함수 하나다
   const { access: contentAccess, viewAccess } = splitLinkedAccess(
     access,
     original === null
@@ -232,6 +239,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
           ? { ...original.value.access, canEditStructure: false }
           : original.value.access
         : 'hidden',
+    view.value.personalView,
   )
   // DB automation(5b-3a) — 그 표(소스)의 전체 권한이 있을 때만 배지가 온다(정의의 문과 같다 · 없으면 null). 실행 쪽이 보는 잠금은 소스의
   // 원본 데이터베이스의 것이다 — 붙인 소스면 원본의 잠금.
@@ -326,7 +334,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
       }
     : undefined
 
-  // ── 차트 ── 도구줄의 "차트" 패널(종류 · X축 · Y값 · 그룹 보이기)은 구조를 고칠 수 있는 사람에게만(CH-2 ⑤)
+  // ── 차트 ── 도구줄의 "차트" 패널(종류 · X축 · Y값 · 그룹 보이기)은 이 뷰의 설정을 고칠 수 있는 사람에게만(CH-2 ⑤ · 내 나만 보는 뷰는 볼 수 있으면 — OV-2)
   const chartSummary =
     chartPage !== null && chartPage.ok && groupColumn !== undefined && isGroupableType(groupColumn.type)
       ? {
@@ -345,7 +353,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
       : null
   const chartSub = chartSummary === null ? null : chartSummary.sub
   const chartSettings: ChartSettings | undefined =
-    isChart && access.canEditStructure
+    isChart && viewAccess.canEditStructure
       ? {
           layout: view.value.chart,
           groupBy,
@@ -422,9 +430,9 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
     view.value.calendar.view_range === 'week'
       ? weekGrid(calendarWeek, view.value.calendar.week_start)
       : monthGrid(calendarMonth, view.value.calendar.week_start)
-  // 지도의 설정(MP-2) — 구조를 고칠 수 있는 사람에게만. 지도가 실제로 쓰는 장소 속성(저장된 것이 없거나 지워졌으면 첫 장소 속성)
+  // 지도의 설정(MP-2) — 이 뷰의 설정을 고칠 수 있는 사람에게만(내 나만 보는 뷰는 볼 수 있으면 — OV-2). 지도가 실제로 쓰는 장소 속성(저장된 것이 없거나 지워졌으면 첫 장소 속성)
   const mapSettings: MapSettings | undefined =
-    isMap && access.canEditStructure
+    isMap && viewAccess.canEditStructure
       ? {
           layout: view.value.map,
           effectiveMapBy: resolveMapBy(

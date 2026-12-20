@@ -520,10 +520,10 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     peekBase: peekPageId === null || tools === null ? null : pagePeekBase(workspaceId, peekPageId, tools.openPagesIn ?? DEFAULT_OPEN_PAGES_IN),
     renderedAt: bundle.renderedAt,
   }
-  /** 권한을 받는 부품의 것 — 제안 모드면 닫힌 권한으로. */
+  /** 권한을 받는 부품의 것 — 제안 모드면 닫힌 권한으로. `closed` 로 묻지 않는다: 표를 볼 수만 있는 사람도 내 나만 보는 뷰의 설정은 열려 있다(OV-2). */
   const given = <T extends Pick<InlineTableProps, 'access'>>(data: T) => ({
     ...data,
-    ...(closed ? { access: { ...data.access, ...CLOSED }, viewAccess: CLOSED } : {}),
+    ...(suggesting ? { access: { ...data.access, ...CLOSED }, viewAccess: CLOSED } : {}),
     ...shared,
   })
 
@@ -564,7 +564,10 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
                       views={bundle.views}
                       currentId={currentTab ?? ''}
                       canEdit={canEditViews}
-                      // 고칠 수 없는 사람의 메뉴는 내보내기 하나뿐이다 — 본문에는 세우지 않는다(데이터베이스 화면에 있다)
+                      // 나만 보는 뷰는 볼 수만 있어도 더하고 고친다 — 제안 모드에서는 그것도 닫는다(OV-2)
+                      canAddPersonal={bundle.tabs.canAddPersonal}
+                      readOnly={suggesting}
+                      // 내보내기는 구조를 고칠 수 있는 사람만 — 본문에는 세우지 않는다(데이터베이스 화면에 있다)
                       canExport={canEditViews && bundle.tabs.canExport}
                       sources={bundle.tabs.sources}
                       onPick={pick}
@@ -628,7 +631,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
                       {bundle.shape === 'timeline' && bundle.timeline !== null && code.Timeline && (
                         <code.Timeline
                           {...bundle.timeline}
-                          {...(closed ? { canEditContent: false, canEditStructure: false } : {})}
+                          {...(suggesting ? { canEditContent: false, canEditStructure: false, canEditDependencies: false } : {})}
                           {...shared}
                           maxHeight={INLINE_TIMELINE_PX}
                         />

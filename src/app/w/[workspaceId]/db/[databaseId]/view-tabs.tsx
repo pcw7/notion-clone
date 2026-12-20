@@ -20,10 +20,11 @@
  *
  * 탭이 많으면 탭만 가로로 굴린다 — 메뉴와 "+" 는 늘 보인다. 메뉴는 층(`anchored-layer.tsx`)이라 굴리는 틀 · 화면 끝에서 잘리지 않는다.
  *
- * 뷰 지우기(8e-3b) — 뷰 메뉴에서 고르면 메뉴 안에서 한 번 더 묻는다. 데이터베이스에 뷰가 하나뿐이면 서지 않는다(그릴 것이 없어진다).
- * **그 소스를 보는 마지막 뷰**면 뷰만 지울 수 없다(소스마다 뷰가 적어도 하나 — `deleteView` 의 `last_view`). 노션처럼 *"Delete the view
+ * 뷰 지우기(8e-3b) — 뷰 메뉴에서 고르면 메뉴 안에서 한 번 더 묻는다. 데이터베이스에 **공유** 뷰가 하나뿐이면 서지 않는다(그릴 것이 없어진다).
+ * **그 소스를 보는 마지막 공유 뷰**면 뷰만 지울 수 없다(소스마다 뷰가 적어도 하나 — `deleteView` 의 `last_view`). 노션처럼 *"Delete the view
  * and the data source"* 를 묻는다 — 소스를 휴지통으로 보내면(8e-3a) 그 뷰는 숨겨지고, 휴지통에서 되살리면 함께 돌아온다. 노션의 "뷰만
- * 지우기"(주인 없는 소스를 남기기)는 두지 않는다 — 뷰가 없는 소스는 어느 탭에서도 열 수 없다. 지우면 데이터베이스의 첫 뷰로 옮긴다.
+ * 지우기"(주인 없는 소스를 남기기)는 두지 않는다 — 뷰가 없는 소스는 어느 탭에서도 열 수 없다. 지우면 데이터베이스의 첫 뷰로 옮긴다. 내 나만 보는 뷰는
+ * 하나뿐이어도 · 소스의 마지막이어도 늘 그 뷰만 지운다(서버는 공유 뷰만 센다 — OV-1 ⑦).
  *
  * 탭 옮기기(10n-18 · F-04-01 *"탭 드래그 재정렬"*) — 뷰 메뉴의 "왼쪽으로 · 오른쪽으로". 끌기의 대안이 먼저다(키보드로 닿는다 · WCAG
  * 2.5.7). 옮기면 서버 렌더를 다시 부른다(탭 목록은 서버가 순서대로 읽는다).
@@ -34,14 +35,29 @@
  *
  * 데이터베이스가 소스를 둘 이상 가지면(8e-2 · F-04-23 *"뷰 생성 시 어떤 data source 를 볼지 선택"*) "뷰 추가" 창이 볼 소스를 묻는다 —
  * 처음 값은 지금 뷰의 소스다. 소스가 하나면 묻지 않는다(서버가 그것을 고른다).
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 나만 보는 뷰 (OV-2 · F-04-01 · F-04-17 · 정본 [보강 OV-2])
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 탭 하나가 **누구의 것이냐**로 권한이 갈린다 — 공유 탭은 구조 권한(`canEdit`)이고, 내 나만 보는 탭은 볼 수 있으면 고친다(잠겨 있어도 · 서버 OV-1 ②).
+ * 그래서 볼 수만 있는 사람 · 잠긴 데이터베이스에도 "+" 가 서고(`canAddPersonal`), 공유 탭의 메뉴는 "내 뷰로 복제"가 있어 볼 수만 있는 사람에게도 선다.
+ * 내 탭에는 이름 뒤에 작은 자물쇠(와 스크린리더용 "나만 보기")가 서고, 공유 탭 뒤에 모여 선다. 옮기기 · 끌기는 같은 무리 안에서만이다(`tab-drag.ts`).
+ *
+ * "모두에게 보이기"는 되돌릴 수 없다(서버에 거꾸로 가는 길이 없다) — 지우기처럼 메뉴 안에서 한 번 더 묻는다. 제안 모드(`readOnly`)에서는 내 탭도 고치지 못한다.
+ *
+ * "+" 창은 구조를 고칠 수 있는 사람에게 맨 위에 두 가지 고르기(모두에게 보이기 · 나만 보기)를 준다 — 처음 값은 모두에게 보이기이고 창을 닫으면 돌아간다. 나만
+ * 보기에는 폼 · 대시보드가 없다(서버 CHECK). 볼 수만 있는 사람은 고르기 없이 "나만 보는 뷰 추가" 한 줄과 종류만 본다. 고르기는 `menuitemradio` 라 ↑ ↓ 가
+ * 종류 항목과 함께 돈다(`moveMenuFocus`).
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { Lock } from 'lucide-react'
 import Link from '@/app/link'
 
 import type { MvpViewType } from '@/lib/database/view'
 import type { ViewTabsHead } from '@/lib/database/view-screen'
-import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, type TabBox } from '@/lib/database/tab-drag'
+import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, tabStepBefore, type TabBox } from '@/lib/database/tab-drag'
 import { isExportableViewType } from '@/lib/export/view-export-types'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { moveMenuFocus } from './row-menu-keys'
@@ -57,21 +73,29 @@ const CREATABLE: readonly MvpViewType[] = ['table', 'board', 'list', 'gallery', 
 const MENU_ITEM =
   'block w-full rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800'
 
+/** "+" 창이 만드는 뷰를 누가 보나 — 처음 값은 모두에게(창을 닫으면 돌아간다). */
+type Audience = 'shared' | 'personal'
+const AUDIENCE_LABEL: Readonly<Record<Audience, string>> = { shared: '모두에게 보이기', personal: '나만 보기' }
+
 export function ViewTabs({
   workspaceId,
   databaseId,
   views,
   currentId,
   canEdit,
+  canAddPersonal,
   canExport,
   sources,
   onPick,
+  readOnly = false,
 }: {
   workspaceId: string
   databaseId: string
   currentId: string
   /** 본문 안의 표(IB-2a) — 탭을 그냥 누르면 주소로 가는 대신 이것을 부른다(머리말). */
   onPick?: (viewId: string) => void
+  /** 제안 모드 — 내 나만 보는 탭도 고치지 못한다(OV-2). `canEdit` 는 부르는 쪽이 이미 닫는다. */
+  readOnly?: boolean
   /*
    * 나머지(`viewTabsOf` 가 정한다) — `canExport` 는 CSV(F-04-26 · VE-1) · `sources` 는 이 데이터베이스의 소스들(부착 순서): 둘 이상이면 뷰를 만들 때
    * 고르고, `owned` 가 거짓(붙인 소스)이면 폼을 만들 수 없다 — 응답은 소유한 소스의 행이다(7a-3 · 정본 §3.6 끝 [보강] 폼 ⑧).
@@ -81,26 +105,51 @@ export function ViewTabs({
   const [menu, setMenu] = useState<'add' | 'current' | null>(null)
   /** 뷰 메뉴에서 "뷰 지우기"를 고르고 한 번 더 묻는 중이다. */
   const [askingDelete, setAskingDelete] = useState(false)
+  /** 뷰 메뉴에서 "모두에게 보이기"를 고르고 한 번 더 묻는 중이다(OV-2 — 되돌릴 수 없다). */
+  const [askingShare, setAskingShare] = useState(false)
   /** 이름을 고치는 중 — 치고 있는 글. */
   const [naming, setNaming] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** "+" 창의 고르기(OV-2) — 구조를 고칠 수 있는 사람만 본다. 창을 닫으면 처음 값(모두에게)으로. */
+  const [audience, setAudience] = useState<Audience>('shared')
 
   const current = views.find((view) => view.id === currentId) ?? null
   const [addSource, setAddSource] = useState(current?.dataSourceId ?? sources[0]?.id ?? '')
 
-  const closeMenu = () => {
+  // ── 이 탭에서 할 수 있는 일(OV-2) ─────────────────────────────────────────────
+  /** 지금 탭이 내 나만 보는 탭인가. */
+  const mine = current?.personal === true
+  /** 지금 탭의 이름 · 종류 · 차례 · 지우기 — 내 탭은 볼 수 있으면(제안 모드가 아니면), 공유 탭은 구조 권한. */
+  const canManage = current !== null && (mine ? !readOnly : canEdit)
+  /** 나만 보는 뷰를 더하거나 복제할 수 있나 — 볼 수 있으면(잠겨도) · 제안 모드가 아니면. */
+  const personalOk = canAddPersonal && !readOnly
+  /** 복제할 수 있는 종류 — 폼 · 대시보드는 서버가 400(`unsupported_type`). */
+  const duplicable = current !== null && current.type !== 'form' && current.type !== 'dashboard'
+  const canDuplicateShared = canEdit && !mine && duplicable
+  const canDuplicateMine = personalOk && duplicable
+  /** 내 탭을 모두에게 보일 수 있나 — 구조를 고칠 수 있고 잠기지 않았을 때만(`canEdit` 가 둘을 이미 담는다). */
+  const canShare = mine && !readOnly && canEdit
+  const hasMenu = current !== null && (canManage || canExport || canDuplicateMine)
+  /** 공유 뷰의 수 — 마지막 공유 뷰는 지울 수 없고(서버가 공유만 센다), 내 탭은 세지 않는다. */
+  const sharedCount = views.filter((view) => !view.personal).length
+
+  const resetMenuState = () => {
     setAskingDelete(false)
+    setAskingShare(false)
     setNaming(null)
+    setAudience('shared')
+  }
+  const closeMenu = () => {
+    resetMenuState()
     setMenu(null)
   }
   const toggle = (next: 'add' | 'current') => {
     setError(null)
     // 여는 순간 지금 뷰의 소스로 맞춘다 — 다른 탭에서 열었던 고르기가 남지 않게.
     if (next === 'add' && menu !== 'add') setAddSource(current?.dataSourceId ?? sources[0]?.id ?? '')
-    setAskingDelete(false)
-    setNaming(null)
+    resetMenuState()
     setMenu((open) => (open === next ? null : next))
   }
 
@@ -113,18 +162,21 @@ export function ViewTabs({
     const onDown = (event: MouseEvent) => {
       if (anchorRef.current === null || containsAcrossLayers(anchorRef.current, event.target as Node)) return
       setAskingDelete(false)
+      setAskingShare(false)
       setNaming(null)
+      setAudience('shared')
       setMenu(null)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [menu])
   // 층은 몸(body)의 끝에 선다 — 포커스를 옮기지 않으면 키보드로 닿지 못한다. 포커스를 쥔 것이 사라졌을 때(이름 · 지우기의 취소 · 실패)도 첫 항목으로
-  const listing = menu !== null && naming === null && !askingDelete && !busy
+  // (고르기의 항목 `menuitemradio` 도 항목이다 — "+" 창의 첫 항목이 그것이다)
+  const listing = menu !== null && naming === null && !askingDelete && !askingShare && !busy
   useEffect(() => {
     const panel = panelRef.current
     if (listing && panel !== null && !panel.contains(document.activeElement)) {
-      panel.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
+      panel.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
     }
   }, [listing, menu])
   /** 일이 끝나 닫는다 — 포커스는 그 메뉴의 단추로(그사이 바깥을 눌러 이미 닫혔으면 건드리지 않는다). */
@@ -169,6 +221,9 @@ export function ViewTabs({
     }
   }
 
+  /** 이 "+" 창이 만드는 뷰가 나만 보는 뷰인가 — 구조를 고칠 수 없는 사람은 고르기가 없고 늘 그렇다(OV-2). */
+  const creatingPersonal = !canEdit || audience === 'personal'
+
   const create = async (type: MvpViewType) => {
     setBusy(true)
     setError(null)
@@ -176,6 +231,7 @@ export function ViewTabs({
       type,
       name: VIEW_TYPE_LABEL[type],
       ...(sources.length > 1 && addSource !== '' ? { dataSourceId: addSource } : {}),
+      ...(creatingPersonal ? { personal: true } : {}),
     })
     setBusy(false)
     if (!result.ok) {
@@ -186,7 +242,7 @@ export function ViewTabs({
     router.push(`/w/${workspaceId}/db/${databaseId}?v=${result.value.id}`)
   }
 
-  /** 폼(7a-3) — 일반 뷰와 다른 명령이다(`POST /databases/{id}/forms` · 첫 질문은 제목). */
+  /** 폼(7a-3) — 일반 뷰와 다른 명령이다(`POST /databases/{id}/forms` · 첫 질문은 제목). 나만 보는 뷰는 폼이 될 수 없다. */
   const createForm = async () => {
     setBusy(true)
     setError(null)
@@ -225,6 +281,35 @@ export function ViewTabs({
     router.refresh()
   }
 
+  /** 지금 보는 뷰를 복제한다(OV-2) — `personal` 이면 내가 보던 그대로(내 개인 필터 · 정렬까지) 내 나만 보는 뷰로, 아니면 모두의 뷰로. 만든 뷰로 옮긴다. */
+  const duplicate = async (personal: boolean) => {
+    setBusy(true)
+    setError(null)
+    const result = await api.duplicateView(workspaceId, currentId, personal)
+    setBusy(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    finish()
+    router.push(`/w/${workspaceId}/db/${databaseId}?v=${result.value.id}`)
+  }
+
+  /** 내 나만 보는 뷰를 모두에게 보인다(OV-2) — 되돌릴 수 없다. 같은 뷰가 공유 탭의 맨 뒤에 선다 · 서버 렌더를 다시 받는다. */
+  const share = async () => {
+    setBusy(true)
+    setError(null)
+    const result = await api.shareView(workspaceId, currentId)
+    setBusy(false)
+    if (!result.ok) {
+      setAskingShare(false)
+      setError(result.message)
+      return
+    }
+    finish()
+    router.refresh()
+  }
+
   /** 지금 보는 뷰를 CSV 로(F-04-26 · VE-1) — 내려받기 코드는 누를 때에만 불러온다. */
   const exportCsv = async () => {
     setBusy(true)
@@ -242,11 +327,12 @@ export function ViewTabs({
     }
   }
 
-  // 탭 옮기기(10n-18) — 왼쪽은 바로 앞 탭의 앞으로, 오른쪽은 바로 뒤 탭의 뒤로(그 뒤의 탭 앞 · 없으면 맨 뒤)
+  // 탭 옮기기(10n-18) — 왼쪽은 같은 무리의 바로 앞 탭의 앞으로, 오른쪽은 바로 뒤 탭의 뒤로(그 뒤의 탭 앞 · 없으면 그 무리의 맨 뒤). 무리를 넘지 않는다(OV-2 · `tab-drag.ts`)
   const at = views.findIndex((view) => view.id === currentId)
+  const stepLeft = tabStepBefore(views, currentId, -1)
+  const stepRight = tabStepBefore(views, currentId, 1)
   const moveTab = async (direction: -1 | 1) => {
-    if (at < 0) return
-    const before = direction < 0 ? views[at - 1]?.id : (views[at + 2]?.id ?? null)
+    const before = tabStepBefore(views, currentId, direction)
     if (before === undefined) return
     await moveTabTo(currentId, before)
   }
@@ -263,9 +349,9 @@ export function ViewTabs({
     router.refresh()
   }
 
-  // 이 뷰가 그 소스를 보는 마지막 뷰인가 — 그러면 지우기는 "뷰와 소스를 함께 휴지통으로"다(머리말). 볼 수 없는 소스의 뷰면 null(고칠 수도 없다)
+  // 이 뷰가 그 소스를 보는 마지막 **공유** 뷰인가 — 그러면 지우기는 "뷰와 소스를 함께 휴지통으로"다(머리말). 내 나만 보는 탭은 아니다 · 볼 수 없는 소스의 뷰면 null(고칠 수도 없다)
   const currentSource = current?.dataSourceId ?? null
-  const lastOfSource = currentSource !== null && views.filter((view) => view.dataSourceId === currentSource).length === 1
+  const lastOfSource = !mine && currentSource !== null && views.filter((view) => !view.personal && view.dataSourceId === currentSource).length === 1
   const currentSourceName = sources.find((source) => source.id === currentSource)?.name ?? ''
 
   const remove = async () => {
@@ -309,14 +395,15 @@ export function ViewTabs({
   const boxes = (): TabBox[] =>
     [...(rowRef.current?.querySelectorAll<HTMLElement>('[data-testid="db-view-tab"]') ?? [])].map((el) => {
       const r = el.getBoundingClientRect()
-      return { id: el.dataset.viewId ?? '', left: r.left, width: r.width }
+      return { id: el.dataset.viewId ?? '', left: r.left, width: r.width, personal: el.dataset.personal === 'true' }
     })
-  const onTabPointerDown = (event: ReactPointerEvent<HTMLAnchorElement>, viewId: string) => {
-    if (!canEdit || event.button !== 0 || busy) return
+  const onTabPointerDown = (event: ReactPointerEvent<HTMLAnchorElement>, tab: { id: string; personal: boolean }) => {
+    // 끌 수 있는 탭 — 내 탭은 볼 수 있으면, 공유 탭은 구조 권한(OV-2)
+    if (!(tab.personal ? !readOnly : canEdit) || event.button !== 0 || busy) return
     // 손가락으로 미는 것은 굴리기다(굴러갈 때만 — 탭이 다 보이면 끌기 그대로)
     const row = rowRef.current
     if (event.pointerType === 'touch' && row !== null && row.scrollWidth > row.clientWidth) return
-    grab.current = { id: viewId, startX: event.clientX, active: false }
+    grab.current = { id: tab.id, startX: event.clientX, active: false }
   }
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
@@ -389,10 +476,13 @@ export function ViewTabs({
             data-testid="db-view-tab"
             data-view-type={tab.type}
             data-view-id={tab.id}
+            data-personal={tab.personal ? 'true' : undefined}
             data-dragging={dragging === tab.id ? 'true' : undefined}
+            // 나만 보는 탭은 마우스를 올리면 그렇다고 말한다(자물쇠는 장식이다 — 스크린리더는 아래의 sr-only 글을 읽는다)
+            title={tab.personal ? '나만 보는 뷰' : undefined}
             // 링크의 브라우저 끌기(주소 끌어 놓기)는 끈다 — 탭 끌기와 겹친다
             draggable={false}
-            onPointerDown={(event) => onTabPointerDown(event, tab.id)}
+            onPointerDown={(event) => onTabPointerDown(event, tab)}
             onClick={(event) => {
               if (!swallowClick.current) return
               swallowClick.current = false
@@ -409,11 +499,17 @@ export function ViewTabs({
               {VIEW_TYPE_ICON[tab.type] ?? '▦'}
             </span>
             {tab.name}
+            {tab.personal && (
+              <>
+                <Lock aria-hidden data-testid="db-view-tab-lock" size={12} strokeWidth={1.75} className="ml-1 shrink-0 text-neutral-400 dark:text-neutral-500" />
+                <span className="sr-only"> (나만 보기)</span>
+              </>
+            )}
           </Link>
         ))}
       </div>
 
-        {(canEdit || canExport) && current !== null && (
+        {hasMenu && current !== null && (
           <span ref={menu === 'current' ? anchorRef : undefined} className="relative mt-0.5 shrink-0" onKeyDown={menu === 'current' ? onMenuKeyDown : undefined}>
             <button
               type="button"
@@ -430,7 +526,7 @@ export function ViewTabs({
               // 표면은 층의 것이다 — 안쪽에 두면 굴러가는 층이 그림자와 1px 테를 자른다
               <AnchoredLayer testId="db-view-menu-panel" className="w-64 popover-surface p-1">
               <div ref={panelRef} role="menu" aria-label="뷰 메뉴">
-                {canEdit && naming === null && (
+                {canManage && naming === null && (
                   <button
                     type="button"
                     role="menuitem"
@@ -439,6 +535,7 @@ export function ViewTabs({
                     onClick={() => {
                       setNameError(null)
                       setAskingDelete(false)
+                      setAskingShare(false)
                       setNaming(current.name)
                     }}
                     className={MENU_ITEM}
@@ -468,7 +565,7 @@ export function ViewTabs({
                   </div>
                 )}
                 {/* 폼(7a-1)은 다른 종류로 바꾸지 않는다 — 설정 · 공개 주소가 남은 채 행을 그리는 뷰가 되면 안 된다 */}
-                {(!canEdit || current.type === 'form' ? [] : CREATABLE.filter((type) => type !== current.type)).map((type) => (
+                {(!canManage || current.type === 'form' ? [] : CREATABLE.filter((type) => type !== current.type)).map((type) => (
                   <button
                     key={type}
                     type="button"
@@ -484,6 +581,17 @@ export function ViewTabs({
                     {VIEW_TYPE_LABEL[type]}(으)로 보기
                   </button>
                 ))}
+                {/* 공유 뷰의 복제 두 가지(OV-2) — 모두의 뷰로(구조를 고칠 수 있는 사람) · 내 나만 보는 뷰로(볼 수 있으면 — 내 개인 필터 · 정렬까지 가져온다) */}
+                {canDuplicateShared && (
+                  <button type="button" role="menuitem" data-testid="db-view-duplicate" disabled={busy} onClick={() => void duplicate(false)} className={MENU_ITEM}>
+                    복제
+                  </button>
+                )}
+                {canDuplicateMine && !mine && (
+                  <button type="button" role="menuitem" data-testid="db-view-duplicate-mine" disabled={busy} onClick={() => void duplicate(true)} className={MENU_ITEM}>
+                    내 뷰로 복제
+                  </button>
+                )}
                 {canExport && isExportableViewType(current.type) && (
                   <button
                     type="button"
@@ -496,7 +604,7 @@ export function ViewTabs({
                     CSV 로 내보내기
                   </button>
                 )}
-                {canEdit && at > 0 && (
+                {canManage && stepLeft !== undefined && (
                   <button
                     type="button"
                     role="menuitem"
@@ -508,7 +616,7 @@ export function ViewTabs({
                     ← 왼쪽으로 옮기기
                   </button>
                 )}
-                {canEdit && at >= 0 && at < views.length - 1 && (
+                {canManage && stepRight !== undefined && (
                   <button
                     type="button"
                     role="menuitem"
@@ -520,7 +628,29 @@ export function ViewTabs({
                     오른쪽으로 옮기기 →
                   </button>
                 )}
-                {canEdit && views.length > 1 && !askingDelete && (
+                {/* 내 나만 보는 뷰의 복제(개인 뷰로) · 모두에게 보이기(되돌릴 수 없다 — 메뉴 안에서 한 번 더 묻는다) */}
+                {mine && canDuplicateMine && (
+                  <button type="button" role="menuitem" data-testid="db-view-duplicate-mine" disabled={busy} onClick={() => void duplicate(true)} className={MENU_ITEM}>
+                    복제
+                  </button>
+                )}
+                {canShare && !askingShare && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="db-view-publish"
+                    disabled={busy}
+                    onClick={() => {
+                      setNaming(null)
+                      setAskingDelete(false)
+                      setAskingShare(true)
+                    }}
+                    className={MENU_ITEM}
+                  >
+                    모두에게 보이기
+                  </button>
+                )}
+                {canManage && (mine || sharedCount > 1) && !askingDelete && (
                   <button
                     type="button"
                     role="menuitem"
@@ -528,12 +658,39 @@ export function ViewTabs({
                     disabled={busy}
                     onClick={() => {
                       setNaming(null)
+                      setAskingShare(false)
                       setAskingDelete(true)
                     }}
                     className={`${MENU_ITEM} text-red-600 dark:text-red-400`}
                   >
                     뷰 지우기
                   </button>
+                )}
+                {askingShare && (
+                  <div role="group" aria-label="모두에게 보이기" data-testid="db-view-publish-ask" className="mt-1 flex flex-col gap-1.5 px-2 py-1 text-xs">
+                    <p>모두가 이 뷰를 보게 됩니다. 다시 나만 보기로 되돌릴 수는 없습니다.</p>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        data-testid="db-view-publish-confirm"
+                        disabled={busy}
+                        // 묻는 상자가 열리면 곧바로 Enter 로 확정할 수 있게.
+                        autoFocus
+                        onClick={() => void share()}
+                        className="rounded bg-blue-600 px-2 py-1 text-white hover:bg-blue-700 disabled:opacity-40"
+                      >
+                        모두에게 보이기
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="db-view-publish-cancel"
+                        onClick={() => setAskingShare(false)}
+                        className="rounded px-2 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      >
+                        취소
+                      </button>
+                    </div>
+                  </div>
                 )}
                 {askingDelete && (
                   <div role="group" aria-label="뷰 지우기" data-testid="db-view-delete-ask" className="mt-1 flex flex-col gap-1.5 px-2 py-1 text-xs">
@@ -576,7 +733,7 @@ export function ViewTabs({
           </span>
         )}
 
-        {canEdit && (
+        {(canEdit || personalOk) && (
           <span ref={menu === 'add' ? anchorRef : undefined} className="relative ml-1 mt-0.5 shrink-0" onKeyDown={menu === 'add' ? onMenuKeyDown : undefined}>
             <button
               type="button"
@@ -592,6 +749,33 @@ export function ViewTabs({
             {menu === 'add' && (
               <AnchoredLayer testId="db-view-add-panel" className="w-56 popover-surface p-1">
               <div ref={panelRef} role="menu" aria-label="뷰 추가">
+                {canEdit ? (
+                  // 구조를 고칠 수 있는 사람 — 누가 보나(OV-2). 처음 값은 모두에게, 창을 닫으면 돌아간다. 나만 보기에는 폼 · 대시보드가 없다
+                  <div role="group" aria-label="누가 보나" data-testid="db-view-add-audience" className="mb-1 border-b border-neutral-100 pb-1 dark:border-neutral-800">
+                    {(['shared', 'personal'] as const).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={audience === value}
+                        data-testid={`db-view-add-audience-${value}`}
+                        disabled={busy}
+                        onClick={() => setAudience(value)}
+                        className={MENU_ITEM}
+                      >
+                        <span aria-hidden className="mr-1.5 inline-block w-3 text-neutral-400">
+                          {audience === value ? '●' : '○'}
+                        </span>
+                        {AUDIENCE_LABEL[value]}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  // 볼 수만 있는 사람 · 잠긴 데이터베이스 — 고르기가 없다. 나만 보는 뷰만 더한다
+                  <p data-testid="db-view-add-personal-note" className="px-2 pb-1 pt-1 text-xs text-neutral-500">
+                    나만 보는 뷰 추가
+                  </p>
+                )}
                 {sources.length > 1 && (
                   <label className="flex flex-col gap-1 px-2 pb-1.5 pt-1 text-xs text-neutral-500">
                     볼 데이터 소스
@@ -626,20 +810,27 @@ export function ViewTabs({
                     {VIEW_TYPE_LABEL[type]} 만들기
                   </button>
                 ))}
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="db-view-add-form"
-                  disabled={busy || !formSourceOwned}
-                  title={formSourceOwned ? undefined : '연결된 소스에는 폼을 만들 수 없습니다'}
-                  onClick={() => void createForm()}
-                  className={MENU_ITEM}
-                >
-                  <span aria-hidden className="mr-1.5 text-neutral-400">
-                    {VIEW_TYPE_ICON.form}
-                  </span>
-                  폼 만들기
-                </button>
+                {canEdit && !creatingPersonal && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="db-view-add-form"
+                    disabled={busy || !formSourceOwned}
+                    title={formSourceOwned ? undefined : '연결된 소스에는 폼을 만들 수 없습니다'}
+                    onClick={() => void createForm()}
+                    className={MENU_ITEM}
+                  >
+                    <span aria-hidden className="mr-1.5 text-neutral-400">
+                      {VIEW_TYPE_ICON.form}
+                    </span>
+                    폼 만들기
+                  </button>
+                )}
+                {error !== null && (
+                  <p role="alert" data-testid="db-view-add-error" className="px-2 pb-1 pt-1.5 text-xs text-red-600 dark:text-red-400">
+                    {error}
+                  </p>
+                )}
               </div>
               </AnchoredLayer>
             )}
@@ -649,7 +840,8 @@ export function ViewTabs({
         {busy && <span className="ml-2 mt-2 shrink-0 text-xs text-neutral-400">저장하는 중…</span>}
       </div>
 
-      {error !== null && (
+      {/* "+" 창이 열려 있으면 그 창 안에서 말한다(위) — 같은 글이 두 번 서지 않게 */}
+      {error !== null && menu !== 'add' && (
         <p role="alert" data-testid="db-view-error" className="text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
