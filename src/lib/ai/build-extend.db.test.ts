@@ -22,6 +22,7 @@ import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase } from '../database/database.ts'
 import { addProperty, addSelectOption, getSchema } from '../database/property.ts'
 import { createRow } from '../database/row.ts'
+import { createView } from '../database/view.ts'
 import { query } from '../db/pool.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import { freshAiDay } from '../testing/ai-day.ts'
@@ -158,6 +159,23 @@ describe('AI 로 기존 데이터베이스에 더하기 (BA-3)', () => {
     assert.ok(sent.includes('상태') && sent.includes('할 일') && sent.includes('완료'), '구조(이름 · 타입 · 옵션 이름)는 간다')
     assert.ok(sent.includes('우선순위와 시작일을 더해 줘'))
     assert.ok(!sent.includes(SECRET_ROW_TEXT) && !sent.includes('QWERTY'), '행 내용은 가지 않는다')
+  })
+
+  test('① 나만 보는 뷰의 이름은 모델에 가지 않고, 같은 이름의 새 뷰를 막지도 않는다(OV-1)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await world()
+    const mate = await joinAs(w.owner.ctx.workspaceId, await createUser('동료'), 'member')
+    assert.ok((await grantAccess(w.owner.ctx, w.db.id, { type: 'user', id: mate.userId }, 'view')).ok)
+    for (const name of ['동료만 아는 뷰', FAKE_AI_EXTEND_NEW.view]) assert.ok((await createView(mate.ctx, w.db.id, { name, personal: true })).ok)
+    assert.ok((await createView(w.owner.ctx, w.db.id, { name: '소유자만 아는 뷰', personal: true })).ok)
+    assert.ok((await createView(w.owner.ctx, w.db.id, { name: '모두의 뷰' })).ok)
+
+    const run = proposed(await extend(w))
+    const sent = JSON.stringify(fake.requests.at(-1)!.body.messages)
+    assert.ok(sent.includes('모두의 뷰'), '공유 뷰의 이름은 간다')
+    assert.ok(!sent.includes('만 아는 뷰'), '개인 뷰의 이름은 남의 것도 내 것도 가지 않는다')
+    assert.deepEqual(run.spec.views.map((v) => v.name), [FAKE_AI_EXTEND_NEW.view], '"이미 있다"고 빼면 남의 개인 뷰가 있다는 것을 알린다')
+    assert.deepEqual(run.dropped.map((d) => d.name), ['상태'])
   })
 
   test('② 게이트가 먼저 — 보기만 · 내용 편집만 · 못 보는 사람 · 남의 워크스페이스 · 없는 것 · 휴지통은 예약 없이 거부(공급자 요청 0)', async (t) => {

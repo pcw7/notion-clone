@@ -224,6 +224,7 @@ export function viewFailureStatus(reason: ViewFailure): number {
     // 규칙상 불가능한 요청(마지막 뷰) · 잠긴 데이터베이스 — 입력이 틀린 것이 아니라 지금 상태가 허락하지 않는다.
     case 'last_view':
     case 'locked':
+    case 'too_many_views':
       return 409
     case 'invalid_name':
     case 'unsupported_type':
@@ -238,6 +239,7 @@ export function viewFailureStatus(reason: ViewFailure): number {
     case 'invalid_layout':
     case 'date_required':
     case 'invalid_position':
+    case 'personal_view':
       return 400
   }
 }

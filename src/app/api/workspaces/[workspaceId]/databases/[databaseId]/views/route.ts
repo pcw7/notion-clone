@@ -8,6 +8,9 @@
  * `view.ts` `resolveGroupBy`). 고를 것이 없으면 `group_required` 다 — 화면이 select 프로퍼티를 먼저 만든다.
  *
  * `dataSourceId` 로 볼 data source 를 고른다(8e-1 · F-04-23). 이 데이터베이스에 붙은 것이 아니면 404 · 없으면 부착 순서의 첫째다.
+ *
+ * `personal: true` 면 나만 보는 뷰다(OV-1) — 볼 수 있으면 만든다(잠겨도) · 한 사람이 한 데이터베이스에 20개까지(409 `too_many_views`). 목록은
+ * 공유 뷰 뒤에 **내** 개인 뷰를 싣는다.
  */
 
 import { isUuid } from '@/lib/ids'
@@ -38,7 +41,9 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
 
   const parsed = await readJsonBody(request)
   if (!parsed.ok) return parsed.response
-  const body = (parsed.body ?? {}) as { name?: unknown; type?: unknown; groupBy?: unknown; dataSourceId?: unknown }
+  const body = (parsed.body ?? {}) as { name?: unknown; type?: unknown; groupBy?: unknown; dataSourceId?: unknown; personal?: unknown }
+  // 모양이 틀린 값을 "공유 뷰"로 읽지 않는다 — 나만 보려던 뷰가 모두의 탭에 선다
+  if (body.personal !== undefined && typeof body.personal !== 'boolean') return Response.json({ error: 'invalid_input' }, { status: 400 })
   if (body.dataSourceId !== undefined && (typeof body.dataSourceId !== 'string' || !isUuid(body.dataSourceId))) {
     return Response.json({ error: 'not_found' }, { status: 404 })
   }
@@ -48,6 +53,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     ...(typeof body.type === 'string' ? { type: body.type as MvpViewType } : {}),
     ...(typeof body.groupBy === 'object' && body.groupBy !== null ? { groupBy: body.groupBy as GroupBy } : {}),
     ...(typeof body.dataSourceId === 'string' ? { dataSourceId: body.dataSourceId } : {}),
+    personal: body.personal === true,
   })
   if (!created.ok) {
     return Response.json(

@@ -41,6 +41,11 @@ export function canOpenDatabase(caps: CapSet): boolean {
   return can(caps, 'view') || can(caps, 'create_child')
 }
 
+/** 이 사람이 열 수 있는 행인가 — 행 하나를 id 로 받는 명령이 쓴다(행 페이지의 문과 같은 판정). 여럿을 고르는 질의는 `restrictedRowsSql` 이다. */
+export async function canViewRow(tx: Tx, ctx: SessionContext, rowId: string): Promise<boolean> {
+  return can(await effectiveCaps(tx, ctx, rowId), 'view')
+}
+
 /** 데이터베이스의 능력으로 행의 범위를 정한다. 열 수 없으면 null(부르는 쪽이 not_found). */
 export async function rowsAccessIn(tx: Tx, ctx: SessionContext, caps: CapSet): Promise<RowsAccess | null> {
   const kind = can(caps, 'view') ? 'all' : can(caps, 'create_child') ? 'restricted' : null
