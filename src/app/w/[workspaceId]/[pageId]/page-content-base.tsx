@@ -107,6 +107,12 @@ function missing(frame: PageFrame) {
   )
 }
 
+/**
+ * "전체 폭"인 본문 칸의 양옆 여백(FW-1) — 본문 칸(720px)까지는 24px, 화면이 더 넓어지면 그만큼 늘어 60px 에서 멈춘다(`cqw` 는 `data-wide-scope` 의 폭). 블록의
+ * 손잡이(`+` · `⋮⋮` · 블록 왼쪽 58px)가 사이드바 위로 나가지 않을 자리다 — 24px 이던 때는 나갔다. 편 데이터베이스(`editor.css` 의 `[data-wide]`)와 같은 폭이 된다.
+ */
+const WIDE_PAD = 'px-[clamp(1.5rem,calc((100cqw-45rem)/2),3.75rem)]'
+
 export async function PageContentBase({
   Editor,
   ctx,
@@ -424,11 +430,20 @@ export async function PageContentBase({
       >
       <PageCoverBanner frame={frame === 'page' ? 'page' : 'peek'} />
 
+      {/*
+        폭의 기준(FW-1 · F-04-14) — 본문 칸이 쓸 수 있는 폭 전체(사이드바를 뺀 화면)를 `cqw` 로 재는 틀이다. 본문 안의 데이터베이스를 "전체 폭"으로 펴면 이 폭에서 양옆
+        60px(블록 손잡이의 자리)만 남긴다(`editor.css` 의 `[data-wide]`). 사이드바를 접고 펴도 · 창 크기가 바뀌어도 CSS 가 따라간다(JS 로 재지 않는다). 피크는 이 틀을 세우지
+        않는다 — 피크의 본문은 이미 창 폭에서 여백만 남은 폭이라 펴 줄 것이 없다(`contents`).
+      */}
+      <div
+        className={frame === 'page' ? 'flex flex-1 flex-col [container-type:inline-size]' : 'contents'}
+        data-wide-scope={frame === 'page' ? '' : undefined}
+      >
       {/* 본문 칸 — 페이지는 가운데 720px(전체 폭이면 넓게) · 피크는 패널의 줄 그대로(`contents`) */}
       <div
         className={
           frame === 'page'
-            ? `mx-auto flex w-full ${(rowPage === null ? page.appearance.fullWidth : settings?.fullWidth) ? 'max-w-none' : 'max-w-3xl'} flex-1 flex-col gap-6 px-6 pb-12 pt-12`
+            ? `mx-auto flex w-full ${(rowPage === null ? page.appearance.fullWidth : settings?.fullWidth) ? `max-w-none ${WIDE_PAD}` : 'max-w-3xl px-6'} flex-1 flex-col gap-6 pb-12 pt-12`
             : 'contents'
         }
         // 페이지의 모습(PL-1) — 서체 · 작은 글씨는 CSS 가 그린다(`editor.css` 의 `[data-page-font]` · `[data-page-small-text]`). 행은 쓰지 않는다(R5)
@@ -567,6 +582,7 @@ export async function PageContentBase({
       </TabsWrap>
       {/* 하위 페이지는 본문의 페이지 블록으로만 보인다 — 노션과 같다(만들기는 `/페이지` · 사이드바의 +). 본문 아래의 따로 쓰는 목록은
           본문에 페이지 블록을 넣을 수 없던 MVP 때의 것이었다 · 하위 페이지를 만들면 서버가 부모 본문에 참조를 넣는다 */}
+      </div>
       </div>
       </PageCoverProvider>
     </Frame>

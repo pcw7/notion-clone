@@ -126,6 +126,8 @@ export type DatabaseFailure =
   | 'invalid_icon'
   /** 날짜 이동 방식이 셋(`overlap_only` · `maintain_gap` · `never`) 중 하나가 아니다(TL-5). */
   | 'invalid_shift_mode'
+  /** "전체 폭"의 값이 true · false 가 아니다(FW-1). */
+  | 'invalid_full_width'
   /** 데이터베이스(구조) · 행 페이지가 잠겼다(7f-2 · F-06-16) — 풀어야 고친다. */
   | 'locked'
   /** 인라인 데이터베이스(I-1)의 자리가 트리 깊이 상한을 넘는다(`MAX_TREE_DEPTH` — 하위 페이지와 같은 상한). */
@@ -621,6 +623,41 @@ export async function setAvoidWeekends(ctx: SessionContext, databaseId: string, 
     await tx.query(`UPDATE block SET last_edited_by = $2, last_edited_at = now(), version = version + 1 WHERE id = $1`, [databaseId, ctx.userId])
     return { ok: true, value: raw } as const
   })
+}
+
+/**
+ * 본문 안에서 이 데이터베이스를 페이지 폭 전체로 펴는가를 바꾼다(FW-1 · F-04-14 · 정본 §3.5 [보강 FW-1]) — `database.is_full_width`.
+ *
+ * 이름 · 아이콘과 같은 사람 · 같은 조건이다: `edit_structure` 이고 구조 잠금이 걸리면 막는다(블록 행을 먼저 잠근다 — 잠그는 명령이 같은 행에 줄을 선다).
+ * 같은 값이면 쓰지 않는다. 바뀌면 블록의 `last_edited_*` · `version` 을 올린다. 데이터베이스 화면(풀페이지)은 이 값을 읽지 않는다.
+ */
+export async function setDatabaseFullWidth(ctx: SessionContext, databaseId: string, raw: unknown): Promise<DatabaseResult<boolean>> {
+  if (typeof raw !== 'boolean') return { ok: false, reason: 'invalid_full_width' } as const
+  return withCommandTransaction(async (tx) => {
+    const row = await tx.queryMaybe<{ on: boolean }>(
+      `SELECT d.is_full_width AS on FROM block b JOIN database d ON d.id = b.id
+        WHERE b.id = $1 AND b.workspace_id = $2 AND b.type = 'database' AND b.lifecycle = 'live'
+        FOR UPDATE OF b`,
+      [databaseId, ctx.workspaceId],
+    )
+    if (row === null) return { ok: false, reason: 'not_found' } as const
+    const caps = await effectiveCaps(tx, ctx, databaseId)
+    if (!can(caps, 'view')) return { ok: false, reason: 'not_found' } as const
+    if (!can(caps, 'edit_structure')) return { ok: false, reason: 'forbidden' } as const
+    if (await isLocked(tx, databaseId)) return { ok: false, reason: 'locked' } as const
+    if (row.on === raw) return { ok: true, value: raw } as const
+    await tx.query(`UPDATE database SET is_full_width = $2, updated_at = now() WHERE id = $1`, [databaseId, raw])
+    await tx.query(`UPDATE block SET last_edited_by = $2, last_edited_at = now(), version = version + 1 WHERE id = $1`, [databaseId, ctx.userId])
+    return { ok: true, value: raw } as const
+  })
+}
+
+/**
+ * "전체 폭" 값 하나를 읽는다 — 부르는 쪽이 이 데이터베이스를 볼 수 있다는 것을 이미 확인했다(`getDatabase`). 없으면 false.
+ * 묶음(`screen-bundle.ts`)의 머리가 싣는다.
+ */
+export async function readDatabaseFullWidth(databaseId: string): Promise<boolean> {
+  return withReadTransaction(async (tx) => (await tx.queryMaybe<{ on: boolean }>(`SELECT is_full_width AS on FROM database WHERE id = $1`, [databaseId]))?.on === true)
 }
 
 type DatabaseRow = {

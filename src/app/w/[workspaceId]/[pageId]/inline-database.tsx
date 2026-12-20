@@ -47,6 +47,11 @@
  * ── 행 열기(IB-4) ──
  * 행은 그 뷰의 열기 방식대로 페이지 위의 피크로 열린다(`peekPageId` 의 주소에 `?peek=` — `open-pages.ts`). 피크 안의 본문 · 템플릿 편집에서는 행
  * 화면으로 간다(피크 위에 피크를 쌓지 않는다). 이전 · 다음 행과 닫은 뒤의 포커스는 이 표가 보여 주는 차례를 쓴다(`inline-seats.ts`).
+ *
+ * ── 전체 폭(FW-1 · F-04-14) ──
+ * 묶음의 머리가 `fullWidth` · `canSetFullWidth` 를 싣는다. 켠 값은 `host.wide()` 가 노드 뷰 바깥 상자에 `data-wide` 로 찍고, 폭은 CSS 가 컨테이너
+ * 쿼리로 정한다(`editor.css`) — 자바스크립트는 폭을 재지 않는다. 바꾸기는 먼저 화면에 반영하고(`widthNow`) 서버가 거부하면 앞의 값으로 되돌린 뒤
+ * 알린다. 옆 창 안(`peekPageId`)의 표는 이미 창 폭이라 표시를 달지 않는다.
  */
 
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
@@ -147,6 +152,7 @@ const FAILURES = {
   view: { testId: 'inline-db-pick-failed', text: '고른 뷰를 불러오지 못했습니다 — 앞의 뷰로 돌아왔습니다.' },
   search: { testId: 'inline-db-search-failed', text: '검색 결과를 불러오지 못했습니다 — 앞의 결과가 그대로 보입니다.' },
   period: { testId: 'inline-db-period-failed', text: '그 기간을 불러오지 못했습니다 — 앞의 기간이 그대로 보입니다.' },
+  width: { testId: 'inline-db-width-failed', text: '전체 폭을 바꾸지 못했습니다 — 앞의 폭으로 돌아왔습니다.' },
 } as const
 
 const loadTable = () => import('../db/[databaseId]/database-table')
@@ -236,6 +242,8 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   const [term, setTerm] = useState<string | null>(null)
   const termRef = useRef<string | null>(null)
   const [fold, setFold] = useState(FOLDED)
+  /** 바꾼 사람의 화면이 먼저 따라가는 "전체 폭"(낙관적) — 저장이 끝나 묶음을 다시 읽으면 비운다. null 이면 묶음의 값이다. */
+  const [widthNow, setWidthNow] = useState<boolean | null>(null)
   /** `at` 마지막으로 읽기 시작했거나 만진 때 · `text` 지금 선 표의 데이터(만졌으면 모른다 — 빈 글). */
   const reading = useRef({ seq: 0, busy: false, at: Number.NEGATIVE_INFINITY, text: '' })
   const readyRef = useRef<Ready | null>(null)
@@ -449,6 +457,44 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     }),
     [id, pick, read, router, setPeriod, setSearch, workspaceId],
   )
+
+  // ── 전체 폭(FW-1) ── 지금 보이는 값 · 바꿀 수 있나 · 바꾸는 길을 노드 뷰의 상자(폭 표지)와 블록 메뉴(항목)에 내놓는다
+  const hasBundle = ready !== null
+  const fullWidth = widthNow ?? ready?.bundle.fullWidth ?? false
+  const canSetWidth = ready !== null && ready.bundle.canSetFullWidth && !suggesting
+  /**
+   * 전체 폭을 바꾼다 — 바꾼 사람의 화면은 곧바로 따라가고(낙관적), 저장에 실패하면 되돌리고 한 줄로 말한다. 저장이 끝나면 지금 선 묶음에 새 값을 써 두고(다시 읽는
+   * 답이 늦어도 되돌아 보이지 않게) 묶음을 다시 읽어 맞춘다. 남의 화면은 다시 들 때 읽는다(이름 · 아이콘 · 잠금이 바뀔 때와 같은 길).
+   */
+  const setWidth = useCallback(
+    async (on: boolean) => {
+      setFailed(null)
+      setWidthNow(on)
+      const saved = await fetch(`/api/workspaces/${workspaceId}/databases/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ fullWidth: on }),
+      }).then(
+        (res) => res.ok,
+        () => false,
+      )
+      if (!saved) {
+        setWidthNow(null)
+        setFailed('width')
+        return
+      }
+      const standing = readyRef.current
+      if (standing !== null) put({ ...standing, bundle: { ...standing.bundle, fullWidth: on } })
+      setWidthNow(null)
+      void read(false)
+    },
+    [id, put, read, workspaceId],
+  )
+  useLayoutEffect(() => {
+    host.wide(id, hasBundle ? { on: fullWidth, scoped: peekPageId !== null, set: canSetWidth ? (on) => void setWidth(on) : null } : null)
+  }, [canSetWidth, fullWidth, hasBundle, host, id, peekPageId, setWidth])
+  useLayoutEffect(() => () => host.wide(id, null), [host, id])
+
   if (ready === null) return null
   const { bundle, code, round, ask } = ready
   // ── 도구줄 ── 그릴 수 있는 뷰에만 선다

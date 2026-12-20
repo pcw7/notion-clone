@@ -98,6 +98,11 @@ export type BlockMenuAction =
   // 동기화 블록(SB-1 · SB-4) — 고른 블록들을 새 원본으로 감싼다(변환 목록의 끝) · 동기화 해제(그 블록의 머리 단추가 한다 ⑫).
   | { readonly kind: 'synced_wrap' }
   | { readonly kind: 'synced_unsync'; readonly blockId: string }
+  // 본문 안의 데이터베이스를 페이지 폭 전체로(FW-1 · F-04-14) — 서버 설정이다(편집기 안의 편집이 아니다 · 되돌리기로 돌아가지 않는다). `on` 은 바꾼 뒤의 값.
+  | { readonly kind: 'database_full_width'; readonly blockId: string; readonly on: boolean }
+
+/** 블록 메뉴가 "전체 폭" 항목을 세울 때 받는 것 — 고른 블록이 본문 안의 데이터베이스이고 이 사람이 바꿀 수 있을 때만 있다(FW-1). */
+export type DatabaseWideMenu = { readonly blockId: string; readonly on: boolean }
 
 export type MenuItem = {
   readonly id: string
@@ -134,7 +139,7 @@ function selectedBlocks(state: EditorState) {
  * 꺼진 항목은 숨기지 않고 `enabled: false` 로 둔다. 메뉴 모양이 선택에 따라
  * 바뀌면 손이 기억한 위치가 틀어진다(`aria-disabled` 로 읽힌다).
  */
-export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: readonly string[] = []): MenuItem[] {
+export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: readonly string[] = [], wide: DatabaseWideMenu | null = null): MenuItem[] {
   const blocks = selectedBlocks(state)
   const sel = state.selection
   const hasPageRef = isBlockSelection(sel) && selectionHasPageRef(state.doc, sel.rootPositions)
@@ -229,6 +234,11 @@ export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: 
     { id: 'table', label: '표', enabled: shape !== null, children: table },
     embedSwap,
     unsync,
+    // 전체 폭(FW-1) — 다른 자리 항목과 달리 **서지 않을 때가 있다**: 본문 안의 데이터베이스 하나를 골랐고 이 사람이 바꿀 수 있을 때(권한 · 잠금 · 제안 모드를 지나)만.
+    // 바꿀 수 없는 사람에게 꺼진 항목을 보이는 것은 "있는데 못 쓴다"는 거짓 약속이다(페이지 메뉴의 "전체 폭"도 고칠 수 있는 사람에게만 선다).
+    ...(wide === null
+      ? []
+      : [{ id: 'database_full_width', label: '전체 폭', enabled: true, toggle: true, checked: wide.on, action: { kind: 'database_full_width', blockId: wide.blockId, on: !wide.on } } as const]),
     {
       id: 'duplicate',
       label: '복제',

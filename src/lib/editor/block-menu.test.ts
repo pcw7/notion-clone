@@ -370,3 +370,25 @@ describe('북마크 ↔ 임베드 바꾸기 (EM-3)', () => {
     assert.equal(item(blockMenuItems(two, deps(), own), 'embed_swap').enabled, false)
   })
 })
+
+describe('blockMenuItems — 본문 안의 데이터베이스의 "전체 폭"(FW-1)', () => {
+  test('★ 바꿀 수 있을 때만 서고(없으면 항목이 없다) · 켜져 있으면 표시 · 누르면 반대 값으로', () => {
+    const a = nextId()
+    const state = select(stateOf([blk(a)]), a)
+    const own: string[] = []
+    // 바꿀 수 없는 사람(권한 없음 · 잠김 · 제안 모드 · 데이터베이스가 아님)에게는 항목이 없다 — 꺼진 항목으로 남기지 않는다
+    assert.equal(blockMenuItems(state, deps(), own).some((i) => i.id === 'database_full_width'), false)
+    assert.equal(blockMenuItems(state, deps(), own, null).some((i) => i.id === 'database_full_width'), false)
+
+    const off = item(blockMenuItems(state, deps(), own, { blockId: a, on: false }), 'database_full_width')
+    assert.equal(off.label, '전체 폭', '페이지 메뉴의 "전체 폭"과 같은 말')
+    assert.equal(off.toggle, true)
+    assert.equal(off.checked, false)
+    assert.equal(off.enabled, true)
+    assert.deepEqual(off.action, { kind: 'database_full_width', blockId: a, on: true })
+
+    const on = item(blockMenuItems(state, deps(), own, { blockId: a, on: true }), 'database_full_width')
+    assert.equal(on.checked, true, '켜져 있으면 표시가 있다')
+    assert.deepEqual(on.action, { kind: 'database_full_width', blockId: a, on: false })
+  })
+})

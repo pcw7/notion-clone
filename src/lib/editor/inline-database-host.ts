@@ -35,6 +35,17 @@ export type InlineDatabaseSlot = {
   readonly release: () => void
 }
 
+/**
+ * 본문 안의 표 하나의 "전체 폭"(FW-1 · F-04-14) — React 쪽이 서 있는 동안 내놓는다.
+ * `on` 지금 보이는 값(낙관적으로 바꾼 것 포함 · 메뉴의 표시) · `scoped` 그 폭을 실제로 편다(본문 칸이 폭의 기준이 되는 화면 — 피크 안의 본문은 이미 창 폭에서
+ * 여백만 남아 펴 줄 것이 없다) · `set` 바꾸는 길(null 이면 바꿀 수 없다 — 권한 없음 · 잠김 · 제안 모드 · 메뉴에 항목이 서지 않는다).
+ */
+export type InlineWide = {
+  readonly on: boolean
+  readonly scoped: boolean
+  readonly set: ((on: boolean) => void) | null
+}
+
 /** React 가 세울 것 하나 — 화면에 한 번이라도 든 데이터베이스. */
 export type InlineDatabaseEntry = { readonly id: string; readonly container: HTMLElement; readonly visible: boolean }
 
@@ -51,6 +62,12 @@ export type InlineDatabaseHost = {
   leave(id: string): void
   /** React 쪽이 정한 모양을 그린다. */
   show(id: string, mode: InlineDatabaseMode): void
+  /**
+   * "전체 폭"을 내놓는다(FW-1) — 노드 뷰의 바깥 상자에 `data-wide` 가 서고(CSS 가 폭을 편다 · `editor.css`) 블록 메뉴가 `wideOf` 로 읽는다. null 이면 거둔다.
+   * 속성은 노드 뷰가 다시 만들어져도 다시 선다(떼었다 붙이는 사이 · 맵이 바뀔 때). 노드 뷰는 `ignoreMutation` 이라 편집기가 이 속성을 문서 변경으로 읽지 않는다.
+   */
+  wide(id: string, next: InlineWide | null): void
+  wideOf(id: string): InlineWide | null
   /** 그 뷰의 읽기 전용 미리보기를 React 가 낸 자리에 그린다(`InlineDatabaseSlot.preview`). */
   preview(id: string, into: HTMLElement, viewId: string, live: () => boolean): void
   subscribe(listener: () => void): () => void
@@ -64,6 +81,8 @@ type Entry = {
   /** 마지막 노드 뷰의 그리는 손 — 노드 뷰 사이(옮기는 중)에도 미리보기를 청할 수 있게. */
   draw: Pick<InlineDatabaseSlot, 'preview'> | null
   mode: InlineDatabaseMode
+  /** React 가 내놓은 "전체 폭"(FW-1). */
+  wide: InlineWide | null
   /** 화면에 한 번이라도 들었다 — 그때부터 React 가 세운다(04 F-04-14 *"뷰포트 진입 시에만 쿼리"*). */
   seen: boolean
   visible: boolean
@@ -124,11 +143,19 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     container.className = 'blk-inline-db'
     // 없으면 빈 자리를 누를 때 포커스가 편집 호스트로 튀어, 이어서 친 글이 본문에 들어간다(재 봤다)
     container.tabIndex = -1
-    const entry: Entry = { id, container, slot: null, draw: null, mode: 'loading', seen: false, visible: false, observer: null, parked: null }
+    const entry: Entry = { id, container, slot: null, draw: null, mode: 'loading', wide: null, seen: false, visible: false, observer: null, parked: null }
     // 편집기는 포커스를 잃어도 고른 블록을 그대로 둔다 — 누름 · Enter · Tab 어느 길로 들어도 여기를 지난다
     container.addEventListener('focusin', () => entry.slot?.release())
     all.set(id, entry)
     return entry
+  }
+
+  /** 노드 뷰의 바깥 상자(`box` 의 부모)에 폭 표지를 단다 — 지금 상자에(상자가 바뀌면 다시). */
+  const markWide = (entry: Entry): void => {
+    const outer = entry.slot?.box.parentElement
+    if (outer == null) return
+    if (entry.wide?.on === true && entry.wide.scoped) outer.dataset.wide = ''
+    else delete outer.dataset.wide
   }
 
   /** 지금 모양을 지금 상자에. */
@@ -136,6 +163,7 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
     const { slot, container, mode } = entry
     if (slot === null) return
     const { box } = slot
+    markWide(entry)
     if (mode === 'preview') {
       slot.preview(box, null, () => entry.slot === slot && entry.mode === 'preview')
       return
@@ -254,6 +282,13 @@ export function createInlineDatabaseHost(): InlineDatabaseHost {
       // 옮기는 중이면 새 상자에 놓을 때 이 모양으로 그린다
       if (entry.parked === null) paint(entry)
     },
+    wide: (id, next) => {
+      const entry = all.get(id)
+      if (entry === undefined) return
+      entry.wide = next
+      markWide(entry)
+    },
+    wideOf: (id) => all.get(id)?.wide ?? null,
     preview: (id, into, viewId, live) => all.get(id)?.draw?.preview(into, viewId, live),
     subscribe: (listener) => {
       listeners.add(listener)

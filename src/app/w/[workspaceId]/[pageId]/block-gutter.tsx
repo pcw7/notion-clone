@@ -61,6 +61,7 @@ import {
 import { isBlockSelection } from '@/lib/editor/block-selection'
 import type { CommandDeps } from '@/lib/editor/commands'
 import { setFilePlace } from '@/lib/editor/image-drop'
+import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import { findContainerById } from '@/lib/editor/pm-blocks'
 // 메뉴는 연 뒤에야 받는다(BD-2) — 편집기가 준비되면 미리 받는다(`prefetchEditorPopups`)
 import { BlockMenuLazy as BlockMenu } from './body-popups-lazy'
@@ -168,6 +169,15 @@ function firstLineTop(content: HTMLElement, rect: DOMRect): number {
   return rect.top + inset + (Number.isFinite(line) ? Math.max(0, (line - GUTTER_HEIGHT_PX) / 2) : 0)
 }
 
+/**
+ * 가로 가이드의 폭 — 폭을 편 블록(FW-1)은 편집기의 오른쪽 끝(프레임)을 넘어 서므로 가이드(`right: 0` — 프레임의 오른쪽 끝까지)가 그 블록 중간에서 끊긴다. 줄의
+ * 오른쪽 끝(`contentRight`)이 프레임 폭을 넘으면 그 끝까지 폭을 준다. 프레임 안의 블록은 그대로다.
+ */
+function wideGuide(guide: Omit<Guide, 'width'>, contentRight: number, frameWidth: number): Guide {
+  if (guide.height !== undefined || contentRight <= frameWidth) return guide
+  return { ...guide, width: Math.max(0, contentRight - guide.left) }
+}
+
 /** 드롭 후보 줄들의 좌표를 잰다. 문서 쪽 정보는 `dropCandidates` 가 준다. */
 /** 차선(컬럼)의 자리 — 프레임 기준. */
 type LaneRect = { left: number; right: number; top: number; bottom: number }
@@ -230,6 +240,7 @@ export function BlockGutter({
   onNotice,
   onCodeMenu,
   onTableToDatabase,
+  inlineHost,
 }: {
   viewRef: RefObject<EditorView | null>
   /** 에디터를 감싼 프레임. 좌표의 기준이고, 드래그 중 흐림 표시를 다는 곳이다. */
@@ -247,6 +258,8 @@ export function BlockGutter({
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
   /** 표를 데이터베이스로 바꾼다(TD-1 · 블록 메뉴의 '표' 항목). */
   onTableToDatabase?: (blockId: string) => void
+  /** 본문 안의 표의 자리(IB-1b) — 블록 메뉴의 "전체 폭"(FW-1)이 읽고 바꾼다. */
+  inlineHost?: Pick<InlineDatabaseHost, 'wideOf'>
 }) {
   const [hover, setHover] = useState<Hover | null>(null)
   const [guide, setGuide] = useState<Guide | null>(null)
@@ -360,7 +373,7 @@ export function BlockGutter({
       }
       setFilePlace(view, { kind: hit.target.kind, blockId: hit.target.blockId })
       const laneRect = lane === null ? undefined : measured.lanes.get(lane)
-      const g = dropGuide(hit, INDENT_PX)
+      const g = wideGuide(dropGuide(hit, INDENT_PX), hit.line.contentRight, box.width)
       setGuide(laneRect ? { ...g, width: Math.max(0, laneRect.right - g.left) } : g)
     }
     const onDragLeave = (event: DragEvent): void => {
@@ -439,7 +452,7 @@ export function BlockGutter({
     const lane = laneAt(d.lanes, x, y)
     d.hit = resolveDrop(d.lines.filter((l) => l.lane === lane), x, y, INDENT_PX, d.side)
     const laneRect = lane === null ? undefined : d.lanes.get(lane)
-    const guide = d.hit ? dropGuide(d.hit, INDENT_PX) : null
+    const guide = d.hit ? wideGuide(dropGuide(d.hit, INDENT_PX), d.hit.line.contentRight, box.width) : null
     // 가로 가이드는 그 컬럼의 폭만큼 — 세로 가이드(옆 · 1c-3)는 줄의 높이만큼이라 폭을 덮어쓰지 않는다.
     setGuide(guide && laneRect && guide.height === undefined ? { ...guide, width: Math.max(0, laneRect.right - guide.left) } : guide)
   }
@@ -573,6 +586,7 @@ export function BlockGutter({
           onNotice={onNotice}
           onCodeMenu={onCodeMenu}
           onTableToDatabase={onTableToDatabase}
+          inlineHost={inlineHost}
         />
       )}
 

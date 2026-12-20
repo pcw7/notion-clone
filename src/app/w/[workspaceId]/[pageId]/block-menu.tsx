@@ -25,6 +25,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
+import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import {
   blockLinkPath,
   blockMenuItems,
@@ -33,6 +34,7 @@ import {
   setBlockColorCommand,
   setCodeWrapSelectionCommand,
   type BlockMenuAction,
+  type DatabaseWideMenu,
   type MenuCursor,
   type MenuItem,
 } from '@/lib/editor/block-menu'
@@ -66,11 +68,22 @@ export type BlockMenuProps = {
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
   /** 표를 데이터베이스로 바꾼다(TD-1) — 서버에 쌓인 뒤 요청해야 해서 협업 연결을 가진 편집기가 한다(`body-editor.tsx`). */
   onTableToDatabase?: (blockId: string) => void
+  /** 본문 안의 표의 자리(IB-1b) — 고른 블록이 데이터베이스이면 "전체 폭"(FW-1)을 여기서 읽고 바꾼다. 없으면(읽기 전용 미리보기) 항목이 서지 않는다. */
+  inlineHost?: Pick<InlineDatabaseHost, 'wideOf'>
 }
 
-export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase }: BlockMenuProps) {
+/** 블록 하나를 골랐고 그것이 본문 안의 데이터베이스이며 이 사람이 "전체 폭"을 바꿀 수 있으면 그 값(FW-1) — 아니면 null(항목이 서지 않는다). */
+function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): DatabaseWideMenu | null {
+  const sel = view.state.selection
+  if (host === undefined || !isBlockSelection(sel) || sel.blockIds.length !== 1) return null
+  const blockId = sel.blockIds[0]
+  const wide = host.wideOf(blockId)
+  return wide === null || wide.set === null ? null : { blockId, on: wide.on }
+}
+
+export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, inlineHost }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
-  const [items] = useState(() => blockMenuItems(view.state, deps, ownHostsOf([window.location.origin])))
+  const [items] = useState(() => blockMenuItems(view.state, deps, ownHostsOf([window.location.origin]), databaseWideOf(view, inlineHost)))
   const [cursor, setCursor] = useState<MenuCursor>(() => ({ index: firstEnabled(items), sub: null }))
   // 마우스를 올린 상위 항목의 하위 메뉴는 포커스를 옮기지 않고 보여만 준다.
   const [peek, setPeek] = useState<number | null>(null)
@@ -158,6 +171,10 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       case 'synced_unsync':
         view.dom.querySelector<HTMLButtonElement>(`[data-block-id="${action.blockId}"] > .blk-synced_block .blk-synced-unsync`)?.click()
         break
+      // 전체 폭(FW-1) — 그 표의 부품이 낙관적으로 바꾸고 저장한다(실패하면 되돌리고 그 블록 위에서 말한다)
+      case 'database_full_width':
+        inlineHost?.wideOf(action.blockId)?.set?.(action.on)
+        break
       case 'code_language':
       case 'code_caption': {
         const sel = view.state.selection
@@ -228,7 +245,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
             <button
               ref={register(item.id)}
               type="button"
-              role="menuitem"
+              role={item.toggle ? 'menuitemcheckbox' : 'menuitem'}
+              aria-checked={item.toggle ? (item.checked ?? false) : undefined}
+              data-testid={item.id === 'database_full_width' ? 'block-menu-db-full-width' : undefined}
               aria-disabled={!item.enabled}
               aria-haspopup={item.children ? 'menu' : undefined}
               aria-expanded={item.children ? open : undefined}
@@ -244,6 +263,11 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
               <span>{item.label}</span>
               {item.children ? (
                 <span aria-hidden className="blk-menu-hint">▸</span>
+              ) : item.toggle ? (
+                // 켜져 있으면 표시가 선다 — 페이지 메뉴의 "전체 폭"과 같은 스위치 꼴(`page-appearance-control.tsx`)
+                <span aria-hidden className={`blk-menu-switch${item.checked ? ' blk-menu-switch-on' : ''}`}>
+                  <span />
+                </span>
               ) : item.shortcut ? (
                 <span className="blk-menu-hint">{item.shortcut.replace('Mod', 'Ctrl')}</span>
               ) : null}

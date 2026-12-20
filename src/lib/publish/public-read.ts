@@ -70,6 +70,8 @@ export type PublicPageView = {
    * 본문 안의 인라인 데이터베이스(I-4b)마다 그 공개 표 — 열 수 있는 것만(없는 id 의 참조는 이미 문서에서 뺐다). 이름은 `pages` 에 있다.
    */
   readonly databases: ReadonlyMap<string, PublicTable>
+  /** `databases` 중 "전체 폭"(FW-1 · `database.is_full_width`)이 켜진 것 — 본문 맨 위 줄에서 페이지 폭 전체로 그린다(앱과 같은 폭). */
+  readonly wideDatabases: ReadonlySet<string>
   /** 본문의 파일 블록(F-1a)이 가리키는 이 워크스페이스의 파일 — 이름 · 크기(정본 §3.4 [보강 F-1] ⑤). 없는 id 는 없다(그 카드는 그리지 않는다). */
   readonly files: ReadonlyMap<string, PublicFileMeta>
   /** 본문 북마크의 메타(F-4b · 정본 §3.4 [보강 F-4] ⑤) — 열쇠는 해시를 뗀 주소. 캐시를 **읽기만** 한다(익명 방문이 가져오기를 일으키지 않는다). */
@@ -125,6 +127,13 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
       if (table === null) hidden.add(row.id)
       else inlineDatabases.set(row.id, table)
     }
+    // "전체 폭"(FW-1) — 그릴 데이터베이스 중 켜진 것. 공개 화면도 앱과 같은 값을 읽는다
+    const wideDatabases: ReadonlySet<string> =
+      inlineDatabases.size === 0
+        ? new Set()
+        : new Set(
+            (await tx.query<{ id: string }>(`SELECT id FROM database WHERE id = ANY($1::uuid[]) AND is_full_width`, [[...inlineDatabases.keys()]])).map((row) => row.id),
+          )
     const shown: ReadonlySet<string> = hidden.size === 0 ? openable : new Set([...openable].filter((id) => !hidden.has(id)))
     const doc: EditorDoc = { blocks: withoutClosedRefs(draft.blocks, shown) }
     // 파일 블록의 이름 · 크기(F-1a) — 이 워크스페이스의 파일만
@@ -184,6 +193,7 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
         table: isDatabase ? await readPublicTableIn(tx, target, options.window ?? {}, options.window?.v ?? []) : null,
         query: options.window ?? {},
         databases: inlineDatabases,
+        wideDatabases,
         files,
         bookmarks,
         rowProperties: isDatabase ? null : await readPublicRowPropertiesIn(tx, target),
