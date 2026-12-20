@@ -103,6 +103,8 @@ import type { ViewColumn } from '@/lib/database/view'
 import { EMPTY_ROLLUP_PAGE, type RollupPage } from '@/lib/database/rollup-functions'
 import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
 import { shownBadgeColumns } from '@/lib/database/card-badge-shown'
+import { showsCardEdit } from '@/lib/database/card-edit'
+import { CardEditButton, useCardEdit } from './use-card-edit'
 
 const UNTITLED = '제목 없음'
 /** 한 주에 그리는 막대 줄 수. 넘치면 칸마다 "+N". */
@@ -234,7 +236,7 @@ export function DatabaseCalendar(props: {
   )
   const { names: peopleNames } = usePeopleNames(workspaceId, props.peopleNames ?? {}, rows, badgeColumns)
   const serverRollups = props.rollupValues ?? EMPTY_ROLLUP_PAGE
-  const { page: rollups, adopt: adoptRollups } = useRollupValues(
+  const { page: rollups, adopt: adoptRollups, refresh: refreshRollups } = useRollupValues(
     workspaceId,
     props.dataSourceId,
     serverRollups,
@@ -249,6 +251,39 @@ export function DatabaseCalendar(props: {
     badgeColumns.length === 0
       ? []
       : shownBadgeColumns(row, badgeColumns, { relationLabels, rollups, formulaValues: formulaValues?.get(row.id), formulaErrors: formulas?.errors })
+  // 카드에서 속성 고치기(DP-1) — 보드 · 갤러리와 같은 훅 · 같은 팝오버(레코드)다. 팝오버로 고치는 컬럼은 뷰의 보이는 컬럼에서 제목만 뺀 것이다(배치 기준
+  // 날짜 속성도 든다 — 고치면 카드가 다른 칸 · 다른 달로 가고, 열린 행은 여기가 들고 있어 팝오버는 닫히지 않는다). 레코드에서 값이 바뀌면 카드가 바로 바뀐다
+  const editColumns = useMemo(() => (props.columns ?? []).filter((c) => c.type !== 'title'), [props.columns])
+  const cardEdit = useCardEdit({
+    columns: editColumns,
+    tableProps: {
+      workspaceId,
+      viewId,
+      dataSourceId: props.dataSourceId,
+      access,
+      viewAccess: access,
+      relationLabels,
+      relationIcons,
+      peopleNames,
+      rollupValues: rollups,
+      formulaPlan: props.formulaPlan,
+      search: props.search ?? null,
+    },
+    onRowChange: (row) => {
+      const shown = rows.find((r) => r.id === row.id)
+      // 서버가 준 행으로 갈아 끼운다 — 늦게 온(버전이 낮은) 응답은 버린다. 낙관적인 값 · 서버의 답 · 되돌림 모두 이 길이다
+      setRows((current) => current.map((r) => (r.id === row.id && notOlder(row.version, r.version) ? row : r)))
+      // 버전이 그대로면 낙관적인 값이거나 되돌림이다 — 서버의 값은 아직 바뀌지 않았으니 묻지 않는다
+      if (shown?.version === row.version) return
+      if (badgeColumns.some((c) => c.type === 'rollup')) refreshRollups([row.id])
+    },
+    onOutOfView: () => setNotice(EDITED_OUT_OF_VIEW_NOTICE),
+    onLateFailure: (rowId, revert, message) => {
+      setRows((current) => current.map((r) => (r.id === rowId ? revert(r) : r)))
+      setError(message)
+    },
+  })
+  const canEditCard = (row: RowJson): boolean => showsCardEdit({ canEditContent: access.canEditContent, locked: row.locked, columns: editColumns })
   useEffect(() => {
     if (editing !== null) titleInputRef.current?.focus()
   }, [editing?.rowId]) // eslint-disable-line react-hooks/exhaustive-deps -- 새 행이 설 때만 포커스를 준다
@@ -636,6 +671,8 @@ export function DatabaseCalendar(props: {
                 const row = rowById.get(p.id)!
                 const isEditing = editing !== null && editing.rowId === row.id
                 const badges = badgesOf.get(row.id)!
+                // 연필(DP-1) — 여러 날에 걸친 막대는 첫 조각에만 · 제목을 고치는 중에는 없다
+                const canPencil = !isEditing && !p.continuesBefore && canEditCard(row)
                 return (
                   <div
                     key={`${week[0]}-${p.id}`}
@@ -650,7 +687,7 @@ export function DatabaseCalendar(props: {
                       e.preventDefault()
                       e.stopPropagation()
                     }}
-                    className={`absolute flex flex-col overflow-hidden border border-neutral-200 bg-white px-1.5 text-xs shadow-sm dark:border-neutral-700 dark:bg-neutral-950 ${
+                    className={`group/event absolute flex flex-col [container-type:inline-size] overflow-hidden border border-neutral-200 bg-white px-1.5 text-xs shadow-sm dark:border-neutral-700 dark:bg-neutral-950 ${
                       p.continuesBefore ? 'rounded-l-none' : 'rounded-l'
                     } ${p.continuesAfter ? 'rounded-r-none' : 'rounded-r'} ${access.canEditContent ? 'cursor-grab' : ''} ${
                       draggingId === row.id ? 'opacity-40' : ''
@@ -664,7 +701,12 @@ export function DatabaseCalendar(props: {
                     }}
                   >
                     {/* 제목 줄 — 속성이 없을 때의 막대 한 줄과 같은 높이 · 같은 정렬이다 */}
-                    <div data-testid="db-cal-event-head" className="flex h-[17px] w-full shrink-0 items-center">
+                    <div
+                      data-testid="db-cal-event-head"
+                      // 연필이 설 때(마우스를 올리거나 포커스가 들면) 제목 끝을 연필 자리만큼 비운다 — 제목을 가리지 않는다(높이는 그대로).
+                      // 카드가 80px 보다 좁으면(폰의 한 칸 · 컬럼 안) 연필을 세우지 않는다 — 자리가 제목을 다 먹는다. 카드를 누르면 행이 열려 거기서 고친다
+                      className={`flex h-[17px] w-full shrink-0 items-center ${canPencil ? '@min-[80px]:group-hover/event:pr-7 @min-[80px]:group-focus-within/event:pr-7 @min-[80px]:touch:pr-7' : ''}`}
+                    >
                     {isEditing ? (
                       <input
                         ref={titleInputRef}
@@ -703,6 +745,16 @@ export function DatabaseCalendar(props: {
                       />
                     )}
                     </div>
+                    {/* 연필(DP-1) — 카드의 오른쪽 위 · 끝을 늘이는 손잡이(6px) 안쪽에 둔다. 카드 안에 떠 있어 높이가 바뀌지 않고, 누르기는 막대의 끌기로 번지지 않는다 */}
+                    {canPencil && (
+                      <span className="absolute top-px right-2 z-10 hidden @min-[80px]:block" onPointerDown={(e) => e.stopPropagation()}>
+                        <CardEditButton
+                          title={row.title || UNTITLED}
+                          onOpen={(anchor) => cardEdit.open(row, anchor)}
+                          className="h-[15px] rounded border border-neutral-200 bg-white px-1 text-[11px] leading-[13px] text-neutral-500 opacity-0 hover:bg-neutral-50 focus:opacity-100 group-hover/event:opacity-100 group-focus-within/event:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
+                        />
+                      </span>
+                    )}
                     {/* 가장자리 손잡이(C-4) — 첫 조각의 왼쪽 · 마지막 조각의 오른쪽(주를 넘어 이어진 쪽에는 없다) */}
                     {access.canEditContent && !isEditing && !p.continuesBefore && (
                       <span
@@ -757,6 +809,7 @@ export function DatabaseCalendar(props: {
         })}
       </div>
 
+      {cardEdit.node}
       {rows.length === 0 && props.search ? <SearchEmpty search={props.search} /> : null}
       {props.truncated && (
         <p role="status" data-testid="db-cal-truncated" className="text-sm text-amber-700 dark:text-amber-300">

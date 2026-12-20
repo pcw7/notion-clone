@@ -277,6 +277,15 @@ test('⑧ ★ 타임라인 — 처음 창 · 막대 색의 재료 · 설정은 �
   assert.deepEqual(out.colorProperties, [{ id: 'p_stage', name: '단계', options: [{ id: 'o1', color: 'blue' }] }])
   assert.deepEqual(out.dateProperties, [{ id: 'p_due', name: '마감' }])
   assert.deepEqual([out.canEditStructure, out.canEditContent], [true, true])
+  // 막대의 속성(DP-1) — 캘린더의 카드와 같은 재료 · 같은 권한(원본의 것)
+  const calendar = calendarJson('ws1', windowView as never, windowScreen as never)!
+  assert.deepEqual(out.columns, calendar.columns, '보이는 속성은 캘린더의 카드와 같다')
+  assert.ok(!out.columns.some((c) => c.propertyId === 'p_hidden'))
+  assert.deepEqual(
+    [out.relationLabels, out.relationIcons, out.peopleNames, out.rollupValues, out.formulaPlan],
+    [calendar.relationLabels, calendar.relationIcons, calendar.peopleNames, calendar.rollupValues, calendar.formulaPlan],
+  )
+  assert.deepEqual(out.access, calendar.access)
   const mirrored = { ...windowScreen, access: { canEditStructure: false, canEditContent: true }, contentAccess: { canEditStructure: true, canEditContent: false } }
   const other = timelineJson('ws1', windowView as never, mirrored as never)!
   assert.deepEqual([other.canEditStructure, other.canEditContent], [false, false], '서로의 것을 쓰지 않는다')

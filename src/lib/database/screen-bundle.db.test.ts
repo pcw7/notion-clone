@@ -568,7 +568,7 @@ describe('⑩ 캘린더 · 타임라인 · 차트 · 지도 (IB-5b)', () => {
 
     const line = await contentOf(fx.owner, id, w.views.timeline)
     const drawnLine = await drawnBy(id, w.views.timeline)
-    assert.deepEqual(line.timeline, timelineJson(fx.workspaceId, drawnLine.view, drawnLine.screen))
+    assert.deepEqual(still(line.timeline as never), still(timelineJson(fx.workspaceId, drawnLine.view, drawnLine.screen) as never))
     const chart = await contentOf(fx.owner, id, w.views.chart)
     const drawnChart = await drawnBy(id, w.views.chart)
     assert.deepEqual(chart.chart, chartJson(fx.workspaceId, drawnChart.view, drawnChart.screen))
@@ -584,6 +584,35 @@ describe('⑩ 캘린더 · 타임라인 · 차트 · 지도 (IB-5b)', () => {
       assert.deepEqual(b.toolbar, toolbarJson(fx.workspaceId, drawn.view, drawn.screen, null), `도구줄 ${b.shape}`)
     }
     assert.deepEqual([cal.toolbar.calendar?.view_range, chart.toolbar.chart !== undefined, map.toolbar.map !== undefined], ['month', true, true])
+  })
+
+  test('★ 타임라인 막대의 속성(DP-1) — 첫 창의 행에 든 관계 이름 · 사람 이름 · rollup · 수식 계획이 실린다 · 화면과 같다 · 못 보는 이름은 가려진다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await datedWorld()
+    const id = w.projects.databaseId
+    // 첫 행(2026-12-10 ~ 14)이 첫 창에 들어오게 — 넓은 창으로
+    unwrap(await updateView(fx.owner.ctx, w.views.timeline, { timeline: { zoom: 'year' } }))
+    const line = (await contentOf(fx.owner, id, w.views.timeline)).timeline as unknown as ReturnType<typeof timelineJson> & object
+    const drawn = await drawnBy(id, w.views.timeline)
+    const same = timelineJson(fx.workspaceId, drawn.view, drawn.screen)!
+    const still = ({ formulaPlan, ...rest }: Record<string, unknown>) => ({ ...rest, sources: (formulaPlan as { sources: unknown } | null)?.sources })
+    assert.deepEqual(still(line as never), still(same as never), '묶음에 실린 값이 화면과 같다')
+    assert.ok(line.rows.some((r) => r.id === w.rows[0]), '첫 창에 첫 행이 있다')
+    assert.ok([w.stage.propertyId, w.who.propertyId, w.sum.propertyId].every((p) => line.columns.some((c) => c.propertyId === p)), '보이는 컬럼')
+    assert.equal(line.relationLabels[w.secretTask], '비밀 작업', '관계 이름')
+    assert.ok(Object.values(line.peopleNames).length === 1 && line.peopleNames[fx.owner.userId] !== undefined, '사람 이름')
+    assert.ok(line.rollupValues.values[w.rows[0]!]?.[w.sum.propertyId] !== undefined, 'rollup 값')
+    assert.ok(line.formulaPlan !== null, '수식 계획')
+    assert.equal(line.access.canEditContent, true)
+
+    // 볼 수만 있는 사람 — 연필이 닫히고 볼 수 없는 대상의 이름은 새지 않는다
+    await onlyOtherSees(id, null)
+    await onlyOtherSees(w.tasks.databaseId, null)
+    assert.equal((await grantAccess(fx.owner.ctx, id, { type: 'user', id: other.userId }, 'view')).ok, true)
+    const seen = await contentOf(other, id, w.views.timeline)
+    const timeline = seen.timeline as unknown as { access: { canEditContent: boolean }; relationLabels: object }
+    assert.deepEqual([timeline.access.canEditContent, timeline.relationLabels], [false, { [w.secretTask]: null }])
+    assert.ok(!JSON.stringify(seen).includes('비밀 작업'))
   })
 
   test('★ 캘린더의 달 · 주 — 청한 것의 행 · 달마다 새로 선다(contentKey) · 날짜의 모양이 아니면 없는 것과 같다', async (t) => {

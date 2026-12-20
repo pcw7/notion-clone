@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 카드에서 속성 고치기(EC-1 · F-04-03 · F-04-05 · 정본 [보강 EC-1]) — 보드 · 갤러리 카드의 연필이 여는 팝오버
+ * 카드에서 속성 고치기(EC-1 · F-04-03 · F-04-05 · 정본 [보강 EC-1]) — 보드 · 갤러리 카드의 연필이 여는 팝오버 (캘린더의 카드 · 타임라인의 줄도 같다 — DP-1)
  *
  * 새 편집기가 아니다 — 행 페이지의 속성 묶음이 모든 종류의 칸을 고치는 그 **레코드**(`DatabaseTable variant="record"` · 한 행 · 이름이 위)를
  * 카드 곁에 띄운다. 저장 · 권한 · 옵션 만들기 · 관계 고르개 · 사람 고르개 · 키보드가 그대로 온다. 이 파일은 `next/dynamic` 으로 첫 사용에만
@@ -58,9 +58,11 @@ export function CardEditPopover({
 
   const cardOf = () => {
     if (anchor !== null && anchor.isConnected) return anchor
-    // 이 팝오버 안의 레코드 행(`tr[data-row-id]`)이 아니라 카드만 — 카드가 사라졌을 때 자기 자신에게 붙지 않게
+    // 이 팝오버 안의 레코드 행(`tr[data-row-id]`)이 아니라 카드만 — 카드가 사라졌을 때 자기 자신에게 붙지 않게. 캘린더의 막대(날짜를 고쳐 다른 칸으로 갔다 ·
+    // 여러 주에 걸치면 첫 조각)와 타임라인의 왼쪽 표 줄(DP-1)도 카드다
+    const id = CSS.escape(row.id)
     return document.querySelector<HTMLElement>(
-      `[data-testid="db-board-card"][data-row-id="${CSS.escape(row.id)}"], [data-testid="db-gallery-card"][data-row-id="${CSS.escape(row.id)}"]`,
+      ['db-board-card', 'db-gallery-card', 'db-cal-event', 'timeline-table-row'].map((testId) => `[data-testid="${testId}"][data-row-id="${id}"]`).join(', '),
     )
   }
 
