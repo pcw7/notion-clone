@@ -149,6 +149,7 @@ async function openSigned(url: string, now?: Date): Promise<Response> {
 /** 8x8 PNG(머리만 PNG 면 앱이 받는다 — 바이트 머리로 가린다). */
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 8, 0, 0, 0, 8, 8, 2, 0, 0, 0])
 const TEXT = new TextEncoder().encode('그냥 글자\n')
+const WAV = new TextEncoder().encode('RIFF$\0\0\0WAVEfmt ')
 
 async function workspace(name: string) {
   const ws = await createBareWorkspace(name)
@@ -378,6 +379,18 @@ describe('공개 API 의 파일 올리기 (API-7)', () => {
     assertError(await append(member, page.id, image(text)), 400, 'validation_error', /should be an image file, instead was a file of type "text\/plain"/)
     assert.equal((await sessionRow(text)).attached_at, null, '거부된 쓰기는 붙인 표시도 되돌린다')
     assert.equal((await append(member, page.id, { children: [{ type: 'file', file: { file_upload: { id: text } } }] })).status, 200, '파일 블록은 받는다')
+
+    // 오디오(AU-1) — 다른 이름으로 말해도 받고 블록으로 읽힌다 · 소리가 아닌 파일은 오디오 블록에 붙지 않는다
+    const wav = await uploaded(member, WAV, { filename: '녹음.wav', content_type: 'audio/x-wav' })
+    const audio = (id: string) => ({ children: [{ type: 'audio', audio: { file_upload: { id }, caption: [{ text: { content: '회의' } }] } }] })
+    const added = await append(member, page.id, audio(wav))
+    assert.equal(added.status, 200, JSON.stringify(added.body))
+    assert.equal(dig(added.body, 'results', 0, 'type'), 'audio')
+    assert.match(String(dig(added.body, 'results', 0, 'audio', 'file', 'url')), new RegExp(`/api/files/${String(dig(await fileRow(wav), 'id'))}`))
+    assert.equal(dig(await fileRow(wav), 'mime'), 'audio/wav')
+    assertError(await append(member, page.id, audio(text)), 400, 'validation_error', /should be an audio file, instead was a file of type "text\/plain"/)
+    const fakeAudio = String(dig((await createUpload(member, { filename: '가짜.mp3' })).body, 'id'))
+    assertError(await send(member, fakeAudio, TEXT), 400, 'validation_error', /file content is not audio\/mpeg/)
 
     // 잠긴 페이지 — 400 · 붙인 표시도 되돌린다
     const fresh = await uploaded(member)

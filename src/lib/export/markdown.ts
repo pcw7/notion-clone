@@ -49,6 +49,7 @@ import { codeCaptionRuns, codeLanguageOf, fencedCode } from '../block/code.ts'
 import { imageAltText, readImageSource, type ImageSource } from '../block/image.ts'
 import { FILE_TYPE, externalFileName, readFileSource, type FileSource } from '../block/file-block.ts'
 import { VIDEO_TYPE } from '../block/video-block.ts'
+import { AUDIO_TYPE } from '../block/audio-block.ts'
 import { BOOKMARK_TYPE, bookmarkTitle, readBookmarkUrl } from '../block/bookmark-block.ts'
 import { EMBED_TYPE, readEmbedUrl } from '../block/embed-block.ts'
 import { TOC_TYPE, headingsOfBlocks, tocEntries, type TocEntry } from '../block/toc.ts'
@@ -868,9 +869,10 @@ function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
       if (image.kind === 'omitted') return gapLines(image.note)
       return [`![${escapeText(image.value.alt)}](${linkDestination(image.value.href)})`]
     }
-    // 비디오(F-2) — 마크다운에는 비디오가 없어 파일과 같은 링크로(정본 §3.4 [보강 F-2] ⑤)
+    // 비디오(F-2) · 오디오(AU-1) — 마크다운에는 둘 다 없어 파일과 같은 링크로(정본 §3.4 [보강 F-2] ⑤ · [보강 AU-1] ⑥)
     case FILE_TYPE:
-    case VIDEO_TYPE: {
+    case VIDEO_TYPE:
+    case AUDIO_TYPE: {
       // 파일 블록(F-1a · 정본 §3.4 [보강 F-1] ⑥) — `[이름](주소)`. 올린 파일은 `links.file` 이 첨부의 자리를 준다(없으면 뺀다) ·
       // 바깥 주소는 그대로. 출처가 없는 빈 블록은 잃은 것이 없다.
       const file = resolveFileBlock(block, links, losses)

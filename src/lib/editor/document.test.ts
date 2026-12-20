@@ -92,9 +92,19 @@ describe('validateDoc', () => {
     assert.match(issues[0].message, /그 페이지의 문서에 속합니다/)
   })
 
+  test('오디오(AU-1) — 출처 · 캡션은 파일 · 비디오와 같은 규칙 · 자식은 받지 않는다', () => {
+    const audio = (properties: Record<string, unknown>, children: EditorBlock[] = []) =>
+      validateDoc({ blocks: [{ id: id(), type: 'audio', title: [], properties, children }] })
+    assert.deepEqual(audio({}), [])
+    assert.deepEqual(audio({ source: { type: 'external', url: 'https://example.com/a.mp3' }, caption: [textRun('녹음')] }), [])
+    assert.deepEqual(audio({ source: { type: 'file', file_id: id() } }), [])
+    assert.ok(audio({ source: { type: 'external', url: 'javascript:alert(1)' } }).length > 0)
+    assert.ok(audio({}, [block('paragraph', '자식')]).length > 0)
+  })
+
   test('모르는 타입은 오류가 아니다 — unsupported 로 보존한다', () => {
     const issues = validateDoc({
-      blocks: [{ id: id(), type: 'audio' as BlockType, title: [] }],
+      blocks: [{ id: id(), type: 'pdf' as BlockType, title: [] }],
     })
     assert.deepEqual(issues, [])
   })
@@ -149,8 +159,8 @@ describe('rowsToDoc', () => {
   test('모르는 타입의 행은 unsupported 로 읽는다', () => {
     const pageId = id()
     const doc = rowsToDoc(pageId, [
-      // 비디오는 F-2 에서 섰다 — 오디오(P2)는 아직 없다
-      row({ id: id(), parent_id: pageId, order_key: 'a0', type: 'audio' }),
+      // 비디오는 F-2 · 오디오는 AU-1 에서 섰다 — PDF 는 아직 없다
+      row({ id: id(), parent_id: pageId, order_key: 'a0', type: 'pdf' }),
     ])
     assert.equal(doc.blocks[0].type, UNSUPPORTED_TYPE)
   })
@@ -220,11 +230,11 @@ describe('projectDocument', () => {
     const pageId = id()
     const original = { some: 'payload', nested: { a: 1 } }
     const { blocks } = projectDocument(pageId, [], {
-      blocks: [{ id: id(), type: 'audio' as BlockType, title: [], properties: original }],
+      blocks: [{ id: id(), type: 'pdf' as BlockType, title: [], properties: original }],
     })
 
     assert.equal(blocks[0].type, UNSUPPORTED_TYPE)
-    assert.equal(blocks[0].properties.original_type, 'audio')
+    assert.equal(blocks[0].properties.original_type, 'pdf')
     assert.deepEqual(blocks[0].properties.original_properties, original)
   })
 

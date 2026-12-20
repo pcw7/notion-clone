@@ -20,6 +20,7 @@ import { readTitle } from '../block/page.ts'
 import { pageIconOfFormat, readPageIcon } from '../block/page-icon.ts'
 import { coverFileId, pageCoverOfFormat } from '../block/page-cover.ts'
 import { customEmojiIdOfRun } from '../contracts/rich-text.ts'
+import { AUDIO_TYPE, readAudioSource } from '../block/audio-block.ts'
 import { readImageSource } from '../block/image.ts'
 import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
 import { VIDEO_TYPE, readVideoSource } from '../block/video-block.ts'
@@ -33,8 +34,8 @@ import { SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from '../block/synced-block.ts'
 import { openablePagesIn, resolvePublicPageIn, webExposureIn, type PublicTarget } from './public-access.ts'
 import type { AiCrawler, RobotsDirective } from './public-token.ts'
 
-/** 공개 파일의 종류 — 본문의 이미지 블록 · 페이지의 이미지 아이콘 · 본문의 파일 블록(F-1a — 내려받기로만 연다) · 비디오 · 페이지의 올린 이미지 커버(PC-4). */
-export const PUBLIC_FILE_KINDS = ['image', 'icon', 'file', 'video', 'cover', 'card'] as const
+/** 공개 파일의 종류 — 본문의 이미지 블록 · 페이지의 이미지 아이콘 · 본문의 파일 블록(F-1a — 내려받기로만 연다) · 비디오 · 오디오(AU-1) · 페이지의 올린 이미지 커버(PC-4). */
+export const PUBLIC_FILE_KINDS = ['image', 'icon', 'file', 'video', 'audio', 'cover', 'card'] as const
 export type PublicFileKind = (typeof PUBLIC_FILE_KINDS)[number]
 
 export function isPublicFileKind(value: string): value is PublicFileKind {
@@ -54,15 +55,18 @@ export type PublicFile = {
 
 type BlockRow = { id: string; type: string; ancestor_path: string[]; properties: Record<string, unknown> | null; format: Record<string, unknown> | null }
 
-/** 바이트 없이 — 열린 파일의 행(R2-2: S3 드라이버면 바이트를 읽지 않고 서명 URL 로 302 한다). */
-export type PublicFileRef = Omit<PublicFile, 'bytes'> & { readonly storageKey: string }
+/**
+ * 바이트 없이 — 열린 파일의 행(R2-2: S3 드라이버면 바이트를 읽지 않고 서명 URL 로 302 한다). `checksum` 은 응답의 ETag 다(AU-1 — 공개 주소는 블록
+ * id 라 가리키는 파일이 바뀔 수 있다. 부분 요청의 조각이 섞이지 않게 한다).
+ */
+export type PublicFileRef = Omit<PublicFile, 'bytes'> & { readonly storageKey: string; readonly checksum: string | null }
 
 async function readBytesOf(ref: PublicFileRef | null): Promise<PublicFile | null> {
   if (ref === null) return null
   // 바이트는 스냅샷 밖에서 읽는다 — 파일은 id 로 불변이다(내용을 바꾸면 새 파일이다)
   const bytes = await fileStorage().read(ref.storageKey)
   if (bytes === null) return null
-  const { storageKey: _storageKey, ...rest } = ref
+  const { storageKey: _storageKey, checksum: _checksum, ...rest } = ref
   return { ...rest, bytes }
 }
 
@@ -138,7 +142,9 @@ export async function findPublicBlockFile(token: string, blockId: string, kind: 
             ? readFileSource(block.properties)
             : kind === 'video' && block.type === VIDEO_TYPE
               ? readVideoSource(block.properties)
-              : null
+              : kind === 'audio' && block.type === AUDIO_TYPE
+                ? readAudioSource(block.properties)
+                : null
       pageId = await ownerPageOf(tx, block.ancestor_path)
       fileId = source?.kind === 'file' ? source.fileId : null
     }
@@ -148,14 +154,18 @@ export async function findPublicBlockFile(token: string, blockId: string, kind: 
       : await bodyPageOpensIn(tx, root, block.ancestor_path, pageId)
     if (!opens) return null
 
-    const file = await tx.queryMaybe<{ storage_key: string; mime: string; size_bytes: string; original_name: string | null }>(
-      `SELECT storage_key, mime, size_bytes, original_name FROM file WHERE id = $1 AND workspace_id = $2`,
+    const file = await tx.queryMaybe<{ storage_key: string; mime: string; size_bytes: string; original_name: string | null; checksum: string | null }>(
+      `SELECT storage_key, mime, size_bytes, original_name, checksum FROM file WHERE id = $1 AND workspace_id = $2`,
       [fileId, root.workspaceId],
     )
     return file === null ? null : { file, robots: root.robots, aiCrawler: root.aiCrawler }
   })
   if (found === null) return null
-  return { storageKey: found.file.storage_key, mime: found.file.mime, sizeBytes: Number(found.file.size_bytes), originalName: found.file.original_name, robots: found.robots, aiCrawler: found.aiCrawler }
+  const { file } = found
+  return {
+    storageKey: file.storage_key, mime: file.mime, sizeBytes: Number(file.size_bytes), originalName: file.original_name, checksum: file.checksum,
+    robots: found.robots, aiCrawler: found.aiCrawler,
+  }
 }
 
 /**
@@ -192,15 +202,19 @@ export async function findPublicEmojiFile(token: string, blockId: string, emojiI
       : await bodyPageOpensIn(tx, root, block.ancestor_path, pageId)
     if (!opens) return null
 
-    const file = await tx.queryMaybe<{ storage_key: string; mime: string; size_bytes: string }>(
-      `SELECT f.storage_key, f.mime, f.size_bytes FROM custom_emoji e JOIN file f ON f.id = e.file_id AND f.workspace_id = e.workspace_id
+    const file = await tx.queryMaybe<{ storage_key: string; mime: string; size_bytes: string; checksum: string | null }>(
+      `SELECT f.storage_key, f.mime, f.size_bytes, f.checksum FROM custom_emoji e JOIN file f ON f.id = e.file_id AND f.workspace_id = e.workspace_id
         WHERE e.id = $1 AND e.workspace_id = $2 AND e.deleted_at IS NULL`,
       [wanted, root.workspaceId],
     )
     return file === null ? null : { file, robots: root.robots, aiCrawler: root.aiCrawler }
   })
   if (found === null) return null
-  return { storageKey: found.file.storage_key, mime: found.file.mime, sizeBytes: Number(found.file.size_bytes), originalName: null, robots: found.robots, aiCrawler: found.aiCrawler }
+  const { file } = found
+  return {
+    storageKey: file.storage_key, mime: file.mime, sizeBytes: Number(file.size_bytes), originalName: null, checksum: file.checksum,
+    robots: found.robots, aiCrawler: found.aiCrawler,
+  }
 }
 
 /**

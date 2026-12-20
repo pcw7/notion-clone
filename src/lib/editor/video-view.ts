@@ -1,8 +1,8 @@
 /**
  * 비디오 블록 노드 뷰 — F-01-15 P1 (32번 트랙 F-2 · 정본 §3.4 [보강 F-2] ④)
  *
- * 이미지 노드 뷰(`image-view.ts`)를 본뜬다 — 틀 · 폭 손잡이 · 정렬 단추 · 빈 상태(올리기 · 주소) · 올리는 중(진행률 · 취소 · 다시 올리기) · 실패.
- * 다른 것:
+ * 이미지 노드 뷰(`image-view.ts`)를 본뜬다 — 틀 · 폭 손잡이 · 정렬 단추. 빈 상태(올리기 · 주소) · 올리는 중(진행률 · 취소 · 다시 올리기) · 실패는
+ * 파일 · 오디오와 함께 쓰는 몸통이다(`source-view.ts`). 다른 것:
  *
  *   · `<img>` 대신 `<video controls preload="metadata">` — 폭 · 정렬은 이미지의 `format` 키 그대로(`readImageLayout` · `setImageLayoutCommand` 가
  *     이미지와 비디오를 함께 받는다).
@@ -12,7 +12,6 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import {
@@ -22,146 +21,37 @@ import {
   readCaption,
   readImageLayout,
   steppedImageWidth,
-  withImageSource,
   type ImageAlign,
   type ImageHandleSide,
 } from '../block/image.ts'
-import { VIDEO_TYPE, isSafeVideoUrl, readVideoSource, type VideoSource } from '../block/video-block.ts'
+import { VIDEO_TYPE, readVideoSource, type VideoSource } from '../block/video-block.ts'
 import { ALLOWED_VIDEO_MIME } from '../file/limits.ts'
-import type { UploadOutcome } from '../file/upload-client.ts'
 import { setImageLayoutCommand } from './image-block.ts'
-import { takeQueuedUpload } from './image-drop.ts'
-import { containerAt } from './pm-blocks.ts'
+import { containerIdAt, element, smallButton, sourceView, type UploadSource } from './source-view.ts'
 
 export type VideoViewDeps = {
   readonly workspaceId: string
   /** 비디오를 올리고(`kind='video'`) `file.id` 를 돌려준다. 실패도 값으로 온다. */
-  readonly uploadVideo: (file: File, onProgress: (fraction: number) => void, signal?: AbortSignal) => Promise<UploadOutcome>
+  readonly uploadVideo: UploadSource
   /** 캡션 입력을 연다 — 편집기 밖의 입력칸. 읽기 전용 편집기는 아무것도 하지 않는다. */
   readonly openVideoCaption: (blockId: string) => void
 }
 
 const ALIGN_LABEL: Readonly<Record<ImageAlign, string>> = { left: '왼쪽', center: '가운데', right: '오른쪽' }
 
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
-}
-
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag)
-  el.className = className
-  if (text !== undefined) el.textContent = text
-  return el
-}
-
 /** 껍데기(`lazy-block-views.ts`)가 만든 `figure` 에 그린다 — 이 파일은 비디오 블록이 처음 그려질 때 받는다. */
 export function mountVideo(dom: HTMLElement, node: PmNode, view: EditorView, getPos: () => number | undefined, deps: VideoViewDeps): Omit<NodeView, 'dom'> {
-  const controls = element('div', 'blk-video-controls')
   let current = node
-  let uploading = false
-  let failure = ''
-  let retryFile: File | null = null
-  let controller: AbortController | null = null
-
-  // ── 문서에 쓰기 ─────────────────────────────────────────────────────
-  const setSource = (source: VideoSource | null): boolean => {
-    if (!view.editable) return false
-    const pos = getPos()
-    if (pos === undefined) return false
-    const node = view.state.doc.nodeAt(pos)
-    if (!node || node.type.name !== VIDEO_TYPE) return false
-    const props = withImageSource(node.attrs.props as Record<string, unknown>, source)
-    view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, props }))
-    return true
-  }
-  const notWritten = (): void => {
-    failure = view.editable ? '비디오를 넣지 못했습니다 — 블록이 바뀌었습니다.' : '읽기 전용이라 비디오를 넣지 못했습니다.'
-    render()
-  }
-
-  // ── 올리기 ──────────────────────────────────────────────────────────
-  const picker = document.createElement('input')
-  picker.type = 'file'
-  picker.accept = ALLOWED_VIDEO_MIME.join(',')
-  picker.className = 'blk-video-file'
-  picker.hidden = true
-  const progress = element('progress', 'blk-video-progress')
-  progress.max = 1
-  progress.value = 0
-  const startUpload = async (file: File): Promise<void> => {
-    uploading = true
-    failure = ''
-    retryFile = null
-    progress.value = 0
-    progress.textContent = '0%'
-    const mine = new AbortController()
-    controller = mine
-    render()
-    const result = await deps.uploadVideo(
-      file,
-      (fraction) => {
-        progress.value = fraction
-        progress.textContent = `${Math.round(fraction * 100)}%`
-      },
-      mine.signal,
-    )
-    if (controller === mine) controller = null
-    uploading = false
-    if (result.ok) {
-      if (!setSource({ kind: 'file', fileId: result.fileId })) notWritten()
-      return
-    }
-    failure = result.cancelled === true ? '' : result.message
-    retryFile = result.retryable === true ? file : null
-    render()
-  }
-  picker.addEventListener('change', () => {
-    const file = picker.files?.[0]
-    picker.value = ''
-    if (file) void startUpload(file)
-  })
-  const queued = (): File | null => {
-    const pos = getPos()
-    if (pos === undefined) return null
-    const info = containerAt(view.state.doc.resolve(pos))
-    return info === null ? null : takeQueuedUpload(view, info.id)
-  }
-
-  // ── 그리기 ──────────────────────────────────────────────────────────
-  const renderEmpty = (): void => {
-    const pick = element('button', 'blk-video-pick', '비디오 올리기')
-    pick.type = 'button'
-    pick.setAttribute('data-testid', 'video-pick')
-    pick.addEventListener('click', () => {
-      if (view.editable) picker.click()
-    })
-    const form = element('form', 'blk-video-url')
-    const input = element('input', 'blk-video-url-input')
-    input.type = 'url'
-    input.placeholder = '비디오 주소 붙여넣기(mp4 · webm)'
-    input.setAttribute('aria-label', '비디오 주소')
-    const add = element('button', 'blk-video-url-add', '추가')
-    add.type = 'submit'
-    form.addEventListener('submit', (event) => {
-      event.preventDefault()
-      const url = input.value.trim()
-      if (!isSafeVideoUrl(url)) {
-        failure = 'http 또는 https 로 시작하는 주소만 넣을 수 있습니다.'
-        render()
-        return
-      }
-      if (!setSource({ kind: 'external', url })) notWritten()
-    })
-    form.append(input, add)
-    controls.append(pick, form)
-  }
+  const slot = sourceView(
+    {
+      name: 'video', type: VIDEO_TYPE, label: '비디오', object: '비디오를', urlPlaceholder: '비디오 주소 붙여넣기(mp4 · webm)',
+      accept: ALLOWED_VIDEO_MIME.join(','), upload: deps.uploadVideo,
+    },
+    view,
+    getPos,
+    () => render(),
+  )
+  const { controls, picker } = slot
 
   /** 폭 손잡이 — 이미지의 것과 같은 규칙(`image-view.ts` · 정본 [보강 10n-63] ④): 끄는 동안은 CSS 변수로만 · 놓을 때 한 번 쓴다 · 키 · 두 번 누르기. */
   const resizeHandle = (side: ImageHandleSide, frame: HTMLElement): HTMLElement => {
@@ -271,77 +161,44 @@ export function mountVideo(dom: HTMLElement, node: PmNode, view: EditorView, get
     }
     if (source !== null && layout.align !== 'left') dom.dataset.align = layout.align
     else delete dom.dataset.align
-    if (uploading) {
+    if (slot.uploading()) {
       dom.dataset.state = 'uploading'
-      const cancel = element('button', 'blk-video-upload-cancel', '취소')
-      cancel.type = 'button'
-      cancel.setAttribute('data-testid', 'video-upload-cancel')
-      cancel.addEventListener('mousedown', (event) => event.preventDefault())
-      cancel.addEventListener('click', () => controller?.abort())
-      controls.append(element('span', 'blk-video-status', '올리는 중'), progress, cancel)
+      slot.drawUploading()
     } else if (source !== null) {
       dom.dataset.state = 'ready'
       const caption = readCaption(props)
       renderVideo(source, caption)
-      const captionButton = element('button', 'blk-video-caption-open', caption === '' ? '캡션 추가' : '캡션 고치기')
-      captionButton.type = 'button'
-      captionButton.setAttribute('data-testid', 'video-caption-open')
-      captionButton.setAttribute('data-code-ui', 'video_caption')
-      captionButton.addEventListener('mousedown', (event) => event.preventDefault())
-      captionButton.addEventListener('click', () => {
-        if (!view.editable) return
-        const id = containerIdAt(view, getPos)
-        if (id !== '') deps.openVideoCaption(id)
-      })
-      controls.append(captionButton)
+      slot.drawCaptionButton(caption, deps.openVideoCaption)
       const alignGroup = element('span', 'blk-video-align')
       alignGroup.setAttribute('role', 'group')
       alignGroup.setAttribute('aria-label', '비디오 정렬')
       for (const align of IMAGE_ALIGNS) {
-        const button = element('button', 'blk-video-align-button', ALIGN_LABEL[align])
-        button.type = 'button'
-        button.setAttribute('data-testid', `video-align-${align}`)
-        button.setAttribute('aria-pressed', String(layout.align === align))
-        button.addEventListener('mousedown', (event) => event.preventDefault())
-        button.addEventListener('click', () => {
+        const button = smallButton('blk-video-align-button', `video-align-${align}`, ALIGN_LABEL[align], () => {
           if (!view.editable) return
           const id = containerIdAt(view, getPos)
           if (id !== '') setImageLayoutCommand(id, { align })(view.state, view.dispatch.bind(view))
         })
+        button.setAttribute('aria-pressed', String(layout.align === align))
         alignGroup.append(button)
       }
       controls.append(alignGroup)
     } else {
       dom.dataset.state = 'empty'
-      renderEmpty()
+      slot.drawEmpty()
     }
-    if (failure !== '') {
-      const box = element('div', 'blk-video-failure', failure)
-      box.setAttribute('role', 'alert')
-      const again = retryFile
-      if (again !== null && view.editable) {
-        const retry = element('button', 'blk-video-upload-retry', '다시 올리기')
-        retry.type = 'button'
-        retry.setAttribute('data-testid', 'video-upload-retry')
-        retry.addEventListener('mousedown', (event) => event.preventDefault())
-        retry.addEventListener('click', () => void startUpload(again))
-        box.append(' ', retry)
-      }
-      controls.append(box)
-    }
+    slot.drawFailure()
     if (controls.childElementCount > 0) dom.append(controls)
     dom.append(picker)
   }
 
   render()
-  const pending = queued()
-  if (pending !== null) void startUpload(pending)
+  slot.takeQueued()
 
   return {
     update: (updated) => {
       if (updated.type.name !== VIDEO_TYPE) return false
       current = updated
-      if (readVideoSource(updated.attrs.props) !== null) failure = ''
+      if (readVideoSource(updated.attrs.props) !== null) slot.clearFailure()
       render()
       return true
     },

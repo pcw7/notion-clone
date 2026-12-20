@@ -24,7 +24,7 @@ import { readBodyYDoc } from '../collab/ydoc.ts'
 import type { Tx } from '../db/tx.ts'
 import { rowsToDoc, type EditorBlock, type EditorDoc } from '../editor/document.ts'
 import { docToPm } from '../editor/pm-adapter.ts'
-import { isAllowedMime, isVideoMime } from '../file/limits.ts'
+import { isAllowedMime, isAudioMime, isVideoMime } from '../file/limits.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { syncedOriginalPagesIn } from '../block/synced-block-resolve.ts'
@@ -239,9 +239,16 @@ export function databaseBlockObject(database: LoadedDatabase): Record<string, un
 
 // ── 쓰기 ──────────────────────────────────────────────────────────────
 
+/** 블록이 받는 파일의 MIME — 파일 블록은 무엇이든(표에 없다). */
+const UPLOAD_MIME: { readonly [K in UploadRef['blockType']]?: (mime: string) => boolean } = {
+  image: isAllowedMime,
+  video: isVideoMime,
+  audio: isAudioMime,
+}
+
 /**
  * 받은 블록이 가리키는 올린 파일 — API 업로드 세션이면 그 상태(주인 · 올림 · 만료 전 — `upload-claim.ts` · 받으면 붙인 표시) 다음, 이
- * 워크스페이스의 파일이고 그 블록이 받는 종류(이미지는 받는 이미지 4종 · 비디오는 2종 — 앱의 업로드가 받는 것)여야 한다. 맞지 않는 첫 자리의
+ * 워크스페이스의 파일이고 그 블록이 받는 종류(이미지는 받는 이미지 4종 · 비디오는 2종 · 오디오는 5종 — 앱의 업로드가 받는 것)여야 한다. 맞지 않는 첫 자리의
  * 글을 돌려준다(없으면 null). 다른 워크스페이스의 파일 id 를 본문에 심는 길을 막는다.
  */
 export async function uploadIssueIn(tx: Tx, ctx: SessionContext, uploads: readonly UploadRef[]): Promise<string | null> {
@@ -259,7 +266,8 @@ export async function uploadIssueIn(tx: Tx, ctx: SessionContext, uploads: readon
   for (const upload of uploads) {
     const mime = files.get(upload.id)
     if (mime === undefined) return `${upload.path} should be a file uploaded to this workspace, instead was "${upload.id}".`
-    if ((upload.blockType === 'image' && !isAllowedMime(mime)) || (upload.blockType === 'video' && !isVideoMime(mime))) {
+    const accepts = UPLOAD_MIME[upload.blockType]
+    if (accepts !== undefined && !accepts(mime)) {
       return `${upload.path} should be an ${upload.blockType} file, instead was a file of type "${mime || 'unknown'}".`
     }
   }

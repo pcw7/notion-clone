@@ -25,7 +25,7 @@
  * 된다. 드라이버가 자기 경계를 스스로 지킨다 — 부르는 쪽을 믿지 않는다.
  */
 
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 
 import { s3ConfigFromEnv, s3FileStorage } from './s3-storage.ts'
@@ -37,6 +37,11 @@ export type FileStorage = {
   put(key: string, bytes: Uint8Array): Promise<void>
   /** 없으면 null — 예외로 만들지 않는다. 지워진 파일을 읽는 일은 정상 경로다. */
   read(key: string): Promise<Uint8Array | null>
+  /**
+   * 구간만 읽는다 — `start` 부터 `end` 까지(둘 다 들어간다 · 부분 요청 AU-1). 바이트를 우리가 흘리는 드라이버(로컬)의 것이다 — S3 는 302 라 저장소가
+   * `Range` 를 받는다. 없으면 null · 파일이 짧으면 읽은 만큼이다.
+   */
+  readRange?(key: string, start: number, end: number): Promise<Uint8Array | null>
   remove(key: string): Promise<void>
   /** 미리 서명한 읽기 URL — S3 호환 드라이버만 있다(로컬은 없다). 저장하지 않는다(FS2). 쓰는 곳은 `redirect.ts`(R2-2). */
   signedGetUrl?(key: string, opts: { expiresSec: number; contentType?: string; contentDisposition?: string }): string
@@ -78,6 +83,30 @@ export function localFileStorage(root: string): FileStorage {
         return new Uint8Array(await readFile(full))
       } catch {
         return null
+      }
+    },
+
+    async readRange(key, start, end) {
+      const full = pathFor(key)
+      if (full === null) return null
+      let handle: FileHandle
+      try {
+        handle = await open(full, 'r')
+      } catch {
+        return null
+      }
+      try {
+        const out = new Uint8Array(end - start + 1)
+        let done = 0
+        // 한 번에 다 주지 않을 수 있다 — 찰 때까지(또는 파일이 끝날 때까지) 이어 읽는다
+        while (done < out.byteLength) {
+          const { bytesRead } = await handle.read(out, done, out.byteLength - done, start + done)
+          if (bytesRead === 0) break
+          done += bytesRead
+        }
+        return out.subarray(0, done)
+      } finally {
+        await handle.close()
       }
     },
 

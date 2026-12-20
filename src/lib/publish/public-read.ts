@@ -22,6 +22,7 @@ import { cellsOf } from '../block/table.ts'
 import { codeCaptionRuns } from '../block/code.ts'
 import { DATABASE_TYPE, PAGE_TYPE, isRefType } from '../block/types.ts'
 import { FILE_TYPE, fileDisplayName, readFileSource } from '../block/file-block.ts'
+import { AUDIO_TYPE } from '../block/audio-block.ts'
 import { BOOKMARK_TYPE, bookmarkCacheUrl, readBookmarkUrl } from '../block/bookmark-block.ts'
 import { readLinkPreviews, type LinkPreview } from '../link-preview/link-preview.ts'
 import { customEmojiIdOfRun, mentionTarget, type RichTextRun } from '../contracts/rich-text.ts'
@@ -320,12 +321,12 @@ function emojiIdsOf(runs: readonly RichTextRun[]): string[] {
   return runs.map(customEmojiIdOfRun).filter((id): id is string => id !== null).map((id) => id.toLowerCase())
 }
 
-/** 본문의 파일 블록이 가리키는 **이 워크스페이스**의 파일 — 이름 · 크기(F-1a · 정본 [보강 F-1] ⑤). 다른 워크스페이스의 id 는 없는 것과 같다. */
+/** 본문의 파일 · 오디오 블록이 가리키는 **이 워크스페이스**의 파일 — 이름 · 크기(F-1a · 정본 [보강 F-1] ⑤ · [보강 AU-1] ⑥). 다른 워크스페이스의 id 는 없는 것과 같다. */
 async function publicFilesIn(tx: Tx, workspaceId: string, doc: EditorDoc): Promise<Map<string, PublicFileMeta>> {
   const ids = new Set<string>()
   const walk = (blocks: readonly EditorBlock[]): void => {
     for (const block of blocks) {
-      if (block.type === FILE_TYPE) {
+      if (block.type === FILE_TYPE || block.type === AUDIO_TYPE) {
         const source = readFileSource(block.properties)
         if (source?.kind === 'file') ids.add(source.fileId)
       }

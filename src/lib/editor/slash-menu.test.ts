@@ -106,6 +106,13 @@ describe('커맨드 카탈로그', () => {
     assert.equal(filterSlashCommands('표')[0]?.kind, 'table', '/표 는 심플 테이블이 먼저')
   })
 
+  test('오디오(AU-1) — 네 별칭 모두 첫 후보가 오디오 블록이다', () => {
+    for (const query of ['오디오', 'audio', '음악', '소리']) {
+      const [top] = filterSlashCommands(query)
+      assert.ok(top?.kind === 'block' && top.id === 'audio', query)
+    }
+  })
+
   test('★ 데이터베이스 — 전체 페이지(TI-1) — /데이터베이스 바로 뒤 · 별칭으로 찾고 · /db · /page 의 첫 후보는 그대로', () => {
     const at = SLASH_COMMANDS.findIndex((c) => c.kind === 'database_page')
     assert.ok(at > 0, '/데이터베이스 — 전체 페이지 가 없다')

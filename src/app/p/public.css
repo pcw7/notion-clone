@@ -122,6 +122,12 @@
 .pub-video[data-align='center'] video, .pub-video[data-align='center'] figcaption { margin-inline: auto; }
 .pub-video[data-align='center'] figcaption { text-align: center; }
 .pub-video[data-align='right'] video, .pub-video[data-align='right'] figcaption { margin-left: auto; }
+/* 오디오 블록(AU-1) — 이름 한 줄 아래 플레이어가 줄 폭을 다 쓴다 */
+.pub-block.pub-audio { padding-left: 0; padding-right: 0; }
+.pub-audio audio { display: block; width: 100%; height: 2.5rem; margin-top: 0.25rem; }
+.pub-audio-name { display: block; font-size: 0.8125rem; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pub-audio figcaption { font-size: 0.875rem; color: #6b7280; margin-top: 0.25rem; }
+:root[data-theme='dark'] .pub-audio-name, :root[data-theme='dark'] .pub-audio figcaption { color: #a3a3a3; }
 /* 북마크 블록(F-3) — 카드 */
 .pub-block.pub-bookmark { padding-left: 0; padding-right: 0; }
 .pub-bookmark-card { display: flex; flex-direction: row; gap: 0.75rem; padding: 0.625rem 0.75rem; border: 1px solid rgba(135, 131, 120, 0.25); border-radius: 4px; text-decoration: none !important; color: inherit; overflow: hidden; }

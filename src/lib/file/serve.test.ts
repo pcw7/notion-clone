@@ -53,3 +53,22 @@ describe('비디오의 서빙 (F-2 · 정본 [보강 F-2] ③)', () => {
     assert.equal(fileResponseHeaders({ mime: 'video/mp4', originalName: 'a.mp4' })['content-disposition'], 'inline')
   })
 })
+
+describe('오디오의 서빙 (AU-1 · 정본 [보강 AU-1] ④)', () => {
+  test('★ 저장하는 다섯 이름만 inline — 그 밖의 audio/* 는 내려받기', () => {
+    for (const mime of ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/flac']) {
+      const headers = fileResponseHeaders({ mime, originalName: 'a' })
+      assert.equal(headers['content-type'], mime)
+      assert.equal(headers['content-disposition'], 'inline')
+      assert.equal(headers['x-content-type-options'], 'nosniff')
+    }
+    for (const mime of ['audio/midi', 'audio/mp3', 'audio/x-wav', 'audio/aac']) assert.equal(servesInline(mime), false, mime)
+  })
+
+  test('★ 내려받기로 달라고 하면 inline 목록의 것도 attachment — 서명 URL 의 덮어쓰기도 같다', () => {
+    const file = { mime: 'audio/mpeg', originalName: '회의.mp3' }
+    const headers = fileResponseHeaders(file, true)
+    assert.ok(headers['content-disposition'].startsWith('attachment;'))
+    assert.deepEqual(fileOverrides(file, true), { contentType: headers['content-type'], contentDisposition: headers['content-disposition'] })
+  })
+})

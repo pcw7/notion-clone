@@ -11,7 +11,7 @@
  * 오류 글은 영어(노션의 말투) — 부르는 쪽이 `body failed validation: ` 을 붙인다.
  */
 
-import { isAllowedMime, isVideoMime, MAX_FILENAME_BYTES, MAX_UPLOAD_BYTES, OCTET_STREAM, sniffImageMime, sniffVideoMime } from '../file/limits.ts'
+import { audioMimeOf, isAllowedMime, isVideoMime, MAX_FILENAME_BYTES, MAX_UPLOAD_BYTES, OCTET_STREAM, sniffAudioMime, sniffImageMime, sniffVideoMime } from '../file/limits.ts'
 import { shownValue } from './v1-protocol.ts'
 
 /** 붙지 않은 업로드의 수명 — 노션의 1시간. */
@@ -78,11 +78,16 @@ const BY_EXTENSION: Readonly<Record<string, string>> = {
   webp: 'image/webp',
   mp4: 'video/mp4',
   webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
   pdf: 'application/pdf',
   txt: 'text/plain',
 }
 
-/** 파일 이름의 확장자로 — 아는 것만(이미지 4 · 비디오 2 · pdf · txt). 모르면 null. */
+/** 파일 이름의 확장자로 — 아는 것만(이미지 4 · 비디오 2 · 오디오 5 · pdf · txt). 모르면 null. */
 export function contentTypeFromName(name: string | null): string | null {
   const m = name === null ? null : /\.([A-Za-z0-9]{1,8})$/.exec(name.trim())
   return m === null ? null : (BY_EXTENSION[m[1]!.toLowerCase()] ?? null)
@@ -163,9 +168,12 @@ export function resolveSendInput(input: {
   return { mime, originalName }
 }
 
-/** 이미지 · 비디오라 말했는데 바이트가 그것이 아니다 — 앱의 파일 길은 조용히 `octet-stream` 으로 낮추지만 API 는 말한다(정본 ⑪). */
+/** 이미지 · 비디오 · 오디오라 말했는데 바이트가 그것이 아니다 — 앱의 파일 길은 조용히 `octet-stream` 으로 낮추지만 API 는 말한다(정본 ⑪). */
 export function contentMismatch(mime: string, bytes: Uint8Array): boolean {
   if (isAllowedMime(mime)) return sniffImageMime(bytes) !== mime
   if (isVideoMime(mime)) return sniffVideoMime(bytes) !== mime
+  // 오디오는 같은 형식의 다른 이름(`audio/mp3` · `audio/x-wav` …)도 같은 것으로 본다(AU-1)
+  const audio = audioMimeOf(mime)
+  if (audio !== null) return sniffAudioMime(bytes) !== audio
   return false
 }

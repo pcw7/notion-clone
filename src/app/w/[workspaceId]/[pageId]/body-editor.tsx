@@ -114,9 +114,11 @@ import { randomEmoji } from '@/lib/emoji/catalog'
 import { calloutIconAt, setCalloutIconCommand } from '@/lib/editor/callout-block'
 import { imageBlockInfo, imageCaptionInfo, setImageAltCommand, setImageCaptionCommand } from '@/lib/editor/image-block'
 import {
+  audioCaptionInfo,
   bookmarkCaptionInfo,
   embedCaptionInfo,
   fileCaptionInfo,
+  setAudioCaptionCommand,
   setBookmarkCaptionCommand,
   setEmbedCaptionCommand,
   setFileCaptionCommand,
@@ -253,14 +255,32 @@ function mentionIdsIn(view: EditorView): { users: string[]; pages: string[]; gro
 }
 
 /**
+ * 미디어 블록의 캡션 — 이미지(10n-62) · 파일(F-1b) · 비디오(F-2) · 오디오(AU-1) · 북마크(F-3) · 임베드(EM-1). 모두 코드 캡션의 입력칸을 쓰고 다른
+ * 것은 이 셋뿐이다: 이름 · 읽기와 쓰기 · 입력칸이 설 자리(`anchor` 바로 아래, 같은 폭). 보이는 캡션은 `.blk-<이름>-caption` 이고, 있으면
+ * 입력칸이 그 글자를 다 가린다.
+ */
+const BLOCK_CAPTIONS = {
+  image_caption: { label: '이미지 캡션', info: imageCaptionInfo, save: setImageCaptionCommand, anchor: 'img', shown: '.blk-image-caption' },
+  file_caption: { label: '파일 캡션', info: fileCaptionInfo, save: setFileCaptionCommand, anchor: '.blk-file-card', shown: '.blk-file-caption' },
+  video_caption: { label: '비디오 캡션', info: videoCaptionInfo, save: setVideoCaptionCommand, anchor: '.blk-video-frame', shown: '.blk-video-caption' },
+  audio_caption: { label: '오디오 캡션', info: audioCaptionInfo, save: setAudioCaptionCommand, anchor: '.blk-audio-player', shown: '.blk-audio-caption' },
+  bookmark_caption: { label: '북마크 캡션', info: bookmarkCaptionInfo, save: setBookmarkCaptionCommand, anchor: '.blk-bookmark-card', shown: '.blk-bookmark-caption' },
+  embed_caption: { label: '임베드 캡션', info: embedCaptionInfo, save: setEmbedCaptionCommand, anchor: '.blk-embed-stage', shown: '.blk-embed-caption' },
+} as const
+type BlockCaptionKind = keyof typeof BLOCK_CAPTIONS
+
+/** 그 종류가 미디어 블록의 캡션이면 그 줄 · 코드 블록의 것이면 null. */
+const blockCaptionOf = (kind: CodeUi['kind']) => (kind === 'language' || kind === 'caption' ? null : BLOCK_CAPTIONS[kind])
+
+/**
  * 코드 블록의 오버레이(8a-2) — 언어 목록 · 캡션 입력. **편집기 밖**(프레임 안)에 그린다(`code-language-menu.tsx` 머리말). 블록은
  * id 로 들고, 쓸 때마다 지금 문서에서 다시 찾는다 — 편집기가 다시 만들어져도(`bind()`) 붙잡은 위치가 낡지 않게. 여는 순간의 값
  * (언어 · 캡션)을 함께 담는다 — 그리면서 ref 를 읽지 않게. 자리(프레임 좌표)는 트랜잭션 · 크기 변화마다 다시 잰다 — 다른 참여자가
  * 코드를 늘리거나 위에 블록을 넣으면 블록이 움직인다.
  */
 type CodeUi = CodeUiGeometry & {
-  /** `image_caption` — 이미지 블록의 캡션(10n-62 · 같은 입력칸 · 같은 열고 닫기 · 자리 다시 재기) · `file_caption` — 파일 블록의 캡션(F-1b). */
-  kind: 'language' | 'caption' | 'image_caption' | 'file_caption' | 'video_caption' | 'bookmark_caption' | 'embed_caption'
+  /** 코드 블록의 언어 · 캡션, 그리고 미디어 블록의 캡션(`BLOCK_CAPTIONS` · 같은 입력칸 · 같은 열고 닫기 · 자리 다시 재기). */
+  kind: 'language' | 'caption' | BlockCaptionKind
   blockId: string
   language: string | null
   caption: string
@@ -288,32 +308,17 @@ function isCodeUiTrigger(target: EventTarget | null, ui: Pick<CodeUi, 'kind' | '
 }
 
 /**
- * 오버레이가 붙는 블록의 지금 값 — 코드 블록(언어 · 캡션) 또는 이미지(캡션 · 10n-62). 없거나 그 종류의 블록이 아니면(타입이 바뀌었다)
- * null. 이미지에는 언어가 없다.
+ * 오버레이가 붙는 블록의 지금 값 — 코드 블록(언어 · 캡션) 또는 미디어 블록(캡션). 없거나 그 종류의 블록이 아니면(타입이 바뀌었다)
+ * null. 미디어 블록에는 언어가 없다.
  */
 function codeUiTarget(
   state: EditorView['state'],
   kind: CodeUi['kind'],
   blockId: string,
 ): Pick<CodeBlockInfo, 'pos' | 'node' | 'language' | 'caption' | 'captionFormatted'> | null {
-  if (kind === 'embed_caption') {
-    const embed = embedCaptionInfo(state, blockId)
-    return embed === null ? null : { pos: embed.pos, node: embed.node, language: null, caption: embed.caption, captionFormatted: embed.captionFormatted }
-  }
-  if (kind === 'bookmark_caption') {
-    const bookmark = bookmarkCaptionInfo(state, blockId)
-    return bookmark === null ? null : { pos: bookmark.pos, node: bookmark.node, language: null, caption: bookmark.caption, captionFormatted: bookmark.captionFormatted }
-  }
-  if (kind === 'video_caption') {
-    const video = videoCaptionInfo(state, blockId)
-    return video === null ? null : { pos: video.pos, node: video.node, language: null, caption: video.caption, captionFormatted: video.captionFormatted }
-  }
-  if (kind === 'file_caption') {
-    const file = fileCaptionInfo(state, blockId)
-    return file === null ? null : { pos: file.pos, node: file.node, language: null, caption: file.caption, captionFormatted: file.captionFormatted }
-  }
-  if (kind !== 'image_caption') return codeBlockInfo(state, blockId)
-  const info = imageCaptionInfo(state, blockId)
+  const media = blockCaptionOf(kind)
+  if (media === null) return codeBlockInfo(state, blockId)
+  const info = media.info(state, blockId)
   return info === null ? null : { pos: info.pos, node: info.node, language: null, caption: info.caption, captionFormatted: info.captionFormatted }
 }
 
@@ -321,55 +326,14 @@ function codeUiTarget(
 function measureCodeUi(view: EditorView, frame: HTMLElement, kind: CodeUi['kind'], contentPos: number): CodeUiGeometry | null {
   const box = view.nodeDOM(contentPos)
   if (!(box instanceof HTMLElement)) return null
-  if (kind === 'embed_caption') {
-    // 임베드의 캡션 자리(EM-1) — 판 바로 아래, 같은 폭
-    const stage = box.querySelector<HTMLElement>('.blk-embed-stage')
-    if (!stage) return null
+  const media = blockCaptionOf(kind)
+  if (media !== null) {
+    const anchor = box.querySelector<HTMLElement>(media.anchor)
+    if (!anchor) return null
     const fr = frame.getBoundingClientRect()
-    const k = stage.getBoundingClientRect()
-    const shown = box.querySelector<HTMLElement>('.blk-embed-caption')
-    const c = shown === null ? null : shown.getBoundingClientRect()
-    return { top: (c?.top ?? k.bottom + 4) - fr.top, left: k.left - fr.left, width: k.width, minHeight: c?.height ?? 0 }
-  }
-  if (kind === 'bookmark_caption') {
-    // 북마크의 캡션 자리(F-3) — 카드 바로 아래, 같은 폭(파일과 같다)
-    const card = box.querySelector<HTMLElement>('.blk-bookmark-card')
-    if (!card) return null
-    const fr = frame.getBoundingClientRect()
-    const k = card.getBoundingClientRect()
-    const shown = box.querySelector<HTMLElement>('.blk-bookmark-caption')
-    const c = shown === null ? null : shown.getBoundingClientRect()
-    return { top: (c?.top ?? k.bottom + 4) - fr.top, left: k.left - fr.left, width: k.width, minHeight: c?.height ?? 0 }
-  }
-  if (kind === 'video_caption') {
-    // 비디오의 캡션 자리(F-2) — 틀 바로 아래, 같은 폭(이미지와 같다)
-    const vframe = box.querySelector<HTMLElement>('.blk-video-frame')
-    if (!vframe) return null
-    const fr = frame.getBoundingClientRect()
-    const v = vframe.getBoundingClientRect()
-    const shown = box.querySelector<HTMLElement>('.blk-video-caption')
-    const c = shown === null ? null : shown.getBoundingClientRect()
-    return { top: (c?.top ?? v.bottom + 4) - fr.top, left: v.left - fr.left, width: v.width, minHeight: c?.height ?? 0 }
-  }
-  if (kind === 'file_caption') {
-    // 파일의 캡션 자리(F-1b) — 카드 바로 아래, 같은 폭. 캡션이 있으면 그 글자를 다 가린다(이미지와 같다)
-    const card = box.querySelector<HTMLElement>('.blk-file-card')
-    if (!card) return null
-    const fr = frame.getBoundingClientRect()
-    const k = card.getBoundingClientRect()
-    const shown = box.querySelector<HTMLElement>('.blk-file-caption')
-    const c = shown === null ? null : shown.getBoundingClientRect()
-    return { top: (c?.top ?? k.bottom + 4) - fr.top, left: k.left - fr.left, width: k.width, minHeight: c?.height ?? 0 }
-  }
-  if (kind === 'image_caption') {
-    // 이미지의 캡션 자리(10n-62) — 그림 바로 아래, 같은 폭. 캡션이 있으면 그 글자를 다 가린다(코드 캡션과 같다)
-    const img = box.querySelector<HTMLElement>('img')
-    if (!img) return null
-    const fr = frame.getBoundingClientRect()
-    const i = img.getBoundingClientRect()
-    const shown = box.querySelector<HTMLElement>('.blk-image-caption')
-    const c = shown === null ? null : shown.getBoundingClientRect()
-    return { top: (c?.top ?? i.bottom + 4) - fr.top, left: i.left - fr.left, width: i.width, minHeight: c?.height ?? 0 }
+    const a = anchor.getBoundingClientRect()
+    const c = box.querySelector<HTMLElement>(media.shown)?.getBoundingClientRect()
+    return { top: (c?.top ?? a.bottom + 4) - fr.top, left: a.left - fr.left, width: a.width, minHeight: c?.height ?? 0 }
   }
   const pre = box.querySelector<HTMLElement>('pre.blk-code')
   if (!pre) return null
@@ -1985,6 +1949,8 @@ export function BodyEditor({
       uploadFile: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'file'),
       // 비디오(F-2) — kind=video(서버가 mp4 · webm 의 머리 바이트로 가린다)
       uploadVideo: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'video'),
+      // 오디오(AU-1) — kind=audio(서버가 mp3 · m4a · wav · ogg · flac 의 머리 바이트로 가린다)
+      uploadAudio: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'audio'),
       fileMeta: fileMetaSource(async (fileId) => {
         const res = await fetch(`/api/workspaces/${workspaceId}/files/${fileId}`)
         return res.ok ? fileMetaOfResponse(await res.json()) : null
@@ -2072,6 +2038,7 @@ export function BodyEditor({
       // 파일의 캡션(F-1b) — 같은 입력칸
       openFileCaption: (id) => openCodeUi('file_caption', id),
       openVideoCaption: (id) => openCodeUi('video_caption', id),
+      openAudioCaption: (id) => openCodeUi('audio_caption', id),
       openBookmarkCaption: (id) => openCodeUi('bookmark_caption', id),
       openEmbedCaption: (id) => openCodeUi('embed_caption', id),
       // 접속자 표시(AW-1) — 내 자리가 바뀌면 싣는다(같은 자리면 보내지 않는다 · 연결 전이면 붙을 때 싣는다)
@@ -2733,10 +2700,10 @@ export function BodyEditor({
             isTrigger={(target) => isCodeUiTrigger(target, codeUi)}
           />
         )}
-        {editable && (codeUi?.kind === 'caption' || codeUi?.kind === 'image_caption' || codeUi?.kind === 'file_caption' || codeUi?.kind === 'video_caption' || codeUi?.kind === 'bookmark_caption' || codeUi?.kind === 'embed_caption') && (
+        {editable && codeUi && codeUi.kind !== 'language' && (
           <CodeCaptionEditorLazy
             key={`${codeUi.kind}:${codeUi.blockId}`}
-            label={codeUi.kind === 'image_caption' ? '이미지 캡션' : codeUi.kind === 'file_caption' ? '파일 캡션' : codeUi.kind === 'video_caption' ? '비디오 캡션' : codeUi.kind === 'bookmark_caption' ? '북마크 캡션' : codeUi.kind === 'embed_caption' ? '임베드 캡션' : '코드 캡션'}
+            label={blockCaptionOf(codeUi.kind)?.label ?? '코드 캡션'}
             initial={codeUi.caption}
             formatted={codeUi.captionFormatted}
             top={codeUi.top}
@@ -2746,16 +2713,7 @@ export function BodyEditor({
             onSave={(text) => {
               const view = viewRef.current
               if (!view?.editable) return
-              const save =
-                codeUi.kind === 'image_caption' ? setImageCaptionCommand : codeUi.kind === 'file_caption'
-                    ? setFileCaptionCommand
-                    : codeUi.kind === 'video_caption'
-                      ? setVideoCaptionCommand
-                      : codeUi.kind === 'bookmark_caption'
-                        ? setBookmarkCaptionCommand
-                        : codeUi.kind === 'embed_caption'
-                          ? setEmbedCaptionCommand
-                          : setCodeCaptionCommand
+              const save = blockCaptionOf(codeUi.kind)?.save ?? setCodeCaptionCommand
               save(codeUi.blockId, text)(view.state, view.dispatch.bind(view))
             }}
             onClose={closeCodeUi}

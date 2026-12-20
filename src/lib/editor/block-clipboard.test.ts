@@ -412,6 +412,12 @@ describe('평문 — 나가는 쪽과 들어오는 쪽', () => {
     )
   })
 
+  test('오디오(AU-1) — 파일 · 비디오와 같은 링크 모양 · 올린 파일의 주소는 싣지 않는다', () => {
+    const external = blk(nextId(), 'audio', '', [], { source: { type: 'external', url: 'https://example.com/a/%EB%85%B8%EB%9E%98.mp3' } })
+    const uploaded = blk(nextId(), 'audio', '', [], { source: { type: 'file', file_id: '0190a3f1-1111-7000-8000-0000000000aa' } })
+    assert.equal(plainTextForBlocks([external, uploaded]), '[노래.mp3](https://example.com/a/%EB%85%B8%EB%9E%98.mp3)\n[파일]()')
+  })
+
   test('★ 한 줄이 한 블록이다 — 목록을 복사해 붙이는 흔한 경우', () => {
     const blocks = textToBlocks('첫 줄\n둘째 줄\n\n넷째 줄', nextId)
     assert.equal(blocks.length, 4)

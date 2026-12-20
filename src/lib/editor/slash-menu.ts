@@ -188,6 +188,7 @@ const CATALOG: Readonly<Record<BodyBlockType, SlashCommandBase>> = {
   image: { label: '이미지', aliases: ['이미지', 'image', 'img', '사진'], group: '미디어' },
   file: { label: '파일', aliases: ['파일', 'file', '첨부', 'attachment'], group: '미디어' },
   video: { label: '비디오', aliases: ['비디오', 'video', '동영상', '영상'], group: '미디어' },
+  audio: { label: '오디오', aliases: ['오디오', 'audio', '음악', '소리'], group: '미디어' },
   bookmark: { label: '웹 북마크', aliases: ['북마크', 'bookmark', '웹', 'web', '링크 카드'], group: '미디어' },
   // 임베드(EM-1) — 서비스 이름은 별칭일 뿐 모두 같은 블록이다
   embed: { label: '임베드', aliases: ['임베드', 'embed', '유튜브', 'youtube', '지도', 'maps', 'figma'], group: '미디어' },

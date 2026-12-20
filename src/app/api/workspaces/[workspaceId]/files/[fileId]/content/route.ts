@@ -21,12 +21,13 @@ import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { workspaceFileResponse } from '@/lib/file/file-response'
 
 export async function GET(
-  _request: Request,
+  request: Request,
   ctx: RouteContext<'/api/workspaces/[workspaceId]/files/[fileId]/content'>,
 ): Promise<Response> {
   const { workspaceId, fileId } = await ctx.params
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
 
-  return workspaceFileResponse(session.ctx, fileId)
+  // 부분 요청(`Range` — AU-1)과 `?download=1` 은 세션 · 파일 판정이 끝난 뒤에 본다
+  return workspaceFileResponse(session.ctx, fileId, request)
 }
