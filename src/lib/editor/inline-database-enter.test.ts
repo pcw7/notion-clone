@@ -5,7 +5,7 @@
  *
  *   ① ★ 골라진 데이터베이스 — 노드 선택 · 블록 하나의 선택만(둘 이상 · 하위 페이지 · 글은 아니다)
  *   ② ★ Enter — 들어갔으면 처리했다 · 표가 없어 못 들어갔으면 물러서서 다음 명령이 일한다 · 물어보기만 하는 호출(dispatch 없음)은 들어가지 않는다
- *   ③ ★ 표 안으로 포커스가 들면(IB-5b) 블록 고르기가 풀린다 — 글의 캐럿 · 노드 선택은 그대로
+ *   ③ ★ 표 안을 누르거나 포커스가 들면(IB-5b · IB-6) 고르기가 **글 자리로** 풀린다 — 노드 선택으로 남으면 친 글이 블록을 지운다
  */
 
 import { test } from 'node:test'
@@ -14,7 +14,7 @@ import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { randomUUID } from 'node:crypto'
 
 import { textRun } from '../contracts/rich-text.ts'
-import { BlockSelection, exitBlockSelectionCommand } from './block-selection.ts'
+import { BlockSelection, releaseToTextCommand } from './block-selection.ts'
 import type { EditorBlock } from './document.ts'
 import { enterInlineDatabaseCommand, selectedDatabaseRefId } from './inline-database-enter.ts'
 import { docToPm } from './pm-adapter.ts'
@@ -41,21 +41,28 @@ test('① ★ 골라진 데이터베이스 — 노드 선택 · 블록 하나의
   assert.equal(selectedDatabaseRefId(inText), null)
 })
 
-test('③ ★ 표 안으로 들면 블록 고르기가 풀린다 — 글의 캐럿 · 노드 선택이면 아무것도 보내지 않는다', () => {
+test('③ ★ 표 안으로 들면 고르기가 글 자리로 풀린다 — 글의 캐럿이면 아무것도 보내지 않는다', () => {
   const released = (state: EditorState): EditorState | null => {
     let next: EditorState | null = null
-    exitBlockSelectionCommand()(state, (tr) => {
+    releaseToTextCommand()(state, (tr) => {
       next = state.apply(tr)
     })
     return next
   }
-  // 고른 것이 데이터베이스면 그 블록 자신의 노드 선택으로(파란 바탕은 블록 선택에만 칠해진다 — `block-selection-plugin.ts`)
-  const one = released(blocksPicked(table.id, table.id))
-  assert.ok(one?.selection instanceof NodeSelection)
-  assert.equal(selectedDatabaseRefId(one), table.id)
-  assert.equal(released(blocksPicked(front.id, table.id))?.selection instanceof BlockSelection, false, '여럿을 골랐어도 풀린다')
+  const textOf = (state: EditorState | null) => (state?.selection instanceof TextSelection ? state.selection.$from.parent.textContent : null)
+  // 뒤에 글이 없다(하위 페이지 참조뿐) — 앞의 글로. 데이터베이스 · 하위 페이지의 노드 선택이 되지 않는다
+  assert.equal(textOf(released(blocksPicked(table.id, table.id))), '앞')
+  assert.equal(textOf(released(nodePicked(table.id))), '앞', '노드 선택도 푼다')
+  assert.equal(textOf(released(blocksPicked(front.id, table.id))), '앞', '여럿을 골랐어도 풀린다')
   assert.equal(released(inText), null, '치던 글의 캐럿')
-  assert.equal(released(nodePicked(table.id)), null)
+  // 뒤에 글이 있으면 뒤로
+  const back: EditorBlock = { id: randomUUID(), type: 'paragraph', title: [textRun('뒤')] }
+  const both = EditorState.create({ schema: blockSchema, doc: docToPm({ blocks: [front, table, back] }) })
+  const picked = both.apply(both.tr.setSelection(NodeSelection.create(both.doc, findContainerById(both.doc, table.id)!.contentPos)))
+  assert.equal(textOf(released(picked)), '뒤')
+  // 글 자리가 하나도 없으면 물러선다
+  const bare = EditorState.create({ schema: blockSchema, doc: docToPm({ blocks: [table] }) })
+  assert.equal(released(bare.apply(bare.tr.setSelection(NodeSelection.create(bare.doc, findContainerById(bare.doc, table.id)!.contentPos)))), null)
 })
 
 test('② ★ Enter — 표가 있으면 들어가고, 없으면 물러선다', () => {

@@ -54,6 +54,7 @@
 import { Fragment, Slice, type Node as PmNode, type ResolvedPos } from '@tiptap/pm/model'
 import { asString, attrRecord, blockIdOf } from './attr-read.ts'
 import {
+  NodeSelection,
   Selection,
   SelectionRange,
   TextSelection,
@@ -506,6 +507,24 @@ export function exitBlockSelectionCommand(): Command {
       const end = node ? last + node.nodeSize : last
       dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(end), -1)))
     }
+    return true
+  }
+}
+
+/**
+ * 고른 블록 **안의 부품**(본문 안의 표)으로 들어갈 때 — 가까운 **글 자리**로 옮겨 둔다(뒤를 먼저 · 없으면 앞).
+ *
+ * `exitBlockSelectionCommand` 를 쓰지 않는 까닭: 고른 것이 데이터베이스면 그것은 그 노드의 선택으로 풀린다. 편집기에 포커스가 있으면 브라우저의 선택이
+ * 여전히 블록을 통째로 덮어, 크롬이 안의 단추를 눌러도 포커스를 옮기지 않는다(선택된 것은 끌 수 있게 미룬다) — 그대로 글을 치면 블록이 지워진다.
+ * 노드 선택도 같은 까닭으로 푼다. 글 자리가 하나도 없으면 물러선다.
+ */
+export function releaseToTextCommand(): Command {
+  return (state, dispatch) => {
+    const sel = state.selection
+    if (!isBlockSelection(sel) && !(sel instanceof NodeSelection)) return false
+    const text = Selection.findFrom(state.doc.resolve(sel.to), 1, true) ?? Selection.findFrom(state.doc.resolve(sel.to), -1, true)
+    if (text === null) return false
+    if (dispatch) dispatch(state.tr.setSelection(text))
     return true
   }
 }

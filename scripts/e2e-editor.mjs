@@ -60337,6 +60337,24 @@ async function main() {
         check('★ 꺼진 표시에서 다시 켜면 넓어진다 — 항목은 같은 말 · 꺼진 때는 표시가 없다',
           offShape?.item?.label === '전체 폭' && offShape.item.checked === 'false' && turnedOn.ok && storedOn.ok, JSON.stringify({ offShape, turnedOn: turnedOn.value, storedOn: storedOn.value }))
 
+        // 손잡이로 고른 블록의 안을 누르면 풀린다 — 브라우저의 선택이 블록을 통째로 덮어 포커스만 보던 코드는 타지 않았다(README 의 시연을 찍다가 찾았다)
+        const PICKED = `document.querySelector('${BLOCK(wide.id)}').classList.contains('blk-selected')`
+        const pickByHandle = async () => {
+          await openMenu(wide)
+          await key('Escape')
+          return waitFor(`${PICKED} && document.activeElement?.classList.contains('ProseMirror') === true`, 3000)
+        }
+        const pickedBefore = await pickByHandle()
+        await clickSelector(`${BLOCK(wide.id)} [data-testid="db-view-tab"]`)
+        const freed = await waitFor(`!(${PICKED}) && document.activeElement?.dataset?.testid === 'db-view-tab'`, 3000)
+        check('★ 손잡이로 고른 블록의 안을 누르면 파란 바탕이 풀리고 포커스가 누른 것으로 간다', pickedBefore && freed, JSON.stringify({ pickedBefore, picked: await evaluate(PICKED), active: await evaluate(`document.activeElement?.dataset?.testid ?? document.activeElement?.className ?? null`) }))
+        // 안의 빈 자리를 눌러도 — 이어 친 글이 블록을 지우거나 갈아 끼우지 않는다
+        const again = await pickByHandle()
+        await clickSelector(`${BLOCK(wide.id)} [data-testid="inline-db-name"], ${BLOCK(wide.id)} .blk-inline-db`)
+        await typeText('가')
+        await sleep(300)
+        check('★ 손잡이로 고른 블록 안을 누르고 글을 쳐도 데이터베이스 블록은 남는다', again && (await evaluate(`!!document.querySelector('${BLOCK(wide.id)} .blk-database-ref')`)) === true, JSON.stringify({ again }))
+
         // 끌기의 놓는 자리 선 — 편 블록의 왼쪽에서 오른쪽 끝까지
         await send('Page.navigate', { url: `${BASE}${here(page)}` })
         await waitFor(`document.querySelector('${OUT} .blk-editor')?.getAttribute('contenteditable') === 'true' && ${READY(wide)}`, 15000)
