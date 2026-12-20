@@ -382,7 +382,7 @@ export async function readableScopes(tx: Tx, ctx: SessionContext): Promise<strin
  * `required` capability 를 **전부** 가진 `perm_scope_id` 들 — `readableScopes` 의 일반형.
  *
  * 같은 스코프의 노드는 정의상 권한이 같으므로(위 머리말) "볼 수 있는 곳"뿐 아니라 "하위 페이지를 둘 수 있는 곳"도
- * 스코프로 거른다 — 이동 대상 목록(`listMovableTargets`)이 쓴다.
+ * 스코프로 거른다 — 이동 대상 목록(`searchMoveTargets`)이 쓴다.
  *
  * 스코프 후보는 둘이다 — 경계인 블록(행이 있거나 끊겼다), 그리고 **teamspace**. 정본 §3.11 이 경계가 없는 노드의
  * 스코프를 *"teamspace 루트"* 로 정했으므로 teamspace 최상위의 페이지는 따로 행이 없으면 `perm_scope_id` 가 그

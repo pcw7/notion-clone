@@ -22,7 +22,7 @@ import type { BlockId } from '../ids.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import type { Level } from '../permissions/levels.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { listMovableTargets, movePage, MoveError } from './move-page.ts'
+import { searchMoveTargets, movePage, MoveError } from './move-page.ts'
 import { createPage, titleFromPlainText } from './page.ts'
 import { purgePage, restorePage, trashPage, TrashError } from './trash.ts'
 
@@ -194,7 +194,7 @@ describe('이동 대상 목록', () => {
     await restrict(owner, member, viewable, 'view')
     assert.equal((await grantAccess(owner.ctx, editableUnderViewable, { type: 'user', id: member.userId }, 'edit')).ok, true)
 
-    const targets = await listMovableTargets(member.ctx, mine)
+    const { targets } = await searchMoveTargets(member.ctx, mine, '')
     const byId = new Map(targets.map((target) => [target.id as string, target]))
 
     assert.deepEqual(

@@ -39,7 +39,7 @@ import type { Level } from '../permissions/levels.ts'
 import { assertBodyMatchesYDoc } from '../testing/body-invariant.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { addTeamspaceMember, createTeamspace } from '../workspace/teamspace.ts'
-import { listMovableTargets, MoveError, movePage, previewMove, type MoveDestination, type MovePosition } from './move-page.ts'
+import { searchMoveTargets, MoveError, movePage, previewMove, type MoveDestination, type MovePosition } from './move-page.ts'
 import { createPage, titleFromPlainText } from './page.ts'
 import { loadPageBody, savePageBody } from './save-page-body.ts'
 import { purgePage, restorePage, trashPage } from './trash.ts'
@@ -643,7 +643,7 @@ describe('⑨ 자리 · 거부', () => {
     const { boss } = await office()
     const host = await page(boss)
     const db = await table(boss)
-    const ids = (await listMovableTargets(boss.ctx, db.id as BlockId)).map((x) => x.id as string)
+    const ids = (await searchMoveTargets(boss.ctx, db.id as BlockId, '')).targets.map((x) => x.id as string)
     assert.ok(ids.includes(host))
     for (const own of [db.plain, db.other, db.child, db.id]) assert.ok(!ids.includes(own), '자기 항목이 목적지에 있다')
   })

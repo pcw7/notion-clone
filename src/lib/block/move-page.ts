@@ -81,6 +81,7 @@ import { asBlockId } from '../ids.ts'
 import { withReadTransaction, withRolledBackTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { enterPrivateRoot, grantToRestorer, inheritFromWorkspace, isScopeBoundary, leavePrivateRoot, leaveWorkspaceRoot } from '../permissions/acl.ts'
 import { accessRuleEntries, effectiveCaps, readableScopes, scopesWith, teamspaceCaps, viewersOf } from '../permissions/effective.ts'
+import { notTemplateRow } from '../search/template-rows.ts'
 import { webExposureIn } from '../publish/public-access.ts'
 import { can, grantCapabilities, NO_CAPABILITIES, type CapSet } from '../permissions/levels.ts'
 import { listMyTeamspaces } from '../workspace/teamspace.ts'
@@ -1018,8 +1019,13 @@ export type MoveTarget = {
   readonly path: readonly string[]
 }
 
+/** 옮기기 창이 한 번에 받는 목적지 수(MT-1). 더 있으면 `more` 가 선다 — 이름으로 찾게 한다. */
+export const MOVE_TARGET_LIMIT = 50
+/** 검색어의 최대 길이 — 라우트가 자르고 여기서도 자른다. */
+export const MOVE_TARGET_QUERY_MAX = 100
+
 /**
- * 이 페이지를 옮길 수 있는 대상들.
+ * 이 페이지를 옮길 수 있는 대상들(`searchMoveTargets`).
  *
  * F-02-08 엣지 케이스: *"자기 자신/자손으로 이동 → 차단(I5).
  * **대상 선택 목록에서 자손 제외**."* 목록을 서버에서 거르는 이유는 두 가지다.
@@ -1030,25 +1036,61 @@ export type MoveTarget = {
  * 권한도 같다 — 하위 페이지를 둘 수 있는 곳(`create_child`)만 담는다(머리말 "권한"). 노드마다 판정하지 않고 스코프로
  * 거른다(`scopesWith` — 같은 스코프의 노드는 정의상 권한이 같다). 그래서 **후보의 조상이 후보 안에 있다는 보장은 없다**
  * — 볼 수만 있는 조상 · 볼 수 없는 조상이 빠진다. 경로 라벨은 볼 수 있는 조상 페이지의 제목으로 서버가 만든다.
+ *
+ * MT-1 — 창을 **열 때** 묻는다(전에는 `listMovableTargets` 가 화면을 열 때마다 워크스페이스의 모든 페이지를 싣고 왔다).
+ * 규칙은 위와 같고, **자손 거르기 · 권한 · 템플릿 행 · 상한이 질의 안에서** 일어난다 — 50개를 뽑은 뒤에 거르면 빈 목록이 된다.
+ * 차례: 검색어가 비면 ① 지금 놓인 부모 ② 내가 최근 연 페이지 ③ 얕은 것부터. 있으면 ① 제목이 그 글자로 시작하는 것 ② 최근 연 차례
+ * ③ 얕은 것부터. **경로로는 찾지 않는다**(제목 색인 `search_document.title_text` 만 본다 — 경로는 조상 제목이라 색인이 없고,
+ * 있어도 상위 페이지 이름 하나가 그 밑 전부를 걸리게 해 상한 50 을 채운다).
+ * 옮길 것을 볼 수 없으면 `not_found`, 볼 수만 있으면 `forbidden` — `movePage` 와 같은 답이다.
  */
-export async function listMovableTargets(
+export async function searchMoveTargets(
   ctx: SessionContext,
   pageId: BlockId,
-): Promise<MoveTarget[]> {
+  rawQuery: string,
+): Promise<{ targets: MoveTarget[]; more: boolean }> {
+  const query = rawQuery.trim().slice(0, MOVE_TARGET_QUERY_MAX)
+  const escaped = query.replace(/[\\%_]/g, (c) => `\\${c}`)
   return withReadTransaction(async (tx) => {
-    const creatable = await scopesWith(tx, ctx, ['view', 'create_child'])
-    if (creatable.length === 0) return []
-
-    const rows = await tx.query<{ id: string; properties: { title?: unknown } | null; page_icon: unknown; ancestor_path: string[] }>(
-      `SELECT id, properties, format -> 'page_icon' AS page_icon, ancestor_path
-         FROM live_block
-        WHERE workspace_id = $1 AND type = 'page'
-          AND id <> $2
-          AND NOT (ancestor_path @> ARRAY[$2::uuid])
-          AND perm_scope_id = ANY($3::uuid[])
-        ORDER BY array_length(ancestor_path, 1) NULLS FIRST, order_key, id`,
-      [ctx.workspaceId, pageId, creatable],
+    const moving = await tx.queryMaybe<{ parent_id: string }>(
+      `SELECT parent_id FROM block
+        WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND lifecycle = 'live'`,
+      [pageId, ctx.workspaceId],
     )
+    if (!moving) throw new MoveError('not_found', '페이지를 찾을 수 없습니다.')
+    const caps = await effectiveCaps(tx, ctx, pageId)
+    if (!can(caps, 'view')) throw new MoveError('not_found', '페이지를 찾을 수 없습니다.')
+    if (!can(caps, 'edit_content')) throw new MoveError('forbidden', '이 페이지를 옮길 권한이 없습니다.')
+
+    const creatable = await scopesWith(tx, ctx, ['view', 'create_child'])
+    if (creatable.length === 0) return { targets: [], more: false }
+
+    const rows = await tx.query<{ id: string; title_text: string | null; page_icon: unknown; ancestor_path: string[] }>(
+      // 색인 표(search_document — 메타 ancestor_ids · perm_scope_id · in_trash 는 트리거가 block 에서 따라간다)에서 먼저 51개를
+      // 고르고 그 51개에만 block(아이콘)을 붙인다 — 행마다 block 을 붙이는 모양은 두 배 가까이 느렸다(10,000행 · 정본 [보강 MT-1]).
+      `WITH hits AS (
+         SELECT s.doc_id, s.title_text, s.ancestor_ids, s.created_at,
+                ($4 = '' AND s.doc_id = $6::uuid) AS k_here,           -- 빈 검색어 — 지금 놓인 곳이 맨 위
+                ($4 <> '' AND s.title_text ILIKE $4 || '%') AS k_prefix, -- 검색어 — 그 글자로 시작하는 제목 먼저
+                rv.last_visited_at AS k_visit,                         -- 내가 최근 연 순서
+                array_length(s.ancestor_ids, 1) AS k_depth
+           FROM search_document s
+           LEFT JOIN recent_visit rv ON rv.user_id = $5 AND rv.workspace_id = s.workspace_id AND rv.block_id = s.doc_id
+          WHERE s.workspace_id = $1 AND s.type = 'page' AND s.in_trash = false
+            AND s.doc_id <> $2
+            AND NOT (s.ancestor_ids @> ARRAY[$2::uuid])   -- 자기와 자손(자기 항목의 페이지 포함) — 질의 안에서
+            AND s.perm_scope_id = ANY($3::uuid[])         -- 권한 — 질의 안에서
+            AND ${notTemplateRow('s.doc_id')}
+            AND ($4 = '' OR s.title_text ILIKE '%' || $4 || '%')
+          ORDER BY k_here DESC, k_prefix DESC, k_visit DESC NULLS LAST, k_depth NULLS FIRST, s.created_at, s.doc_id
+          LIMIT ${MOVE_TARGET_LIMIT + 1})
+       SELECT h.doc_id AS id, h.title_text, b.format -> 'page_icon' AS page_icon, h.ancestor_ids AS ancestor_path
+         FROM hits h JOIN live_block b ON b.id = h.doc_id
+        ORDER BY h.k_here DESC, h.k_prefix DESC, h.k_visit DESC NULLS LAST, h.k_depth NULLS FIRST, h.created_at, h.doc_id`,
+      [ctx.workspaceId, pageId, creatable, escaped, ctx.userId, moving.parent_id],
+    )
+    const more = rows.length > MOVE_TARGET_LIMIT
+    if (more) rows.length = MOVE_TARGET_LIMIT
 
     // 경로 라벨 — 조상 중 볼 수 있는 페이지의 제목만 읽는다. 본문 블록(토글 같은) 조상은 라벨에 넣지 않는다.
     const ancestorIds = [...new Set(rows.flatMap((row) => row.ancestor_path))]
@@ -1064,15 +1106,16 @@ export async function listMovableTargets(
           )
     const titleOf = new Map(ancestors.map((a) => [a.id, titleText(a.properties)]))
 
-    return rows.map((row) => ({
+    const targets = rows.map((row) => ({
       id: asBlockId(row.id),
-      title: titleText(row.properties),
+      title: row.title_text ?? '',
       icon: readPageIcon(row.page_icon),
       path: row.ancestor_path.flatMap((id) => {
         const title = titleOf.get(id)
         return title === undefined ? [] : [title]
       }),
     }))
+    return { targets, more }
   })
 }
 

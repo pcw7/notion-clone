@@ -5,7 +5,7 @@
  *
  * 사이드바 드래그 앤 드롭(W5-b)이 같은 연산의 다른 진입점이 된다. 그래서
  * 이 컴포넌트는 **목록과 호출만** 하고, 어디로 옮길 수 있는지는 서버가 정한다
- * (`listMovableTargets` · `listTeamspaceDestinations`). 자손 제외 · 권한 규칙이 화면과 서버 양쪽에 있으면
+ * (`searchMoveTargets` — 창을 열 때 묻는다(MT-1) · `listTeamspaceDestinations`). 자손 제외 · 권한 규칙이 화면과 서버 양쪽에 있으면
  * 언젠가 어긋나고, 그때 화면은 고를 수 있는데 서버는 거부하는 상태가 된다.
  *
  * 경로 라벨도 서버가 준다 — 볼 수 있는 조상의 제목만 온다. 후보 목록에서 조상 제목을 찾던 예전 방식은 볼 수 없는 조상을
@@ -53,7 +53,6 @@ export function MovePageControl({
   currentParentId,
   currentTeamspaceId,
   currentPrivate = false,
-  targets,
   teamspaces,
 }: {
   workspaceId: string
@@ -66,8 +65,7 @@ export function MovePageControl({
   currentTeamspaceId: string | null
   /** 지금 **내 개인 최상위**에 있는가(7c-7). 워크스페이스 최상위와 부모가 같아서(`workspace`) 따로 받는다. */
   currentPrivate?: boolean
-  targets: MoveTargetOption[]
-  /** 옮길 수 있는 teamspace 최상위(내가 둘 수 있는 것만). */
+  /** 옮길 수 있는 teamspace 최상위(내가 둘 수 있는 것만) — 수가 적어 화면과 함께 싣는다. 페이지 목적지는 창을 열 때 묻는다(MT-1). */
   teamspaces: MoveTeamspaceOption[]
 }) {
   const [open, setOpen] = useState(false)
@@ -109,7 +107,6 @@ export function MovePageControl({
           currentParentId={currentParentId}
           currentTeamspaceId={currentTeamspaceId}
           currentPrivate={currentPrivate}
-          targets={targets}
           teamspaces={teamspaces}
           filter={filter}
           onFilter={setFilter}

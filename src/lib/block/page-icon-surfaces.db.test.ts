@@ -18,7 +18,7 @@ import { createPage, setPageIcon, titleFromPlainText } from './page.ts'
 import { loadPageBody, loadPageRefLabels, savePageBody } from './save-page-body.ts'
 import { loadMentionLabels, searchMentionCandidates } from './mention-candidates.ts'
 import { listBacklinks } from './link-edges.ts'
-import { listMovableTargets } from './move-page.ts'
+import { searchMoveTargets } from './move-page.ts'
 import { listTrash, trashPage } from './trash.ts'
 import { searchPages } from '../search/search.ts'
 import { listInbox } from '../notification/inbox.ts'
@@ -132,7 +132,7 @@ describe('③ 목록들', () => {
     assert.deepEqual(inbox.filter((i) => i.pageId === mentioner).map((i) => i.pageIcon), [emoji('🌳')])
 
     const moving = await page('옮길 페이지')
-    const targets = await listMovableTargets(fx.owner.ctx, moving)
+    const { targets } = await searchMoveTargets(fx.owner.ctx, moving, '')
     assert.deepEqual(targets.find((x) => x.id === target)?.icon, emoji('🦊'))
     assert.deepEqual(targets.find((x) => x.id === mentioner)?.icon, emoji('🌳'))
 

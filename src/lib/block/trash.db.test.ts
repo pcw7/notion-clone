@@ -19,7 +19,7 @@ import {
   type Fixture,
 } from '../testing/db-fixtures.ts'
 import { createPage, getPage, listChildPages, titleFromPlainText } from './page.ts'
-import { listMovableTargets, movePage, MoveError } from './move-page.ts'
+import { searchMoveTargets, movePage, MoveError } from './move-page.ts'
 import { loadPageBody, savePageBody } from './save-page-body.ts'
 import { listTrash, purgePage, restorePage, trashPage, TrashError } from './trash.ts'
 import { textRun } from '../contracts/rich-text.ts'
@@ -172,7 +172,7 @@ describe('trashPage — 전파와 상태', () => {
 // ── 조회에서 사라지는가 (이 기능의 1순위 버그) ────────────────────────
 
 describe('휴지통에 넣으면 모든 조회에서 빠진다', () => {
-  test('getPage · listChildPages · loadPageBody · listMovableTargets 전부', async (t) => {
+  test('getPage · listChildPages · loadPageBody · searchMoveTargets 전부', async (t) => {
     if (skipReason) return t.skip(skipReason)
 
     const parent = await page('부모')
@@ -204,7 +204,7 @@ describe('휴지통에 넣으면 모든 조회에서 빠진다', () => {
     assert.deepEqual(body?.doc.blocks.map((b) => b.id), [paraId], '본문에 참조가 남아 있다')
 
     // 이동 대상 목록에도 없어야 한다.
-    const targets = await listMovableTargets(fx.owner.ctx, other.id)
+    const { targets } = await searchMoveTargets(fx.owner.ctx, other.id, '')
     assert.equal(targets.some((x) => x.id === child.id), false, '이동 대상에 남아 있다')
   })
 
