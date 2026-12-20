@@ -2571,6 +2571,7 @@ export function BodyEditor({
           onNotice={(message) => setStatus({ kind: 'notice', message })}
           onCodeMenu={openCodeUi}
           onTableToDatabase={(blockId) => void convertTableToDatabase(blockId)}
+          inlineHost={inlineHost}
         />
 
         {/* 표의 손잡이(Phase 2 1d-2) — 행 · 열 넣기 · 지우기 · 끝에 더하기. 읽기 전용이면 그리지 않는다(컴포넌트가 본다). */}

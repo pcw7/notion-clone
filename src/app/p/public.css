@@ -260,6 +260,15 @@
 /* 페이지의 모습(PL-2 · 정본 §3.4 [보강 PL-2]) — 서체는 editor.css 의 [data-page-font] · 작은 글씨는 본문만 16 → 14px · 전체 폭은 칸의 너비 제한을 푼다 */
 .pub-page[data-page-small-text] .pub-body { font-size: 14px; }
 .pub-page[data-page-full-width] { max-width: none; }
+/*
+ * 본문 안의 데이터베이스를 페이지 폭 전체로(FW-1 · 앱의 `editor.css` 와 같은 식) — `data-wide` 가 선 **맨 위 줄**의 것만(본문의 직속 자식 · 컬럼 · 토글 · 콜아웃 안은 부모 폭).
+ * 기준은 `.pub-scope`(`container-type: inline-size`)의 폭이고 양옆 여백은 본문 칸의 24px 이다 — 칸이 이미 전체 폭이면 두 값이 같아져 그대로다.
+ */
+.pub-scope { container-type: inline-size; }
+.pub-scope .pub-body > .pub-inline-db[data-wide] {
+  width: calc(100cqw - 48px);
+  margin-left: calc((100% - 100cqw + 48px) / 2);
+}
 /* 임베드 블록(EM-1) — 판(iframe · 눌러야 불러오는 판 · 그리지 않는 이유) 아래에 서비스 이름과 원래 주소 */
 .pub-block.pub-embed { padding-left: 0; padding-right: 0; }
 .pub-embed-stage { position: relative; width: 100%; overflow: hidden; border: 1px solid rgba(135, 131, 120, 0.25); border-radius: 4px; background: rgba(135, 131, 120, 0.06); }

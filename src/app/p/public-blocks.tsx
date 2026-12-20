@@ -460,7 +460,13 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
       const table = view.databases.get(block.id)
       if (title === undefined || table === undefined) return null
       return (
-        <div className="pub-block pub-inline-db" data-testid="public-inline-database" data-database-id={block.id}>
+        <div
+          className="pub-block pub-inline-db"
+          data-testid="public-inline-database"
+          data-database-id={block.id}
+          // "전체 폭"(FW-1) — 맨 위 줄에서만 편다(`public.css`)
+          data-wide={view.wideDatabases.has(block.id) ? '' : undefined}
+        >
           <a className="pub-page-ref" href={publicHref(view, block.id)}>
             <span aria-hidden="true">▦</span> {titleText(title)}
           </a>

@@ -96,7 +96,8 @@ function PublicView({ read }: { read: PublicRead }): ReactNode {
   const untitled = titleText(view.title) === UNTITLED
   const cover = view.cover
   return (
-    <>
+    // 폭의 기준 틀(FW-1) — 본문 안의 "전체 폭" 데이터베이스가 이 폭에서 양옆 여백만 남긴다(`public.css`). 사이드바가 없는 화면이라 창 폭이다
+    <div className="pub-scope">
     {/* 커버(PC-4 · 정본 §3.4 [보강 PC-4]) — 본문 칸(768px) 밖의 전체 폭 배너. 내장은 CSS · 주소는 그 주소 · 올린 이미지는 공개 파일 경로(블록 id 로 연다).
         referrer 를 보내지 않는다 · 위치는 앱과 같은 object-position. */}
     {cover !== null && (
@@ -165,6 +166,6 @@ function PublicView({ read }: { read: PublicRead }): ReactNode {
         </a>
       </footer>
     </main>
-    </>
+    </div>
   )
 }

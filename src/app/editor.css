@@ -1003,6 +1003,19 @@
 .blk-editor .blk-inline-db a {
   text-decoration: revert-layer;
 }
+/*
+  본문 안의 데이터베이스를 페이지 폭 전체로(FW-1 · F-04-14 · 정본 §3.5 [보강 FW-1]) — `database.is_full_width` 가 켜진 블록은 `data-wide`(`inline-database-host.ts`)가 서고,
+  **맨 위 줄**에 있을 때만 본문 칸(720px)을 넘어 화면의 본문이 쓸 수 있는 폭 전체로 나온다. 컬럼 · 토글 · 콜아웃 · 동기화 블록 안의 것은 조상 `.blk-group` 이 끼므로
+  이 선택자(`.blk-editor > .blk-group > .blk-container`)에 닿지 않는다 — 부모 폭 그대로다(04 명세 839줄).
+  기준은 `[data-wide-scope]`(페이지의 본문 칸을 감싸는 `container-type: inline-size` 틀)의 폭이다: 사이드바를 접고 펴도 · 창이 바뀌어도 `cqw` 가 따라간다(JS 로 재지 않는다).
+  양옆에 60px(3.75rem)을 남긴다 — 블록 손잡이(왼쪽 58px)가 설 자리다. 본문 칸보다 좁아지지는 않는다(`max(100%, …)` — 좁은 화면 · 폰에서는 본문 폭 그대로다).
+  페이지 "전체 폭"의 여백도 같은 식이라(`page-content-base.tsx` `WIDE_PAD`) 둘을 함께 켜도 두 번 넓어지지 않는다. 편 것은 블록 선택의 하이라이트가 걸리는 컨테이너 자신이다(파란 바탕이 편 폭을 따른다).
+*/
+[data-wide-scope] .blk-editor > .blk-group > .blk-container:has(> .blk-database-ref[data-wide]) {
+  --wide: max(100%, 100cqw - 7.5rem);
+  width: var(--wide);
+  margin-left: calc((100% - var(--wide)) / 2);
+}
 /* 탭에서 고른, 아직 그리지 못하는 뷰의 미리보기(IB-2a) — 바깥 상자가 넘침을 자르지 않으므로 스스로 굴린다 */
 .blk-inline-db-preview {
   overflow-x: auto;
@@ -1974,6 +1987,33 @@ span.blk-equation {
 .blk-menu-hint {
   color: #a3a3a3;
   font-size: 0.75rem;
+}
+
+/* 켜고 끄는 최상위 항목의 스위치(FW-1 "전체 폭") — 페이지 메뉴의 "전체 폭"과 같은 꼴(`page-appearance-control.tsx`: 24 × 14px · 켜지면 파랑) */
+.blk-menu-switch {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #d4d4d4;
+  transition: background-color 0.15s;
+}
+.blk-menu-switch > span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: #fff;
+  transition: left 0.15s;
+}
+.blk-menu-switch-on {
+  background: #3b82f6;
+}
+.blk-menu-switch-on > span {
+  left: 12px;
 }
 
 /* 색 견본 — 같은 `[data-color]` 규칙이 글자색·배경색을 칠한다. */

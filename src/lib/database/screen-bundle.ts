@@ -27,7 +27,7 @@ import { databaseLockState, lockNote } from '../permissions/lock.ts'
 import { mayDownloadOffline } from '../offline/offline-page.ts'
 import { isUuid } from '../ids.ts'
 import { currentChangeCursor } from './change-log.ts'
-import { getDatabase } from './database.ts'
+import { getDatabase, readDatabaseFullWidth } from './database.ts'
 import { todayIn } from './date-group.ts'
 import {
   boardJson,
@@ -66,6 +66,13 @@ export type ScreenHead = {
   readonly databaseId: string
   readonly name: string
   readonly icon: PageIcon | null
+  /**
+   * 본문 안에서 페이지 폭 전체로 펴는가(FW-1 · `database.is_full_width`) — 그릇 하나의 설정이다(연결된 뷰는 그릇이 따로라 저마다다). 어느 답에나 실린다 —
+   * 안내만 선 묶음(볼 수 없는 원본 · 뷰가 없다)도 그 블록의 폭은 이 값이다.
+   */
+  readonly fullWidth: boolean
+  /** 이 사람이 그 값을 바꿀 수 있나 — 표시용(이름 · 아이콘과 같은 `edit_structure` · 잠기면 닫힌다). 쓰기는 라우트가 다시 묻는다. */
+  readonly canSetFullWidth: boolean
   /** 잠금(LO-1) — `note` 는 잠금을 풀 수 있는 사람에게만 채워진다(`databaseLockState` 가 그 밖에는 누가를 읽지도 않는다). */
   readonly lock: { readonly locked: boolean; readonly canToggle: boolean; readonly note: string | null }
   /** 탭 줄 — 그릇의 뷰 전부(원본을 못 보는 뷰도 이름은 그릇의 것이다). 볼 수 없는 원본의 소스 id 는 null 이다(새지 않게). */
@@ -141,6 +148,7 @@ export async function readScreenBundle(
 
   // 잠금은 화면이 읽는 그대로(`databaseLockState`) — 구조만 닫히고 칸 · 행은 열린다(7f-2)
   const lock = await databaseLockState(ctx, databaseId)
+  const fullWidth = await readDatabaseFullWidth(databaseId)
   const head = async (viewId: string | null, closed: boolean): Promise<ScreenHead> => {
     const { views: tabViews, ...tabs } = viewTabsOf({
       views: views.value,
@@ -155,6 +163,8 @@ export async function readScreenBundle(
       databaseId,
       name: database.value.name,
       icon: database.value.icon,
+      fullWidth,
+      canSetFullWidth: database.value.access.canEditStructure && !(lock?.locked ?? false),
       lock: {
         locked: lock?.locked ?? false,
         canToggle: lock?.canToggle ?? false,
