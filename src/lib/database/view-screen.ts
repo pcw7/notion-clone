@@ -458,7 +458,13 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   // 화면이 `POST /relation-labels` 로 받는다.
   const relationPropertyIds = visibleColumns.filter((c) => c.type === 'relation').map((c) => c.propertyId)
   // 캘린더(CC-1)는 그 달의 행 — 카드에 보이는 속성의 이름 · 값을 같은 길로 준비한다(보이는 속성에 그 종류가 없으면 아래에서 읽지 않는다)
-  const calendarRows = calendarPage !== null && calendarPage.ok ? calendarPage.value.rows : null
+  // 타임라인(DP-1)도 같다 — 막대에 보이는 속성이 서므로 첫 창의 행으로 준비한다(그 뒤의 창은 화면의 훅이 같은 길로 묻는다)
+  const calendarRows =
+    calendarPage !== null && calendarPage.ok
+      ? calendarPage.value.rows
+      : timelinePage !== null && timelinePage.ok
+        ? timelinePage.value.rows
+        : null
   const firstRows = tablePage !== null ? tablePage.value.rows : (calendarRows ?? groupRows)
   // 피크의 이전 · 다음 행(8n-3a · 정본 §3.6 [보강] 페이지 열기 모드 ⑦) — 이 화면이 그린 행의 순서(첫 페이지 · 보드는 그룹 차례대로 · 캘린더는
   // 그 달의 행). 그 순서에 없는 행(검색 · 필터에 빠졌다 · "더 보기" 뒤 · 펼친 하위 항목)이면 둘 다 없다.

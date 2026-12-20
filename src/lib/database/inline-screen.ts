@@ -342,13 +342,33 @@ export type InlineTimelineProps = Required<
     | 'dependencyShift'
     | 'canEditStructure'
     | 'canEditContent'
+    | 'columns'
+    | 'relationLabels'
+    | 'relationIcons'
+    | 'peopleNames'
+    | 'rollupValues'
+    | 'formulaPlan'
+    | 'access'
   >
 >
 
 export function timelineJson(
   workspaceId: string,
   view: Pick<ViewDetail, 'id' | 'dataSourceId' | 'timeline'>,
-  screen: Pick<ViewScreen, 'timelinePage' | 'timelineWindow' | 'viewerToday' | 'columns' | 'access' | 'contentAccess'>,
+  screen: Pick<
+    ViewScreen,
+    | 'timelinePage'
+    | 'timelineWindow'
+    | 'viewerToday'
+    | 'columns'
+    | 'visibleColumns'
+    | 'relation'
+    | 'peopleNames'
+    | 'rollupValues'
+    | 'formulaPlan'
+    | 'access'
+    | 'contentAccess'
+  >,
 ): InlineTimelineProps | null {
   if (screen.timelinePage?.ok !== true || screen.timelineWindow === null) return null
   const { datePropertyId, rows, undated, truncated, dependencies, dependencyShift } = screen.timelinePage.value
@@ -375,6 +395,14 @@ export function timelineJson(
     // 줌 · 표 보이기는 뷰의 설정이라 그릇의 권한, 막대 끌기는 셀 쓰기라 원본의 권한이다(N-2 — 캘린더의 카드와 같다)
     canEditStructure: screen.access.canEditStructure,
     canEditContent: screen.contentAccess.canEditContent,
+    // 막대의 속성(DP-1) — 첫 창의 이름 · 값. 다음 창의 것은 화면의 훅이 같은 길로 묻는다(캘린더 · 보드와 같다)
+    columns: screen.visibleColumns,
+    relationLabels: screen.relation.labels,
+    relationIcons: screen.relation.icons,
+    peopleNames: screen.peopleNames,
+    rollupValues: screen.rollupValues,
+    formulaPlan: screen.formulaPlan,
+    access: screen.contentAccess,
   }
 }
 

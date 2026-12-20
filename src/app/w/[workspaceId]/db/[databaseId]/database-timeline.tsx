@@ -25,6 +25,7 @@ import { useScreenRouter as useRouter } from './screen-router'
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -32,6 +33,13 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 
+import type { DatabaseAccess } from '@/lib/database/database'
+import type { ViewColumn } from '@/lib/database/view'
+import { EDITED_OUT_OF_VIEW_NOTICE } from '@/lib/database/out-of-view'
+import { showsCardEdit } from '@/lib/database/card-edit'
+import { shownBadgeColumns } from '@/lib/database/card-badge-shown'
+import { EMPTY_ROLLUP_PAGE, type RollupPage } from '@/lib/database/rollup-functions'
+import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
 import { cellDays, daysBetween } from '@/lib/database/calendar'
 import { todayIn } from '@/lib/database/date-group'
 import { useViewerTimeZone, useViewerWeekStart } from '@/lib/settings/viewer-locale-client'
@@ -64,6 +72,12 @@ import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { PageIconView } from '../../page-icon-view'
 import * as api from './table-api'
 import { useTableChanges } from './use-table-changes'
+import { CardBadges } from './card-badges'
+import { CardEditButton, useCardEdit } from './use-card-edit'
+import { useRelationLabels } from './use-relation-labels'
+import { usePeopleNames } from './use-people-names'
+import { useRollupValues } from './use-rollup-values'
+import type { PeopleNames, RelationIcons, RelationLabels } from './cell-view'
 
 const UNTITLED = '제목 없음'
 /** 한 줄의 높이(px) · 머리의 높이(px) — 왼쪽 표와 오른쪽 시간축이 같다. */
@@ -95,6 +109,15 @@ type DragState = { rowId: string; mode: DragMode; startX: number; startY: number
 
 /** 종속 화살표 — 막대에서 나와 꺾이는 폭(px). */
 const ARROW_GAP_PX = 8
+
+/**
+ * 막대 안 · 막대 오른쪽 글의 속성 배지(DP-1) — 막대의 높이(20px)에 맞춘 한 줄이다. 칩은 16px · 12px 로 낮추고 접지 않는다(캘린더의 `LINE_BADGE` 와 같다).
+ * 막대는 색이 있는 바탕이고 칩의 바탕은 반투명이라, 막대 안의 배지에는 흰 바탕을 깐다(`BAR_BADGES_ON_BAR`).
+ */
+const BAR_BADGES =
+  'flex min-w-0 items-center gap-1 overflow-hidden [&_.flex-wrap]:flex-nowrap [&_[data-testid=db-option-chip]]:h-4 [&_[data-testid=db-option-chip]]:text-xs [&_[data-testid=db-option-chip]]:leading-4 [&_[data-testid=db-person-chip]]:py-0 [&_[data-testid=db-relation-chip]]:py-0'
+/** 막대 안의 배지는 흰 바탕 위에 — 막대가 무슨 색이든(막대 색 · 파랑) 칩과 글자가 읽힌다(막대 밖의 글은 이미 흰 바탕이다). */
+const BAR_BADGES_ON_BAR = `${BAR_BADGES} [&_[data-testid=timeline-badge]]:rounded [&_[data-testid=timeline-badge]]:bg-white/90 [&_[data-testid=timeline-badge]]:px-0.5 [&_[data-testid=timeline-badge]]:leading-4 [&_[data-testid=timeline-badge]]:text-neutral-800 dark:[&_[data-testid=timeline-badge]]:bg-neutral-900/85 dark:[&_[data-testid=timeline-badge]]:text-neutral-100`
 
 const BUTTON =
   'rounded border border-neutral-300 px-2 py-0.5 text-sm hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-800'
@@ -150,6 +173,16 @@ export function DatabaseTimeline(props: {
   renderedAt?: number
   /** 줄들의 틀이 설 수 있는 높이(px · 본문 안 — IB-5b) — 넘치면 틀 안에서 굴린다. 없으면(데이터베이스 화면) 행 수만큼 길어진다. */
   maxHeight?: number
+  /** 뷰의 보이는 컬럼(DP-1) — 제목 · 막대의 날짜 속성을 뺀 것이 막대에 배지로 선다. 없으면 속성은 그리지 않는다. */
+  columns?: readonly ViewColumn[]
+  /** 첫 창의 relation 제목 · 아이콘 · 사람 이름 · rollup 값 · 수식 계획(캘린더 · 보드와 같은 길 — 다음 창의 것은 아래의 훅이 묻는다). */
+  relationLabels?: RelationLabels
+  relationIcons?: RelationIcons
+  peopleNames?: PeopleNames
+  rollupValues?: RollupPage
+  formulaPlan?: FormulaPlan | null
+  /** 원본의 권한 — 연필이 여는 팝오버(레코드)가 받는다. 막대 끌기의 `canEditContent` 와 같은 판정이다. */
+  access?: DatabaseAccess
 }) {
   const { workspaceId, viewId, canEditStructure } = props
   const framed = props.maxHeight !== undefined
@@ -187,6 +220,93 @@ export function DatabaseTimeline(props: {
     rowsRef.current = next(rowsRef.current)
     setRowsState(rowsRef.current)
   }, [])
+
+  // 막대의 속성(DP-1) — 팝오버로 고칠 수 있는 컬럼은 뷰의 보이는 컬럼에서 제목만 뺀 것(막대의 날짜 속성도 고친다 — 날짜를 고치면 막대가 옮겨 간다)이고,
+  // 막대에 배지로 서는 것은 거기서 막대의 날짜 속성도 뺀 것이다(캘린더와 같다). 이름 · 값을 따라가는 훅도 캘린더 · 보드와 같은 것이다 — 창을 옮겨
+  // 새로 읽은 행의 관계 제목 · 사람 이름 · rollup 은 이 훅이 묻는다(첫 창의 것은 서버 렌더가 이미 준다 · 보이는 속성에 그 종류가 없으면 읽지 않는다)
+  const editColumns = useMemo(() => (props.columns ?? []).filter((c) => c.type !== 'title'), [props.columns])
+  const badgeColumns = useMemo(() => editColumns.filter((c) => c.propertyId !== datePropertyId), [editColumns, datePropertyId])
+  const { labels: relationLabels, icons: relationIcons } = useRelationLabels(
+    workspaceId,
+    props.relationLabels ?? {},
+    props.relationIcons ?? {},
+    rows,
+    badgeColumns,
+  )
+  const { names: peopleNames } = usePeopleNames(workspaceId, props.peopleNames ?? {}, rows, badgeColumns)
+  const { page: rollups, refresh: refreshRollups } = useRollupValues(
+    workspaceId,
+    props.dataSourceId,
+    props.rollupValues ?? EMPTY_ROLLUP_PAGE,
+    rows,
+    badgeColumns,
+  )
+  const refreshRollupsRef = useRef(refreshRollups)
+  useEffect(() => {
+    refreshRollupsRef.current = refreshRollups
+  })
+  const formulas = useMemo(() => (props.formulaPlan ? formulaEvaluator(props.formulaPlan) : null), [props.formulaPlan])
+  const formulaValues = useMemo(() => formulaValuesByRow(formulas, rows, badgeColumns), [formulas, rows, badgeColumns])
+  /** 이 막대에 서는 배지의 컬럼들(뷰의 순서) — `CardBadges` 와 같은 판정(`badgeShown`)이라 빈 배지 틀이 남지 않는다. */
+  const shownOf = (row: RowJson): ViewColumn[] =>
+    badgeColumns.length === 0
+      ? []
+      : shownBadgeColumns(row, badgeColumns, { relationLabels, rollups, formulaValues: formulaValues?.get(row.id), formulaErrors: formulas?.errors })
+
+  const badgeNodes = (row: RowJson, shown: readonly ViewColumn[]) => (
+    <CardBadges
+      row={row}
+      columns={shown}
+      relationLabels={relationLabels}
+      relationIcons={relationIcons}
+      peopleNames={peopleNames}
+      rollups={rollups}
+      formulaValues={formulaValues?.get(row.id)}
+      formulaErrors={formulas?.errors}
+      testId="timeline-badge"
+    />
+  )
+
+  // 연필로 속성 고치기(DP-1) — 보드 · 갤러리 · 캘린더와 같은 훅 · 같은 팝오버(레코드)다. 열린 행은 여기가 들고 있어 창을 옮기거나 막대가 사라져도 닫히지 않는다.
+  // 제안 모드의 본문(`canEditContent` 가 닫혔다)이면 권한도 닫힌다 — 연필이 서지 않는다
+  const cardAccess = useMemo<DatabaseAccess | null>(
+    () =>
+      props.access === undefined
+        ? null
+        : { ...props.access, canEditContent: canEditContent && props.access.canEditContent, canEditStructure: canEditStructure && props.access.canEditStructure, canCreateRows: canEditContent && props.access.canCreateRows },
+    [props.access, canEditContent, canEditStructure],
+  )
+  const cardEdit = useCardEdit({
+    columns: editColumns,
+    tableProps: {
+      workspaceId,
+      viewId,
+      dataSourceId: props.dataSourceId,
+      access: cardAccess ?? { canViewAllRows: true, canEditContent: false, canCreateRows: false, canEditStructure: false },
+      viewAccess: cardAccess ?? { canViewAllRows: true, canEditContent: false, canCreateRows: false, canEditStructure: false },
+      relationLabels,
+      relationIcons,
+      peopleNames,
+      rollupValues: rollups,
+      formulaPlan: props.formulaPlan,
+      search: props.search ?? null,
+    },
+    onRowChange: (row) => {
+      const shown = rowsRef.current.find((r) => r.id === row.id)
+      // 서버가 준 행으로 갈아 끼운다 — 늦게 온(버전이 낮은) 응답은 버린다. 낙관적인 값 · 서버의 답 · 되돌림 모두 이 길이다
+      setRows((current) => current.map((r) => (r.id === row.id && notOlder(row.version, r.version) ? row : r)))
+      // 버전이 그대로면 낙관적인 값이거나 되돌림이다 — 서버의 값은 아직 바뀌지 않았으니 묻지 않는다
+      if (shown?.version === row.version) return
+      if (badgeColumns.some((c) => c.type === 'rollup')) refreshRollups([row.id])
+    },
+    onOutOfView: () => setNotice(EDITED_OUT_OF_VIEW_NOTICE),
+    onLateFailure: (rowId, revert, message) => {
+      setRows((current) => current.map((r) => (r.id === rowId ? revert(r) : r)))
+      setError(message)
+    },
+  })
+  const canEditCard = (row: RowJson): boolean =>
+    cardAccess !== null && showsCardEdit({ canEditContent: cardAccess.canEditContent, locked: row.locked, columns: editColumns })
 
   /** 창을 다시 묻는다 — 늦게 온 앞 요청의 답은 버린다. */
   const load = useCallback(
@@ -231,7 +351,8 @@ export function DatabaseTimeline(props: {
     workspaceId,
     props.dataSourceId,
     // 내 개인 설정(RT-3)이 다른 탭에서 바뀌면 서버 화면째(도구줄 · 막대)
-    { onChanged: () => void load(winRef.current), onPersonal: () => router.refresh(), onRevoked: () => router.refresh() },
+    // 남이 바꿨다 — 다시 읽은 행의 rollup 은 값이 바뀌었을 수 있어 다시 묻는다(그 훅은 이미 물은 행을 다시 묻지 않는다 · rollup 속성이 보이지 않으면 아무것도 하지 않는다)
+    { onChanged: () => void load(winRef.current).then(() => refreshRollupsRef.current(rowsRef.current.map((r) => r.id))), onPersonal: () => router.refresh(), onRevoked: () => router.refresh() },
     true,
     props.renderedAt,
   )
@@ -571,6 +692,7 @@ export function DatabaseTimeline(props: {
         )}
       </div>
 
+      {cardEdit.node}
       <div className="isolate flex overflow-hidden rounded border border-neutral-200 dark:border-neutral-800">
         {showTable && (
           <div
@@ -590,7 +712,9 @@ export function DatabaseTimeline(props: {
             {rows.map((row) => (
               <div
                 key={row.id}
-                className="flex items-center gap-1 border-b border-neutral-100 px-2 text-sm dark:border-neutral-900"
+                data-testid="timeline-table-row"
+                data-row-id={row.id}
+                className="group/trow flex items-center gap-1 border-b border-neutral-100 px-2 text-sm dark:border-neutral-900"
                 style={{ height: ROW_PX }}
               >
                 <Link
@@ -601,6 +725,17 @@ export function DatabaseTimeline(props: {
                   <PageIconView icon={row.icon} fallback />
                   <span className="truncate">{row.title || UNTITLED}</span>
                 </Link>
+                {/* 연필(DP-1) — 왼쪽 표의 제목 칸에 둔다: 막대에는 끌기 · 양끝 손잡이 · 누르면 행이 열리는 링크가 겹쳐 있어 손이 다투고, 이 칸은 줄마다 제자리라 시간축을
+                    굴려도 움직이지 않는다. 제목 줄 끝에 자리를 잡고 있어(보이지 않을 때도) 마우스를 올려도 제목이 밀리지 않는다. 표를 끄면(`표` 단추) 연필도 없다. */}
+                {canEditCard(row) && (
+                  <span className="ml-auto shrink-0">
+                    <CardEditButton
+                      title={row.title || UNTITLED}
+                      onOpen={(anchor) => cardEdit.open(row, anchor)}
+                      className="rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 hover:bg-neutral-50 focus:opacity-100 group-hover/trow:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
+                    />
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -637,6 +772,7 @@ export function DatabaseTimeline(props: {
               const title = row.title || UNTITLED
               const inside = place !== null && place.width >= LABEL_INSIDE_MIN_PX
               const barColor = colorOf(row)
+              const badges = place === null ? [] : shownOf(row)
               return (
                 <div
                   key={row.id}
@@ -676,7 +812,16 @@ export function DatabaseTimeline(props: {
                           ...(barColor === 'default' ? {} : { backgroundColor: OPTION_DOT_RGB[barColor] }),
                         }}
                       >
-                        {inside ? title : null}
+                        {inside ? (
+                          badges.length === 0 ? (
+                            title
+                          ) : (
+                            <>
+                              <span className="shrink-0">{title}</span>
+                              <span className={`ml-1 ${BAR_BADGES_ON_BAR}`}>{badgeNodes(row, badges)}</span>
+                            </>
+                          )
+                        ) : null}
                         {canEditContent && !place.clippedStart && (
                           <span
                             data-testid="timeline-bar-start"
@@ -697,10 +842,25 @@ export function DatabaseTimeline(props: {
                       {!inside && (
                         <span
                           aria-hidden
-                          className="pointer-events-none absolute truncate text-xs text-neutral-600 dark:text-neutral-400"
-                          style={{ left: place.left + Math.max(place.width, 3) + 4, top: 0, lineHeight: `${ROW_PX}px` }}
+                          data-testid="timeline-bar-label"
+                          className={`pointer-events-none absolute text-xs text-neutral-600 dark:text-neutral-400 ${badges.length === 0 ? 'truncate' : 'flex items-center gap-1 overflow-hidden whitespace-nowrap'}`}
+                          // 배지가 있으면 줄 끝(시간축의 오른쪽 끝)을 넘지 않게 자른다 — 넘치면 가로 스크롤이 늘어난다
+                          style={{
+                            left: place.left + Math.max(place.width, 3) + 4,
+                            top: 0,
+                            height: ROW_PX,
+                            lineHeight: `${ROW_PX}px`,
+                            ...(badges.length === 0 ? {} : { maxWidth: Math.max(0, width - (place.left + Math.max(place.width, 3) + 4)) }),
+                          }}
                         >
-                          {title}
+                          {badges.length === 0 ? (
+                            title
+                          ) : (
+                            <>
+                              <span className="shrink-0">{title}</span>
+                              <span className={BAR_BADGES}>{badgeNodes(row, badges)}</span>
+                            </>
+                          )}
                         </span>
                       )}
                     </>
