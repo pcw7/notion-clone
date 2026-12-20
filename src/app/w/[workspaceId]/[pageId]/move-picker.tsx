@@ -7,7 +7,7 @@
  * 경로 · 권한 규칙 · 미리보기 흐름은 `move-page-control.tsx` 머리말 그대로다(목록과 호출만 하고 어디로 옮길 수 있는지는 서버가 정한다).
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { teamspaceIcon } from '../teamspace-icon'
@@ -23,6 +23,8 @@ type MoveBody = ({ targetParentId: string | null } | { targetTeamspaceId: string
 }
 
 const UNTITLED = '제목 없음'
+/** 글자를 치는 사이를 기다리는 시간 — 그 뒤에 다시 묻는다(MT-1). */
+const PICKER_QUERY_DEBOUNCE_MS = 150
 const OPTION =
   'block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800'
 
@@ -34,7 +36,6 @@ export function MovePicker({
   currentParentId,
   currentTeamspaceId,
   currentPrivate,
-  targets,
   teamspaces,
   filter,
   onFilter,
@@ -48,7 +49,6 @@ export function MovePicker({
   currentParentId: string | null
   currentTeamspaceId: string | null
   currentPrivate: boolean
-  targets: MoveTargetOption[]
   teamspaces: MoveTeamspaceOption[]
   /** 검색어는 단추 쪽이 쥔다 — 닫았다 다시 열어도 남는다(떼기 전과 같다). */
   filter: string
@@ -64,17 +64,53 @@ export function MovePicker({
 
   // ⚠ 개인 최상위도 부모는 워크스페이스다(판결문 C-9) — 주인까지 봐야 "현재 위치"가 맞는다(7c-7).
   const atWorkspaceRoot = currentParentId === null && currentTeamspaceId === null && !currentPrivate
-  const q = filter.trim().toLowerCase()
+  const term = filter.trim()
+  const q = term.toLowerCase()
 
-  const rows = useMemo(() => {
-    const withPath = targets.map((t) => ({
-      ...t,
-      label: t.title || UNTITLED,
-      path: t.path.map((title) => title || UNTITLED).join(' / '),
-    }))
-    if (q === '') return withPath
-    return withPath.filter((t) => t.label.toLowerCase().includes(q) || t.path.toLowerCase().includes(q))
-  }, [targets, q])
+  // MT-1 — 목적지 페이지는 창을 열 때 묻는다(화면 서버 렌더에 싣지 않는다). 검색어가 바뀌면 150ms 뒤에 다시 묻고, 늦게 온 앞의 답은 버린다(차례표).
+  // 답을 기다리는 동안 앞 목록을 지우지 않는다 — 글자를 칠 때마다 깜빡이지 않게.
+  const [found, setFound] = useState<{ targets: MoveTargetOption[]; more: boolean } | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [retry, setRetry] = useState(0)
+  const ticket = useRef(0)
+  const asked = useRef(false)
+  useEffect(() => {
+    // 처음에는 바로, 그다음부터는 글자를 치는 사이를 기다린다(검색어 · 다시 시도가 바뀔 때)
+    const wait = asked.current ? PICKER_QUERY_DEBOUNCE_MS : 0
+    asked.current = true
+    const timer = setTimeout(() => {
+      const mine = ++ticket.current
+      void (async () => {
+        try {
+          const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/move/targets?q=${encodeURIComponent(term)}`)
+          const data = (await res.json().catch(() => ({}))) as { targets?: MoveTargetOption[]; more?: boolean; error?: string }
+          if (mine !== ticket.current) return
+          if (!res.ok || !Array.isArray(data.targets)) {
+            // 못 보거나 옮길 권한이 없으면(404 · 403) 옮기기와 같은 말 · 그 밖(서버 오류 · 한도)은 목록을 못 받았다는 말
+            setLoadError(res.status === 404 || res.status === 403 ? moveFailureMessage(data.error, kind) : '목록을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.')
+            return
+          }
+          setLoadError(null)
+          setFound({ targets: data.targets, more: data.more === true })
+        } catch {
+          if (mine !== ticket.current) return
+          setLoadError('목록을 불러오지 못했습니다. 연결을 확인하세요.')
+        }
+      })()
+    }, wait)
+    return () => clearTimeout(timer)
+  }, [workspaceId, pageId, kind, term, retry])
+  useEffect(() => () => void (ticket.current += 1), [])
+
+  const rows = useMemo(
+    () =>
+      (found?.targets ?? []).map((t) => ({
+        ...t,
+        label: t.title || UNTITLED,
+        path: t.path.map((title) => title || UNTITLED).join(' / '),
+      })),
+    [found],
+  )
 
   const teamspaceRows = q === '' ? teamspaces : teamspaces.filter((t) => t.name.toLowerCase().includes(q))
 
@@ -255,7 +291,36 @@ export function MovePicker({
               </li>
             ))}
 
-            {rows.length === 0 && teamspaceRows.length === 0 && (
+            {found === null && loadError === null && (
+              <li data-testid="move-loading" className="px-2 py-3 text-center text-sm text-neutral-400">
+                불러오는 중…
+              </li>
+            )}
+
+            {loadError !== null && (
+              <li data-testid="move-load-error" className="px-2 py-2 text-sm text-red-600">
+                <span role="alert">{loadError}</span>{' '}
+                <button
+                  type="button"
+                  data-testid="move-load-retry"
+                  onClick={() => {
+                    setLoadError(null)
+                    setRetry((n) => n + 1)
+                  }}
+                  className="rounded border border-neutral-300 px-2 py-0.5 text-xs text-neutral-700 dark:border-neutral-700 dark:text-neutral-200"
+                >
+                  다시 시도
+                </button>
+              </li>
+            )}
+
+            {found !== null && found.more && (
+              <li data-testid="move-more" className="px-2 py-2 text-center text-xs text-neutral-400">
+                더 있습니다 — 이름으로 찾아보세요
+              </li>
+            )}
+
+            {found !== null && rows.length === 0 && teamspaceRows.length === 0 && (
               <li className="px-2 py-3 text-center text-sm text-neutral-400">
                 옮길 수 있는 곳이 없습니다
               </li>
