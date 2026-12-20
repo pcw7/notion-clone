@@ -11,10 +11,15 @@
  *   · 옮길 페이지는 `edit_content`, 새 부모는 `create_child` — 볼 수 없으면 404 · 볼 수만 있으면 403(만들기와 같은 갈래)
  *   · **잠금은 막지 않는다**(트리 연산 — [보강] 잠금 ③ · 앱과 같다) · 같은 부모면 아무것도 바꾸지 않는다 · 맨 뒤에 붙는다
  *   · 웹훅 `page.moved` 는 명령의 목이 낸다(⑬ ① — 부모가 바뀔 때만)
+ *
+ * **데이터베이스는 이 주소로 옮기지 않는다**(노션 — *"This must be a regular Notion page, and not a database"*). 명령은 데이터베이스도 옮기지만
+ * (TI-2) 앞의 읽기(`loadPageIn`)가 페이지만 열어 404 다. 노션이 데이터베이스를 옮기는 길은 `PATCH /v1/databases/{id}` 의 `parent` 이고
+ * (페이지 · 워크스페이스), 그 몸이 `moveDatabaseIn` 이다 — `schema-writes.ts` 가 이름 · 모양을 고치는 것과 한 트랜잭션에서 부른다.
  */
 
-import { MoveError, movePage } from '../block/move-page.ts'
-import { withReadTransaction } from '../db/tx.ts'
+import { MoveError, movePage, movePageIn } from '../block/move-page.ts'
+import { withReadTransaction, type Tx } from '../db/tx.ts'
+import type { SessionContext } from '../auth/session-context.ts'
 import { asBlockId } from '../ids.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
@@ -32,6 +37,12 @@ const TO_WORKSPACE_MESSAGE = 'Moving a page to the top of the workspace is not s
 const CYCLE_MESSAGE = "Can't move a page into itself or one of its descendants."
 const TOO_DEEP_MESSAGE = 'The page would be nested too deeply. Move it under a page closer to the top.'
 const FULL_ACCESS_MESSAGE = 'Moving this page to another teamspace or out of a private section needs full access to the page.'
+const DATABASE_PARENT_MESSAGE = 'Moving a database needs parent.page_id or parent.workspace: true.'
+const DATABASE_CYCLE_MESSAGE = "Can't move a database into one of its own rows."
+const DATABASE_TOO_DEEP_MESSAGE = 'The database would be nested too deeply. Move it under a page closer to the top.'
+const DATABASE_FULL_ACCESS_MESSAGE = 'Moving this database to another teamspace, the workspace or out of a private section needs full access to the database.'
+const LINKED_DATABASE_MESSAGE =
+  'A linked database (it has no data source of its own) can only be placed in a page. Move the original database instead.'
 
 type ParentRead = { readonly ok: true; readonly id: string } | { readonly ok: false; readonly reply: V1Reply }
 
@@ -64,9 +75,77 @@ function moveErrorReply(e: MoveError, pageId: string, targetId: string): V1Reply
       return invalid(CYCLE_MESSAGE)
     case 'too_deep':
       return invalid(TOO_DEEP_MESSAGE)
+    case 'linked_only': // 데이터베이스만의 거부 — 이 주소에는 페이지만 온다
     case 'invalid_target':
     case 'invalid_position': // 공개 API 는 자리를 받지 않는다 — 올 수 없지만 닫는다
       return invalid('This page cannot be moved there.')
+  }
+}
+
+/** 새 부모(페이지)의 거부 — 볼 수 없음 404 · 휴지통 400 · 둘 수 없음 403. 옮겨도 되면 null. */
+async function targetRefusalIn(tx: Tx, ctx: SessionContext, parentId: string, trashedMessage: string): Promise<V1Reply | null> {
+  const target = await loadPageIn(tx, ctx, parentId)
+  if (target === null) return notFound('page', parentId)
+  if (target.trashed) return invalid(trashedMessage)
+  if (!can(await effectiveCaps(tx, ctx, parentId), 'create_child')) return restricted()
+  return null
+}
+
+// ── 데이터베이스 (TI-2 · `PATCH /v1/databases/{database_id}` 의 `parent`) ──
+
+/** 데이터베이스의 새 부모 — 페이지의 id, 워크스페이스 최상위면 null. 노션이 받는 둘만 받는다. */
+export function parseDatabaseMoveParent(
+  raw: unknown,
+): { readonly ok: true; readonly pageId: string | null } | { readonly ok: false; readonly reply: V1Reply } {
+  if (!isObject(raw)) return { ok: false, reply: bodyInvalid(`body.parent should be an object, instead was ${shownValue(raw)}.`) }
+  const kind = raw.type ?? ['page_id', 'workspace'].find((k) => k in raw)
+  if (kind === 'workspace') {
+    if (raw.workspace === true) return { ok: true, pageId: null }
+    return { ok: false, reply: bodyInvalid(`body.parent.workspace should be \`true\`, instead was ${shownValue(raw.workspace)}.`) }
+  }
+  if (kind !== 'page_id') return { ok: false, reply: bodyInvalid(DATABASE_PARENT_MESSAGE) }
+  const pageId = parseApiId(raw.page_id)
+  if (pageId === null) return { ok: false, reply: bodyInvalid(`body.parent.page_id should be a valid uuid, instead was ${shownValue(raw.page_id)}.`) }
+  return { ok: true, pageId }
+}
+
+/**
+ * 데이터베이스를 옮긴다 — 앱의 옮기기 명령(`movePageIn`)을 **부르는 쪽의 트랜잭션에서**. 거부면 답을 돌려준다(부르는 쪽이 되돌린다).
+ * 본문의 참조를 쓰므로 이 트랜잭션의 **첫 일**이어야 한다 — 데이터베이스 행을 먼저 잡으면 "본문 페이지 → 그 아래" 의 차례(LK-1)가 뒤집힌다.
+ */
+export async function moveDatabaseIn(tx: Tx, ctx: SessionContext, databaseId: string, pageId: string | null): Promise<V1Reply | null> {
+  // 옮길 것부터 — 볼 수 없는 사람에게 새 부모의 사정을 먼저 말하지 않는다(명령의 거부 차례와 같다)
+  const caps = await effectiveCaps(tx, ctx, databaseId)
+  if (!can(caps, 'view')) return notFound('database', databaseId)
+  if (!can(caps, 'edit_content')) return restricted()
+  if (pageId !== null) {
+    const refused = await targetRefusalIn(tx, ctx, pageId, "Can't move a database into a page that is in trash.")
+    if (refused !== null) return refused
+  }
+  try {
+    await movePageIn(tx, ctx, asBlockId(databaseId), pageId === null ? null : asBlockId(pageId))
+    return null
+  } catch (e) {
+    if (!(e instanceof MoveError)) throw e
+    switch (e.code) {
+      case 'not_found':
+        return notFound('database', databaseId)
+      case 'target_not_found':
+        return notFound('page', pageId ?? databaseId)
+      case 'forbidden':
+        return restricted()
+      case 'needs_full_access':
+        return v1Fail(403, 'restricted_resource', DATABASE_FULL_ACCESS_MESSAGE)
+      case 'cycle':
+        return invalid(DATABASE_CYCLE_MESSAGE)
+      case 'too_deep':
+        return invalid(DATABASE_TOO_DEEP_MESSAGE)
+      case 'linked_only':
+        return invalid(LINKED_DATABASE_MESSAGE)
+      case 'invalid_target':
+      case 'invalid_position':
+        return invalid('This database cannot be moved there.')
+    }
   }
 }
 
@@ -90,11 +169,7 @@ export const moveApiPage: V1Handler = async ({ ctx, params, body, request }) => 
     if (page.trashed) return invalid(TRASHED_MESSAGE)
     if (page.row !== null) return invalid(ROW_MESSAGE)
     if (!can(await effectiveCaps(tx, ctx, id), 'edit_content')) return restricted()
-    const target = await loadPageIn(tx, ctx, parent.id)
-    if (target === null) return notFound('page', parent.id)
-    if (target.trashed) return invalid(TARGET_TRASHED_MESSAGE)
-    if (!can(await effectiveCaps(tx, ctx, parent.id), 'create_child')) return restricted()
-    return null
+    return targetRefusalIn(tx, ctx, parent.id, TARGET_TRASHED_MESSAGE)
   })
   if (refusal !== null) return refusal
 

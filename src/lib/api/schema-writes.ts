@@ -7,7 +7,8 @@
  * **모든 쓰기는 앱의 구조 명령을 지난다** — 권한(`lockSchema` · 데이터베이스의 `edit_structure`) · 검사 · 상한 · 딸린 것(뷰의 열 · 수식의 간선 ·
  * 옵션을 쓰는 칸)이 앱과 같다. 여기서 쓰는 SQL 은 없다(상태 범주의 id 를 읽을 뿐):
  *   · 데이터베이스 — 만들기 `createInlineDatabaseIn`(페이지 본문 안 · 부모의 `create_child`) · 이름 `renameDatabaseIn` · 아이콘
- *     `setDatabaseIconIn` · 잠금 `setDatabaseLockIn` · 휴지통 `trashPage` / `restorePage`
+ *     `setDatabaseIconIn` · 잠금 `setDatabaseLockIn` · 옮기기 `movePageIn`(`page-move.ts` `moveDatabaseIn` · TI-2) · 휴지통 `trashPage` /
+ *     `restorePage`
  *   · 데이터 소스 — 더하기 `addDataSourceIn` · 이름 `renameDataSourceIn`(소스가 하나면 데이터베이스의 이름 `renameDatabaseIn` — 읽기가
  *     그 이름을 보여 준다) · 휴지통 `trashDataSource` / `restoreDataSource`
  *   · 속성 — `addPropertyIn` · `updatePropertyIn` · `deletePropertyIn` · 옵션 `addSelectOptionIn` · `updateSelectOptionIn` ·
@@ -65,6 +66,7 @@ import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { isLocked, setDatabaseLockIn } from '../permissions/lock.ts'
 import { databaseReply, dataSourceReply, mistakenIdReply, openDatabaseIn, openSourceIn } from './data-sources.ts'
+import { moveDatabaseIn, parseDatabaseMoveParent } from './page-move.ts'
 import { readApiProperties } from './page-object.ts'
 import {
   apiLinks,
@@ -590,7 +592,7 @@ export const createApiDatabase: V1Handler = async ({ ctx, body, request }) => {
   return databaseReply(ctx, databaseId, apiLinks(ctx, request))
 }
 
-/** `PATCH /v1/databases/{database_id}` — 이름 · 아이콘 · 잠금 · 휴지통(옛 이름 `archived` 도). */
+/** `PATCH /v1/databases/{database_id}` — 이름 · 아이콘 · 모양 · 잠금 · 자리(`parent` · TI-2) · 휴지통(옛 이름 `archived` 도). */
 export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request }) => {
   const id = parseApiId(params.database_id)
   if (id === null) return invalid(invalidPathIdMessage('database_id', params.database_id))
@@ -601,7 +603,9 @@ export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request 
   const blocked = await policyBlock(ctx)
   if (blocked !== null) return blocked
 
-  if (input.parent !== undefined) return invalid('Moving a database is not supported by this API. Move it in the app.')
+  // 옮기기(TI-2) — 노션이 받는 둘(페이지 · 워크스페이스). 판정은 앱의 옮기기 명령이 한다(`page-move.ts` `moveDatabaseIn`)
+  const parent = input.parent === undefined ? undefined : parseDatabaseMoveParent(input.parent)
+  if (parent !== undefined && !parent.ok) return parent.reply
   const title = input.title === undefined ? undefined : plainOf(input.title, 'body.title')
   if (title !== undefined && !title.ok) return title.reply
   const issue =
@@ -622,13 +626,17 @@ export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request 
 
   const head = await withReadTransaction((tx) => openDatabaseIn(tx, ctx, id))
   if (head === null) return mistakenIdReply(ctx, 'database', id)
-  // 펼친 표 ↔ 링크 한 줄(TI-1) — 페이지 본문 안의 데이터베이스만. 최상위에 true 는 400(본문에 설 자리가 없다) · 연결된 데이터베이스는 400(명령이 거부한다)
-  const inline = input.is_inline !== undefined && input.is_inline !== head.is_inline ? (input.is_inline as boolean) : undefined
-  if (inline === true && head.parent_type !== 'block') {
+  // 펼친 표 ↔ 링크 한 줄(TI-1) — 페이지 본문 안의 데이터베이스만. 최상위에 true 는 400(본문에 설 자리가 없다) · 연결된 데이터베이스는 400(명령이 거부한다).
+  // 함께 옮기면(TI-2) **옮긴 뒤의 자리와 모양**에 견준다 — 최상위에서 페이지 밑으로 들어가면 링크 한 줄이 된다.
+  const inPage = parent === undefined ? head.parent_type === 'block' : parent.pageId !== null
+  const shape = parent === undefined || (inPage && head.parent_type === 'block') ? head.is_inline : false
+  const inline = input.is_inline !== undefined && input.is_inline !== shape ? (input.is_inline as boolean) : undefined
+  if (inline === true && !inPage) {
     return bodyInvalid('body.is_inline — a database at the top level of the workspace cannot be inline. Only databases under a page can be switched.')
   }
   const trashed = head.lifecycle === 'trashed'
-  const edits = title !== undefined || icon !== undefined || locked !== undefined || inline !== undefined
+  const fields = title !== undefined || icon !== undefined || locked !== undefined || inline !== undefined
+  const edits = fields || parent !== undefined
 
   if (trashed) {
     if (inTrash === false) {
@@ -641,6 +649,11 @@ export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request 
 
   if (edits) {
     const wrote = await inCommand(async (tx) => {
+      // 옮기기가 먼저다(잠금 차례 · `moveDatabaseIn`). 잠금은 옮기기를 막지 않는다(트리 연산 — 앱 · 페이지 옮기기와 같다)
+      if (parent !== undefined) {
+        const refused = await moveDatabaseIn(tx, ctx, id, parent.pageId)
+        if (refused !== null || !fields) return refused
+      }
       const caps = await effectiveCaps(tx, ctx, id)
       if (!can(caps, 'view')) return notFound('database', id)
       if (!can(caps, 'edit_structure')) return restricted()

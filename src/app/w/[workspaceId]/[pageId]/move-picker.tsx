@@ -12,8 +12,9 @@ import { useRouter } from 'next/navigation'
 
 import { teamspaceIcon } from '../teamspace-icon'
 import { PageIconView } from '../page-icon-view'
+import { NARROW_POPOVER } from '../topbar-style'
 import { MENU_PANEL_PLACE } from './page-menu'
-import { moveFailureMessage, moveNeedsConfirm, movePreviewLines, type MovePreviewView } from './move-messages'
+import { moveConfirmTitle, moveFailureMessage, moveNeedsConfirm, movePreviewLines, type MoveKind, type MovePreviewView } from './move-messages'
 import type { MoveTargetOption, MoveTeamspaceOption } from './move-page-control'
 
 /** `position` 은 옮기기 라우트만 읽는다 — 형제 사이의 자리(SD-1 · 사이드바 끌기 SD-2 가 쓴다). 이 컨트롤은 맨 끝이라 넣지 않는다. */
@@ -28,6 +29,7 @@ const OPTION =
 export function MovePicker({
   workspaceId,
   pageId,
+  kind,
   inMenu,
   currentParentId,
   currentTeamspaceId,
@@ -40,6 +42,7 @@ export function MovePicker({
 }: {
   workspaceId: string
   pageId: string
+  kind: MoveKind
   /** 페이지 메뉴("···") 안인가 — 패널이 카드 자리에 선다. */
   inMenu: boolean
   currentParentId: string | null
@@ -84,7 +87,7 @@ export function MovePicker({
     })
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
     if (!res.ok) {
-      setError(moveFailureMessage(data.error))
+      setError(moveFailureMessage(data.error, kind))
       return null
     }
     return data
@@ -122,13 +125,14 @@ export function MovePicker({
   return (
     <div
       data-testid="move-picker"
-      className={`${inMenu ? MENU_PANEL_PLACE : 'absolute right-0 z-10 mt-1'} w-72 popover-surface p-2`}
+      // 좁은 화면에서는 화면 기준으로 선다(TI-2) — 데이터베이스 머리의 "이동" 은 왼쪽에 서서, 단추 기준이면 창의 왼쪽 절반이 화면 밖이다.
+      className={`${inMenu ? MENU_PANEL_PLACE : `absolute right-0 z-10 mt-1 ${NARROW_POPOVER}`} w-72 popover-surface p-2`}
     >
       {pending !== null ? (
         <div data-testid="move-preview" className="flex flex-col gap-2 p-1">
-          <p className="text-sm font-medium">옮기면 이 페이지를 볼 수 있는 사람이 바뀝니다</p>
+          <p className="text-sm font-medium">{moveConfirmTitle(kind)}</p>
           <ul className="flex flex-col gap-1 text-xs text-neutral-600 dark:text-neutral-300">
-            {movePreviewLines(pending.preview).map((line) => (
+            {movePreviewLines(pending.preview, kind).map((line) => (
               <li key={line.key} data-testid={`move-preview-${line.key}`}>
                 {line.text}
               </li>
@@ -198,7 +202,9 @@ export function MovePicker({
                   {currentPrivate ? (
                     <span className="ml-2 text-xs text-neutral-400">현재 위치</span>
                   ) : (
-                    <span className="block text-xs text-neutral-400">나만 봅니다 — 이 페이지에 따로 준 공유가 걷힙니다</span>
+                    <span className="block text-xs text-neutral-400">
+                      나만 봅니다 — 이 {kind === 'database' ? '데이터베이스' : '페이지'}에 따로 준 공유가 걷힙니다
+                    </span>
                   )}
                 </button>
               </li>

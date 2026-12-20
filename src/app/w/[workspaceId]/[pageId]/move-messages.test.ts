@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { moveFailureMessage, moveNeedsConfirm, movePreviewLines, previewPeople, type MovePreviewView } from './move-messages.ts'
+import { moveConfirmTitle, moveFailureMessage, moveNeedsConfirm, movePreviewLines, previewPeople, type MovePreviewView } from './move-messages.ts'
 
 test('거부 코드마다 할 말이 있다 · 전체 권한이 필요한 까닭을 말한다 · 모르는 코드는 일반 문구', () => {
   for (const code of ['too_deep', 'cycle', 'forbidden', 'needs_full_access', 'target_not_found']) {
@@ -14,6 +14,19 @@ test('거부 코드마다 할 말이 있다 · 전체 권한이 필요한 까닭
   assert.match(moveFailureMessage('needs_full_access'), /전체 권한/)
   assert.match(moveFailureMessage('needs_full_access'), /볼 수 있는 사람이 바뀝니다/)
   assert.equal(moveFailureMessage('something_new'), '옮기지 못했습니다.')
+})
+
+test('★ [TI-2] 데이터베이스를 옮길 때는 데이터베이스로 부른다 — 연결된 것은 까닭과 할 일 · 자기 항목 안 · 확인의 제목', () => {
+  assert.match(moveFailureMessage('linked_only', 'database'), /연결된 데이터베이스는 페이지 안에만.*원본 데이터베이스를 옮기세요/)
+  assert.match(moveFailureMessage('cycle', 'database'), /자기 항목 안으로는/)
+  for (const code of ['too_deep', 'forbidden', 'needs_full_access', 'target_not_found', 'not_found']) {
+    assert.doesNotMatch(moveFailureMessage(code, 'database'), /이 페이지/, code)
+    assert.equal(moveFailureMessage(code), moveFailureMessage(code, 'page'), '종류를 주지 않으면 페이지')
+  }
+  assert.match(moveConfirmTitle('database'), /이 데이터베이스를 볼 수 있는 사람/)
+  assert.match(moveConfirmTitle('page'), /이 페이지를 볼 수 있는 사람/)
+  const lines = movePreviewLines(preview({ keptBelow: { pages: 3, people: 2 } }), 'database')
+  assert.match(lines.at(-1)!.text, /항목 3개는 이 데이터베이스를 못 보는 2명이 여전히/)
 })
 
 const preview = (over: Partial<MovePreviewView> = {}): MovePreviewView => ({

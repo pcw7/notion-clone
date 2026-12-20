@@ -27,8 +27,10 @@ export function moveStatusFor(code: MoveError['code']): number {
       return 403
     case 'cycle':
     case 'too_deep':
-    // 그 대상 종류가 이 노드에 맞지 않는다 — 데이터베이스를 페이지 밑으로(7c-8).
+    // 자리 지정을 둘 이상 함께 주었다(아래 `readMoveDestination`).
     case 'invalid_target':
+    // 연결된 데이터베이스를 최상위로 꺼내려 했다(TI-2).
+    case 'linked_only':
     // 자리 지정의 형제가 맞지 않는다 — 없는 것 · 남의 것 · 다른 부모의 것 · 휴지통의 것이 같은 답이다(SD-1).
     case 'invalid_position':
       return 400

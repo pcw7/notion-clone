@@ -244,7 +244,7 @@ describe('③ 데이터베이스 · 데이터 소스 · 행 · 구조', () => {
     assert.ok((await trashDataSource(mate.ctx, ds2)).ok)
     assert.ok((await restoreDataSource(mate.ctx, ds2)).ok)
     assert.ok((await trashRow(mate.ctx, rowId)).ok)
-    // 풀페이지 데이터베이스는 최상위끼리만 옮긴다 — teamspace 로(대표가 만든 · 대표가 옮기고 버리고 되살린다)
+    // teamspace 최상위로(대표가 만든 · 대표가 옮기고 버리고 되살린다)
     const teamspace = await createTeamspace(boss.ctx, { name: '팀' })
     assert.ok(teamspace.ok)
     await movePage(boss.ctx, db as never, { teamspaceId: teamspace.value.id })

@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-import { movePreviewLines } from './[pageId]/move-messages'
+import { moveConfirmTitle, movePreviewLines } from './[pageId]/move-messages'
 import type { TreeMoveRequest } from './sidebar-tree-drag'
 
 export function TreeMoveConfirm({ request, onClose }: { request: TreeMoveRequest; onClose: () => void }) {
@@ -45,9 +45,9 @@ export function TreeMoveConfirm({ request, onClose }: { request: TreeMoveRequest
       }}
       className="flex flex-col gap-2 rounded-md border border-neutral-200 p-2 dark:border-neutral-700"
     >
-      <p className="text-sm font-medium">옮기면 이 페이지를 볼 수 있는 사람이 바뀝니다</p>
+      <p className="text-sm font-medium">{moveConfirmTitle(request.kind)}</p>
       <ul className="flex flex-col gap-1 text-xs text-neutral-600 dark:text-neutral-300">
-        {movePreviewLines(request.preview).map((line) => (
+        {movePreviewLines(request.preview, request.kind).map((line) => (
           <li key={line.key} data-testid={`tree-move-preview-${line.key}`}>
             {line.text}
           </li>

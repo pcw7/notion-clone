@@ -9,7 +9,8 @@
  *   ★ 페이지 밑에 인라인 데이터베이스 + 풍부한 첫 스키마 → GET 이 그대로 · 읽기를 돌려보내면 아무것도 바뀌지 않는다(스키마 판까지)
  *   ★ 설정 고치기 — rollup 함수 · 수식 · 고유 ID 접두사 · 상태 옵션(범주) · relation 대상 바꾸기는 400
  *   ★ 만들기의 거부 — 워크스페이스 최상위 · is_inline:false · 설명 · 커버 · 볼 수만(403) · 못 봄(404) · 잠긴 페이지 · 나쁜 속성은 아무것도 남기지 않는다
- *   ★ 데이터베이스 고치기 — 이름 · 아이콘 · 잠금(잠그면 스키마 쓰기 400 · 풀고 고치기는 한 요청) · is_inline 바꾸기 400 · 휴지통 · 되살리기
+ *   ★ 데이터베이스 고치기 — 이름 · 아이콘 · 잠금(잠그면 스키마 쓰기 400 · 풀고 고치기는 한 요청) · is_inline(TI-1) · parent 로 옮기기(TI-2) ·
+ *     휴지통 · 되살리기
  *   ★ 둘째 데이터 소스 — 속성과 함께 · 데이터 소스 id 를 부모로 주면 404 + 바른 주소
  *   ★ 데이터 소스 고치기 — 더하기 · 이름 · 타입 바꾸기(값이 옵션으로) · 옵션(id 로 이름 · 색 · 빠진 것 지우기 → 칸이 빈다) · 지우기 · 제목 이름 ·
  *     소스가 하나면 제목은 데이터베이스의 이름
@@ -362,7 +363,6 @@ describe('PATCH /v1/databases/{id}', () => {
     ok(await patchSource(owner, ds, { properties: { 점수: { number: {} } } }))
 
     assertError(await patchDb(owner, id, { description: text('설명') }), 400, 'validation_error', /descriptions are not supported/)
-    assertError(await patchDb(owner, id, { parent: { page_id: page.id } }), 400, 'validation_error', /Moving a database is not supported/)
 
     const trashed = ok(await patchDb(owner, id, { in_trash: true }))
     assert.equal(dig(trashed, 'in_trash'), true)
@@ -370,6 +370,61 @@ describe('PATCH /v1/databases/{id}', () => {
     const restored = ok(await patchDb(owner, id, { in_trash: false, title: text('되살림') }))
     assert.equal(dig(restored, 'in_trash'), false)
     assert.equal(plainOf(dig(restored, 'title')), '되살림')
+  })
+
+  test('★ parent 로 옮기기(TI-2) — 페이지 밑 ↔ 워크스페이스 최상위 · 모양 · 이름과 한 요청 · 한 트랜잭션 · 거부', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('데이터베이스 옮기기')
+    const from = await createPage(owner.ctx, { title: [textRun('처음 페이지')] })
+    const to = await createPage(owner.ctx, { title: [textRun('다음 페이지')] })
+    const id = String(dig(ok(await createDb(owner, { parent: { page_id: from.id }, title: text('옮길 표') })), 'id'))
+    const under = (pageId: string) => ({ parent: { type: 'page_id', page_id: pageId } })
+    const top = { parent: { type: 'workspace', workspace: true } }
+    const shown = (body: unknown) => [dig(body, 'parent'), dig(body, 'is_inline')]
+
+    // 페이지 → 페이지 — 모양 그대로 · 페이지 → 최상위 → 페이지 — 링크 한 줄
+    assert.deepEqual(shown(ok(await patchDb(owner, id, under(to.id)))), [{ type: 'page_id', page_id: to.id }, true])
+    assert.deepEqual(shown(ok(await patchDb(owner, id, top))), [{ type: 'workspace', workspace: true }, false])
+    assert.deepEqual(shown(ok(await patchDb(owner, id, { parent: { page_id: from.id } }))), [{ type: 'page_id', page_id: from.id }, false], 'type 없이도')
+    assert.deepEqual(shown(ok(await getDb(owner, id))), [{ type: 'page_id', page_id: from.id }, false], '읽기도 같다')
+
+    // 옮기면서 펼친 표로 · 이름까지 한 요청
+    ok(await patchDb(owner, id, top))
+    const both = ok(await patchDb(owner, id, { ...under(to.id), is_inline: true, title: text('옮기고 이름까지') }))
+    assert.deepEqual(shown(both), [{ type: 'page_id', page_id: to.id }, true])
+    assert.equal(plainOf(dig(both, 'title')), '옮기고 이름까지')
+    // 최상위로 가며 펼친 표로는 400 — 옮겨지지도 않는다
+    assertError(await patchDb(owner, id, { ...top, is_inline: true }), 400, 'validation_error', /top level/)
+    assert.deepEqual(shown(ok(await getDb(owner, id))), [{ type: 'page_id', page_id: to.id }, true])
+
+    // ★ 한 트랜잭션 — 잠긴 데이터베이스의 이름이 거부되면 옮기기도 되돌린다 · 옮기기만이면 잠겨도 된다(트리 연산)
+    ok(await patchDb(owner, id, { is_locked: true }))
+    assertError(await patchDb(owner, id, { ...under(from.id), title: text('잠긴 채') }), 400, 'validation_error', /locked/)
+    assert.deepEqual(dig(ok(await getDb(owner, id)), 'parent'), { type: 'page_id', page_id: to.id }, '이름이 거부됐는데 옮겨졌다')
+    assert.deepEqual(dig(ok(await patchDb(owner, id, under(from.id))), 'parent'), { type: 'page_id', page_id: from.id })
+    ok(await patchDb(owner, id, { is_locked: false }))
+
+    // 거부 — 자기 항목 안 400 · 연결된 것의 최상위 400 · 없는 페이지 404 · 데이터 소스 부모 400 · 모양이 틀린 부모 400
+    const ds = String(dig(ok(await getDb(owner, id)), 'data_sources', 0, 'id'))
+    const row = must(await createRow(owner.ctx, ds, {}), '항목').id
+    assertError(await patchDb(owner, id, under(row)), 400, 'validation_error', /its own (rows|pages)|itself/i)
+    const linked = must(await createInlineDatabase(owner.ctx, { parentPageId: from.id, linkedDataSourceId: ds }), '연결').id
+    assertError(await patchDb(owner, linked, top), 400, 'validation_error', /linked database/i)
+    assert.deepEqual(shown(ok(await patchDb(owner, linked, under(to.id)))), [{ type: 'page_id', page_id: to.id }, true], '연결된 것은 페이지끼리')
+    assertError(await patchDb(owner, id, under('00000000-0000-4000-8000-000000000000')), 404, 'object_not_found')
+    assertError(await patchDb(owner, id, { parent: { database_id: id } }), 400, 'validation_error', /needs parent\.page_id or parent\.workspace/)
+    assertError(await patchDb(owner, id, { parent: { type: 'workspace', workspace: false } }), 400, 'validation_error', /body\.parent\.workspace/)
+    assertError(await patchDb(owner, id, { parent: 'x' }), 400, 'validation_error', /body\.parent should be an object/)
+
+    // 권한 — 못 보면 404 · 볼 수만 있으면 403 · 뿌리가 바뀌면 전체 권한(앱의 판정 그대로)
+    const mine = must(await createDatabase(owner.ctx, { name: '내 표', privateTop: true }), '개인 표').id
+    assertError(await patchDb(member, mine, top), 404, 'object_not_found')
+    must(await grantAccess(owner.ctx, mine, { type: 'user', id: member.userId }, 'view'), '보기')
+    assertError(await patchDb(member, mine, top), 403, 'restricted_resource')
+    must(await grantAccess(owner.ctx, mine, { type: 'user', id: member.userId }, 'edit'), '편집')
+    assertError(await patchDb(member, mine, top), 403, 'restricted_resource', /full access/)
+    const { owner_user_id } = await withTransaction((tx) => tx.queryOne<{ owner_user_id: string | null }>(`SELECT owner_user_id FROM block WHERE id = $1`, [mine]))
+    assert.equal(owner_user_id, owner.userId, '거부했는데 옮겨졌다')
   })
 })
 

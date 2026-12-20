@@ -11,12 +11,22 @@
  */
 
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
-import { buildDropSections, dropZone, isReorder, moveBodyForDrop, type DropNode, type DropZone, type MoveBody } from '@/lib/block/tree-drop'
+import { buildDropSections, dropKindOf, dropZone, isReorder, moveBodyForDrop, type DropNode, type DropZone, type MoveBody } from '@/lib/block/tree-drop'
 import { startEdgeScroll } from './drag-autoscroll'
-import { moveFailureMessage, moveNeedsConfirm, type MovePreviewView } from './[pageId]/move-messages'
+import { moveFailureMessage, moveNeedsConfirm, type MoveKind, type MovePreviewView } from './[pageId]/move-messages'
 
-/** 확인을 기다리는 옮기기 — 볼 수 있는 사람이 바뀔 때(7c-13). `into` 는 "안" 으로 놓았을 때 그 대상(성공 뒤 펼친다). */
-export type TreeMoveRequest = { readonly id: string; readonly body: MoveBody; readonly preview: MovePreviewView; readonly into: string | null; readonly env: TreeDragEnv }
+/**
+ * 확인을 기다리는 옮기기 — 볼 수 있는 사람이 바뀔 때(7c-13). `into` 는 "안" 으로 놓았을 때 그 대상(성공 뒤 펼친다) · `kind` 는 문구가 부를
+ * 이름(페이지 · 데이터베이스 — TI-2).
+ */
+export type TreeMoveRequest = {
+  readonly id: string
+  readonly kind: MoveKind
+  readonly body: MoveBody
+  readonly preview: MovePreviewView
+  readonly into: string | null
+  readonly env: TreeDragEnv
+}
 
 /** 사이드바가 그리는 표시 상태 — 끄는 줄 · 놓일 자리(없으면 null). */
 export type TreeDragState = { readonly dragging: string | null; readonly drop: { readonly id: string; readonly zone: DropZone } | null }
@@ -51,9 +61,13 @@ let inflight = false
 
 const HOVER_EXPAND_MS = 700
 
+/** 옮기는 것의 종류 — 지금 트리에서 읽는다(거절 · 확인의 문구). */
+const kindOf = (env: TreeDragEnv, id: string): MoveKind => dropKindOf(buildDropSections(env.parts()), id)
+
 async function postMove(env: TreeDragEnv, id: string, body: MoveBody): Promise<boolean> {
   if (inflight) return false
   inflight = true
+  const kind = kindOf(env, id)
   try {
     const res = await fetch(`/api/workspaces/${env.workspaceId}/pages/${id}/move`, {
       method: 'POST',
@@ -62,13 +76,13 @@ async function postMove(env: TreeDragEnv, id: string, body: MoveBody): Promise<b
     })
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: unknown }
-      env.onError(moveFailureMessage(data.error))
+      env.onError(moveFailureMessage(data.error, kind))
       return false
     }
     env.onMoved()
     return true
   } catch {
-    env.onError(moveFailureMessage(null))
+    env.onError(moveFailureMessage(null, kind))
     return false
   } finally {
     inflight = false
@@ -93,6 +107,7 @@ async function requestMove(env: TreeDragEnv, id: string, body: MoveBody, into: s
   }
   if (inflight) return
   inflight = true
+  const kind = kindOf(env, id)
   let preview: MovePreviewView
   try {
     const res = await fetch(`/api/workspaces/${env.workspaceId}/pages/${id}/move/preview`, {
@@ -102,17 +117,17 @@ async function requestMove(env: TreeDragEnv, id: string, body: MoveBody, into: s
     })
     const data = (await res.json().catch(() => ({}))) as { error?: unknown; preview?: MovePreviewView }
     if (!res.ok || data.preview === undefined) {
-      env.onError(moveFailureMessage(data.error))
+      env.onError(moveFailureMessage(data.error, kind))
       return
     }
     preview = data.preview
   } catch {
-    env.onError(moveFailureMessage(null))
+    env.onError(moveFailureMessage(null, kind))
     return
   } finally {
     inflight = false
   }
-  if (moveNeedsConfirm(preview)) env.onConfirm({ id, body, preview, into, env })
+  if (moveNeedsConfirm(preview)) env.onConfirm({ id, kind, body, preview, into, env })
   else await commitMove(env, id, body, into)
 }
 

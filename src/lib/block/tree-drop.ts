@@ -6,6 +6,9 @@
  * 화면은 줄의 세로 자리와 포인터의 y 만 넘긴다. 이 파일이 ① 줄의 어느 쪽에 놓았는가(앞 · 뒤 · 안) ② 거기에 놓을 수 있는가 ③ 서버의
  * 옮기기 호출 본문(`MoveBody`)을 정한다. **권한은 서버가 판정한다** — 여기는 "의미가 없는 놓기"(자기 · 자손 위 · 제자리 · 데이터베이스
  * 안)만 걸러 화면이 헛된 표시를 하지 않게 한다. "공유됨" 섹션의 줄은 섹션 목록에 넣지 않으므로 끌 수도 놓을 수도 없다.
+ *
+ * 끄는 줄이 데이터베이스여도 규칙은 같다(TI-2) — 페이지 줄의 "안" · 하위 줄의 앞 · 뒤 · 최상위 줄의 앞 · 뒤 모두 놓을 수 있다. 연결된
+ * 데이터베이스를 최상위로 꺼내는 것처럼 화면이 모르는 까닭은 서버가 거절하고 그 문구가 알림 자리에 선다.
  */
 
 export type DropZone = 'before' | 'after' | 'inside'
@@ -101,6 +104,11 @@ export function isReorder(sections: readonly DropSection[], draggedId: string, b
   if ('targetParentId' in current) return 'targetParentId' in body && body.targetParentId === current.targetParentId
   if ('targetTeamspaceId' in current) return 'targetTeamspaceId' in body && body.targetTeamspaceId === current.targetTeamspaceId
   return 'targetPrivate' in body
+}
+
+/** 끄는 줄의 종류 — 확인 · 거절의 문구가 무엇을 옮기는지 부른다(TI-2). 트리에 없으면(그 사이 사라졌다) 페이지로 부른다. */
+export function dropKindOf(sections: readonly DropSection[], id: string): 'page' | 'database' {
+  return find(sections, id)?.node.kind ?? 'page'
 }
 
 /** 가장자리 자동 스크롤(SD-3)의 속도 — 데이터베이스(AS-1)도 같이 쓰도록 `src/lib/dom/edge-scroll.ts` 로 옮겼다. 기존 import 가 깨지지 않게 다시 내보낸다. */
