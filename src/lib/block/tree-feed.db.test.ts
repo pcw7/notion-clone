@@ -8,6 +8,7 @@
  *   ★ 롤백하면 안 온다 · 한 트랜잭션에서 여러 행이 바뀌어도 한 번
  *   ★ 다른 워크스페이스의 신호는 그 워크스페이스의 구독에게만 간다(허브)
  *   ★ 구독이 붙기 전의 틈(`treeChangedSince`)
+ *   ★ [TN-1 · 0209] 사이드바가 읽는 칸마다 신호가 온다 · 한 행을 고친 연결에서 큰 문장을 고쳐도 트리거가 느려지지 않는다
  *
  * ⚠ skip 은 테스트마다 `ctx.skip` 으로 건다(HANDOFF §5). 순수 함수 시험은 DB 없이 돈다.
  */
@@ -19,7 +20,7 @@ import { randomUUID } from 'node:crypto'
 import { probeDatabase, makeFixture, createBareWorkspace, createUser, joinAs, type Fixture } from '../testing/db-fixtures.ts'
 import { openChangeFeed, TREE_CHANNEL, parseCollabSignal, type ChangeFeed, type CollabSignal } from '../collab/change-feed.ts'
 import { query } from '../db/pool.ts'
-import { withTransaction } from '../db/tx.ts'
+import { withRolledBackTransaction, withTransaction } from '../db/tx.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase } from '../database/database.ts'
 import { addProperty, getSchema } from '../database/property.ts'
@@ -172,6 +173,47 @@ describe('ST-1 신호', () => {
       }),
     )
     assert.equal(once, 1, '여러 문장 · 여러 행이어도 커밋 한 번에 신호 하나')
+  })
+
+  test('★ [TN-1] 사이드바가 읽는 칸이면 하나만 바뀌어도 신호가 온다 · 보이던 행이 표의 행이 되어도 온다 · 같은 값이면 안 온다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const top = await make('칸마다')
+    const child = await make('칸마다 아래', top)
+    const set = (id: string, what: string, params: unknown[] = []) => signalsDuring(() => query(`UPDATE block SET ${what} WHERE id = $1`, [id, ...params]))
+    assert.equal(await set(child, `order_key = order_key, ancestor_path = ancestor_path, properties = properties`), 0, '같은 값')
+    assert.equal(await set(child, `order_key = order_key || 'V'`), 1, 'order_key')
+    assert.equal(await set(child, `ancestor_path = $2::uuid[] || ancestor_path`, [[randomUUID()]]), 1, 'ancestor_path')
+    assert.equal(await set(child, `perm_scope_id = id`), 1, 'perm_scope_id')
+    assert.equal(await set(top, `owner_user_id = $2`, [fx.owner.userId]), 1, 'owner_user_id')
+    assert.equal(await set(child, `lifecycle = 'trashed', trashed_at = now(), trash_root_id = id`), 1, 'lifecycle')
+    assert.equal(await set(child, `trashed_at = trashed_at - interval '1 day'`), 1, 'trashed_at')
+    assert.equal(await set(child, `purge_after = now() + interval '3 days'`), 1, 'purge_after')
+    assert.equal(await set(child, `format = format || '{"page_small_text": true}'`), 0, '아이콘이 아닌 format')
+    assert.equal(await set(child, `properties = properties || '{"other": 1}'`), 0, '제목이 아닌 properties')
+    // 사이드바에서 사라지는 쪽(차집합의 다른 방향) — 되돌릴 일이 없는 일회용 행이다
+    assert.equal(await set(child, `parent_type = 'data_source'`), 1, '페이지 → 표의 행')
+    assert.equal(await set(child, `order_key = order_key || 'V'`), 0, '표의 행이 된 뒤')
+  })
+
+  test('★ [TN-1] 한 행을 고친 연결에서 3,000행을 한 문장으로 고쳐도 트리거가 문장의 몫만큼만 쓴다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const page = await make('큰 서브트리')
+    const spent = await withRolledBackTransaction(async (tx) => {
+      await tx.query(
+        `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, order_key, ancestor_path, perm_scope_id, properties, created_at, last_edited_at)
+         SELECT gen_random_uuid(), b.workspace_id, 'paragraph', 'block', b.id, 'a' || lpad(n::text, 6, '0') || 'V', b.ancestor_path || b.id, b.perm_scope_id, '{"title":[]}'::jsonb, now(), now()
+           FROM block b CROSS JOIN generate_series(1, 3000) AS n WHERE b.id = $1`,
+        [page],
+      )
+      // 옮기기의 차례 — 옮긴 것 한 행이 먼저(여기서 함수의 계획이 굳는다), 그 아래 전부가 한 문장으로
+      await tx.query(`UPDATE block SET order_key = order_key || 'V' WHERE id = $1`, [page])
+      const [plan] = await tx.query<{ 'QUERY PLAN': { Triggers: { 'Trigger Name': string; Time: number }[] }[] }>(
+        `EXPLAIN (ANALYZE, FORMAT JSON) UPDATE block SET ancestor_path = $2::uuid[] || ancestor_path WHERE parent_id = $1`,
+        [page, [randomUUID()]],
+      )
+      return plan!['QUERY PLAN'][0]!.Triggers.find((x) => x['Trigger Name'] === 'tg_block_tree_notify_update')!.Time
+    })
+    assert.ok(spent < 250, `트리거 ${spent}ms`)
   })
 })
 
