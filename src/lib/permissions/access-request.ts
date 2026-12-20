@@ -119,7 +119,7 @@ export type RequestNodeKind = 'page' | 'database'
  * 존재를 본다(정본 §3.3 [보강] `teamspace.archived_at` · 7c-6). 요청 화면이 그 존재를 알리면 안 되고, 허락할 사람도 없다.
  *
  * **인라인 데이터베이스는 아니다**(RQ-2 · 정본 [보강 I-1] ① — 부모 페이지의 권한을 상속하고 자기 ACL 행을 갖지 않는다). 공유할 곳이
- * 부모 페이지이므로 그 주소는 여전히 404 다.
+ * 부모 페이지이므로 그 주소는 여전히 404 다. 링크 한 줄(TI-1 — 본문 안인데 `is_inline = false`)도 같다 — 판정은 열이 아니라 자리(`parent_type`)로 한다.
  */
 export async function liveNode(tx: Tx, workspaceId: string, nodeId: string): Promise<RequestNodeKind | null> {
   const row = await tx.queryMaybe<{ type: RequestNodeKind }>(
@@ -128,7 +128,9 @@ export async function liveNode(tx: Tx, workspaceId: string, nodeId: string): Pro
        JOIN block r ON r.id = COALESCE(b.ancestor_path[1], b.id)
        LEFT JOIN database d ON d.id = b.id
       WHERE b.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live'
-        AND (b.type = 'page' OR (b.type = 'database' AND d.is_inline = false))
+        -- 풀페이지 데이터베이스 = 최상위(parent_type 이 block 이 아니다). 페이지 안의 링크 한 줄(TI-1 — is_inline 이 false 이지만 본문 안)도 부모 페이지의
+        -- 권한을 상속하고 자기 ACL 행이 없다 — 펼친 표와 같다(공유할 곳이 부모 페이지)
+        AND (b.type = 'page' OR (b.type = 'database' AND d.is_inline = false AND b.parent_type <> 'block'))
         -- 지운 워크스페이스의 페이지는 없는 페이지와 같다(AD-1 ③)
         AND NOT EXISTS (SELECT 1 FROM workspace dw WHERE dw.id = b.workspace_id AND dw.deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM teamspace t

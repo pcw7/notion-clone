@@ -458,6 +458,14 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
       // 인라인 데이터베이스(I-4b) — 이름 줄(누르면 그 데이터베이스의 공개 화면) + 읽기 전용 표. 열 수 없는 것은 읽는 쪽이 이미 뺐다
       const title = view.pages.get(block.id)
       const table = view.databases.get(block.id)
+      // 링크 한 줄(TI-1) — 이름 줄만(누르면 그 데이터베이스의 공개 화면). 표를 읽지 않았다
+      if (title !== undefined && view.lineDatabases.has(block.id)) {
+        return (
+          <a className="pub-block pub-page-ref" data-testid="public-database-link" data-database-id={block.id} href={publicHref(view, block.id)}>
+            <span aria-hidden="true">▦</span> {titleText(title)}
+          </a>
+        )
+      }
       if (title === undefined || table === undefined) return null
       return (
         <div

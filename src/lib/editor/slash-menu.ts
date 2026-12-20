@@ -86,6 +86,15 @@ export type DatabaseSlashCommand = SlashCommandBase & {
 }
 
 /**
+ * 전체 페이지 데이터베이스 만들기(TI-1 · F-04-14) — 본문에는 이름 줄만 서고(링크 한 줄) 누르면 데이터베이스 화면이 열린다. `/데이터베이스`(펼친 표)와 같은 길(`createInlineDatabase`)에
+ * `inline: false` 를 얹는다 — 서버 왕복이 필요하다. 만들면 하위 페이지를 만들 때처럼 그 화면으로 간다. 호출자가 비동기로 다룬다.
+ */
+export type DatabasePageSlashCommand = SlashCommandBase & {
+  readonly kind: 'database_page'
+  readonly id: 'database_page'
+}
+
+/**
  * 본문 안의 연결된 데이터베이스(27번 트랙 L-2 · F-04-13 — 노션의 `/linked`) — 원본을 고른 뒤 서버가 붙인 소스만 가진 그릇을 만들고 참조를 넣는다
  * (`createInlineDatabase` 의 `linkedDataSourceId`). 호출자가 고르개를 열고 비동기로 다룬다.
  */
@@ -141,6 +150,7 @@ export type SlashCommand =
   | SyncedBlockSlashCommand
   | PageSlashCommand
   | DatabaseSlashCommand
+  | DatabasePageSlashCommand
   | LinkedDatabaseSlashCommand
   | WikiSlashCommand
   | ColumnsSlashCommand
@@ -218,6 +228,18 @@ const DATABASE_COMMAND: DatabaseSlashCommand = {
   group: '페이지',
 }
 
+/**
+ * 전체 페이지 데이터베이스(TI-1) — 펼친 표 옆에 선다. 메뉴는 공백에서 닫히므로 `/전체페이지` · `/데이터베이스페이지` · `/dbpage` 처럼 붙여 찾는다
+ * (라벨의 공백을 뺀 꼴도 본다). `/페이지` 는 하위 페이지만 찾는다 — 그 앞부분으로 시작하는 별칭을 두지 않는다.
+ */
+const DATABASE_PAGE_COMMAND: DatabasePageSlashCommand = {
+  kind: 'database_page',
+  id: 'database_page',
+  label: '데이터베이스 — 전체 페이지',
+  aliases: ['데이터베이스전체페이지', '데이터베이스페이지', '전체페이지', 'database page', 'databasepage', 'dbpage', 'full page database', 'fullpage', 'fullpagedatabase'],
+  group: '페이지',
+}
+
 /** 연결된 데이터베이스(L-2) — 다른 데이터베이스를 본문에서 본다. "연결" · "linked" 로 찾는다. */
 const LINKED_DATABASE_COMMAND: LinkedDatabaseSlashCommand = {
   kind: 'linked_database',
@@ -289,6 +311,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   ...BLOCK_COMMANDS.filter((c) => c.group === '기본 블록'),
   PAGE_COMMAND,
   DATABASE_COMMAND,
+  DATABASE_PAGE_COMMAND,
   LINKED_DATABASE_COMMAND,
   WIKI_COMMAND,
   ...BLOCK_COMMANDS.filter((c) => c.group === '미디어'),
@@ -330,6 +353,7 @@ export function createdTypeOf(command: SlashCommand): string | null {
     case 'page':
       return 'page'
     case 'database':
+    case 'database_page':
     case 'linked_database':
     case 'wiki':
       return 'database'

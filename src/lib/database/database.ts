@@ -128,6 +128,12 @@ export type DatabaseFailure =
   | 'invalid_shift_mode'
   /** "전체 폭"의 값이 true · false 가 아니다(FW-1). */
   | 'invalid_full_width'
+  /** "펼친 표인가"의 값이 true · false 가 아니다(TI-1). */
+  | 'invalid_inline'
+  /** 페이지 본문 안의 데이터베이스가 아니다 — 최상위(워크스페이스 · teamspace · 개인)에는 "펼친 표 ↔ 링크 한 줄"이 없다(TI-1). */
+  | 'not_in_page'
+  /** 붙인 소스만 가진 그릇(연결된 데이터베이스 · [보강 L-1])이다 — 풀페이지가 될 원본이 그릇에 없다(TI-1). */
+  | 'linked_only'
   /** 데이터베이스(구조) · 행 페이지가 잠겼다(7f-2 · F-06-16) — 풀어야 고친다. */
   | 'locked'
   /** 인라인 데이터베이스(I-1)의 자리가 트리 깊이 상한을 넘는다(`MAX_TREE_DEPTH` — 하위 페이지와 같은 상한). */
@@ -365,6 +371,11 @@ export async function createInlineDatabase(
      * 몸 — 부착 행 하나 + 그 소스를 보는 표 뷰 하나). 원본을 볼 수 없거나 없는 · 휴지통의 소스면 `not_found`.
      */
     readonly linkedDataSourceId?: string
+    /**
+     * 처음부터 링크 한 줄(`false` · TI-1 — 본문에는 이름 줄만 서고 누르면 데이터베이스 화면)로 만든다. 주지 않으면(`true`) 펼친 표. 연결된 데이터베이스와는
+     * 함께 쓰지 않는다(`linked_only` — 풀페이지가 될 원본이 그릇에 없다).
+     */
+    readonly inline?: boolean
     /** 템플릿(VF-5) — `wiki` 면 위키의 모양(속성 · 뷰 셋)을 같은 트랜잭션에서 입힌다. 연결된 데이터베이스와는 함께 쓰지 않는다. */
     readonly template?: 'wiki'
     /**
@@ -394,6 +405,7 @@ export async function createInlineDatabaseIn(
   if (!isUuid(input.parentPageId)) return { ok: false, reason: 'not_found' }
   if (input.linkedDataSourceId !== undefined && !isUuid(input.linkedDataSourceId)) return { ok: false, reason: 'not_found' }
   // 붙일 소스 — 행을 넣기 **전에** 묻는다(실패하면 아무것도 쓰지 않는다). 원본을 볼 수 없으면 없는 것과 같은 답(정본 ⑪)
+  if (input.inline === false && input.linkedDataSourceId !== undefined) return { ok: false, reason: 'linked_only' } as const
   const linked = input.linkedDataSourceId === undefined ? null : await linkableSource(tx, ctx, input.linkedDataSourceId)
   if (input.linkedDataSourceId !== undefined && linked === null) return { ok: false, reason: 'not_found' } as const
   // 이름을 주지 않으면 원본의 이름(정본 [보강 L-1] ① — 그 뒤 그릇의 이름은 그릇의 것)
@@ -423,7 +435,7 @@ export async function createInlineDatabaseIn(
   )
   await indexPageTitle(tx, id, name)
   const value = linked === null
-    ? await insertDatabaseRows(tx, { id, name, isInline: true })
+    ? await insertDatabaseRows(tx, { id, name, isInline: input.inline !== false })
     : await insertLinkedDatabaseRows(tx, { id, name, dataSourceId: input.linkedDataSourceId!, source: linked })
   if (input.template === 'wiki' && linked === null) {
     await applyWikiTemplate(tx, { workspaceId: ctx.workspaceId, databaseId: id, dataSourceId: value.dataSourceId, defaultViewId: value.defaultViewId })
@@ -650,6 +662,51 @@ export async function setDatabaseFullWidth(ctx: SessionContext, databaseId: stri
     await tx.query(`UPDATE block SET last_edited_by = $2, last_edited_at = now(), version = version + 1 WHERE id = $1`, [databaseId, ctx.userId])
     return { ok: true, value: raw } as const
   })
+}
+
+/**
+ * 본문 안의 데이터베이스를 **펼친 표**(true)로 둘지 **링크 한 줄**(false — 하위 페이지처럼 이름 줄만 서고 누르면 데이터베이스 화면)로 둘지
+ * 바꾼다(TI-1 · F-04-14 · 정본 §3.5 [보강 TI-1]) — `database.is_inline`.
+ *
+ * 사람 · 잠금 · 판정은 "전체 폭"(`setDatabaseFullWidth`)과 같다: `edit_structure` 이고 구조 잠금이 걸리면 막는다 — 새 판정을 만들지 않는다.
+ * 그 위에 두 가지가 더 막는다 — 최상위(워크스페이스 · teamspace · 개인)면 `not_in_page`(본문에 서는 자리가 없다) · 붙인 소스만 가진
+ * 그릇(연결된 데이터베이스 · [보강 L-1])이면 `linked_only`(풀페이지가 될 원본이 그릇에 없다). 두 거절은 권한 · 잠금 뒤에 온다 — 고칠 수 없는 사람에게
+ * 모양을 알리지 않는다. 같은 값이면 쓰지 않는다. 바뀌면 블록의 `last_edited_*` · `version` 을 올린다.
+ *
+ * **행 · 뷰 · 필터 · 권한 · 경로 · Y.Doc 은 하나도 바뀌지 않는다.** 본문의 참조 노드(`database_ref`)는 그대로고 모양은 이 열이 정한다 — 그래서 버전을
+ * 되돌려도 · 본문을 투영해도 얽힐 것이 없다. 사이드바는 어느 쪽이든 하위 줄로 세운다(`parent_type` 으로 정한다).
+ *
+ * 남의 열린 화면은 새로고침 없이 바뀌어야 한다 — 이름 · 아이콘이 바뀔 때와 같은 신호(`workspace_tree` · 0204)를 직접 보낸다. 0204 의 트리거는 `block` 의 제목 ·
+ * 아이콘과 `database.icon` 만 보므로 `is_inline` 의 바뀜은 스스로 신호를 내지 않는다(마이그레이션 없이 같은 길을 쓴다 — 커밋 때 합쳐진다).
+ */
+export async function setDatabaseInline(ctx: SessionContext, databaseId: string, raw: unknown): Promise<DatabaseResult<boolean>> {
+  return withCommandTransaction((tx) => setDatabaseInlineIn(tx, ctx, databaseId, raw))
+}
+
+/** 같은 일을 주어진 트랜잭션 안에서(`createInlineDatabaseIn` 과 같은 까닭 — 공개 API 의 구조 쓰기). */
+export async function setDatabaseInlineIn(tx: Tx, ctx: SessionContext, databaseId: string, raw: unknown): Promise<DatabaseResult<boolean>> {
+  if (typeof raw !== 'boolean') return { ok: false, reason: 'invalid_inline' } as const
+  const row = await tx.queryMaybe<{ on: boolean; parent_type: string; owns_source: boolean }>(
+    `SELECT d.is_inline AS on, b.parent_type,
+            EXISTS (SELECT 1 FROM data_source ds WHERE ds.owner_database_id = d.id) AS owns_source
+       FROM block b JOIN database d ON d.id = b.id
+      WHERE b.id = $1 AND b.workspace_id = $2 AND b.type = 'database' AND b.lifecycle = 'live'
+      FOR UPDATE OF b, d`,
+    [databaseId, ctx.workspaceId],
+  )
+  // `d` 도 잠근다 — 줄을 서 기다린 쪽이 `b` 만 새로 읽으면 `d.is_inline` 은 기다리기 전의 값이라 같은 값에도 쓴다(동시 시험이 재 보았다)
+  if (row === null) return { ok: false, reason: 'not_found' } as const
+  const caps = await effectiveCaps(tx, ctx, databaseId)
+  if (!can(caps, 'view')) return { ok: false, reason: 'not_found' } as const
+  if (!can(caps, 'edit_structure')) return { ok: false, reason: 'forbidden' } as const
+  if (await isLocked(tx, databaseId)) return { ok: false, reason: 'locked' } as const
+  if (row.parent_type !== 'block') return { ok: false, reason: 'not_in_page' } as const
+  if (!row.owns_source) return { ok: false, reason: 'linked_only' } as const
+  if (row.on === raw) return { ok: true, value: raw } as const
+  await tx.query(`UPDATE database SET is_inline = $2, updated_at = now() WHERE id = $1`, [databaseId, raw])
+  await tx.query(`UPDATE block SET last_edited_by = $2, last_edited_at = now(), version = version + 1 WHERE id = $1`, [databaseId, ctx.userId])
+  await tx.query(`SELECT pg_notify('workspace_tree', $1)`, [ctx.workspaceId])
+  return { ok: true, value: raw } as const
 }
 
 /**

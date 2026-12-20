@@ -29,6 +29,7 @@ import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import {
   blockLinkPath,
   blockMenuItems,
+  databaseShapeMenuOf,
   firstEnabled,
   navigateMenu,
   setBlockColorCommand,
@@ -70,6 +71,15 @@ export type BlockMenuProps = {
   onTableToDatabase?: (blockId: string) => void
   /** 본문 안의 표의 자리(IB-1b) — 고른 블록이 데이터베이스이면 "전체 폭"(FW-1)을 여기서 읽고 바꾼다. 없으면(읽기 전용 미리보기) 항목이 서지 않는다. */
   inlineHost?: Pick<InlineDatabaseHost, 'wideOf'>
+  /**
+   * 본문 안의 데이터베이스를 펼친 표 ↔ 링크 한 줄로(TI-1) — 편집기가 이름 맵 · 권한 · 서버 명령을 쥐고 있다. 없으면(읽기 전용 미리보기) 항목이 서지 않는다.
+   * 펼친 표를 바꿀 수 있는가는 호스트가 안다(`InlineWide.page`). 링크 한 줄은 호스트에 붙지 않으므로 본문을 고칠 수 있는가(`canChangeLine`)로 서고 서버가 거부하면 까닭을 말한다.
+   */
+  databaseShape?: {
+    readonly shapeOf: (databaseId: string) => boolean | undefined
+    readonly canChangeLine: () => boolean
+    readonly set: (databaseId: string, inline: boolean) => void
+  }
 }
 
 /** 블록 하나를 골랐고 그것이 본문 안의 데이터베이스이며 이 사람이 "전체 폭"을 바꿀 수 있으면 그 값(FW-1) — 아니면 null(항목이 서지 않는다). */
@@ -81,9 +91,25 @@ function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): D
   return wide === null || wide.set === null ? null : { blockId, on: wide.on }
 }
 
-export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, inlineHost }: BlockMenuProps) {
+export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, inlineHost, databaseShape }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
-  const [items] = useState(() => blockMenuItems(view.state, deps, ownHostsOf([window.location.origin]), databaseWideOf(view, inlineHost)))
+  const [items] = useState(() =>
+    blockMenuItems(
+      view.state,
+      deps,
+      ownHostsOf([window.location.origin]),
+      databaseWideOf(view, inlineHost),
+      databaseShapeMenuOf(
+        view.state,
+        databaseShape === undefined
+          ? undefined
+          : {
+              shapeOf: databaseShape.shapeOf,
+              canChange: (id, current) => (current ? inlineHost?.wideOf(id)?.page === true : databaseShape.canChangeLine()),
+            },
+      ),
+    ),
+  )
   const [cursor, setCursor] = useState<MenuCursor>(() => ({ index: firstEnabled(items), sub: null }))
   // 마우스를 올린 상위 항목의 하위 메뉴는 포커스를 옮기지 않고 보여만 준다.
   const [peek, setPeek] = useState<number | null>(null)
@@ -175,6 +201,10 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       case 'database_full_width':
         inlineHost?.wideOf(action.blockId)?.set?.(action.on)
         break
+      // 펼친 표 ↔ 링크 한 줄(TI-1) — 서버 명령이다. 이름 맵을 고치고 노드 뷰만 다시 그린다(문서 · 선택은 그대로)
+      case 'database_inline':
+        databaseShape?.set(action.blockId, action.inline)
+        break
       case 'code_language':
       case 'code_caption': {
         const sel = view.state.selection
@@ -247,7 +277,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
               type="button"
               role={item.toggle ? 'menuitemcheckbox' : 'menuitem'}
               aria-checked={item.toggle ? (item.checked ?? false) : undefined}
-              data-testid={item.id === 'database_full_width' ? 'block-menu-db-full-width' : undefined}
+              data-testid={item.id === 'database_full_width' ? 'block-menu-db-full-width' : item.id === 'database_inline' ? 'block-menu-db-inline' : undefined}
               aria-disabled={!item.enabled}
               aria-haspopup={item.children ? 'menu' : undefined}
               aria-expanded={item.children ? open : undefined}

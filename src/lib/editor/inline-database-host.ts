@@ -44,6 +44,11 @@ export type InlineWide = {
   readonly on: boolean
   readonly scoped: boolean
   readonly set: ((on: boolean) => void) | null
+  /**
+   * "페이지로 바꾸기"(TI-1)가 이 사람에게 서는가 — 구조를 고칠 수 있고 · 잠기지 않았고 · 제안 모드가 아니고 · 연결된 데이터베이스가 아닐 때(`canSetInline`). 표시용이다 — 서버가 다시 묻는다.
+   * 링크 한 줄(C)은 호스트에 붙지 않으므로 그쪽 항목은 이 값을 쓰지 않는다(`block-menu.tsx`).
+   */
+  readonly page: boolean
 }
 
 /** React 가 세울 것 하나 — 화면에 한 번이라도 든 데이터베이스. */

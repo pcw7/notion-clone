@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 
 import { textRun } from '../contracts/rich-text.ts'
 import { createPage } from '../block/page.ts'
-import { createDatabase } from '../database/database.ts'
+import { createDatabase, createInlineDatabase } from '../database/database.ts'
 import { addDataSource } from '../database/data-source.ts'
 import { addProperty, addSelectOption, getSchema } from '../database/property.ts'
 import { createRow } from '../database/row.ts'
@@ -254,14 +254,32 @@ describe('POST /v1/databases', () => {
     )
   })
 
-  test('★ 만들기의 거부 — 최상위 · is_inline:false · 설명 · 커버 · 볼 수만 403 · 못 봄 404 · 잠긴 페이지 · 나쁜 속성은 아무것도 남기지 않는다', async (t) => {
+  test('★ is_inline:false — 페이지 밑에 링크 한 줄로 서는 풀페이지 데이터베이스(TI-1) · true · 없음은 펼친 표 · 형식이 틀리면 400', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('링크 한 줄 만들기')
+    const page = await createPage(owner.ctx, { title: [textRun('링크 줄 호스트')] })
+    const under = (extra: Record<string, unknown> = {}) => ({ parent: { page_id: page.id }, title: text('표'), ...extra })
+
+    const line = ok(await createDb(owner, under({ is_inline: false })))
+    assert.equal(dig(line, 'is_inline'), false)
+    assert.deepEqual(dig(line, 'parent'), { type: 'page_id', page_id: page.id }, '여전히 이 페이지 밑이다')
+    const open = ok(await createDb(owner, under({ is_inline: true })))
+    assert.equal(dig(open, 'is_inline'), true)
+    const plain = ok(await createDb(owner, under()))
+    assert.equal(dig(plain, 'is_inline'), true, '없으면 펼친 표(지금까지)')
+    assert.equal(await databasesUnder(page.id), 3)
+    assertError(await createDb(owner, under({ is_inline: 'no' })), 400, 'validation_error', /is_inline/)
+    assert.equal(await databasesUnder(page.id), 3)
+  })
+
+  test('★ 만들기의 거부 — 최상위 · 설명 · 커버 · 볼 수만 403 · 못 봄 404 · 잠긴 페이지 · 나쁜 속성은 아무것도 남기지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { owner, member } = await workspace('만들기 거부')
     const page = await createPage(owner.ctx, { title: [textRun('개인 페이지')], privateTop: true })
     const under = (extra: Record<string, unknown> = {}) => ({ parent: { page_id: page.id }, title: text('표'), ...extra })
 
     assertError(await createDb(owner, { parent: { type: 'workspace', workspace: true }, title: text('표') }), 400, 'validation_error', /top of the workspace/)
-    assertError(await createDb(owner, under({ is_inline: false })), 400, 'validation_error', /only inline databases/)
+    assertError(await createDb(owner, { parent: { type: 'workspace', workspace: true }, title: text('표'), is_inline: false }), 400, 'validation_error', /top of the workspace/)
     assertError(await createDb(owner, under({ description: text('설명') })), 400, 'validation_error', /descriptions are not supported/)
     assertError(await createDb(owner, under({ cover: { type: 'external', external: { url: 'https://example.com/a.png' } } })), 400, 'validation_error', /covers are not supported/)
     assertError(await createDb(owner, under({ database_type: 'tasks' })), 400, 'validation_error', /body\.database_type should be not present/)
@@ -287,7 +305,43 @@ describe('POST /v1/databases', () => {
 // ── 데이터베이스 고치기 ───────────────────────────────────────────────
 
 describe('PATCH /v1/databases/{id}', () => {
-  test('★ 이름 · 아이콘 · 잠금(잠그면 스키마 쓰기 400 · 풀고 고치기는 한 요청) · is_inline 바꾸기 400 · 휴지통 · 되살리기', async (t) => {
+  test('★ is_inline 으로 펼친 표 ↔ 링크 한 줄(TI-1) — 최상위의 true 400 · 연결된 것 400 · 잠기면 400 · 볼 수만 403 · 같은 값은 그대로', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('is_inline 바꾸기')
+    const page = await createPage(owner.ctx, { title: [textRun('모양 페이지')], privateTop: true })
+    const db = ok(await createDb(owner, { parent: { page_id: page.id }, title: text('모양 표') }))
+    const id = String(dig(db, 'id'))
+    assert.equal(dig(db, 'is_inline'), true)
+
+    assert.equal(dig(ok(await patchDb(owner, id, { is_inline: true })), 'is_inline'), true, '같은 값은 그대로')
+    assert.equal(dig(ok(await patchDb(owner, id, { is_inline: false })), 'is_inline'), false, '링크 한 줄로')
+    // 한 요청에 이름과 함께
+    const both = ok(await patchDb(owner, id, { is_inline: true, title: text('함께 바꿈') }))
+    assert.equal(dig(both, 'is_inline'), true)
+    assert.equal(plainOf(dig(both, 'title')), '함께 바꿈')
+    assert.equal(dig(ok(await patchDb(owner, id, { is_inline: false })), 'is_inline'), false)
+    assertError(await patchDb(owner, id, { is_inline: 'x' }), 400, 'validation_error', /is_inline/)
+
+    // 잠기면 400(앱과 같은 판정) · 풀고 한 요청이면 된다
+    ok(await patchDb(owner, id, { is_locked: true }))
+    assertError(await patchDb(owner, id, { is_inline: true }), 400, 'validation_error', /locked/)
+    assert.equal(dig(ok(await patchDb(owner, id, { is_locked: false, is_inline: true })), 'is_inline'), true)
+
+    // 볼 수만 있는 사람은 403
+    must(await grantAccess(owner.ctx, page.id, { type: 'user', id: member.userId }, 'view'), '보기')
+    assertError(await patchDb(member, id, { is_inline: false }), 403, 'restricted_resource')
+
+    // 최상위의 true 는 400 · 같은 false 는 그대로
+    const top = must(await createDatabase(owner.ctx, { name: '최상위 표' }), '최상위')
+    assertError(await patchDb(owner, top.id, { is_inline: true }), 400, 'validation_error', /top level/)
+    assert.equal(dig(ok(await patchDb(owner, top.id, { is_inline: false })), 'is_inline'), false)
+
+    // 연결된 데이터베이스(소유한 소스가 없다)는 400
+    const linked = must(await createInlineDatabase(owner.ctx, { parentPageId: page.id, linkedDataSourceId: top.dataSourceId }), '연결')
+    assertError(await patchDb(owner, linked.id, { is_inline: false }), 400, 'validation_error', /linked database/)
+  })
+
+  test('★ 이름 · 아이콘 · 잠금(잠그면 스키마 쓰기 400 · 풀고 고치기는 한 요청) · 휴지통 · 되살리기', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { owner } = await workspace('데이터베이스 고치기')
     const page = await createPage(owner.ctx, { title: [textRun('페이지')] })
@@ -307,7 +361,6 @@ describe('PATCH /v1/databases/{id}', () => {
     assert.equal(plainOf(dig(unlocked, 'title')), '풀고 고침')
     ok(await patchSource(owner, ds, { properties: { 점수: { number: {} } } }))
 
-    assertError(await patchDb(owner, id, { is_inline: false }), 400, 'validation_error', /inline and full page/)
     assertError(await patchDb(owner, id, { description: text('설명') }), 400, 'validation_error', /descriptions are not supported/)
     assertError(await patchDb(owner, id, { parent: { page_id: page.id } }), 400, 'validation_error', /Moving a database is not supported/)
 

@@ -206,6 +206,9 @@ export function databaseFailureStatus(reason: DatabaseFailure): number {
     case 'invalid_icon':
     case 'invalid_shift_mode':
     case 'invalid_full_width':
+    case 'invalid_inline':
+    case 'not_in_page':
+    case 'linked_only':
     case 'too_deep':
       return 400
   }

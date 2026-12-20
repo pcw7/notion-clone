@@ -825,10 +825,19 @@ export type LoadedBody = {
    * [보강] 페이지 아이콘 ③) — 화면이 이 맵에서 읽는다.
    */
   readonly pageRefIcons: Readonly<Record<string, PageIcon>>
+  /**
+   * 본문 안의 데이터베이스 참조의 모양(TI-1) — `true` 펼친 표 · `false` 링크 한 줄(`database.is_inline`). **볼 수 있는 데이터베이스만**(제목과 같은 필터) —
+   * 열쇠가 없는 것은 "모른다"이고 화면은 모르면 표를 펴지 않고 이름 줄만 그린다(표가 잠깐 펼쳐졌다 접히지 않게). 참조 노드에는 모양이 없다(attr 을 늘리지 않는다).
+   */
+  readonly pageRefInline: Readonly<Record<string, boolean>>
 }
 
-/** 하위 페이지 참조가 그릴 것 — 제목(볼 수 없으면 null)과 아이콘(볼 수 있고 있는 것만). */
-export type PageRefLabels = { readonly titles: LoadedBody['pageRefTitles']; readonly icons: LoadedBody['pageRefIcons'] }
+/** 하위 페이지 참조가 그릴 것 — 제목(볼 수 없으면 null) · 아이콘(볼 수 있고 있는 것만) · 데이터베이스 참조의 모양(볼 수 있는 데이터베이스만 — TI-1). */
+export type PageRefLabels = {
+  readonly titles: LoadedBody['pageRefTitles']
+  readonly icons: LoadedBody['pageRefIcons']
+  readonly inline: LoadedBody['pageRefInline']
+}
 
 /**
  * 페이지 본문을 문서로 읽는다.
@@ -846,7 +855,7 @@ export async function loadPageBody(
     if (!page) return null
     const live = (await readScope(tx, ctx, pageId)).filter((r) => r.lifecycle === 'live')
     const refs = await pageRefLabelsOf(tx, ctx, live)
-    return { doc: rowsToDoc(pageId, live), version: page.version, pageRefTitles: refs.titles, pageRefIcons: refs.icons }
+    return { doc: rowsToDoc(pageId, live), version: page.version, pageRefTitles: refs.titles, pageRefIcons: refs.icons, pageRefInline: refs.inline }
   })
 }
 
@@ -885,15 +894,12 @@ async function pageRefLabelsOf(tx: Tx, ctx: SessionContext, live: readonly Scope
   const refs = live.filter((r) => isRefType(r.type))
   const readable = new Set(refs.length === 0 ? [] : await readableScopes(tx, ctx))
   const databaseIds = refs.filter((r) => r.type === DATABASE_TYPE && readable.has(r.perm_scope_id)).map((r) => r.id)
-  const databaseIcons = new Map(
-    databaseIds.length === 0
-      ? []
-      : (await tx.query<{ id: string; icon: unknown }>(`SELECT id, icon FROM database WHERE id = ANY($1::uuid[])`, [databaseIds])).map(
-          (row) => [row.id, readPageIcon(row.icon)] as const,
-        ),
-  )
+  const databaseRows = databaseIds.length === 0 ? [] : await tx.query<{ id: string; icon: unknown; is_inline: boolean }>(`SELECT id, icon, is_inline FROM database WHERE id = ANY($1::uuid[])`, [databaseIds])
+  const databaseIcons = new Map(databaseRows.map((row) => [row.id, readPageIcon(row.icon)] as const))
+  const databaseInline = new Map(databaseRows.map((row) => [row.id, row.is_inline] as const))
   const titles: Record<string, string | null> = {}
   const icons: Record<string, PageIcon> = {}
+  const inline: Record<string, boolean> = {}
   for (const r of refs) {
     if (!readable.has(r.perm_scope_id)) {
       titles[r.id] = null
@@ -902,6 +908,8 @@ async function pageRefLabelsOf(tx: Tx, ctx: SessionContext, live: readonly Scope
     titles[r.id] = plainTitleOf(r.properties as { title?: unknown } | null)
     const icon = r.type === DATABASE_TYPE ? (databaseIcons.get(r.id) ?? null) : pageIconOfFormat(r.format)
     if (icon !== null) icons[r.id] = icon
+    // 펼친 표인가(TI-1) — 데이터베이스 참조만 · 볼 수 있는 것만. 열이 없으면(행이 사라진 참조) 싣지 않는다 = 모른다
+    if (r.type === DATABASE_TYPE && databaseInline.has(r.id)) inline[r.id] = databaseInline.get(r.id) === true
   }
-  return { titles, icons }
+  return { titles, icons, inline }
 }

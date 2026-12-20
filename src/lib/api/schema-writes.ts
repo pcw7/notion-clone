@@ -25,7 +25,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { plainTitleOf } from '../block/page.ts'
 import { restorePage, trashPage, TrashError } from '../block/trash.ts'
 import { toPlainText } from '../contracts/rich-text.ts'
-import { createInlineDatabaseIn, renameDatabaseIn, setDatabaseIconIn, type DatabaseFailure } from '../database/database.ts'
+import { createInlineDatabaseIn, renameDatabaseIn, setDatabaseIconIn, setDatabaseInlineIn, type DatabaseFailure } from '../database/database.ts'
 import {
   addDataSourceIn,
   readDataSources,
@@ -177,6 +177,10 @@ function databaseRefusal(reason: DatabaseFailure | DataSourceFailure, id: string
       return invalid('The page is nested too deeply. Create the database under a page closer to the top.')
     case 'invalid_name':
       return bodyInvalid('body.title is invalid.')
+    case 'not_in_page':
+      return bodyInvalid('body.is_inline — a database at the top level of the workspace cannot be switched. Only databases under a page can.')
+    case 'linked_only':
+      return bodyInvalid('body.is_inline — a linked database (it has no data source of its own) cannot be a full-page database. Switch the original instead.')
     case 'last_source':
       return invalid('This is the only data source of its database. Move the database to trash instead.')
     default:
@@ -544,8 +548,7 @@ export const createApiDatabase: V1Handler = async ({ ctx, body, request }) => {
   if (!title.ok) return title.reply
   const issue = descriptionIssue(body.description) ?? coverIssue(body.cover) ?? booleanIssue(body.is_inline, 'is_inline')
   if (issue !== null) return issue
-  // 페이지 밑의 데이터베이스는 본문 안의 것뿐이다(앱에 "페이지 밑의 전체 페이지 데이터베이스" 가 없다 — 정본 ⑨)
-  if (body.is_inline === false) return bodyInvalid('body.is_inline — only inline databases can be created under a page in this app. Send true or leave it out.')
+  // `is_inline: false` — 페이지 밑에 링크 한 줄로 서는 풀페이지 데이터베이스(TI-1 · 정본 [보강 TI-1]). 없거나 true 면 펼친 표(지금까지)
   const icon = body.icon === undefined ? undefined : parseIcon(body.icon)
   if (icon !== undefined && !icon.ok) return icon.reply
 
@@ -571,7 +574,7 @@ export const createApiDatabase: V1Handler = async ({ ctx, body, request }) => {
     if (!can(caps, 'create_child')) return restricted()
     // 본문 안에 놓는다 — 잠긴 페이지의 본문은 고치지 않는다(API-3 과 같다)
     if (await isLocked(tx, parentId)) return invalid(LOCKED_MESSAGE)
-    const created = await createInlineDatabaseIn(tx, ctx, { parentPageId: parentId, name: title.value })
+    const created = await createInlineDatabaseIn(tx, ctx, { parentPageId: parentId, name: title.value, ...(body.is_inline === false ? { inline: false } : {}) })
     if (!created.ok) return databaseRefusal(created.reason, parentId, 'page')
     databaseId = created.value.id
     if (icon !== undefined && icon.value !== null) {
@@ -619,11 +622,13 @@ export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request 
 
   const head = await withReadTransaction((tx) => openDatabaseIn(tx, ctx, id))
   if (head === null) return mistakenIdReply(ctx, 'database', id)
-  if (input.is_inline !== undefined && input.is_inline !== head.is_inline) {
-    return bodyInvalid('body.is_inline — switching a database between inline and full page is not supported by this app.')
+  // 펼친 표 ↔ 링크 한 줄(TI-1) — 페이지 본문 안의 데이터베이스만. 최상위에 true 는 400(본문에 설 자리가 없다) · 연결된 데이터베이스는 400(명령이 거부한다)
+  const inline = input.is_inline !== undefined && input.is_inline !== head.is_inline ? (input.is_inline as boolean) : undefined
+  if (inline === true && head.parent_type !== 'block') {
+    return bodyInvalid('body.is_inline — a database at the top level of the workspace cannot be inline. Only databases under a page can be switched.')
   }
   const trashed = head.lifecycle === 'trashed'
-  const edits = title !== undefined || icon !== undefined || locked !== undefined
+  const edits = title !== undefined || icon !== undefined || locked !== undefined || inline !== undefined
 
   if (trashed) {
     if (inTrash === false) {
@@ -652,6 +657,10 @@ export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request 
         const claimed = await claimApiUploadsIn(tx, ctx, lookClaims(icon.value))
         if (claimed !== null) return bodyInvalid(claimed)
         const r = await setDatabaseIconIn(tx, ctx, id, icon.value)
+        if (!r.ok) return databaseRefusal(r.reason, id, 'database')
+      }
+      if (inline !== undefined) {
+        const r = await setDatabaseInlineIn(tx, ctx, id, inline)
         if (!r.ok) return databaseRefusal(r.reason, id, 'database')
       }
       if (locked === true) {

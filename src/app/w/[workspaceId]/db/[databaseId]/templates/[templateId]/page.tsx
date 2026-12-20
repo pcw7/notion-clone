@@ -216,6 +216,7 @@ export default async function TemplatePage({
         initialPageRefTitles={pageRefs.titles}
         initialMentionLabels={mentionLabels}
         initialPageIcons={{ ...pageRefs.icons, ...mentionLabels.pageIcons }}
+        initialDatabaseInline={pageRefs.inline}
         breadcrumb={trail}
         ai={await aiEntryFor(ctx, readAiConfig())}
         template

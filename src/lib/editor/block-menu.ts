@@ -43,6 +43,7 @@ import { isUuid } from '../ids.ts'
 import { BlockSelection, isBlockSelection, selectionHasPageRef } from './block-selection.ts'
 import { separateUndoStep } from './code-block.ts'
 import { canEmbedProperties } from './file-block-commands.ts'
+import { selectedDatabaseRefId } from './inline-database-enter.ts'
 import { applyTurnInto, type CommandDeps } from './commands.ts'
 import { blockTypeOf, containerAt, findContainerById } from './pm-blocks.ts'
 import { colorable, setBlockColorAt } from './block-color.ts'
@@ -100,9 +101,38 @@ export type BlockMenuAction =
   | { readonly kind: 'synced_unsync'; readonly blockId: string }
   // 본문 안의 데이터베이스를 페이지 폭 전체로(FW-1 · F-04-14) — 서버 설정이다(편집기 안의 편집이 아니다 · 되돌리기로 돌아가지 않는다). `on` 은 바꾼 뒤의 값.
   | { readonly kind: 'database_full_width'; readonly blockId: string; readonly on: boolean }
+  // 본문 안의 데이터베이스를 링크 한 줄(`inline: false` — "페이지로 바꾸기")로 · 펼친 표(`inline: true`)로(TI-1 · F-04-14) — 서버 설정이다(편집기 안의 편집이 아니다 · 되돌리기로 돌아가지 않는다).
+  | { readonly kind: 'database_inline'; readonly blockId: string; readonly inline: boolean }
 
 /** 블록 메뉴가 "전체 폭" 항목을 세울 때 받는 것 — 고른 블록이 본문 안의 데이터베이스이고 이 사람이 바꿀 수 있을 때만 있다(FW-1). */
 export type DatabaseWideMenu = { readonly blockId: string; readonly on: boolean }
+
+/**
+ * 블록 메뉴가 "페이지로 바꾸기" · "펼친 표로 바꾸기" 항목을 세울 때 받는 것(TI-1) — 고른 블록이 본문 안의 데이터베이스이고 바꿀 수 있을 때만 있다.
+ * `toInline` 은 누르면 되는 값(펼친 표면 false = "페이지로 바꾸기" · 링크 한 줄이면 true = "펼친 표로 바꾸기").
+ */
+export type DatabaseShapeMenu = { readonly blockId: string; readonly toInline: boolean }
+
+/** 모양 항목을 세울지 묻는 곳(TI-1) — 편집기가 채운다(이름 맵 · 권한). */
+export type DatabaseShapeSource = {
+  /** 그 데이터베이스 참조의 모양 — true 펼친 표 · false 링크 한 줄 · undefined 모른다(이름 맵에 없다 — 항목이 서지 않는다). */
+  readonly shapeOf: (databaseId: string) => boolean | undefined
+  /**
+   * 지금 모양(`current`)에서 바꿀 수 있는가. 펼친 표는 호스트가 권한 · 잠금 · 연결된 데이터베이스 · 제안 모드를 안다(`InlineWide.page`). 링크 한 줄은 호스트에 붙지 않아 그것들을 모른다 —
+   * 본문을 고칠 수 있는가(편집 가능 · 제안 모드가 아님)만 보고, 누르면 서버가 거부하고 까닭을 말한다.
+   */
+  readonly canChange: (databaseId: string, current: boolean) => boolean
+}
+
+/** 고른 블록 하나가 데이터베이스 참조이고 바꿀 수 있으면 그 항목의 재료 — 아니면 null(항목이 서지 않는다). */
+export function databaseShapeMenuOf(state: EditorState, source: DatabaseShapeSource | undefined): DatabaseShapeMenu | null {
+  if (source === undefined) return null
+  const blockId = selectedDatabaseRefId(state)
+  if (blockId === null) return null
+  const current = source.shapeOf(blockId)
+  if (current === undefined || !source.canChange(blockId, current)) return null
+  return { blockId, toInline: !current }
+}
 
 export type MenuItem = {
   readonly id: string
@@ -139,7 +169,13 @@ function selectedBlocks(state: EditorState) {
  * 꺼진 항목은 숨기지 않고 `enabled: false` 로 둔다. 메뉴 모양이 선택에 따라
  * 바뀌면 손이 기억한 위치가 틀어진다(`aria-disabled` 로 읽힌다).
  */
-export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: readonly string[] = [], wide: DatabaseWideMenu | null = null): MenuItem[] {
+export function blockMenuItems(
+  state: EditorState,
+  deps: CommandDeps,
+  ownHosts: readonly string[] = [],
+  wide: DatabaseWideMenu | null = null,
+  dbShape: DatabaseShapeMenu | null = null,
+): MenuItem[] {
   const blocks = selectedBlocks(state)
   const sel = state.selection
   const hasPageRef = isBlockSelection(sel) && selectionHasPageRef(state.doc, sel.rootPositions)
@@ -239,6 +275,18 @@ export function blockMenuItems(state: EditorState, deps: CommandDeps, ownHosts: 
     ...(wide === null
       ? []
       : [{ id: 'database_full_width', label: '전체 폭', enabled: true, toggle: true, checked: wide.on, action: { kind: 'database_full_width', blockId: wide.blockId, on: !wide.on } } as const]),
+    // 페이지로 바꾸기 · 펼친 표로 바꾸기(TI-1) — "전체 폭"과 같이 **서지 않을 때가 있다**: 본문 안의 데이터베이스 하나를 골랐고 바꿀 수 있을 때(권한 · 잠금 · 연결된 데이터베이스 · 제안 모드를
+    // 지나)만. 서버 명령이다(편집기 안의 편집이 아니다 — 되돌리기로 돌아가지 않는다)
+    ...(dbShape === null
+      ? []
+      : [
+          {
+            id: 'database_inline',
+            label: dbShape.toInline ? '펼친 표로 바꾸기' : '페이지로 바꾸기',
+            enabled: true,
+            action: { kind: 'database_inline', blockId: dbShape.blockId, inline: dbShape.toInline },
+          } as const,
+        ]),
     {
       id: 'duplicate',
       label: '복제',

@@ -19,6 +19,7 @@ import {
   blockLinkPath,
   blockMenuItems,
   colorLabel,
+  databaseShapeMenuOf,
   firstEnabled,
   navigateMenu,
   openBlockMenuCommand,
@@ -390,5 +391,46 @@ describe('blockMenuItems — 본문 안의 데이터베이스의 "전체 폭"(FW
     const on = item(blockMenuItems(state, deps(), own, { blockId: a, on: true }), 'database_full_width')
     assert.equal(on.checked, true, '켜져 있으면 표시가 있다')
     assert.deepEqual(on.action, { kind: 'database_full_width', blockId: a, on: false })
+  })
+})
+
+describe('blockMenuItems — 본문 안의 데이터베이스의 모양 바꾸기(TI-1)', () => {
+  test('★ 펼친 표는 "페이지로 바꾸기" · 링크 한 줄은 "펼친 표로 바꾸기" · 없으면 항목이 없다', () => {
+    const a = nextId()
+    const state = select(stateOf([blk(a)]), a)
+    const own: string[] = []
+    assert.equal(blockMenuItems(state, deps(), own).some((i) => i.id === 'database_inline'), false)
+    assert.equal(blockMenuItems(state, deps(), own, null, null).some((i) => i.id === 'database_inline'), false)
+
+    const toPage = item(blockMenuItems(state, deps(), own, null, { blockId: a, toInline: false }), 'database_inline')
+    assert.equal(toPage.label, '페이지로 바꾸기')
+    assert.equal(toPage.enabled, true)
+    assert.deepEqual(toPage.action, { kind: 'database_inline', blockId: a, inline: false })
+
+    const toTable = item(blockMenuItems(state, deps(), own, null, { blockId: a, toInline: true }), 'database_inline')
+    assert.equal(toTable.label, '펼친 표로 바꾸기')
+    assert.deepEqual(toTable.action, { kind: 'database_inline', blockId: a, inline: true })
+  })
+
+  test('★ databaseShapeMenuOf — 모르면(undefined) · 바꿀 수 없으면 · 데이터베이스가 아니면 null', () => {
+    const d = nextId()
+    const p = nextId()
+    const state = select(stateOf([blk(d, 'database'), blk(p)]), d)
+    const asked: Array<[string, boolean]> = []
+    const source = (shape: boolean | undefined, can: boolean) => ({
+      shapeOf: () => shape,
+      canChange: (id: string, current: boolean) => {
+        asked.push([id, current])
+        return can
+      },
+    })
+    assert.equal(databaseShapeMenuOf(state, undefined), null)
+    assert.equal(databaseShapeMenuOf(state, source(undefined, true)), null, '모양을 모르면 항목이 서지 않는다')
+    assert.deepEqual(asked, [], '모르면 권한도 묻지 않는다')
+    assert.equal(databaseShapeMenuOf(state, source(true, false)), null, '바꿀 수 없으면 항목이 없다')
+    assert.deepEqual(databaseShapeMenuOf(state, source(true, true)), { blockId: d, toInline: false })
+    assert.deepEqual(databaseShapeMenuOf(state, source(false, true)), { blockId: d, toInline: true })
+    assert.deepEqual(asked.at(-1), [d, false])
+    assert.equal(databaseShapeMenuOf(select(state, p), source(true, true)), null, '데이터베이스 참조가 아닌 블록')
   })
 })

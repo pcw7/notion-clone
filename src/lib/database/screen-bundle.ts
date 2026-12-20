@@ -73,6 +73,11 @@ export type ScreenHead = {
   readonly fullWidth: boolean
   /** 이 사람이 그 값을 바꿀 수 있나 — 표시용(이름 · 아이콘과 같은 `edit_structure` · 잠기면 닫힌다). 쓰기는 라우트가 다시 묻는다. */
   readonly canSetFullWidth: boolean
+  /**
+   * 이 사람이 "페이지로 바꾸기"(TI-1 · `database.is_inline`)를 할 수 있나 — 표시용. 같은 사람 · 같은 잠금(`canSetFullWidth`)에 **연결된 데이터베이스가 아닐 때**(소유한 소스가 하나도 없는 그릇은
+   * 풀페이지가 될 원본이 없다 · `linked_only`) · 본문 안에 있을 때(최상위는 `not_in_page`). 쓰기는 명령이 다시 묻는다.
+   */
+  readonly canSetInline: boolean
   /** 잠금(LO-1) — `note` 는 잠금을 풀 수 있는 사람에게만 채워진다(`databaseLockState` 가 그 밖에는 누가를 읽지도 않는다). */
   readonly lock: { readonly locked: boolean; readonly canToggle: boolean; readonly note: string | null }
   /** 탭 줄 — 그릇의 뷰 전부(원본을 못 보는 뷰도 이름은 그릇의 것이다). 볼 수 없는 원본의 소스 id 는 null 이다(새지 않게). */
@@ -165,6 +170,7 @@ export async function readScreenBundle(
       icon: database.value.icon,
       fullWidth,
       canSetFullWidth: database.value.access.canEditStructure && !(lock?.locked ?? false),
+      canSetInline: database.value.access.canEditStructure && !(lock?.locked ?? false) && database.value.dataSources.some((source) => source.owned),
       lock: {
         locked: lock?.locked ?? false,
         canToggle: lock?.canToggle ?? false,

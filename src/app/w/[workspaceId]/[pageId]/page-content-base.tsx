@@ -573,6 +573,8 @@ export async function PageContentBase({
         initialMentionLabels={mentionLabels}
         // 하위 페이지 참조 · 멘션의 아이콘(8c-2) — 둘 다 권한으로 거른 맵에서 왔다(볼 수 있고 아이콘이 있는 것만).
         initialPageIcons={{ ...pageRefs.icons, ...mentionLabels.pageIcons }}
+        // 본문 안의 데이터베이스가 펼친 표인가 · 링크 한 줄인가(TI-1) — 같은 권한 필터. 없는 것은 "모른다" = 표를 펴지 않는다
+        initialDatabaseInline={pageRefs.inline}
         breadcrumb={trail}
         // AI 에게 묻기의 입구(AI-2) — 스위치 · 공급자 · 게스트. 판정은 부를 때 게이트가 다시 한다
         ai={aiEntry}
