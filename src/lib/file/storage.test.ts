@@ -10,7 +10,7 @@ import { test, describe, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, existsSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { localFileStorage, safeKey } from './storage.ts'
 
@@ -44,6 +44,17 @@ describe('로컬 드라이버 — 왕복', () => {
   test('중첩 폴더를 알아서 만든다', async () => {
     await storage.put('a/b/c/d.png', new Uint8Array([9]))
     assert.ok(existsSync(join(root, 'a', 'b', 'c', 'd.png')))
+  })
+
+  test('★ 구간만 읽는다(AU-1) — 끝이 들어간다 · 파일 끝에서 멈춘다 · 없는 키 · 폴더 밖은 null', async () => {
+    const bytes = Uint8Array.from({ length: 200_000 }, (_, i) => i % 251)
+    await storage.put('ws/소리.wav', bytes)
+    assert.deepEqual(await storage.readRange!('ws/소리.wav', 0, 0), bytes.subarray(0, 1))
+    assert.deepEqual(await storage.readRange!('ws/소리.wav', 1000, 150_000), bytes.subarray(1000, 150_001))
+    assert.deepEqual(await storage.readRange!('ws/소리.wav', 199_990, 200_010), bytes.subarray(199_990))
+    assert.equal(await storage.readRange!('ws/없는것.wav', 0, 1), null)
+    writeFileSync(join(outside, 'range.txt'), '비밀')
+    assert.equal(await storage.readRange!(join('..', basename(outside), 'range.txt'), 0, 1), null)
   })
 })
 

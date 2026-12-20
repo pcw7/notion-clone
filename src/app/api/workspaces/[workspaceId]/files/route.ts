@@ -12,7 +12,8 @@
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { uploadFile } from '@/lib/file/file'
-import { MAX_UPLOAD_BYTES, isUploadKind, type UploadRejection } from '@/lib/file/limits'
+import { isUploadKind, type UploadRejection } from '@/lib/file/limits'
+import { rejectionMessageOf } from '@/lib/file/upload-client'
 
 const STATUS: Readonly<Record<UploadRejection, number>> = {
   empty_file: 400,
@@ -20,16 +21,6 @@ const STATUS: Readonly<Record<UploadRejection, number>> = {
   name_too_long: 400,
   too_large: 413,
 }
-
-const MESSAGE: Readonly<Record<UploadRejection, string>> = {
-  empty_file: '빈 파일은 올릴 수 없습니다.',
-  unsupported_type: '지금은 PNG · JPEG · GIF · WEBP 이미지만 올릴 수 있습니다.',
-  name_too_long: '파일 이름이 너무 깁니다(900바이트).',
-  too_large: `파일이 너무 큽니다. ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)}MB 까지 올릴 수 있습니다.`,
-}
-
-/** 비디오 길(F-2)의 형식 거절 — 머리 바이트가 mp4 · webm 이 아니다. */
-const VIDEO_UNSUPPORTED = 'MP4 · WEBM 비디오만 올릴 수 있습니다.'
 
 export async function POST(
   request: Request,
@@ -64,7 +55,7 @@ export async function POST(
   const kindValue = form.get('kind')
   const kind = kindValue === null ? 'image' : isUploadKind(kindValue) ? kindValue : null
   if (kind === null) {
-    return Response.json({ error: 'invalid_body', message: '`kind` 는 image · file · video 중 하나입니다.' }, { status: 400 })
+    return Response.json({ error: 'invalid_body', message: '`kind` 는 image · file · video · audio 중 하나입니다.' }, { status: 400 })
   }
 
   const result = await uploadFile(session.ctx, {
@@ -76,7 +67,8 @@ export async function POST(
 
   if (!result.ok) {
     return Response.json(
-      { error: result.reason, message: result.reason === 'unsupported_type' && kind === 'video' ? VIDEO_UNSUPPORTED : MESSAGE[result.reason] },
+      // 거절의 말은 올리기 전 검사(`upload-client.ts`)와 한 함수다 — 형식 거절은 길마다 받는 것이 다르다
+      { error: result.reason, message: rejectionMessageOf(result.reason, kind) },
       { status: STATUS[result.reason] },
     )
   }

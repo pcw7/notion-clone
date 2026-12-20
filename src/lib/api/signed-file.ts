@@ -7,14 +7,14 @@
  *   1. 서명(상수 시간) — 틀리거나 모양이 아니면 403
  *   2. 만료 — 지났으면 403(공개 API 로 다시 읽어 새 주소를 받는다)
  *   3. 파일 — 행이 없거나 · 지운 워크스페이스의 것이거나 · 바이트가 없으면 404
- * 머리는 앱의 파일 경로와 같다(`serve.ts` — 이미지 · 비디오만 inline · 그 밖은 내려받기 · `nosniff`). 캐시는 만료까지만 `private`.
+ * 머리는 앱의 파일 경로와 같다(`serve.ts` — 이미지 · 비디오 · 오디오만 inline · 그 밖은 내려받기 · `nosniff`). 캐시는 만료까지만 `private`.
  * 라우트(`app/api/files/[fileId]/route.ts`)는 이것 한 줄 — 시험이 같은 것을 부른다.
  */
 
+import { storedBytesResponse } from '../file/bytes-response.ts'
 import { findSignedFile } from '../file/file.ts'
 import { FILE_URL_EXPIRES_SEC, REDIRECT_MAX_AGE_SEC, storageRedirect } from '../file/redirect.ts'
 import { fileOverrides, fileResponseHeaders } from '../file/serve.ts'
-import { fileStorage } from '../file/storage.ts'
 import { checkFileSignature, fileUrlKey } from './file-url.ts'
 
 const refused = (status: 403 | 404): Response => new Response(null, { status, headers: { 'cache-control': 'no-store' } })
@@ -37,15 +37,16 @@ export async function serveSignedFile(request: Request, fileId: string, now: Dat
   })
   if (redirect !== null) return redirect
 
-  const bytes = await fileStorage().read(row.storageKey)
-  if (bytes === null) return refused(404)
-  return new Response(bytes as BodyInit, {
-    headers: {
+  // 부분 요청(`Range` — AU-1)도 서명 · 만료 · 행을 본 뒤다
+  const response = await storedBytesResponse(
+    row,
+    {
       ...fileResponseHeaders(row),
-      'content-length': String(row.sizeBytes),
       'cache-control': `private, max-age=${left}`,
       // 주소에 서명이 실려 있다 — 이 응답에서 다른 곳으로 가는 요청에 싣지 않는다
       'referrer-policy': 'no-referrer',
     },
-  })
+    request,
+  )
+  return response ?? refused(404)
 }

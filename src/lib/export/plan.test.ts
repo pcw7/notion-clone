@@ -437,3 +437,23 @@ describe('⑨ 비디오 블록의 첨부 (F-2 · 정본 [보강 F-2] ⑤)', () =
     assert.ok(textAt(p, '문서.md').includes('[발표.mov](문서/발표.webm)'), textAt(p, '문서.md'))
   })
 })
+describe('⑨ 오디오 블록의 첨부 (AU-1 · 정본 [보강 AU-1] ⑥)', () => {
+  const fileId = randomUUID()
+  const of = (originalName: string | null, format?: 'html') => {
+    const audio: EditorBlock = { id: randomUUID(), type: 'audio', title: [], properties: { source: { type: 'file', file_id: fileId } } }
+    const root = pageNode('문서', [audio])
+    return planExport(snapshot([root.id], [root], [{ id: fileId, mime: 'audio/mpeg', originalName, sizeBytes: 9 }]), { untitled: UNTITLED, ...(format ? { format } : {}) })
+  }
+  test('★ 첨부 폴더에 MIME 의 확장자로 · 마크다운은 [이름](경로) · HTML 은 같은 링크', () => {
+    const md = of('녹음.mpga')
+    assert.deepEqual(paths(md), ['문서.md', '문서/녹음.mp3'])
+    assert.ok(textAt(md, '문서.md').includes('[녹음.mpga](문서/녹음.mp3)'), textAt(md, '문서.md'))
+    const html = of('녹음.mp3', 'html')
+    assert.ok(paths(html).some((path) => path.endsWith('녹음.mp3')), paths(html).join('\n'))
+    const page = html.entries.find((e) => e.kind === 'text' && e.path.endsWith('.html'))
+    assert.ok(page !== undefined && page.kind === 'text' && />녹음\.mp3<\/a>/.test(page.text))
+  })
+  test('원본 이름이 없으면 audio', () => {
+    assert.ok(paths(of(null)).includes('문서/audio.mp3'), paths(of(null)).join('\n'))
+  })
+})

@@ -243,13 +243,13 @@ describe('docToPm ↔ pmToDoc', () => {
   test('모르는 타입은 unsupported 로 원본을 안고 왕복한다 (F-01-02)', () => {
     const exotic: EditorBlock = {
       id: id(),
-      type: 'audio' as BlockType,
+      type: 'pdf' as BlockType,
       title: [],
-      properties: { original_type: 'audio', original_properties: { url: 'a.mp3' }, original_format: {} },
+      properties: { original_type: 'pdf', original_properties: { url: 'a.pdf' }, original_format: {} },
     }
     const back = pmToDoc(docToPm({ blocks: [exotic] })).blocks[0]
     assert.equal(back.type, 'unsupported')
-    assert.deepEqual(back.properties?.original_properties, { url: 'a.mp3' })
+    assert.deepEqual(back.properties?.original_properties, { url: 'a.pdf' })
   })
 
   test('자식 페이지 참조는 순서만 갖고 자손을 만들지 않는다', () => {

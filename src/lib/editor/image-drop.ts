@@ -43,7 +43,7 @@ import { Plugin, PluginKey, type Command } from '@tiptap/pm/state'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 
-import { isAllowedMime, isVideoMime } from '../file/limits.ts'
+import { audioMimeOf, isAllowedMime, isVideoMime } from '../file/limits.ts'
 import { specOf } from '../block/types.ts'
 import { containerFor, newBlockId } from './pm-adapter.ts'
 import { blockTypeOf, containerAt, findContainerById } from './pm-blocks.ts'
@@ -57,16 +57,23 @@ export const imageDropPluginKey = new PluginKey('imageDrop')
 /** 떨어진(붙여넣은) 파일 하나와 그것이 될 블록 — 받는 이미지면 이미지 블록 · 그 밖은 파일 블록(F-1b · 정본 §3.4 [보강 F-1] ⑧). */
 export type DroppedFile = { readonly file: File; readonly type: AtomUploadType }
 
-/** 떨어진 파일이 될 원자 블록의 타입 — 이미지 · 비디오(F-2) · 그 밖은 파일. */
-export type AtomUploadType = 'image' | 'video' | 'file'
+/** 떨어진 파일이 될 원자 블록의 타입 — 이미지 · 비디오(F-2) · 오디오(AU-1) · 그 밖은 파일. */
+export type AtomUploadType = 'image' | 'video' | 'audio' | 'file'
+
+function atomTypeOf(mime: string): AtomUploadType {
+  if (isAllowedMime(mime)) return 'image'
+  if (isVideoMime(mime)) return 'video'
+  // 오디오는 브라우저마다 이름이 다르다(`audio/x-m4a` · `audio/x-wav` …)
+  return audioMimeOf(mime) !== null ? 'audio' : 'file'
+}
 
 /** 파일마다 될 블록을 정한다 — 차례를 지킨다. 거절은 없다(크기 · 빈 파일은 서버가 거절하고 노드 뷰가 말한다). */
 export function classifyFiles(files: ArrayLike<File> | null | undefined): DroppedFile[] {
   const out: DroppedFile[] = []
   for (let i = 0; i < (files?.length ?? 0); i += 1) {
     const file = files![i]
-    // 가리기는 서버가 한다(머리 바이트) — 여기서는 MIME 으로 고른다. 비디오라 말했는데 아니면 서버가 거절하고 노드 뷰가 말한다.
-    out.push({ file, type: isAllowedMime(file.type) ? 'image' : isVideoMime(file.type) ? 'video' : 'file' })
+    // 가리기는 서버가 한다(머리 바이트) — 여기서는 MIME 으로 고른다. 비디오 · 오디오라 말했는데 아니면 서버가 거절하고 노드 뷰가 말한다.
+    out.push({ file, type: atomTypeOf(file.type) })
   }
   return out
 }
@@ -96,19 +103,9 @@ export function rejectionNotice(count: number): string {
   return `${count}개는 넣지 않았습니다 — 지금은 PNG · JPEG · GIF · WEBP 이미지만 넣을 수 있습니다.`
 }
 
-/** 아직 아무것도 가리키지 않는 이미지 블록. */
-export function emptyImageBlock(id: string): EditorBlock {
-  return { id, type: 'image', title: [], properties: {}, format: {}, children: [] }
-}
-
-/** 빈 파일 블록(F-1b) — 이미지와 같은 모양의 원자. */
-export function emptyFileBlock(id: string): EditorBlock {
-  return { id, type: 'file', title: [], properties: {}, format: {}, children: [] }
-}
-
-/** 빈 비디오 블록(F-2). */
-export function emptyVideoBlock(id: string): EditorBlock {
-  return { id, type: 'video', title: [], properties: {}, format: {}, children: [] }
+/** 아직 아무것도 가리키지 않는 이미지 · 파일(F-1b) · 비디오(F-2) · 오디오(AU-1) 블록 — 모양이 같은 원자다. */
+export function emptyAtomBlock(id: string, type: AtomUploadType): EditorBlock {
+  return { id, type, title: [], properties: {}, format: {}, children: [] }
 }
 
 /**
@@ -132,9 +129,7 @@ export function insertAtomBlocksCommand(
   const ids = entries.map((entry) => entry.id)
 
   return (state, dispatch) => {
-    const blocks = entries.map((entry) =>
-      entry.type === 'image' ? emptyImageBlock(entry.id) : entry.type === 'video' ? emptyVideoBlock(entry.id) : emptyFileBlock(entry.id),
-    )
+    const blocks = entries.map((entry) => emptyAtomBlock(entry.id, entry.type))
 
     // 가이드가 가리킨 자리(FD-1) — 그 블록 앞 · 뒤 · 첫 자식. 보이는 대로 넣는다: 빈 문단 앞 · 뒤를 가리켰는데 그 문단을 대체하면 가이드와 다르다.
     const at = place === null ? null : placePos(state.doc, place)

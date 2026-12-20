@@ -1,5 +1,5 @@
 /**
- * 파일 · 비디오 블록의 편집기 명령 — 캡션 (F-1b · F-2 · 정본 §3.4 [보강 F-1] ⑧ · [보강 F-2] ④)
+ * 파일 · 비디오 · 오디오 블록의 편집기 명령 — 캡션 (F-1b · F-2 · AU-1 · 정본 §3.4 [보강 F-1] ⑧ · [보강 F-2] ④ · [보강 AU-1] ④)
  *
  * 이미지의 캡션 명령(`image-block.ts` · 10n-62)과 같은 모양이다 — 캡션은 `properties.caption`(RichText) 이고 코드 캡션의 읽기 · 쓰기
  * (`codeCaptionText` · `withCodeCaption`)를 그대로 쓴다. 블록 타입만 다르다.
@@ -8,6 +8,7 @@
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { Command, EditorState } from '@tiptap/pm/state'
 
+import { AUDIO_TYPE } from '../block/audio-block.ts'
 import { FILE_TYPE } from '../block/file-block.ts'
 import { VIDEO_TYPE } from '../block/video-block.ts'
 import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
@@ -18,7 +19,7 @@ import { sameJsonValue } from '../contracts/json-safe.ts'
 import { separateUndoStep } from './code-block.ts'
 import { blockTypeOf, findContainerById } from './pm-blocks.ts'
 
-type CaptionedType = typeof FILE_TYPE | typeof VIDEO_TYPE | typeof BOOKMARK_TYPE | typeof EMBED_TYPE
+type CaptionedType = typeof FILE_TYPE | typeof VIDEO_TYPE | typeof AUDIO_TYPE | typeof BOOKMARK_TYPE | typeof EMBED_TYPE
 
 export type FileBlockInfo = { readonly blockId: string; readonly pos: number; readonly node: PmNode }
 export type FileCaptionInfo = FileBlockInfo & { readonly caption: string; readonly captionFormatted: boolean }
@@ -76,6 +77,13 @@ export function videoCaptionInfo(state: EditorState, blockId: string): FileCapti
 }
 
 export const setVideoCaptionCommand = captionCommand(VIDEO_TYPE)
+
+/** 오디오(AU-1) — 같은 입력칸 · 같은 명령. */
+export function audioCaptionInfo(state: EditorState, blockId: string): FileCaptionInfo | null {
+  return captionInfoOf(blockInfoOf(state, blockId, AUDIO_TYPE))
+}
+
+export const setAudioCaptionCommand = captionCommand(AUDIO_TYPE)
 
 /** 북마크(F-3) — 같은 입력칸 · 같은 명령. */
 export function bookmarkCaptionInfo(state: EditorState, blockId: string): FileCaptionInfo | null {

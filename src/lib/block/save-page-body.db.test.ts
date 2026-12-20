@@ -113,9 +113,9 @@ describe('savePageBody — 왕복', () => {
     const pageId = await newPage()
     const exotic: EditorBlock = {
       id: randomUUID(),
-      type: 'audio' as BlockType,
+      type: 'pdf' as BlockType,
       title: [],
-      properties: { url: 'https://example.com/a.mp3' },
+      properties: { url: 'https://example.com/a.pdf' },
     }
 
     assert.ok((await savePageBody(fx.owner.ctx, pageId, { blocks: [exotic] })).ok)
@@ -123,8 +123,8 @@ describe('savePageBody — 왕복', () => {
     const back = loaded?.doc.blocks[0]
 
     assert.equal(back?.type, 'unsupported')
-    assert.equal(back?.properties?.original_type, 'audio')
-    assert.deepEqual(back?.properties?.original_properties, { url: 'https://example.com/a.mp3' })
+    assert.equal(back?.properties?.original_type, 'pdf')
+    assert.deepEqual(back?.properties?.original_properties, { url: 'https://example.com/a.pdf' })
   })
 })
 

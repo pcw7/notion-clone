@@ -28,8 +28,7 @@ import type { CommandDeps } from './commands.ts'
 import type { BlockType } from '../block/types.ts'
 import {
   classifyFiles,
-  emptyFileBlock,
-  emptyImageBlock,
+  emptyAtomBlock,
   insertAtomBlocksCommand,
   insertImageBlocksCommand,
   partitionImageFiles,
@@ -110,7 +109,7 @@ describe('★ 무엇을 받는가', () => {
 
 describe('놓을 자리 — 붙여넣기와 같은 규칙', () => {
   test('빈 이미지 블록이 만들어진다 — 아직 아무것도 가리키지 않는다', () => {
-    const block = emptyImageBlock(nextId())
+    const block = emptyAtomBlock(nextId(), 'image')
     assert.equal(block.type, 'image')
     assert.equal(readImageSource(block.properties), null)
   })
@@ -240,7 +239,7 @@ describe('classifyFiles — 이미지가 아니면 파일 블록 · 거절은 �
 
 describe('insertAtomBlocksCommand — 이미지 · 파일 블록을 함께 넣는다', () => {
   test('빈 파일 블록은 이미지와 같은 모양의 원자다', () => {
-    const block = emptyFileBlock(nextId())
+    const block = emptyAtomBlock(nextId(), 'file')
     assert.equal(block.type, 'file')
     assert.deepEqual(block.title, [])
     assert.deepEqual(block.properties, {})
@@ -279,6 +278,28 @@ describe('비디오 — 드롭 가르기 · 빈 블록 (F-2 · 정본 [보강 F-
     const next = run(state, insertAtomBlocksCommand([{ id: ids[0], type: 'video' }, { id: ids[1], type: 'file' }], deps()))
     assert.ok(next)
     assert.deepEqual(pmToDoc(next.doc).blocks.map((b) => b.type), ['paragraph', 'video', 'file'])
+  })
+})
+
+describe('오디오 — 드롭 가르기 · 빈 블록 (AU-1 · 정본 [보강 AU-1] ⑤)', () => {
+  test('★ 받는 다섯과 그 다른 이름은 오디오 블록 · 그 밖의 audio/* 와 빈 MIME 은 파일', () => {
+    const files = [
+      other('a.mp3', 'audio/mpeg'), other('b.mp3', 'audio/mp3'), other('c.m4a', 'audio/x-m4a'), other('d.wav', 'audio/wav'), other('e.ogg', 'audio/ogg'),
+      other('f.flac', 'audio/x-flac'), other('g.mid', 'audio/midi'), other('h.mp3', ''), other('i.mp4', 'video/mp4'), png(),
+    ]
+    assert.deepEqual(classifyFiles(files).map((d) => d.type), [
+      'audio', 'audio', 'audio', 'audio', 'audio', 'audio', 'file', 'file', 'video', 'image',
+    ])
+  })
+
+  test('오디오 블록도 차례대로 넣는다 · 글이 없는 원자다', () => {
+    const a = nextId()
+    const ids = [nextId(), nextId()]
+    const next = run(caretIn(stateOf([blk(a, 'paragraph', '글')]), a), insertAtomBlocksCommand([{ id: ids[0], type: 'audio' }, { id: ids[1], type: 'file' }], deps()))
+    assert.ok(next)
+    const blocks = pmToDoc(next.doc).blocks
+    assert.deepEqual(blocks.map((b) => b.type), ['paragraph', 'audio', 'file'])
+    assert.deepEqual([blocks[1].id, blocks[1].title, blocks[1].properties], [ids[0], [], {}])
   })
 })
 

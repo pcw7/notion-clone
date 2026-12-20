@@ -9,12 +9,15 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  ALLOWED_AUDIO_MIME,
   ALLOWED_IMAGE_MIME,
   MAX_FILENAME_BYTES,
   MAX_UPLOAD_BYTES,
+  audioMimeOf,
   extensionFor,
   inlineExtensionFor,
   isAllowedMime,
+  sniffAudioMime,
   sniffImageMime,
   sniffVideoMime,
   storageKeyFor,
@@ -139,5 +142,107 @@ describe('비디오 — 머리 바이트 · 저장 MIME · 확장자 (F-2 · 정
     assert.equal(inlineExtensionFor('video/webm'), 'webm')
     assert.equal(inlineExtensionFor('image/jpeg'), 'jpg')
     assert.equal(inlineExtensionFor('application/pdf'), null)
+  })
+})
+
+// ── 오디오(AU-1 · 정본 §3.4 [보강 AU-1] ②) ────────────────────────────
+describe('오디오 — 머리 바이트 · 다른 이름 · 저장 MIME (AU-1 · 정본 [보강 AU-1] ②)', () => {
+  const of = (...values: number[]) => new Uint8Array([...values, ...new Array(Math.max(0, 16 - values.length)).fill(0)])
+  const ascii = (text: string) => new Uint8Array(Buffer.from(text, 'latin1'))
+  const html = new TextEncoder().encode('<html><script>alert(1)</script></html>')
+  // 실제 인코더가 쓰는 첫 바이트들
+  const REAL: readonly (readonly [string, string, Uint8Array])[] = [
+    ['ID3v2.3 꼬리표', 'audio/mpeg', of(0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x76)],
+    ['ID3v2.4 꼬리표', 'audio/mpeg', of(0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x23)],
+    ['MPEG1 계층 III 128k 44.1k', 'audio/mpeg', of(0xff, 0xfb, 0x90, 0x64)],
+    ['MPEG1 계층 III + CRC', 'audio/mpeg', of(0xff, 0xfa, 0x90, 0x64)],
+    ['MPEG2 계층 III 24k', 'audio/mpeg', of(0xff, 0xf3, 0x44, 0xc4)],
+    ['MPEG2.5 계층 III', 'audio/mpeg', of(0xff, 0xe3, 0x18, 0xc4)],
+    ['MPEG1 계층 II', 'audio/mpeg', of(0xff, 0xfd, 0xa4, 0x00)],
+    ['m4a', 'audio/mp4', of(0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20)],
+    ['wav', 'audio/wav', ascii('RIFF\x24\x00\x00\x00WAVEfmt ')],
+    ['ogg', 'audio/ogg', ascii('OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00')],
+    ['flac', 'audio/flac', ascii('fLaC\x00\x00\x00\x22\x10\x00\x10\x00\x00\x00\x00\x00')],
+  ]
+
+  test('★ 형식마다 진짜 머리', () => {
+    for (const [name, mime, bytes] of REAL) assert.equal(sniffAudioMime(bytes), mime, name)
+  })
+
+  test('★ 소리가 아닌 것 — HTML · UTF-16 글(BOM) · 같은 그릇의 다른 것 · ID3 로 시작하는 글', () => {
+    assert.equal(sniffAudioMime(html), null)
+    // FF FE 는 동기 11비트와 같다 — 어떤 글이 뒤에 와도 mp3 가 아니어야 한다
+    for (const text of ['<html>', '안녕하세요', 'plain text', '\u9090\u6464']) {
+      assert.equal(sniffAudioMime(new Uint8Array(Buffer.from(`\ufeff${text}`, 'utf16le'))), null, text)
+    }
+    for (let third = 0; third < 256; third += 1) assert.equal(sniffAudioMime(of(0xff, 0xfe, third, 0x64)), null, `FF FE ${third}`)
+    assert.equal(sniffAudioMime(ascii('RIFF\x24\x00\x00\x00AVI LIST')), null)
+    assert.equal(sniffAudioMime(ascii('RIFF\x24\x00\x00\x00WEBPVP8 ')), null)
+    assert.equal(sniffAudioMime(ascii('ID3 는 꼬리표 이름이다')), null)
+    assert.equal(sniffAudioMime(ascii('ID3 tags are described here')), null)
+  })
+
+  test('★ 쓸 수 없는 프레임 값 — 예약된 판 · 계층 · 비트레이트 · 표본율 · AAC(ADTS) · JPEG', () => {
+    for (const [name, bytes] of [
+      ['예약된 판', of(0xff, 0xeb, 0x90, 0x64)],
+      ['예약된 계층(ADTS AAC)', of(0xff, 0xf1, 0x50, 0x80)],
+      ['자유 비트레이트', of(0xff, 0xfb, 0x00, 0x64)],
+      ['금지된 비트레이트', of(0xff, 0xfb, 0xf0, 0x64)],
+      ['예약된 표본율', of(0xff, 0xfb, 0x9c, 0x64)],
+      ['JPEG', of(0xff, 0xd8, 0xff, 0xe0)],
+      ['FF 만', of(0xff, 0xff, 0xff, 0xff)],
+    ] as const) {
+      assert.equal(sniffAudioMime(bytes), null, name)
+    }
+  })
+
+  test('★ 짧은 바이트 — 잘린 머리는 아니다', () => {
+    for (const [name, , bytes] of REAL) {
+      assert.equal(sniffAudioMime(bytes.subarray(0, 0)), null, name)
+      assert.equal(sniffAudioMime(bytes.subarray(0, 3)), null, name)
+    }
+    assert.equal(sniffAudioMime(ascii('RIFF\x24\x00\x00\x00')), null)
+    assert.equal(sniffAudioMime(new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0])), null)
+  })
+
+  test('다른 이름도 같은 형식 · 매개변수 · 대소문자는 뗀다 · 모르는 것은 null', () => {
+    for (const [declared, mime] of [
+      ['audio/mpeg', 'audio/mpeg'], ['audio/mp3', 'audio/mpeg'], ['audio/x-m4a', 'audio/mp4'], ['audio/m4a', 'audio/mp4'],
+      ['audio/wave', 'audio/wav'], ['audio/x-wav', 'audio/wav'], ['audio/vnd.wave', 'audio/wav'], ['audio/x-flac', 'audio/flac'],
+      ['Audio/OGG; codecs=opus', 'audio/ogg'],
+    ]) {
+      assert.equal(audioMimeOf(declared), mime, declared)
+    }
+    for (const declared of ['', 'audio/aac', 'audio/midi', 'audio/x-ms-wma', 'video/mp4', 'text/html', 'constructor', 'audio/webm']) {
+      assert.equal(audioMimeOf(declared), null, declared)
+    }
+  })
+
+  test('kind=audio — 받는 이름과 빈 MIME 을 받고 크기 한도는 같다(빈 MIME 은 바이트가 정한다)', () => {
+    assert.equal(validateUpload({ mime: 'audio/mpeg', size: 10, originalName: 'a.mp3' }, 'audio'), null)
+    assert.equal(validateUpload({ mime: 'audio/x-m4a', size: 10, originalName: 'a.m4a' }, 'audio'), null)
+    assert.equal(validateUpload({ mime: '', size: 10, originalName: 'a.flac' }, 'audio'), null)
+    assert.equal(validateUpload({ mime: 'audio/midi', size: 10, originalName: 'a.mid' }, 'audio'), 'unsupported_type')
+    assert.equal(validateUpload({ mime: 'video/mp4', size: 10, originalName: 'a.mp4' }, 'audio'), 'unsupported_type')
+    assert.equal(validateUpload({ mime: 'audio/mpeg', size: MAX_UPLOAD_BYTES + 1, originalName: null }, 'audio'), 'too_large')
+  })
+
+  test('★ 저장 MIME — 오디오 길은 가린 것(아니면 거절) · 파일 길은 말한 오디오를 바이트로 확인한다', () => {
+    const wav = ascii('RIFF\x24\x00\x00\x00WAVEfmt ')
+    assert.equal(storedMimeOf('audio', 'audio/mpeg', wav), 'audio/wav')
+    assert.equal(storedMimeOf('audio', '', wav), 'audio/wav')
+    assert.equal(storedMimeOf('audio', 'audio/mpeg', html), null)
+    assert.equal(storedMimeOf('file', 'audio/x-wav', wav), 'audio/wav')
+    assert.equal(storedMimeOf('file', 'audio/mpeg', html), 'application/octet-stream')
+    assert.equal(storedMimeOf('file', 'audio/mp3', html), 'application/octet-stream')
+    // 우리가 모르는 소리는 전과 같이 말한 대로 — 서빙이 내려받기로 낸다
+    assert.equal(storedMimeOf('file', 'audio/midi', ascii('MThd')), 'audio/midi')
+    // 말한 것이 비디오면 비디오로 본다(같은 ftyp 그릇)
+    assert.equal(storedMimeOf('file', 'video/mp4', of(0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20)), 'video/mp4')
+  })
+
+  test('확장자 — 가린 MIME 에서', () => {
+    assert.deepEqual(ALLOWED_AUDIO_MIME.map((mime) => inlineExtensionFor(mime)), ['mp3', 'm4a', 'wav', 'ogg', 'flac'])
+    assert.equal(inlineExtensionFor('audio/midi'), null)
   })
 })

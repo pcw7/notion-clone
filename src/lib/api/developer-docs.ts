@@ -185,7 +185,7 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
     title: '블록 (⑦)',
     items: [
       '지운 본문 블록은 되살릴 수 없다 — 버전 기록으로 되돌린다(in_trash: false 는 페이지만).',
-      '토글 헤딩 · 이모지가 아닌 콜아웃 아이콘 · link_to_page · pdf · audio · template 쓰기는 400.',
+      '토글 헤딩 · 이모지가 아닌 콜아웃 아이콘 · link_to_page · pdf · template 쓰기는 400.',
       'synced_block 은 붙이기(PATCH …/children · POST /v1/pages 의 children)로 만든다 — synced_from: null 이면 원본(children 이 없으면 빈 문단 하나) · synced_from: {block_id} 면 사본(children 없음 · 이 토큰이 원본 페이지를 볼 수 있어야 한다 — 아니면 없는 원본과 같은 400). 동기화 블록 안에 동기화 블록 · 사본에 붙이기 · synced_block 고치기는 400.',
       '사본은 has_children: false 이고 자식 목록이 빈 배열이다 — 내용은 synced_from.block_id 의 자식을 읽는다(원본 페이지를 볼 수 있을 때만).',
       '버튼 · 출처 없는 미디어는 unsupported 로 읽힌다.',
@@ -263,8 +263,8 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
     title: '파일 올리기 (⑪)',
     items: [
       'single_part 만 받는다 — multi_part · external_url 은 400(파일 하나가 5MB 라 나눌 일이 없다 · 다른 사이트의 파일을 대신 받아 오지 않는다) · complete 는 늘 400.',
-      '이미지 · 비디오라고 말하고(content_type) 다른 바이트를 보내면 400 — 그 밖의 형식은 내려받기 파일로 저장된다(앱의 파일 블록과 같다).',
-      '붙이기 — 이미지 · 비디오 · 파일 블록 · 파일 속성 · 페이지와 데이터베이스 아이콘 · 페이지 커버에 { type: "file_upload", file_upload: { id } }. pdf · audio 블록 · 코멘트 첨부는 없다.',
+      '이미지 · 비디오 · 오디오(MP3 · M4A · WAV · OGG · FLAC)라고 말하고(content_type) 다른 바이트를 보내면 400 — 그 밖의 형식은 내려받기 파일로 저장된다(앱의 파일 블록과 같다).',
+      '붙이기 — 이미지 · 비디오 · 오디오 · 파일 블록 · 파일 속성 · 페이지와 데이터베이스 아이콘 · 페이지 커버에 { type: "file_upload", file_upload: { id } }. pdf 블록 · 코멘트 첨부는 없다.',
       '읽으면 { type: "file", file: { url, expiry_time } } — 이 앱이 서명한 1시간짜리 주소(로그인 없이 열린다 · 캐시하지 말고 다시 읽는다). 업로드 목록은 내 것만.',
     ],
   },

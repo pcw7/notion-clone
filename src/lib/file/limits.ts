@@ -54,10 +54,10 @@ export type UploadRejection =
  * 올리는 쪽이 말하는 쓰임(F-1a · 정본 §3.4 [보강 F-1] ②) — `image` 는 받는 4종만 · `file` 은 MIME 을 제한하지 않는다(서빙이 내려받기로만
  * 연다 · `serve.ts`). 크기 · 이름 한도는 둘이 같다.
  */
-export type UploadKind = 'image' | 'file' | 'video'
+export type UploadKind = 'image' | 'file' | 'video' | 'audio'
 
 export function isUploadKind(value: unknown): value is UploadKind {
-  return value === 'image' || value === 'file' || value === 'video'
+  return value === 'image' || value === 'file' || value === 'video' || value === 'audio'
 }
 
 /** 받는 비디오(F-2 · 정본 §3.4 [보강 F-2] ②) — 머리 바이트로 가린다(`sniffVideoMime`). */
@@ -67,6 +67,37 @@ export type VideoMime = (typeof ALLOWED_VIDEO_MIME)[number]
 
 export function isVideoMime(mime: string): mime is VideoMime {
   return (ALLOWED_VIDEO_MIME as readonly string[]).includes(mime)
+}
+
+/** 받는 오디오(AU-1 · 정본 §3.4 [보강 AU-1] ②) — 머리 바이트로 가린다(`sniffAudioMime`). 저장하는 것은 이 다섯 이름뿐이다. */
+export const ALLOWED_AUDIO_MIME = ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/flac'] as const
+
+export type AudioMime = (typeof ALLOWED_AUDIO_MIME)[number]
+
+export function isAudioMime(mime: string): mime is AudioMime {
+  return (ALLOWED_AUDIO_MIME as readonly string[]).includes(mime)
+}
+
+/** 같은 형식을 브라우저 · 운영체제가 부르는 다른 이름 — 받을 때만 쓴다(저장은 가린 바이트의 이름). */
+const AUDIO_ALIAS: Readonly<Record<string, AudioMime>> = {
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-mp3': 'audio/mpeg',
+  'audio/x-mpeg': 'audio/mpeg',
+  'audio/m4a': 'audio/mp4',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/wave': 'audio/wav',
+  'audio/x-wav': 'audio/wav',
+  'audio/x-pn-wav': 'audio/wav',
+  'audio/vnd.wave': 'audio/wav',
+  'audio/opus': 'audio/ogg',
+  'application/ogg': 'audio/ogg',
+  'audio/x-flac': 'audio/flac',
+}
+
+/** 말한 MIME 이 받는 오디오의 이름(다른 이름 포함)이면 그 형식 · 아니면 null. 대소문자 · 매개변수는 보지 않는다. */
+export function audioMimeOf(declared: string): AudioMime | null {
+  const mime = declared.split(';')[0].trim().toLowerCase()
+  return isAudioMime(mime) ? mime : Object.hasOwn(AUDIO_ALIAS, mime) ? AUDIO_ALIAS[mime] : null
 }
 
 /** 브라우저가 MIME 을 주지 않은 파일(F-1a)의 MIME · 이미지가 아닌 파일을 내려주는 MIME. */
@@ -90,9 +121,11 @@ export function validateUpload(
   },
   kind: UploadKind = 'image',
 ): UploadRejection | null {
-  // 이미지 · 비디오만 MIME 을 가린다 — 파일(F-1a)은 무엇이든 받고 서빙이 내려받기로만 연다(`serve.ts`)
+  // 이미지 · 비디오 · 오디오만 MIME 을 가린다 — 파일(F-1a)은 무엇이든 받고 서빙이 내려받기로만 연다(`serve.ts`)
   if (kind === 'image' && !isAllowedMime(input.mime)) return 'unsupported_type'
   if (kind === 'video' && !isVideoMime(input.mime)) return 'unsupported_type'
+  // 오디오(AU-1)는 이름이 여럿이고 아예 비기도 한다(운영체제가 확장자를 모를 때) — 빈 것은 바이트에 맡긴다(`storedMimeOf`)
+  if (kind === 'audio' && input.mime.trim() !== '' && audioMimeOf(input.mime) === null) return 'unsupported_type'
   if (input.size <= 0) return 'empty_file'
   if (input.size > MAX_UPLOAD_BYTES) return 'too_large'
   if (input.originalName !== null && Buffer.byteLength(input.originalName, 'utf8') > MAX_FILENAME_BYTES) {
@@ -125,15 +158,56 @@ export function sniffVideoMime(bytes: Uint8Array): VideoMime | null {
 }
 
 /**
- * 저장할 MIME(정본 §3.4 [보강 F-2] ②) — 이미지 길은 말한 4종 그대로 · 비디오 길은 **가린 바이트의 것**(아니면 null — 거절) · 파일 길은
- * inline 목록의 MIME(이미지 4 · 비디오 2)을 말하면 바이트로 확인해 맞을 때만 그것, 아니면 octet-stream · 그 밖은 말한 것(비면 octet-stream).
- * 서빙의 inline 목록이 "가린 바이트만" 이 되게 한다([보강 F-1] ③).
+ * MPEG 오디오 프레임의 머리인가 — 동기 11비트는 두 바이트뿐이라(`FF E0` 이상) 다른 글과 겹친다. 나머지 칸이 쓸 수 있는 값인지까지 본다:
+ * 판(01 은 예약) · 계층 III · II 만 · 비트레이트(0 은 자유 형식 · 15 는 금지) · 표본율(3 은 예약). 계층 I(`11`)은 쓰는 곳이 없고 UTF-16 글의
+ * BOM `FF FE` 와 겹쳐 받지 않는다 · 계층 `00`(예약)은 AAC(ADTS)의 머리다.
+ */
+function isMpegFrame(bytes: Uint8Array): boolean {
+  if (bytes.length < 4 || bytes[0] !== 0xff || (bytes[1] & 0xe0) !== 0xe0) return false
+  const version = (bytes[1] >> 3) & 3
+  const layer = (bytes[1] >> 1) & 3
+  const bitrate = bytes[2] >> 4
+  const sampleRate = (bytes[2] >> 2) & 3
+  return version !== 1 && (layer === 1 || layer === 2) && bitrate !== 0 && bitrate !== 15 && sampleRate !== 3
+}
+
+/**
+ * ID3v2 꼬리표의 머리인가 — `ID3` 세 글자로 시작하는 글이 있어("ID3 tags are …") 판 번호(나온 것은 2 · 3 · 4 — 글에는 없는 제어 문자다)와 크기
+ * 넷(위 비트가 늘 0)까지 본다.
+ */
+function isId3(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33 && bytes[3] >= 2 && bytes[3] <= 4 &&
+    [6, 7, 8, 9].every((k) => bytes[k] < 0x80)
+  )
+}
+
+/**
+ * 바이트의 머리로 오디오 형식을 가린다(AU-1) — flac `fLaC` · ogg `OggS` · wav `RIFF`…`WAVE` · m4a 4~7 바이트의 `ftyp` · mp3 는 ID3 꼬리표나
+ * MPEG 프레임. 받는 다섯이 아니면 null. `ftyp` 는 비디오와 같은 그릇이라 소리만 든 것인지는 말한 쪽(올린 길 · MIME)을 따른다.
+ */
+export function sniffAudioMime(bytes: Uint8Array): AudioMime | null {
+  const at = (offset: number, ...signature: number[]) => signature.every((b, k) => bytes[offset + k] === b)
+  if (at(0, 0x66, 0x4c, 0x61, 0x43)) return 'audio/flac'
+  if (at(0, 0x4f, 0x67, 0x67, 0x53)) return 'audio/ogg'
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x41, 0x56, 0x45)) return 'audio/wav'
+  if (at(4, 0x66, 0x74, 0x79, 0x70)) return 'audio/mp4'
+  if (isId3(bytes) || isMpegFrame(bytes)) return 'audio/mpeg'
+  return null
+}
+
+/**
+ * 저장할 MIME(정본 §3.4 [보강 F-2] ② · [보강 AU-1] ②) — 이미지 길은 말한 4종 그대로 · 비디오 · 오디오 길은 **가린 바이트의 것**(아니면 null —
+ * 거절) · 파일 길은 inline 목록의 MIME(이미지 4 · 비디오 2 · 오디오 5 와 그 다른 이름)을 말하면 바이트로 확인해 맞을 때만 그것, 아니면
+ * octet-stream · 그 밖은 말한 것(비면 octet-stream). 서빙의 inline 목록이 "가린 바이트만" 이 되게 한다([보강 F-1] ③).
  */
 export function storedMimeOf(kind: UploadKind, declared: string, bytes: Uint8Array): string | null {
   if (kind === 'image') return declared
   if (kind === 'video') return sniffVideoMime(bytes)
+  if (kind === 'audio') return sniffAudioMime(bytes)
   if (isAllowedMime(declared)) return sniffImageMime(bytes) === declared ? declared : OCTET_STREAM
   if (isVideoMime(declared)) return sniffVideoMime(bytes) ?? OCTET_STREAM
+  if (audioMimeOf(declared) !== null) return sniffAudioMime(bytes) ?? OCTET_STREAM
   return declared.trim() === '' ? OCTET_STREAM : declared
 }
 
@@ -155,10 +229,19 @@ export function extensionFor(mime: AllowedMime): string {
 
 const VIDEO_EXTENSION: Readonly<Record<VideoMime, string>> = { 'video/mp4': 'mp4', 'video/webm': 'webm' }
 
-/** inline 목록의 MIME(이미지 4 · 비디오 2)이면 그 확장자 · 아니면 null(부르는 쪽이 `bin` 이나 원본 이름의 것을 쓴다). */
+const AUDIO_EXTENSION: Readonly<Record<AudioMime, string>> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/flac': 'flac',
+}
+
+/** inline 목록의 MIME(이미지 4 · 비디오 2 · 오디오 5)이면 그 확장자 · 아니면 null(부르는 쪽이 `bin` 이나 원본 이름의 것을 쓴다). */
 export function inlineExtensionFor(mime: string): string | null {
   if (isAllowedMime(mime)) return EXTENSION[mime]
   if (isVideoMime(mime)) return VIDEO_EXTENSION[mime]
+  if (isAudioMime(mime)) return AUDIO_EXTENSION[mime]
   return null
 }
 

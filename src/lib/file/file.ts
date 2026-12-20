@@ -101,7 +101,7 @@ function prepareUpload(input: UploadInput): { readonly ok: true; readonly mime: 
     kind,
   )
   if (rejection !== null) return { ok: false, reason: rejection }
-  // 저장할 MIME(정본 §3.4 [보강 F-2] ②) — 비디오는 가린 바이트의 것 · 파일이 말한 이미지 · 비디오 MIME 은 바이트로 확인한다
+  // 저장할 MIME(정본 §3.4 [보강 F-2] ②) — 비디오 · 오디오는 가린 바이트의 것 · 파일이 말한 이미지 · 비디오 · 오디오 MIME 은 바이트로 확인한다
   const mime = storedMimeOf(kind, input.mime, input.bytes)
   if (mime === null) return { ok: false, reason: 'unsupported_type' }
   return { ok: true, mime }

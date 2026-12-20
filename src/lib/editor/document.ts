@@ -57,6 +57,7 @@ import {
 } from '../block/types.ts'
 import { IMAGE_TYPE, validateImageFormat, validateImageProperties } from '../block/image.ts'
 import { FILE_TYPE, validateFileProperties } from '../block/file-block.ts'
+import { AUDIO_TYPE, validateAudioProperties } from '../block/audio-block.ts'
 import { VIDEO_TYPE, validateVideoProperties } from '../block/video-block.ts'
 import { BOOKMARK_TYPE, validateBookmarkProperties } from '../block/bookmark-block.ts'
 import { EMBED_TYPE, validateEmbedProperties } from '../block/embed-block.ts'
@@ -201,6 +202,10 @@ export function validateDoc(doc: EditorDoc): DocIssue[] {
       if (block.type === VIDEO_TYPE) {
         issues.push(...validateVideoProperties(block.properties, `${p}.properties`))
         issues.push(...validateImageFormat(block.format, `${p}.format`))
+      }
+      // 오디오(AU-1) — 출처는 `<audio src>` 에(정본 §3.4 [보강 AU-1] ①)
+      if (block.type === AUDIO_TYPE) {
+        issues.push(...validateAudioProperties(block.properties, `${p}.properties`))
       }
       // 북마크(F-3) — 주소는 화면의 `<a href>` 에 그대로 들어간다(정본 §3.4 [보강 F-3] ④)
       if (block.type === BOOKMARK_TYPE) {

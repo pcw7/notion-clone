@@ -3033,8 +3033,8 @@ CREATE INDEX ix_block_synced_copies ON block (workspace_id, (properties ->> 'syn
 > 그렇게 좁혔다 · 전에는 파일 길이 말한 이미지 MIME 을 그대로 적었다). 이미지 길(`kind='image'`)은 지금처럼 말한 4종을 받는다(그림 MIME 은 실행되지
 > 않는다 · nosniff).
 >
-> ③ **서빙** — inline 목록이 이미지 4종 + 비디오 2종이 된다(`serve.ts` — 앱 · 공개 경로가 같은 함수). `<video>` 는 `preload="metadata"` · `controls` 다. **Range
-> 요청은 아직 받지 않는다** — 되감기는 되나 임의 탐색은 처음부터 다시 받는다(§7 에 적는다 · R2 드라이버가 서명 URL 로 302 하면 저장소가 Range 를 받는다).
+> ③ **서빙** — inline 목록이 이미지 4종 + 비디오 2종이 된다(`serve.ts` — 앱 · 공개 경로가 같은 함수). `<video>` 는 `preload="metadata"` · `controls` 다. 처음에는
+> Range 요청을 받지 않아 임의 탐색이 안 됐다 — **AU-1 부터 받는다**([보강 AU-1] ③ · R2 드라이버는 서명 URL 로 302 하므로 저장소가 받는다).
 >
 > ④ **편집기** — 이미지 노드 뷰의 틀 · 폭 손잡이 · 정렬 단추 · 빈 상태(올리기 · 주소) · 올리는 중 · 실패를 그대로 본뜬다(`video-view.ts`). 캡션은 같은 편집기
 > 밖 입력칸(`video_caption`). 드롭 · 붙여넣기는 **MIME 이 비디오 둘이면 비디오 블록**, 받는 이미지면 이미지, 그 밖은 파일(가리기는 서버가 한다 — 가짜면 거절
@@ -3157,6 +3157,49 @@ CREATE INDEX ix_block_synced_copies ON block (workspace_id, (properties ->> 'syn
 > 때만 켜진다). 블록 id · 주소 · 캡션은 그대로 · 타입만 바뀐다(임베드 → 북마크는 `height` 를 버린다). **자기 출처의 주소면 "임베드로 바꾸기" 는
 > 꺼진다** — http 일반 주소는 바꿀 수 있고, 임베드가 그리지 않는 이유와 주소를 보인다([보강 EM-1] ③ · 서비스 규칙 모듈을 블록 메뉴 쪽 첫 번들에 싣지
 > 않으려는 것 — 규칙 없이 판정할 수 있는 것만 끈다). 한 트랜잭션.
+
+**[보강 AU-1] 오디오 블록 — `type='audio'` · 올린 소리 다섯 형식 또는 바깥 직접 주소 · 서빙이 부분 요청(Range)을 받는다** ⟨AU-1 · 01 F-01-15 P2 *"audio"* · F-12-09 / 마이그레이션 없음⟩
+
+> 비디오 블록([보강 F-2])과 같은 저장 모양에 **줄 폭을 채우는 플레이어 하나**로 그린다. 스포티파이 같은 서비스는 임베드다([보강 EM-1]) — 여기서는
+> **직접 파일 주소**만이다. PDF 블록(`pdf`)은 다음 조각이고 그때까지 모르는 타입이다.
+>
+> ① **저장 모양** — `block.type = 'audio'` · `properties.source`(이미지 · 파일 · 비디오와 같다 — `{type:'file', file_id}` · `{type:'external', url}` http/https) ·
+> `properties.caption`. **폭 · 정렬은 없다** — `normalizeFormat` 의 폭 · 정렬 규칙은 이미지 · 비디오만이다. 이름은 블록에 적지 않는다(`file.original_name` · 바깥
+> 주소는 마지막 조각 — 파일 블록과 같다). 글 · 자식 · 색이 없는 원자. `block.type` 에는 CHECK 이 없어 마이그레이션이 없다.
+>
+> ② **올리기 `kind='audio'`** — 저장하는 MIME 은 `audio/mpeg` · `audio/mp4` · `audio/wav` · `audio/ogg` · `audio/flac` 다섯이고 **가린 바이트의 것**이다
+> (`sniffAudioMime`): flac `fLaC` · ogg `OggS` · wav `RIFF`…`WAVE` · m4a 4~7 바이트의 `ftyp` · mp3 는 ID3v2 꼬리표(판 2~4 · 크기 넷의 위 비트 0 까지 본다 —
+> `ID3 …` 로 시작하는 글이 있다) 또는 MPEG 프레임 머리(동기 11비트만으로는 다른 글과 겹쳐 **판 · 계층 · 비트레이트 · 표본율이 쓸 수 있는 값인지**까지
+> 본다). **계층 I 은 받지 않는다** — UTF-16 글의 BOM `FF FE` 가 계층 I 의 머리와 같다. 말한 MIME 은 거르는 데만 쓴다: 같은 형식의 다른 이름(`audio/mp3` ·
+> `audio/x-wav` · `audio/wave` · `audio/x-m4a` · `audio/x-flac` …)과 빈 MIME 을 받는다. 아니면 415 *"MP3 · M4A · WAV · OGG · FLAC 오디오만 올릴 수 있습니다."*
+> `kind='file'` 로 올린 것도 이 다섯(다른 이름 포함)을 말하면 바이트로 확인하고 맞지 않으면 `application/octet-stream` 이다([보강 F-2] ② 의 규칙을 오디오로).
+> 그 밖의 `audio/*`(midi · aac …)는 전과 같이 말한 대로 적고 내려받기로만 연다.
+>
+> ③ **부분 요청** — 바이트를 앱이 흘리는 길 셋(`/content` · `/p/{token}/blocks/{id}/{kind}` · 공개 API 의 서명 주소)이 한 함수를 쓴다(`storedBytesResponse` ·
+> `parseRange`). `bytes=a-b` · `a-` · `-n` **하나**만 받아 206 · `Content-Range` · 끝이 파일을 넘으면 끝까지 · 파일 밖이면 416 · `Content-Range: bytes */크기`.
+> 모르는 단위 · 여러 범위 · 거꾸로 된 범위 · 틀린 문법은 머리가 없는 것과 같다(200 전체). 모든 200 에 `Accept-Ranges: bytes` 와 강한 `ETag`(`file.checksum`)를 싣고
+> `If-Range` 는 그 ETag 와 같을 때만 부분을 준다(날짜 · 약한 표지는 전체 — 공개 주소는 블록 id 라 가리키는 파일이 바뀔 수 있다). 다른 머리(형식 · disposition ·
+> `nosniff` · 캐시)는 200 과 206 이 같고 416 은 `no-store` 다. **권한 판정은 같은 자리 · 같은 순서로 먼저**다 — 볼 수 없는 사람은 Range 를 붙여도 지금과 같은 거절이고
+> 416 으로 크기가 새지 않는다. 로컬 드라이버는 그 구간만 디스크에서 읽는다(`readRange`). S3 드라이버는 그대로 302 이고 저장소가 Range 를 받는다([보강 R2-2]).
+> 비디오의 임의 탐색도 이것으로 된다.
+>
+> ④ **서빙 목록 · 내려받기** — inline 목록이 이미지 4 + 비디오 2 + 오디오 5 가 된다(`servesInline`). **이 조각 앞의 파일 길은 말한 `audio/mpeg` 를 바이트 확인 없이 적었으므로
+> 그런 행이 이제 inline 으로 나간다 — 확인했다**: 바이트가 HTML · JS 인데 `mime='audio/mpeg'` 인 행을 만들어 Chrome 으로 열면 주소로 열든 iframe 이든 문서의
+> `contentType` 이 `audio/mpeg`(브라우저의 재생기 문서 · 스크립트 0개)이고 `<script src>` 는 거부된다 — 오디오 MIME 은 실행되는 형식이 아니고 `nosniff` 가 추측을 막는다. 그래서
+> 옛 행을 고쳐 쓰지 않는다(e2e 절이 이 세 길을 지킨다). 목록에 들어간 탓에 mp3 를 담은 **파일 블록의 카드**가 저장소로 302 될 때 내려받기가 아니라 재생기로 열리게 되므로(다른
+> 출처에는 `<a download>` 가 듣지 않는다) 카드와 플레이어의 "내려받기" 는 `?download=1` 로 묻고(무엇이든 `attachment`), 공개 화면의 `…/file` 은 늘 `attachment` 다.
+> 파일 속성의 칩은 비디오처럼 새 탭에서 재생기로 열린다.
+>
+> ⑤ **편집기** — `audio-view.ts`(처음 그려질 때 받는다 — 첫 번들 밖). 파일 이름 한 줄(작게 · "내려받기", 바깥 주소는 "원본 열기") 아래 `<audio controls preload="metadata">` 가 줄 폭을 다 쓰고
+> 그 아래 캡션 · 교체 · 캡션 단추. 재생할 수 없으면 틀을 둔 채 이유와 "원본 열기". **주소가 같으면 `<audio>` 를 다시 만들지도 떼지도 않는다** — 재생 중에 나나 다른
+> 사람이 그 블록의 캡션 · 같은 페이지를 고쳐도 소리가 이어진다(e2e 가 지킨다). 플레이어의 눌림은 편집기가 가로채지 않고(`stopEvent`), 이름 줄을 누르면 블록이 선택된다. 빈 상태 ·
+> 올리는 중 · 실패 · 다시 올리기는 파일 · 비디오 · 오디오가 한 몸통(`source-view.ts`)을 쓴다. 드롭 · 붙여넣기는 **MIME 이 받는 오디오(다른 이름 포함)면 오디오 블록**(빈 MIME 은
+> 파일). `/오디오` · `/audio` · `/음악` · `/소리`.
+>
+> ⑥ **그 밖의 길** — 비디오가 하는 만큼이다: 공개 `/p/{token}/blocks/{id}/audio`(종류 ↔ 타입이 맞을 때만)와 본문의 이름 · 플레이어 · 캡션(파일처럼 이 워크스페이스의 파일만) ·
+> 내보내기는 `[이름](경로)` 링크와 첨부 폴더(확장자는 MIME 의 것) · HTML · 인쇄는 이름 링크 · 공개 API 는 노션의 `audio`(읽기 · 쓰기 · 고치기 — `name` 은 없다 ·
+> 올린 파일은 다섯 형식만 · 다르게 말한 바이트는 400) · 참조 수 · 복제 · 템플릿 · 동기화 사본 · 버전 보기는 타입을 보지 않는 같은 길 · 오프라인은 올리기만 막힌다 · AI 에
+> 넘기는 글은 링크 한 줄(파일의 내용은 싣지 않는다).
 
 
 **[보강] 편집기 메뉴의 접근성 — 편집기 루트가 열린 목록과 지금 항목을 가리킨다** ⟨플랫폼 잔여 10d-3 · F-12-13 / 마이그레이션 없음⟩
@@ -3661,7 +3704,7 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > ⑦ **[API-3] 블록에서 노션과 다르게 둔 것** — 읽기는 Y.Doc 의 원문(제안 마크 밖 · 투영이 밀린 참여자 편집도 보인다) · 쓰기는 본문 세션
 > 하나(경로 ② · 출처 `api` · 열린 편집기에 곧바로 간다) · **지운 본문 블록은 되살릴 수 없다**(Y.Doc 에서 빠진다 — 버전 기록으로 되돌린다 ·
 > `in_trash:false` 는 페이지만) · 그 안의 하위 페이지는 휴지통으로(편집기에서 지울 때와 같다) · 토글 헤딩 · 이모지가 아닌 콜아웃 아이콘 ·
-> `link_to_page` · `synced_block` · `pdf` · `audio` · `template` 쓰기는 400(**[SB-0 고침]** `synced_block` 은 SB-5 까지만 — 그 뒤 쓰기 · 읽기 모양은
+> `link_to_page` · `synced_block` · `pdf` · `template` 쓰기는 400(`audio` 는 AU-1 부터 받는다 — §3.4 [보강 AU-1] ⑥ · **[SB-0 고침]** `synced_block` 은 SB-5 까지만 — 그 뒤 쓰기 · 읽기 모양은
 > §3.4 [보강 SB-0] ⑳ · 읽기는 SB-1(원본) · SB-2(사본)부터 `unsupported` 가 아니다 · **[SB-5 고침]** 붙이기로 만들기는 SB-5 부터 받는다 —
 > 받는 모양은 [SB-5 고침] ⓓ · 고치기는 여전히 400) · 버튼 · 출처 없는 미디어는 `unsupported` 로 읽는다 · 올린 파일은
 > `{type:'file', file:{url, expiry_time}}`(⑥과 같다 · ⑪) · 붙일 자리는 `after` 와 `position` 을 둘 다 받는다 · 잠긴 · 휴지통의 페이지에 쓰면 400.
@@ -3718,13 +3761,13 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > `failed` 는 생기지 않는다. 보내기는 `pending` 이고 만료 전에만 · **붙이면** 같은 트랜잭션에서 `attached_at` 을 쓰고 만료를 비운다(노션 — 붙은
 > 업로드는 영구 · 같은 id 를 여러 곳에 다시 붙인다 · 그 뒤로는 보통의 워크스페이스 파일이라 누구의 쓰기든 받는다 — 쓰기가 거부되면 함께 되돌린다).
 > **저장은 앱의 업로드 길**(`file/file.ts` — 같은 검사 · 같은 MIME 가리기 · 같은 상한 · 같은 `file` 행과 `uploaded_by`) · 쓰임은 `file`(무엇이든 받는다 —
-> 앱의 파일 블록과 같다) · 단 **이미지 · 비디오라고 말한 것은 바이트가 그것이어야 한다**(앱은 조용히 `octet-stream` 으로 낮추지만 API 는 400 으로
+> 앱의 파일 블록과 같다) · 단 **이미지 · 비디오 · 오디오(AU-1)라고 말한 것은 바이트가 그것이어야 한다**(앱은 조용히 `octet-stream` 으로 낮추지만 API 는 400 으로
 > 말한다) · `content_type` 은 MIME 의 모양(매개변수는 뗀다 · 없으면 파일 이름의 확장자 → 보낸 부분의 형식 → `octet-stream`) · 파일 이름 900바이트.
 > 감사 · 활동은 앱의 업로드가 남기는 것(`file.uploaded_by`) 그대로다.
-> **붙이기**는 노션이 받는 모든 자리에서 `{type:'file_upload', file_upload:{id}}` — 이미지 · 비디오 · 파일 블록 · files 속성 · 페이지 · 데이터베이스
-> 아이콘 · 페이지 커버(pdf · audio 블록 · 데이터베이스 커버 · 코멘트 첨부는 앱에 없어 그대로 400). 검사는 **세션 → 앱** 차례: 세션이 있으면 주인 ·
+> **붙이기**는 노션이 받는 모든 자리에서 `{type:'file_upload', file_upload:{id}}` — 이미지 · 비디오 · 오디오(AU-1) · 파일 블록 · files 속성 · 페이지 · 데이터베이스
+> 아이콘 · 페이지 커버(pdf 블록 · 데이터베이스 커버 · 코멘트 첨부는 앱에 없어 그대로 400). 검사는 **세션 → 앱** 차례: 세션이 있으면 주인 ·
 > `uploaded` · 만료 전이어야 하고(붙은 뒤로는 묻지 않는다) 그다음은 앱의 것(이 워크스페이스의 파일 · 이미지 블록 · 아이콘 · 커버는 받는 이미지 4종 ·
-> 비디오 블록은 2종). 아니면 400 `validation_error`(모르는 id · 지난 업로드 · 다른 워크스페이스 모두 — 자리를 말한다). 참조 수는 앱의 장부(본문 투영 ·
+> 비디오 블록은 2종 · 오디오 블록은 5종). 아니면 400 `validation_error`(모르는 id · 지난 업로드 · 다른 워크스페이스 모두 — 자리를 말한다). 참조 수는 앱의 장부(본문 투영 ·
 > 칸 트리거 0139 · 아이콘 · 커버 참조)가 센다 — 새 장부를 두지 않는다. 권한 · 잠금 · 내보내기 정책 · 요청 제한(부를 때마다)은 다른 쓰기와 같다 —
 > 올리기 주소들도 내보내기 정책 게이트를 지난다.
 > **읽기는 노션처럼 서명된 주소** — 올린 파일은 `{type:'file', file:{url, expiry_time}}`(블록 · files 속성(`name` 과 함께) · 아이콘 · 커버). 주소는
@@ -11245,13 +11288,13 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > |---|---|---|
 > | `/api/workspaces/{ws}/files/{id}/content` | `workspaceFileResponse` | 302 · 캐시 `private, max-age=600` |
 > | `/api/workspaces/{ws}/emoji/{id}/image` | `customEmojiImageResponse` | 302 · `private, max-age=300`(지운 이모지가 5분 안에 내려간다 — 만료보다 짧다) |
-> | `/p/{token}/blocks/{block}/{kind}` (image · icon · file · video · cover) | `publicBlockFileResponse` | 302 · `private, max-age=60` · `x-robots-tag` · `referrer-policy` 를 302 에도 싣는다 |
+> | `/p/{token}/blocks/{block}/{kind}` (image · icon · file · video · audio · cover) | `publicBlockFileResponse` | 302 · `private, max-age=60` · `x-robots-tag` · `referrer-policy` 를 302 에도 싣는다 |
 > | `/p/{token}/blocks/{block}/emoji/{emoji}` | `publicEmojiFileResponse` | 302 · 위와 같다 |
 > | `/api/files/{id}?expires&signature`(공개 API 서명 주소) | `serveSignedFile` | 서명 · 만료 · 행을 본 뒤 302 · `private, max-age=min(남은 시간, 600)` |
 > | `/api/avatars/{user}/{file}` | `readAvatarBytes` | **바이트 그대로** — 응답에 자기 CSP(`default-src 'none'; sandbox`)가 꼭 필요하고(저장소 응답에는 실을 수 없다) · 주소가 올릴 때마다 바뀌어 `immutable 1년` 캐시가 이득이며 · 파일이 작다 |
 > | 서버 안에서 바이트가 필요한 곳 — 내보내기 묶기 · AI 대화(`chat-page-files`) · 버전 · 휴지통 삭제 · GC | `read` | **그대로** — 브라우저로 가는 길이 아니다 |
 >
-> ③ **머리글** — 서명 URL 의 덮어쓰기 `response-content-type` · `response-content-disposition` 는 `fileOverrides`(`serve.ts`)가 `fileResponseHeaders` 에서 뽑는다: 받는 이미지 · 비디오만 inline · 그 밖은 `application/octet-stream` + `attachment; filename=… ; filename*=UTF-8''…` — 바이트 응답과 같은 형식 · 같은 내려받기 이름. **`nosniff` 는 저장소 응답에 실을 수 없다**(저장소가 정하는 머리다) — 저장소는 앱과 다른 출처이고 덮어쓰기가 이미지가 아닌 것을 octet-stream · attachment 로 못박으므로 앱 출처의 위험이 아니다(다른 출처에서 열려도 앱의 쿠키 · 세션에 닿지 않는다). 이름의 글자는 서명에 들어가므로 저장소는 덮어쓰기를 바꿔도 서명이 깨진다.
+> ③ **머리글** — 서명 URL 의 덮어쓰기 `response-content-type` · `response-content-disposition` 는 `fileOverrides`(`serve.ts`)가 `fileResponseHeaders` 에서 뽑는다: 받는 이미지 · 비디오 · 오디오(AU-1)만 inline(`?download=1` 이면 그것도 내려받기 — [보강 AU-1] ④) · 그 밖은 `application/octet-stream` + `attachment; filename=… ; filename*=UTF-8''…` — 바이트 응답과 같은 형식 · 같은 내려받기 이름. **`nosniff` 는 저장소 응답에 실을 수 없다**(저장소가 정하는 머리다) — 저장소는 앱과 다른 출처이고 덮어쓰기가 이미지가 아닌 것을 octet-stream · attachment 로 못박으므로 앱 출처의 위험이 아니다(다른 출처에서 열려도 앱의 쿠키 · 세션에 닿지 않는다). 이름의 글자는 서명에 들어가므로 저장소는 덮어쓰기를 바꿔도 서명이 깨진다.
 > ④ **만료와 캐시** — 서명 만료 `FILE_URL_EXPIRES_SEC` = **900초**(상수). **302 의 `cache-control` 은 항상 만료보다 짧다**(기본 `private, max-age=600` · 공개 화면 60 · 이모지 300) — 바이트 응답의 `immutable · 1년` 을 302 에 붙이면 브라우저가 죽은 URL 로 간다(시험 ⓑ). 공개 화면 라우트는 지금 캐시(`private, max-age=60` — 해제 · 정책 · 휴지통이 곧 닿아야 한다)를 그대로 두었다 — 공용 캐시가 서명 URL 을 오래 들고 있지 않게 `private`.
 > ⑤ **RG1 확인** — `/content`(앱의 파일)가 302 할 때 워크스페이스마다 **처음 한 번** `region.endpoints.blob` 과 `fileStorage().kind` 를 견주고 다르면 `console.warn` 한 줄(프로세스에서 한 번 · 요청을 막지 않는다 · 조회가 실패해도 조용하다 — `lib/file/region-blob.ts`). 시드 리전의 `blob` 은 `local` 이라 `FILE_STORAGE_DRIVER=s3` 배포는 운영자가 `region.endpoints.blob` 을 `s3` 로 고쳐야 경고가 멎는다.
 > ⑥ **남긴 위험** — 302 는 객체가 있는지 보지 않는다(HEAD 를 하지 않는다): 행은 있는데 객체가 없으면 저장소의 오류 응답(404 XML)이 브라우저에 보인다(바이트 경로는 404 빈 응답). 아바타는 R2 에서도 서버를 거친다. 저장소 주소가 브라우저에 보인다(서명 URL — 15분).

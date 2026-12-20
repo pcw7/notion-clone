@@ -16,6 +16,7 @@ import { codeCaptionRuns, codeLanguageOf } from '@/lib/block/code'
 import { imageAltText, readCaption, readImageLayout, readImageSource } from '@/lib/block/image'
 import { FILE_TYPE, fileDisplayName, formatFileSize, readFileSource } from '@/lib/block/file-block'
 import { VIDEO_TYPE, readVideoSource } from '@/lib/block/video-block'
+import { AUDIO_TYPE, readAudioSource } from '@/lib/block/audio-block'
 import { BOOKMARK_TYPE, bookmarkCacheUrl, bookmarkHost, bookmarkTitle, readBookmarkUrl } from '@/lib/block/bookmark-block'
 import { EMBED_TYPE } from '@/lib/block/embed-block'
 import { PublicEmbed } from './public-embed'
@@ -72,7 +73,7 @@ export function titleText(runs: readonly RichTextRun[] | undefined): string {
 }
 
 /** 공개 파일의 주소 — 블록 id 로 연다(파일 id 로 열지 않는다 · 정본 [보강] 공개 화면 ⑨). */
-export function publicFileHref(view: Pick<PublicPageView, 'token'>, blockId: string, kind: 'image' | 'icon' | 'file' | 'video' | 'cover'): string {
+export function publicFileHref(view: Pick<PublicPageView, 'token'>, blockId: string, kind: 'image' | 'icon' | 'file' | 'video' | 'audio' | 'cover'): string {
   return `/p/${view.token}/blocks/${blockId}/${kind}`
 }
 
@@ -415,6 +416,22 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
           style={layout.width === null ? undefined : ({ '--pub-video-width': `${layout.width * 100}%` } as CSSProperties)}
         >
           <video src={src} controls preload="metadata" />
+          {caption !== '' && <figcaption>{caption}</figcaption>}
+        </figure>
+      )
+    }
+    case AUDIO_TYPE: {
+      // 오디오(AU-1 · 정본 §3.4 [보강 AU-1] ⑥) — 이름 · 플레이어 · 캡션. 올린 파일의 메타가 없으면 이 워크스페이스의 파일이 아니다(파일 블록과 같다)
+      const source = readAudioSource(props)
+      if (source === null) return null
+      const meta = source.kind === 'file' ? view.files.get(source.fileId) : undefined
+      if (source.kind === 'file' && meta === undefined) return null
+      const name = meta?.name ?? fileDisplayName(source, null)
+      const caption = readCaption(props).trim()
+      return (
+        <figure className="pub-block pub-audio" data-testid="public-audio">
+          <span className="pub-audio-name" title={name}>{name}</span>
+          <audio src={source.kind === 'file' ? publicFileHref(view, block.id, 'audio') : source.url} controls preload="metadata" aria-label={`오디오 ${name}`} />
           {caption !== '' && <figcaption>{caption}</figcaption>}
         </figure>
       )
