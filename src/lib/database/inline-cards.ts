@@ -55,8 +55,8 @@ export function contentText(content: ScreenContent): string {
   )
 }
 
-/** 모양을 더하면 타입검사가 여기서 먼저 떨어진다. */
-function dataOf(content: ScreenContent): object | null {
+/** 그 모양의 재료 — null 이면 그릴 속성이 지워져 안내 한 줄만 선다. 모양을 더하면 타입검사가 여기서 먼저 떨어진다. */
+export function dataOf(content: ScreenContent): object | null {
   switch (content.shape) {
     case 'table':
       return content.table
@@ -68,5 +68,13 @@ function dataOf(content: ScreenContent): object | null {
       return content.gallery
     case 'grouped_gallery':
       return content.groupedGallery
+    case 'calendar':
+      return content.calendar
+    case 'timeline':
+      return content.timeline
+    case 'chart':
+      return content.chart
+    case 'map':
+      return content.map
   }
 }

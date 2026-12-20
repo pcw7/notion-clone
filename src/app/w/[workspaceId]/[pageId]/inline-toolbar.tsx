@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react'
 
 import type { ToolbarData } from '@/lib/database/inline-screen'
+import type { ToolsPanel } from '@/lib/database/inline-tools'
 import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 
 import type { ViewToolbar } from '../db/[databaseId]/view-toolbar'
@@ -45,7 +46,7 @@ export function InlineToolbar({
   readonly search: string | null
   /** 제안 모드 — 아무것도 저장하지 않는다. */
   readonly readOnly: boolean
-  readonly initialPanel: 'group' | null
+  readonly initialPanel: ToolsPanel | null
 }) {
   const [parts, setParts] = useState(loaded)
   const [state, setState] = useState<'loading' | 'failed'>('loading')

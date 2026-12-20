@@ -15,7 +15,8 @@
  *
  * 이전 · 다음 · 오늘은 주소의 `m`(`YYYY-MM`)을 바꾸고(`router.replace`), 서버 렌더가 그 달의 격자 기간으로 행을 다시 읽는다 — 다시 마운트
  * 기준에 달이 있다. 검색(`q`)과 같은 자리다(2e-2 가 정한 것). "오늘"은 보는 사람의 날이다 — 서버가 아니라 브라우저가 정한다
- * (`useToday` — 서버 렌더에는 없고 붙은 뒤에 선다).
+ * (`useToday` — 서버 렌더에는 없고 붙은 뒤에 선다). 본문 안에서는(IB-5b) 페이지의 주소를 건드리지 않고 그 자리가 달 · 주를 든다
+ * (`screen-router.ts` 의 `setPeriod`).
  *
  * 날짜 칸에 마우스를 올리면 "+" — 그 날이 채워진 새 행을 만들고 막대 자리에서 제목을 바로 받는다(표 · 보드 · 갤러리와 같은 규칙).
  * 날짜 없는 행은 달력에 없고 머리에 "날짜 없음 N개"로만 선다(04 *"달력에서 행이 조용히 사라지는 것이 가장 흔한 혼란"*).
@@ -46,7 +47,8 @@ import { rowOpenHref } from '@/lib/database/open-pages'
 import { todayIn } from '@/lib/database/date-group'
 import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import Link from '@/app/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
+import { useScreenHost, useScreenRouter as useRouter, type ScreenPeriod } from './screen-router'
 import {
   useEffect,
   useMemo,
@@ -189,6 +191,7 @@ export function DatabaseCalendar(props: {
 }) {
   const { workspaceId, viewId, tableName, month, datePropertyId, titlePropertyId, access } = props
   const router = useRouter()
+  const host = useScreenHost()
   const pathname = usePathname()
   const today = useToday()
   const [rows, setRows] = useState<readonly RowJson[]>(props.rows)
@@ -276,16 +279,23 @@ export function DatabaseCalendar(props: {
     badgesOf.set(row.id, { columns: shown.slice(0, lines), more })
   }
 
-  const goMonth = (next: string) => {
+  const goTo = (next: ScreenPeriod) => {
+    if (host !== null) {
+      host.setPeriod(next)
+      return
+    }
     const query = new URLSearchParams(window.location.search)
-    query.set('m', next)
+    for (const [key, value] of Object.entries(next)) query.set(key, value)
     router.replace(`${pathname}?${query.toString()}`, { scroll: false })
   }
+  const goMonth = (next: string) => goTo({ m: next })
   /** 주 보기(C-5)의 이동 — 주소의 `w`(그 주의 첫 날). */
-  const goWeek = (next: string) => {
-    const query = new URLSearchParams(window.location.search)
-    query.set('w', weekStartOf(next, weekStart))
-    router.replace(`${pathname}?${query.toString()}`, { scroll: false })
+  const goWeek = (next: string) => goTo({ w: weekStartOf(next, weekStart) })
+  /** 한 칸 앞뒤로 — 본문 안에서는 답이 오기 전에 또 눌러도 **청한** 달 · 주에서 한 칸 더 간다(달력은 그동안 앞의 것을 보인다). */
+  const step = (by: 1 | -1) => {
+    const asked = host?.period()
+    if (isWeek) goWeek(addDays(asked?.w ?? grid.from, by * 7))
+    else goMonth(shiftMonth(asked?.m ?? month, by))
   }
 
   /** 그 날이 채워진 새 행 — 막대 자리에서 제목을 바로 받는다. */
@@ -514,7 +524,7 @@ export function DatabaseCalendar(props: {
             type="button"
             data-testid="db-cal-prev"
             aria-label={isWeek ? '이전 주' : '이전 달'}
-            onClick={() => (isWeek ? goWeek(addDays(grid.from, -7)) : goMonth(shiftMonth(month, -1)))}
+            onClick={() => step(-1)}
             className="rounded px-2 py-0.5 hover:bg-neutral-100 dark:hover:bg-neutral-800">
             ‹
           </button>
@@ -531,7 +541,7 @@ export function DatabaseCalendar(props: {
             type="button"
             data-testid="db-cal-next"
             aria-label={isWeek ? '다음 주' : '다음 달'}
-            onClick={() => (isWeek ? goWeek(addDays(grid.from, 7)) : goMonth(shiftMonth(month, 1)))}
+            onClick={() => step(1)}
             className="rounded px-2 py-0.5 hover:bg-neutral-100 dark:hover:bg-neutral-800">
             ›
           </button>

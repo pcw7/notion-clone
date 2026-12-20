@@ -1,5 +1,5 @@
 /**
- * 본문 안의 표에 줄 데이터 — 순수 (IB-1a · IB-2b · F-04-14 · 정본 §3.5 [보강 IB-1])
+ * 본문 안의 표에 줄 데이터 — 순수 (IB-1a · IB-2b · IB-3 · IB-5 · F-04-14 · 정본 §3.5 [보강 IB-1])
  *
  *   ① 화면이 표에 넘기며 하던 손질(보이는 컬럼의 목록 모양 · 행의 JSON · 고정 경계)이 한 함수다
  *   ② 결과는 `JSON.stringify` → `JSON.parse` 로 같다 — Map · Set · Date · bigint · undefined 열쇠가 없다(relation · 사람 · rollup · 수식 · 빈 값 · 하위 항목 본보기)
@@ -7,15 +7,28 @@
  *   ④ 그룹 덩이 — 재료는 평평한 표와 같은 것 하나 · 행과 커서는 그룹마다 · 왕복이 같다 · ⑤ 그룹으로 그릴 것이 아니면 null
  *   ⑥ 도구줄의 값(IB-3) — 숨긴 컬럼까지 · 왕복이 같다 · 뷰 종류마다 있어야 할 패널의 값만
  *   ⑦ 카드 뷰(IB-5a) — 보드(하위 그룹까지) · 갤러리 · 그룹마다의 갤러리: 카드의 재료는 하나 · 왕복이 같다 · 그룹 속성이 지워지면 null
+ *   ⑧ 날짜 · 그림 뷰(IB-5b) — 캘린더(청한 달 · 주) · 타임라인(처음 창) · 차트 · 지도: 왕복이 같다 · 그릴 속성이 지워지면 null
  *
- * 반사실: `rows` 를 `rowJson` 없이 그대로 두면 ② 가(Date), `frozenEdge` 를 빼면 ① 이, `peekBase` 같은 주소를 싣는 순간 ③ 이 실패한다.
+ * 반사실: 타임라인의 `canEditContent` 를 그릇의 것으로 하거나 캘린더의 `datePropertyName` 을 늘 실으면 ⑧ 이, `rows` 를 `rowJson` 없이 그대로 두면 ② 가(Date), `frozenEdge` 를 빼면 ① 이, `peekBase` 같은 주소를 싣는 순간 ③ 이 실패한다.
  */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { DatabaseTable } from '@/app/w/[workspaceId]/db/[databaseId]/database-table'
-import { boardJson, galleryJson, groupedGalleryJson, inlineGroupedJson, inlineScreenJson, toolbarJson, type InlineTableProps } from './inline-screen.ts'
+import {
+  boardJson,
+  calendarJson,
+  chartJson,
+  galleryJson,
+  groupedGalleryJson,
+  inlineGroupedJson,
+  inlineScreenJson,
+  mapJson,
+  timelineJson,
+  toolbarJson,
+  type InlineTableProps,
+} from './inline-screen.ts'
 
 // ── ③ 타입 시험 — 컴파일에서만 돈다(`npm run typecheck`) ──
 type TableProps = Parameters<typeof DatabaseTable>[0]
@@ -214,6 +227,83 @@ test('⑦ 그룹마다의 갤러리 — 덩이가 함께 쓰는 재료는 갤러
   assert.equal(groupedGalleryJson('ws1', cardView as never, cardScreen as never), null)
   const gone = { ...cardScreen, isGroupedGallery: true, board: { ok: false, reason: 'not_grouped' }, groupProperty: null, groups: [] }
   assert.equal(groupedGalleryJson('ws1', cardView as never, gone as never), null)
+})
+
+// ── ⑧ 날짜 · 그림 뷰 (IB-5b) ── 부품의 필수 props 가 다 채워지는가는 부르는 두 곳(`page.tsx` · `inline-database.tsx`)의 타입검사가 본다
+const dated = [
+  ...columns,
+  { propertyId: 'p_due', name: '마감', type: 'date', visible: true },
+  { propertyId: 'p_stage', name: '단계', type: 'select', visible: true, options: [{ id: 'o1', name: '진행', color: 'blue' }] },
+]
+const windowPage = { ok: true, value: { datePropertyId: 'p_due', rows, undated: 2, truncated: false, dependencies: [{ from: 'r1', to: 'r2' }], dependencyShift: null } }
+const windowView = {
+  ...view,
+  calendar: { date_property_id: null, week_start: 'monday', show_weekends: false, view_range: 'week' },
+  timeline: { date_property_id: 'p_due', zoom: 'week', show_table: true, color_by: 'p_stage' },
+  chart: { kind: 'line', data_labels: true, cumulative: false, color: 'auto', x_axis_name: true, y_axis_name: false, legend: 'top', grid_lines: 'both' },
+  map: { map_by: null, height: 720 },
+}
+const windowScreen = {
+  ...(screen as object),
+  columns: dated,
+  calendarPage: windowPage,
+  calendarMonth: '2026-12',
+  calendarWeek: '2026-12-14',
+  timelinePage: windowPage,
+  timelineWindow: { from: '2026-12-01', to: '2027-01-31' },
+  viewerToday: '2026-12-20',
+  access: { canEditContent: false, canEditStructure: true },
+}
+
+test('⑧ ★ 캘린더 — 청한 달 · 주 · 뷰의 설정 · 원본의 권한 · 왕복이 같다 · 날짜 속성이 지워졌으면 null', () => {
+  const out = calendarJson('ws1', windowView as never, windowScreen as never)
+  assert.ok(out !== null)
+  assert.deepEqual([out.month, out.week, out.range, out.weekStart, out.showWeekends], ['2026-12', '2026-12-14', 'week', 'monday', false])
+  assert.deepEqual([out.datePropertyId, out.datePropertyName, out.titlePropertyId, out.undated], ['p_due', '마감', 'p_title', 2])
+  assert.equal(out.access.canEditContent, true, '칸 · 행은 원본의 권한이다')
+  assert.ok(!out.columns.some((c) => c.propertyId === 'p_hidden'), '카드에는 보이는 속성만')
+  roundTrip(out)
+  // 이름을 모르면 열쇠째 없다 — undefined 는 왕복에서 사라진다
+  roundTrip(calendarJson('ws1', windowView as never, { ...windowScreen, columns } as never))
+  for (const calendarPage of [null, { ok: false, reason: 'no_date_property' }]) {
+    assert.equal(calendarJson('ws1', windowView as never, { ...windowScreen, calendarPage } as never), null)
+  }
+})
+
+test('⑧ ★ 타임라인 — 처음 창 · 막대 색의 재료 · 설정은 그릇의 권한, 막대 끌기는 원본의 권한 · 왕복이 같다 · 날짜 속성이 지워졌으면 null', () => {
+  const out = timelineJson('ws1', windowView as never, windowScreen as never)
+  assert.ok(out !== null)
+  assert.deepEqual([out.from, out.to, out.today, out.zoom, out.showTable, out.colorBy], ['2026-12-01', '2027-01-31', '2026-12-20', 'week', true, 'p_stage'])
+  assert.deepEqual(out.colorProperties, [{ id: 'p_stage', name: '단계', options: [{ id: 'o1', color: 'blue' }] }])
+  assert.deepEqual(out.dateProperties, [{ id: 'p_due', name: '마감' }])
+  assert.deepEqual([out.canEditStructure, out.canEditContent], [true, true])
+  const mirrored = { ...windowScreen, access: { canEditStructure: false, canEditContent: true }, contentAccess: { canEditStructure: true, canEditContent: false } }
+  const other = timelineJson('ws1', windowView as never, mirrored as never)!
+  assert.deepEqual([other.canEditStructure, other.canEditContent], [false, false], '서로의 것을 쓰지 않는다')
+  roundTrip(out)
+  for (const gone of [{ timelinePage: null }, { timelinePage: { ok: false, reason: 'no_date_property' } }, { timelineWindow: null }]) {
+    assert.equal(timelineJson('ws1', windowView as never, { ...windowScreen, ...gone } as never), null)
+  }
+})
+
+test('⑧ ★ 차트 · 지도 — 왕복이 같다 · 지도의 타일 주소는 받은 것 그대로(없으면 null) · X축 · 장소 속성이 없으면 null', () => {
+  const summary = { propertyType: 'select', propertyName: '단계', calculation: null, calculationName: null, dateUnit: null, numberSize: null, textMode: null, groups: [], sub: null }
+  const chart = chartJson('ws1', windowView as never, { chartSummary: summary, groupBy: { property_id: 'p_stage', sort: 'desc' } } as never)
+  assert.deepEqual(chart, {
+    workspaceId: 'ws1', dataSourceId: 'ds1', kind: 'line', dataLabels: true, cumulative: false, groupSort: 'desc', summary,
+    look: { color: 'auto', x_axis_name: true, y_axis_name: false, legend: 'top', grid_lines: 'both' },
+  })
+  roundTrip(chart)
+  assert.equal(chartJson('ws1', windowView as never, { chartSummary: summary, groupBy: null } as never)?.groupSort, null)
+  assert.equal(chartJson('ws1', windowView as never, { chartSummary: null, groupBy: null } as never), null)
+
+  const pins = [{ rowId: 'r1', title: '부모', name: '서울역', address: '', lat: 37.5, lng: 127 }]
+  const mapPage = { ok: true, value: { mapBy: 'p_place', pins, truncated: true } }
+  const map = mapJson('ws1', windowView as never, { mapPage } as never, null)
+  assert.deepEqual(map, { workspaceId: 'ws1', dataSourceId: 'ds1', mapBy: 'p_place', pins, truncated: true, height: 720, tileUrl: null })
+  roundTrip(map)
+  assert.equal(mapJson('ws1', windowView as never, { mapPage } as never, 'https://tile/{z}/{x}/{y}.png')?.tileUrl, 'https://tile/{z}/{x}/{y}.png')
+  for (const gone of [null, { ok: true, value: { mapBy: null, pins: [], truncated: false } }]) assert.equal(mapJson('ws1', windowView as never, { mapPage: gone } as never, null), null)
 })
 
 // ── ⑥ 도구줄 (IB-3) ── 필수 props 가 다 채워지는가는 부르는 두 곳(`page.tsx` · `inline-toolbar.tsx`)의 타입검사가 본다

@@ -38,6 +38,7 @@ import { embedNodeView, type EmbedViewDeps } from './embed-view.ts'
 import { customEmojiIdOf, customEmojiText, mentionDisplay, mentionTargetOf, type EmojiLabel } from './mention-label.ts'
 import { pageIconElement } from './page-icon-dom.ts'
 import { customEmojiImagePath, DATABASE_GLYPH, type PageIcon } from '../block/page-icon.ts'
+import { exitBlockSelectionCommand } from './block-selection.ts'
 import { nodeNameOf } from './schema.ts'
 import { tableNodeView } from './table-view.ts'
 import { tocNodeView, type TocViewDeps } from './toc-view.ts'
@@ -395,13 +396,10 @@ function databaseRefNodeView(
             if (live()) renderInlinePreview(into, preview, id, deps, viewId)
           })
         },
-        warm: async (viewId) => {
-          source.invalidate(id)
-          await source.load(id, viewId)
-        },
         leave: () => {
           if (selectBlockAt(view, getPos)) view.focus()
         },
+        release: () => void exitBlockSelectionCommand()(view.state, view.dispatch.bind(view)),
       })
       return {
         dom,

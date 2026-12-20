@@ -21,7 +21,7 @@
  */
 
 import Link from '@/app/link'
-import { useRouter } from 'next/navigation'
+import { useScreenRouter as useRouter } from './screen-router'
 import {
   useCallback,
   useEffect,
@@ -60,6 +60,7 @@ import {
   type DragMode,
   type TimelineWindow,
 } from '@/lib/database/timeline-geometry'
+import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { PageIconView } from '../../page-icon-view'
 import * as api from './table-api'
 import { useTableChanges } from './use-table-changes'
@@ -70,6 +71,13 @@ const ROW_PX = 32
 const HEAD_PX = 32
 /** 왼쪽 표의 폭(px). */
 const TABLE_PX = 224
+/** 높이가 묶인 틀(`maxHeight`)에서 — 가로 스크롤바의 자리(px · 브라우저마다 15 안팎) · 줄을 굴려도 남는 머리. */
+const SCROLLBAR_PX = 16
+const STICKY_HEAD = 'sticky top-0 z-10 bg-background'
+/** 두 쪽은 같은 줄을 보인다 — 한쪽을 굴리면 다른 쪽이 따라간다(같으면 쓰지 않는다 — 서로를 되부르지 않게). */
+const follow = (from: HTMLElement | null, to: HTMLElement | null): void => {
+  if (from !== null && to !== null && from.scrollTop !== to.scrollTop) to.scrollTop = from.scrollTop
+}
 /** 이보다 좁은 막대는 제목을 막대 오른쪽 바깥에 적는다. */
 const LABEL_INSIDE_MIN_PX = 56
 
@@ -140,8 +148,11 @@ export function DatabaseTimeline(props: {
   peekBase?: string | null
   /** 서버 화면이 읽기 전의 시각(ms) — 구독이 붙기 전의 변경을 메운다(#250). */
   renderedAt?: number
+  /** 줄들의 틀이 설 수 있는 높이(px · 본문 안 — IB-5b) — 넘치면 틀 안에서 굴린다. 없으면(데이터베이스 화면) 행 수만큼 길어진다. */
+  maxHeight?: number
 }) {
   const { workspaceId, viewId, canEditStructure } = props
+  const framed = props.maxHeight !== undefined
   const canEditContent = props.canEditContent === true
   const router = useRouter()
   const today = useToday(props.today)
@@ -166,6 +177,7 @@ export function DatabaseTimeline(props: {
   const dragRef = useRef<DragState | null>(null)
   const swallowClick = useRef(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const tableRef = useRef<HTMLDivElement>(null)
   const rowsRef = useRef<readonly RowJson[]>(props.rows)
   const winRef = useRef(win)
   const seq = useRef(0)
@@ -559,11 +571,18 @@ export function DatabaseTimeline(props: {
         )}
       </div>
 
-      <div className="flex overflow-hidden rounded border border-neutral-200 dark:border-neutral-800">
+      <div className="isolate flex overflow-hidden rounded border border-neutral-200 dark:border-neutral-800">
         {showTable && (
-          <div data-testid="timeline-table" className="shrink-0 border-r border-neutral-200 dark:border-neutral-800" style={{ width: TABLE_PX }}>
+          <div
+            ref={tableRef}
+            data-testid="timeline-table"
+            onScroll={framed ? () => follow(tableRef.current, scrollRef.current) : undefined}
+            className={`shrink-0 border-r border-neutral-200 dark:border-neutral-800 ${framed ? 'overflow-y-auto [scrollbar-width:none]' : ''}`}
+            // 아래의 여백은 시간축의 가로 스크롤바 자리다 — 끝까지 굴려도 두 쪽의 줄이 나란하게
+            style={{ width: TABLE_PX, ...(framed ? { maxHeight: props.maxHeight, paddingBottom: SCROLLBAR_PX } : {}) }}
+          >
             <div
-              className="flex items-center border-b border-neutral-200 px-2 text-xs text-neutral-500 dark:border-neutral-800"
+              className={`flex items-center border-b border-neutral-200 px-2 text-xs text-neutral-500 dark:border-neutral-800 ${framed ? STICKY_HEAD : ''}`}
               style={{ height: HEAD_PX }}
             >
               제목
@@ -587,7 +606,13 @@ export function DatabaseTimeline(props: {
           </div>
         )}
 
-        <div ref={scrollRef} data-testid="timeline-scroll" className="min-w-0 flex-1 overflow-x-auto">
+        <div
+          ref={scrollRef}
+          data-testid="timeline-scroll"
+          onScroll={framed ? () => follow(scrollRef.current, tableRef.current) : undefined}
+          className={`min-w-0 flex-1 ${framed ? 'overflow-auto' : 'overflow-x-auto'}`}
+          style={framed ? { maxHeight: props.maxHeight, scrollPaddingTop: HEAD_PX } : undefined}
+        >
           <div className="relative" style={{ width, minHeight: HEAD_PX + bodyHeight }}>
             {/* 눈금 — 머리의 글자와 세로 구분선 */}
             {ticks.map((t) => (
@@ -597,7 +622,7 @@ export function DatabaseTimeline(props: {
                 style={{ left: t.left, width: t.width }}
               >
                 <div
-                  className="overflow-hidden border-b border-neutral-200 px-1 text-xs whitespace-nowrap text-neutral-500 dark:border-neutral-800"
+                  className={`overflow-hidden border-b border-neutral-200 px-1 text-xs whitespace-nowrap text-neutral-500 dark:border-neutral-800 ${framed ? STICKY_HEAD : ''}`}
                   style={{ height: HEAD_PX, lineHeight: `${HEAD_PX}px` }}
                 >
                   {t.label}
@@ -812,7 +837,7 @@ function UndatedList({
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => {
-      if (boxRef.current === null || !boxRef.current.contains(e.target as Node)) setOpen(false)
+      if (boxRef.current === null || !containsAcrossLayers(boxRef.current, e.target as Node)) setOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
@@ -867,63 +892,64 @@ function UndatedList({
         날짜 없음 {count}
       </button>
       {open && (
-        <div
-          role="group"
-          aria-label="날짜 없는 행"
-          aria-busy={busy}
-          data-testid="timeline-undated-panel"
-          className={`absolute top-full left-0 z-30 mt-1 max-h-80 w-64 overflow-y-auto popover-surface p-1 text-left text-sm font-normal dark:bg-neutral-950 ${
-            dragging ? 'invisible' : ''
-          }`}
-        >
-          <p className="px-2 pt-0.5 pb-1 text-xs text-neutral-400">날짜가 비어 있어 시간축에 놓이지 않은 행{place ? ' — 끌어 놓으면 그 날이 시작일' : ''}</p>
-          {rows === null && busy && (
-            <p role="status" className="px-2 py-1.5 text-neutral-400">
-              불러오는 중…
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="px-2 py-1.5 text-red-600 dark:text-red-400">
-              {error}
-            </p>
-          )}
-          {rows?.map((row) => (
-            <Link
-              key={row.id}
-              href={hrefOf(row.id)}
-              scroll={false}
-              data-testid="timeline-undated-item"
-              data-row-id={row.id}
-              draggable={false}
-              onDragStart={(e) => e.preventDefault()}
-              onPointerDown={(e) => onItemPointerDown(row, e)}
-              onClick={(e) => {
-                if (swallowClick.current) {
-                  swallowClick.current = false
-                  e.preventDefault()
-                  return
-                }
-                setOpen(false)
-              }}
-              className="flex min-w-0 items-center gap-1 rounded px-2 py-1.5 hover:bg-neutral-100 focus:bg-neutral-100 focus:outline-none dark:hover:bg-neutral-800 dark:focus:bg-neutral-800"
-            >
-              <PageIconView icon={row.icon} fallback />
-              <span className={`truncate ${row.title ? '' : 'text-neutral-400'}`}>{row.title || UNTITLED}</span>
-            </Link>
-          ))}
-          {rows !== null && rows.length === 0 && <p className="px-2 py-1.5 text-neutral-400">날짜 없는 행이 없습니다</p>}
-          {next !== null && (
-            <button
-              type="button"
-              data-testid="timeline-undated-more"
-              disabled={busy}
-              onClick={() => void fetchPage(next)}
-              className="mt-0.5 w-full rounded px-2 py-1.5 text-left text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
-            >
-              {busy ? '불러오는 중…' : '더 보기'}
-            </button>
-          )}
-        </div>
+        // 층이다 — 단추가 오른쪽에 가까우면(좁은 화면 · 본문 안) 그 자리의 목록은 화면 밖으로 나간다
+        <AnchoredLayer align="start">
+          <div
+            role="group"
+            aria-label="날짜 없는 행"
+            aria-busy={busy}
+            data-testid="timeline-undated-panel"
+            className={`max-h-80 w-64 overflow-y-auto popover-surface p-1 text-left text-sm font-normal dark:bg-neutral-950 ${dragging ? 'invisible' : ''}`}
+          >
+            <p className="px-2 pt-0.5 pb-1 text-xs text-neutral-400">날짜가 비어 있어 시간축에 놓이지 않은 행{place ? ' — 끌어 놓으면 그 날이 시작일' : ''}</p>
+            {rows === null && busy && (
+              <p role="status" className="px-2 py-1.5 text-neutral-400">
+                불러오는 중…
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="px-2 py-1.5 text-red-600 dark:text-red-400">
+                {error}
+              </p>
+            )}
+            {rows?.map((row) => (
+              <Link
+                key={row.id}
+                href={hrefOf(row.id)}
+                scroll={false}
+                data-testid="timeline-undated-item"
+                data-row-id={row.id}
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
+                onPointerDown={(e) => onItemPointerDown(row, e)}
+                onClick={(e) => {
+                  if (swallowClick.current) {
+                    swallowClick.current = false
+                    e.preventDefault()
+                    return
+                  }
+                  setOpen(false)
+                }}
+                className="flex min-w-0 items-center gap-1 rounded px-2 py-1.5 hover:bg-neutral-100 focus:bg-neutral-100 focus:outline-none dark:hover:bg-neutral-800 dark:focus:bg-neutral-800"
+              >
+                <PageIconView icon={row.icon} fallback />
+                <span className={`truncate ${row.title ? '' : 'text-neutral-400'}`}>{row.title || UNTITLED}</span>
+              </Link>
+            ))}
+            {rows !== null && rows.length === 0 && <p className="px-2 py-1.5 text-neutral-400">날짜 없는 행이 없습니다</p>}
+            {next !== null && (
+              <button
+                type="button"
+                data-testid="timeline-undated-more"
+                disabled={busy}
+                onClick={() => void fetchPage(next)}
+                className="mt-0.5 w-full rounded px-2 py-1.5 text-left text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
+              >
+                {busy ? '불러오는 중…' : '더 보기'}
+              </button>
+            )}
+          </div>
+        </AnchoredLayer>
       )}
     </span>
   )

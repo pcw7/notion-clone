@@ -9,12 +9,16 @@
  *
  * ── 탭(IB-2a) ──
  * 데이터베이스 화면의 탭 줄(`view-tabs.tsx`)이 표 위에 선다. 고른 뷰는 이 부품의 상태다 — 페이지의 주소 · 본문에 남기지 않고 새로 열면 첫 뷰다. 바꾸는
- * 동안 전 표를 두고, 답이 뒤바뀌어 와도 마지막에 고른 것이 선다. 못 읽으면 전 뷰로 돌아가고 한 줄로 말한다. 아직 본문 안에서 그리지 않는 뷰(캘린더 ·
- * 타임라인 · 차트 · 지도 — IB-5b)는 탭을 둔 채 그 뷰의 읽기 전용 미리보기와 여는 링크, 볼 수 없는 원본이면 안내다.
+ * 동안 전 표를 두고, 답이 뒤바뀌어 와도 마지막에 고른 것이 선다. 못 읽으면 전 뷰로 돌아가고 한 줄로 말한다. 본문 안에서 그리지 않는 뷰(폼 · 대시보드)는
+ * 탭을 둔 채 안내 한 줄과 여는 링크, 볼 수 없는 원본이면 안내다.
  *
- * ── 모양마다의 부품(IB-2b · IB-5a) ──
- * 그룹이 걸린 표 · 목록 · 갤러리는 그룹 덩이(`grouped-rows.tsx`), 보드는 `board-view.tsx`(하위 그룹의 가로줄까지), 갤러리는 `database-gallery.tsx` 다.
- * 저마다 그런 뷰를 처음 볼 때 그 코드만 받는다. 덩이 · 가로줄은 구독 하나를 나눠 쓰므로 켜고 끄는 것은 평평한 표와 같다.
+ * ── 모양마다의 부품(IB-2b · IB-5) ──
+ * 그룹이 걸린 표 · 목록 · 갤러리는 그룹 덩이(`grouped-rows.tsx`), 보드는 `board-view.tsx`(하위 그룹의 가로줄까지), 나머지는 저마다의 화면
+ * (`database-*.tsx`)이다. 저마다 그런 뷰를 처음 볼 때 그 코드만 받는다(Leaflet 은 지도와 함께). 덩이 · 가로줄은 구독 하나를 나눠 쓰므로 켜고 끄는 것은
+ * 평평한 표와 같다.
+ *
+ * 캘린더의 달 · 주도 이 자리의 것이다(IB-5b) — 페이지의 주소는 그대로이고, 묶음을 그 달로 다시 읽는다. 넘기는 동안 막지 않는다: 거푸 눌러 앞질러 가고
+ * 마지막에 청한 달이 선다(탭 · 검색어와 같은 차례표). 못 읽으면 앞의 달을 둔 채 한 줄로 말한다.
  *
  * ── 도구줄(IB-3) ──
  * 데이터베이스 화면의 도구줄(`view-toolbar.tsx`)이 탭 줄 아래에 펴진다(`inline-toolbar.tsx` · 서는 때는 `inline-tools.ts`). **표의 `key` 바깥에 산다** —
@@ -36,7 +40,9 @@
  * (`liveTick` — 새로 세우면 처음 10행으로 줄어든다). 켜진 표와 같은 데이터 소스를 보면 그 신호에도 제자리에서 다시 읽는다.
  *
  * 그룹 덩이는 새로 세우지 않는다 — 구독이 받은 것처럼 알리면(`nudge`) 제 커서 뒤의 델타를 한 번 물어 덩이마다 제자리에서 맞춘다. 카드 뷰도 새로
- * 세우지 않는다 — 달라졌으면 새 카드와 새 커서를 함께 받아들이고, 더 불러 둔 카드가 있으면 덩이처럼 알린다(`lib/database/inline-cards.ts`).
+ * 세우지 않는다 — 달라졌으면 새 카드와 새 커서를 함께 받아들이고, 더 불러 둔 카드가 있으면 덩이처럼 알린다(`lib/database/inline-cards.ts`). 캘린더 ·
+ * 차트 · 지도는 이 묶음이 곧 전부라 늘 새것을 받아들인다(신호를 받으면 부품이 `refresh` 로 묶음을 다시 청한다). 타임라인은 창을 스스로 묻는다 — 저절로
+ * 읽었으면 늘 알린다: 다른 기간으로 옮겨 간 창은 이 묶음에 없어 견줄 수 없다.
  *
  * ── 행 열기(IB-4) ──
  * 행은 그 뷰의 열기 방식대로 페이지 위의 피크로 열린다(`peekPageId` 의 주소에 `?peek=` — `open-pages.ts`). 피크 안의 본문 · 템플릿 편집에서는 행
@@ -48,21 +54,25 @@ import { useRouter } from 'next/navigation'
 import Link from '@/app/link'
 
 import { createGate, WIDGET_READ_CONCURRENCY } from '@/lib/database/dashboard-grid'
-import { INLINE_PREVIEW_FRESH_MS } from '@/lib/database/inline-preview'
+import { INLINE_CHART_PX, INLINE_PREVIEW_FRESH_MS, INLINE_TIMELINE_PX } from '@/lib/database/inline-preview'
 import { databaseHref, DEFAULT_OPEN_PAGES_IN, pagePeekBase, pickedViewOf } from '@/lib/database/open-pages'
-import { cardsIn, contentText, isCardContent, keepCards } from '@/lib/database/inline-cards'
+import { cardsIn, contentText, dataOf, isCardContent, keepCards } from '@/lib/database/inline-cards'
 import type { InlineTableProps } from '@/lib/database/inline-screen'
 import { FOLDED, hasConditions, settleFold } from '@/lib/database/inline-tools'
 import type { ScreenBundle } from '@/lib/database/screen-bundle'
 
 import { containsAcrossLayers } from '../anchored-layer'
 import type { BoardView } from '../db/[databaseId]/board-view'
+import type { DatabaseCalendar } from '../db/[databaseId]/database-calendar'
+import type { DatabaseChart } from '../db/[databaseId]/database-chart'
 import type { DatabaseGallery } from '../db/[databaseId]/database-gallery'
+import type { DatabaseMap } from '../db/[databaseId]/database-map'
 import type { DatabaseTable } from '../db/[databaseId]/database-table'
+import type { DatabaseTimeline } from '../db/[databaseId]/database-timeline'
 import { FilterNoticeBanner } from '../db/[databaseId]/filter-notice-banner'
-import { BoardNeedsGroup } from '../db/[databaseId]/group-tools'
+import { BoardNeedsGroup, CalendarNeedsDate, ChartNeedsGroup, MapNeedsPlace, MapTruncated, TimelineNeedsDate } from '../db/[databaseId]/group-tools'
 import type { GroupedRows } from '../db/[databaseId]/grouped-rows'
-import { OpenGroupToolsContext, ScreenRouterContext, type ScreenHost } from '../db/[databaseId]/screen-router'
+import { OpenToolsContext, ScreenRouterContext, type ScreenHost, type ScreenPeriod } from '../db/[databaseId]/screen-router'
 import { SearchTermProvider } from '../db/[databaseId]/search-term'
 import { RenderedChangeCursor, WithoutTableChanges } from '../db/[databaseId]/use-table-changes'
 import { ViewTabs } from '../db/[databaseId]/view-tabs'
@@ -81,9 +91,13 @@ type Code = {
   readonly Grouped?: typeof GroupedRows
   readonly Board?: typeof BoardView
   readonly Gallery?: typeof DatabaseGallery
+  readonly Calendar?: typeof DatabaseCalendar
+  readonly Timeline?: typeof DatabaseTimeline
+  readonly Chart?: typeof DatabaseChart
+  readonly Map?: typeof DatabaseMap
 }
-/** 이 자리가 청하는 것 — 고른 뷰(null 이면 첫 뷰)와 검색어. 주소가 하던 일이다(페이지의 주소는 건드리지 않는다). */
-type Ask = { readonly viewId: string | null; readonly search: string | null }
+/** 이 자리가 청하는 것 — 고른 뷰(null 이면 첫 뷰) · 검색어 · 캘린더의 달 · 주. 주소가 하던 일이다(페이지의 주소는 건드리지 않는다). */
+type Ask = { readonly viewId: string | null; readonly search: string | null; readonly period: ScreenPeriod }
 /** `code` 가 null 이면 표가 그리다 던졌다 — 그 뷰의 미리보기로 대신한다. `ask` 는 이 묶음을 받아 온 물음(뷰는 서버가 정한 것). */
 type Ready = { readonly bundle: Standing; readonly code: Code | null; readonly round: number; readonly ask: Ask }
 
@@ -97,24 +111,43 @@ function typingIn(container: Element): boolean {
   return !container.contains(active) || active.matches('input:not([type="checkbox"]), textarea, select, [contenteditable="true"]')
 }
 
-/** 모양과 무관한 재료(권한 · 데이터 소스) — 그룹이면 덩이들이 함께 쓰는 것. null 이면 행을 세우지 않는 안내다(그룹 속성이 지워진 보드). */
-const materialOf = (bundle: Drawable) => {
+/**
+ * 이 자리에서 무엇이든 고칠 수 있나 — 제안 모드의 안내가 서는 때. 칸 · 행을 고치지 않는 차트 · 지도는 도구줄(뷰의 설정)뿐이다. 안내만 선 묶음(그릴 속성이
+ * 지워졌다)이면 아니다.
+ */
+const isEditable = (bundle: Drawable): boolean => {
+  const opens = (access: Pick<InlineTableProps['access'], keyof typeof CLOSED> | undefined): boolean =>
+    access !== undefined && (access.canEditContent || access.canCreateRows || access.canEditStructure)
   switch (bundle.shape) {
     case 'table':
-      return bundle.table
+      return opens(bundle.table.access)
     case 'grouped':
-      return bundle.grouped.table
+      return opens(bundle.grouped.table.access)
     case 'board':
-      return bundle.board
+      return opens(bundle.board?.access)
     case 'gallery':
-      return bundle.gallery
+      return opens(bundle.gallery.access)
     case 'grouped_gallery':
-      return bundle.groupedGallery.gallery
+      return opens(bundle.groupedGallery.gallery.access)
+    case 'calendar':
+      return opens(bundle.calendar?.access)
+    case 'timeline':
+      return bundle.timeline !== null && (bundle.timeline.canEditContent || bundle.timeline.canEditStructure)
+    case 'chart':
+    case 'map':
+      return dataOf(bundle) !== null && bundle.toolbar.canEdit
   }
 }
 
 /** 제안 모드의 권한 — 고치는 것은 모두 닫는다(표에 쓰는 것은 제안이 될 수 없다). */
 const CLOSED = { canEditContent: false, canCreateRows: false, canEditStructure: false } as const
+
+/** 읽지 못했다 — 앞의 것은 그대로 서 있다. */
+const FAILURES = {
+  view: { testId: 'inline-db-pick-failed', text: '고른 뷰를 불러오지 못했습니다 — 앞의 뷰로 돌아왔습니다.' },
+  search: { testId: 'inline-db-search-failed', text: '검색 결과를 불러오지 못했습니다 — 앞의 결과가 그대로 보입니다.' },
+  period: { testId: 'inline-db-period-failed', text: '그 기간을 불러오지 못했습니다 — 앞의 기간이 그대로 보입니다.' },
+} as const
 
 const loadTable = () => import('../db/[databaseId]/database-table')
 
@@ -132,13 +165,21 @@ async function loadCode(bundle: Standing): Promise<Code | null> {
         return bundle.board === null ? {} : { Board: (await import('../db/[databaseId]/board-view')).BoardView }
       case 'gallery':
         return { Gallery: (await import('../db/[databaseId]/database-gallery')).DatabaseGallery }
+      case 'calendar':
+        return bundle.calendar === null ? {} : { Calendar: (await import('../db/[databaseId]/database-calendar')).DatabaseCalendar }
+      case 'timeline':
+        return bundle.timeline === null ? {} : { Timeline: (await import('../db/[databaseId]/database-timeline')).DatabaseTimeline }
+      case 'chart':
+        return bundle.chart === null ? {} : { Chart: (await import('../db/[databaseId]/database-chart')).DatabaseChart }
+      case 'map':
+        return bundle.map === null ? {} : { Map: (await import('../db/[databaseId]/database-map')).DatabaseMap }
     }
   } catch {
     return null
   }
 }
 
-/** 행이 없는 뷰 — 미리볼 것이 없어 안내 한 줄과 여는 링크만 선다. 그 밖의 뷰면 undefined. */
+/** 본문 안에서 그리지 않는 뷰(폼 · 대시보드) — 안내 한 줄과 여는 링크만 선다. 그 밖의 뷰면 undefined. */
 const rowlessView = (bundle: Standing): string | undefined => {
   const type = bundle.views.find((view) => view.id === bundle.viewId)?.type
   return type === 'form' ? '폼' : type === 'dashboard' ? '대시보드' : undefined
@@ -150,6 +191,7 @@ async function readScreen(workspaceId: string, databaseId: string, ask: Ask): Pr
   const query = new URLSearchParams()
   if (ask.viewId !== null) query.set('v', ask.viewId)
   if (ask.search !== null) query.set('q', ask.search)
+  for (const [key, value] of Object.entries(ask.period)) query.set(key, value)
   try {
     const res = await fetch(`/api/workspaces/${workspaceId}/databases/${databaseId}/screen${query.size === 0 ? '' : `?${query}`}`)
     if (!res.ok) return res.status === 404 ? 'unfit' : null
@@ -182,10 +224,14 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   const [tick, setTick] = useState(0)
   /** 고르는 중인 뷰(null 이면 첫 뷰) — 답이 오기 전에도 그 탭이 골라져 보이고 전 표는 바쁨으로 남는다. */
   const [picking, setPicking] = useState<{ readonly viewId: string | null } | null>(null)
-  /** 읽지 못해 앞의 것이 서 있다 — 고른 뷰 · 친 검색어. */
-  const [failed, setFailed] = useState<'view' | 'search' | null>(null)
-  /** 다음에 물을 것 — 선 뒤로는 서 있는 것이다. 이 자리의 것이라 새로 열면 첫 뷰이고 검색어가 없다. */
-  const wanted = useRef<Ask>({ viewId: null, search: null })
+  /** 달을 넘기는 중 — 누를 수 있는 채로 바쁨만 알린다. */
+  const [stepping, setStepping] = useState(false)
+  /** 달을 넘긴 단추(`data-testid`) — 달마다 달력이 새로 서므로 포커스를 새 단추로 돌려야 이어 누르고, Esc 로 나갈 수 있다. */
+  const stepped = useRef<string | null>(null)
+  /** 읽지 못해 앞의 것이 서 있다 — 고른 뷰 · 친 검색어 · 넘긴 달. */
+  const [failed, setFailed] = useState<keyof typeof FAILURES | null>(null)
+  /** 다음에 물을 것 — 선 뒤로는 서 있는 것이다. 이 자리의 것이라 새로 열면 첫 뷰 · 이번 달이고 검색어가 없다. */
+  const wanted = useRef<Ask>({ viewId: null, search: null, period: {} })
   /** 검색 칸이 마지막으로 청한 검색어 — 답이 오기 전에도 칸은 이것을 안다(그사이 지우면 지운 것이 이긴다). */
   const [term, setTerm] = useState<string | null>(null)
   const termRef = useRef<string | null>(null)
@@ -228,15 +274,11 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
       const bundle = await readScreen(workspaceId, id, ask)
       // 나중에 고른 것 · 친 것이 있다 — 늦게 온 앞의 답은 버린다
       if (seq !== state.seq) return
-      if (bundle !== null && bundle !== 'unfit' && bundle.state === 'unsupported' && bundle.viewId !== null && rowlessView(bundle) === undefined) {
-        // 못 그리는 뷰 — 그 미리보기까지 받아 두고 바꾼다(전 표가 빈 자리로 바뀌지 않게)
-        await host.warm(id, bundle.viewId)
-        if (seq !== state.seq) return
-      }
       const code = bundle === null || bundle === 'unfit' ? null : await loadCode(bundle)
       if (seq !== state.seq) return
       state.busy = false
       setPicking(null)
+      setStepping(false)
       if (automatic && state.at !== started) return
       const shown = readyRef.current
       if (bundle === 'unfit') {
@@ -246,14 +288,19 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
       if (bundle === null || code === null) {
         if (shown === null) put(null)
         else if (ask.viewId !== shown.ask.viewId) {
-          // 고른 뷰를 읽지 못했다 — 서 있던 뷰와 그 검색 칸으로 돌아간다
-          wanted.current = { viewId: shown.ask.viewId, search: termRef.current }
+          // 고른 뷰를 읽지 못했다 — 서 있던 뷰와 그 검색 칸 · 그 달로 돌아간다
+          wanted.current = { viewId: shown.ask.viewId, search: termRef.current, period: shown.ask.period }
           setFailed('view')
+        } else if (ask.period !== shown.ask.period) {
+          // 넘긴 달을 읽지 못했다 — 서 있던 달로 돌아간다(다음에 누르면 거기서 한 칸이다)
+          wanted.current = { ...wanted.current, period: shown.ask.period }
+          stepped.current = null
+          setFailed('period')
         } else if (ask.search !== shown.ask.search) setFailed('search')
         return
       }
       // 고른 뷰가 그사이 지워졌으면 서버가 첫 뷰를 준다 — 이제 그것이 고른 뷰다
-      const stands = (wanted.current = { viewId: bundle.viewId, search: ask.search })
+      const stands = (wanted.current = { ...ask, viewId: bundle.viewId })
       tell(ask.search)
       setFailed((was) => (was === 'search' ? null : was))
       const text = bundle.state === 'ok' && bundle.shape !== 'grouped' ? contentText(bundle) : ''
@@ -279,22 +326,27 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
           }
         } else if (automatic && !followed()) {
           // 읽는 사이 켜졌으면 행은 구독이 맞춘다 — 새로 세우지 않는다
-          if (container.querySelectorAll('[data-row-id]').length > bundle.table.rows.length) setTick((n) => n + 1)
-          else if (text !== state.text) round += 1
+          if (bundle.shape === 'timeline') setTick((n) => n + 1)
+          else if (bundle.shape === 'table') {
+            if (container.querySelectorAll('[data-row-id]').length > bundle.table.rows.length) setTick((n) => n + 1)
+            else if (text !== state.text) round += 1
+          }
         }
       }
       state.text = automatic ? text : ''
       put({ bundle: next, code, round, ask: stands })
     },
-    [container, host, id, put, tell, workspaceId],
+    [container, id, put, tell, workspaceId],
   )
 
-  /** 탭에서 뷰를 고른다 — 페이지의 주소 · 본문은 그대로다. null 은 첫 뷰. 검색어는 비운다(데이터베이스 화면의 탭 링크에 `q` 가 없는 것과 같다). */
+  /** 탭에서 뷰를 고른다 — 페이지의 주소 · 본문은 그대로다. null 은 첫 뷰. 검색어 · 달은 비운다(데이터베이스 화면의 탭 링크에 `q` · `m` 이 없는 것과 같다). */
   const pick = useCallback(
     (viewId: string | null) => {
       setFailed(null)
       if (viewId !== null && viewId === wanted.current.viewId && !reading.current.busy) return
-      wanted.current = { viewId, search: null }
+      wanted.current = { viewId, search: null, period: {} }
+      stepped.current = null
+      setStepping(false)
       setPicking({ viewId })
       void read(false)
     },
@@ -314,6 +366,26 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     },
     [read, tell],
   )
+
+  /** 캘린더의 달 · 주를 바꾼다 — 이전 · 다음 · 오늘. */
+  const setPeriod = useCallback(
+    (next: ScreenPeriod) => {
+      setFailed(null)
+      const active = document.activeElement
+      stepped.current = active !== null && container.contains(active) ? active.getAttribute('data-testid') : null
+      wanted.current = { ...wanted.current, period: { ...wanted.current.period, ...next } }
+      setStepping(true)
+      void read(false)
+    },
+    [container, read],
+  )
+  useLayoutEffect(() => {
+    const testId = stepped.current
+    if (testId === null || reading.current.busy) return
+    stepped.current = null
+    // 그사이 다른 곳으로 갔으면 데려오지 않는다
+    if (document.activeElement === document.body) container.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.focus({ preventScroll: true })
+  }, [container, ready])
 
   useEffect(() => {
     if (!visible) return
@@ -338,8 +410,8 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   useLayoutEffect(() => {
     if (standing) host.show(id, 'table')
   }, [host, id, standing])
-  // 구독의 후보는 서 있는 표뿐이다 — 못 그리는 뷰 · 볼 수 없는 원본을 보는 동안은 빠진다
-  const source = ready !== null && ready.code !== null && ready.bundle.state === 'ok' ? (materialOf(ready.bundle)?.dataSourceId ?? null) : null
+  // 구독의 후보는 서 있는 표뿐이다 — 안내만 선 것(폼 · 대시보드 · 볼 수 없는 원본 · 그릴 속성이 지워졌다)을 보는 동안은 빠진다
+  const source = ready !== null && ready.code !== null && ready.bundle.state === 'ok' && dataOf(ready.bundle) !== null ? ready.bundle.toolbar.dataSourceId : null
   const seated = source !== null
   useEffect(() => {
     if (source === null) return
@@ -366,6 +438,8 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     () => ({
       ...router,
       setSearch,
+      setPeriod,
+      period: () => wanted.current.period,
       refresh: () => void read(false),
       push: (href, options) => {
         const view = pickedViewOf(href, workspaceId, id)
@@ -373,11 +447,11 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
         else pick(view)
       },
     }),
-    [id, pick, read, router, setSearch, workspaceId],
+    [id, pick, read, router, setPeriod, setSearch, workspaceId],
   )
   if (ready === null) return null
   const { bundle, code, round, ask } = ready
-  // ── 도구줄 ── 그릴 수 있는 뷰에만 선다(못 그리는 뷰는 IB-5b)
+  // ── 도구줄 ── 그릴 수 있는 뷰에만 선다
   const tools = bundle.state === 'ok' ? bundle.toolbar : null
   const conditions = tools !== null && hasConditions(tools)
   const settled = settleFold(fold, bundle.viewId, conditions)
@@ -390,17 +464,21 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   const canEditViews = bundle.tabs.canEdit && !suggesting
   // 뷰가 하나이고 고칠 수 없으면 탭 줄을 세우지 않는다 — 고를 것도 할 것도 없는 줄이다
   const hasTabs = bundle.views.length > 1 || canEditViews
-  const material = bundle.state === 'ok' ? materialOf(bundle) : null
-  const closed = suggesting && material !== null && (material.access.canEditContent || material.access.canCreateRows || material.access.canEditStructure)
+  const closed = suggesting && bundle.state === 'ok' && isEditable(bundle)
+  const canEditTools = tools !== null && tools.canEdit && !suggesting
   /** 이 묶음을 거른 검색어(서버가 다듬은 것) — "더 보기" · 맞추기 · 맞은 글자 · 없음 안내가 같은 것을 쓴다. */
   const searched = tools?.search ?? null
-  /** 어느 모양이든 이 자리가 채우는 것 — 제안 모드면 닫힌 권한 · 검색어 · 행을 여는 바탕(뷰의 열기 방식) · 읽은 시각. */
-  const given = <T extends Pick<InlineTableProps, 'access' | 'viewAccess'>>(data: T) => ({
-    ...data,
-    ...(closed ? { access: { ...data.access, ...CLOSED }, viewAccess: CLOSED } : {}),
+  /** 어느 모양이든 이 자리가 채우는 것 — 검색어 · 행을 여는 바탕(뷰의 열기 방식) · 읽은 시각. */
+  const shared = {
     search: searched,
     peekBase: peekPageId === null || tools === null ? null : pagePeekBase(workspaceId, peekPageId, tools.openPagesIn ?? DEFAULT_OPEN_PAGES_IN),
     renderedAt: bundle.renderedAt,
+  }
+  /** 권한을 받는 부품의 것 — 제안 모드면 닫힌 권한으로. */
+  const given = <T extends Pick<InlineTableProps, 'access'>>(data: T) => ({
+    ...data,
+    ...(closed ? { access: { ...data.access, ...CLOSED }, viewAccess: CLOSED } : {}),
+    ...shared,
   })
 
   const enter = () => {
@@ -475,30 +553,56 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
             )}
             {bundle.state === 'ok' && <FilterNoticeBanner key={bundle.viewId} workspaceId={workspaceId} viewId={bundle.toolbar.viewId} notices={bundle.notices} />}
             {failed !== null && (
-              <p role="alert" data-testid={failed === 'view' ? 'inline-db-pick-failed' : 'inline-db-search-failed'} className="mb-1 text-xs text-red-600 dark:text-red-400">
-                {failed === 'view' ? '고른 뷰를 불러오지 못했습니다 — 앞의 뷰로 돌아왔습니다.' : '검색 결과를 불러오지 못했습니다 — 앞의 결과가 그대로 보입니다.'}
+              <p role="alert" data-testid={FAILURES[failed].testId} className="mb-1 text-xs text-red-600 dark:text-red-400">
+                {FAILURES[failed].text}
               </p>
             )}
             {/* 바꾸는 동안 전 것을 둔다 — 곧 사라질 칸에 치지 않게 누를 수 없다. 흐려지기는 금방 끝나는 바꾸기에서 번쩍이지 않게 잠깐 기다렸다가 */}
             <div
               data-testid="inline-db-view"
-              aria-busy={picking === null ? undefined : true}
+              aria-busy={picking === null && !stepping ? undefined : true}
               inert={picking !== null}
               className={picking === null ? undefined : 'opacity-50 transition-opacity delay-200'}
             >
               {bundle.state === 'ok' && code !== null ? (
                 <TableGuard key={`${bundle.contentKey} ${round}`} onError={() => put({ bundle, code: null, round, ask })}>
                   <SearchTermProvider term={searched}>
-                    <OpenGroupToolsContext value={unfolded ? null : () => setFold({ viewId: bundle.viewId, open: true, panel: 'group' })}>
+                    <OpenToolsContext value={unfolded ? null : (panel) => setFold({ viewId: bundle.viewId, open: true, panel })}>
                       {bundle.shape === 'table' && code.Table && <code.Table {...given(bundle.table)} liveTick={live ? undefined : tick} />}
                       {bundle.shape === 'grouped' && code.Grouped && <code.Grouped {...bundle.grouped} table={given(bundle.grouped.table)} />}
-                      {bundle.shape === 'board' && bundle.board === null && <BoardNeedsGroup canEdit={bundle.toolbar.canEdit && !suggesting} />}
+                      {bundle.shape === 'board' && bundle.board === null && <BoardNeedsGroup canEdit={canEditTools} />}
                       {bundle.shape === 'board' && bundle.board !== null && code.Board && <code.Board {...given(bundle.board)} />}
                       {bundle.shape === 'gallery' && code.Gallery && <code.Gallery {...given(bundle.gallery)} />}
                       {bundle.shape === 'grouped_gallery' && code.Grouped && (
                         <code.Grouped {...bundle.groupedGallery} gallery={given(bundle.groupedGallery.gallery)} />
                       )}
-                    </OpenGroupToolsContext>
+                      {bundle.shape === 'calendar' && bundle.calendar === null && <CalendarNeedsDate canEdit={canEditTools} />}
+                      {bundle.shape === 'calendar' && bundle.calendar !== null && code.Calendar && <code.Calendar {...given(bundle.calendar)} />}
+                      {bundle.shape === 'timeline' && bundle.timeline === null && <TimelineNeedsDate />}
+                      {bundle.shape === 'timeline' && bundle.timeline !== null && code.Timeline && (
+                        <code.Timeline
+                          {...bundle.timeline}
+                          {...(closed ? { canEditContent: false, canEditStructure: false } : {})}
+                          {...shared}
+                          maxHeight={INLINE_TIMELINE_PX}
+                        />
+                      )}
+                      {bundle.shape === 'chart' && bundle.chart === null && <ChartNeedsGroup canEdit={canEditTools} />}
+                      {bundle.shape === 'chart' && bundle.chart !== null && code.Chart && (
+                        <div data-testid="inline-db-chart" className="overflow-y-auto" style={{ maxHeight: INLINE_CHART_PX }}>
+                          <code.Chart {...bundle.chart} renderedAt={bundle.renderedAt} />
+                        </div>
+                      )}
+                      {bundle.shape === 'map' && bundle.map === null && <MapNeedsPlace />}
+                      {bundle.shape === 'map' && bundle.map !== null && code.Map && (
+                        <>
+                          {bundle.map.truncated && <MapTruncated shown={bundle.map.pins.length} />}
+                          <OnceSeen height={bundle.map.height}>
+                            <code.Map key={bundle.map.mapBy} {...bundle.map} peekBase={shared.peekBase} renderedAt={bundle.renderedAt} embedded />
+                          </OnceSeen>
+                        </>
+                      )}
+                    </OpenToolsContext>
                   </SearchTermProvider>
                 </TableGuard>
               ) : bundle.state === 'no_access' ? (
@@ -525,8 +629,26 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
 }
 
 /**
- * 본문 안에서 아직 그리지 않는 뷰(캘린더 · 타임라인 · 차트 · 지도) — 읽기 전용 미리보기를 그 뷰의 것으로(그리는 손은 노드 뷰의 것 하나다 — `host.preview`)
- * 세우고 그 뷰를 여는 링크를 둔다. `stamp` 가 바뀌면(묶음을 다시 읽었다) 다시 그린다.
+ * 화면에 들 때 세운다(한 번 서면 그대로) — 지도는 서는 순간 바깥의 타일을 부른다. 묶음은 이 블록의 머리만 보여도 읽으므로, 긴 탭 줄 · 도구줄 아래의 지도는
+ * 아직 화면 밖일 수 있다. 서기 전에도 같은 높이를 차지해 아래의 글이 밀리지 않는다.
+ */
+function OnceSeen({ height, children }: { readonly height: number; readonly children: ReactNode }) {
+  const [seen, setSeen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (seen || box.current === null) return
+    const observer = new IntersectionObserver((records) => {
+      if (records.some((record) => record.isIntersecting)) setSeen(true)
+    })
+    observer.observe(box.current)
+    return () => observer.disconnect()
+  }, [seen])
+  return seen ? children : <div ref={box} aria-hidden style={{ height }} />
+}
+
+/**
+ * 표 대신 서는 것 — 본문 안에서 그리지 않는 뷰(폼 · 대시보드)면 안내 한 줄, 그리다 던진 뷰면 그 뷰의 읽기 전용 미리보기(그리는 손은 노드 뷰의 것 하나다 —
+ * `host.preview`). 어느 쪽이든 그 뷰를 여는 링크를 둔다. `stamp` 가 바뀌면(묶음을 다시 읽었다) 다시 그린다.
  */
 function ViewPreview({
   host,

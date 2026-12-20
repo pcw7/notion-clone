@@ -14,12 +14,15 @@ export function hasConditions({ filter, sorts, personal, search }: Pick<ToolbarD
   return filter !== null || sorts.length > 0 || Boolean(personal) || Boolean(search)
 }
 
+/** 안내가 가리키는 패널 — "숨긴 그룹" · 그릴 속성이 지워진 보드 · 캘린더 · 차트(`group-tools.tsx`). */
+export type ToolsPanel = 'group' | 'calendar' | 'chart'
+
 export type ToolsFold = {
   readonly viewId: string | null
   /** `null` 은 사람이 정하지 않았고 조건도 걸린 적이 없다 — 접혀 있되, 조건이 걸리면 편다. */
   readonly open: boolean | null
-  /** 펴면서 함께 열 패널 — "숨긴 그룹" 안내에서 폈을 때. */
-  readonly panel: 'group' | null
+  /** 펴면서 함께 열 패널 — 안내에서 폈을 때. */
+  readonly panel: ToolsPanel | null
 }
 
 export const FOLDED: ToolsFold = { viewId: null, open: null, panel: null }

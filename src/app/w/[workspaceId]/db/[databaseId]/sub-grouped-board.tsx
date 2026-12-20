@@ -19,7 +19,7 @@ import { OptionChip } from './cell-view'
 import { DatabaseBoard, type BoardGroupJson, type GroupProperty } from './database-board'
 import { getGroupCollapseStore } from './group-collapse'
 import { BoardLanesContext, createGroupLanes, type BoardLane } from './group-lanes'
-import { OpenGroupToolsButton } from './group-tools'
+import { OpenToolsButton } from './group-tools'
 import { useLiveServerRefresh } from './use-table-changes'
 import { useViewerToday } from './use-viewer-today'
 
@@ -135,7 +135,7 @@ export function SubGroupedBoard({
         <p data-testid="db-lane-hidden" className="px-1 text-sm text-neutral-500">
           {[hiddenColumns > 0 ? `숨긴 열 ${hiddenColumns}개` : null, hiddenLanes > 0 ? `숨긴 가로줄 ${hiddenLanes}개` : null].filter(Boolean).join(' · ')} —
           도구줄의 &quot;그룹&quot;에서 보이게 할 수 있습니다.
-          <OpenGroupToolsButton />
+          <OpenToolsButton panel="group" />
         </p>
       )}
     </div>

@@ -20,6 +20,16 @@ export const INLINE_PREVIEW_ROWS = 10
  * 열둘이면 어느 것이나 마지막 줄이 꽉 찬다(10이면 세 크기 모두 줄이 빈다).
  */
 export const INLINE_GALLERY_CARDS = 11
+/**
+ * 본문 안의 타임라인이 설 수 있는 높이(px · IB-5b) — 행이 천 줄까지라 그대로 두면 본문이 그만큼 길어진다. 머리(32)와 열한 줄 반: 반 줄이 잘려 보여 더 있다는
+ * 것이 드러난다. 넘치는 줄은 자기 틀 안에서 굴린다.
+ */
+export const INLINE_TIMELINE_PX = 400
+/**
+ * 본문 안의 차트가 설 수 있는 높이(px · IB-5b) — 본문 폭(720px)의 세로 막대 · 선 · 도넛은 360 안팎이라 그대로 들고, 그룹 수만큼 길어지는 가로 막대만 자기 틀
+ * 안에서 굴린다. 지도의 보통 높이와 같다(지도는 뷰의 높이 설정을 그대로 따른다 — 도구줄에서 고른 높이가 듣지 않으면 고장으로 보인다).
+ */
+export const INLINE_CHART_PX = 480
 /** 그룹이 걸린 뷰(IB-2b)가 본문 안에서 처음 읽는 행의 합의 어림 — 그룹이 많아도 페이지 하나가 표 화면 몇 개의 무게가 되지 않게. */
 const INLINE_GROUPED_ROWS = 100
 /**
@@ -58,7 +68,7 @@ export type InlinePreviewSource = {
   readonly peek: (databaseId: string, viewId?: string | null) => InlinePreview | null | undefined
   /** 읽는다 — 방금(`freshMs` 안에) 읽었거나 읽는 중이면 그것을 돌려준다. 실패(null)는 기억하지 않는다(다음에 다시 읽는다). */
   readonly load: (databaseId: string, viewId?: string | null) => Promise<InlinePreview | null>
-  /** 그 데이터베이스의 기억을 모두 버린다 — 잠금을 바꾼 뒤 곧바로 다시 읽게(LO-1) · 표에서 고친 뒤 다른 뷰를 골랐을 때(IB-2a). */
+  /** 그 데이터베이스의 기억을 모두 버린다 — 잠금을 바꾼 뒤 곧바로 다시 읽게(LO-1). */
   readonly invalidate: (databaseId: string) => void
 }
 
