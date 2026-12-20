@@ -70,7 +70,7 @@ export function chooseView<V extends { readonly id: string; readonly dataSourceI
 }
 
 /** 탭 하나 — 원본을 볼 수 없는 소스의 뷰는 `dataSourceId` 가 null 이다(그 id 는 원본의 것이다). */
-export type ViewTab = Pick<ViewSummary, 'id' | 'name' | 'type'> & { readonly dataSourceId: string | null }
+export type ViewTab = Pick<ViewSummary, 'id' | 'name' | 'type' | 'personal'> & { readonly dataSourceId: string | null }
 
 /** 탭 줄(`view-tabs.tsx`)이 받는 값. */
 export type ViewTabsHead = {
@@ -98,7 +98,7 @@ export function viewTabsOf(input: {
   const readable = database.dataSources.filter((source) => source.readable)
   const ids = new Set(readable.map((source) => source.id))
   return {
-    views: views.map(({ id, name, type, dataSourceId }) => ({ id, name, type, dataSourceId: ids.has(dataSourceId) ? dataSourceId : null })),
+    views: views.map(({ id, name, type, dataSourceId, personal }) => ({ id, name, type, personal, dataSourceId: ids.has(dataSourceId) ? dataSourceId : null })),
     canEdit: !closed && database.access.canEditStructure && !locked,
     canExport: !closed && database.access.canViewAllRows && mayExport,
     sources: closed ? [] : readable.map(({ id, name, owned }) => ({ id, name, owned })),

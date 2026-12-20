@@ -47,6 +47,7 @@ import { isCalculation, type Calculation, type CalculationResult } from '../data
 import { readChartLayout, type ChartKind, type ChartLook } from '../database/chart.ts'
 import { MAX_MAP_PINS, readMapLayout, resolveMapBy, selectPins } from '../database/map.ts'
 import { bucketKeySql, readDataBucket, type DataBucket, type StoredBucketKeys } from '../database/group-bucket.ts'
+import { sharedViewSql } from '../database/view-owner.ts'
 import type { PublicTarget } from './public-access.ts'
 import { boardKeyOf, bucketHeadsOf, isBoardGroupType, isBucketGroupType, type BoardSpec } from './public-board.ts'
 import { publicFilesValue } from './public-files.ts'
@@ -241,6 +242,7 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
        FROM view v
        JOIN data_source ds ON ds.id = v.data_source_id
       WHERE v.database_id = $1 AND v.owner_kind = 'database_view' AND ds.owner_database_id = $1 AND ds.lifecycle = 'live'
+        AND ${sharedViewSql('v')} -- 개인 뷰(OV-1)는 공개 화면에 없는 것이다 — 이름도 · 필터도 · ?v= 로 고르기도
         AND v.type <> 'dashboard' -- 대시보드는 공개 화면의 탭이 아니다(DB-1 ⑥ · 폼처럼 뒤로) — 행을 그리지 않는 뷰가 표로 떨어지지 않게 질의에서 뺀다
       ORDER BY v.order_idx, v.id`,
     [databaseId],

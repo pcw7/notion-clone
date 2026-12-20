@@ -7496,6 +7496,51 @@ try {
       fail(`뷰 지우기의 cascade 가 깨졌다 (${e.constraint ?? e.code} — ${e.message})`)
     }
     await client.query('ROLLBACK TO SAVEPOINT probe')
+
+    // ④ 나만 보는 뷰(0208 / §3.6 [보강 OV-1]) — 모양의 CHECK · 개인 뷰의 변경은 주인에게만 · 사람을 지우면 함께
+    const ownerOfView = randomUUID()
+    await client.query(`INSERT INTO "user" (id, name, status, created_at) VALUES ($1, '개인 뷰 주인', 'active', now())`, [ownerOfView])
+    const personalView = randomUUID()
+    const putPersonal = `INSERT INTO view (id, database_id, data_source_id, owner_user_id, owner_kind, type, order_idx, configuration, default_template_page_id, created_at, updated_at)
+                         VALUES ($1, $2, $3, $4, $5, $6, 'a1', '{}'::jsonb, $7, now(), now())`
+    // 자리를 놓을 행이자 기본 템플릿으로 걸어 볼 행
+    const templateRow = randomUUID()
+    await client.query(blockSql, [templateRow, wsId, 'page', 'data_source', source, [dbBlock], dbBlock])
+    await client.query(`INSERT INTO page (id, data_source_id, is_template) VALUES ($1, $2, true)`, [templateRow, source])
+    const beforePersonal = await logged()
+    await client.query(putPersonal, [personalView, dbBlock, source, ownerOfView, 'database_view', 'board', null])
+    ok('나만 보는 뷰 정상 삽입(데이터베이스의 탭 · 보드)')
+    await probe('★ 나만 보는 폼', putPersonal, [randomUUID(), dbBlock, source, ownerOfView, 'database_view', 'form', null], 'ck_view_personal_kind')
+    await probe('★ 나만 보는 대시보드', putPersonal, [randomUUID(), dbBlock, source, ownerOfView, 'database_view', 'dashboard', null], 'ck_view_personal_kind')
+    await probe('★ 나만 보는 레이아웃 탭', putPersonal, [randomUUID(), null, source, ownerOfView, 'layout_tab', 'table', null], 'ck_view_personal_kind')
+    await probe('공유 뷰를 폼으로 두고 주인을 적기', `UPDATE view SET type = 'form', owner_user_id = $2 WHERE id = $1`, [view, ownerOfView], 'ck_view_personal_kind')
+    await probe('★ 나만 보는 뷰의 기본 템플릿', `UPDATE view SET default_template_page_id = $2 WHERE id = $1`, [personalView, templateRow], 'ck_view_personal_no_template')
+    await client.query(`UPDATE view SET name = '내 보드' WHERE id = $1`, [personalView])
+    const position = `INSERT INTO row_position (view_id, group_key, row_id, order_idx) VALUES ($1, '', $2, 'a0')`
+    await client.query(position, [personalView, templateRow])
+    const mine = (await client.query(`SELECT xid = pg_current_xact_id() AS mine FROM view_personal_change WHERE view_id = $1 AND user_id = $2`, [personalView, ownerOfView])).rows
+    if (mine.length === 1 && mine[0].mine === true && (await logged()) === beforePersonal) {
+      ok('★ 개인 뷰의 만들기 · 고치기 · 손 순서는 변경 기록에 쓰지 않고 주인의 표시만 남긴다')
+    } else fail(`개인 뷰의 신호가 틀렸다: 표시 ${JSON.stringify(mine)} · 기록 ${beforePersonal} → ${await logged()}`)
+    await client.query(position, [view, templateRow])
+    if ((await logged()) === beforePersonal + 1) ok('공유 뷰의 손 순서는 그대로 변경 기록에 쓴다')
+    else fail('공유 뷰의 손 순서가 변경 기록에 없다')
+    await client.query('SAVEPOINT probe')
+    await client.query(`UPDATE view SET owner_user_id = NULL WHERE id = $1`, [personalView])
+    const opened = (await client.query(`SELECT count(*)::int AS n FROM data_source_change WHERE view_id = $1 AND kind = 'view'`, [personalView])).rows[0].n
+    if (opened === 1) ok('★ 개인 뷰를 모두에게 내놓으면 그때 변경 기록에 쓴다')
+    else fail(`내놓은 뷰의 변경 기록이 ${opened}줄이다`)
+    await client.query('ROLLBACK TO SAVEPOINT probe')
+    try {
+      await client.query(`DELETE FROM "user" WHERE id = $1`, [ownerOfView])
+      const gone = (await client.query(`SELECT count(*)::int AS n FROM view WHERE id = $1`, [personalView])).rows[0].n
+      const kept = (await client.query(`SELECT count(*)::int AS n FROM view WHERE id = $1`, [view])).rows[0].n
+      if (gone === 0 && kept === 1) ok('★ 사람을 지우면 그 사람의 개인 뷰만 함께 사라진다(FK 로 막히지 않는다)')
+      else fail(`사람을 지운 뒤 개인 뷰 ${gone}개 · 공유 뷰 ${kept}개`)
+    } catch (e) {
+      fail(`개인 뷰가 있는 사람을 지울 수 없다 (${e.constraint ?? e.code} — ${e.message})`)
+    }
+    await client.query('ROLLBACK TO SAVEPOINT probe')
   }
 
   console.log('\n[103] 동기화 블록 — 본문 안에만 · synced_from 의 모양 · 역인덱스 (0155 · 0156 / §3.4 [보강 SB-0] SY2 · SY3 · SB-1)')

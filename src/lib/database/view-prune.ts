@@ -11,6 +11,7 @@
  *   공유 층   `view.filter` · `view.sorts` — 다 빠지면 필터 없음(NULL) · 정렬 `[]`
  *   개인 층   `view_user_override` — 덮어쓴 칸만 본다. 다 빠져도 **빈 묶음 · `[]`** 로 남긴다(NULL 은 "덮어쓰지 않았다"라 공유 것으로 돌아가
  *             그 사람이 고르지 않은 조건이 걸린다). 고치면 0154 의 트리거가 그 사람에게만 신호를 보낸다
+ *   개인 뷰   `view` 의 줄이지만 주인이 있다(OV-1) — 빼는 법은 공유 층과 같고(뷰 자신의 필터다), 신호 · 알림은 개인 층과 같다(그 주인에게만)
  *
  * 뺀 것은 `view_filter_notice` 에 남긴다 — 개인 층은 그 사람, 공유 층은 NULL(보는 모두). **지운 사람에게는 알리지 않는다**(스스로 했다 —
  * 개인 층은 기록하지 않고 공유 층은 본 것으로 넣는다). 화면이 그 뷰를 다음에 볼 때 한 번 띄운다(`listViewNotices`).
@@ -107,8 +108,9 @@ export async function pruneViewConditions(
   }
 
   // ── 공유 층 — 이 표를 보는 모든 뷰(붙인 뷰 · 대시보드 위젯 포함). 속성 id 가 글에 없는 뷰는 잡지도 않는다 ──
-  const views = await tx.query<{ id: string; filter: FilterNode | null; sorts: SortKey[] | null }>(
-    `SELECT id, filter, sorts FROM view
+  // 개인 뷰(OV-1)의 필터 · 정렬도 여기 있다(덮는 층이 없다) — 빼는 법은 같고 알림만 그 주인에게(남에게는 없는 뷰다)
+  const views = await tx.query<{ id: string; owner_user_id: string | null; filter: FilterNode | null; sorts: SortKey[] | null }>(
+    `SELECT id, owner_user_id, filter, sorts FROM view
       WHERE data_source_id = $1
         AND (strpos(coalesce(filter::text, ''), $2) > 0 OR strpos(coalesce(sorts::text, ''), $2) > 0)
       ORDER BY id
@@ -123,10 +125,12 @@ export async function pruneViewConditions(
       layer.filter === null ? null : JSON.stringify(layer.filter),
       JSON.stringify(layer.sorts ?? []),
     ])
-    await note(view.id, null, layer)
+    // 주인이 스스로 지웠으면 알리지 않는다(개인 층과 같다)
+    if (view.owner_user_id !== ctx.userId) await note(view.id, view.owner_user_id, layer)
     filters += layer.filters
     sorts += layer.sortKeys
-    sharedViews += 1
+    if (view.owner_user_id === null) sharedViews += 1
+    else personalLayers += 1
   }
 
   // ── 개인 층 — 그 뷰들의 모든 사람. 덮어쓴 칸만 본다 ──

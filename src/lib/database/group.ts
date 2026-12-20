@@ -128,7 +128,8 @@ import {
 } from './calculate.ts'
 import { compileSearch } from './search.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
-import { restrictedRowsSql, rowsAccessIn, type RowsAccess } from './row-access.ts'
+import { canViewRow, restrictedRowsSql, rowsAccessIn, type RowsAccess } from './row-access.ts'
+import { touchPersonalView, visibleViewSql } from './view-owner.ts'
 import { isCardView } from './view-columns.ts'
 import { readSubItemDisplay } from './sub-item-scope.ts'
 
@@ -460,6 +461,8 @@ function isFailure<T>(v: T | GroupResult<never>): v is GroupResult<never> {
 
 type Board = {
   readonly viewId: string
+  /** 내 개인 뷰인가(OV-1) — 자리를 옮기는 권한과 신호가 다르다(`moveRow`). */
+  readonly personal: boolean
   readonly dataSourceId: string
   readonly filter: FilterNode | null
   readonly sorts: readonly SortKey[]
@@ -533,6 +536,9 @@ export type BoardReadInput = { readonly search?: string | null; readonly today?:
  *
  * 그룹 프로퍼티가 지워졌으면 `not_grouped` 다 — `view.ts` 의 `readView` 가 그런 뷰의 `groupBy` 를 null 로
  * 주는 것과 같은 규칙(죽은 참조는 읽기에서 무시한다). 복원하면 그대로 돌아온다.
+ *
+ * 개인 뷰(OV-1)는 주인에게만 열린다. 주인이면 `edit_content` 자리에서도 볼 수 있으면 된다 — 여기서 그것을 묻는 것은 **이 뷰 안의 자리**뿐이고
+ * 개인 뷰의 자리는 나만 본다. 열을 옮겨 값이 바뀌는 쓰기는 `updateCellsIn` 이 그 행의 내용 권한을 따로 묻는다.
  */
 async function openBoard(
   tx: Tx,
@@ -553,17 +559,19 @@ async function openBoard(
     type: string
     load_limit: number
     sub_item_display: string | null
+    personal: boolean
   }>(
     // 필터 · 정렬은 이 사람이 실제로 보는 것 — 개인 것이 있으면 그것이 공유 것을 대체한다(2h-1 · F-04-17 · `view.ts` `effectiveFilter`).
     `SELECT v.database_id, v.data_source_id, ds.owner_database_id AS owner,
             coalesce(o.filter, v.filter) AS filter, coalesce(o.sorts, v.sorts) AS sorts,
-            v.group_by, v.sub_group_by, v.type, v.load_limit, v.sub_item_display
+            v.group_by, v.sub_group_by, v.type, v.load_limit, v.sub_item_display, v.owner_user_id IS NOT NULL AS personal
        FROM view v
        JOIN block b ON b.id = v.database_id
        JOIN data_source ds ON ds.id = v.data_source_id
        LEFT JOIN view_user_override o ON o.view_id = v.id AND o.user_id = $3
       WHERE v.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND ds.lifecycle = 'live'
-        AND v.owner_kind IN ('database_view', 'dashboard_widget') AND v.type <> 'dashboard'`,
+        AND v.owner_kind IN ('database_view', 'dashboard_widget') AND v.type <> 'dashboard'
+        AND ${visibleViewSql('v', '$3')}`,
     [viewId, ctx.workspaceId, ctx.userId],
   )
   if (view === null) return fail('not_found')
@@ -574,7 +582,7 @@ async function openBoard(
   // 붙인 소스의 보드(2l-2) — 카드는 원본의 행이다. 원본을 못 보면 없는 것과 같다(`view.ts` `openView` 와 같은 규칙). 카드를 다른 열로
   // 옮기는 셀 쓰기는 `updateCellsIn` 이 원본의 `edit_content` 로 다시 묻는다 — 아래의 `edit_content` 는 이 뷰 안의 자리(`row_position`)의 것이다.
   if (view.owner !== view.database_id && !(await canViewOwnerDatabase(tx, ctx, view.owner))) return fail('not_found')
-  if (need === 'edit_content' && !can(caps, 'edit_content')) return fail('forbidden')
+  if (need === 'edit_content' && !view.personal && !can(caps, 'edit_content')) return fail('forbidden')
 
   const groupBy = view.group_by as GroupBy | null
   if (groupBy === null || typeof groupBy !== 'object' || typeof groupBy.property_id !== 'string') {
@@ -598,6 +606,7 @@ async function openBoard(
 
   return {
     viewId,
+    personal: view.personal,
     dataSourceId: view.data_source_id,
     filter: (view.filter as FilterNode | null) ?? null,
     sorts: Array.isArray(view.sorts) ? (view.sorts as SortKey[]) : [],
@@ -1462,6 +1471,13 @@ export async function moveRow(
     const sub = board.sub
     if (input.subGroupKey !== undefined && (sub === null || !isGroupKeyOf(sub, input.subGroupKey))) return fail('invalid_value')
     if (input.beforeRowId === input.rowId) return fail('invalid_value')
+    if (board.personal) {
+      // 내용 권한이 없는 사람도 오는 길이다(OV-1 · `openBoard`) — 답이 행을 싣고 "그 열에 있는가"를 말하므로 볼 수 있는 행이어야 한다
+      if (!(await canViewRow(tx, ctx, input.rowId))) return fail('not_found')
+      if (typeof input.beforeRowId === 'string' && !(await canViewRow(tx, ctx, input.beforeRowId))) return fail('not_found')
+      // 행을 잠그기 전에 뷰를 고친다 — 평평한 뷰의 옮기기(`moveViewRow`) · 행 복제와 같은 차례(뷰 → 행)로 잠근다
+      await touchPersonalView(tx, viewId)
+    }
 
     // 행을 잠근다 — 같은 카드를 두 사람이 끌면 순서가 정해진다(셀은 LWW, 자리는 나중 것).
     const row = await tx.queryMaybe<{ id: string }>(

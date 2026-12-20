@@ -26,6 +26,7 @@ import { VIDEO_TYPE, readVideoSource } from '../block/video-block.ts'
 import { PAGE_TYPE } from '../block/types.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
 import { firstImageFileIdsOf } from '../database/gallery-covers.ts'
+import { sharedViewSql } from '../database/view-owner.ts'
 import { fileStorage } from '../file/storage.ts'
 import { isUuid } from '../ids.ts'
 import { SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from '../block/synced-block.ts'
@@ -114,13 +115,14 @@ export async function findPublicBlockFile(token: string, blockId: string, kind: 
       pageId = block.id
       fileId = block.type === PAGE_TYPE ? coverFileId(pageCoverOfFormat(block.format)) : null
     } else if (kind === 'card') {
-      // 갤러리 카드의 파일 속성 미리보기(GF-1) — 행 페이지 + 그 표의 갤러리 뷰가 이 속성을 고른 때만(다른 속성 · 다른 파일 id 를 찍어 읽을 수 없다)
+      // 갤러리 카드의 파일 속성 미리보기(GF-1) — 행 페이지 + 그 표의 갤러리 뷰가 이 속성을 고른 때만(다른 속성 · 다른 파일 id 를 찍어 읽을 수 없다).
+      // 공유 뷰만 근거다(OV-1) — 개인 뷰는 공개 화면에 없으니, 누가 제 갤러리에 고른 속성이 바깥에 파일을 열어 주면 안 된다
       pageId = block.id
       fileId = null
       if (block.type === PAGE_TYPE && propertyId !== undefined && propertyId.length > 0) {
         const chosen = await tx.queryMaybe<{ one: number }>(
           `SELECT 1 AS one FROM view v JOIN page pg ON pg.data_source_id = v.data_source_id
-            WHERE pg.id = $1 AND v.owner_kind = 'database_view' AND v.type::text = 'gallery'
+            WHERE pg.id = $1 AND v.owner_kind = 'database_view' AND v.type::text = 'gallery' AND ${sharedViewSql('v')}
               AND v.configuration #>> '{gallery,cover}' = 'property' AND v.configuration #>> '{gallery,cover_property_id}' = $2
             LIMIT 1`,
           [block.id, propertyId],

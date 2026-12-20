@@ -25,6 +25,7 @@ import { readRecordLayout } from './layout.ts'
 import type { PageSettings } from './page-settings.ts'
 import { readRow, type RowSummary } from './row.ts'
 import { readRecordColumns } from './view.ts'
+import { sharedViewSql } from './view-owner.ts'
 import type { ViewColumn } from './view-columns.ts'
 
 export type RowPage = {
@@ -78,10 +79,12 @@ export async function readRowPage(ctx: SessionContext, pageId: string): Promise<
     )
     if (row === null) return null
     if (!can(await effectiveCaps(tx, ctx, pageId), 'view')) return null
+    // 첫 공유 뷰 — 개인 뷰(OV-1)는 내 것이어도 고르지 않는다(사람마다 다른 첫 뷰가 된다 · 탭의 첫 자리와 같다)
     const view = await tx.queryMaybe<{ id: string }>(
-      `SELECT id FROM view
-        WHERE database_id = $1 AND data_source_id = $2 AND owner_kind = 'database_view' AND type <> 'dashboard'
-        ORDER BY order_idx, id LIMIT 1`,
+      `SELECT v.id FROM view v
+        WHERE v.database_id = $1 AND v.data_source_id = $2 AND v.owner_kind = 'database_view' AND v.type <> 'dashboard'
+          AND ${sharedViewSql('v')}
+        ORDER BY v.order_idx, v.id LIMIT 1`,
       [row.database_id, row.data_source_id],
     )
     const summary = await readRow(tx, pageId)

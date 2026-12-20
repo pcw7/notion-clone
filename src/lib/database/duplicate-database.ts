@@ -36,6 +36,7 @@ import { indexPageTitle } from '../search/index-page.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { newPropertyId } from './property.ts'
 import { remapIds, remapRelationConfig, type IdMap } from './duplicate-database-remap.ts'
+import { sharedViewSql } from './view-owner.ts'
 import { syncAutofillTrigger } from '../ai/autofill-route.ts'
 import { readStoredAutofillSchedule, type AutofillSchedule } from '../ai/autofill-schedule.ts'
 
@@ -195,11 +196,12 @@ async function duplicateCore(
     const selectOptions = await readRows(tx, `SELECT to_jsonb(o) AS row FROM select_option o WHERE o.property_id = ANY($1::text[]) ORDER BY o.order_idx, o.id`, [propertyIds])
     const dependencies = await readRows(tx,
       `SELECT to_jsonb(d) AS row FROM property_dependency d WHERE d.dependent_property_id = ANY($1::text[])`, [propertyIds])
-    // 뷰 — 데이터베이스의 탭(살아 있는 소유 소스 · 붙인 소스의 것) · 행 페이지 레이아웃의 탭이 쓰는 뷰
+    // 뷰 — 데이터베이스의 탭(살아 있는 소유 소스 · 붙인 소스의 것) · 행 페이지 레이아웃의 탭이 쓰는 뷰. 개인 뷰(OV-1)는 싣지 않는다 — 내 것도 ·
+    // 남의 것도(아래에서 주인을 비우므로 남의 개인 뷰가 사본의 공유 탭이 된다)
     const linkedIds = attachments.map((a) => String(a.data_source_id)).filter((ds) => !sourceIds.includes(ds))
     const views = await readRows(tx,
       `SELECT to_jsonb(v) AS row FROM view v
-        WHERE ((v.database_id = $1 AND v.owner_kind IN ('database_view', 'dashboard_widget') AND v.data_source_id = ANY($2::uuid[]))
+        WHERE ((v.database_id = $1 AND v.owner_kind IN ('database_view', 'dashboard_widget') AND v.data_source_id = ANY($2::uuid[]) AND ${sharedViewSql('v')})
             -- 관련 탭(LT-1)의 뷰는 대상 표 T 를 본다 — 레이아웃의 소스가 아니다. 탭이 가리키는 뷰로 고른다
             OR v.id IN (SELECT t.view_id FROM layout_tab t WHERE t.data_source_id = ANY($3::uuid[]) AND t.view_id IS NOT NULL))
         ORDER BY v.order_idx, v.id`, [databaseId, [...sourceIds, ...linkedIds], sourceIds])

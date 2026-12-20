@@ -19,7 +19,8 @@ import { orderKeyBetween, orderKeysBetween } from '../block/order-key.ts'
 import { compileSorts, ParamBag, UNGROUPED_ORDER_KEY, type SortKey } from './filter.ts'
 import { readPropertyTypes } from './query.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
-import { rowsAccessIn } from './row-access.ts'
+import { canViewRow, rowsAccessIn } from './row-access.ts'
+import { touchPersonalView, visibleViewSql } from './view-owner.ts'
 
 /** 수동 순서로 줄을 세우는 뷰 — 보드는 열마다의 자리(`group.ts`) · 캘린더는 날짜 · 폼은 줄이 없다. */
 export const MANUAL_ORDER_VIEW_TYPES: readonly string[] = ['table', 'list', 'gallery']
@@ -41,18 +42,23 @@ const fail = (reason: MoveViewRowFailure): MoveViewRowResult => ({ ok: false, re
 /**
  * 행의 차례를 바꾼다. 뷰의 행을 잠근 뒤 자리를 계산한다 — 같은 뷰에서 둘이 동시에 옮겨도 자리 없는 행에 자리를 겹쳐 주지 않는다.
  * `FOR NO KEY UPDATE` — 옮기기끼리는 줄을 세우되, 같은 뷰를 가리키는 다른 쓰기(보드의 자리 · 열 설정)의 FK 검사는 막지 않는다.
+ *
+ * 내 개인 뷰(OV-1)에서는 `edit_content` 를 묻지 않는다 — 자리는 나만 보는 차례이고 행의 값은 바뀌지 않는다. 대신 받은 두 행을 **내가 볼 수
+ * 있는지** 묻는다: 내용 권한이 없는 사람도 부르는 길이라, 묻지 않으면 볼 수 없는 행이 이 표에 있는지를 답의 갈림으로 알 수 있다.
  */
 export async function moveViewRow(ctx: SessionContext, viewId: string, input: MoveViewRowInput): Promise<MoveViewRowResult> {
   return withCommandTransaction(async (tx) => {
     // 정렬은 이 사람이 실제로 보는 것 — 개인 것이 있으면 그것(2h-1 · `group.ts` `openBoard` 와 같다)
-    const view = await tx.queryMaybe<{ type: string; database_id: string; data_source_id: string; owner: string; sorts: unknown }>(
-      `SELECT v.type, v.database_id, v.data_source_id, ds.owner_database_id AS owner, coalesce(o.sorts, v.sorts) AS sorts
+    const view = await tx.queryMaybe<{ type: string; database_id: string; data_source_id: string; owner: string; sorts: unknown; personal: boolean }>(
+      `SELECT v.type, v.database_id, v.data_source_id, ds.owner_database_id AS owner, coalesce(o.sorts, v.sorts) AS sorts,
+              v.owner_user_id IS NOT NULL AS personal
          FROM view v
          JOIN block b ON b.id = v.database_id
          JOIN data_source ds ON ds.id = v.data_source_id
          LEFT JOIN view_user_override o ON o.view_id = v.id AND o.user_id = $3
         WHERE v.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND ds.lifecycle = 'live'
           AND v.owner_kind IN ('database_view', 'dashboard_widget') AND v.type <> 'dashboard'
+          AND ${visibleViewSql('v', '$3')}
           FOR NO KEY UPDATE OF v`,
       [viewId, ctx.workspaceId, ctx.userId],
     )
@@ -62,8 +68,8 @@ export async function moveViewRow(ctx: SessionContext, viewId: string, input: Mo
     if ((await rowsAccessIn(tx, ctx, caps)) === null) return fail('not_found')
     // 붙인 소스(2l-2) — 원본을 못 보면 없는 것과 같다(`openBoard` 와 같은 규칙)
     if (view.owner !== view.database_id && !(await canViewOwnerDatabase(tx, ctx, view.owner))) return fail('not_found')
-    // 이 뷰 안의 자리 — 보드의 자리와 같은 권한이다
-    if (!can(caps, 'edit_content')) return fail('forbidden')
+    // 이 뷰 안의 자리 — 보드의 자리와 같은 권한이다. 내 개인 뷰의 자리는 나만 본다(머리말)
+    if (!view.personal && !can(caps, 'edit_content')) return fail('forbidden')
 
     if (!MANUAL_ORDER_VIEW_TYPES.includes(view.type)) return fail('invalid_value')
     if (input.beforeRowId === input.rowId) return fail('invalid_value')
@@ -72,6 +78,11 @@ export async function moveViewRow(ctx: SessionContext, viewId: string, input: Mo
 
     if (!(await isLiveRow(tx, view.data_source_id, input.rowId))) return fail('not_found')
     if (input.beforeRowId !== null && !(await isLiveRow(tx, view.data_source_id, input.beforeRowId))) return fail('not_found')
+    if (view.personal) {
+      if (!(await canViewRow(tx, ctx, input.rowId))) return fail('not_found')
+      if (input.beforeRowId !== null && !(await canViewRow(tx, ctx, input.beforeRowId))) return fail('not_found')
+      await touchPersonalView(tx, viewId)
+    }
 
     await tx.query(`DELETE FROM row_position WHERE view_id = $1 AND group_key = $2 AND row_id = $3`, [viewId, UNGROUPED_ORDER_KEY, input.rowId])
     await materializePositions(tx, viewId, view.data_source_id, input.rowId, input.beforeRowId)

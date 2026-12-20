@@ -33,6 +33,7 @@ import { formulaCell } from './formula-plan.ts'
 import { readOptionsOf } from './options.ts'
 import { isUuid } from '../ids.ts'
 import { deriveSidecars, hasOptionRegistry } from './property-types.ts'
+import { visibleViewSql } from './view-owner.ts'
 
 /** 한 번에 쓰는 줄 수 — 파라미터 하나(jsonb)에 싣는다. */
 const UPSERT_CHUNK = 1000
@@ -172,7 +173,7 @@ export async function refreshDerivedForView(ctx: SessionContext, viewId: string)
       `SELECT v.data_source_id, coalesce(o.filter, v.filter) AS filter, coalesce(o.sorts, v.sorts) AS sorts
          FROM view v
          LEFT JOIN view_user_override o ON o.view_id = v.id AND o.user_id = $2
-        WHERE v.id = $1`,
+        WHERE v.id = $1 AND ${visibleViewSql('v', '$2')}`,
       [viewId, ctx.userId],
     ),
   )

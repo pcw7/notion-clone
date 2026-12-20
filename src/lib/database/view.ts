@@ -17,7 +17,14 @@
  * `edit_structure` 를 주지 않으므로, "값은 고치지만 **모두가 보는 표의 모양**은
  * 못 고치는 사람"이 데이터로 표현된다. 스키마 변경과 같은 무게다.
  *
- * 개인 뷰(`owner_user_id`)는 그 구분이 필요 없지만 MVP 에 없다 — 컬럼만 있다.
+ * ──────────────────────────────────────────────────────────────────────
+ * 나만 보는 뷰는 그 사람의 것이다 (OV-1 · 정본 §3.6 [보강 OV-1])
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * `owner_user_id` 가 있는 뷰는 그 사람에게만 있다 — 소유자 · 관리자에게도 `not_found` 다(`view-owner.ts`). 모두가 보는 모양이 아니므로 주인은
+ * **데이터베이스를 볼 수 있으면** 고친다: 구조 권한도 잠금도 묻지 않는다. 그 완화는 `openView` 한 곳에 있고 **뷰 자신의 설정**(이름 · 필터 ·
+ * 정렬 · 그룹 · 열 · 탭의 자리)에만 닿는다 — 속성 · 옵션 · 소스 · 행의 값을 고치는 명령은 이 문을 지나지 않는다. 모두에게 내놓기(`shareView`)
+ * 와 공유 뷰로 복제하기는 모두가 보는 표의 모양이라 `edit_structure` 를 따로 묻는다.
  *
  * ──────────────────────────────────────────────────────────────────────
  * `view_property` 는 뷰가 아는 컬럼마다 **행이 있다**
@@ -44,7 +51,9 @@ import { can } from '../permissions/levels.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { canOpenDatabase } from './row-access.ts'
 import { isLocked } from '../permissions/lock.ts'
+import { COPY_SUFFIX } from '../block/duplicate-remap.ts'
 import { orderKeyBetween } from '../block/order-key.ts'
+import { lockPersonalTabs, MAX_PERSONAL_VIEWS, sharedViewSql, touchPersonalView, visibleViewSql } from './view-owner.ts'
 import {
   MAX_SORT_KEYS,
   isGroup,
@@ -218,6 +227,11 @@ export type ViewDetail = {
   readonly subItemDisplay: SubItemDisplay
   /** 대시보드 위젯(DB-1 ②)이면 그 대시보드 뷰의 id · 탭 뷰는 null — 화면이 `?view=` 로 연 위젯의 탭을 고른다(DB-2). */
   readonly dashboardViewId: string | null
+  /**
+   * 나만 보는 뷰인가(OV-1 · `owner_user_id`) — 읽은 사람의 것이다(남의 것은 열리지 않는다). 위의 `personal` 은 **공유 뷰에 덮은** 개인 필터 ·
+   * 정렬이라 다른 것이다 — 개인 뷰에는 그 층이 없다(늘 null).
+   */
+  readonly personalView: boolean
 }
 
 export type ViewSummary = {
@@ -227,6 +241,8 @@ export type ViewSummary = {
   readonly orderKey: string
   /** 이 뷰가 보는 data source(8e-1 · F-04-23) — 데이터베이스가 여럿을 가지면 탭마다 다를 수 있다. */
   readonly dataSourceId: string
+  /** 나만 보는 뷰인가(OV-1) — 묻는 사람의 것이다. 공유 탭 뒤에 선다. */
+  readonly personal: boolean
 }
 
 export type ViewFailure =
@@ -255,8 +271,12 @@ export type ViewFailure =
   | 'date_required'
   /** 데이터베이스(구조) · 행 페이지가 잠겼다(7f-2 · F-06-16) — 풀어야 고친다. */
   | 'locked'
-  /** 탭을 옮길 자리(`before`)가 이 데이터베이스의 다른 탭이 아니다(10n-18). */
+  /** 탭을 옮길 자리(`before`)가 이 데이터베이스의 다른 탭이 아니다(10n-18) · 공유 탭과 개인 탭의 사이를 넘는다(OV-1). */
   | 'invalid_position'
+  /** 개인 뷰에는 없는 일이다(OV-1) — 기본 템플릿 걸기 · 개인 필터의 초기화와 모두에게 저장. */
+  | 'personal_view'
+  /** 한 사람이 한 데이터베이스에 둘 수 있는 개인 뷰(`MAX_PERSONAL_VIEWS`)를 넘는다(OV-1). */
+  | 'too_many_views'
 
 export type ViewResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -319,30 +339,34 @@ export async function openDatabase(
  * 붙인 소스의 뷰(2l-2 · F-04-13)는 **원본도 볼 수 있어야** 연다 — 권한은 그 뷰의 데이터베이스(그릇)로 묻지만 뷰가 돌려주는 컬럼(속성 이름 ·
  * 옵션 · 수식)은 원본의 스키마다. 읽기만이 아니다: 이름 바꾸기 · 필터 걸기도 고친 뷰를 컬럼째 돌려준다. 원본을 못 보게 된 사람이 그
  * 탭을 치우는 길은 떼기다(`detachLinkedDataSource` — 이 게이트를 지나지 않는다).
+ *
+ * 개인 뷰(OV-1)는 주인에게만 열린다(남에게는 `not_found`). 주인이면 `edit_structure` 를 묻는 자리에서도 **데이터베이스를 볼 수 있으면** 된다 —
+ * 잠금도 막지 않는다(머리말). 모두가 보는 것이 되는 명령은 이 완화 뒤에 `openDatabase(…, 'edit_structure')` 를 스스로 묻는다.
  */
 async function openView(
   tx: Tx,
   ctx: SessionContext,
   viewId: string,
   need: 'view' | 'edit_structure',
-): Promise<(DatabaseGate & { dataSourceId: string; viewId: string; type: string; ownerKind: string }) | ViewResult<never>> {
+): Promise<(DatabaseGate & { dataSourceId: string; viewId: string; type: string; ownerKind: string; personal: boolean }) | ViewResult<never>> {
   // 대시보드 위젯(DB-1)도 연다 — 위젯은 탭 뷰와 같은 길로 읽고 고친다(필터 · 정렬 · 묶기 · 보이는 속성). 탭 목록에만 서지 않는다.
-  const row = await tx.queryMaybe<{ database_id: string; data_source_id: string; owner: string; type: string; owner_kind: string }>(
-    `SELECT v.database_id, v.data_source_id, ds.owner_database_id AS owner, v.type, v.owner_kind
+  const row = await tx.queryMaybe<{ database_id: string; data_source_id: string; owner: string; type: string; owner_kind: string; personal: boolean }>(
+    `SELECT v.database_id, v.data_source_id, ds.owner_database_id AS owner, v.type, v.owner_kind, v.owner_user_id IS NOT NULL AS personal
        FROM view v
        JOIN block b ON b.id = v.database_id
        JOIN data_source ds ON ds.id = v.data_source_id
       WHERE v.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND ds.lifecycle = 'live'
-        AND v.owner_kind IN ('database_view', 'dashboard_widget')`,
-    [viewId, ctx.workspaceId],
+        AND v.owner_kind IN ('database_view', 'dashboard_widget')
+        AND ${visibleViewSql('v', '$3')}`,
+    [viewId, ctx.workspaceId, ctx.userId],
   )
   if (row === null) return fail('not_found')
 
-  const gate = await openDatabase(tx, ctx, row.database_id, need)
+  const gate = await openDatabase(tx, ctx, row.database_id, row.personal ? 'view' : need)
   if (isFailure(gate)) return gate
   // 붙인 소스 — 원본을 못 보면 없는 것과 같은 답(남의 표의 스키마가 있는지 알리지 않는다)
   if (row.owner !== row.database_id && !(await canViewOwnerDatabase(tx, ctx, row.owner))) return fail('not_found')
-  return { ...gate, dataSourceId: row.data_source_id, viewId, type: row.type, ownerKind: row.owner_kind }
+  return { ...gate, dataSourceId: row.data_source_id, viewId, type: row.type, ownerKind: row.owner_kind, personal: row.personal }
 }
 
 function normalizeName(raw: unknown, fallback: string): string | null {
@@ -376,6 +400,7 @@ type ViewRow = {
   personal_filter: unknown
   personal_sorts: unknown
   dashboard_view_id: string | null
+  personal_view: boolean
 }
 
 /**
@@ -521,6 +546,7 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
     `SELECT v.id, v.database_id, v.data_source_id, v.name, v.type, v.order_idx,
             v.filter, v.sorts, v.group_by, v.sub_group_by, v.load_limit, v.configuration, v.open_pages_in,
             v.sub_item_filter_scope, v.sub_item_display, v.frozen_upto_property_id, v.dashboard_view_id,
+            v.owner_user_id IS NOT NULL AS personal_view,
             -- 이 사람의 개인 필터 · 정렬(2h-1) — NULL 이면 덮어쓰지 않았다
             o.filter AS personal_filter, o.sorts AS personal_sorts,
             -- 살아 있는 템플릿을 가리킬 때만 준다(ViewDetail.defaultTemplateId). 0026 의 트리거가 "이 표의
@@ -576,6 +602,7 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
     effectiveFilter: personalFilter !== null ? personalFilter : sharedFilter,
     effectiveSorts: personalSorts ?? sharedSorts,
     dashboardViewId: row.dashboard_view_id,
+    personalView: row.personal_view,
   }
 }
 
@@ -691,6 +718,8 @@ export async function getView(ctx: SessionContext, viewId: string): Promise<View
  * 불변식 VW2: *"`owner_kind='layout_tab'` 인 뷰는 DB 뷰 탭 목록에 노출되지 않는다."*
  * 그래서 `owner_kind = 'database_view'` 를 건다 — 마이그레이션 0015 의 부분 인덱스가
  * 정확히 이 질의의 모양이다.
+ *
+ * 공유 뷰가 먼저, 그 뒤에 **묻는 사람의** 개인 뷰다(OV-1). 남의 개인 뷰는 싣지 않는다 — 첫 탭은 늘 공유 뷰다(데이터베이스를 열 때의 기본).
  */
 export async function listViews(
   ctx: SessionContext,
@@ -700,13 +729,14 @@ export async function listViews(
     const gate = await openDatabase(tx, ctx, databaseId, 'view')
     if (isFailure(gate)) return gate
 
-    const rows = await tx.query<{ id: string; name: string | null; type: string; order_idx: string; data_source_id: string }>(
+    const rows = await tx.query<{ id: string; name: string | null; type: string; order_idx: string; data_source_id: string; personal: boolean }>(
       // 휴지통의 소스를 보는 뷰는 탭에 서지 않는다 — 지우지 않고 숨긴다(되살리면 돌아온다 · 8e-3a).
-      `SELECT v.id, v.name, v.type, v.order_idx, v.data_source_id FROM view v
+      `SELECT v.id, v.name, v.type, v.order_idx, v.data_source_id, v.owner_user_id IS NOT NULL AS personal FROM view v
          JOIN data_source ds ON ds.id = v.data_source_id
         WHERE v.database_id = $1 AND v.owner_kind = 'database_view' AND ds.lifecycle = 'live'
-        ORDER BY v.order_idx, v.id`,
-      [databaseId],
+          AND ${visibleViewSql('v', '$2')}
+        ORDER BY personal, v.order_idx, v.id`,
+      [databaseId, ctx.userId],
     )
     return {
       ok: true,
@@ -716,6 +746,7 @@ export async function listViews(
         type: r.type,
         orderKey: r.order_idx,
         dataSourceId: r.data_source_id,
+        personal: r.personal,
       })),
     } as const
   })
@@ -733,12 +764,16 @@ export type CreateViewInput = {
    * `not_found`(남의 표의 소스가 있는지 알려 주지 않는다). 생략하면 부착 순서의 첫째다.
    */
   readonly dataSourceId?: string
+  /** 나만 보는 뷰로 만든다(OV-1) — 데이터베이스를 볼 수 있으면 된다(잠겨도) · 대시보드는 안 된다 · `MAX_PERSONAL_VIEWS` 까지. */
+  readonly personal?: boolean
 }
 
 /**
  * 뷰를 만든다. 그 시점의 살아있는 프로퍼티 전부를 **보이는 컬럼**으로 시딩한다.
  *
  * 시딩하지 않으면 `visible` 기본값이 `false` 라 **컬럼이 하나도 없는 표**가 나온다.
+ *
+ * 개인 뷰(OV-1)도 같은 길이다 — 묻는 권한과 서는 자리(내 개인 탭의 맨 뒤)만 다르다.
  */
 export async function createView(
   ctx: SessionContext,
@@ -757,11 +792,14 @@ export async function createViewIn(
 ): Promise<ViewResult<ViewDetail>> {
   const type = input.type ?? 'table'
   if (!CREATE_VIEW_TYPES.includes(type)) return fail('unsupported_type')
+  const personal = input.personal === true
+  // 대시보드는 여럿이 함께 쓰는 탭이다 — 개인 뷰가 될 수 없다(0208 `ck_view_personal_kind`)
+  if (personal && type === 'dashboard') return fail('unsupported_type')
   const name = normalizeName(input.name, type === 'dashboard' ? DEFAULT_DASHBOARD_NAME : DEFAULT_VIEW_NAME)
   if (name === null) return fail('invalid_name')
 
   {
-    const gate = await openDatabase(tx, ctx, databaseId, 'edit_structure')
+    const gate = await openDatabase(tx, ctx, databaseId, personal ? 'view' : 'edit_structure')
     if (isFailure(gate)) return gate
 
     // 대시보드(DB-1 ①) — 행을 그리지 않는 탭. `ck_view_needs_source` 때문에 소스는 그 데이터베이스의 첫 소유 소스(읽지 않는다) · 배치는 빈 줄 없음.
@@ -774,16 +812,13 @@ export async function createViewIn(
         [databaseId],
       )
       if (own === null) return fail('not_found')
-      await lockTabs(tx, databaseId)
-      const last = await tx.queryMaybe<{ order_idx: string }>(
-        `SELECT order_idx FROM view WHERE database_id = $1 AND owner_kind = 'database_view' ORDER BY order_idx DESC LIMIT 1`,
-        [databaseId],
-      )
+      const orderKey = await reserveLastTab(tx, databaseId, null)
+      if (isFailure(orderKey)) return orderKey
       const dashboardId = randomUUID()
       await tx.query(
         `INSERT INTO view (id, owner_kind, database_id, data_source_id, name, type, order_idx, dashboard_layout, configuration, created_at, updated_at)
          VALUES ($1, 'database_view', $2, $3, $4, 'dashboard', $5, '{"rows":[]}'::jsonb, '{}'::jsonb, now(), now())`,
-        [dashboardId, databaseId, own.data_source_id, name, orderKeyBetween(last?.order_idx ?? null, null)],
+        [dashboardId, databaseId, own.data_source_id, name, orderKey],
       )
       const created = await readView(tx, dashboardId, ctx.userId)
       return created === null ? fail('not_found') : ({ ok: true, value: created } as const)
@@ -802,7 +837,14 @@ export async function createViewIn(
     if (source.owner !== databaseId && !(await canViewOwnerDatabase(tx, ctx, source.owner))) return fail('not_found')
     const dataSourceId = source.data_source_id
 
-    const viewId = await insertViewRow(tx, { databaseId, dataSourceId, name, type, groupBy: input.groupBy })
+    const viewId = await insertViewRow(tx, {
+      databaseId,
+      dataSourceId,
+      name,
+      type,
+      groupBy: input.groupBy,
+      ...(personal ? { personalTo: ctx.userId } : {}),
+    })
     if (isFailure(viewId)) return viewId
 
     const view = await readView(tx, viewId, ctx.userId)
@@ -818,6 +860,29 @@ export type InsertViewRowInput = {
   readonly groupBy?: GroupBy
   /** 대시보드 위젯이면 그 대시보드 뷰의 id — 탭 줄에 서지 않고 그 대시보드의 위젯으로 만든다(DB-1 ②). */
   readonly widgetOf?: string
+  /** 개인 뷰의 주인(OV-1) — 그 사람의 개인 탭 맨 뒤에 선다. 위젯에는 주지 않는다. */
+  readonly personalTo?: string
+}
+
+/**
+ * 새 탭이 설 맨 뒤의 키 — 공유 탭(`owner` 가 null)과 한 사람의 개인 탭은 저마다 따로 줄을 선다(OV-1). 같은 무리에 동시에 만들거나 옮기는 다른
+ * 쓰기와 한 줄로 세운 **다음 문장**에서 읽는다(10n-18 — 그렇지 않으면 같은 키가 둘 생긴다). 개인 탭은 여기서 상한도 본다.
+ */
+async function reserveLastTab(tx: Tx, databaseId: string, owner: string | null): Promise<string | ViewResult<never>> {
+  if (owner === null) {
+    await lockTabs(tx, databaseId)
+  } else {
+    await lockPersonalTabs(tx, databaseId, owner)
+    const { n } = await tx.queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM view WHERE owner_user_id = $1 AND database_id = $2`, [owner, databaseId])
+    if (n >= MAX_PERSONAL_VIEWS) return fail('too_many_views')
+  }
+  const last = await tx.queryMaybe<{ order_idx: string }>(
+    `SELECT order_idx FROM view
+      WHERE database_id = $1 AND owner_kind = 'database_view' AND owner_user_id IS NOT DISTINCT FROM $2::uuid
+      ORDER BY order_idx DESC LIMIT 1`,
+    [databaseId, owner],
+  )
+  return orderKeyBetween(last?.order_idx ?? null, null)
 }
 
 /**
@@ -836,29 +901,24 @@ export async function insertViewRow(tx: Tx, input: InsertViewRowInput): Promise<
   const timeline = type === 'timeline' ? await resolveTimelineLayout(tx, dataSourceId, readTimelineLayout(null)) : null
   if (type === 'timeline' && timeline === null) return fail('date_required')
 
-  let last: { order_idx: string } | null
+  let orderKey: string | ViewResult<never>
   if (input.widgetOf === undefined) {
-    // 맨 뒤 키 — 동시에 만들거나 옮기는 다른 쓰기와 한 줄로(10n-18 `lockTabs` — 그렇지 않으면 같은 키가 둘 생긴다)
-    await lockTabs(tx, databaseId)
-    last = await tx.queryMaybe<{ order_idx: string }>(
-      `SELECT order_idx FROM view
-        WHERE database_id = $1 AND owner_kind = 'database_view'
-        ORDER BY order_idx DESC LIMIT 1`,
-      [databaseId],
-    )
+    orderKey = await reserveLastTab(tx, databaseId, input.personalTo ?? null)
+    if (isFailure(orderKey)) return orderKey
   } else {
     // 위젯의 차례는 그 대시보드 안에서만 뜻이 있다(보이는 차례는 배치가 정한다) — 호출자가 대시보드 행을 잠갔다
-    last = await tx.queryMaybe<{ order_idx: string }>(
+    const last = await tx.queryMaybe<{ order_idx: string }>(
       `SELECT order_idx FROM view WHERE dashboard_view_id = $1 ORDER BY order_idx DESC LIMIT 1`,
       [input.widgetOf],
     )
+    orderKey = orderKeyBetween(last?.order_idx ?? null, null)
   }
 
   const viewId = randomUUID()
   await tx.query(
     `INSERT INTO view (id, owner_kind, database_id, data_source_id, name, type, order_idx,
-                       group_by, configuration, dashboard_view_id, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, now(), now())`,
+                       group_by, configuration, dashboard_view_id, owner_user_id, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, now(), now())`,
     [
       viewId,
       input.widgetOf === undefined ? 'database_view' : 'dashboard_widget',
@@ -866,10 +926,11 @@ export async function insertViewRow(tx: Tx, input: InsertViewRowInput): Promise<
       dataSourceId,
       name,
       type,
-      orderKeyBetween(last?.order_idx ?? null, null),
+      orderKey,
       grouped === null ? null : JSON.stringify(grouped),
       JSON.stringify(calendar !== null ? { calendar } : timeline !== null ? { timeline } : {}),
       input.widgetOf ?? null,
+      input.personalTo ?? null,
     ],
   )
 
@@ -1040,6 +1101,8 @@ export async function updateView(
   return withCommandTransaction(async (tx) => {
     const gate = await openView(tx, ctx, viewId, 'edit_structure')
     if (isFailure(gate)) return gate
+    // 기본 템플릿은 "이 뷰에서 새로 만들면"의 모두의 설정이다 — 개인 뷰에는 걸지 않는다(OV-1 · 0208 `ck_view_personal_no_template`)
+    if (gate.personal && input.defaultTemplateId !== undefined && input.defaultTemplateId !== null) return fail('personal_view')
 
     const types = await readPropertyTypes(tx, gate.dataSourceId)
 
@@ -1260,6 +1323,9 @@ async function markViewOrigin(tx: Tx, options: PersonalViewOptions): Promise<voi
 /**
  * 나에게만 적용하는 필터 · 정렬을 건다(04 F-04-17). **볼 수 있으면 된다** — 읽기 권한만 있어도 개인 필터는 건다(04 *"읽기 권한만 있는
  * 사용자도 개인 필터는 적용할 수 있어야 한다"*). 공유 것을 **대체**한다. 주지 않은 쪽은 그대로 둔다. 검증은 공유 것과 같은 함수다.
+ *
+ * 내 개인 뷰(OV-1)에는 덮을 공유 층이 없다 — **뷰 자신**의 필터 · 정렬을 고친다(`view_user_override` 행을 만들지 않는다). 두 층을 두면 같은 뷰가
+ * "뷰의 필터"와 "나에게만 건 필터"를 따로 갖는데 보는 사람은 하나뿐이다.
  */
 export async function setPersonalView(
   ctx: SessionContext,
@@ -1284,6 +1350,19 @@ export async function setPersonalView(
     const filter = input.filter === undefined ? null : JSON.stringify(input.filter ?? NO_FILTER)
     const sorts = input.sorts === undefined ? null : JSON.stringify(input.sorts)
     await markViewOrigin(tx, options)
+    if (gate.personal) {
+      const clears = input.filter === null
+      await tx.query(
+        `UPDATE view
+            SET filter = CASE WHEN $2::boolean THEN $3::jsonb ELSE filter END,
+                sorts = coalesce($4::jsonb, sorts),
+                updated_at = now()
+          WHERE id = $1`,
+        [viewId, input.filter !== undefined, clears ? null : filter, sorts],
+      )
+      const view = await readView(tx, viewId, ctx.userId)
+      return view === null ? fail('not_found') : ({ ok: true, value: view } as const)
+    }
     await tx.query(
       `INSERT INTO view_user_override (view_id, user_id, filter, sorts)
        VALUES ($1, $2, $3::jsonb, $4::jsonb)
@@ -1298,7 +1377,10 @@ export async function setPersonalView(
   })
 }
 
-/** 개인 필터 · 정렬을 버리고 공유 것으로 돌아간다(04 *"`Reset` 으로 개인 변경 폐기"*). 없으면 아무 일 없다. */
+/**
+ * 개인 필터 · 정렬을 버리고 공유 것으로 돌아간다(04 *"`Reset` 으로 개인 변경 폐기"*). 없으면 아무 일 없다. 개인 뷰(OV-1)는 거부한다 — 돌아갈
+ * 공유 것이 없는데 성공이라 답하면 화면은 필터가 지워졌다고 읽는다.
+ */
 export async function resetPersonalView(
   ctx: SessionContext,
   viewId: string,
@@ -1307,6 +1389,7 @@ export async function resetPersonalView(
   return withCommandTransaction(async (tx) => {
     const gate = await openView(tx, ctx, viewId, 'view')
     if (isFailure(gate)) return gate
+    if (gate.personal) return fail('personal_view')
     await markViewOrigin(tx, options)
     await tx.query(`DELETE FROM view_user_override WHERE view_id = $1 AND user_id = $2`, [viewId, ctx.userId])
     const view = await readView(tx, viewId, ctx.userId)
@@ -1316,7 +1399,8 @@ export async function resetPersonalView(
 
 /**
  * 내 개인 필터 · 정렬을 **모두에게** 저장한다(04 *"Save for everyone"*) — 뷰의 구조를 고치는 일이라 `edit_structure` 다(잠긴 데이터베이스는
- * 거부). 덮어쓴 쪽만 옮기고(빈 묶음은 "필터 없음" — 공유 필터를 지운다) 개인 것은 지운다. 개인 것이 없으면 아무 일 없다.
+ * 거부). 덮어쓴 쪽만 옮기고(빈 묶음은 "필터 없음" — 공유 필터를 지운다) 개인 것은 지운다. 개인 것이 없으면 아무 일 없다. 개인 뷰(OV-1)는
+ * 거부한다 — 그것을 모두에게 주는 길은 뷰째 내놓기(`shareView`)다.
  */
 export async function publishPersonalView(
   ctx: SessionContext,
@@ -1326,6 +1410,7 @@ export async function publishPersonalView(
   return withCommandTransaction(async (tx) => {
     const gate = await openView(tx, ctx, viewId, 'edit_structure')
     if (isFailure(gate)) return gate
+    if (gate.personal) return fail('personal_view')
     await markViewOrigin(tx, options)
     const mine = await tx.queryMaybe<{ filter: FilterNode | null; sorts: unknown }>(
       `DELETE FROM view_user_override WHERE view_id = $1 AND user_id = $2 RETURNING filter, sorts`,
@@ -1511,6 +1596,7 @@ export async function setViewColumn(
         input.calculation ?? null,
       ],
     )
+    if (gate.personal) await touchPersonalView(tx, viewId)
 
     const view = await readView(tx, viewId, ctx.userId)
     return view === null ? fail('not_found') : ({ ok: true, value: view } as const)
@@ -1554,6 +1640,7 @@ export async function moveViewColumn(
       `UPDATE view_property SET order_idx = $3 WHERE view_id = $1 AND property_id = $2`,
       [viewId, propertyId, orderKeyBetween(prev, next)],
     )
+    if (gate.personal) await touchPersonalView(tx, viewId)
 
     const view = await readView(tx, viewId, ctx.userId)
     return view === null ? fail('not_found') : ({ ok: true, value: view } as const)
@@ -1568,6 +1655,8 @@ export async function moveViewColumn(
  * **data source 의 마지막 뷰는 지울 수 없다**(8e-1 — 그 전에는 데이터베이스의 마지막 뷰). 뷰가 없는 data source 는 어느 탭에서도 열 수
  * 없고, 그 행 · 속성 · 템플릿에 닿을 길이 사라진다. 데이터베이스의 마지막 뷰도 그 소스의 마지막 뷰이므로 함께 막힌다. 노션은 이때
  * "뷰만 지울지, data source 까지 지울지"를 묻는다 — data source 를 지우는 길이 생기면 그 물음이 이 거부를 대신한다(HANDOFF §7).
+ *
+ * 세는 것은 **공유 뷰만**이다(OV-1) — 개인 뷰는 남에게 없는 것이라 그것만 남으면 남들은 그 소스를 열 수 없다. 개인 뷰는 언제나 지운다.
  */
 export async function deleteView(ctx: SessionContext, viewId: string): Promise<ViewResult<null>> {
   return withCommandTransaction(async (tx) => {
@@ -1576,25 +1665,119 @@ export async function deleteView(ctx: SessionContext, viewId: string): Promise<V
     // 위젯은 대시보드의 일부다 — 지우는 길은 `removeDashboardWidget`(배치에서도 뺀다)
     if (gate.ownerKind !== 'database_view') return fail('not_found')
 
-    // 그 소스의 행을 그리는 뷰가 하나는 남아야 한다 — 대시보드는 행을 그리지 않으므로 세지 않는다(DB-1)
-    const count = await tx.queryOne<{ n: string }>(
-      `SELECT count(*) AS n FROM view
-        WHERE database_id = $1 AND data_source_id = $2 AND owner_kind = 'database_view' AND type <> 'dashboard'`,
-      [gate.databaseId, gate.dataSourceId],
-    )
-    if (gate.type !== 'dashboard' && Number(count.n) <= 1) return fail('last_view')
+    // 그 소스의 행을 그리는 공유 뷰가 하나는 남아야 한다 — 대시보드는 행을 그리지 않으므로 세지 않는다(DB-1)
+    if (!gate.personal && gate.type !== 'dashboard') {
+      const count = await tx.queryOne<{ n: string }>(
+        `SELECT count(*) AS n FROM view v
+          WHERE v.database_id = $1 AND v.data_source_id = $2 AND v.owner_kind = 'database_view' AND v.type <> 'dashboard'
+            AND ${sharedViewSql('v')}`,
+        [gate.databaseId, gate.dataSourceId],
+      )
+      if (Number(count.n) <= 1) return fail('last_view')
+    }
 
     await tx.query(`DELETE FROM view WHERE id = $1`, [viewId])
     return { ok: true, value: null } as const
   })
 }
 
+// ── 복제 · 모두에게 내놓기 (OV-1) ─────────────────────────────────────
+
 /**
- * 그 데이터베이스의 탭 순서를 바꾸는 쓰기를 한 줄로 세운다 — 데이터베이스 행의 잠금(10n-18). 탭을 옮기기 · 새 탭(맨 뒤 키)이 쓴다. 잠근 뒤
- * 탭을 읽는 것은 **다음 문장**이어야 한다(그 문장의 스냅샷이 앞선 쓰기를 본다).
+ * 뷰를 복제한다 — 설정 전부 · 열의 설정(`view_property`) · 손으로 둔 차례(`row_position`)를 새 뷰로 베낀다. 자기 무리(공유 탭 · 내 개인 탭)의
+ * 맨 뒤에 선다. 이름은 데이터베이스 복제와 같은 꼬리(`COPY_SUFFIX`)를 붙인다.
+ *
+ *   · `personal: true`  — 내 개인 뷰로. 볼 수 있으면 된다. 내 개인 필터 · 정렬을 **합친** 값(내가 보던 그대로)이 새 뷰의 것이 된다. 기본
+ *                         템플릿은 싣지 않는다(개인 뷰에 걸지 않는다).
+ *   · `personal: false` — 공유 뷰로. `edit_structure`(잠기면 거부) · 공유 층만 베낀다(내 개인 필터는 나의 것이다).
+ *
+ * 폼 · 대시보드 · 위젯은 복제하지 않는다(폼의 질문 · 공개 토큰, 대시보드의 위젯이 따로 산다). 줄은 문장 하나(`INSERT … SELECT`)로 베낀다 —
+ * 손 순서가 행마다 하나라 많은 표에서도 왕복이 늘지 않는다. 뷰의 칸은 이름을 적지 않고 **행째** 베낀다 — 칸이 늘어도 빠지지 않는다.
+ */
+export async function duplicateView(ctx: SessionContext, viewId: string, options: { readonly personal: boolean }): Promise<ViewResult<ViewDetail>> {
+  return withCommandTransaction(async (tx) => {
+    const gate = await openView(tx, ctx, viewId, 'view')
+    if (isFailure(gate)) return gate
+    if (!options.personal) {
+      const open = await openDatabase(tx, ctx, gate.databaseId, 'edit_structure')
+      if (isFailure(open)) return open
+    }
+    if (gate.ownerKind !== 'database_view' || gate.type === 'form' || gate.type === 'dashboard') return fail('unsupported_type')
+
+    const source = await readView(tx, viewId, ctx.userId)
+    if (source === null) return fail('not_found')
+    const orderKey = await reserveLastTab(tx, gate.databaseId, options.personal ? ctx.userId : null)
+    if (isFailure(orderKey)) return orderKey
+
+    const copyId = randomUUID()
+    // 글자(코드 포인트)를 자르지 않게 — 상한은 `normalizeName` 과 같은 UTF-16 길이다
+    let name = source.name
+    while (name.length + COPY_SUFFIX.length > MAX_VIEW_NAME_LENGTH) name = [...name].slice(0, -1).join('')
+    const changed: Record<string, unknown> = {
+      id: copyId,
+      name: `${name}${COPY_SUFFIX}`,
+      order_idx: orderKey,
+      owner_user_id: options.personal ? ctx.userId : null,
+      ...(options.personal ? { filter: copiedFilter(source.effectiveFilter), sorts: source.effectiveSorts, default_template_page_id: null } : {}),
+    }
+    await tx.query(
+      `INSERT INTO view
+       SELECT r.* FROM view v, jsonb_populate_record(v, $2::jsonb || jsonb_build_object('created_at', now(), 'updated_at', now())) r
+        WHERE v.id = $1`,
+      [viewId, JSON.stringify(changed)],
+    )
+    await tx.query(
+      `INSERT INTO view_property
+       SELECT r.* FROM view_property vp, jsonb_populate_record(vp, jsonb_build_object('view_id', $2::uuid)) r WHERE vp.view_id = $1`,
+      [viewId, copyId],
+    )
+    await tx.query(
+      `INSERT INTO row_position (view_id, group_key, row_id, order_idx)
+       SELECT $2, rp.group_key, rp.row_id, rp.order_idx FROM row_position rp WHERE rp.view_id = $1`,
+      [viewId, copyId],
+    )
+
+    const view = await readView(tx, copyId, ctx.userId)
+    return view === null ? fail('not_found') : ({ ok: true, value: view } as const)
+  })
+}
+
+/** 개인 층의 "필터 없음"(빈 묶음 — `NO_FILTER`)은 뷰 자신의 필터로는 없음(null)이다. */
+function copiedFilter(filter: FilterNode | null): FilterNode | null {
+  return filter !== null && isGroup(filter) && filter.children.length === 0 ? null : filter
+}
+
+/**
+ * 내 개인 뷰를 **모두에게** 내놓는다 — 공유 탭의 맨 뒤에 선다. 모두가 보는 표의 모양이 하나 느는 일이라 공유 뷰를 만들 때와 같은 것을 묻는다
+ * (`edit_structure` · 잠기면 거부). 거꾸로(공유 → 개인)는 없다 — 남이 쓰던 탭이 사라진다. 이미 공유 뷰면 그대로 둔다(자리도).
+ */
+export async function shareView(ctx: SessionContext, viewId: string): Promise<ViewResult<ViewDetail>> {
+  return withCommandTransaction(async (tx) => {
+    const gate = await openView(tx, ctx, viewId, 'view')
+    if (isFailure(gate)) return gate
+    const open = await openDatabase(tx, ctx, gate.databaseId, 'edit_structure')
+    if (isFailure(open)) return open
+    if (gate.personal) {
+      const orderKey = await reserveLastTab(tx, gate.databaseId, null)
+      if (isFailure(orderKey)) return orderKey
+      await tx.query(`UPDATE view SET owner_user_id = NULL, order_idx = $2, updated_at = now() WHERE id = $1`, [viewId, orderKey])
+    }
+    const view = await readView(tx, viewId, ctx.userId)
+    return view === null ? fail('not_found') : ({ ok: true, value: view } as const)
+  })
+}
+
+// ── 탭의 자리 ─────────────────────────────────────────────────────────
+
+/**
+ * 그 데이터베이스의 **공유** 탭 순서를 바꾸는 쓰기를 한 줄로 세운다 — 데이터베이스 행의 잠금(10n-18). 탭을 옮기기 · 새 탭(맨 뒤 키)이 쓴다. 잠근
+ * 뒤 탭을 읽는 것은 **다음 문장**이어야 한다(그 문장의 스냅샷이 앞선 쓰기를 본다).
+ *
+ * `FOR NO KEY UPDATE` — 저희끼리는 줄을 서되, 그 행을 가리키는 새 줄의 FK 검사(`FOR KEY SHARE`)와는 서로 기다리지 않는다. 개인 뷰를 넣는
+ * 명령도 그 검사를 하므로(OV-1) `FOR UPDATE` 면 보기만 하는 사람의 만들기 · 복제가 끝날 때까지 모두의 탭 명령이 선다.
  */
 async function lockTabs(tx: Tx, databaseId: string): Promise<void> {
-  await tx.query(`SELECT id FROM database WHERE id = $1 FOR UPDATE`, [databaseId])
+  await tx.query(`SELECT id FROM database WHERE id = $1 FOR NO KEY UPDATE`, [databaseId])
 }
 
 /**
@@ -1602,7 +1785,10 @@ async function lockTabs(tx: Tx, databaseId: string): Promise<void> {
  *
  * 정본: §3.6 [보강] 뷰 탭 순서 바꾸기 — 그 데이터베이스의 탭(폼 포함) 사이의 키를 새로 낸다. 권한은 `edit_structure`(잠기면 막는다).
  * 그 데이터베이스의 뷰 행을 잠근 뒤 이웃을 읽는다 — 두 사람이 같은 자리로 옮겨도 키가 겹치지 않는다. 이미 그 자리면 쓰지 않는다.
- * 답은 옮긴 뒤의 탭 순서(id 들)다.
+ *
+ * 공유 탭과 내 개인 탭은 저마다의 무리다(OV-1) — 옮기기는 같은 무리 안에서만이고, `before` 가 다른 무리의 탭이면 거부한다(`invalid_position` ·
+ * 남의 개인 탭을 주어도 같은 답이라 있는지 알 수 없다). 개인 탭은 내 것만 움직이므로 구조 권한 · 잠금을 묻지 않는다.
+ * 답은 옮긴 뒤의 **그 무리**의 탭 순서(id 들)다.
  */
 export async function moveView(
   ctx: SessionContext,
@@ -1617,13 +1803,15 @@ export async function moveView(
     // 그 데이터베이스의 탭 바꾸기를 한 줄로 세운다 — 잠근 **다음 문장**의 스냅샷이 앞선 옮기기를 모두 본다(READ COMMITTED 는 문장마다 새
     // 스냅샷). 뷰 행을 `FOR UPDATE` 로 잠그는 것으로는 모자랐다 — 기다린 뒤 값은 새것이 오지만 정렬은 옛 값으로 이미 끝나, 여럿이 같은
     // 이웃을 보고 같은 키를 냈다(탭 여덟을 한꺼번에 옮긴 검사 · HANDOFF §3.3)
-    await lockTabs(tx, gate.databaseId)
+    const owner = gate.personal ? ctx.userId : null
+    if (owner === null) await lockTabs(tx, gate.databaseId)
+    else await lockPersonalTabs(tx, gate.databaseId, owner)
     // 자기 자신을 `before` 로 주면 아래의 이웃(자기를 뺀 탭)에서 찾지 못해 거부된다
     const tabs = await tx.query<{ id: string; order_idx: string }>(
       `SELECT id, order_idx FROM view
-        WHERE database_id = $1 AND owner_kind = 'database_view'
+        WHERE database_id = $1 AND owner_kind = 'database_view' AND owner_user_id IS NOT DISTINCT FROM $2::uuid
         ORDER BY order_idx, id`,
-      [gate.databaseId],
+      [gate.databaseId, owner],
     )
     const others = tabs.filter((t) => t.id !== viewId)
     const at = before === null ? others.length : others.findIndex((t) => t.id === before)

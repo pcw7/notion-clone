@@ -27,6 +27,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { createDatabaseIn, setDatabaseIconIn } from '../database/database.ts'
 import { addPropertyIn, addSelectOptionIn, MAX_PROPERTIES_PER_DATA_SOURCE, readSchema, updatePropertyIn, type SchemaSnapshot } from '../database/property.ts'
 import { createViewIn, isFailure as isViewFailure, openDatabase } from '../database/view.ts'
+import { sharedViewSql } from '../database/view-owner.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
 import {
@@ -321,8 +322,10 @@ async function readStructure(
   )
   if (source === null) return { ok: false, error: 'not_found' }
   const schema = await readSchema(tx, source.data_source_id)
+  // 공유 뷰만 — 개인 뷰의 이름은 누구의 것도 모델에 주지 않는다(OV-1). 만든 뷰는 공유 탭에 선다
   const views = await tx.query<{ name: string | null; type: string }>(
-    `SELECT name, type FROM view WHERE database_id = $1 AND owner_kind = 'database_view' ORDER BY order_idx, id`,
+    `SELECT v.name, v.type FROM view v
+      WHERE v.database_id = $1 AND v.owner_kind = 'database_view' AND ${sharedViewSql('v')} ORDER BY v.order_idx, v.id`,
     [databaseId],
   )
   return { ok: true, value: { dataSourceId: source.data_source_id, schema, views: views.map((v) => ({ name: v.name ?? '', type: v.type })) } }

@@ -17,7 +17,7 @@
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import type { OpenPagesIn } from '@/lib/database/open-pages'
 import type { SubItemDisplay, SubItemFilterScope } from '@/lib/database/sub-item-scope'
-import { deleteView, getView, moveView, updateView, type MvpViewType } from '@/lib/database/view'
+import { deleteView, getView, moveView, shareView, updateView, type MvpViewType } from '@/lib/database/view'
 import type { GalleryLayout } from '@/lib/database/gallery'
 import type { CalendarLayoutPatch } from '@/lib/database/calendar'
 import type { ChartLayout } from '@/lib/database/chart'
@@ -61,6 +61,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     map?: unknown
     timeline?: unknown
     position?: unknown
+    personal?: unknown
   }
 
   // 탭 옮기기(10n-18) — `{ position: { before: 뷰 id | null } }`. 다른 칸과 함께 보내지 않는다(따로 쓰는 명령이다)
@@ -73,6 +74,14 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     const moved = await moveView(session.ctx, viewId, before)
     if (!moved.ok) return Response.json({ error: moved.reason }, { status: viewFailureStatus(moved.reason) })
     return Response.json({ ok: true, order: moved.value })
+  }
+
+  // 모두에게 내놓기(OV-1) — `{ personal: false }`. 이것도 따로 쓰는 명령이다. 거꾸로(`true`)는 없다 — 남이 쓰던 탭이 사라진다
+  if ('personal' in body) {
+    if (body.personal !== false) return Response.json({ error: 'personal_view' }, { status: viewFailureStatus('personal_view') })
+    const shared = await shareView(session.ctx, viewId)
+    if (!shared.ok) return Response.json({ error: shared.reason }, { status: viewFailureStatus(shared.reason) })
+    return Response.json({ ok: true, view: shared.value })
   }
 
   // ★ `filter` · `groupBy` 는 `null` 과 "안 보냄"을 구분해야 한다 — 전자는 "없애라",
