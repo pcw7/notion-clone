@@ -33,7 +33,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, t
 import { useScreenRouter as useRouter } from './screen-router'
 
 import type { DatabaseAccess } from '@/lib/database/database'
-import type { ViewAccess } from '@/lib/database/linked-access'
+import { canSetDefaultOf, type ViewAccess } from '@/lib/database/linked-access'
 import type { RowJson } from '@/lib/database/http'
 import type { ViewColumn } from '@/lib/database/view'
 import { cellText, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
@@ -602,8 +602,9 @@ export function DatabaseGallery(props: {
   // 그대로 읽게 — 표의 차선과 같다)
   useEffect(() => {
     if (lanes === null || !props.group || !canReorder) return
-    // 채울 값이 없는 범주(10n-27)에는 놓지 못한다 — 막대도 서지 않는다
-    const accepts = props.group.accepts !== false
+    // 채울 값이 없는 범주(10n-27)에는 놓지 못한다 — 막대도 서지 않는다. 다른 덩이에 놓으면 그 그룹의 값이 되므로 내용을 고칠 수 없으면(내 나만 보는 뷰의 손 순서만 열린
+    // 사람 — OV-2) 놓는 자리가 서지 않는다
+    const accepts = props.group.accepts !== false && access.canEditContent
     const more = cursor !== null
     return lanes.register(props.group.key, {
       bounds: () => gridRef.current?.closest<HTMLElement>('[data-testid="db-group"]')?.getBoundingClientRect() ?? null,
@@ -790,7 +791,7 @@ export function DatabaseGallery(props: {
               viewId={viewId}
               dataSourceId={dataSourceId}
               defaultTemplate={defaultTemplate}
-              canSetDefault={viewAccess.canEditStructure}
+              canSetDefault={canSetDefaultOf(viewAccess)}
               canPickTemplate={access.canViewAllRows}
               canSetRepeat={access.canEditStructure && access.canCreateRows}
               busy={busy}

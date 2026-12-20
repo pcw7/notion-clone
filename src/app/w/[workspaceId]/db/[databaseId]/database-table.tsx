@@ -79,7 +79,7 @@ import { flushSync } from 'react-dom'
 import { useScreenRouter as useRouter } from './screen-router'
 
 import type { DatabaseAccess } from '@/lib/database/database'
-import type { ViewAccess } from '@/lib/database/linked-access'
+import { canLayoutOf, canSetDefaultOf, type ViewAccess } from '@/lib/database/linked-access'
 import type { SortKey } from '@/lib/database/filter'
 import { sortFirst } from '@/lib/database/sort-first'
 import type { RowJson } from '@/lib/database/http'
@@ -2141,7 +2141,8 @@ export function DatabaseTable(props: {
   // 이 뷰의 공유 설정(뷰의 그릇)이라 구조를 고칠 수 있는 사람에게만 손잡이 · 끌기 · 메뉴가 선다. 낙관적이다 — 로컬 상태를 먼저 바꾸고 요청이
   // 실패하면 되돌려 오류 자리에 말한다. 서버 렌더를 다시 받지 않는다(`afterStructure` 의 새로고침은 표를 새로 세워 스크롤 · 선택을 잃는다 —
   // 폭 · 줄바꿈 · 순서는 칸의 값에 영향이 없다). 컬럼 하나의 한 행 UPDATE 라 두 사람이 다른 컬럼을 고쳐도 서로를 지우지 않는다(V1).
-  const canLayout = access.canEditStructure && viewAccess.canEditStructure && isGrid
+  // 공유 뷰는 원본 · 그릇 둘 다의 구조 권한(전과 같다), 내 나만 보는 뷰는 이 뷰의 것만(OV-2 · `canLayoutOf`). 열 메뉴 안의 속성 항목(이름 · 유형 · 삭제 …)은 표의 구조라 `access` 가 따로 본다
+  const canLayout = canLayoutOf(access, viewAccess) && isGrid
   const theadRef = useRef<HTMLTableSectionElement>(null)
   // 목록 행의 넘친 배지(LV-1) — 행 id → 숨긴 속성 id. 재기는 `use-list-badge-fit.ts`
   const tableRef = useRef<HTMLTableElement>(null)
@@ -2553,8 +2554,9 @@ export function DatabaseTable(props: {
   // 조건 밖을 그대로 읽게 — 위의 포인터 듣기와 같다)
   useEffect(() => {
     if (lanes === null || !props.group || !canReorder) return
-    // 채울 값이 없는 범주(10n-27)에는 놓지 못한다 — 줄도 서지 않는다
-    const accepts = props.group.accepts !== false
+    // 채울 값이 없는 범주(10n-27)에는 놓지 못한다 — 줄도 서지 않는다. 다른 덩이에 놓으면 그 그룹의 값이 되므로(값 쓰기) 내용을 고칠 수 없으면 — 내 나만 보는
+    // 뷰의 손 순서만 열린 사람(OV-2) — 놓는 자리가 서지 않는다(놓은 뒤 거부되는 화면을 만들지 않는다)
+    const accepts = props.group.accepts !== false && access.canEditContent
     const frameTop = () => scrollRef.current?.getBoundingClientRect().top ?? 0
     // 행이 없으면 몸의 위(머리 행 아래)에
     const emptyLineY = () => scrollRef.current?.querySelector('tbody')?.getBoundingClientRect().top ?? null
@@ -2740,6 +2742,7 @@ export function DatabaseTable(props: {
                         name={column.name}
                         isTitle={column.type === 'title'}
                         sortable={isSortable(column)}
+                        canEditProperty={access.canEditStructure}
                         {...columnActions(column)}
                       />
                     )}
@@ -3354,7 +3357,7 @@ export function DatabaseTable(props: {
             dataSourceId={dataSourceId}
             defaultTemplate={defaultTemplate}
             // 기본 템플릿은 뷰의 것이다(`view.default_template_page_id`) — 그릇의 권한(N-2) · 고르는 것은 원본의 목록을 읽는 일
-            canSetDefault={viewAccess.canEditStructure}
+            canSetDefault={canSetDefaultOf(viewAccess)}
             canPickTemplate={access.canViewAllRows}
             // 반복(RP-2)은 원본 표의 일이다 — 템플릿을 고치고(구조) 회차가 행을 만든다. 서버가 다시 묻는다
             canSetRepeat={access.canEditStructure && access.canCreateRows}

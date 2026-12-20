@@ -341,6 +341,7 @@ export type InlineTimelineProps = Required<
     | 'dependencies'
     | 'dependencyShift'
     | 'canEditStructure'
+    | 'canEditDependencies'
     | 'canEditContent'
     | 'columns'
     | 'relationLabels'
@@ -367,6 +368,7 @@ export function timelineJson(
     | 'rollupValues'
     | 'formulaPlan'
     | 'access'
+    | 'viewAccess'
     | 'contentAccess'
   >,
 ): InlineTimelineProps | null {
@@ -392,8 +394,10 @@ export function timelineJson(
     truncated,
     dependencies,
     dependencyShift,
-    // 줌 · 표 보이기는 뷰의 설정이라 그릇의 권한, 막대 끌기는 셀 쓰기라 원본의 권한이다(N-2 — 캘린더의 카드와 같다)
-    canEditStructure: screen.access.canEditStructure,
+    // 줌 · 표 보이기 · 날짜 속성 · 막대 색은 뷰의 설정이라 이 뷰의 설정 권한(공유 뷰는 그릇의 구조 권한 · 내 나만 보는 뷰는 볼 수 있으면 — OV-2), 막대 끌기는 셀 쓰기라
+    // 원본의 권한이다(N-2 — 캘린더의 카드와 같다). 날짜 이동 방식 · 주말 피하기는 데이터베이스의 설정(`PATCH …/databases/{id}`)이라 구조 권한이다(OV-2)
+    canEditStructure: screen.viewAccess.canEditStructure,
+    canEditDependencies: screen.access.canEditStructure,
     canEditContent: screen.contentAccess.canEditContent,
     // 막대의 속성(DP-1) — 첫 창의 이름 · 값. 다음 창의 것은 화면의 훅이 같은 길로 묻는다(캘린더 · 보드와 같다)
     columns: screen.visibleColumns,
@@ -455,6 +459,7 @@ export type ToolbarData = Pick<
   | 'filter'
   | 'sorts'
   | 'canEdit'
+  | 'canEditStructure'
   | 'board'
   | 'search'
   | 'gallery'
@@ -482,6 +487,7 @@ export function toolbarJson(
     | 'columns'
     | 'sorts'
     | 'access'
+    | 'viewAccess'
     | 'boardSettings'
     | 'chartSettings'
     | 'mapSettings'
@@ -503,8 +509,11 @@ export function toolbarJson(
     // 이 사람이 실제로 보는 필터 · 정렬(2h-1 — 개인 것이 공유 것을 대체한다)
     filter: view.effectiveFilter,
     sorts: screen.sorts,
-    // 뷰를 고치는 권한 — 그릇의 것이고 잠그면 닫힌다
-    canEdit: screen.access.canEditStructure,
+    // 이 뷰의 설정(필터 · 정렬 · 그룹 · 속성 보이기 · 카드 · 달력 · 차트 · 지도 · 열기)을 고치는 권한 — 공유 뷰는 그릇의 구조 권한(잠그면 닫힌다), 내 나만 보는 뷰는 볼
+    // 수 있으면 열린다(OV-2 · `linked-access.ts`)
+    canEdit: screen.viewAccess.canEditStructure,
+    // 모두에게 닿는 표의 구조(하위 항목 켜기 · 종속 관계 · 지운 속성 되살리기) — 지금 그대로 구조 권한이다
+    canEditStructure: screen.access.canEditStructure,
     search,
     personal: view.personal,
     peopleNames: screen.filterPeopleNames,

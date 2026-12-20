@@ -760,7 +760,7 @@ describe('⑤ 연결 데이터베이스', () => {
 })
 
 describe('⑦ 탭 줄의 값 (IB-2a)', () => {
-  const CLOSED = { canEdit: false, canExport: false, sources: [] }
+  const CLOSED = { canEdit: false, canAddPersonal: false, canExport: false, sources: [] }
 
   test('★ 주인 · 보기 전용 · 잠김 — 그리지 않는 뷰(대시보드)에서도 같다', async (t) => {
     if (skipReason) return t.skip(skipReason)
@@ -771,7 +771,7 @@ describe('⑦ 탭 줄의 값 (IB-2a)', () => {
     for (const v of [null, dashboard.id]) {
       const mine = await okBundle(fx.owner, w.projects.databaseId, v)
       assert.equal(mine.state, v === null ? 'ok' : 'unsupported')
-      assert.deepEqual(mine.tabs, { canEdit: true, canExport: true, sources: [source] }, `주인 ${mine.state}`)
+      assert.deepEqual(mine.tabs, { canEdit: true, canAddPersonal: true, canExport: true, sources: [source] }, `주인 ${mine.state}`)
       assert.deepEqual(
         mine.views.map((view) => [view.id, view.type, view.dataSourceId]),
         [
@@ -780,12 +780,12 @@ describe('⑦ 탭 줄의 값 (IB-2a)', () => {
         ],
       )
       const viewOnly = await okBundle(other, w.projects.databaseId, v)
-      assert.deepEqual(viewOnly.tabs, { canEdit: false, canExport: true, sources: [source] }, `보기 전용 ${viewOnly.state}`)
+      assert.deepEqual(viewOnly.tabs, { canEdit: false, canAddPersonal: true, canExport: true, sources: [source] }, `보기 전용 ${viewOnly.state}`)
     }
 
     unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, true))
     for (const v of [null, dashboard.id]) {
-      assert.deepEqual((await okBundle(fx.owner, w.projects.databaseId, v)).tabs, { canEdit: false, canExport: true, sources: [source] }, '잠그면 주인도 뷰를 고치지 못한다')
+      assert.deepEqual((await okBundle(fx.owner, w.projects.databaseId, v)).tabs, { canEdit: false, canAddPersonal: true, canExport: true, sources: [source] }, '잠그면 주인도 뷰를 고치지 못한다')
     }
     unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, false))
   })
@@ -820,7 +820,7 @@ describe('⑦ 탭 줄의 값 (IB-2a)', () => {
     await onlyOtherSees(secret.databaseId, null)
     const own = await okBundle(other, container.id)
     assert.equal(own.state, 'ok')
-    assert.deepEqual(own.tabs, { canEdit: true, canExport: true, sources: [{ id: container.dataSourceId, name: '그릇', owned: true }] })
+    assert.deepEqual(own.tabs, { canEdit: true, canAddPersonal: true, canExport: true, sources: [{ id: container.dataSourceId, name: '그릇', owned: true }] })
     const blocked = await okBundle(other, container.id, attached.viewId)
     assert.equal(blocked.state, 'no_access')
     assert.deepEqual(blocked.tabs, CLOSED)

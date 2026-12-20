@@ -68,7 +68,7 @@ import {
 import { useScreenRouter as useRouter } from './screen-router'
 
 import type { DatabaseAccess } from '@/lib/database/database'
-import type { ViewAccess } from '@/lib/database/linked-access'
+import { canSetDefaultOf, type ViewAccess } from '@/lib/database/linked-access'
 import type { RowJson } from '@/lib/database/http'
 import { PageIconView } from '../../page-icon-view'
 import type { GroupBy } from '@/lib/database/group'
@@ -268,8 +268,10 @@ export function DatabaseBoard(props: {
   const { workspaceId, viewId, dataSourceId, tableName, columns, property, groupBy, manualOrder, access } = props
   // 뷰 안의 일(카드의 자리 · 그룹 숨기기 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
   const viewAccess: ViewAccess = props.viewAccess ?? access
-  // 카드 끌기 · 옮기기 메뉴는 칸(원본)과 이 뷰 안의 자리(그릇 · `row_position`)를 함께 쓴다 — 둘 다(정본 ⑫).
-  const canMoveCards = access.canEditContent && viewAccess.canEditContent
+  // 다른 열로 옮기는 것은 칸(원본)과 이 뷰 안의 자리(그릇 · `row_position`)를 함께 쓴다 — 둘 다(정본 ⑫).
+  const canMoveAcross = access.canEditContent && viewAccess.canEditContent
+  // 같은 열 안에서 자리만 옮기는 것은 이 뷰 안의 자리(`row_position`)만 쓴다 — 내 나만 보는 뷰는 볼 수만 있어도 된다(OV-2 `canReorderAlone` · 정렬이 없을 때만 — `manualOrder`)
+  const canMoveCards = canMoveAcross || (viewAccess.canReorderAlone === true && viewAccess.canEditContent && manualOrder)
   const router = useRouter()
   /** 가로줄들이 서로를 찾는 자리(B-4d) — 하위 그룹이 있는 보드 밖이면 null. */
   const boardLanes = useContext(BoardLanesContext)
@@ -1020,7 +1022,8 @@ export function DatabaseBoard(props: {
   const visible = groups.filter((g) => !g.hidden)
   const hiddenGroups = groups.filter((g) => g.hidden)
   /** 카드를 받을 수 있는 열 — 채울 값이 있다(`fillKeyOf`). 끌기 · "옮기기" 메뉴가 다른 열로 옮길 때 묻는다(B-2b ③). */
-  const accepting = new Set(visible.filter((g) => fillKeyOf(g, property) !== null).map((g) => g.key))
+  // 다른 열로 옮기면 그 열의 값이 되므로(값 쓰기) 내용을 고칠 수 없으면 받는 열이 없다 — 내 나만 보는 뷰의 손 순서만 열린 사람(OV-2)은 제 열 안에서만 옮긴다(놓은 뒤 거부되는 화면을 만들지 않는다)
+  const accepting = new Set(canMoveAcross ? visible.filter((g) => fillKeyOf(g, property) !== null).map((g) => g.key) : [])
   // 가로줄(B-4d) — 다른 가로줄에서 끌어 오는 카드를 받는 차선으로 올린다. 렌더마다 다시 올린다(지금의 열 · 받을 수 있는 열을 그대로 읽게)
   useEffect(() => {
     if (boardLanes === null || !props.lane) return
@@ -1066,6 +1069,8 @@ export function DatabaseBoard(props: {
   const cardMove = (rowId: string, fromKey: string): CardMove | null => {
     const choices = moveChoices(visible, rowId, manualOrder, fromKey)
     if (choices === null) return null
+    // 같은 열 안의 한 칸 말고는 갈 곳이 없다(받는 열이 없다) — 메뉴에 올릴 것이 없으면 메뉴가 서지 않는다
+    if (!canMoveAcross && choices.up === null && choices.down === null) return null
     const labelByKey = new Map(visible.map((g) => [g.key, labelOf(g)]))
     const self = props.lane
     const column = visible.find((g) => g.key === fromKey && g.rows.some((r) => r.id === rowId))
@@ -1140,7 +1145,7 @@ export function DatabaseBoard(props: {
                       viewId={viewId}
                       dataSourceId={dataSourceId}
                       defaultTemplate={defaultTemplate}
-                      canSetDefault={viewAccess.canEditStructure}
+                      canSetDefault={canSetDefaultOf(viewAccess)}
                       canPickTemplate={access.canViewAllRows}
                       canSetRepeat={access.canEditStructure && access.canCreateRows}
                       busy={busyKey !== null}

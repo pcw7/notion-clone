@@ -162,8 +162,10 @@ export function DatabaseTimeline(props: {
   dependencies?: readonly Dependency[]
   /** 날짜 이동 방식(TL-5) — 종속 관계가 꺼져 있으면 null. */
   dependencyShift?: DependencyShift | null
-  /** 뷰의 설정을 고칠 수 있다(`edit_structure`) — 아니면 줌 · 표 보이기는 이 화면에서만 바뀐다. */
+  /** 이 뷰의 설정을 고칠 수 있다(`edit_structure` · 내 나만 보는 뷰는 볼 수 있으면 — OV-2) — 아니면 줌 · 표 보이기는 이 화면에서만 바뀐다. */
   canEditStructure: boolean
+  /** 날짜 이동 방식 · 주말 피하기(데이터베이스의 설정)를 고칠 수 있다 — 표의 구조 권한이다(OV-2). 없으면 `canEditStructure` 와 같다. */
+  canEditDependencies?: boolean
   /** 행의 내용을 고칠 수 있다(`edit_content`) — 막대 끌기 · 키 · 날짜 없는 행 놓기(TL-3). 캘린더 카드와 같은 판정. */
   canEditContent?: boolean
   search?: string | null
@@ -185,6 +187,7 @@ export function DatabaseTimeline(props: {
   access?: DatabaseAccess
 }) {
   const { workspaceId, viewId, canEditStructure } = props
+  const canEditDependencies = props.canEditDependencies ?? canEditStructure
   const framed = props.maxHeight !== undefined
   const canEditContent = props.canEditContent === true
   const router = useRouter()
@@ -648,7 +651,7 @@ export function DatabaseTimeline(props: {
             </select>
           </label>
         )}
-        {canEditStructure && dependencyShift !== null && (
+        {canEditDependencies && dependencyShift !== null && (
           <label className="flex items-center gap-1 text-neutral-600 dark:text-neutral-400">
             날짜 이동
             <select
@@ -665,7 +668,7 @@ export function DatabaseTimeline(props: {
             </select>
           </label>
         )}
-        {canEditStructure && dependencyShift !== null && (
+        {canEditDependencies && dependencyShift !== null && (
           <label className="flex items-center gap-1 text-neutral-600 dark:text-neutral-400">
             <input
               type="checkbox"

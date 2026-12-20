@@ -276,7 +276,7 @@ test('⑧ ★ 타임라인 — 처음 창 · 막대 색의 재료 · 설정은 �
   assert.deepEqual([out.from, out.to, out.today, out.zoom, out.showTable, out.colorBy], ['2026-12-01', '2027-01-31', '2026-12-20', 'week', true, 'p_stage'])
   assert.deepEqual(out.colorProperties, [{ id: 'p_stage', name: '단계', options: [{ id: 'o1', color: 'blue' }] }])
   assert.deepEqual(out.dateProperties, [{ id: 'p_due', name: '마감' }])
-  assert.deepEqual([out.canEditStructure, out.canEditContent], [true, true])
+  assert.deepEqual([out.canEditStructure, out.canEditDependencies, out.canEditContent], [true, true, true])
   // 막대의 속성(DP-1) — 캘린더의 카드와 같은 재료 · 같은 권한(원본의 것)
   const calendar = calendarJson('ws1', windowView as never, windowScreen as never)!
   assert.deepEqual(out.columns, calendar.columns, '보이는 속성은 캘린더의 카드와 같다')
@@ -286,9 +286,17 @@ test('⑧ ★ 타임라인 — 처음 창 · 막대 색의 재료 · 설정은 �
     [calendar.relationLabels, calendar.relationIcons, calendar.peopleNames, calendar.rollupValues, calendar.formulaPlan],
   )
   assert.deepEqual(out.access, calendar.access)
-  const mirrored = { ...windowScreen, access: { canEditStructure: false, canEditContent: true }, contentAccess: { canEditStructure: true, canEditContent: false } }
+  const mirrored = {
+    ...windowScreen,
+    access: { canEditStructure: false, canEditContent: true },
+    viewAccess: { canEditStructure: false, canEditContent: true },
+    contentAccess: { canEditStructure: true, canEditContent: false },
+  }
   const other = timelineJson('ws1', windowView as never, mirrored as never)!
-  assert.deepEqual([other.canEditStructure, other.canEditContent], [false, false], '서로의 것을 쓰지 않는다')
+  assert.deepEqual([other.canEditStructure, other.canEditDependencies, other.canEditContent], [false, false, false], '서로의 것을 쓰지 않는다')
+  // ★ 내 나만 보는 뷰(OV-2) — 이 뷰의 설정(줌 · 표 · 날짜 속성)은 열리고 표의 구조(날짜 이동 방식 · 주말 피하기)는 닫힌 채다
+  const mine = timelineJson('ws1', windowView as never, { ...mirrored, viewAccess: { canEditStructure: true, canEditContent: true } } as never)!
+  assert.deepEqual([mine.canEditStructure, mine.canEditDependencies], [true, false])
   roundTrip(out)
   for (const gone of [{ timelinePage: null }, { timelinePage: { ok: false, reason: 'no_date_property' } }, { timelineWindow: null }]) {
     assert.equal(timelineJson('ws1', windowView as never, { ...windowScreen, ...gone } as never), null)
@@ -321,7 +329,7 @@ const toolbarView = {
   openPagesIn: 'side_peek', subItemFilterScope: 'parents', subItemDisplay: 'nested', personal: { filter: true, sorts: false }, gallery: { cover: 'none' }, calendar: { date_property_id: null },
 }
 const toolbarScreen = {
-  columns, sorts: [{ property_id: 'p_title', direction: 'asc' }], access: { canEditStructure: true },
+  columns, sorts: [{ property_id: 'p_title', direction: 'asc' }], access: { canEditStructure: true }, viewAccess: { canEditContent: true, canEditStructure: true },
   boardSettings: { allowNone: true, groupBy: null, groups: [] }, chartSettings: undefined, mapSettings: undefined,
   filterPeopleNames: { u1: '홍길동' }, filterRowTitles: {}, isGroupedRows: false, isGallery: false, isBoard: false, isCalendar: false,
 }
@@ -334,6 +342,17 @@ test('⑥ ★ 도구줄 — 숨긴 컬럼까지 · 실제로 보는 필터 · �
   assert.deepEqual([out.subItemFilterScope, out.subItemDisplay, out.board?.allowNone], ['parents', 'nested', true])
   assert.deepEqual(JSON.parse(JSON.stringify(out)), out)
   for (const key of ['gallery', 'calendar', 'chart', 'map', 'catalog', 'subItemCardView']) assert.ok(!(key in out), `${key} 는 이 뷰의 것이 아니다`)
+})
+
+test('⑥ ★ 도구줄의 두 권한 — 이 뷰의 설정(canEdit)은 viewAccess 에서, 표의 구조(canEditStructure)는 access 에서 온다(OV-2)', () => {
+  const shared = toolbarOf({}, {})
+  assert.deepEqual([shared.canEdit, shared.canEditStructure], [true, true])
+  // 볼 수만 있는 사람의 내 나만 보는 뷰 — 설정은 열리고 구조는 닫힌다
+  const mine = toolbarOf({}, { access: { canEditStructure: false }, viewAccess: { canEditContent: true, canEditStructure: true } })
+  assert.deepEqual([mine.canEdit, mine.canEditStructure], [true, false])
+  // 볼 수만 있는 사람의 공유 뷰 — 둘 다 닫힌다
+  const viewer = toolbarOf({}, { access: { canEditStructure: false }, viewAccess: { canEditContent: false, canEditStructure: false } })
+  assert.deepEqual([viewer.canEdit, viewer.canEditStructure], [false, false])
 })
 
 test('⑥ 뷰 종류마다의 패널 — 데이터베이스 화면이 넘기던 그대로(그룹이 걸리면 하위 항목의 범위가 없다 · 카드 뷰는 표시 방식만)', () => {
