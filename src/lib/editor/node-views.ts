@@ -81,6 +81,11 @@ export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & Bookma
    */
   pageRefTitle: (pageId: string) => string | null | undefined
   /**
+   * 본문 안의 데이터베이스 참조의 모양(TI-1) — `true` 펼친 표 · `false` 링크 한 줄(`database.is_inline`) · `undefined` 모른다. 참조 노드에는 모양이 없다 — 서버가
+   * 권한으로 거른 맵에서 읽는다. **모르면 표를 펴지 않고 이름 줄만 그린다**(표가 잠깐 펼쳐졌다 접히지 않게 — 맵이 채워지면 그때 편다). 없으면(미리보기 · 검사) 모르는 것이다.
+   */
+  databaseInline?: (databaseId: string) => boolean | undefined
+  /**
    * 멘션 노드가 그릴 이름 — 사람이면 이름, 페이지면 제목. 볼 수 없거나 없으면 `null`, 모르면 `undefined`. 노드에는 id 뿐이다
    * (정본 §3.9 `link_edge` 절) — 서버가 권한으로 거른 맵에서 읽는다(`block/mention-candidates.ts` `loadMentionLabels`).
    */
@@ -346,6 +351,9 @@ function databaseRefNodeView(
 
   const id = containerIdAt(view, getPos)
   const title = deps.pageRefTitle(id)
+  // 펼친 표인가(TI-1) — 링크 한 줄이거나 모르면 이름 줄만 그린다(표를 읽지 않는다 · 호스트에 붙지 않는다 · 하위 페이지 참조와 같은 한 줄)
+  const expanded = deps.databaseInline?.(id) === true
+  dom.dataset.shape = deps.databaseInline?.(id) === undefined ? 'unknown' : expanded ? 'table' : 'line'
   if (title === null) dom.append(deniedLinkElement('blk-database-link'))
   else {
     // 진짜 링크(NV-3) — 열 길(`openDatabase`)과 주소가 함께 있을 때만. 열 길이 없으면(읽기 전용 미리보기 · 검사) 꺼진 단추 그대로
@@ -373,7 +381,7 @@ function databaseRefNodeView(
   // 본문 안의 표(I-3) — 볼 수 있을 때만 · 화면에 들 때 한 번 읽는다(04 F-04-14 *"뷰포트 진입 시에만 쿼리"* — 한 페이지에 여럿이면 다 읽지 않는다)
   let observer: IntersectionObserver | null = null
   const source = deps.inlineDatabasePreview
-  if (title !== null && source !== undefined && id !== '') {
+  if (title !== null && expanded && source !== undefined && id !== '') {
     const box = document.createElement('div')
     box.className = 'blk-database-preview'
     dom.append(box)

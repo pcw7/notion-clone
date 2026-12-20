@@ -65,6 +65,7 @@ import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import { findContainerById } from '@/lib/editor/pm-blocks'
 // 메뉴는 연 뒤에야 받는다(BD-2) — 편집기가 준비되면 미리 받는다(`prefetchEditorPopups`)
 import { BlockMenuLazy as BlockMenu } from './body-popups-lazy'
+import type { BlockMenuProps } from './block-menu'
 import { GripVertical, Plus } from 'lucide-react'
 
 /** 한 단 들여쓰기 = `.blk-group` 의 margin-left(1.5rem). 둘이 어긋나면 자식 드롭 판정이 틀린다. */
@@ -241,6 +242,7 @@ export function BlockGutter({
   onCodeMenu,
   onTableToDatabase,
   inlineHost,
+  databaseShape,
 }: {
   viewRef: RefObject<EditorView | null>
   /** 에디터를 감싼 프레임. 좌표의 기준이고, 드래그 중 흐림 표시를 다는 곳이다. */
@@ -260,6 +262,8 @@ export function BlockGutter({
   onTableToDatabase?: (blockId: string) => void
   /** 본문 안의 표의 자리(IB-1b) — 블록 메뉴의 "전체 폭"(FW-1)이 읽고 바꾼다. */
   inlineHost?: Pick<InlineDatabaseHost, 'wideOf'>
+  /** 본문 안의 데이터베이스의 모양(TI-1) — 블록 메뉴의 "페이지로 바꾸기" · "펼친 표로 바꾸기". 자세한 것은 `BlockMenuProps.databaseShape`. */
+  databaseShape?: BlockMenuProps['databaseShape']
 }) {
   const [hover, setHover] = useState<Hover | null>(null)
   const [guide, setGuide] = useState<Guide | null>(null)
@@ -587,6 +591,7 @@ export function BlockGutter({
           onCodeMenu={onCodeMenu}
           onTableToDatabase={onTableToDatabase}
           inlineHost={inlineHost}
+          databaseShape={databaseShape}
         />
       )}
 

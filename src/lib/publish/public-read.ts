@@ -70,6 +70,8 @@ export type PublicPageView = {
    * 본문 안의 인라인 데이터베이스(I-4b)마다 그 공개 표 — 열 수 있는 것만(없는 id 의 참조는 이미 문서에서 뺐다). 이름은 `pages` 에 있다.
    */
   readonly databases: ReadonlyMap<string, PublicTable>
+  /** 본문 안의 데이터베이스 중 링크 한 줄(TI-1 · `is_inline = false`)인 것 — 열 수 있는 것만. 이름 줄(공개 화면 링크)만 그리고 표를 읽지 않는다(`databases` 에 없다). */
+  readonly lineDatabases: ReadonlySet<string>
   /** `databases` 중 "전체 폭"(FW-1 · `database.is_full_width`)이 켜진 것 — 본문 맨 위 줄에서 페이지 폭 전체로 그린다(앱과 같은 폭). */
   readonly wideDatabases: ReadonlySet<string>
   /** 본문의 파일 블록(F-1a)이 가리키는 이 워크스페이스의 파일 — 이름 · 크기(정본 §3.4 [보강 F-1] ⑤). 없는 id 는 없다(그 카드는 그리지 않는다). */
@@ -121,8 +123,14 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
     // 그릇(본문 안의 연결된 데이터베이스)은 그리지 않는다 — 이름 줄도 · 이름도 싣지 않는다(정본 [보강 L-1] ④)
     const inlineDatabases = new Map<string, PublicTable>()
     const hidden = new Set<string>()
+    // 링크 한 줄(TI-1 — `is_inline = false` 인 본문 안의 데이터베이스)은 이름 줄만 — 표를 읽지 않는다(행 · 뷰도 싣지 않는다). 열 수 있는 조건은 펼친 표와 같다
+    const openDatabaseIds = scope.filter((row) => row.type === DATABASE_TYPE && row.lifecycle === 'live' && openable.has(row.id)).map((row) => row.id)
+    const lineDatabases: ReadonlySet<string> =
+      openDatabaseIds.length === 0
+        ? new Set()
+        : new Set((await tx.query<{ id: string }>(`SELECT id FROM database WHERE id = ANY($1::uuid[]) AND NOT is_inline`, [openDatabaseIds])).map((row) => row.id))
     for (const row of scope) {
-      if (row.type !== DATABASE_TYPE || row.lifecycle !== 'live' || !openable.has(row.id)) continue
+      if (row.type !== DATABASE_TYPE || row.lifecycle !== 'live' || !openable.has(row.id) || lineDatabases.has(row.id)) continue
       const table = await publicTableOf(tx, row.id, null, options.window?.v ?? [])
       if (table === null) hidden.add(row.id)
       else inlineDatabases.set(row.id, table)
@@ -193,6 +201,7 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
         table: isDatabase ? await readPublicTableIn(tx, target, options.window ?? {}, options.window?.v ?? []) : null,
         query: options.window ?? {},
         databases: inlineDatabases,
+        lineDatabases,
         wideDatabases,
         files,
         bookmarks,

@@ -18,6 +18,7 @@ import { findContainerById } from './pm-blocks.ts'
 import {
   SLASH_COMMANDS,
   closeSlashMenu,
+  createdTypeOf,
   filterSlashCommands,
   runAiBlockSlashCommand,
   runSlashCommand,
@@ -105,10 +106,26 @@ describe('커맨드 카탈로그', () => {
     assert.equal(filterSlashCommands('표')[0]?.kind, 'table', '/표 는 심플 테이블이 먼저')
   })
 
+  test('★ 데이터베이스 — 전체 페이지(TI-1) — /데이터베이스 바로 뒤 · 별칭으로 찾고 · /db · /page 의 첫 후보는 그대로', () => {
+    const at = SLASH_COMMANDS.findIndex((c) => c.kind === 'database_page')
+    assert.ok(at > 0, '/데이터베이스 — 전체 페이지 가 없다')
+    assert.equal(SLASH_COMMANDS[at - 1]?.kind, 'database')
+    assert.equal(SLASH_COMMANDS[at]?.label, '데이터베이스 — 전체 페이지')
+    assert.equal(filterSlashCommands('전체페이지')[0]?.kind, 'database_page')
+    assert.equal(filterSlashCommands('full page database')[0]?.kind, 'database_page')
+    assert.equal(filterSlashCommands('dbpage')[0]?.kind, 'database_page')
+    assert.equal(filterSlashCommands('데이터')[0]?.kind, 'database', '/데이터베이스 가 먼저')
+    assert.equal(filterSlashCommands('db')[0]?.kind, 'database')
+    assert.equal(filterSlashCommands('page')[0]?.kind, 'page', '/page 의 첫 후보는 하위 페이지')
+    assert.equal(createdTypeOf(SLASH_COMMANDS[at]!), 'database')
+  })
+
   test('★ 연결된 데이터베이스 커맨드(L-2) — 데이터베이스 바로 뒤 · "연결" · "linked" 로 찾는다', () => {
     const at = SLASH_COMMANDS.findIndex((c) => c.kind === 'linked_database')
     assert.ok(at > 0, '/연결된 데이터베이스 가 없다')
-    assert.equal(SLASH_COMMANDS[at - 1]?.kind, 'database')
+    // TI-1: /데이터베이스 — 전체 페이지 가 /데이터베이스 바로 뒤에 끼었다
+    assert.equal(SLASH_COMMANDS[at - 1]?.kind, 'database_page')
+    assert.equal(SLASH_COMMANDS[at - 2]?.kind, 'database')
     assert.equal(filterSlashCommands('연결')[0]?.kind, 'linked_database')
     assert.equal(filterSlashCommands('linked')[0]?.kind, 'linked_database')
     assert.equal(filterSlashCommands('데이터')[0]?.kind, 'database', '/데이터베이스 는 그대로 먼저')

@@ -22,6 +22,7 @@ function maps(): RefLabelMaps {
     icons: new Map(),
     verified: new Set(),
     databases: new Set(),
+    inline: new Map(),
   }
 }
 

@@ -29,8 +29,39 @@ function maps(): RefLabelMaps {
     icons: new Map([[A, smile], [B, star]]),
     verified: new Set(),
     databases: new Set(),
+    inline: new Map(),
   }
 }
+
+// ── 데이터베이스 참조의 모양(TI-1) — 열쇠가 없으면 모른다 ──
+
+test('TI-1 모양이 새로 오면 넣고 true · 같은 값이면 false', () => {
+  const m = maps()
+  assert.equal(m.inline.has(A), false, '처음에는 모른다')
+  assert.equal(mergeRefLabels(m, { titles: { [A]: '표' }, pages: {}, icons: {}, inline: { [A]: true } }), true)
+  assert.equal(m.inline.get(A), true)
+  assert.equal(mergeRefLabels(m, { titles: { [A]: '표' }, pages: {}, icons: {}, inline: { [A]: true } }), false)
+  // 남이 링크 한 줄로 바꿨다 — 새 값이 이긴다
+  assert.equal(mergeRefLabels(m, { titles: { [A]: '표' }, pages: {}, icons: {}, inline: { [A]: false } }), true)
+  assert.equal(m.inline.get(A), false)
+})
+
+test('TI-1 서버가 물은 id 의 모양을 말하지 않으면 모른다로 되돌린다 · 말하지 않은 id 는 건드리지 않는다', () => {
+  const m = maps()
+  m.inline.set(A, true)
+  m.inline.set(B, false)
+  // A 를 물었는데 모양이 없다(볼 수 없게 됐다 · 사라졌다) — 모른다 · B 는 묻지 않았다
+  assert.equal(mergeRefLabels(m, { titles: { [A]: null }, pages: {}, icons: {}, inline: {} }), true)
+  assert.equal(m.inline.has(A), false, '모르면 표를 펴지 않는다')
+  assert.equal(m.inline.get(B), false, '묻지 않은 것은 그대로')
+})
+
+test('TI-1 읽기가 모양을 싣지 않았으면(inline 없음) 건드리지 않는다', () => {
+  const m = maps()
+  m.inline.set(A, true)
+  assert.equal(mergeRefLabels(m, { titles: { [A]: '새 제목' }, pages: {}, icons: { [A]: smile } }), true)
+  assert.equal(m.inline.get(A), true)
+})
 
 test('새 제목 · 새 아이콘이 이긴다', () => {
   const m = maps()

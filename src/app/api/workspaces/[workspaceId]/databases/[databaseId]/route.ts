@@ -7,7 +7,8 @@
  * 데이터베이스는 이름이 두 곳(`block.properties.title` · `database.title_rich`)에 있고
  * 묻는 권한이 다르다(`renameDatabase` 머리말 — 검색 색인의 이름도 거기서 함께 쓴다 · 10p-2).
  *
- * 몸체: `{ name?: string, icon?: 아이콘 | null, fullWidth?: boolean }`(`fullWidth` 는 FW-1 — 본문 안에서 페이지 폭 전체로 · true · false 만) — 하나는 있어야 한다(아이콘은 페이지 라우트와 같은 네 모양 — 이모지 · 올린 이미지 ·
+ * 몸체: `{ name?: string, icon?: 아이콘 | null, fullWidth?: boolean, inline?: boolean }`(`fullWidth` 는 FW-1 — 본문 안에서 페이지 폭 전체로 · true · false 만 ·
+ * `inline` 은 TI-1 — 본문 안에서 펼친 표(true) ↔ 링크 한 줄(false)) — 하나는 있어야 한다(아이콘은 페이지 라우트와 같은 네 모양 — 이모지 · 올린 이미지 ·
  * 이미지 주소 · 커스텀 이모지). 둘 다 오면 아이콘을
  * 먼저 쓰고 이름을 쓴다(각자 트랜잭션 — 화면은 둘을 함께 보내지 않는다). 아이콘의 검사는 명령(`setDatabaseIcon`)이 한다 — 라우트가
  * 먼저 거르지 않는다(페이지 라우트의 같은 검사는 증명하지 못한 방어로 남았다 · 8c-1 반사실 s11).
@@ -15,7 +16,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { renameDatabase, setAvoidWeekends, setDatabaseFullWidth, setDatabaseIcon, setDependencyShiftMode } from '@/lib/database/database'
+import { renameDatabase, setAvoidWeekends, setDatabaseFullWidth, setDatabaseIcon, setDatabaseInline, setDependencyShiftMode } from '@/lib/database/database'
 import { databaseFailureStatus, failureResponse } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/databases/[databaseId]'>
@@ -35,13 +36,14 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     dependencyShiftMode?: unknown
     avoidWeekends?: unknown
     fullWidth?: unknown
+    inline?: unknown
   }
 
   // 종속 관계의 날짜 이동 방식(TL-5) — 이름 · 아이콘과 따로 온다
   if ('dependencyShiftMode' in body) {
     const saved = await setDependencyShiftMode(session.ctx, databaseId, body.dependencyShiftMode)
     if (!saved.ok) return failureResponse(databaseFailureStatus(saved.reason), saved)
-    if (body.name === undefined && !('icon' in body) && !('avoidWeekends' in body) && !('fullWidth' in body)) {
+    if (body.name === undefined && !('icon' in body) && !('avoidWeekends' in body) && !('fullWidth' in body) && !('inline' in body)) {
       return Response.json({ ok: true, database: { id: databaseId, dependencyShiftMode: saved.value } })
     }
   }
@@ -50,7 +52,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   if ('avoidWeekends' in body) {
     const saved = await setAvoidWeekends(session.ctx, databaseId, body.avoidWeekends)
     if (!saved.ok) return failureResponse(databaseFailureStatus(saved.reason), saved)
-    if (body.name === undefined && !('icon' in body) && !('fullWidth' in body)) {
+    if (body.name === undefined && !('icon' in body) && !('fullWidth' in body) && !('inline' in body)) {
       return Response.json({ ok: true, database: { id: databaseId, avoidWeekends: saved.value } })
     }
   }
@@ -59,8 +61,17 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   if ('fullWidth' in body) {
     const saved = await setDatabaseFullWidth(session.ctx, databaseId, body.fullWidth)
     if (!saved.ok) return failureResponse(databaseFailureStatus(saved.reason), saved)
-    if (body.name === undefined && !('icon' in body)) {
+    if (body.name === undefined && !('icon' in body) && !('inline' in body)) {
       return Response.json({ ok: true, database: { id: databaseId, fullWidth: saved.value } })
+    }
+  }
+
+  // 본문 안에서 펼친 표(true) ↔ 링크 한 줄(false)(TI-1) — true · false 만 받는다. 최상위(`not_in_page`) · 연결된 데이터베이스(`linked_only`)는 400
+  if ('inline' in body) {
+    const saved = await setDatabaseInline(session.ctx, databaseId, body.inline)
+    if (!saved.ok) return failureResponse(databaseFailureStatus(saved.reason), saved)
+    if (body.name === undefined && !('icon' in body)) {
+      return Response.json({ ok: true, database: { id: databaseId, inline: saved.value } })
     }
   }
 

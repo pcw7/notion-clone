@@ -17,7 +17,12 @@ import { mergeRefLabels, type RefLabelMaps } from './ref-labels.ts'
 /** 한 번에 묻는 멘션 페이지 수 — 서버의 `MENTION_LABEL_LIMIT`(200)과 같다. */
 export const TREE_LABEL_ASK_LIMIT = 200
 
-type TitlesBody = { readonly pageRefTitles?: Readonly<Record<string, string | null>>; readonly pageIcons?: Readonly<Record<string, PageIcon>> }
+type TitlesBody = {
+  readonly pageRefTitles?: Readonly<Record<string, string | null>>
+  readonly pageIcons?: Readonly<Record<string, PageIcon>>
+  /** 본문 안의 데이터베이스 참조의 모양(TI-1) — true 펼친 표 · false 링크 한 줄 · 열쇠가 없으면 모른다. */
+  readonly databaseInline?: Readonly<Record<string, boolean>>
+}
 type MentionBody = {
   readonly pages?: Readonly<Record<string, string | null>>
   readonly pageIcons?: Readonly<Record<string, PageIcon>>
@@ -48,7 +53,9 @@ export async function refreshTreeLabels(
   ])
   let changed = false
   if (titles?.pageRefTitles) {
-    if (mergeRefLabels(maps, { titles: titles.pageRefTitles, pages: {}, icons: titles.pageIcons ?? {} })) changed = true
+    // 모양(TI-1)이 바뀌면 — 남이 펼친 표 ↔ 링크 한 줄로 바꿨다 — 같은 신호 · 같은 읽기로 이 화면도 바뀐다
+    const incoming = { titles: titles.pageRefTitles, pages: {}, icons: titles.pageIcons ?? {}, ...(titles.databaseInline === undefined ? {} : { inline: titles.databaseInline }) }
+    if (mergeRefLabels(maps, incoming)) changed = true
   }
   if (mentions?.pages) {
     const incoming = { titles: {}, pages: mentions.pages, icons: mentions.pageIcons ?? {}, verified: mentions.pageVerified, databases: mentions.databases }

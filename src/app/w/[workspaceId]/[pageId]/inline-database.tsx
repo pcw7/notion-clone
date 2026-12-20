@@ -462,6 +462,8 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   const hasBundle = ready !== null
   const fullWidth = widthNow ?? ready?.bundle.fullWidth ?? false
   const canSetWidth = ready !== null && ready.bundle.canSetFullWidth && !suggesting
+  // 페이지로 바꾸기(TI-1) — 같은 사람 · 같은 잠금에 연결된 데이터베이스가 아닐 때(`canSetInline`). 바꾸는 길은 호스트 밖이다(편집기가 부른다 · 노드 뷰가 바뀐다)
+  const canSetPage = ready !== null && ready.bundle.canSetInline && !suggesting
   /**
    * 전체 폭을 바꾼다 — 바꾼 사람의 화면은 곧바로 따라가고(낙관적), 저장에 실패하면 되돌리고 한 줄로 말한다. 저장이 끝나면 지금 선 묶음에 새 값을 써 두고(다시 읽는
    * 답이 늦어도 되돌아 보이지 않게) 묶음을 다시 읽어 맞춘다. 남의 화면은 다시 들 때 읽는다(이름 · 아이콘 · 잠금이 바뀔 때와 같은 길).
@@ -491,8 +493,8 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
     [id, put, read, workspaceId],
   )
   useLayoutEffect(() => {
-    host.wide(id, hasBundle ? { on: fullWidth, scoped: peekPageId !== null, set: canSetWidth ? (on) => void setWidth(on) : null } : null)
-  }, [canSetWidth, fullWidth, hasBundle, host, id, peekPageId, setWidth])
+    host.wide(id, hasBundle ? { on: fullWidth, scoped: peekPageId !== null, set: canSetWidth ? (on) => void setWidth(on) : null, page: canSetPage } : null)
+  }, [canSetPage, canSetWidth, fullWidth, hasBundle, host, id, peekPageId, setWidth])
   useLayoutEffect(() => () => host.wide(id, null), [host, id])
 
   if (ready === null) return null

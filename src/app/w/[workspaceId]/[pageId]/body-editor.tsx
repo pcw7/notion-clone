@@ -482,6 +482,7 @@ export function BodyEditor({
   initialPageRefTitles,
   initialMentionLabels,
   initialPageIcons,
+  initialDatabaseInline,
   breadcrumb,
   ai = AI_OFF,
   template = false,
@@ -505,6 +506,11 @@ export function BodyEditor({
   initialMentionLabels: MentionLabelMap
   /** 하위 페이지 참조 · 멘션이 그릴 아이콘(8c-2) — 두 맵과 같은 권한 필터를 지났다(볼 수 있고 아이콘이 있는 것만). 노드에는 없다. */
   initialPageIcons: Readonly<Record<string, PageIcon>>
+  /**
+   * 본문 안의 데이터베이스 참조의 모양(TI-1) — true 펼친 표 · false 링크 한 줄. 같은 권한 필터를 지났다(볼 수 있는 데이터베이스만). **열쇠가 없으면 모른다** —
+   * 모르면 표를 펴지 않고 이름 줄만 그린다(표가 잠깐 펼쳐졌다 접히지 않게).
+   */
+  initialDatabaseInline: Readonly<Record<string, boolean>>
   /** 이 페이지의 경로 — 머리의 breadcrumb 과 같은 줄(`block/breadcrumb.ts`). breadcrumb 블록이 그린다(8b-2). */
   breadcrumb: BreadcrumbTrail
   /** AI 에게 묻기의 입구(AI-2) — 서버가 그릴 때의 상태(`aiEntryFor`). `ready` 면 빈 줄의 안내 · 스페이스, 아니면 `/ai` 가 까닭을 말한다. */
@@ -587,6 +593,8 @@ export function BodyEditor({
   const mentionDatabasesRef = useRef<Set<string>>(new Set(Object.keys(initialMentionLabels.databases ?? {})))
   /** 하위 페이지 참조 · 멘션의 아이콘 — 문서에 없다(8c-2). 두 맵을 다시 읽을 때 함께 고친다(`mergePageIcons`). */
   const pageIconsRef = useRef<Map<string, PageIcon>>(new Map(Object.entries(initialPageIcons)))
+  /** 본문 안의 데이터베이스 참조의 모양(TI-1) — 문서에 없다(attr 을 늘리지 않는다 · `database.is_inline`). 열쇠가 없으면 모른다 = 이름 줄만. */
+  const databaseInlineRef = useRef<Map<string, boolean>>(new Map(Object.entries(initialDatabaseInline)))
   /**
    * 서버가 다시 그려 새 맵이 오면(다른 사람의 이름 · 아이콘 바꾸기 뒤의 refresh · ST-2) 맵에 합치고 노드 뷰만 다시 그린다.
    * 문서를 바꾸지 않는다 — 트랜잭션 없음 · 실행 취소 기록에 들지 않는다 · Y.Doc 에 쓰지 않는다. 값이 같으면 아무것도 하지 않는다.
@@ -601,6 +609,7 @@ export function BodyEditor({
       icons: pageIconsRef.current,
       verified: pageVerifiedRef.current,
       databases: mentionDatabasesRef.current,
+      inline: databaseInlineRef.current,
     }),
     [],
   )
@@ -616,11 +625,12 @@ export function BodyEditor({
         icons: initialPageIcons,
         verified: initialMentionLabels.pageVerified,
         databases: initialMentionLabels.databases,
+        inline: initialDatabaseInline,
       },
     )
     if (!changed) return
     redrawNodeViews()
-  }, [initialPageRefTitles, initialMentionLabels, initialPageIcons, refLabelMaps, redrawNodeViews])
+  }, [initialPageRefTitles, initialMentionLabels, initialPageIcons, initialDatabaseInline, refLabelMaps, redrawNodeViews])
   /**
    * 트리가 바뀌면(`nc:tree-changed` — 다른 사람의 이름 · 아이콘 바꾸기 · ST-4) 화면 전체를 다시 읽지 않고 **이 편집기의 이름 맵만** 이미 있는 이름 맵 API 로 받아
    * 합친다(지연 로드 `tree-labels-refresh.ts`). 겹치면 끝난 뒤 한 번 더. 위의 props 합치기는 그대로다(이동 · 다른 다시 읽기).
@@ -967,8 +977,14 @@ export function BodyEditor({
     try {
       const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/page-ref-titles`)
       if (!res.ok) return
-      const data = (await res.json()) as { pageRefTitles?: Record<string, string | null>; pageIcons?: Record<string, PageIcon> }
+      const data = (await res.json()) as {
+        pageRefTitles?: Record<string, string | null>
+        pageIcons?: Record<string, PageIcon>
+        databaseInline?: Record<string, boolean>
+      }
       pageRefTitlesRef.current = new Map(Object.entries(data.pageRefTitles ?? {}))
+      // 모양(TI-1)도 같이 — 서버가 말한 것만이 아는 것이다(말하지 않은 데이터베이스는 모른다 = 이름 줄만)
+      databaseInlineRef.current = new Map(Object.entries(data.databaseInline ?? {}))
       mergePageIcons(pageIconsRef.current, Object.keys(data.pageRefTitles ?? {}), data.pageIcons)
       redrawNodeViews()
     } catch {
@@ -1458,7 +1474,8 @@ export function BodyEditor({
   const createRef = useCallback(async (
     kind: 'page' | 'database',
     // 연결된 데이터베이스(L-2) — 고르개를 열 때 잡은 자리(`at`)와 붙일 원본. 없으면 지금 캐럿 · 새 데이터베이스
-    options: { readonly at?: string | null; readonly linkedDataSourceId?: string; readonly template?: 'wiki' } = {},
+    // 전체 페이지 데이터베이스(TI-1) — `page: true` 면 처음부터 링크 한 줄로 만들고 만든 뒤 그 데이터베이스 화면으로 간다(하위 페이지를 만들 때와 같이 그 안으로 든다)
+    options: { readonly at?: string | null; readonly linkedDataSourceId?: string; readonly template?: 'wiki'; readonly page?: boolean } = {},
   ) => {
     const label = kind === 'page' ? '하위 페이지' : options.template === 'wiki' ? '위키' : options.linkedDataSourceId === undefined ? '데이터베이스' : '연결된 데이터베이스'
     const view = viewRef.current
@@ -1501,6 +1518,7 @@ export function BodyEditor({
                 ...(at === null ? {} : { at }),
                 ...(options.linkedDataSourceId === undefined ? {} : { linkedDataSourceId: options.linkedDataSourceId }),
                 ...(options.template === undefined ? {} : { template: options.template }),
+                ...(options.page === true ? { inline: false } : {}),
               }),
             })
       const data = await res.json()
@@ -1511,8 +1529,16 @@ export function BodyEditor({
       id = kind === 'page' ? String(data.page.id) : String(data.database.id)
       // 만든 사람은 그 페이지 · 데이터베이스를 볼 수 있다. 참조가 도착하기 전에 맵에 넣어 둔다.
       pageRefTitlesRef.current.set(id, kind === 'page' ? String(data.page.title ?? '') : String(data.database.name ?? ''))
+      // 로컬에서 방금 만든 데이터베이스 참조의 모양도 — 참조가 도착하기 전에 알아야 모르는 것으로 그려지지 않는다(TI-1)
+      if (kind === 'database') databaseInlineRef.current.set(id, data.database.isInline !== false)
     } catch {
       setStatus({ kind: 'error', message: '연결에 실패했습니다.' })
+      return
+    }
+
+    // 전체 페이지 데이터베이스(TI-1) — 만들었으면 그 화면으로 간다. 참조 노드는 서버가 본문에 넣었다(뒤로 오면 링크 한 줄이 서 있다)
+    if (options.page === true) {
+      router.push(`/w/${workspaceId}/db/${id}`)
       return
     }
 
@@ -1534,6 +1560,52 @@ export function BodyEditor({
       await sleep(50)
     }
   }, [workspaceId, pageId, router])
+
+  /**
+   * 본문 안의 데이터베이스를 펼친 표 ↔ 링크 한 줄로 바꾼다(TI-1 · F-04-14) — 서버 설정(`database.is_inline`)이다. 문서(Y.Doc)는 건드리지 않는다 — 같은 `database_ref` 이고
+   * 모양은 이름 맵이 정한다. 성공하면 맵만 고치고 노드 뷰를 다시 그린다(고른 블록 · 포커스는 문서 상태라 그대로다 · 스크롤을 옮기지 않는다). 실패하면 까닭을 말한다 —
+   * 링크 한 줄은 호스트에 붙지 않아 권한을 미리 모르므로 서버의 거부가 까닭을 알리는 길이다.
+   */
+  const changeDatabaseShape = useCallback(
+    async (databaseId: string, inline: boolean) => {
+      try {
+        const res = await fetch(`/api/workspaces/${workspaceId}/databases/${databaseId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ inline }),
+        })
+        if (!res.ok) {
+          const reason = ((await res.json().catch(() => null)) as { error?: string } | null)?.error
+          const message =
+            res.status === 403
+              ? '이 데이터베이스의 모양을 바꿀 권한이 없습니다.'
+              : res.status === 409
+                ? '잠긴 데이터베이스는 모양을 바꿀 수 없습니다. 잠금을 풀고 다시 시도해 주세요.'
+                : reason === 'linked_only'
+                  ? '연결된 데이터베이스는 페이지로 바꿀 수 없습니다.'
+                  : res.status === 404
+                    ? '데이터베이스를 찾지 못했습니다.'
+                    : '모양을 바꾸지 못했습니다.'
+          setStatus({ kind: 'error', message })
+          return
+        }
+        databaseInlineRef.current.set(databaseId, inline)
+        redrawNodeViews()
+      } catch {
+        setStatus({ kind: 'error', message: '연결에 실패했습니다.' })
+      }
+    },
+    [workspaceId, redrawNodeViews],
+  )
+  /** 블록 메뉴가 쥐는 모양의 길(TI-1) — 링크 한 줄은 본문을 고칠 수 있을 때만 선다(제안 모드 · 읽기 전용 · 댓글 권한에는 없다). */
+  const databaseShape = useMemo(
+    () => ({
+      shapeOf: (databaseId: string) => databaseInlineRef.current.get(databaseId),
+      canChangeLine: () => editableRef.current && !suggestingRef.current,
+      set: (databaseId: string, inline: boolean) => void changeDatabaseShape(databaseId, inline),
+    }),
+    [changeDatabaseShape],
+  )
 
   /**
    * 표를 데이터베이스로 바꾸기(TD-1 · F-01-18) — 서버 명령이다. 표를 고친 편집이 서버에 쌓인 뒤에 부른다(서버가 읽는 표가 낡지 않게).
@@ -1731,6 +1803,11 @@ export function BodyEditor({
       }
       if (command.kind === 'wiki') {
         void createRef('database', { template: 'wiki' })
+        return
+      }
+      // 전체 페이지 데이터베이스(TI-1) — 링크 한 줄로 만들고 그 화면으로 간다
+      if (command.kind === 'database_page') {
+        void createRef('database', { page: true })
         return
       }
       // 연결된 데이터베이스(L-2) — 원본을 먼저 고른다
@@ -1973,6 +2050,7 @@ export function BodyEditor({
         }
       },
       pageRefTitle: (id) => pageRefTitlesRef.current.get(id),
+      databaseInline: (id) => databaseInlineRef.current.get(id),
       pageIcon: (id) => pageIconsRef.current.get(id) ?? null,
       pageVerified: (id) => pageVerifiedRef.current.has(id),
       mentionIsDatabase: (id) => mentionDatabasesRef.current.has(id),
@@ -2572,6 +2650,7 @@ export function BodyEditor({
           onCodeMenu={openCodeUi}
           onTableToDatabase={(blockId) => void convertTableToDatabase(blockId)}
           inlineHost={inlineHost}
+          databaseShape={databaseShape}
         />
 
         {/* 표의 손잡이(Phase 2 1d-2) — 행 · 열 넣기 · 지우기 · 끝에 더하기. 읽기 전용이면 그리지 않는다(컴포넌트가 본다). */}
