@@ -10,7 +10,7 @@ import { storedBytesResponse } from './bytes-response.ts'
 import { getFile } from './file.ts'
 import { storageRedirect } from './redirect.ts'
 import { checkRegionBlob } from './region-blob.ts'
-import { DOWNLOAD_PARAM, fileOverrides, fileResponseHeaders } from './serve.ts'
+import { DOWNLOAD_PARAM, fileOverrides, fileResponseHeaders, wantsPdfView } from './serve.ts'
 import { fileStorage } from './storage.ts'
 
 /** `request` — `Range` · `If-Range` 머리와 `?download=1`(늘 내려받기 — AU-1)을 읽는다. 없으면 전체를 그대로 준다. */
@@ -20,7 +20,9 @@ export async function workspaceFileResponse(ctx: SessionContext, fileId: string,
   if (file === null) return new Response(null, { status: 404 })
 
   const download = request !== undefined && new URL(request.url).searchParams.get(DOWNLOAD_PARAM) === '1'
-  const redirect = storageRedirect(file.storageKey, fileOverrides(file, download))
+  // `?view=pdf`(PD-1) — 행이 PDF 일 때만 펼친다. 질의가 없으면 PDF 도 내려받기다
+  const viewPdf = wantsPdfView(request)
+  const redirect = storageRedirect(file.storageKey, fileOverrides(file, download, viewPdf))
   if (redirect !== null) {
     void checkRegionBlob(ctx.workspaceId, fileStorage().kind)
     return redirect
@@ -30,7 +32,7 @@ export async function workspaceFileResponse(ctx: SessionContext, fileId: string,
     file,
     {
       // 받는 이미지 · 비디오 · 오디오는 inline · 그 밖은 내려받기(`application/octet-stream` · attachment — 정본 §3.4 [보강 F-1] ③). nosniff 와 한 쌍이다.
-      ...fileResponseHeaders(file, download),
+      ...fileResponseHeaders(file, download, viewPdf),
       // 같은 id 의 내용은 바뀌지 않는다. `private` — 공용 캐시에는 두지 않는다. (302 에는 이 캐시를 붙이지 않는다 — `redirect.ts`)
       'cache-control': 'private, max-age=31536000, immutable',
     },

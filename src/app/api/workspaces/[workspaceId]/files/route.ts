@@ -55,7 +55,7 @@ export async function POST(
   const kindValue = form.get('kind')
   const kind = kindValue === null ? 'image' : isUploadKind(kindValue) ? kindValue : null
   if (kind === null) {
-    return Response.json({ error: 'invalid_body', message: '`kind` 는 image · file · video · audio 중 하나입니다.' }, { status: 400 })
+    return Response.json({ error: 'invalid_body', message: '`kind` 는 image · file · video · audio · pdf 중 하나입니다.' }, { status: 400 })
   }
 
   const result = await uploadFile(session.ctx, {

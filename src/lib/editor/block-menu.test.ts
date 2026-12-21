@@ -28,7 +28,7 @@ import {
   type MenuItem,
 } from './block-menu.ts'
 import { findContainerById } from './pm-blocks.ts'
-import { swapBookmarkEmbedCommand } from './file-block-commands.ts'
+import { swapBookmarkEmbedCommand, swapFilePdfCommand } from './file-block-commands.ts'
 import type { CommandDeps } from './commands.ts'
 import type { EditorBlock } from './document.ts'
 
@@ -361,6 +361,49 @@ describe('북마크 ↔ 임베드 바꾸기 (EM-3)', () => {
     const state = select(stateOf([withProps(a, 'bookmark', { url: 'http://example.com/x' })]), a)
     assert.equal(item(blockMenuItems(state, deps(), own), 'embed_swap').enabled, true)
     assert.ok(run(state, swapBookmarkEmbedCommand(a, own)) !== null)
+  })
+
+  test('★ 파일 ↔ PDF(PD-1) — 올린 PDF 를 가리키는 파일 블록에만 "PDF로 펼치기" · 블록 id · 출처 · 캡션은 그대로 · 되돌릴 때 높이만 버린다', () => {
+    const a = nextId()
+    const fileId = '22222222-2222-4222-8222-222222222222'
+    const source = { type: 'file', file_id: fileId }
+    const state = select(stateOf([withProps(a, 'file', { source, caption: cap })]), a)
+    // 파일의 MIME 을 모르거나 PDF 가 아니면 항목이 서지 않는다
+    assert.equal(blockMenuItems(state, deps(), own).some((m) => m.id === 'pdf_swap'), false)
+    assert.equal(blockMenuItems(state, deps(), own, null, null, () => false).some((m) => m.id === 'pdf_swap'), false)
+    const menu = item(blockMenuItems(state, deps(), own, null, null, (id) => id === fileId), 'pdf_swap')
+    assert.equal(menu.label, 'PDF로 펼치기')
+    assert.deepEqual(menu.action, { kind: 'pdf_swap', blockId: a })
+    // 명령도 PDF 가 아니면 거절한다
+    assert.ok(run(state, swapFilePdfCommand(a, () => false)) === null)
+    const toPdf = run(state, swapFilePdfCommand(a, (id) => id === fileId))
+    assert.ok(toPdf !== null)
+    const pdf = pmToDoc(toPdf!.doc).blocks[0]!
+    assert.deepEqual([pdf.id, pdf.type, pdf.properties.source, pdf.properties.caption], [a, 'pdf', source, cap])
+
+    // PDF → 파일 카드 — 높이만 버린다
+    const sized = select(stateOf([withProps(a, 'pdf', { source, caption: cap, height: 800 })]), a)
+    const back = item(blockMenuItems(sized, deps(), own), 'pdf_swap')
+    assert.equal(back.label, '파일 카드로 바꾸기')
+    const toFile = run(sized, swapFilePdfCommand(a, () => false))
+    assert.ok(toFile !== null)
+    const file = pmToDoc(toFile!.doc).blocks[0]!
+    assert.deepEqual([file.id, file.type, file.properties.source, file.properties.caption, 'height' in file.properties], [a, 'file', source, cap, false])
+  })
+
+  test('바깥 주소의 파일 블록 · 다른 블록 · 여럿은 "PDF로 펼치기" 가 서지 않는다 · 바깥 주소의 PDF 블록은 파일 카드로 바꿀 수 있다', () => {
+    const [a, b] = [nextId(), nextId()]
+    const external = { type: 'external', url: 'https://example.com/a.pdf' }
+    const ext = select(stateOf([withProps(a, 'file', { source: external })]), a)
+    assert.equal(blockMenuItems(ext, deps(), own, null, null, () => true).some((m) => m.id === 'pdf_swap'), false)
+    assert.ok(run(ext, swapFilePdfCommand(a, () => true)) === null)
+    const para = select(stateOf([blk(a)]), a)
+    assert.equal(blockMenuItems(para, deps(), own, null, null, () => true).some((m) => m.id === 'pdf_swap'), false)
+    const two = select(stateOf([withProps(a, 'pdf', { source: external }), withProps(b, 'pdf', { source: external })]), a, b)
+    assert.equal(blockMenuItems(two, deps(), own).some((m) => m.id === 'pdf_swap'), false)
+    const extPdf = select(stateOf([withProps(a, 'pdf', { source: external })]), a)
+    assert.equal(item(blockMenuItems(extPdf, deps(), own), 'pdf_swap').enabled, true)
+    assert.ok(run(extPdf, swapFilePdfCommand(a, () => false)) !== null)
   })
 
   test('북마크 · 임베드 하나가 아니면 꺼진다', () => {

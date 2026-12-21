@@ -9,11 +9,11 @@
  *   · 하위 페이지 참조 → `child_page {title}` · 인라인 데이터베이스 → `child_database {title}`(볼 수 없으면 빈 제목 — 자리는 이미 보인다)
  *   · 올린 파일은 노션처럼 `{type:'file', file:{url, expiry_time}}` — 1시간 사는 서명 주소(`links.fileUrl` · API-7 · 정본 ⑪). 그 값을 그대로
  *     다시 보내면 같은 파일이다(우리 서명이 맞을 때만 — `ownFileId` · 만료는 보지 않는다) · 옛 모양 `file_upload {id}` 도 받는다
- *   · 노션에 자리가 없는 우리 값(이미지의 대체 텍스트 · 폭 · 정렬, 임베드의 높이, 코드의 줄바꿈)은 싣지 않는다 — 고치기는 그 값을 남긴다
+ *   · 노션에 자리가 없는 우리 값(이미지의 대체 텍스트 · 폭 · 정렬, 임베드 · PDF 의 높이, 코드의 줄바꿈)은 싣지 않는다 — 고치기는 그 값을 남긴다
  *
  * 받기 — 노션의 요청 모양을 우리 블록으로. **엄격하게** — 틀리면 그 자리를 영어로 말한다(`body.children[0].paragraph.rich_text …`).
  *   · 한 배열 100개 · 한 요청 1000개 · 중첩 2단 · 글 조각 2000자(노션의 상한 · 정본 ④)
- *   · 우리에게 없는 타입(`link_to_page` · `pdf` …)은 그 이름을 말하고 거부한다 · `child_page` 는 노션처럼 `POST /v1/pages` 로
+ *   · 우리에게 없는 타입(`link_to_page` · `template` …)은 그 이름을 말하고 거부한다 · `child_page` 는 노션처럼 `POST /v1/pages` 로
  *   · `synced_block` 은 만들기만 받는다(SB-5 · 정본 ⑳ [SB-5 고침] ⓓ — `parseSyncedBlock`) · 고치기는 400
  *   · 구조는 앱의 규칙 그대로(레지스트리 `parentTypes` · `childTypes` · `excludedChildTypes`) — 컬럼 목록은 컬럼 둘 이상 · 컬럼마다 블록 하나
  *     이상 · 컬럼 바로 안에 컬럼 목록 없음 · 표의 행은 표 안에만 · 셀 수는 `table_width`
@@ -50,19 +50,19 @@ export const API_MAX_NESTING = 2
 export const WRITABLE_BLOCK_TYPES = [
   'paragraph', 'heading_1', 'heading_2', 'heading_3', 'bulleted_list_item', 'numbered_list_item', 'to_do', 'toggle', 'quote', 'callout',
   'code', 'divider', 'equation', 'table_of_contents', 'breadcrumb', 'column_list', 'column', 'table', 'table_row',
-  'image', 'video', 'audio', 'file', 'bookmark', 'embed',
+  'image', 'video', 'audio', 'pdf', 'file', 'bookmark', 'embed',
 ] as const satisfies readonly BlockType[]
 type WritableType = (typeof WRITABLE_BLOCK_TYPES)[number]
 const WRITABLE: ReadonlySet<string> = new Set(WRITABLE_BLOCK_TYPES)
 
 /** 노션에는 있지만 만들 수 없는 타입 — 이름을 말하고 거부한다. 모르는 이름은 "블록 타입이 아니다". */
 export const UNWRITABLE_BLOCK_TYPES = [
-  'child_page', 'child_database', 'link_to_page', 'synced_block', 'template', 'link_preview', 'pdf', 'button', 'meeting_notes',
+  'child_page', 'child_database', 'link_to_page', 'synced_block', 'template', 'link_preview', 'button', 'meeting_notes',
   'transcription', 'tab', 'unsupported', 'ai_block',
 ] as const
 const UNWRITABLE: ReadonlySet<string> = new Set(UNWRITABLE_BLOCK_TYPES)
 
-const MEDIA_TYPES: ReadonlySet<string> = new Set(['image', 'video', 'audio', 'file'])
+const MEDIA_TYPES: ReadonlySet<string> = new Set(['image', 'video', 'audio', 'pdf', 'file'])
 const TEXT_TYPES: ReadonlySet<string> = new Set(['paragraph', 'bulleted_list_item', 'numbered_list_item', 'toggle', 'quote'])
 const HEADING_TYPES: ReadonlySet<string> = new Set(['heading_1', 'heading_2', 'heading_3'])
 
@@ -173,6 +173,7 @@ export function blockContentToApi(block: EditorBlock, read: BlockReadContext): A
     case 'image':
     case 'video':
     case 'audio':
+    case 'pdf':
     case 'file': {
       const source = readImageSource(props)
       if (source === null) return make('unsupported', {}, false)
@@ -245,7 +246,7 @@ export function apiBlockObject(
 // ── 받기 ──────────────────────────────────────────────────────────────
 
 /** 받은 블록이 가리키는 올린 파일 — 이 워크스페이스의 것인지 DB 가 본다(API 업로드 세션이면 그 상태도 — `upload-claim.ts`). */
-export type UploadRef = { readonly id: string; readonly blockType: 'image' | 'video' | 'audio' | 'file'; readonly path: string }
+export type UploadRef = { readonly id: string; readonly blockType: 'image' | 'video' | 'audio' | 'pdf' | 'file'; readonly path: string }
 
 /** 받은 동기화 블록 사본이 가리키는 원본(SB-5) — 살아 있는 원본이고 읽을 수 있는지는 DB 가 본다(`syncedRefIssueIn`). */
 export type SyncedRef = { readonly id: string; readonly path: string }
@@ -300,6 +301,7 @@ const PAYLOAD_KEYS: Readonly<Record<WritableType, readonly string[]>> = {
   image: ['type', 'external', 'file_upload', 'file', 'caption'],
   video: ['type', 'external', 'file_upload', 'file', 'caption'],
   audio: ['type', 'external', 'file_upload', 'file', 'caption'],
+  pdf: ['type', 'external', 'file_upload', 'file', 'caption'],
   file: ['type', 'external', 'file_upload', 'file', 'caption', 'name'],
   bookmark: ['url', 'caption'],
   embed: ['url', 'caption'],
@@ -463,6 +465,7 @@ function contentOf(type: WritableType, payload: Obj, p: string, state: ParseStat
       case 'image':
       case 'video':
       case 'audio':
+      case 'pdf':
       case 'file': {
         const kind = payload.type ?? (has('external') ? 'external' : has('file_upload') ? 'file_upload' : has('file') ? 'file' : undefined)
         // 출처는 하나 — 고른 종류 밖의 출처 키는 받지 않는다

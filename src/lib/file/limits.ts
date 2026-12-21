@@ -54,10 +54,28 @@ export type UploadRejection =
  * 올리는 쪽이 말하는 쓰임(F-1a · 정본 §3.4 [보강 F-1] ②) — `image` 는 받는 4종만 · `file` 은 MIME 을 제한하지 않는다(서빙이 내려받기로만
  * 연다 · `serve.ts`). 크기 · 이름 한도는 둘이 같다.
  */
-export type UploadKind = 'image' | 'file' | 'video' | 'audio'
+export type UploadKind = 'image' | 'file' | 'video' | 'audio' | 'pdf'
 
 export function isUploadKind(value: unknown): value is UploadKind {
-  return value === 'image' || value === 'file' || value === 'video' || value === 'audio'
+  return value === 'image' || value === 'file' || value === 'video' || value === 'audio' || value === 'pdf'
+}
+
+/** PDF(PD-1 · 정본 §3.4 [보강 PD-1] ②) — 저장하는 이름은 이것 하나뿐이고 **머리 바이트 `%PDF-` 로 가린 것**이다. */
+export const PDF_MIME = 'application/pdf'
+
+export function isPdfMime(mime: string): boolean {
+  return mime === PDF_MIME
+}
+
+/** 같은 형식을 다르게 부르는 이름(받을 때만 · 저장은 `application/pdf`) — 빈 MIME 은 바이트에 맡긴다. */
+export function isPdfDeclared(declared: string): boolean {
+  const mime = declared.split(';')[0].trim().toLowerCase()
+  return mime === PDF_MIME || mime === 'application/x-pdf'
+}
+
+/** 바이트의 머리가 `%PDF-` 인가(PD-1) — HTML 을 `application/pdf` 라고 속여 올린 것을 거른다. */
+export function sniffPdf(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d
 }
 
 /** 받는 비디오(F-2 · 정본 §3.4 [보강 F-2] ②) — 머리 바이트로 가린다(`sniffVideoMime`). */
@@ -126,6 +144,8 @@ export function validateUpload(
   if (kind === 'video' && !isVideoMime(input.mime)) return 'unsupported_type'
   // 오디오(AU-1)는 이름이 여럿이고 아예 비기도 한다(운영체제가 확장자를 모를 때) — 빈 것은 바이트에 맡긴다(`storedMimeOf`)
   if (kind === 'audio' && input.mime.trim() !== '' && audioMimeOf(input.mime) === null) return 'unsupported_type'
+  // PDF(PD-1)도 같다 — 빈 MIME 은 바이트(`%PDF-`)에 맡긴다
+  if (kind === 'pdf' && input.mime.trim() !== '' && !isPdfDeclared(input.mime)) return 'unsupported_type'
   if (input.size <= 0) return 'empty_file'
   if (input.size > MAX_UPLOAD_BYTES) return 'too_large'
   if (input.originalName !== null && Buffer.byteLength(input.originalName, 'utf8') > MAX_FILENAME_BYTES) {
@@ -205,6 +225,9 @@ export function storedMimeOf(kind: UploadKind, declared: string, bytes: Uint8Arr
   if (kind === 'image') return declared
   if (kind === 'video') return sniffVideoMime(bytes)
   if (kind === 'audio') return sniffAudioMime(bytes)
+  if (kind === 'pdf') return sniffPdf(bytes) ? PDF_MIME : null
+  // 파일 길의 PDF 도 바이트로 확인한다(PD-1) — 맞지 않으면 octet-stream(`?view=pdf` 가 와도 펼치지 않는다)
+  if (isPdfDeclared(declared)) return sniffPdf(bytes) ? PDF_MIME : OCTET_STREAM
   if (isAllowedMime(declared)) return sniffImageMime(bytes) === declared ? declared : OCTET_STREAM
   if (isVideoMime(declared)) return sniffVideoMime(bytes) ?? OCTET_STREAM
   if (audioMimeOf(declared) !== null) return sniffAudioMime(bytes) ?? OCTET_STREAM

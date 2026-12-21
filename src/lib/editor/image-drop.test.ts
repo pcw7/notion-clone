@@ -225,9 +225,9 @@ describe('올릴 파일 큐 — 에디터마다 따로', () => {
 })
 // ── 파일 블록(F-1b · 정본 §3.4 [보강 F-1] ⑧) — 이미지가 아니면 파일 블록 ──────────────
 describe('classifyFiles — 이미지가 아니면 파일 블록 · 거절은 없다', () => {
-  test('★ 차례를 지키며 가른다 — PNG 는 image · PDF · SVG · 빈 MIME 은 file', () => {
+  test('★ 차례를 지키며 가른다 — PNG 는 image · SVG · 빈 MIME 은 file · PDF 는 PD-1 부터 pdf 블록(전에는 file)', () => {
     const files = [png(), other('a.pdf', 'application/pdf'), other('b.svg', 'image/svg+xml'), other('c', ''), png('d.png')]
-    assert.deepEqual(classifyFiles(files).map((d) => d.type), ['image', 'file', 'file', 'file', 'image'])
+    assert.deepEqual(classifyFiles(files).map((d) => d.type), ['image', 'pdf', 'file', 'file', 'image'])
     assert.deepEqual(classifyFiles(files).map((d) => d.file.name), ['a.png', 'a.pdf', 'b.svg', 'c', 'd.png'])
   })
 
@@ -299,6 +299,23 @@ describe('오디오 — 드롭 가르기 · 빈 블록 (AU-1 · 정본 [보강 A
     assert.ok(next)
     const blocks = pmToDoc(next.doc).blocks
     assert.deepEqual(blocks.map((b) => b.type), ['paragraph', 'audio', 'file'])
+    assert.deepEqual([blocks[1].id, blocks[1].title, blocks[1].properties], [ids[0], [], {}])
+  })
+})
+
+describe('PDF — 드롭 가르기 · 빈 블록 (PD-1 · 정본 [보강 PD-1] ③)', () => {
+  test('★ MIME 이 application/pdf 면 PDF 블록(전에는 파일 블록) · 이름만 .pdf 인 빈 MIME · 다른 MIME 은 파일 그대로', () => {
+    const files = [other('a.pdf', 'application/pdf'), other('b.pdf', ''), other('c.pdf', 'application/x-pdf'), other('d.txt', 'text/plain'), other('e.mp3', 'audio/mpeg'), png()]
+    assert.deepEqual(classifyFiles(files).map((d) => d.type), ['pdf', 'file', 'file', 'file', 'audio', 'image'])
+  })
+
+  test('PDF 블록도 차례대로 넣는다 · 글이 없는 원자다', () => {
+    const a = nextId()
+    const ids = [nextId(), nextId()]
+    const next = run(caretIn(stateOf([blk(a, 'paragraph', '글')]), a), insertAtomBlocksCommand([{ id: ids[0], type: 'pdf' }, { id: ids[1], type: 'file' }], deps()))
+    assert.ok(next)
+    const blocks = pmToDoc(next.doc).blocks
+    assert.deepEqual(blocks.map((b) => b.type), ['paragraph', 'pdf', 'file'])
     assert.deepEqual([blocks[1].id, blocks[1].title, blocks[1].properties], [ids[0], [], {}])
   })
 })

@@ -11,7 +11,7 @@
  * 오류 글은 영어(노션의 말투) — 부르는 쪽이 `body failed validation: ` 을 붙인다.
  */
 
-import { audioMimeOf, isAllowedMime, isVideoMime, MAX_FILENAME_BYTES, MAX_UPLOAD_BYTES, OCTET_STREAM, sniffAudioMime, sniffImageMime, sniffVideoMime } from '../file/limits.ts'
+import { audioMimeOf, isAllowedMime, isPdfDeclared, isVideoMime, MAX_FILENAME_BYTES, MAX_UPLOAD_BYTES, OCTET_STREAM, sniffAudioMime, sniffImageMime, sniffPdf, sniffVideoMime } from '../file/limits.ts'
 import { shownValue } from './v1-protocol.ts'
 
 /** 붙지 않은 업로드의 수명 — 노션의 1시간. */
@@ -175,5 +175,7 @@ export function contentMismatch(mime: string, bytes: Uint8Array): boolean {
   // 오디오는 같은 형식의 다른 이름(`audio/mp3` · `audio/x-wav` …)도 같은 것으로 본다(AU-1)
   const audio = audioMimeOf(mime)
   if (audio !== null) return sniffAudioMime(bytes) !== audio
+  // PDF(PD-1) — `%PDF-` 로 시작하지 않는 것은 PDF 가 아니다(HTML 을 PDF 라고 속인 것을 400 으로 거른다)
+  if (isPdfDeclared(mime)) return !sniffPdf(bytes)
   return false
 }

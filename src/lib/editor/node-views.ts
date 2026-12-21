@@ -30,8 +30,9 @@ import { buttonNodeView, type ButtonViewDeps } from './button-view.ts'
 import { BUTTON_TYPE } from '../block/button.ts'
 import { inlineEquationNodeView, type InlineEquationViewDeps } from './inline-equation-view.ts'
 import { imageNodeView, type ImageViewDeps } from './image-view.ts'
-import { audioNodeView, bookmarkNodeView, fileNodeView, videoNodeView } from './lazy-block-views.ts'
+import { audioNodeView, bookmarkNodeView, fileNodeView, pdfNodeView, videoNodeView } from './lazy-block-views.ts'
 import type { AudioViewDeps } from './audio-view.ts'
+import type { PdfViewDeps } from './pdf-view.ts'
 import type { BookmarkViewDeps } from './bookmark-view.ts'
 import type { FileViewDeps } from './file-view.ts'
 import type { VideoViewDeps } from './video-view.ts'
@@ -52,7 +53,7 @@ import { selectBlockAt, syncedBlockNodeView, type SyncedBlockViewDeps } from './
 import type { InlineDatabaseHost } from './inline-database-host.ts'
 import { atomLinkClick } from '../nav/link-click.ts'
 
-export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & AudioViewDeps & BookmarkViewDeps & EmbedViewDeps & CodeViewDeps & TocViewDeps & BreadcrumbViewDeps & EquationViewDeps & InlineEquationViewDeps & ButtonViewDeps & CalloutViewDeps & AiBlockViewDeps & SyncedBlockViewDeps & DateMentionViewDeps & {
+export type NodeViewDeps = ImageViewDeps & FileViewDeps & VideoViewDeps & AudioViewDeps & PdfViewDeps & BookmarkViewDeps & EmbedViewDeps & CodeViewDeps & TocViewDeps & BreadcrumbViewDeps & EquationViewDeps & InlineEquationViewDeps & ButtonViewDeps & CalloutViewDeps & AiBlockViewDeps & SyncedBlockViewDeps & DateMentionViewDeps & {
   isCollapsed: (blockId: string) => boolean
   toggleCollapsed: (blockId: string) => void
   /** 하위 페이지로 이동. */
@@ -663,6 +664,7 @@ export function createNodeViews(deps: NodeViewDeps): Record<
     video: (node, view, getPos) => videoNodeView(node, view, getPos, deps),
     // 오디오(AU-1) — 이름 · 플레이어 · 교체 · 캡션
     audio: (node, view, getPos) => audioNodeView(node, view, getPos, deps),
+    pdf: (node, view, getPos) => pdfNodeView(node, view, getPos, deps),
     // 북마크(F-3) — 주소 입력 · 카드 · 캡션
     bookmark: (node, view, getPos) => bookmarkNodeView(node, view, getPos, deps),
     // 임베드(EM-1) — 주소 입력 · iframe · 캡션

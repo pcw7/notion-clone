@@ -50,7 +50,9 @@ import {
 import type { CommandDeps } from '@/lib/editor/commands'
 import { editTableCommand } from '@/lib/editor/table'
 import { ownHostsOf } from '@/lib/block/embed-origin'
-import { swapBookmarkEmbedCommand } from '@/lib/editor/file-block-commands'
+import { pdfSwapOf, swapBookmarkEmbedCommand, swapFilePdfCommand } from '@/lib/editor/file-block-commands'
+import { fileMetaOfResponse } from '@/lib/editor/file-meta'
+import { isPdfMime } from '@/lib/file/limits'
 import { rememberColor } from '@/lib/editor/last-color'
 import { syncedOriginalsIn, wrapInSyncedBlockCommand } from '@/lib/editor/synced-block'
 
@@ -93,7 +95,7 @@ function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): D
 
 export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, inlineHost, databaseShape }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
-  const [items] = useState(() =>
+  const buildItems = (pdfFiles: ReadonlySet<string>): MenuItem[] =>
     blockMenuItems(
       view.state,
       deps,
@@ -108,8 +110,28 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
               canChange: (id, current) => (current ? inlineHost?.wideOf(id)?.page === true : databaseShape.canChangeLine()),
             },
       ),
-    ),
-  )
+      (fileId) => pdfFiles.has(fileId),
+    )
+  const [items, setItems] = useState(() => buildItems(new Set()))
+  // 파일 블록 하나를 골랐으면 그 파일이 PDF 인지 묻는다(PD-1) — 맞으면 "PDF로 펼치기" 가 선다(파일 카드의 MIME 은 블록에 없다)
+  useEffect(() => {
+    const sel = view.state.selection
+    if (!isBlockSelection(sel) || sel.blockIds.length !== 1) return
+    const swap = pdfSwapOf(view.state, sel.blockIds[0])
+    if (swap === null || swap.from !== 'file' || swap.fileId === null) return
+    const fileId = swap.fileId
+    const controller = new AbortController()
+    fetch(`/api/workspaces/${workspaceId}/files/${fileId}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        const meta = fileMetaOfResponse(body)
+        if (meta !== null && isPdfMime(meta.mime)) setItems(buildItems(new Set([fileId])))
+      })
+      .catch(() => {})
+    return () => controller.abort()
+    // 여는 순간의 선택으로 한 번만 — 메뉴가 열려 있는 동안 문서는 바뀌지 않는다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [cursor, setCursor] = useState<MenuCursor>(() => ({ index: firstEnabled(items), sub: null }))
   // 마우스를 올린 상위 항목의 하위 메뉴는 포커스를 옮기지 않고 보여만 준다.
   const [peek, setPeek] = useState<number | null>(null)
@@ -189,6 +211,10 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
         break
       case 'embed_swap':
         swapBookmarkEmbedCommand(action.blockId, ownHostsOf([window.location.origin]))(view.state, dispatch)
+        break
+      case 'pdf_swap':
+        // 메뉴가 서 있다는 것이 "올린 PDF" 라는 뜻이다(서기 전에 MIME 을 물었다) — 되돌릴 때는 높이만 버린다
+        swapFilePdfCommand(action.blockId, () => true)(view.state, dispatch)
         break
       // 동기화 블록(SB-1 · SB-4) — 감싸기 · 해제는 그 블록의 머리 단추가 한다(원본은 모두 해제 ⑫ⓑ · 사본은 중첩 편집기의 내용으로 ⑫ⓐ)
       case 'synced_wrap':

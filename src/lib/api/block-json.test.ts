@@ -111,6 +111,7 @@ function everyType(): EditorBlock[] {
     block('image', { properties: { source: { type: 'file', file_id: FILE } } }),
     block('video', { properties: { source: { type: 'external', url: 'https://example.com/v.mp4' } } }),
     block('audio', { properties: { source: { type: 'file', file_id: FILE }, caption: [textRun('녹음')] } }),
+    block('pdf', { properties: { source: { type: 'file', file_id: FILE }, caption: [textRun('보고서')] } }),
     block('file', { properties: { source: { type: 'external', url: 'https://example.com/doc.pdf' }, caption: [textRun('문서')] } }),
     block('file', { properties: { source: { type: 'file', file_id: FILE } } }),
     block('bookmark', { properties: { url: 'https://example.com', caption: [textRun('북마크')] } }),
@@ -130,7 +131,7 @@ test('★ 왕복 — 받는 타입 전부가 우리 → 노션 → 우리로 같
   // 올린 파일은 DB 가 이 워크스페이스의 것인지 본다
   assert.deepEqual(
     parsed.uploads.map((u) => [u.id, u.blockType]),
-    [[FILE, 'image'], [FILE, 'audio'], [FILE, 'file']],
+    [[FILE, 'image'], [FILE, 'audio'], [FILE, 'pdf'], [FILE, 'file']],
   )
 })
 
@@ -138,7 +139,7 @@ test('★ 읽기 — 노션의 모양 · 기본값', () => {
   const ours = everyType()
   const read = readContext(ours)
   const api = (b: EditorBlock) => blockContentToApi(b, read)
-  const [p, h1, , , , todo, , , fire, plainCallout, code, plainCode, divider, equation, toc, , columns, table, image, uploaded, , audio, file, uploadedFile] = ours.map(api)
+  const [p, h1, , , , todo, , , fire, plainCallout, code, plainCode, divider, equation, toc, , columns, table, image, uploaded, , audio, pdf, file, uploadedFile] = ours.map(api)
   assert.equal(p.type, 'paragraph')
   assert.equal(p.payload.color, 'blue_background')
   assert.equal(p.hasChildren, true)
@@ -165,6 +166,10 @@ test('★ 읽기 — 노션의 모양 · 기본값', () => {
   )
   assert.deepEqual([audio.type, audio.payload.type, audio.payload.file, 'name' in audio.payload], ['audio', 'file', links.fileUrl(FILE), false], '오디오는 노션처럼 이름 없이(AU-1)')
   assert.equal(blockContentToApi(block('audio'), read).type, 'unsupported', '출처 없는 오디오')
+  assert.deepEqual([pdf.type, pdf.payload.type, pdf.payload.file, 'name' in pdf.payload], ['pdf', 'file', links.fileUrl(FILE), false], 'PDF 는 노션처럼 이름 없이(PD-1)')
+  assert.equal(blockContentToApi(block('pdf'), read).type, 'unsupported', '출처 없는 PDF')
+  // 높이는 노션에 자리가 없어 싣지 않는다 — 읽어도 새 키가 없다
+  assert.equal('height' in blockContentToApi(block('pdf', { properties: { source: { type: 'file', file_id: FILE }, height: 700 } }), read).payload, false)
   assert.equal(file.payload.name, 'doc.pdf', '바깥 주소의 이름은 주소에서')
   assert.equal(uploadedFile.payload.name, '보고서.pdf', '올린 파일의 이름은 파일 행에서')
   const row = blockContentToApi(ours[17].children![0], read)
@@ -203,7 +208,12 @@ const p = (text = 'a', extra: Record<string, unknown> = {}) => ({ type: 'paragra
 
 test('★ 받기의 거부 — 우리에게 없는 타입은 그 이름을 말한다 · child_page 는 POST /v1/pages 로', () => {
   reject([{ type: 'link_to_page', link_to_page: { page_id: PAGE } }], /body\.children\[0\]\.type "link_to_page" is not supported/)
-  reject([{ type: 'pdf', pdf: { external: { url: 'https://x.test/a.pdf' } } }], /body\.children\[0\]\.type "pdf" is not supported/)
+  reject([{ type: 'template', template: {} }], /body\.children\[0\]\.type "template" is not supported/)
+  // PDF 는 받는다(PD-1) — 이름 키는 파일 블록의 것이다 · 높이 키는 노션에 없다
+  reject([{ type: 'pdf', pdf: { external: { url: 'https://x.test/a.pdf' }, name: 'a' } }], /pdf\.name should be not present/)
+  reject([{ type: 'pdf', pdf: { external: { url: 'https://x.test/a.pdf' }, height: 700 } }], /pdf\.height should be not present/)
+  reject([{ type: 'pdf', pdf: { external: { url: 'javascript:alert(1)' } } }], /pdf\.external\.url should be an http or https URL/)
+  reject([{ type: 'pdf', pdf: {} }], /pdf\.external should be defined/)
   // 오디오는 받는다(AU-1) — 이름 키는 파일 블록의 것이다
   reject([{ type: 'audio', audio: { external: { url: 'https://x.test/a.mp3' }, name: 'a' } }], /audio\.name should be not present/)
   reject([{ type: 'audio', audio: { external: { url: 'javascript:alert(1)' } } }], /audio\.external\.url should be an http or https URL/)

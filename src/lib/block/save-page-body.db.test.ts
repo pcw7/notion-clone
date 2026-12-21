@@ -113,7 +113,7 @@ describe('savePageBody — 왕복', () => {
     const pageId = await newPage()
     const exotic: EditorBlock = {
       id: randomUUID(),
-      type: 'pdf' as BlockType,
+      type: 'meeting_notes' as BlockType,
       title: [],
       properties: { url: 'https://example.com/a.pdf' },
     }
@@ -123,7 +123,7 @@ describe('savePageBody — 왕복', () => {
     const back = loaded?.doc.blocks[0]
 
     assert.equal(back?.type, 'unsupported')
-    assert.equal(back?.properties?.original_type, 'pdf')
+    assert.equal(back?.properties?.original_type, 'meeting_notes')
     assert.deepEqual(back?.properties?.original_properties, { url: 'https://example.com/a.pdf' })
   })
 })

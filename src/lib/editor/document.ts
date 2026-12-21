@@ -58,6 +58,7 @@ import {
 import { IMAGE_TYPE, validateImageFormat, validateImageProperties } from '../block/image.ts'
 import { FILE_TYPE, validateFileProperties } from '../block/file-block.ts'
 import { AUDIO_TYPE, validateAudioProperties } from '../block/audio-block.ts'
+import { PDF_TYPE, validatePdfProperties } from '../block/pdf-block.ts'
 import { VIDEO_TYPE, validateVideoProperties } from '../block/video-block.ts'
 import { BOOKMARK_TYPE, validateBookmarkProperties } from '../block/bookmark-block.ts'
 import { EMBED_TYPE, validateEmbedProperties } from '../block/embed-block.ts'
@@ -206,6 +207,10 @@ export function validateDoc(doc: EditorDoc): DocIssue[] {
       // 오디오(AU-1) — 출처는 `<audio src>` 에(정본 §3.4 [보강 AU-1] ①)
       if (block.type === AUDIO_TYPE) {
         issues.push(...validateAudioProperties(block.properties, `${p}.properties`))
+      }
+      // PDF(PD-1) — 출처는 `<iframe src>` · 링크에 · 높이는 임베드와 같은 범위(정본 §3.4 [보강 PD-1] ③)
+      if (block.type === PDF_TYPE) {
+        issues.push(...validatePdfProperties(block.properties, `${p}.properties`))
       }
       // 북마크(F-3) — 주소는 화면의 `<a href>` 에 그대로 들어간다(정본 §3.4 [보강 F-3] ④)
       if (block.type === BOOKMARK_TYPE) {

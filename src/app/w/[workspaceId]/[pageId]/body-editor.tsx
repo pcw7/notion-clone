@@ -118,10 +118,12 @@ import {
   bookmarkCaptionInfo,
   embedCaptionInfo,
   fileCaptionInfo,
+  pdfCaptionInfo,
   setAudioCaptionCommand,
   setBookmarkCaptionCommand,
   setEmbedCaptionCommand,
   setFileCaptionCommand,
+  setPdfCaptionCommand,
   setVideoCaptionCommand,
   videoCaptionInfo,
 } from '@/lib/editor/file-block-commands'
@@ -264,6 +266,7 @@ const BLOCK_CAPTIONS = {
   file_caption: { label: '파일 캡션', info: fileCaptionInfo, save: setFileCaptionCommand, anchor: '.blk-file-card', shown: '.blk-file-caption' },
   video_caption: { label: '비디오 캡션', info: videoCaptionInfo, save: setVideoCaptionCommand, anchor: '.blk-video-frame', shown: '.blk-video-caption' },
   audio_caption: { label: '오디오 캡션', info: audioCaptionInfo, save: setAudioCaptionCommand, anchor: '.blk-audio-player', shown: '.blk-audio-caption' },
+  pdf_caption: { label: 'PDF 캡션', info: pdfCaptionInfo, save: setPdfCaptionCommand, anchor: '.blk-pdf-stage', shown: '.blk-pdf-caption' },
   bookmark_caption: { label: '북마크 캡션', info: bookmarkCaptionInfo, save: setBookmarkCaptionCommand, anchor: '.blk-bookmark-card', shown: '.blk-bookmark-caption' },
   embed_caption: { label: '임베드 캡션', info: embedCaptionInfo, save: setEmbedCaptionCommand, anchor: '.blk-embed-stage', shown: '.blk-embed-caption' },
 } as const
@@ -1951,6 +1954,8 @@ export function BodyEditor({
       uploadVideo: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'video'),
       // 오디오(AU-1) — kind=audio(서버가 mp3 · m4a · wav · ogg · flac 의 머리 바이트로 가린다)
       uploadAudio: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'audio'),
+      // PDF(PD-1) — kind=pdf(서버가 `%PDF-` 머리 바이트로 가린다)
+      uploadPdf: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'pdf'),
       fileMeta: fileMetaSource(async (fileId) => {
         const res = await fetch(`/api/workspaces/${workspaceId}/files/${fileId}`)
         return res.ok ? fileMetaOfResponse(await res.json()) : null
@@ -2039,6 +2044,7 @@ export function BodyEditor({
       openFileCaption: (id) => openCodeUi('file_caption', id),
       openVideoCaption: (id) => openCodeUi('video_caption', id),
       openAudioCaption: (id) => openCodeUi('audio_caption', id),
+      openPdfCaption: (id) => openCodeUi('pdf_caption', id),
       openBookmarkCaption: (id) => openCodeUi('bookmark_caption', id),
       openEmbedCaption: (id) => openCodeUi('embed_caption', id),
       // 접속자 표시(AW-1) — 내 자리가 바뀌면 싣는다(같은 자리면 보내지 않는다 · 연결 전이면 붙을 때 싣는다)

@@ -113,6 +113,13 @@ describe('커맨드 카탈로그', () => {
     }
   })
 
+  test('PDF(PD-1) — /PDF · /pdf · /피디에프 모두 첫 후보가 PDF 블록이다', () => {
+    for (const query of ['PDF', 'pdf', '피디에프']) {
+      const [top] = filterSlashCommands(query)
+      assert.ok(top?.kind === 'block' && top.id === 'pdf', query)
+    }
+  })
+
   test('★ 데이터베이스 — 전체 페이지(TI-1) — /데이터베이스 바로 뒤 · 별칭으로 찾고 · /db · /page 의 첫 후보는 그대로', () => {
     const at = SLASH_COMMANDS.findIndex((c) => c.kind === 'database_page')
     assert.ok(at > 0, '/데이터베이스 — 전체 페이지 가 없다')

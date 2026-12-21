@@ -17,6 +17,8 @@ import { imageAltText, readCaption, readImageLayout, readImageSource } from '@/l
 import { FILE_TYPE, fileDisplayName, formatFileSize, readFileSource } from '@/lib/block/file-block'
 import { VIDEO_TYPE, readVideoSource } from '@/lib/block/video-block'
 import { AUDIO_TYPE, readAudioSource } from '@/lib/block/audio-block'
+import { PDF_TYPE, readPdfHeight, readPdfSource } from '@/lib/block/pdf-block'
+import { PublicPdf } from './public-pdf'
 import { BOOKMARK_TYPE, bookmarkCacheUrl, bookmarkHost, bookmarkTitle, readBookmarkUrl } from '@/lib/block/bookmark-block'
 import { EMBED_TYPE } from '@/lib/block/embed-block'
 import { PublicEmbed } from './public-embed'
@@ -73,7 +75,7 @@ export function titleText(runs: readonly RichTextRun[] | undefined): string {
 }
 
 /** 공개 파일의 주소 — 블록 id 로 연다(파일 id 로 열지 않는다 · 정본 [보강] 공개 화면 ⑨). */
-export function publicFileHref(view: Pick<PublicPageView, 'token'>, blockId: string, kind: 'image' | 'icon' | 'file' | 'video' | 'audio' | 'cover'): string {
+export function publicFileHref(view: Pick<PublicPageView, 'token'>, blockId: string, kind: 'image' | 'icon' | 'file' | 'video' | 'audio' | 'pdf' | 'cover'): string {
   return `/p/${view.token}/blocks/${blockId}/${kind}`
 }
 
@@ -432,6 +434,29 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
         <figure className="pub-block pub-audio" data-testid="public-audio">
           <span className="pub-audio-name" title={name}>{name}</span>
           <audio src={source.kind === 'file' ? publicFileHref(view, block.id, 'audio') : source.url} controls preload="metadata" aria-label={`오디오 ${name}`} />
+          {caption !== '' && <figcaption>{caption}</figcaption>}
+        </figure>
+      )
+    }
+    case PDF_TYPE: {
+      // PDF(PD-1 · 정본 §3.4 [보강 PD-1] ①) — 올린 파일(이 워크스페이스의 것 — 메타가 없으면 그리지 않는다)만 틀로 펼치고, 바깥 주소는 카드(주소 · 새 탭에서 열기)다.
+      const source = readPdfSource(props)
+      if (source === null) return null
+      const meta = source.kind === 'file' ? view.files.get(source.fileId) : undefined
+      if (source.kind === 'file' && meta === undefined) return null
+      const name = meta?.name ?? fileDisplayName(source, null)
+      const caption = readCaption(props).trim()
+      const base = source.kind === 'file' ? publicFileHref(view, block.id, 'pdf') : source.url
+      return (
+        <figure className="pub-block pub-pdf" data-testid="public-pdf" data-source={source.kind}>
+          <PublicPdf
+            name={name}
+            size={meta === undefined ? '' : formatFileSize(meta.sizeBytes)}
+            frameSrc={source.kind === 'file' ? `${base}?view=pdf` : null}
+            openHref={source.kind === 'file' ? `${base}?view=pdf` : base}
+            downloadHref={source.kind === 'file' ? base : null}
+            height={readPdfHeight(props)}
+          />
           {caption !== '' && <figcaption>{caption}</figcaption>}
         </figure>
       )

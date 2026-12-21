@@ -43,6 +43,7 @@ import { readImageSource } from '../block/image.ts'
 import { FILE_TYPE } from '../block/file-block.ts'
 import { VIDEO_TYPE } from '../block/video-block.ts'
 import { AUDIO_TYPE } from '../block/audio-block.ts'
+import { PDF_TYPE } from '../block/pdf-block.ts'
 import { BOOKMARK_TYPE, bookmarkCacheUrl, readBookmarkUrl } from '../block/bookmark-block.ts'
 import { readLinkPreviews } from '../link-preview/link-preview.ts'
 import { plainTitleOf, readTitle } from '../block/page.ts'
@@ -663,7 +664,7 @@ async function readFiles(tx: Tx, ctx: SessionContext, blocks: readonly BlockRow[
   const ids = new Set<string>()
   for (const block of blocks) {
     // 이미지 · 파일 블록(F-1a) — 출처의 모양이 같다
-    if (block.type !== 'image' && block.type !== FILE_TYPE && block.type !== VIDEO_TYPE && block.type !== AUDIO_TYPE) continue
+    if (block.type !== 'image' && block.type !== FILE_TYPE && block.type !== VIDEO_TYPE && block.type !== AUDIO_TYPE && block.type !== PDF_TYPE) continue
     const source = readImageSource(block.properties)
     if (source?.kind === 'file') ids.add(source.fileId)
   }
