@@ -128,6 +128,8 @@ const RENDER_TAG: Readonly<Record<BodyBlockType, string>> = {
   video: 'figure',
   // 오디오(AU-1) — 노드 뷰가 그린다(`audio-view.ts`).
   audio: 'figure',
+  // PDF(PD-1) — 틀(iframe)은 노드 뷰가 그린다(`pdf-view.ts`).
+  pdf: 'figure',
   // 북마크(F-3) — 카드는 노드 뷰가 그린다(`bookmark-view.ts`).
   bookmark: 'figure',
   // 임베드(EM-1) — iframe 은 노드 뷰가 그린다(`embed-view.ts`).

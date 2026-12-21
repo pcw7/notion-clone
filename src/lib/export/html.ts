@@ -30,6 +30,7 @@ import { EQUATION_TYPE, equationDisplayLines } from '../block/equation.ts'
 import { FILE_TYPE } from '../block/file-block.ts'
 import { VIDEO_TYPE } from '../block/video-block.ts'
 import { AUDIO_TYPE } from '../block/audio-block.ts'
+import { PDF_TYPE } from '../block/pdf-block.ts'
 import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
 import { EMBED_TYPE } from '../block/embed-block.ts'
 import { TOC_TYPE, headingsOfBlocks, tocEntries, type TocEntry } from '../block/toc.ts'
@@ -362,7 +363,8 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
     // 비디오(F-2) · 오디오(AU-1)는 마크다운처럼 파일과 같은 링크다
     case FILE_TYPE:
     case VIDEO_TYPE:
-    case AUDIO_TYPE: {
+    case AUDIO_TYPE:
+    case PDF_TYPE: {
       const file = resolveFileBlock(block, links, losses)
       if (file.kind === 'none') return ''
       if (file.kind === 'omitted') return file.note ?? ''

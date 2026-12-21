@@ -102,9 +102,20 @@ describe('validateDoc', () => {
     assert.ok(audio({}, [block('paragraph', '자식')]).length > 0)
   })
 
+  test('PDF(PD-1) — 출처 · 캡션 · 높이(임베드와 같은 범위) · 자식은 받지 않는다', () => {
+    const pdf = (properties: Record<string, unknown>, children: EditorBlock[] = []) =>
+      validateDoc({ blocks: [{ id: id(), type: 'pdf', title: [], properties, children }] })
+    assert.deepEqual(pdf({}), [])
+    assert.deepEqual(pdf({ source: { type: 'external', url: 'https://example.com/a.pdf' }, caption: [textRun('보고서')], height: 700 }), [])
+    assert.deepEqual(pdf({ source: { type: 'file', file_id: id() } }), [])
+    assert.ok(pdf({ source: { type: 'external', url: 'javascript:alert(1)' } }).length > 0)
+    for (const height of [119, 1601, 300.5, '400']) assert.ok(pdf({ height }).length > 0, String(height))
+    assert.ok(pdf({}, [block('paragraph', '자식')]).length > 0)
+  })
+
   test('모르는 타입은 오류가 아니다 — unsupported 로 보존한다', () => {
     const issues = validateDoc({
-      blocks: [{ id: id(), type: 'pdf' as BlockType, title: [] }],
+      blocks: [{ id: id(), type: 'meeting_notes' as BlockType, title: [] }],
     })
     assert.deepEqual(issues, [])
   })
@@ -159,8 +170,8 @@ describe('rowsToDoc', () => {
   test('모르는 타입의 행은 unsupported 로 읽는다', () => {
     const pageId = id()
     const doc = rowsToDoc(pageId, [
-      // 비디오는 F-2 · 오디오는 AU-1 에서 섰다 — PDF 는 아직 없다
-      row({ id: id(), parent_id: pageId, order_key: 'a0', type: 'pdf' }),
+      // 비디오는 F-2 · 오디오는 AU-1 · PDF 는 PD-1 에서 섰다 — 회의록 블록은 아직 없다
+      row({ id: id(), parent_id: pageId, order_key: 'a0', type: 'meeting_notes' }),
     ])
     assert.equal(doc.blocks[0].type, UNSUPPORTED_TYPE)
   })
@@ -230,11 +241,11 @@ describe('projectDocument', () => {
     const pageId = id()
     const original = { some: 'payload', nested: { a: 1 } }
     const { blocks } = projectDocument(pageId, [], {
-      blocks: [{ id: id(), type: 'pdf' as BlockType, title: [], properties: original }],
+      blocks: [{ id: id(), type: 'meeting_notes' as BlockType, title: [], properties: original }],
     })
 
     assert.equal(blocks[0].type, UNSUPPORTED_TYPE)
-    assert.equal(blocks[0].properties.original_type, 'pdf')
+    assert.equal(blocks[0].properties.original_type, 'meeting_notes')
     assert.deepEqual(blocks[0].properties.original_properties, original)
   })
 

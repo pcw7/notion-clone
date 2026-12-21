@@ -36,6 +36,8 @@ import { blockIdOf } from './attr-read.ts'
 import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
 import { CODE_TYPE } from '../block/code.ts'
 import { EMBED_TYPE } from '../block/embed-block.ts'
+import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
+import { PDF_TYPE } from '../block/pdf-block.ts'
 import { COLUMN_HEADER_KEY, ROW_HEADER_KEY } from '../block/table.ts'
 import { normalizeFormat, type BlockFormat, type BodyBlockType } from '../block/types.ts'
 import { COLORS, type Color } from '../contracts/rich-text.ts'
@@ -92,6 +94,8 @@ export type BlockMenuAction =
   | { readonly kind: 'code_copy' }
   // 북마크 ↔ 임베드(EM-3) — 타입만 바뀐다.
   | { readonly kind: 'embed_swap'; readonly blockId: string }
+  // 파일 ↔ PDF(PD-1) — 타입만 바뀐다. 파일 블록이 올린 PDF 를 가리킬 때 "PDF로 펼치기" · PDF 블록이면 "파일 카드로 바꾸기".
+  | { readonly kind: 'pdf_swap'; readonly blockId: string }
   // 심플 테이블(Phase 2 1d-2 · F-01-18) — 머리 줄 · 머리 열 · 행 · 열. 블록 메뉴의 '표' 와 셀 위 손잡이 메뉴가 같은 동작이다.
   | { readonly kind: 'table_edit'; readonly blockId: string; readonly change: TableEdit }
   // 표를 데이터베이스로(TD-1) — 서버 명령이다(편집기 안의 편집이 아니다 · 되돌리기로 돌아가지 않는다). 부르는 쪽이 서버에 쌓인 뒤 요청한다.
@@ -175,6 +179,8 @@ export function blockMenuItems(
   ownHosts: readonly string[] = [],
   wide: DatabaseWideMenu | null = null,
   dbShape: DatabaseShapeMenu | null = null,
+  /** 이 파일 id 가 올린 PDF 인가(PD-1) — 메뉴를 여는 쪽이 파일의 MIME 을 읽어 답한다. 모르면 false(항목이 서지 않는다). */
+  isPdfFile: (fileId: string) => boolean = () => false,
 ): MenuItem[] {
   const blocks = selectedBlocks(state)
   const sel = state.selection
@@ -253,6 +259,17 @@ export function blockMenuItems(
     action: { kind: 'embed_swap', blockId: only?.id ?? '' },
   }
 
+  // 파일 ↔ PDF(PD-1) — **서지 않을 때가 있다**: 올린 PDF 를 가리키는 파일 블록 하나 · 또는 PDF 블록 하나를 골랐을 때만(다른 형식의 파일에 "PDF로 펼치기" 를 꺼진 채로 두면 못 하는 것을 약속한다)
+  const pdfSwap: MenuItem[] = []
+  if (only !== null && only.type === PDF_TYPE) {
+    pdfSwap.push({ id: 'pdf_swap', label: '파일 카드로 바꾸기', enabled: true, action: { kind: 'pdf_swap', blockId: only.id } })
+  } else if (only !== null && only.type === FILE_TYPE) {
+    const source = readFileSource(only.content.attrs.props)
+    if (source?.kind === 'file' && isPdfFile(source.fileId)) {
+      pdfSwap.push({ id: 'pdf_swap', label: 'PDF로 펼치기', enabled: true, action: { kind: 'pdf_swap', blockId: only.id } })
+    }
+  }
+
   // 동기화 해제(SB-1 · SB-4 · ⑫) — 동기화 블록 하나를 골랐을 때(원본은 모두 해제 · 사본은 그 사본만 — 머리의 단추가 정한다). 자리는 늘 있다.
   const synced = only !== null && only.type === SYNCED_BLOCK_TYPE ? only : null
   const unsync: MenuItem = { id: 'synced_unsync', label: '동기화 해제', enabled: synced !== null, action: { kind: 'synced_unsync', blockId: synced?.id ?? '' } }
@@ -269,6 +286,7 @@ export function blockMenuItems(
     { id: 'code', label: '코드', enabled: allCode, children: code },
     { id: 'table', label: '표', enabled: shape !== null, children: table },
     embedSwap,
+    ...pdfSwap,
     unsync,
     // 전체 폭(FW-1) — 다른 자리 항목과 달리 **서지 않을 때가 있다**: 본문 안의 데이터베이스 하나를 골랐고 이 사람이 바꿀 수 있을 때(권한 · 잠금 · 제안 모드를 지나)만.
     // 바꿀 수 없는 사람에게 꺼진 항목을 보이는 것은 "있는데 못 쓴다"는 거짓 약속이다(페이지 메뉴의 "전체 폭"도 고칠 수 있는 사람에게만 선다).

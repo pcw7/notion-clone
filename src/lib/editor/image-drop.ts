@@ -43,7 +43,7 @@ import { Plugin, PluginKey, type Command } from '@tiptap/pm/state'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 
-import { audioMimeOf, isAllowedMime, isVideoMime } from '../file/limits.ts'
+import { audioMimeOf, isAllowedMime, isPdfMime, isVideoMime } from '../file/limits.ts'
 import { specOf } from '../block/types.ts'
 import { containerFor, newBlockId } from './pm-adapter.ts'
 import { blockTypeOf, containerAt, findContainerById } from './pm-blocks.ts'
@@ -58,11 +58,13 @@ export const imageDropPluginKey = new PluginKey('imageDrop')
 export type DroppedFile = { readonly file: File; readonly type: AtomUploadType }
 
 /** 떨어진 파일이 될 원자 블록의 타입 — 이미지 · 비디오(F-2) · 오디오(AU-1) · 그 밖은 파일. */
-export type AtomUploadType = 'image' | 'video' | 'audio' | 'file'
+export type AtomUploadType = 'image' | 'video' | 'audio' | 'pdf' | 'file'
 
 function atomTypeOf(mime: string): AtomUploadType {
   if (isAllowedMime(mime)) return 'image'
   if (isVideoMime(mime)) return 'video'
+  // PDF(PD-1) — MIME 이 `application/pdf` 인 것만. 이름이 `.pdf` 인데 MIME 이 빈 파일은 전과 같이 파일 블록이다(서버는 `%PDF-` 로 가린다)
+  if (isPdfMime(mime)) return 'pdf'
   // 오디오는 브라우저마다 이름이 다르다(`audio/x-m4a` · `audio/x-wav` …)
   return audioMimeOf(mime) !== null ? 'audio' : 'file'
 }

@@ -45,6 +45,7 @@ function offlineEditorDeps(workspaceId: string): EditorDeps {
     uploadFile: async () => ({ ok: false, message: OFFLINE_UPLOAD }),
     uploadVideo: async () => ({ ok: false, message: OFFLINE_UPLOAD }),
     uploadAudio: async () => ({ ok: false, message: OFFLINE_UPLOAD }),
+    uploadPdf: async () => ({ ok: false, message: OFFLINE_UPLOAD }),
   }
 }
 

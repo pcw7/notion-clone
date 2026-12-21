@@ -54,7 +54,7 @@ export function fileDownloadPath(workspaceId: string, fileId: string): string {
 }
 
 export type SourceViewSpec = {
-  readonly name: 'file' | 'video' | 'audio'
+  readonly name: 'file' | 'video' | 'audio' | 'pdf'
   /** 블록 타입 — 쓰기 직전에 그 자리가 아직 이 블록인지 본다. */
   readonly type: string
   readonly label: string

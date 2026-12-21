@@ -66,6 +66,7 @@ export const REJECTION_MESSAGE: Readonly<Record<UploadRejection, string>> = {
 /** 형식 거절은 올리는 길마다 받는 것이 다르다 — 서버 라우트도 이 함수를 쓴다. */
 export function rejectionMessageOf(reason: UploadRejection, kind: UploadKind): string {
   if (reason === 'unsupported_type' && kind === 'video') return 'MP4 · WEBM 비디오만 올릴 수 있습니다.'
+  if (reason === 'unsupported_type' && kind === 'pdf') return 'PDF 파일만 올릴 수 있습니다.'
   if (reason === 'unsupported_type' && kind === 'audio') return 'MP3 · M4A · WAV · OGG · FLAC 오디오만 올릴 수 있습니다.'
   return REJECTION_MESSAGE[reason]
 }

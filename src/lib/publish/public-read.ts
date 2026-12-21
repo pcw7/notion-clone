@@ -23,6 +23,7 @@ import { codeCaptionRuns } from '../block/code.ts'
 import { DATABASE_TYPE, PAGE_TYPE, isRefType } from '../block/types.ts'
 import { FILE_TYPE, fileDisplayName, readFileSource } from '../block/file-block.ts'
 import { AUDIO_TYPE } from '../block/audio-block.ts'
+import { PDF_TYPE } from '../block/pdf-block.ts'
 import { BOOKMARK_TYPE, bookmarkCacheUrl, readBookmarkUrl } from '../block/bookmark-block.ts'
 import { readLinkPreviews, type LinkPreview } from '../link-preview/link-preview.ts'
 import { customEmojiIdOfRun, mentionTarget, type RichTextRun } from '../contracts/rich-text.ts'
@@ -326,7 +327,7 @@ async function publicFilesIn(tx: Tx, workspaceId: string, doc: EditorDoc): Promi
   const ids = new Set<string>()
   const walk = (blocks: readonly EditorBlock[]): void => {
     for (const block of blocks) {
-      if (block.type === FILE_TYPE || block.type === AUDIO_TYPE) {
+      if (block.type === FILE_TYPE || block.type === AUDIO_TYPE || block.type === PDF_TYPE) {
         const source = readFileSource(block.properties)
         if (source?.kind === 'file') ids.add(source.fileId)
       }

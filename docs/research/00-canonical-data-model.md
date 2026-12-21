@@ -2985,7 +2985,9 @@ CREATE INDEX ix_block_synced_copies ON block (workspace_id, (properties ->> 'syn
 > **`content-type: application/octet-stream` · `content-disposition: attachment; filename*=UTF-8''<이름>`**(RFC 6266 · 5987 · 이름은
 > percent-encoding · `nosniff` 그대로). 01 F-01-15 가 *"별도 도메인에서 서빙(XSS 격리) · `Content-Disposition: attachment`"* 둘을 들었는데 별도 도메인이
 > 없으니 **같은 출처에서 HTML · SVG 가 렌더되는 길을 아예 두지 않는다** — 받은 MIME 이 `text/html` 이어도 내려받기다. 비디오(F-2)가 inline 목록을 넓힐
-> 때도 매직 바이트로 가린 것만 넣는다.
+> 때도 매직 바이트로 가린 것만 넣는다. **[PD-1 정정]** 단 하나의 예외 — PDF: 질의 `?view=pdf` 가 있고 **그 행의 MIME 이 `application/pdf`** 일 때만
+> `content-type: application/pdf` · `content-disposition: inline; filename*=…` · `nosniff` · `Content-Security-Policy: frame-ancestors 'self'` 로 준다
+> (내려받기가 기본인 것은 그대로다 — 질의가 없거나 다른 MIME 이면 위와 같다 · §3.4 [보강 PD-1] ②).
 >
 > ④ **참조 수 — 같은 장부.** `countFileReferences` 는 블록 타입을 보지 않고 `properties.source` 만 보므로 파일 블록도 투영 · 버전 · 영구 삭제의 같은
 > 장부에 저절로 든다(FS1). 같은 `file_id` 를 이미지 블록과 파일 블록이 함께 가리키면 참조는 둘이다.
@@ -3161,7 +3163,7 @@ CREATE INDEX ix_block_synced_copies ON block (workspace_id, (properties ->> 'syn
 **[보강 AU-1] 오디오 블록 — `type='audio'` · 올린 소리 다섯 형식 또는 바깥 직접 주소 · 서빙이 부분 요청(Range)을 받는다** ⟨AU-1 · 01 F-01-15 P2 *"audio"* · F-12-09 / 마이그레이션 없음⟩
 
 > 비디오 블록([보강 F-2])과 같은 저장 모양에 **줄 폭을 채우는 플레이어 하나**로 그린다. 스포티파이 같은 서비스는 임베드다([보강 EM-1]) — 여기서는
-> **직접 파일 주소**만이다. PDF 블록(`pdf`)은 다음 조각이고 그때까지 모르는 타입이다.
+> **직접 파일 주소**만이다. PDF 블록(`pdf`)은 PD-1 이 더했다([보강 PD-1]).
 >
 > ① **저장 모양** — `block.type = 'audio'` · `properties.source`(이미지 · 파일 · 비디오와 같다 — `{type:'file', file_id}` · `{type:'external', url}` http/https) ·
 > `properties.caption`. **폭 · 정렬은 없다** — `normalizeFormat` 의 폭 · 정렬 규칙은 이미지 · 비디오만이다. 이름은 블록에 적지 않는다(`file.original_name` · 바깥
@@ -3200,6 +3202,44 @@ CREATE INDEX ix_block_synced_copies ON block (workspace_id, (properties ->> 'syn
 > 내보내기는 `[이름](경로)` 링크와 첨부 폴더(확장자는 MIME 의 것) · HTML · 인쇄는 이름 링크 · 공개 API 는 노션의 `audio`(읽기 · 쓰기 · 고치기 — `name` 은 없다 ·
 > 올린 파일은 다섯 형식만 · 다르게 말한 바이트는 400) · 참조 수 · 복제 · 템플릿 · 동기화 사본 · 버전 보기는 타입을 보지 않는 같은 길 · 오프라인은 올리기만 막힌다 · AI 에
 > 넘기는 글은 링크 한 줄(파일의 내용은 싣지 않는다).
+
+**[보강 PD-1] PDF 블록 — `type='pdf'` · 브라우저의 PDF 뷰어를 iframe 으로 · 뷰어가 없거나 바깥 주소면 카드 · 서빙은 `?view=pdf` 일 때만 inline** ⟨PD-1 · 01 F-01-15 P2 *"pdf"* / 마이그레이션 없음⟩
+
+> ① **보여주는 길** — 새 의존성 없이 브라우저가 내장한 PDF 뷰어를 `<iframe>` 에 띄운다. 이 앱이 올린 파일(`source.type='file'`)이고 `navigator.pdfViewerEnabled === true` 일 때만 틀
+> (`…/files/{id}/content?view=pdf` · `loading="lazy"` — 화면에 들어올 때 싣는다 · `referrerpolicy="no-referrer"`)이고, 그 밖에는 **카드**다: 이름 · 크기 · "새 탭에서 열기" ·
+> (올린 파일이면) "내려받기" · 이유 한 줄. **바깥 주소의 PDF 는 뷰어가 있어도 펼치지 않는다** — 남의 주소를 우리 화면 안에서 띄우지 않는다(주소와 "새 탭에서 열기" 만).
+> **우리 파일 iframe 에는 `sandbox` 를 걸지 않는다 — 걸 수 없다.** 브라우저의 PDF 뷰어는 `sandbox` 가 걸린 프레임에서 뜨지 않는다. 추측이 아니라 실제로 걸어 본 것이다: e2e 가
+> `allow-scripts allow-same-origin`(그리고 `+allow-popups allow-downloads`)을 건 iframe 에 같은 PDF 를 띄웠더니 헤드리스 Chrome 이 차단 화면을 그렸고 `contentDocument` 는 PDF 문서
+> (`application/pdf`)가 아니었다(`contentType` 이 비었다). 그래서 샌드박스 대신 **서빙 쪽에서 막는다**(② — 바이트가 PDF 일 때만 PDF 로 나간다).
+>
+> ② **서빙** — 본문 길(`/files/{id}/content` · R2 의 302 도 같은 덮어쓰기)에 질의 `?view=pdf` 가 붙고 **행의 mime 이 `application/pdf` 일 때만** `content-type: application/pdf` +
+> `content-disposition: inline; filename*=…` + `x-content-type-options: nosniff` + `content-security-policy: frame-ancestors 'self'`(남의 사이트가 이 파일을 iframe 으로 끼우지
+> 못하게 — 사용자 지정 도메인이 없으므로 공개 화면도 같은 출처다 · 사이트 전체의 CSP 는 없다). 그 밖은 전과 같다:
+>
+> | 경우 | content-type | content-disposition | CSP |
+> |---|---|---|---|
+> | `?view=pdf` + 행 mime `application/pdf` | `application/pdf` | `inline` | `frame-ancestors 'self'` |
+> | 질의 없음(주소로 직접 열기) · `?download=1` | `application/octet-stream` | `attachment` | 없음 |
+> | 행 mime 이 `application/pdf` 가 아닌데 `?view=pdf` | 전과 같음 | 전과 같음(일반 파일은 `attachment`) | 없음 |
+> | 공개 `…/blocks/{id}/pdf` | `?view=pdf` 만 위와 같음 | 질의 없음은 `attachment` | 같음 |
+> | 공개 파일 블록(`…/file`) | 질의가 있어도 octet-stream | `attachment` | 없음 |
+>
+> 올리기: `kind='pdf'` 는 **본문 첫 5바이트 `%PDF-`** 로 가려 아니면 415("PDF 파일만 올릴 수 있습니다.") — 행에는 `application/pdf` 만 적는다(말한 mime 이 `application/x-pdf` 여도).
+> `kind='file'` 로 올린 "PDF" 는 머리가 `%PDF-` 일 때만 `application/pdf`, 아니면 `application/octet-stream`. **확인 없이 mime 만 `application/pdf` 로 적힌 옛 행**(PD-1 앞의 파일 길은
+> 말한 mime 을 그대로 적었다 — 바이트는 HTML · JS)은 `?view=pdf` 로 열어도 HTML 로 렌더되지 않는다는 것을 실제 헤드리스 Chrome 으로 확인했다(e2e: 새 탭 · iframe · `<script src>` 세 길 —
+> 문서의 `contentType` 이 `application/pdf` 로 남고 문서의 스크립트는 돌지 않았다. 다른 브라우저에서는 확인하지 않았다).
+>
+> ③ **저장 · 편집기** — `{ type:'pdf', properties:{ source:{type:'file',file_id}|{type:'external',url}, caption?, height? } }`. **높이는 임베드의 EM-3 키 그대로 `properties.height`**(120~1600 정수 ·
+> 기본 `min(600px, 70vh)`)다 — 파일 · 이미지의 `format` 이 아니다. 폭 · 정렬은 없다(줄 폭을 다 쓴다). `pdf-view.ts`(첫 번들 밖). 머리 줄(아이콘 · 이름 · 크기 · 새 탭 · 내려받기)이
+> 블록을 고르는 손잡이 · 끄는 동안(`data-dragging`)에는 iframe 의 `pointer-events:none`(틀이 끌기를 삼키지 않게) · **주소가 같으면 iframe 을 다시 만들지도 떼지도 않는다**(원격 편집 · 캡션에 다시 싣지
+> 않는다 — e2e 가 load 횟수로 지킨다) · 높이 손잡이는 임베드와 같다(끄는 동안은 화면만, 놓을 때 한 번 저장 · 방향키 ±20 · Shift ±100). `/PDF` `/pdf` `/피디에프`. 드롭 · 붙여넣기는 **MIME 이
+> `application/pdf` 면 PDF 블록**. **파일 ↔ PDF**: 블록 메뉴 "PDF로 펼치기"(올린 PDF 를 가리키는 파일 블록에서만) · "파일 카드로 바꾸기" — 같은 블록 id · 출처 · 캡션을 두고 타입만 바꾼다(높이는
+> 파일 블록에 없어 파일로 갈 때 뺀다). 참조 수는 타입을 보지 않고 `properties.source` 를 세므로 늘 1.
+>
+> ④ **그 밖의 길** — 공개 화면: `/p/{token}/blocks/{id}/pdf`(종류 ↔ 타입이 맞을 때만 — 파일 블록은 늘 내려받기)와 본문의 이름 · 틀 · 캡션(뷰어가 없는 브라우저는 이름 · 새 탭 · 내려받기) ·
+> 내보내기는 `[이름](경로)` 링크와 첨부 폴더 · HTML · 인쇄는 이름 링크 · 공개 API 는 노션의 `pdf`(`external` · `file_upload` · `file` — 읽기 · 쓰기 · 고치기 · 올린 파일은 머리가 `%PDF-` 가 아니면 400) ·
+> 복제 · 템플릿 · 동기화 사본 · 버전 보기 · 검색은 타입을 보지 않는 같은 길(코드를 읽어 확인했다 — 개별 시험은 하지 않았다) · 오프라인은 올리기만 막힌다 · AI 가 대화에서 페이지의 파일을 읽는 길
+> (`chat-page-files`)은 블록 타입을 묻지 않는 쿼리라 PDF 블록의 파일도 닿는다(코드를 읽어 확인했다 — 따로 시험하지는 않았다).
 
 
 **[보강] 편집기 메뉴의 접근성 — 편집기 루트가 열린 목록과 지금 항목을 가리킨다** ⟨플랫폼 잔여 10d-3 · F-12-13 / 마이그레이션 없음⟩
@@ -3704,7 +3744,7 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > ⑦ **[API-3] 블록에서 노션과 다르게 둔 것** — 읽기는 Y.Doc 의 원문(제안 마크 밖 · 투영이 밀린 참여자 편집도 보인다) · 쓰기는 본문 세션
 > 하나(경로 ② · 출처 `api` · 열린 편집기에 곧바로 간다) · **지운 본문 블록은 되살릴 수 없다**(Y.Doc 에서 빠진다 — 버전 기록으로 되돌린다 ·
 > `in_trash:false` 는 페이지만) · 그 안의 하위 페이지는 휴지통으로(편집기에서 지울 때와 같다) · 토글 헤딩 · 이모지가 아닌 콜아웃 아이콘 ·
-> `link_to_page` · `synced_block` · `pdf` · `template` 쓰기는 400(`audio` 는 AU-1 부터 받는다 — §3.4 [보강 AU-1] ⑥ · **[SB-0 고침]** `synced_block` 은 SB-5 까지만 — 그 뒤 쓰기 · 읽기 모양은
+> `link_to_page` · `synced_block` · `template` 쓰기는 400(`audio` 는 AU-1 부터 · `pdf` 는 PD-1 부터 받는다 — §3.4 [보강 AU-1] ⑥ · [보강 PD-1] ④ · **[SB-0 고침]** `synced_block` 은 SB-5 까지만 — 그 뒤 쓰기 · 읽기 모양은
 > §3.4 [보강 SB-0] ⑳ · 읽기는 SB-1(원본) · SB-2(사본)부터 `unsupported` 가 아니다 · **[SB-5 고침]** 붙이기로 만들기는 SB-5 부터 받는다 —
 > 받는 모양은 [SB-5 고침] ⓓ · 고치기는 여전히 400) · 버튼 · 출처 없는 미디어는 `unsupported` 로 읽는다 · 올린 파일은
 > `{type:'file', file:{url, expiry_time}}`(⑥과 같다 · ⑪) · 붙일 자리는 `after` 와 `position` 을 둘 다 받는다 · 잠긴 · 휴지통의 페이지에 쓰면 400.
@@ -3761,13 +3801,13 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > `failed` 는 생기지 않는다. 보내기는 `pending` 이고 만료 전에만 · **붙이면** 같은 트랜잭션에서 `attached_at` 을 쓰고 만료를 비운다(노션 — 붙은
 > 업로드는 영구 · 같은 id 를 여러 곳에 다시 붙인다 · 그 뒤로는 보통의 워크스페이스 파일이라 누구의 쓰기든 받는다 — 쓰기가 거부되면 함께 되돌린다).
 > **저장은 앱의 업로드 길**(`file/file.ts` — 같은 검사 · 같은 MIME 가리기 · 같은 상한 · 같은 `file` 행과 `uploaded_by`) · 쓰임은 `file`(무엇이든 받는다 —
-> 앱의 파일 블록과 같다) · 단 **이미지 · 비디오 · 오디오(AU-1)라고 말한 것은 바이트가 그것이어야 한다**(앱은 조용히 `octet-stream` 으로 낮추지만 API 는 400 으로
+> 앱의 파일 블록과 같다) · 단 **이미지 · 비디오 · 오디오(AU-1) · PDF(PD-1 — `%PDF-`)라고 말한 것은 바이트가 그것이어야 한다**(앱은 조용히 `octet-stream` 으로 낮추지만 API 는 400 으로
 > 말한다) · `content_type` 은 MIME 의 모양(매개변수는 뗀다 · 없으면 파일 이름의 확장자 → 보낸 부분의 형식 → `octet-stream`) · 파일 이름 900바이트.
 > 감사 · 활동은 앱의 업로드가 남기는 것(`file.uploaded_by`) 그대로다.
-> **붙이기**는 노션이 받는 모든 자리에서 `{type:'file_upload', file_upload:{id}}` — 이미지 · 비디오 · 오디오(AU-1) · 파일 블록 · files 속성 · 페이지 · 데이터베이스
-> 아이콘 · 페이지 커버(pdf 블록 · 데이터베이스 커버 · 코멘트 첨부는 앱에 없어 그대로 400). 검사는 **세션 → 앱** 차례: 세션이 있으면 주인 ·
+> **붙이기**는 노션이 받는 모든 자리에서 `{type:'file_upload', file_upload:{id}}` — 이미지 · 비디오 · 오디오(AU-1) · pdf(PD-1) · 파일 블록 · files 속성 · 페이지 · 데이터베이스
+> 아이콘 · 페이지 커버(데이터베이스 커버 · 코멘트 첨부는 앱에 없어 그대로 400). 검사는 **세션 → 앱** 차례: 세션이 있으면 주인 ·
 > `uploaded` · 만료 전이어야 하고(붙은 뒤로는 묻지 않는다) 그다음은 앱의 것(이 워크스페이스의 파일 · 이미지 블록 · 아이콘 · 커버는 받는 이미지 4종 ·
-> 비디오 블록은 2종 · 오디오 블록은 5종). 아니면 400 `validation_error`(모르는 id · 지난 업로드 · 다른 워크스페이스 모두 — 자리를 말한다). 참조 수는 앱의 장부(본문 투영 ·
+> 비디오 블록은 2종 · 오디오 블록은 5종 · pdf 블록은 `application/pdf`). 아니면 400 `validation_error`(모르는 id · 지난 업로드 · 다른 워크스페이스 모두 — 자리를 말한다). 참조 수는 앱의 장부(본문 투영 ·
 > 칸 트리거 0139 · 아이콘 · 커버 참조)가 센다 — 새 장부를 두지 않는다. 권한 · 잠금 · 내보내기 정책 · 요청 제한(부를 때마다)은 다른 쓰기와 같다 —
 > 올리기 주소들도 내보내기 정책 게이트를 지난다.
 > **읽기는 노션처럼 서명된 주소** — 올린 파일은 `{type:'file', file:{url, expiry_time}}`(블록 · files 속성(`name` 과 함께) · 아이콘 · 커버). 주소는
@@ -11297,7 +11337,7 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > |---|---|---|
 > | `/api/workspaces/{ws}/files/{id}/content` | `workspaceFileResponse` | 302 · 캐시 `private, max-age=600` |
 > | `/api/workspaces/{ws}/emoji/{id}/image` | `customEmojiImageResponse` | 302 · `private, max-age=300`(지운 이모지가 5분 안에 내려간다 — 만료보다 짧다) |
-> | `/p/{token}/blocks/{block}/{kind}` (image · icon · file · video · audio · cover) | `publicBlockFileResponse` | 302 · `private, max-age=60` · `x-robots-tag` · `referrer-policy` 를 302 에도 싣는다 |
+> | `/p/{token}/blocks/{block}/{kind}` (image · icon · file · video · audio · pdf · cover) | `publicBlockFileResponse` | 302 · `private, max-age=60` · `x-robots-tag` · `referrer-policy` 를 302 에도 싣는다 |
 > | `/p/{token}/blocks/{block}/emoji/{emoji}` | `publicEmojiFileResponse` | 302 · 위와 같다 |
 > | `/api/files/{id}?expires&signature`(공개 API 서명 주소) | `serveSignedFile` | 서명 · 만료 · 행을 본 뒤 302 · `private, max-age=min(남은 시간, 600)` |
 > | `/api/avatars/{user}/{file}` | `readAvatarBytes` | **바이트 그대로** — 응답에 자기 CSP(`default-src 'none'; sandbox`)가 꼭 필요하고(저장소 응답에는 실을 수 없다) · 주소가 올릴 때마다 바뀌어 `immutable 1년` 캐시가 이득이며 · 파일이 작다 |

@@ -11,10 +11,12 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { AUDIO_TYPE } from '../block/audio-block.ts'
+import { PDF_TYPE } from '../block/pdf-block.ts'
 import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
 import { FILE_TYPE } from '../block/file-block.ts'
 import { VIDEO_TYPE } from '../block/video-block.ts'
 import type { AudioViewDeps } from './audio-view.ts'
+import type { PdfViewDeps } from './pdf-view.ts'
 import type { BookmarkViewDeps } from './bookmark-view.ts'
 import type { FileViewDeps } from './file-view.ts'
 import type { VideoViewDeps } from './video-view.ts'
@@ -58,6 +60,7 @@ function shell<Deps>(
 
 const loadVideo = () => import('./video-view.ts').then((impl) => impl.mountVideo)
 const loadAudio = () => import('./audio-view.ts').then((impl) => impl.mountAudio)
+const loadPdf = () => import('./pdf-view.ts').then((impl) => impl.mountPdf)
 const loadFile = () => import('./file-view.ts').then((impl) => impl.mountFile)
 const loadBookmark = () => import('./bookmark-view.ts').then((impl) => impl.mountBookmark)
 
@@ -67,6 +70,10 @@ export function videoNodeView(node: PmNode, view: EditorView, getPos: () => numb
 
 export function audioNodeView(node: PmNode, view: EditorView, getPos: () => number | undefined, deps: AudioViewDeps): NodeView {
   return shell('blk blk-audio', AUDIO_TYPE, loadAudio, node, view, getPos, deps)
+}
+
+export function pdfNodeView(node: PmNode, view: EditorView, getPos: () => number | undefined, deps: PdfViewDeps): NodeView {
+  return shell('blk blk-pdf', PDF_TYPE, loadPdf, node, view, getPos, deps)
 }
 
 export function fileNodeView(node: PmNode, view: EditorView, getPos: () => number | undefined, deps: FileViewDeps): NodeView {
@@ -81,6 +88,7 @@ export function bookmarkNodeView(node: PmNode, view: EditorView, getPos: () => n
 export function prefetchBlockViews(): void {
   void loadVideo()
   void loadAudio()
+  void loadPdf()
   void loadFile()
   void loadBookmark()
 }

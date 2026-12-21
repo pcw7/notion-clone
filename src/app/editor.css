@@ -771,6 +771,172 @@
   display: none;
 }
 
+/* PDF 블록(PD-1 · 정본 §3.4 [보강 PD-1] ③) — 머리 줄(이름 · 크기 · 새 탭에서 열기 · 내려받기 — 블록을 고르는 손잡이) 아래 브라우저의 PDF 뷰어(판).
+   뷰어가 없거나 바깥 주소면 판 자리에 카드의 한 줄이 선다. 높이 손잡이는 임베드와 같다(EM-3). */
+.blk-pdf-box {
+  border: 1px solid #e5e7eb;
+  border-radius: 0.375rem;
+  background: #f9fafb;
+  overflow: hidden;
+}
+.blk-pdf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
+  padding: 0.375rem 0.625rem;
+  color: #6b7280;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.blk-pdf-icon {
+  flex: none;
+}
+.blk-pdf-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #374151;
+}
+.blk-pdf-size {
+  flex: none;
+  color: #9ca3af;
+}
+.blk-pdf-open,
+.blk-pdf-download {
+  flex: none;
+  color: inherit;
+  font-size: 0.75rem;
+}
+.blk-pdf-stage {
+  position: relative;
+  width: 100%;
+  border-top: 1px solid #e5e7eb;
+}
+.blk-pdf-stage[data-kind='frame'] {
+  background: #fff;
+}
+.blk-pdf-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.blk-pdf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.75rem 0.625rem;
+  color: #6b7280;
+  font-size: 0.8125rem;
+}
+.blk-pdf-card-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #9ca3af;
+  font-size: 0.75rem;
+}
+/* 높이 손잡이(EM-3 와 같다) — 판 아래 가장자리. 끄는 동안 · 블록을 끄는 동안은 iframe 이 포인터를 삼키지 않게 한다 */
+.blk-pdf-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 0.5rem;
+  cursor: row-resize;
+  touch-action: none;
+  background: transparent;
+}
+.blk-pdf-resize:hover,
+.blk-pdf-resize:focus-visible,
+.blk-pdf-resizing .blk-pdf-resize {
+  background: #93c5fd;
+  outline: none;
+}
+.blk-pdf-resizing .blk-pdf-frame,
+[data-dragging='true'] .blk-pdf-frame {
+  pointer-events: none;
+}
+.blk-pdf-caption {
+  margin-top: 0.25rem;
+  color: #6b7280;
+  font-size: 0.8125rem;
+}
+.blk-pdf[data-state='empty'] .blk-pdf-controls,
+.blk-pdf[data-state='uploading'] .blk-pdf-controls {
+  border: 1px dashed #d1d5db;
+  border-radius: 0.375rem;
+  padding: 0.75rem;
+  color: #9ca3af;
+  font-size: 0.875rem;
+}
+.blk-pdf-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.blk-pdf-url {
+  display: flex;
+  flex: 1 1 16rem;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.blk-pdf-url-input {
+  flex: 1;
+  min-width: 0;
+}
+.blk-pdf-pick,
+.blk-pdf-url-add,
+.blk-pdf-upload-cancel,
+.blk-pdf-upload-retry {
+  border: 1px solid #e5e7eb;
+  border-radius: 0.25rem;
+  background: none;
+  padding: 0.25rem 0.5rem;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.blk-pdf-pick:hover,
+.blk-pdf-url-add:hover,
+.blk-pdf-upload-cancel:hover,
+.blk-pdf-upload-retry:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+.blk-pdf-failure {
+  color: #b91c1c;
+}
+.blk-pdf .blk-pdf-replace,
+.blk-pdf .blk-pdf-caption-open {
+  margin-top: 0.25rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.25rem;
+  background: none;
+  padding: 0.125rem 0.5rem;
+  color: #6b7280;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+  opacity: 0;
+}
+.blk-pdf:hover .blk-pdf-replace,
+.blk-pdf .blk-pdf-replace:focus-visible,
+.blk-pdf:hover .blk-pdf-caption-open,
+.blk-pdf .blk-pdf-caption-open:focus-visible {
+  opacity: 1;
+}
+.blk-editor[contenteditable='false'] .blk-pdf-replace,
+.blk-editor[contenteditable='false'] .blk-pdf-caption-open,
+.blk-editor[contenteditable='false'] .blk-pdf-resize {
+  display: none;
+}
+
 /* 북마크 블록(F-3 · 정본 §3.4 [보강 F-3] ②) — 카드: 제목 · 호스트 · 주소 · 누르면 새 탭. 빈 상태는 점선 상자 안의 주소 입력칸. */
 .blk-bookmark[data-state='empty'] .blk-bookmark-controls {
   border: 1px dashed #d1d5db;
@@ -2260,6 +2426,18 @@ span.blk-equation {
     .blk-audio-failure { color: #fca5a5; }
     .blk-audio-line, .blk-audio-caption, .blk-audio-error,
     .blk-audio .blk-audio-replace, .blk-audio .blk-audio-caption-open { color: #a3a3a3; }
+    .blk-pdf-box { border-color: #404040; background: #1f1f1f; }
+    .blk-pdf-stage { border-top-color: #404040; }
+    .blk-pdf-head, .blk-pdf-card, .blk-pdf-caption,
+    .blk-pdf .blk-pdf-replace, .blk-pdf .blk-pdf-caption-open { color: #a3a3a3; }
+    .blk-pdf-name { color: #e5e5e5; }
+    .blk-pdf-size, .blk-pdf-card-url { color: #737373; }
+    .blk-pdf[data-state='empty'] .blk-pdf-controls,
+    .blk-pdf[data-state='uploading'] .blk-pdf-controls,
+    .blk-pdf-pick, .blk-pdf-url-add, .blk-pdf-upload-cancel, .blk-pdf-upload-retry,
+    .blk-pdf .blk-pdf-replace, .blk-pdf .blk-pdf-caption-open { border-color: #404040; }
+    .blk-pdf-pick:hover, .blk-pdf-url-add:hover, .blk-pdf-upload-cancel:hover, .blk-pdf-upload-retry:hover { background: rgba(255, 255, 255, 0.055); }
+    .blk-pdf-failure { color: #fca5a5; }
     .blk-mention, span.blk-equation { background: #262626; }
     .blk-editor[contenteditable='true'] div.blk-equation:hover { background: rgba(255, 255, 255, 0.06); }
     .blk-editor .blk-equation-placeholder, .blk-editor .blk-equation-source { color: #737373; }

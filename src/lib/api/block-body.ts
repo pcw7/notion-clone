@@ -24,7 +24,7 @@ import { readBodyYDoc } from '../collab/ydoc.ts'
 import type { Tx } from '../db/tx.ts'
 import { rowsToDoc, type EditorBlock, type EditorDoc } from '../editor/document.ts'
 import { docToPm } from '../editor/pm-adapter.ts'
-import { isAllowedMime, isAudioMime, isVideoMime } from '../file/limits.ts'
+import { isAllowedMime, isAudioMime, isPdfMime, isVideoMime } from '../file/limits.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { syncedOriginalPagesIn } from '../block/synced-block-resolve.ts'
@@ -244,6 +244,7 @@ const UPLOAD_MIME: { readonly [K in UploadRef['blockType']]?: (mime: string) => 
   image: isAllowedMime,
   video: isVideoMime,
   audio: isAudioMime,
+  pdf: isPdfMime,
 }
 
 /**

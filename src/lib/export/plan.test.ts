@@ -437,6 +437,26 @@ describe('⑨ 비디오 블록의 첨부 (F-2 · 정본 [보강 F-2] ⑤)', () =
     assert.ok(textAt(p, '문서.md').includes('[발표.mov](문서/발표.webm)'), textAt(p, '문서.md'))
   })
 })
+describe('⑩ PDF 블록의 첨부 (PD-1 · 정본 [보강 PD-1] ④)', () => {
+  const fileId = randomUUID()
+  const of = (originalName: string | null, format?: 'html') => {
+    const pdf: EditorBlock = { id: randomUUID(), type: 'pdf', title: [], properties: { source: { type: 'file', file_id: fileId }, height: 700 } }
+    const root = pageNode('문서', [pdf])
+    return planExport(snapshot([root.id], [root], [{ id: fileId, mime: 'application/pdf', originalName, sizeBytes: 9 }]), { untitled: UNTITLED, ...(format ? { format } : {}) })
+  }
+  test('★ 첨부 폴더에 원본 이름의 확장자로 · 마크다운은 [이름](경로) · HTML 은 이름 링크(인쇄도 같다)', () => {
+    const md = of('보고서.pdf')
+    assert.deepEqual(paths(md), ['문서.md', '문서/보고서.pdf'])
+    assert.ok(textAt(md, '문서.md').includes('[보고서.pdf](문서/보고서.pdf)'), textAt(md, '문서.md'))
+    const html = of('보고서.pdf', 'html')
+    assert.ok(paths(html).some((path) => path.endsWith('보고서.pdf')), paths(html).join('\n'))
+    const page = html.entries.find((e) => e.kind === 'text' && e.path.endsWith('.html'))
+    assert.ok(page !== undefined && page.kind === 'text' && />보고서\.pdf<\/a>/.test(page.text) && !/<iframe/.test(page.text))
+  })
+  test('원본 이름이 없으면 파일 · 확장자는 bin(원본 이름이 없다)', () => {
+    assert.ok(paths(of(null)).some((path) => path.startsWith('문서/')), paths(of(null)).join('\n'))
+  })
+})
 describe('⑨ 오디오 블록의 첨부 (AU-1 · 정본 [보강 AU-1] ⑥)', () => {
   const fileId = randomUUID()
   const of = (originalName: string | null, format?: 'html') => {

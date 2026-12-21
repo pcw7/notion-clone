@@ -54,7 +54,7 @@ export type MvpBlockType = (typeof MVP_BLOCK_TYPES)[number]
  *
  * ⚠ 순서가 뜻을 갖는다 — 첫 항목(`paragraph`)이 새 블록의 기본형이다(`editor/schema.ts`). 더하는 것은 뒤에 붙인다.
  */
-export const BODY_BLOCK_TYPES = [...MVP_BLOCK_TYPES, 'code', 'table_of_contents', 'breadcrumb', 'equation', 'button', 'file', 'video', 'bookmark', 'embed', 'audio'] as const
+export const BODY_BLOCK_TYPES = [...MVP_BLOCK_TYPES, 'code', 'table_of_contents', 'breadcrumb', 'equation', 'button', 'file', 'video', 'bookmark', 'embed', 'audio', 'pdf'] as const
 export type BodyBlockType = (typeof BODY_BLOCK_TYPES)[number]
 
 /**
@@ -221,6 +221,8 @@ export const BLOCK_TYPES: Readonly<Record<BlockType, BlockTypeSpec>> = Object.fr
   video: { hasRichText: false, canHaveChildren: false, supportsColor: false, hasCaption: true },
   // 오디오(AU-1 · 정본 §3.4 [보강 AU-1]) — 파일과 같은 모양의 원자. 폭 · 정렬이 없다(플레이어가 줄 폭을 채운다).
   audio: { hasRichText: false, canHaveChildren: false, supportsColor: false, hasCaption: true },
+  // PDF(PD-1 · 정본 §3.4 [보강 PD-1]) — 파일과 같은 모양의 원자. 폭 · 정렬이 없고 높이(`properties.height`)만 있다.
+  pdf: { hasRichText: false, canHaveChildren: false, supportsColor: false, hasCaption: true },
   // 북마크(F-3 · 정본 §3.4 [보강 F-3]) — 주소 하나와 캡션의 원자. 메타는 블록에 없다.
   bookmark: { hasRichText: false, canHaveChildren: false, supportsColor: false, hasCaption: true },
   // 임베드(EM-1 · 정본 §3.4 [보강 EM-1]) — 북마크와 같은 모양의 원자. iframe 주소는 블록에 없다.

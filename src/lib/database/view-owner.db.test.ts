@@ -42,7 +42,7 @@ import { readPublicBlockFile } from '../publish/public-file.ts'
 import { publishPage } from '../publish/public-link.ts'
 import { removeMember } from '../workspace/member.ts'
 import { queryCalendar, queryTimeline, queryUndatedRows } from './calendar-query.ts'
-import { currentChangeCursor } from './change-log.ts'
+import { currentChangeCursor, currentChangeHorizon } from './change-log.ts'
 import { addDashboardWidget, readDashboard, removeDashboardWidget, updateDashboardLayout } from './dashboard.ts'
 import { attachLinkedDataSource } from './data-source.ts'
 import { createDatabase } from './database.ts'
@@ -768,6 +768,11 @@ describe('⑨ 실시간', () => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
     const mine = await makePersonal(ned, w)
+    // 커서는 지평(가장 오래 열린 트랜잭션)이다 — 다른 검사의 트랜잭션이 열려 있으면 `world()` 의 행 · 스키마 쓰기보다 앞에 서고,
+    // 그 트랜잭션이 끝나면 남의 델타에 `world()` 가 들어온다(전체 `npm test` 에서 한 번 [false, true, false, true, false, 3] —
+    // 트랜잭션을 4초 붙들면 늘 난다). 붙들린 동안에는 델타의 위쪽 끝도 묶여 비어 보이므로 "델타가 빈가" 로는 못 기다린다 — 지평이 지금 받은 xid 를 지날 때까지 기다린다
+    const mark = BigInt((await query<{ x: string }>(`SELECT pg_current_xact_id()::text AS x`))[0]!.x)
+    for (let i = 0; i < 100 && (await currentChangeHorizon()) <= mark; i++) await sleep(100)
     const rendered = await currentChangeCursor()
     unwrap(await updateView(ned.ctx, mine, { filter: greater(w.score, 15) }))
     assert.equal(reasonOf(await setViewColumn(ned.ctx, mine, w.day, { visible: false })), 'ok')
