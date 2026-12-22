@@ -80,6 +80,11 @@ type Convert = {
   readonly placed: string[]
   /** 블록 자리의 주석을 블록으로 되돌리는 쪽 — 쓰기 길(MD-3)만 준다. `null` 이면 주석은 지나간다. */
   readonly onComment?: ((html: string) => EditorBlock | null) | undefined
+  /**
+   * 붙여넣기(MK-1)만 켠다 — 글이 사라지면 안 된다. 날 HTML · 주석 · 링크 정의 · 상대 주소의 이미지 · 위험한 링크의 주소를 **글자로 남긴다**
+   * (가져오기는 버리고 센다). 센 값(`losses`)은 그대로 오른다.
+   */
+  readonly lossless?: boolean
 }
 
 type Marks = Partial<Pick<Annotations, 'bold' | 'italic' | 'strikethrough' | 'code' | 'underline'>>
@@ -177,12 +182,13 @@ function runsOf(tokens: readonly Token[] | undefined, base: Marks, cx: Convert, 
         }
         cx.losses.links += 1
         out.push(...runsOf(l.tokens, marks, cx, null))
+        if (cx.lossless === true) push(` (${l.href})`)
         break
       }
       case 'image':
         // 글자 안의 이미지 — 블록이 될 수 없다. 대체 글자를 남긴다.
         cx.losses.images += 1
-        push((token as Tokens.Image).text)
+        push(cx.lossless === true ? token.raw : (token as Tokens.Image).text)
         break
       case 'html': {
         // 글자 안의 HTML(`<u>` 따위) — 태그를 벗기고 글자만. `<br>` 은 줄바꿈이다 — 우리 내보내기가 표 셀 · 토글 제목의 줄바꿈을
@@ -195,7 +201,7 @@ function runsOf(tokens: readonly Token[] | undefined, base: Marks, cx: Convert, 
         else {
           // 그 밖의 태그는 벗기고 글자만 — 조용히 버리지 않고 센다(엄격한 쓰기 길은 이것을 거절한다)
           if (/<[^>]*>/.test(html)) cx.losses.html += 1
-          push(stripTags(html))
+          push(cx.lossless === true ? html : stripTags(html))
         }
         break
       }
@@ -279,7 +285,10 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
     const token = tokens[i]!
     switch (token.type) {
       case 'space':
+        break
       case 'def':
+        // 링크 정의 — 가져오기는 내용이 아니라 지나간다. 붙여넣기는 글자로 남긴다(정의가 한 줄뿐인 글이 사라지지 않게)
+        if (cx.lossless === true && token.raw.trim() !== '') out.push(block('paragraph', plainRuns(token.raw.trim(), cx)))
         break
       case 'heading': {
         const h = token as Tokens.Heading
@@ -305,7 +314,10 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
           // ZIP 안의 이미지 — 부르는 쪽이 올릴 파일의 id 를 준다.
           const fileId = cx.links?.image(image.href) ?? null
           if (fileId !== null) out.push(block('image', [], { properties: { source: { type: 'file', file_id: fileId }, ...caption } }))
-          else cx.losses.images += 1
+          else {
+            cx.losses.images += 1
+            if (cx.lossless === true) out.push(block('paragraph', plainRuns(p.text, cx)))
+          }
           break
         }
         // 한 줄짜리 링크가 직속 하위 페이지를 가리킨다 — 그 하위의 참조 블록이 된다(블록 id 가 곧 하위 페이지의 id). 둘째부터는 멘션이다.
@@ -364,6 +376,10 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
       case 'html': {
         const html = (token as Tokens.HTML).text.trim()
         if (/^<!--[\s\S]*-->$/.test(html)) {
+          if (cx.lossless === true) {
+            out.push(block('paragraph', plainRuns(html, cx)))
+            break
+          }
           const placed = cx.onComment?.(html)
           if (placed !== undefined && placed !== null) out.push(placed)
           break
@@ -406,10 +422,12 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
         // 짝 없이 남은 닫는 태그 — 지나간다(위의 묶기가 먹지 못한 경우).
         if (/^<\/(details|aside)>$/i.test(html)) break
         cx.losses.html += 1
+        if (cx.lossless === true) out.push(block('paragraph', plainRuns(html, cx)))
         break
       }
       default:
         cx.losses.html += 1
+        if (cx.lossless === true && token.raw.trim() !== '') out.push(block('paragraph', plainRuns(token.raw.trim(), cx)))
     }
   }
   return out
@@ -422,9 +440,9 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
 export function markdownToDoc(
   source: string,
   links: ImportLinks | null = null,
-  options: { readonly keepTitle?: boolean; readonly onComment?: (html: string) => EditorBlock | null } = {},
+  options: { readonly keepTitle?: boolean; readonly onComment?: (html: string) => EditorBlock | null; readonly lossless?: boolean } = {},
 ): MarkdownImport {
-  const cx: Convert = { losses: emptyImportLosses(), links, placed: [], onComment: options.onComment }
+  const cx: Convert = { losses: emptyImportLosses(), links, placed: [], onComment: options.onComment, lossless: options.lossless === true }
   const tokens = LEXER.lexer(source.replace(/^﻿/, ''))
   const first = tokens.find((t) => t.type !== 'space')
   let title: string | null = null
