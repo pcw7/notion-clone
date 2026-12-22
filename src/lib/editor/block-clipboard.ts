@@ -63,7 +63,7 @@ import { readBookmarkUrl } from '../block/bookmark-block.ts'
 import { readEmbedUrl } from '../block/embed-block.ts'
 import { cellsOf, TABLE_TYPE } from '../block/table.ts'
 import { BUTTON_TYPE, COPIED_FROM_KEY, withCopiedFrom, withoutCopiedFrom } from '../block/button.ts'
-import { isKnownBlockType, isRefType, specOf } from '../block/types.ts'
+import { isKnownBlockType, isRefType, specOf, TOGGLEABLE_KEY, type BlockType } from '../block/types.ts'
 import { textRun, toPlainText } from '../contracts/rich-text.ts'
 import {
   isBlockSelection,
@@ -392,7 +392,59 @@ export function textToBlocks(text: string, newId: () => string = newBlockId): Ed
  */
 function blocksFromHtml(html: string): EditorBlock[] {
   const parsed = new globalThis.DOMParser().parseFromString(html, 'text/html')
-  const slice = PmDOMParser.fromSchema(blockSchema).parseSlice(parsed.body)
+  return blocksFromDom(parsed.body)
+}
+
+/**
+ * 요소 하나의 안 → 블록들. `<details>` 는 토글 · 토글 제목(TH-1 — 요약 칸의 첫 요소가 `<h1~6>` 면 그 수준 · 4 이상은 3)으로 옮긴다 —
+ * 스키마의 파싱 규칙에는 `<details>` 가 없어(우리 토글은 `<div>` 로 그린다) 그대로 두면 요약과 내용이 평평한 문단이 된다. `<details>` 를
+ * 품은 감싸개는 펴고, 나머지는 이어진 채 스키마의 규칙으로 읽는다.
+ */
+function blocksFromDom(root: Element): EditorBlock[] {
+  const out: EditorBlock[] = []
+  let buffer: Node[] = []
+  const flush = (): void => {
+    if (buffer.length === 0) return
+    const holder = root.ownerDocument.createElement('div')
+    for (const node of buffer) holder.append(node.cloneNode(true))
+    out.push(...blocksFromSchemaRules(holder))
+    buffer = []
+  }
+  for (const node of Array.from(root.childNodes)) {
+    const element = node.nodeType === 1 ? (node as Element) : null
+    if (element !== null && element.tagName === 'DETAILS') {
+      flush()
+      out.push(detailsBlock(element))
+    } else if (element !== null && element.querySelector('details') !== null) {
+      flush()
+      out.push(...blocksFromDom(element))
+    } else {
+      buffer.push(node)
+    }
+  }
+  flush()
+  return out
+}
+
+/** `<details>` 하나 → 토글, 요약 칸이 제목이면 토글 제목(TH-1). 요약 밖의 내용은 자식이다. */
+function detailsBlock(details: Element): EditorBlock {
+  const summary = Array.from(details.children).find((child) => child.tagName === 'SUMMARY') ?? null
+  const heading = summary === null ? null : (Array.from(summary.children).find((child) => /^H[1-6]$/.test(child.tagName)) ?? null)
+  const source = heading ?? summary
+  const read = source === null ? [] : blocksFromSchemaRules(source)
+  const text = (source?.textContent ?? '').trim()
+  const title = read.length === 1 && specOf(read[0]!.type).hasRichText ? read[0]!.title : text === '' ? [] : [textRun(text)]
+  const rest = details.ownerDocument.createElement('div')
+  for (const child of Array.from(details.childNodes)) if (child !== summary) rest.append(child.cloneNode(true))
+  const children = blocksFromDom(rest)
+  if (heading === null) return { id: '', type: 'toggle', title, properties: {}, format: {}, children }
+  const level = Math.min(Number(heading.tagName.slice(1)), 3)
+  return { id: '', type: `heading_${level}` as BlockType, title, properties: { [TOGGLEABLE_KEY]: true }, format: {}, children }
+}
+
+/** 스키마의 파싱 규칙으로 — 아래 머리말의 펴기 · 싸기 · 모으기. */
+function blocksFromSchemaRules(root: Element): EditorBlock[] {
+  const slice = PmDOMParser.fromSchema(blockSchema).parseSlice(root)
   const { blockContainer: CONTAINER, paragraph: PARAGRAPH } = blockSchema.nodes
   const out: EditorBlock[] = []
   let inline: PmNode[] = []
@@ -650,8 +702,9 @@ export function clipboardPlugin(deps: CommandDeps, toHtml: ClipboardHtml): Plugi
         }
         // 바깥 HTML 의 표(Phase 2 1d-3) — ProseMirror 의 기본 붙여넣기는 글자 블록이 아닌 블록을 지금 블록의 **자식**으로 끼운다(빈
         // 문단 밑에 표가 섰다 — e2e 가 찾았다). HTML 을 블록으로 읽어 우리 블록 붙여넣기(자리 잡기가 검사된 길)로 넘긴다.
+        // 바깥 HTML 의 `<details>`(TH-1) — 토글 · 토글 제목도 같은 길로 읽는다(`blocksFromDom`).
         const pastedHtml = event.clipboardData?.getData('text/html') ?? ''
-        if ((event.clipboardData?.getData(BLOCKS_MIME) ?? '') === '' && /<table[\s>]/i.test(pastedHtml)) {
+        if ((event.clipboardData?.getData(BLOCKS_MIME) ?? '') === '' && /<(?:table|details)[\s>]/i.test(pastedHtml)) {
           const blocks = blocksFromHtml(pastedHtml)
           if (blocks.length > 0) return pasteBlocksCommand(blocks, deps)(view.state, view.dispatch.bind(view))
         }

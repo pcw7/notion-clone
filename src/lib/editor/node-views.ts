@@ -45,6 +45,8 @@ import { nodeNameOf } from './schema.ts'
 import { tableNodeView } from './table-view.ts'
 import { tocNodeView, type TocViewDeps } from './toc-view.ts'
 import { paintBlockColor } from './paint-block-color.ts'
+import { headingLevel, isToggleHeadingNode } from './toggle-heading.ts'
+import type { HeadingType } from '../block/types.ts'
 import { calloutNodeView, type CalloutViewDeps } from './callout-view.ts'
 import { aiBlockNodeView, type AiBlockViewDeps } from './ai-block-view.ts'
 import { AI_BLOCK_TYPE } from '../block/ai-block.ts'
@@ -256,35 +258,10 @@ function toggleNodeView(
   dom.dataset.blockType = 'toggle'
   paintBlockColor(dom, node)
 
-  const arrow = document.createElement('button')
-  arrow.type = 'button'
-  arrow.className = 'blk-toggle-arrow'
-  arrow.contentEditable = 'false'
-  arrow.setAttribute('aria-label', '접기/펼치기')
-  // 채운 삼각형(아래를 가리킨다) — 접힌 방향은 CSS 가 돌린다(`aria-expanded='false'` · 디자인-4a). 노션의 그림이 아니라 단순한 도형이다.
-  const caret = document.createElementNS(SVG_NS, 'svg')
-  caret.setAttribute('viewBox', '0 0 16 16')
-  caret.setAttribute('aria-hidden', 'true')
-  const shape = document.createElementNS(SVG_NS, 'path')
-  shape.setAttribute('d', 'M2.5 4.75h11L8 12.25z')
-  caret.append(shape)
-  arrow.append(caret)
+  const { arrow, sync } = toggleArrow(view, getPos, deps)
 
   const content = document.createElement('div')
   content.className = 'blk-text'
-
-  const sync = (): void => {
-    const id = containerIdAt(view, getPos)
-    const collapsed = id !== '' && deps.isCollapsed(id)
-    arrow.setAttribute('aria-expanded', String(!collapsed))
-  }
-
-  arrow.addEventListener('mousedown', (event) => event.preventDefault())
-  arrow.addEventListener('click', () => {
-    const id = containerIdAt(view, getPos)
-    if (id !== '') deps.toggleCollapsed(id)
-    sync()
-  })
 
   dom.append(arrow, content)
   sync()
@@ -301,6 +278,104 @@ function toggleNodeView(
     stopEvent: (event) => event.target === arrow,
     ignoreMutation: (mutation) => mutation.target === arrow,
   }
+}
+
+/**
+ * 토글 제목 · 제목 — TH-1 (F-01-13).
+ *
+ * 보통 제목은 스키마의 `toDOM` 과 같은 `<hN class="blk blk-heading_N">` 한 겹이다(왼쪽 끝이 움직이지 않는다). 토글 제목은 토글과 같은
+ * 화살표 + `<hN class="blk-text">` 이다 — 접힘 · 자식 숨기기는 토글과 같은 길(`collapse-plugin.ts` · CSS). 토글이 되고 풀리는 것은
+ * 속성(`is_toggleable`)이 바뀌는 일이라 `update` 가 거절해 새로 그린다.
+ */
+function headingNodeView(
+  node: PmNode,
+  view: EditorView,
+  getPos: () => number | undefined,
+  deps: NodeViewDeps,
+): NodeView {
+  const type = node.type.name as HeadingType // 등록이 제목 세 노드에만 건다(`createNodeViews`)
+  const tag = `h${headingLevel(type)}`
+  const toggleable = isToggleHeadingNode(node)
+
+  if (!toggleable) {
+    const dom = document.createElement(tag)
+    dom.className = `blk blk-${type}`
+    dom.dataset.blockType = type
+    paintBlockColor(dom, node)
+    let current = node
+    return {
+      dom,
+      contentDOM: dom,
+      // 스키마가 그리던 때와 같다 — 속성이 바뀌면 다시 그린다(토글 제목이 되면 위의 모양으로)
+      update: (updated) => {
+        if (!updated.sameMarkup(current)) return false
+        current = updated
+        return true
+      },
+    }
+  }
+
+  const dom = document.createElement('div')
+  dom.className = `blk blk-${type} blk-toggle-heading`
+  dom.dataset.blockType = type
+  dom.dataset.toggleable = 'true'
+  paintBlockColor(dom, node)
+
+  const { arrow, sync } = toggleArrow(view, getPos, deps)
+  const content = document.createElement(tag)
+  content.className = 'blk-text'
+
+  dom.append(arrow, content)
+  sync()
+
+  return {
+    dom,
+    contentDOM: content,
+    update: (updated) => {
+      if (updated.type.name !== type || !isToggleHeadingNode(updated)) return false
+      sync()
+      paintBlockColor(dom, updated)
+      return true
+    },
+    stopEvent: (event) => event.target === arrow,
+    ignoreMutation: (mutation) => mutation.target === arrow,
+  }
+}
+
+/** 토글 · 토글 제목의 접기 화살표 — 상태는 밖(`deps`)에 있고 여기는 방향만 그린다. */
+function toggleArrow(
+  view: EditorView,
+  getPos: () => number | undefined,
+  deps: NodeViewDeps,
+): { readonly arrow: HTMLButtonElement; readonly sync: () => void } {
+  const arrow = document.createElement('button')
+  arrow.type = 'button'
+  arrow.className = 'blk-toggle-arrow'
+  arrow.contentEditable = 'false'
+  arrow.setAttribute('aria-label', '접기/펼치기')
+  // 채운 삼각형(아래를 가리킨다) — 접힌 방향은 CSS 가 돌린다(`aria-expanded='false'` · 디자인-4a). 노션의 그림이 아니라 단순한 도형이다.
+  const caret = document.createElementNS(SVG_NS, 'svg')
+  caret.setAttribute('viewBox', '0 0 16 16')
+  caret.setAttribute('aria-hidden', 'true')
+  const shape = document.createElementNS(SVG_NS, 'path')
+  shape.setAttribute('d', 'M2.5 4.75h11L8 12.25z')
+  caret.append(shape)
+  arrow.append(caret)
+
+  const sync = (): void => {
+    const id = containerIdAt(view, getPos)
+    const collapsed = id !== '' && deps.isCollapsed(id)
+    arrow.setAttribute('aria-expanded', String(!collapsed))
+  }
+
+  arrow.addEventListener('mousedown', (event) => event.preventDefault())
+  arrow.addEventListener('click', () => {
+    const id = containerIdAt(view, getPos)
+    if (id !== '') deps.toggleCollapsed(id)
+    sync()
+  })
+
+  return { arrow, sync }
 }
 
 /** page_ref — 하위 페이지 링크. */
@@ -655,6 +730,10 @@ export function createNodeViews(deps: NodeViewDeps): Record<
   return {
     to_do: (node, view, getPos) => todoNodeView(node, view, getPos),
     toggle: (node, view, getPos) => toggleNodeView(node, view, getPos, deps),
+    // 제목 · 토글 제목(TH-1) — 보통 제목은 스키마가 그리던 그대로, 토글 제목은 토글과 같은 화살표
+    heading_1: (node, view, getPos) => headingNodeView(node, view, getPos, deps),
+    heading_2: (node, view, getPos) => headingNodeView(node, view, getPos, deps),
+    heading_3: (node, view, getPos) => headingNodeView(node, view, getPos, deps),
     // 콜아웃(디자인-4c) — 아이콘 칸 · 고르개는 편집기 밖의 오버레이.
     callout: (node, view, getPos) => calloutNodeView(node, view, getPos, deps),
     image: (node, view, getPos) => imageNodeView(node, view, getPos, deps),

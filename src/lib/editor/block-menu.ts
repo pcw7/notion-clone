@@ -39,7 +39,8 @@ import { EMBED_TYPE } from '../block/embed-block.ts'
 import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
 import { PDF_TYPE } from '../block/pdf-block.ts'
 import { COLUMN_HEADER_KEY, ROW_HEADER_KEY } from '../block/table.ts'
-import { normalizeFormat, type BlockFormat, type BodyBlockType } from '../block/types.ts'
+import { isHeadingType, normalizeFormat, type BlockFormat, type BodyBlockType } from '../block/types.ts'
+import { isToggleHeadingTarget, resolveTurnInto, TOGGLE_HEADING_TARGETS, turnIntoTargetOf, type ToggleHeadingTarget } from './toggle-heading.ts'
 import { COLORS, type Color } from '../contracts/rich-text.ts'
 import { isUuid } from '../ids.ts'
 import { BlockSelection, isBlockSelection, selectionHasPageRef } from './block-selection.ts'
@@ -50,7 +51,7 @@ import { applyTurnInto, type CommandDeps } from './commands.ts'
 import { blockTypeOf, containerAt, findContainerById } from './pm-blocks.ts'
 import { colorable, setBlockColorAt } from './block-color.ts'
 import { colorLabel } from './color-names.ts'
-import { blockTypeLabel } from './slash-menu.ts'
+import { blockTypeLabel, toggleHeadingLabel } from './slash-menu.ts'
 import { canWrapInSyncedBlock } from './synced-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { tableShape, type TableEdit } from './table.ts'
@@ -64,7 +65,7 @@ import { shortcutDisplay } from '../shortcuts/registry.ts'
  * 두지 않는다. 텍스트가 있는 블록을 구분선으로 바꾸면 텍스트가 사라지고,
  * `applyTurnInto` 는 그것을 거부한다(빈 블록만 허용).
  */
-export const TURN_INTO_TYPES: readonly BodyBlockType[] = [
+export const TURN_INTO_TYPES: readonly (BodyBlockType | ToggleHeadingTarget)[] = [
   'paragraph',
   'heading_1',
   'heading_2',
@@ -73,16 +74,25 @@ export const TURN_INTO_TYPES: readonly BodyBlockType[] = [
   'numbered_list_item',
   'to_do',
   'toggle',
+  // 토글 제목(TH-1) — 토글 바로 뒤(`/` 메뉴와 같은 차례). 타입이 아니라 제목 + `is_toggleable` 이다(`toggle-heading.ts`).
+  ...TOGGLE_HEADING_TARGETS,
   'quote',
   'callout',
   'code',
 ]
 
+/** 바꾸기 표적의 화면 이름 — 토글 제목은 `토글 제목 N`, 나머지는 `/` 메뉴와 같은 이름. */
+function turnIntoLabel(target: BodyBlockType | ToggleHeadingTarget): string {
+  if (!isToggleHeadingTarget(target)) return blockTypeLabel(target)
+  const { type } = resolveTurnInto(target)
+  return isHeadingType(type) ? toggleHeadingLabel(type) : blockTypeLabel(target as never)
+}
+
 /** 색의 화면 이름 — `color-names.ts` 에 산다(`/` 의 색 명령과 함께 쓴다 · Phase 2 1e-1). */
 export { colorLabel }
 
 export type BlockMenuAction =
-  | { readonly kind: 'turn_into'; readonly type: BodyBlockType }
+  | { readonly kind: 'turn_into'; readonly type: BodyBlockType | ToggleHeadingTarget }
   | { readonly kind: 'color'; readonly color: Color }
   | { readonly kind: 'duplicate' }
   | { readonly kind: 'copy_link' }
@@ -188,11 +198,12 @@ export function blockMenuItems(
 
   const turnInto: MenuItem[] = TURN_INTO_TYPES.map((type) => ({
     id: `turn_into:${type}`,
-    label: blockTypeLabel(type),
+    label: turnIntoLabel(type),
     // 하나라도 바뀌면 켠다. 변환은 블록마다 따로 적용된다(F-01-09: "각 블록 개별 변환").
     // 판정은 실제 변환 함수에 버리는 트랜잭션을 줘서 묻는다 — 규칙을 두 벌로 두지 않는다.
     enabled: blocks.some((b) => applyTurnInto(state.tr, b.id, type, deps, 0)),
-    checked: blocks.length > 0 && blocks.every((b) => b.type === type),
+    // 지금 값 — 토글 제목은 `제목 N` 이 아니라 `토글 제목 N` 에 선다(TH-1)
+    checked: blocks.length > 0 && blocks.every((b) => turnIntoTargetOf(b.type, b.content.attrs.props) === type),
     action: { kind: 'turn_into', type },
   }))
   // 동기화 블록(SB-1 · 정본 ⑪ⓐ) — 타입 변환이 아니라 감싸기다. 목록 끝에 둔다(`Mod-Alt-숫자` 의 자리를 밀지 않는다).

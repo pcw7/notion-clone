@@ -108,6 +108,34 @@ describe('② 규칙', () => {
     assert.equal(shape(underRef.doc), 'A B:b', '하위 페이지 참조 밑은 그 페이지의 문서다')
   })
 
+  test('★ 토글 제목(TH-1) — 자식을 지킨다 · 동시에 꺼진 토글 제목의 자식은 뒤 형제로 · 참이 아닌 값은 뗀다 · 두 클라이언트가 같은 결과', () => {
+    const toggleHeading = (text: string, value: unknown = true) => S.nodes.heading_2.create({ props: { is_toggleable: value }, format: {} }, [S.text(text)])
+    const kept = normalized(doc(group(container(A, toggleHeading('t'), group(container(B, para('b')))), container(C, para('c')))))
+    assert.deepEqual(kept.fixes, [])
+    assert.equal(shape(kept.doc), 'A:t(B:b) C:c')
+
+    // 한쪽은 토글을 끄고(보통 제목) 다른 쪽은 자식을 더했다 — 합친 문서의 보통 제목 밑 자식은 바로 뒤 형제로(글이 남는다)
+    const merged = () => doc(group(
+      container(A, S.nodes.heading_2.create(attrs, [S.text('t')]), group(container(B, para('b')), container(D, para('d')))),
+      container(C, para('c')),
+    ))
+    const first = normalized(merged())
+    assert.equal(shape(first.doc), 'A:t B:b D:d C:c')
+    assert.ok(has(first, 'children_lifted'))
+    const second = normalized(merged())
+    assert.ok(first.doc.eq(second.doc), '두 클라이언트가 같은 문서')
+
+    // 참이 아닌 값(false · 'yes')은 떼고 — 그 제목은 보통 제목이라 자식도 올린다
+    for (const value of [false, 'yes', 1]) {
+      const odd = normalized(doc(group(container(A, toggleHeading('t', value), group(container(B, para('b')))))))
+      assert.equal(shape(odd.doc), 'A:t B:b', String(value))
+      assert.equal('is_toggleable' in (pmToDoc(odd.doc).blocks[0]!.properties ?? {}), false, String(value))
+    }
+    // 제목이 아닌 타입의 키도 뗀다
+    const onPara = normalized(doc(group(container(A, S.nodes.paragraph.create({ props: { is_toggleable: true }, format: {} }, [S.text('p')])))))
+    assert.equal('is_toggleable' in (pmToDoc(onPara.doc).blocks[0]!.properties ?? {}), false)
+  })
+
   test('내용 노드가 없는 컨테이너는 자식을 그 자리로 올린다', () => {
     const result = normalized(doc(group(container(A, para('a')), container(B, group(container(C, para('c')))), container(D, para('d')))))
     assert.equal(shape(result.doc), 'A:a C:c D:d')

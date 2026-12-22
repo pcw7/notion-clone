@@ -48,7 +48,8 @@ import { chainCommands } from '@tiptap/pm/commands'
 import { NodeSelection, TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { liftTarget } from '@tiptap/pm/transform'
 
-import { normalizeFormat, specOf, type BlockFormat, type BlockType } from '../block/types.ts'
+import { acceptsChildren, isHeadingType, isToggleableHeading, normalizeFormat, specOf, TOGGLEABLE_KEY, type BlockFormat, type BlockType } from '../block/types.ts'
+import { absorbFollowing, headingLevel, liftChildrenAfter, resolveTurnInto, type TurnIntoTarget } from './toggle-heading.ts'
 import { planMerge, planSplit, type MergePlan } from './block-rules.ts'
 import { inlineForType, inlineToRuns, newBlockId } from './pm-adapter.ts'
 import {
@@ -541,13 +542,15 @@ export function outdentCommand(): Command {
  * 그건 매핑이 어긋나기 쉽다.
  *
  * @param caretOffset 변환 후 캐럿을 둘 오프셋. 생략하면 트랜잭션의 현재 캐럿.
+ * @param target 블록 타입이거나 토글 제목(`toggle_heading_N` · TH-1 — `toggle-heading.ts`)
  */
 export function applyTurnInto(
   tr: Transaction,
   blockId: string,
-  type: BlockType,
+  target: TurnIntoTarget,
   deps: CommandDeps = NO_COLLAPSE,
   caretOffset?: number,
+  options: TurnIntoOptions = {},
 ): boolean {
   const info = findContainerById(tr.doc, blockId)
   if (!info || info.id === '') return false
@@ -555,20 +558,36 @@ export function applyTurnInto(
   // 표(Phase 2 1d)는 다른 타입으로 바꾸지 않는다 — 셀(행)이 갈 곳이 없다. 조용히 버리지 않는다.
   if (specOf(blockTypeOf(info.contentNode)).childrenInContent) return false
 
+  const { type, toggleable } = resolveTurnInto(target)
   const rule = toRuleBlock(info, deps.isCollapsed)
-  if (rule.type === type) return false
+  const wasToggleable = isToggleableHeading(rule.type, rule.properties)
+  if (rule.type === type && wasToggleable === toggleable) return false
 
-  // 자식이 있는 블록을 자식 불가 타입으로 바꾸면 자식이 갈 곳이 없다.
-  if (rule.hasChildren && !specOf(type).canHaveChildren) return false
+  // to_do 로 갈 때 checked 를 켜진 상태로 물려받지 않는다. 토글 제목은 `is_toggleable` 하나(TH-1 — 거짓은 저장하지 않는다).
+  const properties: Record<string, unknown> = toggleable ? { [TOGGLEABLE_KEY]: true } : type === 'to_do' ? { checked: false } : {}
+  // 자식이 있는 블록을 자식 불가 타입으로 바꾸면 자식이 갈 곳이 없다 — 거부한다. 토글 제목에서 오면 자식을 바로 뒤 형제로 편다
+  // (TH-1 ② — 토글을 끄는 것이다 · 접혀 있었어도 글이 사라지지 않는다).
+  const lift = rule.hasChildren && !acceptsChildren(type, properties)
+  if (lift && !wasToggleable) return false
+  // 텍스트를 담지 않는 타입으로 바꾸면 텍스트가 사라진다 — 내용이 있으면 거부한다(트랜잭션을 건드리기 전에 묻는다)
+  if (!specOf(type).hasRichText && rule.title.length > 0) return false
 
   const offset =
     caretOffset ?? (tr.selection.$from.parent.isTextblock ? tr.selection.$from.parentOffset : 0)
 
+  if (lift) {
+    liftChildrenAfter(tr, info.id)
+    // 접힘 집합에 남기지 않는다 — 다시 토글 제목으로 바꿨을 때 담은 글이 접힌 채 나타나지 않게
+    if (rule.collapsed) noteExpand(tr, info.id)
+  }
+
   if (specOf(type).hasRichText) {
-    // to_do 로 갈 때 checked 를 켜진 상태로 물려받지 않는다.
-    const properties = type === 'to_do' ? { checked: false } : {}
     setContentType(tr, info.id, type, properties, normalizeFormat(type, rule.format))
     if (!specOf(rule.type).hasRichText) replaceTitle(tr, info.id, [])
+    // TH-1 ① 제목 → 토글 제목 — 뒤의 형제들을 같은 · 더 높은 단계의 제목 전까지 담는다(글이 없는 제목 · 여러 블록을 한꺼번에는 담지 않는다)
+    if (toggleable && isHeadingType(rule.type) && isHeadingType(type) && !wasToggleable && options.absorb !== false && rule.title.length > 0) {
+      if (absorbFollowing(tr, info.id, headingLevel(type)) > 0 && deps.isCollapsed(info.id)) noteExpand(tr, info.id)
+    }
     placeCaret(tr, info.id, offset)
     return true
   }
@@ -585,15 +604,37 @@ export function applyTurnInto(
   return true
 }
 
+/** `applyTurnInto` 의 선택 — `absorb: false` 면 제목 → 토글 제목에서 뒤 형제를 담지 않는다(여러 블록을 한꺼번에 바꿀 때 · TH-1 ①). */
+export type TurnIntoOptions = { readonly absorb?: boolean }
+
+/**
+ * 바꾸기가 펼쳐야 하는 블록(TH-1) — `applyTurnInto` 는 직접 펴지 않고 트랜잭션에 적어 둔다. 시험 삼아 부르는 곳이 있다(블록 메뉴의 켜짐
+ * 판정 · `dispatch` 없는 커맨드) — 그때 펴면 메뉴를 여는 것만으로 접힌 토글 제목이 펼쳐진다. 보내는 쪽이 보내기 직전에 `expandNoted` 를 부른다.
+ */
+const TURN_INTO_EXPAND = 'turnIntoExpand'
+
+function noteExpand(tr: Transaction, blockId: string): void {
+  const noted = (tr.getMeta(TURN_INTO_EXPAND) as readonly string[] | undefined) ?? []
+  tr.setMeta(TURN_INTO_EXPAND, [...noted, blockId])
+}
+
+/** `applyTurnInto` 가 적어 둔 블록을 편다 — 트랜잭션을 보내기 직전에. */
+export function expandNoted(tr: Transaction, deps: CommandDeps): void {
+  for (const id of (tr.getMeta(TURN_INTO_EXPAND) as readonly string[] | undefined) ?? []) deps.expand?.(id)
+}
+
 /** F-01-06 Turn into. 텍스트를 보존하며 블록 타입을 바꾼다. */
-export function turnIntoCommand(type: BlockType, deps: CommandDeps = NO_COLLAPSE): Command {
+export function turnIntoCommand(type: TurnIntoTarget, deps: CommandDeps = NO_COLLAPSE): Command {
   return (state, dispatch) => {
     const info = containerAt(state.selection.$from)
     if (!info) return false
 
     const tr = state.tr
     if (!applyTurnInto(tr, info.id, type, deps)) return false
-    if (dispatch) dispatch(tr)
+    if (dispatch) {
+      expandNoted(tr, deps)
+      dispatch(tr)
+    }
     return true
   }
 }

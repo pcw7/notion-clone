@@ -43,6 +43,7 @@
  */
 
 import {
+  acceptsChildren,
   isKnownBlockType,
   normalizeFormat,
   specOf,
@@ -248,7 +249,8 @@ export function validateDoc(doc: EditorDoc): DocIssue[] {
           })
           return
         }
-        if (known && !specOf(block.type).canHaveChildren) {
+        // 제목은 토글 제목(`is_toggleable`)일 때만 자식을 갖는다(TH-1)
+        if (known && !acceptsChildren(block.type, block.properties)) {
           issues.push({
             path: `${p}.children`,
             message: `${block.type} 은 자식 블록을 가질 수 없습니다`,

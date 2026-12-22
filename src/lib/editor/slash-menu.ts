@@ -42,9 +42,10 @@ import { blockIdOf } from './attr-read.ts'
 
 import { AI_BLOCK_TYPE, type AiBlockKind } from '../block/ai-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
-import { BODY_BLOCK_TYPES, specOf, type BodyBlockType } from '../block/types.ts'
+import { BODY_BLOCK_TYPES, HEADING_TYPES, specOf, type BodyBlockType, type HeadingType } from '../block/types.ts'
+import { resolveTurnInto, toggleHeadingTarget, type ToggleHeadingTarget } from './toggle-heading.ts'
 import { excludedAt } from './synced-block.ts'
-import { applyTurnInto, insertParagraphAfter, type CommandDeps } from './commands.ts'
+import { applyTurnInto, expandNoted, insertParagraphAfter, type CommandDeps } from './commands.ts'
 import { containerAt, findContainerById, isBlankLeaf } from './pm-blocks.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { COLORS, type Color } from '../contracts/rich-text.ts'
@@ -62,6 +63,15 @@ type SlashCommandBase = {
 export type BlockSlashCommand = SlashCommandBase & {
   readonly kind: 'block'
   readonly id: BodyBlockType
+}
+
+/**
+ * 토글 제목(TH-1 · F-01-13) — 새 블록 타입이 아니라 제목 1~3 에 `is_toggleable` 을 켠 것이라 블록 타입 목록 밖에 따로 둔다(`/토글` 을 치면
+ * 토글 목록 바로 뒤에 선다). 바꾸기와 같은 길(`applyTurnInto` 의 표적 `toggle_heading_N`)이다 — 빈 줄에서 만들면 뒤 형제를 담지 않는다.
+ */
+export type ToggleHeadingSlashCommand = SlashCommandBase & {
+  readonly kind: 'toggle_heading'
+  readonly id: ToggleHeadingTarget
 }
 
 /**
@@ -147,6 +157,7 @@ export type SyncedBlockSlashCommand = SlashCommandBase & { readonly kind: 'synce
 
 export type SlashCommand =
   | BlockSlashCommand
+  | ToggleHeadingSlashCommand
   | SyncedBlockSlashCommand
   | PageSlashCommand
   | DatabaseSlashCommand
@@ -304,13 +315,36 @@ const BLOCK_COMMANDS: readonly BlockSlashCommand[] = BODY_BLOCK_TYPES.map((id) =
 }))
 
 /**
+ * 토글 제목 셋(TH-1) — 메뉴는 공백에서 닫히므로 `/토글제목1` · `/togglehead` 처럼 붙여 찾는다(라벨의 공백을 뺀 꼴도 본다). `/제목1` · `/h1` 은
+ * 보통 제목만 찾는다(그 앞부분으로 시작하는 별칭을 두지 않는다).
+ */
+const TOGGLE_HEADING_COMMANDS: readonly ToggleHeadingSlashCommand[] = HEADING_TYPES.map((type, i) => ({
+  kind: 'toggle_heading',
+  id: toggleHeadingTarget(type),
+  label: toggleHeadingLabel(type),
+  // 공백이 든 별칭은 칠 수 없다(공백이 메뉴를 닫는다) — 붙인 꼴만 둔다
+  aliases: [`토글제목${i + 1}`, `토글헤딩${i + 1}`, `toggleh${i + 1}`, `toggleheading${i + 1}`],
+  group: '기본 블록',
+}))
+
+/** 토글 제목의 화면 이름 — 바꾸기 목록(`block-menu.ts`)이 같은 이름을 쓴다. */
+export function toggleHeadingLabel(type: HeadingType): string {
+  return `토글 ${CATALOG[type].label}`
+}
+
+/** 기본 블록 — 레지스트리 차례에 토글 제목 셋을 토글 목록 바로 뒤에 끼운다. */
+const BASIC_COMMANDS: readonly (BlockSlashCommand | ToggleHeadingSlashCommand)[] = BLOCK_COMMANDS.filter((c) => c.group === '기본 블록').flatMap(
+  (c): (BlockSlashCommand | ToggleHeadingSlashCommand)[] => (c.id === 'toggle' ? [c, ...TOGGLE_HEADING_COMMANDS] : [c]),
+)
+
+/**
  * 메뉴에 나오는 커맨드 전부. 순서가 곧 노출 순서다.
  *
  * 기본 블록 → 페이지 → 미디어 → 고급 블록. 그룹으로 갈라 조립하므로 레지스트리에 타입이
  * 늘어나도 자기 그룹 안에 알아서 들어간다.
  */
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
-  ...BLOCK_COMMANDS.filter((c) => c.group === '기본 블록'),
+  ...BASIC_COMMANDS,
   PAGE_COMMAND,
   DATABASE_COMMAND,
   DATABASE_PAGE_COMMAND,
@@ -466,7 +500,7 @@ export function slashMenuState(state: EditorState): SlashMenuState {
 export function runSlashCommand(
   state: EditorState,
   dispatch: ((tr: Transaction) => void) | undefined,
-  command: BlockSlashCommand,
+  command: BlockSlashCommand | ToggleHeadingSlashCommand,
   deps: CommandDeps,
 ): boolean {
   const menu = slashMenuState(state)
@@ -479,7 +513,8 @@ export function runSlashCommand(
   // 텍스트가 남아 있으면 그 텍스트가 사라진다. 그 경우는 변환하지 않는다.
   const head = state.selection.head
   const typedLength = head - menu.from
-  if (!specOf(command.id).hasRichText && info.contentNode.content.size > typedLength) {
+  const { type } = resolveTurnInto(command.id)
+  if (!specOf(type).hasRichText && info.contentNode.content.size > typedLength) {
     return false
   }
 
@@ -487,12 +522,14 @@ export function runSlashCommand(
 
   const tr = state.tr.delete(menu.from, head)
   closeSlashMenu(tr)
-  // 이미 그 타입이면 applyTurnInto 가 false 를 돌려준다 — 지우기만으로 충분하다.
+  // 이미 그 타입이면 applyTurnInto 가 false 를 돌려준다 — 지우기만으로 충분하다. 토글 제목(TH-1)은 바꾸기와 같은 길이다 — 지운 뒤 글이
+  // 남은 제목이면 뒤 형제를 담고(①), 빈 줄이면 담지 않는다(`applyTurnInto` 가 글을 본다).
   const turned = applyTurnInto(tr, info.id, command.id, deps, 0)
   // 텍스트를 담지 않는 타입(구분선 · 이미지 · 목차)으로 바꾸면 캐럿을 둘 자리가 없다 — 뒤에 빈 문단을 만들고 캐럿을 그리로(입력 규칙
   // `---` 와 같은 모양 · 8b-1). 전에는 그 블록이 노드 선택으로 남아 Enter 도 글자도 받지 않았다 — 페이지의 마지막 줄이면 이어 쓸 길이 없었다.
-  if (turned && !specOf(command.id).hasRichText) insertParagraphAfter(tr, info.id, deps.newId?.())
+  if (turned && !specOf(type).hasRichText) insertParagraphAfter(tr, info.id, deps.newId?.())
 
+  expandNoted(tr, deps)
   dispatch(tr.scrollIntoView())
   return true
 }

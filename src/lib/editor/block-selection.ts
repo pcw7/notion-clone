@@ -67,8 +67,8 @@ import type { Mappable } from '@tiptap/pm/transform'
 
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from '../block/synced-block.ts'
 import { BUTTON_TYPE, withCopiedFrom } from '../block/button.ts'
-import type { BlockType } from '../block/types.ts'
-import { applyTurnInto, type CommandDeps } from './commands.ts'
+import { applyTurnInto, expandNoted, type CommandDeps } from './commands.ts'
+import type { TurnIntoTarget } from './toggle-heading.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { tidyColumns } from './column-edit.ts'
 import { containerAt, findContainerById, inTableCell, isLayoutContainer, visibleBlocks } from './pm-blocks.ts'
@@ -598,29 +598,38 @@ export function deleteBlockSelectionCommand(deps: CommandDeps): Command {
  * 개별 변환이므로 일부만 성공할 수 있다 — 자식이 있는 블록을 heading 으로
  * 바꾸려는 경우처럼 `applyTurnInto` 가 거부하는 블록은 그대로 남는다.
  */
-export function turnSelectionIntoCommand(type: BlockType, deps: CommandDeps): Command {
+export function turnSelectionIntoCommand(type: TurnIntoTarget, deps: CommandDeps): Command {
   return (state, dispatch) => {
     const sel = state.selection
     if (!isBlockSelection(sel)) return false
 
     const tr = state.tr
     let changed = 0
-    for (const id of sel.blockIds) {
-      if (applyTurnInto(tr, id, type, deps, 0)) changed += 1
+    const ids = sel.blockIds
+    // 여럿을 한꺼번에 토글 제목으로 바꿀 때는 뒤 형제를 담지 않는다(TH-1 ① — 고른 블록끼리 서로를 담아 겹친다)
+    for (const id of ids) {
+      if (applyTurnInto(tr, id, type, deps, 0, { absorb: ids.length === 1 })) changed += 1
     }
     // 바뀐 것이 없어도 true — 블록 선택 상태에서 이 키가 편집 모드용 커맨드로
     // 흘러가면 엉뚱한 블록이 바뀐다.
     if (changed === 0) return true
 
-    // `applyTurnInto` 는 캐럿을 옮긴다. 블록 선택을 되돌린다.
+    // `applyTurnInto` 는 캐럿을 옮긴다. 블록 선택을 되돌린다. 양끝은 블록 id 로 다시 찾는다 — 토글 제목의 담기 · 펴기(TH-1)는 블록을
+    // 지웠다 다시 넣어 위치 매핑이 지운 자리로 간다(못 찾으면 매핑으로).
+    const anchorId = asString(state.doc.nodeAt(sel.$anchorBlock.pos)?.attrs.blockId)
+    const headId = asString(state.doc.nodeAt(sel.$headBlock.pos)?.attrs.blockId)
+    const posOf = (id: string, fallback: number): number => (id === '' ? null : findContainerById(tr.doc, id))?.pos ?? tr.mapping.map(fallback)
     tr.setSelection(
       BlockSelection.create(
         tr.doc,
-        tr.mapping.map(sel.$anchorBlock.pos),
-        tr.mapping.map(sel.$headBlock.pos),
+        posOf(anchorId, sel.$anchorBlock.pos),
+        posOf(headId, sel.$headBlock.pos),
       ),
     )
-    if (dispatch) dispatch(tr)
+    if (dispatch) {
+      expandNoted(tr, deps) // 끈 토글 제목이 접혀 있었으면 편다(TH-1 — `applyTurnInto` 가 적어 둔다)
+      dispatch(tr)
+    }
     return true
   }
 }

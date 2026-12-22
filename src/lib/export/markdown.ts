@@ -61,7 +61,7 @@ import { calloutEmojiOf } from '../block/callout.ts'
 import { cellsOf, TABLE_TYPE } from '../block/table.ts'
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
-import { DATABASE_TYPE, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
+import { DATABASE_TYPE, isToggleableHeading, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
 import {
   DEFAULT_ANNOTATIONS,
   textRun,
@@ -614,13 +614,18 @@ function tableCellMarkdown(runs: readonly RichTextRun[], losses: Counters, rewri
  * 같은 층이 된다. 코드 블록으로 보이는 백업보다 층을 잃은 백업이 낫다. 센다.
  */
 /** 자식을 펴는 블록인가(문단 · 제목 · 코드 … 밑의 자식) — 글에서는 형제로 보인다. */
-export const liftsChildren = (block: EditorBlock): boolean => (block.children ?? []).length > 0 && !NESTS.has(block.type)
+export const liftsChildren = (block: EditorBlock): boolean => (block.children ?? []).length > 0 && !nests(block)
+
+/** 자식을 자기 안에 두는가 — `NESTS` 의 타입, 그리고 토글 제목(TH-1 · 제목 + `is_toggleable`). */
+function nests(block: EditorBlock): boolean {
+  return NESTS.has(block.type) || isToggleableHeading(block.type, block.properties)
+}
 
 export function flattenNonContainers(blocks: readonly EditorBlock[], losses: Counters, groups?: Map<EditorBlock, number>): EditorBlock[] {
   const out: EditorBlock[] = []
   for (const block of blocks) {
     const children = block.children ?? []
-    if (children.length > 0 && !NESTS.has(block.type)) {
+    if (children.length > 0 && !nests(block)) {
       losses.flattened += children.length
       const copy = { ...block, children: [] }
       const rest = flattenNonContainers(children, losses, groups)
@@ -747,8 +752,16 @@ function renderBlock(block: EditorBlock, ctx: Ctx, number: number): string[] {
 
     case 'heading_1':
     case 'heading_2':
-    case 'heading_3':
-      return [headingLine(Number(block.type.slice(-1)), block.title ?? [], ctx)]
+    case 'heading_3': {
+      const level = Number(block.type.slice(-1))
+      if (!isToggleableHeading(block.type, block.properties)) return [headingLine(level, block.title ?? [], ctx)]
+      // 토글 제목(TH-1) — 토글과 같은 `<details>` 의 요약 칸에 그 수준의 `<hN>`(다시 읽으면 같은 블록 · `import/markdown.ts`)
+      const summary = `<summary><h${level}>${richTextToHtml(block.title ?? [], losses, ctx.rewrite)}</h${level}></summary>`
+      const children = renderSiblings(block.children ?? [], ctx).lines
+      return children.length === 0
+        ? ['<details>', summary, '</details>']
+        : ['<details>', summary, '', ...children, '', '</details>']
+    }
 
     case 'bulleted_list_item':
       return listItem('- ', block, ctx)

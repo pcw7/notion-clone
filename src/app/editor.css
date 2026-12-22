@@ -176,6 +176,35 @@
 }
 
 /*
+ * 토글 제목(TH-1 · F-01-13) — 토글과 같은 화살표 칸(24px) + 6px 뒤의 제목. 바깥 칸이 제목 글꼴(`.blk-heading_N`)을 갖고, 안의 hN 은 그것을
+ * 그대로 받는다(브라우저 기본 hN 크기 · 여백을 지운다). 화살표 칸의 높이는 제목 첫 줄 높이(1.3em)라 삼각형이 첫 줄 가운데에 선다.
+ * 보통 제목은 이 칸을 쓰지 않는다 — 왼쪽 끝이 그대로다.
+ */
+.blk-toggle-heading {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.blk-toggle-heading > .blk-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+}
+
+.blk-toggle-heading > .blk-toggle-arrow {
+  font-size: inherit;
+  height: 1.3em;
+}
+
+.blk-toggle-heading > .blk-toggle-arrow svg {
+  width: calc(0.3em + 4.5px);
+  height: calc(0.3em + 4.5px);
+}
+
+/*
  * 인용 — 노션 실측: 선 3px(글자색)은 문단 글자와 같은 선에 서고 높이는 글자만큼이다(위아래 여백에 걸치지 않는다). 글자는 문단보다
  * 25px 안. 선을 테두리로 그리면 안쪽 여백까지 늘어나므로 위치를 정한 가상 요소로 그린다.
  */

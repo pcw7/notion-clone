@@ -85,7 +85,7 @@ import { notTemplateRow } from '../search/template-rows.ts'
 import { webExposureIn } from '../publish/public-access.ts'
 import { can, grantCapabilities, NO_CAPABILITIES, type CapSet } from '../permissions/levels.ts'
 import { listMyTeamspaces } from '../workspace/teamspace.ts'
-import { specOf, isKnownBlockType, MAX_TREE_DEPTH } from './types.ts'
+import { acceptsChildren, isKnownBlockType, MAX_TREE_DEPTH } from './types.ts'
 import { nextSiblingKey } from './page.ts'
 import { finishOrThrow, openPageBody, ownerPageOf, type PageBodyWrite } from './body-write.ts'
 import { appendPageRef, insertPageRefAfter, insertPageRefBefore, removePageRef, type RefKind } from './page-refs.ts'
@@ -188,6 +188,8 @@ export type TargetRow = {
   type: string
   ancestor_path: string[]
   perm_scope_id: string
+  /** 대상 확정(`lockTarget`)만 읽는다 — 토글 제목인가(TH-1). */
+  properties?: Record<string, unknown> | null
 }
 
 /**
@@ -196,7 +198,7 @@ export type TargetRow = {
  * `null` 이면 워크스페이스 루트다. teamspace 면 그 최상위다 — 이 워크스페이스의 보관되지 않은 teamspace 이고 거기에 페이지를
  * 둘 수 있어야 한다(`teamspaceCaps` 의 `create_child` — `createPage` 의 teamspace 자리와 같은 규칙 · 아니면 `target_not_found`).
  * 그 외에는 **같은 워크스페이스의 살아 있는 블록**이어야 한다 — 페이지가 아니어도 된다(토글 안의 하위 페이지처럼). 다만 자식을
- * 가질 수 없는 타입(heading·divider·image)은 거부한다.
+ * 가질 수 없는 블록(heading·divider·image — 토글 제목은 받는다 · TH-1)은 거부한다.
  */
 async function lockTarget(
   tx: Tx,
@@ -229,7 +231,7 @@ async function lockTarget(
   const targetId = destination
 
   const target = await tx.queryMaybe<TargetRow>(
-    `SELECT id, type, ancestor_path, perm_scope_id
+    `SELECT id, type, ancestor_path, perm_scope_id, properties
        FROM block
       WHERE id = $1 AND workspace_id = $2 AND lifecycle = 'live'
       FOR UPDATE`,
@@ -245,7 +247,8 @@ async function lockTarget(
     throw new MoveError('target_not_found', '옮길 위치를 찾을 수 없습니다.')
   }
 
-  if (isKnownBlockType(target.type) && !specOf(target.type).canHaveChildren) {
+  // 제목은 토글 제목일 때만 자식을 갖는다(TH-1 — 속성으로 묻는다)
+  if (isKnownBlockType(target.type) && !acceptsChildren(target.type, target.properties)) {
     throw new MoveError(
       'target_not_found',
       `${target.type} 은 하위 페이지를 가질 수 없습니다.`,

@@ -10,7 +10,7 @@
  * 규칙: 자식이 있는 토글(접을 것이 있는 토글) 가운데 **하나라도 닫혀 있으면 모두 연다** · 모두 열려 있으면 모두 닫는다. 중첩된 토글도
  * 같다(접힌 토글 안의 토글까지 훑는다). 자식 없는 토글은 접을 것이 없어 세지 않는다. 대상이 없으면 키를 넘긴다.
  *
- * (제목 토글 — `is_toggleable` 헤딩은 이 앱의 스키마에 아직 없다. 생기면 `isToggleContent` 한 곳에 더한다.)
+ * 토글 제목(`is_toggleable` 제목 · TH-1)도 토글과 같이 센다 — `isToggleContent` 한 곳.
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
@@ -18,10 +18,11 @@ import { blockIdOf } from './attr-read.ts'
 import type { Command } from '@tiptap/pm/state'
 
 import type { CommandDeps } from './commands.ts'
+import { isToggleHeadingNode } from './toggle-heading.ts'
 
-/** 접을 수 있는 내용 노드인가 — 지금은 토글뿐. */
+/** 접을 수 있는 내용 노드인가 — 토글과 토글 제목(TH-1). */
 function isToggleContent(node: PmNode): boolean {
-  return node.type.name === 'toggle'
+  return node.type.name === 'toggle' || isToggleHeadingNode(node)
 }
 
 /** 자식이 있는 토글의 블록 id 들(문서 차례). */

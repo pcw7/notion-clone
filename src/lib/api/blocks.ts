@@ -25,7 +25,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { openPageBody, type PageBodyWrite } from '../block/body-write.ts'
 import { restorePage, trashPage, TrashError } from '../block/trash.ts'
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
-import { specOf, type BlockType } from '../block/types.ts'
+import { acceptsChildren, type BlockType } from '../block/types.ts'
 import { trashRow } from '../database/row.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
@@ -372,7 +372,8 @@ export const appendBlockChildren: V1Handler = async ({ ctx, params, body, reques
       const entry = index.get(target)
       if (entry === undefined) return no(notFound(id))
       parentType = entry.block.type
-      if (!specOf(parentType).canHaveChildren || apiTypeOf(entry.block) === 'unsupported') {
+      // 제목은 토글 제목(`is_toggleable: true`)일 때만 자식을 받는다(TH-1)
+      if (!acceptsChildren(parentType, entry.block.properties) || apiTypeOf(entry.block) === 'unsupported') {
         return no(invalid(`Block type ${apiTypeOf(entry.block)} does not support children.`))
       }
       // 동기화 블록 사본은 자식이 없다 — 내용은 원본에 붙인다(SB-5 · ⑳)

@@ -16,7 +16,7 @@ import type { Node as PmNode, ResolvedPos } from '@tiptap/pm/model'
 import { attrRecord, blockIdOf } from './attr-read.ts'
 
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
-import { isRefType, specOf, type BlockFormat, type BlockType } from '../block/types.ts'
+import { acceptsChildren, isRefType, specOf, type BlockFormat, type BlockType } from '../block/types.ts'
 import type { RuleBlock } from './block-rules.ts'
 import { inlineToRuns } from './pm-adapter.ts'
 import { blockTypeOfNode, TABLE_CELL_NODE } from './schema.ts'
@@ -105,7 +105,7 @@ export function blockTypeOf(contentNode: PmNode): BlockType {
 /**
  * **이 문서 안에서** 이 블록 밑에 자식을 둘 수 있는가.
  *
- * 레지스트리의 `canHaveChildren` 만 보면 안 된다. `page` 는 레지스트리상 자식을
+ * 레지스트리의 `canHaveChildren` 만 보면 안 된다(블록을 두고는 `acceptsChildren` — 토글 제목 TH-1). `page` 는 레지스트리상 자식을
  * 가질 수 있지만(페이지 트리), 본문 문서의 `page_ref` 노드 밑은 **그 페이지의
  * 문서**다. `validateDoc` 이 "두 문서가 같은 블록을 소유한다"며 저장을 거부한다.
  * 여기서 먼저 막지 않으면 사용자는 들여쓰기·드롭이 된 것을 보고 나서
@@ -123,7 +123,8 @@ export function canNestUnder(info: ContainerInfo): boolean {
   if (specOf(type).childrenInContent) return false
   // 동기화 블록의 사본(SB-1 · SY4) — 내용은 원본에 있다. 자식을 받지 않는다.
   if (type === SYNCED_BLOCK_TYPE && isSyncedCopyProps(info.contentNode.attrs.props)) return false
-  return specOf(type).canHaveChildren
+  // 제목은 토글 제목일 때만(TH-1)
+  return acceptsChildren(type, info.contentNode.attrs.props)
 }
 
 /** 이 위치를 감싼 가장 가까운 컬럼의 블록 id — 컬럼 밖이면 null(Phase 2 1c). 병합이 컬럼 경계를 넘지 않게 본다. */

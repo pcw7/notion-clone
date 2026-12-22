@@ -38,7 +38,7 @@ import { calloutEmojiOf } from '../block/callout.ts'
 import { cellsOf, COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths, TABLE_TYPE } from '../block/table.ts'
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
-import { DATABASE_TYPE, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
+import { DATABASE_TYPE, isToggleableHeading, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { cellPlainText, type CsvColumn } from './csv.ts'
@@ -78,6 +78,8 @@ const STYLE = [
   '.caption{color:#666;font-size:.9em}',
   'ul.todo{list-style:none;padding-left:1rem}',
   '.toc-d1{margin-left:1.5rem}.toc-d2{margin-left:3rem}',
+  // 토글 제목(TH-1) — 요약 칸의 제목이 삼각형과 한 줄에 선다
+  'summary>h2,summary>h3,summary>h4{display:inline}',
 ].join('')
 
 /**
@@ -119,6 +121,13 @@ type Ctx = {
   readonly losses: Counters
   readonly rewrite: (url: string) => string | null
   readonly toc: () => readonly TocEntry[]
+  /** 인쇄용인가(EX-3) — 토글 · 토글 제목을 펼쳐 둔다(접힌 채 인쇄하면 안의 글이 종이에 없다 · TH-1). */
+  readonly print: boolean
+}
+
+/** 토글의 여는 태그 — 인쇄용이면 펼친 채(`open`). */
+function detailsOpen(ctx: Ctx): string {
+  return ctx.print ? '<details open>' : '<details>'
 }
 
 /** 속성에 넣을 주소 — 안전하지 않으면 null(센다). */
@@ -152,7 +161,13 @@ export function pageToHtml(
 ): HtmlResult {
   const losses = emptyLosses() as Counters
   let toc: readonly TocEntry[] | null = null
-  const ctx: Ctx = { links, losses, rewrite: links.href ?? ((url) => url), toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))) }
+  const ctx: Ctx = {
+    links,
+    losses,
+    rewrite: links.href ?? ((url) => url),
+    toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))),
+    print: options.print === true,
+  }
   const plainTitle = toPlainText(page.title).trim()
   const heading = `<h1>${plainTitle === '' ? escapeHtml(options.untitled) : inline(page.title, ctx)}</h1>`
   const body = renderSiblings(page.doc.blocks, ctx)
@@ -258,12 +273,16 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
     case 'heading_2':
     case 'heading_3': {
       const n = Number(block.type.slice(-1)) + 1
-      return `<h${n}>${inline(block.title ?? [], ctx)}</h${n}>`
+      const heading = `<h${n}>${inline(block.title ?? [], ctx)}</h${n}>`
+      if (!isToggleableHeading(block.type, block.properties)) return heading
+      // 토글 제목(TH-1) — 토글과 같은 `<details>` 의 요약 칸에 제목 그대로(다시 읽으면 같은 블록 · `import/markdown.ts`)
+      const children = renderSiblings(block.children ?? [], ctx)
+      return [detailsOpen(ctx), `<summary>${heading}</summary>`, ...(children === '' ? [] : [children]), '</details>'].join('\n')
     }
 
     case 'toggle': {
       const children = renderSiblings(block.children ?? [], ctx)
-      return ['<details>', `<summary>${inline(block.title ?? [], ctx)}</summary>`, ...(children === '' ? [] : [children]), '</details>'].join('\n')
+      return [detailsOpen(ctx), `<summary>${inline(block.title ?? [], ctx)}</summary>`, ...(children === '' ? [] : [children]), '</details>'].join('\n')
     }
 
     case 'quote': {

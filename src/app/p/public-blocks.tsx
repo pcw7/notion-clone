@@ -28,7 +28,7 @@ import { DATABASE_GLYPH } from '@/lib/block/page-icon'
 import { cellsOf, COLUMN_HEADER_KEY, COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths, ROW_HEADER_KEY, TABLE_TYPE } from '@/lib/block/table'
 import { TOC_TYPE, headingsOfBlocks, tocEntries } from '@/lib/block/toc'
 import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
-import { COLUMN_RATIO_KEY, DATABASE_TYPE, PAGE_TYPE } from '@/lib/block/types'
+import { COLUMN_RATIO_KEY, DATABASE_TYPE, isToggleableHeading, PAGE_TYPE } from '@/lib/block/types'
 import { isSafeLinkUrl } from '@/lib/contracts/link-url'
 import { customEmojiIdOfRun, mentionTarget, toPlainText, type RichTextRun } from '@/lib/contracts/rich-text'
 import { dateMentionLabel, dateMentionTitle, readDateMention } from '@/lib/editor/date-mention'
@@ -231,6 +231,17 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
     case 'heading_2':
     case 'heading_3': {
       const Tag = (`h${Number(block.type.slice(-1)) + 1}`) as 'h2' | 'h3' | 'h4'
+      // 토글 제목(TH-1) — 토글과 같은 `<details>` · 요약 칸에 제목 그대로(앵커도 그대로 — 목차 · 해시가 닿는다)
+      if (isToggleableHeading(block.type, props)) {
+        return (
+          <details className="pub-block pub-toggle pub-toggle-heading" data-level={block.type.slice(-1)} data-color={color}>
+            <summary>
+              <Tag id={anchorOf(block.id)} className={`pub-${block.type}`}><RichText runs={block.title} view={view} blockId={block.id} /></Tag>
+            </summary>
+            <Children block={block} view={view} />
+          </details>
+        )
+      }
       return (
         <div className="pub-block" data-color={color}>
           <Tag id={anchorOf(block.id)} className={`pub-${block.type}`}><RichText runs={block.title} view={view} blockId={block.id} /></Tag>
