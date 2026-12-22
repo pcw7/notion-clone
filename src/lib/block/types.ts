@@ -123,7 +123,10 @@ const MVP_SET: ReadonlySet<string> = new Set(MVP_BLOCK_TYPES)
 export type BlockTypeSpec = {
   /** rich text 를 담는가. divider·image 는 아니다. */
   readonly hasRichText: boolean
-  /** 자식 블록을 가질 수 있는가. */
+  /**
+   * 이 **타입**이 자식 블록을 가질 수 있는가. 제목은 거짓이지만 토글 제목(`is_toggleable`)은 자식을 갖는다 — 블록을 두고 묻는 곳은
+   * 이 칸이 아니라 `acceptsChildren(type, properties)` 를 부른다(TH-1).
+   */
   readonly canHaveChildren: boolean
   /**
    * `format.block_color` 를 지원하는가.
@@ -277,14 +280,39 @@ export const BLOCK_TYPES: Readonly<Record<BlockType, BlockTypeSpec>> = Object.fr
   unsupported: { hasRichText: false, canHaveChildren: false, supportsColor: false },
 })
 
+// ── 토글 제목(TH-1 · F-01-13 · 정본 §3.4 [보강 TH-1]) ─────────────────
+//
+// 제목(1~3)은 타입만으로는 자식을 갖지 못한다(`canHaveChildren: false`). **토글 제목**은 새 타입이 아니라 `properties.is_toggleable = true`
+// 인 제목이고(공개 API 와 같은 이름), 그때만 자식을 갖는다 — 그래서 "이 블록 밑에 자식을 둘 수 있는가"는 타입만으로 답할 수 없다.
+// 묻는 곳은 모두 `acceptsChildren(type, properties)` 하나를 부른다. `specOf(t).canHaveChildren` 을 직접 읽는 곳은 **타입의 성질**을
+// 묻는 곳뿐이다(레지스트리 자신 · 시험) — 블록을 두고 묻지 않는다.
+
+/** 제목 세 단계(F-01-02) — 목차(`block/toc.ts`) · 바꾸기 · 토글 제목이 같은 목록을 쓴다. */
+export const HEADING_TYPES = ['heading_1', 'heading_2', 'heading_3'] as const
+export type HeadingType = (typeof HEADING_TYPES)[number]
+
+const HEADING_SET: ReadonlySet<string> = new Set(HEADING_TYPES)
+
+export function isHeadingType(t: unknown): t is HeadingType {
+  return typeof t === 'string' && HEADING_SET.has(t)
+}
+
+/** 토글 제목의 키 — **참일 때만 있다**(거짓 · 없음은 같은 뜻이라 거짓을 저장하지 않는다 · 다른 값은 정화가 지운다 — `block/props.ts`). */
+export const TOGGLEABLE_KEY = 'is_toggleable'
+
+/** 토글 제목인가 — 제목 1~3 이고 `is_toggleable` 이 `true`. 다른 타입의 같은 키는 뜻이 없다. */
+export function isToggleableHeading(type: unknown, properties: unknown): boolean {
+  return isHeadingType(type) && typeof properties === 'object' && properties !== null && (properties as Record<string, unknown>)[TOGGLEABLE_KEY] === true
+}
+
 /**
- * heading 은 자식을 가질 수 없다.
- *
- * F-01-02 GAP 2회차가 발견한 모순: enhanced markdown 문서는 "헤딩은 자식 블록을
- * 가질 수 없다"고 하는데 `is_toggleable` 헤딩은 자식을 갖는다 `[확인필요]`.
- * MVP 는 toggle heading 을 만들지 않으므로 "자식 없음"으로 둔다.
- * toggle heading 을 추가할 때 이 값을 함께 재검토한다.
+ * 이 블록이 자식을 가질 수 있는가 — 타입의 성질(`canHaveChildren`) 또는 토글 제목. 블록을 두고 묻는 곳은 모두 이것을 부른다(정규화 ·
+ * 검증 · 들여쓰기 · 끌어 넣기 · 분할 · 병합 · 공개 API · 페이지 옮기기). 참조(하위 페이지 · 데이터베이스) · 표 · 배치 틀 · 동기화 사본의
+ * 추가 규칙은 부르는 쪽이 더한다(`editor/pm-blocks.ts` `canNestUnder` · `collab/normalize.ts`).
  */
+export function acceptsChildren(type: BlockType, properties?: unknown): boolean {
+  return specOf(type).canHaveChildren || isToggleableHeading(type, properties)
+}
 
 export function isMvpBlockType(t: unknown): t is MvpBlockType {
   return typeof t === 'string' && MVP_SET.has(t)

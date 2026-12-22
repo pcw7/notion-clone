@@ -39,6 +39,7 @@ import {
   type RichTextRun,
 } from '../contracts/rich-text.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
+import { TOGGLEABLE_KEY } from '../block/types.ts'
 
 export type ImportLosses = {
   /** 블록으로 옮길 수 없는 HTML(토글 · 콜아웃의 꼴이 아닌 것). */
@@ -405,7 +406,17 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
           if (tag === 'details') {
             const summary = /<summary>([\s\S]*?)<\/summary>/i.exec(html)?.[1] ?? ''
             const children = blocksOf(inner, cx)
-            out.push(block('toggle', plainRuns(stripTags(summary).trim(), cx), children.length > 0 ? { children } : {}))
+            // 요약 칸이 제목 하나면 그 수준의 토글 제목(TH-1 — 내보내기 `export/markdown.ts` 의 모양 · 4 이상은 3)
+            const heading = /^\s*<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>\s*$/i.exec(summary)
+            if (heading !== null) {
+              const type = `heading_${Math.min(Number(heading[1]), 3)}` as EditorBlock['type']
+              out.push(block(type, plainRuns(stripTags(heading[2]!).trim(), cx), {
+                properties: { [TOGGLEABLE_KEY]: true },
+                ...(children.length > 0 ? { children } : {}),
+              }))
+            } else {
+              out.push(block('toggle', plainRuns(stripTags(summary).trim(), cx), children.length > 0 ? { children } : {}))
+            }
           } else {
             const { title: head, rest } = splitHead(inner, cx)
             // 첫 글자가 이모지 한 글자 + 공백이면 아이콘(디자인-4c — 노션의 내보내기를 되읽는다).

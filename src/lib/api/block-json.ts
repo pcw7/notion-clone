@@ -30,7 +30,17 @@ import { externalFileName } from '../block/file-block.ts'
 import { isSafeImageUrl, readImageSource } from '../block/image.ts'
 import { isSyncedCopyProps, syncedFromOf, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { cellsOf, COLUMN_HEADER_KEY, ROW_HEADER_KEY, TABLE_CELLS_KEY, TABLE_ROW_TYPE, TABLE_TYPE } from '../block/table.ts'
-import { COLUMN_RATIO_KEY, isColumnRatio, MIN_COLUMNS, specOf, type BlockFormat, type BlockType } from '../block/types.ts'
+import {
+  acceptsChildren,
+  COLUMN_RATIO_KEY,
+  isColumnRatio,
+  isToggleableHeading,
+  MIN_COLUMNS,
+  specOf,
+  TOGGLEABLE_KEY,
+  type BlockFormat,
+  type BlockType,
+} from '../block/types.ts'
 import { isSingleEmoji } from '../contracts/emoji.ts'
 import { isColor, MAX_LINK_URL, sanitizeRichText, splitText, textRun, type RichTextRun } from '../contracts/rich-text.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
@@ -142,7 +152,8 @@ export function blockContentToApi(block: EditorBlock, read: BlockReadContext): A
   const text = () => toApiRichText(block.title, links)
 
   if (TEXT_TYPES.has(block.type)) return make(block.type, { rich_text: text(), color: colorOf(block) })
-  if (HEADING_TYPES.has(block.type)) return make(block.type, { rich_text: text(), is_toggleable: false, color: colorOf(block) })
+  // 토글 제목(TH-1) — `is_toggleable` 은 속성 그대로(정본 §3.4 [보강 TH-1])
+  if (HEADING_TYPES.has(block.type)) return make(block.type, { rich_text: text(), is_toggleable: isToggleableHeading(block.type, props), color: colorOf(block) })
   switch (block.type) {
     case 'to_do':
       return make('to_do', { rich_text: text(), checked: props.checked === true, color: colorOf(block) })
@@ -366,10 +377,9 @@ function contentOf(type: WritableType, payload: Obj, p: string, state: ParseStat
     takeText()
     takeColor()
   } else if (HEADING_TYPES.has(type)) {
-    if (has('is_toggleable') && payload.is_toggleable !== false) {
-      fail(`${p}.is_toggleable should be false — toggle headings are not supported. Use a toggle block instead.`)
-    }
     takeText()
+    // 토글 제목(TH-1) — 참일 때만 싣는다(거짓은 키가 없는 것과 같다 · `sanitizeBlockAttrs`)
+    takeBoolean('is_toggleable', TOGGLEABLE_KEY, false)
     takeColor()
   } else {
     switch (type) {
@@ -560,11 +570,15 @@ function parseBlock(raw: unknown, at: string, parent: BlockType, tableWidth: num
 
   const p = `${at}.${name}`
   const body = payload as Obj
-  const allowed = specOf(type).canHaveChildren ? [...PAYLOAD_KEYS[type], 'children'] : PAYLOAD_KEYS[type]
+  // 제목은 토글 제목일 때만 자식을 받는다(TH-1) — 그것은 내용(`is_toggleable`)을 읽은 뒤에 안다. 아니면 지금과 같은 400.
+  const allowed = specOf(type).canHaveChildren || HEADING_TYPES.has(type) ? [...PAYLOAD_KEYS[type], 'children'] : PAYLOAD_KEYS[type]
   const extraKey = Object.keys(body).find((k) => !allowed.includes(k))
   if (extraKey !== undefined) fail(`${p}.${extraKey} should be not present, instead was ${shownValue(body[extraKey])}.`)
 
   const content = contentOf(type, body, p, state, null, type === TABLE_ROW_TYPE ? tableWidth : undefined)
+  if (body.children !== undefined && !acceptsChildren(type, content.properties)) {
+    fail(`${p}.children should be not present, instead was ${shownValue(body.children)}.`)
+  }
   let children: EditorBlock[] = []
   if (body.children !== undefined) {
     if (nesting + 1 > API_MAX_NESTING) {
@@ -691,6 +705,10 @@ export function parseApiBlockUpdate(block: EditorBlock, payload: unknown, path: 
     if (extraKey !== undefined) fail(`${path}.${extraKey} should be not present, instead was ${shownValue(body[extraKey])}.`)
     const width = type === TABLE_TYPE ? tableWidthOf(block) : options.tableWidth
     const content = contentOf(writable, body, path, state, block, width)
+    // 자식이 있는 토글 제목을 끄기(TH-1) — 노션 문서에 없는 경우라 거절한다(자식을 말없이 옮기지 않는다 · 정본 §3.4 [보강 TH-1] ⑤)
+    if ((block.children?.length ?? 0) > 0 && isToggleableHeading(type, block.properties) && !isToggleableHeading(type, content.properties)) {
+      fail(`${path}.is_toggleable should be true — the heading has children. Move or delete its children first.`)
+    }
     return {
       ok: true,
       next: { ...block, title: specOf(type).hasRichText ? content.title : [], properties: content.properties, format: content.format },

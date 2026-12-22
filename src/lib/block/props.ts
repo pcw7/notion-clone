@@ -19,6 +19,7 @@
  *     null(열 수에 맞추는 것은 정규화 · 그리기 — 여기서는 열 수를 모른다)
  *   · 콜아웃 아이콘(디자인-4c — 정본 §3.4 [보강] 콜아웃 아이콘 ③): 콜아웃의 `icon` 이 이모지 아이콘 모양이 아니면 지운다(화면은 💡).
  *     다른 타입의 `icon` 은 건드리지 않는다
+ *   · 토글 제목(TH-1 · 정본 [보강 TH-1] ①): `is_toggleable` 은 제목 1~3 의 `true` 만 남기고 나머지는 지운다(거짓을 저장하지 않는다)
  *   · 동기화 블록(SB-1 · 정본 [보강 SB-0] ④): `synced_from` 하나만 남기고(`null` 은 지운다 · 대문자 uuid 는 소문자로), 다른 모든 타입의
  *     `synced_from` 은 지운다 — 참조 · `unsupported` 도(행이 CHECK `ck_synced_from_shape` 을 지난다)
  *   · format: `normalizeFormat`(타입이 받지 않는 색 · 코드가 아닌 타입의 `code_wrap` · `true` 가 아닌 `code_wrap`)
@@ -41,7 +42,7 @@ import { cleanColumnWidths, COLUMN_HEADER_KEY, COLUMN_WIDTHS_KEY, ROW_HEADER_KEY
 import { CALLOUT_ICON_KEY, CALLOUT_TYPE, isCalloutIcon } from './callout.ts'
 import { AI_BLOCK_TYPE, sanitizeAiBlockProps } from './ai-block.ts'
 import { sanitizeSyncedBlockProps, SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from './synced-block.ts'
-import { isRefType, normalizeFormat, PAGE_TYPE, specOf, UNSUPPORTED_TYPE, type BlockFormat, type BlockType } from './types.ts'
+import { isHeadingType, isRefType, normalizeFormat, PAGE_TYPE, specOf, TOGGLEABLE_KEY, UNSUPPORTED_TYPE, type BlockFormat, type BlockType } from './types.ts'
 import { PAGE_ICON_KEY } from './page-icon.ts'
 import { PAGE_COVER_KEY, PAGE_COVER_POSITION_KEY } from './page-cover.ts'
 import { PAGE_APPEARANCE_KEYS } from './page-appearance.ts'
@@ -100,6 +101,12 @@ export function sanitizeBlockAttrs(type: BlockType, props: Record<string, unknow
   const edit = (): Record<string, unknown> => {
     if (nextProps === props) nextProps = { ...props }
     return nextProps
+  }
+
+  // 토글 제목(TH-1) — `is_toggleable` 은 제목 1~3 의 `true` 만 남는다(거짓 · 없음은 같은 뜻 — 거짓을 저장하지 않는다). 다른 값 · 다른
+  // 타입의 같은 키는 지운다(협업 참여자 · 옛 클라이언트가 쓸 수 있다 — 문자열 "true" 가 토글이 되면 화면마다 갈린다).
+  if (Object.hasOwn(nextProps, TOGGLEABLE_KEY) && !(isHeadingType(type) && nextProps[TOGGLEABLE_KEY] === true)) {
+    delete edit()[TOGGLEABLE_KEY]
   }
 
   if (spec.hasCaption && 'caption' in nextProps) {

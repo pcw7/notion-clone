@@ -42,11 +42,16 @@ import type { Command } from '@tiptap/pm/state'
 import {
   BLOCK_TYPES,
   BODY_BLOCK_TYPES,
+  isHeadingType,
+  isToggleableHeading,
   normalizeFormat,
   specOf,
+  TOGGLEABLE_KEY,
   type BlockFormat,
   type BlockType,
 } from '../block/types.ts'
+import { applyTurnInto } from './commands.ts'
+import { toggleHeadingTarget } from './toggle-heading.ts'
 import { blockSchema, nodeNameOf } from './schema.ts'
 import { blockTypeOf, containerAt } from './pm-blocks.ts'
 import { inlineForType, inlineToRuns, newBlockId } from './pm-adapter.ts'
@@ -90,6 +95,22 @@ function blockTypeRule(type: BlockType, prefix: string): InputRule {
     const tr = state.tr
 
     const nodeType = blockSchema.nodes[nodeNameOf(type)]
+
+    // 토글 제목(TH-1 · F-01-13) — 토글과 제목 사이의 두 갈래.
+    const currentType = blockTypeOf(info.contentNode)
+    const currentProps = info.contentNode.attrs.props
+    // ① 토글(또는 토글 제목) 맨 앞의 `#` · `##` · `###` — 그 수준의 토글 제목. 자식 · 접힘(블록 id 에 걸린다)이 그대로다.
+    if (isHeadingType(type) && (currentType === 'toggle' || isToggleableHeading(currentType, currentProps))) {
+      tr.delete(start, end)
+      tr.setNodeMarkup(info.contentPos, nodeType, { props: { [TOGGLEABLE_KEY]: true }, format })
+      return tr
+    }
+    // ② 제목 맨 앞의 `> ` — 그 수준의 토글 제목(토글이 아니다). 글이 있으면 메뉴의 변환과 같이 뒤의 형제를 흡수한다.
+    if (type === 'toggle' && isHeadingType(currentType)) {
+      if (isToggleableHeading(currentType, currentProps)) return null // 이미 토글 제목 — `> ` 를 글로 남긴다
+      tr.delete(start, end)
+      return applyTurnInto(tr, info.id, toggleHeadingTarget(currentType)) ? tr : null
+    }
     if (specOf(type).hasRichText) {
       tr.delete(start, end)
       if (specOf(type).plainText) {

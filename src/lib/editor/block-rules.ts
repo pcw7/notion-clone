@@ -60,6 +60,7 @@
  */
 
 import {
+  acceptsChildren,
   specOf,
   normalizeFormat,
   type BlockFormat,
@@ -197,8 +198,8 @@ export function planSplit(block: RuleBlock, offset: number): SplitPlan {
 function placementFor(block: RuleBlock): NewBlockPlacement {
   if (!block.hasChildren) return 'sibling_after'
   if (block.collapsed) return 'sibling_after'
-  // 펼쳐진 자식이 있다. 형제로 넣으면 자식들 아래로 밀려난다.
-  return specOf(block.type).canHaveChildren ? 'first_child' : 'sibling_after'
+  // 펼쳐진 자식이 있다. 형제로 넣으면 자식들 아래로 밀려난다. 토글 제목(TH-1)도 자식을 갖는다 — 새 줄(문단)은 첫 자식이다.
+  return acceptsChildren(block.type, block.properties) ? 'first_child' : 'sibling_after'
 }
 
 /**
@@ -274,7 +275,7 @@ export function planMerge(source: RuleBlock, target: RuleBlock | null): MergePla
   if (!specOf(target.type).hasRichText) return { kind: 'select_target' }
 
   const movesChildren = source.hasChildren
-  if (movesChildren && !specOf(target.type).canHaveChildren) {
+  if (movesChildren && !acceptsChildren(target.type, target.properties)) {
     // 정본: "자식 불가 타입이면 병합 자체를 차단하고 대신 '빈 블록이면 삭제'
     // 동작으로 폴백." 빈 블록이 아니면 차단이 최종 결론이다.
     if (sourceEmpty) {

@@ -224,8 +224,10 @@ test('★ 받기의 거부 — 우리에게 없는 타입은 그 이름을 말�
   reject([{ ...p(), id: PAGE }], /body\.children\[0\]\.id should be not present/)
   reject([{ type: 'paragraph', paragraph: {} }], /paragraph\.rich_text should be defined/)
   reject([{ type: 'divider', divider: { color: 'red' } }], /divider\.color should be not present/)
-  reject([{ type: 'heading_1', heading_1: { rich_text: [], is_toggleable: true } }], /is_toggleable should be false/)
+  // 토글 제목(TH-1)은 받는다 — 자식은 토글 제목일 때만(아니면 지금과 같은 400)
+  reject([{ type: 'heading_1', heading_1: { rich_text: [], is_toggleable: 'yes' } }], /heading_1\.is_toggleable should be a boolean/)
   reject([{ type: 'heading_2', heading_2: { rich_text: [], children: [p()] } }], /heading_2\.children should be not present/)
+  reject([{ type: 'heading_2', heading_2: { rich_text: [], is_toggleable: false, children: [p()] } }], /heading_2\.children should be not present/)
   reject([{ type: 'callout', callout: { rich_text: [], icon: { type: 'external', external: { url: 'https://x.test/i.png' } } } }], /icon\.type `"external"` is not supported/)
   reject([{ type: 'image', image: { type: 'file', file: { url: 'https://x.test/a.png' } } }], /image\.file\.url should be a file URL read from this API/)
   reject([{ type: 'image', image: { external: { url: 'javascript:alert(1)' } } }], /external\.url should be an http or https URL/)
@@ -305,6 +307,33 @@ test('받기 — 정규형으로 쓴다(기본값은 키가 없다) · 페이지
   assert.deepEqual(r.blocks[2].title, [textRun('x')], '코드는 평문(서식을 버린다)')
   const rows = parseApiChildren([{ type: 'table_row', table_row: { cells: [[], [{ text: { content: '셀' } }]] } }], 'body.children', 'table', nextId, { tableWidth: 2 })
   assert.ok(rows.ok, rows.ok ? '' : rows.message)
+})
+
+test('★ 토글 제목(TH-1) — 읽기 · 받기 왕복(자식째) · 고치기로 켜고 끈다 · 자식이 있으면 끄지 못한다', () => {
+  const ours = [
+    block('heading_2', { title: [textRun('접는 제목')], properties: { is_toggleable: true }, children: [para('안'), block('heading_3', { title: [textRun('보통')] })] }),
+    block('heading_1', { title: [textRun('빈 토글 제목')], properties: { is_toggleable: true } }),
+  ]
+  const read = readContext(ours)
+  const api = blockContentToApi(ours[0]!, read)
+  assert.deepEqual([api.type, api.payload.is_toggleable, api.hasChildren], ['heading_2', true, true])
+  assert.equal(blockContentToApi(ours[0]!.children![1]!, read).payload.is_toggleable, false, '보통 제목은 거짓')
+  const back = parseApiChildren(ours.map((b) => asRequest(b, read)), 'body.children', 'page', nextId)
+  assert.ok(back.ok, back.ok ? '' : back.message)
+  if (back.ok) assert.deepEqual(canon(back.blocks), canon(ours))
+
+  // 고치기 — 켜기 · 끄기(자식 없음) · 끄기(자식 있음 → 400)
+  const plain = block('heading_3', { title: [textRun('t')] })
+  const on = parseApiBlockUpdate(plain, { is_toggleable: true }, 'body.heading_3')
+  assert.ok(on.ok && on.next.properties?.is_toggleable === true && on.textChanged === false)
+  const empty = block('heading_3', { title: [textRun('t')], properties: { is_toggleable: true } })
+  const off = parseApiBlockUpdate(empty, { is_toggleable: false }, 'body.heading_3')
+  assert.ok(off.ok && !('is_toggleable' in (off.next.properties ?? {})), '거짓은 키를 뗀다')
+  const withKids = parseApiBlockUpdate(ours[0]!, { is_toggleable: false }, 'body.heading_2')
+  assert.equal(withKids.ok, false)
+  if (!withKids.ok) assert.match(withKids.message, /body\.heading_2\.is_toggleable should be true — the heading has children/)
+  const keep = parseApiBlockUpdate(ours[0]!, { rich_text: [{ text: { content: '새' } }] }, 'body.heading_2')
+  assert.ok(keep.ok && keep.next.properties?.is_toggleable === true, '주지 않으면 그대로')
 })
 
 test('★ 고치기 — 준 키만 바꾼다 · 글을 주지 않으면 textChanged 가 거짓이다', () => {

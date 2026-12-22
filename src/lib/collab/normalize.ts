@@ -20,6 +20,7 @@
  *   둘이 순서를 바꾼다(y-prosemirror 는 옮기지   같은 blockId 둘           문서 순서의 첫째가 갖고
  *     않고 요소를 고쳐 쓴다 — attr 이 LWW)                                 나머지는 결정론적 새 id ②
  *   토글을 제목으로 바꾸는 동안 자식을 넣는다    자식을 못 갖는 타입에 자식  자식을 바로 뒤 형제로 올린다
+ *     (토글 제목을 보통 제목으로 끄는 동안도 — TH-1)
  *   둘이 빈 페이지를 동시에 처음 채운다          루트 그룹 둘              합친다
  *   하위 페이지 참조를 깊은 곳으로 옮긴다 ③      그 서브트리가 상한을 넘음  들어갈 수 있는 깊이까지 뒤 형제로 올린다
  *   둘이 같은 하위 페이지 참조를 옮긴다 ③        참조 둘(둘째는 새 id)     본문에 둘 수 없는 참조를 뺀다
@@ -60,7 +61,7 @@ import { blockIdOf } from '../editor/attr-read.ts'
 
 import { sanitizeBlockAttrs } from '../block/props.ts'
 import { isSyncedCopyProps, syncedFromOf, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
-import { isRefType, MAX_TREE_DEPTH, MIN_COLUMNS, specOf, type BlockFormat, type BlockType } from '../block/types.ts'
+import { acceptsChildren, isRefType, MAX_TREE_DEPTH, MIN_COLUMNS, specOf, type BlockFormat, type BlockType } from '../block/types.ts'
 import { isPlainRecord, jsonSafe, sameJsonValue, withoutNul } from '../contracts/json-safe.ts'
 import { isUuid } from '../ids.ts'
 import { ATOM_MARKS_ATTR, atomMarksAttr, INLINE_ATOM_NODES } from '../editor/atom-marks.ts'
@@ -254,14 +255,18 @@ function cleanInline(child: PmNode): PmNode | null {
   return attrs === child.attrs ? child : child.type.create(attrs, null, child.marks)
 }
 
-/** 내용 노드가 자식 블록을 가질 수 있는가. 하위 페이지 참조 밑은 그 페이지의 문서라 안 된다. */
+/**
+ * 내용 노드가 자식 블록을 가질 수 있는가. 하위 페이지 참조 밑은 그 페이지의 문서라 안 된다. 제목은 토글 제목일 때만이다(TH-1) — 정화한
+ * 속성(`cleanContent` 뒤)으로 묻는다: 한 사람이 토글 제목을 보통 제목으로 바꾸는 동안 다른 사람이 자식을 넣으면 보통 제목에 자식이 달린다 —
+ * 그 자식은 아래 `!nestable` 이 제목 바로 뒤 형제로 올린다(글이 사라지지 않는다 · 결정론이라 두 참여자가 같은 문서를 본다).
+ */
 function canNest(content: PmNode): boolean {
   // 참조(하위 페이지 · 인라인 데이터베이스 — I-1) 밑은 그 블록의 것이라 안 된다
   if (isRefNodeName(content.type.name)) return false
   // 노드 이름은 타입 이름이 아닐 수 있다(`code_block` → `code`) — 이름을 그대로 `specOf` 에 넣으면 undefined 다(8a-1).
   const type = blockTypeOfNode(content.type.name)
   // 표의 행은 내용 노드 안에 산다(Phase 2 1d) — 컨테이너의 자식 그룹이 아니다. 그룹에 온 자식은 뒤 형제로 올린다.
-  return specOf(type).canHaveChildren && !specOf(type).childrenInContent && !isRefType(type)
+  return acceptsChildren(type, content.attrs.props) && !specOf(type).childrenInContent && !isRefType(type)
 }
 
 export function normalizeBody(input: PmNode, options: NormalizeOptions): NormalizeResult {

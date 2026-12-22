@@ -52,7 +52,10 @@ import {
   PAGE_TYPE,
   SYNCED_BLOCK_TYPE,
   UNSUPPORTED_TYPE,
+  isHeadingType,
   isKnownBlockType,
+  isToggleableHeading,
+  TOGGLEABLE_KEY,
   type BlockType,
   type BodyBlockType,
 } from '../block/types.ts'
@@ -202,7 +205,15 @@ function blockContentSpec(type: BodyBlockType): NodeSpec {
     ...(spec.hasRichText
       ? { content: 'inline*' }
       : { atom: true, selectable: true, draggable: true }),
-    parseDOM: [{ tag: `${tag}[data-block-type="${type}"]` }],
+    parseDOM: [
+      {
+        tag: `${tag}[data-block-type="${type}"]`,
+        // 토글 제목(TH-1) — 우리 HTML 을 다시 읽을 때 토글이 살아남게(편집기 화면은 노드 뷰가 그린다 · 여기는 클립보드 모양)
+        ...(isHeadingType(type)
+          ? { getAttrs: (dom: HTMLElement) => (dom.dataset.toggleable === 'true' ? { props: { [TOGGLEABLE_KEY]: true }, format: {} } : {}) }
+          : {}),
+      },
+    ],
     toDOM: (node) => {
       // 남이 보낸 attr 이다(AT-1) — 글이 아니면 색을 달지 않는다(DOM 속성에 객체를 넣으면 글로 바꾸다 던진다)
       const color = asString(attrRecord(node, 'format').block_color)
@@ -211,6 +222,7 @@ function blockContentSpec(type: BodyBlockType): NodeSpec {
         class: `blk blk-${type}`,
       }
       if (color !== '') attrs['data-color'] = color
+      if (isToggleableHeading(type, attrRecord(node, 'props'))) attrs['data-toggleable'] = 'true'
       if (tag === 'li') attrs.role = 'listitem'
       return spec.hasRichText ? [tag, attrs, 0] : [tag, attrs]
     },
