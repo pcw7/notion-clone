@@ -3,8 +3,8 @@
  *
  * 정본: 01-block-editor.md F-01-10. 우선순위가 **P0(내부 복붙 + 평문) / P1(HTML ·
  * 마크다운 파싱) / P2(URL 붙여넣기 형태 선택)** 이고, 클론 대안이 *"내부
- * 라운드트립만 우선 완벽하게"* 다. 이 파일은 P0 까지다 — 외부 HTML 을 블록으로
- * 파싱하는 일은 하지 않는다.
+ * 라운드트립만 우선 완벽하게"* 다. P0 가 바탕이고, P1 은 조각마다 더했다 — 표 HTML(1d-3) ·
+ * **평문의 마크다운(MK-1 · `markdown-paste.ts`)**. 그 밖의 외부 HTML 은 ProseMirror 기본 파서가 읽는다.
  *
  * ──────────────────────────────────────────────────────────────────────
  * 클립보드에 세 벌을 싣는다
@@ -50,7 +50,7 @@
  */
 
 import { DOMParser as PmDOMParser, Fragment, Slice, type Node as PmNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey, type Command } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type Command, type Selection, type Transaction } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorView } from '@tiptap/pm/view'
 
@@ -74,6 +74,7 @@ import type { CommandDeps } from './commands.ts'
 import { validateDoc, type EditorBlock } from './document.ts'
 import { blockFromContainer, containerFor, newBlockId } from './pm-adapter.ts'
 import { containerAt, findContainerById, inTableCell } from './pm-blocks.ts'
+import { isPlainShellHtml, looksLikeMarkdown, tabTableBlocks } from './markdown-paste.ts'
 import { canPasteUrl, pastedUrlOf, pasteUrlCommand } from './paste-url.ts'
 import { blockSchema, isPlainTextNode } from './schema.ts'
 import { excludedAt, planSyncedPaste, SYNCED_PASTE_NOTICE, syncedCopyBlock, syncedOriginalsIn } from './synced-block.ts'
@@ -345,7 +346,8 @@ export function withFreshBlockIds(
  *
  * ProseMirror 기본 파서는 빈 줄로만 문단을 나누고 한 줄바꿈은 블록 안에 남긴다.
  * 노션은 줄마다 블록을 만든다 — 목록을 복사해 붙이는 흔한 경우가 그래야 맞는다.
- * 마크다운 접두사는 해석하지 않는다(P1). 붙인 뒤 입력 규칙으로 바꾸면 된다.
+ * 이 함수는 마크다운 접두사를 해석하지 않는다. 마크다운의 표시가 뚜렷한 글(`looksLikeMarkdown`)은 붙여넣기가 이 함수가 아니라 변환기로 읽는다
+ * (MK-1 · `handlePaste`) — 이 함수는 표시가 없는 보통 글 · `Mod+Shift+V` · 변환기를 못 받은 때(오프라인)의 길이다.
  */
 export function textToBlocks(text: string, newId: () => string = newBlockId): EditorBlock[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
@@ -456,6 +458,112 @@ export function pasteBlocksCommand(blocks: readonly EditorBlock[], deps: Command
   }
 }
 
+// ── 평문의 마크다운(MK-1) ─────────────────────────────────────────────
+
+type MarkdownPaste = typeof import('./markdown-paste-convert.ts')
+let converter: Promise<MarkdownPaste> | null = null
+let converterReady: MarkdownPaste | null = null
+
+/**
+ * 변환기(`marked`)를 받는다 — 지연 로드(페이지가 처음 받는 JS 에 들지 않는다). 편집기에 초점이 들 때 조용히 미리 부른다. 받지 못하면(오프라인)
+ * 거절하고 **다음에 다시 시도한다**(실패를 붙들어 두지 않는다).
+ */
+export function loadMarkdownPaste(): Promise<MarkdownPaste> {
+  converter ??= import('./markdown-paste-convert.ts').then(
+    (module) => (converterReady = module),
+    (error: unknown) => {
+      converter = null
+      throw error
+    },
+  )
+  return converter
+}
+
+/** 평문 → 붙일 블록들. 변환기가 없거나 못 읽으면 지금처럼 줄마다 문단(글은 사라지지 않는다). */
+export function markdownPasteResult(converterModule: MarkdownPaste | null, text: string): EditorBlock[] {
+  try {
+    return converterModule?.markdownPasteBlocks(text) ?? textToBlocks(text)
+  } catch {
+    return textToBlocks(text)
+  }
+}
+
+/** `Mod+Shift+V`(서식 없이 붙여넣기) — ProseMirror 가 셋 때 쓰는 그 표지(Shift+Insert 는 일반 붙여넣기다). */
+function plainPasteRequested(view: EditorView): boolean {
+  const input = (view as unknown as { input?: { shiftKey?: boolean; lastKeyCode?: number } }).input
+  return input?.shiftKey === true && input.lastKeyCode !== 45
+}
+
+const TOO_MANY_NOTICE = `한 번에 붙여넣을 수 있는 블록은 ${MAX_PASTE_BLOCKS}개까지입니다.`
+
+/** 변환기를 기다리는 붙여넣기의 자리 — 그 사이의 편집을 따라 움직인다(플러그인 상태). */
+type PendingPaste = { readonly id: number; readonly from: number; readonly to: number }
+type PendingMeta = { readonly add?: PendingPaste; readonly drop?: number }
+let pendingSeq = 0
+/** 붙인 순간의 문서 · 선택 — 그 뒤 달라졌으면(사용자가 쳤다 · 옮겼다) 캐럿을 지킨다. */
+type PasteAnchor = { readonly id: number; readonly selection: Selection; readonly doc: PmNode }
+
+/**
+ * 읽은 블록을 붙인다(`pasteBlocksCommand` — 자리 · 블록 선택 대체 · 상한 · 동기화 블록 안의 규칙이 그대로 걸린다).
+ *
+ * `anchor` 가 있으면(변환기를 기다린 붙여넣기) 붙인 순간의 글자 선택을 그 사이의 편집에 맞춰 옮긴 자리에 넣는다 — 그 사이에 친 글자는 붙인 글 **뒤**에
+ * 남고 캐럿은 그 글자 뒤에 있다(자리가 엇갈리지 않는다). 트랜잭션 하나라 되돌리기 한 번에 다 빠진다.
+ */
+function placePasted(view: EditorView, deps: CommandDeps, blocks: EditorBlock[], anchor: PasteAnchor | null): void {
+  if (view.isDestroyed || !view.editable) return
+  if (countBlocks(blocks) > MAX_PASTE_BLOCKS) {
+    deps.onRefused?.(TOO_MANY_NOTICE)
+    if (anchor !== null) view.dispatch(view.state.tr.setMeta(clipboardPluginKey, { drop: anchor.id } satisfies PendingMeta))
+    return
+  }
+  const state = view.state
+  const pending = anchor === null ? undefined : (clipboardPluginKey.getState(state) as readonly PendingPaste[] | undefined)?.find((p) => p.id === anchor.id)
+  let run = state
+  if (pending !== undefined && !isBlockSelection(state.selection)) {
+    const size = state.doc.content.size
+    const from = Math.min(pending.from, size)
+    const to = Math.min(pending.to, size)
+    run = state.apply(state.tr.setSelection(TextSelection.between(state.doc.resolve(from), state.doc.resolve(to))))
+  }
+  let out: Transaction | null = null
+  const ok = pasteBlocksCommand(blocks, deps)(run, (tr) => {
+    out = tr
+  })
+  if (!ok || out === null) {
+    if (anchor !== null) view.dispatch(state.tr.setMeta(clipboardPluginKey, { drop: anchor.id } satisfies PendingMeta))
+    return
+  }
+  const tr: Transaction = out
+  // 기다리는 동안 사용자가 친 글자 · 옮긴 캐럿은 그대로 둔다(붙인 글만큼 밀린 자리에)
+  if (anchor !== null && pending !== undefined && (state.doc !== anchor.doc || !state.selection.eq(anchor.selection))) {
+    tr.setSelection(state.selection.map(tr.doc, tr.mapping))
+  }
+  if (anchor !== null) tr.setMeta(clipboardPluginKey, { drop: anchor.id } satisfies PendingMeta)
+  view.dispatch(tr)
+}
+
+/**
+ * 마크다운으로 읽어 붙인다. 변환기가 이미 있으면 바로, 없으면 **받는 동안 붙일 자리를 기억해 두고** 받은 뒤에 붙인다 — 받지 못하면(오프라인)
+ * 지금처럼 줄마다 문단으로. 어느 길이든 트랜잭션 하나다(정본 [보강 MK-1] ③).
+ */
+function pasteMarkdown(view: EditorView, deps: CommandDeps, text: string): void {
+  if (converterReady !== null) {
+    placePasted(view, deps, markdownPasteResult(converterReady, text), null)
+    return
+  }
+  const selection = view.state.selection
+  const id = (pendingSeq += 1)
+  const doc = view.state.doc
+  if (!isBlockSelection(selection)) {
+    view.dispatch(view.state.tr.setMeta(clipboardPluginKey, { add: { id, from: selection.from, to: selection.to } } satisfies PendingMeta))
+  }
+  const finish = (module: MarkdownPaste | null): void => {
+    if (view.isDestroyed) return
+    placePasted(view, deps, markdownPasteResult(module, text), { id, selection, doc })
+  }
+  loadMarkdownPaste().then(finish, () => finish(null))
+}
+
 // ── 플러그인 ──────────────────────────────────────────────────────────
 
 export const clipboardPluginKey = new PluginKey('blockClipboard')
@@ -502,10 +610,27 @@ export function clipboardPlugin(deps: CommandDeps, toHtml: ClipboardHtml): Plugi
 
   return new Plugin({
     key: clipboardPluginKey,
+    // 변환기를 기다리는 붙여넣기의 자리(MK-1) — 문서가 바뀔 때마다 따라 움직인다. 앞에서 친 글자는 그 자리 앞으로 밀리지 않는다(assoc -1)
+    state: {
+      init: (): readonly PendingPaste[] => [],
+      apply: (tr, value: readonly PendingPaste[]): readonly PendingPaste[] => {
+        let next = value
+        if (tr.docChanged && next.length > 0) next = next.map((p) => ({ id: p.id, from: tr.mapping.map(p.from, -1), to: tr.mapping.map(p.to, -1) }))
+        const meta = tr.getMeta(clipboardPluginKey) as PendingMeta | undefined
+        if (meta?.drop !== undefined) next = next.filter((p) => p.id !== meta.drop)
+        if (meta?.add !== undefined) next = [...next, meta.add]
+        return next
+      },
+    },
     props: {
       handleDOMEvents: {
         copy: (view, event) => write(view, event as ClipboardEvent, false),
         cut: (view, event) => write(view, event as ClipboardEvent, true),
+        // 변환기를 미리 받아 둔다(MK-1) — 붙이는 순간에는 대개 이미 있다. 실패는 조용히(붙일 때 다시 시도한다)
+        focus: () => {
+          if (converterReady === null) loadMarkdownPaste().catch(() => undefined)
+          return false
+        },
       },
 
       handlePaste: (view, event) => {
@@ -536,6 +661,17 @@ export function clipboardPlugin(deps: CommandDeps, toHtml: ClipboardHtml): Plugi
           // 링크는 지금 넣는다(늦게 넣으면 그 사이 친 글자와 자리가 엇갈린다) — 메뉴의 화면만 지연 로드다(범위가 열리면 화면이 읽는다).
           pasteUrlCommand(pastedUrl)(view.state, view.dispatch.bind(view))
           return true
+        }
+        // 바깥에서 온 평문(MK-1) — 같이 온 HTML 이 없거나 코드 편집기의 색칠뿐이면 평문을 본다. 탭으로 나뉜 줄은 표, 마크다운의 표시가 뚜렷하면 블록으로.
+        // `Mod+Shift+V` 는 어느 쪽도 읽지 않는다(글자 그대로 — 아래 `clipboardTextParser`). 뜻 있는 HTML 이 같이 오면 지금처럼 HTML 로 읽는다.
+        if ((event.clipboardData?.getData(BLOCKS_MIME) ?? '') === '' && !plainPasteRequested(view) && isPlainShellHtml(pastedHtml)) {
+          const plain = event.clipboardData?.getData('text/plain') ?? ''
+          const table = plain === '' ? null : tabTableBlocks(plain, deps.newId ?? newBlockId)
+          if (table !== null) return pasteBlocksCommand(table, deps)(view.state, view.dispatch.bind(view))
+          if (plain !== '' && looksLikeMarkdown(plain)) {
+            pasteMarkdown(view, deps, plain)
+            return true
+          }
         }
         const parsed = parseClipboardBlocks(event.clipboardData?.getData(BLOCKS_MIME))
         if (!parsed.ok) {
