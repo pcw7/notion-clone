@@ -46,6 +46,7 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import Link from '@/app/link'
@@ -73,6 +74,7 @@ import { overlayVisits } from '@/lib/nav/recent-overlay'
 import { AnchoredLayer, containsAcrossLayers } from './anchored-layer'
 import type { TreeDragEnv, TreeDragState, TreeMoveRequest } from './sidebar-tree-drag'
 import { SIDEBAR_LIVE_EVENT, newerSidebar, type SidebarLive } from './tree-live-events'
+import type { ItemMenuRequest, MenuBox } from './sidebar-item-menu'
 
 // teamspace 만들기 폼(BD-2) — "+" 를 누른 뒤에야 선다 · 단추에 올리거나 포커스하면 미리 받는다
 const TeamspaceCreateForm = dynamic(() => import('./teamspace-create').then((m) => m.TeamspaceCreateForm))
@@ -118,6 +120,54 @@ type TreeDragHandlers = {
 }
 /** null 이면 끌 수 없는 줄("공유됨") — 핸들러 · 표시가 없다. */
 const TreeDragContext = createContext<{ state: TreeDragState; handlers: TreeDragHandlers } | null>(null)
+
+/**
+ * 항목 메뉴(SM-1 · F-02-03 · F-07-16) — 줄의 `···` · 오른쪽 클릭 · Shift+F10 / 메뉴 키가 사이드바에 **하나뿐인** 메뉴를 연다. 메뉴의 몸(이름 상자 ·
+ * 옮기기 고르개 포함)은 지연 로드 모듈(`sidebar-item-menu.tsx`)이다 — 사이드바는 모든 `/w/` 화면의 처음 받는 JS 에 들어 있다. 여기에는 줄에 붙일
+ * 핸들러 · 표시 상태만 둔다(줄마다 상태 · 듣는 이를 달지 않는다).
+ */
+const SidebarItemMenu = dynamic(() => import('./sidebar-item-menu').then((m) => m.SidebarItemMenu))
+const warmItemMenu = (): void => {
+  void import('./sidebar-item-menu').catch(() => undefined)
+}
+type ItemMenuItem = { id: string; kind: 'page' | 'database'; title: string; icon: PageIcon | null }
+type ItemMenuApi = {
+  /** 지금 메뉴가 열린 줄 — `···` 를 켜 둔다. */
+  openId: string | null
+  warm: () => void
+  /** 단추 · 키보드는 `toggle`(같은 줄이면 닫는다) · 오른쪽 클릭은 그 자리에 다시 연다. */
+  open: (item: ItemMenuItem, from: Element, at: MenuBox | null, toggle: boolean) => void
+  contextMenu: (event: ReactMouseEvent<HTMLElement>, item: ItemMenuItem) => void
+  /** 메뉴 키 · Shift+F10 이면 열고 참(부르는 쪽이 다른 키 처리를 건너뛴다). */
+  keyDown: (event: ReactKeyboardEvent<HTMLElement>, item: ItemMenuItem) => boolean
+}
+const ItemMenuContext = createContext<ItemMenuApi | null>(null)
+
+/** 줄 끝의 `···` — 마우스를 올리거나 줄에 초점이 들면 선다(터치는 늘). */
+function ItemMenuTrigger({ item }: { item: ItemMenuItem }) {
+  const menu = useContext(ItemMenuContext)
+  if (menu === null) return null
+  return (
+    <button
+      type="button"
+      data-item-menu-trigger=""
+      data-testid="sidebar-item-menu-open"
+      aria-haspopup="menu"
+      aria-expanded={menu.openId === item.id}
+      aria-label={`${item.title || UNTITLED} 메뉴 열기`}
+      title="메뉴 (오른쪽 클릭)"
+      onPointerEnter={menu.warm}
+      onFocus={menu.warm}
+      onClick={(event) => {
+        const b = event.currentTarget.getBoundingClientRect()
+        menu.open(item, event.currentTarget, { x: b.left, y: b.top, width: b.width, height: b.height }, true)
+      }}
+      className="flex-none rounded px-1 text-sm leading-none text-neutral-400 opacity-0 hover:bg-[rgba(33,27,23,0.08)] group-focus-within:opacity-100 group-hover:opacity-100 focus:opacity-100 aria-expanded:opacity-100 touch:opacity-100 dark:hover:bg-white/10"
+    >
+      ···
+    </button>
+  )
+}
 
 /** 트리에서 대상까지의 조상 id 들. 현재 페이지가 보이도록 자동으로 펼친다. */
 function ancestorsOf(nodes: readonly SidebarNode[], targetId: string): string[] {
@@ -363,6 +413,81 @@ export function Sidebar({
   )
   const treeDragValue = useMemo(() => ({ state: treeDrag, handlers: treeHandlers }), [treeDrag, treeHandlers])
 
+  // 항목 메뉴(SM-1) — 열린 줄의 요청 하나 · 연 주소(화면을 옮기면 저절로 닫힌다 · 서랍과 같다) · 연 차례(다른 줄로 옮겨 가면 새로 묻는다).
+  // 줄을 끄는 동안(SD-2)에는 서지 않는다 — 끌기가 시작되면 메뉴가 닫힌 것과 같다
+  const [itemMenu, setItemMenu] = useState<{ request: ItemMenuRequest; pathname: string; key: number } | null>(null)
+  const itemMenuSeq = useRef(0)
+  /** 지금 열린 메뉴 — 늦게 끝난 앞 메뉴(이름 저장 등)가 새로 연 메뉴를 닫지 못하게 `key` 로 가린다. */
+  const itemMenuLive = useRef<{ id: string; key: number; pathname: string; returnFocus: HTMLElement | null } | null>(null)
+  const shownItemMenu = treeDrag.dragging === null && itemMenu?.pathname === pathname ? itemMenu : null
+  const closeItemMenu = useCallback((refocus: boolean, key: number) => {
+    const live = itemMenuLive.current
+    if (live === null || live.key !== key) return
+    itemMenuLive.current = null
+    const back = refocus ? live.returnFocus : null
+    if (back) requestAnimationFrame(() => back.focus())
+    setItemMenu(null)
+  }, [])
+  const openItemMenu = useCallback(
+    (item: ItemMenuItem, from: Element, at: MenuBox | null, toggle: boolean) => {
+      const row = from.closest<HTMLElement>('[data-menu-row]')
+      if (row === null) return
+      const live = itemMenuLive.current
+      if (toggle && live !== null && live.id === item.id && live.pathname === pathname) {
+        itemMenuLive.current = null
+        setItemMenu(null)
+        return
+      }
+      const r = row.getBoundingClientRect()
+      const box: MenuBox = { x: r.left, y: r.top, width: r.width, height: r.height }
+      const returnFocus = row.querySelector<HTMLElement>('a[href]')
+      const key = ++itemMenuSeq.current
+      itemMenuLive.current = { id: item.id, key, pathname, returnFocus }
+      setItemMenu({ request: { ...item, at: at ?? box, row: box, returnFocus }, pathname, key })
+    },
+    [pathname],
+  )
+  const openMenuId = shownItemMenu?.request.id ?? null
+  const itemMenuApi = useMemo<ItemMenuApi>(
+    () => ({
+      openId: openMenuId,
+      warm: warmItemMenu,
+      open: openItemMenu,
+      contextMenu: (event, item) => {
+        // Shift+오른쪽 클릭은 브라우저 메뉴 그대로 둔다(링크 주소 복사 등)
+        if (event.shiftKey) return
+        event.preventDefault()
+        openItemMenu(item, event.currentTarget, { x: event.clientX, y: event.clientY, width: 0, height: 0 }, false)
+      },
+      keyDown: (event, item) => {
+        // 수식키가 하나라도 끼면 이 메뉴 키가 아니다(Mod 조합의 판정은 레지스트리의 일 — 여기서는 Mod 를 짝지어 비교하지 않는다)
+        if (event.ctrlKey || event.altKey || event.metaKey) return false
+        if (!(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return false
+        event.preventDefault()
+        openItemMenu(item, event.currentTarget, null, true)
+        return true
+      },
+    }),
+    [openMenuId, openItemMenu],
+  )
+  /** 지금 열려 있는 화면이 이 항목이거나 그 밑인가 — 휴지통으로 보낸 뒤 화면이 부모로 가야 하는가. */
+  const isCurrentOrAncestor = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (currentPageId === null) return false
+      if (currentPageId === id || ancestorsOf(allNodes, currentPageId).includes(id)) return true
+      // 사이드바의 트리에 아직 안 실린 자손일 수 있다(접힌 줄의 하위는 늦게 온다) — 서버의 머리 경로로 한 번 더 묻는다
+      try {
+        const res = await fetch(`/api/workspaces/${workspaceId}/pages/${currentPageId}/trail`, { cache: 'no-store' })
+        if (!res.ok) return false
+        const data = (await res.json()) as { trail?: { ancestors?: { id: string }[] } }
+        return (data.trail?.ancestors ?? []).some((a) => a.id === id)
+      } catch {
+        return false
+      }
+    },
+    [currentPageId, allNodes, workspaceId],
+  )
+
   // F-02-03 / F-07-16: `cmd/ctrl + \` 로 사이드바 토글(판정은 레지스트리의 전역 키 · KS-3)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -511,6 +636,7 @@ export function Sidebar({
     <>
     {drawerControls}
     <TreeDragContext.Provider value={treeDragValue}>
+    <ItemMenuContext.Provider value={itemMenuApi}>
     <nav
       aria-label="페이지 트리"
       data-testid="sidebar-nav"
@@ -748,7 +874,6 @@ export function Sidebar({
                           busy={busy}
                           onToggle={toggle}
                           onAddChild={addChild}
-                          onDuplicate={duplicate}
                         />
                       ))}
                     </ul>
@@ -781,7 +906,6 @@ export function Sidebar({
                     busy={busy}
                     onToggle={toggle}
                     onAddChild={addChild}
-                    onDuplicate={duplicate}
                   />
                 ))}
               </ul>
@@ -830,7 +954,6 @@ export function Sidebar({
                   busy={busy}
                   onToggle={toggle}
                   onAddChild={addChild}
-                  onDuplicate={duplicate}
                 />
               ))}
               {privatePages.length === 0 && <li className="px-2 text-xs text-neutral-400">나만 보는 페이지가 없습니다</li>}
@@ -854,7 +977,6 @@ export function Sidebar({
                 busy={busy}
                 onToggle={toggle}
                 onAddChild={addChild}
-                onDuplicate={duplicate}
               />
             ))}
             {tree.length === 0 && (
@@ -900,7 +1022,20 @@ export function Sidebar({
 
       <TrashPanel workspaceId={workspaceId} entries={trash} />
       </div>
+
+      {shownItemMenu !== null && (
+        <SidebarItemMenu
+          key={shownItemMenu.key}
+          workspaceId={workspaceId}
+          request={shownItemMenu.request}
+          onClose={(refocus) => closeItemMenu(refocus, shownItemMenu.key)}
+          isCurrentOrAncestor={isCurrentOrAncestor}
+          onDuplicate={(id, kind) => void duplicate(id, kind)}
+          onNote={(text, tone) => setNote({ text, tone })}
+        />
+      )}
     </nav>
+    </ItemMenuContext.Provider>
     </TreeDragContext.Provider>
     </>
   )
@@ -915,7 +1050,6 @@ function TreeItem({
   busy,
   onToggle,
   onAddChild,
-  onDuplicate,
 }: {
   node: SidebarNode
   depth: number
@@ -925,7 +1059,6 @@ function TreeItem({
   busy: boolean
   onToggle: (id: string) => void
   onAddChild: (parentPageId: string) => void
-  onDuplicate: (pageId: string, kind?: 'page' | 'database') => void
 }) {
   const isOpen = expanded.has(node.id)
   const isCurrent = node.id === currentPageId
@@ -933,10 +1066,15 @@ function TreeItem({
   const drag = useContext(TreeDragContext)
   const dropZone = drag?.state.drop?.id === node.id ? drag.state.drop.zone : null
   const dragged = drag?.state.dragging === node.id
+  // 항목 메뉴(SM-1) — `···` · 오른쪽 클릭 · Shift+F10 / 메뉴 키. 사이드바에 하나뿐인 메뉴를 부른다(줄마다 상태를 달지 않는다)
+  const itemMenu = useContext(ItemMenuContext)
+  const menuItem: ItemMenuItem = { id: node.id, kind: node.kind, title: node.title, icon: node.icon }
 
   return (
     <li>
       <div
+        data-menu-row={node.id}
+        onContextMenu={(event) => itemMenu?.contextMenu(event, menuItem)}
         data-tree-id={drag === null ? undefined : node.id}
         data-tree-kind={drag === null ? undefined : node.kind}
         data-tree-has-children={drag === null ? undefined : node.hasChildren}
@@ -976,9 +1114,15 @@ function TreeItem({
           aria-keyshortcuts={drag === null ? undefined : 'Alt+ArrowUp Alt+ArrowDown'}
           // 링크의 브라우저 끌기(주소 끌어 놓기)는 끈다 — 줄 끌기와 겹친다
           draggable={drag === null ? undefined : false}
-          onPointerEnter={drag?.handlers.warm}
+          onPointerEnter={() => {
+            drag?.handlers.warm()
+            itemMenu?.warm()
+          }}
           onPointerDown={drag === null ? undefined : (event) => drag.handlers.pointerDown(event, node.id)}
-          onKeyDown={drag === null ? undefined : (event) => drag.handlers.keyDown(event, node.id)}
+          onKeyDown={(event) => {
+            if (itemMenu?.keyDown(event, menuItem)) return
+            drag?.handlers.keyDown(event, node.id)
+          }}
           onClick={drag?.handlers.click}
           className="min-w-0 flex-1 truncate py-1 text-sm"
         >
@@ -990,6 +1134,8 @@ function TreeItem({
           />
           {node.title || UNTITLED}
         </Link>
+
+        <ItemMenuTrigger item={menuItem} />
 
         {/* 데이터베이스 아래에는 하위 페이지를 만들지 않는다 — 그 자리는 표의 행이다. */}
         {node.kind === 'page' && node.canAddChild && (
@@ -1005,20 +1151,6 @@ function TreeItem({
           </button>
         )}
 
-        {/* 페이지 · 데이터베이스(29번 트랙 D-4 — 내용과 함께) 모두 */}
-        {(node.kind === 'page' || node.kind === 'database') && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onDuplicate(node.id, node.kind === 'database' ? 'database' : 'page')}
-            aria-label={`${node.title || UNTITLED} 복제`}
-            title="복제"
-            data-testid="sidebar-duplicate"
-            className="flex-none px-1 text-xs text-neutral-400 opacity-0 group-hover:opacity-100 touch:not-disabled:opacity-100 focus:opacity-100 disabled:opacity-30"
-          >
-            ⧉
-          </button>
-        )}
       </div>
 
       {isOpen && node.children.length > 0 && (
@@ -1034,7 +1166,6 @@ function TreeItem({
               busy={busy}
               onToggle={onToggle}
               onAddChild={onAddChild}
-              onDuplicate={onDuplicate}
             />
           ))}
         </ul>
@@ -1073,6 +1204,7 @@ function NavSection({
   counts?: SectionCounts
   onCount?: (section: NavSectionKey, count: number | null) => void
 }) {
+  const itemMenu = useContext(ItemMenuContext)
   const listRef = useRef<HTMLUListElement>(null)
   /** 잡은 줄 · 잡은 y · 끌기가 시작됐는가(4px 를 넘었다). */
   const grab = useRef<{ id: string; startY: number; active: boolean } | null>(null)
@@ -1241,32 +1373,46 @@ function NavSection({
         {lineY !== null && (
           <li aria-hidden data-testid="nav-drop-line" style={{ top: lineY - 1 }} className="pointer-events-none absolute left-0 right-0 h-0.5 bg-blue-500" />
         )}
-        {visible.map((row, index) => (
-          <li key={row.id}>
-            <Link
-              href={`/w/${workspaceId}/${row.id}`}
-              aria-current={row.id === currentPageId ? 'page' : undefined}
-              data-nav-id={onMove === undefined ? undefined : row.id}
-              data-dragging={dragging === row.id ? 'true' : undefined}
-              aria-keyshortcuts={onMove === undefined ? undefined : 'Alt+ArrowUp Alt+ArrowDown'}
-              // 링크의 브라우저 끌기(주소 끌어 놓기)는 끈다 — 줄 끌기와 겹친다
-              draggable={onMove === undefined ? undefined : false}
-              onPointerDown={(event) => onRowPointerDown(event, row.id)}
-              onKeyDown={(event) => onRowKeyDown(event, index)}
-              onClick={(event) => {
-                if (!swallowClick.current) return
-                swallowClick.current = false
-                event.preventDefault()
-              }}
-              className={`block h-[30px] truncate rounded-md px-2 text-sm leading-[30px] ${
+        {visible.map((row, index) => {
+          // 즐겨찾기 · 최근은 페이지만 싣는다(`listFavorites` · `listRecent` — `type = 'page'`)
+          const menuItem: ItemMenuItem = { id: row.id, kind: 'page', title: row.title, icon: row.icon }
+          return (
+            <li
+              key={row.id}
+              data-menu-row={row.id}
+              onContextMenu={(event) => itemMenu?.contextMenu(event, menuItem)}
+              className={`group flex h-[30px] items-center rounded-md pr-1 ${
                 row.id === currentPageId ? SIDEBAR_ROW_CURRENT : 'text-[rgb(95,94,89)] hover:bg-[rgba(33,27,23,0.05)] dark:text-[rgb(188,186,182)] dark:hover:bg-white/5'
               }${dragging === row.id ? ' opacity-50' : ''}`}
             >
-              <PageIconView icon={row.icon} fallback className="mr-1 align-[-0.125em]" />
-              {row.title || UNTITLED}
-            </Link>
-          </li>
-        ))}
+              <Link
+                href={`/w/${workspaceId}/${row.id}`}
+                aria-current={row.id === currentPageId ? 'page' : undefined}
+                data-nav-id={onMove === undefined ? undefined : row.id}
+                data-dragging={dragging === row.id ? 'true' : undefined}
+                aria-keyshortcuts={onMove === undefined ? undefined : 'Alt+ArrowUp Alt+ArrowDown'}
+                // 링크의 브라우저 끌기(주소 끌어 놓기)는 끈다 — 줄 끌기와 겹친다
+                draggable={onMove === undefined ? undefined : false}
+                onPointerEnter={itemMenu?.warm}
+                onPointerDown={(event) => onRowPointerDown(event, row.id)}
+                onKeyDown={(event) => {
+                  if (itemMenu?.keyDown(event, menuItem)) return
+                  onRowKeyDown(event, index)
+                }}
+                onClick={(event) => {
+                  if (!swallowClick.current) return
+                  swallowClick.current = false
+                  event.preventDefault()
+                }}
+                className="block h-[30px] min-w-0 flex-1 truncate px-2 text-sm leading-[30px]"
+              >
+                <PageIconView icon={row.icon} fallback className="mr-1 align-[-0.125em]" />
+                {row.title || UNTITLED}
+              </Link>
+              <ItemMenuTrigger item={menuItem} />
+            </li>
+          )
+        })}
       </ul>
     </section>
   )
