@@ -729,6 +729,8 @@ export type UpdateCellsInput = {
   readonly expectedVersion?: string
   /** 종속 관계의 날짜 자동 이동을 하지 않는다 — 이동으로 옮기는 행의 쓰기가 다시 이동을 부르지 않게(TL-5). */
   readonly noShift?: boolean
+  /** 따라 옮기지 않을 행 — 같은 값을 함께 쓰는 행들(여러 행 바꾸기 · MR-1). 고른 행은 고른 값 그대로여야 한다. */
+  readonly shiftExclude?: ReadonlySet<string>
 }
 
 export async function updateCells(
@@ -799,7 +801,7 @@ export async function updateCellsIn(
     if (strangers.length > 0) return { ok: false, reason: 'invalid_value', issues: strangers } as const
 
     // 종속 관계의 날짜 자동 이동(TL-5) — **쓰기 전에** 계획하고 권한을 본다(하나라도 못 옮기면 원래 쓰기까지 거부)
-    const shifting = input.noShift === true ? { ok: true as const, moves: [] as PlannedMove[] } : await planDependencyShift(tx, ctx, rowId, row.data_source_id, gate, prepared)
+    const shifting = input.noShift === true ? { ok: true as const, moves: [] as PlannedMove[] } : await planDependencyShift(tx, ctx, rowId, row.data_source_id, gate, prepared, input.shiftExclude)
     if ('reason' in shifting) return shifting
 
     if (prepared.length > 0) {
@@ -862,6 +864,7 @@ async function planDependencyShift(
   dataSourceId: string,
   gate: DataSourceGate,
   prepared: readonly PreparedCell[],
+  exclude?: ReadonlySet<string>,
 ): Promise<{ ok: true; moves: PlannedMove[] } | { ok: false; reason: 'shift_forbidden' | 'shift_too_large' }> {
   const empty = { ok: true, moves: [] as PlannedMove[] } as const
   const dateCells = prepared.filter((cell) => cell.value.type === 'date')
@@ -885,7 +888,7 @@ async function planDependencyShift(
       values: loaded.values,
     })
     if (!plan.ok) return plan
-    for (const [id, date] of plan.moves) moves.push({ rowId: id, propertyId: cell.propertyId, date })
+    for (const [id, date] of plan.moves) if (exclude?.has(id) !== true) moves.push({ rowId: id, propertyId: cell.propertyId, date })
   }
   for (const move of moves) {
     const caps = await effectiveCaps(tx, ctx, move.rowId)
@@ -1061,22 +1064,30 @@ export async function listRows(
  * 나오지 않는 것을 행 명령으로 지울 수 있으면 권한이 두 값이 된다.
  */
 export async function trashRow(ctx: SessionContext, rowId: string): Promise<RowResult<null>> {
-  return withCommandTransaction(async (tx) => {
-    const row = await tx.queryMaybe<{ data_source_id: string }>(
-      `SELECT p.data_source_id
-         FROM page p JOIN block b ON b.id = p.id
-        WHERE p.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND p.is_template = false
-        FOR UPDATE OF b`,
-      [rowId, ctx.workspaceId],
-    )
-    if (row === null) return { ok: false, reason: 'not_found' } as const
+  return withCommandTransaction((tx) => trashRowIn(tx, ctx, rowId))
+}
 
+/**
+ * `trashRow` 의 트랜잭션 안쪽 — 여러 행을 한 트랜잭션에서 버리는 명령(`row-bulk.ts` · MR-1)이 행마다 부른다. `gatedDataSourceId` 는 부르는 쪽이
+ * 이 트랜잭션에서 `edit_content` 를 **이미 물은** 소스다(권한 판정은 소스마다 한 번) — 다른 소스의 행이면 다시 묻는다.
+ */
+export async function trashRowIn(tx: Tx, ctx: SessionContext, rowId: string, gatedDataSourceId?: string): Promise<RowResult<null>> {
+  const row = await tx.queryMaybe<{ data_source_id: string }>(
+    `SELECT p.data_source_id
+       FROM page p JOIN block b ON b.id = p.id
+      WHERE p.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND p.is_template = false
+      FOR UPDATE OF b`,
+    [rowId, ctx.workspaceId],
+  )
+  if (row === null) return { ok: false, reason: 'not_found' } as const
+
+  if (row.data_source_id !== gatedDataSourceId) {
     const gate = await openDataSource(tx, ctx, row.data_source_id, 'edit_content')
     if (isRowFailure(gate)) return gate
+  }
 
-    // TR-2 — 행의 하위 페이지(그 아래 데이터베이스 · 그 행들까지)도 함께 버린다. `trashPage` 와 같은 한 길이다(`trashSubtreeRows` —
-    // 이미 따로 버린 자손은 그대로(B3) · 루트는 이 행 · 활동 `page.trashed` · 웹훅 `deleted` 도 거기서 루트에 한 번).
-    await trashSubtreeRows(tx, ctx, rowId)
-    return { ok: true, value: null } as const
-  })
+  // TR-2 — 행의 하위 페이지(그 아래 데이터베이스 · 그 행들까지)도 함께 버린다. `trashPage` 와 같은 한 길이다(`trashSubtreeRows` —
+  // 이미 따로 버린 자손은 그대로(B3) · 루트는 이 행 · 활동 `page.trashed` · 웹훅 `deleted` 도 거기서 루트에 한 번).
+  await trashSubtreeRows(tx, ctx, rowId)
+  return { ok: true, value: null } as const
 }

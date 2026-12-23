@@ -19,3 +19,8 @@ export const MAX_QUERY_LIMIT = 100
  * 편집 모드(핀이 꺼지는 때)가 같은 값을 본다. 0064 의 트리거가 같은 수를 센다.
  */
 export const MAX_PINNED_PROPERTIES = 15
+
+/** 표에서 여러 행을 한꺼번에 다루는 요청 하나의 상한(MR-1 · 정본 [보강 MR-1]) — 서버가 400 으로 막고 화면은 고를 때 말한다. */
+export const MAX_BULK_ROWS = 200
+/** 복제는 행마다 본문 · 셀 · 연결을 새로 써서 더 무겁다 — 속성 10개짜리 행 200개면 한 트랜잭션이 10초를 넘겨 상한을 낮췄다(잰 값은 정본 [보강 MR-1]). */
+export const MAX_BULK_DUPLICATE_ROWS = 100

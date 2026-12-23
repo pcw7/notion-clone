@@ -178,152 +178,155 @@ export type RestoreResult = {
  * @throws TrashError('not_a_trash_root') 삭제 루트가 아닌 페이지를 지정하면.
  */
 export async function restorePage(ctx: SessionContext, pageId: BlockId): Promise<RestoreResult> {
-  return withTransaction(async (tx) => {
-    // X-3: "휴지통 복원 → 부모 Y.Doc 에 참조 노드 재삽입"(CRDT 4b). 부모가 살아 있을 때만이다 — 없으면 아래 B4 로 최상위에
-    // 올리고 어느 본문도 바꾸지 않는다. 본문 페이지 행을 대상보다 먼저 잡는다(`trashPage` 와 같은 순서).
-    const peek = await tx.queryMaybe<{ parent_type: string; parent_id: string }>(
-      `SELECT parent_type, parent_id FROM block
-        WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND lifecycle = 'trashed'`,
-      [pageId, ctx.workspaceId],
+  return withTransaction((tx) => restorePageIn(tx, ctx, pageId))
+}
+
+/** `restorePage` 의 트랜잭션 안쪽 — 여러 행 되살리기(`database/row-bulk.ts` · MR-1)가 행마다 부른다. 거부는 `TrashError` 를 던진다(호출자가 되돌린다). */
+export async function restorePageIn(tx: Tx, ctx: SessionContext, pageId: BlockId): Promise<RestoreResult> {
+  // X-3: "휴지통 복원 → 부모 Y.Doc 에 참조 노드 재삽입"(CRDT 4b). 부모가 살아 있을 때만이다 — 없으면 아래 B4 로 최상위에
+  // 올리고 어느 본문도 바꾸지 않는다. 본문 페이지 행을 대상보다 먼저 잡는다(`trashPage` 와 같은 순서).
+  const peek = await tx.queryMaybe<{ parent_type: string; parent_id: string }>(
+    `SELECT parent_type, parent_id FROM block
+      WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND lifecycle = 'trashed'`,
+    [pageId, ctx.workspaceId],
+  )
+  let owner: string | null = null
+  if (peek?.parent_type === 'block') {
+    const parentLive = await tx.queryMaybe<{ id: string }>(
+      `SELECT id FROM block WHERE id = $1 AND workspace_id = $2 AND lifecycle = 'live'`,
+      [peek.parent_id, ctx.workspaceId],
     )
-    let owner: string | null = null
-    if (peek?.parent_type === 'block') {
-      const parentLive = await tx.queryMaybe<{ id: string }>(
-        `SELECT id FROM block WHERE id = $1 AND workspace_id = $2 AND lifecycle = 'live'`,
-        [peek.parent_id, ctx.workspaceId],
-      )
-      if (parentLive !== null) owner = await ownerPageOf(tx, ctx, peek.parent_id)
-      if (owner !== null) await tx.query(`SELECT id FROM block WHERE id = $1 FOR UPDATE`, [owner])
-    }
+    if (parentLive !== null) owner = await ownerPageOf(tx, ctx, peek.parent_id)
+    if (owner !== null) await tx.query(`SELECT id FROM block WHERE id = $1 FOR UPDATE`, [owner])
+  }
 
-    const target = await tx.queryMaybe<
-      MovingRow & { trash_root_id: string | null; order_key: string; properties: { title?: unknown } | null }
-    >(
-      `SELECT id, type, parent_type, parent_id, ancestor_path, perm_scope_id, owner_user_id, trash_root_id, order_key, properties
-         FROM block
-        WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND lifecycle = 'trashed'
-        FOR UPDATE`,
-      [pageId, ctx.workspaceId],
+  const target = await tx.queryMaybe<
+    MovingRow & { trash_root_id: string | null; order_key: string; properties: { title?: unknown } | null }
+  >(
+    `SELECT id, type, parent_type, parent_id, ancestor_path, perm_scope_id, owner_user_id, trash_root_id, order_key, properties
+       FROM block
+      WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND lifecycle = 'trashed'
+      FOR UPDATE`,
+    [pageId, ctx.workspaceId],
+  )
+  if (!target) throw new TrashError('not_found', '휴지통에서 페이지를 찾을 수 없습니다.')
+  if (peek !== null && target.parent_id !== peek.parent_id) {
+    throw new Error(`되살리는 사이 페이지의 자리가 바뀌었다: ${pageId}`)
+  }
+  // 삭제 루트인지 알려주기 전에 본다(머리말 "권한").
+  await assertCanChange(tx, ctx, target.id, '휴지통에서 페이지를 찾을 수 없습니다.')
+
+  if (target.trash_root_id !== target.id) {
+    throw new TrashError(
+      'not_a_trash_root',
+      '이 페이지는 상위 페이지와 함께 삭제됐습니다. 그 상위 페이지를 복원하세요.',
+      target.trash_root_id === null ? null : asBlockId(target.trash_root_id),
     )
-    if (!target) throw new TrashError('not_found', '휴지통에서 페이지를 찾을 수 없습니다.')
-    if (peek !== null && target.parent_id !== peek.parent_id) {
-      throw new Error(`되살리는 사이 페이지의 자리가 바뀌었다: ${pageId}`)
-    }
-    // 삭제 루트인지 알려주기 전에 본다(머리말 "권한").
-    await assertCanChange(tx, ctx, target.id, '휴지통에서 페이지를 찾을 수 없습니다.')
+  }
 
-    if (target.trash_root_id !== target.id) {
-      throw new TrashError(
-        'not_a_trash_root',
-        '이 페이지는 상위 페이지와 함께 삭제됐습니다. 그 상위 페이지를 복원하세요.',
-        target.trash_root_id === null ? null : asBlockId(target.trash_root_id),
-      )
-    }
-
-    // 데이터베이스 행 · 템플릿은 그 data source 가 살아 있어야 돌아올 자리가 있다(8e-3a). 소스를 휴지통에 넣기 **전에** 따로 지운 행은
-    // 제 루트를 가져 목록에 남는다 — 그것을 되살리면 휴지통의 소스에 살아 있는 행이 생긴다(DSL1 — 0043 의 지연 트리거가 커밋 때 막는다).
-    // 예외가 되기 전에 무엇을 해야 하는지 말한다.
-    if (target.parent_type === 'data_source') {
-      const source = await tx.queryMaybe<{ lifecycle: string }>(
-        `SELECT lifecycle::text AS lifecycle FROM data_source WHERE id = $1`,
-        [target.parent_id],
-      )
-      // 영구 삭제된 소스는 되살릴 수 없다 — "먼저 복원하세요"가 갇힌 안내가 되지 않게 이유를 가른다(TR-1)
-      if (source !== null && source.lifecycle === 'purged') {
-        throw new TrashError('source_purged', '원본 데이터베이스가 영구 삭제되어 되살릴 수 없습니다.')
-      }
-      if (source !== null && source.lifecycle !== 'live') {
-        throw new TrashError('source_trashed', '이 항목의 데이터 소스가 휴지통에 있습니다. 데이터 소스를 먼저 복원하세요.')
-      }
-    }
-
-    // ── 부모가 아직 살아 있는가 (B4) ────────────────────────────────
-    //
-    // 부모가 purged 면 원위치가 없다. 정본 B4 는 "복원 실행자의 Private 루트로
-    // 재부모화"라고 하지만 **MVP 에는 Private 루트가 없다**(teamspace·개인 영역이
-    // W6 이후다). 그래서 워크스페이스 최상위로 올린다 — 사라지게 두는 것보다
-    // 낫고, 사용자에게 `reparented` 로 알린다.
-    //
-    // 부모가 **trashed** 인 경우는 여기 오지 않는다: 그랬다면 이 페이지의
-    // `trash_root_id` 가 자기 자신이 아니라 그 부모였을 것이고 위에서 걸린다.
-    let reparented = false
-    if (target.parent_type === 'block') {
-      const parent = await tx.queryMaybe<{ id: string }>(
-        `SELECT id FROM block
-          WHERE id = $1 AND workspace_id = $2 AND lifecycle = 'live'`,
-        [target.parent_id, ctx.workspaceId],
-      )
-      reparented = parent === null
-    }
-
-    // 원래 부모의 본문을 행을 쓰기 전에 연다(`body-write.ts` 머리말). 부모가 사라졌으면 열 본문이 없다.
-    const ownerBody = !reparented && owner !== null ? await openPageBody(tx, ctx, owner) : null
-
-    // ── B3: 대상 + trash_root_id 가 대상인 자손만 ───────────────────
-    //
-    // 먼저 독립적으로 버려졌던 자손은 자기 `trash_root_id` 를 갖고 있으므로
-    // 여기 걸리지 않는다 — 휴지통에 그대로 남는다. 그게 정본이 정한 동작이다.
-    const restored = await tx.query<{ id: string }>(
-      `UPDATE block
-          SET lifecycle = 'live',
-              trashed_at = NULL, trashed_by = NULL, trash_root_id = NULL, purge_after = NULL,
-              version = version + 1
-        WHERE workspace_id = $2 AND lifecycle = 'trashed'
-          AND trash_root_id = $1 AND id <> $1
-        RETURNING id`,
-      [target.id, ctx.workspaceId],
+  // 데이터베이스 행 · 템플릿은 그 data source 가 살아 있어야 돌아올 자리가 있다(8e-3a). 소스를 휴지통에 넣기 **전에** 따로 지운 행은
+  // 제 루트를 가져 목록에 남는다 — 그것을 되살리면 휴지통의 소스에 살아 있는 행이 생긴다(DSL1 — 0043 의 지연 트리거가 커밋 때 막는다).
+  // 예외가 되기 전에 무엇을 해야 하는지 말한다.
+  if (target.parent_type === 'data_source') {
+    const source = await tx.queryMaybe<{ lifecycle: string }>(
+      `SELECT lifecycle::text AS lifecycle FROM data_source WHERE id = $1`,
+      [target.parent_id],
     )
+    // 영구 삭제된 소스는 되살릴 수 없다 — "먼저 복원하세요"가 갇힌 안내가 되지 않게 이유를 가른다(TR-1)
+    if (source !== null && source.lifecycle === 'purged') {
+      throw new TrashError('source_purged', '원본 데이터베이스가 영구 삭제되어 되살릴 수 없습니다.')
+    }
+    if (source !== null && source.lifecycle !== 'live') {
+      throw new TrashError('source_trashed', '이 항목의 데이터 소스가 휴지통에 있습니다. 데이터 소스를 먼저 복원하세요.')
+    }
+  }
 
-    await tx.query(
-      `UPDATE block
-          SET lifecycle = 'live',
-              trashed_at = NULL, trashed_by = NULL, trash_root_id = NULL, purge_after = NULL,
-              last_edited_by = $3, last_edited_at = now(), version = version + 1
-        WHERE id = $1 AND workspace_id = $2`,
-      [target.id, ctx.workspaceId, ctx.userId],
+  // ── 부모가 아직 살아 있는가 (B4) ────────────────────────────────
+  //
+  // 부모가 purged 면 원위치가 없다. 정본 B4 는 "복원 실행자의 Private 루트로
+  // 재부모화"라고 하지만 **MVP 에는 Private 루트가 없다**(teamspace·개인 영역이
+  // W6 이후다). 그래서 워크스페이스 최상위로 올린다 — 사라지게 두는 것보다
+  // 낫고, 사용자에게 `reparented` 로 알린다.
+  //
+  // 부모가 **trashed** 인 경우는 여기 오지 않는다: 그랬다면 이 페이지의
+  // `trash_root_id` 가 자기 자신이 아니라 그 부모였을 것이고 위에서 걸린다.
+  let reparented = false
+  if (target.parent_type === 'block') {
+    const parent = await tx.queryMaybe<{ id: string }>(
+      `SELECT id FROM block
+        WHERE id = $1 AND workspace_id = $2 AND lifecycle = 'live'`,
+      [target.parent_id, ctx.workspaceId],
     )
+    reparented = parent === null
+  }
 
-    // 원위치가 사라졌으면 최상위로. 경로·권한 스코프 갱신은 이동과 **같은 코드**를
-    // 쓴다 — 여기서 따로 쓰면 언젠가 이동 쪽과 어긋난다.
-    //
-    // 최상위에서는 되살린 사람만 본다(정본 B4 "복원 실행자의 Private 루트" · `grantToRestorer`). 한때 아무 행도 넣지 않아
-    // 되살린 페이지를 아무도 못 봤다 — ACL 이 없는 최상위 노드다(HANDOFF §3.2-21).
-    if (reparented) {
-      await relocateSubtree(tx, ctx, target, null, { atTopLevel: 'restorer_only' })
-      // 인라인 데이터베이스(I-1b)가 본문을 잃고 최상위로 올라가면 풀페이지 데이터베이스다 — 담을 본문이 없다
-      if (target.type === 'database') await tx.query(`UPDATE database SET is_inline = false, updated_at = now() WHERE id = $1`, [target.id])
-    }
+  // 원래 부모의 본문을 행을 쓰기 전에 연다(`body-write.ts` 머리말). 부모가 사라졌으면 열 본문이 없다.
+  const ownerBody = !reparented && owner !== null ? await openPageBody(tx, ctx, owner) : null
 
-    // 참조 노드를 원래 자리에 다시 넣는다. B2 가 `order_key` 를 보존했으므로 그 키보다 앞선 살아 있는 형제 중 가장 뒤의
-    // 것 바로 뒤가 원래 자리다 — 형제의 키는 본문 위치의 투영이라 본문 순서와 같다. 앞 형제가 없으면 그 그룹의 맨 앞.
-    if (ownerBody !== null) {
-      const before = await tx.queryMaybe<{ id: string }>(
-        `SELECT id FROM block
-          WHERE parent_id = $1 AND workspace_id = $2 AND id <> $3 AND lifecycle = 'live' AND order_key < $4
-          ORDER BY order_key DESC, id DESC
-          LIMIT 1`,
-        [target.parent_id, ctx.workspaceId, target.id, target.order_key],
-      )
-      ownerBody.change(
-        insertPageRefAfter(
-          target.id,
-          target.parent_id === owner ? null : target.parent_id,
-          before?.id ?? null,
-          // 인라인 데이터베이스면 데이터베이스 참조로(I-1b — 하위 페이지와 같은 자리 규칙)
-          target.type === 'database' ? 'database' : 'page',
-        ),
-      )
-      await finishOrThrow(ownerBody)
-    }
-    // 웹훅 — `page.undeleted` · `database.undeleted`(API-9 · 행이면 그 소스의 행도 바뀌었다). 최상위로 올린 것은 옮기기가 아니다
-    await emitNodeEventIn(tx, ctx, 'undeleted', target.id, target.type === 'database' ? 'database' : 'page')
+  // ── B3: 대상 + trash_root_id 가 대상인 자손만 ───────────────────
+  //
+  // 먼저 독립적으로 버려졌던 자손은 자기 `trash_root_id` 를 갖고 있으므로
+  // 여기 걸리지 않는다 — 휴지통에 그대로 남는다. 그게 정본이 정한 동작이다.
+  const restored = await tx.query<{ id: string }>(
+    `UPDATE block
+        SET lifecycle = 'live',
+            trashed_at = NULL, trashed_by = NULL, trash_root_id = NULL, purge_after = NULL,
+            version = version + 1
+      WHERE workspace_id = $2 AND lifecycle = 'trashed'
+        AND trash_root_id = $1 AND id <> $1
+      RETURNING id`,
+    [target.id, ctx.workspaceId],
+  )
 
-    return {
-      pageId: asBlockId(target.id),
-      restoredDescendants: restored.length,
-      reparented,
-    }
-  })
+  await tx.query(
+    `UPDATE block
+        SET lifecycle = 'live',
+            trashed_at = NULL, trashed_by = NULL, trash_root_id = NULL, purge_after = NULL,
+            last_edited_by = $3, last_edited_at = now(), version = version + 1
+      WHERE id = $1 AND workspace_id = $2`,
+    [target.id, ctx.workspaceId, ctx.userId],
+  )
+
+  // 원위치가 사라졌으면 최상위로. 경로·권한 스코프 갱신은 이동과 **같은 코드**를
+  // 쓴다 — 여기서 따로 쓰면 언젠가 이동 쪽과 어긋난다.
+  //
+  // 최상위에서는 되살린 사람만 본다(정본 B4 "복원 실행자의 Private 루트" · `grantToRestorer`). 한때 아무 행도 넣지 않아
+  // 되살린 페이지를 아무도 못 봤다 — ACL 이 없는 최상위 노드다(HANDOFF §3.2-21).
+  if (reparented) {
+    await relocateSubtree(tx, ctx, target, null, { atTopLevel: 'restorer_only' })
+    // 인라인 데이터베이스(I-1b)가 본문을 잃고 최상위로 올라가면 풀페이지 데이터베이스다 — 담을 본문이 없다
+    if (target.type === 'database') await tx.query(`UPDATE database SET is_inline = false, updated_at = now() WHERE id = $1`, [target.id])
+  }
+
+  // 참조 노드를 원래 자리에 다시 넣는다. B2 가 `order_key` 를 보존했으므로 그 키보다 앞선 살아 있는 형제 중 가장 뒤의
+  // 것 바로 뒤가 원래 자리다 — 형제의 키는 본문 위치의 투영이라 본문 순서와 같다. 앞 형제가 없으면 그 그룹의 맨 앞.
+  if (ownerBody !== null) {
+    const before = await tx.queryMaybe<{ id: string }>(
+      `SELECT id FROM block
+        WHERE parent_id = $1 AND workspace_id = $2 AND id <> $3 AND lifecycle = 'live' AND order_key < $4
+        ORDER BY order_key DESC, id DESC
+        LIMIT 1`,
+      [target.parent_id, ctx.workspaceId, target.id, target.order_key],
+    )
+    ownerBody.change(
+      insertPageRefAfter(
+        target.id,
+        target.parent_id === owner ? null : target.parent_id,
+        before?.id ?? null,
+        // 인라인 데이터베이스면 데이터베이스 참조로(I-1b — 하위 페이지와 같은 자리 규칙)
+        target.type === 'database' ? 'database' : 'page',
+      ),
+    )
+    await finishOrThrow(ownerBody)
+  }
+  // 웹훅 — `page.undeleted` · `database.undeleted`(API-9 · 행이면 그 소스의 행도 바뀌었다). 최상위로 올린 것은 옮기기가 아니다
+  await emitNodeEventIn(tx, ctx, 'undeleted', target.id, target.type === 'database' ? 'database' : 'page')
+
+  return {
+    pageId: asBlockId(target.id),
+    restoredDescendants: restored.length,
+    reparented,
+  }
 }
 
 // ── 영구 삭제 ─────────────────────────────────────────────────────────

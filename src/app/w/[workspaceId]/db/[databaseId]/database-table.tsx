@@ -69,6 +69,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -122,6 +123,8 @@ import { ROLLUP_FUNCTION_LABEL, rollupFunctionsFor, rollupIsEmpty, type RollupPa
 import { duplicatedRowNote, newRowLabel, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
 import { rowMenuItems } from '@/lib/database/row-menu'
 import { RowMenuAtLazy, RowTrashedNotice } from './row-menu-button'
+import { createRowSelectionStore, headerState, type BulkChange, type SelectionParticipant } from '@/lib/database/row-selection'
+import { RowBulkHost, RowSelectionContext, useRowSelection } from './row-selection-host'
 import { toVerificationCell, type VerificationCell } from '@/lib/database/verification-cell'
 import * as api from './table-api'
 import type { RowCell } from '@/lib/database/row'
@@ -328,6 +331,9 @@ export function DatabaseTable(props: {
    * 넘긴다(없으면 카드에 저장되지 않은 값이 말없이 남는다). 레코드 모양만 읽는다.
    */
   onLateFailure?: (rowId: string, revert: (row: RowJson) => RowJson, message: string) => void
+  /** 그룹 덩이의 여러 행 고르기(MR-1) — 덩이의 자리(사이 고르기의 순서) · 접힌 덩이(그 행은 고르지 않는다). */
+  selectionRank?: number
+  selectionHidden?: boolean
 }) {
   const { workspaceId, viewId, dataSourceId, tableName, access } = props
   // 뷰 안의 일(차례 · 열 집계 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
@@ -402,6 +408,19 @@ export function DatabaseTable(props: {
   const menuKeyedAt = useRef(0)
   /** 끌기였던 손잡이 누르기 — 끝에 오는 `click` 이 메뉴를 열지 않게. 다음 누르기에서 지운다. */
   const gripDragged = useRef(false)
+
+  // ── 여러 행 고르기(MR-1 · 정본 [보강 MR-1]) — 표 모양에서 할 수 있는 일(복제 · 휴지통 · 값)이 하나라도 있을 때만 ──
+  const sharedSelection = useContext(RowSelectionContext)
+  const [ownSelection] = useState(createRowSelectionStore)
+  const selectionStore = sharedSelection ?? ownSelection
+  const selection = useRowSelection(selectionStore)
+  const selectable = isGrid && (access.canCreateRows || access.canEditContent)
+  const headerPick = headerState(selection, rows.map((r) => r.id))
+  /** 체크 상자를 눌렀다 — `Shift` 면 앞서 고른 행과의 사이를. */
+  const pickRow = (rowId: string, event: ChangeEvent<HTMLInputElement>) => {
+    if ((event.nativeEvent as globalThis.MouseEvent).shiftKey) selectionStore.range(rowId)
+    else selectionStore.toggle(rowId)
+  }
 
   // AI 자동 채우기가 쓴 행(AF-1) — 서버가 준 행으로 갈아 끼운다(셀 쓰기 응답과 같은 버전 거르기 · 이 탭의 쓰기로 적는다 — 돌아온 델타가 칠하지
   // 않는다). 보이지 않는 행(모든 행 채우기)은 그대로 지나간다
@@ -696,6 +715,21 @@ export function DatabaseTable(props: {
     // (`select-editor.tsx` 머리말).
     if (event.defaultPrevented) return
     const before = modeRef.current
+    // 여러 행 고르기(MR-1) — 칸을 고른 채 Shift+Space 로 그 행을 고르거나 풀고, Esc 는 고른 행이 있으면 먼저 그것을 푼다. 표의 키 규칙은
+    // 둘 다 선택 상태에서 Space 를 쓰지 않고 Esc 는 칸 선택을 푼다(`grid-nav.ts`)
+    if (selectable && before.kind === 'selected' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing) {
+      if (event.key === ' ' && event.shiftKey) {
+        event.preventDefault()
+        const picked = rowsRef.current[before.at.row]
+        if (picked !== undefined) selectionStore.toggle(picked.id)
+        return
+      }
+      if (event.key === 'Escape' && selectionStore.getSnapshot().ids.size > 0) {
+        event.preventDefault()
+        selectionStore.clear()
+        return
+      }
+    }
     // 행 옮기기(10n-60) — 칸을 고른 채 Alt+↑ · Alt+↓. 표의 키 규칙은 Alt 조합을 쓰지 않는다(`grid-nav.ts`)
     if (
       canReorder &&
@@ -1170,11 +1204,22 @@ export function DatabaseTable(props: {
       setError(result.message)
       return
     }
-    ownWrites.note(rowId)
-    localWrites.current += 1
-    touched.current.delete(rowId)
+    removeRows([rowId])
+    setTrashed({ rowId, title: row.title })
+  }
+
+  /** 휴지통으로 간 행을 뺀다 — 행 메뉴(RW-1)와 여러 행(MR-1)이 같이 쓴다. 선택한 행이었으면 그 자리의 다음 행으로. */
+  const removeRows = (rowIds: readonly string[]) => {
     const current = rowsRef.current
-    const next = current.filter((r) => r.id !== rowId)
+    const gone = new Set(rowIds)
+    const next = current.filter((r) => !gone.has(r.id))
+    if (next.length === current.length) return
+    for (const rowId of gone) {
+      ownWrites.note(rowId)
+      touched.current.delete(rowId)
+    }
+    localWrites.current += 1
+    rowsRef.current = next
     setRows(next)
     const grid = modeRef.current
     if (grid.kind === 'selected') {
@@ -1184,8 +1229,55 @@ export function DatabaseTable(props: {
       else if (next.length > 0) setMode({ kind: 'selected', at: { row: Math.min(grid.at.row, next.length - 1), col: grid.at.col } })
       else setMode({ kind: 'idle' })
     }
-    setTrashed({ rowId, title: row.title })
     if (subItems !== null) reload()
+  }
+
+  /**
+   * 여러 행 명령의 답을 이 표의 행에 반영한다(MR-1) — 저장소가 표마다 부른다(그룹 덩이는 제 행만 갖고 있다). 단건의 답과 같은 길이다:
+   * 뺀 행 · 고친 행(버전 거르기) · 원본 뒤의 사본.
+   */
+  const applyBulk = (change: BulkChange) => {
+    if (change.kind === 'reload') {
+      reload()
+      return
+    }
+    if (change.kind === 'trashed') {
+      removeRows(change.ids)
+      return
+    }
+    if (change.kind === 'set') {
+      const mine = new Set(rowsRef.current.map((r) => r.id))
+      const byId = new Map(change.rows.filter((r) => mine.has(r.id)).map((r) => [r.id, r]))
+      if (byId.size === 0) return
+      for (const id of byId.keys()) markTouched(id, change.propertyId)
+      addPeopleNames(change.names)
+      setRows((current) =>
+        current.map((r) => {
+          const next = byId.get(r.id)
+          return next !== undefined && notOlder(next.version, r.version) ? next : r
+        }),
+      )
+      refreshRollups([...byId.keys()])
+      return
+    }
+    // 복제 — 사본은 원본(과 펼친 자손) 뒤에. 다시 읽지 않는다("더 보기"로 모은 것을 버리지 않는다)
+    let next = rowsRef.current
+    const depths = new Map(depthOf)
+    for (const { sourceId, row } of change.copies) {
+      const at = next.findIndex((r) => r.id === sourceId)
+      if (at < 0 || next.some((r) => r.id === row.id)) continue
+      const depth = depths.get(sourceId) ?? 0
+      let end = at + 1
+      while (end < next.length && (depths.get(next[end].id) ?? 0) > depth) end += 1
+      next = [...next.slice(0, end), row, ...next.slice(end)]
+      if (depth > 0) depths.set(row.id, depth)
+      markTouched(row.id)
+    }
+    if (next === rowsRef.current) return
+    keepSelection(next)
+    rowsRef.current = next
+    setRows(next)
+    setDepthOf(depths)
   }
 
   /** 되돌리기 — 휴지통 복원과 같은 서버 길(`restorePage`). 되살린 행은 처음부터 다시 읽어 제자리에 받는다(표 변경 신호도 같은 결과를 준다). */
@@ -2607,6 +2699,29 @@ export function DatabaseTable(props: {
     })
   })
 
+  // 고르기의 저장소에 이 표를 올린다(MR-1) — 서 있는 행 · 답을 반영하는 길. 그리기마다 최신 것을 읽게 하고, 행이 바뀌면 사라진 행을 뺀다
+  const participant = useRef<SelectionParticipant | null>(null)
+  useEffect(() => {
+    participant.current = {
+      rank: () => props.selectionRank ?? 0,
+      ids: () => (props.selectionHidden ? [] : rowsRef.current.map((r) => r.id)),
+      hasMore: () => !props.selectionHidden && hasMore,
+      apply: applyBulk,
+    }
+  })
+  useEffect(() => {
+    if (!selectable) return
+    return selectionStore.register({
+      rank: () => participant.current!.rank(),
+      ids: () => participant.current!.ids(),
+      hasMore: () => participant.current!.hasMore(),
+      apply: (change) => participant.current!.apply(change),
+    })
+  }, [selectionStore, selectable])
+  useEffect(() => {
+    if (selectable) selectionStore.sync()
+  })
+
   // ── 그리기 ─────────────────────────────────────────────────────────
 
   const focusTarget: CellPos | null =
@@ -2677,7 +2792,7 @@ export function DatabaseTable(props: {
         >
           {/* List 는 머리 행을 화면에서 감춘다. 컬럼 이름은 스크린 리더에 남는다. */}
           <thead ref={theadRef} role="rowgroup" className={isGrid ? undefined : 'sr-only'}>
-            <tr role="row">
+            <tr role="row" className="group/head">
               {columns.map((column, c) => {
                 const dropSide = colDrag?.drop?.markId === column.propertyId ? colDrag.drop.side : undefined
                 return (
@@ -2706,6 +2821,20 @@ export function DatabaseTable(props: {
                     잘린다. 자르는 것은 이름 칸뿐이다.
                   */}
                   <div className="flex items-center gap-1">
+                    {selectable && column.type === 'title' && (
+                      // 불러온 행 모두(MR-1) — 일부면 가운데 상태. 마우스를 올리거나 고른 것이 있으면 선다
+                      <input
+                        type="checkbox"
+                        data-testid="db-row-check-all"
+                        aria-label="불러온 행 모두 고르기"
+                        ref={(el) => {
+                          if (el) el.indeterminate = headerPick === 'some'
+                        }}
+                        checked={headerPick === 'all'}
+                        onChange={() => selectionStore.toggleAll(rows.map((r) => r.id))}
+                        className={`size-3.5 shrink-0 cursor-pointer focus-visible:opacity-100 group-hover/head:opacity-100 touch:opacity-100 ${selection.ids.size > 0 ? '' : 'opacity-0'}`}
+                      />
+                    )}
                     <span
                       className={`min-w-0 flex-1 truncate ${canLayout && columns.length > 1 ? 'cursor-grab touch-none select-none' : ''}`}
                       data-testid="db-column-grab"
@@ -2800,6 +2929,8 @@ export function DatabaseTable(props: {
                 // 맥락 행(H-1 · P-1 — 맞은 자손 때문에 선 조상)은 회색 — 결과가 아니라 자리라는 표시. 열기 · 고치기는 그대로다
                 data-search-context={isContextRow(row.id) ? 'true' : undefined}
                 style={draggingRow === row.id || draggingWith.has(row.id) ? { opacity: 0.5 } : isContextRow(row.id) ? { opacity: 0.55 } : undefined}
+                // 고른 행(MR-1) — 옅은 바탕. 체크 상자가 상태를 말한다
+                data-picked={selection.ids.has(row.id) || undefined}
                 className={
                   isList
                     ? 'relative flex items-center gap-1 border-b border-neutral-100 hover:bg-neutral-50 dark:border-neutral-900 dark:hover:bg-neutral-900/60'
@@ -2807,7 +2938,9 @@ export function DatabaseTable(props: {
                       ? 'flex flex-wrap gap-x-2 gap-y-1'
                       : isRecord
                         ? 'flex flex-col'
-                        : undefined
+                        : selection.ids.has(row.id)
+                          ? 'group/row bg-blue-50 dark:bg-blue-950/30'
+                          : 'group/row'
                 }
               >
                 {columns.map((column, c) => {
@@ -2935,6 +3068,24 @@ export function DatabaseTable(props: {
                         // 하위 항목의 깊이만큼 들인다(2b-2). 토글이 없는 행도 같은 폭을 비워 제목이 줄을 맞춘다.
                         style={subItems === null ? undefined : { paddingLeft: (depthOf.get(row.id) ?? 0) * 20 }}
                       >
+                        {selectable && (
+                          // 행 고르기(MR-1) — 마우스를 올린 행 · 고른 행이 하나라도 있으면 모든 행 · 터치는 늘. 키보드는 칸을 고르고 Shift+Space.
+                          // 칸 고르기 · 글자 고르기로 번지지 않게 누르기를 막는다(편집 중인 칸의 포커스도 그대로)
+                          <input
+                            type="checkbox"
+                            data-testid="db-row-check"
+                            aria-label={`${row.title || '제목 없음'} 고르기`}
+                            tabIndex={-1}
+                            checked={selection.ids.has(row.id)}
+                            onChange={(e) => pickRow(row.id, e)}
+                            onMouseDown={(e) => {
+                              e.preventDefault()
+                              e.stopPropagation()
+                            }}
+                            onFocus={(e) => e.stopPropagation()}
+                            className={`size-3.5 shrink-0 cursor-pointer group-hover/row:opacity-100 touch:opacity-100 ${selection.ids.size > 0 ? '' : 'opacity-0'}`}
+                          />
+                        )}
                         {canReorder && !heldOutside(row.id) && (
                           // 끌기 손잡이(10n-60) — 마우스를 올리면 선다. 키보드는 칸을 고르고 Alt+↑ · Alt+↓(표의 onKeyDown). 칸 고르기로 번지지 않게 막는다.
                           // 글리프는 CSS 로 그린다("열기" 와 같다) — 칸의 글자(textContent)에 섞이지 않게.
@@ -3317,6 +3468,18 @@ export function DatabaseTable(props: {
         </p>
       )}
       {trashed !== null && !isRecord && <RowTrashedNotice title={trashed.title} busy={undoing} onUndo={() => void undoTrash()} onDismiss={() => setTrashed(null)} />}
+      {/* 고른 행의 막대(MR-1) — 그룹 덩이면 바깥(`grouped-rows.tsx`)에 하나 */}
+      {selectable && sharedSelection === null && (
+        <RowBulkHost
+          store={selectionStore}
+          workspaceId={workspaceId}
+          dataSourceId={dataSourceId}
+          columns={columns}
+          canCreateRows={access.canCreateRows}
+          canEditContent={access.canEditContent}
+          names={peopleNames}
+        />
+      )}
       {/*
         행 메뉴(RW-1 · 정본 [보강 RW-1]) — 몸은 처음 열 때 받는다. 그 행이 사라졌거나(휴지통 · 남이 지웠다 · 뷰 밖) 열릴 때의 자리에 더는 없으면(차례가
         바뀌었다 — 남의 행 추가 · 옮기기) 그리지 않는다: 층이 가리키던 줄을 잃었다. 표 밖(`<table>` 의 바깥)에 둬서 메뉴 안의 키가 표의 키 규칙을 타지 않는다.
