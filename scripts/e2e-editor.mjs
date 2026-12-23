@@ -11214,10 +11214,14 @@ async function main() {
 
       // ── 둘째 행 — 아래 칸이 있어야 "아래로 간다/안 간다"를 구분할 수 있다 ──
       await clickOn('[data-testid="db-add-row"]')
-      await waitFor(`document.querySelector('td[data-editing]')?.dataset.cell === '1:0'`, 8000)
+      // 편집 표시(`data-editing`)만 보고 치면 입력칸이 포커스를 받기 전의 글이 사라진다 — 뒤의 정렬 · 필터 절이 "둘째 행" 을 찾다 떨어졌다(CE-1)
+      await waitFor(`document.querySelector('td[data-editing]')?.dataset.cell === '1:0'
+        && !!document.activeElement?.closest('td[data-editing]') && document.activeElement.matches('input, textarea')`, 8000)
       const title2 = `둘째 행 ${Date.now()}`
       await typeText(title2)
       await key('Enter')
+      check('둘째 행의 제목이 서버에 저장된다', await poll(async () => (await rowsApi()).rows.some((r) => r.title === title2)),
+        JSON.stringify((await rowsApi()).rows.map((r) => r.title)))
       check('마지막 줄의 Enter 는 저장하고 제자리에 머문다 — 행을 몰래 만들지 않는다',
         (await waitFor(`document.activeElement?.dataset?.cell === '1:0'`, 3000)) && (await rowCount()) === 2,
         `${await activeCell()} · ${await rowCount()}행`)

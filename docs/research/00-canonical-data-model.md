@@ -4337,6 +4337,7 @@ CREATE INDEX ON page (data_source_id, is_template);
 CREATE INDEX ON page USING gin (search_tsv);
 -- 불변식 R1: 모든 뷰/API 쿼리는 기본 조건으로 is_template=false 를 강제한다.
 -- 불변식 R2: properties_cache / search_tsv 는 page_property_value 변경 트리거로만 갱신된다.
+--            [보강 CE-1] 트리거는 칸마다가 아니라 **문장마다 행 하나에 한 번** 다시 만든다(0210).
 --            캐시가 깨지면 복구는 항상 EAV 로부터의 재생성이다. 캐시를 정본으로 승격하지 않는다.
 -- 불변식 R3: page.id 가 참조하는 block 은 type='page' AND parent_type='data_source' 여야 한다.
 -- 불변식 R4: page 테이블에는 order_idx / lifecycle / deleted_at 이 없다.
@@ -4358,8 +4359,8 @@ CREATE TABLE page_property_value (            -- 셀 값 EAV 정본 <C-2/V-2>
 );
 CREATE INDEX ON page_property_value (property_id, num_value)  WHERE num_value  IS NOT NULL;
 CREATE INDEX ON page_property_value (property_id, date_start) WHERE date_start IS NOT NULL;
-CREATE INDEX ON page_property_value (property_id, lower(text_value) text_pattern_ops)
-                                                              WHERE text_value IS NOT NULL;
+CREATE INDEX ON page_property_value (property_id, left(lower(text_value), 400) text_pattern_ops)
+                                                              WHERE text_value IS NOT NULL;   -- [보강 CE-1] 앞 400글자
 CREATE INDEX ON page_property_value (property_id, bool_value) WHERE bool_value IS NOT NULL;
 -- 불변식 C1: 자동 메타 4종(created_time/created_by/last_edited_time/last_edited_by)과 unique_id 는
 --            이 테이블에 행을 만들지 않는다 — block/page 에서 투영한다.
@@ -4380,6 +4381,7 @@ CREATE TABLE relation_edge (                  -- relation 의 유일한 정본
 );
 CREATE INDEX ON relation_edge (property_id, to_page_id);   -- rollup 무효화 전용
 CREATE INDEX ON relation_edge (to_page_id);                -- 전 프로퍼티 역참조(백링크)
+CREATE INDEX ON relation_edge (from_page_id);              -- [보강 CE-1] 행의 캐시를 다시 만들 때(0210)
 -- 불변식 E1: 양방향 relation 은 property.config.synced_property_id 로 짝을 맺고,
 --            엣지 삽입/삭제는 두 프로퍼티에 대해 같은 트랜잭션에서 대칭 수행한다.
 -- 불변식 E2: sub-item/dependency 용 parent_row_id 같은 비정규화 컬럼을 두지 않는다.
@@ -5694,6 +5696,18 @@ const MAX_PROPERTIES_PER_DS  = 500;     // [확인필요] 스코프 = data_sourc
 > 만드세요". 거리 계산은 없다(노션도 없다).
 > ⑦ **[MP-3] 공개 화면** — 게시된 데이터베이스의 첫 뷰가 지도면 공개 화면도 핀으로(공개 렌더러의 자기 쿼리 · 같은 100개 · 핀의 말풍선은 이름 ·
 > 행을 열 수 있으면 연다 — PV-1 의 `OPENABLE_ROW`).
+
+**[보강 CE-1] 칸 쓰기의 비용 — 캐시는 문장마다 행 하나에 한 번 · 긴 글 칸** ⟨F-03-17 · F-03-05 / 마이그레이션 0210⟩
+> CSV 가져오기(CV-1)가 10,000행 × 20열에 767초를 써서 드러났다. 앱의 **모든 칸 쓰기**가 치르던 비용이다.
+>
+> ① **까닭 둘.** 칸이 하나 바뀔 때마다 `page_cache_refresh` 가 `relation_edge` 를 `from_page_id` 로 읽는데 그 앞머리의 인덱스가 없어 표 전체를 훑었다. 또 트리거가 행 단위라 한 문장이 한 행의
+> 20칸을 쓰면 같은 캐시를 스무 번 만들었다. ② **고침.** `ix_relation_edge_from (from_page_id)` · `tg_page_cache_rebuild` 와 `tg_relation_cache_rebuild` 를 전이 표를 쓰는 문장 단위 트리거 셋씩
+> (`_ins` · `_upd` · `_del`)으로. 쓰는 곳은 여전히 `page_cache_refresh` 하나다(R2). 겹치는 행을 쓰는 두 문장이 같은 차례로 잠그게 행 id 순으로 부른다. `cache_version` 은 문장마다 한 번 오른다 —
+> 단조성만 뜻이 있다(0014). ③ **실측**(개발 DB · 엣지 10.4만 · 2026-12-23): 칸당 3.72ms → 인덱스 0.26ms → 문장 단위까지 0.07ms.
+> ④ **변경 신호**도 준다 — `page` 를 고치는 횟수가 칸 수에서 행 수로 준다. 무엇이 바뀌었는지는 그대로다(행 단위 신호).
+>
+> ⑤ **긴 글 칸.** `ix_ppv_text` 가 글 전체를 담아, 눌리지 않는 긴 글(한글 약 900자부터)은 b-tree 항목 상한(2,704바이트)을 넘어 **칸 쓰기가 거부됐다**. 앞 400글자만 담는다. "같다" 필터는 앞 400글자로 좁힌 뒤
+> 전체를 견주고(`filter.ts` `sameText`), "시작한다" 는 속성까지만 인덱스로 좁힌다(값의 앞머리로 좁히지 않는다 — LIKE 의 이스케이프를 자를 수 없다).
 
 ---
 
@@ -12299,7 +12313,7 @@ C-4 가 `property.id text` 를 확정했으나, permission 판결문의 `page_ac
 | 27 | **문서 채널 팬아웃 한계** | 제품 차원 상한이 없으므로 인프라가 정한다 | 1 Y.Doc 에 50/200/500 커넥션, 초당 op 10건 → relay p95·CPU·pub/sub 대역폭 | 임계 도달 시 채널별 배칭 윈도우 50ms + coalesce |
 | 28 | **`ancestor_path` 서브트리 이동 비용**(X-7) | 이동 시 서브트리 전량 UPDATE (× `perm_scope_id` 재계산까지 동반) | 10/100/1,000/10,000 노드 서브트리 이동 벤치마크 | 임계 초과 시 자식 lazy 갱신으로 전환. `parent_type`/`order_key` 판결은 영향 없음 |
 | 29 | **X-3 의 사용자 체감 확인** | 문단 삭제를 휴지통에서 되돌릴 수 없다는 것이 원본과 다른가 | 노션에서 문단 하나 삭제 → 휴지통에 나타나는지 확인 | 나타나면 X-3 을 뒤집는 것이 아니라 **`page_version` 기반 "블록 복원" UI** 를 추가한다(스키마 무변경) |
-| 30 | **`properties_cache` 갱신 방식** | 트리거는 정합적이나 대량 임포트에서 쓰기 증폭 | 10만 행 × 30 프로퍼티 임포트를 트리거/워커 각각으로 측정 | 트리거(같은 트랜잭션) 기본. 임포트 경로만 트리거 off + 배치 재생성 예외 |
+| 30 | **`properties_cache` 갱신 방식** | 트리거는 정합적이나 대량 임포트에서 쓰기 증폭 | 10만 행 × 30 프로퍼티 임포트를 트리거/워커 각각으로 측정 | 트리거(같은 트랜잭션) 기본. 임포트 경로만 트리거 off + 배치 재생성 예외. **→ [보강 CE-1]: 트리거를 문장 단위로 바꿔(칸당 3.72 → 0.07ms) 그 예외가 필요 없어졌다 — 트리거를 끄는 길을 만들지 않는다** |
 
 ### 6.3 판결이 아니라 **합의가 필요한** 잔여 항목
 
