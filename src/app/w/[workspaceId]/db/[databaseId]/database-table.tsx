@@ -90,7 +90,7 @@ import { isCellColumn, isSortable, relationOf, rollupOf, type AutoMetaColumn, ty
 import { formatUniqueId, normalizeUniqueIdPrefix } from '@/lib/database/unique-id-format'
 import { convertTargets, isConvertibleType } from '@/lib/database/type-conversion'
 import type { Calculations } from '@/lib/database/calculate'
-import { CalculationCell } from './calculation-cell'
+import type { CalculationCell } from './calculation-cell'
 import { SearchEmpty } from './view-search'
 import { MAX_QUERY_PAGINATION } from '@/lib/database/limits'
 import {
@@ -143,7 +143,7 @@ import {
 } from './cell-view'
 import { usePeopleNames } from './use-people-names'
 import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
-import { NewRowMenu } from './new-row-menu'
+import type { NewRowMenu } from './new-row-menu'
 import { useRelationLabels } from './use-relation-labels'
 import { useRollupValues } from './use-rollup-values'
 import type { OptionEditActions } from './select-editor'
@@ -197,7 +197,7 @@ import { GroupLanesContext, GroupSyncContext, type GroupLane } from './group-lan
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { scrollerOf } from '@/lib/dom/edge-scroll'
 import { startEdgeScroll } from '../../drag-autoscroll'
-import { ColumnResizeHandle } from './column-resize-handle'
+import type { ColumnResizeHandle } from './column-resize-handle'
 import { columnDropAt, COLUMN_DRAG_THRESHOLD_PX, reorderIds, stepBeforeId, type ColumnDrop } from './column-drag'
 import { moveOption } from './option-order'
 import { ButtonCell } from './button-cell'
@@ -243,6 +243,13 @@ const hitsOf = (list: readonly RowJson[]): Map<string, TreeMatch> =>
 
 /** 틀린 접두사의 이유 — 저장 CHECK(0050)과 같은 규칙을 사람 말로. */
 const PREFIX_RULE = '접두사는 영숫자 2~7자입니다(비우면 번호만 보입니다).'
+
+/** 행 모양(`record`)이 그리지 않는 조각 — 값으로 import 하면 그 화면의 처음 받는 JS 에 실린다(머리말은 `database-table-full.tsx`). */
+export type TableChrome = {
+  readonly NewRowMenu: typeof NewRowMenu
+  readonly CalculationCell: typeof CalculationCell
+  readonly ColumnResizeHandle: typeof ColumnResizeHandle
+}
 
 export function DatabaseTable(props: {
   workspaceId: string
@@ -334,8 +341,10 @@ export function DatabaseTable(props: {
   /** 그룹 덩이의 여러 행 고르기(MR-1) — 덩이의 자리(사이 고르기의 순서) · 접힌 덩이(그 행은 고르지 않는다). */
   selectionRank?: number
   selectionHidden?: boolean
+  /** 표 · 목록 모양에만 있는 조각(`database-table-full.tsx` 가 넣는다) — 행 모양(`record`)만 그리는 곳은 `null`. */
+  chrome: TableChrome | null
 }) {
-  const { workspaceId, viewId, dataSourceId, tableName, access } = props
+  const { workspaceId, viewId, dataSourceId, tableName, access, chrome } = props
   // 뷰 안의 일(차례 · 열 집계 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
   const viewAccess: ViewAccess = props.viewAccess ?? access
   const variant: TableVariant = props.variant ?? 'table'
@@ -2877,8 +2886,8 @@ export function DatabaseTable(props: {
                     )}
                   </div>
                   {/* 폭 손잡이(CW-1) — `th` 안 오른쪽 끝(absolute). 구조를 고칠 수 있는 사람에게만 */}
-                  {canLayout && (
-                    <ColumnResizeHandle
+                  {canLayout && chrome !== null && (
+                    <chrome.ColumnResizeHandle
                       propertyId={column.propertyId}
                       name={column.name}
                       width={column.width ?? defaultColumnWidth(column.type)}
@@ -3428,7 +3437,7 @@ export function DatabaseTable(props: {
                     style={frozenStyle(c)}
                     className={`${frozenAt !== null && c < frozenAt.length ? frozenClass(c, 'z-[2]') : ''} px-1 py-0.5 align-top`}
                   >
-                    <CalculationCell
+                    {chrome !== null && <chrome.CalculationCell
                       type={column.type}
                       calculation={column.calculation ?? null}
                       result={calculations?.[column.propertyId]}
@@ -3437,7 +3446,7 @@ export function DatabaseTable(props: {
                       onPick={async (calculation) =>
                         afterStructure(await api.setColumnCalculation(workspaceId, viewId, column.propertyId, calculation))
                       }
-                    />
+                    />}
                   </td>
                 ))}
                 {access.canEditStructure && <td aria-hidden />}
@@ -3513,8 +3522,8 @@ export function DatabaseTable(props: {
       */}
       {!isRecord && (
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        {access.canCreateRows && (
-          <NewRowMenu
+        {access.canCreateRows && chrome !== null && (
+          <chrome.NewRowMenu
             workspaceId={workspaceId}
             viewId={viewId}
             dataSourceId={dataSourceId}

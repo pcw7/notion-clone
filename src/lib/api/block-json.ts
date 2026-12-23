@@ -27,6 +27,7 @@ import { isBookmarkUrl, readBookmarkUrl } from '../block/bookmark-block.ts'
 import { readEmbedUrl } from '../block/embed-block.ts'
 import { equationExpressionOf, MAX_EQUATION_LENGTH } from '../block/equation.ts'
 import { externalFileName } from '../block/file-block.ts'
+import { isListFormat, LIST_FORMAT_KEY, LIST_START_KEY, listFormatOf, listStartOf, MAX_LIST_START, treeListMarkers } from '../block/list-marker.ts'
 import { isSafeImageUrl, readImageSource } from '../block/image.ts'
 import { isSyncedCopyProps, syncedFromOf, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { cellsOf, COLUMN_HEADER_KEY, ROW_HEADER_KEY, TABLE_CELLS_KEY, TABLE_ROW_TYPE, TABLE_TYPE } from '../block/table.ts'
@@ -91,6 +92,12 @@ export type BlockReadContext = {
   readonly fileNames: ReadonlyMap<string, string>
   /** 컬럼의 폭 — 컬럼 목록마다 합으로 나눈 값(`columnWidthsOf`). 없으면 같은 폭(생략). */
   readonly columnWidths: ReadonlyMap<string, number>
+  /** 번호 목록의 머리(LN-1 · `listHeadsOf`) — 머리만 `list_format` · `list_start_index` 를 싣는다(노션과 같다). */
+  readonly listHeads?: ReadonlySet<string>
+}
+
+export function listHeadsOf(doc: EditorDoc): Set<string> {
+  return new Set([...treeListMarkers(doc.blocks)].flatMap(([block, marker]) => (marker.head ? [block.id] : [])))
 }
 
 export type ApiBlockContent = { readonly type: string; readonly payload: Readonly<Record<string, unknown>>; readonly hasChildren: boolean }
@@ -151,7 +158,12 @@ export function blockContentToApi(block: EditorBlock, read: BlockReadContext): A
   const make = (type: string, payload: Record<string, unknown>, hasChildren = kids.length > 0): ApiBlockContent => ({ type, payload, hasChildren })
   const text = () => toApiRichText(block.title, links)
 
-  if (TEXT_TYPES.has(block.type)) return make(block.type, { rich_text: text(), color: colorOf(block) })
+  if (TEXT_TYPES.has(block.type)) {
+    const format = listFormatOf(props)
+    const start = listStartOf(props)
+    const list = read.listHeads?.has(block.id) ? { ...(format === null ? {} : { list_format: format }), ...(start === null ? {} : { list_start_index: start }) } : {}
+    return make(block.type, { rich_text: text(), color: colorOf(block), ...list })
+  }
   // 토글 제목(TH-1) — `is_toggleable` 은 속성 그대로(정본 §3.4 [보강 TH-1])
   if (HEADING_TYPES.has(block.type)) return make(block.type, { rich_text: text(), is_toggleable: isToggleableHeading(block.type, props), color: colorOf(block) })
   switch (block.type) {
@@ -294,7 +306,7 @@ const PAYLOAD_KEYS: Readonly<Record<WritableType, readonly string[]>> = {
   heading_2: ['rich_text', 'color', 'is_toggleable'],
   heading_3: ['rich_text', 'color', 'is_toggleable'],
   bulleted_list_item: ['rich_text', 'color'],
-  numbered_list_item: ['rich_text', 'color'],
+  numbered_list_item: ['rich_text', 'color', 'list_format', 'list_start_index'],
   to_do: ['rich_text', 'checked', 'color'],
   toggle: ['rich_text', 'color'],
   quote: ['rich_text', 'color'],
@@ -373,9 +385,24 @@ function contentOf(type: WritableType, payload: Obj, p: string, state: ParseStat
     else delete properties[into]
   }
 
+  // 번호 목록의 모양 · 시작 번호(LN-1) — 머리가 아닌 항목에 써도 저장한다(머리가 되면 산다). 1 은 저장하지 않는다
+  const takeList = (): void => {
+    if (has('list_format')) {
+      if (!isListFormat(payload.list_format)) fail(`${p}.list_format should be \`numbers\`, \`letters\`, or \`roman\`, instead was ${shownValue(payload.list_format)}.`)
+      properties[LIST_FORMAT_KEY] = payload.list_format
+    }
+    if (has('list_start_index')) {
+      const start = listStartOf({ [LIST_START_KEY]: payload.list_start_index })
+      if (start === null) fail(`${p}.list_start_index should be an integer between 0 and ${MAX_LIST_START}, instead was ${shownValue(payload.list_start_index)}.`)
+      if (start === 1) delete properties[LIST_START_KEY]
+      else properties[LIST_START_KEY] = start
+    }
+  }
+
   if (TEXT_TYPES.has(type)) {
     takeText()
     takeColor()
+    takeList()
   } else if (HEADING_TYPES.has(type)) {
     takeText()
     // 토글 제목(TH-1) — 참일 때만 싣는다(거짓은 키가 없는 것과 같다 · `sanitizeBlockAttrs`)

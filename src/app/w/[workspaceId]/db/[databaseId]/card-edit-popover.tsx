@@ -45,7 +45,7 @@ export function CardEditPopover({
   /** 카드가 배지로 세우는 컬럼 전부(값이 빈 것 포함 · 뷰 순서). */
   columns: ViewColumn[]
   /** 레코드가 받는 나머지(권한 · 라벨 · 롤업 · 수식 계획 …). */
-  tableProps: Omit<TableProps, 'columns' | 'rows' | 'hasMore' | 'nextCursor' | 'sorts' | 'variant' | 'recordAxis' | 'tableName' | 'onRowChange' | 'onOutOfView' | 'onLateFailure'>
+  tableProps: Omit<TableProps, 'chrome' | 'columns' | 'rows' | 'hasMore' | 'nextCursor' | 'sorts' | 'variant' | 'recordAxis' | 'tableName' | 'onRowChange' | 'onOutOfView' | 'onLateFailure'>
   onRowChange: (row: RowJson) => void
   onOutOfView: () => void
   onLateFailure: NonNullable<TableProps['onLateFailure']>
@@ -193,6 +193,7 @@ export function CardEditPopover({
       <DatabaseTable
         key={row.id}
         {...tableProps}
+        chrome={null}
         tableName={`${title} 속성`}
         columns={columns}
         rows={[row]}

@@ -35,6 +35,7 @@ import { blockIdOf } from './attr-read.ts'
 
 import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
 import { CODE_TYPE } from '../block/code.ts'
+import type { ListFormat } from '../block/list-marker.ts'
 import { EMBED_TYPE } from '../block/embed-block.ts'
 import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
 import { PDF_TYPE } from '../block/pdf-block.ts'
@@ -97,6 +98,9 @@ export type BlockMenuAction =
   | { readonly kind: 'duplicate' }
   | { readonly kind: 'copy_link' }
   | { readonly kind: 'delete' }
+  // 번호 목록의 모양 · 시작 번호(LN-1 · `list-menu.ts`) — 목록의 머리에 적는다. 시작 번호는 메뉴가 입력을 받아 적는다(`value` 는 지금 값).
+  | { readonly kind: 'list_format'; readonly headIds: readonly string[]; readonly format: ListFormat | null }
+  | { readonly kind: 'list_start'; readonly headIds: readonly string[]; readonly value: number }
   // 코드 블록(8a-2 · F-01-14) — 크롬 버튼(편집기 안 · 탭 순서 밖)의 키보드 경로다.
   | { readonly kind: 'code_language' }
   | { readonly kind: 'code_wrap'; readonly wrap: boolean }
@@ -191,6 +195,8 @@ export function blockMenuItems(
   dbShape: DatabaseShapeMenu | null = null,
   /** 이 파일 id 가 올린 PDF 인가(PD-1) — 메뉴를 여는 쪽이 파일의 MIME 을 읽어 답한다. 모르면 false(항목이 서지 않는다). */
   isPdfFile: (fileId: string) => boolean = () => false,
+  /** "목록 모양"(LN-1 · `list-menu.ts` 의 `listMenuItem`) — 번호 목록을 골랐을 때만 있다. 메뉴와 함께 지연 로드되게 받아서 세운다. */
+  list: MenuItem | null = null,
 ): MenuItem[] {
   const blocks = selectedBlocks(state)
   const sel = state.selection
@@ -316,6 +322,7 @@ export function blockMenuItems(
             action: { kind: 'database_inline', blockId: dbShape.blockId, inline: dbShape.toInline },
           } as const,
         ]),
+    ...(list === null ? [] : [list]),
     {
       id: 'duplicate',
       label: '복제',

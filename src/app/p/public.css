@@ -39,6 +39,15 @@
 
 .pub-body ul { list-style: disc; padding-left: 1.5rem; }
 .pub-body ol { list-style: decimal; padding-left: 1.5rem; }
+/* 번호 목록의 모양(LN-1) — 위의 `list-style` 이 `<ol type>` 을 덮으므로 다시 적는다 */
+.pub-body ol[type='a'] { list-style-type: lower-alpha; }
+.pub-body ol[type='i'] { list-style-type: lower-roman; }
+/* 글머리 기호는 이어진 글머리 부모의 깊이로 • → ◦ → ▪ (편집기와 같다 — 사이에 다른 블록이 끼면 처음부터) */
+.pub-body ul > li > ul { list-style-type: circle; }
+.pub-body ul > li > ul > li > ul { list-style-type: square; }
+.pub-body ul > li > ul > li > ul > li > ul { list-style-type: disc; }
+.pub-body ul > li > ul > li > ul > li > ul > li > ul { list-style-type: circle; }
+.pub-body ul > li > ul > li > ul > li > ul > li > ul > li > ul { list-style-type: square; }
 
 /* 할 일 — 편집기와 같은 체크박스(16px · 테두리 1.5px · 둥글기 1.5px · 완료는 파랑에 흰 체크 — Lucide check · ISC) · 완료 글자는 취소선 50% + 0.7 */
 .pub-todo { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; padding-bottom: 3px; }

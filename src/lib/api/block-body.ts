@@ -28,7 +28,7 @@ import { isAllowedMime, isAudioMime, isPdfMime, isVideoMime } from '../file/limi
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { syncedOriginalPagesIn } from '../block/synced-block-resolve.ts'
-import { apiBlockObject, blockContentToApi, columnWidthsOf, type RefInfo, type SyncedRef, type UploadRef } from './block-json.ts'
+import { apiBlockObject, blockContentToApi, columnWidthsOf, listHeadsOf, type RefInfo, type SyncedRef, type UploadRef } from './block-json.ts'
 import { loadPageIn, type LoadedPage } from './page-object.ts'
 import type { ApiLinks } from './rich-text.ts'
 import { claimApiUploadsIn } from './upload-claim.ts'
@@ -193,7 +193,7 @@ export async function blockObjectsIn(
           )
         ).map((r) => [r.id, r.original_name ?? ''] as const),
   )
-  const read = { links, refs, fileNames, columnWidths: columnWidthsOf(doc) }
+  const read = { links, refs, fileNames, columnWidths: columnWidthsOf(doc), listHeads: listHeadsOf(doc) }
   return entries.map(({ block, parentId }) => {
     const row = meta.get(block.id)
     return apiBlockObject(block.id, blockContentToApi(block, read), {

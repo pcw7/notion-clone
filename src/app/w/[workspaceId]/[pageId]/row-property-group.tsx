@@ -75,7 +75,7 @@ const writePanel = (dataSourceId: string, open: boolean): void => {
 }
 
 export function RowPropertyGroup(
-  props: Omit<ComponentProps<typeof DatabaseTable>, 'columns'> & {
+  props: Omit<ComponentProps<typeof DatabaseTable>, 'columns' | 'chrome'> & {
     /** 속성 묶음 — 스키마 순서 · 레이아웃이 숨긴 것은 `visible: false`. 제목 · rollup 은 이미 뺐다(`listColumns('record', …)`). */
     columns: ViewColumn[]
     /** 레이아웃의 버전 — 편집 모드가 적용할 때 보낸다. */
@@ -94,7 +94,9 @@ export function RowPropertyGroup(
     canEditLayout: boolean
   },
 ) {
-  const { columns, layoutVersion, layoutUndo, pinned, main, panel, settings, canEditLayout, ...table } = props
+  const { columns, layoutVersion, layoutUndo, pinned, main, panel, settings, canEditLayout, ...rest } = props
+  // 여기의 표는 모두 행 모양(`record`)이다 — 표 · 목록에만 있는 조각은 싣지 않는다(`database-table-full.tsx`)
+  const table = { ...rest, chrome: null }
   const byId = new Map(columns.map((c) => [c.propertyId, c]))
   const columnsOf = (ids: readonly string[]) => ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
   const pinnedColumns = columnsOf(pinned)

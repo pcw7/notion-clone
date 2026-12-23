@@ -44,6 +44,7 @@ import { codeHighlightPlugin } from './code-highlight.ts'
 import { columnLayoutPlugin } from './column-layout.ts'
 import { collapsePlugin } from './collapse-plugin.ts'
 import { findPlugin } from './find-in-page.ts'
+import { listMarkerPlugin } from './list-marker-plugin.ts'
 import { comboboxPlugin } from './combobox-a11y.ts'
 import { createKeydownHandler, type EditorKeymapDeps } from './keymap.ts'
 import { inputRulesPlugin } from './input-rules.ts'
@@ -179,6 +180,8 @@ export function editingPlugins(deps: EditorDeps): Plugin[] {
     syncedBlockPlugin({ isRemoteChange: deps.isRemoteChange, onNotice: deps.onNotice }),
     // id 스탬프는 마지막이다. 다른 플러그인이 만든 노드까지 훑어야 한다.
     blockIdPlugin(),
+    // 번호 목록의 번호 · 모양(LN-1) — 데코레이션. 머리 물려받기가 블록 id 를 보므로 id 스탬프 뒤다(`list-marker-plugin.ts`).
+    listMarkerPlugin(deps.isRemoteChange),
   ]
 }
 
@@ -186,7 +189,7 @@ export function editingPlugins(deps: EditorDeps): Plugin[] {
  * 동기화 블록 사본의 그리기 플러그인(SB-3 · 정본 [보강 SB-0] ⑧ⓕ) — 데코레이션뿐이다(읽기 전용 사본도 단다). 토글 접힘 · 코드 강조 · 목차 · 컬럼 폭.
  */
 export function copyDrawingPlugins(deps: EditorDeps): Plugin[] {
-  return [collapsePlugin(deps.isCollapsed), codeHighlightPlugin(), tocPlugin(), columnLayoutPlugin()]
+  return [collapsePlugin(deps.isCollapsed), codeHighlightPlugin(), tocPlugin(), columnLayoutPlugin(), listMarkerPlugin(deps.isRemoteChange)]
 }
 
 /**

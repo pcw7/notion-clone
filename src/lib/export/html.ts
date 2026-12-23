@@ -24,6 +24,7 @@
  */
 
 import { codeCaptionRuns, codeLanguageOf } from '../block/code.ts'
+import { ensureListMarkers, type ListMarker } from '../block/list-marker.ts'
 import { BUTTON_TYPE, buttonPlainText } from '../block/button.ts'
 import { BREADCRUMB_TYPE } from '../block/breadcrumb.ts'
 import { EQUATION_TYPE, equationDisplayLines } from '../block/equation.ts'
@@ -76,6 +77,8 @@ const STYLE = [
   'aside.callout{margin:1rem 0;padding:.75rem 1rem;background:#f5f5f5;border-radius:4px}',
   'table{border-collapse:collapse;margin:1rem 0}th,td{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;vertical-align:top}',
   '.caption{color:#666;font-size:.9em}',
+  // 글머리 기호는 이어진 글머리 부모의 깊이로 • → ◦ → ▪ (LN-1 — 브라우저 기본은 사이에 다른 목록이 껴도 깊어진다)
+  'ul{list-style-type:disc}ul>li>ul{list-style-type:circle}ul>li>ul>li>ul{list-style-type:square}ul>li>ul>li>ul>li>ul{list-style-type:disc}',
   'ul.todo{list-style:none;padding-left:1rem}',
   '.toc-d1{margin-left:1.5rem}.toc-d2{margin-left:3rem}',
   // 토글 제목(TH-1) — 요약 칸의 제목이 삼각형과 한 줄에 선다
@@ -123,6 +126,8 @@ type Ctx = {
   readonly toc: () => readonly TocEntry[]
   /** 인쇄용인가(EX-3) — 토글 · 토글 제목을 펼쳐 둔다(접힌 채 인쇄하면 안의 글이 종이에 없다 · TH-1). */
   readonly print: boolean
+  /** 번호 항목의 번호 · 모양(LN-1). */
+  readonly markers: Map<EditorBlock, ListMarker>
 }
 
 /** 토글의 여는 태그 — 인쇄용이면 펼친 채(`open`). */
@@ -167,6 +172,7 @@ export function pageToHtml(
     rewrite: links.href ?? ((url) => url),
     toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))),
     print: options.print === true,
+    markers: new Map(),
   }
   const plainTitle = toPlainText(page.title).trim()
   const heading = `<h1>${plainTitle === '' ? escapeHtml(options.untitled) : inline(page.title, ctx)}</h1>`
@@ -219,21 +225,28 @@ const LIST_TAG: Readonly<Record<string, { readonly tag: 'ul' | 'ol'; readonly cl
   numbered_list_item: { tag: 'ol', cls: '' },
 }
 
+/** `<ol>` 의 모양 · 시작 번호 — 숫자 · 1 은 적지 않는다. */
+const olAttrs = (marker: ListMarker): string =>
+  `${marker.format === 'numbers' ? '' : ` type="${marker.format === 'letters' ? 'a' : 'i'}"`}${marker.number === 1 ? '' : ` start="${marker.number}"`}`
+
 function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): string {
   const out: string[] = []
-  let open: { readonly type: string; readonly tag: 'ul' | 'ol'; readonly items: string[]; readonly cls: string } | null = null
+  let open: { readonly type: string; readonly tag: 'ul' | 'ol'; readonly items: string[]; readonly cls: string; readonly attrs: string } | null = null
   const flush = (): void => {
     if (open === null) return
-    out.push(`<${open.tag}${open.cls}>`, ...open.items, `</${open.tag}>`)
+    out.push(`<${open.tag}${open.cls}${open.attrs}>`, ...open.items, `</${open.tag}>`)
     open = null
   }
 
+  // 번호 · 모양은 편집기와 같은 규칙(LN-1) — 머리마다 새 `<ol>`
+  ensureListMarkers(blocks, ctx.markers)
   for (const block of flattenNonContainers(blocks, ctx.losses)) {
     const list = LIST_TAG[block.type]
     if (list !== undefined) {
       noteBlockColor(block, ctx.losses)
-      if (open !== null && open.type !== block.type) flush()
-      open ??= { type: block.type, tag: list.tag, cls: list.cls, items: [] }
+      const marker = ctx.markers.get(block)
+      if (open !== null && (open.type !== block.type || marker?.head === true)) flush()
+      open ??= { type: block.type, tag: list.tag, cls: list.cls, items: [], attrs: marker === undefined ? '' : olAttrs(marker) }
       open.items.push(listItem(block, ctx))
       continue
     }

@@ -72,7 +72,7 @@ import type { DatabaseCalendar } from '../db/[databaseId]/database-calendar'
 import type { DatabaseChart } from '../db/[databaseId]/database-chart'
 import type { DatabaseGallery } from '../db/[databaseId]/database-gallery'
 import type { DatabaseMap } from '../db/[databaseId]/database-map'
-import type { DatabaseTable } from '../db/[databaseId]/database-table'
+import type { TableWithChrome } from '../db/[databaseId]/database-table-full'
 import type { DatabaseTimeline } from '../db/[databaseId]/database-timeline'
 import { FilterNoticeBanner } from '../db/[databaseId]/filter-notice-banner'
 import { BoardNeedsGroup, CalendarNeedsDate, ChartNeedsGroup, MapNeedsPlace, MapTruncated, TimelineNeedsDate } from '../db/[databaseId]/group-tools'
@@ -92,7 +92,7 @@ type Standing = Exclude<ScreenBundle, { state: 'no_views' }>
 type Drawable = Extract<ScreenBundle, { state: 'ok' }>
 /** 그 모양을 그리는 코드 — 선 묶음의 것 하나만 찬다(그릴 것이 없는 묶음이면 비어 있다). */
 type Code = {
-  readonly Table?: typeof DatabaseTable
+  readonly Table?: typeof TableWithChrome
   readonly Grouped?: typeof GroupedRows
   readonly Board?: typeof BoardView
   readonly Gallery?: typeof DatabaseGallery
@@ -155,7 +155,7 @@ const FAILURES = {
   width: { testId: 'inline-db-width-failed', text: '전체 폭을 바꾸지 못했습니다 — 앞의 폭으로 돌아왔습니다.' },
 } as const
 
-const loadTable = () => import('../db/[databaseId]/database-table')
+const loadTable = () => import('../db/[databaseId]/database-table-full')
 
 /** 그 묶음을 그리는 코드만 — 표만 있는 본문은 보드 · 갤러리의 코드를 받지 않는다(이미 받은 것은 다시 받지 않는다). 받지 못하면 null. */
 async function loadCode(bundle: Standing): Promise<Code | null> {
@@ -163,7 +163,7 @@ async function loadCode(bundle: Standing): Promise<Code | null> {
   try {
     switch (bundle.shape) {
       case 'table':
-        return { Table: (await loadTable()).DatabaseTable }
+        return { Table: (await loadTable()).TableWithChrome }
       case 'grouped':
       case 'grouped_gallery':
         return { Grouped: (await import('../db/[databaseId]/grouped-rows')).GroupedRows }

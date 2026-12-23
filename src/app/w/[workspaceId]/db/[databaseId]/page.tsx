@@ -95,7 +95,7 @@ import { ExportButton } from '../../export-button'
 import { mayDownloadOffline } from '@/lib/offline/offline-page'
 import { OfflineDatabaseButton } from './offline-database-button'
 import { DatabaseTitle } from './database-title'
-import { DatabaseTable } from './database-table'
+import { TableWithChrome } from './database-table-full'
 import { GroupedRows } from './grouped-rows'
 import { BoardView } from './board-view'
 import { BoardNeedsGroup, CalendarNeedsDate, ChartNeedsGroup, MapNeedsPlace, MapTruncated, TimelineNeedsDate } from './group-tools'
@@ -642,7 +642,7 @@ async function renderView({
         <GroupedRows key={contentKey} {...groupedRows} table={{ ...groupedRows.table, search, peekBase, renderedAt }} />
       ) : (
         tablePage !== null && (
-          <DatabaseTable
+          <TableWithChrome
             // 뷰 · 필터 · 정렬 · 컬럼이 바뀌면 표의 상태(선택 · 편집 · 불러온 행)를 버린다.
             // 다른 목록에 옛 커서로 이어 붙이지 않는다.
             key={contentKey}

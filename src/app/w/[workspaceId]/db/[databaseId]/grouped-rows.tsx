@@ -32,7 +32,7 @@ import type { Calculations } from '@/lib/database/calculate'
 import type { DeltaGroupHead } from '@/lib/database/delta-merge'
 import { deltaForGroup, groupedDeltaFallback, MAX_GROUP_PAGES } from '@/lib/database/grouped-delta-merge'
 import { OptionChip } from './cell-view'
-import { DatabaseTable } from './database-table'
+import { TableWithChrome } from './database-table-full'
 import { DatabaseGallery } from './database-gallery'
 import type { BoardGroupJson, GroupProperty } from './database-board'
 import { useViewDeltaSync } from './use-view-delta-sync'
@@ -45,7 +45,7 @@ import { createRowSelectionStore } from '@/lib/database/row-selection'
 import { RowBulkHost, RowSelectionContext } from './row-selection-host'
 import { useViewerToday } from './use-viewer-today'
 
-type TableProps = ComponentProps<typeof DatabaseTable>
+type TableProps = ComponentProps<typeof TableWithChrome>
 type GalleryProps = ComponentProps<typeof DatabaseGallery>
 
 export function GroupedRows({
@@ -210,7 +210,7 @@ export function GroupedRows({
             {/* 접어도 표는 살아 있다 — 숨기기만 한다(불러온 행 · 편집 · 실시간 다시 읽기 그대로) */}
             <div hidden={folded} data-testid="db-group-body">
             {table !== undefined && (
-            <DatabaseTable
+            <TableWithChrome
               {...table}
               // 채울 값이 없는 범주(10n-27 — 범주에 옵션이 없다)에는 만들 수 없다 — "새로 만들기"를 세우지 않는다
               access={fill === null ? { ...table.access, canCreateRows: false } : table.access}

@@ -101,6 +101,23 @@
   line-height: 1.5;
 }
 
+/* 모양 · 글머리 깊이(LN-1) — 속성은 데코레이션이 단다(`list-marker-plugin.ts`). 번호의 시작 · 다시 세기는 `counter-set`. */
+.blk-numbered_list_item[data-list-format='letters']::before {
+  content: counter(blk-number, lower-alpha) '.';
+}
+
+.blk-numbered_list_item[data-list-format='roman']::before {
+  content: counter(blk-number, lower-roman) '.';
+}
+
+.blk-bulleted_list_item[data-bullet='1']::before {
+  content: '◦';
+}
+
+.blk-bulleted_list_item[data-bullet='2']::before {
+  content: '▪';
+}
+
 /* 체크박스 — 노션 실측: 16px · 테두리 1.5px · 둥글기 1.5px · 기호 칸(24px)의 가운데. 완료는 파랑 바탕에 흰 체크(Lucide check · ISC). */
 .blk-to_do .blk-checkbox {
   appearance: none;
@@ -2246,6 +2263,34 @@ span.blk-equation {
 
 .blk-menu-row {
   position: relative;
+}
+
+/* "시작 번호…"(LN-1) */
+.blk-menu-start {
+  margin-top: 4px;
+  border-top: 1px solid var(--divider-color);
+  padding: 6px 8px 4px;
+  font-size: 14px;
+}
+
+.blk-menu-start label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.blk-menu-start input {
+  width: 6rem;
+  border: 1px solid var(--divider-color);
+  border-radius: 4px;
+  background: transparent;
+  padding: 2px 6px;
+  color: inherit;
+}
+
+.blk-menu-start input[aria-invalid='true'] {
+  border-color: rgb(212, 76, 71);
 }
 
 /* 블록 메뉴 맨 아래의 마지막 편집(ED-2) — 고르는 항목이 아니다. */

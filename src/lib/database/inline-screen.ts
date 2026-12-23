@@ -15,7 +15,7 @@ import type { DatabaseCalendar } from '@/app/w/[workspaceId]/db/[databaseId]/dat
 import type { DatabaseChart } from '@/app/w/[workspaceId]/db/[databaseId]/database-chart'
 import type { DatabaseGallery } from '@/app/w/[workspaceId]/db/[databaseId]/database-gallery'
 import type { DatabaseMap } from '@/app/w/[workspaceId]/db/[databaseId]/database-map'
-import type { DatabaseTable } from '@/app/w/[workspaceId]/db/[databaseId]/database-table'
+import type { TableWithChrome } from '@/app/w/[workspaceId]/db/[databaseId]/database-table-full'
 import type { DatabaseTimeline } from '@/app/w/[workspaceId]/db/[databaseId]/database-timeline'
 import type { GroupedRows } from '@/app/w/[workspaceId]/db/[databaseId]/grouped-rows'
 import type { ViewToolbar } from '@/app/w/[workspaceId]/db/[databaseId]/view-toolbar'
@@ -26,7 +26,7 @@ import type { ViewDetail } from './view.ts'
 import { isCardView, nestsSubItems } from './view-columns.ts'
 import type { ViewScreen } from './view-screen.ts'
 
-type TableProps = Parameters<typeof DatabaseTable>[0]
+type TableProps = Parameters<typeof TableWithChrome>[0]
 type GroupedProps = Parameters<typeof GroupedRows>[0]
 type ToolbarProps = Parameters<typeof ViewToolbar>[0]
 

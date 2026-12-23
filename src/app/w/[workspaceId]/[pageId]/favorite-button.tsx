@@ -37,6 +37,8 @@ export function FavoriteButton({
     try {
       const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/favorite`, {
         method: next ? 'POST' : 'DELETE',
+        // 별은 응답 전에 바뀐다 — 누르고 바로 탭을 닫거나 다른 주소로 가도 저장은 끝까지 간다
+        keepalive: true,
       })
       if (!res.ok) {
         setOn(!next)
