@@ -46,6 +46,7 @@
  */
 
 import { codeCaptionRuns, codeLanguageOf, fencedCode } from '../block/code.ts'
+import { ensureListMarkers, type ListMarker } from '../block/list-marker.ts'
 import { imageAltText, readImageSource, type ImageSource } from '../block/image.ts'
 import { FILE_TYPE, externalFileName, readFileSource, type FileSource } from '../block/file-block.ts'
 import { VIDEO_TYPE } from '../block/video-block.ts'
@@ -123,13 +124,15 @@ export type MarkdownLosses = {
   readonly omittedFiles: number
   /** 원본을 읽을 수 없거나 없는 동기화 블록 사본(SB-5 · ⑰). 주석 한 줄만 남겼다. */
   readonly omittedSyncedBlocks: number
+  /** 번호 목록의 글자 · 로마 숫자 모양(LN-1) — 마크다운에 없어 숫자로 썼다(목록 하나에 1). HTML 은 잃지 않는다. */
+  readonly listFormat: number
 }
 
 /** 손실을 세는 가변 판 — Markdown · HTML 렌더러가 함께 쓴다(EX-2). */
 export type Counters = { -readonly [K in keyof MarkdownLosses]: number }
 
 export function emptyLosses(): MarkdownLosses {
-  return { color: 0, flattened: 0, unsafeLink: 0, unsupported: 0, omittedPages: 0, omittedImages: 0, omittedFiles: 0, omittedSyncedBlocks: 0 }
+  return { color: 0, flattened: 0, unsafeLink: 0, unsupported: 0, omittedPages: 0, omittedImages: 0, omittedFiles: 0, omittedSyncedBlocks: 0, listFormat: 0 }
 }
 
 /**
@@ -196,6 +199,7 @@ export function pageToMarkdown(
     rewrite: links.href ?? keepLink,
     toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))),
     mapped: options.map === true,
+    markers: new Map(),
   }
 
   const body = renderSiblings(page.doc.blocks, ctx).lines
@@ -567,6 +571,8 @@ type Ctx = {
   readonly toc: () => readonly TocEntry[]
   /** 구간 맵을 낸다(MD-2) — 블록마다 표지 줄을 끼운다. */
   readonly mapped: boolean
+  /** 번호 항목의 번호 · 모양(LN-1) — 편집기와 같은 규칙. */
+  readonly markers: Map<EditorBlock, ListMarker>
 }
 
 /** 같은 목록으로 이어지는 표지. 할 일과 글머리표는 둘 다 `-` 라 한 목록이 된다. */
@@ -638,7 +644,12 @@ export function flattenNonContainers(blocks: readonly EditorBlock[], losses: Cou
   return out
 }
 
-type Rendered = { readonly lines: string[]; readonly firstType: string | null }
+type Rendered = {
+  readonly lines: string[]
+  readonly firstType: string | null
+  /** 첫 블록이 1 이 아닌 번호로 시작하는 번호 목록이다(LN-1) — CommonMark 는 그런 목록이 문단을 끊고 들어오지 못하게 한다. */
+  readonly firstNumbered: boolean
+}
 
 function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
   const lines: string[] = []
@@ -646,8 +657,10 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
   let last: EditorBlock | null = null
   /** `last` 뒤에 그리지 않은 형제(빈 문단 · 뺀 참조)가 있었는가. */
   let skipped = false
-  let previousType: string | null = null
-  let number = 0
+  let firstNumbered = false
+
+  // 번호는 편집기가 보이는 것과 같다(`block/list-marker.ts` — 펴기 전의 트리로 매긴다). 글자 · 로마는 마크다운에 없어 숫자로 쓴다
+  ensureListMarkers(blocks, ctx.markers)
 
   // 구간 맵 — 펴진 자식은 부모의 구간 안에 둔다(부모의 닫는 표지는 마지막 펴진 자손 뒤에 낸다)
   const groups = ctx.mapped ? new Map<EditorBlock, number>() : undefined
@@ -658,11 +671,9 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
   }
 
   for (const block of flattenNonContainers(blocks, ctx.losses, groups)) {
-    // 번호는 바로 앞 형제가 번호 목록일 때만 잇는다 — 에디터가 보여주는 번호와 같다.
-    number = block.type === 'numbered_list_item' ? (previousType === block.type ? number + 1 : 1) : 0
-    previousType = block.type
-
-    const own = renderBlock(block, ctx, number)
+    const marker = ctx.markers.get(block)
+    if (marker?.custom) ctx.losses.listFormat += 1
+    const own = renderBlock(block, ctx, marker?.number ?? 0)
     if (own.length === 0) {
       skipped = true
       closeDone()
@@ -672,7 +683,9 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
     if (last !== null) {
       const family = LIST_FAMILY[block.type]
       const sameFamily = family !== undefined && LIST_FAMILY[last.type] === family
-      if (sameFamily && skipped) {
+      // 편집기에서는 다른 목록인데 글에서는 붙는 경우(문단 밑에서 펴진 자식 뒤의 새 목록)도 주석으로 끊는다
+      const restart = marker?.head === true && family === '.' && sameFamily
+      if ((sameFamily && skipped) || restart) {
         // 빈 줄만 두면 두 목록이 **하나로 합쳐진다**(번호도 이어진다). 주석이 목록을 끊는다.
         lines.push('', '<!-- -->', '')
       } else if (!sameFamily) {
@@ -686,6 +699,7 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
       }
     } else {
       firstType = block.type
+      firstNumbered = marker !== undefined && marker.number !== 1
     }
 
     if (ctx.mapped) {
@@ -702,7 +716,7 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): Rendered {
     skipped = false
   }
 
-  return { lines, firstType }
+  return { lines, firstType, firstNumbered }
 }
 
 /** 블록 제목을 줄 단위 Markdown 으로. 비었으면 빈 배열. */
@@ -737,7 +751,7 @@ function listItem(marker: string, block: EditorBlock, ctx: Ctx): string[] {
   if (children.lines.length === 0) return head
   // 목록은 문단을 끊고 들어올 수 있다. 그 밖의 자식 앞에 빈 줄이 없으면 항목 글자의
   // 이어지는 줄로 읽힌다(`- a` 다음 `  문단` → "a 문단").
-  const gap = children.firstType !== null && LIST_FAMILY[children.firstType] !== undefined ? [] : ['']
+  const gap = children.firstType !== null && LIST_FAMILY[children.firstType] !== undefined && !children.firstNumbered ? [] : ['']
   return [...head, ...gap, ...indentLines(children.lines, pad)]
 }
 

@@ -36,8 +36,12 @@
  */
 
 import { InputRule, inputRules, undoInputRule } from '@tiptap/pm/inputrules'
-import type { Plugin } from '@tiptap/pm/state'
+import type { EditorState, Plugin } from '@tiptap/pm/state'
 import type { Command } from '@tiptap/pm/state'
+
+import { autoListFormat, NUMBERED_TYPE, withListKeys } from '../block/list-marker.ts'
+import { blockIdOf } from './attr-read.ts'
+import { listItemsOf } from './list-marker-plugin.ts'
 
 import {
   BLOCK_TYPES,
@@ -53,7 +57,7 @@ import {
 import { applyTurnInto } from './commands.ts'
 import { toggleHeadingTarget } from './toggle-heading.ts'
 import { blockSchema, nodeNameOf } from './schema.ts'
-import { blockTypeOf, containerAt } from './pm-blocks.ts'
+import { blockTypeOf, containerAt, type ContainerInfo } from './pm-blocks.ts'
 import { inlineForType, inlineToRuns, newBlockId } from './pm-adapter.ts'
 import { inlineEquationInputRule } from './inline-equation.ts'
 
@@ -79,10 +83,13 @@ function propertiesForPrefix(type: BlockType, prefix: string): Record<string, un
  * 트리거는 **줄 시작에서만**이다(F-12-01). `^` 앵커가 그것을 보장한다 —
  * ProseMirror 의 입력 규칙은 텍스트블록의 시작부터 캐럿까지를 대상으로 매칭한다.
  */
-function blockTypeRule(type: BlockType, prefix: string): InputRule {
-  const pattern = new RegExp(`^${escapeRegExp(prefix)}$`)
-
-  return new InputRule(pattern, (state, _match, start, end) => {
+function blockTypeRule(
+  type: BlockType,
+  prefix: string,
+  pattern: RegExp = new RegExp(`^${escapeRegExp(prefix)}$`),
+  propsOf: (state: EditorState, info: ContainerInfo, match: RegExpMatchArray) => Record<string, unknown> = () => propertiesForPrefix(type, prefix),
+): InputRule {
+  return new InputRule(pattern, (state, match, start, end) => {
     const info = containerAt(state.selection.$from)
     if (!info) return null
 
@@ -122,7 +129,7 @@ function blockTypeRule(type: BlockType, prefix: string): InputRule {
         }
       }
       tr.setNodeMarkup(info.contentPos, nodeType, {
-        props: propertiesForPrefix(type, prefix),
+        props: propsOf(state, info, match),
         format,
       })
       return tr
@@ -150,14 +157,31 @@ function blockTypeRule(type: BlockType, prefix: string): InputRule {
   })
 }
 
+/**
+ * 번호 목록의 단축 입력(LN-1) — `N. `(세 자리까지 — 줄 앞의 `2026. 12. 23.` 은 날짜다) · `a. ` · `i. `. 바로 앞 형제가 번호 목록이면 그 목록에 이어 붙고 값을 저장하지 않는다.
+ * 새 목록이면 글자 · 로마(자동 모양과 같으면 저장하지 않는다) · 1 이 아닌 시작 번호를 저장한다.
+ */
+function listPropsFor(state: EditorState, info: ContainerInfo, match: RegExpMatchArray): Record<string, unknown> {
+  const $pos = state.doc.resolve(info.pos)
+  const index = $pos.index()
+  if (index > 0 && blockTypeOf($pos.parent.child(index - 1).child(0)) === NUMBERED_TYPE) return {}
+  const mark = match[1]!
+  const format = mark === 'a' ? 'letters' : mark === 'i' ? 'roman' : null
+  const parent = $pos.depth > 1 ? (listItemsOf(state.doc).get(blockIdOf($pos.node($pos.depth - 1)))?.marker.format ?? null) : null
+  return withListKeys({}, format !== autoListFormat(parent) ? format : null, format === null ? Number(mark) : null)
+}
+
 /** 레지스트리의 `markdownPrefix` 를 전부 규칙으로. */
 export function blockInputRules(): InputRule[] {
   const rules: InputRule[] = []
   for (const type of BODY_BLOCK_TYPES) {
     for (const prefix of BLOCK_TYPES[type].markdownPrefix ?? []) {
+      // 번호 목록의 `1. ` 은 아래의 넓은 규칙이 받는다
+      if (type === NUMBERED_TYPE && prefix === '1. ') continue
       rules.push(blockTypeRule(type, prefix))
     }
   }
+  rules.push(blockTypeRule(NUMBERED_TYPE, '', /^(\d{1,3}|a|i)\. $/, listPropsFor))
   return rules
 }
 

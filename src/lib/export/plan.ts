@@ -156,6 +156,8 @@ export type ExportReport = {
     readonly omitted_files: number
     /** 원본을 읽을 수 없거나 없는 동기화 블록 사본(SB-5) — 주석 한 줄만 남겼다. */
     readonly omitted_synced_blocks: number
+    /** 글자 · 로마 숫자 모양을 숫자로 쓴 번호 목록(LN-1). */
+    readonly list_format: number
   }
   readonly csv_guarded_formulas: number
   /** 흘려보내며 저장소에서 읽지 못한 첨부. 계획 단계에서는 0 이고 `archive.ts` 가 채운다. */
@@ -438,6 +440,7 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
         omitted_images: losses.omittedImages,
         omitted_files: losses.omittedFiles,
         omitted_synced_blocks: losses.omittedSyncedBlocks,
+        list_format: losses.listFormat,
       },
       csv_guarded_formulas: guardedFormulas,
       missing_attachments: 0,
@@ -560,6 +563,7 @@ export function reportNotes(report: ExportReport): string[] {
   if (m.omitted_images > 0) notes.push(`파일 정보를 찾지 못한 이미지 ${m.omitted_images}개를 문서에서 뺐다.`)
   if (m.omitted_files > 0) notes.push(`파일 정보를 찾지 못한 파일 ${m.omitted_files}개를 문서에서 뺐다.`)
   if (m.omitted_synced_blocks > 0) notes.push(`볼 수 없거나 없는 원본의 동기화 블록 ${m.omitted_synced_blocks}개는 내용 없이 HTML 주석만 남겼다.`)
+  if (m.list_format > 0) notes.push(`글자 · 로마 숫자 번호 목록 ${m.list_format}개는 마크다운에 그 모양이 없어 숫자로 썼다.`)
   if (report.missing_attachments > 0) {
     notes.push(`저장소에서 읽지 못한 첨부 파일 ${report.missing_attachments}개는 ZIP 에 없다 — 문서 안의 그 링크는 열리지 않는다.`)
   }

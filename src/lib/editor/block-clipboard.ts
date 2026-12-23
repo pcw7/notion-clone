@@ -74,6 +74,8 @@ import type { CommandDeps } from './commands.ts'
 import { validateDoc, type EditorBlock } from './document.ts'
 import { blockFromContainer, containerFor, newBlockId } from './pm-adapter.ts'
 import { containerAt, findContainerById, inTableCell } from './pm-blocks.ts'
+import { listItemsOf } from './list-marker-plugin.ts'
+import { autoListFormat, isListFormat, listStartOf, NUMBERED_TYPE, withListKeys, type ListFormat } from '../block/list-marker.ts'
 import { isPlainShellHtml, looksLikeMarkdown, tabTableBlocks } from './markdown-paste.ts'
 import { canPasteUrl, pastedUrlOf, pasteUrlCommand } from './paste-url.ts'
 import { blockSchema, isPlainTextNode } from './schema.ts'
@@ -134,7 +136,7 @@ function countBlocks(blocks: readonly EditorBlock[]): number {
  * 확장 문법까지 가야 해서 P1 이다. 여기서는 표준 마크다운으로 표현되는 것만 쓰고,
  * 나머지(토글·콜아웃)는 가장 가까운 표준 문법으로 낮춘다.
  */
-export function plainTextForBlocks(blocks: readonly EditorBlock[]): string {
+export function plainTextForBlocks(blocks: readonly EditorBlock[], listNumbers?: ReadonlyMap<string, number>): string {
   const lines: string[] = []
   const walk = (list: readonly EditorBlock[], depth: number): void => {
     for (const block of list) {
@@ -170,7 +172,7 @@ export function plainTextForBlocks(blocks: readonly EditorBlock[]): string {
           lines.push(`${indent}- ${text}`)
           break
         case 'numbered_list_item':
-          lines.push(`${indent}1. ${text}`)
+          lines.push(`${indent}${listNumbers?.get(block.id) ?? 1}. ${text}`)
           break
         case 'to_do':
           lines.push(`${indent}- [${checked ? 'x' : ' '}] ${text}`)
@@ -266,7 +268,8 @@ export function serializeBlocks(doc: PmNode, rootPositions: readonly number[], p
   const { blocks, dropped } = stripPageRefs(source)
   return {
     json: clipboardJson(blocks, place, cut),
-    text: plainTextForBlocks(blocks),
+    // 번호 목록은 문서에 보이는 번호(숫자)로(LN-1) — 가운데 항목만 골라도 3. 4. 다
+    text: plainTextForBlocks(blocks, new Map([...listItemsOf(doc)].map(([id, item]) => [id, item.marker.number]))),
     dropped,
     blocks,
   }
@@ -400,7 +403,7 @@ function blocksFromHtml(html: string): EditorBlock[] {
  * 스키마의 파싱 규칙에는 `<details>` 가 없어(우리 토글은 `<div>` 로 그린다) 그대로 두면 요약과 내용이 평평한 문단이 된다. `<details>` 를
  * 품은 감싸개는 펴고, 나머지는 이어진 채 스키마의 규칙으로 읽는다.
  */
-function blocksFromDom(root: Element): EditorBlock[] {
+function blocksFromDom(root: Element, listFormat: ListFormat | null = null): EditorBlock[] {
   const out: EditorBlock[] = []
   let buffer: Node[] = []
   const flush = (): void => {
@@ -415,14 +418,61 @@ function blocksFromDom(root: Element): EditorBlock[] {
     if (element !== null && element.tagName === 'DETAILS') {
       flush()
       out.push(detailsBlock(element))
-    } else if (element !== null && element.querySelector('details') !== null) {
+    } else if (element !== null && (element.tagName === 'OL' || element.tagName === 'UL')) {
       flush()
-      out.push(...blocksFromDom(element))
+      out.push(...listBlocks(element, listFormat))
+    } else if (element !== null && element.tagName !== 'TABLE' && element.querySelector('details, ol, ul') !== null) {
+      flush()
+      out.push(...blocksFromDom(element, listFormat))
     } else {
       buffer.push(node)
     }
   }
   flush()
+  return out
+}
+
+/** `<ol type>` · `list-style-type`(대문자 모양은 소문자로) → 우리 모양. 없으면 null. */
+function htmlListFormat(el: Element | null): ListFormat | null {
+  const css = (el as HTMLElement | null)?.style?.listStyleType ?? ''
+  const value = css.replace(/^(upper|lower)-/, '').replace('latin', 'alpha')
+  const named = value === 'alpha' ? 'letters' : value === 'decimal' ? 'numbers' : value
+  if (isListFormat(named)) return named
+  const type = el?.getAttribute('type') ?? ''
+  return type === '1' ? 'numbers' : /^a$/i.test(type) ? 'letters' : /^i$/i.test(type) ? 'roman' : null
+}
+
+/**
+ * `<ol>` · `<ul>` 하나 → 목록 블록들(LN-1). 항목의 첫 글 블록이 제목이고 나머지(안의 목록 포함)는 자식이다. 목록 바로 밑에 선 목록(구글
+ * 문서의 꼴)은 앞 항목의 자식이다. 번호 목록의 모양 · 시작 번호는 머리에 적는다(자동과 같은 모양은 적지 않는다).
+ */
+function listBlocks(list: Element, parent: ListFormat | null): EditorBlock[] {
+  const ordered = list.tagName === 'OL'
+  // 구글 문서는 모양을 `li` 에 적는다
+  const format = ordered ? (htmlListFormat(list) ?? htmlListFormat(list.querySelector(':scope > li'))) : null
+  const shown = ordered ? (format ?? autoListFormat(parent)) : null
+  const start = listStartOf({ list_start_index: Number(list.getAttribute('start') ?? 1) })
+  const out: EditorBlock[] = []
+  for (const item of Array.from(list.children)) {
+    if (item.tagName === 'OL' || item.tagName === 'UL') {
+      const last = out[out.length - 1]
+      const nested = listBlocks(item, shown)
+      if (last) out[out.length - 1] = { ...last, children: [...(last.children ?? []), ...nested] }
+      else out.push(...nested)
+      continue
+    }
+    const inner = blocksFromDom(item, shown)
+    const head = inner[0]?.type === 'paragraph' ? inner.shift() : undefined
+    const keys = ordered && out.length === 0 ? withListKeys({}, format !== null && format !== autoListFormat(parent) ? format : null, start) : {}
+    out.push({
+      id: '',
+      type: ordered ? NUMBERED_TYPE : 'bulleted_list_item',
+      title: head?.title ?? [],
+      properties: keys,
+      format: {},
+      children: [...(head?.children ?? []), ...inner],
+    })
+  }
   return out
 }
 
@@ -704,7 +754,7 @@ export function clipboardPlugin(deps: CommandDeps, toHtml: ClipboardHtml): Plugi
         // 문단 밑에 표가 섰다 — e2e 가 찾았다). HTML 을 블록으로 읽어 우리 블록 붙여넣기(자리 잡기가 검사된 길)로 넘긴다.
         // 바깥 HTML 의 `<details>`(TH-1) — 토글 · 토글 제목도 같은 길로 읽는다(`blocksFromDom`).
         const pastedHtml = event.clipboardData?.getData('text/html') ?? ''
-        if ((event.clipboardData?.getData(BLOCKS_MIME) ?? '') === '' && /<(?:table|details)[\s>]/i.test(pastedHtml)) {
+        if ((event.clipboardData?.getData(BLOCKS_MIME) ?? '') === '' && /<(?:table|details|ol|ul)[\s>]/i.test(pastedHtml)) {
           const blocks = blocksFromHtml(pastedHtml)
           if (blocks.length > 0) return pasteBlocksCommand(blocks, deps)(view.state, view.dispatch.bind(view))
         }

@@ -40,6 +40,8 @@ import {
   type MenuItem,
 } from '@/lib/editor/block-menu'
 import { codeBlockInfo } from '@/lib/editor/code-block'
+import { listStartOf } from '@/lib/block/list-marker'
+import { listMenuItem, setListFormatCommand, setListStartCommand } from '@/lib/editor/list-menu'
 import { copyText } from '@/lib/editor/copy-text'
 import {
   deleteBlockSelectionCommand,
@@ -111,6 +113,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
             },
       ),
       (fileId) => pdfFiles.has(fileId),
+      listMenuItem(view.state),
     )
   const [items, setItems] = useState(() => buildItems(new Set()))
   // 파일 블록 하나를 골랐으면 그 파일이 PDF 인지 묻는다(PD-1) — 맞으면 "PDF로 펼치기" 가 선다(파일 카드의 MIME 은 블록에 없다)
@@ -133,6 +136,8 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const [cursor, setCursor] = useState<MenuCursor>(() => ({ index: firstEnabled(items), sub: null }))
+  // "시작 번호…"(LN-1) — 메뉴 안의 입력칸. 열려 있는 동안 커서가 옮겨져도 포커스를 가져가지 않는다
+  const [startEdit, setStartEdit] = useState<{ headIds: readonly string[]; text: string } | null>(null)
   // 마우스를 올린 상위 항목의 하위 메뉴는 포커스를 옮기지 않고 보여만 준다.
   const [peek, setPeek] = useState<number | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -154,10 +159,11 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
 
   // roving tabindex — 커서가 가리키는 항목에 포커스.
   useEffect(() => {
+    if (startEdit !== null) return
     const top = items[cursor.index]
     const id = cursor.sub === null ? top?.id : top?.children?.[cursor.sub]?.id
     if (id) itemRefs.current.get(id)?.focus()
-  }, [cursor, items])
+  }, [cursor, items, startEdit])
 
   // 바깥을 누르면 닫는다. capture 로 받아야 에디터가 먼저 selection 을 옮기기 전에 본다.
   useEffect(() => {
@@ -202,6 +208,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       }
       case 'code_wrap':
         setCodeWrapSelectionCommand(action.wrap)(view.state, dispatch)
+        break
+      case 'list_format':
+        setListFormatCommand(action.headIds, action.format)(view.state, dispatch)
         break
       case 'table_edit':
         editTableCommand(action.blockId, action.change, deps.newId)(view.state, dispatch)
@@ -268,11 +277,37 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       setCursor({ index: items.indexOf(item), sub: firstEnabled(item.children) })
       return
     }
+    if (item.action?.kind === 'list_start') {
+      setStartEdit({ headIds: item.action.headIds, text: String(item.action.value) })
+      return
+    }
     if (item.action) run(item.action)
     onClose(true)
   }
 
+  // 비우면 1 · 0~9999 의 정수가 아니면 적용하지 않고 입력칸에 남는다
+  const startValue = startEdit === null ? null : startEdit.text.trim() === '' ? 1 : /^\d+$/.test(startEdit.text.trim()) ? listStartOf({ list_start_index: Number(startEdit.text) }) : null
+  const applyStart = (): void => {
+    if (startEdit === null || startValue === null) return
+    setListStartCommand(startEdit.headIds, startValue)(view.state, dispatch)
+    onClose(true)
+  }
+
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    // 입력칸의 키는 메뉴의 화살표 · Enter 규칙이 가져가지 않는다
+    if (event.target instanceof HTMLInputElement) {
+      event.stopPropagation()
+      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        applyStart()
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        setStartEdit(null)
+      } else if (event.key === 'Tab') {
+        event.preventDefault()
+      }
+      return
+    }
     const nav = navigateMenu(items, cursor, event.key)
     if (nav.kind === 'none') return
     event.preventDefault()
@@ -362,6 +397,22 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
           </div>
         )
       })}
+      {startEdit !== null && (
+        <div role="group" aria-label="시작 번호" className="blk-menu-start">
+          <label>
+            시작 번호
+            <input
+              autoFocus
+              type="text"
+              inputMode="numeric"
+              value={startEdit.text}
+              aria-invalid={startValue === null}
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => setStartEdit({ ...startEdit, text: event.currentTarget.value })}
+            />
+          </label>
+        </div>
+      )}
       {editInfo !== null && (
         <div role="none" data-testid="block-edit-info" className="blk-menu-foot" title={editInfo.absolute}>
           {editInfo.text}

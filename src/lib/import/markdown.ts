@@ -40,6 +40,7 @@ import {
 } from '../contracts/rich-text.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { TOGGLEABLE_KEY } from '../block/types.ts'
+import { listStartOf } from '../block/list-marker.ts'
 
 export type ImportLosses = {
   /** 블록으로 옮길 수 없는 HTML(토글 · 콜아웃의 꼴이 아닌 것). */
@@ -335,13 +336,16 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
       }
       case 'list': {
         const list = token as Tokens.List
-        for (const item of list.items) {
+        // `5. 가` 로 시작하는 목록 — 첫 항목에 시작 번호(LN-1 · 1 은 저장하지 않는다)
+        const start = list.ordered && typeof list.start === 'number' ? listStartOf({ list_start_index: list.start }) : null
+        for (const [index, item] of list.items.entries()) {
           const { title, rest } = splitHead(item.tokens, cx)
           const type = item.task ? 'to_do' : list.ordered ? 'numbered_list_item' : 'bulleted_list_item'
           const children = blocksOf(rest, cx)
           out.push(
             block(type, title, {
               ...(item.task ? { properties: { checked: item.checked === true } } : {}),
+              ...(index === 0 && type === 'numbered_list_item' && start !== null && start !== 1 ? { properties: { list_start_index: start } } : {}),
               ...(children.length > 0 ? { children } : {}),
             }),
           )

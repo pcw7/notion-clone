@@ -546,6 +546,7 @@ describe('④ 참조와 잃은 것', () => {
       omittedImages: 0,
       omittedFiles: 0,
       omittedSyncedBlocks: 0,
+      listFormat: 0,
     })
   })
 })

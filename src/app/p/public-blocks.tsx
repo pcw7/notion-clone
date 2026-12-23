@@ -27,6 +27,7 @@ import { calloutGlyph } from '@/lib/block/callout'
 import { DATABASE_GLYPH } from '@/lib/block/page-icon'
 import { cellsOf, COLUMN_HEADER_KEY, COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths, ROW_HEADER_KEY, TABLE_TYPE } from '@/lib/block/table'
 import { TOC_TYPE, headingsOfBlocks, tocEntries } from '@/lib/block/toc'
+import { listMarkers, type ListFormat } from '@/lib/block/list-marker'
 import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
 import { COLUMN_RATIO_KEY, DATABASE_TYPE, isToggleableHeading, PAGE_TYPE } from '@/lib/block/types'
 import { isSafeLinkUrl } from '@/lib/contracts/link-url'
@@ -184,21 +185,36 @@ type ListKind = 'bulleted_list_item' | 'numbered_list_item'
 const isListKind = (type: string): type is ListKind => type === 'bulleted_list_item' || type === 'numbered_list_item'
 
 /** 형제 블록 — 이어지는 같은 종류의 목록 항목은 한 목록으로 묶는다. */
-export function Blocks({ blocks, view }: { blocks: readonly EditorBlock[]; view: PublicPageView }): ReactNode {
+export function Blocks({ blocks, view, listFormat = null }: {
+  blocks: readonly EditorBlock[]
+  view: PublicPageView
+  /** 부모가 번호 목록이면 그 모양(LN-1 — 자식 목록의 자동 모양). */
+  listFormat?: ListFormat | null
+}): ReactNode {
   const out: ReactNode[] = []
+  const markers = listMarkers(blocks, (b) => b.type, (b) => b.properties, listFormat)
   for (let i = 0; i < blocks.length; ) {
     const block = blocks[i]!
     if (isListKind(block.type)) {
       const kind = block.type
       const items: EditorBlock[] = []
+      const marker = markers[i]
       while (i < blocks.length && blocks[i]!.type === kind) items.push(blocks[i++]!)
       const children = items.map((item) => (
         <li key={item.id} data-color={colorOf(item)}>
           <RichText runs={item.title} view={view} blockId={item.id} />
-          {item.children && item.children.length > 0 && <Blocks blocks={item.children} view={view} />}
+          {item.children && item.children.length > 0 && <Blocks blocks={item.children} view={view} listFormat={marker?.format ?? null} />}
         </li>
       ))
-      out.push(kind === 'numbered_list_item' ? <ol key={items[0]!.id}>{children}</ol> : <ul key={items[0]!.id}>{children}</ul>)
+      out.push(
+        marker ? (
+          <ol key={items[0]!.id} type={marker.format === 'numbers' ? undefined : marker.format === 'letters' ? 'a' : 'i'} start={marker.number === 1 ? undefined : marker.number}>
+            {children}
+          </ol>
+        ) : (
+          <ul key={items[0]!.id}>{children}</ul>
+        ),
+      )
       continue
     }
     out.push(<Block key={block.id} block={block} view={view} />)

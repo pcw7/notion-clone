@@ -190,6 +190,7 @@ export default async function TemplatePage({
             dataSourceId={view.value.dataSourceId}
             tableName={tableName}
             variant="record"
+            chrome={null}
             columns={columns}
             rows={[row]}
             hasMore={false}
