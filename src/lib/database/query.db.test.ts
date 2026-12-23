@@ -122,6 +122,43 @@ const titlesOf = async (
   return r.ok ? r.value.rows.map((row) => row.title) : []
 }
 
+/** 눌리지 않는 한글 n 글자(늘 같은 글) — 되풀이하는 글은 TOAST 압축으로 작아져 b-tree 상한에 닿지 않는다. */
+const denseHangul = (n: number): string => {
+  let seed = 7
+  let out = ''
+  for (let i = 0; i < n; i++) {
+    seed = (seed * 48271) % 2147483647
+    out += String.fromCharCode(0xac00 + (seed % 11172))
+  }
+  return out
+}
+
+describe('긴 글 칸 (CE-1)', () => {
+  test('★ 눌리지 않는 한글 2,000자 칸을 쓰고 고친다 — 인덱스가 저장을 막지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const table = await newTable([{ name: '메모', type: 'rich_text' }])
+    const memo = table.prop('메모')
+    const cell = (s: string) => ({ propertyId: memo, value: { type: 'rich_text' as const, rich_text: [textRun(s)] } })
+    const long = denseHangul(2000)
+    const id = await addRow(table, '긴 글', [cell(long)])
+    assert.equal((await updateCells(fx.owner.ctx, id, { cells: [cell(`${long.slice(0, 1999)}끝`)] })).ok, true)
+    // 제목 칸도 같은 인덱스를 탄다
+    await addRow(table, denseHangul(1500))
+  })
+
+  test('★ 앞 400글자가 같아도 뒤가 다르면 "같다"가 아니다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const table = await newTable([{ name: '메모', type: 'rich_text' }])
+    const memo = table.prop('메모')
+    const cell = (s: string) => ({ propertyId: memo, value: { type: 'rich_text' as const, rich_text: [textRun(s)] } })
+    const head = denseHangul(400)
+    await addRow(table, '가', [cell(`${head}A`)])
+    await addRow(table, '나', [cell(`${head}B`)])
+    assert.deepEqual(await titlesOf(table, { filter: { property_id: memo, operator: 'equals', value: `${head}a` } }), ['가'])
+    assert.deepEqual(await titlesOf(table, { filter: { property_id: memo, operator: 'does_not_equal', value: `${head}a` } }), ['나'])
+  })
+})
+
 describe('기본 질의', () => {
   test('필터가 없으면 전부 나온다 (order_key 순)', async (t) => {
     if (skipReason) return t.skip(skipReason)

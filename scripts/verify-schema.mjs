@@ -1099,6 +1099,37 @@ try {
       if (Number(after.cache_version) > 0) ok(`cache_version 이 오른다 (${after.cache_version})`)
       else fail('cache_version 이 오르지 않았다')
 
+      // ★ 문장마다 한 번(0210 · CE-1) — 한 문장이 한 행의 칸 셋을 고쳐도 캐시는 한 번만 다시 만들고, 셋의 새 값이 모두 있다.
+      {
+        await client.query(
+          `UPDATE page_property_value SET value = value || '{"ce1":true}'::jsonb WHERE page_id = $1`,
+          [rowId],
+        )
+        const once = await read()
+        const steps = Number(once.cache_version) - Number(after.cache_version)
+        const fresh = Object.values(once.properties_cache).filter((v) => v.ce1 === true).length
+        if (steps === 1 && fresh === 3) ok('★ 한 문장이 고친 칸 셋 — 캐시는 한 번 다시 만들고 셋 다 새 값이다 (R2 · CE-1)')
+        else fail(`한 문장에 캐시를 ${steps}번 다시 만들었다 · 새 값 ${fresh}/3`)
+        await client.query(`UPDATE page_property_value SET value = value - 'ce1' WHERE page_id = $1`, [rowId])
+      }
+
+      // ★ 눌리지 않는 긴 글(한글 2,000자 · 6,000바이트)도 칸에 들어간다 — b-tree 는 앞 400글자만 담는다(0210)
+      {
+        let long = ''
+        for (let i = 0, seed = 7; i < 2000; i++) {
+          seed = (seed * 48271) % 2147483647
+          long += String.fromCharCode(0xac00 + (seed % 11172))
+        }
+        await client.query('SAVEPOINT ce1_long')
+        try {
+          await client.query(`UPDATE page_property_value SET text_value = $3 WHERE page_id = $1 AND property_id = $2`, [rowId, pid(8), long])
+          ok('★ 눌리지 않는 한글 2,000자 칸이 들어간다 (ix_ppv_text 는 앞 400글자)')
+        } catch (error) {
+          fail(`긴 글 칸이 거부됐다: ${error.message}`)
+        }
+        await client.query('ROLLBACK TO SAVEPOINT ce1_long')
+      }
+
       // ★ 양방향으로 본다: 사람이 쓴 텍스트는 들어가고, select 의 옵션 id 는 안 들어간다.
       const tsv = after.tsv ?? ''
       if (/사람이쓴텍스트/.test(tsv)) ok('search_tsv 에 rich_text 가 들어간다')

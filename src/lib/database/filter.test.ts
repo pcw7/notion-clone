@@ -201,9 +201,10 @@ describe('사이드카 축', () => {
     assert.equal(axisOf('pSel', 'equals', 'opt_a'), 'text_value')
   })
 
-  test('텍스트 비교는 양쪽에 lower() 를 건다 — 부분 인덱스와 같은 모양', () => {
+  test('텍스트 비교는 양쪽에 lower() 를 건다 — 앞 400글자 조건은 부분 인덱스와 같은 모양(0210)', () => {
     const { sql } = compile({ property_id: 'pText', operator: 'equals', value: 'A' })
-    assert.ok(sql?.includes('lower(v.text_value)'), sql ?? '')
+    assert.ok(sql?.includes('left(lower(v.text_value), 400) = '), sql ?? '')
+    assert.ok(sql?.includes('AND lower(v.text_value) = lower('), sql ?? '')
   })
 
   test('날짜 비교는 하루 단위다 — 사용자가 고른 것은 날짜이고 시각이 아니다', () => {

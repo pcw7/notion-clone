@@ -350,6 +350,12 @@ export function escapeLike(text: string): string {
 }
 
 /**
+ * 글이 같은가 — 앞 400글자로 좁힌 뒤 전체를 견준다(CE-1). `ix_ppv_text` 가 `left(lower(text_value), 400)` 이라 앞의 조건이 있어야 값으로
+ * 찾는다(0210 — 글 전체를 담던 인덱스는 긴 글의 저장을 거부했다). 뒤의 조건이 답을 정한다: 앞 400글자만 같은 두 글은 다르다.
+ */
+const sameText = (c: string, p: string): string => `(left(lower(${c}), 400) = left(lower(${p}), 400) AND lower(${c}) = lower(${p}))`
+
+/**
  * 텍스트 축의 연산자 전부. `title` · `rich_text` 가 공유한다.
  *
  * ⚠ **`select` 은 이것을 물려받지 않는다.** 처음에 연산자를 *축*에 달았더니
@@ -361,8 +367,7 @@ export function escapeLike(text: string): string {
  * 그래서 **연산자는 타입에 달리고, 축은 컬럼·캐스트만 정한다.**
  */
 const TEXT_OPERATORS: Readonly<Record<string, OperatorSpec>> = Object.freeze({
-    // `lower()` 를 양쪽에 건다. 부분 인덱스가
-    // `(property_id, lower(text_value) text_pattern_ops)` 이므로 같은 모양이어야 쓰인다.
+    // `lower()` 를 양쪽에 건다 — 대소문자를 가리지 않는다.
     // LIKE 에 들어가는 값은 `like` — 바인딩할 때 와일드카드를 글자로 만든다(`escapeLike`).
     contains: { arity: 1, like: true, predicate: (c, p) => `lower(${c}) LIKE '%' || lower(${p}) || '%'` },
     does_not_contain: {
@@ -371,8 +376,8 @@ const TEXT_OPERATORS: Readonly<Record<string, OperatorSpec>> = Object.freeze({
       like: true,
       predicate: (c, p) => `lower(${c}) LIKE '%' || lower(${p}) || '%'`,
     },
-    equals: { arity: 1, predicate: (c, p) => `lower(${c}) = lower(${p})` },
-    does_not_equal: { arity: 1, negate: true, predicate: (c, p) => `lower(${c}) = lower(${p})` },
+    equals: { arity: 1, predicate: sameText },
+    does_not_equal: { arity: 1, negate: true, predicate: sameText },
     starts_with: { arity: 1, like: true, predicate: (c, p) => `lower(${c}) LIKE lower(${p}) || '%'` },
     ends_with: { arity: 1, like: true, predicate: (c, p) => `lower(${c}) LIKE '%' || lower(${p})` },
     is_empty: { arity: 0, negate: true, predicate: (c) => `${c} IS NOT NULL` },
