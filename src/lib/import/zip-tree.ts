@@ -6,7 +6,7 @@
  *
  * 우리 내보내기(`export/names.ts` — `이름.md` + 폴더 `이름`)와 노션 내보내기(`이름 <32hex>.md` + 폴더 `이름 <32hex>`)가 같은 규칙이다.
  *
- *   · 가져올 수 있는 파일(`.md` · `.markdown` · `.txt`) 하나가 페이지 하나 — 열쇠는 확장자를 뗀 경로(`회의록/하위`)
+ *   · 페이지가 되는 파일(`.md` · `.markdown` · `.txt` — CSV 는 아니다) 하나가 페이지 하나 — 열쇠는 확장자를 뗀 경로(`회의록/하위`)
  *   · 폴더 `X` 의 주인은 같은 자리의 `X.md` — 있으면 그 페이지가 폴더 안 페이지들의 부모다. **없으면 폴더만의 페이지**(제목은 폴더 이름)를
  *     만들어 계층을 지킨다(평평해지지 않게)
  *   · 이름은 대소문자 · 정규화(NFC)를 무시하고 맞춘다 — 풀리는 파일 시스템이 그렇게 보고, 내보내기의 겹침 규칙(`collisionKey`)과 같다
@@ -58,7 +58,8 @@ export function buildZipTree(entries: readonly ZipEntry[]): ZipTree {
 
   for (const entry of entries) {
     const kind = importKindOf(entry.path)
-    if (kind === null || kind === 'zip') {
+    // ZIP 안의 CSV 는 아직 데이터베이스가 되지 않는다([보강 CV-1] ⑧) — 다른 파일처럼 자산이고, 본문이 쓰지 않으면 건너뛴 것이 된다
+    if (kind !== 'markdown' && kind !== 'text') {
       assets.push(entry)
       continue
     }

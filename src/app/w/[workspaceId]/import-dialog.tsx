@@ -19,10 +19,11 @@ import Link from '@/app/link'
 import { useFocusTrap } from '@/app/use-focus-trap'
 import { useRouter } from 'next/navigation'
 
-import { IMPORT_ACCEPT, importFailureMessage, importedNotice, lossesSummary, skipReasonLabel, skippedNotice } from './import-messages'
+import { databaseSummary, IMPORT_ACCEPT, importFailureMessage, importedNotice, lossesSummary, skipReasonLabel, skippedNotice } from './import-messages'
 
 type Skip = { readonly path: string; readonly reason: string }
-type Done = { readonly pages: readonly { id: string; title: string }[]; readonly losses: string; readonly skipped: readonly Skip[] }
+type Imported = { readonly id: string; readonly title: string; readonly database?: { rows: number; columns: number; types: Record<string, number> } }
+type Done = { readonly pages: readonly Imported[]; readonly losses: string; readonly skipped: readonly Skip[] }
 
 /** 건너뛴 항목은 앞의 열까지만 펼친다 — 나머지는 수로. */
 const SHOWN_SKIPS = 10
@@ -58,7 +59,7 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
       for (const f of files) form.append('files', f)
       const res = await fetch(`/api/workspaces/${workspaceId}/import`, { method: 'POST', body: form })
       const data = (await res.json().catch(() => null)) as
-        | { pages?: { id: string; title: string }[]; losses?: Record<string, number>; skipped?: Skip[]; error?: unknown; file?: unknown; limit?: unknown }
+        | { pages?: Imported[]; losses?: Record<string, number>; skipped?: Skip[]; error?: unknown; file?: unknown; limit?: unknown }
         | null
       if (!res.ok || !data?.pages) {
         setError(importFailureMessage(data?.error, data?.file, data?.limit))
@@ -88,8 +89,8 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
       >
         <h2 className="text-sm font-medium">가져오기</h2>
         <p className="text-xs text-neutral-500">
-          마크다운(.md)과 텍스트(.txt) 파일, 또는 ZIP 하나를 내 개인 페이지로 가져옵니다. 파일 하나가 페이지 하나이고, ZIP 의 폴더는 페이지의 계층이
-          됩니다.
+          마크다운(.md) · 텍스트(.txt) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나를 내 개인 페이지로 가져옵니다. 파일 하나가 페이지 하나이고, CSV 는
+          데이터베이스가 됩니다(첫 줄은 열 이름). ZIP 의 폴더는 페이지의 계층이 됩니다.
         </p>
         <input
           type="file"
@@ -128,19 +129,24 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
         )}
         {done !== null && (
           <div role="status" data-testid="import-done" className="flex flex-col gap-1 text-xs">
-            <p>{importedNotice(done.pages.length)}</p>
+            <p>{importedNotice(done.pages.filter((p) => !p.database).length, done.pages.filter((p) => p.database).length)}</p>
             <ul className="flex flex-col gap-0.5">
               {done.pages.map((p) => (
                 <li key={p.id}>
                   <Link
-                    href={`/w/${workspaceId}/${p.id}`}
+                    href={p.database ? `/w/${workspaceId}/db/${p.id}` : `/w/${workspaceId}/${p.id}`}
                     data-testid="import-page-link"
                     data-page-id={p.id}
                     onClick={onClose}
                     className="underline underline-offset-2"
                   >
-                    {p.title}
+                    {p.database ? `🗃️ ${p.title}` : p.title}
                   </Link>
+                  {p.database && (
+                    <span data-testid="import-database-summary" className="ml-1 text-neutral-500">
+                      {databaseSummary(p.database)}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

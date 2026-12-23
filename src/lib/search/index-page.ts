@@ -144,6 +144,18 @@ export async function indexPageText(
   )
 }
 
+/** `indexPageTitle` 의 여러 페이지 판 — CSV 가져오기처럼 행이 수천이면 페이지마다 질의하지 않는다(CV-1). */
+export async function indexPageTitles(tx: Tx, pages: readonly { readonly id: string; readonly title: string }[]): Promise<void> {
+  if (pages.length === 0) return
+  await tx.query(
+    `UPDATE search_document s
+        SET title_text = x.title, lang = coalesce(s.lang, x.lang)
+       FROM jsonb_to_recordset($1::jsonb) AS x(id uuid, title text, lang text)
+      WHERE s.doc_id = x.id`,
+    [JSON.stringify(pages.map((p) => ({ id: p.id, title: p.title, lang: detectLang(p.title) })))],
+  )
+}
+
 /**
  * 제목만 다시 쓴다.
  *

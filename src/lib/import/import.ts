@@ -3,7 +3,10 @@
  *
  * 정본: 00-canonical-data-model.md §3.4 [보강] 가져오기 ① ~ ⑧ · 09-api-integrations.md F-09-12
  *
- * 파일 하나가 페이지 하나다. 본문은 `markdown.ts` 가 만든 문서를 **본문 세션**(`openPageBody` — 서버 명령의 본문 쓰기 길 하나 · 복제와 같다)
+ * **CSV · TSV**(CV-1 · [보강 CV-1])는 낱 파일로만 — 파일 하나가 **데이터베이스 하나**다(`csv-database.ts`). 다른 낱 파일과 섞어 고를 수 있고
+ * 전부이거나 아무것도는 같다.
+ *
+ * 그 밖의 파일 하나가 페이지 하나다. 본문은 `markdown.ts` 가 만든 문서를 **본문 세션**(`openPageBody` — 서버 명령의 본문 쓰기 길 하나 · 복제와 같다)
  * 으로 쓴다.
  *
  *   · 낱 파일(`importFiles`) — `.md` · `.markdown` · `.txt` · 한 번에 스물 · 파일마다 요금제의 크기(`import.max_bytes`) · UTF-8 · **전부이거나
@@ -34,6 +37,8 @@ import { wrapUnknownTypes, type EditorBlock, type EditorDoc } from '../editor/do
 import { collisionKey } from '../export/zip.ts'
 import { discardStoredObjects, storeFileIn } from '../file/file.ts'
 import { MAX_FILENAME_BYTES, sniffImageMime, validateUpload, type AllowedMime } from '../file/limits.ts'
+import { MAX_CSV_CELLS, MAX_CSV_ROWS, planCsv, writeCsvDatabase, type CsvFailure, type CsvPlan } from './csv-database.ts'
+import type { CsvColumnType } from './csv-types.ts'
 import { importKindOf, stripNotionId, titleFromFileName } from './kinds.ts'
 import { emptyImportLosses, markdownToDoc, textToDoc, type ImportLinks, type ImportLosses, type MarkdownImport } from './markdown.ts'
 import { resolveZipHref } from './zip-links.ts'
@@ -64,8 +69,10 @@ export type ImportFailure =
   | 'unsupported_type'
   /** 요금제의 파일 크기 상한(ZIP 은 ZIP 자체 · 풀린 합)을 넘었다. */
   | 'too_large'
-  /** UTF-8 이 아니다(낱 파일). */
+  /** UTF-8 이 아니다(낱 파일 · CSV 는 CP949 도 아니다). */
   | 'invalid_encoding'
+  /** CSV 의 거부([보강 CV-1]) — 닫히지 않은 따옴표 · 행 · 열 · 칸의 상한 · 칸 하나의 길이. */
+  | Exclude<CsvFailure, 'invalid_encoding'>
   /** ZIP 으로 읽을 수 없다(ZIP 이 아니다 · ZIP64 · 여러 조각). */
   | 'invalid_zip'
   /** 페이지 깊이 상한. */
@@ -83,7 +90,15 @@ export type ImportSkipReason =
   | 'unreferenced'
 export type ImportSkip = { readonly path: string; readonly reason: ImportSkipReason }
 
-export type ImportedPage = { readonly id: string; readonly title: string; readonly source: string; readonly losses: ImportLosses }
+export type ImportedDatabase = { readonly rows: number; readonly columns: number; readonly types: Readonly<Partial<Record<CsvColumnType, number>>> }
+/** 가져온 것 하나 — 페이지거나, CSV 면 데이터베이스(`database` — `id` 는 데이터베이스의 것). */
+export type ImportedPage = {
+  readonly id: string
+  readonly title: string
+  readonly source: string
+  readonly losses: ImportLosses
+  readonly database?: ImportedDatabase
+}
 
 export type ImportResult =
   | {
@@ -178,25 +193,55 @@ export async function importFiles(
   return withCommandTransaction((tx) =>
     placing(async () => {
       const limit = await entitlement(ctx.workspaceId, 'import.max_bytes', tx)
-      const parsed: { file: ImportFile; result: MarkdownImport }[] = []
+      // 모든 파일을 먼저 읽는다 — 하나라도 거부되면 아무것도 쓰기 전이다
+      const parsed: ({ file: ImportFile } & ({ result: MarkdownImport } | { csv: CsvPlan }))[] = []
+      let csvRows = 0
+      let csvCells = 0
       for (const file of files) {
         if (limit !== null && file.bytes.byteLength > limit) return fail('too_large', { file: file.name, limit })
+        if (importKindOf(file.name) === 'csv') {
+          const planned = planCsv(file.name, file.bytes)
+          if (!planned.ok) return fail(planned.reason, { file: file.name, ...(planned.limit === undefined ? {} : { limit: planned.limit }) })
+          // 행 · 칸의 상한은 한 요청의 합에도 건다 — 파일 스물이 한 트랜잭션이다
+          csvRows += planned.plan.rows.length
+          csvCells += planned.plan.cells
+          if (csvRows > MAX_CSV_ROWS) return fail('too_many_rows', { file: file.name, limit: MAX_CSV_ROWS })
+          if (csvCells > MAX_CSV_CELLS) return fail('too_many_cells', { file: file.name, limit: MAX_CSV_CELLS })
+          parsed.push({ file, csv: planned.plan })
+          continue
+        }
         const result = parseFile(file.name, file.bytes)
         if (result === null) return fail('invalid_encoding', { file: file.name })
         parsed.push({ file, result })
       }
       const pages: ImportedPage[] = []
       const losses = emptyImportLosses()
-      for (const { file, result } of parsed) {
-        const title = result.title ?? titleFromFileName(file.name)
+      for (const item of parsed) {
+        const source = item.file.name
+        if ('csv' in item) {
+          const made = await writeCsvDatabase(tx, ctx, item.csv, titleFromFileName(source), parentId)
+          if (!made.ok) return fail(made.reason)
+          pages.push({ id: made.id, title: made.name, source, losses: emptyImportLosses(), database: summaryOf(item.csv) })
+          continue
+        }
+        const title = item.result.title ?? titleFromFileName(source)
         const id = await placePage(tx, ctx, parentId, title)
-        if (result.doc.blocks.length > 0) await writeBody(tx, ctx, id, result.doc, title)
-        addLosses(losses, result.losses)
-        pages.push({ id, title, source: file.name, losses: result.losses })
+        if (item.result.doc.blocks.length > 0) await writeBody(tx, ctx, id, item.result.doc, title)
+        addLosses(losses, item.result.losses)
+        pages.push({ id, title, source, losses: item.result.losses })
       }
       return { ok: true, value: { pages, losses, skipped: [] } } as const
     }),
   )
+}
+
+/** 화면이 말할 것 — 행 수와 알아본 유형(글 · 제목은 세지 않는다)의 열 수. */
+function summaryOf(plan: CsvPlan): ImportedDatabase {
+  const types: Partial<Record<CsvColumnType, number>> = {}
+  for (const column of plan.columns) {
+    if (column.type !== 'title' && column.type !== 'rich_text') types[column.type] = (types[column.type] ?? 0) + 1
+  }
+  return { rows: plan.rows.length, columns: plan.columns.length, types }
 }
 
 /** ZIP 안의 파일 하나 — 이미지로 받을 수 있는가(바이트로 가린다), 그리고 본문이 쓰면 그 파일의 id. */

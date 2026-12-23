@@ -10,15 +10,28 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { ImportSkipReason } from '../../../lib/import/import.ts'
-import { importFailureMessage, importedNotice, lossesSummary, skipReasonLabel, skippedNotice } from './import-messages.ts'
+import { databaseSummary, IMPORT_ACCEPT, importFailureMessage, importedNotice, lossesSummary, skipReasonLabel, skippedNotice } from './import-messages.ts'
 
 test('① 거부 코드마다 다른 말 · 파일 이름 · 상한', () => {
-  const codes = ['no_files', 'too_many_files', 'unsupported_type', 'too_large', 'invalid_encoding', 'invalid_zip', 'not_found', 'too_deep']
+  const codes = ['no_files', 'too_many_files', 'unsupported_type', 'too_large', 'invalid_encoding', 'invalid_zip', 'not_found', 'too_deep',
+    'invalid_csv', 'too_many_rows', 'too_many_columns', 'too_many_cells', 'value_too_long']
   assert.equal(new Set(codes.map((c) => importFailureMessage(c))).size, codes.length)
   assert.equal(importFailureMessage('oops'), '가져오지 못했습니다.')
   assert.ok(importFailureMessage('too_large', 'big.md', 5 * 1024 * 1024).includes('big.md — '))
   assert.ok(importFailureMessage('too_large', 'big.md', 5 * 1024 * 1024).includes('5 MB'))
   assert.equal(importedNotice(3), '3개 페이지를 가져왔습니다.')
+})
+
+test('④ CSV(CV-1) — 인코딩의 말 · 상한 · 데이터베이스 줄 · 가져온 수 · 받는 확장자', () => {
+  assert.ok(importFailureMessage('invalid_encoding', 'a.CSV').includes('CP949'))
+  assert.ok(!importFailureMessage('invalid_encoding', 'a.md').includes('CP949'))
+  assert.equal(importFailureMessage('too_many_rows', 'a.csv', 10000), 'a.csv — 행이 너무 많습니다. 한 번에 10,000행까지입니다.')
+  assert.ok(importFailureMessage('value_too_long', 'a.csv', 2000).includes('2,000자'))
+  assert.equal(importedNotice(0, 1), '1개 데이터베이스를 가져왔습니다.')
+  assert.equal(importedNotice(2, 1), '2개 페이지와 1개 데이터베이스를 가져왔습니다.')
+  assert.equal(databaseSummary({ rows: 1200, columns: 4, types: { date: 1, number: 2 } }), '행 1,200개 · 열 4개 · 숫자 2 · 날짜 1')
+  assert.equal(databaseSummary({ rows: 0, columns: 1, types: {} }), '행 0개 · 열 1개')
+  assert.ok(['.csv', '.tsv'].every((ext) => IMPORT_ACCEPT.split(',').includes(ext)))
 })
 
 test('② 옮기지 못한 것의 요약', () => {
