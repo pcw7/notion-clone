@@ -5,9 +5,10 @@
  */
 
 /** 받는 확장자 — 파일 고르개의 `accept`. 서버가 다시 거른다(`importKindOf`). ZIP 은 홀로(8m-2a). */
-export const IMPORT_ACCEPT = '.md,.markdown,.txt,.zip'
+export const IMPORT_ACCEPT = '.md,.markdown,.txt,.csv,.tsv,.zip'
 
 const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`
+const count = (limit: unknown) => (typeof limit === 'number' ? limit.toLocaleString('en-US') : '정해진 수')
 
 export function importFailureMessage(reason: unknown, file?: unknown, limit?: unknown): string {
   const name = typeof file === 'string' && file !== '' ? `${file} — ` : ''
@@ -17,13 +18,25 @@ export function importFailureMessage(reason: unknown, file?: unknown, limit?: un
     case 'too_many_files':
       return `한 번에 ${typeof limit === 'number' ? limit : 20}개까지 가져올 수 있습니다.`
     case 'unsupported_type':
-      return `${name}마크다운(.md) · 텍스트(.txt) 파일, 또는 ZIP 하나만 가져올 수 있습니다.`
+      return `${name}마크다운(.md) · 텍스트(.txt) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나만 가져올 수 있습니다.`
+    case 'invalid_csv':
+      return `${name}따옴표가 닫히지 않아 표로 읽을 수 없습니다.`
+    case 'too_many_rows':
+      return `${name}행이 너무 많습니다. 한 번에 ${count(limit)}행까지입니다.`
+    case 'too_many_columns':
+      return `${name}열이 너무 많습니다. ${count(limit)}열까지입니다.`
+    case 'too_many_cells':
+      return `${name}값이 든 칸이 너무 많습니다. 한 번에 ${count(limit)}칸까지입니다.`
+    case 'value_too_long':
+      return `${name}칸 하나의 글이 너무 깁니다(${count(limit)}자까지).`
     case 'invalid_zip':
       return `${name}ZIP 으로 읽을 수 없습니다.`
     case 'too_large':
       return `${name}파일이 너무 큽니다.${typeof limit === 'number' ? ` 지금 요금제에서는 ${mb(limit)}까지입니다.` : ''}`
     case 'invalid_encoding':
-      return `${name}UTF-8 로 된 파일만 읽을 수 있습니다.`
+      return typeof file === 'string' && /\.(csv|tsv)$/i.test(file)
+        ? `${name}UTF-8 이나 CP949(EUC-KR)로 된 파일만 읽을 수 있습니다.`
+        : `${name}UTF-8 로 된 파일만 읽을 수 있습니다.`
     case 'not_found':
       return '가져올 곳을 찾을 수 없습니다.'
     case 'too_deep':
@@ -51,8 +64,25 @@ export const skipReasonLabel = (reason: unknown): string => (typeof reason === '
 /** 건너뛴 항목의 요약 — 없으면 빈 문자열. */
 export const skippedNotice = (count: number): string => (count === 0 ? '' : `건너뛴 것 ${count}개`)
 
-/** 가져온 뒤의 한 줄. */
-export const importedNotice = (pages: number): string => `${pages}개 페이지를 가져왔습니다.`
+/** 가져온 뒤의 한 줄. CSV 는 데이터베이스가 된다(CV-1). */
+export const importedNotice = (pages: number, databases = 0): string => {
+  if (databases === 0) return `${pages}개 페이지를 가져왔습니다.`
+  return pages === 0 ? `${databases}개 데이터베이스를 가져왔습니다.` : `${pages}개 페이지와 ${databases}개 데이터베이스를 가져왔습니다.`
+}
+
+const TYPE_LABELS: readonly (readonly [string, string])[] = [
+  ['number', '숫자'],
+  ['checkbox', '체크박스'],
+  ['date', '날짜'],
+  ['url', 'URL'],
+  ['email', '이메일'],
+]
+
+/** 데이터베이스 줄의 요약 — 행 수와 알아본 유형(글 열은 말하지 않는다). */
+export function databaseSummary(database: { readonly rows: number; readonly columns: number; readonly types: Readonly<Record<string, number>> }): string {
+  const types = TYPE_LABELS.filter(([key]) => (database.types[key] ?? 0) > 0).map(([key, label]) => `${label} ${database.types[key]}`)
+  return [`행 ${database.rows.toLocaleString('en-US')}개`, `열 ${database.columns}개`, ...types].join(' · ')
+}
 
 const LOSS_LABELS: readonly (readonly [string, string])[] = [
   ['html', 'HTML'],

@@ -4,7 +4,7 @@
  * 형식은 확장자로 가른다(대소문자 무관). 제목은 파일 이름에서 — 경로 · 확장자 · **노션 내보내기의 id 접미**(` ` + 16진수 32자)를 뗀다.
  */
 
-const KINDS = { md: 'markdown', markdown: 'markdown', txt: 'text', zip: 'zip' } as const
+const KINDS = { md: 'markdown', markdown: 'markdown', txt: 'text', csv: 'csv', tsv: 'csv', zip: 'zip' } as const
 export type ImportKind = (typeof KINDS)[keyof typeof KINDS]
 
 export function importKindOf(name: string): ImportKind | null {
