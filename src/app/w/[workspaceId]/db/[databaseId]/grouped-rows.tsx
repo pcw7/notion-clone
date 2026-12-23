@@ -41,6 +41,8 @@ import * as api from './table-api'
 import { getGroupCollapseStore } from './group-collapse'
 import { OpenToolsButton } from './group-tools'
 import { createGroupLanes, createGroupSyncs, GroupLanesContext, GroupSyncContext, type GroupChunkPage } from './group-lanes'
+import { createRowSelectionStore } from '@/lib/database/row-selection'
+import { RowBulkHost, RowSelectionContext } from './row-selection-host'
 import { useViewerToday } from './use-viewer-today'
 
 type TableProps = ComponentProps<typeof DatabaseTable>
@@ -70,6 +72,8 @@ export function GroupedRows({
   const [tick, setTick] = useState(0)
   const [lanes] = useState(() => createGroupLanes())
   const [syncs] = useState(() => createGroupSyncs())
+  // 여러 행 고르기(MR-1) — 덩이들이 나눠 쓰는 저장소와 막대 하나. 접은 덩이의 행은 고르지 않는다(표 모양만)
+  const [selectionStore] = useState(createRowSelectionStore)
   // 상대 날짜 그룹(B-3) — 서버의 오늘이 이 기기의 오늘과 다르면 쿠키를 맞추고 한 번 새로 받는다
   useViewerToday(property.today)
   const groupsRef = useRef(groups)
@@ -143,6 +147,7 @@ export function GroupedRows({
   return (
     <GroupLanesContext.Provider value={lanes}>
     <GroupSyncContext.Provider value={syncs}>
+    <RowSelectionContext.Provider value={table === undefined ? null : selectionStore}>
     <div
       data-testid="db-grouped"
       // 마지막 맞추기가 델타였나 다시 읽기였나 · 센 수(RT-5 — 검사용 · 그리지 않는다 · 덩이 하나라도 다시 읽었으면 다시 읽기)
@@ -151,7 +156,7 @@ export function GroupedRows({
       data-sync-full={syncStats.full}
       className="flex flex-col gap-6"
     >
-      {shown.map((shownGroup) => {
+      {shown.map((shownGroup, groupIndex) => {
         // 머리(개수 · 계산)는 델타가 준 것이 있으면 그것(㉔)
         const group = headOf(shownGroup)
         const fill = fillKeyOf(group, property)
@@ -216,6 +221,8 @@ export function GroupedRows({
               liveTick={tick}
               subItems={null}
               calculations={columnCalculations?.[group.key]}
+              selectionRank={groupIndex}
+              selectionHidden={folded}
             />
             )}
             {table === undefined && gallery !== undefined && (
@@ -242,7 +249,19 @@ export function GroupedRows({
           <OpenToolsButton panel="group" />
         </p>
       )}
+      {table !== undefined && (table.access.canCreateRows || table.access.canEditContent) && (
+        <RowBulkHost
+          store={selectionStore}
+          workspaceId={table.workspaceId}
+          dataSourceId={table.dataSourceId}
+          columns={table.columns}
+          canCreateRows={table.access.canCreateRows}
+          canEditContent={table.access.canEditContent}
+          names={table.peopleNames ?? {}}
+        />
+      )}
     </div>
+    </RowSelectionContext.Provider>
     </GroupSyncContext.Provider>
     </GroupLanesContext.Provider>
   )

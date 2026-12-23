@@ -42,28 +42,34 @@ export type DuplicateRowResult = TemplateResult<TemplateRow>
 export async function duplicateRow(ctx: SessionContext, rowId: string): Promise<DuplicateRowResult> {
   if (!isUuid(rowId)) return { ok: false, reason: 'not_found' }
 
-  return withCommandTransaction(async (tx) => {
-    // 원본 — 이 워크스페이스의 살아 있는 **보통 행**(템플릿 · 휴지통의 행 · 데이터베이스 밖의 페이지는 아니다)
-    const source = await tx.queryMaybe<SubtreeRow & { data_source_id: string }>(
-      `SELECT b.id, b.parent_id, b.ancestor_path, b.properties, b.format, p.data_source_id
-         FROM page p JOIN block b ON b.id = p.id
-        WHERE p.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND b.parent_type = 'data_source' AND NOT p.is_template`,
-      [rowId, ctx.workspaceId],
-    )
-    // 볼 수 없는 행은 없는 행과 같다 — 행 단위 규칙까지 그 행의 caps 가 안다
-    if (source === null || !can(await effectiveCaps(tx, ctx, rowId), 'view')) return { ok: false, reason: 'not_found' }
+  return withCommandTransaction((tx) => duplicateRowIn(tx, ctx, rowId))
+}
 
-    // 행을 만드는 문 — 행 만들기 · 템플릿으로 만들기와 같다(`create_child`)
-    const gate = await openDataSource(tx, ctx, source.data_source_id, 'create_child')
-    if (isRowFailure(gate)) return fromRowFailure(gate)
+/** 행 만들기 문을 지난 결과 — 여러 행을 복제하는 명령(MR-1)이 소스마다 한 번 열어 넘긴다. */
+export type RowCreateGate = Exclude<Awaited<ReturnType<typeof openDataSource>>, { readonly ok: boolean }>
 
-    // 크기 · 깊이 상한(too_large · too_deep)은 몸체가 값으로 돌려준다 — 거부하면 이 트랜잭션이 되돌려 아무것도 남지 않는다
-    const copied = await copyRowIn(tx, ctx, source.data_source_id, gate, source, { placeAfterSource: true })
-    if (!copied.ok) return copied
+/** `duplicateRow` 의 트랜잭션 안쪽 — 여러 행 복제(`row-bulk.ts`)가 행마다 부른다. `opened` 는 이미 연 `create_child` 문(같은 소스일 때만 쓴다). */
+export async function duplicateRowIn(tx: Tx, ctx: SessionContext, rowId: string, opened?: RowCreateGate): Promise<DuplicateRowResult> {
+  // 원본 — 이 워크스페이스의 살아 있는 **보통 행**(템플릿 · 휴지통의 행 · 데이터베이스 밖의 페이지는 아니다)
+  const source = await tx.queryMaybe<SubtreeRow & { data_source_id: string }>(
+    `SELECT b.id, b.parent_id, b.ancestor_path, b.properties, b.format, p.data_source_id
+       FROM page p JOIN block b ON b.id = p.id
+      WHERE p.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND b.parent_type = 'data_source' AND NOT p.is_template`,
+    [rowId, ctx.workspaceId],
+  )
+  // 볼 수 없는 행은 없는 행과 같다 — 행 단위 규칙까지 그 행의 caps 가 안다
+  if (source === null || !can(await effectiveCaps(tx, ctx, rowId), 'view')) return { ok: false, reason: 'not_found' }
 
-    await copyManualPositions(tx, rowId, copied.value.row.id)
-    return copied
-  })
+  // 행을 만드는 문 — 행 만들기 · 템플릿으로 만들기와 같다(`create_child`)
+  const gate = opened !== undefined && opened.dataSourceId === source.data_source_id ? opened : await openDataSource(tx, ctx, source.data_source_id, 'create_child')
+  if (isRowFailure(gate)) return fromRowFailure(gate)
+
+  // 크기 · 깊이 상한(too_large · too_deep)은 몸체가 값으로 돌려준다 — 거부하면 이 트랜잭션이 되돌려 아무것도 남지 않는다
+  const copied = await copyRowIn(tx, ctx, source.data_source_id, gate, source, { placeAfterSource: true })
+  if (!copied.ok) return copied
+
+  await copyManualPositions(tx, rowId, copied.value.row.id)
+  return copied
 }
 
 /**

@@ -16,7 +16,7 @@
  * 키 표기는 `Mod-Shift-L` 꼴 — `Mod` 는 맥의 ⌘ · 그 밖의 Ctrl. 키맵과 맞출 때는 `normalizeKeys` 로 접어 비교한다(대소문자 · 수식어 차례).
  */
 
-export type ShortcutScope = 'editor' | 'block-selection' | 'table' | 'code' | 'global'
+export type ShortcutScope = 'editor' | 'block-selection' | 'table' | 'code' | 'global' | 'database'
 export type ShortcutSource = 'keymap' | 'global' | 'display'
 
 /** 도움말의 절(묶음) — 이 차례로 그린다. */
@@ -108,6 +108,9 @@ export const SHORTCUTS = [
   { id: 'table-cell-break', keys: ['Shift-Enter'], scope: 'table', group: 'table', label: '칸 안에서 줄 바꾸기', source: 'keymap' },
   { id: 'table-fill-down', keys: ['Mod-d'], display: 'Mod-D', scope: 'table', group: 'table', label: '고른 칸을 첫 행의 값으로 아래로 채우기', source: 'keymap' },
   { id: 'table-fill-right', keys: ['Mod-r'], display: 'Mod-R', scope: 'table', group: 'table', label: '고른 칸을 첫 열의 값으로 오른쪽으로 채우기', source: 'keymap' },
+  // 데이터베이스 표의 행 고르기(MR-1) — 칸을 고른 채. 편집기의 표(위)와 범위가 다르다
+  { id: 'database-select-row', keys: ['Shift-Space'], scope: 'database', group: 'table', label: '데이터베이스 표 — 고른 칸의 행 고르기 · 풀기', source: 'display' },
+  { id: 'database-clear-rows', keys: ['Escape'], display: 'Esc', scope: 'database', group: 'table', label: '데이터베이스 표 — 고른 행 모두 풀기', source: 'display' },
   { id: 'code-indent', keys: ['Tab'], scope: 'code', group: 'table', label: '코드 들여쓰기(탭 글자)', source: 'keymap' },
   { id: 'code-outdent', keys: ['Shift-Tab'], scope: 'code', group: 'table', label: '코드 내어쓰기', source: 'keymap' },
   { id: 'code-exit', keys: ['Mod-Enter'], display: 'Mod-Enter', scope: 'code', group: 'table', label: '코드 블록에서 나가기', source: 'keymap' },
