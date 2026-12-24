@@ -22,7 +22,7 @@
  *     누른 곳이 포커스를 가져가야 한다
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
@@ -56,6 +56,7 @@ import { pdfSwapOf, swapBookmarkEmbedCommand, swapFilePdfCommand } from '@/lib/e
 import { fileMetaOfResponse } from '@/lib/editor/file-meta'
 import { isPdfMime } from '@/lib/file/limits'
 import { rememberColor } from '@/lib/editor/last-color'
+import { placeSubmenu } from '@/lib/editor/submenu-place'
 import { syncedOriginalsIn, wrapInSyncedBlockCommand } from '@/lib/editor/synced-block'
 
 export type BlockMenuProps = {
@@ -93,6 +94,39 @@ function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): D
   const blockId = sel.blockIds[0]
   const wide = host.wideOf(blockId)
   return wide === null || wide.set === null ? null : { blockId, on: wide.on }
+}
+
+/** 하위 메뉴 한 장 — 블록 메뉴의 스크롤 상자에 잘리지 않게 화면 기준으로 선다(BM-1 · 자리는 `submenu-place.ts`). 구르거나 창이 바뀌면 다시 센다. */
+function Submenu({ label, children }: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const place = (): void => {
+      const el = ref.current
+      const row = el?.parentElement
+      const menu = row?.parentElement
+      if (!el || !row || !menu) return
+      const at = placeSubmenu(
+        row.getBoundingClientRect(),
+        menu.getBoundingClientRect(),
+        { width: el.offsetWidth, height: el.offsetHeight },
+        { width: document.documentElement.clientWidth, height: window.innerHeight },
+      )
+      el.style.top = `${at.top}px`
+      el.style.left = `${at.left}px`
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [])
+  return (
+    <div ref={ref} role="menu" aria-label={label} className="blk-menu blk-submenu">
+      {children}
+    </div>
+  )
 }
 
 export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, inlineHost, databaseShape }: BlockMenuProps) {
@@ -365,7 +399,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
             </button>
 
             {open && item.children && (
-              <div role="menu" aria-label={item.label} className="blk-menu blk-submenu">
+              <Submenu label={item.label}>
                 {item.children.map((child, j) => (
                   <button
                     key={child.id}
@@ -392,7 +426,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
                     {child.checked && <span aria-hidden>✓</span>}
                   </button>
                 ))}
-              </div>
+              </Submenu>
             )}
           </div>
         )
