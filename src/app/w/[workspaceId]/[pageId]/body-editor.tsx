@@ -2397,6 +2397,24 @@ export function BodyEditor({
     })
   }, [])
 
+  // 제목에서 Enter · ↓(HT-1 · `title-head.ts`) — 템플릿 편집 화면에는 그 상자가 없다
+  useEffect(() => {
+    const box = frameRef.current?.closest('[data-title-body]')
+    if (!box) return
+    let off: (() => void) | null = null
+    let gone = false
+    void import('./title-head').then(
+      ({ listenTitle }) => {
+        if (!gone) off = listenTitle(box, () => viewRef.current)
+      },
+      () => undefined,
+    )
+    return () => {
+      gone = true
+      off?.()
+    }
+  }, [])
+
   // ── 메뉴 키 조작 ────────────────────────────────────────────────────
 
   // useMemo 가 필요하다 — 아래 useEffect 의 의존성이라 매 렌더 새 배열이면

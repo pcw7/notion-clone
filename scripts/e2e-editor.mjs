@@ -4965,7 +4965,7 @@ async function main() {
         (await waitFor(`!!document.querySelector('[data-testid="page-locked"]')
           && (document.querySelector('[data-testid="page-lock-toggle"]')?.textContent ?? '') === '잠금 풀기'
           && ${BANNER}.includes('잠긴 페이지입니다')
-          && document.querySelector('input[aria-label="페이지 제목"]')?.readOnly === true`, 15000))
+          && document.querySelector('[aria-label="페이지 제목"]')?.readOnly === true`, 15000))
           && !(await evaluate(EDITABLE)))
       const ownerRename = await renameAs(authed, '잠겼는데 바꾼 제목')
       check('잠긴 페이지의 제목은 소유자도 못 바꾼다 (409 locked)',
@@ -5741,7 +5741,7 @@ async function main() {
           arrived = await waitFor(`location.pathname === ${JSON.stringify(`/w/${workspaceId}/${doc}`)}`, 1500)
         }
         check('★ 받아들이면 그 페이지로 가고 제목이 보인다',
-          arrived && (await waitFor(`(document.querySelector('input[aria-label="페이지 제목"]')?.value ?? '') === ${JSON.stringify(docTitle)}`, 15000)),
+          arrived && (await waitFor(`(document.querySelector('[aria-label="페이지 제목"]')?.value ?? '') === ${JSON.stringify(docTitle)}`, 15000)),
           await evaluate('location.pathname'))
         const asNewcomer = { cookie: `nc_session=${newcomer}` }
         check('★ 초대하지 않은 페이지는 못 연다(접근 요청 화면) — 게스트다',
@@ -6395,7 +6395,7 @@ async function main() {
 
       // ⑥-2 버튼 줄의 틈 — 버튼 사이를 눌러도 편집기가 포커스를 받지 않는다(받으면 PM 이 들고 있던 옛 캐럿이 되살아나 이어 친 글자가
       // 화면 밖으로 간다 · 8a-2 리뷰)
-      await evaluate(`document.querySelector('input[aria-label="페이지 제목"]').focus()`)
+      await evaluate(`document.querySelector('[aria-label="페이지 제목"]').focus()`)
       const gapAt = await codePoint(cb.code)
       await move(gapAt.x, gapAt.y)
       await sleep(250)
@@ -6409,7 +6409,7 @@ async function main() {
       await click(gap.x, gap.y)
       await sleep(150)
       check('★ 버튼 줄의 틈을 눌러도 편집기가 포커스를 가져가지 않는다(제목칸이 그대로)',
-        gap.onBar && (await evaluate(`document.activeElement === document.querySelector('input[aria-label="페이지 제목"]')`)),
+        gap.onBar && (await evaluate(`document.activeElement === document.querySelector('[aria-label="페이지 제목"]')`)),
         JSON.stringify({ gap, active: await evaluate(`document.activeElement?.tagName ?? ''`) }))
 
       // ⑦ 복사 — 크롬의 글자가 바뀌어도(복사됨 → 복사) 노드 뷰를 다시 만들지 않는다(ignoreMutation)
@@ -6635,7 +6635,7 @@ async function main() {
 
       // 키보드 — 제목에서 Tab 으로 복사 버튼에 닿는다(블록 메뉴가 열리지 않는 읽기 전용의 유일한 길)
       await move(2, 2)
-      await evaluate(`document.querySelector('input[aria-label="페이지 제목"]').focus()`)
+      await evaluate(`document.querySelector('[aria-label="페이지 제목"]').focus()`)
       let tabbed = false
       for (let i = 0; i < 20 && !tabbed; i += 1) {
         await key('Tab')
@@ -7292,7 +7292,7 @@ async function main() {
           && !${statuses}.some((t) => t.includes('맞추는 중')) && ${statuses}.some((t) => /읽기 전용입니다|잠긴 페이지입니다/.test(t))`, 15000)),
         JSON.stringify({ status: locked.status, statuses: await evaluate(statuses) }))
       check('★ 읽기 전용에서도 목차를 그린다', await waitFor(`document.querySelectorAll('${NAV} .blk-toc-item').length === 6`, 5000), JSON.stringify(await tocLines()))
-      await evaluate(`document.querySelector('input[aria-label="페이지 제목"]')?.focus()`)
+      await evaluate(`document.querySelector('[aria-label="페이지 제목"]')?.focus()`)
       // 닿은 순간의 대상을 함께 읽는다 — 따로 읽으면 그 사이의 변화가 검사를 흐린다
       let target = ''
       for (let i = 0; i < 20 && target === ''; i += 1) {
@@ -7355,7 +7355,7 @@ async function main() {
           && look.tabs.every((t) => t === -1) && look.separator.includes('/'), JSON.stringify(look))
 
       // ② 제목을 고치면 따라간다 — 서버가 다시 그린 경로가 메타 트랜잭션으로 들어온다
-      await clickSelector('input[aria-label="페이지 제목"]')
+      await clickSelector('[aria-label="페이지 제목"]')
       await key('End')
       await typeText(' 고침')
       await key('Enter')
@@ -7375,7 +7375,7 @@ async function main() {
       await evaluate(`window.__crumbMarker = ${stamp}`)
       if (midBox) await click(midBox.x, midBox.y)
       check('★ 경로의 링크를 누르면 그 페이지로 간다', !!midBox && (await waitFor(`window.location.pathname === '/w/${workspaceId}/${mid}'
-        && document.querySelector('input[aria-label="페이지 제목"]')?.value === ${JSON.stringify(midTitle)}`, 8000)),
+        && document.querySelector('[aria-label="페이지 제목"]')?.value === ${JSON.stringify(midTitle)}`, 8000)),
         await evaluate('window.location.pathname'))
       check('★ 앱 안에서 옮겨 간다 — 문서를 다시 불러오지 않는다(창의 표지가 남는다)', (await evaluate('window.__crumbMarker')) === stamp,
         String(await evaluate('window.__crumbMarker')))
@@ -7473,7 +7473,7 @@ async function main() {
 
       // ① "아이콘 추가" — 머리에 마우스를 올리면 보이고, 누르면 무작위 이모지를 곧바로 단다
       const hiddenBefore = await evaluate(`getComputedStyle(document.querySelector('${ADD}')).opacity`)
-      const titleBox = await rect('input[aria-label="페이지 제목"]')
+      const titleBox = await rect('[aria-label="페이지 제목"]')
       if (titleBox) await move(titleBox.x + 20, titleBox.y + titleBox.h / 2)
       check('★ "아이콘 추가"는 머리에 마우스를 올려야 보인다',
         hiddenBefore === '0' && (await waitFor(`getComputedStyle(document.querySelector('${ADD}')).opacity === '1'`, 2000)),
@@ -7964,7 +7964,7 @@ async function main() {
         JSON.stringify(await treeRow()) === glyphRow(shelfName), JSON.stringify(await treeRow()))
 
       // ① "아이콘 추가" — 머리에 마우스를 올리면 보이고, 누르면 무작위 이모지를 곧바로 단다
-      const nameBox = await rect('input[aria-label="데이터베이스 이름"]')
+      const nameBox = await rect('[aria-label="데이터베이스 이름"]')
       if (nameBox) await move(nameBox.x + 20, nameBox.y + nameBox.h / 2)
       check('★ "아이콘 추가"는 표의 머리에 마우스를 올리면 보인다',
         await waitFor(`getComputedStyle(document.querySelector('${ADD}')).opacity === '1'`, 2000))
@@ -11127,14 +11127,17 @@ async function main() {
       // 하이드레이션 전의 클릭은 아무 일이 없고, 하이드레이션 뒤 사이드바의 펼침 상태가 돌아오며 줄이 움직인다(§6 — 앞 절들이 사이드바를
       // 길게 만든 전체 판에서 그 사이의 클릭이 팀 공간 링크에 떨어졌다). 누를 때마다 단추를 다시 재고, 표가 열릴 때까지 다시 누른다.
       // 주소가 /db/ 로 바뀌면 멈춘다(두 번 만들지 않게).
-      for (let i = 0; i < 6 && !(await evaluate(`/\\/db\\//.test(location.pathname)`)); i += 1) {
+      // 홈이 앞 절의 표로 이어졌으면 이미 /db/ 다 — **시작한 주소와 다른** 표가 열려야 새로 만든 것이다(HT-1 — 남의 표 이름 뒤에 이어 쳤다).
+      const startedAt = await evaluate('location.pathname')
+      const newDbOpen = `/\\/db\\/[0-9a-f-]{36}$/.test(location.pathname) && location.pathname !== ${JSON.stringify(startedAt)}`
+      for (let i = 0; i < 6 && !(await evaluate(newDbOpen)); i += 1) {
         const box = await newDbBox()
         if (box === null) break
         await click(box.x, box.y)
-        await waitFor(`/\\/db\\/[0-9a-f-]{36}$/.test(location.pathname)`, 5000)
+        await waitFor(newDbOpen, 5000)
       }
       check('★ 누르면 풀페이지 데이터베이스 화면이 열린다',
-        await waitFor(`/\\/db\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('[data-testid="db-table"]')`, 15000),
+        await waitFor(`${newDbOpen} && !!document.querySelector('[data-testid="db-table"]')`, 15000),
         await evaluate('location.pathname'))
       const databaseId = (await evaluate('location.pathname')).split('/').pop()
       check('★ 사이드바에 표가 서고 지금 연 줄로 강조된다 — /db/ 경로를 읽는다',
@@ -11145,7 +11148,7 @@ async function main() {
 
       // ── 이름 ──
       const dbName = `할 일 ${Date.now()}`
-      await clickOn('input[aria-label="데이터베이스 이름"]')
+      await clickOn('[aria-label="데이터베이스 이름"]')
       await typeText(dbName)
       await key('Enter')
       check('★ 표 이름을 바꾸면 사이드바의 이름도 바뀐다',
@@ -13052,7 +13055,7 @@ async function main() {
         check('★ 템플릿 편집 화면이 열린다 — 배너 · 이름 · 속성 목록 · 본문이 함께 선다',
           await waitFor(`/\\/templates\\/[0-9a-f-]{36}$/.test(location.pathname)
             && !!document.querySelector('[data-testid="template-banner"]')
-            && !!document.querySelector('input[aria-label="템플릿 이름"]')
+            && !!document.querySelector('[aria-label="템플릿 이름"]')
             && !!document.querySelector('[data-testid="db-table"] td[data-property-id="${memo}"]')
             && !!document.querySelector('.blk-editor')`, 15000),
           await evaluate('location.pathname'))
@@ -13066,10 +13069,10 @@ async function main() {
             .map((td) => td.getAttribute('data-property-id')).join()`))
 
         // ── 이름 · 속성 · 본문을 채운다 ──
-        await clickOn('input[aria-label="템플릿 이름"]')
+        await clickOn('[aria-label="템플릿 이름"]')
         // 이름이 이미 "새 템플릿"이다 — 전체 선택 뒤에 친다(`Input.insertText` 가 선택을 대체한다).
         // 안 그러면 뒤에 이어 붙어 "새 템플릿주간 회의"가 된다(처음 돌렸을 때 그랬다).
-        await evaluate(`document.querySelector('input[aria-label="템플릿 이름"]').select()`)
+        await evaluate(`document.querySelector('[aria-label="템플릿 이름"]').select()`)
         await typeText('주간 회의')
         await key('Enter')
         check('★ 템플릿 이름을 고치면 title 셀에 저장된다 — 행은 `renamePage` 가 거부한다',
@@ -17671,7 +17674,7 @@ async function main() {
 
         await clickSelector('[data-testid="import-page-link"]')
         check('★ 링크로 연 페이지 — 제목과 본문(할 일 · 표는 표로 — 1d-3)',
-          await waitFor(`document.querySelector('input[aria-label="페이지 제목"]')?.value === ${JSON.stringify(`가져온 회의록 ${x}`)}
+          await waitFor(`document.querySelector('[aria-label="페이지 제목"]')?.value === ${JSON.stringify(`가져온 회의록 ${x}`)}
             && (document.querySelector('.blk-editor')?.textContent ?? '').includes('끝난 일 ${x}')
             && JSON.stringify([...document.querySelectorAll('.blk-editor .blk-table tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))) === JSON.stringify([['칸', '값'], ['가', '나']])`, 15000),
           String(await evaluate(`document.querySelector('.blk-editor')?.textContent?.slice(0, 120) ?? null`)))
@@ -28728,7 +28731,7 @@ async function main() {
 
       // ① 페이지 화면에서 — "이 페이지 안에서" 만으로(입력 없이) 그 아래가 나온다
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${parent}` })
-      await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+      await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
       await openOverlay()
       await clickSelector('[data-testid="search-filter-within"]')
       check('★ 페이지 화면에서 "이 페이지 안에서" 를 누르면 입력 없이 그 아래가 나온다',
@@ -28758,7 +28761,7 @@ async function main() {
       await evaluate(`document.querySelector('[data-testid="search-input"]')?.focus()`)
       await key('Enter')
       await waitFor(`location.pathname === ${JSON.stringify(`/w/${workspaceId}/${child}`)} && !document.querySelector('[data-testid="search-overlay"]')`, 15000)
-      await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+      await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
       await openOverlay()
       check('다른 페이지에서 열면 "이 페이지 안에서" 는 눌려 있지 않다 — 입력이 비면 최근 방문',
         await waitFor(`document.querySelector('[data-testid="search-filter-within"]')?.getAttribute('aria-pressed') === 'false'
@@ -28815,7 +28818,7 @@ async function main() {
       try {
         // 팀을 만든 뒤에 그린다 — 덮개의 팀스페이스 후보는 레이아웃이 읽는다
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${mine}` })
-        await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+        await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
         await openOverlay()
         await typeText(word)
         await waitFor(`${hitIds} === ${idsOf(mine, theirs, touched, inTeam)}`, 8000)
@@ -28875,7 +28878,7 @@ async function main() {
 
         // 다시 그리면 — 고르개 대신 잠긴 칩
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${mine}` })
-        await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+        await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
         await openOverlay()
         check('요금제가 허락하지 않으면 팀스페이스 고르개 대신 잠긴 칩',
           await waitFor(`!!document.querySelector('[data-testid="search-filter-teamspace-locked"]') && !document.querySelector('[data-testid="search-filter-teamspace"]')`, 8000),
@@ -29029,7 +29032,7 @@ async function main() {
       await api('POST', `/pages/${shared}/favorite`)
       // 최근 방문은 연 페이지다 — 개인 페이지를 연다
       await send('Page.navigate', { url: `${BASE}/w/${ws}/${mine}` })
-      await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+      await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
       const sectionsReady = `${same(keys, ['recent', 'favorites', `teamspace:${team}`, 'private', 'workspace'])}
         && ${same(itemsIn('recent'), [mine])} && ${same(itemsIn('favorites'), [shared])}
         && ${same(itemsIn(`teamspace:${team}`), [teamPage])} && ${same(itemsIn('private'), [mine])}
@@ -29095,7 +29098,7 @@ async function main() {
 
       // ① 사이드바의 "라이브러리" — 기본 탭은 최근 방문(연 페이지)
       await send('Page.navigate', { url: `${BASE}/w/${ws}/${mine}` })
-      await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+      await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
       for (let i = 0; i < 6 && !(await evaluate(`location.pathname === ${JSON.stringify(LIB)}`)); i += 1) {
         await clickSelector('[data-testid="sidebar-library"]')
         await waitFor(`location.pathname === ${JSON.stringify(LIB)}`, 3000)
@@ -29718,10 +29721,10 @@ async function main() {
         JSON.stringify({ shown, ssrTitle }))
 
       // 제목을 바꾸면(입력칸 → 떠나면 저장 → 화면이 새로 읽는다) 탭도 바뀐다
-      await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 10000)
-      await evaluate(`(() => { const input = document.querySelector('input[aria-label="페이지 제목"]'); input.focus(); input.select() })()`)
+      await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 10000)
+      await evaluate(`(() => { const input = document.querySelector('[aria-label="페이지 제목"]'); input.focus(); input.select() })()`)
       await typeText(`바꾼 제목 ${stamp}`)
-      await evaluate(`document.querySelector('input[aria-label="페이지 제목"]').blur()`)
+      await evaluate(`document.querySelector('[aria-label="페이지 제목"]').blur()`)
       check('★ 제목을 바꾸면 탭 제목도 바뀐다(저장 뒤 새로 읽기)', await waitFor(titleIs(`바꾼 제목 ${stamp} · notion-clone`), 10000), await docTitle())
 
       // 클라이언트 이동 — 사이드바의 다른 페이지 · 홈으로 옮겨도 옛 이름이 남지 않는다
@@ -33565,7 +33568,7 @@ async function main() {
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${hex(page)}` })
       check('★ 브라우저 — hex 주소로 열면 그 페이지 · 주소창은 정본 주소',
-        await waitFor(`location.pathname === '/w/${workspaceId}/${page}' && document.querySelector('input[aria-label="페이지 제목"]')?.value === '주소 ${stamp}'`, 15000),
+        await waitFor(`location.pathname === '/w/${workspaceId}/${page}' && document.querySelector('[aria-label="페이지 제목"]')?.value === '주소 ${stamp}'`, 15000),
         await evaluate(`location.pathname`))
     } catch (thrown) { await sectionThrew(thrown) } }
 
@@ -34416,7 +34419,7 @@ async function main() {
         // 최근을 아홉 개로 — 페이지를 차례로 연다(나중에 연 것이 위)
         for (const id of made) {
           await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${id}` })
-          await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+          await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
         }
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}` })
         await waitFor(`!!document.querySelector('${FAV}') && !!document.querySelector('${REC}')`, 15000)
@@ -34592,7 +34595,7 @@ async function main() {
       // 방문 순서 — 나 · 가 · 본문(마지막)
       for (const id of [b, a]) {
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${id}` })
-        await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+        await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
       }
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${host}` })
       await waitFor(`!!document.querySelector('[data-block-id="${line}"]') && document.querySelector('.ProseMirror')?.getAttribute('contenteditable') === 'true'`, 15000)
@@ -34636,7 +34639,7 @@ async function main() {
         await waitFor(`!!document.querySelector('${link}')`, 10000)
         await evaluate(`document.querySelector('${link}').scrollIntoView({ block: 'center' })`)
         await clickSelector(link)
-        return waitFor(`location.pathname.endsWith('/${id}') && !!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
+        return waitFor(`location.pathname.endsWith('/${id}') && !!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
       }
       // 홈에서 시작한다(새로 읽는다) — 둘 다 아직 연 적이 없다
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}` })
@@ -35111,7 +35114,7 @@ async function main() {
         check('빈 이름이면 탭 제목은 "제목 없음"', await titleHas('제목 없음'), String(await title()))
 
         // ② 데이터베이스 화면 — 탭 제목 · 제목 칸 · 편집 중 보호
-        const dbInput = 'input[aria-label="데이터베이스 이름"]'
+        const dbInput = '[aria-label="데이터베이스 이름"]'
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}` })
         await waitFor(`document.title.includes(${JSON.stringify(`탭표${stamp}`)}) && document.querySelector('${dbInput}')?.value === ${JSON.stringify(`탭표${stamp}`)}`, 15000)
         await waitHydrated(`${NAVSEL} a`, 15000)
@@ -35540,7 +35543,7 @@ async function main() {
         const measured = await evaluate(`(() => {
           const h = (id) => Math.round(document.querySelector('[data-block-id="' + id + '"] .blk').getBoundingClientRect().height)
           const ids = ${JSON.stringify(blocks.map((x) => x.id))}
-          const title = getComputedStyle(document.querySelector('input[aria-label="페이지 제목"]'))
+          const title = getComputedStyle(document.querySelector('[aria-label="페이지 제목"]'))
           const p = getComputedStyle(document.querySelector('[data-block-id="' + ids[0] + '"] .blk'))
           return { heights: ids.map(h), title: [title.fontSize, title.lineHeight, title.fontWeight].join(' '), text: [p.fontSize, p.lineHeight, p.color].join(' '), font: getComputedStyle(document.body).fontFamily.split(',')[0] }
         })()`)
@@ -35567,7 +35570,7 @@ async function main() {
         const shape = await evaluate(`(() => {
           const bar = document.querySelector('[data-testid="page-topbar"]')
           const r = bar.getBoundingClientRect()
-          const title = document.querySelector('input[aria-label="페이지 제목"]').getBoundingClientRect()
+          const title = document.querySelector('[aria-label="페이지 제목"]').getBoundingClientRect()
           const nav = bar.querySelector('nav[aria-label="상위 경로"]').getBoundingClientRect()
           // 닫힌 페이지 메뉴(디자인-2b) 안의 단추는 빼고 — 숨어 있어 높이가 0 이다. 독립 창(PWA)의 뒤로 · 앞으로(NV-3)도 브라우저 탭에서는 숨는다
           const buttons = [...bar.querySelectorAll('button')].filter((b) => !b.closest('[data-testid="page-menu-list"], [data-testid="standalone-nav"]')).map((b) => { const c = getComputedStyle(b); return [Math.round(b.getBoundingClientRect().height), c.borderTopWidth, c.borderRadius].join(' ') })
@@ -35949,7 +35952,7 @@ async function main() {
       const withIcon = await mk(`머리 아이콘 ${stamp}`)
       const bare = await mk(`머리 없음 ${stamp}`)
       await fetch(`${pagesUrl}/${withIcon}`, { method: 'PATCH', headers: authed, body: JSON.stringify({ icon: { type: 'emoji', emoji: '🌱' } }) })
-      const TITLE = 'input[aria-label="페이지 제목"]'
+      const TITLE = '[aria-label="페이지 제목"]'
       const measure = () => evaluate(`(() => {
         const bar = document.querySelector('[data-testid="page-topbar"]').getBoundingClientRect()
         const title = document.querySelector('${TITLE}').getBoundingClientRect()
@@ -39636,7 +39639,7 @@ async function main() {
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${copyId}` })
       const ready = await waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
       const seen = JSON.parse(await evaluate(`JSON.stringify({
-        title: document.querySelector('input[aria-label="데이터베이스 이름"]')?.value ?? document.querySelector('main h1')?.textContent ?? '',
+        title: document.querySelector('[aria-label="데이터베이스 이름"]')?.value ?? document.querySelector('main h1')?.textContent ?? '',
         heads: [...document.querySelectorAll('[data-testid="db-table"] thead th')].map((th) => th.textContent.trim()).filter(Boolean),
         rows: document.querySelectorAll('[data-testid="db-table"] [data-row-id]').length,
       })`))
@@ -39677,7 +39680,7 @@ async function main() {
       const db = (await apiV('POST', '/databases', { name })).body.database
       const titleProp = (await apiV('GET', `/views/${db.defaultViewId}`)).body.view.columns.find((col) => col.type === 'title').propertyId
       await apiV('POST', `/views/${db.defaultViewId}/rows`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun('화면의 행')] } }] })
-      const atCopy = (copyName) => `(document.querySelector('input[aria-label="데이터베이스 이름"]')?.value ?? document.querySelector('main h1')?.textContent ?? '') === ${JSON.stringify(copyName)}
+      const atCopy = (copyName) => `(document.querySelector('[aria-label="데이터베이스 이름"]')?.value ?? document.querySelector('main h1')?.textContent ?? '') === ${JSON.stringify(copyName)}
         && location.pathname.startsWith(${JSON.stringify(`/w/${workspaceId}/db/`)}) && location.pathname !== ${JSON.stringify(`/w/${workspaceId}/db/${db.id}`)}`
       const rowCount = `document.querySelectorAll('[data-testid="db-table"] [data-row-id]').length`
 
@@ -42181,7 +42184,7 @@ async function main() {
       const ADD = '[data-testid="page-cover-add"]'
       const CHANGE = '[data-testid="page-cover-change"]'
       const PICKER = '[data-testid="page-cover-picker"]'
-      const TITLE = 'input[aria-label="페이지 제목"]'
+      const TITLE = '[aria-label="페이지 제목"]'
       const coverKey = () => evaluate(`document.querySelector('${COVER}')?.getAttribute('data-page-cover') ?? null`)
       const serverCover = async () => (await getPage(ctx, page))?.cover ?? null
       const { createServer } = await import('node:http')
@@ -42583,8 +42586,8 @@ async function main() {
       const storedTheme = async () => (await dbQuery(`SELECT value FROM setting_value WHERE user_id = $1 AND key = 'account.theme'`, [ctx.userId]))[0]?.value ?? null
 
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
-      await waitFor(`!!document.querySelector('input[aria-label="페이지 제목"]')`, 15000)
-      await waitHydrated('input[aria-label="페이지 제목"]')
+      await waitFor(`!!document.querySelector('[aria-label="페이지 제목"]')`, 15000)
+      await waitHydrated('[aria-label="페이지 제목"]')
 
       // ① 테마 — 첫 줄 · 단축키 · Enter 로 바뀌고 서버에도
       const before = await themeNow()
@@ -42656,10 +42659,10 @@ async function main() {
       await waitFor(`!!document.querySelector('${ACTION('new-page')}')`, 3000)
       await key('Enter')
       const created = await waitFor(`/^\\/w\\/${workspaceId}\\/[0-9a-f-]{36}$/.test(location.pathname) && location.pathname !== ${JSON.stringify(`/w/${workspaceId}/${page}`)}
-        && !!document.querySelector('input[aria-label="페이지 제목"]')`, 10000)
+        && !!document.querySelector('[aria-label="페이지 제목"]')`, 10000)
       const newId = (await evaluate('location.pathname')).split('/').pop()
       check('★ 새 페이지 — 만들고 그 페이지로 옮겨 간다', created, JSON.stringify({ newId }))
-      await waitHydrated('input[aria-label="페이지 제목"]')
+      await waitHydrated('[aria-label="페이지 제목"]')
       await openPalette('설정')
       await waitFor(`!!document.querySelector('${ACTION('open-settings')}')`, 3000)
       await clickSelector(ACTION('open-settings'))
@@ -42677,7 +42680,7 @@ async function main() {
       const title = `팔레트 작업 ${stamp}`
       const page = (await (await fetch(pagesUrl, { method: 'POST', headers: authed, body: JSON.stringify({ title }) })).json()).page.id
       const ACTION = (id) => `[data-testid="command-action"][data-action="${id}"]`
-      const TITLE = 'input[aria-label="페이지 제목"]'
+      const TITLE = '[aria-label="페이지 제목"]'
       let presses = 0
       const palette = async (text) => {
         // 단축키는 레이아웃의 효과가 듣는다 — 제목 칸이 살아난 뒤에도 아직 붙지 않았을 수 있다(열에 두셋 · 이전 빌드도 같다). 열릴 때까지 다시 누른다
@@ -42796,7 +42799,7 @@ async function main() {
       const page = (await (await fetch(pagesUrl, { method: 'POST', headers: authed, body: JSON.stringify({ title: `모습 ${stamp}` }) })).json()).page.id
       const first = randomUUID()
       await saveBody(page, { blocks: [{ id: first, type: 'paragraph', title: [textRun('모습을 바꿀 본문')], properties: {}, format: {}, children: [] }] })
-      const TITLE = 'input[aria-label="페이지 제목"]'
+      const TITLE = '[aria-label="페이지 제목"]'
       const editorStyle = () => evaluate(`(() => { const e = document.querySelector('.blk-editor'); const s = e ? getComputedStyle(e) : null
         return s ? { family: s.fontFamily, size: s.fontSize } : null })()`)
       const titleWidth = () => evaluate(`document.querySelector('${TITLE}')?.getBoundingClientRect().width ?? 0`)
@@ -42871,7 +42874,7 @@ async function main() {
       const first = randomUUID()
       await saveBody(page, { blocks: [{ id: first, type: 'paragraph', title: [textRun('공개 본문')], properties: {}, format: {}, children: [] }] })
       const ACTION = (id) => `[data-testid="command-action"][data-action="${id}"]`
-      const TITLE = 'input[aria-label="페이지 제목"]'
+      const TITLE = '[aria-label="페이지 제목"]'
       const palette = async (text) => {
         await key('k', MOD)
         await waitFor(`document.activeElement === document.querySelector('[data-testid="search-input"]')`, 5000)
@@ -50842,9 +50845,9 @@ async function main() {
         const moved = await waitFor(`location.pathname.startsWith('/w/${ws}/') && location.pathname !== '/w/${ws}/${page}'`, 10000)
         const translated = String(await evaluate('location.pathname')).split('/').pop()
         await waitFor(`document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'
-          && (document.querySelector('input[aria-label="페이지 제목"]')?.value ?? '').endsWith('(English)')`, 15000)
+          && (document.querySelector('[aria-label="페이지 제목"]')?.value ?? '').endsWith('(English)')`, 15000)
         const body = (await loadPageBody(bossCtx, translated)).doc.blocks
-        const pageTitle = await evaluate(`document.querySelector('input[aria-label="페이지 제목"]')?.value ?? null`)
+        const pageTitle = await evaluate(`document.querySelector('[aria-label="페이지 제목"]')?.value ?? null`)
         const textsOf = (blocks) => blocks.map((b) => [(b.title ?? []).map((r) => r.plain_text).join(''), textsOf(b.children ?? [])])
         check('★ 번역본은 원본의 새 하위 페이지 — 제목 "… (English)" · 같은 종류 · 중첩 · 체크 · 코드 언어 · 글은 번역',
           moved && pageTitle === `[EN] ${title} (English)` && JSON.stringify(shapeOf(body)) === JSON.stringify(shapeOf(original))
@@ -60629,8 +60632,8 @@ async function main() {
 
         // ── ② 값의 왕복 ──
         await openRow(near, '가 2')
-        await waitHydrated(`${PEEK} input[data-testid="row-title"]`)
-        await evaluate(`(() => { const i = document.querySelector('${PEEK} input[data-testid="row-title"]'); i.focus(); i.select() })()`)
+        await waitHydrated(`${PEEK} [data-testid="row-title"]`)
+        await evaluate(`(() => { const i = document.querySelector('${PEEK} [data-testid="row-title"]'); i.focus(); i.select() })()`)
         await typeText('가 둘')
         await key('Enter')
         const qtyCell = `${PEEK} [data-testid="row-properties"] td[data-property-id="${near.qty}"]`
@@ -60744,7 +60747,7 @@ async function main() {
         await evaluate('history.back()')
         await peekGone()
         await sleep(500)
-        const named = await evaluate(`({ tab: document.title, input: document.querySelector('${OUT} input[aria-label="페이지 제목"]').value })`)
+        const named = await evaluate(`({ tab: document.title, input: document.querySelector('${OUT} [aria-label="페이지 제목"]').value })`)
         check('★ 피크를 열며 새로 받은 바깥의 제목은 뒤로 가기로 닫아도 남는다(라우터가 받아 둔 옛 렌더로 돌아가지 않는다)',
           settled && named.input === renamed && named.tab.includes(renamed) && (await look()).kept, JSON.stringify({ settled, named }))
         await openRow(near, '가 1')
@@ -65145,7 +65148,7 @@ async function main() {
       const open = async (pageId, count) => {
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageId}` })
         await waitFor(`document.querySelectorAll('.blk-editor [data-block-id]').length >= ${count}`, 15000)
-        await waitHydrated('input[aria-label="페이지 제목"]')
+        await waitHydrated('[aria-label="페이지 제목"]')
         await waitHydrated('section[aria-label="본문"]')
         await sleep(300)
       }
@@ -65276,7 +65279,7 @@ async function main() {
           return box
         }
         await tap(await left(p[0]))
-        const title = await evaluate(`(() => { const r = document.querySelector('input[aria-label="페이지 제목"]').getBoundingClientRect(); return { x: r.x + 30, y: r.y + r.height / 2 } })()`)
+        const title = await evaluate(`(() => { const r = document.querySelector('[aria-label="페이지 제목"]').getBoundingClientRect(); return { x: r.x + 30, y: r.y + r.height / 2 } })()`)
         check('★ 제목에서 시작하면 사각형이 없다', !(await dragFrom(title)) && (await picked()) === '', await picked())
         await move(l3.left + 30, l3.y)
         await waitFor(`!!document.querySelector('.blk-gutter-button')`, 3000)
@@ -65527,6 +65530,283 @@ async function main() {
       }
     } catch (thrown) { await sectionThrew(thrown) } }
 
+    if (sectionIf('긴 제목의 줄바꿈과 Enter (HT-1)')) { try {
+      // 제목 칸은 textarea 다 — 긴 제목은 줄을 바꿔 다 보이고, Enter 는 본문 첫머리로 이어 쓴다(정본 [보강 HT-1]). 사진은 HT1_PHOTOS 폴더가 주어졌을 때만.
+      const { getPage } = await import(new URL('../src/lib/block/page.ts', import.meta.url).href)
+      const { query: dbQuery } = await import(new URL('../src/lib/db/pool.ts', import.meta.url).href)
+      const stamp = Date.now()
+      const api = async (method, path, body) => (await fetch(`${BASE}/api/workspaces/${workspaceId}${path}`, { method, headers: authed, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json()
+      const para = (text) => ({ id: randomUUID(), type: 'paragraph', title: text === '' ? [] : [textRun(text)], properties: {}, format: {}, children: [] })
+      const pages = []
+      const make = async (title, blocks) => {
+        const id = (await api('POST', '/pages', { title, privateTop: true })).page.id
+        pages.push(id)
+        if (blocks !== undefined) await saveBody(id, { blocks })
+        return id
+      }
+      const TITLE = 'textarea[aria-label="페이지 제목"]'
+      const NAME = 'textarea[aria-label="데이터베이스 이름"]'
+      const PEEK = '[data-testid="row-peek"]'
+      const PAGE = '[data-frame="page"]'
+      const longKorean = `긴 제목 ${stamp} ` + '가을 학기 워크숍 준비와 뒤풀이 장소 예약 그리고 참석자 명단 정리 '.repeat(3).trim()
+      const longLatin = `https://example.invalid/${stamp}/` + 'averyveryverylongsegmentwithoutanyspaceatall'.repeat(4)
+      /** 제목 칸의 모양 — 높이 · 넘침. */
+      const shapeOf = (sel) => evaluate(`(() => { const e = document.querySelector('${sel}'); if (!e) return null; const r = e.getBoundingClientRect()
+        return { h: Math.round(r.height), sh: e.scrollHeight, st: e.scrollTop, sw: e.scrollWidth, cw: e.clientWidth, right: Math.round(r.right), line: parseFloat(getComputedStyle(e).lineHeight), readOnly: e.readOnly ?? null, value: e.value ?? e.textContent } })()`)
+      // 글꼴의 위아래가 줄 높이보다 커서 **한 줄짜리도** scrollHeight 가 조금 크다(40px/48px 는 2px · 36px/40px 는 4px) — 줄이 하나라도 잘리면 40px 넘게 넘친다
+      const fits = (s) => s !== null && s.sw <= s.cw && s.h % s.line === 0 && s.sh <= s.h + 4 && s.st === 0
+      const whole = (s) => fits(s) && s.h >= s.line * 2
+      const open = async (url, sel) => {
+        await send('Page.navigate', { url: `${BASE}${url}` })
+        await waitFor(`!!document.querySelector('${sel}')`, 15000)
+        await waitSteady(sel)
+      }
+      const openPage = async (id) => {
+        await open(`/w/${workspaceId}/${id}`, TITLE)
+        await waitFor(`!!document.querySelector('.blk-editor')`, 15000)
+        await waitHydrated('section[aria-label="본문"]')
+        await sleep(300)
+      }
+      /** 그 칸의 글 끝(at 이 있으면 그 자리)에 캐럿을 둔다. */
+      const caretIn = async (sel, at = null) => {
+        await evaluate(`(() => { const e = document.querySelector('${sel}'); e.focus(); const n = ${at === null ? 'e.value.length' : at}; e.setSelectionRange(n, n) })()`)
+        await waitFor(`document.activeElement === document.querySelector('${sel}')`, 3000)
+        await sleep(80)
+      }
+      const blocksIn = (frame) => evaluate(`[...document.querySelectorAll('${frame} .blk-editor [data-block-id] > .blk')].map((e) => e.textContent).join('|')`)
+      const bodyText = async (id) => (await readBody(id)).doc.blocks.map((b) => (b.title ?? []).map((t) => t.text?.content ?? '').join('')).join('|')
+      const titleOf = async (id) => (await getPage(ctx, id))?.plainTitle
+      const inEditor = (frame) => evaluate(`document.activeElement?.classList.contains('blk-editor') === true && !!document.activeElement.closest('${frame}')`)
+      const type = async (text) => { await send('Input.insertText', { text }); await sleep(80) }
+      const patches = (since) => cdp.recentRequests(since).filter((r) => r.startsWith('PATCH '))
+      const photos = process.env.HT1_PHOTOS ?? ''
+      const shot = async (name) => {
+        if (photos === '') return
+        await sleep(400)
+        writeFileSync(join(photos, name), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+      }
+      try {
+        await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+
+        // ── ① 다 보인다 ──
+        const long = await make(longKorean, [para('첫 줄')])
+        await openPage(long)
+        const korean = await shapeOf(TITLE)
+        check('★ 긴 한글 제목이 잘리지 않고 여러 줄로 선다', whole(korean) && korean.line === 48, JSON.stringify(korean))
+        const crumb = await evaluate(`(() => { const nav = document.querySelector('[data-testid="page-topbar"] nav[aria-label="상위 경로"]'); const last = nav.querySelector('span.text-neutral-400')
+          return { h: Math.round(nav.getBoundingClientRect().height), cut: last.scrollWidth > last.clientWidth, title: last.title } })()`)
+        check('★ 상단 경로는 긴 이름을 한 줄로 줄이고, 마우스를 올리면 전체 이름이 보인다', crumb.h < 32 && crumb.cut && crumb.title === longKorean, JSON.stringify(crumb))
+        await api('PATCH', `/pages/${long}`, { icon: { type: 'emoji', emoji: '🍂' }, cover: { type: 'gallery', gallery: 'gradient_1' } })
+        await openPage(long)
+        await waitFor(`!!document.querySelector('[data-page-cover]')`, 8000)
+        await shot('ht1_page.png')
+        const latin = await make(longLatin, [para('첫 줄')])
+        await openPage(latin)
+        const url = await shapeOf(TITLE)
+        const column = await evaluate(`Math.round(document.querySelector('[data-title-body]').getBoundingClientRect().right)`)
+        check('★ 빈칸 없는 긴 영문 · 주소도 칸 밖으로 나가지 않는다', whole(url) && url.right <= column, JSON.stringify({ url, column }))
+
+        // ── ② 치는 동안 따라간다 ──
+        const growing = await make('짧은 제목', [para('첫 줄')])
+        await openPage(growing)
+        const short = await shapeOf(TITLE)
+        await caretIn(TITLE)
+        await type(' 그리고 화면 폭을 넘길 만큼 길게 이어 쓴 뒷말이 계속 붙어서 다음 줄로 넘어간다')
+        const grown = await shapeOf(TITLE)
+        await evaluate(`document.querySelector('${TITLE}').select()`)
+        await type('다시 짧게')
+        const shrunk = await shapeOf(TITLE)
+        check('★ 치는 동안 높이가 따라간다 — 한 줄은 48px 그대로', short.h === 48 && whole(grown) && shrunk.h === 48 && fits(shrunk), JSON.stringify({ short, grown, shrunk }))
+        await evaluate(`(() => { const e = document.querySelector('${TITLE}'); e.select() })()`)
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+        await sleep(100)
+        const blank = await shapeOf(TITLE)
+        check('빈 제목도 한 줄 높이가 선다', blank.value === '' && blank.h === 48, JSON.stringify(blank))
+
+        // ── ③ 자바스크립트가 돌기 전에도 같은 높이 ──
+        // 앱의 JS 조각을 막고 연다 — 서버가 그린 HTML · CSS 만 선다(`setScriptExecutionDisabled` 는 그동안의 평가가 돌아오지 않았다)
+        await send('Network.setBypassServiceWorker', { bypass: true })
+        await send('Network.setCacheDisabled', { cacheDisabled: true })
+        await send('Network.setBlockedURLs', { urls: ['*.js'] })
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${latin}` })
+        await waitFor(`document.readyState === 'complete' && !!document.querySelector('${TITLE}')`, 20000)
+        await sleep(800)
+        const bare = await shapeOf(TITLE)
+        const unhydrated = await evaluate(`Object.keys(document.querySelector('${TITLE}') ?? {}).every((k) => !k.startsWith('__react'))`)
+        await send('Network.setBlockedURLs', { urls: [] })
+        await send('Network.setCacheDisabled', { cacheDisabled: false })
+        await send('Network.setBypassServiceWorker', { bypass: false })
+        check('★ 자바스크립트가 돌기 전에도 같은 높이다 — 서버가 그린 첫 화면부터', unhydrated && bare.h === url.h, JSON.stringify({ unhydrated, bare, url }))
+
+        // ── ④ 제목은 한 줄 글이다 ──
+        const pasted = await make('앞뒤', [para('첫 줄')])
+        await openPage(pasted)
+        await caretIn(TITLE, 1)
+        await type('하나 \n\n 둘\n셋')
+        const one = await evaluate(`(() => { const e = document.querySelector('${TITLE}'); return { value: e.value, at: e.selectionStart } })()`)
+        check('★ 여러 줄을 붙여넣으면 한 줄이 되고 캐럿은 붙인 글 바로 뒤', one.value === '앞하나 둘 셋뒤' && one.at === '앞하나 둘 셋'.length, JSON.stringify(one))
+
+        // Escape 는 고친 글을 버린다 — 되돌리기 전의 글이 blur 에 실려 저장되면 안 된다
+        const escPage = await make('그대로', [para('첫 줄')])
+        await openPage(escPage)
+        await caretIn(TITLE)
+        const escSince = Date.now()
+        await type(' 버릴 글')
+        const escTyped = (await shapeOf(TITLE)).value
+        await key('Escape')
+        await sleep(800)
+        const escAfter = (await shapeOf(TITLE)).value
+        check('★ Escape 는 고친 글을 버린다 — 저장하지 않는다',
+          escTyped === '그대로 버릴 글' && escAfter === '그대로' && (await titleOf(escPage)) === '그대로' && patches(escSince).length === 0,
+          JSON.stringify({ escTyped, escAfter, stored: await titleOf(escPage), sent: patches(escSince) }))
+
+        const broken = await make('두 줄', [para('첫 줄')])
+        // 앱의 PATCH 는 줄바꿈을 빈칸으로 고쳐 담는다 — 남아 있는 줄바꿈은 행에 직접 둔다
+        await dbQuery(`UPDATE block SET properties = jsonb_set(properties, '{title}', $2::jsonb) WHERE id = $1`, [broken, JSON.stringify([textRun('윗말\n아랫말')])])
+        await openPage(broken)
+        const stored = await titleOf(broken)
+        const kept = await shapeOf(TITLE)
+        const since = Date.now()
+        await caretIn(TITLE)
+        await evaluate(`document.querySelector('${TITLE}').blur()`)
+        await sleep(800)
+        check('★ 저장된 줄바꿈은 빼고 한 줄로 보이며, 열었다 떠나기만 하면 PATCH 가 없다',
+          stored.includes('\n') && kept.value === '윗말아랫말' && kept.h === 48 && patches(since).length === 0 && (await titleOf(broken)) === stored,
+          JSON.stringify({ stored, kept, sent: patches(since) }))
+
+        // ── ⑤ Enter — 본문 첫머리로 ──
+        const filled = await make('글 앞', [para('첫 줄')])
+        await openPage(filled)
+        await caretIn(TITLE)
+        await key('Enter')
+        await sleep(150)
+        const made = await blocksIn(PAGE)
+        const there = await inEditor(PAGE)
+        await key('z', MOD)
+        await sleep(200)
+        check('★ 첫 블록이 글이면 맨 앞에 빈 문단을 만들고 캐럿 — 되돌리기 한 번에 사라진다', made === '|첫 줄' && there && (await blocksIn(PAGE)) === '첫 줄', JSON.stringify({ made, there, after: await blocksIn(PAGE) }))
+        await sleep(700)
+        await caretIn(TITLE, 1)
+        await type('!')
+        await key('Enter')
+        await sleep(150)
+        await type('첫머리')
+        const typed = await blocksIn(PAGE)
+        await sleep(1500)
+        check('★ Enter 가 제목을 저장하고(둘로 나누지 않는다) 본문에서 이어 친다',
+          typed === '첫머리|첫 줄' && (await inEditor(PAGE)) && (await titleOf(filled)) === '글! 앞' && (await bodyText(filled)) === '첫머리|첫 줄',
+          JSON.stringify({ typed, title: await titleOf(filled), body: await bodyText(filled) }))
+
+        const empty = await make('빈 문단', [para(''), para('둘째')])
+        await openPage(empty)
+        await caretIn(TITLE)
+        await key('Enter')
+        await sleep(150)
+        await type('여기')
+        check('★ 첫 블록이 빈 문단이면 늘리지 않고 거기에', (await blocksIn(PAGE)) === '여기|둘째' && (await inEditor(PAGE)), await blocksIn(PAGE))
+
+        const down = await make('아래로', [para('첫 줄')])
+        await openPage(down)
+        await caretIn(TITLE, 1)
+        await key('ArrowDown')
+        await sleep(100)
+        const stayed = !(await inEditor(PAGE))
+        await caretIn(TITLE)
+        await key('ArrowDown')
+        await sleep(100)
+        const went = await inEditor(PAGE)
+        await type('앞에 ')
+        check('★ 제목 끝에서 ↓ 는 만들지 않고 첫 블록으로 (가운데에서는 제목에 남는다)', stayed && went && (await blocksIn(PAGE)) === '앞에 첫 줄', JSON.stringify({ stayed, went, blocks: await blocksIn(PAGE) }))
+
+        // ── ⑥ 데이터베이스 · 행 · 템플릿 · 곁들여 보기 ──
+        const host = await make(`곁들임 바깥 ${stamp}`)
+        const db = (await api('POST', `/pages/${host}/databases`, { name: longKorean })).database
+        const titleProperty = (await api('GET', `/data-sources/${db.dataSourceId}/properties`)).schema.properties.find((p) => p.type === 'title').id
+        const row = (await api('POST', `/views/${db.defaultViewId}/rows`, { cells: [{ propertyId: titleProperty, value: { type: 'title', title: [textRun(longKorean)] } }] })).row.id
+        await saveBody(row, { blocks: [para('행의 글')] })
+        await saveBody(host, { blocks: [para('바깥 글'), { id: db.id, type: 'database', title: [], properties: {}, format: {}, children: [] }] })
+
+        await open(`/w/${workspaceId}/${host}?peek=${row}`, `${PEEK} textarea[data-testid="row-title"]`)
+        await waitFor(`document.querySelector('${PEEK} .blk-editor')?.getAttribute('contenteditable') === 'true' && document.querySelector('${PAGE} .blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
+        await sleep(500)
+        const peekTitle = await shapeOf(`${PEEK} textarea[data-testid="row-title"]`)
+        await caretIn(`${PEEK} textarea[data-testid="row-title"]`)
+        await key('Enter')
+        await sleep(150)
+        await type('옆에서')
+        await sleep(1500)
+        check('★ 곁들여 보기의 Enter 는 그 창 안의 본문으로 — 뒤의 페이지는 그대로',
+          whole(peekTitle) && (await inEditor(PEEK)) && (await bodyText(row)) === '옆에서|행의 글' && (await bodyText(host)) === '바깥 글|',
+          JSON.stringify({ peekTitle, row: await bodyText(row), host: await bodyText(host) }))
+
+        await open(`/w/${workspaceId}/${row}`, 'textarea[data-testid="row-title"]')
+        await waitFor(`document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
+        await sleep(300)
+        await caretIn('textarea[data-testid="row-title"]')
+        await key('Enter')
+        await sleep(150)
+        await type('행 페이지')
+        check('★ 행 페이지의 Enter 도 본문 첫머리로', (await blocksIn(PAGE)) === '행 페이지|옆에서|행의 글' && (await inEditor(PAGE)), await blocksIn(PAGE))
+
+        await open(`/w/${workspaceId}/db/${db.id}`, NAME)
+        const dbName = await shapeOf(NAME)
+        const dbSince = Date.now()
+        await caretIn(NAME)
+        await key('Enter')
+        await sleep(600)
+        check('★ 긴 데이터베이스 이름도 다 보이고, Enter 는 포커스만 내려놓는다 (열었다 떠나기만 하면 PATCH 없음)',
+          whole(dbName) && (await evaluate(`document.activeElement === document.body`)) && patches(dbSince).length === 0,
+          JSON.stringify({ dbName, sent: patches(dbSince), focus: await evaluate(`(document.activeElement?.tagName ?? '') + ' ' + (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.className ?? '')`) }))
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })
+        await shot('ht1_dark_db.png')
+        await send('Emulation.setEmulatedMedia', { features: [] })
+
+        const template = (await api('POST', `/data-sources/${db.dataSourceId}/templates`, { title: longKorean })).template.id
+        await saveBody(template, { blocks: [para('틀의 글')] })
+        await open(`/w/${workspaceId}/db/${db.id}/templates/${template}`, 'textarea[data-testid="template-title"]')
+        await waitFor(`document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
+        const templateTitle = await shapeOf('textarea[data-testid="template-title"]')
+        await caretIn('textarea[data-testid="template-title"]')
+        await key('Enter')
+        await sleep(400)
+        check('★ 긴 템플릿 이름도 다 보이고, Enter 는 본문을 건드리지 않는다',
+          whole(templateTitle) && (await evaluate(`document.activeElement === document.body`)) && (await evaluate(`document.querySelectorAll('.blk-editor [data-block-id]').length`)) === 1,
+          JSON.stringify(templateTitle))
+
+        // ── ⑦ 폭 390 ──
+        await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false })
+        await openPage(latin)
+        const narrow = await shapeOf(TITLE)
+        check('★ 폭 390 에서도 다 보이고 가로로 넘치지 않는다', whole(narrow) && narrow.right <= 390, JSON.stringify(narrow))
+        await openPage(long)
+        await shot('ht1_390.png')
+        await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+
+        // ── ⑧ 볼 수만 있는 사람 ──
+        const viewer = await joinAs(workspaceId, await createUser(`긴 제목 읽는 동료 ${stamp}`), 'member')
+        await api('POST', `/pages/${latin}/access`, { action: 'grant', principal: { type: 'user', id: viewer.userId }, level: 'view' })
+        await send('Network.setCookie', { name: 'nc_session', value: viewer.token, domain: 'localhost', path: '/', httpOnly: true })
+        await openPage(latin)
+        const seen = await shapeOf(TITLE)
+        const before = await blocksIn(PAGE)
+        await caretIn(TITLE)
+        await key('Enter')
+        await sleep(300)
+        check('★ 볼 수만 있는 사람에게 다 보이고, Enter 는 아무것도 만들지 않는다',
+          whole(seen) && seen.readOnly === true && !(await inEditor(PAGE)) && (await blocksIn(PAGE)) === before,
+          JSON.stringify({ seen, before }))
+      } finally {
+        await send('Network.setBlockedURLs', { urls: [] }).catch(() => undefined)
+        await send('Network.setCacheDisabled', { cacheDisabled: false }).catch(() => undefined)
+        await send('Network.setBypassServiceWorker', { bypass: false }).catch(() => undefined)
+        await send('Network.setCookie', { name: 'nc_session', value: session, domain: 'localhost', path: '/', httpOnly: true }).catch(() => undefined)
+        await send('Emulation.clearDeviceMetricsOverride').catch(() => undefined)
+        await send('Emulation.setEmulatedMedia', { features: [] }).catch(() => undefined)
+        for (const id of pages) await fetch(`${BASE}/api/workspaces/${workspaceId}/pages/${id}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => undefined)
+      }
+    } catch (thrown) { await sectionThrew(thrown) } }
+
     if (sectionIf('블록 메뉴의 하위 메뉴 (BM-1 · F-01-08)')) { try {
       // 하위 메뉴가 메뉴의 스크롤 상자에 잘리지 않고 화면 안에 선다 — 마우스로 바로 누른다. 사진은 BM1_PHOTOS 폴더가 주어졌을 때만.
       const stamp = Date.now()
@@ -65582,7 +65862,7 @@ async function main() {
       try {
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageId}` })
         await waitFor(`document.querySelectorAll('.blk-editor [data-block-id]').length >= 40`, 15000)
-        await waitHydrated('input[aria-label="페이지 제목"]')
+        await waitHydrated('[aria-label="페이지 제목"]')
 
         check('전제 — "색"에 올리면 하위 메뉴가 선다', await openColors(ids[2]))
         const first = await measure()

@@ -16,6 +16,7 @@ import { useRouter } from 'next/navigation'
 
 import type { BreadcrumbTrail } from '@/lib/block/breadcrumb'
 import { liveScreenOf } from '@/lib/nav/live-screen-name'
+import { TitleField } from '../../[pageId]/title-field'
 import { useTrailSignal } from '../../use-live-trail'
 import { renameDatabase } from './table-api'
 
@@ -65,7 +66,7 @@ export function DatabaseTitle({
 
   if (!canEdit) {
     return (
-      <h1 className="text-4xl font-bold tracking-tight">
+      <h1 className="text-4xl font-bold tracking-tight wrap-anywhere">
         {liveName || <span className="text-neutral-300 dark:text-neutral-700">제목 없음</span>}
       </h1>
     )
@@ -73,7 +74,8 @@ export function DatabaseTitle({
 
   async function save() {
     const next = name.replace(/\s+/g, ' ').trim()
-    if (next === saved.current) {
+    // 고치지 않았거나(HT-1 — 저장된 이름에 줄바꿈이 있어도) 결과가 같다
+    if (name === saved.current || next === saved.current) {
       // 저장할 것이 없다 — 편집하는 동안 다른 사람이 바꾼 이름이 있으면 이제 따라간다
       const later = pending.current
       pending.current = null
@@ -97,9 +99,9 @@ export function DatabaseTitle({
 
   return (
     <div>
-      <input
+      <TitleField
         value={name}
-        onChange={(e) => setName(e.target.value)}
+        onChange={setName}
         onFocus={() => {
           focused.current = true
         }}
@@ -107,22 +109,10 @@ export function DatabaseTitle({
           focused.current = false
           void save()
         }}
-        onKeyDown={(e) => {
-          // IME 조합 중 Enter 는 조합 확정이다. 가로채면 마지막 글자가 사라진다.
-          if (e.nativeEvent.isComposing) return
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            e.currentTarget.blur()
-          }
-          if (e.key === 'Escape') {
-            setName(saved.current)
-            e.currentTarget.blur()
-          }
-        }}
-        placeholder="제목 없음"
+        onEscape={() => setName(saved.current)}
         maxLength={200}
-        aria-label="데이터베이스 이름"
-        className="w-full bg-transparent text-4xl font-bold tracking-tight outline-none placeholder:text-neutral-300 dark:placeholder:text-neutral-700"
+        label="데이터베이스 이름"
+        typography="text-4xl font-bold tracking-tight"
       />
       {error && (
         <p role="alert" className="mt-1 text-sm text-red-600">
