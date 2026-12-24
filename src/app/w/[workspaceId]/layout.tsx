@@ -17,6 +17,9 @@
 
 // 블록 수식(Phase 2 1a)의 글꼴 · 배치 — KaTeX 의 출력은 이 스타일시트가 있어야 수식으로 보인다. 편집기 · 읽기 전용 미리보기 모두 이 안이다.
 import 'katex/dist/katex.min.css'
+import { cookies } from 'next/headers'
+import type { CSSProperties } from 'react'
+import { readSidebarWidth, SIDEBAR_WIDTH_COOKIE, SIDEBAR_WIDTH_DEFAULT } from '@/lib/nav/sidebar-width'
 import { readAiConfig } from '@/lib/ai/config'
 import { aiEntryFor } from '@/lib/ai/usage'
 import { signedInAccounts } from '@/lib/auth/accounts'
@@ -90,9 +93,16 @@ export default async function WorkspaceLayout({
     viewerLocalePreferences(ctx),
   ])
 
+  // 사이드바 너비(SW-1 · F-02-03) — 쿠키를 읽어 처음부터 그 폭으로 그린다. 기본이면 변수를 세우지 않는다(`sidebar.tsx` 의 16rem)
+  const sidebarWidth = readSidebarWidth((await cookies()).get(SIDEBAR_WIDTH_COOKIE)?.value)
+
   return (
     <ViewerLocaleProvider timeZone={locale.timeZone} weekStart={locale.weekStart}>
-    <div className="flex min-h-screen">
+    <div
+      data-sidebar-root
+      className="flex min-h-screen"
+      style={sidebarWidth === SIDEBAR_WIDTH_DEFAULT ? undefined : ({ '--nc-sbw': `${sidebarWidth}px` } as CSSProperties)}
+    >
       <Sidebar
         workspaceId={workspaceId}
         workspaceName={workspaceName}
