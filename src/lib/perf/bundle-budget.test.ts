@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { BUNDLE_BUDGETS, HEAVY_CHUNK_KB, budgetFor, initialFiles, judge } from './bundle-budget.ts'
+import { BUNDLE_BUDGETS, HEAVY_CHUNK_KB, budgetFor, bufferUses, initialFiles, judge } from './bundle-budget.ts'
 
 test('① 처음 받는 파일 — 모든 경로의 것 ∪ 레이아웃 · 페이지의 것 · 겹치면 한 번', () => {
   const files = initialFiles(['static/chunks/main.js', 'static/chunks/react.js'], {
@@ -48,4 +48,16 @@ test('④ ★ 여유는 가장 작은 무거운 덩어리보다 작다 — 정�
     assert.ok(headroom > 0, `${rule.why} — 예산이 정할 때의 크기보다 작다`)
     assert.ok(headroom < HEAVY_CHUNK_KB, `${rule.why} — 여유 ${headroom}KB 는 KaTeX(${HEAVY_CHUNK_KB}KB)가 들어와도 넘지 않는다`)
   }
+})
+
+test('⑤ ★ 화면 청크의 Buffer — 우리 코드 · 호환 코드는 잡고 lib0 의 Node 가지는 놓아 준다 (BD-6)', () => {
+  // 실제 빌드에서 나온 글(줄인 그대로)
+  const lib0 = 'return btoa(t)}:e=>ex.Buffer.from(e.buffer,e.byteOffset,e.byteLength).toString("base64");class eZ{'
+  const ours = 'null!==t.originalName&&e.Buffer.byteLength(t.originalName,"utf8")>900?"name_too_long":null'
+  const polyfill = 'n[r]=255&e[r];return n}t.Buffer=l,t.SlowBuffer=function(e){return+e!=e&&(e=0),l.alloc(+e)}'
+  assert.deepEqual(bufferUses(lib0), [])
+  assert.equal(bufferUses(ours).length, 1)
+  assert.equal(bufferUses(polyfill).length, 1)
+  assert.equal(bufferUses(`${lib0}${ours}`).length, 1, '한 청크에 함께 있어도 우리 것은 잡는다')
+  assert.deepEqual(bufferUses('new ArrayBuffer(8);e.arrayBuffer();let t=e.buffer'), [], '이름이 비슷한 것은 아니다')
 })

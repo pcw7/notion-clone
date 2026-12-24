@@ -272,3 +272,24 @@ ST-5 · ST-6 뒤 `[pageId]` 가 436.2 / 450 · 템플릿이 476.3 / 485 였다. 
 - 템플릿 · 페이지 공통: 동기화 블록 · 제안 모드 · 표 플러그인(위) — 플러그인 구성을 "문서에 그 노드가 생길 때 붙이는" 구조로 바꾸는 별도 조각이 필요하다.
 - 템플릿: 표의 비 `record` 전용 부품(`reminder-bell` 1.3 · `calculation-cell` 0.7 · `row-drag` 0.6 · `column-resize-handle` 0.7 · `row-menu-button` 0.8 …)은 합쳐 ≈ 5KB 지만 서버가 그리는 표 옆이라 껍데기 + 몸 분리가 필요하다.
 - `table-api.ts` 의 남은 큰 무리: 옵션 · 롤업 · 수식 · 뷰 설정 함수(표의 메뉴 몸이 부른다).
+
+# 번들 줄이기 6 (BD-6) — Node 의 `Buffer` 호환 코드
+
+CB-1 뒤 템플릿이 485.0 / 485 였다 — 다음 조각이 아무것도 더할 수 없는 상태. 재는 법은 위와 같다.
+
+## 전 → 후
+
+| 경로 | 전 | 후 | 차 | 예산 |
+|---|---:|---:|---:|---:|
+| `/w/[workspaceId]/db/[databaseId]/templates/[templateId]` | 485.0 | 478.2 | **−6.8** | 485 |
+| `/w/[workspaceId]/[pageId]` | 436.8 | 430.2 | **−6.6** | 450 |
+| `/w/[workspaceId]/db/[databaseId]` | 356.6 | 349.0 | **−7.6** | 520 |
+
+## 왜 들어 있었나
+
+화면에서 닿는 모듈이 `Buffer` 라는 이름을 한 번이라도 쓰면 Turbopack 이 `next/dist/compiled/buffer`(gzip 6.8KB)를 말없이 끼워 넣는다. 셋이 부르고 있었다 —
+코멘트 앵커의 base64(`comment/anchor.ts`) · 올린 파일의 이름 길이(`file/limits.ts` 의 `Buffer.byteLength`) · Yjs 가 쓰는 `lib0/buffer` 의 Node 전용 가지(브라우저에서는 불리지 않는다).
+앞의 둘은 `btoa` · `atob` · `TextEncoder` 로 바꿨고, 셋째는 남의 코드라 `next.config.ts` 의 `turbopack.resolveAlias` 로 브라우저 묶음에서만 빈 모듈(`src/lib/perf/no-buffer.ts`)로 바꿨다.
+
+- 별칭의 열쇠는 `next/dist/compiled/buffer` 다. `buffer` · `node:buffer` 로는 걸리지 않는다(시험했다) — Next 를 올릴 때 이 경로가 바뀌면 호환 코드가 되돌아오고, 아래 검사가 잡는다.
+- 화면 코드가 `Buffer` 를 쓰면 실행 중에 던지므로 `check:bundle` 이 **지연 청크까지 전부** 훑어 막는다(`bufferUses` — `lib0` 의 그 가지 하나만 놓아 준다).

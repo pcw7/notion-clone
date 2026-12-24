@@ -189,6 +189,18 @@ describe('밖에서 들어온 앵커', () => {
     assert.equal(taken?.quotedText.length, MAX_QUOTED_TEXT)
   })
 
+  test('★ base64 글자는 Node 의 `Buffer` 가 내던 것과 같다 — 이미 저장된 앵커가 그대로 풀린다 (BD-6)', () => {
+    const ydoc = body()
+    for (const [from, to] of [[0, 1], [2, 5], [0, 7]] as const) {
+      const anchor = textRangeAnchor(ydoc, A, from, to)
+      assert.ok(anchor !== null)
+      for (const value of [anchor.start, anchor.end]) {
+        assert.equal(Buffer.from(value, 'base64').toString('base64'), value)
+      }
+      assert.deepEqual(resolveTextRangeAnchor(ydoc, A, anchor), { start: from, end: to, text: '가나다라마바사'.slice(from, to) })
+    }
+  })
+
   test('행에 넣는 모양과 읽는 모양이 왕복한다', () => {
     const ydoc = body()
     const anchor = anchorOnA(ydoc)

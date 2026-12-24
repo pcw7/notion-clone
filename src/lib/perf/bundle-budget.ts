@@ -56,6 +56,15 @@ export function initialFiles(rootMain: readonly string[], entryJSFiles: Readonly
   return [...new Set([...rootMain, ...Object.values(entryJSFiles).flat()])]
 }
 
+/**
+ * 줄인 청크에서 `Buffer` 를 쓰는 자리(BD-6) — 앞뒤 글을 잘라 돌려준다. `lib0/buffer` 의 Node 전용 가지 하나는 뺀다: 브라우저에서는 `btoa`
+ * 가지로 가서 불리지 않는다. 번들러의 호환 코드(`X.Buffer=`)가 다시 끼어든 것도 여기 걸린다.
+ */
+export function bufferUses(chunk: string): string[] {
+  const uses = /[\w$]\.Buffer\b(?!\.from\(([\w$]+)\.buffer,\1\.byteOffset,\1\.byteLength\)\.toString\("base64"\))/g
+  return [...chunk.matchAll(uses)].map((m) => chunk.slice(Math.max(0, m.index - 40), m.index + 60))
+}
+
 export type BudgetVerdict = MeasuredRoute & { readonly maxKB: number; readonly over: boolean }
 
 /** 예산과 견준다 — 상한과 같으면 넘지 않았다. */
