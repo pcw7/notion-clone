@@ -167,6 +167,7 @@ import {
   afterDelta,
   afterFullRead,
   columnsVerdict,
+  withServerOptions,
   createSyncLedger,
   crossedAbove,
   deltaFallback,
@@ -410,6 +411,23 @@ export function DatabaseTable(props: {
    */
   const touched = useRef(new Set<string>())
   const localWrites = useRef(0)
+  /**
+   * 이 화면이 컬럼 · 옵션을 바꾸는 일 — 가는 중인 수와 끝난 횟수. 다시 읽기가 그것을 남의 변경으로 보지 않게 한다(`columnsVerdict` 의 `mine`):
+   * 가는 중이면 맞추기를 미루고(`blocked`), 읽는 사이 끝났으면 버리고 다시 읽는다. 끝나면 미뤄 둔 맞추기를 깨운다.
+   */
+  const schemaWrites = useRef({ flying: 0, done: 0 })
+  // 맞추기 · 컬럼 바꾸기가 끝났는데 그사이 또 청했다 — 한 번 다시 그려 미뤄 둔 맞추기(아래 효과)가 새 상태로 돌게 한다
+  const [, setSyncKick] = useState(0)
+  const writeSchema = async <T,>(request: () => Promise<T>): Promise<T> => {
+    schemaWrites.current.flying += 1
+    try {
+      return await request()
+    } finally {
+      schemaWrites.current.flying -= 1
+      schemaWrites.current.done += 1
+      setSyncKick((n) => n + 1)
+    }
+  }
   /** 고친다 — 칸이면 그 칸, 없으면 행 전체를 이 탭의 쓰기로 적는다(RT-4 — 돌아온 델타에서 내 칸을 칠하지 않는다 · `remote-cells.ts`). */
   const markTouched = (rowId: string, propertyId?: string) => {
     touched.current.add(rowId)
@@ -418,6 +436,12 @@ export function DatabaseTable(props: {
   }
   /** 다시 읽은 결과에는 없지만 내가 고쳐서 남긴 행 — 제목 옆에 "조건 밖"을 단다. */
   const [outside, setOutside] = useState<ReadonlySet<string>>(new Set())
+
+  /** 붙여넣기(CB-1)가 만든 옵션을 넣는다 — 보내는 동안은 바쁨이 막고, 답이 온 순간부터는 이 수가 가린다. */
+  const putColumns: typeof setColumns = (next) => {
+    schemaWrites.current.done += 1
+    setColumns(next)
+  }
 
   // ── 행 메뉴(RW-1 · 정본 [보강 RW-1]) ──
   /**
@@ -983,7 +1007,7 @@ export function DatabaseTable(props: {
     const column = columns[at.col]
     if (column === undefined) return
     // status 는 고른 그룹에(10n-22) — 서버가 그 그룹의 끝에 둔다
-    const result = await api.addOption(workspaceId, dataSourceId, column.propertyId, name, group)
+    const result = await writeSchema(() => api.addOption(workspaceId, dataSourceId, column.propertyId, name, group))
     if (!result.ok) {
       setError(result.message)
       return
@@ -1017,7 +1041,7 @@ export function DatabaseTable(props: {
         }),
       )
     const change = async (optionId: string, patch: { name?: string; color?: OptionColor; group?: StatusGroupKind }) => {
-      const result = await api.updateOption(workspaceId, dataSourceId, column.propertyId, optionId, patch)
+      const result = await writeSchema(() => api.updateOption(workspaceId, dataSourceId, column.propertyId, optionId, patch))
       if (!result.ok) {
         setError(result.message)
         return false
@@ -1034,7 +1058,7 @@ export function DatabaseTable(props: {
         ? {
             regroup: (optionId: string, group: StatusGroupKind) => change(optionId, { group }),
             makeDefault: async (optionId: string) => {
-              const result = await api.setStatusDefault(workspaceId, dataSourceId, column.propertyId, optionId)
+              const result = await writeSchema(() => api.setStatusDefault(workspaceId, dataSourceId, column.propertyId, optionId))
               if (!result.ok) {
                 setError(result.message)
                 return false
@@ -1055,7 +1079,7 @@ export function DatabaseTable(props: {
         const show = (options: typeof previous) =>
           setColumns((current) => current.map((c) => (c.propertyId === column.propertyId ? { ...c, options } : c)))
         show(next)
-        const result = await api.moveOptionTo(workspaceId, dataSourceId, column.propertyId, optionId, place)
+        const result = await writeSchema(() => api.moveOptionTo(workspaceId, dataSourceId, column.propertyId, optionId, place))
         if (!result.ok) {
           show(previous)
           setError(result.message)
@@ -1073,7 +1097,7 @@ export function DatabaseTable(props: {
         return result.value
       },
       remove: async (optionId) => {
-        const result = await api.deleteOption(workspaceId, dataSourceId, column.propertyId, optionId)
+        const result = await writeSchema(() => api.deleteOption(workspaceId, dataSourceId, column.propertyId, optionId))
         if (!result.ok) {
           setError(result.message)
           return false
@@ -1347,7 +1371,7 @@ export function DatabaseTable(props: {
   }
 
   const addColumn = async (name: string, type: MvpPropertyType | AutoMetaType): Promise<string | null> => {
-    const result = await api.addColumn(workspaceId, dataSourceId, name, type)
+    const result = await writeSchema(() => api.addColumn(workspaceId, dataSourceId, name, type))
     if (!result.ok) return result.message
     const property = result.value
     // 이 명령은 셀 타입과 만든 · 고친 시각과 사람(PT-3)만 만든다. relation 은 `addRelationColumn` 이 다른 명령으로 만든다.
@@ -1374,7 +1398,7 @@ export function DatabaseTable(props: {
 
   /** relation 컬럼을 만든다. 같은 표에 양방향이면 컬럼이 **둘** 생긴다 — 서버가 짚어 준 것을 전부 붙인다. */
   const addRelationColumn = async (input: api.AddRelationInput): Promise<string | null> => {
-    const result = await api.addRelation(workspaceId, dataSourceId, input)
+    const result = await writeSchema(() => api.addRelation(workspaceId, dataSourceId, input))
     if (!result.ok) return result.message
     const added = result.value.flatMap((property): ViewColumn[] => {
       // 서버(`readColumns`)와 같은 함수로 읽는다 — 방금 만든 컬럼과 새로고침한 컬럼이 같게 동작하도록.
@@ -1436,7 +1460,7 @@ export function DatabaseTable(props: {
    * 알아채고 **이미 불러온 행 전부**의 칸을 다시 묻는다(그 훅 머리말 ①).
    */
   const addRollupColumn = async (input: api.AddRollupInput): Promise<string | null> => {
-    const result = await api.addRollup(workspaceId, dataSourceId, input)
+    const result = await writeSchema(() => api.addRollup(workspaceId, dataSourceId, input))
     if (!result.ok) return result.message
     const property = result.value
     // 서버(`readColumns`)와 같은 함수로 읽는다 — 방금 만든 컬럼과 새로고침한 컬럼이 같게 동작하도록.
@@ -1634,16 +1658,18 @@ export function DatabaseTable(props: {
     ...(hasDateLook(column.type)
       ? {
           dateLook: { dateFormat: column.dateFormat, timeFormat: column.timeFormat },
-          onDateLook: async (look: DateLook) =>
-            (await import('./date-look-pick')).pickDateLook({
-              workspaceId,
-              viewId,
-              propertyId: column.propertyId,
-              before: { dateFormat: column.dateFormat, timeFormat: column.timeFormat },
-              look,
-              patch: (next) => patchColumn(column.propertyId, next),
-              refresh: () => router.refresh(),
-            }),
+          onDateLook: (look: DateLook) =>
+            writeSchema(async () =>
+              (await import('./date-look-pick')).pickDateLook({
+                workspaceId,
+                viewId,
+                propertyId: column.propertyId,
+                before: { dateFormat: column.dateFormat, timeFormat: column.timeFormat },
+                look,
+                patch: (next) => patchColumn(column.propertyId, next),
+                refresh: () => router.refresh(),
+              }),
+            ),
         }
       : {}),
     // 접두사는 고유 ID 에만 있다 — 다른 컬럼에는 항목이 서지 않는다(`ColumnMenu` 가 `prefix` 로 가른다).
@@ -1908,8 +1934,6 @@ export function DatabaseTable(props: {
   const [ledger] = useState(() => createSyncLedger(renderedCursor))
   /** 검사용 신호(`data-sync`) — 마지막 맞추기가 델타였나 다시 읽기였나 · 센 수. */
   const [syncStats, setSyncStats] = useState(() => syncStatsOf(viewId))
-  // 맞추기가 끝났는데 그사이 또 청했다 — 한 번 다시 그려 미뤄 둔 맞추기(아래 효과)가 새 상태로 돌게 한다
-  const [, setSyncKick] = useState(0)
   const behindTimer = useRef<number | null>(null)
   useEffect(
     () => () => {
@@ -1918,7 +1942,9 @@ export function DatabaseTable(props: {
     [],
   )
 
-  /** 컬럼의 모양 — 서버의 컬럼과 지금 컬럼이 같은지 본다(폭은 빼고 · 다시 마운트 기준과 같은 것들). */
+  /** 옵션의 모양 — 필터 고르개의 후보가 달라졌는가(기본값만 다른 것은 아니다 — 방금 더한 상태 속성은 화면이 그것을 모른다). */
+  const optionLooks = (cs: readonly ViewColumn[]) => JSON.stringify(cs.map((c) => c.options.map((o) => [o.id, o.name, o.color])))
+  /** 컬럼의 모양 — 서버의 컬럼과 지금 컬럼이 같은지 본다(폭은 빼고 · 다시 마운트 기준과 같은 것들). 옵션 · 날짜 형식은 제자리에서 옮긴다. */
   const shapeOf = (cs: readonly ViewColumn[]) =>
     JSON.stringify(
       cs.map((c) => [
@@ -1928,7 +1954,6 @@ export function DatabaseTable(props: {
         c.type === 'unique_id' ? c.uniqueId.prefix : null,
         c.type === 'formula' ? c.formula.source : null,
         c.calculation ?? null,
-        c.options.map((o) => [o.id, o.name, o.color]),
         // AI 자동 채우기의 설정(AF-1) — 다른 사람이 켜고 바꾼 것도 화면을 새로 세운다
         c.autofill ?? null,
         // 숫자 표시 형식(NF-1)
@@ -2014,6 +2039,7 @@ export function DatabaseTable(props: {
     const writesAtStart = localWrites.current
     // 읽기를 시작할 때의 컬럼 — 첫 페이지가 오는 사이 이 화면이 속성을 더했는지 본다(`columnsVerdict` · W8-b)
     const columnsAtStart = shapeOf(columnsRef.current)
+    const schemaAtStart = schemaWrites.current.done
     const want = Math.max(1, rowsRef.current.filter((r) => (depthRef.current.get(r.id) ?? 0) === 0).length)
     const top: RowJson[] = []
     let next: string | null = null
@@ -2032,9 +2058,11 @@ export function DatabaseTable(props: {
           server: serverColumns === undefined ? null : shapeOf(listColumns(variant, serverColumns.filter((c) => c.visible))),
           atStart: columnsAtStart,
           now: shapeOf(columnsRef.current),
-          // 편집 · 추가 · 더 보기 중이면 끝난 뒤에 — 새로 서면 편집 칸과 초안 · 진행 중인 추가가 사라진다(RT-4 — 편집 중에도 행은 맞추지만 이것은
+          // 추가 · 더 보기 · 붙여넣기 중이면 그것이 끝난 뒤 다시 읽어 가른다(붙여넣기는 옵션을 만든다)
+          mine: schemaWrites.current.flying > 0 || schemaWrites.current.done !== schemaAtStart || busyRef.current,
+          // 편집 중이면 끝난 뒤에 — 새로 서면 편집 칸과 초안이 사라진다(RT-4 — 편집 중에도 행은 맞추지만 이것은
           // 미룬다 · 이 읽기가 추가보다 먼저 출발했어도 · ⑲ ⓓ)
-          holding: modeRef.current.kind === 'editing' || busyRef.current,
+          holding: modeRef.current.kind === 'editing',
         })
         if (verdict === 'reread' || verdict === 'defer') {
           if (verdict === 'defer') columnsPending.current = true
@@ -2047,8 +2075,13 @@ export function DatabaseTable(props: {
           router.refresh()
           return
         }
-        // 다른 곳에서 고른 날짜 표시 형식(DF-1) — 표를 새로 세우지 않고 옮긴다
-        if (serverColumns !== undefined) setColumns((current) => withDateLooks(current, serverColumns))
+        // 다른 곳에서 고른 날짜 표시 형식(DF-1) · 만들고 고친 옵션 — 표를 새로 세우지 않고 옮긴다. 옵션이 바뀌었으면 도구줄(필터의 후보)도
+        // 서버 화면이 다시 그린다(편집 중이면 끝난 뒤에)
+        if (serverColumns !== undefined) {
+          const shown = columnsRef.current
+          if (optionLooks(withServerOptions(shown, serverColumns)) !== optionLooks(shown)) refreshPersonal()
+          setColumns((current) => withServerOptions(withDateLooks(current, serverColumns), serverColumns))
+        }
       }
       top.push(...page.value.rows)
       next = page.value.hasMore ? page.value.nextCursor : null
@@ -2189,7 +2222,8 @@ export function DatabaseTable(props: {
    */
   const columnsPending = useRef(false)
   /** 맞추기를 미루는가 — 추가 · 더 보기 · 하위 항목 읽기(편집은 붙드는 화면이 아닐 때만) · 편집 중에 컬럼이 바뀌었다. */
-  const blocked = () => busyRef.current || (columnsPending.current && modeRef.current.kind === 'editing')
+  const blocked = () =>
+    busyRef.current || schemaWrites.current.flying > 0 || (columnsPending.current && modeRef.current.kind === 'editing')
 
   /** 맞추기를 청한다 — 추가 · 더 보기 중이거나(편집은 그 행만 붙든다 — RT-4) 이미 도는 중이면 미뤘다가 끝나면(아래 효과). */
   const requestSync = (kind: 'delta' | 'full') => {
@@ -2360,7 +2394,7 @@ export function DatabaseTable(props: {
     const byId = (ids: readonly string[]) => (current: ViewColumn[]) =>
       ids.flatMap((id) => current.find((c) => c.propertyId === id) ?? [])
     setColumns(byId(after))
-    const result = await api.moveColumn(workspaceId, viewId, propertyId, beforeId)
+    const result = await writeSchema(() => api.moveColumn(workspaceId, viewId, propertyId, beforeId))
     if (result.ok) return null
     setColumns(byId(before))
     return result.message
@@ -2805,7 +2839,7 @@ export function DatabaseTable(props: {
   // 칸 범위(CB-1)에 DOM 과 되돌려 주는 일을 — 그리기 뒤에 지금의 것을(함수를 건넬 뿐 부르지 않는다)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    cells?.bind({ table: tableRef.current, cellRefs: cellRefs.current, setMode, startEdit, setError, setNotice, markTouched, setRows, setColumns, removeRows, refreshRollups, reload })
+    cells?.bind({ table: tableRef.current, cellRefs: cellRefs.current, setMode, startEdit, setError, setNotice, markTouched, setRows, setColumns: putColumns, removeRows, refreshRollups, reload })
   })
 
   // ── 그리기 ─────────────────────────────────────────────────────────

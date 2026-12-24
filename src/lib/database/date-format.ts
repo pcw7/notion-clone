@@ -28,7 +28,7 @@ export function dateLookOf(dateFormat: unknown, timeFormat: unknown): DateLook {
   }
 }
 
-const DATE_PARTS =/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/
+const DATE_PARTS = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/
 
 function dayText(y: string, m: string, d: string, format: DateFormat, today: string | null): string {
   switch (format) {

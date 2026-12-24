@@ -43,9 +43,9 @@ export function ButtonCell({
     if (busy) return
     setBusy(true)
     setResult(null)
-    // 누르는 일과 결과 문구는 누를 때 받는다 — 처음 화면에 싣지 않는다(BD-5). 못 받으면 누르지 않은 것이다
+    // 누르는 일과 결과 문구는 누를 때 받는다 — 처음 화면에 싣지 않는다(BD-5). 못 받으면(연결이 끊겼다) 누르지 않은 것이다
     const loaded = await import('./button-press').catch(() => null)
-    if (loaded !== null) setResult(await loaded.pressRowButton(workspaceId, rowId, propertyId))
+    setResult(loaded === null ? { text: '연결에 실패해 누르지 못했습니다.', tone: 'error' } : await loaded.pressRowButton(workspaceId, rowId, propertyId))
     setBusy(false)
   }
 
