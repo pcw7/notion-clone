@@ -2303,10 +2303,10 @@ span.blk-equation {
   color: var(--foreground-muted);
 }
 
-/* 하위 메뉴는 상위 항목의 오른쪽에 붙는다. */
+/* 하위 메뉴 — 메뉴의 스크롤 상자에 잘리지 않게 화면 기준으로 선다(BM-1). 자리는 `block-menu.tsx` 의 `Submenu` 가 적는다. */
 .blk-submenu {
-  top: -0.3rem;
-  left: calc(100% + 0.3rem);
+  position: fixed;
+  max-height: min(22rem, calc(100vh - 16px));
 }
 
 .blk-menu-item {
