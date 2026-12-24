@@ -144,6 +144,7 @@ import {
 import { usePeopleNames } from './use-people-names'
 import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
 import type { NewRowMenu } from './new-row-menu'
+import type { CellRange, useCellRange } from './use-cell-range'
 import { useRelationLabels } from './use-relation-labels'
 import { useRollupValues } from './use-rollup-values'
 import type { OptionEditActions } from './select-editor'
@@ -249,7 +250,12 @@ export type TableChrome = {
   readonly NewRowMenu: typeof NewRowMenu
   readonly CalculationCell: typeof CalculationCell
   readonly ColumnResizeHandle: typeof ColumnResizeHandle
+  /** 칸 범위 고르기 · 복사 · 붙여넣기(CB-1 · `use-cell-range.tsx`) */
+  readonly useCellRange: typeof useCellRange
 }
+
+/** 행 모양(`chrome` 이 없다)의 칸 범위 — 없다. */
+const useNoRange = (): CellRange | null => null
 
 export function DatabaseTable(props: {
   workspaceId: string
@@ -554,6 +560,25 @@ export function DatabaseTable(props: {
   const formulas = useMemo(() => (props.formulaPlan ? formulaEvaluator(props.formulaPlan) : null), [props.formulaPlan])
   const formulaValues = useMemo(() => formulaValuesByRow(formulas, rows, columns), [formulas, rows, columns])
 
+  // ── 칸 범위(CB-1 · 정본 [보강 CB-1]) — 표 모양만. `chrome` 은 표가 서 있는 동안 바뀌지 않는다 ──
+  const tableRef = useRef<HTMLTableElement>(null)
+  const useRange = chrome?.useCellRange ?? useNoRange
+  const cells = useRange({
+    enabled: isGrid,
+    workspaceId,
+    dataSourceId,
+    viewId,
+    rows,
+    columns,
+    mode,
+    hasMore,
+    access,
+    group: props.group,
+    names: peopleNames,
+    labels,
+    raised: selection.ids.size > 0,
+  })
+
   // ── 저장 ───────────────────────────────────────────────────────────
 
   /** `send` — 서버에 보내는 길. 없으면 통째 값이다. 사람 칸은 더하기 · 빼기를 준다(`setPeople`). */
@@ -723,6 +748,8 @@ export function DatabaseTable(props: {
     // 편집기가 이미 쓴 키(옵션 목록의 ↑↓ · Enter)는 표의 규칙을 타지 않는다
     // (`select-editor.tsx` 머리말).
     if (event.defaultPrevented) return
+    // 칸 범위(CB-1) — Shift+화살표 · 범위의 Esc · Delete · 붙인 뒤의 Mod+Z
+    if (cells?.onKeyDown(event)) return
     const before = modeRef.current
     // 여러 행 고르기(MR-1) — 칸을 고른 채 Shift+Space 로 그 행을 고르거나 풀고, Esc 는 고른 행이 있으면 먼저 그것을 푼다. 표의 키 규칙은
     // 둘 다 선택 상태에서 Space 를 쓰지 않고 Esc 는 칸 선택을 푼다(`grid-nav.ts`)
@@ -844,6 +871,8 @@ export function DatabaseTable(props: {
       setMode({ kind: 'selected', at })
       return
     }
+    // 칸 범위(CB-1) — Shift+누르기 · 끌기. 있으면 고르기와 "한 번 더 누르면 편집"(놓을 때)을 거기서 한다
+    if (cells?.press(at, event)) return
 
     const column = columns[at.col]
     // F-03-16: *"한 번 더 클릭 → 편집 모드."* 체크박스는 첫 클릭에 토글한다 — 칸이 곧 버튼이다.
@@ -1234,7 +1263,9 @@ export function DatabaseTable(props: {
     if (grid.kind === 'selected') {
       const selectedId = current[grid.at.row]?.id
       const at = selectedId === undefined ? -1 : next.findIndex((r) => r.id === selectedId)
+      const anchor = at >= 0 ? null : cells?.fallback(next)
       if (at >= 0) setMode({ kind: 'selected', at: { row: at, col: grid.at.col } })
+      else if (anchor) setMode({ kind: 'selected', at: anchor })
       else if (next.length > 0) setMode({ kind: 'selected', at: { row: Math.min(grid.at.row, next.length - 1), col: grid.at.col } })
       else setMode({ kind: 'idle' })
     }
@@ -1766,7 +1797,7 @@ export function DatabaseTable(props: {
   const deltaCapable = variant !== 'record' && props.group == null && props.liveTick === undefined && subItems === null
   useEffect(() => {
     // 편집 중이면 — 평평한 표 · 목록은 그 행만 붙들고 맞춘다(RT-4 ⑲) · 다른 화면(그룹 덩이 · 트리)은 지금처럼 다 미룬다
-    busyRef.current = (mode.kind === 'editing' && !deltaCapable) || addingRow || loadingMore || loadingChildren !== null
+    busyRef.current = (mode.kind === 'editing' && !deltaCapable) || addingRow || loadingMore || loadingChildren !== null || cells?.busy === true
   })
   /** 칸 편집기가 열린 행(RT-4 ⑲) — 평평한 표 · 목록에서만 붙든다. */
   const heldRow = (): string | null => {
@@ -1895,7 +1926,9 @@ export function DatabaseTable(props: {
     const at = id === undefined ? -1 : next.findIndex((r) => r.id === id)
     // 고른 칸은 포커스가 표를 떠나도 남는다 — 그때 온 변경이 다른 곳에서 치던 캐럿을 뺏지 않게(IB-1c)
     focusAway.current = cellRefs.current.get(keyOf(current.at))?.contains(document.activeElement) !== true
-    setMode(at < 0 ? { kind: 'idle' } : { kind: 'selected', at: { row: at, col: current.at.col } })
+    // 범위의 끝 행이 사라졌으면 닻 한 칸으로(CB-1)
+    const kept = at < 0 ? cells?.fallback(next) : { row: at, col: current.at.col }
+    setMode(kept ? { kind: 'selected', at: kept } : { kind: 'idle' })
   }
 
   /**
@@ -2246,7 +2279,6 @@ export function DatabaseTable(props: {
   const canLayout = canLayoutOf(access, viewAccess) && isGrid
   const theadRef = useRef<HTMLTableSectionElement>(null)
   // 목록 행의 넘친 배지(LV-1) — 행 id → 숨긴 속성 id. 재기는 `use-list-badge-fit.ts`
-  const tableRef = useRef<HTMLTableElement>(null)
   const listHidden = useListBadgeFit(tableRef, isList)
   const colGrab = useRef<{ id: string; startX: number; active: boolean } | null>(null)
   const [colDrag, setColDrag] = useState<{ id: string; drop: ColumnDrop | null } | null>(null)
@@ -2731,6 +2763,12 @@ export function DatabaseTable(props: {
     if (selectable) selectionStore.sync()
   })
 
+  // 칸 범위(CB-1)에 DOM 과 되돌려 주는 일을 — 그리기 뒤에 지금의 것을(함수를 건넬 뿐 부르지 않는다)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    cells?.bind({ table: tableRef.current, cellRefs: cellRefs.current, setMode, startEdit, setError, setNotice, markTouched, setRows, setColumns, removeRows, refreshRollups, reload })
+  })
+
   // ── 그리기 ─────────────────────────────────────────────────────────
 
   const focusTarget: CellPos | null =
@@ -2787,6 +2825,7 @@ export function DatabaseTable(props: {
           role="grid"
           aria-label={tableName || '제목 없음'}
           aria-rowcount={rows.length + 1}
+          aria-multiselectable={isGrid || undefined}
           data-testid="db-table"
           // 행 옮기기를 보내는 중(10n-60)
           aria-busy={pendingMoves > 0 || undefined}
@@ -3231,7 +3270,8 @@ export function DatabaseTable(props: {
                       }}
                       role="gridcell"
                       tabIndex={focusTarget !== null && samePos(focusTarget, at) ? 0 : -1}
-                      aria-selected={isSelected}
+                      aria-selected={cells?.has(r, c) || isSelected}
+                      data-range={cells?.has(r, c) || undefined}
                       // rollup · 고유 ID 는 누구에게나 읽기 전용이다 — 값을 사람이 쓰지 않는다.
                       aria-readonly={!access.canEditContent || readOnlyCell || row.locked === true || undefined}
                       data-cell={keyOf(at)}
@@ -3456,6 +3496,7 @@ export function DatabaseTable(props: {
         </table>
       </div>
 
+      {cells?.node}
       {/* F-04-01 · F-04-02: 행이 0개여도 헤더 · 빈 상태 · "+ 새로 만들기"는 남는다. 검색 중이면 "맞는 행이 없다"와 지우기(2e-2). */}
       {rows.length === 0 &&
         (props.search ? (

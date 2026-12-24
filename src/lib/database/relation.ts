@@ -436,7 +436,7 @@ export async function relationTargetIn(tx: Tx, ctx: SessionContext, rowId: strin
  * 이 칸의 **보이는** 연결 — 대상 표를 볼 수 있으면 살아 있는(템플릿이 아닌) 행 전부, 못 보면 없다(행 단위 권한이 없어 표에 대해 한 번 · 10n-38).
  * 열지 못하면(없는 행 · 볼 수 없다 · relation 이 아니다) 그 실패를 그대로 준다.
  */
-async function visibleLinksOf(tx: Tx, ctx: SessionContext, rowId: string, propertyId: string): Promise<string[] | RelationResult<never>> {
+export async function visibleLinksOf(tx: Tx, ctx: SessionContext, rowId: string, propertyId: string): Promise<string[] | RelationResult<never>> {
   const open = await openRelation(tx, ctx, rowId, propertyId, 'view')
   if (isFailure(open)) return open
   if (!open.canViewTarget) return []

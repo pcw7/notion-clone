@@ -56,7 +56,7 @@ type Target = {
 }
 
 /** 대상 행을 id 순으로 잠그고 읽는다. 이 워크스페이스의 이 소스의 보통 행이 아닌 것이 하나라도 있으면 거부. 돌려주는 것은 id 순이다. */
-async function lockTargets(tx: Tx, ctx: SessionContext, dataSourceId: string, ids: readonly string[]): Promise<Target[] | BulkRefusal> {
+export async function lockTargets(tx: Tx, ctx: SessionContext, dataSourceId: string, ids: readonly string[]): Promise<Target[] | BulkRefusal> {
   const rows = await tx.query<Target>(
     `SELECT b.id, b.lifecycle::text AS lifecycle, b.trash_root_id, p.data_source_id, p.is_template, b.parent_type
        FROM page p JOIN block b ON b.id = p.id
