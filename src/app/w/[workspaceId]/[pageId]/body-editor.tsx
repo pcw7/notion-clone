@@ -137,6 +137,7 @@ import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
 import { openCommentThread, openCommentThreadsAt } from './comment-events'
 import { ownsPageKeys } from './page-keys'
+import { listenMarquee } from './marquee-listen'
 import { PageIconView } from '../page-icon-view'
 import { mergeRefLabels } from '@/lib/editor/ref-labels'
 import { PAGE_TRAIL_EVENT, TREE_CHANGED_EVENT } from '../tree-live-events'
@@ -651,6 +652,8 @@ export function BodyEditor({
   const [menu, setMenu] = useState<MenuUi>(CLOSED_MENU)
   /** 블록 선택 개수 — 화면 표시가 아니라 스크린리더 안내용이다(F-12-12). */
   const [selectedBlocks, setSelectedBlocks] = useState(0)
+  /** 여백을 끌어 고르는 중(MQ-1) — 지나가는 수는 읽지 않고 끝나면 한 번. */
+  const marqueeRef = useRef(false)
   /** `@` 멘션 메뉴 — 트리거 · 쿼리는 플러그인이(`editor/mention-menu.ts`), 후보 · 팝업 · 키는 여기가. */
   const [mentionUi, setMentionUi] = useState<MentionUi>(CLOSED_MENTION)
   const [pasteRange, setPasteRange] = useState<PasteUrlRange | null>(null)
@@ -2210,7 +2213,7 @@ export function BodyEditor({
           checkUnknownMentions(v)
           // 같은 값이면 리렌더하지 않는다 — 트랜잭션마다 불리는 자리다.
           const count = selectedBlockCount(v.state)
-          setSelectedBlocks((prev) => (prev === count ? prev : count))
+          if (!marqueeRef.current) setSelectedBlocks((prev) => (prev === count ? prev : count))
           checkUnknownRefs(v)
           // 페이지 안 찾기(10b) — 카운터 · 0건. 같은 값이면 리렌더하지 않는다
           const found = findStateOf(v.state)
@@ -2377,6 +2380,21 @@ export function BodyEditor({
     // 마운트 시 한 번만 만든다. 서버 렌더가 다시 와도 편집기를 다시 만들지 않는다 —
     // 편집 중인 문서를 갈아끼우면 사용자가 방금 친 글이 사라진다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 여백을 끌어 블록 고르기(MQ-1 · F-01-09) — 읽기 전용에서도 고른다(복사)
+  useEffect(() => {
+    const frame = frameRef.current
+    if (!frame) return
+    return listenMarquee({
+      frame,
+      view: () => viewRef.current,
+      isCollapsed: (id) => collapsedRef.current.has(id),
+      onActive: (active) => {
+        marqueeRef.current = active
+        if (!active && viewRef.current) setSelectedBlocks(selectedBlockCount(viewRef.current.state))
+      },
+    })
   }, [])
 
   // ── 메뉴 키 조작 ────────────────────────────────────────────────────
