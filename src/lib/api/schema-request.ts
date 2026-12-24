@@ -11,12 +11,13 @@
  *   · 선택류의 `options` 는 남길 목록 전부다(노션) — id(만들 때는 무시) 또는 이름(대소문자 · 앞뒤 공백 무시)으로 있는 것을 잡고, 없는 이름은
  *     더하고, 빠진 것은 지운다. id 로 잡은 옵션은 이름도 바꾼다(노션은 못 한다 — 앱은 한다) · 색 · 상태의 범주도
  *   · 받지 않는 것 — 제목의 지우기 · 타입 바꾸기 · 둘째 제목 · 버튼 만들기(동작은 앱에서 짠다) · 앱에 없는 타입(`location` ·
- *     `last_visited_time`) · 숫자의 표시 형식(앱에 없다 — `"number"` 만) · 옵션의 설명
+ *     `last_visited_time`) · 모르는 숫자 형식 이름(받는 것은 `NUMBER_FORMATS` 아홉 — NF-1) · 옵션의 설명
  *
  * 차례는 지우기 → 있는 속성 고치기(이름 · 설명 → 타입 → 설정) → 만들기(일반 → relation → rollup → 수식 — 뒤의 것이 앞의 것을 가리킬 수
  * 있다). 지운 이름을 새 속성이 다시 쓸 수 있다.
  */
 
+import { isNumberFormat, NUMBER_FORMATS, type NumberFormat } from '../database/number-format.ts'
 import {
   OPTION_COLORS,
   isOptionColor,
@@ -71,7 +72,9 @@ export type OptionRequest = {
 export type RefRequest = { readonly id?: string; readonly name?: string }
 
 export type TypeConfig =
-  | { readonly type: PlainType | 'number' }
+  | { readonly type: PlainType }
+  /** `format` — 표시 형식(NF-1). 말하지 않았으면 없다(있는 것을 그대로 둔다). */
+  | { readonly type: 'number'; readonly format?: NumberFormat }
   | { readonly type: OptionType; readonly options?: readonly OptionRequest[] }
   | { readonly type: 'formula'; readonly expression?: string }
   /** `dual` — 양방향이면 그 짝(이름 · id), 단방향이면 null, 말하지 않았으면 없다. */
@@ -158,10 +161,11 @@ function parseConfig(type: string, raw: unknown, path: string): Parse<TypeConfig
     case 'number': {
       const extra = extraKey(raw, ['format'], path)
       if (extra !== null) return no(extra)
-      if (raw.format !== undefined && raw.format !== 'number') {
-        return no(`${path}.format ${shownValue(raw.format)} is not supported — numbers have no display format in this app. Use "number" or leave it out.`)
+      if (raw.format === undefined) return ok({ type: 'number' })
+      if (!isNumberFormat(raw.format)) {
+        return no(`${path}.format should be one of ${NUMBER_FORMATS.map((f) => `"${f}"`).join(', ')}, instead was ${shownValue(raw.format)}.`)
       }
-      return ok({ type: 'number' })
+      return ok({ type: 'number', format: raw.format })
     }
     case 'select':
     case 'multi_select':

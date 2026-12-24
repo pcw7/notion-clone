@@ -47,6 +47,8 @@ import type { SortKey } from '@/lib/database/filter'
 import type { PropertyDependents } from '@/lib/database/property-dependents'
 import { AnchoredLayer } from '../../anchored-layer'
 import { nextMenuIndex } from '@/lib/ui/menu-nav'
+import type { NumberFormat } from '@/lib/database/number-format'
+import { NumberFormatPickerLazy } from './editors-lazy'
 
 export function ColumnMenu({
   name,
@@ -77,6 +79,8 @@ export function ColumnMenu({
   loadDependents,
   autofillEdit,
   autofillOn,
+  numberFormat,
+  onNumberFormat,
   canEditProperty = true,
   defaultOpen = false,
 }: {
@@ -133,10 +137,13 @@ export function ColumnMenu({
   autofillEdit?: (close: () => void) => ReactNode
   /** 자동 채우기가 켜져 있는가 — 항목 끝의 ✦. */
   autofillOn?: boolean
+  /** 숫자 속성의 지금 표시 형식(NF-1). 없으면(숫자가 아니다) "숫자 형식" 이 서지 않는다. */
+  numberFormat?: NumberFormat
+  onNumberFormat?: (format: NumberFormat) => Promise<string | null>
 }) {
   const [open, setOpen] = useState(defaultOpen)
   const [step, setStep] = useState<
-    'menu' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill'
+    'menu' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill' | 'number-format'
   >('menu')
   /** 손실 확인을 기다리는 변환 — 고른 타입과 서버가 센 칸 수. */
   const [pending, setPending] = useState<{ type: string; label: string; lost: number } | null>(null)
@@ -176,7 +183,8 @@ export function ColumnMenu({
     else if (step === 'prefix') prefixRef.current?.focus()
     // 입력칸이 없는 단계(지우기 · 유형 바꾸기 · 손실 확인)는 누른 항목이 사라지면서 포커스가 패널 밖(body)으로 간다 — 그러면 패널의
     // Escape 가 닿지 않아 키보드로 닫을 수 없다(2j-1 의 검사가 찾았다). 패널로 옮긴다. 식 고치기는 편집기가 스스로 잡는다.
-    else if (step !== 'formula' && step !== 'button' && step !== 'rollup-source') panelRef.current?.focus()
+    // 숫자 형식 고르개(NF-1)는 서면서 지금 것에 스스로 포커스를 둔다 — 조각을 이미 받았으면 그 효과가 먼저 돌아, 여기서 옮기면 뺏는다
+    else if (step !== 'formula' && step !== 'button' && step !== 'rollup-source' && step !== 'number-format') panelRef.current?.focus()
   }, [open, step])
 
   const close = () => {
@@ -267,6 +275,11 @@ export function ColumnMenu({
               {canEditProperty && (
                 <MenuItem testId="db-column-rename" disabled={busy} onClick={() => setStep('rename')}>
                   이름 바꾸기
+                </MenuItem>
+              )}
+              {canEditProperty && numberFormat !== undefined && onNumberFormat !== undefined && (
+                <MenuItem testId="db-column-number-format" disabled={busy} onClick={() => setStep('number-format')}>
+                  숫자 형식
                 </MenuItem>
               )}
               {canEditProperty && convertTo !== undefined && convertTo.length > 0 && onConvert !== undefined && (
@@ -480,6 +493,13 @@ export function ColumnMenu({
                 </button>
               ))}
             </div>
+          )}
+          {step === 'number-format' && numberFormat !== undefined && onNumberFormat !== undefined && (
+            <NumberFormatPickerLazy
+              value={numberFormat}
+              busy={busy}
+              onPick={(format) => (format === numberFormat ? close() : void run(() => onNumberFormat(format)))}
+            />
           )}
           {step === 'formula' && formulaEdit !== undefined && formulaEdit(close)}
           {step === 'button' && buttonEdit !== undefined && buttonEdit(close)}

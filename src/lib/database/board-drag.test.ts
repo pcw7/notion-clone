@@ -266,6 +266,7 @@ describe('prefillCells · groupLabel', () => {
     assert.equal(groupLabel('number', '점수', { key: '20', option: null }, { numberSize: 5 }), '20 ~ 25')
     assert.equal(groupLabel('number', '점수', { key: '-10', option: null }), '-10 ~ 0')
     assert.equal(groupLabel('number', '점수', { key: '', option: null }), '점수 없음')
+    assert.equal(groupLabel('number', '점수', { key: '20', option: null }, { numberSize: 5, numberFormat: 'won' }), '₩20 ~ ₩25')
     // 글(B-2b) — 글 그대로는 그 글 · 첫 글자의 #는 "그 밖"
     assert.equal(groupLabel('rich_text', '메모', { key: '사과', option: null }), '사과')
     assert.equal(groupLabel('rich_text', '메모', { key: '#', option: null }, { textMode: 'first' }), '그 밖')

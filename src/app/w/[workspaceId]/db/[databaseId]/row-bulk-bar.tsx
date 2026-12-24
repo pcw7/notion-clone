@@ -29,6 +29,7 @@ import {
 import { isCellColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
 import type { PeopleNames } from './cell-view'
 import { PeopleEditorLazy, SelectEditorLazy } from './editors-lazy'
+import { percentInputProps } from './percent-hint'
 import { useRowSelection } from './row-selection-host'
 import * as api from './table-api'
 
@@ -434,6 +435,7 @@ function ValueEditor({
         type={column.type === 'date' ? 'date' : 'text'}
         inputMode={column.type === 'number' ? 'decimal' : undefined}
         aria-label={`${column.name} 값`}
+        {...percentInputProps(column.numberFormat)}
         data-testid="db-bulk-input"
         value={draft}
         autoFocus

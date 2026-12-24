@@ -182,6 +182,20 @@ async function richDatabase(owner: Caller) {
 // ── 데이터베이스 만들기 ───────────────────────────────────────────────
 
 describe('POST /v1/databases', () => {
+  test('★ 숫자 표시 형식(NF-1) — 만들 때 받고 · 고치고 · 모르는 이름은 400', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner } = await workspace('숫자 형식')
+    const page = await createPage(owner.ctx, { title: [textRun('형식 페이지')] })
+    const made = ok(await createDb(owner, { parent: { type: 'page_id', page_id: page.id }, initial_data_source: { properties: { 값: { number: { format: 'won' } } } } }))
+    const ds = String(dig(made, 'data_sources', 0, 'id'))
+    const formatOf = (body: unknown) => dig(body, 'properties', '값', 'number', 'format')
+    assert.equal(formatOf(ok(await getSource(owner, ds))), 'won')
+    assert.equal(formatOf(ok(await patchSource(owner, ds, { properties: { 값: { number: { format: 'percent' } } } }))), 'percent')
+    assert.equal(formatOf(ok(await patchSource(owner, ds, { properties: { 값: { number: {} } } }))), 'percent', '형식을 말하지 않으면 그대로')
+    assertError(await patchSource(owner, ds, { properties: { 값: { number: { format: 'krw' } } } }), 400, 'validation_error', /format should be one of "number"/)
+    assert.equal(formatOf(ok(await patchSource(owner, ds, { properties: { 값: { number: { format: 'number' } } } }))), 'number')
+  })
+
   test('★ 페이지 밑의 인라인 데이터베이스 + 풍부한 첫 스키마 → GET 이 그대로 · 읽기를 돌려보내면 아무것도 바뀌지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { owner } = await workspace('데이터베이스 만들기')

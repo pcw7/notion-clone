@@ -47,6 +47,12 @@ function row(cells: Record<string, unknown>): CsvRow {
 }
 
 describe('모양', () => {
+  test('★ 숫자는 표시 형식과 무관하게 원래 수다(NF-1)', () => {
+    const price: CsvColumn = { propertyId: 'p-num', name: '값', type: 'number' }
+    assert.equal(cellPlainText(price, { type: 'number', number: 1234.5 }), '1234.5')
+    assert.equal(cellPlainText(price, { type: 'number', number: 0.07 }), '0.07')
+  })
+
   test('BOM · 헤더 · CRLF · 타입별 글자', () => {
     const { csv, guardedFormulas } = tableToCsv(COLUMNS, [
       row({

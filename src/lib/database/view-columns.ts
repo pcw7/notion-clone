@@ -21,6 +21,7 @@ import type { Calculation } from './calculations.ts'
 import { formulaFilterType, isFilterableType } from './filter.ts'
 import type { SubItemDisplay } from './sub-item-scope.ts'
 import type { AutofillSettings } from '../ai/autofill-config.ts'
+import type { NumberFormat } from './number-format.ts'
 
 type ColumnBase = {
   readonly propertyId: string
@@ -42,6 +43,8 @@ type ColumnBase = {
    * config 를 통째로 싣지 않는다(화면이 읽는 것은 이것 하나).
    */
   readonly defaultOptionId?: string | null
+  /** 숫자 컬럼의 표시 형식(NF-1 · `config.format` — 속성의 것). `number` 면 없다. 화면의 글만 바꾼다. */
+  readonly numberFormat?: NumberFormat
   /**
    * 이 뷰에서 이 열의 집계 함수(2d-1 · `view_property.calculation`). 없으면 null. 타입에 맞지 않는 저장값(타입을 바꾼 뒤)도 그대로
    * 싣는다 — 계산하는 쪽(`calculate.ts`)이 맞지 않으면 빼고, 화면은 그 열의 고를 수 있는 목록으로 다시 고르게 한다.

@@ -40,7 +40,7 @@ import { useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useScreenRouter as useRouter } from './screen-router'
 
-import { parseDraft } from '@/lib/database/cell-format'
+import { draftOf, parseDraft } from '@/lib/database/cell-format'
 import { MAX_SORT_KEYS, isStatusGroupOperator, type FilterNode, type SortKey } from '@/lib/database/filter'
 import {
   addSort,
@@ -71,10 +71,13 @@ import {
   resetPersonalView,
   setColumnVisible,
   setDependencies,
+  setNumberFormat,
   setPersonalView,
   updateView,
   type ApiResult,
 } from './table-api'
+import { NumberFormatPickerLazy } from './editors-lazy'
+import type { NumberFormat } from '@/lib/database/number-format'
 import { TYPE_ICON, type PeopleNames } from './cell-view'
 import { BucketControls, FIELD, Popover, SubGroupDetail } from './group-controls'
 import { PeopleValue } from './people-value'
@@ -432,6 +435,7 @@ export function ViewToolbar({
             busy={busy}
             canEditStructure={canEditStructure}
             onToggle={(propertyId, visible) => run(() => setColumnVisible(workspaceId, viewId, propertyId, visible))}
+            onNumberFormat={(propertyId, format) => run(() => setNumberFormat(workspaceId, dataSourceId, propertyId, format))}
             onSubItems={(on) => run(() => (on ? enableSubItems : disableSubItems)(workspaceId, dataSourceId))}
             filterScope={subItemFilterScope}
             onFilterScope={(scope) => run(() => updateView(workspaceId, viewId, { subItemFilterScope: scope }))}
@@ -574,7 +578,7 @@ export function RuleValue({
   onChange,
 }: {
   /** 타입과 선택지만 본다 — 트리거 조건은 보기의 컬럼이 아니라 스키마의 속성을 준다. */
-  column: Pick<FilterableColumn, 'type' | 'options'>
+  column: Pick<FilterableColumn, 'type' | 'options' | 'numberFormat'>
   /** 규칙의 연산자 — status 의 그룹 단위(10n-23)면 값 칸이 옵션이 아니라 그룹 셋이다. */
   operator: string
   value: unknown
@@ -711,7 +715,8 @@ export function RuleValue({
     case 'number':
       return (
         <DraftInput
-          initial={typeof value === 'number' ? String(value) : ''}
+          // 원래 값 — 퍼센트 속성만 `7%` 로(NF-1)
+          initial={typeof value === 'number' ? draftOf({ type: 'number', number: value }, column.numberFormat) : ''}
           disabled={disabled}
           inputMode="decimal"
           // 셀 편집과 같은 규칙으로 읽는다(`parseDraft`) — 칸에 넣을 수 없는 숫자로 거르지 않는다.
@@ -1407,6 +1412,7 @@ function PropertiesPanel({
   busy,
   canEditStructure,
   onToggle,
+  onNumberFormat,
   onSubItems,
   filterScope,
   onFilterScope,
@@ -1425,6 +1431,8 @@ function PropertiesPanel({
   /** 표의 구조를 고칠 수 있나 — 아니면 하위 항목 · 종속 관계의 스위치와 "지운 속성"이 서지 않는다(나만 보는 뷰의 속성 패널은 보이기 · 표시 방식만 연다 — OV-2). */
   canEditStructure: boolean
   onToggle: (propertyId: string, visible: boolean) => Promise<boolean>
+  /** 숫자 속성의 표시 형식(NF-1) — 표 머리가 없는 보드 · 갤러리에서도 고른다. 표의 구조를 고칠 수 있을 때만 선다. */
+  onNumberFormat: (propertyId: string, format: NumberFormat) => Promise<boolean>
   /** 하위 항목 켜기 · 끄기(2b-2). 끄면 짝은 일반 relation 으로 남는다(연결은 그대로). */
   onSubItems: (on: boolean) => Promise<boolean>
   /** 하위 항목의 표시 범위(P-2) — 하위 항목을 펴는 표 · 목록에만 온다. 없으면 고르개를 세우지 않는다. */
@@ -1441,6 +1449,8 @@ function PropertiesPanel({
 }) {
   const subItemsOn = subItemPairOf(columns) !== null
   const dependenciesOn = columns.some((c) => c.type === 'relation' && c.relation.dependencies === 'blocked_by')
+  // 고르개를 펼친 숫자 속성(NF-1)
+  const [formatting, setFormatting] = useState<string | null>(null)
   return (
     <Popover label="속성" testId="db-properties-panel" onClose={onClose}>
       <ul className="flex flex-col gap-1">
@@ -1462,6 +1472,31 @@ function PropertiesPanel({
               {column.name}
               {column.type === 'title' && <span className="text-xs text-neutral-400">항상 보임</span>}
             </label>
+            {canEditStructure && column.type === 'number' && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={formatting === column.propertyId}
+                  aria-label={`${column.name} 숫자 형식`}
+                  data-testid="db-property-number-format"
+                  data-property-id={column.propertyId}
+                  onClick={() => setFormatting((now) => (now === column.propertyId ? null : column.propertyId))}
+                  className="ml-12 rounded px-1 text-sm text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  숫자 형식 ▾
+                </button>
+                {formatting === column.propertyId && (
+                  <NumberFormatPickerLazy
+                    value={column.numberFormat ?? 'number'}
+                    busy={busy}
+                    onPick={(format) => {
+                      if (format === (column.numberFormat ?? 'number')) setFormatting(null)
+                      else void onNumberFormat(column.propertyId, format).then((ok) => ok && setFormatting(null))
+                    }}
+                  />
+                )}
+              </>
+            )}
           </li>
         ))}
       </ul>

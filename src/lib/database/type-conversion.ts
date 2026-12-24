@@ -25,7 +25,10 @@
  */
 
 import { textRun, toPlainText } from '../contracts/rich-text.ts'
+import { parseNumber } from './number-format.ts'
 import type { CellValue, DateValue, MvpPropertyType } from './property-types.ts'
+
+export { parseNumber }
 
 /** 서로 바꿀 수 있는 타입(정본 ② · 상태는 ⑧ — 10n-24). 제목은 바꿀 수도 바꿔 올 수도 없다 · relation · rollup · 고유 ID 는 아직. */
 export const CONVERTIBLE_TYPES = ['rich_text', 'number', 'select', 'multi_select', 'status', 'checkbox', 'date', 'place'] as const
@@ -142,14 +145,6 @@ export function convertCell(
     return { value: first === undefined ? null : { type: 'select', select: { id: first.id } }, lost: value.multi_select.length > 1 }
   }
   return textToCell(cellToText(value, options.optionName), to, options.optionIdFor)
-}
-
-/** 읽히는 수만. 천 단위 쉼표는 뗀다(`1,234`). 무한 · NaN · 빈 글은 null. */
-export function parseNumber(text: string): number | null {
-  const cleaned = text.replace(/,(?=\d{3}(\D|$))/g, '').trim()
-  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i.test(cleaned)) return null
-  const n = Number(cleaned)
-  return Number.isFinite(n) ? n : null
 }
 
 const DATE_PART = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/

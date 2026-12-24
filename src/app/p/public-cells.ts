@@ -9,6 +9,7 @@
 
 import type { RichTextRun } from '../../lib/contracts/rich-text.ts'
 import { contactHref } from '../../lib/database/contact-links.ts'
+import { formatNumber } from '../../lib/database/number-format.ts'
 import type { ContactType } from '../../lib/database/property-types.ts'
 import { formatUniqueId } from '../../lib/database/unique-id-format.ts'
 import type { PublicColumn, PublicOption } from '../../lib/publish/public-database.ts'
@@ -46,7 +47,9 @@ export function publicCell(column: PublicColumn, value: unknown, uniqueSeq: numb
       return runs !== null && runs.length > 0 ? { kind: 'runs', runs } : EMPTY
     }
     case 'number':
-      return typeof cell.number === 'number' && Number.isFinite(cell.number) ? { kind: 'text', text: numberText(cell.number) } : EMPTY
+      if (typeof cell.number !== 'number' || !Number.isFinite(cell.number)) return EMPTY
+      // 형식(NF-1)이 있으면 앱과 같은 글 · 없으면 전과 같이 천 단위 쉼표
+      return { kind: 'text', text: column.numberFormat === undefined ? numberText(cell.number) : formatNumber(cell.number, column.numberFormat) }
     case 'select':
     case 'status': {
       const ref = record(cell[column.type])

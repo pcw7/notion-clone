@@ -3447,6 +3447,19 @@ try {
     await client.query(`INSERT INTO data_source (id, owner_database_id, name, created_at, updated_at) VALUES ($1, $2, '다른 표', now(), now())`, [otherDs, dbBlock])
     await client.query(putProperty, [numberProp, ds, '시간', 'number', 'b0', '{}'])
     await client.query(putProperty, [elsewhere, otherDs, '남의 시간', 'number', 'b0', '{}'])
+
+    // NF-1(0211 ck_property_number_format) — 숫자 속성의 표시 형식은 아홉 이름이거나 없다
+    const setFormat = `UPDATE property SET config = $2::jsonb WHERE id = $1`
+    await client.query('SAVEPOINT probe')
+    try {
+      for (const config of ['{"format":"won"}', '{"format":"number_with_commas"}', '{}']) await client.query(setFormat, [numberProp, config])
+      ok('NF-1 아는 형식 · 형식 없음이 들어간다')
+    } catch (e) {
+      fail(`NF-1 정상 형식이 거부됐다 (${e.constraint ?? e.code})`)
+    }
+    await client.query('ROLLBACK TO SAVEPOINT probe')
+    await rejectBy('★ NF-1 모르는 숫자 형식', 'ck_property_number_format', setFormat, [numberProp, '{"format":"ruble"}'])
+    await rejectBy('★ NF-1 글이 아닌 형식', 'ck_property_number_format', setFormat, [numberProp, '{"format":1}'])
     const putEdge = `INSERT INTO property_dependency (dependent_property_id, source_property_id, via_relation_id) VALUES ($1, $2, $3)`
     await client.query('SAVEPOINT probe')
     try {

@@ -7,6 +7,7 @@
 
 import { cellText, readCell } from './cell-format.ts'
 import type { RowJson } from './http.ts'
+import { formatNumber } from './number-format.ts'
 import { INLINE_PREVIEW_COLUMNS, INLINE_PREVIEW_ROWS, type InlinePreview } from './inline-preview.ts'
 import { isCellColumn, type ViewColumn } from './view-columns.ts'
 
@@ -23,7 +24,10 @@ export function inlinePreviewOf(columns: readonly ViewColumn[], rows: readonly R
       cells: shown.map((column) => {
         if (column.type === 'title') return row.title || '제목 없음'
         if (!isCellColumn(column)) return ''
-        return cellText(readCell(column.type, row.properties[column.propertyId]), column.options)
+        const value = readCell(column.type, row.properties[column.propertyId])
+        // 숫자 표시 형식(NF-1) — 본문 안의 표도 앱의 표처럼
+        if (value.type === 'number' && value.number !== null) return formatNumber(value.number, column.numberFormat)
+        return cellText(value, column.options)
       }),
     })),
     openAt: Math.max(0, shown.findIndex((c) => c.type === 'title')),

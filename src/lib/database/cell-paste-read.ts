@@ -12,8 +12,9 @@
 import { MAX_RUN_CONTENT, textRun } from '../contracts/rich-text.ts'
 import { parseDraft } from './cell-format.ts'
 import { csvDate } from '../import/csv-types.ts'
+import { pastedNumber } from './number-format.ts'
 import { emptyValue, validateCellValue, type CellValue, type MvpPropertyType } from './property-types.ts'
-import { parseNumber, textToCell } from './type-conversion.ts'
+import { textToCell } from './type-conversion.ts'
 
 export type PasteRead =
   | { readonly kind: 'value'; readonly value: CellValue }
@@ -36,17 +37,8 @@ const value = (v: CellValue): PasteRead => (validateCellValue(v.type, v).length 
 /** 우리 복사(`cell-clipboard.ts` `guardText`)와 CSV 내보내기가 수식 막기로 붙인 `'` 를 뗀다. */
 const unguard = (text: string): string => (/^'[=+\-@\t\r]/.test(text) ? text.slice(1) : text)
 
-/** `1,200` · `$1,200` · `₩1,200` · `1,200원` · `-$3` · `50%`(→ 0.5). 그 밖은 null. */
-export function pastedNumber(text: string): number | null {
-  let s = text.trim()
-  const percent = s.endsWith('%')
-  if (percent) s = s.slice(0, -1).trim()
-  s = s.replace(/^([+-]?)\s*[$₩€£¥￦]\s*/, '$1').replace(/^[$₩€£¥￦]\s*([+-])/, '$1').replace(/\s*원$/, '')
-  const n = parseNumber(s)
-  if (n === null) return null
-  // `7%` 가 0.07000000000000001 이 되지 않게 — 유효 숫자 15자리로
-  return percent ? Number((n / 100).toPrecision(15)) : n
-}
+/** 칸 편집기(`parseDraft`)와 함께 쓴다(NF-1 — `number-format.ts`). */
+export { pastedNumber }
 
 /** 여러 값의 글 — 통째로 하나의 이름이면 그것, 아니면 쉼표로 나눈다(우리 복사 · CSV 가 `, ` 로 잇는다). */
 function names(text: string, known: (name: string) => unknown): string[] {

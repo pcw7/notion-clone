@@ -39,6 +39,7 @@ import type { RowCell } from './row.ts'
 import { STATUS_GROUP_LABEL, optionValue, type GroupableType, type SelectOption, type StatusGroupKind } from './property-types.ts'
 import { DEFAULT_DATE_UNIT, dateGroupLabel, relativeDayOf, type DateUnit } from './date-group.ts'
 import { DEFAULT_NUMBER_SIZE, numberGroupLabel } from './number-group.ts'
+import type { NumberFormat } from './number-format.ts'
 import { DEFAULT_TEXT_MODE, textGroupLabel, type TextMode } from './text-group.ts'
 import { textRun } from '../contracts/rich-text.ts'
 
@@ -271,11 +272,11 @@ export function groupLabel(
   propertyType: GroupableType,
   propertyName: string,
   group: { readonly key: string; readonly option: SelectOption | null; readonly statusGroup?: StatusGroupKind | null },
-  bucket: { readonly dateUnit?: DateUnit | null; readonly numberSize?: number | null; readonly textMode?: TextMode | null } = {},
+  bucket: { readonly dateUnit?: DateUnit | null; readonly numberSize?: number | null; readonly textMode?: TextMode | null; readonly numberFormat?: NumberFormat } = {},
 ): string {
   if (propertyType === 'checkbox') return group.key === 'true' ? '체크됨' : '체크 안 됨'
   if (propertyType === 'date') return group.key === '' ? `${propertyName} 없음` : dateGroupLabel(group.key, bucket.dateUnit ?? DEFAULT_DATE_UNIT)
-  if (propertyType === 'number') return group.key === '' ? `${propertyName} 없음` : numberGroupLabel(group.key, bucket.numberSize ?? DEFAULT_NUMBER_SIZE)
+  if (propertyType === 'number') return group.key === '' ? `${propertyName} 없음` : numberGroupLabel(group.key, bucket.numberSize ?? DEFAULT_NUMBER_SIZE, bucket.numberFormat)
   if (propertyType === 'rich_text') return group.key === '' ? `${propertyName} 없음` : textGroupLabel(group.key, bucket.textMode ?? DEFAULT_TEXT_MODE)
   if (group.statusGroup !== undefined && group.statusGroup !== null) return STATUS_GROUP_LABEL[group.statusGroup]
   return group.option?.name ?? `${propertyName} 없음`

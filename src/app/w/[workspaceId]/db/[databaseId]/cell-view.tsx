@@ -7,6 +7,7 @@
 import { useViewerTimeZoneAfterMount } from '@/lib/settings/viewer-locale-client'
 
 import { cellText, formatAutoMetaTime } from '@/lib/database/cell-format'
+import { formatNumber, type NumberFormat } from '@/lib/database/number-format'
 import type { RowJson } from '@/lib/database/http'
 import { withViaApi } from '@/lib/api/via-api'
 import { isAutoMetaTimeType, type AutoMetaType } from '@/lib/database/property-types'
@@ -263,12 +264,15 @@ export function CellDisplay({
   options,
   names = {},
   workspaceId,
+  numberFormat,
 }: {
   value: CellValue
   options: readonly SelectOption[]
   names?: PeopleNames
   /** 파일 칸이 파일의 주소를 만들 때 쓴다(PT-4) — 없으면 이름만 그린다. */
   workspaceId?: string
+  /** 숫자 속성의 표시 형식(NF-1) — 없으면 원래 값. 수식 · 롤업의 결과에는 주지 않는다. */
+  numberFormat?: NumberFormat
 }) {
   switch (value.type) {
     case 'files':
@@ -311,7 +315,7 @@ export function CellDisplay({
       )
     }
     case 'number':
-      return <span className="block truncate text-right tabular-nums">{cellText(value)}</span>
+      return <span className="block truncate text-right tabular-nums">{value.number === null ? '' : formatNumber(value.number, numberFormat)}</span>
     // URL · 이메일 · 전화(PT-2) — 글을 누르면 고치고, 옆의 작은 단추가 링크를 연다(걸 수 없는 글은 단추 없이 글만)
     case 'url':
     case 'email':

@@ -20,6 +20,7 @@
  * 평균은 0 이 아니라 빈 값이다(SQL `AVG` 가 NULL 인 것과 같은 뜻). 비율은 행이 0개면 빈 값이다(0으로 나누지 않는다).
  */
 
+import { formatNumber, type NumberFormat } from './number-format.ts'
 import { isAutoMetaType, isMvpPropertyType, type AutoMetaType, type MvpPropertyType } from './property-types.ts'
 
 /** 저장되는 함수 이름(마이그레이션 0054 의 CHECK 과 같은 목록 — 순서는 화면의 목록 순서). */
@@ -274,9 +275,16 @@ export function numericValueOf(result: CalculationResult): number | null {
   }
 }
 
-/** 화면에 그리는 글자. 빈 값은 `—`(0 과 가른다). 비율은 소수 한 자리까지, 수는 그 나라의 쉼표로. */
-export function formatCalculation(result: CalculationResult): string {
+/**
+ * 화면에 그리는 글자. 빈 값은 `—`(0 과 가른다). 비율은 소수 한 자리까지, 수는 그 나라의 쉼표로. `format`(NF-1)은 값의 단위가 그 속성의
+ * 것인 계산(합계 · 평균 · 중앙값 · 최소 · 최대 · 범위)에만 건다 — 개수 · 비율은 그대로. 평균이 긴 소수가 되지 않게 화면에 보이는 두 자리로
+ * (퍼센트는 ×100 뒤 두 자리) 먼저 줄인다.
+ */
+export function formatCalculation(result: CalculationResult, format?: NumberFormat): string {
   if (result.value === null) return '—'
+  if (result.kind === 'number' && format !== undefined && format !== 'number') {
+    return formatNumber(Number(result.value.toFixed(format === 'percent' ? 4 : 2)), format)
+  }
   switch (result.kind) {
     case 'count':
       return result.value.toLocaleString('ko-KR')

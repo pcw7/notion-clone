@@ -80,6 +80,15 @@ describe('④ 글자', () => {
     assert.equal(formatCalculation({ kind: 'date', value: '2026-03-01T00:00:00.000Z' }), '2026-03-01')
     assert.equal(formatCalculation({ kind: 'number', value: 1.23456 }), '1.23')
   })
+
+  test('★ 숫자 표시 형식(NF-1) — 수 결과에만 · 세기 · 비율은 그대로', () => {
+    assert.equal(formatCalculation({ kind: 'number', value: 1234.5678 }, 'won'), '₩1,234.57')
+    assert.equal(formatCalculation({ kind: 'number', value: 0.123456 }, 'percent'), '12.35%')
+    assert.equal(formatCalculation({ kind: 'number', value: 2500 }, 'dollar'), '$2,500.00')
+    assert.equal(formatCalculation({ kind: 'number', value: null }, 'won'), '—')
+    assert.equal(formatCalculation({ kind: 'count', value: 1234 }, 'won'), '1,234')
+    assert.equal(formatCalculation({ kind: 'percent', value: 33.333 }, 'won'), '33.3%')
+  })
 })
 
 describe('⑤ 저장 CHECK 과 같은 목록', () => {

@@ -18,6 +18,7 @@ import type { GalleryLayout } from '@/lib/database/gallery'
 import type { CalendarLayoutPatch } from '@/lib/database/calendar'
 import type { TimelineLayout } from '@/lib/database/timeline'
 import type { ChartLayout } from '@/lib/database/chart'
+import type { NumberFormat } from '@/lib/database/number-format'
 import type { MapLayout } from '@/lib/database/map'
 import type { RowJson } from '@/lib/database/http'
 import type { TemplateRepeatBriefJson } from '@/lib/database/repeat-summary'
@@ -983,6 +984,20 @@ export function setUniqueIdPrefix(
   return call(
     `${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}`,
     { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ prefix: prefix.trim() === '' ? null : prefix }) },
+    () => null,
+  )
+}
+
+/** 숫자 속성의 표시 형식을 바꾼다(NF-1). 모르는 이름 · 숫자가 아닌 속성은 서버가 거부한다. */
+export function setNumberFormat(
+  workspaceId: string,
+  dataSourceId: string,
+  propertyId: string,
+  numberFormat: NumberFormat,
+): Promise<ApiResult<null>> {
+  return call(
+    `${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}`,
+    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ numberFormat }) },
     () => null,
   )
 }

@@ -27,6 +27,9 @@ describe('① 타입마다', () => {
     assert.deepEqual(publicCell(col('title'), { type: 'title', title: [run] }, null), { kind: 'runs', runs: [run] })
     assert.deepEqual(publicCell(col('rich_text'), { type: 'rich_text', rich_text: [run] }, null), { kind: 'runs', runs: [run] })
     assert.deepEqual(publicCell(col('number'), { type: 'number', number: 12345.5 }, null), { kind: 'text', text: '12,345.5' })
+    // 표시 형식(NF-1)
+    assert.deepEqual(publicCell(col('number', { numberFormat: 'won' }), { type: 'number', number: 1200 }, null), { kind: 'text', text: '₩1,200' })
+    assert.deepEqual(publicCell(col('number', { numberFormat: 'percent' }), { type: 'number', number: 0.07 }, null), { kind: 'text', text: '7%' })
     const options = [{ id: 'o1', name: '할 일', color: 'blue' }]
     assert.deepEqual(publicCell(col('select', { options }), { type: 'select', select: { id: 'o1' } }, null), { kind: 'option', option: options[0] })
     assert.deepEqual(publicCell(col('status', { options }), { type: 'status', status: { id: 'o1' } }, null), { kind: 'option', option: options[0] })

@@ -54,6 +54,7 @@ import {
   type AddPropertyInput,
   type PropertySummary,
 } from '../database/property.ts'
+import { readNumberFormat } from '../database/number-format.ts'
 import { convertPropertyIn, MAX_CONVERT_CELLS } from '../database/property-convert.ts'
 import { isStatusGroupKind, readRelationConfig, type StatusGroupKind } from '../database/property-types.ts'
 import { addRelationPropertyIn, canViewDataSource } from '../database/relation.ts'
@@ -408,6 +409,12 @@ async function configureIn(
       })
       return r.ok ? null : schemaRefusal(r, path, dataSourceId)
     }
+    case 'number': {
+      // 표시 형식(NF-1) — 말하지 않았거나 같으면 아무것도 쓰지 않는다(읽은 것을 그대로 보내도 바뀌지 않는다)
+      if (config.format === undefined || config.format === readNumberFormat(property.config)) return null
+      const r = await updatePropertyIn(tx, ctx, dataSourceId, propertyId, { numberFormat: config.format })
+      return r.ok ? null : schemaRefusal(r, path, dataSourceId)
+    }
     case 'unique_id': {
       if (config.prefix === undefined || (config.prefix ?? null) === (property.prefix ?? null)) return null
       const r = await updatePropertyIn(tx, ctx, dataSourceId, propertyId, { prefix: config.prefix })
@@ -467,6 +474,7 @@ async function createStepIn(tx: Tx, ctx: SessionContext, dataSourceId: string, s
       type: config.type as AddPropertyInput['type'],
       ...(typeof step.description === 'string' && step.description !== '' ? { description: step.description } : {}),
       ...(config.type === 'unique_id' && config.prefix !== undefined ? { prefix: config.prefix } : {}),
+      ...(config.type === 'number' && config.format !== undefined && config.format !== 'number' ? { config: { format: config.format } } : {}),
     }
     const r = await addPropertyIn(tx, ctx, dataSourceId, input)
     if (!r.ok) return schemaRefusal(r, path, dataSourceId)

@@ -22,5 +22,7 @@ export const PeopleEditorLazy = dynamic(() => import('./people-editor').then((m)
 export const CardEditPopoverLazy = dynamic(() => import('./card-edit-popover').then((m) => m.CardEditPopover))
 // 연필에 마우스를 올리면 미리 받는다 — 누르는 순간의 지연을 줄인다(첫 JS 예산 밖)
 export const preloadCardEdit = () => void import('./card-edit-popover')
+// 숫자 형식 고르개(NF-1) — 속성 메뉴 · "속성" 패널에서 처음 열 때 받는다
+export const NumberFormatPickerLazy = dynamic(() => import('./number-format-picker').then((m) => m.NumberFormatPicker))
 // AI 자동 채우기의 설정 · 모든 행 채우기(AF-1) — 속성 메뉴에서 그 항목을 열 때만 선다
 export const AutofillPanelLazy = dynamic(() => import('./autofill-panel').then((m) => m.AutofillPanel))

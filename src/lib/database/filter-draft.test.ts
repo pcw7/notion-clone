@@ -321,6 +321,13 @@ describe('describeRule — 칩의 요약', () => {
     assert.equal(describeRule({ property_id: 'gone', operator: 'equals', value: 1 }, undefined, catalog), '지워진 속성 (무시됨)')
   })
 
+  test('★ 숫자 값은 속성의 표시 형식으로(NF-1)', () => {
+    const price: RuleColumn = { propertyId: 'price', name: '값', type: 'number', options: [], numberFormat: 'won' }
+    assert.equal(describeRule({ property_id: 'price', operator: 'equals', value: 1200 }, price, catalog), '값 · 같음 · ₩1,200')
+    const rate: RuleColumn = { ...price, numberFormat: 'percent' }
+    assert.equal(describeRule({ property_id: 'price', operator: 'equals', value: 0.07 }, rate, catalog), '값 · 같음 · 7%')
+  })
+
   test('값이 없는 연산자 · 아직 값을 안 넣은 규칙 · 날짜 · 체크박스', () => {
     const qty: RuleColumn = { propertyId: 'qty', name: '수량', type: 'number', options: [] }
     const due: RuleColumn = { propertyId: 'due', name: '마감', type: 'date', options: [] }

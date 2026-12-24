@@ -11,6 +11,8 @@
  * - 크기는 0 보다 크고 소수 여섯 자리까지(`MAX_SIZE_DECIMALS`) · 없으면 10.
  */
 
+import { formatNumber, type NumberFormat } from './number-format.ts'
+
 /** 크기를 고르지 않았을 때 — 노션의 숫자 그룹 기본 간격. */
 export const DEFAULT_NUMBER_SIZE = 10
 /** 크기의 소수 자리 상한 — 키 글자가 지수 표기로 넘어가지 않게(1e-7). */
@@ -61,8 +63,8 @@ export function shiftNumber(value: number, from: string, to: string): number {
   return addDecimal(value, addDecimal(Number(to), -Number(from)))
 }
 
-/** 그룹 머리의 이름 — `20 ~ 30`(위 끝은 들지 않는다). 키가 숫자가 아니면 그대로. */
-export function numberGroupLabel(key: string, size: number): string {
+/** 그룹 머리의 이름 — `20 ~ 30`(위 끝은 들지 않는다). 키가 숫자가 아니면 그대로. 숫자 표시 형식(NF-1)이 있으면 두 끝에 건다. */
+export function numberGroupLabel(key: string, size: number, format?: NumberFormat): string {
   if (!DECIMAL.test(key)) return key
-  return `${key} ~ ${String(addDecimal(Number(key), size))}`
+  return `${formatNumber(Number(key), format)} ~ ${formatNumber(addDecimal(Number(key), size), format)}`
 }

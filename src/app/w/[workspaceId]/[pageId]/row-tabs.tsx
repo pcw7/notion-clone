@@ -783,7 +783,7 @@ function TabRows({ workspaceId, dataSourceId, tab, pageId }: { workspaceId: stri
                   ) : c.type === 'rollup' ? (
                     <RollupDisplay cell={extras.rollups.values[row.id]?.[c.propertyId]} info={extras.rollups.columns[c.propertyId]} />
                   ) : isCellColumn(c) ? (
-                    <CellDisplay value={readCell(c.type, row.properties[c.propertyId])} options={c.options} names={extras.peopleNames} workspaceId={workspaceId} />
+                    <CellDisplay value={readCell(c.type, row.properties[c.propertyId])} options={c.options} names={extras.peopleNames} workspaceId={workspaceId} numberFormat={c.numberFormat} />
                   ) : null}
                 </td>
               ))}

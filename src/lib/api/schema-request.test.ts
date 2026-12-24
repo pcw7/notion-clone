@@ -52,7 +52,7 @@ describe('parseSchemaProperties — 타입마다의 설정', () => {
       버튼: { id: 'B', name: '버튼', type: 'button', button: {} },
     })
     assert.equal(got.length, 9)
-    assert.deepEqual(got[1].request, { id: 'NUMID', name: '점수', config: { type: 'number' } })
+    assert.deepEqual(got[1].request, { id: 'NUMID', name: '점수', config: { type: 'number', format: 'number' } })
     assert.deepEqual(got[2].request?.config, { type: 'select', options: [{ id: 'o1', name: '버그', color: 'red' }] })
     assert.deepEqual(got[3].request?.config, { type: 'status', options: [{ id: 's1', name: '시작 전', color: 'gray' }] }, '상태의 groups 는 받고 버린다')
     assert.deepEqual(got[4].request?.config, {
@@ -73,13 +73,23 @@ describe('parseSchemaProperties — 타입마다의 설정', () => {
     assert.deepEqual(got[2].request?.config, { type: 'relation', dataSourceId: '0b9c1b7e-5d1c-4c63-9c4a-0d6a8f5f0e11', dual: null })
   })
 
-  test('★ 받지 않는 것 — 모르는 열쇠 · 두 타입 · 타입이 엇갈림 · 앱에 없는 타입 · 숫자 형식 · 옵션 설명 · 색 · 상한', () => {
+  test('★ 숫자 표시 형식(NF-1) — 아는 이름만', () => {
+    const got = entries({ 점수: { number: { format: 'won' } }, 비율: { number: { format: 'percent' } }, 수: { number: {} } })
+    assert.deepEqual(got[0].request, { config: { type: 'number', format: 'won' } })
+    assert.deepEqual(got[1].request, { config: { type: 'number', format: 'percent' } })
+    assert.deepEqual(got[2].request, { config: { type: 'number' } })
+    assert.match(
+      parseError({ 점수: { number: { format: 'krw' } } }),
+      /^body\.properties\.점수\.number\.format should be one of "number", "number_with_commas", "percent", "won", "dollar", "euro", "yen", "pound", "yuan", instead was `"krw"`\.$/,
+    )
+  })
+
+  test('★ 받지 않는 것 — 모르는 열쇠 · 두 타입 · 타입이 엇갈림 · 앱에 없는 타입 · 옵션 설명 · 색 · 상한', () => {
     assert.match(parseError({ 점수: { number: {}, color: 'red' } }), /^body\.properties\.점수\.color should be not present, instead was `"red"`\.$/)
     assert.match(parseError({ 점수: { number: {}, rich_text: {} } }), /should have one property type, instead had "number" and "rich_text"/)
     assert.match(parseError({ 점수: { type: 'number', rich_text: {} } }), /type is "number" but the settings given are for "rich_text"/)
     assert.match(parseError({ 곳: { location: {} } }), /"location" property type is not supported by this app/)
     assert.match(parseError({ 곳: { type: 'nope' } }), /\.type should be a property type/)
-    assert.match(parseError({ 점수: { number: { format: 'dollar' } } }), /number\.format `"dollar"` is not supported — numbers have no display format/)
     assert.match(parseError({ 메모: { rich_text: { x: 1 } } }), /rich_text\.x should be not present/)
     assert.match(parseError({ 종류: { select: { options: [{ name: 'a', description: '설명' }] } } }), /option descriptions are not supported/)
     assert.match(parseError({ 종류: { select: { options: [{ name: 'a', color: 'teal' }] } } }), /options\[0\]\.color should be one of "default"/)

@@ -31,6 +31,7 @@
 
 import { MAX_RUN_CONTENT, textRun, toPlainText } from '../contracts/rich-text.ts'
 import { LEFT_USER } from './left-user.ts'
+import { formatNumber, pastedNumber, type NumberFormat } from './number-format.ts'
 import {
   CONTACT_MAX_LENGTH,
   emptyValue,
@@ -148,15 +149,15 @@ export function autoMetaPersonText(id: string | null, labels: Readonly<Record<st
 
 // ── 편집 ──────────────────────────────────────────────────────────────
 
-/** 편집을 시작할 때 입력칸에 넣을 글자. select · checkbox 는 입력칸으로 고치지 않는다. */
-export function draftOf(value: CellValue): string {
+/** 편집을 시작할 때 입력칸에 넣을 글자. select · checkbox 는 입력칸으로 고치지 않는다. 숫자는 원래 값 — 퍼센트 속성만 `7%`(NF-1). */
+export function draftOf(value: CellValue, format?: NumberFormat): string {
   switch (value.type) {
     case 'title':
       return toPlainText(value.title)
     case 'rich_text':
       return toPlainText(value.rich_text)
     case 'number':
-      return value.number === null ? '' : String(value.number)
+      return value.number === null ? '' : formatNumber(value.number, format === 'percent' ? format : 'number')
     case 'date':
       // `<input type="date">` 가 받는 모양. 시각은 이 입력칸이 고치지 않는다.
       return value.date === null ? '' : value.date.start.slice(0, 10)
@@ -181,15 +182,13 @@ export type ParseResult =
   | { readonly ok: true; readonly value: CellValue }
   | { readonly ok: false; readonly message: string }
 
-/** 소수·지수를 받는다. `0x10` · `Infinity` 처럼 `Number()` 는 받지만 사람이 뜻하지 않은 모양은 받지 않는다. */
-const NUMBER = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/i
-
 /**
  * 입력칸의 글자를 값으로. 보내기 전에 서버와 같은 함수로 검사한다(머리말).
  *
  * @param previous 편집을 시작할 때의 값. 텍스트의 서식을 지키고 날짜의 끝을 잇는 데 쓴다.
+ * @param format 숫자 속성의 표시 형식(NF-1) — 손대지 않은 퍼센트 초안은 이전 값 그대로 둔다.
  */
-export function parseDraft(type: MvpPropertyType, draft: string, previous: CellValue): ParseResult {
+export function parseDraft(type: MvpPropertyType, draft: string, previous: CellValue, format?: NumberFormat): ParseResult {
   switch (type) {
     case 'title':
     case 'rich_text': {
@@ -216,12 +215,14 @@ export function parseDraft(type: MvpPropertyType, draft: string, previous: CellV
     }
 
     case 'number': {
-      // 천 단위 쉼표는 사람이 흔히 친다. 받아준다.
+      // 손대지 않은 초안은 이전 값 그대로 — `7%` 를 다시 읽으며 끝자리가 달라지지 않게(NF-1)
+      if (previous.type === 'number' && previous.number !== null && draftOf(previous, format) === draft) return { ok: true, value: previous }
+      // 천 단위 쉼표는 사람이 흔히 친다. 받아준다. 통화 기호 · `%` 는 붙여넣기와 같은 함수가 읽는다(NF-1).
       const s = draft.trim().replace(/,/g, '')
       if (s === '') return checked({ type: 'number', number: null })
-      if (!NUMBER.test(s)) return { ok: false, message: '숫자가 아닙니다' }
-      const n = Number(s)
-      if (!Number.isFinite(n)) return { ok: false, message: '너무 큰 숫자입니다' }
+      const n = pastedNumber(s)
+      // 읽지 못한 것 중 넘친 수(`1e400`)만 따로 말한다
+      if (n === null) return { ok: false, message: Math.abs(Number(s)) === Infinity && /\d/.test(s) ? '너무 큰 숫자입니다' : '숫자가 아닙니다' }
       return checked({ type: 'number', number: n })
     }
 

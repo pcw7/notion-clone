@@ -55,6 +55,9 @@ test('★ 설정이 없는 타입 — {id, name, type, <type>: {}} · 제목 id 
 
 test('★ 숫자 · 수식 · 고유 ID', () => {
   assert.deepEqual(out(p('p_num', '점수', 'number')), { id: 'p_num', name: '점수', type: 'number', number: { format: 'number' } })
+  // 표시 형식(NF-1) — 저장된 것 · 모르는 값은 number
+  assert.deepEqual(out(p('p_num', '점수', 'number', { format: 'won' })).number, { format: 'won' })
+  assert.deepEqual(out(p('p_num', '점수', 'number', { format: 'krw' })).number, { format: 'number' })
   // 저장된 식의 `⟦id⟧` 는 지금 이름으로
   const withScore: SchemaLookups = { ...lookups, refs: new Map([...lookups.refs, ['p_num', { name: '점수', type: 'number' }]]) }
   assert.deepEqual(schemaPropertyToApi(p('p_f', '두배', 'formula', { expression: '⟦p_num⟧ * 2', result_type: 'number' }), withScore).formula, { expression: 'prop("점수") * 2' })

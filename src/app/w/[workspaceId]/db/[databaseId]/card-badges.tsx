@@ -23,6 +23,7 @@ import type { RowJson } from '@/lib/database/http'
 import type { ViewColumn } from '@/lib/database/view'
 import { isAutoMetaType, isEmptyValue, readRelationValue } from '@/lib/database/property-types'
 import { cellText, readCell } from '@/lib/database/cell-format'
+import { formatNumber } from '@/lib/database/number-format'
 import { formatUniqueId } from '@/lib/database/unique-id-format'
 import { badgeShown } from '@/lib/database/card-badge-shown'
 import { showsRollupBadge, type RollupPage } from '@/lib/database/rollup-functions'
@@ -151,6 +152,8 @@ export function CardBadges({
                 <span className="truncate">{cellText(value)}</span>
                 <ReminderMark reminder={reminders[column.propertyId]!} propertyName={column.name} start={value.date?.start ?? null} />
               </span>
+            ) : value.type === 'number' && value.number !== null ? (
+              formatNumber(value.number, column.numberFormat)
             ) : (
               cellText(value)
             )}

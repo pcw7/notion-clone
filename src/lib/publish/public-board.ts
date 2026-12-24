@@ -10,6 +10,7 @@
 
 import { groupLabel } from '../database/board-drag.ts'
 import { orderBuckets, type DataBucket } from '../database/group-bucket.ts'
+import type { NumberFormat } from '../database/number-format.ts'
 
 /** 보드로 그릴 수 있는 그룹 기준의 타입 — 다른 타입(다중 선택 · 수식 …)은 표로 그린다. 날짜 · 숫자 · 글은 PV-6. */
 export const PUBLIC_BOARD_GROUP_TYPES = ['select', 'status', 'checkbox', 'date', 'number', 'rich_text'] as const
@@ -66,7 +67,8 @@ export function boardKeyOf(spec: Pick<BoardSpec, 'type' | 'options'>, cell: unkn
 export function bucketHeadsOf(
   propertyType: 'date' | 'number' | 'rich_text',
   propertyName: string,
-  bucket: DataBucket,
+  /** `numberFormat`(NF-1) 은 숫자 구간의 이름에만 건다. */
+  bucket: DataBucket & { readonly numberFormat?: NumberFormat },
   keys: Iterable<string>,
 ): BoardHead[] {
   const head = (key: string): BoardHead => ({ key, name: groupLabel(propertyType, propertyName, { key, option: null }, bucket), color: null })

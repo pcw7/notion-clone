@@ -78,6 +78,7 @@ import type { DateUnit } from '@/lib/database/date-group'
 import type { RowCell } from '@/lib/database/row'
 import type { TextMode } from '@/lib/database/text-group'
 import { cellText, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
+import type { NumberFormat } from '@/lib/database/number-format'
 import {
   fillKeyOf,
   groupLabel,
@@ -159,6 +160,8 @@ export type GroupProperty = {
   readonly dateUnit?: DateUnit | null
   /** 숫자로 묶는 구간의 크기(B-2) — 머리의 이름(20 ~ 30)을 만든다. 숫자가 아니면 없다. */
   readonly numberSize?: number | null
+  /** 그 숫자 속성의 표시 형식(NF-1) — 머리의 구간 끝에 건다. */
+  readonly numberFormat?: NumberFormat
   /** 글로 묶는 방식(B-2b) — 첫 글자면 어느 열에도 새로 만들거나 끌어 놓지 못한다(`fillKeyOf`). 글이 아니면 없다. */
   readonly textMode?: TextMode | null
   /** 상대 날짜 그룹(B-3) — 서버가 쓴 오늘. 어제 · 오늘 · 내일 열의 "새로 만들기"가 이 날로 그 날을 셈한다(`fillKeyOf`). */
@@ -235,7 +238,7 @@ export function DatabaseBoard(props: {
   /** 이 뷰의 기본 템플릿(F-08-03). 열의 `+` 를 그냥 누르면 이것으로 만든다 — 그 열의 값이 템플릿의 값을 덮는다. */
   defaultTemplate?: DefaultTemplate | null
   /** 살아 있는 그룹 머리의 계산(2d-3) — 무엇의 계산인지(머리의 `title`). 없으면 머리는 카드 수. */
-  calculation?: { readonly propertyId: string; readonly propertyName: string; readonly fn: Calculation } | null
+  calculation?: { readonly propertyId: string; readonly propertyName: string; readonly fn: Calculation; readonly numberFormat?: NumberFormat } | null
   /** 뷰 검색어(2e-2) — 서버 렌더가 이것으로 그룹을 읽었다. 열의 "더 보기" · 머리 값 다시 받기도 같은 검색어를 싣는다. */
   search?: string | null
   /** 서버 화면이 읽기 전의 시각(ms) — 구독이 붙기 전의 변경을 메운다(#250 · `use-table-changes.ts`). */
@@ -1128,10 +1131,10 @@ export function DatabaseBoard(props: {
                 {calculation !== null && group.calculation !== null ? (
                   <span
                     data-testid="db-board-calc"
-                    title={`${calculation.propertyName} · ${CALCULATION_LABEL[calculation.fn]} · ${formatCalculation(group.calculation)}`}
+                    title={`${calculation.propertyName} · ${CALCULATION_LABEL[calculation.fn]} · ${formatCalculation(group.calculation, calculation.numberFormat)}`}
                     className="truncate text-xs tabular-nums text-neutral-500 dark:text-neutral-400"
                   >
-                    {formatCalculation(group.calculation)}
+                    {formatCalculation(group.calculation, calculation.numberFormat)}
                   </span>
                 ) : (
                   <span data-testid="db-board-count" className="text-xs tabular-nums text-neutral-400">
