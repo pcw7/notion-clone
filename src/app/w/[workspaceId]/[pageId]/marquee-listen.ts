@@ -8,7 +8,7 @@
  * 시작해도 되는 자리에서 `mousedown` 의 기본 동작을 막는다 — 글자 선택과 편집기(PM)의 누르기 처리가 서지 않는다. 그래서 **끌지 않고 누르기만 한
  * 것**은 여기서 원래의 일을 대신 한다: 편집기 안(마지막 블록 아래)은 그 자리에 캐럿 · 밖은 포커스를 내려놓고 고른 블록을 푼다.
  *
- * 터치 · 펜에서는 하지 않는다 — 끌기는 스크롤이다.
+ * 터치 · 펜에서는 끌어 고르지 않는다 — 끌기는 스크롤이다. 본문 아래 빈 자리를 **누르는 것**(BE-1 — 이어 쓰기)만 `click` 으로 받는다.
  */
 
 import type { EditorView } from '@tiptap/pm/view'
@@ -24,7 +24,9 @@ function zoneOf(editor: HTMLElement): HTMLElement | null {
   return box?.tagName === 'MAIN' ? box.parentElement : box
 }
 
-const load = () => import('./marquee-drag')
+type Body = typeof import('./marquee-drag')
+let loaded: Body | null = null
+const load = () => import('./marquee-drag').then((body) => (loaded = body))
 
 export function listenMarquee({
   frame,
@@ -46,17 +48,32 @@ export function listenMarquee({
   }
   const onPointerDown = (event: PointerEvent): void => {
     pointerType = event.pointerType
+    if (pointerType !== 'mouse') void load().catch(() => undefined)
+  }
+  /** 그 자리에서 시작해도 되면 편집기. */
+  const editorFor = (target: EventTarget | null): EditorView | null => {
+    const view = currentView()
+    if (!view || !(target instanceof HTMLElement)) return null
+    const zone = zoneOf(view.dom)
+    const section = frame.parentElement
+    return zone && section && canStartMarquee(target, zone, view.dom, section) ? view : null
+  }
+  const onClick = (event: MouseEvent): void => {
+    if (pointerType === 'mouse') return
+    const view = editorFor(event.target)
+    if (!view) return
+    const at = { x: event.clientX, y: event.clientY }
+    // 받아 두었으면 그 자리에서 — 휴대폰의 자판은 누른 순간의 포커스에만 열린다
+    if (loaded) loaded.clickTail(view, at)
+    else void load().then((body) => body.clickTail(view, at), () => undefined)
   }
 
   const onMouseDown = (event: MouseEvent): void => {
     if (event.button !== 0 || pointerType !== 'mouse' || event.defaultPrevented) return
     if (event.ctrlKey || event.metaKey || event.altKey) return
-    const view = currentView()
-    const target = event.target
-    if (!view || !(target instanceof HTMLElement)) return
-    const zone = zoneOf(view.dom)
-    const section = frame.parentElement
-    if (!zone || !section || !canStartMarquee(target, zone, view.dom, section)) return
+    const target = event.target as HTMLElement
+    const view = editorFor(target)
+    if (!view) return
     // 스크롤 막대를 누른 것
     const own = target.getBoundingClientRect()
     if (target.scrollHeight > target.clientHeight && event.clientX > own.left + target.clientLeft + target.clientWidth) return
@@ -138,10 +155,12 @@ export function listenMarquee({
   window.addEventListener('pointermove', warm, { once: true })
   window.addEventListener('pointerdown', onPointerDown, true)
   window.addEventListener('mousedown', onMouseDown, true)
+  window.addEventListener('click', onClick, true)
   return () => {
     abort?.()
     window.removeEventListener('pointermove', warm)
     window.removeEventListener('pointerdown', onPointerDown, true)
     window.removeEventListener('mousedown', onMouseDown, true)
+    window.removeEventListener('click', onClick, true)
   }
 }
