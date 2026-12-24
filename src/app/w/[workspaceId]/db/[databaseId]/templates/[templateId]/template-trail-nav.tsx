@@ -35,9 +35,9 @@ export function TemplateTrailNav({
           <span key={`${item.kind}:${item.id}`} className="flex items-center gap-1">
             {i > 0 && <span aria-hidden>/</span>}
             {item.href === null ? (
-              <span className="text-neutral-400">{item.label}</span>
+              <span title={item.label} className="max-w-60 truncate text-neutral-400">{item.label}</span>
             ) : (
-              <Link href={item.href} className="hover:underline underline-offset-4">
+              <Link href={item.href} title={item.label} className="max-w-60 truncate hover:underline underline-offset-4">
                 {/* 표의 아이콘(8c-3b) — 경로는 글자의 줄이라 있을 때만 그린다(머리의 경로와 같다). */}
                 <PageIconView icon={item.icon} className="mr-1" />
                 {item.label}

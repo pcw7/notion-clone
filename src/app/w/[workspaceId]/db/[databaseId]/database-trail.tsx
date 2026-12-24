@@ -35,12 +35,12 @@ export function DatabaseTrailNav({ workspaceId, databaseId, trail }: { workspace
             <Fragment key={`${item.kind}:${item.id}`}>
               {i > 0 && <span aria-hidden>/</span>}
               {item.href === null ? (
-                <span className="text-neutral-400">
+                <span title={item.label} className="max-w-60 truncate text-neutral-400">
                   <PageIconView icon={item.icon} className="mr-1" />
                   {item.label}
                 </span>
               ) : (
-                <Link href={item.href} className="hover:underline underline-offset-4">
+                <Link href={item.href} title={item.label} className="max-w-60 truncate hover:underline underline-offset-4">
                   {item.icon !== null && <PageIconView icon={item.icon} className="mr-1" />}
                   {item.label}
                 </Link>

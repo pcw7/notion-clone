@@ -442,6 +442,8 @@ export async function PageContentBase({
         // 페이지의 모습(PL-1) — 서체 · 작은 글씨는 CSS 가 그린다(`editor.css` 의 `[data-page-font]` · `[data-page-small-text]`). 행은 쓰지 않는다(R5)
         data-page-font={rowPage === null && page.appearance.font !== 'default' ? page.appearance.font : undefined}
         data-page-small-text={rowPage === null && page.appearance.smallText ? '' : undefined}
+        // 제목에서 Enter · ↓ 가 떠올라 **이 안의** 본문에 닿는 상자(HT-1) — 곁들여 보기는 그 창 안의 것이다
+        data-title-body=""
       >
       {/*
         아이콘(8c-1)은 제목 위에 선다 — "아이콘 추가"는 이 머리에 마우스를 올리면 보인다(`group/header`). 간격은 아이콘 칸이 쥔다(디자인-4e —

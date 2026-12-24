@@ -38,18 +38,19 @@ export function PageTrailNav({
         className="flex min-w-0 flex-wrap items-center gap-0.5 text-sm text-[rgb(44,44,43)] dark:text-neutral-200"
       >
         {shown.map((item, i) => (
-          <span key={`${item.kind}:${item.id}`} className="flex items-center gap-1">
+          <span key={`${item.kind}:${item.id}`} className="flex min-w-0 items-center gap-1">
             {i > 0 && <span aria-hidden className="text-neutral-300 dark:text-neutral-600">/</span>}
             {item.href === null ? (
-              <span className="rounded-md px-1.5 py-0.5 text-neutral-400">
+              <span title={item.label} className="max-w-60 truncate rounded-md px-1.5 py-0.5 text-neutral-400">
                 <PageIconView icon={item.icon} className="mr-1" />
                 {item.label}
               </span>
             ) : (
               <Link
                 href={item.href}
+                title={item.label}
                 data-testid={item.kind === 'teamspace' ? 'breadcrumb-teamspace' : undefined}
-                className="rounded-md px-1.5 py-0.5 hover:bg-[rgba(33,27,23,0.05)] dark:hover:bg-white/5"
+                className="max-w-60 truncate rounded-md px-1.5 py-0.5 hover:bg-[rgba(33,27,23,0.05)] dark:hover:bg-white/5"
               >
                 <PageIconView icon={item.icon} className="mr-1" />
                 {item.label}

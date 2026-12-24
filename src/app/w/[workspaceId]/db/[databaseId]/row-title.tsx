@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { textRun } from '@/lib/contracts/rich-text'
+import { TitleField } from '../../[pageId]/title-field'
 import { updateCell } from './table-api'
 
 export function RowTitle({
@@ -48,7 +49,7 @@ export function RowTitle({
 
   if (!canEdit || titlePropertyId === null) {
     return (
-      <h1 className="text-3xl font-bold tracking-tight" data-testid={testId}>
+      <h1 className="text-3xl font-bold tracking-tight wrap-anywhere" data-testid={testId}>
         {initialTitle || <span className="text-neutral-300 dark:text-neutral-700">제목 없음</span>}
       </h1>
     )
@@ -56,7 +57,7 @@ export function RowTitle({
 
   async function save() {
     const next = title.replace(/\s+/g, ' ').trim()
-    if (next === saved.current) return
+    if (title === saved.current || next === saved.current) return
     setError(null)
     // 빈 제목은 **빈 rich text** 다(`[textRun('')]` 이 아니다) — 런 하나에 빈 글자를 담으면 계약 검증이 거부한다.
     const result = await updateCell(workspaceId, rowId, titlePropertyId as string, {
@@ -74,27 +75,15 @@ export function RowTitle({
 
   return (
     <div>
-      <input
+      <TitleField
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={setTitle}
         onBlur={() => void save()}
-        onKeyDown={(e) => {
-          // IME 조합 중 Enter 는 조합 확정이다. 가로채면 마지막 글자가 사라진다.
-          if (e.nativeEvent.isComposing) return
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            e.currentTarget.blur()
-          }
-          if (e.key === 'Escape') {
-            setTitle(saved.current)
-            e.currentTarget.blur()
-          }
-        }}
-        placeholder="제목 없음"
+        onEscape={() => setTitle(saved.current)}
         maxLength={200}
-        aria-label={label}
-        data-testid={testId}
-        className="w-full bg-transparent text-3xl font-bold tracking-tight outline-none placeholder:text-neutral-300 dark:placeholder:text-neutral-700"
+        label={label}
+        testId={testId}
+        typography="text-3xl font-bold tracking-tight"
       />
       {error && (
         <p role="alert" data-testid={`${testId}-error`} className="mt-1 text-sm text-red-600">

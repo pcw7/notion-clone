@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { TitleField } from './title-field'
+
 /**
  * 페이지 제목 편집.
  *
  * **아직 Tiptap 이 아니다.** 제목도 rich text 이지만(정본: `properties.title` 은
- * RichText[]) MVP 의 제목에 서식을 넣는 UI 는 없다. 그래서 평문 input 으로 두고
+ * RichText[]) MVP 의 제목에 서식을 넣는 UI 는 없다. 그래서 평문 칸(`title-field.tsx`)으로 두고
  * 서버에서 `titleFromPlainText()` 로 감싼다 — 저장 포맷은 처음부터 RichText[] 다.
  * 나중에 제목에 서식이 필요해지면 화면만 바꾸면 되고 데이터는 그대로다.
  *
@@ -46,7 +48,8 @@ export function PageTitle({
 
   async function save() {
     const next = title.trim()
-    if (readOnly || next === saved.current) return
+    // 고치지 않았으면 보내지 않는다 — 저장된 제목에 줄바꿈 · 앞뒤 빈칸이 있어도 열었다 떠난 것만으로 PATCH 가 나가지 않게(HT-1)
+    if (readOnly || title === saved.current || next === saved.current) return
     setError(null)
     try {
       const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}`, {
@@ -70,29 +73,16 @@ export function PageTitle({
 
   return (
     <div>
-      <input
+      <TitleField
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => {
-          // IME 조합 중 Enter 는 IME 가 먼저 소비해야 한다 — 조합 확정 전에
-          // 우리가 가로채면 한글 마지막 글자가 사라진다(F-01-19 · F-12-01).
-          if (e.nativeEvent.isComposing) return
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            e.currentTarget.blur()
-          }
-          if (e.key === 'Escape') {
-            setTitle(saved.current)
-            e.currentTarget.blur()
-          }
-        }}
-        placeholder="제목 없음"
+        onChange={setTitle}
+        onBlur={() => void save()}
+        onEscape={() => setTitle(saved.current)}
         readOnly={readOnly}
         maxLength={2000}
-        aria-label="페이지 제목"
+        label="페이지 제목"
         // 제목 — 디자인-1(노션 실측: 40px · 700 · 줄 높이 1.2 · 글자 간격 없음)
-        className="w-full bg-transparent text-[40px] leading-[1.2] font-bold outline-none placeholder:text-neutral-300 dark:placeholder:text-neutral-700"
+        typography="text-[40px] leading-[1.2] font-bold"
       />
       {error && (
         <p role="alert" className="mt-1 text-sm text-red-600">
