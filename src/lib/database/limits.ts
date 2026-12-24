@@ -24,3 +24,9 @@ export const MAX_PINNED_PROPERTIES = 15
 export const MAX_BULK_ROWS = 200
 /** 복제는 행마다 본문 · 셀 · 연결을 새로 써서 더 무겁다 — 속성 10개짜리 행 200개면 한 트랜잭션이 10초를 넘겨 상한을 낮췄다(잰 값은 정본 [보강 MR-1]). */
 export const MAX_BULK_DUPLICATE_ROWS = 100
+
+/** 표에 한 번에 붙여넣는 행(새 행 포함) · 칸의 상한(CB-1) — 긴 트랜잭션은 변경 신호의 기준점을 붙잡는다. 잰 값은 정본 [보강 CB-1]. */
+export const MAX_PASTE_ROWS = 200
+export const MAX_PASTE_CELLS = 2000
+/** 붙여넣기 한 번이 새로 만드는 옵션의 상한 — 넘는 이름은 읽지 못한 값이 된다. */
+export const MAX_PASTE_NEW_OPTIONS = 100
