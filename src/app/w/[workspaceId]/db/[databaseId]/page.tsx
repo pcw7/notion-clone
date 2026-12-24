@@ -88,6 +88,7 @@ import { DashboardView, WidgetUnavailable } from './dashboard-view'
 import { normalizeSearch } from '@/lib/database/search'
 import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 import { usesRelativeDate } from '@/lib/database/relative-date'
+import { ViewerTodayProvider } from './viewer-today-value'
 import { ViewerTodaySync } from './viewer-today-sync'
 import { SearchTermProvider } from './search-term'
 import { RenderedChangeCursor } from './use-table-changes'
@@ -296,6 +297,8 @@ export default async function DatabasePage({
     <RenderedChangeCursor cursor={renderedCursor}>
     {/* 맞은 글자 강조(V-3) — 지금의 검색어를 칸 · 카드 제목에 내려 준다 */}
     <SearchTermProvider term={search}>
+    {/* 날짜 칸의 상대 표기(DF-1) — 서버 렌더와 첫 화면이 같은 오늘 */}
+    <ViewerTodayProvider today={viewerToday}>
     <main className="flex min-h-screen min-w-0 flex-col gap-6 px-10 py-12">
       {/* 탭 제목(10d-7b) — 그 데이터베이스의 이름(피크로 연 행이 있어도 그대로) */}
       {/* 탭 아이콘(IC-1) — 그 데이터베이스의 아이콘(피크로 연 행의 아이콘은 쓰지 않는다 — 제목과 같다). 둘 다 경로의 지금 칸을 따라간다(ST-7) */}
@@ -408,6 +411,7 @@ export default async function DatabasePage({
 
       {content}
     </main>
+    </ViewerTodayProvider>
     </SearchTermProvider>
     </RenderedChangeCursor>
   )

@@ -149,6 +149,15 @@ export async function convertPropertyIn(
     `UPDATE property SET type = $3::property_type, config = '{}'::jsonb, updated_at = now() WHERE id = $1 AND data_source_id = $2`,
     [propertyId, dataSourceId, to],
   )
+  // ── 날짜 표시 형식(DF-1 · 04 F-04-12 "타입 전용 설정 무효화") — 날짜에서 나가면 모든 뷰의 형식을 비운다. 그 data source 의 뷰만 본다(PK) ──
+  if (from === 'date') {
+    await tx.query(
+      `UPDATE view_property SET date_format = NULL, time_format = NULL
+        WHERE view_id IN (SELECT id FROM view WHERE data_source_id = $2) AND property_id = $1
+          AND (date_format IS NOT NULL OR time_format IS NOT NULL)`,
+      [propertyId, dataSourceId],
+    )
+  }
   // ── 상태의 그룹(정본 ⑧ · 10n-24) — 타입을 바꾼 **뒤에** 한다: 그룹은 status 에만 생기고(SG4) status 옵션은 그룹이 있어야 한다(SG3) ──
   const groupIds = new Map<StatusGroupKind, string>()
   if (to === 'status') {

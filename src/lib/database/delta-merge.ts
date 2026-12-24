@@ -482,6 +482,9 @@ export function strongerSync(a: SyncMode, b: SyncMode): SyncMode {
  * 다시 읽은 첫 페이지의 컬럼을 화면의 것과 견준 결과 — 다르면 "다른 곳에서 컬럼이 바뀌었다" 로 보고 화면을 새로 세운다(다시 마운트 —
  * 편집 칸 · 초안 · 진행 중인 추가가 사라진다). 모양(`server` · `atStart` · `now`)은 부르는 쪽이 한 함수로 만든 문자열이다.
  *
+ *   reread   이 화면이 컬럼을 바꾸는 중이거나 읽는 사이 바꿨다(`mine`) — 아래와 같은 까닭으로 버리고, 바꾸기가 끝난 뒤 다시 읽는다. 모양을
+ *            견주기 전에 본다: 만들기의 답과 그것이 실린 이 읽기의 답이 같은 순간에 오면 `now` 는 아직 옛 렌더의 것이라 내 것이 남의
+ *            변경으로 보인다(표가 새로 서며 고른 칸 · 포커스가 사라졌다)
  *   same     서버의 것이 **지금** 화면의 것과 같다(또는 응답이 컬럼을 싣지 않았다 — `server` null) — 행을 맞춘다
  *   reread   읽는 사이 이 화면의 컬럼이 바뀌었다(내가 속성을 더했다 · 고쳤다) — 서버의 것이 그 앞인지 뒤인지 가를 수 없다. 버리고 다시 읽는다
  *            (⑪ 의 "묻는 사이 이 화면에서 고쳤으면 버린다" 와 같다)
@@ -499,10 +502,33 @@ export function columnsVerdict(input: {
   readonly atStart: string
   /** 첫 페이지가 온 지금 화면의 컬럼 모양. */
   readonly now: string
-  /** 편집 · 추가 · 더 보기 중이다 — 새로 서면 그것이 사라진다. */
+  /** 이 화면이 컬럼 · 옵션을 바꾸는 중이거나, 읽기를 시작한 뒤 바꿨다. */
+  readonly mine: boolean
+  /** 편집 중이다 — 새로 서면 그것이 사라진다. */
   readonly holding: boolean
 }): ColumnsVerdict {
+  if (input.server !== null && input.mine) return 'reread'
   if (input.server === null || input.server === input.now) return 'same'
   if (input.now !== input.atStart) return 'reread'
   return input.holding ? 'defer' : 'rebuild'
+}
+
+/** 옵션을 드는 열 — 표의 `ViewColumn` 중 여기서 보는 것만. */
+type OptionColumn = { readonly propertyId: string; readonly options: readonly object[]; readonly defaultOptionId?: string | null }
+
+/**
+ * 화면이 든 열에 서버의 옵션(목록 · 차례 · 이름 · 색 · 기본값)을 옮긴다 — 달라진 것이 없으면 같은 배열. 옵션은 행의 모양을 바꾸지 않으므로
+ * 표를 새로 세우지 않는다: 새로 세우는 기준(`contentKey`)에도 없어, 남이 만든 옵션이 든 칸은 다시 열 때까지 빈칸으로 보였다.
+ */
+export function withServerOptions<T extends OptionColumn>(current: T[], server: readonly T[]): T[] {
+  const look = (c: OptionColumn) => JSON.stringify([c.options, c.defaultOptionId ?? null])
+  const byId = new Map(server.map((c) => [c.propertyId, c]))
+  let changed = false
+  const next = current.map((column) => {
+    const from = byId.get(column.propertyId)
+    if (from === undefined || look(from) === look(column)) return column
+    changed = true
+    return { ...column, options: from.options, defaultOptionId: from.defaultOptionId }
+  })
+  return changed ? next : current
 }

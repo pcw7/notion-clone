@@ -20,6 +20,7 @@ import {
   afterDelta,
   afterFullRead,
   columnsVerdict,
+  withServerOptions,
   createSyncLedger,
   crossedAbove,
   deltaFallback,
@@ -438,19 +439,40 @@ describe('⑨ 컬럼이 바뀐 다시 세우기 (W8-b 고침 · 정본 ⑫)', ()
 
   test('★ 지금 화면의 컬럼과 같으면 그대로 맞춘다 — 맞추기를 청한 뒤 내가 더한 속성은 남의 변경이 아니다(W8-b)', () => {
     // 신호를 받을 때는 둘이었고 델타를 묻는 사이 셋째를 더했다 — 읽기를 시작할 때 이미 셋 · 서버도 셋
-    assert.equal(columnsVerdict({ server: three, atStart: three, now: three, holding: false }), 'same')
-    assert.equal(columnsVerdict({ server: three, atStart: two, now: three, holding: false }), 'same', '읽는 사이 더한 것이 서버에도 있다')
-    assert.equal(columnsVerdict({ server: null, atStart: two, now: three, holding: false }), 'same', '응답이 컬럼을 싣지 않았다')
+    assert.equal(columnsVerdict({ server: three, atStart: three, now: three, mine: false, holding: false }), 'same')
+    assert.equal(columnsVerdict({ server: three, atStart: two, now: three, mine: false, holding: false }), 'same', '읽는 사이 더한 것이 서버에도 있다')
+    assert.equal(columnsVerdict({ server: null, atStart: two, now: three, mine: false, holding: false }), 'same', '응답이 컬럼을 싣지 않았다')
   })
 
   test('★ 다른 곳에서 바뀌었으면 새로 세운다 · 편집 · 추가 · 더 보기 중이면 미룬다', () => {
-    assert.equal(columnsVerdict({ server: three, atStart: two, now: two, holding: false }), 'rebuild')
-    assert.equal(columnsVerdict({ server: three, atStart: two, now: two, holding: true }), 'defer', '새로 서면 새 행의 편집 칸 · 진행 중인 추가가 사라진다')
+    assert.equal(columnsVerdict({ server: three, atStart: two, now: two, mine: false, holding: false }), 'rebuild')
+    assert.equal(columnsVerdict({ server: three, atStart: two, now: two, mine: false, holding: true }), 'defer', '새로 서면 새 행의 편집 칸 · 진행 중인 추가가 사라진다')
   })
 
   test('읽는 사이 이 화면의 컬럼이 바뀌었고 서버의 것과 다르면 판정하지 않고 다시 읽는다', () => {
     // 서버가 내 속성을 넣기 전에 읽었는데 응답보다 내 속성이 먼저 화면에 붙었다 — 남의 변경이 아니다
-    assert.equal(columnsVerdict({ server: two, atStart: two, now: three, holding: false }), 'reread')
-    assert.equal(columnsVerdict({ server: two, atStart: two, now: three, holding: true }), 'reread')
+    assert.equal(columnsVerdict({ server: two, atStart: two, now: three, mine: false, holding: false }), 'reread')
+    assert.equal(columnsVerdict({ server: two, atStart: two, now: three, mine: false, holding: true }), 'reread')
+  })
+
+  test('★ 이 화면이 컬럼을 바꾸는 중이거나 읽는 사이 바꿨으면 모양을 견주지 않고 다시 읽는다 — 화면의 것이 아직 옛 렌더여도', () => {
+    // 만들기의 답과 이 읽기의 답이 같은 순간에 왔다 — `now` 는 내 것이 들기 전의 렌더다. 남의 변경으로 보면 표가 새로 선다
+    assert.equal(columnsVerdict({ server: three, atStart: two, now: two, mine: true, holding: false }), 'reread')
+    assert.equal(columnsVerdict({ server: three, atStart: two, now: two, mine: true, holding: true }), 'reread')
+    assert.equal(columnsVerdict({ server: two, atStart: two, now: two, mine: true, holding: false }), 'reread', '같아 보여도 내 옵션이 들기 전의 서버 것일 수 있다')
+    assert.equal(columnsVerdict({ server: null, atStart: two, now: two, mine: true, holding: false }), 'same', '응답이 컬럼을 싣지 않았다')
+  })
+
+  test('★ 옵션은 제자리에서 옮긴다 — 목록 · 이름 · 색 · 차례 · 기본값 · 달라진 것이 없으면 같은 배열', () => {
+    type Column = { propertyId: string; name: string; options: { id: string; name: string; color: string }[]; defaultOptionId?: string | null }
+    const red = { id: 'r', name: '빨강', color: 'red' }
+    const blue = { id: 'b', name: '파랑', color: 'blue' }
+    const here: Column[] = [{ propertyId: 'p', name: '단계', options: [red] }, { propertyId: 'q', name: '제목', options: [] }]
+    assert.equal(withServerOptions(here, [{ propertyId: 'p', name: '단계', options: [{ ...red }] }]), here)
+    const added = withServerOptions(here, [{ propertyId: 'p', name: '남이 고친 이름', options: [blue, red], defaultOptionId: 'b' }])
+    assert.deepEqual(added[0], { propertyId: 'p', name: '단계', options: [blue, red], defaultOptionId: 'b' }, '옵션과 기본값만 옮긴다')
+    assert.equal(added[1], here[1], '다른 열은 그대로다')
+    assert.deepEqual(withServerOptions(here, [{ propertyId: 'p', name: '단계', options: [] }])[0]?.options, [], '지운 옵션은 빠진다')
+    assert.equal(withServerOptions(here, []), here, '서버에 없는 열은 건드리지 않는다')
   })
 })

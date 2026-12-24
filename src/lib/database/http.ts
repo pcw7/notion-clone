@@ -239,6 +239,7 @@ export function viewFailureStatus(reason: ViewFailure): number {
     case 'group_required':
     case 'invalid_template':
     case 'invalid_calculation':
+    case 'invalid_date_format':
     case 'invalid_layout':
     case 'date_required':
     case 'invalid_position':

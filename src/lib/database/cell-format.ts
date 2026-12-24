@@ -113,7 +113,7 @@ export { LEFT_USER }
 
 const DATE_PARTS = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/
 
-/** `2026-09-13` → `2026년 9월 13일`. 시각이 적혀 있으면 붙인다. 범위는 `→` 로 잇는다. */
+/** `2026-09-13` → `2026년 9월 13일`. 시각이 적혀 있으면 붙인다. 범위는 `→` 로 잇는다. 뷰가 고른 형식은 `date-format.ts`(DF-1). */
 export function formatDate(date: DateValue): string {
   const one = (raw: string): string => {
     const m = DATE_PARTS.exec(raw)
@@ -124,22 +124,28 @@ export function formatDate(date: DateValue): string {
   return date.end ? `${one(date.start)} → ${one(date.end)}` : one(date.start)
 }
 
-/**
- * 만든 · 마지막 편집 시각의 글(PT-3) — 날짜 칸의 시각 있는 모양(`2026년 9월 13일 15:21`)과 같고 상대 시각은 쓰지 않는다. 순간(ISO)을 보는
- * 사람의 시간대의 달력으로 푼다. 읽을 수 없는 값이면 빈 글.
- */
-export function formatAutoMetaTime(iso: string, timeZone = 'UTC'): string {
+/** 순간(ISO)을 그 시간대의 벽시계(`YYYY-MM-DDTHH:MM`)로. 읽을 수 없으면 null · 모르는 시간대는 UTC. */
+export function wallClockOf(iso: string, timeZone: string): string | null {
   const at = new Date(iso)
-  if (Number.isNaN(at.getTime())) return ''
+  if (Number.isNaN(at.getTime())) return null
   let parts: Intl.DateTimeFormatPart[]
   try {
     parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at)
   } catch {
-    return formatAutoMetaTime(iso, 'UTC')
+    return wallClockOf(iso, 'UTC')
   }
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? ''
   const hour = get('hour') === '24' ? '00' : get('hour')
-  return `${Number(get('year'))}년 ${Number(get('month'))}월 ${Number(get('day'))}일 ${hour}:${get('minute')}`
+  return `${get('year').padStart(4, '0')}-${get('month').padStart(2, '0')}-${get('day').padStart(2, '0')}T${hour}:${get('minute')}`
+}
+
+/**
+ * 만든 · 마지막 편집 시각의 글(PT-3) — 날짜 칸의 시각 있는 모양(`2026년 9월 13일 15:21`)과 같고 상대 시각은 쓰지 않는다. 순간(ISO)을 보는
+ * 사람의 시간대의 달력으로 푼다. 읽을 수 없는 값이면 빈 글. 뷰가 고른 형식은 `date-text.tsx`(DF-1).
+ */
+export function formatAutoMetaTime(iso: string, timeZone = 'UTC'): string {
+  const start = wallClockOf(iso, timeZone)
+  return start === null ? '' : formatDate({ start })
 }
 
 /** 만든 · 마지막 편집 사람의 글 — 이름표 하나. 사람이 없으면(익명 폼으로 만든 행) 빈 글. */

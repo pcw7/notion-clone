@@ -15,9 +15,7 @@
 
 import { useState } from 'react'
 
-import { ownWrites } from '@/lib/database/remote-cells'
 import type { ButtonTone } from './button-messages'
-import * as api from './table-api'
 
 const TONE: Record<ButtonTone, string> = {
   ok: 'text-emerald-700 dark:text-emerald-400',
@@ -45,18 +43,9 @@ export function ButtonCell({
     if (busy) return
     setBusy(true)
     setResult(null)
-    // 이 탭이 바꾼 행이다 — 돌아온 델타가 그 칸들을 "남이 바꿨다"고 칠하지 않게(RT-4 · 보내기 전과 답을 받은 뒤)
-    ownWrites.note(rowId)
-    const pressed = await api.pressButton(workspaceId, rowId, propertyId)
-    ownWrites.note(rowId)
-    // 결과 문구는 누른 뒤에야 필요하다 — 처음 화면에 문구 모듈을 싣지 않는다(BD-5). 답이 온 뒤라 청크를 기다려도 보이는 차례가 같다.
-    const messages = await import('./button-messages').catch(() => null)
-    if (messages === null) {
-      setBusy(false)
-      return
-    }
-    const { buttonRunMessage } = messages
-    setResult(pressed.ok ? buttonRunMessage(pressed.run) : buttonRunMessage(null, pressed.error))
+    // 누르는 일과 결과 문구는 누를 때 받는다 — 처음 화면에 싣지 않는다(BD-5). 못 받으면(연결이 끊겼다) 누르지 않은 것이다
+    const loaded = await import('./button-press').catch(() => null)
+    setResult(loaded === null ? { text: '연결에 실패해 누르지 못했습니다.', tone: 'error' } : await loaded.pressRowButton(workspaceId, rowId, propertyId))
     setBusy(false)
   }
 

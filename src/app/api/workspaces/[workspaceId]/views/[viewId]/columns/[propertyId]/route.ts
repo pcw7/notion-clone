@@ -31,18 +31,23 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     wrap?: unknown
     /** 열 집계 함수(2d-1). `null` 이면 지운다. 고를 수 있는지는 라이브러리가 본다. */
     calculation?: unknown
+    /** 날짜 · 시간 표시 형식(DF-1). `null` 이면 기본. 이름 · 열의 타입은 라이브러리가 본다. */
+    dateFormat?: unknown
+    timeFormat?: unknown
     /** `null` 이면 맨 뒤로. 키가 없으면 순서를 건드리지 않는다. */
     beforeId?: unknown
   }
 
   // 표시 설정을 먼저 적용한다. 순서만 보낸 요청에서는 건너뛴다.
-  const hasDisplay = 'visible' in body || 'width' in body || 'wrap' in body || 'calculation' in body
+  const hasDisplay = 'visible' in body || 'width' in body || 'wrap' in body || 'calculation' in body || 'dateFormat' in body || 'timeFormat' in body
   let result = hasDisplay
     ? await setViewColumn(session.ctx, viewId, propertyId, {
         ...(typeof body.visible === 'boolean' ? { visible: body.visible } : {}),
         ...('width' in body ? { width: body.width as number | null } : {}),
         ...(typeof body.wrap === 'boolean' ? { wrap: body.wrap } : {}),
         ...('calculation' in body ? { calculation: body.calculation } : {}),
+        ...('dateFormat' in body ? { dateFormat: body.dateFormat } : {}),
+        ...('timeFormat' in body ? { timeFormat: body.timeFormat } : {}),
       })
     : null
 

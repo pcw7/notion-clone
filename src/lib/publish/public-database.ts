@@ -48,6 +48,7 @@ import { readChartLayout, type ChartKind, type ChartLook } from '../database/cha
 import { MAX_MAP_PINS, readMapLayout, resolveMapBy, selectPins } from '../database/map.ts'
 import { bucketKeySql, readDataBucket, type DataBucket, type StoredBucketKeys } from '../database/group-bucket.ts'
 import { isNumberFormat, type NumberFormat } from '../database/number-format.ts'
+import { dateLookOf, hasDateLook, type DateFormat, type TimeFormat } from '../database/date-format.ts'
 import { sharedViewSql } from '../database/view-owner.ts'
 import type { PublicTarget } from './public-access.ts'
 import { boardKeyOf, bucketHeadsOf, isBoardGroupType, isBucketGroupType, type BoardSpec } from './public-board.ts'
@@ -86,6 +87,9 @@ export type PublicColumn = {
   readonly prefix: string | null
   /** 숫자 표시 형식(NF-1) — `number` 면 없다(전과 같이 천 단위 쉼표로 그린다). */
   readonly numberFormat?: NumberFormat
+  /** 공개한 그 뷰의 날짜 표시 형식(DF-1) — 고르지 않았으면 없다(전과 같이 `YYYY-MM-DD`). */
+  readonly dateFormat?: DateFormat
+  readonly timeFormat?: TimeFormat
 }
 
 /**
@@ -204,7 +208,7 @@ export type PublicRowProperties = {
 const PUBLIC_SET: ReadonlySet<string> = new Set(PUBLIC_CELL_TYPES)
 const isPublicType = (type: string): type is PublicCellType => PUBLIC_SET.has(type)
 
-type ColumnRow = { property_id: string; name: string; type: string; unique_id_prefix: string | null; number_format: string | null }
+type ColumnRow = { property_id: string; name: string; type: string; unique_id_prefix: string | null; number_format: string | null; date_format?: string | null; time_format?: string | null }
 
 /**
  * 데이터베이스를 여는 공개 화면의 표 — 게시 루트인 데이터베이스(6a-2c-2) · 게시된 페이지 안의 인라인 데이터베이스(I-4b). 연 것이
@@ -261,7 +265,8 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
   const columns = await publicColumns(
     tx,
     await tx.query<ColumnRow>(
-      `SELECT vp.property_id, p.name, p.type::text AS type, ds.unique_id_prefix, p.config ->> 'format' AS number_format
+      `SELECT vp.property_id, p.name, p.type::text AS type, ds.unique_id_prefix, p.config ->> 'format' AS number_format,
+              vp.date_format, vp.time_format
          FROM view_property vp
          JOIN property p ON p.id = vp.property_id
          JOIN data_source ds ON ds.id = p.data_source_id
@@ -763,6 +768,8 @@ async function publicColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<Public
     options: options.filter((o) => o.property_id === r.property_id).map((o) => ({ id: o.id, name: o.name, color: o.color })),
     prefix: r.type === 'unique_id' ? r.unique_id_prefix : null,
     ...(r.type === 'number' && isNumberFormat(r.number_format) && r.number_format !== 'number' ? { numberFormat: r.number_format } : {}),
+    // 행 페이지의 열(속성 목록)에는 뷰의 값이 없다
+    ...(hasDateLook(r.type) ? dateLookOf(r.date_format, r.time_format) : {}),
   }))
 }
 

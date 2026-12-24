@@ -72,12 +72,14 @@ import {
   setColumnVisible,
   setDependencies,
   setNumberFormat,
+  setColumnDateLook,
   setPersonalView,
   updateView,
   type ApiResult,
 } from './table-api'
-import { NumberFormatPickerLazy } from './editors-lazy'
+import { DateFormatPickerLazy, NumberFormatPickerLazy } from './editors-lazy'
 import type { NumberFormat } from '@/lib/database/number-format'
+import { hasDateLook, type DateLook } from '@/lib/database/date-look'
 import { TYPE_ICON, type PeopleNames } from './cell-view'
 import { BucketControls, FIELD, Popover, SubGroupDetail } from './group-controls'
 import { PeopleValue } from './people-value'
@@ -436,6 +438,7 @@ export function ViewToolbar({
             canEditStructure={canEditStructure}
             onToggle={(propertyId, visible) => run(() => setColumnVisible(workspaceId, viewId, propertyId, visible))}
             onNumberFormat={(propertyId, format) => run(() => setNumberFormat(workspaceId, dataSourceId, propertyId, format))}
+            onDateLook={(propertyId, look) => run(() => setColumnDateLook(workspaceId, viewId, propertyId, look))}
             onSubItems={(on) => run(() => (on ? enableSubItems : disableSubItems)(workspaceId, dataSourceId))}
             filterScope={subItemFilterScope}
             onFilterScope={(scope) => run(() => updateView(workspaceId, viewId, { subItemFilterScope: scope }))}
@@ -1413,6 +1416,7 @@ function PropertiesPanel({
   canEditStructure,
   onToggle,
   onNumberFormat,
+  onDateLook,
   onSubItems,
   filterScope,
   onFilterScope,
@@ -1433,6 +1437,8 @@ function PropertiesPanel({
   onToggle: (propertyId: string, visible: boolean) => Promise<boolean>
   /** 숫자 속성의 표시 형식(NF-1) — 표 머리가 없는 보드 · 갤러리에서도 고른다. 표의 구조를 고칠 수 있을 때만 선다. */
   onNumberFormat: (propertyId: string, format: NumberFormat) => Promise<boolean>
+  /** 날짜 · 만든 · 고친 시각의 표시 형식(DF-1) — 이 뷰의 설정이라 보이기와 같은 권한이다. */
+  onDateLook: (propertyId: string, look: DateLook) => Promise<boolean>
   /** 하위 항목 켜기 · 끄기(2b-2). 끄면 짝은 일반 relation 으로 남는다(연결은 그대로). */
   onSubItems: (on: boolean) => Promise<boolean>
   /** 하위 항목의 표시 범위(P-2) — 하위 항목을 펴는 표 · 목록에만 온다. 없으면 고르개를 세우지 않는다. */
@@ -1449,7 +1455,7 @@ function PropertiesPanel({
 }) {
   const subItemsOn = subItemPairOf(columns) !== null
   const dependenciesOn = columns.some((c) => c.type === 'relation' && c.relation.dependencies === 'blocked_by')
-  // 고르개를 펼친 숫자 속성(NF-1)
+  // 고르개를 펼친 숫자 · 날짜 속성(NF-1 · DF-1)
   const [formatting, setFormatting] = useState<string | null>(null)
   return (
     <Popover label="속성" testId="db-properties-panel" onClose={onClose}>
@@ -1495,6 +1501,23 @@ function PropertiesPanel({
                     }}
                   />
                 )}
+              </>
+            )}
+            {hasDateLook(column.type) && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={formatting === column.propertyId}
+                  aria-label={`${column.name} 날짜 형식`}
+                  data-testid="db-property-date-format"
+                  data-property-id={column.propertyId}
+                  onClick={() => setFormatting((now) => (now === column.propertyId ? null : column.propertyId))}
+                  className="ml-12 rounded px-1 text-sm text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  날짜 형식 ▾
+                </button>
+                {/* 골라도 접지 않는다 — 날짜 · 시간 형식을 이어 고른다 */}
+                {formatting === column.propertyId && <DateFormatPickerLazy value={column} busy={busy} onPick={(look) => void onDateLook(column.propertyId, look)} />}
               </>
             )}
           </li>
