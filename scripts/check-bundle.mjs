@@ -6,13 +6,15 @@
  * 그 경로의 레이아웃 · 페이지의 진입 청크(`page_client-reference-manifest.js` 의 `entryJSFiles`). 크기는 파일마다 gzip 한 것의 합(서버가
  * 압축해 보낸다). 지연 로드(`import()`)는 세지 않는다 — 그쪽으로 옮기는 것이 이 예산이 바라는 일이다.
  * 예산은 `src/lib/perf/bundle-budget.ts` — 올리는 것은 커밋으로 보이는 결정이다(왜 커졌는지 적고 올린다).
+ *
+ * 화면 코드가 Node 의 `Buffer` 를 쓰는지도 본다(BD-6 · 지연 청크까지 전부) — 브라우저 묶음의 `buffer` 는 빈 모듈이라 부르면 던진다.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import vm from 'node:vm'
 import { gzipSync } from 'node:zlib'
 
-const { initialFiles, judge } = await import('../src/lib/perf/bundle-budget.ts')
+const { bufferUses, initialFiles, judge } = await import('../src/lib/perf/bundle-budget.ts')
 
 const NEXT = join(import.meta.dirname, '..', '.next')
 const BUILD_MANIFEST = join(NEXT, 'build-manifest.json')
@@ -58,6 +60,14 @@ const verdicts = judge(measured).sort((a, b) => b.gzipBytes / (b.maxKB * 1024) -
 console.log('처음 받는 JS(gzip) / 예산 — 경로')
 for (const v of verdicts) {
   console.log(`${v.over ? '✗' : ' '} ${kb(v.gzipBytes).padStart(7)}KB / ${String(v.maxKB).padStart(3)}KB  (${String(v.files).padStart(2)}개 · 원본 ${kb(v.rawBytes)}KB)  ${v.route}`)
+}
+const CHUNKS = join(NEXT, 'static', 'chunks')
+const stray = readdirSync(CHUNKS, { recursive: true, encoding: 'utf8' })
+  .filter((f) => f.endsWith('.js'))
+  .flatMap((f) => bufferUses(readFileSync(join(CHUNKS, f), 'utf8')).map((use) => `  ${f} … ${use}`))
+if (stray.length > 0) {
+  console.error(`\n화면 코드에 Node 의 Buffer 가 있다 ${stray.length}곳 — \`atob\` · \`btoa\` · \`TextEncoder\` 를 쓴다(\`src/lib/perf/no-buffer.ts\` 의 머리말)\n${stray.join('\n')}`)
+  process.exit(1)
 }
 const over = verdicts.filter((v) => v.over)
 if (over.length > 0) {

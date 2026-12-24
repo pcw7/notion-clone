@@ -48,6 +48,7 @@ import { blockIdOf } from '../editor/attr-read.ts'
 import { absolutePositionToRelativePosition, initProseMirrorDoc, relativePositionToAbsolutePosition } from 'y-prosemirror'
 import type { Node as PmNode } from '@tiptap/pm/model'
 
+import { decodeBodyState } from '../collab/collab-protocol.ts'
 import { collabSchema } from '../collab/collab-schema.ts'
 import { BODY_FRAGMENT } from '../collab/ydoc.ts'
 
@@ -140,7 +141,11 @@ export function textRangeAnchor(ydoc: Y.Doc, blockId: string, start: number, end
   }
 }
 
-const encode = (relative: unknown): string => Buffer.from(Y.encodeRelativePosition(relative as never)).toString('base64')
+/**
+ * `Buffer` 를 쓰지 않는다 — 이 모듈은 편집기의 첫 JS 에 들고, 브라우저에는 `Buffer` 가 없어 빌드 검사가 막는다(BD-6 · `perf/no-buffer.ts`).
+ * `btoa` 는 같은 글자를 낸다(이미 저장된 앵커와 섞여도 된다).
+ */
+const encode = (relative: unknown): string => btoa(String.fromCharCode(...Y.encodeRelativePosition(relative as never)))
 
 /**
  * 상대 위치 바이트를 읽는다. 읽히지 않거나 **아무것도 가리키지 않으면** null.
@@ -151,7 +156,7 @@ const encode = (relative: unknown): string => Buffer.from(Y.encodeRelativePositi
 function decode(value: unknown): Y.RelativePosition | null {
   if (typeof value !== 'string' || value === '' || value.length > 512) return null
   try {
-    const relative = Y.decodeRelativePosition(new Uint8Array(Buffer.from(value, 'base64')))
+    const relative = Y.decodeRelativePosition(decodeBodyState(value))
     const parts = relative as unknown as { item: unknown | null; type: unknown | null; tname: unknown | null }
     if (parts.item === null && parts.type === null && parts.tname === null) return null
     return relative
