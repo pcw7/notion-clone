@@ -20,6 +20,7 @@ import {
   type Calculation,
   type CalculationResult,
 } from '@/lib/database/calculations'
+import type { NumberFormat } from '@/lib/database/number-format'
 import { isMvpPropertyType } from '@/lib/database/property-types'
 import { AnchoredLayer } from '../../anchored-layer'
 
@@ -27,9 +28,12 @@ export function CalculationCell({
   type,
   calculation,
   result,
+  numberFormat,
   canEdit,
   onPick,
 }: {
+  /** 숫자 열의 표시 형식(NF-1). */
+  numberFormat?: NumberFormat
   /** 그 열의 타입. 셀 타입이 아니면 계산할 수 없다(빈 칸). */
   type: string
   calculation: Calculation | null
@@ -62,7 +66,7 @@ export function CalculationCell({
         data-testid="db-calc-button"
         aria-haspopup="menu"
         aria-expanded={open}
-        title={shown ? `${CALCULATION_LABEL[calculation]} · ${formatCalculation(result)}` : undefined}
+        title={shown ? `${CALCULATION_LABEL[calculation]} · ${formatCalculation(result, numberFormat)}` : undefined}
         disabled={!canEdit}
         onClick={() => setOpen((v) => !v)}
         className={`w-full truncate rounded px-1 py-0.5 text-right text-xs text-neutral-500 hover:bg-neutral-100 disabled:hover:bg-transparent dark:hover:bg-neutral-800 ${
@@ -73,7 +77,7 @@ export function CalculationCell({
           <>
             <span className="mr-1 text-neutral-400">{CALCULATION_LABEL[calculation]}</span>
             <span data-testid="db-calc-value" className="tabular-nums text-neutral-700 dark:text-neutral-200">
-              {formatCalculation(result)}
+              {formatCalculation(result, numberFormat)}
             </span>
           </>
         ) : (

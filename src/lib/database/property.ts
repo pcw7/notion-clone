@@ -70,6 +70,7 @@ import {
   type SelectOption,
   type StatusGroupKind,
 } from './property-types.ts'
+import { isNumberFormat } from './number-format.ts'
 import { readOptionsOf, toSelectOption } from './options.ts'
 import { addPropertyToViews } from './view.ts'
 import { fillUniqueIds } from './unique-id.ts'
@@ -476,6 +477,7 @@ export async function addPropertyIn(
   if (!isMvpPropertyType(type) && !isAutoMetaType(type) && type !== 'unique_id' && type !== 'button' && type !== 'verification') return fail('unsupported_type')
   // 고유 ID 의 설정은 접두사 하나다(data source 에 저장한다 — 정본 ⑦). config 로 받지 않는다. 버튼의 설정은 automation 의 액션이다.
   if ((type === 'unique_id' || type === 'button' || type === 'verification' || isAutoMetaType(type)) && input.config !== undefined) return fail('invalid_config')
+  if (type === 'number' && input.config !== undefined && !isValidNumberConfig(input.config)) return fail('invalid_config')
   if (type !== 'unique_id' && input.prefix !== undefined) return fail('invalid_config')
   const prefix = input.prefix === undefined ? null : normalizeUniqueIdPrefix(input.prefix)
   if (prefix !== null && !prefix.ok) return fail('invalid_config')
@@ -658,6 +660,11 @@ export type UpdatePropertyInput = {
    * 함께 보내면 `invalid_config`. 라우트가 config 를 통째로 열지 않고 이것만 연다(다른 타입의 config 는 검사하지 않는다).
    */
   readonly defaultOptionId?: unknown
+  /**
+   * 숫자 속성의 표시 형식(NF-1 · 정본 [보강 NF-1]) — `NUMBER_FORMATS` 의 하나. 숫자가 아니거나 모르는 이름이거나 `config` 와 함께 보내면
+   * `invalid_config`. config 를 통째로 열지 않고 이것만 연다(다른 칸은 남는다).
+   */
+  readonly numberFormat?: unknown
   readonly expectedVersion?: string
 }
 
@@ -704,8 +711,8 @@ export async function updatePropertyIn(
   const ds = await lockSchema(tx, ctx, dataSourceId, input.expectedVersion)
   if (isFailure(ds)) return ds
 
-  const target = await tx.queryMaybe<{ type: string }>(
-    `SELECT type FROM property
+  const target = await tx.queryMaybe<{ type: string; config: Record<string, unknown> | null }>(
+    `SELECT type, config FROM property
       WHERE id = $1 AND data_source_id = $2 AND deleted_at IS NULL`,
     [propertyId, dataSourceId],
   )
@@ -726,8 +733,19 @@ export async function updatePropertyIn(
     if (target.type !== 'status' || input.config !== undefined) return fail('invalid_config')
     if (!(await isValidStatusConfig(tx, propertyId, { default_option_id: input.defaultOptionId }))) return fail('invalid_config')
   }
+  // 숫자 표시 형식(NF-1) — 숫자 속성만 · 아는 이름만. config 를 통째로 받는 길에 실린 형식도 같은 검사를 지난다(DB 의 CHECK 0211 이 최종선)
+  if (input.numberFormat !== undefined && (target.type !== 'number' || input.config !== undefined || !isNumberFormat(input.numberFormat))) {
+    return fail('invalid_config')
+  }
+  if (target.type === 'number' && input.config !== undefined && !isValidNumberConfig(input.config)) return fail('invalid_config')
   // status 의 config 는 기본 옵션 하나다(`isValidStatusConfig`) — 통째로 갈아 끼워도 잃는 키가 없다
-  const config = input.defaultOptionId !== undefined ? { default_option_id: input.defaultOptionId } : input.config
+  let config = input.defaultOptionId !== undefined ? { default_option_id: input.defaultOptionId } : input.config
+  if (input.numberFormat !== undefined) {
+    // `number` 는 없는 것과 같다 — 키를 지운다
+    const { format: _previous, ...rest } = target.config ?? {}
+    void _previous
+    config = input.numberFormat === 'number' ? rest : { ...rest, format: input.numberFormat }
+  }
 
   if (name !== undefined) {
     const dup = await tx.queryMaybe<{ one: number }>(
@@ -1477,6 +1495,9 @@ async function seedStatus(tx: Tx, propertyId: string): Promise<void> {
     JSON.stringify({ default_option_id: defaultOptionId }),
   ])
 }
+
+/** 숫자의 config 에 형식이 실리면 아는 이름이어야 한다(NF-1). */
+const isValidNumberConfig = (config: Record<string, unknown>): boolean => !('format' in config) || isNumberFormat(config.format)
 
 /** status 의 config 는 `default_option_id`(이 프로퍼티의 옵션 id 또는 null) 하나다. 모르는 키는 거부한다. */
 async function isValidStatusConfig(tx: Tx, propertyId: string, config: Record<string, unknown>): Promise<boolean> {

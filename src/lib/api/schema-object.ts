@@ -8,7 +8,7 @@
  *
  *   · 선택 · 다중 선택 · 상태 — `options: [{id, name, color}]` · 상태는 `groups: [{id, name, color, option_ids}]`(범주 셋 — 이름 · 색은 범주의
  *     함수다(0023) · 노션의 이름과 색으로 준다)
- *   · 숫자 — `format: 'number'`(앱에 숫자 형식 설정이 없다)
+ *   · 숫자 — `format`(속성의 표시 형식 · 없으면 `'number'` — NF-1)
  *   · 수식 — `expression`(앱의 편집기가 여는 식 — 속성 자리는 지금 이름의 `prop("이름")` · 노션의 내부 표기가 아니다)
  *   · relation — `data_source_id` + 짝이 있으면 `dual_property {synced_property_id, synced_property_name}`, 없으면 `single_property {}`
  *   · rollup — `relation_property_id/name` · `rollup_property_id/name` · `function`(페이지 값의 rollup 과 같은 이름)
@@ -17,6 +17,7 @@
  */
 
 import { readFormulaConfig } from '../database/formula-schema.ts'
+import { readNumberFormat } from '../database/number-format.ts'
 import { displayFormula } from '../formula/formula.ts'
 import { readRelationConfig, type SelectOption, type StatusGroupKind } from '../database/property-types.ts'
 import { readRollupConfig } from '../database/rollup-functions.ts'
@@ -59,7 +60,8 @@ function optionsOut(options: readonly SelectOption[] | undefined) {
 function configOf(p: SchemaProperty, lookups: SchemaLookups): Record<string, unknown> {
   switch (p.type) {
     case 'number':
-      return { format: 'number' }
+      // 표시 형식(NF-1) — 이름은 노션의 것과 같다. 값(페이지 객체)은 원래 수다
+      return { format: readNumberFormat(p.config) }
     case 'select':
     case 'multi_select':
       return { options: optionsOut(p.options) }

@@ -102,6 +102,7 @@ import { canViewOwnerDatabase } from './source-access.ts'
 import type { ValidationIssue } from '../contracts/rich-text.ts'
 import { VIEW_NOTICE_DAYS } from './view-notice-text.ts'
 import { readAutofillConfig, type AutofillSettings } from '../ai/autofill-config.ts'
+import { readNumberFormat, type NumberFormat } from './number-format.ts'
 
 /**
  * 컬럼의 자동 채우기 칸(AF-1 · 언제는 AF-2 · 선택 · 다중 선택 · 숫자 · 날짜는 AF-3) — 그 타입에 맞는 설정이 있으면 고른 것만(켠 사람 · 시각은
@@ -122,6 +123,12 @@ function autofillOf(type: string, config: unknown): { autofill?: AutofillSetting
       ...(kind === 'agent' ? { targets: found.targets ?? [], schedule: found.schedule ?? null, dailyCap: found.dailyCap ?? null } : {}),
     },
   }
+}
+
+/** 숫자 컬럼의 표시 형식(NF-1) — 기본(`number`)이면 싣지 않는다. */
+function numberFormatOf(type: string, config: unknown): { numberFormat?: NumberFormat } {
+  const format = type === 'number' ? readNumberFormat(config) : 'number'
+  return format === 'number' ? {} : { numberFormat: format }
 }
 
 /** MVP 가 만드는 뷰 타입. 정본의 `type` 은 10종이지만 Table 하나로 제품이 성립한다. */
@@ -482,6 +489,8 @@ async function toColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<ViewColumn
       calculation: isCalculation(r.calculation) ? r.calculation : null,
       // status 의 기본 옵션(10n-21) — 고르개의 "기본" 표
       ...(r.type === 'status' ? { defaultOptionId: readStatusDefault(r.config) } : {}),
+      // 숫자 표시 형식(NF-1)
+      ...numberFormatOf(r.type, r.config),
       // AI 자동 채우기(AF-1) — 텍스트 컬럼에 켜져 있을 때만(켠 사람 · 시각은 싣지 않는다)
       ...autofillOf(r.type, r.config),
     }

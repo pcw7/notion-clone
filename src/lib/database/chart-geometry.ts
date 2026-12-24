@@ -11,6 +11,7 @@ import { OPTION_DOT_RGB } from './option-dot.ts'
 import { groupLabel } from './board-drag.ts'
 import { formatCalculation, calculationsFor, GROUPED_CALCULATIONS, numericValueOf, type Calculation, type CalculationResult } from './calculations.ts'
 import type { DateUnit } from './date-group.ts'
+import type { NumberFormat } from './number-format.ts'
 import { isMvpPropertyType, type GroupableType, type OptionColor, type SelectOption, type StatusGroupKind } from './property-types.ts'
 import type { TextMode } from './text-group.ts'
 
@@ -176,6 +177,8 @@ export type SummaryInput = {
   readonly dateUnit: DateUnit | null
   readonly numberSize: number | null
   readonly textMode: TextMode | null
+  /** 숫자 X축의 표시 형식(NF-1) — 구간 이름에만 건다(값은 그대로). */
+  readonly numberFormat?: NumberFormat
   readonly groups: readonly SummaryGroup[]
   /** 값 하나 차트(CH-4)의 값 — 뷰의 모든 행의 계산. */
   readonly total?: CalculationResult
@@ -191,6 +194,7 @@ export type SummarySub = {
   readonly dateUnit: DateUnit | null
   readonly numberSize: number | null
   readonly textMode: TextMode | null
+  readonly numberFormat?: NumberFormat
   readonly groups: readonly { readonly key: string; readonly option: SelectOption | null; readonly statusGroup: StatusGroupKind | null; readonly count: number; readonly hidden: boolean }[]
   readonly cells: Readonly<Record<string, Readonly<Record<string, { readonly count: number; readonly value: CalculationResult | null }>>>>
 }

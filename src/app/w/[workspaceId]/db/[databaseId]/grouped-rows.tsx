@@ -28,6 +28,7 @@ import { useScreenRouter as useRouter } from './screen-router'
 
 import { fillKeyOf, groupLabel, prefillCells } from '@/lib/database/board-drag'
 import { CALCULATION_LABEL, formatCalculation, type Calculation } from '@/lib/database/calculations'
+import type { NumberFormat } from '@/lib/database/number-format'
 import type { Calculations } from '@/lib/database/calculate'
 import type { DeltaGroupHead } from '@/lib/database/delta-merge'
 import { deltaForGroup, groupedDeltaFallback, MAX_GROUP_PAGES } from '@/lib/database/grouped-delta-merge'
@@ -59,7 +60,7 @@ export function GroupedRows({
   property: GroupProperty
   groups: readonly BoardGroupJson[]
   /** 그룹 머리의 계산(보드와 같다) — 없으면 머리는 개수. */
-  calculation: { readonly propertyId: string; readonly propertyName: string; readonly fn: Calculation } | null
+  calculation: { readonly propertyId: string; readonly propertyName: string; readonly fn: Calculation; readonly numberFormat?: NumberFormat } | null
   /** 덩이마다 열 집계(G-2d · ⑨) — 그룹 키 → 그 그룹의 행 전부로 계산한 값. 표 모양만 온다. */
   columnCalculations?: Readonly<Record<string, Calculations>>
   /** 덩이마다 같은 표의 재료 — 행 · 커서 · 그룹 · 신호는 여기서 넣는다. `gallery` 와 둘 중 하나. */
@@ -196,10 +197,10 @@ export function GroupedRows({
               {calculation !== null && group.calculation !== null ? (
                 <span
                   data-testid="db-group-calc"
-                  title={`${calculation.propertyName} · ${CALCULATION_LABEL[calculation.fn]} · ${formatCalculation(group.calculation)}`}
+                  title={`${calculation.propertyName} · ${CALCULATION_LABEL[calculation.fn]} · ${formatCalculation(group.calculation, calculation.numberFormat)}`}
                   className="truncate text-xs font-normal tabular-nums text-neutral-500 dark:text-neutral-400"
                 >
-                  {formatCalculation(group.calculation)}
+                  {formatCalculation(group.calculation, calculation.numberFormat)}
                 </span>
               ) : (
                 <span data-testid="db-group-count" className="text-xs font-normal tabular-nums text-neutral-400">

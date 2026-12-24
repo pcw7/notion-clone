@@ -53,6 +53,7 @@ import {
   type SortKey,
 } from './filter.ts'
 import { LEFT_USER, formatDate } from './cell-format.ts'
+import { formatNumber, type NumberFormat } from './number-format.ts'
 import type { OperatorCatalogEntry } from './operator-catalog.ts'
 import { STATUS_GROUP_LABEL, isStatusGroupKind, type SelectOption } from './property-types.ts'
 
@@ -64,6 +65,8 @@ export type RuleColumn = {
   readonly name: string
   readonly type: FilterableType
   readonly options: readonly SelectOption[]
+  /** 숫자 속성의 표시 형식(NF-1) — 칩의 값 · 퍼센트의 입력칸. */
+  readonly numberFormat?: NumberFormat
 }
 
 // ── 초안 트리 (FG-1) ──────────────────────────────────────────────────
@@ -356,7 +359,7 @@ function valueLabel(value: unknown, operator: string, column: RuleColumn, names:
       // 떠난 사람의 규칙은 남는다 — 그 사람이 든 행만 맞는다(지운 옵션과 같은 태도)
       return typeof value === 'string' && Object.hasOwn(names, value) ? names[value]! : LEFT_USER
     default:
-      return String(value)
+      return column.type === 'number' && typeof value === 'number' ? formatNumber(value, column.numberFormat) : String(value)
   }
 }
 

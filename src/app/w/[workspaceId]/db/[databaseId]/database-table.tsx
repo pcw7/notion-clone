@@ -207,6 +207,8 @@ import { ReminderBell } from './reminder-bell'
 import { AutofillCell } from './autofill-cell'
 import { autofillTitle, canAutofillType } from '@/lib/ai/autofill-config'
 import { useRowReminders } from './use-row-reminders'
+import { PercentHint, percentInputProps } from './percent-hint'
+import type { NumberFormat } from '@/lib/database/number-format'
 import type { DateReminderJson } from '@/lib/database/reminder'
 
 const keyOf = (at: CellPos): string => `${at.row}:${at.col}`
@@ -685,7 +687,7 @@ export function DatabaseTable(props: {
       void saveCell(row.id, column, { type: 'checkbox', checkbox: !(value.type === 'checkbox' && value.checkbox) }, value)
       return
     }
-    setDraft(draftOf(value))
+    setDraft(draftOf(value, column.numberFormat))
     setMode({ kind: 'editing', at })
   }
 
@@ -698,7 +700,7 @@ export function DatabaseTable(props: {
     if (isOptionType(column.type) || column.type === 'checkbox' || column.type === 'people' || column.type === 'multi_select' || column.type === 'files' || column.type === 'place') return true
 
     const previous = valueAt(row, column)
-    const parsed = parseDraft(column.type, draft, previous)
+    const parsed = parseDraft(column.type, draft, previous, column.numberFormat)
     if (!parsed.ok) {
       setError(parsed.message)
       return false
@@ -1611,6 +1613,13 @@ export function DatabaseTable(props: {
           },
         }
       : {}),
+    // 숫자 표시 형식(NF-1) — 숫자 속성에만. 속성의 것이라 모든 뷰에 걸린다. 바꾸면 서버 렌더를 다시 받는다(형식이 다시 마운트 기준에 있다)
+    ...(column.type === 'number'
+      ? {
+          numberFormat: column.numberFormat ?? ('number' as const),
+          onNumberFormat: async (format: NumberFormat) => afterStructure(await api.setNumberFormat(workspaceId, dataSourceId, column.propertyId, format)),
+        }
+      : {}),
     // 접두사는 고유 ID 에만 있다 — 다른 컬럼에는 항목이 서지 않는다(`ColumnMenu` 가 `prefix` 로 가른다).
     ...(column.type === 'unique_id'
       ? {
@@ -1896,6 +1905,8 @@ export function DatabaseTable(props: {
         c.options.map((o) => [o.id, o.name, o.color]),
         // AI 자동 채우기의 설정(AF-1) — 다른 사람이 켜고 바꾼 것도 화면을 새로 세운다
         c.autofill ?? null,
+        // 숫자 표시 형식(NF-1)
+        c.numberFormat ?? null,
       ]),
     )
 
@@ -3060,7 +3071,7 @@ export function DatabaseTable(props: {
                         {column.type === 'title' ? '제목 없음' : column.name}
                       </span>
                     ) : cell.kind === 'cell' ? (
-                      <CellDisplay value={cell.value} options={column.options} names={peopleNames} workspaceId={workspaceId} />
+                      <CellDisplay value={cell.value} options={column.options} names={peopleNames} workspaceId={workspaceId} numberFormat={column.numberFormat} />
                     ) : cell.kind === 'relation' ? (
                       <RelationChips value={cell.value} labels={labels} icons={relationIcons} />
                     ) : cell.kind === 'unique_id' ? (
@@ -3418,19 +3429,23 @@ export function DatabaseTable(props: {
                           />
                         </>
                       ) : isEditing ? (
-                        <input
-                          ref={editorRef}
-                          type={column.type === 'date' ? 'date' : 'text'}
-                          inputMode={column.type === 'number' ? 'decimal' : undefined}
-                          value={draft}
-                          onChange={(e) => setDraft(e.target.value)}
-                          aria-label={`${column.name} 편집`}
-                          data-testid="db-cell-input"
-                          autoComplete="off"
-                          className={`absolute inset-0 h-full w-full bg-white px-2 outline-none dark:bg-neutral-950 ${
-                            column.type === 'number' ? 'text-right tabular-nums' : ''
-                          }`}
-                        />
+                        <>
+                          <input
+                            ref={editorRef}
+                            type={column.type === 'date' ? 'date' : 'text'}
+                            inputMode={column.type === 'number' ? 'decimal' : undefined}
+                            value={draft}
+                            onChange={(e) => setDraft(e.target.value)}
+                            aria-label={`${column.name} 편집`}
+                            data-testid="db-cell-input"
+                            autoComplete="off"
+                            {...percentInputProps(column.numberFormat)}
+                            className={`absolute inset-0 h-full w-full bg-white px-2 outline-none dark:bg-neutral-950 ${
+                              column.type === 'number' ? 'text-right tabular-nums' : ''
+                            }`}
+                          />
+                          {column.numberFormat === 'percent' && <PercentHint />}
+                        </>
                       ) : isList ? (
                         // 칸이 flex 라 안쪽 글자가 줄어들 수 있어야 말줄임이 된다.
                         <div className="min-w-0 flex-1">{display}</div>
@@ -3481,6 +3496,7 @@ export function DatabaseTable(props: {
                       type={column.type}
                       calculation={column.calculation ?? null}
                       result={calculations?.[column.propertyId]}
+                      numberFormat={column.numberFormat}
                       // 열 집계는 뷰의 것이다(`view_property.calculation`) — 그릇의 권한(N-2)
                       canEdit={viewAccess.canEditStructure}
                       onPick={async (calculation) =>

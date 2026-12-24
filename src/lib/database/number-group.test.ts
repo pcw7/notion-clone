@@ -48,6 +48,9 @@ describe('숫자 구간으로 묶기 (B-2)', () => {
   test('④ 머리의 이름', () => {
     assert.equal(numberGroupLabel('20', 10), '20 ~ 30')
     assert.equal(numberGroupLabel('-10', 10), '-10 ~ 0')
+    // 표시 형식(NF-1) — 양 끝에 같은 형식
+    assert.equal(numberGroupLabel('1000', 500, 'won'), '₩1,000 ~ ₩1,500')
+    assert.equal(numberGroupLabel('0.1', 0.1, 'percent'), '10% ~ 20%')
     assert.equal(numberGroupLabel('0.2', 0.1), '0.2 ~ 0.3')
   })
 })

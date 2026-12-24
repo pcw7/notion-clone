@@ -148,6 +148,35 @@ describe('parseDraft — 숫자', () => {
   })
 })
 
+describe('숫자 표시 형식과 입력 (NF-1)', () => {
+  const empty: CellValue = { type: 'number', number: null }
+  const num = (number: number): CellValue => ({ type: 'number', number })
+
+  test('★ 입력칸에는 원래 수 · 퍼센트만 7%', () => {
+    assert.equal(draftOf(num(1200), 'won'), '1200')
+    assert.equal(draftOf(num(0.07), 'percent'), '7%')
+    assert.equal(draftOf(num(0.07), 'number'), '0.07')
+    assert.equal(draftOf(empty, 'percent'), '')
+    // 복사 · 자동 채우기가 쓰는 글은 형식과 무관하다
+    assert.equal(cellText(num(0.07)), '0.07')
+  })
+
+  test('★ 열었다 그대로 Enter 면 값이 그대로다', () => {
+    for (const n of [0.07, 0.145, 1 / 3, 1e-9, 12]) {
+      const previous = num(n)
+      assert.equal(valueOf(parseDraft('number', draftOf(previous, 'percent'), previous, 'percent')), previous, String(n))
+    }
+  })
+
+  test('★ 기호 · 퍼센트를 붙여 넣어도 읽는다 — 퍼센트 속성의 50 은 50 그대로', () => {
+    assert.deepEqual(valueOf(parseDraft('number', '50%', empty, 'percent')), num(0.5))
+    assert.deepEqual(valueOf(parseDraft('number', '50', empty, 'percent')), num(50))
+    assert.deepEqual(valueOf(parseDraft('number', '$1,200', empty, 'dollar')), num(1200))
+    assert.deepEqual(valueOf(parseDraft('number', '₩1,200원', empty, 'won')), num(1200))
+    assert.deepEqual(valueOf(parseDraft('number', '1,200', empty)), num(1200))
+  })
+})
+
 describe('parseDraft — 날짜', () => {
   const empty: CellValue = { type: 'date', date: null }
 

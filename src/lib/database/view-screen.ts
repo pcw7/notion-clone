@@ -269,6 +269,8 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
           dateUnit: board !== null && board.ok ? board.value.dateUnit : null,
           // 숫자로 묶는 구간의 크기(B-2)
           numberSize: board !== null && board.ok ? board.value.numberSize : null,
+          // 숫자 표시 형식(NF-1) — 구간 머리의 두 끝
+          ...(groupColumn.numberFormat === undefined ? {} : { numberFormat: groupColumn.numberFormat }),
           // 글로 묶는 방식(B-2b)
           textMode: board !== null && board.ok ? board.value.textMode : null,
           // 상대 날짜 그룹(B-3) — 서버가 쓴 오늘("새로 만들기"의 날짜)
@@ -280,7 +282,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   const subColumn = subPage === null ? undefined : columns.find((c) => c.propertyId === subPage.propertyId)
   const subProperty: GroupProperty | null =
     subPage !== null && subColumn !== undefined && isGroupableType(subColumn.type)
-      ? { id: subColumn.propertyId, name: subColumn.name, type: subColumn.type, dateUnit: subPage.dateUnit, numberSize: subPage.numberSize, textMode: subPage.textMode, today: subPage.today }
+      ? { id: subColumn.propertyId, name: subColumn.name, type: subColumn.type, dateUnit: subPage.dateUnit, numberSize: subPage.numberSize, textMode: subPage.textMode, today: subPage.today, ...(subColumn.numberFormat === undefined ? {} : { numberFormat: subColumn.numberFormat }) }
       : null
   const lanes: LaneJson[] =
     subPage === null
@@ -295,13 +297,16 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   const groupRows = subPage === null ? groups.flatMap((g) => g.rows) : lanes.flatMap((l) => groups.flatMap((g) => l.cells[g.key]?.rows ?? []))
   // 그룹 머리의 계산(2d-3) — 서버가 살아 있다고 본 것만(`liveGroupCalculation`). 이름은 숨긴 컬럼에서도 찾는다.
   const liveCalculation = board !== null && board.ok ? board.value.calculation : null
+  const calculationColumn = liveCalculation === null ? undefined : columns.find((c) => c.propertyId === liveCalculation.property_id)
   const groupCalculation =
     liveCalculation === null
       ? null
       : {
           propertyId: liveCalculation.property_id,
-          propertyName: columns.find((c) => c.propertyId === liveCalculation.property_id)?.name ?? '',
+          propertyName: calculationColumn?.name ?? '',
           fn: liveCalculation.function,
+          // 숫자 표시 형식(NF-1) — 머리의 합계 · 평균
+          ...(calculationColumn?.numberFormat === undefined ? {} : { numberFormat: calculationColumn.numberFormat }),
         }
   // 표 · 목록 · 갤러리도 그룹 패널을 연다(G-1 · G-3a) — 그룹이 없어도 된다(`allowNone` — "그룹 없애기")
   const boardSettings: BoardSettings | undefined = isBoard || isTableLike || isGallery
@@ -340,6 +345,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
       ? {
           ...chartPage.value,
           propertyName: groupColumn.name,
+          ...(groupColumn.numberFormat === undefined ? {} : { numberFormat: groupColumn.numberFormat }),
           calculationName: view.value.columns.find((c) => c.propertyId === chartPage.value.calculation?.property_id)?.name ?? null,
           // 쌓기(CH-5) — 하위 그룹 속성의 이름(라벨에 쓴다)
           sub:
@@ -348,6 +354,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
               : {
                   ...chartPage.value.sub,
                   propertyName: view.value.columns.find((c) => c.propertyId === chartPage.value.sub?.propertyId)?.name ?? '',
+                  numberFormat: view.value.columns.find((c) => c.propertyId === chartPage.value.sub?.propertyId)?.numberFormat,
                 },
         }
       : null
@@ -405,6 +412,8 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
       c.type === 'formula' ? c.formula.source : null,
       // AI 자동 채우기의 설정(AF-1) — 켜고 바꾸면 머리의 ✦ · 칸의 단추가 새 설정으로 선다(표는 컬럼을 자기 상태로 든다)
       c.autofill ?? null,
+      // 숫자 표시 형식(NF-1) — 바꾸면(남이 바꿔도) 칸 · 집계 · 그룹 머리가 새 형식으로 다시 선다
+      c.numberFormat ?? null,
     ]),
     // 하위 항목을 켜고 끄면 같은 뷰가 트리 ↔ 평평한 표로 바뀐다(2b-2) — 읽은 행(최상위만 ↔ 전부)이 무효다. 이름 · 보임은 그대로라
     // 이것이 없으면 끈 뒤에도 최상위 행만 남는다(e2e 가 잡았다).
