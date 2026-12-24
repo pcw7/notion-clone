@@ -24,5 +24,15 @@ export const CardEditPopoverLazy = dynamic(() => import('./card-edit-popover').t
 export const preloadCardEdit = () => void import('./card-edit-popover')
 // 숫자 형식 고르개(NF-1) — 속성 메뉴 · "속성" 패널에서 처음 열 때 받는다
 export const NumberFormatPickerLazy = dynamic(() => import('./number-format-picker').then((m) => m.NumberFormatPicker))
+// 날짜 형식 고르개(DF-1) — 위와 같다
+export const DateFormatPickerLazy = dynamic(() => import('./date-format-picker').then((m) => m.DateFormatPicker))
+// 형식을 고른 날짜 칸 · 시각의 글(DF-1) — 그런 칸이 있는 화면만 받는다(기본 모양은 `cell-view.tsx` 의 평문 길)
+export const DateTextLazy = dynamic(() => import('./date-text').then((m) => m.DateText))
+export const AutoTimeTextLazy = dynamic(() => import('./date-text').then((m) => m.AutoTimeText))
+// 고르개를 열면 미리 받는다 — 처음 고른 순간 칸이 비었다가 차는 것을 막는다
+export const preloadDateText = () => void import('./date-text')
+// 종의 메뉴 — 종을 누를 때만 선다(마우스를 올리면 미리 받는다)
+export const ReminderMenuLazy = dynamic(() => import('./reminder-menu').then((m) => m.ReminderMenu))
+export const preloadReminderMenu = () => void import('./reminder-menu')
 // AI 자동 채우기의 설정 · 모든 행 채우기(AF-1) — 속성 메뉴에서 그 항목을 열 때만 선다
 export const AutofillPanelLazy = dynamic(() => import('./autofill-panel').then((m) => m.AutofillPanel))

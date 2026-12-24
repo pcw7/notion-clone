@@ -8,6 +8,8 @@ import { useViewerTimeZoneAfterMount } from '@/lib/settings/viewer-locale-client
 
 import { cellText, formatAutoMetaTime } from '@/lib/database/cell-format'
 import { formatNumber, type NumberFormat } from '@/lib/database/number-format'
+import { hasPickedLook, type DateLook } from '@/lib/database/date-look'
+import { AutoTimeTextLazy, DateTextLazy } from './editors-lazy'
 import type { RowJson } from '@/lib/database/http'
 import { withViaApi } from '@/lib/api/via-api'
 import { isAutoMetaTimeType, type AutoMetaType } from '@/lib/database/property-types'
@@ -236,11 +238,13 @@ export function FileChips({ files, workspaceId }: { files: readonly FileRef[]; w
  * 그 시간대를 몰라(쿠키는 "오늘" 에만 읽는다) 마운트 뒤에 그린다. 사람은 이름표 지도(`labels` — 게스트에게는 "멤버")가 올 때까지, 만든
  * 사람이 없는 행(익명 폼)은 빈 칸.
  */
-export function AutoMetaDisplay({ type, row, labels }: { type: AutoMetaType; row: RowJson; labels: PeopleNames }) {
+export function AutoMetaDisplay({ type, row, labels, look = {} }: { type: AutoMetaType; row: RowJson; labels: PeopleNames; look?: DateLook }) {
   // 계정 설정의 시간대 > 기기(LR-2) — 설정이 이름이면 서버 렌더도 알지만, 자동이면 기기를 아는 마운트 뒤에 그린다
   const timeZone = useViewerTimeZoneAfterMount()
   if (isAutoMetaTimeType(type)) {
     const iso = type === 'created_time' ? row.createdAt : row.lastEditedAt
+    // 뷰가 고른 형식(DF-1)
+    if (hasPickedLook(look)) return <AutoTimeTextLazy iso={iso} timeZone={timeZone} look={look} />
     return (
       <span className="block truncate" data-testid="db-auto-time" data-iso={iso}>
         {timeZone === null ? '' : formatAutoMetaTime(iso, timeZone)}
@@ -265,6 +269,7 @@ export function CellDisplay({
   names = {},
   workspaceId,
   numberFormat,
+  dateLook,
 }: {
   value: CellValue
   options: readonly SelectOption[]
@@ -273,7 +278,13 @@ export function CellDisplay({
   workspaceId?: string
   /** 숫자 속성의 표시 형식(NF-1) — 없으면 원래 값. 수식 · 롤업의 결과에는 주지 않는다. */
   numberFormat?: NumberFormat
+  /** 날짜 칸의 표시 형식(DF-1 — 뷰의 열). 없으면 전과 같은 글. 수식 · 롤업의 결과에는 주지 않는다. */
+  dateLook?: DateLook
 }) {
+  // 형식을 고른 날짜 칸만 따로 — 그 밖(기본 · 빈 값)은 아래의 평문 길 그대로
+  if (value.type === 'date' && value.date !== null && hasPickedLook(dateLook)) {
+    return <DateTextLazy value={value.date} look={dateLook} className="block truncate" />
+  }
   switch (value.type) {
     case 'files':
       return value.files.length === 0 ? null : <FileChips files={value.files} {...(workspaceId === undefined ? {} : { workspaceId })} />

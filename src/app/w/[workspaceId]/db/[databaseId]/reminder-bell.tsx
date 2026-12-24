@@ -7,17 +7,17 @@
  *
  *   · 종은 리마인더가 있으면 늘 선다 — 칸을 보는 모두에게(리마인더는 날짜 값의 일부다 · 알림은 건 사람에게만 간다). 지난 것(울렸거나
  *     "지남")은 빨갛다. 없으면 고칠 수 있는 사람에게만, 날짜가 있을 때, 칸에 마우스를 올리면 선다
- *   · 누르면 메뉴 — 값의 모양에 맞는 리드만(`leadsFor` — 서버가 거부하는 것을 세우지 않는다) · 걸려 있으면 "알림 없음"
+ *   · 누르면 메뉴(`reminder-menu.tsx` — 처음 열 때 받는다) — 값의 모양에 맞는 리드만(`leadsFor` — 서버가 거부하는 것을 세우지 않는다) ·
+ *     걸려 있으면 "알림 없음"
  *   · 칸을 고르는 누르기로 번지지 않게 막는다(제목 칸의 "열기"와 같다). Esc · 바깥을 누르면 닫는다
  */
 
 import { useEffect, useRef, useState } from 'react'
 
 import type { DateReminderJson } from '@/lib/database/reminder'
-import { isDateOnlyStart, leadLabel, leadsFor } from '@/lib/database/reminder-leads'
-import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
-import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
-import * as api from './table-api'
+import { isDateOnlyStart, leadLabel } from '@/lib/database/reminder-leads'
+import { containsAcrossLayers } from '../../anchored-layer'
+import { ReminderMenuLazy, preloadReminderMenu } from './editors-lazy'
 
 /** 종 그림 — 칸의 종과 카드의 종이 같이 쓴다. */
 function BellGlyph() {
@@ -64,10 +64,7 @@ export function ReminderBell(props: {
   onChange: (next: DateReminderJson | null) => void
 }) {
   const { reminder, start } = props
-  const zone = useViewerTimeZone()
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const box = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
@@ -88,22 +85,6 @@ export function ReminderBell(props: {
   const label = reminder === null ? null : leadLabel(reminder.leadMinutes, dateOnly)
   const title = reminder === null ? '알림 걸기' : `알림 — ${label}${passed ? ' · 지남' : ''}`
 
-  const choose = async (lead: number | null) => {
-    setBusy(true)
-    setError(null)
-    const result =
-      lead === null
-        ? await api.clearReminder(props.workspaceId, props.rowId, props.propertyId)
-        : await api.setReminder(props.workspaceId, props.rowId, props.propertyId, lead, zone)
-    setBusy(false)
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    props.onChange(lead === null ? null : (result.value as DateReminderJson))
-    setOpen(false)
-  }
-
   return (
     <span ref={box} className="relative flex-none">
       <button
@@ -117,6 +98,7 @@ export function ReminderBell(props: {
         tabIndex={-1}
         disabled={!props.canEdit && reminder === null}
         onMouseDown={(e) => e.stopPropagation()}
+        onPointerEnter={props.canEdit ? preloadReminderMenu : undefined}
         onClick={() => {
           if (props.canEdit) setOpen((v) => !v)
         }}
@@ -130,59 +112,7 @@ export function ReminderBell(props: {
       >
         <BellGlyph />
       </button>
-      {open && (
-        <AnchoredLayer align={props.align === 'right' ? 'end' : 'start'}>
-        <div
-          role="menu"
-          aria-label={`${props.propertyName} 알림`}
-          data-testid="db-reminder-menu"
-          onMouseDown={(e) => e.stopPropagation()}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation()
-              setOpen(false)
-            }
-          }}
-          className="w-44 popover-surface p-1 text-sm"
-        >
-          <p className="px-2 py-1 text-xs text-neutral-500">알림</p>
-          {start !== null &&
-            leadsFor(start).map((lead) => (
-              <button
-                key={lead}
-                type="button"
-                role="menuitemradio"
-                aria-checked={reminder?.leadMinutes === lead}
-                data-testid="db-reminder-option"
-                data-lead={lead}
-                disabled={busy}
-                onClick={() => void choose(lead)}
-                className="flex w-full items-center justify-between rounded px-2 py-1 text-left hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
-              >
-                {leadLabel(lead, dateOnly)}
-                {reminder?.leadMinutes === lead && <span aria-hidden>✓</span>}
-              </button>
-            ))}
-          {reminder !== null && (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="db-reminder-off"
-              disabled={busy}
-              onClick={() => void choose(null)}
-              className="mt-1 w-full rounded border-t border-neutral-100 px-2 py-1 text-left text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-800 dark:hover:bg-neutral-800"
-            >
-              알림 없음
-            </button>
-          )}
-          {error !== null && (
-            <p role="alert" data-testid="db-reminder-error" className="px-2 py-1 text-xs text-red-600">
-              {error}
-            </p>
-          )}
-        </div>
-        </AnchoredLayer>
-      )}
+      {open && <ReminderMenuLazy {...props} onClose={() => setOpen(false)} />}
     </span>
   )
 }

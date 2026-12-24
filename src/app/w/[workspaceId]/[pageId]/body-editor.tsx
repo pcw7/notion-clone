@@ -60,6 +60,7 @@ import { InlineDatabases } from './inline-databases'
 import { containerAt, findContainerById } from '@/lib/editor/pm-blocks'
 import { isRefNodeName } from '@/lib/editor/schema'
 import { INLINE_PREVIEW_ROWS, inlinePreviewSource } from '@/lib/database/inline-preview'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import {
   closeSlashMenu,
   filterSlashCommands,
@@ -513,6 +514,12 @@ export function BodyEditor({
   /** 본문 안의 표의 자리(IB-1b) — 노드 뷰가 끼우고 `InlineDatabases` 가 세운다. */
   const [inlineHost] = useState(createInlineDatabaseHost)
   const redrawPendingRef = useRef(false)
+  // 본문 안의 표의 미리보기가 날짜의 상대 표기(DF-1)에 쓰는 시간대 — 편집기를 다시 세우지 않고 읽는다
+  const viewerTimeZone = useViewerTimeZone()
+  const viewerTimeZoneRef = useRef(viewerTimeZone)
+  useEffect(() => {
+    viewerTimeZoneRef.current = viewerTimeZone
+  }, [viewerTimeZone])
   /**
    * 노드 뷰를 모두 다시 만든다(이름 맵이 바뀌었다). 본문 안의 표에 포커스가 있는 동안은 미룬다 — 다시 만들면 표가 옮겨진다(포커스는 지키지만
    * 조합 중인 글자까지는 장담하지 못한다). 포커스가 표를 떠나면 그때 한다(편집기의 `focusout` · `focusin`).
@@ -2002,7 +2009,7 @@ export function BodyEditor({
           const page = await res.json()
           // 칸 서식 · 속성 종류를 끌어오는 모듈은 처음 읽을 때 받는다(BD-4 — 인라인 데이터베이스가 없는 페이지의 첫 JS 에 싣지 않는다)
           const { inlinePreviewOf } = await import('@/lib/database/inline-preview-rows')
-          const preview = inlinePreviewOf(page.columns ?? [], page.rows ?? [], page.hasMore === true)
+          const preview = inlinePreviewOf(page.columns ?? [], page.rows ?? [], page.hasMore === true, viewerTimeZoneRef.current)
           const state = lockRes?.ok ? ((await lockRes.json()) as { locked?: boolean; canToggle?: boolean; note?: string | null }) : null
           return state === null
             ? preview

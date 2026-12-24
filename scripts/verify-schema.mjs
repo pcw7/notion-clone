@@ -1239,6 +1239,32 @@ try {
       ])
       ok('frozen 은 경계 포인터 하나다 (V2 — 열별 boolean 이 아니다)')
 
+      // DF-1(0212) — 날짜 · 시간 형식은 아는 이름이거나 NULL 이다. 제약 이름까지 본다(다른 까닭의 거부를 통과로 읽지 않게)
+      const setLook = (column) => `UPDATE view_property SET ${column} = $3 WHERE view_id = $1 AND property_id = $2`
+      await client.query('SAVEPOINT probe')
+      try {
+        await client.query(setLook('date_format'), [viewId, pid(1), 'relative'])
+        await client.query(setLook('time_format'), [viewId, pid(1), '12_hour'])
+        ok('DF-1 아는 날짜 · 시간 형식이 들어간다')
+      } catch (e) {
+        fail(`DF-1 정상 형식이 거부됐다 (${e.constraint ?? e.code})`)
+      }
+      await client.query('ROLLBACK TO SAVEPOINT probe')
+      for (const [column, value, constraint] of [
+        ['date_format', 'iso', 'ck_view_property_date_format'],
+        ['time_format', '24h', 'ck_view_property_time_format'],
+      ]) {
+        await client.query('SAVEPOINT probe')
+        try {
+          await client.query(setLook(column), [viewId, pid(1), value])
+          fail(`★ DF-1 모르는 ${column} — 거부되어야 하는데 통과했다`)
+        } catch (e) {
+          if (e.constraint === constraint) ok(`★ DF-1 모르는 ${column} — 거부됨 (${constraint})`)
+          else fail(`★ DF-1 모르는 ${column} — 다른 까닭으로 떨어졌다 (${e.constraint ?? e.code})`)
+        }
+        await client.query('ROLLBACK TO SAVEPOINT probe')
+      }
+
       // 뷰가 사라지면 view_property 도 사라진다 — 유령 설정이 남지 않는다.
       await client.query(`DELETE FROM view WHERE id = $1`, [viewId])
       {

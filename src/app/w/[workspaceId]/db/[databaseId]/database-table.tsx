@@ -200,7 +200,6 @@ import { scrollerOf } from '@/lib/dom/edge-scroll'
 import { startEdgeScroll } from '../../drag-autoscroll'
 import type { ColumnResizeHandle } from './column-resize-handle'
 import { columnDropAt, COLUMN_DRAG_THRESHOLD_PX, reorderIds, stepBeforeId, type ColumnDrop } from './column-drag'
-import { moveOption } from './option-order'
 import { ButtonCell } from './button-cell'
 import { VerificationPickerLazy } from './verification-lazy'
 import { ReminderBell } from './reminder-bell'
@@ -209,6 +208,7 @@ import { autofillTitle, canAutofillType } from '@/lib/ai/autofill-config'
 import { useRowReminders } from './use-row-reminders'
 import { PercentHint, percentInputProps } from './percent-hint'
 import type { NumberFormat } from '@/lib/database/number-format'
+import { dateLookSignature, hasDateLook, withDateLooks, type DateLook } from '@/lib/database/date-look'
 import type { DateReminderJson } from '@/lib/database/reminder'
 
 const keyOf = (at: CellPos): string => `${at.row}:${at.col}`
@@ -367,6 +367,13 @@ export function DatabaseTable(props: {
   const router = useRouter()
 
   const [columns, setColumns] = useState<ViewColumn[]>(props.columns)
+  // 날짜 표시 형식(DF-1)은 다시 마운트 기준에 없다(고르는 메뉴가 열린 채여야 한다) — 서버가 새로 준 값만 열 상태에 옮긴다
+  const lookSignature = dateLookSignature(props.columns)
+  const [seenLooks, setSeenLooks] = useState(lookSignature)
+  if (seenLooks !== lookSignature) {
+    setSeenLooks(lookSignature)
+    setColumns((current) => withDateLooks(current, props.columns))
+  }
   const [rows, setRows] = useState<RowJson[]>(props.rows)
   // 레코드의 행이 바뀌면 바깥에 알린다(EC-1) — 첫 행은 바깥이 준 것이라 알리지 않는다
   const reportedRow = useRef<RowJson | undefined>(props.rows[0])
@@ -1041,6 +1048,8 @@ export function DatabaseTable(props: {
       // 순서 바꾸기(OP-1) — 화면을 먼저 새 차례로 그리고 보낸다. 거절되면 원래 차례로 되돌리고 까닭을 말한다
       move: async (optionId, place) => {
         const previous = column.options
+        // 고르개(지연 로드)가 이미 받은 모듈이다 — 표의 첫 JS 에는 싣지 않는다
+        const { moveOption } = await import('./option-order')
         const next = moveOption(previous, optionId, place)
         if (next === previous) return true
         const show = (options: typeof previous) =>
@@ -1620,6 +1629,23 @@ export function DatabaseTable(props: {
           onNumberFormat: async (format: NumberFormat) => afterStructure(await api.setNumberFormat(workspaceId, dataSourceId, column.propertyId, format)),
         }
       : {}),
+    // 날짜 표시 형식(DF-1) — 날짜 · 만든 · 고친 시각 열. 뷰의 것이라 줄바꿈처럼 로컬을 먼저 바꾼다. 서버 렌더도 다시 받는다(그룹 덩이의 다른 표 ·
+    // 다시 마운트 기준에는 없어 메뉴는 열린 채다)
+    ...(hasDateLook(column.type)
+      ? {
+          dateLook: { dateFormat: column.dateFormat, timeFormat: column.timeFormat },
+          onDateLook: async (look: DateLook) =>
+            (await import('./date-look-pick')).pickDateLook({
+              workspaceId,
+              viewId,
+              propertyId: column.propertyId,
+              before: { dateFormat: column.dateFormat, timeFormat: column.timeFormat },
+              look,
+              patch: (next) => patchColumn(column.propertyId, next),
+              refresh: () => router.refresh(),
+            }),
+        }
+      : {}),
     // 접두사는 고유 ID 에만 있다 — 다른 컬럼에는 항목이 서지 않는다(`ColumnMenu` 가 `prefix` 로 가른다).
     ...(column.type === 'unique_id'
       ? {
@@ -2021,6 +2047,8 @@ export function DatabaseTable(props: {
           router.refresh()
           return
         }
+        // 다른 곳에서 고른 날짜 표시 형식(DF-1) — 표를 새로 세우지 않고 옮긴다
+        if (serverColumns !== undefined) setColumns((current) => withDateLooks(current, serverColumns))
       }
       top.push(...page.value.rows)
       next = page.value.hasMore ? page.value.nextCursor : null
@@ -2314,7 +2342,7 @@ export function DatabaseTable(props: {
     return result.message
   }
 
-  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap'>>) =>
+  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap' | 'dateFormat' | 'timeFormat'>>) =>
     setColumns((current) => current.map((c) => (c.propertyId === propertyId ? ({ ...c, ...patch } as ViewColumn) : c)))
   const commitColumnWidth = async (propertyId: string, width: number, base: number | null) => {
     setError(null)
@@ -3071,7 +3099,7 @@ export function DatabaseTable(props: {
                         {column.type === 'title' ? '제목 없음' : column.name}
                       </span>
                     ) : cell.kind === 'cell' ? (
-                      <CellDisplay value={cell.value} options={column.options} names={peopleNames} workspaceId={workspaceId} numberFormat={column.numberFormat} />
+                      <CellDisplay value={cell.value} options={column.options} names={peopleNames} workspaceId={workspaceId} numberFormat={column.numberFormat} dateLook={column} />
                     ) : cell.kind === 'relation' ? (
                       <RelationChips value={cell.value} labels={labels} icons={relationIcons} />
                     ) : cell.kind === 'unique_id' ? (
@@ -3079,7 +3107,7 @@ export function DatabaseTable(props: {
                         {cell.value}
                       </span>
                     ) : cell.kind === 'auto_meta' ? (
-                      <AutoMetaDisplay type={cell.column.type} row={row} labels={metaLabels} />
+                      <AutoMetaDisplay type={cell.column.type} row={row} labels={metaLabels} look={column} />
                     ) : cell.kind === 'button' ? (
                       <ButtonCell
                         workspaceId={workspaceId}

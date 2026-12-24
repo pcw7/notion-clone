@@ -162,6 +162,14 @@ function timeText(value: string): string {
   return t === null ? '' : ` ${t[1]}:${t[2]}`
 }
 
+/** 오늘 · 내일 · 어제면 그 말, 아니면 null — 날짜 멘션과 날짜 칸의 상대 표기(DF-1)가 같이 쓴다. */
+export function nearDayWord(day: string, today: string): '오늘' | '내일' | '어제' | null {
+  if (day === today) return '오늘'
+  if (day === addDays(today, 1)) return '내일'
+  if (day === addDays(today, -1)) return '어제'
+  return null
+}
+
 /**
  * 한 날짜의 라벨. `today`(로컬 `YYYY-MM-DD`)가 있으면 오늘 · 내일 · 어제는 그 말로, 올해는 `12월 25일`, 다른 해는 `2027년 1월 3일`.
  * `today` 가 `null` 이면 **절대 날짜**(`2026년 12월 25일`) — 공개 페이지(보는 사람의 오늘이 다르다). 시각이 든 값은 뒤에 `HH:mm`.
@@ -169,11 +177,8 @@ function timeText(value: string): string {
 export function dateLabel(value: string, today: string | null): string {
   const day = value.slice(0, 10)
   const time = timeText(value)
-  if (today !== null) {
-    if (day === today) return `오늘${time}`
-    if (day === addDays(today, 1)) return `내일${time}`
-    if (day === addDays(today, -1)) return `어제${time}`
-  }
+  const word = today === null ? null : nearDayWord(day, today)
+  if (word !== null) return `${word}${time}`
   const sameYear = today !== null && day.slice(0, 4) === today.slice(0, 4)
   return `${dayText(day, !sameYear)}${time}`
 }

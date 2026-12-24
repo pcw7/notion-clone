@@ -103,6 +103,7 @@ import type { ValidationIssue } from '../contracts/rich-text.ts'
 import { VIEW_NOTICE_DAYS } from './view-notice-text.ts'
 import { readAutofillConfig, type AutofillSettings } from '../ai/autofill-config.ts'
 import { readNumberFormat, type NumberFormat } from './number-format.ts'
+import { dateLookOf, hasDateLook, isDateFormat, isTimeFormat } from './date-format.ts'
 
 /**
  * 컬럼의 자동 채우기 칸(AF-1 · 언제는 AF-2 · 선택 · 다중 선택 · 숫자 · 날짜는 AF-3) — 그 타입에 맞는 설정이 있으면 고른 것만(켠 사람 · 시각은
@@ -272,6 +273,8 @@ export type ViewFailure =
   | 'invalid_template'
   /** 집계 함수가 목록에 없거나 그 열의 타입이 고를 수 없는 것이다(2d-1 · F-04-16). */
   | 'invalid_calculation'
+  /** 날짜 · 시간 형식의 이름을 모르거나 그 열이 날짜 · 만든 · 고친 시각이 아니다(DF-1). */
+  | 'invalid_date_format'
   /** 갤러리 · 캘린더 레이아웃의 키 · 값이 틀렸다(2f-2 · 2g-1). `issues` 가 어디인지 말한다. */
   | 'invalid_layout'
   /** 캘린더는 날짜 속성이 필수인데 고를 것이 없다(2g-1 · F-04-06 — 보드의 `group_required` 와 같은 태도). */
@@ -423,7 +426,7 @@ type ViewRow = {
 async function readColumns(tx: Tx, viewId: string): Promise<ViewColumn[]> {
   const rows = await tx.query<ColumnRow>(
     `SELECT vp.property_id, p.name, p.type::text AS type, p.config,
-            vp.visible, vp.order_idx, vp.width, vp.wrap, ds.unique_id_prefix, vp.calculation
+            vp.visible, vp.order_idx, vp.width, vp.wrap, ds.unique_id_prefix, vp.calculation, vp.date_format, vp.time_format
        FROM view_property vp
        JOIN property p ON p.id = vp.property_id
        JOIN data_source ds ON ds.id = p.data_source_id
@@ -444,7 +447,8 @@ async function readColumns(tx: Tx, viewId: string): Promise<ViewColumn[]> {
 export async function readRecordColumns(tx: Tx, dataSourceId: string): Promise<ViewColumn[]> {
   const rows = await tx.query<ColumnRow>(
     `SELECT p.id AS property_id, p.name, p.type::text AS type, p.config,
-            true AS visible, p.order_idx, NULL::int AS width, false AS wrap, ds.unique_id_prefix, NULL::text AS calculation
+            true AS visible, p.order_idx, NULL::int AS width, false AS wrap, ds.unique_id_prefix, NULL::text AS calculation,
+            NULL::text AS date_format, NULL::text AS time_format
        FROM property p
        JOIN data_source ds ON ds.id = p.data_source_id
       WHERE p.data_source_id = $1 AND p.deleted_at IS NULL
@@ -467,6 +471,9 @@ type ColumnRow = {
   unique_id_prefix: string | null
   /** 이 뷰에서 이 열의 집계 함수(2d-1). */
   calculation: string | null
+  /** 이 뷰의 날짜 표시 형식(DF-1). */
+  date_format: string | null
+  time_format: string | null
 }
 
 /** 읽은 줄 → 컬럼. 뷰의 컬럼과 행의 속성 목록이 같은 함수로 만든다(옵션 · relation · rollup 을 읽는 곳이 한 곳). */
@@ -491,6 +498,8 @@ async function toColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<ViewColumn
       ...(r.type === 'status' ? { defaultOptionId: readStatusDefault(r.config) } : {}),
       // 숫자 표시 형식(NF-1)
       ...numberFormatOf(r.type, r.config),
+      // 날짜 표시 형식(DF-1) — 뷰의 것. 날짜가 아닌 타입에 남은 값은 싣지 않는다
+      ...(hasDateLook(r.type) ? dateLookOf(r.date_format, r.time_format) : {}),
       // AI 자동 채우기(AF-1) — 텍스트 컬럼에 켜져 있을 때만(켠 사람 · 시각은 싣지 않는다)
       ...autofillOf(r.type, r.config),
     }
@@ -1536,6 +1545,9 @@ export type SetColumnInput = {
   readonly wrap?: boolean
   /** 열 집계 함수(2d-1 · F-04-16). `null` 이면 지운다. 그 열의 타입이 고를 수 있는 것이어야 한다(`calculationsFor`). */
   readonly calculation?: unknown
+  /** 날짜 · 시간 표시 형식(DF-1) — 날짜 · 만든 · 고친 시각 열만. `null` 이나 기본 이름이면 NULL 로 적는다. */
+  readonly dateFormat?: unknown
+  readonly timeFormat?: unknown
 }
 
 /**
@@ -1586,13 +1598,25 @@ export async function setViewColumn(
     ) {
       return fail('invalid_calculation')
     }
+    // 날짜 표시 형식(DF-1) — 날짜 열에 아는 이름만. 기본은 NULL 로 적는다
+    const { dateFormat, timeFormat } = input
+    if (
+      ((dateFormat !== undefined || timeFormat !== undefined) && !hasDateLook(existing.type)) ||
+      (dateFormat !== undefined && dateFormat !== null && !isDateFormat(dateFormat)) ||
+      (timeFormat !== undefined && timeFormat !== null && !isTimeFormat(timeFormat))
+    ) {
+      return fail('invalid_date_format')
+    }
+    const look = dateLookOf(dateFormat, timeFormat)
 
     await tx.query(
       `UPDATE view_property
           SET visible = coalesce($3, visible),
               width = CASE WHEN $4::boolean THEN $5 ELSE width END,
               wrap = coalesce($6, wrap),
-              calculation = CASE WHEN $7::boolean THEN $8 ELSE calculation END
+              calculation = CASE WHEN $7::boolean THEN $8 ELSE calculation END,
+              date_format = CASE WHEN $9::boolean THEN $10 ELSE date_format END,
+              time_format = CASE WHEN $11::boolean THEN $12 ELSE time_format END
         WHERE view_id = $1 AND property_id = $2`,
       [
         viewId,
@@ -1603,6 +1627,10 @@ export async function setViewColumn(
         input.wrap ?? null,
         input.calculation !== undefined,
         input.calculation ?? null,
+        dateFormat !== undefined,
+        look.dateFormat ?? null,
+        timeFormat !== undefined,
+        look.timeFormat ?? null,
       ],
     )
     if (gate.personal) await touchPersonalView(tx, viewId)

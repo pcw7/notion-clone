@@ -64,7 +64,7 @@ function CellView({ column, value, uniqueSeq, view }: { column: PublicColumn; va
         </span>
       )
     case 'text':
-      return cell.text
+      return cell.title === undefined ? cell.text : <span title={cell.title}>{cell.text}</span>
     case 'contact': {
       // 걸 수 없는 글(javascript: 따위)은 링크 없이 글로 — 공개 화면은 `nofollow ugc` 도 붙는다
       if (cell.href === null) return cell.text

@@ -19,6 +19,7 @@ import type { CalendarLayoutPatch } from '@/lib/database/calendar'
 import type { TimelineLayout } from '@/lib/database/timeline'
 import type { ChartLayout } from '@/lib/database/chart'
 import type { NumberFormat } from '@/lib/database/number-format'
+import type { DateLook } from '@/lib/database/date-look'
 import type { MapLayout } from '@/lib/database/map'
 import type { RowJson } from '@/lib/database/http'
 import type { TemplateRepeatBriefJson } from '@/lib/database/repeat-summary'
@@ -106,6 +107,8 @@ export function messageOf(status: number, body: ErrorBody): string {
     // ── 열 집계 (2d-2) ──
     case 'invalid_calculation':
       return '이 열에서 고를 수 없는 계산입니다.'
+    case 'invalid_date_format':
+      return '이 열에서 고를 수 없는 날짜 형식입니다.'
     // ── 타입 바꾸기 (2c-2) ──
     case 'unsupported_type':
       return '이 유형으로는 바꿀 수 없습니다.'
@@ -908,6 +911,15 @@ export function setColumnCalculation(
   return call(
     `${base(workspaceId)}/views/${viewId}/columns/${propertyId}`,
     { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ calculation }) },
+    () => null,
+  )
+}
+
+/** 이 뷰에서 날짜 열의 표시 형식을 바꾼다(DF-1). 날짜가 아닌 열 · 모르는 이름은 서버가 거부한다. */
+export function setColumnDateLook(workspaceId: string, viewId: string, propertyId: string, look: DateLook): Promise<ApiResult<null>> {
+  return call(
+    `${base(workspaceId)}/views/${viewId}/columns/${encodeURIComponent(propertyId)}`,
+    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify(look) },
     () => null,
   )
 }

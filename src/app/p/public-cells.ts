@@ -9,6 +9,8 @@
 
 import type { RichTextRun } from '../../lib/contracts/rich-text.ts'
 import { contactHref } from '../../lib/database/contact-links.ts'
+import { dateTitleOf, formatDateAs } from '../../lib/database/date-format.ts'
+import type { DateValue } from '../../lib/database/property-types.ts'
 import { formatNumber } from '../../lib/database/number-format.ts'
 import type { ContactType } from '../../lib/database/property-types.ts'
 import { formatUniqueId } from '../../lib/database/unique-id-format.ts'
@@ -21,7 +23,8 @@ export type PublicCell =
   /** 다중 선택(PT-1) — 고른 차례의 옵션 칩들. */
   | { readonly kind: 'options'; readonly options: readonly PublicOption[] }
   | { readonly kind: 'checkbox'; readonly checked: boolean }
-  | { readonly kind: 'text'; readonly text: string }
+  /** `title` — 상대 · 짧은 날짜 형식일 때의 전체 날짜(DF-1). */
+  | { readonly kind: 'text'; readonly text: string; readonly title?: string }
   /** URL · 이메일 · 전화(PT-2) — `href` 는 걸 수 있는 글일 때만(아니면 글로 그린다). */
   | { readonly kind: 'contact'; readonly type: ContactType; readonly text: string; readonly href: string | null }
   /** 파일과 미디어(PT-4) — 이름만. 공개 파일 길은 블록 단위라 칸의 파일은 아직 열 수 없다(링크 없이 글로). */
@@ -90,13 +93,18 @@ export function publicCell(column: PublicColumn, value: unknown, uniqueSeq: numb
     case 'last_edited_time': {
       // 날짜 칸의 시각 있는 모양(`YYYY-MM-DD HH:mm`)과 같다
       const text = dateText({ start: typeof cell[column.type] === 'string' ? (cell[column.type] as string) : '' })
-      return text === null ? EMPTY : { kind: 'text', text: `${text} UTC` }
+      // 형식을 골랐으면(DF-1) 같은 UTC 벽시계를 그 모양으로
+      return text === null ? EMPTY : dateCell(column, { start: text.replace(' ', 'T') }, text, ' UTC')
     }
     case 'checkbox':
       return { kind: 'checkbox', checked: cell.checkbox === true }
     case 'date': {
-      const text = dateText(record(cell.date))
-      return text === null ? EMPTY : { kind: 'text', text }
+      const date = record(cell.date)
+      const text = dateText(date)
+      if (date === null || text === null) return EMPTY
+      // 읽을 수 없는 끝은 뺀다(`dateText` 와 같다)
+      const end = typeof date.end === 'string' && dateText({ start: date.end }) !== null ? date.end : null
+      return dateCell(column, { start: date.start as string, end }, text)
     }
     case 'verification':
       return verificationBadge(cell)
@@ -104,6 +112,16 @@ export function publicCell(column: PublicColumn, value: unknown, uniqueSeq: numb
     default:
       return EMPTY
   }
+}
+
+/**
+ * 날짜의 칸(DF-1) — 뷰가 형식을 고르지 않았으면 전과 같은 글(`plain`). 골랐으면 앱과 같은 모양인데, 상대 표기는 `short` 다: 방문자의 오늘을 서버가
+ * 모른다(`today` 를 주지 않는다 — 날짜 멘션과 같은 까닭).
+ */
+function dateCell(column: PublicColumn, value: DateValue, plain: string, suffix = ''): PublicCell {
+  if (column.dateFormat === undefined && column.timeFormat === undefined) return { kind: 'text', text: `${plain}${suffix}` }
+  const title = dateTitleOf(value, column)
+  return { kind: 'text', text: `${formatDateAs(value, { date: column.dateFormat, time: column.timeFormat })}${suffix}`, ...(title === undefined ? {} : { title: `${title}${suffix}` }) }
 }
 
 /** 검증 배지 — `✓ 검증됨 · ~2026-12-01까지` · `✓ 검증됨` · `만료`. 이름은 없다(공개 방문자에게 회원의 신원을 보이지 않는다 · VF-2b). 검증 안 됨은 빈 칸. */

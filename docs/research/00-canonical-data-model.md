@@ -5849,7 +5849,7 @@ CREATE TABLE view_property (               -- <C-6> 행 단위 테이블. JSON �
   property_id text NOT NULL REFERENCES property(id) ON DELETE CASCADE,
   visible boolean NOT NULL DEFAULT false,
   order_idx text NOT NULL, width int NULL, wrap boolean NOT NULL DEFAULT false,
-  date_format text NULL, time_format text NULL, status_show_as text NULL,
+  date_format text NULL, time_format text NULL, status_show_as text NULL,  -- [보강 DF-1] 두 형식은 아는 이름이거나 NULL(0212 ck_view_property_date_format · ck_view_property_time_format)
   card_property_width_mode text NULL, calculation text NULL,   -- [보강] 함수 이름 · CHECK(0054 · 0055 `is_calculation_name`) · 아래 [보강] 열 집계
   PRIMARY KEY (view_id, property_id)
 );
@@ -11627,6 +11627,12 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ③ **거는 곳** — 표 · 보드 · 갤러리 · 목록 · 캘린더 · 타임라인의 칸 · 배지, 행 페이지 · 피크, 공개 표 · 공개 행, 본문 안의 표, 숫자로 나눈 그룹의 머리(차트의 구간 이름 포함), 필터 칩의 값, 열 집계 중 합계 · 평균 · 중앙값 · 최소 · 최대 · 범위(화면에 보이던 두 자리로 줄인 뒤 건다 · 개수 · 비율은 그대로). **걸지 않는 곳**(원래 값) — 정렬 · 필터 · 수식 · CSV · 마크다운 내보내기 · 클립보드(CB-1 ②) · 타입 바꾸기 · AI 자동 채우기 · 공개 API 의 값 · 검색 색인.
 > ④ **퍼센트의 저장은 소수다.** 입력칸에는 원래 값이 서되 퍼센트 속성만 `7%` 로 선다. `50%` 는 0.5, `50` 은 50(= 5000%) — 노션과 같고, 헷갈리므로 입력칸에 "50% 또는 0.5" 를 띄운다. `$1,200` · `₩1,200원` 같은 글은 붙여넣기(CB-1 ④)와 같은 함수로 읽는다. 손대지 않은 초안은 이전 값 그대로다.
 > ⑤ **한계.** 롤업 · 수식의 결과, 차트의 값(Y)과 값 하나 차트, 자동화의 조건 요약에는 걸지 않는다. 막대 · 원형 게이지는 없다.
+
+**[보강 DF-1] 날짜 표시 형식 — 날짜 형식 · 시간 형식을 뷰에서 고른다** ⟨DF-1 · 04 F-04-12 · 03 F-03-06 / 마이그레이션 0212⟩
+> ① **형식은 뷰의 것이다 — `view_property.date_format` · `time_format`**(03 의 "config 에" 는 따르지 않는다). 숫자 형식(NF-1)이 속성의 것인데 날짜가 뷰의 것인 까닭: 숫자의 형식은 값의 단위라 자리마다 다르면 값을 잘못 읽지만, 날짜는 어느 모양이든 같은 날이고 좁은 뷰와 넓은 뷰가 다른 모양을 원한다. 날짜 형식 `full`(`2026년 9월 13일`) · `short`(`2026. 9. 13.`) · `year_month_day` · `month_day_year` · `day_month_year` · `relative`, 시간 형식 `24_hour` · `12_hour`(`오후 3:21`) · `hidden`. NULL 은 `full` · `24_hour` 이고 기본을 고르면 NULL 로 적는다. CHECK `ck_view_property_date_format` · `ck_view_property_time_format`. 고치는 길은 열 설정 라우트의 `dateFormat` · `timeFormat`(권한은 열 폭 · 줄바꿈과 같다 · 날짜 · 만든 · 고친 시각이 아니면 `invalid_date_format`). 타입을 날짜 아닌 것으로 바꾸면 그 data source 의 모든 뷰에서 NULL 로 한다(04 엣지 표). 뷰 · 데이터베이스 복제는 행째 옮긴다.
+> ② **글의 규칙.** 함수 하나(`formatDateAs`) · `Intl` 의 기본 로캘에 기대지 않는다 · 값에 적힌 벽시계 시각 그대로 · 범위는 `→`. `relative` 는 오늘 · 내일 · 어제(날짜 멘션과 같은 함수), 앞뒤 2~7일은 `N일 뒤` · `N일 전`, 그 밖은 `short`. 오늘은 보는 사람의 것이다 — 서버 렌더와 첫 화면은 서버가 셈한 오늘(계정 설정 > 기기 쿠키 > UTC)이고 그 뒤로는 브라우저의 날이며 자정을 넘기면 따라간다. 만든 · 고친 시각도 같은 형식(시각은 보는 사람의 시간대). `relative` · `short` 는 마우스를 올리면 전체 날짜.
+> ③ **공개 화면**은 공개한 그 뷰의 형식을 따르되 `relative` 는 `short` 로 — 방문자의 오늘이 다르고 서버가 모른다(날짜 멘션과 같은 까닭). 둘 다 고르지 않았으면 전과 같이 `YYYY-MM-DD`. 시각은 값의 것, 만든 · 고친 시각은 `UTC`.
+> ④ **거는 곳** — 그 뷰의 표 · 목록의 칸, 보드 · 갤러리 · 캘린더 · 타임라인 카드의 배지, 본문 안의 표, 공개 표. **걸지 않는 곳**(늘 `full` 이거나 원래 값) — 행 페이지 · 피크, 날짜로 나눈 그룹의 머리, 필터 칩, 열 집계, 정렬 · 수식 · 롤업, CSV · 클립보드 · 공개 API 의 값, 검색, 자동화 요약.
 
 **[보강 GP-1] 접근하는 페이지가 없는 게스트 — 게스트 관리에서 표시하고 한꺼번에 내보낸다** ⟨81번 트랙 · 06 F-06-09 · 마이그레이션 없음⟩
 > 06 엣지 표 *"게스트가 접근하던 마지막 페이지의 권한 제거 | 접근 페이지 0개 게스트는 자동 정리 대상 `[추정]`"* · *"게스트 정기 리뷰 UI가 필요하다"* 에 대한 답.

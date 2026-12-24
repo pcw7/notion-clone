@@ -29,6 +29,8 @@ import { badgeShown } from '@/lib/database/card-badge-shown'
 import { showsRollupBadge, type RollupPage } from '@/lib/database/rollup-functions'
 import { formulaBadgeCell } from '@/lib/database/formula-plan'
 import type { FormulaValue } from '@/lib/formula/formula'
+import { hasPickedLook } from '@/lib/database/date-look'
+import { DateTextLazy } from './editors-lazy'
 import { CellDisplay, RelationChips, RollupDisplay, type RelationIcons, type RelationLabels, type PeopleNames } from './cell-view'
 import { ButtonCell } from './button-cell'
 import { ReminderMark } from './reminder-bell'
@@ -149,9 +151,11 @@ export function CardBadges({
               `☑ ${column.name}`
             ) : value.type === 'date' && reminders?.[column.propertyId] !== undefined ? (
               <span className="inline-flex max-w-full items-center gap-0.5">
-                <span className="truncate">{cellText(value)}</span>
+                {hasPickedLook(column) ? <DateTextLazy value={value.date!} look={column} className="truncate" /> : <span className="truncate">{cellText(value)}</span>}
                 <ReminderMark reminder={reminders[column.propertyId]!} propertyName={column.name} start={value.date?.start ?? null} />
               </span>
+            ) : value.type === 'date' && hasPickedLook(column) ? (
+              <DateTextLazy value={value.date!} look={column} />
             ) : value.type === 'number' && value.number !== null ? (
               formatNumber(value.number, column.numberFormat)
             ) : (
