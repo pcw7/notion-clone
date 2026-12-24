@@ -2394,6 +2394,16 @@ span.blk-equation {
   pointer-events: none;
 }
 
+/* 여백을 끌어 고르는 사각형(MQ-1) — 편집기 DOM 밖(프레임)에 그린다. 포인터를 받지 않는다. 끄는 동안 블록 손잡이는 치운다. */
+.blk-marquee {
+  position: absolute;
+  z-index: 5;
+  border: 1px solid rgba(35, 131, 226, 0.4);
+  background: rgba(35, 131, 226, 0.12);
+  pointer-events: none;
+}
+[data-marquee] > .blk-gutter { display: none; }
+
 /* ProseMirror 의 gap cursor — 원자 블록 앞뒤에 캐럿을 둘 자리. */
 .ProseMirror-gapcursor {
   display: none;
