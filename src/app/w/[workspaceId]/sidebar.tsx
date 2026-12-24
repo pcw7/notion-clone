@@ -62,6 +62,7 @@ import { teamspaceIcon } from './teamspace-icon'
 import { TrashPanel, type TrashRow } from './trash-panel'
 import { SIDEBAR_TOGGLE_EVENT, openShortcutsPanel } from './app-commands'
 import { getSidebarStore } from './sidebar-state'
+import { SidebarResizeHandle } from './sidebar-resize-handle'
 import { getVisitHistory } from './visit-history'
 import { ChevronRight, Home, Inbox, Keyboard, Library, Search, Settings, Sparkles } from 'lucide-react'
 import { SIDEBAR_ICON, SIDEBAR_ICON_STROKE, SIDEBAR_ROW, SIDEBAR_ROW_CURRENT, SIDEBAR_SECTION_HEAD } from './sidebar-style'
@@ -610,7 +611,8 @@ export function Sidebar({
   // 서랍으로 열린 사이드바는 좁은 화면에서 덮개로 선다 · 넓은 화면에서는 늘 그 자리(접혔으면 넓은 화면에서 숨는다 — 레일이 선다)
   const navPlacement = `${drawerOpen ? 'flex' : 'hidden'} fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] overflow-y-auto bg-[rgb(249,248,247)] pt-12 shadow-xl dark:bg-[#202020] ${
     // 데스크톱은 화면에 고정(디자인-3 — 노션: 본문이 스크롤해도 사이드바는 남는다) · 노션 바탕 · 넘치면 안에서 스크롤
-    collapsed ? 'md:hidden' : 'md:sticky md:top-0 md:z-auto md:flex md:h-screen md:w-64 md:max-w-none md:overflow-y-auto md:bg-[rgb(249,248,247)] md:pt-3 md:shadow-none dark:md:bg-[#202020]'
+    // 폭은 레이아웃 틀의 `--nc-sbw`(SW-1 — 손잡이로 바꾼다 · 없으면 16rem). 본문이 360px 보다 작아지게 되면 사이드바가 줄어든다(저장한 값은 그대로).
+    collapsed ? 'md:hidden' : 'md:sticky md:top-0 md:z-auto md:flex md:h-screen md:w-[min(var(--nc-sbw,16rem),calc(100%-360px))] md:max-w-none md:overflow-y-auto md:bg-[rgb(249,248,247)] md:pt-3 md:shadow-none dark:md:bg-[#202020]'
   }`
 
   if (collapsed && !drawerOpen) {
@@ -1035,6 +1037,7 @@ export function Sidebar({
         />
       )}
     </nav>
+    {!collapsed && <SidebarResizeHandle />}
     </ItemMenuContext.Provider>
     </TreeDragContext.Provider>
     </>
