@@ -9,6 +9,7 @@ import { Selection, TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { BlockSelection, isBlockSelection, releaseToTextCommand } from '@/lib/editor/block-selection'
+import { caretAtTail } from '@/lib/editor/body-tail'
 import { marqueeEntries, marqueeHit, marqueeRect, type MarqueeLine } from '@/lib/editor/marquee'
 import { containerAt, findContainerById } from '@/lib/editor/pm-blocks'
 import { blockIdOf } from '@/lib/editor/attr-read'
@@ -63,9 +64,20 @@ function caretAt(x: number, y: number): { node: Node; offset: number } | null {
   return range ? { node: range.startContainer, offset: range.startOffset } : null
 }
 
+/** 본문 칸의 마지막 블록 아래를 눌렀으면 이어 쓰게 한다(BE-1) — 아니면 아무것도 하지 않고 false. */
+export function clickTail(view: EditorView, at: { x: number; y: number }): boolean {
+  const last = view.isDestroyed ? null : view.dom.querySelector(':scope > .blk-group')?.lastElementChild
+  if (!last || !view.editable) return false
+  const box = view.dom.getBoundingClientRect()
+  if (at.x < box.left || at.x > box.right || at.y <= last.getBoundingClientRect().bottom) return false
+  view.focus()
+  view.dispatch(caretAtTail(view.state).scrollIntoView())
+  return true
+}
+
 /** 끌지 않고 눌렀다 — `marquee-listen.ts` 가 막아 둔 원래의 일. */
 export function clickThrough(view: EditorView, inside: boolean, at: { x: number; y: number }, shift: boolean): void {
-  if (view.isDestroyed) return
+  if (view.isDestroyed || (!shift && clickTail(view, at))) return
   if (!inside) {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     releaseToTextCommand()(view.state, view.dispatch.bind(view))
