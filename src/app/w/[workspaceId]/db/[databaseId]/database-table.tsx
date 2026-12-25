@@ -234,10 +234,13 @@ const WRAP_CELL =
  *
  * 편집칸은 `absolute inset-0` 이라 가장 가까운 `relative` 조상을 채운다. 표 · List 에서는 칸(`td`)이 그것이고,
  * `record` 에서는 칸이 [속성 이름 | 값] 둘로 나뉘므로 **값 쪽**이 그것이어야 한다 — 칸을 덮으면 이름이 가려진다.
+ *
+ * 높이는 **값만큼** 는다(PH-1 · 정본 §3.4 [보강 PH-1]) — 한 줄이면 36px 그대로, 파일 · 옵션 · 사람이 여러 줄로 감기거나 글이 길면 펼친다. 높이가
+ * 고정이던 때는 감긴 줄이 위아래로 넘쳐 옆 속성에 겹쳤다(첫 파일을 누를 수 없었다).
  */
 function CellSlot({ active, children }: { active: boolean; children: ReactNode }) {
   if (!active) return <>{children}</>
-  return <span className="relative flex h-9 min-w-0 flex-1 items-center">{children}</span>
+  return <span className={`relative flex min-h-9 min-w-0 flex-1 items-center py-1 ${WRAP_CELL}`}>{children}</span>
 }
 
 /** 표시 순서가 뒤에 오는 응답인가. 버전은 bigint 문자열이다. */
@@ -2932,8 +2935,9 @@ export function DatabaseTable(props: {
           data-sync-delta={syncStats.delta}
           data-sync-full={syncStats.full}
           onKeyDown={onKeyDown}
-          style={isList || isRecordRow ? undefined : { width: totalWidth }}
-          className={isList || isRecordRow ? 'block w-full text-sm' : 'table-fixed border-collapse text-sm'}
+          // 레코드는 놓인 자리의 폭을 다 쓴다(PH-1) — 컬럼 폭의 합이던 때는 속성이 많으면 본문을 넘어 가로로 굴렀고 적으면 값 자리가 좁았다
+          style={isGrid ? { width: totalWidth } : undefined}
+          className={isGrid ? 'table-fixed border-collapse text-sm' : 'block w-full text-sm'}
         >
           {/* List 는 머리 행을 화면에서 감춘다. 컬럼 이름은 스크린 리더에 남는다. */}
           <thead ref={theadRef} role="rowgroup" className={isGrid ? undefined : 'sr-only'}>
@@ -3404,7 +3408,7 @@ export function DatabaseTable(props: {
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
                               }`
                           : isRecord
-                            ? `flex h-9 items-center gap-2 rounded outline-none ${
+                            ? `flex min-h-9 items-start gap-2 rounded outline-none ${
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
                               }`
                             // 칸 — 디자인-6a(노션 실측: 오른쪽 · 아래 선만 · 옅은 따뜻한 회색 · 줄 37px — 겹친 선(border-collapse)은 칸 높이에 든다)
@@ -3419,7 +3423,7 @@ export function DatabaseTable(props: {
                       */}
                       {isRecord && (
                         <span
-                          className={`flex items-center gap-1.5 truncate px-1 text-xs text-neutral-500 ${isRecordRow ? 'pt-1' : 'w-40 flex-none'}`}
+                          className={`flex items-center gap-1.5 truncate px-1 text-xs text-neutral-500 ${isRecordRow ? 'pt-1' : 'h-9 w-40 flex-none'}`}
                         >
                           {props.showPropertyIcons !== false && (
                             <span aria-hidden className="text-neutral-400" data-testid="db-record-icon">
