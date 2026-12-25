@@ -17,7 +17,7 @@
  * `defaultOptionId` 는 status 의 기본 옵션이다(10n-21 · 새 행의 초깃값). 그 속성의 옵션 id 또는 null — status 가 아니면 `invalid_config`.
  * **config 를 통째로 받지 않는다** — `updateProperty` 는 status 밖의 config 를 검사하지 않는다(정본 [보강] 옵션 고치기 · 지우기 ⑨).
  *
- * `numberFormat` 은 숫자 속성의 표시 형식이다(NF-1) — 아홉 이름의 하나 · 숫자가 아니면 `invalid_config`.
+ * `numberFormat` 은 결과가 수인 속성(숫자 · 수식 · 롤업)의 표시 형식이다(NF-1 · DF-2) — 아홉 이름의 하나 · 결과가 수가 아니면 `invalid_config`. 롤업의 `null` 은 물려받기.
  */
 
 import { isUuid } from '@/lib/ids'

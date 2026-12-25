@@ -6,6 +6,7 @@
  * 속성 메뉴와 "속성" 패널이 같이 쓴다. 모양과 키보드는 `format-picker.tsx`(날짜 형식과 같은 뼈대). 처음 열 때 받는다(`editors-lazy.tsx`).
  */
 
+import type { NumberFormatChoice } from '@/lib/database/derived-format'
 import { formatNumber, NUMBER_FORMATS, type NumberFormat } from '@/lib/database/number-format'
 import { FormatPicker } from './format-picker'
 
@@ -24,15 +25,19 @@ const LABEL: Readonly<Record<NumberFormat, string>> = {
 /** 보기 — 퍼센트는 0.12, 그 밖은 1234. */
 const exampleOf = (format: NumberFormat): string => formatNumber(format === 'percent' ? 0.12 : 1234, format)
 
+/** 고르개 안의 "대상 속성과 같게"(DF-2 · 롤업) — 형식 이름이 아니다(`null` 로 보낸다). */
+const INHERIT = 'inherit'
+
 export function NumberFormatPicker({
-  value,
+  choice,
   busy,
   onPick,
 }: {
-  value: NumberFormat
+  choice: NumberFormatChoice
   busy: boolean
-  onPick: (format: NumberFormat) => void
+  onPick: (format: NumberFormat | null) => void
 }) {
+  const { value, inherit } = choice
   return (
     <FormatPicker
       testId="db-number-format-list"
@@ -41,9 +46,12 @@ export function NumberFormatPicker({
         {
           label: '숫자 형식',
           testId: 'db-number-format',
-          value,
-          items: NUMBER_FORMATS.map((format) => ({ value: format, label: LABEL[format], example: exampleOf(format) })),
-          onPick: (format) => onPick(format as NumberFormat),
+          value: value ?? INHERIT,
+          items: [
+            ...(inherit === undefined ? [] : [{ value: INHERIT, label: '대상 속성과 같게', example: exampleOf(inherit.format) }]),
+            ...NUMBER_FORMATS.map((format) => ({ value: format, label: LABEL[format], example: exampleOf(format) })),
+          ],
+          onPick: (format) => onPick(format === INHERIT ? null : (format as NumberFormat)),
         },
       ]}
     />

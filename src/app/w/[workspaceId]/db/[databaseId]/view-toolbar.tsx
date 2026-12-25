@@ -79,7 +79,9 @@ import {
 } from './table-api'
 import { DateFormatPickerLazy, NumberFormatPickerLazy } from './editors-lazy'
 import type { NumberFormat } from '@/lib/database/number-format'
-import { hasDateLook, type DateLook } from '@/lib/database/date-look'
+import type { DateLook } from '@/lib/database/date-look'
+import { numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
+import type { RollupPage } from '@/lib/database/rollup-functions'
 import { TYPE_ICON, type PeopleNames } from './cell-view'
 import { BucketControls, FIELD, Popover, SubGroupDetail } from './group-controls'
 import { PeopleValue } from './people-value'
@@ -181,6 +183,7 @@ export function ViewToolbar({
   subItemFilterScope,
   subItemDisplay = 'nested',
   subItemCardView = false,
+  rollupColumns = {},
   readOnly = false,
   initialPanel = null,
 }: {
@@ -198,6 +201,8 @@ export function ViewToolbar({
   canEdit: boolean
   /** 모두에게 닿는 표의 구조(하위 항목 켜기 · 종속 관계 · 지운 속성 되살리기)를 고칠 수 있나(OV-2) — 없으면 `canEdit` 과 같다(공유 뷰는 둘이 같다). */
   canEditStructure?: boolean
+  /** 롤업의 상태(DF-2) — "속성" 패널이 숫자 · 날짜 형식을 세울지 정한다. 롤업이 있는 표에만 온다. */
+  rollupColumns?: RollupPage['columns']
   /** 보드 뷰의 그룹 설정. 표에는 없다. */
   board?: BoardSettings
   /** 뷰 검색어(2e-2) — 주소의 `q`. 있으면 검색 칸이 열린 채로 선다. */
@@ -437,6 +442,7 @@ export function ViewToolbar({
             busy={busy}
             canEditStructure={canEditStructure}
             onToggle={(propertyId, visible) => run(() => setColumnVisible(workspaceId, viewId, propertyId, visible))}
+            rollupColumns={rollupColumns}
             onNumberFormat={(propertyId, format) => run(() => setNumberFormat(workspaceId, dataSourceId, propertyId, format))}
             onDateLook={(propertyId, look) => run(() => setColumnDateLook(workspaceId, viewId, propertyId, look))}
             onSubItems={(on) => run(() => (on ? enableSubItems : disableSubItems)(workspaceId, dataSourceId))}
@@ -1415,6 +1421,7 @@ function PropertiesPanel({
   busy,
   canEditStructure,
   onToggle,
+  rollupColumns,
   onNumberFormat,
   onDateLook,
   onSubItems,
@@ -1435,8 +1442,10 @@ function PropertiesPanel({
   /** 표의 구조를 고칠 수 있나 — 아니면 하위 항목 · 종속 관계의 스위치와 "지운 속성"이 서지 않는다(나만 보는 뷰의 속성 패널은 보이기 · 표시 방식만 연다 — OV-2). */
   canEditStructure: boolean
   onToggle: (propertyId: string, visible: boolean) => Promise<boolean>
-  /** 숫자 속성의 표시 형식(NF-1) — 표 머리가 없는 보드 · 갤러리에서도 고른다. 표의 구조를 고칠 수 있을 때만 선다. */
-  onNumberFormat: (propertyId: string, format: NumberFormat) => Promise<boolean>
+  /** 롤업의 상태(DF-2) — 결과가 수 · 날짜인지, 물려받는 형식이 무엇인지. */
+  rollupColumns: RollupPage['columns']
+  /** 숫자 · 수식 · 롤업의 표시 형식(NF-1 · DF-2) — 표 머리가 없는 보드 · 갤러리에서도 고른다. 표의 구조를 고칠 수 있을 때만 선다. */
+  onNumberFormat: (propertyId: string, format: NumberFormat | null) => Promise<boolean>
   /** 날짜 · 만든 · 고친 시각의 표시 형식(DF-1) — 이 뷰의 설정이라 보이기와 같은 권한이다. */
   onDateLook: (propertyId: string, look: DateLook) => Promise<boolean>
   /** 하위 항목 켜기 · 끄기(2b-2). 끄면 짝은 일반 relation 으로 남는다(연결은 그대로). */
@@ -1457,6 +1466,8 @@ function PropertiesPanel({
   const dependenciesOn = columns.some((c) => c.type === 'relation' && c.relation.dependencies === 'blocked_by')
   // 고르개를 펼친 숫자 · 날짜 속성(NF-1 · DF-1)
   const [formatting, setFormatting] = useState<string | null>(null)
+  // "숫자 형식" 이 서는 열과 지금 값(DF-2) — 표 머리와 같은 함수
+  const numberChoices = new Map(columns.map((c) => [c.propertyId, numberFormatChoice(c, rollupColumns[c.propertyId])]))
   return (
     <Popover label="속성" testId="db-properties-panel" onClose={onClose}>
       <ul className="flex flex-col gap-1">
@@ -1478,7 +1489,7 @@ function PropertiesPanel({
               {column.name}
               {column.type === 'title' && <span className="text-xs text-neutral-400">항상 보임</span>}
             </label>
-            {canEditStructure && column.type === 'number' && (
+            {canEditStructure && numberChoices.get(column.propertyId) != null && (
               <>
                 <button
                   type="button"
@@ -1493,17 +1504,17 @@ function PropertiesPanel({
                 </button>
                 {formatting === column.propertyId && (
                   <NumberFormatPickerLazy
-                    value={column.numberFormat ?? 'number'}
+                    choice={numberChoices.get(column.propertyId)!}
                     busy={busy}
                     onPick={(format) => {
-                      if (format === (column.numberFormat ?? 'number')) setFormatting(null)
+                      if (format === numberChoices.get(column.propertyId)!.value) setFormatting(null)
                       else void onNumberFormat(column.propertyId, format).then((ok) => ok && setFormatting(null))
                     }}
                   />
                 )}
               </>
             )}
-            {hasDateLook(column.type) && (
+            {takesDateLook(column, rollupColumns[column.propertyId]) && (
               <>
                 <button
                   type="button"

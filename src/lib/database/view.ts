@@ -102,7 +102,8 @@ import { canViewOwnerDatabase } from './source-access.ts'
 import type { ValidationIssue } from '../contracts/rich-text.ts'
 import { VIEW_NOTICE_DAYS } from './view-notice-text.ts'
 import { readAutofillConfig, type AutofillSettings } from '../ai/autofill-config.ts'
-import { readNumberFormat, type NumberFormat } from './number-format.ts'
+import { isNumberFormat, readNumberFormat, type NumberFormat } from './number-format.ts'
+import { storedResultKindIn } from './derived-shape.ts'
 import { dateLookOf, hasDateLook, isDateFormat, isTimeFormat } from './date-format.ts'
 
 /**
@@ -126,9 +127,17 @@ function autofillOf(type: string, config: unknown): { autofill?: AutofillSetting
   }
 }
 
-/** 숫자 컬럼의 표시 형식(NF-1) — 기본(`number`)이면 싣지 않는다. */
+/**
+ * 컬럼의 숫자 표시 형식(NF-1 · DF-2) — 숫자 · 수식(결과가 수)은 기본(`number`)이면 싣지 않는다. 롤업은 고른 것을 `number` 까지 싣는다
+ * (없으면 대상 속성의 것을 물려받는다 — 결과가 수인지는 `RollupColumnInfo` 가 있어야 안다).
+ */
 function numberFormatOf(type: string, config: unknown): { numberFormat?: NumberFormat } {
-  const format = type === 'number' ? readNumberFormat(config) : 'number'
+  if (type === 'rollup') {
+    const own = (config as { format?: unknown } | null)?.format
+    return isNumberFormat(own) ? { numberFormat: own } : {}
+  }
+  const derivedNumber = type === 'formula' && readFormulaConfig(config)?.result_type === 'number'
+  const format = type === 'number' || derivedNumber ? readNumberFormat(config) : 'number'
   return format === 'number' ? {} : { numberFormat: format }
 }
 
@@ -499,7 +508,10 @@ async function toColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<ViewColumn
       // 숫자 표시 형식(NF-1)
       ...numberFormatOf(r.type, r.config),
       // 날짜 표시 형식(DF-1) — 뷰의 것. 날짜가 아닌 타입에 남은 값은 싣지 않는다
-      ...(hasDateLook(r.type) ? dateLookOf(r.date_format, r.time_format) : {}),
+      // DF-2 — 결과가 날짜인 수식 · 롤업도. 롤업의 결과는 화면이 `RollupColumnInfo` 로 알아서 날짜일 때만 건다
+      ...(hasDateLook(r.type) || r.type === 'rollup' || (r.type === 'formula' && readFormulaConfig(r.config)?.result_type === 'date')
+        ? dateLookOf(r.date_format, r.time_format)
+        : {}),
       // AI 자동 채우기(AF-1) — 텍스트 컬럼에 켜져 있을 때만(켠 사람 · 시각은 싣지 않는다)
       ...autofillOf(r.type, r.config),
     }
@@ -1577,8 +1589,8 @@ export async function setViewColumn(
     if (isFailure(gate)) return gate
     if (gate.type === 'dashboard') return fail('unsupported_type') // 대시보드는 보이는 속성이 없다(DB-1)
 
-    const existing = await tx.queryMaybe<{ type: string }>(
-      `SELECT p.type::text AS type
+    const existing = await tx.queryMaybe<{ type: string; config: unknown }>(
+      `SELECT p.type::text AS type, p.config
          FROM view_property vp JOIN property p ON p.id = vp.property_id
         WHERE vp.view_id = $1 AND vp.property_id = $2 AND p.deleted_at IS NULL`,
       [viewId, propertyId],
@@ -1598,10 +1610,10 @@ export async function setViewColumn(
     ) {
       return fail('invalid_calculation')
     }
-    // 날짜 표시 형식(DF-1) — 날짜 열에 아는 이름만. 기본은 NULL 로 적는다
+    // 날짜 표시 형식(DF-1 · DF-2) — 결과가 날짜인 열(날짜 · 시각 · 날짜 수식 · 날짜 롤업)에 아는 이름만. 기본은 NULL 로 적는다
     const { dateFormat, timeFormat } = input
     if (
-      ((dateFormat !== undefined || timeFormat !== undefined) && !hasDateLook(existing.type)) ||
+      ((dateFormat !== undefined || timeFormat !== undefined) && (await storedResultKindIn(tx, existing.type, existing.config)) !== 'date') ||
       (dateFormat !== undefined && dateFormat !== null && !isDateFormat(dateFormat)) ||
       (timeFormat !== undefined && timeFormat !== null && !isTimeFormat(timeFormat))
     ) {

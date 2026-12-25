@@ -184,6 +184,8 @@ export type SummaryInput = {
   readonly total?: CalculationResult
   /** 값 하나 차트의 이름줄에 쓰는 Y 속성의 이름(개수면 null). */
   readonly calculationName?: string | null
+  /** Y 값의 표시 형식(DF-2 · `chartValueFormat`) — 값 글자 · 합계 · 눈금. 개수면 없다. */
+  readonly valueFormat?: NumberFormat
   /** 쌓기(CH-5)의 하위 그룹과 칸 값 — 없으면 쌓지 않는다. */
   readonly sub?: SummarySub | null
 }
@@ -220,6 +222,23 @@ export type ChartData = {
   readonly integer: boolean
 }
 
+/** 값의 단위가 Y 속성의 것인 계산 — 여기에만 그 속성의 형식을 건다(개수 · 비율 · 날짜는 아니다). */
+const UNIT_CALCULATIONS: ReadonlySet<Calculation> = new Set(['sum', 'average', 'median', 'min', 'max', 'range'])
+
+export function chartValueFormat(fn: Calculation | null, format: NumberFormat | undefined): NumberFormat | undefined {
+  return fn !== null && UNIT_CALCULATIONS.has(fn) && format !== 'number' ? format : undefined
+}
+
+/** 눈금 · 합계 · 누적의 글자 — 형식이 없으면 `ko-KR` 쉼표(소수 둘) 그대로다. */
+export const chartNumber = (value: number, format?: NumberFormat): string => formatCalculation({ kind: 'number', value }, format)
+
+/**
+ * 값 글자가 서는 여백 — 형식(통화 기호 · 퍼센트)이 있으면 가장 긴 글자만큼 넓힌다(11px 글꼴의 어림). 형식이 없으면 `base` 그대로.
+ */
+export function gutterFor(texts: readonly string[], base: number, format?: NumberFormat): number {
+  return format === undefined ? base : Math.max(base, Math.ceil(Math.max(0, ...texts.map((t) => t.length)) * 6.6) + 10)
+}
+
 /** 숨기지 않은 그룹만 · 서버 차례 그대로 → 그릴 자료. */
 export function chartData(summary: SummaryInput): ChartData {
   const fn = summary.calculation?.function ?? null
@@ -231,7 +250,7 @@ export function chartData(summary: SummaryInput): ChartData {
     if (useCalc && g.value !== null) {
       const v = g.value
       const numeric = numericValueOf(v)
-      return { key: g.key, label, value: numeric ?? 0, text: formatCalculation(v), color }
+      return { key: g.key, label, value: numeric ?? 0, text: formatCalculation(v, summary.valueFormat), color }
     }
     return { key: g.key, label, value: g.count, text: g.count.toLocaleString('ko-KR'), color }
   })
@@ -346,11 +365,11 @@ export function cumulativeAllowed(
 }
 
 /** 앞 그룹까지의 값을 더해 간다(자료의 차례 그대로 · 숨긴 그룹은 이미 빠져 있다). 글자는 합계 글자와 같은 서식(소수 둘까지 · 쉼표). */
-export function accumulate(data: readonly ChartDatum[]): ChartDatum[] {
+export function accumulate(data: readonly ChartDatum[], format?: NumberFormat): ChartDatum[] {
   let sum = 0
   return data.map((d) => {
     sum = clean(sum + d.value)
-    return { ...d, value: sum, text: sum.toLocaleString('ko-KR', { maximumFractionDigits: 2 }) }
+    return { ...d, value: sum, text: chartNumber(sum, format) }
   })
 }
 
@@ -425,7 +444,7 @@ export function stackedData(summary: SummaryInput): StackedData | null {
         if (cell === undefined || cell.count === 0) return
         const numeric = useCalc && cell.value !== null && cell.value.kind !== 'date' ? (numericValueOf(cell.value) ?? 0) : null
         const value = numeric ?? cell.count
-        const text = useCalc && cell.value !== null ? formatCalculation(cell.value) : cell.count.toLocaleString('ko-KR')
+        const text = useCalc && cell.value !== null ? formatCalculation(cell.value, summary.valueFormat) : cell.count.toLocaleString('ko-KR')
         segments.push({ sub: s.key, label: asDatum[index].label, value, text, index })
       })
       const total = additive ? clean(segments.reduce((sum, s) => sum + s.value, 0)) : null
@@ -434,7 +453,7 @@ export function stackedData(summary: SummaryInput): StackedData | null {
         label: groupLabel(summary.propertyType, summary.propertyName, g, summary),
         segments,
         total,
-        totalText: total === null ? null : total.toLocaleString('ko-KR', { maximumFractionDigits: 2 }),
+        totalText: total === null ? null : chartNumber(total, summary.valueFormat),
       }
     })
   return {

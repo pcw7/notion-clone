@@ -1000,12 +1000,12 @@ export function setUniqueIdPrefix(
   )
 }
 
-/** 숫자 속성의 표시 형식을 바꾼다(NF-1). 모르는 이름 · 숫자가 아닌 속성은 서버가 거부한다. */
+/** 숫자 · 수식 · 롤업 속성의 표시 형식을 바꾼다(NF-1 · DF-2). `null` 은 롤업의 "대상 속성과 같게". 모르는 이름 · 결과가 수가 아니면 서버가 거부한다. */
 export function setNumberFormat(
   workspaceId: string,
   dataSourceId: string,
   propertyId: string,
-  numberFormat: NumberFormat,
+  numberFormat: NumberFormat | null,
 ): Promise<ApiResult<null>> {
   return call(
     `${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}`,

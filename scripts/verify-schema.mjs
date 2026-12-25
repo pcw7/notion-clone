@@ -3506,7 +3506,24 @@ try {
       `UPDATE property SET type = 'formula' WHERE id = $1`, [numberProp])
 
     await client.query(putProperty, [formulaProp, ds, '두 배', 'formula', 'b1', JSON.stringify({ expression: '1', result_type: 'number' })])
-    await rejectBy('★ 자기 자신을 읽는 간선', 'ck_property_dependency_not_self', putEdge, [formulaProp, formulaProp, null])
+    // DF-2(0214) — 수식 · 롤업의 표시 형식도 같은 아홉이거나 없다 · 다른 타입의 config 는 전처럼 보지 않는다
+    const rollupProp = 'r'.repeat(21)
+    await client.query(putProperty, [rollupProp, ds, '합', 'rollup', 'b9', '{}'])
+    await client.query('SAVEPOINT probe')
+    try {
+      await client.query(`UPDATE property SET config = config || '{"format":"won"}'::jsonb WHERE id = ANY($1::text[])`, [[formulaProp, rollupProp]])
+      await client.query(`UPDATE property SET config = '{"format":"number"}'::jsonb WHERE id = $1`, [rollupProp])
+      await client.query(putProperty, ['z'.repeat(21), ds, '글', 'rich_text', 'b8', '{"format":"ruble"}'])
+      ok('DF-2 수식 · 롤업의 아는 형식이 들어가고 · 다른 타입의 config 는 보지 않는다')
+    } catch (e) {
+      fail(`DF-2 정상 형식이 거부됐다 (${e.constraint ?? e.code})`)
+    }
+    await client.query('ROLLBACK TO SAVEPOINT probe')
+    await rejectBy('★ DF-2 수식의 모르는 숫자 형식', 'ck_property_number_format',
+      `UPDATE property SET config = config || '{"format":"ruble"}'::jsonb WHERE id = $1`, [formulaProp])
+    await rejectBy('★ DF-2 롤업의 모르는 숫자 형식', 'ck_property_number_format', setFormat, [rollupProp, '{"format":"ruble"}'])
+    await client.query(`DELETE FROM property WHERE id = $1`, [rollupProp])
+    await rejectBy('★ 자기 자신을 읽는 간선','ck_property_dependency_not_self', putEdge, [formulaProp, formulaProp, null])
     await rejectBy('★ relation 을 타지 않는데 다른 표의 속성을 읽는다', 'tg_property_dependency_same_source', putEdge, [formulaProp, elsewhere, null])
     await client.query('SAVEPOINT probe')
     try {

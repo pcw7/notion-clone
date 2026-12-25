@@ -159,7 +159,8 @@ export async function updateFormulaExpressionIn(
   if (bad !== null) return fail(bad)
 
   await tx.query(
-    `UPDATE property SET config = jsonb_build_object('expression', $2::text, 'result_type', $3::text), updated_at = now()
+    // 덮어쓰지 않고 얹는다 — 표시 형식(DF-2 · `config.format`)처럼 식이 아닌 키는 남긴다. 결과가 수가 아니게 되면 쓰지 않을 뿐이다
+    `UPDATE property SET config = config || jsonb_build_object('expression', $2::text, 'result_type', $3::text), updated_at = now()
       WHERE id = $1`,
     [propertyId, compiled.value.stored, compiled.value.resultType],
   )

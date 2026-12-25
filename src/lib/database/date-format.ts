@@ -8,7 +8,7 @@
  * 같아야 한다(`date-format.test.ts` 가 지킨다). 이름의 목록은 여기 하나다 — 마이그레이션 0212 의 CHECK 가 같은 목록이다.
  */
 
-import { addDays, nearDayWord } from '../editor/date-mention.ts'
+import { addDays, nearDayWord } from '../editor/date-words.ts'
 import type { DateFormat, DateLook, TimeFormat } from './date-look.ts'
 import type { DateValue } from './property-types.ts'
 

@@ -13,6 +13,9 @@
 import { datePlainText, parseDate } from '../contracts/date-value.ts'
 import { leadsFor } from '../database/reminder-leads.ts'
 import { asRecord, asString } from './attr-read.ts'
+import { nearDayWord } from './date-words.ts'
+
+export { addDays, nearDayWord } from './date-words.ts'
 
 export type DateMention = {
   readonly start: string
@@ -141,14 +144,6 @@ export function localDateString(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
-/** `YYYY-MM-DD` 에 `days` 일을 더한다(음수 가능) — 달력으로 센다(UTC 로 굴려 서머타임에 흔들리지 않는다). */
-export function addDays(ymd: string, days: number): string {
-  const m = YMD.exec(ymd)
-  if (m === null) return ymd
-  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days))
-  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`
-}
-
 /** 하루의 글자 — `12월 25일`(`withYear` 거짓) · `2027년 1월 3일`(참). */
 function dayText(ymd: string, withYear: boolean): string {
   const m = YMD.exec(ymd)
@@ -160,14 +155,6 @@ function dayText(ymd: string, withYear: boolean): string {
 function timeText(value: string): string {
   const t = TIME.exec(value)
   return t === null ? '' : ` ${t[1]}:${t[2]}`
-}
-
-/** 오늘 · 내일 · 어제면 그 말, 아니면 null — 날짜 멘션과 날짜 칸의 상대 표기(DF-1)가 같이 쓴다. */
-export function nearDayWord(day: string, today: string): '오늘' | '내일' | '어제' | null {
-  if (day === today) return '오늘'
-  if (day === addDays(today, 1)) return '내일'
-  if (day === addDays(today, -1)) return '어제'
-  return null
 }
 
 /**

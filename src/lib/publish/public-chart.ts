@@ -9,6 +9,7 @@
 
 import { calculationResult, canCalculate, formatCalculation, numericValueOf, type Calculation, type CalculationResult, type ColumnStats } from '../database/calculations.ts'
 import type { ChartDatum } from '../database/chart-geometry.ts'
+import type { NumberFormat } from '../database/number-format.ts'
 import { isOptionColor } from '../database/property-types.ts'
 import { buildBoardColumns, type BoardSpec } from './public-board.ts'
 
@@ -90,12 +91,12 @@ export type PublicChartSeries = {
 const COUNT_FNS: readonly Calculation[] = ['count_all', 'count_values', 'count_empty', 'count_unique']
 
 /** 그룹 → 그릴 자료. 값이 없는 계산(평균 등이 빈 그룹)은 0 으로 그리고 글자는 "—" (앱의 `chartData` 와 같다). */
-export function chartSeriesOf(groups: readonly PublicChartGroup[], fn: Calculation | null): PublicChartSeries {
+export function chartSeriesOf(groups: readonly PublicChartGroup[], fn: Calculation | null, format?: NumberFormat): PublicChartSeries {
   const data = groups.map((g): ChartDatum => {
     const color = isOptionColor(g.color) ? g.color : null
     if (g.value !== null) {
       const numeric = numericValueOf(g.value)
-      return { key: g.key, label: g.name, value: numeric ?? 0, text: formatCalculation(g.value), color }
+      return { key: g.key, label: g.name, value: numeric ?? 0, text: formatCalculation(g.value, format), color }
     }
     return { key: g.key, label: g.name, value: g.count, text: g.count.toLocaleString('ko-KR'), color }
   })

@@ -48,7 +48,7 @@ import { readChartLayout, type ChartKind, type ChartLook } from '../database/cha
 import { MAX_MAP_PINS, readMapLayout, resolveMapBy, selectPins } from '../database/map.ts'
 import { bucketKeySql, readDataBucket, type DataBucket, type StoredBucketKeys } from '../database/group-bucket.ts'
 import { isNumberFormat, type NumberFormat } from '../database/number-format.ts'
-import { dateLookOf, hasDateLook, type DateFormat, type TimeFormat } from '../database/date-format.ts'
+import { dateLookOf, hasDateLook, isDateFormat, type DateFormat, type TimeFormat } from '../database/date-format.ts'
 import { sharedViewSql } from '../database/view-owner.ts'
 import type { PublicTarget } from './public-access.ts'
 import { boardKeyOf, bucketHeadsOf, isBoardGroupType, isBucketGroupType, type BoardSpec } from './public-board.ts'
@@ -143,7 +143,7 @@ export type PublicChart = {
   /** X축(그룹)의 정렬 — 누적을 그릴 수 있나 가를 때만 쓴다. */
   readonly groupSort: string | null
   /** 살아 있는 Y 계산(없으면 개수) — 숫자 종류의 이름줄에 쓴다. */
-  readonly calculation: { readonly function: Calculation; readonly propertyName: string | null } | null
+  readonly calculation: { readonly function: Calculation; readonly propertyName: string | null; readonly numberFormat?: NumberFormat } | null
   readonly groups: readonly PublicChartGroup[]
   /** 숫자 종류의 값 — 범위 안의 모든 행에 계산 한 번. 다른 종류는 null. */
   readonly total: CalculationResult | null
@@ -306,7 +306,7 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
   const cap = dated === null ? PUBLIC_TABLE_MAX_ROWS : PUBLIC_WINDOW_MAX_ROWS
   const limit = params.bind(cap + 1)
   // 보드(PV-1) — 그룹 기준을 먼저 읽는다. 날짜 · 숫자 · 글로 묶으면(PV-6) 행의 열 키를 질의가 앱과 같은 식으로 낸다(그 속성의 셀 `gv`)
-  const board = view.type === 'board' ? await readBoard(tx, view.data_source_id, view.group_by) : null
+  const board = view.type === 'board' ? await readBoard(tx, view.data_source_id, view.group_by, view.id) : null
   let groupJoin = ''
   let keySql = 'NULL::text'
   if (board !== null && board.bucket !== null) {
@@ -627,8 +627,10 @@ async function readChart(
   )
   const rows: ChartStatRow[] = stats.map(({ uniq, ...s }) => ({ ...s, distinct: uniq }))
 
-  const calcName =
-    numId === null ? null : ((await tx.queryMaybe<{ name: string }>(`SELECT name FROM property WHERE id = $1`, [numId]))?.name ?? null)
+  const measured =
+    numId === null
+      ? null
+      : await tx.queryMaybe<{ name: string; format: string | null }>(`SELECT name, config ->> 'format' AS format FROM property WHERE id = $1`, [numId])
   return {
     kind: layout.kind,
     dataLabels: layout.data_labels,
@@ -641,7 +643,10 @@ async function readChart(
       grid_lines: layout.grid_lines,
     },
     groupSort: typeof g?.sort === 'string' ? g.sort : null,
-    calculation: fn === null ? null : { function: fn, propertyName: calcName },
+    calculation:
+      fn === null
+        ? null
+        : { function: fn, propertyName: measured?.name ?? null, ...(isNumberFormat(measured?.format) && measured.format !== 'number' ? { numberFormat: measured.format } : {}) },
     // 데이터 버킷(PV-6)의 막대는 집계에 나온 버킷(행이 든 것) — 앱과 같은 차례 · 이름
     groups: board === null ? [] : buildChartGroups(publicBoardOf(board, rows.map((r) => r.key)).spec, rows, fn),
     total: total ? chartResultOf(fn ?? 'count_all', rows[0] ?? { n: 0, filled: 0, distinct: 0, sum: null, avg: null, median: null, min: null, max: null }) : null,
@@ -660,15 +665,18 @@ type BoardAxis = PublicBoard & {
  * UTC 오늘 `publicToday`)일 때. 아니면 null(표로 그린다 — 범주 단위 · 다중 선택 · 수식 …). 하위 그룹(`sub_group_by`)은 읽지 않는다(뒤로 ·
  * 정본 [보강 PV-1] ② · ⑦).
  */
-async function readBoard(tx: Tx, dataSourceId: string, raw: unknown): Promise<BoardAxis | null> {
+async function readBoard(tx: Tx, dataSourceId: string, raw: unknown, viewId: string | null = null): Promise<BoardAxis | null> {
   const g =
     typeof raw === 'object' && raw !== null
       ? (raw as StoredBucketKeys & { property_id?: unknown; hidden?: unknown; hide_empty?: unknown; status_by?: unknown })
       : null
   if (g === null || typeof g.property_id !== 'string') return null
-  const prop = await tx.queryMaybe<{ name: string; type: string; number_format: string | null }>(
-    `SELECT name, type::text AS type, config ->> 'format' AS number_format FROM property WHERE id = $1 AND data_source_id = $2 AND deleted_at IS NULL`,
-    [g.property_id, dataSourceId],
+  // 날짜 형식(DF-2)은 뷰의 것 — 보드의 머리에만(`viewId` · 앱처럼 차트의 X축에는 걸지 않는다)
+  const prop = await tx.queryMaybe<{ name: string; type: string; number_format: string | null; date_format: string | null }>(
+    `SELECT p.name, p.type::text AS type, p.config ->> 'format' AS number_format, vp.date_format
+       FROM property p LEFT JOIN view_property vp ON vp.property_id = p.id AND vp.view_id = $3::uuid
+      WHERE p.id = $1 AND p.data_source_id = $2 AND p.deleted_at IS NULL`,
+    [g.property_id, dataSourceId, viewId],
   )
   if (prop === null || !isBoardGroupType(prop.type)) return null
   // 범주 단위(상태를 할 일 · 진행 중 · 완료로)는 그리지 않는다 — 앱처럼 상태에서만 산다(타입을 바꾼 뒤의 저장값은 읽지 않는다)
@@ -689,6 +697,8 @@ async function readBoard(tx: Tx, dataSourceId: string, raw: unknown): Promise<Bo
       ? {
           ...readDataBucket(g, prop.type, publicToday()),
           ...(prop.type === 'number' && isNumberFormat(prop.number_format) ? { numberFormat: prop.number_format } : {}),
+          // 공개 화면은 보는 사람의 오늘이 없다 — 상대 표기는 `short`
+          ...(prop.type === 'date' && isDateFormat(prop.date_format) ? { dateFormat: prop.date_format === 'relative' ? ('short' as const) : prop.date_format } : {}),
         }
       : null,
     spec: {

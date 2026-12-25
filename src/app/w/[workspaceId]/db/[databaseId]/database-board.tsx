@@ -124,6 +124,8 @@ import { contentPoint, scrollerOf } from '@/lib/dom/edge-scroll'
 import { startEdgeScroll } from '../../drag-autoscroll'
 import { Highlighted } from './search-term'
 import { useViewerToday } from './use-viewer-today'
+import { useViewerTodayValue } from './viewer-today-value'
+import type { DateFormat } from '@/lib/database/date-look'
 
 /** `GET /groups` 의 그룹 하나 — 행은 `rowJson`. 서버 렌더(`page.tsx`)도 같은 모양으로 내려준다. */
 /** 미리보기를 안 받은 보드의 빈 맵 — 늘 같은 참조여야 서버 값 받아들이기(`useAdoptServerValue`)가 흔들리지 않는다. */
@@ -166,6 +168,8 @@ export type GroupProperty = {
   readonly textMode?: TextMode | null
   /** 상대 날짜 그룹(B-3) — 서버가 쓴 오늘. 어제 · 오늘 · 내일 열의 "새로 만들기"가 이 날로 그 날을 셈한다(`fillKeyOf`). */
   readonly today?: string | null
+  /** 그 뷰의 날짜 형식(DF-2) — 단위가 "일" 인 머리의 이름에 건다. */
+  readonly dateFormat?: DateFormat
 }
 
 /** 이만큼 움직여야 드래그다. 그 전에 놓으면 클릭(포커스)이다. */
@@ -361,7 +365,9 @@ export function DatabaseBoard(props: {
   const badgeColumns = columns.filter((c) => c.type !== 'title' && c.propertyId !== property.id && c.propertyId !== props.lane?.propertyId)
   // 카드의 날짜 종(10n-76) — 서버가 다시 그릴 때마다(`renderedAt`) 다시 읽는다(남이 건 리마인더는 행의 판을 바꾸지 않는다)
   const [reminders] = useRowReminders(workspaceId, dataSourceId, groups.flatMap((g) => g.rows), badgeColumns.some((c) => c.type === 'date'), props.renderedAt)
-  const labelOf = (group: BoardGroupJson) => groupLabel(property.type, property.name, group, property)
+  // 상대 형식의 날짜 머리(DF-2)는 보는 사람의 오늘로 — 끌기의 안내 글도 같은 이름이다
+  const labelToday = useViewerTodayValue(property.dateFormat === 'relative')
+  const labelOf = (group: BoardGroupJson) => groupLabel(property.type, property.name, group, { ...property, labelToday })
 
   useEffect(() => {
     if (editing !== null) titleInputRef.current?.focus()

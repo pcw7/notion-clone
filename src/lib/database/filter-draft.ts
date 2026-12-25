@@ -54,6 +54,7 @@ import {
 } from './filter.ts'
 import { LEFT_USER, formatDate } from './cell-format.ts'
 import { formatNumber, type NumberFormat } from './number-format.ts'
+import { formatDateAs, type DateFormat, type TimeFormat } from './date-format.ts'
 import type { OperatorCatalogEntry } from './operator-catalog.ts'
 import { STATUS_GROUP_LABEL, isStatusGroupKind, type SelectOption } from './property-types.ts'
 
@@ -67,6 +68,9 @@ export type RuleColumn = {
   readonly options: readonly SelectOption[]
   /** 숫자 속성의 표시 형식(NF-1) — 칩의 값 · 퍼센트의 입력칸. */
   readonly numberFormat?: NumberFormat
+  /** 그 뷰의 날짜 표시 형식(DF-2) — 칩의 날짜 값. */
+  readonly dateFormat?: DateFormat
+  readonly timeFormat?: TimeFormat
 }
 
 // ── 초안 트리 (FG-1) ──────────────────────────────────────────────────
@@ -350,7 +354,12 @@ function valueLabel(value: unknown, operator: string, column: RuleColumn, names:
     case 'date':
     case 'created_time':
     case 'last_edited_time':
-      return typeof value === 'string' ? formatDate({ start: value }) : String(value)
+      // 뷰가 고른 날짜 형식(DF-2). 상대 표기는 `short` 로 — 칩에는 상대 필터("오늘")가 따로 있어, 붙박은 날을 "오늘" 이라 적으면 내일 다른 뜻이 된다
+      return typeof value !== 'string'
+        ? String(value)
+        : column.dateFormat === undefined && column.timeFormat === undefined
+          ? formatDate({ start: value })
+          : formatDateAs({ start: value }, { date: column.dateFormat === 'relative' ? 'short' : column.dateFormat, time: column.timeFormat })
     case 'people':
     case 'created_by':
     case 'last_edited_by':

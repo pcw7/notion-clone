@@ -44,6 +44,7 @@ import {
   type SelectOption,
 } from './property-types.ts'
 import { toPlainText } from '../contracts/rich-text.ts'
+import type { NumberFormat } from './number-format.ts'
 
 export const ROLLUP_FUNCTIONS = [
   'show_original',
@@ -141,6 +142,19 @@ export function isRollupTargetType(type: unknown): type is MvpPropertyType {
   return isMvpPropertyType(type) && type !== 'people'
 }
 
+const NUMERIC_ROLLUPS: ReadonlySet<RollupFunction> = new Set(['sum', 'average', 'median', 'min', 'max', 'range'])
+
+/**
+ * 표시 형식이 걸리는 결과인가(DF-2) — 값의 단위가 대상의 것인 수, 또는 날짜. 개수 · 비율 · 날짜 범위(일)는 null. `fn` 은 실제로 적용한
+ * 함수(`effectiveRollupFunction`)다.
+ */
+export function rollupResultKind(fn: RollupFunction, targetType: MvpPropertyType): 'number' | 'date' | null {
+  if (NUMERIC_ROLLUPS.has(fn)) return 'number'
+  if (fn === 'earliest_date' || fn === 'latest_date') return 'date'
+  if (fn !== 'show_original' && fn !== 'show_unique') return null
+  return targetType === 'number' || targetType === 'date' ? targetType : null
+}
+
 /** 읽을 때 쓰는 함수. 대상 타입에 맞지 않으면 기본 함수로 접는다(머리말). */
 export function effectiveRollupFunction(fn: RollupFunction, type: MvpPropertyType): RollupFunction {
   return rollupFunctionsFor(type).includes(fn) ? fn : DEFAULT_ROLLUP_FUNCTION
@@ -229,6 +243,8 @@ export type RollupColumnInfo =
       readonly targetType: MvpPropertyType
       /** `show_original` 이 옵션 id 를 이름으로 그릴 때. 대상이 select · status 이고 **그 표를 볼 수 있을 때만** 채운다. */
       readonly targetOptions: readonly SelectOption[]
+      /** 대상 숫자 속성의 표시 형식(DF-2) — 롤업이 고르지 않았으면 물려받는다. `targetOptions` 처럼 **그 표를 볼 수 있을 때만** 있다. */
+      readonly targetFormat?: NumberFormat
     }
   /** relation 프로퍼티가 지워졌거나(복원하면 돌아온다) config 가 rollup 의 모양이 아니다. */
   | { readonly state: 'relation_missing' }

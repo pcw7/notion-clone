@@ -33,6 +33,8 @@ import { computeRollups, EMPTY_ROLLUP_PAGE } from './rollup.ts'
 import { MAX_ROLLUP_ROWS } from './rollup-functions.ts'
 import { formulaPlanOf } from './formula-plan.ts'
 import { groupLabel } from './board-drag.ts'
+import { chartValueFormat } from './chart-geometry.ts'
+import type { NumberFormat } from './number-format.ts'
 import { variantOf } from './list-layout.ts'
 import { isGroupableType } from './property-types.ts'
 import { rowJson } from './http.ts'
@@ -271,6 +273,8 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
           numberSize: board !== null && board.ok ? board.value.numberSize : null,
           // 숫자 표시 형식(NF-1) — 구간 머리의 두 끝
           ...(groupColumn.numberFormat === undefined ? {} : { numberFormat: groupColumn.numberFormat }),
+          // 뷰가 고른 날짜 형식(DF-2) — 단위가 "일" 인 머리
+          ...(groupColumn.dateFormat === undefined ? {} : { dateFormat: groupColumn.dateFormat }),
           // 글로 묶는 방식(B-2b)
           textMode: board !== null && board.ok ? board.value.textMode : null,
           // 상대 날짜 그룹(B-3) — 서버가 쓴 오늘("새로 만들기"의 날짜)
@@ -282,7 +286,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   const subColumn = subPage === null ? undefined : columns.find((c) => c.propertyId === subPage.propertyId)
   const subProperty: GroupProperty | null =
     subPage !== null && subColumn !== undefined && isGroupableType(subColumn.type)
-      ? { id: subColumn.propertyId, name: subColumn.name, type: subColumn.type, dateUnit: subPage.dateUnit, numberSize: subPage.numberSize, textMode: subPage.textMode, today: subPage.today, ...(subColumn.numberFormat === undefined ? {} : { numberFormat: subColumn.numberFormat }) }
+      ? { id: subColumn.propertyId, name: subColumn.name, type: subColumn.type, dateUnit: subPage.dateUnit, numberSize: subPage.numberSize, textMode: subPage.textMode, today: subPage.today, ...(subColumn.numberFormat === undefined ? {} : { numberFormat: subColumn.numberFormat }), ...(subColumn.dateFormat === undefined ? {} : { dateFormat: subColumn.dateFormat }) }
       : null
   const lanes: LaneJson[] =
     subPage === null
@@ -318,7 +322,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
             ? []
             : groups.map((g) => ({
                 key: g.key,
-                label: groupLabel(groupProperty.type, groupProperty.name, g, groupProperty),
+                label: groupLabel(groupProperty.type, groupProperty.name, g, { ...groupProperty, labelToday: viewerToday }),
                 count: g.count,
                 hidden: g.hidden,
               })),
@@ -329,7 +333,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
                 subGroupBy: view.value.subGroupBy,
                 lanes: lanes.map((l) => ({
                   key: l.key,
-                  label: subProperty === null ? l.key : groupLabel(subProperty.type, subProperty.name, l, subProperty),
+                  label: subProperty === null ? l.key : groupLabel(subProperty.type, subProperty.name, l, { ...subProperty, labelToday: viewerToday }),
                   count: l.count,
                   hidden: l.hidden,
                 })),
@@ -347,6 +351,12 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
           propertyName: groupColumn.name,
           ...(groupColumn.numberFormat === undefined ? {} : { numberFormat: groupColumn.numberFormat }),
           calculationName: view.value.columns.find((c) => c.propertyId === chartPage.value.calculation?.property_id)?.name ?? null,
+          // Y 값의 표시 형식(DF-2) — 값의 단위가 그 속성의 것인 계산에만
+          ...((): { valueFormat?: NumberFormat } => {
+            const y = view.value.columns.find((c) => c.propertyId === chartPage.value.calculation?.property_id)
+            const valueFormat = chartValueFormat(chartPage.value.calculation?.function ?? null, y?.numberFormat)
+            return valueFormat === undefined ? {} : { valueFormat }
+          })(),
           // 쌓기(CH-5) — 하위 그룹 속성의 이름(라벨에 쓴다)
           sub:
             chartPage.value.sub === null
@@ -519,10 +529,12 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   // 제목 맵과 같은 자리에서 첫 화면 것을 함께 계산한다. 그 뒤에 온 행("더 보기" · 새 행)의 것은 화면이
   // `POST /rollup-values` 로 받는다(`use-rollup-values.ts`). 보드 · 갤러리의 카드 배지도 이 값으로 선다(10n-33) — 보드는 열마다 첫 페이지라
   // 한 번에 물을 수 있는 수(`MAX_ROLLUP_ROWS`)를 넘을 수 있다 — 넘는 것은 화면이 묻는다(답에 없는 행은 아직 묻지 않은 행이다).
-  const computed =
-    (tablePage === null && !isBoard && !isGroupedRows && !isGroupedGallery && calendarRows === null) || !visibleColumns.some((c) => c.type === 'rollup')
-      ? null
-      : await computeRollups(ctx, view.value.dataSourceId, firstRows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id))
+  // 열의 상태(결과가 수 · 날짜인가 · 물려받는 형식)는 "속성" 패널이 숨긴 롤업에도 묻는다(DF-2) — 그릴 칸이 없으면 행 없이 묻는다(값 질의가 없다)
+  const drawsRollups =
+    (tablePage !== null || isBoard || isGroupedRows || isGroupedGallery || calendarRows !== null) && visibleColumns.some((c) => c.type === 'rollup')
+  const computed = !columns.some((c) => c.type === 'rollup')
+    ? null
+    : await computeRollups(ctx, view.value.dataSourceId, drawsRollups ? firstRows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id) : [])
   const rollupValues = computed !== null && computed.ok ? computed.value : EMPTY_ROLLUP_PAGE
 
   // ── 수식 칸의 값(2i-3a) ── 서버가 계산해 주지 않는다 — 계획(표의 속성 **전부** · 저장된 식 · 옵션 이름 · 지금)만 내려주고 화면이 그 행의

@@ -473,6 +473,7 @@ export type ToolbarData = Pick<
   | 'subItemFilterScope'
   | 'subItemDisplay'
   | 'subItemCardView'
+  | 'rollupColumns'
 >
 
 /** `search` 는 다듬은 검색어(`normalizeSearch`) — 이 준비가 실제로 쓴 것이다. 뷰 종류에 없는 패널의 값은 열쇠째 싣지 않는다. */
@@ -497,9 +498,11 @@ export function toolbarJson(
     | 'isGallery'
     | 'isBoard'
     | 'isCalendar'
+    | 'rollupValues'
   >,
   search: string | null,
 ): ToolbarData {
+  const rollupColumns = screen.rollupValues?.columns ?? {}
   return {
     workspaceId,
     viewId: view.id,
@@ -532,5 +535,7 @@ export function toolbarJson(
     ...(screen.isCalendar ? { calendar: view.calendar } : {}),
     ...(screen.chartSettings !== undefined ? { chart: screen.chartSettings } : {}),
     ...(screen.mapSettings !== undefined ? { map: screen.mapSettings } : {}),
+    // 롤업의 상태(DF-2) — "속성" 패널이 숫자 · 날짜 형식을 세울지 정한다. 롤업이 없으면 열쇠째 없다
+    ...(Object.keys(rollupColumns).length > 0 ? { rollupColumns } : {}),
   }
 }
