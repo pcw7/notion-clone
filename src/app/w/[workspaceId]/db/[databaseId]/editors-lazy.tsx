@@ -24,6 +24,10 @@ export const CardEditPopoverLazy = dynamic(() => import('./card-edit-popover').t
 export const preloadCardEdit = () => void import('./card-edit-popover')
 // 숫자 형식 고르개(NF-1) — 속성 메뉴 · "속성" 패널에서 처음 열 때 받는다
 export const NumberFormatPickerLazy = dynamic(() => import('./number-format-picker').then((m) => m.NumberFormatPicker))
+// "보이기" 고르개(NG-1 — 막대 · 고리) — 위와 같다
+export const ShowAsPickerLazy = dynamic(() => import('./show-as-picker').then((m) => m.ShowAsPicker))
+// 막대 · 고리(NG-1) — 게이지가 있는 칸이 있는 화면만 받는다
+export const GaugeLazy = dynamic(() => import('./gauge-view').then((m) => m.Gauge))
 // 날짜 형식 고르개(DF-1) — 위와 같다
 export const DateFormatPickerLazy = dynamic(() => import('./date-format-picker').then((m) => m.DateFormatPicker))
 // 형식을 고른 날짜 칸 · 시각의 글(DF-1) — 그런 칸이 있는 화면만 받는다(기본 모양은 `cell-view.tsx` 의 평문 길)

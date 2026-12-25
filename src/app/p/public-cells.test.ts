@@ -29,6 +29,10 @@ describe('① 타입마다', () => {
     assert.deepEqual(publicCell(col('number'), { type: 'number', number: 12345.5 }, null), { kind: 'text', text: '12,345.5' })
     // 표시 형식(NF-1)
     assert.deepEqual(publicCell(col('number', { numberFormat: 'won' }), { type: 'number', number: 1200 }, null), { kind: 'text', text: '₩1,200' })
+    // 막대 · 고리(NG-1) — 글은 그대로이고 그림의 재료가 붙는다 · 빈 값에는 없다
+    const showAs = { type: 'bar', divide_by: 100, color: 'blue', show_number: true } as const
+    assert.deepEqual(publicCell(col('number', { showAs }), { type: 'number', number: 40 }, null), { kind: 'text', text: '40', gauge: { value: 40, showAs } })
+    assert.deepEqual(publicCell(col('number', { showAs }), { type: 'number', number: null }, null), { kind: 'empty' })
     assert.deepEqual(publicCell(col('number', { numberFormat: 'percent' }), { type: 'number', number: 0.07 }, null), { kind: 'text', text: '7%' })
     const options = [{ id: 'o1', name: '할 일', color: 'blue' }]
     assert.deepEqual(publicCell(col('select', { options }), { type: 'select', select: { id: 'o1' } }, null), { kind: 'option', option: options[0] })

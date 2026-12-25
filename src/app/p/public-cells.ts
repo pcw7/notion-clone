@@ -11,6 +11,7 @@ import type { RichTextRun } from '../../lib/contracts/rich-text.ts'
 import { contactHref } from '../../lib/database/contact-links.ts'
 import { dateTitleOf, formatDateAs } from '../../lib/database/date-format.ts'
 import type { DateValue } from '../../lib/database/property-types.ts'
+import type { ShowAs } from '../../lib/database/gauge.ts'
 import { formatNumber } from '../../lib/database/number-format.ts'
 import type { ContactType } from '../../lib/database/property-types.ts'
 import { formatUniqueId } from '../../lib/database/unique-id-format.ts'
@@ -24,7 +25,8 @@ export type PublicCell =
   | { readonly kind: 'options'; readonly options: readonly PublicOption[] }
   | { readonly kind: 'checkbox'; readonly checked: boolean }
   /** `title` — 상대 · 짧은 날짜 형식일 때의 전체 날짜(DF-1). */
-  | { readonly kind: 'text'; readonly text: string; readonly title?: string }
+  /** `gauge` — 막대 · 고리로 보이는 숫자(NG-1). `text` 는 그때도 칸의 글이다. */
+  | { readonly kind: 'text'; readonly text: string; readonly title?: string; readonly gauge?: { readonly value: number; readonly showAs: ShowAs } }
   /** URL · 이메일 · 전화(PT-2) — `href` 는 걸 수 있는 글일 때만(아니면 글로 그린다). */
   | { readonly kind: 'contact'; readonly type: ContactType; readonly text: string; readonly href: string | null }
   /** 파일과 미디어(PT-4) — 이름만. 공개 파일 길은 블록 단위라 칸의 파일은 아직 열 수 없다(링크 없이 글로). */
@@ -49,10 +51,12 @@ export function publicCell(column: PublicColumn, value: unknown, uniqueSeq: numb
       const runs = runsOf(cell[column.type])
       return runs !== null && runs.length > 0 ? { kind: 'runs', runs } : EMPTY
     }
-    case 'number':
+    case 'number': {
       if (typeof cell.number !== 'number' || !Number.isFinite(cell.number)) return EMPTY
       // 형식(NF-1)이 있으면 앱과 같은 글 · 없으면 전과 같이 천 단위 쉼표
-      return { kind: 'text', text: column.numberFormat === undefined ? numberText(cell.number) : formatNumber(cell.number, column.numberFormat) }
+      const text = column.numberFormat === undefined ? numberText(cell.number) : formatNumber(cell.number, column.numberFormat)
+      return { kind: 'text', text, ...(column.showAs === undefined ? {} : { gauge: { value: cell.number, showAs: column.showAs } }) }
+    }
     case 'select':
     case 'status': {
       const ref = record(cell[column.type])

@@ -781,9 +781,9 @@ function TabRows({ workspaceId, dataSourceId, tab, pageId }: { workspaceId: stri
                   {c.type === 'relation' ? (
                     <RelationChips value={readRelationValue(row.properties[c.propertyId])} labels={extras.relationLabels} icons={extras.relationIcons} />
                   ) : c.type === 'rollup' ? (
-                    <RollupDisplay cell={extras.rollups.values[row.id]?.[c.propertyId]} info={extras.rollups.columns[c.propertyId]} look={{ numberFormat: c.numberFormat }} />
+                    <RollupDisplay cell={extras.rollups.values[row.id]?.[c.propertyId]} info={extras.rollups.columns[c.propertyId]} look={{ numberFormat: c.numberFormat, showAs: c.showAs }} />
                   ) : isCellColumn(c) ? (
-                    <CellDisplay value={readCell(c.type, row.properties[c.propertyId])} options={c.options} names={extras.peopleNames} workspaceId={workspaceId} numberFormat={c.numberFormat} />
+                    <CellDisplay value={readCell(c.type, row.properties[c.propertyId])} options={c.options} names={extras.peopleNames} workspaceId={workspaceId} numberFormat={c.numberFormat} showAs={c.showAs} />
                   ) : null}
                 </td>
               ))}

@@ -71,7 +71,8 @@ import {
   type StatusGroupKind,
 } from './property-types.ts'
 import { isNumberFormat } from './number-format.ts'
-import { storedResultKindIn } from './derived-shape.ts'
+import { storedGaugeChoiceIn, storedResultKindIn } from './derived-shape.ts'
+import { parseShowAs } from './gauge.ts'
 import { readOptionsOf, toSelectOption } from './options.ts'
 import { addPropertyToViews } from './view.ts'
 import { fillUniqueIds } from './unique-id.ts'
@@ -666,6 +667,11 @@ export type UpdatePropertyInput = {
    * 모르는 이름이거나 `config` 와 함께 보내면 `invalid_config`. config 를 통째로 열지 않고 이것만 연다(다른 칸은 남는다).
    */
   readonly numberFormat?: unknown
+  /**
+   * 막대 · 고리 설정(NG-1 · 정본 [보강 NG-1]) — `{type, divide_by, color, show_number}` 를 통째로 받거나 `null`("숫자"). 받을 수 없는 속성
+   * (`gaugeChoice`)이거나 값이 틀리거나 `config` 와 함께 보내면 `invalid_config`. 모르는 키는 버린다.
+   */
+  readonly showAs?: unknown
   readonly expectedVersion?: string
 }
 
@@ -751,6 +757,23 @@ export async function updatePropertyIn(
     const clears = input.numberFormat === null || (input.numberFormat === 'number' && target.type !== 'rollup')
     config = clears ? rest : { ...rest, format: input.numberFormat }
   }
+  // 막대 · 고리(NG-1) — 형식을 함께 바꾸면 바꾼 뒤의 설정으로 판단한다(퍼센트의 기본 나눌 값)
+  if (input.showAs !== undefined) {
+    if (input.config !== undefined) return fail('invalid_config')
+    const { show_as: _previous, ...rest } = config ?? target.config ?? {}
+    void _previous
+    if (input.showAs === null) {
+      if (target.type !== 'number' && target.type !== 'formula' && target.type !== 'rollup') return fail('invalid_config')
+      config = rest
+    } else {
+      const choice = await storedGaugeChoiceIn(tx, target.type, rest)
+      const showAs = choice === null ? null : parseShowAs(input.showAs, choice.defaultDivideBy)
+      if (choice === null || showAs === null) return fail('invalid_config')
+      config = { ...rest, show_as: choice.fixedDivide ? { ...showAs, divide_by: 1 } : showAs }
+    }
+  }
+  // config 를 통째로 받는 길(숫자 속성)은 게이지 설정을 넣거나 지우지 않는다 — 있던 것을 그대로 둔다
+  if (input.config !== undefined && target.config?.show_as !== undefined) config = { ...input.config, show_as: target.config.show_as }
 
   if (name !== undefined) {
     const dup = await tx.queryMaybe<{ one: number }>(
@@ -1502,7 +1525,9 @@ async function seedStatus(tx: Tx, propertyId: string): Promise<void> {
 }
 
 /** 숫자의 config 에 형식이 실리면 아는 이름이어야 한다(NF-1). */
-const isValidNumberConfig = (config: Record<string, unknown>): boolean => !('format' in config) || isNumberFormat(config.format)
+// 게이지 설정(`show_as` · NG-1)은 이 길로 받지 않는다 — `showAs` 하나가 검사하며 쓴다
+const isValidNumberConfig = (config: Record<string, unknown>): boolean =>
+  !('show_as' in config) && (!('format' in config) || isNumberFormat(config.format))
 
 /** status 의 config 는 `default_option_id`(이 프로퍼티의 옵션 id 또는 null) 하나다. 모르는 키는 거부한다. */
 async function isValidStatusConfig(tx: Tx, propertyId: string, config: Record<string, unknown>): Promise<boolean> {

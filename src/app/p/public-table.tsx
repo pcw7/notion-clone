@@ -12,6 +12,7 @@
 import type { ReactNode } from 'react'
 
 import { buildBoardColumns } from '@/lib/publish/public-board'
+import { Gauge } from '@/app/w/[workspaceId]/db/[databaseId]/gauge-view'
 import { weekdayLabels } from '@/lib/database/calendar'
 import { contactLinkProps } from '@/lib/database/contact-links'
 import { headerTicks, placeBar, windowWidth } from '@/lib/database/timeline-geometry'
@@ -25,7 +26,8 @@ import { PublicChartView } from './public-chart'
 import { PublicMap } from './public-map-lazy'
 import { MAX_MAP_PINS, mapTileUrl } from '@/lib/database/map'
 
-function CellView({ column, value, uniqueSeq, view }: { column: PublicColumn; value: unknown; uniqueSeq: number | null; view: PublicPageView }): ReactNode {
+/** `badge` — 카드의 속성 줄(게이지의 막대 너비가 고정). */
+function CellView({ column, value, uniqueSeq, view, badge }: { column: PublicColumn; value: unknown; uniqueSeq: number | null; view: PublicPageView; badge?: boolean }): ReactNode {
   const cell = publicCell(column, value, uniqueSeq)
   switch (cell.kind) {
     case 'runs':
@@ -64,6 +66,8 @@ function CellView({ column, value, uniqueSeq, view }: { column: PublicColumn; va
         </span>
       )
     case 'text':
+      // 막대 · 고리(NG-1) — 앱과 같은 그림(카드 · 보드 · 갤러리 · 목록에서는 배지의 너비)
+      if (cell.gauge !== undefined) return <Gauge value={cell.gauge.value} text={cell.text} showAs={cell.gauge.showAs} badge={badge} />
       return cell.title === undefined ? cell.text : <span title={cell.title}>{cell.text}</span>
     case 'contact': {
       // 걸 수 없는 글(javascript: 따위)은 링크 없이 글로 — 공개 화면은 `nofollow ugc` 도 붙는다
@@ -98,7 +102,7 @@ function CardProps({ table, row, view }: { table: PublicTable; row: PublicRow; v
     <span className="pub-card-props">
       {shown.map((column) => (
         <span key={column.id} className="pub-card-prop" title={column.name}>
-          <CellView column={column} value={row.cells[column.id]} uniqueSeq={row.uniqueSeq} view={view} />
+          <CellView column={column} value={row.cells[column.id]} uniqueSeq={row.uniqueSeq} view={view} badge />
         </span>
       ))}
     </span>

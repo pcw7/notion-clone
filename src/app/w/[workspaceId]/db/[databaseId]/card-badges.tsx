@@ -99,7 +99,7 @@ export function CardBadges({
           if (!showsRollupBadge(info, cell)) return null
           return (
             <span key={column.propertyId} title={column.name} data-testid={testId} className="max-w-full text-xs text-neutral-600 dark:text-neutral-300">
-              <RollupDisplay cell={cell} info={info} look={column} />
+              <RollupDisplay cell={cell} info={info} look={column} badge />
             </span>
           )
         }
@@ -117,7 +117,11 @@ export function CardBadges({
               {cell.type === 'checkbox' ? (
                 `☑ ${column.name}`
               ) : cell.type === 'number' && cell.number !== null ? (
-                formatNumber(roundForFormat(cell.number, column.numberFormat), column.numberFormat)
+                column.showAs !== undefined ? (
+                  <CellDisplay value={{ type: 'number', number: roundForFormat(cell.number, column.numberFormat) }} options={[]} numberFormat={column.numberFormat} showAs={column.showAs} badge />
+                ) : (
+                  formatNumber(roundForFormat(cell.number, column.numberFormat), column.numberFormat)
+                )
               ) : cell.type === 'date' && cell.date !== null && hasPickedLook(column) ? (
                 <DateTextLazy value={cell.date} look={column} />
               ) : (
@@ -166,7 +170,11 @@ export function CardBadges({
             ) : value.type === 'date' && hasPickedLook(column) ? (
               <DateTextLazy value={value.date!} look={column} />
             ) : value.type === 'number' && value.number !== null ? (
-              formatNumber(value.number, column.numberFormat)
+              column.showAs !== undefined ? (
+                <CellDisplay value={value} options={column.options} numberFormat={column.numberFormat} showAs={column.showAs} badge />
+              ) : (
+                formatNumber(value.number, column.numberFormat)
+              )
             ) : (
               cellText(value)
             )}

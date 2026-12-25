@@ -48,9 +48,10 @@ import type { PropertyDependents } from '@/lib/database/property-dependents'
 import { AnchoredLayer } from '../../anchored-layer'
 import { nextMenuIndex } from '@/lib/ui/menu-nav'
 import type { NumberFormat } from '@/lib/database/number-format'
-import type { NumberFormatChoice } from '@/lib/database/derived-format'
+import type { GaugeChoice, NumberFormatChoice } from '@/lib/database/derived-format'
+import type { ShowAs } from '@/lib/database/gauge'
 import type { DateLook } from '@/lib/database/date-look'
-import { DateFormatPickerLazy, NumberFormatPickerLazy } from './editors-lazy'
+import { DateFormatPickerLazy, NumberFormatPickerLazy, ShowAsPickerLazy } from './editors-lazy'
 
 export function ColumnMenu({
   name,
@@ -83,6 +84,8 @@ export function ColumnMenu({
   autofillOn,
   numberFormat,
   onNumberFormat,
+  gauge,
+  onShowAs,
   dateLook,
   onDateLook,
   canEditProperty = true,
@@ -144,13 +147,18 @@ export function ColumnMenu({
   /** 숫자 속성의 지금 표시 형식(NF-1). 없으면(숫자가 아니다) "숫자 형식" 이 서지 않는다. */
   numberFormat?: NumberFormatChoice
   onNumberFormat?: (format: NumberFormat | null) => Promise<string | null>
+  /**
+   * 막대 · 고리(NG-1) — 지금 설정과 기본 나눌 값. 없으면(결과가 수 · 퍼센트가 아니다) "보이기" 가 서지 않는다. 골라도 메뉴를 닫지 않는다.
+   */
+  gauge?: GaugeChoice
+  onShowAs?: (showAs: ShowAs | null) => Promise<string | null>
   /** 날짜 · 만든 · 고친 시각 열의 지금 표시 형식(DF-1). 없으면(그 타입이 아니다) "날짜 형식" 이 서지 않는다. 뷰의 설정이라 줄바꿈과 같은 권한이다. */
   dateLook?: DateLook
   onDateLook?: (look: DateLook) => Promise<string | null>
 }) {
   const [open, setOpen] = useState(defaultOpen)
   const [step, setStep] = useState<
-    'menu' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill' | 'number-format' | 'date-format'
+    'menu' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill' | 'number-format' | 'show-as' | 'date-format'
   >('menu')
   /** 손실 확인을 기다리는 변환 — 고른 타입과 서버가 센 칸 수. */
   const [pending, setPending] = useState<{ type: string; label: string; lost: number } | null>(null)
@@ -191,7 +199,7 @@ export function ColumnMenu({
     // 입력칸이 없는 단계(지우기 · 유형 바꾸기 · 손실 확인)는 누른 항목이 사라지면서 포커스가 패널 밖(body)으로 간다 — 그러면 패널의
     // Escape 가 닿지 않아 키보드로 닫을 수 없다(2j-1 의 검사가 찾았다). 패널로 옮긴다. 식 고치기는 편집기가 스스로 잡는다.
     // 숫자 · 날짜 형식 고르개(NF-1 · DF-1)는 서면서 지금 것에 스스로 포커스를 둔다 — 조각을 이미 받았으면 그 효과가 먼저 돌아, 여기서 옮기면 뺏는다
-    else if (step !== 'formula' && step !== 'button' && step !== 'rollup-source' && step !== 'number-format' && step !== 'date-format') panelRef.current?.focus()
+    else if (step !== 'formula' && step !== 'button' && step !== 'rollup-source' && step !== 'number-format' && step !== 'show-as' && step !== 'date-format') panelRef.current?.focus()
   }, [open, step])
 
   const close = () => {
@@ -210,7 +218,8 @@ export function ColumnMenu({
     closeRef.current = close
   })
   useEffect(() => {
-    if (!open || step !== 'date-format') return
+    // 골라도 닫지 않는 고르개(날짜 형식 · 막대 · 고리)는 바깥을 누르면 닫는다
+    if (!open || (step !== 'date-format' && step !== 'show-as')) return
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node
       if (!panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) closeRef.current()
@@ -227,6 +236,15 @@ export function ColumnMenu({
     const failure = await onDateLook(look)
     setBusy(false)
     setError(failure)
+  }
+
+  /** 막대 · 고리(NG-1) — 메뉴를 둔다. 바쁨을 세우지 않는다(고르개가 저장을 줄 세운다). */
+  const pickShowAs = async (showAs: ShowAs | null) => {
+    if (onShowAs === undefined) return null
+    setError(null)
+    const failure = await onShowAs(showAs)
+    setError(failure)
+    return failure
   }
 
   const convert = async (type: string, label: string, confirmLoss: boolean) => {
@@ -312,6 +330,11 @@ export function ColumnMenu({
               {canEditProperty && numberFormat !== undefined && onNumberFormat !== undefined && (
                 <MenuItem testId="db-column-number-format" disabled={busy} onClick={() => setStep('number-format')}>
                   숫자 형식
+                </MenuItem>
+              )}
+              {canEditProperty && gauge !== undefined && onShowAs !== undefined && (
+                <MenuItem testId="db-column-show-as" disabled={busy} onClick={() => setStep('show-as')}>
+                  보이기
                 </MenuItem>
               )}
               {dateLook !== undefined && onDateLook !== undefined && (
@@ -538,6 +561,7 @@ export function ColumnMenu({
               onPick={(format) => (format === numberFormat.value ? close() : void run(() => onNumberFormat(format)))}
             />
           )}
+          {step === 'show-as' && gauge !== undefined && <ShowAsPickerLazy gauge={gauge} busy={busy} onShowAs={pickShowAs} />}
           {step === 'date-format' && dateLook !== undefined && <DateFormatPickerLazy value={dateLook} busy={busy} onPick={(look) => void pickDateLook(look)} />}
           {step === 'formula' && formulaEdit !== undefined && formulaEdit(close)}
           {step === 'button' && buttonEdit !== undefined && buttonEdit(close)}

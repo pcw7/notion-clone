@@ -9,7 +9,8 @@
 
 import { hasDateLook } from './date-look.ts'
 import type { NumberFormat } from './number-format.ts'
-import { rollupResultKind, type RollupColumnInfo } from './rollup-functions.ts'
+import type { ShowAs } from './gauge.ts'
+import { rollupGaugeKind, rollupResultKind, type RollupColumnInfo } from './rollup-functions.ts'
 
 /** 판정이 보는 열의 모양 — `ViewColumn` 이 그대로 든다. */
 export type FormatColumn = {
@@ -43,6 +44,27 @@ export function numberFormatChoice(column: FormatColumn, info?: RollupColumnInfo
   if (resultKindOf(column, info) !== 'number') return null
   if (column.type !== 'rollup') return { value: column.numberFormat ?? 'number' }
   return { value: column.numberFormat ?? null, inherit: { format: (info?.state === 'ok' ? info.targetFormat : undefined) ?? 'number' } }
+}
+
+export type GaugeChoice = {
+  /** 지금 설정. `null` 은 "숫자". */
+  readonly value: ShowAs | null
+  /** 나눌 값의 기본 — 100 · 퍼센트 형식과 `percent_*` 롤업은 1(저장이 소수다). */
+  readonly defaultDivideBy: number
+  /** `percent_*` 롤업 — 나눌 값은 늘 1 이고 고르는 칸이 없다. */
+  readonly fixedDivide: boolean
+}
+
+/** 이 열을 막대 · 고리로 보일 수 있는가(NG-1) — 숫자 · 결과가 수인 수식 · 결과가 수이거나 퍼센트인 롤업. 화면 · 서버가 같이 쓴다. */
+export function gaugeChoice(column: FormatColumn & { readonly showAs?: ShowAs }, info?: RollupColumnInfo): GaugeChoice | null {
+  let format = column.numberFormat
+  if (column.type === 'rollup') {
+    const kind = info?.state === 'ok' ? rollupGaugeKind(info.function) : null
+    if (kind === null) return null
+    if (kind === 'percent') return { value: column.showAs === undefined ? null : { ...column.showAs, divide_by: 1 }, defaultDivideBy: 1, fixedDivide: true }
+    format = rollupNumberFormat(column.numberFormat, info)
+  } else if (resultKindOf(column) !== 'number') return null
+  return { value: column.showAs ?? null, defaultDivideBy: format === 'percent' ? 1 : 100, fixedDivide: false }
 }
 
 /** 이 열에 "날짜 형식" 이 서는가. */
