@@ -34,7 +34,7 @@ import { AccountChooser } from './account-chooser'
 import { Sidebar } from './sidebar'
 import { SearchOverlay } from './search-overlay'
 import { TreeLive } from './tree-live'
-import { PerfReporter } from './perf-reporter'
+import { PerfReporterLazy } from './perf-reporter-lazy'
 import { normalizeSampleRate } from '@/lib/perf/perf-reporter'
 import { currentRelease } from '@/lib/platform/release-server'
 import { ReleaseWatcher } from './release-watcher'
@@ -159,7 +159,7 @@ export default async function WorkspaceLayout({
       {/* 워크스페이스 단축키(8j-1 · F-14-09) — Ctrl/Cmd + Shift + 1~9 가 스위처 목록의 그 자리로. 같은 이유로 사이드바 밖에 둔다. */}
       <WorkspaceShortcut workspaceId={workspaceId} workspaceIds={switcher.workspaces.map((w) => w.workspaceId)} />
       {/* 성능 계측(10e-1b · F-12-18) — 이 문서의 수집기. 표본 비율은 환경 변수(기본 0.2 · 0 이면 끈다) */}
-      <PerfReporter sampleRate={normalizeSampleRate(process.env.PERF_SAMPLE_RATE)} />
+      <PerfReporterLazy sampleRate={normalizeSampleRate(process.env.PERF_SAMPLE_RATE)} />
       {/* 새 버전 알림(10h-1 · F-12-17) — 이 렌더의 배포 표지를 넘긴다. 화면이 다시 보일 때 · 10분마다 묻고 다르면 띠 */}
       <ReleaseWatcher release={currentRelease()} />
       <SearchOverlay

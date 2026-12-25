@@ -103,11 +103,7 @@ export function searchFilterParams(filters: SearchFilters): [string, string][] {
   return params
 }
 
-/** 이 화면이 페이지 화면이면 그 페이지 id(`/w/{ws}/{page}`) — "이 페이지 안에서" 의 페이지. 아니면 null. */
-export function pageIdInPath(pathname: string | null): string | null {
-  const match = /^\/w\/[^/]+\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(pathname ?? '')
-  return match === null ? null : match[1]!.toLowerCase()
-}
+export { pageIdInPath } from './page-id-in-path.ts'
 
 /**
  * 덮개가 고른 것 → 실제로 거는 필터(10a-2 · 10a-3b). 고른 값은 기억하되 **지금 맥락과 맞을 때만** 효과를 낸다 — 옮겨 간 뒤 보이지 않는 필터가
