@@ -72,15 +72,17 @@ import {
   setColumnVisible,
   setDependencies,
   setNumberFormat,
+  setShowAs,
   setColumnDateLook,
   setPersonalView,
   updateView,
   type ApiResult,
 } from './table-api'
-import { DateFormatPickerLazy, NumberFormatPickerLazy } from './editors-lazy'
+import { DateFormatPickerLazy, NumberFormatPickerLazy, ShowAsPickerLazy } from './editors-lazy'
 import type { NumberFormat } from '@/lib/database/number-format'
 import type { DateLook } from '@/lib/database/date-look'
-import { numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
+import { gaugeChoice, numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
+import type { ShowAs } from '@/lib/database/gauge'
 import type { RollupPage } from '@/lib/database/rollup-functions'
 import { TYPE_ICON, type PeopleNames } from './cell-view'
 import { BucketControls, FIELD, Popover, SubGroupDetail } from './group-controls'
@@ -444,6 +446,7 @@ export function ViewToolbar({
             onToggle={(propertyId, visible) => run(() => setColumnVisible(workspaceId, viewId, propertyId, visible))}
             rollupColumns={rollupColumns}
             onNumberFormat={(propertyId, format) => run(() => setNumberFormat(workspaceId, dataSourceId, propertyId, format))}
+            onShowAs={(propertyId, showAs) => run(() => setShowAs(workspaceId, dataSourceId, propertyId, showAs))}
             onDateLook={(propertyId, look) => run(() => setColumnDateLook(workspaceId, viewId, propertyId, look))}
             onSubItems={(on) => run(() => (on ? enableSubItems : disableSubItems)(workspaceId, dataSourceId))}
             filterScope={subItemFilterScope}
@@ -1423,6 +1426,7 @@ function PropertiesPanel({
   onToggle,
   rollupColumns,
   onNumberFormat,
+  onShowAs,
   onDateLook,
   onSubItems,
   filterScope,
@@ -1446,6 +1450,7 @@ function PropertiesPanel({
   rollupColumns: RollupPage['columns']
   /** 숫자 · 수식 · 롤업의 표시 형식(NF-1 · DF-2) — 표 머리가 없는 보드 · 갤러리에서도 고른다. 표의 구조를 고칠 수 있을 때만 선다. */
   onNumberFormat: (propertyId: string, format: NumberFormat | null) => Promise<boolean>
+  onShowAs: (propertyId: string, showAs: ShowAs | null) => Promise<boolean>
   /** 날짜 · 만든 · 고친 시각의 표시 형식(DF-1) — 이 뷰의 설정이라 보이기와 같은 권한이다. */
   onDateLook: (propertyId: string, look: DateLook) => Promise<boolean>
   /** 하위 항목 켜기 · 끄기(2b-2). 끄면 짝은 일반 relation 으로 남는다(연결은 그대로). */
@@ -1468,6 +1473,8 @@ function PropertiesPanel({
   const [formatting, setFormatting] = useState<string | null>(null)
   // "숫자 형식" 이 서는 열과 지금 값(DF-2) — 표 머리와 같은 함수
   const numberChoices = new Map(columns.map((c) => [c.propertyId, numberFormatChoice(c, rollupColumns[c.propertyId])]))
+  // 막대 · 고리(NG-1)를 고를 수 있는 열과 지금 설정
+  const gaugeChoices = new Map(columns.map((c) => [c.propertyId, gaugeChoice(c, rollupColumns[c.propertyId])]))
   return (
     <Popover label="속성" testId="db-properties-panel" onClose={onClose}>
       <ul className="flex flex-col gap-1">
@@ -1511,6 +1518,25 @@ function PropertiesPanel({
                       else void onNumberFormat(column.propertyId, format).then((ok) => ok && setFormatting(null))
                     }}
                   />
+                )}
+              </>
+            )}
+            {canEditStructure && gaugeChoices.get(column.propertyId) != null && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={formatting === `show:${column.propertyId}`}
+                  aria-label={`${column.name} 보이기`}
+                  data-testid="db-property-show-as"
+                  data-property-id={column.propertyId}
+                  onClick={() => setFormatting((now) => (now === `show:${column.propertyId}` ? null : `show:${column.propertyId}`))}
+                  className={`${numberChoices.get(column.propertyId) != null ? 'ml-2' : 'ml-12'} rounded px-1 text-sm text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800`}
+                >
+                  보이기 ▾
+                </button>
+                {/* 골라도 접지 않는다 — 색 · 나눌 값을 이어 고른다 */}
+                {formatting === `show:${column.propertyId}` && (
+                  <ShowAsPickerLazy gauge={gaugeChoices.get(column.propertyId)!} busy={busy} onShowAs={(showAs) => onShowAs(column.propertyId, showAs)} />
                 )}
               </>
             )}

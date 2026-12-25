@@ -10,7 +10,8 @@ import { cellText, formatAutoMetaTime } from '@/lib/database/cell-format'
 import { formatNumber, type NumberFormat } from '@/lib/database/number-format'
 import { hasPickedLook, type DateLook } from '@/lib/database/date-look'
 import { rollupNumberFormat, roundForFormat } from '@/lib/database/derived-format'
-import { AutoTimeTextLazy, DateTextLazy } from './editors-lazy'
+import type { ShowAs } from '@/lib/database/gauge'
+import { AutoTimeTextLazy, DateTextLazy, GaugeLazy } from './editors-lazy'
 import type { RowJson } from '@/lib/database/http'
 import { withViaApi } from '@/lib/api/via-api'
 import { isAutoMetaTimeType, type AutoMetaType } from '@/lib/database/property-types'
@@ -271,6 +272,8 @@ export function CellDisplay({
   workspaceId,
   numberFormat,
   dateLook,
+  showAs,
+  badge,
 }: {
   value: CellValue
   options: readonly SelectOption[]
@@ -281,6 +284,9 @@ export function CellDisplay({
   numberFormat?: NumberFormat
   /** 날짜 칸의 표시 형식(DF-1 — 뷰의 열). 없으면 전과 같은 글. 수식 · 롤업의 결과에는 주지 않는다. */
   dateLook?: DateLook
+  /** 막대 · 고리(NG-1) — 숫자 값에만. `badge` 는 카드의 배지. */
+  showAs?: ShowAs
+  badge?: boolean
 }) {
   // 형식을 고른 날짜 칸만 따로 — 그 밖(기본 · 빈 값)은 아래의 평문 길 그대로
   if (value.type === 'date' && value.date !== null && hasPickedLook(dateLook)) {
@@ -327,6 +333,10 @@ export function CellDisplay({
       )
     }
     case 'number':
+      // 막대 · 고리(NG-1) — 값이 없으면 아무것도 그리지 않는다
+      if (showAs !== undefined && value.number !== null) {
+        return <GaugeLazy value={value.number} text={formatNumber(value.number, numberFormat)} showAs={showAs} badge={badge} />
+      }
       return <span className="block truncate text-right tabular-nums">{value.number === null ? '' : formatNumber(value.number, numberFormat)}</span>
     // URL · 이메일 · 전화(PT-2) — 글을 누르면 고치고, 옆의 작은 단추가 링크를 연다(걸 수 없는 글은 단추 없이 글만)
     case 'url':
@@ -429,9 +439,9 @@ export function VerificationDisplay({ cell, names = {} }: { cell: VerificationCe
 }
 
 /** 수식 · 롤업의 칸이 읽는 열의 표시 형식(DF-2) — `ViewColumn` 이 그대로 든다. */
-export type DerivedLook = DateLook & { readonly numberFormat?: NumberFormat }
+export type DerivedLook = DateLook & { readonly numberFormat?: NumberFormat; readonly showAs?: ShowAs }
 
-export function FormulaDisplay({ value, error, look }: { value: FormulaValue | undefined; error: string | null; look?: DerivedLook }) {
+export function FormulaDisplay({ value, error, look, badge }: { value: FormulaValue | undefined; error: string | null; look?: DerivedLook; badge?: boolean }) {
   if (error !== null) {
     return (
       <span data-testid="db-formula-error" title={error} className={NOTE}>
@@ -449,6 +459,8 @@ export function FormulaDisplay({ value, error, look }: { value: FormulaValue | u
         options={[]}
         numberFormat={look?.numberFormat}
         dateLook={look}
+        showAs={look?.showAs}
+        badge={badge}
       />
     </span>
   )
@@ -467,7 +479,17 @@ export function FormulaDisplay({ value, error, look }: { value: FormulaValue | u
  *   너무 많다        한 칸의 연결이 상한을 넘었다 — 앞의 것만 더한 틀린 합 대신 그렇다고 말한다
  *   볼 수 없는 항목  집계에서 뺀 연결의 수(정본: "N개 항목 접근 불가"). 값이 아니라 **개수만** 말한다
  */
-export function RollupDisplay({ cell, info, look }: { cell: RollupCell | undefined; info: RollupColumnInfo | undefined; look?: DerivedLook }) {
+export function RollupDisplay({
+  cell,
+  info,
+  look,
+  badge,
+}: {
+  cell: RollupCell | undefined
+  info: RollupColumnInfo | undefined
+  look?: DerivedLook
+  badge?: boolean
+}) {
   if (info !== undefined && info.state !== 'ok') {
     return (
       <span
@@ -542,15 +564,31 @@ export function RollupDisplay({ cell, info, look }: { cell: RollupCell | undefin
   // 날짜 결과(가장 이른 · 늦은 날짜)는 뷰가 고른 날짜 형식으로(DF-2) — 고르지 않았으면 위의 글 그대로
   const picked = result.kind === 'date' && result.date !== null && hasPickedLook(look) ? { value: { start: result.date }, look } : null
 
+  // 막대 · 고리(NG-1) — 결과가 수 · 퍼센트일 때만. 퍼센트 결과(`percent_*`)의 나눌 값은 늘 1 이다
+  const gauge =
+    look?.showAs === undefined || text === ''
+      ? null
+      : result.kind === 'number'
+        ? { value: result.number, showAs: look.showAs }
+        : result.kind === 'percent'
+          ? { value: result.percent, showAs: { ...look.showAs, divide_by: 1 } }
+          : null
+
   if (text === '' && hidden === null) return null
   return (
     <span className="flex min-w-0 items-center gap-1 overflow-hidden" data-testid="db-rollup">
       {text !== '' && (
         <span
           data-testid="db-rollup-value"
-          className={`min-w-0 truncate ${result.kind === 'date' ? '' : 'tabular-nums'}`}
+          className={`min-w-0 ${gauge === null ? 'truncate' : 'flex flex-1'} ${result.kind === 'date' ? '' : 'tabular-nums'}`}
         >
-          {picked === null ? text : <DateTextLazy value={picked.value} look={picked.look} />}
+          {gauge !== null ? (
+            <GaugeLazy value={gauge.value} text={text} showAs={gauge.showAs} badge={badge} />
+          ) : picked === null ? (
+            text
+          ) : (
+            <DateTextLazy value={picked.value} look={picked.look} />
+          )}
         </span>
       )}
       {hidden}

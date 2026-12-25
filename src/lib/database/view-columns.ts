@@ -22,6 +22,7 @@ import { formulaFilterType, isFilterableType } from './filter.ts'
 import type { SubItemDisplay } from './sub-item-scope.ts'
 import type { AutofillSettings } from '../ai/autofill-config.ts'
 import type { NumberFormat } from './number-format.ts'
+import type { ShowAs } from './gauge.ts'
 import type { DateFormat, TimeFormat } from './date-look.ts'
 
 type ColumnBase = {
@@ -46,6 +47,8 @@ type ColumnBase = {
   readonly defaultOptionId?: string | null
   /** 숫자 컬럼의 표시 형식(NF-1 · `config.format` — 속성의 것). `number` 면 없다. 화면의 글만 바꾼다. */
   readonly numberFormat?: NumberFormat
+  /** 숫자 · 수식 · 롤업 컬럼의 막대 · 고리 설정(NG-1 · `config.show_as` — 속성의 것). 없으면 "숫자". */
+  readonly showAs?: ShowAs
   /** 날짜 · 만든 · 고친 시각 컬럼의 표시 형식(DF-1 · `view_property.date_format` · `time_format` — **뷰의 것**). 기본이면 없다. */
   readonly dateFormat?: DateFormat
   readonly timeFormat?: TimeFormat

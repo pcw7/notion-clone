@@ -19,6 +19,7 @@ import type { CalendarLayoutPatch } from '@/lib/database/calendar'
 import type { TimelineLayout } from '@/lib/database/timeline'
 import type { ChartLayout } from '@/lib/database/chart'
 import type { NumberFormat } from '@/lib/database/number-format'
+import type { ShowAs } from '@/lib/database/gauge'
 import type { DateLook } from '@/lib/database/date-look'
 import type { MapLayout } from '@/lib/database/map'
 import type { RowJson } from '@/lib/database/http'
@@ -1010,6 +1011,15 @@ export function setNumberFormat(
   return call(
     `${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}`,
     { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ numberFormat }) },
+    () => null,
+  )
+}
+
+/** 막대 · 고리 설정을 바꾼다(NG-1). `null` 은 "숫자". 보일 수 없는 속성 · 틀린 값은 서버가 거부한다. */
+export function setShowAs(workspaceId: string, dataSourceId: string, propertyId: string, showAs: ShowAs | null): Promise<ApiResult<null>> {
+  return call(
+    `${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}`,
+    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ showAs }) },
     () => null,
   )
 }

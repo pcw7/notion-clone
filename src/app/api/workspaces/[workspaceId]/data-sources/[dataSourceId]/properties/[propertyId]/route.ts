@@ -18,6 +18,8 @@
  * **config 를 통째로 받지 않는다** — `updateProperty` 는 status 밖의 config 를 검사하지 않는다(정본 [보강] 옵션 고치기 · 지우기 ⑨).
  *
  * `numberFormat` 은 결과가 수인 속성(숫자 · 수식 · 롤업)의 표시 형식이다(NF-1 · DF-2) — 아홉 이름의 하나 · 결과가 수가 아니면 `invalid_config`. 롤업의 `null` 은 물려받기.
+ *
+ * `showAs` 는 막대 · 고리 설정이다(NG-1) — 객체 또는 `null`("숫자"). 보일 수 없는 속성이거나 값이 틀리면 `invalid_config`.
  */
 
 import { isUuid } from '@/lib/ids'
@@ -42,6 +44,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     prefix?: unknown
     defaultOptionId?: unknown
     numberFormat?: unknown
+    showAs?: unknown
     expression?: unknown
     expectedVersion?: unknown
   }
@@ -64,7 +67,9 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   const hasDefault = 'defaultOptionId' in body
   // 숫자 표시 형식(NF-1) — 이름은 라이브러리가 판정한다
   const hasFormat = 'numberFormat' in body
-  if (!hasName && !hasDescription && !hasPrefix && !hasDefault && !hasFormat) {
+  // 막대 · 고리(NG-1) — 객체 또는 null. 모양은 라이브러리가 판정한다
+  const hasShowAs = 'showAs' in body
+  if (!hasName && !hasDescription && !hasPrefix && !hasDefault && !hasFormat && !hasShowAs) {
     return Response.json({ error: 'invalid_name' }, { status: 400 })
   }
 
@@ -74,6 +79,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     ...(hasPrefix ? { prefix: body.prefix } : {}),
     ...(hasDefault ? { defaultOptionId: body.defaultOptionId } : {}),
     ...(hasFormat ? { numberFormat: body.numberFormat } : {}),
+    ...(hasShowAs ? { showAs: body.showAs } : {}),
     ...(typeof body.expectedVersion === 'string' ? { expectedVersion: body.expectedVersion } : {}),
   })
   if (!updated.ok) return failureResponse(propertyFailureStatus(updated.reason), updated)

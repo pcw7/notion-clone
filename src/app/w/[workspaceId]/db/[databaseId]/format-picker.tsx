@@ -7,7 +7,7 @@
  * 고른다. 닫는 것은 담은 쪽이 정한다(Esc · 바깥 누르기 · 고른 뒤).
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 
 import { nextMenuIndex } from '@/lib/ui/menu-nav'
 
@@ -21,7 +21,7 @@ export type FormatGroup = {
   readonly onPick: (value: string) => void
 }
 
-export function FormatPicker({ testId, groups, busy }: { testId: string; groups: readonly FormatGroup[]; busy: boolean }) {
+export function FormatPicker({ testId, groups, busy, children }: { testId: string; groups: readonly FormatGroup[]; busy: boolean; children?: ReactNode }) {
   const listRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus()
@@ -79,6 +79,7 @@ export function FormatPicker({ testId, groups, busy }: { testId: string; groups:
           ))}
         </div>
       ))}
+      {children}
     </div>
   )
 }

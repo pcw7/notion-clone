@@ -3522,6 +3522,18 @@ try {
     await rejectBy('★ DF-2 수식의 모르는 숫자 형식', 'ck_property_number_format',
       `UPDATE property SET config = config || '{"format":"ruble"}'::jsonb WHERE id = $1`, [formulaProp])
     await rejectBy('★ DF-2 롤업의 모르는 숫자 형식', 'ck_property_number_format', setFormat, [rollupProp, '{"format":"ruble"}'])
+    // NG-1(0215) — 막대 · 고리 설정은 없거나, 종류가 둘 중 하나이고 나눌 값이 0 보다 큰 수다
+    await client.query('SAVEPOINT probe')
+    try {
+      await client.query(setFormat, [rollupProp, '{"show_as":{"type":"bar","divide_by":100}}'])
+      await client.query(`UPDATE property SET config = config || '{"show_as":{"type":"ring","divide_by":0.5}}'::jsonb WHERE id = $1`, [formulaProp])
+      ok('NG-1 막대 · 고리 설정이 들어간다')
+    } catch (e) {
+      fail(`NG-1 정상 설정이 거부됐다 (${e.constraint ?? e.code})`)
+    }
+    await client.query('ROLLBACK TO SAVEPOINT probe')
+    await rejectBy('★ NG-1 모르는 게이지 종류', 'ck_property_show_as', setFormat, [rollupProp, '{"show_as":{"type":"pie","divide_by":100}}'])
+    await rejectBy('★ NG-1 나눌 값이 0', 'ck_property_show_as', setFormat, [rollupProp, '{"show_as":{"type":"bar","divide_by":0}}'])
     await client.query(`DELETE FROM property WHERE id = $1`, [rollupProp])
     await rejectBy('★ 자기 자신을 읽는 간선','ck_property_dependency_not_self', putEdge, [formulaProp, formulaProp, null])
     await rejectBy('★ relation 을 타지 않는데 다른 표의 속성을 읽는다', 'tg_property_dependency_same_source', putEdge, [formulaProp, elsewhere, null])

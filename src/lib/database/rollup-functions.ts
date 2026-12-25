@@ -155,6 +155,12 @@ export function rollupResultKind(fn: RollupFunction, targetType: MvpPropertyType
   return targetType === 'number' || targetType === 'date' ? targetType : null
 }
 
+/** 게이지로 보일 수 있는 결과(NG-1) — 퍼센트 · 수(개수 포함). 값 목록 · 날짜 · 날짜 범위(일)는 null. `fn` 은 실제로 적용한 함수다. */
+export function rollupGaugeKind(fn: RollupFunction): 'number' | 'percent' | null {
+  if (fn.startsWith('percent_')) return 'percent'
+  return fn === 'show_original' || fn === 'show_unique' || fn === 'earliest_date' || fn === 'latest_date' || fn === 'date_range' ? null : 'number'
+}
+
 /** 읽을 때 쓰는 함수. 대상 타입에 맞지 않으면 기본 함수로 접는다(머리말). */
 export function effectiveRollupFunction(fn: RollupFunction, type: MvpPropertyType): RollupFunction {
   return rollupFunctionsFor(type).includes(fn) ? fn : DEFAULT_ROLLUP_FUNCTION

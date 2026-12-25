@@ -210,7 +210,8 @@ import { useRowReminders } from './use-row-reminders'
 import { PercentHint, percentInputProps } from './percent-hint'
 import type { NumberFormat } from '@/lib/database/number-format'
 import { dateLookSignature, withDateLooks, type DateLook } from '@/lib/database/date-look'
-import { numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
+import { gaugeChoice, numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
+import type { ShowAs } from '@/lib/database/gauge'
 import type { DateReminderJson } from '@/lib/database/reminder'
 
 const keyOf = (at: CellPos): string => `${at.row}:${at.col}`
@@ -1657,6 +1658,24 @@ export function DatabaseTable(props: {
         onNumberFormat: async (format: NumberFormat | null) => afterStructure(await api.setNumberFormat(workspaceId, dataSourceId, column.propertyId, format)),
       }
     })(),
+    // 막대 · 고리(NG-1) — 속성의 것. 다시 마운트 기준에 없어 로컬을 먼저 바꾼다(고르는 메뉴가 열린 채다)
+    ...(gaugeChoice(column, rollups.columns[column.propertyId]) !== null
+      ? {
+          gauge: gaugeChoice(column, rollups.columns[column.propertyId])!,
+          onShowAs: (showAs: ShowAs | null) =>
+            writeSchema(async () =>
+              (await import('./show-as-pick')).pickShowAs({
+                workspaceId,
+                dataSourceId,
+                propertyId: column.propertyId,
+                before: column.showAs,
+                showAs,
+                patch: (next) => patchColumn(column.propertyId, { showAs: next }),
+                refresh: () => router.refresh(),
+              }),
+            ),
+        }
+      : {}),
     // 날짜 표시 형식(DF-1) — 결과가 날짜인 열(DF-2 — 날짜 수식 · 롤업도). 뷰의 것이라 줄바꿈처럼 로컬을 먼저 바꾼다. 서버 렌더도 다시 받는다(그룹
     // 덩이의 다른 표 · 다시 마운트 기준에는 없어 메뉴는 열린 채다)
     ...(takesDateLook(column, rollups.columns[column.propertyId])
@@ -2381,7 +2400,7 @@ export function DatabaseTable(props: {
     return result.message
   }
 
-  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap' | 'dateFormat' | 'timeFormat'>>) =>
+  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap' | 'dateFormat' | 'timeFormat' | 'showAs'>>) =>
     setColumns((current) => current.map((c) => (c.propertyId === propertyId ? ({ ...c, ...patch } as ViewColumn) : c)))
   const commitColumnWidth = async (propertyId: string, width: number, base: number | null) => {
     setError(null)
@@ -3138,7 +3157,7 @@ export function DatabaseTable(props: {
                         {column.type === 'title' ? '제목 없음' : column.name}
                       </span>
                     ) : cell.kind === 'cell' ? (
-                      <CellDisplay value={cell.value} options={column.options} names={peopleNames} workspaceId={workspaceId} numberFormat={column.numberFormat} dateLook={column} />
+                      <CellDisplay value={cell.value} options={column.options} names={peopleNames} workspaceId={workspaceId} numberFormat={column.numberFormat} dateLook={column} showAs={column.showAs} />
                     ) : cell.kind === 'relation' ? (
                       <RelationChips value={cell.value} labels={labels} icons={relationIcons} />
                     ) : cell.kind === 'unique_id' ? (

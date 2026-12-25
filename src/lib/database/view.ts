@@ -104,6 +104,7 @@ import { VIEW_NOTICE_DAYS } from './view-notice-text.ts'
 import { readAutofillConfig, type AutofillSettings } from '../ai/autofill-config.ts'
 import { isNumberFormat, readNumberFormat, type NumberFormat } from './number-format.ts'
 import { storedResultKindIn } from './derived-shape.ts'
+import { readShowAs, type ShowAs } from './gauge.ts'
 import { dateLookOf, hasDateLook, isDateFormat, isTimeFormat } from './date-format.ts'
 
 /**
@@ -139,6 +140,13 @@ function numberFormatOf(type: string, config: unknown): { numberFormat?: NumberF
   const derivedNumber = type === 'formula' && readFormulaConfig(config)?.result_type === 'number'
   const format = type === 'number' || derivedNumber ? readNumberFormat(config) : 'number'
   return format === 'number' ? {} : { numberFormat: format }
+}
+
+/** 컬럼의 막대 · 고리 설정(NG-1) — 숫자 · 결과가 수인 수식 · 롤업(결과가 수 · 퍼센트인지는 화면이 `RollupColumnInfo` 로 안다). */
+function showAsOf(type: string, config: unknown): { showAs?: ShowAs } {
+  const takes = type === 'number' || type === 'rollup' || (type === 'formula' && readFormulaConfig(config)?.result_type === 'number')
+  const showAs = takes ? readShowAs(config) : undefined
+  return showAs === undefined ? {} : { showAs }
 }
 
 /** MVP 가 만드는 뷰 타입. 정본의 `type` 은 10종이지만 Table 하나로 제품이 성립한다. */
@@ -507,6 +515,8 @@ async function toColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<ViewColumn
       ...(r.type === 'status' ? { defaultOptionId: readStatusDefault(r.config) } : {}),
       // 숫자 표시 형식(NF-1)
       ...numberFormatOf(r.type, r.config),
+      // 막대 · 고리(NG-1)
+      ...showAsOf(r.type, r.config),
       // 날짜 표시 형식(DF-1) — 뷰의 것. 날짜가 아닌 타입에 남은 값은 싣지 않는다
       // DF-2 — 결과가 날짜인 수식 · 롤업도. 롤업의 결과는 화면이 `RollupColumnInfo` 로 알아서 날짜일 때만 건다
       ...(hasDateLook(r.type) || r.type === 'rollup' || (r.type === 'formula' && readFormulaConfig(r.config)?.result_type === 'date')
