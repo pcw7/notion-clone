@@ -221,7 +221,7 @@ export function GroupedRows({
               rows={[...group.rows]}
               hasMore={group.hasMore}
               nextCursor={group.nextCursor}
-              group={{ key: group.key, cells: fill === null ? [] : prefillCells(property.type, property.id, fill), accepts: fill !== null }}
+              group={{ key: group.key, cells: fill === null ? [] : prefillCells(property.type, property.id, fill), accepts: fill !== null, multi: property.type === 'multi_select' }}
               liveTick={tick}
               subItems={null}
               calculations={columnCalculations?.[group.key]}
@@ -237,7 +237,7 @@ export function GroupedRows({
                 rows={group.rows}
                 hasMore={group.hasMore}
                 nextCursor={group.nextCursor}
-                group={{ key: group.key, cells: fill === null ? [] : prefillCells(property.type, property.id, fill), accepts: fill !== null }}
+                group={{ key: group.key, cells: fill === null ? [] : prefillCells(property.type, property.id, fill), accepts: fill !== null, multi: property.type === 'multi_select' }}
                 live={false}
                 selectionRank={groupIndex}
                 selectionHidden={folded}

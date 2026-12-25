@@ -57,7 +57,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps, readableScopes } from '../permissions/effective.ts'
-import { orderKeyBetween, orderKeysBetween } from '../block/order-key.ts'
+import { orderKeysBetween } from '../block/order-key.ts'
 import { textRun, type ValidationIssue } from '../contracts/rich-text.ts'
 import {
   compileCursor,
@@ -114,6 +114,7 @@ import {
 } from './query.ts'
 import { ROW_ORIGIN_COLUMNS } from './row-origin.ts'
 import { readRow, updateCellsIn, type RowFailure, type RowSummary } from './row.ts'
+import { checkIds, lockTargets } from './row-bulk.ts'
 import { MAX_QUERY_LIMIT } from './limits.ts'
 import { calculationResult, canCalculate, isCalculation, type Calculation, type CalculationResult } from './calculations.ts'
 import {
@@ -440,7 +441,15 @@ export type MoveOutcome = {
   readonly inView: boolean
 }
 
-export type GroupFailure = RowFailure | 'not_grouped'
+/** 여러 카드를 함께 옮긴다(MR-3) — `rowIds` 는 화면의 차례이고 놓은 자리에 그 차례로 붙어 선다. 나머지는 한 장과 같다. */
+export type MoveRowsInput = Omit<MoveRowInput, 'rowId'> & { readonly rowIds: readonly string[] }
+
+export type MoveRowsOutcome = Omit<MoveOutcome, 'row' | 'inView'> & {
+  /** 옮긴 행들(보낸 차례) · 행마다 아직 이 보드에 서는가. */
+  readonly moved: readonly { readonly row: RowSummary; readonly inView: boolean }[]
+}
+
+export type GroupFailure = RowFailure | 'not_grouped' | 'too_many_rows'
 
 export type GroupResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -1454,101 +1463,150 @@ function cellValueFor(board: GroupAxis, groupKey: string): CellValue | null {
 }
 
 /**
- * 카드를 옮긴다 — 그룹(= 셀 값)과 열 안 자리를 **한 트랜잭션**으로.
+ * 카드를 옮긴다 — 그룹(= 셀 값)과 열 안 자리를 **한 트랜잭션**으로. 한 장은 `moveRows` 의 길이 1 이다(MR-3 — 규칙은 한 벌).
  */
 export async function moveRow(
   ctx: SessionContext,
   viewId: string,
   input: MoveRowInput,
 ): Promise<GroupResult<MoveOutcome>> {
+  const { rowId, ...rest } = input
+  const result = await moveRows(ctx, viewId, { ...rest, rowIds: [rowId] })
+  if (!result.ok) return result
+  const { moved, ...outcome } = result.value
+  return { ok: true, value: { ...outcome, row: moved[0]!.row, inView: moved[0]!.inView } }
+}
+
+/**
+ * 카드 여럿을 함께 옮긴다(MR-3 · 정본 [보강 MR-3]) — 전부 아니면 전무. 잠금은 뷰 → 행(id 순)이다. 행마다의 값 · 권한 · 잠금 · 놓을 수 없는
+ * 열의 판정은 한 장일 때와 같고, 한 행이라도 안 되면 아무것도 바뀌지 않는다.
+ */
+export async function moveRows(
+  ctx: SessionContext,
+  viewId: string,
+  input: MoveRowsInput,
+): Promise<GroupResult<MoveRowsOutcome>> {
+  const checked = checkIds(input.rowIds)
+  if ('ok' in checked) return fail(checked.reason === 'too_many_rows' ? 'too_many_rows' : 'invalid_value')
+  const ids = checked
+  const before = input.beforeRowId?.toLowerCase() ?? null
   // 거부를 돌려주면 롤백된다(`withCommandTransaction` 머리말) — 아래의 "쓰기 전에 검사"가 깨져도 반쯤 옮긴 카드는 없다.
   return withCommandTransaction(async (tx) => {
-    // 검색어는 끝의 "아직 이 보드에 서는가" 에만 닿는다 — 아래의 자리 계산(`isInGroup` · `placeIn`)은 보드 질의를 쓰지 않는다.
+    // 검색어는 끝의 "아직 이 보드에 서는가" 에만 닿는다 — 아래의 자리 계산은 보드 질의를 쓰지 않는다.
     const board = await openBoard(tx, ctx, viewId, 'edit_content', input.search ?? null, input.today ?? null)
     if (isFailure(board)) return board
     if (!isGroupKeyOf(board, input.groupKey)) return fail('invalid_value')
-    // 하위 그룹(B-4a) — 가로줄 키를 주면 그 축의 키여야 한다
+    // 하위 그룹(B-4a) — 가로줄 키를 주면 그 축의 키여야 한다. 여럿이면 가로줄이 다를 수 있어 놓을 가로줄을 꼭 받는다
     const sub = board.sub
     if (input.subGroupKey !== undefined && (sub === null || !isGroupKeyOf(sub, input.subGroupKey))) return fail('invalid_value')
-    if (input.beforeRowId === input.rowId) return fail('invalid_value')
+    if (sub !== null && input.subGroupKey === undefined && ids.length > 1) return fail('invalid_value')
+    if (before !== null && ids.includes(before)) return fail('invalid_value')
     if (board.personal) {
       // 내용 권한이 없는 사람도 오는 길이다(OV-1 · `openBoard`) — 답이 행을 싣고 "그 열에 있는가"를 말하므로 볼 수 있는 행이어야 한다
-      if (!(await canViewRow(tx, ctx, input.rowId))) return fail('not_found')
-      if (typeof input.beforeRowId === 'string' && !(await canViewRow(tx, ctx, input.beforeRowId))) return fail('not_found')
-      // 행을 잠그기 전에 뷰를 고친다 — 평평한 뷰의 옮기기(`moveViewRow`) · 행 복제와 같은 차례(뷰 → 행)로 잠근다
-      await touchPersonalView(tx, viewId)
+      for (const id of before === null ? ids : [...ids, before]) if (!(await canViewRow(tx, ctx, id))) return fail('not_found')
     }
+    // 뷰 → 행(id 순)으로 잠근다 — 평평한 뷰의 옮기기(`moveViewRow`)와 같은 차례라 겹친 두 요청이 교착하지 않는다
+    await tx.query(`SELECT 1 FROM view WHERE id = $1 FOR NO KEY UPDATE`, [viewId])
+    if (board.personal) await touchPersonalView(tx, viewId)
 
     // 행을 잠근다 — 같은 카드를 두 사람이 끌면 순서가 정해진다(셀은 LWW, 자리는 나중 것).
-    const row = await tx.queryMaybe<{ id: string }>(
-      `SELECT p.id FROM page p JOIN block b ON b.id = p.id
-        WHERE p.id = $1 AND p.data_source_id = $2 AND p.is_template = false AND b.lifecycle = 'live'
-        FOR UPDATE OF b`,
-      [input.rowId, board.dataSourceId],
-    )
-    if (row === null) return fail('not_found')
+    const targets = await lockTargets(tx, ctx, board.dataSourceId, ids)
+    if ('ok' in targets) return fail('not_found')
+    if (targets.some((t) => t.lifecycle !== 'live')) return fail('not_found')
 
-    // 지금 칸 · 놓을 칸(B-4a — 하위 그룹이면 열 + 가로줄 · 가로줄 키를 주지 않으면 지금 가로줄에 남는다)
-    const cells0 = await cellsOf(tx, board, input.rowId)
+    // 행마다 지금 칸 · 놓을 칸(B-4a — 하위 그룹이면 열 + 가로줄 · 가로줄 키를 주지 않으면 지금 가로줄에 남는다)
     const multi = board.propertyType === 'multi_select'
-    let currentCell = cells0[0]
-    if (multi) {
-      // 다중 선택(PT-1b) — 행이 여러 열에 선다: 끈 열(`fromGroupKey`)이 "지금 칸" · 덩이 안 옮기기는 놓을 열이 곧 그 열 · 열이 하나뿐이면 생략할 수 있다
-      const from = input.within === true ? input.groupKey : (input.fromGroupKey ?? (cells0.length === 1 ? cells0[0] : null))
-      if (from === null) return fail('invalid_value')
-      if (!cells0.includes(from)) return fail('not_found')
-      currentCell = from
+    const cellMap = await cellsOfMany(tx, board, ids)
+    const plans: { id: string; cells: readonly string[]; current: string; inFrom: boolean; currentCell: string }[] = []
+    let subTarget: string | null = null
+    for (const id of ids) {
+      const cells0 = cellMap.get(id)
+      if (cells0 === undefined) return fail('not_found')
+      let currentCell = cells0[0]!
+      let inFrom = true
+      if (multi) {
+        // 다중 선택(PT-1b) — 행이 여러 열에 선다: 끈 열(`fromGroupKey`)이 "지금 칸" · 덩이 안 옮기기는 놓을 열이 곧 그 열 · 열이 하나뿐이면
+        // 생략할 수 있다(한 장). 여럿이면(MR-3) 끈 열에 없는 행은 놓은 열의 값을 더하기만 한다
+        const from =
+          input.within === true ? input.groupKey : (input.fromGroupKey ?? (ids.length === 1 && cells0.length === 1 ? splitCell(board, currentCell)[0] : null))
+        if (from === null) return fail('invalid_value')
+        const at = cells0.find((c) => splitCell(board, c)[0] === from)
+        if (at === undefined && ids.length === 1) return fail('not_found')
+        inFrom = at !== undefined
+        currentCell = at ?? currentCell
+      }
+      const [current, currentSub] = splitCell(board, currentCell)
+      subTarget = sub === null ? null : (input.subGroupKey ?? currentSub ?? NO_VALUE_KEY)
+      plans.push({ id, cells: cells0, current, inFrom, currentCell })
     }
-    const [current, currentSub] = splitCell(board, currentCell)
-    const subTarget = sub === null ? null : (input.subGroupKey ?? currentSub ?? NO_VALUE_KEY)
     const targetCell = cellKeyOf(board, input.groupKey, subTarget)
 
     // ★ **쓰기 전에** 놓을 자리를 검사한다. 화면이 낡아 `beforeRowId` 의 카드가 그사이 다른 열(칸)로 갔을 수 있다 — 셀을 쓴
     //   뒤에 알면 "값은 바뀌었는데 거부된" 이동이 된다(#103).
     const manual = !hasLiveSort(board)
-    if (manual && !(await isInCell(tx, board, input.beforeRowId ?? null, targetCell))) return fail('not_found')
+    if (manual && !(await isInCell(tx, board, before, targetCell))) return fail('not_found')
+    if (input.within === true && !plans.every((p) => (multi ? p.cells.includes(targetCell) : p.currentCell === targetCell))) return fail('not_found')
 
     // ── ① 셀 값. 이미 그 그룹(가로줄)이면 건드리지 않는다 · 두 축을 한 번에 쓴다(B-4a) ──
-    if (input.within === true && !(multi ? cells0.includes(targetCell) : currentCell === targetCell)) return fail('not_found')
-    const cells: { propertyId: string; value: CellValue }[] = []
-    if (current !== input.groupKey) {
-      const value = await movedValueOf(tx, board, input.rowId, current, input.groupKey)
-      // 옵션이 없는 범주 열 · 첫 글자 열(B-2b) · 상대 날짜의 범위(B-3)에는 놓을 수 없다(10n-27) — 받을 값이 없다
-      if (value === null) return fail('invalid_value')
-      cells.push({ propertyId: board.groupBy.property_id, value })
-    }
-    if (sub !== null && subTarget !== null && currentSub !== subTarget) {
-      const value = await movedValueOf(tx, sub, input.rowId, currentSub ?? NO_VALUE_KEY, subTarget)
-      if (value === null) return fail('invalid_value')
-      cells.push({ propertyId: sub.groupBy.property_id, value })
-    }
-    if (cells.length > 0) {
-      const written = await updateCellsIn(tx, ctx, input.rowId, { cells })
-      if (!written.ok) return written
+    // 날짜 속성으로 묶었으면 종속 관계의 자동 이동이 함께 옮기는 행끼리 서로 밀지 않는다(MR-1 과 같다)
+    const shiftExclude = ids.length > 1 ? new Set(ids) : undefined
+    for (const plan of plans) {
+      const [, currentSub] = splitCell(board, plan.currentCell)
+      const cells: { propertyId: string; value: CellValue }[] = []
+      const writesColumn = !multi
+        ? plan.current !== input.groupKey
+        : plan.inFrom
+          ? plan.current !== input.groupKey
+          : input.groupKey !== NO_VALUE_KEY && !plan.cells.some((c) => splitCell(board, c)[0] === input.groupKey)
+      if (writesColumn) {
+        // 끈 열에 없던 행(다중 선택)은 빼지 않고 더하기만 — `''` 에서 끈 것처럼 셈한다
+        const value = await movedValueOf(tx, board, plan.id, multi && !plan.inFrom ? NO_VALUE_KEY : plan.current, input.groupKey)
+        // 옵션이 없는 범주 열 · 첫 글자 열(B-2b) · 상대 날짜의 범위(B-3)에는 놓을 수 없다(10n-27) — 받을 값이 없다
+        if (value === null) return fail('invalid_value')
+        cells.push({ propertyId: board.groupBy.property_id, value })
+      }
+      if (sub !== null && subTarget !== null && currentSub !== subTarget) {
+        const value = await movedValueOf(tx, sub, plan.id, currentSub ?? NO_VALUE_KEY, subTarget)
+        if (value === null) return fail('invalid_value')
+        cells.push({ propertyId: sub.groupBy.property_id, value })
+      }
+      if (cells.length > 0) {
+        const written = await updateCellsIn(tx, ctx, plan.id, { cells, ...(shiftExclude === undefined ? {} : { shiftExclude }) })
+        if (!written.ok) return written
+      }
     }
 
     // ── ② 자리. 옛 그룹의 자리는 지운다 — PK 가 (뷰, 그룹, 행)이라 두 열에 남을 수 있다. 평평한 표의 자리(`'*'` · 10n-59)는 남긴다 —
     //    그룹을 풀면 그 차례가 돌아와야 한다(정본 [보강 G-1] ⑦) ──
     // 다중 선택(PT-1b)은 남는 열에 자리를 둔다 — 끈 열과 놓을 열의 자리만 지운다(놓을 열에 이미 서 있었으면 PK 가 겹친다)
     if (multi) {
-      await tx.query(`DELETE FROM row_position WHERE view_id = $1 AND row_id = $2 AND group_key IN ($3, $4)`, [viewId, input.rowId, currentCell, targetCell])
+      const gone = plans.flatMap((p) => [...new Set(p.inFrom ? [p.currentCell, targetCell] : [targetCell])].map((key) => ({ id: p.id, key })))
+      await tx.query(
+        `DELETE FROM row_position rp USING unnest($2::uuid[], $3::text[]) AS t(row_id, group_key)
+          WHERE rp.view_id = $1 AND rp.row_id = t.row_id AND rp.group_key = t.group_key`,
+        [viewId, gone.map((g) => g.id), gone.map((g) => g.key)],
+      )
     } else {
-      await tx.query(`DELETE FROM row_position WHERE view_id = $1 AND row_id = $2 AND group_key <> $3`, [viewId, input.rowId, UNGROUPED_ORDER_KEY])
+      await tx.query(`DELETE FROM row_position WHERE view_id = $1 AND row_id = ANY($2::uuid[]) AND group_key <> $3`, [viewId, ids, UNGROUPED_ORDER_KEY])
     }
 
     if (manual) {
-      const orderIdx = await placeIn(tx, board, targetCell, input.rowId, input.beforeRowId ?? null)
-      await tx.query(
-        `INSERT INTO row_position (view_id, group_key, row_id, order_idx) VALUES ($1, $2, $3, $4)`,
-        [viewId, targetCell, input.rowId, orderIdx],
-      )
+      // 다중 선택의 "값 없음" 열은 남는 값이 있는 행을 받지 않는다 — 쓴 뒤 그 칸에 서는 행에만 자리를 준다
+      const after = multi ? await cellsOfMany(tx, board, ids) : null
+      const standing = after === null ? ids : ids.filter((id) => after.get(id)?.includes(targetCell) === true)
+      await placeRows(tx, board, targetCell, standing, before)
     }
 
-    const summary = await readRow(tx, input.rowId)
-    if (summary === null) return fail('not_found')
+    const summaries: RowSummary[] = []
+    for (const id of ids) {
+      const summary = await readRow(tx, id)
+      if (summary === null) return fail('not_found')
+      summaries.push(summary)
+    }
     // ── ③ 아직 이 보드에 서는가(10n-15) — 판정은 서버의 컴파일러 하나에 있다(화면이 필터를 다시 풀지 않는다) ──
-    const inView = await standsInBoard(tx, board, input.rowId)
-    return { ok: true, value: { row: summary, groupKey: input.groupKey, subGroupKey: subTarget, positioned: manual, inView } } as const
+    const standing = await standsInBoard(tx, board, ids)
+    const moved = summaries.map((row, i) => ({ row, inView: standing.has(ids[i]!) }))
+    return { ok: true, value: { moved, groupKey: input.groupKey, subGroupKey: subTarget, positioned: manual } } as const
   })
 }
 
@@ -1556,15 +1614,15 @@ export async function moveRow(
  * 그 행이 이 보드에 서는가 — 보드가 카드를 고르는 WHERE 그대로(`compileBoard` — 권한 · 실제로 보는 필터 · 하위 항목 · 검색어). 수식 ·
  * rollup 의 필터는 지금 저장된 파생 값으로 판정한다(읽기가 새로 계산하므로 틀릴 수 있다 — 다음 읽기가 정한다 · 정본 ③).
  */
-async function standsInBoard(tx: Tx, board: Board, rowId: string): Promise<boolean> {
+async function standsInBoard(tx: Tx, board: Board, rowIds: readonly string[]): Promise<ReadonlySet<string>> {
   const params = new ParamBag(2)
   const q = compileBoard(board, params, false)
-  const rowParam = params.bind(rowId)
-  const hit = await tx.queryMaybe<{ one: number }>(
-    `SELECT 1 AS one ${q.from} WHERE ${q.where} AND p.id = ${rowParam} LIMIT 1`,
+  const rowParam = params.bind(rowIds)
+  const hits = await tx.query<{ id: string }>(
+    `SELECT DISTINCT p.id ${q.from} WHERE ${q.where} AND p.id = ANY(${rowParam}::uuid[])`,
     [board.dataSourceId, ...params.values],
   )
-  return hit !== null
+  return new Set(hits.map((h) => h.id))
 }
 
 /** 옮긴 행이 받을 한 축의 값 — 날짜 · 숫자는 민다(B-1 · B-2) · 그 밖은 그 그룹의 값. 받을 값이 없으면 null(범주 · 첫 글자 · 상대 날짜의 범위). */
@@ -1582,32 +1640,26 @@ async function movedValueOf(tx: Tx, axis: GroupAxis, rowId: string, from: string
   return cellValueFor(axis, to)
 }
 
-/** 그 행의 지금 칸 키(하위 그룹이 없으면 열 키). */
-async function currentCellOf(tx: Tx, board: Board, rowId: string): Promise<string> {
-  return (await cellsOf(tx, board, rowId))[0]
-}
-
-/** 그 행이 선 칸 키들 — 다중 선택(PT-1b)이면 값마다 하나(값이 없으면 `''` 하나) · 그 밖은 하나. */
-async function cellsOf(tx: Tx, board: Board, rowId: string): Promise<string[]> {
+/** 그 행들이 선 칸 키들(행 id → 칸) — 다중 선택(PT-1b)이면 값마다 하나(값이 없으면 `''` 하나) · 그 밖은 하나. 없는 행은 없다. */
+async function cellsOfMany(tx: Tx, board: Board, rowIds: readonly string[]): Promise<ReadonlyMap<string, string[]>> {
   const params = new ParamBag(3)
   const cell = cellSql(board, params)
-  const rows = await tx.query<{ key: string }>(
-    `SELECT ${cell.cellExpr} AS key
+  const rows = await tx.query<{ id: string; key: string }>(
+    `SELECT p.id, ${cell.cellExpr} AS key
        FROM page p
        ${cell.joins}
-      WHERE p.id = $1 AND p.data_source_id = $2`,
-    [rowId, board.dataSourceId, ...params.values],
+      WHERE p.id = ANY($1::uuid[]) AND p.data_source_id = $2`,
+    [rowIds, board.dataSourceId, ...params.values],
   )
-  return rows.map((r) => r.key)
+  const cells = new Map<string, string[]>()
+  for (const r of rows) {
+    const list = cells.get(r.id)
+    if (list === undefined) cells.set(r.id, [r.key])
+    else list.push(r.key)
+  }
+  return cells
 }
 
-/**
- * 새 자리 키를 계산한다. 옮기는 행의 자리는 이미 지워져 있다.
- *
- *   beforeRowId 있음 → 그 행의 자리 앞. 그 행에 자리가 없으면 거기까지 자리를 먼저 준다
- *   null            → 열의 맨 뒤. 자리 없는 행이 있으면 그것들에 먼저 자리를 준다 —
- *                     안 그러면 "맨 뒤"로 놓은 카드가 자리 없는 행들 **앞**에 그려진다
- */
 /** `before` 가 그 칸(하위 그룹이 없으면 열)의 살아 있는 카드인가. null(맨 뒤)이면 언제나 참이다. `moveRow` 가 **쓰기 전에** 묻는다. */
 async function isInCell(tx: Tx, board: Board, before: string | null, cell: string): Promise<boolean> {
   if (before === null) return true
@@ -1616,32 +1668,45 @@ async function isInCell(tx: Tx, board: Board, before: string | null, cell: strin
       WHERE p.id = $1 AND p.data_source_id = $2 AND p.is_template = false AND b.lifecycle = 'live'`,
     [before, board.dataSourceId],
   )
-  return target !== null && (await cellsOf(tx, board, before)).includes(cell)
+  return target !== null && (await cellsOfMany(tx, board, [before])).get(before)?.includes(cell) === true
 }
 
-/** 그 칸(하위 그룹이 없으면 열)에서의 새 자리 키. `before` 는 `moveRow` 가 이미 검사했다(`isInCell`). */
-async function placeIn(tx: Tx, board: Board, groupKey: string, rowId: string, before: string | null): Promise<string> {
+/**
+ * 그 칸(하위 그룹이 없으면 열)에 이 행들을 차례대로 놓는다 — `before` 앞에(null 이면 맨 뒤). 옮기는 행들의 옛 자리는 이미 지워져 있고
+ * `before` 는 `moveRows` 가 검사했다(`isInCell`). 키는 한 번에 만들어 한 문장으로 넣는다.
+ *
+ *   beforeRowId 있음 → 그 행의 자리 앞. 그 행에 자리가 없으면 거기까지 자리를 먼저 준다
+ *   null            → 열의 맨 뒤. 자리 없는 행이 있으면 그것들에 먼저 자리를 준다 —
+ *                     안 그러면 "맨 뒤"로 놓은 카드가 자리 없는 행들 **앞**에 그려진다
+ */
+async function placeRows(tx: Tx, board: Board, groupKey: string, rowIds: readonly string[], before: string | null): Promise<void> {
+  if (rowIds.length === 0) return
+  await materializePositions(tx, board, groupKey, rowIds, before)
 
-  await materializePositions(tx, board, groupKey, rowId, before)
-
+  let keys: string[]
   if (before === null) {
     const last = await tx.queryOne<{ max: string | null }>(
       `SELECT max(order_idx) AS max FROM row_position WHERE view_id = $1 AND group_key = $2`,
       [board.viewId, groupKey],
     )
-    return orderKeyBetween(last.max, null)
+    keys = orderKeysBetween(last.max, null, rowIds.length)
+  } else {
+    const after = await tx.queryOne<{ order_idx: string }>(
+      `SELECT order_idx FROM row_position WHERE view_id = $1 AND group_key = $2 AND row_id = $3`,
+      [board.viewId, groupKey, before],
+    )
+    const prev = await tx.queryOne<{ max: string | null }>(
+      `SELECT max(order_idx) AS max FROM row_position
+        WHERE view_id = $1 AND group_key = $2 AND order_idx < $3`,
+      [board.viewId, groupKey, after.order_idx],
+    )
+    keys = orderKeysBetween(prev.max, after.order_idx, rowIds.length)
   }
-
-  const after = await tx.queryOne<{ order_idx: string }>(
-    `SELECT order_idx FROM row_position WHERE view_id = $1 AND group_key = $2 AND row_id = $3`,
-    [board.viewId, groupKey, before],
+  await tx.query(
+    `INSERT INTO row_position (view_id, group_key, row_id, order_idx)
+     SELECT $1, $2, t.row_id, t.order_idx FROM unnest($3::uuid[], $4::text[]) AS t(row_id, order_idx)`,
+    [board.viewId, groupKey, rowIds, keys],
   )
-  const prev = await tx.queryOne<{ max: string | null }>(
-    `SELECT max(order_idx) AS max FROM row_position
-      WHERE view_id = $1 AND group_key = $2 AND order_idx < $3`,
-    [board.viewId, groupKey, after.order_idx],
-  )
-  return orderKeyBetween(prev.max, after.order_idx)
 }
 
 /**
@@ -1654,7 +1719,7 @@ async function materializePositions(
   tx: Tx,
   board: Board,
   groupKey: string,
-  movingRowId: string,
+  movingRowIds: readonly string[],
   upTo: string | null,
 ): Promise<void> {
   const params = new ParamBag(4)
@@ -1667,7 +1732,7 @@ async function materializePositions(
        ${cell.joins}
        LEFT JOIN row_position rp ON rp.view_id = $1 AND rp.row_id = p.id AND rp.group_key = $2
       WHERE p.data_source_id = $3 AND p.is_template = false AND b.lifecycle = 'live'
-        AND ${cell.cellExpr} = $2 AND rp.row_id IS NULL AND p.id <> ${params.bind(movingRowId)}
+        AND ${cell.cellExpr} = $2 AND rp.row_id IS NULL AND p.id <> ALL(${params.bind(movingRowIds)}::uuid[])
       ORDER BY b.order_key COLLATE "C"`,
     [board.viewId, groupKey, board.dataSourceId, ...params.values],
   )
@@ -1680,10 +1745,9 @@ async function materializePositions(
     [board.viewId, groupKey],
   )
   const keys = orderKeysBetween(last.max, null, targets.length)
-  for (const [i, r] of targets.entries()) {
-    await tx.query(
-      `INSERT INTO row_position (view_id, group_key, row_id, order_idx) VALUES ($1, $2, $3, $4)`,
-      [board.viewId, groupKey, r.id, keys[i]],
-    )
-  }
+  await tx.query(
+    `INSERT INTO row_position (view_id, group_key, row_id, order_idx)
+     SELECT $1, $2, t.row_id, t.order_idx FROM unnest($3::uuid[], $4::text[]) AS t(row_id, order_idx)`,
+    [board.viewId, groupKey, targets.map((r) => r.id), keys],
+  )
 }

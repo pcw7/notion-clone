@@ -25,9 +25,9 @@ export type GroupLane = {
    * 포인터 자리에 놓을 자리 — 이 행 앞 · null 이면 맨 뒤 · 놓을 수 없으면 undefined(채울 값이 없는 범주 · 더 볼 행이 남은 끝). 세는 법은
    * 덩이의 것이다 — 표는 세로 줄(`foreignDropBefore` · "조건 밖" 행은 뺀다) · 갤러리는 읽는 차례의 격자(`foreignCardDropBefore`).
    */
-  readonly dropAt: (point: LanePoint) => string | null | undefined
-  /** 끄는 동안 그 자리 표시를 그린다(표는 가로 줄 · 갤러리는 세로 막대) · null 이면 지운다. */
-  readonly preview: (point: LanePoint | null) => void
+  readonly dropAt: (point: LanePoint, moving?: readonly string[]) => string | null | undefined
+  /** 끄는 동안 그 자리 표시를 그린다(표는 가로 줄 · 갤러리는 세로 막대) · null 이면 지운다. `moving` 은 자리 세기에서 뺄 것(끄는 것들). */
+  readonly preview: (point: LanePoint | null, moving?: readonly string[]) => void
   /** 옮긴 행을 받는다 — 서버의 답(새 값) · `before` 앞에 · 뷰의 조건 밖이면(`inView` 거짓) "조건 밖"으로 남긴다. */
   readonly receive: (row: RowJson, before: string | null, inView: boolean) => void
   /** 옮기기가 거절됐다 — 이 덩이를 다시 읽는다. */
@@ -85,8 +85,8 @@ export type BoardLane = {
   readonly takes: (columnKey: string) => boolean
   /** 옮겨 온 카드의 "옮기기" 단추에 포커스를 둔다(B-4e — 키보드로 이어서 옮기게). */
   readonly focus: (rowId: string) => void
-  readonly dropAt: (point: LanePoint) => DropTarget | null
-  readonly preview: (point: LanePoint | null) => void
+  readonly dropAt: (point: LanePoint, moving?: readonly string[]) => DropTarget | null
+  readonly preview: (point: LanePoint | null, moving?: readonly string[]) => void
   /** 옮긴 카드를 받는다 — 서버의 답(새 값) · 그 자리에. */
   readonly receive: (row: RowJson, target: DropTarget) => void
   readonly reload: () => void

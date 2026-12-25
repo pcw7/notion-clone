@@ -40,7 +40,7 @@ export type BulkDuplicateResult =
 const refuse = (reason: BulkFailure): BulkRefusal => ({ ok: false, reason })
 
 /** 요청의 행 id — 1 ~ 상한개의 겹치지 않는 uuid. */
-function checkIds(rowIds: readonly string[], max: number = MAX_BULK_ROWS): readonly string[] | BulkRefusal {
+export function checkIds(rowIds: readonly string[], max: number = MAX_BULK_ROWS): readonly string[] | BulkRefusal {
   if (rowIds.length > max) return refuse('too_many_rows')
   if (rowIds.length === 0 || !rowIds.every((id) => isUuid(id))) return refuse('invalid_value')
   const ids = rowIds.map((id) => id.toLowerCase())

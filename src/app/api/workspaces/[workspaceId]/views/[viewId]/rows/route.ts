@@ -42,7 +42,7 @@ import { readGalleryCovers } from '@/lib/database/gallery-covers'
 import { showsCardCovers } from '@/lib/database/gallery'
 import { computeFormulaValues } from '@/lib/database/formula-property'
 import { createRowInView } from '@/lib/database/view-row'
-import { moveViewRow, type MoveViewRowFailure } from '@/lib/database/row-order'
+import { moveViewRow, moveViewRows, type MoveViewRowFailure } from '@/lib/database/row-order'
 import { createRowFromTemplate } from '@/lib/database/template'
 import { createSubItem } from '@/lib/database/sub-item-rows'
 import {
@@ -204,10 +204,11 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   return Response.json({ ok: true, row: rowJson(created.value) }, { status: 201 })
 }
 
-const MOVE_STATUS: Record<MoveViewRowFailure, number> = { not_found: 404, forbidden: 403, invalid_value: 400, sorted: 409 }
+const MOVE_STATUS: Record<MoveViewRowFailure, number> = { not_found: 404, forbidden: 403, invalid_value: 400, sorted: 409, too_many_rows: 400 }
 
 /**
- * 행의 차례 바꾸기(10n-59 · 정본 §3.6 [보강 10n-59]) — PATCH `{ rowId, beforeRowId }`(이 행을 `beforeRowId` 앞에 · null 이면 맨 뒤). 표 ·
+ * 행의 차례 바꾸기(10n-59 · 정본 §3.6 [보강 10n-59]) — PATCH `{ rowId, beforeRowId }`(이 행을 `beforeRowId` 앞에 · null 이면 맨 뒤) ·
+ * 여럿은 `{ rowIds, beforeRowId }`(화면의 차례 · MR-3 · 답 `{ ok, rowIds, beforeRowId }`). 표 ·
  * 목록 · 갤러리 뷰에서만(아니면 400) · 살아 있는 정렬이 있으면 409 `sorted` · 이 뷰 그릇의 `edit_content` 가 없으면 403.
  */
 export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
@@ -216,13 +217,23 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   if (!session.ok) return session.response
   if (!isUuid(viewId)) return notFound()
 
-  const body = (await request.json().catch(() => null)) as { rowId?: unknown; beforeRowId?: unknown } | null
+  const body = (await request.json().catch(() => null)) as { rowId?: unknown; rowIds?: unknown; beforeRowId?: unknown } | null
   const rowId = body?.rowId
+  const rowIds = body?.rowIds
   const before = body?.beforeRowId ?? null
-  if (typeof rowId !== 'string' || !isUuid(rowId) || (before !== null && (typeof before !== 'string' || !isUuid(before)))) {
+  // `rowId`(하나) 와 `rowIds`(여럿 · MR-3) 는 정확히 하나만
+  if ((rowId === undefined) === (rowIds === undefined) || (before !== null && (typeof before !== 'string' || !isUuid(before)))) {
     return Response.json({ error: 'invalid_value' }, { status: 400 })
   }
 
+  if (rowIds !== undefined) {
+    if (!Array.isArray(rowIds) || !rowIds.every((id) => typeof id === 'string')) return Response.json({ error: 'invalid_value' }, { status: 400 })
+    const many = await moveViewRows(session.ctx, viewId, { rowIds: rowIds as string[], beforeRowId: before })
+    if (!many.ok) return Response.json({ error: many.reason }, { status: MOVE_STATUS[many.reason] })
+    return Response.json({ ok: true, rowIds: many.value.rowIds, beforeRowId: many.value.beforeRowId })
+  }
+
+  if (typeof rowId !== 'string' || !isUuid(rowId)) return Response.json({ error: 'invalid_value' }, { status: 400 })
   const moved = await moveViewRow(session.ctx, viewId, { rowId, beforeRowId: before })
   if (!moved.ok) return Response.json({ error: moved.reason }, { status: MOVE_STATUS[moved.reason] })
   return Response.json({ ok: true, rowId: moved.value.rowId, beforeRowId: moved.value.beforeRowId })

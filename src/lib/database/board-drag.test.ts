@@ -16,7 +16,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { fillKeyOf, groupLabel, movedMultiSelect, moveCard, moveChoices, prefillCells, resolveDrop, type ColumnBox, type DropTarget } from './board-drag.ts'
+import { dropCards, enteringRows, fillKeyOf, groupLabel, movedMultiSelect, moveCard, moveCards, moveChoices, prefillCells, resolveDrop, type ColumnBox, type DropTarget } from './board-drag.ts'
 import { textRun } from '../contracts/rich-text.ts'
 
 const card = (id: string, top: number) => ({ id, top, bottom: top + 40 })
@@ -326,5 +326,49 @@ describe('다중 선택 끌기 (PT-1b · F-04-11)', () => {
   test('새 카드는 그 옵션이 미리 채워진다', () => {
     assert.deepEqual(prefillCells('multi_select', 'p', 'x'), [{ propertyId: 'p', value: { type: 'multi_select', multi_select: [{ id: 'x' }] } }])
     assert.deepEqual(prefillCells('multi_select', 'p', ''), [])
+  })
+})
+
+describe('고른 카드를 함께 끌기 (MR-3)', () => {
+  const col = (key: string, rowIds: string[], extra = 0) => ({ key, rows: rowIds.map((id) => ({ id })), count: rowIds.length + extra })
+  const shape = (columns: readonly { key: string; rows: readonly { id: string }[]; count: number }[]) =>
+    columns.map((c) => [c.key, c.rows.map((r) => r.id).join(''), c.count])
+  const pick = (...ids: string[]) => ids.map((id) => ({ id }))
+
+  test('★ 놓을 자리는 고른 카드를 뺀 것에서 · 같은 열에 모두 있고 차례가 그대로면 없다 · 섞였으면 있다', () => {
+    const grab = (moving: string[]) => ({ id: moving[0]!, fromKey: 'a', moving })
+    assert.deepEqual(resolveDrop(layout, grab(['a1', 'a3']), 170, 60, true), { key: 'a', beforeRowId: 'a2' })
+    assert.equal(resolveDrop(layout, grab(['a1', 'a2']), 170, 30, true), null, '붙은 둘을 제자리에')
+    assert.deepEqual(resolveDrop(layout, grab(['a1', 'n1']), 170, 0, true), { key: 'a', beforeRowId: 'a2' }, '다른 열의 카드가 섞이면 모으는 것이다')
+    assert.equal(resolveDrop(layout, grab(['a1', 'a2']), 170, 999, false), null, '정렬된 보드 — 모두 이 열이면 할 일이 없다')
+    assert.deepEqual(resolveDrop(layout, grab(['a1', 'n1']), 170, 999, false), { key: 'a', beforeRowId: null })
+  })
+
+  test('★ 여러 열에서 모으기 — 화면의 차례로 붙어 서고 열의 수가 맞는다(불러오지 않은 카드의 수는 그대로)', () => {
+    const columns = [col('x', ['1', '2', '3'], 5), col('y', ['4', '5']), col('z', ['6'])]
+    const moved = moveCards(columns, pick('1', '3', '4'), { key: 'z', beforeRowId: '6' }, null)
+    assert.deepEqual(shape(moved), [['x', '2', 6], ['y', '5', 1], ['z', '1346', 4]])
+    // 이미 놓을 열에 있던 것은 자리만 옮긴다
+    assert.deepEqual(shape(moveCards(columns, pick('1', '6'), { key: 'z', beforeRowId: null }, null)), [['x', '23', 7], ['y', '45', 2], ['z', '16', 2]])
+    const same = moveCards(columns, pick('4', '5'), { key: 'y', beforeRowId: null }, null)
+    assert.equal(same[1], columns[1], '바뀌지 않은 열은 같은 객체')
+  })
+
+  test('★ 다중 선택 — 끈 열에서만 빠지고, 끈 열에 없던 행은 더해지기만 한다', () => {
+    // 가 = x·y · 나 = y · 다 = w. x 를 끌어 z 로
+    const columns = [col('', []), col('w', ['c']), col('x', ['a']), col('y', ['a', 'b']), col('z', [])]
+    const moved = moveCards(columns, pick('c', 'a', 'b'), { key: 'z', beforeRowId: null }, 'x')
+    assert.deepEqual(shape(moved), [['', '', 0], ['w', 'c', 1], ['x', '', 0], ['y', 'ab', 2], ['z', 'cab', 3]])
+  })
+
+  test('★ 다중 선택의 값 없음 열 — 남는 값이 없는 것만 간다', () => {
+    // a = x 만 · b = x·y · c = y(끈 열에 없다)
+    const columns = [col('', []), col('x', ['a', 'b']), col('y', ['b', 'c'])]
+    assert.deepEqual(enteringRows(columns, pick('a', 'b', 'c'), '', 'x').map((r) => r.id), ['a'])
+    assert.deepEqual(shape(moveCards(columns, pick('a', 'b', 'c'), { key: '', beforeRowId: null }, 'x')), [['', 'a', 1], ['x', '', 0], ['y', 'bc', 2]])
+  })
+
+  test('다른 가로줄로 간 행은 모든 열에서 빠진다', () => {
+    assert.deepEqual(shape([dropCards(col('x', ['1', '2'], 3), pick('1', '9'))]), [['x', '2', 4]])
   })
 })

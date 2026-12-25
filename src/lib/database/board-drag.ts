@@ -36,6 +36,7 @@
  */
 
 import type { RowCell } from './row.ts'
+import { reorderMany, staysPut } from './row-drag.ts'
 import { STATUS_GROUP_LABEL, optionValue, type GroupableType, type SelectOption, type StatusGroupKind } from './property-types.ts'
 import { DEFAULT_DATE_UNIT, dateGroupLabel, relativeDayOf, type DateUnit } from './date-group.ts'
 import { formatDateAs, type DateFormat } from './date-format.ts'
@@ -63,6 +64,8 @@ export type ColumnBox = {
 export type Dragging = {
   readonly id: string
   readonly fromKey: string
+  /** 함께 끄는 카드(MR-3) — 화면의 차례 · 잡은 것을 포함한다. 없으면 잡은 것 하나. */
+  readonly moving?: readonly string[]
 }
 
 export type DropTarget = {
@@ -98,19 +101,17 @@ export function resolveDrop(
   const column = nearestColumn(columns, x)
   if (column === null) return null
 
+  const moving = dragging.moving ?? [dragging.id]
+  const ids = column.cards.map((card) => card.id)
   if (!manualOrder) {
-    return column.key === dragging.fromKey ? null : { key: column.key, beforeRowId: null }
+    // 함께 끌 때 제 열이어도 다른 열의 카드가 섞여 있으면 모으는 것이다
+    return column.key === dragging.fromKey && moving.every((id) => ids.includes(id)) ? null : { key: column.key, beforeRowId: null }
   }
 
-  const others = column.cards.filter((card) => card.id !== dragging.id)
-  const next = others.find((card) => y < (card.top + card.bottom) / 2)
+  const next = column.cards.find((card) => !moving.includes(card.id) && y < (card.top + card.bottom) / 2)
   const beforeRowId = next === undefined ? null : next.id
 
-  if (column.key === dragging.fromKey) {
-    const at = column.cards.findIndex((card) => card.id === dragging.id)
-    const currentNext = at >= 0 && at + 1 < column.cards.length ? column.cards[at + 1].id : null
-    if (beforeRowId === currentNext) return null
-  }
+  if (column.key === dragging.fromKey && staysPut(ids, moving, beforeRowId)) return null
   return { key: column.key, beforeRowId }
 }
 
@@ -146,28 +147,56 @@ export function moveCard<Row extends { readonly id: string }, Column extends Boa
   if (from === undefined || to === undefined) return null
 
   const at = from.rows.findIndex((row) => row.id === rowId)
-  const row = from.rows[at]
   const undo: DropTarget = { key: from.key, beforeRowId: from.rows[at + 1]?.id ?? null }
+  // 한 장은 여러 장의 길이 1 이다(MR-3) — 끈 열만 비우는 규칙은 값이 하나인 속성에서도 같다(그 행은 끈 열에만 선다)
+  return { columns: moveCards(columns, [from.rows[at]!], target, from.key), undo }
+}
 
-  const removed = from.rows.filter((r) => r.id !== rowId)
-  // 다중 선택: 놓을 열에 이미 서 있으면 끈 열에서 빠지기만 한다 · 값 없음 열은 남는 값이 있으면(다른 열에 서 있으면) 받지 않는다
-  const alreadyThere = to.key !== from.key && to.rows.some((r) => r.id === rowId)
-  const keepsValue = to.key === '' && columns.some((c) => c.key !== from.key && c.key !== '' && c.rows.some((r) => r.id === rowId))
-  if (alreadyThere || keepsValue) {
-    const next = columns.map((column): Column => (column.key === from.key ? { ...column, rows: removed, count: column.count - 1 } : column))
-    return { columns: next, undo }
-  }
-  const base = to.key === from.key ? removed : to.rows
-  const insertAt = target.beforeRowId === null ? -1 : base.findIndex((r) => r.id === target.beforeRowId)
-  const inserted = insertAt < 0 ? [...base, row] : [...base.slice(0, insertAt), row, ...base.slice(insertAt)]
+/**
+ * 다중 선택 · 사람으로 묶은 화면에서 **놓을 열에 서게 되는** 행(MR-3). 값 없음 열(`''`)로는 남는 값이 없는 것만 간다 — 끈 열(또는 값 없음)에
+ * 서 있고 다른 값 열에는 없는 행. 그 밖의 열 · 값이 하나인 속성(`from` null)은 모두.
+ */
+export function enteringRows<Row extends { readonly id: string }>(
+  columns: readonly { readonly key: string; readonly rows: readonly Row[] }[],
+  rows: readonly Row[],
+  to: string,
+  from: string | null,
+): readonly Row[] {
+  if (to !== '' || from === null) return rows
+  const stands = (key: string, id: string) => columns.some((c) => c.key === key && c.rows.some((r) => r.id === id))
+  return rows.filter(
+    (row) =>
+      (stands(from, row.id) || stands('', row.id)) && !columns.some((c) => c.key !== from && c.key !== '' && c.rows.some((r) => r.id === row.id)),
+  )
+}
 
-  const next = columns.map((column): Column => {
-    if (column.key === to.key && column.key === from.key) return { ...column, rows: inserted }
-    if (column.key === to.key) return { ...column, rows: inserted, count: column.count + 1 }
-    if (column.key === from.key) return { ...column, rows: removed, count: column.count - 1 }
-    return column
+/**
+ * 여러 카드를 (화면의 차례 `rows`) 놓을 열의 `beforeRowId` 앞에 — 표 · 갤러리의 덩이도 이것을 쓴다(열 하나짜리).
+ *
+ * `from` 은 다중 선택의 **끈 열**이다: 그 열(과 값 없음 열)에서만 빠지고 다른 열의 같은 카드는 남는다. null 이면 값이 하나인 속성이라 놓을 열
+ * 밖의 모든 열에서 빠진다. 카드 수도 함께 옮긴다. 바뀌지 않은 열은 **같은 객체**다.
+ */
+export function moveCards<Row extends { readonly id: string }, Column extends BoardColumn<Row>>(
+  columns: readonly Column[],
+  rows: readonly Row[],
+  target: DropTarget,
+  from: string | null,
+  entering: readonly Row[] = enteringRows(columns, rows, target.key, from),
+): readonly Column[] {
+  return columns.map((column): Column => {
+    if (column.key !== target.key) {
+      return from === null || column.key === from || column.key === '' ? dropCards(column, rows) : column
+    }
+    const next = reorderMany(column.rows, entering, target.beforeRowId)
+    return next === column.rows ? column : { ...column, rows: next, count: column.count + next.length - column.rows.length }
   })
-  return { columns: next, undo }
+}
+
+/** 열에서 이 카드들을 뺀다 — 카드 수도. 하나도 없으면 같은 객체. */
+export function dropCards<Row extends { readonly id: string }, Column extends BoardColumn<Row>>(column: Column, rows: readonly { readonly id: string }[]): Column {
+  const gone = new Set(rows.map((r) => r.id))
+  const kept = column.rows.filter((r) => !gone.has(r.id))
+  return kept.length === column.rows.length ? column : { ...column, rows: kept, count: column.count - (column.rows.length - kept.length) }
 }
 
 /**

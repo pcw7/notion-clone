@@ -118,14 +118,18 @@ export type BulkChange =
   | { readonly kind: 'set'; readonly propertyId: string; readonly rows: readonly RowJson[]; readonly names: Readonly<Record<string, string>> }
   | { readonly kind: 'duplicated'; readonly copies: readonly { readonly sourceId: string; readonly row: RowJson }[] }
   | { readonly kind: 'reload' }
+  /** 고른 것을 함께 끌어 옮겼다(MR-3) — 화면은 `patch` 에 제 덩이(가로줄) 키를 주고 받은 것을 그린다. `ids` 가 비면 지금 것을 묻는 것뿐이다. */
+  | { readonly kind: 'moved'; readonly ids: readonly string[] }
 
 /**
  * 답을 카드의 상태에 반영하는 셈(MR-2 · `row-selection-apply.ts`) — 막대(늦게 받는다)가 함께 건넨다. 갤러리 · 보드의 처음 받는 JS 에 싣지 않는다.
  * `reload` 에는 없는 것과 같다(그대로 돌려준다).
  */
 export type BulkPatch = {
-  readonly rows: (rows: readonly RowJson[]) => readonly RowJson[]
-  readonly groups: <G extends { readonly rows: readonly RowJson[]; readonly count: number }>(groups: readonly G[]) => readonly G[]
+  /** `key` — 덩이의 키(함께 끌기 `moved` 만 읽는다). */
+  readonly rows: (rows: readonly RowJson[], key?: string) => readonly RowJson[]
+  /** `lane` — 가로줄의 키(`moved` 만 읽는다). */
+  readonly groups: <G extends { readonly rows: readonly RowJson[]; readonly count: number }>(groups: readonly G[], lane?: string) => readonly G[]
 }
 
 export type SelectionParticipant = {
@@ -194,6 +198,8 @@ export function createRowSelectionStore() {
     clear: () => put(EMPTY_SELECTION),
     /** 고른 행 — 화면에 선 차례대로. */
     selected: (): string[] => visible().filter((id) => snapshot.ids.has(id)),
+    /** 이 행을 잡아 끌면 함께 가는 것(MR-3) — 고른 것이고 둘 이상이면 고른 것 모두(화면의 차례) · 아니면 잡은 것 하나. */
+    dragging: (id: string): readonly string[] => (snapshot.ids.size > 1 && snapshot.ids.has(id) ? visible().filter((v) => snapshot.ids.has(v)) : [id]),
     broadcast(change: BulkChange, patch: BulkPatch) {
       for (const participant of ordered()) participant.apply(change, patch)
     },
