@@ -130,7 +130,7 @@ import {
   videoCaptionInfo,
 } from '@/lib/editor/file-block-commands'
 import type { ImageAlt } from '@/lib/block/image'
-import { perfEditorReady, perfEditorStarted } from '../perf-reporter'
+import { perfEditorReady, perfEditorStarted } from '@/lib/perf/perf-signals'
 import { BUTTON_TYPE } from '@/lib/block/button'
 import { buttonBlockInfo, setButtonLabelCommand } from '@/lib/editor/button-block'
 import { runColumnsSlashCommand } from '@/lib/editor/columns'

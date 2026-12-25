@@ -66,7 +66,7 @@ import { SidebarResizeHandle } from './sidebar-resize-handle'
 import { getVisitHistory } from './visit-history'
 import { ChevronRight, Home, Inbox, Keyboard, Library, Search, Settings, Sparkles } from 'lucide-react'
 import { SIDEBAR_ICON, SIDEBAR_ICON_STROKE, SIDEBAR_ROW, SIDEBAR_ROW_CURRENT, SIDEBAR_SECTION_HEAD } from './sidebar-style'
-import { openSearchOverlay } from './search-overlay'
+import { openSearchOverlay, prefetchSearchBody } from './search-shared'
 import { PageIconView } from './page-icon-view'
 import { requestDatabaseDuplicate, requestDuplicate } from './duplicate-page'
 import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, type TabBox } from '@/lib/database/tab-drag'
@@ -710,6 +710,9 @@ export function Sidebar({
       <button
         type="button"
         onClick={openSearchOverlay}
+        // 창의 몸은 늦게 받는다(BD-7) — 올리거나 포커스하면 미리
+        onPointerEnter={prefetchSearchBody}
+        onFocus={prefetchSearchBody}
         title="검색 (Ctrl/Cmd + K)"
         className={SIDEBAR_ROW}
       >
