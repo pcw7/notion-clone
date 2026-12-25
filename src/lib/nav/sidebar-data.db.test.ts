@@ -10,6 +10,7 @@
 
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
@@ -17,7 +18,10 @@ import { asBlockId } from '../ids.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { trashPage } from '../block/trash.ts'
 import { addFavorite, recordVisit } from './recent.ts'
-import { loadSidebarLive, type SidebarLive } from './sidebar-data.ts'
+import { loadSidebarBranches, loadSidebarLive, type SidebarLive } from './sidebar-data.ts'
+import { SIDEBAR_FULL_LIMIT } from './sidebar-branches.ts'
+import { createTeamspace } from '../workspace/teamspace.ts'
+import { query } from '../db/pool.ts'
 import type { SidebarNode } from '@/app/w/[workspaceId]/sidebar'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -114,5 +118,70 @@ describe('loadSidebarLive', () => {
     assert.equal(idsOf(mine.privatePages).includes(own), true)
     const theirs = await loadSidebarLive(member.ctx)
     assert.equal(everyTreeId(theirs).includes(own), false)
+  })
+})
+
+/** 부모 밑에 페이지를 문장 하나로 많이 만든다 — 문턱을 넘기는 용도(본문 · 이력 없음). */
+const bulkChildren = async (parentId: string, count: number): Promise<void> => {
+  await query(
+    `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, ancestor_path, perm_scope_id, order_key, properties, created_by, created_at, last_edited_by, last_edited_at)
+     SELECT gen_random_uuid(), p.workspace_id, 'page', 'block', p.id, p.ancestor_path || p.id, p.perm_scope_id, 'zz' || lpad(g::text, 6, '0'), '{}'::jsonb, p.created_by, now(), p.created_by, now()
+       FROM block p, generate_series(1, $2::int) g WHERE p.id = $1`,
+    [parentId, count],
+  )
+}
+
+describe('큰 워크스페이스의 가지 (SL-3)', () => {
+  test('문턱을 넘으면 뿌리만 싣고, 가지는 한 층씩 온다 — 볼 수 없는 부모는 답에서 빠진다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace()
+    const big = await mk(owner, '큰 가지')
+    const child = await mk(owner, '아랫글', big)
+    const grand = await mk(owner, '손자 글', child)
+
+    const small = await loadSidebarLive(member.ctx)
+    assert.equal('lazy' in small, false)
+    assert.equal(everyTreeId(small).includes(grand), true)
+
+    // 남의 개인 페이지 · 볼 수 없는 하위 · 멤버가 아닌 open · closed teamspace
+    const own = (await createPage(owner.ctx, { parentPageId: null, title: titleFromPlainText('남의 개인'), privateTop: true })).id
+    await mk(owner, '남의 개인의 하위', own)
+    const secret = await mk(owner, '숨긴 하위', big)
+    await mk(owner, '숨긴 것의 하위', secret)
+    assert.equal((await stopInheriting(owner.ctx, secret)).ok, true)
+    assert.equal((await grantAccess(owner.ctx, secret, { type: 'user', id: owner.userId }, 'full_access')).ok, true)
+    assert.equal((await revokeAccess(owner.ctx, secret, { type: 'workspace_everyone' })).ok, true)
+    const teamRoot = async (visibility: 'open' | 'closed'): Promise<string> => {
+      const made = await createTeamspace(owner.ctx, { name: `${visibility} 팀`, visibility })
+      assert.ok(made.ok)
+      const root = (await createPage(owner.ctx, { teamspaceId: made.value.id, title: titleFromPlainText(`${visibility} 뿌리`) })).id
+      await mk(owner, `${visibility} 하위`, root)
+      return root
+    }
+    const openTeam = await teamRoot('open')
+    const closedTeam = await teamRoot('closed')
+    await bulkChildren(big, SIDEBAR_FULL_LIMIT)
+
+    const data = await loadSidebarLive(member.ctx)
+    assert.equal(data.lazy, true)
+    const top = data.tree.find((n) => n.id === big)
+    assert.ok(top)
+    assert.equal(top.more, true)
+    assert.deepEqual(top.children, [])
+    assert.equal(everyTreeId(data).includes(child), false)
+
+    const asked = [big, child, own, secret, openTeam, closedTeam, randomUUID()]
+    const forMember = await loadSidebarBranches(member.ctx, asked)
+    assert.equal(typeof forMember.at, 'number')
+    assert.deepEqual(Object.keys(forMember.branches).sort(), [big, child].sort())
+    assert.equal(forMember.branches[big].length, SIDEBAR_FULL_LIMIT + 1, '숨긴 하위는 빠지고 한 층만')
+    assert.equal(forMember.branches[big].some((n) => n.id === secret || n.id === grand), false)
+    const first = forMember.branches[big].find((n) => n.id === child)
+    assert.deepEqual([first?.more, first?.children.length], [true, 0])
+    assert.deepEqual(forMember.branches[child].map((n) => n.id), [grand])
+
+    // 소유자는 자기 개인 · 숨긴 것 · 자기 teamspace 를 모두 펼친다
+    const forOwner = await loadSidebarBranches(owner.ctx, asked)
+    assert.deepEqual(Object.keys(forOwner.branches).sort(), [big, child, own, secret, openTeam, closedTeam].sort())
   })
 })
