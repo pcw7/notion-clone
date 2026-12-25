@@ -29,7 +29,8 @@
  * 시·분을 그대로 쓴다. 시간대 표시(`time_zone`)는 MVP 에 없다.
  */
 
-import { MAX_RUN_CONTENT, textRun, toPlainText } from '../contracts/rich-text.ts'
+import { MAX_CELL_TEXT, MAX_RUN_CONTENT, splitText, textRun, toPlainText } from '../contracts/rich-text.ts'
+import type { editRuns } from './edit-runs.ts'
 import { LEFT_USER } from './left-user.ts'
 import { formatNumber, pastedNumber, type NumberFormat } from './number-format.ts'
 import {
@@ -189,6 +190,15 @@ export type ParseResult =
   | { readonly ok: false; readonly message: string }
 
 /**
+ * 고친 글에 서식을 잇는 조각(`edit-runs.ts`)은 처음 받는 JS 에 싣지 않는다(ML-1 — 예산). 브라우저에서는 이 모듈이 읽히자마자 받으므로 누가 칸을
+ * 고치기 전에 와 있다.
+ */
+let keepRuns: typeof editRuns | null = null
+export const loadRunEditor = (): Promise<void> => import('./edit-runs.ts').then((m) => void (keepRuns = m.editRuns))
+// 끊긴 채 열렸으면 저장할 때 말한다 — 칸을 열 때 다시 받는다(`cell-text-load.ts`)
+if (typeof window !== 'undefined') loadRunEditor().catch(() => undefined)
+
+/**
  * 입력칸의 글자를 값으로. 보내기 전에 서버와 같은 함수로 검사한다(머리말).
  *
  * @param previous 편집을 시작할 때의 값. 텍스트의 서식을 지키고 날짜의 끝을 잇는 데 쓴다.
@@ -200,14 +210,19 @@ export function parseDraft(type: MvpPropertyType, draft: string, previous: CellV
     case 'rich_text': {
       // ★ 글자가 그대로면 **이전 값을 그대로 돌려준다.** 평문 입력칸은 서식을 모르므로,
       //   새로 만들면 굵게·링크가 붙어 있던 칸이 열었다 닫는 것만으로 서식을 잃는다.
-      if (previous.type === type && draftOf(previous) === draft) return { ok: true, value: previous }
-      // 한 줄 입력칸이지만 붙여넣기로 줄바꿈이 들어올 수 있다. 제목에는 줄바꿈이
-      // 없다(`titleFromPlainText` 와 같은 규칙).
-      const text = draft.replace(/\r?\n/g, ' ')
-      if (text.length > MAX_RUN_CONTENT) {
-        return { ok: false, message: `${MAX_RUN_CONTENT}자를 넘을 수 없습니다` }
-      }
-      const runs = text === '' ? [] : [textRun(text)]
+      //   여러 줄 입력칸은 `\r\n` 을 `\n` 으로 돌려주므로 그 차이는 고친 것이 아니다(ML-1).
+      const before = previous.type === type ? draftOf(previous) : null
+      if (before !== null && before.replace(/\r\n?/g, '\n') === draft.replace(/\r\n?/g, '\n')) return { ok: true, value: previous }
+      // 글 칸은 줄바꿈을 지킨다. 제목에는 줄바꿈이 없다(`titleFromPlainText` 와 같은 규칙).
+      const text = type === 'title' ? draft.replace(/\r?\n/g, ' ') : draft.replace(/\r\n?/g, '\n')
+      const max = type === 'title' ? MAX_RUN_CONTENT : MAX_CELL_TEXT
+      if (text.length > max) return { ok: false, message: `${max}자를 넘을 수 없습니다` }
+      // 고친 자리 밖의 서식 · 멘션은 그대로(`edit-runs.ts`)
+      const old = previous.type === 'title' ? previous.title : previous.type === 'rich_text' ? previous.rich_text : []
+      // 아직 받지 못했는데 이전 값이 있으면 서식을 버리느니 저장하지 않는다
+      if (keepRuns === null && old.length > 0) return { ok: false, message: '아직 준비 중입니다 — 다시 저장해 주세요' }
+      const runs = keepRuns === null ? splitText(text).map((part) => textRun(part)) : keepRuns(old, text)
+      if (runs === null) return { ok: false, message: '서식이 너무 잘게 나뉘어 저장할 수 없습니다' }
       return checked(type === 'title' ? { type: 'title', title: runs } : { type: 'rich_text', rich_text: runs })
     }
 

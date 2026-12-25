@@ -75,6 +75,7 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type Ref,
 } from 'react'
 import { flushSync } from 'react-dom'
 import { useScreenRouter as useRouter } from './screen-router'
@@ -208,6 +209,7 @@ import { AutofillCell } from './autofill-cell'
 import { autofillTitle, canAutofillType } from '@/lib/ai/autofill-config'
 import { useRowReminders } from './use-row-reminders'
 import { PercentHint, percentInputProps } from './percent-hint'
+import { loadCellText, LoadedCellTextarea } from './cell-text-load'
 import type { NumberFormat } from '@/lib/database/number-format'
 import { dateLookSignature, withDateLooks, type DateLook } from '@/lib/database/date-look'
 import { gaugeChoice, numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
@@ -553,7 +555,7 @@ export function DatabaseTable(props: {
   }
 
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>())
-  const editorRef = useRef<HTMLInputElement>(null)
+  const editorRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null)
 
   const size = { rows: rows.length, cols: columns.length }
 
@@ -576,7 +578,8 @@ export function DatabaseTable(props: {
       if (input) {
         input.focus()
         // 캐럿을 끝에 둔다. `type="date"` 는 선택 범위를 지원하지 않아 던진다.
-        if (input.type === 'text') input.setSelectionRange(input.value.length, input.value.length)
+        if (input.type === 'text' || input.type === 'textarea') input.setSelectionRange(input.value.length, input.value.length)
+        input.scrollTop = input.scrollHeight
       }
     }
   }, [mode])
@@ -731,6 +734,11 @@ export function DatabaseTable(props: {
       return
     }
     setDraft(draftOf(value, column.numberFormat))
+    // 글 칸의 입력칸은 나눠 받는다(ML-1) — 아직이면 다 받은 뒤에 연다
+    if (column.type === 'rich_text' && LoadedCellTextarea === null) {
+      loadCellText().then(() => setMode({ kind: 'editing', at }), () => setError('입력 칸을 불러오지 못했습니다'))
+      return
+    }
     setMode({ kind: 'editing', at })
   }
 
@@ -901,7 +909,7 @@ export function DatabaseTable(props: {
     if (current.kind === 'editing' && samePos(current.at, at)) {
       // 입력칸이 아닌 곳(칸의 칩 · 여백)을 눌렀다면 포커스를 편집기에 둔다. 안 막으면 칸(`td`)이 포커스를 가져가고,
       // 팝오버는 열려 있는데 ↑↓ · Enter 가 표의 규칙을 탄다 — 고르려던 Enter 가 아래 칸으로 내려간다.
-      if (!(event.target instanceof HTMLInputElement)) event.preventDefault()
+      if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) event.preventDefault()
       return
     }
 
@@ -3419,7 +3427,7 @@ export function DatabaseTable(props: {
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
                               }`
                             // 칸 — 디자인-6a(노션 실측: 오른쪽 · 아래 선만 · 옅은 따뜻한 회색 · 줄 37px — 겹친 선(border-collapse)은 칸 높이에 든다)
-                            : `${frozenClass(c, 'z-[2]')} h-[37px] border-b border-r border-[rgba(42,28,0,0.07)] px-2 align-middle outline-none dark:border-[rgba(255,255,243,0.082)] ${
+                            : `${frozenClass(c, isEditing ? 'z-30' : 'z-[2]')} h-[37px] border-b border-r border-[rgba(42,28,0,0.07)] px-2 align-middle outline-none dark:border-[rgba(255,255,243,0.082)] ${
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
                               } ${REMOTE_CELL} ${column.wrap ? `py-1 ${WRAP_CELL}` : CLIP_CELL}`
                       }
@@ -3525,10 +3533,16 @@ export function DatabaseTable(props: {
                             onDone={() => setMode({ kind: 'selected', at })}
                           />
                         </>
+                      ) : isEditing && column.type === 'rich_text' && LoadedCellTextarea !== null ? (
+                        // 글 칸은 여러 줄이다(ML-1) — 값은 안 보이게 남겨 줄 높이를 지키고 그 위를 덮는다
+                        <>
+                          <div aria-hidden className={`invisible ${isList ? 'min-w-0 flex-1' : 'min-w-0'}`}>{display}</div>
+                          <LoadedCellTextarea ref={editorRef as Ref<HTMLTextAreaElement>} value={draft} onChange={setDraft} label={`${column.name} 편집`} />
+                        </>
                       ) : isEditing ? (
                         <>
                           <input
-                            ref={editorRef}
+                            ref={editorRef as Ref<HTMLInputElement>}
                             type={column.type === 'date' ? 'date' : 'text'}
                             inputMode={column.type === 'number' ? 'decimal' : undefined}
                             value={draft}

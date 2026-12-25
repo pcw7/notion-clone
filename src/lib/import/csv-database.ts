@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { orderKeysBetween } from '../block/order-key.ts'
 import { MAX_TITLE_LENGTH, titleFromPlainText } from '../block/page.ts'
-import { MAX_RICH_TEXT_RUNS, splitText, textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
+import { MAX_CELL_TEXT, splitText, textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { createDatabaseIn, createInlineDatabaseIn } from '../database/database.ts'
 import { MAX_PROPERTY_DESCRIPTION_LENGTH, MAX_PROPERTY_NAME_LENGTH, newPropertyId } from '../database/property.ts'
 import { deriveSidecars, type CellValue } from '../database/property-types.ts'
@@ -33,8 +33,8 @@ import { columnNames, csvCheckbox, csvDate, csvNumber, detectColumnType, type Cs
 export const MAX_CSV_ROWS = 10_000
 export const MAX_CSV_CELLS = 30_000
 export const MAX_CSV_COLUMNS = 200
-/** 글 칸 하나의 상한 — rich text 의 조각 수 × 조각 길이. 조각마다 한 글자를 덜어 둔다(서로게이트 짝을 가르지 않으면 조각이 하나 짧아진다). */
-export const MAX_CSV_TEXT = MAX_RICH_TEXT_RUNS * 1999
+/** 글 칸 하나의 상한(`MAX_CELL_TEXT` — 칸 편집과 같다). */
+export const MAX_CSV_TEXT = MAX_CELL_TEXT
 /** 한 문장에 담는 행 수. */
 const ROW_BATCH = 200
 
