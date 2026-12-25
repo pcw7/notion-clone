@@ -7,7 +7,7 @@
  *
  * - `/_next/static/*` — 먼저 캐시. 이름에 해시가 있어 같은 주소는 같은 내용이다.
  * - 페이지 이동 — 네트워크만. 닿지 않으면 설치 때 받아 둔 `/offline` 을 보인다(주소는 그대로).
- * - 그 밖(API · RSC · 이미지 · 다른 출처 · GET 이 아닌 것) — 손대지 않는다(respondWith 를 부르지 않는다 — 브라우저가 곧바로 네트워크로).
+ * - 그 밖(API · RSC · 이미지 · 다른 출처 · GET 이 아닌 것) — 손대지 않는다(respondWith 를 부르지 않는다). API 는 워커에게 묻지도 않는다(DIRECT_ROUTES).
  * - **로그인한 화면(HTML) · API 응답은 캐시하지 않는다** — 공용 컴퓨터에서 남의 화면이 남는다. 캐시에 넣는 길은 위의 둘뿐이다.
  *
  * 갱신 — 이 파일의 바이트가 바뀌면 브라우저가 새 워커를 설치한다(등록이 `updateViaCache: 'none'` — HTTP 캐시를 거치지 않고 묻는다).
@@ -17,7 +17,7 @@
  */
 'use strict'
 
-const VERSION = 'v4'
+const VERSION = 'v5'
 const CACHE_PREFIX = 'nc-'
 const STATIC_CACHE = CACHE_PREFIX + 'static-' + VERSION
 const SHELL_CACHE = CACHE_PREFIX + 'shell-' + VERSION
@@ -25,6 +25,8 @@ const STATIC_CACHE_LIMIT = 400
 const OFFLINE_URL = '/offline'
 const STATIC_PREFIX = '/_next/static/'
 const API_PREFIX = '/api/'
+/** 워커를 거치지 않는 길 — 화면을 떠나며 보낸 것(sendBeacon · keepalive)이 워커를 기다리다 화면과 함께 사라지지 않게(OF-6). */
+const DIRECT_ROUTES = [{ condition: { urlPattern: { pathname: API_PREFIX + '*' } }, source: 'network' }]
 
 /** 요청을 어떻게 다루는가 — 'cache-first' | 'offline-fallback' | 'bypass'. */
 function classifyRequest(req) {
@@ -55,6 +57,8 @@ function shellAssets(html) {
 // 설치 — 껍데기와 그것이 부르는 정적 파일을 받아 둔다. 껍데기는 쿠키 없이 받는다(누구의 것도 아니다 · 서버도 빌드 때 그린 정적 화면).
 // 껍데기를 캐시할 수 없으면(요청 때 그린 화면이 됐다 — private · no-store) 설치를 실패시킨다: 로그인 정보가 든 화면을 남기지 않는다.
 self.addEventListener('install', (event) => {
+  // 없는 브라우저 · 받지 않는 브라우저는 전처럼 워커를 거친다(설치를 막지 않는다)
+  if (typeof event.addRoutes === 'function') event.waitUntil(Promise.resolve(event.addRoutes(DIRECT_ROUTES)).catch(() => undefined))
   event.waitUntil(
     (async () => {
       const res = await fetch(OFFLINE_URL, { credentials: 'omit', cache: 'reload' })

@@ -6,14 +6,15 @@
  *
  * - `/_next/static/*` — 먼저 캐시(`cache-first`). 이름에 해시가 있어 같은 주소는 같은 내용이다.
  * - 페이지 이동 — 네트워크만, 닿지 않으면 캐시해 둔 `/offline` 껍데기(`offline-fallback`).
- * - 그 밖(API · RSC · 이미지 · 다른 출처 · GET 이 아닌 것 · 범위 요청) — 손대지 않는다(`bypass` — 워커 없이 곧바로 네트워크로).
+ * - 그 밖(API · RSC · 이미지 · 다른 출처 · GET 이 아닌 것 · 범위 요청) — 손대지 않는다(`bypass` — 응답은 네트워크의 것 그대로).
+ *   API 는 워커에게 묻지도 않는다(`DIRECT_ROUTES`).
  *
  * **로그인한 화면(HTML) · API 응답은 캐시하지 않는다** — 공용 컴퓨터에서 남의 화면이 남는다. 캐시에 넣는 것은 정적 파일과 껍데기뿐이고,
  * 넣기 전에 응답도 다시 본다(`isCacheableResponse`).
  */
 
 /** 워커의 판 — 캐시 이름에 붙는다. 껍데기 · 규칙을 바꾸면 올린다(앱 배포만으로는 워커가 바뀌지 않는다 — `public/sw.js` 머리). */
-export const SW_VERSION = 'v4'
+export const SW_VERSION = 'v5'
 /** 이 워커의 캐시 이름의 머리 — 넘겨받을 때 이 머리의 옛 판만 지운다. */
 export const CACHE_PREFIX = 'nc-'
 export const STATIC_CACHE = `${CACHE_PREFIX}static-${SW_VERSION}`
@@ -24,6 +25,12 @@ export const STATIC_CACHE_LIMIT = 400
 export const OFFLINE_URL = '/offline'
 export const STATIC_PREFIX = '/_next/static/'
 export const API_PREFIX = '/api/'
+/**
+ * 워커를 거치지 않는 길(OF-6) — 설치 때 브라우저에 알린다(Static Routing API · `addRoutes` — 없는 브라우저는 전처럼 워커를 거친다). `bypass` 만으로는
+ * 모자라다: 워커가 맡은 화면의 요청은 먼저 워커에게 물으러 가는데, 화면을 떠나며 보낸 것(`sendBeacon` · `keepalive`)은 답을 기다리다 화면과 함께
+ * 사라진다(재 보니 다른 사이트로 떠날 때 열에 일곱).
+ */
+export const DIRECT_ROUTES = [{ condition: { urlPattern: { pathname: `${API_PREFIX}*` } }, source: 'network' }] as const
 
 export type RequestKind = 'cache-first' | 'offline-fallback' | 'bypass'
 
