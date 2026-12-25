@@ -21,6 +21,7 @@ import type { PropertySummary } from '@/lib/database/property'
 import type { FilterLeaf } from '@/lib/database/filter'
 import { isFilterableType } from '@/lib/database/filter'
 import { describeRule, type RuleColumn } from '@/lib/database/filter-draft'
+import { readNumberFormat } from '@/lib/database/number-format'
 import * as api from './table-api'
 import * as automationApi from './table-api-automation'
 import { AutomationEditor } from './automation-editor'
@@ -30,7 +31,12 @@ type Badge = { readonly enabled: number; readonly attention: number }
 
 /** 그 표의 스키마에서 — 숨긴 속성도(정본 화면 ⓑ). 조건 칩은 보기의 필터와 같은 말로 쓴다. */
 const columnsOf = (properties: readonly PropertySummary[]): RuleColumn[] =>
-  properties.flatMap((p) => (isFilterableType(p.type) ? [{ propertyId: p.id, name: p.name, type: p.type, options: p.options ?? [] }] : []))
+  properties.flatMap((p) =>
+    isFilterableType(p.type)
+      ? // 숫자 조건의 값은 그 속성의 표시 형식으로(DF-2)
+        [{ propertyId: p.id, name: p.name, type: p.type, options: p.options ?? [], ...(p.type === 'number' ? { numberFormat: readNumberFormat(p.config) } : {}) }]
+      : [],
+  )
 
 const namesOf = (columns: readonly RuleColumn[], catalog: readonly OperatorCatalogEntry[]): TriggerNames => ({
   property: (id) => columns.find((c) => c.propertyId === id)?.name ?? null,

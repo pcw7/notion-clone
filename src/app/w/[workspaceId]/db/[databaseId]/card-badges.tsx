@@ -24,6 +24,7 @@ import type { ViewColumn } from '@/lib/database/view'
 import { isAutoMetaType, isEmptyValue, readRelationValue } from '@/lib/database/property-types'
 import { cellText, readCell } from '@/lib/database/cell-format'
 import { formatNumber } from '@/lib/database/number-format'
+import { roundForFormat } from '@/lib/database/derived-format'
 import { formatUniqueId } from '@/lib/database/unique-id-format'
 import { badgeShown } from '@/lib/database/card-badge-shown'
 import { showsRollupBadge, type RollupPage } from '@/lib/database/rollup-functions'
@@ -98,7 +99,7 @@ export function CardBadges({
           if (!showsRollupBadge(info, cell)) return null
           return (
             <span key={column.propertyId} title={column.name} data-testid={testId} className="max-w-full text-xs text-neutral-600 dark:text-neutral-300">
-              <RollupDisplay cell={cell} info={info} />
+              <RollupDisplay cell={cell} info={info} look={column} />
             </span>
           )
         }
@@ -113,7 +114,15 @@ export function CardBadges({
               data-testid={testId}
               className="max-w-full truncate text-xs text-neutral-600 dark:text-neutral-300"
             >
-              {cell.type === 'checkbox' ? `☑ ${column.name}` : cellText(cell)}
+              {cell.type === 'checkbox' ? (
+                `☑ ${column.name}`
+              ) : cell.type === 'number' && cell.number !== null ? (
+                formatNumber(roundForFormat(cell.number, column.numberFormat), column.numberFormat)
+              ) : cell.type === 'date' && cell.date !== null && hasPickedLook(column) ? (
+                <DateTextLazy value={cell.date} look={column} />
+              ) : (
+                cellText(cell)
+              )}
             </span>
           )
         }

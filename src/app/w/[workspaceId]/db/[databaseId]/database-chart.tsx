@@ -16,12 +16,15 @@
 import { useMemo } from 'react'
 
 import type { ChartKind, ChartLook } from '@/lib/database/chart'
+import type { NumberFormat } from '@/lib/database/number-format'
 import { CALCULATION_LABEL, formatCalculation } from '@/lib/database/calculations'
 import {
   accumulate,
   arcPath,
   axisNameLayout,
   chartData,
+  chartNumber,
+  gutterFor,
   chartSummaryLabel,
   cumulativeAllowed,
   donutLabelVisible,
@@ -45,7 +48,6 @@ import { useLiveServerRefresh } from './use-table-changes'
 
 const W = 640
 const TEXT = 'text-neutral-500 dark:text-neutral-400'
-const tickText = (v: number) => v.toLocaleString('ko-KR', { maximumFractionDigits: 2 })
 
 export function DatabaseChart({
   workspaceId,
@@ -77,7 +79,8 @@ export function DatabaseChart({
   // 쌓기(CH-5) — 세로 · 가로 막대만 읽는다(저장값은 두고 종류를 되돌리면 다시 쌓인다)
   const stack = useMemo(() => (kind === 'column' || kind === 'bar' ? stackedData(summary) : null), [kind, summary])
   const drawCumulative = cumulative && cumulativeAllowed(kind, summary.calculation?.function ?? null, groupSort, stack !== null)
-  const data = useMemo(() => (drawCumulative ? accumulate(chart.data) : chart.data), [chart.data, drawCumulative])
+  const format = summary.valueFormat
+  const data = useMemo(() => (drawCumulative ? accumulate(chart.data, format) : chart.data), [chart.data, drawCumulative, format])
 
   return (
     <div data-testid="db-chart" data-kind={kind} className="flex flex-col gap-2">
@@ -89,17 +92,17 @@ export function DatabaseChart({
       {kind === 'number' ? (
         <NumberTile summary={summary} />
       ) : stack !== null && !chart.empty ? (
-        <Stacked stack={stack} horizontal={kind === 'bar'} labels={dataLabels} look={look} />
+        <Stacked stack={stack} horizontal={kind === 'bar'} labels={dataLabels} look={look} format={format} />
       ) : chart.empty ? (
         <p data-testid="db-chart-empty" className="px-2 py-8 text-center text-sm text-neutral-500">
           데이터가 없습니다
         </p>
       ) : kind === 'donut' ? (
-        <Donut data={data} labels={dataLabels} legend={look.legend} />
+        <Donut data={data} labels={dataLabels} legend={look.legend} format={format} />
       ) : kind === 'bar' ? (
-        <HBars data={data} integer={chart.integer} labels={dataLabels} look={look} />
+        <HBars data={data} integer={chart.integer} labels={dataLabels} look={look} format={format} />
       ) : (
-        <VChart data={data} integer={chart.integer} line={kind === 'line'} labels={dataLabels} look={look} />
+        <VChart data={data} integer={chart.integer} line={kind === 'line'} labels={dataLabels} look={look} format={format} />
       )}
     </div>
   )
@@ -114,7 +117,7 @@ function NumberTile({ summary }: { summary: SummaryInput }) {
   return (
     <div className="flex flex-col items-center gap-1 px-2 py-10">
       <span data-testid="chart-number" data-value={numeric ?? undefined} className="text-6xl font-semibold tabular-nums">
-        {total === undefined ? '—' : formatCalculation(total)}
+        {total === undefined ? '—' : formatCalculation(total, summary.valueFormat)}
       </span>
       <span data-testid="chart-number-caption" className={`text-sm ${TEXT}`}>
         {caption}
@@ -158,13 +161,14 @@ function TickLine({ tick, gridLines, x1, x2, y1, y2 }: { tick: number; gridLines
 }
 
 /** 세로 막대 · 선 — 같은 축을 쓴다. */
-function VChart({ data, integer, line, labels, look }: { data: readonly ChartDatum[]; integer: boolean; line: boolean; labels: boolean; look: ChartLook }) {
+function VChart({ data, integer, line, labels, look, format }: { data: readonly ChartDatum[]; integer: boolean; line: boolean; labels: boolean; look: ChartLook; format?: NumberFormat }) {
   const rotate = data.length > 8
-  const { margins: m, height: H, spots } = axisNameLayout(false, look.x_axis_name, look.y_axis_name, { l: 56, r: 16, t: 16, b: rotate ? 72 : 44 }, W, () => 320)
   const scale = niceScale(
     data.map((d) => d.value),
     integer,
   )
+  const left = gutterFor(scale.ticks.map((t) => chartNumber(t, format)), 56, format)
+  const { margins: m, height: H, spots } = axisNameLayout(false, look.x_axis_name, look.y_axis_name, { l: left, r: 16, t: 16, b: rotate ? 72 : 44 }, W, () => 320)
   const y = scaleLinear(scale, H - m.b, m.t)
   const band = (W - m.l - m.r) / data.length
   const cx = (i: number) => m.l + band * (i + 0.5)
@@ -183,7 +187,7 @@ function VChart({ data, integer, line, labels, look }: { data: readonly ChartDat
         <g key={t}>
           <TickLine tick={t} gridLines={look.grid_lines} x1={m.l} x2={W - m.r} y1={y(t)} y2={y(t)} />
           <text x={m.l - 6} y={y(t)} textAnchor="end" dominantBaseline="middle" fontSize={11} fill="currentColor">
-            {tickText(t)}
+            {chartNumber(t, format)}
           </text>
         </g>
       ))}
@@ -265,9 +269,10 @@ function VChart({ data, integer, line, labels, look }: { data: readonly ChartDat
 }
 
 /** 가로 막대. */
-function HBars({ data, integer, labels, look }: { data: readonly ChartDatum[]; integer: boolean; labels: boolean; look: ChartLook }) {
+function HBars({ data, integer, labels, look, format }: { data: readonly ChartDatum[]; integer: boolean; labels: boolean; look: ChartLook; format?: NumberFormat }) {
   const row = 30
-  const { margins: m, height: H, spots } = axisNameLayout(true, look.x_axis_name, look.y_axis_name, { l: 128, r: 24, t: 8, b: 28 }, W, (mm) => mm.t + mm.b + data.length * row)
+  const right = labels ? gutterFor(data.map((d) => d.text), 24, format) : format === undefined ? 24 : 40
+  const { margins: m, height: H, spots } = axisNameLayout(true, look.x_axis_name, look.y_axis_name, { l: 128, r: right, t: 8, b: 28 }, W, (mm) => mm.t + mm.b + data.length * row)
   const scale = niceScale(
     data.map((d) => d.value),
     integer,
@@ -281,7 +286,7 @@ function HBars({ data, integer, labels, look }: { data: readonly ChartDatum[]; i
         <g key={t}>
           <TickLine tick={t} gridLines={look.grid_lines} x1={x(t)} x2={x(t)} y1={m.t} y2={H - m.b} />
           <text x={x(t)} y={H - m.b + 16} textAnchor="middle" fontSize={11} fill="currentColor">
-            {tickText(t)}
+            {chartNumber(t, format)}
           </text>
         </g>
       ))}
@@ -328,7 +333,7 @@ function HBars({ data, integer, labels, look }: { data: readonly ChartDatum[]; i
 }
 
 /** 도넛 — 양수인 값만 조각이 된다(0 은 호가 없다). 조각 이름 · 값은 옆의 범례에도 모두 적는다. */
-function Donut({ data, labels, legend }: { data: readonly ChartDatum[]; labels: boolean; legend: boolean }) {
+function Donut({ data, labels, legend, format }: { data: readonly ChartDatum[]; labels: boolean; legend: boolean; format?: NumberFormat }) {
   const size = 240
   const c = size / 2
   const slices = donutSlices(data.map((d) => d.value))
@@ -382,7 +387,7 @@ function Donut({ data, labels, legend }: { data: readonly ChartDatum[]; labels: 
               )
             })}
         <text x={c} y={c} textAnchor="middle" dominantBaseline="middle" fontSize={18} fill="currentColor" className={TEXT}>
-          {total.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}
+          {chartNumber(total, format)}
         </text>
       </svg>
       {legend && (
@@ -403,7 +408,7 @@ function Donut({ data, labels, legend }: { data: readonly ChartDatum[]; labels: 
 const spanTitle = (bar: StackBar, label: string, text: string) => `${bar.label} · ${label} · ${text}`
 
 /** 쌓은 막대(CH-5) — 세로 · 가로. 조각은 하위 그룹 차례로 · 막대 꼭대기의 라벨은 조각의 합(합할 수 있는 계산일 때만). */
-function Stacked({ stack, horizontal, labels, look }: { stack: StackedData; horizontal: boolean; labels: boolean; look: ChartLook }) {
+function Stacked({ stack, horizontal, labels, look, format }: { stack: StackedData; horizontal: boolean; labels: boolean; look: ChartLook; format?: NumberFormat }) {
   const { bars } = stack
   const spans = bars.map((b) => stackSpans(b.segments))
   const extents = spans.flatMap((sp) => [Math.max(0, ...sp.map((x) => x.to)), Math.min(0, ...sp.map((x) => x.from))])
@@ -418,7 +423,9 @@ function Stacked({ stack, horizontal, labels, look }: { stack: StackedData; hori
     horizontal,
     look.x_axis_name,
     look.y_axis_name,
-    horizontal ? { l: 128, r: 40, t: 8, b: 28 } : { l: 56, r: 16, t: 20, b: rotate ? 72 : 44 },
+    horizontal
+      ? { l: 128, r: gutterFor(bars.map((b) => b.totalText ?? ''), 40, format), t: 8, b: 28 }
+      : { l: gutterFor(scale.ticks.map((t) => chartNumber(t, format)), 56, format), r: 16, t: 20, b: rotate ? 72 : 44 },
     W,
     (mm) => (horizontal ? mm.t + mm.b + bars.length * row : 320),
   )
@@ -442,14 +449,14 @@ function Stacked({ stack, horizontal, labels, look }: { stack: StackedData; hori
               <>
                 <TickLine tick={t} gridLines={look.grid_lines} x1={v(t)} x2={v(t)} y1={m.t} y2={H - m.b} />
                 <text x={v(t)} y={H - m.b + 16} textAnchor="middle" fontSize={11} fill="currentColor">
-                  {tickText(t)}
+                  {chartNumber(t, format)}
                 </text>
               </>
             ) : (
               <>
                 <TickLine tick={t} gridLines={look.grid_lines} x1={m.l} x2={W - m.r} y1={v(t)} y2={v(t)} />
                 <text x={m.l - 6} y={v(t)} textAnchor="end" dominantBaseline="middle" fontSize={11} fill="currentColor">
-                  {tickText(t)}
+                  {chartNumber(t, format)}
                 </text>
               </>
             )}

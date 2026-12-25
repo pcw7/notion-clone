@@ -233,6 +233,10 @@ export function filterColumnOf(column: ViewColumn): FilterableColumn | null {
     options: [],
     calculation: null,
     type,
+    // 표시 형식(DF-2) — 필터 칩 · 값 입력칸이 칸과 같은 모양으로 적는다
+    ...(column.numberFormat === undefined ? {} : { numberFormat: column.numberFormat }),
+    ...(column.dateFormat === undefined ? {} : { dateFormat: column.dateFormat }),
+    ...(column.timeFormat === undefined ? {} : { timeFormat: column.timeFormat }),
   }
 }
 

@@ -45,6 +45,7 @@ import { createGroupLanes, createGroupSyncs, GroupLanesContext, GroupSyncContext
 import { createRowSelectionStore } from '@/lib/database/row-selection'
 import { RowBulkHost, RowSelectionContext } from './row-selection-host'
 import { useViewerToday } from './use-viewer-today'
+import { useViewerTodayValue } from './viewer-today-value'
 
 type TableProps = ComponentProps<typeof TableWithChrome>
 type GalleryProps = ComponentProps<typeof DatabaseGallery>
@@ -77,6 +78,8 @@ export function GroupedRows({
   const [selectionStore] = useState(createRowSelectionStore)
   // 상대 날짜 그룹(B-3) — 서버의 오늘이 이 기기의 오늘과 다르면 쿠키를 맞추고 한 번 새로 받는다
   useViewerToday(property.today)
+  // 상대 형식의 날짜 머리(DF-2)
+  const labelToday = useViewerTodayValue(property.dateFormat === 'relative')
   const groupsRef = useRef(groups)
   useEffect(() => {
     groupsRef.current = groups
@@ -161,7 +164,7 @@ export function GroupedRows({
         // 머리(개수 · 계산)는 델타가 준 것이 있으면 그것(㉔)
         const group = headOf(shownGroup)
         const fill = fillKeyOf(group, property)
-        const label = groupLabel(property.type, property.name, group, property)
+        const label = groupLabel(property.type, property.name, group, { ...property, labelToday })
         const folded = collapsed.has(group.key)
         return (
           <section

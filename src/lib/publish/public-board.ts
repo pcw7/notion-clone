@@ -9,6 +9,7 @@
  */
 
 import { groupLabel } from '../database/board-drag.ts'
+import type { DateFormat } from '../database/date-look.ts'
 import { orderBuckets, type DataBucket } from '../database/group-bucket.ts'
 import type { NumberFormat } from '../database/number-format.ts'
 
@@ -67,8 +68,8 @@ export function boardKeyOf(spec: Pick<BoardSpec, 'type' | 'options'>, cell: unkn
 export function bucketHeadsOf(
   propertyType: 'date' | 'number' | 'rich_text',
   propertyName: string,
-  /** `numberFormat`(NF-1) 은 숫자 구간의 이름에만 건다. */
-  bucket: DataBucket & { readonly numberFormat?: NumberFormat },
+  /** `numberFormat`(NF-1) 은 숫자 구간의 이름에만 · `dateFormat`(DF-2 — 뷰의 것)은 일 단위의 날짜 이름에만 건다. */
+  bucket: DataBucket & { readonly numberFormat?: NumberFormat; readonly dateFormat?: DateFormat },
   keys: Iterable<string>,
 ): BoardHead[] {
   const head = (key: string): BoardHead => ({ key, name: groupLabel(propertyType, propertyName, { key, option: null }, bucket), color: null })

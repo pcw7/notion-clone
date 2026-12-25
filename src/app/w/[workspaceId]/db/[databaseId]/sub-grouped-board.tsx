@@ -22,6 +22,7 @@ import { BoardLanesContext, createGroupLanes, type BoardLane } from './group-lan
 import { OpenToolsButton } from './group-tools'
 import { useLiveServerRefresh } from './use-table-changes'
 import { useViewerToday } from './use-viewer-today'
+import { useViewerTodayValue } from './viewer-today-value'
 
 type BoardProps = ComponentProps<typeof DatabaseBoard>
 
@@ -50,6 +51,8 @@ export function SubGroupedBoard({
   useLiveServerRefresh(board.workspaceId, board.dataSourceId, false, board.renderedAt)
   // 상대 날짜(B-3)로 묶은 축이 있으면 서버의 오늘이 이 기기의 오늘과 다를 때 한 번 새로 받는다
   useViewerToday(subProperty.today ?? board.property.today)
+  // 상대 형식의 날짜 가로줄(DF-2)
+  const labelToday = useViewerTodayValue(subProperty.dateFormat === 'relative')
 
   // 가로줄들이 서로를 찾는 자리(B-4d) — 가로줄 사이로 끈 카드를 받는 가로줄이 자리를 센다
   const [boardLanes] = useState(() => createGroupLanes<BoardLane>())
@@ -79,7 +82,7 @@ export function SubGroupedBoard({
     <div data-testid="db-sub-grouped" className="flex flex-col gap-5">
       {shown.map((lane) => {
         const fill = fillKeyOf(lane, subProperty)
-        const label = groupLabel(subProperty.type, subProperty.name, lane, subProperty)
+        const label = groupLabel(subProperty.type, subProperty.name, lane, { ...subProperty, labelToday })
         const folded = collapsed.has(lane.key)
         return (
           <section key={lane.key} data-testid="db-lane" data-lane-key={lane.key} data-collapsed={folded || undefined} aria-label={label} className="flex flex-col gap-2">

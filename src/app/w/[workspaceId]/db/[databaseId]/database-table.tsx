@@ -209,7 +209,8 @@ import { autofillTitle, canAutofillType } from '@/lib/ai/autofill-config'
 import { useRowReminders } from './use-row-reminders'
 import { PercentHint, percentInputProps } from './percent-hint'
 import type { NumberFormat } from '@/lib/database/number-format'
-import { dateLookSignature, hasDateLook, withDateLooks, type DateLook } from '@/lib/database/date-look'
+import { dateLookSignature, withDateLooks, type DateLook } from '@/lib/database/date-look'
+import { numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
 import type { DateReminderJson } from '@/lib/database/reminder'
 
 const keyOf = (at: CellPos): string => `${at.row}:${at.col}`
@@ -1646,16 +1647,19 @@ export function DatabaseTable(props: {
           },
         }
       : {}),
-    // 숫자 표시 형식(NF-1) — 숫자 속성에만. 속성의 것이라 모든 뷰에 걸린다. 바꾸면 서버 렌더를 다시 받는다(형식이 다시 마운트 기준에 있다)
-    ...(column.type === 'number'
-      ? {
-          numberFormat: column.numberFormat ?? ('number' as const),
-          onNumberFormat: async (format: NumberFormat) => afterStructure(await api.setNumberFormat(workspaceId, dataSourceId, column.propertyId, format)),
-        }
-      : {}),
-    // 날짜 표시 형식(DF-1) — 날짜 · 만든 · 고친 시각 열. 뷰의 것이라 줄바꿈처럼 로컬을 먼저 바꾼다. 서버 렌더도 다시 받는다(그룹 덩이의 다른 표 ·
-    // 다시 마운트 기준에는 없어 메뉴는 열린 채다)
-    ...(hasDateLook(column.type)
+    // 숫자 표시 형식(NF-1 · DF-2) — 결과가 수인 열(숫자 · 수식 · 롤업)에. 속성의 것이라 모든 뷰에 걸린다. 바꾸면 서버 렌더를 다시 받는다(형식이
+    // 다시 마운트 기준에 있다)
+    ...((): Record<string, unknown> => {
+      const choice = numberFormatChoice(column, rollups.columns[column.propertyId])
+      if (choice === null) return {}
+      return {
+        numberFormat: choice,
+        onNumberFormat: async (format: NumberFormat | null) => afterStructure(await api.setNumberFormat(workspaceId, dataSourceId, column.propertyId, format)),
+      }
+    })(),
+    // 날짜 표시 형식(DF-1) — 결과가 날짜인 열(DF-2 — 날짜 수식 · 롤업도). 뷰의 것이라 줄바꿈처럼 로컬을 먼저 바꾼다. 서버 렌더도 다시 받는다(그룹
+    // 덩이의 다른 표 · 다시 마운트 기준에는 없어 메뉴는 열린 채다)
+    ...(takesDateLook(column, rollups.columns[column.propertyId])
       ? {
           dateLook: { dateFormat: column.dateFormat, timeFormat: column.timeFormat },
           onDateLook: (look: DateLook) =>
@@ -1736,6 +1740,7 @@ export function DatabaseTable(props: {
               plan={formulaPlan}
               selfId={column.propertyId}
               initial={column.formula.expression}
+              look={column}
               previewCells={rows[0]?.properties ?? null}
               onSave={async (expression) => afterStructure(await api.updateFormula(workspaceId, dataSourceId, column.propertyId, expression))}
               onDone={close}
@@ -3153,9 +3158,9 @@ export function DatabaseTable(props: {
                     ) : cell.kind === 'verification' ? (
                       <VerificationDisplay cell={cell.value} names={peopleNames} />
                     ) : cell.kind === 'formula' ? (
-                      <FormulaDisplay value={cell.value} error={cell.error} />
+                      <FormulaDisplay value={cell.value} error={cell.error} look={column} />
                     ) : (
-                      <RollupDisplay cell={cell.value} info={rollups.columns[column.propertyId]} />
+                      <RollupDisplay cell={cell.value} info={rollups.columns[column.propertyId]} look={column} />
                     )
                   // AI 자동 채우기(AF-1 · 선택 · 다중 선택 · 숫자 · 날짜는 AF-3) — "AI 로 채움" 표(✦) · 설정이 있으면 고칠 수 있는 사람에게 "AI 로
                   // 채우기" 단추(마우스를 올리면). 그 타입의 셀 칸만 — 다른 칸은 그대로

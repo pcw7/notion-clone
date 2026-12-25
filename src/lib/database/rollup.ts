@@ -57,6 +57,7 @@ import {
 import { readOptionsOf } from './options.ts'
 import { canViewDataSource } from './relation.ts'
 import { readCell } from './cell-format.ts'
+import { isNumberFormat } from './number-format.ts'
 import { isOptionType, readRelationConfig, type CellValue } from './property-types.ts'
 import {
   DEFAULT_ROLLUP_FUNCTION,
@@ -269,7 +270,8 @@ export async function updateRollupPropertyIn(
   await tx.query(`UPDATE property SET config = $3::jsonb, updated_at = now() WHERE id = $1 AND data_source_id = $2`, [
     propertyId,
     dataSourceId,
-    JSON.stringify(next),
+    // 표시 형식(DF-2 · `config.format`) 처럼 여기서 고치지 않는 키는 남긴다
+    JSON.stringify({ ...(row.config as Record<string, unknown> | null), ...next }),
   ])
   await bumpSchema(tx, dataSourceId, schemaChange(ctx, 'updated', propertyId))
   return { ok: true, value: await readSchema(tx, dataSourceId) } as const
@@ -345,8 +347,8 @@ export async function computeRollupsIn(
     if (config !== null) targetTableOf.set(r.id, config.target_data_source_id)
   }
 
-  const targets = await tx.query<{ id: string; data_source_id: string; type: string }>(
-    `SELECT id, data_source_id, type FROM property WHERE id = ANY($1::text[]) AND deleted_at IS NULL`,
+  const targets = await tx.query<{ id: string; data_source_id: string; type: string; format: string | null }>(
+    `SELECT id, data_source_id, type, config ->> 'format' AS format FROM property WHERE id = ANY($1::text[]) AND deleted_at IS NULL`,
     [targetIds],
   )
   const targetOf = new Map(targets.map((t) => [t.id, t] as const))
@@ -375,9 +377,12 @@ export async function computeRollupsIn(
       columns[propertyId] = { state: 'target_missing' }
       continue
     }
+    // 물려줄 형식(DF-2) — 옵션처럼 그 표를 볼 수 있을 때만
+    const inherited = target.type === 'number' && visibleTables.has(table) && isNumberFormat(target.format) ? target.format : undefined
     live.push({
       id: propertyId,
       table,
+      ...(inherited === undefined ? {} : { targetFormat: inherited }),
       function: effectiveRollupFunction(config.function, target.type),
       relationPropertyId: config.relation_property_id,
       targetPropertyId: config.target_property_id,
@@ -404,6 +409,7 @@ export async function computeRollupsIn(
       targetPropertyId: c.targetPropertyId,
       targetType: c.targetType,
       targetOptions: isOptionType(c.targetType) && visibleTables.has(c.table) ? options : [],
+      ...(c.targetFormat === undefined ? {} : { targetFormat: c.targetFormat }),
     }
   }
 

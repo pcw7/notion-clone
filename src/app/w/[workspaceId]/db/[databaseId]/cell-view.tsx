@@ -9,6 +9,7 @@ import { useViewerTimeZoneAfterMount } from '@/lib/settings/viewer-locale-client
 import { cellText, formatAutoMetaTime } from '@/lib/database/cell-format'
 import { formatNumber, type NumberFormat } from '@/lib/database/number-format'
 import { hasPickedLook, type DateLook } from '@/lib/database/date-look'
+import { rollupNumberFormat, roundForFormat } from '@/lib/database/derived-format'
 import { AutoTimeTextLazy, DateTextLazy } from './editors-lazy'
 import type { RowJson } from '@/lib/database/http'
 import { withViaApi } from '@/lib/api/via-api'
@@ -427,7 +428,10 @@ export function VerificationDisplay({ cell, names = {} }: { cell: VerificationCe
   )
 }
 
-export function FormulaDisplay({ value, error }: { value: FormulaValue | undefined; error: string | null }) {
+/** 수식 · 롤업의 칸이 읽는 열의 표시 형식(DF-2) — `ViewColumn` 이 그대로 든다. */
+export type DerivedLook = DateLook & { readonly numberFormat?: NumberFormat }
+
+export function FormulaDisplay({ value, error, look }: { value: FormulaValue | undefined; error: string | null; look?: DerivedLook }) {
   if (error !== null) {
     return (
       <span data-testid="db-formula-error" title={error} className={NOTE}>
@@ -439,7 +443,13 @@ export function FormulaDisplay({ value, error }: { value: FormulaValue | undefin
   if (cell === null) return null
   return (
     <span data-testid="db-formula" className="block min-w-0 flex-1">
-      <CellDisplay value={cell} options={[]} />
+      <CellDisplay
+        // 계산한 수는 화면에 보이던 자리로 줄인 뒤 형식을 건다(DF-2)
+        value={cell.type === 'number' && cell.number !== null ? { type: 'number', number: roundForFormat(cell.number, look?.numberFormat) } : cell}
+        options={[]}
+        numberFormat={look?.numberFormat}
+        dateLook={look}
+      />
     </span>
   )
 }
@@ -457,7 +467,7 @@ export function FormulaDisplay({ value, error }: { value: FormulaValue | undefin
  *   너무 많다        한 칸의 연결이 상한을 넘었다 — 앞의 것만 더한 틀린 합 대신 그렇다고 말한다
  *   볼 수 없는 항목  집계에서 뺀 연결의 수(정본: "N개 항목 접근 불가"). 값이 아니라 **개수만** 말한다
  */
-export function RollupDisplay({ cell, info }: { cell: RollupCell | undefined; info: RollupColumnInfo | undefined }) {
+export function RollupDisplay({ cell, info, look }: { cell: RollupCell | undefined; info: RollupColumnInfo | undefined; look?: DerivedLook }) {
   if (info !== undefined && info.state !== 'ok') {
     return (
       <span
@@ -479,6 +489,8 @@ export function RollupDisplay({ cell, info }: { cell: RollupCell | undefined; in
   }
 
   const { result } = cell
+  // 표시 형식(DF-2) — 결과가 수일 때만(개수 · 비율 · 일수는 전과 같은 글)
+  const format = rollupNumberFormat(look?.numberFormat, info)
   const hidden =
     cell.hidden > 0 ? (
       <span data-testid="db-rollup-hidden" className={NOTE}>
@@ -497,7 +509,7 @@ export function RollupDisplay({ cell, info }: { cell: RollupCell | undefined; in
             data-testid="db-rollup-chip"
             className="max-w-[10rem] flex-none truncate rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200"
           >
-            <CellDisplay value={value} options={info?.state === 'ok' ? info.targetOptions : []} />
+            <CellDisplay value={value} options={info?.state === 'ok' ? info.targetOptions : []} numberFormat={format} dateLook={look} />
           </span>
         ))}
         {beyond > 0 && (
@@ -514,7 +526,7 @@ export function RollupDisplay({ cell, info }: { cell: RollupCell | undefined; in
     result.kind === 'number'
       ? result.number === null
         ? ''
-        : String(result.number)
+        : formatNumber(roundForFormat(result.number, format), format)
       : result.kind === 'percent'
         ? result.percent === null
           ? ''
@@ -527,6 +539,9 @@ export function RollupDisplay({ cell, info }: { cell: RollupCell | undefined; in
             ? ''
             : cellText({ type: 'date', date: { start: result.date } })
 
+  // 날짜 결과(가장 이른 · 늦은 날짜)는 뷰가 고른 날짜 형식으로(DF-2) — 고르지 않았으면 위의 글 그대로
+  const picked = result.kind === 'date' && result.date !== null && hasPickedLook(look) ? { value: { start: result.date }, look } : null
+
   if (text === '' && hidden === null) return null
   return (
     <span className="flex min-w-0 items-center gap-1 overflow-hidden" data-testid="db-rollup">
@@ -535,7 +550,7 @@ export function RollupDisplay({ cell, info }: { cell: RollupCell | undefined; in
           data-testid="db-rollup-value"
           className={`min-w-0 truncate ${result.kind === 'date' ? '' : 'tabular-nums'}`}
         >
-          {text}
+          {picked === null ? text : <DateTextLazy value={picked.value} look={picked.look} />}
         </span>
       )}
       {hidden}

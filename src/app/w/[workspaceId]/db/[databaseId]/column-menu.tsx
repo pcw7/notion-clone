@@ -48,6 +48,7 @@ import type { PropertyDependents } from '@/lib/database/property-dependents'
 import { AnchoredLayer } from '../../anchored-layer'
 import { nextMenuIndex } from '@/lib/ui/menu-nav'
 import type { NumberFormat } from '@/lib/database/number-format'
+import type { NumberFormatChoice } from '@/lib/database/derived-format'
 import type { DateLook } from '@/lib/database/date-look'
 import { DateFormatPickerLazy, NumberFormatPickerLazy } from './editors-lazy'
 
@@ -141,8 +142,8 @@ export function ColumnMenu({
   /** 자동 채우기가 켜져 있는가 — 항목 끝의 ✦. */
   autofillOn?: boolean
   /** 숫자 속성의 지금 표시 형식(NF-1). 없으면(숫자가 아니다) "숫자 형식" 이 서지 않는다. */
-  numberFormat?: NumberFormat
-  onNumberFormat?: (format: NumberFormat) => Promise<string | null>
+  numberFormat?: NumberFormatChoice
+  onNumberFormat?: (format: NumberFormat | null) => Promise<string | null>
   /** 날짜 · 만든 · 고친 시각 열의 지금 표시 형식(DF-1). 없으면(그 타입이 아니다) "날짜 형식" 이 서지 않는다. 뷰의 설정이라 줄바꿈과 같은 권한이다. */
   dateLook?: DateLook
   onDateLook?: (look: DateLook) => Promise<string | null>
@@ -532,9 +533,9 @@ export function ColumnMenu({
           )}
           {step === 'number-format' && numberFormat !== undefined && onNumberFormat !== undefined && (
             <NumberFormatPickerLazy
-              value={numberFormat}
+              choice={numberFormat}
               busy={busy}
-              onPick={(format) => (format === numberFormat ? close() : void run(() => onNumberFormat(format)))}
+              onPick={(format) => (format === numberFormat.value ? close() : void run(() => onNumberFormat(format)))}
             />
           )}
           {step === 'date-format' && dateLook !== undefined && <DateFormatPickerLazy value={dateLook} busy={busy} onPick={(look) => void pickDateLook(look)} />}

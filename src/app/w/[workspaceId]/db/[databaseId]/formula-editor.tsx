@@ -20,7 +20,11 @@
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
+import type { DerivedLook } from './cell-view'
 import { cellText } from '@/lib/database/cell-format'
+import { formatNumber } from '@/lib/database/number-format'
+import { formatDateAs, hasPickedLook } from '@/lib/database/date-format'
+import { roundForFormat } from '@/lib/database/derived-format'
 import { checkFormulaDraft, formulaCell, type FormulaDraftCheck, type FormulaPlan } from '@/lib/database/formula-plan'
 import { formulaTypeOfCell } from '@/lib/database/formula-schema'
 import { TYPE_LABEL } from '@/lib/database/property-type-label'
@@ -35,12 +39,18 @@ const FIELD =
   'rounded border border-neutral-300 bg-transparent px-2 py-1 text-neutral-900 outline-none focus:border-neutral-500 dark:border-neutral-700 dark:text-neutral-100'
 const CHIP = 'rounded border border-neutral-200 px-1.5 py-0.5 font-mono text-[11px] hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800'
 
-/** 미리보기의 글자 — 빈 값은 "빈 값"(0 이 아니다) · 참거짓은 말로. 나머지는 칸과 같은 모양(`cellText`). */
-export function previewText(value: FormulaValue | undefined): string {
+/**
+ * 미리보기의 글자 — 빈 값은 "빈 값"(0 이 아니다) · 참거짓은 말로. 나머지는 칸과 같은 모양(`cellText`) — 고치는 속성의 표시 형식(DF-2)이
+ * 있으면 그 모양.
+ */
+export function previewText(value: FormulaValue | undefined, look: DerivedLook = {}): string {
   if (value === null || value === undefined) return '빈 값'
   if (value.type === 'boolean') return value.value ? '참' : '거짓'
   const cell = formulaCell(value)
-  return cell === null ? '빈 값' : cellText(cell)
+  if (cell === null) return '빈 값'
+  if (cell.type === 'number' && cell.number !== null) return formatNumber(roundForFormat(cell.number, look.numberFormat), look.numberFormat)
+  if (cell.type === 'date' && cell.date !== null && hasPickedLook(look)) return formatDateAs(cell.date, { date: look.dateFormat, time: look.timeFormat })
+  return cellText(cell)
 }
 
 /** 목록 줄의 오른쪽 글 — 함수는 설명 한 줄에서 "이름(인자) — " 앞을 떼고(이름은 왼쪽에 있다), 속성은 타입 이름. */
@@ -57,7 +67,10 @@ export function FormulaEditor({
   check,
   selfId,
   autoFocus,
+  look,
 }: {
+  /** 고치는 수식의 표시 형식(DF-2) — 첫 행의 미리 보기. */
+  look?: DerivedLook
   plan: FormulaPlan
   value: string
   onChange: (next: string) => void
@@ -255,7 +268,7 @@ export function FormulaEditor({
       {check.kind === 'ok' && (
         <p role="status" data-testid="db-formula-check" className="text-xs text-neutral-500">
           결과: {RESULT_LABEL[check.resultType]}
-          {check.preview !== undefined && <span data-testid="db-formula-preview"> · 첫 행: {previewText(check.preview)}</span>}
+          {check.preview !== undefined && <span data-testid="db-formula-preview"> · 첫 행: {previewText(check.preview, look)}</span>}
         </p>
       )}
 
@@ -318,7 +331,9 @@ export function FormulaEditForm({
   previewCells,
   onSave,
   onDone,
+  look,
 }: {
+  look?: DerivedLook
   plan: FormulaPlan
   selfId: string
   initial: string
@@ -357,6 +372,7 @@ export function FormulaEditForm({
         }}
         check={check}
         selfId={selfId}
+        look={look}
         autoFocus
       />
       <div className="flex justify-end gap-1">

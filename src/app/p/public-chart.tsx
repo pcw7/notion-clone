@@ -15,6 +15,9 @@ import {
   accumulate,
   arcPath,
   axisNameLayout,
+  chartNumber,
+  chartValueFormat,
+  gutterFor,
   chartSummaryLabel,
   cumulativeAllowed,
   donutLabelVisible,
@@ -31,16 +34,18 @@ import {
 } from '@/lib/database/chart-geometry'
 import type { PublicChart } from '@/lib/publish/public-database'
 import { chartSeriesOf } from '@/lib/publish/public-chart'
+import type { NumberFormat } from '@/lib/database/number-format'
 
 const W = 640
 const LABEL_FONT = 11
-const tickText = (v: number) => v.toLocaleString('ko-KR', { maximumFractionDigits: 2 })
 const markTitle = (d: ChartDatum) => `${d.label} · ${d.text}`
 
 export function PublicChartView({ chart }: { chart: PublicChart }): ReactNode {
-  const series = chartSeriesOf(chart.groups, chart.calculation?.function ?? null)
+  // Y 값의 표시 형식(DF-2) — 앱의 차트와 같은 함수
+  const format = chartValueFormat(chart.calculation?.function ?? null, chart.calculation?.numberFormat)
+  const series = chartSeriesOf(chart.groups, chart.calculation?.function ?? null, format)
   const drawCumulative = chart.cumulative && cumulativeAllowed(chart.kind, chart.calculation?.function ?? null, chart.groupSort)
-  const data = drawCumulative ? accumulate(series.data) : series.data
+  const data = drawCumulative ? accumulate(series.data, format) : series.data
   return (
     <div className="pub-chart" data-testid="public-db-chart" data-kind={chart.kind}>
       {chart.kind === 'number' ? (
@@ -50,11 +55,11 @@ export function PublicChartView({ chart }: { chart: PublicChart }): ReactNode {
           데이터가 없습니다
         </p>
       ) : chart.kind === 'donut' ? (
-        <Donut data={data} labels={chart.dataLabels} legend={chart.look.legend} />
+        <Donut data={data} labels={chart.dataLabels} legend={chart.look.legend} format={format} />
       ) : chart.kind === 'bar' ? (
-        <HBars data={data} integer={series.integer} labels={chart.dataLabels} look={chart.look} />
+        <HBars data={data} integer={series.integer} labels={chart.dataLabels} look={chart.look} format={format} />
       ) : (
-        <VChart data={data} integer={series.integer} line={chart.kind === 'line'} labels={chart.dataLabels} look={chart.look} />
+        <VChart data={data} integer={series.integer} line={chart.kind === 'line'} labels={chart.dataLabels} look={chart.look} format={format} />
       )}
     </div>
   )
@@ -69,7 +74,7 @@ function NumberTile({ chart }: { chart: PublicChart }): ReactNode {
   return (
     <div className="pub-chart-number-tile">
       <span className="pub-chart-number" data-testid="public-chart-number" data-value={numeric ?? undefined}>
-        {total === null ? '—' : formatCalculation(total)}
+        {total === null ? '—' : formatCalculation(total, chartValueFormat(calc?.function ?? null, calc?.numberFormat))}
       </span>
       <span className="pub-chart-caption">{caption}</span>
     </div>
@@ -107,10 +112,11 @@ function TickLine({ tick, gridLines, x1, x2, y1, y2 }: { tick: number; gridLines
 }
 
 /** 세로 막대 · 선 — 같은 축을 쓴다. */
-function VChart({ data, integer, line, labels, look }: { data: readonly ChartDatum[]; integer: boolean; line: boolean; labels: boolean; look: ChartLook }): ReactNode {
+function VChart({ data, integer, line, labels, look, format }: { data: readonly ChartDatum[]; integer: boolean; line: boolean; labels: boolean; look: ChartLook; format?: NumberFormat }): ReactNode {
   const rotate = data.length > 8
-  const { margins: m, height: H, spots } = axisNameLayout(false, look.x_axis_name, look.y_axis_name, { l: 56, r: 16, t: 16, b: rotate ? 72 : 44 }, W, () => 320)
   const scale = niceScale(data.map((d) => d.value), integer)
+  const left = gutterFor(scale.ticks.map((t) => chartNumber(t, format)), 56, format)
+  const { margins: m, height: H, spots } = axisNameLayout(false, look.x_axis_name, look.y_axis_name, { l: left, r: 16, t: 16, b: rotate ? 72 : 44 }, W, () => 320)
   const y = scaleLinear(scale, H - m.b, m.t)
   const band = (W - m.l - m.r) / data.length
   const cx = (i: number) => m.l + band * (i + 0.5)
@@ -123,7 +129,7 @@ function VChart({ data, integer, line, labels, look }: { data: readonly ChartDat
         <g key={t}>
           <TickLine tick={t} gridLines={look.grid_lines} x1={m.l} x2={W - m.r} y1={y(t)} y2={y(t)} />
           <text x={m.l - 6} y={y(t)} textAnchor="end" dominantBaseline="middle" fontSize={11} fill="currentColor">
-            {tickText(t)}
+            {chartNumber(t, format)}
           </text>
         </g>
       ))}
@@ -199,9 +205,10 @@ function VChart({ data, integer, line, labels, look }: { data: readonly ChartDat
 }
 
 /** 가로 막대. */
-function HBars({ data, integer, labels, look }: { data: readonly ChartDatum[]; integer: boolean; labels: boolean; look: ChartLook }): ReactNode {
+function HBars({ data, integer, labels, look, format }: { data: readonly ChartDatum[]; integer: boolean; labels: boolean; look: ChartLook; format?: NumberFormat }): ReactNode {
   const row = 30
-  const { margins: m, height: H, spots } = axisNameLayout(true, look.x_axis_name, look.y_axis_name, { l: 128, r: 24, t: 8, b: 28 }, W, (mm) => mm.t + mm.b + data.length * row)
+  const right = labels ? gutterFor(data.map((d) => d.text), 24, format) : format === undefined ? 24 : 40
+  const { margins: m, height: H, spots } = axisNameLayout(true, look.x_axis_name, look.y_axis_name, { l: 128, r: right, t: 8, b: 28 }, W, (mm) => mm.t + mm.b + data.length * row)
   const scale = niceScale(data.map((d) => d.value), integer)
   const x = scaleLinear(scale, m.l, W - m.r)
   const zero = x(0)
@@ -211,7 +218,7 @@ function HBars({ data, integer, labels, look }: { data: readonly ChartDatum[]; i
         <g key={t}>
           <TickLine tick={t} gridLines={look.grid_lines} x1={x(t)} x2={x(t)} y1={m.t} y2={H - m.b} />
           <text x={x(t)} y={H - m.b + 16} textAnchor="middle" fontSize={11} fill="currentColor">
-            {tickText(t)}
+            {chartNumber(t, format)}
           </text>
         </g>
       ))}
@@ -258,7 +265,7 @@ function HBars({ data, integer, labels, look }: { data: readonly ChartDatum[]; i
 }
 
 /** 도넛 — 양수인 값만 조각이 된다. 조각 이름 · 값은 옆의 범례에 모두 적는다. */
-function Donut({ data, labels, legend }: { data: readonly ChartDatum[]; labels: boolean; legend: boolean }): ReactNode {
+function Donut({ data, labels, legend, format }: { data: readonly ChartDatum[]; labels: boolean; legend: boolean; format?: NumberFormat }): ReactNode {
   const size = 240
   const c = size / 2
   const slices = donutSlices(data.map((d) => d.value))
@@ -311,7 +318,7 @@ function Donut({ data, labels, legend }: { data: readonly ChartDatum[]; labels: 
               )
             })}
         <text x={c} y={c} textAnchor="middle" dominantBaseline="middle" fontSize={18} fill="currentColor">
-          {total.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}
+          {chartNumber(total, format)}
         </text>
       </svg>
       {legend && (

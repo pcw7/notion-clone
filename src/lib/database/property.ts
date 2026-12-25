@@ -71,6 +71,7 @@ import {
   type StatusGroupKind,
 } from './property-types.ts'
 import { isNumberFormat } from './number-format.ts'
+import { storedResultKindIn } from './derived-shape.ts'
 import { readOptionsOf, toSelectOption } from './options.ts'
 import { addPropertyToViews } from './view.ts'
 import { fillUniqueIds } from './unique-id.ts'
@@ -661,8 +662,8 @@ export type UpdatePropertyInput = {
    */
   readonly defaultOptionId?: unknown
   /**
-   * 숫자 속성의 표시 형식(NF-1 · 정본 [보강 NF-1]) — `NUMBER_FORMATS` 의 하나. 숫자가 아니거나 모르는 이름이거나 `config` 와 함께 보내면
-   * `invalid_config`. config 를 통째로 열지 않고 이것만 연다(다른 칸은 남는다).
+   * 결과가 수인 속성의 표시 형식(NF-1 · DF-2 · 정본 [보강 DF-2]) — `NUMBER_FORMATS` 의 하나, 롤업만 `null`(물려받기). 결과가 수가 아니거나
+   * 모르는 이름이거나 `config` 와 함께 보내면 `invalid_config`. config 를 통째로 열지 않고 이것만 연다(다른 칸은 남는다).
    */
   readonly numberFormat?: unknown
   readonly expectedVersion?: string
@@ -733,18 +734,22 @@ export async function updatePropertyIn(
     if (target.type !== 'status' || input.config !== undefined) return fail('invalid_config')
     if (!(await isValidStatusConfig(tx, propertyId, { default_option_id: input.defaultOptionId }))) return fail('invalid_config')
   }
-  // 숫자 표시 형식(NF-1) — 숫자 속성만 · 아는 이름만. config 를 통째로 받는 길에 실린 형식도 같은 검사를 지난다(DB 의 CHECK 0211 이 최종선)
-  if (input.numberFormat !== undefined && (target.type !== 'number' || input.config !== undefined || !isNumberFormat(input.numberFormat))) {
-    return fail('invalid_config')
+  // 숫자 표시 형식(NF-1 · DF-2) — 결과가 수인 속성(숫자 · 수식 · 롤업)만 · 아는 이름만. config 를 통째로 받는 길에 실린 형식도 같은 검사를
+  // 지난다(DB 의 CHECK 0214 가 최종선). `null` 은 롤업만 — "대상 속성과 같게"
+  if (input.numberFormat !== undefined) {
+    const inherits = input.numberFormat === null && target.type === 'rollup'
+    if (input.config !== undefined || !(inherits || isNumberFormat(input.numberFormat))) return fail('invalid_config')
+    if ((await storedResultKindIn(tx, target.type, target.config)) !== 'number') return fail('invalid_config')
   }
   if (target.type === 'number' && input.config !== undefined && !isValidNumberConfig(input.config)) return fail('invalid_config')
   // status 의 config 는 기본 옵션 하나다(`isValidStatusConfig`) — 통째로 갈아 끼워도 잃는 키가 없다
   let config = input.defaultOptionId !== undefined ? { default_option_id: input.defaultOptionId } : input.config
   if (input.numberFormat !== undefined) {
-    // `number` 는 없는 것과 같다 — 키를 지운다
+    // `number` 는 없는 것과 같다 — 키를 지운다. 롤업만은 `number` 도 적는다("물려받지 않고 맨 수로") · 지우는 것은 `null`(물려받기)
     const { format: _previous, ...rest } = target.config ?? {}
     void _previous
-    config = input.numberFormat === 'number' ? rest : { ...rest, format: input.numberFormat }
+    const clears = input.numberFormat === null || (input.numberFormat === 'number' && target.type !== 'rollup')
+    config = clears ? rest : { ...rest, format: input.numberFormat }
   }
 
   if (name !== undefined) {
