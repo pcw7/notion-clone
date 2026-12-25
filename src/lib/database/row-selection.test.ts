@@ -112,6 +112,52 @@ describe('저장소 — 표 여럿', () => {
   })
 })
 
+describe('카드의 고르기 (MR-2)', () => {
+  const list = (rank: number, rows: readonly string[]): SelectionParticipant => ({ rank: () => rank, ids: () => rows, hasMore: () => false, apply: () => {} })
+
+  test('★ 보드 — 사이는 그 열 안에서만 · 앞서 고른 행이 다른 열이면 그 카드만 더한다', () => {
+    const store = createRowSelectionStore()
+    store.register(list(0, ['a', 'b', 'c', 'd', 'e', 'f']))
+    const left = ['a', 'b', 'c']
+    const right = ['d', 'e', 'f']
+    store.toggle('a')
+    store.range('c', left)
+    assert.deepEqual(store.selected(), ['a', 'b', 'c'])
+    store.range('f', right)
+    assert.deepEqual(store.selected(), ['a', 'b', 'c', 'f'])
+    store.range('d', right)
+    assert.deepEqual(store.selected(), ['a', 'b', 'c', 'd', 'e', 'f'])
+  })
+
+  test('갤러리 — 사이는 카드의 차례(덩이를 건넌다)', () => {
+    const store = createRowSelectionStore()
+    store.register(list(1, ['c', 'd']))
+    store.register(list(0, ['a', 'b']))
+    store.toggle('b')
+    store.range('c')
+    assert.deepEqual(store.selected(), ['b', 'c'])
+  })
+
+  test('★ 같은 행이 여러 열에 서면 한 번만 센다(서버는 겹친 id 를 거부한다)', () => {
+    const store = createRowSelectionStore()
+    store.register(list(0, ['a', 'b']))
+    store.register(list(1, ['b', 'c']))
+    store.toggle('b')
+    assert.deepEqual(store.selected(), ['b'])
+    assert.equal(store.getSnapshot().loaded, 3)
+  })
+
+  test('열의 카드 모두 · 불러온 것 모두 — 앞서 고른 것을 두고 더한다', () => {
+    const store = createRowSelectionStore()
+    store.register(list(0, ['a', 'b', 'c', 'd']))
+    store.toggle('d')
+    store.add(['a', 'b'])
+    assert.deepEqual(store.selected(), ['a', 'b', 'd'])
+    store.addAll()
+    assert.deepEqual(store.selected(), ['a', 'b', 'c', 'd'])
+  })
+})
+
 describe('막대의 글 · 받는 유형', () => {
   test('더 불러올 행이 있으면 불러온 수를 말한다', () => {
     assert.equal(selectedText(3, 50, true), '불러온 50개 중 3개 고름')

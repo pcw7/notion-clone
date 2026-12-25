@@ -74,7 +74,7 @@ export function GroupedRows({
   const [tick, setTick] = useState(0)
   const [lanes] = useState(() => createGroupLanes())
   const [syncs] = useState(() => createGroupSyncs())
-  // 여러 행 고르기(MR-1) — 덩이들이 나눠 쓰는 저장소와 막대 하나. 접은 덩이의 행은 고르지 않는다(표 모양만)
+  // 여러 행 고르기(MR-1 · 갤러리는 MR-2) — 덩이들이 나눠 쓰는 저장소와 막대 하나. 접은 덩이의 행은 고르지 않는다
   const [selectionStore] = useState(createRowSelectionStore)
   // 상대 날짜 그룹(B-3) — 서버의 오늘이 이 기기의 오늘과 다르면 쿠키를 맞추고 한 번 새로 받는다
   useViewerToday(property.today)
@@ -151,7 +151,7 @@ export function GroupedRows({
   return (
     <GroupLanesContext.Provider value={lanes}>
     <GroupSyncContext.Provider value={syncs}>
-    <RowSelectionContext.Provider value={table === undefined ? null : selectionStore}>
+    <RowSelectionContext.Provider value={selectionStore}>
     <div
       data-testid="db-grouped"
       // 마지막 맞추기가 델타였나 다시 읽기였나 · 센 수(RT-5 — 검사용 · 그리지 않는다 · 덩이 하나라도 다시 읽었으면 다시 읽기)
@@ -239,6 +239,8 @@ export function GroupedRows({
                 nextCursor={group.nextCursor}
                 group={{ key: group.key, cells: fill === null ? [] : prefillCells(property.type, property.id, fill), accepts: fill !== null }}
                 live={false}
+                selectionRank={groupIndex}
+                selectionHidden={folded}
               />
             )}
             </div>
@@ -253,15 +255,17 @@ export function GroupedRows({
           <OpenToolsButton panel="group" />
         </p>
       )}
-      {table !== undefined && (table.access.canCreateRows || table.access.canEditContent) && (
+      {(base.access.canCreateRows || base.access.canEditContent) && (
         <RowBulkHost
+          // 목록 · 갤러리에는 머리의 상자가 없다(MR-2)
+          selectAll={table === undefined || table.variant === 'list'}
           store={selectionStore}
-          workspaceId={table.workspaceId}
-          dataSourceId={table.dataSourceId}
-          columns={table.columns}
-          canCreateRows={table.access.canCreateRows}
-          canEditContent={table.access.canEditContent}
-          names={table.peopleNames ?? {}}
+          workspaceId={base.workspaceId}
+          dataSourceId={base.dataSourceId}
+          columns={base.columns}
+          canCreateRows={base.access.canCreateRows}
+          canEditContent={base.access.canEditContent}
+          names={base.peopleNames ?? {}}
         />
       )}
     </div>

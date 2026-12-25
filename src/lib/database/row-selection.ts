@@ -119,13 +119,22 @@ export type BulkChange =
   | { readonly kind: 'duplicated'; readonly copies: readonly { readonly sourceId: string; readonly row: RowJson }[] }
   | { readonly kind: 'reload' }
 
+/**
+ * 답을 카드의 상태에 반영하는 셈(MR-2 · `row-selection-apply.ts`) — 막대(늦게 받는다)가 함께 건넨다. 갤러리 · 보드의 처음 받는 JS 에 싣지 않는다.
+ * `reload` 에는 없는 것과 같다(그대로 돌려준다).
+ */
+export type BulkPatch = {
+  readonly rows: (rows: readonly RowJson[]) => readonly RowJson[]
+  readonly groups: <G extends { readonly rows: readonly RowJson[]; readonly count: number }>(groups: readonly G[]) => readonly G[]
+}
+
 export type SelectionParticipant = {
   /** 화면에 선 차례(그룹 덩이의 자리). */
   readonly rank: () => number
   /** 지금 서 있는 행 — 접힌 그룹이면 빈 목록. */
   readonly ids: () => readonly string[]
   readonly hasMore: () => boolean
-  readonly apply: (change: BulkChange) => void
+  readonly apply: (change: BulkChange, patch: BulkPatch) => void
 }
 
 export type SelectionSnapshot = SelectionState & {
@@ -145,7 +154,8 @@ export function createRowSelectionStore() {
   let snapshot: SelectionSnapshot = EMPTY_SNAPSHOT
 
   const ordered = () => [...participants].sort((a, b) => a.rank() - b.rank())
-  const visible = (): string[] => ordered().flatMap((p) => [...p.ids()])
+  // 여러 값 그룹(다중 선택 · 사람)은 같은 행이 여러 덩이 · 열에 선다 — 고름은 행의 것이라 한 번만 센다(겹친 id 는 서버가 거부한다)
+  const visible = (): string[] => [...new Set(ordered().flatMap((p) => p.ids()))]
 
   /** 새 상태를 화면의 행에 맞춰 놓는다 — 바뀐 것이 없으면 알리지 않는다. */
   const put = (state: SelectionState) => {
@@ -175,13 +185,17 @@ export function createRowSelectionStore() {
     /** 표의 행이 바뀌었다 — 사라진 행을 뺀다. */
     sync: () => put(snapshot),
     toggle: (id: string) => put(toggleRow(snapshot, id)),
-    range: (id: string) => put(selectRange(snapshot, id, visible())),
+    /** `order` 를 주면 그 안에서만 사이를 고른다(보드의 한 열 — 앞서 고른 행이 거기 없으면 이 행만). */
+    range: (id: string, order?: readonly string[]) => put(selectRange(snapshot, id, order ?? visible())),
     toggleAll: (ids: readonly string[]) => put(toggleAll(snapshot, ids)),
+    /** 더해 고른다(열의 카드 모두 · 불러온 것 모두). */
+    add: (ids: readonly string[]) => put({ ids: new Set([...snapshot.ids, ...ids]), anchor: snapshot.anchor }),
+    addAll: () => put({ ids: new Set([...snapshot.ids, ...visible()]), anchor: snapshot.anchor }),
     clear: () => put(EMPTY_SELECTION),
     /** 고른 행 — 화면에 선 차례대로. */
     selected: (): string[] => visible().filter((id) => snapshot.ids.has(id)),
-    broadcast(change: BulkChange) {
-      for (const participant of ordered()) participant.apply(change)
+    broadcast(change: BulkChange, patch: BulkPatch) {
+      for (const participant of ordered()) participant.apply(change, patch)
     },
   }
 }

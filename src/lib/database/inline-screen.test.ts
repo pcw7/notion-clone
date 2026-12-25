@@ -180,6 +180,7 @@ const cardScreen = {
   groupBy: { property_id: 'p_stage', hidden: ['none'] },
   subProperty: null,
   lanes: [],
+  columns,
   galleryCovers: { r1: '/a.png' },
   sorts: [],
 }
@@ -203,6 +204,13 @@ test('⑦ ★ 보드 — 카드의 재료 + 열(행 · 커서는 열마다) · �
   const sub = boardJson('ws1', cardView as never, { ...cardScreen, subProperty, lanes } as never)
   assert.deepEqual(sub?.sub, { property: subProperty, lanes })
   roundTrip(sub)
+
+  // MR-2 — 숨긴 묶는 속성(가로줄 속성까지)은 "속성 바꾸기" 의 목록에 더한다. 보이거나 묶는 것이 아니면 싣지 않는다
+  const axis = (propertyId: string, visible: boolean) => ({ propertyId, name: propertyId, type: 'select', visible, options: [] })
+  const hidden = [...columns, axis('p_stage', false), axis('p_level', false), axis('p_other', false)]
+  const withAxes = boardJson('ws1', cardView as never, { ...cardScreen, columns: hidden, groupProperty: { id: 'p_stage', name: '단계', type: 'select' }, subProperty, lanes } as never)
+  assert.deepEqual(withAxes?.bulkColumns?.map((c) => c.propertyId), [...cardScreen.visibleColumns.map((c: { propertyId: string }) => c.propertyId), 'p_stage', 'p_level'])
+  roundTrip(withAxes)
 })
 
 test('⑦ 그룹 속성이 지워진 보드는 null — 화면이 "그룹 기준을 고르라"를 그린다', () => {

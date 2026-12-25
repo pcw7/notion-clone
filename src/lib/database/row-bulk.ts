@@ -19,6 +19,7 @@ import { withCommandTransaction, type Tx } from '../db/tx.ts'
 import { asBlockId, isUuid } from '../ids.ts'
 import { MAX_BULK_DUPLICATE_ROWS, MAX_BULK_ROWS } from './limits.ts'
 import { duplicateRowIn } from './row-duplicate.ts'
+import { mergeList, type BulkSetMode } from './row-bulk-mode.ts'
 import { isBulkSetType } from './row-selection.ts'
 import { isRowFailure, openDataSource, trashRowIn, updateCellsIn, type RowCell, type RowFailure, type RowSummary } from './row.ts'
 import type { TemplateFailure } from './template.ts'
@@ -91,12 +92,31 @@ export async function bulkTrashRows(ctx: SessionContext, dataSourceId: string, r
   })
 }
 
-/** 한 속성의 값을 여러 행에 — 행마다 `updateCells` 와 같은 검사 · 같은 일. 사람 칸도 통째 값이다. */
+/** 다중 선택 · 사람 값 안의 id 들 — 모양이 그 타입이 아니면 null. */
+function listIds(value: unknown, type: string): string[] | null {
+  const record = value as Record<string, unknown> | null | undefined
+  const list = record?.type === type ? record[type] : null
+  if (!Array.isArray(list) || !list.every((item) => typeof (item as { id?: unknown } | null)?.id === 'string')) return null
+  return list.map((item) => (item as { id: string }).id)
+}
+
+/** 그 행의 지금 값에 더하거나 뺀 칸 — 바뀔 것이 없으면 빈 목록. 행을 잠근 뒤에 부른다(겹친 두 더하기가 서로를 지우지 않는다). */
+async function mergedCells(tx: Tx, rowId: string, propertyId: string, type: string, picked: readonly string[], mode: 'add' | 'remove'): Promise<RowCell[]> {
+  const stored = await tx.queryMaybe<{ value: unknown }>(`SELECT value FROM page_property_value WHERE page_id = $1 AND property_id = $2`, [rowId, propertyId])
+  const next = mergeList(listIds(stored?.value, type) ?? [], picked, mode)
+  return next === null ? [] : [{ propertyId, value: { type, [type]: next.map((id) => ({ id })) } as RowCell['value'] }]
+}
+
+/**
+ * 한 속성의 값을 여러 행에 — 행마다 `updateCells` 와 같은 검사 · 같은 일. `replace` 는 값 전체(사람 칸도)다.
+ * `add` · `remove` 는 다중 선택 · 사람만 — 행마다의 지금 값에서 셈하고, 값이 그대로인 행은 쓰지 않는다(`rows` 에도 싣지 않는다 · 권한 · 잠금은 묻는다).
+ */
 export async function bulkSetCells(
   ctx: SessionContext,
   dataSourceId: string,
   rowIds: readonly string[],
   cell: RowCell,
+  mode: BulkSetMode = 'replace',
 ): Promise<BulkSetResult> {
   const ids = checkIds(rowIds)
   if ('ok' in ids) return ids
@@ -107,6 +127,12 @@ export async function bulkSetCells(
     const property = gate.properties.get(cell.propertyId)
     if (property === undefined) return refuse('unknown_property')
     if (!isBulkSetType(property.type)) return refuse('readonly_property')
+    let picked: readonly string[] = []
+    if (mode !== 'replace') {
+      const list = property.type === 'multi_select' || property.type === 'people' ? listIds(cell.value, property.type) : null
+      if (list === null) return refuse('invalid_value')
+      picked = list
+    }
     const targets = await lockTargets(tx, ctx, gate.dataSourceId, ids)
     if ('ok' in targets) return targets
 
@@ -116,10 +142,11 @@ export async function bulkSetCells(
     const shifted = new Set<string>()
     for (const target of targets) {
       if (target.lifecycle !== 'live') continue
-      const updated = await updateCellsIn(tx, ctx, target.id, { cells: [cell], shiftExclude: selected })
+      const cells = mode === 'replace' ? [cell] : await mergedCells(tx, target.id, cell.propertyId, property.type, picked, mode)
+      const updated = await updateCellsIn(tx, ctx, target.id, { cells, shiftExclude: selected })
       if (!updated.ok) return { ok: false, reason: updated.reason, ...(updated.issues ? { issues: updated.issues } : {}) }
       done.push(target.id)
-      rows.push(updated.value)
+      if (cells.length > 0) rows.push(updated.value)
       for (const id of updated.value.shifted ?? []) shifted.add(id)
     }
     return { ok: true, done, skipped: ids.length - done.length, rows, shifted: [...shifted] }

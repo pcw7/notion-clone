@@ -20,6 +20,8 @@ import { DatabaseBoard, type BoardGroupJson, type GroupProperty } from './databa
 import { getGroupCollapseStore } from './group-collapse'
 import { BoardLanesContext, createGroupLanes, type BoardLane } from './group-lanes'
 import { OpenToolsButton } from './group-tools'
+import { createRowSelectionStore } from '@/lib/database/row-selection'
+import { RowBulkHost, RowSelectionContext } from './row-selection-host'
 import { useLiveServerRefresh } from './use-table-changes'
 import { useViewerToday } from './use-viewer-today'
 import { useViewerTodayValue } from './viewer-today-value'
@@ -56,6 +58,8 @@ export function SubGroupedBoard({
 
   // 가로줄들이 서로를 찾는 자리(B-4d) — 가로줄 사이로 끈 카드를 받는 가로줄이 자리를 센다
   const [boardLanes] = useState(() => createGroupLanes<BoardLane>())
+  // 여러 카드 고르기(MR-2) — 가로줄들이 나눠 쓰는 저장소와 막대 하나
+  const [selectionStore] = useState(createRowSelectionStore)
   const store = getGroupCollapseStore(`${board.viewId}:lanes`)
   const collapsed = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot)
   const shown = lanes.filter((l) => !l.hidden)
@@ -79,8 +83,9 @@ export function SubGroupedBoard({
   )
   return (
     <BoardLanesContext.Provider value={boardLanes}>
+    <RowSelectionContext.Provider value={selectionStore}>
     <div data-testid="db-sub-grouped" className="flex flex-col gap-5">
-      {shown.map((lane) => {
+      {shown.map((lane, laneIndex) => {
         const fill = fillKeyOf(lane, subProperty)
         const label = groupLabel(subProperty.type, subProperty.name, lane, { ...subProperty, labelToday })
         const folded = collapsed.has(lane.key)
@@ -121,6 +126,8 @@ export function SubGroupedBoard({
                 groups={cellsOf.get(lane.key) ?? []}
                 calculation={null}
                 live={false}
+                selectionRank={laneIndex}
+                selectionHidden={folded}
                 lane={{
                   key: lane.key,
                   label,
@@ -141,7 +148,19 @@ export function SubGroupedBoard({
           <OpenToolsButton panel="group" />
         </p>
       )}
+      {(board.access.canCreateRows || board.access.canEditContent) && (
+        <RowBulkHost
+          store={selectionStore}
+          workspaceId={board.workspaceId}
+          dataSourceId={board.dataSourceId}
+          columns={board.bulkColumns ?? board.columns}
+          canCreateRows={board.access.canCreateRows}
+          canEditContent={board.access.canEditContent}
+          names={board.peopleNames ?? {}}
+        />
+      )}
     </div>
+    </RowSelectionContext.Provider>
     </BoardLanesContext.Provider>
   )
 }

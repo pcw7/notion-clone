@@ -79,6 +79,9 @@ import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { scrollerOf } from '@/lib/dom/edge-scroll'
 import { startEdgeScroll } from '../../drag-autoscroll'
 import { Highlighted } from './search-term'
+import { CARD_PICKED, CardCheck } from './row-check'
+import { RowBulkHost } from './row-selection-host'
+import { useRowParticipant, useSelectionStore } from './use-row-selection'
 
 const UNTITLED = '제목 없음'
 
@@ -136,6 +139,9 @@ export function DatabaseGallery(props: {
   group?: { readonly key: string; readonly cells: readonly RowCell[]; readonly accepts?: boolean } | null
   /** 표 변경을 스스로 구독하는가(기본 참) — 그룹 덩이는 바깥이 하나로 한다(G-3a ③). */
   live?: boolean
+  /** 그룹 덩이의 여러 행 고르기(MR-2) — 덩이의 자리(사이 고르기의 순서) · 접힌 덩이(그 카드는 고르지 않는다). */
+  selectionRank?: number
+  selectionHidden?: boolean
 }) {
   const { workspaceId, viewId, dataSourceId, tableName, columns, access } = props
   // 뷰 안의 일(카드의 차례 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
@@ -408,6 +414,30 @@ export function DatabaseGallery(props: {
 
   const menuItems = rowMenuItems({ canCreateRows: access.canCreateRows, canEditContent: access.canEditContent, peekAvailable: props.peekBase != null })
 
+  // ── 여러 카드 고르기(MR-2) — 그룹 덩이면 저장소와 막대는 바깥(`grouped-rows.tsx`)에 하나 ──
+  const { store: selectionStore, shared: sharedBar } = useSelectionStore()
+  const selectable = access.canCreateRows || access.canEditContent
+  useRowParticipant(selectionStore, selectable, {
+    rank: () => props.selectionRank ?? 0,
+    ids: () => (props.selectionHidden ? [] : rowsRef.current.map((r) => r.id)),
+    hasMore: () => !props.selectionHidden && cursor !== null,
+    apply: (change, patch) => {
+      if (change.kind === 'reload') {
+        router.refresh()
+        return
+      }
+      setRows(patch.rows)
+      if (change.kind === 'set') {
+        refreshRollups(change.rows.map((r) => r.id))
+        // 값이 바뀌어 차례(정렬) · 덩이(그룹)가 달라질 수 있다 — 서버 화면이 정한다
+        if (!props.manualOrder || props.group) router.refresh()
+      } else if (props.group || (change.kind === 'duplicated' && showCover)) {
+        // 덩이 머리의 개수 · 사본의 미리보기는 서버가 안다
+        router.refresh()
+      }
+    },
+  })
+
   const commitTitle = async () => {
     const e = editingRef.current
     if (e === null || titleColumn === null) return
@@ -666,13 +696,15 @@ export function DatabaseGallery(props: {
             data-dragging={draggingCard === row.id ? 'true' : undefined}
             data-remote-changed={cardFlash.flashed.get(row.id)}
             style={draggingCard === row.id ? { opacity: 0.5 } : undefined}
-            className="group relative flex min-h-24 flex-col overflow-hidden rounded-md border border-neutral-200 bg-white text-sm shadow-sm dark:border-neutral-700 dark:bg-neutral-950"
+            className={`group relative flex min-h-24 flex-col overflow-hidden rounded-md border border-neutral-200 bg-white text-sm shadow-sm dark:border-neutral-700 dark:bg-neutral-950 ${CARD_PICKED}`}
           >
             {cardFlash.flashed.has(row.id) && (
               <span aria-hidden data-card-flash={cardFlash.flashed.get(row.id)} className={`z-20 ${CARD_FLASH_LAYER}`} />
             )}
             {/* 카드 메뉴(RW-1) — 마우스를 올리면 선다(터치 · 포커스는 늘). 끌기 손잡이는 오른쪽 위 · 메뉴는 왼쪽 위 */}
             <span className="absolute left-1 top-1 z-10 flex items-center gap-1">
+              {/* 고르기(MR-2) — 왼쪽 위 모서리. 올려놓은 카드 · 하나라도 골랐으면 모든 카드 · 터치는 늘 */}
+              {selectable && <CardCheck store={selectionStore} rowId={row.id} title={row.title} className="group-hover:opacity-100" />}
               <RowMenuButton
                 testId="db-gallery-menu"
                 label={`${row.title || UNTITLED} 메뉴`}
@@ -737,7 +769,8 @@ export function DatabaseGallery(props: {
                 onBroken={markBroken}
               />
             )}
-            <div className="flex flex-col gap-1.5 p-3">
+            {/* 미리보기가 없으면 왼쪽 위의 상자 · 메뉴가 제목을 덮는다 — 그만큼 내린다 */}
+            <div className={`flex flex-col gap-1.5 p-3 ${!showCover && selectable ? 'pt-6' : ''}`}>
               {editing !== null && editing.rowId === row.id ? (
                 <input
                   ref={titleInputRef}
@@ -842,6 +875,18 @@ export function DatabaseGallery(props: {
         {cardFlash.summary}
       </p>
       {cardEdit.node}
+      {selectable && !sharedBar && (
+        <RowBulkHost
+          selectAll
+          store={selectionStore}
+          workspaceId={workspaceId}
+          dataSourceId={dataSourceId}
+          columns={columns}
+          canCreateRows={access.canCreateRows}
+          canEditContent={access.canEditContent}
+          names={peopleNames}
+        />
+      )}
     </section>
   )
 }

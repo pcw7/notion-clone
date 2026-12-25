@@ -25,7 +25,7 @@ import { createDbAutomation } from '../automation/db-automation.ts'
 import { asBlockId } from '../ids.ts'
 import { createDatabase, setDependencyShiftMode } from './database.ts'
 import { addProperty, getSchema } from './property.ts'
-import type { MvpPropertyType } from './property-types.ts'
+import { MAX_MULTI_SELECT, type MvpPropertyType } from './property-types.ts'
 import { createRow, trashRow } from './row.ts'
 import { createTemplate } from './template.ts'
 import { enableDependencies } from './dependencies.ts'
@@ -156,6 +156,111 @@ describe('속성 바꾸기', () => {
     assert.deepEqual(await valueOf(ids[0]!, tags), { type: 'multi_select', multi_select: [{ id: options[1] }] })
     done(await bulkSetCells(fx.owner.ctx, tb.ds, ids, { propertyId: memo, value: { type: 'rich_text', rich_text: [] } }))
     assert.deepEqual(await valueOf(ids[2]!, memo), { type: 'rich_text', rich_text: [] })
+  })
+
+  const optionsOf = async (propertyId: string, n: number): Promise<string[]> => {
+    const ids = Array.from({ length: n }, () => randomUUID())
+    for (const [i, id] of ids.entries()) {
+      await query(`INSERT INTO select_option (id, property_id, name, color, order_idx) VALUES ($1, $2, $3, 'blue', $4)`, [id, propertyId, `옵션 ${i}`, `a${String(i).padStart(4, '0')}`])
+    }
+    return ids
+  }
+  const tagged = (propertyId: string, ...ids: string[]) => ({ propertyId, value: { type: 'multi_select' as const, multi_select: ids.map((id) => ({ id })) } })
+  const tagsOf = async (rowId: string, propertyId: string): Promise<string[]> =>
+    ((await valueOf(rowId, propertyId)) as { multi_select?: { id: string }[] } | undefined)?.multi_select?.map((o) => o.id) ?? []
+
+  test('★ 더하기 · 빼기 — 행마다의 지금 값에서 · 값이 그대로인 행은 쓰지 않는다(활동 · 자동화 없음) · 바꾸기는 전과 같다 (MR-2)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await table()
+    const tags = await tb.prop('태그', 'multi_select')
+    const [x, y, z] = (await optionsOf(tags, 3)) as [string, string, string]
+    const [a, b, c] = (await tb.rows(3)) as [string, string, string]
+    done(await bulkSetCells(fx.owner.ctx, tb.ds, [a], tagged(tags, x), 'replace'))
+    done(await bulkSetCells(fx.owner.ctx, tb.ds, [b], tagged(tags, y)))
+    const auto = unwrap(
+      await createDbAutomation(fx.owner.ctx, tb.ds, {
+        name: '태그가 바뀌면',
+        triggers: [{ type: 'property_edited', propertyId: tags, condition: null }],
+        actions: [{ type: 'edit_property', config: { v: 1, cells: [{ propertyId: tb.titleId, value: { type: 'title', title: [textRun('자동화')] } }] } }],
+      }),
+    )
+    const eventsOf = async () =>
+      (await query<{ page_id: string }>(`SELECT page_id FROM automation_event WHERE automation_id = $1 ORDER BY page_id`, [auto.id])).map((e) => e.page_id)
+    const before = await activity([a, b, c], 'property.updated')
+
+    // a 는 이미 x 를 가졌다 — 쓰지 않는다
+    const added = done(await bulkSetCells(fx.owner.ctx, tb.ds, [a, b, c], tagged(tags, x), 'add'))
+    assert.equal(added.done.length, 3)
+    assert.deepEqual(added.rows.map((r) => r.id).sort(), [b, c].sort())
+    assert.deepEqual([await tagsOf(a, tags), await tagsOf(b, tags), await tagsOf(c, tags)], [[x], [y, x], [x]])
+    assert.deepEqual(await eventsOf(), [b, c].sort())
+    assert.equal((await activity([a], 'property.updated'))[0], before[0])
+
+    const removed = done(await bulkSetCells(fx.owner.ctx, tb.ds, [a, b, c], tagged(tags, x, z), 'remove'))
+    assert.equal(removed.rows.length, 3)
+    assert.deepEqual([await tagsOf(a, tags), await tagsOf(b, tags), await tagsOf(c, tags)], [[], [y], []])
+    assert.equal(done(await bulkSetCells(fx.owner.ctx, tb.ds, [a, b, c], tagged(tags, z), 'remove')).rows.length, 0)
+
+    done(await bulkSetCells(fx.owner.ctx, tb.ds, [b], tagged(tags, z), 'replace'))
+    assert.deepEqual(await tagsOf(b, tags), [z])
+  })
+
+  test('★ 동시에 두 사람이 더해도 둘 다 남는다 (MR-2)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await table()
+    const tags = await tb.prop('태그', 'multi_select')
+    const options = await optionsOf(tags, 8)
+    const ids = await tb.rows(3)
+    const results = await Promise.all(options.map((option, i) => bulkSetCells(fx.owner.ctx, tb.ds, i % 2 === 0 ? ids : [...ids].reverse(), tagged(tags, option), 'add')))
+    for (const r of results) done(r)
+    for (const id of ids) assert.deepEqual((await tagsOf(id, tags)).sort(), [...options].sort())
+  })
+
+  test('★ 옵션 수 상한을 넘는 행이 하나라도 있으면 통째로 거부 · 모르는 옵션 더하기도 거부 (MR-2)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await table()
+    const tags = await tb.prop('태그', 'multi_select')
+    const options = await optionsOf(tags, MAX_MULTI_SELECT + 1)
+    const ids = (await tb.rows(2)).sort()
+    done(await bulkSetCells(fx.owner.ctx, tb.ds, [ids[1]!], tagged(tags, ...options.slice(0, MAX_MULTI_SELECT))))
+    refused(await bulkSetCells(fx.owner.ctx, tb.ds, ids, tagged(tags, options[MAX_MULTI_SELECT]!), 'add'), 'invalid_value')
+    assert.deepEqual(await tagsOf(ids[0]!, tags), [], '앞의 행도 바뀌지 않았다')
+    assert.equal((await tagsOf(ids[1]!, tags)).length, MAX_MULTI_SELECT)
+    refused(await bulkSetCells(fx.owner.ctx, tb.ds, ids, tagged(tags, randomUUID()), 'add'), 'invalid_value')
+  })
+
+  test('★ 다중 선택 · 사람이 아닌 타입의 더하기 · 빼기 · 틀린 모양은 거부 (MR-2)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await table()
+    const memo = await tb.prop('메모', 'rich_text')
+    const tags = await tb.prop('태그', 'multi_select')
+    const ids = await tb.rows(2)
+    for (const mode of ['add', 'remove'] as const) {
+      refused(await bulkSetCells(fx.owner.ctx, tb.ds, ids, text(memo, '안 됨'), mode), 'invalid_value')
+      refused(await bulkSetCells(fx.owner.ctx, tb.ds, ids, { propertyId: tags, value: { type: 'people', people: [] } }, mode), 'invalid_value')
+    }
+    assert.equal(await valueOf(ids[0]!, memo), undefined)
+  })
+
+  test('★ 사람의 더하기 — 새로 든 사람에게만 알림 · 값이 그대로인 잠긴 행도 거부한다 (MR-2)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await table()
+    const who = await tb.prop('담당', 'people')
+    const [a, b] = (await tb.rows(2)) as [string, string]
+    const other = await joinAs(fx.workspaceId, await createUser('더해지는 사람'), 'member')
+    const people = (...ids: string[]) => ({ propertyId: who, value: { type: 'people' as const, people: ids.map((id) => ({ id })) } })
+    const told = async (userId: string) =>
+      (
+        await query<{ page_id: string }>(`SELECT page_id FROM notification WHERE recipient_id = $1 AND page_id = ANY($2::uuid[]) AND kind = 'person_property_assigned'`, [userId, [a, b]])
+      ).map((n) => n.page_id)
+    done(await bulkSetCells(fx.owner.ctx, tb.ds, [a], people(viewer.userId)))
+    done(await bulkSetCells(fx.owner.ctx, tb.ds, [a, b], people(other.userId), 'add'))
+    assert.deepEqual(await told(viewer.userId), [a], '이미 든 사람에게 다시 알리지 않는다')
+    assert.deepEqual((await told(other.userId)).sort(), [a, b].sort())
+    assert.deepEqual(await valueOf(a, who), { type: 'people', people: [{ id: viewer.userId }, { id: other.userId }] })
+
+    assert.equal((await setPageLock(fx.owner.ctx, asBlockId(a), true)).ok, true)
+    refused(await bulkSetCells(fx.owner.ctx, tb.ds, [a, b], people(other.userId), 'add'), 'locked')
   })
 
   test('★ 잠긴 행이 가운데 있으면 아무것도 바뀌지 않는다', async (t) => {
