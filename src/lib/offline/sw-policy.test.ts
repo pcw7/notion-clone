@@ -22,6 +22,7 @@ import {
   STATIC_CACHE_LIMIT,
   STATIC_PREFIX,
   SW_VERSION,
+  DIRECT_ROUTES,
   classifyRequest,
   isCacheableResponse,
   shellAssets,
@@ -127,7 +128,7 @@ const fake = (body: string, init: { status?: number; type?: string; headers?: Re
   return r
 }
 type Keyish = string | { readonly url: string }
-type Waiter = { waitUntil(p: Promise<unknown>): void }
+type Waiter = { waitUntil(p: Promise<unknown>): void; addRoutes?: ((routes: unknown) => Promise<void>) | undefined }
 type FetchEvent = Waiter & {
   readonly request: { readonly method: string; readonly url: string; readonly mode: string; readonly headers: Headers }
   respondWith(p: Promise<FakeResponse>): void
@@ -180,9 +181,9 @@ function worker(network: (path: string) => FakeResponse) {
   const context = vm.createContext({ self, caches, fetch: fetchFn, URL, Response: { error: () => fake('', { status: 0, type: 'error' }) } })
   vm.runInContext(SW_SOURCE, context, { filename: 'public/sw.js' })
 
-  const lifecycle = async (type: 'install' | 'activate') => {
+  const lifecycle = async (type: 'install' | 'activate', addRoutes?: (routes: unknown) => Promise<void>) => {
     const waits: Promise<unknown>[] = []
-    listeners.get(type)!({ waitUntil: (p) => waits.push(p) })
+    listeners.get(type)!({ waitUntil: (p) => waits.push(p), addRoutes })
     await Promise.all(waits)
   }
   /** 요청 하나 — 워커가 맡지 않으면 null. 뒤에서 하는 넣기까지 기다린다. */
@@ -216,10 +217,10 @@ test('④ public/sw.js 가 이 모듈과 같다 — 같은 상수 · 같은 답'
   const { context, listeners } = worker(online)
   assert.deepEqual([...listeners.keys()].sort(), ['activate', 'fetch', 'install'])
   const constants = JSON.parse(vm.runInContext(
-    'JSON.stringify({ VERSION, CACHE_PREFIX, STATIC_CACHE, SHELL_CACHE, STATIC_CACHE_LIMIT, OFFLINE_URL, STATIC_PREFIX, API_PREFIX })', context,
+    'JSON.stringify({ VERSION, CACHE_PREFIX, STATIC_CACHE, SHELL_CACHE, STATIC_CACHE_LIMIT, OFFLINE_URL, STATIC_PREFIX, API_PREFIX, DIRECT_ROUTES })', context,
   ) as string)
   assert.deepEqual(constants, {
-    VERSION: SW_VERSION, CACHE_PREFIX, STATIC_CACHE, SHELL_CACHE, STATIC_CACHE_LIMIT, OFFLINE_URL, STATIC_PREFIX, API_PREFIX,
+    VERSION: SW_VERSION, CACHE_PREFIX, STATIC_CACHE, SHELL_CACHE, STATIC_CACHE_LIMIT, OFFLINE_URL, STATIC_PREFIX, API_PREFIX, DIRECT_ROUTES,
   })
   const sw = context as unknown as { classifyRequest(r: RequestFacts): string; isCacheableResponse(r: ResponseFacts): boolean; shellAssets(h: string): string[] }
   for (const [name, facts] of REQUESTS) assert.equal(sw.classifyRequest(facts), classifyRequest(facts), name)
@@ -238,6 +239,18 @@ test('⑤ 설치 — 껍데기와 그것이 부르는 정적 파일만 · 곧바
     `${SHELL_CACHE} ${OFFLINE_URL}`,
   ])
   assert.ok(w.state.skipped)
+})
+
+test('⑤ 설치 — API 는 워커를 거치지 않는 길로 알린다 · 그 길을 모르거나 받지 않는 브라우저에서도 설치된다(OF-6)', async () => {
+  const asked: unknown[] = []
+  const w = worker(online)
+  await w.lifecycle('install', async (routes) => void asked.push(routes))
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [DIRECT_ROUTES])
+  for (const addRoutes of [undefined, async () => { throw new TypeError('모르는 조건') }]) {
+    const other = worker(online)
+    await other.lifecycle('install', addRoutes)
+    assert.ok(other.state.skipped && other.puts.includes(`${SHELL_CACHE} ${OFFLINE_URL}`))
+  }
 })
 
 test('⑤ 설치 — 껍데기가 요청 때 그린 화면(private)이면 실패한다(로그인 정보가 든 화면을 남기지 않는다)', async () => {
