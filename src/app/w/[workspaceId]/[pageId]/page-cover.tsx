@@ -7,7 +7,7 @@
  *   · 커버가 없으면 머리에 마우스를 올릴 때 "아이콘 추가" 옆에 **"커버 추가"** — 누르면 내장 커버 하나를 **무작위로 곧바로** 단다
  *     (고르개를 열지 않는다 — 노션의 Add cover)
  *   · 커버가 있으면 상단 바 아래 **전체 폭 배너** — 마우스를 올리면 "커버 바꾸기"(고르개 — 내장 · 링크 탭 · 지우기)
- *   · 고칠 수 없으면(권한 · 잠금) 배너만 보인다 — 버튼이 없다. 서버도 거부한다(`setPageCover`)
+ *   · 고칠 수 없으면(권한 · 잠금) 바꾸는 버튼이 없다. 서버도 거부한다(`setPageCover`). 그림 커버의 **"크게 보기"** 만은 볼 수만 있어도 선다(IZ-2)
  *
  * 배너(본문 칸 밖)와 "커버 추가"(머리 안 — 아이콘 칸의 줄)는 자리가 떨어져 있어 상태를 공급자(`PageCoverProvider`)가 쥔다. 아이콘 칸은
  * 커버가 있으면 배너 아래 끝에 걸친다(`useHasPageCover`).
@@ -193,6 +193,8 @@ export function PageCoverBanner({ frame }: { frame: 'page' | 'peek' }) {
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const bannerRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ readonly startY: number; readonly from: number; readonly overflow: number } | null>(null)
+  /** 크게 보기(IZ-2 · 정본 §3.4 [보강 IZ-2]) — 창은 처음 누를 때 받는다. */
+  const [viewing, setViewing] = useState<ReactNode>(null)
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false)
     if (restoreFocus) triggerRef.current?.focus()
@@ -202,6 +204,9 @@ export function PageCoverBanner({ frame }: { frame: 'page' | 'peek' }) {
   const { cover } = state
   const repositioning = draft !== null && isRepositionable(cover)
   const shownPosition = repositioning ? draft : state.position
+  /** 크게 볼 그림의 주소 — 내장 커버(색 · 무늬)는 없다. */
+  const picture = cover.type === 'external' ? cover.url : cover.type === 'file' ? imageContentPath(state.workspaceId, cover.file_id) : null
+
 
   /** 가로를 꽉 채운 그림이 배너보다 얼마나 높은가 — 그림을 아직 못 불러왔으면 0(옮길 것이 없다). */
   const overflowNow = (): number => {
@@ -277,7 +282,7 @@ export function PageCoverBanner({ frame }: { frame: 'page' | 'peek' }) {
             <span className="rounded bg-black/50 px-2 py-1 text-xs text-white">끌어서 위치를 맞추세요</span>
           </div>
         )}
-        {!state.readOnly && (
+        {(!state.readOnly || picture !== null) && (
           <div
             className={`absolute bottom-3 right-4 z-10 flex gap-1 ${repositioning ? '' : 'opacity-0 focus-within:opacity-100 group-hover/cover:opacity-100 touch:opacity-100'}`}
           >
@@ -292,18 +297,43 @@ export function PageCoverBanner({ frame }: { frame: 'page' | 'peek' }) {
               </>
             ) : (
               <>
-                <button
-                  ref={triggerRef}
-                  type="button"
-                  data-testid="page-cover-change"
-                  aria-haspopup="dialog"
-                  aria-expanded={open}
-                  onClick={() => setOpen((v) => !v)}
-                  className={COVER_BUTTON}
-                >
-                  커버 바꾸기
-                </button>
-                {isRepositionable(cover) && (
+                {picture !== null && (
+                  <button
+                    type="button"
+                    data-testid="page-cover-view"
+                    aria-haspopup="dialog"
+                    // 창은 처음 누를 때 받는다(IZ-2) — 받지 못하면 아무 일도 없고 다시 누를 수 있다
+                    onClick={(e) => {
+                      const opener = e.currentTarget
+                      setOpen(false)
+                      const close = () => {
+                        setViewing(null)
+                        opener.focus({ preventScroll: true })
+                      }
+                      void import('./cover-viewer').then(
+                        (m) => setViewing(m.coverViewer(picture, cover.type === 'external', close)),
+                        () => undefined,
+                      )
+                    }}
+                    className={COVER_BUTTON}
+                  >
+                    크게 보기
+                  </button>
+                )}
+                {!state.readOnly && (
+                  <button
+                    ref={triggerRef}
+                    type="button"
+                    data-testid="page-cover-change"
+                    aria-haspopup="dialog"
+                    aria-expanded={open}
+                    onClick={() => setOpen((v) => !v)}
+                    className={COVER_BUTTON}
+                  >
+                    커버 바꾸기
+                  </button>
+                )}
+                {!state.readOnly && isRepositionable(cover) && (
                   <button
                     type="button"
                     data-testid="page-cover-reposition"
@@ -340,6 +370,7 @@ export function PageCoverBanner({ frame }: { frame: 'page' | 'peek' }) {
       <div className={frame === 'page' ? 'px-6' : ''}>
         <CoverError error={state.error} />
       </div>
+      {viewing}
     </div>
   )
 }
