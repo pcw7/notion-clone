@@ -4,6 +4,8 @@
  * 글자를 만드는 규칙은 `cell-format.ts` 에 있다. 여기는 그 글자에 모양만 입힌다.
  */
 
+import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
+
 import { useViewerTimeZoneAfterMount } from '@/lib/settings/viewer-locale-client'
 
 import { cellText, formatAutoMetaTime } from '@/lib/database/cell-format'
@@ -186,9 +188,47 @@ export function PlaceCell({ name, address }: { name: string; address: string }) 
 /**
  * 파일 칸의 칩들(PT-4) — 이름 · 그림이면 작은 미리보기. 누르면 그 파일의 주소로(새 탭 · 파일 블록과 같은 `/content` 길 — 세션이 판정한다).
  * 칩을 누르는 것은 고치는 동작이 아니다 — 칸의 누름 · 키 처리로 번지지 않게 한다. 워크스페이스를 모르면(카드 배지) 이름만 그린다.
+ *
+ * 그림 파일의 칩을 **그냥** 누르면(Enter 포함) 크게 본다(IZ-2 · 정본 §3.4 [보강 IZ-2]) — 앵커는 그대로라 `Ctrl` · `Cmd` · `Shift` ·
+ * 가운데 단추 · 오른쪽 메뉴는 새 탭이다. 깨진 그림 · 받는 동안 또 누름 · 받지 못함도 새 탭으로 물러선다.
  */
 export function FileChips({ files, workspaceId }: { files: readonly FileRef[]; workspaceId?: string }) {
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
+  const [viewing, setViewing] = useState<ReactNode>(null)
+  /** 보는 창을 받는 중인 누름 — 그 사이의 다른 누름은 이것을 거두고 새 탭으로 간다. */
+  const pending = useRef<object | null>(null)
+
+  const onChipClick = (event: MouseEvent<HTMLAnchorElement>, file: FileRef) => {
+    event.stopPropagation()
+    const opener = event.currentTarget
+    const thumb = opener.querySelector('img')
+    // 그림이 아니면 미리보기가 없다 · 깨졌으면 사라졌거나 크기가 0
+    if (thumb === null || (thumb.complete && thumb.naturalWidth === 0)) return
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    if (pending.current !== null) {
+      pending.current = null
+      return
+    }
+    event.preventDefault()
+    const attempt = (pending.current = {})
+    import('./file-viewer').then(
+      (m) => {
+        if (pending.current !== attempt) return
+        pending.current = null
+        const close = () => {
+          setViewing(null)
+          opener.focus({ preventScroll: true })
+        }
+        setViewing(m.fileViewer(workspaceId!, files, file.id, close))
+      },
+      () => {
+        if (pending.current !== attempt) return
+        pending.current = null
+        window.open(opener.href, '_blank', 'noopener,noreferrer')
+      },
+    )
+  }
+
   return (
     <span className="flex min-w-0 flex-wrap gap-1" data-testid="db-files">
       {files.map((file) => {
@@ -211,7 +251,7 @@ export function FileChips({ files, workspaceId }: { files: readonly FileRef[]; w
             data-file-id={file.id}
             aria-label={`파일 열기: ${file.name}`}
             className="inline-flex max-w-full items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-xs hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700"
-            onClick={stop}
+            onClick={(e) => onChipClick(e, file)}
             onMouseDown={stop}
             onDoubleClick={stop}
             onKeyDown={stop}
@@ -231,6 +271,7 @@ export function FileChips({ files, workspaceId }: { files: readonly FileRef[]; w
           </a>
         )
       })}
+      {viewing}
     </span>
   )
 }
