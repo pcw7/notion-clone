@@ -32,6 +32,13 @@ export function extendTo(at: CellPos, key: string, size: GridSize): CellPos | nu
   return step === undefined ? null : clampPos({ row: at.row + step[0], col: at.col + step[1] }, size)
 }
 
+/** 채울 행의 닫힌 구간 — FH-1. */
+export type FillSpan = { readonly from: number; readonly to: number }
+
+/** `Mod+D`(FH-1) — 첫 행이 원본, 그 아래가 채울 자리. 한 행이면 `null`(채울 곳이 없다 — 키를 원래 일에 넘긴다). */
+export const downFill = (rect: CellRect): { readonly source: CellRect; readonly span: FillSpan } | null =>
+  rect.bottom > rect.top ? { source: { ...rect, bottom: rect.top }, span: { from: rect.top + 1, to: rect.bottom } } : null
+
 /** 붙든 칸의 지금 자리. 그 행이나 열이 없으면 `null`. */
 export function posOfCell(id: CellId, rowIds: readonly string[], propertyIds: readonly string[]): CellPos | null {
   const row = rowIds.indexOf(id.rowId)

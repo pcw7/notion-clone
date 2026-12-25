@@ -17,7 +17,8 @@ import {
   undoSummary,
   type PastePlan,
 } from '@/lib/database/cell-clipboard'
-import type { CellRect } from '@/lib/database/cell-range'
+import { fillRows } from '@/lib/database/cell-fill'
+import type { CellRect, FillSpan } from '@/lib/database/cell-range'
 import { insertOption, type SelectOption } from '@/lib/database/property-types'
 import type { RowJson } from '@/lib/database/http'
 import { ownWrites } from '@/lib/database/remote-cells'
@@ -25,6 +26,8 @@ import * as api from './table-api'
 import type { CellEnv, CellDone, UndoRecord } from './use-cell-range'
 
 export { CELLS_MIME }
+export { startFillDrag } from './cell-fill-drag'
+export { fillUnion } from '@/lib/database/cell-fill'
 
 /** 범위를 클립보드의 세 모양으로 — 동기다(`copy` 사건 안에서 끝난다). */
 export function copyOf(env: CellEnv, rect: CellRect): { readonly text: string; readonly html: string | null; readonly json: string } {
@@ -82,7 +85,7 @@ function applyRows(env: CellEnv, rows: readonly RowJson[], marks: UndoRecord['ro
   env.refreshRollups(rows.map((r) => r.id))
 }
 
-async function run(env: CellEnv, op: 'paste' | 'clear', plan: PastePlan): Promise<CellDone | null> {
+async function run(env: CellEnv, op: 'paste' | 'clear' | 'fill', plan: PastePlan): Promise<CellDone | null> {
   env.setError(null)
   env.setNotice(null)
   if (!plan.ok) {
@@ -140,6 +143,26 @@ export function paste(env: CellEnv, rect: CellRect, json: string, plain: string)
       groupCells: env.group?.cells ?? [],
     }),
   )
+}
+
+/**
+ * 범위의 값을 `span` 의 행에 되풀이해 쓴다(FH-1) — 복사한 것을 그 자리에 붙이는 것과 같은 길(속 값 그대로 · 상한 · 권한 · 되돌리기). 새 행은 없다.
+ * `planned` 는 보낼 것이 있을 때만 — 그때 화면이 범위를 넓힌다.
+ */
+export function fill(env: CellEnv, source: CellRect, span: FillSpan, planned: () => void): Promise<CellDone | null> {
+  const clip = readClipboard(copyOf(env, source).json, '')!
+  const plan = planPaste({
+    clip: { ...clip, rows: fillRows(clip.rows, source, span) },
+    rect: { left: source.left, right: source.right, top: span.from, bottom: span.to },
+    rowIds: env.rows.map((r) => r.id),
+    columns: env.columns,
+    dataSourceId: env.dataSourceId,
+    hasMore: env.hasMore,
+    canCreate: false,
+    groupCells: [],
+  })
+  if (plan.ok && plan.rows.length > 0) planned()
+  return run(env, 'fill', plan)
 }
 
 export const clear = (env: CellEnv, rect: CellRect): Promise<CellDone | null> =>

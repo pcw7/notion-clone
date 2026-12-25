@@ -221,11 +221,11 @@ export function planClear(rect: CellRect, rowIds: readonly string[], columns: re
 const count = (n: number): string => n.toLocaleString('ko-KR')
 
 export function pasteSummary(
-  op: 'paste' | 'clear',
+  op: 'paste' | 'clear' | 'fill',
   r: { readonly pasted: number; readonly created: number; readonly unreadable: number; readonly droppedCols: number; readonly droppedRows: number; readonly skippedRows: number },
 ): string {
   return [
-    `${count(r.pasted)}칸을 ${op === 'clear' ? '비웠습니다' : '붙였습니다'}`,
+    op === 'fill' ? `${count(r.pasted)}개 칸을 채웠습니다` : `${count(r.pasted)}칸을 ${op === 'clear' ? '비웠습니다' : '붙였습니다'}`,
     r.created > 0 ? `새 행 ${count(r.created)}개` : '',
     r.unreadable > 0 ? `읽지 못한 값 ${count(r.unreadable)}칸` : '',
     r.droppedCols > 0 ? `넘친 열 ${count(r.droppedCols)}개` : '',

@@ -23,6 +23,10 @@ import {
   type CopyColumn,
 } from './cell-clipboard.ts'
 
+test('채우기의 결과 글(FH-1)', () => {
+  assert.equal(pasteSummary('fill', { pasted: 1200, created: 0, unreadable: 1, droppedCols: 0, droppedRows: 0, skippedRows: 0 }), '1,200개 칸을 채웠습니다 · 읽지 못한 값 1칸')
+})
+
 describe('범위', () => {
   const size = { rows: 3, cols: 4 }
   const rowIds = ['r1', 'r2', 'r3']

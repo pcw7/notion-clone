@@ -3427,7 +3427,7 @@ export function DatabaseTable(props: {
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
                               }`
                             // 칸 — 디자인-6a(노션 실측: 오른쪽 · 아래 선만 · 옅은 따뜻한 회색 · 줄 37px — 겹친 선(border-collapse)은 칸 높이에 든다)
-                            : `${frozenClass(c, isEditing ? 'z-30' : 'z-[2]')} h-[37px] border-b border-r border-[rgba(42,28,0,0.07)] px-2 align-middle outline-none dark:border-[rgba(255,255,243,0.082)] ${
+                            : `${frozenClass(c, isEditing ? 'z-30' : 'z-[2] has-[>[data-fill]]:z-[3]')} h-[37px] border-b border-r border-[rgba(42,28,0,0.07)] px-2 align-middle outline-none dark:border-[rgba(255,255,243,0.082)] ${
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
                               } ${REMOTE_CELL} ${column.wrap ? `py-1 ${WRAP_CELL}` : CLIP_CELL}`
                       }
@@ -3564,6 +3564,7 @@ export function DatabaseTable(props: {
                         display
                       )}
                       </CellSlot>
+                      {cells?.grip(r, c)}
                     </td>
                   )
                 })}
