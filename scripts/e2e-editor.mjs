@@ -29620,6 +29620,43 @@ async function main() {
         await waitFor(`(document.querySelector('[data-testid="library-empty"]')?.textContent ?? '').includes(${JSON.stringify(`없는이름${stamp}`)})
           && document.querySelectorAll('[data-testid="library-item"]').length === 0`, 15000),
         await libState())
+
+      // ⑥ 쪽 나누기(SL-2) — 100줄씩 · 주소가 상태 · 찾으면 첫 쪽 · 끝을 넘은 쪽은 마지막 쪽
+      const many = []
+      for (let i = 0; i < 105; i += 8) {
+        many.push(...(await Promise.all(Array.from({ length: Math.min(8, 105 - i) }, (_, k) => page({ title: `여럿 ${i + k}`, parentPageId: mine })))))
+      }
+      const range = `(document.querySelector('[data-testid="library-range"]')?.textContent ?? '')`
+      const lib6 = () => evaluate(`JSON.stringify({ url: location.search, items: ${ids}.length, range: ${range}, count: document.querySelector('[data-testid="library-count"]')?.textContent,
+        prev: !!document.querySelector('[data-testid="library-prev"]'), next: !!document.querySelector('[data-testid="library-next"]') })`)
+      await send('Page.navigate', { url: `${BASE}${LIB}?tab=private` })
+      await waitFor(`${range} === '1–100 / 107'`, 15000)
+      const firstIds = await evaluate(ids)
+      const one = JSON.parse(await lib6())
+      check('★ 100줄이 넘으면 쪽을 나눈다 — 첫 쪽 100줄 · 수는 전체 · 다음만 있다',
+        many.every(Boolean) && one.items === 100 && one.count === '107개' && !one.prev && one.next, JSON.stringify(one))
+      for (let i = 0; i < 6 && !(await evaluate(`new URLSearchParams(location.search).get('page') === '2'`)); i += 1) {
+        await evaluate(`document.querySelector('[data-testid="library-next"]')?.scrollIntoView({ block: 'center' })`)
+        await clickSelector('[data-testid="library-next"]')
+        await waitFor(`new URLSearchParams(location.search).get('page') === '2'`, 3000)
+      }
+      await waitFor(`${range} === '101–107 / 107'`, 8000)
+      const secondIds = await evaluate(ids)
+      const two = JSON.parse(await lib6())
+      check('★ 다음 쪽 — 나머지 7줄 · 겹치지 않는다 · 탭을 지닌다 · 이전만 있다',
+        two.items === 7 && two.prev && !two.next && new URLSearchParams(two.url).get('tab') === 'private'
+          && new Set([...firstIds, ...secondIds]).size === 107 && [mine, mineChild, ...many].every((id) => firstIds.includes(id) || secondIds.includes(id)),
+        JSON.stringify(two))
+      await send('Page.navigate', { url: `${BASE}${LIB}?tab=private&page=99` })
+      check('끝을 넘은 쪽은 마지막 쪽', await waitFor(`${range} === '101–107 / 107'`, 15000), await lib6())
+      await evaluate(`document.querySelector('[data-testid="library-query"]')?.focus()`)
+      await typeText('여럿 10')
+      for (let i = 0; i < 6 && new URLSearchParams(String(await evaluate('location.search'))).get('q') !== '여럿 10'; i += 1) {
+        await clickSelector('[data-testid="library-submit"]')
+        await waitFor(`new URLSearchParams(location.search).get('q') === '여럿 10'`, 3000)
+      }
+      check('찾으면 첫 쪽부터 — 한 쪽이면 쪽 단추가 없다', // 여럿 10 · 100 ~ 104
+        await waitFor(`${ids}.length === 6 && !document.querySelector('[data-testid="library-pages"]') && !new URLSearchParams(location.search).has('page')`, 15000), await lib6())
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('이미지의 대체 텍스트 — 그리기 (10d-1a · F-12-13)')) { try {
