@@ -395,7 +395,8 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
           style={layout.width === null ? undefined : ({ '--pub-image-width': `${layout.width * 100}%` } as CSSProperties)}
         >
           {/* eslint-disable-next-line @next/next/no-img-element -- 공개 화면은 최적화 경로를 거치지 않는다(바깥 주소 · 토큰 경로) */}
-          <img src={src} alt={imageAltText(block.format, props)} loading="lazy" referrerPolicy="no-referrer" />
+          {/* `tabIndex` — 키보드로도 크게 본다(IZ-1 · `public-image-viewer.tsx`) */}
+          <img src={src} alt={imageAltText(block.format, props)} loading="lazy" referrerPolicy="no-referrer" tabIndex={0} />
           {caption !== '' && <figcaption>{caption}</figcaption>}
         </figure>
       )

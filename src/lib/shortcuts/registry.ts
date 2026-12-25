@@ -63,7 +63,7 @@ export const SHORTCUTS = [
   // ── AI ───────────────────────────────────────────────────────────────
   { id: 'ai-chat', keys: ['Mod-Shift-J'], scope: 'global', group: 'ai', label: 'AI 채팅 열기', source: 'global' },
   { id: 'ai-edit', keys: ['Mod-j'], scope: 'editor', group: 'ai', label: '고른 글을 AI 로 고치기', source: 'keymap' },
-  { id: 'ai-ask', keys: ['Space'], display: 'Space', scope: 'editor', group: 'ai', label: '빈 줄에서 AI 에게 묻기', source: 'keymap' },
+  { id: 'ai-ask', keys: ['Space'], display: 'Space', scope: 'editor', group: 'ai', label: '빈 줄에서 AI 에게 묻기 · 고른 이미지 크게 보기', source: 'keymap' },
 
   // ── 글자 꾸미기 ──────────────────────────────────────────────────────
   { id: 'bold', keys: ['Mod-b'], display: 'Mod-B', scope: 'editor', group: 'text', label: '굵게', source: 'keymap' },

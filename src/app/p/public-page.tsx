@@ -25,6 +25,7 @@ import type { WindowQuery } from '@/lib/publish/public-window'
 import { publicTitle } from '@/lib/nav/screen-title'
 import { Blocks, RichText, Trail, UNTITLED, publicFileHref, titleText } from './public-blocks'
 import { PublicRowPropertiesView, PublicTableView } from './public-table'
+import { PublicImageViewer } from './public-image-viewer'
 
 // 날짜 창(PV-2 · `?m=` · `?from=`)과 뷰 탭(PV-4 · `?v=` — 쉼표로 이은 낱말)은 낱말로 받는다 — `cache` 는 인자의 동일성으로 묶는다
 const splitV = (v: string | undefined): readonly string[] => (v === undefined || v === '' ? [] : v.split(','))
@@ -154,6 +155,7 @@ function PublicView({ read }: { read: PublicRead }): ReactNode {
           <Blocks blocks={view.doc.blocks} view={view} />
         </article>
       )}
+      <PublicImageViewer />
       {/* 신고(6b-1b · F-17-08) — 공개 화면에만 있다(앱 안에는 없다 · 17) */}
       <footer className="pub-footer">
         <a
