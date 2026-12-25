@@ -224,10 +224,17 @@ const REMOTE_CELL = 'data-[remote-changed]:bg-amber-100 dark:data-[remote-change
 
 /**
  * 줄바꿈을 켠 컬럼의 칸(CW-1) — 칸 안의 `truncate` 글(글 · 제목 · 숫자 · URL · 이메일 · 전화 · 수식 · 칩의 이름)을 자르지 않고 접는다.
- * 칸마다 표시 컴포넌트에 `wrap` 을 흘리는 대신 칸이 자손의 자르기만 뒤집는다(고정 높이 칩 `h-5` 는 그대로 둔다). 칩 목록은 이미 flex-wrap 이다.
+ * 칸마다 표시 컴포넌트에 `wrap` 을 흘리는 대신 칸이 자손의 자르기만 뒤집는다(고정 높이 칩 `h-5` 는 그대로 둔다). 칩 목록은 이미 flex-wrap 이다
+ * — 끈 컬럼은 `CLIP_CELL` 이 한 줄로 되돌린다.
  */
 const WRAP_CELL =
   '[&_.truncate:not(.h-5)]:overflow-visible [&_.truncate:not(.h-5)]:text-clip [&_.truncate:not(.h-5)]:whitespace-pre-wrap [&_.truncate:not(.h-5)]:break-words'
+
+/**
+ * 줄바꿈을 끈 컬럼의 칸(CW-2) — 칩 목록(다중 선택 · 파일 · 사람)도 한 줄이다. 칩은 줄이지 않고 칸 끝에서 자른다. 전에는 줄바꿈과 상관없이 감겨 파일
+ * 여섯 개인 행이 300px 로 부풀었다.
+ */
+const CLIP_CELL = '[&_.flex-wrap]:flex-nowrap [&_.flex-wrap]:overflow-hidden [&_.flex-wrap>*]:flex-none'
 
 /**
  * `record` 에서 **값이 놓이는 자리**. 켜지면 값만 감싸고, 꺼지면 아무것도 감싸지 않는다.
@@ -3414,7 +3421,7 @@ export function DatabaseTable(props: {
                             // 칸 — 디자인-6a(노션 실측: 오른쪽 · 아래 선만 · 옅은 따뜻한 회색 · 줄 37px — 겹친 선(border-collapse)은 칸 높이에 든다)
                             : `${frozenClass(c, 'z-[2]')} h-[37px] border-b border-r border-[rgba(42,28,0,0.07)] px-2 align-middle outline-none dark:border-[rgba(255,255,243,0.082)] ${
                                 isSelected ? 'shadow-[inset_0_0_0_2px_theme(colors.blue.500)]' : ''
-                              } ${REMOTE_CELL} ${column.wrap ? WRAP_CELL : ''}`
+                              } ${REMOTE_CELL} ${column.wrap ? `py-1 ${WRAP_CELL}` : CLIP_CELL}`
                       }
                     >
                       {/*
