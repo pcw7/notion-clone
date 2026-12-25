@@ -111,6 +111,7 @@ import { EMPTY_ROLLUP_PAGE, type RollupPage } from '@/lib/database/rollup-functi
 import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
 import type { FormulaValue } from '@/lib/formula/formula'
 import { useAdoptServerValue } from './use-table-changes'
+import { writtenVersions } from '@/lib/database/written-versions'
 import { useViewDeltaSync } from './use-view-delta-sync'
 import { appendPage } from '@/lib/database/delta-merge'
 import { groupedDeltaFallback, groupPages, mergeGroupedDelta } from '@/lib/database/grouped-delta-merge'
@@ -341,12 +342,18 @@ export function DatabaseBoard(props: {
   // 표 변경 알림(2k-3 · F-04-24) — 다른 곳에서 바뀌면 바뀐 카드만 그룹 안의 자리에 합친다(RT-5 · 아래 `useViewDeltaSync`). 확신이 없으면
   // 서버 렌더를 다시 부르고 새 그룹을 받아들인다. 끌기 · 편집 · 만들기 · 더 보기 중이면 끝난 뒤에. 다시 읽으면 "더 보기"로 더 읽은 카드는
   // 첫 페이지로 돌아간다(§7).
-  const boardBusy = draggingId !== null || editing !== null || busyKey !== null || loadingKey !== null
+  // 옮기기를 보내는 동안도 바쁘다 — 그사이 온 서버 화면은 옮기기 전의 것일 수 있다(FX-21)
+  const [pendingMoves, setPendingMoves] = useState(0)
+  const boardBusy = draggingId !== null || editing !== null || busyKey !== null || loadingKey !== null || pendingMoves > 0
   const boardBusyRef = useRef(boardBusy)
   useEffect(() => {
     boardBusyRef.current = boardBusy
   })
-  useAdoptServerValue(props.groups, boardBusy, (next) => update(() => next))
+  useAdoptServerValue(props.groups, boardBusy, (next) => update(() => next), {
+    writing: pendingMoves > 0 || busyKey !== null,
+    outdated: (next) => next.some((g) => writtenVersions.outdated(g.rows)),
+    reread: () => router.refresh(),
+  })
   useAdoptServerValue(props.covers ?? NO_COVERS, boardBusy, setCovers)
 
   /** 머리 값을 다시 받은 횟수 — 늦게 온 옛 답을 버린다(머리말). */
@@ -405,8 +412,10 @@ export function DatabaseBoard(props: {
   }
 
   /** 서버가 준 행으로 갈아 끼운다. 늦게 온(버전이 낮은) 응답은 버린다. */
-  const takeRow = (row: RowJson) =>
+  const takeRow = (row: RowJson) => {
+    writtenVersions.note(row)
     update((current) => mapRow(current, row.id, (r) => (notOlder(row.version, r.version) ? row : r)))
+  }
 
   // ── 드래그 ──────────────────────────────────────────────────────────
 
@@ -672,7 +681,9 @@ export function DatabaseBoard(props: {
       ...(laneKey === undefined ? {} : { lane: laneKey }),
       grouped: { within: false, search: props.search ?? null },
     })
+    setPendingMoves((n) => n + 1)
     const result = await send()
+    setPendingMoves((n) => n - 1)
     if (result.error !== null) {
       setError(result.error)
       return
@@ -704,6 +715,7 @@ export function DatabaseBoard(props: {
     ownWrites.note(rowId)
     update(() => moved.columns)
 
+    setPendingMoves((n) => n + 1)
     const result = await api.moveCard(workspaceId, viewId, {
       rowId,
       groupKey: target.key,
@@ -714,6 +726,7 @@ export function DatabaseBoard(props: {
       // 가로줄 모드(B-4b) — 그 가로줄 안에서
       ...(props.lane ? { subGroupKey: props.lane.key } : {}),
     })
+    setPendingMoves((n) => n - 1)
     if (!result.ok) {
       // 롤백 단위 = 서버 API 단위(머리말). 그사이 다른 갱신이 있었어도 이 카드만 제자리로.
       update((current) => moveCard(current, rowId, moved.undo, target.key)?.columns ?? current)
@@ -742,6 +755,7 @@ export function DatabaseBoard(props: {
     update((current) =>
       current.map((g) => (g.rows.some((r) => r.id === rowId) ? { ...g, count: Math.max(0, g.count - 1), rows: g.rows.filter((r) => r.id !== rowId) } : g)),
     )
+    setPendingMoves((n) => n + 1)
     const result = await api.moveCard(workspaceId, viewId, {
       rowId,
       groupKey: target.key,
@@ -749,11 +763,13 @@ export function DatabaseBoard(props: {
       search: props.search ?? null,
       subGroupKey: laneKey,
     })
+    setPendingMoves((n) => n - 1)
     if (!result.ok) {
       setError(result.message)
       lane.reload()
       return
     }
+    writtenVersions.note(result.value.row)
     lane.receive(result.value.row, target)
     // 메뉴로 옮겼으면(B-4e) 새 가로줄의 그 카드로 포커스를 넘긴다
     if (focus) lane.focus(rowId)

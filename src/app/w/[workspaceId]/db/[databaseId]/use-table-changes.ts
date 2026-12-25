@@ -242,18 +242,36 @@ export function useLiveServerRefresh(workspaceId: string, dataSourceId: string, 
 /**
  * 서버 렌더가 새 값을 주면(다시 부른 뒤 — 값의 정체가 바뀐다) 상태로 받아들인다. 바쁘면(끌기 · 편집 중) 끝난 뒤에. 처음 값은 이미
  * 상태의 시작이라 받아들이지 않는다.
+ *
+ * `own` — 이 화면이 제 쓰기를 먼저 그리는(낙관적) 곳이면 준다(FX-21 · 정본 [보강 FX-21]). 다시 부른 렌더가 **그 쓰기보다 먼저** 읽고 나중에
+ * 도착할 수 있다: 쓰기를 보내는 동안(`writing`) 와 있던 값이거나, 이 탭이 쓴 행의 옛 버전을 든 값(`outdated`)이다. 받아들이면 옮긴 카드가 옛
+ * 자리로 돌아가므로 버리고 서버 화면을 다시 부른다(`reread`).
  */
-export function useAdoptServerValue<T>(value: T, busy: boolean, adopt: (value: T) => void): void {
+export function useAdoptServerValue<T>(
+  value: T,
+  busy: boolean,
+  adopt: (value: T) => void,
+  own?: { readonly writing: boolean; readonly outdated: (value: T) => boolean; readonly reread: () => void },
+): void {
   const seen = useRef(value)
-  const latest = useRef(adopt)
+  const latest = useRef({ adopt, own })
   useEffect(() => {
-    latest.current = adopt
+    latest.current = { adopt, own }
   })
+  /** 쓰기를 보내는 동안 와 있던 값 — 그 쓰기를 담았는지 알 수 없다. */
+  const early = useRef<{ readonly value: T } | null>(null)
+  const writing = own?.writing === true
   useEffect(() => {
-    if (value === seen.current || busy) return
+    if (value === seen.current) return
+    if (writing) early.current = { value }
+    if (busy || writing) return
     seen.current = value
-    latest.current(value)
-  }, [value, busy])
+    const { adopt: take, own: mine } = latest.current
+    const stale = mine !== undefined && ((early.current !== null && early.current.value === value) || mine.outdated(value))
+    early.current = null
+    if (stale) mine.reread()
+    else take(value)
+  }, [value, busy, writing])
 }
 
 /**

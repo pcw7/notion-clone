@@ -90,6 +90,7 @@ import * as api from './table-api'
 import { EDITED_OUT_OF_VIEW_NOTICE, MOVED_OUT_OF_VIEW_NOTICE } from '@/lib/database/out-of-view'
 import { SearchEmpty } from './view-search'
 import { useAdoptServerValue, useLiveServerRefresh } from './use-table-changes'
+import { writtenVersions } from '@/lib/database/written-versions'
 import { useRowReminders } from './use-row-reminders'
 import { ReminderMark } from './reminder-bell'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
@@ -216,11 +217,17 @@ export function DatabaseCalendar(props: {
   const [dropDay, setDropDay] = useState<string | null>(null)
   // 표 변경 알림(2k-3 · F-04-24) — 다른 곳에서 바뀌면 서버 렌더(그 달의 격자)를 다시 부르고 새 막대를 받아들인다. 끌기 · 편집 · 만들기
   // 중이면 끝난 뒤에.
-  const calendarBusy = draggingId !== null || editing !== null || busyDay !== null
+  // 날짜 쓰기를 보내는 동안도 바쁘다 — 그사이 온 서버 화면은 그 쓰기 전의 것일 수 있다(FX-21)
+  const [pendingWrites, setPendingWrites] = useState(0)
+  const calendarBusy = draggingId !== null || editing !== null || busyDay !== null || pendingWrites > 0
   useLiveServerRefresh(workspaceId, props.dataSourceId, calendarBusy, props.renderedAt)
   // 막대의 리마인더 종(10n-77) — 보드 · 갤러리와 같은 훅 · 서버가 다시 그릴 때마다(`renderedAt`) 다시 읽는다. 캘린더는 늘 날짜 속성이 있다
   const [reminders] = useRowReminders(workspaceId, props.dataSourceId, rows, true, props.renderedAt)
-  useAdoptServerValue(props.rows, calendarBusy, setRows)
+  useAdoptServerValue(props.rows, calendarBusy, setRows, {
+    writing: pendingWrites > 0 || busyDay !== null,
+    outdated: (next) => writtenVersions.outdated(next),
+    reread: () => router.refresh(),
+  })
   // 카드의 속성(CC-1) — 보이는 컬럼에서 제목 · 배치 기준 날짜 속성을 뺀 것. 이름 · 값을 따라가는 훅은 보드 · 갤러리와 같은 것이고, 보이는 속성에
   // 그 종류가 없으면 읽지 않는다(훅이 컬럼의 종류를 본다 — 질의가 늘지 않는다)
   const badgeColumns = useMemo(
@@ -270,6 +277,7 @@ export function DatabaseCalendar(props: {
       search: props.search ?? null,
     },
     onRowChange: (row) => {
+      writtenVersions.note(row)
       const shown = rows.find((r) => r.id === row.id)
       // 서버가 준 행으로 갈아 끼운다 — 늦게 온(버전이 낮은) 응답은 버린다. 낙관적인 값 · 서버의 답 · 되돌림 모두 이 길이다
       setRows((current) => current.map((r) => (r.id === row.id && notOlder(row.version, r.version) ? row : r)))
@@ -378,6 +386,7 @@ export function DatabaseCalendar(props: {
       return
     }
     const saved = result.value.row
+    writtenVersions.note(saved)
     if (result.value.inView === false) setNotice(EDITED_OUT_OF_VIEW_NOTICE)
     setRows((current) => current.map((r) => (r.id === saved.id && notOlder(saved.version, r.version) ? saved : r)))
   }
@@ -500,6 +509,7 @@ export function DatabaseCalendar(props: {
     }
     if (result.value.inView === false) setNotice(MOVED_OUT_OF_VIEW_NOTICE)
     const saved = result.value.row
+    writtenVersions.note(saved)
     setRows((current) => [...current.filter((r) => r.id !== saved.id), saved])
     router.refresh()
   }
@@ -527,13 +537,16 @@ export function DatabaseCalendar(props: {
     setNotice(null)
     put(after)
     // 뷰를 실어 보낸다 — 필터에 걸리는 날짜로 끌면 카드가 곧 빠지므로 그 까닭을 말한다(10n-16 · 04 *"필터에 걸리는 날짜로 드래그"*)
+    setPendingWrites((n) => n + 1)
     const result = await api.updateCellInView(workspaceId, rowId, datePropertyId, after, { id: viewId, search: props.search ?? null })
+    setPendingWrites((n) => n - 1)
     if (!result.ok) {
       put(before)
       setError(result.message)
       return
     }
     const saved = result.value.row
+    writtenVersions.note(saved)
     if (result.value.inView === false) setNotice(MOVED_OUT_OF_VIEW_NOTICE)
     setRows((current) => current.map((r) => (r.id === saved.id && notOlder(saved.version, r.version) ? saved : r)))
   }
