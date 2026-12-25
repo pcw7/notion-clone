@@ -22,8 +22,9 @@ import { MAX_PROPERTY_DESCRIPTION_LENGTH, MAX_PROPERTY_NAME_LENGTH, newPropertyI
 import { deriveSidecars, type CellValue } from '../database/property-types.ts'
 import type { Tx } from '../db/tx.ts'
 import { indexPageTitles } from '../search/index-page.ts'
-import { delimiterOf, decodeCsv, parseCsv } from './csv-parse.ts'
+import { delimiterOf, parseCsv } from './csv-parse.ts'
 import { columnNames, csvCheckbox, csvDate, csvNumber, detectColumnType, type CsvColumnType } from './csv-types.ts'
+import { decodeText } from './text-decode.ts'
 
 /**
  * 행 · 칸의 상한은 **트랜잭션 10초 안쪽**에서 정했다([보강 CV-1] ⑥) — 열린 쓰기 트랜잭션이 있는 동안 실시간 갱신의 기준점(xid 지평 ·
@@ -69,8 +70,9 @@ export type CsvRead =
   | { readonly ok: false; readonly reason: CsvFailure; readonly limit?: number }
 
 export function readCsv(fileName: string, bytes: Uint8Array): CsvRead {
-  const text = decodeCsv(bytes)
-  if (text === null) return { ok: false, reason: 'invalid_encoding' }
+  const text = decodeText(bytes)
+  // 데이터베이스가 NUL 을 담지 못한다 — 값은 바꿔 넣지 않고 거부한다
+  if (text === null || text.includes('\u0000')) return { ok: false, reason: 'invalid_encoding' }
   const records = parseCsv(text, delimiterOf(fileName))
   if (records === null) return { ok: false, reason: 'invalid_csv' }
   const rows = records.slice(1)

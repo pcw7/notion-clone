@@ -18,6 +18,7 @@
 import { crc32, inflateRawSync } from 'node:zlib'
 
 import { assertSafeEntryPath } from '../export/zip.ts'
+import { decodeCp949 } from './cp949.ts'
 
 const SIG_LOCAL = 0x04034b50
 const SIG_CENTRAL = 0x02014b50
@@ -53,7 +54,8 @@ function decodeName(bytes: Uint8Array, utf8Flag: boolean): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch {
-    return new TextDecoder('euc-kr').decode(bytes)
+    // Node 의 euc-kr 은 확장 한글(똠 · 햏 …)을 깨뜨린다(`cp949.ts`) — CP949 도 아닌 이름만 그쪽으로 흘린다
+    return decodeCp949(bytes) ?? new TextDecoder('euc-kr').decode(bytes)
   }
 }
 

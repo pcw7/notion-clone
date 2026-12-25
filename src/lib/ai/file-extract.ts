@@ -18,6 +18,7 @@
  *   · 던지지 않는다 — 실패는 이유로 돌려준다
  */
 
+import { decodeCp949 } from '../import/cp949.ts'
 import type { ChatImageFormat } from './chat-shared.ts'
 import { extractOoxmlText } from './ooxml-text.ts'
 import { readPdfPages } from './pdf-text.ts'
@@ -202,7 +203,8 @@ function decodeText(bytes: Uint8Array): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch {
-    return new TextDecoder('euc-kr').decode(bytes)
+    // Node 의 euc-kr 은 확장 한글(똠 · 햏 …)을 깨뜨린다(`cp949.ts`) — CP949 로도 다 읽히지 않는 파일만 그쪽으로 흘린다
+    return decodeCp949(bytes) ?? new TextDecoder('euc-kr').decode(bytes)
   }
 }
 

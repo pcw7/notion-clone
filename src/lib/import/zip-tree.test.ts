@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { stripNotionId, titleFromFileName } from './kinds.ts'
+import { titleFromFileName, titleFromStem } from './kinds.ts'
 import { buildZipTree, countNodes, type TreeNode } from './zip-tree.ts'
 
 const e = (path: string) => ({ path, bytes: new Uint8Array() })
@@ -81,9 +81,12 @@ test('★ ⑦ X.md + X.csv — 폴더는 페이지의 것이고 데이터베이�
   assert.deepEqual(tree.ignored, [{ path: 'X.tsv', reason: 'duplicate' }])
 })
 
-test('④ 제목 —노션의 id 접미(32자)를 뗀다 · 8자 접미는 떼지 않는다', () => {
-  assert.equal(stripNotionId('회의록 0123456789abcdef0123456789ABCDEF'), '회의록')
-  assert.equal(stripNotionId('report deadbeef'), 'report deadbeef')
+test('④ 제목 — 노션의 id 접미(32자)를 뗀다 · 8자 접미는 떼지 않는다 · 풀어 쓴 한글은 모아 쓴다(KE-1)', () => {
+  assert.equal(titleFromStem('회의록 0123456789abcdef0123456789ABCDEF'), '회의록')
+  assert.equal(titleFromStem('report deadbeef'), 'report deadbeef')
   assert.equal(titleFromFileName('폴더/회의록 0123456789abcdef0123456789abcdef.md'), '회의록')
   assert.equal(titleFromFileName('.md'), '가져온 페이지')
+  assert.equal(titleFromStem(' '), '가져온 페이지')
+  assert.equal(titleFromFileName(`자료/${'맥 회의록'.normalize('NFD')}.md`), '맥 회의록')
+  assert.equal(titleFromStem('폴더'.normalize('NFD')), '폴더')
 })

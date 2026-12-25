@@ -148,7 +148,7 @@ export function validateUpload(
   if (kind === 'pdf' && input.mime.trim() !== '' && !isPdfDeclared(input.mime)) return 'unsupported_type'
   if (input.size <= 0) return 'empty_file'
   if (input.size > MAX_UPLOAD_BYTES) return 'too_large'
-  if (input.originalName !== null && new TextEncoder().encode(input.originalName).length > MAX_FILENAME_BYTES) {
+  if (input.originalName !== null && new TextEncoder().encode(input.originalName.normalize('NFC')).length > MAX_FILENAME_BYTES) {
     return 'name_too_long'
   }
   return null

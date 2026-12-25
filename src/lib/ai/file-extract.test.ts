@@ -186,6 +186,8 @@ test('★ ④ 글 형식 — CSV 그대로 · CP949 CSV · UTF-8 BOM · UTF-16LE
 
   const cp949 = Buffer.from([0xc7, 0xd1, 0xb1, 0xdb, 0x2c, 0x31, 0x0a, 0x78]) // "한글,1\nx"
   assert.equal(okText(await extractChatFile('엑셀.CSV', cp949)), '한글,1\nx')
+  // 완성형 밖의 확장 한글 "똠"(8C 63) — Node 의 euc-kr 은 앞 바이트를 버린다(KE-1)
+  assert.equal(okText(await extractChatFile('메모.txt', Buffer.from([0x8c, 0x63, 0xb9, 0xe6, 0xb0, 0xa2]))), '똠방각')
 
   assert.equal(okText(await extractChatFile('b.txt', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('가나다')]))), '가나다')
   assert.equal(okText(await extractChatFile('c.tsv', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('가\t나\n다', 'utf16le')]))), '가\t나\n다')
