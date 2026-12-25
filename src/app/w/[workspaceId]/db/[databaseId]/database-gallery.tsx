@@ -58,6 +58,7 @@ import { EMPTY_ROLLUP_PAGE, type RollupPage } from '@/lib/database/rollup-functi
 import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
 import { usePeopleNames } from './use-people-names'
 import { useAdoptServerValue } from './use-table-changes'
+import { writtenVersions } from '@/lib/database/written-versions'
 import { useViewDeltaSync } from './use-view-delta-sync'
 import { appendPage, deltaFallback, mergeDelta } from '@/lib/database/delta-merge'
 import { ownWrites } from '@/lib/database/remote-cells'
@@ -187,6 +188,11 @@ export function DatabaseGallery(props: {
   useAdoptServerValue(props.rows, galleryBusy, (next) => {
     setRows(next)
     setCursor(props.hasMore ? props.nextCursor : null)
+  }, {
+    // 옮기기 · 만들기보다 먼저 그려진 서버 화면은 버리고 다시 부른다(FX-21)
+    writing: pendingMoves > 0 || busy,
+    outdated: (next) => writtenVersions.outdated(next),
+    reread: () => router.refresh(),
   })
   useAdoptServerValue(props.covers, galleryBusy, setCovers)
   const { layout } = props
@@ -268,8 +274,10 @@ export function DatabaseGallery(props: {
   const formulaValues = useMemo(() => formulaValuesByRow(formulas, rows, columns), [formulas, rows, columns])
 
   /** 서버가 준 행으로 갈아 끼운다. 늦게 온(버전이 낮은) 응답은 버린다. */
-  const takeRow = (row: RowJson) =>
+  const takeRow = (row: RowJson) => {
+    writtenVersions.note(row)
     setRows((current) => current.map((r) => (r.id === row.id && notOlder(row.version, r.version) ? row : r)))
+  }
 
   // 카드에서 속성 고치기(EC-1) — 레코드(`DatabaseTable variant="record"`)를 카드 곁에 띄운다. 열린 행은 여기(갤러리)가 들고 있어 카드가 다시
   // 그려지거나 필터 밖으로 나가도 닫히지 않는다. 레코드에서 값이 바뀌면 카드의 배지가 바로 바뀐다(`takeRow` — 낙관적인 값 · 서버의 답 · 되돌림 모두)
@@ -563,6 +571,7 @@ export function DatabaseGallery(props: {
         lane.reload()
         return
       }
+      writtenVersions.note(result.value.row)
       lane.receive(result.value.row, before, result.value.inView)
     })
   }

@@ -33718,6 +33718,201 @@ async function main() {
       await clickOn('[data-testid="db-group-button"]')
     } catch (thrown) { await sectionThrew(thrown) } }
 
+    if (sectionIf('늦게 온 옛 서버 화면 (FX-21 · F-05-06 · F-04-03 · F-04-05)')) { try {
+      // 다시 부른 서버 화면이 **내 옮기기보다 먼저** 읽고 나중에 도착해도 옮긴 카드가 옛 자리로 돌아가지 않는다(정본 X-5 의 단계 [보강 FX-21]).
+      // 서버 렌더의 답과 옮기기의 답을 페이지 안에서 붙잡아 두 차례를 만든다 — ① 옮기기를 보내는 중에 렌더가 온다 ② 옮기기가 끝난 뒤에 온다.
+      // 그동안 카드가 섰던 자리를 모두 적어 옛 자리가 한 번이라도 나오면 떨어진다. 보드 · 갤러리(차례) · 달력. 자기 데이터(API).
+      const stamp = Date.now()
+      const api = async (method, path, body) => {
+        const r = await fetch(`${BASE}/api/workspaces/${workspaceId}${path}`, { method, headers: authed, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+        return { status: r.status, body: await r.json().catch(() => null) }
+      }
+      const until = async (read, want, ms = 10000) => {
+        let got
+        for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if ((got = await read()) === want) return true
+        return false
+      }
+      const centerOf = (sel) => evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.x, top: r.y, h: r.height } })()`)
+      const drag = async (from, to) => {
+        await move(from.x, from.y)
+        await press(from.x, from.y)
+        for (let i = 1; i <= 10; i += 1) {
+          await move(from.x + ((to.x - from.x) * i) / 10, from.y + ((to.y - from.y) * i) / 10, true)
+          await sleep(16)
+        }
+        await release(to.x, to.y)
+      }
+      /** 붙잡기를 건다 — `renders`(이 화면의 서버 렌더) · `writes`(이 화면의 쓰기)는 답을 다 받은 뒤 `open` 이 될 때까지 넘기지 않는다. */
+      const arm = () => evaluate(`(() => {
+        const real = window.__realFetch ?? (window.__realFetch = window.fetch)
+        const gate = () => { let open; const promise = new Promise((done) => { open = done }); return { promise, open } }
+        const held = window.__held = { render: gate(), write: gate(), renders: 0, writes: 0, passed: 0 }
+        window.fetch = async (...args) => {
+          const url = new URL(String(args[0]?.url ?? args[0]), location.href)
+          const method = (args[1]?.method ?? args[0]?.method ?? 'GET').toUpperCase()
+          const isRender = method === 'GET' && url.searchParams.has('_rsc') && url.pathname === location.pathname
+          const isWrite = method !== 'GET' && url.pathname.startsWith('/api/workspaces/')
+          const answer = await real(...args)
+          if (window.__held !== held || (!isRender && !isWrite)) return answer
+          await answer.clone().arrayBuffer()
+          if (isRender) { held.renders += 1; if (held.renders > 1) held.passed += 1; else await held.render.promise }
+          else { held.writes += 1; await held.write.promise }
+          return answer
+        }
+        return true
+      })()`)
+      // 바뀜의 신호(SSE)도 붙잡을 수 있게 한다 — `__quiet` 인 동안 온 것은 쌓아 두었다가 `__loud()` 가 넘긴다. 내 쓰기의 신호가 새 렌더를 부르면
+      // 붙잡아 둔 옛 렌더는 받아들여지기 전에 밀려나, "신호보다 먼저 닿은 옛 화면" 을 볼 수 없다
+      const { identifier: quietable } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+        const Real = window.EventSource
+        if (!Real) return
+        const late = []
+        window.EventSource = class extends Real {
+          addEventListener(type, fn, options) { super.addEventListener(type, (event) => { if (window.__quiet) late.push(() => fn(event)); else fn(event) }, options) }
+        }
+        window.__loud = () => { window.__quiet = false; for (const run of late.splice(0)) run() }
+      })()` })
+      /** `expr` 의 값이 바뀔 때마다 적는다. */
+      const watch = (expr) => evaluate(`(() => {
+        window.__watch?.disconnect()
+        window.__seen = []
+        const look = () => { const now = ${expr}; if (window.__seen.at(-1) !== now) window.__seen.push(now) }
+        window.__watch = new MutationObserver(look)
+        window.__watch.observe(document.body, { subtree: true, childList: true, attributes: true })
+        look()
+      })()`)
+      const seen = () => evaluate(`window.__seen`)
+      const openGate = (name) => evaluate(`window.__held.${name}.open()`)
+      const held = (name, count = 1) => waitFor(`(window.__held?.${name} ?? 0) >= ${count}`, 15000)
+      /**
+       * 한 차례 — 남의 변경으로 서버 렌더를 부르고(붙잡힘) · 내가 옮기고 · 정한 차례로 놓는다. `old` 는 옛 자리의 값 · `next` 는 새 자리의 값.
+       */
+      const round = async ({ poke, act, where, old, next, order }) => {
+        await arm()
+        await poke()
+        if (!(await held('renders'))) return { ok: false, why: '서버 렌더가 오지 않았다' }
+        if (order === 'write-first') await evaluate('window.__quiet = true')
+        await act()
+        if (!(await waitFor(`${where} === ${JSON.stringify(next)}`, 5000))) return { ok: false, why: `먼저 그리기가 없다 ${await evaluate(where)}` }
+        await watch(where)
+        if (!(await held('writes'))) return { ok: false, why: '쓰기가 가지 않았다' }
+        if (order === 'render-first') {
+          await openGate('render')
+          await sleep(400)
+          await openGate('write')
+        } else {
+          await openGate('write')
+          await sleep(400)
+          await openGate('render')
+          await sleep(400)
+          await evaluate('window.__loud()')
+        }
+        // 옛 화면을 버렸으면 다시 부른 것이 온다 — 그것까지 받아들인 뒤에 본다
+        const again = await waitFor('window.__held.passed >= 1', 10000)
+        await sleep(600)
+        const places = await seen()
+        await evaluate('window.__watch.disconnect(); window.__held = null')
+        return { ok: again && !places.includes(old) && places.at(-1) === next, why: JSON.stringify({ again, places, old, next }) }
+      }
+
+      const db = (await api('POST', '/databases', { name: `늦은 화면 ${stamp}`, privateTop: true })).body.database
+      try {
+        const addProp = async (name, type) => (await api('POST', `/data-sources/${db.dataSourceId}/properties`, { name, type })).body.property.id
+        // 여러 값으로 묶은 보드는 남의 변경마다 서버 화면을 다시 부른다(RT-5 ㉓)
+        const state = await addProp('상태', 'multi_select')
+        const due = await addProp('마감', 'date')
+        const option = async (name) => (await api('POST', `/data-sources/${db.dataSourceId}/properties/${state}/options`, { name })).body.option.id
+        const [first, second, third] = [await option('하나'), await option('둘'), await option('셋')]
+        const titleProp = (await api('GET', `/views/${db.defaultViewId}`)).body.view.columns.find((c) => c.type === 'title').propertyId
+        const row = async (title, day) => (await api('POST', `/views/${db.defaultViewId}/rows`, { cells: [
+          { propertyId: titleProp, value: { type: 'title', title: [textRun(title)] } },
+          { propertyId: state, value: { type: 'multi_select', multi_select: [{ id: first }] } },
+          { propertyId: due, value: { type: 'date', date: { start: day } } },
+        ] })).body.row.id
+        const a = await row('가', '2026-03-10')
+        const b = await row('나', '2026-03-17')
+        const c = await row('다', '2026-03-24')
+        const addView = async (type, extra = {}) => (await api('POST', `/databases/${db.id}/views`, { type, name: type, ...extra })).body.view.id
+        // 남의 변경 — 화면을 새로 세우지 않고 서버 렌더만 다시 부르게 한다(다른 행의 제목 · 뷰의 이름)
+        let n = 0
+        const pokeRow = async () => {
+          n += 1
+          await api('PATCH', `/rows/${b}`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun(`나${n}`)] } }] })
+        }
+        const pokeName = (view) => async () => {
+          n += 1
+          await api('PATCH', `/views/${view}`, { name: `이름 ${n}` })
+        }
+
+        // ── 보드 ──
+        const board = await addView('board', { groupBy: { property_id: state } })
+        const card = `[data-testid="db-board-card"][data-row-id="${a}"]`
+        const columnOf = `[...document.querySelectorAll('${card}')].map((e) => e.closest('[data-testid="db-board-column"]').dataset.groupKey).join('+')`
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}?v=${board}` })
+        await waitHydrated(`${card} [data-testid="db-card-move"]`)
+        const moveTo = (key) => async () => {
+          await clickSelector(`${card} [data-testid="db-card-move"]`)
+          const target = `[data-testid="db-card-move-to"][data-group-key="${key}"]`
+          await waitFor(`!!document.querySelector('${target}')`, 5000)
+          await clickSelector(target)
+        }
+        const stateOf = async () => ((await api('GET', `/views/${db.defaultViewId}/rows`)).body?.rows ?? []).find((r) => r.id === a)?.properties?.[state]?.multi_select?.map((o) => o.id).join('+')
+        let result = await round({ poke: pokeRow, act: moveTo(second), where: columnOf, old: first, next: second, order: 'render-first' })
+        check('★ 보드 — 옮기기를 보내는 중에 온 옛 화면은 카드를 되돌리지 않는다', result.ok && (await until(stateOf, second)), result.why)
+        result = await round({ poke: pokeRow, act: moveTo(third), where: columnOf, old: second, next: third, order: 'write-first' })
+        check('★ 보드 — 옮긴 뒤에 온 옛 화면도 카드를 되돌리지 않는다', result.ok && (await until(stateOf, third)), result.why)
+
+        // ── 갤러리 — 차례만 바꾸면 행의 버전이 오르지 않는다 ──
+        const gallery = await addView('gallery')
+        const order = `[...document.querySelectorAll('[data-testid="db-gallery-card"]')].map((e) => e.dataset.rowId).join()`
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}?v=${gallery}` })
+        const grip = `[data-testid="db-gallery-card"][data-row-id="${c}"] [data-testid="db-gallery-grip"]`
+        await waitHydrated(grip)
+        result = await round({
+          poke: pokeName(gallery),
+          act: async () => {
+            const to = await centerOf(`[data-testid="db-gallery-card"][data-row-id="${a}"]`)
+            await drag(await centerOf(grip), { x: to.left + 10, y: to.y })
+          },
+          where: order, old: [a, b, c].join(), next: [c, a, b].join(), order: 'render-first',
+        })
+        check('★ 갤러리 — 차례를 보내는 중에 온 옛 화면은 옛 차례로 되돌리지 않는다', result.ok, result.why)
+
+        // ── 달력 ──
+        const calendar = await addView('calendar')
+        const bar = `[data-testid="db-cal-event"][data-row-id="${a}"]`
+        // 막대가 선 날 — 막대의 가운데를 담은 날짜 칸
+        const dayOf = `(() => { const e = document.querySelector('${bar}'); if (!e) return '(없음)'; const r = e.getBoundingClientRect(); const [x, y] = [r.x + r.width / 2, r.y + r.height / 2]
+          return [...document.querySelectorAll('[data-testid="db-cal-day"]')].find((d) => { const q = d.getBoundingClientRect(); return x >= q.x && x <= q.right && y >= q.y && y <= q.bottom })?.dataset.day ?? '?' })()`
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}?v=${calendar}&m=2026-03` })
+        await waitHydrated(bar)
+        const dragDay = (day) => async () => drag(await centerOf(bar), await centerOf(`[data-testid="db-cal-day"][data-day="${day}"]`))
+        const dateOf = async () => ((await api('GET', `/views/${db.defaultViewId}/rows`)).body?.rows ?? []).find((r) => r.id === a)?.properties?.[due]?.date?.start
+        result = await round({ poke: pokeRow, act: dragDay('2026-03-12'), where: dayOf, old: '2026-03-10', next: '2026-03-12', order: 'render-first' })
+        check('★ 달력 — 날짜를 보내는 중에 온 옛 화면은 막대를 되돌리지 않는다', result.ok && (await until(dateOf, '2026-03-12')), result.why)
+        result = await round({ poke: pokeRow, act: dragDay('2026-03-19'), where: dayOf, old: '2026-03-12', next: '2026-03-19', order: 'write-first' })
+        check('★ 달력 — 날짜를 바꾼 뒤에 온 옛 화면도 막대를 되돌리지 않는다', result.ok && (await until(dateOf, '2026-03-19')), result.why)
+        // 카드의 연필로 연 팝오버에서 고친 것도 같다 — 막대가 되돌아왔다 다시 가면 새로 서서 닫은 뒤의 포커스까지 잃는다
+        const dateCell = `[data-testid="db-card-edit-popover"] td[data-property-id="${due}"]`
+        const editInPopover = (day) => async () => {
+          const over = await centerOf(bar)
+          await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: over.x, y: over.y })
+          await clickUntil(`${bar} [data-testid="db-card-edit"]`, `!!document.querySelector('${dateCell}')`)
+          await clickUntil(dateCell, `document.querySelector('${dateCell}')?.contains(document.activeElement) === true`)
+          await key('Enter')
+          await waitFor(`!!document.querySelector('${dateCell} input[type="date"]')`, 5000)
+          await evaluate(`(() => { const el = document.querySelector('${dateCell} input[type="date"]')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '${day}'); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+          await key('Enter')
+        }
+        result = await round({ poke: pokeRow, act: editInPopover('2026-03-26'), where: dayOf, old: '2026-03-19', next: '2026-03-26', order: 'write-first' })
+        check('★ 달력 — 카드의 팝오버로 날짜를 고친 뒤에 온 옛 화면도 막대를 되돌리지 않는다', result.ok && (await until(dateOf, '2026-03-26')), result.why)
+      } finally {
+        await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: quietable }).catch(() => {})
+        await api('POST', `/pages/${db.id}/trash`, {}).catch(() => {})
+      }
+    } catch (thrown) { await sectionThrew(thrown) } }
+
     if (sectionIf('도구줄 팝오버의 포커스 (10n-28 · F-12-13)')) { try {
       // 도구줄의 패널(필터 · 정렬 …)을 열면 포커스가 패널 안의 첫 조작 요소로 간다 · Esc 로 닫으면 연 단추로 돌아온다 — 마우스로 열 때 · 키보드
       // (단추에서 Enter)로 열 때 모두. 전에는 포커스가 단추에 남아 Esc 가 패널에 닿지 않았다(10n-27 에서 찾았다). ARIA 대화상자 · WCAG 2.4.3.

@@ -11,6 +11,7 @@ import type { RowJson } from '@/lib/database/http'
 import { MAX_BULK_ROWS } from '@/lib/database/limits'
 import { overLimitText, type BulkPatch, type RowSelectionStore } from '@/lib/database/row-selection'
 import { applyBulkToGroups, applyBulkToRows } from '@/lib/database/row-selection-apply'
+import { writtenVersions } from '@/lib/database/written-versions'
 import { base, call, JSON_HEADERS } from './table-api'
 
 /** 끄는 것들을 흐리게 하고 포인터 옆에 수를 띄운다. 돌려준 함수가 둘 다 거둔다. */
@@ -129,6 +130,7 @@ export function moveMany(move: ManyMove): () => Promise<ManyMoveResult> {
     const moved: readonly { row: RowJson; inView: boolean }[] = result.value
     if (moved.length === 0) return DONE
     const fresh = moved.map((m) => m.row)
+    for (const row of fresh) writtenVersions.note(row)
     const gone = moved.filter((m) => !m.inView).map((m) => m.row.id)
     const set = { kind: 'set', propertyId: '', rows: fresh, names: {} } as const
     const drop = { kind: 'trashed', ids: gone } as const
