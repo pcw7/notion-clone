@@ -6749,6 +6749,8 @@ async function main() {
 
       // ⑰ 풀고 다시 연다 — 저장된 것이 그대로 그려진다
       await fetch(`${pagesUrl}/${chromePage}/lock`, { method: 'DELETE', headers: authed })
+      // 열린 화면이 풀린 소식을 받아 다시 읽는다 — 그것을 보고 떠난다. 바로 떠나면 흐르던 응답이 끊겨 서버에 "destination stream closed early" 가 남는다
+      await waitFor(EDITABLE, 10000)
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${chromePage}` })
       check('★ 다시 열면 저장된 언어(TypeScript) · 비운 캡션 · 받은 캡션 · 쳐 넣은 코드가 그대로 · 다시 고칠 수 있다',
         await waitFor(`${EDITABLE}
