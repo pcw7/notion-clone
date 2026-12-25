@@ -23,8 +23,7 @@ test('① 거부 코드마다 다른 말 · 파일 이름 · 상한', () => {
 })
 
 test('④ CSV(CV-1) — 인코딩의 말 · 상한 · 데이터베이스 줄 · 가져온 수 · 받는 확장자', () => {
-  assert.ok(importFailureMessage('invalid_encoding', 'a.CSV').includes('CP949'))
-  assert.ok(!importFailureMessage('invalid_encoding', 'a.md').includes('CP949'))
+  assert.ok(['a.CSV', 'a.md'].every((f) => importFailureMessage('invalid_encoding', f).startsWith(`${f} — 글자를 읽을 수 없습니다.`)))
   assert.equal(importFailureMessage('too_many_rows', 'a.csv', 10000), 'a.csv — 행이 너무 많습니다. 한 번에 10,000행까지입니다.')
   assert.ok(importFailureMessage('value_too_long', 'a.csv', 2000).includes('2,000자'))
   assert.equal(importedNotice(0, 1), '1개 데이터베이스를 가져왔습니다.')
@@ -67,8 +66,8 @@ test('③ 건너뛴 항목(8m-2a · 8m-2b) — 이유마다 다른 말 · 모르
   assert.equal(new Set(reasons.map((r) => skipReasonLabel(r))).size, reasons.length)
   assert.ok(reasons.every((r) => skipReasonLabel(r) !== '건너뜀'), '이유마다 제 말이 있다')
   // CSV 의 인코딩 거부는 "빈 페이지로 남김" 이 아니다(ZC-1)
-  assert.ok(skipReasonLabel('invalid_encoding', 'a/표.CSV').includes('CP949'))
-  assert.ok(!skipReasonLabel('invalid_encoding', 'a/글.md').includes('CP949'))
+  assert.equal(skipReasonLabel('invalid_encoding', 'a/표.CSV'), '글자를 읽을 수 없는 CSV')
+  assert.ok(skipReasonLabel('invalid_encoding', 'a/글.md').includes('빈 페이지로 남김'))
   assert.equal(skipReasonLabel('oops'), '건너뜀')
   assert.equal(skippedNotice(0), '')
   assert.equal(skippedNotice(3), '건너뛴 것 3개')

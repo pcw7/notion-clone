@@ -135,7 +135,10 @@ export async function uploadFile(ctx: SessionContext, input: UploadInput): Promi
   return { ok: true, file: toStoredFile(file) }
 }
 
-/** 행 하나를 넣는다 — 워크스페이스가 사라졌으면 null. 리전은 워크스페이스에서 온다(불변식 RG1: 엔드포인트를 코드에 박지 않는다). */
+/**
+ * 행 하나를 넣는다 — 워크스페이스가 사라졌으면 null. 리전은 워크스페이스에서 온다(불변식 RG1: 엔드포인트를 코드에 박지 않는다).
+ * 이름은 NFC 로 담는다(KE-1) — macOS 의 한글 이름은 풀어 쓴 꼴로 와서, 그대로 두면 Windows 에서 받을 때 자모가 흩어져 보인다.
+ */
 async function insertFileRow(
   tx: Tx,
   ctx: SessionContext,
@@ -148,7 +151,7 @@ async function insertFileRow(
                        original_name, checksum, ref_count, uploaded_by, created_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, now())
      RETURNING id, workspace_id, storage_key, mime, size_bytes, original_name, checksum, ref_count`,
-    [row.id, ctx.workspaceId, workspace.region_id, row.storageKey, row.mime, row.size, row.originalName, row.checksum, ctx.userId],
+    [row.id, ctx.workspaceId, workspace.region_id, row.storageKey, row.mime, row.size, row.originalName?.normalize('NFC') ?? null, row.checksum, ctx.userId],
   )
 }
 

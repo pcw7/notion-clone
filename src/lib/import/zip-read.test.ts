@@ -107,8 +107,10 @@ test('★ ③ 이름 — UTF-8 표시가 없어도 UTF-8 · 아니면 CP949 · �
     { name: enc.encode('표시없음.md'), data: enc.encode('a') },
     { name: cp949, data: enc.encode('b') },
     { name: enc.encode('폴더\\안.md'), data: enc.encode('c') },
+    // "똠/햏.md" — 완성형 밖의 확장 한글. Node 의 euc-kr 은 앞 바이트를 버린다(KE-1)
+    { name: Buffer.from([0x8c, 0x63, 0x2f, 0xc1, 0x64, 0x2e, 0x6d, 0x64]), data: enc.encode('d') },
   ])
-  assert.deepEqual(textOf(readZip(zip)), [['표시없음.md', 'a'], ['한글.txt', 'b'], ['폴더/안.md', 'c']])
+  assert.deepEqual(textOf(readZip(zip)), [['표시없음.md', 'a'], ['한글.txt', 'b'], ['폴더/안.md', 'c'], ['똠/햏.md', 'd']])
 })
 
 test('★ ⑤ select — 고른 항목만 풀고 · 나머지는 돌려주지도 적지도 크기에 세지도 않는다', () => {

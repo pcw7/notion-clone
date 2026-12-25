@@ -67,6 +67,15 @@ after(async () => {
 const png = (size = 8): Uint8Array => new Uint8Array(size).fill(137)
 
 describe('uploadFile — 받아서 저장한다', () => {
+  test('풀어 쓴(NFD) 한글 이름은 모아 써서 담는다 — 길이 상한도 모아 쓴 이름으로 센다(KE-1)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const name = `${'각'.repeat(150)}.png` // NFC 454바이트 · NFD 1,354바이트(상한 900)
+    const result = await uploadFile(fx.owner.ctx, { bytes: png(16), mime: 'image/png', originalName: name.normalize('NFD') })
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(result.file.originalName, name)
+    assert.equal((await getFile(fx.owner.ctx, result.file.id))?.originalName, name)
+  })
+
   test('행과 바이트가 함께 생긴다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const result = await uploadFile(fx.owner.ctx, {

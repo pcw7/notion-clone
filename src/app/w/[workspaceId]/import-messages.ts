@@ -34,9 +34,7 @@ export function importFailureMessage(reason: unknown, file?: unknown, limit?: un
     case 'too_large':
       return `${name}파일이 너무 큽니다.${typeof limit === 'number' ? ` 지금 요금제에서는 ${mb(limit)}까지입니다.` : ''}`
     case 'invalid_encoding':
-      return typeof file === 'string' && /\.(csv|tsv)$/i.test(file)
-        ? `${name}UTF-8 이나 CP949(EUC-KR)로 된 파일만 읽을 수 있습니다.`
-        : `${name}UTF-8 로 된 파일만 읽을 수 있습니다.`
+      return `${name}글자를 읽을 수 없습니다. UTF-8 · UTF-16 · CP949(EUC-KR)로 저장한 파일만 가져올 수 있습니다.`
     case 'not_found':
       return '가져올 곳을 찾을 수 없습니다.'
     case 'too_deep':
@@ -53,7 +51,7 @@ const SKIP_LABELS: Readonly<Record<string, string>> = {
   corrupt: '깨진 파일',
   unsupported_type: '가져올 수 없는 형식',
   duplicate: '같은 이름',
-  invalid_encoding: 'UTF-8 이 아님(빈 페이지로 남김)',
+  invalid_encoding: '글자를 읽을 수 없음(빈 페이지로 남김)',
   invalid_csv: '따옴표가 닫히지 않은 CSV',
   value_too_long: '칸 하나의 글이 너무 긴 CSV',
   too_many_columns: '열이 너무 많은 CSV',
@@ -63,7 +61,7 @@ const SKIP_LABELS: Readonly<Record<string, string>> = {
 
 /** 건너뛴 항목의 이유(ZIP 의 부분 성공 · 8m-2a). `path` 는 CSV 의 인코딩 거부를 가른다(ZC-1 — 빈 페이지가 남지 않는다). */
 export const skipReasonLabel = (reason: unknown, path?: unknown): string => {
-  if (reason === 'invalid_encoding' && typeof path === 'string' && /\.(csv|tsv)$/i.test(path)) return 'UTF-8 · CP949 가 아닌 CSV'
+  if (reason === 'invalid_encoding' && typeof path === 'string' && /\.(csv|tsv)$/i.test(path)) return '글자를 읽을 수 없는 CSV'
   return (typeof reason === 'string' && SKIP_LABELS[reason]) || '건너뜀'
 }
 

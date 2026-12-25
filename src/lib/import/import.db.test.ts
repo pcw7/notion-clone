@@ -4,14 +4,15 @@
  *   ① 마크다운 하나 → 내 개인 최상위의 페이지 · 제목은 첫 `# 제목` · 본문은 블록으로
  *   ② 여럿 → 받은 순서대로 · 평문 · 제목 없는 마크다운은 파일 이름(확장자를 뺀다)
  *   ③ 놓을 곳 — 페이지 아래 · 게스트는 페이지를 줘야 한다 · 볼 수 없는 · 없는 · 모양이 틀린 부모는 not_found
- *   ④ 거부 — 형식 · 수 · 크기(요금제의 상한 — 올리면 받는다) · UTF-8 아님 · **전부이거나 아무것도**(뒤 파일이 거부되면 앞 파일도 없다)
+ *   ④ 거부 — 형식 · 수 · 크기(요금제의 상한 — 올리면 받는다) · 글로 읽을 수 없음 · **전부이거나 아무것도**(뒤 파일이 거부되면 앞 파일도 없다)
  *   ⑤ 옮기지 못한 것 — 파일마다 · 합계
  *   ⑥ ZIP(8m-2a) — 우리 내보내기의 꼴(이름.md + 폴더)이 계층으로 · 폴더만의 페이지 · 노션의 id 접미 · 제목은 # 제목
- *   ⑦ ZIP 의 부분 성공 — 안전하지 않은 경로 · 가져올 수 없는 형식 · UTF-8 아님(빈 페이지로 남기고 자식은 그대로)을 적는다
+ *   ⑦ ZIP 의 부분 성공 — 안전하지 않은 경로 · 가져올 수 없는 형식 · 글로 읽을 수 없음(빈 페이지로 남기고 자식은 그대로)을 적는다
  *   ⑧ ZIP 의 통째 거부 — ZIP 아님 · 크기 · 페이지 수 · 가져올 것이 없다 · 놓을 곳의 거부는 전부를 되돌린다
  *   ⑨ ZIP 안의 링크 · 이미지(8m-2b) — 한 줄짜리 하위 링크는 그 자리의 참조 · 언급 안 된 하위는 끝에 · 다른 페이지는 멘션(역인덱스) · 이미지는
  *     올린 파일(같은 이미지는 파일 하나 · 참조 수는 블록 수) · 쓰지 않은 · 큰 · 가짜 이미지는 건너뛴 것
  *   ⑩ 되돌려지면 저장한 객체를 지운다 — 저장 중의 오류 · 페이지도 파일 행도 남지 않는다
+ *   ⑪ 옛 한글 파일(KE-1) — CP949 · UTF-16 의 본문 · CP949 이름의 ZIP · 풀어 쓴(NFD) 이름은 모아 쓴 제목 · NUL 은 `\uFFFD` 로
  */
 
 import { test, before, after } from 'node:test'
@@ -118,7 +119,7 @@ test('★ ③ 놓을 곳 — 페이지 아래 · 게스트는 페이지를 줘�
   assert.deepEqual(await importFiles(member.ctx, [file('m.md', 'x')], { parentPageId: 'not-a-uuid' }), { ok: false, reason: 'not_found' })
 })
 
-test('★ ④ 거부 — 형식 · 수 · 크기(올리면 받는다) · UTF-8 아님 · 전부이거나 아무것도', async (t) => {
+test('★ ④ 거부 — 형식 · 수 · 크기(올리면 받는다) · 글로 읽을 수 없음 · 전부이거나 아무것도', async (t) => {
   if (skipReason) return t.skip(skipReason)
   const before = await pageCount()
   assert.deepEqual(await importFiles(fx.owner.ctx, []), { ok: false, reason: 'no_files' })
@@ -152,6 +153,22 @@ test('⑤ 옮기지 못한 것 — 파일마다 · 합계', async (t) => {
   assert.deepEqual(result.value.losses, { html: 1, images: 1, links: 0, formatting: 0 })
 })
 
+test('★ ⑪ 옛 한글 파일 — CP949 · UTF-16 의 본문 · 풀어 쓴 파일 이름 · NUL 은 나머지 글을 지키며 바꾼다', async (t) => {
+  if (skipReason) return t.skip(skipReason)
+  const cp949: ImportFile = { name: '메모장.txt', bytes: Uint8Array.from([0xc7, 0xd1, 0xb1, 0xdb, 0x20, 0x8c, 0x63]) } // "한글 똠"
+  const utf16: ImportFile = { name: '유니코드.md', bytes: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# 유니코드 제목\n\n본문', 'utf16le')]) }
+  const result = await importFiles(fx.owner.ctx, [cp949, utf16, file(`${'맥 메모'.normalize('NFD')}.txt`, '맥에서')])
+  assert.ok(result.ok, JSON.stringify(result))
+  assert.deepEqual(result.value.pages.map((p) => p.title), ['메모장', '유니코드 제목', '맥 메모'])
+  assert.deepEqual(await bodyShape(result.value.pages[0]!.id), [['paragraph', '한글 똠']])
+  assert.deepEqual(await bodyShape(result.value.pages[1]!.id), [['paragraph', '본문']])
+
+  const nul = await importFiles(fx.owner.ctx, [file('널.md', '# 제\u0000목\n\n앞\u0000뒤')])
+  assert.ok(nul.ok, JSON.stringify(nul))
+  assert.equal(nul.value.pages[0]!.title, '제\uFFFD목')
+  assert.deepEqual(await bodyShape(nul.value.pages[0]!.id), [['paragraph', '앞\uFFFD뒤']])
+})
+
 // ── ZIP (8m-2a) ──
 const zipOf = (files: readonly [string, string | Uint8Array][]): ImportFile => {
   const zip = createZipWriter()
@@ -161,22 +178,22 @@ const zipOf = (files: readonly [string, string | Uint8Array][]): ImportFile => {
   return { name: 'export.zip', bytes: Buffer.concat(parts) }
 }
 /** 저장(store)만 하는 손 ZIP — 쓰기가 거부하는 경로(`../`)를 넣으려고. */
-const rawZip = (files: readonly [string, Uint8Array][]): ImportFile => {
+const rawZip = (files: readonly [string | Uint8Array, Uint8Array][], flags = 0x0800): ImportFile => {
   const locals: Buffer[] = []
   const centrals: Buffer[] = []
   let offset = 0
   for (const [path, data] of files) {
-    const name = Buffer.from(path)
+    const name = Buffer.from(path as string)
     const head = Buffer.alloc(30)
     head.writeUInt32LE(0x04034b50, 0)
-    head.writeUInt16LE(0x0800, 6)
+    head.writeUInt16LE(flags, 6)
     head.writeUInt32LE(crc32(data) >>> 0, 14)
     head.writeUInt32LE(data.byteLength, 18)
     head.writeUInt32LE(data.byteLength, 22)
     head.writeUInt16LE(name.byteLength, 26)
     const central = Buffer.alloc(46)
     central.writeUInt32LE(0x02014b50, 0)
-    central.writeUInt16LE(0x0800, 8)
+    central.writeUInt16LE(flags, 8)
     central.writeUInt32LE(crc32(data) >>> 0, 16)
     central.writeUInt32LE(data.byteLength, 20)
     central.writeUInt32LE(data.byteLength, 24)
@@ -217,7 +234,23 @@ test('★ ⑥ ZIP — 이름.md + 폴더가 계층으로 · 폴더만의 페이�
   assert.deepEqual(result.value.skipped, [])
 })
 
-test('★ ⑦ ZIP 의 부분 성공 — 위험한 경로 · 가져올 수 없는 형식 · UTF-8 아님(빈 페이지 · 자식은 그대로)', async (t) => {
+test('★ ⑪ 옛 한글 ZIP — CP949 이름(확장 한글)의 폴더와 파일 · 풀어 쓴 이름의 폴더는 모아 쓴 제목', async (t) => {
+  if (skipReason) return t.skip(skipReason)
+  const enc = new TextEncoder()
+  const result = await importZip(fx.owner.ctx, rawZip([
+    [Uint8Array.from([0x8c, 0x63, 0x2e, 0x74, 0x78, 0x74]), Uint8Array.from([0xc7, 0xd1, 0xb1, 0xdb])], // "똠.txt" — "한글"
+    [Uint8Array.from([0x8c, 0x63, 0x2f, 0xc7, 0xd1, 0xb1, 0xdb, 0x2e, 0x6d, 0x64]), enc.encode('안쪽')], // "똠/한글.md"
+    [enc.encode('폴더/각 장.md'.normalize('NFD')), enc.encode('맥')],
+  ], 0))
+  assert.ok(result.ok, JSON.stringify(result))
+  assert.deepEqual(result.value.skipped, [])
+  const byTitle = new Map(result.value.pages.map((p) => [p.title, p.id]))
+  assert.deepEqual([...byTitle.keys()], ['똠', '한글', '폴더', '각 장'])
+  assert.equal(await parentOf(byTitle.get('한글')!), byTitle.get('똠'))
+  assert.deepEqual(await bodyShape(byTitle.get('똠')!), [['paragraph', '한글'], ['page', '']])
+})
+
+test('★ ⑦ ZIP 의 부분 성공 — 위험한 경로 · 가져올 수 없는 형식 · 글로 읽을 수 없음(빈 페이지 · 자식은 그대로)', async (t) => {
   if (skipReason) return t.skip(skipReason)
   const enc = new TextEncoder()
   const result = await importZip(fx.owner.ctx, rawZip([

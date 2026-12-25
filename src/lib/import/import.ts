@@ -9,11 +9,11 @@
  * 그 밖의 파일 하나가 페이지 하나다. 본문은 `markdown.ts` 가 만든 문서를 **본문 세션**(`openPageBody` — 서버 명령의 본문 쓰기 길 하나 · 복제와 같다)
  * 으로 쓴다.
  *
- *   · 낱 파일(`importFiles`) — `.md` · `.markdown` · `.txt` · 한 번에 스물 · 파일마다 요금제의 크기(`import.max_bytes`) · UTF-8 · **전부이거나
+ *   · 낱 파일(`importFiles`) — `.md` · `.markdown` · `.txt` · 한 번에 스물 · 파일마다 요금제의 크기(`import.max_bytes`) · **전부이거나
  *     아무것도**(파일 하나라도 거부되면 아무 페이지도 남지 않는다)
  *   · ZIP(`importZip` · 8m-2a) — ZIP 자체가 요금제의 크기 안 · 풀린 크기의 합은 그 열 배(그리고 500 MiB)까지 · 항목 천 · 페이지 오백. 폴더 계층이
  *     페이지 나무가 된다(`zip-tree.ts`). **부분 성공** — 항목 하나의 문제(안전하지 않은 경로 · 암호 · 깨짐 · 가져올 수 없는 형식 · 같은 이름 ·
- *     UTF-8 아님)는 그것만 건너뛰고 적는다. UTF-8 이 아닌 파일의 자리는 빈 페이지로 남긴다(그 아래 페이지들의 부모다). 구조의 거부(놓을 곳 ·
+ *     글로 읽을 수 없음)는 그것만 건너뛰고 적는다. 읽을 수 없는 파일의 자리는 빈 페이지로 남긴다(그 아래 페이지들의 부모다). 구조의 거부(놓을 곳 ·
  *     깊이)는 전부를 되돌린다
  *   · ZIP 안의 CSV(ZC-1 · [보강 ZC-1]) — 파일 하나가 데이터베이스 하나이고 같은 이름 폴더의 Markdown 이 행의 본문이다(`csv-row-files.ts`). 읽을 수
  *     없는 CSV 는 그것만 건너뛰고(폴더의 파일은 전처럼 페이지) · 행 · 칸의 합이 CSV 의 상한을 넘으면 ZIP 전체를 거부한다
@@ -43,8 +43,9 @@ import { MAX_FILENAME_BYTES, sniffImageMime, validateUpload, type AllowedMime } 
 import { MAX_CSV_CELLS, MAX_CSV_ROWS, planCsv, writeCsvDatabase, type CsvFailure, type CsvPlan } from './csv-database.ts'
 import { pairRowFiles, type PairedRows } from './csv-row-files.ts'
 import type { CsvColumnType } from './csv-types.ts'
-import { importKindOf, stripNotionId, titleFromFileName } from './kinds.ts'
+import { importKindOf, titleFromFileName, titleFromStem } from './kinds.ts'
 import { emptyImportLosses, markdownToDoc, textToDoc, type ImportLinks, type ImportLosses, type MarkdownImport } from './markdown.ts'
+import { decodeText } from './text-decode.ts'
 import { resolveZipHref } from './zip-links.ts'
 import { readZip, type ZipEntry, type ZipSkipReason } from './zip-read.ts'
 import { buildZipTree, countNodes, csvKeyOf, type TreeIgnoreReason, type TreeNode } from './zip-tree.ts'
@@ -73,7 +74,7 @@ export type ImportFailure =
   | 'unsupported_type'
   /** 요금제의 파일 크기 상한(ZIP 은 ZIP 자체 · 풀린 합)을 넘었다. */
   | 'too_large'
-  /** UTF-8 이 아니다(낱 파일 · CSV 는 CP949 도 아니다). */
+  /** 글로 읽을 수 없다 — UTF-8 · UTF-16(BOM) · CP949 가 아니다. */
   | 'invalid_encoding'
   /** CSV 의 거부([보강 CV-1]) — 닫히지 않은 따옴표 · 행 · 열 · 칸의 상한 · 칸 하나의 길이. */
   | Exclude<CsvFailure, 'invalid_encoding'>
@@ -133,14 +134,11 @@ function addLosses(into: ImportLosses, from: ImportLosses): void {
 
 const fail = (reason: ImportFailure, extra: { file?: string; limit?: number } = {}) => ({ ok: false, reason, ...extra }) as const
 
-/** UTF-8 로 읽어 문서로 — UTF-8 이 아니면 null. `links` 는 ZIP 안의 상대 주소를 푼다(마크다운만). */
+/** 글로 읽어(`text-decode.ts`) 문서로 — 글로 읽을 수 없으면 null. `links` 는 ZIP 안의 상대 주소를 푼다(마크다운만). */
 function parseFile(name: string, bytes: Uint8Array, links: ImportLinks | null = null): MarkdownImport | null {
-  let text: string
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    return null
-  }
+  // NUL 은 `\uFFFD` 로 — CommonMark 의 규칙이고, 데이터베이스가 NUL 을 담지 못한다
+  const text = decodeText(bytes)?.replaceAll('\u0000', '\uFFFD') ?? null
+  if (text === null) return null
   return importKindOf(name) === 'markdown' ? markdownToDoc(text, links) : textToDoc(text)
 }
 
@@ -276,7 +274,7 @@ function checkImage(entry: ZipEntry): ZipAsset['check'] {
 
 /** 이미지의 원래 이름 — 경로의 마지막 조각. 표의 상한(900 바이트)을 넘으면 이름 없이 둔다. */
 function assetName(path: string): string | null {
-  const name = path.split('/').pop() ?? ''
+  const name = (path.split('/').pop() ?? '').normalize('NFC')
   return name !== '' && Buffer.byteLength(name, 'utf8') <= MAX_FILENAME_BYTES ? name : null
 }
 
@@ -424,7 +422,7 @@ async function importZipIn(tx: Tx, ctx: SessionContext, zip: ImportFile, parentI
       if (parsed === null) skipped.push({ path: node.file.path, reason: 'invalid_encoding' })
     }
     const title =
-      parsed?.title ?? (node.file !== null ? titleFromFileName(node.file.path) : stripNotionId(node.name).trim() || '가져온 페이지')
+      parsed?.title ?? (node.file !== null ? titleFromFileName(node.file.path) : titleFromStem(node.name))
     return { ...item, title, parsed }
   })
   for (const asset of assets.values()) {
@@ -448,7 +446,7 @@ async function importZipIn(tx: Tx, ctx: SessionContext, zip: ImportFile, parentI
       plan.rows,
       files.map((f) => ({ title: f.title, doc: f.parsed?.doc ?? { blocks: [] } })),
     )
-    databases.set(item.id, { plan, name: stripNotionId(item.node.name).trim() || '가져온 페이지', paired, files })
+    databases.set(item.id, { plan, name: titleFromStem(item.node.name), paired, files })
     csvRows += paired.rows.length
     csvCells += plan.cells + paired.added
     const file = item.node.csv!.path

@@ -7,9 +7,10 @@ import assert from 'node:assert/strict'
 
 import { decodeCp949 } from './cp949.ts'
 import { MAX_CSV_CELLS, MAX_CSV_COLUMNS, MAX_CSV_ROWS, planCsv } from './csv-database.ts'
-import { decodeCsv, delimiterOf, parseCsv } from './csv-parse.ts'
+import { delimiterOf, parseCsv } from './csv-parse.ts'
 import { columnNames, csvCheckbox, csvDate, csvNumber, detectColumnType, type CsvColumnType } from './csv-types.ts'
 import { importKindOf } from './kinds.ts'
+import { decodeText } from './text-decode.ts'
 import { buildZipTree } from './zip-tree.ts'
 
 const utf8 = (text: string) => new TextEncoder().encode(text)
@@ -40,18 +41,25 @@ test('① 파서 표 — 따옴표 · 따옴표 안의 쉼표 · 줄바꿈 · ""
   assert.equal(delimiterOf('표.csv'), ',')
 })
 
-test('② 판독 — UTF-8 · BOM · CP949 · 둘 다 아닌 것 · NUL', () => {
-  assert.equal(decodeCsv(utf8('이름,값')), '이름,값')
-  assert.equal(decodeCsv(Uint8Array.from([0xef, 0xbb, 0xbf, ...utf8('a,b')])), 'a,b')
+test('② 판독 — UTF-8 · BOM · UTF-16 · CP949 · 어느 것도 아닌 것 · NUL', () => {
+  assert.equal(decodeText(utf8('이름,값')), '이름,값')
+  assert.equal(decodeText(Uint8Array.from([0xef, 0xbb, 0xbf, ...utf8('a,b')])), 'a,b')
   // CP949 — "한글" 과 완성형 밖의 "똠"(확장 영역)
-  assert.equal(decodeCsv(Uint8Array.from([0xc7, 0xd1, 0xb1, 0xdb, 0x2c, 0x8c, 0x63])), '한글,똠')
-  assert.equal(decodeCsv(Uint8Array.from([0xff, 0xfe, 0x41, 0x00])), null, 'UTF-16 BOM')
-  assert.equal(decodeCsv(utf8('a\u0000b')), null, 'NUL')
+  assert.equal(decodeText(Uint8Array.from([0xc7, 0xd1, 0xb1, 0xdb, 0x2c, 0x8c, 0x63])), '한글,똠')
+  // UTF-16 은 BOM 이 있을 때만(KE-1 — 메모장의 "유니코드" · 엑셀의 "유니코드 텍스트")
+  assert.equal(decodeText(Uint8Array.from([0xff, 0xfe, 0x00, 0xac, 0x2c, 0x00])), '가,')
+  assert.equal(decodeText(Uint8Array.from([0xfe, 0xff, 0xac, 0x00, 0x00, 0x2c])), '가,')
+  assert.equal(decodeText(Uint8Array.from([0xff, 0xfe, 0x41])), null, 'UTF-16 의 끊긴 짝')
+  assert.equal(decodeText(Uint8Array.from([0xff, 0xfe, 0x00, 0xd8])), null, 'UTF-16 의 홀로 선 대리 글자')
+  assert.equal(decodeText(Uint8Array.from([0x00, 0xac, 0x00, 0xb0])), null, 'BOM 없는 UTF-16 은 짐작하지 않는다')
+  assert.equal(decodeText(utf8('a\u0000b')), 'a\u0000b', 'UTF-8 글의 NUL 은 부르는 쪽이 정한다')
+  assert.deepEqual(planCsv('a.csv', utf8('a\u0000b')), { ok: false, reason: 'invalid_encoding' }, 'CSV 는 NUL 을 거부한다')
+  assert.equal(decodeText(Uint8Array.from([0xc7, 0xd1, 0x00])), null, 'CP949 의 NUL 은 이진 파일로 본다')
   // 확장 영역의 처음 · 끝(81 41 = 갂 · C6 52 = 힣)과 앞 A1 대의 확장 — Node 의 euc-kr 은 여기를 조용히 깨뜨린다
-  assert.equal(decodeCsv(Uint8Array.from([0x81, 0x41, 0xc6, 0x52, 0x41])), '갂힣A')
-  assert.equal(decodeCsv(Uint8Array.from([0x8c, 0x63, 0xa2, 0xe6])), '똠€')
-  assert.equal(decodeCsv(Uint8Array.from([0xc6, 0x53])), null, '확장 영역 밖')
-  assert.equal(decodeCsv(Uint8Array.from([0x41, 0xc7])), null, '끊긴 짝')
+  assert.equal(decodeText(Uint8Array.from([0x81, 0x41, 0xc6, 0x52, 0x41])), '갂힣A')
+  assert.equal(decodeText(Uint8Array.from([0x8c, 0x63, 0xa2, 0xe6])), '똠€')
+  assert.equal(decodeText(Uint8Array.from([0xc6, 0x53])), null, '확장 영역 밖')
+  assert.equal(decodeText(Uint8Array.from([0x41, 0xc7])), null, '끊긴 짝')
   // 모든 음절이 꼭 하나의 바이트 짝에서 나온다(확장 8,822 + KS X 1001 2,350)
   const seen = new Set<string>()
   for (let lead = 0x81; lead <= 0xfe; lead += 1) {
