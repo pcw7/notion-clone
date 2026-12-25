@@ -69,6 +69,8 @@ export type ImageViewDeps = {
   readonly openImageAlt: (blockId: string) => void
   /** 캡션 입력을 연다(10n-62) — 편집기 밖의 입력칸(코드 캡션과 같은 것). 읽기 전용 편집기는 아무것도 하지 않는다. */
   readonly openImageCaption: (blockId: string) => void
+  /** 이미지 크게 보기(IZ-1) — 그림이 속한 뷰를 함께 넘긴다(동기화 사본 안이면 그 뷰). 없으면(미리보기) 열지 않는다. */
+  readonly openImageViewer?: (view: EditorView, blockId: string) => void
 }
 
 /** 정렬 단추의 말(10n-63). */
@@ -322,6 +324,12 @@ export function imageNodeView(
     return handle
   }
 
+  /** 크게 보기(IZ-1) — 그림이 서 있을 때만(깨지면 틀을 걷는다). */
+  const openViewer = (): void => {
+    const id = containerIdAt(view, getPos)
+    if (id !== '' && dom.querySelector('.blk-image-frame')) deps.openImageViewer?.(view, id)
+  }
+
   const renderImage = (source: ImageSource, caption: string, alt: string): void => {
     const url = imageDisplayUrl(deps.workspaceId, source)
     if (url === null) return
@@ -335,6 +343,7 @@ export function imageNodeView(
     img.addEventListener('error', () => {
       // 정본 엣지 케이스: *"깨진 이미지 대신 '불러올 수 없음' + 원본 링크."* 손잡이도 함께 걷는다(틀째)
       frame.remove()
+      controls.querySelector('.blk-image-view')?.remove()
       const box = element('div', 'blk-image-error', '이미지를 불러올 수 없습니다. ')
       const link = element('a', 'blk-image-origin', '원본 열기')
       link.href = url
@@ -344,6 +353,16 @@ export function imageNodeView(
       dom.prepend(box)
     })
     frame.append(img)
+    // 크게 보기(IZ-1) — 고칠 수 있으면 두 번 누르기(한 번은 블록 고르기) · 고칠 수 없으면 한 번. 폭 손잡이는 그림 밖의 요소라 걸리지 않는다
+    if (deps.openImageViewer) {
+      frame.dataset.zoomable = ''
+      img.addEventListener('click', () => {
+        if (!view.editable) openViewer()
+      })
+      img.addEventListener('dblclick', () => {
+        if (view.editable) openViewer()
+      })
+    }
     // 손잡이는 늘 단다 — 읽기 전용 편집기에서는 CSS 가 숨기고 눌러도 쓰지 않는다(편집할 수 있게 바뀌어도 다시 그리지 않는다)
     for (const side of ['left', 'right'] as const) frame.append(resizeHandle(side, frame))
     dom.prepend(frame)
@@ -385,6 +404,15 @@ export function imageNodeView(
     } else if (source !== null) {
       dom.dataset.state = 'ready'
       renderImage(source, readCaption(props), imageAltText(current.attrs.format, props))
+      // 크게 보기(IZ-1) — 단추 줄의 맨 앞(편집할 수 있을 때 — 읽기 전용은 그림을 누른다 · CSS 가 숨긴다)
+      if (deps.openImageViewer) {
+        const viewButton = element('button', 'blk-image-view', '⤢ 크게 보기')
+        viewButton.type = 'button'
+        viewButton.setAttribute('data-testid', 'image-view-open')
+        viewButton.addEventListener('mousedown', (event) => event.preventDefault())
+        viewButton.addEventListener('click', openViewer)
+        controls.append(viewButton)
+      }
       // 대체 텍스트(10d-1b) — 편집할 수 있을 때만 쓴다(읽기 전용 편집기에서는 CSS 가 숨기고, 눌러도 열지 않는다)
       const altButton = element('button', 'blk-image-alt', altButtonLabel(current.attrs.format))
       altButton.type = 'button'

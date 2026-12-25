@@ -446,8 +446,14 @@
   background: rgba(0, 0, 0, 0.04);
 }
 
-/* 대체 텍스트 단추(10d-1b · F-12-13) · 캡션 단추(10n-62) · 정렬 단추(10n-63) — 그림 아래 · 머물거나 키보드로 오면 보인다 · 읽기 전용
-   편집기에서는 없다. */
+/* 크게 보기(IZ-1) — 고칠 수 없으면 그림을 한 번 눌러 연다 */
+.blk-editor[contenteditable='false'] .blk-image-frame[data-zoomable] img {
+  cursor: zoom-in;
+}
+
+/* 크게 보기 단추(IZ-1) · 대체 텍스트 단추(10d-1b · F-12-13) · 캡션 단추(10n-62) · 정렬 단추(10n-63) — 그림 아래 · 머물거나 키보드로 오면
+   보인다 · 읽기 전용 편집기에서는 없다. */
+.blk-image .blk-image-view,
 .blk-image .blk-image-alt,
 .blk-image .blk-image-caption-open,
 .blk-image .blk-image-align-button {
@@ -462,6 +468,8 @@
   cursor: pointer;
   opacity: 0;
 }
+.blk-image:hover .blk-image-view,
+.blk-image .blk-image-view:focus-visible,
 .blk-image:hover .blk-image-alt,
 .blk-image .blk-image-alt:focus-visible,
 .blk-image:hover .blk-image-caption-open,
@@ -478,6 +486,7 @@
   display: inline-flex;
   gap: 0.25rem;
 }
+.blk-editor[contenteditable='false'] .blk-image-view,
 .blk-editor[contenteditable='false'] .blk-image-alt,
 .blk-editor[contenteditable='false'] .blk-image-caption-open,
 .blk-editor[contenteditable='false'] .blk-image-align {

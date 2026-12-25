@@ -33,6 +33,7 @@
 import { keydownHandler } from '@tiptap/pm/keymap'
 import { redo, undo } from '@tiptap/pm/history'
 import type { Command, EditorState, Transaction } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
 
 import type { BlockType } from '../block/types.ts'
 import type { Color } from '../contracts/rich-text.ts'
@@ -51,6 +52,7 @@ import {
 } from './block-selection.ts'
 import { removeEmptyColumnCommand } from './column-edit.ts'
 import { openEquationCommand } from './equation-block.ts'
+import { openImageViewerCommand } from './image-block.ts'
 import { enterInlineDatabaseCommand } from './inline-database-enter.ts'
 import { insertInlineEquationCommand, openSelectedInlineEquationCommand, type InlineEquationRef } from './inline-equation.ts'
 import {
@@ -119,6 +121,8 @@ export type EditorKeymapDeps = CommandDeps & Pick<ToggleAllDeps, 'setCollapsedAl
   openAi?: (blockId: string) => boolean
   /** 글을 고른 Ctrl/Cmd+J — AI 로 고치기의 메뉴를 연다(AI-3 · F-10-02). 열었으면 true. 없으면 바인딩이 없다. */
   openAiEdit?: () => boolean
+  /** 고른 이미지 블록의 Space · 노드 뷰의 "크게 보기" · 누르기 — 이미지 크게 보기를 연다(IZ-1 · F-01-15). */
+  openImageViewer?: (view: EditorView, blockId: string) => void
   /**
    * 되돌리기 · 다시 하기. 없으면 ProseMirror history(Phase 0 편집기). 협업 편집기는 y-prosemirror 의 것을 넘긴다 — 내 편집만
    * 되돌린다(F-05-15 · `collab/collab-editor.ts`).
@@ -224,9 +228,9 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
     bindings['Mod-/'] = openBlockMenuCommand(deps.openBlockMenu)
   }
 
-  // AI 에게 묻기(AI-2) — 빈 문단의 스페이스. 열지 않으면 키를 넘긴다(글자가 들어간다).
-  if (deps.openAi) {
-    bindings.Space = aiSpaceCommand(deps.openAi)
+  // 이미지 블록 하나를 고른 Space 는 크게 보기(IZ-1) · AI 에게 묻기(AI-2)는 빈 문단의 스페이스. 둘 다 아니면 키를 넘긴다(글자가 들어간다).
+  if (deps.openAi || deps.openImageViewer) {
+    bindings.Space = chain(...(deps.openImageViewer ? [openImageViewerCommand(deps.openImageViewer)] : []), ...(deps.openAi ? [aiSpaceCommand(deps.openAi)] : []))
   }
   // AI 로 고치기(AI-3) — 글을 고른 Ctrl/Cmd+J(브라우저의 내려받기 단축키보다 먼저 먹는다)
   if (deps.openAiEdit) {
@@ -251,7 +255,7 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
 
 /** 읽기 전용에서도 도는 키 — 문서를 바꾸지 않는 것(블록 고르기 · 모두 고르기 · 블록 메뉴 · 토글 모두 열기 · 닫기). */
 const READ_ONLY_KEYS: ReadonlySet<string> = new Set(
-  ['Escape', 'ArrowUp', 'ArrowDown', 'Shift-ArrowUp', 'Shift-ArrowDown', 'Mod-a', 'Mod-/', 'Mod-Alt-t'].map(normalizeKeys),
+  ['Escape', 'ArrowUp', 'ArrowDown', 'Shift-ArrowUp', 'Shift-ArrowDown', 'Mod-a', 'Mod-/', 'Mod-Alt-t', 'Space'].map(normalizeKeys),
 )
 
 /**

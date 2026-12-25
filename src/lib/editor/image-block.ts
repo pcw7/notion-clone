@@ -8,9 +8,12 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import type { Command, EditorState } from '@tiptap/pm/state'
+import { NodeSelection, type Command, type EditorState } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
 
 import { IMAGE_TYPE, readImageAlt, readImageLayout, withImageAlt, withImageLayout, type ImageAlt, type ImageLayout } from '../block/image.ts'
+import { blockIdOf } from './attr-read.ts'
+import { isBlockSelection } from './block-selection.ts'
 import { codeCaptionText, isCaptionFormatted, withCodeCaption } from '../block/code.ts'
 import { sameJsonValue } from '../contracts/json-safe.ts'
 import { VIDEO_TYPE } from '../block/video-block.ts'
@@ -19,6 +22,32 @@ import { blockTypeOf, findContainerById } from './pm-blocks.ts'
 
 /** 이미지 블록 하나의 지금 값. */
 export type ImageBlockInfo = { readonly blockId: string; readonly pos: number; readonly node: PmNode; readonly alt: ImageAlt }
+
+/**
+ * 고른 것이 이미지 블록 하나면 Space 로 크게 본다(IZ-1) — 눌러서 고른 노드 선택 · 블록 하나의 선택. 그림이 서 있지 않으면(빈 블록 ·
+ * 올리는 중 · 깨짐 — 노드 뷰에 틀이 없다) 키를 넘긴다.
+ */
+export function openImageViewerCommand(open: (view: EditorView, blockId: string) => void): Command {
+  return (state, dispatch, view) => {
+    const selection = state.selection
+    let pos: number
+    let id: string
+    if (selection instanceof NodeSelection) {
+      pos = selection.from
+      id = blockIdOf(selection.$from.parent)
+    } else if (isBlockSelection(selection) && selection.rootPositions.length === 1) {
+      const root = selection.rootPositions[0]!
+      const container = state.doc.nodeAt(root)
+      pos = root + 1
+      id = container ? blockIdOf(container) : ''
+    } else return false
+    if (id === '' || state.doc.nodeAt(pos)?.type.name !== IMAGE_TYPE) return false
+    const dom = view?.nodeDOM(pos) as HTMLElement | null | undefined
+    if (!view || !dom?.querySelector('.blk-image-frame')) return false
+    if (dispatch) open(view, id)
+    return true
+  }
+}
 
 /** 이 블록이 이미지 블록이면 그 지금 값, 아니면(없다 · 타입이 바뀌었다) null. */
 export function imageBlockInfo(state: EditorState, blockId: string): ImageBlockInfo | null {

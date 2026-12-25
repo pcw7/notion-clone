@@ -170,6 +170,7 @@ describe('전역 키 — 판정은 레지스트리에서 읽는 한 길(KS-3)', 
    */
   const DIRECT_MOD_ALLOWED: Readonly<Record<string, string>> = {
     'body-editor.tsx': 'Mod+F(페이지 안 찾기 — 레지스트리에 아직 없는 키 · 에디터 화면 전용). 레지스트리에 올릴 때 걷는다',
+    'image-viewer.tsx': '단축키가 아니라 막기 — 열린 창 뒤로 Mod 조합을 넘기지 않고(브라우저의 되돌리기 Z · Y) Mod 가 낀 키에는 아무것도 하지 않는다',
   }
 
   test('★ keydown 을 듣는 파일이 Mod 키를 직접 비교하지 않는다(예외는 이유와 함께)', () => {

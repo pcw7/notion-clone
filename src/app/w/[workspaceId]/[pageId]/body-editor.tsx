@@ -103,6 +103,7 @@ import {
   FindBarLazy as FindBar,
   FormatToolbarLazy as FormatToolbar,
   ImageAltDialogLazy,
+  EditorImageViewerLazy,
   LinkedDatabasePickerLazy,
   prefetchEditorPopups,
   SuggestionCardLazy,
@@ -722,6 +723,8 @@ export function BodyEditor({
   }, [closeCalloutIcon])
   /** 이미지의 대체 텍스트 대화상자(10d-1b · F-12-13) — 연 블록과 연 순간의 값. */
   const [imageAltUi, setImageAltUi] = useState<{ readonly blockId: string; readonly alt: ImageAlt } | null>(null)
+  /** 이미지 크게 보기(IZ-1) — 연 그림이 속한 뷰와 블록. 읽기 전용에서도 연다. */
+  const [imageViewerUi, setImageViewerUi] = useState<{ readonly view: EditorView; readonly blockId: string } | null>(null)
   const equationUiRef = useRef<EquationUi | null>(null)
   const equationCloseRef = useRef<((restoreFocus: boolean) => void) | null>(null)
   /** 코멘트를 쓰는 중 — 앵커는 **여는 순간** 만든다(아래). */
@@ -2108,6 +2111,7 @@ export function BodyEditor({
         const info = current ? imageBlockInfo(current.state, id) : null
         if (info !== null) setImageAltUi({ blockId: id, alt: info.alt })
       },
+      openImageViewer: (view, blockId) => setImageViewerUi({ view, blockId }),
       // 인라인 수식(Phase 2 1b) — 누르거나 골라서 Enter · Ctrl/Cmd+Shift+E 로 넣은 빈 수식.
       openInlineEquation: (ref) => openInlineEquationUi(ref),
       // 링크(Ctrl/Cmd+K · 1e-2) — 서식 툴바의 링크 입력칸을 연다. 고른 글자가 없으면 툴바가 없어 아무 일도 없다.
@@ -2787,6 +2791,7 @@ export function BodyEditor({
             }}
           />
         )}
+        {imageViewerUi !== null && <EditorImageViewerLazy {...imageViewerUi} workspaceId={workspaceId} onClose={() => setImageViewerUi(null)} />}
         {/* 콜아웃 아이콘의 고르개(디자인-4c) — 편집기 밖 · 아이콘 칸(24px) 자리의 상자 아래에 선다(고르개는 `top-full`). */}
         {editable && calloutIconUi !== null && (
           <div className="absolute z-30 h-6 w-6" style={{ top: calloutIconUi.top, left: calloutIconUi.left }}>
