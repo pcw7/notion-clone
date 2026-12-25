@@ -30888,8 +30888,9 @@ async function main() {
       const made = await fetch(`${BASE}/api/workspaces/${workspaceId}/pages`, { method: 'POST', headers: authed, body: JSON.stringify({ title: `계측 ${Date.now()}` }) })
       const page = (await made.json()).page.id
       const marker = (await dbQuery(`SELECT coalesce(max(id), 0)::text AS max FROM perf_event`))[0].max
-      // 보고기는 화면이 선 뒤에 늦게 받는다(BD-7) — 서기 전에 떠나면 그 읽기는 남지 않는다(정본에 적은 한계). 0.5초만 기다리던 때 전체 판에서 한 번
-      // 아무것도 오지 않았다(213a488c). 보고기가 세워진 **뒤에** 웹 바이탈이 관찰을 시작하므로 그 관찰을 신호로 기다린다.
+      // 보고기는 화면이 선 뒤에 늦게 받는다(BD-7) — 서기 전에 떠나면 그 읽기는 남지 않는다(정본에 적은 한계). 보고기가 세워진 **뒤에** 웹 바이탈이
+      // 관찰을 시작하므로 그 관찰을 신호로 기다린다. 워커가 맡은 화면에서 떠나며 보낸 것이 워커를 기다리다 사라졌다(OF-6 — 전체 판 두 번) — 아래에서
+      // 워커가 맡은 채로 다섯 번 떠난다.
       const watch = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
         const observe = PerformanceObserver.prototype.observe
         PerformanceObserver.prototype.observe = function (o) { if (o?.type === 'largest-contentful-paint') window.__vitalsAt ??= performance.now(); return observe.apply(this, arguments) }
@@ -30914,6 +30915,23 @@ async function main() {
         editor !== undefined && editor.completed === true && editor.route === '/w/[id]/[id]' && metrics.has('TTFB') && metrics.has('FCP')
           && rows.every((r) => r.sample_rate === 1 && !r.route.includes(page) && !r.route.includes('perf')),
         JSON.stringify({ rows, standing, readyAt, vitalsAt }))
+
+      const tries = []
+      for (let n = 0; n < 5; n += 1) {
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}?from=perf&n=${n}` })
+        await waitFor(`location.search.endsWith('n=${n}') && document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
+        const worker = await waitFor(`!!navigator.serviceWorker.controller`, 15000)
+        await sleep(800)
+        const from = (await dbQuery(`SELECT coalesce(max(id), 0)::text AS max FROM perf_event`))[0].max
+        await send('Page.navigate', { url: 'about:blank' })
+        let came = false
+        for (let i = 0; i < 20 && !came; i += 1) {
+          await sleep(200)
+          came = (await dbQuery(`SELECT 1 FROM perf_event WHERE id > $1 AND metric_key = 'editor_ready' LIMIT 1`, [from])).length > 0
+        }
+        tries.push({ worker, came })
+      }
+      check('★ 서비스 워커가 맡은 화면에서 떠나도 보낸 것이 사라지지 않는다 — 다섯 번 모두(OF-6)', tries.every((t) => t.worker && t.came), JSON.stringify(tries))
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('이 기기의 글자 크기 (10d-4 · F-12-13)')) { try {
