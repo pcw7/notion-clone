@@ -53,6 +53,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Lock } from 'lucide-react'
+import dynamic from 'next/dynamic'
 import Link from '@/app/link'
 
 import type { MvpViewType } from '@/lib/database/view'
@@ -63,6 +64,9 @@ import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { moveMenuFocus } from './row-menu-keys'
 import { useScreenRouter as useRouter } from './screen-router'
 import * as api from './table-api'
+
+/** CSV 합치기 창(CV-2)은 처음 열 때 받는다. */
+const CsvMergeDialog = dynamic(() => import('./csv-merge-dialog').then((m) => m.CsvMergeDialog), { ssr: false })
 
 /** 탭의 종류 아이콘. 장식이다 — 이름이 곧 종류를 말한다. */
 export const VIEW_TYPE_ICON: Readonly<Record<string, string>> = { table: '▦', board: '▥', list: '≡', gallery: '⊞', calendar: '▤', chart: '◔', timeline: '☰', form: '✎', map: '⌖' }
@@ -85,6 +89,7 @@ export function ViewTabs({
   canEdit,
   canAddPersonal,
   canExport,
+  canMerge,
   sources,
   onPick,
   readOnly = false,
@@ -131,7 +136,11 @@ export function ViewTabs({
   const canDuplicateMine = personalOk && duplicable
   /** 내 탭을 모두에게 보일 수 있나 — 구조를 고칠 수 있고 잠기지 않았을 때만(`canEdit` 가 둘을 이미 담는다). */
   const canShare = mine && !readOnly && canEdit
-  const hasMenu = current !== null && (canManage || canExport || canDuplicateMine)
+  /** CSV 의 행을 지금 보는 소스에 합친다(CV-2) — 대시보드는 행을 보는 뷰가 아니다 · 제안 모드에서는 닫는다. */
+  const mergeSource = canMerge && !readOnly && current !== null && current.type !== 'dashboard' ? current.dataSourceId : null
+  /** 합치기 창이 열린 소스 — 그 사이 탭을 옮겨도 창의 대상은 그대로다. */
+  const [merging, setMerging] = useState<string | null>(null)
+  const hasMenu = current !== null && (canManage || canExport || canDuplicateMine || mergeSource !== null)
   /** 공유 뷰의 수 — 마지막 공유 뷰는 지울 수 없고(서버가 공유만 센다), 내 탭은 세지 않는다. */
   const sharedCount = views.filter((view) => !view.personal).length
 
@@ -604,6 +613,22 @@ export function ViewTabs({
                     CSV 로 내보내기
                   </button>
                 )}
+                {mergeSource !== null && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="db-view-merge-csv"
+                    disabled={busy}
+                    onClick={() => {
+                      // 포커스를 메뉴 단추로 돌린 뒤 연다 — 창을 닫으면 그리로 돌아간다
+                      finish()
+                      setMerging(mergeSource)
+                    }}
+                    className={MENU_ITEM}
+                  >
+                    CSV 합치기
+                  </button>
+                )}
                 {canManage && stepLeft !== undefined && (
                   <button
                     type="button"
@@ -846,6 +871,7 @@ export function ViewTabs({
           {error}
         </p>
       )}
+      {merging !== null && <CsvMergeDialog workspaceId={workspaceId} dataSourceId={merging} onClose={() => setMerging(null)} onChanged={() => router.refresh()} />}
     </nav>
   )
 }

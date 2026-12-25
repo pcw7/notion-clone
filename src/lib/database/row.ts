@@ -259,7 +259,7 @@ export function isRowFailure<T>(v: T | RowResult<never>): v is RowResult<never> 
  *
  * 기본 옵션은 **만들 때만** 적용한다. 셀을 비우는 것을 막지 않는다(`property.ts` `seedStatus` 머리말 · §3.2-29).
  */
-function defaultCells(gate: DataSourceGate, given: readonly RowCell[]): RowCell[] {
+export function defaultCells(gate: DataSourceGate, given: readonly RowCell[]): RowCell[] {
   const sent = new Set(given.map((cell) => cell.propertyId))
   const out: RowCell[] = []
   for (const meta of gate.properties.values()) {

@@ -28,6 +28,11 @@ test('★ 옮기기 — 목적지가 있으면 그 제목 · 없으면 말하지
   assert.equal(activityLine({ type: 'page.moved', movedTo: null }), '이 페이지를 옮겼습니다')
 })
 
+test('CSV 합치기(CV-2) — 더한 행의 수를 말한다', () => {
+  assert.equal(activityLine({ type: 'property.updated', movedTo: null, csvRows: 1200 }), 'CSV 에서 1,200개 추가')
+  assert.equal(activityLine({ type: 'property.updated', movedTo: null, csvRows: null }), '속성을 고쳤습니다')
+})
+
 test('보이는 종류마다 한 줄이 있다 — 빈 글이 없다', () => {
   for (const type of PAGE_ACTIVITY_TYPES) {
     const line = activityLine({ type, movedTo: null })
