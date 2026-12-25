@@ -610,6 +610,9 @@ async function launchBrowser(executable) {
       '--window-size=1280,900',
       '--no-first-run',
       '--no-default-browser-check',
+      // 뒤에 열린 탭의 프로세스 우선순위를 낮추지 않는다(FX-20) — CPU 가 바쁘면 새 탭 · 다른 탭이 15초 안에 그려지지 않았다. 보이는
+      // 상태(`visibilityState`)와 타이머는 그대로라 "뒤에 있는 탭" 을 보는 검사의 뜻은 바뀌지 않는다.
+      '--disable-renderer-backgrounding',
       'about:blank',
     ],
     { stdio: 'ignore' },
@@ -1391,11 +1394,26 @@ async function main() {
       await sleep(60)
     }
     /**
+     * 그 요소에 지금 사건을 보내면 React 가 받는가(FX-20). DOM 노드의 `__reactProps$…` 키만 보면 이르다 — React 는 그것을 **그리는 중**에 붙이고,
+     * 화면이 확정(commit)되기 전의 사건은 대상 없이 버린다(`getNearestMountedFiber` — Placement · Hydrating 이 남은 조상이 있으면 아직이다).
+     * 큰 화면을 느린 CPU 가 그리면 그 사이가 수백 ms 라, 키가 붙자마자 누른 "공유" 가 버려져 패널이 열리지 않았다(전체 판 b175f64). 그래서
+     * React 와 똑같이 센다: 4098 = Placement(2) | Hydrating(4096) · tag 3 = HostRoot.
+     */
+    const REACT_LIVE = `((el) => {
+      const key = Object.keys(el).find((k) => k.startsWith('__reactFiber'))
+      if (!key) return false
+      const own = el[key]
+      let mounted = own, node = own
+      for (let next = own; next && !next.alternate; next = node.return) { node = next; if (node.flags & 4098) mounted = node.return }
+      while (node.return) node = node.return
+      return node.tag === 3 && mounted === own
+    })`
+    /**
      * 누르기 전에 React 가 그 요소에 붙기를 기다린다(FX-7) — 서버가 그린 단추는 하이드레이션 전에도 보이고, 그때 누르면 버려진다. BD-3(#807)이
      * 패널을 지연 로드로 바꾼 뒤 하이드레이션이 늦어져 "주소 열기 → 글자가 보이면 한 번 누르기" 절이 패널 없이 떨어졌다(FX-5 · FX-6 은 절마다
      * 다시 누르기로 고쳤다). 편집기(ProseMirror) 안은 React 가 그리지 않으므로 기다리지 않는다. 3초가 지나면 예전처럼 그대로 누른다.
      */
-    const hydratedCheck = (find) => `(() => { const el = ${find}; return !el || !!el.closest('.ProseMirror') || Object.keys(el).some((k) => k.startsWith('__reactProps')) })()`
+    const hydratedCheck = (find) => `(() => { const el = ${find}; return !el || !!el.closest('.ProseMirror') || ${REACT_LIVE}(el) })()`
     const clickText = async (text, selector = 'button') => {
       const find = `[...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.trim().includes(${JSON.stringify(text)}))`
       await waitFor(hydratedCheck(find), 3000)
@@ -1503,12 +1521,12 @@ async function main() {
       return false
     }
     /**
-     * 그 요소에 React 가 붙기를(하이드레이션 — DOM 노드의 `__reactProps$…` 키) 기다린다. 서버가 그린 HTML 은 먼저 서고 처리기는 나중에
+     * 그 요소에 React 가 붙기를(하이드레이션이 확정되기 — `REACT_LIVE`) 기다린다. 서버가 그린 HTML 은 먼저 서고 처리기는 나중에
      * 붙는다 — 그 전의 사건은 버려진다. 다시 하면 되는 클릭과 달리 **파일 넣기는 다시 해도 소용없다** — 같은 파일이 이미 들어 있으면
      * change 가 다시 오지 않는다(커스텀 이모지 7c-2b — #376 판 · 처리기가 받지 못해 입력에 파일이 남았다).
      */
     const waitHydrated = (sel, ms = 10000) =>
-      waitFor(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && Object.keys(e).some((k) => k.startsWith('__reactProps')) })()`, ms)
+      waitFor(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && ${REACT_LIVE}(e) })()`, ms)
     /**
      * 서비스 워커가 이 화면을 맡기를 기다린다. 워커가 처음 켜지는 순간에 아직 뜨는 중이던 화면은 `clients.claim()` 이 놓친다(브라우저의 규칙 —
      * 다음 이동부터 맡는다). 절을 홀로 돌리면 첫 화면이 그럴 수 있어, 그때는 한 번 다시 연다. `sel` 은 다시 연 뒤 기다릴 것.
@@ -2398,7 +2416,7 @@ async function main() {
 
     // ① 루트 페이지 — 모두에게 전체 권한이 직접 부여돼 있다.
     // 단추가 서는 것만이 아니라 React 가 붙기까지 기다린다 — 서버가 그린 단추를 그 전에 누르면 패널이 열리지 않는다(UI-1 묶음 판 · 감속 4 에서 "(패널 없음)")
-    const shareHydrated = `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유' && Object.keys(b).some((k) => k.startsWith('__reactProps')))`
+    const shareHydrated = `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유' && ${REACT_LIVE}(b))`
     await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${shareParent}` })
     await waitFor(shareHydrated, 15000)
     check('공유 버튼이 있다', await clickText('공유'))
@@ -34596,7 +34614,7 @@ async function main() {
       const SECTION = '[role="dialog"][aria-label="공유 설정"] [data-testid="publish-section"]'
       const openShare = async (pageId) => {
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageId}` })
-        await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유' && Object.keys(b).some((k) => k.startsWith('__reactProps')))`, 15000)
+        await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유' && ${REACT_LIVE}(b))`, 15000)
         await clickText('공유')
         return waitFor(`!!document.querySelector('${SECTION} [data-testid="publish-expiry"]')`, 8000)
       }
@@ -46983,7 +47001,7 @@ async function main() {
       // 않아 절이 없었다 — #392 의 전체 판 · 홀로 3/3 · HANDOFF §7). 단추에 React 가 붙은 뒤 누른다(`waitHydrated` 와 같은 표지).
       const openShare = async (pageId) => {
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageId}` })
-        await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유' && Object.keys(b).some((k) => k.startsWith('__reactProps')))`, 15000)
+        await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '공유' && ${REACT_LIVE}(b))`, 15000)
         await clickText('공유')
         return waitFor(`!!document.querySelector('${SECTION}')`, 8000)
       }
