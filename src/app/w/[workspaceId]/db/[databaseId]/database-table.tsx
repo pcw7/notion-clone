@@ -197,6 +197,7 @@ import {
 } from '@/lib/database/row-drag'
 // 하위 항목 트리의 끌기 규칙(DT-1)은 트리를 고칠 수 있을 때만 받는다 — 처음 받는 JS 에 넣지 않는다(아래 `treeDrop`)
 import type { SubItemDrop, TreeDropMark, TreeRowBox } from '@/lib/database/sub-item-drop'
+import { onDragEscape } from './drag-escape'
 import { GroupLanesContext, GroupSyncContext, type GroupLane } from './group-lanes'
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { scrollerOf } from '@/lib/dom/edge-scroll'
@@ -2831,21 +2832,15 @@ export function DatabaseTable(props: {
       setRowLineY(null)
       setRowInside(null)
     }
-    // Esc 는 끌기만 그만둔다 — 고른 것은 남는다(MR-3). 고름을 푸는 Esc 보다 먼저 받는다(capture)
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || rowGrab.current?.active !== true) return
-      event.preventDefault()
-      onPointerCancel()
-    }
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerCancel)
-    window.addEventListener('keydown', onKey, true)
+    const stopEscape = onDragEscape(() => rowGrab.current?.active === true, onPointerCancel)
     return () => {
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerCancel)
-      window.removeEventListener('keydown', onKey, true)
+      stopEscape()
     }
   })
 

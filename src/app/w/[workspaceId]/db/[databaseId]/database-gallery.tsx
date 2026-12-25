@@ -74,6 +74,7 @@ import {
   stepTarget,
   type CardBox,
 } from '@/lib/database/row-drag'
+import { onDragEscape } from './drag-escape'
 import { GroupLanesContext, type GroupLane } from './group-lanes'
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { scrollerOf } from '@/lib/dom/edge-scroll'
@@ -654,21 +655,15 @@ export function DatabaseGallery(props: {
       setDraggingCard(null)
       setCardMark(null)
     }
-    // Esc 는 끌기만 그만둔다 — 고른 것은 남는다(MR-3). 고름을 푸는 Esc 보다 먼저 받는다(capture)
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || cardGrab.current?.active !== true) return
-      event.preventDefault()
-      onPointerCancel()
-    }
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerCancel)
-    window.addEventListener('keydown', onKey, true)
+    const stopEscape = onDragEscape(() => cardGrab.current?.active === true, onPointerCancel)
     return () => {
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerCancel)
-      window.removeEventListener('keydown', onKey, true)
+      stopEscape()
     }
   })
   // 이 덩이를 차선으로 올린다(G-3b) — 끄는 덩이가 이 격자에 막대를 그리게 하고 옮긴 카드를 넘긴다. 렌더마다 다시 올린다(지금의 카드 · 더 보기를

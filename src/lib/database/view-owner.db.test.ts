@@ -49,14 +49,14 @@ import { createDatabase } from './database.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
 import type { FilterNode } from './filter.ts'
 import { createFormView, readForm, setFormQuestions, updateFormSettings } from './form.ts'
-import { moveRow, queryGroupCalculations, queryGroupColumnCalculations, queryGroupPlaces, queryGroupRows, queryGroupSummary, queryGroups } from './group.ts'
+import { moveRow, moveRows, queryGroupCalculations, queryGroupColumnCalculations, queryGroupPlaces, queryGroupRows, queryGroupSummary, queryGroups } from './group.ts'
 import { queryMapPins } from './map-query.ts'
 import { addProperty, addSelectOption, deleteProperty, getSchema } from './property.ts'
 import { queryRows } from './query.ts'
 import { readRowDelta } from './row-delta.ts'
 import { closeRowFeed, subscribeRows, type RowFeedListener } from './row-feed.ts'
 import { rowStandsInView } from './row-in-view.ts'
-import { moveViewRow } from './row-order.ts'
+import { moveViewRow, moveViewRows } from './row-order.ts'
 import { readRowPage } from './row-page.ts'
 import { createRow, updateCells } from './row.ts'
 import { readScreenBundle } from './screen-bundle.ts'
@@ -243,6 +243,7 @@ const PROBES: readonly Probe[] = [
   },
   { name: 'queryGroupPlaces', type: 'board', call: (x, id, w) => queryGroupPlaces(x.ctx, id, [w.a]) },
   { name: 'moveRow', type: 'board', call: (x, id, w) => moveRow(x.ctx, id, { rowId: w.a, groupKey: w.todo, beforeRowId: null }) },
+  { name: 'moveRows', type: 'board', call: (x, id, w) => moveRows(x.ctx, id, { rowIds: [w.a, w.b], groupKey: w.todo, beforeRowId: null }) },
   { name: 'queryGroupSummary', type: 'chart', call: (x, id) => queryGroupSummary(x.ctx, id) },
   { name: 'queryCalendar', type: 'calendar', call: (x, id) => queryCalendar(x.ctx, id, MONTH) },
   { name: 'queryUndatedRows', type: 'calendar', call: (x, id) => queryUndatedRows(x.ctx, id) },
@@ -251,6 +252,7 @@ const PROBES: readonly Probe[] = [
   { name: 'readRowDelta', call: async (x, id, w) => readRowDelta(x.ctx, w.ds, id, await currentChangeCursor()) },
   { name: 'rowStandsInView', call: (x, id, w) => rowStandsInView(x.ctx, id, w.a), gone: (r) => r === null },
   { name: 'moveViewRow', call: (x, id, w) => moveViewRow(x.ctx, id, { rowId: w.a, beforeRowId: null }) },
+  { name: 'moveViewRows', call: (x, id, w) => moveViewRows(x.ctx, id, { rowIds: [w.a, w.b], beforeRowId: null }) },
   { name: 'exportViewCsv', call: (x, id) => exportViewCsv(x.ctx, id) },
   { name: 'prepareExport', call: (x, id, w) => prepareExport(x.ctx, { kind: 'page', rootId: w.dbId }, { viewId: id }) },
   {
@@ -400,6 +402,7 @@ describe('③ 보기만 하는 사람', () => {
     assert.equal((await moveViewRow(x, mine, { rowId: w.c, beforeRowId: w.a })).ok, true, '손 순서도 뷰의 설정이다')
     assert.equal(reasonOf(await moveViewRow(x, mine, { rowId: w.hidden, beforeRowId: null })), 'not_found', '★ 볼 수 없는 행은 없는 것이다')
     assert.equal(reasonOf(await moveViewRow(x, mine, { rowId: w.b, beforeRowId: w.hidden })), 'not_found')
+    assert.equal(reasonOf(await moveViewRows(x, mine, { rowIds: [w.b, w.hidden], beforeRowId: null })), 'not_found', '★ 여럿 가운데 하나만 볼 수 없어도 통째로(MR-3)')
 
     // 보드 — 자리는 되고, 다른 열로 옮기는 것(값 쓰기)은 여전히 행의 권한이다
     const board = await makePersonal(mia, w, 'board')
@@ -407,6 +410,8 @@ describe('③ 보기만 하는 사람', () => {
     assert.deepEqual(unwrap(await queryGroupRows(x, board, w.todo)).rows.map((r) => r.id), [w.b, w.a])
     assert.equal(reasonOf(await moveRow(x, board, { rowId: w.b, groupKey: w.done, beforeRowId: null })), 'forbidden', '★ 값은 못 바꾼다')
     assert.equal(reasonOf(await moveRow(x, board, { rowId: w.hidden, groupKey: w.todo, beforeRowId: null })), 'not_found')
+    assert.equal(reasonOf(await moveRows(x, board, { rowIds: [w.b, w.hidden], groupKey: w.todo, beforeRowId: null })), 'not_found')
+    assert.equal(reasonOf(await moveRows(x, board, { rowIds: [w.a, w.b], groupKey: w.done, beforeRowId: null })), 'forbidden', '★ 여럿이어도 값은 못 바꾼다(MR-3)')
 
     // 완화는 뷰 자신의 설정에만
     assert.equal(reasonOf(await addProperty(x, w.ds, { name: '몰래', type: 'number' })), 'forbidden')
