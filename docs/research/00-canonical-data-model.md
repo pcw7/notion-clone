@@ -2275,8 +2275,10 @@ CREATE TABLE block (
 
 CREATE UNIQUE INDEX ux_block_sibling_order ON block (parent_id, order_key);
 CREATE INDEX ix_block_children_live ON block (parent_id, order_key) WHERE lifecycle = 'live';
-CREATE INDEX ix_block_trash        ON block (workspace_id, trashed_at DESC)
-                                   WHERE lifecycle = 'trashed' AND type = 'page';
+CREATE INDEX ix_block_trash        ON block (workspace_id, trashed_at DESC)               -- [보강 SL-1] 목록의 WHERE 와 같은 모양(0213)
+                                   WHERE lifecycle = 'trashed' AND type IN ('page','database') AND trash_root_id = id;
+CREATE INDEX ix_block_page_tree    ON block (workspace_id, perm_scope_id)                 -- [보강 SL-1] 사이드바 트리(0213)
+                                   WHERE lifecycle = 'live' AND type IN ('page','database') AND parent_type <> 'data_source';
 CREATE INDEX ix_block_purge_due    ON block (purge_after) WHERE lifecycle = 'trashed';
 CREATE INDEX ix_block_hard_del_due ON block (purged_at)   WHERE lifecycle = 'purged';
 CREATE INDEX ix_block_ancestor     ON block USING gin (ancestor_path);
@@ -2287,6 +2289,25 @@ CREATE INDEX ix_block_moderation   ON block (workspace_id, moderation_state)
 -- 모든 일반 조회는 이 뷰만 본다. 개별 쿼리에서 lifecycle 조건을 빼먹는 것이 1순위 버그다.
 CREATE VIEW live_block AS SELECT * FROM block WHERE lifecycle = 'live';
 ```
+
+**[보강 SL-1] 모든 화면이 읽는 셋의 비용은 본문 블록의 수와 무관하다** ⟨SL-1 · F-12-07 · F-02-03 / 마이그레이션 0213⟩
+
+> 페이지 5,000개에 본문이 40블록씩(모두 205,000블록) 든 워크스페이스에서 모든 화면의 첫 응답이 0.8 ~ 0.95초였다. 답은 몇천 행인데 본문 블록을
+> 모두 훑는 읽기가 사이드바 · 권한에 있었다. 답(누가 무엇을 보는가)은 바뀌지 않는다.
+>
+> ① **스코프 후보는 색인을 건너뛰며 읽는다.** `SELECT DISTINCT perm_scope_id` 는 색인 항목을 블록 수만큼 센다. `ix_block_perm_scope` 의 순서대로 값이
+> 바뀌는 자리로만 뛰어 스코프 수에 비례하게 한다(`SCOPE_CANDIDATES_SQL` — 83ms → 1ms · 스코프 657개에 2ms). 워크스페이스 3,000개에서 옛 답과 같다
+>
+> ② **트리의 부분 색인 `ix_block_page_tree`** — 살아 있는 페이지 · 데이터베이스만(표의 행은 뺀다). 질의의 조건(`PAGE_TREE_WHERE`)과 색인의 조건은
+> **같은 모양이어야 한다** — 어긋나면 플래너가 조용히 옛 모양으로 돌아간다(`tree-reads.db.test.ts` 가 읽은 행의 수로 지킨다). 134ms → 1ms
+>
+> ③ **`ix_block_trash` 를 목록의 조건과 맞춘다** — 0006 의 것은 `type = 'page'` 만 담아 데이터베이스가 휴지통에 들어간(T-1) 뒤로 쓰이지 못했다
+>
+> ④ **앱의 연결은 JIT 를 끈다**(`pool.ts` 의 `options`) — 어림 비용이 10만을 넘는 질의마다 기계어를 만드는 데 120ms 안팎을 쓴다. 이 앱의 질의는
+> 많아야 몇천 행이라 벌충되지 않는다
+>
+> 같은 자료에서: 페이지 829 → 300ms · 홈 930 → 401ms · 검색 302 → 54ms · 트리가 바뀐 뒤의 묻기 947 → 184ms. **남은 것** — 트리 전부를 화면마다 싣는 것
+> (5,000개에 754KB)과 라이브러리가 모든 줄을 한 번에 그리는 것(11MB)은 이 조각이 다루지 않는다
 
 **block 관련 불변식**
 

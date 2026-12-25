@@ -29,6 +29,10 @@ function createPool(): Pool {
     connectionTimeoutMillis: 5_000,
     // 애플리케이션 이름을 붙여두면 pg_stat_activity 에서 누가 붙었는지 보인다
     application_name: 'notion-clone',
+    // [보강 SL-1] JIT 를 끈다 — 플래너가 비싸게 어림한 질의(어림 비용 10만 초과)마다 기계어를 새로 만드는 데 120ms 안팎을 쓴다. 이 앱의
+    // 질의는 많아야 몇천 행이라 벌충되지 않는다(페이지 5,000개의 트리: 158ms → 37ms). 시작 매개변수로 넘기므로 PgBouncer 뒤에 두면
+    // `ignore_startup_parameters = options` 가 필요하다. `DATABASE_URL` 에 `options` 가 있으면 그쪽이 이긴다.
+    options: '-c jit=off',
   })
 
   // 유휴 커넥션에서 나는 에러는 여기서 잡지 않으면 프로세스를 죽인다

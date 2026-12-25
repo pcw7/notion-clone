@@ -611,7 +611,12 @@ async function launchBrowser(executable) {
   let port = null
   for (let i = 0; i < 150 && port === null; i += 1) {
     const file = join(profile, 'DevToolsActivePort')
-    if (existsSync(file)) port = Number(readFileSync(file, 'utf8').split('\n')[0])
+    // 브라우저가 쓰는 중이면 Windows 는 EBUSY 를 던지고, 막 만든 파일은 비어 있다 — 둘 다 아직 없는 것과 같다
+    try {
+      port = Number(readFileSync(file, 'utf8').split('\n')[0]) || null
+    } catch {
+      port = null
+    }
     if (port === null) await sleep(100)
   }
   if (port === null) throw new Error('브라우저의 DevTools 포트를 알아내지 못했다')

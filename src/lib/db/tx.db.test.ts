@@ -114,3 +114,9 @@ test('{ ok: true } 면 커밋한다 · 던지면 롤백하고 그대로 던진�
   )
   assert.equal((await query<{ n: number }>(COUNT_BY_NAME, [thrown]))[0].n, 0)
 })
+
+test('★ 앱의 연결은 JIT 를 쓰지 않는다 — 몇천 행을 읽는 질의마다 기계어를 만드는 데 100ms 넘게 쓴다([보강 SL-1])', async (t) => {
+  if (skipReason) return t.skip(skipReason)
+  assert.deepEqual(await query(`SHOW jit`), [{ jit: 'off' }])
+  assert.deepEqual(await withReadTransaction((tx) => tx.query(`SHOW jit`)), [{ jit: 'off' }])
+})

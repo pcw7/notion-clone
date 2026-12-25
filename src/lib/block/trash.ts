@@ -434,6 +434,11 @@ export type TrashEntry = {
   readonly descendantCount: number
 }
 
+/** 휴지통에 서는 블록(`block t` · $1 워크스페이스 · $2 볼 수 있는 스코프). 부분 색인 `ix_block_trash`(0213)가 이것과 같은 모양이다([보강 SL-1]). */
+export const TRASH_LIST_WHERE = `t.workspace_id = $1 AND t.type IN ('page', 'database')
+          AND t.lifecycle = 'trashed' AND t.trash_root_id = t.id
+          AND t.perm_scope_id = ANY($2::uuid[])`
+
 /**
  * 휴지통 목록 — **삭제 루트만**.
  *
@@ -464,9 +469,7 @@ export async function listTrash(ctx: SessionContext): Promise<TrashEntry[]> {
                 WHERE d.trash_root_id = t.id AND d.id <> t.id
                   AND d.workspace_id = t.workspace_id) AS descendant_count
          FROM block t
-        WHERE t.workspace_id = $1 AND t.type IN ('page', 'database')
-          AND t.lifecycle = 'trashed' AND t.trash_root_id = t.id
-          AND t.perm_scope_id = ANY($2::uuid[])
+        WHERE ${TRASH_LIST_WHERE}
         ORDER BY t.trashed_at DESC, t.id`,
       [ctx.workspaceId, scopes],
     )
