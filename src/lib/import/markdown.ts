@@ -70,7 +70,7 @@ export type MarkdownImport = {
  */
 export type ImportLinks = {
   /** 링크 → 페이지. `child` 면 이 페이지의 직속 하위다 — 한 줄짜리 링크 문단이 그 참조 블록이 된다. 모르면 null. */
-  readonly page: (href: string) => { readonly id: string; readonly child: boolean } | null
+  readonly page: (href: string) => { readonly id: string; readonly child: boolean; readonly database?: true } | null
   /** 이미지 → 올릴 파일의 id. 모르는 · 받지 않는 파일이면 null. */
   readonly image: (href: string) => string | null
 }
@@ -327,7 +327,8 @@ function blocksOf(tokens: readonly Token[], cx: Convert): EditorBlock[] {
           const target = cx.links.page((only[0] as Tokens.Link).href)
           if (target !== null && target.child && !cx.placed.includes(target.id)) {
             cx.placed.push(target.id)
-            out.push({ id: target.id, type: 'page', title: [] })
+            // 직속 하위가 데이터베이스면 데이터베이스 참조 블록이다(ZC-1)
+            out.push({ id: target.id, type: target.database === true ? 'database' : 'page', title: [] })
             break
           }
         }
@@ -463,7 +464,8 @@ export function markdownToDoc(
   let title: string | null = null
   let rest: readonly Token[] = tokens
   if (!options.keepTitle && first !== undefined && first.type === 'heading' && (first as Tokens.Heading).depth === 1) {
-    title = (first as Tokens.Heading).text.trim()
+    // 원문 그대로지만 문장 부호의 `\` 이스케이프는 푼다 — 내보내기가 `a*b` 를 `a\*b` 로 쓴다(ZC-1)
+    title = (first as Tokens.Heading).text.trim().replace(/\\([!-/:-@[-`{-~])/g, '$1')
     rest = tokens.slice(tokens.indexOf(first) + 1)
   }
   const blocks = blocksOf(rest, cx)

@@ -133,7 +133,8 @@ export type CsvDatabaseResult =
 
 /**
  * 계획대로 데이터베이스를 만든다 — `parentPageId` 가 있으면 그 페이지 밑의 풀페이지 데이터베이스, 없으면 내 개인 최상위(다른 가져오기와 같은 자리).
- * 주어진 트랜잭션 안에서 돈다 — 거부 · 오류면 부르는 쪽이 전부를 되돌린다.
+ * 주어진 트랜잭션 안에서 돈다 — 거부 · 오류면 부르는 쪽이 전부를 되돌린다. `ids` 는 데이터베이스와 행(계획의 차례)의 id 를 밖에서 정할 때만
+ * 준다(ZIP 가져오기 ZC-1 — 본문의 링크와 행 본문이 id 를 먼저 알아야 한다).
  */
 export async function writeCsvDatabase(
   tx: Tx,
@@ -141,18 +142,22 @@ export async function writeCsvDatabase(
   plan: CsvPlan,
   name: string,
   parentPageId: string | null,
+  ids: { readonly database?: string; readonly rows?: readonly string[] } = {},
 ): Promise<CsvDatabaseResult> {
+  const given = ids.database === undefined ? {} : { id: ids.database }
   const created =
     parentPageId === null
-      ? await createDatabaseIn(tx, ctx, { name, privateTop: true })
-      : await createInlineDatabaseIn(tx, ctx, { name, parentPageId, inline: false })
+      ? await createDatabaseIn(tx, ctx, { name, privateTop: true, ...given })
+      : await createInlineDatabaseIn(tx, ctx, { name, parentPageId, inline: false, ...given })
   if (!created.ok) return { ok: false, reason: created.reason === 'too_deep' ? 'too_deep' : 'not_found' }
   const { id: databaseId, dataSourceId } = created.value
 
   const propertyIds = await insertColumns(tx, plan.columns, { dataSourceId, viewId: created.value.defaultViewId })
-  const rows = plan.rows.map((row): BulkRow => {
+  const rows = plan.rows.map((row, r): BulkRow => {
     const title = cellValue('title', row[0] ?? '')
+    const id = ids.rows?.[r]
     return {
+      ...(id === undefined ? {} : { id }),
       title: title?.type === 'title' ? title.title : [],
       cells: plan.columns.flatMap((column, c) => {
         const value = cellValue(column.type, row[c] ?? '')
@@ -209,6 +214,8 @@ async function insertColumns(
 
 /** 묶음으로 넣을 행 하나 — `title` 은 블록의 제목, `cells` 는 값이 든 칸(제목 속성의 칸도 여기 넣는다). */
 export type BulkRow = {
+  /** 행(페이지)의 id 를 밖에서 정한다 — 생략하면 새로 짓는다. */
+  readonly id?: string
   readonly title: readonly RichTextRun[]
   readonly cells: readonly { readonly propertyId: string; readonly value: CellValue }[]
 }
@@ -234,7 +241,7 @@ export async function insertRows(
 
   for (let from = 0; from < rows.length; from += ROW_BATCH) {
     const batch = rows.slice(from, from + ROW_BATCH).map((row, i) => {
-      return { id: randomUUID(), order_key: orderKeys[from + i]!, title: row.title, cells: row.cells }
+      return { id: row.id ?? randomUUID(), order_key: orderKeys[from + i]!, title: row.title, cells: row.cells }
     })
     ids.push(...batch.map((r) => r.id))
     await tx.query(

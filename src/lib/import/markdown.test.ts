@@ -27,6 +27,8 @@ test('★ ① 첫 # 제목은 페이지 제목 · 없으면 null', () => {
   assert.equal(withTitle.title, '회의록')
   assert.deepEqual(shape(withTitle.doc.blocks), [['paragraph', '본문']])
   assert.equal(markdownToDoc('본문 먼저\n\n# 나중 제목').title, null)
+  // 내보내기의 이스케이프는 푼다 · 글자 앞의 `\\` 는 그대로(ZC-1)
+  assert.equal(markdownToDoc('# a\\*b \\[1\\] C:\\폴더\n\n본문').title, 'a*b [1] C:\\폴더')
   assert.equal(markdownToDoc('## 둘째 단계').title, null)
 })
 
@@ -180,4 +182,13 @@ test('★ ⑨ ZIP 안의 상대 주소 — 멘션 · 하위 참조(한 번만) �
   const plain = markdownToDoc(md)
   assert.deepEqual(plain.pageRefs, [])
   assert.deepEqual(plain.losses, { html: 0, images: 2, links: 6, formatting: 0 })
+})
+
+test('★ ⑩ 직속 하위가 데이터베이스면 데이터베이스 참조 블록(ZC-1) · 아니면 멘션', () => {
+  const DB = '44444444-4444-4444-8444-444444444444'
+  const links: ImportLinks = { page: () => ({ id: DB, child: true, database: true }), image: () => null }
+  const result = markdownToDoc('[표](표.csv)\n\n[표 다시](표.csv)', links)
+  assert.deepEqual(result.doc.blocks[0], { id: DB, type: 'database', title: [] })
+  assert.deepEqual(result.pageRefs, [DB])
+  assert.deepEqual(result.doc.blocks[1]!.title.map(mentionTarget), [{ kind: 'page', id: DB }])
 })

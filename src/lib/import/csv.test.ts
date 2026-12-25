@@ -140,10 +140,10 @@ test('⑤ 계획 — 첫 열은 제목 · 상한은 거부 · 칸 하나의 길�
   assert.deepEqual(planCsv('a.csv', Uint8Array.from([0xff, 0xff])), { ok: false, reason: 'invalid_encoding' })
 })
 
-test('⑥ 형식 — csv · tsv · ZIP 안의 CSV 는 페이지가 아니라 자산', () => {
+test('⑥ 형식 — csv · tsv · ZIP 안의 CSV 는 페이지의 하위 데이터베이스다(ZC-1)', () => {
   assert.equal(importKindOf('A.CSV'), 'csv')
   assert.equal(importKindOf('a.tsv'), 'csv')
   const tree = buildZipTree([{ path: 'a.md', bytes: utf8('# a') }, { path: 'a/t.csv', bytes: utf8('x') }])
-  assert.deepEqual(tree.roots.map((n) => [n.key, n.children.length]), [['a', 0]])
-  assert.deepEqual(tree.assets.map((e) => e.path), ['a/t.csv'])
+  assert.deepEqual(tree.roots.map((n) => [n.key, n.children.map((c) => [c.name, c.csv?.path])]), [['a', [['t', 'a/t.csv']]]])
+  assert.deepEqual(tree.assets, [])
 })

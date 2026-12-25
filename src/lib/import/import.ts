@@ -15,6 +15,8 @@
  *     페이지 나무가 된다(`zip-tree.ts`). **부분 성공** — 항목 하나의 문제(안전하지 않은 경로 · 암호 · 깨짐 · 가져올 수 없는 형식 · 같은 이름 ·
  *     UTF-8 아님)는 그것만 건너뛰고 적는다. UTF-8 이 아닌 파일의 자리는 빈 페이지로 남긴다(그 아래 페이지들의 부모다). 구조의 거부(놓을 곳 ·
  *     깊이)는 전부를 되돌린다
+ *   · ZIP 안의 CSV(ZC-1 · [보강 ZC-1]) — 파일 하나가 데이터베이스 하나이고 같은 이름 폴더의 Markdown 이 행의 본문이다(`csv-row-files.ts`). 읽을 수
+ *     없는 CSV 는 그것만 건너뛰고(폴더의 파일은 전처럼 페이지) · 행 · 칸의 합이 CSV 의 상한을 넘으면 ZIP 전체를 거부한다
  *   · ZIP 안의 링크 · 이미지(8m-2b) — 다른 페이지의 `.md` 링크는 멘션, 한 줄짜리 링크 문단이 직속 하위를 가리키면 그 참조 블록(언급되지 않은
  *     하위는 끝에 선다 — 하위마다 참조가 **정확히 하나**), 본문이 이미지로 쓰는 파일은 올린 파일(같은 트랜잭션 · 바이트의 머리로 형식을 가린다 ·
  *     되돌려지면 저장한 객체를 지운다). 쓰이지 않은 파일 · 받지 않는 형식 · 너무 큰 이미지는 건너뛴 것으로 적는다
@@ -28,22 +30,24 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { openPageBody } from '../block/body-write.ts'
-import { createPageIn, PageError, titleFromPlainText } from '../block/page.ts'
+import { createPageIn, MAX_TITLE_LENGTH, PageError, titleFromPlainText } from '../block/page.ts'
 import type { Tx } from '../db/tx.ts'
 import { withCommandTransaction } from '../db/tx.ts'
 import { asBlockId, isUuid } from '../ids.ts'
 import { docToPm } from '../editor/pm-adapter.ts'
 import { wrapUnknownTypes, type EditorBlock, type EditorDoc } from '../editor/document.ts'
+import { REPORT_PATH } from '../export/plan.ts'
 import { collisionKey } from '../export/zip.ts'
 import { discardStoredObjects, storeFileIn } from '../file/file.ts'
 import { MAX_FILENAME_BYTES, sniffImageMime, validateUpload, type AllowedMime } from '../file/limits.ts'
 import { MAX_CSV_CELLS, MAX_CSV_ROWS, planCsv, writeCsvDatabase, type CsvFailure, type CsvPlan } from './csv-database.ts'
+import { pairRowFiles, type PairedRows } from './csv-row-files.ts'
 import type { CsvColumnType } from './csv-types.ts'
 import { importKindOf, stripNotionId, titleFromFileName } from './kinds.ts'
 import { emptyImportLosses, markdownToDoc, textToDoc, type ImportLinks, type ImportLosses, type MarkdownImport } from './markdown.ts'
 import { resolveZipHref } from './zip-links.ts'
 import { readZip, type ZipEntry, type ZipSkipReason } from './zip-read.ts'
-import { buildZipTree, countNodes, type TreeIgnoreReason, type TreeNode } from './zip-tree.ts'
+import { buildZipTree, countNodes, csvKeyOf, type TreeIgnoreReason, type TreeNode } from './zip-tree.ts'
 
 export { importKindOf, titleFromFileName } from './kinds.ts'
 
@@ -82,6 +86,10 @@ export type ImportSkipReason =
   | ZipSkipReason
   | TreeIgnoreReason
   | 'invalid_encoding'
+  /** 데이터베이스로 읽을 수 없는 CSV(ZC-1) — 따옴표 · 칸의 길이 · 열의 수. */
+  | 'invalid_csv'
+  | 'value_too_long'
+  | 'too_many_columns'
   /** 페이지도 받는 이미지(PNG · JPEG · GIF · WEBP — 바이트로 가린다)도 아니다. */
   | 'unsupported_type'
   /** 이미지가 파일 하나의 상한(`MAX_UPLOAD_BYTES`)을 넘는다. */
@@ -90,7 +98,14 @@ export type ImportSkipReason =
   | 'unreferenced'
 export type ImportSkip = { readonly path: string; readonly reason: ImportSkipReason }
 
-export type ImportedDatabase = { readonly rows: number; readonly columns: number; readonly types: Readonly<Partial<Record<CsvColumnType, number>>> }
+export type ImportedDatabase = {
+  readonly rows: number
+  readonly columns: number
+  readonly types: Readonly<Partial<Record<CsvColumnType, number>>>
+  /** ZIP(ZC-1)에서만 — 본문을 넣은 행 수와 짝 없는 파일로 더한 행 수. */
+  readonly bodies?: number
+  readonly added?: number
+}
 /** 가져온 것 하나 — 페이지거나, CSV 면 데이터베이스(`database` — `id` 는 데이터베이스의 것). */
 export type ImportedPage = {
   readonly id: string
@@ -265,7 +280,7 @@ function assetName(path: string): string | null {
   return name !== '' && Buffer.byteLength(name, 'utf8') <= MAX_FILENAME_BYTES ? name : null
 }
 
-const pageRef = (id: string): EditorBlock => ({ id, type: 'page', title: [] })
+const refBlock = ({ id, type }: { id: string; type: 'page' | 'database' }): EditorBlock => ({ id, type, title: [] })
 
 /**
  * ZIP 하나 — 폴더 계층이 페이지 나무가 된다(8m-2a). 항목 하나의 문제는 건너뛰고 적는다(부분 성공).
@@ -305,24 +320,68 @@ async function importZipIn(tx: Tx, ctx: SessionContext, zip: ImportFile, parentI
     if (read.reason === 'too_large') return fail('too_large', { file: zip.name, ...(limit === null ? {} : { limit }) })
     return fail('invalid_zip', { file: zip.name })
   }
-  const tree = buildZipTree(read.entries)
-  const total = countNodes(tree.roots)
-  if (total === 0) return fail('no_files', { file: zip.name })
-  if (total > MAX_ZIP_PAGES) return fail('too_many_files', { file: zip.name, limit: MAX_ZIP_PAGES })
+  // 맨 위의 보고서는 우리 내보내기가 넣은 것이다 — 백업을 되돌릴 때 "건너뛴 것" 으로 적지 않는다
+  const entries = read.entries.filter((entry) => entry.path !== REPORT_PATH)
+  // CSV 를 먼저 읽는다(ZC-1) — 읽을 수 없는 것은 나무에서 빼 그 폴더의 파일이 전처럼 페이지가 되게 한다
+  const csvPlans = new Map<ZipEntry, CsvPlan>()
+  const unreadable: { path: string; reason: ImportSkip['reason'] & ImportFailure; limit?: number }[] = []
+  for (const entry of entries) {
+    if (importKindOf(entry.path) !== 'csv') continue
+    const planned = planCsv(entry.path, entry.bytes)
+    if (planned.ok) {
+      csvPlans.set(entry, planned.plan)
+      continue
+    }
+    const extra = planned.limit === undefined ? {} : { limit: planned.limit }
+    // 상한은 건너뛰지 않는다 — 일부만 들어오면 백업이 온전하다고 착각한다
+    if (planned.reason === 'too_many_rows' || planned.reason === 'too_many_cells') return fail(planned.reason, { file: entry.path, ...extra })
+    unreadable.push({ path: entry.path, reason: planned.reason, ...extra })
+  }
+  const tree = buildZipTree(entries.filter((entry) => importKindOf(entry.path) !== 'csv' || csvPlans.has(entry)))
+  if (countNodes(tree.roots) === 0) {
+    const first = unreadable[0]
+    if (first !== undefined) return fail(first.reason, { file: first.path, ...(first.limit === undefined ? {} : { limit: first.limit }) })
+    return fail('no_files', { file: zip.name })
+  }
 
-  const skipped: ImportSkip[] = [...read.skipped, ...tree.ignored]
+  const skipped: ImportSkip[] = [...read.skipped, ...unreadable.map(({ path, reason }) => ({ path, reason })), ...tree.ignored]
 
-  // ① id 를 먼저 정한다 — 위에서부터(부모가 자식보다 먼저 놓인다).
-  const order: { node: TreeNode; id: string; parentId: string | null }[] = []
-  const idOf = new Map<TreeNode, string>()
+  // ① id 를 먼저 정한다 — 위에서부터(부모가 자식보다 먼저 놓인다). 데이터베이스 폴더 바로 밑의 마디는 행이다.
+  type Item = {
+    readonly kind: 'page' | 'database' | 'row'
+    readonly node: TreeNode
+    readonly id: string
+    /** 놓일 곳 — 행은 데이터베이스의 id. */
+    readonly parentId: string | null
+  }
+  const order: Item[] = []
+  const childrenOf = new Map<string, { id: string; type: 'page' | 'database' }[]>()
   const pageByKey = new Map<string, string>()
+  const databaseByKey = new Map<string, string>()
   const assign = (nodes: readonly TreeNode[], parent: string | null): void => {
     for (const node of nodes) {
       const id = randomUUID()
-      idOf.set(node, id)
-      pageByKey.set(collisionKey(node.key), id)
-      order.push({ node, id, parentId: parent })
-      assign(node.children, id)
+      const kind = node.csv === null ? 'page' : 'database'
+      order.push({ kind, node, id, parentId: parent })
+      if (parent !== null) {
+        const list = childrenOf.get(parent)
+        if (list === undefined) childrenOf.set(parent, [{ id, type: kind }])
+        else list.push({ id, type: kind })
+      }
+      if (kind === 'page') {
+        pageByKey.set(collisionKey(node.key), id)
+        assign(node.children, id)
+        continue
+      }
+      databaseByKey.set(collisionKey(node.key), id)
+      for (const row of node.children.filter((c) => c.csv === null)) {
+        const rowId = randomUUID()
+        pageByKey.set(collisionKey(row.key), rowId)
+        order.push({ kind: 'row', node: row, id: rowId, parentId: id })
+        assign(row.children, rowId)
+      }
+      // 데이터베이스 폴더에 바로 놓인 표(행의 폴더가 아니다)는 데이터베이스 안에 둘 수 없다 — 그 옆에 선다
+      assign(node.children.filter((c) => c.csv !== null), parent)
     }
   }
   assign(tree.roots, parentId)
@@ -339,7 +398,12 @@ async function importZipIn(tx: Tx, ctx: SessionContext, zip: ImportFile, parentI
     page: (href) => {
       const path = resolveZipHref(from, href)
       const kind = path === null ? null : importKindOf(path)
-      if (path === null || (kind !== 'markdown' && kind !== 'text')) return null
+      if (path === null) return null
+      if (kind === 'csv') {
+        const id = databaseByKey.get(collisionKey(csvKeyOf(path)))
+        return id === undefined ? null : { id, child: children.has(id), database: true }
+      }
+      if (kind !== 'markdown' && kind !== 'text') return null
       const id = pageByKey.get(collisionKey(path.replace(/\.[^./]+$/, '')))
       return id === undefined ? null : { id, child: children.has(id) }
     },
@@ -351,22 +415,70 @@ async function importZipIn(tx: Tx, ctx: SessionContext, zip: ImportFile, parentI
       return asset.fileId
     },
   })
-  const plans = order.map(({ node, id, parentId: parent }) => {
+  const plans = order.map((item) => {
+    const { node, id } = item
     let parsed: MarkdownImport | null = null
     if (node.file !== null) {
-      const children = new Set(node.children.map((c) => idOf.get(c)!))
+      const children = new Set((childrenOf.get(id) ?? []).map((c) => c.id))
       parsed = parseFile(node.file.path, node.file.bytes, linksFrom(node.file.path, children))
       if (parsed === null) skipped.push({ path: node.file.path, reason: 'invalid_encoding' })
     }
-    const title = parsed?.title ?? (node.file !== null ? titleFromFileName(node.file.path) : stripNotionId(node.name).trim() || '가져온 페이지')
-    return { node, id, parentId: parent, title, parsed }
+    const title =
+      parsed?.title ?? (node.file !== null ? titleFromFileName(node.file.path) : stripNotionId(node.name).trim() || '가져온 페이지')
+    return { ...item, title, parsed }
   })
   for (const asset of assets.values()) {
     if (asset.fileId === null) skipped.push({ path: asset.entry.path, reason: asset.check.ok ? 'unreferenced' : asset.check.reason })
   }
 
-  // ③ 위에서부터 놓는다 — 하위는 부모 본문(아직 비었다)의 끝에 참조로 선다.
-  for (const plan of plans) await placePage(tx, ctx, plan.parentId, plan.title, plan.id)
+  // 데이터베이스마다 행과 파일의 짝을 짓는다(ZC-1) — 쓰기 전에, 합의 상한과 페이지 수를 함께 본다
+  type Database = { readonly plan: CsvPlan; readonly name: string; readonly paired: PairedRows; readonly files: readonly (typeof plans)[number][] }
+  const databases = new Map<string, Database>()
+  let csvRows = 0
+  let csvCells = 0
+  let placed = 0
+  for (const item of plans) {
+    if (item.kind === 'page') placed += 1
+    if (item.kind !== 'database') continue
+    placed += 1
+    const plan = csvPlans.get(item.node.csv!)!
+    const files = plans.filter((p) => p.kind === 'row' && p.parentId === item.id)
+    const paired = pairRowFiles(
+      plan.columns.map((c) => c.name),
+      plan.rows,
+      files.map((f) => ({ title: f.title, doc: f.parsed?.doc ?? { blocks: [] } })),
+    )
+    databases.set(item.id, { plan, name: stripNotionId(item.node.name).trim() || '가져온 페이지', paired, files })
+    csvRows += paired.rows.length
+    csvCells += plan.cells + paired.added
+    const file = item.node.csv!.path
+    if (csvRows > MAX_CSV_ROWS) return fail('too_many_rows', { file, limit: MAX_CSV_ROWS })
+    if (csvCells > MAX_CSV_CELLS) return fail('too_many_cells', { file, limit: MAX_CSV_CELLS })
+    if (paired.rows.some((r) => r.file !== null && (r.cells[0] ?? '').length > MAX_TITLE_LENGTH)) {
+      return fail('value_too_long', { file, limit: MAX_TITLE_LENGTH })
+    }
+    // 본문 없는 행은 묶음으로 들어간다 — 세지 않는다
+    placed += paired.rows.filter((r) => r.body.length > 0).length
+  }
+  if (placed > MAX_ZIP_PAGES) return fail('too_many_files', { file: zip.name, limit: MAX_ZIP_PAGES })
+
+  // ③ 위에서부터 놓는다 — 하위는 부모 본문(아직 비었다)의 끝에 참조로 선다. 데이터베이스는 행까지 함께 들어간다(행의 하위는 그 뒤에 온다).
+  for (const plan of plans) {
+    if (plan.kind === 'page') await placePage(tx, ctx, plan.parentId, plan.title, plan.id)
+    if (plan.kind !== 'database') continue
+    const database = databases.get(plan.id)!
+    const made = await writeCsvDatabase(
+      tx,
+      ctx,
+      { ...database.plan, rows: database.paired.rows.map((r) => r.cells) },
+      database.name,
+      plan.parentId,
+      // 짝이 있는 행은 그 파일의 id 다 — 본문의 링크가 이미 그 id 를 가리킨다
+      { database: plan.id, rows: database.paired.rows.map((r) => (r.file === null ? randomUUID() : database.files[r.file]!.id)) },
+    )
+    if (!made.ok) throw new PlacementError(made.reason)
+    databases.set(plan.id, { ...database, name: made.name })
+  }
 
   // ④ 본문이 쓰는 이미지 — 같은 트랜잭션의 파일 행(ref_count 는 ⑤ 의 투영이 올린다).
   for (const asset of assets.values()) {
@@ -377,11 +489,38 @@ async function importZipIn(tx: Tx, ctx: SessionContext, zip: ImportFile, parentI
   // ⑤ 본문 — 본문이 세운 참조 다음에, 언급되지 않은 하위를 ZIP 의 순서로 끝에 둔다(하위마다 참조가 정확히 하나 — 빠지면 투영이 휴지통으로 보낸다).
   const pages: ImportedPage[] = []
   const losses = emptyImportLosses()
+  const writeWithChildren = async (pageId: string, blocks: readonly EditorBlock[], pageRefs: readonly string[], title: string) => {
+    const referenced = new Set(pageRefs)
+    const rest = (childrenOf.get(pageId) ?? []).filter((c) => !referenced.has(c.id))
+    await writeBody(tx, ctx, pageId, { blocks: [...blocks, ...rest.map(refBlock)] }, title)
+  }
   for (const plan of plans) {
+    if (plan.kind === 'row') continue
+    if (plan.kind === 'database') {
+      const database = databases.get(plan.id)!
+      const rowLosses = emptyImportLosses()
+      let bodies = 0
+      for (const row of database.paired.rows) {
+        if (row.file === null) continue
+        const file = database.files[row.file]!
+        if (file.parsed !== null) addLosses(rowLosses, file.parsed.losses)
+        if (row.body.length === 0) continue
+        bodies += 1
+        await writeWithChildren(file.id, row.body, file.parsed?.pageRefs ?? [], file.title)
+      }
+      addLosses(losses, rowLosses)
+      const summary = summaryOf({ ...database.plan, rows: database.paired.rows.map((r) => r.cells) })
+      pages.push({
+        id: plan.id,
+        title: database.name,
+        source: plan.node.csv!.path,
+        losses: rowLosses,
+        database: { ...summary, bodies, added: database.paired.added },
+      })
+      continue
+    }
     if (plan.parsed !== null && plan.parsed.doc.blocks.length > 0) {
-      const placed = new Set(plan.parsed.pageRefs)
-      const rest = plan.node.children.map((c) => idOf.get(c)!).filter((id) => !placed.has(id))
-      await writeBody(tx, ctx, plan.id, { blocks: [...plan.parsed.doc.blocks, ...rest.map(pageRef)] }, plan.title)
+      await writeWithChildren(plan.id, plan.parsed.doc.blocks, plan.parsed.pageRefs, plan.title)
     }
     const pageLosses = plan.parsed?.losses ?? emptyImportLosses()
     addLosses(losses, pageLosses)

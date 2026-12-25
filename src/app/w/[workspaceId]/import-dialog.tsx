@@ -22,7 +22,11 @@ import { useRouter } from 'next/navigation'
 import { databaseSummary, IMPORT_ACCEPT, importFailureMessage, importedNotice, lossesSummary, skipReasonLabel, skippedNotice } from './import-messages'
 
 type Skip = { readonly path: string; readonly reason: string }
-type Imported = { readonly id: string; readonly title: string; readonly database?: { rows: number; columns: number; types: Record<string, number> } }
+type Imported = {
+  readonly id: string
+  readonly title: string
+  readonly database?: { rows: number; columns: number; types: Record<string, number>; bodies?: number; added?: number }
+}
 type Done = { readonly pages: readonly Imported[]; readonly losses: string; readonly skipped: readonly Skip[] }
 
 /** 건너뛴 항목은 앞의 열까지만 펼친다 — 나머지는 수로. */
@@ -90,7 +94,7 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
         <h2 className="text-sm font-medium">가져오기</h2>
         <p className="text-xs text-neutral-500">
           마크다운(.md) · 텍스트(.txt) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나를 내 개인 페이지로 가져옵니다. 파일 하나가 페이지 하나이고, CSV 는
-          데이터베이스가 됩니다(첫 줄은 열 이름). ZIP 의 폴더는 페이지의 계층이 됩니다.
+          데이터베이스가 됩니다(첫 줄은 열 이름). ZIP 의 폴더는 페이지의 계층이 되고, CSV 와 같은 이름 폴더의 마크다운은 행의 본문이 됩니다.
         </p>
         <input
           type="file"
@@ -129,7 +133,14 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
         )}
         {done !== null && (
           <div role="status" data-testid="import-done" className="flex flex-col gap-1 text-xs">
-            <p>{importedNotice(done.pages.filter((p) => !p.database).length, done.pages.filter((p) => p.database).length)}</p>
+            <p data-testid="import-notice">
+              {importedNotice(
+                done.pages.filter((p) => !p.database).length,
+                done.pages.filter((p) => p.database).length,
+                // 행 수는 ZIP 의 결과(`bodies` 가 있다)에서만 말한다
+                done.pages.some((p) => p.database?.bodies !== undefined) ? done.pages.reduce((sum, p) => sum + (p.database?.rows ?? 0), 0) : undefined,
+              )}
+            </p>
             <ul className="flex flex-col gap-0.5">
               {done.pages.map((p) => (
                 <li key={p.id}>
@@ -161,7 +172,7 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
                 <ul className="ml-3 list-disc">
                   {done.skipped.slice(0, SHOWN_SKIPS).map((s) => (
                     <li key={s.path} data-testid="import-skipped-item" data-reason={s.reason} className="break-all">
-                      {s.path} — {skipReasonLabel(s.reason)}
+                      {s.path} — {skipReasonLabel(s.reason, s.path)}
                     </li>
                   ))}
                 </ul>
