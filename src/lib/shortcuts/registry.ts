@@ -111,6 +111,7 @@ export const SHORTCUTS = [
   // 데이터베이스 표의 행 고르기(MR-1) — 칸을 고른 채. 편집기의 표(위)와 범위가 다르다
   { id: 'database-select-row', keys: ['Shift-Space'], scope: 'database', group: 'table', label: '데이터베이스 표 — 고른 칸의 행 고르기 · 풀기', source: 'display' },
   { id: 'database-clear-rows', keys: ['Escape'], display: 'Esc', scope: 'database', group: 'table', label: '데이터베이스 표 — 고른 행 모두 풀기', source: 'display' },
+  { id: 'database-fill-down', keys: ['Mod-d'], display: 'Mod-D', scope: 'database', group: 'table', label: '데이터베이스 표 — 고른 칸 범위를 첫 행의 값으로 아래로 채우기', source: 'display' },
   { id: 'code-indent', keys: ['Tab'], scope: 'code', group: 'table', label: '코드 들여쓰기(탭 글자)', source: 'keymap' },
   { id: 'code-outdent', keys: ['Shift-Tab'], scope: 'code', group: 'table', label: '코드 내어쓰기', source: 'keymap' },
   { id: 'code-exit', keys: ['Mod-Enter'], display: 'Mod-Enter', scope: 'code', group: 'table', label: '코드 블록에서 나가기', source: 'keymap' },

@@ -1,7 +1,8 @@
 'use client'
 
 /**
- * 표의 칸 범위 — 고르기(Shift+화살표 · Shift+누르기 · 끌기) · 복사 · 잘라내기 · 붙여넣기 · 비우기 · 되돌리기의 얇은 입구 (CB-1 · F-03-16)
+ * 표의 칸 범위 — 고르기(Shift+화살표 · Shift+누르기 · 끌기) · 복사 · 잘라내기 · 붙여넣기 · 비우기 · 되돌리기의 얇은 입구 (CB-1 · F-03-16) · 채우기
+ * 손잡이와 `Mod+D`(FH-1)
  *
  * 정본: 00-canonical-data-model.md §3.5 [보강 CB-1]
  *
@@ -22,9 +23,22 @@ import {
   type SetStateAction,
 } from 'react'
 
-import { extendTo, inRect, posOfCell, rectOf, rectSize, spanRect, type CellId, type CellRect, type CellSpan } from '@/lib/database/cell-range'
+import {
+  downFill,
+  extendTo,
+  inRect,
+  posOfCell,
+  rectOf,
+  rectSize,
+  spanRect,
+  type CellId,
+  type CellRect,
+  type CellSpan,
+  type FillSpan,
+} from '@/lib/database/cell-range'
 import type { CellPos, GridMode } from '@/lib/database/grid-nav'
 import type { RowJson } from '@/lib/database/http'
+import { isMvpPropertyType } from '@/lib/database/property-types'
 import type { DatabaseAccess } from '@/lib/database/database'
 import type { RowCell } from '@/lib/database/row'
 import type { ViewColumn } from '@/lib/database/view-columns'
@@ -85,12 +99,14 @@ export type CellRange = {
   readonly press: (at: CellPos, event: MouseEvent<HTMLTableCellElement>) => boolean
   /** 끝 칸의 행이 사라졌을 때 남는 칸(닻). 범위가 없었으면 null. */
   readonly fallback: (rows: readonly RowJson[]) => CellPos | null
+  /** 그 칸이 범위(한 칸이면 그 칸)의 오른쪽 아래면 채우기 손잡이(FH-1). */
+  readonly grip: (row: number, col: number) => ReactNode
   /** 그리기 뒤에 표의 지금 것을 건넨다. */
   readonly bind: (ops: CellOps) => void
   readonly node: ReactNode
 }
 
-const NONE: CellRange = { busy: false, has: () => false, onKeyDown: () => false, press: () => false, fallback: () => null, bind: () => {}, node: null }
+const NONE: CellRange = { busy: false, has: () => false, onKeyDown: () => false, press: () => false, fallback: () => null, grip: () => null, bind: () => {}, node: null }
 
 const CellPasteBarLazy = dynamic(() => import('./cell-paste-bar').then((m) => m.CellPasteBar), { ssr: false })
 
@@ -126,8 +142,10 @@ export function useCellRange(env: CellData): CellRange {
     rectRef.current = rect
   })
   useEffect(() => () => stopDrag.current?.(), [])
+  /** 몸을 받았다 — 채우기 손잡이는 그때 선다(눌렀는데 아무 일도 없지 않게). */
+  const [ready, setReady] = useState(false)
   useEffect(() => {
-    if (selected) void load()
+    if (selected) void load().then(() => setReady(true))
   }, [selected])
 
   const idOf = (pos: CellPos): CellId => ({ rowId: env.rows[pos.row]!.id, propertyId: env.columns[pos.col]!.propertyId })
@@ -237,6 +255,55 @@ export function useCellRange(env: CellData): CellRange {
 
   if (!env.enabled) return NONE
 
+  /** 범위의 값을 그 행들에(FH-1) — 보낼 때 원래 범위 + 채운 자리를 고르고, 서버가 거절하면 (그 사이 다른 칸을 고르지 않았으면) 되돌린다. */
+  const doFill = (source: CellRect, target: FillSpan) =>
+    void perform(async (a, current) => {
+      let undoSelect = () => {}
+      const result = await a.fill(current, source, target, () => {
+        const union = a.fillUnion(source, target)
+        const id = (row: number, col: number): CellId => ({ rowId: current.rows[row]!.id, propertyId: current.columns[col]!.propertyId })
+        const wide: CellSpan = { anchor: id(union.top, union.left), end: id(union.bottom, union.right) }
+        const wideMode: GridMode = { kind: 'selected', at: { row: union.bottom, col: union.right } }
+        setSpan(wide)
+        current.setMode(wideMode)
+        undoSelect = () => {
+          setSpan((now) => (now === wide ? span : now))
+          if (envRef.current.mode === wideMode) ops.current?.setMode(current.mode)
+        }
+      })
+      if (result === null) undoSelect()
+      return result
+    })
+
+  /** 손잡이를 눌렀다 — 칸을 누른 것이 아니다(편집 · 범위 고르기로 번지지 않는다). */
+  const grab = (source: CellRect, event: MouseEvent) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const table = ops.current?.table
+    if (!table || actions === null) return
+    stopDrag.current?.()
+    stopDrag.current = actions.startFillDrag({ table, cells: ops.current!.cellRefs, source, y: event.clientY, current: () => envRef.current, drop: (target) => doFill(source, target) })
+  }
+
+  const gripAt = (row: number, col: number): ReactNode => {
+    const corner = rect ?? (at === null ? null : rectOf(at, at))
+    if (!ready || busy || corner === null || row !== corner.bottom || col !== corner.right || !env.access.canEditContent) return null
+    // 고른 열이 모두 계산 · 자동 · 버튼 · 검증이면 채울 것이 없다(`cell-clipboard.ts` 의 `isPasteTarget` 과 같은 규칙)
+    if (!env.columns.slice(corner.left, corner.right + 1).some((c) => c.type === 'relation' || isMvpPropertyType(c.type))) return null
+    return (
+      <span
+        aria-hidden
+        data-fill=""
+        data-testid="db-fill-handle"
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => grab(corner, e)}
+        // 모서리에 걸친다 — 마지막 열은 표 밖으로 나가 가로 스크롤이 생기지 않게 안쪽에
+        className={`absolute -bottom-1 ${col === env.columns.length - 1 ? 'right-0' : '-right-1'} z-[1] size-2 cursor-crosshair border border-white bg-blue-500 before:absolute before:-inset-1 pointer-coarse:hidden print:hidden`}
+      />
+    )
+  }
+
   const extend = (to: CellPos, from: CellPos): CellId => {
     const anchor = rect !== null && span !== null ? span.anchor : idOf(from)
     setSpan({ anchor, end: idOf(to) })
@@ -252,6 +319,15 @@ export function useCellRange(env: CellData): CellRange {
       event.preventDefault()
       undo()
       return true
+    }
+    // `Mod+D`(FH-1) — 두 행 이상의 범위면 첫 행의 값으로 아래를 채운다. 한 행이면 표의 원래 일(행 복제)
+    if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd' && rect !== null && env.access.canEditContent) {
+      const down = downFill(rect)
+      if (down !== null) {
+        event.preventDefault()
+        doFill(down.source, down.span)
+        return true
+      }
     }
     if (mod || event.altKey) return false
     if (event.shiftKey && env.rows[mode.at.row] !== undefined) {
@@ -365,6 +441,7 @@ export function useCellRange(env: CellData): CellRange {
     has: (row, col) => rect !== null && inRect(rect, row, col),
     onKeyDown,
     press,
+    grip: gripAt,
     fallback: (rows) => {
       if (span === null || rect === null) return null
       return posOfCell(span.anchor, rows.map((r) => r.id), propertyIds)
