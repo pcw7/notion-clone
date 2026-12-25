@@ -571,6 +571,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
                       readOnly={suggesting}
                       // 내보내기는 구조를 고칠 수 있는 사람만 — 본문에는 세우지 않는다(데이터베이스 화면에 있다)
                       canExport={canEditViews && bundle.tabs.canExport}
+                      canMerge={bundle.tabs.canMerge && !suggesting}
                       sources={bundle.tabs.sources}
                       onPick={pick}
                     />

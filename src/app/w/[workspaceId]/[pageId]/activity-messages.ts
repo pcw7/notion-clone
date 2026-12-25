@@ -19,7 +19,8 @@ export function activityActorLabel(actor: ActivityActorView): string {
 }
 
 /** 한 일 — 옮기기는 볼 수 있는 목적지일 때만 그 제목을 말한다(정본 ⑤ — 서버가 거른 것만 온다). */
-export function activityLine(item: { readonly type: PageActivityType; readonly movedTo: { readonly title: string } | null }): string {
+export function activityLine(item: { readonly type: PageActivityType; readonly movedTo: { readonly title: string } | null; readonly csvRows?: number | null }): string {
+  if (item.csvRows !== null && item.csvRows !== undefined) return `CSV 에서 ${item.csvRows.toLocaleString('ko-KR')}개 추가`
   switch (item.type) {
     case 'page.created':
       return '이 페이지를 만들었습니다'

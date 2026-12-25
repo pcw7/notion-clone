@@ -86,6 +86,8 @@ export type ViewTabsHead = {
   readonly canAddPersonal: boolean
   /** CSV 로 내보낼 수 있나(VE-1) — 모든 행을 볼 수 있고 내보내기 정책이 막지 않았다. */
   readonly canExport: boolean
+  /** CSV 의 행을 합칠 수 있나(CV-2) — 모든 행을 보고 행을 만들 수 있다. */
+  readonly canMerge: boolean
   /** 뷰를 더할 때 고를 소스 — 볼 수 있는 것만. */
   readonly sources: readonly { readonly id: string; readonly name: string; readonly owned: boolean }[]
 }
@@ -109,6 +111,7 @@ export function viewTabsOf(input: {
     canEdit: !closed && database.access.canEditStructure && !locked,
     canAddPersonal: !closed,
     canExport: !closed && database.access.canViewAllRows && mayExport,
+    canMerge: !closed && database.access.canViewAllRows && database.access.canCreateRows,
     sources: closed ? [] : readable.map(({ id, name, owned }) => ({ id, name, owned })),
   }
 }

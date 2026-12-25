@@ -128,7 +128,7 @@ async function storedCells(tx: Tx, rowIds: readonly string[], propertyIds: reado
 }
 
 /** 이름 · 이메일 → 사람 — 멤버 목록을 받을 수 있는 사람에게만(게스트에게 이름을 확인해 주지 않는다). 둘 이상이면 정해지지 않는다. */
-async function peopleLookup(tx: Tx, ctx: SessionContext): Promise<PasteLookup['personId']> {
+export async function peopleLookup(tx: Tx, ctx: SessionContext): Promise<PasteLookup['personId']> {
   if (!canListMembers(ctx.role)) return () => null
   const members = await tx.query<{ id: string; name: string; email: string | null }>(
     `SELECT u.id, u.name, ue.email

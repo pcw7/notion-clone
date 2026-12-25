@@ -9,7 +9,7 @@
  * 서버가 부른다(`cell-paste.ts`) — 클라이언트가 읽은 값을 믿지 않는다.
  */
 
-import { MAX_RUN_CONTENT, textRun } from '../contracts/rich-text.ts'
+import { MAX_RUN_CONTENT, splitText, textRun } from '../contracts/rich-text.ts'
 import { parseDraft } from './cell-format.ts'
 import { csvDate } from '../import/csv-types.ts'
 import { pastedNumber } from './number-format.ts'
@@ -59,7 +59,8 @@ export function missingOptionNames(text: string, type: string, optionId: (name: 
   return []
 }
 
-export function readPastedText(raw: string, type: MvpPropertyType, lookup: PasteLookup): PasteRead {
+/** `splitLongText` — 2,000자를 넘는 글 칸을 조각으로 나눠 담는다(CSV 합치기 · CV-2 — 새 데이터베이스 가져오기처럼). 붙여넣기는 주지 않는다. */
+export function readPastedText(raw: string, type: MvpPropertyType, lookup: PasteLookup, options: { readonly splitLongText?: boolean } = {}): PasteRead {
   const text = unguard(raw)
   if (text.trim() === '') return { kind: 'clear' }
   const one = text.replace(/\s+/g, ' ').trim()
@@ -68,6 +69,9 @@ export function readPastedText(raw: string, type: MvpPropertyType, lookup: Paste
     case 'rich_text': {
       // 제목에는 줄바꿈이 없다(`parseDraft` 와 같은 규칙) · 글은 칸 안의 줄바꿈을 지킨다
       const body = type === 'title' ? text.replace(/\r?\n/g, ' ') : text.replace(/\r\n?/g, '\n')
+      if (type === 'rich_text' && options.splitLongText === true && body.length > MAX_RUN_CONTENT) {
+        return value({ type, rich_text: splitText(body).map((part) => textRun(part)) })
+      }
       if (body.length > MAX_RUN_CONTENT) return UNREADABLE
       return value(type === 'title' ? { type, title: [textRun(body)] } : { type, rich_text: [textRun(body)] })
     }

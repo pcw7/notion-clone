@@ -45,6 +45,8 @@ export type PageActivityItem = {
   readonly actor: PageActivityActor | null
   /** `page.moved` 의 새 부모 — 읽는 사람이 볼 수 있는 살아 있는 페이지일 때만(정본 ⑤). 아니면 null. */
   readonly movedTo: { readonly id: string; readonly title: string } | null
+  /** CSV 합치기(CV-2)로 더한 행의 수 — `property.updated` 의 `csvRows`. 그 밖의 항목은 null. */
+  readonly csvRows: number | null
   /** 어느 페이지의 활동인가(UP-1) — 읽은 그 페이지거나, "하위 포함"일 때 하위 페이지. */
   readonly pageId: string
   /** 하위 페이지의 지금 제목(UP-1) — 읽은 그 페이지의 항목이면 null. */
@@ -148,6 +150,7 @@ export async function listPageActivity(
               ? null
               : { id: r.actor_id, name: r.actor_deleted ? '' : (r.actor_name ?? ''), deleted: r.actor_deleted === true, viaApi: r.via_api === true },
           movedTo: typeof to === 'string' ? (destinations.get(to) ?? null) : null,
+          csvRows: r.type === 'property.updated' && typeof r.payload.csvRows === 'string' ? Number(r.payload.csvRows) : null,
           pageId: r.page_id,
           pageTitle: r.page_id === pageId ? null : (subpages.titles.get(r.page_id) ?? ''),
           blockId: r.block_id !== null && blocks.has(`${r.page_id}:${r.block_id}`) ? r.block_id : null,

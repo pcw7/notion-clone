@@ -38,6 +38,7 @@ type Item = {
   readonly at: string
   readonly actor: { readonly id: string; readonly name: string; readonly deleted: boolean; readonly viaApi?: boolean } | null
   readonly movedTo: { readonly id: string; readonly title: string } | null
+  readonly csvRows: number | null
   /** 어느 페이지의 활동인가(UP-1) · 하위 페이지의 지금 제목(읽는 그 페이지면 null) · 눌러 갈 블록(없으면 null). */
   readonly pageId: string
   readonly pageTitle: string | null

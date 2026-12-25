@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionContext } from '../auth/session-context.ts'
 import { orderKeysBetween } from '../block/order-key.ts'
 import { MAX_TITLE_LENGTH, titleFromPlainText } from '../block/page.ts'
-import { MAX_RICH_TEXT_RUNS, splitText, textRun, toPlainText } from '../contracts/rich-text.ts'
+import { MAX_RICH_TEXT_RUNS, splitText, textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { createDatabaseIn, createInlineDatabaseIn } from '../database/database.ts'
 import { MAX_PROPERTY_DESCRIPTION_LENGTH, MAX_PROPERTY_NAME_LENGTH, newPropertyId } from '../database/property.ts'
 import { deriveSidecars, type CellValue } from '../database/property-types.ts'
@@ -63,15 +63,27 @@ const fail = (reason: CsvFailure, limit?: number): CsvPlanResult => ({ ok: false
 
 const titleText = (raw: string): string => raw.replace(/\s+/g, ' ').trim()
 
-export function planCsv(fileName: string, bytes: Uint8Array): CsvPlanResult {
+/** 파일 → 머리 줄 · 데이터 줄 · 열 수 — 판독 · 파서 · 행 · 열의 상한. 새 데이터베이스(`planCsv`)와 합치기(`csv-merge.ts` · CV-2)가 함께 쓴다. */
+export type CsvRead =
+  | { readonly ok: true; readonly header: readonly string[]; readonly rows: readonly (readonly string[])[]; readonly width: number }
+  | { readonly ok: false; readonly reason: CsvFailure; readonly limit?: number }
+
+export function readCsv(fileName: string, bytes: Uint8Array): CsvRead {
   const text = decodeCsv(bytes)
-  if (text === null) return fail('invalid_encoding')
+  if (text === null) return { ok: false, reason: 'invalid_encoding' }
   const records = parseCsv(text, delimiterOf(fileName))
-  if (records === null) return fail('invalid_csv')
+  if (records === null) return { ok: false, reason: 'invalid_csv' }
   const rows = records.slice(1)
-  if (rows.length > MAX_CSV_ROWS) return fail('too_many_rows', MAX_CSV_ROWS)
+  if (rows.length > MAX_CSV_ROWS) return { ok: false, reason: 'too_many_rows', limit: MAX_CSV_ROWS }
   const width = records.reduce((max, r) => Math.max(max, r.length), 0)
-  if (width > MAX_CSV_COLUMNS) return fail('too_many_columns', MAX_CSV_COLUMNS)
+  if (width > MAX_CSV_COLUMNS) return { ok: false, reason: 'too_many_columns', limit: MAX_CSV_COLUMNS }
+  return { ok: true, header: records[0] ?? [], rows, width }
+}
+
+export function planCsv(fileName: string, bytes: Uint8Array): CsvPlanResult {
+  const read = readCsv(fileName, bytes)
+  if (!read.ok) return read
+  const { header, rows, width } = read
 
   let cells = 0
   for (const row of rows) {
@@ -87,14 +99,14 @@ export function planCsv(fileName: string, bytes: Uint8Array): CsvPlanResult {
   }
   if (cells > MAX_CSV_CELLS) return fail('too_many_cells', MAX_CSV_CELLS)
 
-  const columns = columnNames(records[0] ?? [], width, MAX_PROPERTY_NAME_LENGTH).map(
+  const columns = columnNames(header, width, MAX_PROPERTY_NAME_LENGTH).map(
     (column, i): CsvColumn => ({ ...column, type: i === 0 ? 'title' : detectColumnType(rows.map((r) => r[i] ?? '')) }),
   )
   return { ok: true, plan: { columns, rows, cells } }
 }
 
 /** 칸 하나의 값 — 비면 칸이 없다(체크 안 함도 칸을 두지 않는다 — 빈 값이 곧 false). */
-function cellValue(type: CsvColumn['type'], raw: string): CellValue | null {
+export function cellValue(type: CsvColumn['type'], raw: string): CellValue | null {
   const text = raw.trim()
   if (text === '') return null
   switch (type) {
@@ -138,7 +150,17 @@ export async function writeCsvDatabase(
   const { id: databaseId, dataSourceId } = created.value
 
   const propertyIds = await insertColumns(tx, plan.columns, { dataSourceId, viewId: created.value.defaultViewId })
-  await insertRows(tx, ctx, plan, { databaseId, dataSourceId, propertyIds })
+  const rows = plan.rows.map((row): BulkRow => {
+    const title = cellValue('title', row[0] ?? '')
+    return {
+      title: title?.type === 'title' ? title.title : [],
+      cells: plan.columns.flatMap((column, c) => {
+        const value = cellValue(column.type, row[c] ?? '')
+        return value === null ? [] : [{ propertyId: propertyIds[c]!, value }]
+      }),
+    }
+  })
+  await insertRows(tx, ctx, rows, { databaseId, dataSourceId, after: null })
   return { ok: true, id: databaseId, name: created.value.name }
 }
 
@@ -185,26 +207,36 @@ async function insertColumns(
   return [title.id, ...added.map((p) => p.id)]
 }
 
-async function insertRows(
+/** 묶음으로 넣을 행 하나 — `title` 은 블록의 제목, `cells` 는 값이 든 칸(제목 속성의 칸도 여기 넣는다). */
+export type BulkRow = {
+  readonly title: readonly RichTextRun[]
+  readonly cells: readonly { readonly propertyId: string; readonly value: CellValue }[]
+}
+
+/**
+ * 행을 묶음으로 넣는다(블록 · page · 검색 색인의 제목 · 칸) — 새 데이터베이스(CV-1)와 합치기(CV-2)가 함께 쓴다. `after` 는 지금 마지막 형제의 순서 키
+ * (없으면 빈 표) — 행은 그 뒤에 주어진 차례대로 선다. 권한 · 값의 검사와 형제 줄 세우기(data source 잠금)는 부르는 쪽의 몫이다. 만든 행의 id 를 준다.
+ */
+export async function insertRows(
   tx: Tx,
   ctx: SessionContext,
-  plan: CsvPlan,
-  target: { readonly databaseId: string; readonly dataSourceId: string; readonly propertyIds: readonly string[] },
-): Promise<void> {
-  if (plan.rows.length === 0) return
+  rows: readonly BulkRow[],
+  target: { readonly databaseId: string; readonly dataSourceId: string; readonly after: string | null },
+): Promise<string[]> {
+  if (rows.length === 0) return []
   const container = await tx.queryOne<{ ancestor_path: string[]; perm_scope_id: string }>(
     `SELECT ancestor_path, perm_scope_id FROM block WHERE id = $1`,
     [target.databaseId],
   )
   const path = [...container.ancestor_path, target.databaseId]
-  const orderKeys = orderKeysBetween(null, null, plan.rows.length)
+  const orderKeys = orderKeysBetween(target.after, null, rows.length)
+  const ids: string[] = []
 
-  for (let from = 0; from < plan.rows.length; from += ROW_BATCH) {
-    const batch = plan.rows.slice(from, from + ROW_BATCH).map((row, i) => {
-      const value = cellValue('title', row[0] ?? '')
-      const title = value?.type === 'title' ? value.title : []
-      return { id: randomUUID(), order_key: orderKeys[from + i]!, title, row }
+  for (let from = 0; from < rows.length; from += ROW_BATCH) {
+    const batch = rows.slice(from, from + ROW_BATCH).map((row, i) => {
+      return { id: randomUUID(), order_key: orderKeys[from + i]!, title: row.title, cells: row.cells }
     })
+    ids.push(...batch.map((r) => r.id))
     await tx.query(
       `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, order_key, ancestor_path, perm_scope_id, properties, format,
                           created_by, created_at, last_edited_by, last_edited_at)
@@ -219,20 +251,18 @@ async function insertRows(
     await indexPageTitles(tx, batch.map((r) => ({ id: r.id, title: toPlainText(r.title) })))
 
     const cells = batch.flatMap((r) =>
-      plan.columns.flatMap((column, c) => {
-        const value = cellValue(column.type, r.row[c] ?? '')
-        if (value === null) return []
+      r.cells.map(({ propertyId, value }) => {
         const side = deriveSidecars(value)
-        return [{
+        return {
           page_id: r.id,
-          property_id: target.propertyIds[c]!,
+          property_id: propertyId,
           value,
           num_value: side.num,
           text_value: side.text,
           date_start: side.dateStart,
           date_end: side.dateEnd,
           bool_value: side.bool,
-        }]
+        }
       }),
     )
     await tx.query(
@@ -243,4 +273,5 @@ async function insertRows(
       [JSON.stringify(cells)],
     )
   }
+  return ids
 }
