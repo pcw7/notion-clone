@@ -62,6 +62,12 @@ export const MAX_EQUATION = 1000
  */
 export const MAX_RICH_TEXT_RUNS = 100
 
+/**
+ * 글 칸 하나의 글자 상한(CSV 가져오기 · 칸 편집이 같이 쓴다) — 조각 수 × 조각 길이. 조각마다 한 글자를 덜어 둔다(서로게이트 짝을 가르지
+ * 않으면 조각이 하나 짧아진다).
+ */
+export const MAX_CELL_TEXT = MAX_RICH_TEXT_RUNS * 1999
+
 // ── 타입 ──────────────────────────────────────────────────────────────
 
 export type Annotations = {

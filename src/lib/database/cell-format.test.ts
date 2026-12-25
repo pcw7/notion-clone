@@ -9,20 +9,23 @@
  *   ④ **날짜는 적힌 그대로 보여준다** — 보는 사람의 시간대로 하루 밀리지 않는다
  */
 
-import { test, describe } from 'node:test'
+import { test, describe, before } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { textRun } from '../contracts/rich-text.ts'
+import { MAX_CELL_TEXT, textRun } from '../contracts/rich-text.ts'
 import {
   cellText,
   defaultColumnWidth,
   draftOf,
   formatDate,
+  loadRunEditor,
   parseDraft,
   readCell,
   sameValue,
 } from './cell-format.ts'
 import { MVP_PROPERTY_TYPES, validateCellValue, type CellValue } from './property-types.ts'
+
+before(loadRunEditor)
 
 const valueOf = (r: ReturnType<typeof parseDraft>): CellValue => {
   assert.equal(r.ok, true, r.ok ? '' : r.message)
@@ -124,6 +127,32 @@ describe('parseDraft — 텍스트', () => {
   test('2000자를 넘으면 거부한다', () => {
     const r = parseDraft('title', 'a'.repeat(2001), { type: 'title', title: [] })
     assert.equal(r.ok, false)
+  })
+
+  const noText: CellValue = { type: 'rich_text', rich_text: [] }
+
+  test('글 칸은 줄바꿈을 지킨다 — CRLF 는 LF 로(ML-1)', () => {
+    assert.equal(cellText(valueOf(parseDraft('rich_text', '가\r\n나\n다', noText))), '가\n나\n다')
+  })
+
+  test('CRLF 인 값을 열어 그대로 닫으면 이전 값 그대로 — 입력칸은 LF 로 돌려준다', () => {
+    const crlf: CellValue = { type: 'rich_text', rich_text: [textRun('가\r\n나', { bold: true })] }
+    assert.equal(valueOf(parseDraft('rich_text', '가\n나', crlf)), crlf)
+  })
+
+  test('글 칸은 2000자를 넘으면 조각으로 · 칸 상한을 넘으면 거부', () => {
+    const long = valueOf(parseDraft('rich_text', 'a'.repeat(4500), noText))
+    assert.deepEqual(long.type === 'rich_text' && long.rich_text.map((r) => r.plain_text.length), [2000, 2000, 500])
+    assert.equal(parseDraft('rich_text', 'a'.repeat(MAX_CELL_TEXT), noText).ok, true)
+    assert.equal(parseDraft('rich_text', 'a'.repeat(MAX_CELL_TEXT + 1), noText).ok, false)
+  })
+
+  test('한 글자를 더해도 서식이 남는다 — 글 칸 · 제목', () => {
+    const rich: CellValue = { type: 'rich_text', rich_text: [textRun('굵게', { bold: true }), textRun(' 평문')] }
+    const next = valueOf(parseDraft('rich_text', '굵게 평문!', rich))
+    assert.deepEqual(next, { type: 'rich_text', rich_text: [textRun('굵게', { bold: true }), textRun(' 평문!')] })
+    const title: CellValue = { type: 'title', title: [textRun('굵게', { bold: true })] }
+    assert.deepEqual(valueOf(parseDraft('title', '굵게요', title)), { type: 'title', title: [textRun('굵게요', { bold: true })] })
   })
 })
 
