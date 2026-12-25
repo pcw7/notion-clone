@@ -73,6 +73,7 @@ import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, type TabBox } from '@/
 import { RECENT_FETCH_LIMIT, SECTION_COUNT_OPTIONS, sectionCount, sectionCountLabel, visibleRowCount, type NavSectionKey, type SectionCounts } from '@/lib/nav/section-count'
 import { overlayVisits } from '@/lib/nav/recent-overlay'
 import { AnchoredLayer, containsAcrossLayers } from './anchored-layer'
+import type { BreadcrumbTrail } from '@/lib/block/breadcrumb'
 import type { TreeDragEnv, TreeDragState, TreeMoveRequest } from './sidebar-tree-drag'
 import { SIDEBAR_LIVE_EVENT, newerSidebar, type SidebarLive } from './tree-live-events'
 import type { ItemMenuRequest, MenuBox } from './sidebar-item-menu'
@@ -81,6 +82,8 @@ import type { ItemMenuRequest, MenuBox } from './sidebar-item-menu'
 const TeamspaceCreateForm = dynamic(() => import('./teamspace-create').then((m) => m.TeamspaceCreateForm))
 // 끌어 놓기가 볼 수 있는 사람을 바꿀 때의 확인(SD-2 · 7c-13) — 그때서야 받는다
 const TreeMoveConfirm = dynamic(() => import('./sidebar-move-confirm').then((m) => m.TreeMoveConfirm))
+// 큰 워크스페이스의 가지 받기(SL-3) — 서버가 뿌리만 실었을 때만 받는다
+const TreeBranches = dynamic(() => import('./tree-branches').then((m) => m.TreeBranches), { ssr: false })
 const prefetchTeamspaceCreate = (): void => {
   void import('./teamspace-create').catch(() => undefined)
 }
@@ -96,6 +99,9 @@ export type SidebarNode = {
   /** 이 아래에 하위 페이지를 만들 수 있는가([보강 SB-1]) — 아니면 `+` 를 세우지 않는다(서버의 문과 같은 판정). */
   canAddChild: boolean
   children: SidebarNode[]
+  /** 큰 워크스페이스에서 아직 받지 않은 가지(SL-3) — `failed` 는 받기가 실패했다(접었다 펴면 다시). */
+  more?: boolean
+  failed?: boolean
 }
 
 /**
@@ -209,7 +215,10 @@ export function Sidebar({
   favorites: favoritesProp,
   inboxUnread,
   aiBuild = false,
+  lazy = false,
 }: {
+  /** 서버가 트리의 뿌리만 실었다(SL-3 — 서는 노드가 1,000개를 넘는 워크스페이스). */
+  lazy?: boolean
   /** 서버 렌더가 이 값들을 읽기 전의 서버 시각(ms · ST-4) — 실시간으로 받은 데이터가 이보다 새로울 때만 그것을 그린다. */
   renderedAt?: number
   /** AI 로 데이터베이스 만들기를 보일까(BA-2 — `aiEntry.state === 'ready'` · 표시 전용 · 서버가 다시 묻는다). */
@@ -262,7 +271,9 @@ export function Sidebar({
     window.addEventListener(SIDEBAR_LIVE_EVENT, on)
     return () => window.removeEventListener(SIDEBAR_LIVE_EVENT, on)
   }, [])
-  const fresh = newerSidebar(live, renderedAt)
+  // 가지를 접붙인 값(SL-3)은 새 props 가 와도 계속 그린다 — props 는 뿌리뿐이라 한 번 그리면 깊은 줄이 다시 만들어져 포커스를 잃는다.
+  // `TreeBranches` 가 그리기 전에 새 뿌리에 접붙여 다시 알린다
+  const fresh = lazy && live?.grafted ? live : newerSidebar(live, renderedAt)
   const tree = fresh?.tree ?? treeProp
   const privatePages = fresh?.privatePages ?? privateProp
   const shared = fresh?.shared ?? sharedProp
@@ -301,6 +312,8 @@ export function Sidebar({
     const match = pathname.match(/^\/w\/[^/]+\/(?:db\/)?([^/]+)/)
     return match ? match[1] : null
   }, [pathname])
+
+  const onDatabase = /^\/w\/[^/]+\/db\//.test(pathname)
 
   /** `/w/{ws}/teamspaces/{id}` — 그 teamspace 의 줄을 강조한다. */
   const currentTeamspaceId = useMemo(() => pathname.match(/^\/w\/[^/]+\/teamspaces\/([^/]+)/)?.[1] ?? null, [pathname])
@@ -359,11 +372,19 @@ export function Sidebar({
   // 현재 페이지가 접힌 가지 안에 있으면 보이지 않는다. 조상을 펼친다.
   // 스토어를 건드리는 것이라 effect 안의 setState 가 아니고, expandAll 은
   // 바뀐 게 없으면 알림을 보내지 않아 연쇄 렌더가 없다.
+  // 가지를 늦게 받는 화면(SL-3)에서는 트리 값이 펼칠 때마다 바뀐다 — 같은 경로를 거듭 펼치면 사용자가 접은 조상이 다시 열린다
+  const isLazy = fresh === null ? lazy : fresh.lazy === true
+  const expandedPath = useRef('')
   useEffect(() => {
     if (currentPageId === null) return
     const path = ancestorsOf(allNodes, currentPageId)
+    if (isLazy) {
+      const key = [currentPageId, ...path].join()
+      if (expandedPath.current === key) return
+      expandedPath.current = key
+    }
     if (path.length > 0) store.expandAll(path)
-  }, [currentPageId, allNodes, store])
+  }, [currentPageId, allNodes, store, isLazy])
 
   const toggle = useCallback((id: string) => store.toggleExpanded(id), [store])
   const toggleSidebar = useCallback(() => store.toggleCollapsed(), [store])
@@ -478,15 +499,15 @@ export function Sidebar({
       if (currentPageId === id || ancestorsOf(allNodes, currentPageId).includes(id)) return true
       // 사이드바의 트리에 아직 안 실린 자손일 수 있다(접힌 줄의 하위는 늦게 온다) — 서버의 머리 경로로 한 번 더 묻는다
       try {
-        const res = await fetch(`/api/workspaces/${workspaceId}/pages/${currentPageId}/trail`, { cache: 'no-store' })
+        const res = await fetch(`/api/workspaces/${workspaceId}/${onDatabase ? 'databases' : 'pages'}/${currentPageId}/trail`, { cache: 'no-store' })
         if (!res.ok) return false
-        const data = (await res.json()) as { trail?: { ancestors?: { id: string }[] } }
-        return (data.trail?.ancestors ?? []).some((a) => a.id === id)
+        const data = (await res.json()) as { trail: BreadcrumbTrail }
+        return data.trail.some((item) => item.id === id)
       } catch {
         return false
       }
     },
-    [currentPageId, allNodes, workspaceId],
+    [currentPageId, onDatabase, allNodes, workspaceId],
   )
 
   // F-02-03 / F-07-16: `cmd/ctrl + \` 로 사이드바 토글(판정은 레지스트리의 전역 키 · KS-3)
@@ -593,6 +614,16 @@ export function Sidebar({
   // 좁은 화면(md 미만)의 서랍 단추 · 덮인 곳(10j-1 · F-12-12) — 넓은 화면에서는 숨는다
   const drawerControls = (
     <>
+      {/* 접힌 사이드바에서도 서 있게 여기에 둔다(두 갈래의 return 이 함께 그린다) */}
+      {isLazy && (
+        <TreeBranches
+          workspaceId={workspaceId}
+          rendered={{ at: renderedAt, tree: treeProp, privatePages: privateProp, shared: sharedProp, teamspaces: teamspacesProp, trash: trashProp, recent: recentProp, favorites: favoritesProp, lazy: true }}
+          live={live}
+          currentPageId={currentPageId}
+          currentIsDatabase={onDatabase}
+        />
+      )}
       <button
         type="button"
         onClick={() => setDrawerOpenAt(drawerOpen ? null : pathname)}
@@ -1172,6 +1203,13 @@ function TreeItem({
             />
           ))}
         </ul>
+      )}
+      {/* 펼쳤는데 아직 받지 않은 가지(SL-3) — 자식 줄과 같은 들여쓰기 */}
+      {isOpen && node.more && (
+        <p role="status" data-testid="tree-branch-state" className="flex min-h-[30px] items-center gap-0.5 px-1 text-xs text-neutral-400" style={{ paddingLeft: `${(depth + 1) * 12 + 4}px` }}>
+          <span className="w-5 flex-none" aria-hidden />
+          {node.failed ? '불러오지 못했습니다 — 접었다 펴면 다시 시도합니다' : '불러오는 중…'}
+        </p>
       )}
     </li>
   )

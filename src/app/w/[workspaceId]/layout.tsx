@@ -114,6 +114,7 @@ export default async function WorkspaceLayout({
         workspaces={switcher.workspaces}
         otherAccounts={otherAccounts}
         renderedAt={side.at}
+        lazy={side.lazy}
         tree={side.tree}
         privatePages={side.privatePages}
         shared={side.shared}

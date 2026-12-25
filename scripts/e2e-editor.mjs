@@ -1501,6 +1501,19 @@ async function main() {
     const waitHydrated = (sel, ms = 10000) =>
       waitFor(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && Object.keys(e).some((k) => k.startsWith('__reactProps')) })()`, ms)
     /**
+     * 서비스 워커가 이 화면을 맡기를 기다린다. 워커가 처음 켜지는 순간에 아직 뜨는 중이던 화면은 `clients.claim()` 이 놓친다(브라우저의 규칙 —
+     * 다음 이동부터 맡는다). 절을 홀로 돌리면 첫 화면이 그럴 수 있어, 그때는 한 번 다시 연다. `sel` 은 다시 연 뒤 기다릴 것.
+     */
+    const swControls = async (sel) => {
+      const controls = `navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(`${BASE}/sw.js`)}`
+      if (await waitFor(controls, 5000)) return true
+      await send('Page.reload')
+      await sleep(300)
+      const back = await waitFor(controls, 15000)
+      await waitHydrated(sel, 15000)
+      return back
+    }
+    /**
      * 옮기기 창의 후보를 이 절의 이름표(text)로 좁힌다 — MT-1 이후 후보는 첫 50개뿐이라, 전체 판 DB 에 페이지가 쌓이면 방금 API 로 만든 목적지가 50 밖이다.
      * 검색칸에 값 setter + input 이벤트로 넣고, 모든 후보 줄이 text 를 품을 때까지 기다린다. `{ ok, value, rows }`(진단용)를 돌려준다.
      */
@@ -35550,6 +35563,232 @@ async function main() {
       }
     } catch (thrown) { await sectionThrew(thrown) } }
 
+    if (sectionIf('사이드바 — 큰 워크스페이스의 가지 (SL-3 · F-02-03)')) { try {
+      // 서는 노드가 1,000개를 넘으면 사이드바는 뿌리만 싣고 접힌 가지는 펼칠 때 받는다(`tree/branches`). 자기 워크스페이스를 스스로 만든다 —
+      // 주 워크스페이스에 페이지 천 개를 쌓지 않는다. 뿌리: 윗(아랫 · 손자 · 아랫둘) · 안(속) · 옮길 · 실패(속) · 더(속) · 큰(천 개 · 끝까지 접어 둔다).
+      // SL3_PHOTOS 에 폴더를 주면 화면을 찍는다. 정본 [보강 SL-3].
+      const stamp = Date.now().toString(36)
+      const { createPage, titleFromPlainText } = await import(new URL('../src/lib/block/page.ts', import.meta.url).href)
+      const { query } = await import(new URL('../src/lib/db/pool.ts', import.meta.url).href)
+      const photos = process.env.SL3_PHOTOS ?? ''
+      const snap = async (name) => {
+        if (photos === '') return
+        mkdirSync(photos, { recursive: true })
+        await sleep(400)
+        writeFileSync(join(photos, name), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+      }
+      const ws = await createBareWorkspace(`SL3 ${stamp}`)
+      const owner = await joinAs(ws, await createUser('큰 소유자'), 'owner')
+      const mate = await joinAs(ws, await createUser('큰 동료'), 'member')
+      const small = await createBareWorkspace(`SL3 작은 ${stamp}`)
+      const smallOwner = await joinAs(small, owner, 'owner')
+      const mkAt = async (actorCtx, title, parentPageId = null) => (await createPage(actorCtx, { parentPageId, title: titleFromPlainText(title) })).id
+      const mk = (title, parent = null) => mkAt(owner.ctx, `${title} ${stamp}`, parent)
+      const R = await mk('윗')
+      const C = await mk('아랫', R)
+      const G = await mk('손자', C)
+      const C2 = await mk('아랫둘', R)
+      const M = await mk('안')
+      const Mk = await mk('안의속', M)
+      const X = await mk('옮길')
+      const F = await mk('실패')
+      const Fk = await mk('실패의속', F)
+      const P = await mk('더')
+      const Pk = await mk('더의속', P)
+      const B = await mk('큰')
+      await query(
+        `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, ancestor_path, perm_scope_id, order_key, properties, created_by, created_at, last_edited_by, last_edited_at)
+         SELECT gen_random_uuid(), p.workspace_id, 'page', 'block', p.id, p.ancestor_path || p.id, p.perm_scope_id, 'zz' || lpad(g::text, 6, '0'), '{}'::jsonb, p.created_by, now(), p.created_by, now()
+           FROM block p, generate_series(1, 1000) g WHERE p.id = $1`,
+        [B],
+      )
+      const ownerCookie = { cookie: `nc_session=${owner.token}` }
+      const branchesUrl = `${BASE}/api/workspaces/${ws}/tree/branches`
+      const link = (id) => `nav[aria-label="페이지 트리"] a[href="/w/${ws}/${id}"]`
+      const has = (id) => evaluate(`!!document.querySelector('${link(id)}')`)
+      const row = (id) => `[data-tree-id="${id}"]`
+      const childOf = (parent, child) => `!!document.querySelector('${row(parent)}')?.closest('li')?.querySelector(':scope > ul ${row(child)}')`
+      const chevron = (id) => `${row(id)} > button[aria-expanded]`
+      const stateOf = (id) => evaluate(`document.querySelector('${row(id)}')?.closest('li')?.querySelector(':scope > [data-testid="tree-branch-state"]')?.textContent ?? null`)
+      const asked = () => evaluate(`performance.getEntriesByType('resource').filter((e) => e.name.includes('/tree/branches')).length`)
+      /** 펼침 저장을 지우고 새 문서로 연다. */
+      const openFresh = async (path, workspace = ws) => {
+        await send('Page.navigate', { url: `${BASE}/w/${workspace}` })
+        await waitFor(`location.pathname === '/w/${workspace}' && !!document.querySelector('[data-testid="sidebar-nav"]')`, 15000)
+        await evaluate(`localStorage.removeItem('nc:sidebar:${workspace}')`)
+        await send('Page.navigate', { url: `${BASE}${path}` })
+        await waitFor(`location.pathname === '${path}'`, 15000)
+      }
+      await send('Network.setCookie', { name: 'nc_session', value: owner.token, domain: 'localhost', path: '/', httpOnly: true })
+      try {
+        const html = await (await fetch(`${BASE}/w/${ws}`, { headers: ownerCookie })).text()
+        check('★ 첫 HTML 에 뿌리의 제목은 있고 깊은 페이지의 제목은 없다', html.includes(`윗 ${stamp}`) && !html.includes(`아랫 ${stamp}`) && !html.includes(`손자 ${stamp}`), `${html.length}B`)
+        const anon = await fetch(`${branchesUrl}?open=${R}`)
+        const bad = await fetch(`${branchesUrl}?open=${R},x`, { headers: ownerCookie })
+        const many = await fetch(`${branchesUrl}?open=${Array(201).fill(R).join(',')}`, { headers: ownerCookie })
+        const good = await fetch(`${branchesUrl}?open=${R}`, { headers: ownerCookie })
+        check('★ 가지 길 — 로그인하지 않으면 401 · uuid 가 아니거나 200개를 넘으면 400 · 캐시는 private, no-cache',
+          anon.status === 401 && bad.status === 400 && many.status === 400 && good.status === 200 && good.headers.get('cache-control') === 'private, no-cache',
+          JSON.stringify([anon.status, bad.status, many.status, good.status, good.headers.get('cache-control')]))
+
+        // ① 펼치면 온다 — 불러오는 동안의 줄은 요청을 붙잡고 본다
+        await openFresh(`/w/${ws}`)
+        await waitSteady(chevron(R))
+        check('전제 — 뿌리만 서 있다(가지 요청 0번)', (await has(R)) && !(await has(C)) && (await asked()) === 0, String(await asked()))
+        await send('Network.setBypassServiceWorker', { bypass: true })
+        await send('Fetch.enable', { patterns: [{ urlPattern: '*/tree/branches*', requestStage: 'Request' }] })
+        await clickReady(chevron(R))
+        const loading = await waitFor(`document.querySelector('${row(R)}')?.closest('li')?.querySelector(':scope > [role="status"]')?.textContent === '불러오는 중…'`, 5000)
+        await snap('sl3_loading.png')
+        await releasePaused()
+        await send('Fetch.disable')
+        await send('Network.setBypassServiceWorker', { bypass: false })
+        check('★ 펼치면 "불러오는 중…"이 서고 자식이 온다', loading && (await waitFor(childOf(R, C), 10000)) && (await stateOf(R)) === null && !(await has(G)), String(await stateOf(R)))
+        await waitSteady(chevron(C))
+        await clickReady(chevron(C))
+        check('★ 두 층째도 펼치면 온다', await waitFor(childOf(C, G), 10000))
+        await snap('sl3_two_levels.png')
+
+        // ② 새로고침 — 저장된 두 층이 한 요청으로 되살아난다
+        await send('Page.reload', {})
+        const restored = await waitFor(`${childOf(R, C)} && ${childOf(C, G)}`, 15000)
+        await sleep(500)
+        check('★ 새로고침해도 저장된 펼침(두 층)이 되살아난다 · 가지 요청은 한 번', restored && (await asked()) === 1, String(await asked()))
+
+        // ③ 깊은 페이지의 주소로 바로
+        await openFresh(`/w/${ws}/${G}`)
+        check('★ 깊은 페이지의 주소로 바로 열면 조상이 펼쳐지고 그 줄이 강조된다',
+          await waitFor(`${childOf(R, C)} && ${childOf(C, G)} && document.querySelector('${link(G)}')?.getAttribute('aria-current') === 'page'`, 15000))
+        // 접은 조상은 다른 가지를 펼쳐도 도로 열리지 않는다
+        await waitSteady(chevron(R))
+        await clickReady(chevron(R))
+        await waitFor(`!document.querySelector('${link(C)}')`, 5000)
+        await clickReady(chevron(P))
+        await waitFor(childOf(P, Pk), 10000)
+        await sleep(300)
+        check('★ 접은 조상은 다른 가지를 받아도 도로 열리지 않는다', !(await has(C)) && (await has(Pk)))
+        await clickReady(chevron(R))
+        check('전제 — 다시 펼치면 두 층이 그대로 선다', await waitFor(`${childOf(R, C)} && ${childOf(C, G)}`, 10000))
+
+        // ④ 다른 사람이 펼친 가지의 제목을 바꾼다 — 줄이 한 번도 사라지지 않고 바뀐다
+        await evaluate(`(() => {
+          window.__sl3Gone = 0
+          window.__sl3Obs = new MutationObserver(() => { if (!document.querySelector('${link(G)}') || !document.querySelector('${link(C)}')) window.__sl3Gone += 1 })
+          window.__sl3Obs.observe(document.body, { subtree: true, childList: true })
+        })()`)
+        const renamed = `손자 새 이름 ${stamp}`
+        await fetch(`${BASE}/api/workspaces/${ws}/pages/${G}`, { method: 'PATCH', headers: { ...authed, cookie: `nc_session=${mate.token}` }, body: JSON.stringify({ title: renamed }) })
+        const followed = await waitFor(`(document.querySelector('${link(G)}')?.textContent ?? '').includes(${JSON.stringify(renamed)})`, 20000)
+        await sleep(500)
+        const gone = await evaluate(`(() => { window.__sl3Obs?.disconnect(); return window.__sl3Gone })()`)
+        check('★ 다른 사람이 바꾼 제목이 따라오고, 그 사이 가지는 한 번도 사라지지 않았다', followed && gone === 0, JSON.stringify({ followed, gone }))
+
+        // ⑤ 화면에 있는 줄의 기능 — Alt+↓ · 항목 메뉴
+        await evaluate(`document.querySelector('${link(C)}')?.focus()`)
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40, modifiers: 1 })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40, modifiers: 1 })
+        const orderOfKids = `[...document.querySelector('${row(R)}').closest('li').querySelectorAll(':scope > ul > li > [data-tree-id]')].map((e) => e.dataset.treeId).join()`
+        check('★ 받은 가지 안에서 Alt+↓ — 형제 차례가 바뀐다', await waitFor(`${orderOfKids} === '${C2},${C}'`, 15000), await evaluate(orderOfKids))
+        await sleep(500)
+        const kept = await evaluate(`document.activeElement === document.querySelector('${link(C)}')`)
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38, nativeVirtualKeyCode: 38, modifiers: 1 })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38, nativeVirtualKeyCode: 38, modifiers: 1 })
+        const movedBack = await waitFor(`${orderOfKids} === '${C},${C2}'`, 15000)
+        check('★ 새 값을 받아도 깊은 줄이 다시 만들어지지 않는다 — 포커스가 남아 이어서 Alt+↑ 가 된다', kept && movedBack, JSON.stringify({ kept, movedBack }))
+        await waitSteady(`${row(C2)} [data-testid="sidebar-item-menu-open"]`)
+        await clickReady(`${row(C2)} [data-testid="sidebar-item-menu-open"]`)
+        await waitFor(`!!document.querySelector('[data-testid="sidebar-menu-trash"]')`, 5000)
+        await waitHydrated('[data-testid="sidebar-menu-trash"]', 5000)
+        await clickReady('[data-testid="sidebar-menu-trash"]')
+        check('★ 받은 가지의 항목 메뉴로 휴지통 — 줄이 사라지고 형제는 남는다', (await waitFor(`!document.querySelector('${link(C2)}')`, 15000)) && (await has(C)))
+
+        // ⑥ 끌어서 접힌(받지 않은) 줄의 안에 놓는다 — 머물면 펼쳐지며 그 가지가 온다
+        await openFresh(`/w/${ws}`)
+        await waitSteady(`${row(X)} a`)
+        await evaluate(`document.querySelector('${row(M)}')?.scrollIntoView({ block: 'center' })`)
+        const from = await rect(row(X))
+        const fx = from.x + 60
+        const fy = from.y + from.h / 2
+        await move(fx, fy)
+        await sleep(300)
+        await press(fx, fy)
+        const to = await rect(row(M))
+        const ty = to.y + to.h / 2
+        for (let i = 1; i <= 10; i += 1) {
+          await move(fx, fy + (ty - fy) * i / 10, true)
+          await sleep(16)
+        }
+        const hovered = await waitFor(childOf(M, Mk), 10000)
+        await release(fx, ty)
+        const dropped = await waitFor(childOf(M, X), 15000)
+        await sleep(300)
+        const parent = await query(`SELECT parent_id FROM block WHERE id = $1`, [X])
+        const copies = await evaluate(`document.querySelectorAll('${row(X)}').length`)
+        check('★ 접힌 줄 위에 머물면 펼쳐지며 가지를 받고, 안에 놓으면 그 자식이 된다(줄은 하나)',
+          hovered && dropped && parent[0]?.parent_id === M && copies === 1, JSON.stringify({ hovered, dropped, parent: parent[0]?.parent_id === M, copies }))
+
+        // ⑦ 접힌(받지 않은) 줄의 + — 펼쳐지며 있던 자식과 새 페이지가 함께 선다
+        await waitSteady(`${row(P)} a`)
+        await clickReady(`${row(P)} [aria-label$="아래에 페이지 추가"]`)
+        const opened = await waitFor(`location.pathname !== '/w/${ws}' && ${childOf(P, Pk)} && !!document.querySelector('${row(P)}')?.closest('li')?.querySelector(':scope > ul a[href="' + location.pathname + '"][aria-current="page"]')`, 20000)
+        check('★ 접힌 줄의 + — 새 페이지를 열고, 있던 자식과 함께 그 줄 아래에 선다', opened, await evaluate(`location.pathname`))
+
+        // ⑧ 받기가 실패하면 글이 서고, 접었다 펴면 다시 된다
+        await openFresh(`/w/${ws}`)
+        await waitSteady(chevron(F))
+        await send('Network.setBypassServiceWorker', { bypass: true })
+        await send('Network.setBlockedURLs', { urls: ['*/tree/branches*'] })
+        await clickReady(chevron(F))
+        const failedText = await waitFor(`document.querySelector('${row(F)}')?.closest('li')?.querySelector(':scope > [role="status"]')?.textContent === '불러오지 못했습니다 — 접었다 펴면 다시 시도합니다'`, 10000)
+        const indent = await evaluate(`document.querySelector('[data-testid="tree-branch-state"]')?.style.paddingLeft`)
+        await snap('sl3_failed.png')
+        await send('Network.setBlockedURLs', { urls: [] })
+        await send('Network.setBypassServiceWorker', { bypass: false })
+        await sleep(500)
+        const still = await stateOf(F)
+        await clickReady(chevron(F))
+        await waitFor(`!document.querySelector('[data-testid="tree-branch-state"]')`, 5000)
+        await clickReady(chevron(F))
+        check('★ 받기가 실패하면 글이 서고(자식 줄의 들여쓰기) 접었다 펴면 다시 받는다',
+          failedText && indent === '16px' && still !== null && (await waitFor(childOf(F, Fk), 10000)), JSON.stringify({ failedText, indent, still }))
+
+        // ⑨ 연 페이지의 조상이 접혀 그 가지가 화면에 없어도, 조상을 휴지통으로 보내면 화면이 빠져나온다(서버의 머리 경로로 안다)
+        await openFresh(`/w/${ws}/${Fk}`)
+        await waitFor(childOf(F, Fk), 20000)
+        await waitSteady(chevron(F))
+        await clickReady(chevron(F))
+        const folded = await waitFor(`!(${childOf(F, Fk)})`, 5000)
+        const failRenamed = `실패 새 이름 ${stamp}`
+        await fetch(`${BASE}/api/workspaces/${ws}/pages/${F}`, { method: 'PATCH', headers: { ...authed, cookie: `nc_session=${mate.token}` }, body: JSON.stringify({ title: failRenamed }) })
+        await waitFor(`(document.querySelector('${link(F)}')?.textContent ?? '').includes(${JSON.stringify(failRenamed)})`, 20000)
+        await evaluate(`window.confirm = () => true`)
+        await waitSteady(`${row(F)} [data-testid="sidebar-item-menu-open"]`)
+        await clickReady(`${row(F)} [data-testid="sidebar-item-menu-open"]`)
+        await waitFor(`!!document.querySelector('[data-testid="sidebar-menu-trash"]')`, 5000)
+        await waitHydrated('[data-testid="sidebar-menu-trash"]', 5000)
+        await clickReady('[data-testid="sidebar-menu-trash"]')
+        const left = await waitFor(`location.pathname === '/w/${ws}' && !document.querySelector('${row(F)}')`, 15000)
+        check('★ 접혀서 화면에 없는 하위를 보다가 그 조상을 휴지통으로 보내면 부모 자리로 간다', folded && left, JSON.stringify({ folded, at: await evaluate('location.pathname') }))
+
+        // ⑩ 작은 워크스페이스는 가지 길을 한 번도 부르지 않는다
+        const sp = await mkAt(smallOwner.ctx, `작은 윗 ${stamp}`)
+        const sc = await mkAt(smallOwner.ctx, `작은 아랫 ${stamp}`, sp)
+        await openFresh(`/w/${small}`, small)
+        await waitSteady(`${row(sp)} > button[aria-expanded]`)
+        await clickReady(`${row(sp)} > button[aria-expanded]`)
+        const shown = await waitFor(childOf(sp, sc), 5000)
+        await sleep(1000)
+        check('★ 작은 워크스페이스는 tree/branches 를 한 번도 부르지 않는다', shown && (await asked()) === 0, String(await asked()))
+      } finally {
+        await send('Network.setBlockedURLs', { urls: [] }).catch(() => undefined)
+        await send('Fetch.disable').catch(() => undefined)
+        await send('Network.setBypassServiceWorker', { bypass: false }).catch(() => undefined)
+        await send('Network.setCookie', { name: 'nc_session', value: session, domain: 'localhost', path: '/', httpOnly: true })
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}` })
+        await waitFor(`location.pathname === '/w/${workspaceId}'`, 10000)
+      }
+    } catch (thrown) { await sectionThrew(thrown) } }
+
     if (sectionIf('teamspace 이름 · 아이콘의 실시간 (ST-3 · F-07-16)')) { try {
       // 다른 쪽(API)이 teamspace 의 이름 · 아이콘을 바꾸면 이 탭의 사이드바 teamspace 머리가 새로고침 없이 따라간다. 정본 [보강 ST-3].
       const stamp = Date.now().toString(36)
@@ -48460,7 +48699,8 @@ async function main() {
         await waitFor(`document.querySelectorAll('[data-testid="db-table"] tbody tr').length === 2`, 15000)
         check('볼 수만 있는 사람 — 공유 필터(> 15)로 두 행 · "나만 보는" 표시는 없다',
           (await titles()) === '나,다' && !(await evaluate(`!!document.querySelector('[data-testid="db-personal"]')`)), await titles())
-        // 필터 패널 — 규칙의 값을 25 로, 조건을 "미만"으로
+        // 필터 패널 — 규칙의 값을 25 로, 조건을 "미만"으로. 행은 서버가 그린 HTML 에 이미 서 있다 — 단추가 살아나기 전의 클릭은 버려진다
+        await waitHydrated('[data-testid="db-filter-button"]', 15000)
         await clickOn('[data-testid="db-filter-button"]')
         await waitFor(`!!document.querySelector('[data-testid="db-filter-rule"]')`, 5000)
         check('★ 볼 수만 있는 사람도 필터 패널을 고칠 수 있다(잠겨 있지 않다)',
@@ -48516,7 +48756,7 @@ async function main() {
       // 온라인 — 페이지를 열고 워커가 화면을 맡기를 기다린다(루트 레이아웃이 등록했다)
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageId}` })
       await waitFor(`!!document.querySelector('.blk-editor [data-block-id]')`, 15000)
-      const controlled = await waitFor(`navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(`${BASE}/sw.js`)}`, 15000)
+      const controlled = await swControls('[data-testid="page-menu"]')
       const swState = await evaluate(`navigator.serviceWorker.getRegistration().then((r) => r?.active?.state ?? null)`)
       check('★ 운영 빌드는 서비스 워커(/sw.js)를 등록하고 워커가 화면을 맡는다', controlled && swState === 'activated', `${controlled} ${swState}`)
 
@@ -48572,7 +48812,9 @@ async function main() {
         const shellUp = await waitFor(`!!document.querySelector('[data-testid="offline-shell"]') && document.body.textContent.includes('오프라인입니다')`, 15000)
         const at = await evaluate('location.pathname')
         check('★ 네트워크가 끊긴 채 앱 주소로 가면 오프라인 껍데기가 선다 — 주소는 그대로', shellUp && at === `/w/${workspaceId}/${otherPage}` && !nav.errorText,
-          `${shellUp} ${at} ${nav.errorText ?? ''}`)
+          shellUp ? `${at} ${nav.errorText ?? ''}` : JSON.stringify({ at, error: nav.errorText ?? null, title: await evaluate('document.title'), text: await evaluate(`(document.body?.innerText ?? '').slice(0, 120)`),
+            app: await evaluate(`!!document.querySelector('[data-testid="sidebar-nav"]')`), worker: await evaluate(`navigator.serviceWorker.controller?.state ?? null`), seen: seen.slice(0, 4),
+            workers: (await browserSend('Target.getTargets')).targetInfos.filter((x) => x.type === 'service_worker').map((x) => [x.targetId === swTarget.targetId, x.attached]) }))
         await waitFor(`document.readyState === 'complete'`, 10000)
         await sleep(1000)
         check('껍데기는 살아난 뒤에도 그대로다(하이드레이션이 화면을 바꾸지 않는다 · 화면 오류 없음)',
@@ -48658,7 +48900,7 @@ async function main() {
       // 온라인 — 페이지를 열고 워커가 화면을 맡기를 기다린다(홀로 돌 때도 루트 레이아웃이 등록한다)
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
       await waitFor(`!!document.querySelector('.blk-editor [data-block-id]')`, 15000)
-      await waitFor(`navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(`${BASE}/sw.js`)}`, 15000)
+      await swControls('[data-testid="page-menu"]')
       check('서버가 그린 페이지 메뉴에 "오프라인으로 쓰기" 줄이 있다(메뉴를 열기 전에는 받지 않은 자리)',
         await evaluate(`document.querySelector('[data-testid="offline-toggle"]')?.textContent.includes('오프라인으로 쓰기') ?? false`))
       await clickSelector('[data-testid="page-menu"]')
@@ -48891,7 +49133,7 @@ async function main() {
       const download = async (page) => {
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
         await waitFor(`!!document.querySelector('.blk-editor [data-block-id]')`, 15000)
-        await waitFor(`navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(`${BASE}/sw.js`)}`, 15000)
+        await swControls('[data-testid="page-menu"]')
         await clickSelector('[data-testid="page-menu"]')
         await waitFor(`document.querySelector('[data-testid="offline-toggle"]')?.dataset.state === 'off'`, 15000)
         await clickSelector('[data-testid="offline-toggle"]')
@@ -49166,7 +49408,7 @@ async function main() {
         // 온라인 — 데이터베이스 화면의 "오프라인" 에서 내려받는다
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${table.id}` })
         await waitFor(`!!document.querySelector('[data-testid="db-table"] tbody tr')`, 15000)
-        await waitFor(`navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(`${BASE}/sw.js`)}`, 15000)
+        await swControls('[data-testid="db-offline-button"]')
         check('데이터베이스 화면 머리에 "오프라인" 단추가 선다(창을 열기 전에는 스위치를 받지 않는다)',
           await evaluate(`!!document.querySelector('[data-testid="db-offline-button"]') && document.querySelector('[data-testid="db-offline-panel"]')?.hidden === true`))
         await clickSelector('[data-testid="db-offline-button"]')
@@ -49412,7 +49654,7 @@ async function main() {
 
         // 설정 → 오프라인 — 처음엔 비었다 · Plus 라 스위치를 켤 수 있다
         const ready = await openSettings()
-        await waitFor(`navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(`${BASE}/sw.js`)}`, 15000)
+        await swControls('[data-testid="settings-nav-link"]')
         const first = { fav: await switchState('favorites'), recent: await switchState('recent') }
         check('★ 설정의 내 계정에 "오프라인" 절 — 처음엔 내려받은 것이 없다 · Plus 라 두 스위치가 꺼진 채 눌린다 · 요금제 안내가 없다',
           ready && (await evaluate(`!!document.querySelector('[data-testid="settings-nav-link"][data-section="account.offline"][aria-current="page"]')`))
@@ -65050,6 +65292,15 @@ async function main() {
         await openMenu(A, '최근')
         check('최근 줄에도 같은 메뉴가 선다', recentUp && (await menuItems()).includes('copy-link'))
         await closeMenu()
+        // 행 페이지는 트리에 서지 않는다 — 그 데이터베이스를 지우면 화면이 빠져나오는지는 서버의 머리 경로로 안다(SL-3 에서 고쳤다)
+        const made = await api('POST', `/views/${db.defaultViewId}/rows`, { cells: [] })
+        const rowPage = made.body?.row?.id
+        await goto(rowPage)
+        await openMenu(db.id, MINE)
+        await stubConfirm('true')
+        await clickSelector(ITEM('trash'))
+        check('★ 데이터베이스의 행을 보다가 그 데이터베이스를 지우면 워크스페이스 홈으로 간다',
+          typeof rowPage === 'string' && (await waitFor(`location.pathname === '/w/${workspaceId}'`, 10000)), JSON.stringify({ made: made.status, at: await evaluate(`location.pathname`) }))
 
         // ── ⑧ 보기만 하는 사람 ──
         await cookieAs(viewer.token)

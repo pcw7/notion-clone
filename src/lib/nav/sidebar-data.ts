@@ -18,6 +18,7 @@ import { treeFeedClock } from '../block/tree-feed.ts'
 import { listMyTeamspaces } from '../workspace/teamspace.ts'
 import { listFavorites, listRecent } from './recent.ts'
 import { RECENT_FETCH_LIMIT } from './section-count.ts'
+import { pickBranches, pruneSidebar, type SidebarBranches, type SidebarSections } from './sidebar-branches.ts'
 import type { NavRow, SidebarNode, SidebarTeamspace } from '@/app/w/[workspaceId]/sidebar'
 import type { TrashRow } from '@/app/w/[workspaceId]/trash-panel'
 
@@ -31,8 +32,8 @@ export type SidebarData = {
   readonly favorites: NavRow[]
 }
 
-/** 서버가 읽어 준 한 판 — `at` 은 읽기 전의 서버 시각(ms). */
-export type SidebarLive = SidebarData & { readonly at: number }
+/** 서버가 읽어 준 한 판 — `at` 은 읽기 전의 서버 시각(ms). `lazy` 는 뿌리만 실었을 때만 있다(SL-3) · `grafted` 는 화면이 가지를 접붙인 값이다(서버는 달지 않는다). */
+export type SidebarLive = SidebarData & { readonly at: number; readonly lazy?: true; readonly grafted?: true }
 
 /**
  * 서버 타입에서 클라이언트로 넘길 최소 모양만 남긴다. `teamspaceId` 는 넘기지 않는다 — 섹션은 여기서 이미 갈랐고, 멤버가
@@ -62,20 +63,10 @@ export async function loadSidebarLive(ctx: SessionContext): Promise<SidebarLive>
     listRecent(ctx, RECENT_FETCH_LIMIT),
     listFavorites(ctx),
   ])
-  // 루트를 섹션으로 가른다(F-07-16 의 파생 섹션 · 판결문 C-9 — Teamspaces · 공유됨 · 개인 · 워크스페이스 · 7c-7).
-  const sections = groupSidebarRoots(tree, teamspaces)
-  return {
+  // 서는 노드가 많으면 뿌리만 싣는다(SL-3) — 접힌 가지는 화면이 펼칠 때 `tree/branches` 로 받는다
+  return pruneSidebar({
     at,
-    tree: sections.workspacePages.map(toSidebarNode),
-    privatePages: sections.privatePages.map(toSidebarNode),
-    shared: sections.shared.map(toSidebarNode),
-    teamspaces: sections.teamspaces.map(({ teamspace, pages }) => ({
-      id: teamspace.id,
-      name: teamspace.name,
-      icon: teamspace.icon,
-      canCreatePages: teamspace.canCreatePages,
-      pages: pages.map(toSidebarNode),
-    })),
+    ...toSidebarSections(tree, teamspaces),
     trash: trash.map((e) => ({
       id: e.id,
       kind: e.kind,
@@ -88,5 +79,33 @@ export async function loadSidebarLive(ctx: SessionContext): Promise<SidebarLive>
     })),
     recent: recent.map((e) => ({ id: e.id, title: e.title, icon: e.icon })),
     favorites: favorites.map((e) => ({ id: e.id, title: e.title, icon: e.icon })),
+  })
+}
+
+/** 루트를 섹션으로 가른다(F-07-16 의 파생 섹션 · 판결문 C-9 — Teamspaces · 공유됨 · 개인 · 워크스페이스 · 7c-7). */
+function toSidebarSections(tree: readonly PageTreeNode[], teamspaces: Awaited<ReturnType<typeof listMyTeamspaces>>): SidebarSections {
+  const sections = groupSidebarRoots(tree, teamspaces)
+  return {
+    tree: sections.workspacePages.map(toSidebarNode),
+    privatePages: sections.privatePages.map(toSidebarNode),
+    shared: sections.shared.map(toSidebarNode),
+    teamspaces: sections.teamspaces.map(({ teamspace, pages }) => ({
+      id: teamspace.id,
+      name: teamspace.name,
+      icon: teamspace.icon,
+      canCreatePages: teamspace.canCreatePages,
+      pages: pages.map(toSidebarNode),
+    })),
   }
+}
+
+/**
+ * 부모들의 자식 한 층(SL-3 · `GET …/tree/branches`). **`loadSidebarLive` 와 같은 읽기를 지난다** — 사이드바에 서지 않는 것은 이 길로도
+ * 보이지 않는다(그런 부모는 답에서 빠진다). `at` 은 읽기 전의 서버 시각.
+ */
+export async function loadSidebarBranches(ctx: SessionContext, ids: readonly string[]): Promise<{ at: number; branches: SidebarBranches }> {
+  const at = await treeFeedClock()
+  const teamspaces = await listMyTeamspaces(ctx)
+  const tree = await listPageTree(ctx, { scope: 'sidebar' })
+  return { at, branches: pickBranches(toSidebarSections(tree, teamspaces), ids) }
 }
