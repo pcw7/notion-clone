@@ -16,6 +16,8 @@ export const DEFAULT_LIBRARY_TAB: LibraryTab = 'recent'
 /** 최근 방문 탭의 수 — 사이드바(7) · Home(20)보다 길게. */
 export const LIBRARY_RECENT_LIMIT = 100
 export const MAX_LIBRARY_QUERY = 100
+/** 한 쪽의 줄 수(SL-2) — 페이지 5,000개를 한 번에 그리면 화면 하나가 11MB 다. 최근 방문의 수와 같아 그 탭은 늘 한 쪽이다. */
+export const LIBRARY_PAGE_SIZE = 100
 
 const UNTITLED = '제목 없음'
 
@@ -79,11 +81,30 @@ export function matchesName(item: { readonly title: string }, query: string): bo
   return (item.title || UNTITLED).toLowerCase().includes(query.toLowerCase())
 }
 
-/** Library 의 주소 — 기본 탭 · 빈 검색어는 뺀다. */
-export function libraryHref(workspaceId: string, params: { readonly tab?: LibraryTab; readonly q?: string }): string {
+export type LibraryPage = {
+  /** 1부터. */
+  readonly page: number
+  readonly pages: number
+  /** 이 쪽의 자리 — `slice(from, to)`. */
+  readonly from: number
+  readonly to: number
+}
+
+/** 주소의 `page` 와 전체 수로 쪽을 정한다 — 숫자가 아니면 첫 쪽 · 끝을 넘으면(그 사이 줄었으면) 마지막 쪽. 비었으면 1쪽 중 1쪽. */
+export function libraryPage(raw: unknown, total: number): LibraryPage {
+  const pages = Math.max(1, Math.ceil(total / LIBRARY_PAGE_SIZE))
+  const asked = typeof raw === 'string' && /^\d{1,9}$/.test(raw) ? Number(raw) : 1
+  const page = Math.min(pages, Math.max(1, asked))
+  const from = (page - 1) * LIBRARY_PAGE_SIZE
+  return { page, pages, from, to: Math.min(total, from + LIBRARY_PAGE_SIZE) }
+}
+
+/** Library 의 주소 — 기본 탭 · 빈 검색어 · 첫 쪽은 뺀다. */
+export function libraryHref(workspaceId: string, params: { readonly tab?: LibraryTab; readonly q?: string; readonly page?: number }): string {
   const query = new URLSearchParams()
   if (params.tab !== undefined && params.tab !== DEFAULT_LIBRARY_TAB) query.set('tab', params.tab)
   if (params.q !== undefined && params.q !== '') query.set('q', params.q)
+  if (params.page !== undefined && params.page > 1) query.set('page', String(params.page))
   const text = query.toString()
   return `/w/${workspaceId}/library${text === '' ? '' : `?${text}`}`
 }

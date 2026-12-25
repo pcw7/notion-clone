@@ -3,7 +3,7 @@
  *
  * 정본: 00-canonical-data-model.md §3.9 [보강] Home ⑤
  *
- * 서버 컴포넌트 하나 — 주소가 상태다(`?tab=` · `?q=`). 탭은 링크(검색어를 지닌다) · 찾기는 GET 폼이라 브라우저 스크립트 없이 선다. 목록은
+ * 서버 컴포넌트 하나 — 주소가 상태다(`?tab=` · `?q=` · `?page=` — 100줄씩 · SL-2). 탭은 링크(검색어를 지닌다) · 찾기는 GET 폼이라 브라우저 스크립트 없이 선다. 목록은
  * Home 과 같은 함수(각자 권한 · 휴지통을 거른다)이고 **탭이 고른 목록만 읽는다**. 팀스페이스 · 워크스페이스 · 공유됨 · 개인은 사이드바의 섹션
  * 나누기 그대로 계층을 펴서(`flattenTree`) 줄마다 위치를 함께 보인다. 이름은 그 탭의 목록에서 찾는다(`matchesName` — 전문 검색이 아니다).
  */
@@ -19,6 +19,7 @@ import {
   flattenTree,
   libraryHref,
   libraryItemHref,
+  libraryPage,
   libraryTabLabel,
   matchesName,
   normalizeLibraryQuery,
@@ -33,6 +34,7 @@ import { PageIconView } from '../page-icon-view'
 import { SCREEN_TITLES } from '@/lib/nav/screen-title'
 
 const UNTITLED = '제목 없음'
+const PAGE_LINK = 'rounded-md border border-neutral-200 px-3 py-1.5 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900'
 
 const fromNav = (entry: NavEntry): LibraryItem => ({ id: entry.id, title: entry.title, icon: entry.icon, kind: 'page', where: null })
 
@@ -59,7 +61,7 @@ export const metadata: Metadata = { title: SCREEN_TITLES.library }
 
 export default async function LibraryPage({ params, searchParams }: PageProps<'/w/[workspaceId]/library'>) {
   const { workspaceId } = await params
-  const { tab: rawTab, q: rawQuery } = await searchParams
+  const { tab: rawTab, q: rawQuery, page: rawPage } = await searchParams
   const ctx = await requirePageSession(workspaceId)
   const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value)
   const tab = normalizeLibraryTab(first(rawTab))
@@ -67,6 +69,7 @@ export default async function LibraryPage({ params, searchParams }: PageProps<'/
 
   const all = await itemsOf(ctx, tab)
   const items = all.filter((item) => matchesName(item, query))
+  const at = libraryPage(first(rawPage), items.length)
 
   return (
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-12">
@@ -118,7 +121,7 @@ export default async function LibraryPage({ params, searchParams }: PageProps<'/
         </p>
       ) : (
         <ul className="divide-y divide-neutral-200 rounded-lg border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-          {items.map((item, i) => (
+          {items.slice(at.from, at.to).map((item, i) => (
             // 같은 페이지가 두 번 설 수는 없지만(한 탭 안) 펴는 중 같은 id 가 오면 열쇠가 겹친다 — 자리를 함께 쓴다
             <li key={`${item.id}:${i}`}>
               <Link
@@ -138,6 +141,28 @@ export default async function LibraryPage({ params, searchParams }: PageProps<'/
             </li>
           ))}
         </ul>
+      )}
+
+      {at.pages > 1 && (
+        <nav aria-label="쪽" data-testid="library-pages" className="flex items-center justify-between text-sm text-neutral-500">
+          {at.page > 1 ? (
+            <Link href={libraryHref(workspaceId, { tab, q: query, page: at.page - 1 })} data-testid="library-prev" className={PAGE_LINK}>
+              이전
+            </Link>
+          ) : (
+            <span />
+          )}
+          <span data-testid="library-range" className="tabular-nums">
+            {at.from + 1}–{at.to} / {items.length}
+          </span>
+          {at.page < at.pages ? (
+            <Link href={libraryHref(workspaceId, { tab, q: query, page: at.page + 1 })} data-testid="library-next" className={PAGE_LINK}>
+              다음
+            </Link>
+          ) : (
+            <span />
+          )}
+        </nav>
       )}
     </main>
   )

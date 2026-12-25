@@ -13,11 +13,14 @@ import assert from 'node:assert/strict'
 
 import {
   DEFAULT_LIBRARY_TAB,
+  LIBRARY_PAGE_SIZE,
+  LIBRARY_RECENT_LIMIT,
   LIBRARY_TABS,
   MAX_LIBRARY_QUERY,
   flattenTree,
   libraryHref,
   libraryItemHref,
+  libraryPage,
   libraryTabLabel,
   matchesName,
   normalizeLibraryQuery,
@@ -58,6 +61,17 @@ test('⑤ 주소', () => {
   assert.equal(libraryHref('ws', {}), '/w/ws/library')
   assert.equal(libraryHref('ws', { tab: 'recent', q: '' }), '/w/ws/library', '기본 탭 · 빈 검색어는 뺀다')
   assert.equal(libraryHref('ws', { tab: 'private', q: '회의 노트' }), '/w/ws/library?tab=private&q=%ED%9A%8C%EC%9D%98+%EB%85%B8%ED%8A%B8')
+  assert.equal(libraryHref('ws', { tab: 'private', page: 1 }), '/w/ws/library?tab=private', '첫 쪽은 뺀다')
+  assert.equal(libraryHref('ws', { tab: 'private', q: '회의', page: 3 }), '/w/ws/library?tab=private&q=%ED%9A%8C%EC%9D%98&page=3')
   assert.equal(libraryItemHref('ws', { id: 'p', kind: 'page' }), '/w/ws/p')
   assert.equal(libraryItemHref('ws', { id: 'd', kind: 'database' }), '/w/ws/db/d')
+})
+
+test('⑥ ★ 쪽 — 100줄씩(SL-2)', () => {
+  assert.deepEqual(libraryPage(undefined, 0), { page: 1, pages: 1, from: 0, to: 0 }, '비어도 한 쪽')
+  assert.deepEqual(libraryPage('1', 100), { page: 1, pages: 1, from: 0, to: 100 }, '꼭 찬 한 쪽')
+  assert.deepEqual(libraryPage('2', 101), { page: 2, pages: 2, from: 100, to: 101 })
+  assert.deepEqual(libraryPage('9', 250), { page: 3, pages: 3, from: 200, to: 250 }, '끝을 넘으면 마지막 쪽')
+  for (const raw of ['0', '-1', '1.5', 'x', '', ' 2', '99999999999', null, 2]) assert.equal(libraryPage(raw, 250).page, 1, String(raw))
+  assert.ok(LIBRARY_RECENT_LIMIT <= LIBRARY_PAGE_SIZE, '최근 방문은 한 쪽에 든다')
 })
