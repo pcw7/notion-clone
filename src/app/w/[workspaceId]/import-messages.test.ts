@@ -31,6 +31,11 @@ test('④ CSV(CV-1) — 인코딩의 말 · 상한 · 데이터베이스 줄 · 
   assert.equal(importedNotice(2, 1), '2개 페이지와 1개 데이터베이스를 가져왔습니다.')
   assert.equal(databaseSummary({ rows: 1200, columns: 4, types: { date: 1, number: 2 } }), '행 1,200개 · 열 4개 · 숫자 2 · 날짜 1')
   assert.equal(databaseSummary({ rows: 0, columns: 1, types: {} }), '행 0개 · 열 1개')
+  // ZIP(ZC-1) — 행 수 · 본문 · 파일에서 더한 행
+  assert.equal(importedNotice(3, 1, 12), '3개 페이지와 1개 데이터베이스(행 12개)를 가져왔습니다.')
+  assert.equal(importedNotice(0, 2, 1200), '2개 데이터베이스(행 1,200개)를 가져왔습니다.')
+  assert.equal(databaseSummary({ rows: 3, columns: 2, types: {}, bodies: 2, added: 1 }), '행 3개 · 열 2개 · 본문 2개 · 파일에서 더한 행 1개')
+  assert.equal(databaseSummary({ rows: 3, columns: 2, types: {}, bodies: 0, added: 0 }), '행 3개 · 열 2개')
   assert.ok(['.csv', '.tsv'].every((ext) => IMPORT_ACCEPT.split(',').includes(ext)))
 })
 
@@ -52,12 +57,18 @@ test('③ 건너뛴 항목(8m-2a · 8m-2b) — 이유마다 다른 말 · 모르
     unsupported_type: true,
     duplicate: true,
     invalid_encoding: true,
+    invalid_csv: true,
+    value_too_long: true,
+    too_many_columns: true,
     image_too_large: true,
     unreferenced: true,
   }
   const reasons = Object.keys(every)
-  assert.equal(new Set(reasons.map(skipReasonLabel)).size, reasons.length)
+  assert.equal(new Set(reasons.map((r) => skipReasonLabel(r))).size, reasons.length)
   assert.ok(reasons.every((r) => skipReasonLabel(r) !== '건너뜀'), '이유마다 제 말이 있다')
+  // CSV 의 인코딩 거부는 "빈 페이지로 남김" 이 아니다(ZC-1)
+  assert.ok(skipReasonLabel('invalid_encoding', 'a/표.CSV').includes('CP949'))
+  assert.ok(!skipReasonLabel('invalid_encoding', 'a/글.md').includes('CP949'))
   assert.equal(skipReasonLabel('oops'), '건너뜀')
   assert.equal(skippedNotice(0), '')
   assert.equal(skippedNotice(3), '건너뛴 것 3개')

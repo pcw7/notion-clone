@@ -156,6 +156,8 @@ export type CreateDatabaseInput = {
    * 둘이고 같은 규칙"). 나만 본다. `teamspaceId` 와 함께 주지 않는다. 게스트는 못 만든다.
    */
   readonly privateTop?: boolean
+  /** 만들 데이터베이스의 id 를 밖에서 정한다(ZIP 가져오기 ZC-1 — 본문의 링크가 먼저 id 를 알아야 한다). 생략하면 새로 짓는다. */
+  readonly id?: string
 }
 
 function normalizeName(raw: unknown): string {
@@ -197,7 +199,7 @@ export async function createDatabaseIn(
   const privateTop = input.privateTop === true
 
   {
-    const id = randomUUID()
+    const id = input.id ?? randomUUID()
 
     if (privateTop && (teamspaceId !== null || ctx.role === 'guest')) {
       // 자리 지정은 하나만 · 게스트에게는 개인 섹션이 없다(createPage 의 개인 자리와 같은 답).
@@ -385,6 +387,8 @@ export async function createInlineDatabase(
     readonly openedBody?: PageBodyWrite
     /** 주면 `at` 처럼 그 뒤에 두지 않고 **그 블록을 본문에서 빼고 그 자리에** 참조를 세운다(한 편집 · TD-1). `at` 보다 앞선다. */
     readonly replaceBlockId?: string
+    /** 만들 데이터베이스의 id 를 밖에서 정한다(ZIP 가져오기 ZC-1). 생략하면 새로 짓는다. */
+    readonly id?: string
   },
 ): Promise<DatabaseResult<CreatedDatabase>> {
   return withCommandTransaction((tx) => createInlineDatabaseIn(tx, ctx, input))
@@ -420,7 +424,7 @@ export async function createInlineDatabaseIn(
   // 하위 페이지와 같다 — 행을 넣기 **전에** 부모 본문을 연다(명령이 자기가 바꾼 것을 자기가 쓰는 순서 · `body-write.ts` 머리말).
   const parentBody = input.openedBody ?? (await openPageBody(tx, ctx, placement.parentId))
   const orderKey = await nextSiblingKey(tx, placement.parentId)
-  const id = randomUUID()
+  const id = input.id ?? randomUUID()
   await tx.query(
     `INSERT INTO block (
        id, workspace_id, type,

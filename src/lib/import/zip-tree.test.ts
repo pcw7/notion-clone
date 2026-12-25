@@ -46,7 +46,42 @@ test('③ 대소문자 · NFC 를 무시 · 둘째 파일은 적는다 · 페이
   )
 })
 
-test('④ 제목 — 노션의 id 접미(32자)를 뗀다 · 8자 접미는 떼지 않는다', () => {
+/** CSV 마디까지 — [이름, 페이지 파일 또는 표 파일, 자식]. */
+const full = (nodes: readonly TreeNode[]): unknown[] =>
+  nodes.map((n) => [n.name, n.csv !== null ? `db:${n.csv.path}` : (n.file?.path ?? null), ...(n.children.length > 0 ? [full(n.children)] : [])])
+
+test('★ ⑤ CSV 는 데이터베이스(ZC-1) — 폴더의 주인 · 행 폴더 안의 하위 · 폴더 없는 CSV · CSV 만 든 ZIP', () => {
+  const tree = buildZipTree([e('p.md'), e('p/표.csv'), e('p/표/행.md'), e('p/표/행/하위.md'), e('p/표/행/속표.csv'), e('혼자.tsv')])
+  assert.deepEqual(full(tree.roots), [
+    ['p', 'p.md', [['표', 'db:p/표.csv', [['행', 'p/표/행.md', [['하위', 'p/표/행/하위.md'], ['속표', 'db:p/표/행/속표.csv']]]]]]],
+    ['혼자', 'db:혼자.tsv'],
+  ])
+  assert.equal(countNodes(buildZipTree([e('a.csv')]).roots), 1)
+})
+
+test('★ ⑥ 노션의 _all 짝 — `<32hex>_all` 일 때만 · 있으면 그것 · 폴더는 _all 을 뗀 이름', () => {
+  const id = '0123456789abcdef0123456789abcdef'
+  const tree = buildZipTree([e(`일 ${id}.csv`), e(`일 ${id}_all.csv`), e(`일 ${id}/행.md`), e('주소.csv'), e('주소_all.csv')])
+  assert.deepEqual(full(tree.roots), [
+    [`일 ${id}`, `db:일 ${id}_all.csv`, [['행', `일 ${id}/행.md`]]],
+    ['주소', 'db:주소.csv'],
+    ['주소_all', 'db:주소_all.csv'],
+  ])
+  assert.deepEqual(tree.ignored, [{ path: `일 ${id}.csv`, reason: 'duplicate' }])
+  // `_all` 이 홀로 있어도 폴더는 `_all` 을 뗀 이름의 것이다
+  assert.deepEqual(full(buildZipTree([e(`홀 ${id}_all.csv`), e(`홀 ${id}/행.md`)]).roots), [[`홀 ${id}`, `db:홀 ${id}_all.csv`, [['행', `홀 ${id}/행.md`]]]])
+})
+
+test('★ ⑦ X.md + X.csv — 폴더는 페이지의 것이고 데이터베이스는 폴더 없이 옆에 선다 · 같은 열쇠의 둘째 표는 겹침', () => {
+  const tree = buildZipTree([e('X.csv'), e('X.md'), e('X/자식.md'), e('X.tsv')])
+  assert.deepEqual(full(tree.roots), [
+    ['X', 'db:X.csv'],
+    ['X', 'X.md', [['자식', 'X/자식.md']]],
+  ])
+  assert.deepEqual(tree.ignored, [{ path: 'X.tsv', reason: 'duplicate' }])
+})
+
+test('④ 제목 —노션의 id 접미(32자)를 뗀다 · 8자 접미는 떼지 않는다', () => {
   assert.equal(stripNotionId('회의록 0123456789abcdef0123456789ABCDEF'), '회의록')
   assert.equal(stripNotionId('report deadbeef'), 'report deadbeef')
   assert.equal(titleFromFileName('폴더/회의록 0123456789abcdef0123456789abcdef.md'), '회의록')

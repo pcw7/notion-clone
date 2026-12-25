@@ -54,20 +54,27 @@ const SKIP_LABELS: Readonly<Record<string, string>> = {
   unsupported_type: '가져올 수 없는 형식',
   duplicate: '같은 이름',
   invalid_encoding: 'UTF-8 이 아님(빈 페이지로 남김)',
+  invalid_csv: '따옴표가 닫히지 않은 CSV',
+  value_too_long: '칸 하나의 글이 너무 긴 CSV',
+  too_many_columns: '열이 너무 많은 CSV',
   image_too_large: '이미지가 5 MB 를 넘음',
   unreferenced: '본문에서 쓰지 않은 이미지',
 }
 
-/** 건너뛴 항목의 이유(ZIP 의 부분 성공 · 8m-2a). */
-export const skipReasonLabel = (reason: unknown): string => (typeof reason === 'string' && SKIP_LABELS[reason]) || '건너뜀'
+/** 건너뛴 항목의 이유(ZIP 의 부분 성공 · 8m-2a). `path` 는 CSV 의 인코딩 거부를 가른다(ZC-1 — 빈 페이지가 남지 않는다). */
+export const skipReasonLabel = (reason: unknown, path?: unknown): string => {
+  if (reason === 'invalid_encoding' && typeof path === 'string' && /\.(csv|tsv)$/i.test(path)) return 'UTF-8 · CP949 가 아닌 CSV'
+  return (typeof reason === 'string' && SKIP_LABELS[reason]) || '건너뜀'
+}
 
 /** 건너뛴 항목의 요약 — 없으면 빈 문자열. */
 export const skippedNotice = (count: number): string => (count === 0 ? '' : `건너뛴 것 ${count}개`)
 
-/** 가져온 뒤의 한 줄. CSV 는 데이터베이스가 된다(CV-1). */
-export const importedNotice = (pages: number, databases = 0): string => {
+/** 가져온 뒤의 한 줄. CSV 는 데이터베이스가 된다(CV-1) — ZIP(ZC-1)이면 `rows` 로 데이터베이스의 행 수를 함께 말한다. */
+export const importedNotice = (pages: number, databases = 0, rows?: number): string => {
   if (databases === 0) return `${pages}개 페이지를 가져왔습니다.`
-  return pages === 0 ? `${databases}개 데이터베이스를 가져왔습니다.` : `${pages}개 페이지와 ${databases}개 데이터베이스를 가져왔습니다.`
+  const tables = `${databases}개 데이터베이스${rows === undefined ? '' : `(행 ${rows.toLocaleString('en-US')}개)`}`
+  return pages === 0 ? `${tables}를 가져왔습니다.` : `${pages}개 페이지와 ${tables}를 가져왔습니다.`
 }
 
 const TYPE_LABELS: readonly (readonly [string, string])[] = [
@@ -78,10 +85,18 @@ const TYPE_LABELS: readonly (readonly [string, string])[] = [
   ['email', '이메일'],
 ]
 
-/** 데이터베이스 줄의 요약 — 행 수와 알아본 유형(글 열은 말하지 않는다). */
-export function databaseSummary(database: { readonly rows: number; readonly columns: number; readonly types: Readonly<Record<string, number>> }): string {
+/** 데이터베이스 줄의 요약 — 행 수와 알아본 유형(글 열은 말하지 않는다) · ZIP(ZC-1)이면 본문을 넣은 행과 파일에서 더한 행. */
+export function databaseSummary(database: {
+  readonly rows: number
+  readonly columns: number
+  readonly types: Readonly<Record<string, number>>
+  readonly bodies?: number
+  readonly added?: number
+}): string {
   const types = TYPE_LABELS.filter(([key]) => (database.types[key] ?? 0) > 0).map(([key, label]) => `${label} ${database.types[key]}`)
-  return [`행 ${database.rows.toLocaleString('en-US')}개`, `열 ${database.columns}개`, ...types].join(' · ')
+  const bodies = database.bodies ? [`본문 ${database.bodies.toLocaleString('en-US')}개`] : []
+  const added = database.added ? [`파일에서 더한 행 ${database.added.toLocaleString('en-US')}개`] : []
+  return [`행 ${database.rows.toLocaleString('en-US')}개`, `열 ${database.columns}개`, ...types, ...bodies, ...added].join(' · ')
 }
 
 const LOSS_LABELS: readonly (readonly [string, string])[] = [
