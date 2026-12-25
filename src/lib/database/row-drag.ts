@@ -16,23 +16,55 @@
  * 덩이 사이(G-3b)는 격자다 — `foreignCardDropBefore` · `foreignCardDropMark`.
  */
 
-import { tabDropBefore, tabDropLineX } from './tab-drag.ts'
-
 /** 행 하나의 세로 자리 — 화면의 `getBoundingClientRect` 에서. */
 export type RowBox = { readonly id: string; readonly top: number; readonly height: number }
 
-const asTabs = (rows: readonly RowBox[]) => rows.map((r) => ({ id: r.id, left: r.top, width: r.height }))
+/** 끄는 것 — 하나의 id 거나, 함께 끄는 여러 id(MR-3 · 화면의 차례). */
+export type Dragged = string | readonly string[]
 
-/** 놓을 자리 — 제자리면 undefined · 더 볼 행이 남았는데 맨 뒤면 undefined. */
-export function rowDropBefore(rows: readonly RowBox[], draggedId: string, pointerY: number, hasMore: boolean): string | null | undefined {
-  const before = tabDropBefore(asTabs(rows), draggedId, pointerY)
+const asList = (dragged: Dragged): readonly string[] => (typeof dragged === 'string' ? [dragged] : dragged)
+
+/**
+ * `moving` 을 이 차례로 `before` 앞에(null · 목록에 없으면 맨 뒤) — 흩어져 있던 것도 모인다. 결과의 차례가 지금과 같으면 **같은 배열**.
+ */
+export function reorderMany<T extends { readonly id: string }>(rows: readonly T[], moving: readonly T[], before: string | null): readonly T[] {
+  if (moving.length === 0) return rows
+  const ids = new Set(moving.map((r) => r.id))
+  const rest = rows.filter((r) => !ids.has(r.id))
+  const found = before === null ? -1 : rest.findIndex((r) => r.id === before)
+  const at = found < 0 ? rest.length : found
+  const next = [...rest.slice(0, at), ...moving, ...rest.slice(at)]
+  return next.length === rows.length && next.every((r, i) => r.id === rows[i]!.id) ? rows : next
+}
+
+/**
+ * 끄는 것을 모두 뺀 목록의 `others` 앞에 놓으면 지금과 같은 차례인가 — 끄는 것이 모두 이 목록에 있을 때만 그럴 수 있다(다른 덩이 · 열에서
+ * 모으는 것은 늘 바뀜이다).
+ */
+export function staysPut(ids: readonly string[], moving: readonly string[], before: string | null): boolean {
+  const all = ids.map((id) => ({ id }))
+  const here = moving.filter((id) => ids.includes(id))
+  return here.length === moving.length && reorderMany(all, moving.map((id) => ({ id })), before) === all
+}
+
+/** 놓을 자리 — 끄는 것을 모두 뺀 행 가운데 센다(고른 것끼리의 사이는 자리가 아니다). 제자리면 undefined · 더 볼 행이 남았는데 맨 뒤면 undefined. */
+export function rowDropBefore(rows: readonly RowBox[], dragged: Dragged, pointerY: number, hasMore: boolean): string | null | undefined {
+  const moving = asList(dragged)
+  const ids = rows.map((r) => r.id)
+  if (!moving.some((id) => ids.includes(id))) return undefined
+  const before = rows.find((r) => !moving.includes(r.id) && r.top + r.height / 2 > pointerY)?.id ?? null
+  if (staysPut(ids, moving, before)) return undefined
   return before === null && hasMore ? undefined : before
 }
 
 /** 끄는 동안 가로 줄을 그릴 y — 놓일 자리의 위 경계(맨 뒤면 마지막 행의 아래 경계). 놓을 자리가 없으면 null. */
-export function rowDropLineY(rows: readonly RowBox[], draggedId: string, pointerY: number, hasMore: boolean): number | null {
-  if (rowDropBefore(rows, draggedId, pointerY, hasMore) === undefined) return null
-  return tabDropLineX(asTabs(rows), draggedId, pointerY)
+export function rowDropLineY(rows: readonly RowBox[], dragged: Dragged, pointerY: number, hasMore: boolean): number | null {
+  const before = rowDropBefore(rows, dragged, pointerY, hasMore)
+  if (before === undefined) return null
+  if (before !== null) return rows.find((r) => r.id === before)!.top
+  const moving = asList(dragged)
+  const last = rows.filter((r) => !moving.includes(r.id)).at(-1)
+  return last === undefined ? null : last.top + last.height
 }
 
 /** 키로 한 칸 — ↑ 는 바로 위 행의 앞 · ↓ 는 바로 아래 행의 다음 행 앞(없으면 맨 뒤). 끝이거나 놓을 수 없으면 undefined. */
@@ -48,11 +80,8 @@ export function stepTarget(ids: readonly string[], index: number, direction: 'up
 /** 화면의 목록을 먼저 그 차례로 — 서버의 새 목록이 오기 전에(실패하면 부르는 쪽이 되돌린다). `before` 가 목록에 없으면 그대로. */
 export function reorderRows<T extends { readonly id: string }>(rows: readonly T[], id: string, before: string | null): readonly T[] {
   const moving = rows.find((r) => r.id === id)
-  if (moving === undefined || before === id) return rows
-  const rest = rows.filter((r) => r.id !== id)
-  const at = before === null ? rest.length : rest.findIndex((r) => r.id === before)
-  if (at < 0) return rows
-  return [...rest.slice(0, at), moving, ...rest.slice(at)]
+  if (moving === undefined || before === id || (before !== null && !rows.some((r) => r.id === before))) return rows
+  return reorderMany(rows, [moving], before)
 }
 
 // ── 그룹 덩이 사이(G-2c) — 끄는 행이 다른 목록에서 온다 ─────────────────
@@ -91,30 +120,30 @@ export type CardBox = { readonly id: string; readonly left: number; readonly top
  * 카드를 놓을 자리 — 끌고 있는 카드를 뺀 나머지에서 **읽는 차례로 포인터보다 뒤에 오는 첫 카드**의 앞. 뒤에 온다 = 아래 줄이거나(위가 포인터보다
  * 아래) 같은 줄(아래가 포인터보다 아래)에서 가운데가 포인터보다 오른쪽. 없으면 맨 뒤(null · 더 볼 카드가 남았으면 undefined). 제자리는 undefined.
  */
-export function cardDropBefore(cards: readonly CardBox[], draggedId: string, x: number, y: number, hasMore: boolean): string | null | undefined {
-  const from = cards.findIndex((c) => c.id === draggedId)
-  if (from < 0) return undefined
-  const others = cards.filter((c) => c.id !== draggedId)
-  const at = others.findIndex((c) => c.top + c.height > y && (c.top > y || c.left + c.width / 2 > x))
-  const index = at < 0 ? others.length : at
-  if (index === from) return undefined
-  const before = others[index]?.id ?? null
+export function cardDropBefore(cards: readonly CardBox[], dragged: Dragged, x: number, y: number, hasMore: boolean): string | null | undefined {
+  const moving = asList(dragged)
+  const ids = cards.map((c) => c.id)
+  if (!moving.some((id) => ids.includes(id))) return undefined
+  const at = cards.find((c) => !moving.includes(c.id) && c.top + c.height > y && (c.top > y || c.left + c.width / 2 > x))
+  const before = at?.id ?? null
+  if (staysPut(ids, moving, before)) return undefined
   return before === null && hasMore ? undefined : before
 }
 
 /** 끄는 동안 세로 막대를 그릴 자리 — 놓일 카드의 왼쪽 경계(맨 뒤면 마지막 카드의 오른쪽 경계)에서 `gap / 2` 바깥 · 그 카드의 높이. 없으면 null. */
 export function cardDropMark(
   cards: readonly CardBox[],
-  draggedId: string,
+  dragged: Dragged,
   x: number,
   y: number,
   hasMore: boolean,
   gap: number,
 ): { readonly x: number; readonly top: number; readonly height: number } | null {
-  const before = cardDropBefore(cards, draggedId, x, y, hasMore)
+  const before = cardDropBefore(cards, dragged, x, y, hasMore)
   if (before === undefined) return null
   if (before === null) {
-    const last = cards.filter((c) => c.id !== draggedId).at(-1)
+    const moving = asList(dragged)
+    const last = cards.filter((c) => !moving.includes(c.id)).at(-1)
     return last === undefined ? null : { x: last.left + last.width + gap / 2, top: last.top, height: last.height }
   }
   const target = cards.find((c) => c.id === before)!

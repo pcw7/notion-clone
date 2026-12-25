@@ -70,6 +70,7 @@ export function relationFailureStatus(reason: RelationFailure): number {
 export function groupFailureStatus(reason: GroupFailure): number {
   // 그룹이 없는 뷰에 보드 질의 · 카드 이동 — 입력이 아니라 뷰의 상태가 허락하지 않는다.
   if (reason === 'not_grouped') return 409
+  if (reason === 'too_many_rows') return 400
   return rowFailureStatus(reason)
 }
 

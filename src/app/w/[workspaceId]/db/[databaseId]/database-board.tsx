@@ -213,6 +213,10 @@ type Drag = {
   target: DropTarget | null
   /** 지금 표시를 그리게 한 다른 가로줄(B-4d) — 떠나면 그 표시를 지운다. */
   foreign: { readonly key: string; readonly lane: BoardLane } | null
+  /** 함께 끌리는 카드(MR-3 · 화면의 차례) — 고르지 않은 카드를 잡으면 그것 하나. */
+  moving: readonly string[]
+  /** 흐림 · 배지를 거두는 함수(MR-3). */
+  end?: () => void
 }
 
 type Editing = { readonly rowId: string; readonly draft: string }
@@ -430,6 +434,7 @@ export function DatabaseBoard(props: {
     stopScrollRef.current = null
     // 다른 가로줄에 그리게 한 표시도 지운다(B-4d)
     d?.foreign?.lane.preview(null)
+    d?.end?.()
     dragRef.current = null
     dropRef.current = null
     setDrop(null)
@@ -497,6 +502,7 @@ export function DatabaseBoard(props: {
       scroll: null,
       target: null,
       foreign: null,
+      moving: [p.row.id],
     }
     armDrag(dragRef.current, p.startX, p.startY)
     setDraggingId(p.row.id)
@@ -511,6 +517,15 @@ export function DatabaseBoard(props: {
     const root = boardRef.current
     d.layout = measure()
     lastPointRef.current = { x, y }
+    // 고른 카드를 잡았으면 고른 것이 함께 간다(MR-3) — 다른 열로 옮길 수 없는 사람(OV-2)은 끈 열의 것만
+    const picked = selectionStore.dragging(d.id)
+    const own = groupsRef.current.find((g) => g.key === d.fromKey)?.rows.map((r) => r.id) ?? []
+    d.moving = canMoveAcross ? picked : picked.filter((id) => own.includes(id))
+    if (d.moving.length > 1) {
+      void import('./multi-drag').then(({ showDragging }) => {
+        if (dragRef.current === d) d.end = showDragging(boardRef.current, d.moving, lastPointRef.current.x, lastPointRef.current.y)
+      })
+    }
     if (!root) return
     const yBox = scrollerOf(root)
     d.scroll = { xBox: root, yBox, from: { left: root.scrollLeft, top: yBox.scrollTop } }
@@ -558,6 +573,7 @@ export function DatabaseBoard(props: {
       scroll: null,
       target: null,
       foreign: null,
+      moving: [row.id],
     }
   }
 
@@ -594,7 +610,7 @@ export function DatabaseBoard(props: {
         dropRef.current = null
         setDrop(null)
       }
-      foreign.lane.preview({ x: clientX, y: clientY })
+      foreign.lane.preview({ x: clientX, y: clientY }, d.moving)
       return
     }
     // 받을 수 없는 열(첫 글자 열 · 옵션이 없는 범주 열 — `fillKeyOf` 가 null)에는 끌어 놓지 못한다(B-2b ③) · 제 열 안의 차례는 바꾼다
@@ -604,7 +620,7 @@ export function DatabaseBoard(props: {
       d.scroll === null
         ? { x: clientX, y: clientY }
         : contentPoint({ x: clientX, y: clientY }, d.scroll.from, { left: d.scroll.xBox.scrollLeft, top: d.scroll.yBox.scrollTop })
-    d.target = resolveDrop(layout, { id: d.id, fromKey: d.fromKey }, at.x, at.y, manualOrder)
+    d.target = resolveDrop(layout, { id: d.id, fromKey: d.fromKey, moving: d.moving }, at.x, at.y, manualOrder)
     if (!sameTarget(dropRef.current, d.target)) {
       dropRef.current = d.target
       setDrop(d.target)
@@ -626,12 +642,46 @@ export function DatabaseBoard(props: {
     if (!d || !d.moved) return
     // 다른 가로줄에 놓았다(B-4d) — 그 가로줄이 센 자리로 두 축을 한 번에
     if (d.foreign !== null) {
-      const into = d.foreign.lane.dropAt({ x: event.clientX, y: event.clientY })
-      if (into !== null) void moveToLane(d.id, d.foreign.key, d.foreign.lane, into)
+      const into = d.foreign.lane.dropAt({ x: event.clientX, y: event.clientY }, d.moving)
+      if (into === null) return
+      if (d.moving.length > 1) void dropMany(d.moving, d.fromKey, into, d.foreign.key)
+      else void moveToLane(d.id, d.foreign.key, d.foreign.lane, into)
       return
     }
     if (d.target === null) return
-    void commitMove(d.id, d.fromKey, d.target)
+    if (d.moving.length > 1) void dropMany(d.moving, d.fromKey, d.target, props.lane?.key)
+    else void commitMove(d.id, d.fromKey, d.target)
+  }
+
+  /**
+   * 고른 카드를 함께(MR-3 · 정본 [보강 MR-3]) — 놓은 열(가로줄이 있으면 `laneKey`)의 `target` 에. 먼저 그리기 · 요청 · 답의 반영은
+   * `multi-drag.ts`(끌 때 받는다).
+   */
+  const dropMany = async (ids: readonly string[], fromKey: string, target: DropTarget, laneKey: string | undefined) => {
+    setError(null)
+    setNotice(null)
+    const chunk = await import('./multi-drag').catch(() => null)
+    if (chunk === null) return setError('끌어 옮기기를 불러오지 못했습니다')
+    const send = chunk.moveMany({
+      store: selectionStore,
+      workspaceId,
+      viewId,
+      ids,
+      target,
+      from: property.type === 'multi_select' ? fromKey : null,
+      ...(laneKey === undefined ? {} : { lane: laneKey }),
+      grouped: { within: false, search: props.search ?? null },
+    })
+    const result = await send()
+    if (result.error !== null) {
+      setError(result.error)
+      return
+    }
+    if (result.notice !== null) setNotice(result.notice)
+    void refreshCalculations()
+    // 가로줄의 수 · 다른 열에 선 같은 카드(다중 선택)는 서버 화면이 정한다. 정렬된 보드는 정렬이 자리를 정한다
+    if (laneKey !== undefined) router.refresh()
+    else if (!manualOrder) await reloadColumn(target.key)
   }
 
   /**
@@ -1050,6 +1100,13 @@ export function DatabaseBoard(props: {
         router.refresh()
         return
       }
+      // 함께 끌어 옮겼다(MR-3) — 제 가로줄 키를 주고 받은 것을 그린다
+      if (change.kind === 'moved') {
+        update((current) => patch.groups(current, props.lane?.key))
+        for (const id of change.ids) ownWrites.note(id)
+        refreshRollups(change.ids.filter((id) => findRow(id) !== null))
+        return
+      }
       update(patch.groups)
       if (change.kind === 'set') refreshRollups(change.rows.map((r) => r.id))
       // 열 · 자리를 정하는 것(묶는 값 · 정렬)과 서버만 아는 것(가로줄의 수 · 사본의 미리보기)은 서버 화면을 다시 읽는다
@@ -1076,8 +1133,8 @@ export function DatabaseBoard(props: {
     // 끄는 카드는 이 가로줄에 없다 — 자리 세기에서 뺄 카드 · 제자리 열이 없다. 접힌 가로줄(본문이 숨었다)에는 놓지 못한다 — 보이지 않는 칸으로 옮기지 않는다
     const shown = () => boardRef.current !== null && boardRef.current.closest('[hidden]') === null
     const takes = (columnKey: string) => laneAccepts && shown() && accepting.has(columnKey)
-    const foreignDrop = (point: LanePoint): DropTarget | null =>
-      laneAccepts && shown() ? resolveDrop(measure().filter((c) => accepting.has(c.key)), { id: '', fromKey: '\u0000' }, point.x, point.y, manualOrder) : null
+    const foreignDrop = (point: LanePoint, moving?: readonly string[]): DropTarget | null =>
+      laneAccepts && shown() ? resolveDrop(measure().filter((c) => accepting.has(c.key)), { id: '', fromKey: '\u0000', moving }, point.x, point.y, manualOrder) : null
     return boardLanes.register(props.lane.key, {
       bounds: () => boardRef.current?.closest<HTMLElement>('[data-testid="db-lane"]')?.getBoundingClientRect() ?? null,
       label: props.lane.label,
@@ -1093,8 +1150,8 @@ export function DatabaseBoard(props: {
         requestAnimationFrame(go)
       },
       dropAt: foreignDrop,
-      preview: (point) => {
-        const target = point === null ? null : foreignDrop(point)
+      preview: (point, moving) => {
+        const target = point === null ? null : foreignDrop(point, moving)
         if (!sameTarget(dropRef.current, target)) {
           dropRef.current = target
           setDrop(target)

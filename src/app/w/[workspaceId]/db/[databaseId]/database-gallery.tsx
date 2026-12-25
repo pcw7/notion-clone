@@ -136,7 +136,7 @@ export function DatabaseGallery(props: {
   /** 손으로 둔 차례로 서는가 — 살아 있는 정렬이 없다(10n-61). 참이면 고칠 수 있는 사람에게 카드 끌기를 연다. */
   manualOrder?: boolean
   /** 그룹 덩이(G-3a) — 그 그룹의 카드만 읽고 · "새로 만들기"는 그 그룹의 값(`cells`)을 채운다 · 끌기는 덩이 안의 차례. */
-  group?: { readonly key: string; readonly cells: readonly RowCell[]; readonly accepts?: boolean } | null
+  group?: { readonly key: string; readonly cells: readonly RowCell[]; readonly accepts?: boolean; readonly multi?: boolean } | null
   /** 표 변경을 스스로 구독하는가(기본 참) — 그룹 덩이는 바깥이 하나로 한다(G-3a ③). */
   live?: boolean
   /** 그룹 덩이의 여러 행 고르기(MR-2) — 덩이의 자리(사이 고르기의 순서) · 접힌 덩이(그 카드는 고르지 않는다). */
@@ -426,6 +426,13 @@ export function DatabaseGallery(props: {
         router.refresh()
         return
       }
+      // 함께 끌어 옮겼다(MR-3) — 제 덩이 키를 주고 받은 것을 그린다
+      if (change.kind === 'moved') {
+        setRows((current) => patch.rows(current, props.group?.key))
+        for (const id of change.ids) ownWrites.note(id)
+        refreshRollups(change.ids.filter((id) => rowsRef.current.some((r) => r.id === id)))
+        return
+      }
       setRows(patch.rows)
       if (change.kind === 'set') {
         refreshRollups(change.rows.map((r) => r.id))
@@ -482,8 +489,11 @@ export function DatabaseGallery(props: {
   // ── 카드 끌기(10n-61 · F-04-01 · HANDOFF §3.2-297) ─────────────────
   /** 손으로 둔 차례를 바꿀 수 있는가 — 고칠 수 있고 정렬이 없다(서버 렌더가 `manualOrder` 로 준다 · 서버도 `sorted` 로 거부). */
   const canReorder = viewAccess.canEditContent && props.manualOrder === true
-  /** 잡은 카드 · 잡은 자리 · 끌기가 시작됐는가 · 지금 표시를 그리게 한 다른 덩이(G-3b — 떠나면 그 표시를 지운다). */
-  const cardGrab = useRef<{ id: string; x: number; y: number; active: boolean; lane: GroupLane | null } | null>(null)
+  /**
+   * 잡은 카드 · 잡은 자리 · 끌기가 시작됐는가 · 지금 표시를 그리게 한 다른 덩이(G-3b — 떠나면 그 표시를 지운다) · 함께 끌리는 카드(MR-3 · 화면의
+   * 차례) · 흐림 · 배지를 거두는 함수.
+   */
+  const cardGrab = useRef<{ id: string; x: number; y: number; active: boolean; lane: GroupLane | null; moving: readonly string[]; end?: () => void } | null>(null)
   /** 카드 끌기의 가장자리 자동 스크롤(AS-1) — 멈추는 함수 · 마지막 포인터 위치 · 지금 렌더의 판정(루프가 낡은 값을 쓰지 않게). */
   const cardScrollStop = useRef<(() => void) | null>(null)
   const cardPoint = useRef({ x: 0, y: 0 })
@@ -496,11 +506,22 @@ export function DatabaseGallery(props: {
   const [draggingCard, setDraggingCard] = useState<string | null>(null)
   /** 놓일 자리의 세로 막대 — 격자의 왼쪽 위에서 잰 자리. */
   const [cardMark, setCardMark] = useState<{ x: number; top: number; height: number } | null>(null)
-  const cardBoxes = (): CardBox[] =>
-    [...(gridRef.current?.querySelectorAll<HTMLElement>('[data-testid="db-gallery-card"]') ?? [])].map((el) => {
-      const r = el.getBoundingClientRect()
-      return { id: el.dataset.rowId ?? '', left: r.left, top: r.top, width: r.width, height: r.height }
-    })
+  const cardBoxes = (without?: readonly string[]): CardBox[] =>
+    [...(gridRef.current?.querySelectorAll<HTMLElement>('[data-testid="db-gallery-card"]') ?? [])]
+      .map((el) => {
+        const r = el.getBoundingClientRect()
+        return { id: el.dataset.rowId ?? '', left: r.left, top: r.top, width: r.width, height: r.height }
+      })
+      .filter((box) => without?.includes(box.id) !== true)
+  /** 고른 카드를 함께(MR-3 · 정본 [보강 MR-3]) — `key` 덩이(묶지 않았으면 `''`)의 `before` 앞에. 그리기 · 요청은 `multi-drag.ts`. */
+  const dropMany = (ids: readonly string[], key: string, before: string | null) => {
+    const drop = {
+      store: selectionStore, workspaceId, viewId, ids, target: { key, beforeRowId: before },
+      group: props.group, here: rowsRef.current, search: props.search ?? null,
+      chain: moveChain, setPendingMoves, setError, setNotice,
+    }
+    import('./multi-drag').then(({ dropOnList }) => dropOnList(drop), () => setError('끌어 옮기기를 불러오지 못했습니다'))
+  }
   /** 이 카드를 `before` 앞에 — 화면을 먼저 그 차례로 그리고 요청은 줄 세워 차례로(표 10n-60 과 같다). 거절되면 까닭을 말하고 서버 렌더를 다시 부른다. */
   const moveCardTo = (rowId: string, before: string | null) => {
     setRows((current) => reorderRows(current, rowId, before))
@@ -547,7 +568,7 @@ export function DatabaseGallery(props: {
   const onGripPointerDown = (event: ReactPointerEvent<HTMLButtonElement>, rowId: string) => {
     if (!canReorder || event.button !== 0) return
     event.preventDefault()
-    cardGrab.current = { id: rowId, x: event.clientX, y: event.clientY, active: false, lane: null }
+    cardGrab.current = { id: rowId, x: event.clientX, y: event.clientY, active: false, lane: null, moving: [rowId] }
   }
   useEffect(() => {
     if (!canReorder) return
@@ -559,10 +580,10 @@ export function DatabaseGallery(props: {
       g.lane = foreign?.lane ?? null
       if (foreign !== null) {
         setCardMark(null)
-        foreign.lane.preview({ x: clientX, y: clientY })
+        foreign.lane.preview({ x: clientX, y: clientY }, g.moving)
         return
       }
-      const mark = cardDropMark(cardBoxes(), g.id, clientX, clientY, cursor !== null, CARD_GAP)
+      const mark = cardDropMark(cardBoxes(), g.moving, clientX, clientY, cursor !== null, CARD_GAP)
       const origin = gridRef.current?.getBoundingClientRect()
       setCardMark(mark === null || origin === undefined ? null : { x: mark.x - origin.left, top: mark.top - origin.top, height: mark.height })
     }
@@ -575,6 +596,14 @@ export function DatabaseGallery(props: {
       if (!g.active) {
         g.active = true
         setDraggingCard(g.id)
+        // 고른 카드를 잡았으면 고른 것이 함께 간다(MR-3) — 값을 못 쓰는 사람은 다른 덩이의 카드를 끌어오지 못한다
+        const picked = selectionStore.dragging(g.id)
+        g.moving = props.group && !access.canEditContent ? picked.filter((id) => rowsRef.current.some((r) => r.id === id)) : picked
+        if (g.moving.length > 1) {
+          void import('./multi-drag').then(({ showDragging }) => {
+            if (cardGrab.current === g) g.end = showDragging(gridRef.current, g.moving, cardPoint.current.x, cardPoint.current.y)
+          })
+        }
         // 가장자리 자동 스크롤(AS-1) — 세로는 갤러리를 담은 스크롤 틀. 굴리면 포인터 아래 카드가 바뀌니 마지막 포인터 자리로 다시 판정한다
         const grid = gridRef.current
         const yBox = grid === null ? document.scrollingElement : scrollerOf(grid)
@@ -599,33 +628,47 @@ export function DatabaseGallery(props: {
       cardScrollStop.current?.()
       cardScrollStop.current = null
       if (g === null || !g.active) return
+      g.end?.()
       setDraggingCard(null)
       setCardMark(null)
       g.lane?.preview(null)
       const foreign = lanes !== null && props.group ? lanes.laneAt(event.clientY, props.group.key) : null
       if (foreign !== null) {
-        const into = foreign.lane.dropAt({ x: event.clientX, y: event.clientY })
-        if (into !== undefined) moveCardToLane(g.id, foreign.key, foreign.lane, into)
+        const into = foreign.lane.dropAt({ x: event.clientX, y: event.clientY }, g.moving)
+        if (into === undefined) return
+        if (g.moving.length > 1) dropMany(g.moving, foreign.key, into)
+        else moveCardToLane(g.id, foreign.key, foreign.lane, into)
         return
       }
-      const before = cardDropBefore(cardBoxes(), g.id, event.clientX, event.clientY, cursor !== null)
-      if (before !== undefined) moveCardTo(g.id, before)
+      const before = cardDropBefore(cardBoxes(), g.moving, event.clientX, event.clientY, cursor !== null)
+      if (before === undefined) return
+      if (g.moving.length > 1) dropMany(g.moving, props.group?.key ?? '', before)
+      else moveCardTo(g.id, before)
     }
     const onPointerCancel = () => {
       cardGrab.current?.lane?.preview(null)
+      cardGrab.current?.end?.()
       cardGrab.current = null
       cardScrollStop.current?.()
       cardScrollStop.current = null
       setDraggingCard(null)
       setCardMark(null)
     }
+    // Esc 는 끌기만 그만둔다 — 고른 것은 남는다(MR-3). 고름을 푸는 Esc 보다 먼저 받는다(capture)
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || cardGrab.current?.active !== true) return
+      event.preventDefault()
+      onPointerCancel()
+    }
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerCancel)
+    window.addEventListener('keydown', onKey, true)
     return () => {
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerCancel)
+      window.removeEventListener('keydown', onKey, true)
     }
   })
   // 이 덩이를 차선으로 올린다(G-3b) — 끄는 덩이가 이 격자에 막대를 그리게 하고 옮긴 카드를 넘긴다. 렌더마다 다시 올린다(지금의 카드 · 더 보기를
@@ -638,12 +681,12 @@ export function DatabaseGallery(props: {
     const more = cursor !== null
     return lanes.register(props.group.key, {
       bounds: () => gridRef.current?.closest<HTMLElement>('[data-testid="db-group"]')?.getBoundingClientRect() ?? null,
-      dropAt: (point) => (accepts ? foreignCardDropBefore(cardBoxes(), point.x, point.y, more) : undefined),
-      preview: (point) => {
+      dropAt: (point, moving) => (accepts ? foreignCardDropBefore(cardBoxes(moving), point.x, point.y, more) : undefined),
+      preview: (point, moving) => {
         const origin = gridRef.current?.getBoundingClientRect()
         // 카드가 없으면 격자의 머리에(새 카드 칸의 높이)
         const empty = origin === undefined ? null : { x: origin.left + CARD_GAP / 2, top: origin.top, height: 96 }
-        const mark = point === null || !accepts ? null : foreignCardDropMark(cardBoxes(), point.x, point.y, more, CARD_GAP, empty)
+        const mark = point === null || !accepts ? null : foreignCardDropMark(cardBoxes(moving), point.x, point.y, more, CARD_GAP, empty)
         setLaneMark(mark === null || origin === undefined ? null : { x: mark.x - origin.left, top: mark.top - origin.top, height: mark.height })
       },
       receive: (row, before, inView) => {

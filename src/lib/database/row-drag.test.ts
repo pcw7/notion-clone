@@ -24,6 +24,7 @@ import {
   foreignDropBefore,
   foreignDropLineY,
   insertRow,
+  reorderMany,
   reorderRows,
   rowDropBefore,
   rowDropLineY,
@@ -131,6 +132,47 @@ describe('갤러리의 카드 끌기 규칙 (10n-61)', () => {
     assert.deepEqual(cardDropMark(CARDS, 'da', 10, 40, false, 20), { x: -10, top: 0, height: 80 }, '가의 왼쪽 경계 바깥')
     assert.deepEqual(cardDropMark(CARDS, 'ga', 90, 140, false, 20), { x: 110, top: 100, height: 80 }, '맨 뒤 — 라의 오른쪽 경계 바깥')
     assert.equal(cardDropMark(CARDS, 'na', 130, 40, false, 20), null, '제자리')
+  })
+})
+
+describe('고른 것을 함께 끌기 (MR-3)', () => {
+  // 높이 40 · 간격 50 — 가운데는 20 · 70 · 120 · 170 · 220
+  const five = ['a', 'b', 'c', 'd', 'e'].map((id, i) => ({ id, top: i * 50, height: 40 }))
+  const ids = (list: readonly { id: string }[]) => list.map((r) => r.id)
+
+  test('★ 놓을 자리는 고른 것을 모두 뺀 행에서 센다 — 고른 것끼리의 사이는 자리가 아니다', () => {
+    // b · c 를 잡았다. 포인터가 b 와 c 사이(y=80)여도 다음 남는 행은 d 다
+    assert.equal(rowDropBefore(five, ['a', 'c'], 30, false), 'b', '맨 앞의 남는 행 앞')
+    assert.equal(rowDropBefore(five, ['b', 'c'], 80, false), undefined, '떨어지지 않은 둘 — d 앞은 제자리')
+    assert.equal(rowDropBefore(five, ['b', 'd'], 110, false), 'c', '고른 b 를 건너뛰고 c 앞 — b · d 가 모인다')
+    assert.equal(rowDropBefore(five, ['b', 'd'], 130, false), 'e', 'c 를 지나면 e 앞(고른 d 는 자리가 아니다)')
+  })
+
+  test('맨 앞 · 맨 뒤 · 더 볼 행', () => {
+    assert.equal(rowDropBefore(five, ['c', 'e'], 0, false), 'a')
+    assert.equal(rowDropBefore(five, ['a', 'c'], 999, false), null)
+    assert.equal(rowDropBefore(five, ['a', 'c'], 999, true), undefined, '더 남았으면 맨 뒤에 놓지 않는다')
+    assert.equal(rowDropBefore(five, ['d', 'e'], 999, false), undefined, '이미 맨 뒤 — 제자리')
+    assert.equal(rowDropLineY(five, ['a', 'c'], 999, false), 240, '맨 뒤의 줄은 마지막 남는 행의 아래')
+  })
+
+  test('★ 다른 덩이의 행이 섞이면 제자리가 아니다', () => {
+    assert.equal(rowDropBefore(five, ['a', '다른 덩이'], 0, false), 'b')
+    assert.equal(rowDropBefore(five, ['다른 덩이'], 0, false), undefined, '이 목록에 끄는 것이 하나도 없다')
+  })
+
+  test('★ 여러 행 재배치 — 떨어진 것이 모인다 · 차례 그대로면 같은 배열', () => {
+    const moving = [five[0]!, five[2]!, five[4]!]
+    assert.deepEqual(ids(reorderMany(five, moving, 'd')), ['b', 'a', 'c', 'e', 'd'])
+    assert.deepEqual(ids(reorderMany(five, moving, null)), ['b', 'd', 'a', 'c', 'e'])
+    assert.deepEqual(ids(reorderMany(five, moving, 'ghost')), ['b', 'd', 'a', 'c', 'e'])
+    assert.equal(reorderMany(five, [five[1]!, five[2]!], 'd'), five)
+  })
+
+  test('갤러리도 같다 — 고른 것 사이는 자리가 아니고 막대는 남는 카드에 선다', () => {
+    assert.equal(cardDropBefore(CARDS, ['ga', 'na'], 10, 40, false), undefined, '다 앞은 제자리')
+    assert.equal(cardDropBefore(CARDS, ['ga', 'da'], 10, 40, false), 'na')
+    assert.deepEqual(cardDropMark(CARDS, ['na', 'ra'], 999, 999, false, 20), { x: 350, top: 0, height: 80 }, '맨 뒤 — 남는 마지막(다)의 오른쪽')
   })
 })
 

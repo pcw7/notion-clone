@@ -123,7 +123,7 @@ import { ROLLUP_FUNCTION_LABEL, rollupFunctionsFor, rollupIsEmpty, type RollupPa
 import { duplicatedRowNote, newRowLabel, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
 import { rowMenuItems } from '@/lib/database/row-menu'
 import { RowMenuAtLazy, RowTrashedNotice } from './row-menu-button'
-import { headerState, type BulkChange } from '@/lib/database/row-selection'
+import { headerState, type BulkChange, type BulkPatch } from '@/lib/database/row-selection'
 import { RowBulkHost, useRowSelection } from './row-selection-host'
 import { RowCheck } from './row-check'
 import { useRowParticipant, useSelectionStore } from './use-row-selection'
@@ -343,7 +343,7 @@ export function DatabaseTable(props: {
    * 덩이에 놓으면 그 그룹의 값이 된다(G-2c ⑧ — `moveRowToLane` · `group-lanes.ts`). `accepts` 가 거짓이면(채울 값이 없는 범주) 이 덩이에
    * 놓지 못한다. 열 집계 줄은 그 그룹의 행 전부의 값이다(G-2d ⑨ — 첫 화면은 서버 렌더 · 다시 읽기는 그룹 행 라우트의 첫 페이지가 싣는다).
    */
-  group?: { readonly key: string; readonly cells: readonly RowCell[]; readonly accepts?: boolean } | null
+  group?: { readonly key: string; readonly cells: readonly RowCell[]; readonly accepts?: boolean; readonly multi?: boolean } | null
   /**
    * 바깥이 표 변경 신호를 나눠 줄 때(G-1 ④) — 있으면 이 표는 스스로 구독하지 않고 이 값이 바뀔 때마다 다시 읽는다. 덩이마다 구독하면
    * 그룹 수만큼 연결이 열려 브라우저의 서버당 동시 연결 상한에 다른 요청이 막힌다. 본문 안의 표는 켜지면 없고 꺼지면 있다(IB-1c) — 오가도
@@ -1325,9 +1325,24 @@ export function DatabaseTable(props: {
    * 여러 행 명령의 답을 이 표의 행에 반영한다(MR-1) — 저장소가 표마다 부른다(그룹 덩이는 제 행만 갖고 있다). 단건의 답과 같은 길이다:
    * 뺀 행 · 고친 행(버전 거르기) · 원본 뒤의 사본.
    */
-  const applyBulk = (change: BulkChange) => {
+  const applyBulk = (change: BulkChange, patch: BulkPatch) => {
     if (change.kind === 'reload') {
       reload()
+      return
+    }
+    // 함께 끌어 옮겼다(MR-3) — 이 덩이에서 빠지고 · 이 덩이에 선다. 그대로면 건드리지 않는다
+    if (change.kind === 'moved') {
+      const next = patch.rows(rowsRef.current, props.group?.key) as RowJson[]
+      if (next === rowsRef.current) return
+      localWrites.current += 1
+      for (const id of change.ids) {
+        ownWrites.note(id)
+        if (!next.some((r) => r.id === id)) touched.current.delete(id)
+      }
+      keepSelection(next)
+      rowsRef.current = next
+      setRows(next)
+      refreshRollups(change.ids.filter((id) => next.some((r) => r.id === id)))
       return
     }
     if (change.kind === 'trashed') {
@@ -2486,8 +2501,11 @@ export function DatabaseTable(props: {
       if (failure !== null) setError(failure)
     })
   }
-  /** 잡은 행 · 잡은 y · 끌기가 시작됐는가(4px 를 넘었다) · 지금 줄을 그리게 한 다른 덩이(G-2c — 떠나면 그 줄을 지운다). */
-  const rowGrab = useRef<{ id: string; startY: number; active: boolean; lane: GroupLane | null } | null>(null)
+  /**
+   * 잡은 행 · 잡은 y · 끌기가 시작됐는가(4px 를 넘었다) · 지금 줄을 그리게 한 다른 덩이(G-2c — 떠나면 그 줄을 지운다) · 함께 끌리는 행(MR-3 ·
+   * 화면의 차례 · 고르지 않은 행을 잡으면 그것 하나) · 흐림 · 배지를 거두는 함수.
+   */
+  const rowGrab = useRef<{ id: string; startY: number; active: boolean; lane: GroupLane | null; moving: readonly string[]; end?: () => void } | null>(null)
   const [draggingRow, setDraggingRow] = useState<string | null>(null)
   /** 행 끌기의 가장자리 자동 스크롤(AS-1) — 멈추는 함수 · 마지막 포인터 위치 · 지금 렌더의 판정(루프가 낡은 값을 쓰지 않게). 열 머리 끌기도 같다. */
   const rowScrollStop = useRef<(() => void) | null>(null)
@@ -2514,11 +2532,24 @@ export function DatabaseTable(props: {
    */
   const moveChain = useRef<Promise<void>>(Promise.resolve())
   const [pendingMoves, setPendingMoves] = useState(0)
-  const rowBoxes = (): RowBox[] =>
+  const rowBoxes = (without?: readonly string[]): RowBox[] =>
     [...(scrollRef.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-id]') ?? [])].map((el) => {
       const r = el.getBoundingClientRect()
       return { id: el.dataset.rowId ?? '', top: r.top, height: r.height }
-    }).filter((box) => !heldOutside(box.id))
+    }).filter((box) => !heldOutside(box.id) && without?.includes(box.id) !== true)
+  /** 함께 끄는 것 가운데 이 덩이 안에서 옮길 것 — "조건 밖" 으로 남은 행은 덩이 안에서 옮기면 값이 되돌아가므로 뺀다(G-1 ④). */
+  const movingHere = (moving: readonly string[]) => moving.filter((id) => !heldOutside(id))
+  /**
+   * 고른 행을 함께(MR-3 · 정본 [보강 MR-3]) — `key` 덩이(묶지 않았으면 `''`)의 `before` 앞에. 그리기 · 배지 · 요청은 `multi-drag.ts`(끌 때 받는다).
+   */
+  const dropMany = (ids: readonly string[], key: string, before: string | null) => {
+    const drop = {
+      store: selectionStore, workspaceId, viewId, ids, target: { key, beforeRowId: before },
+      group: props.group, here: rowsRef.current, search: props.search ?? null,
+      chain: moveChain, setPendingMoves, setError, setNotice,
+    }
+    import('./multi-drag').then(({ dropOnList }) => dropOnList(drop), () => setError('끌어 옮기기를 불러오지 못했습니다'))
+  }
   /**
    * 이 행을 `before` 앞에 — 화면을 먼저 그 차례로 그리고 보낸다. 거절되면 까닭을 말하고 서버의 차례를 다시 읽는다(뒤에 줄 선 옮기기가 있을 수
    * 있어 "직전 화면으로 되돌리기" 는 틀린다). 새 차례는 표 변경 신호의 다시 읽기도 확인한다.
@@ -2696,7 +2727,7 @@ export function DatabaseTable(props: {
     // 칸 고르기(mousedown) · 글자 고르기로 번지지 않게
     event.preventDefault()
     gripDragged.current = false
-    rowGrab.current = { id: rowId, startY: event.clientY, active: false, lane: null }
+    rowGrab.current = { id: rowId, startY: event.clientY, active: false, lane: null, moving: [rowId] }
   }
   useEffect(() => {
     if (!canReorder) return
@@ -2713,10 +2744,10 @@ export function DatabaseTable(props: {
       g.lane = foreign?.lane ?? null
       if (foreign !== null) {
         setRowLineY(null)
-        foreign.lane.preview({ x: clientX, y: clientY })
+        foreign.lane.preview({ x: clientX, y: clientY }, g.moving)
         return
       }
-      const y = rowDropLineY(rowBoxes(), g.id, clientY, hasMore)
+      const y = rowDropLineY(rowBoxes(), movingHere(g.moving), clientY, hasMore)
       const top = scrollRef.current?.getBoundingClientRect().top ?? 0
       setRowLineY(y === null ? null : y - top)
     }
@@ -2730,6 +2761,17 @@ export function DatabaseTable(props: {
         g.active = true
         gripDragged.current = true
         setDraggingRow(g.id)
+        // 고른 행을 잡았으면 고른 것이 함께 간다(MR-3) — 하위 항목 트리는 한 행만. 값을 못 쓰는 사람(내 나만 보는 뷰의 손 순서만 · OV-2)은
+        // 다른 덩이의 행을 끌어오지 못한다
+        if (subItems === null) {
+          const picked = selectionStore.dragging(g.id)
+          g.moving = props.group && !access.canEditContent ? picked.filter((id) => rowsRef.current.some((r) => r.id === id)) : picked
+        }
+        if (g.moving.length > 1) {
+          void import('./multi-drag').then(({ showDragging }) => {
+            if (rowGrab.current === g) g.end = showDragging(scrollRef.current, g.moving, rowPoint.current.x, rowPoint.current.y)
+          })
+        }
         // 가장자리 자동 스크롤(AS-1) — 세로는 표를 담은 스크롤 틀. 굴리면 포인터 아래 행이 바뀌니 마지막 포인터 자리로 다시 판정한다
         const frame = scrollRef.current
         const yBox = frame === null ? document.scrollingElement : scrollerOf(frame)
@@ -2754,6 +2796,7 @@ export function DatabaseTable(props: {
       rowScrollStop.current?.()
       rowScrollStop.current = null
       if (g === null || !g.active) return
+      g.end?.()
       setDraggingRow(null)
       setRowLineY(null)
       setRowInside(null)
@@ -2766,15 +2809,21 @@ export function DatabaseTable(props: {
       const foreign = lanes !== null && props.group ? lanes.laneAt(event.clientY, props.group.key) : null
       if (foreign !== null) {
         const { key, lane } = foreign
-        const into = lane.dropAt({ x: event.clientX, y: event.clientY })
-        if (into !== undefined) moveRowToLane(g.id, key, lane, into)
+        const into = lane.dropAt({ x: event.clientX, y: event.clientY }, g.moving)
+        if (into === undefined) return
+        if (g.moving.length > 1) dropMany(g.moving, key, into)
+        else moveRowToLane(g.id, key, lane, into)
         return
       }
-      const before = rowDropBefore(rowBoxes(), g.id, event.clientY, hasMore)
-      if (before !== undefined) moveRowTo(g.id, before)
+      const own = movingHere(g.moving)
+      const before = rowDropBefore(rowBoxes(), own, event.clientY, hasMore)
+      if (before === undefined) return
+      if (own.length > 1) dropMany(own, props.group?.key ?? '', before)
+      else moveRowTo(g.id, before)
     }
     const onPointerCancel = () => {
       rowGrab.current?.lane?.preview(null)
+      rowGrab.current?.end?.()
       rowGrab.current = null
       rowScrollStop.current?.()
       rowScrollStop.current = null
@@ -2782,13 +2831,21 @@ export function DatabaseTable(props: {
       setRowLineY(null)
       setRowInside(null)
     }
+    // Esc 는 끌기만 그만둔다 — 고른 것은 남는다(MR-3). 고름을 푸는 Esc 보다 먼저 받는다(capture)
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || rowGrab.current?.active !== true) return
+      event.preventDefault()
+      onPointerCancel()
+    }
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerCancel)
+    window.addEventListener('keydown', onKey, true)
     return () => {
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerCancel)
+      window.removeEventListener('keydown', onKey, true)
     }
   })
 
@@ -2804,9 +2861,9 @@ export function DatabaseTable(props: {
     const emptyLineY = () => scrollRef.current?.querySelector('tbody')?.getBoundingClientRect().top ?? null
     return lanes.register(props.group.key, {
       bounds: () => scrollRef.current?.closest<HTMLElement>('[data-testid="db-group"]')?.getBoundingClientRect() ?? null,
-      dropAt: (point) => (accepts ? foreignDropBefore(rowBoxes(), point.y, hasMore) : undefined),
-      preview: (point) => {
-        const y = point === null || !accepts ? null : foreignDropLineY(rowBoxes(), point.y, hasMore, emptyLineY())
+      dropAt: (point, moving) => (accepts ? foreignDropBefore(rowBoxes(moving), point.y, hasMore) : undefined),
+      preview: (point, moving) => {
+        const y = point === null || !accepts ? null : foreignDropLineY(rowBoxes(moving), point.y, hasMore, emptyLineY())
         setLaneLineY(y === null ? null : y - frameTop())
       },
       receive: (row, before, inView) => {

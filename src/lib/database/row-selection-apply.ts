@@ -10,12 +10,14 @@
 import type { RowJson } from './http.ts'
 import type { BulkChange, BulkPatch } from './row-selection.ts'
 
-type RowChange = Exclude<BulkChange, { kind: 'reload' }>
+type RowChange = Exclude<BulkChange, { kind: 'reload' | 'moved' }>
 
 export function bulkPatch(change: BulkChange): BulkPatch {
+  // 다시 읽기 · 함께 끌기(MR-3 — 제 셈을 건넨다 · `multi-drag.ts`)는 여기서 바꾸는 것이 없다
+  const none = change.kind === 'reload' || change.kind === 'moved'
   return {
-    rows: (rows) => (change.kind === 'reload' ? rows : applyBulkToRows(rows, change)),
-    groups: (groups) => (change.kind === 'reload' ? groups : applyBulkToGroups(groups, change)),
+    rows: (rows) => (none ? rows : applyBulkToRows(rows, change)),
+    groups: (groups) => (none ? groups : applyBulkToGroups(groups, change)),
   }
 }
 

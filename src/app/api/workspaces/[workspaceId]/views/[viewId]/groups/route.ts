@@ -13,6 +13,7 @@
  *   POST { action: 'move', rowId, groupKey, beforeRowId?, within? }
  *                             카드 이동. 셀 값 + 열 안 자리를 **한 트랜잭션**으로(마스터 문서 §5.2 4번). `within` 이면 덩이 안의
  *                             차례만(표의 그룹 G-2b) — 그 행이 지금 그 그룹이 아니면 셀을 쓰지 않고 not_found
+ *                             `rowId` 대신 `rowIds`(화면의 차례 · MR-3)면 여럿을 함께 — 답은 `{ moved: [{ row, inView }], … }`
  *
  * `rows` 라우트처럼 필터 · 정렬 · 그룹은 요청에서 받지 않는다 — 뷰에 저장된 것을 쓴다. 그룹을 바꾸는 것은
  * `PATCH /views/[viewId]` 의 `groupBy` 이고 그쪽은 `edit_structure` 를 묻는다. 이동은 `edit_content` 다
@@ -23,7 +24,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { moveRow, queryGroupCalculations, queryGroupColumnCalculations, queryGroupRows, queryGroups } from '@/lib/database/group'
+import { moveRow, moveRows, queryGroupCalculations, queryGroupColumnCalculations, queryGroupRows, queryGroups } from '@/lib/database/group'
 import { getView } from '@/lib/database/view'
 import { readGalleryCovers } from '@/lib/database/gallery-covers'
 import { showsCardCovers } from '@/lib/database/gallery'
@@ -112,6 +113,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   const body = (parsed.body ?? {}) as {
     action?: unknown
     rowId?: unknown
+    rowIds?: unknown
     groupKey?: unknown
     beforeRowId?: unknown
     search?: unknown
@@ -120,15 +122,17 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     fromGroupKey?: unknown
   }
   if (body.action !== 'move') return invalid()
-  if (typeof body.rowId !== 'string' || !isUuid(body.rowId)) return invalid()
+  // `rowId`(하나) 와 `rowIds`(여럿 · MR-3) 는 정확히 하나만
+  if ((body.rowId === undefined) === (body.rowIds === undefined)) return invalid()
+  if (body.rowId !== undefined && (typeof body.rowId !== 'string' || !isUuid(body.rowId))) return invalid()
+  if (body.rowIds !== undefined && !(Array.isArray(body.rowIds) && body.rowIds.every((id) => typeof id === 'string'))) return invalid()
   if (typeof body.groupKey !== 'string') return invalid()
   if (body.subGroupKey !== undefined && typeof body.subGroupKey !== 'string') return invalid()
   if (body.beforeRowId !== undefined && body.beforeRowId !== null) {
     if (typeof body.beforeRowId !== 'string' || !isUuid(body.beforeRowId)) return invalid()
   }
 
-  const moved = await moveRow(session.ctx, viewId, {
-    rowId: body.rowId,
+  const input = {
     groupKey: body.groupKey,
     beforeRowId: (body.beforeRowId as string | null | undefined) ?? null,
     // 화면이 쓰는 뷰 검색어(10n-15) — "아직 이 보드에 서는가" 에만 쓰인다. 문자열이 아니면 없는 것으로
@@ -140,7 +144,21 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     ...(typeof body.fromGroupKey === 'string' ? { fromGroupKey: body.fromGroupKey } : {}),
     // 상대 날짜 그룹(B-3)의 오늘 — 보는 사람의 시간대(쿠키)
     today: await readViewerToday(session.ctx),
-  })
+  }
+
+  if (body.rowIds !== undefined) {
+    const many = await moveRows(session.ctx, viewId, { ...input, rowIds: body.rowIds as string[] })
+    if (!many.ok) return failureResponse(groupFailureStatus(many.reason), many)
+    return Response.json({
+      ok: true,
+      moved: many.value.moved.map((m) => ({ row: rowJson(m.row), inView: m.inView })),
+      groupKey: many.value.groupKey,
+      subGroupKey: many.value.subGroupKey,
+      positioned: many.value.positioned,
+    })
+  }
+
+  const moved = await moveRow(session.ctx, viewId, { ...input, rowId: body.rowId as string })
   if (!moved.ok) return failureResponse(groupFailureStatus(moved.reason), moved)
   return Response.json({
     ok: true,
