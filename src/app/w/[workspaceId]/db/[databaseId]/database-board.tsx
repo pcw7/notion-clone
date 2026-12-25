@@ -63,6 +63,7 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import { useScreenRouter as useRouter } from './screen-router'
@@ -126,6 +127,10 @@ import { Highlighted } from './search-term'
 import { useViewerToday } from './use-viewer-today'
 import { useViewerTodayValue } from './viewer-today-value'
 import type { DateFormat } from '@/lib/database/date-look'
+import { ColumnSelectMenu } from './column-select-menu'
+import { CARD_PICKED, CardCheck } from './row-check'
+import { RowBulkHost } from './row-selection-host'
+import { useRowParticipant, useSelectionStore } from './use-row-selection'
 
 /** `GET /groups` 의 그룹 하나 — 행은 `rowJson`. 서버 렌더(`page.tsx`)도 같은 모양으로 내려준다. */
 /** 미리보기를 안 받은 보드의 빈 맵 — 늘 같은 참조여야 서버 값 받아들이기(`useAdoptServerValue`)가 흔들리지 않는다. */
@@ -271,6 +276,11 @@ export function DatabaseBoard(props: {
   layout?: GalleryLayout
   /** 첫 화면 카드의 미리보기(행 id → 그림 · 배경). `layout.cover` 가 'none' 이면 비었다. */
   covers?: CardCovers
+  /** 고른 카드의 "속성 바꾸기" 에 오르는 열(MR-2) — 보이는 열에 묶는 속성(숨겼어도)을 더한 것. 없으면 `columns`. */
+  bulkColumns?: ViewColumn[]
+  /** 가로줄의 자리 · 접힘(MR-2) — 접힌 가로줄의 카드는 고르지 않는다. */
+  selectionRank?: number
+  selectionHidden?: boolean
 }) {
   const { workspaceId, viewId, dataSourceId, tableName, columns, property, groupBy, manualOrder, access } = props
   // 뷰 안의 일(카드의 자리 · 그룹 숨기기 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
@@ -1026,6 +1036,32 @@ export function DatabaseBoard(props: {
   })
   const canEditCard = (row: RowJson) => showsCardEdit({ canEditContent: access.canEditContent, locked: row.locked, columns: badgeColumns })
 
+  // ── 여러 카드 고르기(MR-2) — 가로줄 모드면 저장소와 막대는 바깥(`sub-grouped-board.tsx`)에 하나 ──
+  const { store: selectionStore, shared: sharedBar } = useSelectionStore()
+  const selectable = access.canCreateRows || access.canEditContent
+  /** 화면에 선 열(숨기지 않은 것) — 접힌 가로줄은 없다. */
+  const shownForSelection = () => (props.selectionHidden ? [] : groupsRef.current.filter((g) => !g.hidden))
+  useRowParticipant(selectionStore, selectable, {
+    rank: () => props.selectionRank ?? 0,
+    ids: () => shownForSelection().flatMap((g) => g.rows.map((r) => r.id)),
+    hasMore: () => shownForSelection().some((g) => g.hasMore),
+    apply: (change, patch) => {
+      if (change.kind === 'reload') {
+        router.refresh()
+        return
+      }
+      update(patch.groups)
+      if (change.kind === 'set') refreshRollups(change.rows.map((r) => r.id))
+      // 열 · 자리를 정하는 것(묶는 값 · 정렬)과 서버만 아는 것(가로줄의 수 · 사본의 미리보기)은 서버 화면을 다시 읽는다
+      const moved =
+        change.kind === 'set'
+          ? change.propertyId === property.id || change.propertyId === props.lane?.propertyId || !manualOrder
+          : props.lane != null || (change.kind === 'duplicated' && (!manualOrder || showCover))
+      if (moved) router.refresh()
+      else void refreshCalculations()
+    },
+  })
+
   // 상대 날짜 그룹(B-3) — 서버의 오늘이 이 기기의 오늘과 다르면 쿠키를 맞추고 한 번 새로 받는다
   useViewerToday(property.today)
   const visible = groups.filter((g) => !g.hidden)
@@ -1148,6 +1184,7 @@ export function DatabaseBoard(props: {
                   </span>
                 )}
                 <span className="ml-auto flex items-center">
+                  {selectable && group.rows.length > 0 && <ColumnSelectMenu label={label} onSelectAll={() => selectionStore.add(group.rows.map((r) => r.id))} />}
                   {access.canCreateRows && fillKeyOf(group, property) !== null && (
                     <NewRowMenu
                       workspaceId={workspaceId}
@@ -1211,6 +1248,17 @@ export function DatabaseBoard(props: {
                     }
                     editing={editing?.rowId === row.id ? editing : null}
                     canDrag={canMoveCards}
+                    check={
+                      selectable ? (
+                        <CardCheck
+                          store={selectionStore}
+                          rowId={row.id}
+                          title={row.title}
+                          order={() => group.rows.map((r) => r.id)}
+                          className="absolute -left-1.5 -top-1.5 z-10 group-hover/card:opacity-100"
+                        />
+                      ) : null
+                    }
                     inputRef={titleInputRef}
                     onDraft={(draft) => setEditing({ rowId: row.id, draft })}
                     onTitleKeyDown={onTitleKeyDown}
@@ -1305,6 +1353,17 @@ export function DatabaseBoard(props: {
         {cardFlash.summary}
       </p>
       {cardEdit.node}
+      {selectable && !sharedBar && (
+        <RowBulkHost
+          store={selectionStore}
+          workspaceId={workspaceId}
+          dataSourceId={dataSourceId}
+          columns={props.bulkColumns ?? columns}
+          canCreateRows={access.canCreateRows}
+          canEditContent={access.canEditContent}
+          names={peopleNames}
+        />
+      )}
     </section>
   )
 }
@@ -1332,6 +1391,7 @@ function BoardCard({
   coverBox,
   editing,
   canDrag,
+  check,
   inputRef,
   onDraft,
   onTitleKeyDown,
@@ -1375,6 +1435,8 @@ function BoardCard({
   } | null
   editing: Editing | null
   canDrag: boolean
+  /** 고르기의 체크 상자(MR-2) — 왼쪽 위 모서리. 고를 수 없는 사람에게는 null. */
+  check: ReactNode
   inputRef: RefObject<HTMLInputElement | null>
   onDraft: (draft: string) => void
   onTitleKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void
@@ -1405,11 +1467,12 @@ function BoardCard({
         onPointerCancel={onPointerCancel}
         onContextMenu={onContextMenu}
         // 터치 — 길게 누르는 동안 글자를 고르거나 기기의 미리 보기를 띄우지 않는다(10m-1)
-        className={`relative flex flex-col gap-1 rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-sm shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-500 touch:select-none [-webkit-touch-callout:none] dark:border-neutral-700 dark:bg-neutral-950 ${
+        className={`group/card relative flex flex-col gap-1 rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-sm shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-500 touch:select-none [-webkit-touch-callout:none] dark:border-neutral-700 dark:bg-neutral-950 ${CARD_PICKED} ${
           canDrag ? 'cursor-grab' : ''
         } ${dragging ? 'opacity-40' : ''}`}
       >
         {flashed !== undefined && <span aria-hidden data-card-flash={flashed} className={CARD_FLASH_LAYER} />}
+        {check}
         {coverBox !== null && (
           // 카드 가장자리까지 — 카드의 안쪽 여백(px-2.5 py-2)만큼 당겨 붙인다
           <CardCoverBox

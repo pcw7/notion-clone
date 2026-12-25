@@ -157,7 +157,7 @@ type CardMaterial = Pick<
   | 'covers'
 > & { readonly manualOrder: boolean }
 
-export type InlineBoardProps = CardMaterial & Pick<BoardProps, 'property' | 'groupBy' | 'groups' | 'calculation' | 'sub'>
+export type InlineBoardProps = CardMaterial & Pick<BoardProps, 'property' | 'groupBy' | 'groups' | 'calculation' | 'sub' | 'bulkColumns'>
 export type InlineGalleryProps = CardMaterial & Pick<GalleryProps, 'rows' | 'hasMore' | 'nextCursor'>
 /** 갤러리의 그룹 — 표의 덩이와 같은 부품(`<GroupedRows>`)이고 덩이가 함께 쓰는 재료가 `gallery` 다. */
 export type InlineGroupedGalleryProps = Pick<GroupedProps, 'property' | 'groups' | 'calculation'> & { readonly gallery: CardMaterial }
@@ -191,10 +191,14 @@ const cardMaterial = (workspaceId: string, view: CardView, screen: CardScreen, m
 export function boardJson(
   workspaceId: string,
   view: CardView,
-  screen: CardScreen & Pick<ViewScreen, 'board' | 'groupBy' | 'groupProperty' | 'groups' | 'groupCalculation' | 'subProperty' | 'lanes'>,
+  screen: CardScreen & Pick<ViewScreen, 'board' | 'groupBy' | 'groupProperty' | 'groups' | 'groupCalculation' | 'subProperty' | 'lanes' | 'columns'>,
 ): InlineBoardProps | null {
   if (screen.groupBy === null || screen.groupProperty === null || screen.board?.ok !== true) return null
+  // 고른 카드의 "속성 바꾸기" 에는 묶는 속성이 늘 오른다(MR-2 — 다른 열 · 가로줄로 한 번에 옮기는 길) — 숨긴 것만 더한다
+  const axes = [screen.groupProperty.id, screen.subProperty?.id]
+  const hiddenAxes = screen.columns.filter((c) => !c.visible && axes.includes(c.propertyId))
   return {
+    ...(hiddenAxes.length === 0 ? {} : { bulkColumns: [...screen.visibleColumns, ...hiddenAxes] }),
     ...cardMaterial(workspaceId, view, screen, screen.board.value.manualOrder),
     property: screen.groupProperty,
     groupBy: screen.groupBy,

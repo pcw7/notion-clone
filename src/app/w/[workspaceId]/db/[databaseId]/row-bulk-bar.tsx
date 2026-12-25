@@ -17,6 +17,7 @@ import { MAX_BULK_DUPLICATE_ROWS, MAX_BULK_ROWS } from '@/lib/database/limits'
 import { duplicatedRowNote } from '@/lib/database/new-row'
 import type { RowJson } from '@/lib/database/http'
 import { ownWrites } from '@/lib/database/remote-cells'
+import { BULK_SET_MODES, bulkSetText, type BulkSetMode } from '@/lib/database/row-bulk-mode'
 import {
   isBulkSetType,
   overDuplicateLimitText,
@@ -24,8 +25,10 @@ import {
   selectedText,
   skippedText,
   trashedRowsText,
+  type BulkChange,
   type RowSelectionStore,
 } from '@/lib/database/row-selection'
+import { bulkPatch } from '@/lib/database/row-selection-apply'
 import { isCellColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
 import type { PeopleNames } from './cell-view'
 import { PeopleEditorLazy, SelectEditorLazy } from './editors-lazy'
@@ -59,6 +62,8 @@ function bulk(workspaceId: string, dataSourceId: string, body: Record<string, un
   )
 }
 
+const BULK_MODE_LABEL: Readonly<Record<BulkSetMode, string>> = { replace: '바꾸기', add: '더하기', remove: '빼기' }
+
 const BUTTON =
   'rounded-md px-2 py-1 text-sm hover:bg-neutral-100 disabled:opacity-40 disabled:hover:bg-transparent dark:hover:bg-neutral-800'
 const PRIMARY = 'rounded-md border border-neutral-300 px-2 py-1 text-sm hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-800'
@@ -71,6 +76,7 @@ export function RowBulkBar({
   canCreateRows,
   canEditContent,
   names,
+  selectAll = false,
 }: {
   readonly store: RowSelectionStore
   readonly workspaceId: string
@@ -79,6 +85,8 @@ export function RowBulkBar({
   readonly canCreateRows: boolean
   readonly canEditContent: boolean
   readonly names: PeopleNames
+  /** "불러온 N개 모두"를 막대에 세운다 — 머리의 체크 상자가 없는 모양(목록 · 갤러리 · MR-2). */
+  readonly selectAll?: boolean
 }) {
   const selection = useRowSelection(store)
   const count = selection.ids.size
@@ -113,6 +121,9 @@ export function RowBulkBar({
     return () => window.removeEventListener('keydown', onKey)
   }, [count, store])
 
+  /** 답을 고르기에 참여한 보기들에 알린다 — 카드에 반영하는 셈을 함께 건넨다. */
+  const tell = (change: BulkChange) => store.broadcast(change, bulkPatch(change))
+
   const run = async (body: Record<string, unknown>): Promise<BulkReply | null> => {
     setBusy(true)
     setError(null)
@@ -132,7 +143,7 @@ export function RowBulkBar({
     const reply = await run({ op: 'trash', rowIds })
     if (reply === null) return
     // 건너뛴 행도 이미 없는 행이다 — 함께 뺀다. 되돌리기는 이번에 버린 것만
-    store.broadcast({ kind: 'trashed', ids: rowIds })
+    tell({ kind: 'trashed', ids: rowIds })
     store.clear()
     setNotice({ text: trashedRowsText(reply.done.length, reply.skipped), ...(reply.done.length > 0 ? { undo: reply.done } : {}) })
   }
@@ -143,31 +154,31 @@ export function RowBulkBar({
       setNotice({ text: '되살리지 못했습니다.', undo: rowIds })
       return
     }
-    store.broadcast({ kind: 'reload' })
+    tell({ kind: 'reload' })
     setNotice({ text: `${reply.done.length}개를 되살렸습니다.` })
   }
 
   const duplicate = async () => {
     const reply = await run({ op: 'duplicate', rowIds: store.selected() })
     if (reply === null) return
-    store.broadcast({ kind: 'duplicated', copies: reply.copies })
+    tell({ kind: 'duplicated', copies: reply.copies })
     store.clear()
     const extra = [duplicatedRowNote(reply.skippedPages, reply.skippedLinks), skippedText(reply.skipped)].filter(Boolean).join(' ')
     setNotice({ text: `${reply.done.length}개를 복제했습니다.${extra === '' ? '' : ` ${extra}`}` })
   }
 
-  const set = async (column: CellColumn, value: CellValue, known: PeopleNames) => {
+  const set = async (column: CellColumn, value: CellValue, known: PeopleNames, mode: BulkSetMode) => {
     const rowIds = store.selected()
     for (const id of rowIds) ownWrites.note(id, column.propertyId)
-    const reply = await run({ op: 'set', rowIds, propertyId: column.propertyId, value })
+    const reply = await run({ op: 'set', rowIds, propertyId: column.propertyId, value, ...(mode === 'replace' ? {} : { mode }) })
     if (reply === null) return
     // 돌아온 델타가 내 칸을 칠하지 않게 — 답을 받은 때부터 다시 센다
     for (const id of rowIds) ownWrites.note(id, column.propertyId)
-    store.broadcast({ kind: 'set', propertyId: column.propertyId, rows: reply.rows, names: known })
+    tell({ kind: 'set', propertyId: column.propertyId, rows: reply.rows, names: known })
     // 따라 옮겨진 행(종속 관계) · 이미 없던 행은 다시 읽어 맞춘다
-    if (reply.shifted.length > 0 || reply.skipped > 0) store.broadcast({ kind: 'reload' })
+    if (reply.shifted.length > 0 || reply.skipped > 0) tell({ kind: 'reload' })
     setEditing(false)
-    setNotice({ text: `${reply.done.length}개의 “${column.name}”을(를) 바꿨습니다.${reply.skipped > 0 ? ` ${skippedText(reply.skipped)}` : ''}` })
+    setNotice({ text: `${bulkSetText(column.name, mode, reply.done.length, reply.rows.length)}${reply.skipped > 0 ? ` ${skippedText(reply.skipped)}` : ''}` })
   }
 
   const settable = columns.filter((c): c is CellColumn => isCellColumn(c) && isBulkSetType(c.type))
@@ -191,6 +202,11 @@ export function RowBulkBar({
           </span>
           {count > 0 && (
             <div role="toolbar" aria-label="고른 행" aria-busy={busy || undefined} className="flex flex-wrap items-center justify-center gap-1">
+              {selectAll && count < selection.loaded && (
+                <button type="button" data-testid="db-bulk-all" disabled={busy} onClick={() => store.addAll()} className={BUTTON}>
+                  불러온 {selection.loaded}개 모두
+                </button>
+              )}
               {canEditContent && settable.length > 0 && (
                 <button
                   type="button"
@@ -259,7 +275,7 @@ export function RowBulkBar({
             columns={settable}
             names={names}
             busy={busy}
-            onApply={(column, value, known) => void set(column, value, known)}
+            onApply={(column, value, known, mode) => void set(column, value, known, mode)}
             onClose={() => setEditing(false)}
           />
         )}
@@ -281,7 +297,7 @@ function PropertyPanel({
   readonly columns: readonly CellColumn[]
   readonly names: PeopleNames
   readonly busy: boolean
-  readonly onApply: (column: CellColumn, value: CellValue, known: PeopleNames) => void
+  readonly onApply: (column: CellColumn, value: CellValue, known: PeopleNames, mode: BulkSetMode) => void
   readonly onClose: () => void
 }) {
   const [propertyId, setPropertyId] = useState('')
@@ -313,7 +329,7 @@ function PropertyPanel({
       </select>
       {column !== undefined && (
         // 속성을 바꾸면 새로 선다 — 앞 속성의 초안을 들고 가지 않는다
-        <ValueEditor key={column.propertyId} workspaceId={workspaceId} column={column} names={names} busy={busy} onApply={(value, known) => onApply(column, value, known)} />
+        <ValueEditor key={column.propertyId} workspaceId={workspaceId} column={column} names={names} busy={busy} onApply={(value, known, mode) => onApply(column, value, known, mode)} />
       )}
     </div>
   )
@@ -330,13 +346,25 @@ function ValueEditor({
   readonly column: CellColumn
   readonly names: PeopleNames
   readonly busy: boolean
-  readonly onApply: (value: CellValue, known: PeopleNames) => void
+  readonly onApply: (value: CellValue, known: PeopleNames, mode: BulkSetMode) => void
 }) {
+  /** 다중 선택 · 사람의 방식 — 바꾸기가 처음 값이다(MR-1 과 같다). */
+  const [mode, setMode] = useState<BulkSetMode>('replace')
+  const modes = (
+    <div role="radiogroup" aria-label="바꾸는 방식" className="flex justify-center gap-3">
+      {BULK_SET_MODES.map((m) => (
+        <label key={m} className="flex cursor-pointer items-center gap-1">
+          <input type="radio" name="db-bulk-mode" data-testid={`db-bulk-mode-${m}`} checked={mode === m} onChange={() => setMode(m)} />
+          {BULK_MODE_LABEL[m]}
+        </label>
+      ))}
+    </div>
+  )
   const [draft, setDraft] = useState('')
   const [invalid, setInvalid] = useState<string | null>(null)
   const [picked, setPicked] = useState<readonly string[]>([])
   const [known, setKnown] = useState<PeopleNames>({})
-  const clear = () => onApply(emptyValue(column.type), known)
+  const clear = () => onApply(emptyValue(column.type), known, 'replace')
 
   const actions = (apply: (() => void) | null, ready: boolean): ReactNode => (
     <div className="flex items-center justify-end gap-1">
@@ -362,7 +390,7 @@ function ValueEditor({
             type="button"
             data-testid={checked ? 'db-bulk-check' : 'db-bulk-uncheck'}
             disabled={busy}
-            onClick={() => onApply({ type: 'checkbox', checkbox: checked }, known)}
+            onClick={() => onApply({ type: 'checkbox', checkbox: checked }, known, 'replace')}
             className={`flex-1 ${PRIMARY}`}
           >
             {checked ? '체크' : '체크 해제'}
@@ -391,12 +419,13 @@ function ValueEditor({
                 return
               }
               const ref = optionId === null ? null : { id: optionId }
-              onApply(column.type === 'status' ? { type: 'status', status: ref } : { type: 'select', select: ref }, known)
+              onApply(column.type === 'status' ? { type: 'status', status: ref } : { type: 'select', select: ref }, known, 'replace')
             }}
             onCreate={() => {}}
           />
         </div>
-        {actions(multi ? () => onApply({ type: 'multi_select', multi_select: picked.map((id) => ({ id })) }, known) : null, picked.length > 0)}
+        {multi && modes}
+        {actions(multi ? () => onApply({ type: 'multi_select', multi_select: picked.map((id) => ({ id })) }, known, mode) : null, picked.length > 0)}
       </>
     )
   }
@@ -414,7 +443,8 @@ function ValueEditor({
             setKnown((now) => ({ ...now, ...more }))
           }}
         />
-        {actions(() => onApply({ type: 'people', people: picked.map((id) => ({ id })) }, known), picked.length > 0)}
+        {modes}
+        {actions(() => onApply({ type: 'people', people: picked.map((id) => ({ id })) }, known, mode), picked.length > 0)}
       </>
     )
   }
@@ -427,7 +457,7 @@ function ValueEditor({
       return
     }
     setInvalid(null)
-    onApply(parsed.value, known)
+    onApply(parsed.value, known, 'replace')
   }
   return (
     <>
