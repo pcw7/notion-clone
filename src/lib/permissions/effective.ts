@@ -397,16 +397,32 @@ export async function scopesWith(
   return memoized(tx, ctx, `scopes:${[...required].sort().join(',')}`, () => readScopesWith(tx, ctx, required))
 }
 
+/**
+ * 스코프 후보의 사슬 — $1 워크스페이스의 블록이 가리키는 `perm_scope_id` 를 겹치지 않게([보강 SL-1]).
+ *
+ * `SELECT DISTINCT` 는 색인 항목을 **블록 수만큼** 센다(본문까지 20만 블록이면 화면마다 83 ~ 237ms 가 거듭됐다). 색인의 순서대로 값이 바뀌는
+ * 자리로만 건너뛰며 읽는다 — 드는 것은 스코프 수에 비례한다(같은 자료에서 1ms · 스코프 657개에 2ms).
+ */
+export const SCOPE_CANDIDATES_SQL = `WITH RECURSIVE scope(id) AS (
+    (SELECT s.perm_scope_id FROM block s WHERE s.workspace_id = $1 ORDER BY s.perm_scope_id LIMIT 1)
+    UNION ALL
+    SELECT (SELECT n.perm_scope_id FROM block n
+             WHERE n.workspace_id = $1 AND n.perm_scope_id > scope.id
+             ORDER BY n.perm_scope_id LIMIT 1)
+      FROM scope WHERE scope.id IS NOT NULL
+  )
+  SELECT ${CHAIN_COLUMNS}, b.workspace_id
+    FROM ${CHAIN_FROM}
+   WHERE b.id IN (SELECT scope.id FROM scope WHERE scope.id IS NOT NULL)`
+
 async function readScopesWith(tx: Tx, ctx: SessionContext, required: readonly Capability[]): Promise<string[]> {
   // 차례로 낸다(TX-1).
   const candidates = await
     // 후보는 **이 워크스페이스의 블록이 가리키는 스코프**다 — `perm_scope_id` 를 겹치지 않게(색인 `ix_block_perm_scope` 만 읽는다 ·
-    // 10l-2). 블록마다 경계인지 묻던 질의(EXISTS 둘)는 블록 수에 비례했고, 절단 표를 통째로 해시하는 바닥 비용(블록 28개에도
-    // 4.6ms)이 있었다 — 개발 DB 의 블록 5,014개 워크스페이스에서 22~29ms → 1ms. teamspace 를 가리키는 값은 블록이 아니라 조인에서 빠진다.
+    // 10l-2). 블록마다 경계인지 묻던 질의(EXISTS 둘)는 절단 표를 통째로 해시하는 바닥 비용이 있었다. teamspace 를 가리키는 값은
+    // 블록이 아니라 조인에서 빠진다.
     tx.query<ChainRow & { workspace_id: string }>(
-      `SELECT ${CHAIN_COLUMNS}, b.workspace_id
-         FROM ${CHAIN_FROM}
-        WHERE b.id IN (SELECT DISTINCT s.perm_scope_id FROM block s WHERE s.workspace_id = $1)`,
+      SCOPE_CANDIDATES_SQL,
       [ctx.workspaceId],
     )
   const teamspaces = await tx.query<{ id: string }>(

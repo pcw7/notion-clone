@@ -287,6 +287,13 @@ export function groupSidebarRoots<T extends { readonly id: string }>(
 export type ListPageTreeOptions = { readonly scope?: 'sidebar' }
 
 /**
+ * 트리에 서는 블록(`live_block b` · $1 워크스페이스 · $2 볼 수 있는 스코프). 부분 색인 `ix_block_page_tree`(0213)가 이것과 같은 모양이다
+ * ([보강 SL-1]) — 타입 · 부모 조건을 바꾸면 색인도 함께 바꾼다. 어긋나면 본문 블록 전부를 훑는 모양으로 조용히 돌아간다.
+ */
+export const PAGE_TREE_WHERE = `b.workspace_id = $1 AND b.type IN ('page', 'database') AND b.parent_type <> 'data_source'
+          AND b.perm_scope_id = ANY($2::uuid[])`
+
+/**
  * 워크스페이스의 살아 있는 페이지 전부. **제목과 위치만.**
  *
  * `live_block` 뷰를 쓴다 — 휴지통·영구삭제 페이지가 사이드바에 나타나면
@@ -358,8 +365,7 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
          JOIN block r ON r.id = COALESCE(b.ancestor_path[1], b.id)
          LEFT JOIN teamspace t ON r.parent_type = 'teamspace' AND t.id = r.parent_id
          LEFT JOIN database d ON b.type = 'database' AND d.id = b.id
-        WHERE b.workspace_id = $1 AND b.type IN ('page', 'database') AND b.parent_type <> 'data_source'
-          AND b.perm_scope_id = ANY($2::uuid[])
+        WHERE ${PAGE_TREE_WHERE}
           ${sidebarFilter}
         ORDER BY b.order_key, b.id`,
       // $4 — 멤버가 될 수 있는 역할인가(게스트는 teamspace 멤버가 아니다 · `listMyTeamspaces` 와 같다). 'sidebar' 가 아니면 안 쓴다.
