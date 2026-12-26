@@ -42,5 +42,17 @@ export function createWrittenVersions(max = 500): WrittenVersions {
   }
 }
 
+/**
+ * 다시 읽은 창에서 이 화면의 쓰기를 지킨다 — 타임라인(FX-22). 창은 묻는 때마다 통째로 온다. 보내는 중인 행(`writing` — 행 id → 가 있는 쓰기의
+ * 수)과 지금 것이 더 새 버전인 행은 지금 것을 남기고, 어느 행이 서는지와 차례는 답을 따른다.
+ */
+export function keepOwnRows<T extends Versioned>(current: readonly T[], incoming: readonly T[], writing: ReadonlyMap<string, number>): readonly T[] {
+  const mine = new Map(current.map((row) => [row.id, row]))
+  return incoming.map((row) => {
+    const own = mine.get(row.id)
+    return own !== undefined && (writing.has(row.id) || BigInt(row.version) < BigInt(own.version)) ? own : row
+  })
+}
+
 /** 탭마다 하나. */
 export const writtenVersions: WrittenVersions = createWrittenVersions()

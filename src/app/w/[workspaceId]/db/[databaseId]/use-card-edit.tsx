@@ -60,6 +60,8 @@ export function useCardEdit(input: {
   columns: ViewColumn[]
   tableProps: PopoverProps['tableProps']
   onRowChange: (row: RowJson) => void
+  /** 칸 하나를 보내기 시작했다(+1) · 답을 받았다(−1) — 그동안 온 옛 화면을 받아들이지 않게(FX-22). */
+  onSaving: (delta: 1 | -1, rowId: string) => void
   onOutOfView: () => void
   /** 닫은 뒤에 저장이 실패했다 — 카드의 그 칸을 되돌리고 까닭을 보드 · 갤러리가 말한다. */
   onLateFailure: PopoverProps['onLateFailure']
@@ -77,6 +79,7 @@ export function useCardEdit(input: {
           columns={input.columns}
           tableProps={input.tableProps}
           onRowChange={input.onRowChange}
+          onSaving={input.onSaving}
           onOutOfView={input.onOutOfView}
           onLateFailure={input.onLateFailure}
           onClose={() => setTarget(null)}

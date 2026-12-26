@@ -49,6 +49,7 @@ import type { RowJson } from '@/lib/database/http'
 import { OPTION_DOT_RGB } from '@/lib/database/option-dot'
 import type { OptionColor } from '@/lib/database/property-types'
 import { TIMELINE_ZOOMS, type TimelineZoom } from '@/lib/database/timeline'
+import { keepOwnRows } from '@/lib/database/written-versions'
 import {
   arrowHeadPoints,
   arrowPoints,
@@ -217,6 +218,13 @@ export function DatabaseTimeline(props: {
   const rowsRef = useRef<readonly RowJson[]>(props.rows)
   const winRef = useRef(win)
   const seq = useRef(0)
+  /** 보내는 중인 쓰기 — 행 id → 수. 그동안 온 창은 그 행을 바꾸지 않는다(FX-22 · `keepOwnRows`). */
+  const writing = useRef(new Map<string, number>())
+  const noteWriting = (delta: 1 | -1, rowId: string) => {
+    const left = (writing.current.get(rowId) ?? 0) + delta
+    if (left > 0) writing.current.set(rowId, left)
+    else writing.current.delete(rowId)
+  }
 
   /** 행들을 바꾼다 — 키를 빠르게 거푸 눌러도 늘 가장 새 행을 보도록 ref 도 함께 바꾼다. */
   const setRows = useCallback((next: (current: readonly RowJson[]) => readonly RowJson[]) => {
@@ -302,6 +310,7 @@ export function DatabaseTimeline(props: {
       if (shown?.version === row.version) return
       if (badgeColumns.some((c) => c.type === 'rollup')) refreshRollups([row.id])
     },
+    onSaving: noteWriting,
     onOutOfView: () => setNotice(EDITED_OUT_OF_VIEW_NOTICE),
     onLateFailure: (rowId, revert, message) => {
       setRows((current) => current.map((r) => (r.id === rowId ? revert(r) : r)))
@@ -327,7 +336,7 @@ export function DatabaseTimeline(props: {
         } else {
           setError(null)
           const incoming = body.rows
-          setRows(() => incoming)
+          setRows((current) => keepOwnRows(current, incoming, writing.current))
           setUndated(body.undated ?? 0)
           setTruncated(body.truncated === true)
           setDependencies(body.dependencies ?? [])
@@ -460,7 +469,9 @@ export function DatabaseTimeline(props: {
     setError(null)
     setNotice(null)
     put({ type: 'date', date })
+    noteWriting(1, rowId)
     const result = await api.updateCellInView(workspaceId, rowId, datePropertyId, { type: 'date', date }, { id: viewId, search: props.search ?? null })
+    noteWriting(-1, rowId)
     if (!result.ok) {
       put(original)
       setError(result.message)

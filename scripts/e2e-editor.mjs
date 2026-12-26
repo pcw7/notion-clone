@@ -34066,7 +34066,7 @@ async function main() {
       await clickOn('[data-testid="db-group-button"]')
     } catch (thrown) { await sectionThrew(thrown) } }
 
-    if (sectionIf('늦게 온 옛 서버 화면 (FX-21 · F-05-06 · F-04-03 · F-04-05)')) { try {
+    if (sectionIf('늦게 온 옛 서버 화면 (FX-21 · FX-22 · F-05-06 · F-04-03 · F-04-05 · F-04-07)')) { try {
       // 다시 부른 서버 화면이 **내 옮기기보다 먼저** 읽고 나중에 도착해도 옮긴 카드가 옛 자리로 돌아가지 않는다(정본 X-5 의 단계 [보강 FX-21]).
       // 서버 렌더의 답과 옮기기의 답을 페이지 안에서 붙잡아 두 차례를 만든다 — ① 옮기기를 보내는 중에 렌더가 온다 ② 옮기기가 끝난 뒤에 온다.
       // 그동안 카드가 섰던 자리를 모두 적어 옛 자리가 한 번이라도 나오면 떨어진다. 보드 · 갤러리(차례) · 달력. 자기 데이터(API).
@@ -34094,16 +34094,23 @@ async function main() {
       const arm = () => evaluate(`(() => {
         const real = window.__realFetch ?? (window.__realFetch = window.fetch)
         const gate = () => { let open; const promise = new Promise((done) => { open = done }); return { promise, open } }
-        const held = window.__held = { render: gate(), write: gate(), renders: 0, writes: 0, passed: 0 }
+        const held = window.__held = { render: gate(), write: gate(), renders: 0, writes: 0, sent: 0, passed: 0 }
         window.fetch = async (...args) => {
           const url = new URL(String(args[0]?.url ?? args[0]), location.href)
           const method = (args[1]?.method ?? args[0]?.method ?? 'GET').toUpperCase()
-          const isRender = method === 'GET' && url.searchParams.has('_rsc') && url.pathname === location.pathname
+          // 타임라인은 서버 화면이 아니라 창을 다시 읽는다(FX-22) · 링크의 미리 받기는 화면이 받아들이는 것이 아니라 붙잡지 않는다(헛통과)
+          const prefetch = new Headers(args[1]?.headers).has('next-router-prefetch')
+          const isRender = method === 'GET' && (document.querySelector('[data-testid="db-timeline"]') !== null
+            ? url.pathname.endsWith('/timeline')
+            : url.searchParams.has('_rsc') && url.pathname === location.pathname && !prefetch)
           const isWrite = method !== 'GET' && url.pathname.startsWith('/api/workspaces/')
+          // 쓰기를 보내기 전에 시작한 렌더는 모두 그 쓰기를 모른다 — 하나라도 그냥 넘기면 붙잡아 둔 것을 밀어내 헛통과한다(FX-22)
+          const early = isRender && held.sent === 0
+          if (isWrite) held.sent += 1
           const answer = await real(...args)
           if (window.__held !== held || (!isRender && !isWrite)) return answer
           await answer.clone().arrayBuffer()
-          if (isRender) { held.renders += 1; if (held.renders > 1) held.passed += 1; else await held.render.promise }
+          if (isRender) { held.renders += 1; if (early) await held.render.promise; else held.passed += 1 }
           else { held.writes += 1; await held.write.promise }
           return answer
         }
@@ -34139,7 +34146,7 @@ async function main() {
         await arm()
         await poke()
         if (!(await held('renders'))) return { ok: false, why: '서버 렌더가 오지 않았다' }
-        if (order === 'write-first') await evaluate('window.__quiet = true')
+        await evaluate('window.__quiet = true')
         await act()
         if (!(await waitFor(`${where} === ${JSON.stringify(next)}`, 5000))) return { ok: false, why: `먼저 그리기가 없다 ${await evaluate(where)}` }
         await watch(where)
@@ -34148,13 +34155,14 @@ async function main() {
           await openGate('render')
           await sleep(400)
           await openGate('write')
+          await sleep(400)
         } else {
           await openGate('write')
           await sleep(400)
           await openGate('render')
           await sleep(400)
-          await evaluate('window.__loud()')
         }
+        await evaluate('window.__loud()')
         // 옛 화면을 버렸으면 다시 부른 것이 온다 — 그것까지 받아들인 뒤에 본다
         const again = await waitFor('window.__held.passed >= 1', 10000)
         await sleep(600)
@@ -34242,10 +34250,11 @@ async function main() {
         check('★ 달력 — 날짜를 바꾼 뒤에 온 옛 화면도 막대를 되돌리지 않는다', result.ok && (await until(dateOf, '2026-03-19')), result.why)
         // 카드의 연필로 연 팝오버에서 고친 것도 같다 — 막대가 되돌아왔다 다시 가면 새로 서서 닫은 뒤의 포커스까지 잃는다
         const dateCell = `[data-testid="db-card-edit-popover"] td[data-property-id="${due}"]`
-        const editInPopover = (day) => async () => {
-          const over = await centerOf(bar)
+        /** `card` 의 연필로 팝오버를 열어 날짜 칸에 날을 넣고 저장한다. */
+        const editFrom = (card, day) => async () => {
+          const over = await centerOf(card)
           await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: over.x, y: over.y })
-          await clickUntil(`${bar} [data-testid="db-card-edit"]`, `!!document.querySelector('${dateCell}')`)
+          await clickUntil(`${card} [data-testid="db-card-edit"]`, `!!document.querySelector('${dateCell}')`)
           await clickUntil(dateCell, `document.querySelector('${dateCell}')?.contains(document.activeElement) === true`)
           await key('Enter')
           // 날짜 칸의 편집은 고르개(DE-1) — 몸으로 나간 층이라 칸 안에서 찾지 않는다
@@ -34254,8 +34263,66 @@ async function main() {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '${day}'); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
           await key('Enter')
         }
+        const editInPopover = (day) => editFrom(bar, day)
         result = await round({ poke: pokeRow, act: editInPopover('2026-03-26'), where: dayOf, old: '2026-03-19', next: '2026-03-26', order: 'write-first' })
         check('★ 달력 — 카드의 팝오버로 날짜를 고친 뒤에 온 옛 화면도 막대를 되돌리지 않는다', result.ok && (await until(dateOf, '2026-03-26')), result.why)
+
+        // ── 팝오버의 쓰기를 보내는 중 (FX-22) — 팝오버의 저장도 이 화면의 쓰기로 센다 ──
+        const popover = '[data-testid="db-card-edit-popover"]'
+        const closePopover = async () => {
+          for (let i = 0; i < 3 && (await evaluate(`!!document.querySelector('${popover}')`)); i += 1) {
+            await key('Escape')
+            await waitFor(`!document.querySelector('${popover}')`, 1500)
+          }
+        }
+        const onBar = `!!document.activeElement?.closest('${bar}')`
+        await closePopover()
+        let focused = false
+        const editAndClose = async () => {
+          await editInPopover('2026-03-05')()
+          await waitFor(`${dayOf} === '2026-03-05'`, 5000)
+          await closePopover()
+          focused = await waitFor(onBar, 3000)
+        }
+        result = await round({ poke: pokeRow, act: editAndClose, where: dayOf, old: '2026-03-26', next: '2026-03-05', order: 'render-first' })
+        check('★ 달력 — 카드의 팝오버로 고친 날짜를 보내는 중에 온 옛 화면은 막대를 되돌리지 않는다', result.ok && (await until(dateOf, '2026-03-05')), result.why)
+        check('★ 달력 — 팝오버를 닫고 돌아간 포커스도 그 막대에 남는다', focused && (await evaluate(onBar)), `${focused} ${await evaluate(`document.activeElement?.tagName`)}`)
+        // 보드 · 갤러리도 같은 팝오버다 — 카드의 날짜 배지를 본다
+        for (const [name, view, testId, poke, day, label, before] of [
+          ['보드', board, 'db-board-card', pokeRow, '2026-04-07', '4월 7일', '3월 5일'],
+          ['갤러리', gallery, 'db-gallery-card', pokeName(gallery), '2026-05-08', '5월 8일', '4월 7일'],
+        ]) {
+          await api('PATCH', `/views/${view}/columns/${due}`, { visible: true })
+          await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}?v=${view}` })
+          const own = `[data-testid="${testId}"][data-row-id="${a}"]`
+          const badge = `(document.querySelector('${own}')?.textContent.match(/\\d+월 \\d+일/)?.[0] ?? '(없음)')`
+          await waitHydrated(own)
+          result = await round({ poke, act: editFrom(own, day), where: badge, old: before, next: label, order: 'render-first' })
+          check(`★ ${name} — 카드의 팝오버로 고친 값을 보내는 중에 온 옛 화면은 카드를 되돌리지 않는다`, result.ok && (await until(dateOf, day)), result.why)
+          await closePopover()
+        }
+
+        // ── 타임라인 — 창을 통째로 다시 읽는다. 보내는 중인 행 · 이미 더 새 행은 지금 것을 남긴다 ──
+        const near = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
+        await api('PATCH', `/rows/${a}`, { cells: [{ propertyId: due, value: { type: 'date', date: { start: near(1) } } }] })
+        const timeline = await addView('timeline')
+        const line = `[data-testid="timeline-bar"][data-row-id="${a}"]`
+        const lineRow = `[data-testid="timeline-table-row"][data-row-id="${a}"]`
+        const startOf = `(document.querySelector('${line}')?.dataset.start ?? '(없음)')`
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}?v=${timeline}` })
+        await waitHydrated(line)
+        result = await round({ poke: pokeRow, act: editFrom(lineRow, near(3)), where: startOf, old: near(1), next: near(3), order: 'render-first' })
+        check('★ 타임라인 — 팝오버로 고친 날짜를 보내는 중에 온 옛 창은 막대를 되돌리지 않는다', result.ok && (await until(dateOf, near(3))), result.why)
+        await closePopover()
+        result = await round({ poke: pokeRow, act: editFrom(lineRow, near(5)), where: startOf, old: near(3), next: near(5), order: 'write-first' })
+        check('★ 타임라인 — 날짜를 고친 뒤에 온 옛 창도 막대를 되돌리지 않는다', result.ok && (await until(dateOf, near(5))), result.why)
+        await closePopover()
+        const nudge = async () => {
+          await evaluate(`document.querySelector('${line}').focus()`)
+          await key('ArrowRight', 1) // Alt
+        }
+        result = await round({ poke: pokeRow, act: nudge, where: startOf, old: near(5), next: near(6), order: 'render-first' })
+        check('★ 타임라인 — 막대에서 바로 옮긴 날짜를 보내는 중에 온 옛 창도 되돌리지 않는다', result.ok && (await until(dateOf, near(6))), result.why)
       } finally {
         await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: quietable }).catch(() => {})
         await api('POST', `/pages/${db.id}/trash`, {}).catch(() => {})
