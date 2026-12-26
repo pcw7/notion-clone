@@ -56,6 +56,8 @@ export type CsvPlan = {
   readonly rows: readonly (readonly string[])[]
   /** 비지 않은 칸의 수. */
   readonly cells: number
+  /** 오프셋 없는 시각이 속하는 시간대 — 가져온 사람의 것(DE-2 · 주지 않으면 UTC). */
+  readonly zone?: string
 }
 
 export type CsvPlanResult = { readonly ok: true; readonly plan: CsvPlan } | { readonly ok: false; readonly reason: CsvFailure; readonly limit?: number }
@@ -82,7 +84,7 @@ export function readCsv(fileName: string, bytes: Uint8Array): CsvRead {
   return { ok: true, header: records[0] ?? [], rows, width }
 }
 
-export function planCsv(fileName: string, bytes: Uint8Array): CsvPlanResult {
+export function planCsv(fileName: string, bytes: Uint8Array, zone?: string): CsvPlanResult {
   const read = readCsv(fileName, bytes)
   if (!read.ok) return read
   const { header, rows, width } = read
@@ -104,11 +106,11 @@ export function planCsv(fileName: string, bytes: Uint8Array): CsvPlanResult {
   const columns = columnNames(header, width, MAX_PROPERTY_NAME_LENGTH).map(
     (column, i): CsvColumn => ({ ...column, type: i === 0 ? 'title' : detectColumnType(rows.map((r) => r[i] ?? '')) }),
   )
-  return { ok: true, plan: { columns, rows, cells } }
+  return { ok: true, plan: { columns, rows, cells, ...(zone === undefined ? {} : { zone }) } }
 }
 
 /** 칸 하나의 값 — 비면 칸이 없다(체크 안 함도 칸을 두지 않는다 — 빈 값이 곧 false). */
-export function cellValue(type: CsvColumn['type'], raw: string): CellValue | null {
+export function cellValue(type: CsvColumn['type'], raw: string, zone?: string): CellValue | null {
   const text = raw.trim()
   if (text === '') return null
   switch (type) {
@@ -121,7 +123,7 @@ export function cellValue(type: CsvColumn['type'], raw: string): CellValue | nul
     case 'checkbox':
       return csvCheckbox(text) === true ? { type: 'checkbox', checkbox: true } : null
     case 'date':
-      return { type: 'date', date: csvDate(text)! }
+      return { type: 'date', date: csvDate(text, zone)! }
     case 'url':
       return { type: 'url', url: text }
     case 'email':
@@ -162,7 +164,7 @@ export async function writeCsvDatabase(
       ...(id === undefined ? {} : { id }),
       title: title?.type === 'title' ? title.title : [],
       cells: plan.columns.flatMap((column, c) => {
-        const value = cellValue(column.type, row[c] ?? '')
+        const value = cellValue(column.type, row[c] ?? '', plan.zone)
         return value === null ? [] : [{ propertyId: propertyIds[c]!, value }]
       }),
     }

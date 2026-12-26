@@ -92,7 +92,17 @@ test('③ 유형 알아보기 표 — 모두 맞을 때만 · 빈 값은 무시 
     [['2026-01-02T25:00'], 'rich_text'],
     [['0000-01-01'], 'rich_text'],
     [['2026-01-05 → 2026-01-02'], 'rich_text'],
-    [['2026/01/02'], 'rich_text'],
+    // DE-2 — 해가 적힌 꼴은 날짜다. 해가 없는 것 · 버전 번호 · 전화번호 · 해만 있는 값 · 차례가 애매한 것은 글이다
+    [['2026/01/02', '2026. 1. 3.', 'October 15, 2026 3:00 PM', '2026년 10월 15일'], 'date'],
+    // `2026.1` 은 전부터 수다 — 날짜가 되지 않는다
+    [['2026.1', '2026.2'], 'number'],
+    [['2026.1', '2026.1.2'], 'rich_text'],
+    [['2026'], 'number'],
+    [['010-1234-5678'], 'rich_text'],
+    [['2026/01/02', '10/15'], 'rich_text'],
+    [['2026-01-02', '내일'], 'rich_text'],
+    [['03/04/2026'], 'rich_text'],
+    [['October 2026'], 'rich_text'],
     [['https://a.example/x?q=1', 'http://b.kr'], 'url'],
     [['https://a.example', 'www.a.example'], 'rich_text'],
     [['a@b.co', 'x.y+z@sub.example.kr'], 'email'],
@@ -103,7 +113,8 @@ test('③ 유형 알아보기 표 — 모두 맞을 때만 · 빈 값은 무시 
   for (const [values, expected] of cases) assert.equal(detectColumnType(values), expected, JSON.stringify(values))
   assert.equal(csvNumber('1,234'), 1234)
   assert.equal(csvCheckbox('아니오'), false)
-  assert.deepEqual(csvDate('2026-01-02 09:30'), { start: '2026-01-02T09:30' })
+  assert.deepEqual(csvDate('2026-01-02 09:30'), { start: '2026-01-02T09:30:00+00:00', time_zone: 'UTC' })
+  assert.deepEqual(csvDate('2026-01-02 09:30', 'Asia/Seoul'), { start: '2026-01-02T09:30:00+09:00', time_zone: 'Asia/Seoul' })
 })
 
 test('④ 머리 이름 — 비면 열 N · 겹치면 (2) · 머리에 없는 열 · 긴 이름은 줄이고 온전한 글을 남긴다', () => {

@@ -18,6 +18,7 @@ import { isUuid } from '../ids.ts'
 import { canListMembers } from '../workspace/list.ts'
 import { readCell, sameValue } from './cell-format.ts'
 import { missingOptionNames, readPastedText, type PasteLookup } from './cell-paste-read.ts'
+import type { DateTextContext } from './date-from-text.ts'
 import { fileIssuesIn } from './file-cells.ts'
 import { MAX_PASTE_CELLS, MAX_PASTE_NEW_OPTIONS, MAX_PASTE_ROWS } from './limits.ts'
 import { optionIssuesIn, readOptionsOf, withoutMissingOptions } from './options.ts'
@@ -47,7 +48,11 @@ export type PasteInput = {
   readonly creates: readonly { readonly cells: readonly PasteCell[] }[]
   /** 새 행을 만드는 뷰의 필터(`새로 만들기` 와 같은 채움) — 새 행이 없으면 없어도 된다. */
   readonly viewFilter?: FilterNode | null
+  /** 글을 날짜로 읽는 문맥(DE-2) — 그 사람의 시간대 · 오늘 · 주의 시작. 라우트가 서버에서 정한다(본문이 아니다). 없으면 해가 적힌 날짜 · UTC. */
+  readonly dates?: PasteDates
 }
+
+export type PasteDates = Omit<DateTextContext, 'words'>
 
 /** 되돌리기의 재료 — 칸마다 붙이기 전 값과 붙인 값. relation 은 `{ type: 'relation', relation: [{ id }] }`. */
 export type CellChange = { readonly propertyId: string; readonly before: unknown; readonly after: unknown }
@@ -168,7 +173,9 @@ async function reader(
   dataSourceId: string,
   properties: ReadonlyMap<string, Meta>,
   cells: readonly PasteCell[],
+  dates: PasteDates | undefined,
 ): Promise<{ read: Reader; made: { propertyId: string; option: SelectOption }[] }> {
+  const date = dates === undefined ? {} : { date: { ...dates, words: true } }
   const typeOf = (id: string): string | undefined => properties.get(id)?.type
   const optionProps = [...new Set(cells.filter((c) => c.text !== undefined && ['select', 'status', 'multi_select'].includes(typeOf(c.propertyId) ?? '')).map((c) => c.propertyId))]
   const options = await readOptionsOf(tx, optionProps)
@@ -208,7 +215,7 @@ async function reader(
     }
     const type = meta.type as MvpPropertyType
     if (cell.text !== undefined) {
-      const parsed = readPastedText(cell.text, type, { optionId: optionIdOfName(cell.propertyId), personId })
+      const parsed = readPastedText(cell.text, type, { optionId: optionIdOfName(cell.propertyId), personId }, date)
       if (parsed.kind === 'unreadable') return { kind: 'unreadable' }
       return parsed.kind === 'clear' ? { kind: 'cell', value: emptyValue(type), clear: true } : { kind: 'cell', value: parsed.value, clear: false }
     }
@@ -286,7 +293,7 @@ export async function pasteCells(ctx: SessionContext, dataSourceId: string, inpu
     // id 순으로 쓴다 — 잠금은 이미 잡았고, 순서가 같으면 다른 표의 잠금(옵션 · 고유 ID)도 같은 차례다
     writes.sort((a, b) => (a.rowId < b.rowId ? -1 : 1))
 
-    const { read, made } = await reader(tx, ctx, gate.dataSourceId, gate.properties, [...writes.flatMap((r) => r.cells), ...input.creates.flatMap((r) => r.cells)])
+    const { read, made } = await reader(tx, ctx, gate.dataSourceId, gate.properties, [...writes.flatMap((r) => r.cells), ...input.creates.flatMap((r) => r.cells)], input.dates)
     const stored = await storedCells(tx, writes.map((r) => r.rowId), [...new Set(all.map((c) => c.propertyId))])
 
     const changes: RowChange[] = []

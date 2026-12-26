@@ -13,7 +13,42 @@ import type { WeekDay } from '../settings/week-start.ts'
 /** 한쪽 — 날(`YYYY-MM-DD`)과 시각(`HH:mm`). `day` 가 null 이면 시각만 친 것이다. */
 export type DatePoint = { readonly day: string | null; readonly time: string | null }
 export type ReadDate = { readonly start: DatePoint; readonly end: DatePoint | null }
-export type ReadContext = { readonly today: string; readonly weekStart: WeekDay }
+/** `absoluteOnly` — 해가 적힌 날만 읽는다(말 · 요일 · 상대 표기 · `10/15` · `15일` 은 null · DE-2). */
+export type ReadContext = { readonly today: string; readonly weekStart: WeekDay; readonly absoluteOnly?: boolean }
+
+const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+
+/** `october` · `oct` · `sept` → 1~12. */
+function monthOf(word: string): number | null {
+  const at = MONTH_NAMES.findIndex((name) => name === word || name.slice(0, 3) === word || (word === 'sept' && name === 'september'))
+  return at < 0 ? null : at + 1
+}
+
+/** 해가 적힌 날 — 꼴이 아니면 undefined · 꼴인데 없는 날이면 null. */
+function absoluteDay(text: string): string | null | undefined {
+  const day = (y: string, m: number, d: string): string | null => numericDay(`${y}-${m}-${Number(d)}`, `${y}-01-01`)
+
+  // `2026. 10. 15.` — 표의 짧은 형식은 점으로 끝난다
+  const ymd = /^(\d{4})\s*(?:[./-]|년)\s*(\d{1,2})\s*(?:[./-]|월)\s*(\d{1,2})\s*[일.]?$/.exec(text)
+  if (ymd !== null) return day(ymd[1]!, Number(ymd[2]), ymd[3]!)
+
+  const monthFirst = /^([a-z]+)\.? (\d{1,2}),? (\d{4})$/.exec(text)
+  const dayFirst = /^(\d{1,2}) ([a-z]+)\.?,? (\d{4})$/.exec(text)
+  if (monthFirst !== null || dayFirst !== null) {
+    const month = monthOf(monthFirst?.[1] ?? dayFirst![2]!)
+    return month === null ? null : day(monthFirst?.[3] ?? dayFirst![3]!, month, monthFirst?.[2] ?? dayFirst![1]!)
+  }
+
+  // `10/15/2026` · `15/10/2026` — 월 · 일의 차례가 갈리는 것만(`03/04/2026` 은 어림하지 않는다)
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text)
+  if (slash !== null) {
+    const a = Number(slash[1])
+    const b = Number(slash[2])
+    if (a !== b && a <= 12 && b <= 12) return null
+    return a > 12 ? day(slash[3]!, b, slash[1]!) : day(slash[3]!, a, slash[2]!)
+  }
+  return undefined
+}
 
 const WORDS: Readonly<Record<string, number>> = { 오늘: 0, 내일: 1, 모레: 2, 어제: -1, 그저께: -2, today: 0, tomorrow: 1, yesterday: -1 }
 const KOREAN_WEEKDAYS = '일월화수목금토'
@@ -46,7 +81,10 @@ function shifted(today: string, amount: number, unit: 'day' | 'week' | 'month'):
 }
 
 /** 날만 적은 글(소문자 · 앞뒤 공백 없음) → `YYYY-MM-DD` · null. */
-function readDay(text: string, { today, weekStart }: ReadContext): string | null {
+function readDay(text: string, { today, weekStart, absoluteOnly }: ReadContext): string | null {
+  const absolute = absoluteDay(text)
+  if (absolute !== undefined) return absolute
+  if (absoluteOnly === true) return null
   if (Object.hasOwn(WORDS, text)) return addDays(today, WORDS[text]!)
 
   const korean = /^(\d+)\s*(일|주|달|개월)\s*(뒤|후|전)$/.exec(text)
@@ -75,8 +113,6 @@ function readDay(text: string, { today, weekStart }: ReadContext): string | null
     return addDays(first, (want - weekdayOf(first) + 7) % 7)
   }
 
-  const ymd = /^(\d{4})\s*(?:[./-]|년)\s*(\d{1,2})\s*(?:[./-]|월)\s*(\d{1,2})\s*일?$/.exec(text)
-  if (ymd !== null) return numericDay(`${ymd[1]}-${ymd[2]}-${ymd[3]}`, today)
   if (/^(?:\d{1,2}\s*(?:[/.-]|월)\s*\d{1,2}\s*일?|\d{1,2}\s*일)$/.test(text)) return numericDay(text.replace(/\s+/g, ''), today)
   return null
 }

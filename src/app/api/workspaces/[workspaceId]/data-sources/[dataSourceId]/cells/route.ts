@@ -17,6 +17,9 @@ import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { failureResponse, rowJson } from '@/lib/database/http'
 import { pasteCells, undoPasteCells, type CreatedRowMark, type PasteCell, type PasteFailure, type PasteRowInput, type RowChange } from '@/lib/database/cell-paste'
 import { getView } from '@/lib/database/view'
+import { todayIn } from '@/lib/database/date-group'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
+import { viewerWeekStart } from '@/lib/settings/viewer-locale'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/cells'>
 
@@ -83,7 +86,11 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     viewFilter = view.value.effectiveFilter
   }
 
-  const result = await pasteCells(session.ctx, dataSourceId, { rows, creates, viewFilter })
+  // 날짜 글은 그 사람의 시간대 · 오늘 · 주의 시작으로 읽는다(DE-2) — 본문이 아니라 서버가 정한다
+  const timeZone = await readViewerTimeZone(session.ctx)
+  const dates = { zone: timeZone, today: todayIn(timeZone), weekStart: await viewerWeekStart(session.ctx, null, 'sunday') }
+
+  const result = await pasteCells(session.ctx, dataSourceId, { rows, creates, viewFilter, dates })
   if (!result.ok) return failureResponse(status(result.reason), result)
   return Response.json({ ...result, rows: result.rows.map((row) => rowJson(row)) })
 }

@@ -191,7 +191,8 @@ async function placing<T extends { readonly ok: boolean }>(run: () => Promise<T>
 export async function importFiles(
   ctx: SessionContext,
   files: readonly ImportFile[],
-  target: { readonly parentPageId?: string | null } = {},
+  /** `timeZone` — CSV 의 오프셋 없는 시각이 속하는 시간대(DE-2 · 없으면 UTC). */
+  target: { readonly parentPageId?: string | null; readonly timeZone?: string } = {},
 ): Promise<ImportResult> {
   const parentId = target.parentPageId ?? null
   if (parentId !== null && !isUuid(parentId)) return fail('not_found')
@@ -213,7 +214,7 @@ export async function importFiles(
       for (const file of files) {
         if (limit !== null && file.bytes.byteLength > limit) return fail('too_large', { file: file.name, limit })
         if (importKindOf(file.name) === 'csv') {
-          const planned = planCsv(file.name, file.bytes)
+          const planned = planCsv(file.name, file.bytes, target.timeZone)
           if (!planned.ok) return fail(planned.reason, { file: file.name, ...(planned.limit === undefined ? {} : { limit: planned.limit }) })
           // 행 · 칸의 상한은 한 요청의 합에도 건다 — 파일 스물이 한 트랜잭션이다
           csvRows += planned.plan.rows.length
@@ -290,14 +291,14 @@ const refBlock = ({ id, type }: { id: string; type: 'page' | 'database' }): Edit
 export async function importZip(
   ctx: SessionContext,
   zip: ImportFile,
-  target: { readonly parentPageId?: string | null } = {},
+  target: { readonly parentPageId?: string | null; readonly timeZone?: string } = {},
 ): Promise<ImportResult> {
   const parentId = target.parentPageId ?? null
   if (parentId !== null && !isUuid(parentId)) return fail('not_found')
 
   const stored: string[] = []
   try {
-    const result = await withCommandTransaction((tx) => placing(() => importZipIn(tx, ctx, zip, parentId, stored)))
+    const result = await withCommandTransaction((tx) => placing(() => importZipIn(tx, ctx, zip, parentId, stored, target.timeZone)))
     if (!result.ok) await discardStoredObjects(stored)
     return result
   } catch (e) {
@@ -306,7 +307,14 @@ export async function importZip(
   }
 }
 
-async function importZipIn(tx: Tx, ctx: SessionContext, zip: ImportFile, parentId: string | null, stored: string[]): Promise<ImportResult> {
+async function importZipIn(
+  tx: Tx,
+  ctx: SessionContext,
+  zip: ImportFile,
+  parentId: string | null,
+  stored: string[],
+  timeZone: string | undefined,
+): Promise<ImportResult> {
   const limit = await entitlement(ctx.workspaceId, 'import.max_bytes', tx)
   if (limit !== null && zip.bytes.byteLength > limit) return fail('too_large', { file: zip.name, limit })
   const read = readZip(zip.bytes, {
@@ -325,7 +333,7 @@ async function importZipIn(tx: Tx, ctx: SessionContext, zip: ImportFile, parentI
   const unreadable: { path: string; reason: ImportSkip['reason'] & ImportFailure; limit?: number }[] = []
   for (const entry of entries) {
     if (importKindOf(entry.path) !== 'csv') continue
-    const planned = planCsv(entry.path, entry.bytes)
+    const planned = planCsv(entry.path, entry.bytes, timeZone)
     if (planned.ok) {
       csvPlans.set(entry, planned.plan)
       continue

@@ -38,6 +38,8 @@ import { useDatabaseSearch } from './use-database-search'
 const NotifyEditor = dynamic(() => import('./notify-editor'))
 /** 웹훅의 편집 칸도 같은 까닭으로 지연 로드한다(AN-2 — 알림 보내기 조각이 번들 예산을 넘기지 않게 · 웹훅은 드물게 고친다). */
 const Webhook = dynamic(() => import('./webhook-editor'))
+/** 날짜 값 — 날짜 고르개(DE-2). 날짜 칸을 그릴 때만 받는다. */
+const DateValueField = dynamic(() => import('./date-value-field'))
 
 /** 동적 값의 출처(⑯ — 서버 `DynamicSource` 와 같은 모양). */
 type Source = { readonly kind: 'now' } | { readonly kind: 'row_property'; readonly propertyId: string } | { readonly kind: 'actor' } | { readonly kind: 'formula'; readonly expression: string }
@@ -764,15 +766,8 @@ function ValueInput({ p, field, value, onChange }: { p: string; field: Field; va
       )
     }
     case 'date':
-      return (
-        <input
-          type="date"
-          aria-label={label}
-          data-testid={testId}
-          value={value.date?.start.slice(0, 10) ?? ''}
-          onChange={(e) => onChange({ type: 'date', date: e.target.value === '' ? null : { start: e.target.value } })}
-          className={box}
-        />
-      )
+      // 끝 · 시각까지 고른다(DE-2) — 있던 값은 열어 보는 것만으로 달라지지 않는다
+      return <DateValueField value={value.date} label={field.name} testId={testId} onChange={(date) => onChange({ type: 'date', date })} className="min-w-0 flex-1" />
+
   }
 }
