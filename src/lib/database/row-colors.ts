@@ -1,18 +1,16 @@
 /**
  * 조건부 색의 판정 — 서버에서, 필터와 같은 코드로 (RC-1 · F-03-16 · 정본 §3.6 [보강 RC-1])
  *
- * 규칙마다 `compileFilter` 의 술어를 만들어 **한 질의**로 묻는다. 권한 · 살아 있음 · 템플릿 아님은 행 질의(`queryRows`)의 것을 그대로 꺼내
- * 쓰므로 볼 수 없는 행은 답에 없다. "나" · 오늘 · 주의 시작 요일은 필터와 같은 맥락이다.
- *
- * ⚠ 필터는 지워진 속성 · 모르는 연산자를 "거르지 않는다"(술어 null)로 읽지만 여기서는 **"맞지 않는다"** 다 — 뒤집히면 표 전체가 칠해진다.
- * 지금 속성 타입과 어긋난 옛 규칙(선택지 id 를 숫자로 …)은 묻기 전에 뺀다 — 질의가 던지지 않게.
+ * 규칙마다 `compileFilter` 의 술어를 만들어 **한 질의**로 묻는다(`row-color-match.ts`). 권한 · 살아 있음 · 템플릿 아님은 행 질의(`queryRows`)의 것을 그대로 꺼내
+ * 쓰므로 볼 수 없는 행은 답에 없다. "나" · 오늘 · 주의 시작 요일은 필터와 같은 맥락이다. 칠하는 뷰 · 규칙은 `paintedRowColorRules` 가 정한다(RC-2).
  */
 
 import { refreshDerivedValues } from './derived-values.ts'
-import { compileFilter, validateFilter, type FilterNode, type PropertyTypes } from './filter.ts'
+import type { FilterNode } from './filter.ts'
 import { compileRowsQuery, readPropertyTypes } from './query.ts'
 import { todayOrUtc } from './relative-date.ts'
-import { MAX_ROW_COLOR_IDS, pickRowColor, type RowColorCell, type RowColorRule, type RowColors } from './row-color-rules.ts'
+import { rowColorColumns, rowColorFrom, usableRules } from './row-color-match.ts'
+import { MAX_ROW_COLOR_IDS, paintedRowColorRules, type RowColorCell, type RowColors } from './row-color-rules.ts'
 import { getView, type ViewDetail, type ViewFailure } from './view.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import { weekStartForFilter } from '../settings/locale-read.ts'
@@ -35,11 +33,11 @@ export async function readRowColors(
 /** 이미 읽은 뷰로 — 화면의 첫 렌더가 쓴다. */
 export async function computeRowColors(
   ctx: SessionContext,
-  view: Pick<ViewDetail, 'dataSourceId' | 'rowColors'>,
+  view: Pick<ViewDetail, 'dataSourceId' | 'type' | 'rowColors'>,
   rowIds: readonly string[],
   options: RowColorOptions = {},
 ): Promise<RowColors> {
-  const rules = view.rowColors
+  const rules = paintedRowColorRules(view.type, view.rowColors)
   const ids = [...new Set(rowIds)]
   if (rules.length === 0 || ids.length === 0) return {}
   const { dataSourceId } = view
@@ -60,7 +58,7 @@ export async function computeRowColors(
       if (compiled === null) return {}
       const { params, where } = compiled
       const context = { me: ctx.userId, today: todayOrUtc(options.today), weekStart, currentPage: null }
-      const columns = usable.map((rule, i) => `(${compileFilter(rule.condition, types, params, context) ?? 'FALSE'}) IS TRUE AS r${i}`)
+      const columns = rowColorColumns(usable, types, params, context)
       const rows = await tx.query<{ id: string } & Record<string, unknown>>(
         `SELECT p.id, ${columns.join(', ')}
            FROM page p
@@ -69,15 +67,10 @@ export async function computeRowColors(
         [dataSourceId, ...params.values],
       )
       for (const row of rows) {
-        const color = pickRowColor(usable, (i) => row[`r${i}`] === true)
+        const color = rowColorFrom(usable, row)
         if (color !== null) out[row.id] = color
       }
     }
     return out
   })
-}
-
-/** 지금 속성 타입에 맞는 규칙만 — 지워진 속성 · 타입이 바뀌어 어긋난 것은 남겨 두고 묻지 않는다. */
-export function usableRules(rules: readonly RowColorRule[], types: PropertyTypes): RowColorRule[] {
-  return rules.filter((rule) => validateFilter(rule.condition, types).length === 0)
 }

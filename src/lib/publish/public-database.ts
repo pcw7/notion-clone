@@ -52,6 +52,8 @@ import { readShowAs, type ShowAs } from '../database/gauge.ts'
 import { isNumberFormat, type NumberFormat } from '../database/number-format.ts'
 import { dateLookOf, hasDateLook, isDateFormat, type DateFormat, type TimeFormat } from '../database/date-format.ts'
 import { sharedViewSql } from '../database/view-owner.ts'
+import { rowColorColumns, rowColorFrom, usableRules } from '../database/row-color-match.ts'
+import { paintedRowColorRules, readRowColorRules, type RowColorCell } from '../database/row-color-rules.ts'
 import type { PublicTarget } from './public-access.ts'
 import { boardKeyOf, bucketHeadsOf, isBoardGroupType, isBucketGroupType, type BoardSpec } from './public-board.ts'
 import { publicFilesValue } from './public-files.ts'
@@ -126,6 +128,11 @@ export type PublicRow = {
   readonly barColor: string
   /** 갤러리 카드의 미리보기 그림(PV-5) — 갤러리가 아니거나 뷰가 "없음"이거나 그림이 없으면 null. */
   readonly preview: PublicPreview | null
+  /**
+   * 조건부 색(RC-2) — 서버가 판정한 **색 이름만**(규칙 · 조건의 값은 싣지 않는다). 칸 색은 표에서만 · 보이는 열의 것만. 맞는 규칙이 없거나
+   * 칠하지 않는 뷰면 null.
+   */
+  readonly color: RowColorCell | null
 }
 
 /** 공개 화면이 그리는 모양 — 첫 뷰의 레이아웃 중 그릴 수 있는 것. 나머지(폼 · 못 그리는 보드 · 차트 · 날짜 속성 없는 캘린더)는 표. */
@@ -309,6 +316,10 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
   const dated = await readDatedWindow(tx, view, types, win)
   const cap = dated === null ? PUBLIC_TABLE_MAX_ROWS : PUBLIC_WINDOW_MAX_ROWS
   const limit = params.bind(cap + 1)
+  // 조건부 색(RC-2) — 행 질의에 "맞는가" 열을 붙여 한 번에 판정한다(앱과 같은 컴파일러). 보는 사람이 없다 — "나" · 오늘은 위의 필터와 같은 기준.
+  // 화면에서 숨긴 속성의 규칙도 칠한다(색은 뷰의 모양이다)
+  const colorRules = usableRules(paintedRowColorRules(view.type, readRowColorRules(view.configuration)), types)
+  const colorSql = rowColorColumns(colorRules, types, params, noViewer()).map((column) => `, ${column}`).join('')
   // 보드(PV-1) — 그룹 기준을 먼저 읽는다. 날짜 · 숫자 · 글로 묶으면(PV-6) 행의 열 키를 질의가 앱과 같은 식으로 낸다(그 속성의 셀 `gv`)
   const board = view.type === 'board' ? await readBoard(tx, view.data_source_id, view.group_by, view.id) : null
   let groupJoin = ''
@@ -340,8 +351,9 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
     created_at: Date
     last_edited_at: Date
     group_key: string | null
+    [match: `r${number}`]: boolean
   }>(
-    `SELECT b.id, b.properties, b.format, p.properties_cache, p.unique_seq, b.created_at, b.last_edited_at, ${keySql} AS group_key
+    `SELECT b.id, b.properties, b.format, p.properties_cache, p.unique_seq, b.created_at, b.last_edited_at, ${keySql} AS group_key${colorSql}
        FROM page p
        JOIN block b ON b.id = p.id
        ${joinSql}
@@ -391,9 +403,19 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
       span,
       barColor: colorOf(row.properties_cache),
       preview: previews.get(row.id) ?? null,
+      color: visibleColorOf(rowColorFrom(colorRules, row), columns),
     })),
     truncated: rows.length > cap,
   }
+}
+
+/** 칸 색은 보이는 열의 것만 남긴다 — 숨긴 속성의 id 를 화면에 싣지 않는다. 남는 색이 없으면 null. */
+function visibleColorOf(color: RowColorCell | null, columns: readonly PublicColumn[]): RowColorCell | null {
+  if (color?.cells === undefined) return color
+  const cells = Object.fromEntries(Object.entries(color.cells).filter(([id]) => columns.some((c) => c.id === id)))
+  const shown = Object.keys(cells).length > 0
+  if (color.row === undefined && !shown) return null
+  return { ...(color.row === undefined ? {} : { row: color.row }), ...(shown ? { cells } : {}) }
 }
 
 /**

@@ -46,7 +46,7 @@ test('칠하는 색은 블록 배경 9색과 같다', () => {
 })
 
 test('색 위의 흐린 글 · 본문 글은 4.5:1 이상', () => {
-  const muted = /tr\[data-row-color\], td\[data-cell-color\] \{\s*--color-neutral-400: (#[0-9a-f]{6});\s*--color-neutral-500: (#[0-9a-f]{6});\s*@variant dark \{\s*--color-neutral-400: (#[0-9a-f]{6});\s*--color-neutral-500: (#[0-9a-f]{6});/.exec(
+  const muted = /\[data-row-color\], td\[data-cell-color\] \{\s*--color-neutral-400: (#[0-9a-f]{6});\s*--color-neutral-500: (#[0-9a-f]{6});\s*@variant dark \{\s*--color-neutral-400: (#[0-9a-f]{6});\s*--color-neutral-500: (#[0-9a-f]{6});/.exec(
     globals,
   )
   assert.ok(muted)
@@ -54,6 +54,21 @@ test('색 위의 흐린 글 · 본문 글은 4.5:1 이상', () => {
   for (const color of ROW_COLOR_VALUES) {
     const { light, dark } = paint(color)
     for (const [text, bg] of [[l4, light], [l5, light], [d4, dark], [d5, dark], ['#373530', light], ['#f0efed', dark]]) {
+      assert.ok(contrast(text, bg) >= 4.5, `${color} ${text} on ${bg}: ${contrast(text, bg).toFixed(2)}`)
+    }
+  }
+})
+
+test('카드 · 막대의 배지 글(neutral 600 · 어두운 화면 300)도 9색 위에서 4.5:1 이상 (RC-2)', () => {
+  // 덮어쓰지 않는 값 — 팔레트의 것(맨 앞 선언이 기본 테마)
+  const palette = (step: number) => {
+    const found = new RegExp(`--color-neutral-${step}: (#[0-9a-f]{6});`).exec(globals)
+    assert.ok(found, `neutral-${step}`)
+    return found[1]
+  }
+  for (const color of ROW_COLOR_VALUES) {
+    const { light, dark } = paint(color)
+    for (const [text, bg] of [[palette(600), light], [palette(300), dark]]) {
       assert.ok(contrast(text, bg) >= 4.5, `${color} ${text} on ${bg}: ${contrast(text, bg).toFixed(2)}`)
     }
   }

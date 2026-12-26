@@ -22,6 +22,7 @@ import type { ViewToolbar } from '@/app/w/[workspaceId]/db/[databaseId]/view-too
 import { frozenEdge } from './frozen-columns.ts'
 import { rowJson } from './http.ts'
 import { listColumns } from './list-layout.ts'
+import { paintsRowColors } from './row-color-rules.ts'
 import type { ViewDetail } from './view.ts'
 import { isCardView, nestsSubItems } from './view-columns.ts'
 import type { ViewScreen } from './view-screen.ts'
@@ -161,7 +162,7 @@ type CardMaterial = Pick<
   | 'covers'
 > & { readonly manualOrder: boolean }
 
-export type InlineBoardProps = CardMaterial & Pick<BoardProps, 'property' | 'groupBy' | 'groups' | 'calculation' | 'sub' | 'bulkColumns'>
+export type InlineBoardProps = CardMaterial & Pick<BoardProps, 'property' | 'groupBy' | 'groups' | 'calculation' | 'sub' | 'bulkColumns' | 'rowColors'>
 export type InlineGalleryProps = CardMaterial & Pick<GalleryProps, 'rows' | 'hasMore' | 'nextCursor'>
 /** 갤러리의 그룹 — 표의 덩이와 같은 부품(`<GroupedRows>`)이고 덩이가 함께 쓰는 재료가 `gallery` 다. */
 export type InlineGroupedGalleryProps = Pick<GroupedProps, 'property' | 'groups' | 'calculation'> & { readonly gallery: CardMaterial }
@@ -195,7 +196,7 @@ const cardMaterial = (workspaceId: string, view: CardView, screen: CardScreen, m
 export function boardJson(
   workspaceId: string,
   view: CardView,
-  screen: CardScreen & Pick<ViewScreen, 'board' | 'groupBy' | 'groupProperty' | 'groups' | 'groupCalculation' | 'subProperty' | 'lanes' | 'columns'>,
+  screen: CardScreen & Pick<ViewScreen, 'board' | 'groupBy' | 'groupProperty' | 'groups' | 'groupCalculation' | 'subProperty' | 'lanes' | 'columns' | 'rowColors'>,
 ): InlineBoardProps | null {
   if (screen.groupBy === null || screen.groupProperty === null || screen.board?.ok !== true) return null
   // 고른 카드의 "속성 바꾸기" 에는 묶는 속성이 늘 오른다(MR-2 — 다른 열 · 가로줄로 한 번에 옮기는 길) — 숨긴 것만 더한다
@@ -204,6 +205,8 @@ export function boardJson(
   return {
     ...(hiddenAxes.length === 0 ? {} : { bulkColumns: [...screen.visibleColumns, ...hiddenAxes] }),
     ...cardMaterial(workspaceId, view, screen, screen.board.value.manualOrder),
+    // 조건부 색(RC-2) — 규칙이 없으면 열쇠째 없다
+    ...(screen.rowColors === undefined ? {} : { rowColors: screen.rowColors }),
     property: screen.groupProperty,
     groupBy: screen.groupBy,
     groups: screen.groups,
@@ -278,7 +281,7 @@ export type InlineCalendarProps = Required<
     | 'access'
   >
 > &
-  Pick<CalendarProps, 'datePropertyName'>
+  Pick<CalendarProps, 'datePropertyName' | 'rowColors'>
 
 export function calendarJson(
   workspaceId: string,
@@ -296,6 +299,7 @@ export function calendarJson(
     | 'rollupValues'
     | 'formulaPlan'
     | 'contentAccess'
+    | 'rowColors'
   >,
 ): InlineCalendarProps | null {
   if (screen.calendarPage?.ok !== true) return null
@@ -324,6 +328,7 @@ export function calendarJson(
     undated,
     truncated,
     access: screen.contentAccess,
+    ...(screen.rowColors === undefined ? {} : { rowColors: screen.rowColors }),
   }
 }
 
@@ -359,7 +364,8 @@ export type InlineTimelineProps = Required<
     | 'formulaPlan'
     | 'access'
   >
->
+> &
+  Pick<TimelineProps, 'rowColors'>
 
 export function timelineJson(
   workspaceId: string,
@@ -378,6 +384,7 @@ export function timelineJson(
     | 'access'
     | 'viewAccess'
     | 'contentAccess'
+    | 'rowColors'
   >,
 ): InlineTimelineProps | null {
   if (screen.timelinePage?.ok !== true || screen.timelineWindow === null) return null
@@ -415,6 +422,7 @@ export function timelineJson(
     rollupValues: screen.rollupValues,
     formulaPlan: screen.formulaPlan,
     access: screen.contentAccess,
+    ...(screen.rowColors === undefined ? {} : { rowColors: screen.rowColors }),
   }
 }
 
@@ -531,8 +539,8 @@ export function toolbarJson(
     rowTitles: screen.filterRowTitles,
     // 행을 여는 방식(8n-2) — 행을 그리는 뷰에만(폼은 도구막대가 없다)
     openPagesIn: view.openPagesIn,
-    // 조건부 색(RC-1) — 표 · 목록에만. 칸 하나를 고르는 것은 표에서만
-    ...(view.type === 'table' || view.type === 'list' ? { rowColors: { rules: view.rowColors, table: view.type === 'table' } } : {}),
+    // 조건부 색(RC-1 · RC-2) — 칠하는 뷰에만. 칸 하나를 고르는 것은 표에서만
+    ...(paintsRowColors(view.type) ? { rowColors: { rules: view.rowColors, table: view.type === 'table' } } : {}),
     // 하위 항목의 표시 범위 · 방식(P-2 · P-3) — 하위 항목을 펴는 표 · 목록에만(그룹이 걸린 표는 부모만 평평하게라 없다). 카드 뷰(K-1)는 표시 방식만
     // (카드 속성 · 평평한 목록 — 범위 고르개는 없다)
     ...(nestsSubItems(view.type) && !screen.isGroupedRows

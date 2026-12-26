@@ -106,6 +106,8 @@ import { useRelationLabels } from './use-relation-labels'
 import { usePeopleNames } from './use-people-names'
 import { useRollupValues } from './use-rollup-values'
 import { useRowReminders } from './use-row-reminders'
+import { useRowColors, type ServerRowColors } from './use-row-colors'
+import type { RowColor } from '@/lib/database/row-color-rules'
 import type { DateReminderJson } from '@/lib/database/reminder'
 import { EMPTY_ROLLUP_PAGE, type RollupPage } from '@/lib/database/rollup-functions'
 import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
@@ -281,6 +283,8 @@ export function DatabaseBoard(props: {
   layout?: GalleryLayout
   /** 첫 화면 카드의 미리보기(행 id → 그림 · 배경). `layout.cover` 가 'none' 이면 비었다. */
   covers?: CardCovers
+  /** 조건부 색(RC-2) — 첫 화면의 색과 규칙의 열쇠. 규칙이 없으면 없다. */
+  rowColors?: ServerRowColors
   /** 고른 카드의 "속성 바꾸기" 에 오르는 열(MR-2) — 보이는 열에 묶는 속성(숨겼어도)을 더한 것. 없으면 `columns`. */
   bulkColumns?: ViewColumn[]
   /** 가로줄의 자리 · 접힘(MR-2) — 접힌 가로줄의 카드는 고르지 않는다. */
@@ -386,6 +390,8 @@ export function DatabaseBoard(props: {
   const badgeColumns = columns.filter((c) => c.type !== 'title' && c.propertyId !== property.id && c.propertyId !== props.lane?.propertyId)
   // 카드의 날짜 종(10n-76) — 서버가 다시 그릴 때마다(`renderedAt`) 다시 읽는다(남이 건 리마인더는 행의 판을 바꾸지 않는다)
   const [reminders] = useRowReminders(workspaceId, dataSourceId, groups.flatMap((g) => g.rows), badgeColumns.some((c) => c.type === 'date'), props.renderedAt)
+  // 조건부 색(RC-2) — 첫 색은 서버가 · 그 뒤는 버전이 바뀐 카드만 묻는다(`use-row-colors.ts`). 읽기만 하므로 카드 자리에 손대지 않는다
+  const rowColors = useRowColors(workspaceId, viewId, props.rowColors, groups.flatMap((g) => g.rows))
   // 상대 형식의 날짜 머리(DF-2)는 보는 사람의 오늘로 — 끌기의 안내 글도 같은 이름이다
   const labelToday = useViewerTodayValue(property.dateFormat === 'relative')
   const labelOf = (group: BoardGroupJson) => groupLabel(property.type, property.name, group, { ...property, labelToday })
@@ -1315,6 +1321,7 @@ export function DatabaseBoard(props: {
                     reminders={reminders[row.id]}
                     dragging={draggingId === row.id}
                     flashed={cardFlash.flashed.get(row.id)}
+                    color={rowColors[row.id]?.row}
                     dropBefore={isTarget && drop.beforeRowId === row.id}
                     coverBox={
                       showCover
@@ -1462,6 +1469,7 @@ function BoardCard({
   reminders,
   dragging,
   flashed,
+  color,
   dropBefore,
   coverBox,
   editing,
@@ -1500,6 +1508,8 @@ function BoardCard({
   dragging: boolean
   /** 남이 바꾼 카드의 칠한 차례(RT-5 ㉖) — 없으면 칠하지 않았다. */
   flashed: number | undefined
+  /** 조건부 색(RC-2) — 카드의 바탕(`globals.css`). */
+  color: RowColor | undefined
   dropBefore: boolean
   /** 카드의 미리보기(BC-1) — 미리보기를 끈 보드는 null(자리도 없다). */
   coverBox: {
@@ -1535,6 +1545,8 @@ function BoardCard({
         data-testid="db-board-card"
         data-dragging={dragging || undefined}
         data-remote-changed={flashed}
+        data-row-color={color}
+        data-paint-edge={color === undefined ? undefined : true}
         tabIndex={0}
         onPointerDown={(e) => onPointerDown(row, groupKey, e)}
         onPointerMove={onPointerMove}

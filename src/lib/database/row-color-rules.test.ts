@@ -3,6 +3,8 @@ import test from 'node:test'
 
 import {
   MAX_ROW_COLOR_RULES,
+  paintedRowColorRules,
+  paintsRowColors,
   parseRowColorInput,
   parseRowColorRule,
   pickRowColor,
@@ -66,6 +68,17 @@ test('열쇠 — 키 순서와 무관하고 속성 타입이 바뀌면 달라진
   assert.equal(stableText({ b: 1, a: [2, { d: 3, c: undefined }] }), stableText({ a: [2, { d: 3 }], b: 1 }))
   assert.equal(rowColorKey([], () => 'title'), '')
   assert.notEqual(rowColorKey([rule(1)], () => 'select'), rowColorKey([rule(1)], () => undefined))
+})
+
+test('칠하는 뷰 — 표 · 목록 · 보드 · 캘린더 · 타임라인. 칸 규칙은 표에서만 (RC-2)', () => {
+  const rules = [rule(1, { apply: 'property' }), rule(2)]
+  for (const type of ['table', 'list', 'board', 'calendar', 'timeline']) assert.ok(paintsRowColors(type), type)
+  for (const type of ['gallery', 'chart', 'map', 'form', 'dashboard']) {
+    assert.ok(!paintsRowColors(type), type)
+    assert.deepEqual(paintedRowColorRules(type, rules), [], type)
+  }
+  assert.deepEqual(paintedRowColorRules('table', rules), rules)
+  for (const type of ['list', 'board', 'calendar', 'timeline']) assert.deepEqual(paintedRowColorRules(type, rules), [rules[1]], type)
 })
 
 test('선택지의 색이 기본 색', () => {

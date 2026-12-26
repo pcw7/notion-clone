@@ -31,7 +31,7 @@ import { loadRelationLabels, relationIdsIn } from './relation.ts'
 import { loadPeopleNames, peopleIdsOf } from './people.ts'
 import { computeRollups, EMPTY_ROLLUP_PAGE } from './rollup.ts'
 import { MAX_ROLLUP_ROWS } from './rollup-functions.ts'
-import { rowColorKey } from './row-color-rules.ts'
+import { paintedRowColorRules, rowColorKey } from './row-color-rules.ts'
 import { computeRowColors } from './row-colors.ts'
 import { formulaPlanOf } from './formula-plan.ts'
 import { groupLabel } from './board-drag.ts'
@@ -542,14 +542,15 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
     : await computeRollups(ctx, view.value.dataSourceId, drawsRollups ? firstRows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id) : [])
   const rollupValues = computed !== null && computed.ok ? computed.value : EMPTY_ROLLUP_PAGE
 
-  // ── 조건부 색(RC-1) ── 첫 화면의 행은 여기서 판정해 함께 준다(색 없는 첫 그림이 없다 — `use-row-colors.ts`). 표 · 목록만 칠한다.
-  const paints = (view.value.type === 'table' || view.value.type === 'list') && view.value.rowColors.length > 0
+  // ── 조건부 색(RC-1 · RC-2) ── 첫 화면의 행은 여기서 판정해 함께 준다(색 없는 첫 그림이 없다 — `use-row-colors.ts`). 칠하는 뷰 · 규칙은
+  // `paintedRowColorRules` — 표 · 목록 · 보드 · 캘린더 · 타임라인
+  const paintedRules = paintedRowColorRules(view.value.type, view.value.rowColors)
   const columnTypes = new Map(
     columns.map((c) => [c.propertyId, c.type === 'formula' ? `formula:${c.formula.resultType}` : c.type]),
   )
-  const rowColors = paints
+  const rowColors = paintedRules.length > 0
     ? {
-        key: rowColorKey(view.value.rowColors, (id) => columnTypes.get(id)),
+        key: rowColorKey(paintedRules, (id) => columnTypes.get(id)),
         today: viewerToday,
         colors: await computeRowColors(ctx, view.value, firstRows.map((row) => row.id as string), { today: viewerToday }),
       }

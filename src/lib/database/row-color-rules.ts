@@ -44,6 +44,22 @@ export function isRowColor(value: unknown): value is RowColor {
   return (ROW_COLOR_VALUES as readonly unknown[]).includes(value)
 }
 
+/** 조건부 색을 칠하는 뷰(RC-2) — 설정 단추 · 첫 값 · 라우트 · 공개 화면이 함께 본다. 갤러리 · 차트 · 지도 · 폼 · 대시보드는 칠하지 않는다. */
+export const ROW_COLOR_VIEW_TYPES = ['table', 'list', 'board', 'calendar', 'timeline'] as const
+
+export function paintsRowColors(viewType: string): boolean {
+  return (ROW_COLOR_VIEW_TYPES as readonly string[]).includes(viewType)
+}
+
+/**
+ * 그 뷰에서 실제로 칠하는 규칙. "이 속성 칸"(`property`)은 표에서만이다 — 저장돼 있어도(표였다가 뷰 종류를 바꿨다) 다른 뷰에서는 칠하지 않는다.
+ * 저장값은 건드리지 않는다.
+ */
+export function paintedRowColorRules(viewType: string, rules: readonly RowColorRule[]): readonly RowColorRule[] {
+  if (!paintsRowColors(viewType)) return []
+  return viewType === 'table' ? rules : rules.filter((rule) => rule.apply === 'row')
+}
+
 /** 선택지의 색이 기본 색이 된다 — 선택지의 `default` 는 배경 색이 없어 회색으로. */
 export function rowColorOfOption(color: OptionColor): RowColor {
   return color === 'default' ? 'gray_background' : `${color}_background`

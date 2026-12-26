@@ -12,6 +12,7 @@
 
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { savePageBody } from '../block/save-page-body.ts'
@@ -147,6 +148,49 @@ describe('① ★ 공개 표', () => {
     const all = await tableOf(token)
     assert.ok(all !== null && typeof all !== 'string')
     assert.deepEqual(all.rows.map((r) => r.id), [rows.C, rows.B, rows.A])
+  })
+})
+
+describe('조건부 색 (RC-2)', () => {
+  test('색 이름만 싣는다 — 조건의 값 · 규칙 · 숨긴 속성은 답에 없다 · "나" 는 맞지 않는다 · 칸 색은 표에서만 · 갤러리는 칠하지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { boss, ds, db, token, score, status, memo, todo, rows } = await board()
+    unwrap(await addProperty(boss.ctx, ds, { name: '담당', type: 'people' }))
+    const owner = unwrap(await getSchema(boss.ctx, ds)).properties.find((p) => p.name === '담당')!.id
+    unwrap(await updateCells(boss.ctx, rows.B, { cells: [{ propertyId: owner, value: { type: 'people', people: [{ id: boss.userId }] } }] }))
+
+    const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+    const rowColors = [
+      // 앱에서 주인에게는 B 가 보라지만, 공개 화면에는 보는 사람이 없다
+      { id: ids[0], condition: { property_id: owner, operator: 'contains', value: { $context: 'me' } }, color: 'purple_background', apply: 'row' },
+      { id: ids[1], condition: { property_id: score, operator: 'greater_than', value: 25 }, color: 'red_background', apply: 'row' },
+      { id: ids[2], condition: { property_id: status, operator: 'equals', value: todo }, color: 'blue_background', apply: 'property' },
+      { id: ids[3], condition: { property_id: memo, operator: 'contains', value: '숨긴' }, color: 'pink_background', apply: 'property' },
+      // 숨긴 속성의 행 규칙은 칠한다(색은 뷰의 모양이다)
+      { id: ids[4], condition: { property_id: memo, operator: 'does_not_contain', value: 'ZZ비밀조건' }, color: 'green_background', apply: 'row' },
+    ]
+    unwrap(await updateView(boss.ctx, db.defaultViewId, { rowColors }))
+
+    const colorsOf = async () => {
+      const table = await tableOf(token)
+      assert.ok(table !== null && typeof table !== 'string', JSON.stringify(table))
+      return { table, colors: Object.fromEntries(table.rows.map((r) => [r.id, r.color])) }
+    }
+    const asTable = await colorsOf()
+    assert.deepEqual(asTable.colors, {
+      [rows.C]: { row: 'red_background', cells: { [status]: 'blue_background' } },
+      [rows.B]: { row: 'green_background', cells: { [status]: 'blue_background' } },
+    })
+    const sent = JSON.stringify(asTable.table)
+    for (const secret of ['ZZ비밀조건', '숨긴', '메모', '담당', memo, owner, 'row_colors', 'does_not_contain', ...ids]) assert.ok(!sent.includes(secret!), `${secret} 가 답에 있다`)
+
+    unwrap(await updateView(boss.ctx, db.defaultViewId, { type: 'board', groupBy: { property_id: status } }))
+    const asBoard = await colorsOf()
+    assert.equal(asBoard.table.layout, 'board')
+    assert.deepEqual(asBoard.colors, { [rows.C]: { row: 'red_background' }, [rows.B]: { row: 'green_background' } }, '칸 규칙은 표에서만')
+
+    unwrap(await updateView(boss.ctx, db.defaultViewId, { type: 'gallery' }))
+    assert.deepEqual((await colorsOf()).colors, { [rows.C]: null, [rows.B]: null })
   })
 })
 

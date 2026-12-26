@@ -99,6 +99,8 @@ import { CardBadges } from './card-badges'
 import { useRelationLabels } from './use-relation-labels'
 import { usePeopleNames } from './use-people-names'
 import { useRollupValues } from './use-rollup-values'
+import { useRowColors, type ServerRowColors } from './use-row-colors'
+import type { RowColor } from '@/lib/database/row-color-rules'
 import type { PeopleNames, RelationIcons, RelationLabels } from './cell-view'
 import type { ViewColumn } from '@/lib/database/view'
 import { EMPTY_ROLLUP_PAGE, type RollupPage } from '@/lib/database/rollup-functions'
@@ -186,6 +188,8 @@ export function DatabaseCalendar(props: {
   undated: number
   truncated: boolean
   access: DatabaseAccess
+  /** 조건부 색(RC-2) — 첫 화면의 색과 규칙의 열쇠. 규칙이 없으면 없다. */
+  rowColors?: ServerRowColors
   search?: string | null
   /** 서버 화면이 읽기 전의 시각(ms) — 구독이 붙기 전의 변경을 메운다(#250 · `use-table-changes.ts`). */
   /** 행을 여는 주소의 바탕(8n-1 · F-02-20) — 지금 데이터베이스 화면의 주소면 피크로, null 이면 행 화면으로(전체 페이지). */
@@ -223,6 +227,8 @@ export function DatabaseCalendar(props: {
   useLiveServerRefresh(workspaceId, props.dataSourceId, calendarBusy, props.renderedAt)
   // 막대의 리마인더 종(10n-77) — 보드 · 갤러리와 같은 훅 · 서버가 다시 그릴 때마다(`renderedAt`) 다시 읽는다. 캘린더는 늘 날짜 속성이 있다
   const [reminders] = useRowReminders(workspaceId, props.dataSourceId, rows, true, props.renderedAt)
+  // 조건부 색(RC-2) — 여러 주에 걸친 막대의 조각 · "+N" 목록도 행의 색을 함께 쓴다
+  const rowColors = useRowColors(workspaceId, viewId, props.rowColors, rows)
   useAdoptServerValue(props.rows, calendarBusy, setRows, {
     writing: pendingWrites > 0 || busyDay !== null,
     outdated: (next) => writtenVersions.outdated(next),
@@ -677,6 +683,7 @@ export function DatabaseCalendar(props: {
                         count={hidden[i]!}
                         rows={eventsOn(day, events).map((e) => rowById.get(e.id)!)}
                         hrefOf={(rowId) => rowOpenHref(workspaceId, rowId, props.peekBase ?? null)}
+                        colorOf={(rowId) => rowColors[rowId]?.row}
                       />
                     )}
                   </div>
@@ -695,6 +702,8 @@ export function DatabaseCalendar(props: {
                     data-row-id={row.id}
                     data-week={week[0]}
                     data-dragging={draggingId === row.id || undefined}
+                    data-row-color={rowColors[row.id]?.row}
+                    data-paint-edge={rowColors[row.id]?.row === undefined ? undefined : true}
                     onPointerDown={(e) => onBarPointerDown(row, e)}
                     onClickCapture={(e) => {
                       if (!swallowClick.current) return
@@ -855,11 +864,14 @@ function DayOverflow({
   count,
   rows,
   hrefOf,
+  colorOf,
 }: {
   day: string
   count: number
   rows: readonly RowJson[]
   hrefOf: (rowId: string) => string
+  /** 조건부 색(RC-2). */
+  colorOf: (rowId: string) => RowColor | undefined
 }) {
   const [open, setOpen] = useState(false)
   const boxRef = useRef<HTMLSpanElement>(null)
@@ -921,6 +933,7 @@ function DayOverflow({
                 scroll={false}
                 data-testid="db-cal-day-item"
                 data-row-id={row.id}
+                data-row-color={colorOf(row.id)}
                 onClick={() => setOpen(false)}
                 className="flex min-w-0 items-center gap-1 rounded px-2 py-1.5 hover:bg-neutral-100 focus:bg-neutral-100 focus:outline-none dark:hover:bg-neutral-800 dark:focus:bg-neutral-800"
               >
