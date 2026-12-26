@@ -7,12 +7,13 @@
  * 이 파일은 **작게** 둔다 — 후보 목록(`comment-mention-menu.tsx`)은 `@` 를 처음 쳤을 때 받는다(페이지 화면의 첫 JS 예산).
  */
 
-import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { mentionLabel, pruneMentions, type DraftMention } from '@/lib/comment/comment-draft'
+import { lazyPart } from '../lazy-part'
 import type { MentionKeyHandler, PickedCandidate } from './comment-mention-menu'
 
-const CommentMentionMenu = dynamic(() => import('./comment-mention-menu'))
+// 글을 치다가 뜬다 — 받는 동안 입력칸이 멈추면 앞에 친 글이 사라진다(FX-24)
+const CommentMentionMenu = lazyPart(() => import('./comment-mention-menu').then((m) => m.default))
 
 export type FieldValue = { text: string; mentions: DraftMention[] }
 

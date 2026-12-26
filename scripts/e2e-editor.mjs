@@ -26882,6 +26882,9 @@ async function main() {
           ownerLive ? JSON.stringify(await sync()) : JSON.stringify({ sync: await sync(), sinceMs: Date.now() - liveAt, events: cdp.recentEvents(liveAt), requests: cdp.recentRequests(liveAt) }))
 
         // ── ③ 주인이 그 개인 필터가 쓰는 속성(단계)을 지운다 → B 에 띠가 한 번 · 남은 조건(5 초과)은 그대로 ──
+        // 주인의 탭을 먼저 치운다 — 쿠키는 브라우저 전체가 나눠 쓰므로 지금 그 탭의 요청은 **동료의 자격**으로 간다. 표의 신호에 화면을 다시 읽으면
+        // 동료의 알림을 받아 띄우고 "봤다"고 적어, B 의 다시 읽기가 늦은 판(부하)에서는 B 에 띠가 서지 않았다(FX-24 의 영향 판).
+        await send('Page.navigate', { url: 'about:blank' })
         await tabB.send('Page.bringToFront')
         // 진단 — 띠가 서고 사라지는 것을 적는다(한순간 서고 곧 사라지면 폴링이 놓친다). 판정에는 쓰지 않는다.
         await tabB.evaluate(`(() => {
@@ -72199,6 +72202,87 @@ async function main() {
       } finally {
         for (const id of made) await api('POST', `/pages/${id}/trash`, {}).catch(() => undefined)
       }
+    } catch (thrown) { await sectionThrew(thrown) } }
+
+    if (sectionIf('늦은 조각을 기다리는 동안 친 글 (FX-24 · F-05-07 · F-01-01)')) { try {
+      // 늦게 받는 조각에 기다림의 경계가 없으면 받는 동안 화면의 급한 갱신이 모두 멈추고, 그사이 입력칸에 친 글이 옛 값으로 되돌아갔다 — 코멘트에 `@` 를
+      // 처음 치면 앞의 글이 사라졌다. 조각의 요청을 **붙잡아** 그 순간을 만든다(빌드의 청크에서 그 조각의 글로 찾는다).
+      const stamp = Date.now()
+      const chunkDir = join(ROOT, '.next', 'static', 'chunks')
+      const chunksWith = (needle) => readdirSync(chunkDir).filter((name) => name.endsWith('.js') && readFileSync(join(chunkDir, name), 'utf8').includes(needle))
+      const page = (await (await fetch(`${BASE}/api/workspaces/${workspaceId}/pages`, { method: 'POST', headers: authed, body: JSON.stringify({ title: `늦은 조각 ${stamp}` }) })).json()).page.id
+      await saveBody(page, { blocks: [{ id: randomUUID(), type: 'paragraph', title: [textRun('본문 한 줄')], properties: {}, format: {}, children: [] }] })
+      const valueOf = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)})?.value ?? null`)
+      const TITLE = 'textarea[aria-label="페이지 제목"]'
+      /** 조각의 요청이 실제로 붙잡혔는가 — 아니면 이 절은 아무것도 보지 못한 것이다. */
+      const heldWithin = async (ms) => {
+        for (let waited = 0; waited < ms && pausedCount() === 0; waited += 50) await sleep(50)
+        return pausedCount() > 0
+      }
+      /** 그 조각을 붙잡은 채 페이지를 열어 `run` — 앞에서 받은 것은 캐시 · 서비스 워커에서 오므로 둘 다 건너뛴다. */
+      const whileHeld = async (chunks, run) => {
+        await send('Network.setCacheDisabled', { cacheDisabled: true })
+        await send('Network.setBypassServiceWorker', { bypass: true })
+        await send('Fetch.enable', { patterns: chunks.map((name) => ({ urlPattern: `*/_next/static/chunks/${name}*`, requestStage: 'Request' })) })
+        try {
+          await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
+          return await run()
+        } finally {
+          await send('Fetch.disable')
+          await releasePaused()
+          await send('Network.setBypassServiceWorker', { bypass: false }).catch(() => undefined)
+          await send('Network.setCacheDisabled', { cacheDisabled: false })
+        }
+      }
+
+      // ① 코멘트 — `@` 가 후보 목록의 조각을 부른다. 앞의 글이 남고 이어 친 글이 붙는다
+      const FIELD = 'textarea[aria-label="새 코멘트"]'
+      const mate = await joinAs(workspaceId, await createUser(`가나${stamp}`), 'member')
+      const menuChunks = chunksWith('comment-mention-menu')
+      check('전제 — 멘션 후보 목록의 청크를 빌드에서 찾았다', menuChunks.length > 0, JSON.stringify(menuChunks))
+      const comment = await whileHeld(menuChunks, async () => {
+        await waitHydrated(TITLE, 20000)
+        for (let i = 0; i < 3 && !(await evaluate(`!!document.querySelector('${FIELD}')`)); i += 1) {
+          await clickText('코멘트')
+          await waitFor(`!!document.querySelector('${FIELD}')`, 5000)
+        }
+        await clickSelector(FIELD, { settle: false })
+        await typeText('안녕 @')
+        const held = await heldWithin(5000)
+        await sleep(200)
+        const first = await valueOf(FIELD)
+        await typeText('가나')
+        return { held, first, then: await valueOf(FIELD) }
+      })
+      check('★ 코멘트 — 후보 목록을 받는 동안 앞에 친 글이 남고 이어 친 글이 붙는다', comment.held && comment.first === '안녕 @' && comment.then === '안녕 @가나', JSON.stringify(comment))
+      check('조각이 오면 후보 목록이 이어서 선다(글은 그대로)', (await waitFor(`!!document.querySelector('[data-testid="comment-mention-option"][data-id="${mate.userId}"]')`, 8000)) && (await valueOf(FIELD)) === '안녕 @가나', String(await valueOf(FIELD)))
+
+      // ② 제목 — 본문의 손잡이 · 표의 손잡이는 편집기가 준비되면 저절로 받는다. 그동안 제목을 친다
+      const gutterChunks = [...new Set([...chunksWith('blk-gutter-grip'), ...chunksWith('blk-table-control')])]
+      check('전제 — 본문 손잡이의 청크를 빌드에서 찾았다', gutterChunks.length > 0, JSON.stringify(gutterChunks))
+      const title = await whileHeld(gutterChunks, async () => {
+        const live = await waitHydrated(TITLE, 20000)
+        const held = await heldWithin(8000)
+        await clickSelector(TITLE, { settle: false })
+        await evaluate(`(() => { const e = document.querySelector('${TITLE}'); e.setSelectionRange(e.value.length, e.value.length) })()`)
+        await typeText('가')
+        await sleep(200)
+        const first = await valueOf(TITLE)
+        await typeText('나')
+        return { live, held, first, then: await valueOf(TITLE) }
+      })
+      check('★ 제목 — 본문의 손잡이를 받는 동안 친 글이 남는다', title.live && title.held && title.first === `늦은 조각 ${stamp}가` && title.then === `늦은 조각 ${stamp}가나`, JSON.stringify(title))
+      check('조각이 오면 손잡이가 선다', await (async () => {
+        const at = await evaluate(`(() => { const r = document.querySelector('.blk-editor [data-block-id]')?.getBoundingClientRect(); return r && { x: r.x + 20, y: r.y + r.height / 2 } })()`)
+        if (!at) return false
+        // 손잡이는 붙은 뒤의 움직임부터 듣는다 — 설 때까지 조금씩 움직인다
+        for (let i = 0; i < 40; i += 1) {
+          await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x + (i % 2), y: at.y })
+          if (await waitFor(`!!document.querySelector('.blk-gutter-grip')`, 200)) return true
+        }
+        return false
+      })())
+      await fetch(`${BASE}/api/workspaces/${workspaceId}/pages/${page}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => undefined)
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('속성 설명 · 데이터베이스 설명 · 뷰 링크 (DD-1 · F-03-02 · F-04-01)')) { try {
