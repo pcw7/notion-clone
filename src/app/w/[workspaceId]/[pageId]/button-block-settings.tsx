@@ -54,7 +54,8 @@ export function ButtonBlockSettings({
   const boxRef = useRef<HTMLDivElement>(null)
 
   // Tab 은 창 안에서만 돈다 · 닫으면 연 요소로(FT-1)
-  useFocusTrap(boxRef)
+  // 날짜 고르개(DE-2)는 몸으로 나간 층이다 — 그 안의 Tab 은 그 층의 것이다
+  useFocusTrap(boxRef, { skipEditable: true })
 
   useEffect(() => {
     let alive = true

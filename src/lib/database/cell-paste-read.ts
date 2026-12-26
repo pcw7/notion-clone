@@ -3,7 +3,7 @@
  *
  * 정본: 00-canonical-data-model.md §3.5 [보강 CB-1] ④
  *
- * 규칙을 새로 만들지 않는다 — 글에서 읽는 것은 타입 바꾸기(`textToCell`) · CSV 가져오기(`csvDate`) · 칸 편집기(`parseDraft`)의 것이다. 여기가 더하는
+ * 규칙을 새로 만들지 않는다 — 글에서 읽는 것은 타입 바꾸기(`textToCell`) · 날짜(`dateFromText` — CSV 와 함께) · 칸 편집기(`parseDraft`)의 것이다. 여기가 더하는
  * 것은 둘뿐이다: 통화 기호 · `%` 가 붙은 수, 그리고 이름 → id(옵션 · 사람)는 부르는 쪽이 준 찾기로.
  *
  * 서버가 부른다(`cell-paste.ts`) — 클라이언트가 읽은 값을 믿지 않는다.
@@ -11,7 +11,7 @@
 
 import { MAX_RUN_CONTENT, splitText, textRun } from '../contracts/rich-text.ts'
 import { parseDraft } from './cell-format.ts'
-import { csvDate } from '../import/csv-types.ts'
+import { ABSOLUTE_DATES, dateFromText, type DateTextContext } from './date-from-text.ts'
 import { pastedNumber } from './number-format.ts'
 import { emptyValue, validateCellValue, type CellValue, type MvpPropertyType } from './property-types.ts'
 import { textToCell } from './type-conversion.ts'
@@ -60,7 +60,13 @@ export function missingOptionNames(text: string, type: string, optionId: (name: 
 }
 
 /** `splitLongText` — 2,000자를 넘는 글 칸을 조각으로 나눠 담는다(CSV 합치기 · CV-2 — 새 데이터베이스 가져오기처럼). 붙여넣기는 주지 않는다. */
-export function readPastedText(raw: string, type: MvpPropertyType, lookup: PasteLookup, options: { readonly splitLongText?: boolean } = {}): PasteRead {
+/** `date` 는 날짜 칸을 읽는 문맥(DE-2) — 붙여넣기는 그 사람의 시간대 · 오늘과 말까지, CSV 는 시간대만. 안 주면 해가 적힌 날짜 · UTC. */
+export function readPastedText(
+  raw: string,
+  type: MvpPropertyType,
+  lookup: PasteLookup,
+  options: { readonly splitLongText?: boolean; readonly date?: DateTextContext } = {},
+): PasteRead {
   const text = unguard(raw)
   if (text.trim() === '') return { kind: 'clear' }
   const one = text.replace(/\s+/g, ' ').trim()
@@ -85,7 +91,7 @@ export function readPastedText(raw: string, type: MvpPropertyType, lookup: Paste
       return value(converted.value ?? emptyValue('checkbox'))
     }
     case 'date': {
-      const date = csvDate(one)
+      const date = dateFromText(one, options.date ?? ABSOLUTE_DATES)
       return date === null ? UNREADABLE : value({ type: 'date', date })
     }
     case 'select':

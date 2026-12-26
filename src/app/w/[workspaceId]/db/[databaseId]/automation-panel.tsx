@@ -22,6 +22,7 @@ import type { FilterLeaf } from '@/lib/database/filter'
 import { isFilterableType } from '@/lib/database/filter'
 import { describeRule, type RuleColumn } from '@/lib/database/filter-draft'
 import { readNumberFormat } from '@/lib/database/number-format'
+import { containsAcrossLayers } from '../../anchored-layer'
 import * as api from './table-api'
 import * as automationApi from './table-api-automation'
 import { AutomationEditor } from './automation-editor'
@@ -98,7 +99,8 @@ export function AutomationPanel(props: {
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => {
-      if (!boxRef.current?.contains(e.target as Node)) setOpen(false)
+      // 몸으로 나간 층(날짜 고르개 · DE-2)은 판 안의 것이다
+      if (boxRef.current !== null && !containsAcrossLayers(boxRef.current, e.target as Node)) setOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)

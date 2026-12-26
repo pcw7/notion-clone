@@ -258,3 +258,19 @@ describe('⑧ 실행 기록의 수', () => {
     assert.deepEqual(left.map((r) => r.id).sort(), ids.slice(2).sort(), '가장 최근 셋')
   })
 })
+
+describe('날짜 값의 끝 · 시각 (DE-2)', () => {
+  test('★ 누르면 정해 둔 시작 · 끝 · 시각 · 시간대가 그대로 쓰인다 · 날만 정해 둔 옛 값도 돈다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const tb = await table('날짜 버튼 표')
+    const due = unwrap(await addProperty(fx.owner.ctx, tb.ds, { name: '마감', type: 'date' })).properties.find((p) => p.name === '마감')!.id
+    const timed = { start: '2026-10-15T15:00:00+09:00', end: '2026-10-16T09:30:00+09:00', time_zone: 'Asia/Seoul' }
+    for (const date of [timed, { start: '2026-10-15' }]) {
+      unwrap(await setButtonActions(fx.owner.ctx, tb.ds, tb.button, [
+        { type: 'edit_property', config: { v: 1, cells: [{ propertyId: due, value: { type: 'date', date } }] } },
+      ]))
+      unwrap(await pressButton(editor.ctx, tb.row, tb.button, randomUUID()))
+      assert.deepEqual((await cellOf(tb.row, due))?.value, { type: 'date', date })
+    }
+  })
+})

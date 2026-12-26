@@ -17,6 +17,7 @@
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { importFiles, importKindOf, importZip, type ImportFailure } from '@/lib/import/import'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 
 const STATUS: Readonly<Record<ImportFailure, number>> = {
   not_found: 404,
@@ -52,7 +53,8 @@ export async function POST(request: Request, ctx: RouteContext<'/api/workspaces/
       .map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })),
   )
   const parent = form.get('parentPageId')
-  const target = { parentPageId: typeof parent === 'string' && parent !== '' ? parent : null }
+  // CSV 의 오프셋 없는 시각은 가져오는 사람의 시간대의 것이다(DE-2) — ZIP 도 이 요청 안에서 돈다
+  const target = { parentPageId: typeof parent === 'string' && parent !== '' ? parent : null, timeZone: await readViewerTimeZone(session.ctx) }
   const only = files.length === 1 ? files[0] : undefined
   const result = only !== undefined && importKindOf(only.name) === 'zip' ? await importZip(session.ctx, only, target) : await importFiles(session.ctx, files, target)
   if (!result.ok) {

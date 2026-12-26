@@ -176,6 +176,7 @@ export async function previewCsvMerge(
   dataSourceId: string,
   file: MergeFile,
   choices: readonly MergeChoice[] | null,
+  timeZone?: string,
 ): Promise<MergePreview | MergeRefusal> {
   if (!isUuid(dataSourceId)) return refuse('not_found')
   return withReadTransaction(async (tx): Promise<MergePreview | MergeRefusal> => {
@@ -192,7 +193,7 @@ export async function previewCsvMerge(
     for (const [i, option] of newOptionNames(csv.rows, mapped.targets, known.optionId, acceptsOption, canAdd, MAX_PASTE_NEW_OPTIONS).entries()) {
       known.add(option.propertyId, option.name, `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
     }
-    const { unreadable } = readRows(csv.rows, mapped.targets, known.of)
+    const { unreadable } = readRows(csv.rows, mapped.targets, known.of, timeZone)
 
     return {
       ok: true,
@@ -239,7 +240,14 @@ async function activityPage(tx: Tx, databaseId: string): Promise<string> {
   return host?.id ?? databaseId
 }
 
-export async function mergeCsv(ctx: SessionContext, dataSourceId: string, file: MergeFile, choices: readonly MergeChoice[]): Promise<MergeResult> {
+export async function mergeCsv(
+  ctx: SessionContext,
+  dataSourceId: string,
+  file: MergeFile,
+  choices: readonly MergeChoice[],
+  /** 오프셋 없는 시각이 속하는 시간대 — 가져오는 사람의 것(DE-2). */
+  timeZone?: string,
+): Promise<MergeResult> {
   if (!isUuid(dataSourceId)) return refuse('not_found')
   return withCommandTransaction<MergeResult>(async (tx) => {
     const first = await openForRows(tx, ctx, dataSourceId)
@@ -293,12 +301,12 @@ export async function mergeCsv(ctx: SessionContext, dataSourceId: string, file: 
       if (added.value.created) newOptions += 1
     }
 
-    const read = readRows(csv.rows, mapped.targets, known.of)
+    const read = readRows(csv.rows, mapped.targets, known.of, timeZone)
     const titleTarget = mapped.targets.find((t) => t.type === ('title' as MvpPropertyType))
     const rows = csv.rows.map((line, i): BulkRow => {
       const cells = read.cells[i]!
       for (const added of fresh) {
-        const value = cellValue(added.type, line[added.column] ?? '')
+        const value = cellValue(added.type, line[added.column] ?? '', timeZone)
         if (value !== null) cells.push({ propertyId: added.propertyId, value })
       }
       const titled = titleTarget === undefined ? undefined : cells.find((c) => c.propertyId === titleTarget.propertyId)?.value

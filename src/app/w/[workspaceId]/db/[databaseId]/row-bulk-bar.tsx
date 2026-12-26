@@ -11,7 +11,7 @@
 
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 
-import { emptyValue, hasOptionRegistry, type CellValue } from '@/lib/database/property-types'
+import { emptyValue, hasOptionRegistry, type CellValue, type DateValue } from '@/lib/database/property-types'
 import { parseDraft } from '@/lib/database/cell-format'
 import { MAX_BULK_DUPLICATE_ROWS, MAX_BULK_ROWS } from '@/lib/database/limits'
 import { duplicatedRowNote } from '@/lib/database/new-row'
@@ -31,6 +31,7 @@ import {
 import { bulkPatch } from '@/lib/database/row-selection-apply'
 import { isCellColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
 import type { PeopleNames } from './cell-view'
+import DateValueField from './date-value-field'
 import { PeopleEditorLazy, SelectEditorLazy } from './editors-lazy'
 import { percentInputProps } from './percent-hint'
 import { useRowSelection } from './row-selection-host'
@@ -364,6 +365,8 @@ function ValueEditor({
   const [invalid, setInvalid] = useState<string | null>(null)
   const [picked, setPicked] = useState<readonly string[]>([])
   const [known, setKnown] = useState<PeopleNames>({})
+  /** 날짜(DE-2) — 고르개의 값 전체(끝 · 시각 · 시간대). "적용" 을 눌러야 간다. */
+  const [date, setDate] = useState<DateValue | null>(null)
   const clear = () => onApply(emptyValue(column.type), known, 'replace')
 
   const actions = (apply: (() => void) | null, ready: boolean): ReactNode => (
@@ -449,6 +452,17 @@ function ValueEditor({
     )
   }
 
+  if (column.type === 'date') {
+    return (
+      <>
+        <DateValueField value={date} label={column.name} testId="db-bulk-input" onChange={setDate} autoFocus />
+        {actions(() => {
+          if (date !== null) onApply({ type: 'date', date }, known, 'replace')
+        }, date !== null)}
+      </>
+    )
+  }
+
   const apply = () => {
     if (draft.trim() === '') return
     const parsed = parseDraft(column.type, draft, emptyValue(column.type))
@@ -462,7 +476,7 @@ function ValueEditor({
   return (
     <>
       <input
-        type={column.type === 'date' ? 'date' : 'text'}
+        type="text"
         inputMode={column.type === 'number' ? 'decimal' : undefined}
         aria-label={`${column.name} 값`}
         {...percentInputProps(column.numberFormat)}

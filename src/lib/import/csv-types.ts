@@ -7,8 +7,8 @@
  * 선택 · 다중 선택 · 사람 · relation 은 알아보지 않는다.
  */
 
-import { parseDateText } from '../database/type-conversion.ts'
-import { CONTACT_MAX_LENGTH, validateCellValue, type DateValue } from '../database/property-types.ts'
+import { ABSOLUTE_DATES, dateFromText } from '../database/date-from-text.ts'
+import { CONTACT_MAX_LENGTH, type DateValue } from '../database/property-types.ts'
 
 export type CsvColumnType = 'number' | 'checkbox' | 'date' | 'url' | 'email' | 'rich_text'
 
@@ -36,12 +36,12 @@ export function csvCheckbox(text: string): boolean | null {
   return UNCHECKED.has(word) ? false : null
 }
 
-/** ISO 날짜 · 날짜+시각(`T` 또는 공백) · `시작 → 끝`(우리 내보내기). 0000 년은 데이터베이스가 받지 않는다. */
-export function csvDate(text: string): DateValue | null {
-  if (/(^|→\s*)0000-/.test(text)) return null
-  const date = parseDateText(text.replace(/(\d{4}-\d{2}-\d{2}) (?=\d{2}:\d{2})/g, '$1T'))
-  // `25:00` · 시간대까지 따지면 거꾸로인 범위는 칸의 계약이 거른다 — 여기서 안 거르면 쓰기가 거부된다
-  return date !== null && validateCellValue('date', { type: 'date', date }).length === 0 ? date : null
+/**
+ * **해가 적힌** 날짜 · 시각 · 범위(DE-2 `date-from-text.ts`) — 오늘 · 내일 · `10/15` 는 날짜가 아니다. 오프셋 없는 시각은 `zone`(가져온 사람의
+ * 시간대)의 것이다.
+ */
+export function csvDate(text: string, zone: string = ABSOLUTE_DATES.zone): DateValue | null {
+  return dateFromText(text, { ...ABSOLUTE_DATES, zone })
 }
 
 const URL_VALUE = /^https?:\/\/[^\s/?#]+[^\s]*$/i

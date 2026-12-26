@@ -18,6 +18,7 @@ import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { isUuid } from '@/lib/ids'
 import { mergeCsv, previewCsvMerge, type MergeChoice, type MergeFailure } from '@/lib/import/csv-merge'
 import { importKindOf } from '@/lib/import/kinds'
+import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/merge-csv'>
 
@@ -81,11 +82,13 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   if (choices === 'invalid') return refused('invalid_value', 400)
 
   const op = form.get('op')
+  // 오프셋 없는 시각은 가져오는 사람의 시간대의 것이다(DE-2)
+  const timeZone = await readViewerTimeZone(session.ctx)
   if (op === 'preview') {
-    const preview = await previewCsvMerge(session.ctx, dataSourceId, file, choices)
+    const preview = await previewCsvMerge(session.ctx, dataSourceId, file, choices, timeZone)
     return preview.ok ? Response.json(preview) : refused(preview.reason, STATUS[preview.reason], preview.limit)
   }
   if (op !== 'apply' || choices === null) return refused('invalid_value', 400)
-  const result = await mergeCsv(session.ctx, dataSourceId, file, choices)
+  const result = await mergeCsv(session.ctx, dataSourceId, file, choices, timeZone)
   return result.ok ? Response.json(result, { status: 201 }) : refused(result.reason, STATUS[result.reason], result.limit)
 }

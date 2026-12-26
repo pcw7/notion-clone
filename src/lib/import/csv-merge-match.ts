@@ -9,6 +9,7 @@
 
 import { MAX_TITLE_LENGTH } from '../block/page.ts'
 import { missingOptionNames, readPastedText, type PasteLookup } from '../database/cell-paste-read.ts'
+import { ABSOLUTE_DATES } from '../database/date-from-text.ts'
 import { isMvpPropertyType, type CellValue, type MvpPropertyType } from '../database/property-types.ts'
 
 export type MergeProperty = { readonly id: string; readonly name: string; readonly type: string; readonly writable: string }
@@ -168,13 +169,15 @@ export function readRows(
   rows: readonly (readonly string[])[],
   targets: readonly Target[],
   lookup: (propertyId: string) => PasteLookup,
+  /** 날짜 칸의 오프셋 없는 시각이 속하는 시간대 — 말(오늘 · 내일 · `10/15`)은 읽지 않는다(DE-2). */
+  zone: string = ABSOLUTE_DATES.zone,
 ): ReadCells {
   const unreadable = new Map<number, number>()
   const lookups = new Map(targets.map((t) => [t.propertyId, lookup(t.propertyId)]))
   const cells = rows.map((row) => {
     const out: { propertyId: string; value: CellValue }[] = []
     for (const target of targets) {
-      const read = readPastedText(row[target.column] ?? '', target.type, lookups.get(target.propertyId)!, { splitLongText: true })
+      const read = readPastedText(row[target.column] ?? '', target.type, lookups.get(target.propertyId)!, { splitLongText: true, date: { ...ABSOLUTE_DATES, zone } })
       if (read.kind === 'unreadable') {
         unreadable.set(target.column, (unreadable.get(target.column) ?? 0) + 1)
         continue
