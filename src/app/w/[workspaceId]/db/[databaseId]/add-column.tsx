@@ -105,7 +105,13 @@ export function AddColumn({
   formulaPlan,
   previewCells,
   defaultOpen = false,
+  insert,
 }: {
+  /**
+   * 열 머리 곁의 "왼쪽 · 오른쪽에 속성 추가"(HM-1) — 있으면 `+` 단추 없이 폼만 선다(닫으면 `onClose` · "닫기" 단추가 함께 선다). 자리는 부르는
+   * 쪽의 콜백이 싣는다.
+   */
+  insert?: { readonly side: 'left' | 'right'; readonly onClose: (made: boolean) => void }
   /** 연 채로 마운트한다 — 지연 로드한 몸이 껍데기(`column-controls-lazy.tsx`)의 누름을 이어받는다(BD-4). */
   defaultOpen?: boolean
   workspaceId: string
@@ -171,7 +177,7 @@ export function AddColumn({
   const search = useDatabaseSearch(workspaceId, open && type === 'relation')
   const databases = search.databases
 
-  const close = () => {
+  const close = (made = false) => {
     setOpen(false)
     search.setQuery('')
     setName('')
@@ -187,7 +193,9 @@ export function AddColumn({
     setFn(DEFAULT_ROLLUP_FUNCTION)
     setPrefix('')
     setExpression('')
+    insert?.onClose(made)
   }
+  const label = insert === undefined ? '속성 추가' : insert.side === 'left' ? '왼쪽에 속성 추가' : '오른쪽에 속성 추가'
 
   /** 고른 관계의 **대상 표**의 프로퍼티를 읽는다. 볼 수 없는 표면 빈 목록이다(그 표의 내용을 알려 주지 않는다). */
   const loadTargets = async (choice: RelationChoice | undefined) => {
@@ -257,24 +265,26 @@ export function AddColumn({
     (type === 'formula' && formulaCheck?.kind !== 'ok')
 
   return (
-    <div className="relative">
-      <button
-        type="button"
-        data-testid="db-add-column"
-        aria-label="속성 추가"
-        aria-expanded={open}
-        title="속성 추가"
-        onClick={() => (open ? close() : setOpen(true))}
-        className="w-full rounded px-2 text-base text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-      >
-        +
-      </button>
+    <div className={insert === undefined ? 'relative' : 'absolute inset-x-0 bottom-0'}>
+      {insert === undefined && (
+        <button
+          type="button"
+          data-testid="db-add-column"
+          aria-label="속성 추가"
+          aria-expanded={open}
+          title="속성 추가"
+          onClick={() => (open ? close(false) : setOpen(true))}
+          className="w-full rounded px-2 text-base text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+        >
+          +
+        </button>
+      )}
 
       {open && (
         <AnchoredLayer align="end">
         <form
           role="dialog"
-          aria-label="속성 추가"
+          aria-label={label}
           data-testid="db-add-column-form"
           onKeyDown={(e) => {
             if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
@@ -311,7 +321,7 @@ export function AddColumn({
                   })
                 : await onAdd(name, type)
             setBusy(false)
-            if (failure === null) close()
+            if (failure === null) close(true)
             else setError(failure)
           }}
           className={`flex ${
@@ -508,13 +518,22 @@ export function AddColumn({
               </>
             ))}
 
-          <button
-            type="submit"
-            disabled={busy || incomplete}
-            className="self-end rounded-md border border-neutral-300 px-3 py-1 text-sm text-neutral-900 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-100"
-          >
-            {busy ? '추가하는 중…' : '추가'}
-          </button>
+          <div className="flex justify-end gap-1">
+            {insert !== undefined && (
+              <button type="button" data-testid="db-insert-column-close" onClick={() => close()} className="rounded px-2 py-1 text-sm text-neutral-500">
+                닫기
+              </button>
+            )}
+            {/* `aria-disabled` — 보내는 동안 끄면 포커스가 사라져 Esc 가 닿지 않는다. 다시 보내기는 onSubmit 이 거른다 */}
+            <button
+              type="submit"
+              disabled={incomplete}
+              aria-disabled={busy || undefined}
+              className="rounded-md border border-neutral-300 px-3 py-1 text-sm text-neutral-900 disabled:opacity-40 aria-disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-100"
+            >
+              {busy ? '추가하는 중…' : '추가'}
+            </button>
+          </div>
           {(error ?? (isRelation ? search.error : null)) && (
             <p role="alert" className="text-xs text-red-600">
               {error ?? search.error}

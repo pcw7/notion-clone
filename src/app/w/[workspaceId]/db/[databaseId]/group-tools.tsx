@@ -13,13 +13,16 @@ import { useContext, type ReactNode } from 'react'
 import type { ToolsPanel } from '@/lib/database/inline-tools'
 import { OpenToolsContext } from './screen-router'
 
-const PANELS: Readonly<Record<ToolsPanel, { readonly name: string; readonly testId: string }>> = {
+/** 안내 단추가 여는 패널 — 필터는 열 머리에서 연다(HM-1). */
+type HintPanel = Exclude<ToolsPanel, 'filter'>
+
+const PANELS: Readonly<Record<HintPanel, { readonly name: string; readonly testId: string }>> = {
   group: { name: '그룹', testId: 'db-group-hidden-open' },
   calendar: { name: '달력', testId: 'db-cal-needs-open' },
   chart: { name: '차트', testId: 'db-chart-needs-open' },
 }
 
-export function OpenToolsButton({ panel }: { readonly panel: ToolsPanel }) {
+export function OpenToolsButton({ panel }: { readonly panel: HintPanel }) {
   const open = useContext(OpenToolsContext)
   if (open === null) return null
   return (

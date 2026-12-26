@@ -24,6 +24,15 @@ import type { TemplateFailure } from './template.ts'
 import type { ViewFailure } from './view.ts'
 import type { DashboardFailure } from './dashboard.ts'
 import type { TreeMatch } from './query.ts'
+import type { PropertyPlace } from './view.ts'
+
+/** 새 속성의 자리(HM-1) — 모양이 틀리면 없는 것(맨 뒤)이다. 내부 라우트만 쓴다(공개 API 에는 열지 않는다). */
+export function placeOf(raw: unknown): { place?: PropertyPlace } {
+  if (typeof raw !== 'object' || raw === null) return {}
+  const { viewId, propertyId, side } = raw as Record<string, unknown>
+  if (typeof viewId !== 'string' || typeof propertyId !== 'string' || (side !== 'left' && side !== 'right')) return {}
+  return { place: { viewId, propertyId, side } }
+}
 
 export function rowFailureStatus(reason: RowFailure): number {
   switch (reason) {

@@ -72,6 +72,19 @@ export function ColumnMenu(props: Omit<MenuProps, 'defaultOpen'>) {
   )
 }
 
+/** 열 머리 곁의 끼워 넣기 폼(HM-1) — 메뉴가 이미 열렸으므로 곧바로 선다. */
+export function InsertColumn(props: Omit<AddProps, 'defaultOpen'>) {
+  if (loadedAdd !== null) {
+    const Loaded = loadedAdd
+    return <Loaded {...props} defaultOpen />
+  }
+  return (
+    <Suspense fallback={null}>
+      <AddBody {...props} defaultOpen />
+    </Suspense>
+  )
+}
+
 export function AddColumn(props: Omit<AddProps, 'defaultOpen'>) {
   const [pressed, setPressed] = useState<Path | null>(null)
   useEffect(() => {

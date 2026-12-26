@@ -14,8 +14,8 @@ export function hasConditions({ filter, sorts, personal, search }: Pick<ToolbarD
   return filter !== null || sorts.length > 0 || Boolean(personal) || Boolean(search)
 }
 
-/** 안내가 가리키는 패널 — "숨긴 그룹" · 그릴 속성이 지워진 보드 · 캘린더 · 차트(`group-tools.tsx`). */
-export type ToolsPanel = 'group' | 'calendar' | 'chart'
+/** 안내가 가리키는 패널 — "숨긴 그룹" · 그릴 속성이 지워진 보드 · 캘린더 · 차트(`group-tools.tsx`) · 열 머리의 "이 속성으로 필터"(HM-1). */
+export type ToolsPanel = 'group' | 'calendar' | 'chart' | 'filter'
 
 export type ToolsFold = {
   readonly viewId: string | null

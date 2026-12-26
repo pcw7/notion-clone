@@ -165,6 +165,14 @@ export function isAutoMetaPersonType(t: unknown): t is 'created_by' | 'last_edit
   return t === 'created_by' || t === 'last_edited_by'
 }
 
+/**
+ * 복제할 수 있는 속성인가(HM-1 · 정본 [보강 HM-1]) — 셀 타입 · 자동 메타 · 수식 · 롤업. 제목 · 고유 ID · 검증(표에 하나) · 관계(짝을 새로 정해야
+ * 한다) · 버튼(액션은 자동화의 것)은 아니다. 서버와 열 머리 메뉴가 같이 쓴다.
+ */
+export function isDuplicableType(t: unknown): boolean {
+  return (t !== 'title' && isMvpPropertyType(t)) || isAutoMetaType(t) || t === 'formula' || t === 'rollup'
+}
+
 /** 자동 메타 타입이 읽는 block 열. 화이트리스트 — SQL 에 이 값만 들어간다. */
 export const AUTO_META_COLUMN: Readonly<Record<AutoMetaType, 'created_at' | 'created_by' | 'last_edited_at' | 'last_edited_by'>> = Object.freeze({
   created_time: 'created_at',

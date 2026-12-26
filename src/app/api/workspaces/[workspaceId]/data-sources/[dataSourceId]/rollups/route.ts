@@ -14,7 +14,7 @@ import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { addRollupProperty } from '@/lib/database/rollup'
 import { DEFAULT_ROLLUP_FUNCTION, isRollupFunction } from '@/lib/database/rollup-functions'
-import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
+import { failureResponse, placeOf, propertyFailureStatus } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/rollups'>
 
@@ -31,6 +31,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     relationPropertyId?: unknown
     targetPropertyId?: unknown
     function?: unknown
+    place?: unknown
     expectedVersion?: unknown
   }
   // 함수를 안 보냈으면 기본 함수다(F-03-11: 기본 계산은 `show_original`). 보냈는데 모르는 값이면 거부한다 —
@@ -45,6 +46,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     relationPropertyId: typeof body.relationPropertyId === 'string' ? body.relationPropertyId : '',
     targetPropertyId: typeof body.targetPropertyId === 'string' ? body.targetPropertyId : '',
     function: body.function ?? DEFAULT_ROLLUP_FUNCTION,
+    ...placeOf(body.place),
     ...(typeof body.expectedVersion === 'string' ? { expectedVersion: body.expectedVersion } : {}),
   })
   if (!added.ok) return failureResponse(propertyFailureStatus(added.reason), added)

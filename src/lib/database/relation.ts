@@ -92,6 +92,7 @@ import {
   readSchema,
   type PropertyResult,
   type SchemaSnapshot,
+  type PropertyPlace,
 } from './property.ts'
 import { wouldCreateCycle } from './sub-items.ts'
 import { wouldCreateDependencyCycle } from './dependencies.ts'
@@ -119,6 +120,8 @@ export type AddRelationInput = {
    */
   readonly twoWay?: { readonly name: string }
   readonly limit?: RelationLimit
+  /** 이 표의 새 속성이 설 자리(HM-1) — 반대쪽 속성에는 걸지 않는다. */
+  readonly place?: PropertyPlace
   readonly expectedVersion?: string
 }
 
@@ -201,6 +204,7 @@ export async function addRelationPropertyIn(
     type: 'relation',
     description: null,
     config: { target_data_source_id: targetId, ...(synced === null ? {} : { synced_property_id: synced }), ...limit },
+    ...(input.place === undefined ? {} : { place: input.place }),
   })
   if (isSchemaFailure(created)) return created
 

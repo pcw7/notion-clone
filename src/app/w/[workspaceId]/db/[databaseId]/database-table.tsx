@@ -77,7 +77,9 @@ import {
   type Ref,
 } from 'react'
 import { flushSync } from 'react-dom'
-import { useScreenRouter as useRouter } from './screen-router'
+import { OpenToolsContext, useScreenRouter as useRouter } from './screen-router'
+import { expectColumn, requestFilter, takeArrival } from './column-signals'
+import type { PropertyPlace } from '@/lib/database/view'
 
 import type { DatabaseAccess } from '@/lib/database/database'
 import { canLayoutOf, canSetDefaultOf, type ViewAccess } from '@/lib/database/linked-access'
@@ -86,7 +88,7 @@ import { sortFirst } from '@/lib/database/sort-first'
 import type { RowJson } from '@/lib/database/http'
 import type { TreeMatch } from '@/lib/database/query'
 import { PageIconView } from '../../page-icon-view'
-import { isCellColumn, isSortable, relationOf, rollupOf, type AutoMetaColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
+import { filterColumnsOf, isCellColumn, isSortable, relationOf, rollupOf, type AutoMetaColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
 import { formatUniqueId, normalizeUniqueIdPrefix } from '@/lib/database/unique-id-format'
 import { convertTargets, isConvertibleType } from '@/lib/database/type-conversion'
 import type { Calculations } from '@/lib/database/calculate'
@@ -98,6 +100,7 @@ import {
   hasOptionRegistry,
   insertOption,
   isAutoMetaType,
+  isDuplicableType,
   isEmptyValue,
   isMvpPropertyType,
   isOptionType,
@@ -161,7 +164,7 @@ import {
   RollupSourceEditorLazy,
   SelectEditorLazy,
 } from './editors-lazy'
-import { AddColumn, ColumnMenu } from './column-controls-lazy'
+import { AddColumn, ColumnMenu, InsertColumn } from './column-controls-lazy'
 import { containsAcrossLayers } from '../../anchored-layer'
 import { noteSync, syncStatsOf, useRenderedChangeCursor, useTableChanges } from './use-table-changes'
 import { mergeReloaded } from '@/lib/database/live-rows'
@@ -370,6 +373,8 @@ export function DatabaseTable(props: {
   selectionHidden?: boolean
   /** 표 · 목록 모양에만 있는 조각(`database-table-full.tsx` 가 넣는다) — 행 모양(`record`)만 그리는 곳은 `null`. */
   chrome: TableChrome | null
+  /** 열 머리의 "이 속성으로 필터"를 내지 않는다(HM-1 — 본문의 제안 모드: 필터를 저장할 수 없다). */
+  noQuickFilter?: boolean
 }) {
   const { workspaceId, viewId, dataSourceId, tableName, access, chrome } = props
   // 뷰 안의 일(차례 · 열 집계 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
@@ -1415,8 +1420,43 @@ export function DatabaseTable(props: {
     reload()
   }
 
-  const addColumn = async (name: string, type: MvpPropertyType | AutoMetaType): Promise<string | null> => {
-    const result = await writeSchema(() => api.addColumn(workspaceId, dataSourceId, name, type))
+  // ── 열 머리의 끼워 넣기 · 필터 · 새로 선 열(HM-1) ─────────────────
+  /** "왼쪽 · 오른쪽에 속성 추가" 폼이 선 열. */
+  const [inserting, setInserting] = useState<{ readonly propertyId: string; readonly side: 'left' | 'right' } | null>(null)
+  /** 낭독할 것(속성 복제). */
+  const [announcement, setAnnouncement] = useState('')
+  const openTools = useContext(OpenToolsContext)
+  const headerButton = (propertyId: string) => theadRef.current?.querySelector<HTMLElement>(`th[data-property-id="${propertyId}"] [data-testid="db-column-menu"]`)
+  // 만든 열이 그려지면 보이게 굴리고 포커스를 그 머리에 — 다시 읽어 표가 새로 선 뒤에도(`column-signals.ts`)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const arrival = takeArrival(viewId, columns)
+      if (arrival === null) return
+      if (arrival.say !== null) setAnnouncement(arrival.say)
+      if (arrival.propertyId === null) return
+      const button = headerButton(arrival.propertyId)
+      button?.closest('th')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      button?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [viewId, columns])
+
+  /** 새 열을 화면의 그 자리에 — 끼워 넣기가 아니거나 기준이 없으면 맨 뒤(서버와 같다). */
+  const putNewColumns = (added: readonly ViewColumn[], place?: PropertyPlace) =>
+    setColumns((current) => {
+      const base = place === undefined ? -1 : current.findIndex((c) => c.propertyId === place.propertyId)
+      if (base < 0) return [...current, ...added]
+      const at = place?.side === 'left' ? base : base + 1
+      // 같은 표의 양방향 relation 은 둘째(반대쪽)가 맨 뒤다
+      return [...current.slice(0, at), ...added.slice(0, 1), ...current.slice(at), ...added.slice(1)]
+    })
+  /** 끼워 넣은 열은 보이게 굴리고 포커스를 둔다. */
+  const expectPlaced = (propertyId: string | undefined, place?: PropertyPlace) => {
+    if (place !== undefined && propertyId !== undefined) expectColumn(viewId, { propertyId, say: null })
+  }
+
+  const addColumn = async (name: string, type: MvpPropertyType | AutoMetaType, place?: PropertyPlace): Promise<string | null> => {
+    const result = await writeSchema(() => api.addColumn(workspaceId, dataSourceId, name, type, undefined, place))
     if (!result.ok) return result.message
     const property = result.value
     // 이 명령은 셀 타입과 만든 · 고친 시각과 사람(PT-3)만 만든다. relation 은 `addRelationColumn` 이 다른 명령으로 만든다.
@@ -1424,20 +1464,23 @@ export function DatabaseTable(props: {
     if (!isMvpPropertyType(cellType) && !isAutoMetaType(cellType)) return null
     // 다시 읽지 않고 붙인다. 이미 불러온 행들을 버리면 "더 보기"로 모은 것이 사라진다.
     // 기존 행에는 이 컬럼의 값이 없으므로 빈 값으로 그려진다.
-    setColumns((current) => [
-      ...current,
-      {
-        propertyId: property.id,
-        name: property.name,
-        type: cellType,
-        visible: true,
-        orderKey: property.orderKey,
-        width: null,
-        wrap: false,
-        // status 는 만드는 순간 옵션 셋이 함께 생긴다 — 스키마 응답이 싣고 온다.
-        options: property.options ?? [],
-      },
-    ])
+    expectPlaced(property.id, place)
+    putNewColumns(
+      [
+        {
+          propertyId: property.id,
+          name: property.name,
+          type: cellType,
+          visible: true,
+          orderKey: property.orderKey,
+          width: null,
+          wrap: false,
+          // status 는 만드는 순간 옵션 셋이 함께 생긴다 — 스키마 응답이 싣고 온다.
+          options: property.options ?? [],
+        },
+      ],
+      place,
+    )
     return null
   }
 
@@ -1464,7 +1507,8 @@ export function DatabaseTable(props: {
       ]
     })
     // 기존 행에는 이 컬럼의 값이 없다 — `readRelationValue` 가 빈 연결로 읽는다.
-    setColumns((current) => [...current, ...added])
+    expectPlaced(added[0]?.propertyId, input.place)
+    putNewColumns(added, input.place)
     return null
   }
 
@@ -1473,27 +1517,30 @@ export function DatabaseTable(props: {
    * 있는 행에는 번호가 없다. 컬럼이 늘면 `page.tsx` 의 key 가 바뀌어 표가 새로 마운트되고 번호가 실린 행을 받는다. "더 보기"로
    * 모은 행은 버려진다 — 표마다 한 번 하는 구조 변경이다.
    */
-  const addUniqueIdColumn = async (name: string, prefix: string): Promise<string | null> => {
+  const addUniqueIdColumn = async (name: string, prefix: string, place?: PropertyPlace): Promise<string | null> => {
     // 서버와 같은 함수로 먼저 본다 — 서버의 답(`invalid_config`)은 무엇이 틀렸는지 말하지 않는다.
     if (!normalizeUniqueIdPrefix(prefix).ok) return PREFIX_RULE
-    const result = await api.addColumn(workspaceId, dataSourceId, name, 'unique_id', prefix)
+    const result = await api.addColumn(workspaceId, dataSourceId, name, 'unique_id', prefix, place)
     if (!result.ok) return result.message
+    expectPlaced(result.value.id, place)
     router.refresh()
     return null
   }
 
   /** 버튼 컬럼을 만든다(5a-3) — 다시 읽는다(버튼 열은 서버가 세운다 · 고유 ID 와 같은 길). 액션은 "버튼 설정"에서. */
-  const addButtonColumn = async (name: string): Promise<string | null> => {
-    const result = await api.addColumn(workspaceId, dataSourceId, name, 'button')
+  const addButtonColumn = async (name: string, place?: PropertyPlace): Promise<string | null> => {
+    const result = await api.addColumn(workspaceId, dataSourceId, name, 'button', undefined, place)
     if (!result.ok) return result.message
+    expectPlaced(result.value.id, place)
     router.refresh()
     return null
   }
 
   /** 검증 컬럼을 만든다(VF-2) — 소유자 사람 속성이 함께 생기므로 다시 읽는다. 낮은 요금제면 서버가 `plan_required` 로 거절한다. */
-  const addVerificationColumn = async (name: string): Promise<string | null> => {
-    const result = await api.addColumn(workspaceId, dataSourceId, name, 'verification')
+  const addVerificationColumn = async (name: string, place?: PropertyPlace): Promise<string | null> => {
+    const result = await api.addColumn(workspaceId, dataSourceId, name, 'verification', undefined, place)
     if (!result.ok) return result.message
+    expectPlaced(result.value.id, place)
     router.refresh()
     return null
   }
@@ -1511,20 +1558,23 @@ export function DatabaseTable(props: {
     // 서버(`readColumns`)와 같은 함수로 읽는다 — 방금 만든 컬럼과 새로고침한 컬럼이 같게 동작하도록.
     const rollup = rollupOf(property.config)
     if (rollup === null) return null
-    setColumns((current) => [
-      ...current,
-      {
-        propertyId: property.id,
-        name: property.name,
-        type: 'rollup',
-        visible: true,
-        orderKey: property.orderKey,
-        width: null,
-        wrap: false,
-        options: [],
-        rollup,
-      },
-    ])
+    expectPlaced(property.id, input.place)
+    putNewColumns(
+      [
+        {
+          propertyId: property.id,
+          name: property.name,
+          type: 'rollup',
+          visible: true,
+          orderKey: property.orderKey,
+          width: null,
+          wrap: false,
+          options: [],
+          rollup,
+        },
+      ],
+      input.place,
+    )
     return null
   }
 
@@ -1532,11 +1582,26 @@ export function DatabaseTable(props: {
    * 수식 컬럼을 만든다(2i-3a). **붙이지 않고 다시 읽는다** — 계산 계획(`formulaPlan`)은 서버 렌더가 표의 속성 전부로 만든다. 컬럼이 늘면
    * `page.tsx` 의 key 가 바뀌어 표가 새로 서고 새 계획으로 계산한다(고유 ID 와 같은 길).
    */
-  const addFormulaColumn = async (name: string, expression: string): Promise<string | null> => {
-    const result = await api.addFormula(workspaceId, dataSourceId, name, expression)
+  const addFormulaColumn = async (name: string, expression: string, place?: PropertyPlace): Promise<string | null> => {
+    const result = await api.addFormula(workspaceId, dataSourceId, name, expression, place)
     if (!result.ok) return result.message
+    expectPlaced(result.value.id, place)
     router.refresh()
     return null
+  }
+
+  /** "속성 추가" 폼의 명령 — 맨 뒤의 `+` 와 끼워 넣기 폼이 같이 쓴다(끼워 넣기는 `place` 를 싣는다). */
+  const addCallbacks = (place?: PropertyPlace) => {
+    const placed = place === undefined ? {} : { place }
+    return {
+      onAdd: (name: string, type: MvpPropertyType | AutoMetaType) => addColumn(name, type, place),
+      onAddRelation: (input: api.AddRelationInput) => addRelationColumn({ ...input, ...placed }),
+      onAddRollup: (input: api.AddRollupInput) => addRollupColumn({ ...input, ...placed }),
+      onAddUniqueId: (name: string, prefix: string) => addUniqueIdColumn(name, prefix, place),
+      onAddButton: (name: string) => addButtonColumn(name, place),
+      onAddVerification: (name: string) => addVerificationColumn(name, place),
+      onAddFormula: (name: string, expression: string) => addFormulaColumn(name, expression, place),
+    }
   }
 
   // ── 하위 항목 펼치기 · 접기 (2b-2) ─────────────────────────────────
@@ -1669,6 +1734,17 @@ export function DatabaseTable(props: {
   const relationChoices = columns.flatMap((c) =>
     c.type === 'relation' ? [{ propertyId: c.propertyId, name: c.name, targetDataSourceId: c.relation.targetDataSourceId }] : [],
   )
+
+  /** "이 속성으로 필터"(HM-1) — 거를 수 있는 종류에만. 접힌 도구줄(본문)은 펴고, 형제 도구줄에 청한다. */
+  const quickFilter = (column: ViewColumn) =>
+    props.noQuickFilter === true || filterColumnsOf([column]).length === 0
+      ? {}
+      : {
+          onFilter: (from: Element | null) => {
+            openTools?.('filter')
+            requestFilter(viewId, column.propertyId, from)
+          },
+        }
 
   const columnActions = (column: ViewColumn) => ({
     onSort: async (direction: SortKey['direction']) =>
@@ -1878,6 +1954,19 @@ export function DatabaseTable(props: {
       const before = stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, direction)
       return before === undefined ? null : moveColumnTo(column.propertyId, before)
     },
+    // 왼쪽 · 오른쪽에 속성 추가(HM-1) — 폼은 그 열 머리 곁에
+    onInsert: (side: 'left' | 'right') => setInserting({ propertyId: column.propertyId, side }),
+    ...(isDuplicableType(column.type) && access.canEditContent
+      ? {
+          onDuplicate: async () => {
+            const result = await writeSchema(async () => (await import('./table-api-admin')).duplicateColumn(workspaceId, dataSourceId, column.propertyId))
+            if (!result.ok) return result.message
+            expectColumn(viewId, { propertyId: result.value.id, say: `'${result.value.name}' 을 만들었습니다` })
+            router.refresh()
+            return null
+          },
+        }
+      : {}),
     onHide: async () =>
       afterStructure(await api.setColumnVisible(workspaceId, viewId, column.propertyId, false)),
     onDelete: async () =>
@@ -2951,6 +3040,12 @@ export function DatabaseTable(props: {
 
   return (
     <section className="flex min-w-0 flex-col gap-3">
+      {isGrid && (
+        // 늘 서 있어야 뒤에 넣은 글이 읽힌다(HM-1 — 속성 복제)
+        <span role="status" className="sr-only" data-testid="db-table-status">
+          {announcement}
+        </span>
+      )}
       {/*
         표는 자기 틀 안에서 가로로 흐른다(10j-3c · 정본 §3.10 끝 [보강] 좁은 화면 ⑧) — 넓은 표도 페이지는
         가로로 스크롤하지 않는다. 한 축이 `auto` 인 상자는 다른 축의 `visible` 도 `auto` 로 계산되어(CSS
@@ -3083,9 +3178,35 @@ export function DatabaseTable(props: {
                         sortable={isSortable(column)}
                         canEditProperty={access.canEditStructure}
                         {...columnActions(column)}
+                        {...quickFilter(column)}
                       />
                     )}
+                    {/* 뷰를 못 고치는 사람에게는 필터 하나만(나만의 필터가 된다 · HM-1) */}
+                    {!canLayout && isGrid && 'onFilter' in quickFilter(column) && (
+                      <ColumnMenu name={column.name} isTitle={column.type === 'title'} sortable={false} canEditProperty={false} {...quickFilter(column)} />
+                    )}
                   </div>
+                  {inserting?.propertyId === column.propertyId && canLayout && access.canEditStructure && (
+                    <InsertColumn
+                      key={inserting.side}
+                      workspaceId={workspaceId}
+                      dataSourceId={dataSourceId}
+                      tableName={tableName}
+                      relations={relationChoices}
+                      hasUniqueId={columns.some((col) => col.type === 'unique_id')}
+                      hasVerification={columns.some((col) => col.type === 'verification')}
+                      {...addCallbacks({ viewId, propertyId: column.propertyId, side: inserting.side })}
+                      formulaPlan={formulaPlan}
+                      previewCells={rows[0]?.properties ?? null}
+                      insert={{
+                        side: inserting.side,
+                        onClose: (made) => {
+                          setInserting(null)
+                          if (!made) requestAnimationFrame(() => headerButton(column.propertyId)?.focus())
+                        },
+                      }}
+                    />
+                  )}
                   {/* 폭 손잡이(CW-1) — `th` 안 오른쪽 끝(absolute). 구조를 고칠 수 있는 사람에게만 */}
                   {canLayout && chrome !== null && (
                     <chrome.ColumnResizeHandle
@@ -3109,13 +3230,7 @@ export function DatabaseTable(props: {
                     relations={relationChoices}
                     hasUniqueId={columns.some((c) => c.type === 'unique_id')}
                     hasVerification={columns.some((c) => c.type === 'verification')}
-                    onAdd={addColumn}
-                    onAddRelation={addRelationColumn}
-                    onAddRollup={addRollupColumn}
-                    onAddUniqueId={addUniqueIdColumn}
-                    onAddButton={addButtonColumn}
-                    onAddVerification={addVerificationColumn}
-                    onAddFormula={addFormulaColumn}
+                    {...addCallbacks()}
                     formulaPlan={formulaPlan}
                     previewCells={rows[0]?.properties ?? null}
                   />

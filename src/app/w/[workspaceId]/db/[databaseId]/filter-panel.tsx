@@ -10,7 +10,7 @@
  * 하위 그룹은 테두리 · 들여쓰기로 구분한다. 그룹 더하기는 깊이 상한(`MAX_FILTER_DEPTH`)에서 꺼진다.
  */
 
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { FilterNode, FilterableType } from '@/lib/database/filter'
 import {
@@ -51,7 +51,13 @@ export default function FilterPanel({
   canEdit,
   onSave,
   onClose,
+  add,
+  onAdded,
 }: {
+  /** 열 머리의 "이 속성으로 필터"(HM-1) — 지금 조건 뒤(맨 위 묶음)에 이 속성의 초안 줄. 저장은 값을 넣거나 "적용"할 때다. */
+  add?: { readonly propertyId: string; readonly seq: number } | null
+  /** 줄을 세우고 포커스를 옮겼다. */
+  onAdded?: () => void
   workspaceId: string
   columns: FilterableColumn[]
   catalog: OperatorCatalogEntry[]
@@ -71,6 +77,30 @@ export default function FilterPanel({
   const [root, setRoot] = useState<DraftGroup>(() => (initial.editable ? initial.root : draftGroup('and')))
   /** 마지막으로 저장한 필터(직렬화). 같으면 보내지 않는다 — 뷰 설정 저장마다 모두의 표가 다시 읽힌다. */
   const saved = useRef<string | null>(null)
+
+  // ── 열 머리에서 온 초안 줄(HM-1) ──
+  const [handled, setHandled] = useState(0)
+  /** 방금 더한 줄 — 포커스를 옮긴다. 값이 처음부터 든 종류(체크박스 · 검증)는 "적용" 단추가 선다. */
+  const [added, setAdded] = useState<number | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  if (add !== undefined && add !== null && add.seq !== handled) {
+    setHandled(add.seq)
+    const column = columns.find((c) => c.propertyId === add.propertyId)
+    if (initial.editable && column !== undefined) {
+      const item = draftRule(ruleFor(column.propertyId, column.type, catalog))
+      setRoot(addItem(root, root.key, item))
+      setAdded(item.key)
+    }
+  }
+  // 값 칸으로, 값이 없는 연산자면 연산자 고르개로. 패널이 막 선 참이면 `Popover` 의 첫 조작 포커스 뒤에 옮긴다(자식의 효과가 먼저다)
+  useEffect(() => {
+    if (add === undefined || add === null || add.seq !== handled) return
+    const row = added === null ? null : listRef.current?.querySelector(`[data-rule-key="${added}"]`)
+    const target =
+      row?.querySelector<HTMLElement>('[data-rule-value] :is(input, select, button, textarea)') ?? row?.querySelector<HTMLElement>('[aria-label="필터 조건"]')
+    target?.focus()
+    onAdded?.()
+  })
 
   if (!initial.editable) {
     return (
@@ -98,6 +128,7 @@ export default function FilterPanel({
     const previous = saved.current ?? JSON.stringify(toFilterTree(initial.root, types, catalog))
     if (key === previous) return
     saved.current = key
+    setAdded(null)
     void onSave(JSON.parse(key) as FilterNode | null).then((ok) => {
       // 저장이 거부되면 "보냈다"는 기록을 되돌린다. 안 그러면 같은 초안을 다시 보낼 수 없다.
       if (!ok) saved.current = previous
@@ -111,7 +142,7 @@ export default function FilterPanel({
       : undefined
     const replace = (next: FilterRule) => commit(replaceRule(root, key, next))
     return (
-      <li key={key} data-testid="db-filter-rule" className="flex flex-wrap items-center gap-1">
+      <li key={key} data-testid="db-filter-rule" data-rule-key={key} className="flex flex-wrap items-center gap-1">
         {lead}
         <select
           aria-label="필터 속성"
@@ -151,25 +182,38 @@ export default function FilterPanel({
               ))}
             </select>
             {entry?.arity === 1 && (
-              <RuleValue
-                key={rule.property_id}
-                column={column}
-                operator={rule.operator}
-                value={rule.value}
-                people={{ workspaceId, names, onKnown }}
-                relation={{ workspaceId, propertyId: rule.property_id, ...relation }}
-                disabled={!canEdit}
-                onChange={(value) =>
-                  replace(
-                    value === undefined
-                      ? { property_id: rule.property_id, operator: rule.operator }
-                      : { ...rule, value },
-                  )
-                }
-              />
+              <span data-rule-value className="contents">
+                <RuleValue
+                  key={rule.property_id}
+                  column={column}
+                  operator={rule.operator}
+                  value={rule.value}
+                  people={{ workspaceId, names, onKnown }}
+                  relation={{ workspaceId, propertyId: rule.property_id, ...relation }}
+                  disabled={!canEdit}
+                  onChange={(value) =>
+                    replace(
+                      value === undefined
+                        ? { property_id: rule.property_id, operator: rule.operator }
+                        : { ...rule, value },
+                    )
+                  }
+                />
+              </span>
             )}
             {!isComplete(rule, column.type, catalog) && (
               <span className="text-xs text-neutral-400">값을 넣으면 적용됩니다</span>
+            )}
+            {/* 열 머리에서 온 줄의 값이 처음부터 들어 있으면(체크박스 · 검증 · "비어 있음") 바꾸지 않고도 저장할 길(HM-1) */}
+            {key === added && isComplete(rule, column.type, catalog) && (
+              <button
+                type="button"
+                data-testid="db-filter-apply"
+                onClick={() => commit(root)}
+                className="rounded-md border border-neutral-300 px-2 py-0.5 text-sm dark:border-neutral-700"
+              >
+                적용
+              </button>
             )}
           </>
         )}
@@ -278,7 +322,7 @@ export default function FilterPanel({
   return (
     <Popover label="필터" testId="db-filter-panel" onClose={onClose}>
       {root.items.length === 0 && <p className="text-sm text-neutral-400">걸린 필터가 없습니다.</p>}
-      {renderGroup(root, 1)}
+      <div ref={listRef}>{renderGroup(root, 1)}</div>
     </Popover>
   )
 }

@@ -52,6 +52,7 @@ import {
 } from '@/lib/database/filter-draft'
 import type { GroupBy } from '@/lib/database/group'
 import type { ToolsPanel } from '@/lib/database/inline-tools'
+import { useFilterRequest, type FilterRequest } from './column-signals'
 import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 import type { FilterableType } from '@/lib/database/filter'
 import { STATUS_GROUP_KINDS, STATUS_GROUP_LABEL, isGroupableType, isMvpPropertyType } from '@/lib/database/property-types'
@@ -302,13 +303,23 @@ export function ViewToolbar({
 
   const toggle = (next: Panel) => {
     setError(null)
+    setAdd(null)
     setPanel((current) => (current === next ? null : next))
   }
   // 패널을 닫으면 연 단추로 포커스를 돌려준다(10n-28 · ARIA 대화상자 · WCAG 2.4.3) — 안 돌려주면 Esc 뒤 포커스가 문서 처음으로 간다.
   // 단추는 이 도구줄 안에서 `data-panel` 로 찾는다(닫기는 이벤트 처리 안에서만 불린다)
   const rootRef = useRef<HTMLDivElement>(null)
+  // 열 머리의 "이 속성으로 필터"(HM-1) — 필터 패널을 열고(열려 있으면 그대로) 그 속성의 초안 줄을 더하게 한다
+  const [add, setAdd] = useState<FilterRequest | null>(null)
+  useFilterRequest(viewId, rootRef, (request) => {
+    if (readOnly) return
+    setError(null)
+    setAdd(request)
+    setPanel('filter')
+  })
   const close = () => {
     const was = panel
+    setAdd(null)
     setPanel(null)
     if (was !== null) rootRef.current?.querySelector<HTMLButtonElement>(`[data-panel="${was}"]`)?.focus()
   }
@@ -422,6 +433,8 @@ export function ViewToolbar({
               run(() => (canEdit ? updateView(workspaceId, viewId, { filter: next }) : setPersonalView(workspaceId, viewId, { filter: next })))
             }
             onClose={close}
+            add={add}
+            onAdded={() => setAdd(null)}
           />
         )}
         {panel === 'sort' && (

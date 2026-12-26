@@ -36,6 +36,7 @@ import {
   readSchema,
   type PropertyResult,
   type SchemaSnapshot,
+  type PropertyPlace,
 } from './property.ts'
 import { readOptionsOf } from './options.ts'
 import { isOptionType } from './property-types.ts'
@@ -74,6 +75,8 @@ export type AddFormulaInput = {
   readonly name: unknown
   /** 사람이 쓴 식 — `prop("이름")` 으로 속성을 읽는다. */
   readonly expression: unknown
+  /** 설 자리(HM-1). */
+  readonly place?: PropertyPlace
   readonly expectedVersion?: string
 }
 
@@ -113,6 +116,7 @@ export async function addFormulaPropertyIn(
     type: 'formula',
     description: null,
     config: { expression: compiled.value.stored, result_type: compiled.value.resultType },
+    ...(input.place === undefined ? {} : { place: input.place }),
   })
   if (isSchemaFailure(propertyId)) return propertyId
   await writeDependencies(tx, propertyId, compiled.value.dependsOn)
