@@ -76,6 +76,8 @@ export type PublicPageView = {
   readonly lineDatabases: ReadonlySet<string>
   /** `databases` 중 "전체 폭"(FW-1 · `database.is_full_width`)이 켜진 것 — 본문 맨 위 줄에서 페이지 폭 전체로 그린다(앱과 같은 폭). */
   readonly wideDatabases: ReadonlySet<string>
+  /** `databases` 와 연 데이터베이스 중 설명(DD-1)이 있는 것 — id → 평문. 표를 읽지 않는 것(링크 한 줄 · 가려진 것)의 설명은 싣지 않는다. */
+  readonly databaseDescriptions: ReadonlyMap<string, string>
   /** 본문의 파일 블록(F-1a)이 가리키는 이 워크스페이스의 파일 — 이름 · 크기(정본 §3.4 [보강 F-1] ⑤). 없는 id 는 없다(그 카드는 그리지 않는다). */
   readonly files: ReadonlyMap<string, PublicFileMeta>
   /** 본문 북마크의 메타(F-4b · 정본 §3.4 [보강 F-4] ⑤) — 열쇠는 해시를 뗀 주소. 캐시를 **읽기만** 한다(익명 방문이 가져오기를 일으키지 않는다). */
@@ -144,6 +146,16 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
         : new Set(
             (await tx.query<{ id: string }>(`SELECT id FROM database WHERE id = ANY($1::uuid[]) AND is_full_width`, [[...inlineDatabases.keys()]])).map((row) => row.id),
           )
+    // 설명(DD-1) — 그리는 표(인라인)와 연 데이터베이스의 것만 읽는다
+    const describedIds = isDatabase ? [target.pageId] : [...inlineDatabases.keys()]
+    const databaseDescriptions: ReadonlyMap<string, string> =
+      describedIds.length === 0
+        ? new Map()
+        : new Map(
+            (await tx.query<{ id: string; description: string }>(`SELECT id, description FROM database WHERE id = ANY($1::uuid[]) AND description IS NOT NULL`, [describedIds])).map(
+              (row) => [row.id, row.description],
+            ),
+          )
     const shown: ReadonlySet<string> = hidden.size === 0 ? openable : new Set([...openable].filter((id) => !hidden.has(id)))
     const doc: EditorDoc = { blocks: withoutClosedRefs(draft.blocks, shown) }
     // 파일 블록의 이름 · 크기(F-1a) — 이 워크스페이스의 파일만
@@ -205,6 +217,7 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
         databases: inlineDatabases,
         lineDatabases,
         wideDatabases,
+        databaseDescriptions,
         files,
         bookmarks,
         rowProperties: isDatabase ? null : await readPublicRowPropertiesIn(tx, target),

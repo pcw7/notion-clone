@@ -550,6 +550,12 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
       <RenderedChangeCursor cursor={bundle.cursor}>
         <WithoutTableChanges off={!live} nudge={tick} onSignal={() => chooser.signal(container)}>
           <div data-live={live ? '' : undefined} onKeyDown={onKeyDown} onFocusCapture={enter} onPointerDownCapture={enter} onKeyDownCapture={touch} onBlurCapture={chooser.review}>
+            {/* 데이터베이스 설명(DD-1) — 이름 줄(노드 뷰) 바로 아래 · 읽기만 */}
+            {bundle.description !== null && (
+              <p data-testid="inline-db-description" className="mb-1 text-sm whitespace-pre-wrap wrap-anywhere text-neutral-500">
+                {bundle.description}
+              </p>
+            )}
             <LockBar workspaceId={workspaceId} databaseId={id} lock={bundle.lock} onDone={() => void read(false)} />
             {closed && (
               <p role="note" data-testid="inline-db-suggesting" className="mb-1 text-xs text-neutral-500">

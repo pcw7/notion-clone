@@ -230,7 +230,8 @@ async function duplicateCore(
     // ── 쓴다 — 가리키는 쪽이 가리켜지는 쪽 뒤에 ──
     // 모양(TI-1 — 펼친 표 · 링크 한 줄)은 원본의 것을 물려받는다. 사본이 최상위에 서면 본문에 설 자리가 없으므로 false(`is_inline` 은 본문 안의 모양이다)
     const landsInPage = placement.kind === 'under' || source.parent_type === 'block'
-    await insertRows(tx, 'database', [fresh(database, { title_rich: title, is_inline: landsInPage && database.is_inline === true })])
+    // 설명(DD-1)은 글 그대로 — id 지도를 지나지 않는다
+    await insertRows(tx, 'database', [fresh(database, { title_rich: title, description: database.description, is_inline: landsInPage && database.is_inline === true })])
     await addIconFileReference(tx, ctx, readPageIcon(database.icon ?? null))
     // 소스 — 새 번호는 0부터(행이 없다) · 휴지통 칸은 비운다(살아 있는 것만 읽었다)
     await insertRows(tx, 'data_source', sources.map((s) => fresh(s, { unique_id_counter: 0, change_seq: 0 })))

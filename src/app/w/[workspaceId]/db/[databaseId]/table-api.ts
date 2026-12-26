@@ -74,6 +74,8 @@ export function messageOf(status: number, body: ErrorBody): string {
       return '같은 이름이 이미 있습니다.'
     case 'invalid_name':
       return '이름을 확인하세요.'
+    case 'invalid_description':
+      return '설명은 2,000자까지 쓸 수 있습니다.'
     case 'too_many_properties':
       return '속성을 더 만들 수 없습니다.'
     case 'version_conflict':

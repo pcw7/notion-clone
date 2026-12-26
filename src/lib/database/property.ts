@@ -80,6 +80,7 @@ import { fillUniqueIds } from './unique-id.ts'
 import { normalizeUniqueIdPrefix } from './unique-id-format.ts'
 import { formulaGraphProblem } from './formula-graph.ts'
 import { pruneViewConditions } from './view-prune.ts'
+import { MAX_PROPERTY_DESCRIPTION_LENGTH } from './description.ts'
 
 /**
  * data_source 당 프로퍼티 상한.
@@ -93,7 +94,7 @@ export const MAX_PROPERTIES_PER_DATA_SOURCE = 500
 export const PROPERTY_ID_LENGTH = 21
 
 export const MAX_PROPERTY_NAME_LENGTH = 200
-export const MAX_PROPERTY_DESCRIPTION_LENGTH = 2000
+export { MAX_PROPERTY_DESCRIPTION_LENGTH }
 
 const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 

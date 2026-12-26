@@ -4509,6 +4509,7 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 CREATE TABLE database (                       -- 컨테이너. block(type='database') 의 1:1 확장
   id            uuid PRIMARY KEY REFERENCES block(id) ON DELETE CASCADE,   -- [X-2]
   title_rich    jsonb, icon jsonb, cover jsonb,  -- [보강] icon: 페이지 아이콘과 같은 모양 · 없으면 NULL · CHECK(0038) · 8c-3b
+  description   text NULL,                    -- 평문(줄바꿈 가능) · NULL 또는 1~2000자 · 앞뒤 공백 없음 · CHECK(0218) · [보강 DD-1]
   is_inline     boolean NOT NULL DEFAULT true,
   is_full_width boolean NOT NULL DEFAULT false,
   -- is_locked 컬럼 없음 -> node_lock 테이블 [X-9]
@@ -6024,6 +6025,18 @@ const MAX_PROPERTIES_PER_DS  = 500;     // [확인필요] 스코프 = data_sourc
 > ③ **이 속성으로 필터** — 거를 수 있는 속성만(`filterColumnsOf`). 필터 패널에 **저장하지 않은** 조건 줄을 있는 조건 뒤(맨 위 묶음)에 더하고 값 칸에
 > 포커스를 둔다. 값이 없는 연산자의 줄은 "적용" 을 눌러야 저장한다. 뷰를 못 고치는 사람에게는 머리 메뉴에 이 항목 하나만 서고 나만의 필터가 된다.
 > 본문의 제안 모드에서는 내지 않는다.
+
+**[보강 DD-1] 속성 설명 · 데이터베이스 설명 · 뷰 링크 복사** ⟨F-03-02 · F-03-01 · F-04-01 / 마이그레이션 0218 · 새 의존성 없음⟩
+> ① **근거.** 노션 공개 API 에서 `property.description` 과 `database.description` 은 일급 필드다. 속성 설명의 열(`property.description`)은 이미 있다.
+> ② **속성 설명.** 열 머리 메뉴의 "설명"(2,000자 · 빈 글은 NULL) — `edit_structure` 와 잠금 안 걸림. 설명이 있는 열은 이름 옆에 ⓘ 가 선다(올리기 ·
+> 키보드 포커스 · 터치). 표 머리 · 행 화면 · 피크가 같은 조각이다. 공개 페이지에는 싣지 않는다.
+> ③ **데이터베이스 설명.** `database.description text`(NULL 또는 1~2000자 · 앞뒤 공백 없음 · 줄바꿈 가능 · 평문). 제목 아래에 선다. 고치기의
+> 게이트는 이름 바꾸기와 같다. 본문 안의 표는 읽기 전용으로, 게시한 데이터베이스 화면과 펼친 표에도 선다(링크 한 줄 · 미리보기 대체 화면에는 없다).
+> 복제는 함께 옮기고 휴지통에서 되살려도 남는다. 바뀜은 페이지 트리 신호(0218 의 트리거)와 경로(breadcrumb)로 다른 화면에 간다. 공개 API 는
+> `database.description`(rich text 배열)을 읽고 쓴다 — 서식은 버리고, 2,000자를 넘으면 400. **한계:** 템플릿 · 내보내기 · 검색 색인에는 넣지 않는다.
+> 데이터 소스 객체의 `description` 은 계속 빈 배열이다.
+> ④ **뷰 링크 복사.** 뷰 메뉴의 항목(볼 수 있는 모두에게 — 제안 모드 포함). `…/db/<데이터베이스>?v=<뷰>`, 전체로 연 대시보드 위젯은 `?view=<위젯>`.
+> 나만 보는 뷰의 링크를 남이 열면 기본 뷰가 선다(항목에 "나만 볼 수 있는 뷰입니다").
 
 **[보강 IR-1] 행 사이에 새 행 — 행 메뉴의 "위에 행 추가" · "아래에 행 추가"** ⟨F-04-02 · F-03-01 / 마이그레이션 없음 · 새 의존성 없음⟩
 > ① **요청.** 행을 만드는 뷰 라우트(빈 행 · 템플릿)가 선택 입력 `place: {rowId, side: above|below}` 를 받는다(`parent` 와 함께는 400). 공개 API 는

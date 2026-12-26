@@ -72,7 +72,7 @@ export async function loadDatabaseTrail(ctx: SessionContext, databaseId: string)
   return databaseTrail({
     workspaceId: ctx.workspaceId,
     ancestors,
-    database: { id: databaseId, name: database.value.name, icon: database.value.icon },
+    database: { id: databaseId, name: database.value.name, icon: database.value.icon, description: database.value.description },
   })
 }
 

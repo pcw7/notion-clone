@@ -198,7 +198,7 @@ export default async function DatabasePage({
   if (blocked !== undefined) {
     const lock = await databaseLockState(ctx, databaseId)
     const canEditStructure = database.value.access.canEditStructure && !lock?.locked
-    const blockedTrail = databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name: database.value.name, icon: database.value.icon } })
+    const blockedTrail = databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name: database.value.name, icon: database.value.icon, description: database.value.description } })
     return (
       <main className="flex min-h-screen min-w-0 flex-col gap-6 px-10 py-12">
         {/* 탭 제목(10d-7b) — 그 데이터베이스의 이름 · 탭 아이콘(IC-1) — 그 아이콘 */}
@@ -290,7 +290,7 @@ export default async function DatabasePage({
   })
   // 오프라인으로 쓰기(OF-4) — 내보내기 정책이 막은 사람에게는 세우지 않는다(라우트가 다시 묻는다 · 페이지의 스위치와 같다)
   const offline = await mayDownloadOffline(ctx)
-  const mainTrail = databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name, icon } })
+  const mainTrail = databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name, icon, description: database.value.description } })
 
   return (
     // 읽기 전에 받은 변경 기록의 커서(RT-1) — 표 · 보드 · 행 페이지의 구독이 들고 간다(`use-table-changes.ts`)
@@ -389,6 +389,8 @@ export default async function DatabasePage({
           workspaceId={workspaceId}
           databaseId={databaseId}
           currentId={current.id}
+          // 위젯을 전체로 연 화면이면 "뷰 링크 복사" 는 그 위젯의 주소(DD-1)
+          widgetId={widgetTab === undefined ? undefined : view.value.id}
           // 고칠 수 있나 · CSV 로 내보낼 수 있나 · 뷰를 더할 소스 — 본문 안의 표의 탭과 같은 함수(IB-2a)
           {...viewTabsOf({ views: views.value, database: database.value, locked: lock?.locked ?? false, mayExport: offline, closed: false })}
         />

@@ -28,6 +28,11 @@ export const NumberFormatPickerLazy = dynamic(() => import('./number-format-pick
 export const ShowAsPickerLazy = dynamic(() => import('./show-as-picker').then((m) => m.ShowAsPicker))
 // 막대 · 고리(NG-1) — 게이지가 있는 칸이 있는 화면만 받는다
 export const GaugeLazy = dynamic(() => import('./gauge-view').then((m) => m.Gauge))
+// 설명(DD-1) — 말풍선은 ⓘ 를 처음 열 때, 입력칸은 고치기를 열 때 받는다. `ssr: false` 는 기다림의 경계다 — 없으면 받는 동안 화면의 급한 갱신이
+// 모두 멈춰, 그사이 다른 칸에 친 글이 옛 값으로 되돌아간다(말풍선은 마우스가 스치기만 해도 받는다)
+export const PropertyTooltipLazy = dynamic(() => import('./property-tooltip').then((m) => m.PropertyTooltip), { ssr: false })
+export const PropertyDescriptionFormLazy = dynamic(() => import('./description-editor').then((m) => m.PropertyDescriptionForm), { ssr: false })
+export const DatabaseDescriptionEditorLazy = dynamic(() => import('./description-editor').then((m) => m.DatabaseDescriptionEditor), { ssr: false })
 // 날짜 형식 고르개(DF-1) — 위와 같다
 export const DateFormatPickerLazy = dynamic(() => import('./date-format-picker').then((m) => m.DateFormatPicker))
 // 형식을 고른 날짜 칸 · 시각의 글(DF-1) — 그런 칸이 있는 화면만 받는다(기본 모양은 `cell-view.tsx` 의 평문 길)

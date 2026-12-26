@@ -145,6 +145,12 @@ function PublicView({ read }: { read: PublicRead }): ReactNode {
       <h1 className="pub-title" data-testid="public-title">
         {untitled ? UNTITLED : <RichText runs={view.title} view={view} blockId={view.target.pageId} />}
       </h1>
+      {/* 데이터베이스 설명(DD-1) — 평문 그대로(글자로만 그린다). 없으면 자리도 없다 */}
+      {view.table !== null && view.databaseDescriptions.has(view.target.pageId) && (
+        <p className="pub-db-description" data-testid="public-db-description">
+          {view.databaseDescriptions.get(view.target.pageId)}
+        </p>
+      )}
       {/* 데이터베이스의 행이면 제목 아래에 속성 묶음(6a-2c-2) */}
       {view.rowProperties !== null && <PublicRowPropertiesView properties={view.rowProperties} view={view} />}
       {/* 게시된 데이터베이스는 본문 대신 표(6a-2c-2 · 정본 [보강] 공개 화면 ⑩) */}

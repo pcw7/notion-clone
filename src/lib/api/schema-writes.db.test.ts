@@ -295,7 +295,7 @@ describe('POST /v1/databases', () => {
 
     assertError(await createDb(owner, { parent: { type: 'workspace', workspace: true }, title: text('표') }), 400, 'validation_error', /top of the workspace/)
     assertError(await createDb(owner, { parent: { type: 'workspace', workspace: true }, title: text('표'), is_inline: false }), 400, 'validation_error', /top of the workspace/)
-    assertError(await createDb(owner, under({ description: text('설명') })), 400, 'validation_error', /descriptions are not supported/)
+    assertError(await createDb(owner, under({ description: text('가'.repeat(1500)).concat(text('나'.repeat(501))) })), 400, 'validation_error', /longer than 2000/)
     assertError(await createDb(owner, under({ cover: { type: 'external', external: { url: 'https://example.com/a.png' } } })), 400, 'validation_error', /covers are not supported/)
     assertError(await createDb(owner, under({ database_type: 'tasks' })), 400, 'validation_error', /body\.database_type should be not present/)
     assertError(await createDb(member, under()), 404, 'object_not_found', /Could not find page/)
@@ -376,7 +376,22 @@ describe('PATCH /v1/databases/{id}', () => {
     assert.equal(plainOf(dig(unlocked, 'title')), '풀고 고침')
     ok(await patchSource(owner, ds, { properties: { 점수: { number: {} } } }))
 
-    assertError(await patchDb(owner, id, { description: text('설명') }), 400, 'validation_error', /descriptions are not supported/)
+    // 설명(DD-1) — 평문으로 저장(서식은 버린다) · 읽기의 왕복 · 빈 배열은 지우기
+    const described = ok(await patchDb(owner, id, { description: [{ type: 'text', text: { content: '  굵은 ' }, annotations: { bold: true } }, ...text('설명\n둘째 줄 ')] }))
+    assert.equal(plainOf(dig(described, 'description')), '굵은 설명\n둘째 줄')
+    assert.equal(dig(described, 'description', 0, 'annotations', 'bold'), false, '서식은 버린다')
+    assert.equal(plainOf(dig(ok(await getDb(owner, id)), 'description')), '굵은 설명\n둘째 줄')
+    ok(await patchDb(owner, id, { description: dig(described, 'description') }))
+    ok(await patchDb(owner, id, { title: text('설명은 그대로') }))
+    assert.equal(plainOf(dig(ok(await getDb(owner, id)), 'description')), '굵은 설명\n둘째 줄')
+    assertError(await patchDb(owner, id, { title: text('남으면 안 됨'), description: text('가'.repeat(2000)).concat(text('나')) }), 400, 'validation_error', /longer than 2000/)
+    assert.equal(plainOf(dig(ok(await getDb(owner, id)), 'title')), '설명은 그대로', '거부된 요청은 아무것도 바꾸지 않는다')
+    assert.deepEqual(dig(ok(await patchDb(owner, id, { description: [] })), 'description'), [])
+    ok(await patchDb(owner, id, { is_locked: true }))
+    assertError(await patchDb(owner, id, { description: text('잠긴 채') }), 400, 'validation_error', /locked/)
+    ok(await patchDb(owner, id, { is_locked: false }))
+    const made = ok(await createDb(owner, { parent: { page_id: page.id }, title: text('설명 있는 표'), description: text(' 만들 때 ') }))
+    assert.equal(plainOf(dig(made, 'description')), '만들 때')
 
     const trashed = ok(await patchDb(owner, id, { in_trash: true }))
     assert.equal(dig(trashed, 'in_trash'), true)

@@ -28,6 +28,8 @@ import type { DateFormat, TimeFormat } from './date-look.ts'
 type ColumnBase = {
   readonly propertyId: string
   readonly name: string
+  /** 속성 설명(DD-1 · `property.description`) — 없으면 없다(빈 글도 없는 것). */
+  readonly description?: string
   readonly visible: boolean
   readonly orderKey: string
   readonly width: number | null
