@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { ViewFilterNotice } from '@/lib/database/view'
 import { viewNoticeText } from '@/lib/database/view-notice-text'
-import { ackViewNotices } from './table-api'
+import { ackViewNotices } from './table-api-panels'
 
 export function FilterNoticeBanner({
   workspaceId,

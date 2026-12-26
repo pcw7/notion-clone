@@ -37,7 +37,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Link from '@/app/link'
 import { useRouter } from 'next/navigation'
 
-import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import * as adminApi from './table-api-admin'
 import type { DatabaseListItem } from '@/lib/database/database'
 
@@ -149,7 +149,7 @@ export function DataSourcePanel(props: {
     setDetaching(null)
     setBusy(true)
     setLinkQuery('')
-    const listed = await api.listDatabases(workspaceId)
+    const listed = await panelsApi.listDatabases(workspaceId)
     setBusy(false)
     if (!listed.ok) {
       setError(listed.message)
@@ -172,7 +172,7 @@ export function DataSourcePanel(props: {
     if (!linkOpen) return
     let alive = true
     const timer = window.setTimeout(() => {
-      void api.listDatabases(workspaceId, linkQuery).then((listed) => {
+      void panelsApi.listDatabases(workspaceId, linkQuery).then((listed) => {
         if (alive && listed.ok) applyCandidates(listed.value)
       })
     }, 200)

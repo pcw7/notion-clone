@@ -17,7 +17,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { ROLLUP_FUNCTION_LABEL, resolveRollupSource, type RollupFunction } from '@/lib/database/rollup-functions'
 import type { PropertySummary } from '@/lib/database/property'
-import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import type { RelationChoice } from './add-column'
 
 const FIELD =
@@ -62,7 +62,7 @@ export function RollupSourceEditor({
   const loadTargets = (choice: RelationChoice | undefined) => {
     const seq = ++asked.current
     if (choice === undefined) return
-    void api.readProperties(workspaceId, choice.targetDataSourceId).then((result) => {
+    void panelsApi.readProperties(workspaceId, choice.targetDataSourceId).then((result) => {
       if (seq !== asked.current) return
       if (!result.ok) {
         setError(result.message)

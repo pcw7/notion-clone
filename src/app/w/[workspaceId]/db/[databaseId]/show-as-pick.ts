@@ -5,7 +5,7 @@
  */
 
 import type { ShowAs } from '@/lib/database/gauge'
-import { setShowAs } from './table-api'
+import { setShowAs } from './table-api-panels'
 
 export async function pickShowAs(on: {
   workspaceId: string

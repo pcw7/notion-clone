@@ -13,7 +13,8 @@ import { startTransition, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { TOPBAR_BUTTON } from '../../topbar-style'
-import { requestDatabaseDuplicate, type DuplicateNote } from '../../duplicate-page'
+import type { DuplicateNote } from '../../duplicate-page'
+import { requestDatabaseDuplicate } from '../../duplicate-lazy'
 
 export function DuplicateDatabaseButton({ workspaceId, databaseId }: { workspaceId: string; databaseId: string }) {
   const router = useRouter()

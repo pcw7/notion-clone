@@ -94,6 +94,7 @@ import { EDITED_OUT_OF_VIEW_NOTICE, MOVED_OUT_OF_VIEW_NOTICE } from '@/lib/datab
 import { duplicatedRowNote, templateRowNote, UNTITLED_TEMPLATE, type DefaultTemplate } from '@/lib/database/new-row'
 import { CALCULATION_LABEL, formatCalculation, type Calculation, type CalculationResult } from '@/lib/database/calculations'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { OptionChip, type PeopleNames, type RelationIcons, type RelationLabels } from './cell-view'
 import { NewRowMenu } from './new-row-menu'
 import { rowMenuItems, type RowMenuItem } from '@/lib/database/row-menu'
@@ -366,7 +367,7 @@ export function DatabaseBoard(props: {
   const refreshCalculations = async () => {
     if (calculation === null) return
     const seq = ++calcSeq.current
-    const result = await api.loadGroupCalculations(workspaceId, viewId, props.search)
+    const result = await panelsApi.loadGroupCalculations(workspaceId, viewId, props.search)
     if (seq !== calcSeq.current) return
     if (!result.ok) {
       setError(result.message)

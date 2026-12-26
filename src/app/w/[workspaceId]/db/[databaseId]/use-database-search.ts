@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react'
 
 import type { DatabaseListItem } from '@/lib/database/database'
 import { DATABASE_LIST_LIMIT } from '@/lib/database/linked-picker'
-import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 
 export type DatabaseSearch = {
   readonly query: string
@@ -45,7 +45,7 @@ export function useDatabaseSearch(
     // 비어 있으면(처음 · 지운 뒤) 바로, 글자를 치는 중이면 잠시 뒤에
     const timer = window.setTimeout(
       () => {
-        void api.listDatabases(workspaceId, query).then((result) => {
+        void panelsApi.listDatabases(workspaceId, query).then((result) => {
           if (!alive) return
           setError(result.ok ? null : result.message)
           setFound(result.ok ? result.value : [])

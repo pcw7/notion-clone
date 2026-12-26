@@ -43,6 +43,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { UNTITLED_TEMPLATE, type DefaultTemplate } from '@/lib/database/new-row'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { PageIconView } from '../../page-icon-view'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import dynamic from 'next/dynamic'
@@ -145,7 +146,7 @@ export function NewRowMenu(props: {
     setMoreFor(null)
     setRepeatFor(null)
     focusMoreOf.current = null
-    const listed = await api.listTemplates(workspaceId, dataSourceId)
+    const listed = await panelsApi.listTemplates(workspaceId, dataSourceId)
     if (listed.ok) setTemplates(listed.value)
     else setError(listed.message)
   }

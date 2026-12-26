@@ -24,6 +24,7 @@ import { describeRule, type RuleColumn } from '@/lib/database/filter-draft'
 import { readNumberFormat } from '@/lib/database/number-format'
 import { containsAcrossLayers } from '../../anchored-layer'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import * as automationApi from './table-api-automation'
 import { AutomationEditor } from './automation-editor'
 import { actionSummary, deliveryLabel, disabledMessage, runRowLabel, runStatusLabel, stepLine, triggerSummary, type TriggerNames } from './automation-messages'
@@ -87,7 +88,7 @@ export function AutomationPanel(props: {
     setRunsFor(null)
     setConfirming(null)
     setEditing(null)
-    const [listed, properties] = await Promise.all([automationApi.listDbAutomations(workspaceId, dataSourceId), api.readProperties(workspaceId, dataSourceId)])
+    const [listed, properties] = await Promise.all([automationApi.listDbAutomations(workspaceId, dataSourceId), panelsApi.readProperties(workspaceId, dataSourceId)])
     if (!listed.ok) {
       setError(listed.message)
       return

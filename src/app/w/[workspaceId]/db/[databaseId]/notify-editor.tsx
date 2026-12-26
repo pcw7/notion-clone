@@ -19,6 +19,7 @@ import type { PropertySummary } from '@/lib/database/property'
 import { isAutomationCellType } from '@/lib/database/property-types'
 import { joinNotifyMessage as join, MAX_NOTIFY_MESSAGE, MAX_NOTIFY_USERS, splitNotifyMessage as split } from './notify-message'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 
 type NotifyConfig = { readonly to: { readonly users: readonly string[]; readonly people_property_ids: readonly string[] } }
 
@@ -59,7 +60,7 @@ export default function NotifyEditor({
   useEffect(() => {
     if (!hasRow) return
     let alive = true
-    void api.readProperties(workspaceId, dataSourceId).then((r) => {
+    void panelsApi.readProperties(workspaceId, dataSourceId).then((r) => {
       if (alive && r.ok) setProps(r.value)
     })
     return () => {
@@ -83,7 +84,7 @@ export default function NotifyEditor({
   useEffect(() => {
     let alive = true
     const timer = setTimeout(() => {
-      void api.searchPeople(workspaceId, query.trim()).then((r) => {
+      void panelsApi.searchPeople(workspaceId, query.trim()).then((r) => {
         if (alive) setCandidates(r.ok ? r.value.filter((c) => !c.guest) : [])
       })
     }, 120)

@@ -19,7 +19,8 @@ import { usePageCommand } from '../page-commands'
 const DUPLICATE_WORDS = ['복제', '사본', 'duplicate', 'copy page'] as const
 import { useRouter } from 'next/navigation'
 
-import { requestDuplicate, requestRowDuplicate, type DuplicateNote } from '../duplicate-page'
+import type { DuplicateNote } from '../duplicate-page'
+import { requestDuplicate, requestRowDuplicate } from '../duplicate-lazy'
 
 /**
  * `row` 이면 데이터베이스의 **행**을 복제한다(DR-1) — 사본은 같은 표의 원본 바로 뒤 행이고 누르면 그 행 페이지로 간다. 같은 메뉴 줄 · 같은 말(사본 열기 ·

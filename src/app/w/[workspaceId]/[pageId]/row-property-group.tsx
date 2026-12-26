@@ -37,7 +37,7 @@ import { GROUP_MODULE } from '@/lib/database/layout-modules'
 import type { PageSettings } from '@/lib/database/page-settings'
 import { DatabaseTable } from '../db/[databaseId]/database-table'
 import { useTableChanges } from '../db/[databaseId]/use-table-changes'
-import * as api from '../db/[databaseId]/table-api'
+import * as panelsApi from '../db/[databaseId]/table-api-panels'
 import { RowLayoutEditor } from './row-layout-editor'
 
 const keyOf = (columns: readonly ViewColumn[]): string => columns.map((c) => c.propertyId).join(',')
@@ -150,7 +150,7 @@ export function RowPropertyGroup(
 
   /** 레이아웃 버전을 묻고, 이 화면이 모르는 버전이면 다시 그린다. */
   const checkLayout = async () => {
-    const now = await api.layoutVersion(table.workspaceId, table.dataSourceId)
+    const now = await panelsApi.layoutVersion(table.workspaceId, table.dataSourceId)
     if (!now.ok || !/^\d+$/.test(now.value) || BigInt(now.value) <= BigInt(knownVersion.current)) return
     knownVersion.current = now.value
     startTransition(() => router.refresh())
@@ -182,7 +182,7 @@ export function RowPropertyGroup(
   const undo = async () => {
     setUndoing(true)
     setUndoError(null)
-    const result = await api.undoLayout(table.workspaceId, table.dataSourceId, layoutVersion)
+    const result = await panelsApi.undoLayout(table.workspaceId, table.dataSourceId, layoutVersion)
     setUndoing(false)
     if (!result.ok) {
       setUndoError(result.message)

@@ -87,6 +87,7 @@ import {
 import { cellText, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
 import { PageIconView } from '../../page-icon-view'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { EDITED_OUT_OF_VIEW_NOTICE, MOVED_OUT_OF_VIEW_NOTICE } from '@/lib/database/out-of-view'
 import { SearchEmpty } from './view-search'
 import { useAdoptServerValue, useLiveServerRefresh } from './use-table-changes'
@@ -605,7 +606,7 @@ export function DatabaseCalendar(props: {
         {props.undated > 0 && (
           <UndatedChip
             count={props.undated}
-            load={(cursor) => api.loadUndatedRows(workspaceId, viewId, cursor, props.search ?? null)}
+            load={(cursor) => panelsApi.loadUndatedRows(workspaceId, viewId, cursor, props.search ?? null)}
             hrefOf={(rowId) => rowOpenHref(workspaceId, rowId, props.peekBase ?? null)}
             // 목록에서 달력으로 끌어 날짜 주기(D-1) — 고칠 수 있을 때만 · 막대 끌기와 같은 칸 재기 · 같은 표시
             place={

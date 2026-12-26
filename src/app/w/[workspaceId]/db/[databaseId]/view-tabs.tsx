@@ -66,6 +66,7 @@ import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { moveMenuFocus } from './row-menu-keys'
 import { useScreenRouter as useRouter } from './screen-router'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 
 /** CSV 합치기 창(CV-2)은 처음 열 때 받는다. */
 const CsvMergeDialog = dynamic(() => import('./csv-merge-dialog').then((m) => m.CsvMergeDialog), { ssr: false })
@@ -249,7 +250,7 @@ export function ViewTabs({
   const create = async (type: MvpViewType) => {
     setBusy(true)
     setError(null)
-    const result = await api.createView(workspaceId, databaseId, {
+    const result = await panelsApi.createView(workspaceId, databaseId, {
       type,
       name: VIEW_TYPE_LABEL[type],
       ...(sources.length > 1 && addSource !== '' ? { dataSourceId: addSource } : {}),
@@ -307,7 +308,7 @@ export function ViewTabs({
   const duplicate = async (personal: boolean) => {
     setBusy(true)
     setError(null)
-    const result = await api.duplicateView(workspaceId, currentId, personal)
+    const result = await panelsApi.duplicateView(workspaceId, currentId, personal)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)
@@ -321,7 +322,7 @@ export function ViewTabs({
   const share = async () => {
     setBusy(true)
     setError(null)
-    const result = await api.shareView(workspaceId, currentId)
+    const result = await panelsApi.shareView(workspaceId, currentId)
     setBusy(false)
     if (!result.ok) {
       setAskingShare(false)
@@ -373,7 +374,7 @@ export function ViewTabs({
   const moveTabTo = async (viewId: string, before: string | null) => {
     setBusy(true)
     setError(null)
-    const result = await api.moveViewTab(workspaceId, viewId, before)
+    const result = await panelsApi.moveViewTab(workspaceId, viewId, before)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)
@@ -395,7 +396,7 @@ export function ViewTabs({
     const result =
       lastOfSource && currentSource !== null
         ? await (await import('./table-api-admin')).trashDataSource(workspaceId, currentSource)
-        : await api.deleteView(workspaceId, current.id)
+        : await panelsApi.deleteView(workspaceId, current.id)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)

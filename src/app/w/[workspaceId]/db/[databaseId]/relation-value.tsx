@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import { rowTitleLabel, type RowTitleMap } from '@/lib/database/filter-draft'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { PageIconView } from '../../page-icon-view'
 
@@ -115,7 +116,7 @@ function RowPicker({
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
-      void api.searchFilterRows(workspaceId, dataSourceId, propertyId, query.trim()).then((result) => {
+      void panelsApi.searchFilterRows(workspaceId, dataSourceId, propertyId, query.trim()).then((result) => {
         if (live) setCandidates(result.ok ? result.value : [])
       })
     }, 120)
