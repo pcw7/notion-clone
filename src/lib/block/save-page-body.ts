@@ -72,7 +72,7 @@ import { countFileReferences, fileReferenceDelta } from './image.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps, readableScopes } from '../permissions/effective.ts'
 import { isLocked } from '../permissions/lock.ts'
-import { orderKeyBetween } from './order-key.ts'
+import { siblingKeys } from './sibling-keys.ts'
 import { relocateSubtree, MoveError } from './move-page.ts'
 import { pageChangeAccess, trashSubtreeRows } from './trash-rows.ts'
 import { openPageBody } from './body-write.ts'
@@ -233,35 +233,11 @@ export async function reindexPageFromRows(tx: Tx, pageId: string): Promise<boole
  * (따로 읽으면 그 사이의 저장이 빠진다) 트랜잭션을 받는다.
  *
  * 휴지통에 있는 자식 페이지는 문서에 넣지 않는다. 다만 그 키는 점유된 상태로 남아 있고(B2), 저장 시
- * `assignSiblingKeys` 가 비켜간다.
+ * `sibling-keys.ts` 가 비켜간다.
  */
 export async function readLiveBody(tx: Tx, ctx: SessionContext, pageId: string): Promise<EditorDoc> {
   const scope = await readScope(tx, ctx, pageId)
   return rowsToDoc(pageId, scope.filter((r) => r.lifecycle === 'live'))
-}
-
-// ── order_key 할당 ────────────────────────────────────────────────────
-
-/**
- * 문서 밖 형제가 점유한 키를 피해 형제 키를 매긴다.
- *
- * 문서 밖 형제는 **휴지통에 있는 자식 페이지**다. B2 가 "삭제 시 parent_id ·
- * order_key 를 절대 변경하지 않는다"고 정했으므로 그 키를 밀어낼 수 없다.
- * 그래서 우리 쪽이 비켜간다 — 점유된 키가 나오면 한 칸 더 나아간다.
- *
- * 점유가 없으면(보통) 결과는 `a0, a1, …` 로 **결정론적**이다. 그래서 문서가
- * 안 바뀌면 키도 그대로고 저장이 쓰기 0건이 된다.
- */
-function assignSiblingKeys(count: number, occupied: ReadonlySet<string>): string[] {
-  const keys: string[] = []
-  let prev: string | null = null
-  for (let i = 0; i < count; i += 1) {
-    let key = orderKeyBetween(prev, null)
-    while (occupied.has(key)) key = orderKeyBetween(key, null)
-    keys.push(key)
-    prev = key
-  }
-  return keys
 }
 
 // ── 저장 ──────────────────────────────────────────────────────────────
@@ -484,7 +460,7 @@ async function projectRows(
     return row?.parent_id !== b.parentId || stableJson(row.ancestor_path) !== stableJson(b.ancestorPath)
   })
 
-  // ── order_key 재할당 (문서 밖 형제를 피한다) ──────────────────────
+  // ── order_key 재할당 (지킬 수 있는 키는 지키고 · 문서 밖 형제를 피한다) ──────────────────────
   const occupiedByParent = new Map<string, Set<string>>()
   for (const row of scope) {
     if (docIds.has(row.id)) continue
@@ -494,16 +470,19 @@ async function projectRows(
     occupiedByParent.set(row.parent_id, set)
   }
 
-  const targets = withReassignedKeys(projection.blocks, occupiedByParent)
+  const existing = new Map(scope.map((r) => [r.id, r]))
+  const targets = withReassignedKeys(projection.blocks, existing, occupiedByParent)
 
   // ── 차집합 ────────────────────────────────────────────────────────
-  const existing = new Map(scope.map((r) => [r.id, r]))
   const toDelete = scope
     .filter((r) => !docIds.has(r.id) && !isRefType(r.type))
     .map((r) => r.id)
 
   const toInsert: ProjectedBlock[] = []
-  const toUpdate: ProjectedBlock[] = []
+  /** 내용이 바뀌거나 다른 블록 밑으로 옮긴 것 — "마지막 편집"이 바뀐다(정본 [보강 ED-2] ② "바뀐 블록만"). */
+  const edited: ProjectedBlock[] = []
+  /** 자리만 바뀐 것(형제 사이의 순서 · 조상의 경로) — 누가 고친 것이 아니라 "마지막 편집"은 그대로다(FX-23). */
+  const shifted: ProjectedBlock[] = []
   const keyChanges: ProjectedBlock[] = []
 
   for (const target of targets) {
@@ -513,7 +492,7 @@ async function projectRows(
       continue
     }
     // ★ "키가 바뀌는 행"이 아니라 **(부모, 키) 자리가 바뀌는 행**이다.
-    // 키는 위치로 결정론적으로 매겨지므로(a0, a1, …) 루트 첫 블록을 다른 블록의
+    // 새 형제 그룹의 키도 a0 부터 매겨지므로 루트 첫 블록을 다른 블록의
     // 첫 자식으로 옮기면 키 문자열은 a0 그대로이고 부모만 바뀐다. 키만 비교하면
     // 이 행은 임시 키로 비켜나지 않고 옛 자리 (옛 부모, a0) 에 남는데, 그 자리로
     // 들어오는 형제의 UPDATE 가 먼저 돌면 UNIQUE 에 걸린다. 드래그(F-01-08)의
@@ -525,14 +504,16 @@ async function projectRows(
       // 자식 페이지 · 인라인 데이터베이스(I-1)는 순서(그리고 필요하면 부모)만. 내용(이름 · 아이콘 · format)은 그 블록의 것이다.
       continue
     }
-    const changed =
+    if (
       row.type !== target.type ||
       row.parent_id !== target.parentId ||
-      row.order_key !== target.orderKey ||
-      stableJson(row.ancestor_path) !== stableJson(target.ancestorPath) ||
       stableJson(row.properties ?? {}) !== stableJson(target.properties) ||
       stableJson(row.format ?? {}) !== stableJson(target.format)
-    if (changed) toUpdate.push(target)
+    ) {
+      edited.push(target)
+    } else if (row.order_key !== target.orderKey || stableJson(row.ancestor_path) !== stableJson(target.ancestorPath)) {
+      shifted.push(target)
+    }
   }
 
   // ── 쓰기 ──────────────────────────────────────────────────────────
@@ -565,51 +546,40 @@ async function projectRows(
     )
   }
 
-  // 개별 문장으로 쓴다. 위의 차집합 계산 덕분에 아무것도 안 바뀐 저장은
-  // 여기서 0건이 되고, 보통의 타이핑은 1~3건이다. 한 페이지를 통째로 새로
-  // 만드는 경우에만 블록 수만큼 문장이 나가는데, 그때가 문제가 되면
-  // unnest 배치로 바꾼다 (§9-Q1 의 관측 대상).
-  for (const b of toInsert) {
+  // 여러 행을 한 문장으로 쓴다 — 행마다 문장이면 줄 수만큼 왕복한다(FX-23). 아무것도 안 바뀐 저장은 여기서 0건이다.
+  // 최종 키끼리 부딪히지 않는다: 자리가 바뀌는 행은 ②에서 모두 임시 키로 비켜났다.
+  if (toInsert.length > 0) {
     await tx.query(
       `INSERT INTO block (
          id, workspace_id, type, parent_type, parent_id, order_key,
          ancestor_path, perm_scope_id, properties, format,
          created_by, created_at, last_edited_by, last_edited_at
-       ) VALUES ($1, $2, $3, 'block', $4, $5, $6::uuid[], $7, $8::jsonb, $9::jsonb,
-                 $10, now(), $10, now())`,
-      [
-        b.id,
-        ctx.workspaceId,
-        b.type,
-        b.parentId,
-        b.orderKey,
-        b.ancestorPath,
-        page.perm_scope_id,
-        JSON.stringify(b.properties),
-        JSON.stringify(b.format),
-        ctx.userId,
-      ],
+       )
+       SELECT n.id, $2, n.type, 'block', n.parent, n.key, n.path, $3, n.properties, n.format, $4, now(), $4, now()
+         FROM jsonb_to_recordset($1::jsonb) AS n(id uuid, type text, parent uuid, key text, path uuid[], properties jsonb, format jsonb)`,
+      [rowsJson(toInsert), ctx.workspaceId, page.perm_scope_id, ctx.userId],
     )
   }
 
-  for (const b of toUpdate) {
+  if (edited.length > 0) {
     await tx.query(
-      `UPDATE block
-          SET type = $3, parent_id = $4, order_key = $5, ancestor_path = $6::uuid[],
-              properties = $7::jsonb, format = $8::jsonb,
-              last_edited_by = $9, last_edited_at = now()
-        WHERE id = $1 AND workspace_id = $2`,
-      [
-        b.id,
-        ctx.workspaceId,
-        b.type,
-        b.parentId,
-        b.orderKey,
-        b.ancestorPath,
-        JSON.stringify(b.properties),
-        JSON.stringify(b.format),
-        ctx.userId,
-      ],
+      `UPDATE block b
+          SET type = n.type, parent_id = n.parent, order_key = n.key, ancestor_path = n.path,
+              properties = n.properties, format = n.format,
+              last_edited_by = $3, last_edited_at = now()
+         FROM jsonb_to_recordset($1::jsonb) AS n(id uuid, type text, parent uuid, key text, path uuid[], properties jsonb, format jsonb)
+        WHERE b.id = n.id AND b.workspace_id = $2`,
+      [rowsJson(edited), ctx.workspaceId, ctx.userId],
+    )
+  }
+
+  if (shifted.length > 0) {
+    await tx.query(
+      `UPDATE block b
+          SET order_key = n.key, ancestor_path = n.path
+         FROM jsonb_to_recordset($1::jsonb) AS n(id uuid, key text, path uuid[])
+        WHERE b.id = n.id AND b.workspace_id = $2`,
+      [JSON.stringify(shifted.map((b) => ({ id: b.id, key: b.orderKey, path: b.ancestorPath }))), ctx.workspaceId],
     )
   }
 
@@ -662,12 +632,14 @@ async function projectRows(
   }
 
   // 남은 자식 페이지(순서만 바뀐 것)는 임시 키에 있다. 키만 확정한다.
-  const updatedIds = new Set(toUpdate.map((b) => b.id))
-  for (const b of keyChanges) {
-    if (updatedIds.has(b.id) || movedPageIds.has(b.id)) continue
+  const placedIds = new Set([...edited, ...shifted].map((b) => b.id))
+  const reordered = keyChanges.filter((b) => !placedIds.has(b.id) && !movedPageIds.has(b.id))
+  if (reordered.length > 0) {
     await tx.query(
-      `UPDATE block SET order_key = $3 WHERE id = $1 AND workspace_id = $2`,
-      [b.id, ctx.workspaceId, b.orderKey],
+      `UPDATE block b SET order_key = n.key
+         FROM jsonb_to_recordset($1::jsonb) AS n(id uuid, key text)
+        WHERE b.id = n.id AND b.workspace_id = $2`,
+      [JSON.stringify(reordered.map((b) => ({ id: b.id, key: b.orderKey }))), ctx.workspaceId],
     )
   }
 
@@ -704,7 +676,8 @@ async function projectRows(
   const wroteSomething =
     toDelete.length > 0 ||
     toInsert.length > 0 ||
-    toUpdate.length > 0 ||
+    edited.length > 0 ||
+    shifted.length > 0 ||
     keyChanges.length > 0 ||
     pageRefMoves.length > 0 ||
     // 휴지통으로 보낸 하위 페이지가 있다 — 본문이 보이는 모양이 바뀌었다. 거부 모드는 빠진 것이 있으면 여기까지 오지 않는다.
@@ -764,25 +737,39 @@ async function projectRows(
     version,
     writes: {
       inserted: toInsert.length,
-      updated: toUpdate.length,
+      updated: edited.length + shifted.length,
       deleted: toDelete.length,
       reordered: keyChanges.length,
     },
   } as const
 }
 
+/** 한 문장으로 쓸 행들. */
+const rowsJson = (blocks: readonly ProjectedBlock[]): string =>
+  JSON.stringify(
+    blocks.map((b) => ({
+      id: b.id,
+      type: b.type,
+      parent: b.parentId,
+      key: b.orderKey,
+      path: b.ancestorPath,
+      properties: b.properties,
+      format: b.format,
+    })),
+  )
+
 /**
- * 투영 결과의 `order_key` 를 점유 키를 피한 값으로 다시 매긴다.
+ * 투영 결과의 `order_key` 를 지금 행의 키에 맞춘다 — 서로의 순서가 그대로인 형제는 키를 지키고, 나머지만 점유 키를 피해 새로 받는다
+ * (`sibling-keys.ts` · FX-23).
  *
- * `projectDocument` 는 순수 함수라 DB 상태(휴지통 형제의 키)를 모른다.
+ * `projectDocument` 는 순수 함수라 DB 상태(지금의 키 · 휴지통 형제의 키)를 모른다.
  * 그 정보는 여기서만 알 수 있으므로 이 단계를 분리했다.
  */
 function withReassignedKeys(
   blocks: readonly ProjectedBlock[],
+  existing: ReadonlyMap<string, ScopeRow>,
   occupiedByParent: ReadonlyMap<string, ReadonlySet<string>>,
 ): ProjectedBlock[] {
-  if (occupiedByParent.size === 0) return [...blocks]
-
   const groups = new Map<string, ProjectedBlock[]>()
   for (const b of blocks) {
     const list = groups.get(b.parentId)
@@ -792,19 +779,20 @@ function withReassignedKeys(
 
   const remapped = new Map<string, string>()
   for (const [parentId, siblings] of groups) {
-    const occupied = occupiedByParent.get(parentId)
-    if (!occupied || occupied.size === 0) continue
     // position 순 = 문서 순서. projectDocument 가 전위 순회로 매긴 값이다.
     const ordered = [...siblings].sort((a, b) => a.position - b.position)
-    const keys = assignSiblingKeys(ordered.length, occupied)
+    const current = ordered.map((b) => {
+      const row = existing.get(b.id)
+      return row !== undefined && row.parent_id === parentId ? row.order_key : null
+    })
+    const keys = siblingKeys(current, occupiedByParent.get(parentId) ?? NO_KEYS)
     ordered.forEach((b, i) => remapped.set(b.id, keys[i]))
   }
 
-  return blocks.map((b) => {
-    const key = remapped.get(b.id)
-    return key === undefined ? b : { ...b, orderKey: key }
-  })
+  return blocks.map((b) => ({ ...b, orderKey: remapped.get(b.id) ?? b.orderKey }))
 }
+
+const NO_KEYS: ReadonlySet<string> = new Set()
 
 // ── 조회 ──────────────────────────────────────────────────────────────
 

@@ -193,6 +193,65 @@ describe('savePageBody — 안 바뀌면 안 쓴다 (§9-Q1 쓰기 증폭)', () 
   })
 })
 
+describe('savePageBody — 자리만 밀린 줄은 쓰지 않는다 (FX-23)', () => {
+  const para = (text: string): EditorBlock => blk('paragraph', text)
+  type Line = { id: string; order_key: string; parent_id: string; last_edited_by: string; stamp: string }
+  const linesOf = async (pageId: string): Promise<Map<string, Line>> =>
+    new Map(
+      (
+        await query<Line>(
+          `SELECT id, order_key, parent_id, last_edited_by, last_edited_at::text AS stamp FROM block
+            WHERE ancestor_path @> ARRAY[$1]::uuid[] AND parent_type = 'block' AND type <> 'page'`,
+          [pageId],
+        )
+      ).map((r) => [r.id, r]),
+    )
+
+  test('★ 맨 위에 한 줄을 넣으면 그 행만 — 아래 줄의 키 · 마지막 편집은 그대로', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const mate = await joinAs(fx.workspaceId, await createUser('줄을 넣은 동료'), 'member')
+    const page = await createPage(fx.owner.ctx, { title: [] })
+    const lines = Array.from({ length: 30 }, (_, i) => para(`줄 ${i}`))
+    assert.ok((await savePageBody(fx.owner.ctx, page.id, { blocks: lines })).ok)
+    const before = await linesOf(page.id)
+
+    const top = para('맨 위')
+    const saved = await savePageBody(mate.ctx, page.id, { blocks: [top, ...lines] })
+    assert.ok(saved.ok)
+    assert.deepEqual(saved.writes, { inserted: 1, updated: 0, deleted: 0, reordered: 0 })
+    const after = await linesOf(page.id)
+    for (const line of lines) assert.deepEqual(after.get(line.id), before.get(line.id))
+    assert.equal(after.get(top.id)?.last_edited_by, mate.ctx.userId)
+    assert.deepEqual((await loadPageBody(fx.owner.ctx, page.id))?.doc.blocks.map((b) => b.id), [top.id, ...lines.map((b) => b.id)])
+  })
+
+  test('★ 한 줄을 옮기면 그 행의 키만 · 들여쓰면 그 줄만 "고친 것"이고 딸려 간 자식은 아니다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const mate = await joinAs(fx.workspaceId, await createUser('줄을 옮긴 동료'), 'member')
+    const page = await createPage(fx.owner.ctx, { title: [] })
+    const child = para('자식')
+    const [a, b, c, d] = [para('가'), para('나'), { ...para('다'), children: [child] }, para('라')]
+    assert.ok((await savePageBody(fx.owner.ctx, page.id, { blocks: [a, b, c, d] })).ok)
+    const first = await linesOf(page.id)
+
+    const moved = await savePageBody(mate.ctx, page.id, { blocks: [d, a, b, c] })
+    assert.ok(moved.ok)
+    assert.deepEqual(moved.writes, { inserted: 0, updated: 1, deleted: 0, reordered: 1 })
+    const second = await linesOf(page.id)
+    for (const line of [a, b, c, child]) assert.deepEqual(second.get(line.id), first.get(line.id))
+    assert.ok(second.get(d.id)!.order_key < second.get(a.id)!.order_key)
+    assert.equal(second.get(d.id)?.last_edited_by, fx.owner.ctx.userId, '자리만 옮긴 것은 고친 것이 아니다')
+
+    const nested = await savePageBody(mate.ctx, page.id, { blocks: [d, a, { ...b, children: [c] }] })
+    assert.ok(nested.ok)
+    const third = await linesOf(page.id)
+    assert.deepEqual([third.get(c.id)?.parent_id, third.get(c.id)?.last_edited_by], [b.id, mate.ctx.userId])
+    assert.deepEqual([third.get(child.id)?.parent_id, third.get(child.id)?.last_edited_by], [c.id, fx.owner.ctx.userId])
+    const path = await query<{ ancestor_path: string[] }>(`SELECT ancestor_path FROM block WHERE id = $1`, [child.id])
+    assert.deepEqual(path[0].ancestor_path, [page.id, b.id, c.id])
+  })
+})
+
 describe('savePageBody — 순서 변경', () => {
   test('두 블록을 맞바꿔도 UNIQUE 에 걸리지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)

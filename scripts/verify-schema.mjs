@@ -357,6 +357,23 @@ try {
     else fail(`ix_user_session_device 가 틀렸다 — ${device || '없다'}`)
   }
 
+  // [보강 FX-23] 블록 · 페이지를 가리키는 외래 키에는 모두 색인이 있다 (0216) — 없으면 블록 하나를 지울 때마다 그 표를 처음부터 끝까지 읽는다
+  {
+    const bare = (
+      await client.query(
+        `SELECT c.conrelid::regclass::text AS tbl, a.attname AS col
+           FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+          WHERE c.contype = 'f' AND c.conparentid = 0 AND c.confrelid IN ('block'::regclass, 'page'::regclass)
+            AND NOT EXISTS (SELECT 1 FROM pg_index i
+                             WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1]
+                               AND (i.indpred IS NULL OR pg_get_expr(i.indpred, i.indrelid) = format('(%I IS NOT NULL)', a.attname)))
+          ORDER BY 1, 2`,
+      )
+    ).rows
+    if (bare.length === 0) ok('FX-23 블록 · 페이지를 가리키는 외래 키마다 색인이 있다')
+    else fail(`FX-23 색인 없는 외래 키 — ${bare.map((r) => `${r.tbl}.${r.col}`).join(' · ')}`)
+  }
+
   await mustReject(
     'U3 is_managed 인데 org 없음',
     `INSERT INTO "user" (id, name, is_managed, created_at) VALUES ($1,'관리자계정', true, now())`,
