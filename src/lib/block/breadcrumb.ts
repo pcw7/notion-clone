@@ -38,6 +38,8 @@ export type BreadcrumbItem = {
   readonly icon: PageIcon | null
   /** 누르면 갈 곳 — 지금 페이지(`current`)는 링크가 아니다. */
   readonly href: string | null
+  /** 데이터베이스 화면의 지금 칸만 — 제목 아래의 설명(DD-1). 남이 고치면 이 줄로 따라온다(이름과 같은 길). 없으면 없다. */
+  readonly description?: string
 }
 
 /** 경로의 줄 — 워크스페이스 · (teamspace) · 볼 수 있는 조상 · 지금 페이지. */
@@ -95,13 +97,14 @@ function ancestorItems(workspaceId: string, ancestors: BreadcrumbInput['ancestor
 export function databaseTrail(input: {
   readonly workspaceId: string
   readonly ancestors: BreadcrumbInput['ancestors']
-  readonly database: { readonly id: string; readonly name: string; readonly icon: PageIcon | null }
+  readonly database: { readonly id: string; readonly name: string; readonly icon: PageIcon | null; readonly description?: string | null }
 }): BreadcrumbTrail {
   const { workspaceId } = input
+  const { description } = input.database
   return [
     { kind: 'workspace', id: workspaceId, label: WORKSPACE_LABEL, icon: null, href: `/w/${workspaceId}` },
     ...ancestorItems(workspaceId, input.ancestors),
-    { kind: 'current', id: input.database.id, label: input.database.name || UNTITLED_PAGE, icon: input.database.icon, href: null },
+    { kind: 'current', id: input.database.id, label: input.database.name || UNTITLED_PAGE, icon: input.database.icon, href: null, ...(description ? { description } : {}) },
   ]
 }
 
@@ -166,6 +169,6 @@ export function sameTrail(a: BreadcrumbTrail | null, b: BreadcrumbTrail | null):
   if (a === null || b === null || a.length !== b.length) return false
   return a.every(
     (item, i) =>
-      item.kind === b[i].kind && item.id === b[i].id && item.label === b[i].label && item.href === b[i].href && samePageIcon(item.icon, b[i].icon),
+      item.kind === b[i].kind && item.id === b[i].id && item.label === b[i].label && item.href === b[i].href && item.description === b[i].description && samePageIcon(item.icon, b[i].icon),
   )
 }

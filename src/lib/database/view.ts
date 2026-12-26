@@ -442,7 +442,7 @@ type ViewRow = {
  */
 async function readColumns(tx: Tx, viewId: string): Promise<ViewColumn[]> {
   const rows = await tx.query<ColumnRow>(
-    `SELECT vp.property_id, p.name, p.type::text AS type, p.config,
+    `SELECT vp.property_id, p.name, p.description, p.type::text AS type, p.config,
             vp.visible, vp.order_idx, vp.width, vp.wrap, ds.unique_id_prefix, vp.calculation, vp.date_format, vp.time_format
        FROM view_property vp
        JOIN property p ON p.id = vp.property_id
@@ -463,7 +463,7 @@ async function readColumns(tx: Tx, viewId: string): Promise<ViewColumn[]> {
  */
 export async function readRecordColumns(tx: Tx, dataSourceId: string): Promise<ViewColumn[]> {
   const rows = await tx.query<ColumnRow>(
-    `SELECT p.id AS property_id, p.name, p.type::text AS type, p.config,
+    `SELECT p.id AS property_id, p.name, p.description, p.type::text AS type, p.config,
             true AS visible, p.order_idx, NULL::int AS width, false AS wrap, ds.unique_id_prefix, NULL::text AS calculation,
             NULL::text AS date_format, NULL::text AS time_format
        FROM property p
@@ -478,6 +478,7 @@ export async function readRecordColumns(tx: Tx, dataSourceId: string): Promise<V
 type ColumnRow = {
   property_id: string
   name: string
+  description: string | null
   type: string
   config: unknown
   visible: boolean
@@ -505,6 +506,8 @@ async function toColumns(tx: Tx, rows: readonly ColumnRow[]): Promise<ViewColumn
     const base = {
       propertyId: r.property_id,
       name: r.name,
+      // 설명(DD-1) — 빈 글(공백뿐)은 없는 것이다(API 로 넣을 수 있다)
+      ...(r.description !== null && r.description.trim() !== '' ? { description: r.description } : {}),
       visible: r.visible,
       orderKey: r.order_idx,
       width: r.width,

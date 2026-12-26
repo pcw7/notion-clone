@@ -66,6 +66,8 @@ export type ScreenHead = {
   readonly databaseId: string
   readonly name: string
   readonly icon: PageIcon | null
+  /** 제목 아래의 설명(DD-1) — 본문 안의 표는 **읽기만** 한다(고치기는 데이터베이스 화면). 없으면 null. */
+  readonly description: string | null
   /**
    * 본문 안에서 페이지 폭 전체로 펴는가(FW-1 · `database.is_full_width`) — 그릇 하나의 설정이다(연결된 뷰는 그릇이 따로라 저마다다). 어느 답에나 실린다 —
    * 안내만 선 묶음(볼 수 없는 원본 · 뷰가 없다)도 그 블록의 폭은 이 값이다.
@@ -168,6 +170,7 @@ export async function readScreenBundle(
       databaseId,
       name: database.value.name,
       icon: database.value.icon,
+      description: database.value.description,
       fullWidth,
       canSetFullWidth: database.value.access.canEditStructure && !(lock?.locked ?? false),
       canSetInline: database.value.access.canEditStructure && !(lock?.locked ?? false) && database.value.dataSources.some((source) => source.owned),

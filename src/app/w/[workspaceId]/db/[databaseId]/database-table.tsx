@@ -66,6 +66,7 @@ import { RowLockMark, ROW_LOCKED_MESSAGE } from './row-lock-mark'
 import {
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -160,10 +161,13 @@ import {
   FormulaEditFormLazy,
   PeopleEditorLazy as PeopleEditor,
   PlaceEditorLazy,
+  PropertyDescriptionFormLazy,
   RelationEditorLazy,
   RollupSourceEditorLazy,
   SelectEditorLazy,
 } from './editors-lazy'
+import { PropertyInfo } from './property-info'
+import { descriptionSignature, withServerDescriptions } from '@/lib/database/description'
 import { AddColumn, ColumnMenu, InsertColumn } from './column-controls-lazy'
 import { containsAcrossLayers } from '../../anchored-layer'
 import { noteSync, syncStatsOf, useRenderedChangeCursor, useTableChanges } from './use-table-changes'
@@ -252,6 +256,11 @@ const CLIP_CELL = '[&_.flex-wrap]:flex-nowrap [&_.flex-wrap]:overflow-hidden [&_
  * 높이는 **값만큼** 는다(PH-1 · 정본 §3.4 [보강 PH-1]) — 한 줄이면 36px 그대로, 파일 · 옵션 · 사람이 여러 줄로 감기거나 글이 길면 펼친다. 높이가
  * 고정이던 때는 감긴 줄이 위아래로 넘쳐 옆 속성에 겹쳤다(첫 파일을 누를 수 없었다).
  */
+/** 설명(DD-1)이 있는 열만 이름을 따로 감싸 자른다 — 없으면 이름 칸의 모양 그대로(글이 칸 바로 밑에 선다). */
+function ClippedName({ clipped, children }: { clipped: boolean; children: ReactNode }) {
+  return clipped ? <span className="min-w-0 truncate">{children}</span> : children
+}
+
 function CellSlot({ active, children }: { active: boolean; children: ReactNode }) {
   if (!active) return <>{children}</>
   return <span className={`relative flex min-h-9 min-w-0 flex-1 items-center py-1 ${WRAP_CELL}`}>{children}</span>
@@ -398,6 +407,16 @@ export function DatabaseTable(props: {
     setSeenLooks(lookSignature)
     setColumns((current) => withDateLooks(current, props.columns))
   }
+  // 속성 설명(DD-1)도 같다 — 다시 마운트 기준에 없다
+  const described = descriptionSignature(props.columns)
+  const [seenDescriptions, setSeenDescriptions] = useState(described)
+  if (seenDescriptions !== described) {
+    setSeenDescriptions(described)
+    setColumns((current) => withServerDescriptions(current, props.columns))
+  }
+  const descriptionId = useId()
+  /** 설명이 있는 열의 숨은 글(`PropertyInfo`)의 id — 이름 · 칸의 `aria-describedby`. */
+  const describedBy = (column: ViewColumn) => (column.description === undefined ? undefined : `${descriptionId}${column.propertyId}`)
   const [rows, setRows] = useState<RowJson[]>(props.rows)
   // 레코드의 행이 바뀌면 바깥에 알린다(EC-1) — 첫 행은 바깥이 준 것이라 알리지 않는다
   const reportedRow = useRef<RowJson | undefined>(props.rows[0])
@@ -1777,6 +1796,22 @@ export function DatabaseTable(props: {
       ),
     onRename: async (name: string) =>
       afterStructure(await api.renameColumn(workspaceId, dataSourceId, column.propertyId, name)),
+    // 설명(DD-1) — 다시 마운트 기준이 아니라 이 자리에서 옮기고 서버 화면(행 피크)도 다시 받는다
+    description: column.description,
+    descriptionEdit: (saved: () => void, back: () => void) => (
+      <PropertyDescriptionFormLazy
+        workspaceId={workspaceId}
+        dataSourceId={dataSourceId}
+        propertyId={column.propertyId}
+        initial={column.description ?? ''}
+        onCancel={back}
+        onSaved={(description) => {
+          patchColumn(column.propertyId, { description: description ?? undefined })
+          saved()
+          router.refresh()
+        }}
+      />
+    ),
     // 유형 바꾸기(2c-2) — 바꿀 수 있는 타입의 컬럼에만. 바뀌면 서버 렌더를 다시 받는다(컬럼의 타입이 다시 마운트 기준에 있다).
     ...(isConvertibleType(column.type)
       ? {
@@ -2260,7 +2295,7 @@ export function DatabaseTable(props: {
         if (serverColumns !== undefined) {
           const shown = columnsRef.current
           if (optionLooks(withServerOptions(shown, serverColumns)) !== optionLooks(shown)) refreshPersonal()
-          setColumns((current) => withServerOptions(withDateLooks(current, serverColumns), serverColumns))
+          setColumns((current) => withServerDescriptions(withServerOptions(withDateLooks(current, serverColumns), serverColumns), serverColumns))
         }
       }
       top.push(...page.value.rows)
@@ -2556,7 +2591,7 @@ export function DatabaseTable(props: {
     return result.message
   }
 
-  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap' | 'dateFormat' | 'timeFormat' | 'showAs'>>) =>
+  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap' | 'dateFormat' | 'timeFormat' | 'showAs' | 'description'>>) =>
     setColumns((current) => current.map((c) => (c.propertyId === propertyId ? ({ ...c, ...patch } as ViewColumn) : c)))
   const commitColumnWidth = async (propertyId: string, width: number, base: number | null) => {
     setError(null)
@@ -3130,6 +3165,7 @@ export function DatabaseTable(props: {
                   scope="col"
                   data-property-id={column.propertyId}
                   data-frozen={frozenAt !== null && c < frozenAt.length ? 'true' : undefined}
+                  aria-describedby={describedBy(column)}
                   // 끌고 있는 칸 · 놓을 자리의 표시선(칸 안쪽 가장자리 — 표 상자 밖으로 그리지 않는다)
                   data-col-dragging={colDrag?.id === column.propertyId ? 'true' : undefined}
                   data-col-drop={dropSide}
@@ -3165,7 +3201,8 @@ export function DatabaseTable(props: {
                       />
                     )}
                     <span
-                      className={`min-w-0 flex-1 truncate ${canLayout && columns.length > 1 ? 'cursor-grab touch-none select-none' : ''}`}
+                      // 설명(DD-1)의 ⓘ 는 이름 곁 — 이름이 먼저 줄고 아주 좁으면 감춘다(`@container`)
+                      className={`min-w-0 flex-1 ${column.description === undefined ? 'truncate' : '@container flex items-center gap-1'} ${canLayout && columns.length > 1 ? 'cursor-grab touch-none select-none' : ''}`}
                       data-testid="db-column-grab"
                       {...(canLayout && columns.length > 1
                         ? {
@@ -3177,6 +3214,7 @@ export function DatabaseTable(props: {
                           }
                         : {})}
                     >
+                      <ClippedName clipped={column.description !== undefined}>
                       <span aria-hidden className="mr-1.5 text-[rgb(142,139,134)] dark:text-neutral-500">
                         {TYPE_ICON[column.type]}
                       </span>
@@ -3192,6 +3230,10 @@ export function DatabaseTable(props: {
                         />
                       )}
                       <span className="sr-only"> ({TYPE_LABEL[column.type]})</span>
+                      </ClippedName>
+                      {column.description !== undefined && (
+                        <PropertyInfo name={column.name} description={column.description} describedId={describedBy(column)!} className="@max-[4.5rem]:hidden" />
+                      )}
                     </span>
                     {/* 감춘 머리 안의 버튼은 Tab 으로는 닿는데 보이지 않는다 — List 에는 두지 않는다. 속성(원본)과 뷰 설정(그릇)을 함께
                         여는 메뉴라 둘 다 있어야 선다(N-2). */}
@@ -3207,7 +3249,7 @@ export function DatabaseTable(props: {
                     )}
                     {/* 뷰를 못 고치는 사람에게는 필터 하나만(나만의 필터가 된다 · HM-1) */}
                     {!canLayout && isGrid && 'onFilter' in quickFilter(column) && (
-                      <ColumnMenu name={column.name} isTitle={column.type === 'title'} sortable={false} canEditProperty={false} {...quickFilter(column)} />
+                      <ColumnMenu name={column.name} isTitle={column.type === 'title'} sortable={false} canEditProperty={false} description={column.description} {...quickFilter(column)} />
                     )}
                   </div>
                   {inserting?.propertyId === column.propertyId && canLayout && access.canEditStructure && (
@@ -3584,6 +3626,8 @@ export function DatabaseTable(props: {
                       // 줄바꿈(CW-1) — 표 그리드의 켠 컬럼만. 칸이 자르던 글(`truncate`)을 펼쳐 행 높이가 는다
                       data-wrap={isGrid && column.wrap ? 'true' : undefined}
                       title={isList && column.type !== 'title' ? column.name : undefined}
+                      // 레코드(행 페이지 · 피크)는 머리가 없다 — 칸이 설명을 함께 읽는다(DD-1)
+                      aria-describedby={isRecord ? describedBy(column) : undefined}
                       onMouseDown={(e) => onCellMouseDown(at, e)}
                       onFocus={() => onCellFocus(at)}
                       onBlur={(e) => onCellBlur(at, e)}
@@ -3626,7 +3670,10 @@ export function DatabaseTable(props: {
                               {TYPE_ICON[column.type]}
                             </span>
                           )}
-                          {column.name}
+                          {column.description === undefined ? column.name : <span className="min-w-0 truncate">{column.name}</span>}
+                          {column.description !== undefined && (
+                            <PropertyInfo name={column.name} description={column.description} describedId={describedBy(column)!} />
+                          )}
                           <span className="sr-only"> ({TYPE_LABEL[column.type]})</span>
                         </span>
                       )}

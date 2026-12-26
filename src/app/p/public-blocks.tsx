@@ -548,6 +548,11 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
           <a className="pub-page-ref" href={publicHref(view, block.id)}>
             <span aria-hidden="true">▦</span> {titleText(title)}
           </a>
+          {view.databaseDescriptions.has(block.id) && (
+            <p className="pub-db-description" data-testid="public-db-description">
+              {view.databaseDescriptions.get(block.id)}
+            </p>
+          )}
           <PublicTableView table={table} view={view} />
         </div>
       )

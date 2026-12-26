@@ -58,7 +58,9 @@ import Link from '@/app/link'
 
 import type { MvpViewType } from '@/lib/database/view'
 import type { ViewTabsHead } from '@/lib/database/view-screen'
-import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, tabStepBefore, type TabBox } from '@/lib/database/tab-drag'
+import { databaseHref } from '@/lib/database/open-pages'
+import { copyText } from '@/lib/editor/copy-text'
+import { TAB_DRAG_THRESHOLD,tabDropBefore, tabDropLineX, tabStepBefore, type TabBox } from '@/lib/database/tab-drag'
 import { isExportableViewType } from '@/lib/export/view-export-types'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { moveMenuFocus } from './row-menu-keys'
@@ -93,10 +95,13 @@ export function ViewTabs({
   sources,
   onPick,
   readOnly = false,
+  widgetId,
 }: {
   workspaceId: string
   databaseId: string
   currentId: string
+  /** 위젯을 전체로 연 화면(DB-2) — 탭은 대시보드를 고른 채지만 "뷰 링크 복사" 는 보고 있는 위젯의 주소(`?view=`)다. */
+  widgetId?: string
   /** 본문 안의 표(IB-2a) — 탭을 그냥 누르면 주소로 가는 대신 이것을 부른다(머리말). */
   onPick?: (viewId: string) => void
   /** 제안 모드 — 내 나만 보는 탭도 고치지 못한다(OV-2). `canEdit` 는 부르는 쪽이 이미 닫는다. */
@@ -140,7 +145,15 @@ export function ViewTabs({
   const mergeSource = canMerge && !readOnly && current !== null && current.type !== 'dashboard' ? current.dataSourceId : null
   /** 합치기 창이 열린 소스 — 그 사이 탭을 옮겨도 창의 대상은 그대로다. */
   const [merging, setMerging] = useState<string | null>(null)
-  const hasMenu = current !== null && (canManage || canExport || canDuplicateMine || mergeSource !== null)
+  /** "뷰 링크 복사"(DD-1)의 알림 — 그 탭에서의 것만 말한다. */
+  const [linkNotice, setLinkNotice] = useState<{ viewId: string; text: string; failed: boolean } | null>(null)
+  const notice = linkNotice !== null && linkNotice.viewId === currentId ? linkNotice : null
+  // 성공의 알림은 잠깐만 — 실패는 주소를 직접 복사해야 하니 남긴다
+  useEffect(() => {
+    if (linkNotice === null || linkNotice.failed) return
+    const timer = setTimeout(() => setLinkNotice(null), 4000)
+    return () => clearTimeout(timer)
+  }, [linkNotice])
   /** 공유 뷰의 수 — 마지막 공유 뷰는 지울 수 없고(서버가 공유만 센다), 내 탭은 세지 않는다. */
   const sharedCount = views.filter((view) => !view.personal).length
 
@@ -317,6 +330,18 @@ export function ViewTabs({
     }
     finish()
     router.refresh()
+  }
+
+  /** 지금 보는 뷰의 주소를 복사한다(DD-1) — 볼 수 있는 모두에게. 남의 나만 보는 뷰의 주소는 그 사람에게 기본 뷰로 선다(서버가 정한다). */
+  const copyLink = async () => {
+    setError(null)
+    setLinkNotice(null)
+    const href = databaseHref(workspaceId, databaseId, widgetId === undefined ? { v: currentId } : { view: widgetId })
+    const url = `${window.location.origin}${href}`
+    const ok = await copyText(url)
+    // 예전 방식 복사가 임시 textarea 로 포커스를 가져갔을 수 있다 — 닫으며 메뉴 단추로 돌린다
+    finish()
+    setLinkNotice({ viewId: currentId, failed: !ok, text: ok ? '뷰 링크를 복사했습니다.' : `복사하지 못했습니다. 이 링크를 직접 복사하세요: ${url}` })
   }
 
   /** 지금 보는 뷰를 CSV 로(F-04-26 · VE-1) — 내려받기 코드는 누를 때에만 불러온다. */
@@ -518,7 +543,7 @@ export function ViewTabs({
         ))}
       </div>
 
-        {hasMenu && current !== null && (
+        {current !== null && (
           <span ref={menu === 'current' ? anchorRef : undefined} className="relative mt-0.5 shrink-0" onKeyDown={menu === 'current' ? onMenuKeyDown : undefined}>
             <button
               type="button"
@@ -601,6 +626,10 @@ export function ViewTabs({
                     내 뷰로 복제
                   </button>
                 )}
+                <button type="button" role="menuitem" data-testid="db-view-copy-link" disabled={busy} onClick={() => void copyLink()} className={MENU_ITEM}>
+                  뷰 링크 복사
+                  {mine && <span className="block text-xs text-neutral-500">나만 볼 수 있는 뷰입니다</span>}
+                </button>
                 {canExport && isExportableViewType(current.type) && (
                   <button
                     type="button"
@@ -864,6 +893,11 @@ export function ViewTabs({
 
         {busy && <span className="ml-2 mt-2 shrink-0 text-xs text-neutral-400">저장하는 중…</span>}
       </div>
+
+      {/* 알림 자리는 늘 있다 — 글이 바뀌어야 읽어 준다. 비어 있으면 자리를 차지하지 않는다 */}
+      <p role="status" data-testid="db-view-link-notice" className={notice === null ? 'sr-only' : 'break-all text-sm text-neutral-600 dark:text-neutral-300'}>
+        {notice?.text}
+      </p>
 
       {/* "+" 창이 열려 있으면 그 창 안에서 말한다(위) — 같은 글이 두 번 서지 않게 */}
       {error !== null && menu !== 'add' && (

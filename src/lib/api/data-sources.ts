@@ -57,10 +57,11 @@ export type DatabaseRow = {
   icon: unknown
   cover: unknown
   is_inline: boolean
+  description: string | null
 }
 
 const DATABASE_SELECT = `SELECT b.id, b.lifecycle::text AS lifecycle, b.parent_type::text AS parent_type, b.parent_id, pb.type::text AS parent_block_type,
-            b.properties, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, d.icon, d.cover, d.is_inline
+            b.properties, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, d.icon, d.cover, d.is_inline, d.description
        FROM block b
        JOIN database d ON d.id = b.id
        LEFT JOIN block pb ON b.parent_type = 'block' AND pb.id = b.parent_id`
@@ -140,7 +141,8 @@ async function databaseObjectIn(tx: Tx, ctx: SessionContext, row: DatabaseRow, l
     created_by: row.created_by === null ? null : userRef(row.created_by),
     last_edited_by: row.last_edited_by === null ? null : userRef(row.last_edited_by),
     title: toApiRichText(title, links),
-    description: [],
+    // 평문 하나(DD-1) — 없으면 빈 배열
+    description: row.description === null ? [] : toApiRichText([textRun(row.description)], links),
     icon: await iconToApi(tx, ctx, readPageIcon(row.icon), links),
     cover: coverToApi(readPageCover(row.cover), links),
     parent: apiParentOf(row.parent_type, row.parent_id, row.parent_block_type),

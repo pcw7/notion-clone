@@ -57,6 +57,7 @@ import { appendPageRef, placePageRefAt, replaceBlockWithRef } from '../block/pag
 import { pageIconJson, parsePageIconInput, readPageIcon, samePageIcon, type PageIcon } from '../block/page-icon.ts'
 import { isUsableIcon, moveIconFileReference } from '../file/icon-reference.ts'
 import { indexPageTitle } from '../search/index-page.ts'
+import { normalizeDatabaseDescription } from './description.ts'
 import { insertLinkedAttachment, insertOwnedDataSource, readDataSources, type DataSourceSummary } from './data-source.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
 import { isShiftMode, type DependencyShiftMode } from './dependency-shift.ts'
@@ -122,6 +123,8 @@ export type DatabaseFailure =
   | 'not_found'
   | 'forbidden'
   | 'invalid_name'
+  /** 설명이 글 · null 이 아니거나 2,000자를 넘는다(DD-1). */
+  | 'invalid_description'
   /** 아이콘의 모양이 아니다 — 이모지 한 글자 · 이 워크스페이스에 올린 이미지 · http(s) 이미지 주소(8c-3b · 8c-4 — 페이지 아이콘과 같은 규칙). */
   | 'invalid_icon'
   /** 날짜 이동 방식이 셋(`overlap_only` · `maintain_gap` · `never`) 중 하나가 아니다(TL-5). */
@@ -529,6 +532,47 @@ export async function renameDatabaseIn(
 }
 
 /**
+ * 데이터베이스 설명을 바꾼다 — DD-1 (정본 [보강 DD-1]). `null` · 빈 글은 지우기. 평문이다(이름과 같다).
+ *
+ * **이름과 같은 문이다** — `edit_structure` 이고 잠긴 데이터베이스는 막는다. 같은 글이면 쓰지 않는다. 블록 행을 먼저 잠그고(잠그는 명령과 같은 줄),
+ * 바뀌면 블록의 `last_edited_*` · `version` 을 올린다(아이콘과 같다). 검색 색인 · 내보내기에는 넣지 않는다. 열린 다른 화면에는 0218 의 트리거가
+ * 트리 신호를 보낸다(이름과 같은 길 — 머리 경로가 새 줄에 설명을 싣는다).
+ */
+export async function setDatabaseDescription(
+  ctx: SessionContext,
+  databaseId: string,
+  raw: unknown,
+): Promise<DatabaseResult<string | null>> {
+  return withCommandTransaction((tx) => setDatabaseDescriptionIn(tx, ctx, databaseId, raw))
+}
+
+/** 같은 일을 주어진 트랜잭션 안에서(공개 API 의 구조 쓰기). */
+export async function setDatabaseDescriptionIn(
+  tx: Tx,
+  ctx: SessionContext,
+  databaseId: string,
+  raw: unknown,
+): Promise<DatabaseResult<string | null>> {
+  const next = normalizeDatabaseDescription(raw)
+  if (!next.ok) return { ok: false, reason: 'invalid_description' } as const
+  if ((await loadDatabase(tx, ctx, databaseId)) === null) return { ok: false, reason: 'not_found' } as const
+  const caps = await effectiveCaps(tx, ctx, databaseId)
+  if (!can(caps, 'view')) return { ok: false, reason: 'not_found' } as const
+  if (!can(caps, 'edit_structure')) return { ok: false, reason: 'forbidden' } as const
+  await tx.query(`SELECT id FROM block WHERE id = $1 FOR UPDATE`, [databaseId])
+  if (await isLocked(tx, databaseId)) return { ok: false, reason: 'locked' } as const
+
+  const changed = await tx.queryMaybe<{ id: string }>(
+    `UPDATE database SET description = $2, updated_at = now() WHERE id = $1 AND description IS DISTINCT FROM $2 RETURNING id`,
+    [databaseId, next.value],
+  )
+  if (changed !== null) {
+    await tx.query(`UPDATE block SET last_edited_by = $2, last_edited_at = now(), version = version + 1 WHERE id = $1`, [databaseId, ctx.userId])
+  }
+  return { ok: true, value: next.value } as const
+}
+
+/**
  * 데이터베이스 자신의 아이콘을 바꾼다 — 잔여 묶음 8c-3b (F-02-05). `null` 은 지우기.
  *
  * 자리는 정본의 `database.icon` 이다(0038 — 블록의 `format.page_icon` 은 페이지 행만 갖는다). 모양 · 받기 규칙은 페이지 아이콘과
@@ -729,6 +773,7 @@ type DatabaseRow = {
   properties: { title?: unknown } | null
   icon: unknown
   is_inline: boolean
+  description: string | null
 }
 
 /**
@@ -744,6 +789,8 @@ export async function getDatabase(
       readonly access: DatabaseAccess
       /** 본문 안에 놓였으면 그 부모 블록(본문 최상위면 그 페이지 — `PageSummary.parentPageId` 와 같은 규칙), 최상위면 null(TI-2 — 옮기기 창의 "현재 위치"). */
       readonly parentBlockId: string | null
+      /** 제목 아래의 설명(DD-1 · 평문) — 없으면 null. */
+      readonly description: string | null
     }
   >
 > {
@@ -766,6 +813,7 @@ export async function getDatabase(
         teamspaceId: row.parent_type === 'teamspace' ? row.parent_id : null,
         ownerUserId: row.parent_type === 'workspace' ? row.owner_user_id : null,
         parentBlockId: row.parent_type === 'block' ? row.parent_id : null,
+        description: row.description,
         access: {
           canViewAllRows: can(caps, 'view'),
           canEditContent: can(caps, 'edit_content'),
@@ -871,7 +919,7 @@ async function loadDatabase(
   databaseId: string,
 ): Promise<DatabaseRow | null> {
   return tx.queryMaybe<DatabaseRow>(
-    `SELECT b.id, b.properties, b.parent_type, b.parent_id, b.owner_user_id, d.icon, d.is_inline
+    `SELECT b.id, b.properties, b.parent_type, b.parent_id, b.owner_user_id, d.icon, d.is_inline, d.description
        FROM block b
        JOIN database d ON d.id = b.id
       WHERE b.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live'`,

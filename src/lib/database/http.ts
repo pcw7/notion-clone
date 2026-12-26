@@ -213,6 +213,7 @@ export function databaseFailureStatus(reason: DatabaseFailure): number {
     case 'locked':
       return 409
     case 'invalid_name':
+    case 'invalid_description':
     case 'invalid_icon':
     case 'invalid_shift_mode':
     case 'invalid_full_width':

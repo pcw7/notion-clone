@@ -41,7 +41,7 @@
  * 이 메뉴는 `edit_structure` 가 있을 때만 그려진다(표가 정한다).
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { SortKey } from '@/lib/database/filter'
 import type { PropertyDependents } from '@/lib/database/property-dependents'
@@ -91,9 +91,15 @@ export function ColumnMenu({
   onFilter,
   onInsert,
   onDuplicate,
+  description,
+  descriptionEdit,
   canEditProperty = true,
   defaultOpen = false,
 }: {
+  /** 속성 설명(DD-1) — 고칠 수 없는 사람의 메뉴에는 글로 선다(좁은 열에서는 머리의 ⓘ 를 감춘다). */
+  description?: string
+  /** "설명" 의 입력칸(DD-1) — 저장했으면 `saved`, 취소 · Esc 면 `back`(메뉴로 돌아간다). */
+  descriptionEdit?: (saved: () => void, back: () => void) => ReactNode
   /** "이 속성으로 필터"(HM-1) — 도구줄의 필터 패널을 연다. 없으면(거를 수 없는 종류 · 제안 모드) 항목이 서지 않는다. */
   onFilter?: (from: Element | null) => void
   /** 속성 끼워 넣기(HM-1) — 폼을 연다(표가 그 열 머리 곁에 그린다). 맨 앞 열의 왼쪽 · 맨 끝 열의 오른쪽도 설 자리다(옮기기와 다르다). */
@@ -167,7 +173,7 @@ export function ColumnMenu({
 }) {
   const [open, setOpen] = useState(defaultOpen)
   const [step, setStep] = useState<
-    'menu' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill' | 'number-format' | 'show-as' | 'date-format'
+    'menu' | 'description' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill' | 'number-format' | 'show-as' | 'date-format'
   >('menu')
   /** 손실 확인을 기다리는 변환 — 고른 타입과 서버가 센 칸 수. */
   const [pending, setPending] = useState<{ type: string; label: string; lost: number } | null>(null)
@@ -202,13 +208,30 @@ export function ColumnMenu({
     if (!open) return
     // '메뉴' 단계는 첫 항목으로(10n-43 · ARIA 메뉴 단추) — 전에는 포커스가 연 단추에 남아 패널의 Esc 가 닿지 않았고, 열린 패널이 첫 행의 칸을
     // 덮은 채 남았다(#424 의 e2e 가 겪었다)
-    if (step === 'menu') panelRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')?.focus()
-    else if (step === 'rename') inputRef.current?.focus()
+    if (step === 'menu') {
+      // "설명" 에서 돌아왔으면 그 항목에 이미 있다(아래의 layout effect)
+      if (!document.activeElement?.matches('[role^="menuitem"]') || !panelRef.current?.contains(document.activeElement)) panelRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')?.focus()
+    } else if (step === 'rename') inputRef.current?.focus()
     else if (step === 'prefix') prefixRef.current?.focus()
     // 입력칸이 없는 단계(지우기 · 유형 바꾸기 · 손실 확인)는 누른 항목이 사라지면서 포커스가 패널 밖(body)으로 간다 — 그러면 패널의
     // Escape 가 닿지 않아 키보드로 닫을 수 없다(2j-1 의 검사가 찾았다). 패널로 옮긴다. 식 고치기는 편집기가 스스로 잡는다.
     // 숫자 · 날짜 형식 고르개(NF-1 · DF-1)는 서면서 지금 것에 스스로 포커스를 둔다 — 조각을 이미 받았으면 그 효과가 먼저 돌아, 여기서 옮기면 뺏는다
-    else if (step !== 'formula' && step !== 'button' && step !== 'rollup-source' && step !== 'number-format' && step !== 'show-as' && step !== 'date-format') panelRef.current?.focus()
+    else if (step !== 'description' && step !== 'formula' && step !== 'button' && step !== 'rollup-source' && step !== 'number-format' && step !== 'show-as' && step !== 'date-format') panelRef.current?.focus()
+  }, [open, step])
+  // 설명(DD-1) — 입력칸은 서면서 스스로 포커스를 둔다. 조각을 아직 못 받았으면 패널이 받아 Esc 가 닿게 하고, 돌아오면 누른 항목에 둔다
+  const fromDescription = useRef(false)
+  useLayoutEffect(() => {
+    if (!open) {
+      fromDescription.current = false
+      return
+    }
+    if (step === 'description') {
+      fromDescription.current = true
+      if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus({ preventScroll: true })
+    } else if (step === 'menu' && fromDescription.current) {
+      fromDescription.current = false
+      panelRef.current?.querySelector<HTMLElement>('[data-testid="db-column-description"]')?.focus({ preventScroll: true })
+    }
   }, [open, step])
 
   // 실패하면(단추가 꺼졌다 켜지며 포커스가 문서로 떨어진다) 패널로 돌려 Esc 가 닿게 한다
@@ -333,11 +356,17 @@ export function ColumnMenu({
             items[next]?.focus()
           }}
           className={`flex ${
-            step === 'formula' || step === 'autofill' ? 'w-80' : step === 'button' ? 'w-96' : step === 'date-format' ? 'w-64' : 'w-56'
+            step === 'formula' || step === 'autofill' || step === 'description' ? 'w-80' : step === 'button' ? 'w-96' : step === 'date-format' ? 'w-64' : 'w-56'
           } flex-col popover-surface p-1 text-left text-sm font-normal text-neutral-800 dark:text-neutral-100`}
         >
           {step === 'menu' && (
             <>
+              {/* 고칠 수 없는 사람 — 설명을 읽는 자리(DD-1) */}
+              {!canEditProperty && description !== undefined && (
+                <p data-testid="db-column-description-text" className="max-h-40 overflow-y-auto px-2 py-1 text-xs whitespace-pre-wrap wrap-anywhere text-neutral-500">
+                  {description}
+                </p>
+              )}
               {sortable && onSort !== undefined && (
                 <MenuItem testId="db-column-sort-asc" disabled={busy} onClick={() => void run(() => onSort('asc'))}>
                   ↑ 오름차순 정렬
@@ -356,6 +385,11 @@ export function ColumnMenu({
               {canEditProperty && (
                 <MenuItem testId="db-column-rename" disabled={busy} onClick={() => setStep('rename')}>
                   이름 바꾸기
+                </MenuItem>
+              )}
+              {canEditProperty && descriptionEdit !== undefined && (
+                <MenuItem testId="db-column-description" disabled={busy} onClick={() => setStep('description')}>
+                  설명
                 </MenuItem>
               )}
               {canEditProperty && numberFormat !== undefined && onNumberFormat !== undefined && (
@@ -518,6 +552,8 @@ export function ColumnMenu({
               </button>
             </form>
           )}
+
+          {step === 'description' && descriptionEdit !== undefined && descriptionEdit(close, () => setStep('menu'))}
 
           {step === 'convert' && convertTo !== undefined && (
             <div className="flex flex-col p-1" data-testid="db-column-convert-list">

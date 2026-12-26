@@ -26,7 +26,8 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { plainTitleOf } from '../block/page.ts'
 import { restorePage, trashPage, TrashError } from '../block/trash.ts'
 import { toPlainText } from '../contracts/rich-text.ts'
-import { createInlineDatabaseIn, renameDatabaseIn, setDatabaseIconIn, setDatabaseInlineIn, type DatabaseFailure } from '../database/database.ts'
+import { createInlineDatabaseIn, renameDatabaseIn, setDatabaseDescriptionIn, setDatabaseIconIn, setDatabaseInlineIn, type DatabaseFailure } from '../database/database.ts'
+import { MAX_DATABASE_DESCRIPTION_LENGTH, normalizeDatabaseDescription } from '../database/description.ts'
 import {
   addDataSourceIn,
   readDataSources,
@@ -180,6 +181,8 @@ function databaseRefusal(reason: DatabaseFailure | DataSourceFailure, id: string
       return invalid('The page is nested too deeply. Create the database under a page closer to the top.')
     case 'invalid_name':
       return bodyInvalid('body.title is invalid.')
+    case 'invalid_description':
+      return bodyInvalid('body.description is invalid.')
     case 'not_in_page':
       return bodyInvalid('body.is_inline — a database at the top level of the workspace cannot be switched. Only databases under a page can.')
     case 'linked_only':
@@ -243,12 +246,15 @@ function plainOf(raw: unknown, path: string): { ok: true; value: string } | { ok
   return parsed.ok ? { ok: true, value: toPlainText(parsed.runs) } : { ok: false, reply: bodyInvalid(parsed.message) }
 }
 
-/** 설명 — 저장하지 않는다. 빈 배열만 받는다(읽기의 왕복). */
-function descriptionIssue(raw: unknown): V1Reply | null {
-  if (raw === undefined) return null
+/** 데이터베이스 설명(DD-1) — rich text 를 평문으로(서식은 버린다 · 이름과 같다). 빈 배열 · 빈 글은 지우기(null). 안 주면 `undefined`. */
+function descriptionOf(raw: unknown): { ok: true; value: string | null | undefined } | { ok: false; reply: V1Reply } {
+  if (raw === undefined) return { ok: true, value: undefined }
   const plain = plainOf(raw, 'body.description')
-  if (!plain.ok) return plain.reply
-  return plain.value.trim() === '' ? null : bodyInvalid('body.description — database descriptions are not supported by this app. Send an empty array or leave it out.')
+  if (!plain.ok) return plain
+  const next = normalizeDatabaseDescription(plain.value)
+  return next.ok
+    ? next
+    : { ok: false, reply: bodyInvalid(`body.description is longer than ${MAX_DATABASE_DESCRIPTION_LENGTH} characters.`) }
 }
 
 /** 커버 — 데이터베이스에는 없다(페이지에만). `null` 만 받는다. */
@@ -556,7 +562,9 @@ export const createApiDatabase: V1Handler = async ({ ctx, body, request }) => {
 
   const title = body.title === undefined ? { ok: true as const, value: '' } : plainOf(body.title, 'body.title')
   if (!title.ok) return title.reply
-  const issue = descriptionIssue(body.description) ?? coverIssue(body.cover) ?? booleanIssue(body.is_inline, 'is_inline')
+  const description = descriptionOf(body.description)
+  if (!description.ok) return description.reply
+  const issue = coverIssue(body.cover) ?? booleanIssue(body.is_inline, 'is_inline')
   if (issue !== null) return issue
   // `is_inline: false` — 페이지 밑에 링크 한 줄로 서는 풀페이지 데이터베이스(TI-1 · 정본 [보강 TI-1]). 없거나 true 면 펼친 표(지금까지)
   const icon = body.icon === undefined ? undefined : parseIcon(body.icon)
@@ -587,6 +595,10 @@ export const createApiDatabase: V1Handler = async ({ ctx, body, request }) => {
     const created = await createInlineDatabaseIn(tx, ctx, { parentPageId: parentId, name: title.value, ...(body.is_inline === false ? { inline: false } : {}) })
     if (!created.ok) return databaseRefusal(created.reason, parentId, 'page')
     databaseId = created.value.id
+    if (description.value) {
+      const set = await setDatabaseDescriptionIn(tx, ctx, databaseId, description.value)
+      if (!set.ok) return databaseRefusal(set.reason, databaseId, 'database')
+    }
     if (icon !== undefined && icon.value !== null) {
       // API 로 올린 이미지면 그 세션부터(API-7)
       const claimed = await claimApiUploadsIn(tx, ctx, lookClaims(icon.value))
@@ -616,8 +628,9 @@ export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request 
   if (parent !== undefined && !parent.ok) return parent.reply
   const title = input.title === undefined ? undefined : plainOf(input.title, 'body.title')
   if (title !== undefined && !title.ok) return title.reply
+  const description = descriptionOf(input.description)
+  if (!description.ok) return description.reply
   const issue =
-    descriptionIssue(input.description) ??
     coverIssue(input.cover) ??
     booleanIssue(input.is_inline, 'is_inline') ??
     booleanIssue(input.in_trash, 'in_trash') ??
@@ -643,7 +656,7 @@ export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request 
     return bodyInvalid('body.is_inline — a database at the top level of the workspace cannot be inline. Only databases under a page can be switched.')
   }
   const trashed = head.lifecycle === 'trashed'
-  const fields = title !== undefined || icon !== undefined || locked !== undefined || inline !== undefined
+  const fields = title !== undefined || description.value !== undefined || icon !== undefined || locked !== undefined || inline !== undefined
   const edits = fields || parent !== undefined
 
   if (trashed) {
@@ -672,6 +685,10 @@ export const updateApiDatabase: V1Handler = async ({ ctx, params, body, request 
       }
       if (title !== undefined) {
         const r = await renameDatabaseIn(tx, ctx, id, title.value)
+        if (!r.ok) return databaseRefusal(r.reason, id, 'database')
+      }
+      if (description.value !== undefined) {
+        const r = await setDatabaseDescriptionIn(tx, ctx, id, description.value)
         if (!r.ok) return databaseRefusal(r.reason, id, 'database')
       }
       if (icon !== undefined) {
