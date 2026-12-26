@@ -2833,6 +2833,19 @@ try {
     await mustRejectBy('★ 다른 소스의 속성을 숨긴다', 'fk_layout_module_property_source', mod, [randomUUID(), a, la.tab, 'property', 'main', la.group, pb, false, null])
     await mustRejectBy('★ 부모 모듈이 다른 탭의 것', 'fk_layout_module_parent_tab', mod, [randomUUID(), b, lb.tab, 'property', 'main', la.group, pb, false, null])
 
+    // ── 비었을 때 숨기기(0217 · HE-1) — 그룹 아래의 보이는 property 행 · 순서 없음만 ──
+    const emptyMod = `INSERT INTO layout_module (id, data_source_id, tab_id, kind, area, parent_module_id, property_id, visible, order_idx, hide_when_empty)
+                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)`
+    await client.query('SAVEPOINT whenempty')
+    await client.query(emptyMod, [randomUUID(), b, lb.tab, 'property', 'main', lb.group, pb, true, null])
+    ok('비었을 때 숨기기 행(그룹 아래 · 보임 · 순서 없음)이 통과한다')
+    await client.query('ROLLBACK TO SAVEPOINT whenempty')
+    await mustRejectBy('★ 비었을 때 숨기기인데 늘 숨김', 'ck_layout_module_hide_empty', emptyMod, [randomUUID(), b, lb.tab, 'property', 'main', lb.group, pb, false, null])
+    await mustRejectBy('★ 비었을 때 숨기기인 본문 모듈(부모 없음)', 'ck_layout_module_hide_empty', emptyMod, [randomUUID(), b, lb.tab, 'property', 'main', null, pb, true, 'a1'])
+    await mustRejectBy('★ 비었을 때 숨기기에 자기 순서', 'ck_layout_module_hide_empty', emptyMod, [randomUUID(), b, lb.tab, 'property', 'heading', lb.heading, pb, true, 'a1'])
+    await mustRejectBy('★ 비었을 때 숨기기인 그룹 모듈', 'ck_layout_module_hide_empty', `UPDATE layout_module SET hide_when_empty = true WHERE id = $1`, [lb.group])
+    await mustRejectBy('★ 그룹 아래의 보이는 행은 비었을 때 숨기기만', 'ck_layout_module_place', mod, [randomUUID(), b, lb.tab, 'property', 'main', lb.group, pb, true, null])
+
     // ── 관련 데이터베이스 탭(0183 · LT-1) — linked_view 탭의 뷰 · 관계 속성 · 뷰의 모양 ──
     const tabViewSql = `INSERT INTO view (id, owner_kind, database_id, data_source_id, type, order_idx, configuration, created_at, updated_at)
                         VALUES ($1, $2, $3, $4, 'table', 'a0', '{}'::jsonb, now(), now())`

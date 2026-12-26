@@ -273,10 +273,18 @@ async function duplicateCore(
     await insertRows(tx, 'form_question', questions.map((q) => remapIds(q, ids)))
     await insertRows(tx, 'page_layout', layouts.map((l) => fresh(l, { updated_by: ctx.userId })))
     await insertRows(tx, 'layout_tab', tabs.map((t) => remapIds(t, ids)))
-    // 모듈 — 부모 모듈이 먼저(자기 참조)
-    await insertRows(tx, 'layout_module', modules.map((m) => ({ ...remapIds(m, ids), parent_module_id: null })))
-    for (const m of modules) {
-      if (m.parent_module_id != null) await tx.query(`UPDATE layout_module SET parent_module_id = $2 WHERE id = $1`, [ids.get(String(m.id)), ids.get(String(m.parent_module_id)) ?? null])
+    // 모듈 — 부모 모듈이 먼저(자기 참조). 부모를 비워 두고 나중에 잇지 않는다 — 숨김 · 고정 행은 부모 없이는 자리 CHECK 를 지나지 못한다
+    let waiting = modules
+    const inserted = new Set<string>()
+    while (waiting.length > 0) {
+      const ready = waiting.filter((m) => m.parent_module_id == null || inserted.has(String(m.parent_module_id)))
+      if (ready.length === 0) throw new Error('layout_module: 부모가 없는 모듈이 있다')
+      await insertRows(tx, 'layout_module', ready.map((m) => ({
+        ...remapIds(m, ids),
+        parent_module_id: m.parent_module_id == null ? null : ids.get(String(m.parent_module_id)),
+      })))
+      for (const m of ready) inserted.add(String(m.id))
+      waiting = waiting.filter((m) => !inserted.has(String(m.id)))
     }
     await insertRows(tx, 'page_access_rule', rules.map((r) => remapIds(r, ids)))
     await insertRows(tx, 'automation', buttons.map((b) => fresh(b, { created_by: ctx.userId })))

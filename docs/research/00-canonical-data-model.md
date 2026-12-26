@@ -6905,7 +6905,9 @@ CREATE TABLE layout_module (               -- page_layout_slot 대체. 그 테�
   parent_module_id uuid NULL REFERENCES layout_module(id) ON DELETE CASCADE,
   property_id text NULL REFERENCES property(id) ON DELETE CASCADE,            -- text [X-12]
   label text, visible boolean NOT NULL DEFAULT true,
+  hide_when_empty boolean NOT NULL DEFAULT false,   -- [보강 HE-1] 비었을 때 숨기기
   order_idx text NULL,                     -- [정정 8f-2] NULL = 자기 순서가 없다 — 그룹 안에서 스키마 순서(property.order_idx)
+  CHECK (NOT hide_when_empty OR (kind='property' AND visible AND parent_module_id IS NOT NULL AND order_idx IS NULL)),  -- [보강 HE-1]
   CHECK ((kind='property') = (property_id IS NOT NULL)),
   CHECK (kind = 'property' OR order_idx IS NOT NULL),                               -- [보강 8f-2]
   CHECK (kind <> 'heading' OR area = 'heading'),                                    -- [보강 8f-2] M1 의 절반
@@ -6954,6 +6956,26 @@ CREATE UNIQUE INDEX layout_module_prop_once ON layout_module (tab_id, property_i
 > ⑥ **같은 소스 · 같은 탭** — 복합 FK 셋: 모듈의 탭 · 모듈의 속성이 모듈과 같은 소스이고, 부모 모듈이 같은 탭이다. 초판은 `data_source_id` 를
 > 모듈 · 탭에 따로 적어 두고 그 둘이 맞는지를 말하지 않았다 — 어긋나면 한 소스의 레이아웃에 남의 속성이 서거나 지워지지 않고 남는다.
 > ⑦ **템플릿 화면은 숨김을 따르지 않는다** — 기본값을 채우는 화면이다(6c-3 · F-08-02). 순서는 같은 스키마 순서라 저절로 따른다.
+
+**[보강 HE-1] 비었을 때 속성 숨기기 — 속성 묶음의 셋째 상태** ⟨항목 레이아웃 HE-1 / 마이그레이션 0217 · F-16-03 · F-16-07⟩
+
+> 노션 공식 안내(`https://www.notion.com/help/guides/database-properties-help-organize-your-teams-information`): *"always visible, always
+> hidden, or only visible when it's in use"*. 16 F-16-03 조사 미해결 9 의 *"현행 노션에 없다 [확인필요]"* 에 대한 답이다(조사 문서는 고치지 않는다).
+>
+> ① **세 상태** — 항상 보이기(행 없음 · 기본) · 비었을 때 숨기기 · 항상 숨기기(④). **속성 묶음 안의 속성에만** 있다. 고정 · 본문 모듈 · 패널은
+> 늘 보이고(16 F-16-02 — 자리를 유지한다), 자리를 옮기면 표시가 풀린다(한 속성은 한 자리).
+> ② **저장** — 그룹을 부모로 진 property 행 · `visible=true` · `hide_when_empty=true` · 순서 없음. 0065 의 자리 CHECK(`ck_layout_module_place`)가
+> "그룹 아래 보이는 행" 을 막으므로 0217 이 `hide_when_empty` 일 때만 열고, `ck_layout_module_hide_empty` 가 그 밖의 모양을 막는다.
+> ③ **적용** — PUT 의 `hideEmpty`. 주지 않으면 그대로다(다른 목록이 가져간 것만 뺀다). 다른 목록과 겹치거나 제목이 끼면 `invalid_layout`.
+> 낙관적 잠금 · 직전 버전 스냅샷에 함께 든다(0217 전의 스냅샷에는 칸이 없다 — 주지 않은 것과 같다).
+> ④ **비었다** — 필터의 `is_empty` 와 같은 판정(`isEmptyValue`). 체크박스 · 만든/고친 시각 · 버튼은 비지 않는다. 만든/고친 사람 · 고유 ID ·
+> 검증 · 관계는 값이 없으면(관계는 연결 0) 비었다. 수식은 서버가 셈한 값으로 보고, 셈하지 못하면(식 오류) 비지 않았다 — 틀리게 숨기지 않는다.
+> rollup 은 행 페이지에 서지 않는다.
+> ⑤ **언제 정하는가** — 행 페이지를 열 때(서버 렌더) 한 번. 보는 동안에는 값이 채워지거나 비거나 남의 값이 와도 자리를 옮기지 않는다(치던 칸이
+> 포커스를 잃지 않는다). 다시 열거나 새 레이아웃 버전을 받으면 다시 정한다.
+> ⑥ **화면** — 비어서 숨은 것은 "숨긴 속성 N개" 안에 함께 선다(개수에도 든다 · 볼 수만 있는 사람도 같다). 편집 화면은 셋을 고르는 고르개다.
+> ⑦ **공개 행** 은 서버에서 판정해 빈 속성의 이름을 싣지 않는다. **내보내기** 는 지금처럼 숨김과 관계없이 모든 속성을 싣는다. 데이터베이스
+> 복제는 행을 그대로 옮긴다.
 
 **[보강] 제목 아래 고정 — heading 의 property 행** ⟨항목 레이아웃 3a-1 / 마이그레이션 0064⟩
 

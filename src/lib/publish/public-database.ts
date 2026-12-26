@@ -35,6 +35,7 @@ import {
   type SortKey,
 } from '../database/filter.ts'
 import { toVerificationCell } from '../database/verification-cell.ts'
+import { isRowPropertyEmpty } from '../database/row-empty.ts'
 import type { Tx } from '../db/tx.ts'
 import { GALLERY_COVER_MAX_DEPTH, readGalleryLayout, type GalleryAspect, type GalleryLayout, type GallerySize } from '../database/gallery.ts'
 import { firstImageFileIdsOf } from '../database/gallery-covers.ts'
@@ -736,22 +737,28 @@ export async function readPublicRowPropertiesIn(tx: Tx, target: PublicTarget): P
     [target.pageId],
   )
   if (row === null) return null
-  // 행 레이아웃이 숨긴 속성(8f-2) — 앱의 행 화면과 같다
+  // 행 레이아웃이 숨긴 속성(8f-2) — 앱의 행 화면과 같다. 비었을 때 숨기기(HE-1)는 이 행의 값으로 여기서 정한다(이름도 싣지 않는다)
+  const uniqueSeq = row.unique_seq === null ? null : Number(row.unique_seq)
+  const listed = await tx.query<ColumnRow & { hide_when_empty: boolean }>(
+    `SELECT p.id AS property_id, p.name, p.type::text AS type, ds.unique_id_prefix, p.config ->> 'format' AS number_format,
+            p.config -> 'show_as' AS show_as,
+            EXISTS (SELECT 1 FROM layout_module m JOIN layout_tab t ON t.id = m.tab_id AND t.kind = 'content'
+                     WHERE m.data_source_id = p.data_source_id AND m.property_id = p.id AND m.hide_when_empty) AS hide_when_empty
+       FROM property p
+       JOIN data_source ds ON ds.id = p.data_source_id
+      WHERE p.data_source_id = $1 AND p.deleted_at IS NULL AND p.type::text <> 'title'
+        AND NOT EXISTS (SELECT 1 FROM layout_module m JOIN layout_tab t ON t.id = m.tab_id AND t.kind = 'content'
+                         WHERE m.data_source_id = p.data_source_id AND m.kind = 'property' AND m.property_id = p.id AND m.visible = false)
+      ORDER BY p.order_idx, p.id`,
+    [row.data_source_id],
+  )
+  const values = { properties: row.properties_cache ?? {}, uniqueSeq, createdBy: null, lastEditedBy: null }
+  // 공개 타입만 판정한다 — 나머지는 아래에서 어차피 빠진다
   const columns = await publicColumns(
     tx,
-    await tx.query<ColumnRow>(
-      `SELECT p.id AS property_id, p.name, p.type::text AS type, ds.unique_id_prefix, p.config ->> 'format' AS number_format,
-              p.config -> 'show_as' AS show_as
-         FROM property p
-         JOIN data_source ds ON ds.id = p.data_source_id
-        WHERE p.data_source_id = $1 AND p.deleted_at IS NULL AND p.type::text <> 'title'
-          AND NOT EXISTS (SELECT 1 FROM layout_module m JOIN layout_tab t ON t.id = m.tab_id AND t.kind = 'content'
-                           WHERE m.data_source_id = p.data_source_id AND m.kind = 'property' AND m.property_id = p.id AND m.visible = false)
-        ORDER BY p.order_idx, p.id`,
-      [row.data_source_id],
-    ),
+    listed.filter((c) => !(c.hide_when_empty && isPublicType(c.type) && isRowPropertyEmpty({ propertyId: c.property_id, type: c.type }, values))),
   )
-  return { columns, cells: pick(row.properties_cache, columns, row), uniqueSeq: row.unique_seq === null ? null : Number(row.unique_seq) }
+  return { columns, cells: pick(row.properties_cache, columns, row), uniqueSeq }
 }
 
 /**

@@ -509,6 +509,8 @@ export async function PageContentBase({
             layoutVersion={rowPage.layoutVersion}
             layoutUndo={rowPage.layoutUndo}
             pinned={rowPage.pinned}
+            hideEmpty={rowPage.hideEmpty}
+            emptyHidden={rowPage.emptyHidden}
             main={rowPage.main}
             panel={rowPage.panel}
             settings={rowPage.settings}

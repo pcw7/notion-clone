@@ -40,6 +40,8 @@ import { getView, listViews, updateView } from './view.ts'
 import { createFormView } from './form.ts'
 import { attachLinkedDataSource } from './data-source.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
+import { applyRecordLayout, readRecordLayout } from './layout.ts'
+import { withReadTransaction } from '../db/tx.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -147,6 +149,28 @@ describe('① 모양을 새 id 로', () => {
     assert.equal(detail.name, `${unwrap(await getDatabase(fx.owner.ctx, made.id)).name} (1)`)
     const place = await query<{ parent_type: string; parent_id: string }>(`SELECT parent_type, parent_id FROM block WHERE id = ANY($1::uuid[]) ORDER BY id = $2`, [[made.id, copied.id], copied.id])
     assert.deepEqual(place[0], place[1], '같은 자리')
+  })
+})
+
+describe('①-2 행 페이지의 레이아웃', () => {
+  test('★ 숨김 · 비었을 때 숨기기(HE-1) · 고정이 사본의 속성을 가리키고 새 칸이 따라간다 · 원본은 그대로', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const made = unwrap(await createDatabase(fx.owner.ctx, { name: unique('레이아웃 원본') }))
+    const ds = made.dataSourceId
+    for (const name of ['가', '나', '다']) unwrap(await addProperty(fx.owner.ctx, ds, { name, type: 'number' }))
+    const id = async (dataSourceId: string, name: string) => (await propsOf(dataSourceId)).find((p) => p.name === name)!.id
+    const [a, b, c] = [await id(ds, '가'), await id(ds, '나'), await id(ds, '다')]
+    const applied = await applyRecordLayout(fx.owner.ctx, ds, { expectedVersion: '0', order: [], hidden: [a], hideEmpty: [b], pinned: [c] })
+    assert.equal(applied.ok, true)
+
+    const cloneDs = await sourceOf((await copy(fx.owner, made.id)).id)
+    const layout = await withReadTransaction((tx) => readRecordLayout(tx, cloneDs))
+    assert.deepEqual(
+      [layout.hidden, layout.hideEmpty, layout.pinned],
+      [[await id(cloneDs, '가')], [await id(cloneDs, '나')], [await id(cloneDs, '다')]],
+    )
+    const source = await withReadTransaction((tx) => readRecordLayout(tx, ds))
+    assert.deepEqual([source.hidden, source.hideEmpty, source.pinned], [[a], [b], [c]])
   })
 })
 

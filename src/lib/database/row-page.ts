@@ -10,6 +10,7 @@
  *   · 행인가 — `page` 확장 행이 있고(템플릿 제외) 그 소스가 살아 있다. 아니면 null(보통 페이지다)
  *   · 속성 묶음 — 스키마 순서(`readRecordColumns`) 위에 레이아웃의 숨김을 얹는다(`readRecordLayout` — 숨긴 속성은 `visible: false`).
  *     순서는 레이아웃이 따로 갖지 않는다 — 적용이 스키마 순서를 고친다(8f-2)
+ *   · 비었을 때 숨기기(HE-1) — 이 행에서 빈 것을 여기서 정해 `emptyHidden` 으로 준다(`row-empty.ts`). 화면은 여는 때의 답을 붙든다
  *   · 권한 — 볼 수 있는지는 페이지 화면이 이미 물었다(`getPage`). 셀 · 구조를 고칠 수 있는지는 데이터베이스의 것이다(`getDatabase`).
  *     데이터베이스가 잠기면 구조(옵션 만들기 · 레이아웃)는 닫는다 — 데이터베이스 화면과 같다(7f-2)
  */
@@ -21,7 +22,9 @@ import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { isLocked } from '../permissions/lock.ts'
 import { getDatabase, type DatabaseAccess } from './database.ts'
+import { formulaEvaluator, formulaPlanOf } from './formula-plan.ts'
 import { readRecordLayout } from './layout.ts'
+import { isRowPropertyEmpty, type EmptyCheckFormulas } from './row-empty.ts'
 import type { PageSettings } from './page-settings.ts'
 import { readRow, type RowSummary } from './row.ts'
 import { readRecordColumns } from './view.ts'
@@ -44,6 +47,10 @@ export type RowPage = {
   readonly viewId: string
   /** 속성 묶음 — 스키마 순서 · 레이아웃이 숨긴 것은 `visible: false`. 제목 · rollup 은 화면이 뺀다(`listColumns('record', …)`). */
   readonly columns: readonly ViewColumn[]
+  /** 비었을 때만 숨기는 속성(HE-1) — 편집 모드의 초안이 여기서 시작한다. */
+  readonly hideEmpty: readonly string[]
+  /** 그중 이 행에서 비어 있는 것 — 화면이 "숨긴 속성" 에 함께 둔다. */
+  readonly emptyHidden: readonly string[]
   /** 레이아웃의 버전 — 편집 모드가 적용할 때 낙관적 잠금으로 보낸다(머리가 없으면 `'0'`). */
   readonly layoutVersion: string
   /** 제목 아래에 고정한 속성(3a-1 · F-16-02) — heading 안의 순서. `columns` 에도 그대로 있다(속성 묶음에서 빼는 것은 화면이다). */
@@ -97,11 +104,20 @@ export async function readRowPage(ctx: SessionContext, pageId: string): Promise<
       [row.data_source_id],
     )
     const hidden = new Set(layout.hidden)
+    // 수식이 비었는지 보려면 셈한다 — 비었을 때 숨기는 수식이 있을 때만
+    const hideEmpty = new Set(layout.hideEmpty)
+    let formulas: EmptyCheckFormulas | null = null
+    if (columns.some((c) => c.type === 'formula' && hideEmpty.has(c.propertyId))) {
+      const evaluator = formulaEvaluator(formulaPlanOf(columns, new Date()))
+      formulas = { errors: evaluator.errors, values: evaluator.valuesOf(summary.properties) }
+    }
     return {
       ...row,
       viewId: view.id,
       summary,
       columns: columns.map((c) => (hidden.has(c.propertyId) ? { ...c, visible: false } : c)),
+      hideEmpty: layout.hideEmpty,
+      emptyHidden: columns.filter((c) => hideEmpty.has(c.propertyId) && isRowPropertyEmpty(c, summary, formulas)).map((c) => c.propertyId),
       layoutVersion: layout.version,
       pinned: layout.pinned,
       settings: layout.settings,
@@ -128,6 +144,8 @@ export async function readRowPage(ctx: SessionContext, pageId: string): Promise<
     tableName: sources.length > 1 && source !== undefined ? source.name : databaseName,
     viewId: found.viewId,
     columns: found.columns,
+    hideEmpty: found.hideEmpty,
+    emptyHidden: found.emptyHidden,
     layoutVersion: found.layoutVersion,
     pinned: found.pinned,
     settings: found.settings,

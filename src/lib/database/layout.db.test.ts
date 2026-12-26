@@ -40,7 +40,8 @@ import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase } from './database.ts'
 import { addDataSource, trashDataSource } from './data-source.ts'
 import { addProperty, deleteProperty, getSchema, restoreProperty } from './property.ts'
-import { createRow } from './row.ts'
+import { createRow, updateCells } from './row.ts'
+import { addFormulaProperty } from './formula-property.ts'
 import { addRelationProperty } from './relation.ts'
 import { applyRecordLayout, getRecordLayout, readRecordLayout, undoRecordLayout } from './layout.ts'
 import { MAX_PINNED_PROPERTIES } from './limits.ts'
@@ -111,12 +112,12 @@ describe('① 머리는 lazy 다', () => {
   test('★ 처음에는 표에 아무것도 없고 기본(version 0 · 모두 보임)이다 — 처음 숨길 때 한 벌이 생긴다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const db = await seeded()
-    assert.deepEqual(await layoutOf(db.dataSourceId), { version: '0', settings: DEFAULT_PAGE_SETTINGS, hidden: [], pinned: [], main: [GROUP_MODULE], panel: [] })
+    assert.deepEqual(await layoutOf(db.dataSourceId), { version: '0', settings: DEFAULT_PAGE_SETTINGS, hidden: [], hideEmpty: [], pinned: [], main: [GROUP_MODULE], panel: [] })
     assert.deepEqual(await tables(db.dataSourceId), { heads: 0, tabs: 0, headings: 0, groups: 0, props: 0 })
 
     const applied = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [db.id('B')] }))
     assert.equal(applied.changed, true)
-    assert.deepEqual(applied.layout, { version: '1', settings: DEFAULT_PAGE_SETTINGS, hidden: [db.id('B')], pinned: [], main: [GROUP_MODULE], panel: [] })
+    assert.deepEqual(applied.layout, { version: '1', settings: DEFAULT_PAGE_SETTINGS, hidden: [db.id('B')], hideEmpty: [], pinned: [], main: [GROUP_MODULE], panel: [] })
     assert.deepEqual(await tables(db.dataSourceId), { heads: 1, tabs: 1, headings: 1, groups: 1, props: 1 })
     const rows = await query<{ visible: boolean; order_idx: string | null; parent_kind: string; area: string }>(
       `SELECT m.visible, m.order_idx, g.kind AS parent_kind, m.area
@@ -134,7 +135,7 @@ describe('② sparse', () => {
     const db = await seeded()
     unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [db.id('A'), db.id('C')] }))
     const shown = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '1', order: [], hidden: [db.id('C')] }))
-    assert.deepEqual(shown.layout, { version: '2', settings: DEFAULT_PAGE_SETTINGS, hidden: [db.id('C')], pinned: [], main: [GROUP_MODULE], panel: [] })
+    assert.deepEqual(shown.layout, { version: '2', settings: DEFAULT_PAGE_SETTINGS, hidden: [db.id('C')], hideEmpty: [], pinned: [], main: [GROUP_MODULE], panel: [] })
     assert.deepEqual(await tables(db.dataSourceId), { heads: 1, tabs: 1, headings: 1, groups: 1, props: 1 })
 
     unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '2', order: [], hidden: [] }))
@@ -149,12 +150,12 @@ describe('② sparse', () => {
       order: [db.id('A'), db.id('B'), db.id('C')],
       hidden: [],
     }))
-    assert.deepEqual(same, { layout: { version: '0', settings: DEFAULT_PAGE_SETTINGS, hidden: [], pinned: [], main: [GROUP_MODULE], panel: [] }, changed: false })
+    assert.deepEqual(same, { layout: { version: '0', settings: DEFAULT_PAGE_SETTINGS, hidden: [], hideEmpty: [], pinned: [], main: [GROUP_MODULE], panel: [] }, changed: false })
     assert.equal((await tables(db.dataSourceId)).heads, 0, '바뀐 것이 없는데 머리가 생겼다')
 
     unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [db.id('A')] }))
     const again = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '1', order: [], hidden: [db.id('A')] }))
-    assert.deepEqual(again, { layout: { version: '1', settings: DEFAULT_PAGE_SETTINGS, hidden: [db.id('A')], pinned: [], main: [GROUP_MODULE], panel: [] }, changed: false })
+    assert.deepEqual(again, { layout: { version: '1', settings: DEFAULT_PAGE_SETTINGS, hidden: [db.id('A')], hideEmpty: [], pinned: [], main: [GROUP_MODULE], panel: [] }, changed: false })
   })
 })
 
@@ -171,7 +172,7 @@ describe('③ 순서는 스키마 순서다', () => {
       order: [db.id('C'), db.id('A'), db.id('B')],
       hidden: [],
     }))
-    assert.deepEqual(applied.layout, { version: '1', settings: DEFAULT_PAGE_SETTINGS, hidden: [], pinned: [], main: [GROUP_MODULE], panel: [] })
+    assert.deepEqual(applied.layout, { version: '1', settings: DEFAULT_PAGE_SETTINGS, hidden: [], hideEmpty: [], pinned: [], main: [GROUP_MODULE], panel: [] })
     assert.deepEqual(await schemaOrder(db.dataSourceId), ['이름', 'C', 'A', 'B'])
 
     const afterSchema = unwrap(await getSchema(fx.owner.ctx, db.dataSourceId))
@@ -193,7 +194,7 @@ describe('④ 낙관적 잠금', () => {
       hidden: [db.id('B')],
     })
     assert.deepEqual(stale, { ok: false, reason: 'layout_conflict', currentVersion: '1' })
-    assert.deepEqual(await layoutOf(db.dataSourceId), { version: '1', settings: DEFAULT_PAGE_SETTINGS, hidden: [db.id('A')], pinned: [], main: [GROUP_MODULE], panel: [] })
+    assert.deepEqual(await layoutOf(db.dataSourceId), { version: '1', settings: DEFAULT_PAGE_SETTINGS, hidden: [db.id('A')], hideEmpty: [], pinned: [], main: [GROUP_MODULE], panel: [] })
     assert.deepEqual(await schemaOrder(db.dataSourceId), ['이름', 'A', 'B', 'C'], '거부됐는데 순서가 바뀌었다')
   })
 })
@@ -260,7 +261,7 @@ describe('⑥ 속성의 변화', () => {
       hidden: [elsewhere.id('B'), db.id('C')],
     }))
     assert.deepEqual(applied.layout.hidden, [db.id('C')])
-    assert.deepEqual(await layoutOf(elsewhere.dataSourceId), { version: '0', settings: DEFAULT_PAGE_SETTINGS, hidden: [], pinned: [], main: [GROUP_MODULE], panel: [] }, '다른 소스의 레이아웃이 생겼다')
+    assert.deepEqual(await layoutOf(elsewhere.dataSourceId), { version: '0', settings: DEFAULT_PAGE_SETTINGS, hidden: [], hideEmpty: [], pinned: [], main: [GROUP_MODULE], panel: [] }, '다른 소스의 레이아웃이 생겼다')
   })
 
   test('★ 새 속성은 보인다(그룹은 열거하지 않는다 · M6) · 지운 속성의 숨김은 빠졌다가 되살리면 돌아온다', async (t) => {
@@ -551,5 +552,105 @@ describe('⑪ 직전 버전 — 한 단계 되돌리기 (3e-1 · F-16-12)', () =
     const viewer = await undoRecordLayout(other.ctx, db.dataSourceId, { expectedVersion: '1' })
     assert.equal(viewer.ok === false && viewer.reason, 'forbidden')
     assert.equal(await kept(db.dataSourceId), '1', '거부된 되돌리기는 기록을 지우지 않는다')
+  })
+})
+
+/** 속성 묶음의 property 행 — 속성 이름 · 보임 · 비었을 때 숨기기. */
+const groupRows = async (dataSourceId: string) =>
+  query<{ name: string; visible: boolean; hide_when_empty: boolean; order_idx: string | null }>(
+    `SELECT p.name, m.visible, m.hide_when_empty, m.order_idx FROM layout_module m JOIN property p ON p.id = m.property_id
+      WHERE m.data_source_id = $1 AND m.kind = 'property' AND m.parent_module_id IS NOT NULL AND m.area = 'main' ORDER BY p.name`,
+    [dataSourceId],
+  )
+
+describe('⑫ 비었을 때 숨기기 (HE-1)', () => {
+  test('★ 세 상태를 오간다 — 비었을 때 숨기기는 보이는 그룹 행(순서 없음) · 항상 보이기는 행이 없다 · 같으면 쓰지 않고 주지 않으면 그대로', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const db = await seeded()
+    const [a, b, c] = [db.id('A'), db.id('B'), db.id('C')]
+    const first = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [b], hideEmpty: [a, c] }))
+    assert.deepEqual([first.changed, first.layout.hidden, first.layout.hideEmpty], [true, [b], [a, c]])
+    assert.deepEqual(await groupRows(db.dataSourceId), [
+      { name: 'A', visible: true, hide_when_empty: true, order_idx: null },
+      { name: 'B', visible: false, hide_when_empty: false, order_idx: null },
+      { name: 'C', visible: true, hide_when_empty: true, order_idx: null },
+    ])
+    const same = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '1', order: [], hidden: [b], hideEmpty: [c, a] }))
+    assert.equal(same.changed, false, '순서만 다른 같은 목록')
+    const omitted = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '1', order: [], hidden: [b] }))
+    assert.deepEqual([omitted.changed, omitted.layout.hideEmpty], [false, [a, c]], '주지 않으면 그대로')
+
+    // 숨김 ↔ 비었을 때 ↔ 항상 — 행이 겹치지 않는다
+    const moved = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '1', order: [], hidden: [a], hideEmpty: [b] }))
+    assert.deepEqual([moved.layout.hidden, moved.layout.hideEmpty], [[a], [b]])
+    assert.deepEqual((await groupRows(db.dataSourceId)).map((r) => [r.name, r.visible, r.hide_when_empty]), [['A', false, false], ['B', true, true]])
+    // 주지 않은 hideEmpty 는 다른 목록이 가져간 것만 빠진다
+    const taken = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '2', order: [], hidden: [a, b] }))
+    assert.deepEqual([taken.layout.hidden, taken.layout.hideEmpty], [[a, b], []])
+    const shown = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '3', order: [], hidden: [], hideEmpty: [] }))
+    assert.deepEqual([shown.layout.hidden, shown.layout.hideEmpty, await groupRows(db.dataSourceId)], [[], [], []])
+  })
+
+  test('★ 겹침 · 제목은 거부 — 자리를 옮기면(고정 · 본문 · 패널) 표시가 풀린다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const db = await seeded()
+    const [a, b, c] = [db.id('A'), db.id('B'), db.id('C')]
+    const reason = (r: Awaited<ReturnType<typeof applyRecordLayout>>) => (r.ok ? 'ok' : r.reason)
+    for (const extra of [{ hidden: [a] }, { pinned: [a] }, { main: [GROUP_MODULE, a] }, { panel: [a] }]) {
+      assert.equal(reason(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [], hideEmpty: [a], ...extra })), 'invalid_layout', JSON.stringify(extra))
+    }
+    assert.equal(reason(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [], hideEmpty: [db.id('이름')] })), 'invalid_layout')
+    assert.equal((await tables(db.dataSourceId)).heads, 0, '거부가 아무것도 쓰지 않는다')
+
+    unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [], hideEmpty: [a, b, c] }))
+    const moved = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '1', order: [], hidden: [], pinned: [a], main: [GROUP_MODULE, b], panel: [c] }))
+    assert.deepEqual([moved.layout.hideEmpty, moved.layout.pinned, moved.layout.main, moved.layout.panel], [[], [a], [GROUP_MODULE, b], [c]])
+    assert.deepEqual(await groupRows(db.dataSourceId), [])
+    // 도로 내리면서 비었을 때 숨기기 — 옛 자리의 행이 먼저 빠진다
+    const back = unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '2', order: [], hidden: [], hideEmpty: [a, b, c], pinned: [], main: [GROUP_MODULE], panel: [] }))
+    assert.deepEqual([back.layout.hideEmpty, back.layout.pinned, back.layout.panel], [[a, b, c], [], []])
+  })
+
+  test('★ 되돌리기가 표시를 되살린다 — 0217 전의 기록(hideEmpty 없음)도 되돌린다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const db = await seeded()
+    const [a, b] = [db.id('A'), db.id('B')]
+    unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [], hideEmpty: [a] }))
+    unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '1', order: [], hidden: [a], hideEmpty: [b] }))
+    const undone = unwrap(await undoRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '2' }))
+    assert.deepEqual([undone.layout.hidden, undone.layout.hideEmpty], [[], [a]])
+
+    unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '3', order: [], hidden: [b], hideEmpty: [a] }))
+    await query(`UPDATE page_layout_history SET snapshot = snapshot - 'hideEmpty' WHERE data_source_id = $1`, [db.dataSourceId])
+    const old = unwrap(await undoRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '4' }))
+    assert.deepEqual([old.layout.version, old.layout.hidden, old.layout.hideEmpty], ['5', [], [a]], '없는 칸은 그대로 둔다')
+  })
+
+  test('★ 속성을 지웠다 되살리면 표시가 돌아온다 · 행 페이지는 빈 것만 emptyHidden 으로 준다(유형마다)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const db = await seeded()
+    const [a, b] = [db.id('A'), db.id('B')]
+    for (const [name, type] of [['체크', 'checkbox'], ['글', 'rich_text'], ['만든 때', 'created_time'], ['만든 이', 'created_by'], ['단추', 'button']] as const) {
+      unwrap(await addProperty(fx.owner.ctx, db.dataSourceId, { name, type }))
+    }
+    for (const [name, expression] of [['빈 수식', 'prop("A")'], ['찬 수식', '1 + 1'], ['거짓 수식', '1 > 2']] as const) {
+      unwrap(await addFormulaProperty(fx.owner.ctx, db.dataSourceId, { name, expression }))
+    }
+    const schema = unwrap(await getSchema(fx.owner.ctx, db.dataSourceId))
+    const ids = schema.properties.filter((p) => p.type !== 'title').map((p) => p.id)
+    const name = (id: string) => schema.properties.find((p) => p.id === id)!.name
+    unwrap(await applyRecordLayout(fx.owner.ctx, db.dataSourceId, { expectedVersion: '0', order: [], hidden: [], hideEmpty: ids }))
+    const read = async () => (await readRowPage(fx.owner.ctx, db.rowId))!
+    const empty = await read()
+    assert.deepEqual(empty.emptyHidden.map(name).sort(), ['A', 'B', 'C', '글', '빈 수식'].sort(), '체크박스 · 만든 때 · 만든 이 · 단추 · 값 있는 수식은 비지 않는다')
+    assert.equal(empty.columns.every((c) => c.visible), true, '비어서 숨는 것은 visible 을 내리지 않는다(편집 화면이 상태를 가른다)')
+
+    unwrap(await updateCells(fx.owner.ctx, db.rowId, { cells: [{ propertyId: a, value: { type: 'number', number: 0 } }] }))
+    assert.deepEqual((await read()).emptyHidden.map(name).sort(), ['B', 'C', '글'].sort(), '0 은 값이다 · 그것을 읽는 수식도 찬다')
+
+    unwrap(await deleteProperty(fx.owner.ctx, db.dataSourceId, b))
+    assert.equal((await layoutOf(db.dataSourceId)).hideEmpty.includes(b), false)
+    unwrap(await restoreProperty(fx.owner.ctx, db.dataSourceId, b))
+    assert.equal((await layoutOf(db.dataSourceId)).hideEmpty.includes(b), true)
   })
 })
