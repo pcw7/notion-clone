@@ -3,11 +3,14 @@
 /**
  * 본문 편집기 밖 팝업의 지연 로드 (BX-2) — 열 때만 받는다. 페이지의 첫 JS 예산을 쓰지 않는다.
  * 모두 `editable && …Ui !== null` 처럼 사용자가 연 뒤에야 그려진다(서버 렌더에는 나오지 않는다).
+ * 저절로 서는 것(손잡이 · 서식 툴바 · 제안의 카드)은 `lazyPart` 다 — 받는 동안 제목 · 코멘트에 친 글이 되돌아가지 않게(FX-24).
  */
 
 import dynamic from 'next/dynamic'
 
 import { prefetchBlockViews } from '@/lib/editor/lazy-block-views'
+
+import { lazyPart } from '../lazy-part'
 
 export const ButtonBlockSettingsLazy = dynamic(() => import('./button-block-settings').then((m) => m.ButtonBlockSettings))
 export const EquationEditorLazy = dynamic(() => import('./equation-editor').then((m) => m.EquationEditor))
@@ -23,7 +26,7 @@ export const MoveBlocksFlowLazy = dynamic(() => import('./move-blocks-flow').the
 export const TurnIntoPageFlowLazy = dynamic(() => import('./turn-into-page-flow').then((m) => m.TurnIntoPageFlow))
 export const EditorImageViewerLazy = dynamic(() => import('./editor-image-viewer').then((m) => m.EditorImageViewer))
 // 제안의 카드 · 목록(SG-3) — 마크에 올리거나 "제안 n개" 를 누른 뒤에야 선다
-export const SuggestionCardLazy = dynamic(() => import('./suggestion-card').then((m) => m.SuggestionCard))
+export const SuggestionCardLazy = lazyPart(() => import('./suggestion-card').then((m) => m.SuggestionCard))
 export const SuggestionPanelLazy = dynamic(() => import('./suggestion-panel').then((m) => m.SuggestionPanel))
 // AI 에게 묻기(AI-2) — 빈 줄의 스페이스 · `/ai` 로 연 뒤에야 받는다(입력창 · 스트림 · 마크다운 변환 · 넣기)
 export const AiAskBarLazy = dynamic(() => import('./ai-ask-bar').then((m) => m.AiAskBar))
@@ -32,13 +35,13 @@ export const AiEditBarLazy = dynamic(() => import('./ai-ask-bar').then((m) => m.
 
 // BD-2 — 서식 툴바(글을 고른 뒤) · 찾기 막대(Ctrl/Cmd+F) · 블록 메뉴(핸들 · 우클릭 · Mod+/). 단축키로 열고 곧바로 치는 것이 있어
 // 편집기가 준비되면 곧바로 받는다(`prefetchEditorPopups`) — 처음 받는 JS 에서만 빠지고, 열 때는 대개 이미 와 있다.
-export const FormatToolbarLazy = dynamic(() => import('./format-toolbar').then((m) => m.FormatToolbar))
+export const FormatToolbarLazy = lazyPart(() => import('./format-toolbar').then((m) => m.FormatToolbar))
 export const FindBarLazy = dynamic(() => import('./find-bar').then((m) => m.FindBar))
 export const BlockMenuLazy = dynamic(() => import('./block-menu').then((m) => m.BlockMenu))
 // BD-3 — 표의 손잡이(포인터가 표 위에 올 때에야 그려진다) — 표가 없는 문서도 첫 JS 에 싣지 않는다. 편집기가 준비되면 함께 받는다.
-export const TableControlsLazy = dynamic(() => import('./table-controls').then((m) => m.TableControls))
+export const TableControlsLazy = lazyPart(() => import('./table-controls').then((m) => m.TableControls))
 // BD-5 — 블록 핸들 · 드래그 가이드(`+` · `⋮⋮` — 포인터가 블록 위에 올 때에야 그려진다 · `Mod+/` 로 메뉴를 열 통로도 이것이 채운다). 편집기가 준비되면 함께 받는다.
-export const BlockGutterLazy = dynamic(() => import('./block-gutter').then((m) => m.BlockGutter))
+export const BlockGutterLazy = lazyPart(() => import('./block-gutter').then((m) => m.BlockGutter))
 
 let prefetched = false
 /**

@@ -7,6 +7,8 @@
 
 import dynamic from 'next/dynamic'
 
+import { lazyPart } from '../../lazy-part'
+
 export const SelectEditorLazy = dynamic(() => import('./select-editor').then((m) => m.SelectEditor))
 export const FilesEditorLazy = dynamic(() => import('./files-editor').then((m) => m.FilesEditor))
 export const PlaceEditorLazy = dynamic(() => import('./place-editor').then((m) => m.PlaceEditor))
@@ -30,7 +32,7 @@ export const ShowAsPickerLazy = dynamic(() => import('./show-as-picker').then((m
 export const GaugeLazy = dynamic(() => import('./gauge-view').then((m) => m.Gauge))
 // 설명(DD-1) — 말풍선은 ⓘ 를 처음 열 때, 입력칸은 고치기를 열 때 받는다. `ssr: false` 는 기다림의 경계다 — 없으면 받는 동안 화면의 급한 갱신이
 // 모두 멈춰, 그사이 다른 칸에 친 글이 옛 값으로 되돌아간다(말풍선은 마우스가 스치기만 해도 받는다)
-export const PropertyTooltipLazy = dynamic(() => import('./property-tooltip').then((m) => m.PropertyTooltip), { ssr: false })
+export const PropertyTooltipLazy = lazyPart(() => import('./property-tooltip').then((m) => m.PropertyTooltip))
 export const PropertyDescriptionFormLazy = dynamic(() => import('./description-editor').then((m) => m.PropertyDescriptionForm), { ssr: false })
 export const DatabaseDescriptionEditorLazy = dynamic(() => import('./description-editor').then((m) => m.DatabaseDescriptionEditor), { ssr: false })
 // 날짜 형식 고르개(DF-1) — 위와 같다
