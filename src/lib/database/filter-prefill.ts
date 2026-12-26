@@ -134,7 +134,7 @@ function needOf(type: string | undefined, leaf: FilterLeaf, me: string | null): 
       return null
     }
     case 'date': {
-      // 하루 단위 비교라(`date_trunc('day', …)`) 날짜만 채운다
+      // 하루 단위 비교라 날짜만 채운다
       if (leaf.operator !== 'equals' || typeof v !== 'string') return null
       const day = /^\d{4}-\d{2}-\d{2}/.exec(v)?.[0]
       return day === undefined ? null : { kind: 'value', value: { type: 'date', date: { start: day } } }

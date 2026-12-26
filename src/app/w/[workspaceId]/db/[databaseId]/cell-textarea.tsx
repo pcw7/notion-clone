@@ -10,6 +10,9 @@
 
 import { useCallback, useLayoutEffect, useRef, type Ref } from 'react'
 
+// 날짜 고르개(DE-1)도 같은 조각으로 받는다(`cell-text-load.ts`)
+export { DatePicker } from './date-picker'
+
 const MARGIN = 8
 
 function place(area: HTMLTextAreaElement): void {

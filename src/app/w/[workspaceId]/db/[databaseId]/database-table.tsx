@@ -211,7 +211,7 @@ import { AutofillCell } from './autofill-cell'
 import { autofillTitle, canAutofillType } from '@/lib/ai/autofill-config'
 import { useRowReminders } from './use-row-reminders'
 import { PercentHint, percentInputProps } from './percent-hint'
-import { loadCellText, LoadedCellTextarea } from './cell-text-load'
+import { loadCellText, LoadedCellTextarea, LoadedDatePicker, type DatePickerHandle } from './cell-text-load'
 import type { NumberFormat } from '@/lib/database/number-format'
 import { dateLookSignature, withDateLooks, type DateLook } from '@/lib/database/date-look'
 import { gaugeChoice, numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
@@ -551,6 +551,8 @@ export function DatabaseTable(props: {
 
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>())
   const editorRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null)
+  /** 날짜 칸의 초안은 고르개가 든다(DE-1) — 편집을 닫을 때 여기서 읽는다. */
+  const dateEditor = useRef<DatePickerHandle>(null)
 
   const size = { rows: rows.length, cols: columns.length }
 
@@ -567,13 +569,15 @@ export function DatabaseTable(props: {
       // 남의 변경으로 행 번호만 바뀌었다 — 치던 자리를 그대로 둔다(포커스가 빠졌으면 돌려만 놓는다)
       if (editRenumbered.current) {
         editRenumbered.current = false
-        if (input && document.activeElement !== input) input.focus()
+        // 날짜 고르개의 달력 · 스위치에 가 있는 포커스도 편집 안이다(DE-1)
+        if (input && document.activeElement !== input && !input.closest('[data-anchored-layer]')?.contains(document.activeElement)) input.focus()
         return
       }
       if (input) {
         input.focus()
-        // 캐럿을 끝에 둔다. `type="date"` 는 선택 범위를 지원하지 않아 던진다.
-        if (input.type === 'text' || input.type === 'textarea') input.setSelectionRange(input.value.length, input.value.length)
+        // 캐럿을 끝에. 날짜의 글은 모두 골라 둔다(DE-1 — 바로 치면 갈아 끼운다)
+        const end = input.value.length
+        input.setSelectionRange(input.dataset.selectAll === '' ? 0 : end, end)
         input.scrollTop = input.scrollHeight
       }
     }
@@ -729,8 +733,8 @@ export function DatabaseTable(props: {
       return
     }
     setDraft(draftOf(value, column.numberFormat))
-    // 글 칸의 입력칸은 나눠 받는다(ML-1) — 아직이면 다 받은 뒤에 연다
-    if (column.type === 'rich_text' && LoadedCellTextarea === null) {
+    // 글 칸의 입력칸과 날짜 고르개는 나눠 받는다(ML-1 · DE-1) — 아직이면 다 받은 뒤에 연다
+    if ((column.type === 'rich_text' || column.type === 'date') && LoadedCellTextarea === null) {
       loadCellText().then(() => setMode({ kind: 'editing', at }), () => setError('입력 칸을 불러오지 못했습니다'))
       return
     }
@@ -746,7 +750,8 @@ export function DatabaseTable(props: {
     if (isOptionType(column.type) || column.type === 'checkbox' || column.type === 'people' || column.type === 'multi_select' || column.type === 'files' || column.type === 'place') return true
 
     const previous = valueAt(row, column)
-    const parsed = parseDraft(column.type, draft, previous, column.numberFormat)
+    // 날짜의 초안은 고르개가 든다(DE-1) — 바꾼 것이 없으면 이전 값이라 쓰지 않는다
+    const parsed = column.type === 'date' ? dateEditor.current!.commit(previous) : parseDraft(column.type, draft, previous, column.numberFormat)
     if (!parsed.ok) {
       setError(parsed.message)
       return false
@@ -952,6 +957,11 @@ export function DatabaseTable(props: {
     // 파일 고르기 창이 열리면 창이 포커스를 잃는다 — 그것은 바깥을 누른 것이 아니다(편집기가 닫히면 고른 파일을 받을 입력이 사라진다)
     if (columns[at.col]?.type === 'files' && !document.hasFocus()) return
     if (!commitEdit(at)) {
+      // 날짜 고르개는 까닭을 말하고 머문다(DE-1) — 고른 범위를 잃지 않게. Esc 가 버리는 길이다
+      if (columns[at.col]?.type === 'date') {
+        requestAnimationFrame(() => editorRef.current?.focus())
+        return
+      }
       // 틀린 값을 들고 떠났다. 붙잡아 둘 수 없으므로 버리고, 버렸다고 말한다.
       setError((message) => `${message ?? '값을 확인하세요.'} — 저장하지 않았습니다.`)
     }
@@ -3566,11 +3576,29 @@ export function DatabaseTable(props: {
                           <div aria-hidden className={`invisible ${isList ? 'min-w-0 flex-1' : 'min-w-0'}`}>{display}</div>
                           <LoadedCellTextarea ref={editorRef as Ref<HTMLTextAreaElement>} value={draft} onChange={setDraft} label={`${column.name} 편집`} />
                         </>
+                      ) : isEditing && cell.kind === 'cell' && cell.value.type === 'date' && LoadedDatePicker !== null ? (
+                        // 날짜 고르개(DE-1) — 칸의 글은 남고 팝오버가 곁에 선다
+                        <>
+                          {isList ? <div className="min-w-0 flex-1">{display}</div> : display}
+                          <LoadedDatePicker
+                            key={`${row.id}:${column.propertyId}`}
+                            value={cell.value.date}
+                            label={column.name}
+                            align={isList ? 'right' : 'left'}
+                            inputRef={editorRef as Ref<HTMLInputElement>}
+                            handle={dateEditor}
+                            onClose={(save) => {
+                              if (!save) setError(null)
+                              else if (!commitEdit(at)) return
+                              setMode({ kind: 'selected', at })
+                            }}
+                          />
+                        </>
                       ) : isEditing ? (
                         <>
                           <input
                             ref={editorRef as Ref<HTMLInputElement>}
-                            type={column.type === 'date' ? 'date' : 'text'}
+                            type="text"
                             inputMode={column.type === 'number' ? 'decimal' : undefined}
                             value={draft}
                             onChange={(e) => setDraft(e.target.value)}
