@@ -60,6 +60,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     frozenUptoPropertyId?: unknown
     map?: unknown
     timeline?: unknown
+    rowColors?: unknown
     position?: unknown
     personal?: unknown
   }
@@ -109,6 +110,8 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     ...('calendar' in body ? { calendar: body.calendar as CalendarLayoutPatch } : {}),
     // 타임라인 레이아웃(TL-1) — 바꿀 키만. 날짜 속성이 이 표의 것인지는 명령이 본다.
     ...('timeline' in body ? { timeline: body.timeline as Partial<TimelineLayout> } : {}),
+    // 조건부 색(RC-1) — 규칙 목록 전체. 모양 · 조건은 명령이 본다(틀리면 invalid_layout · invalid_filter)
+    ...('rowColors' in body ? { rowColors: body.rowColors } : {}),
     // 행을 여는 방식(8n-1 · F-02-20) — 값은 명령이 본다(틀리면 invalid_layout)
     ...('openPagesIn' in body ? { openPagesIn: body.openPagesIn as OpenPagesIn } : {}),
     // 하위 항목의 표시 범위(P-1) — 값은 명령이 본다(틀리면 invalid_layout)

@@ -43,6 +43,7 @@ type TableMaterial = Pick<
   | 'peopleNames'
   | 'relationIcons'
   | 'rollupValues'
+  | 'rowColors'
   | 'formulaPlan'
   | 'access'
   | 'viewAccess'
@@ -66,6 +67,7 @@ type MaterialScreen = Pick<
   | 'relation'
   | 'peopleNames'
   | 'rollupValues'
+  | 'rowColors'
   | 'formulaPlan'
   | 'contentAccess'
   | 'viewAccess'
@@ -85,6 +87,8 @@ function tableMaterial(workspaceId: string, view: MaterialView, screen: Material
     peopleNames: screen.peopleNames,
     relationIcons: screen.relation.icons,
     rollupValues: screen.rollupValues,
+    // 조건부 색(RC-1) — 규칙이 없으면 열쇠째 없다
+    ...(screen.rowColors === undefined ? {} : { rowColors: screen.rowColors }),
     formulaPlan: screen.formulaPlan,
     access: screen.contentAccess,
     viewAccess: screen.viewAccess,
@@ -485,7 +489,7 @@ export function toolbarJson(
   workspaceId: string,
   view: Pick<
     ViewDetail,
-    'id' | 'dataSourceId' | 'type' | 'effectiveFilter' | 'openPagesIn' | 'subItemFilterScope' | 'subItemDisplay' | 'personal' | 'gallery' | 'calendar'
+    'id' | 'dataSourceId' | 'type' | 'effectiveFilter' | 'openPagesIn' | 'subItemFilterScope' | 'subItemDisplay' | 'personal' | 'gallery' | 'calendar' | 'rowColors'
   >,
   screen: Pick<
     ViewScreen,
@@ -527,6 +531,8 @@ export function toolbarJson(
     rowTitles: screen.filterRowTitles,
     // 행을 여는 방식(8n-2) — 행을 그리는 뷰에만(폼은 도구막대가 없다)
     openPagesIn: view.openPagesIn,
+    // 조건부 색(RC-1) — 표 · 목록에만. 칸 하나를 고르는 것은 표에서만
+    ...(view.type === 'table' || view.type === 'list' ? { rowColors: { rules: view.rowColors, table: view.type === 'table' } } : {}),
     // 하위 항목의 표시 범위 · 방식(P-2 · P-3) — 하위 항목을 펴는 표 · 목록에만(그룹이 걸린 표는 부모만 평평하게라 없다). 카드 뷰(K-1)는 표시 방식만
     // (카드 속성 · 평평한 목록 — 범위 고르개는 없다)
     ...(nestsSubItems(view.type) && !screen.isGroupedRows

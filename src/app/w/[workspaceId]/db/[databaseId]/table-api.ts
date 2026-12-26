@@ -12,6 +12,7 @@ import type { CardCovers } from '@/lib/database/gallery-covers'
 import type { PropertyPlace } from '@/lib/database/view'
 import type { OpenPagesIn } from '@/lib/database/open-pages'
 import type { SubItemDisplay, SubItemFilterScope } from '@/lib/database/sub-item-scope'
+import type { RowColorRule } from '@/lib/database/row-color-rules'
 import type { FilterNode, SortKey } from '@/lib/database/filter'
 import type { GroupBy } from '@/lib/database/group'
 import type { CalculationResult } from '@/lib/database/calculations'
@@ -1149,6 +1150,8 @@ export function updateView(
     readonly subItemFilterScope?: SubItemFilterScope
     /** 하위 항목의 표시 방식(P-3) — 토글로 중첩 · 평평한 목록. */
     readonly subItemDisplay?: SubItemDisplay
+    /** 조건부 색 규칙 목록 전체(RC-1). */
+    readonly rowColors?: readonly RowColorRule[]
   },
 ): Promise<ApiResult<null>> {
   return call(

@@ -510,7 +510,8 @@ async function renderView({
       {/* 위젯에는 도구줄 · 창이 없다 — 고치는 것은 "전체로 열기" 에서(DB-2 ④) */}
       {!widget && (
       <div className="flex flex-wrap items-start gap-2">
-        <div className="min-w-0 flex-1">
+        {/* 좁은 화면에서는 오른쪽 단추들을 다음 줄로 민다 — 도구줄이 100px 로 눌리면 그 폭을 따르는 패널(필터 · 정렬 · 색)을 쓸 수 없다(RC-1) */}
+        <div className="min-w-[min(18rem,100%)] flex-1">
           {/* 대시보드는 필터 · 정렬 · 묶기를 갖지 않는다(DB-1 ①) — 창(데이터 소스 · 템플릿 · 자동화)은 데이터베이스의 것이라 선다 */}
           {!isDashboard && (
             // 넘기는 값은 본문 안의 표의 도구줄과 같은 함수가 정한다(IB-3 — `inline-screen.ts`)

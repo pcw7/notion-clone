@@ -151,6 +151,8 @@ import { usePeopleNames } from './use-people-names'
 import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/database/formula-plan'
 import type { NewRowMenu } from './new-row-menu'
 import type { CellRange, useCellRange } from './use-cell-range'
+import type { RowColors } from '@/lib/database/row-color-rules'
+import type { ServerRowColors, useRowColors } from './use-row-colors'
 import { useRelationLabels } from './use-relation-labels'
 import { useRollupValues } from './use-rollup-values'
 import type { OptionEditActions } from './select-editor'
@@ -283,10 +285,15 @@ export type TableChrome = {
   readonly ColumnResizeHandle: typeof ColumnResizeHandle
   /** 칸 범위 고르기 · 복사 · 붙여넣기(CB-1 · `use-cell-range.tsx`) */
   readonly useCellRange: typeof useCellRange
+  /** 조건부 색(RC-1). */
+  readonly useRowColors: typeof useRowColors
 }
 
 /** 행 모양(`chrome` 이 없다)의 칸 범위 — 없다. */
 const useNoRange = (): CellRange | null => null
+/** 행 모양의 조건부 색 — 없다. */
+const useNoColors = (): RowColors => NO_COLORS
+const NO_COLORS: RowColors = {}
 
 export function DatabaseTable(props: {
   workspaceId: string
@@ -313,6 +320,8 @@ export function DatabaseTable(props: {
   relationIcons: RelationIcons
   /** 첫 화면의 rollup 값(서버 렌더가 계산해 준다). 그 뒤에 온 행의 것은 `useRollupValues` 가 받는다. */
   rollupValues: RollupPage
+  /** 조건부 색(RC-1) — 첫 화면의 색과 규칙의 열쇠. 표 · 목록만(없으면 칠하지 않는다). */
+  rowColors?: ServerRowColors
   /**
    * 수식을 계산할 계획(2i-3a · `formula-plan.ts`) — 서버 렌더가 표의 속성 **전부**로 만든다(숨긴 속성도 수식은 읽는다 — 이 표는 보이는
    * 컬럼만 받는다). 값은 화면이 그 행의 칸으로 계산한다. 없으면 수식 칸은 빈 칸이다.
@@ -652,6 +661,10 @@ export function DatabaseTable(props: {
     labels,
     raised: selection.ids.size > 0,
   })
+
+  // 조건부 색(RC-1) — 첫 색은 서버가 · 그 뒤는 바뀐 행만 묻는다(`use-row-colors.ts`). `chrome` 은 표가 서 있는 동안 바뀌지 않는다
+  const useColors = chrome?.useRowColors ?? useNoColors
+  const rowColors = useColors(workspaceId, viewId, props.rowColors, rows)
 
   // ── 저장 ───────────────────────────────────────────────────────────
 
@@ -2130,6 +2143,8 @@ export function DatabaseTable(props: {
     }, REMOTE_FLASH_MS)
     flashTimers.current.add(timer)
   }
+  /** 흐리는 중인 칸 → 그 애니메이션. */
+  const fading = useRef(new Map<HTMLElement, Animation>())
   // 새로 칠한 칸을 흐린다 — 움직임 줄이기면 가만히 둔다(바탕색은 칸의 클래스 · 떼는 것은 위의 시계)
   useEffect(() => {
     if (flashStamp === 0) return
@@ -2137,13 +2152,24 @@ export function DatabaseTable(props: {
     for (const cell of scrollRef.current?.querySelectorAll<HTMLElement>(`td[data-remote-changed="${flashStamp}"]`) ?? []) {
       if (typeof cell.animate !== 'function') continue
       for (const running of cell.getAnimations()) running.cancel()
-      cell.animate([{ backgroundColor: getComputedStyle(cell).backgroundColor }, { backgroundColor: 'transparent' }], {
+      // 제 바탕으로 돌아간다 — 조건부 색(RC-1 · 반짝이는 동안 바뀌어도 따라간다) · 고정 열의 불투명한 바탕 · 없으면 투명
+      const rest = cell.dataset.frozen === undefined ? 'var(--paint, transparent)' : 'var(--paint, var(--background))'
+      const fade = cell.animate([{ backgroundColor: getComputedStyle(cell).backgroundColor }, { backgroundColor: rest }], {
         duration: REMOTE_FLASH_MS,
         easing: 'ease-in',
         fill: 'forwards',
       })
+      fading.current.set(cell, fade)
     }
   }, [flashStamp])
+  // 표시가 떨어진 칸은 붙든 바탕도 놓는다 — 붙들어 두면 뒤에 바뀐 바탕(칸 색 · 고정 열)이 가려진다
+  useEffect(() => {
+    for (const [cell, fade] of fading.current) {
+      if (cell.hasAttribute('data-remote-changed')) continue
+      fade.cancel()
+      fading.current.delete(cell)
+    }
+  }, [remoteCells])
   // 화면이 아는 커서(`delta-merge.ts` 의 장부) — 마운트 때의 렌더 커서로 시작한다(다시 그린 서버 화면이 새 커서를 주어도 이 상태의 것이 아니다)
   const renderedCursor = useRenderedChangeCursor()
   const [ledger] = useState(() => createSyncLedger(renderedCursor))
@@ -3322,6 +3348,7 @@ export function DatabaseTable(props: {
                 style={draggingRow === row.id || draggingWith.has(row.id) ? { opacity: 0.5 } : isContextRow(row.id) ? { opacity: 0.55 } : undefined}
                 // 고른 행(MR-1) — 옅은 바탕. 체크 상자가 상태를 말한다
                 data-picked={selection.ids.has(row.id) || undefined}
+                data-row-color={rowColors[row.id]?.row}
                 className={
                   isList
                     ? `group/row relative flex items-center gap-1 border-b border-neutral-100 dark:border-neutral-900 ${
@@ -3618,6 +3645,7 @@ export function DatabaseTable(props: {
                       data-editing={isEditing || undefined}
                       // 남이 바꾼 칸(RT-4 ⑳) — 칠한 차례. 바탕은 아래 클래스 · 흐리기는 효과가 한다
                       data-remote-changed={remoteCells.get(`${row.id}/${column.propertyId}`)}
+                      data-cell-color={isGrid ? rowColors[row.id]?.cells?.[column.propertyId] : undefined}
                       data-collapsed={collapsed || undefined}
                       // 목록의 배지(제목이 아닌 칸) — 넘침 맞추기가 잰다(LV-1)
                       data-list-badge={isList && column.type !== 'title' ? '' : undefined}

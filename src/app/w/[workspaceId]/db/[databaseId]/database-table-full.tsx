@@ -17,8 +17,9 @@ import { ColumnResizeHandle } from './column-resize-handle'
 import { DatabaseTable, type TableChrome } from './database-table'
 import { NewRowMenu } from './new-row-menu'
 import { useCellRange } from './use-cell-range'
+import { useRowColors } from './use-row-colors'
 
-const CHROME: TableChrome = { NewRowMenu, CalculationCell, ColumnResizeHandle, useCellRange }
+const CHROME: TableChrome = { NewRowMenu, CalculationCell, ColumnResizeHandle, useCellRange, useRowColors }
 
 export function TableWithChrome(props: Omit<ComponentProps<typeof DatabaseTable>, 'chrome'>) {
   return <DatabaseTable {...props} chrome={CHROME} />

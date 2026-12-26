@@ -108,6 +108,7 @@ import { useViewerWeekStartSetting } from '@/lib/settings/viewer-locale-client'
 import { FOLLOW_WEEK_START, followWeekStartLabel } from '@/lib/settings/week-start'
 import type { ChartLayout } from '@/lib/database/chart'
 import type { MapLayout } from '@/lib/database/map'
+import type { RowColorRule } from '@/lib/database/row-color-rules'
 
 // 차트 패널의 내용은 "차트" 단추를 누를 때에야 읽는다(CH-6 · 번들 예산)
 const ChartPanel = dynamic(() => import('./chart-panel'))
@@ -117,8 +118,10 @@ const FilterPanel = dynamic(() => import('./filter-panel'))
 const MapPanel = dynamic(() => import('./map-panel'))
 // 지운 속성 목록도 속성 패널이 설 때에야 읽는다(PR-1)
 const DeletedProperties = dynamic(() => import('./deleted-properties'))
+// 조건부 색 패널(RC-1)은 눌러서 연다 — 받는 동안에도 다른 것을 만질 수 있게 경계를 세운다(`ssr: false`)
+const RowColorPanel = dynamic(() => import('./row-color-panel'), { ssr: false })
 
-type Panel = 'filter' | 'sort' | 'properties' | 'group' | 'gallery' | 'calendar' | 'chart' | 'map' | 'open'
+type Panel = 'filter' | 'sort' | 'properties' | 'group' | 'gallery' | 'calendar' | 'chart' | 'map' | 'open' | 'colors'
 
 /** 지도의 설정(MP-2) — 지도 뷰이고 구조를 고칠 수 있는 사람에게만 온다. `effectiveMapBy` 는 지도가 실제로 쓰는 장소 속성이다. */
 export type MapSettings = {
@@ -183,6 +186,7 @@ export function ViewToolbar({
   peopleNames = {},
   rowTitles = {},
   openPagesIn,
+  rowColors,
   subItemFilterScope,
   subItemDisplay = 'nested',
   subItemCardView = false,
@@ -235,6 +239,8 @@ export function ViewToolbar({
   rowTitles?: RowTitleMap
   /** 행을 여는 방식(8n-2 · F-02-20) — 행을 그리는 뷰에만 온다(폼은 없다). 구조를 고치는 사람에게 "열기" 단추와 패널이 선다. */
   openPagesIn?: OpenPagesIn
+  /** 조건부 색 규칙(RC-1) — 표 · 목록에만 온다. `table` 이면 칸 하나를 칠할 곳으로 고를 수 있다. */
+  rowColors?: { readonly rules: readonly RowColorRule[]; readonly table: boolean }
   /**
    * 하위 항목의 표시 범위(P-2 · 정본 §3.5 [보강 P-1]) — 하위 항목을 펴는 표 · 목록에만 온다(보드 · 갤러리 · 캘린더 · 그룹이 걸린 표는 늘
    * 부모만이라 없다). 하위 항목이 켜져 있으면 "속성" 패널의 스위치 밑에 "필터 적용" 고르개가 선다.
@@ -352,6 +358,9 @@ export function ViewToolbar({
             <ToolbarButton label="정렬" count={sorts.length} active={panel === 'sort'} testId="db-sort-button" panel="sort" onClick={() => toggle('sort')} />
           </>
         )}
+        {!readOnly && canEdit && rowColors !== undefined && (
+          <ToolbarButton label="색" name="조건부 색" count={rowColors.rules.length} active={panel === 'colors'} testId="db-row-color-button" panel="colors" onClick={() => toggle('colors')} />
+        )}
         {canEdit && (
           <ToolbarButton label="속성" count={hidden} active={panel === 'properties'} testId="db-properties-button" panel="properties" onClick={() => toggle('properties')} />
         )}
@@ -435,6 +444,24 @@ export function ViewToolbar({
             onClose={close}
             add={add}
             onAdded={() => setAdd(null)}
+          />
+        )}
+        {panel === 'colors' && canEdit && rowColors !== undefined && (
+          <RowColorPanel
+            workspaceId={workspaceId}
+            columns={filterColumns}
+            catalog={catalog}
+            rules={rowColors.rules}
+            table={rowColors.table}
+            names={names}
+            onKnown={(known) => setPickedNames((current) => ({ ...current, ...known }))}
+            relation={{
+              dataSourceId,
+              titles,
+              onKnown: (known) => setPickedTitles((current) => ({ ...current, ...known })),
+            }}
+            onSave={(next) => run(() => updateView(workspaceId, viewId, { rowColors: next }))}
+            onClose={close}
           />
         )}
         {panel === 'sort' && (
@@ -557,6 +584,7 @@ export function ViewToolbar({
 
 function ToolbarButton({
   label,
+  name,
   count,
   active,
   testId,
@@ -564,6 +592,8 @@ function ToolbarButton({
   onClick,
 }: {
   label: string
+  /** 보이는 글보다 긴 이름이 있으면(규칙 수까지 읽는다). */
+  name?: string
   count: number
   active: boolean
   testId: string
@@ -577,6 +607,8 @@ function ToolbarButton({
       type="button"
       data-testid={testId}
       aria-expanded={active}
+      aria-label={name === undefined ? undefined : count > 0 ? `${name} ${count}개` : name}
+      title={name}
       onClick={onClick}
       className={`rounded-md px-2 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 ${
         count > 0 ? 'text-blue-700 dark:text-blue-300' : 'text-neutral-500'
