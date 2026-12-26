@@ -65483,9 +65483,11 @@ async function main() {
         const nearStood = await evaluate(`window.__icNear === document.querySelector('${IN(near, 'db-board')}')`)
         await api('PATCH', `/rows/${near.rows['나 2']}`, { cells: [titled(near, '둘째로 고친 것')] })
         await sleep(800)
+        const lateBefore = { sync: await sync(near), streams: await evaluate(STREAMS) }
+        const lateHit = await evaluate(`(() => { const r = document.querySelector('${CARD(near, '나 1')}').getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [Math.round(r.x), Math.round(r.y), e?.tagName, e?.closest('[data-row-id]')?.dataset.rowId ?? null] })()`)
         await clickSelector(CARD(near, '나 1'))
         const nearLate = await waitFor(`(document.querySelector('${CARD(near, '나 2')}')?.textContent ?? '').includes('둘째로 고친 것')`, 8000)
-        check('★ 저절로 다시 읽은 꺼진 보드 — 새 카드를 제자리에 받아들이고 · 그 뒤의 변경도 켜면 메워진다(커서가 카드보다 앞서지 않는다)', nearStale && nearFresh && nearStood && nearLate, JSON.stringify({ nearStale, nearFresh, nearStood, nearLate, shape: await told(near) }))
+        check('★ 저절로 다시 읽은 꺼진 보드 — 새 카드를 제자리에 받아들이고 · 그 뒤의 변경도 켜면 메워진다(커서가 카드보다 앞서지 않는다)', nearStale && nearFresh && nearStood && nearLate, JSON.stringify({ nearStale, nearFresh, nearStood, nearLate, lateBefore, lateHit, source: near.source, lateAfter: { sync: await sync(near), streams: await evaluate(STREAMS), card: await textOf(CARD(near, '나 2')), asked: await evaluate(`performance.getEntriesByType('resource').filter((r) => /changes|delta/.test(r.name)).slice(-8).map((r) => Math.round(r.startTime) + ' ' + r.name.replace(/.*data-sources/, '').slice(0, 120))`), now: await evaluate('Math.round(performance.now())') }, shape: await told(near) }))
 
         // ── ⑧ 옆 창 ── 본문의 보드에서 카드를 연다 · 이전 · 다음은 보이는 차례(열마다 위에서 아래로)
         const OPEN = (row) => `${CARD(db, row)} [data-testid="db-row-open"]`
@@ -65705,8 +65707,10 @@ async function main() {
         const CARD_OF = { board: 'db-board-card', gallery: 'db-gallery-card' }
         await openPage(page)
         for (const [name, view, up] of [['board', board, boardUp], ['gallery', gallery, galleryUp]]) {
+          await waitHydrated(TAB(db, view), 20000)
           await clickSelector(TAB(db, view))
           await up(db, view)
+          await waitFor(`!!document.querySelector('[data-testid="${CARD_OF[name]}"][data-row-id="${db.rows['끝 1']}"]')`, 10000)
           await move(3, 3)
           inBody[name] = await evaluate(STYLES(name))
         }
