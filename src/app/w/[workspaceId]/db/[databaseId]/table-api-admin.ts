@@ -59,6 +59,14 @@ export function renameDataSource(workspaceId: string, dataSourceId: string, name
   )
 }
 
+/** 속성을 값까지 복제한다(HM-1 · F-03-02) — 새 속성의 id · 이름. */
+export function duplicateColumn(workspaceId: string, dataSourceId: string, propertyId: string): Promise<ApiResult<{ readonly id: string; readonly name: string }>> {
+  return call(`${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}/duplicate`, { method: 'POST' }, (body) => ({
+    id: (body.property as { id: string }).id,
+    name: String(body.name),
+  }))
+}
+
 // ── 버튼 속성 (자동화 5a-3 · F-03-15) ──
 
 export function readButtonActions(

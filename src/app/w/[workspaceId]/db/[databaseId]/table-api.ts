@@ -9,6 +9,7 @@
  */
 
 import type { CardCovers } from '@/lib/database/gallery-covers'
+import type { PropertyPlace } from '@/lib/database/view'
 import type { OpenPagesIn } from '@/lib/database/open-pages'
 import type { SubItemDisplay, SubItemFilterScope } from '@/lib/database/sub-item-scope'
 import type { FilterNode, SortKey } from '@/lib/database/filter'
@@ -114,7 +115,7 @@ export function messageOf(status: number, body: ErrorBody): string {
     case 'unsupported_type':
       return '이 유형으로는 바꿀 수 없습니다.'
     case 'too_large':
-      return '칸이 많아 한 번에 바꿀 수 없습니다.'
+      return '칸이 많아 한 번에 처리할 수 없습니다.'
     // ── 고유 ID (2a-1) ──
     case 'unique_id_exists':
       return 'ID 속성은 표에 하나만 둘 수 있습니다.'
@@ -643,6 +644,8 @@ export type AddRelationInput = {
   readonly targetDataSourceId: string
   readonly twoWay?: { readonly name: string }
   readonly limit?: 'one'
+  /** 설 자리(HM-1) — 열 머리 곁의 폼에서 만들 때만. */
+  readonly place?: PropertyPlace
 }
 
 /**
@@ -692,6 +695,7 @@ export type AddRollupInput = {
   readonly relationPropertyId: string
   readonly targetPropertyId: string
   readonly function: RollupFunction
+  readonly place?: PropertyPlace
 }
 
 /** rollup 프로퍼티를 만든다. relation 과 달리 늘 하나다(반대쪽에 생기는 것이 없다). */
@@ -778,13 +782,14 @@ export function addColumn(
   type: MvpPropertyType | AutoMetaType | 'unique_id' | 'button' | 'verification',
   /** 고유 ID 의 접두사(2a-2). 비우면 보내지 않는다 — 서버가 옛 접두사를 그대로 둔다. */
   prefix?: string,
+  place?: PropertyPlace,
 ): Promise<ApiResult<PropertySummary>> {
   return call(
     `${base(workspaceId)}/data-sources/${dataSourceId}/properties`,
     {
       method: 'POST',
       headers: JSON_HEADERS,
-      body: JSON.stringify({ name, type, ...(prefix !== undefined && prefix.trim() !== '' ? { prefix } : {}) }),
+      body: JSON.stringify({ name, type, place, ...(prefix !== undefined && prefix.trim() !== '' ? { prefix } : {}) }),
     },
     (body) => body.property as PropertySummary,
   )
@@ -832,10 +837,11 @@ export function addFormula(
   dataSourceId: string,
   name: string,
   expression: string,
+  place?: PropertyPlace,
 ): Promise<ApiResult<PropertySummary>> {
   return call(
     `${base(workspaceId)}/data-sources/${dataSourceId}/properties`,
-    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ name, type: 'formula', expression }) },
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ name, type: 'formula', expression, place }) },
     (body) => body.property as PropertySummary,
   )
 }

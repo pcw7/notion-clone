@@ -74,7 +74,8 @@ import { isNumberFormat } from './number-format.ts'
 import { storedGaugeChoiceIn, storedResultKindIn } from './derived-shape.ts'
 import { parseShowAs } from './gauge.ts'
 import { readOptionsOf, toSelectOption } from './options.ts'
-import { addPropertyToViews } from './view.ts'
+import { addPropertyToViews, type PropertyPlace } from './view.ts'
+export type { PropertyPlace } from './view.ts'
 import { fillUniqueIds } from './unique-id.ts'
 import { normalizeUniqueIdPrefix } from './unique-id-format.ts'
 import { formulaGraphProblem } from './formula-graph.ts'
@@ -444,6 +445,8 @@ export type AddPropertyInput = {
   readonly config?: Record<string, unknown>
   /** 고유 ID 의 접두사(`normalizeUniqueIdPrefix` 가 다듬는다). 다른 타입에 주면 `invalid_config`. */
   readonly prefix?: unknown
+  /** 이 뷰에서 설 자리(HM-1) — 다른 뷰에는 맨 뒤. */
+  readonly place?: PropertyPlace
   /** 주면 낙관적 잠금이 된다. */
   readonly expectedVersion?: string
 }
@@ -513,6 +516,7 @@ export async function addPropertyIn(
     description: input.description ?? null,
     // status 의 config 는 받지 않는다 — 기본 옵션 id 는 아래에서 만든 옵션에서 나온다.
     config: verificationConfig ?? (type === 'status' ? {} : (input.config ?? {})),
+    ...(input.place === undefined ? {} : { place: input.place }),
   })
   if (isSchemaFailure(inserted)) return inserted
   if (type === 'status') await seedStatus(tx, inserted)
@@ -581,6 +585,8 @@ export async function insertPropertyIn(
     readonly type: AppPropertyType
     readonly description: string | null
     readonly config: Record<string, unknown>
+    /** 한 뷰에서 설 자리(HM-1) — 없으면 모든 뷰의 맨 뒤. */
+    readonly place?: PropertyPlace
   },
 ): Promise<string | PropertyResult<never>> {
   const slot = await checkPropertySlots(tx, dataSourceId, [input.name])
@@ -612,7 +618,7 @@ export async function insertPropertyIn(
   // ★ 새 컬럼은 이 data_source 의 **모든 뷰**에 나타나야 한다.
   //   `view_property.visible` 기본값이 `false` 이고 행이 없으면 조인에서
   //   빠지므로, 시딩하지 않으면 "컬럼을 추가했는데 표에 없다" 가 된다.
-  await addPropertyToViews(tx, dataSourceId, propertyId)
+  await addPropertyToViews(tx, dataSourceId, propertyId, input.place)
   return propertyId
 }
 

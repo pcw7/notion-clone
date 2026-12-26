@@ -525,7 +525,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
   /** 권한을 받는 부품의 것 — 제안 모드면 닫힌 권한으로. `closed` 로 묻지 않는다: 표를 볼 수만 있는 사람도 내 나만 보는 뷰의 설정은 열려 있다(OV-2). */
   const given = <T extends Pick<InlineTableProps, 'access'>>(data: T) => ({
     ...data,
-    ...(suggesting ? { access: { ...data.access, ...CLOSED }, viewAccess: CLOSED } : {}),
+    ...(suggesting ? { access: { ...data.access, ...CLOSED }, viewAccess: CLOSED, noQuickFilter: true } : {}),
     ...shared,
   })
 

@@ -1002,12 +1002,14 @@ export async function seedViewProperties(tx: Tx, viewId: string, dataSourceId: s
  * "컬럼을 추가했는데 표에 안 보인다" 가 된다 — `visible` 기본값이 `false` 이고
  * 행이 없으면 `readColumns` 의 조인에서 빠지기 때문이다.
  *
- * 맨 뒤에 붙인다. 뷰마다 마지막 키가 다르므로 뷰별로 계산한다.
+ * 맨 뒤에 붙인다. 뷰마다 마지막 키가 다르므로 뷰별로 계산한다. `place` 가 가리키는 뷰 하나만 그 자리에 선다(HM-1) —
+ * 뷰가 이 표의 것이 아니거나 기준 속성이 그 뷰에 없으면(그 사이 지워졌을 수 있다) 맨 뒤다.
  */
 export async function addPropertyToViews(
   tx: Tx,
   dataSourceId: string,
   propertyId: string,
+  place?: PropertyPlace,
 ): Promise<void> {
   const views = await tx.query<{ id: string; last: string | null }>(
     `SELECT v.id,
@@ -1016,13 +1018,33 @@ export async function addPropertyToViews(
     [dataSourceId],
   )
   for (const view of views) {
+    const placed = place !== undefined && view.id === place.viewId ? await keyBeside(tx, view.id, place) : null
     await tx.query(
       `INSERT INTO view_property (view_id, property_id, visible, order_idx)
        VALUES ($1, $2, true, $3)
        ON CONFLICT (view_id, property_id) DO UPDATE SET visible = true`,
-      [view.id, propertyId, orderKeyBetween(view.last, null)],
+      [view.id, propertyId, placed ?? orderKeyBetween(view.last, null)],
     )
   }
+}
+
+/** 새 속성이 설 자리(HM-1) — 이 뷰의 `propertyId` 왼쪽 · 오른쪽. */
+export type PropertyPlace = { readonly viewId: string; readonly propertyId: string; readonly side: 'left' | 'right' }
+
+/** 기준 속성 곁의 순서 키. 기준이 그 뷰에 없으면 null. 지워진 속성의 열도 이웃이다(키는 그 사이에 든다). */
+export async function keyBeside(tx: Tx, viewId: string, place: Pick<PropertyPlace, 'propertyId' | 'side'>): Promise<string | null> {
+  const base = await tx.queryMaybe<{ order_idx: string }>(
+    `SELECT order_idx FROM view_property WHERE view_id = $1 AND property_id = $2`,
+    [viewId, place.propertyId],
+  )
+  if (base === null) return null
+  const left = place.side === 'left'
+  const next = await tx.queryMaybe<{ order_idx: string }>(
+    `SELECT order_idx FROM view_property WHERE view_id = $1 AND order_idx ${left ? '<' : '>'} $2
+      ORDER BY order_idx ${left ? 'DESC' : 'ASC'} LIMIT 1`,
+    [viewId, base.order_idx],
+  )
+  return left ? orderKeyBetween(next?.order_idx ?? null, base.order_idx) : orderKeyBetween(base.order_idx, next?.order_idx ?? null)
 }
 
 // ── 수정 ──────────────────────────────────────────────────────────────

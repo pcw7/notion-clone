@@ -53,6 +53,7 @@ import {
   readSchema,
   type PropertyResult,
   type SchemaSnapshot,
+  type PropertyPlace,
 } from './property.ts'
 import { readOptionsOf } from './options.ts'
 import { canViewDataSource } from './relation.ts'
@@ -99,6 +100,8 @@ export type AddRollupInput = {
   /** 그 relation 의 **대상 표의** 프로퍼티. 셀 타입이어야 한다. */
   readonly targetPropertyId: string
   readonly function: RollupFunction
+  /** 설 자리(HM-1). */
+  readonly place?: PropertyPlace
   readonly expectedVersion?: string
 }
 
@@ -161,6 +164,7 @@ export async function addRollupPropertyIn(
       target_property_id: input.targetPropertyId,
       function: input.function,
     },
+    ...(input.place === undefined ? {} : { place: input.place }),
   })
   if (isSchemaFailure(propertyId)) return propertyId
 

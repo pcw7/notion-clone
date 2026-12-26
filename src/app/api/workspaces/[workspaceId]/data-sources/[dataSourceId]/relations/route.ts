@@ -13,7 +13,7 @@
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { addRelationProperty } from '@/lib/database/relation'
-import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
+import { failureResponse, placeOf, propertyFailureStatus } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/relations'>
 
@@ -30,6 +30,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     targetDataSourceId?: unknown
     twoWay?: unknown
     limit?: unknown
+    place?: unknown
     expectedVersion?: unknown
   }
   const twoWay =
@@ -41,6 +42,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     targetDataSourceId: typeof body.targetDataSourceId === 'string' ? body.targetDataSourceId : '',
     ...(twoWay !== undefined ? { twoWay: { name: typeof twoWay.name === 'string' ? twoWay.name : '' } } : {}),
     ...(body.limit === 'one' ? { limit: 'one' as const } : {}),
+    ...placeOf(body.place),
     ...(typeof body.expectedVersion === 'string' ? { expectedVersion: body.expectedVersion } : {}),
   })
   if (!added.ok) return failureResponse(propertyFailureStatus(added.reason), added)

@@ -88,9 +88,18 @@ export function ColumnMenu({
   onShowAs,
   dateLook,
   onDateLook,
+  onFilter,
+  onInsert,
+  onDuplicate,
   canEditProperty = true,
   defaultOpen = false,
 }: {
+  /** "이 속성으로 필터"(HM-1) — 도구줄의 필터 패널을 연다. 없으면(거를 수 없는 종류 · 제안 모드) 항목이 서지 않는다. */
+  onFilter?: (from: Element | null) => void
+  /** 속성 끼워 넣기(HM-1) — 폼을 연다(표가 그 열 머리 곁에 그린다). 맨 앞 열의 왼쪽 · 맨 끝 열의 오른쪽도 설 자리다(옮기기와 다르다). */
+  onInsert?: (side: 'left' | 'right') => void
+  /** "속성 복제"(HM-1) — 복제할 수 있는 종류에만. 실패 이유 또는 `null`. */
+  onDuplicate?: () => Promise<string | null>
   /** 연 채로 마운트한다 — 지연 로드한 몸이 껍데기(`column-controls-lazy.tsx`)의 누름을 이어받는다(BD-4). */
   defaultOpen?: boolean
   /**
@@ -108,12 +117,12 @@ export function ColumnMenu({
   onConvert?: (type: string, confirmLoss: boolean) => Promise<{ readonly done: true } | { readonly lost: number } | { readonly error: string }>
   /** relation · rollup · 사람은 정렬할 수 없다(`view-columns.ts` 의 `isSortable` — select · status 는 10n-46 부터 옵션의 순서로 정렬한다). */
   sortable: boolean
-  /** 실패하면 사람이 읽을 이유를, 성공하면 `null` 을 돌려준다. */
-  onSort: (direction: SortKey['direction']) => Promise<string | null>
-  onRename: (name: string) => Promise<string | null>
+  /** 실패하면 사람이 읽을 이유를, 성공하면 `null` 을 돌려준다. 정렬 · 이름 · 숨기기 · 삭제는 볼 수만 있는 사람에게는 없다(HM-1 — 필터만). */
+  onSort?: (direction: SortKey['direction']) => Promise<string | null>
+  onRename?: (name: string) => Promise<string | null>
   onPrefix?: (prefix: string) => Promise<string | null>
-  onHide: () => Promise<string | null>
-  onDelete: () => Promise<string | null>
+  onHide?: () => Promise<string | null>
+  onDelete?: () => Promise<string | null>
   /** 이 뷰에서 이 열을 줄바꿈하는가(CW-1). 없으면 항목이 서지 않는다. */
   wrap?: boolean
   onWrap?: (wrap: boolean) => Promise<string | null>
@@ -201,6 +210,23 @@ export function ColumnMenu({
     // 숫자 · 날짜 형식 고르개(NF-1 · DF-1)는 서면서 지금 것에 스스로 포커스를 둔다 — 조각을 이미 받았으면 그 효과가 먼저 돌아, 여기서 옮기면 뺏는다
     else if (step !== 'formula' && step !== 'button' && step !== 'rollup-source' && step !== 'number-format' && step !== 'show-as' && step !== 'date-format') panelRef.current?.focus()
   }, [open, step])
+
+  // 실패하면(단추가 꺼졌다 켜지며 포커스가 문서로 떨어진다) 패널로 돌려 Esc 가 닿게 한다
+  useEffect(() => {
+    if (open && !busy && error !== null && document.activeElement === document.body) panelRef.current?.focus()
+  }, [open, busy, error])
+
+  /** 메뉴를 닫되 연 단추로 포커스를 돌려주지 않는다 — 누른 일이 다른 곳(폼 · 필터 패널)으로 포커스를 보낸다. */
+  const handOff = (action: () => void) => {
+    wasOpen.current = false
+    close()
+    action()
+  }
+
+  const duplicate = async () => {
+    if (busy || onDuplicate === undefined) return
+    await run(onDuplicate)
+  }
 
   const close = () => {
     setOpen(false)
@@ -312,14 +338,19 @@ export function ColumnMenu({
         >
           {step === 'menu' && (
             <>
-              {sortable && (
+              {sortable && onSort !== undefined && (
                 <MenuItem testId="db-column-sort-asc" disabled={busy} onClick={() => void run(() => onSort('asc'))}>
                   ↑ 오름차순 정렬
                 </MenuItem>
               )}
-              {sortable && (
+              {sortable && onSort !== undefined && (
                 <MenuItem testId="db-column-sort-desc" disabled={busy} onClick={() => void run(() => onSort('desc'))}>
                   ↓ 내림차순 정렬
+                </MenuItem>
+              )}
+              {onFilter !== undefined && (
+                <MenuItem testId="db-column-filter" disabled={busy} onClick={() => handOff(() => onFilter(triggerRef.current))}>
+                  이 속성으로 필터
                 </MenuItem>
               )}
               {canEditProperty && (
@@ -414,6 +445,16 @@ export function ColumnMenu({
                   여기까지 고정
                 </MenuItem>
               )}
+              {canEditProperty && onInsert !== undefined && (
+                <>
+                  <MenuItem testId="db-column-insert-left" disabled={busy} onClick={() => handOff(() => onInsert('left'))}>
+                    왼쪽에 속성 추가
+                  </MenuItem>
+                  <MenuItem testId="db-column-insert-right" disabled={busy} onClick={() => handOff(() => onInsert('right'))}>
+                    오른쪽에 속성 추가
+                  </MenuItem>
+                </>
+              )}
               {canMove !== undefined && onMove !== undefined && (
                 <>
                   <MenuItem testId="db-column-move-left" disabled={busy || !canMove.left} onClick={() => void run(() => onMove('left'))}>
@@ -424,7 +465,20 @@ export function ColumnMenu({
                   </MenuItem>
                 </>
               )}
-              {!isTitle && (
+              {onDuplicate !== undefined && (
+                // `disabled` 가 아니라 `aria-disabled` — 보내는 동안 끄면 포커스가 사라져 Esc 가 닿지 않는다
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="db-column-duplicate"
+                  aria-disabled={busy || undefined}
+                  onClick={() => void duplicate()}
+                  className="rounded px-2 py-1 text-left hover:bg-neutral-100 aria-disabled:opacity-40 dark:hover:bg-neutral-800"
+                >
+                  속성 복제
+                </button>
+              )}
+              {!isTitle && onHide !== undefined && (
                 <MenuItem testId="db-column-hide" disabled={busy} onClick={() => void run(onHide)}>
                   보기에서 숨기기
                 </MenuItem>
@@ -441,7 +495,7 @@ export function ColumnMenu({
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                void run(() => onRename(draft))
+                void run(() => onRename?.(draft) ?? Promise.resolve(null))
               }}
               className="flex flex-col gap-1 p-1"
             >
@@ -580,7 +634,7 @@ export function ColumnMenu({
                   type="button"
                   data-testid="db-column-delete-confirm"
                   disabled={busy}
-                  onClick={() => void run(onDelete)}
+                  onClick={() => onDelete !== undefined && void run(onDelete)}
                   className="rounded border border-red-300 px-2 py-0.5 text-sm text-red-600 disabled:opacity-40 dark:border-red-900"
                 >
                   삭제

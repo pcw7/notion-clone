@@ -12,7 +12,7 @@
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { addProperty, canEditSchema, getSchema, listDeletedProperties, type AddPropertyInput } from '@/lib/database/property'
-import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
+import { failureResponse, placeOf, propertyFailureStatus } from '@/lib/database/http'
 import { addFormulaProperty } from '@/lib/database/formula-property'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/properties'>
@@ -51,13 +51,14 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
 
   const parsed = await readJsonBody(request)
   if (!parsed.ok) return parsed.response
-  const body = (parsed.body ?? {}) as { name?: unknown; type?: unknown; prefix?: unknown; expression?: unknown; expectedVersion?: unknown }
+  const body = (parsed.body ?? {}) as { name?: unknown; type?: unknown; prefix?: unknown; expression?: unknown; expectedVersion?: unknown; place?: unknown }
 
   // 수식(2i-2 · F-03-12)은 식을 함께 받는다 — 식을 읽고 의존 그래프를 보는 길이 따로다(`formula-property.ts`).
   if (body.type === 'formula') {
     const made = await addFormulaProperty(session.ctx, dataSourceId, {
       name: body.name,
       expression: body.expression,
+      ...placeOf(body.place),
       ...(typeof body.expectedVersion === 'string' ? { expectedVersion: body.expectedVersion } : {}),
     })
     if (!made.ok) return failureResponse(propertyFailureStatus(made.reason), made)
@@ -72,12 +73,13 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     name: typeof body.name === 'string' ? body.name : '',
     ...(body.type !== undefined ? { type: body.type as AddPropertyInput['type'] } : {}),
     ...('prefix' in body ? { prefix: body.prefix } : {}),
+    ...placeOf(body.place),
     ...(typeof body.expectedVersion === 'string' ? { expectedVersion: body.expectedVersion } : {}),
   })
   if (!added.ok) return failureResponse(propertyFailureStatus(added.reason), added)
 
-  // 새 컬럼은 **맨 뒤**다(`addProperty` 가 마지막 키 뒤에 붙이고, 스키마는 그
-  // 순서로 읽힌다). data_source 를 잠근 채 붙였으므로 사이에 끼어든 것이 없다.
+  // 새 속성은 **스키마의 맨 뒤**다(`addProperty` 가 마지막 키 뒤에 붙이고, 스키마는 그 순서로 읽힌다 — `place` 는 뷰의 열 자리만 바꾼다).
+  // data_source 를 잠근 채 붙였으므로 사이에 끼어든 것이 없다.
   const props = added.value.properties
   return Response.json(
     { ok: true, schema: added.value, property: props[props.length - 1] },
