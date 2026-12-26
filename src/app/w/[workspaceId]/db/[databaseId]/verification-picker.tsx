@@ -19,6 +19,7 @@ import { verificationTitle, type VerificationCell } from '@/lib/database/verific
 import { VERIFY_PRESET_DAYS, endOfDayExpiresAt, presetExpiresAt } from '@/lib/database/verification-ui'
 import { AnchoredLayer } from '../../anchored-layer'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import type { PeopleNames } from './cell-view'
 
 const OPTION = 'w-full rounded px-2 py-1 text-left hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800'
@@ -74,7 +75,7 @@ export function VerificationPicker({
     if (busy) return
     setBusy(true)
     setError(null)
-    const result = await api.verifyRowCell(workspaceId, rowId, propertyId, expiresAt)
+    const result = await panelsApi.verifyRowCell(workspaceId, rowId, propertyId, expiresAt)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)
@@ -88,7 +89,7 @@ export function VerificationPicker({
     if (busy) return
     setBusy(true)
     setError(null)
-    const result = await api.unverifyRowCell(workspaceId, rowId, propertyId)
+    const result = await panelsApi.unverifyRowCell(workspaceId, rowId, propertyId)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)

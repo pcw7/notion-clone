@@ -32,6 +32,7 @@ import type { DatabaseListItem } from '@/lib/database/database'
 import { emptyValue, isAutomationCellType, type CellValue, type MvpPropertyType, type SelectOption } from '@/lib/database/property-types'
 import { textRun, toPlainText } from '@/lib/contracts/rich-text'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { useDatabaseSearch } from './use-database-search'
 
 /** 알림 보내기의 편집 칸(AN-2 · ③) — 지연 로드: 그 액션을 그릴 때만 받는다(데이터베이스 화면의 번들 예산). `other` 로 서서 설정을 그대로 주고받는다. */
@@ -237,7 +238,7 @@ export function ActionListEditor({
 
   useEffect(() => {
     let alive = true
-    void api.listDatabases(workspaceId).then((dbs) => {
+    void panelsApi.listDatabases(workspaceId).then((dbs) => {
       if (alive) setDatabases(dbs.ok ? dbs.value : [])
     })
     return () => {
@@ -253,7 +254,7 @@ export function ActionListEditor({
     if (missing === '') return
     let alive = true
     for (const id of missing.split(',')) {
-      void Promise.all([api.readProperties(workspaceId, id), api.listTemplates(workspaceId, id)]).then(([props, templates]) => {
+      void Promise.all([panelsApi.readProperties(workspaceId, id), panelsApi.listTemplates(workspaceId, id)]).then(([props, templates]) => {
         if (!alive) return
         setTables((prev) =>
           prev[id] !== undefined

@@ -20,6 +20,7 @@ import { LEFT_USER } from '@/lib/database/cell-format'
 import { MAX_PEOPLE } from '@/lib/database/property-types'
 import type { PeopleNames } from './cell-view'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { AnchoredLayer } from '../../anchored-layer'
 
 export function PeopleEditor({
@@ -56,7 +57,7 @@ export function PeopleEditor({
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
-      void api.searchPeople(workspaceId, query.trim()).then((result) => {
+      void panelsApi.searchPeople(workspaceId, query.trim()).then((result) => {
         if (live) setCandidates(result.ok ? result.value : [])
       })
     }, 120)

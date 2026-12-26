@@ -68,7 +68,7 @@ import { ChevronRight, Home, Inbox, Keyboard, Library, Search, Settings, Sparkle
 import { SIDEBAR_ICON, SIDEBAR_ICON_STROKE, SIDEBAR_ROW, SIDEBAR_ROW_CURRENT, SIDEBAR_SECTION_HEAD } from './sidebar-style'
 import { openSearchOverlay, prefetchSearchBody } from './search-shared'
 import { PageIconView } from './page-icon-view'
-import { requestDatabaseDuplicate, requestDuplicate } from './duplicate-page'
+import { requestDatabaseDuplicate, requestDuplicate } from './duplicate-lazy'
 import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, type TabBox } from '@/lib/database/tab-drag'
 import { RECENT_FETCH_LIMIT, SECTION_COUNT_OPTIONS, sectionCount, sectionCountLabel, visibleRowCount, type NavSectionKey, type SectionCounts } from '@/lib/nav/section-count'
 import { overlayVisits } from '@/lib/nav/recent-overlay'

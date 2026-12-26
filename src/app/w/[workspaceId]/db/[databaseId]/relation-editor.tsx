@@ -39,6 +39,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { RowJson } from '@/lib/database/http'
 import type { PageIcon } from '@/lib/block/page-icon'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { appendRelatedPage } from '@/lib/database/related-page'
 import { PageIconView } from '../../page-icon-view'
 import { AnchoredLayer } from '../../anchored-layer'
@@ -87,7 +88,7 @@ export function RelationEditor({
 
   const search = async (text: string) => {
     const seq = (searchSeq.current += 1)
-    const result = await api.searchCandidates(workspaceId, rowId, propertyId, text)
+    const result = await panelsApi.searchCandidates(workspaceId, rowId, propertyId, text)
     if (seq !== searchSeq.current) return
     if (!result.ok) {
       setError(result.message)
@@ -102,7 +103,7 @@ export function RelationEditor({
   useEffect(() => {
     inputRef.current?.focus()
     let alive = true
-    void api.readRelation(workspaceId, rowId, propertyId).then((result) => {
+    void panelsApi.readRelation(workspaceId, rowId, propertyId).then((result) => {
       if (!alive) return
       if (!result.ok) {
         setError(result.message)
@@ -170,7 +171,7 @@ export function RelationEditor({
   const loadMore = async () => {
     if (cursor === null || loadingMore) return
     setLoadingMore(true)
-    const result = await api.readRelation(workspaceId, rowId, propertyId, cursor)
+    const result = await panelsApi.readRelation(workspaceId, rowId, propertyId, cursor)
     setLoadingMore(false)
     if (!result.ok) {
       setError(result.message)
@@ -187,7 +188,7 @@ export function RelationEditor({
     if (title === '' || busy) return
     setBusy(true)
     setError(null)
-    const result = await api.createLinkedRow(workspaceId, rowId, propertyId, title)
+    const result = await panelsApi.createLinkedRow(workspaceId, rowId, propertyId, title)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)

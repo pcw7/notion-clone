@@ -32,7 +32,7 @@ import { MAX_PINNED_PROPERTIES } from '@/lib/database/limits'
 import { canPlaceInPanel, GROUP_MODULE } from '@/lib/database/layout-modules'
 import type { BacklinksMode, InlineCommentMode, PageSettings } from '@/lib/database/page-settings'
 import { TYPE_ICON } from '../db/[databaseId]/cell-view'
-import * as api from '../db/[databaseId]/table-api'
+import * as panelsApi from '../db/[databaseId]/table-api-panels'
 
 /** 속성 묶음 안의 표시 상태(HE-1). */
 type Display = 'always' | 'empty' | 'never'
@@ -172,7 +172,7 @@ export function RowLayoutEditor(props: {
     setSaving(true)
     setError(null)
     const group = itemsOf(lists.group)
-    const result = await api.applyLayout(props.workspaceId, props.dataSourceId, {
+    const result = await panelsApi.applyLayout(props.workspaceId, props.dataSourceId, {
       version: props.version,
       order: group.map((item) => item.id),
       hidden: group.filter((item) => item.display === 'never').map((item) => item.id),

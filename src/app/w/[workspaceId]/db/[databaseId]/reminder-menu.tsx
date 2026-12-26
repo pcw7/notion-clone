@@ -10,7 +10,7 @@ import type { DateReminderJson } from '@/lib/database/reminder'
 import { isDateOnlyStart, leadLabel, leadsFor } from '@/lib/database/reminder-leads'
 import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import { AnchoredLayer } from '../../anchored-layer'
-import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 
 export function ReminderMenu(props: {
   workspaceId: string
@@ -34,8 +34,8 @@ export function ReminderMenu(props: {
     setError(null)
     const result =
       lead === null
-        ? await api.clearReminder(props.workspaceId, props.rowId, props.propertyId)
-        : await api.setReminder(props.workspaceId, props.rowId, props.propertyId, lead, zone)
+        ? await panelsApi.clearReminder(props.workspaceId, props.rowId, props.propertyId)
+        : await panelsApi.setReminder(props.workspaceId, props.rowId, props.propertyId, lead, zone)
     setBusy(false)
     if (!result.ok) {
       setError(result.message)

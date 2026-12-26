@@ -30,6 +30,7 @@ import { useEffect, useRef, useState } from 'react'
 import Link from '@/app/link'
 
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import * as adminApi from './table-api-admin'
 import { PageIconView } from '../../page-icon-view'
 import { TemplateRepeatLine } from './template-repeat-line'
@@ -60,7 +61,7 @@ export function TemplatePanel(props: {
     setOpen(true)
     setTemplates(null)
     setError(null)
-    const listed = await api.listTemplates(workspaceId, dataSourceId)
+    const listed = await panelsApi.listTemplates(workspaceId, dataSourceId)
     if (listed.ok) setTemplates(listed.value)
     else setError(listed.message)
   }

@@ -65,20 +65,8 @@ import {
 } from '@/lib/database/calculations'
 import { parseUniqueIdQuery } from '@/lib/database/unique-id-format'
 import { filterColumnsOf, isSortable, subItemPairOf, type FilterableColumn, type ViewColumn } from '@/lib/database/view-columns'
-import {
-  disableSubItems,
-  enableSubItems,
-  publishPersonalView,
-  resetPersonalView,
-  setColumnVisible,
-  setDependencies,
-  setNumberFormat,
-  setShowAs,
-  setColumnDateLook,
-  setPersonalView,
-  updateView,
-  type ApiResult,
-} from './table-api'
+import { setColumnVisible, setNumberFormat, updateView, type ApiResult } from './table-api'
+import { disableSubItems, enableSubItems, publishPersonalView, resetPersonalView, setDependencies, setShowAs, setColumnDateLook, setPersonalView } from './table-api-panels'
 import { DateFormatPickerLazy, NumberFormatPickerLazy, ShowAsPickerLazy } from './editors-lazy'
 import type { NumberFormat } from '@/lib/database/number-format'
 import type { DateLook } from '@/lib/database/date-look'

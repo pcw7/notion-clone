@@ -56,6 +56,7 @@ import { AUTO_META_TYPES, MVP_PROPERTY_TYPES, type AutoMetaType, type MvpPropert
 import { DEFAULT_ROLLUP_FUNCTION, ROLLUP_FUNCTION_LABEL, resolveRollupSource, type RollupFunction } from '@/lib/database/rollup-functions'
 import type { PropertySummary } from '@/lib/database/property'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { TYPE_ICON, TYPE_LABEL } from './cell-view'
 import { FormulaEditorLazy as FormulaEditor } from './editors-lazy'
 import { checkFormulaDraft, type FormulaPlan } from '@/lib/database/formula-plan'
@@ -202,7 +203,7 @@ export function AddColumn({
     setTargets(null)
     setTargetPropId('')
     if (choice === undefined) return
-    const result = await api.readProperties(workspaceId, choice.targetDataSourceId)
+    const result = await panelsApi.readProperties(workspaceId, choice.targetDataSourceId)
     if (!result.ok) {
       setError(result.message)
       setTargets([])
@@ -230,7 +231,7 @@ export function AddColumn({
   useEffect(() => {
     if (!asksStructure || Object.hasOwn(structureOf, targetId)) return
     let live = true
-    void api.canEditStructureOf(workspaceId, targetId).then((result) => {
+    void panelsApi.canEditStructureOf(workspaceId, targetId).then((result) => {
       if (live) setStructureOf((current) => ({ ...current, [targetId]: result.ok && result.value }))
     })
     return () => {

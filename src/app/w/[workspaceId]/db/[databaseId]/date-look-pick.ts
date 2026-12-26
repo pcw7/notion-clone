@@ -6,7 +6,7 @@
 
 import { dateLookOf } from '@/lib/database/date-format'
 import type { DateLook } from '@/lib/database/date-look'
-import { setColumnDateLook } from './table-api'
+import { setColumnDateLook } from './table-api-panels'
 
 export async function pickDateLook(on: {
   workspaceId: string

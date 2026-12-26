@@ -13,7 +13,7 @@
  *   예: node scripts/bundle-breakdown.mjs '^/w/\[workspaceId\]/settings/page$' --cut="search-overlay.tsx;settings/mfa-panel"
  *
  * 어떻게 재나 — 처음 받는 파일은 `check-bundle.mjs` 와 같다(`rootMainFiles` ∪ 그 경로의 `entryJSFiles`). 분석기 실행은 빌드와 청크 해시가
- * 다르다(서버 액션 id 같은 것이 달라 파일마다 수십 바이트 차이) — 그래서 이름이 아니라 **크기가 가장 가까운 분석 청크**와 잇는다(한 분석
+ * 다르다(서버 액션 id 같은 것이 달라 파일마다 수십 바이트 차이) — 그래서 파일 이름이 아니라 **크기가 비슷하고 내보내기 이름이 맞는 분석 청크**와 잇는다(한 분석
  * 청크는 한 번만). 파일의 실제 gzip 을 그 분석 청크 안 원본 모듈의 `compressed_size` 비율로 나눈다 — 모듈별 KB 는 어림값이고, 합은 실제와
  * 같다. 지연 로드 절감은 모듈 그래프(동기 의존)에서 후보를 끊고 진입점에서 다시 닿는 것만 남겨 뺀다 — 청크 경계의 덧붙는 몫은 세지 않는다.
  */
@@ -81,23 +81,49 @@ for (const p of h.chunk_parts) {
   partsByFile.get(p.output_file_index).push(p)
 }
 
-// 실제 파일 ↔ 분석 청크 — 크기 차의 비율이 작은 쌍부터, 둘 다 비었으면 잇는다
+// 실제 파일 ↔ 분석 청크 — 크기가 비슷한 것 가운데 **이름이 맞는** 쌍부터, 둘 다 비었으면 잇는다. 크기만 보면 엉뚱한 청크와 이어진다
+// (TB-1 — react 의 작은 청크가 크기가 54바이트 다른 보드 청크로 읽혀, 싣지 않는 보드 8KB 가 템플릿에 있는 것처럼 나왔다).
 const real = target.files.map((f) => {
   const bytes = readFileSync(join(NEXT, f))
-  return { f, raw: bytes.length, gz: gzipSync(bytes).length }
+  return { f, raw: bytes.length, gz: gzipSync(bytes).length, text: bytes.toString('utf8') }
 })
+/** 우리 소스가 내보내는 이름 — 묶은 파일에 `"이름"` 으로 남는다. */
+const exportsOf = new Map()
+function exportNames(path) {
+  if (!exportsOf.has(path)) {
+    const file = join(ROOT, path)
+    const code = path.startsWith('src/') && existsSync(file) ? readFileSync(file, 'utf8') : ''
+    exportsOf.set(path, [...code.matchAll(/^export (?:async )?(?:function|const|class) (\w{4,})/gm)].map((m) => m[1]))
+  }
+  return exportsOf.get(path)
+}
+/**
+ * 이름이 얼마나 맞나(0~1) — 청크의 이름이 파일에 있는 비율과, 파일에 남은 이름이 그 청크 것인 비율 가운데 큰 쪽(한 덩어리로 합쳐진 모듈은
+ * 이름이 남지 않는다 — 표 · 본문 편집기의 본체). 견줄 이름이 없으면(라이브러리뿐) 0.5 — 크기로 고른다.
+ */
+function nameScore(r, parts) {
+  const names = new Set(parts.flatMap((p) => exportNames(clean(fullPath(p.source_index)))))
+  if (names.size === 0) return 0.5
+  const kept = [...r.text.matchAll(/"([a-zA-Z]\w{3,})",0,/g)].map((m) => m[1])
+  const found = [...names].filter((n) => r.text.includes(`"${n}"`)).length / names.size
+  const own = kept.length > 0 ? kept.filter((n) => names.has(n)).length / kept.length : 0
+  return Math.max(found, own)
+}
 const pairs = []
 for (const r of real) {
   for (const [idx, parts] of partsByFile) {
     const size = parts.reduce((s, p) => s + p.size, 0)
-    pairs.push({ r, idx, parts, ratio: Math.abs(size - r.raw) / Math.max(r.raw, 1), d: Math.abs(size - r.raw) })
+    const ratio = Math.abs(size - r.raw) / Math.max(r.raw, 1)
+    const d = Math.abs(size - r.raw)
+    if (ratio > 0.05 && d > 400) continue
+    pairs.push({ r, idx, parts, ratio, d, score: nameScore(r, parts) })
   }
 }
-pairs.sort((a, b) => a.ratio - b.ratio)
+pairs.sort((a, b) => Math.round(b.score * 10) - Math.round(a.score * 10) || a.ratio - b.ratio)
 const matchOf = new Map()
 const usedIdx = new Set()
 for (const p of pairs) {
-  if (matchOf.has(p.r.f) || usedIdx.has(p.idx) || (p.ratio > 0.02 && p.d > 200)) continue
+  if (matchOf.has(p.r.f) || usedIdx.has(p.idx) || p.score < 0.3) continue
   matchOf.set(p.r.f, p)
   usedIdx.add(p.idx)
 }

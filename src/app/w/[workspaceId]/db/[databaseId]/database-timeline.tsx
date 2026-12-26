@@ -72,6 +72,7 @@ import {
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { PageIconView } from '../../page-icon-view'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import { useTableChanges } from './use-table-changes'
 import { CardBadges } from './card-badges'
 import { CardEditButton, useCardEdit } from './use-card-edit'
@@ -700,7 +701,7 @@ export function DatabaseTimeline(props: {
         {undated > 0 && (
           <UndatedList
             count={undated}
-            load={(cursor) => api.loadUndatedRows(workspaceId, viewId, cursor, props.search ?? null)}
+            load={(cursor) => panelsApi.loadUndatedRows(workspaceId, viewId, cursor, props.search ?? null)}
             hrefOf={(rowId) => rowOpenHref(workspaceId, rowId, props.peekBase ?? null)}
             place={canEditContent ? { start: locateDay, hover: setDropDay, drop: (row, day) => void placeUndated(row, day) } : undefined}
           />

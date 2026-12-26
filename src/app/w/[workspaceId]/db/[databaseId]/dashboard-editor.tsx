@@ -45,6 +45,7 @@ import { useDashboardEdit, type DashboardSourceOption, type EditNotice, type Edi
 import { LinkPicker, candidateLabel } from './data-source-panel'
 import { VIEW_TYPE_ICON } from './view-tabs'
 import * as api from './table-api'
+import * as panelsApi from './table-api-panels'
 import * as adminApi from './table-api-admin'
 
 const FULL_MESSAGE = '위젯은 12개 · 줄은 3개까지입니다'
@@ -234,7 +235,7 @@ function AddPanel({ row }: { readonly row: number | null }) {
     if (!linkOpen) return
     let alive = true
     const timer = window.setTimeout(() => {
-      void api.listDatabases(edit.workspaceId, query).then((listed) => {
+      void panelsApi.listDatabases(edit.workspaceId, query).then((listed) => {
         if (alive && listed.ok) applyCandidates(listed.value)
       })
     }, 200)
@@ -250,7 +251,7 @@ function AddPanel({ row }: { readonly row: number | null }) {
     setError(null)
     setBusy(true)
     setQuery('')
-    const listed = await api.listDatabases(edit.workspaceId)
+    const listed = await panelsApi.listDatabases(edit.workspaceId)
     setBusy(false)
     if (!listed.ok) {
       setError(listed.message)
