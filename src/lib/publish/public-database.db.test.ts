@@ -165,6 +165,28 @@ describe('② ★ 표에 서는 행 = 공개로 열리는 행', () => {
     assert.deepEqual(props.columns.map((c) => c.id), [score, status], '스키마 순서 · 제목 빼고 · 레이아웃이 숨긴 메모 빼고')
     assert.deepEqual(props.cells[score], { type: 'number', number: 30 })
   })
+
+  test('★ 비었을 때 숨기기(HE-1) — 빈 행에서는 속성 이름이 나가지 않고 · 채운 행에서는 값과 함께 선다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { boss, ds, title, score, status, memo, rows, token } = await board()
+    unwrap(await addProperty(boss.ctx, ds, { name: '확인', type: 'checkbox' }))
+    unwrap(await addProperty(boss.ctx, ds, { name: '비밀 열', type: 'rich_text' }))
+    const schema = unwrap(await getSchema(boss.ctx, ds))
+    const id = (name: string) => schema.properties.find((p) => p.name === name)!.id
+    const [check, secret] = [id('확인'), id('비밀 열')]
+    const bare = unwrap(await createRow(boss.ctx, ds, { cells: [{ propertyId: title, value: { type: 'title', title: [textRun('빈 행')] } }] })).id
+    unwrap(await applyRecordLayout(boss.ctx, ds, { expectedVersion: '0', order: [], hidden: [], hideEmpty: [score, status, memo, check, secret] }))
+
+    const empty = await rowPropertiesOf(token, bare)
+    assert.ok(empty !== null && typeof empty !== 'string', JSON.stringify(empty))
+    assert.deepEqual(empty.columns.map((c) => c.id), [check], '체크박스는 비지 않는다 — 나머지는 빈 행에서 빠진다')
+    assert.equal(JSON.stringify(empty).includes('비밀 열') || JSON.stringify(empty).includes('점수'), false, '숨은 속성의 이름이 새지 않는다')
+
+    const filled = await rowPropertiesOf(token, rows.C)
+    assert.ok(filled !== null && typeof filled !== 'string')
+    assert.deepEqual(filled.columns.map((c) => c.id), [score, status, memo, check])
+    assert.deepEqual(filled.cells[score], { type: 'number', number: 30 })
+  })
 })
 
 describe('④ ★ 첫 뷰의 레이아웃 (PV-1)', () => {

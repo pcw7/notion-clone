@@ -1303,6 +1303,8 @@ export function applyLayout(
     readonly version: string
     readonly order: readonly string[]
     readonly hidden: readonly string[]
+    /** 비었을 때만 숨길 속성(HE-1). */
+    readonly hideEmpty: readonly string[]
     /** 제목 아래에 고정할 속성 — 원하는 순서(3a-2). */
     readonly pinned: readonly string[]
     /** 페이지 설정(3b-2) — 준 칸만 바뀐다. */

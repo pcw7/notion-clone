@@ -4,6 +4,7 @@
  *
  * 정본: 00-canonical-data-model.md §3.6 `page_layout` · `layout_tab` · `layout_module` · [보강] 행의 레이아웃(① ~ ⑦) · [보강] 고정 속성
  *       16-item-layout.md F-16-01(편집 모드 · 한 번에 적용) · F-16-02(Heading · pinned ≤ 15) · F-16-03(Property group) · F-16-12(영속화)
+ *       [보강 HE-1](비었을 때 숨기기 — content 탭의 property 행 · 그룹이 부모 · `visible=true` · `hide_when_empty` · 순서 없음 · 0217)
  *
  * **레이아웃 표를 쓰는 곳은 이 파일 하나다.**
  *
@@ -18,7 +19,7 @@
  *     기본에서 벗어나면 머리가 생긴다(다른 이탈과 같다). 준 칸만 바꾼다
  *   · 본문 모듈 = 부모 없는 property 행 · area `main` · 자기 순서 — 속성 묶음(그룹 모듈)과 한 줄에서 순서를 다툰다. 상세 패널 = area
  *     `panel` 의 같은 행(관계형은 못 놓는다 — M4 · `layout-modules.ts` · 0065). 내리면 행을 지운다(속성 묶음으로)
- *   · **한 속성은 한 자리다**(숨김 · 고정 · 본문 모듈 · 패널) — 적용이 받은 목록끼리 겹치면 거부하고, 받지 않은 목록은 지금 것에서 받은
+ *   · **한 속성은 한 자리다**(숨김 · 비었을 때 숨기기 · 고정 · 본문 모듈 · 패널) — 적용이 받은 목록끼리 겹치면 거부하고, 받지 않은 목록은 지금 것에서 받은
  *     목록이 가져간 속성을 뺀다. 쓰기는 지우기를 모두 넣기보다 먼저 한다(`layout_module_prop_once`)
  *   · 저장은 전체 교체 한 번이다 — 편집 모드의 초안을 "모든 행에 적용"이 한꺼번에 보낸다. version 이 낙관적 잠금이고, 바뀐 것이
  *     없으면 아무것도 쓰지 않는다(version 도 그대로)
@@ -53,6 +54,8 @@ export type RecordLayout = {
   readonly settings: PageSettings
   /** 숨긴 속성 — 살아 있는 것만 · 스키마 순서. */
   readonly hidden: readonly string[]
+  /** 비었을 때만 숨기는 속성(HE-1) — 살아 있는 것만 · 스키마 순서. 비었는지는 행마다 행 페이지가 정한다. */
+  readonly hideEmpty: readonly string[]
   /** 제목 아래에 고정한 속성(3a-1) — 살아 있는 것만 · heading 안의 순서. */
   readonly pinned: readonly string[]
   /** 본문 영역의 줄(3c-1) — 속성 id 와 속성 묶음(`GROUP_MODULE`) · 위에서 아래로. 머리가 없으면 속성 묶음 하나. */
@@ -65,6 +68,7 @@ const DEFAULT_LAYOUT: RecordLayout = {
   version: '0',
   settings: DEFAULT_PAGE_SETTINGS,
   hidden: [],
+  hideEmpty: [],
   pinned: [],
   main: [GROUP_MODULE],
   panel: [],
@@ -131,12 +135,12 @@ export async function readRecordLayout(tx: Tx, dataSourceId: string): Promise<Re
       ORDER BY m.order_idx, m.id`,
     [dataSourceId],
   )
-  const rows = await tx.query<{ property_id: string }>(
-    `SELECT m.property_id
+  const rows = await tx.query<{ property_id: string; hide_when_empty: boolean }>(
+    `SELECT m.property_id, m.hide_when_empty
        FROM layout_module m
        JOIN layout_tab t ON t.id = m.tab_id AND t.kind = 'content'
        JOIN property p ON p.id = m.property_id AND p.deleted_at IS NULL
-      WHERE m.data_source_id = $1 AND m.kind = 'property' AND m.visible = false
+      WHERE m.data_source_id = $1 AND m.kind = 'property' AND (m.visible = false OR m.hide_when_empty)
       ORDER BY p.order_idx, p.id`,
     [dataSourceId],
   )
@@ -155,7 +159,8 @@ export async function readRecordLayout(tx: Tx, dataSourceId: string): Promise<Re
   return {
     version: head.version,
     settings,
-    hidden: rows.map((r) => r.property_id),
+    hidden: rows.filter((r) => !r.hide_when_empty).map((r) => r.property_id),
+    hideEmpty: rows.filter((r) => r.hide_when_empty).map((r) => r.property_id),
     pinned: pinned.map((r) => r.property_id),
     main: modules.filter((m) => m.area === 'main').map(keyOf),
     panel: modules.filter((m) => m.area === 'panel').map(keyOf),
@@ -168,6 +173,8 @@ export async function readRecordLayout(tx: Tx, dataSourceId: string): Promise<Re
  * @param input.expectedVersion 초안을 시작할 때 읽은 버전(머리가 없었으면 `'0'`).
  * @param input.order 속성 묶음의 속성들 — 원하는 순서. 일부여도 된다(받지 않은 속성은 제자리 · `planOrder`).
  * @param input.hidden 숨길 속성 — 여기 없는 속성은 보인다. 그사이 지워진 속성은 건너뛴다.
+ * @param input.hideEmpty 비었을 때만 숨길 속성(HE-1) — 주지 않으면 그대로다(다른 목록이 가져간 것만 빠진다). 다른 목록과 겹치거나 제목이 있으면
+ *   `invalid_layout`.
  * @param input.pinned 제목 아래에 고정할 속성 — 원하는 순서(3a-1). 주지 않으면 그대로다(단 숨기는 속성은 고정이 풀린다). 그사이 지워진
  *   속성은 건너뛴다. 15개를 넘으면 `too_many_pinned` · 제목이나 숨기는 속성이 있으면 `invalid_layout`.
  * @param input.settings 페이지 설정 — 준 칸만 바꾼다(3b-1). 검사는 부르는 쪽이 했다(`parsePageSettings`).
@@ -181,6 +188,7 @@ export async function applyRecordLayout(
     readonly expectedVersion: string
     readonly order: readonly string[]
     readonly hidden: readonly string[]
+    readonly hideEmpty?: readonly string[]
     readonly pinned?: readonly string[]
     readonly settings?: Partial<PageSettings>
     readonly main?: readonly string[]
@@ -211,6 +219,7 @@ export async function applyRecordLayout(
 type LayoutDraft = {
   readonly order: readonly string[]
   readonly hidden: readonly string[]
+  readonly hideEmpty?: readonly string[]
   readonly pinned?: readonly string[]
   readonly settings?: Partial<PageSettings>
   readonly main?: readonly string[]
@@ -245,6 +254,7 @@ async function snapshotOf(tx: Tx, dataSourceId: string, current: RecordLayout): 
   return {
     order: order.map((r) => r.id),
     hidden: current.hidden,
+    hideEmpty: current.hideEmpty,
     pinned: current.pinned,
     settings: current.settings,
     main: current.main,
@@ -274,9 +284,10 @@ async function applyIn(
   const pinnedInput = input.pinned === undefined ? null : liveOf(input.pinned)
   const mainInput = input.main === undefined ? null : [...new Set(input.main)].filter((id) => id === GROUP_MODULE || live.has(id))
   const panelInput = input.panel === undefined ? null : liveOf(input.panel)
+  const hideEmptyInput = input.hideEmpty === undefined ? null : liveOf(input.hideEmpty)
   if (mainInput !== null && !mainInput.includes(GROUP_MODULE)) return fail('invalid_layout')
   const claimed = new Set<string>()
-  for (const list of [hidden, pinnedInput, mainInput, panelInput]) {
+  for (const list of [hidden, hideEmptyInput, pinnedInput, mainInput, panelInput]) {
     for (const id of list ?? []) {
       if (id === GROUP_MODULE) continue
       if (live.get(id)?.type === 'title' || claimed.has(id)) return fail('invalid_layout')
@@ -290,6 +301,8 @@ async function applyIn(
   const takenFromPinned = others(pinnedInput)
   const takenFromMain = others(mainInput)
   const takenFromPanel = others(panelInput)
+  const takenFromHideEmpty = others(hideEmptyInput)
+  const hideEmpty = hideEmptyInput ?? current.hideEmpty.filter((id) => !takenFromHideEmpty.has(id))
   const pinned = pinnedInput ?? current.pinned.filter((id) => !takenFromPinned.has(id))
   const main = mainInput ?? current.main.filter((id) => id === GROUP_MODULE || !takenFromMain.has(id))
   const panel = panelInput ?? current.panel.filter((id) => !takenFromPanel.has(id))
@@ -304,12 +317,17 @@ async function applyIn(
   const now = new Set(current.hidden)
   const hide = [...wanted].filter((id) => !now.has(id))
   const show = [...now].filter((id) => !wanted.has(id))
+  // 비었을 때 숨기기 — 순서가 뜻이 없는 집합이다
+  const emptyNow = new Set(current.hideEmpty)
+  const emptyWanted = new Set(hideEmpty)
+  const emptyOn = [...emptyWanted].filter((id) => !emptyNow.has(id))
+  const emptyOff = [...emptyNow].filter((id) => !emptyWanted.has(id))
   const moves = planOrder(
     properties.map((p) => ({ id: p.id, key: p.order_idx })),
     input.order,
   )
   if (
-    hide.length === 0 && show.length === 0 && moves.length === 0 &&
+    hide.length === 0 && show.length === 0 && emptyOn.length === 0 && emptyOff.length === 0 && moves.length === 0 &&
     !pinChanged && !mainChanged && !panelChanged && !settingsChanged
   ) {
     return { ok: true, value: { layout: current, changed: false } } as const
@@ -340,17 +358,24 @@ async function applyIn(
       [tabId, show],
     )
   }
+  if (emptyOff.length > 0) {
+    await tx.query(`DELETE FROM layout_module WHERE tab_id = $1 AND hide_when_empty AND property_id = ANY($2::text[])`, [tabId, emptyOff])
+  }
 
   // ── 넣기 ──
-  if (hide.length > 0) {
+  // 속성 묶음 아래의 행 — 숨김(visible=false) · 비었을 때 숨기기(visible=true · hide_when_empty)
+  const insertInGroup = async (ids: readonly string[], whenEmpty: boolean) => {
+    if (ids.length === 0) return
     await tx.query(
-      `INSERT INTO layout_module (id, data_source_id, tab_id, kind, area, parent_module_id, property_id, visible)
-       SELECT x.id, g.data_source_id, g.tab_id, 'property', g.area, g.id, x.property_id, false
+      `INSERT INTO layout_module (id, data_source_id, tab_id, kind, area, parent_module_id, property_id, visible, hide_when_empty)
+       SELECT x.id, g.data_source_id, g.tab_id, 'property', g.area, g.id, x.property_id, $4, $4
          FROM unnest($2::uuid[], $3::text[]) AS x(id, property_id), layout_module g
         WHERE g.id = $1`,
-      [groupId, hide.map(() => randomUUID()), hide],
+      [groupId, ids.map(() => randomUUID()), ids, whenEmpty],
     )
   }
+  await insertInGroup(hide, false)
+  await insertInGroup(emptyOn, true)
   if (pinChanged && pinned.length > 0) {
     const keys = orderKeysBetween(null, null, pinned.length)
     await tx.query(
@@ -439,7 +464,10 @@ function draftOf(raw: unknown): LayoutDraft | null {
   const panel = ids(r.panel)
   const settings = parsePageSettings(r.settings)
   if (order === null || hidden === null || pinned === null || main === null || panel === null || settings === null) return null
-  return { order, hidden, pinned, main, panel, settings }
+  // 0217 전의 기록에는 없다 — 주지 않은 것과 같다(그대로)
+  if (r.hideEmpty === undefined) return { order, hidden, pinned, main, panel, settings }
+  const hideEmpty = ids(r.hideEmpty)
+  return hideEmpty === null ? null : { order, hidden, hideEmpty, pinned, main, panel, settings }
 }
 
 /** 레이아웃 읽기(3e-1 · 16 F-16-12 *"GET /data_sources/{id}/layout"*) — 원본 데이터베이스를 볼 수 있어야 한다. 되돌릴 수 있는지를 함께 준다. */

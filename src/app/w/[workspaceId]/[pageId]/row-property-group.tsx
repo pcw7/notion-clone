@@ -15,6 +15,8 @@
  *     토글이 없다). 좁은 화면에서는 본문 아래로 쌓인다
  *   · 속성 묶음 — 고정 · 본문 모듈 · 패널 · 숨김 밖의 나머지(M6 — 서버는 `columns` 에서 빼지 않는다). 보이는 속성은 스키마 순서 ·
  *     숨긴 속성은 "숨긴 속성 N개"로 펼친다(숨김은 표시 규칙이지 접근 제어가 아니다 — 16 R12)
+ *   · 비었을 때 숨기기(HE-1) — 서버가 "이 행에서 빈 것"(`emptyHidden`)을 주고 같은 "숨긴 속성" 에 둔다. **보는 동안에는 옮기지 않는다** —
+ *     이 행을 연 때(또는 새 레이아웃을 받은 때)의 답을 붙든다. 값을 채우거나 비워도 칸이 다른 표로 옮겨 가지 않는다(포커스를 잃지 않는다)
  *   · 레이아웃 편집 — 구조를 고칠 수 있는 사람에게만(잠긴 데이터베이스는 닫는다 — `readRowPage`) · 직전 레이아웃으로 되돌리기(3e-2 · 되돌릴
  *     수 있을 때만 — 한 단계)
  *   · 실시간(3e-2 · F-16-12) — 표 변경 알림(`db_rows` — 레이아웃 머리도 보낸다 · 0067)을 받으면 레이아웃 버전을 묻고, **바뀌었을 때만**
@@ -84,6 +86,10 @@ export function RowPropertyGroup(
     layoutUndo: boolean
     /** 제목 아래에 고정한 속성 — heading 안의 순서(3a-2). `columns` 에도 그대로 있다 — 여기서 묶음과 가른다. */
     pinned: readonly string[]
+    /** 비었을 때만 숨기는 속성(HE-1) — 편집 모드의 초안이 여기서 시작한다. */
+    hideEmpty: readonly string[]
+    /** 그중 이 행에서 빈 것(서버가 정한다) — 처음 답을 붙든다. */
+    emptyHidden: readonly string[]
     /** 본문 줄 — 속성 id 와 속성 묶음(`GROUP_MODULE`)의 순서(3c-2). */
     main: readonly string[]
     /** 상세 패널의 속성 — 순서(3c-2). */
@@ -94,7 +100,7 @@ export function RowPropertyGroup(
     canEditLayout: boolean
   },
 ) {
-  const { columns, layoutVersion, layoutUndo, pinned, main, panel, settings, canEditLayout, ...rest } = props
+  const { columns, layoutVersion, layoutUndo, pinned, hideEmpty, emptyHidden, main, panel, settings, canEditLayout, ...rest } = props
   // 여기의 표는 모두 행 모양(`record`)이다 — 표 · 목록에만 있는 조각은 싣지 않는다(`database-table-full.tsx`)
   const table = { ...rest, chrome: null }
   const byId = new Map(columns.map((c) => [c.propertyId, c]))
@@ -103,8 +109,13 @@ export function RowPropertyGroup(
   const panelColumns = columnsOf(panel)
   const placed = new Set([...pinned, ...main, ...panel])
   const inGroup = columns.filter((c) => !placed.has(c.propertyId))
-  const visible = inGroup.filter((c) => c.visible)
-  const hidden = inGroup.filter((c) => !c.visible)
+  // 비어서 숨는 것은 행 · 레이아웃 버전마다 한 번 정한다 — 그 뒤에 서버가 다시 그려도(남의 값 · 다른 갱신) 자리를 바꾸지 않는다
+  const decidedFor = `${rest.rows[0]?.id} ${layoutVersion}`
+  const [decided, setDecided] = useState({ for: decidedFor, ids: emptyHidden })
+  if (decided.for !== decidedFor) setDecided({ for: decidedFor, ids: emptyHidden })
+  const folded = new Set(decided.ids)
+  const visible = inGroup.filter((c) => c.visible && !folded.has(c.propertyId))
+  const hidden = inGroup.filter((c) => !c.visible || folded.has(c.propertyId))
   // 줄에 속성 묶음이 없는 레이아웃은 없다(서버가 막는다) — 그래도 빠졌으면 끝에 둔다
   const line = main.includes(GROUP_MODULE) ? main : [...main, GROUP_MODULE]
   const router = useRouter()
@@ -324,6 +335,7 @@ export function RowPropertyGroup(
           dataSourceId={table.dataSourceId}
           columns={columns}
           pinned={pinned}
+          hideEmpty={hideEmpty}
           main={main}
           panel={panel}
           settings={settings}

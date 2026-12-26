@@ -19,6 +19,7 @@
  *   · **속성 묶음** — 나머지 · 스키마 순서 · 숨김
  *
  * 자리를 옮기면 그 속성은 새 목록의 끝으로 간다 — 속성 묶음으로 돌아가면 스키마 자리로. 숨긴 속성을 다른 자리로 옮기면 보이게 된다.
+ * 속성 묶음의 속성에는 표시 상태가 셋이다(HE-1) — 항상 보이기 · 비었을 때 숨기기 · 항상 숨기기. 다른 자리의 속성은 늘 보인다.
  * 순서는 위 · 아래 단추로 바꾼다 — 키보드로도 된다. 옮긴 뒤에도 포커스가 그 속성의 단추에 남는다(줄이 DOM 에서 옮겨지면 포커스를 잃는다).
  *
  * 페이지 설정(백링크 · 코멘트 표시 · 토론 · 속성 아이콘 · 전체 폭)도 같은 초안이다 — 이 화면은 다섯 칸을 늘 다 보낸다.
@@ -33,7 +34,9 @@ import type { BacklinksMode, InlineCommentMode, PageSettings } from '@/lib/datab
 import { TYPE_ICON } from '../db/[databaseId]/cell-view'
 import * as api from '../db/[databaseId]/table-api'
 
-type Item = { readonly id: string; readonly name: string; readonly type: ViewColumn['type']; readonly visible: boolean }
+/** 속성 묶음 안의 표시 상태(HE-1). */
+type Display = 'always' | 'empty' | 'never'
+type Item = { readonly id: string; readonly name: string; readonly type: ViewColumn['type']; readonly display: Display }
 /** 본문 줄의 한 자리 — 속성이거나 속성 묶음. */
 type Entry = Item | 'group'
 type ListName = 'pinned' | 'main' | 'panel' | 'group'
@@ -48,6 +51,7 @@ const itemsOf = (entries: readonly Entry[]): Item[] => entries.filter((e): e is 
 const PIN_FULL = `제목 아래에는 속성을 ${MAX_PINNED_PROPERTIES}개까지 고정할 수 있습니다`
 const PANEL_FORBIDDEN = '관계형 속성은 상세 패널에 놓을 수 없습니다'
 
+const DISPLAY_LABEL: Record<Display, string> = { always: '항상 보이기', empty: '비었을 때 숨기기', never: '항상 숨기기' }
 /** 백링크 표시의 이름 — 16 의 "호버할 때만"은 접어 두고 눌러 펼친다(터치 화면에도 같은 길 · §3.2-143). */
 const BACKLINKS_LABEL: Record<BacklinksMode, string> = { always: '늘 펼쳐 보임', hover: '접어 둠', off: '보이지 않음' }
 const INLINE_COMMENTS_LABEL: Record<InlineCommentMode, string> = { default: '칠해서 보임', minimal: '밑줄만' }
@@ -62,7 +66,8 @@ const SMALL_BUTTON =
   'rounded border border-neutral-200 px-1.5 py-0.5 text-xs text-neutral-600 hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900'
 const ARROW_BUTTON = 'h-7 w-7 rounded text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800'
 const HEADING = 'mt-1 text-xs font-medium text-neutral-600 dark:text-neutral-300'
-const ROW = 'flex h-9 items-center gap-1.5 rounded px-1 hover:bg-neutral-50 dark:hover:bg-neutral-900'
+// 좁은 화면에서는 단추가 다음 줄로 감긴다(HE-1 — 표시 고르개가 넓다 · 390px)
+const ROW = 'flex min-h-9 flex-wrap items-center gap-1.5 rounded px-1 py-0.5 hover:bg-neutral-50 dark:hover:bg-neutral-900'
 
 export function RowLayoutEditor(props: {
   workspaceId: string
@@ -71,6 +76,8 @@ export function RowLayoutEditor(props: {
   columns: readonly ViewColumn[]
   /** 제목 아래에 고정한 속성 — heading 안의 순서(3a-2). */
   pinned: readonly string[]
+  /** 비었을 때만 숨기는 속성(HE-1). */
+  hideEmpty: readonly string[]
   /** 본문 줄 — 속성 id 와 속성 묶음(`GROUP_MODULE`)(3c-2). */
   main: readonly string[]
   /** 상세 패널의 속성(3c-2). */
@@ -88,9 +95,12 @@ export function RowLayoutEditor(props: {
   const schemaIndex = new Map(props.columns.map((c, i) => [c.propertyId, i]))
   const [lists, setLists] = useState<Lists>(() => {
     const byId = new Map(props.columns.map((c) => [c.propertyId, c]))
+    const whenEmpty = new Set(props.hideEmpty)
     const itemOf = (id: string): Item[] => {
       const c = byId.get(id)
-      return c === undefined ? [] : [{ id: c.propertyId, name: c.name, type: c.type, visible: c.visible }]
+      if (c === undefined) return []
+      const display: Display = !c.visible ? 'never' : whenEmpty.has(id) ? 'empty' : 'always'
+      return [{ id: c.propertyId, name: c.name, type: c.type, display }]
     }
     const placed = new Set([...props.pinned, ...props.main, ...props.panel])
     const main: Entry[] = props.main.flatMap((id): Entry[] => (id === GROUP_MODULE ? ['group'] : itemOf(id)))
@@ -143,7 +153,7 @@ export function RowLayoutEditor(props: {
 
   /** 자리를 옮긴다 — 새 목록의 끝으로, 속성 묶음이면 스키마 자리로. 다른 자리로 가면 보이게 된다. */
   const relocate = (item: Item, from: ListName, to: ListName, focusTestId: string) => {
-    const moved: Item = { ...item, visible: true }
+    const moved: Item = { ...item, display: 'always' }
     const target = lists[to].slice()
     if (to === 'group') {
       const at = target.findIndex((e) => e !== 'group' && (schemaIndex.get(e.id) ?? 0) > (schemaIndex.get(item.id) ?? 0))
@@ -155,8 +165,8 @@ export function RowLayoutEditor(props: {
     setLists({ ...lists, [from]: lists[from].filter((e) => e === 'group' || e.id !== item.id), [to]: target })
   }
 
-  const toggle = (index: number) =>
-    setLists({ ...lists, group: lists.group.map((e, i) => (i === index && e !== 'group' ? { ...e, visible: !e.visible } : e)) })
+  const show = (index: number, display: Display) =>
+    setLists({ ...lists, group: lists.group.map((e, i) => (i === index && e !== 'group' ? { ...e, display } : e)) })
 
   const apply = async () => {
     setSaving(true)
@@ -165,7 +175,8 @@ export function RowLayoutEditor(props: {
     const result = await api.applyLayout(props.workspaceId, props.dataSourceId, {
       version: props.version,
       order: group.map((item) => item.id),
-      hidden: group.filter((item) => !item.visible).map((item) => item.id),
+      hidden: group.filter((item) => item.display === 'never').map((item) => item.id),
+      hideEmpty: group.filter((item) => item.display === 'empty').map((item) => item.id),
       pinned: itemsOf(lists.pinned).map((item) => item.id),
       main: lists.main.map(idOf),
       panel: itemsOf(lists.panel).map((item) => item.id),
@@ -179,7 +190,11 @@ export function RowLayoutEditor(props: {
     props.onApplied(result.value.changed, result.value.version)
   }
 
-  const hiddenCount = itemsOf(lists.group).filter((item) => !item.visible).length
+  const countOf = (display: Display) => itemsOf(lists.group).filter((item) => item.display === display).length
+  const summary = [
+    ...(countOf('never') > 0 ? [`숨긴 속성 ${countOf('never')}개`] : []),
+    ...(countOf('empty') > 0 ? [`비었을 때 숨김 ${countOf('empty')}개`] : []),
+  ].join(' · ')
 
   const orderButtons = (list: ListName, entry: Entry, i: number) => {
     const name = entry === 'group' ? '속성 묶음' : entry.name
@@ -214,9 +229,10 @@ export function RowLayoutEditor(props: {
       <span aria-hidden className="w-4 flex-none text-center text-xs text-neutral-400">
         {TYPE_ICON[item.type]}
       </span>
-      <span className={`min-w-0 flex-1 truncate text-sm ${item.visible ? '' : 'text-neutral-400'}`}>
+      <span className={`min-w-24 flex-1 truncate text-sm ${item.display === 'never' ? 'text-neutral-400' : ''}`}>
         {item.name}
-        {!item.visible && <span className="ml-1.5 text-xs">(숨김)</span>}
+        {item.display === 'never' && <span className="ml-1.5 text-xs">(숨김)</span>}
+        {item.display === 'empty' && <span className="ml-1.5 text-xs text-neutral-400">(비면 숨김)</span>}
       </span>
     </>
   )
@@ -342,7 +358,7 @@ export function RowLayoutEditor(props: {
       <h3 className={HEADING}>속성 묶음</h3>
       <ul className="flex flex-col" data-testid="row-layout-group">
         {itemsOf(lists.group).map((item, i) => (
-          <li key={item.id} data-testid="row-layout-item" data-property-id={item.id} data-visible={item.visible} className={ROW}>
+          <li key={item.id} data-testid="row-layout-item" data-property-id={item.id} data-visible={item.display !== 'never'} data-display={item.display} className={ROW}>
             {label(item)}
             {orderButtons('group', item, i)}
             <button
@@ -368,17 +384,20 @@ export function RowLayoutEditor(props: {
               본문
             </button>
             {toPanelButton(item, 'group')}
-            <button
-              type="button"
+            <select
               data-testid="row-layout-visibility"
-              aria-label={`${item.name} ${item.visible ? '숨기기' : '보이기'}`}
-              aria-pressed={!item.visible}
+              aria-label={`${item.name} 표시 — ${DISPLAY_LABEL[item.display]}`}
+              value={item.display}
               disabled={busy}
-              onClick={() => toggle(i)}
-              className={`w-14 ${SMALL_BUTTON}`}
+              onChange={(e) => show(i, e.target.value as Display)}
+              className="rounded border border-neutral-200 bg-white px-1 py-0.5 text-xs text-neutral-600 disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300"
             >
-              {item.visible ? '숨기기' : '보이기'}
-            </button>
+              {(Object.keys(DISPLAY_LABEL) as Display[]).map((display) => (
+                <option key={display} value={display}>
+                  {DISPLAY_LABEL[display]}
+                </option>
+              ))}
+            </select>
           </li>
         ))}
       </ul>
@@ -447,7 +466,7 @@ export function RowLayoutEditor(props: {
         </p>
       )}
       <div className="flex items-center justify-end gap-2">
-        <span className="mr-auto text-xs text-neutral-400">{hiddenCount > 0 ? `숨긴 속성 ${hiddenCount}개` : '모두 보임'}</span>
+        <span className="mr-auto text-xs text-neutral-400">{summary || '모두 보임'}</span>
         <button
           type="button"
           data-testid="row-layout-cancel"
