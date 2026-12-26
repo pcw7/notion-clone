@@ -31,6 +31,8 @@ import { loadRelationLabels, relationIdsIn } from './relation.ts'
 import { loadPeopleNames, peopleIdsOf } from './people.ts'
 import { computeRollups, EMPTY_ROLLUP_PAGE } from './rollup.ts'
 import { MAX_ROLLUP_ROWS } from './rollup-functions.ts'
+import { rowColorKey } from './row-color-rules.ts'
+import { computeRowColors } from './row-colors.ts'
 import { formulaPlanOf } from './formula-plan.ts'
 import { groupLabel } from './board-drag.ts'
 import { chartValueFormat } from './chart-geometry.ts'
@@ -540,6 +542,19 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
     : await computeRollups(ctx, view.value.dataSourceId, drawsRollups ? firstRows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id) : [])
   const rollupValues = computed !== null && computed.ok ? computed.value : EMPTY_ROLLUP_PAGE
 
+  // ── 조건부 색(RC-1) ── 첫 화면의 행은 여기서 판정해 함께 준다(색 없는 첫 그림이 없다 — `use-row-colors.ts`). 표 · 목록만 칠한다.
+  const paints = (view.value.type === 'table' || view.value.type === 'list') && view.value.rowColors.length > 0
+  const columnTypes = new Map(
+    columns.map((c) => [c.propertyId, c.type === 'formula' ? `formula:${c.formula.resultType}` : c.type]),
+  )
+  const rowColors = paints
+    ? {
+        key: rowColorKey(view.value.rowColors, (id) => columnTypes.get(id)),
+        today: viewerToday,
+        colors: await computeRowColors(ctx, view.value, firstRows.map((row) => row.id as string), { today: viewerToday }),
+      }
+    : undefined
+
   // ── 수식 칸의 값(2i-3a) ── 서버가 계산해 주지 않는다 — 계획(표의 속성 **전부** · 저장된 식 · 옵션 이름 · 지금)만 내려주고 화면이 그 행의
   // 칸으로 계산한다(`formula-plan.ts` 머리말 — 같은 행만 읽으므로 새로 알려 주는 것이 없다). 보드 · 갤러리의 카드 배지도 이 계획으로 선다(10n-34).
   const formulaPlan = formulaPlanOf(columns, new Date())
@@ -578,7 +593,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
       name, sources, multiSource, tableName, access, contentAccess, viewAccess, automationBadge, automationLocked, aiExtend,
       columns, sorts, groupBy, groupProperty, subProperty, lanes, groups, groupCalculation, boardSettings, chartSummary, chartSettings,
       contentKey, visibleColumns, calendarWeek, mapSettings, timelineWindow, timelinePage, calendarPage, galleryCovers, variant,
-      drawnOrder, relation, peopleNames, filterPeopleNames, filterRowTitles, rollupValues, formulaPlan, calculations,
+      drawnOrder, relation, peopleNames, filterPeopleNames, filterRowTitles, rollupValues, rowColors, formulaPlan, calculations,
       groupColumnCalculations, defaultTemplate, filterNotices,
       isBoard, isTableLike, isGroupedRows, isGallery, isGroupedGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
     },

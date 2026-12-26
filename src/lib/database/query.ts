@@ -292,8 +292,8 @@ type CompiledRowsQuery = {
   readonly cursorSql: string | null
 }
 
-/** 권한 · 컴파일(`queryRows` 의 ① ②). 표를 볼 수 없으면 null. `$1` 은 dataSourceId 다. */
-async function compileRowsQuery(tx: Tx, ctx: SessionContext, dataSourceId: string, input: QueryRowsInput): Promise<CompiledRowsQuery | null> {
+/** 권한 · 컴파일(`queryRows` 의 ① ②). 표를 볼 수 없으면 null. `$1` 은 dataSourceId 다. 조건부 색(RC-1 · `row-colors.ts`)도 이 술어를 쓴다. */
+export async function compileRowsQuery(tx: Tx, ctx: SessionContext, dataSourceId: string, input: QueryRowsInput): Promise<CompiledRowsQuery | null> {
   // ── ① 권한. 필터보다 먼저다 ──
   const ds = await tx.queryMaybe<{ container_id: string }>(
     `SELECT ds.owner_database_id AS container_id

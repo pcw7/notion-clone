@@ -54,6 +54,7 @@ import { queryMapPins } from './map-query.ts'
 import { addProperty, addSelectOption, deleteProperty, getSchema } from './property.ts'
 import { queryRows } from './query.ts'
 import { readRowDelta } from './row-delta.ts'
+import { readRowColors } from './row-colors.ts'
 import { closeRowFeed, subscribeRows, type RowFeedListener } from './row-feed.ts'
 import { rowStandsInView } from './row-in-view.ts'
 import { moveViewRow, moveViewRows } from './row-order.ts'
@@ -249,6 +250,7 @@ const PROBES: readonly Probe[] = [
   { name: 'queryUndatedRows', type: 'calendar', call: (x, id) => queryUndatedRows(x.ctx, id) },
   { name: 'queryTimeline', type: 'timeline', call: (x, id) => queryTimeline(x.ctx, id, MONTH) },
   { name: 'queryMapPins', type: 'map', call: (x, id) => queryMapPins(x.ctx, id) },
+  { name: 'readRowColors', call: (x, id, w) => readRowColors(x.ctx, id, [w.a]) },
   { name: 'readRowDelta', call: async (x, id, w) => readRowDelta(x.ctx, w.ds, id, await currentChangeCursor()) },
   { name: 'rowStandsInView', call: (x, id, w) => rowStandsInView(x.ctx, id, w.a), gone: (r) => r === null },
   { name: 'moveViewRow', call: (x, id, w) => moveViewRow(x.ctx, id, { rowId: w.a, beforeRowId: null }) },

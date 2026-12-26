@@ -63,6 +63,7 @@ import {
   type SortKey,
 } from './filter.ts'
 import { readPropertyTypes } from './query.ts'
+import { parseRowColorInput, readRowColorRules, stableText, type RowColorRule } from './row-color-rules.ts'
 import { fitGroupByToType, isGroupableType, normalizeGroupBy, validateGroupBy, type GroupBy } from './group.ts'
 import { isColorType, mergeTimelineLayout, readTimelineLayout, validateTimelinePatch, type LiveTimelineLayout, type TimelineLayout } from './timeline.ts'
 import { mergeChartLayout, readChartLayout, validateChartPatch, type ChartLayout } from './chart.ts'
@@ -257,6 +258,11 @@ export type ViewDetail = {
    * 정렬이라 다른 것이다 — 개인 뷰에는 그 층이 없다(늘 null).
    */
   readonly personalView: boolean
+  /**
+   * 조건부 색 규칙(RC-1 · `configuration.row_colors` · 정본 §3.6 [보강 RC-1]) — 차례가 우선순위다. 깨진 규칙은 빼고 읽는다. 저장값 그대로라
+   * 지워진 속성의 규칙도 온다(칠하지 않는 것은 판정이 가른다). 표 · 목록만 칠한다.
+   */
+  readonly rowColors: readonly RowColorRule[]
 }
 
 export type ViewSummary = {
@@ -632,6 +638,7 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
     chart: readChartLayout(row.configuration),
     frozenUptoPropertyId: row.frozen_upto_property_id,
     map: readMapLayout(row.configuration),
+    rowColors: readRowColorRules(row.configuration),
     // 주 시작(LR-1) — 뷰가 고른 값(월요일뿐 저장 · `readCalendarLayout`)이 없으면 보는 사람의 설정 · 없으면 일요일
     calendar: liveCalendarLayout(
       row.configuration,
@@ -1094,6 +1101,11 @@ export type UpdateViewInput = {
   readonly timeline?: Partial<TimelineLayout>
   /** 행을 여는 방식(8n-1 · F-02-20) — 사이드 피크 · 가운데 피크 · 전체 페이지. 생략하면 그대로 둔다. */
   readonly openPagesIn?: OpenPagesIn
+  /**
+   * 조건부 색 규칙 **목록 전체**(RC-1 · 필터처럼 바꾼다) — `configuration.row_colors` 한 키만 쓴다. 조건은 `validateFilter` 로 보되 저장된 것과
+   * 똑같은 조건(같은 id)은 보지 않는다 — 지워진 속성의 옛 규칙 하나 때문에 다른 규칙을 못 고치지 않게. 생략하면 그대로 둔다.
+   */
+  readonly rowColors?: unknown
   /** 하위 항목의 표시 범위(P-1) — 부모만 · 부모와 하위 · 하위만. 생략하면 그대로 둔다. `both` 는 NULL 로 저장한다. */
   readonly subItemFilterScope?: SubItemFilterScope
   /** 하위 항목의 표시 방식(P-3) — 토글로 중첩 · 평평한 목록. 생략하면 그대로 둔다. `nested` 는 NULL 로 저장한다. */
@@ -1246,8 +1258,21 @@ export async function updateView(
           )
         : undefined
     if (timeline === null) return fail('date_required')
+    // 조건부 색(RC-1) — 목록 전체. 저장된 것과 같은 조건은 검증하지 않는다(지워진 속성의 옛 규칙)
+    let rowColors: RowColorRule[] | null = null
+    if (input.rowColors !== undefined) {
+      const shaped = parseRowColorInput(input.rowColors)
+      if (!shaped.ok) return fail('invalid_layout', shaped.issues)
+      const stored = new Map(readRowColorRules(current.configuration).map((rule) => [rule.id, stableText(rule.condition)]))
+      const issues = shaped.rules.flatMap((rule, i) =>
+        stored.get(rule.id) === stableText(rule.condition) ? [] : validateFilter(rule.condition, types, `rowColors[${i}].condition`),
+      )
+      if (issues.length > 0) return fail('invalid_filter', issues)
+      rowColors = shaped.rules
+    }
     // `configuration` 은 바뀐 키만 덮는다(최상위 `||`) — 다른 종류의 키는 그대로다.
     const configurationPatch = {
+      ...(rowColors === null ? {} : { row_colors: rowColors }),
       ...(gallery === null ? {} : { gallery }),
       ...(chart === null ? {} : { chart }),
       ...(map === null ? {} : { map }),

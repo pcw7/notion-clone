@@ -334,7 +334,7 @@ test('⑧ ★ 차트 · 지도 — 왕복이 같다 · 지도의 타일 주소�
 // ── ⑥ 도구줄 (IB-3) ── 필수 props 가 다 채워지는가는 부르는 두 곳(`page.tsx` · `inline-toolbar.tsx`)의 타입검사가 본다
 const toolbarView = {
   id: 'v1', dataSourceId: 'ds1', type: 'table', effectiveFilter: { op: 'and', children: [{ property_id: 'p_people', operator: 'contains', value: 'u1' }] },
-  openPagesIn: 'side_peek', subItemFilterScope: 'parents', subItemDisplay: 'nested', personal: { filter: true, sorts: false }, gallery: { cover: 'none' }, calendar: { date_property_id: null },
+  openPagesIn: 'side_peek', subItemFilterScope: 'parents', subItemDisplay: 'nested', personal: { filter: true, sorts: false }, gallery: { cover: 'none' }, calendar: { date_property_id: null }, rowColors: [],
 }
 const toolbarScreen = {
   columns, sorts: [{ property_id: 'p_title', direction: 'asc' }], access: { canEditStructure: true }, viewAccess: { canEditContent: true, canEditStructure: true },

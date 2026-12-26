@@ -243,6 +243,64 @@ body {
 }
 
 /*
+ * 조건부 색(RC-1 · F-03-16 · 정본 §3.6 [보강 RC-1]) — 행 `data-row-color` · 칸 `data-cell-color`. 값은 블록 배경 9색(`editor.css`)과 같다 — 어긋나면
+ * `row-color-css.test.ts` 가 막는다. 칠은 **바탕색**(불투명 — 고정 열을 가로로 굴려도 밑이 비치지 않는다)이고 고른 행 · 칸 범위 · 마우스 올림은 그 위에
+ * 바탕 그림으로 얹는다. 칸 색이 행 색 위에 선다(칸이 제 `--paint` 를 갖는다). 선택자의 `[role='gridcell']` 은 위의 칸 범위 규칙을 특정도로 넘기 위한 것이다.
+ */
+[data-row-color='gray_background'], [data-cell-color='gray_background'] { --paint: #f0efed; @variant dark { --paint: #383836; } }
+[data-row-color='brown_background'], [data-cell-color='brown_background'] { --paint: #f5ede9; @variant dark { --paint: #45362d; } }
+[data-row-color='orange_background'], [data-cell-color='orange_background'] { --paint: #fbebde; @variant dark { --paint: #53361f; } }
+[data-row-color='yellow_background'], [data-cell-color='yellow_background'] { --paint: #f9f3dc; @variant dark { --paint: #504425; } }
+[data-row-color='green_background'], [data-cell-color='green_background'] { --paint: #e8f1ec; @variant dark { --paint: #263d30; } }
+[data-row-color='blue_background'], [data-cell-color='blue_background'] { --paint: #e5f2fc; @variant dark { --paint: #233850; } }
+[data-row-color='purple_background'], [data-cell-color='purple_background'] { --paint: #f3ebf9; @variant dark { --paint: #3c2d47; } }
+[data-row-color='pink_background'], [data-cell-color='pink_background'] { --paint: #fae9f1; @variant dark { --paint: #4e2b3c; } }
+[data-row-color='red_background'], [data-cell-color='red_background'] { --paint: #fce9e7; @variant dark { --paint: #502c29; } }
+
+/* 색 위의 흐린 글(빈 칸 안내 · 회색 보조 글)은 더 짙게 — 배경 9색 모두에서 4.5:1 이상(고대비의 회색보다 옅지 않다) */
+tr[data-row-color], td[data-cell-color] {
+  --color-neutral-400: #52504c;
+  --color-neutral-500: #474541;
+  @variant dark {
+    --color-neutral-400: #d8d6d2;
+    --color-neutral-500: #c9c7c2;
+  }
+}
+
+tr[data-row-color],
+tr[data-row-color] > td[role='gridcell'],
+td[role='gridcell'][data-cell-color] {
+  background-color: var(--paint);
+}
+
+/* 고른 행 · 칸 범위 — 색 위에 옅은 파랑을 겹친다 */
+tr[data-picked][data-row-color],
+tr[data-picked][data-row-color] > td[role='gridcell'],
+tr[data-picked] > td[role='gridcell'][data-cell-color],
+tr[data-row-color] > td[role='gridcell'][data-range],
+td[role='gridcell'][data-cell-color][data-range] {
+  background-image: linear-gradient(color-mix(in srgb, var(--color-blue-500) 16%, transparent), color-mix(in srgb, var(--color-blue-500) 16%, transparent));
+}
+
+/* 목록의 마우스 올림 — 색 위에 옅은 그늘(표는 원래 올림이 없다) */
+table.block tr[data-row-color]:not([data-picked]):hover,
+table.block tr[data-row-color]:not([data-picked]):hover > td[role='gridcell'] {
+  background-image: linear-gradient(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.05));
+  @variant dark {
+    background-image: linear-gradient(rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.07));
+  }
+}
+
+/* 남이 바꾼 칸의 반짝임(RT-4) — 색 위에서도 보이게. 흐리기는 이 색에서 `--paint` 로 가고, 끝나면 놓는다(`database-table.tsx`) */
+tr[data-row-color] > td[role='gridcell'][data-remote-changed],
+td[role='gridcell'][data-cell-color][data-remote-changed] {
+  background-color: var(--color-amber-100);
+  @variant dark {
+    background-color: color-mix(in srgb, var(--color-amber-400) 20%, var(--paint));
+  }
+}
+
+/*
  * 제목 칸(HT-1 · 정본 [보강 HT-1] · `title-field.tsx`) — textarea 와 **같은 글자를 담은 보이지 않는 짝**(`::after`)을 한 격자 칸에 겹친다. 높이는 짝이
  * 정하고 textarea 가 채운다(JS 로 재지 않는다). 끝의 폭 없는 글자(`\200b`)로 빈 제목도 · 끝이 빈칸이어도 한 줄 높이가 선다. 클래스로 두지 않는 것은
  * 템플릿 편집 화면의 처음 받는 JS 예산 때문이다.
