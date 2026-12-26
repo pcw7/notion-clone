@@ -18,6 +18,27 @@ const GAP = 2
 /** 하위 메뉴의 안쪽 여백 — 첫 항목이 연 항목과 같은 높이에 서게 올린다. */
 const PADDING = 4
 
+/** 블록 핸들 한 줄의 높이 — 블록 메뉴는 이 줄 바로 밑에 선다(`block-gutter.tsx`). */
+export const HANDLE_HEIGHT_PX = 24
+
+/**
+ * 블록 메뉴 자신을 화면 안에 세우려면 옮길 거리(MV-2) — 메뉴는 핸들 줄 바로 밑(프레임 기준)에 서므로, 좁은 화면에서는 왼쪽이 · 화면 아래쪽 블록에서는
+ * 끝이 화면 밖으로 나갔다.
+ *
+ *   · 아래에 자리가 없으면 핸들 줄 **위**에 선다 — 줄을 덮으면 마우스 밑에 항목이 놓여 누르려던 적 없는 것이 골라진다
+ *   · 위에도 없으면 화면 안으로 당기고, 메뉴가 화면보다 크면 왼쪽 위 끝을 맞춘다
+ *
+ * @param reserve 늦게 붙을 줄("마지막 편집")의 높이 — 미리 비워 둔다. 연 뒤에 메뉴가 움직이면 누르려던 항목이 바뀐다
+ */
+export function placeMenu(menu: Box & { readonly bottom: number }, viewport: Size, reserve: number): { x: number; y: number } {
+  const x = Math.max(Math.min(0, viewport.width - EDGE - menu.right), EDGE - menu.left)
+  const height = menu.bottom - menu.top + reserve
+  if (menu.top + height <= viewport.height - EDGE) return { x, y: 0 }
+  const above = menu.top - HANDLE_HEIGHT_PX - height
+  const top = above >= EDGE ? above : Math.max(EDGE, viewport.height - EDGE - height)
+  return { x, y: Math.min(0, top - menu.top) }
+}
+
 export function placeSubmenu(row: Pick<Box, 'top'>, menu: Omit<Box, 'top'>, size: Size, viewport: Size): { top: number; left: number } {
   const right = menu.right + GAP
   const left = menu.left - GAP - size.width

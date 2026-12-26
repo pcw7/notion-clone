@@ -106,6 +106,7 @@ import {
   EditorImageViewerLazy,
   LinkedDatabasePickerLazy,
   MoveBlocksFlowLazy,
+  TurnIntoPageFlowLazy,
   prefetchEditorPopups,
   SuggestionCardLazy,
   SuggestionPanelLazy,
@@ -173,6 +174,8 @@ const SYNCING_AFTER_MS = 3000
 const CONFIRM_TIMEOUT_MS = 10_000
 /** 서버가 넣은 참조가 동기화로 도착하기를 기다리는 한도 — 도착하면 그 블록을 고른다. */
 const REF_ARRIVAL_TIMEOUT_MS = 5000
+/** 화면 위에서 이만큼은 위쪽 막대가 가린다 — 고른 줄이 그 안이면 가운데로 굴린다. */
+const TOPBAR_CLEARANCE = 80
 /** 제안 마크에서 마우스가 떠난 뒤 카드를 접기까지(SG-3) — 카드로 옮겨 가는 길. */
 const SUGGESTION_CARD_CLOSE_MS = 250
 /** 문서가 바뀐 뒤 제안을 세기까지 — 치는 동안 글자마다 문서를 훑지 않는다. */
@@ -698,7 +701,7 @@ export function BodyEditor({
   // 연결된 데이터베이스의 원본 고르개(27번 트랙 L-2) — 캐럿이 있던 블록(`at`)과 프레임 좌표
   const [linkUi, setLinkUi] = useState<{ at: string | null; top: number; left: number } | null>(null)
   // 블록을 다른 페이지로 옮기기(MV-1) — 고른 블록. `key` 는 다시 열 때 창을 새로 세운다
-  const [moveUi, setMoveUi] = useState<{ key: number; blockIds: readonly string[] } | null>(null)
+  const [moveUi, setMoveUi] = useState<{ key: number; blockIds: readonly string[]; turnIntoPage?: true } | null>(null)
   const codeUiRef = useRef<CodeUi | null>(null)
   /** 열린 오버레이가 스스로 닫는 길 — 캡션은 쓰던 글자를 저장하고 닫는다. 트리거를 다시 누르면 부른다. */
   const codeUiCloseRef = useRef<((restoreFocus: boolean) => void) | null>(null)
@@ -1454,6 +1457,26 @@ export function BodyEditor({
    *
    * 인라인 데이터베이스(26번 트랙 I-2)도 같은 흐름이다 — 참조 노드(`database_ref`)를 서버가 그 자리에 넣는다(`createInlineDatabase`).
    */
+  /** 서버가 넣은 참조 노드가 동기화로 도착하면 그 블록을 고르고 거기로 간다 — 상한 안에 안 오면 그만둔다(하위 페이지 만들기 · 페이지로 바꾸기). */
+  const selectArrivedRef = useCallback(async (id: string): Promise<void> => {
+    const deadline = Date.now() + REF_ARRIVAL_TIMEOUT_MS
+    for (;;) {
+      const current = viewRef.current
+      if (!current) return
+      const placed = findContainerById(current.state.doc, id)
+      if (placed) {
+        current.dispatch(current.state.tr.setSelection(NodeSelection.create(current.state.doc, placed.contentPos)).scrollIntoView())
+        current.focus()
+        // 위에서 굴러 들어오면 위쪽 막대 밑에 걸린다 — 그때는 가운데로
+        const element = current.nodeDOM(placed.contentPos)
+        if (element instanceof HTMLElement && element.getBoundingClientRect().top < TOPBAR_CLEARANCE) element.scrollIntoView({ block: 'center' })
+        return
+      }
+      if (Date.now() > deadline) return
+      await sleep(50)
+    }
+  }, [])
+
   const createRef = useCallback(async (
     kind: 'page' | 'database',
     // 연결된 데이터베이스(L-2) — 고르개를 열 때 잡은 자리(`at`)와 붙일 원본. 없으면 지금 캐럿 · 새 데이터베이스
@@ -1528,21 +1551,8 @@ export function BodyEditor({
     // 사이드바 · 하위 페이지 목록은 서버 렌더다.
     router.refresh()
 
-    // 참조 노드는 서버가 넣고 동기화로 온다 — 도착하면 그 블록을 고른다.
-    const deadline = Date.now() + REF_ARRIVAL_TIMEOUT_MS
-    for (;;) {
-      const current = viewRef.current
-      if (!current) return
-      const placed = findContainerById(current.state.doc, id)
-      if (placed) {
-        current.dispatch(current.state.tr.setSelection(NodeSelection.create(current.state.doc, placed.contentPos)).scrollIntoView())
-        current.focus()
-        return
-      }
-      if (Date.now() > deadline) return
-      await sleep(50)
-    }
-  }, [workspaceId, pageId, router])
+    await selectArrivedRef(id)
+  }, [workspaceId, pageId, router, selectArrivedRef])
 
   /**
    * 본문 안의 데이터베이스를 펼친 표 ↔ 링크 한 줄로 바꾼다(TI-1 · F-04-14) — 서버 설정(`database.is_inline`)이다. 문서(Y.Doc)는 건드리지 않는다 — 같은 `database_ref` 이고
@@ -2691,12 +2701,40 @@ export function BodyEditor({
           onNotice={(message) => setStatus({ kind: 'notice', message })}
           onCodeMenu={openCodeUi}
           onTableToDatabase={(blockId) => void convertTableToDatabase(blockId)}
-          moveBlocks={{ suggesting, online: link.online, open: (blockIds) => setMoveUi({ key: Date.now(), blockIds }) }}
+          moveBlocks={{
+            suggesting,
+            online: link.online,
+            open: (blockIds) => setMoveUi({ key: Date.now(), blockIds }),
+            turnIntoPage: (blockIds) => setMoveUi({ key: Date.now(), blockIds, turnIntoPage: true }),
+          }}
           inlineHost={inlineHost}
           databaseShape={databaseShape}
         />
 
-        {moveUi !== null && (
+        {moveUi?.turnIntoPage && (
+          <TurnIntoPageFlowLazy
+            key={moveUi.key}
+            workspaceId={workspaceId}
+            pageId={pageId}
+            blockIds={moveUi.blockIds}
+            confirm={confirmEdits}
+            onDone={(pages) => {
+              // 참조가 동기화로 먼저 와 있을 수 있다 — 제목을 맵에 넣고 다시 그린다(하위 페이지 만들기와 같다). 사이드바는 서버 렌더다
+              for (const p of pages) pageRefTitlesRef.current.set(p.pageId, p.title)
+              redrawNodeViews()
+              router.refresh()
+              // 바뀐 블록이 사라지며 선택이 본문 끝으로 밀린다 — 첫 새 페이지의 줄을 고르고 거기로 간다
+              if (pages[0] !== undefined) void selectArrivedRef(pages[0].pageId)
+            }}
+            focusEditor={() => viewRef.current?.focus()}
+            onClose={(restoreFocus) => {
+              setMoveUi(null)
+              if (restoreFocus) viewRef.current?.focus()
+            }}
+          />
+        )}
+
+        {moveUi !== null && !moveUi.turnIntoPage && (
           <MoveBlocksFlowLazy
             key={moveUi.key}
             workspaceId={workspaceId}

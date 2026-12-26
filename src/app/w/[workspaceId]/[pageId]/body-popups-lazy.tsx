@@ -19,6 +19,8 @@ export const ImageAltDialogLazy = dynamic(() => import('./image-alt-dialog').the
 // 이미지 크게 보기(IZ-1) — 처음 열 때 받는다
 // 블록을 다른 페이지로 옮기기(MV-1) — 블록 메뉴에서 고른 뒤에야 받는다
 export const MoveBlocksFlowLazy = dynamic(() => import('./move-blocks-flow').then((m) => m.MoveBlocksFlow))
+// 블록을 페이지로 바꾸기(MV-2) — 블록 메뉴 "변환 → 페이지"를 고른 뒤에야 받는다
+export const TurnIntoPageFlowLazy = dynamic(() => import('./turn-into-page-flow').then((m) => m.TurnIntoPageFlow))
 export const EditorImageViewerLazy = dynamic(() => import('./editor-image-viewer').then((m) => m.EditorImageViewer))
 // 제안의 카드 · 목록(SG-3) — 마크에 올리거나 "제안 n개" 를 누른 뒤에야 선다
 export const SuggestionCardLazy = dynamic(() => import('./suggestion-card').then((m) => m.SuggestionCard))

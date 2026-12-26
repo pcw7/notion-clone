@@ -40,7 +40,7 @@ import { EMBED_TYPE } from '../block/embed-block.ts'
 import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
 import { PDF_TYPE } from '../block/pdf-block.ts'
 import { COLUMN_HEADER_KEY, ROW_HEADER_KEY } from '../block/table.ts'
-import { isHeadingType, normalizeFormat, type BlockFormat, type BodyBlockType } from '../block/types.ts'
+import { isHeadingType, MAX_TURN_INTO_PAGE_BLOCKS, normalizeFormat, type BlockFormat, type BodyBlockType } from '../block/types.ts'
 import { isToggleHeadingTarget, resolveTurnInto, TOGGLE_HEADING_TARGETS, turnIntoTargetOf, type ToggleHeadingTarget } from './toggle-heading.ts'
 import { COLORS, type Color } from '../contracts/rich-text.ts'
 import { isUuid } from '../ids.ts'
@@ -98,6 +98,8 @@ export type BlockMenuAction =
   | { readonly kind: 'duplicate' }
   // 다른 페이지로 옮기기(MV-1 · F-01-08 "Move to") — 서버 명령이다. 부르는 쪽이 받을 페이지를 고르게 하고, 밀린 편집이 쌓인 뒤 요청한다.
   | { readonly kind: 'move_to_page'; readonly blockIds: readonly string[] }
+  // 블록을 그 자리의 하위 페이지로(MV-2 · F-01-06 "Turn into Page") — 옮기기와 같이 서버 명령이다.
+  | { readonly kind: 'turn_into_page'; readonly blockIds: readonly string[] }
   | { readonly kind: 'copy_link' }
   | { readonly kind: 'delete' }
   // 번호 목록의 모양 · 시작 번호(LN-1 · `list-menu.ts`) — 목록의 머리에 적는다. 시작 번호는 메뉴가 입력을 받아 적는다(`value` 는 지금 값).
@@ -166,6 +168,8 @@ export type MenuItem = {
   readonly shortcut?: string
   /** 항목 아래에 한 줄로 보이는 설명(TD-1 — 되돌리기로 돌아가지 않는 서버 명령을 미리 알린다). */
   readonly description?: string
+  /** 하위 메뉴에서 이 항목 앞에 구분선을 긋는다(MV-2). */
+  readonly separatorBefore?: boolean
   /** 하위 메뉴가 있으면 이 항목은 동작이 아니라 열기다. */
   readonly children?: readonly MenuItem[]
   readonly action?: BlockMenuAction
@@ -189,6 +193,41 @@ function moveItem(blockIds: readonly string[], hasPageRef: boolean, move: MoveBl
     enabled: blockIds.length > 0 && reason === null,
     ...(reason === null ? {} : { description: reason }),
     action: { kind: 'move_to_page', blockIds },
+  }
+}
+
+/** 글이 제목이 될 수 있는 타입 — "변환" 목록의 타입(토글 제목은 제목 타입이다). 서버 명령의 판정과 같다(`block/turn-into-page.ts`). */
+const PAGE_SOURCE_TYPES: ReadonlySet<string> = new Set(TURN_INTO_TYPES)
+
+/** "변환"의 끝 "페이지"(MV-2). 꺼지면 까닭을 설명으로 — 켜지면 되돌리기로 돌아가지 않는다고 알린다. 열린 제안 · 긴 글은 서버가 거절한다. */
+function turnIntoPageItem(state: EditorState, blocks: ReturnType<typeof selectedBlocks>, hasPageRef: boolean, move: MoveBlocksMenu): MenuItem {
+  const synced = blocks.some((b) => {
+    const $pos = state.doc.resolve(b.pos)
+    for (let depth = 1; depth <= $pos.depth; depth += 1) {
+      if ($pos.node(depth).firstChild?.type.name === SYNCED_BLOCK_TYPE) return true
+    }
+    return false
+  })
+  const reason = hasPageRef
+    ? '하위 페이지 · 데이터베이스가 든 블록은 바꿀 수 없습니다'
+    : blocks.some((b) => !PAGE_SOURCE_TYPES.has(b.type))
+      ? '글이 없는 블록은 페이지로 바꿀 수 없습니다'
+      : synced
+        ? '동기화 블록 안에서는 바꿀 수 없습니다'
+        : blocks.length > MAX_TURN_INTO_PAGE_BLOCKS
+          ? `한 번에 ${MAX_TURN_INTO_PAGE_BLOCKS}개까지 바꿀 수 있습니다`
+          : move.suggesting
+            ? '제안 모드에서는 바꿀 수 없습니다'
+            : !move.online
+              ? '오프라인에서는 바꿀 수 없습니다'
+              : null
+  return {
+    id: 'turn_into:page',
+    label: '페이지',
+    separatorBefore: true,
+    enabled: blocks.length > 0 && reason === null,
+    description: reason ?? '실행 취소로 돌아가지 않습니다',
+    action: { kind: 'turn_into_page', blockIds: blocks.map((b) => b.id) },
   }
 }
 
@@ -239,6 +278,8 @@ export function blockMenuItems(
   }))
   // 동기화 블록(SB-1 · 정본 ⑪ⓐ) — 타입 변환이 아니라 감싸기다. 목록 끝에 둔다(`Mod-Alt-숫자` 의 자리를 밀지 않는다).
   turnInto.push({ id: `turn_into:${SYNCED_BLOCK_TYPE}`, label: '동기화 블록', enabled: canWrapInSyncedBlock(state), action: { kind: 'synced_wrap' } })
+  // 페이지(MV-2) — 옮기기처럼 서버 명령이라 그 재료가 있는 화면에서만 선다
+  if (move !== null) turnInto.push(turnIntoPageItem(state, blocks, hasPageRef, move))
 
   const paintable = blocks.filter((b) => colorable(b.type))
   const currentColor = (b: (typeof blocks)[number]): Color =>

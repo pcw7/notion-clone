@@ -22,7 +22,7 @@
  *     누른 곳이 포커스를 가져가야 한다
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
@@ -56,7 +56,7 @@ import { pdfSwapOf, swapBookmarkEmbedCommand, swapFilePdfCommand } from '@/lib/e
 import { fileMetaOfResponse } from '@/lib/editor/file-meta'
 import { isPdfMime } from '@/lib/file/limits'
 import { rememberColor } from '@/lib/editor/last-color'
-import { placeSubmenu } from '@/lib/editor/submenu-place'
+import { placeMenu, placeSubmenu } from '@/lib/editor/submenu-place'
 import { syncedOriginalsIn, wrapInSyncedBlockCommand } from '@/lib/editor/synced-block'
 
 export type BlockMenuProps = {
@@ -79,6 +79,8 @@ export type BlockMenuProps = {
     readonly suggesting: boolean
     readonly online: boolean
     readonly open: (blockIds: readonly string[]) => void
+    /** 블록을 그 자리의 하위 페이지로(MV-2) — 같은 재료(연결 · 제안 모드)라 함께 받는다. */
+    readonly turnIntoPage: (blockIds: readonly string[]) => void
   }
   /** 본문 안의 표의 자리(IB-1b) — 고른 블록이 데이터베이스이면 "전체 폭"(FW-1)을 여기서 읽고 바꾼다. 없으면(읽기 전용 미리보기) 항목이 서지 않는다. */
   inlineHost?: Pick<InlineDatabaseHost, 'wideOf'>
@@ -101,6 +103,9 @@ function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): D
   const wide = host.wideOf(blockId)
   return wide === null || wide.set === null ? null : { blockId, on: wide.on }
 }
+
+/** 메뉴 맨 아래 "마지막 편집" 한 줄의 높이(`.blk-menu-foot`) — 메뉴를 연 뒤에 온다. */
+const EDIT_INFO_HEIGHT_PX = 29
 
 /** 하위 메뉴 한 장 — 블록 메뉴의 스크롤 상자에 잘리지 않게 화면 기준으로 선다(BM-1 · 자리는 `submenu-place.ts`). 구르거나 창이 바뀌면 다시 센다. */
 function Submenu({ label, children }: { label: string; children: ReactNode }) {
@@ -201,6 +206,22 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
     return () => controller.abort()
   }, [view, workspaceId, pageId])
 
+  // 좁은 화면 · 화면 아래쪽 블록에서도 화면 안에 선다(MV-2) — 포커스가 화면을 굴리기 전에 한 번만. 연 뒤에는 움직이지 않는다
+  useLayoutEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    el.style.left = `${left}px`
+    el.style.top = `${top}px`
+    const sel = view.state.selection
+    const move = placeMenu(
+      el.getBoundingClientRect(),
+      { width: document.documentElement.clientWidth, height: window.innerHeight },
+      isBlockSelection(sel) && sel.blockIds.length === 1 ? EDIT_INFO_HEIGHT_PX : 0,
+    )
+    el.style.left = `${left + move.x}px`
+    el.style.top = `${top + move.y}px`
+  }, [view, top, left])
+
   // roving tabindex — 커서가 가리키는 항목에 포커스.
   useEffect(() => {
     if (startEdit !== null) return
@@ -234,6 +255,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
         break
       case 'move_to_page':
         moveBlocks?.open(action.blockIds)
+        break
+      case 'turn_into_page':
+        moveBlocks?.turnIntoPage(action.blockIds)
         break
       case 'delete': {
         // 사본이 있는 원본을 지우면 묻는다(⑬ · SB-4) — 고른 블록(서브트리)에 원본이 있을 때만 사본 수를 묻는다
@@ -422,8 +446,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
             {open && item.children && (
               <Submenu label={item.label}>
                 {item.children.map((child, j) => (
+                  <Fragment key={child.id}>
+                  {child.separatorBefore && <div role="separator" className="my-1 border-t border-neutral-200 dark:border-neutral-700" />}
                   <button
-                    key={child.id}
                     ref={register(child.id)}
                     type="button"
                     // 동작 항목(언어 바꾸기… · 캡션… · 코드 복사 — 8a-2)은 고르는 항목이 아니다 — 라디오로 읽히지 않게.
@@ -446,6 +471,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
                     </span>
                     {child.checked && <span aria-hidden>✓</span>}
                   </button>
+                  </Fragment>
                 ))}
               </Submenu>
             )}
