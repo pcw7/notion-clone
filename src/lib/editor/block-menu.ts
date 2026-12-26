@@ -96,6 +96,8 @@ export type BlockMenuAction =
   | { readonly kind: 'turn_into'; readonly type: BodyBlockType | ToggleHeadingTarget }
   | { readonly kind: 'color'; readonly color: Color }
   | { readonly kind: 'duplicate' }
+  // 다른 페이지로 옮기기(MV-1 · F-01-08 "Move to") — 서버 명령이다. 부르는 쪽이 받을 페이지를 고르게 하고, 밀린 편집이 쌓인 뒤 요청한다.
+  | { readonly kind: 'move_to_page'; readonly blockIds: readonly string[] }
   | { readonly kind: 'copy_link' }
   | { readonly kind: 'delete' }
   // 번호 목록의 모양 · 시작 번호(LN-1 · `list-menu.ts`) — 목록의 머리에 적는다. 시작 번호는 메뉴가 입력을 받아 적는다(`value` 는 지금 값).
@@ -169,6 +171,27 @@ export type MenuItem = {
   readonly action?: BlockMenuAction
 }
 
+/** "다른 페이지로 옮기기…"(MV-1)의 재료 — 편집기가 아는 것. */
+export type MoveBlocksMenu = { readonly suggesting: boolean; readonly online: boolean }
+
+/** 꺼지면 까닭을 설명으로 적는다. 하위 페이지 · 데이터베이스 · 제안 모드 · 오프라인 — 열린 제안이 든 블록은 서버가 거절한다. */
+function moveItem(blockIds: readonly string[], hasPageRef: boolean, move: MoveBlocksMenu): MenuItem {
+  const reason = hasPageRef
+    ? '하위 페이지 · 데이터베이스는 그 페이지 메뉴에서 옮깁니다'
+    : move.suggesting
+      ? '제안 모드에서는 옮길 수 없습니다'
+      : !move.online
+        ? '오프라인에서는 옮길 수 없습니다'
+        : null
+  return {
+    id: 'move_to_page',
+    label: '다른 페이지로 옮기기…',
+    enabled: blockIds.length > 0 && reason === null,
+    ...(reason === null ? {} : { description: reason }),
+    action: { kind: 'move_to_page', blockIds },
+  }
+}
+
 /** 블록 선택의 최상위 블록들 — 내용 노드와 함께. */
 function selectedBlocks(state: EditorState) {
   const sel = state.selection
@@ -197,6 +220,8 @@ export function blockMenuItems(
   isPdfFile: (fileId: string) => boolean = () => false,
   /** "목록 모양"(LN-1 · `list-menu.ts` 의 `listMenuItem`) — 번호 목록을 골랐을 때만 있다. 메뉴와 함께 지연 로드되게 받아서 세운다. */
   list: MenuItem | null = null,
+  /** "다른 페이지로 옮기기…"(MV-1)를 세울 때 받는 것 — 없으면(읽기 전용 미리보기 따위) 항목이 서지 않는다. */
+  move: MoveBlocksMenu | null = null,
 ): MenuItem[] {
   const blocks = selectedBlocks(state)
   const sel = state.selection
@@ -332,6 +357,7 @@ export function blockMenuItems(
       enabled: blocks.length > 0 && !hasPageRef,
       action: { kind: 'duplicate' },
     },
+    ...(move === null ? [] : [moveItem(blocks.map((b) => b.id), hasPageRef, move)]),
     {
       id: 'copy_link',
       label: '블록 링크 복사',

@@ -450,7 +450,7 @@ export async function openBodyDoc(
       if (changes.length === 0 && options.repairWithoutChanges !== true) return { appended: false, seq: state.seq }
 
       // 합친 결과가 구조를 어기면 같은 줄 안에서 고친다 — 수선을 쓰는 곳은 여기 하나다(머리말 · `repair.ts`).
-      const repaired = repairBodyYDoc(ydoc, pageId, { pageRefDepth: options.pageRefDepth, pageRefs: options.pageRefs })
+      const repaired = repairBodyYDoc(ydoc, pageId, { pageRefDepth: options.pageRefDepth, pageRefs: options.pageRefs, takenIds: options.takenIds })
       // 올리거나 뺀 참조를 쓰지 못하면 행(투영은 고친 문서를 읽었다)과 Y.Doc 이 다르다. 호출자가 먼저 거른다
       // (`block/body-write.ts` — 모르는 노드가 있으면 거부) — 여기 닿으면 그 거르기가 빠진 것이다. 검사로 강제하지 못한
       // 방어다: 앞의 거르기가 있는 한 닿는 입력이 없어, 이 줄을 빼는 반사실(올리기 #82 · 빼기 #83)에서 검사가 전부 통과했다

@@ -182,7 +182,11 @@ export async function openPageBody(
       // 행을 만들거나 옮기지 않는다.
       // 인라인 데이터베이스 참조(I-1)도 같은 집합이다 — 이 본문 범위의 살아 있는 데이터베이스만.
       const pageRefs = new Set(scope.filter((r) => isRefType(r.type) && r.lifecycle === 'live').map((r) => r.id))
-      const first = session.read({ pageRefs })
+      // 다른 곳의 행이 이미 가진 id(MV-1 — 옮긴 블록을 옛 페이지의 참여자가 되살렸다)에는 새 id — 넣으면 PK 를 어긴다
+      // 보통은 빈 답이라 읽은 것을 그대로 쓴다(저장마다 본문을 두 번 읽지 않는다)
+      const plain = session.read({ pageRefs })
+      const takenIds = await idsTakenElsewhere(tx, plain.doc, scope, (taken) => session.read({ pageRefs, takenIds: taken }).doc)
+      const first = takenIds.size === 0 ? plain : session.read({ pageRefs, takenIds })
       const dropping = first.fixes.includes('page_ref_dropped')
       const limits =
         options.deepPageRefs === 'lift' ? await pageRefDepthLimits(tx, ctx, page, scope, first.doc) : new Map<string, number>()
@@ -200,7 +204,7 @@ export async function openPageBody(
       }
       const pageRefDepth = limits.size > 0 ? limits : undefined
       // 읽은 문서는 수락 전 원문이다(SG-2 — `collab/ydoc.ts`). 행 · 검색 색인이 원문을 담는다.
-      const read = pageRefDepth === undefined ? first : session.read({ pageRefs, pageRefDepth })
+      const read = pageRefDepth === undefined ? first : session.read({ pageRefs, pageRefDepth, takenIds })
       const result = await projectBodyRows(tx, ctx, page, read.doc, scope, {
         missingPageRefs: options.missingPageRefs,
         quietMentions: options.quietMentions,
@@ -216,7 +220,8 @@ export async function openPageBody(
         compactEvery: options.compactEvery,
         pageRefDepth,
         pageRefs,
-        repairWithoutChanges: dropping || limits.size > 0,
+        takenIds,
+        repairWithoutChanges: dropping || limits.size > 0 || takenIds.size > 0,
       })
       await markProjected(tx, pageId, commit.seq)
       return { ...result, commit }
@@ -266,6 +271,37 @@ export async function projectPendingBody(ctx: SessionContext, pageId: string): P
     if (!result.ok) throw new Error(`밀린 투영이 거부됐다(${result.reason}): ${pageId}`)
     return 'projected' as const
   })
+}
+
+/**
+ * 문서의 블록 id 가운데 **이 본문 범위 밖의 행**이 가진 것. 보통의 편집은 새로 넣는 id 만 묻는다(PK 조회 · 늘 빈 답). 새 id 도 남의 것이면
+ * 다시 고른다(`reread`).
+ */
+async function idsTakenElsewhere(
+  tx: Tx,
+  doc: EditorDoc,
+  scope: readonly BodyScopeRow[],
+  reread: (taken: ReadonlySet<string>) => EditorDoc,
+): Promise<ReadonlySet<string>> {
+  const mine = new Set(scope.map((r) => r.id))
+  const taken = new Set<string>()
+  let next = doc
+  for (;;) {
+    const fresh: string[] = []
+    const walk = (blocks: readonly EditorBlock[]): void => {
+      for (const b of blocks) {
+        const id = b.id.toLowerCase()
+        if (!mine.has(id) && !taken.has(id)) fresh.push(id)
+        walk(b.children ?? [])
+      }
+    }
+    walk(next.blocks)
+    if (fresh.length === 0) return taken
+    const rows = await tx.query<{ id: string }>(`SELECT id FROM block WHERE id = ANY($1::uuid[])`, [fresh])
+    if (rows.length === 0) return taken
+    for (const r of rows) taken.add(r.id)
+    next = reread(taken)
+  }
 }
 
 /**

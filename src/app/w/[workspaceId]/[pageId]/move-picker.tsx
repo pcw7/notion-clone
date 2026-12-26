@@ -41,9 +41,15 @@ export function MovePicker({
   filter,
   onFilter,
   onDone,
+  blocks,
 }: {
   workspaceId: string
   pageId: string
+  /**
+   * 블록 옮기기(MV-1)로 쓰는가 — 페이지만 고른다(최상위 · 개인 · teamspace 자리가 없다). 목록은 **본문을 고칠 수 있는 페이지**이고(판정이 달라 주소가
+   * 다르다), 고르면 `pick` 이 하고 실패하면 그 까닭을 돌려준다.
+   */
+  blocks?: { readonly pick: (target: { readonly id: string; readonly title: string }) => Promise<string | null> }
   kind: MoveKind
   /** 페이지 메뉴("···") 안인가 — 패널이 카드 자리에 선다. */
   inMenu: boolean
@@ -75,6 +81,7 @@ export function MovePicker({
   const [found, setFound] = useState<{ targets: MoveTargetOption[]; more: boolean } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
+  const blockMode = blocks !== undefined
   const ticket = useRef(0)
   const asked = useRef(false)
   useEffect(() => {
@@ -85,12 +92,12 @@ export function MovePicker({
       const mine = ++ticket.current
       void (async () => {
         try {
-          const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/move/targets?q=${encodeURIComponent(term)}`)
+          const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/${blockMode ? 'move-blocks' : 'move/targets'}?q=${encodeURIComponent(term)}`)
           const data = (await res.json().catch(() => ({}))) as { targets?: MoveTargetOption[]; more?: boolean; error?: string }
           if (mine !== ticket.current) return
           if (!res.ok || !Array.isArray(data.targets)) {
             // 못 보거나 옮길 권한이 없으면(404 · 403) 옮기기와 같은 말 · 그 밖(서버 오류 · 한도)은 목록을 못 받았다는 말
-            setLoadError(res.status === 404 || res.status === 403 ? moveFailureMessage(data.error, kind) : '목록을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.')
+            setLoadError(!blockMode && (res.status === 404 || res.status === 403) ? moveFailureMessage(data.error, kind) : '목록을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.')
             return
           }
           setLoadError(null)
@@ -102,7 +109,7 @@ export function MovePicker({
       })()
     }, wait)
     return () => clearTimeout(timer)
-  }, [workspaceId, pageId, kind, term, retry])
+  }, [workspaceId, pageId, kind, term, retry, blockMode])
   useEffect(() => () => void (ticket.current += 1), [])
 
   const rows = useMemo(
@@ -132,7 +139,18 @@ export function MovePicker({
     return data
   }
 
+  // 도는 동안 누른 단추가 꺼지거나 새로 온 목록에서 그 줄이 빠지면 브라우저가 포커스를 버린다 — 그 단추로, 없으면 검색 칸으로 돌려준다(MV-1).
+  // 안 그러면 Escape 도 화살표도 창에 닿지 않는다
+  const pressed = useRef<HTMLElement | null>(null)
+  const searchBox = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (busy || document.activeElement !== document.body) return
+    if (pressed.current === null && !blockMode) return
+    ;(pressed.current?.isConnected ? pressed.current : searchBox.current)?.focus()
+  }, [busy, found, blockMode])
+
   async function act(run: () => Promise<void>): Promise<void> {
+    pressed.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setBusy(true)
     setError(null)
     try {
@@ -201,16 +219,17 @@ export function MovePicker({
       ) : (
         <>
           <input
+            ref={searchBox}
             autoFocus
             value={filter}
             onChange={(e) => onFilter(e.target.value)}
-            placeholder="페이지 · teamspace 검색"
-            aria-label="이동할 위치 검색"
+            placeholder={blockMode ? '옮길 페이지 검색' : '페이지 · teamspace 검색'}
+            aria-label={blockMode ? '옮길 페이지 검색' : '이동할 위치 검색'}
             className="mb-1 w-full rounded border border-neutral-300 px-2 py-1 text-sm outline-none focus:border-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:focus:border-neutral-300"
           />
 
           <ul className="max-h-64 overflow-auto">
-            {!atWorkspaceRoot && (
+            {!blockMode && !atWorkspaceRoot && (
               <li>
                 <button
                   type="button"
@@ -225,7 +244,7 @@ export function MovePicker({
               </li>
             )}
 
-            {(q === '' || '개인 페이지'.includes(q)) && (
+            {!blockMode && (q === '' || '개인 페이지'.includes(q)) && (
               <li>
                 <button
                   type="button"
@@ -279,7 +298,14 @@ export function MovePicker({
                   disabled={busy || t.id === currentParentId}
                   data-testid="move-to-page"
                   data-page-id={t.id}
-                  onClick={() => void choose({ targetParentId: t.id })}
+                  onClick={() =>
+                    void (blocks === undefined
+                      ? choose({ targetParentId: t.id })
+                      : act(async () => {
+                          const problem = await blocks.pick({ id: t.id, title: t.title })
+                          if (problem !== null) setError(problem)
+                        }))
+                  }
                   className={OPTION}
                 >
                   <PageIconView icon={t.icon} fallback className="mr-1.5 align-[-0.125em]" />
