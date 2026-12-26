@@ -403,28 +403,50 @@ const CHECKBOX_OPERATORS: Readonly<Record<string, OperatorSpec>> = Object.freeze
     does_not_equal: { arity: 1, negate: true, predicate: (c, p, k) => `${c} = ${p}${k}` },
 })
 
-/** 상대 날짜의 술어 — `range` 는 컴파일이 넣는 `$from::timestamptz AND $to::timestamptz`. */
-const RELATIVE: OperatorSpec = Object.freeze({ arity: 0, relative: true, predicate: (c: string, range: string) => `date_trunc('day', ${c}) BETWEEN ${range}` })
-
-const DATE_OPERATORS: Readonly<Record<string, OperatorSpec>> = Object.freeze({
-    // 날짜 비교는 **하루 단위**다. `equals '2026-03-01'` 이 09:30 에 시작하는 일정을
-    // 놓치면 안 된다 — 사용자가 고른 것은 날짜이고 시각이 아니다.
-    equals: { arity: 1, predicate: (c, p, k) => `date_trunc('day', ${c}) = date_trunc('day', ${p}${k})` },
-    before: { arity: 1, predicate: (c, p, k) => `date_trunc('day', ${c}) < date_trunc('day', ${p}${k})` },
-    after: { arity: 1, predicate: (c, p, k) => `date_trunc('day', ${c}) > date_trunc('day', ${p}${k})` },
-    on_or_before: { arity: 1, predicate: (c, p, k) => `date_trunc('day', ${c}) <= date_trunc('day', ${p}${k})` },
-    on_or_after: { arity: 1, predicate: (c, p, k) => `date_trunc('day', ${c}) >= date_trunc('day', ${p}${k})` },
+/**
+ * 날짜의 연산자 — 비교는 **하루 단위**다. `equals '2026-03-01'` 이 09:30 에 시작하는 일정을 놓치면 안 된다(사용자가 고른 것은 날짜이고 시각이
+ * 아니다). "그 하루"를 어디서 읽는지만 둘로 갈린다:
+ *
+ * @param day   사이드카 컬럼 → 견줄 하루
+ * @param bound 바인딩한 값 → 견줄 하루
+ */
+function dateOperators(day: (col: string) => string, bound: (param: string) => string): Readonly<Record<string, OperatorSpec>> {
+  const compare = (sign: string): OperatorSpec => ({ arity: 1, predicate: (c, p) => `${day(c)} ${sign} ${bound(p)}` })
+  /** 상대 날짜의 술어 — `range` 는 컴파일이 넣는 두 끝(`relativeBounds`). */
+  const relative: OperatorSpec = { arity: 0, relative: true, predicate: (c, range) => `${day(c)} BETWEEN ${range}` }
+  return Object.freeze({
+    equals: compare('='),
+    before: compare('<'),
+    after: compare('>'),
+    on_or_before: compare('<='),
+    on_or_after: compare('>='),
     is_empty: { arity: 0, negate: true, predicate: (c) => `${c} IS NOT NULL` },
     is_not_empty: { arity: 0, predicate: (c) => `${c} IS NOT NULL` },
     // 상대 날짜(R-1 · 정본 [보강 R-1]) — 보는 사람의 오늘에서 편 범위(`relative-date.ts`) · 양 끝 포함 · 위와 같은 하루 단위
-    past_week: RELATIVE,
-    past_month: RELATIVE,
-    past_year: RELATIVE,
-    this_week: RELATIVE,
-    next_week: RELATIVE,
-    next_month: RELATIVE,
-    next_year: RELATIVE,
-})
+    past_week: relative,
+    past_month: relative,
+    past_year: relative,
+    this_week: relative,
+    next_week: relative,
+    next_month: relative,
+    next_year: relative,
+  })
+}
+
+/**
+ * 칸 · 수식 캐시의 하루는 **값에 적힌 달력 날짜**다(DE-1 · 정본 [보강 DE-1] — `group-bucket.ts` 와 같은 규칙). 사이드카(`date_start`)는 순간이라
+ * UTC 세션에서 `2026-10-15T01:00+09:00` 이 14일이 된다. 칸의 값은 `date` · 수식의 값은 `value` 아래에 있다. 사이드카가 없으면(읽지 못한 값)
+ * 적힌 글을 캐스트하지 않는다. 견주는 값에 시각 · 오프셋이 있어도 `::date` 는 적힌 날짜를 읽는다.
+ */
+const calendarDay = (p: string) => `${p}::date`
+const CELL_DATE_OPERATORS = dateOperators(
+  (c) => `CASE WHEN ${c} IS NOT NULL THEN left(coalesce(v.value -> 'date', v.value -> 'value') ->> 'start', 10)::date END`,
+  calendarDay,
+)
+
+/** 만든 · 고친 시각(PT-3)은 적힌 날짜가 없는 순간이다 — 세션의 하루 그대로. */
+const instantDay = (p: string) => `date_trunc('day', ${p}::timestamptz)`
+const INSTANT_DATE_OPERATORS = dateOperators((c) => `date_trunc('day', ${c})`, instantDay)
 
 /**
  * ★ select 은 텍스트 축을 쓰지만 연산자는 **4개뿐**이다(F-03-17 전수표).
@@ -573,7 +595,7 @@ const BY_TYPE: Readonly<Record<FilterableType, Readonly<Record<string, OperatorS
     select: SELECT_OPERATORS,
     status: STATUS_OPERATORS,
     checkbox: CHECKBOX_OPERATORS,
-    date: DATE_OPERATORS,
+    date: CELL_DATE_OPERATORS,
     unique_id: UNIQUE_ID_OPERATORS,
     people: PEOPLE_OPERATORS,
     multi_select: MULTI_SELECT_OPERATORS,
@@ -583,8 +605,8 @@ const BY_TYPE: Readonly<Record<FilterableType, Readonly<Record<string, OperatorS
     email: TEXT_OPERATORS,
     phone_number: TEXT_OPERATORS,
     // 만든 · 고친 시각과 사람(PT-3) — 시각은 날짜의 연산자(상대 날짜 포함) · 사람은 사람의 연산자
-    created_time: DATE_OPERATORS,
-    last_edited_time: DATE_OPERATORS,
+    created_time: INSTANT_DATE_OPERATORS,
+    last_edited_time: INSTANT_DATE_OPERATORS,
     created_by: AUTO_PERSON_OPERATORS,
     last_edited_by: AUTO_PERSON_OPERATORS,
     relation: RELATION_OPERATORS,
@@ -871,7 +893,7 @@ export function compileFilter(
     const time = isAutoMetaTimeType(rawType)
     const raw = !time && isMeNode(node.value) ? (context.me ?? NOBODY) : node.value
     const valueParam = spec.relative
-      ? relativeBounds(node.operator as RelativeDateOperator, context.today, params, context.weekStart)
+      ? relativeBounds(rawType, node.operator as RelativeDateOperator, context.today, params, context.weekStart)
       : spec.arity === 1
         ? params.bind(bindValue(rawType, raw))
         : ''
@@ -885,7 +907,7 @@ export function compileFilter(
   const raw = rawType === 'people' && isMeNode(node.value) ? (context.me ?? NOBODY) : node.value
   const value = spec.arity === 1 ? bindValue(rawType, raw) : undefined
   const valueParam = spec.relative
-    ? relativeBounds(node.operator as RelativeDateOperator, context.today, params, context.weekStart)
+    ? relativeBounds(rawType, node.operator as RelativeDateOperator, context.today, params, context.weekStart)
     : spec.arity === 1
       ? params.bind(spec.like ? escapeLike(String(value)) : value)
       : ''
@@ -898,10 +920,12 @@ export function compileFilter(
   return spec.negate ? `NOT ${exists}` : exists
 }
 
-/** 상대 날짜의 범위를 묶는다 — 하루의 시작끼리 비교하므로 양 끝 날짜를 그대로(`::timestamptz` 는 그날 0시). */
-function relativeBounds(operator: RelativeDateOperator, today: string, params: ParamBag, weekStart?: 'monday' | 'sunday'): string {
+/** 상대 날짜의 범위를 묶는다 — 하루끼리 비교하므로 양 끝 날짜를 그대로. */
+function relativeBounds(type: FilterableType, operator: RelativeDateOperator, today: string, params: ParamBag, weekStart?: 'monday' | 'sunday'): string {
   const { from, to } = relativeRange(operator, today, weekStart)
-  return `date_trunc('day', ${params.bind(from)}::timestamptz) AND date_trunc('day', ${params.bind(to)}::timestamptz)`
+  // 하루의 모양은 위의 두 연산자 묶음과 같다 — 칸은 달력 날짜 · 만든 · 고친 시각은 순간의 하루
+  const bound = isAutoMetaTimeType(type) ? instantDay : calendarDay
+  return `${bound(params.bind(from))} AND ${bound(params.bind(to))}`
 }
 
 export type CompiledSort = {

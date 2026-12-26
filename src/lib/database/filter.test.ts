@@ -90,7 +90,7 @@ describe('연산자 목록', () => {
   test('상대 날짜는 보는 사람의 오늘에서 편 범위로 묶는다 — 값을 받지 않는다(R-1)', () => {
     const params = new ParamBag(1)
     const sql = compileFilter({ property_id: 'pDate', operator: 'past_week' }, TYPES, params, { me: null, today: '2026-03-18' })
-    assert.match(sql ?? '', /date_trunc\('day', v\.date_start\) BETWEEN date_trunc\('day', \$\d+::timestamptz\) AND date_trunc\('day', \$\d+::timestamptz\)/)
+    assert.match(sql ?? '', /->> 'start', 10\)::date END BETWEEN \$\d+::date AND \$\d+::date/)
     assert.ok(params.values.includes('2026-03-11') && params.values.includes('2026-03-18'), JSON.stringify(params.values))
   })
 
@@ -207,9 +207,10 @@ describe('사이드카 축', () => {
     assert.ok(sql?.includes('AND lower(v.text_value) = lower('), sql ?? '')
   })
 
-  test('날짜 비교는 하루 단위다 — 사용자가 고른 것은 날짜이고 시각이 아니다', () => {
+  test('날짜 비교는 하루 단위다 — 값에 적힌 달력 날짜로 센다(DE-1)', () => {
     const { sql } = compile({ property_id: 'pDate', operator: 'equals', value: '2026-03-01' })
-    assert.ok(sql?.includes("date_trunc('day'"), sql ?? '')
+    assert.match(sql ?? '', /->> 'start', 10\)::date END = \$\d+::date/)
+    assert.ok(!sql?.includes('date_trunc'), sql ?? '')
   })
 })
 

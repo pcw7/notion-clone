@@ -60,8 +60,6 @@ export function reminderMentionCandidates(query: string, today: string): DateCan
 export function dateMentionCandidates(query: string, today: string): DateCandidate[] {
   const q = query.replace(/\s+/g, '').toLowerCase()
   if (q === '') return []
-  const year = Number(today.slice(0, 4))
-  const month = Number(today.slice(5, 7))
 
   const make = (start: string | null): DateCandidate[] => (start === null ? [] : [{ label: dateLabel(start, today), start }])
 
@@ -74,14 +72,24 @@ export function dateMentionCandidates(query: string, today: string): DateCandida
   }
   if (byWord.length > 0) return byWord.slice(0, MAX_DATE_CANDIDATES)
 
+  return make(numericDay(q, today))
+}
+
+/**
+ * 숫자로 적은 날(공백 없는 글) → `YYYY-MM-DD` · 읽지 못하면 null. 날짜 고르개의 글 읽기(DE-1 · `database/date-input.ts`)가 같이 쓴다.
+ */
+export function numericDay(q: string, today: string): string | null {
+  const year = Number(today.slice(0, 4))
+  const month = Number(today.slice(5, 7))
+
   const full = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(q)
-  if (full !== null) return make(ymdOf(Number(full[1]), Number(full[2]), Number(full[3])))
+  if (full !== null) return ymdOf(Number(full[1]), Number(full[2]), Number(full[3]))
 
   const monthDay = /^(\d{1,2})(?:[/.-]|월)(\d{1,2})일?$/.exec(q)
-  if (monthDay !== null) return make(ymdOf(year, Number(monthDay[1]), Number(monthDay[2])))
+  if (monthDay !== null) return ymdOf(year, Number(monthDay[1]), Number(monthDay[2]))
 
   const dayOnly = /^(\d{1,2})일$/.exec(q)
-  if (dayOnly !== null) return make(ymdOf(year, month, Number(dayOnly[1])))
+  if (dayOnly !== null) return ymdOf(year, month, Number(dayOnly[1]))
 
-  return []
+  return null
 }

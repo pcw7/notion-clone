@@ -166,7 +166,7 @@ export function draftOf(value: CellValue, format?: NumberFormat): string {
     case 'number':
       return value.number === null ? '' : formatNumber(value.number, format === 'percent' ? format : 'number')
     case 'date':
-      // `<input type="date">` 가 받는 모양. 시각은 이 입력칸이 고치지 않는다.
+      // `<input type="date">` 가 받는 모양(여러 행 막대 · 붙여넣기의 날 하나). 표의 날짜 칸은 고르개가 고친다(DE-1 · `date-picker.ts`).
       return value.date === null ? '' : value.date.start.slice(0, 10)
     case 'select':
     case 'status':
