@@ -323,6 +323,22 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
   })
 }
 
+/**
+ * 쓰기 — 커밋될 때까지 기다린다(FX-25 · 까닭은 `collab/pending-store.ts` 의 `writeCommitted`). 그 모듈은 페이지 화면의 첫 JS 라 여기서
+ * 불러 쓰지 않는다(`request` 와 같이 따로 둔다) — 이 저장소를 부르는 쪽은 모두 지연 로드한다.
+ */
+async function writeCommitted<T>(store: IDBObjectStore, run: (store: IDBObjectStore) => Promise<T>): Promise<T> {
+  const tx = store.transaction
+  const committed = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB 저장이 취소됐습니다'))
+  })
+  committed.catch(() => undefined)
+  const value = await run(store)
+  await committed
+  return value
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     let open: IDBOpenDBRequest
@@ -361,16 +377,16 @@ function indexedDbStore(db: IDBDatabase): OfflineStore {
    * 한 트랜잭션 안에서 읽고 고쳐 쓴다 — 두 탭이 함께 고쳐도 하나가 다른 하나를 덮지 않는다. `change` 가 `undefined` 를 주면 손대지 않는다
    * (종류가 다른 기록 — null 을 돌려준다).
    */
-  const modify = async (key: string, change: (current: OfflineRecord) => OfflineRecord | null | undefined): Promise<OfflineRecord | null> => {
-    const store = pages('readwrite')
-    const current = readStoredRecord(await request(store.get(key)))
-    if (current === null) return null
-    const next = change(current)
-    if (next === undefined) return null
-    if (next === null) await request(store.delete(key))
-    else await request(store.put(next))
-    return next
-  }
+  const modify = (key: string, change: (current: OfflineRecord) => OfflineRecord | null | undefined): Promise<OfflineRecord | null> =>
+    writeCommitted(pages('readwrite'), async (store) => {
+      const current = readStoredRecord(await request(store.get(key)))
+      if (current === null) return null
+      const next = change(current)
+      if (next === undefined) return null
+      if (next === null) await request(store.delete(key))
+      else await request(store.put(next))
+      return next
+    })
   const read = async (userId: string, id: string): Promise<OfflineRecord | null> =>
     readStoredRecord(await request(pages('readonly').get(offlinePageKey(userId, id))))
 
@@ -384,7 +400,7 @@ function indexedDbStore(db: IDBDatabase): OfflineStore {
       return record !== null && isDatabaseRecord(record) ? record : null
     },
     async put(record) {
-      await request(pages('readwrite').put(record))
+      await writeCommitted(pages('readwrite'), (store) => request(store.put(record)))
     },
     release(userId, pageId, reason) {
       return modify(offlinePageKey(userId, pageId), (current) => withoutReason(current, reason))
@@ -412,16 +428,19 @@ function indexedDbStore(db: IDBDatabase): OfflineStore {
       return next !== null && isDatabaseRecord(next) ? next : null
     },
     async remove(userId, pageId) {
-      await request(pages('readwrite').delete(offlinePageKey(userId, pageId)))
+      await writeCommitted(pages('readwrite'), (store) => request(store.delete(offlinePageKey(userId, pageId))))
     },
     async clear(userId) {
-      const store = pages('readwrite')
-      const count = await request(store.count(userRange(userId)))
-      await request(store.delete(userRange(userId)))
-      const marks = meta('readwrite')
-      const row: unknown = await request(marks.get(LAST_USER_KEY))
-      if (isRecord(row) && row.userId === userId) await request(marks.delete(LAST_USER_KEY))
-      await request(marks.delete(autoDownloadKey(userId)))
+      const count = await writeCommitted(pages('readwrite'), async (store) => {
+        const had = await request(store.count(userRange(userId)))
+        await request(store.delete(userRange(userId)))
+        return had
+      })
+      await writeCommitted(meta('readwrite'), async (marks) => {
+        const row: unknown = await request(marks.get(LAST_USER_KEY))
+        if (isRecord(row) && row.userId === userId) await request(marks.delete(LAST_USER_KEY))
+        await request(marks.delete(autoDownloadKey(userId)))
+      })
       return count
     },
     async list(userId) {
@@ -440,13 +459,15 @@ function indexedDbStore(db: IDBDatabase): OfflineStore {
       return isRecord(row) && typeof row.userId === 'string' ? row.userId : null
     },
     async markUser(userId) {
-      await request(meta('readwrite').put({ key: LAST_USER_KEY, userId }))
+      await writeCommitted(meta('readwrite'), (marks) => request(marks.put({ key: LAST_USER_KEY, userId })))
     },
     async autoDownload(userId) {
       return readAutoDownload(await request(meta('readonly').get(autoDownloadKey(userId))))
     },
     async setAutoDownload(userId, settings) {
-      await request(meta('readwrite').put({ key: autoDownloadKey(userId), userId, favorites: settings.favorites, recent: settings.recent }))
+      await writeCommitted(meta('readwrite'), (marks) =>
+        request(marks.put({ key: autoDownloadKey(userId), userId, favorites: settings.favorites, recent: settings.recent })),
+      )
     },
     close() {
       db.close()

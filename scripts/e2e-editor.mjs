@@ -53804,6 +53804,8 @@ async function main() {
         // 설정 → 오프라인 — 처음엔 비었다 · Plus 라 스위치를 켤 수 있다
         const ready = await openSettings()
         await swControls('[data-testid="settings-nav-link"]')
+        // 목록을 다시 읽는 동안에는 스위치가 잠긴다 — 눌릴 때까지 기다린다
+        await waitFor(`document.querySelector('[data-testid="offline-auto-favorites"]')?.disabled === false`, 10000)
         const first = { fav: await switchState('favorites'), recent: await switchState('recent') }
         check('★ 설정의 내 계정에 "오프라인" 절 — 처음엔 내려받은 것이 없다 · Plus 라 두 스위치가 꺼진 채 눌린다 · 요금제 안내가 없다',
           ready && (await evaluate(`!!document.querySelector('[data-testid="settings-nav-link"][data-section="account.offline"][aria-current="page"]')`))
@@ -53894,6 +53896,21 @@ async function main() {
           JSON.stringify({ recentOn, count: recentIds(afterOn).length, status: await statusText() }))
 
         // 하나를 더 연다 — 가장 오래된 것(00)이 빠지고 연 것(10)이 들어온다(10개 상한)
+        // ★ 커밋이 늦는 기기에서도(FX-25) — 사본을 쓰는 트랜잭션을 0.3초 붙든다. 저장이 커밋을 기다리지 않으면 일을 마친 숨은 틀이 먼저
+        // 내려가 받은 사본이 사라진다(전체 판에서 가끔 네 줄이 함께 떨어지던 까닭).
+        const { identifier: slowCommit } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+          for (const name of ['put', 'delete']) {
+            const plain = IDBObjectStore.prototype[name]
+            IDBObjectStore.prototype[name] = function (...args) {
+              const req = plain.apply(this, args)
+              if (this.name === 'pages') {
+                const until = performance.now() + 300
+                const hold = () => { if (performance.now() < until) this.count().onsuccess = hold }
+                hold()
+              }
+              return req
+            }
+          }` })
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${recentPages[10]}` })
         await waitFor(`!!document.querySelector('.blk-editor [data-block-id]')`, 15000)
         const rolled = await until(async () => {
@@ -53906,6 +53923,9 @@ async function main() {
 
         // 목록 — 크기 · 까닭 · 종류 · 합계
         await openSettings()
+        // 화면을 열 때의 돌기가 끝나기를 기다린다 — 도는 중에 지우면 그 돌기가 "최근"에 든 페이지를 도로 받는다(FX-25)
+        await waitFor(`!!document.querySelector('[data-testid="offline-sync-frame"]')`, 3000)
+        await waitFor(`!document.querySelector('[data-testid="offline-sync-frame"]')`, 20000)
         const rows = await listed()
         const stash = Object.fromEntries((await records()).map((r) => [r.pageId, r]))
         const row = (id) => rows.find((r) => r.id === id)
@@ -53931,6 +53951,7 @@ async function main() {
           && !document.querySelector('[data-testid="offline-item"][data-page-id="${recentPages[10]}"]')`, 30000)
         check('★ 지우기 — 그 사본만 지운다(까닭을 모두 뺀다 · 목록 · IndexedDB 에서 사라진다)', removedOne && !(recentPages[10] in (await reasonsOf())) && (await records()).length === 10,
           await statusText())
+        await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: slowCommit })
 
         // 스위치를 끈다 — 그 까닭이 모든 사본에서 빠진다(직접 받은 것만 남는다)
         const recentOff = await flip('recent', 'off')

@@ -8,7 +8,7 @@
  * 보존본 모듈과 따로 둔다 — 그 모듈은 페이지 화면이 늘 싣는다(편집기의 연결). 이것은 지연 로드한 쪽(`offline-sync.ts`)만 부른다.
  */
 
-import { openPendingDatabase, pendingEditKey, STORE_NAME } from '../collab/pending-store.ts'
+import { openPendingDatabase, pendingEditKey, STORE_NAME, writeCommitted } from '../collab/pending-store.ts'
 
 type Row = { readonly key: string; readonly update: Uint8Array }
 
@@ -57,11 +57,12 @@ export async function readPendingEdit(key: string): Promise<Uint8Array | null> {
 
 /** 이 사람의 보존본을 지운다 — 페이지들(`pageIds`)만, 또는 그 사람의 것 전부(`'all'`). */
 export async function deletePendingEdits(userId: string, pageIds: readonly string[] | 'all'): Promise<void> {
-  await withDatabase(undefined, async (store) => {
-    const s = store('readwrite')
-    if (pageIds === 'all') await request(s.delete(userRange(userId)))
-    else for (const pageId of pageIds) await request(s.delete(pendingEditKey(userId, pageId)))
-  })
+  await withDatabase(undefined, (store) =>
+    writeCommitted(store('readwrite'), async (s) => {
+      if (pageIds === 'all') await request(s.delete(userRange(userId)))
+      else for (const pageId of pageIds) await request(s.delete(pendingEditKey(userId, pageId)))
+    }),
+  )
 }
 
 const sameBytes = (a: Uint8Array | null, b: Uint8Array | null): boolean =>
@@ -72,12 +73,13 @@ const sameBytes = (a: Uint8Array | null, b: Uint8Array | null): boolean =>
  * 편집을 지우지 않는다. 바꿨으면 true.
  */
 export async function replacePendingIf(key: string, expected: Uint8Array | null, next: Uint8Array | null): Promise<boolean> {
-  return withDatabase(false, async (store) => {
-    const s = store('readwrite')
-    const row = (await request(s.get(key))) as Row | undefined
-    if (!sameBytes(row === undefined ? null : new Uint8Array(row.update), expected)) return false
-    if (next === null) await request(s.delete(key))
-    else await request(s.put({ key, update: next } satisfies Row))
-    return true
-  })
+  return withDatabase(false, (store) =>
+    writeCommitted(store('readwrite'), async (s) => {
+      const row = (await request(s.get(key))) as Row | undefined
+      if (!sameBytes(row === undefined ? null : new Uint8Array(row.update), expected)) return false
+      if (next === null) await request(s.delete(key))
+      else await request(s.put({ key, update: next } satisfies Row))
+      return true
+    }),
+  )
 }
