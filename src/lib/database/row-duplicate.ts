@@ -15,7 +15,8 @@
  *     못 보면 없는 행과 같은 답이다(§3.3-31). 데이터베이스 잠금은 구조만 막고(7f-2) 행 잠금은 그 행의 셀 · 본문 **쓰기**만 막는다 — 복제는 원본을
  *     고치지 않고 새 행을 더하므로 잠겨 있어도 한다. 잠금 자체(`node_lock`)는 옮기지 않는다 — 사본은 잠기지 않은 새 행이다.
  *   · 자리 — 원본 **바로 뒤**. 행의 기본 순서(`block.order_key`)에서 원본 다음 형제 사이에 끼고, 원본이 어떤 뷰의 수동 순서(`row_position`)에
- *     있으면 그 (뷰 · 그룹) 안에서도 원본 바로 뒤에 둔다 — 안 그러면 사본은 "자리 있는 행 뒤"로 밀려 나간다(`row-order.ts`).
+ *     있으면 그 (뷰 · 그룹) 안에서도 원본 바로 뒤에 둔다 — 안 그러면 사본은 "자리 있는 행 뒤"로 밀려 나간다(`row-order.ts`). 둘 다
+ *     행 만들기의 `place`(`row.ts`)가 한다 — 행 사이에 새 행(IR-1)과 같은 길이다.
  *   · 제목 — **그대로 둔다**(꼬리표 없음). 행의 제목은 title 셀이라 다른 셀과 같이 옮겨지고(템플릿으로 만든 행과 같다), 노션도 행 복제에 " (1)" 을
  *     붙이지 않는다. 페이지 복제(`duplicatePage`)가 붙이는 꼬리표와 다르다 — 그쪽은 사이드바의 같은 이름 줄을 가르려는 것이다.
  *   · 옮기지 않는 것 — 시스템 · 계산 속성(새 행의 규칙대로 새로 정해진다: 만든 시각 · 만든 사람 = 복제한 사람 · 고유 ID = 다음 번호 · 수식 · 롤업은 읽을 때
@@ -31,7 +32,6 @@ import { withCommandTransaction, type Tx } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
-import { orderKeyBetween } from '../block/order-key.ts'
 import type { SubtreeRow } from '../block/duplicate.ts'
 import { isRowFailure, openDataSource } from './row.ts'
 import { copyRowIn, fromRowFailure, type TemplateResult, type TemplateRow } from './template.ts'
@@ -66,33 +66,5 @@ export async function duplicateRowIn(tx: Tx, ctx: SessionContext, rowId: string,
 
   // 크기 · 깊이 상한(too_large · too_deep)은 몸체가 값으로 돌려준다 — 거부하면 이 트랜잭션이 되돌려 아무것도 남지 않는다
   const copied = await copyRowIn(tx, ctx, source.data_source_id, gate, source, { placeAfterSource: true })
-  if (!copied.ok) return copied
-
-  await copyManualPositions(tx, rowId, copied.value.row.id)
   return copied
-}
-
-/**
- * 원본이 선 수동 순서의 자리(`row_position` — 뷰 · 그룹마다)마다 사본을 **바로 뒤**에 둔다. 자리가 없는 뷰에서는 아무것도 안 한다 —
- * 자리 없는 행은 정상이고(0022) 사본은 `order_key`(원본 바로 뒤)로 선다.
- *
- * 뷰를 id 순으로 잠근다 — `moveViewRow` · 보드의 이동이 같은 뷰 행을 `FOR NO KEY UPDATE` 로 잠그고 자리를 계산하므로, 같은 뷰에서 동시에 자리를 주어도 겹치지 않는다.
- */
-async function copyManualPositions(tx: Tx, sourceId: string, copyId: string): Promise<void> {
-  const own = await tx.query<{ view_id: string; group_key: string; order_idx: string }>(
-    `SELECT view_id, group_key, order_idx FROM row_position WHERE row_id = $1 ORDER BY view_id, group_key`,
-    [sourceId],
-  )
-  if (own.length === 0) return
-  await tx.query(`SELECT id FROM view WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`, [[...new Set(own.map((p) => p.view_id))]])
-  for (const position of own) {
-    const next = await tx.queryOne<{ order_idx: string | null }>(
-      `SELECT min(order_idx) AS order_idx FROM row_position WHERE view_id = $1 AND group_key = $2 AND order_idx > $3`,
-      [position.view_id, position.group_key, position.order_idx],
-    )
-    await tx.query(
-      `INSERT INTO row_position (view_id, group_key, row_id, order_idx) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-      [position.view_id, position.group_key, copyId, orderKeyBetween(position.order_idx, next.order_idx)],
-    )
-  }
 }

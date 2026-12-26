@@ -21,6 +21,13 @@ describe('행 메뉴의 항목 (RW-1)', () => {
     assert.equal(rowMenuItems({ canCreateRows: true, canEditContent: true, peekAvailable: false }).includes('peek'), false)
   })
 
+  test('행 사이에 새 행(IR-1) — 넣을 수 있을 때만 "복제" 바로 위에 위 · 아래가 선다', () => {
+    const items = rowMenuItems({ canCreateRows: true, canEditContent: true, peekAvailable: false, canInsert: true })
+    assert.deepEqual(items, ['open', 'insert-above', 'insert-below', 'duplicate', 'copy-link', 'trash'])
+    assert.equal(rowMenuItems({ canCreateRows: true, canEditContent: true, peekAvailable: false, canInsert: false }).includes('insert-above'), false)
+    assert.deepEqual([ROW_MENU_LABEL['insert-above'], ROW_MENU_LABEL['insert-below']], ['위에 행 추가', '아래에 행 추가'])
+  })
+
   test('열기 · 링크 복사는 늘 선다', () => {
     const items = rowMenuItems({ canCreateRows: false, canEditContent: false, peekAvailable: false })
     assert.deepEqual(items, ['open', 'copy-link'])

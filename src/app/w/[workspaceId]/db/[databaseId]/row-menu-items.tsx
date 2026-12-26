@@ -31,6 +31,8 @@ export type RowMenuItemsProps = {
   readonly focusFirst: boolean
   /** 메뉴를 닫는다 — 포커스는 부르는 쪽이 정한다. */
   readonly onClose: () => void
+  /** 위 · 아래에 행 추가(IR-1) — 그 항목을 세우는 화면(표 · 목록)만 준다. */
+  readonly onInsert?: (side: 'above' | 'below') => void
   readonly onDuplicate: () => void
   readonly onTrash: () => void
   readonly onNotice: (message: string) => void
@@ -88,6 +90,23 @@ export function RowMenuItems(props: RowMenuItemsProps) {
               >
                 {ROW_MENU_LABEL.peek}
               </Link>
+            )
+          case 'insert-above':
+          case 'insert-below':
+            return (
+              <button
+                key={item}
+                type="button"
+                role="menuitem"
+                data-testid={`db-row-menu-${item}`}
+                onClick={() => {
+                  onClose()
+                  props.onInsert?.(item === 'insert-above' ? 'above' : 'below')
+                }}
+                className={ROW_MENU_ITEM}
+              >
+                {ROW_MENU_LABEL[item]}
+              </button>
             )
           case 'duplicate':
             return (
@@ -224,6 +243,7 @@ export function RowMenuAt(
             peekHref={props.peekHref}
             focusFirst
             onClose={() => onCloseWith(true)}
+            onInsert={props.onInsert}
             onDuplicate={props.onDuplicate}
             onTrash={props.onTrash}
             onNotice={props.onNotice}

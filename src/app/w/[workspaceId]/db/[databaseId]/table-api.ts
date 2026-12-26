@@ -29,7 +29,7 @@ import type { PageIcon } from '@/lib/block/page-icon'
 import type { DatabaseListItem } from '@/lib/database/database'
 import type { PropertySummary, SchemaSnapshot } from '@/lib/database/property'
 import type { AutoMetaType, CellValue, MvpPropertyType, OptionColor, SelectOption, StatusGroupKind } from '@/lib/database/property-types'
-import type { RowCell } from '@/lib/database/row'
+import type { RowCell, RowPlace } from '@/lib/database/row'
 import type { RollupFunction, RollupPage } from '@/lib/database/rollup-functions'
 import type { MvpViewType, ViewSummary } from '@/lib/database/view'
 import type { ViewColumn } from '@/lib/database/view-columns'
@@ -324,7 +324,7 @@ export type CreatedRow = { row: RowJson; skippedPages: number; skippedLinks: num
 export function createRowFrom(
   workspaceId: string,
   viewId: string,
-  input: { readonly templateId: string | null; readonly cells?: readonly RowCell[] },
+  input: { readonly templateId: string | null; readonly cells?: readonly RowCell[]; readonly place?: RowPlace },
 ): Promise<ApiResult<CreatedRow>> {
   return call(
     `${base(workspaceId)}/views/${viewId}/rows`,
@@ -334,6 +334,7 @@ export function createRowFrom(
       body: JSON.stringify({
         cells: input.cells ?? [],
         ...(input.templateId === null ? {} : { templateId: input.templateId }),
+        ...(input.place === undefined ? {} : { place: input.place }),
       }),
     },
     (body) => ({

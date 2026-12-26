@@ -45,6 +45,8 @@ import { createRowInView } from '@/lib/database/view-row'
 import { moveViewRow, moveViewRows, type MoveViewRowFailure } from '@/lib/database/row-order'
 import { createRowFromTemplate } from '@/lib/database/template'
 import { createSubItem } from '@/lib/database/sub-item-rows'
+import { createRowBeside } from '@/lib/database/row-beside'
+import type { RowPlace } from '@/lib/database/row'
 import {
   failureResponse,
   parseCells,
@@ -57,6 +59,15 @@ import {
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/views/[viewId]/rows'>
 
 const notFound = () => Response.json({ error: 'not_found' }, { status: 404 })
+
+/** `place: { rowId, side }`(IR-1) — 없으면 undefined, 모양이 틀리면 null. 없는 행 id 는 거부하지 않는다(맨 끝에 선다). */
+function parsePlace(value: unknown): RowPlace | null | undefined {
+  if (value === undefined) return undefined
+  const place = value as { rowId?: unknown; side?: unknown } | null
+  if (typeof place !== 'object' || place === null || typeof place.rowId !== 'string' || !isUuid(place.rowId)) return null
+  if (place.side !== 'above' && place.side !== 'below') return null
+  return { rowId: place.rowId, side: place.side }
+}
 
 export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId, viewId } = await ctx.params
@@ -154,7 +165,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   if (!isUuid(viewId)) return notFound()
 
   // 본문은 선택이다 — 빈 행 추가("+ 새로 만들기")가 가장 흔한 요청이다.
-  const body = (await request.json().catch(() => ({}))) as { cells?: unknown; templateId?: unknown; parent?: unknown }
+  const body = (await request.json().catch(() => ({}))) as { cells?: unknown; templateId?: unknown; parent?: unknown; place?: unknown }
   const cells = parseCells(body?.cells)
   if (cells === null) return Response.json({ error: 'invalid_value' }, { status: 400 })
   if (body?.templateId !== undefined && typeof body.templateId !== 'string') {
@@ -164,6 +175,9 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   if (body?.parent !== undefined && (typeof body.parent !== 'string' || body.templateId !== undefined)) {
     return Response.json({ error: 'invalid_value' }, { status: 400 })
   }
+  // `place` — 그 행의 위 · 아래에 만든다(IR-1). 부모를 적는 `parent` 와 함께는 받지 않는다
+  const place = parsePlace(body?.place)
+  if (place === null || (place !== undefined && body.parent !== undefined)) return Response.json({ error: 'invalid_value' }, { status: 400 })
 
   const view = await getView(session.ctx, viewId)
   if (!view.ok) {
@@ -176,6 +190,18 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   // `New ▾` 의 목록에서 무엇을 고르든 사용자에게는 "여기에 새 항목"이고, 응답도 표가 그대로 끼워 넣는 행 하나다.
   // 이 뷰에서 만든다 — 만드는 사람이 보는 필터가 정하는 값을 채운다(정본 §3.5 [보강] 필터가 걸린 뷰에서 만든 행)
   const viewFilter = view.value.effectiveFilter
+
+  // 기준 행의 위 · 아래(IR-1) — 빈 행 · 템플릿 둘 다. 하위 항목의 부모는 서버가 기준 행에서 읽는다
+  if (place !== undefined) {
+    const made = await createRowBeside(session.ctx, view.value.dataSourceId, place, {
+      cells,
+      viewFilter,
+      ...(typeof body.templateId === 'string' ? { templateId: body.templateId } : {}),
+    })
+    if (!made.ok) return failureResponse(made.status, made)
+    const { row, skippedPages, skippedLinks } = made.value
+    return Response.json({ ok: true, row: rowJson(row), skippedPages, skippedLinks }, { status: 201 })
+  }
 
   if (typeof body.templateId === 'string') {
     const made = await createRowFromTemplate(session.ctx, view.value.dataSourceId, body.templateId, { cells, viewFilter })
