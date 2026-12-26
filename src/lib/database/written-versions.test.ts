@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { createWrittenVersions } from './written-versions.ts'
+import { createWrittenVersions, keepOwnRows } from './written-versions.ts'
 
 const row = (id: string, version: string) => ({ id, version })
+
+describe('다시 읽은 창에서 내 쓰기 지키기 (FX-22)', () => {
+  const at = (id: string, version: string, day: string) => ({ id, version, day })
+  const current = [at('a', '5', '새 날'), at('b', '3', '그대로'), at('c', '9', '내가 옮긴 날')]
+
+  it('보내는 중인 행은 버전이 같아도 지금 것 · 더 새 버전을 든 행도 지금 것', () => {
+    const kept = keepOwnRows(current, [at('a', '5', '옛 날'), at('b', '4', '남이 고친 것'), at('c', '8', '옛 날')], new Map([['a', 1]]))
+    assert.deepEqual(kept.map((r) => r.day), ['새 날', '남이 고친 것', '내가 옮긴 날'])
+  })
+
+  it('어느 행이 서는지와 차례는 답을 따른다 · 보내지 않는 행의 같은 버전은 답의 것', () => {
+    const kept = keepOwnRows(current, [at('d', '1', '새 행'), at('a', '5', '답의 것')], new Map())
+    assert.deepEqual(kept.map((r) => `${r.id} ${r.day}`), ['d 새 행', 'a 답의 것'])
+  })
+})
 
 describe('이 탭이 쓴 행의 버전 (FX-21)', () => {
   it('쓴 것보다 옛 버전이 하나라도 있으면 옛 렌더다', () => {

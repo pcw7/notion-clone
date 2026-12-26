@@ -356,6 +356,8 @@ export function DatabaseTable(props: {
    * 바로 맞추는 길이다. 레코드 모양만 읽는다.
    */
   onRowChange?: (row: RowJson) => void
+  /** 레코드 모양에서 칸 하나를 보내기 시작했다(+1) · 답을 받았다(−1) — 카드 쪽이 그동안 온 옛 화면을 받아들이지 않는다(FX-22). 레코드 모양만 읽는다. */
+  onSaving?: (delta: 1 | -1, rowId: string) => void
   /** 레코드 모양에서 칸 하나를 고친 행이 뷰의 조건 밖으로 나갔다고 서버가 말했다(EC-1 · 10n-16). 있으면 칸 쓰기가 뷰를 실어 보낸다. 레코드 모양만 읽는다. */
   onOutOfView?: () => void
   /**
@@ -658,7 +660,10 @@ export function DatabaseTable(props: {
     markTouched(rowId, column.propertyId)
     setRows((current) => current.map((row) => (row.id === rowId ? withValue(row, next) : row)))
 
+    if (isRecord) props.onSaving?.(1, rowId)
     const result = await send()
+    // 아래의 행 바꾸기와 한 번에 그려진다 — 카드 쪽은 새 행의 버전을 적은 뒤에 서버 화면을 본다
+    if (isRecord) props.onSaving?.(-1, rowId)
     // 느린 요청이어도 돌아온 델타가 내 칸을 칠하지 않게 — 답을 받은 때부터 다시 센다
     ownWrites.note(rowId, column.propertyId)
     // 답이 오기 전에 닫힌 레코드(EC-1) — 여기의 행은 이제 아무도 보지 않는다. 카드가 받는다

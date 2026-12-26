@@ -303,6 +303,8 @@ export function DatabaseGallery(props: {
       if (shown?.version === row.version) return
       if (badgeColumns.some((c) => c.type === 'rollup')) refreshRollups([row.id])
     },
+    // 팝오버의 저장도 이 화면의 쓰기다(FX-22)
+    onSaving: (delta) => setPendingMoves((n) => n + delta),
     onOutOfView: () => setNotice(EDITED_OUT_OF_VIEW_NOTICE),
     onLateFailure: (rowId, revert, message) => {
       setRows((current) => current.map((r) => (r.id === rowId ? revert(r) : r)))

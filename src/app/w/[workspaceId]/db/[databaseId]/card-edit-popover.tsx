@@ -34,6 +34,7 @@ export function CardEditPopover({
   columns,
   tableProps,
   onRowChange,
+  onSaving,
   onOutOfView,
   onLateFailure,
   onClose,
@@ -45,8 +46,9 @@ export function CardEditPopover({
   /** 카드가 배지로 세우는 컬럼 전부(값이 빈 것 포함 · 뷰 순서). */
   columns: ViewColumn[]
   /** 레코드가 받는 나머지(권한 · 라벨 · 롤업 · 수식 계획 …). */
-  tableProps: Omit<TableProps, 'chrome' | 'columns' | 'rows' | 'hasMore' | 'nextCursor' | 'sorts' | 'variant' | 'recordAxis' | 'tableName' | 'onRowChange' | 'onOutOfView' | 'onLateFailure'>
+  tableProps: Omit<TableProps, 'chrome' | 'columns' | 'rows' | 'hasMore' | 'nextCursor' | 'sorts' | 'variant' | 'recordAxis' | 'tableName' | 'onRowChange' | 'onSaving' | 'onOutOfView' | 'onLateFailure'>
   onRowChange: (row: RowJson) => void
+  onSaving: NonNullable<TableProps['onSaving']>
   onOutOfView: () => void
   onLateFailure: NonNullable<TableProps['onLateFailure']>
   onClose: () => void
@@ -74,10 +76,12 @@ export function CardEditPopover({
     const active = document.activeElement
     if (root !== null && active instanceof HTMLElement && containsAcrossLayers(root, active)) active.blur()
     setTimeout(() => {
-      const card = cardOf()
       onClose()
-      if (card === null || !refocus) return
+      if (!refocus) return
       requestAnimationFrame(() => {
+        // 그리는 사이 카드가 새로 설 수 있다(다른 칸으로 갔다) — 그린 뒤에 찾는다(FX-22)
+        const card = cardOf()
+        if (card === null) return
         const target = card.matches('[tabindex]')
           ? card
           : (card.querySelector<HTMLElement>('[data-testid="db-gallery-open"]') ?? card.querySelector<HTMLElement>('a[href], button'))
@@ -204,6 +208,7 @@ export function CardEditPopover({
         // 이름이 위 · 칸이 줄을 다 쓴다 — `column`(이름이 왼쪽)은 표가 칸 폭의 합(600px 남짓)으로 서서 320px 팝오버를 넘친다
         recordAxis="module"
         onRowChange={onRowChange}
+        onSaving={onSaving}
         onOutOfView={onOutOfView}
         onLateFailure={onLateFailure}
       />
