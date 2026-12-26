@@ -121,6 +121,28 @@ describe('blockMenuItems — 무엇이 켜져 있는가', () => {
     assert.equal(item(items, 'copy_link').enabled, true)
   })
 
+  test('다른 페이지로 옮기기(MV-1) — 꺼지면 까닭을 말하고, 재료가 없으면 서지 않는다', () => {
+    const [a, p] = [nextId(), nextId()]
+    const state = stateOf([blk(a, 'paragraph', 'A'), blk(p, 'page', '하위')])
+    const move = (picked: EditorState, online: boolean, suggesting: boolean): MenuItem =>
+      item(blockMenuItems(picked, deps(), [], null, null, () => false, null, { online, suggesting }), 'move_to_page')
+    const one = select(state, a)
+    const on = move(one, true, false)
+    assert.equal(on.enabled, true)
+    assert.equal(on.description, undefined)
+    assert.deepEqual(on.action, { kind: 'move_to_page', blockIds: [a] })
+    const cases: readonly (readonly [MenuItem, RegExp])[] = [
+      [move(one, true, true), /제안 모드/],
+      [move(one, false, false), /오프라인/],
+      [move(select(state, a, p), true, false), /그 페이지 메뉴에서/],
+    ]
+    for (const [off, why] of cases) {
+      assert.equal(off.enabled, false)
+      assert.match(off.description ?? '', why)
+    }
+    assert.equal(blockMenuItems(one, deps()).some((i) => i.id === 'move_to_page'), false)
+  })
+
   test('블록 선택이 아니면 동작 항목이 꺼진다', () => {
     const a = nextId()
     let state = stateOf([blk(a, 'paragraph', 'A')])

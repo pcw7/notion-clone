@@ -187,6 +187,12 @@ export type NormalizeOptions = {
    * 넘긴다(`block/body-write.ts`) — 뺀 Y.Doc 은 이것 없이 읽어도 같은 문서다.
    */
   readonly pageRefs?: ReadonlySet<string>
+  /**
+   * **다른 곳의 블록 행이 이미 가진** id — 이 본문의 블록이 들고 있으면 결정론적 새 id 를 준다(`duplicate_id`). 블록을 다른 페이지로 옮긴 뒤
+   * (MV-1) 옛 페이지의 참여자가 되돌리기 · 밀린 편집으로 같은 id 를 되살릴 수 있다 — 그대로 넣으면 `block` 의 PK 를 어겨 그 페이지의 투영이
+   * 계속 실패한다. 행은 DB 에만 있으므로 투영과 그 수선만 넘긴다(`block/body-write.ts`).
+   */
+  readonly takenIds?: ReadonlySet<string>
 }
 
 const { doc: DOC, blockGroup: GROUP, blockContainer: CONTAINER, paragraph: PARAGRAPH } = blockSchema.nodes
@@ -272,7 +278,7 @@ function canNest(content: PmNode): boolean {
 export function normalizeBody(input: PmNode, options: NormalizeOptions): NormalizeResult {
   const fixes: NormalizeFix[] = []
   /** 이미 누군가 가진 id — 진짜 id 와 새로 만든 id 모두. */
-  const claimed = new Set<string>()
+  const claimed = new Set<string>(options.takenIds)
   const occurrences = new Map<string, number>()
 
   const newId = (seed: string): string => {

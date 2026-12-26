@@ -77,7 +77,7 @@ export type RepairResult =
  *   참조를 올리거나 뺀 수선은 이것 없이 읽어도 같은 문서가 된다(고친 뒤의 문서에는 이것으로도 고칠 것이 없다).
  */
 export function repairBodyYDoc(ydoc: Y.Doc, pageId: string, options: BodyReadOptions = {}): RepairResult {
-  const normalizeOptions = { seed: pageId, pageRefDepth: options.pageRefDepth, pageRefs: options.pageRefs }
+  const normalizeOptions = { seed: pageId, pageRefDepth: options.pageRefDepth, pageRefs: options.pageRefs, takenIds: options.takenIds }
   const normalized = normalizeBody(readBodyPm(ydoc), normalizeOptions)
   const { fixes } = normalized
   if (fixes.length === 0) return { kind: 'clean' }

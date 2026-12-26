@@ -90,7 +90,7 @@ export type BodyRead = {
 }
 
 /** 읽기가 정규화에 더 넘기는 것 — 문서 밖의 사실(`NormalizeOptions`). */
-export type BodyReadOptions = Pick<NormalizeOptions, 'pageRefDepth' | 'pageRefs'>
+export type BodyReadOptions = Pick<NormalizeOptions, 'pageRefDepth' | 'pageRefs' | 'takenIds'>
 
 /**
  * Y.Doc → 문서. 원본을 바꾸지 않고, 던지지 않고, 결정론적이다(머리말).
@@ -99,7 +99,7 @@ export type BodyReadOptions = Pick<NormalizeOptions, 'pageRefDepth' | 'pageRefs'
  * @param options 하위 페이지 참조를 행에 맞춘다(놓일 수 있는 깊이 · 둘 수 있는 페이지) — 투영만 넘긴다(`block/body-write.ts`).
  */
 export function readBodyYDoc(ydoc: Y.Doc, pageId: string, options: BodyReadOptions = {}): BodyRead {
-  const normalized = normalizeBody(readBodyPm(ydoc), { seed: pageId, pageRefDepth: options.pageRefDepth, pageRefs: options.pageRefs })
+  const normalized = normalizeBody(readBodyPm(ydoc), { seed: pageId, pageRefDepth: options.pageRefDepth, pageRefs: options.pageRefs, takenIds: options.takenIds })
   // 이 읽기의 결과(행 · 색인 · 복제 · 버전)는 편집기 밖이다 — 수락 전 원문으로 읽는다(SG-2). 수선의 비교(`repair.ts`)는 원문이 아니라
   // 마크를 뺀 글 전부로 한다 — 제안 글이 달라진 것도 수선이 바꾼 것으로 잡아야 한다.
   const original = originalOf(normalized.doc)

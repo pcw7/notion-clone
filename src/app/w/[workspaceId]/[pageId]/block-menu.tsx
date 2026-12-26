@@ -22,7 +22,7 @@
  *     누른 곳이 포커스를 가져가야 한다
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
@@ -74,6 +74,12 @@ export type BlockMenuProps = {
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
   /** 표를 데이터베이스로 바꾼다(TD-1) — 서버에 쌓인 뒤 요청해야 해서 협업 연결을 가진 편집기가 한다(`body-editor.tsx`). */
   onTableToDatabase?: (blockId: string) => void
+  /** 다른 페이지로 옮기기(MV-1) — 고르는 창 · 서버 명령은 협업 연결을 가진 편집기가 한다(`body-editor.tsx`). 없으면 항목이 서지 않는다. */
+  moveBlocks?: {
+    readonly suggesting: boolean
+    readonly online: boolean
+    readonly open: (blockIds: readonly string[]) => void
+  }
   /** 본문 안의 표의 자리(IB-1b) — 고른 블록이 데이터베이스이면 "전체 폭"(FW-1)을 여기서 읽고 바꾼다. 없으면(읽기 전용 미리보기) 항목이 서지 않는다. */
   inlineHost?: Pick<InlineDatabaseHost, 'wideOf'>
   /**
@@ -129,7 +135,7 @@ function Submenu({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, inlineHost, databaseShape }: BlockMenuProps) {
+export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, moveBlocks, inlineHost, databaseShape }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
   const buildItems = (pdfFiles: ReadonlySet<string>): MenuItem[] =>
     blockMenuItems(
@@ -148,8 +154,12 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       ),
       (fileId) => pdfFiles.has(fileId),
       listMenuItem(view.state),
+      moveBlocks === undefined ? null : { suggesting: moveBlocks.suggesting, online: moveBlocks.online },
     )
-  const [items, setItems] = useState(() => buildItems(new Set()))
+  const [pdfFiles, setPdfFiles] = useState<ReadonlySet<string>>(() => new Set())
+  // 연결 · 제안 모드가 바뀌면 "다른 페이지로 옮기기…"(MV-1)가 켜지고 꺼진다 — 그때와 PDF 임을 알았을 때만 다시 셈한다
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const items = useMemo(() => buildItems(pdfFiles), [pdfFiles, moveBlocks?.online, moveBlocks?.suggesting])
   // 파일 블록 하나를 골랐으면 그 파일이 PDF 인지 묻는다(PD-1) — 맞으면 "PDF로 펼치기" 가 선다(파일 카드의 MIME 은 블록에 없다)
   useEffect(() => {
     const sel = view.state.selection
@@ -162,7 +172,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       .then((res) => (res.ok ? res.json() : null))
       .then((body) => {
         const meta = fileMetaOfResponse(body)
-        if (meta !== null && isPdfMime(meta.mime)) setItems(buildItems(new Set([fileId])))
+        if (meta !== null && isPdfMime(meta.mime)) setPdfFiles(new Set([fileId]))
       })
       .catch(() => {})
     return () => controller.abort()
@@ -221,6 +231,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
         break
       case 'duplicate':
         duplicateBlockSelectionCommand(deps)(view.state, dispatch)
+        break
+      case 'move_to_page':
+        moveBlocks?.open(action.blockIds)
         break
       case 'delete': {
         // 사본이 있는 원본을 지우면 묻는다(⑬ · SB-4) — 고른 블록(서브트리)에 원본이 있을 때만 사본 수를 묻는다
@@ -385,7 +398,15 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
               }}
               onClick={() => activate(item)}
             >
-              <span>{item.label}</span>
+              {/* 설명이 있으면(MV-1 — 꺼진 까닭) 이름 아래 한 줄 */}
+              {item.description === undefined ? (
+                <span>{item.label}</span>
+              ) : (
+                <span className="flex min-w-0 flex-col text-left">
+                  <span>{item.label}</span>
+                  <span className="blk-menu-hint whitespace-normal">{item.description}</span>
+                </span>
+              )}
               {item.children ? (
                 <span aria-hidden className="blk-menu-hint">▸</span>
               ) : item.toggle ? (

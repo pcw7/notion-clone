@@ -105,6 +105,7 @@ import {
   ImageAltDialogLazy,
   EditorImageViewerLazy,
   LinkedDatabasePickerLazy,
+  MoveBlocksFlowLazy,
   prefetchEditorPopups,
   SuggestionCardLazy,
   SuggestionPanelLazy,
@@ -696,6 +697,8 @@ export function BodyEditor({
   const [codeUi, setCodeUi] = useState<CodeUi | null>(null)
   // 연결된 데이터베이스의 원본 고르개(27번 트랙 L-2) — 캐럿이 있던 블록(`at`)과 프레임 좌표
   const [linkUi, setLinkUi] = useState<{ at: string | null; top: number; left: number } | null>(null)
+  // 블록을 다른 페이지로 옮기기(MV-1) — 고른 블록. `key` 는 다시 열 때 창을 새로 세운다
+  const [moveUi, setMoveUi] = useState<{ key: number; blockIds: readonly string[] } | null>(null)
   const codeUiRef = useRef<CodeUi | null>(null)
   /** 열린 오버레이가 스스로 닫는 길 — 캡션은 쓰던 글자를 저장하고 닫는다. 트리거를 다시 누르면 부른다. */
   const codeUiCloseRef = useRef<((restoreFocus: boolean) => void) | null>(null)
@@ -1615,6 +1618,18 @@ export function BodyEditor({
     router.refresh()
   }, [workspaceId, pageId, router])
 
+  // 옮기기 전에 밀린 편집이 서버에 쌓여야 한다(MV-1 · 표 바꾸기와 같다) — 못 쌓으면 던진다
+  const confirmEdits = useCallback(async (): Promise<void> => {
+    const connection = connectionRef.current
+    if (!connection) throw new Error('offline')
+    await Promise.race([
+      connection.confirm(),
+      sleep(CONFIRM_TIMEOUT_MS).then(() => {
+        throw new Error('timeout')
+      }),
+    ])
+  }, [])
+
   // ── 블록 수식의 입력창 (Phase 2 1a) ─────────────────────────────────
 
   /**
@@ -2179,7 +2194,14 @@ export function BodyEditor({
       const id = blockIdFromHash(window.location.hash)
       const current = viewRef.current
       if (!id || !current) return
-      revealBlockCommand(id, gutterDeps, { align: 'start' })(current.state, current.dispatch.bind(current), current)
+      if (revealBlockCommand(id, gutterDeps, { align: 'start' })(current.state, current.dispatch.bind(current), current)) return
+      // 여기에 없다 — 다른 페이지로 옮겨 갔으면(MV-1) 옛 링크가 따라간다
+      void fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/move-blocks?block=${id}`)
+        .then((res) => (res.ok ? (res.json() as Promise<{ pageId: string | null }>) : null))
+        .then((body) => {
+          if (body?.pageId && body.pageId !== pageId && window.location.hash === `#${id}`) router.replace(`/w/${workspaceId}/${body.pageId}#${id}`)
+        })
+        .catch(() => {})
     }
 
     /** 이 Y.Doc 에 편집기를 붙인다 — 연결이 문서를 버리고 다시 열면 다시 부른다. */
@@ -2669,9 +2691,25 @@ export function BodyEditor({
           onNotice={(message) => setStatus({ kind: 'notice', message })}
           onCodeMenu={openCodeUi}
           onTableToDatabase={(blockId) => void convertTableToDatabase(blockId)}
+          moveBlocks={{ suggesting, online: link.online, open: (blockIds) => setMoveUi({ key: Date.now(), blockIds }) }}
           inlineHost={inlineHost}
           databaseShape={databaseShape}
         />
+
+        {moveUi !== null && (
+          <MoveBlocksFlowLazy
+            key={moveUi.key}
+            workspaceId={workspaceId}
+            pageId={pageId}
+            blockIds={moveUi.blockIds}
+            confirm={confirmEdits}
+            focusEditor={() => viewRef.current?.focus()}
+            onClose={(restoreFocus) => {
+              setMoveUi(null)
+              if (restoreFocus) viewRef.current?.focus()
+            }}
+          />
+        )}
 
         {/* 표의 손잡이(Phase 2 1d-2) — 행 · 열 넣기 · 지우기 · 끝에 더하기. 읽기 전용이면 그리지 않는다(컴포넌트가 본다). */}
         <TableControls viewRef={viewRef} frameRef={frameRef} deps={gutterDeps} />
