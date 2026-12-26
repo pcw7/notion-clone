@@ -50,6 +50,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import { sweepE2eTemp } from './sweep-e2e-temp.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -616,6 +617,8 @@ function evaluator(cdpSend, isOpen, label) {
 }
 
 async function launchBrowser(executable) {
+  // 끊긴 판이 남긴 하루 넘은 임시 폴더 — 뒤에서 지운다(판은 기다리지 않는다)
+  void sweepE2eTemp()
   const profile = mkdtempSync(join(tmpdir(), 'nc-e2e-'))
   const browser = spawn(
     executable,
@@ -630,6 +633,8 @@ async function launchBrowser(executable) {
       // 뒤에 열린 탭의 프로세스 우선순위를 낮추지 않는다(FX-20) — CPU 가 바쁘면 새 탭 · 다른 탭이 15초 안에 그려지지 않았다. 보이는
       // 상태(`visibilityState`)와 타이머는 그대로라 "뒤에 있는 탭" 을 보는 검사의 뜻은 바뀌지 않는다.
       '--disable-renderer-backgrounding',
+      // 오디오 · 비디오 블록의 시험이 사람의 스피커로 소리를 내지 않게
+      '--mute-audio',
       'about:blank',
     ],
     { stdio: 'ignore' },
@@ -72637,7 +72642,7 @@ async function main() {
       // 브라우저가 파일을 막 놓는 중일 수 있다. 못 지워도 임시 폴더다.
       await sleep(300)
       try {
-        rmSync(profile, { recursive: true, force: true })
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       } catch {
         /* 임시 폴더 */
       }
