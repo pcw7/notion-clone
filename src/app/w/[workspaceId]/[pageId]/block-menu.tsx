@@ -222,8 +222,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
     el.style.top = `${top + move.y}px`
   }, [view, top, left])
 
-  // roving tabindex — 커서가 가리키는 항목에 포커스.
-  useEffect(() => {
+  // roving tabindex — 커서가 가리키는 항목에 포커스. 그리는 순간에 바로 옮긴다(layout) — 뒤로 미루면, 마우스를 올리자마자 누를 때 메뉴가
+  // 닫히며 편집기에 준 포커스를 이 효과가 도로 가져갔다가 항목이 사라져 `body` 에 남는다(고른 뒤의 Ctrl+Z 가 아무 일도 하지 않았다).
+  useLayoutEffect(() => {
     if (startEdit !== null) return
     const top = items[cursor.index]
     const id = cursor.sub === null ? top?.id : top?.children?.[cursor.sub]?.id

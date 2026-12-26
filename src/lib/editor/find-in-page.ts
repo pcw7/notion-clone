@@ -35,31 +35,33 @@ export type FindMatch = { readonly from: number; readonly to: number }
 
 export type FindState = {
   readonly query: string
+  /** 대소문자를 구분해 찾는가(FR-1). */
+  readonly caseSensitive: boolean
   readonly matches: readonly FindMatch[]
   /** 지금 매칭의 번호 — 매칭이 없으면 -1. */
   readonly current: number
   readonly decorations: DecorationSet
 }
 
-type FindMeta = { readonly query: string; readonly near: number } | { readonly step: 1 | -1 }
+type FindMeta = { readonly query: string; readonly near: number; readonly caseSensitive: boolean } | { readonly step: 1 | -1 }
 
 export const findPluginKey = new PluginKey<FindState>('findInPage')
 
-const EMPTY: FindState = { query: '', matches: [], current: -1, decorations: DecorationSet.empty }
+const EMPTY: FindState = { query: '', caseSensitive: false, matches: [], current: -1, decorations: DecorationSet.empty }
 
 /** 검색어를 다듬는다 — 상한으로 자르고 원자의 자리표시를 지운다(그 글자로는 아무것도 찾지 않는다). 공백은 그대로(찾는 말의 일부다). */
 export function normalizeFindQuery(raw: string): string {
   return raw.slice(0, MAX_FIND_QUERY).split(ATOM).join('')
 }
 
-/** 이 문서에서 검색어의 매칭 — 문서 순서 · 겹치지 않게 · 상한까지. 빈 검색어는 없다. */
-export function findMatches(doc: PmNode, rawQuery: string): FindMatch[] {
+/** 이 문서에서 검색어의 매칭 — 문서 순서 · 겹치지 않게 · 상한까지(모두 바꾸기는 상한을 늘려 센다 · FR-1). 빈 검색어는 없다. */
+export function findMatches(doc: PmNode, rawQuery: string, caseSensitive = false, limit = MAX_FIND_MATCHES): FindMatch[] {
   const query = normalizeFindQuery(rawQuery)
   if (query === '') return []
   const lowerQuery = query.toLowerCase()
   const matches: FindMatch[] = []
   doc.descendants((node, pos) => {
-    if (matches.length >= MAX_FIND_MATCHES) return false
+    if (matches.length >= limit) return false
     if (!node.isTextblock) return true
     let text = ''
     node.forEach((child) => {
@@ -67,9 +69,9 @@ export function findMatches(doc: PmNode, rawQuery: string): FindMatch[] {
     })
     const lowerText = text.toLowerCase()
     // 소문자로 바꿔 길이가 달라지면 번호가 어긋난다 — 그 블록은 그대로 비교한다
-    const [haystack, needle] = lowerText.length === text.length ? [lowerText, lowerQuery] : [text, query]
+    const [haystack, needle] = !caseSensitive && lowerText.length === text.length ? [lowerText, lowerQuery] : [text, query]
     const start = pos + 1
-    for (let at = haystack.indexOf(needle); at !== -1 && matches.length < MAX_FIND_MATCHES; at = haystack.indexOf(needle, at + needle.length)) {
+    for (let at = haystack.indexOf(needle); at !== -1 && matches.length < limit; at = haystack.indexOf(needle, at + needle.length)) {
       matches.push({ from: start + at, to: start + at + needle.length })
     }
     return false
@@ -123,10 +125,10 @@ function decorate(doc: PmNode, matches: readonly FindMatch[], current: number): 
   )
 }
 
-function stateFor(doc: PmNode, query: string, current: (matches: readonly FindMatch[]) => number): FindState {
-  const matches = findMatches(doc, query)
+function stateFor(doc: PmNode, query: string, caseSensitive: boolean, current: (matches: readonly FindMatch[]) => number): FindState {
+  const matches = findMatches(doc, query, caseSensitive)
   const index = current(matches)
-  return { query, matches, current: index, decorations: decorate(doc, matches, index) }
+  return { query, caseSensitive, matches, current: index, decorations: decorate(doc, matches, index) }
 }
 
 export function findPlugin(): Plugin<FindState> {
@@ -138,7 +140,9 @@ export function findPlugin(): Plugin<FindState> {
         const meta = tr.getMeta(findPluginKey) as FindMeta | undefined
         if (meta !== undefined && 'query' in meta) {
           const query = normalizeFindQuery(meta.query)
-          return query === '' ? EMPTY : stateFor(tr.doc, query, (matches) => matchIndexFrom(matches, meta.near))
+          // 빈 말이어도 대소문자 구분은 남는다 — 검색어를 지웠다 다시 치는 동안(닫기는 끈 채의 빈 말을 보낸다)
+          if (query === '') return { ...EMPTY, caseSensitive: meta.caseSensitive }
+          return stateFor(tr.doc, query, meta.caseSensitive, (matches) => matchIndexFrom(matches, meta.near))
         }
         if (meta !== undefined && 'step' in meta) {
           const current = stepIndex(prev.current, prev.matches.length, meta.step)
@@ -147,7 +151,7 @@ export function findPlugin(): Plugin<FindState> {
         if (prev.query === '' || !tr.docChanged) return prev
         // 문서가 바뀌었다(내 편집 · 남의 편집) — 다시 찾고, 지금 매칭은 옛 자리를 따라 옮긴다
         const anchor = prev.matches[prev.current]
-        return stateFor(tr.doc, prev.query, (matches) => (anchor === undefined ? -1 : matchIndexFrom(matches, tr.mapping.map(anchor.from, -1))))
+        return stateFor(tr.doc, prev.query, prev.caseSensitive, (matches) => (anchor === undefined ? -1 : matchIndexFrom(matches, tr.mapping.map(anchor.from, -1))))
       },
     },
     props: {
@@ -162,8 +166,8 @@ export function findStateOf(state: EditorState): FindState {
 }
 
 /** 검색어를 바꾼다 — 자리 `near`(보통 캐럿) 뒤의 첫 매칭이 지금 것. 빈 말이면 찾기를 끝낸다. */
-export function setFindQuery(tr: Transaction, query: string, near = 0): Transaction {
-  return tr.setMeta(findPluginKey, { query, near } satisfies FindMeta)
+export function setFindQuery(tr: Transaction, query: string, near = 0, caseSensitive = false): Transaction {
+  return tr.setMeta(findPluginKey, { query, near, caseSensitive } satisfies FindMeta)
 }
 
 /** 다음(1) · 이전(-1) 매칭으로. */

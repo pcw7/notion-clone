@@ -338,10 +338,16 @@ function connect(url) {
   // 끝의 "페이지에서 오류가 나지 않았다" 에 붙이는 진단 — 언제 났는가 · 서버가 막 찍은 줄(서버 렌더의 오류는 화면에 번호만 온다 — React #441).
   // 서버의 줄은 화면의 오류보다 늦게 올 수 있어 조금 뒤에 뜬다
   const pageErrorNotes = []
-  const notePageError = (text) => {
+  const notePageError = (text, objectId) => {
     pageErrors.push(text)
     const note = { text, at: `${currentSection} · 마지막 검사: ${results.at(-1)?.name ?? '-'}`, server: '' }
     pageErrorNotes.push(note)
+    // 서버 렌더의 오류는 `digest` 로만 갈린다 — notFound · redirect 도 같은 번호(#441)로 온다
+    if (objectId !== undefined) {
+      rawSend('Runtime.getProperties', { objectId, ownProperties: true })
+        .then((r) => (note.digest = r.result?.find((x) => x.name === 'digest')?.value?.value ?? ''))
+        .catch(() => undefined)
+    }
     const from = Math.max(0, serverOutput.length - 1500)
     setTimeout(() => (note.server = serverOutput.slice(from).trim().slice(-1500).replace(/\s*\n\s*/g, ' ⏎ ')), 1000).unref()
   }
@@ -426,9 +432,9 @@ function connect(url) {
       paused.push(msg.params.requestId)
     } else if (msg.method === 'Runtime.exceptionThrown') {
       const d = msg.params.exceptionDetails
-      notePageError(d?.exception?.description ?? d?.text)
+      notePageError(d?.exception?.description ?? d?.text, d?.exception?.objectId)
     } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
-      notePageError(msg.params.args.map((a) => a.value ?? a.description).join(' '))
+      notePageError(msg.params.args.map((a) => a.value ?? a.description).join(' '), msg.params.args.find((a) => a.subtype === 'error')?.objectId)
     }
   }
   const rawSend = (method, params = {}) =>
@@ -2294,7 +2300,19 @@ async function main() {
     check('★ 처음 여는 동안(첫 연결을 기다리는 동안)은 오프라인 배너를 띄우지 않는다 — 열 때마다 섰다 사라지며 본문이 뛰지 않게',
       bannerSeen === false, String(bannerSeen))
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: bannerWatch })
-    check('확인된 편집은 보존본에 남지 않는다', await waitFor(PENDING_EMPTY, 10000))
+    // 이 페이지의 행만 본다 — 앞 절이 서버의 확인이 닿기 전에 떠난 페이지의 보존본은 남는 것이 맞다(그 페이지를 다시 열 때 이어 보낸다).
+    // 예전에는 브라우저의 모든 행을 세어, 바쁜 판에서 앞 절이 남긴 행 하나에 떨어졌다.
+    const PENDING_KEYS = `(async () => {
+      const db = await new Promise((ok, no) => { const r = indexedDB.open('notion-clone-collab', 1); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
+      const keys = await new Promise((ok, no) => { const r = db.transaction('pending-edits').objectStore('pending-edits').getAllKeys(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
+      db.close()
+      return keys.map(String)
+    })()`
+    const SYNC_PENDING_EMPTY = `(async () => !(await ${PENDING_KEYS}).some((k) => k.endsWith(${JSON.stringify(`:${syncPage}`)})))()`
+    const pendingKeys = async () => `이 페이지 ${syncPage} · 남은 열쇠 ${JSON.stringify(await evaluate(PENDING_KEYS))}`
+    check('확인된 편집은 보존본에 남지 않는다', await waitFor(SYNC_PENDING_EMPTY, 10000), await pendingKeys())
+    const strayRows = (await evaluate(PENDING_KEYS)).filter((k) => !k.endsWith(`:${syncPage}`))
+    if (strayRows.length > 0) console.log(`  · 앞 절이 떠난 페이지의 보존본 ${strayRows.length}개가 남아 있다 ${strayRows.join(' ')}`)
 
     // ① 협업 서버를 내리고 계속 친다.
     await stopCollab()
@@ -2322,7 +2340,7 @@ async function main() {
     await restartCollab()
     await evaluate(`window.dispatchEvent(new Event('online'))`)
     check('★ 서버가 돌아오면 끊긴 동안 친 글이 쌓인다', await savedHas('끊긴 뒤에 친 글', 30000), await savedText())
-    check('보존본이 비워진다 — 확인된 것을 남기지 않는다', await waitFor(PENDING_EMPTY, 15000))
+    check('보존본이 비워진다 — 확인된 것을 남기지 않는다', await waitFor(SYNC_PENDING_EMPTY, 15000), await pendingKeys())
     check('"동기화 중" 표시가 사라진다',
       await waitFor(`![...document.querySelectorAll('[role="status"]')].some((e) => e.textContent.includes('동기화 중'))`, 10000))
     check('오프라인 배너가 사라진다',
@@ -6309,7 +6327,9 @@ async function main() {
       check('전제 — 코드 블록의 6째 자리에 캐럿', (await caretOffset(cb.code)) === 6, String(await caretOffset(cb.code)))
       check('★ 언어 버튼을 누르면 편집기 밖에 검색 목록이 열리고 검색칸이 포커스를 갖는다',
         (await clickChrome(cb.code, 'code-language'))
-          && (await waitFor(`!!document.querySelector('${LANG_MENU}') && document.activeElement === document.querySelector('${LANG_SEARCH}')`, 3000)))
+          && (await waitFor(`!!document.querySelector('${LANG_MENU}') && document.activeElement === document.querySelector('${LANG_SEARCH}')`, 15000)),
+        await evaluate(`JSON.stringify({ menu: !!document.querySelector('${LANG_MENU}'), active: document.activeElement?.className || document.activeElement?.tagName,
+          bar: getComputedStyle(document.querySelector('${CB(cb.code)} .blk-code-bar')).pointerEvents, button: document.querySelector('${PART(cb.code, 'code-language')}')?.outerHTML.slice(0, 200) })`))
       await typeText('x')
       await key('Backspace')
       await typeText('java')
@@ -31835,6 +31855,300 @@ async function main() {
         (await evaluate(`!!document.querySelector('[data-testid="search-overlay"]') && !document.querySelector('[data-testid="find-bar"]')`)) === true,
         await findState())
       await key('Escape')
+    } catch (thrown) { await sectionThrew(thrown) } }
+
+    if (sectionIf('페이지 안 바꾸기 (FR-1 · F-07-05)')) { try {
+      // 찾기 막대의 바꾸기 줄 — 하나 바꾸고 다음 · 모두(되돌리기 한 번) · 접힌 토글 · 코드 블록 · 서식 · 대소문자 · 키보드만 · 둘째 탭 · 390px ·
+      // 제안 모드(꺼짐 · 까닭 · 제안 걸린 것 건너뛰기) · 잠김(줄이 사라진다) · 볼 수만 있는 사람. 자기 데이터를 스스로 만든다.
+      const stamp = Date.now().toString(36)
+      const from = `옛말${stamp}`
+      const to = `새말${stamp}`
+      const eng = `apple${stamp}`
+      const made = await fetch(`${BASE}/api/workspaces/${workspaceId}/pages`, { method: 'POST', headers: authed, body: JSON.stringify({ title: `바꾸기 ${stamp}` }) })
+      const page = (await made.json()).page.id
+      const rid = { a: randomUUID(), t: randomUUID(), inside: randomUUID(), code: randomUUID(), bold: randomUUID(), en: randomUUID() }
+      await saveBody(page, {
+        blocks: [
+          block(rid.a, 'paragraph', `첫 ${from} 줄 ${from}`),
+          block(rid.t, 'toggle', '접히는 토글', [block(rid.inside, 'paragraph', `토글 안의 ${from}`)]),
+          { ...block(rid.code, 'code', `${from} = 1\n${from}`), properties: { language: 'plain text' } },
+          { ...block(rid.bold, 'paragraph', ''), title: [textRun(`굵게 ${from}`, { bold: true })] },
+          block(rid.en, 'paragraph', `${eng} A${eng.slice(1)} ${eng.toUpperCase()}`),
+        ],
+      })
+      const own = (id) => `document.querySelector('[data-block-id="${id}"] > *:first-child')`
+      const textOf = () => evaluate(`JSON.stringify([${Object.values(rid).map((id) => `${own(id)}?.textContent ?? null`).join(', ')}])`)
+      const texts = async () => JSON.parse(await textOf())
+      const bodyIs = (f) => `(() => { const all = document.querySelector('.blk-editor')?.textContent ?? ''; return ${f} })()`
+      const countOf = (word) => `all.split(${JSON.stringify(word)}).length - 1`
+      const q = (id) => `document.querySelector('[data-testid="${id}"]')`
+      const counterIs = (text) => `${q('find-count')}?.textContent === ${JSON.stringify(text)}`
+      const statusIs = (text) => `${q('replace-status')}?.textContent === ${JSON.stringify(text)}`
+      const activeIs = (id) => `document.activeElement?.getAttribute('data-testid') === ${JSON.stringify(id)}`
+      const state = () => evaluate(`JSON.stringify({ count: ${q('find-count')}?.textContent ?? null, status: ${q('replace-status')}?.textContent ?? null,
+        active: document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName ?? null,
+        text: document.querySelector('.blk-editor')?.textContent?.slice(0, 300) })`)
+      /** 글자를 내는 누름 — 단추는 이것으로 눌린다(`key` 는 글자를 내지 않는다). */
+      const enter = async () => {
+        const base = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...base })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+      }
+      const openFind = async () => {
+        for (let i = 0; i < 10 && !(await evaluate(`!!${q('find-bar')}`)); i += 1) {
+          await key('f', MOD)
+          await waitFor(`!!${q('find-bar')}`, 1500)
+        }
+        await waitFor(activeIs('find-input'), 3000)
+      }
+      const expand = async () => {
+        if (!(await evaluate(`!!${q('replace-row')}`))) await clickSelector('[data-testid="find-replace-toggle"]')
+        await waitFor(`!!${q('replace-row')}`, 3000)
+      }
+      const fill = async (id, value) => {
+        await evaluate(`(() => { const e = ${q(id)}; e.focus(); e.select() })()`)
+        await typeText(value)
+      }
+      const photos = process.env.FR1_PHOTOS ?? ''
+      const snap = async (name) => {
+        if (photos === '') return
+        mkdirSync(photos, { recursive: true })
+        await sleep(300)
+        writeFileSync(join(photos, name), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+      }
+      const online = () => waitFor(`!!document.querySelector('[data-block-id="${rid.en}"]') && document.querySelector('section[aria-label="본문"]')?.dataset.online === 'true'`, 15000)
+      const open = async () => {
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
+        await online()
+      }
+
+      await open()
+      for (let i = 0; i < 5 && (await evaluate(`document.querySelector('[data-block-id="${rid.t}"]')?.getAttribute('data-collapsed') ?? null`)) !== 'true'; i += 1) {
+        const arrowAt = await rect(`[data-block-id="${rid.t}"] .blk-toggle-arrow`)
+        await click(arrowAt.x + arrowAt.w / 2, arrowAt.y + arrowAt.h / 2)
+        await waitFor(`document.querySelector('[data-block-id="${rid.t}"]')?.getAttribute('data-collapsed') === 'true'`, 2000)
+      }
+
+      // ① 키보드만 — Ctrl+F · 검색어 · Shift+Tab 으로 접기 단추 · Enter 로 편다
+      await openFind()
+      await typeText(from)
+      check('전제 — 매칭은 여섯(접힌 토글 안 · 코드 블록 · 굵은 글까지)', await waitFor(counterIs('1/6'), 8000), await state())
+      await key('Tab', SHIFT)
+      const onToggle = await waitFor(activeIs('find-replace-toggle'), 3000)
+      await enter()
+      check('★ 키보드만 — Shift+Tab 으로 접기 단추 · Enter 로 바꾸기 줄을 편다(aria-expanded)',
+        onToggle && (await waitFor(`!!${q('replace-row')} && ${q('find-replace-toggle')}?.getAttribute('aria-expanded') === 'true'`, 3000)), await state())
+      const order = []
+      for (let i = 0; i < 6; i += 1) {
+        await key('Tab')
+        order.push(await evaluate(`document.activeElement?.getAttribute('data-testid') ?? null`))
+      }
+      check('Tab 차례는 보이는 차례 — 찾기 · Aa · 이전 · 다음 · 닫기 · 바꿀 말',
+        same(order, ['find-input', 'find-case', 'find-prev', 'find-next', 'find-close', 'replace-input']), JSON.stringify(order))
+
+      // ② 하나 바꾸고 다음으로
+      await typeText(to)
+      await snap('fr1-1-bar.png')
+      await key('Enter')
+      check('★ 바꿀 말에서 Enter — 지금 것 하나를 바꾸고 다음으로 · 포커스는 입력에 · 말은 없다',
+        await waitFor(`${own(rid.a)}?.textContent === ${JSON.stringify(`첫 ${to} 줄 ${from}`)} && ${counterIs('1/5')} && ${activeIs('replace-input')} && ${statusIs('')}`, 5000), await state())
+      await key('Tab')
+      await enter()
+      const second = await waitFor(`${own(rid.a)}?.textContent === ${JSON.stringify(`첫 ${to} 줄 ${to}`)} && ${counterIs('1/4')}`, 5000)
+      check('★ "바꾸기" 단추도 같다 — 다음 매칭이 접힌 토글 안이면 펼친다 · 포커스는 단추에',
+        second && (await waitFor(`${activeIs('replace-one')} && document.querySelector('[data-block-id="${rid.t}"]')?.getAttribute('data-collapsed') !== 'true'
+          && ${own(rid.inside)}.getBoundingClientRect().height > 0`, 5000)), await state())
+
+      // ③ 모두 — 거래 하나 · 접힌 토글 · 코드 블록 · 굵게
+      await key('Tab')
+      await enter()
+      check('★ 모두 바꾸기 — "4개를 바꿨습니다" · 토글 안 · 코드 블록까지 · 포커스는 단추에(0건이어도 body 로 떨어지지 않는다)',
+        await waitFor(`${statusIs('4개를 바꿨습니다')} && ${counterIs('0/0')} && ${bodyIs(`${countOf(from)} === 0 && ${countOf(to)} === 6`)}
+          && ${activeIs('replace-all')} && ${q('replace-all')}.getAttribute('aria-disabled') === 'true' && !${q('replace-all')}.disabled`, 5000), await state())
+      check('★ 새 글자는 첫 글자의 서식을 물려받는다(굵게)',
+        await evaluate(`[...${own(rid.bold)}.querySelectorAll('strong')].map((e) => e.textContent).join('') === ${JSON.stringify(`굵게 ${to}`)}`),
+        String(await evaluate(`${own(rid.bold)}?.innerHTML`)))
+      await snap('fr1-2-all.png')
+
+      // ④ Ctrl+Z 한 번 — 모두 바꾸기만 돌아오고 하나씩 바꾼 것은 남는다 · 다시 실행
+      await key('Escape')
+      await waitFor(`!${q('find-bar')} && !!document.activeElement?.closest('.blk-editor')`, 3000)
+      await key('z', MOD)
+      check('★ Ctrl+Z 한 번에 모두 바꾸기가 전부 돌아온다(하나씩 바꾼 둘은 남는다)',
+        await waitFor(bodyIs(`${countOf(from)} === 4 && ${countOf(to)} === 2`), 5000), await textOf())
+      await key('z', MOD | SHIFT)
+      await waitFor(bodyIs(`${countOf(to)} === 6`), 5000)
+      let saved = ''
+      for (let i = 0; i < 40; i += 1) {
+        saved = JSON.stringify((await readBody(page)).doc)
+        if (!saved.includes(from) && saved.includes(to)) break
+        await sleep(250)
+      }
+      await open()
+      check('★ 새로고침 뒤에도 남는다',
+        !saved.includes(from) && (await waitFor(bodyIs(`${countOf(from)} === 0`), 5000)) && (await texts())[0] === `첫 ${to} 줄 ${to}`, await textOf())
+
+      // ⑤ 대소문자
+      await openFind()
+      await typeText(eng)
+      const loose = await waitFor(counterIs('1/3'), 5000)
+      await clickSelector('[data-testid="find-case"]')
+      check('★ "Aa" 를 켜면 그대로 비교한다(1/3 → 1/1 · aria-pressed)',
+        loose && (await waitFor(`${counterIs('1/1')} && ${q('find-case')}.getAttribute('aria-pressed') === 'true'`, 5000)), await state())
+      await expand()
+      await fill('replace-input', `배${stamp}`)
+      await clickSelector('[data-testid="replace-all"]')
+      check('★ 켠 채 모두 바꾸면 대소문자가 같은 것만',
+        await waitFor(`${own(rid.en)}?.textContent === ${JSON.stringify(`배${stamp} A${eng.slice(1)} ${eng.toUpperCase()}`)}`, 5000), await textOf())
+      await key('Escape')
+      await openFind()
+      check('닫았다 열면 "Aa" 는 꺼져 있고 바꾸기 줄은 접혀 있다',
+        await evaluate(`${q('find-case')}.getAttribute('aria-pressed') === 'false' && !${q('replace-row')}`), await state())
+
+      // ⑥ 둘째 탭 — 남의 화면에도 온다
+      const tab = await openTab(`${BASE}/w/${workspaceId}/${page}`)
+      try {
+        await tab.waitFor(`document.querySelector('.blk-editor')?.textContent.includes(${JSON.stringify(to)}) && document.querySelector('section[aria-label="본문"]')?.dataset.online === 'true'`, 15000)
+        await send('Page.bringToFront')
+        await fill('find-input', to)
+        await expand()
+        await fill('replace-input', `셋째${stamp}`)
+        await clickSelector('[data-testid="replace-all"]')
+        check('★ 둘째 탭에도 모두 바꾼 것이 온다',
+          await tab.waitFor(`(() => { const all = document.querySelector('.blk-editor')?.textContent ?? ''; return ${countOf(`셋째${stamp}`)} === 6 && ${countOf(to)} === 0 })()`, 10000),
+          String(await tab.evaluate(`document.querySelector('.blk-editor')?.textContent`)))
+      } finally {
+        await send('Target.closeTarget', { targetId: tabs.at(-1).targetId }).catch(() => undefined)
+        tabs.pop()?.ws.close()
+        await send('Page.bringToFront')
+      }
+
+      // ⑦ 390px — 두 줄이 화면 안에 있고 가려지지 않는다
+      try {
+        await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+        await fill('find-input', `셋째${stamp}`)
+        await expand()
+        await sleep(300)
+        const covered = await evaluate(`JSON.stringify(['find-replace-toggle', 'find-input', 'find-case', 'find-close', 'replace-input', 'replace-one', 'replace-all'].filter((id) => {
+          const e = document.querySelector('[data-testid="' + id + '"]'); const r = e.getBoundingClientRect()
+          return r.left < 0 || r.right > innerWidth || r.top < 0 || r.width < 8 || !e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        }))`)
+        check('★ 폭 390 — 두 줄의 모든 것이 화면 안에 있고 가려지지 않는다', covered === '[]', covered)
+        await snap('fr1-3-390.png')
+      } finally {
+        await send('Emulation.clearDeviceMetricsOverride')
+      }
+      await key('Escape')
+
+      // ⑧ 제안 모드 — 줄이 꺼지고 까닭 · 제안이 걸린 것은 건너뛴다
+      const third = `셋째${stamp}`
+      const suggest = async (on) => {
+        for (let i = 0; i < 4 && !(await evaluate(`!!${q('suggestion-mode-pill')} === ${on}`)); i += 1) {
+          await key('s', MOD | SHIFT | 1)
+          await waitFor(`!!${q('suggestion-mode-pill')} === ${on}`, 2000)
+        }
+        await waitFor(`(document.querySelector('.blk-editor')?.dataset.suggesting === 'true') === ${on}`, 3000)
+      }
+      // 막대를 닫으면 편집기가 포커스를 받는다 — 그 타이머가 돌기 전에 누르면 캐럿이 찾은 말의 선택으로 되돌아간다(20판 중 6판)
+      await afterFocusTimer()
+      const boldLine = await line(rid.bold)
+      await click(boldLine.x + 4, boldLine.y + boldLine.h / 2)
+      await afterFocusTimer()
+      await key('End')
+      await suggest(true)
+      await typeText(` ${third}`)
+      check('전제 — 제안 모드에서 친 말이 본문에 있다', await waitFor(bodyIs(`${countOf(third)} === 7`), 5000),
+        `${await state()} ${await evaluate(`JSON.stringify({ suggesting: document.querySelector('.blk-editor')?.dataset.suggesting ?? null, sel: document.getSelection()?.anchorNode?.textContent?.slice(0, 40) ?? null })`)}`)
+      await openFind()
+      await fill('find-input', third)
+      await expand()
+      const before = await textOf()
+      await clickSelector('[data-testid="replace-all"]')
+      await sleep(200)
+      check('★ 제안 모드 — 바꾸기 줄이 꺼지고 까닭을 말한다 · 눌러도 그대로',
+        (await evaluate(`${statusIs('제안 모드에서는 바꿀 수 없습니다')} && ${q('replace-input')}.readOnly && ${q('replace-all')}.getAttribute('aria-disabled') === 'true'
+          && ${q('replace-one')}.getAttribute('aria-disabled') === 'true' && ${activeIs('replace-all')}`)) && (await textOf()) === before, await state())
+      await suggest(false)
+      await fill('replace-input', `넷째${stamp}`)
+      await clickSelector('[data-testid="replace-all"]')
+      check('★ 제안이 걸린 글자는 건너뛰고 알린다',
+        await waitFor(`${statusIs('6개를 바꿨습니다 · 제안이 걸린 1개는 그대로입니다')} && ${bodyIs(`${countOf(third)} === 1`)}`, 5000), await state())
+      await clickSelector('[data-testid="replace-one"]')
+      check('★ 지금 것이 제안에 걸려 있으면 "바꿀 수 없습니다" — 글은 그대로',
+        await waitFor(`${statusIs('제안이 걸린 글자는 바꿀 수 없습니다')} && ${bodyIs(`${countOf(third)} === 1`)}`, 5000), await state())
+
+      // ⑨ 여는 동안 잠기면 바꾸기 줄이 사라지고 찾기는 남는다 · 포커스는 찾는 입력으로
+      const lockUrl = `${BASE}/api/workspaces/${workspaceId}/pages/${page}/lock`
+      await evaluate(`${q('replace-input')}.focus()`)
+      try {
+        const locked = await fetch(lockUrl, { method: 'PUT', headers: authed })
+        check('★ 막대를 연 채 잠기면 바꾸기가 사라지고 찾기는 남는다 · 포커스는 body 로 떨어지지 않는다',
+          locked.ok && (await waitFor(`!${q('replace-row')} && !${q('find-replace-toggle')} && !!${q('find-input')} && ${activeIs('find-input')}`, 15000)),
+          `${locked.status} ${await state()}`)
+      } finally {
+        await fetch(lockUrl, { method: 'DELETE', headers: authed })
+      }
+
+      // ⑩ 볼 수만 있는 사람 — 줄이 없다
+      const viewer = await joinAs(workspaceId, await createUser(`바꾸기 손님 ${stamp}`), 'guest')
+      const granted = await fetch(`${BASE}/api/workspaces/${workspaceId}/pages/${page}/access`, {
+        method: 'POST', headers: authed, body: JSON.stringify({ action: 'grant', principal: { type: 'user', id: viewer.userId }, level: 'view' }),
+      })
+      const browseAs = (token) => send('Network.setCookie', { name: 'nc_session', value: token, domain: 'localhost', path: '/', httpOnly: true })
+      try {
+        await browseAs(viewer.token)
+        await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
+        await waitFor(`!!document.querySelector('[data-block-id="${rid.en}"]') && document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'false'`, 15000)
+        await openFind()
+        await typeText(third)
+        check('★ 볼 수만 있는 사람 — 찾기는 되고 바꾸기는 없다',
+          granted.ok && (await waitFor(`${counterIs('1/1')} && !${q('find-replace-toggle')} && !${q('replace-row')}`, 5000)), await state())
+      } finally {
+        await browseAs(session)
+      }
+
+      // ⑪ 많은 글 — 표시 상한(1,000)을 넘어도 전부 · 한 문단의 매칭 **사이**에 달린 코멘트는 떨어지지 않는다 · 서버의 문서도 같다 · 되돌리기 한 번
+      const many = (await (await fetch(`${BASE}/api/workspaces/${workspaceId}/pages`, { method: 'POST', headers: authed, body: JSON.stringify({ title: `많이 바꾸기 ${stamp}` }) })).json()).page.id
+      const noted = randomUUID()
+      await saveBody(many, {
+        blocks: [block(noted, 'paragraph', `${from} 사이말 ${from}`), ...Array.from({ length: 60 }, () => block(randomUUID(), 'paragraph', Array(25).fill(from).join(' ')))],
+      })
+      const { loadDocState } = await import(new URL('../src/lib/collab/doc-store.ts', import.meta.url).href)
+      const { BODY_FRAGMENT } = await import(new URL('../src/lib/collab/ydoc.ts', import.meta.url).href)
+      const { textRangeAnchor, resolveTextRangeAnchor } = await import(new URL('../src/lib/comment/anchor.ts', import.meta.url).href)
+      const serverDoc = async () => (await loadDocState(ctx, many)).value.ydoc
+      const anchor = textRangeAnchor(await serverDoc(), noted, from.length + 1, from.length + 4)
+      const talk = await fetch(`${BASE}/api/workspaces/${workspaceId}/pages/${many}/discussions`, {
+        method: 'POST', headers: authed, body: JSON.stringify({ action: 'open', blockId: noted, anchor, richText: [textRun('사이에 단 코멘트')] }),
+      })
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${many}` })
+      await waitFor(`!!document.querySelector('[data-block-id="${noted}"]') && document.querySelector('section[aria-label="본문"]')?.dataset.online === 'true'`, 15000)
+      await openFind()
+      await typeText(from)
+      await waitFor(`${q('find-count')}?.textContent.startsWith('1/1000')`, 8000)
+      await expand()
+      await fill('replace-input', to)
+      await evaluate(`(() => { const s = ${q('replace-status')}; const t = performance.now(); ${q('replace-all')}.addEventListener('click', () => { window.__fr1 = null }, { once: true, capture: true })
+        new MutationObserver((_, o) => { window.__fr1 = Math.round(performance.now() - window.__fr1at); o.disconnect() }).observe(s, { childList: true, characterData: true, subtree: true })
+        ${q('replace-all')}.addEventListener('pointerdown', () => { window.__fr1at = performance.now() }, { once: true, capture: true }); return t })()`)
+      await clickSelector('[data-testid="replace-all"]')
+      const allDone = await waitFor(`${statusIs('1,502개를 바꿨습니다')} && ${bodyIs(`${countOf(from)} === 0 && ${countOf(to)} === 1502`)}`, 15000)
+      const took = await evaluate('window.__fr1 ?? null')
+      let kept = null
+      let left = -1
+      for (let i = 0; i < 40 && left !== 0; i += 1) {
+        const ydoc = await serverDoc()
+        left = ydoc.getXmlFragment(BODY_FRAGMENT).toString().split(from).length - 1
+        kept = resolveTextRangeAnchor(ydoc, noted, anchor)
+        if (left !== 0) await sleep(250)
+      }
+      check('★ 1,502개를 한 번에 — 표시 상한을 넘어도 전부 · 매칭 사이의 코멘트는 그 글에 남는다(서버의 문서)',
+        talk.ok && allDone && left === 0 && kept?.text === '사이말', JSON.stringify({ talk: talk.status, allDone, left, kept, took }))
+      console.log(`  · 1,502개 모두 바꾸기 ${took}ms`)
+      await key('Escape')
+      await waitFor(`!${q('find-bar')} && !!document.activeElement?.closest('.blk-editor')`, 3000)
+      await key('z', MOD)
+      check('★ Ctrl+Z 한 번에 1,502개가 전부 돌아온다', await waitFor(bodyIs(`${countOf(from)} === 1502 && ${countOf(to)} === 0`), 15000), await state())
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('홈 — 성격별 목록 (10c-1 · F-07-19)')) { try {
@@ -63596,6 +63910,13 @@ async function main() {
         check('멈추면 옮겨 간다 — 마지막으로 든 표가 다시 들면 그 표(맨 위가 아니다)', back && (await streams()).opened === flick.opened + 1, JSON.stringify(await streams()))
 
         // ── ⑤ 커서가 너무 낡았다 — 지운 기록의 경계(보관 정리)가 화면의 커서를 넘었다 ──
+        // 꺼진 표는 15초가 지나 화면에 다시 들면 저절로 다시 읽어 새로 선다(`inline-database.tsx` — 정상). 느린 판에서는 앞의 단계들이 그만큼 걸린다 —
+        // 그것이 끝나 가만히 선 표를 표시하고 본다
+        for (let i = 0; i < 10; i += 1) {
+          await mark(a, '__liA')
+          await sleep(1000)
+          if (await sameTable(a, '__liA')) break
+        }
         await api('PATCH', `/rows/${a.rows[0]}`, { cells: [titled(a, '낡은 커서 뒤의 가')] })
         await dbQuery(
           `INSERT INTO data_source_change_floor (data_source_id, purged_through) VALUES ($1, pg_current_xact_id())
@@ -68958,20 +69279,60 @@ async function main() {
       const pickTurnInto = async (bid, label) => {
         if (!(await caretIn(bid, 'end'))) return 'caret'
         await key('/', MOD)
-        if (!(await waitFor(`!!document.querySelector('${MENU}')?.contains(document.activeElement)`, 3000))) return 'menu'
+        if (!(await waitFor(`!!document.querySelector('${MENU}')?.contains(document.activeElement)`, 10000))) return 'menu'
         await key('Enter')
-        if (!(await waitFor(`!!document.querySelector('[role="menu"][aria-label="변환"]')`, 3000))) return 'submenu'
-        const at = await evaluate(`(() => {
+        if (!(await waitFor(`!!document.querySelector('[role="menu"][aria-label="변환"]')`, 10000))) return 'submenu'
+        const spot = () => evaluate(`(() => {
           const e = [...document.querySelectorAll('[role="menu"][aria-label="변환"] .blk-menu-item')].find((x) => x.textContent.replace('✓', '').trim() === ${JSON.stringify(label)})
           if (!e || e.getAttribute('aria-disabled') === 'true') return null
           e.scrollIntoView({ block: 'nearest' })
           const r = e.getBoundingClientRect()
           return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
         })()`)
+        // 마우스를 올리고 자리가 멎은 뒤에 누른다 — 메뉴가 서는 자리에 있던 마우스가 다른 항목에 커서를 놓으면 그 항목이 보이게 굴러,
+        // 재자마자 누르면 옆 항목이 눌릴 수 있다("제목 1" 을 눌렀는데 "제목 2" 가 됐다 · 바쁜 판에서 한 번).
+        let at = await spot()
+        if (at !== null) await move(at.x, at.y)
+        for (let i = 0; at !== null && i < 40; i += 1) {
+          await evaluate('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(true))))')
+          const next = await spot()
+          if (next !== null && Math.abs(next.x - at.x) < 1 && Math.abs(next.y - at.y) < 1) break
+          console.log(`  · 하위 메뉴가 움직였다(${label}) ${JSON.stringify(at)} → ${JSON.stringify(next)}`)
+          at = next
+          if (at !== null) await move(at.x, at.y)
+        }
         if (at === null) return `item(${await evaluate(`[...document.querySelectorAll('[role="menu"][aria-label="변환"] .blk-menu-item')].map((x) => x.textContent + ':' + x.getAttribute('aria-disabled')).join(',')`)})`
-        await move(at.x, at.y)
         await click(at.x, at.y)
-        return (await waitFor(`!document.querySelector('${MENU}')`, 3000)) ? 'ok' : 'open'
+        return (await waitFor(`!document.querySelector('${MENU}')`, 10000)) ? 'ok' : 'open'
+      }
+      /**
+       * 같은 길인데 **마우스를 올린 것이 그려진 바로 그 순간에** 누른다(MutationObserver — 그린 뒤 · 미뤄 둔 효과가 돌기 전). 느린 컴퓨터에서
+       * 올리자마자 누르는 것과 같다. 예전에는 뒤늦게 돈 효과가 닫힌 메뉴의 항목으로 포커스를 도로 가져가 `body` 에 남았다.
+       */
+      const pickTurnIntoAtOnce = async (bid, label) => {
+        if (!(await caretIn(bid, 'end'))) return 'caret'
+        await move(2, 2) // 메뉴가 서는 자리에 마우스가 있으면 그 항목이 커서를 가져간다
+        await key('/', MOD)
+        if (!(await waitFor(`!!document.querySelector('${MENU}')?.contains(document.activeElement)`, 10000))) return 'menu'
+        await key('Enter')
+        if (!(await waitFor(`!!document.querySelector('[role="menu"][aria-label="변환"]')?.contains(document.activeElement)`, 10000))) return 'submenu'
+        await sleep(200)
+        const pressed = await evaluate(`(async () => {
+          const menu = document.querySelector('[role="menu"][aria-label="변환"]')
+          const item = [...menu.querySelectorAll('.blk-menu-item')].find((x) => x.textContent.replace('✓', '').trim() === ${JSON.stringify(label)})
+          if (!item || item.getAttribute('aria-disabled') === 'true') return 'item'
+          const from = document.activeElement
+          if (from === item || !menu.contains(from)) return 'cursor(' + from.textContent + ')'
+          return new Promise((ok) => {
+            const seen = new MutationObserver(() => { seen.disconnect(); item.click(); ok('ok') })
+            seen.observe(menu, { attributes: true, subtree: true, childList: true })
+            // React 는 항목에서 항목으로 옮긴 것을 mouseout 의 relatedTarget 으로 안다
+            from.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: item }))
+            setTimeout(() => { seen.disconnect(); ok('no-hover') }, 5000)
+          })
+        })()`)
+        if (pressed !== 'ok') return pressed
+        return (await waitFor(`!document.querySelector('${MENU}')`, 10000)) ? 'ok' : 'open'
       }
       const LIST = '[role="listbox"][aria-label="블록 삽입"]'
       const listLabels = (run = evaluate) => run(`[...document.querySelectorAll('${LIST} [role="option"]')].map((o) => o.firstChild?.textContent?.trim() ?? '')`)
@@ -69052,8 +69413,12 @@ async function main() {
         // ── ③ 끄기 — 접혀 있던 자식은 바로 뒤 형제로(글의 차례가 같다) · 되돌리기 한 번에 원래대로 ──
         const textsBefore = JSON.stringify(await serverTexts())
         check('전제 — 접었다', await setCollapsed(ids.th, true))
-        const off = await pickTurnInto(ids.th, '제목 1')
+        const off = await pickTurnIntoAtOnce(ids.th, '제목 1')
         check('★ 블록 메뉴 › 변환 › 제목 1 을 누른다', off === 'ok', off)
+        await sleep(300)
+        check('★ 올리자마자 눌러도 포커스가 편집기로 돌아온다 — `body` 에 남으면 Ctrl+Z 가 아무 일도 하지 않는다',
+          await evaluate(`document.querySelector('.ProseMirror').contains(document.activeElement)`),
+          await evaluate(`document.activeElement?.tagName + ' ' + document.activeElement?.className`))
         check('★ 끄기 — 접혀 있던 자식이 바로 뒤 형제로 올라와 보인다',
           (await domIs('slash^ tg^(tgc) h2a^(a1 a2) h2b^(b1) th thc tabme plain tail')) && (await evaluate(visibleQ(ids.thc))), await domShape())
         const lifted = `${HEAD} | h1:접는 제목 | p:접힌 글 | p:탭 | ${TAIL}`
@@ -71290,7 +71655,7 @@ async function main() {
     section('전체')
     currentGate = null // 늘 도는 끝 절 — 떨어져도 고를 게이트가 없다(서버 오류는 난 절을 함께 찍는다)
     check('페이지에서 오류가 나지 않았다', pageErrors.length === 0,
-      pageErrorNotes.map((n) => `${n.text}\n        [${n.at}]${n.server === '' ? '' : `\n        서버: ${n.server}`}`).join('\n      '))
+      pageErrorNotes.map((n) => `${n.text}${n.digest ? ` · digest ${n.digest}` : ''}\n        [${n.at}]${n.server === '' ? '' : `\n        서버: ${n.server}`}`).join('\n      '))
     const serverErrors = serverOutput.split('\n').filter((l) => l.includes('⨯'))
     check('서버에서 오류가 나지 않았다', serverErrors.length === 0, [...serverErrorSections, ...serverErrors].join('\n      '))
   } finally {

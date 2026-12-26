@@ -16,7 +16,7 @@
  *   · 읽기 전용이면 아무것도 그리지 않는다
  */
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { firstEnabled, navigateMenu, tableAxisMenuItems, type MenuCursor, type MenuItem } from '@/lib/editor/block-menu'
@@ -229,7 +229,8 @@ function TableAxisMenu({ menu, onRun, onClose }: { menu: OpenMenu; onRun: (item:
   const rootRef = useRef<HTMLDivElement | null>(null)
   const itemRefs = useRef(new Map<string, HTMLButtonElement>())
 
-  useEffect(() => {
+  // 그리는 순간에 바로 옮긴다(layout) — 미루면 닫으며 편집기에 준 포커스를 도로 가져간다(`block-menu.tsx` 의 같은 자리)
+  useLayoutEffect(() => {
     const id = menu.items[cursor.index]?.id
     if (id) itemRefs.current.get(id)?.focus()
   }, [cursor, menu.items])

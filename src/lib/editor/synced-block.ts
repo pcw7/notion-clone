@@ -102,13 +102,18 @@ function nestingBrokenIn(doc: PmNode, from: number, to: number): boolean {
 function changedSpan(tr: Transaction): { from: number; to: number } | null {
   let from = Infinity
   let to = -Infinity
-  tr.mapping.maps.forEach((map, i) => {
-    const rest = tr.mapping.slice(i + 1)
+  // 범위 하나를 단계마다 앞으로 옮기며 넓힌다(자리 옮기기는 순서를 지킨다) — 단계마다 뒤의 단계를 다시 훑으면 모두 바꾸기(1만 단계 ·
+  // FR-1)에서 제곱이 된다
+  for (const map of tr.mapping.maps) {
+    if (from <= to) {
+      from = map.map(from, -1)
+      to = map.map(to, 1)
+    }
     map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
-      from = Math.min(from, rest.map(newStart, -1))
-      to = Math.max(to, rest.map(newEnd, 1))
+      from = Math.min(from, newStart)
+      to = Math.max(to, newEnd)
     })
-  })
+  }
   if (from > to) return null
   const size = tr.doc.content.size
   return { from: Math.max(0, Math.min(from, size)), to: Math.max(0, Math.min(to, size)) }
