@@ -33,6 +33,25 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
   })
 }
 
+/**
+ * 쓰기 — `run` 의 요청들이 **커밋될 때까지** 기다린다(FX-25).
+ *
+ * 요청의 성공(`onsuccess`)은 아직 커밋이 아니다. 그 사이 문서가 사라지면(일을 마친 숨은 틀을 내린다 · 다른 화면으로 떠난다) 브라우저가
+ * 트랜잭션을 취소해, 저장했다고 답한 것이 남지 않고 지웠다고 답한 것이 남는다. 할당량 초과도 커밋에서야 드러난다.
+ */
+export async function writeCommitted<T>(store: IDBObjectStore, run: (store: IDBObjectStore) => Promise<T>): Promise<T> {
+  const tx = store.transaction
+  const committed = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB 저장이 취소됐습니다'))
+  })
+  // 요청이 먼저 실패하면 `run` 이 던진다 — 그때 이 약속은 아무도 기다리지 않는다
+  committed.catch(() => undefined)
+  const value = await run(store)
+  await committed
+  return value
+}
+
 /** 보존본 데이터베이스를 연다(없으면 만든다) — 사람 하나의 보존본을 다루는 쪽(`offline/offline-pending.ts` · OF-3)도 이것으로 연다. */
 export function openPendingDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -55,18 +74,16 @@ export function openPendingDatabase(): Promise<IDBDatabase> {
 }
 
 function indexedDbStore(db: IDBDatabase): PendingEditStore {
-  const tx = <T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
-    request(run(db.transaction(STORE_NAME, mode).objectStore(STORE_NAME)))
+  const open = (mode: IDBTransactionMode): IDBObjectStore => db.transaction(STORE_NAME, mode).objectStore(STORE_NAME)
 
   return {
     durable: true,
     async read(key) {
-      const row = await tx<Row | undefined>('readonly', (s) => s.get(key))
+      const row = await request<Row | undefined>(open('readonly').get(key))
       return row === undefined ? null : new Uint8Array(row.update)
     },
     async write(key, update) {
-      if (update === null) await tx('readwrite', (s) => s.delete(key))
-      else await tx('readwrite', (s) => s.put({ key, update } satisfies Row))
+      await writeCommitted<unknown>(open('readwrite'), (s) => (update === null ? request(s.delete(key)) : request(s.put({ key, update } satisfies Row))))
     },
   }
 }
