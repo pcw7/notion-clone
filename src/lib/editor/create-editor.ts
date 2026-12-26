@@ -37,6 +37,7 @@ import type { BreadcrumbTrail } from '../block/breadcrumb.ts'
 import { atomMarksPlugin } from './atom-marks.ts'
 import { breadcrumbPlugin } from './breadcrumb-plugin.ts'
 import { blockIdPlugin } from './block-id-plugin.ts'
+import { tableCellMemoryPlugin } from './table.ts'
 import { clipboardPlugin } from './block-clipboard.ts'
 import { imageDropPlugin } from './image-drop.ts'
 import { blockSelectionPlugin } from './block-selection-plugin.ts'
@@ -157,6 +158,8 @@ export function editingPlugins(deps: EditorDeps): Plugin[] {
     // 심플 테이블(Phase 2 1d) — 셀 사각 선택(끌기 · Shift+방향키) · 고른 셀 지우기 · 셀째 붙여넣기 · 모양이 틀린 표 고치기(`fixTables`).
     // 클립보드 플러그인 뒤다 — 셀 안에 우리 블록 묶음 · 글자를 붙이면 그쪽이 평문으로 먼저 받고, 표 HTML 은 이쪽으로 넘긴다.
     tableEditing(),
+    // 캐럿이 있던 셀(TB-1) — 블록 메뉴의 '표'가 옮길 행 · 열을 정한다.
+    tableCellMemoryPlugin(),
     // 접힘(F-01-13). 편집기 DOM 에 속성을 직접 달면 PM 이 다시 그리며 지운다 —
     // 데코레이션으로만 그린다(`collapse-plugin.ts` 머리말).
     collapsePlugin(deps.isCollapsed),

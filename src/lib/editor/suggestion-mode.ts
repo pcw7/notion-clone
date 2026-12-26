@@ -51,6 +51,12 @@ export const suggestionModeKey = new PluginKey<ModeState>('suggestion-mode')
 /** 수락 · 거절의 트랜잭션 표지(SG-3 · `suggestion-resolve.ts`) — 마크를 떼고 글을 지우지만 제안으로 다시 쓰지 않는다. */
 export const SUGGESTION_RESOLVE_META = 'suggestion-resolve'
 
+/**
+ * 구조를 바꾸는 명령이 다는 표지(TB-1) — 켜져 있으면 늘 막는다(S10). 문서의 차이(findDiff)만으로는 한 칸의 글만 다른 행 · 열 옮기기나
+ * 칸 하나만 비우는 지우기가 글 편집으로 읽힐 수 있어, 표의 옮기기 · 복제 · 내용 지우기는 스스로 구조라고 말한다.
+ */
+export const SUGGESTION_STRUCTURE_META = 'suggestion-structure'
+
 /** 제안의 id — 서버 `suggestion.id`(uuid)가 된다(SG-2). */
 const randomSid = (): string => globalThis.crypto.randomUUID()
 
@@ -375,6 +381,7 @@ export function suggestTransaction(
   const authorId = suggestingAuthor(state)
   if (authorId === null || !tr.docChanged || tr.before !== state.doc || isRemote?.(tr) === true) return { tr }
   if (tr.getMeta(SUGGESTION_RESOLVE_META) !== undefined) return { tr }
+  if (tr.getMeta(SUGGESTION_STRUCTURE_META) !== undefined) return { blocked: 'structure' }
   const shape = textChangeOf(state, tr)
   if (shape.kind === 'none') return { tr }
   if (shape.kind === 'blocked') return { blocked: shape.reason }

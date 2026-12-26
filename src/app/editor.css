@@ -1536,6 +1536,14 @@
 .blk-table-handle[data-axis='row'] { width: 10px; }
 .blk-table-handle[data-axis='column'] { height: 10px; }
 .blk-table-handle:hover { background: rgba(35, 131, 226, 0.2); border-color: rgba(35, 131, 226, 0.6); }
+/* 행 · 열 끌기(TB-1) — 손가락으로 끌 때 화면이 구르지 않게 · 끄는 동안 글자가 골라지지 않게. 덮개는 끄는 행 · 열을 흐리게 한다. */
+.blk-table-handle { touch-action: none; }
+body[data-table-drag],
+body[data-table-drag] * { cursor: grabbing !important; user-select: none !important; }
+.blk-table-dim,
+.blk-table-drop { position: absolute; pointer-events: none; }
+.blk-table-dim { z-index: 4; background: rgba(255, 255, 255, 0.6); }
+.blk-table-drop { z-index: 5; border-radius: 2px; background: rgba(35, 131, 226, 0.85); }
 .blk-table-add {
   display: grid;
   place-items: center;
@@ -2497,6 +2505,7 @@ span.blk-equation {
     .blk-editor .blk-table[data-row-header='true'] td:first-child { background: rgba(255, 255, 255, 0.03); }
     .blk-editor .blk-table td.selectedCell { background: rgba(35, 131, 226, 0.28); }
     .blk-table-handle { border-color: #404040; background: #171717; }
+    .blk-table-dim { background: rgba(23, 23, 23, 0.6); }
     .blk-format-button:hover, .blk-format-color:hover, .blk-format-color[aria-checked='true'] { background: rgba(255, 255, 255, 0.055); }
     .blk-format-sep { background: #333333; }
     .blk-format-link-input { border-color: #404040; background: var(--background); }

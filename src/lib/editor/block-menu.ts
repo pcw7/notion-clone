@@ -55,7 +55,7 @@ import { colorLabel } from './color-names.ts'
 import { blockTypeLabel, toggleHeadingLabel } from './slash-menu.ts'
 import { canWrapInSyncedBlock } from './synced-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
-import { tableShape, type TableEdit } from './table.ts'
+import { tableShape, type AnyTableEdit } from './table.ts'
 import { reducesMotion } from '../settings/device-preferences.ts'
 import { shortcutDisplay } from '../shortcuts/registry.ts'
 
@@ -115,9 +115,11 @@ export type BlockMenuAction =
   // 파일 ↔ PDF(PD-1) — 타입만 바뀐다. 파일 블록이 올린 PDF 를 가리킬 때 "PDF로 펼치기" · PDF 블록이면 "파일 카드로 바꾸기".
   | { readonly kind: 'pdf_swap'; readonly blockId: string }
   // 심플 테이블(Phase 2 1d-2 · F-01-18) — 머리 줄 · 머리 열 · 행 · 열. 블록 메뉴의 '표' 와 셀 위 손잡이 메뉴가 같은 동작이다.
-  | { readonly kind: 'table_edit'; readonly blockId: string; readonly change: TableEdit }
+  | { readonly kind: 'table_edit'; readonly blockId: string; readonly change: AnyTableEdit }
   // 표를 데이터베이스로(TD-1) — 서버 명령이다(편집기 안의 편집이 아니다 · 되돌리기로 돌아가지 않는다). 부르는 쪽이 서버에 쌓인 뒤 요청한다.
   | { readonly kind: 'table_to_database'; readonly blockId: string }
+  /** 표를 본문 폭에 맞춘다(TB-1) — 폭은 화면이 잰다. */
+  | { readonly kind: 'table_fit_width'; readonly blockId: string }
   // 동기화 블록(SB-1 · SB-4) — 고른 블록들을 새 원본으로 감싼다(변환 목록의 끝) · 동기화 해제(그 블록의 머리 단추가 한다 ⑫).
   | { readonly kind: 'synced_wrap' }
   | { readonly kind: 'synced_unsync'; readonly blockId: string }
@@ -305,9 +307,10 @@ export function blockMenuItems(
   ]
 
   // 표(1d-2) — 표 하나를 골랐을 때 켠다. 머리 플래그는 켜고 끄는 항목, 행 · 열은 끝에 더한다(자리를 고르는 넣기 · 지우기는 셀 위
-  // 손잡이의 메뉴 — `tableAxisMenuItems`). 키보드만으로 닿는 길이다(F-12-13 — 손잡이는 마우스 · 터치용 보조 UI).
+  // 손잡이의 메뉴 — `table-structure.ts` 의 `tableAxisMenuItems`). 키보드만으로 닿는 길이다(F-12-13 — 손잡이는 마우스 · 터치용 보조 UI).
   const shape = blocks.length === 1 ? tableShape(state.doc, blocks[0]!.id) : null
   const tableId = shape !== null ? blocks[0]!.id : ''
+  // 옮기기 · 폭 맞춤(TB-1)은 메뉴를 그릴 때 `table-structure.ts` 의 `withTableStructureItems` 가 더한다(첫 JS 에 싣지 않는다).
   const table: MenuItem[] = [
     {
       id: 'table:column_header', label: '머리 줄', enabled: shape !== null, toggle: true, checked: shape?.columnHeader ?? false,
@@ -412,28 +415,6 @@ export function blockMenuItems(
       enabled: blocks.length > 0 && !hasPageRef,
       action: { kind: 'delete' },
     },
-  ]
-}
-
-/**
- * 셀 위 손잡이의 메뉴(1d-2) — 행이면 위 · 아래에 넣기 · 지우기, 열이면 왼쪽 · 오른쪽에 넣기 · 지우기. 마지막 남은 행 · 열의 지우기는
- * 꺼 둔다(표를 지우는 것은 블록 지우기다). 표가 아니면 빈 목록.
- */
-export function tableAxisMenuItems(state: EditorState, blockId: string, axis: 'row' | 'column', index: number): MenuItem[] {
-  const shape = tableShape(state.doc, blockId)
-  if (shape === null) return []
-  const edit = (change: TableEdit): BlockMenuAction => ({ kind: 'table_edit', blockId, change })
-  if (axis === 'row') {
-    return [
-      { id: 'row:above', label: '위에 행 넣기', enabled: true, action: edit({ kind: 'add_row', at: index }) },
-      { id: 'row:below', label: '아래에 행 넣기', enabled: true, action: edit({ kind: 'add_row', at: index + 1 }) },
-      { id: 'row:remove', label: '행 지우기', enabled: shape.rows > 1, action: edit({ kind: 'remove_row', index }) },
-    ]
-  }
-  return [
-    { id: 'column:left', label: '왼쪽에 열 넣기', enabled: true, action: edit({ kind: 'add_column', at: index }) },
-    { id: 'column:right', label: '오른쪽에 열 넣기', enabled: true, action: edit({ kind: 'add_column', at: index + 1 }) },
-    { id: 'column:remove', label: '열 지우기', enabled: shape.columns > 1, action: edit({ kind: 'remove_column', index }) },
   ]
 }
 

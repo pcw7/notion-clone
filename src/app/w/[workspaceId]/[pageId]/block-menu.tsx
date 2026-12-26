@@ -50,7 +50,7 @@ import {
   turnSelectionIntoCommand,
 } from '@/lib/editor/block-selection'
 import type { CommandDeps } from '@/lib/editor/commands'
-import { editTableCommand } from '@/lib/editor/table'
+import { editTableStructureCommand, TABLE_ANNOUNCE_EVENT, tableMoveMessage, withTableStructureItems } from '@/lib/editor/table-structure'
 import { ownHostsOf } from '@/lib/block/embed-origin'
 import { pdfSwapOf, swapBookmarkEmbedCommand, swapFilePdfCommand } from '@/lib/editor/file-block-commands'
 import { fileMetaOfResponse } from '@/lib/editor/file-meta'
@@ -143,7 +143,7 @@ function Submenu({ label, children }: { label: string; children: ReactNode }) {
 export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, moveBlocks, inlineHost, databaseShape }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
   const buildItems = (pdfFiles: ReadonlySet<string>): MenuItem[] =>
-    blockMenuItems(
+    withTableStructureItems(view.state, blockMenuItems(
       view.state,
       deps,
       ownHostsOf([window.location.origin]),
@@ -160,7 +160,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       (fileId) => pdfFiles.has(fileId),
       listMenuItem(view.state),
       moveBlocks === undefined ? null : { suggesting: moveBlocks.suggesting, online: moveBlocks.online },
-    )
+    ))
   const [pdfFiles, setPdfFiles] = useState<ReadonlySet<string>>(() => new Set())
   // 연결 · 제안 모드가 바뀌면 "다른 페이지로 옮기기…"(MV-1)가 켜지고 꺼진다 — 그때와 PDF 임을 알았을 때만 다시 셈한다
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -284,9 +284,25 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       case 'list_format':
         setListFormatCommand(action.headIds, action.format)(view.state, dispatch)
         break
-      case 'table_edit':
-        editTableCommand(action.blockId, action.change, deps.newId)(view.state, dispatch)
+      case 'table_edit': {
+        const before = view.state.doc
+        editTableStructureCommand(action.blockId, action.change, deps.newId)(view.state, dispatch)
+        // 옮겼으면 알린다(TB-1) — 제안 모드가 막았으면 문서가 그대로라 말하지 않는다.
+        const message = tableMoveMessage(action.change)
+        if (message !== null && view.state.doc !== before) view.dom.dispatchEvent(new CustomEvent(TABLE_ANNOUNCE_EVENT, { bubbles: true, detail: message }))
         break
+      }
+      case 'table_fit_width': {
+        // 본문 폭은 그 표의 감싸개 — 칼럼 · 토글 안이면 그 자리의 폭이다.
+        const wrap = view.dom.querySelector<HTMLElement>(`[data-block-id="${action.blockId}"] .blk-table`)
+        if (wrap) {
+          // `clientWidth` 는 안쪽 여백까지다 — 빼고, 겹친 바깥 테두리의 1px 도 뺀다(열 폭의 합 + 1 이 표의 폭).
+          const style = getComputedStyle(wrap)
+          const px = Math.floor(wrap.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) - 1
+          editTableStructureCommand(action.blockId, { kind: 'fit_width', px }, deps.newId)(view.state, dispatch)
+        }
+        break
+      }
       case 'table_to_database':
         onTableToDatabase?.(action.blockId)
         break

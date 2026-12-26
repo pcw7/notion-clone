@@ -38,7 +38,8 @@ import { pageToMarkdown } from '../export/markdown.ts'
 import { bind, exchange, peer } from '../testing/collab-peers.ts'
 import { findBlockIdFixes } from './block-id-plugin.ts'
 import { BlockSelection, isBlockSelection, selectAllBlocksCommand } from './block-selection.ts'
-import { blockMenuItems, tableAxisMenuItems } from './block-menu.ts'
+import { blockMenuItems } from './block-menu.ts'
+import { tableAxisMenuItems } from './table-structure.ts'
 import { plainTextForBlocks } from './block-clipboard.ts'
 import { applyTurnInto, indentCommand, mergeBackwardCommand, mergeForwardCommand, splitBlockCommand } from './commands.ts'
 import { projectDocument, validateDoc, type EditorBlock } from './document.ts'
@@ -554,15 +555,19 @@ describe('⑪ 메뉴', () => {
     assert.equal(tableItem(both).enabled, false)
   })
 
-  test('★ 손잡이 메뉴 — 행은 위 · 아래 · 지우기, 열은 왼쪽 · 오른쪽 · 지우기 · 마지막이면 지우기가 꺼진다', () => {
+  test('★ 손잡이 메뉴 — 넣기 · 옮기기 · 복제 · 내용 지우기 · 지우기 · 마지막이면 지우기가 꺼진다', () => {
     const t = table(row('a', 'b'))
     const state = stateOf([t])
     const rows = tableAxisMenuItems(state, t.id, 'row', 0)
-    assert.deepEqual(rows.map((i) => [i.id, i.enabled]), [['row:above', true], ['row:below', true], ['row:remove', false]])
+    assert.deepEqual(rows.map((i) => [i.id, i.enabled]), [
+      ['row:above', true], ['row:below', true], ['row:up', false], ['row:down', false], ['row:duplicate', true], ['row:clear', true], ['row:remove', false],
+    ])
     assert.deepEqual(rows[1]!.action, { kind: 'table_edit', blockId: t.id, change: { kind: 'add_row', at: 1 } })
     const columns = tableAxisMenuItems(state, t.id, 'column', 1)
-    assert.deepEqual(columns.map((i) => [i.id, i.enabled]), [['column:left', true], ['column:right', true], ['column:remove', true]])
-    assert.deepEqual(columns[2]!.action, { kind: 'table_edit', blockId: t.id, change: { kind: 'remove_column', index: 1 } })
+    assert.deepEqual(columns.map((i) => [i.id, i.enabled]), [
+      ['column:left', true], ['column:right', true], ['column:move_left', true], ['column:move_right', false], ['column:duplicate', true], ['column:clear', true], ['column:remove', true],
+    ])
+    assert.deepEqual(columns.at(-1)!.action, { kind: 'table_edit', blockId: t.id, change: { kind: 'remove_column', index: 1 } })
     assert.deepEqual(tableAxisMenuItems(state, 'not-a-table', 'row', 0), [])
   })
 })
