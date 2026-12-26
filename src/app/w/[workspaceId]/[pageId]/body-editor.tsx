@@ -1045,7 +1045,7 @@ export function BodyEditor({
       setFindQueryText(query)
       const view = viewRef.current
       if (!view) return
-      view.dispatch(setFindQuery(view.state.tr, query, view.state.selection.from))
+      view.dispatch(setFindQuery(view.state.tr, query, view.state.selection.from, findStateOf(view.state).caseSensitive))
       revealFindMatch()
     },
     [revealFindMatch],
@@ -2626,11 +2626,15 @@ export function BodyEditor({
       {findOpen && (
         <FindBar
           inputRef={findInputRef}
+          viewRef={viewRef}
           query={findQuery}
           counter={findInfo.counter}
           empty={findInfo.empty}
+          canReplace={editable}
+          suggesting={suggesting}
           onQuery={onFindQuery}
           onStep={onFindStep}
+          onReveal={revealFindMatch}
           onClose={closeFind}
         />
       )}
