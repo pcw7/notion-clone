@@ -143,6 +143,33 @@ describe('blockMenuItems — 무엇이 켜져 있는가', () => {
     assert.equal(blockMenuItems(one, deps()).some((i) => i.id === 'move_to_page'), false)
   })
 
+  test('변환 → 페이지(MV-2) — 목록의 맨 끝 · 켜지면 되돌릴 수 없다고 알리고 · 꺼지면 까닭을 말한다 · 재료가 없으면 서지 않는다', () => {
+    const [a, d, p, s, inside] = [nextId(), nextId(), nextId(), nextId(), nextId()]
+    const state = stateOf([blk(a, 'toggle', 'A'), blk(d, 'divider'), blk(p, 'page', '하위'), blk(s, 'synced_block', '', [blk(inside, 'paragraph', '안')])])
+    const items = (picked: EditorState, online = true, suggesting = false) =>
+      item(blockMenuItems(picked, deps(), [], null, null, () => false, null, { online, suggesting }), 'turn_into').children ?? []
+    const page = (picked: EditorState, online = true, suggesting = false): MenuItem => item(items(picked, online, suggesting), 'turn_into:page')
+    const one = select(state, a)
+    assert.equal(items(one).at(-1)?.id, 'turn_into:page')
+    assert.equal(page(one).separatorBefore, true)
+    assert.equal(page(one).enabled, true)
+    assert.match(page(one).description ?? '', /실행 취소로 돌아가지 않습니다/)
+    assert.deepEqual(page(one).action, { kind: 'turn_into_page', blockIds: [a] })
+    const cases: readonly (readonly [MenuItem, RegExp])[] = [
+      [page(one, true, true), /제안 모드/],
+      [page(one, false), /오프라인/],
+      [page(select(state, a, d)), /글이 없는 블록/],
+      [page(select(state, p)), /하위 페이지/],
+      [page(select(state, inside)), /동기화 블록 안/],
+    ]
+    for (const [off, why] of cases) {
+      assert.equal(off.enabled, false)
+      assert.match(off.description ?? '', why)
+    }
+    const plain = item(blockMenuItems(one, deps()), 'turn_into').children ?? []
+    assert.equal(plain.some((i) => i.id === 'turn_into:page'), false)
+  })
+
   test('블록 선택이 아니면 동작 항목이 꺼진다', () => {
     const a = nextId()
     let state = stateOf([blk(a, 'paragraph', 'A')])

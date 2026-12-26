@@ -64,6 +64,7 @@ import { setFilePlace } from '@/lib/editor/image-drop'
 import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import { findContainerById } from '@/lib/editor/pm-blocks'
 // 메뉴는 연 뒤에야 받는다(BD-2) — 편집기가 준비되면 미리 받는다(`prefetchEditorPopups`)
+import { HANDLE_HEIGHT_PX } from '@/lib/editor/submenu-place'
 import { BlockMenuLazy as BlockMenu } from './body-popups-lazy'
 import type { BlockMenuProps } from './block-menu'
 import { GripVertical, Plus } from 'lucide-react'
@@ -93,7 +94,7 @@ type Guide = { top: number; left: number; width?: number; height?: number }
  */
 type MenuAt = { top: number; left: number; view: EditorView }
 /** 핸들 한 줄의 높이(`.blk-gutter` 의 height). 메뉴는 그 아래에 뜬다. */
-const GUTTER_HEIGHT_PX = 24
+const GUTTER_HEIGHT_PX = HANDLE_HEIGHT_PX
 type Drag = {
   ids: string[]
   startX: number

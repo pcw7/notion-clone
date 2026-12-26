@@ -93,10 +93,10 @@ const fail = (reason: MoveBlocksFailure): MoveBlocksResult => ({ ok: false, reas
 
 const SUGGESTION_MARKS: ReadonlySet<string> = new Set([SUGGESTION_INSERT_MARK, SUGGESTION_DELETE_MARK, SUGGESTION_FORMAT_MARK])
 
-type LockedPage = { id: string; ancestor_path: string[]; perm_scope_id: string; version: string; properties: { title?: unknown } | null }
+export type LockedPage = { id: string; ancestor_path: string[]; perm_scope_id: string; version: string; properties: { title?: unknown } | null }
 
-/** 두 페이지 행을 LK-1 순서로 잠그고 그 순서를 돌려준다. */
-async function lockPages(tx: Tx, ctx: SessionContext, ids: readonly string[]): Promise<LockedPage[]> {
+/** 페이지 행(하나 · 둘)을 LK-1 순서로 잠그고 그 순서를 돌려준다. */
+export async function lockPages(tx: Tx, ctx: SessionContext, ids: readonly string[]): Promise<LockedPage[]> {
   return tx.query<LockedPage>(
     `SELECT id, ancestor_path, perm_scope_id, version, properties FROM block
       WHERE id = ANY($1::uuid[]) AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'
@@ -107,20 +107,20 @@ async function lockPages(tx: Tx, ctx: SessionContext, ids: readonly string[]): P
 }
 
 /** 밀린 투영이 있으면 하고 다시 연다 — 행이 본문과 같아야 옮길 행을 빠뜨리지 않는다. */
-async function caughtUp(tx: Tx, ctx: SessionContext, body: PageBodyWrite): Promise<PageBodyWrite> {
+export async function caughtUp(tx: Tx, ctx: SessionContext, body: PageBodyWrite): Promise<PageBodyWrite> {
   if (BigInt(body.seq) <= BigInt(body.projectedSeq)) return body
   const done = await body.finish({ deepPageRefs: 'lift' })
   if (!done.ok) throw new Error(`밀린 투영이 거부됐다(${done.reason}): ${body.pageId}`)
   return openPageBody(tx, ctx, body.pageId)
 }
 
-type Picked = {
+export type Picked = {
   readonly node: PmNode
   readonly place: BlockPlace
 }
 
 /** 고른 블록들을 문서 순서로 — 조상이 함께 온 자손은 뺀다. 하나라도 본문에 없으면 null. */
-function pickBlocks(doc: PmNode, pageId: string, ids: readonly string[]): Picked[] | null {
+export function pickBlocks(doc: PmNode, pageId: string, ids: readonly string[]): Picked[] | null {
   const wanted = new Set(ids)
   const found = new Set<string>()
   const out: Picked[] = []
@@ -158,7 +158,7 @@ function subtreeRows(
 }
 
 /** 서브트리에 하위 페이지 · 데이터베이스 · 제안이 있는가. */
-function inspect(root: PmNode): 'has_page' | 'suggestion' | null {
+export function inspect(root: PmNode): 'has_page' | 'suggestion' | null {
   let page = false
   let suggestion = false
   const visit = (node: PmNode): void => {
@@ -345,111 +345,144 @@ export async function moveBlocksToPage(
       if (problem !== null) return fail(problem)
     }
 
-    // ── 받는 쪽의 자리(경로 · 깊이) ──────────────────────────────────
-    const placeOf = new Map((input.places ?? []).map((p) => [p.id, p] as const))
-    const rootPath = [...to.ancestor_path, toPageId]
-    const targetDoc = normalizeBody(readBodyPm(target.ydoc), { seed: toPageId }).doc
-    const moved: { id: string; parent: string; path: readonly string[] }[] = []
-    for (const p of picked) {
-      // 자리의 부모가 받는 본문에 있으면 그 밑의 경로 — 아니면 맨 위. 행의 경로는 ④의 투영이 문서대로 다시 맞춘다
-      const place = placeOf.get(p.place.id)
-      const parent = place === undefined || place.parentId === toPageId ? null : findContainerById(targetDoc, place.parentId)
-      let parentPath: string[] = rootPath
-      let parentId = toPageId
-      if (parent !== null && canNestUnder(parent)) {
-        const $pos = targetDoc.resolve(parent.pos)
-        const above: string[] = []
-        for (let depth = 1; depth <= $pos.depth; depth += 1) {
-          if ($pos.node(depth).type.name === 'blockContainer') above.push(blockIdOf($pos.node(depth)))
-        }
-        parentId = parent.id
-        parentPath = [...rootPath, ...above, parent.id]
-      }
-      const { rows, height } = subtreeRows(p.node, parentId, parentPath)
-      if (parentPath.length + height - 1 >= MAX_TREE_DEPTH) return fail('too_deep')
-      moved.push(...rows)
-    }
-    const movedIds = moved.map((row) => row.id)
-
-    // ── 글자 범위 코멘트의 지금 자리(옮기기 전) ──────────────────────
-    const discussions = await tx.query<{ id: string; parent_block_id: string; anchor: unknown }>(
-      `SELECT id, parent_block_id, anchor FROM discussion
-        WHERE workspace_id = $1 AND page_id = $2 AND parent_block_id = ANY($3::uuid[]) AND anchor IS NOT NULL`,
-      [ctx.workspaceId, fromPageId, movedIds],
-    )
-    const ranges = discussions.flatMap((d) => {
-      const anchor = anchorFromStored(d.anchor)
-      const range = anchor === null ? null : resolveTextRangeAnchor(source.ydoc, d.parent_block_id, anchor)
-      return anchor === null || range === null || range.start >= range.end ? [] : [{ id: d.id, blockId: d.parent_block_id, anchor, range }]
+    const failure = await relocateBlocksIn(tx, ctx, {
+      from: fromPageId,
+      to,
+      source,
+      target,
+      picked,
+      places: input.places ?? [],
+      cut: picked.map((p) => p.place.id),
     })
-
-    // ── ③ 블록 행을 먼저 옮긴다 ──────────────────────────────────────
-    // 원본 본문 범위의 행만 — 본문(Y.Doc)에 남의 id 를 적어 넣어도 그 행은 움직이지 않는다
-    const inSource = new Set((await readBodyScope(tx, ctx, fromPageId)).filter((r) => !isRefType(r.type)).map((r) => r.id))
-    await tx.query(
-      `UPDATE block b
-          SET parent_id = m.parent, ancestor_path = ARRAY(SELECT jsonb_array_elements_text(m.path)::uuid),
-              perm_scope_id = $3, order_key = '~' || b.id::text
-         FROM jsonb_to_recordset($1::jsonb) AS m(id uuid, parent uuid, path jsonb)
-        WHERE b.id = m.id AND b.workspace_id = $2`,
-      [JSON.stringify(moved.filter((row) => inSource.has(row.id))), ctx.workspaceId, to.perm_scope_id],
-    )
-    await tx.query(
-      `UPDATE discussion SET page_id = $3 WHERE workspace_id = $1 AND page_id = $2 AND parent_block_id = ANY($4::uuid[])`,
-      [ctx.workspaceId, fromPageId, toPageId, movedIds],
-    )
-    // 백링크의 출처 · 칩의 리마인더 — 행을 새로 만들지 않고 옮긴다(새로 만들면 멘션 알림이 다시 가고 리마인더가 다시 울린다)
-    await tx.query(`UPDATE link_edge SET source_page_id = $2 WHERE source_page_id = $1 AND source_block_id = ANY($3::uuid[])`, [
-      fromPageId,
-      toPageId,
-      movedIds,
-    ])
-    await tx.query(`UPDATE reminder SET page_id = $2 WHERE page_id = $1 AND block_id = ANY($3::uuid[]) AND property_id IS NULL`, [
-      fromPageId,
-      toPageId,
-      movedIds,
-    ])
-
-    // ── ④ 두 본문 ────────────────────────────────────────────────────
-    source.change((tr) => {
-      const positions = picked.map((p) => findContainerById(tr.doc, p.place.id)!.pos)
-      const { ranges: cuts, emptiesDoc } = blockDeletionRanges(tr.doc, positions)
-      if (emptiesDoc) tr.insert(cuts[cuts.length - 1].to, emptyParagraphContainer())
-      for (let i = cuts.length - 1; i >= 0; i -= 1) tr.delete(cuts[i].from, cuts[i].to)
-    })
-    target.change((tr) => {
-      // 받는 본문에 같은 id 가 남아 있으면(되돌리기가 되살린 옛 사본) 그쪽에 새 id — 아니면 정규화가 옮겨 온 쪽의 id 를 바꾼다
-      for (const id of movedIds) {
-        const stale = findContainerById(tr.doc, id)
-        if (stale !== null) tr.setNodeMarkup(stale.pos, undefined, { ...stale.node.attrs, blockId: randomUUID() })
-      }
-      for (const p of picked) insertBlock(tr, toPageId, p.node, placeOf.get(p.place.id))
-    })
-
-    const left = await source.finish({ deepPageRefs: 'lift' })
-    if (!left.ok) throw new Error(`원본의 투영이 거부됐다(${left.reason}): ${fromPageId}`)
-    // 옮겨 온 멘션은 새로 부른 것이 아니다
-    const arrived = await target.finish({ deepPageRefs: 'lift', quietMentions: true })
-    if (!arrived.ok) {
-      if (arrived.reason === 'doc_too_large') return fail('too_large')
-      throw new Error(`받는 페이지의 투영이 거부됐다(${arrived.reason}): ${toPageId}`)
-    }
-    // 원본의 투영은 빠진 행을 보지 못한다(이미 옮겼다) — 바뀐 페이지의 카운터는 여기서 올린다 [X-6]
-    await tx.query(`UPDATE block SET version = version + 1, last_edited_by = $2, last_edited_at = now() WHERE id = $1`, [
-      fromPageId,
-      ctx.userId,
-    ])
-
-    // ── ⑤ 코멘트 앵커 ────────────────────────────────────────────────
-    for (const item of ranges) {
-      const next = textRangeAnchor(target.ydoc, item.blockId, item.range.start, item.range.end)
-      if (next === null) continue
-      await tx.query(`UPDATE discussion SET anchor = $2::jsonb WHERE id = $1`, [
-        item.id,
-        JSON.stringify(storedAnchor({ ...next, quotedText: item.anchor.quotedText })),
-      ])
-    }
-
+    if (failure !== null) return fail(failure)
     return { ok: true, value: { toPageId, title: plainTitleOf(to.properties), places: picked.map((p) => p.place) } }
   })
+}
+
+/**
+ * 옮기기의 알맹이(③~⑤ — 머리말) — 고른 서브트리를 `from` 본문에서 `to` 페이지 본문으로. 부르는 쪽이 페이지 행을 잠그고 두 본문을 열었고(원본의
+ * 밀린 투영은 끝났다), 권한 · 거절을 이미 봤다. `cut` 은 원본 본문에서 빼는 블록 — 보통은 옮기는 것 그대로이고, 페이지로 바꾸기(MV-2)는 자식을
+ * 옮기고 그 부모 블록을 뺀다. 거절(`too_deep` · `too_large`)을 돌려주면 부르는 쪽이 트랜잭션을 되돌려야 한다.
+ */
+export async function relocateBlocksIn(
+  tx: Tx,
+  ctx: SessionContext,
+  move: {
+    readonly from: string
+    readonly to: LockedPage
+    readonly source: PageBodyWrite
+    readonly target: PageBodyWrite
+    readonly picked: readonly Picked[]
+    readonly places: readonly BlockPlace[]
+    readonly cut: readonly string[]
+  },
+): Promise<'too_deep' | 'too_large' | null> {
+  const { from: fromPageId, to, source, target, picked, cut } = move
+  const toPageId = to.id
+
+  // ── 받는 쪽의 자리(경로 · 깊이) ──────────────────────────────────
+  const placeOf = new Map(move.places.map((p) => [p.id, p] as const))
+  const rootPath = [...to.ancestor_path, toPageId]
+  const targetDoc = normalizeBody(readBodyPm(target.ydoc), { seed: toPageId }).doc
+  const moved: { id: string; parent: string; path: readonly string[] }[] = []
+  for (const p of picked) {
+    // 자리의 부모가 받는 본문에 있으면 그 밑의 경로 — 아니면 맨 위. 행의 경로는 ④의 투영이 문서대로 다시 맞춘다
+    const place = placeOf.get(p.place.id)
+    const parent = place === undefined || place.parentId === toPageId ? null : findContainerById(targetDoc, place.parentId)
+    let parentPath: string[] = rootPath
+    let parentId = toPageId
+    if (parent !== null && canNestUnder(parent)) {
+      const $pos = targetDoc.resolve(parent.pos)
+      const above: string[] = []
+      for (let depth = 1; depth <= $pos.depth; depth += 1) {
+        if ($pos.node(depth).type.name === 'blockContainer') above.push(blockIdOf($pos.node(depth)))
+      }
+      parentId = parent.id
+      parentPath = [...rootPath, ...above, parent.id]
+    }
+    const { rows, height } = subtreeRows(p.node, parentId, parentPath)
+    if (parentPath.length + height - 1 >= MAX_TREE_DEPTH) return 'too_deep'
+    moved.push(...rows)
+  }
+  const movedIds = moved.map((row) => row.id)
+
+  // ── 글자 범위 코멘트의 지금 자리(옮기기 전) ──────────────────────
+  const discussions = await tx.query<{ id: string; parent_block_id: string; anchor: unknown }>(
+    `SELECT id, parent_block_id, anchor FROM discussion
+      WHERE workspace_id = $1 AND page_id = $2 AND parent_block_id = ANY($3::uuid[]) AND anchor IS NOT NULL`,
+    [ctx.workspaceId, fromPageId, movedIds],
+  )
+  const ranges = discussions.flatMap((d) => {
+    const anchor = anchorFromStored(d.anchor)
+    const range = anchor === null ? null : resolveTextRangeAnchor(source.ydoc, d.parent_block_id, anchor)
+    return anchor === null || range === null || range.start >= range.end ? [] : [{ id: d.id, blockId: d.parent_block_id, anchor, range }]
+  })
+
+  // ── ③ 블록 행을 먼저 옮긴다 ──────────────────────────────────────
+  // 원본 본문 범위의 행만 — 본문(Y.Doc)에 남의 id 를 적어 넣어도 그 행은 움직이지 않는다
+  const inSource = new Set((await readBodyScope(tx, ctx, fromPageId)).filter((r) => !isRefType(r.type)).map((r) => r.id))
+  await tx.query(
+    `UPDATE block b
+        SET parent_id = m.parent, ancestor_path = ARRAY(SELECT jsonb_array_elements_text(m.path)::uuid),
+            perm_scope_id = $3, order_key = '~' || b.id::text
+       FROM jsonb_to_recordset($1::jsonb) AS m(id uuid, parent uuid, path jsonb)
+      WHERE b.id = m.id AND b.workspace_id = $2`,
+    [JSON.stringify(moved.filter((row) => inSource.has(row.id))), ctx.workspaceId, to.perm_scope_id],
+  )
+  await tx.query(
+    `UPDATE discussion SET page_id = $3 WHERE workspace_id = $1 AND page_id = $2 AND parent_block_id = ANY($4::uuid[])`,
+    [ctx.workspaceId, fromPageId, toPageId, movedIds],
+  )
+  // 백링크의 출처 · 칩의 리마인더 — 행을 새로 만들지 않고 옮긴다(새로 만들면 멘션 알림이 다시 가고 리마인더가 다시 울린다)
+  await tx.query(`UPDATE link_edge SET source_page_id = $2 WHERE source_page_id = $1 AND source_block_id = ANY($3::uuid[])`, [
+    fromPageId,
+    toPageId,
+    movedIds,
+  ])
+  await tx.query(`UPDATE reminder SET page_id = $2 WHERE page_id = $1 AND block_id = ANY($3::uuid[]) AND property_id IS NULL`, [
+    fromPageId,
+    toPageId,
+    movedIds,
+  ])
+
+  // ── ④ 두 본문 ────────────────────────────────────────────────────
+  source.change((tr) => {
+    const positions = cut.map((id) => findContainerById(tr.doc, id)!.pos)
+    const { ranges: cuts, emptiesDoc } = blockDeletionRanges(tr.doc, positions)
+    if (emptiesDoc) tr.insert(cuts[cuts.length - 1].to, emptyParagraphContainer())
+    for (let i = cuts.length - 1; i >= 0; i -= 1) tr.delete(cuts[i].from, cuts[i].to)
+  })
+  target.change((tr) => {
+    // 받는 본문에 같은 id 가 남아 있으면(되돌리기가 되살린 옛 사본) 그쪽에 새 id — 아니면 정규화가 옮겨 온 쪽의 id 를 바꾼다
+    for (const id of movedIds) {
+      const stale = findContainerById(tr.doc, id)
+      if (stale !== null) tr.setNodeMarkup(stale.pos, undefined, { ...stale.node.attrs, blockId: randomUUID() })
+    }
+    for (const p of picked) insertBlock(tr, toPageId, p.node, placeOf.get(p.place.id))
+  })
+
+  const left = await source.finish({ deepPageRefs: 'lift' })
+  if (!left.ok) throw new Error(`원본의 투영이 거부됐다(${left.reason}): ${fromPageId}`)
+  // 옮겨 온 멘션은 새로 부른 것이 아니다
+  const arrived = await target.finish({ deepPageRefs: 'lift', quietMentions: true })
+  if (!arrived.ok) {
+    if (arrived.reason === 'doc_too_large') return 'too_large'
+    throw new Error(`받는 페이지의 투영이 거부됐다(${arrived.reason}): ${toPageId}`)
+  }
+  // 원본의 투영은 빠진 행을 보지 못한다(이미 옮겼다) — 바뀐 페이지의 카운터는 여기서 올린다 [X-6]
+  await tx.query(`UPDATE block SET version = version + 1, last_edited_by = $2, last_edited_at = now() WHERE id = $1`, [
+    fromPageId,
+    ctx.userId,
+  ])
+
+  // ── ⑤ 코멘트 앵커 ────────────────────────────────────────────────
+  for (const item of ranges) {
+    const next = textRangeAnchor(target.ydoc, item.blockId, item.range.start, item.range.end)
+    if (next === null) continue
+    await tx.query(`UPDATE discussion SET anchor = $2::jsonb WHERE id = $1`, [
+      item.id,
+      JSON.stringify(storedAnchor({ ...next, quotedText: item.anchor.quotedText })),
+    ])
+  }
+  return null
 }

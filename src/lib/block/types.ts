@@ -31,6 +31,9 @@ import { PAGE_APPEARANCE_KEYS } from './page-appearance.ts'
  */
 export const MAX_TREE_DEPTH = 100
 
+/** 한 번에 페이지로 바꿀 수 있는 블록 수(MV-2) — 서버의 명령과 블록 메뉴가 함께 쓴다. */
+export const MAX_TURN_INTO_PAGE_BLOCKS = 50
+
 /** MVP 12종. 순서는 `/` 메뉴 노출 순서와 무관하다. */
 export const MVP_BLOCK_TYPES = [
   'paragraph',
