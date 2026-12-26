@@ -219,6 +219,29 @@ describe('저장 · 따라가기', () => {
     assert.equal(unwrap(await getView(s.owner.ctx, s.view)).rowColors.length, 1)
   })
 
+  test('칠하는 뷰(RC-2) — 뷰 종류를 바꿔도 칸 규칙은 저장에 남고 표에서만 칠한다 · 갤러리는 아무것도', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const s = await setup()
+    const cellRule = rule({ property_id: s.id('끝남'), operator: 'equals', value: true }, { apply: 'property' })
+    const rowRule = rule({ property_id: s.id('점수'), operator: 'greater_than', value: 5 }, { color: 'blue_background' })
+    assert.ok((await s.save([cellRule, rowRule])).ok)
+    const stage = s.id('단계')
+    for (const patch of [
+      { type: 'list' },
+      { type: 'board', groupBy: { property_id: stage } },
+      { type: 'calendar', calendar: { date_property_id: s.id('마감') } },
+      { type: 'timeline', timeline: { date_property_id: s.id('마감') } },
+    ] as const) {
+      unwrap(await updateView(s.owner.ctx, s.view, patch))
+      assert.deepEqual(await s.colors(), { [s.full]: { row: 'blue_background' } }, patch.type)
+    }
+    unwrap(await updateView(s.owner.ctx, s.view, { type: 'gallery' }))
+    assert.deepEqual(await s.colors(), {})
+    unwrap(await updateView(s.owner.ctx, s.view, { type: 'table' }))
+    assert.deepEqual(unwrap(await getView(s.owner.ctx, s.view)).rowColors.map((r) => r.apply), ['property', 'row'])
+    assert.deepEqual(await s.colors(), { [s.full]: { row: 'blue_background', cells: { [s.id('끝남')]: 'red_background' } } })
+  })
+
   test('뷰 복제 · 데이터베이스 복제 — 사본의 속성 · 선택지를 가리키고 칠한다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const s = await setup()

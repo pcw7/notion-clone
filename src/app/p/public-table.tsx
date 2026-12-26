@@ -15,6 +15,8 @@ import { buildBoardColumns } from '@/lib/publish/public-board'
 import { Gauge } from '@/app/w/[workspaceId]/db/[databaseId]/gauge-view'
 import { weekdayLabels } from '@/lib/database/calendar'
 import { contactLinkProps } from '@/lib/database/contact-links'
+import { OPTION_DOT_RGB } from '@/lib/database/option-dot'
+import type { OptionColor } from '@/lib/database/property-types'
 import { headerTicks, placeBar, windowWidth } from '@/lib/database/timeline-geometry'
 import type { PublicBoard, PublicColumn, PublicRow, PublicRowProperties, PublicTable, PublicWindow } from '@/lib/publish/public-database'
 import { PUBLIC_TABLE_MAX_ROWS } from '@/lib/publish/public-database'
@@ -149,7 +151,7 @@ function CardPreview({ table, row, view }: { table: PublicTable; row: PublicRow;
 
 function RowCard({ table, row, view }: { table: PublicTable; row: PublicRow; view: PublicPageView }): ReactNode {
   return (
-    <div className="pub-card" data-testid="public-card" data-row-id={row.id}>
+    <div className="pub-card" data-testid="public-card" data-row-id={row.id} data-row-color={row.color?.row} data-paint-edge={row.color?.row === undefined ? undefined : true}>
       <CardPreview table={table} row={row} view={view} />
       <RowTitle row={row} view={view} />
       <CardProps table={table} row={row} view={view} />
@@ -161,7 +163,7 @@ function ListView({ table, view }: { table: PublicTable; view: PublicPageView })
   return (
     <ul className="pub-db-list" data-testid="public-db-list">
       {table.rows.map((row) => (
-        <li key={row.id} className="pub-db-list-item" data-testid="public-db-row" data-row-id={row.id}>
+        <li key={row.id} className="pub-db-list-item" data-testid="public-db-row" data-row-id={row.id} data-row-color={row.color?.row}>
           <RowTitle row={row} view={view} />
           <CardProps table={table} row={row} view={view} />
         </li>
@@ -247,7 +249,15 @@ function CalendarView({ table, win, view }: { table: PublicTable; win: PublicWin
             {cell.ids.map((id) => {
               const row = rowById.get(id)
               return row === undefined ? null : (
-                <a key={id} href={publicHref(view, id)} className="pub-cal-item" data-testid="public-calendar-item" data-row-id={id}>
+                <a
+                  key={id}
+                  href={publicHref(view, id)}
+                  className="pub-cal-item"
+                  data-testid="public-calendar-item"
+                  data-row-id={id}
+                  data-row-color={row.color?.row}
+                  data-paint-edge={row.color?.row === undefined ? undefined : true}
+                >
                   {rowName(row)}
                 </a>
               )
@@ -280,7 +290,7 @@ function TimelineView({ table, win, view }: { table: PublicTable; win: PublicWin
         const place = row.span === null ? null : placeBar(row.span.start, row.span.end, range, win.zoom)
         return (
           <div key={row.id} className="pub-tl-row" data-row-id={row.id}>
-            <a href={publicHref(view, row.id)} className="pub-tl-label">
+            <a href={publicHref(view, row.id)} className="pub-tl-label" data-row-color={row.color?.row}>
               {rowName(row)}
             </a>
             <div className="pub-tl-track">
@@ -295,7 +305,22 @@ function TimelineView({ table, win, view }: { table: PublicTable; win: PublicWin
                   data-color={row.barColor === 'default' ? undefined : `${row.barColor}_background`}
                   data-clipped-start={place.clippedStart ? '' : undefined}
                   data-clipped-end={place.clippedEnd ? '' : undefined}
-                  style={{ left: pct(place.left), width: pct(place.width) }}
+                  // 조건부 색(RC-2)이 바탕이고 막대 색(`color_by`)은 테두리로 남는다(앱의 타임라인과 같다)
+                  data-row-color={row.color?.row}
+                  data-paint-edge={row.color?.row === undefined ? undefined : true}
+                  style={{
+                    left: pct(place.left),
+                    width: pct(place.width),
+                    // 바탕을 여기서 정한다 — `data-color` 의 전역 바탕(`editor.css`)은 밝은 화면에서는 지고 어두운 화면에서는 이겨 색이 어긋났다
+                    ...(row.color?.row !== undefined
+                      ? {
+                          backgroundColor: 'var(--paint)',
+                          ...(row.barColor === 'default' ? {} : { borderColor: OPTION_DOT_RGB[row.barColor as OptionColor], borderWidth: 2 }),
+                        }
+                      : row.barColor === 'default'
+                        ? {}
+                        : { backgroundColor: OPTION_DOT_RGB[row.barColor as OptionColor] }),
+                  }}
                   aria-label={rowName(row)}
                 />
               )}
@@ -456,14 +481,14 @@ function PublicTableGrid({ table, view }: { table: PublicTable; view: PublicPage
             </thead>
             <tbody>
               {table.rows.map((row) => (
-                <tr key={row.id} data-testid="public-db-row" data-row-id={row.id}>
+                <tr key={row.id} data-testid="public-db-row" data-row-id={row.id} data-row-color={row.color?.row}>
                   {!hasTitle && (
                     <td>
                       <RowTitle row={row} view={view} />
                     </td>
                   )}
                   {table.columns.map((column) => (
-                    <td key={column.id}>
+                    <td key={column.id} data-cell-color={row.color?.cells?.[column.id]}>
                       {column.type === 'title' ? (
                         <RowTitle row={row} view={view} />
                       ) : (

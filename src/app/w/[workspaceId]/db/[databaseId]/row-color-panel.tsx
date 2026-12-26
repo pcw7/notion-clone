@@ -115,13 +115,16 @@ export default function RowColorPanel({
 
   const change = (key: number, edit: (draft: Draft) => Draft) => commit(drafts.map((d) => (d.key === key ? edit(d) : d)))
 
+  /** 칸 색을 못 칠하는 뷰(RC-2 — 표가 아니다)에서 조건 · 색을 바꾼 규칙은 '행 전체' 로 저장한다. 차례만 바꾸면 그대로 둔다. */
+  const hereApply = (rule: RowColorRule): RowColorRule => (table ? rule : { ...rule, apply: 'row' })
+
   /** 조건을 바꾼다 — 선택지를 고르면 그 선택지의 색이 기본이다(사람이 색을 골랐으면 그대로). */
   const setCondition = (key: number, condition: FilterRule) =>
     change(key, (d) => {
       const column = columns.find((c) => c.propertyId === condition.property_id)
       const option = column !== undefined && 'options' in column ? column.options.find((o) => o.id === condition.value) : undefined
       const color = d.chosen || option === undefined ? d.rule.color : rowColorOfOption(option.color)
-      return { ...d, rule: { ...d.rule, condition, color } }
+      return { ...d, rule: hereApply({ ...d.rule, condition, color }) }
     })
 
   const add = () => {
@@ -248,7 +251,7 @@ export default function RowColorPanel({
                       data-testid="db-row-color-swatch"
                       aria-pressed={rule.color === color}
                       aria-label={colorLabel(color)}
-                      onClick={() => change(key, (d) => ({ ...d, chosen: true, rule: { ...d.rule, color } }))}
+                      onClick={() => change(key, (d) => ({ ...d, chosen: true, rule: hereApply({ ...d.rule, color }) }))}
                       className="rounded border border-neutral-300 px-1.5 py-0.5 text-xs aria-pressed:border-blue-600 aria-pressed:font-semibold aria-pressed:ring-2 aria-pressed:ring-blue-600 dark:border-neutral-600"
                     >
                       {colorLabel(color).replace(' 배경', '')}
@@ -269,7 +272,11 @@ export default function RowColorPanel({
                       <option value="property">이 속성 칸</option>
                     </select>
                   ) : (
-                    rule.apply === 'property' && <span className="text-xs text-neutral-500">칸 색은 표에서만 칠합니다</span>
+                    rule.apply === 'property' && (
+                      <span className="text-xs text-neutral-500" data-testid="db-row-color-note">
+                        이 뷰에서는 칠하지 않습니다 — 표에서만 됩니다. 조건이나 색을 바꾸면 &apos;행 전체&apos;로 저장합니다
+                      </span>
+                    )
                   )}
                   <span className="ml-auto flex gap-1">
                     <button type="button" data-act="up" aria-label={`${label} 위로`} disabled={index === 0} onClick={() => move(index, -1)} className={SMALL}>

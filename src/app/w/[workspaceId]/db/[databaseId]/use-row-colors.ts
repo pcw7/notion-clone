@@ -11,7 +11,8 @@
  *
  * 다른 행에 기대는 값(관계 대상의 이름 · 다른 행의 수식)이 바뀐 것은 다시 열 때 따라온다 — rollup 과 같은 한계.
  *
- * 표 · 목록만 쓴다 — `database-table-full.tsx` 가 넣어 준다(행 모양만 그리는 화면의 처음 받는 JS 에 싣지 않는다).
+ * 표 · 목록은 `database-table-full.tsx` 가 넣어 주고(행 모양만 그리는 화면의 처음 받는 JS 에 싣지 않는다), 보드 · 캘린더 · 타임라인(RC-2)은
+ * 직접 쓴다. 이 훅은 색을 읽기만 한다 — 행의 값 · 자리에 손대지 않는다.
  */
 
 import { useEffect, useRef, useState } from 'react'

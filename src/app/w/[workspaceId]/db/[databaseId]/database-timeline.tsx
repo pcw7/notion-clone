@@ -78,11 +78,14 @@ import { CardEditButton, useCardEdit } from './use-card-edit'
 import { useRelationLabels } from './use-relation-labels'
 import { usePeopleNames } from './use-people-names'
 import { useRollupValues } from './use-rollup-values'
+import { useRowColors, type ServerRowColors } from './use-row-colors'
 import type { PeopleNames, RelationIcons, RelationLabels } from './cell-view'
 
 const UNTITLED = '제목 없음'
 /** 한 줄의 높이(px) · 머리의 높이(px) — 왼쪽 표와 오른쪽 시간축이 같다. */
 const ROW_PX = 32
+/** 막대 색 위의 글자 — 아홉 색 모두에서 4.5:1 이상(흰 글자는 노랑에서 2.3:1 이었다). */
+const BAR_TEXT = '#111111'
 const HEAD_PX = 32
 /** 왼쪽 표의 폭(px). */
 const TABLE_PX = 224
@@ -169,6 +172,8 @@ export function DatabaseTimeline(props: {
   canEditDependencies?: boolean
   /** 행의 내용을 고칠 수 있다(`edit_content`) — 막대 끌기 · 키 · 날짜 없는 행 놓기(TL-3). 캘린더 카드와 같은 판정. */
   canEditContent?: boolean
+  /** 조건부 색(RC-2) — 첫 창의 색과 규칙의 열쇠. 규칙이 없으면 없다. */
+  rowColors?: ServerRowColors
   search?: string | null
   /** 행을 여는 주소의 바탕(8n-1 · F-02-20) — null 이면 행 화면으로. */
   peekBase?: string | null
@@ -252,6 +257,8 @@ export function DatabaseTimeline(props: {
     rows,
     badgeColumns,
   )
+  // 조건부 색(RC-2) — 창을 옮겨 온 행 · 버전이 바뀐 행만 묻는다(`use-row-colors.ts`)
+  const rowColors = useRowColors(workspaceId, viewId, props.rowColors, rows)
   const refreshRollupsRef = useRef(refreshRollups)
   useEffect(() => {
     refreshRollupsRef.current = refreshRollups
@@ -728,6 +735,7 @@ export function DatabaseTimeline(props: {
                 key={row.id}
                 data-testid="timeline-table-row"
                 data-row-id={row.id}
+                data-row-color={rowColors[row.id]?.row}
                 className="group/trow flex items-center gap-1 border-b border-neutral-100 px-2 text-sm dark:border-neutral-900"
                 style={{ height: ROW_PX }}
               >
@@ -786,6 +794,8 @@ export function DatabaseTimeline(props: {
               const title = row.title || UNTITLED
               const inside = place !== null && place.width >= LABEL_INSIDE_MIN_PX
               const barColor = colorOf(row)
+              // 조건부 색(RC-2)이 있으면 막대의 바탕은 그것이고, 막대 색(`color_by`)은 테두리로 남는다. 글자는 흰색이 아니라 본문 색
+              const painted = rowColors[row.id]?.row
               const badges = place === null ? [] : shownOf(row)
               return (
                 <div
@@ -804,6 +814,8 @@ export function DatabaseTimeline(props: {
                         data-testid="timeline-bar"
                         data-color={barColor}
                         data-row-id={row.id}
+                        data-row-color={painted}
+                        data-paint-edge={painted === undefined ? undefined : true}
                         onPointerDown={(e) => onBarPointerDown(row.id, 'move', e)}
                         onDragStart={(e) => e.preventDefault()}
                         onKeyDown={(e) => void onBarKeyDown(row, e)}
@@ -816,14 +828,21 @@ export function DatabaseTimeline(props: {
                         data-end={days.end}
                         aria-label={`${title} · ${days.start} ~ ${days.end}`}
                         title={title}
-                        className={`absolute top-1.5 flex items-center overflow-hidden bg-blue-500/80 px-1 ${canEditContent ? 'cursor-grab touch-none' : ''} text-xs whitespace-nowrap text-white hover:bg-blue-600 hover:brightness-90 ${
+                        className={`absolute top-1.5 flex items-center overflow-hidden px-1 ${canEditContent ? 'cursor-grab touch-none' : ''} text-xs whitespace-nowrap hover:brightness-90 ${
+                          painted === undefined ? 'bg-blue-500/80 text-white hover:bg-blue-600' : 'border'
+                        } ${
                           place.clippedStart ? '' : 'rounded-l'
                         } ${place.clippedEnd ? '' : 'rounded-r'}`}
                         style={{
                           left: place.left,
                           width: Math.max(place.width, 3),
                           height: ROW_PX - 12,
-                          ...(barColor === 'default' ? {} : { backgroundColor: OPTION_DOT_RGB[barColor] }),
+                          // 글자 색도 여기서 정한다 — `data-color` 에는 편집기의 전역 글자 색(`editor.css`)이 걸려 막대와 같은 색이 된다
+                          ...(painted !== undefined
+                            ? { color: 'var(--foreground)', ...(barColor === 'default' ? {} : { borderColor: OPTION_DOT_RGB[barColor], borderWidth: 2 }) }
+                            : barColor === 'default'
+                              ? {}
+                              : { backgroundColor: OPTION_DOT_RGB[barColor], color: BAR_TEXT }),
                         }}
                       >
                         {inside ? (
