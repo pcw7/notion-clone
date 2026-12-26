@@ -7,6 +7,7 @@
  *
  *   열기          누구나(행을 볼 수 있으면 메뉴가 선다) — 전체 페이지
  *   피크로 열기   뷰가 피크 방식(사이드 · 가운데)일 때 — 전체 페이지 뷰는 "열기" 가 그 길이다(`rowOpenHref` 의 `peekBase` 가 null)
+ *   위 · 아래에 행 추가  표 · 목록에서 정렬이 없고 행을 만들 수 있을 때(IR-1)
  *   복제          그 데이터베이스에 행을 만들 수 있는 사람(`create_child` — 서버의 `duplicateRow` 와 같은 문 · DR-1 ③)
  *   링크 복사     누구나
  *   휴지통으로    그 표의 행을 고칠 수 있는 사람(`edit_content` — 서버의 `trashRow` 와 같은 문)
@@ -17,7 +18,7 @@
  */
 
 /** 메뉴 항목의 이름 — 화면이 이 이름으로 줄을 고른다. */
-export type RowMenuItem = 'open' | 'peek' | 'duplicate' | 'copy-link' | 'trash'
+export type RowMenuItem = 'open' | 'peek' | 'insert-above' | 'insert-below' | 'duplicate' | 'copy-link' | 'trash'
 
 export type RowMenuInput = {
   /** 이 데이터베이스에 행을 만들 수 있는가(`create_child`). */
@@ -26,12 +27,15 @@ export type RowMenuInput = {
   readonly canEditContent: boolean
   /** 뷰가 피크 방식인가 — 행 링크가 `?peek=` 인 뷰(`peekBase` 가 있다). */
   readonly peekAvailable: boolean
+  /** 행 사이에 새 행을 넣을 수 있는가(IR-1) — 손으로 둔 차례가 뜻이 있고(표 · 목록 · 정렬 없음) 행을 만들 수 있다. 다른 화면은 주지 않는다. */
+  readonly canInsert?: boolean
 }
 
 /** 서는 항목, 화면에 선 차례대로. */
 export function rowMenuItems(input: RowMenuInput): readonly RowMenuItem[] {
   const items: RowMenuItem[] = ['open']
   if (input.peekAvailable) items.push('peek')
+  if (input.canInsert === true) items.push('insert-above', 'insert-below')
   if (input.canCreateRows) items.push('duplicate')
   items.push('copy-link')
   if (input.canEditContent) items.push('trash')
@@ -42,6 +46,8 @@ export function rowMenuItems(input: RowMenuInput): readonly RowMenuItem[] {
 export const ROW_MENU_LABEL: Readonly<Record<RowMenuItem, string>> = {
   open: '열기',
   peek: '사이드 피크로 열기',
+  'insert-above': '위에 행 추가',
+  'insert-below': '아래에 행 추가',
   duplicate: '복제',
   'copy-link': '링크 복사',
   trash: '휴지통으로',

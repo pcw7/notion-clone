@@ -476,7 +476,8 @@ export function DatabaseTable(props: {
   const [trashed, setTrashed] = useState<{ readonly rowId: string; readonly title: string } | null>(null)
   const [undoing, setUndoing] = useState(false)
   /** 키보드(Shift+F10 · 메뉴 키)로 연 때 — 브라우저가 뒤이어 쏘는 `contextmenu` 사건이 같은 메뉴를 다시 열지 않게(아래 `onRowContextMenu`). */
-  const menuKeyedAt = useRef(0)
+  // 0 이면 문서를 연 지 800ms 안의 오른쪽 클릭까지 삼킨다(사건의 시각은 문서를 연 때부터 센다)
+  const menuKeyedAt = useRef(-Infinity)
   /** 끌기였던 손잡이 누르기 — 끝에 오는 `click` 이 메뉴를 열지 않게. 다음 누르기에서 지운다. */
   const gripDragged = useRef(false)
 
@@ -868,7 +869,7 @@ export function DatabaseTable(props: {
     ) {
       event.preventDefault()
       const source = rowsRef.current[before.at.row]
-      if (source !== undefined) void duplicateRowAt(source.id)
+      if (source !== undefined) void putRowAt(source.id)
       return
     }
     // 행 메뉴(RW-1) — 칸을 고른 채(편집 중이 아닐 때) Shift+F10 또는 메뉴 키. 표의 키 규칙 · 위의 Alt+↑↓ · Mod+D 와 겹치지 않는다.
@@ -1199,6 +1200,74 @@ export function DatabaseTable(props: {
 
   // ── 행 · 컬럼 ──────────────────────────────────────────────────────
 
+  /**
+   * 새 행의 제목 칸을 바로 편집한다 — 빈 행이 이름 없이 쌓이지 않게.
+   * ★ 초안은 **그 행의 지금 제목**이다. 빈 글자로 열면 템플릿이 준 제목("주간 회의")이 화면에서 사라지고, 그대로 빠져나가면 빈 제목이
+   *   **저장된다**(초안과 값이 다르므로). 빈 행이면 어차피 빈 글자다.
+   */
+  const editTitleAt = (row: RowJson, index: number) => {
+    const titleCol = columns.findIndex((c) => c.type === 'title')
+    const column = columns[titleCol]
+    if (index >= 0 && column !== undefined && isCellColumn(column) && access.canEditContent) {
+      setDraft(draftOf(valueAt(row, column)))
+      setMode({ kind: 'editing', at: { row: index, col: titleCol } })
+    }
+  }
+
+  /** `at` 행의 자리 뒤 — 펴진 하위 항목이면 그 자손들 뒤다(같은 부모의 다음 형제 자리). */
+  const subtreeEnd = (list: readonly RowJson[], at: number) => {
+    const depth = depthOf.get(list[at]!.id) ?? 0
+    let end = at + 1
+    while (end < list.length && (depthOf.get(list[end]!.id) ?? 0) > depth) end += 1
+    return end
+  }
+
+  /**
+   * 기준 행의 곁에 행을 만든다 — `side` 가 있으면 위 · 아래에 새 행(IR-1 · 행 메뉴), 없으면 사본을 **원본 바로 뒤**에(행 복제 DR-1 · `Mod+D`).
+   * 서버가 같은 자리에 만들었으므로 답의 행을 그대로 끼운다(다시 읽지 않는다). 아래 · 뒤는 펴진 자손들 뒤다. 새 행은 "+ 새로 만들기" 처럼 기본
+   * 템플릿 · 그룹의 값을 받고 제목을 바로 편집한다(사본은 제목이 이미 있다). 그사이 다른 칸을 고치기 시작했으면 그 편집을 지킨다.
+   */
+  const putRowAt = async (anchorId: string, side?: 'above' | 'below') => {
+    if (addingRow) return
+    setAddingRow(true)
+    setError(null)
+    setNotice(null)
+    setTrashed(null)
+    // 앞서 옮긴 차례가 저장된 뒤에 — 서버의 기준 행이 화면의 자리에 있게
+    await moveChain.current
+    const result = await (side === undefined
+      ? api.duplicateRow(workspaceId, anchorId)
+      : api.createRowFrom(workspaceId, viewId, {
+          templateId: defaultTemplate?.id ?? null,
+          place: { rowId: anchorId, side },
+          ...(props.group ? { cells: props.group.cells } : {}),
+        }))
+    setAddingRow(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    const { row } = result.value
+    markTouched(row.id)
+    // 그사이 돌던 다시 읽기(이 행이 없는 옛 목록)를 버린다
+    localWrites.current += 1
+    setNotice((side === undefined ? duplicatedRowNote : templateRowNote)(result.value.skippedPages, result.value.skippedLinks))
+    const here = rowsRef.current.filter((r) => r.id !== row.id)
+    const at = here.findIndex((r) => r.id === anchorId)
+    const index = at < 0 ? here.length : side === 'above' ? at : subtreeEnd(here, at)
+    const next = [...here.slice(0, index), row, ...here.slice(index)]
+    const depth = depthOf.get(anchorId) ?? 0
+    setRows(next)
+    if (depth > 0) setDepthOf((current) => new Map([...current, [row.id, depth]]))
+    const now = modeRef.current
+    if (now.kind === 'editing') {
+      const editedId = rowsRef.current[now.at.row]?.id
+      setMode({ kind: 'editing', at: { row: next.findIndex((r) => r.id === editedId), col: now.at.col } })
+    } else if (side !== undefined) {
+      editTitleAt(row, index)
+    }
+  }
+
   /** `templateId` 가 `null` 이면 빈 항목이다. 무엇으로 만들지는 `New ▾` 가 정한다(`new-row-menu.tsx`). */
   const addRow = async (templateId: string | null) => {
     setAddingRow(true)
@@ -1217,45 +1286,7 @@ export function DatabaseTable(props: {
     setRows((current) => [...current, row])
     // 템플릿에서 빠진 것이 있으면 말한다(§3.3-174). 없으면 아무 말도 하지 않는다.
     setNotice(templateRowNote(result.value.skippedPages, result.value.skippedLinks))
-    // 새 행의 제목 칸을 바로 편집한다 — 빈 행이 이름 없이 쌓이지 않게.
-    // ★ 초안은 **그 행의 지금 제목**이다. 빈 글자로 열면 템플릿이 준 제목("주간 회의")이 화면에서 사라지고, 그대로
-    //   빠져나가면 빈 제목이 **저장된다**(초안과 값이 다르므로). 빈 행이면 어차피 빈 글자다.
-    const titleCol = columns.findIndex((c) => c.type === 'title')
-    const column = columns[titleCol]
-    if (titleCol >= 0 && column !== undefined && isCellColumn(column) && access.canEditContent) {
-      setDraft(draftOf(valueAt(row, column)))
-      setMode({ kind: 'editing', at: { row: index, col: titleCol } })
-    }
-  }
-
-  /**
-   * 행 복제(DR-1 · `Mod+D`) — 칸을 고른 행의 사본을 **원본 바로 뒤**에 끼운다(서버가 그 자리에 만들었다). 하위 항목이 펴 있으면 그 자손들 뒤다(같은 부모의
-   * 다음 형제 자리). 답의 행을 그대로 붙인다 — 다시 읽지 않는다("더 보기"로 모은 것을 버리지 않는다). 제목 칸을 편집으로 열지 않는다: 사본의 제목은 이미 있다.
-   */
-  const duplicateRowAt = async (rowId: string) => {
-    if (addingRow) return
-    setAddingRow(true)
-    setError(null)
-    setNotice(null)
-    setTrashed(null)
-    const result = await api.duplicateRow(workspaceId, rowId)
-    setAddingRow(false)
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    const { row } = result.value
-    markTouched(row.id)
-    const depth = depthOf.get(rowId) ?? 0
-    setRows((current) => {
-      const at = current.findIndex((r) => r.id === rowId)
-      if (at < 0 || current.some((r) => r.id === row.id)) return current
-      let end = at + 1
-      while (end < current.length && (depthOf.get(current[end].id) ?? 0) > depth) end += 1
-      return [...current.slice(0, end), row, ...current.slice(end)]
-    })
-    if (depth > 0) setDepthOf((current) => new Map([...current, [row.id, depth]]))
-    setNotice(duplicatedRowNote(result.value.skippedPages, result.value.skippedLinks))
+    editTitleAt(row, index)
   }
 
   // ── 행 메뉴(RW-1) ──────────────────────────────────────────────────
@@ -1701,20 +1732,13 @@ export function DatabaseTable(props: {
       setExpanded((current) => new Set([...current, parentId]))
     } else {
       // 펴 있었다 — 그 부모의 마지막 자손 뒤에 끼운다.
-      let end = at + 1
-      while (end < rows.length && (depthOf.get(rows[end].id) ?? 0) > depth) end += 1
+      const end = subtreeEnd(rows, at)
       next = [...rows.slice(0, end), row, ...rows.slice(end)]
       setDepthOf((current) => new Map([...current, [row.id, depth + 1]]))
     }
     setRows(next)
     // 새 행의 제목 칸을 바로 편집한다(`addRow` 와 같다 — 빈 행이 이름 없이 쌓이지 않게).
-    const index = next.findIndex((r) => r.id === row.id)
-    const titleCol = columns.findIndex((c) => c.type === 'title')
-    const column = columns[titleCol]
-    if (index >= 0 && titleCol >= 0 && column !== undefined && isCellColumn(column) && access.canEditContent) {
-      setDraft(draftOf(valueAt(next[index], column)))
-      setMode({ kind: 'editing', at: { row: index, col: titleCol } })
-    }
+    editTitleAt(row, next.findIndex((r) => r.id === row.id))
   }
 
   // ── 머리 메뉴 ──────────────────────────────────────────────────────
@@ -3844,11 +3868,17 @@ export function DatabaseTable(props: {
           x={rowMenu.x}
           y={rowMenu.y}
           title={rows[rowMenu.index]!.title}
-          items={rowMenuItems({ canCreateRows: access.canCreateRows, canEditContent: access.canEditContent, peekAvailable: props.peekBase != null })}
+          items={rowMenuItems({
+            canCreateRows: access.canCreateRows,
+            canEditContent: access.canEditContent,
+            peekAvailable: props.peekBase != null,
+            canInsert: canReorder && access.canCreateRows && !heldOutside(rowMenu.rowId),
+          })}
+          onInsert={(side) => void putRowAt(rowMenu.rowId, side)}
           fullHref={rowOpenHref(workspaceId, rowMenu.rowId, null)}
           peekHref={props.peekBase == null ? null : rowOpenHref(workspaceId, rowMenu.rowId, props.peekBase)}
           onCloseWith={closeRowMenu}
-          onDuplicate={() => void duplicateRowAt(rowMenu.rowId)}
+          onDuplicate={() => void putRowAt(rowMenu.rowId)}
           onTrash={() => void trashRowAt(rowMenu.rowId)}
           onNotice={setNotice}
           onError={setError}

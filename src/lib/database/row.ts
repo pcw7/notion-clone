@@ -50,7 +50,7 @@ import { randomUUID } from 'node:crypto'
 
 import { recordPageEditIn } from '../analytics/page-edit.ts'
 import type { SessionContext } from '../auth/session-context.ts'
-import type { WorkspaceId } from '../ids.ts'
+import { isUuid, type WorkspaceId } from '../ids.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
@@ -451,7 +451,12 @@ export type CreateRowInput = {
    * (정본 §3.5 [보강] 필터가 걸린 뷰에서 만든 행 · `viewPrefillIn`). 없으면 채우지 않는다.
    */
   readonly viewFilter?: FilterNode | null
+  /** 기준 행의 바로 위 · 아래에 선다(행 복제 DR-1 · 행 사이에 새 행 IR-1). 기준이 이 표의 살아 있는 행이 아니면 맨 뒤다. */
+  readonly place?: RowPlace
 }
+
+/** 새 행이 설 자리 — 기준 행과 그 위 · 아래. */
+export type RowPlace = { readonly rowId: string; readonly side: 'above' | 'below' }
 
 /**
  * 뷰의 필터가 정하는 칸 중 지금 쓸 수 있는 것(정본 §3.5 [보강] 필터가 걸린 뷰에서 만든 행 ⑥) — `taken`(요청이 준 칸)은 빼고, 맞지 않는
@@ -522,8 +527,6 @@ export async function createRowIn(
   dataSourceId: string,
   input: CreateRowInput & {
     readonly isTemplate?: boolean
-    /** 이 행 **바로 뒤**에 선다(행 복제 · DR-1) — 같은 표의 행이어야 한다. 없거나 찾지 못하면 맨 뒤. */
-    readonly after?: string
   } = {},
 ): Promise<RowResult<RowSummary>> {
   const isTemplate = input.isTemplate === true
@@ -558,7 +561,7 @@ export async function createRowIn(
       isTemplate,
       origin: input.origin ?? 'user',
       filledBy: input.filledBy,
-      ...(input.after === undefined ? {} : { after: input.after }),
+      ...(input.place === undefined ? {} : { place: input.place }),
     })
   }
 }
@@ -617,7 +620,7 @@ async function insertRowIn(
   gate: DataSourceGate,
   dataSourceId: string,
   prepared: readonly PreparedCell[],
-  options: { readonly isTemplate: boolean; readonly origin: WriteOrigin; readonly filledBy?: CellFiller; readonly after?: string },
+  options: { readonly isTemplate: boolean; readonly origin: WriteOrigin; readonly filledBy?: CellFiller; readonly place?: RowPlace },
 ): Promise<RowResult<RowSummary>> {
   const { isTemplate } = options
   {
@@ -639,19 +642,24 @@ async function insertRowIn(
       [dataSourceId],
     )
 
-    // 행 복제(DR-1)는 원본 **바로 뒤** — 원본 키와 그 다음 형제 키 사이. 원본이 이 표의 행이 아니면 맨 뒤다.
+    // 자리를 준 행(행 복제 DR-1 · IR-1)은 기준 행의 바로 위 · 아래 — 그쪽 이웃 키와의 사이. 기준이 이 표의 살아 있는 행이 아니면 맨 뒤다.
     let orderKey = orderKeyBetween(last?.order_key ?? null, null)
-    if (options.after !== undefined) {
-      const anchor = await tx.queryMaybe<{ order_key: string }>(
-        `SELECT order_key FROM block WHERE id = $1 AND parent_id = $2`,
-        [options.after, dataSourceId],
+    let anchorId: string | null = null
+    const { place } = options
+    if (place !== undefined && isUuid(place.rowId)) {
+      const anchor = await tx.queryMaybe<{ id: string; order_key: string }>(
+        `SELECT b.id, b.order_key FROM block b JOIN page p ON p.id = b.id
+          WHERE b.id = $1 AND b.parent_id = $2 AND b.lifecycle = 'live' AND NOT p.is_template`,
+        [place.rowId, dataSourceId],
       )
       if (anchor !== null) {
-        const next = await tx.queryMaybe<{ order_key: string }>(
-          `SELECT min(order_key) AS order_key FROM block WHERE parent_id = $1 AND order_key > $2`,
+        const above = place.side === 'above'
+        const near = await tx.queryOne<{ order_key: string | null }>(
+          `SELECT ${above ? 'max' : 'min'}(order_key) AS order_key FROM block WHERE parent_id = $1 AND order_key ${above ? '<' : '>'} $2`,
           [dataSourceId, anchor.order_key],
         )
-        orderKey = orderKeyBetween(anchor.order_key, next?.order_key ?? null)
+        orderKey = above ? orderKeyBetween(near.order_key, anchor.order_key) : orderKeyBetween(anchor.order_key, near.order_key)
+        anchorId = anchor.id
       }
     }
 
@@ -683,6 +691,7 @@ async function insertRowIn(
       dataSourceId,
       isTemplate,
     ])
+    if (anchorId !== null) await positionBeside(tx, anchorId, rowId, place!.side)
     // 고유 ID — 행을 넣은 **뒤에** 묻는다(`unique-id.ts` 머리말의 잠금 순서). 템플릿은 받지 않는다(불변식 U2).
     if (!isTemplate) await issueUniqueSeq(tx, dataSourceId, rowId)
     // 활동 — 행을 만들었다(4d-2). 템플릿은 행이 아니다(표에 서지 않는다)
@@ -703,6 +712,35 @@ async function insertRowIn(
     const summary = await readRow(tx, rowId)
     if (summary === null) return { ok: false, reason: 'not_found' } as const
     return { ok: true, value: summary } as const
+  }
+}
+
+/**
+ * 기준 행이 선 수동 순서의 자리(`row_position` — 뷰 · 그룹마다)마다 새 행을 바로 위 · 아래에 둔다(DR-1 · IR-1). 자리가 없는 뷰에서는 아무것도
+ * 안 한다 — 자리 없는 행은 정상이고(0022) 새 행은 `order_key`(기준 행의 곁)로 선다.
+ *
+ * 뷰를 id 순으로 잠근다 — `moveViewRow` · 보드의 이동이 같은 뷰 행을 `FOR NO KEY UPDATE` 로 잠그고 자리를 계산하므로, 같은 뷰에서 동시에 자리를 주어도 겹치지 않는다.
+ */
+async function positionBeside(tx: Tx, anchorId: string, rowId: string, side: RowPlace['side']): Promise<void> {
+  const views = await tx.query<{ view_id: string }>(`SELECT DISTINCT view_id FROM row_position WHERE row_id = $1`, [anchorId])
+  if (views.length === 0) return
+  await tx.query(`SELECT id FROM view WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`, [views.map((v) => v.view_id)])
+  // 잠근 뒤에 읽는다 — 앞의 옮기기가 바꾼 자리를 본다
+  const own = await tx.query<{ view_id: string; group_key: string; order_idx: string }>(
+    `SELECT view_id, group_key, order_idx FROM row_position WHERE row_id = $1 ORDER BY view_id, group_key`,
+    [anchorId],
+  )
+  const above = side === 'above'
+  for (const position of own) {
+    const near = await tx.queryOne<{ order_idx: string | null }>(
+      `SELECT ${above ? 'max' : 'min'}(order_idx) AS order_idx FROM row_position WHERE view_id = $1 AND group_key = $2 AND order_idx ${above ? '<' : '>'} $3`,
+      [position.view_id, position.group_key, position.order_idx],
+    )
+    const key = above ? orderKeyBetween(near.order_idx, position.order_idx) : orderKeyBetween(position.order_idx, near.order_idx)
+    await tx.query(
+      `INSERT INTO row_position (view_id, group_key, row_id, order_idx) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+      [position.view_id, position.group_key, rowId, key],
+    )
   }
 }
 

@@ -79,6 +79,7 @@ import {
   viewPrefillIn,
   type CellFiller,
   type RowCell,
+  type RowPlace,
   type RowResult,
   type RowSummary,
 } from './row.ts'
@@ -347,6 +348,8 @@ export type CreateFromTemplateInput = {
    * 목표가 "만든 사람의 화면에서 사라지지 않는다" 다). 필터가 정하지 않는 칸에서는 템플릿이 그대로 이긴다.
    */
   readonly viewFilter?: FilterNode | null
+  /** 기준 행의 바로 위 · 아래에 선다(IR-1). 없으면 맨 뒤. */
+  readonly place?: RowPlace
 }
 
 export type TemplateRow = {
@@ -485,7 +488,7 @@ export async function copyRowIn(
             cells,
             filledBy: input.filledBy,
             origin: input.origin,
-            ...(input.placeAfterSource === true ? { after: template.id } : {}),
+            ...(input.placeAfterSource === true ? { place: { rowId: template.id, side: 'below' } } : input.place === undefined ? {} : { place: input.place }),
           })
           if (!created.ok) throw new RowRejected(created)
           return created.value.id
