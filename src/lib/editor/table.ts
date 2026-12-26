@@ -22,7 +22,7 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state'
 import { addColumn, addRow, CellSelection, goToNextCell, isInTable, removeColumn, removeRow, selectedRect, TableMap, type TableRect } from '@tiptap/pm/tables'
 
 import {
@@ -37,6 +37,7 @@ import {
   withColumnWidths,
   type ColumnWidths,
 } from '../block/table.ts'
+import { isBlockSelection } from './block-selection.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { containerAt, findContainerById, inTableCell } from './pm-blocks.ts'
 import { blockSchema, TABLE_CELL_NODE, TABLE_NODE, TABLE_ROW_NODE } from './schema.ts'
@@ -54,7 +55,7 @@ export function emptyTableNode(columns: number, rows: number, newId: () => strin
 }
 
 /** 표의 내용 노드가 `contentPos` 에 있을 때 (행, 열) 셀의 글자 자리(셀 안 첫 칸). */
-function cellTextPos(table: PmNode, contentPos: number, row: number, column: number): number {
+export function cellTextPos(table: PmNode, contentPos: number, row: number, column: number): number {
   const map = TableMap.get(table)
   return contentPos + 1 + map.map[row * map.width + column]! + 1
 }
@@ -110,8 +111,25 @@ export type TableEdit =
   | { readonly kind: 'header'; readonly key: typeof COLUMN_HEADER_KEY | typeof ROW_HEADER_KEY; readonly on: boolean }
   | { readonly kind: 'column_widths'; readonly widths: readonly (number | null)[] }
 
+/** 옮기기 · 복제 · 내용 지우기 · 폭 맞춤(TB-1) — 명령은 늦게 받는 `table-structure.ts`. */
+export type TableStructureEdit =
+  /** 옮기기 — `to` 는 옮긴 뒤의 자리(0 부터). */
+  | { readonly kind: 'move_row'; readonly from: number; readonly to: number }
+  | { readonly kind: 'move_column'; readonly from: number; readonly to: number }
+  /** 복제 — 바로 아래 · 오른쪽에. */
+  | { readonly kind: 'duplicate_row'; readonly index: number }
+  | { readonly kind: 'duplicate_column'; readonly index: number }
+  /** 내용 지우기 — 셀의 글만. 행 · 열 · 폭은 그대로. */
+  | { readonly kind: 'clear_row'; readonly index: number }
+  | { readonly kind: 'clear_column'; readonly index: number }
+  /** 열 폭을 본문 폭 `px` 에 맞춘다 — 폭은 화면이 잰다. 모드가 아니라 한 번 쓰는 것이다. */
+  | { readonly kind: 'fit_width'; readonly px: number }
+
+/** 블록 메뉴 · 손잡이가 말하는 편집 전부. */
+export type AnyTableEdit = TableEdit | TableStructureEdit
+
 /** 표 블록 전체의 사각 — prosemirror-tables 의 저수준 함수(`addRow` …)가 받는 모양. 표가 아니면 null. */
-function wholeTable(doc: PmNode, blockId: string): (TableRect & { readonly contentPos: number }) | null {
+export function wholeTable(doc: PmNode, blockId: string): (TableRect & { readonly contentPos: number }) | null {
   const info = findContainerById(doc, blockId)
   if (!info || info.contentNode.type !== TABLE) return null
   const map = TableMap.get(info.contentNode)
@@ -119,13 +137,13 @@ function wholeTable(doc: PmNode, blockId: string): (TableRect & { readonly conte
 }
 
 /** 표의 `index` 번째 행 노드의 자리. */
-function rowPosAt(table: PmNode, contentPos: number, index: number): number {
+export function rowPosAt(table: PmNode, contentPos: number, index: number): number {
   let pos = contentPos + 1
   for (let i = 0; i < index; i += 1) pos += table.child(i).nodeSize
   return pos
 }
 
-function propsOf(table: PmNode): Record<string, unknown> {
+export function propsOf(table: PmNode): Record<string, unknown> {
   return (table.attrs.props ?? {}) as Record<string, unknown>
 }
 
@@ -133,12 +151,30 @@ function propsOf(table: PmNode): Record<string, unknown> {
  * 표 노드(`contentPos`)의 속성에 열 폭을 쓴다 — 키가 이미 없고 쓸 것도 없으면(`force` 가 아니면) 건드리지 않는다(폭 없는 표에 헛 스텝을
  * 만들지 않는다). 모두 null 이면 키를 뺀다.
  */
-function writeColumnWidths(tr: Transaction, contentPos: number, widths: ColumnWidths | null, force = false): void {
+export function writeColumnWidths(tr: Transaction, contentPos: number, widths: ColumnWidths | null, force = false): void {
   const table = tr.doc.nodeAt(contentPos)
   if (table === null) return
   const props = propsOf(table)
   if (!force && !(COLUMN_WIDTHS_KEY in props) && widths === null) return
   tr.setNodeMarkup(contentPos, undefined, { ...table.attrs, props: withColumnWidths(props, widths) })
+}
+
+// ── 캐럿이 있던 셀(TB-1) ─────────────────────────────────────────────
+
+/**
+ * 블록 메뉴는 열리며 선택을 표 블록 통째(`BlockSelection`)로 바꿔 캐럿이 있던 셀을 잊는다 — 블록 선택이 아니었던 마지막 선택을 적어 둔다.
+ * 선택은 제 문서를 들고 있어 그 셀(행 id · 열)은 `table-structure.ts` 가 필요할 때 읽는다(첫 JS 에는 이만큼만 싣는다).
+ */
+export const tableCellKey = new PluginKey<Selection>('table-cell-memory')
+
+export function tableCellMemoryPlugin(): Plugin<Selection> {
+  return new Plugin<Selection>({
+    key: tableCellKey,
+    state: {
+      init: (_config, state) => state.selection,
+      apply: (_tr, value, _old, state) => (isBlockSelection(state.selection) ? value : state.selection),
+    },
+  })
 }
 
 /** 트랜잭션에 표 편집을 — 할 수 없으면(자리 밖 · 마지막 행 · 열 · 표가 아님) false 이고 아무것도 쓰지 않는다. */
