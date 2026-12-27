@@ -20,6 +20,7 @@ import 'katex/dist/katex.min.css'
 import { cookies } from 'next/headers'
 import type { CSSProperties } from 'react'
 import { readSidebarWidth, SIDEBAR_WIDTH_COOKIE, SIDEBAR_WIDTH_DEFAULT } from '@/lib/nav/sidebar-width'
+import { SIDEBAR_SECTIONS_COOKIE } from '@/lib/nav/sidebar-sections'
 import { readAiConfig } from '@/lib/ai/config'
 import { aiEntryFor } from '@/lib/ai/usage'
 import { signedInAccounts } from '@/lib/auth/accounts'
@@ -94,7 +95,10 @@ export default async function WorkspaceLayout({
   ])
 
   // 사이드바 너비(SW-1 · F-02-03) — 쿠키를 읽어 처음부터 그 폭으로 그린다. 기본이면 변수를 세우지 않는다(`sidebar.tsx` 의 16rem)
-  const sidebarWidth = readSidebarWidth((await cookies()).get(SIDEBAR_WIDTH_COOKIE)?.value)
+  const cookieStore = await cookies()
+  const sidebarWidth = readSidebarWidth(cookieStore.get(SIDEBAR_WIDTH_COOKIE)?.value)
+  // 사이드바 구역의 접힘 · 숨김 · 차례(SS-1) — 값 그대로 건넨다(읽기는 `lib/nav/sidebar-sections.ts` 한 곳)
+  const sectionsCookie = cookieStore.get(SIDEBAR_SECTIONS_COOKIE)?.value ?? ''
 
   return (
     <ViewerLocaleProvider timeZone={locale.timeZone} weekStart={locale.weekStart}>
@@ -114,6 +118,7 @@ export default async function WorkspaceLayout({
         workspaces={switcher.workspaces}
         otherAccounts={otherAccounts}
         renderedAt={side.at}
+        sectionsCookie={sectionsCookie}
         lazy={side.lazy}
         tree={side.tree}
         privatePages={side.privatePages}

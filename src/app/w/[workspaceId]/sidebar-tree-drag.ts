@@ -12,6 +12,8 @@
 
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { buildDropSections, dropKindOf, dropZone, isReorder, moveBodyForDrop, type DropNode, type DropZone, type MoveBody } from '@/lib/block/tree-drop'
+import { createSpringOpen } from '@/lib/editor/spring-open'
+import type { SectionKey } from '@/lib/nav/sidebar-sections'
 import { startEdgeScroll } from './drag-autoscroll'
 import { moveFailureMessage, moveNeedsConfirm, type MoveKind, type MovePreviewView } from './[pageId]/move-messages'
 
@@ -48,6 +50,8 @@ export type TreeDragEnv = {
   /** 알림 자리 — 문구를 주면 오류로 보이고, null 이면 지운다. */
   readonly onError: (text: string | null) => void
   readonly onExpand: (id: string) => void
+  /** 구역을 접고 편다(SS-1) — 접힌 구역의 머리에 머물면 펴고, 놓지 않고 끝나면 다시 접는다. */
+  readonly onSection: (key: SectionKey, collapsed: boolean) => void
   /** 볼 수 있는 사람이 바뀌는 옮기기 — 사이드바가 확인을 세운다(`sidebar-move-confirm.tsx`). */
   readonly onConfirm: (request: TreeMoveRequest) => void
   /** 옮긴 뒤 트리를 새로 받는다(`router.refresh()`). */
@@ -150,6 +154,14 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
   let stopLoop: (() => void) | undefined
   let lastX = start.x
   let lastY = start.y
+  // 접힌 구역의 머리에 600ms 머물면 편다(SS-1) — 토글과 같은 셈(`spring-open.ts`)
+  const spring = createSpringOpen({
+    expand: (key) => env.onSection(key as SectionKey, false),
+    collapse: (key) => env.onSection(key as SectionKey, true),
+    onOpened: () => undefined,
+  })
+  /** 놓을 자리가 선 구역 — 놓으면 그 구역만 펴 둔다. */
+  let dropSection: string | null = null
 
   const emit = (next: TreeDragState): void => {
     if (next.dragging === state.dragging && next.drop?.id === state.drop?.id && next.drop?.zone === state.drop?.zone) return
@@ -167,6 +179,7 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
     window.removeEventListener('keydown', onKey, true)
     clearHover()
     stopScroll()
+    spring.cancel() // 놓기가 `drop` 을 먼저 불렀으면 할 일이 없다
     if (active) document.body.style.userSelect = ''
     emit(TREE_DRAG_IDLE)
   }
@@ -217,8 +230,10 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
   /** 이 자리(포인터)에서 놓으면 어디인가 — 움직였을 때 · 굴린 뒤에 같이 쓴다. */
   function update(clientX: number, clientY: number): void {
     const row = rowAt(clientX, clientY)
+    spring.hover(document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('[data-section-spring]')?.dataset.sectionSpring ?? null)
     body = null
     zone = null
+    dropSection = null
     let drop: TreeDragState['drop'] = null
     if (row !== null) {
       const targetId = row.dataset.treeId ?? ''
@@ -229,6 +244,7 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
         body = next
         zone = at
         drop = { id: targetId, zone: at }
+        dropSection = row.closest<HTMLElement>('[data-section-key]')?.dataset.sectionKey ?? null
       }
       // 접힌 페이지의 가운데에 머물면 펼친다 — 그 안의 자리를 보여 주려는 것
       const hovering = at === 'inside' && next !== null && row.dataset.treeHasChildren === 'true' && !env.isExpanded(targetId)
@@ -246,6 +262,8 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
     const move = active && !cancelled ? body : null
     const into = zone === 'inside' ? state.drop?.id : undefined
     const wasActive = active
+    // 놓았으면 놓은 구역만 펴 둔다 — 놓을 자리가 없었으면 `finish` 가 끌기가 편 구역을 모두 되접는다(SS-1)
+    if (move !== null) spring.drop(new Set(dropSection === null ? [] : [dropSection]))
     finish()
     if (!wasActive) return
     swallow()
@@ -266,6 +284,7 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
     zone = null
     clearHover()
     stopScroll()
+    spring.cancel()
     emit(TREE_DRAG_IDLE)
   }
 

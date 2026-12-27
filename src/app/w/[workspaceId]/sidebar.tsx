@@ -29,7 +29,8 @@
  * 페이지"(주인 없는 진짜 최상위). teamspace 를 만들 수도 가질 수도 없는 사람(게스트)의 사이드바는 전과
  * 같다 — 섹션 머리도 없다.
  *
- * 섹션 머리를 눌러 접는 것(F-07-16)은 아직 없다 — teamspace 는 늘 펼쳐져 있다.
+ * 구역 머리(즐겨찾기 · Teamspaces · 공유됨 · 개인 · 워크스페이스 · 최근)를 눌러 접고, `···` 로 차례를 바꾸거나 숨긴다(SS-1 · 정본 [보강 SS-1]).
+ * 접힘 · 숨김 · 차례는 쿠키 하나(`lib/nav/sidebar-sections.ts`)다. 접거나 숨긴 구역은 줄을 그리지 않는다 — teamspace 하나하나는 접지 않는다.
  *
  * 머리의 `⌕` 는 **둘러보기**(7c-5) 다 — 내가 멤버가 아닌 open · closed teamspace 를 보는 화면으로 간다. 멤버가 아닌 것은
  * 사이드바에 세울 수 없으니(그러면 "내 teamspace" 의 뜻이 흐려진다) 화면을 따로 둔다.
@@ -37,10 +38,12 @@
 
 import {
   createContext,
+  Fragment,
   startTransition,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -48,6 +51,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react'
 import Link from '@/app/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -61,18 +65,19 @@ import { ImportButton } from './import-button'
 import { teamspaceIcon } from './teamspace-icon'
 import { TrashPanel, type TrashRow } from './trash-panel'
 import { SIDEBAR_TOGGLE_EVENT, openShortcutsPanel } from './app-commands'
-import { getSidebarStore } from './sidebar-state'
+import { getSidebarStore, readSectionCookie, subscribeSectionPrefs, updateSectionPrefs } from './sidebar-state'
+import { moveSection, readSectionPrefs, SECTION_LABELS, sectionNeighbor, setSectionFlag, type SectionKey } from '@/lib/nav/sidebar-sections'
 import { SidebarResizeHandle } from './sidebar-resize-handle'
 import { getVisitHistory } from './visit-history'
-import { ChevronRight, Home, Inbox, Keyboard, Library, Search, Settings, Sparkles } from 'lucide-react'
+import { ChevronRight, EyeOff, Home, Inbox, Keyboard, Library, Search, Settings, Sparkles } from 'lucide-react'
 import { SIDEBAR_ICON, SIDEBAR_ICON_STROKE, SIDEBAR_ROW, SIDEBAR_ROW_CURRENT, SIDEBAR_SECTION_HEAD } from './sidebar-style'
 import { openSearchOverlay, prefetchSearchBody } from './search-shared'
 import { PageIconView } from './page-icon-view'
 import { requestDatabaseDuplicate, requestDuplicate } from './duplicate-lazy'
 import { TAB_DRAG_THRESHOLD, tabDropBefore, tabDropLineX, type TabBox } from '@/lib/database/tab-drag'
-import { RECENT_FETCH_LIMIT, SECTION_COUNT_OPTIONS, sectionCount, sectionCountLabel, visibleRowCount, type NavSectionKey, type SectionCounts } from '@/lib/nav/section-count'
+import { RECENT_FETCH_LIMIT, sectionCount, sectionCountLabel, visibleRowCount, type NavSectionKey, type SectionCounts } from '@/lib/nav/section-count'
 import { overlayVisits } from '@/lib/nav/recent-overlay'
-import { AnchoredLayer, containsAcrossLayers } from './anchored-layer'
+import { containsAcrossLayers } from './anchored-layer'
 import type { BreadcrumbTrail } from '@/lib/block/breadcrumb'
 import type { TreeDragEnv, TreeDragState, TreeMoveRequest } from './sidebar-tree-drag'
 import { SIDEBAR_LIVE_EVENT, newerSidebar, type SidebarLive } from './tree-live-events'
@@ -86,6 +91,12 @@ const TreeMoveConfirm = dynamic(() => import('./sidebar-move-confirm').then((m) 
 const TreeBranches = dynamic(() => import('./tree-branches').then((m) => m.TreeBranches), { ssr: false })
 const prefetchTeamspaceCreate = (): void => {
   void import('./teamspace-create').catch(() => undefined)
+}
+// 구역 머리의 `···` 메뉴 · "숨긴 구역" 목록(SS-1) — 눌러서 연 뒤에야 선다
+const SidebarSectionMenu = dynamic(() => import('./sidebar-section-menu').then((m) => m.SidebarSectionMenu))
+const HiddenSectionList = dynamic(() => import('./sidebar-section-menu').then((m) => m.HiddenSectionList))
+const warmSectionMenu = (): void => {
+  void import('./sidebar-section-menu').catch(() => undefined)
 }
 
 export type SidebarNode = {
@@ -216,7 +227,10 @@ export function Sidebar({
   inboxUnread,
   aiBuild = false,
   lazy = false,
+  sectionsCookie = '',
 }: {
+  /** 구역의 접힘 · 숨김 · 차례 쿠키의 값(SS-1) — 레이아웃이 읽어 처음부터 그대로 그린다. */
+  sectionsCookie?: string
   /** 서버가 트리의 뿌리만 실었다(SL-3 — 서는 노드가 1,000개를 넘는 워크스페이스). */
   lazy?: boolean
   /** 서버 렌더가 이 값들을 읽기 전의 서버 시각(ms · ST-4) — 실시간으로 받은 데이터가 이보다 새로울 때만 그것을 그린다. */
@@ -369,6 +383,32 @@ export function Sidebar({
     [recent, visits, knownRows],
   )
 
+  // ── 구역의 접힘 · 숨김 · 차례(SS-1) — 쿠키 하나. 서버가 읽은 값으로 처음부터 그린다 ──
+  const sectionRaw = useSyncExternalStore(subscribeSectionPrefs, readSectionCookie, () => sectionsCookie)
+  const sectionPrefs = useMemo(() => readSectionPrefs(sectionRaw), [sectionRaw])
+  /** 구역이 다시 그려진 뒤 포커스를 줄 곳(CSS 선택자) — 옮기기 · 숨기기 · 되살리기. */
+  const focusAfterSections = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const selector = focusAfterSections.current
+    if (selector === null) return
+    focusAfterSections.current = null
+    document.querySelector<HTMLElement>(selector)?.focus()
+  }, [sectionRaw])
+  const [sectionNotice, setSectionNotice] = useState('')
+  // 같은 말이 잇달아도 다시 읽히게 끝에 빈칸 하나를 번갈아 붙인다
+  const sayNotice = (text: string) => setSectionNotice((before) => (before === text ? `${text}\u00a0` : text))
+  const [hiddenListOpen, setHiddenListOpen] = useState(false)
+  const expandSection = useCallback((key: SectionKey) => updateSectionPrefs((p) => setSectionFlag(p, 'collapsed', key, false)), [])
+  // 숨긴 즐겨찾기에 새 즐겨찾기가 더해지면 다시 보인다 — 처음 받은 목록은 세지 않는다
+  const seenFavorites = useRef<{ workspaceId: string; ids: ReadonlySet<string> } | null>(null)
+  useEffect(() => {
+    const before = seenFavorites.current
+    seenFavorites.current = { workspaceId, ids: new Set(favorites.map((row) => row.id)) }
+    if (before?.workspaceId === workspaceId && favorites.some((row) => !before.ids.has(row.id))) {
+      updateSectionPrefs((p) => setSectionFlag(p, 'hidden', 'favorites', false))
+    }
+  }, [favorites, workspaceId])
+
   // 현재 페이지가 접힌 가지 안에 있으면 보이지 않는다. 조상을 펼친다.
   // 스토어를 건드리는 것이라 effect 안의 setState 가 아니고, expandAll 은
   // 바뀐 게 없으면 알림을 보내지 않아 연쇄 렌더가 없다.
@@ -398,6 +438,7 @@ export function Sidebar({
       onState: setTreeDrag,
       onError: (text) => setNote(text === null ? null : { text, tone: 'error' }),
       onExpand: (id) => store.expandAll([id]),
+      onSection: (key, collapsed) => updateSectionPrefs((p) => setSectionFlag(p, 'collapsed', key, collapsed)),
       onConfirm: setTreeConfirm,
       onMoved: () => router.refresh(),
       swallowClick: swallowTreeClick,
@@ -542,13 +583,15 @@ export function Sidebar({
         const data = await res.json()
         if (!res.ok) return
         if ('parentPageId' in at && at.parentPageId !== null) store.expandAll([at.parentPageId])
+        // 접힌 구역에 만들었으면 편다(SS-1)
+        else expandSection('privateTop' in at ? 'private' : 'teamspaceId' in at ? 'teamspaces' : 'workspace')
         router.push(`/w/${workspaceId}/${data.page.id}`)
         router.refresh()
       } finally {
         setBusy(false)
       }
     },
-    [workspaceId, router, store],
+    [workspaceId, router, store, expandSection],
   )
   const addChild = useCallback((parentPageId: string | null) => openNewPage({ parentPageId }), [openNewPage])
   const addTeamspacePage = useCallback((teamspaceId: string) => openNewPage({ teamspaceId }), [openNewPage])
@@ -601,15 +644,304 @@ export function Sidebar({
       })
       const data = await res.json()
       if (!res.ok) return
+      expandSection(at === null ? 'workspace' : 'privateTop' in at ? 'private' : 'teamspaces')
       router.push(`/w/${workspaceId}/db/${data.database.id}`)
       router.refresh()
     } finally {
       setBusy(false)
     }
-  }, [workspaceId, router])
+  }, [workspaceId, router, expandSection])
 
   // teamspace 를 가졌거나 만들 수 있으면 섹션을 세운다. 둘 다 아니면(게스트) 사이드바는 전과 같다.
   const showTeamspaces = teamspaces.length > 0 || canCreateTeamspace || canBrowseTeamspaces
+  // 워크스페이스 페이지의 머리는 다른 구역이 있을 때만 선다(게스트) — 머리가 없으면 접힌 값이 있어도 펴서 그린다
+  const workspaceHeaded = showTeamspaces || shared.length > 0 || canCreatePrivatePage
+  /** 이 사람에게 설 것이 있는 구역 — 옮기기의 이웃 · "숨긴 구역" 의 목록이 이것만 본다(빈 즐겨찾기 · 게스트의 개인 페이지는 뺀다). */
+  const drawnSections = new Set<SectionKey>(['workspace'])
+  if (favorites.length > 0) drawnSections.add('favorites')
+  if (showTeamspaces) drawnSections.add('teamspaces')
+  if (shared.length > 0) drawnSections.add('shared')
+  if (canCreatePrivatePage) drawnSections.add('private')
+  if (shownRecent.length > 0) drawnSections.add('recent')
+  const hiddenSections = sectionPrefs.order.filter((key) => sectionPrefs.hidden.includes(key) && drawnSections.has(key))
+  const holdsCurrent = (nodes: readonly SidebarNode[]): boolean => currentPageId !== null && holdsNode(nodes, currentPageId)
+
+  const sectionHead = (key: SectionKey, currentInside: boolean): SectionHeadState => ({
+    section: key,
+    collapsed: sectionPrefs.collapsed.includes(key),
+    currentInside,
+    // 끌어 놓을 수 있는 구역만 — 접힌 머리에 머무르면 편다(`sidebar-tree-drag.ts`)
+    springs: key === 'teamspaces' || key === 'private' || key === 'workspace',
+    canUp: sectionNeighbor(sectionPrefs, key, -1, drawnSections) !== null,
+    canDown: sectionNeighbor(sectionPrefs, key, 1, drawnSections) !== null,
+    onToggle: () => updateSectionPrefs((p) => setSectionFlag(p, 'collapsed', key, !p.collapsed.includes(key))),
+    onMove: (direction) => {
+      focusAfterSections.current = `[data-section-menu="${key}"]`
+      updateSectionPrefs((p) => moveSection(p, key, direction, drawnSections))
+      sayNotice(`${SECTION_LABELS[key].name}${SECTION_LABELS[key].object} ${direction < 0 ? '위' : '아래'}로 옮겼습니다`)
+    },
+    onHide: () => {
+      focusAfterSections.current = '[data-testid="sidebar-hidden-toggle"]'
+      updateSectionPrefs((p) => setSectionFlag(p, 'hidden', key, true))
+      sayNotice(`${SECTION_LABELS[key].name}${SECTION_LABELS[key].object} 숨겼습니다`)
+    },
+  })
+  const showSection = (key: SectionKey): void => {
+    focusAfterSections.current = `[data-section-toggle="${key}"]`
+    updateSectionPrefs((p) => setSectionFlag(p, 'hidden', key, false))
+    sayNotice(`${SECTION_LABELS[key].name}${SECTION_LABELS[key].object} 다시 보입니다`)
+  }
+
+  const renderSection = (key: SectionKey): ReactNode => {
+    const collapsed = sectionPrefs.collapsed.includes(key)
+    switch (key) {
+      case 'favorites':
+        return (
+          <NavSection
+            head={sectionHead(key, favorites.some((row) => row.id === currentPageId))}
+            label="즐겨찾기"
+            rows={favorites}
+            workspaceId={workspaceId}
+            currentPageId={currentPageId}
+            onMove={moveFavoriteTo}
+            countKey="favorites"
+            counts={counts}
+            onCount={store.setCount}
+          />
+        )
+      case 'recent':
+        return (
+          <NavSection
+            head={sectionHead(key, shownRecent.some((row) => row.id === currentPageId))}
+            label="최근"
+            rows={shownRecent}
+            workspaceId={workspaceId}
+            currentPageId={currentPageId}
+            countKey="recent"
+            counts={counts}
+            onCount={store.setCount}
+          />
+        )
+      case 'teamspaces':
+        return (
+          <section aria-label="Teamspaces" data-testid="sidebar-teamspaces" data-section-key={key} className="flex flex-col gap-0.5">
+            <SectionHead {...sectionHead(key, teamspaces.some((t) => t.id === currentTeamspaceId || holdsCurrent(t.pages)))}>
+              {canBrowseTeamspaces && (
+                <Link
+                  href={`/w/${workspaceId}/teamspaces`}
+                  data-testid="teamspace-browse-open"
+                  aria-label="teamspace 둘러보기"
+                  title="teamspace 둘러보기 — 참여할 수 있는 공간"
+                  className="rounded px-1 text-sm text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  ⌕
+                </Link>
+              )}
+              {canCreateTeamspace && (
+                <button
+                  type="button"
+                  data-testid="teamspace-create-open"
+                  aria-label="teamspace 만들기"
+                  aria-expanded={creatingTeamspace && !collapsed}
+                  title="teamspace 만들기"
+                  onClick={() => {
+                    // 접혀 있으면 펴고 연다(SS-1)
+                    setCreatingTeamspace((open) => collapsed || !open)
+                    expandSection(key)
+                  }}
+                  onPointerEnter={prefetchTeamspaceCreate}
+                  onFocus={prefetchTeamspaceCreate}
+                  className="rounded px-1 text-sm text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  +
+                </button>
+              )}
+            </SectionHead>
+            <SectionBody section={key} collapsed={collapsed}>
+              {creatingTeamspace && (
+                <TeamspaceCreateForm
+                  workspaceId={workspaceId}
+                  onClose={() => setCreatingTeamspace(false)}
+                  privateAllowed={privateTeamspaceAllowed}
+                />
+              )}
+              <ul>
+                {teamspaces.map((teamspace) => (
+                  <li key={teamspace.id} data-testid="sidebar-teamspace" data-teamspace-id={teamspace.id}>
+                    <div
+                      className={`group flex items-center gap-0.5 rounded px-1 ${
+                        teamspace.id === currentTeamspaceId
+                          ? 'bg-neutral-100 dark:bg-neutral-800'
+                          : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                      }`}
+                    >
+                      <span aria-hidden data-testid="sidebar-teamspace-icon" className="w-4 flex-none text-center text-xs text-neutral-400">
+                        {teamspaceIcon(teamspace.icon)}
+                      </span>
+                      <Link
+                        href={`/w/${workspaceId}/teamspaces/${teamspace.id}`}
+                        data-testid="sidebar-teamspace-link"
+                        aria-current={teamspace.id === currentTeamspaceId ? 'page' : undefined}
+                        className="min-w-0 flex-1 truncate py-1 text-sm font-medium"
+                      >
+                        {teamspace.name}
+                      </Link>
+                      {teamspace.canCreatePages && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            data-testid="sidebar-teamspace-add"
+                            onClick={() => void addTeamspacePage(teamspace.id)}
+                            aria-label={`${teamspace.name}에 페이지 추가`}
+                            title="이 teamspace 에 페이지 추가"
+                            className="flex-none px-1 text-sm text-neutral-400 opacity-0 group-hover:opacity-100 touch:not-disabled:opacity-100 focus:opacity-100 disabled:opacity-30"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            data-testid="sidebar-teamspace-add-database"
+                            onClick={() => void addDatabase({ teamspaceId: teamspace.id })}
+                            aria-label={`${teamspace.name}에 데이터베이스 추가`}
+                            title="이 teamspace 에 데이터베이스 추가"
+                            className="flex-none px-1 text-xs text-neutral-400 opacity-0 group-hover:opacity-100 touch:not-disabled:opacity-100 focus:opacity-100 disabled:opacity-30"
+                          >
+                            ▦
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {teamspace.pages.length > 0 ? (
+                      <ul>
+                        {teamspace.pages.map((node) => (
+                          <TreeItem
+                            key={node.id}
+                            node={node}
+                            depth={1}
+                            workspaceId={workspaceId}
+                            currentPageId={currentPageId}
+                            expanded={expanded}
+                            busy={busy}
+                            onToggle={toggle}
+                            onAddChild={addChild}
+                          />
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="py-0.5 pl-9 text-xs text-neutral-400">페이지 없음</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {teamspaces.length === 0 && !creatingTeamspace && (
+                <p className="px-2 text-xs text-neutral-400">아직 teamspace 가 없습니다</p>
+              )}
+            </SectionBody>
+          </section>
+        )
+      case 'shared':
+        return (
+          <section aria-label="공유됨" data-testid="sidebar-shared" data-section-key={key} className="flex flex-col gap-0.5">
+            <SectionHead {...sectionHead(key, holdsCurrent(shared))} />
+            <SectionBody section={key} collapsed={collapsed}>
+              {/* 공유됨은 끌 수도 놓을 수도 없다(SD-2) — 끌기 맥락을 끊는다 */}
+              <TreeDragContext.Provider value={null}>
+                <ul>
+                  {shared.map((node) => (
+                    <TreeItem
+                      key={node.id}
+                      node={node}
+                      depth={0}
+                      workspaceId={workspaceId}
+                      currentPageId={currentPageId}
+                      expanded={expanded}
+                      busy={busy}
+                      onToggle={toggle}
+                      onAddChild={addChild}
+                    />
+                  ))}
+                </ul>
+              </TreeDragContext.Provider>
+            </SectionBody>
+          </section>
+        )
+      case 'private':
+        return (
+          <section aria-label="개인 페이지" data-testid="sidebar-private" data-section-key={key} className="flex flex-col gap-0.5">
+            <SectionHead {...sectionHead(key, holdsCurrent(privatePages))}>
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="sidebar-private-add"
+                onClick={() => void addPrivatePage()}
+                aria-label="새 개인 페이지"
+                title="새 개인 페이지 — 나만 봅니다"
+                className="rounded px-1 text-sm text-neutral-400 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="sidebar-private-add-database"
+                onClick={() => void addDatabase({ privateTop: true })}
+                aria-label="새 개인 데이터베이스"
+                title="새 개인 데이터베이스 — 나만 봅니다"
+                className="rounded px-1 text-xs text-neutral-400 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800"
+              >
+                ▦
+              </button>
+            </SectionHead>
+            <SectionBody section={key} collapsed={collapsed}>
+              <ul>
+                {privatePages.map((node) => (
+                  <TreeItem
+                    key={node.id}
+                    node={node}
+                    depth={0}
+                    workspaceId={workspaceId}
+                    currentPageId={currentPageId}
+                    expanded={expanded}
+                    busy={busy}
+                    onToggle={toggle}
+                    onAddChild={addChild}
+                  />
+                ))}
+                {privatePages.length === 0 && <li className="px-2 text-xs text-neutral-400">나만 보는 페이지가 없습니다</li>}
+              </ul>
+            </SectionBody>
+          </section>
+        )
+      case 'workspace':
+        return (
+          <section aria-label="워크스페이스 페이지" data-section-key={key} className="flex flex-col gap-0.5">
+            {workspaceHeaded && <SectionHead {...sectionHead(key, holdsCurrent(tree))} />}
+            <SectionBody section={key} collapsed={workspaceHeaded && collapsed}>
+              <ul>
+                {tree.map((node) => (
+                  <TreeItem
+                    key={node.id}
+                    node={node}
+                    depth={0}
+                    workspaceId={workspaceId}
+                    currentPageId={currentPageId}
+                    expanded={expanded}
+                    busy={busy}
+                    onToggle={toggle}
+                    onAddChild={addChild}
+                  />
+                ))}
+                {tree.length === 0 && (
+                  <li className="px-2 py-3 text-sm text-neutral-400">페이지가 없습니다</li>
+                )}
+              </ul>
+            </SectionBody>
+          </section>
+        )
+    }
+  }
 
   // 좁은 화면(md 미만)의 서랍 단추 · 덮인 곳(10j-1 · F-12-12) — 넓은 화면에서는 숨는다
   const drawerControls = (
@@ -797,267 +1129,82 @@ export function Sidebar({
         고정된 뒤로 즐겨찾기 · 최근이 길면 트리만 스크롤하는 영역이 눌려 0 에 가까워졌다(전체 판이 찾았다).
       */}
       <div data-testid="sidebar-scroll" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
-      <NavSection
-        label="즐겨찾기"
-        rows={favorites}
-        workspaceId={workspaceId}
-        currentPageId={currentPageId}
-        onMove={moveFavoriteTo}
-        countKey="favorites"
-        counts={counts}
-        onCount={store.setCount}
-      />
-
-      <div className="flex flex-col gap-2">
-        {showTeamspaces && (
-          <section aria-label="Teamspaces" data-testid="sidebar-teamspaces" className="flex flex-col gap-0.5">
-            <div className="flex items-center justify-between px-2">
-              <h2 className={SIDEBAR_SECTION_HEAD}>Teamspaces</h2>
-              <span className="flex items-center">
-              {canBrowseTeamspaces && (
-                <Link
-                  href={`/w/${workspaceId}/teamspaces`}
-                  data-testid="teamspace-browse-open"
-                  aria-label="teamspace 둘러보기"
-                  title="teamspace 둘러보기 — 참여할 수 있는 공간"
-                  className="rounded px-1 text-sm text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+      {/* 구역은 고른 차례대로(SS-1) · 숨긴 것은 빼고. "+ 새 페이지" 묶음은 워크스페이스 구역의 자리를 따른다(접거나 숨겨도 남는다) */}
+      {sectionPrefs.order.map((key) => (
+        <Fragment key={key}>
+          {drawnSections.has(key) && !sectionPrefs.hidden.includes(key) ? renderSection(key) : null}
+          {key === 'workspace' && (
+            <>
+              {note && (
+                <p
+                  role={note.tone === 'error' ? 'alert' : 'status'}
+                  data-testid="sidebar-note"
+                  className={`px-2 text-xs ${note.tone === 'error' ? 'text-red-600' : 'text-neutral-500'}`}
                 >
-                  ⌕
-                </Link>
+                  {note.text}
+                </p>
               )}
-              {canCreateTeamspace && (
-                <button
-                  type="button"
-                  data-testid="teamspace-create-open"
-                  aria-label="teamspace 만들기"
-                  aria-expanded={creatingTeamspace}
-                  title="teamspace 만들기"
-                  onClick={() => setCreatingTeamspace((open) => !open)}
-                  onPointerEnter={prefetchTeamspaceCreate}
-                  onFocus={prefetchTeamspaceCreate}
-                  className="rounded px-1 text-sm text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                >
-                  +
-                </button>
-              )}
-              </span>
-            </div>
-            {creatingTeamspace && (
-              <TeamspaceCreateForm
-                workspaceId={workspaceId}
-                onClose={() => setCreatingTeamspace(false)}
-                privateAllowed={privateTeamspaceAllowed}
-              />
-            )}
-            <ul>
-              {teamspaces.map((teamspace) => (
-                <li key={teamspace.id} data-testid="sidebar-teamspace" data-teamspace-id={teamspace.id}>
-                  <div
-                    className={`group flex items-center gap-0.5 rounded px-1 ${
-                      teamspace.id === currentTeamspaceId
-                        ? 'bg-neutral-100 dark:bg-neutral-800'
-                        : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'
-                    }`}
-                  >
-                    <span aria-hidden data-testid="sidebar-teamspace-icon" className="w-4 flex-none text-center text-xs text-neutral-400">
-                      {teamspaceIcon(teamspace.icon)}
-                    </span>
-                    <Link
-                      href={`/w/${workspaceId}/teamspaces/${teamspace.id}`}
-                      data-testid="sidebar-teamspace-link"
-                      aria-current={teamspace.id === currentTeamspaceId ? 'page' : undefined}
-                      className="min-w-0 flex-1 truncate py-1 text-sm font-medium"
-                    >
-                      {teamspace.name}
-                    </Link>
-                    {teamspace.canCreatePages && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          data-testid="sidebar-teamspace-add"
-                          onClick={() => void addTeamspacePage(teamspace.id)}
-                          aria-label={`${teamspace.name}에 페이지 추가`}
-                          title="이 teamspace 에 페이지 추가"
-                          className="flex-none px-1 text-sm text-neutral-400 opacity-0 group-hover:opacity-100 touch:not-disabled:opacity-100 focus:opacity-100 disabled:opacity-30"
-                        >
-                          +
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          data-testid="sidebar-teamspace-add-database"
-                          onClick={() => void addDatabase({ teamspaceId: teamspace.id })}
-                          aria-label={`${teamspace.name}에 데이터베이스 추가`}
-                          title="이 teamspace 에 데이터베이스 추가"
-                          className="flex-none px-1 text-xs text-neutral-400 opacity-0 group-hover:opacity-100 touch:not-disabled:opacity-100 focus:opacity-100 disabled:opacity-30"
-                        >
-                          ▦
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  {teamspace.pages.length > 0 ? (
-                    <ul>
-                      {teamspace.pages.map((node) => (
-                        <TreeItem
-                          key={node.id}
-                          node={node}
-                          depth={1}
-                          workspaceId={workspaceId}
-                          currentPageId={currentPageId}
-                          expanded={expanded}
-                          busy={busy}
-                          onToggle={toggle}
-                          onAddChild={addChild}
-                        />
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="py-0.5 pl-9 text-xs text-neutral-400">페이지 없음</p>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {teamspaces.length === 0 && !creatingTeamspace && (
-              <p className="px-2 text-xs text-neutral-400">아직 teamspace 가 없습니다</p>
-            )}
-          </section>
-        )}
 
-        {shared.length > 0 && (
-          <section aria-label="공유됨" data-testid="sidebar-shared" className="flex flex-col gap-0.5">
-            <h2 className={`px-2 ${SIDEBAR_SECTION_HEAD}`}>공유됨</h2>
-            {/* 공유됨은 끌 수도 놓을 수도 없다(SD-2) — 끌기 맥락을 끊는다 */}
-            <TreeDragContext.Provider value={null}>
-              <ul>
-                {shared.map((node) => (
-                  <TreeItem
-                    key={node.id}
-                    node={node}
-                    depth={0}
-                    workspaceId={workspaceId}
-                    currentPageId={currentPageId}
-                    expanded={expanded}
-                    busy={busy}
-                    onToggle={toggle}
-                    onAddChild={addChild}
-                  />
-                ))}
-              </ul>
-            </TreeDragContext.Provider>
-          </section>
-        )}
+              {treeConfirm !== null && <TreeMoveConfirm request={treeConfirm} onClose={() => setTreeConfirm(null)} />}
 
-        {canCreatePrivatePage && (
-          <section aria-label="개인 페이지" data-testid="sidebar-private" className="flex flex-col gap-0.5">
-            <div className="flex items-center justify-between px-2">
-              <h2 className={SIDEBAR_SECTION_HEAD}>개인 페이지</h2>
-              <span className="flex items-center">
+              <div className="flex flex-col">
                 <button
                   type="button"
                   disabled={busy}
-                  data-testid="sidebar-private-add"
-                  onClick={() => void addPrivatePage()}
-                  aria-label="새 개인 페이지"
-                  title="새 개인 페이지 — 나만 봅니다"
-                  className="rounded px-1 text-sm text-neutral-400 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800"
+                  onClick={() => void addChild(null)}
+                  className="self-start rounded-md px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
                 >
-                  +
+                  + 새 페이지
                 </button>
                 <button
                   type="button"
                   disabled={busy}
-                  data-testid="sidebar-private-add-database"
-                  onClick={() => void addDatabase({ privateTop: true })}
-                  aria-label="새 개인 데이터베이스"
-                  title="새 개인 데이터베이스 — 나만 봅니다"
-                  className="rounded px-1 text-xs text-neutral-400 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800"
+                  onClick={() => void addDatabase()}
+                  className="self-start rounded-md px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
                 >
-                  ▦
+                  + 새 데이터베이스
                 </button>
-              </span>
-            </div>
-            <ul>
-              {privatePages.map((node) => (
-                <TreeItem
-                  key={node.id}
-                  node={node}
-                  depth={0}
-                  workspaceId={workspaceId}
-                  currentPageId={currentPageId}
-                  expanded={expanded}
-                  busy={busy}
-                  onToggle={toggle}
-                  onAddChild={addChild}
-                />
-              ))}
-              {privatePages.length === 0 && <li className="px-2 text-xs text-neutral-400">나만 보는 페이지가 없습니다</li>}
-            </ul>
-          </section>
-        )}
-
-        <section aria-label="워크스페이스 페이지" className="flex flex-col gap-0.5">
-          {(showTeamspaces || shared.length > 0 || canCreatePrivatePage) && (
-            <h2 className={`px-2 ${SIDEBAR_SECTION_HEAD}`}>워크스페이스 페이지</h2>
+                {aiBuild && <AiBuildButton workspaceId={workspaceId} variant="sidebar" />}
+              </div>
+            </>
           )}
-          <ul>
-            {tree.map((node) => (
-              <TreeItem
-                key={node.id}
-                node={node}
-                depth={0}
-                workspaceId={workspaceId}
-                currentPageId={currentPageId}
-                expanded={expanded}
-                busy={busy}
-                onToggle={toggle}
-                onAddChild={addChild}
-              />
-            ))}
-            {tree.length === 0 && (
-              <li className="px-2 py-3 text-sm text-neutral-400">페이지가 없습니다</li>
-            )}
-          </ul>
-        </section>
-      </div>
+        </Fragment>
+      ))}
 
-      {note && (
-        <p
-          role={note.tone === 'error' ? 'alert' : 'status'}
-          data-testid="sidebar-note"
-          className={`px-2 text-xs ${note.tone === 'error' ? 'text-red-600' : 'text-neutral-500'}`}
-        >
-          {note.text}
-        </p>
+      {hiddenSections.length > 0 && (
+        <div className="flex flex-col">
+          <button
+            type="button"
+            data-testid="sidebar-hidden-toggle"
+            aria-expanded={hiddenListOpen}
+            aria-controls={hiddenListOpen ? 'nav-hidden-sections' : undefined}
+            onClick={() => setHiddenListOpen((open) => !open)}
+            onPointerEnter={warmSectionMenu}
+            onFocus={warmSectionMenu}
+            className={SIDEBAR_ROW}
+          >
+            <EyeOff aria-hidden className={SIDEBAR_ICON} strokeWidth={SIDEBAR_ICON_STROKE} />
+            <span>숨긴 구역 {hiddenSections.length}</span>
+          </button>
+          {hiddenListOpen && (
+            <HiddenSectionList
+              id="nav-hidden-sections"
+              hidden={hiddenSections}
+              onShow={showSection}
+              onClose={() => {
+                setHiddenListOpen(false)
+                document.querySelector<HTMLElement>('[data-testid="sidebar-hidden-toggle"]')?.focus()
+              }}
+            />
+          )}
+        </div>
       )}
-
-      {treeConfirm !== null && <TreeMoveConfirm request={treeConfirm} onClose={() => setTreeConfirm(null)} />}
-
-      <div className="flex flex-col">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void addChild(null)}
-          className="self-start rounded-md px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
-        >
-          + 새 페이지
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void addDatabase()}
-          className="self-start rounded-md px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
-        >
-          + 새 데이터베이스
-        </button>
-        {aiBuild && <AiBuildButton workspaceId={workspaceId} variant="sidebar" />}
-      </div>
-
-      <NavSection label="최근" rows={shownRecent} workspaceId={workspaceId} currentPageId={currentPageId} countKey="recent" counts={counts} onCount={store.setCount} />
 
       <TrashPanel workspaceId={workspaceId} entries={trash} />
       </div>
+      <p role="status" data-testid="sidebar-section-status" className="sr-only">
+        {sectionNotice}
+      </p>
 
       {shownItemMenu !== null && (
         <SidebarItemMenu
@@ -1218,6 +1365,134 @@ function TreeItem({
   )
 }
 
+/** 그 노드가 이 트리들 안에 있는가. */
+function holdsNode(nodes: readonly SidebarNode[], id: string): boolean {
+  return nodes.some((node) => node.id === id || holdsNode(node.children, id))
+}
+
+type SectionHeadState = {
+  section: SectionKey
+  collapsed: boolean
+  /** 접힌 구역 안에 지금 연 페이지가 있는가 — 머리를 진하게. */
+  currentInside: boolean
+  /** 끌어 놓을 수 있는 구역 — 접힌 머리에 `data-section-spring` 을 단다. */
+  springs: boolean
+  canUp: boolean
+  canDown: boolean
+  onToggle: () => void
+  onMove: (direction: -1 | 1) => void
+  onHide: () => void
+}
+
+/**
+ * 구역의 머리(SS-1) — 글자를 누르면 접고 편다 · `···` 는 (표시 개수) · 위로 · 아래로 · 숨기기. `children` 은 구역의 다른 머리 단추(`⌕` · `+` · `▦`) —
+ * 접혀 있어도 그대로 선다. 삼각형은 머리의 왼쪽 여백에 놓아 글자 자리가 밀리지 않는다.
+ */
+function SectionHead({
+  section,
+  collapsed,
+  currentInside,
+  springs,
+  canUp,
+  canDown,
+  onToggle,
+  onMove,
+  onHide,
+  count,
+  onCount,
+  children,
+}: SectionHeadState & { count?: number | null; onCount?: (count: number | null) => void; children?: ReactNode }) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLSpanElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const name = SECTION_LABELS[section].name
+  const counted = onCount !== undefined
+  useEffect(() => {
+    if (!menuOpen) return
+    // 바깥을 누르면 닫는다 — 메뉴는 몸으로 나간 층이라 층 안의 누르기도 이 자리의 것으로 본다
+    const onDown = (event: MouseEvent) => {
+      if (menuRef.current !== null && !containsAcrossLayers(menuRef.current, event.target as Node)) setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [menuOpen])
+  const close = (refocus: boolean) => {
+    setMenuOpen(false)
+    if (refocus) triggerRef.current?.focus()
+  }
+  return (
+    <div className="group/section flex items-center justify-between px-2" data-section-spring={collapsed && springs ? section : undefined}>
+      <h2 className={SIDEBAR_SECTION_HEAD}>
+        <button
+          type="button"
+          data-section-toggle={section}
+          aria-expanded={!collapsed}
+          aria-controls={`nav-section-${section}`}
+          data-current-inside={collapsed && currentInside ? '' : undefined}
+          onClick={onToggle}
+          className={`relative rounded${collapsed && currentInside ? ' font-semibold text-[rgb(44,44,43)] dark:text-[#f0efed]' : ''}`}
+        >
+          <ChevronRight
+            aria-hidden
+            data-testid="section-chevron"
+            className={`absolute right-full top-1/2 size-2.5 -translate-y-1/2 ${collapsed ? '' : 'rotate-90 opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100'}`}
+            strokeWidth={3}
+          />
+          <span>{name}</span>
+        </button>
+      </h2>
+      <span className="flex items-center">
+        {children}
+        <span ref={menuRef} className="relative">
+          <button
+            ref={triggerRef}
+            type="button"
+            data-section-menu={section}
+            data-testid={`${counted ? 'nav-count' : 'section-menu'}-${section}`}
+            aria-label={`${name} 구역 메뉴${counted ? ` — 표시 개수 ${sectionCountLabel(count ?? null)}` : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onPointerEnter={warmSectionMenu}
+            onFocus={warmSectionMenu}
+            onClick={() => setMenuOpen((open) => !open)}
+            className={`rounded px-1 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 focus:opacity-100 group-hover/section:opacity-100 touch:opacity-100 dark:hover:bg-neutral-800 ${menuOpen ? 'opacity-100' : 'opacity-0'}`}
+          >
+            ···
+          </button>
+          {menuOpen && (
+            <SidebarSectionMenu
+              label={name}
+              testId={counted ? `nav-count-menu-${section}` : `section-menu-layer-${section}`}
+              count={count}
+              onCount={onCount}
+              canUp={canUp}
+              canDown={canDown}
+              onMove={(direction) => {
+                setMenuOpen(false)
+                onMove(direction)
+              }}
+              onHide={() => {
+                setMenuOpen(false)
+                onHide()
+              }}
+              onClose={close}
+            />
+          )}
+        </span>
+      </span>
+    </div>
+  )
+}
+
+/** 구역의 몸 — 접혀 있으면 줄을 그리지 않는다(머리의 `aria-controls` 가 가리키는 칸은 남는다). */
+function SectionBody({ section, collapsed, children }: { section: SectionKey; collapsed: boolean; children: ReactNode }) {
+  return (
+    <div id={`nav-section-${section}`} hidden={collapsed} className={collapsed ? undefined : 'flex flex-col gap-0.5'}>
+      {collapsed ? null : children}
+    </div>
+  )
+}
+
 /**
  * 사이드바의 한 섹션(즐겨찾기 · 최근).
  *
@@ -1229,6 +1504,7 @@ function TreeItem({
  * 넘긴다). 끌 수 없는 손을 위해 Alt+↑ · Alt+↓ 도. 놓으면 서버가 새 목록을 줄 때까지 그 차례로 먼저 그린다.
  */
 function NavSection({
+  head,
   label,
   rows,
   workspaceId,
@@ -1238,6 +1514,7 @@ function NavSection({
   counts,
   onCount,
 }: {
+  head: SectionHeadState
   label: string
   rows: NavRow[]
   workspaceId: string
@@ -1272,17 +1549,6 @@ function NavSection({
   // 표시 개수(10n-68) — 고른 수까지만 그린다(보이는 줄은 늘 앞쪽이라 키 · 끌기의 차례가 그대로다)
   const count = countKey === undefined ? null : sectionCount(counts ?? {}, countKey)
   const visible = shown.slice(0, visibleRowCount(shown.length, count))
-  const [countOpen, setCountOpen] = useState(false)
-  const countRef = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (!countOpen) return
-    // 바깥을 누르면 닫는다 — 고르개는 몸으로 나간 층이라 층 안의 누르기도 이 자리의 것으로 본다
-    const onDown = (event: MouseEvent) => {
-      if (countRef.current !== null && !containsAcrossLayers(countRef.current, event.target as Node)) setCountOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [countOpen])
 
   const move = async (id: string, before: string | null) => {
     if (onMove === undefined || busy.current) return
@@ -1359,60 +1625,13 @@ function NavSection({
   if (rows.length === 0) return null
 
   return (
-    <section aria-label={label} className="flex flex-col gap-0.5">
-      <div className="group/section flex items-center justify-between px-2">
-        <h2 className={SIDEBAR_SECTION_HEAD}>{label}</h2>
-        {countKey !== undefined && onCount !== undefined && (
-          <span ref={countRef} className="relative">
-            <button
-              type="button"
-              data-testid={`nav-count-${countKey}`}
-              aria-label={`${label} 표시 개수 — 지금 ${sectionCountLabel(count)}`}
-              aria-haspopup="menu"
-              aria-expanded={countOpen}
-              onClick={() => setCountOpen((open) => !open)}
-              className={`rounded px-1 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 focus-visible:opacity-100 group-hover/section:opacity-100 touch:opacity-100 dark:hover:bg-neutral-800 ${countOpen ? 'opacity-100' : 'opacity-0'}`}
-            >
-              ···
-            </button>
-            {countOpen && (
-              <AnchoredLayer align="end" testId={`nav-count-menu-${countKey}`}>
-                <div
-                  role="menu"
-                  aria-label={`${label} 표시 개수`}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-                      event.preventDefault()
-                      setCountOpen(false)
-                    }
-                  }}
-                  className="w-32 rounded-md border border-neutral-200 bg-white p-1 text-sm shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
-                >
-                  {SECTION_COUNT_OPTIONS.map((option) => (
-                    <button
-                      key={option ?? 'all'}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={count === option}
-                      data-testid="nav-count-option"
-                      data-count={option ?? 'all'}
-                      autoFocus={count === option}
-                      onClick={() => {
-                        onCount(countKey, option)
-                        setCountOpen(false)
-                      }}
-                      className="flex w-full items-center justify-between rounded px-2 py-1 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                    >
-                      {option === null ? '모두 표시' : `${option}개 표시`}
-                      {count === option && <span aria-hidden>✓</span>}
-                    </button>
-                  ))}
-                </div>
-              </AnchoredLayer>
-            )}
-          </span>
-        )}
-      </div>
+    <section aria-label={label} data-section-key={head.section} className="flex flex-col gap-0.5">
+      <SectionHead
+        {...head}
+        count={countKey === undefined ? undefined : count}
+        onCount={countKey === undefined || onCount === undefined ? undefined : (next) => onCount(countKey, next)}
+      />
+      <SectionBody section={head.section} collapsed={head.collapsed}>
       <ul ref={listRef} aria-busy={moving || undefined} className="relative">
         {lineY !== null && (
           <li aria-hidden data-testid="nav-drop-line" style={{ top: lineY - 1 }} className="pointer-events-none absolute left-0 right-0 h-0.5 bg-blue-500" />
@@ -1458,6 +1677,7 @@ function NavSection({
           )
         })}
       </ul>
+      </SectionBody>
     </section>
   )
 }
