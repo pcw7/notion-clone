@@ -12744,6 +12744,7 @@ async function main() {
             && !document.querySelector('[data-testid="db-table"]').textContent.includes('버릴 것')`))
         check('연결이 없는 칸은 비어 있다', same(await chipsIn('2:1'), []))
 
+        await waitHydrated('td[data-cell="0:1"]', 20000) // 살아나기 전의 누르기는 사라져 "한 번 더" 가 첫 누르기가 된다
         await clickOn('td[data-cell="0:1"]')
         await clickOn('td[data-cell="0:1"]')
         check('★ relation 칸을 한 번 더 누르면 행 고르기가 열린다 — 위에는 지금 연결(휴지통에 간 것은 없다), 포커스는 검색칸',
