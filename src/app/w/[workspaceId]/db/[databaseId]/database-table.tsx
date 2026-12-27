@@ -580,8 +580,13 @@ export function DatabaseTable(props: {
    * `blur` 가 옛 상태(렌더 전의 `mode`)를 보면 **같은 칸을 두 번 저장한다.**
    */
   const modeRef = useRef<GridMode>(mode)
+  /** 맞추기가 고른 칸의 자리를 다시 적었는데 포커스는 다른 곳에 있었다(본문의 글 · 열 이름 칸) — 가져오지 않는다(IB-1c). */
+  const focusAway = useRef(false)
+  /** 포커스까지 옮긴 마지막 상태(아래의 효과) — `modeRef` 와 다르면 고른 칸으로 가는 포커스가 아직 남아 있다(FX-27). */
+  const settledMode = useRef<GridMode | null>(null)
   const setMode = (next: GridMode) => {
     modeRef.current = next
+    focusAway.current = false
     setModeState(next)
   }
 
@@ -594,10 +599,9 @@ export function DatabaseTable(props: {
 
   /** 합치기가 편집 칸의 행 번호만 옮겼다(RT-4 · 정본 ⑲) — 같은 칸이니 캐럿을 끝으로 보내지 않는다. */
   const editRenumbered = useRef(false)
-  /** 맞추기가 고른 칸의 자리를 다시 적었는데 포커스는 다른 곳에 있었다(본문의 글 · 열 이름 칸) — 가져오지 않는다(IB-1c). */
-  const focusAway = useRef(false)
   // 선택이 옮겨지면 그 칸으로 포커스를 옮긴다(roving tabindex).
   useEffect(() => {
+    settledMode.current = mode
     if (mode.kind === 'selected' && !focusAway.current) cellRefs.current.get(keyOf(mode.at))?.focus()
     focusAway.current = false
     if (mode.kind === 'editing') {
@@ -2227,11 +2231,13 @@ export function DatabaseTable(props: {
     if (current.kind !== 'selected') return
     const id = rowsRef.current[current.at.row]?.id
     const at = id === undefined ? -1 : next.findIndex((r) => r.id === id)
-    // 고른 칸은 포커스가 표를 떠나도 남는다 — 그때 온 변경이 다른 곳에서 치던 캐럿을 뺏지 않게(IB-1c)
-    focusAway.current = cellRefs.current.get(keyOf(current.at))?.contains(document.activeElement) !== true
+    // 고른 칸은 포커스가 표를 떠나도 남는다 — 그때 온 변경이 다른 곳에서 치던 캐럿을 뺏지 않게(IB-1c). 방금 골라 포커스가 아직 옮겨 가지
+    // 않았으면(닫히는 편집기의 검색칸 — 칸이 아니라 몸 끝에 있다) "떠났다"가 아니다: 지우면 편집기와 함께 포커스가 사라진다(FX-27)
+    const away = settledMode.current === current ? cellRefs.current.get(keyOf(current.at))?.contains(document.activeElement) !== true : focusAway.current
     // 범위의 끝 행이 사라졌으면 닻 한 칸으로(CB-1)
     const kept = at < 0 ? cells?.fallback(next) : { row: at, col: current.at.col }
     setMode(kept ? { kind: 'selected', at: kept } : { kind: 'idle' })
+    focusAway.current = away
   }
 
   /**

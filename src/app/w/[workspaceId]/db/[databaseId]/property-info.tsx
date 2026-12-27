@@ -49,6 +49,8 @@ export function PropertyInfo({
       className={`relative inline-flex flex-none ${className}`}
       onPointerDown={(e) => {
         e.stopPropagation()
+        // 마우스가 막 떠나 걸린 닫기는 버린다 — 이어서 터치로 열면 열리자마자 닫혔다
+        clearTimeout(leaving.current)
         press.current = { touch: e.pointerType !== 'mouse', wasOpen: open }
       }}
       onMouseDown={stop}
