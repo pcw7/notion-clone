@@ -12,6 +12,8 @@ import { editorLabel, editorNames, formatEditStamp, formatEditStampRelative } fr
 import { withViaApi } from '@/lib/api/via-api'
 import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import { canListMembers } from '@/lib/workspace/list'
+import { readTrashedPage } from '@/lib/block/trash-view'
+import { TrashedPage } from './trashed-page-lazy'
 import Link from '@/app/link'
 import { notFound, redirect } from 'next/navigation'
 import { getDatabase } from '@/lib/database/database'
@@ -145,7 +147,21 @@ export async function PageContentBase({
     // 싣지 않는다(정본 §3.3 [보강] 접근 요청 ②). 없는 페이지 · 휴지통 · 다른 워크스페이스는 여전히 404 다 — getPage 가
     // workspace_id 를 술어에 넣으므로 다른 워크스페이스의 페이지도 여기로 온다.
     const noAccess = await noAccessState(ctx, pageId)
-    if (noAccess === null) return missing(frame)
+    if (noAccess === null) {
+      // 휴지통의 페이지는 볼 수 있던 사람에게 읽기 전용으로 연다(TV-1 · F-11-05) — 피크는 "열 수 없습니다" 그대로
+      const trashed = frame === 'page' ? await readTrashedPage(ctx, pageId) : null
+      if (trashed === null) return missing(frame)
+      const { trashedAt, id, ...view } = trashed
+      return (
+        <TrashedPage
+          key={id}
+          {...view}
+          workspaceId={workspaceId}
+          pageId={id}
+          when={formatEditStampRelative(trashedAt, new Date(), await readViewerTimeZone(ctx))}
+        />
+      )
+    }
     return (
       <>
         {/* 탭 제목(10d-7b) — 이름을 싣지 않는다. 피크는 탭을 바꾸지 않는다 */}

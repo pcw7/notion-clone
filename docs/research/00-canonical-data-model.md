@@ -3911,7 +3911,7 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 
 | From → To | 트리거 | 부수효과 |
 |---|---|---|
-| `live` → `trashed` | Delete / API `in_trash:true` / 소스 삭제 전파 | page 타입 자손 전체에 전파. 자손 `trash_root_id`=대상 id. `purge_after`=now+`trash_days`. 부모 Y.Doc 에서 참조 노드 제거 |
+| `live` → `trashed` | Delete / API `in_trash:true` / 소스 삭제 전파 | page 타입 자손 전체에 전파. 자손 `trash_root_id`=대상 id. `purge_after`=now+`trash_days`. 부모 Y.Doc 에서 참조 노드 제거. 휴지통의 페이지는 **열람만**([보강 TV-1]) |
 | `trashed` → `live` | Restore / API `in_trash:false` | `trash_root_id` 일치 자손만. 부모 Y.Doc 에 참조 노드 재삽입(order_key 위치, 불가 시 말미) |
 | `trashed` → `purged` | GC(`purge_after` 경과) 또는 영구 삭제 | 누구도 접근 불가(30일 동안 지원 경로로만 복구 — 11 F-11-06). ~~`file.ref_count` 감소~~ → **내리지 않는다** [보강] 휴지통 자동 비우기 ③ |
 | `purged` → 물리 삭제 | GC(`purged_at` + 30일) | `doc_update`/`doc_snapshot`/`page_version`/`search_document` 를 page_id 로 일괄 삭제 · 지운 행이 쥐던 `file.ref_count` 를 내린다(본문 이미지 · 아이콘 · 버전 S5 — [보강] 휴지통 자동 비우기 ③) · 다른 묶음의 자손이 남아 있으면 기다린다([보강] 물리 삭제) |
@@ -5923,6 +5923,21 @@ ALTER TABLE select_option ADD FOREIGN KEY (property_id, group_id)
 > `trashed_by`). 덮으면 페이지의 "마지막 편집자" 거르기가 "지운 사람" 거르기와 늘 같아진다. 되살리기는 그대로 되살린 사람을 적는다. 이 규칙 전에 버린
 > 것은 지운 사람이 마지막 편집자로 남아 있다. data source 에는 그 칸이 없어 마지막 편집자 거르기에는 서지 않는다.
 > ⑤ **남은 일** — 휴지통의 페이지를 열어 보기(11 F-11-05 *"열람은 되지만 편집 불가"*)는 다음 조각이다.
+
+**[보강 TV-1] 휴지통의 페이지 열어 보기 — 읽기 전용** ⟨F-11-05 / 마이그레이션 없음⟩
+
+> ① **주소는 그대로** `/w/{ws}/{pageId}`. `lifecycle='trashed'` 이고 **휴지통 목록과 같은 술어**(`readableScopes` 의 `perm_scope_id`)를 지나는 사람에게는
+> 404 대신 읽기 전용 화면이 선다. 함께 들어간 하위 페이지(`trash_root_id` 가 다른 것) · 행 페이지도 같다. 볼 수 없는 사람 · `purged` · 다른 워크스페이스는
+> 그대로 404 다(접근 요청 화면도 없다). 피크는 지금처럼 "열 수 없습니다".
+> ② **읽는 길은 `readTrashedPage` 하나**(`block/trash-view.ts`). `getPage` · `loadDocState` 등 "살아 있는 페이지"의 술어는 넓히지 않는다 — 검색 · 최근 ·
+> 백링크 · 내보내기 · 공개 API · 오프라인 · 협업 서버에는 여전히 나오지 않는다. 본문은 Y.Doc(옮긴 적 없으면 행), 하위 페이지 참조의 이름은 휴지통의
+> 것까지 **권한으로 거른** 맵, 멘션은 살아 있는 것만. 방문을 적지 않는다. 파일 라우트는 워크스페이스 사람에게 id 로 이미 열려 있어 넓히지 않았다.
+> ③ **화면** — 버전 미리보기의 편집기(협업 없음 · `editable:false` · 복사할 수 있다)와 배너(지운 사람 · 언제 · 남은 날 · `복원` · `영구 삭제`). 단추는 삭제
+> 루트이고 `edit_content` 인 사람에게만(행은 그 데이터 소스가 살아 있어야 복원). 하위 페이지는 "「상위」와 함께 휴지통에 있습니다"와 루트 링크. 행의 속성은
+> 그리지 않는다. 휴지통 창의 페이지 줄 제목이 이 화면의 링크다.
+> ④ **열려 있던 편집기** — 협업 서버가 `not_found` 로 닫은 뒤 `GET …/pages/{id}/trash` 가 `trashed:true`(볼 수 있는 휴지통)라고 하면 화면을 다시 받는다.
+> 서버가 받지 못해 버린 편집이 있으면 다시 받지 않는다(그 글이 화면의 알림에만 있다).
+> ⑤ **남은 일** — 데이터베이스 · 데이터 소스 열어 보기 · 행의 속성 보기.
 
 **DB 상수**
 

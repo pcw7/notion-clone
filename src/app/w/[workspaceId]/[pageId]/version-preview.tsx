@@ -13,7 +13,7 @@
 
 import { useEffect, useRef } from 'react'
 
-import { createDocumentState, createEditor } from '@/lib/editor/create-editor'
+import { createDocumentState, createEditor, type EditorDeps } from '@/lib/editor/create-editor'
 import { readOnlyEditorDeps, type PreviewLabels } from '@/lib/editor/read-only-deps'
 import type { EditorDoc } from '@/lib/editor/document'
 import { setVersionChanges, versionChangesPlugin, type VersionChangeMarks } from '@/lib/editor/version-changes-plugin'
@@ -25,11 +25,18 @@ export function VersionPreview({
   doc,
   labels,
   changes = null,
+  override,
+  ariaLabel = '버전 미리보기',
+  testId = 'version-preview',
 }: {
   workspaceId: string
   doc: EditorDoc
   labels: PreviewLabels
   changes?: VersionChangeMarks | null
+  /** 읽기 전용 의존성 위에 덮을 것(TV-1 — 휴지통 화면은 페이지 참조가 눌린다). **같은 객체를 넘긴다** — 바뀌면 편집기를 새로 만든다. */
+  override?: Partial<EditorDeps>
+  ariaLabel?: string
+  testId?: string
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -37,26 +44,26 @@ export function VersionPreview({
   useEffect(() => {
     const mount = mountRef.current
     if (mount === null) return
-    const deps = readOnlyEditorDeps(workspaceId, labels)
+    const deps: EditorDeps = { ...readOnlyEditorDeps(workspaceId, labels), ...override }
     const base = createDocumentState(doc, deps)
     const state = base.reconfigure({ plugins: [...base.plugins, versionChangesPlugin()] })
     const view = createEditor({ mount, state, editable: () => false, deps, onTransaction: () => undefined })
     // 본문 편집기와 같은 역할 이름을 쓰면 화면 읽는 이가 둘을 가르지 못한다.
-    view.dom.setAttribute('aria-label', '버전 미리보기')
+    view.dom.setAttribute('aria-label', ariaLabel)
     view.dom.setAttribute('aria-readonly', 'true')
     viewRef.current = view
     return () => {
       viewRef.current = null
       view.destroy()
     }
-  }, [workspaceId, doc, labels])
+  }, [workspaceId, doc, labels, override, ariaLabel])
 
   // 표시는 문서를 고치지 않는 메타 트랜잭션이다 — 편집기를 다시 만들지 않는다. 편집기를 만드는 효과 뒤에 둔다(마운트 때도 한 번 돈다).
   useEffect(() => {
     const view = viewRef.current
     if (view === null) return
     view.updateState(view.state.apply(setVersionChanges(view.state.tr, changes)))
-  }, [changes, doc, labels, workspaceId])
+  }, [changes, doc, labels, workspaceId, override, ariaLabel])
 
-  return <div ref={mountRef} data-testid="version-preview" />
+  return <div ref={mountRef} data-testid={testId} />
 }

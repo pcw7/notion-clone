@@ -16,6 +16,8 @@ import { createPortal } from 'react-dom'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 
+import Link from '@/app/link'
+
 import { formatEditStampRelative } from '@/lib/block/edit-stamp'
 import { DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { NO_TRASH_FILTERS, TRASH_ME, isTrashFiltered, trashSearchParams, type TrashFilters } from '@/lib/block/trash-query'
@@ -475,7 +477,14 @@ export function TrashList({
                   <div className="min-w-0">
                     <p className="truncate text-sm">
                       <PageIconView icon={e.icon} fallback {...(e.kind === 'page' ? {} : { glyph: DATABASE_GLYPH })} className="mr-1.5 align-[-0.125em]" />
-                      {e.title || UNTITLED}
+                      {/* 페이지 줄은 열어 본다(TV-1 — 읽기 전용) · 데이터베이스 · 데이터 소스는 아직 열지 않는다. 창은 그대로 둔다 */}
+                      {e.kind === 'page' ? (
+                        <Link href={`/w/${workspaceId}/${e.id}`} data-testid="trash-entry-open" className="hover:underline">
+                          {e.title || UNTITLED}
+                        </Link>
+                      ) : (
+                        e.title || UNTITLED
+                      )}
                     </p>
                     <p className="break-words break-keep text-xs text-neutral-400" data-testid="trash-entry-meta">
                       {e.kind === 'data_source' && `데이터 소스 · ${e.databaseName || UNTITLED} · `}
