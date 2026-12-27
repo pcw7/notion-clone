@@ -80,7 +80,9 @@ describe('loadSidebarLive', () => {
     assert.equal(top.hasChildren, true)
     assert.deepEqual(data.favorites.map((e) => e.id), [fav])
     assert.equal(data.recent.some((e) => e.id === child), true)
-    assert.deepEqual(data.trash.map((e) => e.id), [gone])
+    // 휴지통은 수만 싣는다(TF-1) — 제목은 서버가 준 값 어디에도 없다
+    assert.equal(data.trashCount, 1)
+    assert.equal(JSON.stringify(data).includes('지울 글'), false)
     assert.equal(everyTreeId(data).includes(gone), false, '휴지통의 글은 트리에 없다')
     assert.equal(typeof data.at, 'number')
     assert.ok(data.at >= before && data.at <= Date.now())

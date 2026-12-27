@@ -58,7 +58,8 @@ export async function trashSubtreeRows(tx: Tx, ctx: SessionContext, pageId: stri
         SET lifecycle = 'trashed',
             trashed_at = now(), trashed_by = $3, trash_root_id = id,
             purge_after = now() + ($4 || ' days')::interval,
-            last_edited_by = $3, last_edited_at = now(), version = version + 1
+            -- last_edited_by 는 두고 시각만 올린다(TF-1) — 지운 사람은 trashed_by 가 말한다. 덮으면 휴지통의 "마지막 편집자" 가 늘 지운 사람이 된다
+            last_edited_at = now(), version = version + 1
       WHERE id = $1 AND workspace_id = $2
       RETURNING purge_after`,
     [pageId, ctx.workspaceId, ctx.userId, String(ws.trash_days)],

@@ -129,7 +129,7 @@ export default async function WorkspaceLayout({
         privateTeamspaceAllowed={privateTeamspaceAllowed}
         canBrowseTeamspaces={canBrowseTeamspaces(ctx.role)}
         canCreatePrivatePage={ctx.role !== 'guest'}
-        trash={side.trash}
+        trashCount={side.trashCount}
         recent={side.recent}
         favorites={side.favorites}
         inboxUnread={inboxUnread}
