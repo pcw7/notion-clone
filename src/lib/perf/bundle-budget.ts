@@ -38,7 +38,8 @@ export const HEAVY_CHUNK_KB = 75
 export const BUNDLE_BUDGETS: readonly BudgetRule[] = [
   // 2026-12-06 DS-1: 470.2KB 로 상한(470)을 0.2KB 넘었다 — 크기 상한 안내 말 몇백 바이트. 기준 412KB 뒤로 편집기 기능이 붙으며 자란 것이라(무거운
   // 덩어리를 정적으로 넣은 것이 아니다) 상한을 485 · 기준을 지금 크기 470 으로 함께 올린다 — 여유 15KB 는 여전히 KaTeX(75KB)보다 작다
-  { pattern: /^\/w\/\[workspaceId\]\/db\/\[databaseId\]\/templates\//, maxKB: 485, baselineKB: 470, why: '데이터베이스 템플릿 편집 — 편집기' },
+  // 2026-12-27 BD-9: 속성 묶음(표의 코드)을 늦게 받아 484.4 → 421.3KB — 상한을 485 → 440 으로 **내린다**
+  { pattern: /^\/w\/\[workspaceId\]\/db\/\[databaseId\]\/templates\//, maxKB: 440, baselineKB: 421, why: '데이터베이스 템플릿 편집 — 편집기' },
   { pattern: /^\/w\/\[workspaceId\]\/db\//, maxKB: 520, baselineKB: 462, why: '데이터베이스 화면 — 표 · 보드 · 행 열기(편집기 포함)' },
   { pattern: /^\/w\/\[workspaceId\]\/\[pageId\]\/page$/, maxKB: 450, baselineKB: 399, why: '페이지 — 편집기(ProseMirror · Yjs · 협업)' },
   // AI 채팅(AI-6) — 따로인 화면(편집기 없음 · 답은 평문). 잰 크기 191.8KB + 약 10%

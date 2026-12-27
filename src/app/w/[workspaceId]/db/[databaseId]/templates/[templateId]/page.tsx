@@ -54,11 +54,11 @@ import { loadMentionLabels, mentionIdsOf } from '@/lib/block/mention-candidates'
 import { readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
 import { templateTrail } from '@/lib/block/breadcrumb'
 import { TemplateTrailNav } from './template-trail-nav'
+import { TemplateProperties } from './template-properties-lazy'
 import { StandaloneNav } from '../../../../standalone-nav'
 import { BodyEditor } from '../../../../[pageId]/body-editor'
 import { PageHistoryButton } from '../../../../[pageId]/page-history-button'
 import { canViewPageHistory } from '@/lib/history/version'
-import { DatabaseTable } from '../../database-table'
 import { formulaPlanOf } from '@/lib/database/formula-plan'
 import { RowTitle } from '../../row-title'
 import { PageIconControl } from '../../../../[pageId]/page-icon-control'
@@ -184,7 +184,7 @@ export default async function TemplatePage({
             이 표에는 미리 채울 속성이 없습니다. 표에서 속성을 만들면 여기에 나타납니다.
           </p>
         ) : (
-          <DatabaseTable
+          <TemplateProperties
             workspaceId={workspaceId}
             viewId={view.value.id}
             dataSourceId={view.value.dataSourceId}

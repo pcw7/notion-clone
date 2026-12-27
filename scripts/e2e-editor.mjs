@@ -72872,12 +72872,12 @@ async function main() {
         return pausedCount() > 0
       }
       /** 그 조각을 붙잡은 채 페이지를 열어 `run` — 앞에서 받은 것은 캐시 · 서비스 워커에서 오므로 둘 다 건너뛴다. */
-      const whileHeld = async (chunks, run) => {
+      const whileHeld = async (chunks, run, path = page) => {
         await send('Network.setCacheDisabled', { cacheDisabled: true })
         await send('Network.setBypassServiceWorker', { bypass: true })
         await send('Fetch.enable', { patterns: chunks.map((name) => ({ urlPattern: `*/_next/static/chunks/${name}*`, requestStage: 'Request' })) })
         try {
-          await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
+          await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${path}` })
           return await run()
         } finally {
           await send('Fetch.disable')
@@ -72935,6 +72935,46 @@ async function main() {
         return false
       })())
       await fetch(`${BASE}/api/workspaces/${workspaceId}/pages/${page}/trash`, { method: 'POST', headers: authed, body: '{}' }).catch(() => undefined)
+
+      // ③ 템플릿 편집 화면(BD-9) — 속성 묶음(표의 코드)을 늦게 받는다. 받는 동안에도 속성은 보이고, 이름 · 본문에 친 글이 남는다
+      const post = async (path, body) => (await (await fetch(`${BASE}/api/workspaces/${workspaceId}${path}`, { method: 'POST', headers: authed, body: JSON.stringify(body) })).json())
+      const db = (await post('/databases', { name: `늦은 속성 ${stamp}`, privateTop: true })).database
+      const memo = (await post(`/data-sources/${db.dataSourceId}/properties`, { name: '메모', type: 'rich_text' })).property.id
+      const template = (await post(`/data-sources/${db.dataSourceId}/templates`, { title: '틀' })).template.id
+      const NAME = '[aria-label="템플릿 이름"]'
+      const tableChunks = chunksWith('db-row-drop-line')
+      check('전제 — 표의 청크를 빌드에서 찾았다', tableChunks.length > 0, JSON.stringify(tableChunks))
+      const PROPS = 'section[aria-label="템플릿 속성"]'
+      const inTemplate = await whileHeld(tableChunks, async () => {
+        const live = await waitHydrated(NAME, 20000)
+        const held = await heldWithin(8000)
+        const shown = await evaluate(`document.querySelector('${PROPS}')?.textContent.includes('메모') === true`)
+        const before = await valueOf(NAME)
+        await clickSelector(NAME, { settle: false })
+        await evaluate(`(() => { const e = document.querySelector('${NAME}'); e.setSelectionRange(e.value.length, e.value.length) })()`)
+        await typeText('가')
+        await sleep(200)
+        await typeText('나')
+        const name = await valueOf(NAME)
+        const editable = await waitFor(`document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
+        await clickSelector('.blk-editor [data-block-id]', { settle: false })
+        await typeText('본문 글')
+        const body = await waitFor(`document.querySelector('.blk-editor')?.textContent.includes('본문 글') === true`, 3000)
+        return { live, held, shown, before, name, editable, body }
+      }, `db/${db.id}/templates/${template}`)
+      check('★ 템플릿 — 속성의 코드를 받는 동안에도 속성이 보이고 이름 · 본문을 쓸 수 있다',
+        inTemplate.live && inTemplate.held && inTemplate.shown && inTemplate.name === `${inTemplate.before}가나` && inTemplate.editable && inTemplate.body, JSON.stringify(inTemplate))
+      const CELL = `[data-testid="db-table"] td[data-property-id="${memo}"]`
+      await waitHydrated(CELL, 15000)
+      await clickSelector(CELL)
+      await key('Enter')
+      await waitFor(`document.activeElement?.matches('[data-testid="db-cell-input"]')`, 8000)
+      await typeText('늦게 산 칸')
+      await key('Enter')
+      check('★ 코드가 오면 속성 칸이 산다 — 친 값이 남고 이름도 그대로다',
+        (await waitFor(`document.querySelector('${CELL}')?.textContent.includes('늦게 산 칸')`, 8000)) && (await valueOf(NAME)) === `${inTemplate.before}가나`,
+        await evaluate(`document.querySelector('${PROPS}')?.textContent`))
+      await fetch(`${BASE}/api/workspaces/${workspaceId}/databases/${db.id}`, { method: 'DELETE', headers: authed }).catch(() => undefined)
     } catch (thrown) { await sectionThrew(thrown) } }
 
     if (sectionIf('속성 설명 · 데이터베이스 설명 · 뷰 링크 (DD-1 · F-03-02 · F-04-01)')) { try {
