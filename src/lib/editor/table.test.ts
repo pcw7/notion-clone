@@ -560,12 +560,12 @@ describe('⑪ 메뉴', () => {
     const state = stateOf([t])
     const rows = tableAxisMenuItems(state, t.id, 'row', 0)
     assert.deepEqual(rows.map((i) => [i.id, i.enabled]), [
-      ['row:above', true], ['row:below', true], ['row:up', false], ['row:down', false], ['row:duplicate', true], ['row:clear', true], ['row:remove', false],
+      ['row:above', true], ['row:below', true], ['row:up', false], ['row:down', false], ['row:duplicate', true], ['row:clear', true], ['row:color', true], ['row:remove', false],
     ])
     assert.deepEqual(rows[1]!.action, { kind: 'table_edit', blockId: t.id, change: { kind: 'add_row', at: 1 } })
     const columns = tableAxisMenuItems(state, t.id, 'column', 1)
     assert.deepEqual(columns.map((i) => [i.id, i.enabled]), [
-      ['column:left', true], ['column:right', true], ['column:move_left', true], ['column:move_right', false], ['column:duplicate', true], ['column:clear', true], ['column:remove', true],
+      ['column:left', true], ['column:right', true], ['column:move_left', true], ['column:move_right', false], ['column:duplicate', true], ['column:clear', true], ['column:color', true], ['column:remove', true],
     ])
     assert.deepEqual(columns.at(-1)!.action, { kind: 'table_edit', blockId: t.id, change: { kind: 'remove_column', index: 1 } })
     assert.deepEqual(tableAxisMenuItems(state, 'not-a-table', 'row', 0), [])

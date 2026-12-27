@@ -17,16 +17,25 @@ import { sanitizeBlockAttrs } from './props.ts'
 import {
   cleanColumnWidths,
   COLUMN_WIDTHS_KEY,
-  columnWidthsAfterInsert,
-  columnWidthsAfterRemove,
+  insertColumnSlot,
+  removeColumnSlot,
+  reshapeColumnProps,
   columnWidthsStyle,
   DEFAULT_COLUMN_WIDTH_PX,
   fitColumnWidths,
   MAX_COLUMN_WIDTH_PX,
   MIN_COLUMN_WIDTH_PX,
-  sameColumnWidths,
-  withColumnWidths,
+  sameColumnList as sameColumnWidths,
+  withColumnList,
+  type ColumnReshape,
 } from './table.ts'
+
+/** 열을 넣고 · 지운 뒤의 폭 — 편집 명령이 부르는 것과 같은 함수로(키가 없거나 비면 null). */
+const reshaped = (raw: unknown, columns: number, reshape: ColumnReshape): unknown =>
+  reshapeColumnProps(raw === undefined ? {} : { [COLUMN_WIDTHS_KEY]: raw }, columns, reshape)[COLUMN_WIDTHS_KEY] ?? null
+const columnWidthsAfterInsert = (raw: unknown, at: number, columns: number) => reshaped(raw, columns, insertColumnSlot(at))
+const columnWidthsAfterRemove = (raw: unknown, index: number, columns: number) => reshaped(raw, columns, removeColumnSlot(index))
+const withColumnWidths = (props: Record<string, unknown>, widths: (number | null)[] | null) => withColumnList(props, COLUMN_WIDTHS_KEY, widths)
 
 describe('① 모양 정화', () => {
   test('★ 배열이 아니거나 모두 null 이면 null(키를 뺀다)', () => {

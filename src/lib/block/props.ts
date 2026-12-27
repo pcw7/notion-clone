@@ -16,7 +16,8 @@
  *     (지우면 쓴 식을 통째로 잃는다 — 넘는 것은 입력칸을 거치지 않은 쓰기뿐이다)
  *   · 표의 머리 플래그(레지스트리 `childrenInContent` — 심플 테이블 · Phase 2 1d): `has_column_header` · `has_row_header` 가 참 거짓이
  *     아니면 지운다(거짓과 같다) · 열 폭 `column_widths`(TW-1)는 모양만 — 배열이 아니거나 모두 null 이면 지우고, 칸은 범위 안의 정수 또는
- *     null(열 수에 맞추는 것은 정규화 · 그리기 — 여기서는 열 수를 모른다)
+ *     null(열 수에 맞추는 것은 정규화 · 그리기 — 여기서는 열 수를 모른다) · 열 색 `column_colors`(TB-2)도 같다(모르는 색은 null).
+ *     행의 `row_color` 는 모르는 색 · `default` 면 지운다
  *   · 콜아웃 아이콘(디자인-4c — 정본 §3.4 [보강] 콜아웃 아이콘 ③): 콜아웃의 `icon` 이 이모지 아이콘 모양이 아니면 지운다(화면은 💡).
  *     다른 타입의 `icon` 은 건드리지 않는다
  *   · 토글 제목(TH-1 · 정본 [보강 TH-1] ①): `is_toggleable` 은 제목 1~3 의 `true` 만 남기고 나머지는 지운다(거짓을 저장하지 않는다)
@@ -40,7 +41,18 @@ import { isListFormat, LIST_FORMAT_KEY, LIST_START_KEY, listStartOf, NUMBERED_TY
 import { MAX_CODE_LANGUAGE_LENGTH } from './code.ts'
 import { clampExpression } from './equation.ts'
 import { BUTTON_TYPE, clampButtonLabel, COPIED_FROM_KEY, copiedFromOf } from './button.ts'
-import { cleanColumnWidths, COLUMN_HEADER_KEY, COLUMN_WIDTHS_KEY, ROW_HEADER_KEY, sameColumnWidths } from './table.ts'
+import {
+  cleanColumnColors,
+  cleanColumnWidths,
+  COLUMN_COLORS_KEY,
+  COLUMN_HEADER_KEY,
+  COLUMN_WIDTHS_KEY,
+  ROW_COLOR_KEY,
+  ROW_HEADER_KEY,
+  sameColumnList,
+  TABLE_ROW_TYPE,
+  tableColorOf,
+} from './table.ts'
 import { CALLOUT_ICON_KEY, CALLOUT_TYPE, isCalloutIcon } from './callout.ts'
 import { AI_BLOCK_TYPE, sanitizeAiBlockProps } from './ai-block.ts'
 import { sanitizeSyncedBlockProps, SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from './synced-block.ts'
@@ -152,9 +164,18 @@ export function sanitizeBlockAttrs(type: BlockType, props: Record<string, unknow
     if (COLUMN_WIDTHS_KEY in nextProps) {
       const widths = cleanColumnWidths(nextProps[COLUMN_WIDTHS_KEY])
       if (widths === null) delete edit()[COLUMN_WIDTHS_KEY]
-      else if (!sameColumnWidths(nextProps[COLUMN_WIDTHS_KEY], widths)) edit()[COLUMN_WIDTHS_KEY] = widths
+      else if (!sameColumnList(nextProps[COLUMN_WIDTHS_KEY], widths)) edit()[COLUMN_WIDTHS_KEY] = widths
+    }
+    // 열 색(TB-2) — 폭과 같은 규칙. 모르는 색은 null.
+    if (COLUMN_COLORS_KEY in nextProps) {
+      const colors = cleanColumnColors(nextProps[COLUMN_COLORS_KEY])
+      if (colors === null) delete edit()[COLUMN_COLORS_KEY]
+      else if (!sameColumnList(nextProps[COLUMN_COLORS_KEY], colors)) edit()[COLUMN_COLORS_KEY] = colors
     }
   }
+
+  // 행 색(TB-2) — 모르는 색 · `default` 는 키를 뺀다.
+  if (type === TABLE_ROW_TYPE && ROW_COLOR_KEY in nextProps && tableColorOf(nextProps[ROW_COLOR_KEY]) === null) delete edit()[ROW_COLOR_KEY]
 
   if (type === CALLOUT_TYPE && CALLOUT_ICON_KEY in nextProps && !isCalloutIcon(nextProps[CALLOUT_ICON_KEY])) {
     delete edit()[CALLOUT_ICON_KEY]

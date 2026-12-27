@@ -36,7 +36,18 @@ import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
 import { EMBED_TYPE } from '../block/embed-block.ts'
 import { TOC_TYPE, headingsOfBlocks, tocEntries, type TocEntry } from '../block/toc.ts'
 import { calloutEmojiOf } from '../block/callout.ts'
-import { cellsOf, COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths, TABLE_TYPE } from '../block/table.ts'
+import {
+  cellColorOf,
+  cellsOf,
+  COLUMN_COLORS_KEY,
+  COLUMN_WIDTHS_KEY,
+  columnWidthsStyle,
+  fitColumnColors,
+  fitColumnWidths,
+  ROW_COLOR_KEY,
+  TABLE_TYPE,
+  type TableColor,
+} from '../block/table.ts'
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
 import { DATABASE_TYPE, isToggleableHeading, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
@@ -64,6 +75,28 @@ import {
 export type HtmlResult = {
   readonly html: string
   readonly losses: MarkdownLosses
+}
+
+/** 표의 칸 색(TB-2) — 편집기의 밝은 테마 값(`app/editor.css`)과 같다(시험이 견준다). */
+export const CELL_COLOR_HEX: Readonly<Record<TableColor, string>> = {
+  gray: '#787774',
+  brown: '#976d57',
+  orange: '#cc772d',
+  yellow: '#c29343',
+  green: '#548164',
+  blue: '#487ca5',
+  purple: '#8a67ab',
+  pink: '#b35588',
+  red: '#c4554d',
+  gray_background: '#f0efed',
+  brown_background: '#f5ede9',
+  orange_background: '#fbebde',
+  yellow_background: '#f9f3dc',
+  green_background: '#e8f1ec',
+  blue_background: '#e5f2fc',
+  purple_background: '#f3ebf9',
+  pink_background: '#fae9f1',
+  red_background: '#fce9e7',
 }
 
 /** 문서 안 고정 스타일 — 사용자 값이 들어가지 않는다. */
@@ -338,7 +371,14 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
       const rows = (block.children ?? []).map((row) => cellsOf(row.properties).map((cell) => inline(cell, ctx)))
       if (rows.length === 0) return ''
       const width = Math.max(1, ...rows.map((cells) => cells.length))
-      const line = (cells: readonly string[]): string => `<tr>${Array.from({ length: width }, (_, i) => `<td>${cells[i] ?? ''}</td>`).join('')}</tr>`
+      // 행 · 열 색(TB-2) — 칸마다. 값은 고정 표(`CELL_COLOR_HEX`)에서만 온다.
+      const columnColors = fitColumnColors(block.properties?.[COLUMN_COLORS_KEY], width)
+      const styleOf = (r: number, c: number): string => {
+        const color = cellColorOf(block.children?.[r]?.properties?.[ROW_COLOR_KEY], columnColors?.[c])
+        const css = [color.text && `color:${CELL_COLOR_HEX[color.text]}`, color.background && `background:${CELL_COLOR_HEX[color.background]}`].filter(Boolean)
+        return css.length === 0 ? '' : ` style="${css.join(';')}"`
+      }
+      const line = (cells: readonly string[], r: number): string => `<tr>${Array.from({ length: width }, (_, i) => `<td${styleOf(r, i)}>${cells[i] ?? ''}</td>`).join('')}</tr>`
       // 열 폭(TW-1) — 있으면 고정 배치 + colgroup(열 수에 맞춰 읽는다). 없으면 지금의 모양.
       const widths = columnWidthsStyle(fitColumnWidths(block.properties?.[COLUMN_WIDTHS_KEY], width))
       if (widths === null) return ['<table>', '<tbody>', ...rows.map(line), '</tbody>', '</table>'].join('\n')

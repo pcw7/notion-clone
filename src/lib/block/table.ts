@@ -4,14 +4,14 @@
  * 정본: 00-canonical-data-model.md §3.4 [보강] 심플 테이블 · 01-block-editor.md F-01-18
  *
  *   · 표(`type='table'`)의 `properties` 는 머리 플래그 둘(`has_column_header` · `has_row_header` — 공개 API 이름)과 열 폭(`column_widths`
- *     — TW-1 · 아래). 열 수
+ *     — TW-1) · 열 색(`column_colors` — TB-2). 열 수
  *     (`table_width`)는 저장하지 않는다 — 행의 셀 수가 정한다(모든 행이 같다)
  *   · 행(`type='table_row'`)의 `properties.cells` 는 **RichText[][]**(가로 표시 순서) — 셀은 rich text 만 담는다(블록 없음).
- *     글(title) · 색 · 자식이 없다
+ *     글(title) · 자식이 없다. 행 색은 `properties.row_color`(TB-2)
  *   · 편집기 · Y.Doc 에서는 행이 표의 내용 노드 안에 산다(`editor/schema.ts` · `pm-adapter.ts`) — 이 파일은 저장 모양만 다룬다
  */
 
-import { validateRichText, type RichTextRun } from '../contracts/rich-text.ts'
+import { isColor, validateRichText, type Color, type RichTextRun } from '../contracts/rich-text.ts'
 
 export const TABLE_TYPE = 'table' as const
 export const TABLE_ROW_TYPE = 'table_row' as const
@@ -65,32 +65,97 @@ export function fitColumnWidths(raw: unknown, columns: number): ColumnWidths | n
   return fit.some((w) => w !== null) ? fit : null
 }
 
-/** 저장된 값이 `widths` 와 같은 배열인가(키를 다시 쓸지 정한다). */
-export function sameColumnWidths(raw: unknown, widths: readonly (number | null)[]): boolean {
-  return Array.isArray(raw) && raw.length === widths.length && raw.every((w, i) => w === widths[i])
+/** 저장된 값이 `list`(열 폭 · 열 색)와 같은 배열인가(키를 다시 쓸지 정한다). */
+export function sameColumnList(raw: unknown, list: readonly unknown[]): boolean {
+  return Array.isArray(raw) && raw.length === list.length && raw.every((w, i) => w === list[i])
 }
 
-/** 열을 넣은 뒤의 폭 — 넣은 열은 null(기본 폭) · 나머지는 그 열을 따라간다. `columns` 는 넣기 전의 열 수. 모두 null 이면 `null`. */
-export function columnWidthsAfterInsert(raw: unknown, at: number, columns: number): ColumnWidths | null {
-  const fit = fitColumnWidths(raw, columns)
-  if (fit === null) return null
-  fit.splice(Math.min(Math.max(at, 0), fit.length), 0, null)
-  return fit
-}
-
-/** 열을 지운 뒤의 폭 — 그 칸이 빠진다. `columns` 는 지우기 전의 열 수. 남은 것이 모두 null 이면 `null`. */
-export function columnWidthsAfterRemove(raw: unknown, index: number, columns: number): ColumnWidths | null {
-  const fit = fitColumnWidths(raw, columns)
-  if (fit === null) return null
-  fit.splice(index, 1)
-  return fit.some((w) => w !== null) ? fit : null
-}
-
-/** 표 속성에 열 폭을 쓴다(`null` 이면 키를 뺀다) — 새 객체. */
-export function withColumnWidths(props: Readonly<Record<string, unknown>>, widths: readonly (number | null)[] | null): Record<string, unknown> {
+/** 표 속성에 열마다의 배열(열 폭 · 열 색)을 쓴다 — `null` 이거나 모두 null 이면 키를 뺀다. 새 객체. */
+export function withColumnList(props: Readonly<Record<string, unknown>>, key: string, list: readonly unknown[] | null): Record<string, unknown> {
   const next: Record<string, unknown> = { ...props }
-  if (widths === null) delete next[COLUMN_WIDTHS_KEY]
-  else next[COLUMN_WIDTHS_KEY] = [...widths]
+  if (list === null || list.every((v) => v === null)) delete next[key]
+  else next[key] = [...list]
+  return next
+}
+
+// ── 행 · 열 색(TB-2 · 정본 [보강 TB-2]) ──────────────────────────────
+
+/** 표의 `properties` 에 사는 열 색 — 열마다 색 이름 또는 `null` 의 배열. 모두 null 이면 키가 없다. */
+export const COLUMN_COLORS_KEY = 'column_colors'
+/** 행의 `properties` 에 사는 행 색 — 색 이름. 기본이면 키가 없다. */
+export const ROW_COLOR_KEY = 'row_color'
+
+export type TableColor = Exclude<Color, 'default'>
+export type ColumnColors = (TableColor | null)[]
+
+/** 저장할 수 있는 색이면 그 이름 — 모르는 값 · `default` 는 null. */
+export function tableColorOf(raw: unknown): TableColor | null {
+  return isColor(raw) && raw !== 'default' ? raw : null
+}
+
+/** 모양만 — 배열이 아니거나 모두 null 이면 null. 모르는 색은 null. */
+export function cleanColumnColors(raw: unknown): ColumnColors | null {
+  if (!Array.isArray(raw)) return null
+  const clean = raw.slice(0, MAX_COLUMN_WIDTH_ENTRIES).map(tableColorOf)
+  return clean.some((c) => c !== null) ? clean : null
+}
+
+/** 열 색을 열 수에 맞춘다(`fitColumnWidths` 와 같은 규칙). */
+export function fitColumnColors(raw: unknown, columns: number): ColumnColors | null {
+  const clean = cleanColumnColors(raw)
+  if (clean === null) return null
+  const fit = Array.from({ length: Math.max(0, columns) }, (_, i) => clean[i] ?? null)
+  return fit.some((c) => c !== null) ? fit : null
+}
+
+/**
+ * 칸의 색 — 축마다 행이 먼저, 없으면 열. 글자색과 바탕색은 따로 정한다(행은 글자색 · 열은 바탕색이면 둘 다 보인다).
+ * 편집기 · 게시 화면 · 내보내기가 함께 쓴다.
+ */
+export function cellColorOf(rowColor: unknown, columnColor: unknown): { text: TableColor | null; background: TableColor | null } {
+  const row = tableColorOf(rowColor)
+  const column = tableColorOf(columnColor)
+  const pick = (background: boolean): TableColor | null =>
+    row !== null && row.endsWith('_background') === background
+      ? row
+      : column !== null && column.endsWith('_background') === background
+        ? column
+        : null
+  return { text: pick(false), background: pick(true) }
+}
+
+// ── 열을 넣고 · 지우고 · 옮길 때 함께 움직이기 ───────────────────────
+
+/** 열마다의 배열 하나를 새 차례로 바꾸는 것 — 열 폭 · 열 색에 같이 쓴다. */
+export type ColumnReshape = <T>(list: readonly (T | null)[]) => (T | null)[]
+
+/** 열 넣기 — 넣은 칸은 null · 나머지는 그 열을 따라간다. */
+export const insertColumnSlot =
+  (at: number): ColumnReshape =>
+  <T>(list: readonly (T | null)[]) => {
+    const next = [...list]
+    next.splice(Math.min(Math.max(at, 0), next.length), 0, null)
+    return next
+  }
+
+export const removeColumnSlot =
+  (index: number): ColumnReshape =>
+  <T>(list: readonly (T | null)[]) => list.filter((_, i) => i !== index)
+
+/**
+ * 표 속성의 열마다의 배열(열 폭 · 열 색)을 함께 바꾼다. `columns` 는 바꾸기 전의 열 수. 두 키가 모두 없으면 **같은 객체**(헛 스텝을 만들지
+ * 않는다). 남은 것이 모두 null 이면 그 키를 뺀다.
+ */
+export function reshapeColumnProps(props: Record<string, unknown>, columns: number, reshape: ColumnReshape): Record<string, unknown> {
+  let next = props
+  if (COLUMN_WIDTHS_KEY in props) {
+    const widths = fitColumnWidths(props[COLUMN_WIDTHS_KEY], columns)
+    next = withColumnList(next, COLUMN_WIDTHS_KEY, widths === null ? null : reshape(widths))
+  }
+  if (COLUMN_COLORS_KEY in props) {
+    const colors = fitColumnColors(props[COLUMN_COLORS_KEY], columns)
+    next = withColumnList(next, COLUMN_COLORS_KEY, colors === null ? null : reshape(colors))
+  }
   return next
 }
 

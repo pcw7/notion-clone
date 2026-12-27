@@ -25,7 +25,19 @@ import { PublicEmbed } from './public-embed'
 import { EQUATION_TYPE, equationExpressionOf } from '@/lib/block/equation'
 import { calloutGlyph } from '@/lib/block/callout'
 import { DATABASE_GLYPH } from '@/lib/block/page-icon'
-import { cellsOf, COLUMN_HEADER_KEY, COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths, ROW_HEADER_KEY, TABLE_TYPE } from '@/lib/block/table'
+import {
+  cellColorOf,
+  cellsOf,
+  COLUMN_COLORS_KEY,
+  COLUMN_HEADER_KEY,
+  COLUMN_WIDTHS_KEY,
+  columnWidthsStyle,
+  fitColumnColors,
+  fitColumnWidths,
+  ROW_COLOR_KEY,
+  ROW_HEADER_KEY,
+  TABLE_TYPE,
+} from '@/lib/block/table'
 import { TOC_TYPE, headingsOfBlocks, tocEntries } from '@/lib/block/toc'
 import { listMarkers, type ListFormat } from '@/lib/block/list-marker'
 import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
@@ -325,9 +337,11 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
     case TABLE_TYPE: {
       const columnHeader = props[COLUMN_HEADER_KEY] === true
       const rowHeader = props[ROW_HEADER_KEY] === true
-      const rows = (block.children ?? []).map((row) => ({ id: row.id, cells: cellsOf(row.properties) }))
+      const rows = (block.children ?? []).map((row) => ({ id: row.id, cells: cellsOf(row.properties), color: row.properties?.[ROW_COLOR_KEY] }))
       // 열 폭(TW-1) — 읽을 때 열 수(가장 긴 행)에 맞춘다. 있으면 고정 배치 + colgroup(편집기와 같은 모양 — `columnWidthsStyle`).
-      const widths = columnWidthsStyle(fitColumnWidths(props[COLUMN_WIDTHS_KEY], Math.max(0, ...rows.map((row) => row.cells.length))))
+      const columns = Math.max(0, ...rows.map((row) => row.cells.length))
+      const widths = columnWidthsStyle(fitColumnWidths(props[COLUMN_WIDTHS_KEY], columns))
+      const columnColors = fitColumnColors(props[COLUMN_COLORS_KEY], columns)
       return (
         <div className="pub-block pub-table-wrap">
           <table className="pub-table" style={widths === null ? undefined : { tableLayout: 'fixed', width: widths.total }} data-column-widths={widths === null ? undefined : 'true'}>
@@ -342,7 +356,14 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
                   {row.cells.map((cell, c) => {
                     const head = (columnHeader && r === 0) || (rowHeader && c === 0)
                     const content = <RichText runs={cell} view={view} />
-                    return head ? <th key={c}>{content}</th> : <td key={c}>{content}</td>
+                    // 행 · 열 색(TB-2) — 편집기의 장식과 같은 규칙 · 같은 속성 이름
+                    const color = cellColorOf(row.color, columnColors?.[c])
+                    const Cell = head ? 'th' : 'td'
+                    return (
+                      <Cell key={c} data-cell-text={color.text ?? undefined} data-cell-bg={color.background ?? undefined}>
+                        {content}
+                      </Cell>
+                    )
                   })}
                 </tr>
               ))}

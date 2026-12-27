@@ -34,6 +34,7 @@ import { firstEnabled, navigateMenu, type MenuCursor, type MenuItem } from '@/li
 import type { CommandDeps } from '@/lib/editor/commands'
 import { tableShape, type AnyTableEdit } from '@/lib/editor/table'
 import { editTableStructureCommand, TABLE_ANNOUNCE_EVENT, tableAxisMenuItems, tableMoveMessage } from '@/lib/editor/table-structure'
+import { Submenu, SubmenuItemBody } from './menu-submenu'
 import { startTableDrag, type DragMark } from './table-drag'
 
 /** 손잡이로 가는 동안 손잡이를 지키는 표 둘레(px). */
@@ -310,7 +311,7 @@ export function TableControls({
   )
 }
 
-/** 손잡이의 메뉴 — 평평한 목록. 포커스 · 키 규칙은 블록 메뉴와 같다(`block-menu.tsx` 머리말). */
+/** 손잡이의 메뉴 — 목록과 '색' 하위 메뉴(TB-2). 포커스 · 키 규칙은 블록 메뉴와 같다(`block-menu.tsx` 머리말). */
 function TableAxisMenu({ menu, onRun, onClose }: { menu: OpenMenu; onRun: (item: MenuItem) => void; onClose: (restoreFocus: boolean) => void }) {
   const [cursor, setCursor] = useState<MenuCursor>(() => ({ index: firstEnabled(menu.items), sub: null }))
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -318,7 +319,8 @@ function TableAxisMenu({ menu, onRun, onClose }: { menu: OpenMenu; onRun: (item:
 
   // 그리는 순간에 바로 옮긴다(layout) — 미루면 닫으며 편집기에 준 포커스를 도로 가져간다(`block-menu.tsx` 의 같은 자리)
   useLayoutEffect(() => {
-    const id = menu.items[cursor.index]?.id
+    const top = menu.items[cursor.index]
+    const id = cursor.sub === null ? top?.id : top?.children?.[cursor.sub]?.id
     if (id) itemRefs.current.get(id)?.focus()
   }, [cursor, menu.items])
 
@@ -332,8 +334,17 @@ function TableAxisMenu({ menu, onRun, onClose }: { menu: OpenMenu; onRun: (item:
 
   const activate = (item: MenuItem): void => {
     if (!item.enabled) return
+    if (item.children) {
+      setCursor({ index: menu.items.indexOf(item), sub: firstEnabled(item.children) })
+      return
+    }
     onRun(item)
     onClose(true)
+  }
+
+  const register = (id: string) => (el: HTMLButtonElement | null) => {
+    if (el) itemRefs.current.set(id, el)
+    else itemRefs.current.delete(id)
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
@@ -355,24 +366,49 @@ function TableAxisMenu({ menu, onRun, onClose }: { menu: OpenMenu; onRun: (item:
       style={{ top: menu.top, left: menu.left }}
       onKeyDown={onKeyDown}
     >
-      {menu.items.map((item, i) => (
-        <button
-          key={item.id}
-          ref={(el) => {
-            if (el) itemRefs.current.set(item.id, el)
-            else itemRefs.current.delete(item.id)
-          }}
-          type="button"
-          role="menuitem"
-          aria-disabled={!item.enabled}
-          tabIndex={cursor.index === i ? 0 : -1}
-          className="blk-menu-item"
-          onMouseEnter={() => item.enabled && setCursor({ index: i, sub: null })}
-          onClick={() => activate(item)}
-        >
-          <span>{item.label}</span>
-        </button>
-      ))}
+      {menu.items.map((item, i) => {
+        const open = !!item.children && cursor.index === i && cursor.sub !== null
+        return (
+          <div key={item.id} className="blk-menu-row">
+            <button
+              ref={register(item.id)}
+              type="button"
+              role="menuitem"
+              aria-disabled={!item.enabled}
+              aria-haspopup={item.children ? 'menu' : undefined}
+              aria-expanded={item.children ? open : undefined}
+              tabIndex={cursor.index === i && cursor.sub === null ? 0 : -1}
+              className="blk-menu-item"
+              // 하위 메뉴가 있는 항목은 올리기만 해도 펼친다(블록 메뉴와 같이 보인다)
+              onMouseEnter={() => item.enabled && setCursor({ index: i, sub: item.children ? firstEnabled(item.children) : null })}
+              onClick={() => activate(item)}
+            >
+              <span>{item.label}</span>
+              {item.children && <span aria-hidden className="blk-menu-hint">▸</span>}
+            </button>
+            {open && item.children && (
+              <Submenu label={item.label}>
+                {item.children.map((child, j) => (
+                  <button
+                    key={child.id}
+                    ref={register(child.id)}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={child.checked ?? false}
+                    aria-disabled={!child.enabled}
+                    tabIndex={cursor.index === i && cursor.sub === j ? 0 : -1}
+                    className="blk-menu-item"
+                    onMouseEnter={() => child.enabled && setCursor({ index: i, sub: j })}
+                    onClick={() => activate(child)}
+                  >
+                    <SubmenuItemBody item={child} />
+                  </button>
+                ))}
+              </Submenu>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }
