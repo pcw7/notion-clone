@@ -153,6 +153,7 @@ import { browserTimeZone, localDateString } from '@/lib/editor/date-mention'
 import { closeMentionMenu, insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
 import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import { collapsedAncestorsAt, findCounter, findStateOf, setFindQuery, stepFind } from '@/lib/editor/find-in-page'
+import { presentIds, readCollapsed, writeCollapsed } from '@/lib/editor/toggle-memory'
 import { MENU_IDS, comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, setComboboxTarget } from '@/lib/editor/combobox-a11y'
 import { pasteUrlKey, pasteUrlState, type PasteUrlRange } from '@/lib/editor/paste-url'
 import { MENTION_NODE } from '@/lib/editor/schema'
@@ -1002,15 +1003,28 @@ export function BodyEditor({
 
   // ── 접힘 · 핸들 ─────────────────────────────────────────────────────
 
+  /** 지금의 접힘을 이 기기에 적는다(TG-1) — 문서에 없는 블록의 id 는 뺀다(메모리의 집합은 그대로 — 되돌리기로 살아나면 접힌 채다). */
+  const rememberCollapsed = useCallback(() => {
+    const view = viewRef.current
+    if (view) writeCollapsed(pageId, presentIds(view.state.doc, collapsedRef.current))
+  }, [pageId])
+
   /**
    * 접힌 블록을 펼친다. 에디터 커맨드(병합)와 블록 핸들(드롭) 둘 다 부른다 —
    * 한 벌만 두어야 "펼쳤는데 한쪽 화면만 안 바뀌는" 일이 없다.
    */
   const expandBlock = useCallback((id: string) => {
-    collapsedRef.current.delete(id)
+    const changed = collapsedRef.current.delete(id)
     // 접힘은 CSS 로 표현되므로 DOM 을 다시 그리게 한다.
     viewRef.current?.dispatch(viewRef.current.state.tr)
-  }, [])
+    if (changed) rememberCollapsed()
+  }, [rememberCollapsed])
+  /** 끌기가 잠깐 펼친 토글을 다시 접는다(TG-1 · `spring-open.ts`). */
+  const collapseBlock = useCallback((id: string) => {
+    collapsedRef.current.add(id)
+    viewRef.current?.dispatch(viewRef.current.state.tr)
+    rememberCollapsed()
+  }, [rememberCollapsed])
 
   const gutterDeps = useMemo<CommandDeps>(
     () => ({
@@ -1993,6 +2007,8 @@ export function BodyEditor({
     const mount = mountRef.current
     if (!mount) return
     let disposed = false
+    // 접어 둔 토글(TG-1) — 편집기를 만들기 **전에** 읽는다(첫 그림부터 접혀 있다 · `toggle-memory.ts`)
+    collapsedRef.current = readCollapsed(pageId)
 
     const deps: EditorDeps = {
       workspaceId,
@@ -2016,6 +2032,7 @@ export function BodyEditor({
         if (collapsedRef.current.has(id)) collapsedRef.current.delete(id)
         else collapsedRef.current.add(id)
         viewRef.current?.dispatch(viewRef.current.state.tr)
+        rememberCollapsed()
       },
       // 이 페이지의 토글을 모두 열기 · 닫기(KS-2 · Mod+Alt+T) — 접힘 집합을 한 번에 고치고 한 번 다시 그린다
       setCollapsedAll: (ids, collapsed) => {
@@ -2024,6 +2041,7 @@ export function BodyEditor({
           else collapsedRef.current.delete(id)
         }
         viewRef.current?.dispatch(viewRef.current.state.tr)
+        rememberCollapsed()
       },
       openPage: (id) => router.push(`/w/${workspaceId}/${id}`),
       // 인라인 데이터베이스(I-2) — 데이터베이스 화면으로
@@ -2722,6 +2740,7 @@ export function BodyEditor({
           viewRef={viewRef}
           frameRef={frameRef}
           deps={gutterDeps}
+          collapseBlock={collapseBlock}
           workspaceId={workspaceId}
           pageId={pageId}
           openMenuRef={openMenuRef}

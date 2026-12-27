@@ -21,7 +21,7 @@ import type { CommandDeps } from './commands.ts'
 import { isToggleHeadingNode } from './toggle-heading.ts'
 
 /** 접을 수 있는 내용 노드인가 — 토글과 토글 제목(TH-1). */
-function isToggleContent(node: PmNode): boolean {
+export function isToggleContent(node: PmNode): boolean {
   return node.type.name === 'toggle' || isToggleHeadingNode(node)
 }
 
