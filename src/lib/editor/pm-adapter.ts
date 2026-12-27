@@ -260,7 +260,8 @@ function tableNodeFor(block: EditorBlock, props: Record<string, unknown>, format
     ROW!.create({ rowId, props: rowProps }, Array.from({ length: width }, (_, i) => CELL!.create(null, runsToInline(cells[i] ?? []))))
   const safeProps = (row: EditorBlock): Record<string, unknown> => {
     const safe = jsonSafe(rowPropsWithoutCells(row.properties))
-    return isPlainRecord(safe) ? safe : {}
+    // 행 색(TB-2)의 모양도 여기서 — 블록 속성의 정화와 같은 규칙
+    return sanitizeBlockAttrs(TABLE_ROW_TYPE, isPlainRecord(safe) ? safe : {}, {}).props
   }
   const nodes = rows.length > 0 ? rows.map((row, i) => rowNode(row.id, safeProps(row), grid[i]!)) : [rowNode('', {}, [])]
   return TABLE!.create({ props, format }, nodes)

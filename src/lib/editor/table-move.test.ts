@@ -331,8 +331,8 @@ describe('⑤ 메뉴', () => {
   test('★ 손잡이 메뉴 — 옮기기 · 복제 · 내용 지우기 · 끝에서는 꺼진다', () => {
     const { t, state } = setup()
     const labels = (axis: 'row' | 'column', index: number) => tableAxisMenuItems(state, t.id, axis, index).map((i) => `${i.label}${i.enabled ? '' : '(꺼짐)'}`)
-    assert.deepEqual(labels('row', 0), ['위에 행 넣기', '아래에 행 넣기', '위로 옮기기(꺼짐)', '아래로 옮기기', '행 복제', '내용 지우기', '행 지우기'])
-    assert.deepEqual(labels('column', 2), ['왼쪽에 열 넣기', '오른쪽에 열 넣기', '왼쪽으로 옮기기', '오른쪽으로 옮기기(꺼짐)', '열 복제', '내용 지우기', '열 지우기'])
+    assert.deepEqual(labels('row', 0), ['위에 행 넣기', '아래에 행 넣기', '위로 옮기기(꺼짐)', '아래로 옮기기', '행 복제', '내용 지우기', '색', '행 지우기'])
+    assert.deepEqual(labels('column', 2), ['왼쪽에 열 넣기', '오른쪽에 열 넣기', '왼쪽으로 옮기기', '오른쪽으로 옮기기(꺼짐)', '열 복제', '내용 지우기', '색', '열 지우기'])
   })
 })
 

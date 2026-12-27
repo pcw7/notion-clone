@@ -245,6 +245,11 @@ function selectedBlocks(state: EditorState) {
   })
 }
 
+/** 색 19값의 항목 — 블록의 '색' 과 표의 행 · 열 색(TB-2)이 같은 목록 · 이름 · 차례를 쓴다. */
+export function colorMenuItems(prefix: string, enabled: boolean, checked: (c: Color) => boolean, action: (c: Color) => BlockMenuAction): MenuItem[] {
+  return COLORS.map((c) => ({ id: `${prefix}:${c}`, label: colorLabel(c), enabled, checked: checked(c), action: action(c) }))
+}
+
 /**
  * 지금 선택에 대한 메뉴. 켜짐/꺼짐과 현재 값을 **문서에서** 계산한다.
  *
@@ -286,13 +291,7 @@ export function blockMenuItems(
   const paintable = blocks.filter((b) => colorable(b.type))
   const currentColor = (b: (typeof blocks)[number]): Color =>
     ((b.content.attrs.format as BlockFormat | undefined)?.block_color ?? 'default') as Color
-  const color: MenuItem[] = COLORS.map((c) => ({
-    id: `color:${c}`,
-    label: colorLabel(c),
-    enabled: paintable.length > 0,
-    checked: paintable.length > 0 && paintable.every((b) => currentColor(b) === c),
-    action: { kind: 'color', color: c },
-  }))
+  const color = colorMenuItems('color', paintable.length > 0, (c) => paintable.length > 0 && paintable.every((b) => currentColor(b) === c), (c) => ({ kind: 'color', color: c }))
 
   // 코드 블록(8a-2) — 고른 블록이 모두 코드일 때 켠다. 항목은 늘 둔다(메뉴 모양이 선택에 따라 바뀌지 않게 — 머리말).
   const codeBlocks = blocks.filter((b) => b.type === CODE_TYPE)
@@ -420,8 +419,8 @@ export function blockMenuItems(
 
 // ── 키보드 이동 (F-12-13) ─────────────────────────────────────────────
 
-/** 커서. `sub` 가 null 이 아니면 `index` 항목의 하위 메뉴 안 `sub` 번째에 있다. */
-export type MenuCursor = { readonly index: number; readonly sub: number | null }
+/** 커서. `sub` 가 null 이 아니면 `index` 항목의 하위 메뉴 안 `sub` 번째에, `leaf` 까지 있으면 그 항목의 하위 메뉴(표 → 행 색) 안에 있다. */
+export type MenuCursor = { readonly index: number; readonly sub: number | null; readonly leaf?: number | null }
 
 export type MenuNav =
   | { readonly kind: 'move'; readonly cursor: MenuCursor }
@@ -486,6 +485,16 @@ export function navigateMenu(items: readonly MenuItem[], cursor: MenuCursor, key
 
   const children = top.children ?? []
   const child = children[cursor.sub]
+  const leaf = cursor.leaf ?? null
+  if (leaf !== null) {
+    // 둘째 하위 메뉴 — ← · Esc 는 한 단계, 나머지는 하위 메뉴와 같은 규칙.
+    const nav = navigateMenu(children, { index: cursor.sub, sub: leaf }, key)
+    if (nav.kind !== 'move') return nav
+    return { kind: 'move', cursor: nav.cursor.sub === null ? { index: cursor.index, sub: cursor.sub } : { index: cursor.index, sub: cursor.sub, leaf: nav.cursor.sub } }
+  }
+  if (child?.children && child.enabled && (key === 'ArrowRight' || key === 'Enter' || key === ' ')) {
+    return { kind: 'move', cursor: { index: cursor.index, sub: cursor.sub, leaf: firstEnabled(child.children) } }
+  }
   switch (key) {
     case 'ArrowDown':
       return { kind: 'move', cursor: { index: cursor.index, sub: nextEnabled(children, cursor.sub, 1) } }

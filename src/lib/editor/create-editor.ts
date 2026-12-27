@@ -38,6 +38,7 @@ import { atomMarksPlugin } from './atom-marks.ts'
 import { breadcrumbPlugin } from './breadcrumb-plugin.ts'
 import { blockIdPlugin } from './block-id-plugin.ts'
 import { tableCellMemoryPlugin } from './table.ts'
+import { tableColorsPlugin } from './table-colors.ts'
 import { clipboardPlugin } from './block-clipboard.ts'
 import { imageDropPlugin } from './image-drop.ts'
 import { blockSelectionPlugin } from './block-selection-plugin.ts'
@@ -160,6 +161,7 @@ export function editingPlugins(deps: EditorDeps): Plugin[] {
     tableEditing(),
     // 캐럿이 있던 셀(TB-1) — 블록 메뉴의 '표'가 옮길 행 · 열을 정한다.
     tableCellMemoryPlugin(),
+    tableColorsPlugin(),
     // 접힘(F-01-13). 편집기 DOM 에 속성을 직접 달면 PM 이 다시 그리며 지운다 —
     // 데코레이션으로만 그린다(`collapse-plugin.ts` 머리말).
     collapsePlugin(deps.isCollapsed),

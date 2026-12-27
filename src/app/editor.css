@@ -1510,7 +1510,10 @@
   overflow-wrap: anywhere;
 }
 .blk-editor .blk-table[data-column-header='true'] tr:first-child td,
-.blk-editor .blk-table[data-row-header='true'] td:first-child { background: #f7f6f3; font-weight: 600; }
+.blk-editor .blk-table[data-row-header='true'] td:first-child { font-weight: 600; }
+/* 칸에 바탕색이 있으면(TB-2) 머리의 회색 대신 그 색 — 굵기는 남는다. */
+.blk-editor .blk-table[data-column-header='true'] tr:first-child td:not([data-cell-bg]),
+.blk-editor .blk-table[data-row-header='true'] td:first-child:not([data-cell-bg]) { background: #f7f6f3; }
 .blk-editor .blk-table td.selectedCell { background: rgba(35, 131, 226, 0.14); }
 /*
  * 열 폭(TW-1 · `table-view.ts`) — 폭을 가진 표는 고정 배치(`<table>` 의 style 이 `table-layout: fixed` · 열 폭의 합)라 셀의 최소 폭을 푼다.
@@ -2469,25 +2472,26 @@ span.blk-equation {
   --block-text-pink: #b35588;
   --block-text-red: #c4554d;
 }
-.blk-color[data-color='gray'],   [data-color='gray']   { color: var(--block-text-gray); }
-.blk-color[data-color='brown'],  [data-color='brown']  { color: var(--block-text-brown); }
-.blk-color[data-color='orange'], [data-color='orange'] { color: var(--block-text-orange); }
-.blk-color[data-color='yellow'], [data-color='yellow'] { color: var(--block-text-yellow); }
-.blk-color[data-color='green'],  [data-color='green']  { color: var(--block-text-green); }
-.blk-color[data-color='blue'],   [data-color='blue']   { color: var(--block-text-blue); }
-.blk-color[data-color='purple'], [data-color='purple'] { color: var(--block-text-purple); }
-.blk-color[data-color='pink'],   [data-color='pink']   { color: var(--block-text-pink); }
-.blk-color[data-color='red'],    [data-color='red']    { color: var(--block-text-red); }
+/* `[data-cell-text]` · `[data-cell-bg]` 는 표의 칸(TB-2 — `table-colors.ts` · 게시 화면). 칸에는 `data-color` 를 쓰지 않고 표 안으로 좁힌다. */
+:is(.blk-table, .pub-table) [data-cell-text='gray'],   .blk-color[data-color='gray'],   [data-color='gray']   { color: var(--block-text-gray); }
+:is(.blk-table, .pub-table) [data-cell-text='brown'],  .blk-color[data-color='brown'],  [data-color='brown']  { color: var(--block-text-brown); }
+:is(.blk-table, .pub-table) [data-cell-text='orange'], .blk-color[data-color='orange'], [data-color='orange'] { color: var(--block-text-orange); }
+:is(.blk-table, .pub-table) [data-cell-text='yellow'], .blk-color[data-color='yellow'], [data-color='yellow'] { color: var(--block-text-yellow); }
+:is(.blk-table, .pub-table) [data-cell-text='green'],  .blk-color[data-color='green'],  [data-color='green']  { color: var(--block-text-green); }
+:is(.blk-table, .pub-table) [data-cell-text='blue'],   .blk-color[data-color='blue'],   [data-color='blue']   { color: var(--block-text-blue); }
+:is(.blk-table, .pub-table) [data-cell-text='purple'], .blk-color[data-color='purple'], [data-color='purple'] { color: var(--block-text-purple); }
+:is(.blk-table, .pub-table) [data-cell-text='pink'],   .blk-color[data-color='pink'],   [data-color='pink']   { color: var(--block-text-pink); }
+:is(.blk-table, .pub-table) [data-cell-text='red'],    .blk-color[data-color='red'],    [data-color='red']    { color: var(--block-text-red); }
 
-.blk-editor .blk-container:has(> .blk-callout[data-color='gray_background']), .blk-color[data-color='gray_background'],   [data-color='gray_background']   { background: #f0efed; }
-.blk-editor .blk-container:has(> .blk-callout[data-color='brown_background']), .blk-color[data-color='brown_background'],  [data-color='brown_background']  { background: #f5ede9; }
-.blk-editor .blk-container:has(> .blk-callout[data-color='orange_background']), .blk-color[data-color='orange_background'], [data-color='orange_background'] { background: #fbebde; }
-.blk-editor .blk-container:has(> .blk-callout[data-color='yellow_background']), .blk-color[data-color='yellow_background'], [data-color='yellow_background'] { background: #f9f3dc; }
-.blk-editor .blk-container:has(> .blk-callout[data-color='green_background']), .blk-color[data-color='green_background'],  [data-color='green_background']  { background: #e8f1ec; }
-.blk-editor .blk-container:has(> .blk-callout[data-color='blue_background']), .blk-color[data-color='blue_background'],   [data-color='blue_background']   { background: #e5f2fc; }
-.blk-editor .blk-container:has(> .blk-callout[data-color='purple_background']), .blk-color[data-color='purple_background'], [data-color='purple_background'] { background: #f3ebf9; }
-.blk-editor .blk-container:has(> .blk-callout[data-color='pink_background']), .blk-color[data-color='pink_background'],   [data-color='pink_background']   { background: #fae9f1; }
-.blk-editor .blk-container:has(> .blk-callout[data-color='red_background']), .blk-color[data-color='red_background'],    [data-color='red_background']    { background: #fce9e7; }
+:is(.blk-table, .pub-table) [data-cell-bg='gray_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='gray_background']), .blk-color[data-color='gray_background'],   [data-color='gray_background']   { background: #f0efed; }
+:is(.blk-table, .pub-table) [data-cell-bg='brown_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='brown_background']), .blk-color[data-color='brown_background'],  [data-color='brown_background']  { background: #f5ede9; }
+:is(.blk-table, .pub-table) [data-cell-bg='orange_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='orange_background']), .blk-color[data-color='orange_background'], [data-color='orange_background'] { background: #fbebde; }
+:is(.blk-table, .pub-table) [data-cell-bg='yellow_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='yellow_background']), .blk-color[data-color='yellow_background'], [data-color='yellow_background'] { background: #f9f3dc; }
+:is(.blk-table, .pub-table) [data-cell-bg='green_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='green_background']), .blk-color[data-color='green_background'],  [data-color='green_background']  { background: #e8f1ec; }
+:is(.blk-table, .pub-table) [data-cell-bg='blue_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='blue_background']), .blk-color[data-color='blue_background'],   [data-color='blue_background']   { background: #e5f2fc; }
+:is(.blk-table, .pub-table) [data-cell-bg='purple_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='purple_background']), .blk-color[data-color='purple_background'], [data-color='purple_background'] { background: #f3ebf9; }
+:is(.blk-table, .pub-table) [data-cell-bg='pink_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='pink_background']), .blk-color[data-color='pink_background'],   [data-color='pink_background']   { background: #fae9f1; }
+:is(.blk-table, .pub-table) [data-cell-bg='red_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='red_background']), .blk-color[data-color='red_background'],    [data-color='red_background']    { background: #fce9e7; }
 
 /* 어두운 테마 — 8h 부터 미디어 쿼리가 아니라 `dark` 변형이다(`globals.css` — dark 이거나 system 인데 OS 가 어두울 때). 마우스 올림은
    노션의 `--ca-graBacIntTra`(어둡게 rgba(255, 255, 255, 0.055) — 디자인-8b). */
@@ -2501,8 +2505,8 @@ span.blk-equation {
     .blk-callout[data-color]:not([data-color$='_background']) { background: transparent; border-color: #404040; }
     .blk-editor .blk-container:has(> .blk-callout[data-color]:not([data-color$='_background'])) { background: transparent; border-color: #404040; }
     .blk-editor .blk-table td { border-color: #333333; }
-    .blk-editor .blk-table[data-column-header='true'] tr:first-child td,
-    .blk-editor .blk-table[data-row-header='true'] td:first-child { background: rgba(255, 255, 255, 0.03); }
+    .blk-editor .blk-table[data-column-header='true'] tr:first-child td:not([data-cell-bg]),
+    .blk-editor .blk-table[data-row-header='true'] td:first-child:not([data-cell-bg]) { background: rgba(255, 255, 255, 0.03); }
     .blk-editor .blk-table td.selectedCell { background: rgba(35, 131, 226, 0.28); }
     .blk-table-handle { border-color: #404040; background: #171717; }
     .blk-table-dim { background: rgba(23, 23, 23, 0.6); }
@@ -2593,15 +2597,15 @@ span.blk-equation {
     --block-text-pink: #d15796;
     --block-text-red: #df5452;
 
-    .blk-editor .blk-container:has(> .blk-callout[data-color='gray_background']), .blk-color[data-color='gray_background'],   [data-color='gray_background']   { background: #383836; }
-    .blk-editor .blk-container:has(> .blk-callout[data-color='brown_background']), .blk-color[data-color='brown_background'],  [data-color='brown_background']  { background: #45362d; }
-    .blk-editor .blk-container:has(> .blk-callout[data-color='orange_background']), .blk-color[data-color='orange_background'], [data-color='orange_background'] { background: #53361f; }
-    .blk-editor .blk-container:has(> .blk-callout[data-color='yellow_background']), .blk-color[data-color='yellow_background'], [data-color='yellow_background'] { background: #504425; }
-    .blk-editor .blk-container:has(> .blk-callout[data-color='green_background']), .blk-color[data-color='green_background'],  [data-color='green_background']  { background: #263d30; }
-    .blk-editor .blk-container:has(> .blk-callout[data-color='blue_background']), .blk-color[data-color='blue_background'],   [data-color='blue_background']   { background: #233850; }
-    .blk-editor .blk-container:has(> .blk-callout[data-color='purple_background']), .blk-color[data-color='purple_background'], [data-color='purple_background'] { background: #3c2d47; }
-    .blk-editor .blk-container:has(> .blk-callout[data-color='pink_background']), .blk-color[data-color='pink_background'],   [data-color='pink_background']   { background: #4e2b3c; }
-    .blk-editor .blk-container:has(> .blk-callout[data-color='red_background']), .blk-color[data-color='red_background'],    [data-color='red_background']    { background: #502c29; }
+    :is(.blk-table, .pub-table) [data-cell-bg='gray_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='gray_background']), .blk-color[data-color='gray_background'],   [data-color='gray_background']   { background: #383836; }
+    :is(.blk-table, .pub-table) [data-cell-bg='brown_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='brown_background']), .blk-color[data-color='brown_background'],  [data-color='brown_background']  { background: #45362d; }
+    :is(.blk-table, .pub-table) [data-cell-bg='orange_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='orange_background']), .blk-color[data-color='orange_background'], [data-color='orange_background'] { background: #53361f; }
+    :is(.blk-table, .pub-table) [data-cell-bg='yellow_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='yellow_background']), .blk-color[data-color='yellow_background'], [data-color='yellow_background'] { background: #504425; }
+    :is(.blk-table, .pub-table) [data-cell-bg='green_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='green_background']), .blk-color[data-color='green_background'],  [data-color='green_background']  { background: #263d30; }
+    :is(.blk-table, .pub-table) [data-cell-bg='blue_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='blue_background']), .blk-color[data-color='blue_background'],   [data-color='blue_background']   { background: #233850; }
+    :is(.blk-table, .pub-table) [data-cell-bg='purple_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='purple_background']), .blk-color[data-color='purple_background'], [data-color='purple_background'] { background: #3c2d47; }
+    :is(.blk-table, .pub-table) [data-cell-bg='pink_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='pink_background']), .blk-color[data-color='pink_background'],   [data-color='pink_background']   { background: #4e2b3c; }
+    :is(.blk-table, .pub-table) [data-cell-bg='red_background'], .blk-editor .blk-container:has(> .blk-callout[data-color='red_background']), .blk-color[data-color='red_background'],    [data-color='red_background']    { background: #502c29; }
   }
 }
 

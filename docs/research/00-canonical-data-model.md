@@ -2508,7 +2508,7 @@ CREATE VIEW live_block AS SELECT * FROM block WHERE lifecycle = 'live';
 > `table_width` — 불법 상태"* · *"셀 텍스트는 셀 단위 CRDT"* · *"MVP는 병합 없는 고정 격자만"*.
 >
 > ① 둘 다 **보통의 블록 행**이다(C-3 · 새 표 없음) — 페이지 → `table` → `table_row`. 표의 `properties` 는 머리 플래그 둘(`has_column_header` ·
-> `has_row_header` — 참 거짓만), 행의 `properties.cells` 는 **RichText[][]**(가로 표시 순서 · 셀마다 계약 정규형). 글(title) · 색 · 행의 자식이
+> `has_row_header` — 참 거짓만), 행의 `properties.cells` 는 **RichText[][]**(가로 표시 순서 · 셀마다 계약 정규형). 글(title) · 색(블록 색 `format.block_color` 는 없다 — 행 · 열 색은 `[보강 TB-2]`) · 행의 자식이
 > 없다(F-01-02 GAP: `table` 에는 color 필드가 없다). 열 수(`table_width`)는 **저장하지 않는다** — 행의 셀 수가 정한다(모든 행이 같다 · 공개
 > API 를 붙일 때 계산한다). 셀의 병합은 저장 모양에 자리가 없다(F-01-18 *"병합 셀은 P2"*).
 > ② **편집기 · Y.Doc 에서는 행이 표의 내용 노드 안에 산다** — `blockContainer(표 id) > table > table_row(rowId · props) > table_cell > 인라인`.
@@ -2589,6 +2589,24 @@ CREATE VIEW live_block AS SELECT * FROM block WHERE lifecycle = 'live';
 > (문단 끌기)도 같은 한계다(`editor/table-move.test.ts` ⑥ 이 둘 다 잰다). 옮긴 뒤 두 화면의 격자는 같고 행마다 칸 수도 같다.
 > ⑨ **코멘트의 글자 범위는 따라가지 않는다** — 스레드는 표 블록에 남고 원문 인용도 남지만, 옮긴 행 · 열의 글자 범위(Y 상대 위치)는 ⑧ 때문에
 > 다른 글을 가리키거나 풀리지 않는다(고아). 앵커를 다시 거는 길은 없다(페이지 사이 블록 옮기기의 서버 재부착과 다르다).
+>
+> **[보강 TB-2] 표의 행 · 열 색** ⟨F-01-18 · F-01-21 · 마이그레이션 없음⟩ — 칸 하나의 색 · 병합 칸은 넣지 않는다.
+> ① **저장 모양**(`properties` 안): 표 `column_colors` = 열마다 색 이름 또는 `null` 의 배열(왼쪽부터 · 모두 null 이면 키가 없다), 행 `row_color` =
+> 색 이름(기본이면 키가 없다). 이름은 블록 색과 같은 `COLORS`(글자색 · `_background`), `default` 는 저장하지 않는다. `format.block_color` 를 쓰지
+> 않는다(`supportsColor: false` 그대로).
+> ② **겹침**은 순수 함수 하나(`cellColorOf`) — 바탕은 행의 바탕, 없으면 열의 바탕 · 글자색도 행의 글자색, 없으면 열의 글자색(두 축은 따로). 셀 안
+> 글자에 준 색(마크)이 늘 이긴다. 머리 줄 · 머리 열의 회색 바탕은 칸에 바탕색이 있으면 색이 이기고 굵기는 남는다.
+> ③ **읽을 때 고친다** — 속성 정화는 모양만(모르는 색은 null · 모두 null 이면 키를 뺀다 · 행의 모르는 색은 키를 뺀다), 정규화가 배열을 열 수에
+> 맞춘다. 열 넣기 · 지우기 · 옮기기 · 복제에서 열 색은 열 폭과 같은 함수(`reshapeColumnProps`)로 함께 움직인다(새 열은 null). 행 색은 행
+> 속성이라 옮기기 · 복제에서 따라가고 새 행은 색이 없다. "내용 지우기" 는 색을 지우지 않는다.
+> ④ **명령** `row_color{index,color}` · `column_color{index,color}` — 트랜잭션 하나 = 실행 취소 한 번 · 같은 색이면 쓰지 않는다. 읽기 전용 ·
+> 잠김 · 제안 모드는 행 넣기와 같이 막는다. 손잡이 메뉴의 '색' 과 블록 메뉴 '표' → '행 색' · '열 색'(캐럿이 있던 셀 기준 — 둘째 하위 메뉴) —
+> 블록 메뉴의 '색' 과 같은 목록 · 이름 · 차례.
+> ⑤ **그리기**는 `<col>` · `<tr>` 이 아니라 칸마다 `data-cell-bg` · `data-cell-text`(`data-color` 를 쓰지 않는다). 편집기는 칸의 장식이며 색이 있는
+> 표가 없으면 만들지 않고 바뀐 표만 다시 센다(`editor/table-colors.ts`). 게시 화면은 같은 속성, HTML 내보내기는 인라인 style(밝은 테마 값).
+> Markdown · CSV · 바깥 HTML 에는 색이 없다. 공개 API 는 `column_widths` 처럼 내지 않고 · 쓰기에서 모르는 키로 거부하고 · 고치기에서 보존한다.
+> 표 → 데이터베이스는 버린다.
+> ⑥ **동시 편집의 한계** — 열 색은 배열 하나라 마지막 쓰기가 이긴다(열 폭과 같다). 행 색은 행마다라 다른 행이면 둘 다 남는다.
 >
 > **[보강 TD-1] 표를 데이터베이스로 바꾸기**(F-01-18 · F-04-01 · `database/table-to-database.ts` · `POST …/pages/[pageId]/table-database`) —
 > ① **한 트랜잭션 · 한 본문 편집**: 페이지 행을 잠그고(인라인 데이터베이스를 만들 때와 같은 순서 — 페이지 행 → 본문) 본문(Y.Doc)에서 표를

@@ -27,16 +27,23 @@ import { addColumn, addRow, CellSelection, goToNextCell, isInTable, removeColumn
 
 import {
   COLUMN_HEADER_KEY,
+  COLUMN_COLORS_KEY,
   COLUMN_WIDTHS_KEY,
-  columnWidthsAfterInsert,
-  columnWidthsAfterRemove,
+  fitColumnColors,
+  insertColumnSlot,
+  removeColumnSlot,
+  reshapeColumnProps,
+  ROW_COLOR_KEY,
+  tableColorOf,
   fitColumnWidths,
   NEW_TABLE_COLUMNS,
   NEW_TABLE_ROWS,
   ROW_HEADER_KEY,
-  withColumnWidths,
+  withColumnList,
+  type ColumnReshape,
   type ColumnWidths,
 } from '../block/table.ts'
+import type { Color } from '../contracts/rich-text.ts'
 import { isBlockSelection } from './block-selection.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { containerAt, findContainerById, inTableCell } from './pm-blocks.ts'
@@ -110,6 +117,9 @@ export type TableEdit =
   | { readonly kind: 'remove_column'; readonly index: number }
   | { readonly kind: 'header'; readonly key: typeof COLUMN_HEADER_KEY | typeof ROW_HEADER_KEY; readonly on: boolean }
   | { readonly kind: 'column_widths'; readonly widths: readonly (number | null)[] }
+  /** 행 · 열의 색(TB-2) — `default` 면 지운다. */
+  | { readonly kind: 'row_color'; readonly index: number; readonly color: Color }
+  | { readonly kind: 'column_color'; readonly index: number; readonly color: Color }
 
 /** 옮기기 · 복제 · 내용 지우기 · 폭 맞춤(TB-1) — 명령은 늦게 받는 `table-structure.ts`. */
 export type TableStructureEdit =
@@ -156,7 +166,16 @@ export function writeColumnWidths(tr: Transaction, contentPos: number, widths: C
   if (table === null) return
   const props = propsOf(table)
   if (!force && !(COLUMN_WIDTHS_KEY in props) && widths === null) return
-  tr.setNodeMarkup(contentPos, undefined, { ...table.attrs, props: withColumnWidths(props, widths) })
+  tr.setNodeMarkup(contentPos, undefined, { ...table.attrs, props: withColumnList(props, COLUMN_WIDTHS_KEY, widths) })
+}
+
+/** 열을 넣고 · 지우고 · 옮긴 뒤 — 열 폭 · 열 색이 함께 열을 따라간다(TB-2). `columns` 는 바꾸기 전의 열 수. 키가 없는 표에는 아무것도 쓰지 않는다. */
+export function reshapeColumns(tr: Transaction, contentPos: number, columns: number, reshape: ColumnReshape): void {
+  const table = tr.doc.nodeAt(contentPos)
+  if (table === null) return
+  const props = propsOf(table)
+  const next = reshapeColumnProps(props, columns, reshape)
+  if (next !== props) tr.setNodeMarkup(contentPos, undefined, { ...table.attrs, props: next })
 }
 
 // ── 캐럿이 있던 셀(TB-1) ─────────────────────────────────────────────
@@ -197,7 +216,7 @@ export function applyTableEdit(tr: Transaction, blockId: string, change: TableEd
       if (change.at < 0 || change.at > map.width) return false
       addColumn(tr, rect, change.at)
       // 열 폭(TW-1) — 넣은 열은 null(기본 폭) · 나머지 폭은 자기 열을 따라간다. 같은 트랜잭션이라 undo 한 번에 함께 돌아온다.
-      writeColumnWidths(tr, rect.contentPos, columnWidthsAfterInsert(propsOf(rect.table)[COLUMN_WIDTHS_KEY], change.at, map.width))
+      reshapeColumns(tr, rect.contentPos, map.width, insertColumnSlot(change.at))
       return true
     }
     case 'remove_row':
@@ -207,7 +226,7 @@ export function applyTableEdit(tr: Transaction, blockId: string, change: TableEd
     case 'remove_column': {
       if (map.width <= 1 || change.index < 0 || change.index >= map.width) return false
       removeColumn(tr, rect, change.index)
-      writeColumnWidths(tr, rect.contentPos, columnWidthsAfterRemove(propsOf(rect.table)[COLUMN_WIDTHS_KEY], change.index, map.width))
+      reshapeColumns(tr, rect.contentPos, map.width, removeColumnSlot(change.index))
       return true
     }
     case 'column_widths': {
@@ -216,6 +235,26 @@ export function applyTableEdit(tr: Transaction, blockId: string, change: TableEd
       const current = fitColumnWidths(propsOf(rect.table)[COLUMN_WIDTHS_KEY], map.width)
       if (JSON.stringify(next) === JSON.stringify(current)) return false
       writeColumnWidths(tr, rect.contentPos, next, true)
+      return true
+    }
+    case 'row_color': {
+      if (change.index < 0 || change.index >= map.height) return false
+      const row = rect.table.child(change.index)
+      const props = { ...(row.attrs.props as Record<string, unknown>) }
+      const next = tableColorOf(change.color)
+      if (tableColorOf(props[ROW_COLOR_KEY]) === next) return false
+      if (next === null) delete props[ROW_COLOR_KEY]
+      else props[ROW_COLOR_KEY] = next
+      tr.setNodeMarkup(rowPosAt(rect.table, rect.contentPos, change.index), undefined, { ...row.attrs, props })
+      return true
+    }
+    case 'column_color': {
+      if (change.index < 0 || change.index >= map.width) return false
+      const colors = fitColumnColors(propsOf(rect.table)[COLUMN_COLORS_KEY], map.width) ?? Array.from({ length: map.width }, () => null)
+      const next = tableColorOf(change.color)
+      if (colors[change.index] === next) return false
+      colors[change.index] = next
+      tr.setNodeMarkup(rect.contentPos, undefined, { ...rect.table.attrs, props: withColumnList(propsOf(rect.table), COLUMN_COLORS_KEY, colors) })
       return true
     }
     case 'header': {

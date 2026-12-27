@@ -11,8 +11,19 @@ import type { Node as PmNode, ResolvedPos } from '@tiptap/pm/model'
 import { TextSelection, type Command, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state'
 import { CellSelection, TableMap, type TableRect } from '@tiptap/pm/tables'
 
-import { COLUMN_WIDTHS_KEY, DEFAULT_COLUMN_WIDTH_PX, fitColumnWidths, MAX_COLUMN_WIDTH_PX, MIN_COLUMN_WIDTH_PX, type ColumnWidths } from '../block/table.ts'
-import type { BlockMenuAction, MenuItem } from './block-menu.ts'
+import {
+  COLUMN_COLORS_KEY,
+  COLUMN_WIDTHS_KEY,
+  DEFAULT_COLUMN_WIDTH_PX,
+  fitColumnColors,
+  fitColumnWidths,
+  MAX_COLUMN_WIDTH_PX,
+  MIN_COLUMN_WIDTH_PX,
+  ROW_COLOR_KEY,
+  tableColorOf,
+  type ColumnWidths,
+} from '../block/table.ts'
+import { colorMenuItems, type BlockMenuAction, type MenuItem } from './block-menu.ts'
 import { isBlockSelection } from './block-selection.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { findContainerById } from './pm-blocks.ts'
@@ -23,6 +34,7 @@ import {
   cellTextPos,
   editTableCommand,
   propsOf,
+  reshapeColumns,
   rowPosAt,
   tableCellKey,
   tableShape,
@@ -73,8 +85,26 @@ export function tableCaretCell(state: EditorState, blockId: string): TableCellPl
   return null
 }
 
+/** 행 · 열 색의 고르기 목록(TB-2) — 블록의 '색' 과 같은 19값. 지금 색에 표시가 선다. */
+function axisColorItems(state: EditorState, blockId: string, axis: 'row' | 'column', index: number): MenuItem[] {
+  const rect = wholeTable(state.doc, blockId)
+  const raw =
+    rect === null || index < 0
+      ? null
+      : axis === 'row'
+        ? (rect.table.maybeChild(index)?.attrs.props as Record<string, unknown> | undefined)?.[ROW_COLOR_KEY]
+        : fitColumnColors(propsOf(rect.table)[COLUMN_COLORS_KEY], rect.map.width)?.[index]
+  const current = tableColorOf(raw) ?? 'default'
+  return colorMenuItems(
+    `${axis}-color`,
+    true,
+    (color) => color === current,
+    (color) => ({ kind: 'table_edit', blockId, change: { kind: axis === 'row' ? 'row_color' : 'column_color', index, color } }),
+  )
+}
+
 /**
- * 블록 메뉴의 '표' 하위 메뉴에 옮기기(캐럿이 있던 셀 기준 — 셀이 없거나 끝이면 꺼짐)와 폭 맞춤을 "데이터베이스로 바꾸기" 앞에 더한다.
+ * 블록 메뉴의 '표' 하위 메뉴에 옮기기 · 행 색 · 열 색(캐럿이 있던 셀 기준 — 셀이 없거나 끝이면 꺼짐)과 폭 맞춤을 "데이터베이스로 바꾸기" 앞에 더한다.
  * 블록 메뉴를 그리는 곳이 `blockMenuItems` 의 결과에 씌운다.
  */
 export function withTableStructureItems(state: EditorState, items: MenuItem[]): MenuItem[] {
@@ -101,6 +131,8 @@ export function withTableStructureItems(state: EditorState, items: MenuItem[]): 
       move('move_down', '행을 아래로 옮기기', 'row', 1),
       move('move_left', '열을 왼쪽으로 옮기기', 'column', -1),
       move('move_right', '열을 오른쪽으로 옮기기', 'column', 1),
+      { id: 'table:row_color', label: '행 색', enabled: cell !== null, children: axisColorItems(state, tableId, 'row', cell?.row ?? -1) },
+      { id: 'table:column_color', label: '열 색', enabled: cell !== null, children: axisColorItems(state, tableId, 'column', cell?.column ?? -1) },
       { id: 'table:fit_width', label: '페이지 폭에 맞추기', enabled: shape !== null, action: { kind: 'table_fit_width', blockId: tableId } },
     ]
     return { ...item, children: [...children.slice(0, at), ...added, ...children.slice(at)] }
@@ -123,6 +155,7 @@ export function tableAxisMenuItems(state: EditorState, blockId: string, axis: 'r
       { id: 'row:down', label: '아래로 옮기기', enabled: index < shape.rows - 1, action: edit({ kind: 'move_row', from: index, to: index + 1 }) },
       { id: 'row:duplicate', label: '행 복제', enabled: true, action: edit({ kind: 'duplicate_row', index }) },
       { id: 'row:clear', label: '내용 지우기', enabled: true, action: edit({ kind: 'clear_row', index }) },
+      { id: 'row:color', label: '색', enabled: true, children: axisColorItems(state, blockId, 'row', index) },
       { id: 'row:remove', label: '행 지우기', enabled: shape.rows > 1, action: edit({ kind: 'remove_row', index }) },
     ]
   }
@@ -133,6 +166,7 @@ export function tableAxisMenuItems(state: EditorState, blockId: string, axis: 'r
     { id: 'column:move_right', label: '오른쪽으로 옮기기', enabled: index < shape.columns - 1, action: edit({ kind: 'move_column', from: index, to: index + 1 }) },
     { id: 'column:duplicate', label: '열 복제', enabled: true, action: edit({ kind: 'duplicate_column', index }) },
     { id: 'column:clear', label: '내용 지우기', enabled: true, action: edit({ kind: 'clear_column', index }) },
+    { id: 'column:color', label: '색', enabled: true, children: axisColorItems(state, blockId, 'column', index) },
     { id: 'column:remove', label: '열 지우기', enabled: shape.columns > 1, action: edit({ kind: 'remove_column', index }) },
   ]
 }
@@ -234,8 +268,7 @@ function applyTableMove(tr: Transaction, rect: Rect, axis: 'row' | 'column', fro
       const pos = rowPosAt(table, contentPos, r)
       tr.replaceWith(pos + 1, pos + row.nodeSize - 1, moved(childrenOf(row), from, to))
     }
-    const widths = fitColumnWidths(propsOf(table)[COLUMN_WIDTHS_KEY], map.width)
-    if (widths !== null) writeColumnWidths(tr, contentPos, moved(widths, from, to), true)
+    reshapeColumns(tr, contentPos, map.width, <T,>(list: readonly (T | null)[]) => moved(list, from, to))
   }
 
   const next = tr.doc.nodeAt(contentPos)
@@ -265,7 +298,6 @@ function duplicateRowAt(tr: Transaction, rect: Rect, index: number, newId: () =>
 function duplicateColumnAt(tr: Transaction, rect: Rect, index: number): boolean {
   const { map, table, contentPos } = rect
   if (!Number.isInteger(index) || index < 0 || index >= map.width) return false
-  const widths = fitColumnWidths(propsOf(table)[COLUMN_WIDTHS_KEY], map.width)
   // 뒤 행부터 — 앞 자리가 밀리지 않는다.
   for (let r = map.height - 1; r >= 0; r -= 1) {
     const row = table.child(r)
@@ -274,10 +306,8 @@ function duplicateColumnAt(tr: Transaction, rect: Rect, index: number): boolean 
     const cell = row.child(index)
     tr.insert(pos, cell.type.create(cell.attrs, cell.content, cell.marks))
   }
-  if (widths !== null) {
-    widths.splice(index + 1, 0, widths[index]!)
-    writeColumnWidths(tr, contentPos, widths, true)
-  }
+  // 열 폭 · 열 색도 — 새 열은 원본과 같다.
+  reshapeColumns(tr, contentPos, map.width, <T,>(list: readonly (T | null)[]) => [...list.slice(0, index + 1), list[index]!, ...list.slice(index + 1)])
   return true
 }
 
@@ -337,13 +367,14 @@ export function applyTableStructureEdit(tr: Transaction, blockId: string, change
  * 머문다), 제안 모드는 구조 편집으로 막는다.
  */
 export function editTableStructureCommand(blockId: string, change: AnyTableEdit, newId: () => string = newBlockId): Command {
-  if (!isStructureEdit(change)) return editTableCommand(blockId, change as TableEdit, newId)
+  // 색(TB-2)도 옮기기처럼 — 화면을 굴리지 않고 캐럿을 적어 둔 셀로 되돌린다.
+  if (!isStructureEdit(change) && change.kind !== 'row_color' && change.kind !== 'column_color') return editTableCommand(blockId, change, newId)
   return (state, dispatch) => {
     const tr = state.tr
     // 블록 메뉴에서 옮기면 적어 둔 셀로 캐럿을 되돌린다(열려 있는 동안 선택은 표 블록 통째였다).
     const remembered = isBlockSelection(state.selection) ? tableCaretCell(state, blockId) : null
     if (!applyTableStructureEdit(tr, blockId, change, newId)) return false
-    if (remembered !== null && (change.kind === 'move_row' || change.kind === 'move_column')) {
+    if (remembered !== null && /^(move_|row_color|column_color)/.test(change.kind)) {
       const info = findContainerById(tr.doc, blockId)
       if (info) {
         const row = change.kind === 'move_row' ? movedIndex(remembered.row, change.from, change.to) : remembered.row

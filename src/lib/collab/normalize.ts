@@ -76,7 +76,16 @@ import {
   TABLE_NODE,
   TABLE_ROW_NODE,
 } from '../editor/schema.ts'
-import { COLUMN_WIDTHS_KEY, fitColumnWidths, sameColumnWidths, TABLE_CELLS_KEY, withColumnWidths } from '../block/table.ts'
+import {
+  COLUMN_COLORS_KEY,
+  COLUMN_WIDTHS_KEY,
+  fitColumnColors,
+  fitColumnWidths,
+  sameColumnList,
+  TABLE_CELLS_KEY,
+  TABLE_ROW_TYPE,
+  withColumnList,
+} from '../block/table.ts'
 
 export type NormalizeFix =
   /** 루트에 그룹이 없다. */
@@ -372,6 +381,13 @@ export function normalizeBody(input: PmNode, options: NormalizeOptions): Normali
         rowChanged = true
         fixes.push('invalid_props_dropped')
       }
+      // 행 색(TB-2) — 모르는 색은 뺀다(블록 속성 정화와 같은 규칙).
+      const sanitizedRow = sanitizeBlockAttrs(TABLE_ROW_TYPE, props, {})
+      if (sanitizedRow.props !== props) {
+        props = sanitizedRow.props
+        rowChanged = true
+        fixes.push('invalid_props_dropped')
+      }
       rows.push({ id, props, cells, changed: rowChanged, node: row })
     })
     if (rows.length === 0) {
@@ -448,12 +464,13 @@ export function normalizeBody(input: PmNode, options: NormalizeOptions): Normali
       const cleaned = cleanTableRows(content, path)
       if (cleaned.changed) changed = true
       inline.push(...cleaned.rows)
-      // 열 폭(TW-1)을 열 수에 맞춘다 — 폭은 표 블록의 속성 하나라 동시 편집에서 열 수와 어긋날 수 있다(길면 자르고 모자라면 null).
-      const props = isPlainRecord(attrs.props) ? attrs.props : {}
-      if (COLUMN_WIDTHS_KEY in props) {
-        const widths = fitColumnWidths(props[COLUMN_WIDTHS_KEY], cleaned.rows[0]?.childCount ?? 1)
-        if (widths === null || !sameColumnWidths(props[COLUMN_WIDTHS_KEY], widths)) {
-          attrs.props = withColumnWidths(props, widths)
+      // 열 폭(TW-1) · 열 색(TB-2)을 열 수에 맞춘다 — 표 블록의 속성 하나라 동시 편집에서 열 수와 어긋날 수 있다(길면 자르고 모자라면 null).
+      for (const [key, fitList] of [[COLUMN_WIDTHS_KEY, fitColumnWidths], [COLUMN_COLORS_KEY, fitColumnColors]] as const) {
+        const props = isPlainRecord(attrs.props) ? attrs.props : {}
+        if (!(key in props)) continue
+        const list = fitList(props[key], cleaned.rows[0]?.childCount ?? 1)
+        if (list === null || !sameColumnList(props[key], list)) {
+          attrs.props = withColumnList(props, key, list)
           changed = true
           fixes.push('invalid_props_dropped')
         }

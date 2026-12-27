@@ -22,7 +22,7 @@
  *     누른 곳이 포커스를 가져가야 한다
  */
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
@@ -56,7 +56,8 @@ import { pdfSwapOf, swapBookmarkEmbedCommand, swapFilePdfCommand } from '@/lib/e
 import { fileMetaOfResponse } from '@/lib/editor/file-meta'
 import { isPdfMime } from '@/lib/file/limits'
 import { rememberColor } from '@/lib/editor/last-color'
-import { placeMenu, placeSubmenu } from '@/lib/editor/submenu-place'
+import { placeMenu } from '@/lib/editor/submenu-place'
+import { Submenu, SubmenuItemBody } from './menu-submenu'
 import { syncedOriginalsIn, wrapInSyncedBlockCommand } from '@/lib/editor/synced-block'
 
 export type BlockMenuProps = {
@@ -107,39 +108,6 @@ function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): D
 /** 메뉴 맨 아래 "마지막 편집" 한 줄의 높이(`.blk-menu-foot`) — 메뉴를 연 뒤에 온다. */
 const EDIT_INFO_HEIGHT_PX = 29
 
-/** 하위 메뉴 한 장 — 블록 메뉴의 스크롤 상자에 잘리지 않게 화면 기준으로 선다(BM-1 · 자리는 `submenu-place.ts`). 구르거나 창이 바뀌면 다시 센다. */
-function Submenu({ label, children }: { label: string; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const place = (): void => {
-      const el = ref.current
-      const row = el?.parentElement
-      const menu = row?.parentElement
-      if (!el || !row || !menu) return
-      const at = placeSubmenu(
-        row.getBoundingClientRect(),
-        menu.getBoundingClientRect(),
-        { width: el.offsetWidth, height: el.offsetHeight },
-        { width: document.documentElement.clientWidth, height: window.innerHeight },
-      )
-      el.style.top = `${at.top}px`
-      el.style.left = `${at.left}px`
-    }
-    place()
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
-    return () => {
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
-    }
-  }, [])
-  return (
-    <div ref={ref} role="menu" aria-label={label} className="blk-menu blk-submenu">
-      {children}
-    </div>
-  )
-}
-
 export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, moveBlocks, inlineHost, databaseShape }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
   const buildItems = (pdfFiles: ReadonlySet<string>): MenuItem[] =>
@@ -189,6 +157,8 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
   const [startEdit, setStartEdit] = useState<{ headIds: readonly string[]; text: string } | null>(null)
   // 마우스를 올린 상위 항목의 하위 메뉴는 포커스를 옮기지 않고 보여만 준다.
   const [peek, setPeek] = useState<number | null>(null)
+  // 둘째 하위 메뉴(표 → 행 색)를 마우스로 펼친 항목 — 하위 메뉴 안의 자리
+  const [peekChild, setPeekChild] = useState<number | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const itemRefs = useRef(new Map<string, HTMLButtonElement>())
   // 블록 하나에 열었으면 그 블록의 마지막 편집(ED-2 · F-11-15) — 메뉴 맨 아래 · 저장되지 않은 블록 · 여러 블록이면 없다.
@@ -227,7 +197,8 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
   useLayoutEffect(() => {
     if (startEdit !== null) return
     const top = items[cursor.index]
-    const id = cursor.sub === null ? top?.id : top?.children?.[cursor.sub]?.id
+    const child = cursor.sub === null ? undefined : top?.children?.[cursor.sub]
+    const id = cursor.sub === null ? top?.id : cursor.leaf == null ? child?.id : child?.children?.[cursor.leaf]?.id
     if (id) itemRefs.current.get(id)?.focus()
   }, [cursor, items, startEdit])
 
@@ -362,7 +333,13 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
   const activate = (item: MenuItem): void => {
     if (!item.enabled) return
     if (item.children) {
-      setCursor({ index: items.indexOf(item), sub: firstEnabled(item.children) })
+      const at = items.indexOf(item)
+      if (at >= 0) setCursor({ index: at, sub: firstEnabled(item.children) })
+      else {
+        // 둘째 하위 메뉴를 여는 항목(표 → 행 색)
+        const index = items.findIndex((top) => top.children?.includes(item))
+        setCursor({ index, sub: items[index]!.children!.indexOf(item), leaf: firstEnabled(item.children) })
+      }
       return
     }
     if (item.action?.kind === 'list_start') {
@@ -402,6 +379,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
     event.stopPropagation()
     if (nav.kind === 'move') {
       setPeek(null)
+      setPeekChild(null)
       setCursor(nav.cursor)
     } else if (nav.kind === 'activate') {
       activate(nav.item)
@@ -462,34 +440,64 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
 
             {open && item.children && (
               <Submenu label={item.label}>
-                {item.children.map((child, j) => (
-                  <Fragment key={child.id}>
-                  {child.separatorBefore && <div role="separator" className="my-1 border-t border-neutral-200 dark:border-neutral-700" />}
-                  <button
-                    ref={register(child.id)}
-                    type="button"
-                    // 동작 항목(언어 바꾸기… · 캡션… · 코드 복사 — 8a-2)은 고르는 항목이 아니다 — 라디오로 읽히지 않게.
-                    role={child.toggle ? 'menuitemcheckbox' : child.checked === undefined ? 'menuitem' : 'menuitemradio'}
-                    aria-checked={child.toggle || child.checked !== undefined ? (child.checked ?? false) : undefined}
-                    aria-disabled={!child.enabled}
-                    tabIndex={cursor.index === i && cursor.sub === j ? 0 : -1}
-                    className="blk-menu-item"
-                    onMouseEnter={() => child.enabled && setCursor({ index: i, sub: j })}
-                    onClick={() => activate(child)}
-                  >
-                    <span className="flex items-center gap-2">
-                      {child.action?.kind === 'color' && (
-                        <span aria-hidden className="blk-menu-swatch" data-color={child.action.color}>
-                          가
-                        </span>
+                {item.children.map((child, j) => {
+                  const here = cursor.index === i && cursor.sub === j
+                  const childOpen = !!child.children && here && (cursor.leaf != null || peekChild === j)
+                  const button = (
+                    <button
+                      ref={register(child.id)}
+                      type="button"
+                      // 동작 항목(언어 바꾸기… · 캡션… · 코드 복사 — 8a-2)은 고르는 항목이 아니다 — 라디오로 읽히지 않게.
+                      role={child.toggle ? 'menuitemcheckbox' : child.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                      aria-checked={child.toggle || child.checked !== undefined ? (child.checked ?? false) : undefined}
+                      aria-disabled={!child.enabled}
+                      aria-haspopup={child.children ? 'menu' : undefined}
+                      aria-expanded={child.children ? childOpen : undefined}
+                      tabIndex={here && cursor.leaf == null ? 0 : -1}
+                      className="blk-menu-item"
+                      onMouseEnter={() => {
+                        if (!child.enabled) return
+                        setCursor({ index: i, sub: j })
+                        setPeekChild(child.children ? j : null)
+                      }}
+                      onClick={() => activate(child)}
+                    >
+                      <SubmenuItemBody item={child} />
+                    </button>
+                  )
+                  return (
+                    <Fragment key={child.id}>
+                      {child.separatorBefore && <div role="separator" className="my-1 border-t border-neutral-200 dark:border-neutral-700" />}
+                      {child.children === undefined ? (
+                        button
+                      ) : (
+                        <div className="blk-menu-row">
+                          {button}
+                          {childOpen && (
+                            <Submenu label={child.label}>
+                              {child.children.map((leaf, k) => (
+                                <button
+                                  key={leaf.id}
+                                  ref={register(leaf.id)}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={leaf.checked ?? false}
+                                  aria-disabled={!leaf.enabled}
+                                  tabIndex={here && cursor.leaf === k ? 0 : -1}
+                                  className="blk-menu-item"
+                                  onMouseEnter={() => leaf.enabled && setCursor({ index: i, sub: j, leaf: k })}
+                                  onClick={() => activate(leaf)}
+                                >
+                                  <SubmenuItemBody item={leaf} />
+                                </button>
+                              ))}
+                            </Submenu>
+                          )}
+                        </div>
                       )}
-                      {child.label}
-                      {child.description !== undefined && <span className="blk-menu-hint">{child.description}</span>}
-                    </span>
-                    {child.checked && <span aria-hidden>✓</span>}
-                  </button>
-                  </Fragment>
-                ))}
+                    </Fragment>
+                  )
+                })}
               </Submenu>
             )}
           </div>
