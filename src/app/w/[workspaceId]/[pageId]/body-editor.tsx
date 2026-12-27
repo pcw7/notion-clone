@@ -764,6 +764,29 @@ export function BodyEditor({
   // 다시 그리고, 겹친 다시 그리기는 떠나는 이동에 끊긴다(전체 판이 잡았다).
   const editable = (canEdit || link.readOnly === false) && link.readOnly !== true && !link.reopening && link.closed === null
   /**
+   * 열어 둔 사이에 휴지통에 들어갔다(TV-1) — 편집기는 이미 잠겼다(`closed`). 서버에 "휴지통이고 내가 볼 수 있는가" 를 묻고 맞으면 화면을 다시
+   * 받아 휴지통 화면(배너)이 되게 한다. 권한 회수 · 영구 삭제는 아니라는 답이라 지금의 배너 그대로다. **버린 편집이 있으면 다시 받지 않는다** —
+   * 그 글이 이 편집기의 알림에만 있다. 잠깐 기다리는 것은 버린 사람 자신의 탭이 먼저 떠나게 하기 위해서다. 피크는 그대로.
+   */
+  const lostEditsRef = useRef(false)
+  useEffect(() => {
+    if (link.closed !== 'not_found' || lostEditsRef.current) return
+    if (document.querySelector(`[data-frame="page"][data-frame-page="${pageId}"]`) === null) return
+    const stop = new AbortController()
+    const timer = setTimeout(() => {
+      void fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/trash`, { signal: stop.signal, cache: 'no-store' })
+        .then(async (res) => {
+          if (res.ok && ((await res.json()) as { trashed?: boolean }).trashed === true && !stop.signal.aborted) refreshRef.current()
+        })
+        .catch(() => undefined)
+    }, 500)
+    return () => {
+      clearTimeout(timer)
+      stop.abort()
+    }
+  }, [link.closed, workspaceId, pageId])
+
+  /**
    * 그린 화면은 고칠 수 있다는데 연결은 읽기 전용이다(PU-2 의 빈틈) — 화면을 그린 뒤 **첫 연결이 붙기 전에** 잠기거나 권한이 내려가면 첫 인증이 바로
    * 읽기 전용이라 닫힘이 없고, 닫힘에 매인 `onDowngraded` 가 오지 않는다. 어긋난 동안 한 번만 다시 받는다(받은 화면이 `canEdit` 를 고친다).
    * 닫힘이 와서 이미 다시 받는 중이면 부르지 않는다 — 겹친 다시 그리기는 떠나는 이동에 끊긴다.
@@ -2398,6 +2421,7 @@ export function BodyEditor({
         },
         onDiscarded: (discarded: DiscardedDoc) => {
           if (!discarded.unconfirmed) return
+          lostEditsRef.current = true
           const text = plainTextForBlocks(readBodyYDocWithSuggestions(discarded.doc, pageId).blocks)
           setStatus({
             kind: 'error',

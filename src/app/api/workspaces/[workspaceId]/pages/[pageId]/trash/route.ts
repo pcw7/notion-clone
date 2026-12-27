@@ -1,4 +1,5 @@
 /**
+ * GET    /api/workspaces/[workspaceId]/pages/[pageId]/trash — 휴지통에 있고 볼 수 있는가(TV-1)
  * POST   /api/workspaces/[workspaceId]/pages/[pageId]/trash — 휴지통으로 (live → trashed)
  * DELETE /api/workspaces/[workspaceId]/pages/[pageId]/trash — 복원 (trashed → live)
  * PUT    /api/workspaces/[workspaceId]/pages/[pageId]/trash — 영구 삭제 (trashed → purged)
@@ -16,6 +17,7 @@
 import { asBlockId } from '@/lib/ids'
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { purgePage, restorePage, trashPage, TrashError } from '@/lib/block/trash'
+import { isViewableTrashedPage } from '@/lib/block/trash-view'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/pages/[pageId]/trash'>
 
@@ -41,6 +43,14 @@ function errorResponse(e: unknown): Response {
     { error: e.code, message: e.message, trashRootId: e.trashRootId },
     { status },
   )
+}
+
+export async function GET(_request: Request, ctx: Ctx): Promise<Response> {
+  const r = await resolve(ctx)
+  if (!r.ok) return r.response
+  // 열려 있던 편집기가 닫혔을 때 묻는다(TV-1) — 휴지통에 있고 볼 수 있는가만. 볼 수 없으면 아닌 것과 같은 답이다
+  const trashed = await isViewableTrashedPage(r.session, r.pageId)
+  return Response.json({ trashed }, { headers: { 'cache-control': 'no-store' } })
 }
 
 export async function POST(_request: Request, ctx: Ctx): Promise<Response> {
