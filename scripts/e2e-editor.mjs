@@ -8598,6 +8598,8 @@ async function main() {
       // 잠긴 페이지 — 기록은 보지만 되돌리기는 없다.
       const locked = await fetch(`${pagesUrl}/${page}/lock`, { method: 'PUT', headers: authed })
       try {
+        // 열린 화면이 잠긴 소식을 받아 다시 읽는다 — 그것을 보고 떠난다. 바로 떠나면 흐르던 응답이 끊겨 서버에 "destination stream closed early" 가 남는다
+        await waitFor(`document.querySelector('${LIVE}')?.getAttribute('contenteditable') === 'false'`, 10000)
         await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}` })
         await waitFor(`!!document.querySelector('[data-testid="page-history-open"]')`, 15000)
         await openHistory()
@@ -70170,12 +70172,18 @@ async function main() {
         return waitFor(`!!document.querySelector('[data-testid="sidebar-nav"]')`, 20000)
       }
       const hoverRow = async (id, sec = PRIVATE) => {
-        await evaluate(`document.querySelector(${JSON.stringify(ROW(id, sec))})?.scrollIntoView({ block: 'center' })`)
-        await sleep(100)
-        const r = await rect(ROW(id, sec))
-        if (r !== null) {
+        // 굴린 뒤에 사이드바가 다시 그려지면(앞 절의 페이지가 쌓여 목록이 길다) 줄이 도로 창 밖에 선다 — 그 자리로 옮긴 마우스는 아무 줄에도 서지
+        // 않는다(TOC-1 의 판: y=1054 · 창 900). 창 안에 있고 정말 호버될 때까지 다시 굴려 옮긴다(3초까지 — 그 뒤의 판정은 검사가 한다)
+        let r = null
+        for (let tries = 0; tries < 12; tries += 1) {
+          await evaluate(`document.querySelector(${JSON.stringify(ROW(id, sec))})?.scrollIntoView({ block: 'center' })`)
+          await sleep(100)
+          r = await rect(ROW(id, sec))
+          if (r === null) return r
           await move(r.x + 30, r.y + r.h / 2 - 3)
           await move(r.x + 40, r.y + r.h / 2)
+          if (await evaluate(`document.querySelector(${JSON.stringify(ROW(id, sec))})?.matches(':hover') === true`)) break
+          await sleep(150)
         }
         return r
       }
