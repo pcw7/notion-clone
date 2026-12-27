@@ -20,6 +20,31 @@
  */
 
 import { readSectionCounts, type NavSectionKey, type SectionCounts } from '@/lib/nav/section-count'
+import { readSectionPrefs, SIDEBAR_SECTIONS_COOKIE, sidebarSectionsCookie, type SectionPrefs } from '@/lib/nav/sidebar-sections'
+
+/**
+ * 구역의 접힘 · 숨김 · 차례(SS-1)는 `localStorage` 가 아니라 쿠키다(서버가 처음부터 맞게 그린다). 스냅샷은 **쿠키의 값 글자**라 같은 값이면 같은
+ * 스냅샷이다 — 서버 스냅샷은 레이아웃이 읽어 건넨 값이다.
+ */
+const sectionListeners = new Set<() => void>()
+
+export function subscribeSectionPrefs(listener: () => void): () => void {
+  sectionListeners.add(listener)
+  return () => sectionListeners.delete(listener)
+}
+
+export function readSectionCookie(): string {
+  return document.cookie.split('; ').find((part) => part.startsWith(`${SIDEBAR_SECTIONS_COOKIE}=`))?.slice(SIDEBAR_SECTIONS_COOKIE.length + 1) ?? ''
+}
+
+/** **지금** 쿠키를 읽어 고친다 — 낡은 값을 쥔 쪽(끌기 · 타이머)이 불러도 앞의 고침을 덮지 않는다. */
+export function updateSectionPrefs(change: (prefs: SectionPrefs) => SectionPrefs): void {
+  const prefs = readSectionPrefs(readSectionCookie())
+  const next = change(prefs)
+  if (next === prefs) return
+  document.cookie = sidebarSectionsCookie(next)
+  for (const listener of sectionListeners) listener()
+}
 
 export type SidebarState = {
   readonly expanded: ReadonlySet<string>
