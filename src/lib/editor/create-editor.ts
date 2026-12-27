@@ -45,6 +45,7 @@ import { blockSelectionPlugin } from './block-selection-plugin.ts'
 import { codeHighlightPlugin } from './code-highlight.ts'
 import { columnLayoutPlugin } from './column-layout.ts'
 import { collapsePlugin } from './collapse-plugin.ts'
+import { emptyTogglePlugin } from './empty-toggle-plugin.ts'
 import { findPlugin } from './find-in-page.ts'
 import { listMarkerPlugin } from './list-marker-plugin.ts'
 import { comboboxPlugin } from './combobox-a11y.ts'
@@ -165,6 +166,8 @@ export function editingPlugins(deps: EditorDeps): Plugin[] {
     // 접힘(F-01-13). 편집기 DOM 에 속성을 직접 달면 PM 이 다시 그리며 지운다 —
     // 데코레이션으로만 그린다(`collapse-plugin.ts` 머리말).
     collapsePlugin(deps.isCollapsed),
+    // 빈 토글 안내(TG-1) — 위젯 데코레이션. 읽기 전용 · 접힌 것은 CSS 가 숨긴다(`empty-toggle-plugin.ts`).
+    emptyTogglePlugin(),
     // 코드 블록의 문법 강조(F-01-14 · 8a-3) — 데코레이션이다. 문서에 쓰지 않는다(`code-highlight.ts` 머리말).
     codeHighlightPlugin(),
     // 목차(F-01-16 · 8b-1) — 헤딩을 모아 목차 노드의 데코레이션에 싣는다. 문서에 쓰지 않는다(`toc-plugin.ts` 머리말).
@@ -194,7 +197,7 @@ export function editingPlugins(deps: EditorDeps): Plugin[] {
  * 동기화 블록 사본의 그리기 플러그인(SB-3 · 정본 [보강 SB-0] ⑧ⓕ) — 데코레이션뿐이다(읽기 전용 사본도 단다). 토글 접힘 · 코드 강조 · 목차 · 컬럼 폭.
  */
 export function copyDrawingPlugins(deps: EditorDeps): Plugin[] {
-  return [collapsePlugin(deps.isCollapsed), codeHighlightPlugin(), tocPlugin(), columnLayoutPlugin(), listMarkerPlugin(deps.isRemoteChange)]
+  return [collapsePlugin(deps.isCollapsed), emptyTogglePlugin(), codeHighlightPlugin(), tocPlugin(), columnLayoutPlugin(), listMarkerPlugin(deps.isRemoteChange)]
 }
 
 /**

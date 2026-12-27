@@ -222,6 +222,50 @@
 }
 
 /*
+ * 빈 토글 안내(TG-1 · F-01-13) — 자식 없는 토글 아래의 한 줄(위젯 · `empty-toggle-plugin.ts`). 고칠 수 있는 편집기에서만 · 접으면 숨는다.
+ * 글자가 자식 문단의 글자와 같은 자리에 선다(`.blk-group` 의 한 단 1.5rem + `.blk` 의 안쪽 2px — 눌러도 글이 옆으로 튀지 않는다). 글자는 밝은 바탕 #6b7280 · 어두운 바탕 #9ca3af — 둘 다 4.5:1 이상. 인쇄에는 없다.
+ */
+.blk-toggle-empty {
+  display: none;
+  width: calc(100% - 1.5rem);
+  margin-left: 1.5rem;
+  padding: 3px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #6b7280;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  cursor: text;
+}
+
+[data-page-small-text] .blk-toggle-empty {
+  font-size: 14px;
+}
+
+.blk-editor[contenteditable='true'] .blk-toggle-empty {
+  display: block;
+}
+
+.blk-editor[contenteditable='false'] .blk-toggle-empty,
+.blk-editor .blk-container > :has(> .blk-toggle-arrow[aria-expanded='false']) + .blk-toggle-empty {
+  display: none;
+}
+
+.blk-toggle-empty:hover {
+  background: rgba(33, 27, 23, 0.05);
+}
+
+@media print {
+  .blk-editor .blk-toggle-empty {
+    display: none !important;
+  }
+}
+
+/*
  * 인용 — 노션 실측: 선 3px(글자색)은 문단 글자와 같은 선에 서고 높이는 글자만큼이다(위아래 여백에 걸치지 않는다). 글자는 문단보다
  * 25px 안. 선을 테두리로 그리면 안쪽 여백까지 늘어나므로 위치를 정한 가상 요소로 그린다.
  */
@@ -2583,6 +2627,8 @@ span.blk-equation {
     .blk-to_do .blk-checkbox:checked { border-color: rgb(39, 131, 222); }
     .blk-to_do:has(.blk-checkbox:checked) .blk-text { text-decoration-color: rgba(255, 255, 255, 0.5); }
     .blk-toggle-arrow:hover { background: rgba(255, 255, 255, 0.055); }
+    .blk-toggle-empty { color: #9ca3af; }
+    .blk-toggle-empty:hover { background: rgba(255, 255, 255, 0.055); }
     .blk-callout-icon:hover { background: rgba(255, 255, 255, 0.055); }
 
     /* 글자색 9개 — 노션의 어두운 값(배경 9색과 같은 출처). 어두운 바탕과 4.5:1 이상(10d-6 · `block-color-palette.test.ts`). */

@@ -44,6 +44,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
+import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 
 import {
@@ -63,6 +64,8 @@ import type { CommandDeps } from '@/lib/editor/commands'
 import { setFilePlace } from '@/lib/editor/image-drop'
 import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import { findContainerById } from '@/lib/editor/pm-blocks'
+import { blockIdOf } from '@/lib/editor/attr-read'
+import { createSpringOpen, type SpringOpen } from '@/lib/editor/spring-open'
 // 메뉴는 연 뒤에야 받는다(BD-2) — 편집기가 준비되면 미리 받는다(`prefetchEditorPopups`)
 import { HANDLE_HEIGHT_PX } from '@/lib/editor/submenu-place'
 import { BlockMenuLazy as BlockMenu } from './body-popups-lazy'
@@ -180,6 +183,24 @@ function wideGuide(guide: Omit<Guide, 'width'>, contentRight: number, frameWidth
   return { ...guide, width: Math.max(0, contentRight - guide.left) }
 }
 
+/** 이 높이의 줄이 **접힌** 토글이면 그 id(TG-1 — 머무르면 펼친다). 자식이 없는 토글은 펼칠 것이 없다. */
+function collapsedLineAt(doc: PmNode, lines: readonly BlockLine[], y: number, isCollapsed: (id: string) => boolean): string | null {
+  const line = lines.find((l) => y >= l.top && y <= l.bottom)
+  if (line === undefined || !isCollapsed(line.blockId)) return null
+  return (findContainerById(doc, line.blockId)?.node.childCount ?? 0) > 1 ? line.blockId : null
+}
+
+/** 그 자리에 놓으면 들어갈 곳의 조상들 — 끌기가 펼친 것 가운데 이것만 펼친 채로 둔다(TG-1). */
+function ancestorsOfDrop(doc: PmNode, target: { readonly kind: string; readonly blockId: string }): Set<string> {
+  const keep = new Set<string>()
+  const info = findContainerById(doc, target.blockId)
+  if (info === null) return keep
+  if (target.kind === 'child') keep.add(target.blockId)
+  const $pos = doc.resolve(info.pos)
+  for (let depth = $pos.depth; depth > 0; depth -= 1) keep.add(blockIdOf($pos.node(depth)))
+  return keep
+}
+
 /** 드롭 후보 줄들의 좌표를 잰다. 문서 쪽 정보는 `dropCandidates` 가 준다. */
 /** 차선(컬럼)의 자리 — 프레임 기준. */
 type LaneRect = { left: number; right: number; top: number; bottom: number }
@@ -236,6 +257,7 @@ export function BlockGutter({
   viewRef,
   frameRef,
   deps,
+  collapseBlock,
   workspaceId,
   pageId,
   openMenuRef,
@@ -250,6 +272,8 @@ export function BlockGutter({
   /** 에디터를 감싼 프레임. 좌표의 기준이고, 드래그 중 흐림 표시를 다는 곳이다. */
   frameRef: RefObject<HTMLDivElement | null>
   deps: CommandDeps
+  /** 끌기가 잠깐 펼친 토글을 다시 접는다(TG-1) — 펼치기는 `deps.expand`. */
+  collapseBlock: (blockId: string) => void
   workspaceId: string
   pageId: string
   /**
@@ -280,6 +304,24 @@ export function BlockGutter({
     hoverRef.current = next
     setHover(next)
   }
+
+  // ── 머무르면 펼치기(TG-1) ───────────────────────────────────────────
+  // 블록 끌기와 파일 끌기가 같은 셈을 쓴다. 펼친 뒤에는 그 끌기가 줄의 자리를 다시 잰다.
+  const springRef = useRef<SpringOpen | null>(null)
+  const afterBlockOpenRef = useRef<() => void>(() => undefined)
+  const afterFileOpenRef = useRef<() => void>(() => undefined)
+  const spring = useCallback((): SpringOpen => {
+    springRef.current ??= createSpringOpen({
+      expand: (id) => deps.expand?.(id),
+      collapse: collapseBlock,
+      onOpened: () => {
+        afterBlockOpenRef.current()
+        afterFileOpenRef.current()
+      },
+    })
+    return springRef.current
+  }, [deps, collapseBlock])
+  useEffect(() => () => springRef.current?.cancel(), [])
 
   // ── hover ───────────────────────────────────────────────────────────
 
@@ -334,6 +376,7 @@ export function BlockGutter({
       event.preventDefault()
       event.stopPropagation()
       endDrag()
+      springRef.current?.cancel()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -349,11 +392,18 @@ export function BlockGutter({
     if (!frame) return
     let measured: { lines: BlockLine[]; lanes: Map<string, LaneRect> } | null = null
     let active = false
+    // 지금 가이드의 자리에 놓으면 펼친 채로 둘 토글들(TG-1) — 놓기 전의 문서로 셈한다
+    let keep: ReadonlySet<string> = new Set()
+    afterFileOpenRef.current = () => {
+      measured = null
+    }
 
     const clear = (): void => {
       measured = null
       if (!active) return
       active = false
+      // 놓지 않고 끝났다(Esc · 밖으로 나감) — 놓았으면 `onDrop` 이 먼저 거둬 여기서는 할 것이 없다
+      spring().cancel()
       setGuide(null)
       const view = viewRef.current
       if (view) setFilePlace(view, null)
@@ -372,8 +422,11 @@ export function BlockGutter({
       const x = event.clientX - box.left
       const y = event.clientY - box.top
       const lane = laneAt(measured.lanes, x, y)
-      const hit = resolveFileDrop(measured.lines.filter((l) => l.lane === lane), x, y)
+      const laneLines = measured.lines.filter((l) => l.lane === lane)
+      const hit = resolveFileDrop(laneLines, x, y)
       active = true
+      spring().hover(collapsedLineAt(view.state.doc, laneLines, y, deps.isCollapsed))
+      keep = !hit || hit.target.kind === 'side' ? new Set() : ancestorsOfDrop(view.state.doc, hit.target)
       if (!hit || hit.target.kind === 'side') {
         setFilePlace(view, null)
         setGuide(null)
@@ -392,17 +445,22 @@ export function BlockGutter({
       if (event.key === 'Escape') clear()
     }
 
+    const onDrop = (): void => {
+      if (active) spring().drop(keep)
+      clear()
+    }
+
     frame.addEventListener('dragover', onDragOver)
     frame.addEventListener('dragleave', onDragLeave)
     // 놓기는 에디터(PM 의 handleDrop)가 먼저 읽는다 — 프레임은 그 뒤(버블)에 지운다. 프레임 밖에 놓거나 끌기가 끝나도 지운다.
-    frame.addEventListener('drop', clear)
+    frame.addEventListener('drop', onDrop)
     window.addEventListener('drop', clear)
     window.addEventListener('dragend', clear)
     window.addEventListener('keydown', onKey, true)
     return () => {
       frame.removeEventListener('dragover', onDragOver)
       frame.removeEventListener('dragleave', onDragLeave)
-      frame.removeEventListener('drop', clear)
+      frame.removeEventListener('drop', onDrop)
       window.removeEventListener('drop', clear)
       window.removeEventListener('dragend', clear)
       window.removeEventListener('keydown', onKey, true)
@@ -453,12 +511,30 @@ export function BlockGutter({
       d.side = !window.matchMedia(STACKED_COLUMNS_QUERY).matches
     }
 
+    const { clientX, clientY } = event
+    // 머물러 펼친 뒤(TG-1) — 줄의 자리를 다시 재고 같은 포인터 자리로 다시 겨눈다(가만히 있으면 pointermove 가 오지 않는다)
+    afterBlockOpenRef.current = () => {
+      const current = dragRef.current
+      const v = viewRef.current
+      const f = frameRef.current
+      if (!current?.moved || !v || !f) return
+      current.lines = measureLines(v, f, current.ids, deps.isCollapsed)
+      current.lanes = measureLanes(v, f, current.lines)
+      aim(current, v, f, clientX, clientY)
+    }
+    aim(d, view, frame, clientX, clientY)
+  }
+
+  /** 끌기의 지금 자리를 겨눈다 — 놓을 자리 · 가이드 · 머무름. */
+  const aim = (d: Drag, view: EditorView, frame: HTMLElement, clientX: number, clientY: number): void => {
     // 포인터가 있는 차선(컬럼 · 본문)의 줄만으로 찾는다 — 나란한 컬럼은 줄의 위치가 문서 순서로 오르지 않는다(Phase 2 1c-2).
     const box = frame.getBoundingClientRect()
-    const x = event.clientX - box.left
-    const y = event.clientY - box.top
+    const x = clientX - box.left
+    const y = clientY - box.top
     const lane = laneAt(d.lanes, x, y)
-    d.hit = resolveDrop(d.lines.filter((l) => l.lane === lane), x, y, INDENT_PX, d.side)
+    const laneLines = d.lines.filter((l) => l.lane === lane)
+    d.hit = resolveDrop(laneLines, x, y, INDENT_PX, d.side)
+    spring().hover(collapsedLineAt(view.state.doc, laneLines, y, deps.isCollapsed))
     const laneRect = lane === null ? undefined : d.lanes.get(lane)
     const guide = d.hit ? wideGuide(dropGuide(d.hit, INDENT_PX), d.hit.line.contentRight, box.width) : null
     // 가로 가이드는 그 컬럼의 폭만큼 — 세로 가이드(옆 · 1c-3)는 줄의 높이만큼이라 폭을 덮어쓰지 않는다.
@@ -477,7 +553,10 @@ export function BlockGutter({
       openAtHandle()
       return
     }
-    if (d.hit) dropBlocksCommand(d.ids, d.hit.target, deps)(view.state, view.dispatch.bind(view))
+    // 머물러 펼친 것(TG-1)은 놓은 자리의 조상만 남긴다 — 놓기 전의 문서로 셈한다. 놓지 못했으면 모두 다시 접는다
+    const keep = d.hit ? ancestorsOfDrop(view.state.doc, d.hit.target) : new Set<string>()
+    const dropped = d.hit ? dropBlocksCommand(d.ids, d.hit.target, deps)(view.state, view.dispatch.bind(view)) : false
+    spring().drop(dropped ? keep : new Set())
     view.focus()
   }
 
@@ -574,7 +653,10 @@ export function BlockGutter({
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            onPointerCancel={() => endDrag()}
+            onPointerCancel={() => {
+              endDrag()
+              springRef.current?.cancel()
+            }}
             onContextMenu={onContextMenu}
           >
             <GripVertical aria-hidden strokeWidth={1.75} />
