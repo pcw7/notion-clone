@@ -158,6 +158,7 @@ import { MENU_IDS, comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, set
 import { pasteUrlKey, pasteUrlState, type PasteUrlRange } from '@/lib/editor/paste-url'
 import { MENTION_NODE } from '@/lib/editor/schema'
 import { setSuggestionMode, suggestingAuthor } from '@/lib/editor/suggestion-mode'
+import { replaceHash } from '@/lib/nav/replace-hash'
 import {
   isSuggesting,
   isSuggestionPanelOpen,
@@ -2235,15 +2236,14 @@ export function BodyEditor({
         // 묶기는 이 편집기가 준다 — 지연 청크 · 노드 뷰가 y-prosemirror 를 가져오지 않게(`synced-block-view.ts` `CopyBinding`)
         binding: SYNCED_COPY_BINDING,
       }),
-      // 목차의 항목(8b-1) — 그 블록을 보여 주고(접힌 조상을 펼친다) 화면 위쪽으로 굴린다. 주소의 해시도 그 블록으로 —
-      // `replaceState` 라 `hashchange` 가 나지 않고(두 번 보이지 않는다) 뒤로 가기에 쌓이지 않는다.
       // breadcrumb 블록의 링크(8b-2) — 앱 안에서 옮겨 간다.
       navigate: (href) => router.push(href),
       breadcrumbTrail: () => breadcrumbRef.current,
+      // 목차의 항목(8b-1) — 그 블록을 보여 주고(접힌 조상을 펼친다) 화면 위쪽으로 굴린다. 주소의 해시도 그 블록으로.
       revealBlock: (id) => {
         const current = viewRef.current
         if (!current) return
-        window.history.replaceState(window.history.state, '', `#${id}`)
+        replaceHash(id)
         revealBlockCommand(id, gutterDeps, { align: 'start' })(current.state, current.dispatch.bind(current), current)
       },
     }

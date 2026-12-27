@@ -7289,6 +7289,38 @@ async function main() {
       check('★ 같은 항목을 두 번 눌러도 간다 — 해시가 같아 hashchange 가 나지 않아도',
         await waitFor(landed(tb.last), 4000), JSON.stringify(await landedInfo(tb.last)))
 
+      // ②-2 화면을 새로 받아도 해시가 남는다(FX-28) — 라우터가 새 주소를 모르면 다음 `router.refresh()` 가 해시 없는 옛 주소로 되쓴다. 받는
+      // **중에** 눌러도(답을 붙잡아 둔다) 그 결과를 잃지 않는다. 새로 받기는 앱이 부르는 것과 같은 라우터로 바로 부른다.
+      const REFRESH = `window.next.router.refresh()`
+      const shownAt = () => evaluate(`document.querySelector('[data-testid="sidebar-nav"]')?.dataset.renderedAt ?? null`)
+      const shownAfter = (at) => waitFor(`(document.querySelector('[data-testid="sidebar-nav"]')?.dataset.renderedAt ?? null) !== ${JSON.stringify(at)}`, 10000)
+      const at0 = await shownAt()
+      await evaluate(REFRESH)
+      const again = await shownAfter(at0)
+      await sleep(300)
+      check('★ 헤딩으로 간 뒤 화면을 새로 받아도 주소의 해시가 남는다 (FX-28)', at0 !== null && again && (await evaluate(landed(tb.last))), JSON.stringify({ at0, again, ...(await landedInfo(tb.last)) }))
+      await send('Network.setBypassServiceWorker', { bypass: true })
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*_rsc=*', requestStage: 'Request' }] })
+      try {
+        const at1 = await shownAt()
+        await evaluate(REFRESH)
+        for (let i = 0; i < 100 && pausedCount() === 0; i += 1) await sleep(50)
+        const holding = pausedCount() > 0
+        await clickEntry('개요')
+        const jumped = await waitFor(landed(tb.h1), 4000)
+        const still = (await shownAt()) === at1
+        await send('Fetch.disable')
+        await releasePaused()
+        const arrived = await shownAfter(at1)
+        await sleep(300)
+        check('★ 새로 받는 중에 눌러도 헤딩으로 가고 · 받던 화면이 서고 · 해시가 남는다 (FX-28)', holding && jumped && still && arrived && (await evaluate(landed(tb.h1))),
+          JSON.stringify({ holding, jumped, still, arrived, ...(await landedInfo(tb.h1)) }))
+      } finally {
+        await send('Fetch.disable').catch(() => undefined)
+        await releasePaused()
+        await send('Network.setBypassServiceWorker', { bypass: false })
+      }
+
       // ③ 접힌 토글 안의 헤딩 — 누르면 펼친다
       // 화살표를 화면에 들인 뒤 누른다 — 앞 장면이 끝 제목으로 굴려 화살표가 화면 밖이다.
       await evaluate(`document.querySelector('[data-block-id="${tb.toggle}"] .blk-toggle-arrow').scrollIntoView({ block: 'center' })`)
