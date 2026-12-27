@@ -52,7 +52,7 @@ describe('① 바꾸고 합친다', () => {
     if (skipReason) return t.skip(skipReason)
     const page = await newPage('모습')
     const v0 = (await formatOf(page.id)).version
-    assert.deepEqual(await setPageAppearance(fx.owner.ctx, page.id, { font: 'serif', fullWidth: true }), { font: 'serif', smallText: false, fullWidth: true })
+    assert.deepEqual(await setPageAppearance(fx.owner.ctx, page.id, { font: 'serif', fullWidth: true }), { font: 'serif', smallText: false, fullWidth: true, hideToc: false })
     const r1 = await formatOf(page.id)
     assert.deepEqual(r1.format, { page_font: 'serif', page_full_width: true })
     assert.equal(BigInt(r1.version), BigInt(v0) + 1n)
@@ -60,9 +60,14 @@ describe('① 바꾸고 합친다', () => {
     assert.equal((await formatOf(page.id)).version, r1.version, '같은 모습에 version 이 올랐다')
     await setPageAppearance(fx.owner.ctx, page.id, { smallText: true, font: 'default' })
     assert.deepEqual((await formatOf(page.id)).format, { page_small_text: true, page_full_width: true }, '기본 서체는 키를 지운다 · 준 칸만 바꾼다')
-    assert.deepEqual((await getPage(fx.owner.ctx, page.id))?.appearance, { font: 'default', smallText: true, fullWidth: true })
+    assert.deepEqual((await getPage(fx.owner.ctx, page.id))?.appearance, { font: 'default', smallText: true, fullWidth: true, hideToc: false })
     await setPageAppearance(fx.owner.ctx, page.id, { smallText: false, fullWidth: false })
     assert.deepEqual((await formatOf(page.id)).format, {}, '모두 기본이면 키가 없다')
+    await setPageAppearance(fx.owner.ctx, page.id, { hideToc: true })
+    assert.deepEqual((await formatOf(page.id)).format, { page_hide_toc: true }, '목차 가리기(TOC-1)')
+    assert.equal((await getPage(fx.owner.ctx, page.id))?.appearance.hideToc, true)
+    await setPageAppearance(fx.owner.ctx, page.id, { hideToc: false })
+    assert.deepEqual((await formatOf(page.id)).format, {}, '다시 보이면 키를 지운다')
   })
 })
 
@@ -85,6 +90,23 @@ describe('② 거부는 아무것도 바꾸지 않는다', () => {
     const row = await createRow(fx.owner.ctx, table.value.dataSourceId)
     assert.ok(row.ok)
     await rejects(() => setPageAppearance(fx.owner.ctx, row.value.id as BlockId, { fullWidth: true }), 'invalid_appearance')
+    await rejects(() => setPageAppearance(fx.owner.ctx, row.value.id as BlockId, { hideToc: true }), 'invalid_appearance')
+  })
+})
+
+describe('DB 의 CHECK(0219) — 목차 가리기', () => {
+  test('★ 페이지 행의 true 하나만 — false · 글 · 본문 블록은 거부', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const page = await newPage('목차 CHECK')
+    const loaded = await loadPageBody(fx.owner.ctx, page.id)
+    assert.ok(loaded !== null)
+    const para = randomUUID()
+    assert.equal((await savePageBody(fx.owner.ctx, page.id, { blocks: [{ id: para, type: 'paragraph', title: [textRun('본문')] }] })).ok, true)
+    const set = (id: string, format: object) => query(`UPDATE block SET format = $2::jsonb WHERE id = $1`, [id, JSON.stringify(format)])
+    for (const [id, format] of [[page.id, { page_hide_toc: false }], [page.id, { page_hide_toc: 'true' }], [para, { page_hide_toc: true }]] as const) {
+      await assert.rejects(() => set(id, format), (e: unknown) => (e as { constraint?: string }).constraint === 'block_page_appearance', JSON.stringify(format))
+    }
+    await set(page.id, { page_hide_toc: true })
   })
 })
 
@@ -92,13 +114,13 @@ describe('③ 본문 · 복제', () => {
   test('본문을 저장해도 페이지 행의 모습은 그대로 · 복제는 옮긴다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const page = await newPage('모습 본문')
-    await setPageAppearance(fx.owner.ctx, page.id, { font: 'serif', smallText: true })
+    await setPageAppearance(fx.owner.ctx, page.id, { font: 'serif', smallText: true, hideToc: true })
     const loaded = await loadPageBody(fx.owner.ctx, page.id)
     assert.ok(loaded !== null)
     const saved = await savePageBody(fx.owner.ctx, page.id, { blocks: [...loaded.doc.blocks, { id: randomUUID(), type: 'paragraph', title: [textRun('덧붙임')] }] })
     assert.equal(saved.ok, true, JSON.stringify(saved))
-    assert.deepEqual((await getPage(fx.owner.ctx, page.id))?.appearance, { font: 'serif', smallText: true, fullWidth: false })
+    assert.deepEqual((await getPage(fx.owner.ctx, page.id))?.appearance, { font: 'serif', smallText: true, fullWidth: false, hideToc: true })
     const copy = await duplicatePage(fx.owner.ctx, page.id)
-    assert.deepEqual((await getPage(fx.owner.ctx, copy.page.id))?.appearance, { font: 'serif', smallText: true, fullWidth: false })
+    assert.deepEqual((await getPage(fx.owner.ctx, copy.page.id))?.appearance, { font: 'serif', smallText: true, fullWidth: false, hideToc: true })
   })
 })

@@ -19,6 +19,12 @@ import { usePageCommand } from '../page-commands'
 const FONT_WORDS = ['서체', '글꼴', 'font'] as const
 const SMALL_WORDS = ['작은 글씨', '글자 크기', 'small text'] as const
 const WIDE_WORDS = ['전체 폭', '넓게', 'full width'] as const
+const TOC_WORDS = ['목차', '제목', 'table of contents'] as const
+
+/** 떠 있는 목차(TOC-1)의 자리를 누르는 즉시 가리거나 보인다 — 서버 렌더가 다시 오면 같은 값이 된다. */
+function markOutlineHidden(pageId: string, hidden: boolean): void {
+  document.querySelector(`[data-outline-slot="${CSS.escape(pageId)}"]`)?.toggleAttribute('data-hidden', hidden)
+}
 
 const FONTS: readonly { readonly font: PageFont; readonly label: string; readonly sample: string }[] = [
   { font: 'default', label: '기본', sample: 'font-sans' },
@@ -35,6 +41,11 @@ export function PageAppearanceControl({ workspaceId, pageId, initial }: { worksp
     const before = look
     setLook({ ...look, ...patch })
     setError(null)
+    if (patch.hideToc !== undefined) markOutlineHidden(pageId, patch.hideToc)
+    const revert = (): void => {
+      setLook(before)
+      if (patch.hideToc !== undefined) markOutlineHidden(pageId, before.hideToc)
+    }
     try {
       const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}`, {
         method: 'PATCH',
@@ -44,13 +55,13 @@ export function PageAppearanceControl({ workspaceId, pageId, initial }: { worksp
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: unknown }
         setError(data.error === 'locked' ? '잠긴 페이지입니다 — 잠금을 풀어야 모습을 바꿀 수 있습니다.' : '모습을 저장하지 못했습니다.')
-        setLook(before)
+        revert()
         return
       }
       router.refresh()
     } catch {
       setError('연결에 실패했습니다.')
-      setLook(before)
+      revert()
     }
   }
 
@@ -59,6 +70,7 @@ export function PageAppearanceControl({ workspaceId, pageId, initial }: { worksp
   usePageCommand('cycle-font', pageId, `서체 바꾸기 — ${nextFont.label}`, FONT_WORDS, () => void save({ font: nextFont.font }))
   usePageCommand('toggle-small-text', pageId, look.smallText ? '작은 글씨 끄기' : '작은 글씨 켜기', SMALL_WORDS, () => void save({ smallText: !look.smallText }))
   usePageCommand('toggle-full-width', pageId, look.fullWidth ? '전체 폭 끄기' : '전체 폭 켜기', WIDE_WORDS, () => void save({ fullWidth: !look.fullWidth }))
+  usePageCommand('toggle-toc', pageId, look.hideToc ? '목차 보이기' : '목차 숨기기', TOC_WORDS, () => void save({ hideToc: !look.hideToc }))
 
   return (
     <div className="flex flex-col" data-testid="page-appearance">
@@ -80,25 +92,30 @@ export function PageAppearanceControl({ workspaceId, pageId, initial }: { worksp
       </div>
       {(
         [
-          ['smallText', '작은 글씨'],
-          ['fullWidth', '전체 폭'],
+          ['smallText', '작은 글씨', 'page-small-text'],
+          ['fullWidth', '전체 폭', 'page-full-width'],
+          // 저장하는 칸은 "가리기"이고 토글은 "표시"다(기본이 켜짐)
+          ['hideToc', '목차 표시', 'page-show-toc'],
         ] as const
-      ).map(([key, label]) => (
-        <button
-          key={key}
-          type="button"
-          role="switch"
-          aria-checked={look[key]}
-          data-testid={key === 'smallText' ? 'page-small-text' : 'page-full-width'}
-          onClick={() => void save({ [key]: !look[key] })}
-          className={`${MENU_ROW} justify-between`}
-        >
-          {label}
-          <span aria-hidden className={`relative h-3.5 w-6 rounded-full transition-colors ${look[key] ? 'bg-blue-500' : 'bg-neutral-300 dark:bg-neutral-600'}`}>
-            <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-all ${look[key] ? 'left-3' : 'left-0.5'}`} />
-          </span>
-        </button>
-      ))}
+      ).map(([key, label, testid]) => {
+        const on = key === 'hideToc' ? !look[key] : look[key]
+        return (
+          <button
+            key={key}
+            type="button"
+            role="switch"
+            aria-checked={on}
+            data-testid={testid}
+            onClick={() => void save({ [key]: !look[key] })}
+            className={`${MENU_ROW} justify-between`}
+          >
+            {label}
+            <span aria-hidden className={`relative h-3.5 w-6 rounded-full transition-colors ${on ? 'bg-blue-500' : 'bg-neutral-300 dark:bg-neutral-600'}`}>
+              <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-all ${on ? 'left-3' : 'left-0.5'}`} />
+            </span>
+          </button>
+        )
+      })}
       {error !== null && (
         <p role="alert" className="px-2 py-1 text-xs text-red-600">
           {error}

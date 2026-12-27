@@ -39,6 +39,41 @@ export const TOC_EMPTY_TEXT = '페이지에 제목(헤딩)을 추가하면 여�
 
 const NO_ENTRIES: readonly TocEntry[] = []
 
+/**
+ * 헤딩의 위쪽 끝을 재는 것 — 목차 블록의 스크롤 스파이와 떠 있는 목차(TOC-1)가 함께 쓴다. `root` 는 편집기의 DOM.
+ *
+ * 대용량(LP-2) — 항목마다 `querySelector` 를 부르면 헤딩 수 × DOM 크기다. 요소를 id 로 모아 두고 잴 때마다 "아직 그 자리인가" 만 본다.
+ * 하나라도 끊겼거나 없으면 `querySelectorAll` 한 번으로 다시 세운다. 끊김은 **잴 때마다** 본다 — 목록은 그대로인데 헤딩의 DOM 만 새로
+ * 생긴 경우(알림이 오지 않는다)에 옛 요소를 붙들지 않게.
+ */
+export function createTocTargets(root: HTMLElement): { tops: (ids: readonly string[]) => (number | null)[]; clear: () => void } {
+  let targets = new Map<string, HTMLElement>()
+  const stale = (id: string): boolean => {
+    const el = targets.get(id)
+    return el === undefined || !el.isConnected || el.dataset.blockId !== id || !root.contains(el)
+  }
+  const rebuild = (): void => {
+    targets = new Map()
+    for (const el of root.querySelectorAll<HTMLElement>('[data-block-id]')) {
+      const id = el.dataset.blockId
+      if (id !== undefined && !targets.has(id)) targets.set(id, el)
+    }
+  }
+  return {
+    // 그려지지 않은 헤딩(접힌 토글 안)은 null
+    tops: (ids) => {
+      if (ids.some(stale)) rebuild()
+      return ids.map((id) => {
+        const target = targets.get(id)
+        return target === undefined || !target.isConnected || target.getClientRects().length === 0 ? null : target.getBoundingClientRect().top
+      })
+    },
+    clear: () => {
+      targets = new Map()
+    },
+  }
+}
+
 /** 이벤트 대상이 목차 링크 안이면 그 링크. */
 function linkOf(target: EventTarget | null): HTMLAnchorElement | null {
   return target instanceof Element ? target.closest<HTMLAnchorElement>('a.blk-toc-link') : null
@@ -60,31 +95,14 @@ export function tocNodeView(initial: PmNode, view: EditorView, decorations: read
   // 스크롤 스파이(T-1 · 정본 [보강] 목차 ⑤) — 기준선을 지난 마지막 헤딩의 항목에 `aria-current="location"`. 스크롤(어느 조상이 굴러도 —
   // 잡는 단계로 듣는다) · 창 크기 바꿈을 한 프레임에 한 번 묶어 다시 센다. 접힌 토글 안의 헤딩(그려지지 않았다)은 건너뛴다.
   let frame = 0
-  // 대용량(LP-2) — 항목마다 `querySelector` 를 부르면 헤딩 수 × DOM 크기다. 요소를 id 로 모아 두고 프레임마다 "아직 그 자리인가" 만 본다.
-  // 하나라도 끊겼거나 없으면 `querySelectorAll` 한 번으로 다시 세운다. 목차 줄이 다시 그려지거나 노드 뷰가 갱신되면 버린다.
+  // 헤딩의 요소는 `createTocTargets` 가 기억한다. 목차 줄이 다시 그려지거나 노드 뷰가 갱신되면 버린다.
   let links: HTMLAnchorElement[] = []
-  let targets = new Map<string, HTMLElement>()
+  const targets = createTocTargets(view.dom)
   let currentLink: HTMLAnchorElement | null = null
-  const stale = (id: string): boolean => {
-    const el = targets.get(id)
-    return el === undefined || !el.isConnected || el.dataset.blockId !== id || !view.dom.contains(el)
-  }
-  const rebuildTargets = (): void => {
-    targets = new Map()
-    for (const el of view.dom.querySelectorAll<HTMLElement>('[data-block-id]')) {
-      const id = el.dataset.blockId
-      if (id !== undefined && !targets.has(id)) targets.set(id, el)
-    }
-  }
   const spy = (): void => {
     frame = 0
     if (links.length === 0) links = [...dom.querySelectorAll<HTMLAnchorElement>('a.blk-toc-link')]
-    // 끊김은 프레임마다 본다 — 목차 노드 뷰의 `update` 가 불릴 때만 버리면, 목차 줄은 그대로인데 헤딩의 DOM 만 새로 생긴 경우(그 갱신이 오지 않는다)에 옛 요소를 붙든다.
-    if (links.some((link) => stale(link.dataset.tocTarget ?? ''))) rebuildTargets()
-    const tops = links.map((link) => {
-      const target = targets.get(link.dataset.tocTarget ?? '')
-      return target === undefined || !target.isConnected || target.getClientRects().length === 0 ? null : target.getBoundingClientRect().top
-    })
+    const tops = targets.tops(links.map((link) => link.dataset.tocTarget ?? ''))
     const current = currentTocIndex(tops, Math.min(TOC_SPY_LINE_MAX_PX, window.innerHeight * 0.3))
     const next = current < 0 ? null : (links[current] ?? null)
     if (next === currentLink && (next === null || next.hasAttribute('aria-current'))) return
@@ -102,7 +120,7 @@ export function tocNodeView(initial: PmNode, view: EditorView, decorations: read
     if (entries === shown) return
     shown = entries
     links = []
-    targets = new Map()
+    targets.clear()
     currentLink = null
     if (entries.length === 0) {
       const empty = document.createElement('p')
@@ -154,7 +172,7 @@ export function tocNodeView(initial: PmNode, view: EditorView, decorations: read
     update(updated, nextDecorations) {
       if (updated.type !== node.type) return false
       node = updated
-      targets = new Map()
+      targets.clear()
       paintColor(updated)
       render(tocEntriesFrom(nextDecorations) ?? NO_ENTRIES)
       return true

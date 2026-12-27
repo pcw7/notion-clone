@@ -12,7 +12,7 @@
  * 커버(PC-1 · PC-2 · `cover`)는 `{ type: 'gallery', gallery } | { type: 'external', url } | { type: 'file', file_id } | null` — 올린 이미지는
  * 먼저 `POST …/files` 로 올린 id. 아이콘 다음 · 제목 앞에 쓴다(각자 트랜잭션).
  * 커버의 위치(PC-3 · `coverPosition`)는 0~1 의 수 — 커버 다음에 쓴다(그림 커버일 때만).
- * 모습(PL-1 · `appearance`)은 `{ font?: 'default' | 'serif' | 'mono', smallText?: boolean, fullWidth?: boolean }` — 준 칸만 바꾼다.
+ * 모습(PL-1 · `appearance`)은 `{ font?: 'default' | 'serif' | 'mono', smallText?: boolean, fullWidth?: boolean, hideToc?: boolean }` — 준 칸만 바꾼다.
  */
 
 import { asBlockId } from '@/lib/ids'
@@ -85,7 +85,7 @@ export async function PATCH(
     if ('appearance' in body) {
       const appearancePatch = parsePageAppearancePatch(body.appearance)
       if (appearancePatch === null) {
-        return Response.json({ error: 'invalid_appearance', message: "appearance 는 { font?: 'default' | 'serif' | 'mono', smallText?: boolean, fullWidth?: boolean } 이어야 합니다" }, { status: 400 })
+        return Response.json({ error: 'invalid_appearance', message: "appearance 는 { font?: 'default' | 'serif' | 'mono', smallText?: boolean, fullWidth?: boolean, hideToc?: boolean } 이어야 합니다" }, { status: 400 })
       }
       savedAppearance = await setPageAppearance(session.ctx, pageId, appearancePatch)
     }

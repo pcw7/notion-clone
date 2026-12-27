@@ -90,18 +90,11 @@ function titleOf(content: PmNode): readonly RichTextRun[] {
   return runs
 }
 
-/** 같은 줄들인가 — 런은 협업 참여자가 쓴 값에서 왔으니 던지지 않는 비교로. */
-function sameEntries(a: readonly TocEntry[], b: readonly TocEntry[]): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i].id !== b[i].id || a[i].level !== b[i].level || a[i].depth !== b[i].depth) return false
-    if (a[i].title !== b[i].title && !sameJsonValue(a[i].title, b[i].title)) return false
-  }
-  return true
-}
+type DocHeading = { readonly id: string; readonly level: 1 | 2 | 3; readonly content: PmNode }
 
-function build(doc: PmNode, prev: TocState): TocState {
-  const headings: { readonly id: string; readonly level: 1 | 2 | 3; readonly content: PmNode }[] = []
+/** 문서의 헤딩과 목차 노드를 문서 순서로 — 블록 컨테이너만 걷는다(글자는 읽지 않는다). */
+function walkTocDoc(doc: PmNode): { headings: DocHeading[]; tocs: { readonly pos: number; readonly node: PmNode }[] } {
+  const headings: DocHeading[] = []
   const tocs: { readonly pos: number; readonly node: PmNode }[] = []
   doc.descendants((node, pos) => {
     const name = node.type.name
@@ -116,9 +109,32 @@ function build(doc: PmNode, prev: TocState): TocState {
     }
     return true
   })
+  return { headings, tocs }
+}
+
+const entriesOf = (headings: readonly DocHeading[]): TocEntry[] =>
+  tocEntries(headings.map((h): TocHeading => ({ id: h.id, level: h.level, title: titleOf(h.content) })))
+
+/** 문서의 목차 줄 — 목차 블록이 없어도 모은다(떠 있는 목차 · TOC-1). 부르는 쪽이 묶어서 부른다(트랜잭션마다 부르지 않는다). */
+export function tocEntriesOfDoc(doc: PmNode): TocEntry[] {
+  return entriesOf(walkTocDoc(doc).headings)
+}
+
+/** 같은 줄들인가 — 런은 협업 참여자가 쓴 값에서 왔으니 던지지 않는 비교로. */
+export function sameEntries(a: readonly TocEntry[], b: readonly TocEntry[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].id !== b[i].id || a[i].level !== b[i].level || a[i].depth !== b[i].depth) return false
+    if (a[i].title !== b[i].title && !sameJsonValue(a[i].title, b[i].title)) return false
+  }
+  return true
+}
+
+function build(doc: PmNode, prev: TocState): TocState {
+  const { headings, tocs } = walkTocDoc(doc)
   if (tocs.length === 0) return prev.entries.length === 0 && prev.set === DecorationSet.empty ? prev : EMPTY
 
-  const fresh = tocEntries(headings.map((h): TocHeading => ({ id: h.id, level: h.level, title: titleOf(h.content) })))
+  const fresh = entriesOf(headings)
   const entries = sameEntries(fresh, prev.entries) ? prev.entries : fresh
   const spec: TocDecorationSpec = { toc: entries }
   return {

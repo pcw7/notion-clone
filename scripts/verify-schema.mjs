@@ -5462,6 +5462,12 @@ try {
     await rejects('기본 서체를 적었다(키가 없어야 한다)', pageId, { page_font: 'default' })
     await rejects('★ 끈 토글을 적었다(false — 키를 지워야 한다)', pageId, { page_small_text: false })
     await rejects('토글이 글이다', pageId, { page_full_width: 'true' })
+    // TOC-1(0219) — 떠 있는 목차 가리기: 페이지 행만 · true 하나
+    await client.query(set, [pageId, JSON.stringify({ page_hide_toc: true })])
+    ok('★ 목차 가리기 true — 페이지 행에서 통과한다(0219)')
+    await rejects('★ 페이지가 아닌 블록의 목차 가리기', paraId, { page_hide_toc: true })
+    await rejects('목차 가리기를 false 로 적었다(키를 지워야 한다)', pageId, { page_hide_toc: false })
+    await rejects('목차 가리기가 글이다', pageId, { page_hide_toc: 'true' })
   }
 
   console.log('\n[85] 차트 뷰의 레이아웃 (0127 / §3.6 [보강 CH-1] ③ · CH-1조각)')

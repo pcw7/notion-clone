@@ -312,6 +312,18 @@
   width: calc(100cqw - 48px);
   margin-left: calc((100% - 100cqw + 48px) / 2);
 }
+/*
+ * 떠 있는 목차(TOC-1)가 선 화면 — 목차 자체는 `editor.css`. 짧은 페이지에서도 창 가운데에 서게 틀을 창 높이로 · 목차가 보이는 폭(800px 이상)에서는
+ * 전체 폭 칸의 여백을 40~60px 로, 편 데이터베이스는 양옆 40px 를 남긴다.
+ */
+.pub-scope:has(> .toc-rail) { min-height: 100vh; }
+@container (min-width: 800px) {
+  .pub-scope > .toc-rail ~ .pub-page[data-page-full-width] { padding-inline: clamp(24px, calc((100cqw - 720px) / 2), 60px); }
+  .pub-scope:has(> .toc-rail) .pub-body > .pub-inline-db[data-wide] {
+    width: calc(100cqw - 80px);
+    margin-left: calc((100% - 100cqw + 80px) / 2);
+  }
+}
 /* 임베드 블록(EM-1) — 판(iframe · 눌러야 불러오는 판 · 그리지 않는 이유) 아래에 서비스 이름과 원래 주소 */
 .pub-block.pub-embed { padding-left: 0; padding-right: 0; }
 .pub-embed-stage { position: relative; width: 100%; overflow: hidden; border: 1px solid rgba(135, 131, 120, 0.25); border-radius: 4px; background: rgba(135, 131, 120, 0.06); }

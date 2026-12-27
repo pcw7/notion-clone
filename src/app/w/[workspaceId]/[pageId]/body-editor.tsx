@@ -98,6 +98,7 @@ import {
   ButtonBlockSettingsLazy,
   CodeCaptionEditorLazy,
   CodeLanguageMenuLazy,
+  FloatingOutlineLazy,
   EmojiPickerLazy,
   EquationEditorLazy,
   FindBarLazy as FindBar,
@@ -462,6 +463,7 @@ export function BodyEditor({
   ai = AI_OFF,
   template = false,
   peekRows = false,
+  outline = false,
 }: {
   workspaceId: string
   pageId: string
@@ -494,6 +496,8 @@ export function BodyEditor({
   template?: boolean
   /** 본문의 표에서 연 행을 이 페이지 위의 피크로 띄운다(IB-4) — 페이지 화면만. 피크 안의 본문 · 템플릿 편집은 행 화면으로 간다. */
   peekRows?: boolean
+  /** 떠 있는 목차(TOC-1)를 세운다 — 페이지 화면만(피크 · 템플릿 편집에는 없다). */
+  outline?: boolean
 }) {
   const router = useRouter()
   /** 연결이 올라갔을 때(PU-1) 서버가 그리는 것을 다시 받는다 — 협업 연결을 만드는 효과가 router 에 매이지 않게 ref 로. */
@@ -517,6 +521,8 @@ export function BodyEditor({
   const boundDocRef = useRef<Y.Doc | null>(null)
   /** 협업 편집기가 돌려준 deps — 노드 뷰를 다시 만들 때 그대로 쓴다(되돌리기 짝이 들어 있다). */
   const editorDepsRef = useRef<EditorDeps | null>(null)
+  /** 문서 · 멘션의 이름이 바뀌었다(떠 있는 목차 · TOC-1) — 그 조각이 채운다. */
+  const outlineChangedRef = useRef<(() => void) | null>(null)
   /** 본문 안의 표의 자리(IB-1b) — 노드 뷰가 끼우고 `InlineDatabases` 가 세운다. */
   const [inlineHost] = useState(createInlineDatabaseHost)
   const redrawPendingRef = useRef(false)
@@ -534,6 +540,7 @@ export function BodyEditor({
     const view = viewRef.current
     const deps = editorDepsRef.current
     if (!view || !deps) return
+    outlineChangedRef.current?.()
     redrawPendingRef.current = inlineHost.focused()
     if (!redrawPendingRef.current) view.setProps({ nodeViews: createNodeViews(deps) })
   }, [inlineHost])
@@ -2249,6 +2256,7 @@ export function BodyEditor({
         onTransaction: (v, tr) => {
           // AI 블록(AI-5)의 바뀜 표시 — 노드 뷰가 조금 기다렸다 다시 센다
           if (tr.docChanged) for (const listener of aiBlockListenersRef.current) listener()
+          if (tr.docChanged) outlineChangedRef.current?.()
           syncMenu(v)
           syncMentionMenu(v)
           setPasteRange(pasteUrlState(v.state))
@@ -2271,6 +2279,7 @@ export function BodyEditor({
         },
       })
       viewRef.current = view
+      outlineChangedRef.current?.()
       // 제안 모드(SG-1)는 편집기 상태에 산다 — 새 편집기에 다시 싣는다
       if (suggestingRef.current) view.dispatch(setSuggestionMode(view.state.tr, userId))
       // 성능 계측(10e-1b) — 쓸 수 있게 됐다(첫 편집기만 뜻이 있다 — 수집기가 거른다)
@@ -2769,6 +2778,8 @@ export function BodyEditor({
 
         {/* 표의 손잡이(Phase 2 1d-2) — 행 · 열 넣기 · 지우기 · 끝에 더하기. 읽기 전용이면 그리지 않는다(컴포넌트가 본다). */}
         <TableControls viewRef={viewRef} frameRef={frameRef} deps={gutterDeps} />
+
+        {outline && <FloatingOutlineLazy pageId={pageId} viewRef={viewRef} depsRef={editorDepsRef} changedRef={outlineChangedRef} />}
 
         {/* 서식 툴바(Phase 2 1e-2) — 고른 글자 위. 새 선택이면 처음 모양으로(key). */}
         {formatBar !== null && editable && (
