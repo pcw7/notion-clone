@@ -14,6 +14,7 @@ import { MENU_PANEL_PLACE } from './page-menu'
 
 import type { PageActivityType } from '@/lib/notification/page-activity'
 import { formatVersionTime } from '@/lib/history/format'
+import { replaceHash } from '@/lib/nav/replace-hash'
 import { ACTIVITY_ERRORS, activityActorLabel, activityLine } from './activity-messages'
 
 // 웹훅 칸(BD-2) — 패널을 연 뒤에야 선다 · 메뉴가 열리거나 단추에 올리면 미리 받는다(`page-updates.tsx`)
@@ -124,13 +125,12 @@ export function PageUpdatesPanel({
 
   /** 항목을 눌러 간다(UP-1) — 이 페이지의 블록이면 `#블록id` 로 그 블록을(편집기가 해시를 받는다), 다른 페이지면 그 페이지로(블록이 있으면 그 블록까지). */
   const jump = (item: Item) => {
-    const hash = item.blockId === null ? '' : `#${item.blockId}`
     if (item.pageId === pageId) {
-      if (hash === '') return
-      window.history.replaceState(window.history.state, '', hash)
+      if (item.blockId === null) return
+      replaceHash(item.blockId)
       window.dispatchEvent(new HashChangeEvent('hashchange'))
     } else {
-      router.push(`/w/${workspaceId}/${item.pageId}${hash}`)
+      router.push(`/w/${workspaceId}/${item.pageId}${item.blockId === null ? '' : `#${item.blockId}`}`)
     }
     onClose()
   }
