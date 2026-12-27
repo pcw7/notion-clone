@@ -67,6 +67,19 @@ import { withReadTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { readableScopes } from '../permissions/effective.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { readPageIcon, type PageIcon } from './page-icon.ts'
+import { editorLabel, editorNames } from './edit-info.ts'
+import { isMyTeamspaceIn } from '../workspace/teamspace.ts'
+import { canListMembers } from '../workspace/list.ts'
+import {
+  NO_TRASH_FILTERS,
+  TRASH_ME,
+  TRASH_PAGE_SIZE,
+  encodeTrashCursor,
+  likePattern,
+  trashPlace,
+  type TrashCursor,
+  type TrashFilters,
+} from './trash-query.ts'
 import { relocateSubtree, type MovingRow } from './move-page.ts'
 import { finishOrThrow, openPageBody, ownerPageOf } from './body-write.ts'
 import { insertPageRefAfter, removePageRef } from './page-refs.ts'
@@ -439,6 +452,139 @@ export const TRASH_LIST_WHERE = `t.workspace_id = $1 AND t.type IN ('page', 'dat
           AND t.lifecycle = 'trashed' AND t.trash_root_id = t.id
           AND t.perm_scope_id = ANY($2::uuid[])`
 
+/** 휴지통에 서는 data source(`data_source ds JOIN block b` · $1 · $2 는 위와 같다) — 그 주인 데이터베이스를 볼 수 있는 사람에게만. */
+const TRASH_SOURCE_WHERE = `b.workspace_id = $1 AND b.lifecycle = 'live' AND ds.lifecycle = 'trashed'
+          AND b.perm_scope_id = ANY($2::uuid[])`
+
+type TrashDbRow = {
+  id: string
+  kind: 'page' | 'database' | 'data_source'
+  properties: { title?: unknown } | null
+  source_name: string | null
+  icon: unknown
+  trashed_at: Date
+  at_text: string
+  purge_after: Date | null
+  trashed_by: string | null
+  ancestor_path: string[]
+  database_id: string | null
+  descendant_count: string
+}
+
+/** 화면이 거르는 제목 — `toPlainText` 와 같은 이어 붙이기 · 빈 제목은 화면의 말("제목 없음")로 찾힌다. */
+const TITLE_SQL = `coalesce(nullif((SELECT string_agg(r.run ->> 'plain_text', '' ORDER BY r.ord)
+           FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.properties -> 'title') = 'array' THEN t.properties -> 'title' ELSE '[]'::jsonb END)
+                WITH ORDINALITY AS r(run, ord)), ''), '제목 없음')`
+
+/**
+ * 휴지통의 줄을 읽는다 — 페이지 · 데이터베이스(삭제 루트)와 data source 를 `(trashed_at 내림, id)` 한 차례로. **권한 스코프 · 거르기 · 커서가
+ * 모두 SQL 안에 있다**(걸러 낸 뒤 자르면 빈 쪽이 나온다). `limit` 이 null 이면 전부.
+ */
+async function readTrashRows(
+  tx: Tx,
+  ctx: SessionContext,
+  scopes: readonly string[],
+  filters: TrashFilters,
+  cursor: TrashCursor | null,
+  limit: number | null,
+): Promise<TrashDbRow[]> {
+  const params: unknown[] = [ctx.workspaceId, scopes]
+  const param = (value: unknown): string => `$${params.push(value)}`
+  const pages: string[] = []
+  const sources: string[] = []
+  const person = (value: string): string => (value === TRASH_ME ? ctx.userId : value)
+
+  if (cursor !== null) {
+    const at = `${param(cursor.at)}::timestamptz`
+    const id = `${param(cursor.id)}::uuid`
+    // 앞의 `<=` 는 색인이 쓰는 범위다
+    const after = (a: string) => `AND ${a}.trashed_at <= ${at} AND (${a}.trashed_at < ${at} OR ${a}.id > ${id})`
+    pages.push(after('t'))
+    sources.push(after('ds'))
+  }
+  if (filters.q !== '') {
+    const pattern = param(likePattern(filters.q))
+    pages.push(`AND ${TITLE_SQL} ILIKE ${pattern}`)
+    sources.push(`AND coalesce(nullif(ds.name, ''), '제목 없음') ILIKE ${pattern}`)
+  }
+  if (filters.by !== null) {
+    const by = `${param(person(filters.by))}::uuid`
+    pages.push(`AND t.trashed_by = ${by}`)
+    sources.push(`AND ds.trashed_by = ${by}`)
+  }
+  // 소스에는 마지막 편집자 칸이 없다 — 이 거르기가 켜지면 소스는 서지 않는다
+  if (filters.editor !== null) pages.push(`AND t.last_edited_by = ${param(person(filters.editor))}::uuid`)
+
+  // 위치 — 맨 위 블록(`ancestor_path[1]`, 없으면 자기)의 부모가 구역이다(0028)
+  const rootIs = (a: string, condition: string) => `AND EXISTS (SELECT 1 FROM block r WHERE r.id = coalesce(${a}.ancestor_path[1], ${a}.id) AND ${condition})`
+  const section = (condition: string) => {
+    pages.push(rootIs('t', condition))
+    sources.push(rootIs('b', condition))
+  }
+  if (filters.in === 'private') section(`r.parent_type = 'workspace' AND r.owner_user_id = ${param(ctx.userId)}::uuid`)
+  else if (filters.in === 'workspace') section(`r.parent_type = 'workspace' AND r.owner_user_id IS NULL`)
+  else if (filters.in !== null) {
+    // 볼 수 없는 페이지 안은 묻지 못한다 — "그 아래에 있다"가 새지 않게
+    const within = await tx.queryMaybe<{ id: string }>(
+      `SELECT id FROM block WHERE id = $1 AND workspace_id = $2 AND type IN ('page', 'database') AND perm_scope_id = ANY($3::uuid[])`,
+      [filters.in, ctx.workspaceId, scopes],
+    )
+    if (within === null) return []
+    const id = `${param(filters.in)}::uuid`
+    pages.push(`AND t.ancestor_path @> ARRAY[${id}]`)
+    sources.push(`AND (b.id = ${id} OR b.ancestor_path @> ARRAY[${id}])`)
+  }
+  if (filters.teamspace !== null) {
+    if (!(await isMyTeamspaceIn(tx, ctx, filters.teamspace))) return []
+    section(`r.parent_type = 'teamspace' AND r.parent_id = ${param(filters.teamspace)}::uuid`)
+  }
+
+  const max = param(limit)
+  // 데이터베이스(인라인 I-1b · 최상위 T-1)의 아이콘은 데이터베이스 표에 있다(페이지는 format 의 page_icon)
+  const pageSql = `(SELECT t.id, t.type AS kind, t.properties, NULL::text AS source_name,
+              coalesce(t.format -> 'page_icon', (SELECT d.icon FROM database d WHERE d.id = t.id)) AS icon,
+              t.trashed_at, t.trashed_at::text AS at_text, t.purge_after, t.trashed_by, t.ancestor_path, NULL::uuid AS database_id,
+              (SELECT count(*) FROM block d
+                WHERE d.trash_root_id = t.id AND d.id <> t.id
+                  AND d.workspace_id = t.workspace_id) AS descendant_count
+         FROM block t
+        WHERE ${TRASH_LIST_WHERE} ${pages.join(' ')}
+        ORDER BY t.trashed_at DESC, t.id LIMIT ${max})`
+  // 휴지통의 data source(8e-3a) — 함께 들어간 것은 소스 id 를 루트로 가진 블록이다
+  const sourceSql = `(SELECT ds.id, 'data_source' AS kind, b.properties, ds.name AS source_name, d.icon,
+              ds.trashed_at, ds.trashed_at::text AS at_text, ds.purge_after, ds.trashed_by, b.ancestor_path, b.id AS database_id,
+              (SELECT count(*) FROM block r
+                WHERE r.trash_root_id = ds.id AND r.workspace_id = b.workspace_id) AS descendant_count
+         FROM data_source ds
+         JOIN block b ON b.id = ds.owner_database_id
+         JOIN database d ON d.id = b.id
+        WHERE ${TRASH_SOURCE_WHERE} ${sources.join(' ')}
+        ORDER BY ds.trashed_at DESC, ds.id LIMIT ${max})`
+  const branches = filters.editor === null ? `${pageSql} UNION ALL ${sourceSql}` : pageSql
+  return tx.query<TrashDbRow>(`SELECT * FROM (${branches}) x ORDER BY x.trashed_at DESC, x.id LIMIT ${max}`, params)
+}
+
+const plainTitle = (properties: { title?: unknown } | null): string => {
+  // 읽기는 관대하게 — 제목이 망가졌다고 휴지통 전체가 500 이 되면 복구 경로가 없다.
+  const raw = properties?.title
+  return Array.isArray(raw) ? toPlainText(raw as RichTextRun[]) : ''
+}
+
+function toEntry(row: TrashDbRow): TrashEntry {
+  const source = row.kind === 'data_source'
+  return {
+    id: row.id,
+    kind: row.kind,
+    databaseName: source ? plainTitle(row.properties) : null,
+    title: source ? (row.source_name ?? '') : plainTitle(row.properties),
+    // 소스에는 아이콘이 없다 — 주인 데이터베이스의 것을 싣는다(목록에서 어느 표인지 알아보게).
+    icon: readPageIcon(row.icon),
+    trashedAt: row.trashed_at,
+    purgeAfter: row.purge_after,
+    descendantCount: Number(row.descendant_count),
+  }
+}
+
 /**
  * 휴지통 목록 — **삭제 루트만**.
  *
@@ -446,87 +592,122 @@ export const TRASH_LIST_WHERE = `t.workspace_id = $1 AND t.type IN ('page', 'dat
  * 목록에 쏟아지면 안 됨)."* `trash_root_id = id` 가 곧 "이 삭제 조작의 루트"다.
  *
  * F-11-05 가 "권한 필터 누락 시 제목 유출"이라고 못박은 지점이라 볼 수 있는 스코프로 거른다(W6-b · §3.3-32).
+ *
+ * 전부를 읽는다 — 화면은 `listTrashPage`(쪽)와 `countTrash`(수)를 쓴다(TF-1). 술어는 셋이 같다.
  */
 export async function listTrash(ctx: SessionContext): Promise<TrashEntry[]> {
   // ★ W6-b: 휴지통도 권한으로 거른다. F-11-05 가 "권한 필터 누락 시 제목 유출"을
   //    못박았고, 휴지통은 **지워진 페이지의 제목이 모이는 곳**이라 더 위험하다.
-  const { pages, sources } = await withReadTransaction(async (tx) => {
+  const rows = await withReadTransaction(async (tx) => {
     const scopes = await readableScopes(tx, ctx)
-    if (scopes.length === 0) return { pages: [], sources: [] }
-    const pages = await tx.query<{
-      id: string
-      type: string
-      properties: { title?: unknown } | null
-      page_icon: unknown
-      trashed_at: Date
-      purge_after: Date | null
-      descendant_count: string
-    }>(
-      // 데이터베이스(인라인 I-1b · 최상위 T-1)의 아이콘은 데이터베이스 표에 있다(페이지는 format 의 page_icon)
-      `SELECT t.id, t.type, t.properties, coalesce(t.format -> 'page_icon', (SELECT d.icon FROM database d WHERE d.id = t.id)) AS page_icon,
-              t.trashed_at, t.purge_after,
-              (SELECT count(*) FROM block d
-                WHERE d.trash_root_id = t.id AND d.id <> t.id
-                  AND d.workspace_id = t.workspace_id) AS descendant_count
-         FROM block t
-        WHERE ${TRASH_LIST_WHERE}
-        ORDER BY t.trashed_at DESC, t.id`,
-      [ctx.workspaceId, scopes],
-    )
-    // 휴지통의 data source(8e-3a) — 그 주인 데이터베이스를 볼 수 있는 사람에게만. 함께 들어간 것은 소스 id 를 루트로 가진 블록이다.
-    const sources = await tx.query<{
-      id: string
-      name: string
-      properties: { title?: unknown } | null
-      icon: unknown
-      trashed_at: Date
-      purge_after: Date | null
-      descendant_count: string
-    }>(
-      `SELECT ds.id, ds.name, b.properties, d.icon, ds.trashed_at, ds.purge_after,
-              (SELECT count(*) FROM block r
-                WHERE r.trash_root_id = ds.id AND r.workspace_id = b.workspace_id) AS descendant_count
-         FROM data_source ds
-         JOIN block b ON b.id = ds.owner_database_id
-         JOIN database d ON d.id = b.id
-        WHERE b.workspace_id = $1 AND b.lifecycle = 'live' AND ds.lifecycle = 'trashed'
-          AND b.perm_scope_id = ANY($2::uuid[])
-        ORDER BY ds.trashed_at DESC, ds.id`,
-      [ctx.workspaceId, scopes],
-    )
-    return { pages, sources }
+    return scopes.length === 0 ? [] : readTrashRows(tx, ctx, scopes, NO_TRASH_FILTERS, null, null)
   })
+  return rows.map(toEntry)
+}
 
-  const entries: TrashEntry[] = [
-    ...pages.map((row) => {
-      const raw = row.properties?.title
-      return {
-        id: row.id,
-        kind: row.type === 'database' ? ('database' as const) : ('page' as const),
-        databaseName: null,
-        // 읽기는 관대하게 — 제목이 망가졌다고 휴지통 전체가 500 이 되면 복구 경로가 없다.
-        title: Array.isArray(raw) ? toPlainText(raw as RichTextRun[]) : '',
-        icon: readPageIcon(row.page_icon),
-        trashedAt: row.trashed_at,
-        purgeAfter: row.purge_after,
-        descendantCount: Number(row.descendant_count),
-      }
+/** 사이드바의 "휴지통 (n)" — `listTrash` 의 길이와 같은 값을 줄을 읽지 않고 센다(TF-1). */
+export async function countTrash(ctx: SessionContext): Promise<number> {
+  return withReadTransaction(async (tx) => {
+    const scopes = await readableScopes(tx, ctx)
+    if (scopes.length === 0) return 0
+    const { n } = await tx.queryOne<{ n: string }>(
+      `SELECT (SELECT count(*) FROM block t WHERE ${TRASH_LIST_WHERE})
+            + (SELECT count(*) FROM data_source ds JOIN block b ON b.id = ds.owner_database_id WHERE ${TRASH_SOURCE_WHERE}) AS n`,
+      [ctx.workspaceId, scopes],
+    )
+    return Number(n)
+  })
+}
+
+export type TrashListItem = TrashEntry & {
+  /** 지운 사람의 이름표 — 게스트에게는 "멤버"(ED-1 과 같은 규칙). */
+  readonly deletedBy: string
+  /** 원래 자리(`상위 › 부모` 또는 구역 이름). 부모를 볼 수 없으면 null(`trashPlace`). */
+  readonly place: string | null
+}
+
+export type TrashPage = {
+  readonly entries: TrashListItem[]
+  readonly nextCursor: string | null
+}
+
+/** 거른 휴지통의 한 쪽과 각 줄의 원래 자리 · 지운 사람(TF-1 · F-11-05 · 정본 §3.4 [보강 TF-1]). */
+export async function listTrashPage(
+  ctx: SessionContext,
+  filters: TrashFilters = NO_TRASH_FILTERS,
+  cursor: TrashCursor | null = null,
+  size: number = TRASH_PAGE_SIZE,
+): Promise<TrashPage> {
+  const read = await withReadTransaction(async (tx) => {
+    const scopes = await readableScopes(tx, ctx)
+    if (scopes.length === 0) return { rows: [], more: false, places: [] }
+    const found = await readTrashRows(tx, ctx, scopes, filters, cursor, size + 1)
+    const rows = found.slice(0, size)
+    return { rows, more: found.length > size, places: await readPlaces(tx, ctx, new Set(scopes), rows) }
+  })
+  const names = await editorNames(ctx, read.rows.map((row) => row.trashed_by))
+  const last = read.rows.at(-1)
+  return {
+    entries: read.rows.map((row, i) => ({
+      ...toEntry(row),
+      deletedBy: editorLabel(row.trashed_by, names, canListMembers(ctx.role)),
+      place: read.places[i] ?? null,
+    })),
+    nextCursor: read.more && last !== undefined ? encodeTrashCursor({ at: last.at_text, id: last.id }) : null,
+  }
+}
+
+/** 줄마다의 원래 자리 — 조상 블록을 한 번에 읽는다. data source 의 자리는 그 주인 데이터베이스까지다. */
+async function readPlaces(tx: Tx, ctx: SessionContext, scopes: ReadonlySet<string>, rows: readonly TrashDbRow[]): Promise<(string | null)[]> {
+  if (rows.length === 0) return []
+  const pathOf = (row: TrashDbRow): string[] => (row.database_id === null ? row.ancestor_path : [...row.ancestor_path, row.database_id])
+  const ids = [...new Set(rows.flatMap((row) => [...pathOf(row), row.id]))]
+  const blocks = await tx.query<{
+    id: string
+    type: string
+    lifecycle: string
+    perm_scope_id: string
+    properties: { title?: unknown } | null
+    parent_type: string
+    parent_id: string
+    owner_user_id: string | null
+  }>(
+    `SELECT id, type, lifecycle, perm_scope_id, properties, parent_type, parent_id, owner_user_id
+       FROM block WHERE id = ANY($1::uuid[]) AND workspace_id = $2`,
+    [ids, ctx.workspaceId],
+  )
+  const byId = new Map(blocks.map((b) => [b.id, b]))
+  // teamspace 이름은 멤버에게만(`getTeamspace` 와 같다) — 차례로 낸다(TX-1)
+  const teamspaces = new Map<string, string>()
+  const wanted = new Set(
+    rows.flatMap((row) => {
+      const root = byId.get(pathOf(row)[0] ?? row.id)
+      return pathOf(row).length === 0 && root?.parent_type === 'teamspace' ? [root.parent_id] : []
     }),
-    ...sources.map((row) => {
-      const raw = row.properties?.title
-      return {
-        id: row.id,
-        kind: 'data_source' as const,
-        databaseName: Array.isArray(raw) ? toPlainText(raw as RichTextRun[]) : '',
-        title: row.name,
-        // 소스에는 아이콘이 없다 — 주인 데이터베이스의 것을 싣는다(목록에서 어느 표인지 알아보게).
-        icon: readPageIcon(row.icon),
-        trashedAt: row.trashed_at,
-        purgeAfter: row.purge_after,
-        descendantCount: Number(row.descendant_count),
-      }
-    }),
-  ]
-  // 최근에 지운 것부터 — 페이지와 소스를 한 목록으로.
-  return entries.sort((a, b) => b.trashedAt.getTime() - a.trashedAt.getTime() || a.id.localeCompare(b.id))
+  )
+  for (const id of wanted) {
+    if (!(await isMyTeamspaceIn(tx, ctx, id))) continue
+    const found = await tx.queryMaybe<{ name: string }>(`SELECT name FROM teamspace WHERE id = $1 AND workspace_id = $2`, [id, ctx.workspaceId])
+    if (found !== null) teamspaces.set(id, found.name)
+  }
+  return rows.map((row) => {
+    const path = pathOf(row)
+    const ancestors = path.flatMap((id) => {
+      const b = byId.get(id)
+      return b === undefined ? [] : [{ id, type: b.type, title: plainTitle(b.properties), lifecycle: b.lifecycle, visible: scopes.has(b.perm_scope_id) }]
+    })
+    // 조상 가운데 사라진 행이 있으면 자리를 말하지 않는다
+    if (ancestors.length !== path.length) return null
+    const root = byId.get(row.id)
+    return trashPlace(
+      ancestors,
+      root === undefined
+        ? null
+        : {
+            parentType: root.parent_type,
+            teamspaceName: teamspaces.get(root.parent_id) ?? null,
+            owner: root.owner_user_id === null ? 'none' : root.owner_user_id === ctx.userId ? 'me' : 'other',
+          },
+    )
+  })
 }

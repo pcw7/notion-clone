@@ -63,7 +63,7 @@ import { WorkspaceSwitcher, type SwitcherOtherAccount, type SwitcherWorkspace } 
 import { AiBuildButton } from './ai-build-button'
 import { ImportButton } from './import-button'
 import { teamspaceIcon } from './teamspace-icon'
-import { TrashPanel, type TrashRow } from './trash-panel'
+import { TrashPanel } from './trash-panel'
 import { SIDEBAR_TOGGLE_EVENT, openShortcutsPanel } from './app-commands'
 import { getSidebarStore, readSectionCookie, subscribeSectionPrefs, updateSectionPrefs } from './sidebar-state'
 import { moveSection, readSectionPrefs, SECTION_LABELS, sectionNeighbor, setSectionFlag, type SectionKey } from '@/lib/nav/sidebar-sections'
@@ -221,7 +221,7 @@ export function Sidebar({
   canBrowseTeamspaces = false,
   canCreateTeamspace,
   privateTeamspaceAllowed = false,
-  trash: trashProp,
+  trashCount: trashCountProp,
   recent: recentProp,
   favorites: favoritesProp,
   inboxUnread,
@@ -268,7 +268,8 @@ export function Sidebar({
   canCreateTeamspace: boolean
   /** 요금제가 private teamspace 를 허락하는가(8k-3 · `teamspace.private` · 표시 전용 — 서버가 다시 묻는다). */
   privateTeamspaceAllowed?: boolean
-  trash: TrashRow[]
+  /** 휴지통의 줄 수(TF-1) — 목록은 창을 열 때 받는다. */
+  trashCount: number
   /** 안 읽은 알림 수(F-11-07). 서버가 권한으로 걸러서 센다 — 볼 수 없게 된 페이지의 알림은 빠진다(§3.3-131). */
   inboxUnread: number
   /** 최근 방문(F-07-04). 서버가 권한으로 걸러서 준다. */
@@ -292,7 +293,8 @@ export function Sidebar({
   const privatePages = fresh?.privatePages ?? privateProp
   const shared = fresh?.shared ?? sharedProp
   const teamspaces = fresh?.teamspaces ?? teamspacesProp
-  const trash = fresh?.trash ?? trashProp
+  // 배포 중 옛 서버의 답에는 수가 없다 — 서버 렌더의 값을 둔다
+  const trashCount = fresh?.trashCount ?? trashCountProp
   const recent = fresh?.recent ?? recentProp
   const favorites = fresh?.favorites ?? favoritesProp
   /** 즐겨찾기 순서 바꾸기(10n-57 · F-07-16) — 이 즐겨찾기를 `before` 앞에(null 이면 맨 뒤). 서버가 거절하면 false(화면은 원래 차례로). */
@@ -950,7 +952,7 @@ export function Sidebar({
       {isLazy && (
         <TreeBranches
           workspaceId={workspaceId}
-          rendered={{ at: renderedAt, tree: treeProp, privatePages: privateProp, shared: sharedProp, teamspaces: teamspacesProp, trash: trashProp, recent: recentProp, favorites: favoritesProp, lazy: true }}
+          rendered={{ at: renderedAt, tree: treeProp, privatePages: privateProp, shared: sharedProp, teamspaces: teamspacesProp, trashCount: trashCountProp, recent: recentProp, favorites: favoritesProp, lazy: true }}
           live={live}
           currentPageId={currentPageId}
           currentIsDatabase={onDatabase}
@@ -1200,7 +1202,7 @@ export function Sidebar({
         </div>
       )}
 
-      <TrashPanel workspaceId={workspaceId} entries={trash} />
+      <TrashPanel workspaceId={workspaceId} count={trashCount} teamspaces={teamspaces} />
       </div>
       <p role="status" data-testid="sidebar-section-status" className="sr-only">
         {sectionNotice}

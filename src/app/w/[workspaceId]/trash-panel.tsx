@@ -3,78 +3,77 @@
 /**
  * 휴지통 패널 — F-11-05.
  *
- * 목록에는 **삭제 루트만** 나온다(서버가 그렇게 준다). 각 행에서 복원 또는
- * 영구 삭제를 한다.
+ * 사이드바에는 **줄(수가 붙은 여는 단추)** 만 있다. 누르면 사이드바 옆에 창(`trash-list.tsx`)이 뜬다 — 목록은 그때 받는다(TF-1 · 정본 §3.4
+ * [보강 TF-1]). 창의 규칙(거르기 · 원래 자리 · 복원 · 영구 삭제 · 빈 상태)은 그 파일의 머리말에 있다.
  *
- * F-11-05 가 짚은 빈 상태 규칙을 지킨다: *"휴지통이 비어 있을 때와 검색 결과
- * 0건을 **구분해** 표시할 것(같은 문구를 쓰면 사용자가 검색어를 의심하지 않는다)."*
- *
- * 데이터베이스의 data source 도 여기 온다(8e-3a) — "데이터 소스 · 그 데이터베이스 이름"으로 적고, 되살리기 · 영구 삭제는 그 소스의
- * 주소(`/data-sources/{id}/trash`)로 보낸다. 함께 들어간 행은 소스 한 줄로 묶여 따로 나오지 않는다(삭제 루트만).
- *
- * BD-3: 이 파일은 **줄(펼치기 단추)** 만 쥔다. 목록(`trash-list.tsx`)은 펼친 뒤에야 받는다 — 줄에 올리거나 포커스하면 미리 받는다.
+ * BD-3: 창은 늦게 받는다 — 줄에 올리거나 포커스하면 미리 받는다. 거르기 · 결과 문구는 닫았다 열어도 남도록 여기가 쥔다.
  */
 
 import dynamic from 'next/dynamic'
 import { Trash2 } from 'lucide-react'
 import { SIDEBAR_ICON, SIDEBAR_ICON_STROKE, SIDEBAR_ROW } from './sidebar-style'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
-import type { PageIcon } from '@/lib/block/page-icon'
+// 타입만 — 값을 가져오면 거르기 모듈이 모든 화면의 처음 받는 JS 에 든다
+import type { TrashFilters } from '@/lib/block/trash-query'
 
-export type TrashRow = {
-  id: string
-  /** 페이지(행 · 템플릿 포함)인가 data source 인가(8e-3a). */
-  kind: 'page' | 'database' | 'data_source'
-  /** data source 면 그 데이터베이스의 이름. */
-  databaseName: string | null
-  title: string
-  /** 그 페이지의 아이콘(8c-2) — 없으면 null(기본 글리프). */
-  icon: PageIcon | null
-  trashedAt: string
-  purgeAfter: string | null
-  descendantCount: number
-}
+const NO_FILTERS: TrashFilters = { q: '', by: null, editor: null, in: null, teamspace: null }
 
 const TrashList = dynamic(() => import('./trash-list').then((m) => m.TrashList))
 const prefetchList = (): void => {
   void import('./trash-list').catch(() => undefined)
 }
 
+/** 거르기와 고른 것의 이름(고른 순간에 안다 — 다시 읽지 않는다). */
+export type TrashView = { readonly filters: TrashFilters; readonly names: Readonly<Record<string, string>> }
+
 export function TrashPanel({
   workspaceId,
-  entries,
+  count,
+  teamspaces,
 }: {
   workspaceId: string
-  entries: TrashRow[]
+  /** 휴지통의 줄 수 — 옛 서버의 답에는 없을 수 있다(그때는 0). */
+  count: number
+  /** "위치" 거르기에 서는 것 — 내가 멤버인 teamspace. */
+  teamspaces: readonly { readonly id: string; readonly name: string }[]
 }) {
   const [open, setOpen] = useState(false)
-  const [filter, setFilter] = useState('')
+  const [view, setView] = useState<TrashView>({ filters: NO_FILTERS, names: {} })
   const [message, setMessage] = useState<string | null>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
 
   return (
     <section className="flex flex-col gap-2">
       <button
+        ref={toggleRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         onPointerEnter={prefetchList}
         onFocus={prefetchList}
         aria-expanded={open}
+        aria-haspopup="dialog"
         data-testid="trash-toggle"
         className={SIDEBAR_ROW}
       >
         <Trash2 aria-hidden className={SIDEBAR_ICON} strokeWidth={SIDEBAR_ICON_STROKE} />
-        <span>휴지통 {entries.length > 0 && `(${entries.length})`}</span>
+        <span>휴지통 {count > 0 && `(${count})`}</span>
       </button>
 
       {open && (
         <TrashList
           workspaceId={workspaceId}
-          entries={entries}
-          filter={filter}
-          onFilter={setFilter}
+          count={count}
+          teamspaces={teamspaces}
+          view={view}
+          onView={setView}
           message={message}
           onMessage={setMessage}
+          anchorRef={toggleRef}
+          onClose={(refocus) => {
+            setOpen(false)
+            if (refocus) toggleRef.current?.focus()
+          }}
         />
       )}
     </section>

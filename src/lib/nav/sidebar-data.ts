@@ -4,7 +4,7 @@
  * 정본: [보강 ST-1] · [보강 ST-4]
  *
  * 서버 레이아웃(`/w/[workspaceId]/layout.tsx`)과 트리 묻기(`GET /api/workspaces/[id]/tree/changes` — 바뀌었을 때 답에 싣는다 · FX-15)가 **같은 함수**를 부른다 — 섹션을 가르는 규칙 ·
- * 권한 필터(`listPageTree` · `listTrash` · `listRecent` · `listFavorites` 가 각자 거른다)를 두 벌 두지 않는다. 이 함수를 거친 값은
+ * 권한 필터(`listPageTree` · `countTrash` · `listRecent` · `listFavorites` 가 각자 거른다)를 두 벌 두지 않는다. 이 함수를 거친 값은
  * 둘 다 그 사람의 권한으로 만들어진 것이다.
  *
  * 트리 신호와 무관한 것(받은 알림 수 · 워크스페이스 이름 · 스위처 · 요금제 · 계정)은 싣지 않는다 — 화면 전체를 다시 읽지 않고 이것만 새로 받는다.
@@ -13,21 +13,21 @@
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { groupSidebarRoots, listPageTree, type PageTreeNode } from '../block/page-tree.ts'
-import { listTrash } from '../block/trash.ts'
+import { countTrash } from '../block/trash.ts'
 import { treeFeedClock } from '../block/tree-feed.ts'
 import { listMyTeamspaces } from '../workspace/teamspace.ts'
 import { listFavorites, listRecent } from './recent.ts'
 import { RECENT_FETCH_LIMIT } from './section-count.ts'
 import { pickBranches, pruneSidebar, type SidebarBranches, type SidebarSections } from './sidebar-branches.ts'
 import type { NavRow, SidebarNode, SidebarTeamspace } from '@/app/w/[workspaceId]/sidebar'
-import type { TrashRow } from '@/app/w/[workspaceId]/trash-panel'
 
 export type SidebarData = {
   readonly tree: SidebarNode[]
   readonly privatePages: SidebarNode[]
   readonly shared: SidebarNode[]
   readonly teamspaces: SidebarTeamspace[]
-  readonly trash: TrashRow[]
+  /** 휴지통의 줄 수(TF-1) — 목록은 창을 열 때 `GET …/trash` 로 받는다. */
+  readonly trashCount: number
   readonly recent: NavRow[]
   readonly favorites: NavRow[]
 }
@@ -55,10 +55,10 @@ export function toSidebarNode(node: PageTreeNode): SidebarNode {
 export async function loadSidebarLive(ctx: SessionContext): Promise<SidebarLive> {
   // 트리를 읽기 **전**의 시각(ST-1) — 사이드바의 실시간 구독이 붙기 전에 바뀐 것을 알아챈다(`tree-feed.ts` "구독이 붙기 전의 틈")
   const at = treeFeedClock()
-  const [tree, teamspaces, trash, recent, favorites] = await Promise.all([
+  const [tree, teamspaces, trashCount, recent, favorites] = await Promise.all([
     listPageTree(ctx, { scope: 'sidebar' }),
     listMyTeamspaces(ctx),
-    listTrash(ctx),
+    countTrash(ctx),
     // 최근(10n-68) — 고를 수 있는 가장 큰 수까지 보내고 화면이 자른다(기본 표시는 7 그대로 · 사이드바의 "···")
     listRecent(ctx, RECENT_FETCH_LIMIT),
     listFavorites(ctx),
@@ -67,16 +67,7 @@ export async function loadSidebarLive(ctx: SessionContext): Promise<SidebarLive>
   return pruneSidebar({
     at,
     ...toSidebarSections(tree, teamspaces),
-    trash: trash.map((e) => ({
-      id: e.id,
-      kind: e.kind,
-      databaseName: e.databaseName,
-      title: e.title,
-      icon: e.icon,
-      trashedAt: e.trashedAt.toISOString(),
-      purgeAfter: e.purgeAfter?.toISOString() ?? null,
-      descendantCount: e.descendantCount,
-    })),
+    trashCount,
     recent: recent.map((e) => ({ id: e.id, title: e.title, icon: e.icon })),
     favorites: favorites.map((e) => ({ id: e.id, title: e.title, icon: e.icon })),
   })
