@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { PersonAvatar } from '@/app/person-avatar'
 import { LEFT_USER } from '@/lib/database/cell-format'
 import { MAX_PEOPLE } from '@/lib/database/property-types'
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import type { PeopleNames } from './cell-view'
 import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
@@ -45,7 +46,8 @@ export function PeopleEditor({
   onChange: (ids: readonly string[], known: PeopleNames) => void
 }) {
   const [query, setQuery] = useState('')
-  const [candidates, setCandidates] = useState<api.PersonCandidateJson[] | null>(null)
+  // 목록과 그것이 어느 검색어의 답인가를 함께 둔다(FX-26)
+  const [found, setFound] = useState<{ for: string; items: api.PersonCandidateJson[]; failed: boolean } | null>(null)
   const [index, setIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -57,8 +59,9 @@ export function PeopleEditor({
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
-      void panelsApi.searchPeople(workspaceId, query.trim()).then((result) => {
-        if (live) setCandidates(result.ok ? result.value : [])
+      const q = query.trim()
+      void panelsApi.searchPeople(workspaceId, q).then((result) => {
+        if (live) setFound({ for: q, items: result.ok ? result.value : [], failed: !result.ok })
       })
     }, 120)
     return () => {
@@ -68,7 +71,7 @@ export function PeopleEditor({
   }, [workspaceId, query])
 
   const nameOf = (id: string): string => (Object.hasOwn(names, id) ? names[id]! : LEFT_USER)
-  const list = candidates ?? []
+  const list = found?.items ?? []
   const active = list.length === 0 ? -1 : Math.min(index, list.length - 1)
 
   const toggle = (person: api.PersonCandidateJson) => {
@@ -78,16 +81,21 @@ export function PeopleEditor({
     onChange(has ? current.filter((id) => id !== person.id) : [...current, person.id], { [person.id]: person.name })
   }
 
+  const pending = useHeldEnter(query.trim(), found, () => {
+    if (list.length > 0) toggle(list[0]!)
+  })
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
+      pending.arrow(list.length > 0)
       if (list.length === 0) return
       const step = event.key === 'ArrowDown' ? 1 : -1
       setIndex((active + step + list.length) % list.length)
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      if (active >= 0) toggle(list[active]!)
+      if (pending.enter(event.repeat) === 'pick' && active >= 0) toggle(list[active]!)
     }
   }
 
@@ -134,8 +142,8 @@ export function PeopleEditor({
         autoComplete="off"
         className="mb-1 w-full rounded border border-neutral-200 bg-transparent px-2 py-1 text-sm outline-none focus:border-neutral-400 dark:border-neutral-700"
       />
-      <ul role="listbox" aria-label="사람" className="max-h-56 overflow-auto">
-        {candidates !== null && list.length === 0 && (
+      <ul role="listbox" aria-label="사람" aria-busy={isStaleList(query.trim(), found)} className="max-h-56 overflow-auto">
+        {found !== null && list.length === 0 && (
           <li className="px-2 py-1.5 text-xs text-neutral-400" data-testid="db-people-empty">
             찾은 사람이 없습니다
           </li>

@@ -150,6 +150,7 @@ import { customEmojiIdOf, groupMemberCountLabel, type EmojiLabel } from '@/lib/e
 import { dateMentionCandidates, reminderMentionCandidates } from '@/lib/editor/date-mention-candidates'
 import { browserTimeZone, localDateString } from '@/lib/editor/date-mention'
 import { closeMentionMenu, insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import { collapsedAncestorsAt, findCounter, findStateOf, setFindQuery, stepFind } from '@/lib/editor/find-in-page'
 import { MENU_IDS, comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, setComboboxTarget } from '@/lib/editor/combobox-a11y'
 import { pasteUrlKey, pasteUrlState, type PasteUrlRange } from '@/lib/editor/paste-url'
@@ -670,7 +671,11 @@ export function BodyEditor({
   const [mentionUi, setMentionUi] = useState<MentionUi>(CLOSED_MENTION)
   const [pasteRange, setPasteRange] = useState<PasteUrlRange | null>(null)
   const [PasteUrlMenu, setPasteUrlMenu] = useState<ComponentType<PasteUrlMenuProps> | null>(null)
-  const [mentionCandidates, setMentionCandidates] = useState<MentionCandidate[]>([])
+  // 후보와 그것이 어느 검색어의 답인가를 함께 둔다(FX-26) — `for` 가 null 이면 아직 답이 온 적이 없다
+  const [mentionList, setMentionList] = useState<{ items: MentionCandidate[]; for: string | null; failed?: boolean }>({ items: [], for: null })
+  const mentionCandidates = mentionList.items
+  /** Enter 를 누른 때의 캐럿 — 그 사이에 옮겨 갔으면 넣지 않는다. */
+  const mentionEnterAt = useRef(0)
   const [emojiUi, setEmojiUi] = useState<EmojiUi>(CLOSED_EMOJI)
   /** 이 워크스페이스의 살아 있는 이모지 — `:` 메뉴가 열릴 때마다 다시 읽는다(다른 사람이 방금 올린 것도). 아직 모르면 null. */
   const [emojiList, setEmojiList] = useState<readonly ListedEmoji[] | null>(null)
@@ -1277,19 +1282,19 @@ export function BodyEditor({
         candidateTimerRef.current = null
         if (composingIme.current) return
         void (async () => {
+          let found: MentionCandidate[] | null = null
           try {
             const res = await fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(query)}`)
-            if (!res.ok) return
-            const data = (await res.json()) as { candidates?: MentionCandidate[] }
-            // 늦게 온 답은 버린다 — 그 사이 쿼리가 바뀌었을 수 있다.
-            setMentionUi((m) => {
-              if (!m.open || m.query !== query) return m
-              setMentionCandidates(data.candidates ?? [])
-              return m
-            })
+            if (res.ok) found = ((await res.json()) as { candidates?: MentionCandidate[] }).candidates ?? []
           } catch {
             // 후보가 없다고 입력을 막지 않는다 — 팝업은 열린 채 비어 있다.
           }
+          // 늦게 온 답은 버린다 — 그 사이 쿼리가 바뀌었을 수 있다. 실패는 앞 목록을 둔다.
+          setMentionUi((m) => {
+            if (!m.open || m.query !== query) return m
+            setMentionList((list) => ({ items: found ?? list.items, for: query, failed: found === null }))
+            return m
+          })
         })()
       }, MENTION_DEBOUNCE_MS)
     },
@@ -2518,6 +2523,11 @@ export function BodyEditor({
   }, [mentionUi.open, mentionUi.query, mentionCandidates])
   const dateRowCount = mentionRows.length - mentionCandidates.length
 
+  // 기억해 둔 Enter(FX-26) — 답이 오면 첫 줄. 캐럿이 옮겨 갔거나 줄이 없으면 아무것도 넣지 않는다
+  const mentionPending = useHeldEnter(mentionUi.open ? mentionUi.query : null, mentionList, () => {
+    if (viewRef.current?.state.selection.head === mentionEnterAt.current && mentionRows[0]) pickMention(mentionRows[0])
+  })
+
   // `@` 메뉴의 키 조작 — 슬래시 메뉴와 같은 규칙(IME 조합 중엔 손대지 않고, 먹은 키는 에디터까지 보내지 않는다).
   useEffect(() => {
     if (!mentionUi.open) return
@@ -2527,6 +2537,7 @@ export function BodyEditor({
       if (event.isComposing) return
       if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) event.stopPropagation()
       const count = Math.max(mentionRows.length, 1)
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') mentionPending.arrow(mentionRows.length > 0)
       if (event.key === 'ArrowDown') {
         event.preventDefault()
         setMentionUi((m) => ({ ...m, index: (m.index + 1) % count }))
@@ -2536,6 +2547,9 @@ export function BodyEditor({
       } else if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault()
         const candidate = mentionRows[mentionUi.index]
+        mentionEnterAt.current = viewRef.current?.state.selection.head ?? 0
+        // 날짜 줄은 지금 친 글로 만든 것이라 기다리지 않는다
+        if (candidate?.kind !== 'date' && mentionPending.enter(event.repeat) !== 'pick') return
         if (candidate) pickMention(candidate)
       } else if (event.key === 'Escape') {
         event.preventDefault()
@@ -2546,7 +2560,7 @@ export function BodyEditor({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [mentionUi.open, mentionUi.index, mentionRows, pickMention])
+  }, [mentionUi.open, mentionUi.index, mentionRows, pickMention, mentionPending])
 
   // `:` 메뉴의 후보 — 쿼리가 한 글자 이상일 때만(정본 ⑧). 목록이 로컬이라 곧바로 찾는다.
   const emojiCandidates = useMemo(
@@ -3025,6 +3039,7 @@ export function BodyEditor({
           id={MENU_IDS.mention.listbox}
           role="listbox"
           aria-label="멘션"
+          aria-busy={isStaleList(mentionUi.query, mentionList)}
           style={{ left: mentionUi.left, top: mentionUi.top }}
           className="absolute z-10 max-h-72 w-64 overflow-auto popover-surface py-1"
         >

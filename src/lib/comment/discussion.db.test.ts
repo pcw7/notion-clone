@@ -23,7 +23,7 @@ import { appendDocUpdate } from '../block/body-write.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { savePageBody } from '../block/save-page-body.ts'
 import { loadDocState } from '../collab/doc-store.ts'
-import { textRun } from '../contracts/rich-text.ts'
+import { textRun, userMentionRun } from '../contracts/rich-text.ts'
 import { query, queryMaybe } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
@@ -151,6 +151,10 @@ describe('스레드와 코멘트', () => {
     const blank = await createDiscussion(owner.ctx, { pageId, richText: says('   ') })
     assert.equal(blank.ok, false)
     assert.equal(blank.ok === false && blank.reason, 'empty')
+
+    // 멘션 런의 평문은 비어 있지만 `@이름` 만 든 코멘트는 빈 것이 아니다(FX-26) — 고칠 때도 같다
+    const named = await createDiscussion(owner.ctx, { pageId: await pageWith(owner, [para('다른 본문')]), richText: [userMentionRun(owner.userId), textRun(' ')] })
+    assert.equal(named.ok, true, JSON.stringify(named))
 
     // 런 하나의 상한(`MAX_RUN_CONTENT`)은 코멘트 상한과 같으므로 한 런으로는 넘을 수 없다 — 두 런으로 넘긴다.
     const half = Math.ceil((MAX_COMMENT_LENGTH + 1) / 2)

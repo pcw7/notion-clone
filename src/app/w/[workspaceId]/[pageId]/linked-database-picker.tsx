@@ -16,6 +16,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboard
 import { DATABASE_GLYPH } from '@/lib/block/page-icon'
 import type { DatabaseListItem } from '@/lib/database/database'
 import { linkedSourceLabel } from '@/lib/database/linked-picker'
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import { PageIconView } from '../page-icon-view'
 
 /** 검색어를 친 뒤 서버에 묻기까지 — 글자마다 묻지 않는다. */
@@ -34,8 +35,10 @@ export type LinkedDatabasePickerProps = {
 
 export function LinkedDatabasePicker({ top, left, load, onPick, onClose }: LinkedDatabasePickerProps) {
   const [query, setQuery] = useState('')
-  const [items, setItems] = useState<DatabaseListItem[] | null>(null)
-  const [failed, setFailed] = useState(false)
+  // 목록과 그것이 어느 검색어의 답인가를 함께 둔다(FX-26)
+  const [found, setFound] = useState<{ for: string; items: DatabaseListItem[]; failed: boolean } | null>(null)
+  const items = found?.items ?? null
+  const failed = found?.failed === true
   const [active, setActive] = useState(0)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -46,10 +49,9 @@ export function LinkedDatabasePicker({ top, left, load, onPick, onClose }: Linke
   useEffect(() => {
     let alive = true
     const timer = window.setTimeout(() => {
-      void load(query).then((found) => {
+      void load(query).then((list) => {
         if (!alive) return
-        setFailed(found === null)
-        setItems(found ?? [])
+        setFound({ for: query, items: list ?? [], failed: list === null })
         setActive(0)
       })
     }, query === '' ? 0 : SEARCH_DEBOUNCE_MS)
@@ -75,9 +77,12 @@ export function LinkedDatabasePicker({ top, left, load, onPick, onClose }: Linke
     if (item) onPick(item)
   }
 
+  const pending = useHeldEnter(query, found, () => pick(0))
+
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     const count = Math.max(options.length, 1)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') pending.arrow(options.length > 0)
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setActive((i) => (i + 1) % count)
@@ -86,7 +91,7 @@ export function LinkedDatabasePicker({ top, left, load, onPick, onClose }: Linke
       setActive((i) => (i - 1 + count) % count)
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      pick(active)
+      if (pending.enter(event.repeat) === 'pick') pick(active)
     } else if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -125,7 +130,7 @@ export function LinkedDatabasePicker({ top, left, load, onPick, onClose }: Linke
         placeholder="연결할 데이터베이스 검색"
         className="m-1 rounded border border-neutral-300 bg-transparent px-2 py-1 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700"
       />
-      <ul id={listId} role="listbox" aria-label="데이터베이스" className="max-h-64 overflow-auto py-1">
+      <ul id={listId} role="listbox" aria-label="데이터베이스" aria-busy={isStaleList(query, found)} className="max-h-64 overflow-auto py-1">
         {items === null && <li className="px-3 py-1.5 text-sm text-neutral-500">불러오는 중…</li>}
         {items !== null && failed && <li className="px-3 py-1.5 text-sm text-neutral-500">목록을 불러오지 못했습니다</li>}
         {items !== null && !failed && options.length === 0 && (

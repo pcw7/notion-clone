@@ -41,6 +41,7 @@ import type { PageIcon } from '@/lib/block/page-icon'
 import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
 import { appendRelatedPage } from '@/lib/database/related-page'
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import { PageIconView } from '../../page-icon-view'
 import { AnchoredLayer } from '../../anchored-layer'
 
@@ -75,7 +76,9 @@ export function RelationEditor({
   /** 지금 연결의 다음 페이지 — 없으면 null("더 보기" 가 서지 않는다 · 10n-40). */
   const [cursor, setCursor] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [candidates, setCandidates] = useState<readonly api.RelatedRow[] | null>(null)
+  // 후보와 그것이 어느 검색어의 답인가를 함께 둔다(FX-26) — 실패는 빈 목록이지만 "없다"가 아니다(`failed`)
+  const [found, setFound] = useState<{ for: string; items: readonly api.RelatedRow[]; failed: boolean } | null>(null)
+  const candidates = found?.items ?? null
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -92,10 +95,10 @@ export function RelationEditor({
     if (seq !== searchSeq.current) return
     if (!result.ok) {
       setError(result.message)
-      setCandidates([])
+      setFound({ for: text, items: [], failed: true })
       return
     }
-    setCandidates(result.value)
+    setFound({ for: text, items: result.value, failed: false })
     setIndex(0)
   }
 
@@ -146,7 +149,7 @@ export function RelationEditor({
       return
     }
     setLinked((current) => appendRelatedPage(current ?? [], [candidate]))
-    setCandidates((current) => (current ?? []).filter((c) => c.id !== candidate.id))
+    setFound((f) => f && { ...f, items: f.items.filter((c) => c.id !== candidate.id) })
     inputRef.current?.focus()
   }
 
@@ -208,18 +211,24 @@ export function RelationEditor({
   const list = candidates ?? []
   const active = list.length === 0 ? -1 : Math.min(index, list.length - 1)
 
+  /** Enter — 첫 줄(또는 강조된 줄)을 잇고, 후보가 없으면 찾은 글자로 만든다(10n-41 · 그 검색어의 답이 빈 것을 안 뒤에만 · FX-26). */
+  const choose = (at: number) => {
+    if (at >= 0) void pick(list[at]!)
+    else if (query.trim() !== '' && candidates !== null && found?.failed !== true) void create()
+  }
+  const pending = useHeldEnter(query, found, () => choose(list.length > 0 ? 0 : -1))
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
+      pending.arrow(list.length > 0)
       if (list.length === 0) return
       setIndex((active + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length)
     } else if (event.key === 'Enter') {
       // ★ 표의 Enter(저장하고 아래 칸)가 아니라 이 목록의 Enter 다(`select-editor.tsx` 머리말).
       event.preventDefault()
-      if (active >= 0) void pick(list[active])
-      // 고를 후보가 없으면 찾은 글자로 만든다(10n-41)
-      else if (query.trim() !== '' && candidates !== null) void create()
+      if (pending.enter(event.repeat) === 'pick') choose(active)
     }
   }
 
@@ -305,7 +314,7 @@ export function RelationEditor({
         className="w-full rounded border border-neutral-200 bg-transparent px-2 py-1 text-sm outline-none focus:border-neutral-400 dark:border-neutral-700"
       />
 
-      <ul role="listbox" aria-label="연결할 행" className="max-h-56 overflow-auto">
+      <ul role="listbox" aria-label="연결할 행" aria-busy={isStaleList(query, found)} className="max-h-56 overflow-auto">
         {list.map((candidate, i) => (
           <li
             key={candidate.id}
