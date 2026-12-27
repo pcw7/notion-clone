@@ -43,6 +43,9 @@ export const TableControlsLazy = lazyPart(() => import('./table-controls').then(
 // BD-5 — 블록 핸들 · 드래그 가이드(`+` · `⋮⋮` — 포인터가 블록 위에 올 때에야 그려진다 · `Mod+/` 로 메뉴를 열 통로도 이것이 채운다). 편집기가 준비되면 함께 받는다.
 export const BlockGutterLazy = lazyPart(() => import('./block-gutter').then((m) => m.BlockGutter))
 
+// TOC-1 — 떠 있는 목차(페이지 화면에서만 · 저절로 선다)
+export const FloatingOutlineLazy = lazyPart(() => import('./floating-outline').then((m) => m.FloatingOutline))
+
 let prefetched = false
 /**
  * 편집기가 쓸 수 있게 된 순간 위 셋을 받는다(한 번만). 한가할 때(`requestIdleCallback`)로 미루지 않는다 — 막 연 화면은 한가하지 않아

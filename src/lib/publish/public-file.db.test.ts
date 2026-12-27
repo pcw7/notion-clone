@@ -359,14 +359,14 @@ describe('모습 — 공개 읽기가 페이지의 모습을 싣는다(PL-2)', (
     const doc = await pageNamed(boss, unique('모습 문서'))
     await query(`UPDATE block SET format = coalesce(format, '{}'::jsonb) || $2::jsonb WHERE id = $1`, [
       doc,
-      JSON.stringify({ page_font: 'mono', page_small_text: true, page_full_width: true }),
+      JSON.stringify({ page_font: 'mono', page_small_text: true, page_full_width: true, page_hide_toc: true }),
     ])
     const plain = await pageNamed(boss, unique('기본 문서'))
     const read = await readPublicPage(await tokenOf(boss, doc))
     assert.ok(read.ok)
-    assert.deepEqual(read.value.appearance, { font: 'mono', smallText: true, fullWidth: true })
+    assert.deepEqual(read.value.appearance, { font: 'mono', smallText: true, fullWidth: true, hideToc: true })
     const plainRead = await readPublicPage(await tokenOf(boss, plain))
     assert.ok(plainRead.ok)
-    assert.deepEqual(plainRead.value.appearance, { font: 'default', smallText: false, fullWidth: false })
+    assert.deepEqual(plainRead.value.appearance, { font: 'default', smallText: false, fullWidth: false, hideToc: false })
   })
 })

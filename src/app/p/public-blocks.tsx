@@ -38,7 +38,10 @@ import {
   ROW_HEADER_KEY,
   TABLE_TYPE,
 } from '@/lib/block/table'
-import { TOC_TYPE, headingsOfBlocks, tocEntries } from '@/lib/block/toc'
+import { TOC_TYPE, headingsOfBlocks, tocEntries, type TocEntry } from '@/lib/block/toc'
+import { OUTLINE_MAX_LINES, OUTLINE_MIN_ENTRIES } from '@/lib/block/toc-outline'
+import type { MentionKind } from '@/lib/editor/mention-label'
+import { tocEntryText } from '@/lib/editor/toc-plugin'
 import { listMarkers, type ListFormat } from '@/lib/block/list-marker'
 import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
 import { COLUMN_RATIO_KEY, DATABASE_TYPE, isToggleableHeading, PAGE_TYPE } from '@/lib/block/types'
@@ -594,6 +597,49 @@ function TableOfContents({ view, color }: { view: PublicPageView; color: string 
         </a>
       ))}
     </nav>
+  )
+}
+
+/**
+ * 떠 있는 목차(TOC-1 · 정본 §3.4 [보강 TOC-1]) — 앱과 같은 자리 · 같은 모양(`editor.css` 의 `.toc-*`). 브라우저 스크립트가 없으므로 펼침은
+ * `:hover` · `:focus-within` 이고 지금 위치의 표시는 없다(가로줄은 앞의 40개). 이름은 글자만이다(링크 안에 링크를 넣지 않는다) — 멘션의 이름은
+ * 공개 읽기가 실은 것만 쓴다. 제목이 둘보다 적으면 서지 않는다.
+ */
+export function publicOutlineEntries(view: PublicPageView): TocEntry[] {
+  if (view.appearance.hideToc || view.table !== null) return []
+  const entries = tocEntries(headingsOfBlocks(view.doc.blocks))
+  return entries.length >= OUTLINE_MIN_ENTRIES ? entries : []
+}
+
+export function PublicOutline({ view, entries }: { view: PublicPageView; entries: readonly TocEntry[] }): ReactNode {
+  const mentionLabel = (kind: MentionKind, id: string): string | null => {
+    if (kind === 'user') return view.people.get(id) ?? null
+    if (kind === 'group') return view.groups.get(id) ?? null
+    const title = view.pages.get(id)
+    return title === undefined ? null : titleText(title)
+  }
+  return (
+    <div className="toc-rail">
+      <nav className="toc-float" aria-label="페이지 목차" data-css="" data-testid="public-outline">
+        <div className="toc-float-lines" aria-hidden="true">
+          {entries.slice(0, OUTLINE_MAX_LINES).map((entry) => (
+            <span key={entry.id} data-depth={entry.depth} />
+          ))}
+        </div>
+        <ul className="toc-float-card">
+          {entries.map((entry) => {
+            const label = tocEntryText(entry.title, mentionLabel)
+            return (
+              <li key={entry.id}>
+                <a href={`#${anchorOf(entry.id)}`} title={label} data-depth={entry.depth}>
+                  {label}
+                </a>
+              </li>
+            )
+          })}
+        </ul>
+      </nav>
+    </div>
   )
 }
 

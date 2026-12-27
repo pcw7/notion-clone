@@ -432,6 +432,8 @@ export async function PageContentBase({
         className={frame === 'page' ? 'flex flex-1 flex-col [container-type:inline-size]' : 'contents'}
         data-wide-scope={frame === 'page' ? '' : undefined}
       >
+      {/* 떠 있는 목차의 자리(TOC-1) — 본문 편집기의 늦은 조각이 여기에 그린다(포털). 끄기는 `data-hidden`(고르개가 누르는 즉시 단다) · 행은 늘 보인다 */}
+      {frame === 'page' && <div className="toc-rail" data-outline-slot={page.id} data-hidden={rowPage === null && page.appearance.hideToc ? '' : undefined} />}
       {/* 본문 칸 — 페이지는 가운데 720px(전체 폭이면 넓게) · 피크는 패널의 줄 그대로(`contents`) */}
       <div
         className={
@@ -577,6 +579,7 @@ export async function PageContentBase({
         ai={aiEntry}
         // 본문의 표에서 연 행은 이 페이지 위의 피크로(IB-4) — 피크 안의 본문에서는 행 화면으로 간다(피크 위에 피크를 쌓지 않는다)
         peekRows={frame === 'page'}
+        outline={frame === 'page'}
       />
       </TabsWrap>
       {/* 하위 페이지는 본문의 페이지 블록으로만 보인다 — 노션과 같다(만들기는 `/페이지` · 사이드바의 +). 본문 아래의 따로 쓰는 목록은
