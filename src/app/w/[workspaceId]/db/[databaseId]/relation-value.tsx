@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import { rowTitleLabel, type RowTitleMap } from '@/lib/database/filter-draft'
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
@@ -104,7 +105,7 @@ function RowPicker({
   onPick: (row: api.RelatedRow) => void
 }) {
   const [query, setQuery] = useState('')
-  const [candidates, setCandidates] = useState<api.RelatedRow[] | null>(null)
+  const [found, setFound] = useState<{ for: string; items: api.RelatedRow[]; failed: boolean } | null>(null)
   const [index, setIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -116,8 +117,9 @@ function RowPicker({
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
-      void panelsApi.searchFilterRows(workspaceId, dataSourceId, propertyId, query.trim()).then((result) => {
-        if (live) setCandidates(result.ok ? result.value : [])
+      const q = query.trim()
+      void panelsApi.searchFilterRows(workspaceId, dataSourceId, propertyId, q).then((result) => {
+        if (live) setFound({ for: q, items: result.ok ? result.value : [], failed: !result.ok })
       })
     }, 120)
     return () => {
@@ -126,19 +128,23 @@ function RowPicker({
     }
   }, [workspaceId, dataSourceId, propertyId, query])
 
-  const list = candidates ?? []
+  const list = found?.items ?? []
   const active = list.length === 0 ? -1 : Math.min(index, list.length - 1)
+  const pending = useHeldEnter(query.trim(), found, () => {
+    if (list.length > 0) onPick(list[0]!)
+  })
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
+      pending.arrow(list.length > 0)
       if (list.length === 0) return
       const step = event.key === 'ArrowDown' ? 1 : -1
       setIndex((active + step + list.length) % list.length)
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      if (active >= 0) onPick(list[active]!)
+      if (pending.enter(event.repeat) === 'pick' && active >= 0) onPick(list[active]!)
     }
   }
 
@@ -162,8 +168,8 @@ function RowPicker({
           autoComplete="off"
           className="mb-1 w-full rounded border border-neutral-200 bg-transparent px-2 py-1 text-sm outline-none focus:border-neutral-400 dark:border-neutral-700"
         />
-        <ul role="listbox" aria-label="행" className="max-h-56 overflow-auto">
-          {candidates !== null && list.length === 0 && (
+        <ul role="listbox" aria-label="행" aria-busy={isStaleList(query.trim(), found)} className="max-h-56 overflow-auto">
+          {found !== null && list.length === 0 && (
             <li className="px-2 py-1.5 text-xs text-neutral-400" data-testid="db-filter-row-empty">
               찾은 행이 없습니다
             </li>

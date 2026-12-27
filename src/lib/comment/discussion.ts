@@ -128,7 +128,8 @@ function checkRichText(raw: unknown): { ok: true; value: RichTextRun[] } | { ok:
   }
   const normalized = normalizeRichText(raw as RichTextRun[])
   const text = toPlainText(normalized)
-  if (text.trim() === '') return { ok: false, reason: 'empty', message: '빈 코멘트는 저장하지 않습니다.' }
+  // 멘션 런은 이름을 싣지 않아 평문이 비어 있다 — `@이름` 만 든 코멘트는 빈 것이 아니다(FX-26)
+  if (text.trim() === '' && normalized.every((run) => run.type === 'text')) return { ok: false, reason: 'empty', message: '빈 코멘트는 저장하지 않습니다.' }
   if (text.length > MAX_COMMENT_LENGTH) {
     return { ok: false, reason: 'too_long', message: `코멘트가 ${MAX_COMMENT_LENGTH}자를 넘습니다.` }
   }

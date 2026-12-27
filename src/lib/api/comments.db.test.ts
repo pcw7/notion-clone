@@ -212,8 +212,9 @@ describe('공개 API 의 코멘트 (API-5)', () => {
     assertError(await call(member, 'list', 'GET', '/v1/comments', {}), 400, 'validation_error', /block_id should be defined/)
 
     assertError(await create(member, { parent: { page_id: pageId }, rich_text: rt('   ') }), 400, 'validation_error', /cannot be blank/)
-    // 멘션만 든 코멘트도 빈 코멘트다(멘션의 plain_text 는 비어 있다)
-    assertError(await create(member, { parent: { page_id: pageId }, rich_text: [{ mention: { user: { id: owner.userId } } }] }), 400, 'validation_error')
+    // 멘션만 든 코멘트는 빈 코멘트가 아니다(멘션의 plain_text 는 비어 있다 · FX-26)
+    const named = comment(await create(member, { parent: { page_id: pageId }, rich_text: [{ mention: { user: { id: owner.userId } } }] }))
+    assert.deepEqual(named.rich_text.map((run) => run.type), ['mention'])
     assertError(await create(member, { parent: { page_id: pageId }, rich_text: rt('x'), display_name: { type: 'integration' } }), 400, 'validation_error')
   })
 

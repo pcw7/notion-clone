@@ -38,6 +38,7 @@ import dynamic from 'next/dynamic'
 import { LEFT_USER } from '@/lib/database/left-user'
 import { splitHighlight } from '@/lib/search/highlight'
 import { DATABASE_GLYPH } from '@/lib/block/page-icon'
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import type { PeopleNames } from './db/[databaseId]/cell-view'
 import { PageIconView } from './page-icon-view'
 import { appActionsFor, formatCommandShortcut, rankByQuery, type CommandAction, type CommandShortcut } from '@/lib/nav/command-actions'
@@ -167,7 +168,8 @@ export function SearchOverlayBody({
   const router = useRouter()
   // 정렬(8l-2 · F-07-02) — 기본은 가장 잘 맞는 순. 오버레이를 닫았다 열어도 고른 것을 기억한다(같은 세션 동안).
   const [sort, setSort] = useState<SearchSort>(() => recall()?.sort ?? DEFAULT_SEARCH_SORT)
-  const [result, setResult] = useState<QueryResult | null>(null)
+  // `key` — 어느 물음의 답인가(FX-26). 옛 결과에서는 Enter 가 고르지 않는다
+  const [result, setResult] = useState<(QueryResult & { readonly key: string }) | null>(null)
   const [index, setIndex] = useState(0)
   // 입력이 바뀌면 첫 줄로 — 작업(CP-1)은 결과보다 먼저 서므로 옛 자리가 다른 줄을 가리키지 않게
   const [indexedQuery, setIndexedQuery] = useState(query)
@@ -268,6 +270,12 @@ export function SearchOverlayBody({
   }, [result, query, logSearch])
 
   // ── 질의 (debounce + 이전 요청 취소) ────────────────────────────────
+  /** 지금 묻는 것 — 검색어 · 정렬 · 필터. 이동 모드는 빈 글이다(최근 방문은 늘 지금의 것). */
+  const askedKey = searching ? `${query.trim()}&sort=${sort}${filterQuery}` : ''
+  const answered = useMemo(
+    () => (!searching ? { for: '' } : result === null ? null : { for: result.key, failed: result.kind === 'error' || result.kind === 'plan_required' }),
+    [searching, result],
+  )
   useEffect(() => {
     const q = query.trim()
     // 찾는 중이 아니면(빈 입력 · 좁히는 필터 없음) 아무것도 하지 않는다. **여기서 setState 를 하지 않는 것이
@@ -285,7 +293,7 @@ export function SearchOverlayBody({
           if (!res.ok) {
             // 팀스페이스 필터의 요금제(10a-3b) — 다른 실패와 가른다(조용히 넓히지 않고 그 까닭을 말한다)
             const body = (await res.json().catch(() => null)) as { error?: unknown } | null
-            setResult(res.status === 403 && body?.error === 'plan_required' ? { kind: 'plan_required' } : { kind: 'error' })
+            setResult({ kind: res.status === 403 && body?.error === 'plan_required' ? 'plan_required' : 'error', key: askedKey })
             return
           }
           const data = (await res.json()) as {
@@ -296,8 +304,8 @@ export function SearchOverlayBody({
           }
           setResult(
             data.tooShort
-              ? { kind: 'too_short', minLength: data.minLength ?? 2 }
-              : { kind: 'results', rows: data.results ?? [], fuzzy: data.fuzzy === true },
+              ? { kind: 'too_short', minLength: data.minLength ?? 2, key: askedKey }
+              : { kind: 'results', rows: data.results ?? [], fuzzy: data.fuzzy === true, key: askedKey },
           )
           setIndex(0)
         })
@@ -305,7 +313,7 @@ export function SearchOverlayBody({
           // 취소는 오류가 아니다. 이것을 구분하지 않으면 타이핑하는 동안
           // 오류 메시지가 계속 깜빡인다.
           if (error instanceof DOMException && error.name === 'AbortError') return
-          setResult({ kind: 'error' })
+          setResult({ kind: 'error', key: askedKey })
         })
     }, DEBOUNCE_MS)
 
@@ -313,7 +321,7 @@ export function SearchOverlayBody({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [query, sort, workspaceId, searching, filterQuery])
+  }, [query, sort, workspaceId, searching, filterQuery, askedKey])
 
   // ── 열려 있는 동안의 키 ─────────────────────────────────────────────
   const openRow = useCallback(
@@ -327,6 +335,11 @@ export function SearchOverlayBody({
     },
     [close, router, workspaceId, searching, query, logSearch],
   )
+
+  // 기억해 둔 Enter(FX-26) — 새 결과의 첫 줄을 연다. 결과가 없으면 아무 일도 없다
+  const pending = useHeldEnter(askedKey, answered, () => {
+    if (rows[0]) openRow(rows[0])
+  })
 
   /**
    * 작업을 한다(CP-1) — 닫기가 포커스를 되돌리므로 먼저 닫는다(`openRow` 와 같은 까닭). 이미 있는 길만 부른다: 페이지 만들기(사이드바의 "새
@@ -423,21 +436,28 @@ export function SearchOverlayBody({
         close()
         return
       }
-      // 작업과 결과는 한 줄로 잇는다(CP-1) — 0..작업 수-1 이 작업, 그 뒤가 결과
-      if (count === 0) return
-
+      // 작업과 결과는 한 줄로 잇는다(CP-1) — 0..작업 수-1 이 작업, 그 뒤가 결과. 줄이 하나도 없어도 Enter 는 받는다(FX-26 — 찾는 중)
       if (event.key === 'ArrowDown') {
         event.preventDefault()
-        setIndex((i) => (i + 1) % count)
+        pending.arrow(count > 0)
+        if (count > 0) setIndex((i) => (i + 1) % count)
       } else if (event.key === 'ArrowUp') {
         event.preventDefault()
-        setIndex((i) => (i - 1 + count) % count)
+        pending.arrow(count > 0)
+        if (count > 0) setIndex((i) => (i - 1 + count) % count)
       } else if (event.key === 'Enter') {
         event.preventDefault()
         const at = Math.min(index, count - 1)
-        if (at < actions.length) runAction(actions[at]!)
-        else if (at === askIndex && askQuery !== null) askAi(askQuery)
-        else {
+        // 작업 줄은 기기에서 바로 거른 것이라 기다리지 않는다
+        if (at >= 0 && at < actions.length) {
+          runAction(actions[at]!)
+          return
+        }
+        const enter = pending.enter(event.repeat)
+        if (enter === 'hold' || event.repeat) return
+        // "AI 에게 묻기" 는 맨 아래 줄이다 — 답이 오기 전에는 결과가 없어 첫 줄로 보일 뿐이라 기다린다(↑ 로 골랐으면 바로 묻는다)
+        if (at === askIndex && askQuery !== null) askAi(askQuery)
+        else if (enter === 'pick') {
           const row = rows[at - actions.length]
           if (row) openRow(row)
         }
@@ -449,7 +469,7 @@ export function SearchOverlayBody({
       keysRef.current = false
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [rows, actions, count, index, close, openRow, runAction, picker, askAi, askQuery, askIndex, inputRef, keysRef])
+  }, [rows, actions, count, index, close, openRow, runAction, picker, askAi, askQuery, askIndex, inputRef, keysRef, pending])
 
   const mac = isMacPlatform()
 
@@ -687,7 +707,7 @@ export function SearchOverlayBody({
         )}
 
         {rows.length > 0 && (
-          <ul role="listbox" aria-label={searching ? '검색 결과' : '최근 방문'}>
+          <ul role="listbox" aria-label={searching ? '검색 결과' : '최근 방문'} aria-busy={isStaleList(askedKey, answered)}>
             {rows.map((row, i) => (
               <li key={row.pageId}>
                 <a

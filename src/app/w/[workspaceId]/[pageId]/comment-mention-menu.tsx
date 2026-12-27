@@ -12,12 +12,15 @@
 
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { groupMemberCountLabel } from '@/lib/editor/mention-label'
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 
 export type PickedCandidate = { readonly kind: 'user' | 'page' | 'group'; readonly id: string; readonly label: string }
 
 type Candidate = PickedCandidate & { readonly avatarUrl?: string | null; readonly memberCount?: number; readonly database?: boolean }
 
 export type MentionKeyHandler = (e: KeyboardEvent<HTMLTextAreaElement>) => boolean
+
+const NONE: Candidate[] = []
 
 export default function CommentMentionMenu({
   workspaceId,
@@ -32,21 +35,27 @@ export default function CommentMentionMenu({
   onClose: () => void
   bindKeys: (handler: MentionKeyHandler | null) => void
 }) {
-  const [items, setItems] = useState<Candidate[]>([])
+  // 목록과 그것이 어느 검색어의 답인가를 함께 둔다(FX-26)
+  const [found, setFound] = useState<{ for: string; items: Candidate[]; failed: boolean } | null>(null)
+  const items = found?.items ?? NONE
+  const loaded = found !== null
   const [active, setActive] = useState(0)
-  const [loaded, setLoaded] = useState(false)
+  const pending = useHeldEnter(query, found, () => {
+    if (items.length > 0) onPick(items[0]!)
+  })
 
   useEffect(() => {
     const stop = new AbortController()
     const timer = setTimeout(() => {
       fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(query)}`, { signal: stop.signal })
-        .then((res) => (res.ok ? res.json() : { candidates: [] }))
-        .then((data: { candidates?: Candidate[] }) => {
-          setItems((data.candidates ?? []).slice(0, 8))
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { candidates?: Candidate[] } | null) => {
+          setFound({ for: query, items: (data?.candidates ?? []).slice(0, 8), failed: data === null })
           setActive(0)
-          setLoaded(true)
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (!stop.signal.aborted) setFound({ for: query, items: [], failed: true })
+        })
     }, 120)
     return () => {
       clearTimeout(timer)
@@ -62,21 +71,24 @@ export default function CommentMentionMenu({
         onClose()
         return true
       }
-      if (items.length === 0) return false
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        pending.arrow(items.length > 0)
+        if (items.length === 0) return false
         e.preventDefault()
         setActive((active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length)
         return true
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
+        // 고를 것이 없다고 안 뒤거나 `@` 만 쳤으면 가로채지 않는다 · 답을 기다리는 중이면 삼키고 기억한다(FX-26)
+        if (items.length === 0 && (query === '' || !isStaleList(query, found))) return false
         e.preventDefault()
-        onPick(items[Math.min(active, items.length - 1)])
+        if (pending.enter(e.repeat) === 'pick' && items.length > 0) onPick(items[Math.min(active, items.length - 1)]!)
         return true
       }
       return false
     })
     return () => bindKeys(null)
-  }, [bindKeys, items, active, onPick, onClose])
+  }, [bindKeys, found, query, items, active, onPick, onClose, pending])
 
   if (items.length === 0) {
     return loaded ? <p className="px-2 py-1 text-xs text-neutral-500" data-testid="comment-mention-empty">일치하는 사람 · 페이지가 없습니다.</p> : null
@@ -85,6 +97,7 @@ export default function CommentMentionMenu({
     <ul
       role="listbox"
       aria-label="멘션 후보"
+      aria-busy={isStaleList(query, found)}
       data-testid="comment-mention-menu"
       className="max-h-40 overflow-y-auto rounded border border-neutral-200 bg-white p-1 text-sm shadow-sm dark:border-neutral-700 dark:bg-neutral-900"
     >

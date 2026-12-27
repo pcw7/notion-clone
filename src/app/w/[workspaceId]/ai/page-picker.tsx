@@ -12,6 +12,8 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
+
 export type PickedPage = { readonly id: string; readonly title: string }
 
 const ROW = 'w-full truncate rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800'
@@ -38,7 +40,9 @@ export function PagePicker({
   const multi = selected !== undefined
   const usable = (page: PickedPage) => canAdd || selected?.has(page.id) === true
   const [query, setQuery] = useState('')
-  const [pages, setPages] = useState<PickedPage[] | null>(null)
+  // 목록과 그것이 어느 검색어의 답인가를 함께 둔다(FX-26)
+  const [found, setFound] = useState<{ for: string; items: PickedPage[]; failed: boolean } | null>(null)
+  const pages = found?.items ?? null
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -47,19 +51,28 @@ export function PagePicker({
   useEffect(() => {
     const stop = new AbortController()
     const timer = setTimeout(() => {
-      fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(query.trim())}`, { signal: stop.signal })
+      const q = query.trim()
+      fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(q)}`, { signal: stop.signal })
         .then((res) => (res.ok ? res.json() : null))
         .then((body: { candidates?: { kind: string; id: string; label: string }[] } | null) => {
-          setPages((body?.candidates ?? []).filter((c) => c.kind === 'page').map((c) => ({ id: c.id, title: c.label })))
+          setFound({ for: q, items: (body?.candidates ?? []).filter((c) => c.kind === 'page').map((c) => ({ id: c.id, title: c.label })), failed: body === null })
           setActive(0)
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (!stop.signal.aborted) setFound({ for: q, items: [], failed: true })
+        })
     }, 150)
     return () => {
       clearTimeout(timer)
       stop.abort()
     }
   }, [workspaceId, query])
+
+  const choose = (at: number) => {
+    const page = pages?.[at]
+    if (page && usable(page)) onPick(page)
+  }
+  const pending = useHeldEnter(query.trim(), found, () => choose(0))
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
@@ -70,11 +83,11 @@ export function PagePicker({
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const n = pages?.length ?? 0
+      pending.arrow(n > 0)
       if (n > 0) setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n)
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      const page = pages?.[active]
-      if (page && usable(page)) onPick(page)
+      if (pending.enter(e.repeat) === 'pick') choose(active)
     }
   }
 
@@ -90,7 +103,7 @@ export function PagePicker({
         onKeyDown={onKey}
         className="rounded border border-neutral-300 bg-white px-2 py-1 text-sm text-neutral-800 outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200"
       />
-      <ul role="listbox" aria-label="페이지" aria-multiselectable={multi || undefined} className="max-h-56 overflow-auto">
+      <ul role="listbox" aria-label="페이지" aria-multiselectable={multi || undefined} aria-busy={isStaleList(query.trim(), found)} className="max-h-56 overflow-auto">
         {pages === null && <li className="px-2 py-1 text-xs text-neutral-400">찾는 중…</li>}
         {pages !== null && pages.length === 0 && <li className="px-2 py-1 text-xs text-neutral-400">맞는 페이지가 없습니다</li>}
         {pages?.map((page, i) => {

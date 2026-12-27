@@ -9,6 +9,8 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
+import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
+
 export type PickedSkill = { readonly id: string; readonly title: string }
 type SkillOption = PickedSkill & { readonly description: string | null }
 
@@ -16,7 +18,9 @@ const ROW = 'w-full rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 dar
 
 export function SkillPicker({ workspaceId, onPick, onCancel }: { workspaceId: string; onPick: (skill: PickedSkill) => void; onCancel: () => void }) {
   const [query, setQuery] = useState('')
-  const [skills, setSkills] = useState<SkillOption[] | null>(null)
+  // 목록과 그것이 어느 검색어의 답인가를 함께 둔다(FX-26)
+  const [found, setFound] = useState<{ for: string; items: SkillOption[]; failed: boolean } | null>(null)
+  const skills = found?.items ?? null
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -25,19 +29,28 @@ export function SkillPicker({ workspaceId, onPick, onCancel }: { workspaceId: st
   useEffect(() => {
     const stop = new AbortController()
     const timer = setTimeout(() => {
-      fetch(`/api/workspaces/${workspaceId}/ai/chat/skills?q=${encodeURIComponent(query.trim())}`, { signal: stop.signal })
+      const q = query.trim()
+      fetch(`/api/workspaces/${workspaceId}/ai/chat/skills?q=${encodeURIComponent(q)}`, { signal: stop.signal })
         .then((res) => (res.ok ? res.json() : null))
         .then((body: { skills?: { id: string; title: string; description: string | null }[] } | null) => {
-          setSkills((body?.skills ?? []).map((s) => ({ id: s.id, title: s.title, description: s.description })))
+          setFound({ for: q, items: (body?.skills ?? []).map((s) => ({ id: s.id, title: s.title, description: s.description })), failed: body === null })
           setActive(0)
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (!stop.signal.aborted) setFound({ for: q, items: [], failed: true })
+        })
     }, 150)
     return () => {
       clearTimeout(timer)
       stop.abort()
     }
   }, [workspaceId, query])
+
+  const choose = (at: number) => {
+    const skill = skills?.[at]
+    if (skill) onPick(skill)
+  }
+  const pending = useHeldEnter(query.trim(), found, () => choose(0))
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
@@ -48,11 +61,11 @@ export function SkillPicker({ workspaceId, onPick, onCancel }: { workspaceId: st
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const n = skills?.length ?? 0
+      pending.arrow(n > 0)
       if (n > 0) setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n)
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      const skill = skills?.[active]
-      if (skill) onPick(skill)
+      if (pending.enter(e.repeat) === 'pick') choose(active)
     }
   }
 
@@ -68,7 +81,7 @@ export function SkillPicker({ workspaceId, onPick, onCancel }: { workspaceId: st
         onKeyDown={onKey}
         className="rounded border border-neutral-300 bg-white px-2 py-1 text-sm text-neutral-800 outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200"
       />
-      <ul role="listbox" aria-label="스킬" className="max-h-56 overflow-auto">
+      <ul role="listbox" aria-label="스킬" aria-busy={isStaleList(query.trim(), found)} className="max-h-56 overflow-auto">
         {skills === null && <li className="px-2 py-1 text-xs text-neutral-400">찾는 중…</li>}
         {skills !== null && skills.length === 0 && (
           <li data-testid="ai-chat-skill-picker-empty" className="px-2 py-1 text-xs text-neutral-400">
