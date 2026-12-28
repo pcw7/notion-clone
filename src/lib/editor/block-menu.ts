@@ -587,7 +587,7 @@ export function blockIdFromHash(hash: string): string | null {
  * 펼침은 dispatch **뒤에**(`dropBlocksCommand` 와 같은 이유: 펼침이 빈 트랜잭션으로
  * 다시 그리게 하므로, 앞에서 부르면 우리 트랜잭션이 낡은 state 위에 얹힌다).
  */
-export function revealBlockCommand(blockId: string, deps: CommandDeps, options: { readonly align?: 'nearest' | 'start' } = {}): Command {
+export function revealBlockCommand(blockId: string, deps: CommandDeps, options: { readonly align?: 'nearest' | 'start' | 'center'; /** 거짓이면 고르지 않고 보이기만 한다(댓글 링크 · CL-1). */ readonly select?: boolean } = {}): Command {
   return (state, dispatch, view) => {
     const info = findContainerById(state.doc, blockId)
     if (!info) return false
@@ -605,14 +605,16 @@ export function revealBlockCommand(blockId: string, deps: CommandDeps, options: 
       const tr = state.tr.setSelection(BlockSelection.create(state.doc, info.pos))
       // 'start' — 목차의 항목(8b-1): 그 블록을 화면 위쪽으로 부드럽게 굴린다. PM 의 scrollIntoView 는 겨우 보이게만 굴려 헤딩이
       // 화면 아래 끝에 걸린다. 펼친 **뒤에** 잰다 — 접힌 토글 안의 블록은 펼치기 전에는 그려지지 않았다.
-      dispatch(options.align === 'start' ? tr : tr.scrollIntoView())
+      // 'center' — 댓글 링크(CL-1): 위쪽에 두면 붙박이 상단 바에 가린다
+      const smooth = options.align === 'start' || options.align === 'center' ? options.align : null
+      if (options.select !== false) dispatch(smooth === null ? tr.scrollIntoView() : tr)
       for (const id of collapsedAncestors) deps.expand?.(id)
-      if (options.align === 'start' && view) {
+      if (smooth !== null && view) {
         const at = findContainerById(view.state.doc, blockId)
         const el = at === null ? null : view.nodeDOM(at.pos)
         // 움직임 줄이기(10d-2) — 이 기기의 값이 OS 를 이긴다(`reducesMotion`)
         const reduced = reducesMotion(document.documentElement.dataset.motion, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
-        if (el instanceof HTMLElement) el.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
+        if (el instanceof HTMLElement) el.scrollIntoView({ block: smooth, behavior: reduced ? 'auto' : 'smooth' })
       }
     }
     return true

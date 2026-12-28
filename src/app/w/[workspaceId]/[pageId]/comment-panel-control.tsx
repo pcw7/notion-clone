@@ -12,6 +12,9 @@
 
 import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
+import { useSearchParams } from 'next/navigation'
+
+import { withoutCommentParam } from '@/lib/comment/link'
 
 import { NARROW_POPOVER, TOPBAR_BUTTON } from '../topbar-style'
 import { COMMENT_FOCUS_EVENT as FOCUS_EVENT, COMMENT_FOCUS_MANY_EVENT as FOCUS_MANY_EVENT, type CommentFocusDetail } from './comment-events'
@@ -72,6 +75,22 @@ export function CommentPanel({
       window.removeEventListener(FOCUS_MANY_EVENT, onFocus)
     }
   }, [pageId])
+
+  // 댓글 링크(`?d=` · CL-1) — 이 페이지의 주소일 때만(본문 위에 뜬 행 피크의 패널은 받지 않는다). 연 뒤 `d` 를 지운다: 새로 고침 · 뒤로 가기마다
+  // 다시 열리지 않게. 한 박자 늦추는 까닭 — 첫 로드에서는 Next 가 `history` 를 감싸기 전이라 지금 지우면 라우터의 상태를 덮는다. 상태 자리는 `null`
+  // (`replace-hash.ts` 와 같은 까닭)이고 `#블록` 은 남는다.
+  const linked = useSearchParams().get('d')
+  useEffect(() => {
+    if (!linked) return
+    const timer = setTimeout(() => {
+      if (window.location.pathname !== `/w/${workspaceId}/${pageId}`) return
+      setOpen(true)
+      setResolved(false)
+      setFocus((prev) => ({ tick: prev.tick + 1, id: linked, ids: null, fromLink: true }))
+      window.history.replaceState(null, '', withoutCommentParam(window.location.href))
+    })
+    return () => clearTimeout(timer)
+  }, [workspaceId, pageId, linked])
 
   return (
     <div className="relative">

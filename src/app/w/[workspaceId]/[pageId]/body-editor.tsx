@@ -140,7 +140,7 @@ import { runColumnsSlashCommand } from '@/lib/editor/columns'
 import { runTableSlashCommand } from '@/lib/editor/table'
 import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
-import { openCommentThread, openCommentThreadsAt } from './comment-events'
+import { COMMENT_REVEAL_EVENT, openCommentThread, openCommentThreadsAt, type CommentRevealDetail } from './comment-events'
 import { ownsPageKeys } from './page-keys'
 import { listenMarquee } from './marquee-listen'
 import { PageIconView } from '../page-icon-view'
@@ -2443,6 +2443,14 @@ export function BodyEditor({
 
     // 같은 페이지 안에서 해시만 바뀌는 경우도 받는다.
     window.addEventListener('hashchange', reveal)
+    // 댓글 링크로 열었다(CL-1) — 그 스레드가 붙은 블록을 고르지 않고 보이기만 한다. 굴렸으면 `preventDefault` 로 답한다
+    const revealComment = (event: Event): void => {
+      const { detail } = event as CustomEvent<CommentRevealDetail>
+      const view = viewRef.current
+      if (detail.pageId !== pageId || !view) return
+      if (revealBlockCommand(detail.blockId, gutterDeps, { align: 'center', select: false })(view.state, view.dispatch.bind(view), view)) event.preventDefault()
+    }
+    window.addEventListener(COMMENT_REVEAL_EVENT, revealComment)
 
     /**
      * 에디터를 **빗나간** 파일 드롭을 삼킨다.
@@ -2467,6 +2475,7 @@ export function BodyEditor({
       disposed = true
       if (syncingTimerRef.current !== null) clearTimeout(syncingTimerRef.current)
       window.removeEventListener('hashchange', reveal)
+      window.removeEventListener(COMMENT_REVEAL_EVENT, revealComment)
       window.removeEventListener('dragover', swallowFileDrop)
       window.removeEventListener('drop', swallowFileDrop)
       window.removeEventListener('mouseup', endSelecting)

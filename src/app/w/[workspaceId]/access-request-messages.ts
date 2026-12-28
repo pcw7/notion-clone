@@ -6,6 +6,8 @@
  * 무엇을 말할지뿐이다.
  */
 
+import { commentLinkPath } from '../../../lib/comment/link.ts'
+
 export const NO_ACCESS_TITLE = '이 페이지를 볼 권한이 없습니다'
 export const NO_ACCESS_HINT = '이 페이지를 공유할 수 있는 사람에게 접근을 요청할 수 있습니다.'
 /** 풀페이지 데이터베이스(RQ-2) — 멤버만(밖의 사람의 데이터베이스 주소는 404). */
@@ -193,7 +195,9 @@ export function accessInboxLine(
  * 인박스에서 그 줄을 누르면 갈 곳 — 요청은 공유 패널을 연 채로(`?share=1`), 나머지는 페이지. 줄의 노드가 데이터베이스면(`database` · RQ-2 —
  * 접근 요청 · 허락) 데이터베이스 주소(`/db/…`)다 — 페이지 주소는 데이터베이스 id 를 열지 않는다.
  */
-export function inboxHref(workspaceId: string, pageId: string, kind: string, database = false): string {
+export function inboxHref(workspaceId: string, pageId: string, kind: string, database = false, discussionId: string | null = null): string {
+  // 댓글 · 답글 · 댓글 안 멘션(CL-1) — 그 스레드의 링크. 댓글 패널은 페이지에만 있다
+  if (discussionId !== null && !database) return commentLinkPath(workspaceId, pageId, discussionId)
   if (kind === 'template_repeat_paused') return `/w/${workspaceId}/db/${pageId}` // 반복 멈춤(RP-3) — 줄의 페이지는 표다
   const base = database ? `/w/${workspaceId}/db/${pageId}` : `/w/${workspaceId}/${pageId}`
   // 접근 요청 · 운영 조치(MN-1 — 내림 · 되살림) — 공유 패널을 연 채로(웹 게시 상태가 거기 있다)
