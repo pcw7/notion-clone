@@ -26,27 +26,19 @@
  * 접힘 상태는 여전히 이 컴포넌트의 `useRef` 에 있다(F-01-13: *"문서 데이터로 저장하면 상대 화면이 멋대로 접힘"*).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { NodeSelection, TextSelection, type EditorState } from '@tiptap/pm/state'
+import { NodeSelection } from '@tiptap/pm/state'
 import { EditorView } from '@tiptap/pm/view'
 import type * as Y from 'yjs'
 
-import { textRun } from '@/lib/contracts/rich-text'
-import { asString } from '@/lib/editor/attr-read'
 import { blockIdFromHash, revealBlockCommand } from '@/lib/editor/block-menu'
 import { plainTextForBlocks } from '@/lib/editor/block-clipboard'
-import { BlockSelection, selectedBlockCount } from '@/lib/editor/block-selection'
-import { codeBlockInfo, separateUndoStep, setCodeCaptionCommand, setCodeLanguageCommand, type CodeBlockInfo } from '@/lib/editor/code-block'
-import { equationBlockInfo, setEquationExpressionCommand } from '@/lib/editor/equation-block'
-import {
-  findInlineEquation,
-  insertInlineEquationCommand,
-  removeEmptyInlineEquationCommand,
-  setInlineEquationCommand,
-  type InlineEquationRef,
-} from '@/lib/editor/inline-equation'
+import { selectedBlockCount } from '@/lib/editor/block-selection'
+import { separateUndoStep, setCodeCaptionCommand, setCodeLanguageCommand } from '@/lib/editor/code-block'
+import { setEquationExpressionCommand } from '@/lib/editor/equation-block'
+import { insertInlineEquationCommand, setInlineEquationCommand } from '@/lib/editor/inline-equation'
 import { formatToolbarState, type FormatToolbarState } from '@/lib/editor/format-toolbar'
 import { EQUATION_TYPE } from '@/lib/block/equation'
 import { syncReadOnlyTabStops } from '@/lib/editor/node-views'
@@ -58,7 +50,6 @@ import { createNodeViews } from '@/lib/editor/node-views'
 import { createInlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import { InlineDatabases } from './inline-databases'
 import { containerAt, findContainerById } from '@/lib/editor/pm-blocks'
-import { isRefNodeName } from '@/lib/editor/schema'
 import { INLINE_PREVIEW_ROWS, inlinePreviewSource } from '@/lib/database/inline-preview'
 import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import {
@@ -77,8 +68,7 @@ import { discardedNotice, memoryPendingEditStore, openCollabConnection, type Col
 import { decodeBodyState } from '@/lib/collab/collab-protocol'
 import { openPendingEditStore, pendingEditKey } from '@/lib/collab/pending-store'
 import { BODY_FRAGMENT, readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
-import { acceptAnchor, textRangeAnchor } from '@/lib/comment/anchor'
-import { commentHighlightPlugin, setCommentThreads, type AnchoredThread } from '@/lib/comment/highlight'
+import { commentHighlightPlugin } from '@/lib/comment/highlight'
 import { uploadFileOf, uploadImageFile } from '@/lib/file/upload-client'
 import { fileMetaOfResponse, fileMetaSource } from '@/lib/editor/file-meta'
 import { bookmarkMetaOfResponse, bookmarkMetaSource } from '@/lib/editor/bookmark-meta'
@@ -87,7 +77,7 @@ import { setPresenceMarkers } from '@/lib/editor/presence-plugin'
 import { PresenceStack } from './presence-stack'
 import { customEmojiImagePath, DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { searchCustomEmoji } from '@/lib/emoji/custom-emoji-rules'
-import { closeEmojiMenu, emojiMenuState, insertCustomEmoji, replaceColonEmoji } from '@/lib/editor/emoji-menu'
+import { closeEmojiMenu } from '@/lib/editor/emoji-menu'
 import type { FormatToolbarAt } from './format-toolbar'
 import type { DatabaseListItem } from '@/lib/database/database'
 import type { AiEntry } from '@/lib/ai/usage'
@@ -113,25 +103,18 @@ import {
   SuggestionPanelLazy,
   TableControlsLazy as TableControls,
 } from './body-popups-lazy'
-import { countSuggestions, suggestionsAtCaret, suggestionSpansAt, type CardSuggestion, type SuggestionCardAt } from './suggestion-trigger'
+import { suggestionSpansAt } from './suggestion-trigger'
+import { blockCaptionOf, isCodeUiTrigger, isEquationTrigger, mergePageIcons, pageRefIds, type Status } from './body-editor-measure'
+import { useCodePanel } from './use-code-panel'
+import { useEquationPanel } from './use-equation-panel'
+import { useFindInPage } from './use-find-in-page'
+import { useInlineComments } from './use-inline-comments'
+import { CLOSED_MENU, useMentionMenus, type MentionRow, type MenuUi } from './use-mention-menus'
+import { useSuggestionCards } from './use-suggestion-cards'
 import { loadEmojiCatalog } from './emoji-catalog-loader'
 import { randomEmoji } from '@/lib/emoji/catalog'
 import { calloutIconAt, setCalloutIconCommand } from '@/lib/editor/callout-block'
-import { imageBlockInfo, imageCaptionInfo, setImageAltCommand, setImageCaptionCommand } from '@/lib/editor/image-block'
-import {
-  audioCaptionInfo,
-  bookmarkCaptionInfo,
-  embedCaptionInfo,
-  fileCaptionInfo,
-  pdfCaptionInfo,
-  setAudioCaptionCommand,
-  setBookmarkCaptionCommand,
-  setEmbedCaptionCommand,
-  setFileCaptionCommand,
-  setPdfCaptionCommand,
-  setVideoCaptionCommand,
-  videoCaptionInfo,
-} from '@/lib/editor/file-block-commands'
+import { imageBlockInfo, setImageAltCommand } from '@/lib/editor/image-block'
 import type { ImageAlt } from '@/lib/block/image'
 import { perfEditorReady, perfEditorStarted } from '@/lib/perf/perf-signals'
 import { BUTTON_TYPE } from '@/lib/block/button'
@@ -142,33 +125,23 @@ import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
 import { COMMENT_REVEAL_EVENT, openCommentThread, openCommentThreadsAt, type CommentRevealDetail } from './comment-events'
 import { BODY_VIEW_EVENT, type BodyViewRequest } from './word-count-events'
-import { ownsPageKeys } from './page-keys'
 import { listenMarquee } from './marquee-listen'
 import { PageIconView } from '../page-icon-view'
 import { mergeRefLabels } from '@/lib/editor/ref-labels'
 import { PAGE_TRAIL_EVENT, TREE_CHANGED_EVENT } from '../tree-live-events'
 import { PersonAvatar } from '@/app/person-avatar'
-import { customEmojiIdOf, groupMemberCountLabel, type EmojiLabel } from '@/lib/editor/mention-label'
+import { groupMemberCountLabel, type EmojiLabel } from '@/lib/editor/mention-label'
 import { dateMentionCandidates, reminderMentionCandidates } from '@/lib/editor/date-mention-candidates'
-import { browserTimeZone, localDateString } from '@/lib/editor/date-mention'
-import { closeMentionMenu, insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
+import { localDateString } from '@/lib/editor/date-mention'
+import { closeMentionMenu, mentionMenuState } from '@/lib/editor/mention-menu'
 import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
-import { collapsedAncestorsAt, findCounter, findStateOf, setFindQuery, stepFind } from '@/lib/editor/find-in-page'
+import { findCounter, findStateOf } from '@/lib/editor/find-in-page'
 import { presentIds, readCollapsed, writeCollapsed } from '@/lib/editor/toggle-memory'
 import { MENU_IDS, comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, setComboboxTarget } from '@/lib/editor/combobox-a11y'
-import { pasteUrlKey, pasteUrlState, type PasteUrlRange } from '@/lib/editor/paste-url'
-import { MENTION_NODE } from '@/lib/editor/schema'
+import { pasteUrlKey, pasteUrlState } from '@/lib/editor/paste-url'
 import { setSuggestionMode, suggestingAuthor } from '@/lib/editor/suggestion-mode'
 import { replaceHash } from '@/lib/nav/replace-hash'
-import {
-  isSuggesting,
-  isSuggestionPanelOpen,
-  setSuggestOnly,
-  notSuggesting,
-  setSuggestionCount,
-  setSuggestionPanelOpen,
-  subscribeSuggestionMode,
-} from './suggestion-mode-store'
+import { isSuggesting, setSuggestOnly, notSuggesting, subscribeSuggestionMode } from './suggestion-mode-store'
 
 /** 동기화 블록 사본의 묶기(SB-2 · SB-3) — 이 편집기가 이미 가진 y-prosemirror · 편집 규칙으로 사본의 지연 구현에 넘긴다(`synced-block-view.ts` `CopyBinding`). */
 const SYNCED_COPY_BINDING = { createCopyEditorState, watchSyncedGroup, copyKeyHandler, EditorView }
@@ -181,25 +154,6 @@ const CONFIRM_TIMEOUT_MS = 10_000
 const REF_ARRIVAL_TIMEOUT_MS = 5000
 /** 화면 위에서 이만큼은 위쪽 막대가 가린다 — 고른 줄이 그 안이면 가운데로 굴린다. */
 const TOPBAR_CLEARANCE = 80
-/** 제안 마크에서 마우스가 떠난 뒤 카드를 접기까지(SG-3) — 카드로 옮겨 가는 길. */
-const SUGGESTION_CARD_CLOSE_MS = 250
-/** 문서가 바뀐 뒤 제안을 세기까지 — 치는 동안 글자마다 문서를 훑지 않는다. */
-const SUGGESTION_COUNT_MS = 200
-
-/** 같은 카드인가 — 같은 제안들 · 같은 자리 · 같은 길. 같으면 다시 그리지 않는다. */
-function sameCard(a: SuggestionCardAt | null, b: SuggestionCardAt): boolean {
-  const sids = (items: readonly CardSuggestion[]) => items.map((i) => `${i.kind}:${i.sid}`).join(',')
-  return a !== null && a.via === b.via && a.top === b.top && a.left === b.left && sids(a.items) === sids(b.items)
-}
-
-type Status =
-  | { kind: 'idle' }
-  /** 오류가 아닌 안내 — 블록 링크를 복사했다 같은 것. */
-  | { kind: 'notice'; message: string }
-  /** `unsaved` 는 서버가 받지 못해 버린 편집의 평문이다(F-12-16 "내용 보기"). */
-  | { kind: 'error'; message: string; unsaved?: string }
-
-type MenuUi = { open: boolean; query: string; index: number; left: number; top: number }
 
 type MentionLabelMap = {
   readonly users: Readonly<Record<string, string | null>>
@@ -214,244 +168,15 @@ type MentionLabelMap = {
   readonly emoji?: Readonly<Record<string, EmojiLabel | null>>
 }
 
-type MentionCandidate = { kind: 'user' | 'page' | 'group'; id: string; label: string; icon: PageIcon | null; avatarUrl?: string | null; memberCount?: number; database?: true }
-/** `@` 메뉴의 한 줄 — 사람 · 페이지(서버가 준 후보) 또는 날짜(RM-1 · 친 글에서 그 자리에서 읽은 것 · `id` 는 `start`). */
-type MentionRow = MentionCandidate | { kind: 'date'; id: string; label: string; start: string; remind?: boolean }
-
-/**
- * 맵에 서버가 준 아이콘을 넣는다(8c-2) — `asked` 의 id 는 먼저 지운다. 서버는 **볼 수 있고 아이콘이 있는 것만** 주므로, 그사이 아이콘을
- * 지웠거나 볼 수 없게 된 페이지의 옛 아이콘이 남지 않게 한다.
- */
-function mergePageIcons(map: Map<string, PageIcon>, asked: Iterable<string>, icons: Readonly<Record<string, PageIcon>> | undefined): void {
-  for (const id of asked) map.delete(id)
-  for (const [id, icon] of Object.entries(icons ?? {})) map.set(id, icon)
-}
-
-type MentionUi = { open: boolean; query: string; index: number; left: number; top: number }
-
-const CLOSED_MENTION: MentionUi = { open: false, query: '', index: 0, left: 0, top: 0 }
-
-// 주소를 붙여넣은 뒤의 메뉴(EM-2) — 판은 붙여넣은 때만 받는다(번들 예산). 열린 범위는 플러그인이 쥔다.
-type PasteUrlMenuProps = { view: EditorView; range: PasteUrlRange; workspaceId: string; env: { key: typeof pasteUrlKey; comboboxKey: typeof comboboxKey; separate: (state: EditorState) => void } }
 const PASTE_URL_ENV = { key: pasteUrlKey, comboboxKey, separate: separateUndoStep }
-const loadPasteUrlMenu = () => import('./paste-url-menu')
-
-/** `:` 커스텀 이모지 메뉴(7c-3b) — 자리 · 쿼리 · 고른 줄. 후보는 이모지 목록에서 곧바로 찾는다(`searchCustomEmoji`). */
-type EmojiUi = { open: boolean; query: string; index: number; left: number; top: number }
-
-const CLOSED_EMOJI: EmojiUi = { open: false, query: '', index: 0, left: 0, top: 0 }
 
 /** `:` 메뉴가 보일 후보의 수 — 정본 §3.4 [보강] 커스텀 이모지 ⑧. */
 const EMOJI_MENU_LIMIT = 8
 
-type ListedEmoji = { readonly id: string; readonly name: string }
-
-/** 07 F-07-08: "debounce(~150ms)". 한글은 한 글자가 곧 한 음절이라 짧은 쪽을 고른다. */
-const MENTION_DEBOUNCE_MS = 150
-
-/** 본문에 있는 멘션 노드의 대상 id — 이름 맵에 없는 것을 찾을 때. 커스텀 이모지(7c-3a)도 같은 노드다. */
-function mentionIdsIn(view: EditorView): { users: string[]; pages: string[]; groups: string[]; emoji: string[] } {
-  const users: string[] = []
-  const pages: string[] = []
-  const groups: string[] = []
-  const emoji: string[] = []
-  view.state.doc.descendants((node) => {
-    if (node.type.name !== MENTION_NODE) return true
-    const m = node.attrs.mention as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown }; group?: { id?: unknown } } | null
-    const emojiId = customEmojiIdOf(node.attrs.mention)
-    if (emojiId !== null) emoji.push(emojiId)
-    else if (m?.type === 'user' && typeof m.user?.id === 'string') users.push(m.user.id)
-    else if (m?.type === 'page' && typeof m.page?.id === 'string') pages.push(m.page.id)
-    else if (m?.type === 'group' && typeof m.group?.id === 'string') groups.push(m.group.id)
-    return false
-  })
-  return { users, pages, groups, emoji }
-}
-
-/**
- * 미디어 블록의 캡션 — 이미지(10n-62) · 파일(F-1b) · 비디오(F-2) · 오디오(AU-1) · 북마크(F-3) · 임베드(EM-1). 모두 코드 캡션의 입력칸을 쓰고 다른
- * 것은 이 셋뿐이다: 이름 · 읽기와 쓰기 · 입력칸이 설 자리(`anchor` 바로 아래, 같은 폭). 보이는 캡션은 `.blk-<이름>-caption` 이고, 있으면
- * 입력칸이 그 글자를 다 가린다.
- */
-const BLOCK_CAPTIONS = {
-  image_caption: { label: '이미지 캡션', info: imageCaptionInfo, save: setImageCaptionCommand, anchor: 'img', shown: '.blk-image-caption' },
-  file_caption: { label: '파일 캡션', info: fileCaptionInfo, save: setFileCaptionCommand, anchor: '.blk-file-card', shown: '.blk-file-caption' },
-  video_caption: { label: '비디오 캡션', info: videoCaptionInfo, save: setVideoCaptionCommand, anchor: '.blk-video-frame', shown: '.blk-video-caption' },
-  audio_caption: { label: '오디오 캡션', info: audioCaptionInfo, save: setAudioCaptionCommand, anchor: '.blk-audio-player', shown: '.blk-audio-caption' },
-  pdf_caption: { label: 'PDF 캡션', info: pdfCaptionInfo, save: setPdfCaptionCommand, anchor: '.blk-pdf-stage', shown: '.blk-pdf-caption' },
-  bookmark_caption: { label: '북마크 캡션', info: bookmarkCaptionInfo, save: setBookmarkCaptionCommand, anchor: '.blk-bookmark-card', shown: '.blk-bookmark-caption' },
-  embed_caption: { label: '임베드 캡션', info: embedCaptionInfo, save: setEmbedCaptionCommand, anchor: '.blk-embed-stage', shown: '.blk-embed-caption' },
-} as const
-type BlockCaptionKind = keyof typeof BLOCK_CAPTIONS
-
-/** 그 종류가 미디어 블록의 캡션이면 그 줄 · 코드 블록의 것이면 null. */
-const blockCaptionOf = (kind: CodeUi['kind']) => (kind === 'language' || kind === 'caption' ? null : BLOCK_CAPTIONS[kind])
-
-/**
- * 코드 블록의 오버레이(8a-2) — 언어 목록 · 캡션 입력. **편집기 밖**(프레임 안)에 그린다(`code-language-menu.tsx` 머리말). 블록은
- * id 로 들고, 쓸 때마다 지금 문서에서 다시 찾는다 — 편집기가 다시 만들어져도(`bind()`) 붙잡은 위치가 낡지 않게. 여는 순간의 값
- * (언어 · 캡션)을 함께 담는다 — 그리면서 ref 를 읽지 않게. 자리(프레임 좌표)는 트랜잭션 · 크기 변화마다 다시 잰다 — 다른 참여자가
- * 코드를 늘리거나 위에 블록을 넣으면 블록이 움직인다.
- */
-type CodeUi = CodeUiGeometry & {
-  /** 코드 블록의 언어 · 캡션, 그리고 미디어 블록의 캡션(`BLOCK_CAPTIONS` · 같은 입력칸 · 같은 열고 닫기 · 자리 다시 재기). */
-  kind: 'language' | 'caption' | BlockCaptionKind
-  blockId: string
-  language: string | null
-  caption: string
-  captionFormatted: boolean
-  /** 열 때 편집기에 포커스가 있었는가 — 있었으면 닫을 때 그 선택(친 자리)을 그대로 돌려준다. */
-  hadFocus: boolean
-}
-
-/** 오버레이의 자리 — 프레임 기준. `minHeight` 는 캡션 입력이 가려야 할 지금 캡션의 높이. */
-type CodeUiGeometry = { top: number; left: number; width: number; minHeight: number }
-
-/** 언어 목록의 폭(`code-language-menu.tsx` 의 w-64). */
-const CODE_MENU_WIDTH = 256
 /** 연결된 데이터베이스의 원본 고르개 폭(L-2 · `w-72`). */
 const LINK_PICKER_WIDTH = 288
 
-/**
- * 이 오버레이를 연 트리거인가 — 같은 블록의 같은 종류(`data-code-ui` · `code-view.ts`). 오버레이의 바깥 누르기는 트리거를 건너뛴다 —
- * 먼저 닫으면 이어지는 click 이 다시 열어, 트리거로는 닫을 수 없었다(8a-2 리뷰). 트리거의 click 이 `openCodeUi` 에서 닫는다.
- */
-function isCodeUiTrigger(target: EventTarget | null, ui: Pick<CodeUi, 'kind' | 'blockId'>): boolean {
-  if (!(target instanceof Element)) return false
-  const trigger = target.closest<HTMLElement>('[data-code-ui]')
-  return trigger?.dataset.codeUi === ui.kind && trigger.closest<HTMLElement>('[data-block-id]')?.dataset.blockId === ui.blockId
-}
-
-/**
- * 오버레이가 붙는 블록의 지금 값 — 코드 블록(언어 · 캡션) 또는 미디어 블록(캡션). 없거나 그 종류의 블록이 아니면(타입이 바뀌었다)
- * null. 미디어 블록에는 언어가 없다.
- */
-function codeUiTarget(
-  state: EditorView['state'],
-  kind: CodeUi['kind'],
-  blockId: string,
-): Pick<CodeBlockInfo, 'pos' | 'node' | 'language' | 'caption' | 'captionFormatted'> | null {
-  const media = blockCaptionOf(kind)
-  if (media === null) return codeBlockInfo(state, blockId)
-  const info = media.info(state, blockId)
-  return info === null ? null : { pos: info.pos, node: info.node, language: null, caption: info.caption, captionFormatted: info.captionFormatted }
-}
-
-/** 코드 블록 오버레이의 자리를 잰다 — 그 블록의 노드 뷰가 없으면 null. */
-function measureCodeUi(view: EditorView, frame: HTMLElement, kind: CodeUi['kind'], contentPos: number): CodeUiGeometry | null {
-  const box = view.nodeDOM(contentPos)
-  if (!(box instanceof HTMLElement)) return null
-  const media = blockCaptionOf(kind)
-  if (media !== null) {
-    const anchor = box.querySelector<HTMLElement>(media.anchor)
-    if (!anchor) return null
-    const fr = frame.getBoundingClientRect()
-    const a = anchor.getBoundingClientRect()
-    const c = box.querySelector<HTMLElement>(media.shown)?.getBoundingClientRect()
-    return { top: (c?.top ?? a.bottom + 4) - fr.top, left: a.left - fr.left, width: a.width, minHeight: c?.height ?? 0 }
-  }
-  const pre = box.querySelector<HTMLElement>('pre.blk-code')
-  if (!pre) return null
-  const f = frame.getBoundingClientRect()
-  if (kind === 'language') {
-    // 오른쪽 위의 언어 버튼 밑 — 목록 폭만큼 왼쪽으로. 프레임 밖으로 나가지 않게.
-    const b = box.getBoundingClientRect()
-    const left = Math.max(0, Math.min(b.right - f.left - CODE_MENU_WIDTH, f.width - CODE_MENU_WIDTH))
-    return { top: b.top - f.top + 32, left, width: CODE_MENU_WIDTH, minHeight: 0 }
-  }
-  // 캡션 자리 — 코드 상자 바로 아래, 같은 폭. 캡션이 있으면 그 글자를 다 가린다.
-  const p = pre.getBoundingClientRect()
-  const caption = box.querySelector<HTMLElement>('.blk-code-caption')
-  const shown = caption !== null && !caption.hidden
-  const c = shown ? caption.getBoundingClientRect() : null
-  return { top: (c?.top ?? p.bottom + 4) - f.top, left: p.left - f.left, width: p.width, minHeight: c?.height ?? 0 }
-}
-
-const sameGeometry = (a: CodeUiGeometry, b: CodeUiGeometry): boolean =>
-  Math.abs(a.top - b.top) < 0.5 &&
-  Math.abs(a.left - b.left) < 0.5 &&
-  Math.abs(a.width - b.width) < 0.5 &&
-  Math.abs(a.minHeight - b.minHeight) < 0.5
-
-/**
- * 수식의 입력창 — 블록 수식(Phase 2 1a)과 인라인 수식(1b)이 한 입력창을 쓴다. 코드 블록의 오버레이와 같은 규칙: 블록은 id 로 들고
- * 쓸 때마다 지금 문서에서 찾는다 · 자리는 트랜잭션 · 크기 변화마다 다시 잰다. 인라인 수식은 id 가 없어 **그 블록 안의 순번**으로
- * 든다(`inline-equation.ts` 머리말). 연 순간의 식을 담는다.
- */
-type EquationUi = {
-  blockId: string
-  /** 인라인 수식이면 그 블록 안의 순번 — 블록 수식이면 null. */
-  index: number | null
-  initial: string
-  top: number
-  left: number
-  width: number
-  hadFocus: boolean
-}
-
-/** 지금 문서에서 그 수식의 위치 · 식 — 없으면(지워짐 · 타입이 바뀜) null. */
-function locateEquation(state: EditorView['state'], ui: Pick<EquationUi, 'blockId' | 'index'>): { pos: number; expression: string } | null {
-  if (ui.index === null) {
-    const info = equationBlockInfo(state, ui.blockId)
-    return info === null ? null : { pos: info.pos, expression: info.expression }
-  }
-  const found = findInlineEquation(state, { blockId: ui.blockId, index: ui.index })
-  return found === null ? null : { pos: found.pos, expression: found.expression }
-}
-
-/** 인라인 수식의 입력창 폭 — 글자 사이의 수식은 좁아 그 폭을 따르면 쓸 수 없다. */
-const INLINE_EQUATION_EDITOR_WIDTH = 360
-
-/** 입력창 자리 — 수식 바로 아래, 같은 왼쪽. 노드 뷰가 없으면 null. */
-function measureEquationUi(view: EditorView, frame: HTMLElement, pos: number, inline: boolean): Pick<EquationUi, 'top' | 'left' | 'width'> | null {
-  const box = view.nodeDOM(pos)
-  if (!(box instanceof HTMLElement)) return null
-  const f = frame.getBoundingClientRect()
-  const b = box.getBoundingClientRect()
-  const left = Math.max(0, Math.min(b.left - f.left, f.width - (inline ? INLINE_EQUATION_EDITOR_WIDTH : 0)))
-  return { top: b.bottom - f.top + 4, left, width: inline ? INLINE_EQUATION_EDITOR_WIDTH : b.width }
-}
-
-/** 이 입력창을 연 수식을 눌렀는가 — 바깥 누르기가 건너뛴다(수식의 click 이 닫는다). */
-function isEquationTrigger(target: EventTarget | null, view: EditorView | null, ui: Pick<EquationUi, 'blockId' | 'index'>): boolean {
-  if (!(target instanceof Element) || view === null) return false
-  if (ui.index === null) {
-    if (target.closest('div.blk-equation') === null) return false
-    return target.closest<HTMLElement>('[data-block-id]')?.dataset.blockId === ui.blockId
-  }
-  const span = target.closest('span[data-inline-equation]')
-  const at = locateEquation(view.state, ui)
-  return span !== null && at !== null && view.nodeDOM(at.pos) === span
-}
-
-/** 고른 글자에 코멘트를 달 수 있는 자리 — 편집기 기준 좌표까지 들고 있다. */
-type CommentTarget = { blockId: string; start: number; end: number; left: number; top: number }
-
-const CLOSED_MENU: MenuUi = { open: false, query: '', index: 0, left: 0, top: 0 }
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-/**
- * 그 글자의 자리 — 메뉴와 코멘트 단추가 놓이는 상자(이 파일의 `<section>`) 기준. 편집기 기준으로 재면 본문 위에 안내 줄(읽기 전용 · 알림)이
- * 서 있는 동안 그 높이만큼 위로 어긋난다(FX-30).
- */
-function placeOf(view: EditorView, pos: number): { left: number; top: number; bottom: number } {
-  const at = view.coordsAtPos(pos)
-  const box = (view.dom.closest('section') ?? view.dom).getBoundingClientRect()
-  return { left: at.left - box.left, top: at.top - box.top, bottom: at.bottom - box.top }
-}
-
-/** 문서에 있는 참조(하위 페이지 · 인라인 데이터베이스 — I-2)의 blockId. 모르는 것이 오면 이름 맵을 다시 읽는다. */
-function pageRefIds(view: EditorView): string[] {
-  const ids: string[] = []
-  view.state.doc.descendants((node, _pos, parent) => {
-    if (!isRefNodeName(node.type.name)) return true
-    const id = asString(parent?.attrs.blockId)
-    if (id !== '') ids.push(id)
-    return false
-  })
-  return ids
-}
 
 /** AI 입구를 받지 않은 화면(검사 · 미리보기) — 안내 · 스페이스 없음 · `/ai` 는 "운영자가 설정하지 않았다". */
 const AI_OFF: AiEntry = { state: 'unavailable', canManage: false }
@@ -677,30 +402,12 @@ export function BodyEditor({
     window.addEventListener(PAGE_TRAIL_EVENT, on)
     return () => window.removeEventListener(PAGE_TRAIL_EVENT, on)
   }, [pageId])
-  /** 한글 IME 조합 중인가 — 조합 중에는 후보를 묻지 않는다(07 F-07-08: "조합 중 문자열로 질의하면 후보가 요동침"). */
-  const composingIme = useRef(false)
-  const candidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const [menu, setMenu] = useState<MenuUi>(CLOSED_MENU)
   /** 블록 선택 개수 — 화면 표시가 아니라 스크린리더 안내용이다(F-12-12). */
   const [selectedBlocks, setSelectedBlocks] = useState(0)
   /** 여백을 끌어 고르는 중(MQ-1) — 지나가는 수는 읽지 않고 끝나면 한 번. */
   const marqueeRef = useRef(false)
-  /** `@` 멘션 메뉴 — 트리거 · 쿼리는 플러그인이(`editor/mention-menu.ts`), 후보 · 팝업 · 키는 여기가. */
-  const [mentionUi, setMentionUi] = useState<MentionUi>(CLOSED_MENTION)
-  const [pasteRange, setPasteRange] = useState<PasteUrlRange | null>(null)
-  const [PasteUrlMenu, setPasteUrlMenu] = useState<ComponentType<PasteUrlMenuProps> | null>(null)
-  // 후보와 그것이 어느 검색어의 답인가를 함께 둔다(FX-26) — `for` 가 null 이면 아직 답이 온 적이 없다
-  const [mentionList, setMentionList] = useState<{ items: MentionCandidate[]; for: string | null; failed?: boolean }>({ items: [], for: null })
-  const mentionCandidates = mentionList.items
-  /** Enter 를 누른 때의 캐럿 — 그 사이에 옮겨 갔으면 넣지 않는다. */
-  const mentionEnterAt = useRef(0)
-  const [emojiUi, setEmojiUi] = useState<EmojiUi>(CLOSED_EMOJI)
-  /** 이 워크스페이스의 살아 있는 이모지 — `:` 메뉴가 열릴 때마다 다시 읽는다(다른 사람이 방금 올린 것도). 아직 모르면 null. */
-  const [emojiList, setEmojiList] = useState<readonly ListedEmoji[] | null>(null)
-  /** 같은 목록 — 트랜잭션마다 불리는 동기화(편집기를 만들 때 한 번 붙는다)가 읽는다. */
-  const emojiListRef = useRef<readonly ListedEmoji[] | null>(null)
   /** 연결이 알려주는 것 — 온라인 · 첫 연결을 기다림 · 읽기 전용 · 연결 모드 · 미확인 편집 · 다시 여는 중 · 닫힘. */
   const [link, setLink] = useState<Pick<CollabSnapshot, 'online' | 'connecting' | 'readOnly' | 'mode' | 'unconfirmed' | 'reopening' | 'closed'>>({
     online: false,
@@ -717,21 +424,10 @@ export function BodyEditor({
   /** 버린 편집의 내용을 펼쳐 보여주는 중인가(F-12-16 "내용 보기"). */
   const [showUnsaved, setShowUnsaved] = useState(false)
 
-  // ── 코멘트 (F-05-07 · 코멘트 4b조각) ────────────────────────────────
-
-  /** 지금 고른 글자에 코멘트를 달 수 있는가 — 있으면 그 자리에 버튼을 띄운다. */
-  const [commentTarget, setCommentTarget] = useState<CommentTarget | null>(null)
-  // 코드 블록의 오버레이(8a-2). ref 는 트랜잭션 콜백(편집기를 만들 때 한 번 묶인다)이 읽는다.
-  const [codeUi, setCodeUi] = useState<CodeUi | null>(null)
   // 연결된 데이터베이스의 원본 고르개(27번 트랙 L-2) — 캐럿이 있던 블록(`at`)과 프레임 좌표
   const [linkUi, setLinkUi] = useState<{ at: string | null; top: number; left: number } | null>(null)
   // 블록을 다른 페이지로 옮기기(MV-1) — 고른 블록. `key` 는 다시 열 때 창을 새로 세운다
   const [moveUi, setMoveUi] = useState<{ key: number; blockIds: readonly string[]; turnIntoPage?: true } | null>(null)
-  const codeUiRef = useRef<CodeUi | null>(null)
-  /** 열린 오버레이가 스스로 닫는 길 — 캡션은 쓰던 글자를 저장하고 닫는다. 트리거를 다시 누르면 부른다. */
-  const codeUiCloseRef = useRef<((restoreFocus: boolean) => void) | null>(null)
-  // 블록 수식의 입력창(Phase 2 1a) — 코드 블록의 오버레이와 같은 짜임.
-  const [equationUi, setEquationUi] = useState<EquationUi | null>(null)
   /** 버튼 블록의 설정 창(자동화 5e-1) — 연 블록과 그때의 라벨. */
   const [buttonUi, setButtonUi] = useState<{ readonly blockId: string; readonly label: string } | null>(null)
   /** 콜아웃 아이콘의 고르개(디자인-4c) — 연 블록 · 아이콘 칸의 자리(프레임 좌표) · 연 순간의 저장된 이모지(없으면 null — 화면은 💡). */
@@ -756,20 +452,6 @@ export function BodyEditor({
   const [imageAltUi, setImageAltUi] = useState<{ readonly blockId: string; readonly alt: ImageAlt } | null>(null)
   /** 이미지 크게 보기(IZ-1) — 연 그림이 속한 뷰와 블록. 읽기 전용에서도 연다. */
   const [imageViewerUi, setImageViewerUi] = useState<{ readonly view: EditorView; readonly blockId: string } | null>(null)
-  const equationUiRef = useRef<EquationUi | null>(null)
-  const equationCloseRef = useRef<((restoreFocus: boolean) => void) | null>(null)
-  /** 코멘트를 쓰는 중 — 앵커는 **여는 순간** 만든다(아래). */
-  const [composing, setComposing] = useState<{
-    blockId: string
-    anchor: unknown
-    quoted: string
-    left: number
-    top: number
-  } | null>(null)
-  const [commentDraft, setCommentDraft] = useState('')
-  /** 이 사람이 코멘트를 쓸 수 있는가 — 목록을 읽을 때 서버가 함께 준다. 편집 권한과 다르다. */
-  const [canComment, setCanComment] = useState(false)
-
   // 고칠 수 있는가 — 서버 렌더의 권한(`canEdit`)이거나 **협업 연결이 고칠 수 있는 연결로 붙었다**(권한이 올라 다시 붙었다 · 10n-67 ·
   // HANDOFF §3.2-300). 둘은 같은 판정이다(`pageAccess` — 잠기면 view). 화면을 다시 그리지 않는다 — 내 잠금 풀기 · 공유 같은 동작이 이미
   // 다시 그리고, 겹친 다시 그리기는 떠나는 이동에 끊긴다(전체 판이 잡았다).
@@ -901,105 +583,20 @@ export function BodyEditor({
     viewRef.current?.focus()
   }, [])
 
-  // 제안의 카드 · 목록(SG-3) — 마크에 마우스를 올리거나 캐럿이 제안 안에 들어오면 카드 · 메뉴의 "제안 n개" 가 목록을 연다. 둘 다 지연
-  // 로드다(`suggestion-card.tsx` · `suggestion-panel.tsx`). 여기는 무엇을 어디에 띄울지와 본문의 제안 수만 쥔다.
-  const [suggestionCard, setSuggestionCard] = useState<SuggestionCardAt | null>(null)
-  const suggestionCardRef = useRef(suggestionCard)
-  suggestionCardRef.current = suggestionCard
-  /** 마우스가 카드 위에 있다 — 마크를 떠나도 접지 않는다. */
-  const cardHeldRef = useRef(false)
-  const cardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const suggestionPanel = useSyncExternalStore(subscribeSuggestionMode, () => isSuggestionPanelOpen(pageId), notSuggesting)
-  const suggestionPanelRef = useRef(suggestionPanel)
-  suggestionPanelRef.current = suggestionPanel
-  /** 목록이 열려 있는 동안 문서가 바뀔 때마다 오른다 — 목록이 다시 센다. */
-  const [suggestionDocVersion, setSuggestionDocVersion] = useState(0)
-  const countTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  /** 마지막으로 본 문서 — 트랜잭션이 문서를 바꿨는지(아니면 선택만) 가른다. */
-  const lastDocRef = useRef<EditorState['doc'] | null>(null)
-  useEffect(
-    () => () => {
-      // 떠나면 수 · 목록을 거둔다 — 메뉴의 "제안 n개" 가 다음 페이지에 남지 않게
-      if (countTimerRef.current !== null) clearTimeout(countTimerRef.current)
-      if (cardTimerRef.current !== null) clearTimeout(cardTimerRef.current)
-      setSuggestionCount(pageId, 0)
-      setSuggestionPanelOpen(pageId, false)
-    },
-    [pageId],
-  )
-
-  /** 마우스 카드를 잠깐 뒤 접는다 — 그사이 카드에 올라가면(붙잡음) · 다른 마크에 올라가면 두지 않는다. */
-  const scheduleCardClose = useCallback(() => {
-    if (cardTimerRef.current !== null) clearTimeout(cardTimerRef.current)
-    cardTimerRef.current = setTimeout(() => {
-      cardTimerRef.current = null
-      if (!cardHeldRef.current) setSuggestionCard((prev) => (prev?.via === 'hover' ? null : prev))
-    }, SUGGESTION_CARD_CLOSE_MS)
-  }, [])
-  const holdSuggestionCard = useCallback(
-    (held: boolean) => {
-      cardHeldRef.current = held
-      if (!held) scheduleCardClose()
-    },
-    [scheduleCardClose],
-  )
-  const closeSuggestionCard = useCallback(() => setSuggestionCard(null), [])
-  const showSuggestionError = useCallback((message: string) => setStatus({ kind: 'error', message }), [])
-  const closeSuggestionPanel = useCallback(() => {
-    setSuggestionPanelOpen(pageId, false)
-    viewRef.current?.focus()
-  }, [pageId])
-
-  /** 마우스가 올라간 제안 span 의 카드 — 그 줄의 아래(프레임 좌표). */
-  const hoverSuggestion = useCallback((view: EditorView, event: MouseEvent) => {
-    const frame = frameRef.current
-    const found = frame === null ? null : suggestionSpansAt(view.dom, event.target)
-    if (found === null || frame === null) return
-    if (cardTimerRef.current !== null) clearTimeout(cardTimerRef.current)
-    cardTimerRef.current = null
-    const fr = frame.getBoundingClientRect()
-    // 여러 줄에 걸친 span 이면 마우스가 있는 줄
-    const box = [...found.outer.getClientRects()].find((r) => event.clientY >= r.top && event.clientY <= r.bottom) ?? found.outer.getBoundingClientRect()
-    const next: SuggestionCardAt = { items: found.items, top: box.bottom - fr.top + 4, left: box.left - fr.left, via: 'hover' }
-    setSuggestionCard((prev) => (sameCard(prev, next) ? prev : next))
-  }, [])
-
-  /**
-   * 트랜잭션마다 — 문서가 바뀌었으면 제안 수를 (잠깐 모아) 세고 캐럿 카드를 접는다(치는 중) · 마우스 카드는 그 제안이 사라졌으면 접는다
-   * (수락 · 거절 · 남의 편집). 선택만 바뀌었으면 캐럿이 제안 안인지 본다(키보드로 카드를 연다).
-   */
-  const syncSuggestionUi = useCallback(
-    (view: EditorView) => {
-      const doc = view.state.doc
-      const card = suggestionCardRef.current
-      if (doc !== lastDocRef.current) {
-        lastDocRef.current = doc
-        if (countTimerRef.current !== null) clearTimeout(countTimerRef.current)
-        countTimerRef.current = setTimeout(() => {
-          countTimerRef.current = null
-          const current = viewRef.current
-          if (current === null) return
-          setSuggestionCount(pageId, countSuggestions(current.state.doc))
-          if (suggestionPanelRef.current) setSuggestionDocVersion((v) => v + 1)
-        }, SUGGESTION_COUNT_MS)
-        const alive = card?.via === 'hover' && card.items.some((i) => view.dom.querySelector(`[data-sid="${CSS.escape(i.sid)}"]`) !== null)
-        if (card !== null && !alive) setSuggestionCard(null)
-        return
-      }
-      if (card?.via === 'hover') return
-      const items = view.hasFocus() ? suggestionsAtCaret(view.state) : []
-      const frame = frameRef.current
-      if (items.length === 0 || frame === null) {
-        if (card !== null) setSuggestionCard(null)
-        return
-      }
-      const coords = view.coordsAtPos(view.state.selection.from)
-      const fr = frame.getBoundingClientRect()
-      const next: SuggestionCardAt = { items, top: coords.bottom - fr.top + 4, left: coords.left - fr.left, via: 'caret' }
-      if (!sameCard(card, next)) setSuggestionCard(next)
-    },
-    [pageId],
-  )
+  const {
+    suggestionCard,
+    setSuggestionCard,
+    suggestionPanel,
+    suggestionDocVersion,
+    lastDocRef,
+    scheduleCardClose,
+    holdSuggestionCard,
+    closeSuggestionCard,
+    showSuggestionError,
+    closeSuggestionPanel,
+    hoverSuggestion,
+    syncSuggestionUi,
+  } = useSuggestionCards({ pageId, setStatus, viewRef, frameRef })
 
   // ── 제목 맵 ─────────────────────────────────────────────────────────
 
@@ -1069,431 +666,59 @@ export function BodyEditor({
     [expandBlock],
   )
 
-  // ── 페이지 안 찾기 (10b · F-07-05) ──────────────────────────────────
-  //
-  // 찾는 것은 편집기의 플러그인이다(`find-in-page.ts` — 문서 모델 · 데코레이션). 여기는 여닫기 · 옮기기 · 지금 매칭을 보이기만 한다.
-  const [findOpen, setFindOpen] = useState(false)
-  const [findQuery, setFindQueryText] = useState('')
-  /** 카운터 · 0건 — 트랜잭션마다 플러그인 상태에서 읽는다(남의 편집으로도 바뀐다). */
-  const [findInfo, setFindInfo] = useState<{ readonly counter: string; readonly empty: boolean }>({ counter: '', empty: false })
-  const findInputRef = useRef<HTMLInputElement>(null)
+  const { findOpen, findQuery, findInfo, setFindInfo, findInputRef, revealFindMatch, onFindQuery, onFindStep, closeFind } = useFindInPage({
+    pageId,
+    viewRef,
+    collapsedRef,
+    expandBlock,
+  })
 
-  /** 지금 매칭을 보인다 — 접힌 토글 안이면 그 토글을 펼친다(보는 사람의 화면 상태 · F-01-13 — 남에게 번지지 않는다) · 화면 가운데로 굴린다. */
-  const revealFindMatch = useCallback(() => {
-    const view = viewRef.current
-    if (!view) return
-    const found = findStateOf(view.state)
-    const match = found.matches[found.current]
-    if (match === undefined) return
-    for (const id of collapsedAncestorsAt(view.state.doc, match.from, (id) => collapsedRef.current.has(id))) expandBlock(id)
-    // 펼친 뒤에 잰다 — 접힌 토글 안의 글자는 펼치기 전에는 그려지지 않았다. 그 사이의 편집을 따라 다시 읽는다
-    requestAnimationFrame(() => {
-      const current = viewRef.current
-      if (!current || current.isDestroyed) return
-      const again = findStateOf(current.state)
-      const at = again.matches[again.current]
-      if (at === undefined) return
-      const { node } = current.domAtPos(at.from)
-      const element = node instanceof Element ? node : node.parentElement
-      element?.scrollIntoView({ block: 'center' })
-    })
-  }, [expandBlock])
+  const {
+    commentTarget,
+    composing,
+    setComposing,
+    commentDraft,
+    setCommentDraft,
+    canComment,
+    loadThreads,
+    syncCommentTarget,
+    openComposer,
+    submitComment,
+  } = useInlineComments({ workspaceId, pageId, viewRef, boundDocRef, setStatus, router })
 
-  /** 검색어를 바꾼다 — 캐럿 뒤의 첫 매칭이 지금 것. */
-  const onFindQuery = useCallback(
-    (query: string) => {
-      setFindQueryText(query)
-      const view = viewRef.current
-      if (!view) return
-      view.dispatch(setFindQuery(view.state.tr, query, view.state.selection.from, findStateOf(view.state).caseSensitive))
-      revealFindMatch()
-    },
-    [revealFindMatch],
-  )
+  // ── 멘션 · 이모지 · 붙여넣은 주소 · 슬래시 메뉴의 상태 ──────────────
 
-  const onFindStep = useCallback(
-    (step: 1 | -1) => {
-      const view = viewRef.current
-      if (!view) return
-      view.dispatch(stepFind(view.state.tr, step))
-      revealFindMatch()
-    },
-    [revealFindMatch],
-  )
-
-  /** 닫는다 — 지금 매칭이 있으면 그 글자를 골라 둔 채 편집기로 포커스를 돌려준다(찾은 자리에서 이어 쓴다). 없으면 선택을 옮기지 않는다. */
-  const closeFind = useCallback(() => {
-    setFindOpen(false)
-    setFindQueryText('')
-    const view = viewRef.current
-    if (!view) return
-    const found = findStateOf(view.state)
-    const match = found.matches[found.current]
-    let tr = setFindQuery(view.state.tr, '')
-    if (match !== undefined) tr = tr.setSelection(TextSelection.create(tr.doc, match.from, match.to))
-    view.dispatch(tr)
-    view.focus()
-  }, [])
-
-  // `Ctrl/Cmd+F` — 브라우저 찾기를 가로챈다(07 — 접힌 토글 안 · 그려지지 않은 블록을 브라우저는 못 찾는다). 모달(검색 덮개 · 대화상자)이
-  // 열려 있으면 비켜선다. 이미 열려 있으면 입력으로 돌아가 검색어를 고른다(다시 치기 쉽게). 한글 입력 상태에서도 잡히게 자판 자리도 본다.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
-      if (event.key.toLowerCase() !== 'f' && event.code !== 'KeyF') return
-      if (!viewRef.current) return
-      // 이 편집기를 품은 모달(행 피크의 가운데 보기)은 비켜서지 않는다 — 다른 모달만
-      const editorDom = viewRef.current.dom
-      if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((modal) => !modal.contains(editorDom))) return
-      // 본문 위에 행 피크가 떠 있으면 편집기가 둘이다 — 찾기 줄은 하나만 연다(IB-4)
-      if (!ownsPageKeys(pageId)) return
-      event.preventDefault()
-      setFindOpen(true)
-      const input = findInputRef.current
-      if (input) {
-        input.focus()
-        input.select()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [pageId])
-
-  // 열리면 입력으로 — 처음 여는 순간에는 입력이 아직 그려지지 않았다
-  useEffect(() => {
-    if (findOpen) findInputRef.current?.focus()
-  }, [findOpen])
-
-  // ── 슬래시 메뉴 ─────────────────────────────────────────────────────
-
-  /**
-   * 본문의 하이라이트를 다시 그린다 — 열린 스레드 중 **글자 범위에 달린 것**만.
-   *
-   * 앵커는 여기서 풀지 않는다. 플러그인이 붙어 있는 Y.Doc 으로 풀고, 문서가 바뀌면 스스로 다시 푼다
-   * (`lib/comment/highlight.ts` 머리말).
-   */
-  const loadThreads = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/discussions?resolved=false`)
-      if (!res.ok) return
-      const data = (await res.json()) as {
-        canComment?: boolean
-        discussions?: { id: string; blockId: string; anchor: unknown }[]
-      }
-      setCanComment(data.canComment === true)
-      const threads: AnchoredThread[] = []
-      for (const thread of data.discussions ?? []) {
-        // **서버가 준 범위를 믿지 않는다**(§3.3-139) — 서버가 읽은 순간의 것이라 그 뒤에 친 글자만큼 어긋난다.
-        // 상대 위치만 받아 여기서, 이 편집기가 붙어 있는 Y.Doc 으로 푼다.
-        const anchor = acceptAnchor(thread.anchor)
-        if (anchor === null) continue
-        threads.push({ discussionId: thread.id, blockId: thread.blockId, anchor })
-      }
-      const view = viewRef.current
-      if (view) setCommentThreads(view, threads)
-    } catch {
-      // 다음에 다시 청한다 — 하이라이트가 없다고 편집을 막지 않는다.
-    }
-  }, [workspaceId, pageId])
-
-  /** 고른 글자가 한 블록 안이면 그 자리에 "코멘트" 버튼을 띄운다. 쓸 수 있는 사람인지는 그릴 때 본다 — 목록을 읽기 전에 고른 글자에도 뒤에 선다(FX-30). */
-  const syncCommentTarget = useCallback((view: EditorView) => {
-    const { from, to, empty } = view.state.selection
-    if (empty) {
-      setCommentTarget((prev) => (prev === null ? prev : null))
-      return
-    }
-    const container = containerAt(view.state.doc.resolve(from))
-    if (container === null) {
-      setCommentTarget(null)
-      return
-    }
-    const first = container.contentPos + 1
-    const last = container.contentPos + container.contentNode.nodeSize - 1
-    // 블록을 넘는 선택 · 블록 선택에는 달 수 없다 — 앵커가 블록 하나를 가리킨다(정본 §3.9).
-    if (from < first || to > last) {
-      setCommentTarget(null)
-      return
-    }
-    const { left, top } = placeOf(view, from)
-    setCommentTarget({ blockId: container.id, start: from - first, end: to - first, left, top })
-  }, [])
-
-  /**
-   * 고른 글자에 코멘트를 쓰기 시작한다.
-   *
-   * **앵커를 여는 순간 만든다**(§3.3-128) — 편집기가 자기 Y.Doc 에서 만들어야 한다. 서버에 오프셋을 보내면, 내가 방금 친
-   * 글자를 서버가 아직 모르는 동안 엉뚱한 글자에 코멘트가 붙는다. 상대 위치는 그 뒤의 편집에도 같은 글자를 가리킨다.
-   */
-  const openComposer = useCallback(() => {
-    const target = commentTarget
-    const ydoc = boundDocRef.current
-    if (target === null || ydoc === null) return
-    const anchor = textRangeAnchor(ydoc, target.blockId, target.start, target.end)
-    if (anchor === null) {
-      setStatus({ kind: 'error', message: '고른 글자에는 코멘트를 달 수 없습니다.' })
-      return
-    }
-    setComposing({ blockId: target.blockId, anchor, quoted: anchor.quotedText, left: target.left, top: target.top })
-    setCommentDraft('')
-  }, [commentTarget])
-
-  const submitComment = useCallback(async () => {
-    if (composing === null) return
-    const text = commentDraft.trim()
-    if (text === '') return
-    try {
-      const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/discussions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          action: 'open',
-          blockId: composing.blockId,
-          anchor: composing.anchor,
-          richText: [textRun(text)],
-        }),
-      })
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { message?: string }
-        setStatus({ kind: 'error', message: data.message ?? '코멘트를 남기지 못했습니다.' })
-        return
-      }
-      const data = (await res.json()) as { discussionId?: string }
-      setComposing(null)
-      setCommentDraft('')
-      await loadThreads()
-      // 만든 스레드를 패널에서 보여 준다. 서버가 그려 준 개수도 다시 받는다.
-      if (data.discussionId !== undefined) openCommentThread(pageId, data.discussionId)
-      router.refresh()
-    } catch {
-      setStatus({ kind: 'error', message: '연결에 실패했습니다.' })
-    }
-  }, [composing, commentDraft, workspaceId, pageId, loadThreads, router])
-
-  /** 모르는 멘션 id 를 받았으면 이름 맵을 다시 읽는다 — 노드 뷰는 맵이 바뀌어도 스스로 다시 그리지 않는다. */
-  const refreshMentionLabels = useCallback(
-    async (users: readonly string[], pages: readonly string[], emoji: readonly string[], groups: readonly string[] = []) => {
-      if (refreshingLabelsRef.current) return
-      refreshingLabelsRef.current = true
-      try {
-        const params = new URLSearchParams({ users: users.join(','), pages: pages.join(','), emoji: emoji.join(','), groups: groups.join(',') })
-        const res = await fetch(`/api/workspaces/${workspaceId}/mention-labels?${params.toString()}`)
-        if (!res.ok) return
-        const data = (await res.json()) as {
-          users?: Record<string, string | null>
-          pages?: Record<string, string | null>
-          groups?: Record<string, string | null>
-          pageIcons?: Record<string, PageIcon>
-          pageVerified?: Record<string, true>
-          databases?: Record<string, true>
-          emoji?: Record<string, EmojiLabel | null>
-        }
-        for (const [id, label] of Object.entries(data.users ?? {})) mentionLabelsRef.current.users.set(id, label)
-        for (const [id, label] of Object.entries(data.groups ?? {})) mentionLabelsRef.current.groups.set(id, label)
-        for (const [id, label] of Object.entries(data.pages ?? {})) mentionLabelsRef.current.pages.set(id, label)
-        for (const [id, label] of Object.entries(data.emoji ?? {})) mentionLabelsRef.current.emoji.set(id, label)
-        mergePageIcons(pageIconsRef.current, pages, data.pageIcons)
-        for (const id of pages) {
-          if (data.pageVerified?.[id]) pageVerifiedRef.current.add(id)
-          else pageVerifiedRef.current.delete(id)
-          if (data.databases?.[id]) mentionDatabasesRef.current.add(id)
-          else mentionDatabasesRef.current.delete(id)
-        }
-        redrawNodeViews()
-      } catch {
-        // 다음 멘션이 도착하면 다시 청한다.
-      } finally {
-        refreshingLabelsRef.current = false
-      }
-    },
-    [workspaceId, redrawNodeViews],
-  )
-
-  const checkUnknownMentions = useCallback(
-    (view: EditorView) => {
-      const ids = mentionIdsIn(view)
-      const users = ids.users.filter((id) => !mentionLabelsRef.current.users.has(id))
-      const pages = ids.pages.filter((id) => !mentionLabelsRef.current.pages.has(id))
-      const emoji = ids.emoji.filter((id) => !mentionLabelsRef.current.emoji.has(id))
-      const groups = ids.groups.filter((id) => !mentionLabelsRef.current.groups.has(id))
-      if (users.length > 0 || pages.length > 0 || emoji.length > 0 || groups.length > 0) void refreshMentionLabels(users, pages, emoji, groups)
-    },
-    [refreshMentionLabels],
-  )
-
-  /** 후보를 묻는다 — 디바운스 뒤에, IME 조합 중이 아닐 때만. */
-  const fetchMentionCandidates = useCallback(
-    (query: string) => {
-      if (candidateTimerRef.current !== null) clearTimeout(candidateTimerRef.current)
-      candidateTimerRef.current = setTimeout(() => {
-        candidateTimerRef.current = null
-        if (composingIme.current) return
-        void (async () => {
-          let found: MentionCandidate[] | null = null
-          try {
-            const res = await fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(query)}`)
-            if (res.ok) found = ((await res.json()) as { candidates?: MentionCandidate[] }).candidates ?? []
-          } catch {
-            // 후보가 없다고 입력을 막지 않는다 — 팝업은 열린 채 비어 있다.
-          }
-          // 늦게 온 답은 버린다 — 그 사이 쿼리가 바뀌었을 수 있다. 실패는 앞 목록을 둔다.
-          setMentionUi((m) => {
-            if (!m.open || m.query !== query) return m
-            setMentionList((list) => ({ items: found ?? list.items, for: query, failed: found === null }))
-            return m
-          })
-        })()
-      }, MENTION_DEBOUNCE_MS)
-    },
-    [workspaceId],
-  )
-
-  /** 이모지 목록을 읽는다 — `:` 메뉴가 새로 열릴 때. 못 읽으면 후보가 없다(입력은 막지 않는다). */
-  const loadEmojiList = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/workspaces/${workspaceId}/emoji`)
-      if (!res.ok) return
-      const data = (await res.json()) as { emoji?: ListedEmoji[] }
-      const list = (data.emoji ?? []).map((e) => ({ id: e.id, name: e.name }))
-      emojiListRef.current = list
-      setEmojiList(list)
-    } catch {
-      // 다음에 열 때 다시 읽는다.
-    }
-  }, [workspaceId])
-
-  const syncEmojiMenu = useCallback(
-    (view: EditorView) => {
-      const state = emojiMenuState(view.state)
-      if (!state.active) {
-        setEmojiUi((prev) => (prev.open ? CLOSED_EMOJI : prev))
-        // 닫는 `:` 로 닫혔고 이름이 꼭 맞는 이모지가 있으면 그 자리를 바꾼다(정본 ⑧) — 이 트랜잭션이 끝난 뒤에(디스패치 안에서
-        // 다시 디스패치하지 않는다). 그 사이 자리가 바뀌었으면 `replaceColonEmoji` 가 손대지 않는다.
-        const colon = state.colon
-        const exact = colon === undefined ? undefined : emojiListRef.current?.find((e) => e.name === colon.name.toLowerCase())
-        if (colon !== undefined && exact !== undefined) {
-          queueMicrotask(() => {
-            const current = viewRef.current
-            if (current === null) return
-            mentionLabelsRef.current.emoji.set(exact.id, { name: exact.name, deleted: false })
-            replaceColonEmoji(current.state, current.dispatch.bind(current), colon, exact.id)
-          })
-        }
-        return
-      }
-      const at = placeOf(view, view.state.selection.head)
-      setEmojiUi((prev) => {
-        if (!prev.open) void loadEmojiList()
-        return {
-          open: true,
-          query: state.query,
-          index: prev.open && prev.query === state.query ? prev.index : 0,
-          left: at.left,
-          top: at.bottom,
-        }
-      })
-    },
-    [loadEmojiList],
-  )
-
-  // 처음 주소를 붙여넣을 때 한 번 받는다(`embed-view.ts` 와 같은 길 — 첫 번들에 싣지 않는다).
-  const pasteOpen = pasteRange !== null
-  useEffect(() => {
-    if (!pasteOpen || PasteUrlMenu !== null) return
-    let gone = false
-    void loadPasteUrlMenu().then((m) => {
-      if (!gone) setPasteUrlMenu(() => m.default)
-    })
-    return () => {
-      gone = true
-    }
-  }, [pasteOpen, PasteUrlMenu])
-
-  const syncMentionMenu = useCallback(
-    (view: EditorView) => {
-      const state = mentionMenuState(view.state)
-      if (!state.active) {
-        setMentionUi((prev) => (prev.open ? CLOSED_MENTION : prev))
-        return
-      }
-      const at = placeOf(view, view.state.selection.head)
-      setMentionUi((prev) => {
-        if (!prev.open || prev.query !== state.query) fetchMentionCandidates(state.query)
-        return {
-          open: true,
-          query: state.query,
-          index: prev.query === state.query ? prev.index : 0,
-          left: at.left,
-          top: at.bottom,
-        }
-      })
-    },
-    [fetchMentionCandidates],
-  )
-
-  /**
-   * 후보를 고른다 — `@쿼리` 를 멘션 노드로 바꾼다(`insertMention`, 한 트랜잭션).
-   *
-   * 이름을 맵에 **먼저** 넣는다. 노드에는 id 뿐이라 맵에 없으면 노드 뷰가 "…" 을 그린다 — 방금 고른 이름을 서버에 다시
-   * 물을 이유가 없다. 역인덱스는 여기서 쓰지 않는다 — 프로젝터가 쓴다(정본 L1).
-   */
-  const pickMention = useCallback((candidate: MentionRow) => {
-    const view = viewRef.current
-    if (!view) return
-    if (candidate.kind === 'date') {
-      // 날짜는 값 자체가 내용이다 — 맵에 넣을 이름이 없다(라벨은 그리는 쪽이 만든다 · RM-1)
-      // 리마인더 후보(RM-2)는 리드 0 · 지금 브라우저의 타임존 — 받는 사람은 이 update 를 쓰는 사람이다(서버가 투영에서 정한다)
-      insertMention(view.state, view.dispatch.bind(view), {
-        kind: 'date',
-        start: candidate.start,
-        ...(candidate.remind === true ? { reminder: { lead_minutes: 0, time_zone: browserTimeZone() } } : {}),
-      })
-      view.focus()
-      return
-    }
-    const map =
-      candidate.kind === 'user' ? mentionLabelsRef.current.users : candidate.kind === 'group' ? mentionLabelsRef.current.groups : mentionLabelsRef.current.pages
-    map.set(candidate.id, candidate.label)
-    // 아이콘도 — 후보는 서버가 권한으로 거른 것이다(8c-2).
-    if (candidate.kind === 'page') {
-      mergePageIcons(pageIconsRef.current, [candidate.id], candidate.icon === null ? {} : { [candidate.id]: candidate.icon })
-      // 데이터베이스 후보면 칩이 곧바로 표로 그려지게(DM-1) — 후보가 실어 온 사실을 맵에 넣는다
-      if (candidate.database === true) mentionDatabasesRef.current.add(candidate.id)
-    }
-    const pick: MentionPick = { kind: candidate.kind, id: candidate.id }
-    insertMention(view.state, view.dispatch.bind(view), pick)
-    view.focus()
-  }, [])
-
-  /**
-   * 커스텀 이모지를 고른다(7c-3b) — `:쿼리` 를 이모지 멘션 노드로 바꾼다(`insertCustomEmoji`, 한 트랜잭션). 이름을 맵에 **먼저**
-   * 넣는다 — 노드 뷰가 곧바로 `:이름:` 을 alt 로 그린다(`@` 메뉴와 같다 · 서버에 다시 묻지 않는다).
-   */
-  const pickEmoji = useCallback((entry: ListedEmoji) => {
-    const view = viewRef.current
-    if (!view) return
-    mentionLabelsRef.current.emoji.set(entry.id, { name: entry.name, deleted: false })
-    insertCustomEmoji(view.state, view.dispatch.bind(view), entry.id)
-    view.focus()
-  }, [])
-
-  const syncMenu = useCallback((view: EditorView) => {
-    const state = slashMenuState(view.state)
-    if (!state.active) {
-      setMenu((prev) => (prev.open ? CLOSED_MENU : prev))
-      return
-    }
-    // 캐럿 위치에 띄운다. 뷰포트 아래쪽이면 위로 뒤집는 것은 CSS 가 한다.
-    const at = placeOf(view, view.state.selection.head)
-    setMenu((prev) => ({
-      open: true,
-      query: state.query,
-      // 쿼리가 바뀌면 선택을 첫 항목으로 되돌린다.
-      index: prev.query === state.query ? prev.index : 0,
-      left: at.left,
-      top: at.bottom,
-    }))
-  }, [])
+  const {
+    composingIme,
+    mentionUi,
+    setMentionUi,
+    pasteRange,
+    setPasteRange,
+    PasteUrlMenu,
+    mentionList,
+    mentionEnterAt,
+    emojiUi,
+    setEmojiUi,
+    emojiList,
+    checkUnknownMentions,
+    fetchMentionCandidates,
+    syncEmojiMenu,
+    syncMentionMenu,
+    pickMention,
+    pickEmoji,
+    syncMenu,
+  } = useMentionMenus({
+    workspaceId,
+    viewRef,
+    mentionLabelsRef,
+    pageIconsRef,
+    pageVerifiedRef,
+    mentionDatabasesRef,
+    refreshingLabelsRef,
+    redrawNodeViews,
+    setMenu,
+  })
+  const mentionCandidates = mentionList.items
 
   /**
    * 하위 페이지 만들기 (F-02-13 · CRDT 6b · 6d).
@@ -1689,33 +914,16 @@ export function BodyEditor({
     ])
   }, [])
 
-  // ── 블록 수식의 입력창 (Phase 2 1a) ─────────────────────────────────
-
-  /**
-   * 입력창을 연다 — 노드 뷰의 click · 골라진 블록의 Enter · `/수식` 이 부른다. 편집할 수 없거나 블록 수식이 아니면 열지 않는다. 같은
-   * 블록이 이미 열려 있으면 닫는다(쓰던 식은 저장한다). 슬래시 · 멘션 메뉴는 닫는다(그 키 리스너가 입력창의 키를 가로채지 않게).
-   */
-  const openEquationAt = useCallback((target: Pick<EquationUi, 'blockId' | 'index'>) => {
-    const open = equationUiRef.current
-    if (open !== null && open.blockId === target.blockId && open.index === target.index) {
-      equationCloseRef.current?.(true)
-      return
-    }
-    const view = viewRef.current
-    const frame = frameRef.current
-    if (!view || !frame || !view.editable) return
-    const at = locateEquation(view.state, target)
-    if (at === null) return
-    const geometry = measureEquationUi(view, frame, at.pos, target.index !== null)
-    if (geometry === null) return
-    const hadFocus = view.hasFocus()
-    view.dispatch(closeMentionMenu(closeSlashMenu(view.state.tr)))
-    const next: EquationUi = { ...geometry, ...target, initial: at.expression, hadFocus }
-    equationUiRef.current = next
-    setEquationUi(next)
-  }, [])
-  const openEquationUi = useCallback((blockId: string) => openEquationAt({ blockId, index: null }), [openEquationAt])
-  const openInlineEquationUi = useCallback((ref: InlineEquationRef) => openEquationAt(ref), [openEquationAt])
+  const {
+    equationUi,
+    setEquationUi,
+    equationUiRef,
+    equationCloseRef,
+    openEquationUi,
+    openInlineEquationUi,
+    closeEquationUi,
+    remeasureEquationUi,
+  } = useEquationPanel({ viewRef, frameRef })
 
   // ── 서식 툴바(Phase 2 1e-2 · F-01-03) ───────────────────────────────
   // 고른 글자 위에 선다(`lib/editor/format-toolbar.ts` 가 "언제"를 정한다). 끄는 동안(마우스를 누른 채)은 서지 않는다 — 놓을 때 잰다.
@@ -1754,54 +962,6 @@ export function BodyEditor({
         : { key, at, state, view },
     )
   }, [inlineHost])
-
-  /**
-   * 닫는다. 블록 수식은 코드 오버레이와 같다 — 돌려줄 때 캐럿을 옮기지 않고, 포커스 없이 열었으면 그 블록을 고른다. **인라인 수식은 캐럿을
-   * 수식 바로 뒤에 둔다** — 누른 수식은 노드 선택이라 그대로 두면 다음 글자가 수식을 덮어쓴다. 새로 넣은 빈 수식을 저장하지 않고 닫았으면
-   * 지운다(F-01-20 — 빈 인라인 수식은 남기지 않는다).
-   */
-  const closeEquationUi = useCallback((restoreFocus: boolean, outside?: EventTarget | null) => {
-    const current = equationUiRef.current
-    equationUiRef.current = null
-    setEquationUi(null)
-    const view = viewRef.current
-    if (!view || current === null || !view.editable) return
-    const inline = current.index === null ? null : { blockId: current.blockId, index: current.index }
-    const removedAt = inline === null ? null : findInlineEquation(view.state, inline)?.pos ?? null
-    const removed = inline !== null && removeEmptyInlineEquationCommand(inline)(view.state, view.dispatch.bind(view))
-    if (!restoreFocus && !(outside instanceof Node && view.dom.contains(outside))) return
-    view.focus()
-    if (inline !== null) {
-      const at = removed ? removedAt : (() => {
-        const found = findInlineEquation(view.state, inline)
-        return found === null ? null : found.pos + found.node.nodeSize
-      })()
-      if (at !== null) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, Math.min(at, view.state.doc.content.size))))
-      return
-    }
-    if (current.hadFocus) return
-    const info = equationBlockInfo(view.state, current.blockId)
-    if (info === null) return
-    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, info.pos)))
-  }, [])
-
-  /** 자리를 다시 잰다 — 수식이 사라졌으면(지워짐 · 타입이 바뀜) 닫는다. */
-  const remeasureEquationUi = useCallback((view: EditorView) => {
-    const current = equationUiRef.current
-    const frame = frameRef.current
-    if (current === null || !frame) return
-    const at = locateEquation(view.state, current)
-    const geometry = at === null ? null : measureEquationUi(view, frame, at.pos, current.index !== null)
-    if (geometry === null) {
-      equationUiRef.current = null
-      setEquationUi(null)
-      return
-    }
-    if (Math.abs(geometry.top - current.top) < 0.5 && Math.abs(geometry.left - current.left) < 0.5 && Math.abs(geometry.width - current.width) < 0.5) return
-    const next: EquationUi = { ...current, ...geometry }
-    equationUiRef.current = next
-    setEquationUi(next)
-  }, [])
 
   // ── 연결된 데이터베이스의 원본 고르개 (27번 트랙 L-2) ────────────────
 
@@ -1923,100 +1083,7 @@ export function BodyEditor({
     [createRef, openEquationUi, openLinkPicker, openAi],
   )
 
-  // ── 코드 블록의 오버레이 (8a-2) ─────────────────────────────────────
-
-  /**
-   * 언어 목록 · 캡션 입력을 연다 — 노드 뷰의 버튼(deps)과 블록 메뉴의 코드 항목이 부른다. 편집할 수 없거나 코드 블록이 아니면 열지
-   * 않는다. 슬래시 · 멘션 메뉴가 열려 있으면 닫는다 — 그 메뉴의 window 키 리스너가 오버레이의 키를 가로채지 않게(리스너 가드와 두 겹).
-   */
-  const openCodeUi = useCallback((kind: CodeUi['kind'], blockId: string) => {
-    // 같은 트리거를 다시 눌렀다 — 닫는다(쓰던 캡션은 저장한다 · 오버레이가 스스로 닫는다).
-    const open = codeUiRef.current
-    if (open !== null && open.kind === kind && open.blockId === blockId) {
-      codeUiCloseRef.current?.(true)
-      return
-    }
-    const view = viewRef.current
-    const frame = frameRef.current
-    if (!view || !frame || !view.editable) return
-    const info = codeUiTarget(view.state, kind, blockId)
-    if (info === null) return
-    const geometry = measureCodeUi(view, frame, kind, info.pos)
-    if (geometry === null) return
-    // 크롬 버튼은 mousedown 을 막으므로, 친 자리에 캐럿을 두고 누르면 편집기가 포커스를 그대로 갖고 있다.
-    const hadFocus = view.hasFocus()
-    view.dispatch(closeMentionMenu(closeSlashMenu(view.state.tr)))
-    const next: CodeUi = {
-      ...geometry,
-      kind,
-      blockId,
-      language: info.language,
-      caption: info.caption,
-      captionFormatted: info.captionFormatted,
-      hadFocus,
-    }
-    codeUiRef.current = next
-    setCodeUi(next)
-  }, [])
-
-  /**
-   * 오버레이를 닫는다. `restoreFocus` 거나 편집기 안을 눌러 닫았으면(`outside`) 편집기로 포커스를 돌려준다 — **캐럿을 옮기지
-   * 않는다.** PM 이 들고 있던 선택(친 자리 · 블록 메뉴의 블록 선택)이 그대로 돌아온다(8a-2 설계 비평 — 전에는 코드 블록 끝으로
-   * 옮겨, 친 자리와 블록 메뉴의 블록 선택을 잃고 화면 밖 캐럿에 다음 글자가 들어갔다). 편집기에 포커스가 없던 채로 열었고 선택이 그
-   * 블록에 있지 않으면 그 선택은 낡았을 수 있으니 코드 블록 처음에 캐럿을 둔다 — 누른 버튼 옆이라 화면 안이다. 스크롤하지 않는다.
-   */
-  const closeCodeUi = useCallback((restoreFocus: boolean, outside?: EventTarget | null) => {
-    const current = codeUiRef.current
-    codeUiRef.current = null
-    setCodeUi(null)
-    const view = viewRef.current
-    if (!view || current === null || !view.editable) return
-    if (!restoreFocus && !(outside instanceof Node && view.dom.contains(outside))) return
-    view.focus()
-    const info = codeUiTarget(view.state, current.kind, current.blockId)
-    if (info === null || current.hadFocus) return
-    const { selection } = view.state
-    const inside = selection.from > info.pos && selection.to <= info.pos + info.node.nodeSize
-    if (selection instanceof BlockSelection || inside) return
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, info.pos + 1)))
-  }, [])
-
-  /** 오버레이의 자리를 다시 잰다 — 달라졌을 때만 다시 그린다. 블록이 사라졌으면 닫는다. */
-  const remeasureCodeUi = useCallback((view: EditorView) => {
-    const current = codeUiRef.current
-    const frame = frameRef.current
-    if (current === null || !frame) return
-    const info = codeUiTarget(view.state, current.kind, current.blockId)
-    const geometry = info === null ? null : measureCodeUi(view, frame, current.kind, info.pos)
-    if (info === null || geometry === null) {
-      codeUiRef.current = null
-      setCodeUi(null)
-      return
-    }
-    if (sameGeometry(current, geometry) && current.captionFormatted === info.captionFormatted) return
-    const next: CodeUi = { ...current, ...geometry, captionFormatted: info.captionFormatted }
-    codeUiRef.current = next
-    setCodeUi(next)
-  }, [])
-
-  // 열려 있는 동안 크기 변화에도 다시 잰다 — 창 · 옆 패널 폭, 위쪽 이미지가 다 불러와져 블록이 밀린 것.
-  const codeUiOpen = codeUi !== null
-  useEffect(() => {
-    if (!codeUiOpen) return
-    const view = viewRef.current
-    if (!view) return
-    const remeasure = (): void => {
-      const current = viewRef.current
-      if (current) remeasureCodeUi(current)
-    }
-    const observer = new ResizeObserver(remeasure)
-    observer.observe(view.dom)
-    window.addEventListener('resize', remeasure)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', remeasure)
-    }
-  }, [codeUiOpen, remeasureCodeUi])
+  const { codeUi, setCodeUi, codeUiRef, codeUiCloseRef, openCodeUi, closeCodeUi, remeasureCodeUi } = useCodePanel({ viewRef, frameRef })
 
   // ── 접속자 표시(AW-1) ─────────────────────────────────────────────────
   useEffect(() => {
@@ -2626,7 +1693,7 @@ export function BodyEditor({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [mentionUi.open, mentionUi.index, mentionRows, pickMention, mentionPending])
+  }, [mentionUi.open, mentionUi.index, mentionRows, pickMention, mentionPending, mentionEnterAt, setMentionUi])
 
   // `:` 메뉴의 후보 — 쿼리가 한 글자 이상일 때만(정본 ⑧). 목록이 로컬이라 곧바로 찾는다.
   const emojiCandidates = useMemo(
@@ -2679,7 +1746,7 @@ export function BodyEditor({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [emojiUi.open, emojiUi.index, emojiCandidates, emojiPopup, pickEmoji])
+  }, [emojiUi.open, emojiUi.index, emojiCandidates, emojiPopup, pickEmoji, setEmojiUi])
 
   // ── 렌더 ────────────────────────────────────────────────────────────
 
