@@ -68,6 +68,8 @@ export type PublishState = {
   readonly slug: string | null
   /** 이 워크스페이스의 사이트 주소(6c-1) — 슬러그와 함께 `/s/{주소}/{슬러그}` 가 된다. 없으면 null. */
   readonly siteDomain: string | null
+  /** 다른 사람이 이 공개 페이지를 복제할 수 있게 켰는가(DU-1 — 기본 꺼짐). */
+  readonly allowDuplicate: boolean
 }
 
 export type PublishFailure =
@@ -85,7 +87,7 @@ export type PublishFailure =
   | 'publishing_blocked'
   /** 게시되어 있지 않다 — 설정 · 주소 바꾸기는 게시된 링크에만(6a-3). */
   | 'not_published'
-  /** 바꿀 것이 없거나 값이 틀렸다(6a-3 — `{ robots?: 'index' | 'noindex', rotateToken?: true }`). */
+  /** 바꿀 것이 없거나 값이 틀렸다(6a-3 — `{ robots?: 'index' | 'noindex', rotateToken?: true, allowDuplicate?: boolean }`). */
   | 'invalid_input'
   /** 운영자가 이 페이지(또는 위 페이지)의 공개를 내렸다(6b-2) — 다시 게시해 우회할 수 없다. */
   | 'moderated'
@@ -130,6 +132,7 @@ type LinkRow = {
   ai_crawler: AiCrawler
   expires_at: Date | null
   slug: string | null
+  allow_duplicate: boolean
 }
 
 /** 이 워크스페이스의 페이지 · 데이터베이스 노드. `lock` 이면 행을 잡는다 — 휴지통 · 이동과 줄을 세운다. */
@@ -144,7 +147,7 @@ async function loadNode(tx: Tx, ctx: SessionContext, nodeId: string, lock: boole
 
 async function loadLink(tx: Tx, nodeId: string): Promise<LinkRow | null> {
   return tx.queryMaybe<LinkRow>(
-    `SELECT enabled, token, robots_directive, ai_crawler, expires_at, slug FROM public_link WHERE node_id = $1`,
+    `SELECT enabled, token, robots_directive, ai_crawler, expires_at, slug, allow_duplicate FROM public_link WHERE node_id = $1`,
     [nodeId],
   )
 }
@@ -220,6 +223,7 @@ function stateOf(
     policyAllows,
     canManage,
     slug: canManage ? (link?.slug ?? null) : null,
+    allowDuplicate: link?.allow_duplicate ?? false,
   }
 }
 
@@ -265,7 +269,7 @@ export async function publishPage(ctx: SessionContext, pageId: string): Promise<
              token = coalesce(public_link.token, EXCLUDED.token),
              updated_by = CASE WHEN public_link.enabled THEN public_link.updated_by ELSE EXCLUDED.updated_by END,
              updated_at = CASE WHEN public_link.enabled THEN public_link.updated_at ELSE now() END
-       RETURNING enabled, token, robots_directive, ai_crawler, expires_at, slug`,
+       RETURNING enabled, token, robots_directive, ai_crawler, expires_at, slug, allow_duplicate`,
       [pageId, newPublicToken(), ctx.userId],
     )
     // 감사 로그(F-11-12 — 6d-1) — 켜졌을 때만(이미 게시돼 있었으면 바뀐 것이 없다)
@@ -308,6 +312,7 @@ export async function disableLinkIn(tx: Tx, pageId: string, userId: string): Pro
 /**
  * 게시된 링크의 설정을 바꾼다(6a-3) — `{ robots?: 'index' | 'noindex', rotateToken?: true }`.
  *
+ *   · `allowDuplicate` — 다른 사람이 복제할 수 있는가(DU-1 · 정본 [보강 DU-1] · 기본 꺼짐)
  *   · `robots` — 검색 엔진 노출(정본 [정정] 웹 게시 ① — 기본 `noindex`). 공개 화면의 meta · 파일의 `X-Robots-Tag` 가 따른다
  *   · `rotateToken` — 주소를 새로 만든다. **옛 주소는 곧바로 닫힌다**(정본 ⑤ — 해제와 다시 게시는 같은 주소다. 주소를 버리는 것은 이것)
  *   · `slug` — 사이트 주소의 슬러그(6c-1 · 정본 [보강] 사이트 주소 ④). 소문자로 받는다 · 워크스페이스 안에서 하나(`slug_taken`) ·
@@ -347,9 +352,10 @@ export async function updatePublicLink(ctx: SessionContext, pageId: string, patc
               token = CASE WHEN $3 THEN $4 ELSE token END,
               slug = CASE WHEN $6 THEN $7 ELSE slug END,
               expires_at = CASE WHEN $8 THEN $9::timestamptz ELSE expires_at END,
+              allow_duplicate = coalesce($10, allow_duplicate),
               updated_by = $5, updated_at = now()
         WHERE node_id = $1 AND enabled
-        RETURNING enabled, token, robots_directive, ai_crawler, expires_at, slug`,
+        RETURNING enabled, token, robots_directive, ai_crawler, expires_at, slug, allow_duplicate`,
       [
         pageId,
         input.robots ?? null,
@@ -360,6 +366,7 @@ export async function updatePublicLink(ctx: SessionContext, pageId: string, patc
         input.slug ?? null,
         input.expiresAt !== undefined,
         input.expiresAt ?? null,
+        input.allowDuplicate ?? null,
       ],
     )
     if (link === null) return { ok: false, reason: 'not_published' } as const
@@ -368,6 +375,7 @@ export async function updatePublicLink(ctx: SessionContext, pageId: string, patc
       ...(input.robots === undefined ? {} : { robots: input.robots }),
       ...(input.slug === undefined ? {} : { slug: input.slug }),
       ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt?.toISOString() ?? null }),
+      ...(input.allowDuplicate === undefined ? {} : { allowDuplicate: input.allowDuplicate }),
       rotated: input.rotateToken,
     })
     const policy = await readSecurityPolicyIn(tx, ctx.workspaceId)
@@ -385,7 +393,7 @@ function auditPublish(tx: Tx, ctx: SessionContext, pageId: string, metadata: Rec
   return recordForContextIn(tx, ctx, 'page.publish_changed', { target: { type: 'page', id: pageId }, metadata })
 }
 
-type LinkPatch = { robots?: RobotsDirective; rotateToken: boolean; slug?: string | null; expiresAt?: Date | null }
+type LinkPatch = { robots?: RobotsDirective; rotateToken: boolean; slug?: string | null; expiresAt?: Date | null; allowDuplicate?: boolean }
 
 /** 만료의 상한(10n-50 · 정본 ⑬) — 1년. 멤버의 임시 만료와 같은 상한이다. */
 export const MAX_LINK_EXPIRY_MS = 366 * 24 * 60 * 60 * 1000
@@ -402,13 +410,14 @@ function parseExpiry(raw: string, now: number): Date | null {
 /** 고치기의 몸체 — 모양이 틀리면 null · 슬러그만 틀리면 'invalid_slug'(화면이 그 칸에 말한다). */
 function parsePatch(raw: unknown, now = Date.now()): LinkPatch | 'invalid_slug' | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const { robots, rotateToken, slug, expiresAt, ...rest } = raw as { robots?: unknown; rotateToken?: unknown; slug?: unknown; expiresAt?: unknown }
+  const { robots, rotateToken, slug, expiresAt, allowDuplicate, ...rest } = raw as Record<'robots' | 'rotateToken' | 'slug' | 'expiresAt' | 'allowDuplicate', unknown>
   if (Object.keys(rest).length > 0) return null
+  if (allowDuplicate !== undefined && typeof allowDuplicate !== 'boolean') return null
   if (robots !== undefined && !isRobotsDirective(robots)) return null
   if (rotateToken !== undefined && rotateToken !== true) return null
   if (slug !== undefined && slug !== null && typeof slug !== 'string') return null
   if (expiresAt !== undefined && expiresAt !== null && typeof expiresAt !== 'string') return null
-  if (robots === undefined && rotateToken === undefined && slug === undefined && expiresAt === undefined) return null
+  if (robots === undefined && rotateToken === undefined && slug === undefined && expiresAt === undefined && allowDuplicate === undefined) return null
   // 만료(10n-50) — null 은 지우기 · 시각은 지금보다 뒤 · 1년 안
   let expiry: Date | null | undefined = undefined
   if (expiresAt !== undefined) {
@@ -426,5 +435,6 @@ function parsePatch(raw: unknown, now = Date.now()): LinkPatch | 'invalid_slug' 
     rotateToken: rotateToken === true,
     ...(normalized === undefined ? {} : { slug: normalized }),
     ...(expiry === undefined ? {} : { expiresAt: expiry }),
+    ...(allowDuplicate === undefined ? {} : { allowDuplicate }),
   }
 }

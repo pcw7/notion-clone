@@ -168,11 +168,31 @@ export async function storeFileIn(
   input: { id: string; bytes: Uint8Array; mime: string; originalName: string | null },
   stored: string[],
 ): Promise<StoredFile> {
+  return insertStoredFileIn(tx, ctx, await putFileObject(ctx, input, stored))
+}
+
+/** 저장소에 써 둔 객체 — 행은 `insertStoredFileIn` 이 만든다. */
+export type PutFile = { readonly id: string; readonly storageKey: string; readonly mime: string; readonly size: number; readonly originalName: string | null; readonly checksum: string }
+
+/**
+ * `storeFileIn` 의 앞 절반 — 바이트만 쓴다(트랜잭션 **밖에서** 부를 수 있다 · 큰 파일 여럿이 트랜잭션을 늘이지 않게 · DU-1).
+ * 쓴 키는 `stored` 에 쌓는다.
+ */
+export async function putFileObject(
+  ctx: SessionContext,
+  input: { id: string; bytes: Uint8Array; mime: string; originalName: string | null },
+  stored: string[],
+): Promise<PutFile> {
   const storageKey = storageKeyFor(ctx.workspaceId, input.id, input.mime)
   const checksum = createHash('sha256').update(input.bytes).digest('hex')
   stored.push(storageKey)
   await fileStorage().put(storageKey, input.bytes)
-  const row = await insertFileRow(tx, ctx, { id: input.id, storageKey, mime: input.mime, size: input.bytes.byteLength, originalName: input.originalName, checksum })
+  return { id: input.id, storageKey, mime: input.mime, size: input.bytes.byteLength, originalName: input.originalName, checksum }
+}
+
+/** 써 둔 객체의 행을 부르는 쪽의 트랜잭션에서 만든다. */
+export async function insertStoredFileIn(tx: Tx, ctx: SessionContext, file: PutFile): Promise<StoredFile> {
+  const row = await insertFileRow(tx, ctx, file)
   if (row === null) throw new Error('파일을 만드는 중 워크스페이스가 사라졌습니다')
   return toStoredFile(row)
 }

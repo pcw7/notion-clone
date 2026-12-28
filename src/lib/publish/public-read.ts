@@ -44,6 +44,11 @@ export type PublicPageView = {
    */
   readonly base: string
   readonly target: PublicTarget
+  /**
+   * 다른 워크스페이스의 방문자가 이 페이지를 복제할 수 있는가 — 링크의 허용과 정책을 함께 본 값(DU-1 · 정본 [보강 DU-1]). 같은 워크스페이스로의
+   * 복제는 링크의 허용(`target.linkAllowsDuplicate`)만 본다.
+   */
+  readonly allowDuplicate: boolean
   readonly title: readonly RichTextRun[]
   /** 페이지 아이콘 — 이모지 · 이미지(파일이면 공개 파일 경로로 · 6a-2b). */
   readonly icon: PageIcon | null
@@ -201,6 +206,7 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
         token,
         base: options.base ?? `/p/${token}`,
         target,
+        allowDuplicate: target.linkAllowsDuplicate && target.policyAllowsDuplicate,
         title: readTitle(page.properties),
         icon: await liveIconIn(tx, target.workspaceId, isDatabase ? databaseIcon : pageIconOfFormat(page.format)),
         cover: isDatabase ? null : pageCoverOfFormat(page.format),

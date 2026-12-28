@@ -39,6 +39,10 @@ export type PublicTarget = {
   readonly chain: readonly string[]
   readonly robots: RobotsDirective
   readonly aiCrawler: AiCrawler
+  /** 이 링크가 "다른 사람이 복제" 를 허용하는가(`public_link.allow_duplicate` · DU-1). */
+  readonly linkAllowsDuplicate: boolean
+  /** 이 워크스페이스의 정책이 **다른 워크스페이스로의** 복제를 허용하는가(`security_policy.allow_duplicate_to_other_workspace` · DU-1). */
+  readonly policyAllowsDuplicate: boolean
 }
 
 export type PublicAccessFailure = 'not_found' | 'expired'
@@ -59,6 +63,8 @@ type RootRow = {
   workspace_id: string
   workspace_live: boolean
   policy_allows: boolean
+  allow_duplicate: boolean
+  policy_allows_duplicate: boolean
 }
 
 type ChainRow = {
@@ -92,7 +98,8 @@ export async function resolvePublicPageIn(tx: Tx, token: string, pageId?: string
             pl.robots_directive, pl.ai_crawler,
             b.workspace_id, (w.deleted_at IS NULL) AS workspace_live,
             -- 효과 정책 — 소유자의 설정 AND 운영자의 잠금 없음(6b-3a · readSecurityPolicyIn 과 같은 조건)
-            (coalesce(sp.allow_publish_sites_and_forms, true) AND w.publishing_blocked_at IS NULL) AS policy_allows
+            (coalesce(sp.allow_publish_sites_and_forms, true) AND w.publishing_blocked_at IS NULL) AS policy_allows,
+            pl.allow_duplicate, coalesce(sp.allow_duplicate_to_other_workspace, true) AS policy_allows_duplicate
        FROM public_link pl
        JOIN block b ON b.id = pl.node_id
        JOIN workspace w ON w.id = b.workspace_id
@@ -117,6 +124,8 @@ export async function resolvePublicPageIn(tx: Tx, token: string, pageId?: string
       chain,
       robots: root.robots_directive,
       aiCrawler: root.ai_crawler,
+      linkAllowsDuplicate: root.allow_duplicate,
+      policyAllowsDuplicate: root.policy_allows_duplicate,
     },
   } as const
 }
