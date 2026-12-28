@@ -1,7 +1,7 @@
 /**
  * 전체 e2e 판의 보고 — 순수 함수 (e2e 도구 2조각 · DB 없음)
  */
-import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -12,10 +12,12 @@ import {
   gateParents,
   gatePick,
   KNOWN_FAILURES,
+  mergeSummaries,
   parseDotEnv,
   parseRunSummary,
   rerunGates,
   rerunLine,
+  shardPick,
   slowest,
   splitFailures,
   thrownDetail,
@@ -23,6 +25,11 @@ import {
   withDatabase,
   withRedisDb,
 } from './e2e-report.ts'
+import { e2eOrder, e2eSectionFiles, readE2eSections } from './e2e-sources.ts'
+
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+/** 모든 절 파일을 도는 차례로 이은 글. */
+const allSections = () => readE2eSections(ROOT).map((s) => s.source).join('\n')
 
 const ok = (name: string, gate: string | null = 'g') => ({ name, ok: true, gate })
 const bad = (name: string, gate: string | null = 'g') => ({ name, ok: false, gate })
@@ -122,23 +129,41 @@ test('DB 이름은 SQL 에 따옴표 없이 들어가므로 소문자 · 숫자 
   assert.throws(() => withRedisDb('redis://localhost:6379', 16), /0~15/)
 })
 
+test('조각 — 차례대로 하나씩 돌려 나누고, 모으면 빠짐도 겹침도 없다', () => {
+  const items = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  assert.deepEqual(shardPick(items, '1/3'), ['a', 'd', 'g'])
+  assert.deepEqual([1, 2, 3].flatMap((i) => shardPick(items, `${i}/3`)).sort(), items)
+  assert.deepEqual(shardPick(items, undefined), items)
+  assert.deepEqual(shardPick(items, ''), items)
+  for (const bad of ['0/3', '4/3', '3', 'a/b', '1/0']) assert.throws(() => shardPick(items, bad), /E2E_SHARD/, bad)
+})
+
+test('조각들의 끝을 합친다 — 수는 더하고 다시 돌릴 게이트는 잇는다', () => {
+  const part = (passed: number, total: number, fresh: number | null, rerun: string | null) => ({ passed, total, fresh, known: 1, rerun })
+  assert.deepEqual(mergeSummaries([part(10, 11, 0, null), part(8, 10, 1, '가 (1a)'), part(5, 7, 1, '나 (1b),다 (1c)')]), {
+    passed: 23, total: 28, fresh: 2, known: 3, rerun: '가 (1a),나 (1b),다 (1c)',
+  })
+  assert.equal(mergeSummaries([part(1, 1, null, null), part(1, 1, 0, null)]).fresh, null, '가르지 않은 조각이 있으면 모른다')
+})
+
 test('★ 절을 끝낸 예외 한 줄 — 메시지(여러 줄은 편다)와 스크립트 안의 자리', () => {
   const thrown = new Error('evaluate: TypeError: Cannot read properties of null\n    at <anonymous>:3:45 — 그때 문서 {"readyState":"loading"}')
   thrown.stack = [
     'Error: evaluate: …',
     '    at evaluate (file:///C:/VibeCoding/notion/scripts/e2e-editor.mjs:472:13)',
     '    at async Object.waitFor (file:///C:/VibeCoding/notion/scripts/e2e-editor.mjs:481:13)',
-    '    at async main (file:///C:/VibeCoding/notion/scripts/e2e-editor.mjs:18175:11)',
-    '    at async file:///C:/VibeCoding/notion/scripts/e2e-editor.mjs:21087:3',
+    '    at async openPanel (file:///C:/VibeCoding/notion/scripts/e2e/sections/tv-1.mjs:31:5)',
+    '    at async run (file:///C:/VibeCoding/notion/scripts/e2e/sections/tv-1.mjs:175:11)',
+    '    at async main (file:///C:/VibeCoding/notion/scripts/e2e-editor.mjs:1210:33)',
   ].join('\n')
   assert.equal(
     thrownDetail(thrown),
-    'evaluate: TypeError: Cannot read properties of null ⏎ at <anonymous>:3:45 — 그때 문서 {"readyState":"loading"} (e2e-editor.mjs:18175)',
-    '도우미 안의 던진 줄이 아니라 게이트가 사는 main 의 줄',
+    'evaluate: TypeError: Cannot read properties of null ⏎ at <anonymous>:3:45 — 그때 문서 {"readyState":"loading"} (tv-1.mjs:175)',
+    '도우미 안의 던진 줄이 아니라 절의 몸의 줄',
   )
   const helperOnly = new Error('도우미 밖 없음')
   helperOnly.stack = 'Error\n    at evaluate (file:///C:/x/scripts/e2e-editor.mjs:472:13)\n    at other (file:///C:/x/scripts/other.mjs:9:1)'
-  assert.equal(thrownDetail(helperOnly), '도우미 밖 없음 (e2e-editor.mjs:472)', 'main 의 프레임이 없으면 스크립트의 첫 프레임')
+  assert.equal(thrownDetail(helperOnly), '도우미 밖 없음 (e2e-editor.mjs:472)', '절 파일의 프레임이 없으면 뼈대의 첫 프레임')
   assert.equal(thrownDetail(new Error('스택 없음')).startsWith('스택 없음'), true)
   assert.equal(thrownDetail('문자열'), '문자열')
 })
@@ -156,12 +181,22 @@ test('★ 몸을 `{ try {` 로 열지 않는 게이트를 찾는다', () => {
 })
 
 test('★ 실제 e2e 스크립트의 게이트는 모두 감쌌다 — 한 절의 예외가 판 전체를 끝내지 않게(도구-5)', () => {
-  const source = readFileSync(new URL('../../../scripts/e2e-editor.mjs', import.meta.url), 'utf8')
+  const source = allSections()
   const gates = [...source.matchAll(/sectionIf\(\s*'([^']+)'/g)].length
   assert.ok(gates > 200, `게이트 ${gates}개`)
   assert.deepEqual(unguardedGates(source), [])
   const closings = source.split('\n').filter((line) => line.trim() === '} catch (thrown) { await sectionThrew(thrown) } }').length
   assert.equal(closings, gates, '닫는 줄도 게이트마다 하나')
+})
+
+test('★ 절 파일과 차례표가 맞는다 — 빠진 파일은 조용히 돌지 않는다', () => {
+  const order = e2eOrder(ROOT)
+  assert.equal(new Set(order).size, order.length, '차례표에 같은 절이 두 번')
+  assert.deepEqual([...order].sort(), e2eSectionFiles(ROOT), '`scripts/e2e/order.json` 에 없는 파일이나 파일이 없는 이름')
+  for (const { path, source } of readE2eSections(ROOT)) {
+    assert.match(source, /^export default async function run\(e2e\) \{$/m, path)
+    assert.ok(/sectionIf\(\s*'/.test(source), `${path} 에 게이트가 없다`)
+  }
 })
 
 const OPEN = (title: string, indent: string) => `${indent}if (sectionIf('${title}')) { try {`
@@ -210,7 +245,7 @@ test('★ 골라 돌리기 — 안긴 절을 고르면 바깥도 켠다 · 형�
 })
 
 test('★ 실제 e2e 스크립트 — 모든 게이트가 읽히고, relation 5b-1 은 표 게이트 안에 있다(도구-6)', () => {
-  const source = readFileSync(new URL('../../../scripts/e2e-editor.mjs', import.meta.url), 'utf8')
+  const source = allSections()
   const titles = [...source.matchAll(/sectionIf\(\s*'([^']+)'/g)].map((m) => m[1])
   const parents = gateParents(source)
   assert.equal(parents.size, titles.length, '제목이 겹치지 않고 모두 읽혔다')

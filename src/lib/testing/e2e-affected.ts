@@ -9,7 +9,7 @@
  *   ① testid — 바꾼 파일의 정적 `data-testid` · `testId`. 없으면 그 파일을 가져다 쓰는 쪽으로 거슬러 올라가 **testid 를 가진 가장
  *      가까운 파일**들의 것(층 `anchored-layer.tsx` 를 바꾸면 그것을 쓰는 팝오버들의 testid)
  *   ② 주소 — 바꾼(또는 거슬러 올라가다 닿은) `page.tsx` · `route.ts` 의 주소 모양. 레이아웃은 그 아래 주소 전부
- *   ③ e2e 자체 — `scripts/e2e-editor.mjs` 에서 바뀐 줄을 품은 게이트
+ *   ③ e2e 자체 — 바뀐 절 파일(`scripts/e2e/sections/*.mjs`)의 게이트. 뼈대(`scripts/e2e-editor.mjs`)가 바뀌면 모든 절이 걸린다
  *
  * 게이트는 `sectionIf('제목')` 이다 — 데이터베이스 안쪽 절은 우산 게이트 하나로 묶여 있다(필터가 거기에만 있다). 순수 함수만 둔다 —
  * 파일 · git 은 스크립트가 읽는다.

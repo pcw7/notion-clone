@@ -19,14 +19,14 @@ import { join, relative, resolve, sep } from 'node:path'
 
 const { changedLines, gatesAtLines, gatesUsingIds, gatesUsingRoute, isGlobalChange, nearestCarriers, onlyValue, parseGates, staticTestIds } =
   await import('../src/lib/testing/e2e-affected.ts')
+const { E2E_MAIN, E2E_ORDER, E2E_SECTIONS, readE2eSections } = await import('../src/lib/testing/e2e-sources.ts')
 const { resolveImport, valueImports, walkSources } = await import('../src/lib/testing/import-graph.ts')
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SRC = join(ROOT, 'src')
 const APP = join(SRC, 'app')
-const E2E = 'scripts/e2e-editor.mjs'
 const toRepo = (abs) => relative(ROOT, abs).split(sep).join('/')
-const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' })
+const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
 
 const args = process.argv.slice(2)
 const run = args.includes('--run')
@@ -55,7 +55,8 @@ const idsOf = (file) => staticTestIds(sourceOf.get(file) ?? (existsSync(file) &&
 const isRoute = (file) => file.startsWith(APP + sep) && /^(page|route|layout|template|loading|error|not-found)\.(tsx|ts)$/.test(file.split(sep).pop())
 
 // ── 게이트 ──
-const e2eSource = readFileSync(join(ROOT, E2E), 'utf8')
+const e2eFiles = readE2eSections(ROOT)
+const e2eSource = e2eFiles.map((s) => s.source).join('\n')
 const gates = parseGates(e2eSource)
 const reasons = new Map()
 const report = []
@@ -67,13 +68,29 @@ for (const path of changed) {
     globals.push(path)
     continue
   }
-  if (path === E2E) {
-    const before = reasons.size
-    const { outside } = gatesAtLines(e2eSource, gates, changedLines(git('diff', '-U0', base, '--', E2E)), reasons)
-    report.push(`${path} → 바뀐 줄을 품은 게이트 ${reasons.size - before}개${outside.length > 0 ? ` · 게이트 밖(공용 도우미) ${outside.length}줄` : ''}`)
-    if (outside.length > 0) globals.push(`${E2E} 의 공용 도우미(${outside.slice(0, 3).join(' · ')}번 줄${outside.length > 3 ? ' …' : ''})`)
+  if (path === E2E_MAIN) {
+    // 뼈대에는 게이트가 없다 — 주석 · 빈 줄 말고 바뀐 줄이 있으면 모든 절이 쓰는 것이 바뀐 것이다
+    const { outside } = gatesAtLines(readFileSync(join(ROOT, E2E_MAIN), 'utf8'), [], changedLines(git('diff', '-U0', base, '--', E2E_MAIN)))
+    if (outside.length > 0) globals.push(`${E2E_MAIN} 의 공용 도우미(${outside.slice(0, 3).join(' · ')}번 줄${outside.length > 3 ? ' …' : ''})`)
     continue
   }
+  if (path.startsWith(`${E2E_SECTIONS}/`)) {
+    // 절 파일 하나 — 새 파일이면 그 파일의 게이트 모두, 아니면 바뀐 줄을 품은 게이트. 게이트 앞(넘겨받는 이름)이 바뀌었으면 첫 게이트
+    const source = e2eFiles.find((s) => s.path === path)?.source
+    if (source === undefined) {
+      report.push(`${path} → 지워진 절(또는 차례표에 없다)`)
+      continue
+    }
+    const own = parseGates(source)
+    const lines = changedLines(git('diff', '-U0', base, '--', path))
+    const hit = new Map()
+    const { outside } = gatesAtLines(source, own, lines, hit)
+    for (const gate of lines.length === 0 ? own : outside.length > 0 ? own.slice(0, 1) : []) hit.set(gate.title, new Set(['바뀐 절 파일']))
+    for (const [title, why] of hit) reasons.set(title, new Set([...(reasons.get(title) ?? []), ...why]))
+    report.push(`${path} → 게이트 ${hit.size}개`)
+    continue
+  }
+  if (path === E2E_ORDER) continue
   if (!path.startsWith('src/') || /\.test\.ts$/.test(path) || path.startsWith('src/lib/testing/')) {
     outsideBrowser.push(path)
     continue
