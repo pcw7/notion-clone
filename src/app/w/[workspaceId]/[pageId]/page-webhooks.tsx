@@ -15,6 +15,7 @@
 
 import { useEffect, useState } from 'react'
 
+import { copyText } from '@/lib/editor/copy-text'
 import { formatVersionTime } from '@/lib/history/format'
 import {
   deliveryRowLabel,
@@ -218,7 +219,7 @@ export function PageWebhooks({ workspaceId, pageId }: { workspaceId: string; pag
                     <button
                       type="button"
                       data-testid="page-webhook-key-copy"
-                      onClick={() => void navigator.clipboard?.writeText(shownKey.key).then(() => setCopied(true), () => setCopied(false))}
+                      onClick={() => void copyText(shownKey.key).then(setCopied)}
                       className="rounded border border-amber-400 px-2 py-0.5"
                     >
                       {copied ? '복사됨' : '복사'}

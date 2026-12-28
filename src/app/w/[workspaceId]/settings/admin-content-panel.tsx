@@ -21,6 +21,7 @@ import {
   type AdminAudience,
   type AdminContentItem,
 } from '@/lib/search/admin-content-model'
+import { copyText } from '@/lib/editor/copy-text'
 import {
   ADMIN_CONTENT_SUBMIT_NOTE,
   ADMIN_CONTENT_TRUNCATED,
@@ -266,12 +267,8 @@ export function AdminContentPanel({ workspaceId, members }: { workspaceId: strin
   }
 
   const copyId = async (pageId: string) => {
-    try {
-      await navigator.clipboard.writeText(pageId)
-      setCopied(pageId)
-    } catch {
-      setError('복사하지 못했습니다 — 브라우저가 클립보드를 막았습니다.')
-    }
+    if (await copyText(pageId)) setCopied(pageId)
+    else setError('복사하지 못했습니다 — 브라우저가 클립보드를 막았습니다.')
   }
 
   return (

@@ -18,6 +18,7 @@ import Link from '@/app/link'
 import { useEffect, useRef } from 'react'
 
 import { COPY_LINK_DONE, COPY_LINK_FAILED, ROW_MENU_LABEL, trashedRowNote, type RowMenuItem } from '@/lib/database/row-menu'
+import { copyText } from '@/lib/editor/copy-text'
 import { AnchoredLayer } from '../../anchored-layer'
 import { moveMenuFocus, ROW_MENU_ITEM } from './row-menu-keys'
 
@@ -51,12 +52,8 @@ export function RowMenuItems(props: RowMenuItemsProps) {
   const copyLink = async () => {
     onClose()
     const address = new URL(fullHref, window.location.origin).toString()
-    try {
-      await navigator.clipboard.writeText(address)
-      props.onNotice(COPY_LINK_DONE)
-    } catch {
-      props.onError(COPY_LINK_FAILED)
-    }
+    if (await copyText(address)) props.onNotice(COPY_LINK_DONE)
+    else props.onError(COPY_LINK_FAILED)
   }
 
   return (

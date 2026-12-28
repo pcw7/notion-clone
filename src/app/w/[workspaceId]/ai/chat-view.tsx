@@ -68,6 +68,7 @@ import {
   type ChatFailure,
 } from '@/lib/ai/chat-client'
 import type { AiModelChoices } from '@/lib/ai/model-setting'
+import { copyText } from '@/lib/editor/copy-text'
 import {
   CHAT_DEFAULT_TITLE,
   CHAT_FILE_ACCEPT,
@@ -527,13 +528,9 @@ export function ChatView({
   }
 
   const copy = async (m: ChatMessageView) => {
-    try {
-      await navigator.clipboard.writeText(m.content)
-      setCopied(m.id)
-      setTimeout(() => setCopied((c) => (c === m.id ? null : c)), 1500)
-    } catch {
-      setNotice('복사하지 못했습니다.')
-    }
+    if (!(await copyText(m.content))) return setNotice('복사하지 못했습니다.')
+    setCopied(m.id)
+    setTimeout(() => setCopied((c) => (c === m.id ? null : c)), 1500)
   }
 
   /** 👍 · 👎(QA-1) — 같은 것을 다시 누르면 지운다 · 먼저 바꾸고 서버가 거부하면 되돌린다. */

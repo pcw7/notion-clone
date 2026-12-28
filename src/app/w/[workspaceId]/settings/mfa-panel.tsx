@@ -20,6 +20,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { renderSVG } from 'uqr'
 
+import { copyText } from '@/lib/editor/copy-text'
 import { MFA_OFFLINE, backupCodesFile, groupSecret, mfaFailureMessage } from './mfa-messages'
 
 type Method = { readonly id: string; readonly label: string; readonly createdAt: string; readonly lastUsedAt: string | null }
@@ -145,6 +146,11 @@ export function MfaPanel(props: {
       />
     </label>
   )
+
+  /** 한 번만 보이는 코드라 복사됐는지를 꼭 말한다 — 조용히 실패하면 잃는다(FX-29). */
+  const copyCodes = async (codes: readonly string[]) => {
+    setStatus((await copyText(codes.join('\n'))) ? { kind: 'saved', text: '백업 코드를 복사했습니다.' } : { kind: 'error', text: '복사하지 못했습니다 — 직접 골라 복사하세요.' })
+  }
 
   return (
     <section data-testid="mfa-panel" data-enabled={props.enabled} className="mt-8 flex flex-col gap-3">
@@ -308,7 +314,7 @@ export function MfaPanel(props: {
             <button type="button" data-testid="mfa-codes-print" onClick={() => window.print()} className={BUTTON}>
               인쇄
             </button>
-            <button type="button" data-testid="mfa-codes-copy" onClick={() => void navigator.clipboard?.writeText(mode.codes.join('\n'))} className={BUTTON}>
+            <button type="button" data-testid="mfa-codes-copy" onClick={() => void copyCodes(mode.codes)} className={BUTTON}>
               복사
             </button>
             <a

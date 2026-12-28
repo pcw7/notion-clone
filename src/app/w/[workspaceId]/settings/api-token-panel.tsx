@@ -17,6 +17,7 @@ import { useState } from 'react'
 
 import type { ApiTokenSummary } from '@/lib/api/api-token'
 import { ALL_CAPABILITIES, capabilitySummary, type TokenCapability } from '@/lib/api/token-capabilities'
+import { copyText } from '@/lib/editor/copy-text'
 import { CapabilityPicker } from './api-token-capability-picker'
 import {
   API_TOKEN_EXPIRY_OPTIONS,
@@ -218,10 +219,7 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
               type="button"
               data-testid="api-token-copy"
               onClick={() => {
-                void navigator.clipboard?.writeText(created.value).then(
-                  () => say({ notice: '복사했습니다.' }),
-                  () => say({ error: '복사하지 못했습니다 — 직접 골라 복사하세요.' }),
-                )
+                void copyText(created.value).then((ok) => say(ok ? { notice: '복사했습니다.' } : { error: '복사하지 못했습니다 — 직접 골라 복사하세요.' }))
               }}
               className={BUTTON}
             >

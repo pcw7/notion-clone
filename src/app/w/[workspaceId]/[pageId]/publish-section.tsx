@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
+import { copyText } from '@/lib/editor/copy-text'
 import { SITE_DOMAIN_MISSING, siteUrlOf } from '../settings/site-messages'
 
 import {
@@ -117,12 +118,7 @@ export function PublishSection({
   )
 
   const copy = async (address: string): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(address)
-      setNotice('주소를 복사했습니다.')
-    } catch {
-      setNotice('주소를 고른 뒤 직접 복사하세요.')
-    }
+    setNotice((await copyText(address)) ? '주소를 복사했습니다.' : '주소를 고른 뒤 직접 복사하세요.')
   }
 
   if (state === null) {
