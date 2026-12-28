@@ -34,6 +34,7 @@ import {
   navigateMenu,
   setBlockColorCommand,
   setCodeWrapSelectionCommand,
+  setCodeViewSelectionCommand,
   setQuoteSizeSelectionCommand,
   type BlockMenuAction,
   type DatabaseWideMenu,
@@ -255,6 +256,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       }
       case 'code_wrap':
         setCodeWrapSelectionCommand(action.wrap)(view.state, dispatch)
+        break
+      case 'code_view':
+        setCodeViewSelectionCommand(action.view)(view.state, dispatch)
         break
       case 'list_format':
         setListFormatCommand(action.headIds, action.format)(view.state, dispatch)

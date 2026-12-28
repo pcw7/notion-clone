@@ -118,20 +118,24 @@ function runCodeCommand(transaction: (state: EditorState) => Transaction | null)
 /** 언어를 바꾼다 — null · plain text 면 키를 지운다(정본 ④). 목록 밖의 값도 받는다(64자까지). */
 export function setCodeLanguageCommand(blockId: string, language: string | null): Command {
   return runCodeCommand((state) =>
-    codeAttrsTransaction(state, blockId, (props, format) => ({ props: withCodeLanguage(props, language), format: { ...format } })),
+    codeAttrsTransaction(state, blockId, (props, format) => ({
+      props: withCodeLanguage(props, language),
+      // 보기(MM-1)는 Mermaid 의 것 — 다른 언어로 바꾸면 지운다(되돌리면 기본).
+      format: { ...format, code_view: language === 'mermaid' ? format.code_view : undefined },
+    })),
   )
 }
 
-/** 줄바꿈을 켜거나 끈다 — 켜면 `code_wrap: true`, 끄면 키를 지운다(정본 ⑥). */
-export function setCodeWrapCommand(blockId: string, wrap: boolean): Command {
+/** format 의 값을 바꾼다 — 기본값(`code_wrap` 이 true 가 아님 · `code_view` 가 `'split'`)은 `normalizeFormat` 이 키를 지운다(정본 ⑥ · MM-1). */
+export function setCodeFormatCommand(blockId: string, patch: BlockFormat): Command {
   return runCodeCommand((state) =>
-    codeAttrsTransaction(state, blockId, (props, format) => {
-      const next: BlockFormat = { ...format }
-      if (wrap) next.code_wrap = true
-      else delete next.code_wrap
-      return { props: { ...props }, format: next }
-    }),
+    codeAttrsTransaction(state, blockId, (props, format) => ({ props: { ...props }, format: { ...format, ...patch } })),
   )
+}
+
+/** 줄바꿈을 켜거나 끈다. */
+export function setCodeWrapCommand(blockId: string, wrap: boolean): Command {
+  return setCodeFormatCommand(blockId, { code_wrap: wrap })
 }
 
 /**

@@ -13,6 +13,8 @@ import katex from 'katex'
 import type { CSSProperties, ReactNode } from 'react'
 
 import { codeCaptionRuns, codeLanguageOf } from '@/lib/block/code'
+import { codeViewOf } from '@/lib/editor/mermaid-result'
+import { PublicMermaid } from './public-mermaid'
 import { imageAltText, readCaption, readImageLayout, readImageSource } from '@/lib/block/image'
 import { FILE_TYPE, fileDisplayName, formatFileSize, readFileSource } from '@/lib/block/file-block'
 import { VIDEO_TYPE, readVideoSource } from '@/lib/block/video-block'
@@ -326,9 +328,13 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
     case 'code': {
       const caption = codeCaptionRuns(props)
       const language = codeLanguageOf(props)
+      const text = toPlainText(block.title)
+      const code = <pre data-language={language ?? undefined}><code><CodeText text={text} language={language} /></code></pre>
+      // Mermaid(MM-1) — 코드 보기가 아니면 그림만(읽는 사람에게 코드는 필요 없다) · 빈 코드는 그대로
+      const drawn = language?.toLowerCase() === 'mermaid' && codeViewOf(block.format) !== 'code' && text.trim() !== ''
       return (
         <figure className="pub-block pub-code">
-          <pre data-language={language ?? undefined}><code><CodeText text={toPlainText(block.title)} language={language} /></code></pre>
+          {drawn ? <PublicMermaid text={text}>{code}</PublicMermaid> : code}
           {caption.length > 0 && <figcaption><RichText runs={caption} view={view} /></figcaption>}
         </figure>
       )

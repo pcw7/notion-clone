@@ -439,6 +439,10 @@ export function normalizeFormat(type: BlockType, format: unknown): BlockFormat {
   if ('code_wrap' in out && !(specOf(type).plainText && out.code_wrap === true)) {
     delete out.code_wrap
   }
+  // 코드 보기(MM-1) — 코드의 `'preview'` · `'code'` 만 남는다. 언어가 Mermaid 가 아닌 것은 속성도 아는 `sanitizeBlockAttrs` 가 지운다.
+  if ('code_view' in out && !(specOf(type).plainText && (out.code_view === 'preview' || out.code_view === 'code'))) {
+    delete out.code_view
+  }
   // 인용 크기(BQ-1) — 인용의 `'large'` 만 남는다. 인용이 아닌 타입으로 바뀌면 사라진다.
   if (QUOTE_SIZE_KEY in out && !(type === 'quote' && isLargeQuote(out))) delete out[QUOTE_SIZE_KEY]
   // 컬럼 폭(1c-2) — 컬럼의 올바른 수만 남는다. 다른 타입으로 바뀌면(정규화가 푼 컬럼) 사라진다.

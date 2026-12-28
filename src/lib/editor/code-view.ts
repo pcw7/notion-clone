@@ -12,6 +12,7 @@
  *     div.blk-code-bar[contenteditable=false]      ← 언어 · 줄바꿈 · 복사 · 캡션 버튼(CSS 로 오른쪽 위에 올린다)
  *     div.blk-code-caption[contenteditable=false]  ← 캡션 글자(있을 때)
  *
+ *   · 언어가 Mermaid 면 `pre` 와 버튼 줄 사이에 도표, 버튼 줄에 보기 고르기가 선다(MM-1 · `mermaid-view.ts`)
  *   · 크롬을 `pre` **뒤에** 둔다 — 블록 손잡이 · 드롭 줄은 컨테이너의 첫 요소 자식(이 뷰의 dom)을 재므로 그대로이고, 노드 뷰 dom
  *     직속 위치를 PM 이 코드의 끝으로 읽는 규칙(`localPosFromDOM`)과도 맞는다. `data-block-id` 는 달지 않는다(컨테이너가 단다)
  *   · **`pre` 자체가 contentDOM 이다**(스키마의 toDOM 은 `pre > code` — 클립보드용이라 그대로). 안에 `code` 를 두면 `pre` 의 여백을
@@ -55,6 +56,7 @@ import { codeCaptionText, codeLanguageLabel, codeLanguageOf } from '../block/cod
 import type { BlockFormat } from '../block/types.ts'
 import { setCodeWrapCommand } from './code-block.ts'
 import { copyText } from './copy-text.ts'
+import type { MermaidView } from './mermaid-view.ts'
 
 export type CodeViewDeps = {
   /** 언어 목록을 연다 — 목록은 편집기 밖의 오버레이다(머리말). */
@@ -138,9 +140,35 @@ export function codeNodeView(
 
   // 캐럿 · 포커스를 붙잡아 둔다 — 누르는 순간 선택이 옮겨 가면 PM 이 버튼 자리를 문서 위치로 읽는다. 버튼마다가 아니라 **줄 전체**
   // 에 건다 — 버튼 사이 틈을 누르면 편집 호스트가 포커스를 받아 PM 이 들고 있던 옛 캐럿(화면 밖일 수 있다)이 되살아났다(8a-2 리뷰).
-  bar.addEventListener('mousedown', (event) => event.preventDefault())
+  // 보기 고르기(MM-1 의 select)는 막지 않는다 — 막으면 목록이 열리지 않는다.
+  bar.addEventListener('mousedown', (event) => {
+    if (!(event.target instanceof HTMLSelectElement)) event.preventDefault()
+  })
 
   const blockId = (): string => containerIdAt(view, getPos)
+
+  // Mermaid 코드(MM-1) — 보기 고르기 · 도표는 언어가 Mermaid 일 때만 늦게 받는다(`mermaid-view.ts`). 못 받으면 코드만 보이고 다음 갱신에 다시 받는다.
+  let mermaid: MermaidView | null | undefined // undefined = 받는 중
+  let wanted = false
+  const syncMermaid = (): void => {
+    if (!wanted) {
+      mermaid?.destroy()
+      mermaid &&= null
+    } else if (mermaid) mermaid.update(node)
+    else if (mermaid === null) {
+      mermaid = undefined
+      void import('./mermaid-view.ts').then(
+        (module) => {
+          // 받는 동안 사라졌거나 언어가 바뀌었을 수 있다
+          mermaid = wanted ? module.mountMermaidView(dom, bar, view, getPos, blockId, node) : null
+        },
+        () => {
+          mermaid = null
+        },
+      )
+    }
+  }
+  mermaid = null
 
   language.addEventListener('click', () => {
     if (!view.editable) return
@@ -213,6 +241,8 @@ export function codeNodeView(
     const hasCaption = text !== ''
     if (caption.hidden === hasCaption) caption.hidden = !hasCaption
     if (addCaption.hidden !== hasCaption) addCaption.hidden = hasCaption
+    wanted = lang?.toLowerCase() === 'mermaid'
+    syncMermaid()
   }
   render(node)
 
@@ -227,13 +257,16 @@ export function codeNodeView(
     },
     stopEvent(event) {
       const target = event.target
-      return target instanceof Node && (bar.contains(target) || caption.contains(target))
+      // `pre` 밖의 것은 모두 크롬이다(버튼 줄 · 캡션 · 도표)
+      return target instanceof Node && target !== dom && dom.contains(target) && !pre.contains(target)
     },
     ignoreMutation(mutation) {
       // contentDOM(코드 글자) 안의 DOM 변화만 PM 이 읽는다. 크롬 · 캡션 · dom 의 속성 변화는 문서가 아니다. 선택은 늘 읽게 한다(머리말 ④).
       return mutation.type !== 'selection' && !pre.contains(mutation.target)
     },
     destroy() {
+      wanted = false
+      syncMermaid()
       if (copiedTimer !== null) clearTimeout(copiedTimer)
     },
   }

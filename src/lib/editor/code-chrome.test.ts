@@ -18,7 +18,7 @@ import type { BlockType } from '../block/types.ts'
 import { textRun, type RichTextRun } from '../contracts/rich-text.ts'
 import { pageToMarkdown, type MarkdownLinks } from '../export/markdown.ts'
 import { plainTextForBlocks } from './block-clipboard.ts'
-import { blockMenuItems, setCodeWrapSelectionCommand } from './block-menu.ts'
+import { blockMenuItems, setCodeViewSelectionCommand, setCodeWrapSelectionCommand } from './block-menu.ts'
 import { BlockSelection } from './block-selection.ts'
 import { codeBlockInfo, setCodeCaptionCommand, setCodeLanguageCommand, setCodeWrapCommand } from './code-block.ts'
 import { turnIntoCommand } from './commands.ts'
@@ -167,6 +167,23 @@ describe('② 블록 메뉴의 코드 항목', () => {
     assert.equal(both.child('code:wrap')?.checked, true)
     for (const id of ['code:language', 'code:caption', 'code:copy']) assert.equal(both.child(id)?.enabled, false, id)
     assert.equal(menu(select(stateOf([a, b, p]), a.id, p.id)).top.enabled, false)
+  })
+
+  test('★ 도표 보기(MM-1) — 고른 것이 모두 Mermaid 일 때만 서고 · 고르면 키를 쓰고 · 나눠 보기는 지운다', () => {
+    const a = code('graph TD', { language: 'mermaid' })
+    const b = code('graph LR', { language: 'mermaid' }, { code_view: 'code' })
+    const c = code('x', { language: 'python' })
+    const views = (state: EditorState) => blockMenuItems(state, deps).find((i) => i.id === 'code_view')?.children
+    assert.equal(views(select(stateOf([a, b, c]), a.id, c.id)), undefined, 'Mermaid 가 아닌 코드에 도표 보기가 섰다')
+    assert.deepEqual(views(select(stateOf([a, b, c]), a.id))?.map((i) => [i.label, i.checked]), [['나눠 보기', true], ['미리보기', false], ['코드', false]])
+    const both = select(stateOf([a, b, c]), a.id, b.id)
+    assert.ok(views(both)?.every((i) => i.checked === false), '서로 다르면 아무것도 고르지 않은 것이다')
+    const next = run(both, setCodeViewSelectionCommand('preview'))
+    assert.ok(next)
+    assert.deepEqual([formatOf(next, a.id), formatOf(next, b.id)], [{ code_view: 'preview' }, { code_view: 'preview' }])
+    const back = run(next, setCodeViewSelectionCommand('split'))
+    assert.ok(back)
+    assert.deepEqual([formatOf(back, a.id), formatOf(back, b.id)], [{}, {}])
   })
 
   test('★ 줄바꿈 명령은 고른 코드 블록 전부를 한 트랜잭션에 · 코드가 아닌 블록은 건너뛴다', () => {
