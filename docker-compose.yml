@@ -20,6 +20,8 @@ services:
     image: notion-clone/postgres:16-bigm
     container_name: notion-clone-db
     restart: unless-stopped
+    # 기본 100 이면 앱 · 협업 서버의 풀(저마다 10)과 e2e 여러 판이 함께 돌 때 접속이 모자란다
+    command: ["postgres", "-c", "max_connections=200"]
     environment:
       POSTGRES_USER: notion
       POSTGRES_PASSWORD: notion_dev_only

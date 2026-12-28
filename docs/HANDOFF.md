@@ -3429,7 +3429,7 @@ CRDT 다음(코멘트 · 멘션 · 알림 · 인박스)이 지켜야 할 것 —
    박지 않는다. 그게 그 표의 존재 이유다). 저장은 `PATCH /views/{viewId}`.
 6. **"더 보기" 50행** — `nextCursor` 를 그대로 다시 보낸다. 무한 스크롤을 만들지 않는다
    (F-03-17: 누적 10,000건 상한이 있고 "전부 훑는" 로직은 반드시 깨진다).
-7. **e2e 검사 추가** — `scripts/e2e-editor.mjs`. 화면에 기대는 것을 만들었으므로 필수다.
+7. **e2e 검사 추가** — `scripts/e2e/sections/<조각 ID>.mjs` 하나 + `scripts/e2e/order.json` 의 차례(HC-3). 화면에 기대는 것을 만들었으므로 필수다.
 
 **의존성을 늘리지 않기로 했다**
 F-03-16 은 TanStack Table + `@tanstack/react-virtual` 을 권하지만, 우리는 **필터·정렬·페이지네이션이
@@ -3543,7 +3543,7 @@ W7 항목별 상태:
   `perm_scope_id` 재계산
 - `src/lib/nav/recent.ts` — 최근 방문 · 즐겨찾기. **권한은 조회 시점에 다시 건다**
 - `src/lib/editor/pm-blocks.ts` 의 `canNestUnder()` — "이 블록 밑에 자식을 둘 수 있는가". Tab·드롭이 공유한다
-- `scripts/e2e-editor.mjs` — **실제 브라우저 검증**(`npm run e2e`). 브라우저에 기대는 것을 만들면 여기에 검사를 더한다
+- `scripts/e2e-editor.mjs` · `scripts/e2e/sections/*.mjs` — **실제 브라우저 검증**(`npm run e2e`). 앞의 것은 뼈대(서버 · 브라우저 · 공용 도우미), 절은 파일 하나씩이다(HC-3). 브라우저에 기대는 것을 만들면 절 파일에 검사를 더한다
 - `src/lib/editor/schema.ts` · `pm-adapter.ts` · `commands.ts` · `keymap.ts` · `input-rules.ts` · `slash-menu.ts`
 - `src/lib/auth/route-session.ts` · `page-session.ts` — 라우트 진입 게이트(거부 코드 매핑 한 곳)
 - `src/lib/testing/db-fixtures.ts` — `SessionContext` 를 캐스팅 없이 발급하는 테스트 픽스처

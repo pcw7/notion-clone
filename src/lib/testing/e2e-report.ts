@@ -71,19 +71,20 @@ export function rerunGates(fresh: readonly CheckResult[]): { readonly gates: rea
 export const SECTION_THREW = '절이 예외로 끝났다 — 이 절의 남은 검사는 돌지 않았다'
 
 /**
- * 절을 끝낸 예외 한 줄 — 메시지와 스크립트 안의 자리(`e2e-editor.mjs:줄`). 자리는 게이트가 사는 `main` 의 프레임을 먼저 고른다 —
- * 평가 · 기다림 도우미 안의 던진 줄은 어느 검사였는지 말하지 않는다. 평가의 예외는 페이지의 스택(`at <anonymous>:3:45`)을 여러 줄로
+ * 절을 끝낸 예외 한 줄 — 메시지와 절 파일 안의 자리(`tv-1.mjs:줄`). 자리는 절의 몸(`run`)의 프레임을 먼저 고른다 — 평가 · 기다림
+ * 도우미 안의 던진 줄은 어느 검사였는지 말하지 않는다. 평가의 예외는 페이지의 스택(`at <anonymous>:3:45`)을 여러 줄로
  * 싣는다 — 보고의 들여쓴 한 줄로 편다.
  */
-export function thrownDetail(thrown: unknown, script = 'e2e-editor.mjs'): string {
+export function thrownDetail(thrown: unknown): string {
   if (!(thrown instanceof Error)) return String(thrown)
   const message = thrown.message.replace(/\s*\n\s*/g, ' ⏎ ')
   const frames = (thrown.stack ?? '')
     .split('\n')
-    .map((line) => ({ line, m: line.match(/([\w.-]+\.m?[jt]s):(\d+):\d+\)?\s*$/) }))
-    .filter((f) => f.m !== null && f.m[1] === script)
-  const at = frames.find((f) => /\bmain \(/.test(f.line)) ?? frames[0]
-  return at ? `${message} (${script}:${at.m![2]})` : message
+    .map((line) => ({ line, m: line.match(/\/scripts\/(e2e\/sections\/)?([\w.-]+\.mjs):(\d+):\d+\)?\s*$/) }))
+    .filter((f) => f.m !== null && (f.m[1] !== undefined || f.m[2] === 'e2e-editor.mjs'))
+  const inSection = frames.filter((f) => f.m![1] !== undefined)
+  const at = inSection.find((f) => /\brun \(/.test(f.line)) ?? inSection[0] ?? frames[0]
+  return at ? `${message} (${at.m![2]}:${at.m![3]})` : message
 }
 
 /**
@@ -205,6 +206,27 @@ export function parseRunSummary(log: string): RunSummary | null {
     known: counts === null ? null : Number(counts[2]),
     rerun: rerun === null || rerun[1] === '' ? null : rerun[1],
   }
+}
+
+// ── 판을 조각으로 — 절을 나눠 동시에 돌고 끝 줄을 합친다(HC-3) ──
+
+/**
+ * `E2E_SHARD="2/3"` — 셋으로 나눈 것 가운데 둘째가 맡는 것. 비면 모두다. 차례대로 하나씩 돌려 나눈다 — 느린 절과 비슷한 절이 이웃해 있어 잘라
+ * 나누면 한 조각에 몰린다. 모양이 틀리면 던진다(조용히 모두 돌거나 하나도 안 돌면 판이 거짓말을 한다).
+ */
+export function shardPick<T>(items: readonly T[], spec: string | undefined): T[] {
+  if (spec === undefined || spec === '') return [...items]
+  const m = /^(\d+)\/(\d+)$/.exec(spec)
+  const [mine, of] = m === null ? [0, 0] : [Number(m[1]), Number(m[2])]
+  if (mine < 1 || mine > of) throw new Error(`E2E_SHARD 는 "몇째/몇 조각": ${spec}`)
+  return items.filter((_, i) => i % of === mine - 1)
+}
+
+/** 조각들의 끝을 하나로 — 수는 더하고 다시 돌릴 게이트는 잇는다. */
+export function mergeSummaries(parts: readonly RunSummary[]): RunSummary {
+  const sum = (pick: (p: RunSummary) => number | null) => parts.some((p) => pick(p) === null) ? null : parts.reduce((n, p) => n + pick(p)!, 0)
+  const rerun = parts.flatMap((p) => (p.rerun === null ? [] : [p.rerun]))
+  return { passed: sum((p) => p.passed)!, total: sum((p) => p.total)!, fresh: sum((p) => p.fresh), known: sum((p) => p.known), rerun: rerun.length === 0 ? null : rerun.join(',') }
 }
 
 // ── 복사본 판의 주소 — 따로 DB · 따로 Valkey 번호 ──

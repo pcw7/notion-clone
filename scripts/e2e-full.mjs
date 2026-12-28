@@ -4,6 +4,7 @@
  *
  *   npm run e2e:full                      # origin/main 을 받아 복사본에서 빌드하고 전체 판 · 새 실패의 게이트는 한 번 더(홀로)
  *   npm run e2e:full -- --ref=<커밋>       # 다른 커밋(예: 머지 전 브랜치의 HEAD — 커밋된 것만 돈다)
+ *   npm run e2e:full -- --shards=1        # 나누지 않고 한 줄로(기본은 셋으로 나눠 동시에)
  *   npm run e2e:full -- --only="<게이트>"  # 복사본의 마지막 빌드 · DB 그대로 그 게이트만(E2E_ONLY 와 같은 값) — 체크아웃 · DB 새로 만들기 ·
  *                                         # 빌드를 건너뛴다. 복사본 환경(포트 3200 대 · `_e2e` DB · Valkey 1)에서만 떨어지는 것을 가를 때
  *
@@ -16,8 +17,11 @@
  *   - DB: 같은 Postgres 의 다른 DB(`E2E_FULL_DB` · 기본 `<DB>_e2e`) — **판마다 지우고 새로 만든다**(확장은 원래 DB 와 같게 ·
  *     정렬 로캘이 원래 DB 와 같은지 확인 · 마이그레이션은 그 커밋의 것). 원래 DB 를 같이 쓰면 DB 전체를 훑는 검사(perf_event 등)가
  *     다른 판의 행을 본다
- *   - Valkey: 같은 서버의 다른 번호(`E2E_FULL_REDIS_DB` · 기본 1)
+ *   - Valkey: 같은 서버의 다른 번호(`E2E_FULL_REDIS_DB` · 기본 1 · 조각마다 하나씩 뒤로)
  *   - 포트: 3200 · 3201 · 3202(`E2E_FULL_PORT` 가 첫 번호) — 작업 트리의 판은 3100 대
+ *
+ * 나눠 돌기(HC-3) — 한 줄로 돌면 두 시간이 넘는다. 절을 차례대로 하나씩 나눠 맡은 조각 셋이 **따로 DB**(첫 조각의 것을 본떠 만든다) · 따로 Valkey
+ * 번호 · 따로 포트(3200 · 3210 · 3220)로 함께 돈다. 빌드는 하나를 같이 쓴다. 조각마다 `…-e2e-1.log` 가 남고, 합친 끝 줄은 `…-e2e.log` 에 쓴다.
  *
  * 로그는 복사본의 `.e2e-full/` 에 남는다. 끝에 e2e 의 끝 줄(느린 절 · 알려진 실패 · 새 실패 · 다시 돌리기 · `N / M 통과`)을 옮기고,
  * 새 실패가 있으면 그 게이트만 같은 빌드 · 같은 DB 로 한 번 더 돌려 홀로도 떨어지는지 적는다. 종료 코드는 첫 판의 새 실패만 본다.
@@ -32,7 +36,8 @@ import pg from 'pg'
 
 import { trimTurboCache } from './trim-turbo-cache.mjs'
 
-const { databaseOf, formatSeconds, parseDotEnv, parseRunSummary, withDatabase, withRedisDb } = await import('../src/lib/testing/e2e-report.ts')
+const { countsLine, databaseOf, formatSeconds, mergeSummaries, parseDotEnv, parseRunSummary, RERUN_PREFIX, withDatabase, withRedisDb } =
+  await import('../src/lib/testing/e2e-report.ts')
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DIR = resolve(process.env.E2E_FULL_DIR ?? join(ROOT, '..', `${basename(ROOT)}-full`))
@@ -41,6 +46,8 @@ const args = process.argv.slice(2)
 const ref = args.find((a) => a.startsWith('--ref='))?.slice('--ref='.length) ?? 'origin/main'
 /** 마지막 빌드 · DB 그대로 이 게이트만(머리말) — 없으면 전체 판. */
 const only = args.find((a) => a.startsWith('--only='))?.slice('--only='.length) || null
+/** 몇 조각으로 나눠 함께 도는가. 조각마다 앱 · 협업 서버 · 브라우저가 하나씩이라 더 늘리면 부하로 떨어지는 검사가 생긴다. */
+const SHARDS = only !== null ? 1 : Number(args.find((a) => a.startsWith('--shards='))?.slice('--shards='.length) ?? 3)
 const PORT = Number(process.env.E2E_FULL_PORT ?? 3200)
 const BROWSER = process.env.E2E_BROWSER ?? (existsSync('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe') ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : undefined)
 
@@ -122,16 +129,21 @@ if (!mainDbUrl) fail('.env 에 DATABASE_URL 이 없다')
 const mainDb = databaseOf(mainDbUrl)
 const e2eDb = process.env.E2E_FULL_DB ?? `${mainDb}_e2e`
 if (e2eDb === mainDb) fail(`복사본 판의 DB 가 원래 DB 와 같다(${e2eDb}) — 지우는 판이라 멈춘다`)
+if (!Number.isInteger(SHARDS) || SHARDS < 1 || SHARDS > 4) fail(`--shards 는 1~4: ${SHARDS}`)
 const e2eDbUrl = withDatabase(mainDbUrl, e2eDb)
-const env = {
+/** i 번째 조각(0부터)의 DB — 첫 조각은 이름 그대로. */
+const shardDb = (i) => (i === 0 ? e2eDb : `${e2eDb}_${i + 1}`)
+const envOf = (i) => ({
   ...process.env,
-  DATABASE_URL: e2eDbUrl,
-  REDIS_URL: withRedisDb(process.env.REDIS_URL ?? dotenv.REDIS_URL ?? 'redis://localhost:6379', Number(process.env.E2E_FULL_REDIS_DB ?? 1)),
-  E2E_PORT: String(PORT),
-  E2E_COLLAB_PORT: String(PORT + 1),
-  E2E_HOOK_PORT: String(PORT + 2),
+  DATABASE_URL: withDatabase(mainDbUrl, shardDb(i)),
+  REDIS_URL: withRedisDb(process.env.REDIS_URL ?? dotenv.REDIS_URL ?? 'redis://localhost:6379', Number(process.env.E2E_FULL_REDIS_DB ?? 1) + i),
+  E2E_PORT: String(PORT + i * 10),
+  E2E_COLLAB_PORT: String(PORT + i * 10 + 1),
+  E2E_HOOK_PORT: String(PORT + i * 10 + 2),
+  ...(SHARDS > 1 ? { E2E_SHARD: `${i + 1}/${SHARDS}` } : {}),
   ...(BROWSER ? { E2E_BROWSER: BROWSER } : {}),
-}
+})
+const env = envOf(0)
 
 // ── 4. DB — 지우고 새로 · 확장과 로캘은 원래 DB 와 같게 · 마이그레이션(`--only` 면 그대로 — 마지막 판이 남긴 상태에서 돈다) ──
 if (only === null) {
@@ -156,7 +168,15 @@ if (only === null) {
   await fresh.end()
   const log = join(LOGS, `${stamp}-migrate.log`)
   if ((await runLogged(process.execPath, ['scripts/migrate.mjs'], { cwd: DIR, env, log })) !== 0) fail(`마이그레이션 실패\n${tail(log, 30)}`)
-  say(`DB ${e2eDb} 를 새로 만들었다 — 확장 ${extensions.length}개 · 로캘 ${loc(got)} · 마이그레이션`)
+  // 나머지 조각의 DB 는 막 마이그레이션한 첫 DB 를 본뜬다(확장 · 로캘 · 스키마가 그대로 따라온다)
+  const copier = new pg.Client({ connectionString: mainDbUrl })
+  await copier.connect()
+  for (let i = 1; i < SHARDS; i += 1) {
+    await copier.query(`DROP DATABASE IF EXISTS ${shardDb(i)} WITH (FORCE)`)
+    await copier.query(`CREATE DATABASE ${shardDb(i)} TEMPLATE ${e2eDb}`)
+  }
+  await copier.end()
+  say(`DB ${e2eDb}${SHARDS > 1 ? ` 와 조각의 DB ${SHARDS - 1}개` : ''} 를 새로 만들었다 — 확장 ${extensions.length}개 · 로캘 ${loc(got)} · 마이그레이션`)
 }
 
 // ── 5. 빌드(`--only` 면 마지막 것) ──
@@ -191,20 +211,29 @@ if (only !== null) {
   process.exit(result.passed === result.total ? 0 : 1)
 }
 const runLog = join(LOGS, `${stamp}-e2e.log`)
-say(`전체 판 시작 — 포트 ${PORT} · DB ${e2eDb} · 로그 ${runLog}`)
+say(`전체 판 시작 — ${SHARDS}조각 · 포트 ${PORT} 부터 · DB ${e2eDb} · 로그 ${runLog}`)
 let t = Date.now()
-await runLogged(process.execPath, E2E, { cwd: DIR, env, log: runLog })
-const first = parseRunSummary(readFileSync(runLog, 'utf8'))
-if (first === null) fail(`판이 끝 줄 없이 끝났다(실행 실패) — 로그 꼬리:\n${tail(runLog, 30)}`, 1)
+const shardLogs = SHARDS === 1 ? [runLog] : Array.from({ length: SHARDS }, (_, i) => join(LOGS, `${stamp}-e2e-${i + 1}.log`))
+await Promise.all(shardLogs.map((log, i) => runLogged(process.execPath, E2E, { cwd: DIR, env: envOf(i), log })))
+const parts = shardLogs.map((log) => {
+  const part = parseRunSummary(readFileSync(log, 'utf8'))
+  if (part === null) fail(`판이 끝 줄 없이 끝났다(실행 실패) — ${log} 의 꼬리:\n${tail(log, 30)}`, 1)
+  return part
+})
+const first = mergeSummaries(parts)
+if (SHARDS > 1) {
+  const each = shardLogs.map((log, i) => `── 조각 ${i + 1}/${SHARDS} · ${parts[i].passed} / ${parts[i].total} ──\n${ending(log).replace(/^(\d+ \/ \d+) 통과$/gm, '이 조각 $1')}`)
+  writeFileSync(runLog, `${each.join('\n\n')}\n\n── 합쳐서 ──\n${countsLine(first.fresh ?? first.total - first.passed, first.known ?? 0)}\n${first.rerun === null ? '' : `${RERUN_PREFIX}"${first.rerun}"\n`}${first.passed} / ${first.total} 통과\n`)
+}
 say(`전체 판 끝 — ${formatSeconds(Date.now() - t)}`)
-console.log(`\n${ending(runLog)}\n`)
+console.log(`\n${SHARDS > 1 ? readFileSync(runLog, 'utf8').trimEnd() : ending(runLog)}\n`)
 
 let again = null
 if (first.rerun !== null) {
   const rerunLog = join(LOGS, `${stamp}-rerun.log`)
   say(`새 실패의 게이트만 한 번 더(홀로 · 같은 빌드 · 같은 DB) — E2E_ONLY="${first.rerun}"`)
   t = Date.now()
-  await runLogged(process.execPath, E2E, { cwd: DIR, env: { ...env, E2E_ONLY: first.rerun }, log: rerunLog })
+  await runLogged(process.execPath, E2E, { cwd: DIR, env: { ...env, E2E_SHARD: '', E2E_ONLY: first.rerun }, log: rerunLog })
   again = parseRunSummary(readFileSync(rerunLog, 'utf8'))
   say(`다시 돈 판 끝 — ${formatSeconds(Date.now() - t)} · 로그 ${rerunLog}`)
   console.log(`\n${ending(rerunLog)}\n`)
