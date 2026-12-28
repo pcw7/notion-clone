@@ -40,7 +40,6 @@ import { canOpenDatabase } from './row-access.ts'
  * (7b-5a — 브라우저도 쓴다).
  */
 export { FORM_QUESTION_TYPES, type FormQuestionType, type ShowWhen }
-export const isFormQuestionType = (t: unknown): t is FormQuestionType => (FORM_QUESTION_TYPES as readonly unknown[]).includes(t)
 
 export const DEFAULT_FORM_NAME = '폼'
 const MAX_VIEW_NAME = 100
@@ -399,15 +398,6 @@ export async function createFormView(
 
 // ── 설정 ──────────────────────────────────────────────────────────────
 
-export type FormSettingsPatch = {
-  readonly title?: string | null
-  readonly description?: string | null
-  readonly submitLabel?: string | null
-  readonly confirmationTitle?: string | null
-  readonly confirmationBody?: string | null
-  readonly access?: FormAccess
-}
-
 const TEXT_FIELDS = [
   ['title', 'title', LIMITS.title],
   ['description', 'description', LIMITS.description],
@@ -525,15 +515,6 @@ export async function updateFormSettings(ctx: SessionContext, viewId: string, pa
 }
 
 // ── 질문 ──────────────────────────────────────────────────────────────
-
-export type FormQuestionInput = {
-  readonly propertyId: string
-  readonly label?: string | null
-  readonly helpText?: string | null
-  readonly required?: boolean
-  /** 보이기 조건(7b-5a · 정본 ⑬) — 앞에 선 질문만 근거 · 연산자는 근거의 타입이 정한다 · 비면 없다. */
-  readonly showWhen?: { readonly propertyId: string; readonly operator: ShowIfOperator; readonly optionId?: string | null } | null
-}
 
 /** 받은 조건의 모양 — 틀리면 undefined(근거가 앞에 섰는지 · 연산자가 그 타입의 것인지는 명령이 속성을 읽고 본다). */
 function parseShowWhen(raw: unknown): ShowWhen | null | undefined {

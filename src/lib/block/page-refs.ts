@@ -30,12 +30,10 @@ const { blockContainer: CONTAINER, blockGroup: GROUP } = blockSchema.nodes
 /** 참조의 종류 — 하위 페이지 · 인라인 데이터베이스(I-1 · 정본 §3.5 [보강 I-1]). 둘 다 같은 모양의 컨테이너다. */
 export type RefKind = 'page' | 'database'
 
-/** 하위 페이지 참조 노드. 제목을 싣지 않는다 — 그 페이지의 것이고 볼 권한이 있어야 한다(`editor/schema.ts`). */
-export function pageRefNode(pageId: string): PmNode {
-  return refNode(pageId, 'page')
-}
-
-/** 참조 노드 — 인라인 데이터베이스면 `database_ref`(이름을 싣지 않는다 · 하위 페이지와 같은 까닭). */
+/**
+ * 참조 노드 — 하위 페이지(`page_ref`) · 인라인 데이터베이스(`database_ref`). 제목 · 이름을 싣지 않는다 — 그 페이지 · 데이터베이스의 것이고
+ * 볼 권한이 있어야 한다(`editor/schema.ts`).
+ */
 export function refNode(blockId: string, kind: RefKind): PmNode {
   const name = kind === 'database' ? DATABASE_REF_NODE : PAGE_REF_NODE
   return CONTAINER.create({ blockId }, [blockSchema.nodes[name].create({ props: {}, format: {} })])

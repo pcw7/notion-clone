@@ -23,7 +23,6 @@ export const PASSKEY_LABEL_MAX = 60
 export const PASSKEY_CHALLENGE_TTL_SECONDS = 5 * 60
 /** 패스키 로그인 도전값을 찾는 임의 id 의 쿠키(httpOnly · SameSite=Lax · 로그인 경로에만 간다) — 아직 사용자를 모르므로 이 id 로 찾는다. */
 export const PASSKEY_LOGIN_COOKIE = 'nc_passkey_login'
-export const MAX_MFA_METHODS = 4 // TOTP 2 + SMS 2. 1차 출처
 export const BACKUP_CODE_COUNT = 6 // 1회용. 1차 출처
 
 // ── 로그인 코드 (OTP) ─────────────────────────────────────────────────
@@ -78,9 +77,3 @@ export const DEVICE_REPORT_TTL_DAYS = 7
 export const CODE_REQUEST_PER_EMAIL = { limit: 3, windowSeconds: 5 * 60 } as const
 /** IP당 15분에 10회 */
 export const CODE_REQUEST_PER_IP = { limit: 10, windowSeconds: 15 * 60 } as const
-
-// ── 삭제 · 복원 ───────────────────────────────────────────────────────
-
-export const DELETED_USER_GRACE_DAYS = 30 // 1차 출처
-export const REJOIN_PRIVATE_PAGE_RESTORE_DAYS = 30 // 1차 출처
-export const TEMP_MEMBER_MAX_DAYS = 365 // 06 F-06-02 와 동일

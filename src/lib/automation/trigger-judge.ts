@@ -13,8 +13,6 @@ import type { FilterLeaf } from '../database/filter.ts'
 
 export type TriggerMode = 'any' | 'all'
 
-export const TRIGGER_MODES: readonly TriggerMode[] = ['any', 'all']
-
 export const isTriggerMode = (v: unknown): v is TriggerMode => v === 'any' || v === 'all'
 
 /** "여러 옵션 중 하나" 의 잎 수 — 2 ~ 10. */

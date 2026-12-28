@@ -3,8 +3,7 @@
  *
  * 정본 F-01-15 UI: *"드래그 앤 드롭 업로드, 붙여넣기 업로드"*,
  * 시나리오: *"파일 드래그 앤 드롭 → 타입에 따라 image/video/audio/pdf/file 블록 자동 선택."*
- * 우리는 image 만 P0 이므로 나머지 타입은 **받지 않고 이유를 말한다** — 조용히
- * 무시하면 사용자는 파일이 어디로 갔는지 모른다.
+ * 타입은 MIME 으로 고르고(`classifyFiles`) 가리기 · 거절은 서버가 한다.
  *
  * ──────────────────────────────────────────────────────────────────────
  * 놓을 자리는 새로 정하지 않는다
@@ -78,31 +77,6 @@ export function classifyFiles(files: ArrayLike<File> | null | undefined): Droppe
     out.push({ file, type: atomTypeOf(file.type) })
   }
   return out
-}
-
-/** 이미지만 이 자리에서 처리한다. 나머지는 몇 개였는지만 세어 알린다. */
-export type FilePartition = { readonly images: File[]; readonly rejected: number }
-
-/**
- * 드롭·붙여넣기로 들어온 파일을 가른다.
- *
- * MIME 이 비어 있는 파일은 받지 않는다 — 확장자로 추측해 올리면 서버가
- * `unsupported_type` 으로 되돌려 보내고, 사용자는 "왜 어떤 건 되고 어떤 건
- * 안 되는지" 알 수 없는 상태가 된다. 판단 기준은 `limits.ts` 한 곳이다.
- */
-export function partitionImageFiles(files: ArrayLike<File> | null | undefined): FilePartition {
-  const images: File[] = []
-  let rejected = 0
-  for (let i = 0; i < (files?.length ?? 0); i += 1) {
-    const file = files![i]
-    if (isAllowedMime(file.type)) images.push(file)
-    else rejected += 1
-  }
-  return { images, rejected }
-}
-
-export function rejectionNotice(count: number): string {
-  return `${count}개는 넣지 않았습니다 — 지금은 PNG · JPEG · GIF · WEBP 이미지만 넣을 수 있습니다.`
 }
 
 /** 아직 아무것도 가리키지 않는 이미지 · 파일(F-1b) · 비디오(F-2) · 오디오(AU-1) 블록 — 모양이 같은 원자다. */
@@ -243,11 +217,6 @@ export function takeQueuedUpload(view: EditorView, blockId: string): File | null
 // ── 실행 ──────────────────────────────────────────────────────────────
 
 /**
- * 파일들을 이미지 블록으로 만든다. 넣을 자리는 현재 선택이다.
- *
- * @returns 하나라도 처리했으면 true — 이벤트를 우리가 먹었다는 뜻이다.
- */
-/**
  * 떨어진 파일들을 블록으로 만든다(F-1b) — 이미지는 이미지 블록 · 그 밖은 파일 블록. 넣을 자리는 현재 선택이다.
  *
  * @returns 하나라도 처리했으면 true — 이벤트를 우리가 먹었다는 뜻이다.
@@ -258,19 +227,6 @@ export function insertDroppedFiles(view: EditorView, dropped: readonly DroppedFi
   entries.forEach((entry, i) => queueUpload(view, entry.id, dropped[i].file))
   const ok = insertAtomBlocksCommand(entries, deps, place)(view.state, view.dispatch.bind(view))
   if (!ok) for (const entry of entries) takeQueuedUpload(view, entry.id)
-  return ok
-}
-
-export function insertImageFiles(view: EditorView, files: FilePartition, deps: CommandDeps): boolean {
-  if (files.rejected > 0) deps.onRefused?.(rejectionNotice(files.rejected))
-  if (files.images.length === 0) return files.rejected > 0
-
-  const ids = files.images.map(() => (deps.newId ?? newBlockId)())
-  // ⚠ 큐가 먼저다(머리말).
-  ids.forEach((id, i) => queueUpload(view, id, files.images[i]))
-
-  const ok = insertImageBlocksCommand(ids, deps)(view.state, view.dispatch.bind(view))
-  if (!ok) for (const id of ids) takeQueuedUpload(view, id)
   return ok
 }
 

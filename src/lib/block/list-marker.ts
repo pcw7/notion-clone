@@ -42,28 +42,6 @@ export function autoListFormat(parent: ListFormat | null): ListFormat {
   return parent === null ? 'numbers' : LIST_FORMATS[(LIST_FORMATS.indexOf(parent) + 1) % LIST_FORMATS.length]!
 }
 
-const ROMAN: readonly (readonly [number, string])[] = [
-  [1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i'],
-]
-
-/** 번호의 글 — CSS `lower-alpha` · `lower-roman` 과 같다(범위 밖 — 글자는 0, 로마는 0 · 4000 이상 — 은 숫자로 물러난다). */
-export function formatListNumber(n: number, format: ListFormat): string {
-  if (format === 'letters' && n >= 1) {
-    let out = ''
-    for (let rest = n; rest > 0; rest = Math.floor((rest - 1) / 26)) out = String.fromCharCode(97 + ((rest - 1) % 26)) + out
-    return out
-  }
-  if (format === 'roman' && n >= 1 && n <= 3999) {
-    let out = ''
-    let rest = n
-    for (const [value, letters] of ROMAN) {
-      for (; rest >= value; rest -= value) out += letters
-    }
-    return out
-  }
-  return String(n)
-}
-
 export type ListMarker = {
   readonly format: ListFormat
   readonly number: number

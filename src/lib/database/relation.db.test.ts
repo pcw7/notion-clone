@@ -30,7 +30,7 @@ import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts
 import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase, listDatabases } from './database.ts'
 import { getSchema } from './property.ts'
-import { readRelationValue } from './property-types.ts'
+import { readRelationValue, RELATION_CACHE_LIMIT } from './property-types.ts'
 import { createRow, trashRow, updateCells } from './row.ts'
 import {
   addRelationProperty,
@@ -243,7 +243,7 @@ describe('② relation 은 셀이 아니다 (C2)', () => {
     const linked = unwrap(await linkRows(fx.owner.ctx, task, relId, { add: many }))
     const value = readRelationValue(linked.properties[relId])
     assert.equal(value.count, 27)
-    assert.deepEqual(value.relation.map((r) => r.id), many.slice(0, 25))
+    assert.deepEqual(value.relation.map((r) => r.id), many.slice(0, RELATION_CACHE_LIMIT))
 
     // 셀을 고쳐도(EAV 트리거가 재생성) relation 이 캐시에서 사라지지 않는다 — 두 트리거가 같은 함수를 부른다.
     const retitled = unwrap(

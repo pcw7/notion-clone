@@ -336,13 +336,6 @@ export function specOf(t: BlockType): BlockTypeSpec {
   return BLOCK_TYPES[t]
 }
 
-const LAYOUT_SET: ReadonlySet<string> = new Set(LAYOUT_BLOCK_TYPES)
-
-/** 배치 틀인가(컬럼 목록 · 컬럼). */
-export function isLayoutBlockType(t: unknown): t is LayoutBlockType {
-  return typeof t === 'string' && LAYOUT_SET.has(t)
-}
-
 /** 최소 컬럼 수 — 하나 남은 컬럼 목록은 풀린다(F-01-12 *"컬럼이 1개만 남음 → column_list 를 해제하고 자식을 부모로 승격"*). */
 export const MIN_COLUMNS = 2
 
@@ -392,7 +385,8 @@ export function wrapUnsupported(
 }
 
 /**
- * 저장 시 원본으로 되돌린다. **라운드트립 무손실의 핵심.**
+ * 감싼 것을 원본으로 되돌린다 — 감싸기가 잃는 것이 없음을 시험이 이것으로 본다. 제품은 아직 부르지 않는다: 모르는 타입은 **감싼 채로 저장되고**
+ * 원본은 payload 에 통째로 남는다. 그 타입을 나중에 알게 되면 이것으로 푼다.
  *
  * @returns unsupported 가 아니면 `null`.
  */

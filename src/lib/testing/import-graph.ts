@@ -7,12 +7,14 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-/** 디렉터리 아래의 `.ts` · `.tsx`(테스트 파일은 뺀다). */
-export function walkSources(dir: string, out: string[] = []): string[] {
+const isProductSource = (name: string): boolean => /\.(ts|tsx)$/.test(name) && !/\.test\.ts$/.test(name)
+
+/** 디렉터리 아래의 `.ts` · `.tsx`(테스트 파일은 뺀다). 다른 파일을 모으려면 파일 이름을 받는 `accept` 를 준다. */
+export function walkSources(dir: string, out: string[] = [], accept: (name: string) => boolean = isProductSource): string[] {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name)
-    if (statSync(full).isDirectory()) walkSources(full, out)
-    else if (/\.(ts|tsx)$/.test(name) && !/\.test\.ts$/.test(name)) out.push(full)
+    if (statSync(full).isDirectory()) walkSources(full, out, accept)
+    else if (accept(name)) out.push(full)
   }
   return out
 }

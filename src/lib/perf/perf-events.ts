@@ -1,5 +1,5 @@
 /**
- * 성능 계측 — 측정값 다듬기 · 경로의 틀 · 백분위 (플랫폼 잔여 10e-1a · F-12-18 · 순수)
+ * 성능 계측 — 측정값 다듬기 · 경로의 틀 (플랫폼 잔여 10e-1a · F-12-18 · 순수)
  *
  * 정본: 00-canonical-data-model.md §3.10 끝 [보강] 성능 계측
  *       12-platform-ux.md F-12-18 *"P95 를 본다"* · *"sample_rate 와 completed 를 같이 저장"* · *"계측 payload 에 페이지 제목 · 본문이 섞이면
@@ -68,12 +68,4 @@ export function normalizePerfEvent(raw: unknown): PerfEvent | null {
 export function normalizePerfBatch(raw: unknown): PerfEvent[] {
   if (!Array.isArray(raw)) return []
   return raw.slice(0, MAX_PERF_BATCH).map(normalizePerfEvent).filter((e): e is PerfEvent => e !== null)
-}
-
-/** 백분위(가장 가까운 순위) — 비면 null. `p` 는 0~100. */
-export function percentile(values: readonly number[], p: number): number | null {
-  if (values.length === 0) return null
-  const sorted = [...values].sort((a, b) => a - b)
-  const rank = Math.ceil((Math.min(Math.max(p, 0), 100) / 100) * sorted.length)
-  return sorted[Math.max(rank, 1) - 1]!
 }

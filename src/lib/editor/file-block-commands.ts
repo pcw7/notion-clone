@@ -62,10 +62,6 @@ function captionCommand(type: CaptionedType): (blockId: string, text: string) =>
   }
 }
 
-export function fileBlockInfo(state: EditorState, blockId: string): FileBlockInfo | null {
-  return blockInfoOf(state, blockId, FILE_TYPE)
-}
-
 export function fileCaptionInfo(state: EditorState, blockId: string): FileCaptionInfo | null {
   return captionInfoOf(blockInfoOf(state, blockId, FILE_TYPE))
 }

@@ -8,11 +8,11 @@
  * 아니라 규칙이다. 256자 상한은 노션의 규칙이 아니라 해시 비용의 상한이다(받아 줄 수 있는 입력의 끝).
  */
 
-export const PASSWORD_MIN_LENGTH = 8
+// 8 · 15 · 4 는 인증 정책 상수(`constants.ts`)에서 읽는다 — `PASSWORD_ALNUM_REQUIRED_BELOW` 이상이면 "글자와 숫자" 요구가 풀린다
+// (passphrase 를 막지 않는다).
+import { MIN_PASSWORD_LEN, MIN_UNIQUE_CHARS, PASSWORD_ALNUM_REQUIRED_BELOW } from './constants.ts'
+
 export const PASSWORD_MAX_LENGTH = 256
-/** 이 길이부터 "글자와 숫자" 요구가 풀린다(passphrase 를 막지 않는다). */
-export const PASSWORD_RELAXED_LENGTH = 15
-export const PASSWORD_MIN_UNIQUE = 4
 
 export type PasswordRuleId = 'length' | 'unique' | 'letter_and_digit' | 'max_length'
 
@@ -31,12 +31,12 @@ export function passwordRules(password: string): PasswordRule[] {
   const chars = codePoints(password)
   const length = chars.length
   const unique = new Set(chars).size
-  const relaxed = length >= PASSWORD_RELAXED_LENGTH
+  const relaxed = length >= PASSWORD_ALNUM_REQUIRED_BELOW
   const hasLetter = /\p{L}/u.test(password)
   const hasDigit = /\p{Nd}/u.test(password)
   return [
-    { id: 'length', applies: true, met: length >= PASSWORD_MIN_LENGTH },
-    { id: 'unique', applies: true, met: unique >= PASSWORD_MIN_UNIQUE },
+    { id: 'length', applies: true, met: length >= MIN_PASSWORD_LEN },
+    { id: 'unique', applies: true, met: unique >= MIN_UNIQUE_CHARS },
     { id: 'letter_and_digit', applies: !relaxed, met: relaxed || (hasLetter && hasDigit) },
     { id: 'max_length', applies: true, met: length <= PASSWORD_MAX_LENGTH },
   ]

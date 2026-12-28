@@ -92,8 +92,6 @@ export const MCP_TOOLS = [
   },
 ] as const
 
-export type McpToolName = (typeof MCP_TOOLS)[number]['name']
-
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 const fail = (text: string, status: McpCallStatus = 'error', targetId: string | null = null): ToolOutcome => ({ text, isError: true, status, targetId })

@@ -3,8 +3,7 @@
  *
  * 이 파일이 지키는 것 셋.
  *
- *   ① **이미지가 아닌 파일은 받지 않되 조용히 버리지 않는다.** 사용자가 끌어다
- *      놓은 파일이 어디로 갔는지 모르는 상태를 만들지 않는다.
+ *   ① **받는 이미지만 이미지 블록이 된다** — 그 밖(SVG · MIME 없음)은 파일 블록이다. 조용히 버리지 않는다.
  *   ② **자식이 있는 블록 위에 놓아도 자식이 딸려가지 않는다** (§7-4 최빈 버그).
  *      그리고 **줄을 쪼개지 않는다** — 원자 블록을 `replaceSelection` 에 맡기면
  *      캐럿 자리에서 문단이 갈라져 빈 줄이 남는다(이 파일이 실제로 잡았다).
@@ -31,9 +30,7 @@ import {
   emptyAtomBlock,
   insertAtomBlocksCommand,
   insertImageBlocksCommand,
-  partitionImageFiles,
   queueUpload,
-  rejectionNotice,
   takeQueuedUpload,
 } from './image-drop.ts'
 
@@ -80,30 +77,20 @@ const deps = (extra: Partial<CommandDeps> = {}): CommandDeps => ({ isCollapsed: 
 const png = (name = 'a.png') => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/png' })
 const other = (name: string, type: string) => new File([new Uint8Array([1])], name, { type })
 
-describe('★ 무엇을 받는가', () => {
-  test('허용 목록의 이미지만 받는다', () => {
-    const result = partitionImageFiles([png(), other('a.pdf', 'application/pdf'), png('b.png')])
-    assert.equal(result.images.length, 2)
-    assert.equal(result.rejected, 1)
+describe('★ 무엇이 어느 블록이 되는가', () => {
+  const types = (files: readonly File[] | null) => classifyFiles(files).map((d) => d.type)
+
+  test('SVG 는 이미지처럼 보이지만 이미지 블록이 아니다 — 스크립트를 품을 수 있다', () => {
+    assert.deepEqual(types([png(), other('a.svg', 'image/svg+xml')]), ['image', 'file'])
   })
 
-  test('SVG 는 이미지처럼 보이지만 받지 않는다 — 스크립트를 품을 수 있다', () => {
-    const result = partitionImageFiles([other('a.svg', 'image/svg+xml')])
-    assert.equal(result.images.length, 0)
-    assert.equal(result.rejected, 1)
-  })
-
-  test('MIME 이 비어 있으면 받지 않는다 — 확장자로 추측하지 않는다', () => {
-    assert.equal(partitionImageFiles([other('사진.png', '')]).images.length, 0)
+  test('MIME 이 비어 있으면 이미지로 보지 않는다 — 확장자로 추측하지 않는다', () => {
+    assert.deepEqual(types([other('사진.png', '')]), ['file'])
   })
 
   test('파일이 없으면 아무것도 아니다 — 평범한 붙여넣기로 넘어간다', () => {
-    assert.deepEqual(partitionImageFiles(null), { images: [], rejected: 0 })
-    assert.deepEqual(partitionImageFiles([]), { images: [], rejected: 0 })
-  })
-
-  test('★ 거부한 것은 조용히 버리지 않고 개수를 말한다', () => {
-    assert.ok(rejectionNotice(2).includes('2개'))
+    assert.deepEqual(types(null), [])
+    assert.deepEqual(types([]), [])
   })
 })
 

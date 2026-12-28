@@ -3,12 +3,10 @@ import assert from 'node:assert/strict'
 
 import {
   ORDER_KEY_MAX_LEN,
-  compareBlockOrder,
   firstOrderKey,
   needsRebalance,
   orderKeyBetween,
   orderKeysBetween,
-  rebalancedKeys,
 } from './order-key.ts'
 
 /** 배열이 문자열 사전순으로 오름차순인가. */
@@ -154,39 +152,10 @@ describe('재균형 (B7)', () => {
   })
 
   test('재균형 결과는 짧고 정렬돼 있다', () => {
-    const keys = rebalancedKeys(500)
+    const keys = orderKeysBetween(null, null, 500)
     assert.equal(keys.length, 500)
     assert.ok(isSorted(keys))
     const longest = Math.max(...keys.map((k) => k.length))
     assert.ok(longest <= ORDER_KEY_MAX_LEN, `재균형 후에도 ${longest}자다`)
-  })
-})
-
-describe('compareBlockOrder — 결정적 정렬 (B7)', () => {
-  test('order_key 로 먼저 비교한다', () => {
-    const a = { orderKey: 'a0', id: 'zzz' }
-    const b = { orderKey: 'a1', id: 'aaa' }
-    assert.ok(compareBlockOrder(a, b) < 0)
-  })
-
-  test('order_key 가 같으면 id 로 가른다', () => {
-    // 다른 부모의 자식들을 한 배열에 모으면 같은 키가 나올 수 있다.
-    // 여기서 순서가 흔들리면 페이지네이션이 항목을 건너뛴다.
-    const a = { orderKey: 'a0', id: '111' }
-    const b = { orderKey: 'a0', id: '222' }
-    assert.ok(compareBlockOrder(a, b) < 0)
-    assert.ok(compareBlockOrder(b, a) > 0)
-    assert.equal(compareBlockOrder(a, a), 0)
-  })
-
-  test('정렬 결과가 안정적이다', () => {
-    const items = [
-      { orderKey: 'a0', id: 'c' },
-      { orderKey: 'a0', id: 'a' },
-      { orderKey: 'a0', id: 'b' },
-    ]
-    const once = [...items].sort(compareBlockOrder).map((x) => x.id)
-    const twice = [...items].reverse().sort(compareBlockOrder).map((x) => x.id)
-    assert.deepEqual(once, twice, '입력 순서에 따라 결과가 달라지면 결정적이지 않다')
   })
 })

@@ -62,9 +62,6 @@ export type LockState = {
   readonly lockedAt: Date | null
 }
 
-/** 7f-1 의 이름 — 페이지 화면이 쓴다. */
-export type PageLockState = LockState
-
 /** 페이지 화면의 잠금 상태. 볼 수 없거나 살아 있는 페이지가 아니면 null. */
 export async function pageLockState(ctx: SessionContext, pageId: string): Promise<LockState | null> {
   return lockState(ctx, pageId, 'page')

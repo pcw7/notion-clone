@@ -62,7 +62,6 @@ import {
 import { COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths } from '../block/table.ts'
 import { asString, attrRecord, attrString, blockIdOf } from './attr-read.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
-import { COLORS } from '../contracts/rich-text.ts'
 
 /** 자식 페이지 참조 노드의 이름. 우리 모델의 `type='page'` 다. */
 export const PAGE_REF_NODE = 'page_ref'
@@ -566,8 +565,5 @@ export function isPlainTextNode(node: { readonly type: { readonly spec: { readon
 }
 
 export const BOOLEAN_MARK_NAMES: readonly BooleanMark[] = BOOLEAN_MARKS
-
-/** `color` 마크에 들어갈 수 있는 값 — 계약의 19색. */
-export const COLOR_VALUES = COLORS
 
 export type { BlockAttrs }
