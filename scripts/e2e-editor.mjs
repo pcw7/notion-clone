@@ -43510,7 +43510,9 @@ async function main() {
         const r = await fetch(url, { headers })
         return {
           status: r.status, type: r.headers.get('content-type') ?? '', disposition: r.headers.get('content-disposition') ?? '',
-          sniff: r.headers.get('x-content-type-options') ?? '', length: Number(r.headers.get('content-length') ?? 0),
+          sniff: r.headers.get('x-content-type-options') ?? '',
+          // 받은 바이트 — 머리말의 Content-Length 는 Next 16.4.5 의 보안 고침부터 라우트 응답에서 지워진다(DEP-1)
+          length: (await r.arrayBuffer()).byteLength,
         }
       }
       const html = new TextEncoder().encode(`<html><script>alert(${stamp})</script></html>`)
