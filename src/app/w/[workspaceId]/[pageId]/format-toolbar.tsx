@@ -11,11 +11,13 @@
  *   · 링크 — 입력칸(지금 링크가 기본값) · Enter 로 걸고 비우면 뗀다 · Esc 로 닫는다 · 받을 수 없는 주소는 이유를 말한다. Ctrl/Cmd+K 도 이
  *     입력칸을 연다(`linkRequest`)
  *   · 수식 — 고른 글자를 인라인 수식으로(`insertInlineEquationCommand` 와 같다 — 입력창이 열린다)
+ *   · 코멘트(맨 끝 · FX-30 · F-05-07) — 고른 글자에 코멘트를 단다. 따로 뜨던 단추를 이 툴바가 덮어 마우스로 누를 수 없었다. 달 수 없는 선택
+ *     (블록을 넘는다 · 코멘트 권한이 없다)이면 없다. 편집할 수 없어 툴바가 서지 않으면 `body-editor.tsx` 가 단추를 따로 띄운다
  *   · AI(맨 앞 · AI-3 · F-10-02) — 고른 글을 AI 로 고치는 메뉴(Ctrl/Cmd+J 와 같다). 제안 모드면 없다. AI 를 쓸 수 없으면 메뉴가 까닭을 말한다
  *   · 버튼은 탭 순서에 두지 않는다 — 키보드 길은 단축키다(Mod-B · I · U · Shift-S · E · K · Shift-E · Shift-H · J)
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { COLORS, type Color } from '@/lib/contracts/rich-text'
@@ -37,6 +39,7 @@ export function FormatToolbar({
   linkRequest,
   onEquation,
   onAi,
+  onComment,
 }: {
   view: EditorView
   at: FormatToolbarAt
@@ -47,10 +50,26 @@ export function FormatToolbar({
   onEquation: () => void
   /** AI 로 고치기의 메뉴를 연다(AI-3) — 없으면 단추가 없다(제안 모드). */
   onAi?: () => void
+  /** 고른 글자에 코멘트를 쓰기 시작한다(FX-30) — 없으면 단추가 없다. */
+  onComment?: () => void
 }) {
   const [mode, setMode] = useState<'buttons' | 'colors' | 'link'>('buttons')
   const [linkError, setLinkError] = useState<string | null>(null)
   const lastRequest = useRef(linkRequest)
+  const barRef = useRef<HTMLDivElement | null>(null)
+
+  // 좁은 화면(FX-30) — 고른 글자의 가운데에 맞추면 화면 옆으로 나간다. 그리기 전에 재서 모자란 만큼 안으로 밀고, 화면보다 넓으면 줄을
+  // 바꾼다. 고르개(색 · 링크)를 열면 너비가 달라지므로 그릴 때마다 잰다.
+  useLayoutEffect(() => {
+    const bar = barRef.current
+    if (bar === null) return
+    const room = document.documentElement.clientWidth
+    bar.style.marginLeft = ''
+    bar.style.maxWidth = `${room - 16}px`
+    const { left, right } = bar.getBoundingClientRect()
+    const over = right - (room - 8)
+    if (left < 8 || over > 0) bar.style.marginLeft = `${Math.max(-over, 8 - left)}px`
+  })
 
   // Ctrl/Cmd+K — 입력칸을 연다. 처음 그릴 때의 값은 지난 요청이다.
   useEffect(() => {
@@ -90,6 +109,7 @@ export function FormatToolbar({
   const above = at.top > 48
   return (
     <div
+      ref={barRef}
       role="toolbar"
       aria-label="서식"
       className="blk-format-toolbar"
@@ -147,6 +167,14 @@ export function FormatToolbar({
           >
             A ▾
           </button>
+          {onComment && (
+            <>
+              <span aria-hidden className="blk-format-sep" />
+              <button type="button" tabIndex={-1} aria-label="코멘트 달기" title="코멘트 달기" data-testid="comment-selection" className="blk-format-button" onClick={onComment}>
+                코멘트
+              </button>
+            </>
+          )}
         </>
       )}
 

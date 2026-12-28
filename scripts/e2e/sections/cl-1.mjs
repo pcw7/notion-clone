@@ -49,8 +49,6 @@ export default async function run(e2e) {
       // ① 글자에 댓글 — 고른 세 글자에 코멘트를 달고 링크를 복사한다.
       await go(`${BASE}/w/${workspaceId}/${page}`)
       await waitFor(`document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
-      // 쓸 수 있는지(canComment)는 편집기가 스레드 목록을 읽은 뒤에 안다 — 그 전에 고르면 "코멘트 달기"가 뜨지 않는다
-      await waitFor(`performance.getEntriesByType('resource').some((r) => r.name.includes('/discussions?resolved=false') && r.responseEnd > 0)`, 15000)
       await evaluate(`document.querySelector('[data-block-id="${target}"]').scrollIntoView({ block: 'center' })`)
       const box = await line(target)
       await click(box.x + 4, box.y + box.h / 2)
@@ -59,9 +57,8 @@ export default async function run(e2e) {
       for (let i = 0; i < 3; i += 1) await key('ArrowLeft', SHIFT)
       check('전제 — 세 글자를 골랐다', await waitFor('window.getSelection().toString().length === 3', 3000))
       await sleep(120)
-      check('전제 — "코멘트 달기" 가 뜬다', await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '코멘트 달기')`, 5000))
-      // 화면 가운데의 선택에서는 서식 툴바가 이 단추를 덮는다(CL-1 의 것이 아니다 — 보고) — 좌표로 누르지 않는다
-      await evaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '코멘트 달기').click()`)
+      check('전제 — "코멘트 달기" 가 뜬다', await waitFor(`!!document.querySelector('[data-testid="comment-selection"]')`, 5000))
+      await clickSelector('[data-testid="comment-selection"]')
       await clickSelector('textarea[aria-label="고른 글자에 남길 코멘트"]')
       await typeText('이 문장 봐 주세요')
       await clickText('남기기')

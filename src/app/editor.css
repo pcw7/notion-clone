@@ -1623,6 +1623,9 @@ body[data-table-drag] * { cursor: grabbing !important; user-select: none !import
   box-shadow: var(--popover-shadow);
   transform: translate(-50%, -100%);
   white-space: nowrap;
+  /* 좁은 화면 — 화면보다 넓으면 줄을 바꾼다. 최대 너비와 화면 안으로 미는 것은 `format-toolbar.tsx`(FX-30) */
+  flex-wrap: wrap;
+  width: max-content;
 }
 .blk-format-toolbar[data-placement='below'] { transform: translate(-50%, 0); }
 .blk-format-button {
@@ -1633,6 +1636,9 @@ body[data-table-drag] * { cursor: grabbing !important; user-select: none !import
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1;
+}
+@media (max-width: 480px) {
+  .blk-format-button { min-width: 24px; padding: 0 4px; }
 }
 .blk-format-button[data-mark='italic'] { font-style: italic; }
 .blk-format-button[data-mark='underline'] { text-decoration: underline; }

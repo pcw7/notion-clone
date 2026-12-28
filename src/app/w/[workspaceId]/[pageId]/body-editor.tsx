@@ -430,6 +430,16 @@ const CLOSED_MENU: MenuUi = { open: false, query: '', index: 0, left: 0, top: 0 
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * 그 글자의 자리 — 메뉴와 코멘트 단추가 놓이는 상자(이 파일의 `<section>`) 기준. 편집기 기준으로 재면 본문 위에 안내 줄(읽기 전용 · 알림)이
+ * 서 있는 동안 그 높이만큼 위로 어긋난다(FX-30).
+ */
+function placeOf(view: EditorView, pos: number): { left: number; top: number; bottom: number } {
+  const at = view.coordsAtPos(pos)
+  const box = (view.dom.closest('section') ?? view.dom).getBoundingClientRect()
+  return { left: at.left - box.left, top: at.top - box.top, bottom: at.bottom - box.top }
+}
+
 /** 문서에 있는 참조(하위 페이지 · 인라인 데이터베이스 — I-2)의 blockId. 모르는 것이 오면 이름 맵을 다시 읽는다. */
 function pageRefIds(view: EditorView): string[] {
   const ids: string[] = []
@@ -757,7 +767,6 @@ export function BodyEditor({
   } | null>(null)
   const [commentDraft, setCommentDraft] = useState('')
   /** 이 사람이 코멘트를 쓸 수 있는가 — 목록을 읽을 때 서버가 함께 준다. 편집 권한과 다르다. */
-  const canCommentRef = useRef(false)
   const [canComment, setCanComment] = useState(false)
 
   // 고칠 수 있는가 — 서버 렌더의 권한(`canEdit`)이거나 **협업 연결이 고칠 수 있는 연결로 붙었다**(권한이 올라 다시 붙었다 · 10n-67 ·
@@ -1170,7 +1179,6 @@ export function BodyEditor({
         canComment?: boolean
         discussions?: { id: string; blockId: string; anchor: unknown }[]
       }
-      canCommentRef.current = data.canComment === true
       setCanComment(data.canComment === true)
       const threads: AnchoredThread[] = []
       for (const thread of data.discussions ?? []) {
@@ -1187,10 +1195,10 @@ export function BodyEditor({
     }
   }, [workspaceId, pageId])
 
-  /** 고른 글자가 한 블록 안이면 그 자리에 "코멘트" 버튼을 띄운다. */
+  /** 고른 글자가 한 블록 안이면 그 자리에 "코멘트" 버튼을 띄운다. 쓸 수 있는 사람인지는 그릴 때 본다 — 목록을 읽기 전에 고른 글자에도 뒤에 선다(FX-30). */
   const syncCommentTarget = useCallback((view: EditorView) => {
     const { from, to, empty } = view.state.selection
-    if (empty || !canCommentRef.current) {
+    if (empty) {
       setCommentTarget((prev) => (prev === null ? prev : null))
       return
     }
@@ -1206,15 +1214,8 @@ export function BodyEditor({
       setCommentTarget(null)
       return
     }
-    const coords = view.coordsAtPos(from)
-    const box = view.dom.getBoundingClientRect()
-    setCommentTarget({
-      blockId: container.id,
-      start: from - first,
-      end: to - first,
-      left: coords.left - box.left,
-      top: coords.top - box.top,
-    })
+    const { left, top } = placeOf(view, from)
+    setCommentTarget({ blockId: container.id, start: from - first, end: to - first, left, top })
   }, [])
 
   /**
@@ -1379,16 +1380,15 @@ export function BodyEditor({
         }
         return
       }
-      const coords = view.coordsAtPos(view.state.selection.head)
-      const box = view.dom.getBoundingClientRect()
+      const at = placeOf(view, view.state.selection.head)
       setEmojiUi((prev) => {
         if (!prev.open) void loadEmojiList()
         return {
           open: true,
           query: state.query,
           index: prev.open && prev.query === state.query ? prev.index : 0,
-          left: coords.left - box.left,
-          top: coords.bottom - box.top,
+          left: at.left,
+          top: at.bottom,
         }
       })
     },
@@ -1415,16 +1415,15 @@ export function BodyEditor({
         setMentionUi((prev) => (prev.open ? CLOSED_MENTION : prev))
         return
       }
-      const coords = view.coordsAtPos(view.state.selection.head)
-      const box = view.dom.getBoundingClientRect()
+      const at = placeOf(view, view.state.selection.head)
       setMentionUi((prev) => {
         if (!prev.open || prev.query !== state.query) fetchMentionCandidates(state.query)
         return {
           open: true,
           query: state.query,
           index: prev.query === state.query ? prev.index : 0,
-          left: coords.left - box.left,
-          top: coords.bottom - box.top,
+          left: at.left,
+          top: at.bottom,
         }
       })
     },
@@ -1484,15 +1483,14 @@ export function BodyEditor({
       return
     }
     // 캐럿 위치에 띄운다. 뷰포트 아래쪽이면 위로 뒤집는 것은 CSS 가 한다.
-    const coords = view.coordsAtPos(view.state.selection.head)
-    const box = view.dom.getBoundingClientRect()
+    const at = placeOf(view, view.state.selection.head)
     setMenu((prev) => ({
       open: true,
       query: state.query,
       // 쿼리가 바뀌면 선택을 첫 항목으로 되돌린다.
       index: prev.query === state.query ? prev.index : 0,
-      left: coords.left - box.left,
-      top: coords.bottom - box.top,
+      left: at.left,
+      top: at.bottom,
     }))
   }, [])
 
@@ -2849,6 +2847,7 @@ export function BodyEditor({
             }}
             // AI 로 고치기(AI-3) — 맨 앞의 단추. 제안 모드면 없다(답은 그 사람의 편집으로 든다 — 정본 ⑥)
             onAi={suggesting ? undefined : () => void openAiEdit()}
+            onComment={canComment && commentTarget !== null && composing === null ? openComposer : undefined}
           />
         )}
 
@@ -3039,12 +3038,14 @@ export function BodyEditor({
       )}
 
       {/*
-        고른 글자에 코멘트 — F-05-07. 캐럿 위치 기준은 슬래시 메뉴와 같은 셈이다(`view.dom` 기준 좌표).
+        고른 글자에 코멘트 — F-05-07. 서식 툴바가 서 있으면 그 안에 있다(FX-30 — 여기에 또 띄우면 툴바가 덮는다). 이 단추는 코멘트만 달 수
+        있는 사람의 것이다. 캐럿 위치 기준은 슬래시 메뉴와 같은 셈이다(`view.dom` 기준 좌표).
         `onMouseDown` 을 막는 이유: 버튼을 누르는 순간 선택이 풀리면 앵커를 만들 자리를 잃는다.
       */}
-      {canComment && commentTarget !== null && composing === null && (
+      {canComment && commentTarget !== null && composing === null && !(formatBar !== null && editable) && (
         <button
           type="button"
+          data-testid="comment-selection"
           onMouseDown={(e) => e.preventDefault()}
           onClick={openComposer}
           style={{ left: commentTarget.left, top: Math.max(commentTarget.top - 34, 0) }}
