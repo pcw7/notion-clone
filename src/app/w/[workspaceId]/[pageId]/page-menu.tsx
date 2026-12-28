@@ -18,6 +18,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NARROW_POPOVER, TOPBAR_ICON_BUTTON } from '../topbar-style'
+import type { CountLines } from './word-count-watch'
 
 /** 메뉴 줄(노션 실측: 높이 28px · 둥글기 6px · 글자 14px · 마우스를 올리면 따뜻한 회색 5%). 메뉴 안의 부품이 쓴다. */
 export const MENU_ROW =
@@ -142,7 +143,8 @@ export function PageMenu({ children }: { children: ReactNode }) {
         className={`absolute right-0 top-full z-40 mt-1 w-64 ${NARROW_POPOVER} ${
           held
             ? ''
-            : 'popover-surface p-1'
+            : // 낮은 창에서도 맨 아래 줄(CN-1)에 닿게 — 상단 바는 고정이라 페이지를 굴려서는 닿지 않는다
+              'popover-surface max-h-[calc(100dvh-4rem)] overflow-y-auto p-1'
         }`}
       >
         <PageMenuContext.Provider value={api}>
@@ -151,6 +153,35 @@ export function PageMenu({ children }: { children: ReactNode }) {
           </PageMenuOpenContext.Provider>
         </PageMenuContext.Provider>
       </div>
+    </div>
+  )
+}
+
+/**
+ * 메뉴 맨 아래의 "단어 수 · 글자 수" (CN-1) — 셈(`word-count-watch.ts`)은 메뉴를 열 때 받는다. 그 전과 셈하는 동안은 같은 높이의 빈 줄이다
+ * (줄이 튀지 않는다). 따로 된 부품 파일을 두지 않는다 — 클라이언트 부품 하나가 늘면 청크가 더 쪼개져 첫 JS 예산(0.3KB)을 넘었다.
+ */
+export function PageMenuWordCount({ pageId }: { pageId: string }) {
+  const open = usePageMenuOpen()
+  const [lines, setLines] = useState<CountLines | null>(null)
+  useEffect(() => {
+    if (!open) return
+    let stop: (() => void) | undefined
+    let closed = false
+    void import('./word-count-watch').then((m) => {
+      if (!closed) stop = m.watchWordCount(pageId, setLines)
+    }, () => {}) // 받지 못했으면(오프라인) 빈 줄로 둔다
+    return () => {
+      closed = true
+      stop?.()
+      // 다시 열 때 옛 수가 비치지 않게
+      setLines(null)
+    }
+  }, [open, pageId])
+  return (
+    <div data-testid="word-count" className="flex flex-col gap-0.5 px-2 py-1.5 text-xs leading-snug text-neutral-400">
+      {typeof lines?.selected === 'string' && <span data-testid={lines.selected && 'word-count-selected'}>{lines.selected || '\u00a0'}</span>}
+      <span data-testid={lines?.total && 'word-count-total'}>{lines?.total || '\u00a0'}</span>
     </div>
   )
 }

@@ -57,7 +57,7 @@ import { NoAccess } from './no-access-lazy'
 import { LockButton } from './lock-button'
 import { SkillBadge, SkillMenuRows } from './skill-control'
 import { readSkillView } from '@/lib/block/page-skill'
-import { PageMenu, PageMenuDivider } from './page-menu'
+import { PageMenu, PageMenuDivider, PageMenuWordCount } from './page-menu'
 import { OfflineToggle } from './offline-toggle'
 import { PageAppearanceControl } from './page-appearance-control'
 import { SuggestionListButton, SuggestionModePill, SuggestionModeToggle } from './suggestion-mode-control'
@@ -425,6 +425,9 @@ export async function PageContentBase({
                 {formatEditStampRelative(page.createdAt, editNow, viewerTimeZone)}
               </span>
             </div>
+            {/* 단어 수 · 글자 수(CN-1) — 메뉴를 열 때 본문 편집기의 문서에서 센다 */}
+            <PageMenuDivider />
+            <PageMenuWordCount pageId={page.id} />
           </PageMenu>
         </div>
       </div>

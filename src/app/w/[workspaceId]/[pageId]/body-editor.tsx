@@ -141,6 +141,7 @@ import { runTableSlashCommand } from '@/lib/editor/table'
 import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
 import { COMMENT_REVEAL_EVENT, openCommentThread, openCommentThreadsAt, type CommentRevealDetail } from './comment-events'
+import { BODY_VIEW_EVENT, type BodyViewRequest } from './word-count-events'
 import { ownsPageKeys } from './page-keys'
 import { listenMarquee } from './marquee-listen'
 import { PageIconView } from '../page-icon-view'
@@ -2449,6 +2450,12 @@ export function BodyEditor({
       if (revealBlockCommand(detail.blockId, gutterDeps, { align: 'center', select: false })(view.state, view.dispatch.bind(view), view)) event.preventDefault()
     }
     window.addEventListener(COMMENT_REVEAL_EVENT, revealComment)
+    // 페이지 메뉴의 단어 수(CN-1)가 편집기를 찾는다
+    const answerView = (event: Event): void => {
+      const { detail } = event as CustomEvent<BodyViewRequest>
+      if (detail.pageId === pageId) detail.view = viewRef.current ?? undefined
+    }
+    window.addEventListener(BODY_VIEW_EVENT, answerView)
 
     /**
      * 에디터를 **빗나간** 파일 드롭을 삼킨다.
@@ -2474,6 +2481,7 @@ export function BodyEditor({
       if (syncingTimerRef.current !== null) clearTimeout(syncingTimerRef.current)
       window.removeEventListener('hashchange', reveal)
       window.removeEventListener(COMMENT_REVEAL_EVENT, revealComment)
+      window.removeEventListener(BODY_VIEW_EVENT, answerView)
       window.removeEventListener('dragover', swallowFileDrop)
       window.removeEventListener('drop', swallowFileDrop)
       window.removeEventListener('mouseup', endSelecting)
