@@ -44,6 +44,7 @@ function toRow(item: Awaited<ReturnType<typeof listInboxPage>>['items'][number])
     pageTitle: item.pageTitle,
     pageIcon: item.pageIcon,
     database: item.database,
+    discussionId: item.discussionId,
     notificationIds: [...item.notificationIds],
     count: item.count,
     unreadCount: item.unreadCount,

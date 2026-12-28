@@ -36,9 +36,18 @@ import { DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { CommentField, type FieldValue } from './comment-field'
 import { draftToRuns, runsToDraft } from '@/lib/comment/comment-draft'
 import { mentionTarget, type MentionTarget, type RichTextRun } from '@/lib/contracts/rich-text'
+import { commentLinkPath } from '@/lib/comment/link'
+import { copyText } from '@/lib/editor/copy-text'
+import { revealCommentBlock } from './comment-events'
 
 /** 본문에서 눌러 들어온 스레드(들) — `tick` 이 바뀔 때마다 새 누르기다(`comment-panel-control.tsx` 가 만든다). */
-export type CommentFocus = { readonly tick: number; readonly id: string | null; readonly ids: readonly string[] | null }
+export type CommentFocus = {
+  readonly tick: number
+  readonly id: string | null
+  readonly ids: readonly string[] | null
+  /** 댓글 링크로 들어왔다(CL-1) — 해결됨 탭 · 본문 자리 · "찾을 수 없습니다" 를 패널이 정한다. */
+  readonly fromLink?: boolean
+}
 
 // 반응 줄(BD-2) — 패널을 열고 목록이 온 뒤에야 선다 · 단추에 올리거나 패널을 열면 미리 받는다
 const CommentReactions = dynamic(() => import('./comment-reactions').then((m) => m.CommentReactions))
@@ -132,11 +141,17 @@ export function CommentPanelBody({
   const [choices, setChoices] = useState<CommentFocus['ids']>(focus.ids)
   // 패널이 열려 있는 동안 본문의 표시를 또 누르면 새 누르기다 — 렌더 중에 맞춘다(효과 안의 동기 setState 는 렌더를 연쇄시킨다)
   const [seenTick, setSeenTick] = useState(focus.tick)
+  /** 댓글 링크의 스레드가 이 페이지에 없다(CL-1) — 지워졌든 남의 것이든 볼 수 없든 같은 한 줄. */
+  const [missing, setMissing] = useState(false)
+  /** "링크 복사" 의 알림 — 누른 스레드 밑에만 선다. */
+  const [notice, setNotice] = useState<{ id: string; text: string } | null>(null)
   if (seenTick !== focus.tick) {
     setSeenTick(focus.tick)
     setFocused(focus.id)
     setChoices(focus.ids)
     setError(null)
+    setMissing(false)
+    setNotice(null)
   }
 
   const pageUrl = `/api/workspaces/${workspaceId}/pages/${pageId}/discussions`
@@ -193,6 +208,42 @@ export function CommentPanelBody({
       alive = false
     }
   }, [pageUrl, resolved, focus.tick, onOpenCount])
+
+  // 댓글 링크로 들어왔다(CL-1) — 열림 · 해결됨을 한 번에 읽어 그 스레드를 찾는다. 해결됐으면 그 탭으로, 글에 붙었으면 그 블록을 화면에.
+  // 첫 로드에서는 편집기가 아직일 수 있어 굴렸다는 답이 올 때까지 되묻는다(10초까지).
+  useEffect(() => {
+    if (!focus.fromLink) return
+    let alive = true
+    let timer: number | undefined
+    void (async () => {
+      let thread: DiscussionView | undefined
+      try {
+        const res = await fetch(pageUrl)
+        if (res.ok) thread = ((await res.json()) as PanelState).discussions.find((d) => d.id === focus.id)
+      } catch {
+        return // 연결 실패는 위의 목록 읽기가 말한다
+      }
+      if (!alive) return
+      if (thread === undefined) return setMissing(true)
+      setResolved(thread.resolved)
+      if (thread.onPage || thread.orphaned) return
+      const { blockId } = thread
+      const reveal = (left: number): void => {
+        if (alive && !revealCommentBlock(pageId, blockId) && left > 0) timer = window.setTimeout(reveal, 200, left - 1)
+      }
+      reveal(50)
+    })()
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+    }
+  }, [focus, pageId, pageUrl, setResolved])
+
+  const copyLink = async (discussionId: string): Promise<void> => {
+    const url = `${window.location.origin}${commentLinkPath(workspaceId, pageId, discussionId)}`
+    const ok = await copyText(url)
+    setNotice({ id: discussionId, text: ok ? '댓글 링크를 복사했습니다.' : `복사하지 못했습니다. 이 링크를 직접 복사하세요: ${url}` })
+  }
 
   const send = useCallback(
     async (url: string, body: unknown, method = 'POST'): Promise<boolean> => {
@@ -298,6 +349,8 @@ export function CommentPanelBody({
     setResolved(wantResolved)
     setReplyTo(null)
     setEditing(null)
+    setMissing(false)
+    setNotice(null)
     // 목록은 위의 효과가 `resolved` 가 바뀐 것을 보고 다시 읽는다
   }
 
@@ -348,6 +401,12 @@ export function CommentPanelBody({
           {error !== null && (
             <p role="alert" className="text-xs text-red-600 dark:text-red-400">
               {error}
+            </p>
+          )}
+
+          {missing && (
+            <p role="status" className="text-sm text-neutral-500">
+              이 코멘트를 찾을 수 없습니다.
             </p>
           )}
 
@@ -529,7 +588,15 @@ export function CommentPanelBody({
                       {thread.resolved ? '다시 열기' : '해결'}
                     </button>
                   )}
+                  <button type="button" data-testid="comment-copy-link" onClick={() => void copyLink(thread.id)} className={`ml-auto ${SMALL_BUTTON}`}>
+                    링크 복사
+                  </button>
                 </div>
+                {notice?.id === thread.id && (
+                  <p role="status" className="break-all text-xs text-neutral-500">
+                    {notice.text}
+                  </p>
+                )}
 
                 {replyTo === thread.id && (
                   <form

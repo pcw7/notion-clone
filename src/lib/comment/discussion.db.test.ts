@@ -264,6 +264,27 @@ describe('권한 — 쓰는 권한과 정리하는 권한이 다르다', () => {
     assert.equal(reply.ok === false && reply.reason, 'not_found', '스레드 id 를 알아도 없는 것이다')
   })
 
+  test('댓글 링크(CL-1) — 지운 스레드 · 남의 페이지의 스레드 · 남의 워크스페이스는 모두 "그 목록에 없다"', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace()
+    const stranger = (await workspace()).owner
+    const pageId = await pageWith(owner, [para('본문')])
+    const elsewhere = await pageWith(owner, [para('다른 곳')])
+    const gone = await openThread(owner, pageId, '지울 글')
+    const other = await openThread(owner, elsewhere, '다른 페이지의 글')
+    const [thread] = await threadsOf(owner, pageId)
+    assert.equal((await deleteComment(owner.ctx, thread.comments[0].id)).ok, true)
+    const ids = (await threadsOf(owner, pageId)).map((d) => d.id)
+    assert.equal(ids.includes(gone) || ids.includes(other), false)
+
+    // 볼 수 없는 페이지 · 남의 워크스페이스는 목록 자체가 없다 — 화면은 위와 같은 한 줄을 보인다
+    await restrict(owner, member, elsewhere, null)
+    for (const actor of [member, stranger]) {
+      const listed = await listDiscussions(actor.ctx, elsewhere)
+      assert.equal(listed.ok === false && listed.reason, 'not_found')
+    }
+  })
+
   test('볼 수만 있으면 코멘트를 쓸 수 없다 — 읽기는 된다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { owner, member } = await workspace()

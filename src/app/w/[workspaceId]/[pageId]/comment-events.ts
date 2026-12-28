@@ -21,6 +21,18 @@ export function openCommentThread(pageId: string, discussionId: string): void {
   window.dispatchEvent(new CustomEvent<CommentFocusDetail>(COMMENT_FOCUS_EVENT, { detail: { pageId, ids: [discussionId] } }))
 }
 
+export const COMMENT_REVEAL_EVENT = 'nc:comment-reveal'
+
+export type CommentRevealDetail = { readonly pageId: string; readonly blockId: string }
+
+/**
+ * 본문의 그 블록을 화면에 보인다(CL-1 — 댓글 링크로 열었을 때). 편집기가 받아 굴렸으면 참 — 아직 안 붙었거나 그 블록이 아직 없으면 거짓이라
+ * 부르는 쪽(패널)이 다시 묻는다.
+ */
+export function revealCommentBlock(pageId: string, blockId: string): boolean {
+  return !window.dispatchEvent(new CustomEvent<CommentRevealDetail>(COMMENT_REVEAL_EVENT, { detail: { pageId, blockId }, cancelable: true }))
+}
+
 export const COMMENT_FOCUS_MANY_EVENT = 'nc:comment-focus-many'
 
 /** 겹친 하이라이트를 눌렀다(HL-1) — 그 자리의 스레드 여럿. 패널이 고르개를 세운다. 맨 앞이 처음 열리는 것. */
