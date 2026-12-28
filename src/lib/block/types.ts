@@ -412,6 +412,14 @@ export type BlockFormat = {
   [k: string]: unknown
 }
 
+/** 인용 크기(BQ-1 · 정본 §3.4 [보강 BQ-1]) — 큰 인용일 때만 이 키가 `'large'` 로 있다(기본은 키가 없다). */
+export const QUOTE_SIZE_KEY = 'quote_size'
+
+/** 큰 인용의 `format` 인가. 타입은 부르는 쪽이 안다(`normalizeFormat` 이 인용이 아닌 타입의 키를 지운다). */
+export function isLargeQuote(format: unknown): boolean {
+  return typeof format === 'object' && format !== null && (format as Record<string, unknown>)[QUOTE_SIZE_KEY] === 'large'
+}
+
 /**
  * format 을 타입에 맞게 정리한다.
  *
@@ -431,6 +439,8 @@ export function normalizeFormat(type: BlockType, format: unknown): BlockFormat {
   if ('code_wrap' in out && !(specOf(type).plainText && out.code_wrap === true)) {
     delete out.code_wrap
   }
+  // 인용 크기(BQ-1) — 인용의 `'large'` 만 남는다. 인용이 아닌 타입으로 바뀌면 사라진다.
+  if (QUOTE_SIZE_KEY in out && !(type === 'quote' && isLargeQuote(out))) delete out[QUOTE_SIZE_KEY]
   // 컬럼 폭(1c-2) — 컬럼의 올바른 수만 남는다. 다른 타입으로 바뀌면(정규화가 푼 컬럼) 사라진다.
   if (COLUMN_RATIO_KEY in out && !(type === 'column' && isColumnRatio(out[COLUMN_RATIO_KEY]))) {
     delete out[COLUMN_RATIO_KEY]

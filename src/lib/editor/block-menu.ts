@@ -40,7 +40,7 @@ import { EMBED_TYPE } from '../block/embed-block.ts'
 import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
 import { PDF_TYPE } from '../block/pdf-block.ts'
 import { COLUMN_HEADER_KEY, ROW_HEADER_KEY } from '../block/table.ts'
-import { isHeadingType, MAX_TURN_INTO_PAGE_BLOCKS, normalizeFormat, type BlockFormat, type BodyBlockType } from '../block/types.ts'
+import { isHeadingType, isLargeQuote, MAX_TURN_INTO_PAGE_BLOCKS, normalizeFormat, QUOTE_SIZE_KEY, type BlockFormat, type BodyBlockType } from '../block/types.ts'
 import { isToggleHeadingTarget, resolveTurnInto, TOGGLE_HEADING_TARGETS, turnIntoTargetOf, type ToggleHeadingTarget } from './toggle-heading.ts'
 import { COLORS, type Color } from '../contracts/rich-text.ts'
 import { isUuid } from '../ids.ts'
@@ -95,6 +95,8 @@ export { colorLabel }
 export type BlockMenuAction =
   | { readonly kind: 'turn_into'; readonly type: BodyBlockType | ToggleHeadingTarget }
   | { readonly kind: 'color'; readonly color: Color }
+  // 인용 크기(BQ-1) — 고른 블록이 모두 인용일 때만 있는 항목이다.
+  | { readonly kind: 'quote_size'; readonly large: boolean }
   | { readonly kind: 'duplicate' }
   // 다른 페이지로 옮기기(MV-1 · F-01-08 "Move to") — 서버 명령이다. 부르는 쪽이 받을 페이지를 고르게 하고, 밀린 편집이 쌓인 뒤 요청한다.
   | { readonly kind: 'move_to_page'; readonly blockIds: readonly string[] }
@@ -293,6 +295,18 @@ export function blockMenuItems(
     ((b.content.attrs.format as BlockFormat | undefined)?.block_color ?? 'default') as Color
   const color = colorMenuItems('color', paintable.length > 0, (c) => paintable.length > 0 && paintable.every((b) => currentColor(b) === c), (c) => ({ kind: 'color', color: c }))
 
+  // 인용 크기(BQ-1) — 고른 블록이 모두 인용일 때만 선다
+  const allQuote = blocks.length > 0 && blocks.every((b) => b.type === 'quote')
+  const quoteSize: MenuItem[] = allQuote
+    ? [false, true].map((large) => ({
+        id: large ? 'quote_size:large' : 'quote_size:default',
+        label: large ? '크게' : '기본',
+        enabled: true,
+        checked: blocks.every((b) => isLargeQuote(b.content.attrs.format) === large),
+        action: { kind: 'quote_size', large },
+      }))
+    : []
+
   // 코드 블록(8a-2) — 고른 블록이 모두 코드일 때 켠다. 항목은 늘 둔다(메뉴 모양이 선택에 따라 바뀌지 않게 — 머리말).
   const codeBlocks = blocks.filter((b) => b.type === CODE_TYPE)
   const allCode = blocks.length > 0 && codeBlocks.length === blocks.length
@@ -368,6 +382,7 @@ export function blockMenuItems(
       children: turnInto,
     },
     { id: 'color', label: '색', enabled: paintable.length > 0, children: color },
+    ...(allQuote ? [{ id: 'quote_size', label: '인용 크기', enabled: true, children: quoteSize }] : []),
     { id: 'code', label: '코드', enabled: allCode, children: code },
     { id: 'table', label: '표', enabled: shape !== null, children: table },
     embedSwap,
@@ -547,15 +562,25 @@ export function setBlockColorCommand(color: Color): Command {
  * 건너뛴다. 바뀐 것이 없어도 true — 메뉴에서 불렀으면 닫히기만 하면 된다.
  */
 export function setCodeWrapSelectionCommand(wrap: boolean): Command {
+  return setSelectionFormatCommand(CODE_TYPE, 'code_wrap', wrap ? true : undefined)
+}
+
+/** 고른 인용들의 크기를 바꾼다(블록 메뉴 · BQ-1) — 기본은 키를 지운다. 트랜잭션 · 반환의 규칙은 줄바꿈과 같다. */
+export function setQuoteSizeSelectionCommand(large: boolean): Command {
+  return setSelectionFormatCommand('quote', QUOTE_SIZE_KEY, large ? 'large' : undefined)
+}
+
+/** 고른 블록 가운데 `type` 인 것의 `format[key]` 를 `value` 로 한다(`undefined` 면 키를 지운다). */
+function setSelectionFormatCommand(type: BodyBlockType, key: string, value: true | 'large' | undefined): Command {
   return (state, dispatch) => {
     if (!isBlockSelection(state.selection)) return false
     const tr = state.tr
     for (const b of selectedBlocks(state)) {
-      if (b.type !== CODE_TYPE) continue
+      if (b.type !== type) continue
       const format = { ...((b.content.attrs.format ?? {}) as BlockFormat) }
-      if ((format.code_wrap === true) === wrap) continue
-      if (wrap) format.code_wrap = true
-      else delete format.code_wrap
+      if (format[key] === value) continue
+      if (value === undefined) delete format[key]
+      else format[key] = value
       tr.setNodeMarkup(b.pos + 1, undefined, { ...b.content.attrs, format: normalizeFormat(b.type, format) })
     }
     if (dispatch && tr.docChanged) {

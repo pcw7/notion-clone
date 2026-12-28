@@ -24,7 +24,7 @@
  *   · 번호 목록(LN-1): `list_format` 은 허용 값 · `list_start_index` 는 0~9999 정수(1 제외)만, 다른 타입의 두 키는 지운다
  *   · 동기화 블록(SB-1 · 정본 [보강 SB-0] ④): `synced_from` 하나만 남기고(`null` 은 지운다 · 대문자 uuid 는 소문자로), 다른 모든 타입의
  *     `synced_from` 은 지운다 — 참조 · `unsupported` 도(행이 CHECK `ck_synced_from_shape` 을 지난다)
- *   · format: `normalizeFormat`(타입이 받지 않는 색 · 코드가 아닌 타입의 `code_wrap` · `true` 가 아닌 `code_wrap`)
+ *   · format: `normalizeFormat`(타입이 받지 않는 색 · 코드가 아닌 타입의 `code_wrap` · `true` 가 아닌 `code_wrap` · 인용의 `'large'` 가 아닌 `quote_size`)
  *   · 하위 페이지 참조 · `unsupported` 는 JSON 안전만 — 앞은 다른 페이지의 것이고, 뒤는 모르는 타입의 원본 보존이다. 하나 예외:
  *     하위 페이지 참조의 `format` 에서 **페이지 아이콘**(`page_icon` · 8c-1)은 뺀다 — 아이콘은 그 페이지 행의 것이고 본문은 싣지
  *     않는다(볼 수 없는 하위 페이지의 아이콘이 부모 본문을 타고 퍼진다 — 정본 §3.4 [보강] 페이지 아이콘 ③). 커버(`page_cover` · PC-1)도

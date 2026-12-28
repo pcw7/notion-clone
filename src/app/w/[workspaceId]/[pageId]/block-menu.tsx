@@ -34,6 +34,7 @@ import {
   navigateMenu,
   setBlockColorCommand,
   setCodeWrapSelectionCommand,
+  setQuoteSizeSelectionCommand,
   type BlockMenuAction,
   type DatabaseWideMenu,
   type MenuCursor,
@@ -221,6 +222,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       case 'color':
         setBlockColorCommand(action.color)(view.state, dispatch)
         rememberColor(action.color)
+        break
+      case 'quote_size':
+        setQuoteSizeSelectionCommand(action.large)(view.state, dispatch)
         break
       case 'duplicate':
         duplicateBlockSelectionCommand(deps)(view.state, dispatch)

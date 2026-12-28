@@ -50,7 +50,7 @@ import {
 } from '../block/table.ts'
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
-import { DATABASE_TYPE, isToggleableHeading, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
+import { DATABASE_TYPE, isLargeQuote, isToggleableHeading, PAGE_TYPE, UNSUPPORTED_TYPE } from '../block/types.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { cellPlainText, type CsvColumn } from './csv.ts'
@@ -107,6 +107,8 @@ const STYLE = [
   'pre{background:#f5f5f5;padding:.75rem;overflow:auto;border-radius:4px}',
   'code{background:#f5f5f5;padding:0 .2em;border-radius:3px}pre code{background:none;padding:0}',
   'blockquote{margin:1rem 0;padding-left:1rem;border-left:3px solid #ccc;color:#555}',
+  // 큰 인용(BQ-1) — 글만 1.2배(자식 블록은 그대로)
+  'blockquote.large>.quote-text{font-size:1.2em}',
   'aside.callout{margin:1rem 0;padding:.75rem 1rem;background:#f5f5f5;border-radius:4px}',
   'table{border-collapse:collapse;margin:1rem 0}th,td{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;vertical-align:top}',
   '.caption{color:#666;font-size:.9em}',
@@ -332,9 +334,10 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
     }
 
     case 'quote': {
-      const text = paragraph(block.title ?? [], ctx)
+      const large = isLargeQuote(block.format)
+      const text = paragraph(block.title ?? [], ctx, large ? ' class="quote-text"' : '')
       const children = renderSiblings(block.children ?? [], ctx)
-      return ['<blockquote>', ...(text === '' ? [] : [text]), ...(children === '' ? [] : [children]), '</blockquote>'].join('\n')
+      return [large ? '<blockquote class="large">' : '<blockquote>', ...(text === '' ? [] : [text]), ...(children === '' ? [] : [children]), '</blockquote>'].join('\n')
     }
 
     case 'callout': {

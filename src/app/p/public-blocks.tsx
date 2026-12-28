@@ -44,7 +44,7 @@ import type { MentionKind } from '@/lib/editor/mention-label'
 import { tocEntryText } from '@/lib/editor/toc-plugin'
 import { listMarkers, type ListFormat } from '@/lib/block/list-marker'
 import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
-import { COLUMN_RATIO_KEY, DATABASE_TYPE, isToggleableHeading, PAGE_TYPE } from '@/lib/block/types'
+import { COLUMN_RATIO_KEY, DATABASE_TYPE, isLargeQuote, isToggleableHeading, PAGE_TYPE } from '@/lib/block/types'
 import { isSafeLinkUrl } from '@/lib/contracts/link-url'
 import { customEmojiIdOfRun, mentionTarget, toPlainText, type RichTextRun } from '@/lib/contracts/rich-text'
 import { dateMentionLabel, dateMentionTitle, readDateMention } from '@/lib/editor/date-mention'
@@ -298,13 +298,17 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
           <Children block={block} view={view} />
         </details>
       )
-    case 'quote':
+    case 'quote': {
+      // 큰 인용(BQ-1) — 글만 감싸 키운다(자식은 그대로)
+      const large = isLargeQuote(block.format)
+      const text = <RichText runs={block.title} view={view} blockId={block.id} />
       return (
-        <blockquote className="pub-block pub-quote" data-color={color}>
-          <RichText runs={block.title} view={view} blockId={block.id} />
+        <blockquote className={large ? 'pub-block pub-quote large' : 'pub-block pub-quote'} data-color={color}>
+          {large ? <span className="pub-quote-text">{text}</span> : text}
           <Children block={block} view={view} />
         </blockquote>
       )
+    }
     case 'callout':
       return (
         <aside className="pub-block pub-callout" data-color={color}>
