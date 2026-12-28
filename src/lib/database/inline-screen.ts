@@ -472,6 +472,7 @@ export type ToolbarData = Pick<
   | 'viewId'
   | 'dataSourceId'
   | 'columns'
+  | 'tableView'
   | 'filter'
   | 'sorts'
   | 'canEdit'
@@ -525,6 +526,8 @@ export function toolbarJson(
     dataSourceId: view.dataSourceId,
     // 숨긴 컬럼도 — 숨긴 것으로도 거르고 정렬한다
     columns: [...screen.columns],
+    // 표 모양에만 서는 설정(WR-1 — 모든 열 줄바꿈)
+    ...(view.type === 'table' ? { tableView: true } : {}),
     // 이 사람이 실제로 보는 필터 · 정렬(2h-1 — 개인 것이 공유 것을 대체한다)
     filter: view.effectiveFilter,
     sorts: screen.sorts,

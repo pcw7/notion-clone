@@ -223,6 +223,7 @@ import { PercentHint, percentInputProps } from './percent-hint'
 import { loadCellText, LoadedCellTextarea, LoadedDatePicker, type DatePickerHandle } from './cell-text-load'
 import type { NumberFormat } from '@/lib/database/number-format'
 import { dateLookSignature, withDateLooks, type DateLook } from '@/lib/database/date-look'
+import { announceColumnWraps, onColumnWraps, withWraps, wrapsOf } from '@/lib/database/column-wraps'
 import { gaugeChoice, numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
 import type { ShowAs } from '@/lib/database/gauge'
 import type { DateReminderJson } from '@/lib/database/reminder'
@@ -416,6 +417,13 @@ export function DatabaseTable(props: {
     setSeenLooks(lookSignature)
     setColumns((current) => withDateLooks(current, props.columns))
   }
+  // 줄바꿈(WR-1)도 같다 — 도구줄의 "모든 열 줄바꿈" 뒤의 서버 화면이 새 값을 준다
+  const wraps = JSON.stringify(wrapsOf(props.columns))
+  const [seenWraps, setSeenWraps] = useState(wraps)
+  if (seenWraps !== wraps) {
+    setSeenWraps(wraps)
+    setColumns((current) => withWraps(current, wrapsOf(props.columns)))
+  }
   // 속성 설명(DD-1)도 같다 — 다시 마운트 기준에 없다
   const described = descriptionSignature(props.columns)
   const [seenDescriptions, setSeenDescriptions] = useState(described)
@@ -479,6 +487,14 @@ export function DatabaseTable(props: {
       setSyncKick((n) => n + 1)
     }
   }
+  // 열의 줄바꿈(WR-1) — 도구줄 · 열 메뉴 · 그룹의 다른 덩이가 알린 값을 옮긴다. 적는 중이면 이 화면의 쓰기로 세어 옛 값을 다시 읽어 덮지 않는다
+  useEffect(() => {
+    if (!isGrid) return
+    return onColumnWraps(viewId, (next, saving) => {
+      setColumns((current) => withWraps(current, next))
+      if (saving !== undefined) void writeSchema(() => saving)
+    })
+  }, [viewId, isGrid])
   /** 고친다 — 칸이면 그 칸, 없으면 행 전체를 이 탭의 쓰기로 적는다(RT-4 — 돌아온 델타에서 내 칸을 칠하지 않는다 · `remote-cells.ts`). */
   const markTouched = (rowId: string, propertyId?: string) => {
     touched.current.add(rowId)
@@ -2013,10 +2029,11 @@ export function DatabaseTable(props: {
     // 줄바꿈 · 옮기기(CW-1) — 폭 손잡이 · 머리 끌기의 키보드 대안. 로컬을 먼저 바꾸고 실패면 되돌린다
     wrap: column.wrap,
     onWrap: async (next: boolean) => {
-      patchColumn(column.propertyId, { wrap: next })
-      const result = await api.setColumnWrap(workspaceId, viewId, column.propertyId, next)
+      const saving = api.setColumnWrap(workspaceId, viewId, column.propertyId, next)
+      announceColumnWraps(viewId, { [column.propertyId]: next }, saving)
+      const result = await saving
       if (result.ok) return null
-      patchColumn(column.propertyId, { wrap: !next })
+      announceColumnWraps(viewId, { [column.propertyId]: !next })
       return result.message
     },
     // 여기까지 고정 · 고정 풀기(FZ-1) — 이 컬럼의 속성 id 가 경계가 된다 · 이미 고정 범위 안의 컬럼이면 풀기만 선다
@@ -2327,6 +2344,8 @@ export function DatabaseTable(props: {
         if (serverColumns !== undefined) {
           const shown = columnsRef.current
           if (optionLooks(withServerOptions(shown, serverColumns)) !== optionLooks(shown)) refreshPersonal()
+          // 남이 바꾼 줄바꿈(WR-1) — 도구줄의 단추도 따라오게 알린다
+          if (isGrid && withWraps(shown, wrapsOf(serverColumns)) !== shown) announceColumnWraps(viewId, wrapsOf(serverColumns))
           setColumns((current) => withServerDescriptions(withServerOptions(withDateLooks(current, serverColumns), serverColumns), serverColumns))
         }
       }
@@ -2623,7 +2642,7 @@ export function DatabaseTable(props: {
     return result.message
   }
 
-  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'wrap' | 'dateFormat' | 'timeFormat' | 'showAs' | 'description'>>) =>
+  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'dateFormat' | 'timeFormat' | 'showAs' | 'description'>>) =>
     setColumns((current) => current.map((c) => (c.propertyId === propertyId ? ({ ...c, ...patch } as ViewColumn) : c)))
   const commitColumnWidth = async (propertyId: string, width: number, base: number | null) => {
     setError(null)

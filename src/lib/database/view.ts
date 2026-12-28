@@ -1029,9 +1029,10 @@ export async function addPropertyToViews(
   )
   for (const view of views) {
     const placed = place !== undefined && view.id === place.viewId ? await keyBeside(tx, view.id, place) : null
+    // 줄바꿈은 그 뷰의 "모든 열 줄바꿈" 을 물려받는다(WR-1) · 되살린 속성은 남아 있던 열의 값 그대로
     await tx.query(
-      `INSERT INTO view_property (view_id, property_id, visible, order_idx)
-       VALUES ($1, $2, true, $3)
+      `INSERT INTO view_property (view_id, property_id, visible, order_idx, wrap)
+       SELECT v.id, $2::text, true, $3::text, coalesce(v.configuration ->> 'wrap_cells' = 'true', false) FROM view v WHERE v.id = $1
        ON CONFLICT (view_id, property_id) DO UPDATE SET visible = true`,
       [view.id, propertyId, placed ?? orderKeyBetween(view.last, null)],
     )
@@ -1090,6 +1091,11 @@ export type UpdateViewInput = {
   readonly chart?: Partial<ChartLayout>
   /** 표의 고정 경계(FZ-1 · `view.frozen_upto_property_id`) — 이 속성의 자리까지 고정 · `null` 이 풀기 · 이 데이터베이스의 살아 있는 속성이 아니면 `invalid_layout`. 생략하면 그대로 둔다. */
   readonly frozenUptoPropertyId?: string | null
+  /**
+   * 모든 열 줄바꿈(WR-1 · F-04-02) — 이 뷰의 **지금 있는 모든 열**(숨긴 것도)의 `wrap` 을 이 값으로 바꾸고 `configuration.wrap_cells` 에 적어
+   * 뒤에 더하는 열이 이 값으로 시작한다. 열 하나를 바꾸는 `setViewColumn` 은 이 값을 건드리지 않는다. 생략하면 그대로 둔다.
+   */
+  readonly wrapCells?: boolean
   /** 지도 레이아웃의 바꿀 키만(MP-2) — 같은 규칙(`configuration.map` 한 키만). `map_by` 는 이 표의 장소 속성이어야 한다. */
   readonly map?: Partial<MapLayout>
   /**
@@ -1169,6 +1175,9 @@ export async function updateView(
     return fail('invalid_sorts')
   }
   if (input.openPagesIn !== undefined && !isOpenPagesIn(input.openPagesIn)) return fail('invalid_layout')
+  if (input.wrapCells !== undefined && typeof input.wrapCells !== 'boolean') {
+    return fail('invalid_layout', [{ path: 'wrapCells', message: 'true 또는 false 여야 합니다' }])
+  }
   if (input.subItemFilterScope !== undefined && !isSubItemFilterScope(input.subItemFilterScope)) return fail('invalid_layout')
   if (input.subItemDisplay !== undefined && !isSubItemDisplay(input.subItemDisplay)) return fail('invalid_layout')
   if (input.frozenUptoPropertyId !== undefined && input.frozenUptoPropertyId !== null && typeof input.frozenUptoPropertyId !== 'string') {
@@ -1278,6 +1287,7 @@ export async function updateView(
       ...(map === null ? {} : { map }),
       ...(calendar === undefined ? {} : { calendar }),
       ...(timeline === undefined ? {} : { timeline }),
+      ...(input.wrapCells === undefined ? {} : { wrap_cells: input.wrapCells }),
     }
     const type = input.type ?? current.type
     const touchesGroup = input.groupBy !== undefined || input.type !== undefined
@@ -1361,6 +1371,11 @@ export async function updateView(
         input.frozenUptoPropertyId ?? null,
       ],
     )
+
+    // 모든 열 줄바꿈(WR-1) — 숨긴 열 · 지운 속성의 열까지(되살리거나 다시 보였을 때 옛 값이 섞이지 않게). 위의 뷰 행 갱신이 신호를 낸다
+    if (input.wrapCells !== undefined) {
+      await tx.query(`UPDATE view_property SET wrap = $2 WHERE view_id = $1 AND wrap IS DISTINCT FROM $2`, [viewId, input.wrapCells])
+    }
 
     // 공유 필터 · 정렬을 바꾼 사람은 **자기 개인 것**의 그 쪽을 지운다(2h-1) — 방금 고친 공유 것을 자기만 못 보는 일이 없게. 두 쪽이 다 비면
     // 행을 지운다(빈 행은 CHECK 이 막는다).
@@ -1705,7 +1720,9 @@ export async function setViewColumn(
         look.timeFormat ?? null,
       ],
     )
-    if (gate.personal) await touchPersonalView(tx, viewId)
+    // 줄바꿈은 동료의 표와 도구줄의 "모든 열 줄바꿈" 이 따라와야 한다(WR-1) — 열 표의 쓰기는 신호가 없어 뷰 행도 고쳤다고 적는다
+    if (input.wrap !== undefined) await tx.query(`UPDATE view SET updated_at = now() WHERE id = $1`, [viewId])
+    else if (gate.personal) await touchPersonalView(tx, viewId)
 
     const view = await readView(tx, viewId, ctx.userId)
     return view === null ? fail('not_found') : ({ ok: true, value: view } as const)

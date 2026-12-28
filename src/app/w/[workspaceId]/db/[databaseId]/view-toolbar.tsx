@@ -36,7 +36,7 @@
  * (`screen-router.ts`). 그 자리가 더 주는 것은 둘이다 — 제안 모드의 `readOnly` 와, 펴면서 열 패널(`initialPanel`).
  */
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useScreenRouter as useRouter } from './screen-router'
 
@@ -65,6 +65,7 @@ import {
 } from '@/lib/database/calculations'
 import { parseUniqueIdQuery } from '@/lib/database/unique-id-format'
 import { filterColumnsOf, isSortable, subItemPairOf, type FilterableColumn, type ViewColumn } from '@/lib/database/view-columns'
+import { announceColumnWraps, onColumnWraps, withWraps, wrapAllState, wrapsOf, type ColumnWraps } from '@/lib/database/column-wraps'
 import { setColumnVisible, setNumberFormat, updateView, type ApiResult } from './table-api'
 import { disableSubItems, enableSubItems, publishPersonalView, resetPersonalView, setDependencies, setShowAs, setColumnDateLook, setPersonalView } from './table-api-panels'
 import { DateFormatPickerLazy, NumberFormatPickerLazy, ShowAsPickerLazy } from './editors-lazy'
@@ -178,6 +179,7 @@ export function ViewToolbar({
   subItemFilterScope,
   subItemDisplay = 'nested',
   subItemCardView = false,
+  tableView = false,
   rollupColumns = {},
   readOnly = false,
   initialPanel = null,
@@ -238,6 +240,8 @@ export function ViewToolbar({
   subItemDisplay?: SubItemDisplay
   /** 카드 뷰(보드 · 갤러리 · 캘린더 — K-1)인가 — 그러면 "표시" 는 카드 속성 · 평평한 목록이고 범위 고르개가 없다(늘 부모만의 필터). */
   subItemCardView?: boolean
+  /** 표 모양의 뷰 — "속성" 패널에 "모든 열 줄바꿈"(WR-1)이 선다. */
+  tableView?: boolean
   /**
    * 아무것도 저장하지 않는다(IB-3 · 본문의 제안 모드 — 뷰를 고치는 것은 제안이 될 수 없다). `canEdit` 를 내리는 것으로는 모자라다 — 그러면 필터 ·
    * 정렬이 **나만의 것**으로 저장된다. 걸린 조건의 칩 · 검색 · 잠긴 그룹 패널은 그대로다.
@@ -262,6 +266,27 @@ export function ViewToolbar({
   )
   const read = readDraft(filter)
   const hidden = columns.filter((c) => !c.visible).length
+  // 열의 줄바꿈(WR-1) — 열 메뉴 · 동료의 변경은 서버 화면 없이 표에만 먼저 온다. 표가 알려 준 값을 겹쳐 읽고, 서버 화면이 새 값을 주면 버린다
+  const [wrapped, setWrapped] = useState<ColumnWraps>({})
+  const wrapSignature = JSON.stringify([viewId, wrapsOf(columns)])
+  const [seenWraps, setSeenWraps] = useState(wrapSignature)
+  if (seenWraps !== wrapSignature) {
+    setSeenWraps(wrapSignature)
+    setWrapped({})
+  }
+  useEffect(() => onColumnWraps(viewId, (wraps) => setWrapped((current) => ({ ...current, ...wraps }))), [viewId])
+  const shownWraps = withWraps(columns, wrapped)
+  const wrapState = wrapAllState(shownWraps)
+  /** 모두 켜져 있으면 끄고, 아니면(섞임 포함) 모두 켠다. 표에 먼저 알리고 실패면 되돌린다. */
+  const toggleWrapAll = () => {
+    const next = wrapState !== true
+    const before = wrapsOf(shownWraps)
+    const saving = run(() => updateView(workspaceId, viewId, { wrapCells: next }))
+    announceColumnWraps(viewId, Object.fromEntries(columns.map((c) => [c.propertyId, next])), saving)
+    void saving.then((ok) => {
+      if (!ok) announceColumnWraps(viewId, before)
+    })
+  }
   // 패널에서 방금 고른 사람의 이름 — 저장 뒤 refresh 가 서버의 이름을 주기 전까지 칩이 이것으로 그린다
   const [pickedNames, setPickedNames] = useState<PeopleNames>({})
   const names: PeopleNames = { ...pickedNames, ...peopleNames }
@@ -483,6 +508,7 @@ export function ViewToolbar({
             displayKind={subItemFilterScope !== undefined ? 'tree' : subItemCardView ? 'card' : null}
             onDisplay={(display) => run(() => updateView(workspaceId, viewId, { subItemDisplay: display }))}
             onDependencies={(on) => run(() => setDependencies(workspaceId, dataSourceId, on))}
+            {...(tableView ? { wrapAll: { state: wrapState, onToggle: toggleWrapAll } } : {})}
             onClose={close}
           />
         )}
@@ -1468,6 +1494,7 @@ function PropertiesPanel({
   displayKind,
   onDisplay,
   onDependencies,
+  wrapAll,
   onClose,
 }: {
   workspaceId: string
@@ -1498,6 +1525,8 @@ function PropertiesPanel({
   onDisplay: (display: SubItemDisplay) => Promise<boolean>
   /** 종속 관계 켜기 · 끄기(2b-3). 날짜는 옮기지 않는다. */
   onDependencies: (on: boolean) => Promise<boolean>
+  /** 모든 열 줄바꿈(WR-1) — 표 모양에만 온다. */
+  wrapAll?: { state: boolean | 'mixed'; onToggle: () => void }
   onClose: () => void
 }) {
   const subItemsOn = subItemPairOf(columns) !== null
@@ -1510,6 +1539,25 @@ function PropertiesPanel({
   const gaugeChoices = new Map(columns.map((c) => [c.propertyId, gaugeChoice(c, rollupColumns[c.propertyId])]))
   return (
     <Popover label="속성" testId="db-properties-panel" onClose={onClose}>
+      {wrapAll !== undefined && (
+        // `disabled` 는 쓰지 않는다 — 누른 단추가 포커스를 잃으면 Esc 가 패널을 닫지 못한다
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={wrapAll.state}
+          aria-disabled={busy}
+          data-testid="db-wrap-all"
+          onClick={() => {
+            if (!busy) wrapAll.onToggle()
+          }}
+          className="mb-1 flex w-full items-center gap-2 border-b border-neutral-200 pb-2 text-left text-sm dark:border-neutral-800"
+        >
+          <span aria-hidden className="flex h-4 w-4 items-center justify-center rounded border border-neutral-400 text-xs dark:border-neutral-500">
+            {wrapAll.state === true ? '✓' : wrapAll.state === 'mixed' ? '−' : ''}
+          </span>
+          모든 열 줄바꿈
+        </button>
+      )}
       <ul className="flex flex-col gap-1">
         {columns.map((column) => (
           <li key={column.propertyId}>
