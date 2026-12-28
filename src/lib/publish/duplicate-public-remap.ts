@@ -280,7 +280,7 @@ function propertiesOf(block: EditorBlock, refs: PublicRefs): Record<string, unkn
 }
 
 /** 옮기는 블록 서식의 칸 — `normalizeFormat` 이 아는 칸과 같아야 한다(시험이 견준다 · 새 칸을 더하면 여기에도). */
-export const COPIED_FORMAT_KEYS = ['block_color', 'code_wrap', 'quote_size', COLUMN_RATIO_KEY, 'alt_text', 'alt_decorative', 'block_width', 'block_align']
+export const COPIED_FORMAT_KEYS = ['block_color', 'code_wrap', 'code_view', 'quote_size', COLUMN_RATIO_KEY, 'alt_text', 'alt_decorative', 'block_width', 'block_align']
 
 function formatOf(block: EditorBlock): EditorBlock['format'] {
   const from = (block.format ?? {}) as Record<string, unknown>

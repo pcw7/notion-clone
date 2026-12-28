@@ -22,6 +22,7 @@ import {
   validateRichText,
   type RichTextRun,
 } from '../contracts/rich-text.ts'
+import { codeViewOf } from '../editor/mermaid-result.ts'
 import { sanitizeBlockAttrs } from './props.ts'
 
 const equation = (expression: string): RichTextRun => ({
@@ -107,6 +108,27 @@ test('★ ② 코드 — 캡션 · 언어 · format 을 고친다 · 멀쩡하�
   assert.equal(sanitizeBlockAttrs('code', empty, {}).changed, false)
   // null 원소 하나 — null 만 다른 정화다(수선이 따로 쓴다 · `repair.ts`).
   assert.deepEqual(sanitizeBlockAttrs('code', { caption: [null] }, {}).props, { caption: [] })
+})
+
+test('★ Mermaid 의 보기(MM-1) — 아는 값 · Mermaid 코드에만 남는다 · 기본은 나눠 보기', () => {
+  for (const code_view of ['preview', 'code'] as const) {
+    const format = { code_view }
+    for (const language of ['mermaid', 'Mermaid']) {
+      const kept = sanitizeBlockAttrs('code', { language }, format)
+      assert.equal(kept.changed, false, language)
+      assert.equal(kept.format, format)
+    }
+    assert.equal(codeViewOf(format), code_view)
+    // 다른 언어 · 언어 없음 · 코드가 아닌 타입
+    assert.deepEqual(sanitizeBlockAttrs('code', { language: 'python' }, format).format, {})
+    assert.deepEqual(sanitizeBlockAttrs('code', {}, format).format, {})
+    assert.deepEqual(sanitizeBlockAttrs('paragraph', { language: 'mermaid' }, format).format, {})
+  }
+  for (const code_view of ['split', 'x', true, null, 1]) {
+    assert.deepEqual(sanitizeBlockAttrs('code', { language: 'mermaid' }, { code_view } as never).format, {}, String(code_view))
+    assert.equal(codeViewOf({ code_view }), 'split')
+  }
+  assert.equal(codeViewOf(undefined), 'split')
 })
 
 test('② 이미지 캡션도 같은 규칙 · 문단의 code_wrap 은 버린다 · 문단에는 캡션 칸이 없다', () => {

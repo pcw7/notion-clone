@@ -2049,6 +2049,98 @@ span.blk-equation {
 }
 
 /*
+ * Mermaid 도표(MM-1 · 정본 §3.4 [보강 MM-1]) — `mermaid-figure.ts` 가 그린다. 편집기와 공개 화면(`.pub-mermaid`)이 함께 쓴다.
+ * 그림은 블록 너비를 넘지 않고 원래 크기보다 늘지 않는다.
+ */
+.mermaid-figure {
+  padding: 0.5rem 0;
+  text-align: center;
+}
+
+.mermaid-image {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: top;
+}
+
+.mermaid-figure[data-state='error'] .mermaid-image {
+  opacity: 0.4;
+}
+
+.mermaid-note {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  color: #6b7280;
+}
+
+.mermaid-note:empty {
+  display: none;
+}
+
+.mermaid-figure[data-state='error'] .mermaid-note {
+  color: #dc2626;
+}
+
+/* 보기 고르기 — 버튼 줄의 다른 것과 같은 모양 */
+.blk-editor .blk-code-bar .blk-code-view {
+  border: 0;
+  border-radius: 0.25rem;
+  padding: 0 0.125rem;
+  background: rgba(255, 255, 255, 0.92);
+  color: #6b7280;
+  font: inherit;
+  cursor: pointer;
+}
+
+.blk-editor .blk-code-block[data-code-view='code'] .mermaid-figure {
+  display: none;
+}
+
+/* 미리보기 — 그림 위에 버튼 줄이 겹치지 않게 자리를 둔다 */
+.blk-editor .blk-code-block[data-code-view='preview'] .mermaid-figure[data-image] {
+  padding-top: 2rem;
+}
+
+/*
+ * 그림만 보일 때(편집기의 미리보기 · 공개 화면) 코드는 화면에서만 감춘다(`sr-only` 와 같은 규칙 — 화면 읽기 프로그램은 읽는다).
+ * 그림이 아직 없으면(빈 글 · 받는 중 · 못 그림) 코드가 그대로 보인다 · 캐럿이 코드에 들어와 있는 동안도 보인다.
+ */
+.blk-editor .blk-code-block[data-code-view='preview']:not([data-code-caret]):has(.mermaid-figure[data-image]) pre.blk-code,
+.pub-mermaid:has(.mermaid-figure[data-image]) > pre {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 드러난 코드는 그림 아래에 둔다 — 위에 두면 그림이 밀려 두 번 누르기가 빗나간다. */
+.blk-editor .blk-code-block[data-code-view='preview'][data-code-caret] {
+  display: flex;
+  flex-direction: column;
+}
+
+.blk-editor .blk-code-block[data-code-view='preview'][data-code-caret] > .mermaid-figure {
+  order: -1;
+}
+
+.pub-mermaid {
+  position: relative;
+}
+
+:root {
+  @variant dark {
+    .blk-editor .blk-code-bar .blk-code-view { background: rgba(32, 32, 32, 0.92); color: #a3a3a3; }
+    .mermaid-note { color: #a3a3a3; }
+    .mermaid-figure[data-state='error'] .mermaid-note { color: #fca5a5; }
+  }
+}
+
+/*
  * 코드 블록의 문법 강조(8a-3) — `code-highlight.ts` 가 데코레이션으로 단 highlight.js 의 클래스. 글자 조각 하나가 감싸는 범위의
  * 클래스를 **바깥부터 모두** 진다(`hljs-string hljs-subst hljs-number` — `code-grammars.ts` `flattenTokens`). 그래서 안쪽이 이기는
  * 것은 **이 규칙들의 순서**다 — 특정도가 같으면 뒤의 것이 이긴다. 감싸는 범위(메타 · 문자열 · 문자열 안의 식)를 앞에, 글자의 범위

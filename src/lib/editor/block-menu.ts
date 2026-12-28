@@ -34,7 +34,7 @@ import type { Command, EditorState } from '@tiptap/pm/state'
 import { blockIdOf } from './attr-read.ts'
 
 import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
-import { CODE_TYPE } from '../block/code.ts'
+import { CODE_TYPE, codeLanguageOf } from '../block/code.ts'
 import type { ListFormat } from '../block/list-marker.ts'
 import { EMBED_TYPE } from '../block/embed-block.ts'
 import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
@@ -46,6 +46,7 @@ import { COLORS, type Color } from '../contracts/rich-text.ts'
 import { isUuid } from '../ids.ts'
 import { BlockSelection, isBlockSelection, selectionHasPageRef } from './block-selection.ts'
 import { separateUndoStep } from './code-block.ts'
+import { codeViewOf, CODE_VIEWS, type CodeView } from './mermaid-result.ts'
 import { canEmbedProperties } from './file-block-commands.ts'
 import { selectedDatabaseRefId } from './inline-database-enter.ts'
 import { applyTurnInto, type CommandDeps } from './commands.ts'
@@ -110,6 +111,7 @@ export type BlockMenuAction =
   // 코드 블록(8a-2 · F-01-14) — 크롬 버튼(편집기 안 · 탭 순서 밖)의 키보드 경로다.
   | { readonly kind: 'code_language' }
   | { readonly kind: 'code_wrap'; readonly wrap: boolean }
+  | { readonly kind: 'code_view'; readonly view: CodeView }
   | { readonly kind: 'code_caption' }
   | { readonly kind: 'code_copy' }
   // 북마크 ↔ 임베드(EM-3) — 타입만 바뀐다.
@@ -319,6 +321,12 @@ export function blockMenuItems(
     { id: 'code:copy', label: '코드 복사', enabled: single, action: { kind: 'code_copy' } },
   ]
 
+  // 도표 보기(MM-1) — 고른 블록이 모두 Mermaid 코드일 때만 선다. 버튼 줄의 고르기는 편집 중 탭으로 닿지 않는다 — 키보드의 길은 여기다
+  const allMermaid = allCode && blocks.every((b) => codeLanguageOf(b.content.attrs.props)?.toLowerCase() === 'mermaid')
+  const codeView: MenuItem[] = CODE_VIEWS.map(([name, label]) => ({
+    id: `code_view:${name}`, label, enabled: true, checked: blocks.every((b) => codeViewOf(b.content.attrs.format) === name), action: { kind: 'code_view', view: name },
+  }))
+
   // 표(1d-2) — 표 하나를 골랐을 때 켠다. 머리 플래그는 켜고 끄는 항목, 행 · 열은 끝에 더한다(자리를 고르는 넣기 · 지우기는 셀 위
   // 손잡이의 메뉴 — `table-structure.ts` 의 `tableAxisMenuItems`). 키보드만으로 닿는 길이다(F-12-13 — 손잡이는 마우스 · 터치용 보조 UI).
   const shape = blocks.length === 1 ? tableShape(state.doc, blocks[0]!.id) : null
@@ -383,6 +391,7 @@ export function blockMenuItems(
     },
     { id: 'color', label: '색', enabled: paintable.length > 0, children: color },
     ...(allQuote ? [{ id: 'quote_size', label: '인용 크기', enabled: true, children: quoteSize }] : []),
+    ...(allMermaid ? [{ id: 'code_view', label: '도표 보기', enabled: true, children: codeView }] : []),
     { id: 'code', label: '코드', enabled: allCode, children: code },
     { id: 'table', label: '표', enabled: shape !== null, children: table },
     embedSwap,
@@ -570,8 +579,13 @@ export function setQuoteSizeSelectionCommand(large: boolean): Command {
   return setSelectionFormatCommand('quote', QUOTE_SIZE_KEY, large ? 'large' : undefined)
 }
 
+/** 고른 코드 블록들의 도표 보기를 바꾼다(블록 메뉴 · MM-1) — 나눠 보기는 키를 지운다. */
+export function setCodeViewSelectionCommand(view: CodeView): Command {
+  return setSelectionFormatCommand(CODE_TYPE, 'code_view', view === 'split' ? undefined : view)
+}
+
 /** 고른 블록 가운데 `type` 인 것의 `format[key]` 를 `value` 로 한다(`undefined` 면 키를 지운다). */
-function setSelectionFormatCommand(type: BodyBlockType, key: string, value: true | 'large' | undefined): Command {
+function setSelectionFormatCommand(type: BodyBlockType, key: string, value: true | string | undefined): Command {
   return (state, dispatch) => {
     if (!isBlockSelection(state.selection)) return false
     const tr = state.tr
