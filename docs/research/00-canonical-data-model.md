@@ -979,7 +979,7 @@ CREATE TABLE public_link (
   node_id uuid PRIMARY KEY, enabled boolean NOT NULL DEFAULT false,
   level text NOT NULL DEFAULT 'view' CHECK (level IN ('view','comment','edit')),
   token text UNIQUE, expires_at timestamptz NULL,
-  allow_duplicate boolean NOT NULL DEFAULT true,
+  allow_duplicate boolean NOT NULL DEFAULT false,           -- [정정 DU-1] true → false (§3.3 끝 [보강 DU-1] ①)
   robots_directive text NOT NULL DEFAULT 'noindex'          -- [정정 6a-1] 'index' → 'noindex' (마스터 §9.4)
     CHECK (robots_directive IN ('index','noindex')),          -- <17 F-17-11>
   ai_crawler text NOT NULL DEFAULT 'deny'                    -- [정정 6a-1] 'allow' → 'deny'
@@ -2207,6 +2207,24 @@ CREATE UNIQUE INDEX ux_public_link_slug ON public_link (workspace_id, slug) WHER
 > 이름도 같은 함수(`orderBuckets` · `groupLabel`). 값 없음 열은 앱처럼 "<속성> 없음". 보드의 버킷 열은 ① 의 처음 100줄에 든 값에서 나온다(차트는 모든 행을
 > 센다).
 > 하위 그룹 · 차트의 쌓기는 그대로 뒤로.
+
+**[보강 DU-1] 공개 페이지를 내 워크스페이스로 복제 — 방문자가 보는 것만, 원본의 id 없이** ⟨F-06-08 · F-06-11 / 마이그레이션 0220⟩
+
+> 게시한 사람이 켜면, 공개 페이지를 연 사람이 그 페이지 나무를 **자기 워크스페이스의 개인 최상위**에 복제한다. 화면(단추)은 DU-2, 데이터베이스는 DU-3.
+>
+> ① **[정정] 기본값** — `public_link.allow_duplicate` 는 `DEFAULT false`. 초판의 `true` 는 읽는 것이 없던 때의 값이라, 0220 이 있던 행도 모두 끈다.
+> 켜고 끄는 것은 게시 설정과 같다(`manage_perm` · 감사 로그 `page.publish_changed`).
+> ② **허용 조건(모두)** — 공개 판정([정정] 웹 게시 ③) · 링크의 `allow_duplicate` · 받는 워크스페이스가 원본과 다르면 원본의
+> `security_policy.allow_duplicate_to_other_workspace`. 게스트는 개인 페이지가 없어 거절(403). 공개되지 않음 404 · 만료 410 · 허용 꺼짐 403.
+> ③ **재료는 공개 읽기의 결과뿐이다** — 원본 쪽은 `publish/public-read.ts` · `public-file.ts` 만 부르고 `SessionContext` 를 만들지 않는다. 그래서
+> 상속을 끊은 하위 · 닫힌 동기화 블록처럼 방문자가 못 보는 것은 복제되지 않는다. 원본 워크스페이스에는 아무것도 적지 않는다.
+> ④ **원본의 사람 · 그룹 · 페이지 · 블록 · 파일 id 를 남기지 않는다** — 본문은 아는 칸만 새로 짓는다(`duplicate-public-remap.ts` 의 허용 목록).
+> 사본이 없는 페이지 멘션은 글(제목 · 없으면 "비공개 페이지") · 사람 · 그룹은 `@이름` 글 · 커스텀 이모지는 `:이름:` 글 · 날짜는 알림 없이 · 동기화 ·
+> AI 블록은 내용만(AI 지시는 공개 화면에 없다) · 버튼 · 모르는 블록은 없다 · 데이터베이스는 빼고 수를 알린다. 원본의 id 가 든 주소와 앱 안의 상대
+> 주소는 링크를 떼거나(글은 남는다) 블록(북마크 · 임베드 · 바깥 파일)을 뺀다.
+> ⑤ **파일은 바이트를 복사해 받는 쪽의 새 행으로** — 같은 파일은 한 번. 읽지 못하면 그 블록을 빼고 센다.
+> ⑥ **상한** — 페이지 50 · 블록 2,000(복제와 같다) · 파일 합 100 MiB. 넘으면 아무것도 만들지 않는다(413). 쓰기는 한 트랜잭션이고 원본 읽기 ·
+> 객체 쓰기는 그 앞이다. 사람마다 1시간에 20번(429).
 
 ---
 
