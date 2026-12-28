@@ -78,20 +78,19 @@ import {
   type Ref,
 } from 'react'
 import { flushSync } from 'react-dom'
-import { OpenToolsContext, useScreenRouter as useRouter } from './screen-router'
-import { expectColumn, requestFilter, takeArrival } from './column-signals'
-import type { PropertyPlace } from '@/lib/database/view'
+import { useScreenRouter as useRouter } from './screen-router'
+import { requestFilter } from './column-signals'
+import { useAddColumns } from './use-add-columns'
+import { columnActions } from './column-actions'
 
 import type { DatabaseAccess } from '@/lib/database/database'
 import { canLayoutOf, canSetDefaultOf, type ViewAccess } from '@/lib/database/linked-access'
 import type { SortKey } from '@/lib/database/filter'
-import { sortFirst } from '@/lib/database/sort-first'
 import type { RowJson } from '@/lib/database/http'
 import type { TreeMatch } from '@/lib/database/query'
 import { PageIconView } from '../../page-icon-view'
-import { filterColumnsOf, isCellColumn, isSortable, relationOf, rollupOf, type AutoMetaColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
-import { formatUniqueId, normalizeUniqueIdPrefix } from '@/lib/database/unique-id-format'
-import { convertTargets, isConvertibleType } from '@/lib/database/type-conversion'
+import { filterColumnsOf, isCellColumn, type AutoMetaColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
+import { formatUniqueId } from '@/lib/database/unique-id-format'
 import type { Calculations } from '@/lib/database/calculate'
 import type { CalculationCell } from './calculation-cell'
 import { SearchEmpty } from './view-search'
@@ -101,29 +100,25 @@ import {
   hasOptionRegistry,
   insertOption,
   isAutoMetaType,
-  isDuplicableType,
   isEmptyValue,
-  isMvpPropertyType,
   isOptionType,
   optionIdOf,
   optionValue,
   readRelationValue,
-  type AutoMetaType,
   type CellValue,
   type FileRef,
-  type MvpPropertyType,
   type OptionColor,
   type OptionType,
   type PlaceRef,
   type SelectOption,
   type StatusGroupKind,
 } from '@/lib/database/property-types'
-import { useFrozenOffsets } from './use-frozen-offsets'
+import { useColumnDrag } from './use-column-drag'
 import { useListBadgeFit } from './use-list-badge-fit'
 import { cellText, defaultColumnWidth, draftOf, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
 import { handleGridKey, type CellPos, type GridMode, type KeyResult } from '@/lib/database/grid-nav'
 import { isCollapsed, isRelationCollapsed, isRollupCollapsed, listColumns, type TableVariant } from '@/lib/database/list-layout'
-import { ROLLUP_FUNCTION_LABEL, rollupFunctionsFor, rollupIsEmpty, type RollupPage } from '@/lib/database/rollup-functions'
+import { rollupIsEmpty, type RollupPage } from '@/lib/database/rollup-functions'
 import { duplicatedRowNote, newRowLabel, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
 import { rowMenuItems } from '@/lib/database/row-menu'
 import { RowMenuAtLazy, RowTrashedNotice } from './row-menu-button'
@@ -157,20 +152,15 @@ import { useRelationLabels } from './use-relation-labels'
 import { useRollupValues } from './use-rollup-values'
 import type { OptionEditActions } from './select-editor'
 import {
-  AutofillPanelLazy,
-  ButtonEditFormLazy,
   FilesEditorLazy,
-  FormulaEditFormLazy,
   PeopleEditorLazy as PeopleEditor,
   PlaceEditorLazy,
-  PropertyDescriptionFormLazy,
   RelationEditorLazy,
-  RollupSourceEditorLazy,
   SelectEditorLazy,
 } from './editors-lazy'
 import { PropertyInfo } from './property-info'
 import { descriptionSignature, withServerDescriptions } from '@/lib/database/description'
-import { AddColumn, ColumnMenu, InsertColumn } from './column-controls-lazy'
+import { TableHead } from './table-head'
 import { containsAcrossLayers } from '../../anchored-layer'
 import { noteSync, syncStatsOf, useRenderedChangeCursor, useTableChanges } from './use-table-changes'
 import { mergeReloaded } from '@/lib/database/live-rows'
@@ -212,20 +202,16 @@ import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
 import { scrollerOf } from '@/lib/dom/edge-scroll'
 import { startEdgeScroll } from '../../drag-autoscroll'
 import type { ColumnResizeHandle } from './column-resize-handle'
-import { columnDropAt, COLUMN_DRAG_THRESHOLD_PX, reorderIds, stepBeforeId, type ColumnDrop } from './column-drag'
 import { ButtonCell } from './button-cell'
 import { VerificationPickerLazy } from './verification-lazy'
 import { ReminderBell } from './reminder-bell'
 import { AutofillCell } from './autofill-cell'
-import { autofillTitle, canAutofillType } from '@/lib/ai/autofill-config'
+import { canAutofillType } from '@/lib/ai/autofill-config'
 import { useRowReminders } from './use-row-reminders'
 import { PercentHint, percentInputProps } from './percent-hint'
 import { loadCellText, LoadedCellTextarea, LoadedDatePicker, type DatePickerHandle } from './cell-text-load'
-import type { NumberFormat } from '@/lib/database/number-format'
-import { dateLookSignature, withDateLooks, type DateLook } from '@/lib/database/date-look'
+import { dateLookSignature, withDateLooks } from '@/lib/database/date-look'
 import { announceColumnWraps, onColumnWraps, withWraps, wrapsOf } from '@/lib/database/column-wraps'
-import { gaugeChoice, numberFormatChoice, takesDateLook } from '@/lib/database/derived-format'
-import type { ShowAs } from '@/lib/database/gauge'
 import type { DateReminderJson } from '@/lib/database/reminder'
 
 const keyOf = (at: CellPos): string => `${at.row}:${at.col}`
@@ -259,11 +245,6 @@ const CLIP_CELL = '[&_.flex-wrap]:flex-nowrap [&_.flex-wrap]:overflow-hidden [&_
  * 높이는 **값만큼** 는다(PH-1 · 정본 §3.4 [보강 PH-1]) — 한 줄이면 36px 그대로, 파일 · 옵션 · 사람이 여러 줄로 감기거나 글이 길면 펼친다. 높이가
  * 고정이던 때는 감긴 줄이 위아래로 넘쳐 옆 속성에 겹쳤다(첫 파일을 누를 수 없었다).
  */
-/** 설명(DD-1)이 있는 열만 이름을 따로 감싸 자른다 — 없으면 이름 칸의 모양 그대로(글이 칸 바로 밑에 선다). */
-function ClippedName({ clipped, children }: { clipped: boolean; children: ReactNode }) {
-  return clipped ? <span className="min-w-0 truncate">{children}</span> : children
-}
-
 function CellSlot({ active, children }: { active: boolean; children: ReactNode }) {
   if (!active) return <>{children}</>
   return <span className={`relative flex min-h-9 min-w-0 flex-1 items-center py-1 ${WRAP_CELL}`}>{children}</span>
@@ -275,9 +256,6 @@ const notOlder = (incoming: string, current: string): boolean => BigInt(incoming
 /** 읽기가 준 행들의 트리 맞춤 표시(H-1 · P-1) — 표시가 없는 행은 싣지 않는다. */
 const hitsOf = (list: readonly RowJson[]): Map<string, TreeMatch> =>
   new Map(list.flatMap((r) => (r.treeMatch === undefined ? [] : [[r.id, r.treeMatch] as const])))
-
-/** 틀린 접두사의 이유 — 저장 CHECK(0050)과 같은 규칙을 사람 말로. */
-const PREFIX_RULE = '접두사는 영숫자 2~7자입니다(비우면 번호만 보입니다).'
 
 /** 행 모양(`record`)이 그리지 않는 조각 — 값으로 import 하면 그 화면의 처음 받는 JS 에 실린다(머리말은 `database-table-full.tsx`). */
 export type TableChrome = {
@@ -1508,184 +1486,9 @@ export function DatabaseTable(props: {
   const [inserting, setInserting] = useState<{ readonly propertyId: string; readonly side: 'left' | 'right' } | null>(null)
   /** 낭독할 것(속성 복제). */
   const [announcement, setAnnouncement] = useState('')
-  const openTools = useContext(OpenToolsContext)
-  const headerButton = (propertyId: string) => theadRef.current?.querySelector<HTMLElement>(`th[data-property-id="${propertyId}"] [data-testid="db-column-menu"]`)
-  // 만든 열이 그려지면 보이게 굴리고 포커스를 그 머리에 — 다시 읽어 표가 새로 선 뒤에도(`column-signals.ts`)
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const arrival = takeArrival(viewId, columns)
-      if (arrival === null) return
-      if (arrival.say !== null) setAnnouncement(arrival.say)
-      if (arrival.propertyId === null) return
-      const button = headerButton(arrival.propertyId)
-      button?.closest('th')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      button?.focus({ preventScroll: true })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [viewId, columns])
-
-  /** 새 열을 화면의 그 자리에 — 끼워 넣기가 아니거나 기준이 없으면 맨 뒤(서버와 같다). */
-  const putNewColumns = (added: readonly ViewColumn[], place?: PropertyPlace) =>
-    setColumns((current) => {
-      const base = place === undefined ? -1 : current.findIndex((c) => c.propertyId === place.propertyId)
-      if (base < 0) return [...current, ...added]
-      const at = place?.side === 'left' ? base : base + 1
-      // 같은 표의 양방향 relation 은 둘째(반대쪽)가 맨 뒤다
-      return [...current.slice(0, at), ...added.slice(0, 1), ...current.slice(at), ...added.slice(1)]
-    })
-  /** 끼워 넣은 열은 보이게 굴리고 포커스를 둔다. */
-  const expectPlaced = (propertyId: string | undefined, place?: PropertyPlace) => {
-    if (place !== undefined && propertyId !== undefined) expectColumn(viewId, { propertyId, say: null })
-  }
-
-  const addColumn = async (name: string, type: MvpPropertyType | AutoMetaType, place?: PropertyPlace): Promise<string | null> => {
-    const result = await writeSchema(() => api.addColumn(workspaceId, dataSourceId, name, type, undefined, place))
-    if (!result.ok) return result.message
-    const property = result.value
-    // 이 명령은 셀 타입과 만든 · 고친 시각과 사람(PT-3)만 만든다. relation 은 `addRelationColumn` 이 다른 명령으로 만든다.
-    const cellType = property.type
-    if (!isMvpPropertyType(cellType) && !isAutoMetaType(cellType)) return null
-    // 다시 읽지 않고 붙인다. 이미 불러온 행들을 버리면 "더 보기"로 모은 것이 사라진다.
-    // 기존 행에는 이 컬럼의 값이 없으므로 빈 값으로 그려진다.
-    expectPlaced(property.id, place)
-    putNewColumns(
-      [
-        {
-          propertyId: property.id,
-          name: property.name,
-          type: cellType,
-          visible: true,
-          orderKey: property.orderKey,
-          width: null,
-          wrap: false,
-          // status 는 만드는 순간 옵션 셋이 함께 생긴다 — 스키마 응답이 싣고 온다.
-          options: property.options ?? [],
-        },
-      ],
-      place,
-    )
-    return null
-  }
-
-  /** relation 컬럼을 만든다. 같은 표에 양방향이면 컬럼이 **둘** 생긴다 — 서버가 짚어 준 것을 전부 붙인다. */
-  const addRelationColumn = async (input: api.AddRelationInput): Promise<string | null> => {
-    const result = await writeSchema(() => api.addRelation(workspaceId, dataSourceId, input))
-    if (!result.ok) return result.message
-    const added = result.value.flatMap((property): ViewColumn[] => {
-      // 서버(`readColumns`)와 같은 함수로 읽는다 — 방금 만든 컬럼과 새로고침한 컬럼이 같게 동작하도록.
-      const relation = relationOf(property.config)
-      if (relation === null) return []
-      return [
-        {
-          propertyId: property.id,
-          name: property.name,
-          type: 'relation',
-          visible: true,
-          orderKey: property.orderKey,
-          width: null,
-          wrap: false,
-          options: [],
-          relation,
-        },
-      ]
-    })
-    // 기존 행에는 이 컬럼의 값이 없다 — `readRelationValue` 가 빈 연결로 읽는다.
-    expectPlaced(added[0]?.propertyId, input.place)
-    putNewColumns(added, input.place)
-    return null
-  }
-
-  /**
-   * 고유 ID 컬럼을 만든다(2a-2). **붙이지 않고 다시 읽는다** — 있던 행이 만든 순서대로 번호를 받는데(서버가 채운다) 이 표가 들고
-   * 있는 행에는 번호가 없다. 컬럼이 늘면 `page.tsx` 의 key 가 바뀌어 표가 새로 마운트되고 번호가 실린 행을 받는다. "더 보기"로
-   * 모은 행은 버려진다 — 표마다 한 번 하는 구조 변경이다.
-   */
-  const addUniqueIdColumn = async (name: string, prefix: string, place?: PropertyPlace): Promise<string | null> => {
-    // 서버와 같은 함수로 먼저 본다 — 서버의 답(`invalid_config`)은 무엇이 틀렸는지 말하지 않는다.
-    if (!normalizeUniqueIdPrefix(prefix).ok) return PREFIX_RULE
-    const result = await api.addColumn(workspaceId, dataSourceId, name, 'unique_id', prefix, place)
-    if (!result.ok) return result.message
-    expectPlaced(result.value.id, place)
-    router.refresh()
-    return null
-  }
-
-  /** 버튼 컬럼을 만든다(5a-3) — 다시 읽는다(버튼 열은 서버가 세운다 · 고유 ID 와 같은 길). 액션은 "버튼 설정"에서. */
-  const addButtonColumn = async (name: string, place?: PropertyPlace): Promise<string | null> => {
-    const result = await api.addColumn(workspaceId, dataSourceId, name, 'button', undefined, place)
-    if (!result.ok) return result.message
-    expectPlaced(result.value.id, place)
-    router.refresh()
-    return null
-  }
-
-  /** 검증 컬럼을 만든다(VF-2) — 소유자 사람 속성이 함께 생기므로 다시 읽는다. 낮은 요금제면 서버가 `plan_required` 로 거절한다. */
-  const addVerificationColumn = async (name: string, place?: PropertyPlace): Promise<string | null> => {
-    const result = await api.addColumn(workspaceId, dataSourceId, name, 'verification', undefined, place)
-    if (!result.ok) return result.message
-    expectPlaced(result.value.id, place)
-    router.refresh()
-    return null
-  }
-
-  /**
-   * rollup 컬럼을 만든다. 늘 하나다(반대쪽에 생기는 것이 없다).
-   *
-   * 값은 붙이지 않는다 — 어디에도 저장되지 않으므로 응답에 실을 것이 없다. 컬럼이 늘면 `useRollupValues` 가 그것을
-   * 알아채고 **이미 불러온 행 전부**의 칸을 다시 묻는다(그 훅 머리말 ①).
-   */
-  const addRollupColumn = async (input: api.AddRollupInput): Promise<string | null> => {
-    const result = await writeSchema(() => api.addRollup(workspaceId, dataSourceId, input))
-    if (!result.ok) return result.message
-    const property = result.value
-    // 서버(`readColumns`)와 같은 함수로 읽는다 — 방금 만든 컬럼과 새로고침한 컬럼이 같게 동작하도록.
-    const rollup = rollupOf(property.config)
-    if (rollup === null) return null
-    expectPlaced(property.id, input.place)
-    putNewColumns(
-      [
-        {
-          propertyId: property.id,
-          name: property.name,
-          type: 'rollup',
-          visible: true,
-          orderKey: property.orderKey,
-          width: null,
-          wrap: false,
-          options: [],
-          rollup,
-        },
-      ],
-      input.place,
-    )
-    return null
-  }
-
-  /**
-   * 수식 컬럼을 만든다(2i-3a). **붙이지 않고 다시 읽는다** — 계산 계획(`formulaPlan`)은 서버 렌더가 표의 속성 전부로 만든다. 컬럼이 늘면
-   * `page.tsx` 의 key 가 바뀌어 표가 새로 서고 새 계획으로 계산한다(고유 ID 와 같은 길).
-   */
-  const addFormulaColumn = async (name: string, expression: string, place?: PropertyPlace): Promise<string | null> => {
-    const result = await api.addFormula(workspaceId, dataSourceId, name, expression, place)
-    if (!result.ok) return result.message
-    expectPlaced(result.value.id, place)
-    router.refresh()
-    return null
-  }
-
-  /** "속성 추가" 폼의 명령 — 맨 뒤의 `+` 와 끼워 넣기 폼이 같이 쓴다(끼워 넣기는 `place` 를 싣는다). */
-  const addCallbacks = (place?: PropertyPlace) => {
-    const placed = place === undefined ? {} : { place }
-    return {
-      onAdd: (name: string, type: MvpPropertyType | AutoMetaType) => addColumn(name, type, place),
-      onAddRelation: (input: api.AddRelationInput) => addRelationColumn({ ...input, ...placed }),
-      onAddRollup: (input: api.AddRollupInput) => addRollupColumn({ ...input, ...placed }),
-      onAddUniqueId: (name: string, prefix: string) => addUniqueIdColumn(name, prefix, place),
-      onAddButton: (name: string) => addButtonColumn(name, place),
-      onAddVerification: (name: string) => addVerificationColumn(name, place),
-      onAddFormula: (name: string, expression: string) => addFormulaColumn(name, expression, place),
-    }
-  }
+  const theadRef = useRef<HTMLTableSectionElement>(null)
+  // 열 더하기 · 새로 선 열의 포커스(`use-add-columns.ts`)
+  const { openTools, headerButton, addCallbacks } = useAddColumns({ theadRef, viewId, columns, setAnnouncement, setColumns, writeSchema, workspaceId, dataSourceId, router })
 
   // ── 하위 항목 펼치기 · 접기 (2b-2) ─────────────────────────────────
   //
@@ -1822,249 +1625,31 @@ export function DatabaseTable(props: {
           },
         }
 
-  const columnActions = (column: ViewColumn) => ({
-    onSort: async (direction: SortKey['direction']) =>
-      afterStructure(
-        await api.updateView(workspaceId, viewId, { sorts: sortFirst(props.sorts, column.propertyId, direction) }),
-      ),
-    onRename: async (name: string) =>
-      afterStructure(await api.renameColumn(workspaceId, dataSourceId, column.propertyId, name)),
-    // 설명(DD-1) — 다시 마운트 기준이 아니라 이 자리에서 옮기고 서버 화면(행 피크)도 다시 받는다
-    description: column.description,
-    descriptionEdit: (saved: () => void, back: () => void) => (
-      <PropertyDescriptionFormLazy
-        workspaceId={workspaceId}
-        dataSourceId={dataSourceId}
-        propertyId={column.propertyId}
-        initial={column.description ?? ''}
-        onCancel={back}
-        onSaved={(description) => {
-          patchColumn(column.propertyId, { description: description ?? undefined })
-          saved()
-          router.refresh()
-        }}
-      />
-    ),
-    // 유형 바꾸기(2c-2) — 바꿀 수 있는 타입의 컬럼에만. 바뀌면 서버 렌더를 다시 받는다(컬럼의 타입이 다시 마운트 기준에 있다).
-    ...(isConvertibleType(column.type)
-      ? {
-          convertTo: convertTargets(column.type).map((t) => ({ type: t, label: TYPE_LABEL[t] })),
-          onConvert: async (type: string, confirmLoss: boolean) => {
-            const result = await api.convertColumn(workspaceId, dataSourceId, column.propertyId, type, confirmLoss)
-            if (result.ok) {
-              router.refresh()
-              return { done: true } as const
-            }
-            return result.lost !== undefined ? { lost: result.lost } : { error: result.message }
-          },
-        }
-      : {}),
-    // 숫자 표시 형식(NF-1 · DF-2) — 결과가 수인 열(숫자 · 수식 · 롤업)에. 속성의 것이라 모든 뷰에 걸린다. 바꾸면 서버 렌더를 다시 받는다(형식이
-    // 다시 마운트 기준에 있다)
-    ...((): Record<string, unknown> => {
-      const choice = numberFormatChoice(column, rollups.columns[column.propertyId])
-      if (choice === null) return {}
-      return {
-        numberFormat: choice,
-        onNumberFormat: async (format: NumberFormat | null) => afterStructure(await api.setNumberFormat(workspaceId, dataSourceId, column.propertyId, format)),
-      }
-    })(),
-    // 막대 · 고리(NG-1) — 속성의 것. 다시 마운트 기준에 없어 로컬을 먼저 바꾼다(고르는 메뉴가 열린 채다)
-    ...(gaugeChoice(column, rollups.columns[column.propertyId]) !== null
-      ? {
-          gauge: gaugeChoice(column, rollups.columns[column.propertyId])!,
-          onShowAs: (showAs: ShowAs | null) =>
-            writeSchema(async () =>
-              (await import('./show-as-pick')).pickShowAs({
-                workspaceId,
-                dataSourceId,
-                propertyId: column.propertyId,
-                before: column.showAs,
-                showAs,
-                patch: (next) => patchColumn(column.propertyId, { showAs: next }),
-                refresh: () => router.refresh(),
-              }),
-            ),
-        }
-      : {}),
-    // 날짜 표시 형식(DF-1) — 결과가 날짜인 열(DF-2 — 날짜 수식 · 롤업도). 뷰의 것이라 줄바꿈처럼 로컬을 먼저 바꾼다. 서버 렌더도 다시 받는다(그룹
-    // 덩이의 다른 표 · 다시 마운트 기준에는 없어 메뉴는 열린 채다)
-    ...(takesDateLook(column, rollups.columns[column.propertyId])
-      ? {
-          dateLook: { dateFormat: column.dateFormat, timeFormat: column.timeFormat },
-          onDateLook: (look: DateLook) =>
-            writeSchema(async () =>
-              (await import('./date-look-pick')).pickDateLook({
-                workspaceId,
-                viewId,
-                propertyId: column.propertyId,
-                before: { dateFormat: column.dateFormat, timeFormat: column.timeFormat },
-                look,
-                patch: (next) => patchColumn(column.propertyId, next),
-                refresh: () => router.refresh(),
-              }),
-            ),
-        }
-      : {}),
-    // 접두사는 고유 ID 에만 있다 — 다른 컬럼에는 항목이 서지 않는다(`ColumnMenu` 가 `prefix` 로 가른다).
-    ...(column.type === 'unique_id'
-      ? {
-          prefix: column.uniqueId.prefix ?? '',
-          onPrefix: async (prefix: string) =>
-            normalizeUniqueIdPrefix(prefix).ok
-              ? afterStructure(await api.setUniqueIdPrefix(workspaceId, dataSourceId, column.propertyId, prefix))
-              : PREFIX_RULE,
-        }
-      : {}),
-    // 계산 바꾸기(10n-31) — 롤업에만 · 설정이 살아 있을 때(대상 타입을 안다). 바꾸면 컬럼 설정은 서버 렌더로, 값은 보이는 행 전부를 다시 묻는다
-    ...((): Record<string, unknown> => {
-      if (column.type !== 'rollup') return {}
-      const info = rollups.columns[column.propertyId]
-      if (info === undefined || info.state !== 'ok') return {}
-      return {
-        rollupFunctions: rollupFunctionsFor(info.targetType).map((fn) => ({ value: fn, label: ROLLUP_FUNCTION_LABEL[fn] })),
-        rollupFunction: info.function,
-        onRollupFunction: async (fn: string) => {
-          const result = await api.updateRollup(workspaceId, dataSourceId, column.propertyId, { function: fn })
-          if (!result.ok) return result.message
-          router.refresh()
-          refreshRollups(rows.map((r) => r.id))
-          return null
-        },
-      }
-    })(),
-    // "하나만 연결"(10n-42) — 관계형 열에만 · 하위 항목 · 종속 관계의 짝은 아니다(그 규칙이 제한을 정한다). 바꾸면 서버 렌더를 다시 받는다
-    // (열의 제한이 행 고르기의 닫기를 정한다)
-    ...(column.type === 'relation' && column.relation.subItems === null && column.relation.dependencies === null
-      ? {
-          relationLimitOne: column.relation.limit === 'one',
-          onRelationLimit: async (one: boolean) =>
-            afterStructure(await api.setRelationLimit(workspaceId, dataSourceId, column.propertyId, one ? 'one' : 'none')),
-        }
-      : {}),
-    // 관계 · 대상 바꾸기(10n-39) — 롤업에만 · 설정이 끊긴 것에도(다시 잇는 자리다). 편집기는 지금 설정으로 열리고, 바꾸면 계산 바꾸기와 같은 길로 받는다
-    ...(column.type === 'rollup'
-      ? {
-          rollupSourceEdit: (close: () => void) => (
-            <RollupSourceEditorLazy
-              workspaceId={workspaceId}
-              relations={relationChoices}
-              current={column.rollup}
-              onSave={async (next) => {
-                const result = await api.updateRollup(workspaceId, dataSourceId, column.propertyId, next)
-                if (!result.ok) return result.message
-                router.refresh()
-                refreshRollups(rows.map((r) => r.id))
-                return null
-              }}
-              onClose={close}
-            />
-          ),
-        }
-      : {}),
-    // 식 고치기(2i-3b) — 수식에만. 편집기는 이 표가 그린다(계산 계획 · 첫 행을 들고 있다). 저장하면 다시 읽는다(계획이 새로 선다).
-    ...(column.type === 'formula' && formulaPlan !== null
-      ? {
-          formulaEdit: (close: () => void) => (
-            <FormulaEditFormLazy
-              plan={formulaPlan}
-              selfId={column.propertyId}
-              initial={column.formula.expression}
-              look={column}
-              previewCells={rows[0]?.properties ?? null}
-              onSave={async (expression) => afterStructure(await api.updateFormula(workspaceId, dataSourceId, column.propertyId, expression))}
-              onDone={close}
-            />
-          ),
-        }
-      : {}),
-    // 버튼 설정(5a-3) — 버튼에만. 편집기가 열 때 액션을 읽는다. 저장하면 닫는다(액션은 칸에 그려지지 않는다 — 다시 읽을 것이 없다).
-    ...(column.type === 'button'
-      ? {
-          buttonEdit: (close: () => void) => (
-            <ButtonEditFormLazy
-              workspaceId={workspaceId}
-              dataSourceId={dataSourceId}
-              propertyId={column.propertyId}
-              onSaved={close}
-              onCancel={close}
-            />
-          ),
-        }
-      : {}),
-    // AI 자동 채우기(AF-1 · 선택 · 다중 선택 · 숫자 · 날짜는 AF-3) — 그 타입의 속성에만. 패널은 열 때 받는다. 저장 · 끄기는 서버 렌더를 다시
-    // 받는다(컬럼에 설정이 실린다 — 머리의 ✦ · 칸의 단추) · 모든 행 채우기가 채운 행은 곧바로 갈아 끼운다. 번역의 원본은 제목 · 다른 텍스트 칸
-    ...(canAutofillType(column.type)
-      ? {
-          autofillOn: column.autofill !== undefined,
-          autofillEdit: (close: () => void) => (
-            <AutofillPanelLazy
-              workspaceId={workspaceId}
-              dataSourceId={dataSourceId}
-              propertyId={column.propertyId}
-              propertyName={column.name}
-              propertyType={canAutofillType(column.type) ? column.type : 'rich_text'}
-              current={column.autofill ?? null}
-              sources={columns.flatMap((c) => (c.type === 'rich_text' && c.propertyId !== column.propertyId ? [{ id: c.propertyId, name: c.name }] : []))}
-              peers={columns}
-              onSaved={() => {
-                router.refresh()
-                close()
-              }}
-              onRow={(row) => putServerRow(row, column.propertyId)}
-              onClose={close}
-            />
-          ),
-        }
-      : {}),
-    // 지우기 · 유형 바꾸기 전에 이 속성을 읽는 수식 · 롤업을 알린다(2j-1 · F-03-13). 제목은 지우지도 바꾸지도 못한다.
-    ...(column.type === 'title'
-      ? {}
-      : {
-          loadDependents: async () => {
-            const result = await api.propertyDependents(workspaceId, dataSourceId, column.propertyId)
-            return result.ok ? result.value : null
-          },
-        }),
-    // 줄바꿈 · 옮기기(CW-1) — 폭 손잡이 · 머리 끌기의 키보드 대안. 로컬을 먼저 바꾸고 실패면 되돌린다
-    wrap: column.wrap,
-    onWrap: async (next: boolean) => {
-      const saving = api.setColumnWrap(workspaceId, viewId, column.propertyId, next)
-      announceColumnWraps(viewId, { [column.propertyId]: next }, saving)
-      const result = await saving
-      if (result.ok) return null
-      announceColumnWraps(viewId, { [column.propertyId]: !next })
-      return result.message
-    },
-    // 여기까지 고정 · 고정 풀기(FZ-1) — 이 컬럼의 속성 id 가 경계가 된다 · 이미 고정 범위 안의 컬럼이면 풀기만 선다
-    frozen: columns.findIndex((c) => c.propertyId === column.propertyId) < frozenCount,
-    onFreeze: (freeze: boolean) => changeFrozen(freeze ? column.propertyId : null),
-    canMove: {
-      left: stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, 'left') !== undefined,
-      right: stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, 'right') !== undefined,
-    },
-    onMove: async (direction: 'left' | 'right') => {
-      const before = stepBeforeId(columns.map((c) => c.propertyId), column.propertyId, direction)
-      return before === undefined ? null : moveColumnTo(column.propertyId, before)
-    },
-    // 왼쪽 · 오른쪽에 속성 추가(HM-1) — 폼은 그 열 머리 곁에
-    onInsert: (side: 'left' | 'right') => setInserting({ propertyId: column.propertyId, side }),
-    ...(isDuplicableType(column.type) && access.canEditContent
-      ? {
-          onDuplicate: async () => {
-            const result = await writeSchema(async () => (await import('./table-api-admin')).duplicateColumn(workspaceId, dataSourceId, column.propertyId))
-            if (!result.ok) return result.message
-            expectColumn(viewId, { propertyId: result.value.id, say: `'${result.value.name}' 을 만들었습니다` })
-            router.refresh()
-            return null
-          },
-        }
-      : {}),
-    onHide: async () =>
-      afterStructure(await api.setColumnVisible(workspaceId, viewId, column.propertyId, false)),
-    onDelete: async () =>
-      afterStructure(await api.deleteColumn(workspaceId, dataSourceId, column.propertyId)),
-  })
+  /** 열 메뉴가 부르는 것들(`column-actions.tsx`) — 폭 · 고정의 것은 아래 `useColumnDrag` 가 준다(머리를 그릴 때 부른다). */
+  const actionsFor = (column: ViewColumn) =>
+    columnActions({
+      column,
+      workspaceId,
+      viewId,
+      dataSourceId,
+      access,
+      router,
+      sorts: props.sorts,
+      afterStructure,
+      writeSchema,
+      rows,
+      columns,
+      rollups,
+      refreshRollups,
+      relationChoices,
+      formulaPlan,
+      putServerRow,
+      patchColumn,
+      frozenCount,
+      changeFrozen,
+      moveColumnTo,
+      setInserting,
+    })
 
   // F-03-17: 누적 10,000건 상한. 여기서 멈추고 필터로 좁히라고 말한다 — "전부 훑는"
   // 로직은 반드시 깨진다. 무한 스크롤을 만들지 않는 이유이기도 하다.
@@ -2616,106 +2201,11 @@ export function DatabaseTable(props: {
   // 폭 · 줄바꿈 · 순서는 칸의 값에 영향이 없다). 컬럼 하나의 한 행 UPDATE 라 두 사람이 다른 컬럼을 고쳐도 서로를 지우지 않는다(V1).
   // 공유 뷰는 원본 · 그릇 둘 다의 구조 권한(전과 같다), 내 나만 보는 뷰는 이 뷰의 것만(OV-2 · `canLayoutOf`). 열 메뉴 안의 속성 항목(이름 · 유형 · 삭제 …)은 표의 구조라 `access` 가 따로 본다
   const canLayout = canLayoutOf(access, viewAccess) && isGrid
-  const theadRef = useRef<HTMLTableSectionElement>(null)
   // 목록 행의 넘친 배지(LV-1) — 행 id → 숨긴 속성 id. 재기는 `use-list-badge-fit.ts`
   const listHidden = useListBadgeFit(tableRef, isList)
-  const colGrab = useRef<{ id: string; startX: number; active: boolean } | null>(null)
-  const [colDrag, setColDrag] = useState<{ id: string; drop: ColumnDrop | null } | null>(null)
-
-  // ── 컬럼 고정(FZ-1 · F-04-02) — 보이는 컬럼 앞의 N 개. 같은 뷰 설정(`updateView`)이라 권한 · 변경 신호는 그대로다. 낙관적이고 실패면 되돌린다.
-  // 경계는 속성 id 다(정본 V2 — `view.frozen_upto_property_id`) — 컬럼을 옮기면 고정이 그 컬럼을 따른다. 고정 개수는 경계 컬럼의 자리 + 1 이다.
-  const [edge, setEdge] = useState<string | null>(props.frozenEdge ?? null)
-  const frozenCount = edge === null ? 0 : columns.findIndex((c) => c.propertyId === edge) + 1
-  const frozenAt = useFrozenOffsets(
-    scrollRef,
-    columns.map((c) => c.width ?? defaultColumnWidth(c.type)),
-    isGrid ? frozenCount : 0,
-  )
-  /** 이 컬럼까지 고정(`propertyId`) 또는 풀기(`null`). */
-  const changeFrozen = async (next: string | null): Promise<string | null> => {
-    const before = edge
-    if (next === before) return null
-    setEdge(next)
-    const result = await api.updateView(workspaceId, viewId, { frozenUptoPropertyId: next })
-    if (result.ok) return null
-    setEdge(before)
-    return result.message
-  }
-
-  const patchColumn = (propertyId: string, patch: Partial<Pick<ViewColumn, 'width' | 'dateFormat' | 'timeFormat' | 'showAs' | 'description'>>) =>
-    setColumns((current) => current.map((c) => (c.propertyId === propertyId ? ({ ...c, ...patch } as ViewColumn) : c)))
-  const commitColumnWidth = async (propertyId: string, width: number, base: number | null) => {
-    setError(null)
-    const result = await api.setColumnWidth(workspaceId, viewId, propertyId, width)
-    if (!result.ok) {
-      patchColumn(propertyId, { width: base })
-      setError(result.message)
-    }
-  }
-  /** 컬럼을 `beforeId` 앞으로(`null` 이면 맨 뒤) — 로컬 순서를 먼저 바꾸고 실패면 되돌린다. 실패 이유를 돌려준다(없으면 `null`). */
-  const moveColumnTo = async (propertyId: string, beforeId: string | null): Promise<string | null> => {
-    const before = columns.map((c) => c.propertyId)
-    const after = reorderIds(before, propertyId, beforeId)
-    if (after.every((id, i) => id === before[i])) return null
-    const byId = (ids: readonly string[]) => (current: ViewColumn[]) =>
-      ids.flatMap((id) => current.find((c) => c.propertyId === id) ?? [])
-    setColumns(byId(after))
-    const result = await writeSchema(() => api.moveColumn(workspaceId, viewId, propertyId, beforeId))
-    if (result.ok) return null
-    setColumns(byId(before))
-    return result.message
-  }
-  const onColumnGrab = (id: string, e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0) return
-    e.currentTarget.setPointerCapture(e.pointerId)
-    colGrab.current = { id, startX: e.clientX, active: false }
-  }
-  const dropForColumn = (id: string, x: number): ColumnDrop | null => {
-    const spans = [...(theadRef.current?.querySelectorAll<HTMLElement>('th[data-property-id]') ?? [])].map((th) => {
-      const rect = th.getBoundingClientRect()
-      return { id: th.dataset.propertyId ?? '', left: rect.left, right: rect.right }
-    })
-    return columnDropAt(spans, id, x)
-  }
-  const onColumnGrabMove = (e: ReactPointerEvent<HTMLElement>) => {
-    const g = colGrab.current
-    if (g === null) return
-    if (!g.active && Math.abs(e.clientX - g.startX) < COLUMN_DRAG_THRESHOLD_PX) return
-    colPoint.current = { x: e.clientX, y: e.clientY }
-    if (!g.active) {
-      g.active = true
-      // 가장자리 자동 스크롤(AS-1) — 가로는 표의 가로 상자. 굴리면 머리 칸이 움직이니 마지막 포인터 자리로 놓을 자리를 다시 센다
-      const box = scrollRef.current
-      colScrollStop.current?.()
-      colScrollStop.current =
-        box === null
-          ? null
-          : startEdgeScroll({
-              targets: () => [{ element: box, axis: 'x' }],
-              point: () => colPoint.current,
-              scrolled: () => {
-                const grab = colGrab.current
-                if (grab !== null && grab.active) setColDrag({ id: grab.id, drop: dropForColumn(grab.id, colPoint.current.x) })
-              },
-            })
-    }
-    setColDrag({ id: g.id, drop: dropForColumn(g.id, e.clientX) })
-  }
-  const endColumnGrab = (e: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
-    const g = colGrab.current
-    colGrab.current = null
-    colScrollStop.current?.()
-    colScrollStop.current = null
-    if (g === null) return
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
-    setColDrag(null)
-    if (!g.active || cancelled) return
-    const drop = dropForColumn(g.id, e.clientX)
-    if (drop === null) return // 제자리 — 요청하지 않는다
-    void moveColumnTo(g.id, drop.beforeId).then((failure) => {
-      if (failure !== null) setError(failure)
-    })
-  }
+  // 폭 · 고정 · 머리 끌기(`use-column-drag.ts`)
+  const { colDrag, colScrollStop, frozenCount, frozenAt, changeFrozen, patchColumn, commitColumnWidth, moveColumnTo, onColumnGrab, onColumnGrabMove, endColumnGrab } =
+    useColumnDrag({ scrollRef, theadRef, columns, setColumns, writeSchema, setError, workspaceId, viewId, isGrid, frozenEdge: props.frozenEdge })
   /**
    * 잡은 행 · 잡은 y · 끌기가 시작됐는가(4px 를 넘었다) · 지금 줄을 그리게 한 다른 덩이(G-2c — 떠나면 그 줄을 지운다) · 함께 끌리는 행(MR-3 ·
    * 화면의 차례 · 고르지 않은 행을 잡으면 그것 하나) · 흐림 · 배지를 거두는 함수.
@@ -2726,13 +2216,13 @@ export function DatabaseTable(props: {
   const rowScrollStop = useRef<(() => void) | null>(null)
   const rowPoint = useRef({ x: 0, y: 0 })
   const rowTrack = useRef<((grab: NonNullable<typeof rowGrab.current>, x: number, y: number) => void) | null>(null)
-  const colScrollStop = useRef<(() => void) | null>(null)
-  const colPoint = useRef({ x: 0, y: 0 })
   useEffect(
     () => () => {
       rowScrollStop.current?.()
       colScrollStop.current?.()
     },
+    // 사라질 때 한 번 — `colScrollStop` 은 훅이 준 ref 라 늘 같은 것이다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   )
   /** 놓일 자리의 가로 줄 — 표 틀의 위에서 잰 y. */
@@ -3206,155 +2696,41 @@ export function DatabaseTable(props: {
           className={isGrid ? 'table-fixed border-collapse text-sm' : 'block w-full text-sm'}
         >
           {/* List 는 머리 행을 화면에서 감춘다. 컬럼 이름은 스크린 리더에 남는다. */}
-          <thead ref={theadRef} role="rowgroup" className={isGrid ? undefined : 'sr-only'}>
-            <tr role="row" className="group/head">
-              {columns.map((column, c) => {
-                const dropSide = colDrag?.drop?.markId === column.propertyId ? colDrag.drop.side : undefined
-                return (
-                <th
-                  key={column.propertyId}
-                  scope="col"
-                  data-property-id={column.propertyId}
-                  data-frozen={frozenAt !== null && c < frozenAt.length ? 'true' : undefined}
-                  aria-describedby={describedBy(column)}
-                  // 끌고 있는 칸 · 놓을 자리의 표시선(칸 안쪽 가장자리 — 표 상자 밖으로 그리지 않는다)
-                  data-col-dragging={colDrag?.id === column.propertyId ? 'true' : undefined}
-                  data-col-drop={dropSide}
-                  style={{ width: column.width ?? defaultColumnWidth(column.type), ...frozenStyle(c) }}
-                  // 머리 칸 — 디자인-6a(노션 실측: 높이 36px · 14px · 굵기 400 · 흐린 글자 · 아래 선만 — 머리에는 세로선이 없다)
-                  className={`${frozenClass(c, 'z-[3]')} h-9 border-b border-[rgba(42,28,0,0.07)] px-2 text-left text-sm font-normal text-[rgb(125,122,117)] dark:border-[rgba(255,255,243,0.082)] dark:text-[#ada9a3] ${
-                    colDrag?.id === column.propertyId ? 'opacity-50' : ''
-                  } ${
-                    dropSide === 'before'
-                      ? 'shadow-[inset_2px_0_0_theme(colors.blue.500)]'
-                      : dropSide === 'after'
-                        ? 'shadow-[inset_-2px_0_0_theme(colors.blue.500)]'
-                        : ''
-                  }`}
-                >
-                  {/*
-                    `th` 에 truncate(overflow: hidden)를 걸지 않는다 — 머리 메뉴 팝오버가
-                    잘린다. 자르는 것은 이름 칸뿐이다.
-                  */}
-                  <div className="flex items-center gap-1">
-                    {selectable && column.type === 'title' && (
-                      // 불러온 행 모두(MR-1) — 일부면 가운데 상태. 마우스를 올리거나 고른 것이 있으면 선다
-                      <input
-                        type="checkbox"
-                        data-testid="db-row-check-all"
-                        aria-label="불러온 행 모두 고르기"
-                        ref={(el) => {
-                          if (el) el.indeterminate = headerPick === 'some'
-                        }}
-                        checked={headerPick === 'all'}
-                        onChange={() => selectionStore.toggleAll(rows.map((r) => r.id))}
-                        className={`size-3.5 shrink-0 cursor-pointer focus-visible:opacity-100 group-hover/head:opacity-100 touch:opacity-100 ${selection.ids.size > 0 ? '' : 'opacity-0'}`}
-                      />
-                    )}
-                    <span
-                      // 설명(DD-1)의 ⓘ 는 이름 곁 — 이름이 먼저 줄고 아주 좁으면 감춘다(`@container`)
-                      className={`min-w-0 flex-1 ${column.description === undefined ? 'truncate' : '@container flex items-center gap-1'} ${canLayout && columns.length > 1 ? 'cursor-grab touch-none select-none' : ''}`}
-                      data-testid="db-column-grab"
-                      {...(canLayout && columns.length > 1
-                        ? {
-                            // 이름 자리를 끌어 순서를 바꾼다(CW-1) — 4px 이상 움직여야 끌기, 그 전에 떼면 그냥 클릭이다
-                            onPointerDown: (e: ReactPointerEvent<HTMLElement>) => onColumnGrab(column.propertyId, e),
-                            onPointerMove: onColumnGrabMove,
-                            onPointerUp: (e: ReactPointerEvent<HTMLElement>) => endColumnGrab(e, false),
-                            onPointerCancel: (e: ReactPointerEvent<HTMLElement>) => endColumnGrab(e, true),
-                          }
-                        : {})}
-                    >
-                      <ClippedName clipped={column.description !== undefined}>
-                      <span aria-hidden className="mr-1.5 text-[rgb(142,139,134)] dark:text-neutral-500">
-                        {TYPE_ICON[column.type]}
-                      </span>
-                      {column.name}
-                      {column.autofill !== undefined && (
-                        // AI 자동 채우기가 켜진 속성(AF-1) — 누구에게나 보인다 · 글리프는 CSS(머리의 글자에 섞이지 않게)
-                        <span
-                          role="img"
-                          data-testid="db-column-ai"
-                          aria-label={autofillTitle(column.autofill)}
-                          title={autofillTitle(column.autofill)}
-                          className="ml-1 text-xs text-violet-600 after:content-['✦'] dark:text-violet-300"
-                        />
-                      )}
-                      <span className="sr-only"> ({TYPE_LABEL[column.type]})</span>
-                      </ClippedName>
-                      {column.description !== undefined && (
-                        <PropertyInfo name={column.name} description={column.description} describedId={describedBy(column)!} className="@max-[4.5rem]:hidden" />
-                      )}
-                    </span>
-                    {/* 감춘 머리 안의 버튼은 Tab 으로는 닿는데 보이지 않는다 — List 에는 두지 않는다. 속성(원본)과 뷰 설정(그릇)을 함께
-                        여는 메뉴라 둘 다 있어야 선다(N-2). */}
-                    {canLayout && (
-                      <ColumnMenu
-                        name={column.name}
-                        isTitle={column.type === 'title'}
-                        sortable={isSortable(column)}
-                        canEditProperty={access.canEditStructure}
-                        {...columnActions(column)}
-                        {...quickFilter(column)}
-                      />
-                    )}
-                    {/* 뷰를 못 고치는 사람에게는 필터 하나만(나만의 필터가 된다 · HM-1) */}
-                    {!canLayout && isGrid && 'onFilter' in quickFilter(column) && (
-                      <ColumnMenu name={column.name} isTitle={column.type === 'title'} sortable={false} canEditProperty={false} description={column.description} {...quickFilter(column)} />
-                    )}
-                  </div>
-                  {inserting?.propertyId === column.propertyId && canLayout && access.canEditStructure && (
-                    <InsertColumn
-                      key={inserting.side}
-                      workspaceId={workspaceId}
-                      dataSourceId={dataSourceId}
-                      tableName={tableName}
-                      relations={relationChoices}
-                      hasUniqueId={columns.some((col) => col.type === 'unique_id')}
-                      hasVerification={columns.some((col) => col.type === 'verification')}
-                      {...addCallbacks({ viewId, propertyId: column.propertyId, side: inserting.side })}
-                      formulaPlan={formulaPlan}
-                      previewCells={rows[0]?.properties ?? null}
-                      insert={{
-                        side: inserting.side,
-                        onClose: (made) => {
-                          setInserting(null)
-                          if (!made) requestAnimationFrame(() => headerButton(column.propertyId)?.focus())
-                        },
-                      }}
-                    />
-                  )}
-                  {/* 폭 손잡이(CW-1) — `th` 안 오른쪽 끝(absolute). 구조를 고칠 수 있는 사람에게만 */}
-                  {canLayout && chrome !== null && (
-                    <chrome.ColumnResizeHandle
-                      propertyId={column.propertyId}
-                      name={column.name}
-                      width={column.width ?? defaultColumnWidth(column.type)}
-                      savedWidth={column.width}
-                      onLive={(width) => patchColumn(column.propertyId, { width })}
-                      onCommit={(width, base) => void commitColumnWidth(column.propertyId, width, base)}
-                    />
-                  )}
-                </th>
-                )
-              })}
-              {access.canEditStructure && isGrid && (
-                <th className="w-11 border-b border-[rgba(42,28,0,0.07)] p-0 dark:border-[rgba(255,255,243,0.082)]">
-                  <AddColumn
-                    workspaceId={workspaceId}
-                    dataSourceId={dataSourceId}
-                    tableName={tableName}
-                    relations={relationChoices}
-                    hasUniqueId={columns.some((c) => c.type === 'unique_id')}
-                    hasVerification={columns.some((c) => c.type === 'verification')}
-                    {...addCallbacks()}
-                    formulaPlan={formulaPlan}
-                    previewCells={rows[0]?.properties ?? null}
-                  />
-                </th>
-              )}
-            </tr>
-          </thead>
+          <TableHead
+            theadRef={theadRef}
+            isGrid={isGrid}
+            workspaceId={workspaceId}
+            viewId={viewId}
+            dataSourceId={dataSourceId}
+            tableName={tableName}
+            access={access}
+            chrome={chrome}
+            columns={columns}
+            rows={rows}
+            relationChoices={relationChoices}
+            formulaPlan={formulaPlan}
+            selectable={selectable}
+            selection={selection}
+            selectionStore={selectionStore}
+            headerPick={headerPick}
+            canLayout={canLayout}
+            colDrag={colDrag}
+            frozenAt={frozenAt}
+            frozenStyle={frozenStyle}
+            frozenClass={frozenClass}
+            describedBy={describedBy}
+            actionsFor={actionsFor}
+            quickFilter={quickFilter}
+            inserting={inserting}
+            setInserting={setInserting}
+            headerButton={headerButton}
+            addCallbacks={addCallbacks}
+            onColumnGrab={onColumnGrab}
+            onColumnGrabMove={onColumnGrabMove}
+            endColumnGrab={endColumnGrab}
+            patchColumn={patchColumn}
+            commitColumnWidth={commitColumnWidth}
+          />
 
           <tbody role="rowgroup" className={isGrid ? undefined : 'block'}>
             {rows.map((row, r) => (
