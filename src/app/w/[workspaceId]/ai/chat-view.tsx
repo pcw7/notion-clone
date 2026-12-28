@@ -802,7 +802,7 @@ export function ChatView({
     <main ref={rootRef} data-testid="ai-chat" data-session-id={sessionId ?? ''} className="flex h-dvh min-h-0 flex-col text-neutral-800 md:flex-row dark:text-neutral-200">
       {/* 이전 대화 — 그 사람의 것만 · 최근 것부터 */}
       <aside aria-label="이전 대화" className="flex max-h-48 shrink-0 flex-col gap-1 overflow-y-auto border-b border-neutral-200 p-3 md:max-h-none md:w-64 md:border-r md:border-b-0 dark:border-neutral-800">
-        <button type="button" data-testid="ai-chat-new" className={`${BUTTON} text-left font-medium`} disabled={streaming} onClick={startNew}>
+        <button type="button" data-testid="ai-chat-new" className={`${BUTTON} text-left font-medium max-md:ml-9`} disabled={streaming} onClick={startNew}>
           + 새 대화
         </button>
         {/* 대화 찾기(QA-3) — 내 대화의 제목 · 글에서 · 최근 것부터 */}

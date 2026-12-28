@@ -287,13 +287,14 @@ export async function PageContentBase({
       {frame === 'page' && <ScrollRestore />}
       {/*
         상단 바(디자인-2a · 노션 실측: 높이 44px · 배경과 같은 바탕 · 아래 선 없음) — 왼쪽 경로 · 오른쪽 머리 단추. 페이지는 본문 칸 밖에서
-        위에 고정한다(스크롤해도 남는다). 좁은 화면(md 미만 · 10j-1)에서는 감는다 — 한 줄이면 폰에서 문서 폭이 715px 로 늘었다.
+        위에 고정한다(스크롤해도 남는다). 좁은 화면(md 미만 · 10j-1)에서는 감는다 — 한 줄이면 폰에서 문서 폭이 715px 로 늘었다. 그 폭에서는 왼쪽 위에 떠 있는
+        사이드바 단추(☰)의 자리를 비운다(FX-31).
       */}
       <div
         data-testid="page-topbar"
         className={
           frame === 'page'
-            ? 'sticky top-0 z-30 flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-[var(--background)] px-3 py-1'
+            ? 'sticky top-0 z-30 flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-[var(--background)] px-3 py-1 max-md:pl-12'
             : 'flex flex-wrap items-center justify-between gap-2'
         }
       >
