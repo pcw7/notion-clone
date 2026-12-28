@@ -48,8 +48,8 @@ export default async function run(e2e) {
     }
     const addComment = async (n, text) => {
       const ok = await selectLastN(n)
-      await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '코멘트 달기')`, 5000)
-      await clickText('코멘트 달기')
+      await waitFor(`!!document.querySelector('[data-testid="comment-selection"]')`, 5000)
+      await clickSelector('[data-testid="comment-selection"]')
       await clickSelector('textarea[aria-label="고른 글자에 남길 코멘트"]')
       await typeText(text)
       await clickText('남기기')

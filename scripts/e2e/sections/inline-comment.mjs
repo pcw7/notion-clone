@@ -65,8 +65,8 @@ export default async function run(e2e) {
     // ① 글자를 고르면 버튼이 뜨고, 누르면 고른 글자를 보여 준다.
     check('전제 — 마지막 세 글자를 골랐다', await selectLast(3), await selection())
     check('★ 글자를 고르면 "코멘트 달기"가 뜬다',
-      await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '코멘트 달기')`, 5000))
-    check('버튼을 누른다', await clickText('코멘트 달기'))
+      await waitFor(`!!document.querySelector('[data-testid="comment-selection"]')`, 5000))
+    check('버튼을 누른다', await clickSelector('[data-testid="comment-selection"]'))
     check('고른 글자를 보여 준다', (await composer()).includes('마바사'), await composer())
 
     check('코멘트를 쓴다', await clickSelector('textarea[aria-label="고른 글자에 남길 코멘트"]'))
