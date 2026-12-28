@@ -901,6 +901,8 @@ export function updateView(
     readonly chart?: Partial<ChartLayout>
     /** 표의 고정 경계(FZ-1) — 이 속성의 자리까지 고정 · `null` 이 풀기. */
     readonly frozenUptoPropertyId?: string | null
+    /** 모든 열 줄바꿈(WR-1) — 지금 있는 모든 열과 뒤에 더하는 열. */
+    readonly wrapCells?: boolean
     /** 지도 레이아웃의 바꿀 키만(MP-2). */
     readonly map?: Partial<MapLayout>
     /** 캘린더 레이아웃의 바꿀 키만(2g-2). */

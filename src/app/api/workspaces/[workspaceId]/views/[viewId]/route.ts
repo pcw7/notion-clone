@@ -58,6 +58,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     calendar?: unknown
     chart?: unknown
     frozenUptoPropertyId?: unknown
+    wrapCells?: unknown
     map?: unknown
     timeline?: unknown
     rowColors?: unknown
@@ -104,6 +105,8 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     ...('chart' in body ? { chart: body.chart as Partial<ChartLayout> } : {}),
     // 표의 고정 경계(FZ-1) — `null`(풀기)과 "안 보냄"을 가른다 · 살아 있는 속성인지는 명령이 본다(틀리면 invalid_layout · 400)
     ...('frozenUptoPropertyId' in body ? { frozenUptoPropertyId: body.frozenUptoPropertyId as string | null } : {}),
+    // 모든 열 줄바꿈(WR-1) — 참 · 거짓만(아니면 명령이 invalid_layout · 400)
+    ...('wrapCells' in body ? { wrapCells: body.wrapCells as boolean } : {}),
     // 지도 레이아웃(MP-2) — 바꿀 키만. 장소 속성이 이 표의 것인지는 명령이 본다.
     ...('map' in body ? { map: body.map as Partial<MapLayout> } : {}),
     // 캘린더 레이아웃(2g-1) — 바꿀 키만. 날짜 속성이 이 표의 것인지는 명령이 본다.
