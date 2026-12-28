@@ -29,7 +29,6 @@ import { jsonSafe } from './json-safe.ts'
 export const TEXT_COLORS = [
   'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red',
 ] as const
-export type TextColor = (typeof TEXT_COLORS)[number]
 
 export const COLORS = [
   'default',

@@ -27,20 +27,19 @@
 import { MAX_RUN_CONTENT, textRun, toPlainText } from '../contracts/rich-text.ts'
 import { compileFormula, evaluateFormula, type CompiledFormula, type FormulaSchema, type FormulaType, type FormulaValue } from '../formula/formula.ts'
 import type { FormulaEnv } from '../formula/formula.ts'
+import { FORMULA_TYPES } from '../formula/values.ts'
 import { readCell } from './cell-format.ts'
 import { emptyValue, isMvpPropertyType, validateCellValue, type CellValue, type MvpPropertyType } from './property-types.ts'
 
 /** 참조 깊이의 상한 — 노션의 15(2024년 8월부터). 넘으면 저장을 거부한다. */
 export const MAX_FORMULA_DEPTH = 15
 
-const FORMULA_RESULT_TYPES: readonly FormulaType[] = ['number', 'text', 'boolean', 'date']
-
 export type FormulaConfig = { readonly expression: string; readonly result_type: FormulaType }
 
 /** 저장된 config → 수식 설정. 모양이 아니면 null(그 컬럼은 그리지 않는다 — 다른 파생 타입과 같은 규칙). */
 export function readFormulaConfig(raw: unknown): FormulaConfig | null {
   const c = raw as { expression?: unknown; result_type?: unknown } | null | undefined
-  if (typeof c?.expression !== 'string' || !(FORMULA_RESULT_TYPES as readonly unknown[]).includes(c.result_type)) return null
+  if (typeof c?.expression !== 'string' || !(FORMULA_TYPES as readonly unknown[]).includes(c.result_type)) return null
   return { expression: c.expression, result_type: c.result_type as FormulaType }
 }
 

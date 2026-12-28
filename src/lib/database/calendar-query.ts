@@ -16,7 +16,7 @@
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { withReadTransaction } from '../db/tx.ts'
-import { daysBetween, isYmd, MAX_CALENDAR_ROWS, MAX_CALENDAR_SPAN_DAYS } from './calendar.ts'
+import { isValidSpan, MAX_CALENDAR_ROWS, MAX_CALENDAR_SPAN_DAYS } from './calendar.ts'
 import { MAX_TIMELINE_ROWS, MAX_TIMELINE_SPAN_DAYS } from './timeline.ts'
 import { compileFilter, ParamBag, propertyIdsIn, type FilterNode } from './filter.ts'
 import { todayOrUtc } from './relative-date.ts'
@@ -131,8 +131,7 @@ const WINDOW_LIMITS = {
 /** 창에 걸친 행 — 캘린더와 타임라인이 나눠 쓰는 한 질의(창의 상한 · 뷰 종류만 다르다). */
 async function queryWindow(ctx: SessionContext, viewId: string, input: WindowInput, kind: 'calendar' | 'timeline'): Promise<CalendarResult> {
   const { maxSpan, maxRows, wrong } = WINDOW_LIMITS[kind]
-  const spanOk = isYmd(input.from) && isYmd(input.to) && daysBetween(input.from, input.to) >= 0 && daysBetween(input.from, input.to) <= maxSpan
-  if (!spanOk) return fail('invalid_value')
+  if (!isValidSpan(input.from, input.to, maxSpan)) return fail('invalid_value')
   // 뷰를 여는 것은 데이터베이스 단위다 — 행의 범위("만들기만" 이면 자기가 열 수 있는 행만 · 6f-2b-1)는 아래 트랜잭션에서 정한다.
   const view = await getView(ctx, viewId)
   if (!view.ok) return fail('not_found')

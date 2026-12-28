@@ -76,11 +76,6 @@ export function appActionsFor(ctx: CommandContext): CommandAction[] {
   return COMMAND_ACTIONS.filter((action) => !action.needsPage || ctx.pageId !== null)
 }
 
-/** 입력에 맞는 앱의 작업 — 차례대로. 입력이 비면 없다 · 지금 맥락에 맞지 않는 작업은 숨긴다. */
-export function matchCommandActions(query: string, ctx: CommandContext): CommandAction[] {
-  return rankByQuery(query, appActionsFor(ctx))
-}
-
 /** 단축키를 글로 — 맥은 ⌘ · ⇧, 다른 기기는 Ctrl+ · Shift+. */
 export function formatCommandShortcut(shortcut: CommandShortcut, mac: boolean): string {
   return formatShortcut(shortcut, mac)

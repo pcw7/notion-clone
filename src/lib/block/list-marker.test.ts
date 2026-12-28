@@ -1,5 +1,5 @@
 /**
- * 번호 목록의 모양 — LN-1 (DB · DOM 없음): 목록의 경계 · 중첩 순환 · 시작 번호 · 글자/로마의 경계 · 정화 · 내보내기 · 가져오기 · API
+ * 번호 목록의 모양 — LN-1 (DB · DOM 없음): 목록의 경계 · 중첩 순환 · 시작 번호 · 정화 · 내보내기 · 가져오기 · API
  */
 
 import { test, describe } from 'node:test'
@@ -11,7 +11,7 @@ import type { EditorBlock } from '../editor/document.ts'
 import { pageToHtml } from '../export/html.ts'
 import { pageToMarkdown, type MarkdownLinks } from '../export/markdown.ts'
 import { markdownToDoc } from '../import/markdown.ts'
-import { formatListNumber, treeListMarkers } from './list-marker.ts'
+import { treeListMarkers } from './list-marker.ts'
 import { sanitizeBlockAttrs } from './props.ts'
 
 let counter = 0
@@ -25,14 +25,14 @@ const block = (type: string, text: string, properties: Record<string, unknown> =
 })
 const num = (text: string, properties: Record<string, unknown> = {}, children: EditorBlock[] = []) => block('numbered_list_item', text, properties, children)
 
-/** `글=번호.모양` 을 문서 차례로. */
+/** `글=번호` 를 문서 차례로 — 숫자가 아닌 모양은 `번호:모양`(글자 · 로마로 그리는 것은 CSS 다). */
 function shown(blocks: readonly EditorBlock[]): string[] {
   const markers = treeListMarkers(blocks)
   const out: string[] = []
   const walk = (list: readonly EditorBlock[]): void => {
     for (const b of list) {
       const m = markers.get(b)
-      if (m) out.push(`${b.title[0]?.plain_text}=${formatListNumber(m.number, m.format)}`)
+      if (m) out.push(`${b.title[0]?.plain_text}=${m.format === 'numbers' ? m.number : `${m.number}:${m.format}`}`)
       walk(b.children ?? [])
     }
   }
@@ -47,17 +47,12 @@ describe('규칙', () => {
 
   test('★ 중첩은 부모가 보이는 모양의 다음(숫자 → 글자 → 로마 → 숫자), 부모가 번호가 아니면 숫자', () => {
     const tree = [num('1', {}, [num('2', {}, [num('3', {}, [num('4')])])]), block('toggle', 't', {}, [num('5')])]
-    assert.deepEqual(shown(tree), ['1=1', '2=a', '3=i', '4=1', '5=1'])
-    assert.deepEqual(shown([num('x', { list_format: 'roman' }, [num('y')])]), ['x=i', 'y=1'])
+    assert.deepEqual(shown(tree), ['1=1', '2=1:letters', '3=1:roman', '4=1', '5=1'])
+    assert.deepEqual(shown([num('x', { list_format: 'roman' }, [num('y')])]), ['x=1:roman', 'y=1'])
   })
 
   test('★ 모양 · 시작 번호는 머리의 것만 본다', () => {
-    assert.deepEqual(shown([num('a', { list_format: 'letters', list_start_index: 26 }), num('b', { list_format: 'roman', list_start_index: 9 })]), ['a=z', 'b=aa'])
-  })
-
-  test('글자 · 로마의 경계 — 0 · 26→27 · 702→703 · 3999→4000', () => {
-    assert.deepEqual([26, 27, 52, 702, 703, 0].map((n) => formatListNumber(n, 'letters')), ['z', 'aa', 'az', 'zz', 'aaa', '0'])
-    assert.deepEqual([1, 4, 1987, 3999, 4000, 0].map((n) => formatListNumber(n, 'roman')), ['i', 'iv', 'mcmlxxxvii', 'mmmcmxcix', '4000', '0'])
+    assert.deepEqual(shown([num('a', { list_format: 'letters', list_start_index: 26 }), num('b', { list_format: 'roman', list_start_index: 9 })]), ['a=26:letters', 'b=27:letters'])
   })
 })
 
@@ -93,7 +88,7 @@ describe('밖으로 · 안으로', () => {
     assert.equal(losses.listFormat, 1)
     const { doc } = markdownToDoc(markdown, null, { keepTitle: true })
     // 안의 목록은 모양이 자동(글자)이라 c · 로마는 마크다운에 없어 숫자
-    assert.deepEqual(shown(doc.blocks), ['하나=5', '안=c', '둘=6', '셋=1'])
+    assert.deepEqual(shown(doc.blocks), ['하나=5', '안=3:letters', '둘=6', '셋=1'])
   })
 
   test('★ HTML — `<ol>` 에 모양 · 시작 번호, 빈 문단 뒤의 목록은 새 `<ol>`', () => {

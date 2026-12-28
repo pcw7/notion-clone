@@ -294,14 +294,10 @@ export const PAGE_TREE_WHERE = `b.workspace_id = $1 AND b.type IN ('page', 'data
           AND b.perm_scope_id = ANY($2::uuid[])`
 
 /**
- * 워크스페이스의 살아 있는 페이지 전부. **제목과 위치만.**
+ * 워크스페이스의 살아 있는 페이지 가운데 볼 수 있는 것 전부. **제목과 위치만.**
  *
  * `live_block` 뷰를 쓴다 — 휴지통·영구삭제 페이지가 사이드바에 나타나면
  * 안 된다(정본 §3.4: "개별 쿼리에서 lifecycle 조건을 빼먹는 것이 1순위 버그").
- *
- * TODO(W6 / F-06-*): 권한 필터. F-02-03 은 *"접근 권한 없는 페이지 →
- * 사이드바에 렌더하지 않음(**존재도 노출 금지**)"* 이라고 못박는다. 지금은
- * 워크스페이스 멤버 전원이 모든 페이지를 보므로 `workspace_id` 가 전부다.
  */
 export async function listPageTree(ctx: SessionContext, options: ListPageTreeOptions = {}): Promise<PageTreeNode[]> {
   // [보강 ST-1] scope 'sidebar' — `groupSidebarRoots` 가 버릴 노드(멤버가 아닌 open teamspace 의 서브트리)를 처음부터 싣지 않는다.

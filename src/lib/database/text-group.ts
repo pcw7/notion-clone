@@ -9,7 +9,7 @@
  * - **첫 글자(`first`)** — 키는 첫 글자(앞의 공백은 건너뛴다)의 머리: 한글은 **초성**(된소리는 예사소리로 — ㄲ → ㄱ, 휴대폰 주소록처럼),
  *   로마자는 대문자, 그 밖(숫자 · 기호 · 다른 문자)은 `#`. 그룹 순서는 ㄱ ~ ㅎ · A ~ Z · `#`. 첫 글자만 정할 수는 없어 **다른 덩이로 옮기거나
  *   그 덩이에 새로 만들 수 없다**(덩이 안의 차례는 바꾼다).
- * - 서버의 키 식(`group.ts` `keyExprOf` — SQL 로 같은 규칙)과 화면의 이름 · 받을 수 있는 덩이가 이 규칙 하나를 쓴다.
+ * - 첫 글자를 뽑는 것은 서버의 키 식(`group-bucket.ts` — SQL)이다. 화면의 이름 · 순서 · 받을 수 있는 덩이가 여기의 값을 쓴다.
  */
 
 export const TEXT_MODES = ['exact', 'first'] as const
@@ -29,21 +29,6 @@ export const FOLDED_CHOSEONG = 'ㄱㄱㄴㄷㄷㄹㅁㅂㅂㅅㅅㅇㅈㅈㅊㅋ
 const INITIAL_ORDER = [...'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '#']
 /** 그 밖(숫자 · 기호 · 다른 문자)의 키. */
 export const OTHER_INITIAL = '#'
-
-const HANGUL_FIRST = 0xac00
-const HANGUL_LAST = 0xd7a3
-/** 한 초성이 차지하는 음절 수(중성 21 × 종성 28). */
-const PER_CHOSEONG = 588
-
-/** 첫 글자의 머리 — 빈 글이면 `''`. */
-export function initialOf(text: string): string {
-  const first = /\S/u.exec(text)?.[0]
-  if (first === undefined) return ''
-  const code = first.codePointAt(0) ?? 0
-  if (code >= HANGUL_FIRST && code <= HANGUL_LAST) return FOLDED_CHOSEONG[Math.floor((code - HANGUL_FIRST) / PER_CHOSEONG)]!
-  if (/^[A-Za-z]$/.test(first)) return first.toUpperCase()
-  return OTHER_INITIAL
-}
 
 /** 첫 글자 키인가(`''` 는 아니다 — 값 없음은 부르는 쪽이 따로 본다). */
 export function isInitialKey(key: string): boolean {

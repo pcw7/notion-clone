@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { COMMAND_ACTIONS, COMMAND_ACTION_IDS, appActionsFor, formatCommandShortcut, matchCommandActions, normalizeCommandText, rankByQuery } from './command-actions.ts'
+import { COMMAND_ACTIONS, COMMAND_ACTION_IDS, appActionsFor, formatCommandShortcut, normalizeCommandText, rankByQuery } from './command-actions.ts'
 
 const PAGE = { pageId: '11111111-1111-4111-8111-111111111111' }
 const NO_PAGE = { pageId: null }
-const ids = (query: string, ctx = PAGE) => matchCommandActions(query, ctx).map((a) => a.id)
+const ids = (query: string, ctx = PAGE) => rankByQuery(query, appActionsFor(ctx)).map((a) => a.id)
 
 describe('맞추기', () => {
   test('★ 이름 · 낱말(한국어 · 영어)을 공백 없이 · 대소문자 없이 · 빈 입력은 작업이 없다', () => {

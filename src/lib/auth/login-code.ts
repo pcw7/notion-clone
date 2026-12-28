@@ -32,9 +32,6 @@ import {
 import { consume } from '../rate-limit.ts'
 import { sendLoginCode } from './mailer.ts'
 
-/** otp_challenge.purpose — 교차 사용을 막기 위해 항상 명시한다. */
-export type OtpPurpose = 'login' | 'email_verify' | 'password_reset' | 'mfa_sms'
-
 export type RequestContext = {
   readonly ip: string | null
   readonly userAgent: string | null

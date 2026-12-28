@@ -98,7 +98,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { SessionContext, WorkspaceRole } from '../auth/session-context.ts'
-import { isSingleEmoji, MAX_EMOJI_CODE_POINTS } from '../contracts/emoji.ts'
+import { isSingleEmoji } from '../contracts/emoji.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { teamspaceCaps } from '../permissions/effective.ts'
@@ -248,9 +248,6 @@ export function canBrowseTeamspaces(role: WorkspaceRole): boolean {
  * 가 빠지는 까닭은 머리말에 있다.
  */
 export const DEFAULT_TEAMSPACE_ROLES: readonly WorkspaceRole[] = ['owner', 'membership_admin', 'member']
-
-/** 아이콘의 코드포인트 상한 — DB 의 CHECK(0032)와 같은 값이다(페이지 아이콘과 한 규칙 — `contracts/emoji.ts`). */
-export const MAX_TEAMSPACE_ICON_CODE_POINTS = MAX_EMOJI_CODE_POINTS
 
 /**
  * 아이콘 — **이모지 한 글자**(grapheme 하나 · 7c-14). `null` · 빈 글은 "아이콘 없음"이다(화면은 기본 표시를 쓴다). 모양이

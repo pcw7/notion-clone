@@ -116,7 +116,6 @@ export function isMvpPropertyType(t: unknown): t is MvpPropertyType {
  * 읽기 모델(`properties_cache`)에는 렌더용 배열로 투영된다(마이그레이션 0024).
  */
 export const EDGE_PROPERTY_TYPES = ['relation'] as const
-export type EdgePropertyType = (typeof EDGE_PROPERTY_TYPES)[number]
 
 /**
  * **파생 타입** — 값이 어디에도 저장되지 않고 읽을 때 계산되는 타입 (rollup 5c-1 · 정본 §3.5 [보강] rollup v1).
@@ -129,7 +128,6 @@ export type EdgePropertyType = (typeof EDGE_PROPERTY_TYPES)[number]
  * 무관하지만(같은 행의 칸만 읽는다) 캐시에 넣지 않는다 — 3단계(relation 순회)부터는 rollup 처럼 보는 사람마다 다르다.
  */
 export const DERIVED_PROPERTY_TYPES = ['rollup', 'formula'] as const
-export type DerivedPropertyType = (typeof DERIVED_PROPERTY_TYPES)[number]
 
 /**
  * **시스템 타입** — 값을 사람이 쓰지 않고 시스템이 행에 매기는 타입 (고유 ID 2a-1 · 정본 §3.5 [보강] 고유 ID).
@@ -138,7 +136,6 @@ export type DerivedPropertyType = (typeof DERIVED_PROPERTY_TYPES)[number]
  * 같다. rollup 과 다른 것: 값이 **저장돼 있어** 필터 · 정렬이 된다(`filter.ts` 가 `page.unique_seq` 를 바로 본다).
  */
 export const SYSTEM_PROPERTY_TYPES = ['unique_id'] as const
-export type SystemPropertyType = (typeof SYSTEM_PROPERTY_TYPES)[number]
 
 /**
  * **액션 타입** — 값이 없고 누르면 일을 하는 타입 (자동화 5a-1 · 정본 §3.10 [보강] 자동화 엔진 · 버튼 속성 ②).
@@ -182,7 +179,6 @@ export const AUTO_META_COLUMN: Readonly<Record<AutoMetaType, 'created_at' | 'cre
 })
 
 export const ACTION_PROPERTY_TYPES = ['button'] as const
-export type ActionPropertyType = (typeof ACTION_PROPERTY_TYPES)[number]
 
 /**
  * **검증 타입** — 값은 셀이지만 일반 칸 쓰기가 받지 않는다 (VF-1 · 정본 §3.5 [보강 VF-1] ⑨). 검증한 사람 · 시각을 남이 적지 못하게
@@ -318,10 +314,6 @@ export const MAX_MULTI_SELECT = 100
 /** 글 하나짜리 연락 칸의 최대 길이(정본 [보강 PT-1] ⑥). 마이그레이션 0137 의 수와 같다. */
 export const CONTACT_MAX_LENGTH = { url: 2048, email: 254, phone_number: 64 } as const
 export type ContactType = keyof typeof CONTACT_MAX_LENGTH
-
-export function isContactType(t: unknown): t is ContactType {
-  return t === 'url' || t === 'email' || t === 'phone_number'
-}
 
 /** 파일 칸 하나의 최대 파일 수 · 보일 이름의 최대 길이(정본 [보강 PT-1] ⑧). 마이그레이션 0139 의 수와 같다. */
 export const MAX_FILES_PER_CELL = 20

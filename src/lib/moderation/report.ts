@@ -61,19 +61,6 @@ export type ReportInput = {
   readonly reporter: { readonly ip: string | null; readonly userAgent: string | null }
 }
 
-/** 실패를 HTTP 상태로. */
-export function reportFailureStatus(reason: ReportFailure): number {
-  switch (reason) {
-    case 'not_found':
-      return 404
-    case 'invalid_reason':
-    case 'detail_too_long':
-      return 400
-    case 'rate_limited':
-      return 429
-  }
-}
-
 /** 신고자의 지문 — `AUTH_SECRET` 키의 HMAC. 원문 IP · UA 는 어디에도 남지 않는다. */
 export function reporterHashOf(reporter: ReportInput['reporter']): string {
   const secret = process.env.AUTH_SECRET

@@ -233,17 +233,9 @@ export async function readFile(
 }
 
 /**
- * 서명 주소의 파일(API-7 · 정본 [보강 API-1] ⑪) — **세션이 없다**: 서명이 곧 1시간짜리 권한이고 부르는 쪽(`app/api/files/[fileId]`)이
- * 먼저 본다. 행이 없거나 · 지운 워크스페이스의 것이거나 · 객체가 없으면 null(404).
+ * 서명 주소의 파일 행(API-7 · 정본 [보강 API-1] ⑪) — **세션이 없다**: 서명이 곧 1시간짜리 권한이고 부르는 쪽이 서명을 먼저 본다. 행이 없거나 ·
+ * 지운 워크스페이스의 것이면 null(404). 바이트는 읽지 않는다 — S3 드라이버면 서명 URL 로 302 한다(R2-2).
  */
-export async function readSignedFile(fileId: string): Promise<{ file: StoredFile; bytes: Uint8Array } | null> {
-  const file = await findSignedFile(fileId)
-  if (file === null) return null
-  const bytes = await fileStorage().read(file.storageKey)
-  return bytes === null ? null : { file, bytes }
-}
-
-/** 서명 주소의 파일 행만(바이트 없이) — S3 드라이버면 서명 URL 로 302 하므로 바이트를 읽지 않는다(R2-2). */
 export async function findSignedFile(fileId: string): Promise<StoredFile | null> {
   return withReadTransaction(async (tx) => {
     const row = await tx.queryMaybe<FileRow>(

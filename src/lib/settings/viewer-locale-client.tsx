@@ -28,11 +28,6 @@ export function ViewerLocaleProvider({ timeZone, weekStart, children }: { timeZo
   return <ViewerLocaleContext.Provider value={{ timeZone, weekStart }}>{children}</ViewerLocaleContext.Provider>
 }
 
-/** 계정 설정의 시간대(`auto` 이거나 이름) — 화면이 "자동(지금 기기: …)" 을 말할 때. */
-export function useViewerTimeZoneSetting(): string {
-  return useContext(ViewerLocaleContext).timeZone
-}
-
 /**
  * 보는 사람의 시간대 — 설정의 이름 > 기기 > UTC. 렌더에서 글자로 찍으면 서버 렌더와 어긋날 수 있다(서버는 기기를 모른다) — 그런 자리는
  * `useViewerTimeZoneAfterMount` 를 쓴다. 이벤트 · 효과(요청을 보낼 때)에서는 이 값이 늘 맞다.

@@ -25,7 +25,6 @@ export const FONT_SCALE_COOKIE = 'nc_font_scale'
 export const DEVICE_PREFERENCE_MAX_AGE = 60 * 60 * 24 * 400
 
 export type DevicePreferences = { readonly contrast: Contrast; readonly motion: Motion; readonly fontScale: FontScale }
-export const DEFAULT_DEVICE_PREFERENCES: DevicePreferences = { contrast: 'system', motion: 'system', fontScale: '100' }
 
 export const FONT_SCALE_LABEL: Readonly<Record<FontScale, string>> = {
   '90': '작게 (90%)',

@@ -8,7 +8,6 @@
  */
 
 import {
-  ADMIN_AUDIENCE_LABEL,
   ADMIN_CONTENT_CSV_MAX,
   type AdminAccessEntry,
   type AdminAudience,
@@ -139,10 +138,6 @@ export function adminTitle(title: string): string {
 /** 공유 항목 수 — 직접 · 상속. */
 export function sharesLabel(item: Pick<AdminContentItem, 'directShares' | 'inheritedShares'>): string {
   return `직접 ${item.directShares} · 상속 ${item.inheritedShares}`
-}
-
-export function audienceLabel(audience: AdminAudience): string {
-  return ADMIN_AUDIENCE_LABEL[audience]
 }
 
 // ── 동작(CS-3) ────────────────────────────────────────────────────────

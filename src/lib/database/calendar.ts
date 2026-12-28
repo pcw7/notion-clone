@@ -131,11 +131,11 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
 }
 
-/** 기간이 묻을 만한가 — 둘 다 날짜 · 처음 ≤ 끝 · 상한 이내. */
-export function isValidSpan(from: unknown, to: unknown): boolean {
+/** 기간이 묻을 만한가 — 둘 다 날짜 · 처음 ≤ 끝 · 상한 이내. 상한은 캘린더의 62일이 기본이고 타임라인은 제 것을 준다. */
+export function isValidSpan(from: unknown, to: unknown, maxSpan: number = MAX_CALENDAR_SPAN_DAYS): boolean {
   if (!isYmd(from) || !isYmd(to)) return false
   const span = daysBetween(from, to)
-  return span >= 0 && span <= MAX_CALENDAR_SPAN_DAYS
+  return span >= 0 && span <= maxSpan
 }
 
 /** 칸 값의 날짜 글자(`start` · `end` 의 앞 열 자) — 행을 칸에 놓는 기준. 날짜가 없으면 null. */

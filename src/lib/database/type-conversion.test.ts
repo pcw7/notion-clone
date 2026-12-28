@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { textRun } from '../contracts/rich-text.ts'
 import type { CellValue } from './property-types.ts'
 import { canConvert, cellToText, convertCell, parseDateText, parseNumber, textToCell } from './type-conversion.ts'
-import { withoutProperty } from './filter.ts'
+import { withoutRules, type FilterNode } from './filter.ts'
 
 const names = new Map([['o1', '진행 중']])
 const optionName = (id: string) => names.get(id) ?? null
@@ -111,6 +111,8 @@ describe('⑤ 바꿀 수 있는 쌍', () => {
     assert.equal(canConvert('number', 'number'), false)
   })
 })
+
+const withoutProperty = (node: FilterNode | null, propertyId: string) => withoutRules(node, (leaf) => leaf.property_id === propertyId)
 
 describe('⑥ 필터에서 그 속성의 규칙 빼기', () => {
   test('빈 묶음은 접고 남는 것이 없으면 null · 뺀 수를 센다', () => {
