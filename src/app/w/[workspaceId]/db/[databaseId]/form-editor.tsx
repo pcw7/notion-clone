@@ -21,6 +21,7 @@ import { useState } from 'react'
 
 import type { FormDetail, FormQuestion } from '@/lib/database/form'
 import { needsOption, pruneShowWhen, showWhenFits, type ShowIfOperator, type ShowWhen } from '@/lib/database/form-logic'
+import { copyText } from '@/lib/editor/copy-text'
 import { useBrowserOrigin } from '../../use-browser-origin'
 import {
   ALWAYS_SHOWN,
@@ -113,12 +114,7 @@ export function FormEditor({ workspaceId, initial }: { workspaceId: string; init
   }
 
   const copy = async (address: string) => {
-    try {
-      await navigator.clipboard.writeText(address)
-      setNotice('주소를 복사했습니다.')
-    } catch {
-      setNotice('주소를 고른 뒤 직접 복사하세요.')
-    }
+    setNotice((await copyText(address)) ? '주소를 복사했습니다.' : '주소를 고른 뒤 직접 복사하세요.')
   }
 
   const settings = form.settings

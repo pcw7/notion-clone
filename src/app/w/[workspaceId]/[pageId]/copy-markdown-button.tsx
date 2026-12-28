@@ -14,6 +14,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { copyText } from '@/lib/editor/copy-text'
 import { MENU_ROW, usePageMenu } from './page-menu'
 
 type Notice = { readonly text: string; readonly error: boolean }
@@ -48,9 +49,7 @@ export function CopyMarkdownButton({ workspaceId, pageId }: { workspaceId: strin
         return
       }
       const data = (await res.json()) as { markdown: string; truncated: boolean }
-      try {
-        await navigator.clipboard.writeText(data.markdown)
-      } catch {
+      if (!(await copyText(data.markdown))) {
         setNotice({ text: 'Markdown 을 복사하지 못했습니다 — 브라우저가 클립보드를 막았습니다.', error: true })
         return
       }

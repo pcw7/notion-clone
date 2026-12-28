@@ -32,7 +32,7 @@ export default async function run(e2e) {
       await evaluate(`document.querySelector('[data-testid="copy-markdown-notice"]')?.textContent ?? '(알림 없음)'`))
 
     // 클립보드가 거부하면 조용히 넘기지 않는다
-    await evaluate(`navigator.clipboard.writeText = () => Promise.reject(new Error('denied'))`)
+    await evaluate(`navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); document.execCommand = () => false`)
     await waitFor(`!document.querySelector('[data-testid="copy-markdown-notice"]')`, 8000)
     await clickSelector('[data-testid="copy-markdown"]')
     check('클립보드가 거부하면 이유를 알린다',

@@ -48,6 +48,7 @@ export default async function run(e2e) {
     }
     const fakeClipboard = (mode) => evaluate(`(() => {
         window.__copied = null
+        ${mode === 'ok' ? '' : 'document.execCommand = () => false'}
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => ${mode === 'ok' ? '{ window.__copied = t; return Promise.resolve() }' : 'Promise.reject(new Error("denied"))'} } })
         return true
       })()`)

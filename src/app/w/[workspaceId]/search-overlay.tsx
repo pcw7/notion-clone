@@ -59,6 +59,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 
 import { useFocusTrap } from '@/app/use-focus-trap'
+import { copyText } from '@/lib/editor/copy-text'
 import { navKeyOf } from '@/lib/nav/nav-keys'
 import { pageIdInPath } from '@/lib/search/page-id-in-path'
 import { matchedShortcutKey, matchesShortcut } from '@/lib/shortcuts/match'
@@ -215,10 +216,9 @@ export function SearchOverlay({
   const copyPageLink = useCallback(
     (pageId: string) => {
       const url = `${window.location.origin}/w/${workspaceId}/${pageId}`
-      void navigator.clipboard
-        .writeText(url)
-        .then(() => setNotice({ text: '링크를 복사했습니다.', error: false }))
-        .catch(() => setNotice({ text: '링크를 복사하지 못했습니다 — 브라우저가 클립보드를 막았습니다.', error: true }))
+      void copyText(url).then((ok) =>
+        setNotice(ok ? { text: '링크를 복사했습니다.', error: false } : { text: '링크를 복사하지 못했습니다 — 브라우저가 클립보드를 막았습니다.', error: true }),
+      )
     },
     [workspaceId],
   )

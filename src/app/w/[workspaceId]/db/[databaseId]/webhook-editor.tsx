@@ -8,6 +8,7 @@
 
 import { useState } from 'react'
 
+import { copyText } from '@/lib/editor/copy-text'
 import { formatVersionTime } from '@/lib/history/format'
 import type { ActionDraft, Field, HeaderDraft } from './action-editor'
 import type { ApiResult } from './table-api'
@@ -160,7 +161,7 @@ export default function Webhook({
                 <button
                   type="button"
                   data-testid={`${p}-webhook-key-copy`}
-                  onClick={() => void navigator.clipboard?.writeText(shown).then(() => setCopied(true), () => setCopied(false))}
+                  onClick={() => void copyText(shown).then(setCopied)}
                   className="rounded border border-amber-400 px-2 py-0.5"
                 >
                   {copied ? '복사됨' : '복사'}

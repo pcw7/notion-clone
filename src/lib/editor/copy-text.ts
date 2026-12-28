@@ -1,5 +1,5 @@
 /**
- * 클립보드에 글자를 쓴다 — 블록 메뉴의 "블록 링크 복사"와 코드 블록의 "복사"가 함께 쓴다 (8a-2 에서 `block-menu.tsx` 에서 옮겼다).
+ * 클립보드에 글자를 쓴다 — **앱의 모든 "복사" 가 이 함수 하나를 쓴다**(FX-29 · `navigator.clipboard` 를 직접 부르면 린트가 막는다).
  *
  * ⚠ 브라우저에서만 부른다(`navigator` · `document`).
  *
@@ -19,12 +19,14 @@ export async function copyText(text: string): Promise<boolean> {
       // 권한 거부 — 아래 방식으로 한 번 더.
     }
   }
+  // 글자를 고르느라 포커스가 옮겨 간다 — 끝나면 누른 단추로 돌려준다. 모달 안에서 눌렀으면 그 안에 둔다(밖은 고를 수 없다).
+  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
   const area = document.createElement('textarea')
   area.value = text
   area.setAttribute('readonly', '')
   area.style.position = 'fixed'
   area.style.opacity = '0'
-  document.body.append(area)
+  ;(before?.closest<HTMLElement>('dialog, [role="dialog"]') ?? document.body).append(area)
   area.select()
   let ok = false
   try {
@@ -33,5 +35,6 @@ export async function copyText(text: string): Promise<boolean> {
     ok = false
   }
   area.remove()
+  before?.focus({ preventScroll: true })
   return ok
 }

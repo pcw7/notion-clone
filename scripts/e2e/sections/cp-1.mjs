@@ -58,12 +58,21 @@ export default async function run(e2e) {
     await key('Enter')
     const copied = await waitFor(`window.__copied === ${JSON.stringify(`${BASE}/w/${workspaceId}/${page}`)} && (document.querySelector('[data-testid="command-notice"]')?.textContent ?? '').includes('링크를 복사했습니다')`, 5000)
     check('★ 링크 복사 — 지금 페이지의 주소가 클립보드에 · 알림', copied, String(await evaluate('window.__copied')))
-    await evaluate(`navigator.clipboard.writeText = () => Promise.reject(new Error('denied'))`)
+    await evaluate(`navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); document.execCommand = () => false`)
     await openPalette('링크')
     await waitFor(`!!document.querySelector('${ACTION('copy-link')}')`, 3000)
     await key('Enter')
     check('클립보드가 거부하면 조용히 넘기지 않고 말한다',
       await waitFor(`(() => { const n = document.querySelector('[data-testid="command-notice"]'); return !!n && n.getAttribute('role') === 'alert' && n.textContent.includes('복사하지 못했습니다') })()`, 5000))
+    // 보안 연결이 아닌 주소(같은 네트워크의 다른 기기)에는 `navigator.clipboard` 가 없다(FX-29) — 예전 방식으로 복사하고 알린다
+    await evaluate(`(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+        document.execCommand = (name) => { window.__copied = name + ' ' + (document.activeElement?.value ?? '(고른 글 없음)'); return true } })()`)
+    await openPalette('링크')
+    await waitFor(`!!document.querySelector('${ACTION('copy-link')}')`, 3000)
+    await key('Enter')
+    check('★ 클립보드가 없는 주소에서도 복사되고 알린다(FX-29)',
+      await waitFor(`window.__copied === ${JSON.stringify(`copy ${BASE}/w/${workspaceId}/${page}`)} && (document.querySelector('[data-testid="command-notice"]')?.textContent ?? '').includes('링크를 복사했습니다')`, 5000),
+      String(await evaluate('window.__copied')))
 
     // ③ 사이드바 접기 · 펴기
     const sidebarShown = () => evaluate(`!!document.querySelector('nav[aria-label="페이지 트리"]') && document.querySelector('nav[aria-label="페이지 트리"]').getBoundingClientRect().width > 0`)

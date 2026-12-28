@@ -23,6 +23,17 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  // 복사는 `copyText` 하나로 — `navigator.clipboard` 는 https · localhost 에만 있다. 직접 부른 열 곳이 같은 네트워크의 다른 기기에서 조용히 안 됐다(FX-29).
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/lib/editor/copy-text.ts"],
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        { object: "navigator", property: "clipboard", message: "copyText(@/lib/editor/copy-text)를 쓴다 — 보안 연결이 아닌 주소에서도 복사된다." },
+      ],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
