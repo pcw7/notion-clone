@@ -54,6 +54,7 @@ import {
   UNSUPPORTED_TYPE,
   isHeadingType,
   isKnownBlockType,
+  isLargeQuote,
   isToggleableHeading,
   TOGGLEABLE_KEY,
   type BlockType,
@@ -218,7 +219,8 @@ function blockContentSpec(type: BodyBlockType): NodeSpec {
       const color = asString(attrRecord(node, 'format').block_color)
       const attrs: Record<string, string> = {
         'data-block-type': type,
-        class: `blk blk-${type}`,
+        // 큰 인용(BQ-1) — 글자 크기는 CSS(`.blk-quote.large`). 자식은 형제 `blockGroup` 이라 커지지 않는다.
+        class: type === 'quote' && isLargeQuote(attrRecord(node, 'format')) ? `blk blk-${type} large` : `blk blk-${type}`,
       }
       if (color !== '') attrs['data-color'] = color
       if (isToggleableHeading(type, attrRecord(node, 'props'))) attrs['data-toggleable'] = 'true'

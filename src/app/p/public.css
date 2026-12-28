@@ -69,6 +69,8 @@
 /* 인용 — 선 3px(글자색)은 글자 높이만큼(편집기와 같은 가상 요소) · 글자는 25px 안 */
 .pub-quote { position: relative; padding-left: 27px; }
 .pub-quote::before { content: ''; position: absolute; top: 8px; bottom: 8px; left: 2px; width: 3px; background: currentColor; }
+/* 큰 인용(BQ-1) — 글만 1.2배. 자식(`.pub-children`)은 blockquote 안에 있어 글을 따로 감싸 키운다 */
+.pub-quote.large > .pub-quote-text { display: block; font-size: 1.2em; }
 /* 콜아웃 — 아이콘 칸 24px(이모지 21.6px · 디자인-4c) · 글과 자식은 그 옆의 칸 */
 .pub-callout { display: flex; align-items: flex-start; gap: 8px; border: 1px solid transparent; border-radius: 10px; margin: 8px 2px; padding: 12px; }
 .pub-callout-icon { flex: none; width: 24px; height: 24px; font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif; font-size: 21.6px; line-height: 24px; text-align: center; }
