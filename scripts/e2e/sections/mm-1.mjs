@@ -208,10 +208,19 @@ export default async function run(e2e) {
       await drawnWith(IMG(ids.main), '셋째')
       const light = await evaluate(imageOf(IMG(ids.main)))
       await setDark(true)
-      check('★ 어두워지면 다시 그린다', await waitFor(`(() => { const i = ${imageOf(IMG(ids.main))}; return !!i && i.svg !== ${JSON.stringify(light.svg)} && i.svg.includes('#23254a') })()`, 15000))
+      const DARK = `(() => { const i = ${imageOf(IMG(ids.main))}; return !!i && i.svg !== ${JSON.stringify(light.svg)} && i.svg.includes('#23254a') })()`
+      const figure = () => evaluate(`(() => { const f = document.querySelector('${CB(ids.main)} [data-testid="mermaid-figure"]'); return JSON.stringify({ state: f?.dataset.state, note: f?.querySelector('p')?.textContent, dark: matchMedia('(prefers-color-scheme: dark)').matches }) })()`)
+      check('★ 어두워지면 다시 그린다', await waitFor(DARK, 15000), await figure())
       await snap('mm1-split-dark.png')
       await setDark(false)
-      check('★ 밝아지면 돌아온다', await waitFor(`(() => { const i = ${imageOf(IMG(ids.main))}; return !!i && i.svg === ${JSON.stringify(light.svg)} })()`, 15000))
+      check('★ 밝아지면 돌아온다', await waitFor(`(() => { const i = ${imageOf(IMG(ids.main))}; return !!i && i.svg === ${JSON.stringify(light.svg)} })()`, 15000), await figure())
+      // 그리는 사이에 바뀐 테마(FX-33) — 새로 열어 라이브러리를 받는 동안 어둡게 한다
+      await send('Page.reload', {})
+      const caught = await waitFor(`document.querySelector('${CB(ids.main)} [data-testid="mermaid-figure"]')?.dataset.state === 'waiting'`, 20000)
+      await setDark(true)
+      check('★ 그리는 사이에 어두워져도 어두운 그림이 선다', await waitFor(DARK, 20000), `${caught} ${await figure()}`)
+      await setDark(false)
+      await load()
 
       // ── 빈 글 · 여러 도표(시퀀스 · 긴 한글 라벨) ──
       const current = (await readBody(pageId)).doc.blocks
