@@ -115,7 +115,10 @@ export function createMermaidFigure(): MermaidFigure {
     void sharedQueue()
       .render(element, text, theme)
       .then((result) => {
-        if (result !== null && !gone) show(result, theme)
+        if (result === null || gone) return
+        show(result, theme)
+        // 그리는 사이에 테마가 바뀌었다 — 알림은 그려 둔 그림의 테마와 견주므로 그때는 지나갔다(FX-33)
+        if (theme !== currentTheme()) request(0)
       })
   }
 
