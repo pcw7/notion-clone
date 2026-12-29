@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { pageMentionRun, textRun, userMentionRun, groupMentionRun, customEmojiMentionRun, DEFAULT_ANNOTATIONS, type RichTextRun } from '../contracts/rich-text.ts'
 import { BODY_BLOCK_TYPES, LAYOUT_BLOCK_TYPES, TABLE_BLOCK_TYPES } from '../block/types.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
-import { blockIds, childPageIds, COPIED_FORMAT_KEYS, countBlocks, fileRefsOf, portableUrl, remapPublicDoc, remapPublicRuns, sourceKey, type PublicRefs } from './duplicate-public-remap.ts'
+import { blockIds, childPageIds, COPIED_FORMAT_KEYS, countBlocks, databaseRefIds, fileRefsOf, portableUrl, remapPublicDoc, remapPublicRuns, sourceKey, type PublicRefs } from './duplicate-public-remap.ts'
 
 const src = {
   ws: randomUUID(), child: randomUUID(), hidden: randomUUID(), other: randomUUID(), person: randomUUID(), group: randomUUID(),
@@ -131,6 +131,21 @@ test('버튼 · 모르는 블록은 없고 · 데이터베이스는 빼고 센�
   assert.deepEqual(out.doc.blocks.map((b) => b.type), ['paragraph'])
   assert.equal(out.skippedDatabases, 1)
   assertNoSourceIds(out.doc, [src.gone, src.person, src.db])
+})
+
+test('데이터베이스 — 사본이 있으면 그 자리에 · 둘째 참조는 빼고 센다 · 옮기지 않는 블록 안의 것은 만들지 않는다', () => {
+  const copy = randomUUID()
+  const doc: EditorDoc = {
+    blocks: [
+      { id: src.db, type: 'database', title: [] },
+      block('toggle', { children: [{ id: src.db, type: 'database', title: [] }] }),
+      block('button', { children: [{ id: src.other, type: 'database', title: [] }] }),
+    ],
+  }
+  const out = remapPublicDoc(doc, refs({ databases: new Map([[src.db, copy]]) }))
+  assert.deepEqual(out.doc.blocks.map((b) => [b.type, b.id === copy]), [['database', true], ['toggle', false]])
+  assert.equal(out.skippedDatabases, 1)
+  assert.deepEqual(databaseRefIds(doc), [src.db, src.db])
 })
 
 test('아는 속성만 — 더해진 칸은 버린다 · 서식 색 · 표 셀 · 캡션', () => {

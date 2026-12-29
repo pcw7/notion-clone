@@ -93,8 +93,7 @@ function PublicView({ read }: { read: PublicRead }): ReactNode {
   const cover = view.cover
   const outline = publicOutlineEntries(view)
   const trail = view.target.chain.length > 1
-  // 게시한 데이터베이스는 아직 복제하지 않는다(서버가 400 — DU-3)
-  const duplicable = view.allowDuplicate && view.table === null
+  const duplicable = view.allowDuplicate
   return (
     // 폭의 기준 틀(FW-1) — 본문 안의 "전체 폭" 데이터베이스가 이 폭에서 양옆 여백만 남긴다(`public.css`). 사이드바가 없는 화면이라 창 폭이다
     <div className="pub-scope">

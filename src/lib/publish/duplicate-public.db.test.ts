@@ -2,7 +2,7 @@
  * 공개 페이지를 내 워크스페이스로 복제 (DU-1 · F-06-08 · DB · 정본 §3.3 끝 [보강 DU-1])
  *
  *   ① 나무 · 본문 차례 · 파일이 받는 쪽의 새 행(`ref_count`) · 제한된 하위는 빠진다 · ★ 원본 id 가 사본 어디에도 없다 · ★ 원본의 행은 그대로
- *   ② ★ 허용 — 링크 끔 · 정책 끔(같은 워크스페이스면 된다) · 게스트 · 만료 · 해제 · 테이크다운 · 제한된 페이지 · 데이터베이스
+ *   ② ★ 허용 — 링크 끔 · 정책 끔(같은 워크스페이스면 된다) · 게스트 · 만료 · 해제 · 테이크다운 · 제한된 페이지(데이터베이스는 `duplicate-public-database.db.test.ts`)
  *   ③ 상한 — 페이지 · 블록 · 파일 바이트. 넘으면 아무것도 없다
  *   ④ 실패하면 페이지도 파일 행도 객체도 남지 않는다
  *   ⑤ 라우트의 몸 — 201 · 400 · 403 · 404 · 410 · 429
@@ -228,7 +228,7 @@ describe('① 나무 · 본문 · 파일', () => {
     assert.equal(titleOf((await childrenOf(childCopy!.id))[0]!), '하위 글')
   })
 
-  test('하위 페이지를 뿌리로 · 인라인 데이터베이스는 빼고 센다', async (t) => {
+  test('하위 페이지를 뿌리로 · 인라인 데이터베이스는 사본의 같은 자리에', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const source = await office('하위 원본')
     const target = await office('하위 받는 곳')
@@ -239,9 +239,11 @@ describe('① 나무 · 본문 · 파일', () => {
     assert.ok(inline.ok, JSON.stringify(inline))
     const token = await share(source.boss, root)
     const value = done(await duplicatePublicPage(target.boss.ctx, { token, pageId: child }))
-    assert.deepEqual([value.pages, value.skippedDatabases], [1, 1])
+    assert.deepEqual([value.pages, value.skippedDatabases, value.isDatabase], [1, 0, false])
     assert.equal(titleOf(await queryOne<{ properties: Record<string, unknown> }>(`SELECT properties FROM block WHERE id = $1`, [value.pageId])), '가지')
-    assert.deepEqual((await childrenOf(value.pageId)).filter((b) => b.type === 'database'), [])
+    const copied = (await childrenOf(value.pageId)).filter((b) => b.type === 'database')
+    assert.equal(copied.length, 1)
+    assert.notEqual(copied[0]!.id, inline.value.id)
   })
 })
 
@@ -269,7 +271,7 @@ describe('② ★ 누가 · 언제', () => {
     done(await duplicatePublicPage(target.boss.ctx, { token }))
   })
 
-  test('게스트 · 해제 · 만료 · 테이크다운 · 제한된 하위 · 게시 루트 밖 · 데이터베이스', async (t) => {
+  test('게스트 · 해제 · 만료 · 테이크다운 · 제한된 하위 · 게시 루트 밖', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const source = await office('거절 원본')
     const target = await office('거절 받는 곳')
@@ -301,10 +303,6 @@ describe('② ★ 누가 · 언제', () => {
     assert.ok((await unpublishPage(source.boss.ctx, root)).ok)
     assert.equal(refused(await duplicatePublicPage(target.boss.ctx, { token })), 'not_found')
 
-    const database = await createDatabase(source.boss.ctx, { name: '표', privateTop: true })
-    assert.ok(database.ok)
-    const databaseToken = await share(source.boss, database.value.id)
-    assert.equal(refused(await duplicatePublicPage(target.boss.ctx, { token: databaseToken })), 'unsupported')
     assert.deepEqual(await count(target.ws), { blocks: 0, files: 0 })
   })
 })
@@ -438,7 +436,7 @@ describe('⑤ 라우트의 몸', () => {
     assert.ok((await updatePublicLink(source.boss.ctx, root, { allowDuplicate: true })).ok)
     const made = await call({ token })
     assert.equal(made.status, 201)
-    assert.deepEqual(Object.keys(made.body).sort(), ['pageId', 'pages', 'skippedDatabases', 'skippedFiles'])
+    assert.deepEqual(Object.keys(made.body).sort(), ['isDatabase', 'pageId', 'pages', 'rows', 'skippedDatabases', 'skippedFiles', 'truncatedDatabases'])
     await query(`UPDATE public_link SET expires_at = now() - interval '1 minute' WHERE node_id = $1`, [root])
     assert.equal((await call({ token })).status, 410)
 

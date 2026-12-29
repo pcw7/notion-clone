@@ -242,8 +242,9 @@ export async function readPublicTableIn(tx: Tx, target: PublicTarget, win: Windo
  *
  * `win` — 연 페이지 자신의 표일 때 주소의 창 값(PV-2). 없으면(인라인) 오늘이 든 창이고 이전 · 다음 링크가 없다.
  * `chosen` — 주소의 `?v=` 전부(PV-4). 이 데이터베이스의 탭이 아닌 값은 무시한다.
+ * `asTable` — 고른 뷰를 모양과 상관없이 표로 읽는다(DU-3 의 복제 — 행을 싣는 탭이 없을 때). 화면은 주지 않는다.
  */
-export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery | null = null, chosen: readonly string[] = []): Promise<PublicTable | null> {
+export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery | null = null, chosen: readonly string[] = [], asTable = false): Promise<PublicTable | null> {
 
   // 소유한 data source 의 뷰들(탭 순서) — 붙인 소스(linked)는 다른 데이터베이스의 행이다(그 데이터베이스는 게시되지 않았다)
   const views = await tx.query<{
@@ -270,7 +271,8 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
   // 탭(PV-4) — 폼 뷰는 뺀다(자기 공개 링크가 있다). 주소의 `?v=` 중 이 데이터베이스의 탭인 첫 값이 뷰 · 없으면 첫 탭(탭이 없으면 첫 뷰 — 폼은 표로)
   const tabs: PublicViewTab[] = views.filter((v) => v.type !== 'form').map((v) => ({ id: v.id, name: v.name ?? '', type: v.type }))
   const pickedId = pickView(chosen, tabs.map((t) => t.id))
-  const view = views.find((v) => v.id === (pickedId ?? tabs[0]?.id)) ?? views[0]!
+  const picked = views.find((v) => v.id === (pickedId ?? tabs[0]?.id)) ?? views[0]!
+  const view = asTable ? { ...picked, type: 'table' } : picked
   const head = { viewId: view.id, tabs }
 
   const columns = await publicColumns(

@@ -9,7 +9,8 @@
  * (빠뜨리면 새는 것이 아니라 빠진다).
  *
  * 남기는 모양은 공개 화면이 보이는 것과 같다 — 가려진 페이지는 "비공개 페이지", 사람 · 그룹은 `@이름` 글, 커스텀 이모지는 `:이름:`
- * 글, 동기화 블록 · AI 블록은 내용만(AI 블록의 지시는 공개 화면에 없다), 버튼 · 모르는 블록 · 데이터베이스는 없다.
+ * 글, 동기화 블록 · AI 블록은 내용만(AI 블록의 지시는 공개 화면에 없다), 버튼 · 모르는 블록은 없다. 데이터베이스 참조는
+ * 사본을 만든 것만 그 자리에 남는다(DU-3).
  */
 
 import { AI_BLOCK_TYPE } from '../block/ai-block.ts'
@@ -89,6 +90,8 @@ export type PublicRefs = {
   readonly pages: ReadonlyMap<string, string>
   /** 그중 **이 문서의 페이지가 낳는** 것 — 하위 페이지 참조는 여기 있는 것만 남는다(남의 자리의 참조가 페이지를 옮기지 않게). */
   readonly children: ReadonlyMap<string, string>
+  /** 이 문서의 페이지에 놓을 데이터베이스(DU-3) — 원본 id → 사본 id. 없는 참조는 뺀다. */
+  readonly databases?: ReadonlyMap<string, string>
   /** 공개 화면이 이 토큰으로 보이는 제목(`PublicPageView.pages`). */
   readonly titles: ReadonlyMap<string, readonly RichTextRun[]>
   readonly people: ReadonlyMap<string, string>
@@ -194,6 +197,18 @@ export function childPageIds(doc: EditorDoc): string[] {
 export function countBlocks(doc: EditorDoc): number {
   const count = (blocks: readonly EditorBlock[]): number => blocks.reduce((sum, block) => sum + 1 + count(block.children ?? []), 0)
   return count(doc.blocks)
+}
+
+/**
+ * 본문이 사본에도 남길 데이터베이스 참조(DU-3) — `remapPublicDoc` 이 내려가는 곳만 본다(옮기지 않는 블록 안의 것은 만들지 않는다).
+ */
+export function databaseRefIds(doc: EditorDoc): string[] {
+  const walk = (blocks: readonly EditorBlock[]): string[] =>
+    blocks.flatMap((block) => {
+      if (block.type === DATABASE_TYPE) return [block.id]
+      return UNWRAPPED_TYPES.has(block.type) || PLAIN_TYPES.has(block.type) ? walk(block.children ?? []) : []
+    })
+  return walk(doc.blocks)
 }
 
 /** 문서의 모든 블록 id. */
@@ -304,7 +319,7 @@ function settleColumns(list: EditorBlock, columns: readonly EditorBlock[]): Edit
 
 export type RemappedPublicDoc = {
   readonly doc: EditorDoc
-  /** 옮기지 않은 데이터베이스 참조의 수(DU-3 이 채운다). */
+  /** 옮기지 않은 데이터베이스 참조의 수 — 두 번 나온 것 · 읽는 사이에 닫힌 것. */
   readonly skippedDatabases: number
 }
 
@@ -315,8 +330,14 @@ export function remapPublicDoc(doc: EditorDoc, refs: PublicRefs): RemappedPublic
   const walk = (blocks: readonly EditorBlock[]): EditorBlock[] =>
     blocks.flatMap((block): EditorBlock[] => {
       if (block.type === DATABASE_TYPE) {
-        skippedDatabases += 1
-        return []
+        const copy = refs.databases?.get(block.id)
+        // 한 데이터베이스는 한 번만 만든다 — 둘째 자리는 빼고 센다
+        if (copy === undefined || placed.has(copy)) {
+          skippedDatabases += 1
+          return []
+        }
+        placed.add(copy)
+        return [{ id: copy, type: DATABASE_TYPE, title: [] }]
       }
       if (block.type === PAGE_TYPE) {
         const copy = refs.children.get(block.id)

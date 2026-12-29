@@ -1,8 +1,8 @@
 /**
  * 공개 페이지 복제 라우트의 몸 (DU-1) — 속도 제한 → 몸체 → 명령 → HTTP. 세션은 라우트가 얻는다(개인 토큰은 닿지 않는다).
  *
- *   201 `{ pageId, pages, skippedDatabases, skippedFiles }`
- *   400 invalid_input · unsupported(데이터베이스) · 403 not_allowed · forbidden · 404 not_found · 410 expired · 413 too_large · 429 rate_limited
+ *   201 `{ pageId, isDatabase, pages, rows, truncatedDatabases, skippedDatabases, skippedFiles }`
+ *   400 invalid_input · 403 not_allowed · forbidden · 404 not_found · 410 expired · 413 too_large · 429 rate_limited
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
@@ -17,7 +17,6 @@ const STATUS: Readonly<Record<DuplicatePublicFailure, number>> = {
   expired: 410,
   not_allowed: 403,
   forbidden: 403,
-  unsupported: 400,
   too_large: 413,
 }
 
