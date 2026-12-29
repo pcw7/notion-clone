@@ -212,6 +212,8 @@
 .pub-db-view { font-size: 0.875rem; font-weight: 600; color: var(--pub-muted); }
 .pub-db-table { width: 100%; font-size: 0.875rem; }
 .pub-db-table td { vertical-align: top; }
+/* 세로 구분선을 끈 뷰(VL-1) — 폭 · 줄 높이가 달라지지 않게 색만 지운다. 어두운 테마의 `border-color` 를 이기도록 클래스를 둘 쓴다 */
+.pub-table.pub-db-table[data-vertical-lines='off'] :is(td, th) { border-left-color: transparent; border-right-color: transparent; }
 .pub-db-row-link { color: inherit; font-weight: 500; text-decoration: none; }
 .pub-db-row-link:hover { text-decoration: underline; }
 .pub-option { display: inline-block; border-radius: 3px; padding: 0 0.375rem; background: rgba(135, 131, 120, 0.15); white-space: nowrap; }

@@ -30,6 +30,28 @@ import { Popover } from './group-controls'
 // 지운 속성 목록도 속성 패널이 설 때에야 읽는다(PR-1)
 const DeletedProperties = dynamic(() => import('./deleted-properties'))
 
+/** 패널 맨 위의 켜고 끄기 — `disabled` 는 쓰지 않는다(누른 단추가 포커스를 잃으면 Esc 가 패널을 닫지 못한다). */
+function ViewSwitch({ label, testId, state, busy, onToggle }: { label: string; testId: string; state: boolean | 'mixed'; busy: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={state}
+      aria-disabled={busy}
+      data-testid={testId}
+      onClick={() => {
+        if (!busy) onToggle()
+      }}
+      className="flex w-full items-center gap-2 text-left text-sm"
+    >
+      <span aria-hidden className="flex h-4 w-4 items-center justify-center rounded border border-neutral-400 text-xs dark:border-neutral-500">
+        {state === true ? '✓' : state === 'mixed' ? '−' : ''}
+      </span>
+      {label}
+    </button>
+  )
+}
+
 export default function PropertiesPanel({
   workspaceId,
   dataSourceId,
@@ -50,6 +72,7 @@ export default function PropertiesPanel({
   onDisplay,
   onDependencies,
   wrapAll,
+  lines,
   onClose,
 }: {
   workspaceId: string
@@ -82,6 +105,8 @@ export default function PropertiesPanel({
   onDependencies: (on: boolean) => Promise<boolean>
   /** 모든 열 줄바꿈(WR-1) — 표 모양에만 온다. */
   wrapAll?: { state: boolean | 'mixed'; onToggle: () => void }
+  /** 세로 구분선(VL-1) — 표 모양에만 온다. */
+  lines?: { state: boolean; onToggle: () => void }
   onClose: () => void
 }) {
   const subItemsOn = subItemPairOf(columns) !== null
@@ -94,24 +119,11 @@ export default function PropertiesPanel({
   const gaugeChoices = new Map(columns.map((c) => [c.propertyId, gaugeChoice(c, rollupColumns[c.propertyId])]))
   return (
     <Popover label="속성" testId="db-properties-panel" onClose={onClose}>
-      {wrapAll !== undefined && (
-        // `disabled` 는 쓰지 않는다 — 누른 단추가 포커스를 잃으면 Esc 가 패널을 닫지 못한다
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={wrapAll.state}
-          aria-disabled={busy}
-          data-testid="db-wrap-all"
-          onClick={() => {
-            if (!busy) wrapAll.onToggle()
-          }}
-          className="mb-1 flex w-full items-center gap-2 border-b border-neutral-200 pb-2 text-left text-sm dark:border-neutral-800"
-        >
-          <span aria-hidden className="flex h-4 w-4 items-center justify-center rounded border border-neutral-400 text-xs dark:border-neutral-500">
-            {wrapAll.state === true ? '✓' : wrapAll.state === 'mixed' ? '−' : ''}
-          </span>
-          모든 열 줄바꿈
-        </button>
+      {(wrapAll !== undefined || lines !== undefined) && (
+        <div className="mb-1 flex flex-col gap-1 border-b border-neutral-200 pb-2 dark:border-neutral-800">
+          {wrapAll !== undefined && <ViewSwitch label="모든 열 줄바꿈" testId="db-wrap-all" state={wrapAll.state} busy={busy} onToggle={wrapAll.onToggle} />}
+          {lines !== undefined && <ViewSwitch label="세로 구분선" testId="db-vertical-lines" state={lines.state} busy={busy} onToggle={lines.onToggle} />}
+        </div>
       )}
       <ul className="flex flex-col gap-1">
         {columns.map((column) => (

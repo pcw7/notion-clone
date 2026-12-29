@@ -358,6 +358,8 @@ export type RowPage = {
   /** 첫 페이지에만 — 열 집계(2d-1)와 뷰의 컬럼 전부. 표 변경 알림(2k-2)이 다시 읽을 때 집계를 바꾸고 컬럼이 바뀌었는지 본다. */
   calculations?: Calculations
   columns?: ViewColumn[]
+  /** 표 모양의 뷰에만 — 고정 경계(FZ-1) · 세로 구분선(VL-1). 다른 곳에서 바꿨는지 본다. */
+  grid?: { frozenEdge: string | null; verticalLines: boolean }
 }
 
 /**
@@ -386,6 +388,7 @@ export function loadRows(
       ...(typeof body.covers === 'object' && body.covers !== null ? { covers: body.covers as CardCovers } : {}),
       ...(typeof body.calculations === 'object' && body.calculations !== null ? { calculations: body.calculations as Calculations } : {}),
       ...(Array.isArray(body.columns) ? { columns: body.columns as ViewColumn[] } : {}),
+      ...(typeof body.grid === 'object' && body.grid !== null ? { grid: body.grid as NonNullable<RowPage['grid']> } : {}),
     }),
   )
 }
@@ -903,6 +906,8 @@ export function updateView(
     readonly frozenUptoPropertyId?: string | null
     /** 모든 열 줄바꿈(WR-1) — 지금 있는 모든 열과 뒤에 더하는 열. */
     readonly wrapCells?: boolean
+    /** 표의 세로 구분선(VL-1). */
+    readonly showVerticalLines?: boolean
     /** 지도 레이아웃의 바꿀 키만(MP-2). */
     readonly map?: Partial<MapLayout>
     /** 캘린더 레이아웃의 바꿀 키만(2g-2). */

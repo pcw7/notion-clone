@@ -18,6 +18,7 @@ import type { DateFormat, TimeFormat } from '../database/date-look.ts'
 import type { GalleryAspect, GalleryCover, GalleryLayout, GallerySize } from '../database/gallery.ts'
 import type { GroupBy } from '../database/group.ts'
 import type { MapLayout } from '../database/map.ts'
+import type { VerticalLinesConfig } from '../database/vertical-lines.ts'
 import type { CellValue } from '../database/property-types.ts'
 import { DEFAULT_TIMELINE_SHOW_TABLE, type TimelineLayout, type TimelineZoom } from '../database/timeline.ts'
 import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
@@ -39,6 +40,8 @@ export type SourceView = {
   readonly columns: readonly { readonly id: string; readonly dateFormat?: DateFormat; readonly timeFormat?: TimeFormat }[]
   readonly cardSize: GallerySize
   readonly cardAspect: GalleryAspect
+  /** 표의 세로 구분선을 끈 뷰(VL-1). */
+  readonly verticalLines?: false
   readonly cover: { readonly cover: GalleryCover; readonly propertyId: string | null } | null
   /** 보드 · 차트의 묶기. */
   readonly group: GroupBy | null
@@ -203,7 +206,7 @@ export function planViews(views: readonly SourceView[], columnTypes: ReadonlyMap
       case 'map':
         return view.map !== null && has(view.map.propertyId, 'place') ? plain('map', { map: { map_by: view.map.propertyId, height: view.map.height } satisfies MapLayout }) : []
       default:
-        return plain(view.type)
+        return plain(view.type, view.verticalLines === false ? ({ show_vertical_lines: false } satisfies VerticalLinesConfig) : {})
     }
   })
   return out.length > 0 ? out : [{ name: FALLBACK_NAME.table, type: 'table', columns: all, group: null, configuration: {} }]

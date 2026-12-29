@@ -23,6 +23,7 @@ import { isColorType, readTimelineLayout, type LiveTimelineLayout, type Timeline
 import { readChartLayout, type ChartLayout } from './chart.ts'
 import { readMapLayout, type MapLayout } from './map.ts'
 import { readGalleryLayout, type GalleryLayout } from './gallery.ts'
+import { showsVerticalLines } from './vertical-lines.ts'
 import { readFormulaConfig } from './formula-schema.ts'
 import { displayFormula } from '../formula/formula.ts'
 import {
@@ -133,6 +134,8 @@ export type ViewDetail = {
    * 날것의 저장값이다(지운 속성 · 숨긴 속성도 그대로) — 그리는 쪽이 `frozenEdge` 로 풀어 읽는다. 표 모양만 읽는다.
    */
   readonly frozenUptoPropertyId: string | null
+  /** 표의 세로 구분선(VL-1 · `configuration.show_vertical_lines`) — 끈 적이 없으면 `true`. 표 모양만 읽는다. */
+  readonly showVerticalLines: boolean
   /** 지도 레이아웃(MP-2 · `configuration.map`) — 저장된 것이 없으면 기본값이다(`readMapLayout`). 지도가 아닌 뷰에도 온다. */
   readonly map: MapLayout
   /**
@@ -544,6 +547,7 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
     gallery: readGalleryLayout(row.configuration, row.type),
     chart: readChartLayout(row.configuration),
     frozenUptoPropertyId: row.frozen_upto_property_id,
+    showVerticalLines: showsVerticalLines(row.configuration),
     map: readMapLayout(row.configuration),
     rowColors: readRowColorRules(row.configuration),
     // 주 시작(LR-1) — 뷰가 고른 값(월요일뿐 저장 · `readCalendarLayout`)이 없으면 보는 사람의 설정 · 없으면 일요일
