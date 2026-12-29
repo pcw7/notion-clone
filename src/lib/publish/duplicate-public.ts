@@ -19,19 +19,18 @@
 import { randomUUID } from 'node:crypto'
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { openPageBody } from '../block/body-write.ts'
 import { MAX_DUPLICATE_BLOCKS, MAX_DUPLICATE_PAGES } from '../block/duplicate.ts'
+import { withFreshPages } from '../block/fresh-pages.ts'
 import { coverFileId, DEFAULT_COVER_POSITION, PAGE_COVER_KEY, PAGE_COVER_POSITION_KEY, pageCoverJson, type PageCover } from '../block/page-cover.ts'
 import { appearanceFormatEntries } from '../block/page-appearance.ts'
 import { iconFileId, PAGE_ICON_KEY, pageIconJson, type PageIcon } from '../block/page-icon.ts'
-import { createPageIn, MAX_TITLE_LENGTH } from '../block/page.ts'
+import { MAX_TITLE_LENGTH } from '../block/page.ts'
 import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { withTransaction } from '../db/tx.ts'
-import { wrapUnknownTypes, type EditorDoc } from '../editor/document.ts'
-import { docToPm } from '../editor/pm-adapter.ts'
+import type { EditorDoc } from '../editor/document.ts'
 import { discardStoredObjects, insertStoredFileIn, putFileObject, type PutFile } from '../file/file.ts'
 import { addFormatFileReferences } from '../file/icon-reference.ts'
-import { asBlockId, isUuid } from '../ids.ts'
+import { isUuid } from '../ids.ts'
 import { readPublicBlockFile, type PublicFileKind } from './public-file.ts'
 import { readPublicPage, type PublicPageView } from './public-read.ts'
 import { blockIds, childPageIds, countBlocks, fileRefsOf, portableUrl, remapPublicDoc, remapPublicRuns, sourceKey, type PublicRefs } from './duplicate-public-remap.ts'
@@ -228,26 +227,19 @@ function planPages(sources: readonly Source[], files: ReadonlyMap<string, PutFil
 async function writeCopy(ctx: SessionContext, files: Iterable<PutFile>, plans: readonly Plan[]): Promise<void> {
   await withTransaction(async (tx) => {
     for (const file of files) await insertStoredFileIn(tx, ctx, file)
-    for (const plan of plans) {
-      await createPageIn(tx, ctx, {
-        id: asBlockId(plan.copyId),
-        title: plan.title,
-        ...(plan.parentCopyId === null ? { privateTop: true } : { parentPageId: asBlockId(plan.parentCopyId) }),
-      })
-      if (Object.keys(plan.format).length === 0) continue
-      await tx.query(`UPDATE block SET format = format || $2::jsonb WHERE id = $1`, [plan.copyId, JSON.stringify(plan.format)])
-      await addFormatFileReferences(tx, ctx, plan.format)
-    }
-    for (const plan of plans) {
-      if (plan.doc.blocks.length === 0) continue
-      const write = await openPageBody(tx, ctx, plan.copyId)
-      const next = docToPm(wrapUnknownTypes(plan.doc))
-      write.change((tr) => {
-        tr.replaceWith(0, tr.doc.content.size, next.content)
-      })
-      const result = await write.finish()
-      if (!result.ok) throw new Error(`공개 페이지 사본의 투영이 거부됐다(${result.reason}): ${plan.copyId}`)
-    }
+    await withFreshPages(tx, ctx, async (fresh) => {
+      await fresh.create(plans.map((plan) => ({ id: plan.copyId, parentId: plan.parentCopyId, title: plan.title })))
+      for (const plan of plans) {
+        if (Object.keys(plan.format).length === 0) continue
+        await tx.query(`UPDATE block SET format = format || $2::jsonb WHERE id = $1`, [plan.copyId, JSON.stringify(plan.format)])
+        await addFormatFileReferences(tx, ctx, plan.format)
+      }
+      for (const plan of plans) {
+        if (plan.doc.blocks.length === 0) continue
+        const result = await fresh.write(plan.copyId, plan.doc)
+        if (!result.ok) throw new Error(`공개 페이지 사본의 투영이 거부됐다(${result.reason}): ${plan.copyId}`)
+      }
+    })
   })
 }
 

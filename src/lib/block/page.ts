@@ -259,7 +259,7 @@ export function titleFromPlainText(raw: unknown): RichTextRun[] {
 }
 
 /** 쓰기 경로의 제목 검증. 읽기(readTitle)와 달리 엄격하다. */
-function assertValidTitle(title: readonly RichTextRun[]): RichTextRun[] {
+export function assertValidTitle(title: readonly RichTextRun[]): RichTextRun[] {
   const issues = validateRichText(title, 'title')
   if (issues.length > 0) {
     throw new PageError(

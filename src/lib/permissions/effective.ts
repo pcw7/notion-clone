@@ -240,6 +240,23 @@ export async function effectiveCaps(
 }
 
 /**
+ * 노드 여럿의 유효 권한 — 노드마다 `effectiveCaps` 를 부른 것과 같은 답을 질의 한 벌로(PS-5). 없는 노드는 `NO_CAPABILITIES`. 요청 메모를
+ * 지나지 않는다 — 쓰기 트랜잭션이 부른다.
+ */
+export async function effectiveCapsOf(tx: Tx, ctx: SessionContext, nodeIds: readonly string[]): Promise<ReadonlyMap<string, CapSet>> {
+  const rows = await tx.query<ChainRow>(
+    `SELECT ${CHAIN_COLUMNS} FROM ${CHAIN_FROM} WHERE b.id = ANY($1::uuid[]) AND b.workspace_id = $2`,
+    [nodeIds, ctx.workspaceId],
+  )
+  const caps = new Map<string, CapSet>(nodeIds.map((id) => [id, NO_CAPABILITIES]))
+  if (rows.length === 0) return caps
+  const principals = await principalsFor(tx, ctx)
+  const inputs = await chainInputsMany(tx, rows.map(chainOf))
+  rows.forEach((row, i) => caps.set(row.id, resolveCaps({ ...inputs[i]!, principals })))
+  return caps
+}
+
+/**
  * teamspace **자체**의 권한 — 그 최상위에 페이지를 둘 수 있는가(`create_child`) 같은 물음. 사슬은 teamspace 하나다.
  *
  * 이 워크스페이스의 보관되지 않은 teamspace 가 아니면 아무 권한도 없다(`NO_CAPABILITIES`) — 없는 것과 같다.

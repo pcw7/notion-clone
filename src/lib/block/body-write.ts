@@ -45,8 +45,10 @@ import {
   MAX_DOC_UPDATE_BYTES,
   markProjected,
   openBodyDoc,
+  openFreshBodyDoc,
   projectionLag,
   type BodyCommit,
+  type BodyDocSession,
   type DocOrigin,
   type DocSizeVerdict,
 } from '../collab/doc-store.ts'
@@ -146,7 +148,36 @@ export async function openPageBody(
   pageId: string,
   origin: DocOrigin = 'api',
 ): Promise<PageBodyWrite> {
-  const session = await openBodyDoc(tx, ctx, pageId)
+  return bodyWriteOf(tx, ctx, pageId, await openBodyDoc(tx, ctx, pageId), origin, false)
+}
+
+/**
+ * **이 트랜잭션이 방금 만들었고 본문을 아직 열지 않은** 페이지의 본문을 연다(②의 짧은 길 · PS-5). ③~⑤는 `openPageBody` 와 같은 코드다 — 투영 ·
+ * 불변식 검사 · 멘션 알림 · 활동 기록이 그대로 돈다. 빼는 것은 답을 아는 물음뿐이다: 스냅샷의 잠금 · 읽기 · 버전 판정(`doc-store.ts`
+ * `openFreshBodyDoc`), 지금 있는 링크 · 칩 리마인더의 읽기(`ProjectOptions.first`), 제안이 없는 문서의 제안 표.
+ *
+ * 이런 페이지인지는 부르는 쪽(`fresh-pages.ts`)이 안다. 밀린 투영 · 참여자 update 는 이 길에 없다.
+ *
+ * @param children 이 페이지 밑에 만들어 둔 하위 페이지(만든 차례) — `openFreshBodyDoc`
+ */
+export function openFreshPageBody(
+  tx: Tx,
+  ctx: SessionContext,
+  pageId: string,
+  children: readonly string[],
+): Pick<PageBodyWrite, 'change' | 'finish'> {
+  return bodyWriteOf(tx, ctx, pageId, openFreshBodyDoc(tx, ctx, pageId, children), 'api', true)
+}
+
+function bodyWriteOf(
+  tx: Tx,
+  ctx: SessionContext,
+  pageId: string,
+  session: BodyDocSession,
+  origin: DocOrigin,
+  /** 방금 만든 페이지의 첫 본문이다(`openFreshPageBody`). */
+  fresh: boolean,
+): PageBodyWrite {
   return {
     pageId,
     ydoc: session.ydoc,
@@ -208,10 +239,11 @@ export async function openPageBody(
       const result = await projectBodyRows(tx, ctx, page, read.doc, scope, {
         missingPageRefs: options.missingPageRefs,
         quietMentions: options.quietMentions,
+        first: fresh,
       })
       if (!result.ok) return result
-      // 제안 메타 표 — 같은 트랜잭션에서 문서의 sid 마크에 맞춘다(SG-2 · S8)
-      await projectSuggestions(tx, ctx, pageId, read.suggestions)
+      // 제안 메타 표 — 같은 트랜잭션에서 문서의 sid 마크에 맞춘다(SG-2 · S8). 방금 만든 페이지면 표도 비어 있어 제안이 없으면 맞출 것이 없다.
+      if (!fresh || read.suggestions.length > 0) await projectSuggestions(tx, ctx, pageId, read.suggestions)
       // 수선은 투영이 읽은 것과 같은 것으로 고친다 — 그래야 올리거나 뺀 참조가 행과 Y.Doc 에서 같다. 이 단위가 바꾼 것이 없어도
       // (밀린 투영) 올리거나 뺀 것이 있으면 쓴다.
       const commit = await session.commit({
@@ -223,7 +255,8 @@ export async function openPageBody(
         takenIds,
         repairWithoutChanges: dropping || limits.size > 0 || takenIds.size > 0,
       })
-      await markProjected(tx, pageId, commit.seq)
+      // 방금 만든 페이지는 스냅샷을 `projected_seq` 와 함께 넣었다(`openFreshBodyDoc`)
+      if (!fresh) await markProjected(tx, pageId, commit.seq)
       return { ...result, commit }
     },
     appendWithoutProjection: (options = {}) =>
