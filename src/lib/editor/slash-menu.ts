@@ -43,7 +43,7 @@ import { blockIdOf } from './attr-read.ts'
 import { AI_BLOCK_TYPE, type AiBlockKind } from '../block/ai-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { BODY_BLOCK_TYPES, HEADING_TYPES, specOf, type BodyBlockType, type HeadingType } from '../block/types.ts'
-import { resolveTurnInto, toggleHeadingTarget, type ToggleHeadingTarget } from './toggle-heading.ts'
+import { resolveTurnInto, TOGGLE_HEADING_TARGETS, toggleHeadingTarget, type ToggleHeadingTarget } from './toggle-heading.ts'
 import { excludedAt } from './synced-block.ts'
 import { applyTurnInto, expandNoted, insertParagraphAfter, type CommandDeps } from './commands.ts'
 import { containerAt, findContainerById, isBlankLeaf } from './pm-blocks.ts'
@@ -56,7 +56,7 @@ type SlashCommandBase = {
   readonly label: string
   /** 검색 대상. 한글·영문을 함께 둔다. */
   readonly aliases: readonly string[]
-  readonly group: '기본 블록' | '페이지' | '미디어' | '고급 블록' | '색' | 'AI'
+  readonly group: '기본 블록' | '페이지' | '미디어' | '고급 블록' | '색' | 'AI' | '동작'
 }
 
 /** 블록 타입 변환. 트랜잭션 하나로 끝난다. */
@@ -155,7 +155,16 @@ export type AiBlockSlashCommand = SlashCommandBase & { readonly kind: 'ai_block'
  */
 export type SyncedBlockSlashCommand = SlashCommandBase & { readonly kind: 'synced_block'; readonly id: 'synced_block' }
 
+/**
+ * 블록의 동작(SA-1 — 노션의 Actions) — 블록을 만드는 것이 아니라 캐럿이 든 블록에 한다. 복제 · 삭제 · 옮기기 · 링크 · 코멘트는 블록 메뉴의
+ * 동작 그대로이고 날짜 · 리마인더는 `@` 메뉴의 칩이다(`slash-actions.ts` — 할 수 없는 것은 목록에 서지 않는다).
+ */
+export type SlashActionKind = 'duplicate' | 'delete' | 'move_to_page' | 'copy_link' | 'comment' | 'date' | 'remind'
+
+export type ActionSlashCommand = SlashCommandBase & { readonly kind: 'action'; readonly id: `action:${SlashActionKind}`; readonly action: SlashActionKind }
+
 export type SlashCommand =
+  | ActionSlashCommand
   | BlockSlashCommand
   | ToggleHeadingSlashCommand
   | SyncedBlockSlashCommand
@@ -338,6 +347,44 @@ const BASIC_COMMANDS: readonly (BlockSlashCommand | ToggleHeadingSlashCommand)[]
 )
 
 /**
+ * 동작(SA-1) — 메뉴의 맨 끝(있던 명령의 차례 · 첫 후보를 바꾸지 않는다). `/copy` 는 복제에 두지 않는다 — 링크 복사와 헷갈린다.
+ */
+const ACTION_COMMANDS: readonly ActionSlashCommand[] = (
+  [
+    ['duplicate', '복제', ['복제', 'duplicate']],
+    ['delete', '삭제', ['삭제', '지우기', 'delete']],
+    ['move_to_page', '다른 페이지로 옮기기', ['이동', '옮기기', 'move', 'moveto']],
+    ['copy_link', '블록 링크 복사', ['링크', '링크복사', 'link', 'copylink']],
+    ['comment', '코멘트', ['코멘트', '댓글', 'comment']],
+    ['date', '날짜', ['날짜', '오늘', 'date', 'today']],
+    ['remind', '리마인더', ['리마인더', '알림', 'remind', 'reminder']],
+  ] as const
+).map(([action, label, aliases]) => ({ kind: 'action', id: `action:${action}`, action, label, aliases, group: '동작' }))
+
+/**
+ * 바꾸기로 갈 수 있는 타입 — 블록 메뉴의 "변환" 목록이자 `/turn…` 이 거르는 것이다(SA-1). 텍스트를 담는 타입만이다 — 노션의 Turn into 도
+ * 구분선·이미지를 두지 않는다. 텍스트가 있는 블록을 구분선으로 바꾸면 텍스트가 사라지고, `applyTurnInto` 는 그것을 거부한다(빈 블록만 허용).
+ */
+export const TURN_INTO_TYPES: readonly (BodyBlockType | ToggleHeadingTarget)[] = [
+  'paragraph',
+  'heading_1',
+  'heading_2',
+  'heading_3',
+  'bulleted_list_item',
+  'numbered_list_item',
+  'to_do',
+  'toggle',
+  // 토글 제목(TH-1) — 토글 바로 뒤(`/` 메뉴와 같은 차례). 타입이 아니라 제목 + `is_toggleable` 이다(`toggle-heading.ts`).
+  ...TOGGLE_HEADING_TARGETS,
+  'quote',
+  'callout',
+  'code',
+]
+
+/** 이 뒤에 이어 친 글자로 바꾸기 명령만 거른다(SA-1 — `/turnh1` · `/바꾸기할일`). */
+const TURN_WORDS = ['turn', '바꾸기'] as const
+
+/**
  * 메뉴에 나오는 커맨드 전부. 순서가 곧 노출 순서다.
  *
  * 기본 블록 → 페이지 → 미디어 → 고급 블록. 그룹으로 갈라 조립하므로 레지스트리에 타입이
@@ -358,21 +405,41 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   AI_COMMAND,
   ...AI_BLOCK_COMMANDS,
   ...COLOR_COMMANDS,
+  ...ACTION_COMMANDS,
 ]
+
+/** 바꾸기 명령 — `/` 목록의 그 명령 그대로다(고르면 같은 길로 바꾼다). */
+const TURN_COMMANDS: readonly SlashCommand[] = SLASH_COMMANDS.filter(
+  (c) => (c.kind === 'block' || c.kind === 'toggle_heading') && TURN_INTO_TYPES.includes(c.id),
+)
 
 /**
  * prefix 필터.
  *
  * 라벨과 별칭 **각각**에 대해 앞부분 일치를 본다. 라벨의 공백을 지운 형태도
  * 함께 본다 — "제목 1"을 찾으려고 `/제목1` 을 치는 것이 자연스럽다.
+ * `unavailable` 은 지금 할 수 없는 명령의 id(SA-1 의 동작 — `slash-actions.ts`)다.
  */
-export function filterSlashCommands(query: string, excluded: ReadonlySet<string> = NOTHING_EXCLUDED): SlashCommand[] {
+export function filterSlashCommands(
+  query: string,
+  excluded: ReadonlySet<string> = NOTHING_EXCLUDED,
+  unavailable: ReadonlySet<string> = NOTHING_EXCLUDED,
+): SlashCommand[] {
   const q = query.trim().toLowerCase()
+  // `/turn…` · `/바꾸기…` — 뒤의 글자로 바꾸기 명령만
+  const turn = TURN_WORDS.find((word) => q.startsWith(word))
+  if (turn !== undefined) return matching(TURN_COMMANDS, q.slice(turn.length))
   // 그 자리에 둘 수 없는 블록을 만드는 명령은 서지 않는다(SB-1 · 동기화 블록 안의 동기화 블록 · 하위 페이지 · 데이터베이스 — `excludedAt`)
-  const allowed = excluded.size === 0 ? SLASH_COMMANDS : SLASH_COMMANDS.filter((command) => !excluded.has(createdTypeOf(command) ?? ''))
-  if (q === '') return [...allowed]
+  const allowed = SLASH_COMMANDS.filter((command) => !excluded.has(createdTypeOf(command) ?? '') && !unavailable.has(command.id))
+  const found = matching(allowed, q)
+  // `/tu` · `/바` 처럼 맞는 것이 없어도 바꾸기 낱말을 치는 중이면 메뉴를 닫지 않는다
+  if (found.length === 0 && TURN_WORDS.some((word) => word.startsWith(q))) return [...TURN_COMMANDS]
+  return found
+}
 
-  return allowed.filter((command) => {
+function matching(commands: readonly SlashCommand[], q: string): SlashCommand[] {
+  if (q === '') return [...commands]
+  return commands.filter((command) => {
     const targets = [command.label, command.label.replace(/\s+/g, ''), ...command.aliases]
     return targets.some((t) => t.toLowerCase().startsWith(q))
   })

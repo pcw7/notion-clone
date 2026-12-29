@@ -113,6 +113,7 @@ import { useEquationPanel } from './use-equation-panel'
 import { useLinkHover } from './use-link-hover'
 import { useFindInPage } from './use-find-in-page'
 import { useInlineComments } from './use-inline-comments'
+import { useSlashActions } from './use-slash-actions'
 import { CLOSED_MENU, useMentionMenus, type MentionRow, type MenuUi } from './use-mention-menus'
 import { useSuggestionCards } from './use-suggestion-cards'
 import { loadEmojiCatalog } from './emoji-catalog-loader'
@@ -693,6 +694,11 @@ export function BodyEditor({
     submitComment,
   } = useInlineComments({ workspaceId, pageId, viewRef, boundDocRef, setStatus, router })
 
+  // `/` 의 동작(SA-1) — 캐럿이 든 블록에 블록 메뉴의 동작 · 날짜 칩
+  const { run: runSlashAction, unavailableIn } = useSlashActions({
+    viewRef, open: menu.open, suggesting, online: link.online, canComment, deps: gutterDeps, workspaceId, pageId, setStatus, setMoveUi, onComment: openBlockComposer,
+  })
+
   // ── 멘션 · 이모지 · 붙여넣은 주소 · 슬래시 메뉴의 상태 ──────────────
 
   const {
@@ -1018,6 +1024,10 @@ export function BodyEditor({
       const view = viewRef.current
       if (!view) return
 
+      if (command.kind === 'action') {
+        runSlashAction(command.action)
+        return
+      }
       if (command.kind === 'page' || command.kind === 'database') {
         void createRef(command.kind)
         return
@@ -1087,7 +1097,7 @@ export function BodyEditor({
       if (ran && target !== null && command.id === EQUATION_TYPE) openEquationUi(target)
       if (ran && target !== null && command.id === BUTTON_TYPE) setButtonUi({ blockId: target, label: '' })
     },
-    [createRef, openEquationUi, openLinkPicker, openAi],
+    [createRef, openEquationUi, openLinkPicker, openAi, runSlashAction],
   )
 
   const { codeUi, setCodeUi, codeUiRef, codeUiCloseRef, openCodeUi, closeCodeUi, remeasureCodeUi } = useCodePanel({ viewRef, frameRef })
@@ -1616,13 +1626,14 @@ export function BodyEditor({
   const items = useMemo(
     () => {
       const view = viewRef.current
-      return menu.open ? filterSlashCommands(menu.query, view ? excludedAt(view.state.selection.$from) : undefined) : []
+      return menu.open ? filterSlashCommands(menu.query, view ? excludedAt(view.state.selection.$from) : undefined, view ? unavailableIn(view.state) : undefined) : []
     },
-    [menu.open, menu.query],
+    [menu.open, menu.query, unavailableIn],
   )
 
   useEffect(() => {
-    if (!menu.open) return
+    // 목록이 비면(할 수 없는 동작만 맞는 쿼리 — SA-1) 키를 가로채지 않는다
+    if (!menu.open || items.length === 0) return
     const onKeyDown = (event: KeyboardEvent) => {
       // 편집기 자체가 포커스를 가진 키만 — 다른 입력칸(편집기 밖의 코드 언어 목록 · 캡션 · 검색, 편집기 안의 이미지 주소칸 · 8a-2)의
       // ↑↓ · Enter 를 가로채면 그 Enter 가 다른 블록에 슬래시 명령을 실행한다(8a-2 조사 · 설계 비평). 편집기에 포커스가 있으면 키의

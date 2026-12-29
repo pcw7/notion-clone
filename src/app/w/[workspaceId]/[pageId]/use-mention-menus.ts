@@ -9,10 +9,9 @@ import type { EditorView } from '@tiptap/pm/view'
 
 import type { PageIcon } from '@/lib/block/page-icon'
 import type { comboboxKey } from '@/lib/editor/combobox-a11y'
-import { browserTimeZone } from '@/lib/editor/date-mention'
 import { emojiMenuState, insertCustomEmoji, replaceColonEmoji } from '@/lib/editor/emoji-menu'
 import type { EmojiLabel } from '@/lib/editor/mention-label'
-import { insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
+import { dateMentionPick, insertMention, mentionMenuState, type MentionPick } from '@/lib/editor/mention-menu'
 import type { pasteUrlKey, PasteUrlRange } from '@/lib/editor/paste-url'
 import { slashMenuState } from '@/lib/editor/slash-menu'
 import { mentionIdsIn, mergePageIcons, placeOf } from './body-editor-measure'
@@ -259,11 +258,7 @@ export function useMentionMenus({
     if (candidate.kind === 'date') {
       // 날짜는 값 자체가 내용이다 — 맵에 넣을 이름이 없다(라벨은 그리는 쪽이 만든다 · RM-1)
       // 리마인더 후보(RM-2)는 리드 0 · 지금 브라우저의 타임존 — 받는 사람은 이 update 를 쓰는 사람이다(서버가 투영에서 정한다)
-      insertMention(view.state, view.dispatch.bind(view), {
-        kind: 'date',
-        start: candidate.start,
-        ...(candidate.remind === true ? { reminder: { lead_minutes: 0, time_zone: browserTimeZone() } } : {}),
-      })
+      insertMention(view.state, view.dispatch.bind(view), dateMentionPick(candidate.start, candidate.remind === true))
       view.focus()
       return
     }

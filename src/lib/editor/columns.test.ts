@@ -23,14 +23,13 @@ import { normalizeBody } from '../collab/normalize.ts'
 import { pageToMarkdown, type MarkdownLinks } from '../export/markdown.ts'
 import { plainTextForBlocks } from './block-clipboard.ts'
 import { dropCandidates } from './block-handle.ts'
-import { TURN_INTO_TYPES } from './block-menu.ts'
 import { insertColumnsInto, runColumnsSlashCommand } from './columns.ts'
 import { indentCommand, mergeBackwardCommand, mergeForwardCommand, outdentCommand } from './commands.ts'
 import { validateDoc, type EditorBlock } from './document.ts'
 import { docToPm, pmToDoc } from './pm-adapter.ts'
 import { findContainerById, visibleNeighbors } from './pm-blocks.ts'
 import { blockSchema } from './schema.ts'
-import { filterSlashCommands, slashMenuPlugin } from './slash-menu.ts'
+import { filterSlashCommands, slashMenuPlugin, TURN_INTO_TYPES } from './slash-menu.ts'
 
 let counter = 0
 const nextId = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`
