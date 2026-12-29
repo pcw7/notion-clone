@@ -51,10 +51,12 @@ const caretAtEnd = (state: EditorState, id: string): EditorState => {
 }
 
 describe('① 색 명령', () => {
-  test('★ 19색이 메뉴의 맨 끝이다', () => {
+  test('★ 19색이 블록을 만드는 명령의 뒤 · 동작(SA-1)의 바로 앞에 모여 있다', () => {
     const colors = SLASH_COMMANDS.filter((c) => c.kind === 'color')
     assert.equal(colors.length, 19)
-    assert.deepEqual(SLASH_COMMANDS.slice(-19), colors)
+    const actions = SLASH_COMMANDS.filter((c) => c.kind === 'action')
+    assert.ok(actions.length > 0)
+    assert.deepEqual(SLASH_COMMANDS.slice(-(19 + actions.length)), [...colors, ...actions])
   })
 
   test('★ 한국어 · 붙여 쓴 이름 · 영어 · "색" 으로 찾는다', () => {
