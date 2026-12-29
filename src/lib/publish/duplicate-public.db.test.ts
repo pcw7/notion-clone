@@ -22,7 +22,9 @@ import { uploadFile } from '../file/file.ts'
 import { setFileStorage, type FileStorage } from '../file/storage.ts'
 import type { BlockId, WorkspaceId } from '../ids.ts'
 import { stopInheriting } from '../permissions/acl.ts'
+import { duplicateTargetsOf } from '../../app/p/duplicate-messages.ts'
 import { reset } from '../rate-limit.ts'
+import { listWorkspacesForUser } from '../workspace/list.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { duplicatePublicResponse } from './duplicate-public-http.ts'
 import { duplicatePublicPage, MAX_DUPLICATE_FILE_BYTES, type DuplicatePublicResult } from './duplicate-public.ts'
@@ -280,6 +282,9 @@ describe('② ★ 누가 · 언제', () => {
     const token = await share(source.boss, root)
 
     assert.equal(refused(await duplicatePublicPage(guest.ctx, { token })), 'forbidden')
+    // 복제 화면의 고르기(DU-2) — 게스트만인 워크스페이스는 없다
+    assert.deepEqual(duplicateTargetsOf(await listWorkspacesForUser(guest.userId)), [])
+    assert.deepEqual(duplicateTargetsOf(await listWorkspacesForUser(target.boss.userId)).map((w) => w.workspaceId), [target.ws])
     assert.equal(refused(await duplicatePublicPage(target.boss.ctx, { token, pageId: cut })), 'not_found')
     assert.equal(refused(await duplicatePublicPage(target.boss.ctx, { token, pageId: outside })), 'not_found')
     assert.equal(refused(await duplicatePublicPage(target.boss.ctx, { token, pageId: 'x' })), 'not_found')

@@ -23,6 +23,8 @@ import { copyText } from '@/lib/editor/copy-text'
 import { SITE_DOMAIN_MISSING, siteUrlOf } from '../settings/site-messages'
 
 import {
+  DUPLICATE_HINT,
+  DUPLICATE_POLICY_NOTICE,
   EXPIRY_PLAN_NOTICE,
   MODERATED_NOTICE,
   PUBLISH_DATABASE_HINT,
@@ -56,6 +58,10 @@ type PublishState = {
   expiresAt: string | null
   /** 이 사람이 만료를 정할 수 있는가(요금제 · `manage_perm`) — 지우기는 무관하다. */
   expiryAllowed: boolean
+  /** 다른 사람이 복제할 수 있게 켰는가(DU-2) — 게시를 해제했다 다시 게시해도 남는다. */
+  allowDuplicate: boolean
+  /** 워크스페이스 정책이 다른 워크스페이스로의 복제를 허용하는가(DU-2). */
+  policyAllowsDuplicate: boolean
 }
 
 export function PublishSection({
@@ -208,9 +214,31 @@ export function PublishSection({
             />
             검색 엔진에 노출(기본은 노출하지 않음)
           </label>
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              data-testid="publish-duplicate"
+              checked={state.allowDuplicate}
+              disabled={busy || !state.policyAllowsDuplicate}
+              onChange={(e) => void call('PATCH', { allowDuplicate: e.target.checked })}
+            />
+            다른 사람이 이 페이지를 복제하도록 허용
+          </label>
+          {!state.policyAllowsDuplicate ? (
+            <p data-testid="publish-duplicate-policy" className="text-xs text-amber-700 dark:text-amber-400">
+              {DUPLICATE_POLICY_NOTICE}
+            </p>
+          ) : (
+            state.allowDuplicate && (
+              <p data-testid="publish-duplicate-hint" className="text-xs text-neutral-500">
+                {DUPLICATE_HINT}
+              </p>
+            )
+          )}
           <SiteAddress
-            // 서버의 슬러그가 바뀌면 초안을 새로 세운다(효과 안의 setState 없이)
-            key={state.slug ?? ''}
+            // 서버의 슬러그가 바뀌면 초안을 새로 세운다(효과 안의 setState 없이). 앞말이 없으면 값이 없을 때 아래 만료 줄과 key 가 같아져
+            // 다시 그릴 때마다 줄이 겹쳐 쌓인다(DU-2)
+            key={`slug:${state.slug ?? ''}`}
             domain={state.siteDomain}
             slug={state.slug}
             busy={busy}
@@ -219,7 +247,7 @@ export function PublishSection({
           />
           <LinkExpiry
             // 서버의 만료가 바뀌면 초안을 새로 세운다(효과 안의 setState 없이)
-            key={state.expiresAt ?? ''}
+            key={`expiry:${state.expiresAt ?? ''}`}
             expiresAt={state.expiresAt}
             allowed={state.expiryAllowed}
             busy={busy}

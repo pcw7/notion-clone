@@ -45,6 +45,8 @@ export type SecurityPolicy = {
   readonly allowMemberRequestAddGuests: boolean
   /** 게스트가 "멤버로 올려 주세요" 요청할 수 있는가(정본 기본값 true · RQ-5) — 끄면 요청 폼이 없고 새 요청을 받지 않는다. */
   readonly allowGuestRequestMembership: boolean
+  /** 게시한 페이지를 **다른** 워크스페이스에 복제할 수 있는가(정본 기본값 true · DU-2) — 읽는 것은 공개 경로(`publish/public-access.ts`)다. */
+  readonly allowDuplicateToOtherWorkspace: boolean
 }
 
 /** 행이 없을 때의 정책 — 정본 DDL 의 DEFAULT 그대로. */
@@ -58,6 +60,7 @@ export const DEFAULT_SECURITY_POLICY: SecurityPolicy = {
   allowMemberRequestAddMembers: true,
   allowMemberRequestAddGuests: true,
   allowGuestRequestMembership: true,
+  allowDuplicateToOtherWorkspace: true,
 }
 
 /** 이 워크스페이스의 정책 — 행이 없으면 기본값. 판정이 아니라 설정을 읽는다(누가 묻는지와 무관하다). */
@@ -71,10 +74,12 @@ export async function readSecurityPolicyIn(tx: Tx, workspaceId: string): Promise
     allow_member_request_add_members: boolean | null
     allow_member_request_add_guests: boolean | null
     allow_guest_request_membership: boolean | null
+    allow_duplicate_to_other_workspace: boolean | null
     publishing_blocked: boolean
   }>(
     `SELECT sp.allow_nonmember_page_access_request, sp.allow_publish_sites_and_forms, sp.allow_export, sp.allow_member_invite_guests,
             sp.allow_member_request_add_members, sp.allow_member_request_add_guests, sp.allow_guest_request_membership,
+            sp.allow_duplicate_to_other_workspace,
             (w.publishing_blocked_at IS NOT NULL) AS publishing_blocked
        FROM workspace w LEFT JOIN security_policy sp ON sp.workspace_id = w.id
       WHERE w.id = $1`,
@@ -92,7 +97,17 @@ export async function readSecurityPolicyIn(tx: Tx, workspaceId: string): Promise
     allowMemberRequestAddMembers: row.allow_member_request_add_members ?? DEFAULT_SECURITY_POLICY.allowMemberRequestAddMembers,
     allowMemberRequestAddGuests: row.allow_member_request_add_guests ?? DEFAULT_SECURITY_POLICY.allowMemberRequestAddGuests,
     allowGuestRequestMembership: row.allow_guest_request_membership ?? DEFAULT_SECURITY_POLICY.allowGuestRequestMembership,
+    allowDuplicateToOtherWorkspace: row.allow_duplicate_to_other_workspace ?? DEFAULT_SECURITY_POLICY.allowDuplicateToOtherWorkspace,
   }
+}
+
+/** 다른 워크스페이스로의 복제를 허용하고 막는다(DU-2). 권한은 부르는 쪽(설정)이 이미 물었다. 이미 복제해 간 사본은 건드리지 않는다. */
+export async function writeDuplicatePolicyIn(tx: Tx, workspaceId: string, allow: boolean): Promise<void> {
+  await tx.query(
+    `INSERT INTO security_policy (workspace_id, allow_duplicate_to_other_workspace) VALUES ($1, $2)
+     ON CONFLICT (workspace_id) DO UPDATE SET allow_duplicate_to_other_workspace = EXCLUDED.allow_duplicate_to_other_workspace`,
+    [workspaceId, allow],
+  )
 }
 
 /** 밖의 사람의 접근 요청을 켜고 끈다 — 행이 없으면 만든다(나머지 칸은 DEFAULT). 권한은 부르는 쪽(설정)이 이미 물었다. */

@@ -79,6 +79,7 @@ describe('① 읽기', () => {
       ['workspace.analytics_enabled', true], // 조회 분석(VA-1) — 소유자만
       ['workspace.allow_nonmember_page_access_request', true],
       ['workspace.allow_publish_sites_and_forms', true],
+      ['workspace.allow_duplicate_to_other_workspace', true], // 다른 워크스페이스로 복제(DU-2) — 소유자만
       ['workspace.allow_export', true],
       ['workspace.emoji_owners_only', true],
       ['workspace.allow_member_invite_guests', true],

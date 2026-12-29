@@ -79,6 +79,12 @@ export const PUBLISH_HINT = '웹에 게시하면 주소를 아는 누구나 로�
 export const PUBLISH_DATABASE_HINT =
   '웹에 게시하면 주소를 아는 누구나 로그인 없이 첫 번째 뷰의 표와 그 행을 볼 수 있습니다. 숨긴 열과 관계형 · 롤업 · 수식 열은 보이지 않습니다.'
 
+/** 복제 허용을 켰을 때의 안내(DU-2). */
+export const DUPLICATE_HINT = '공개 화면에 보이는 내용만 복제됩니다. 이미 복제해 간 사본은 되돌릴 수 없습니다.'
+
+/** 워크스페이스 정책이 복제를 막았을 때(DU-2) — 체크가 막힌 까닭. */
+export const DUPLICATE_POLICY_NOTICE = '워크스페이스 설정에서 다른 워크스페이스로 복제하는 것을 막아 두었습니다.'
+
 /** 주소를 바꾸기 전에 — 옛 주소는 곧바로 닫힌다. */
 export const ROTATE_WARNING = '주소를 바꾸면 지금 주소로는 더 이상 열리지 않습니다.'
 

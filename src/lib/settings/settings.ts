@@ -29,6 +29,7 @@ import {
   writeMemberRequestAddGuestsPolicyIn,
   writeGuestRequestMembershipPolicyIn,
   writeNonmemberRequestPolicyIn,
+  writeDuplicatePolicyIn,
   writePublishPolicyIn,
 } from '../workspace/security-policy.ts'
 import {
@@ -202,6 +203,11 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
     read: async (tx, ctx) => (await readSecurityPolicyIn(tx, ctx.workspaceId)).allowPublishSetting,
     write: (tx, ctx, value) => writePublishPolicyIn(tx, ctx.workspaceId, value),
     notice: async (tx, ctx) => ((await readSecurityPolicyIn(tx, ctx.workspaceId)).publishingBlocked ? PUBLISHING_BLOCKED_SETTING_NOTICE : null),
+  },
+  // 다른 워크스페이스로 복제(DU-2) — 끄면 공개 화면의 `복제` 가 사라진다(공개 경로가 런타임에 묻는다)
+  'workspace.allow_duplicate_to_other_workspace': {
+    read: async (tx, ctx) => (await readSecurityPolicyIn(tx, ctx.workspaceId)).allowDuplicateToOtherWorkspace,
+    write: (tx, ctx, value) => writeDuplicatePolicyIn(tx, ctx.workspaceId, value),
   },
   // 보안 정책(6e-1 · 정본 [보강] 보안 정책) — 멤버의 내보내기 · 게스트 초대
   'workspace.allow_export': {

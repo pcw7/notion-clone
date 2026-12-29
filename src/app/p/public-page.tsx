@@ -23,6 +23,8 @@ import { COVER_FALLBACK_BACKGROUND, coverBackground, pageCoverKey } from '@/lib/
 import { readPublicPage, readSitePage, type PublicRead } from '@/lib/publish/public-read'
 import type { WindowQuery } from '@/lib/publish/public-window'
 import { publicTitle } from '@/lib/nav/screen-title'
+import { duplicateScreenPath } from '@/lib/publish/duplicate-path'
+import { PublicExpired } from './public-expired'
 import { Blocks, PublicOutline, RichText, Trail, UNTITLED, publicFileHref, publicOutlineEntries, titleText } from './public-blocks'
 import { PublicRowPropertiesView, PublicTableView } from './public-table'
 import { PublicImageViewer } from './public-image-viewer'
@@ -83,20 +85,16 @@ async function recorded(read: PublicRead): Promise<PublicRead> {
 
 function PublicView({ read }: { read: PublicRead }): ReactNode {
   if (!read.ok) {
-    if (read.reason === 'expired') {
-      return (
-        <main className="pub-page" data-testid="public-expired">
-          <h1 className="pub-title">만료된 링크입니다</h1>
-          <p className="pub-note">이 페이지의 공개 링크가 만료되었습니다. 페이지를 공유한 사람에게 새 링크를 요청하세요.</p>
-        </main>
-      )
-    }
+    if (read.reason === 'expired') return <PublicExpired />
     notFound()
   }
   const view = read.value
   const untitled = titleText(view.title) === UNTITLED
   const cover = view.cover
   const outline = publicOutlineEntries(view)
+  const trail = view.target.chain.length > 1
+  // 게시한 데이터베이스는 아직 복제하지 않는다(서버가 400 — DU-3)
+  const duplicable = view.allowDuplicate && view.table === null
   return (
     // 폭의 기준 틀(FW-1) — 본문 안의 "전체 폭" 데이터베이스가 이 폭에서 양옆 여백만 남긴다(`public.css`). 사이드바가 없는 화면이라 창 폭이다
     <div className="pub-scope">
@@ -129,10 +127,26 @@ function PublicView({ read }: { read: PublicRead }): ReactNode {
       data-page-small-text={view.appearance.smallText ? '' : undefined}
       data-page-full-width={view.appearance.fullWidth ? '' : undefined}
  data-testid="public-page" data-page-id={view.target.pageId}>
-      {view.target.chain.length > 1 && (
-        <nav className="pub-trail" aria-label="이동 경로" data-testid="public-trail">
-          <Trail view={view} />
-        </nav>
+      {(trail || duplicable) && (
+        // 이동 경로와 복제 링크가 한 줄(DU-2)
+        <div className="pub-top" data-trail={trail ? '' : undefined}>
+          {trail && (
+            <nav className="pub-trail" aria-label="이동 경로" data-testid="public-trail">
+              <Trail view={view} />
+            </nav>
+          )}
+          {duplicable && (
+            <a
+              className="pub-duplicate-link"
+              // 신고 링크와 같은 규칙 — 토큰 경로다(사이트 주소로 열었어도)
+              href={duplicateScreenPath(view.token, view.target.pageId, view.target.rootId)}
+              rel="nofollow"
+              data-testid="public-duplicate-link"
+            >
+              복제
+            </a>
+          )}
+        </div>
       )}
       {view.icon?.type === 'emoji' && <div className="pub-icon" aria-hidden="true">{view.icon.emoji}</div>}
       {view.icon !== null && view.icon.type !== 'emoji' && (

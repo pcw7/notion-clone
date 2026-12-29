@@ -70,6 +70,8 @@ export type PublishState = {
   readonly siteDomain: string | null
   /** 다른 사람이 이 공개 페이지를 복제할 수 있게 켰는가(DU-1 — 기본 꺼짐). */
   readonly allowDuplicate: boolean
+  /** 워크스페이스 정책이 **다른 워크스페이스로의** 복제를 허용하는가(DU-2) — 게시 설정의 체크가 막히는 까닭. */
+  readonly policyAllowsDuplicate: boolean
 }
 
 export type PublishFailure =
@@ -198,10 +200,12 @@ async function stateIn(
   policyAllows: boolean,
   canManage: boolean,
 ): Promise<PublishState> {
+  const policy = await readSecurityPolicyIn(tx, ctx.workspaceId)
   return {
     ...stateOf(link, policyAllows, canManage),
     expiryAllowed: canManage && (await entitlement(ctx.workspaceId, 'publish.link_expiry', tx)),
-    publishingBlocked: (await readSecurityPolicyIn(tx, ctx.workspaceId)).publishingBlocked,
+    publishingBlocked: policy.publishingBlocked,
+    policyAllowsDuplicate: policy.allowDuplicateToOtherWorkspace,
     coveredBy: await coveredByIn(tx, ctx, node, policyAllows),
     moderation: await moderationIn(tx, node),
     siteDomain: await readSiteDomainIn(tx, ctx.workspaceId),
@@ -212,7 +216,7 @@ function stateOf(
   link: LinkRow | null,
   policyAllows: boolean,
   canManage: boolean,
-): Omit<PublishState, 'coveredBy' | 'moderation' | 'siteDomain' | 'publishingBlocked' | 'expiryAllowed'> {
+): Omit<PublishState, 'coveredBy' | 'moderation' | 'siteDomain' | 'publishingBlocked' | 'expiryAllowed' | 'policyAllowsDuplicate'> {
   return {
     published: link?.enabled ?? false,
     token: canManage ? (link?.token ?? null) : null,
