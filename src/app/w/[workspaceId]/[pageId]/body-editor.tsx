@@ -101,6 +101,7 @@ import {
   MoveBlocksFlowLazy,
   TurnIntoPageFlowLazy,
   prefetchEditorPopups,
+  LinkHoverCardLazy,
   SuggestionCardLazy,
   SuggestionPanelLazy,
   TableControlsLazy as TableControls,
@@ -109,6 +110,7 @@ import { suggestionSpansAt } from './suggestion-trigger'
 import { blockCaptionOf, isCodeUiTrigger, isEquationTrigger, mergePageIcons, pageRefIds, type Status } from './body-editor-measure'
 import { useCodePanel } from './use-code-panel'
 import { useEquationPanel } from './use-equation-panel'
+import { useLinkHover } from './use-link-hover'
 import { useFindInPage } from './use-find-in-page'
 import { useInlineComments } from './use-inline-comments'
 import { CLOSED_MENU, useMentionMenus, type MentionRow, type MenuUi } from './use-mention-menus'
@@ -1089,6 +1091,7 @@ export function BodyEditor({
   )
 
   const { codeUi, setCodeUi, codeUiRef, codeUiCloseRef, openCodeUi, closeCodeUi, remeasureCodeUi } = useCodePanel({ viewRef, frameRef })
+  const { linkCard, bindLinkHover, syncLinkHover, openLinkEdit } = useLinkHover(frameRef)
 
   // ── 접속자 표시(AW-1) ─────────────────────────────────────────────────
   useEffect(() => {
@@ -1267,6 +1270,7 @@ export function BodyEditor({
       openInlineEquation: (ref) => openInlineEquationUi(ref),
       // 링크(Ctrl/Cmd+K · 1e-2) — 서식 툴바의 링크 입력칸을 연다. 고른 글자가 없으면 툴바가 없어 아무 일도 없다.
       promptLink: () => setLinkRequest((n) => n + 1),
+      openLinkEdit,
       // AI 에게 묻기(AI-2) — 빈 문단의 스페이스 · 빈 줄의 안내
       openAi: (id) => openAi(id, 'space'),
       aiHint: () => aiHintRef.current,
@@ -1379,6 +1383,7 @@ export function BodyEditor({
           remeasureCodeUi(v)
           remeasureEquationUi(v)
           syncFormatToolbar(v)
+          syncLinkHover(tr)
           checkUnknownMentions(v)
           // 같은 값이면 리렌더하지 않는다 — 트랜잭션마다 불리는 자리다.
           const count = selectedBlockCount(v.state)
@@ -1392,6 +1397,7 @@ export function BodyEditor({
         },
       })
       viewRef.current = view
+      bindLinkHover(view)
       outlineChangedRef.current?.()
       // 제안 모드(SG-1)는 편집기 상태에 산다 — 새 편집기에 다시 싣는다
       if (suggestingRef.current) view.dispatch(setSuggestionMode(view.state.tr, userId))
@@ -1975,6 +1981,9 @@ export function BodyEditor({
             onClose={closeLinkPicker}
           />
         )}
+
+        {/* 링크에 올려놓는 창(LH-1) — 읽기 전용에서도 선다(주소 · 복사) */}
+        {linkCard !== null && !linkCard.view.isDestroyed && <LinkHoverCardLazy key={linkCard.key} card={linkCard} editable={editable} workspaceId={workspaceId} />}
 
         {/* 코드 블록의 오버레이(8a-2) — 편집기 밖 · 프레임 좌표. 읽기 전용이 되면 그리지 않는다(다시 열면 새로 연다). */}
         {editable && codeUi?.kind === 'language' && (

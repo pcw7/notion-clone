@@ -29,6 +29,7 @@ function keymapKeys(): string[] {
   const keymap = createEditorKeymap({
     isCollapsed: () => false,
     promptLink: noop,
+    openLinkEdit: () => true,
     openBlockMenu: noop,
     openComment: () => true,
     openEquation: noop,

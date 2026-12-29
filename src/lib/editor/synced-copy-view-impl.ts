@@ -85,6 +85,7 @@ function copyDeps(outer: EditorDeps, redraw: () => void): EditorDeps {
     ...outer,
     openBlockMenu: undefined,
     promptLink: undefined,
+    openLinkEdit: undefined,
     openAi: undefined,
     openAiEdit: undefined,
     aiHint: undefined,
