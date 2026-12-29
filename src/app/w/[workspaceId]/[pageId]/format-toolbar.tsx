@@ -24,6 +24,7 @@ import { COLORS, type Color } from '@/lib/contracts/rich-text'
 import { colorLabel } from '@/lib/editor/color-names'
 import { FORMAT_BUTTONS, normalizeLinkInput, type FormatToolbarState } from '@/lib/editor/format-toolbar'
 import { rememberColor } from '@/lib/editor/last-color'
+import { linkInputError } from '@/lib/editor/link-range'
 import { setLink, setTextColor, toggleFormat } from '@/lib/editor/marks'
 
 /** 툴바가 설 자리 — 프레임 기준. 고른 범위의 위 · 아래 경계와 가운데. */
@@ -86,7 +87,7 @@ export function FormatToolbar({
   const submitLink = (raw: string): void => {
     const result = normalizeLinkInput(raw)
     if (!result.ok) {
-      setLinkError(result.reason === 'scheme' ? 'http · https · mailto 주소만 걸 수 있습니다.' : '주소가 너무 깁니다.')
+      setLinkError(linkInputError(result.reason))
       return
     }
     run(setLink(result.href))

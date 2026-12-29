@@ -104,6 +104,8 @@ const NUMBER_SHORTCUTS: Readonly<Record<string, BlockType>> = {
 export type EditorKeymapDeps = CommandDeps & Pick<ToggleAllDeps, 'setCollapsedAll'> & {
   /** Cmd+K. 링크 URL 을 물어보는 것은 UI 의 일이므로 밖에서 받는다. */
   promptLink?: () => void
+  /** 링크 안의 캐럿에서 Alt+Enter — 링크에 올려놓는 창을 고치기로 연다(LH-1). 캐럿이 링크 밖이면 false(키를 넘긴다). */
+  openLinkEdit?: () => boolean
   /** Mod+/. 블록 메뉴를 여는 것도 UI 의 일이다(F-12-01 "블록 컨텍스트 메뉴"). */
   openBlockMenu?: () => void
   /** Mod+Shift+M — 고른 글 · 블록에 코멘트 쓰는 창(KM-1). 열 수 없는 사람이면 false(키를 넘긴다). */
@@ -224,6 +226,11 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
       prompt()
       return true
     }
+  }
+
+  if (deps.openLinkEdit) {
+    const open = deps.openLinkEdit
+    bindings['Alt-Enter'] = () => open()
   }
 
   if (deps.openBlockMenu) {

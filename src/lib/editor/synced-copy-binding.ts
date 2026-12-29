@@ -204,6 +204,7 @@ export function copyKeyHandler(deps: EditorKeymapDeps, leave: () => void): (view
     ...deps,
     openBlockMenu: undefined,
     promptLink: undefined,
+    openLinkEdit: undefined,
     openAi: undefined,
     openAiEdit: undefined,
     openEquation: undefined,

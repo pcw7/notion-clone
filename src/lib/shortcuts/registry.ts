@@ -72,6 +72,7 @@ export const SHORTCUTS = [
   { id: 'strikethrough', keys: ['Mod-Shift-s'], display: 'Mod-Shift-S', scope: 'editor', group: 'text', label: '취소선', source: 'keymap' },
   { id: 'code', keys: ['Mod-e'], display: 'Mod-E', scope: 'editor', group: 'text', label: '인라인 코드', source: 'keymap' },
   { id: 'link', keys: ['Mod-k'], display: 'Mod-K', scope: 'editor', group: 'text', label: '링크 넣기(글을 고른 채)', source: 'keymap' },
+  { id: 'link-edit', keys: ['Alt-Enter'], display: 'Alt-Enter', scope: 'editor', group: 'text', label: '링크 고치기(캐럿이 링크 안에서)', source: 'keymap' },
   { id: 'inline-equation', keys: ['Mod-Shift-e'], display: 'Mod-Shift-E', scope: 'editor', group: 'text', label: '인라인 수식', source: 'keymap' },
   { id: 'reapply-color', keys: ['Mod-Shift-h'], display: 'Mod-Shift-H', scope: 'editor', group: 'text', label: '마지막으로 쓴 색 다시 칠하기', source: 'keymap' },
   { id: 'undo', keys: ['Mod-z'], display: 'Mod-Z', scope: 'editor', group: 'text', label: '되돌리기', source: 'keymap' },

@@ -15,13 +15,16 @@ import type { EditorView } from '@tiptap/pm/view'
 
 import { textLinkClick } from '../nav/link-click.ts'
 
-/** 사건이 글 속 링크에서 났으면 그 링크 — 노드 뷰의 섬(`contenteditable=false`) 안의 링크는 뺀다. */
-function textLinkOf(view: EditorView, target: EventTarget | null): HTMLAnchorElement | null {
+/**
+ * 사건이 글 속 링크에서 났으면 그 링크 — 노드 뷰의 섬(`contenteditable=false`) 안의 링크는 뺀다. 읽기 전용이면 편집기 뿌리도
+ * `false` 라 섬으로 치지 않는다(링크에 올려놓는 창 LH-1 도 이것으로 고른다).
+ */
+export function textLinkOf(view: EditorView, target: EventTarget | null): HTMLAnchorElement | null {
   if (!(target instanceof Element)) return null
   const link = target.closest<HTMLAnchorElement>('a[href]')
   if (link === null || !view.dom.contains(link)) return null
   const island = link.closest('[contenteditable="false"]')
-  return island !== null && view.dom.contains(island) ? null : link
+  return island !== null && island !== view.dom && view.dom.contains(island) ? null : link
 }
 
 function openInNewTab(view: EditorView, event: MouseEvent): boolean {
