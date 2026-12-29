@@ -40,6 +40,12 @@ export function useColumnDrag({
   // ── 컬럼 고정(FZ-1 · F-04-02) — 보이는 컬럼 앞의 N 개. 같은 뷰 설정(`updateView`)이라 권한 · 변경 신호는 그대로다. 낙관적이고 실패면 되돌린다.
   // 경계는 속성 id 다(정본 V2 — `view.frozen_upto_property_id`) — 컬럼을 옮기면 고정이 그 컬럼을 따른다. 고정 개수는 경계 컬럼의 자리 + 1 이다.
   const [edge, setEdge] = useState<string | null>(frozenEdge ?? null)
+  // 서버 화면이 다시 그려져 경계가 달라졌으면 따른다(다른 사람이 바꿨다 — 묶은 표의 덩이가 이 길이다)
+  const [served, setServed] = useState<string | null>(frozenEdge ?? null)
+  if ((frozenEdge ?? null) !== served) {
+    setServed(frozenEdge ?? null)
+    setEdge(frozenEdge ?? null)
+  }
   const frozenCount = edge === null ? 0 : columns.findIndex((c) => c.propertyId === edge) + 1
   const frozenAt = useFrozenOffsets(
     scrollRef,
@@ -51,7 +57,7 @@ export function useColumnDrag({
     const before = edge
     if (next === before) return null
     setEdge(next)
-    const result = await api.updateView(workspaceId, viewId, { frozenUptoPropertyId: next })
+    const result = await writeSchema(() => api.updateView(workspaceId, viewId, { frozenUptoPropertyId: next }))
     if (result.ok) return null
     setEdge(before)
     return result.message
@@ -141,6 +147,8 @@ export function useColumnDrag({
     frozenCount,
     frozenAt,
     changeFrozen,
+    /** 다른 곳에서 바꾼 경계를 따른다(VL-1) — 저장하지 않는다. */
+    followFrozen: setEdge,
     patchColumn,
     commitColumnWidth,
     moveColumnTo,

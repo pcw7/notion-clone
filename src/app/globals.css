@@ -243,6 +243,13 @@ body {
 }
 
 /*
+ * 표의 세로 구분선 끄기(VL-1 · F-04-02) — 선은 칸의 오른쪽 테두리뿐이다(머리 · 계산 줄에는 원래 없다). 폭 · 줄 높이가 달라지지 않게 색만 지운다.
+ */
+table[data-vertical-lines='off'] > tbody > tr > td[role='gridcell'] {
+  border-right-color: transparent;
+}
+
+/*
  * 조건부 색(RC-1 · F-03-16 · 정본 §3.6 [보강 RC-1]) — 행 `data-row-color` · 칸 `data-cell-color`. 값은 블록 배경 9색(`editor.css`)과 같다 — 어긋나면
  * `row-color-css.test.ts` 가 막는다. 칠은 **바탕색**(불투명 — 고정 열을 가로로 굴려도 밑이 비치지 않는다)이고 고른 행 · 칸 범위 · 마우스 올림은 그 위에
  * 바탕 그림으로 얹는다. 칸 색이 행 색 위에 선다(칸이 제 `--paint` 를 갖는다). 선택자의 `[role='gridcell']` 은 위의 칸 범위 규칙을 특정도로 넘기 위한 것이다.

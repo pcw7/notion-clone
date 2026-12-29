@@ -33,6 +33,7 @@
 import { isUuid } from '@/lib/ids'
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { getView } from '@/lib/database/view-read'
+import { frozenEdge } from '@/lib/database/frozen-columns'
 import { cardParentsOnlyPair, nestsSubItems, showsParentsOnly, subItemPairOf } from '@/lib/database/view-columns'
 import { queryRows } from '@/lib/database/query'
 import { computeCalculations } from '@/lib/database/calculate'
@@ -151,6 +152,10 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     // 화면이 컬럼 머리를 그리려면 스키마가 필요하다. 한 번에 준다 —
     // 표를 열 때마다 왕복이 둘이면 첫 화면이 느리다.
     columns: view.value.columns,
+    // 표의 모양 — 열려 있는 화면이 다른 곳에서 바꾼 고정 경계 · 세로 구분선을 따라온다(VL-1)
+    ...(view.value.type === 'table'
+      ? { grid: { frozenEdge: frozenEdge(view.value.columns, view.value.frozenUptoPropertyId), verticalLines: view.value.showVerticalLines } }
+      : {}),
     rows: page.value.rows.map(rowJson),
     hasMore: page.value.hasMore,
     nextCursor: page.value.nextCursor,

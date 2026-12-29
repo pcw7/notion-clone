@@ -124,6 +124,7 @@ async function materialOf(tx: Tx, databaseId: string, tables: readonly PublicTab
     views.push({
       name: table.viewName,
       type: table.layout,
+      ...(table.verticalLines === false ? { verticalLines: false as const } : {}),
       columns: table.columns.map((c) => ({
         id: c.id,
         ...(c.dateFormat === undefined ? {} : { dateFormat: c.dateFormat }),

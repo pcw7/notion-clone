@@ -59,7 +59,7 @@ export type InlineTableProps = TableMaterial & Pick<TableProps, 'rows' | 'hasMor
 /** 그룹 덩이의 props 중 데이터(IB-2b) — 행 · 커서는 그룹마다(`groups`), 덩이가 함께 쓰는 재료는 `table` 하나다. */
 export type InlineGroupedProps = Pick<GroupedProps, 'property' | 'groups' | 'calculation' | 'columnCalculations'> & { readonly table: TableMaterial }
 
-type MaterialView = Pick<ViewDetail, 'id' | 'dataSourceId' | 'columns' | 'frozenUptoPropertyId'>
+type MaterialView = Pick<ViewDetail, 'id' | 'dataSourceId' | 'columns' | 'frozenUptoPropertyId' | 'showVerticalLines'>
 type MaterialScreen = Pick<
   ViewScreen,
   | 'tableName'
@@ -96,6 +96,8 @@ function tableMaterial(workspaceId: string, view: MaterialView, screen: Material
     sorts: screen.sorts,
     defaultTemplate: screen.defaultTemplate,
     frozenEdge: frozenEdge(view.columns, view.frozenUptoPropertyId),
+    // 세로 구분선(VL-1) — 끈 뷰만 싣는다
+    ...(view.showVerticalLines === false ? { verticalLines: false } : {}),
   }
 }
 
@@ -473,6 +475,7 @@ export type ToolbarData = Pick<
   | 'dataSourceId'
   | 'columns'
   | 'tableView'
+  | 'verticalLines'
   | 'filter'
   | 'sorts'
   | 'canEdit'
@@ -498,7 +501,18 @@ export function toolbarJson(
   workspaceId: string,
   view: Pick<
     ViewDetail,
-    'id' | 'dataSourceId' | 'type' | 'effectiveFilter' | 'openPagesIn' | 'subItemFilterScope' | 'subItemDisplay' | 'personal' | 'gallery' | 'calendar' | 'rowColors'
+    | 'id'
+    | 'dataSourceId'
+    | 'type'
+    | 'effectiveFilter'
+    | 'openPagesIn'
+    | 'subItemFilterScope'
+    | 'subItemDisplay'
+    | 'personal'
+    | 'gallery'
+    | 'calendar'
+    | 'rowColors'
+    | 'showVerticalLines'
   >,
   screen: Pick<
     ViewScreen,
@@ -526,8 +540,8 @@ export function toolbarJson(
     dataSourceId: view.dataSourceId,
     // 숨긴 컬럼도 — 숨긴 것으로도 거르고 정렬한다
     columns: [...screen.columns],
-    // 표 모양에만 서는 설정(WR-1 — 모든 열 줄바꿈)
-    ...(view.type === 'table' ? { tableView: true } : {}),
+    // 표 모양에만 서는 설정(WR-1 — 모든 열 줄바꿈 · VL-1 — 세로 구분선)
+    ...(view.type === 'table' ? { tableView: true, verticalLines: view.showVerticalLines !== false } : {}),
     // 이 사람이 실제로 보는 필터 · 정렬(2h-1 — 개인 것이 공유 것을 대체한다)
     filter: view.effectiveFilter,
     sorts: screen.sorts,

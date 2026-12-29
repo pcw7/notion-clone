@@ -133,6 +133,7 @@ export function ViewToolbar({
   subItemDisplay = 'nested',
   subItemCardView = false,
   tableView = false,
+  verticalLines = true,
   rollupColumns = {},
   readOnly = false,
   initialPanel = null,
@@ -193,8 +194,10 @@ export function ViewToolbar({
   subItemDisplay?: SubItemDisplay
   /** 카드 뷰(보드 · 갤러리 · 캘린더 — K-1)인가 — 그러면 "표시" 는 카드 속성 · 평평한 목록이고 범위 고르개가 없다(늘 부모만의 필터). */
   subItemCardView?: boolean
-  /** 표 모양의 뷰 — "속성" 패널에 "모든 열 줄바꿈"(WR-1)이 선다. */
+  /** 표 모양의 뷰 — "속성" 패널에 "모든 열 줄바꿈"(WR-1) · "세로 구분선"(VL-1)이 선다. */
   tableView?: boolean
+  /** 표의 세로 구분선(VL-1) — 표 모양의 뷰에만 온다. */
+  verticalLines?: boolean
   /**
    * 아무것도 저장하지 않는다(IB-3 · 본문의 제안 모드 — 뷰를 고치는 것은 제안이 될 수 없다). `canEdit` 를 내리는 것으로는 모자라다 — 그러면 필터 ·
    * 정렬이 **나만의 것**으로 저장된다. 걸린 조건의 칩 · 검색 · 잠긴 그룹 패널은 그대로다.
@@ -461,7 +464,12 @@ export function ViewToolbar({
             displayKind={subItemFilterScope !== undefined ? 'tree' : subItemCardView ? 'card' : null}
             onDisplay={(display) => run(() => updateView(workspaceId, viewId, { subItemDisplay: display }))}
             onDependencies={(on) => run(() => setDependencies(workspaceId, dataSourceId, on))}
-            {...(tableView ? { wrapAll: { state: wrapState, onToggle: toggleWrapAll } } : {})}
+            {...(tableView
+              ? {
+                  wrapAll: { state: wrapState, onToggle: toggleWrapAll },
+                  lines: { state: verticalLines, onToggle: () => void run(() => updateView(workspaceId, viewId, { showVerticalLines: !verticalLines })) },
+                }
+              : {})}
             onClose={close}
           />
         )}

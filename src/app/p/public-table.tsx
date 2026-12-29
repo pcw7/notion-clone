@@ -468,7 +468,7 @@ function PublicTableGrid({ table, view }: { table: PublicTable; view: PublicPage
         </p>
       ) : (
         <div className="pub-table-wrap">
-          <table className="pub-table pub-db-table">
+          <table className="pub-table pub-db-table" data-vertical-lines={table.verticalLines === false ? 'off' : undefined}>
             <thead>
               <tr>
                 {!hasTitle && <th scope="col">이름</th>}

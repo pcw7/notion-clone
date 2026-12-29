@@ -97,6 +97,7 @@ import {
   type ViewResult,
 } from './view-read.ts'
 import { reserveLastTab } from './view-tabs.ts'
+import type { VerticalLinesConfig } from './vertical-lines.ts'
 
 /** MVP 가 만드는 뷰 타입. 정본의 `type` 은 10종이지만 Table 하나로 제품이 성립한다. */
 /**
@@ -404,6 +405,8 @@ export type UpdateViewInput = {
    * 뒤에 더하는 열이 이 값으로 시작한다. 열 하나를 바꾸는 `setViewColumn` 은 이 값을 건드리지 않는다. 생략하면 그대로 둔다.
    */
   readonly wrapCells?: boolean
+  /** 표의 세로 구분선(VL-1 · F-04-02) — 끄면 `configuration.show_vertical_lines: false` 를 적고 켜면 키를 지운다. 생략하면 그대로 둔다. */
+  readonly showVerticalLines?: boolean
   /** 지도 레이아웃의 바꿀 키만(MP-2) — 같은 규칙(`configuration.map` 한 키만). `map_by` 는 이 표의 장소 속성이어야 한다. */
   readonly map?: Partial<MapLayout>
   /**
@@ -485,6 +488,9 @@ export async function updateView(
   if (input.openPagesIn !== undefined && !isOpenPagesIn(input.openPagesIn)) return fail('invalid_layout')
   if (input.wrapCells !== undefined && typeof input.wrapCells !== 'boolean') {
     return fail('invalid_layout', [{ path: 'wrapCells', message: 'true 또는 false 여야 합니다' }])
+  }
+  if (input.showVerticalLines !== undefined && typeof input.showVerticalLines !== 'boolean') {
+    return fail('invalid_layout', [{ path: 'showVerticalLines', message: 'true 또는 false 여야 합니다' }])
   }
   if (input.subItemFilterScope !== undefined && !isSubItemFilterScope(input.subItemFilterScope)) return fail('invalid_layout')
   if (input.subItemDisplay !== undefined && !isSubItemDisplay(input.subItemDisplay)) return fail('invalid_layout')
@@ -596,6 +602,7 @@ export async function updateView(
       ...(calendar === undefined ? {} : { calendar }),
       ...(timeline === undefined ? {} : { timeline }),
       ...(input.wrapCells === undefined ? {} : { wrap_cells: input.wrapCells }),
+      ...(input.showVerticalLines === false ? ({ show_vertical_lines: false } satisfies VerticalLinesConfig) : {}),
     }
     const type = input.type ?? current.type
     const touchesGroup = input.groupBy !== undefined || input.type !== undefined
@@ -646,7 +653,7 @@ export async function updateView(
               group_by = CASE WHEN $9::boolean THEN $10::jsonb ELSE group_by END,
               default_template_page_id =
                 CASE WHEN $11::boolean THEN $12::uuid ELSE default_template_page_id END,
-              configuration = configuration || $13::jsonb,
+              configuration = CASE WHEN $23::boolean THEN (configuration || $13::jsonb) - 'show_vertical_lines' ELSE configuration || $13::jsonb END,
               open_pages_in = coalesce($14, open_pages_in),
               sub_group_by = CASE WHEN $15::boolean THEN $16::jsonb ELSE sub_group_by END,
               sub_item_filter_scope = CASE WHEN $17::boolean THEN $18::text ELSE sub_item_filter_scope END,
@@ -677,6 +684,8 @@ export async function updateView(
         input.subItemDisplay === undefined ? null : storedSubItemDisplay(input.subItemDisplay),
         input.frozenUptoPropertyId !== undefined,
         input.frozenUptoPropertyId ?? null,
+        // 세로 구분선을 다시 켜면 키를 지운다(VL-1)
+        input.showVerticalLines === true,
       ],
     )
 

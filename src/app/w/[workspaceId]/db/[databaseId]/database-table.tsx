@@ -328,6 +328,8 @@ export function DatabaseTable(props: {
   peekBase?: string | null
   /** 표 모양의 고정 경계(FZ-1) — 마지막으로 고정되는 보이는 컬럼의 속성 id(`frozenEdge`). 없으면 고정 없음. 표 모양(`table`)만 읽는다. */
   frozenEdge?: string | null
+  /** 표 모양의 세로 구분선(VL-1) — `false` 면 긋지 않는다. */
+  verticalLines?: boolean
   renderedAt?: number
   /**
    * 레코드 모양의 방향(3a-2) — `column`(기본)은 속성을 세로로 쌓고 이름이 왼쪽에 선다(속성 묶음 · 템플릿 화면). `row` 는 가로로
@@ -1933,6 +1935,13 @@ export function DatabaseTable(props: {
           if (isGrid && withWraps(shown, wrapsOf(serverColumns)) !== shown) announceColumnWraps(viewId, wrapsOf(serverColumns))
           setColumns((current) => withServerDescriptions(withServerOptions(withDateLooks(current, serverColumns), serverColumns), serverColumns))
         }
+        // 다른 곳에서 바꾼 표의 모양(VL-1) — 고정 경계는 여기서 옮기고, 세로 구분선은 도구줄의 단추까지 서버 화면이 다시 그린다.
+        // 이 화면이 바꾸는 중이거나 읽는 사이 바꿨으면 그 답은 옛것이다
+        const grid = page.value.grid
+        if (isGrid && grid !== undefined && schemaWrites.current.flying === 0 && schemaWrites.current.done === schemaAtStart) {
+          followFrozen(grid.frozenEdge)
+          if (grid.verticalLines !== (props.verticalLines !== false)) refreshPersonal()
+        }
       }
       top.push(...page.value.rows)
       next = page.value.hasMore ? page.value.nextCursor : null
@@ -2204,7 +2213,7 @@ export function DatabaseTable(props: {
   // 목록 행의 넘친 배지(LV-1) — 행 id → 숨긴 속성 id. 재기는 `use-list-badge-fit.ts`
   const listHidden = useListBadgeFit(tableRef, isList)
   // 폭 · 고정 · 머리 끌기(`use-column-drag.ts`)
-  const { colDrag, colScrollStop, frozenCount, frozenAt, changeFrozen, patchColumn, commitColumnWidth, moveColumnTo, onColumnGrab, onColumnGrabMove, endColumnGrab } =
+  const { colDrag, colScrollStop, frozenCount, frozenAt, changeFrozen, followFrozen, patchColumn, commitColumnWidth, moveColumnTo, onColumnGrab, onColumnGrabMove, endColumnGrab } =
     useColumnDrag({ scrollRef, theadRef, columns, setColumns, writeSchema, setError, workspaceId, viewId, isGrid, frozenEdge: props.frozenEdge })
   /**
    * 잡은 행 · 잡은 y · 끌기가 시작됐는가(4px 를 넘었다) · 지금 줄을 그리게 한 다른 덩이(G-2c — 떠나면 그 줄을 지운다) · 함께 끌리는 행(MR-3 ·
@@ -2686,6 +2695,8 @@ export function DatabaseTable(props: {
           // 행 옮기기를 보내는 중(10n-60)
           aria-busy={pendingMoves > 0 || undefined}
           data-variant={variant}
+          // 세로 구분선을 끈 뷰(VL-1) — 선의 색만 지운다(`globals.css`) · 칸마다 클래스를 계산하지 않는다
+          data-vertical-lines={isGrid && props.verticalLines === false ? 'off' : undefined}
           // 마지막 맞추기가 델타였나 다시 읽기였나 · 센 수(RT-2 — 검사용 · 그리지 않는다)
           data-sync={syncStats.last ?? undefined}
           data-sync-delta={syncStats.delta}

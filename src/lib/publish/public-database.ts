@@ -39,6 +39,7 @@ import { isRowPropertyEmpty } from '../database/row-empty.ts'
 import type { Tx } from '../db/tx.ts'
 import { GALLERY_COVER_MAX_DEPTH, readGalleryLayout, type GalleryAspect, type GalleryLayout, type GallerySize } from '../database/gallery.ts'
 import { firstImageFileIdsOf } from '../database/gallery-covers.ts'
+import { showsVerticalLines } from '../database/vertical-lines.ts'
 import { readImageSource } from '../block/image.ts'
 import { coverBackground, coverFileId, pageCoverOfFormat } from '../block/page-cover.ts'
 import { cellDays, readCalendarLayout, shiftMonth, type CalendarWeekStart } from '../database/calendar.ts'
@@ -200,6 +201,8 @@ export type PublicTable = {
   readonly cardSize: GallerySize
   /** 갤러리 카드 그림의 맞춤(뷰의 설정 · PV-5). */
   readonly cardAspect: GalleryAspect
+  /** 표의 세로 구분선을 끈 뷰(VL-1) — 표로 그릴 때 끈 것만 싣는다. */
+  readonly verticalLines?: false
   /** 캘린더 · 타임라인일 때만. */
   readonly window: PublicWindow | null
   readonly viewName: string
@@ -392,6 +395,7 @@ export async function publicTableOf(tx: Tx, databaseId: string, win: WindowQuery
     map: null,
     cardSize: gallery.cover_size,
     cardAspect: gallery.cover_aspect,
+    ...(layout === 'table' && !showsVerticalLines(view.configuration) ? { verticalLines: false as const } : {}),
     window: dated === null ? null : dated.window,
     viewName: view.name ?? '',
     columns,
