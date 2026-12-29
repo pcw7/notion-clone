@@ -44,17 +44,19 @@ import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.t
 import { readableScopes } from '../permissions/effective.ts'
 import { isUuid } from '../ids.ts'
 import {
+  insertPropertyIn,
+  normalizePropertyName,
+  type PropertyPlace,
+} from './property.ts'
+import {
   bumpSchema,
   schemaChange,
-  insertPropertyIn,
   isSchemaFailure,
   lockSchema,
-  normalizePropertyName,
   readSchema,
   type PropertyResult,
   type SchemaSnapshot,
-  type PropertyPlace,
-} from './property.ts'
+} from './property-schema.ts'
 import { readOptionsOf } from './options.ts'
 import { canViewDataSource } from './relation.ts'
 import { readCell } from './cell-format.ts'

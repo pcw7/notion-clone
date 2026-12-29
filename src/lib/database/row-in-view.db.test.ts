@@ -19,7 +19,7 @@ import { probeDatabase, makeFixture, createUser, joinAs, type Actor, type Fixtur
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase } from './database.ts'
-import { getSchema } from './property.ts'
+import { getSchema } from './property-schema.ts'
 import { createRow, updateCells } from './row.ts'
 import { createView, updateView } from './view.ts'
 import { setPersonalView } from './view-personal.ts'

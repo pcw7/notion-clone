@@ -22,7 +22,7 @@ import { createPage, titleFromPlainText } from './page.ts'
 import { listPageTree } from './page-tree.ts'
 import { listTrash, purgePage, restorePage, trashPage, TrashError } from './trash.ts'
 import { createDatabase, createInlineDatabase, getDatabase, setDatabaseIcon } from '../database/database.ts'
-import { getSchema } from '../database/property.ts'
+import { getSchema } from '../database/property-schema.ts'
 import { createRow, trashRow } from '../database/row.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

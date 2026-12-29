@@ -54,7 +54,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { AUTO_META_TYPES, MVP_PROPERTY_TYPES, type AutoMetaType, type MvpPropertyType } from '@/lib/database/property-types'
 import { DEFAULT_ROLLUP_FUNCTION, ROLLUP_FUNCTION_LABEL, resolveRollupSource, type RollupFunction } from '@/lib/database/rollup-functions'
-import type { PropertySummary } from '@/lib/database/property'
+import type { PropertySummary } from '@/lib/database/property-schema'
 import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
 import { TYPE_ICON, TYPE_LABEL } from './cell-view'

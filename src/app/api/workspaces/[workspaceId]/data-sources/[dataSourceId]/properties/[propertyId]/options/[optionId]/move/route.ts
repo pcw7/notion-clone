@@ -10,7 +10,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { moveSelectOption } from '@/lib/database/property'
+import { moveSelectOption } from '@/lib/database/property-options'
 import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/properties/[propertyId]/options/[optionId]/move'>

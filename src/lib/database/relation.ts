@@ -81,19 +81,21 @@ import type { ValidationIssue } from '../contracts/rich-text.ts'
 import { escapeLike, type FilterNode } from './filter.ts'
 import { filterRelationPrefill } from './filter-prefill.ts'
 import {
-  bumpSchema,
-  schemaChange,
   checkPropertySlots,
   insertPropertyIn,
-  isSchemaFailure,
-  lockSchema,
   newPropertyId,
   normalizePropertyName,
+  type PropertyPlace,
+} from './property.ts'
+import {
+  bumpSchema,
+  schemaChange,
+  isSchemaFailure,
+  lockSchema,
   readSchema,
   type PropertyResult,
   type SchemaSnapshot,
-  type PropertyPlace,
-} from './property.ts'
+} from './property-schema.ts'
 import { wouldCreateCycle } from './sub-items.ts'
 import { wouldCreateDependencyCycle } from './dependencies.ts'
 import { decodeCursorValues, encodeCursorValues } from './query.ts'

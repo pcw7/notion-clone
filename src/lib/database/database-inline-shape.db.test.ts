@@ -35,7 +35,7 @@ import { withReadTransaction } from '../db/tx.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase, createInlineDatabase, getDatabase, setDatabaseInline } from './database.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
-import { getSchema } from './property.ts'
+import { getSchema } from './property-schema.ts'
 import { createRow } from './row.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

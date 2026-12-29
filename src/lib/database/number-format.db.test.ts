@@ -9,7 +9,8 @@ import { createUser, joinAs, makeFixture, probeDatabase, type Actor, type Fixtur
 import { query } from '../db/pool.ts'
 import { grantAccess } from '../permissions/acl.ts'
 import { createDatabase } from './database.ts'
-import { addProperty, getSchema, updateProperty } from './property.ts'
+import { addProperty, updateProperty } from './property.ts'
+import { getSchema } from './property-schema.ts'
 import { convertProperty } from './property-convert.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
 

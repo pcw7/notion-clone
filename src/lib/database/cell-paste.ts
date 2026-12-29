@@ -23,7 +23,7 @@ import { fileIssuesIn } from './file-cells.ts'
 import { MAX_PASTE_CELLS, MAX_PASTE_NEW_OPTIONS, MAX_PASTE_ROWS } from './limits.ts'
 import { optionIssuesIn, readOptionsOf, withoutMissingOptions } from './options.ts'
 import { peopleIssuesIn, withoutLeftPeople } from './people.ts'
-import { addSelectOptionIn } from './property.ts'
+import { addSelectOptionIn } from './property-options.ts'
 import {
   emptyValue,
   isEmptyValue,

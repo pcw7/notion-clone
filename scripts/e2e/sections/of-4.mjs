@@ -15,6 +15,7 @@ export default async function run(e2e) {
     const { OFFLINE_DB_NAME, PAGES_STORE, offlinePageKey } = await import(src('offline/offline-store.ts'))
     const dbMod = await import(src('database/database.ts'))
     const propMod = await import(src('database/property.ts'))
+    const schemaMod = await import(src('database/property-schema.ts'))
     const rowMod = await import(src('database/row.ts'))
     const viewMod = await import(src('database/view.ts'))
     const { setViewColumn } = await import(src('database/view-column-settings.ts'))
@@ -27,7 +28,7 @@ export default async function run(e2e) {
     const table = must(await dbMod.createDatabase(ctx, { name: dbName, privateTop: true }), '표')
     must(await propMod.addProperty(ctx, table.dataSourceId, { name: '점수', type: 'number' }), '점수')
     must(await propMod.addProperty(ctx, table.dataSourceId, { name: '메모', type: 'rich_text' }), '메모')
-    const schema = must(await propMod.getSchema(ctx, table.dataSourceId), '스키마')
+    const schema = must(await schemaMod.getSchema(ctx, table.dataSourceId), '스키마')
     const titleProp = schema.properties.find((p) => p.type === 'title')
     const scoreId = schema.properties.find((p) => p.name === '점수').id
     const memoId = schema.properties.find((p) => p.name === '메모').id

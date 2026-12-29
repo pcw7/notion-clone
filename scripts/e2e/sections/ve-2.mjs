@@ -15,7 +15,8 @@ export default async function run(e2e) {
     // 여기서는 표 화면의 내보내기 → "데이터베이스 행" 고르기 → **요약 글이 걸러진 행 수를 말하고** → 브라우저가 받은 ZIP 의 항목 이름을 본다.
     // 스스로 데이터를 만든다 — E2E_ONLY 로 홀로 돈다.
     const { createDatabase } = await import(src('database/database.ts'))
-    const { addProperty, getSchema } = await import(src('database/property.ts'))
+    const { addProperty } = await import(src('database/property.ts'))
+    const { getSchema } = await import(src('database/property-schema.ts'))
     const { createRow } = await import(src('database/row.ts'))
     const { createView, updateView } = await import(src('database/view.ts'))
     const { textRun } = await import(src('contracts/rich-text.ts'))

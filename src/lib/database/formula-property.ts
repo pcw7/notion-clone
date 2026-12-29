@@ -27,17 +27,19 @@ import { can } from '../permissions/levels.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { compileFormula, type FormulaValue } from '../formula/formula.ts'
 import {
+  insertPropertyIn,
+  normalizePropertyName,
+  type PropertyPlace,
+} from './property.ts'
+import {
   bumpSchema,
   schemaChange,
-  insertPropertyIn,
   isSchemaFailure,
   lockSchema,
-  normalizePropertyName,
   readSchema,
   type PropertyResult,
   type SchemaSnapshot,
-  type PropertyPlace,
-} from './property.ts'
+} from './property-schema.ts'
 import { readOptionsOf } from './options.ts'
 import { isOptionType } from './property-types.ts'
 import { formulaGraphProblem } from './formula-graph.ts'

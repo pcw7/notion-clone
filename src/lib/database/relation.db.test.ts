@@ -29,7 +29,7 @@ import { withReadTransaction, withTransaction } from '../db/tx.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase, listDatabases } from './database.ts'
-import { getSchema } from './property.ts'
+import { getSchema } from './property-schema.ts'
 import { readRelationValue, RELATION_CACHE_LIMIT } from './property-types.ts'
 import { createRow, trashRow, updateCells } from './row.ts'
 import {

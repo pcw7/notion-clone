@@ -23,7 +23,7 @@ import { trashPage } from './trash.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import type { BlockId } from '../ids.ts'
 import { createDatabase } from '../database/database.ts'
-import { getSchema } from '../database/property.ts'
+import { getSchema } from '../database/property-schema.ts'
 import { createRow } from '../database/row.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

@@ -15,7 +15,7 @@ export default async function run(e2e) {
     })).body.automation
     const trigger = (await api('POST', `/views/${db.defaultViewId}/rows`, { cells: [] })).body.row.id
     const lib = (p) => import(new URL(`../../../src/lib/${p}`, import.meta.url).href)
-    const { getSchema } = await lib('database/property.ts')
+    const { getSchema } = await lib('database/property-schema.ts')
     const { createRow } = await lib('database/row.ts')
     const { textRun } = await lib('contracts/rich-text.ts')
     const titleId = (await getSchema(ctx, target.dataSourceId)).value.properties.find((p) => p.type === 'title').id

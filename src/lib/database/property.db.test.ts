@@ -28,16 +28,15 @@ import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts
 import { createDatabase, getDatabase, renameDatabase, DEFAULT_TITLE_PROPERTY_NAME } from './database.ts'
 import {
   addProperty,
-  addSelectOption,
   deleteProperty,
-  getSchema,
   moveProperty,
   newPropertyId,
   restoreProperty,
   updateProperty,
   PROPERTY_ID_LENGTH,
-  type SchemaSnapshot,
 } from './property.ts'
+import { addSelectOption } from './property-options.ts'
+import { getSchema, type SchemaSnapshot } from './property-schema.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

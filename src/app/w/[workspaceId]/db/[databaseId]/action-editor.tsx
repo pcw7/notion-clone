@@ -27,7 +27,7 @@
 import dynamic from 'next/dynamic'
 import { useEffect, useState } from 'react'
 
-import type { PropertySummary } from '@/lib/database/property'
+import type { PropertySummary } from '@/lib/database/property-schema'
 import type { DatabaseListItem } from '@/lib/database/database'
 import { emptyValue, isAutomationCellType, type CellValue, type MvpPropertyType, type SelectOption } from '@/lib/database/property-types'
 import { textRun, toPlainText } from '@/lib/contracts/rich-text'

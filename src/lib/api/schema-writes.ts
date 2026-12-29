@@ -40,21 +40,21 @@ import { addFormulaPropertyIn, updateFormulaExpressionIn } from '../database/for
 import { MAX_FORMULA_DEPTH, readFormulaConfig } from '../database/formula-schema.ts'
 import {
   addPropertyIn,
-  addSelectOptionIn,
   deletePropertyIn,
-  deleteSelectOptionIn,
-  isSchemaFailure,
-  lockSchema,
   MAX_PROPERTIES_PER_DATA_SOURCE,
   MAX_PROPERTY_DESCRIPTION_LENGTH,
-  MAX_PROPERTY_NAME_LENGTH,
   normalizePropertyName,
-  readSchema,
   updatePropertyIn,
-  updateSelectOptionIn,
   type AddPropertyInput,
-  type PropertySummary,
 } from '../database/property.ts'
+import { addSelectOptionIn, deleteSelectOptionIn, updateSelectOptionIn } from '../database/property-options.ts'
+import {
+  isSchemaFailure,
+  lockSchema,
+  MAX_PROPERTY_NAME_LENGTH,
+  readSchema,
+  type PropertySummary,
+} from '../database/property-schema.ts'
 import { readNumberFormat } from '../database/number-format.ts'
 import { convertPropertyIn, MAX_CONVERT_CELLS } from '../database/property-convert.ts'
 import { isStatusGroupKind, readRelationConfig, type StatusGroupKind } from '../database/property-types.ts'

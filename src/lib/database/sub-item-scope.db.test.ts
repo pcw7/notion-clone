@@ -26,7 +26,7 @@ import { probeDatabase, makeFixture, type Fixture } from '../testing/db-fixtures
 import { withReadTransaction } from '../db/tx.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase } from './database.ts'
-import { getSchema } from './property.ts'
+import { getSchema } from './property-schema.ts'
 import { createRow } from './row.ts'
 import { queryRows } from './query.ts'
 import { linkRows } from './relation.ts'
