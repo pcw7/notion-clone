@@ -41,8 +41,7 @@ export default async function DuplicatePage({ params, searchParams }: PageProps<
     notFound()
   }
   const view = read.value
-  // 게시한 데이터베이스는 아직 복제하지 않는다(DU-3)
-  if (!view.allowDuplicate || view.table !== null) notFound()
+  if (!view.allowDuplicate) notFound()
 
   const user = await getCurrentUser()
   if (!user) redirect(loginHref(duplicateScreenPath(token, pageId)))

@@ -226,7 +226,7 @@ export default async function run(e2e) {
       const added = (await topPagesIn(first)) - count
       check('★ 두 번 눌러도 한 번만 간다', added === 1, String(added))
 
-      // ⑧ 데이터베이스가 든 페이지 — 결과를 보이고 넘어가지 않는다
+      // ⑧ 데이터베이스가 든 페이지 — 빠지는 것이 없으니 바로 사본으로 간다([보강 DU-3] · 결과 화면은 DU-3 절)
       await browseAs(session)
       const withDb = await newPage(`표가 든 쪽 ${stamp}`)
       const db = (await api('POST', `/pages/${withDb}/databases`, { name: `안쪽 표 ${stamp}` })).body.database
@@ -237,15 +237,9 @@ export default async function run(e2e) {
       await open(`/p/${dbToken}/duplicate`, SUBMIT)
       await choose(first)
       await clickSelector(SUBMIT)
-      const resulted = await waitFor(`!!document.querySelector('[data-testid="public-duplicate-result"]')`, 20000)
-      const result = await evaluate(`({ role: document.querySelector('[data-testid="public-duplicate-result"]')?.getAttribute('role'),
-          text: document.querySelector('[data-testid="public-duplicate-result"] p')?.textContent, href: document.querySelector('[data-testid="public-duplicate-open"]')?.getAttribute('href'),
-          path: location.pathname })`)
-      await snap('du2-result.png')
-      check('★ 데이터베이스가 빠지면 결과와 `사본 열기` 를 보인다',
-        resulted && result.role === 'status' && result.text === '페이지 1개를 복제했습니다. 데이터베이스 1개는 아직 복제할 수 없어 빠졌습니다.'
-          && (result.href ?? '').startsWith(`/w/${first}/`) && result.path === `/p/${dbToken}/duplicate`,
-        JSON.stringify(result))
+      const dbCopy = await copyIdFromUrl(first)
+      const inside = dbCopy === null ? [] : await query(`SELECT id FROM block WHERE parent_id = $1 AND type = 'database' AND lifecycle = 'live'`, [dbCopy])
+      check('★ 데이터베이스가 든 페이지 — 사본 안에 데이터베이스가 함께 선다', inside.length === 1 && inside[0].id !== db.id, JSON.stringify([dbCopy, inside]))
 
       // ⑨ 그 사이 허용을 끄면 — 오류를 말한다
       await open(`/p/${dbToken}/duplicate`, SUBMIT)
@@ -256,14 +250,14 @@ export default async function run(e2e) {
       check('그 사이 허용을 끄면 alert 로 말하고 단추가 다시 눌린다',
         refused && (await evaluate(`document.querySelector('[data-testid="public-duplicate-error"]')?.getAttribute('role') === 'alert' && document.querySelector('${SUBMIT}')?.disabled === false`)))
 
-      // ⑩ 게시한 데이터베이스 — 링크가 없고 주소도 404
+      // ⑩ 게시한 데이터베이스 — 같은 링크가 선다([보강 DU-3])
       await browseAs(session)
       const tableDb = (await api('POST', '/databases', { name: `게시한 표 ${stamp}` })).body.database
       const tableToken = await publish(tableDb.id)
       await allow(tableDb.id)
       await open(`/p/${tableToken}`, '[data-testid="public-page"]')
-      check('★ 게시한 데이터베이스에는 `복제` 링크가 없고 복제 화면은 404',
-        (await linkHref()) === null && (await statusOf(`/p/${tableToken}/duplicate`)) === 404, String(await linkHref()))
+      check('★ 게시한 데이터베이스에도 `복제` 링크가 서고 복제 화면이 있다',
+        (await linkHref()) === `/p/${tableToken}/duplicate` && (await statusOf(`/p/${tableToken}/duplicate`)) !== 404, String(await linkHref()))
 
       // ⑪ 사이트 주소
       await api('PUT', '/site-domain', { name: domain })

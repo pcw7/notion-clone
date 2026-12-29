@@ -8,7 +8,7 @@
 
 import { useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 
-import { duplicateFailureMessage, duplicateResultMessage, type DuplicateOutcome } from '../../duplicate-messages'
+import { duplicateFailureMessage, duplicateOpenPath, duplicateResultMessage, type DuplicateOutcome } from '../../duplicate-messages'
 
 const never = () => () => {}
 
@@ -45,7 +45,7 @@ export function DuplicateForm({
       if (res.status !== 201 || body === null) {
         setError(duplicateFailureMessage(body?.error, res.headers.get('retry-after')))
       } else {
-        const href = `/w/${chosen}/${body.pageId}`
+        const href = duplicateOpenPath(chosen, body)
         const message = duplicateResultMessage(body)
         if (message === null) {
           // 떠날 때까지 막아 둔다(다시 누르면 사본이 하나 더 생긴다)
