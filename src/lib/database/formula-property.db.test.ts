@@ -31,7 +31,7 @@ import { addProperty, addSelectOption, deleteProperty, getSchema, restorePropert
 import { convertProperty } from './property-convert.ts'
 import type { CellValue, MvpPropertyType } from './property-types.ts'
 import { createRow, listRows, updateCells } from './row.ts'
-import { readRecordColumns } from './view.ts'
+import { readRecordColumns } from './view-read.ts'
 import { addFormulaProperty, computeFormulaValues, updateFormulaExpression, MAX_FORMULA_DEPTH } from './formula-property.ts'
 import { PROP_OPEN, PROP_CLOSE } from '../formula/lexer.ts'
 

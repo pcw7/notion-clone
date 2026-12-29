@@ -14,7 +14,8 @@ import { addFormulaProperty, updateFormulaExpression } from './formula-property.
 import { addRelationProperty } from './relation.ts'
 import { addRollupProperty, computeRollups, updateRollupProperty } from './rollup.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
-import { getView, setViewColumn } from './view.ts'
+import { getView } from './view-read.ts'
+import { setViewColumn } from './view-column-settings.ts'
 import type { MvpPropertyType } from './property-types.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

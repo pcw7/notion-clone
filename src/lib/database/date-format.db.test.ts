@@ -12,7 +12,10 @@ import { createDatabase } from './database.ts'
 import { addProperty, getSchema } from './property.ts'
 import { convertProperty } from './property-convert.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
-import { createView, duplicateView, getView, setViewColumn } from './view.ts'
+import { createView } from './view.ts'
+import { duplicateView } from './view-tabs.ts'
+import { getView } from './view-read.ts'
+import { setViewColumn } from './view-column-settings.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

@@ -35,16 +35,10 @@ import {
   moveProperty,
   restoreProperty,
 } from './property.ts'
-import {
-  createView,
-  deleteView,
-  getView,
-  listViews,
-  moveViewColumn,
-  setViewColumn,
-  updateView,
-  type ViewDetail,
-} from './view.ts'
+import { createView, updateView } from './view.ts'
+import { deleteView } from './view-tabs.ts'
+import { getView, listViews, type ViewDetail } from './view-read.ts'
+import { moveViewColumn, setViewColumn } from './view-column-settings.ts'
 import { queryRows } from './query.ts'
 import { createRow } from './row.ts'
 import { textRun } from '../contracts/rich-text.ts'

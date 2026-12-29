@@ -55,7 +55,8 @@ import { INLINE_GALLERY_CARDS, INLINE_PREVIEW_ROWS, inlineGroupRows } from './in
 import { mapTileUrl } from './map.ts'
 import { feedClock } from './row-feed.ts'
 import { normalizeSearch } from './search.ts'
-import { getView, listViews, type ViewDetail, type ViewFilterNotice } from './view.ts'
+import { getView, listViews, type ViewDetail } from './view-read.ts'
+import type { ViewFilterNotice } from './view-notices.ts'
 import { chooseView, readViewScreen, viewTabsOf, type ViewScreen, type ViewTab, type ViewTabsHead } from './view-screen.ts'
 
 /** 어느 답이든 실리는 머리. */

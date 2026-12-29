@@ -26,7 +26,9 @@ import { addRelationProperty, linkRows } from './relation.ts'
 import { queryRows } from './query.ts'
 import { createRow, trashRow, updateCells, type RowCell } from './row.ts'
 import { createRowFromTemplate, createTemplate, deleteTemplate } from './template.ts'
-import { createView, deleteView, setViewColumn, updateView } from './view.ts'
+import { createView, updateView } from './view.ts'
+import { deleteView } from './view-tabs.ts'
+import { setViewColumn } from './view-column-settings.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

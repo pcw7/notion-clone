@@ -11,7 +11,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import type { FilterNode } from './filter.ts'
 import { MAX_MAP_PINS, resolveMapBy, selectPins, type MapPin } from './map.ts'
 import { queryRows } from './query.ts'
-import { getView } from './view.ts'
+import { getView } from './view-read.ts'
 import { cardParentsOnlyPair } from './view-columns.ts'
 
 export type MapPage = {

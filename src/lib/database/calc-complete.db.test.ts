@@ -18,7 +18,9 @@ import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } fr
 import { createDatabase } from './database.ts'
 import { addProperty, addSelectOption, getSchema, updateSelectOption } from './property.ts'
 import { createRow } from './row.ts'
-import { createView, getView, setViewColumn } from './view.ts'
+import { createView } from './view.ts'
+import { getView } from './view-read.ts'
+import { setViewColumn } from './view-column-settings.ts'
 import { computeCalculations } from './calculate.ts'
 import { queryGroups } from './group.ts'
 

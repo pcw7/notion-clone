@@ -2,7 +2,7 @@
 
 /**
  * 도구줄 패널들이 함께 쓰는 조각 — 팝오버 틀 · 버킷 고르개 · 하위 그룹 세부 고르개.
- * 그룹 패널(`view-toolbar.tsx`)과 지연 로드되는 차트 패널(`chart-panel.tsx` · CH-6)이 같은 말을 쓰도록 한곳에 둔다.
+ * 그룹 패널(`group-panel.tsx`)과 지연 로드되는 차트 패널(`chart-panel.tsx` · CH-6)이 같은 말을 쓰도록 한곳에 둔다.
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'

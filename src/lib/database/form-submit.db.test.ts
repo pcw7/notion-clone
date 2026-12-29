@@ -39,7 +39,7 @@ import { createFormView, setFormQuestions, updateFormSettings } from './form.ts'
 import { alreadyResponded, issueSubmissionToken, readPublicForm, resolveFormRespondent, submitFormResponse, type SubmitInput } from './form-submit.ts'
 import { addProperty, addSelectOption, deleteProperty, getSchema } from './property.ts'
 import { setWorkspacePlan } from '../billing/plan.ts'
-import { deleteView } from './view.ts'
+import { deleteView } from './view-tabs.ts'
 import { trashPage } from '../block/trash.ts'
 
 process.env.AUTH_SECRET ??= 'test-secret-only-for-unit-tests'

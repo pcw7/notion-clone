@@ -12,7 +12,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-import type { ViewFilterNotice } from '@/lib/database/view'
+import type { ViewFilterNotice } from '@/lib/database/view-notices'
 import { viewNoticeText } from '@/lib/database/view-notice-text'
 import { ackViewNotices } from './table-api-panels'
 

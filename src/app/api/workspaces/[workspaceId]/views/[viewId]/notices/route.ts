@@ -10,7 +10,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { ackViewNotices } from '@/lib/database/view'
+import { ackViewNotices } from '@/lib/database/view-notices'
 import { viewFailureStatus } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/views/[viewId]/notices'>

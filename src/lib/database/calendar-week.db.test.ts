@@ -16,7 +16,8 @@ import { probeDatabase, makeFixture, type Fixture } from '../testing/db-fixtures
 import { query } from '../db/pool.ts'
 import { createDatabase } from './database.ts'
 import { addProperty } from './property.ts'
-import { createView, getView, updateView } from './view.ts'
+import { createView, updateView } from './view.ts'
+import { getView } from './view-read.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 let skipReason = ''

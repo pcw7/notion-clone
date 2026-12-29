@@ -15,7 +15,8 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { createView, listViews, type MvpViewType } from '@/lib/database/view'
+import { createView, type MvpViewType } from '@/lib/database/view'
+import { listViews } from '@/lib/database/view-read'
 import { viewFailureStatus } from '@/lib/database/http'
 import type { GroupBy } from '@/lib/database/group'
 

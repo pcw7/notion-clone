@@ -23,7 +23,7 @@ import { frozenEdge } from './frozen-columns.ts'
 import { rowJson } from './http.ts'
 import { listColumns } from './list-layout.ts'
 import { paintsRowColors } from './row-color-rules.ts'
-import type { ViewDetail } from './view.ts'
+import type { ViewDetail } from './view-read.ts'
 import { isCardView, nestsSubItems } from './view-columns.ts'
 import type { ViewScreen } from './view-screen.ts'
 

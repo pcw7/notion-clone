@@ -9,7 +9,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
-import { queryGroupSummary } from '@/lib/database/group'
+import { queryGroupSummary } from '@/lib/database/group-calculations'
 import { failureResponse, groupFailureStatus } from '@/lib/database/http'
 import { normalizeSearch } from '@/lib/database/search'
 import { readViewerToday } from '@/lib/settings/time-zone-cookie'

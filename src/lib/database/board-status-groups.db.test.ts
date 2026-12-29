@@ -22,7 +22,8 @@ import { addProperty, addSelectOption, deleteSelectOption, getSchema, updateProp
 import { queryRows } from './query.ts'
 import { createRow } from './row.ts'
 import { createView, updateView } from './view.ts'
-import { moveRow, queryGroups } from './group.ts'
+import { queryGroups } from './group.ts'
+import { moveRow } from './group-move.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 let skipReason = ''

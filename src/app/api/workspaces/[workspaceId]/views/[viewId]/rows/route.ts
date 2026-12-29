@@ -32,7 +32,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
-import { getView } from '@/lib/database/view'
+import { getView } from '@/lib/database/view-read'
 import { cardParentsOnlyPair, nestsSubItems, showsParentsOnly, subItemPairOf } from '@/lib/database/view-columns'
 import { queryRows } from '@/lib/database/query'
 import { computeCalculations } from '@/lib/database/calculate'

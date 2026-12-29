@@ -69,7 +69,7 @@ import { orderKeyBetween } from '../block/order-key.ts'
 import { plainTitleOf } from '../block/page.ts'
 import { purgeSourceOrphanRowsIn } from '../block/trash-rows.ts'
 import { newPropertyId } from './property.ts'
-import { DEFAULT_VIEW_NAME } from './view.ts'
+import { DEFAULT_VIEW_NAME } from './view-read.ts'
 import { isUuid } from '../ids.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
 

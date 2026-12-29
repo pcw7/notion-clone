@@ -14,7 +14,7 @@ import { addFormulaProperty, updateFormulaExpression } from './formula-property.
 import { addRelationProperty } from './relation.ts'
 import { addRollupProperty, updateRollupProperty } from './rollup.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
-import { getView } from './view.ts'
+import { getView } from './view-read.ts'
 import type { MvpPropertyType } from './property-types.ts'
 import type { RollupFunction } from './rollup-functions.ts'
 

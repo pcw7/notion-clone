@@ -27,7 +27,7 @@ import { readRecordLayout } from './layout.ts'
 import { isRowPropertyEmpty, type EmptyCheckFormulas } from './row-empty.ts'
 import type { PageSettings } from './page-settings.ts'
 import { readRow, type RowSummary } from './row.ts'
-import { readRecordColumns } from './view.ts'
+import { readRecordColumns } from './view-read.ts'
 import { sharedViewSql } from './view-owner.ts'
 import type { ViewColumn } from './view-columns.ts'
 

@@ -17,7 +17,8 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { publishPersonalView, resetPersonalView, setPersonalView, type ViewResult, type ViewDetail } from '@/lib/database/view'
+import { publishPersonalView, resetPersonalView, setPersonalView } from '@/lib/database/view-personal'
+import type { ViewResult, ViewDetail } from '@/lib/database/view-read'
 import type { FilterNode, SortKey } from '@/lib/database/filter'
 import { viewFailureStatus } from '@/lib/database/http'
 import { readViewOrigin, VIEW_ORIGIN_HEADER } from '@/lib/database/view-origin'

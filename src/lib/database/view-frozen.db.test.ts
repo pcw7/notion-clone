@@ -25,7 +25,9 @@ import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts
 import { createDatabase } from './database.ts'
 import { addProperty, deleteProperty } from './property.ts'
 import { frozenEdge } from './frozen-columns.ts'
-import { getView, setViewColumn, updateView } from './view.ts'
+import { updateView } from './view.ts'
+import { getView } from './view-read.ts'
+import { setViewColumn } from './view-column-settings.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

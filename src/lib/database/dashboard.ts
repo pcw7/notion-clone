@@ -21,13 +21,8 @@ import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.t
 import { isUuid } from '../ids.ts'
 import type { ValidationIssue } from '../contracts/rich-text.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
-import {
-  DEFAULT_VIEW_NAME,
-  insertViewRow,
-  isFailure,
-  openDatabase,
-  type ViewFailure,
-} from './view.ts'
+import { insertViewRow } from './view.ts'
+import { DEFAULT_VIEW_NAME, isFailure, openDatabase, type ViewFailure } from './view-read.ts'
 import {
   isWidgetViewType,
   keepCells,

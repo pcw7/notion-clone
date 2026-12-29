@@ -37,7 +37,7 @@ import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 import type { FilterableColumn } from '@/lib/database/view-columns'
 import type { PeopleNames } from './cell-view'
 import { FIELD, Popover } from './group-controls'
-import { RuleValue } from './view-toolbar'
+import { RuleValue } from './rule-value'
 
 export default function FilterPanel({
   workspaceId,

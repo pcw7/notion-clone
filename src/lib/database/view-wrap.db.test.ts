@@ -22,7 +22,10 @@ import { createDatabase } from './database.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
 import { addProperty, deleteProperty, restoreProperty } from './property.ts'
 import { addRelationProperty } from './relation.ts'
-import { duplicateView, getView, listViews, setViewColumn, updateView } from './view.ts'
+import { updateView } from './view.ts'
+import { duplicateView } from './view-tabs.ts'
+import { getView, listViews } from './view-read.ts'
+import { setViewColumn } from './view-column-settings.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

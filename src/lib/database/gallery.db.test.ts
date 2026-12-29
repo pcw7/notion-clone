@@ -18,7 +18,8 @@ import assert from 'node:assert/strict'
 
 import { probeDatabase, makeFixture, type Fixture } from '../testing/db-fixtures.ts'
 import { createDatabase } from './database.ts'
-import { createView, getView, updateView, type MvpViewType } from './view.ts'
+import { createView, updateView, type MvpViewType } from './view.ts'
+import { getView } from './view-read.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

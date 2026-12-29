@@ -33,7 +33,9 @@ import {
   trashDataSource,
 } from './data-source.ts'
 import { addProperty, getSchema } from './property.ts'
-import { createView, deleteView, getView, listViews, updateView } from './view.ts'
+import { createView, updateView } from './view.ts'
+import { deleteView } from './view-tabs.ts'
+import { getView, listViews } from './view-read.ts'
 import { createRow, trashRow } from './row.ts'
 import { createTemplate } from './template.ts'
 import { addRelationProperty } from './relation.ts'

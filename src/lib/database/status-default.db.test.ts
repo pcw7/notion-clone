@@ -20,7 +20,7 @@ import { createDatabase } from './database.ts'
 import { addProperty, addSelectOption, deleteSelectOption, getSchema, updateProperty } from './property.ts'
 import { queryRows } from './query.ts'
 import { createRow } from './row.ts'
-import { getView } from './view.ts'
+import { getView } from './view-read.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 let skipReason = ''

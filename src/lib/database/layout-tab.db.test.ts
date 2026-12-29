@@ -36,7 +36,10 @@ import { addProperty, deleteProperty, getSchema } from './property.ts'
 import { createRow } from './row.ts'
 import { addRelationProperty, linkRows } from './relation.ts'
 import { CURRENT_PAGE_NODE, type FilterNode } from './filter.ts'
-import { deleteView, getView, listViews, moveView, setViewColumn, updateView } from './view.ts'
+import { updateView } from './view.ts'
+import { deleteView, moveView } from './view-tabs.ts'
+import { getView, listViews } from './view-read.ts'
+import { setViewColumn } from './view-column-settings.ts'
 import {
   addLayoutTab,
   autoCondition,

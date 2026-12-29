@@ -39,13 +39,14 @@ import {
 } from './change-log.ts'
 import { ParamBag } from './filter.ts'
 import { readGalleryCovers, type CardCovers } from './gallery-covers.ts'
-import { queryGroupColumnCalculations, queryGroupPlaces, type GroupHead, type GroupPlace } from './group.ts'
+import { queryGroupPlaces, type GroupHead, type GroupPlace } from './group.ts'
+import { queryGroupColumnCalculations } from './group-calculations.ts'
 import { rowJson, type RowJson } from './http.ts'
 import { queryRowNeighbors, queryRows, type QueryRowsInput, type RowNeighbors } from './query.ts'
 import { restrictedRowsSql, rowsAccessForDataSource, type RowsAccess } from './row-access.ts'
 import { rowsStandingInView } from './row-in-view.ts'
 import { normalizeSearch } from './search.ts'
-import { getView, type ViewDetail } from './view.ts'
+import { getView, type ViewDetail } from './view-read.ts'
 import { cardParentsOnlyPair, nestsSubItems, showsParentsOnly, subItemPairOf } from './view-columns.ts'
 
 export type DeltaRow =

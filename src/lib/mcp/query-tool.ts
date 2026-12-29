@@ -23,7 +23,7 @@ import { decodeQueryCursor, encodeQueryCursor, queryFingerprint, translateFilter
 import { parseApiId } from '../api/v1-protocol.ts'
 import { MAX_QUERY_PAGINATION } from '../database/limits.ts'
 import { queryRows } from '../database/query.ts'
-import { getView } from '../database/view.ts'
+import { getView } from '../database/view-read.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import { exportPolicyAllows } from '../export/download.ts'
 import { isExportableViewType, viewCsvColumns } from '../export/view-csv-columns.ts'

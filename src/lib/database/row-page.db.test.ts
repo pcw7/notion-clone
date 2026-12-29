@@ -21,7 +21,7 @@ import { addDataSource } from './data-source.ts'
 import { addProperty, moveProperty } from './property.ts'
 import { createRow, trashRow } from './row.ts'
 import { createTemplate } from './template.ts'
-import { moveViewColumn, setViewColumn } from './view.ts'
+import { moveViewColumn, setViewColumn } from './view-column-settings.ts'
 import { readRowPage } from './row-page.ts'
 import { setAccessRule } from '../permissions/access-rule.ts'
 
