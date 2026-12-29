@@ -41,7 +41,7 @@ import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
 import { PDF_TYPE } from '../block/pdf-block.ts'
 import { COLUMN_HEADER_KEY, ROW_HEADER_KEY } from '../block/table.ts'
 import { isHeadingType, isLargeQuote, MAX_TURN_INTO_PAGE_BLOCKS, normalizeFormat, QUOTE_SIZE_KEY, type BlockFormat, type BodyBlockType } from '../block/types.ts'
-import { isToggleHeadingTarget, resolveTurnInto, TOGGLE_HEADING_TARGETS, turnIntoTargetOf, type ToggleHeadingTarget } from './toggle-heading.ts'
+import { isToggleHeadingTarget, resolveTurnInto, turnIntoTargetOf, type ToggleHeadingTarget } from './toggle-heading.ts'
 import { COLORS, type Color } from '../contracts/rich-text.ts'
 import { isUuid } from '../ids.ts'
 import { BlockSelection, isBlockSelection, selectionHasPageRef } from './block-selection.ts'
@@ -53,7 +53,7 @@ import { applyTurnInto, type CommandDeps } from './commands.ts'
 import { blockTypeOf, containerAt, findContainerById } from './pm-blocks.ts'
 import { colorable, setBlockColorAt } from './block-color.ts'
 import { colorLabel } from './color-names.ts'
-import { blockTypeLabel, toggleHeadingLabel } from './slash-menu.ts'
+import { blockTypeLabel, toggleHeadingLabel, TURN_INTO_TYPES } from './slash-menu.ts'
 import { canWrapInSyncedBlock } from './synced-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { tableShape, type AnyTableEdit } from './table.ts'
@@ -61,27 +61,6 @@ import { reducesMotion } from '../settings/device-preferences.ts'
 import { shortcutDisplay } from '../shortcuts/registry.ts'
 
 // ── 항목 ──────────────────────────────────────────────────────────────
-
-/**
- * "변환" 목록. 텍스트를 담는 타입만이다 — 노션의 Turn into 도 구분선·이미지를
- * 두지 않는다. 텍스트가 있는 블록을 구분선으로 바꾸면 텍스트가 사라지고,
- * `applyTurnInto` 는 그것을 거부한다(빈 블록만 허용).
- */
-export const TURN_INTO_TYPES: readonly (BodyBlockType | ToggleHeadingTarget)[] = [
-  'paragraph',
-  'heading_1',
-  'heading_2',
-  'heading_3',
-  'bulleted_list_item',
-  'numbered_list_item',
-  'to_do',
-  'toggle',
-  // 토글 제목(TH-1) — 토글 바로 뒤(`/` 메뉴와 같은 차례). 타입이 아니라 제목 + `is_toggleable` 이다(`toggle-heading.ts`).
-  ...TOGGLE_HEADING_TARGETS,
-  'quote',
-  'callout',
-  'code',
-]
 
 /** 바꾸기 표적의 화면 이름 — 토글 제목은 `토글 제목 N`, 나머지는 `/` 메뉴와 같은 이름. */
 function turnIntoLabel(target: BodyBlockType | ToggleHeadingTarget): string {

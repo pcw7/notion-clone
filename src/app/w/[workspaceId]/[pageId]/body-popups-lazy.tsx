@@ -62,7 +62,7 @@ export function prefetchEditorPopups(): void {
   prefetched = true
   // BD-4 — 비디오 · 파일 · 북마크 블록의 구현도 함께(그 블록이 처음 그려질 때 틀만 서고 비어 보이는 틈을 줄인다)
   prefetchBlockViews()
-  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls'), import('./block-gutter'), import('./comment-composer'), import('@/lib/comment/block-comment')]).catch(() => {
+  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls'), import('./block-gutter'), import('./comment-composer'), import('@/lib/comment/block-comment'), import('@/lib/editor/slash-actions')]).catch(() => {
     prefetched = false
   })
 }

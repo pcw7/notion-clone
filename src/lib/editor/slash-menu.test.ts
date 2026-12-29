@@ -153,12 +153,60 @@ describe('커맨드 카탈로그', () => {
     assert.equal(filterSlashCommands('wiki')[0]?.kind, 'wiki')
   })
 
-  test('그룹 순서는 기본 블록 → 페이지 → 미디어 → 고급 블록 → AI → 색이다(색은 맨 끝 — Phase 2 1e-1)', () => {
+  test('그룹 순서는 기본 블록 → 페이지 → 미디어 → 고급 블록 → AI → 색 → 동작이다(만드는 것 뒤 · 동작은 맨 끝 — SA-1)', () => {
     const groups: string[] = []
     for (const c of SLASH_COMMANDS) {
       if (groups[groups.length - 1] !== c.group) groups.push(c.group)
     }
-    assert.deepEqual(groups, ['기본 블록', '페이지', '미디어', '고급 블록', 'AI', '색'])
+    assert.deepEqual(groups, ['기본 블록', '페이지', '미디어', '고급 블록', 'AI', '색', '동작'])
+  })
+
+  test('★ 동작(SA-1) — 별칭마다 그 동작을 찾는다 · /copy 는 복제를 찾지 않는다', () => {
+    const cases: Record<string, readonly string[]> = {
+      duplicate: ['복제', 'duplicate'],
+      delete: ['삭제', '지우기', 'delete'],
+      move_to_page: ['이동', '옮기기', 'move', 'moveto', '다른페이지로'],
+      copy_link: ['링크', '링크복사', 'link', 'copylink', '블록링크'],
+      comment: ['코멘트', '댓글', 'comment'],
+      date: ['날짜', '오늘', 'date', 'today'],
+      remind: ['리마인더', '알림', 'remind', 'reminder'],
+    }
+    for (const [action, queries] of Object.entries(cases)) {
+      for (const q of queries) assert.ok(filterSlashCommands(q).some((c) => c.id === `action:${action}`), `${q} → ${action}`)
+    }
+    assert.ok(!filterSlashCommands('copy').some((c) => c.id === 'action:duplicate'))
+    assert.deepEqual(filterSlashCommands('').filter((c) => c.kind === 'action').map((c) => c.label), ['복제', '삭제', '다른 페이지로 옮기기', '블록 링크 복사', '코멘트', '날짜', '리마인더'])
+    assert.equal(filterSlashCommands('').at(-1)?.group, '동작')
+  })
+
+  test('★ 전부터 있던 앞글자의 첫 후보는 그대로다(SA-1)', () => {
+    const before = SLASH_COMMANDS.filter((c) => c.kind !== 'action')
+    const prefixes = new Set<string>()
+    for (const c of before) {
+      for (const t of [c.label, c.label.replace(/\s+/g, ''), ...c.aliases]) for (let n = 1; n <= t.length; n += 1) prefixes.add(t.slice(0, n).toLowerCase())
+    }
+    const actions = new Set(SLASH_COMMANDS.filter((c) => c.kind === 'action').map((c) => c.id))
+    for (const q of prefixes) assert.equal(filterSlashCommands(q)[0]?.id, filterSlashCommands(q, new Set(), actions)[0]?.id, q)
+    for (const [q, id] of [['코', 'code'], ['co', 'code'], ['링', 'bookmark'], ['d', 'divider']] as const) assert.equal(filterSlashCommands(q)[0]?.id, id, q)
+  })
+
+  test('★ /turn · /바꾸기 — 바꾸기 명령만 · 뒤의 글자로 거른다(SA-1)', () => {
+    const all = filterSlashCommands('turn')
+    assert.ok(all.length > 0)
+    assert.ok(all.every((c) => c.kind === 'block' || c.kind === 'toggle_heading'))
+    assert.deepEqual(filterSlashCommands('바꾸기'), all)
+    for (const id of ['paragraph', 'heading_1', 'to_do', 'quote', 'callout', 'code', 'toggle_heading_2']) assert.ok(all.some((c) => c.id === id), id)
+    for (const id of ['divider', 'image', 'page', 'table', 'action:delete']) assert.ok(!all.some((c) => c.id === id), id)
+    assert.equal(filterSlashCommands('turnh1')[0]?.id, 'heading_1')
+    assert.deepEqual(filterSlashCommands('바꾸기할일').map((c) => c.id), ['to_do'])
+    assert.deepEqual(filterSlashCommands('turn표'), [])
+    // 치는 중에 메뉴가 닫히지 않는다
+    for (const q of ['tu', 'tur', '바', '바꾸']) assert.deepEqual(filterSlashCommands(q), all, q)
+  })
+
+  test('할 수 없는 동작은 빠진다(SA-1)', () => {
+    assert.deepEqual(filterSlashCommands('삭제', new Set(), new Set(['action:delete'])), [])
+    assert.ok(!filterSlashCommands('', new Set(), new Set(['action:comment'])).some((c) => c.id === 'action:comment'))
   })
 
   test('★ AI 에게 묻기(AI-2) — 늘 목록에 있다 · /ai · /ask · /묻기 로 찾는다 · 첫 항목이 아니다', () => {

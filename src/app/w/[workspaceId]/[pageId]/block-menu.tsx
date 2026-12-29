@@ -27,40 +27,27 @@ import type { EditorView } from '@tiptap/pm/view'
 
 import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import {
-  blockLinkPath,
   blockMenuItems,
   databaseShapeMenuOf,
   firstEnabled,
   navigateMenu,
-  setBlockColorCommand,
-  setCodeWrapSelectionCommand,
-  setCodeViewSelectionCommand,
-  setQuoteSizeSelectionCommand,
   type BlockMenuAction,
   type DatabaseWideMenu,
   type MenuCursor,
   type MenuItem,
 } from '@/lib/editor/block-menu'
-import { codeBlockInfo } from '@/lib/editor/code-block'
+import { runBlockMenuAction } from '@/lib/editor/block-menu-run'
 import { listStartOf } from '@/lib/block/list-marker'
-import { listMenuItem, setListFormatCommand, setListStartCommand } from '@/lib/editor/list-menu'
-import { copyText } from '@/lib/editor/copy-text'
-import {
-  deleteBlockSelectionCommand,
-  duplicateBlockSelectionCommand,
-  isBlockSelection,
-  turnSelectionIntoCommand,
-} from '@/lib/editor/block-selection'
+import { listMenuItem, setListStartCommand } from '@/lib/editor/list-menu'
+import { isBlockSelection } from '@/lib/editor/block-selection'
 import type { CommandDeps } from '@/lib/editor/commands'
-import { editTableStructureCommand, TABLE_ANNOUNCE_EVENT, tableMoveMessage, withTableStructureItems } from '@/lib/editor/table-structure'
+import { withTableStructureItems } from '@/lib/editor/table-structure'
 import { ownHostsOf } from '@/lib/block/embed-origin'
-import { pdfSwapOf, swapBookmarkEmbedCommand, swapFilePdfCommand } from '@/lib/editor/file-block-commands'
+import { pdfSwapOf } from '@/lib/editor/file-block-commands'
 import { fileMetaOfResponse } from '@/lib/editor/file-meta'
 import { isPdfMime } from '@/lib/file/limits'
-import { rememberColor } from '@/lib/editor/last-color'
 import { placeMenu } from '@/lib/editor/submenu-place'
 import { Submenu, SubmenuItemBody } from './menu-submenu'
-import { syncedOriginalsIn, wrapInSyncedBlockCommand } from '@/lib/editor/synced-block'
 
 export type BlockMenuProps = {
   view: EditorView
@@ -218,131 +205,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
 
   const dispatch = view.dispatch.bind(view)
 
-  const run = (action: BlockMenuAction): void => {
-    switch (action.kind) {
-      case 'turn_into':
-        turnSelectionIntoCommand(action.type, deps)(view.state, dispatch)
-        break
-      case 'color':
-        setBlockColorCommand(action.color)(view.state, dispatch)
-        rememberColor(action.color)
-        break
-      case 'quote_size':
-        setQuoteSizeSelectionCommand(action.large)(view.state, dispatch)
-        break
-      case 'duplicate':
-        duplicateBlockSelectionCommand(deps)(view.state, dispatch)
-        break
-      case 'move_to_page':
-        moveBlocks?.open(action.blockIds)
-        break
-      case 'turn_into_page':
-        moveBlocks?.turnIntoPage(action.blockIds)
-        break
-      case 'comment':
-        onComment?.(action.blockId)
-        break
-      case 'delete': {
-        // 사본이 있는 원본을 지우면 묻는다(⑬ · SB-4) — 고른 블록(서브트리)에 원본이 있을 때만 사본 수를 묻는다
-        const sel = view.state.selection
-        const originals = isBlockSelection(sel) ? syncedOriginalsIn(view.state.doc, sel.rootPositions) : []
-        if (originals.length === 0 || !isBlockSelection(sel)) {
-          deleteBlockSelectionCommand(deps)(view.state, dispatch)
-          break
-        }
-        const picked = sel.blockIds.join()
-        void import('@/lib/editor/synced-copy-view-impl')
-          .then((m) => m.confirmDeleteOriginals(workspaceId, originals))
-          .then((ok) => {
-            const now = view.state.selection
-            // 묻는 사이 선택이 바뀌었으면 지우지 않는다
-            if (ok && !view.isDestroyed && isBlockSelection(now) && now.blockIds.join() === picked) deleteBlockSelectionCommand(deps)(view.state, view.dispatch.bind(view))
-          })
-        break
-      }
-      case 'code_wrap':
-        setCodeWrapSelectionCommand(action.wrap)(view.state, dispatch)
-        break
-      case 'code_view':
-        setCodeViewSelectionCommand(action.view)(view.state, dispatch)
-        break
-      case 'list_format':
-        setListFormatCommand(action.headIds, action.format)(view.state, dispatch)
-        break
-      case 'table_edit': {
-        const before = view.state.doc
-        editTableStructureCommand(action.blockId, action.change, deps.newId)(view.state, dispatch)
-        // 옮겼으면 알린다(TB-1) — 제안 모드가 막았으면 문서가 그대로라 말하지 않는다.
-        const message = tableMoveMessage(action.change)
-        if (message !== null && view.state.doc !== before) view.dom.dispatchEvent(new CustomEvent(TABLE_ANNOUNCE_EVENT, { bubbles: true, detail: message }))
-        break
-      }
-      case 'table_fit_width': {
-        // 본문 폭은 그 표의 감싸개 — 칼럼 · 토글 안이면 그 자리의 폭이다.
-        const wrap = view.dom.querySelector<HTMLElement>(`[data-block-id="${action.blockId}"] .blk-table`)
-        if (wrap) {
-          // `clientWidth` 는 안쪽 여백까지다 — 빼고, 겹친 바깥 테두리의 1px 도 뺀다(열 폭의 합 + 1 이 표의 폭).
-          const style = getComputedStyle(wrap)
-          const px = Math.floor(wrap.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) - 1
-          editTableStructureCommand(action.blockId, { kind: 'fit_width', px }, deps.newId)(view.state, dispatch)
-        }
-        break
-      }
-      case 'table_to_database':
-        onTableToDatabase?.(action.blockId)
-        break
-      case 'embed_swap':
-        swapBookmarkEmbedCommand(action.blockId, ownHostsOf([window.location.origin]))(view.state, dispatch)
-        break
-      case 'pdf_swap':
-        // 메뉴가 서 있다는 것이 "올린 PDF" 라는 뜻이다(서기 전에 MIME 을 물었다) — 되돌릴 때는 높이만 버린다
-        swapFilePdfCommand(action.blockId, () => true)(view.state, dispatch)
-        break
-      // 동기화 블록(SB-1 · SB-4) — 감싸기 · 해제는 그 블록의 머리 단추가 한다(원본은 모두 해제 ⑫ⓑ · 사본은 중첩 편집기의 내용으로 ⑫ⓐ)
-      case 'synced_wrap':
-        wrapInSyncedBlockCommand(deps.newId)(view.state, dispatch)
-        break
-      case 'synced_unsync':
-        view.dom.querySelector<HTMLButtonElement>(`[data-block-id="${action.blockId}"] > .blk-synced_block .blk-synced-unsync`)?.click()
-        break
-      // 전체 폭(FW-1) — 그 표의 부품이 낙관적으로 바꾸고 저장한다(실패하면 되돌리고 그 블록 위에서 말한다)
-      case 'database_full_width':
-        inlineHost?.wideOf(action.blockId)?.set?.(action.on)
-        break
-      // 펼친 표 ↔ 링크 한 줄(TI-1) — 서버 명령이다. 이름 맵을 고치고 노드 뷰만 다시 그린다(문서 · 선택은 그대로)
-      case 'database_inline':
-        databaseShape?.set(action.blockId, action.inline)
-        break
-      case 'code_language':
-      case 'code_caption': {
-        const sel = view.state.selection
-        if (isBlockSelection(sel)) onCodeMenu?.(action.kind === 'code_language' ? 'language' : 'caption', sel.blockIds[0])
-        break
-      }
-      case 'code_copy': {
-        const sel = view.state.selection
-        const info = isBlockSelection(sel) ? codeBlockInfo(view.state, sel.blockIds[0]) : null
-        if (info === null) break
-        void copyText(info.text).then((ok) => {
-          onNotice(ok ? '코드를 복사했습니다.' : '코드를 복사하지 못했습니다. 코드 블록에서 직접 골라 복사하세요.')
-          view.focus()
-        })
-        break
-      }
-      case 'copy_link': {
-        const sel = view.state.selection
-        if (!isBlockSelection(sel)) break
-        // 여러 블록을 골랐으면 첫 블록의 링크다.
-        const url = `${window.location.origin}${blockLinkPath(workspaceId, pageId, sel.blockIds[0])}`
-        void copyText(url).then((ok) => {
-          onNotice(ok ? '블록 링크를 복사했습니다.' : `복사하지 못했습니다. 이 링크를 직접 복사하세요: ${url}`)
-          // 예전 방식 복사가 임시 textarea 로 포커스를 가져갔을 수 있다.
-          view.focus()
-        })
-        break
-      }
-    }
-  }
+  // 실행은 `/` 의 동작(SA-1)과 함께 쓴다(`block-menu-run.ts`)
+  const run = (action: BlockMenuAction): void =>
+    runBlockMenuAction(view, action, { deps, workspaceId, pageId, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape })
 
   const activate = (item: MenuItem): void => {
     if (!item.enabled) return

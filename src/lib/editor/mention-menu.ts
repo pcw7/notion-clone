@@ -30,7 +30,7 @@
 
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 
-import { dateMentionAttr, readChipReminder, type ChipReminder } from './date-mention.ts'
+import { browserTimeZone, dateMentionAttr, readChipReminder, type ChipReminder } from './date-mention.ts'
 import { isPlainTextNode, MENTION_NODE } from './schema.ts'
 
 export type MentionMenuState = {
@@ -137,6 +137,19 @@ export function insertMention(
 ): boolean {
   const menu = mentionMenuState(state)
   if (!menu.active) return false
+  const tr = mentionChipTransaction(state, menu.from, state.selection.head, pick)
+  if (tr === null) return false
+  dispatch?.(closeMentionMenu(tr))
+  return true
+}
+
+/** 날짜 칩의 pick — `remind` 면 리마인더(RM-2 · 리드 0 · 지금 브라우저의 타임존). `@` 메뉴와 `/날짜` · `/리마인더`(SA-1)가 함께 쓴다. */
+export function dateMentionPick(start: string, remind: boolean): MentionPick {
+  return { kind: 'date', start, ...(remind ? { reminder: { lead_minutes: 0, time_zone: browserTimeZone() } } : {}) }
+}
+
+/** `from`~`to` 의 글을 멘션 칩 + 뒤 공백으로 바꾸는 트랜잭션 — 캐럿은 그 뒤. 넣을 수 없는 스키마면 null. */
+export function mentionChipTransaction(state: EditorState, from: number, to: number, pick: MentionPick): Transaction | null {
   const attrs =
     pick.kind === 'date'
       ? { mention: dateMentionAttr(pick.start), plainText: pick.start, reminder: readChipReminder(pick.reminder, pick.start) }
@@ -150,9 +163,6 @@ export function insertMention(
           plainText: '',
         }
   const node = state.schema.nodes[MENTION_NODE]?.create(attrs)
-  if (node === undefined) return false
-  if (dispatch === undefined) return true
-  const tr = state.tr.replaceWith(menu.from, state.selection.head, [node, state.schema.text(' ')])
-  dispatch(closeMentionMenu(tr))
-  return true
+  if (node === undefined) return null
+  return state.tr.replaceWith(from, to, [node, state.schema.text(' ')])
 }

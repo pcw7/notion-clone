@@ -341,6 +341,7 @@ type RichText = {
     | `/math` | **블록 수식** 삽입(F-01-20) | `/help/math-equations` |
     | `/link` | "Link to page" — 다른 페이지로의 블록 링크(사이드바에 하위 페이지처럼 표시) | `/help/create-links-and-backlinks` |
     | `/turn` | Turn into 메뉴 | `/help/keyboard-shortcuts` |
+    | 동작 묶음 — `/duplicate` `/delete` `/moveto` `/copylink` `/comment` `/date` `/remind` | 캐럿이 든 블록에 하는 동작 · 날짜/리마인더 칩 | 우리 구현(정본 [보강 SA-1]) |
 
   - `+` 버튼(빈 줄 hover 시 좌측에 노출)은 슬래시 메뉴와 **동일한 삽입 메뉴**를 여는 마우스용 진입점이다(코드 블록·수식 블록·divider·테이블·Link to page 모두 이 경로로도 삽입 가능, 공식 확인). 즉 커맨드 레지스트리 하나를 두 UI가 공유한다.
   - 메뉴는 입력에 따라 동적으로 필터링된다(공식 명시). 필터 방식(prefix / fuzzy)은 `[확인필요]`.
