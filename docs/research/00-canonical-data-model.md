@@ -1097,7 +1097,7 @@ CREATE TABLE access_request (
 > ① **라우트** — `GET /api/workspaces/{ws}/export/print?root=<pageId>`. 페이지만(루트 없음 · 데이터베이스 = 400 `invalid_query`). 내려받기와 **같은 문**(`exportMayPrepare` → `exportRateGate('download')` →
 > `prepareExport` — 권한 · `allow_export` · `too_large`)을 지나고 거부 코드도 같다(404 · 403 `policy_disabled` · 422 · 429). 성공하면 감사 로그 `workspace.exported` 를 내려받기와 같이 남긴다.
 > ② **속도 제한 몫** — 내려받기 열쇠(`export:download:user` · `…:workspace`)를 **같이 쓴다**(새 열쇠 · 새 한도 없음 — 인쇄도 스냅샷 읽기 · 조립을 하므로 같은 무게다). 인쇄 한 번 = 몫 1.
-> ③ **하위 페이지 없음** — `format=html` · `subpages=false` 와 같다: 본문의 하위 페이지 자리는 링크 없이 제목 글만. 올린 파일 · 이미지는 ZIP 상대 경로 대신 앱 주소
+> ③ **하위 페이지 없음**(기본 · → [보강 PP-1]) — `format=html` · `subpages=false` 와 같다: 본문의 하위 페이지 자리는 링크 없이 제목 글만. 올린 파일 · 이미지는 ZIP 상대 경로 대신 앱 주소
 > (`/api/workspaces/{ws}/files/{id}/content`), 읽을 수 있는 멘션은 `/w/{ws}/{id}`, 글자에 건 앱 링크는 그대로(`PlanOptions.print`). 안전 검사(`isSafeLinkUrl`)는 같다. 문서에 고정 인쇄 스타일이 더해진다
 > (`@page` 여백 · 제목 뒤에서 끊지 않기 · 표 머리 반복 · 그림 `max-width:100%` · 코드 · 인용 · 표 줄 쪽 안에 두기 — `PRINT_STYLE`, 인라인 `<style>` 하나).
 > ④ **응답 머리** — `Content-Type: text/html; charset=utf-8` · `Content-Security-Policy: default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline'; frame-ancestors 'self'` ·
@@ -1107,6 +1107,13 @@ CREATE TABLE access_request (
 > `<iframe sandbox="allow-same-origin allow-modals">`(**`allow-scripts` 없음**)에 그 라우트를 싣고, `load` 뒤 **부모가** `contentWindow.print()` 를 부른다. 요청은 iframe 의 한 번뿐이다 —
 > 거부는 JSON 이라 iframe 의 `contentDocument.contentType` 이 `text/html` 이 아니면 그 본문의 `error` 로 기존 내보내기 거부 문구를 보인다(상태는 코드에서 되짚는다). `afterprint` 에 iframe 을 치운다.
 > 창은 지연 로드(`export-panel.tsx`)라 `[pageId]` 첫 JS 가 늘지 않는다. 데이터베이스 · 워크스페이스 전체의 PDF 는 두지 않는다(쪽 수 · 크기를 알 수 없다).
+>
+> **[보강 PP-1] PDF 에 하위 페이지 포함** ⟨마이그레이션 없음 · F-09-14⟩ — 같은 주소에 `subpages=1` 을 받는다(없거나 `0` = 지금의 한 장 · 그 밖의 값 400 `invalid_query`). 문 · 속도 제한 몫 · 감사 로그 · 응답 머리는 EX-3 그대로.
+> ① **문서 하나** — 고른 페이지, 그다음 하위 페이지를 본문 차례대로 **깊이 우선**으로 잇는다(`printPageIds`). 페이지마다 `<article id="p-{pageId}">` 하나 · 제목은 `<h1>` · 둘째부터 `break-before: page`. 스크립트는 없다.
+> ② **링크** — 하위 페이지 자리 · 페이지 멘션은 그 페이지가 문서에 있으면 `#p-{pageId}`, 없으면 EX-3 의 규칙(자리는 제목 글 · 멘션은 앱 주소). 글자에 건 링크는 그대로.
+> ③ **범위** — ZIP 의 "하위 페이지 포함"과 같다(볼 수 없는 것은 빠진다). 다만 **데이터베이스와 그 행(행의 하위 페이지까지)은 넣지 않는다** — 쪽 수를 알 수 없다. 데이터베이스 자리는 한 장짜리와 같다.
+> ④ **상한** — 페이지 100개(`MAX_PRINT_PAGES`) · 스냅숏의 블록 상한(`too_large`). 넘으면 422 `too_many_pages` — 자르지 않고 감사 로그도 남기지 않는다.
+> ⑤ **화면** — PDF 를 골라도 "하위 페이지 포함"이 보인다(기본 **꺼짐** · ZIP 의 값과 따로). 켜면 "하위 페이지는 새 쪽에서 시작합니다"를 안내한다. 요금제로 나누지 않는다.
 
 **[보강] 데이터베이스의 레벨 — 레벨의 뜻은 레벨이 정한다 · 부여는 노드의 종류가 정한다** ⟨게시 · 공유 6f-1 · F-06-10 / 마이그레이션 없음⟩
 

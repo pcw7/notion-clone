@@ -20,6 +20,7 @@ import {
   exportScopeOf,
   exportShapeOf,
   exportViewOf,
+  printSubpagesOf,
   toReadableStream,
 } from './http.ts'
 
@@ -34,6 +35,19 @@ describe('형식 · 하위 페이지 고르기(EX-2)', () => {
     for (const q of ['format=pdf', 'format=', 'format=HTML', 'subpages=', 'subpages=false', 'subpages=2']) {
       assert.equal(exportShapeOf(new URL(`http://x/export?${q}`)), null, q)
     }
+  })
+})
+
+describe('인쇄의 하위 페이지(PP-1)', () => {
+  test('★ 기본은 0(한 장) · 1 이면 하위 페이지까지 · 모르는 값(2 · 빈 값)은 null(400)', () => {
+    assert.equal(printSubpagesOf(new URL('http://x/print?root=a')), false)
+    assert.equal(printSubpagesOf(new URL('http://x/print?root=a&subpages=0')), false)
+    assert.equal(printSubpagesOf(new URL('http://x/print?root=a&subpages=1')), true)
+    for (const q of ['subpages=2', 'subpages=', 'subpages=true']) assert.equal(printSubpagesOf(new URL(`http://x/print?root=a&${q}`)), null, q)
+  })
+
+  test('too_many_pages 는 422', () => {
+    assert.equal(exportRejectionStatus('too_many_pages'), 422)
   })
 })
 

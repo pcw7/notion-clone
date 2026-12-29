@@ -49,6 +49,7 @@ function statusOfRejection(error: unknown): number {
       return 403
     case 'too_large':
     case 'not_exportable':
+    case 'too_many_pages':
       return 422
     default:
       return 400
@@ -67,6 +68,7 @@ function failureMessage(status: number, error?: unknown, retryAfterSeconds?: unk
   }
   if (error === 'policy_disabled') return '워크스페이스 정책이 멤버의 내보내기를 막았습니다 — 소유자만 내보낼 수 있습니다.'
   if (error === 'not_exportable') return '이 뷰는 내보낼 수 없습니다 — 폼 · 차트 · 대시보드 뷰이거나 다른 데이터베이스에서 붙인 표를 보는 뷰입니다.'
+  if (error === 'too_many_pages') return '페이지가 모두 100개를 넘어 한 문서로 인쇄할 수 없습니다. HTML 로 내보내세요.'
   switch (status) {
     case 401:
       return '로그인이 만료됐습니다. 다시 로그인해 주세요.'
@@ -122,10 +124,12 @@ export function ExportPanel({
   const [rowChoice, setRowChoice] = useState<RowChoice>('all')
   const [format, setFormat] = useState<FormatChoice>('markdown')
   const [subpages, setSubpages] = useState(true)
+  // 인쇄의 하위 페이지(PP-1)는 ZIP 의 값과 따로다 — 기본이 꺼짐(한 장)
+  const [printSubpages, setPrintSubpages] = useState(false)
   const chosenView = views === null || rowChoice === 'all' ? null : rowChoice === 'default' ? views.default : views.current
   // 하위 페이지 고르개는 페이지 범위에서만 — 워크스페이스는 늘 포함 · 데이터베이스(`views` 가 있다)는 행이 곧 내용이다
   const showSubpages = rootId !== null && views === null
-  // PDF(인쇄)도 페이지일 때만(EX-3) — 고르면 하위 페이지 고르개 · 요약은 없다(한 장 · 하위 페이지 없음)
+  // PDF(인쇄)도 페이지일 때만(EX-3) — 고르면 요약은 없다
   const printMode = format === 'print' && showSubpages
   const params: string[] = []
   if (rootId !== null) params.push(`root=${encodeURIComponent(rootId)}`)
@@ -135,7 +139,7 @@ export function ExportPanel({
   const query = params.length === 0 ? '' : `?${params.join('&')}`
   const downloadUrl = `/api/workspaces/${workspaceId}/export${query}`
   const summaryUrl = `/api/workspaces/${workspaceId}/export/summary${query}`
-  const printUrl = `/api/workspaces/${workspaceId}/export/print?root=${encodeURIComponent(rootId ?? '')}`
+  const printUrl = `/api/workspaces/${workspaceId}/export/print?root=${encodeURIComponent(rootId ?? '')}${printSubpages ? '&subpages=1' : ''}`
 
   // 인쇄(EX-3) — 숨은 iframe 하나. 문서 안에서는 스크립트를 돌리지 않는다: 부모가 load 뒤에 print() 를 부른다
   const [printing, setPrinting] = useState<{ kind: 'idle' } | { kind: 'working' } | { kind: 'error'; message: string }>({ kind: 'idle' })
@@ -235,6 +239,13 @@ export function ExportPanel({
     setFormat(next)
   }
   const chooseSubpages = (next: boolean): void => {
+    if (printMode) {
+      // 준비 중이던 문서 · 지난 거부 문구는 옛 고름의 것이다
+      removeFrame()
+      setPrinting({ kind: 'idle' })
+      setPrintSubpages(next)
+      return
+    }
     if (next === subpages) return
     reload()
     setSubpages(next)
@@ -258,7 +269,11 @@ export function ExportPanel({
     >
       <p className="font-medium">{printMode ? 'PDF · 인쇄' : format === 'html' ? 'HTML · ZIP' : 'Markdown & CSV · ZIP'}</p>
       {printMode ? (
-        <p className="mt-1 text-xs text-neutral-500">이 페이지 한 장만 인쇄합니다(하위 페이지는 넣지 않습니다).</p>
+        <p className="mt-1 text-xs text-neutral-500">
+          {printSubpages
+            ? '이 페이지와 하위 페이지를 한 문서로 인쇄합니다. 하위 페이지는 새 쪽에서 시작합니다(데이터베이스와 그 행은 넣지 않습니다).'
+            : '이 페이지 한 장만 인쇄합니다(하위 페이지는 넣지 않습니다).'}
+        </p>
       ) : (
         <p className="mt-1 text-xs text-neutral-500">
           하위 페이지 · 표 · 이미지까지 들어갑니다. 볼 수 없는 페이지는 빠지고, 빠진 것과 옮기지 못한 것은 ZIP 안의
@@ -290,13 +305,13 @@ export function ExportPanel({
         ))}
       </fieldset>
 
-      {showSubpages && !printMode && (
+      {showSubpages && (
         <label className="mt-3 flex items-start gap-2 text-xs text-neutral-700 dark:text-neutral-300">
           <input
             type="checkbox"
-            checked={subpages}
+            checked={printMode ? printSubpages : subpages}
             onChange={(e) => chooseSubpages(e.target.checked)}
-            data-testid="export-subpages"
+            data-testid={printMode ? 'export-print-subpages' : 'export-subpages'}
             className="mt-0.5"
           />
           <span>하위 페이지 포함</span>

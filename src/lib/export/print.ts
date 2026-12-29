@@ -1,9 +1,9 @@
 /**
- * 페이지를 브라우저 인쇄로 PDF 에 — 한 장짜리 문서 준비 · 응답 머리 (EX-3 · F-09-14)
+ * 페이지를 브라우저 인쇄로 PDF 에 — 인쇄 문서 준비 · 응답 머리 (EX-3 · PP-1 · F-09-14)
  *
- * 정본: 00-canonical-data-model.md [보강 EX-3]
+ * 정본: 00-canonical-data-model.md [보강 EX-3] · [보강 PP-1]
  *
- * 서버는 PDF 를 만들지 않는다. EX-2 의 HTML 렌더러로 **한 페이지 문서**를 주고, 화면이 그것을 숨은 iframe 에 실어 부모가 `print()` 를 부른다 —
+ * 서버는 PDF 를 만들지 않는다. EX-2 의 HTML 렌더러로 **문서 하나**(기본은 한 장 · 고르면 하위 페이지까지)를 주고, 화면이 그것을 숨은 iframe 에 실어 부모가 `print()` 를 부른다 —
  * 사용자의 글꼴과 인쇄 대화상자의 "PDF로 저장"이 PDF 를 만든다. 내려받기와 **같은 문**(`exportMayPrepare` → 속도 제한 → `prepareExport`)을 지난다.
  *
  * 문서 안에는 스크립트가 없다. 응답의 CSP 가 `default-src 'none'` 이라 렌더러에 이스케이프 실수가 있어도 스크립트가 돌지 않는다(이중 방어).
@@ -32,15 +32,15 @@ export type PrintResult =
   | { readonly ok: false; readonly reason: ExportRejection | 'not_printable' }
 
 /**
- * 페이지 하나의 인쇄 문서. 하위 페이지는 넣지 않는다(본문의 그 자리는 제목 글만 · EX-2 의 `subpages=0`). 링크는 앱 주소.
+ * 페이지의 인쇄 문서. 기본은 그 페이지 한 장(하위 페이지 자리는 제목 글만 · EX-2 의 `subpages=0`) · `subpages` 면 하위 페이지까지(PP-1). 링크는 앱 주소.
  * 루트가 데이터베이스면 `not_printable`.
  */
-export async function preparePrint(ctx: SessionContext, rootId: string): Promise<PrintResult> {
-  const prepared = await prepareExport(ctx, { kind: 'page', rootId }, { format: 'html', subpages: false, print: true })
+export async function preparePrint(ctx: SessionContext, rootId: string, subpages = false): Promise<PrintResult> {
+  const prepared = await prepareExport(ctx, { kind: 'page', rootId }, { format: 'html', subpages, print: true })
   if (!prepared.ok) return { ok: false, reason: prepared.reason }
   const counts = prepared.value.plan.report.counts
-  // 페이지 범위 + 하위 페이지 없음이면 페이지 1 · 나머지 0 이다. 데이터베이스 루트는 표 · 행이 나온다
-  if (counts.pages !== 1 || counts.databases !== 0 || counts.rows !== 0) return { ok: false, reason: 'not_printable' }
+  // 페이지만 담긴다(하위 페이지 없이는 1장). 데이터베이스 루트는 표 · 행이 나온다
+  if (counts.databases !== 0 || counts.rows !== 0 || (!subpages && counts.pages !== 1)) return { ok: false, reason: 'not_printable' }
   const entry = prepared.value.plan.entries[0]
   if (entry === undefined || entry.kind !== 'text') return { ok: false, reason: 'not_printable' }
   return { ok: true, html: entry.text }

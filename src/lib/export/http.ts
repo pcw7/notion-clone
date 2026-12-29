@@ -36,6 +36,14 @@ export function exportViewOf(url: URL): string | undefined {
 }
 
 /**
+ * 인쇄의 `subpages`(PP-1) — 내려받기와 달리 **기본이 `0`**(고른 페이지 한 장). `1` 이면 하위 페이지까지. 모르는 값은 `null`(400).
+ */
+export function printSubpagesOf(url: URL): boolean | null {
+  const subpages = url.searchParams.get('subpages') ?? '0'
+  return subpages === '0' || subpages === '1' ? subpages === '1' : null
+}
+
+/**
  * 쿼리의 `format`(`markdown` 기본 · `html`) · `subpages`(`1` 기본 · `0` 이면 고른 페이지만 — 페이지 범위에서만 뜻이 있다)(EX-2).
  * 모르는 값은 조용히 기본으로 바꾸지 않는다 — `null`(라우트가 400 으로 거부한다). 요약 · 내려받기가 같은 함수로 읽는다.
  */
@@ -56,6 +64,7 @@ export function exportRejectionStatus(reason: ExportRejection): number {
       return 403
     case 'too_large':
     case 'not_exportable':
+    case 'too_many_pages':
       return 422
   }
 }
