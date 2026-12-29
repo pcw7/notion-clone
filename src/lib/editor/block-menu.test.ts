@@ -464,6 +464,25 @@ describe('북마크 ↔ 임베드 바꾸기 (EM-3)', () => {
   })
 })
 
+describe('blockMenuItems — 코멘트(KM-1)', () => {
+  const items = (state: EditorState, canComment: boolean) =>
+    blockMenuItems(state, deps(), [], null, null, () => false, null, null, canComment)
+
+  test('★ 블록 하나를 골랐고 쓸 수 있을 때만 · 삭제 바로 앞', () => {
+    const [a, b] = [nextId(), nextId()]
+    const one = items(select(stateOf([blk(a, 'paragraph', 'A'), blk(b)]), a), true)
+    assert.deepEqual(one.map((i) => i.id).slice(-3), ['copy_link', 'comment', 'delete'])
+    assert.deepEqual(item(one, 'comment').action, { kind: 'comment', blockId: a })
+    assert.ok(!items(select(stateOf([blk(a), blk(b)]), a, b), true).some((i) => i.id === 'comment'), '여럿이면 없다')
+    assert.ok(!items(select(stateOf([blk(a)]), a), false).some((i) => i.id === 'comment'), '권한이 없으면 없다')
+  })
+
+  test('하위 페이지 줄에도 선다', () => {
+    const p = nextId()
+    assert.equal(item(items(select(stateOf([blk(p, 'page', '하위')]), p), true), 'comment').enabled, true)
+  })
+})
+
 describe('blockMenuItems — 본문 안의 데이터베이스의 "전체 폭"(FW-1)', () => {
   test('★ 바꿀 수 있을 때만 서고(없으면 항목이 없다) · 켜져 있으면 표시 · 누르면 반대 값으로', () => {
     const a = nextId()

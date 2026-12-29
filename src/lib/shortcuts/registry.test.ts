@@ -30,6 +30,7 @@ function keymapKeys(): string[] {
     isCollapsed: () => false,
     promptLink: noop,
     openBlockMenu: noop,
+    openComment: () => true,
     openEquation: noop,
     openInlineEquation: noop,
     openAi: () => true,

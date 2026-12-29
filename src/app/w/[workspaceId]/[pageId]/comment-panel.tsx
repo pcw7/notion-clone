@@ -38,7 +38,16 @@ import { draftToRuns, runsToDraft } from '@/lib/comment/comment-draft'
 import { mentionTarget, type MentionTarget, type RichTextRun } from '@/lib/contracts/rich-text'
 import { commentLinkPath } from '@/lib/comment/link'
 import { copyText } from '@/lib/editor/copy-text'
-import { revealCommentBlock } from './comment-events'
+import { announceCommentsChanged, revealCommentBlock } from './comment-events'
+import { BODY_VIEW_EVENT, type BodyViewRequest } from './word-count-events'
+import { blockLabelIn } from '@/lib/comment/block-comment'
+
+/** 블록 스레드의 머리에 쓸 글(KM-1) — 그 페이지의 편집기에서 읽는다. 편집기가 없거나 블록이 없으면 null. */
+function blockLabelOf(pageId: string, blockId: string): string | null {
+  const detail: BodyViewRequest = { pageId }
+  window.dispatchEvent(new CustomEvent<BodyViewRequest>(BODY_VIEW_EVENT, { detail }))
+  return detail.view === undefined ? null : blockLabelIn(detail.view.state.doc, blockId)
+}
 
 /** 본문에서 눌러 들어온 스레드(들) — `tick` 이 바뀔 때마다 새 누르기다(`comment-panel-control.tsx` 가 만든다). */
 export type CommentFocus = {
@@ -261,6 +270,7 @@ export function CommentPanelBody({
           await load(resolved)
           return false
         }
+        announceCommentsChanged(pageId)
         await load(resolved)
         return true
       } catch {
@@ -270,7 +280,7 @@ export function CommentPanelBody({
         setBusy(false)
       }
     },
-    [load, resolved],
+    [load, resolved, pageId],
   )
 
   const nameOf = (userId: string): string =>
@@ -473,6 +483,21 @@ export function CommentPanelBody({
                     {thread.orphaned && <span className="ml-1">(원본 없음)</span>}
                   </p>
                 )}
+
+                {/* 블록 통째에 단 스레드(KM-1) — 무엇을 가리키는지. 누르면 그 블록으로. */}
+                {thread.anchor === null && !thread.onPage &&
+                  (thread.orphaned ? (
+                    <p className="text-xs text-neutral-500">(원본 없음)</p>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="comment-block-head"
+                      onClick={() => revealCommentBlock(pageId, thread.blockId)}
+                      className="truncate text-left text-xs text-neutral-500 hover:underline"
+                    >
+                      {blockLabelOf(pageId, thread.blockId) ?? '블록'}
+                    </button>
+                  ))}
 
                 {thread.comments.map((comment) => (
                   <div key={comment.id} className="flex flex-col gap-1">

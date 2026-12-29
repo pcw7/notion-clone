@@ -33,6 +33,13 @@ export function revealCommentBlock(pageId: string, blockId: string): boolean {
   return !window.dispatchEvent(new CustomEvent<CommentRevealDetail>(COMMENT_REVEAL_EVENT, { detail: { pageId, blockId }, cancelable: true }))
 }
 
+export const COMMENTS_CHANGED_EVENT = 'nc:comments-changed'
+
+/** 패널에서 코멘트를 쓰고 · 해결하고 · 지웠다 — 편집기가 본문의 표시를 다시 읽는다(KM-1). */
+export function announceCommentsChanged(pageId: string): void {
+  window.dispatchEvent(new CustomEvent<{ readonly pageId: string }>(COMMENTS_CHANGED_EVENT, { detail: { pageId } }))
+}
+
 export const COMMENT_FOCUS_MANY_EVENT = 'nc:comment-focus-many'
 
 /** 겹친 하이라이트를 눌렀다(HL-1) — 그 자리의 스레드 여럿. 패널이 고르개를 세운다. 맨 앞이 처음 열리는 것. */

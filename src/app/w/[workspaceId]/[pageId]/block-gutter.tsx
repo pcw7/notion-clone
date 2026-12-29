@@ -264,6 +264,7 @@ export function BlockGutter({
   onNotice,
   onCodeMenu,
   onTableToDatabase,
+  onComment,
   moveBlocks,
   inlineHost,
   databaseShape,
@@ -286,6 +287,8 @@ export function BlockGutter({
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
   /** 표를 데이터베이스로 바꾼다(TD-1 · 블록 메뉴의 '표' 항목). */
   onTableToDatabase?: (blockId: string) => void
+  /** 블록 통째에 코멘트(KM-1 · 블록 메뉴) — 쓸 수 없으면 없다. */
+  onComment?: BlockMenuProps['onComment']
   /** 다른 페이지로 옮기기(MV-1 · 블록 메뉴). */
   moveBlocks?: BlockMenuProps['moveBlocks']
   /** 본문 안의 표의 자리(IB-1b) — 블록 메뉴의 "전체 폭"(FW-1)이 읽고 바꾼다. */
@@ -676,6 +679,7 @@ export function BlockGutter({
           onNotice={onNotice}
           onCodeMenu={onCodeMenu}
           onTableToDatabase={onTableToDatabase}
+          onComment={onComment}
           moveBlocks={moveBlocks}
           inlineHost={inlineHost}
           databaseShape={databaseShape}

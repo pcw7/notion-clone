@@ -16,6 +16,10 @@ export const ButtonBlockSettingsLazy = dynamic(() => import('./button-block-sett
 export const EquationEditorLazy = dynamic(() => import('./equation-editor').then((m) => m.EquationEditor))
 export const LinkedDatabasePickerLazy = dynamic(() => import('./linked-database-picker').then((m) => m.LinkedDatabasePicker))
 export const EmojiPickerLazy = dynamic(() => import('./emoji-picker').then((m) => m.EmojiPicker))
+// 블록 코멘트의 말풍선(KM-1) — 열린 블록 스레드가 있을 때만 받는다
+export const BlockCommentMarksLazy = lazyPart(() => import('./block-comment-marks').then((m) => m.BlockCommentMarks))
+// 코멘트 쓰는 창 — 단축키로 열고 곧바로 치므로 편집기가 준비되면 미리 받는다
+export const CommentComposerLazy = lazyPart(() => import('./comment-composer').then((m) => m.CommentComposer))
 export const CodeLanguageMenuLazy = dynamic(() => import('./code-language-menu').then((m) => m.CodeLanguageMenu))
 export const CodeCaptionEditorLazy = dynamic(() => import('./code-caption-editor').then((m) => m.CodeCaptionEditor))
 export const ImageAltDialogLazy = dynamic(() => import('./image-alt-dialog').then((m) => m.ImageAltDialog))
@@ -56,7 +60,7 @@ export function prefetchEditorPopups(): void {
   prefetched = true
   // BD-4 — 비디오 · 파일 · 북마크 블록의 구현도 함께(그 블록이 처음 그려질 때 틀만 서고 비어 보이는 틈을 줄인다)
   prefetchBlockViews()
-  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls'), import('./block-gutter')]).catch(() => {
+  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls'), import('./block-gutter'), import('./comment-composer'), import('@/lib/comment/block-comment')]).catch(() => {
     prefetched = false
   })
 }

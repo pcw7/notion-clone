@@ -84,10 +84,12 @@ import type { AiEntry } from '@/lib/ai/usage'
 import {
   AiAskBarLazy,
   AiEditBarLazy,
+  BlockCommentMarksLazy as BlockCommentMarks,
   BlockGutterLazy as BlockGutter,
   ButtonBlockSettingsLazy,
   CodeCaptionEditorLazy,
   CodeLanguageMenuLazy,
+  CommentComposerLazy as CommentComposer,
   FloatingOutlineLazy,
   EmojiPickerLazy,
   EquationEditorLazy,
@@ -680,9 +682,12 @@ export function BodyEditor({
     commentDraft,
     setCommentDraft,
     canComment,
+    blockMarks,
     loadThreads,
     syncCommentTarget,
     openComposer,
+    openBlockComposer,
+    commentShortcut,
     submitComment,
   } = useInlineComments({ workspaceId, pageId, viewRef, boundDocRef, setStatus, router })
 
@@ -1193,6 +1198,7 @@ export function BodyEditor({
       // 제안 모드(SG-1)가 막은 편집(블록 나누기 · 서식 …)의 까닭 — 오류가 아니라 안내다
       onNotice: (message) => setStatus({ kind: 'notice', message }),
       openBlockMenu: () => openMenuRef.current?.(),
+      openComment: commentShortcut,
       // 코드 블록의 크롬 버튼(8a-2) — 목록 · 입력칸은 편집기 밖의 오버레이다.
       openCodeLanguageMenu: (id) => openCodeUi('language', id),
       openCodeCaption: (id) => openCodeUi('caption', id),
@@ -1861,7 +1867,9 @@ export function BodyEditor({
           }}
           inlineHost={inlineHost}
           databaseShape={databaseShape}
+          onComment={canComment ? openBlockComposer : undefined}
         />
+        {blockMarks.length > 0 && <BlockCommentMarks frameRef={frameRef} marks={blockMarks} onOpen={(id) => openCommentThread(pageId, id)} />}
 
         {moveUi?.turnIntoPage && (
           <TurnIntoPageFlowLazy
@@ -2131,46 +2139,7 @@ export function BodyEditor({
       )}
 
       {composing !== null && (
-        <div
-          role="dialog"
-          aria-label="고른 글자에 코멘트"
-          style={{ left: composing.left, top: composing.top + 24 }}
-          className="absolute z-20 flex w-72 flex-col gap-2 popover-surface p-3"
-        >
-          {/* 무엇에 다는지 보여 준다 — 앵커가 나중에 풀리지 않아도 이 글이 패널에 남는다(quoted_text). */}
-          <p className="truncate text-xs text-neutral-500">“{composing.quoted}”</p>
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void submitComment()
-            }}
-          >
-            <textarea
-              aria-label="고른 글자에 남길 코멘트"
-              autoFocus
-              value={commentDraft}
-              onChange={(e) => setCommentDraft(e.target.value)}
-              rows={2}
-              className="rounded border border-neutral-300 bg-transparent p-2 text-sm dark:border-neutral-700"
-            />
-            <div className="flex gap-1">
-              <button
-                type="submit"
-                className="rounded border border-neutral-300 px-2 py-0.5 text-xs disabled:opacity-50 dark:border-neutral-700"
-              >
-                남기기
-              </button>
-              <button
-                type="button"
-                onClick={() => setComposing(null)}
-                className="rounded border border-neutral-300 px-2 py-0.5 text-xs dark:border-neutral-700"
-              >
-                취소
-              </button>
-            </div>
-          </form>
-        </div>
+        <CommentComposer composing={composing} draft={commentDraft} onDraft={setCommentDraft} onSubmit={() => void submitComment()} onCancel={() => setComposing(null)} />
       )}
 
       {mentionUi.open && (

@@ -77,6 +77,8 @@ export type BlockMenuProps = {
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
   /** 표를 데이터베이스로 바꾼다(TD-1) — 서버에 쌓인 뒤 요청해야 해서 협업 연결을 가진 편집기가 한다(`body-editor.tsx`). */
   onTableToDatabase?: (blockId: string) => void
+  /** 블록 통째에 코멘트 쓰는 창을 연다(KM-1) — 코멘트를 쓸 수 없는 사람이면 없고 항목도 서지 않는다. */
+  onComment?: (blockId: string) => void
   /** 다른 페이지로 옮기기(MV-1) — 고르는 창 · 서버 명령은 협업 연결을 가진 편집기가 한다(`body-editor.tsx`). 없으면 항목이 서지 않는다. */
   moveBlocks?: {
     readonly suggesting: boolean
@@ -110,7 +112,7 @@ function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): D
 /** 메뉴 맨 아래 "마지막 편집" 한 줄의 높이(`.blk-menu-foot`) — 메뉴를 연 뒤에 온다. */
 const EDIT_INFO_HEIGHT_PX = 29
 
-export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, moveBlocks, inlineHost, databaseShape }: BlockMenuProps) {
+export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
   const buildItems = (pdfFiles: ReadonlySet<string>): MenuItem[] =>
     withTableStructureItems(view.state, blockMenuItems(
@@ -130,6 +132,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       (fileId) => pdfFiles.has(fileId),
       listMenuItem(view.state),
       moveBlocks === undefined ? null : { suggesting: moveBlocks.suggesting, online: moveBlocks.online },
+      onComment !== undefined,
     ))
   const [pdfFiles, setPdfFiles] = useState<ReadonlySet<string>>(() => new Set())
   // 연결 · 제안 모드가 바뀌면 "다른 페이지로 옮기기…"(MV-1)가 켜지고 꺼진다 — 그때와 PDF 임을 알았을 때만 다시 셈한다
@@ -235,6 +238,9 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
         break
       case 'turn_into_page':
         moveBlocks?.turnIntoPage(action.blockIds)
+        break
+      case 'comment':
+        onComment?.(action.blockId)
         break
       case 'delete': {
         // 사본이 있는 원본을 지우면 묻는다(⑬ · SB-4) — 고른 블록(서브트리)에 원본이 있을 때만 사본 수를 묻는다

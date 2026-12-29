@@ -104,6 +104,8 @@ export type BlockMenuAction =
   // 블록을 그 자리의 하위 페이지로(MV-2 · F-01-06 "Turn into Page") — 옮기기와 같이 서버 명령이다.
   | { readonly kind: 'turn_into_page'; readonly blockIds: readonly string[] }
   | { readonly kind: 'copy_link' }
+  // 블록 통째에 코멘트(KM-1 · F-05-07) — 쓰는 창은 부르는 쪽이 연다.
+  | { readonly kind: 'comment'; readonly blockId: string }
   | { readonly kind: 'delete' }
   // 번호 목록의 모양 · 시작 번호(LN-1 · `list-menu.ts`) — 목록의 머리에 적는다. 시작 번호는 메뉴가 입력을 받아 적는다(`value` 는 지금 값).
   | { readonly kind: 'list_format'; readonly headIds: readonly string[]; readonly format: ListFormat | null }
@@ -272,6 +274,8 @@ export function blockMenuItems(
   list: MenuItem | null = null,
   /** "다른 페이지로 옮기기…"(MV-1)를 세울 때 받는 것 — 없으면(읽기 전용 미리보기 따위) 항목이 서지 않는다. */
   move: MoveBlocksMenu | null = null,
+  /** 이 사람이 코멘트를 쓸 수 있다(KM-1) — 편집 권한과 다르다. */
+  canComment = false,
 ): MenuItem[] {
   const blocks = selectedBlocks(state)
   const sel = state.selection
@@ -431,6 +435,10 @@ export function blockMenuItems(
       enabled: blocks.length > 0,
       action: { kind: 'copy_link' },
     },
+    // 블록 하나를 골랐을 때만 선다(KM-1) — 하위 페이지 줄 · 본문 안의 데이터베이스도 된다
+    ...(canComment && blocks.length === 1
+      ? [{ id: 'comment', label: '코멘트', shortcut: shortcutDisplay('comment'), enabled: true, action: { kind: 'comment', blockId: blocks[0]!.id } } as const]
+      : []),
     {
       id: 'delete',
       label: '삭제',

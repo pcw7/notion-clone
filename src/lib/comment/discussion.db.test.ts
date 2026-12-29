@@ -207,6 +207,7 @@ describe('코멘트의 자리는 Y.Doc 이 정한다', () => {
     const [thread] = await threadsOf(owner, pageId)
     assert.equal(thread.blockId, newId)
     assert.equal(thread.onPage, false)
+    assert.equal(thread.anchor, null, '앵커 없이 블록 통째에 단 스레드다(KM-1 — 화면은 이것으로 가른다)')
     assert.equal(thread.orphaned, false, '본문에 있으므로 고아가 아니다')
   })
 

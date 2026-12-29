@@ -106,6 +106,8 @@ export type EditorKeymapDeps = CommandDeps & Pick<ToggleAllDeps, 'setCollapsedAl
   promptLink?: () => void
   /** Mod+/. 블록 메뉴를 여는 것도 UI 의 일이다(F-12-01 "블록 컨텍스트 메뉴"). */
   openBlockMenu?: () => void
+  /** Mod+Shift+M — 고른 글 · 블록에 코멘트 쓰는 창(KM-1). 열 수 없는 사람이면 false(키를 넘긴다). */
+  openComment?: () => boolean
   /** 골라진 블록 수식의 Enter — 입력창을 연다(Phase 2 1a · 오버레이는 UI 의 일이다). */
   openEquation?: (blockId: string) => void
   /** 인라인 수식의 입력창(Phase 2 1b) — 골라진 인라인 수식의 Enter · Ctrl/Cmd+Shift+E 로 넣은 빈 수식. */
@@ -227,6 +229,10 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
   if (deps.openBlockMenu) {
     bindings['Mod-/'] = openBlockMenuCommand(deps.openBlockMenu)
   }
+  if (deps.openComment) {
+    const comment = deps.openComment
+    bindings['Mod-Shift-m'] = () => comment()
+  }
 
   // 이미지 블록 하나를 고른 Space 는 크게 보기(IZ-1) · AI 에게 묻기(AI-2)는 빈 문단의 스페이스. 둘 다 아니면 키를 넘긴다(글자가 들어간다).
   if (deps.openAi || deps.openImageViewer) {
@@ -255,7 +261,7 @@ export function createEditorKeymap(deps: EditorKeymapDeps): KeyBindings {
 
 /** 읽기 전용에서도 도는 키 — 문서를 바꾸지 않는 것(블록 고르기 · 모두 고르기 · 블록 메뉴 · 토글 모두 열기 · 닫기). */
 const READ_ONLY_KEYS: ReadonlySet<string> = new Set(
-  ['Escape', 'ArrowUp', 'ArrowDown', 'Shift-ArrowUp', 'Shift-ArrowDown', 'Mod-a', 'Mod-/', 'Mod-Alt-t', 'Space'].map(normalizeKeys),
+  ['Escape', 'ArrowUp', 'ArrowDown', 'Shift-ArrowUp', 'Shift-ArrowDown', 'Mod-a', 'Mod-/', 'Mod-Shift-m', 'Mod-Alt-t', 'Space'].map(normalizeKeys),
 )
 
 /**

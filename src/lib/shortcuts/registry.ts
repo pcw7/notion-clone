@@ -90,6 +90,7 @@ export const SHORTCUTS = [
   { id: 'duplicate', keys: ['Mod-d'], display: 'Mod-D', scope: 'editor', group: 'blocks', label: '블록 복제', source: 'keymap' },
   { id: 'toggle-all', keys: ['Mod-Alt-t'], display: 'Mod-Alt-T', scope: 'editor', group: 'blocks', label: '이 페이지의 토글을 모두 열기 · 닫기(하나라도 닫혀 있으면 모두 연다)', source: 'keymap' },
   { id: 'block-menu', keys: ['Mod-/'], scope: 'editor', group: 'blocks', label: '블록 메뉴 열기', source: 'keymap' },
+  { id: 'comment', keys: ['Mod-Shift-m'], display: 'Mod-Shift-M', scope: 'editor', group: 'blocks', label: '고른 글 · 블록에 코멘트', source: 'keymap' },
   { id: 'select-block', keys: ['Escape'], display: 'Esc', scope: 'editor', group: 'blocks', label: '지금 블록 고르기', source: 'keymap' },
   { id: 'select-all-blocks', keys: ['Mod-a'], display: 'Mod-A', scope: 'editor', group: 'blocks', label: '모든 블록 고르기', source: 'keymap' },
 
