@@ -15,7 +15,18 @@ import type { EditorBlock } from './document.ts'
 import { docToPm, pmToDoc } from './pm-adapter.ts'
 import { findContainerById } from './pm-blocks.ts'
 import { blockSchema } from './schema.ts'
-import { closeMentionMenu, insertMention, MAX_MENTION_QUERY, mentionMenuPlugin, mentionMenuState } from './mention-menu.ts'
+import {
+  canCreateSubPageAt,
+  closeMentionMenu,
+  findTypedMention,
+  insertMention,
+  MAX_MENTION_QUERY,
+  MAX_WIKI_QUERY,
+  mentionMenuPlugin,
+  mentionMenuState,
+  samePageTitle,
+  typedMentionAt,
+} from './mention-menu.ts'
 
 const A = '00000000-0000-4000-8000-00000000000a'
 const USER = '00000000-0000-4000-8000-0000000000aa'
@@ -47,7 +58,7 @@ describe('트리거', () => {
     let s = type(caretAt(stateWith([blk(A)]), A, 0), '@')
     assert.equal(mentionMenuState(s).active, true)
     s = type(s, '김')
-    assert.deepEqual(mentionMenuState(s), { active: true, from: 3, query: '김' })
+    assert.deepEqual(mentionMenuState(s), { active: true, trigger: '@', from: 3, query: '김' })
 
     let t = type(caretAt(stateWith([blk(A, '안녕 ')]), A, 3), '@온')
     assert.equal(mentionMenuState(t).query, '온')
@@ -95,6 +106,89 @@ describe('트리거', () => {
     assert.ok(info)
     const back = s.apply(s.tr.setSelection(TextSelection.create(s.doc, info.contentPos + 1)))
     assert.equal(mentionMenuState(back).active, false)
+  })
+})
+
+describe('`[[` · `+` 의 여는 · 닫는 조건 (WL-1)', () => {
+  const typed = (before: string, text: string): EditorState => type(caretAt(stateWith([blk(A, before)]), A, before.length), text)
+
+  test('친 글 → 트리거 · 검색어', () => {
+    const table: readonly (readonly [string, string, string | null, string?])[] = [
+      // 앞의 글 · 친 글 · 열린 트리거(null 이면 닫힘) · 검색어
+      ['', '[[', '[[', ''],
+      ['a', '[[', '[[', ''],
+      ['참고:', '[[회의', '[[', '회의'],
+      ['', '[[두 낱말', '[[', '두 낱말'],
+      ['', '[[제목]', '[[', '제목'],
+      ['', '[', null],
+      ['', '[ ', null],
+      ['', '+', '+', ''],
+      ['a ', '+회의', '+', '회의'],
+      ['a', '+', null],
+      ['C', '++', null],
+      ['', '+1', null],
+      ['', '++', null],
+      ['', '+-', null],
+      ['', '+82', null],
+      ['', 'a + b', null],
+      ['', '+두 낱말', null],
+      ['', '1 + 2', null],
+    ]
+    for (const [before, text, trigger, query] of table) {
+      const menu = mentionMenuState(typed(before, text))
+      assert.equal(menu.active ? menu.trigger : null, trigger, `${before}|${text}`)
+      if (trigger !== null) assert.equal(menu.query, query, `${before}|${text}`)
+    }
+  })
+
+  test('`[[` 는 60자를 넘으면 · 트리거가 지워지면 · 닫으면 선다 않는다', () => {
+    assert.equal(mentionMenuState(typed('', `[[${'가'.repeat(MAX_WIKI_QUERY)}`)).active, true)
+    assert.equal(mentionMenuState(typed('', `[[${'가'.repeat(MAX_WIKI_QUERY + 1)}`)).active, false)
+    const open = typed('', '[[')
+    assert.equal(mentionMenuState(open.apply(open.tr.delete(open.selection.head - 1, open.selection.head))).active, false)
+    assert.equal(mentionMenuState(open.apply(closeMentionMenu(open.tr))).active, false)
+  })
+
+  test('`]]` 를 치면 닫으면서 그 자리와 제목을 한 번 알린다', () => {
+    const s = typed('앞 ', '[[두 낱말]]')
+    const menu = mentionMenuState(s)
+    assert.equal(menu.active, false)
+    assert.equal(menu.closed?.title, '두 낱말')
+    assert.equal(s.doc.textBetween(menu.closed!.from, menu.closed!.to), '[[두 낱말]]')
+    // 덧붙는 · 메타 트랜잭션이 뒤따라도 남는다 — 화면은 마지막 상태만 읽는다
+    assert.equal(mentionMenuState(s.apply(s.tr.setMeta('x', true))).closed?.title, '두 낱말')
+    assert.equal(mentionMenuState(type(s, 'x')).closed, undefined)
+  })
+
+  test('제목이 꼭 맞는가 — 앞뒤 빈칸 · 대소문자는 보지 않는다', () => {
+    assert.equal(samePageTitle(' Road Map ', 'road map'), true)
+    assert.equal(samePageTitle('Road', 'Road Map'), false)
+    assert.equal(samePageTitle('  ', ''), false)
+  })
+
+  test('코드 블록 · 인라인 코드 안에서는 셋 다 열지 않는다 · 붙여넣기도', () => {
+    const code = stateWith([{ id: A, type: 'code', title: [textRun('x ')] }])
+    const inline = stateWith([blk(A, 'x ')])
+    for (const text of ['@', '[[', '+']) {
+      assert.equal(mentionMenuState(type(caretAt(code, A, 2), text)).active, false, `코드 블록 ${text}`)
+      const marked = caretAt(inline, A, 2)
+      const s = type(marked.apply(marked.tr.addStoredMark(blockSchema.marks.code.create())), text)
+      assert.equal(mentionMenuState(s).active, false, `인라인 코드 ${text}`)
+      const pasted = caretAt(stateWith([blk(A)]), A, 0)
+      assert.equal(mentionMenuState(pasted.apply(pasted.tr.insertText(`a ${text}`))).active, false, `붙여넣기 ${text}`)
+    }
+  })
+
+  test('친 글의 자리는 블록 id 로 다시 찾는다 — 앞에 글이 끼어도', () => {
+    const s = typed('앞 ', '[[제목')
+    const at = typedMentionAt(s)
+    assert.deepEqual(at, { blockId: A, offset: 2, text: '[[제목' })
+    assert.equal(canCreateSubPageAt(s), true)
+    const moved = s.apply(s.tr.insertText('더 ', s.selection.$from.start()))
+    const found = findTypedMention(moved.doc, at!)
+    assert.ok(found)
+    assert.equal(moved.doc.textBetween(found.from, found.to), '[[제목')
+    assert.equal(findTypedMention(s.apply(s.tr.delete(at!.offset + s.selection.$from.start(), s.selection.head)).doc, at!), null)
   })
 })
 

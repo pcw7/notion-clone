@@ -75,7 +75,7 @@ import { bookmarkMetaOfResponse, bookmarkMetaSource } from '@/lib/editor/bookmar
 import { presencePeers, sameLocalPresence, type LocalPresence, type PresencePeer } from '@/lib/collab/presence'
 import { setPresenceMarkers } from '@/lib/editor/presence-plugin'
 import { PresenceStack } from './presence-stack'
-import { customEmojiImagePath, DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
+import { customEmojiImagePath, type PageIcon } from '@/lib/block/page-icon'
 import { searchCustomEmoji } from '@/lib/emoji/custom-emoji-rules'
 import { closeEmojiMenu } from '@/lib/editor/emoji-menu'
 import type { FormatToolbarAt } from './format-toolbar'
@@ -102,6 +102,7 @@ import {
   TurnIntoPageFlowLazy,
   prefetchEditorPopups,
   LinkHoverCardLazy,
+  MentionMenuListLazy,
   SuggestionCardLazy,
   SuggestionPanelLazy,
   TableControlsLazy as TableControls,
@@ -114,7 +115,7 @@ import { useLinkHover } from './use-link-hover'
 import { useFindInPage } from './use-find-in-page'
 import { useInlineComments } from './use-inline-comments'
 import { useSlashActions } from './use-slash-actions'
-import { CLOSED_MENU, useMentionMenus, type MentionRow, type MenuUi } from './use-mention-menus'
+import { CLOSED_MENU, useMentionMenus, type MenuUi } from './use-mention-menus'
 import { useSuggestionCards } from './use-suggestion-cards'
 import { loadEmojiCatalog } from './emoji-catalog-loader'
 import { randomEmoji } from '@/lib/emoji/catalog'
@@ -131,15 +132,10 @@ import { rememberColor } from '@/lib/editor/last-color'
 import { COMMENT_REVEAL_EVENT, openCommentThread, openCommentThreadsAt, type CommentRevealDetail } from './comment-events'
 import { BODY_VIEW_EVENT, type BodyViewRequest } from './word-count-events'
 import { listenMarquee } from './marquee-listen'
-import { PageIconView } from '../page-icon-view'
 import { mergeRefLabels } from '@/lib/editor/ref-labels'
 import { PAGE_TRAIL_EVENT, TREE_CHANGED_EVENT } from '../tree-live-events'
-import { PersonAvatar } from '@/app/person-avatar'
-import { groupMemberCountLabel, type EmojiLabel } from '@/lib/editor/mention-label'
-import { dateMentionCandidates, reminderMentionCandidates } from '@/lib/editor/date-mention-candidates'
-import { localDateString } from '@/lib/editor/date-mention'
+import type { EmojiLabel } from '@/lib/editor/mention-label'
 import { closeMentionMenu, mentionMenuState } from '@/lib/editor/mention-menu'
-import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import { findCounter, findStateOf } from '@/lib/editor/find-in-page'
 import { presentIds, readCollapsed, writeCollapsed } from '@/lib/editor/toggle-memory'
 import { MENU_IDS, comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, setComboboxTarget } from '@/lib/editor/combobox-a11y'
@@ -705,11 +701,11 @@ export function BodyEditor({
     composingIme,
     mentionUi,
     setMentionUi,
+    mentionRows,
+    mentionBusy,
     pasteRange,
     setPasteRange,
     PasteUrlMenu,
-    mentionList,
-    mentionEnterAt,
     emojiUi,
     setEmojiUi,
     emojiList,
@@ -722,6 +718,12 @@ export function BodyEditor({
     syncMenu,
   } = useMentionMenus({
     workspaceId,
+    pageId,
+    editable,
+    suggesting,
+    setStatus,
+    router,
+    pageRefTitlesRef,
     viewRef,
     mentionLabelsRef,
     pageIconsRef,
@@ -731,7 +733,6 @@ export function BodyEditor({
     redrawNodeViews,
     setMenu,
   })
-  const mentionCandidates = mentionList.items
 
   /**
    * 하위 페이지 만들기 (F-02-13 · CRDT 6b · 6d).
@@ -1455,7 +1456,7 @@ export function BodyEditor({
       view.dom.addEventListener('compositionend', () => {
         composingIme.current = false
         const state = mentionMenuState(view.state)
-        if (state.active) fetchMentionCandidates(state.query)
+        if (state.active) fetchMentionCandidates(state.query, state.trigger)
       })
       reveal()
       // 이 문서에 달린 스레드를 그린다. 다시 붙을 때마다 읽는다 — 그 사이에 남이 단 코멘트가 있을 수 있다.
@@ -1667,56 +1668,6 @@ export function BodyEditor({
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [menu.open, menu.index, items, execute])
-
-  // `@` 메뉴의 줄들 — 날짜(친 글에서 곧바로 읽는다 · 서버에 묻지 않는다)가 사람 · 페이지 **위에**. 위/아래 · Enter 가 이 한 줄 목록으로 돈다.
-  const mentionRows = useMemo<MentionRow[]>(() => {
-    if (!mentionUi.open) return mentionCandidates
-    const today = localDateString()
-    const dates = dateMentionCandidates(mentionUi.query, today).map((d) => ({ kind: 'date' as const, id: d.start, label: d.label, start: d.start }))
-    // `remind내일` · `리마인더내일` · `알림내일`(RM-2) — 날짜 후보 위에 "리마인더: 내일 오전 9시"
-    const reminds = reminderMentionCandidates(mentionUi.query, today).map((d) => ({ kind: 'date' as const, id: `remind:${d.start}`, label: d.label, start: d.start, remind: true }))
-    return [...reminds, ...dates, ...mentionCandidates]
-  }, [mentionUi.open, mentionUi.query, mentionCandidates])
-  const dateRowCount = mentionRows.length - mentionCandidates.length
-
-  // 기억해 둔 Enter(FX-26) — 답이 오면 첫 줄. 캐럿이 옮겨 갔거나 줄이 없으면 아무것도 넣지 않는다
-  const mentionPending = useHeldEnter(mentionUi.open ? mentionUi.query : null, mentionList, () => {
-    if (viewRef.current?.state.selection.head === mentionEnterAt.current && mentionRows[0]) pickMention(mentionRows[0])
-  })
-
-  // `@` 메뉴의 키 조작 — 슬래시 메뉴와 같은 규칙(IME 조합 중엔 손대지 않고, 먹은 키는 에디터까지 보내지 않는다).
-  useEffect(() => {
-    if (!mentionUi.open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      // 편집기 자체가 포커스를 가진 키만(슬래시 메뉴와 같은 까닭 · 8a-2).
-      if (event.target !== viewRef.current?.dom) return
-      if (event.isComposing) return
-      if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) event.stopPropagation()
-      const count = Math.max(mentionRows.length, 1)
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') mentionPending.arrow(mentionRows.length > 0)
-      if (event.key === 'ArrowDown') {
-        event.preventDefault()
-        setMentionUi((m) => ({ ...m, index: (m.index + 1) % count }))
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault()
-        setMentionUi((m) => ({ ...m, index: (m.index - 1 + count) % count }))
-      } else if (event.key === 'Enter' || event.key === 'Tab') {
-        event.preventDefault()
-        const candidate = mentionRows[mentionUi.index]
-        mentionEnterAt.current = viewRef.current?.state.selection.head ?? 0
-        // 날짜 줄은 지금 친 글로 만든 것이라 기다리지 않는다
-        if (candidate?.kind !== 'date' && mentionPending.enter(event.repeat) !== 'pick') return
-        if (candidate) pickMention(candidate)
-      } else if (event.key === 'Escape') {
-        event.preventDefault()
-        const view = viewRef.current
-        // Esc 는 친 글자(`@온보`)를 남긴 채 닫는다(07 F-07-08 엣지 표).
-        if (view) view.dispatch(closeMentionMenu(view.state.tr))
-      }
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [mentionUi.open, mentionUi.index, mentionRows, pickMention, mentionPending, mentionEnterAt, setMentionUi])
 
   // `:` 메뉴의 후보 — 쿼리가 한 글자 이상일 때만(정본 ⑧). 목록이 로컬이라 곧바로 찾는다.
   const emojiCandidates = useMemo(
@@ -2163,62 +2114,7 @@ export function BodyEditor({
       )}
 
       {mentionUi.open && (
-        <ul
-          id={MENU_IDS.mention.listbox}
-          role="listbox"
-          aria-label="멘션"
-          aria-busy={isStaleList(mentionUi.query, mentionList)}
-          style={{ left: mentionUi.left, top: mentionUi.top }}
-          className="absolute z-10 max-h-72 w-64 overflow-auto popover-surface py-1"
-        >
-          {mentionRows.length === 0 && (
-            // 07 F-07-08: 후보 0건이어도 팝업을 닫지 않는다 — 비어 있다고 말해 준다.
-            <li className="px-3 py-1.5 text-sm text-neutral-500">
-              {mentionUi.query === '' ? '사람이나 페이지 이름을 입력하세요' : '일치하는 사람 · 그룹 · 페이지가 없습니다'}
-            </li>
-          )}
-          {mentionRows.map((candidate, i) => (
-            <li key={`${candidate.kind}:${candidate.id}`}>
-              {i === 0 && dateRowCount > 0 && (
-                // 날짜 묶음 머리(RM-1) — 날짜 후보가 있을 때만, 사람 · 페이지 위에
-                <div className="px-3 pt-1 text-xs text-neutral-400" aria-hidden="true">날짜</div>
-              )}
-              {i === dateRowCount && dateRowCount > 0 && mentionCandidates.length > 0 && (
-                <div className="mt-1 border-t border-neutral-200 px-3 pt-1 text-xs text-neutral-400 dark:border-neutral-700" aria-hidden="true">사람 · 페이지</div>
-              )}
-              <button
-                type="button"
-                id={MENU_IDS.mention.option(i)}
-                role="option"
-                aria-selected={i === mentionUi.index}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => pickMention(candidate)}
-                onMouseEnter={() => setMentionUi((m) => ({ ...m, index: i }))}
-                className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm ${
-                  i === mentionUi.index ? 'bg-neutral-100 dark:bg-neutral-800' : ''
-                }`}
-              >
-                {/* 꼬리표 · 아이콘은 줄어들지 않는다 — 긴 제목이 꼬리표를 "페이 / 지"로 꺾었다(8c-2 화면 확인). */}
-                <span className="flex-none whitespace-nowrap text-xs text-neutral-400">{candidate.kind === 'date' ? (candidate.remind === true ? '리마인더' : '날짜') : candidate.kind === 'user' ? '사람' : candidate.kind === 'group' ? '그룹' : candidate.database === true ? '데이터베이스' : '페이지'}</span>
-                {candidate.kind === 'page' && <PageIconView icon={candidate.icon} fallback glyph={candidate.database === true ? DATABASE_GLYPH : undefined} />}
-                {candidate.kind === 'user' && <PersonAvatar userId={candidate.id} name={candidate.label} avatarUrl={candidate.avatarUrl} size={18} />}
-                {candidate.kind === 'date' ? (
-                  <span data-testid={candidate.remind === true ? 'mention-remind-option' : 'mention-date-option'} data-date={candidate.start}>
-                    {candidate.label}
-                    <span className="ml-2 text-xs text-neutral-400">{candidate.start}</span>
-                  </span>
-                ) : candidate.kind === 'group' ? (
-                  <span data-testid="mention-group-option" data-group-id={candidate.id}>
-                    @{candidate.label}
-                    <span className="ml-2 text-xs text-neutral-400" data-testid="mention-group-count">{groupMemberCountLabel(candidate.memberCount)}</span>
-                  </span>
-                ) : (
-                  <span>{candidate.kind === 'user' ? `@${candidate.label}` : candidate.label || '제목 없음'}</span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <MentionMenuListLazy ui={mentionUi} rows={mentionRows} busy={mentionBusy} onPick={pickMention} onHover={(index) => setMentionUi((m) => ({ ...m, index }))} />
       )}
 
       {pasteRange !== null && PasteUrlMenu !== null && viewRef.current !== null && (
