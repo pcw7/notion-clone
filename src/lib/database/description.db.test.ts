@@ -22,7 +22,7 @@ import { readPublicPage } from '../publish/public-read.ts'
 import { createDatabase, createInlineDatabase, getDatabase, setDatabaseDescription } from './database.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
 import { addProperty, updateProperty } from './property.ts'
-import { getView, listViews } from './view.ts'
+import { getView, listViews } from './view-read.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

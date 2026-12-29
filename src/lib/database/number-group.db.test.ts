@@ -22,7 +22,8 @@ import { createDatabase } from './database.ts'
 import { addProperty, getSchema } from './property.ts'
 import { createRow } from './row.ts'
 import { createView, updateView } from './view.ts'
-import { moveRow, queryGroups, type GroupsPage } from './group.ts'
+import { queryGroups, type GroupsPage } from './group.ts'
+import { moveRow } from './group-move.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

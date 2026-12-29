@@ -26,7 +26,7 @@ import { createDatabase, createInlineDatabase, getDatabase, listDatabases } from
 import { getSchema } from './property.ts'
 import { createRow } from './row.ts'
 import { queryRows } from './query.ts'
-import { getView } from './view.ts'
+import { getView } from './view-read.ts'
 import { trashDataSource } from './data-source.ts'
 import { planExport } from '../export/plan.ts'
 import { readExportSnapshot } from '../export/snapshot.ts'

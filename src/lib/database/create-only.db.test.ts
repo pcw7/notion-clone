@@ -29,7 +29,8 @@ import { addProperty, addSelectOption, deleteProperty, getSchema, restorePropert
 import { queryRows } from './query.ts'
 import { createRow, updateCells } from './row.ts'
 import { createRowFromTemplate, createTemplate, listTemplates } from './template.ts'
-import { createView, getView, updateView } from './view.ts'
+import { createView, updateView } from './view.ts'
+import { getView } from './view-read.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

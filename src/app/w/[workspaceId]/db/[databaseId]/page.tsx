@@ -82,7 +82,7 @@ import { getDatabase, listDatabaseAncestors, type DatabaseAccess, type DatabaseD
 import { databaseLockState, lockNote, type LockState } from '@/lib/permissions/lock'
 import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 import type { SessionContext } from '@/lib/auth/session-context'
-import { getView, listViews, type ViewDetail, type ViewSummary } from '@/lib/database/view'
+import { getView, listViews, type ViewDetail, type ViewSummary } from '@/lib/database/view-read'
 import { createGate, dashboardGrid, widgetBodyPx, WIDGET_READ_CONCURRENCY, WIDGET_ROW_LIMIT, type Gate } from '@/lib/database/dashboard-grid'
 import { DashboardView, WidgetUnavailable } from './dashboard-view'
 import { normalizeSearch } from '@/lib/database/search'

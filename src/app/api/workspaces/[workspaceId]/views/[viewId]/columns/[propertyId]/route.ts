@@ -14,7 +14,7 @@
  */
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
-import { moveViewColumn, setViewColumn } from '@/lib/database/view'
+import { moveViewColumn, setViewColumn } from '@/lib/database/view-column-settings'
 import { viewFailureStatus } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/views/[viewId]/columns/[propertyId]'>

@@ -22,7 +22,9 @@ import { query } from '../db/pool.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { setDatabaseLock } from '../permissions/lock.ts'
 import { createDatabase } from './database.ts'
-import { createView, listViews, moveView } from './view.ts'
+import { createView } from './view.ts'
+import { listViews } from './view-read.ts'
+import { moveView } from './view-tabs.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

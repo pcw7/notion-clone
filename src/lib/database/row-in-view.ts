@@ -15,7 +15,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { query } from '../db/pool.ts'
 import { queryRows } from './query.ts'
 import { normalizeSearch } from './search.ts'
-import { getView, type ViewDetail } from './view.ts'
+import { getView, type ViewDetail } from './view-read.ts'
 import { nestsSubItems, subItemPairOf } from './view-columns.ts'
 
 /** 이 사람이 보는 그 뷰에 그 행이 서는가. 판정할 수 없으면 null(뷰를 볼 수 없다 · 다른 data source 의 뷰다). */

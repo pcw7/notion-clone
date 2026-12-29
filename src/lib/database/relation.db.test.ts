@@ -44,7 +44,8 @@ import {
   MAX_LINKS_PER_REQUEST,
   MAX_RELATION_CANDIDATES,
 } from './relation.ts'
-import { createView, getView } from './view.ts'
+import { createView } from './view.ts'
+import { getView } from './view-read.ts'
 import { queryRows } from './query.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

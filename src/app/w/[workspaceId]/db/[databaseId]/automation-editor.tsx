@@ -26,7 +26,7 @@ import { isOrCondition, MAX_OR_LEAVES, type TriggerMode } from '@/lib/automation
 import type * as api from './table-api'
 import * as automationApi from './table-api-automation'
 import { ActionListEditor, toAction, toDraft, type ActionDraft } from './action-editor'
-import { RuleValue } from './view-toolbar'
+import { RuleValue } from './rule-value'
 
 /** 트리거는 5개까지(서버 `MAX_TRIGGERS` 와 같다 — 넘으면 서버도 거절한다). */
 const MAX_TRIGGERS = 5

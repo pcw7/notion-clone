@@ -49,7 +49,9 @@ import { createDatabase } from './database.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
 import type { FilterNode } from './filter.ts'
 import { createFormView, readForm, setFormQuestions, updateFormSettings } from './form.ts'
-import { moveRow, moveRows, queryGroupCalculations, queryGroupColumnCalculations, queryGroupPlaces, queryGroupRows, queryGroupSummary, queryGroups } from './group.ts'
+import { queryGroupPlaces, queryGroupRows, queryGroups } from './group.ts'
+import { moveRow, moveRows } from './group-move.ts'
+import { queryGroupCalculations, queryGroupColumnCalculations, queryGroupSummary } from './group-calculations.ts'
 import { queryMapPins } from './map-query.ts'
 import { addProperty, addSelectOption, deleteProperty, getSchema } from './property.ts'
 import { queryRows } from './query.ts'
@@ -63,25 +65,12 @@ import { createRow, updateCells } from './row.ts'
 import { readScreenBundle } from './screen-bundle.ts'
 import { createTemplate } from './template.ts'
 import { MAX_PERSONAL_VIEWS } from './view-owner.ts'
-import {
-  ackViewNotices,
-  createView,
-  createViewIn,
-  deleteView,
-  duplicateView,
-  getView,
-  listViewNotices,
-  listViews,
-  moveView,
-  moveViewColumn,
-  publishPersonalView,
-  resetPersonalView,
-  setPersonalView,
-  setViewColumn,
-  shareView,
-  updateView,
-  type CreateViewType,
-} from './view.ts'
+import { createView, createViewIn, updateView, type CreateViewType } from './view.ts'
+import { ackViewNotices, listViewNotices } from './view-notices.ts'
+import { deleteView, duplicateView, moveView, shareView } from './view-tabs.ts'
+import { getView, listViews } from './view-read.ts'
+import { moveViewColumn, setViewColumn } from './view-column-settings.ts'
+import { publishPersonalView, resetPersonalView, setPersonalView } from './view-personal.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

@@ -42,7 +42,8 @@ import { computeRollups } from './rollup.ts'
 import { EMPTY_ROLLUP_PAGE, MAX_ROLLUP_ROWS, type RollupPage } from './rollup-functions.ts'
 import { createRowIn } from './row.ts'
 import type { ViewColumn } from './view-columns.ts'
-import { readView, seedViewProperties, type ViewDetail } from './view.ts'
+import { seedViewProperties } from './view.ts'
+import { readView, type ViewDetail } from './view-read.ts'
 
 /** 한 레이아웃의 관련 탭 상한 — 탭마다 뷰 하나 · 행 페이지를 열 때마다 목록을 판정한다. */
 export const MAX_LAYOUT_TABS = 20

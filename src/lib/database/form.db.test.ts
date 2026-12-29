@@ -30,7 +30,9 @@ import { setWorkspacePlan } from '../billing/plan.ts'
 import { createDatabase } from './database.ts'
 import { createFormView, readForm, setFormQuestions, updateFormSettings } from './form.ts'
 import { addProperty, addSelectOption, deleteProperty, getSchema, restoreProperty } from './property.ts'
-import { deleteView, listViews, updateView } from './view.ts'
+import { updateView } from './view.ts'
+import { deleteView } from './view-tabs.ts'
+import { listViews } from './view-read.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

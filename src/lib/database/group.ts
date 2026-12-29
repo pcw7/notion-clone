@@ -1,6 +1,9 @@
 /**
  * 그룹 · 보드 — 보드 4a조각 (F-04-11 Group by · F-04-03 Board 의 서버 쪽)
  *
+ * 여기는 뷰 열기 · 그룹 키 · SQL 조각 · 읽기다. 카드 옮기기는 `group-move.ts`, 차트 · 머리 · 열 집계의 계산은 `group-calculations.ts` (HC-8).
+ * 아래 머리말의 규칙(그룹 키 · 순서 · 드롭)은 셋이 함께 지킨다.
+ *
  * 정본: 00-canonical-data-model.md §3.6 (`view.group_by` · `row_position`) · §3.5 불변식 R1
  *       04-database-views.md F-04-11 (버킷 규칙 · 2단계 질의) · F-04-03 (드롭 = 셀 값 + 순서)
  *
@@ -54,50 +57,35 @@
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
+import { withReadTransaction, type Tx } from '../db/tx.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps, readableScopes } from '../permissions/effective.ts'
-import { orderKeysBetween } from '../block/order-key.ts'
-import { textRun, type ValidationIssue } from '../contracts/rich-text.ts'
+import type { ValidationIssue } from '../contracts/rich-text.ts'
 import {
   compileCursor,
   compileFilter,
   compileSorts,
   filterTypeOf,
   ParamBag,
-  UNGROUPED_ORDER_KEY,
   type CompiledSort,
   type FilterContext,
   type FilterNode,
   type PropertyTypes,
   type SortKey,
 } from './filter.ts'
-import { movedMultiSelect } from './board-drag.ts'
 import { refreshDerivedForView } from './derived-values.ts'
 import {
   STATUS_GROUP_KINDS,
   hasOptionRegistry,
   isGroupableType,
-  optionValue,
   readStatusDefault,
-  type CellValue,
-  type DateValue,
   type GroupableType,
   type SelectOption,
   type StatusGroupKind,
 } from './property-types.ts'
 import { readOptionsOf } from './options.ts'
-import {
-  isBucketKey,
-  isDateUnit,
-  isWeekStart,
-  relativeDayOf,
-  shiftDateValue,
-  todayIn,
-  type DateUnit,
-  type WeekStart,
-} from './date-group.ts'
-import { isNumberBucketKey, isNumberSize, shiftNumber } from './number-group.ts'
+import { isBucketKey, isDateUnit, isWeekStart, todayIn, type DateUnit, type WeekStart } from './date-group.ts'
+import { isNumberBucketKey, isNumberSize } from './number-group.ts'
 import { isInitialKey, isTextMode, type TextMode } from './text-group.ts'
 import { SORTABLE_GROUP_TYPES, bucketKeySql, isDataBucket, orderBuckets, readDataBucket } from './group-bucket.ts'
 import { readWeekStartSettingFor } from '../settings/locale-read.ts'
@@ -113,8 +101,7 @@ import {
   type RowRow,
 } from './query.ts'
 import { ROW_ORIGIN_COLUMNS } from './row-origin.ts'
-import { readRow, updateCellsIn, type RowFailure, type RowSummary } from './row.ts'
-import { checkIds, lockTargets } from './row-bulk.ts'
+import type { RowFailure } from './row.ts'
 import { MAX_QUERY_LIMIT } from './limits.ts'
 import { calculationResult, canCalculate, isCalculation, type Calculation, type CalculationResult } from './calculations.ts'
 import {
@@ -123,14 +110,12 @@ import {
   NO_STATUS_GROUP_IDS,
   EMPTY_STATS_ROW,
   statsJsonSql,
-  type CalculatedColumn,
-  type Calculations,
   type StatsRow,
 } from './calculate.ts'
 import { compileSearch } from './search.ts'
 import { canViewOwnerDatabase } from './source-access.ts'
-import { canViewRow, restrictedRowsSql, rowsAccessIn, type RowsAccess } from './row-access.ts'
-import { touchPersonalView, visibleViewSql } from './view-owner.ts'
+import { restrictedRowsSql, rowsAccessIn, type RowsAccess } from './row-access.ts'
+import { visibleViewSql } from './view-owner.ts'
 import { isCardView } from './view-columns.ts'
 import { readSubItemDisplay } from './sub-item-scope.ts'
 
@@ -393,60 +378,10 @@ export type SubGroupsPage = {
   readonly groups: readonly SubGroup[]
 }
 
-/** 그룹 머리의 계산만(2d-3) — 카드를 옮긴 뒤 머리의 값을 다시 받는다. 행은 읽지 않는다. */
-export type GroupCalculationsPage = {
-  readonly calculation: GroupCalculation | null
-  /** 그룹 키 → 값. 계산이 없으면 비어 있다. */
-  readonly values: Readonly<Record<string, CalculationResult>>
-}
-
 export type GroupRowsPage = {
   readonly rows: readonly QueriedRow[]
   readonly hasMore: boolean
   readonly nextCursor: string | null
-}
-
-export type MoveRowInput = {
-  readonly rowId: string
-  /** 놓을 그룹. 옵션 id · `'true'`/`'false'` · `''`. */
-  readonly groupKey: string
-  /** 이 행 **앞**에 놓는다. `null` 이면 열의 맨 뒤. 정렬이 걸린 뷰에서는 무시된다. */
-  readonly beforeRowId?: string | null
-  /** 화면이 쓰고 있는 뷰 검색어(2e-1) — 옮긴 뒤 "아직 이 보드에 서는가"(`inView`)를 물을 때만 쓴다. 이동 자체에는 상관없다. */
-  readonly search?: string | null
-  /**
-   * 덩이 안의 차례만 바꾼다(표의 그룹 G-2b · 정본 [보강 G-1] ⑦) — 그 행이 지금 이 그룹이 아니면 셀을 쓰지 않고 거부한다(`not_found` —
-   * 화면이 낡았다). 표는 고쳐서 다른 그룹 값이 된 행을 고친 덩이에 남기므로(④), 그 행을 덩이 안에서 끌면 보드의 규칙으론 값이 되돌아간다.
-   */
-  readonly within?: boolean
-  /** 보는 사람의 오늘(B-3 · `YYYY-MM-DD`) — 상대 날짜 그룹의 키를 셀 때. 없으면 UTC 의 오늘. */
-  readonly today?: string | null
-  /** 놓을 가로줄(B-4a · 하위 그룹이 있는 보드). 주지 않으면 그 행의 지금 가로줄에 남는다. */
-  readonly subGroupKey?: string
-  /** 끈 열(PT-1b · 다중 선택) — 행이 여러 열에 서므로 어느 열에서 끌었는지 알려야 그 값만 빼고 놓은 열의 값을 더한다. 열이 하나뿐이면 생략할 수 있다. */
-  readonly fromGroupKey?: string
-}
-
-export type MoveOutcome = {
-  readonly row: RowSummary
-  readonly groupKey: string
-  /** 놓인 가로줄(B-4a) — 하위 그룹이 없으면 null. */
-  readonly subGroupKey: string | null
-  /** 순서를 저장했는가. 정렬이 걸린 뷰면 false — 셀 값만 바뀌었다. */
-  readonly positioned: boolean
-  /**
-   * 옮긴 행이 아직 이 보드에 서는가(10n-15 · 정본 §3.6 [보강] 옮긴 카드가 보드의 조건 밖으로 나가면) — 보드가 행을 고르는 술어 그대로
-   * (권한 · 이 사람이 실제로 보는 필터 · 하위 항목 · 화면이 보낸 검색어). 거짓이면 화면이 안내한다(F-04-03 · F-04-24).
-   */
-  readonly inView: boolean
-}
-
-/** 여러 카드를 함께 옮긴다(MR-3) — `rowIds` 는 화면의 차례이고 놓은 자리에 그 차례로 붙어 선다. 나머지는 한 장과 같다. */
-export type MoveRowsInput = Omit<MoveRowInput, 'rowId'> & { readonly rowIds: readonly string[] }
-
-export type MoveRowsOutcome = Omit<MoveOutcome, 'row' | 'inView'> & {
-  /** 옮긴 행들(보낸 차례) · 행마다 아직 이 보드에 서는가. */
-  readonly moved: readonly { readonly row: RowSummary; readonly inView: boolean }[]
 }
 
 export type GroupFailure = RowFailure | 'not_grouped' | 'too_many_rows'
@@ -460,15 +395,15 @@ export type GroupResult<T> =
       readonly currentVersion?: string
     }
 
-const fail = (reason: GroupFailure): GroupResult<never> => ({ ok: false, reason })
+export const fail = (reason: GroupFailure): GroupResult<never> => ({ ok: false, reason })
 
-function isFailure<T>(v: T | GroupResult<never>): v is GroupResult<never> {
+export function isFailure<T>(v: T | GroupResult<never>): v is GroupResult<never> {
   return typeof v === 'object' && v !== null && 'ok' in v
 }
 
 // ── 뷰 열기 ───────────────────────────────────────────────────────────
 
-type Board = {
+export type Board = {
   readonly viewId: string
   /** 내 개인 뷰인가(OV-1) — 자리를 옮기는 권한과 신호가 다르다(`moveRow`). */
   readonly personal: boolean
@@ -522,7 +457,7 @@ type Board = {
  * 그룹 축 하나의 설정(B-4a) — 열(`group_by`)과 가로줄(`sub_group_by`)이 같은 규칙(키 식 · 목록 · 키 판정 · 놓을 때의 값)을 쓴다. 보드는
  * 열의 축이기도 하다(`Board` 가 이 필드를 다 갖는다).
  */
-type GroupAxis = Pick<
+export type GroupAxis = Pick<
   Board,
   | 'groupBy'
   | 'propertyType'
@@ -549,7 +484,7 @@ export type BoardReadInput = { readonly search?: string | null; readonly today?:
  * 개인 뷰(OV-1)는 주인에게만 열린다. 주인이면 `edit_content` 자리에서도 볼 수 있으면 된다 — 여기서 그것을 묻는 것은 **이 뷰 안의 자리**뿐이고
  * 개인 뷰의 자리는 나만 본다. 열을 옮겨 값이 바뀌는 쓰기는 `updateCellsIn` 이 그 행의 내용 권한을 따로 묻는다.
  */
-async function openBoard(
+export async function openBoard(
   tx: Tx,
   ctx: SessionContext,
   viewId: string,
@@ -669,7 +604,7 @@ async function readOptions(tx: Tx, propertyId: string): Promise<SelectOption[]> 
  */
 type CatalogEntry = { key: string; option: SelectOption | null; statusGroup: StatusGroupKind | null; fillOptionId: string | null }
 
-function catalogOf(board: GroupAxis, counted: ReadonlyMap<string, unknown> = new Map()): CatalogEntry[] {
+export function catalogOf(board: GroupAxis, counted: ReadonlyMap<string, unknown> = new Map()): CatalogEntry[] {
   const none = { option: null, statusGroup: null, fillOptionId: null }
   // 날짜(B-1) — 그룹은 옵션이 아니라 데이터에서 나온다: 필터 · 검색 · 권한을 지난 행이 든 버킷들(날짜 오름차순) · 값 없음이 맨 앞
   // 숫자(B-2)도 그렇다 — 구간들은 **숫자 오름차순**(글자 순이면 -10 · 100 · 20)
@@ -697,7 +632,7 @@ function catalogOf(board: GroupAxis, counted: ReadonlyMap<string, unknown> = new
 /**
  * 이 보드의 그룹 키인가 — 놓을 열 · 읽을 열을 받을 때. 날짜(B-1)는 데이터에 없어도 그 단위의 버킷 키면 된다(빈 달에도 놓을 수 있다).
  */
-function isGroupKeyOf(board: GroupAxis, key: string): boolean {
+export function isGroupKeyOf(board: GroupAxis, key: string): boolean {
   if (board.dateUnit !== null) return key === NO_VALUE_KEY || isBucketKey(key, board.dateUnit, board.weekStart)
   if (board.numberSize !== null) return key === NO_VALUE_KEY || isNumberBucketKey(key, board.numberSize)
   // 글 그대로(B-2b)는 아무 글이나 키다(놓으면 그 글이 된다) · 첫 글자는 그 머리들만
@@ -706,7 +641,7 @@ function isGroupKeyOf(board: GroupAxis, key: string): boolean {
 }
 
 /** 범주 열에 들어오는 카드가 받는 옵션 — 기본 옵션이 그 범주면 그것, 아니면 그 범주의 첫 옵션(옵션 순서). 없으면 null(10n-27). */
-function fillOptionOf(board: GroupAxis, kind: StatusGroupKind): string | null {
+export function fillOptionOf(board: GroupAxis, kind: StatusGroupKind): string | null {
   const inGroup = board.options.filter((o) => o.group === kind)
   return inGroup.find((o) => o.id === board.defaultOptionId)?.id ?? inGroup[0]?.id ?? null
 }
@@ -747,12 +682,12 @@ const MANUAL_ORDER: CompiledSort = {
 const CELL_SEPARATOR = '\u001f'
 
 /** 그 칸의 키 — 하위 그룹이 없으면 열 키 그대로. */
-function cellKeyOf(board: Board, groupKey: string, subKey: string | null): string {
+export function cellKeyOf(board: Board, groupKey: string, subKey: string | null): string {
   return board.sub === null ? groupKey : `${groupKey}${CELL_SEPARATOR}${subKey ?? NO_VALUE_KEY}`
 }
 
 /** 칸 키를 열 키 · 가로줄 키로 — 하위 그룹이 없으면 가로줄은 null. */
-function splitCell(board: Board, cell: string): readonly [string, string | null] {
+export function splitCell(board: Board, cell: string): readonly [string, string | null] {
   if (board.sub === null) return [cell, null]
   const at = cell.indexOf(CELL_SEPARATOR)
   return at < 0 ? [cell, NO_VALUE_KEY] : [cell.slice(0, at), cell.slice(at + 1)]
@@ -779,7 +714,7 @@ function multiJoin(board: GroupAxis, params: ParamBag, alias: string): string {
  * 열 · 가로줄의 셀을 잇는 JOIN 과 키 식(B-4a) — 열은 `gv` · 가로줄은 `sv`. 칸 키 식(`cellExpr`)이 자리(`row_position.group_key`) · 칸 소속에
  * 쓰인다 — 하위 그룹이 없으면 열 키 식 그대로.
  */
-function cellSql(board: Board, params: ParamBag): { joins: string; keyExpr: string; subKeyExpr: string | null; cellExpr: string } {
+export function cellSql(board: Board, params: ParamBag): { joins: string; keyExpr: string; subKeyExpr: string | null; cellExpr: string } {
   const gp = params.bind(board.groupBy.property_id)
   const keyExpr = keyExprOf(board, params)
   const gvJoin = `LEFT JOIN page_property_value gv ON gv.page_id = p.id AND gv.property_id = ${gp}${multiJoin(board, params, 'gv')}`
@@ -806,7 +741,7 @@ type Compiled = {
 }
 
 /** 살아 있는 정렬 키가 있는가. 없으면(전부 지워진 프로퍼티) 수동 순서다 — 사용자에게는 정렬이 없는 것과 같다. */
-function hasLiveSort(board: Board): boolean {
+export function hasLiveSort(board: Board): boolean {
   return board.sorts.some((s) => filterTypeOf(board.types.get(s.property_id)) !== null)
 }
 
@@ -816,7 +751,7 @@ function hasLiveSort(board: Board): boolean {
  * `withOrder: false` 면 정렬 파라미터를 **바인딩하지 않는다** — 카운트 질의는 ORDER BY 가 없고, 쓰지 않는 파라미터를
  * 바인딩하면 pg 가 "bind message supplies N parameters" 로 거부한다(테스트가 잡았다).
  */
-function compileBoard(board: Board, params: ParamBag, withOrder = true): Compiled {
+export function compileBoard(board: Board, params: ParamBag, withOrder = true): Compiled {
   const cell = cellSql(board, params)
   const keyExpr = cell.keyExpr
   const viewParam = params.bind(board.viewId)
@@ -998,245 +933,6 @@ export async function queryGroups(
   })
 }
 
-/** 차트의 한 그룹(CH-1) — 행은 없다. `value` 는 `group_by.calculation` 의 값(없으면 null — 화면은 `count` 를 쓴다). */
-export type GroupSummary = {
-  readonly key: string
-  readonly option: SelectOption | null
-  readonly statusGroup: StatusGroupKind | null
-  readonly count: number
-  readonly hidden: boolean
-  readonly value: CalculationResult | null
-}
-
-export type GroupSummaryPage = Pick<
-  GroupsPage,
-  'propertyId' | 'propertyType' | 'calculation' | 'statusBy' | 'dateUnit' | 'numberSize' | 'textMode' | 'today'
-> & {
-  readonly groups: readonly GroupSummary[]
-  /** 값 하나 차트(CH-4)의 값 — 뷰를 지나는 모든 행에 `calculation`(없으면 모두 세기)을 한 번. 그룹 값을 더하지 않는다. */
-  readonly total: CalculationResult
-  /** 쌓기(CH-5) — 하위 그룹이 있을 때만. 칸(그룹 × 하위 그룹)마다 행 수와 계산 값. 숨긴 하위 그룹도 싣는다(`hidden`) — 그리지는 않는다. */
-  readonly sub: {
-    readonly propertyId: string
-    readonly propertyType: GroupsPage['propertyType']
-    readonly statusBy: 'group' | 'option'
-    readonly dateUnit: GroupsPage['dateUnit']
-    readonly numberSize: GroupsPage['numberSize']
-    readonly textMode: GroupsPage['textMode']
-    readonly today: string | null
-    readonly groups: readonly {
-      readonly key: string
-      readonly option: SelectOption | null
-      readonly statusGroup: StatusGroupKind | null
-      readonly count: number
-      readonly hidden: boolean
-    }[]
-    readonly cells: Readonly<Record<string, Readonly<Record<string, { readonly count: number; readonly value: CalculationResult | null }>>>>
-  } | null
-}
-
-/**
- * 그룹마다 개수와 계산 값만(차트 · CH-1 · 정본 §3.6 [보강 CH-1] ④) — 행은 읽지 않는다. `queryGroups` 의 머리와 같은 질의(`readGroupCounts`)라
- * 막대의 값과 보드 머리의 값은 같은 행에서 나온다(권한 · 필터 · 검색어 · 하위 항목의 부모만). 숨긴 그룹도 싣는다 · `hide_empty` 면 행이 0개인 그룹은 뺀다.
- */
-export async function queryGroupSummary(
-  ctx: SessionContext,
-  viewId: string,
-  input: BoardReadInput = {},
-): Promise<GroupResult<GroupSummaryPage>> {
-  await refreshDerivedForView(ctx, viewId)
-  return withReadTransaction(async (tx) => {
-    const board = await openBoard(tx, ctx, viewId, 'view', input.search ?? null, input.today ?? null)
-    if (isFailure(board)) return board
-    const counted = await readGroupCounts(tx, board)
-    const total = await readTotal(tx, board)
-    const subPage = await readSubSummary(tx, board)
-    const hidden = new Set(board.groupBy.hidden ?? [])
-    const groups: GroupSummary[] = catalogOf(board, counted)
-      .map((g) => ({
-        key: g.key,
-        option: g.option,
-        statusGroup: g.statusGroup,
-        count: counted.get(g.key)?.n ?? 0,
-        hidden: hidden.has(g.key),
-        value: board.calculation === null ? null : groupCalculationOf(board, counted.get(g.key)),
-      }))
-      .filter((g) => !(board.groupBy.hide_empty && g.count === 0))
-    return {
-      ok: true,
-      value: {
-        propertyId: board.groupBy.property_id,
-        propertyType: board.propertyType,
-        calculation: board.calculation,
-        statusBy: board.statusByGroup ? 'group' : 'option',
-        dateUnit: board.dateUnit,
-        numberSize: board.numberSize,
-        textMode: board.textMode,
-        today: board.dateUnit === 'relative' ? board.today : null,
-        groups,
-        total,
-        sub: subPage,
-      },
-    } as const
-  })
-}
-
-/**
- * 쌓기(CH-5)의 하위 그룹 목록과 칸 값 — 칸(그룹 × 하위 그룹)마다 행 수와 계산을 같은 통계 식(`statsJsonSql`)으로 **한 질의**에 묶는다.
- * 하위 그룹 목록은 보드의 가로줄과 같은 규칙(숨김 · 빈 줄 숨기기).
- */
-async function readSubSummary(tx: Tx, board: Board): Promise<GroupSummaryPage['sub']> {
-  const sub = board.sub
-  if (sub === null) return null
-  const params = new ParamBag(2)
-  const c = compileBoard(board, params, false)
-  if (c.subKeyExpr === null) return null
-  const calc = board.calculation
-  const prop = calc === null ? null : params.bind(calc.property_id)
-  const completeParam =
-    calc !== null && board.types.get(calc.property_id) === 'status'
-      ? params.bind((await statusGroupIdsOf(tx, [calc.property_id])).get(calc.property_id) ?? NO_STATUS_GROUP_IDS)
-      : null
-  const rows = await tx.query<{ key: string; sub: string; n: number; s: StatsRow | null }>(
-    `SELECT ${c.keyExpr} AS key, ${c.subKeyExpr} AS sub, count(*)::int AS n${prop === null ? '' : `, ${statsJsonSql('cv', completeParam)} AS s`}
-       ${c.from}${prop === null ? '' : `
-       LEFT JOIN page_property_value cv ON cv.page_id = p.id AND cv.property_id = ${prop}`}
-      WHERE ${c.where} GROUP BY 1, 2`,
-    [board.dataSourceId, ...params.values],
-  )
-  const totals = new Map<string, number>()
-  const cells: Record<string, Record<string, { count: number; value: CalculationResult | null }>> = {}
-  for (const r of rows) {
-    totals.set(r.sub, (totals.get(r.sub) ?? 0) + r.n)
-    const value = calc === null ? null : calculationResult(calc.function, columnStatsOf(r.n, r.s ?? EMPTY_STATS_ROW))
-    ;(cells[r.key] ??= {})[r.sub] = { count: r.n, value }
-  }
-  const hidden = new Set(sub.groupBy.hidden ?? [])
-  const groups = catalogOf(sub, totals)
-    .map((l) => ({ key: l.key, option: l.option, statusGroup: l.statusGroup, count: totals.get(l.key) ?? 0, hidden: hidden.has(l.key) }))
-    .filter((l) => !(sub.groupBy.hide_empty && l.count === 0))
-  return {
-    propertyId: sub.groupBy.property_id,
-    propertyType: sub.propertyType,
-    statusBy: sub.statusByGroup ? 'group' : 'option',
-    dateUnit: sub.dateUnit,
-    numberSize: sub.numberSize,
-    textMode: sub.textMode,
-    today: sub.dateUnit === 'relative' ? sub.today : null,
-    groups,
-    cells,
-  }
-}
-
-/**
- * 뷰를 지나는 모든 행의 계산 하나(CH-4) — 그룹 질의와 같은 WHERE(권한 · 필터 · 검색어 · 하위 항목의 부모만)에서 행을 한 번씩만 고르고
- * (여러 선택 그룹이 행을 겹쳐 세지 않게 `DISTINCT`) 열 집계와 같은 통계 식(`statsJsonSql`)으로 센다. 계산이 없으면 모두 세기.
- */
-async function readTotal(tx: Tx, board: Board): Promise<CalculationResult> {
-  const params = new ParamBag(2)
-  const c = compileBoard(board, params, false)
-  const calc = board.calculation
-  const prop = calc === null ? null : params.bind(calc.property_id)
-  const completeParam =
-    calc !== null && board.types.get(calc.property_id) === 'status'
-      ? params.bind((await statusGroupIdsOf(tx, [calc.property_id])).get(calc.property_id) ?? NO_STATUS_GROUP_IDS)
-      : null
-  const row = await tx.queryOne<{ n: number; s: StatsRow | null }>(
-    `WITH r AS (SELECT DISTINCT p.id ${c.from} WHERE ${c.where})
-     SELECT count(*)::int AS n${prop === null ? '' : `, ${statsJsonSql('cv', completeParam)} AS s`}
-       FROM r${prop === null ? '' : ` LEFT JOIN page_property_value cv ON cv.page_id = r.id AND cv.property_id = ${prop}`}`,
-    [board.dataSourceId, ...params.values],
-  )
-  return calculationResult(calc?.function ?? 'count_all', columnStatsOf(row.n, row.s ?? EMPTY_STATS_ROW))
-}
-
-/**
- * 그룹 머리의 계산만 다시 낸다(2d-3) — 카드를 옮기거나 만든 뒤 화면이 부른다. 카운트와 같은 질의 하나(`readGroupCounts`)라
- * 머리의 값과 카드 수가 같은 행들을 본다. 그룹 목록(옵션)에 있는 키만 낸다 — 행이 없는 그룹도(빈 통계).
- */
-export async function queryGroupCalculations(
-  ctx: SessionContext,
-  viewId: string,
-  input: BoardReadInput = {},
-): Promise<GroupResult<GroupCalculationsPage>> {
-  await refreshDerivedForView(ctx, viewId)
-  return withReadTransaction(async (tx) => {
-    const board = await openBoard(tx, ctx, viewId, 'view', input.search ?? null, input.today ?? null)
-    if (isFailure(board)) return board
-    if (board.calculation === null) return { ok: true, value: { calculation: null, values: {} } } as const
-    const counted = await readGroupCounts(tx, board)
-    const values: Record<string, CalculationResult> = {}
-    for (const g of catalogOf(board, counted)) {
-      const result = groupCalculationOf(board, counted.get(g.key))
-      if (result !== null) values[g.key] = result
-    }
-    return { ok: true, value: { calculation: board.calculation, values } } as const
-  })
-}
-
-/**
- * 그룹마다 열 집계(표 · 목록의 그룹 G-2d · 정본 §3.6 [보강 G-1] ⑨) — 덩이 아래의 집계 줄. 그 그룹의 행 전부(머리의 개수와 같은 행 —
- * 권한 · 필터 · 검색어 · 하위 항목의 부모만)로 계산한다. 질의는 열 · 그룹 수와 무관하게 하나 — 행과 그룹 키를 CTE 로 한 번 고르고 그룹마다 ·
- * 열마다 그 행들의 칸을 모은다(평평한 표의 `computeCalculations` 와 같은 통계 식). `groupKey` 를 주면 그 그룹만(덩이의 다시 읽기).
- * 행이 없는 그룹은 빈 통계다. 계산이 없거나 타입에 맞지 않는 열은 빠진다.
- */
-export async function queryGroupColumnCalculations(
-  ctx: SessionContext,
-  viewId: string,
-  columns: readonly CalculatedColumn[],
-  input: BoardReadInput & { readonly groupKey?: string } = {},
-): Promise<GroupResult<Readonly<Record<string, Calculations>>>> {
-  const wanted = columns.filter(
-    (c): c is CalculatedColumn & { calculation: Calculation } =>
-      c.calculation !== null && c.calculation !== undefined && canCalculate(c.type, c.calculation),
-  )
-  await refreshDerivedForView(ctx, viewId)
-  return withReadTransaction(async (tx) => {
-    const board = await openBoard(tx, ctx, viewId, 'view', input.search ?? null, input.today ?? null)
-    if (isFailure(board)) return board
-    if (input.groupKey !== undefined && !isGroupKeyOf(board, input.groupKey)) return fail('invalid_value')
-    // 날짜(B-1)의 그룹은 데이터에서 나온다 — 아래 질의가 낸 키를 더한다
-    const keys = catalogOf(board)
-      .map((g) => g.key)
-      .filter((k) => input.groupKey === undefined || k === input.groupKey)
-    if (input.groupKey !== undefined && keys.length === 0) keys.push(input.groupKey)
-    const out: Record<string, Calculations> = Object.fromEntries(keys.map((k) => [k, {}]))
-    if (wanted.length === 0) return { ok: true, value: out } as const
-
-    const params = new ParamBag(2)
-    const c = compileBoard(board, params, false)
-    const only = input.groupKey === undefined ? null : params.bind(input.groupKey)
-    // 상태 열의 완료 그룹(10n-30) — 그 열에만 완료 개수를 센다
-    const completeOf = await statusGroupIdsOf(tx, wanted.filter((w) => w.type === 'status').map((w) => w.propertyId))
-    const select = wanted.map((w, i) => {
-      const p = params.bind(w.propertyId)
-      const complete = completeOf.get(w.propertyId)
-      const completeParam = complete === undefined ? null : params.bind(complete)
-      return `(SELECT ${statsJsonSql('v', completeParam)}
-                 FROM r JOIN page_property_value v ON v.page_id = r.id AND v.property_id = ${p} WHERE r.key = k.key) AS c${i}`
-    })
-    const rows = await tx.query<Record<string, unknown> & { key: string; n: number }>(
-      `WITH r AS (SELECT p.id, ${c.keyExpr} AS key ${c.from} WHERE ${c.where}${only === null ? '' : ` AND ${c.keyExpr} = ${only}`})
-       SELECT k.key, k.n, ${select.join(', ')} FROM (SELECT key, count(*)::int AS n FROM r GROUP BY key) k`,
-      [board.dataSourceId, ...params.values],
-    )
-    const byKey = new Map(rows.map((r) => [r.key, r]))
-    if ((board.dateUnit !== null || board.numberSize !== null || board.textMode !== null) && input.groupKey === undefined) {
-      for (const r of rows) if (!keys.includes(r.key)) keys.push(r.key)
-    }
-    for (const key of keys) {
-      const row = byKey.get(key)
-      const values: Record<string, CalculationResult> = {}
-      for (const [i, w] of wanted.entries()) {
-        const stats = (row?.[`c${i}`] as StatsRow | null | undefined) ?? EMPTY_STATS_ROW
-        values[w.propertyId] = calculationResult(w.calculation, columnStatsOf(row?.n ?? 0, stats))
-      }
-      out[key] = values
-    }
-    return { ok: true, value: out } as const
-  })
-}
-
 type GroupCount = { readonly n: number; readonly stats: StatsRow | null }
 
 /**
@@ -1244,7 +940,7 @@ type GroupCount = { readonly n: number; readonly stats: StatsRow | null }
  * (필터 · 휴지통 · 템플릿 · 부모만)이 카운트와 **같은 한 질의**다 — 머리의 값과 카드 수가 다른 행들을 볼 길이 없다. 숨긴 그룹도
  * 계산한다(04 F-04-16 *"필터는 반영, 그룹 숨김은 미반영"*).
  */
-async function readGroupCounts(tx: Tx, board: Board): Promise<Map<string, GroupCount>> {
+export async function readGroupCounts(tx: Tx, board: Board): Promise<Map<string, GroupCount>> {
   const params = new ParamBag(2)
   const c = compileBoard(board, params, false)
   const calc = board.calculation === null ? null : params.bind(board.calculation.property_id)
@@ -1273,7 +969,7 @@ async function readCellCounts(tx: Tx, board: Board): Promise<{ key: string; sub:
 }
 
 /** 그룹 하나의 머리 값. 행이 없는 그룹(`GROUP BY` 가 줄을 내지 않는다)은 빈 통계로 — 세기 · 합은 0, 평균은 빈 값. */
-function groupCalculationOf(board: Board, counted: GroupCount | undefined): CalculationResult | null {
+export function groupCalculationOf(board: Board, counted: GroupCount | undefined): CalculationResult | null {
   if (board.calculation === null) return null
   return calculationResult(board.calculation.function, columnStatsOf(counted?.n ?? 0, counted?.stats ?? EMPTY_STATS_ROW))
 }
@@ -1399,355 +1095,4 @@ export async function queryGroupPlaces(
     const places = new Map(rows.map((r) => [r.id, { key: r.key, before: r.before, after: r.after, beyond: r.beyond === true }]))
     return { ok: true, value: { placed: true, heads, places } } as const
   })
-}
-
-// ── 이동 ──────────────────────────────────────────────────────────────
-
-/**
- * 날짜 버킷 사이로 옮긴 행의 새 값(B-1) — 지금 값을 버킷 차이만큼 민다(시각 · 끝 날짜 · 시간대를 지킨다 · `shiftDateValue`).
- * 칸을 그사이 읽을 수 없으면(지금 키가 있는데 값이 없다 — 일어나지 않아야 한다) 그 버킷의 첫 날로.
- */
-async function shiftedDateOf(tx: Tx, board: GroupAxis, rowId: string, from: string, to: string): Promise<CellValue | null> {
-  const cell = await tx.queryMaybe<{ value: { date?: DateValue | null } }>(
-    `SELECT value FROM page_property_value WHERE page_id = $1 AND property_id = $2`,
-    [rowId, board.groupBy.property_id],
-  )
-  const date = cell?.value.date ?? null
-  // 상대 날짜(B-3) — 어제 · 오늘 · 내일이면 그 날로(적힌 날에서 그 날까지의 날수만큼 민다) · 범위 덩이는 받을 날이 없다
-  if (board.dateUnit === 'relative') {
-    const day = relativeDayOf(to, board.today)
-    if (day === null) return null
-    return { type: 'date', date: date === null ? { start: day } : shiftDateValue(date, date.start.slice(0, 10), day, 'day') }
-  }
-  if (date === null || board.dateUnit === null) return { type: 'date', date: { start: to } }
-  return { type: 'date', date: shiftDateValue(date, from, to, board.dateUnit) }
-}
-
-/** 숫자 구간 사이로 옮긴 행의 새 값(B-2) — 지금 값에 구간 차이만큼 더한다(`shiftNumber` · 소수 오차 없이). 값을 못 읽으면 아래 끝. */
-async function shiftedNumberOf(tx: Tx, board: GroupAxis, rowId: string, from: string, to: string): Promise<CellValue> {
-  const cell = await tx.queryMaybe<{ value: { number?: number | null } }>(
-    `SELECT value FROM page_property_value WHERE page_id = $1 AND property_id = $2`,
-    [rowId, board.groupBy.property_id],
-  )
-  const value = cell?.value.number ?? null
-  return { type: 'number', number: value === null ? Number(to) : shiftNumber(value, from, to) }
-}
-
-/** 그 열에 놓은 카드의 셀 값. 범주 열에 옵션이 없으면 null — 놓을 수 없다(10n-27). */
-function cellValueFor(board: GroupAxis, groupKey: string): CellValue | null {
-  // 날짜(B-1) — 값이 없던 행은 그 버킷의 첫 날(날짜만) · 값 없음 열은 비운다. 값이 있던 행은 `moveRow` 가 단위만큼 민다
-  if (board.propertyType === 'date') {
-    if (groupKey === NO_VALUE_KEY) return { type: 'date', date: null }
-    // 상대 날짜(B-3) — 어제 · 오늘 · 내일만 그 날 · 범위 덩이는 받을 날이 없다
-    if (board.dateUnit === 'relative') {
-      const day = relativeDayOf(groupKey, board.today)
-      return day === null ? null : { type: 'date', date: { start: day } }
-    }
-    return { type: 'date', date: { start: groupKey } }
-  }
-  // 숫자(B-2) — 값이 없던 행은 구간의 아래 끝 · 값 없음 열은 비운다. 값이 있던 행은 `moveRow` 가 구간 차이만큼 더한다
-  if (board.propertyType === 'number') return { type: 'number', number: groupKey === NO_VALUE_KEY ? null : Number(groupKey) }
-  // 글(B-2b) — 글 그대로면 그 글(서식 없이) · 값 없음 열은 비운다. 첫 글자면 받을 값이 없다(첫 글자만 정할 수는 없다 — 범주 열과 같다)
-  if (board.propertyType === 'rich_text') {
-    if (board.textMode === 'first') return null
-    return { type: 'rich_text', rich_text: groupKey === NO_VALUE_KEY ? [] : [textRun(groupKey)] }
-  }
-  if (board.propertyType === 'checkbox') return { type: 'checkbox', checkbox: groupKey === 'true' }
-  if (board.propertyType === 'multi_select') return { type: 'multi_select', multi_select: groupKey === NO_VALUE_KEY ? [] : [{ id: groupKey }] }
-  if (groupKey === NO_VALUE_KEY) return optionValue(board.propertyType, null)
-  if (board.statusByGroup) {
-    const fill = fillOptionOf(board, groupKey as StatusGroupKind)
-    return fill === null ? null : optionValue('status', fill)
-  }
-  return optionValue(board.propertyType, groupKey)
-}
-
-/**
- * 카드를 옮긴다 — 그룹(= 셀 값)과 열 안 자리를 **한 트랜잭션**으로. 한 장은 `moveRows` 의 길이 1 이다(MR-3 — 규칙은 한 벌).
- */
-export async function moveRow(
-  ctx: SessionContext,
-  viewId: string,
-  input: MoveRowInput,
-): Promise<GroupResult<MoveOutcome>> {
-  const { rowId, ...rest } = input
-  const result = await moveRows(ctx, viewId, { ...rest, rowIds: [rowId] })
-  if (!result.ok) return result
-  const { moved, ...outcome } = result.value
-  return { ok: true, value: { ...outcome, row: moved[0]!.row, inView: moved[0]!.inView } }
-}
-
-/**
- * 카드 여럿을 함께 옮긴다(MR-3 · 정본 [보강 MR-3]) — 전부 아니면 전무. 잠금은 뷰 → 행(id 순)이다. 행마다의 값 · 권한 · 잠금 · 놓을 수 없는
- * 열의 판정은 한 장일 때와 같고, 한 행이라도 안 되면 아무것도 바뀌지 않는다.
- */
-export async function moveRows(
-  ctx: SessionContext,
-  viewId: string,
-  input: MoveRowsInput,
-): Promise<GroupResult<MoveRowsOutcome>> {
-  const checked = checkIds(input.rowIds)
-  if ('ok' in checked) return fail(checked.reason === 'too_many_rows' ? 'too_many_rows' : 'invalid_value')
-  const ids = checked
-  const before = input.beforeRowId?.toLowerCase() ?? null
-  // 거부를 돌려주면 롤백된다(`withCommandTransaction` 머리말) — 아래의 "쓰기 전에 검사"가 깨져도 반쯤 옮긴 카드는 없다.
-  return withCommandTransaction(async (tx) => {
-    // 검색어는 끝의 "아직 이 보드에 서는가" 에만 닿는다 — 아래의 자리 계산은 보드 질의를 쓰지 않는다.
-    const board = await openBoard(tx, ctx, viewId, 'edit_content', input.search ?? null, input.today ?? null)
-    if (isFailure(board)) return board
-    if (!isGroupKeyOf(board, input.groupKey)) return fail('invalid_value')
-    // 하위 그룹(B-4a) — 가로줄 키를 주면 그 축의 키여야 한다. 여럿이면 가로줄이 다를 수 있어 놓을 가로줄을 꼭 받는다
-    const sub = board.sub
-    if (input.subGroupKey !== undefined && (sub === null || !isGroupKeyOf(sub, input.subGroupKey))) return fail('invalid_value')
-    if (sub !== null && input.subGroupKey === undefined && ids.length > 1) return fail('invalid_value')
-    if (before !== null && ids.includes(before)) return fail('invalid_value')
-    if (board.personal) {
-      // 내용 권한이 없는 사람도 오는 길이다(OV-1 · `openBoard`) — 답이 행을 싣고 "그 열에 있는가"를 말하므로 볼 수 있는 행이어야 한다
-      for (const id of before === null ? ids : [...ids, before]) if (!(await canViewRow(tx, ctx, id))) return fail('not_found')
-    }
-    // 뷰 → 행(id 순)으로 잠근다 — 평평한 뷰의 옮기기(`moveViewRow`)와 같은 차례라 겹친 두 요청이 교착하지 않는다
-    await tx.query(`SELECT 1 FROM view WHERE id = $1 FOR NO KEY UPDATE`, [viewId])
-    if (board.personal) await touchPersonalView(tx, viewId)
-
-    // 행을 잠근다 — 같은 카드를 두 사람이 끌면 순서가 정해진다(셀은 LWW, 자리는 나중 것).
-    const targets = await lockTargets(tx, ctx, board.dataSourceId, ids)
-    if ('ok' in targets) return fail('not_found')
-    if (targets.some((t) => t.lifecycle !== 'live')) return fail('not_found')
-
-    // 행마다 지금 칸 · 놓을 칸(B-4a — 하위 그룹이면 열 + 가로줄 · 가로줄 키를 주지 않으면 지금 가로줄에 남는다)
-    const multi = board.propertyType === 'multi_select'
-    const cellMap = await cellsOfMany(tx, board, ids)
-    const plans: { id: string; cells: readonly string[]; current: string; inFrom: boolean; currentCell: string }[] = []
-    let subTarget: string | null = null
-    for (const id of ids) {
-      const cells0 = cellMap.get(id)
-      if (cells0 === undefined) return fail('not_found')
-      let currentCell = cells0[0]!
-      let inFrom = true
-      if (multi) {
-        // 다중 선택(PT-1b) — 행이 여러 열에 선다: 끈 열(`fromGroupKey`)이 "지금 칸" · 덩이 안 옮기기는 놓을 열이 곧 그 열 · 열이 하나뿐이면
-        // 생략할 수 있다(한 장). 여럿이면(MR-3) 끈 열에 없는 행은 놓은 열의 값을 더하기만 한다
-        const from =
-          input.within === true ? input.groupKey : (input.fromGroupKey ?? (ids.length === 1 && cells0.length === 1 ? splitCell(board, currentCell)[0] : null))
-        if (from === null) return fail('invalid_value')
-        const at = cells0.find((c) => splitCell(board, c)[0] === from)
-        if (at === undefined && ids.length === 1) return fail('not_found')
-        inFrom = at !== undefined
-        currentCell = at ?? currentCell
-      }
-      const [current, currentSub] = splitCell(board, currentCell)
-      subTarget = sub === null ? null : (input.subGroupKey ?? currentSub ?? NO_VALUE_KEY)
-      plans.push({ id, cells: cells0, current, inFrom, currentCell })
-    }
-    const targetCell = cellKeyOf(board, input.groupKey, subTarget)
-
-    // ★ **쓰기 전에** 놓을 자리를 검사한다. 화면이 낡아 `beforeRowId` 의 카드가 그사이 다른 열(칸)로 갔을 수 있다 — 셀을 쓴
-    //   뒤에 알면 "값은 바뀌었는데 거부된" 이동이 된다(#103).
-    const manual = !hasLiveSort(board)
-    if (manual && !(await isInCell(tx, board, before, targetCell))) return fail('not_found')
-    if (input.within === true && !plans.every((p) => (multi ? p.cells.includes(targetCell) : p.currentCell === targetCell))) return fail('not_found')
-
-    // ── ① 셀 값. 이미 그 그룹(가로줄)이면 건드리지 않는다 · 두 축을 한 번에 쓴다(B-4a) ──
-    // 날짜 속성으로 묶었으면 종속 관계의 자동 이동이 함께 옮기는 행끼리 서로 밀지 않는다(MR-1 과 같다)
-    const shiftExclude = ids.length > 1 ? new Set(ids) : undefined
-    for (const plan of plans) {
-      const [, currentSub] = splitCell(board, plan.currentCell)
-      const cells: { propertyId: string; value: CellValue }[] = []
-      const writesColumn = !multi
-        ? plan.current !== input.groupKey
-        : plan.inFrom
-          ? plan.current !== input.groupKey
-          : input.groupKey !== NO_VALUE_KEY && !plan.cells.some((c) => splitCell(board, c)[0] === input.groupKey)
-      if (writesColumn) {
-        // 끈 열에 없던 행(다중 선택)은 빼지 않고 더하기만 — `''` 에서 끈 것처럼 셈한다
-        const value = await movedValueOf(tx, board, plan.id, multi && !plan.inFrom ? NO_VALUE_KEY : plan.current, input.groupKey)
-        // 옵션이 없는 범주 열 · 첫 글자 열(B-2b) · 상대 날짜의 범위(B-3)에는 놓을 수 없다(10n-27) — 받을 값이 없다
-        if (value === null) return fail('invalid_value')
-        cells.push({ propertyId: board.groupBy.property_id, value })
-      }
-      if (sub !== null && subTarget !== null && currentSub !== subTarget) {
-        const value = await movedValueOf(tx, sub, plan.id, currentSub ?? NO_VALUE_KEY, subTarget)
-        if (value === null) return fail('invalid_value')
-        cells.push({ propertyId: sub.groupBy.property_id, value })
-      }
-      if (cells.length > 0) {
-        const written = await updateCellsIn(tx, ctx, plan.id, { cells, ...(shiftExclude === undefined ? {} : { shiftExclude }) })
-        if (!written.ok) return written
-      }
-    }
-
-    // ── ② 자리. 옛 그룹의 자리는 지운다 — PK 가 (뷰, 그룹, 행)이라 두 열에 남을 수 있다. 평평한 표의 자리(`'*'` · 10n-59)는 남긴다 —
-    //    그룹을 풀면 그 차례가 돌아와야 한다(정본 [보강 G-1] ⑦) ──
-    // 다중 선택(PT-1b)은 남는 열에 자리를 둔다 — 끈 열과 놓을 열의 자리만 지운다(놓을 열에 이미 서 있었으면 PK 가 겹친다)
-    if (multi) {
-      const gone = plans.flatMap((p) => [...new Set(p.inFrom ? [p.currentCell, targetCell] : [targetCell])].map((key) => ({ id: p.id, key })))
-      await tx.query(
-        `DELETE FROM row_position rp USING unnest($2::uuid[], $3::text[]) AS t(row_id, group_key)
-          WHERE rp.view_id = $1 AND rp.row_id = t.row_id AND rp.group_key = t.group_key`,
-        [viewId, gone.map((g) => g.id), gone.map((g) => g.key)],
-      )
-    } else {
-      await tx.query(`DELETE FROM row_position WHERE view_id = $1 AND row_id = ANY($2::uuid[]) AND group_key <> $3`, [viewId, ids, UNGROUPED_ORDER_KEY])
-    }
-
-    if (manual) {
-      // 다중 선택의 "값 없음" 열은 남는 값이 있는 행을 받지 않는다 — 쓴 뒤 그 칸에 서는 행에만 자리를 준다
-      const after = multi ? await cellsOfMany(tx, board, ids) : null
-      const standing = after === null ? ids : ids.filter((id) => after.get(id)?.includes(targetCell) === true)
-      await placeRows(tx, board, targetCell, standing, before)
-    }
-
-    const summaries: RowSummary[] = []
-    for (const id of ids) {
-      const summary = await readRow(tx, id)
-      if (summary === null) return fail('not_found')
-      summaries.push(summary)
-    }
-    // ── ③ 아직 이 보드에 서는가(10n-15) — 판정은 서버의 컴파일러 하나에 있다(화면이 필터를 다시 풀지 않는다) ──
-    const standing = await standsInBoard(tx, board, ids)
-    const moved = summaries.map((row, i) => ({ row, inView: standing.has(ids[i]!) }))
-    return { ok: true, value: { moved, groupKey: input.groupKey, subGroupKey: subTarget, positioned: manual } } as const
-  })
-}
-
-/**
- * 그 행이 이 보드에 서는가 — 보드가 카드를 고르는 WHERE 그대로(`compileBoard` — 권한 · 실제로 보는 필터 · 하위 항목 · 검색어). 수식 ·
- * rollup 의 필터는 지금 저장된 파생 값으로 판정한다(읽기가 새로 계산하므로 틀릴 수 있다 — 다음 읽기가 정한다 · 정본 ③).
- */
-async function standsInBoard(tx: Tx, board: Board, rowIds: readonly string[]): Promise<ReadonlySet<string>> {
-  const params = new ParamBag(2)
-  const q = compileBoard(board, params, false)
-  const rowParam = params.bind(rowIds)
-  const hits = await tx.query<{ id: string }>(
-    `SELECT DISTINCT p.id ${q.from} WHERE ${q.where} AND p.id = ANY(${rowParam}::uuid[])`,
-    [board.dataSourceId, ...params.values],
-  )
-  return new Set(hits.map((h) => h.id))
-}
-
-/** 옮긴 행이 받을 한 축의 값 — 날짜 · 숫자는 민다(B-1 · B-2) · 그 밖은 그 그룹의 값. 받을 값이 없으면 null(범주 · 첫 글자 · 상대 날짜의 범위). */
-async function movedValueOf(tx: Tx, axis: GroupAxis, rowId: string, from: string, to: string): Promise<CellValue | null> {
-  if (axis.propertyType === 'multi_select') {
-    const cell = await tx.queryMaybe<{ value: { multi_select?: { id: string }[] } }>(
-      `SELECT value FROM page_property_value WHERE page_id = $1 AND property_id = $2`,
-      [rowId, axis.groupBy.property_id],
-    )
-    return { type: 'multi_select', multi_select: movedMultiSelect(cell?.value.multi_select ?? [], from, to) }
-  }
-  const shifts = from !== NO_VALUE_KEY && to !== NO_VALUE_KEY
-  if (shifts && axis.dateUnit !== null) return shiftedDateOf(tx, axis, rowId, from, to)
-  if (shifts && axis.numberSize !== null) return shiftedNumberOf(tx, axis, rowId, from, to)
-  return cellValueFor(axis, to)
-}
-
-/** 그 행들이 선 칸 키들(행 id → 칸) — 다중 선택(PT-1b)이면 값마다 하나(값이 없으면 `''` 하나) · 그 밖은 하나. 없는 행은 없다. */
-async function cellsOfMany(tx: Tx, board: Board, rowIds: readonly string[]): Promise<ReadonlyMap<string, string[]>> {
-  const params = new ParamBag(3)
-  const cell = cellSql(board, params)
-  const rows = await tx.query<{ id: string; key: string }>(
-    `SELECT p.id, ${cell.cellExpr} AS key
-       FROM page p
-       ${cell.joins}
-      WHERE p.id = ANY($1::uuid[]) AND p.data_source_id = $2`,
-    [rowIds, board.dataSourceId, ...params.values],
-  )
-  const cells = new Map<string, string[]>()
-  for (const r of rows) {
-    const list = cells.get(r.id)
-    if (list === undefined) cells.set(r.id, [r.key])
-    else list.push(r.key)
-  }
-  return cells
-}
-
-/** `before` 가 그 칸(하위 그룹이 없으면 열)의 살아 있는 카드인가. null(맨 뒤)이면 언제나 참이다. `moveRow` 가 **쓰기 전에** 묻는다. */
-async function isInCell(tx: Tx, board: Board, before: string | null, cell: string): Promise<boolean> {
-  if (before === null) return true
-  const target = await tx.queryMaybe<{ one: number }>(
-    `SELECT 1 AS one FROM page p JOIN block b ON b.id = p.id
-      WHERE p.id = $1 AND p.data_source_id = $2 AND p.is_template = false AND b.lifecycle = 'live'`,
-    [before, board.dataSourceId],
-  )
-  return target !== null && (await cellsOfMany(tx, board, [before])).get(before)?.includes(cell) === true
-}
-
-/**
- * 그 칸(하위 그룹이 없으면 열)에 이 행들을 차례대로 놓는다 — `before` 앞에(null 이면 맨 뒤). 옮기는 행들의 옛 자리는 이미 지워져 있고
- * `before` 는 `moveRows` 가 검사했다(`isInCell`). 키는 한 번에 만들어 한 문장으로 넣는다.
- *
- *   beforeRowId 있음 → 그 행의 자리 앞. 그 행에 자리가 없으면 거기까지 자리를 먼저 준다
- *   null            → 열의 맨 뒤. 자리 없는 행이 있으면 그것들에 먼저 자리를 준다 —
- *                     안 그러면 "맨 뒤"로 놓은 카드가 자리 없는 행들 **앞**에 그려진다
- */
-async function placeRows(tx: Tx, board: Board, groupKey: string, rowIds: readonly string[], before: string | null): Promise<void> {
-  if (rowIds.length === 0) return
-  await materializePositions(tx, board, groupKey, rowIds, before)
-
-  let keys: string[]
-  if (before === null) {
-    const last = await tx.queryOne<{ max: string | null }>(
-      `SELECT max(order_idx) AS max FROM row_position WHERE view_id = $1 AND group_key = $2`,
-      [board.viewId, groupKey],
-    )
-    keys = orderKeysBetween(last.max, null, rowIds.length)
-  } else {
-    const after = await tx.queryOne<{ order_idx: string }>(
-      `SELECT order_idx FROM row_position WHERE view_id = $1 AND group_key = $2 AND row_id = $3`,
-      [board.viewId, groupKey, before],
-    )
-    const prev = await tx.queryOne<{ max: string | null }>(
-      `SELECT max(order_idx) AS max FROM row_position
-        WHERE view_id = $1 AND group_key = $2 AND order_idx < $3`,
-      [board.viewId, groupKey, after.order_idx],
-    )
-    keys = orderKeysBetween(prev.max, after.order_idx, rowIds.length)
-  }
-  await tx.query(
-    `INSERT INTO row_position (view_id, group_key, row_id, order_idx)
-     SELECT $1, $2, t.row_id, t.order_idx FROM unnest($3::uuid[], $4::text[]) AS t(row_id, order_idx)`,
-    [board.viewId, groupKey, rowIds, keys],
-  )
-}
-
-/**
- * 그룹의 자리 없는 행들에 트리 순서대로 자리를 준다 — `upTo` 까지(포함), null 이면 전부.
- *
- * 화면 순서를 바꾸지 않는다: 자리 없는 행은 자리 있는 행 **뒤에 트리 순서**로 보였고, 마지막 자리 뒤에 그 순서로
- * 키를 주니 그대로다. 필터는 보지 않는다 — 자리는 (뷰, 그룹)의 것이고 필터에 가린 행도 그 열의 행이다.
- */
-async function materializePositions(
-  tx: Tx,
-  board: Board,
-  groupKey: string,
-  movingRowIds: readonly string[],
-  upTo: string | null,
-): Promise<void> {
-  const params = new ParamBag(4)
-  // 칸 키(B-4a — 하위 그룹이면 열 + 가로줄)로 묻는다 — `groupKey` 도 칸 키다
-  const cell = cellSql(board, params)
-  const unpositioned = await tx.query<{ id: string }>(
-    `SELECT p.id
-       FROM page p
-       JOIN block b ON b.id = p.id
-       ${cell.joins}
-       LEFT JOIN row_position rp ON rp.view_id = $1 AND rp.row_id = p.id AND rp.group_key = $2
-      WHERE p.data_source_id = $3 AND p.is_template = false AND b.lifecycle = 'live'
-        AND ${cell.cellExpr} = $2 AND rp.row_id IS NULL AND p.id <> ALL(${params.bind(movingRowIds)}::uuid[])
-      ORDER BY b.order_key COLLATE "C"`,
-    [board.viewId, groupKey, board.dataSourceId, ...params.values],
-  )
-  const stop = upTo === null ? unpositioned.length : unpositioned.findIndex((r) => r.id === upTo) + 1
-  const targets = unpositioned.slice(0, Math.max(0, stop))
-  if (targets.length === 0) return
-
-  const last = await tx.queryOne<{ max: string | null }>(
-    `SELECT max(order_idx) AS max FROM row_position WHERE view_id = $1 AND group_key = $2`,
-    [board.viewId, groupKey],
-  )
-  const keys = orderKeysBetween(last.max, null, targets.length)
-  await tx.query(
-    `INSERT INTO row_position (view_id, group_key, row_id, order_idx)
-     SELECT $1, $2, t.row_id, t.order_idx FROM unnest($3::uuid[], $4::text[]) AS t(row_id, order_idx)`,
-    [board.viewId, groupKey, targets.map((r) => r.id), keys],
-  )
 }

@@ -11,7 +11,7 @@
 import type { SessionContext } from '../auth/session-context.ts'
 import { MAX_QUERY_LIMIT } from '../database/limits.ts'
 import { queryRows, type QueriedRow, type QueryRowsInput } from '../database/query.ts'
-import type { ViewDetail } from '../database/view.ts'
+import type { ViewDetail } from '../database/view-read.ts'
 import { cardParentsOnlyPair, nestsSubItems, showsParentsOnly, subItemPairOf } from '../database/view-columns.ts'
 import type { CsvColumn } from './csv.ts'
 import { viewCsvColumns } from './view-csv-columns.ts'

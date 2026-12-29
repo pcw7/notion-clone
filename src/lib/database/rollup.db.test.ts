@@ -31,7 +31,8 @@ import { addProperty, addSelectOption, deleteProperty, getSchema, restorePropert
 import type { CellValue, MvpPropertyType } from './property-types.ts'
 import { createRow, trashRow, updateCells } from './row.ts'
 import { addRelationProperty, linkRows } from './relation.ts'
-import { createView, getView } from './view.ts'
+import { createView } from './view.ts'
+import { getView } from './view-read.ts'
 import { isCellColumn } from './view-columns.ts'
 import { addRollupProperty, computeRollups, readRollupConfig, MAX_ROLLUP_ROWS, type RollupCell, type RollupFunction } from './rollup.ts'
 

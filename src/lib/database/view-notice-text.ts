@@ -7,7 +7,7 @@
  * 남은 조건은 그대로라는 것을 함께 말한다 — 뷰 전체가 풀린 것으로 오해하지 않게.
  */
 
-import type { ViewFilterNotice } from './view.ts'
+import type { ViewFilterNotice } from './view-notices.ts'
 
 /** 알림을 보이는 날 — 보관 정리(⑬)가 이보다 오래된 것을 지운다. 새로 들어온 사람이 오래전 일을 보지 않게. */
 export const VIEW_NOTICE_DAYS = 30

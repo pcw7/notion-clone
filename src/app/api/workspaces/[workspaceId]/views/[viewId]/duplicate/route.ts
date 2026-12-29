@@ -11,7 +11,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { duplicateView } from '@/lib/database/view'
+import { duplicateView } from '@/lib/database/view-tabs'
 import { viewFailureStatus } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/views/[viewId]/duplicate'>

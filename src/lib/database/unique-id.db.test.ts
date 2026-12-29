@@ -28,7 +28,7 @@ import { createDatabase } from './database.ts'
 import { addProperty, deleteProperty, getSchema, restoreProperty, updateProperty } from './property.ts'
 import { createRow, listRows, trashRow, updateCells } from './row.ts'
 import { createRowFromTemplate, createTemplate } from './template.ts'
-import { getView } from './view.ts'
+import { getView } from './view-read.ts'
 import { queryRows } from './query.ts'
 import { isCellColumn } from './view-columns.ts'
 

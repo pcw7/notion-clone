@@ -25,7 +25,7 @@ import type { FilterableColumn } from '@/lib/database/view-columns'
 import { colorLabel } from '@/lib/editor/color-names'
 import type { PeopleNames } from './cell-view'
 import { FIELD, Popover } from './group-controls'
-import { RuleValue } from './view-toolbar'
+import { RuleValue } from './rule-value'
 
 /** `stored` 는 지금 서버에 있는 것(새 규칙이면 null) · `chosen` 은 사람이 색을 골랐는가(그러면 선택지의 색으로 바꾸지 않는다). */
 type Draft = { readonly key: number; readonly rule: RowColorRule; readonly stored: RowColorRule | null; readonly chosen: boolean }

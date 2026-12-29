@@ -17,6 +17,7 @@ export default async function run(e2e) {
     const propMod = await import(src('database/property.ts'))
     const rowMod = await import(src('database/row.ts'))
     const viewMod = await import(src('database/view.ts'))
+    const { setViewColumn } = await import(src('database/view-column-settings.ts'))
     const { grantAccess, revokeAccess } = await import(src('permissions/acl.ts'))
     const stamp = Date.now()
     const mate = await joinAs(workspaceId, await createUser(`오프라인 표를 받는 사람 ${stamp}`), 'member')
@@ -43,7 +44,7 @@ export default async function run(e2e) {
       filter: { property_id: scoreId, operator: 'greater_than_or_equal_to', value: 5 },
       sorts: [{ property_id: scoreId, direction: 'desc' }],
     }), '첫 뷰')
-    must(await viewMod.setViewColumn(ctx, table.defaultViewId, memoId, { visible: false }), '메모 숨김')
+    must(await setViewColumn(ctx, table.defaultViewId, memoId, { visible: false }), '메모 숨김')
     if (!(await grantAccess(ctx, table.id, { type: 'user', id: mate.userId }, 'view')).ok) throw new Error('공유하지 못했다')
     const recordKey = offlinePageKey(mate.userId, table.id)
     const changedTitle = `OF4 서버에서 바뀐 일 ${stamp}`

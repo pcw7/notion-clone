@@ -30,7 +30,9 @@ import { duplicateProperty, duplicatePropertyIn } from './property-duplicate.ts'
 import type { CellValue } from './property-types.ts'
 import { createRow, updateCells } from './row.ts'
 import { queryRows } from './query.ts'
-import { createView, getView, setViewColumn } from './view.ts'
+import { createView } from './view.ts'
+import { getView } from './view-read.ts'
+import { setViewColumn } from './view-column-settings.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

@@ -35,7 +35,8 @@ import { addProperty, deleteProperty, getSchema } from './property.ts'
 import { addRelationProperty, linkRows, readRelation, searchCandidates } from './relation.ts'
 import { createRow, listRows, trashRow, updateCells, type RowSummary } from './row.ts'
 import { queryRows } from './query.ts'
-import { getView, updateView } from './view.ts'
+import { updateView } from './view.ts'
+import { getView } from './view-read.ts'
 import {
   createRowFromTemplate,
   createTemplate,
