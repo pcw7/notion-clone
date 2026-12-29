@@ -191,14 +191,15 @@ function anchor(url: string, labelHtml: string, ctx: Ctx): string {
 }
 
 /**
- * 페이지 하나를 완결된 HTML 문서로. 같은 입력이면 같은 글자가 나온다. 끝은 줄바꿈 하나다.
- * 문서의 `<h1>` 이 제목이고 본문의 제목 1 · 2 · 3 은 `<h2>` · `<h3>` · `<h4>` 다.
+ * 페이지 하나의 `<article>` — 문서의 `<h1>` 이 제목이고 본문의 제목 1 · 2 · 3 은 `<h2>` · `<h3>` · `<h4>` 다.
+ * `id` 는 `<article>` 에 붙이는 값(우리가 만든 것만 · 여러 쪽 인쇄의 안쪽 링크 자리 · PP-1).
  */
-export function pageToHtml(
+function articleOf(
   page: MarkdownPage,
   links: MarkdownLinks,
-  options: { readonly untitled: string; /** 인쇄용 스타일을 더한다(EX-3). */ readonly print?: boolean },
-): HtmlResult {
+  options: { readonly untitled: string; readonly print?: boolean },
+  id?: string,
+): { readonly title: string; readonly article: string; readonly losses: MarkdownLosses } {
   const losses = emptyLosses() as Counters
   let toc: readonly TocEntry[] | null = null
   const ctx: Ctx = {
@@ -212,8 +213,41 @@ export function pageToHtml(
   const plainTitle = toPlainText(page.title).trim()
   const heading = `<h1>${plainTitle === '' ? escapeHtml(options.untitled) : inline(page.title, ctx)}</h1>`
   const body = renderSiblings(page.doc.blocks, ctx)
-  const html = documentOf(plainTitle === '' ? options.untitled : plainTitle, ['<article>', heading, ...(body === '' ? [] : [body]), '</article>'].join('\n'), options.print === true ? PRINT_STYLE : '')
-  return { html, losses: { ...losses } }
+  const open = id === undefined ? '<article>' : `<article id="${escapeHtml(id)}">`
+  return { title: plainTitle === '' ? options.untitled : plainTitle, article: [open, heading, ...(body === '' ? [] : [body]), '</article>'].join('\n'), losses: { ...losses } }
+}
+
+/** 페이지 하나를 완결된 HTML 문서로. 같은 입력이면 같은 글자가 나온다. 끝은 줄바꿈 하나다. */
+export function pageToHtml(
+  page: MarkdownPage,
+  links: MarkdownLinks,
+  options: { readonly untitled: string; /** 인쇄용 스타일을 더한다(EX-3). */ readonly print?: boolean },
+): HtmlResult {
+  const { title, article, losses } = articleOf(page, links, options)
+  return { html: documentOf(title, article, options.print === true ? PRINT_STYLE : ''), losses }
+}
+
+/** 여러 페이지를 한 인쇄 문서에 둘 때의 덧 스타일(PP-1) — 둘째 페이지부터 새 쪽에서 시작한다. */
+const PRINT_PAGES_STYLE = 'article+article{break-before:page;page-break-before:always}'
+
+/**
+ * 여러 페이지를 차례대로 이은 인쇄 문서 하나(PP-1) — 페이지마다 `<article id="p-{pageId}">`, 문서의 제목은 첫 페이지의 것.
+ * 안쪽 링크(`#p-{pageId}`)는 호출자의 `links` 가 만든다.
+ */
+export function pagesToPrintHtml(
+  pages: readonly { readonly id: string; readonly page: MarkdownPage; readonly links: MarkdownLinks }[],
+  options: { readonly untitled: string },
+): HtmlResult {
+  const losses = emptyLosses() as Counters
+  const articles = pages.map(({ id, page, links }) => {
+    const part = articleOf(page, links, { untitled: options.untitled, print: true }, `p-${id}`)
+    for (const key of Object.keys(losses) as (keyof Counters)[]) losses[key] += part.losses[key]
+    return part
+  })
+  return {
+    html: documentOf(articles[0]?.title ?? options.untitled, articles.map((a) => a.article).join('\n'), PRINT_STYLE + PRINT_PAGES_STYLE),
+    losses: { ...losses },
+  }
 }
 
 /** 데이터베이스(소스 하나)의 표 — 첫 열(제목)은 행 문서로 잇는다(`rowHref` 가 null 이면 글만). 뷰 · 행 고르기는 호출자가 이미 했다. */

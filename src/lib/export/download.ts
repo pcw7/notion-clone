@@ -56,7 +56,7 @@ import { safeFileName } from './names.ts'
 import { INACCESSIBLE_MENTION_TEXT } from './markdown.ts'
 import { collectMentions, MENTION_LINK_PREFIX, rewriteMentions } from './mentions.ts'
 import { loadMentionTitles } from './page-markdown.ts'
-import { estimateExport, planExport, type ExportEstimate, type ExportFormat, type ExportNode, type ExportPlan, type ExportSnapshot } from './plan.ts'
+import { estimateExport, MAX_PRINT_PAGES, planExport, printPageIds, type ExportEstimate, type ExportFormat, type ExportNode, type ExportPlan, type ExportSnapshot } from './plan.ts'
 import { readExportSnapshot, type ExportScopeInput } from './snapshot.ts'
 
 /**
@@ -101,6 +101,8 @@ export type ExportRejection =
   | 'policy_disabled'
   /** 고른 뷰가 내보낼 수 없는 것이다 — 폼 · 차트 · 대시보드, 또는 이 ZIP 에 표가 없는(다른 데이터베이스에서 붙인) 소스의 뷰(VE-2). */
   | 'not_exportable'
+  /** 하위 페이지까지 인쇄할 페이지가 `MAX_PRINT_PAGES` 를 넘는다(PP-1). */
+  | 'too_many_pages'
 
 export type PreparedExport = {
   readonly plan: ExportPlan
@@ -138,7 +140,7 @@ export type PrepareOptions = {
   readonly format?: ExportFormat
   /** `false` 면 범위의 루트 페이지만(EX-2) — 페이지 범위에서만 뜻이 있다. 기본 `true`. */
   readonly subpages?: boolean
-  /** 브라우저 인쇄용 한 장(EX-3) — 링크가 앱 주소 · 인쇄 스타일. `format: 'html'` · `subpages: false` 와 함께(`print.ts` 가 묶는다). */
+  /** 브라우저 인쇄용 문서(EX-3) — 링크가 앱 주소 · 인쇄 스타일. `format: 'html'` 과 함께(`print.ts` 가 묶는다) · `subpages` 면 하위 페이지까지 문서 하나(PP-1). */
   readonly print?: boolean
 }
 
@@ -208,6 +210,11 @@ export async function prepareExport(
     if (!narrowed.ok) return { ok: false, reason: 'not_exportable' }
     source = narrowed.snapshot
     view = { id: options.viewId, rows: narrowed.rows }
+  }
+
+  // 하위 페이지까지 인쇄하는데 상한을 넘으면 만들지 않는다 — 자르지 않는다(PP-1)
+  if (options.print === true && options.subpages !== false && scope.kind === 'page' && printPageIds(source, scope.rootId).length > MAX_PRINT_PAGES) {
+    return { ok: false, reason: 'too_many_pages' }
   }
 
   // 멘션을 내보내는 사람의 권한으로 풀어 쓴다 — 볼 수 없는 페이지의 제목이 ZIP 에 새지 않게(MD-4). 워크스페이스 · 페이지 · 뷰 ZIP 이 모두 이 길을 지난다

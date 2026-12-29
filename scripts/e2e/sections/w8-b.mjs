@@ -699,9 +699,9 @@ export default async function run(e2e) {
         await browseAs(printBoss.token)
         check('★ 내보내기 창의 형식에 "PDF (인쇄)" 가 선다(페이지일 때)', await openPanel(), await exportPanelText())
         await clickOn('[data-testid="export-format-print"]')
-        check('★ PDF(인쇄)를 고르면 "하위 페이지 포함" · 요약이 사라지고 \'PDF로 저장\' 안내가 선다',
+        check('★ PDF(인쇄)를 고르면 요약이 사라지고 \'PDF로 저장\' 안내 · "하위 페이지 포함"(꺼짐 · PP-1)이 선다',
           (await waitFor(`!!document.querySelector('[data-testid="export-print"]')`, 5000))
-            && (await evaluate(`!document.querySelector('[data-testid="export-subpages"]') && !document.querySelector('[data-testid="export-summary"]') && (document.querySelector('[data-testid="export-print-hint"]')?.textContent ?? '').includes('PDF로 저장')`)),
+            && (await evaluate(`document.querySelector('[data-testid="export-print-subpages"]')?.checked === false && !document.querySelector('[data-testid="export-subpages"]') && !document.querySelector('[data-testid="export-summary"]') &&(document.querySelector('[data-testid="export-print-hint"]')?.textContent ?? '').includes('PDF로 저장')`)),
           await exportPanelText())
         await clickOn('[data-testid="export-print"]')
         check('★ 숨은 sandbox iframe 이 서고 그 안에 페이지 제목이 있다 · 하위 페이지는 제목 글만 · 스크립트 없음',

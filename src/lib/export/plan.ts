@@ -46,7 +46,7 @@ import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.t
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { inlineExtensionFor, isAllowedMime, isAudioMime, isVideoMime } from '../file/limits.ts'
 import { cellPlainText, tableToCsv, type CsvColumn } from './csv.ts'
-import { pageToHtml, tableToHtml } from './html.ts'
+import { pagesToPrintHtml, pageToHtml, tableToHtml } from './html.ts'
 import { emptyLosses, pageToMarkdown, type MarkdownLinks, type MarkdownLosses } from './markdown.ts'
 import { encodeHrefSegment, resolveNames, safeFileName, type NameRequest } from './names.ts'
 import { internalTargetOf, relativeHref } from './internal-links.ts'
@@ -203,8 +203,89 @@ export type PlanOptions = {
   readonly print?: { readonly workspaceId: string }
 }
 
+/** 인쇄 문서 하나에 넣는 페이지의 상한(PP-1) — 넘으면 자르지 않고 거부한다. */
+export const MAX_PRINT_PAGES = 100
+
+/**
+ * 인쇄 문서에 들어가는 페이지(PP-1) — 루트 페이지, 그다음 하위 페이지를 본문 차례(`childIds`)대로 깊이 우선으로. 데이터베이스와 그 밑(행 · 행의
+ * 하위 페이지)은 넣지 않는다(쪽 수를 알 수 없다). 루트가 페이지가 아니면 빈 목록.
+ */
+export function printPageIds(snapshot: ExportSnapshot, rootId: string): string[] {
+  const out: string[] = []
+  const walk = (id: string): void => {
+    const node = snapshot.nodes.get(id)
+    if (node?.kind !== 'page') return
+    out.push(id)
+    for (const child of node.childIds) walk(child)
+  }
+  walk(rootId)
+  return out
+}
+
+/** 본문의 그림 · 파일 · 북마크 — 올린 파일의 주소만 부르는 쪽(ZIP 상대 경로 · 앱 주소)이 정한다. */
+function mediaLinks(snapshot: ExportSnapshot, hrefOfFile: (file: ExportFile) => string): Pick<MarkdownLinks, 'image' | 'file' | 'bookmarkTitle'> {
+  return {
+    image: (source) => {
+      if (source.kind === 'external') return source.url
+      const file = snapshot.files.get(source.fileId)
+      return file === undefined ? null : hrefOfFile(file)
+    },
+    // 북마크(F-4b) — 메타 캐시의 제목(없으면 주소)
+    bookmarkTitle: (url) => {
+      const key = bookmarkCacheUrl(url)
+      return key === null ? null : (snapshot.bookmarkTitles?.get(key) ?? null)
+    },
+    // 파일 블록(F-1a) — 첨부의 자리와 보이는 이름(원본 이름 · 바깥 주소는 주소의 이름)
+    file: (source) => {
+      if (source.kind === 'external') return { href: source.url, name: externalFileName(source.url) }
+      const file = snapshot.files.get(source.fileId)
+      return file === undefined ? null : { href: hrefOfFile(file), name: fileDisplayName(source, file.originalName) }
+    },
+  }
+}
+
+/**
+ * 하위 페이지까지 담은 인쇄 문서 하나(PP-1) — 항목 하나뿐이다. 문서 안의 페이지로 가는 하위 페이지 자리 · 멘션은 `#p-{pageId}` 이고, 밖의 것은
+ * 한 장짜리와 같다(하위 페이지 자리는 제목 글 · 멘션은 앱 주소). 글자에 건 링크는 그대로 둔다.
+ */
+function planPrintPages(snapshot: ExportSnapshot, rootId: string, workspaceId: string, untitled: string): ExportPlan {
+  const ids = printPageIds(snapshot, rootId)
+  const included = new Set(ids)
+  const media = mediaLinks(snapshot, (file) => imageContentPath(workspaceId, file.id))
+  const pages = ids.map((id) => {
+    const node = snapshot.nodes.get(id) as ExportPageNode
+    const childIds = new Set(node.childIds)
+    const links: MarkdownLinks = {
+      ...media,
+      page: (childId) => {
+        const child = childIds.has(childId) ? snapshot.nodes.get(childId) : undefined
+        if (child === undefined) return null
+        const title = (child.kind === 'page' ? toPlainText(child.title) : child.name).trim() || untitled
+        return { href: included.has(childId) ? `#p-${childId}` : null, title }
+      },
+      href: (url) => {
+        const mentioned = mentionLinkTarget(url)
+        if (mentioned === null) return url
+        return included.has(mentioned) ? `#p-${mentioned}` : `/w/${workspaceId}/${mentioned}`
+      },
+    }
+    // 행이 루트면(RX-1) 그 행의 속성 줄을 한 장짜리와 같이 싣는다
+    const doc = node.rowColumns === undefined ? node.doc : withPropertyLines(node.doc, node.rowColumns, node.cells ?? {}, untitled)
+    return { id, page: { title: node.title, doc }, links }
+  })
+  const rendered = pagesToPrintHtml(pages, { untitled })
+  return {
+    entries: [{ kind: 'text', path: `${safeFileName(toPlainText(pages[0]!.page.title).trim(), untitled)}.html`, text: rendered.html }],
+    report: reportOf(snapshot, { pages: ids.length, databases: 0, rows: 0, attachments: 0 }, rendered.losses, 0, 0),
+  }
+}
+
 export function planExport(snapshot: ExportSnapshot, options: PlanOptions): ExportPlan {
   const { untitled } = options
+  const scope = snapshot.scope
+  if (options.print !== undefined && options.subpages !== false && scope.kind === 'page' && snapshot.nodes.get(scope.rootId)?.kind === 'page') {
+    return planPrintPages(snapshot, scope.rootId, options.print.workspaceId, untitled)
+  }
   const html = options.format === 'html'
   const pageExt = html ? '.html' : '.md'
   const entries: ExportEntry[] = []
@@ -298,6 +379,7 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
     const childIds = new Set(page.childIds)
 
     const links: MarkdownLinks = {
+      ...mediaLinks(snapshot, (file) => (options.print === undefined ? inFolder(fileName(names, file)) : imageContentPath(options.print.workspaceId, file.id))),
       page: (id) => {
         // 스냅샷의 자식이 아닌 참조 — 권한 · 범위 때문에 읽는 단계가 뺀 페이지다.
         if (!childIds.has(id)) return null
@@ -307,25 +389,6 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
         // 인라인 데이터베이스(I-4a) — 소스가 하나면 그 표의 파일(`.csv` · HTML 은 `.html`) · 여럿이면 그 폴더(`emitDatabase` 와 같은 자리)
         if (child.kind === 'database') return { href: inFolder(child.sources.length === 1 ? `${name}${html ? '.html' : '.csv'}` : name), title: plainTitle(child) || untitled }
         return { href: inFolder(`${name}${pageExt}`), title: plainTitle(child) || untitled }
-      },
-      image: (source) => {
-        if (source.kind === 'external') return source.url
-        const file = snapshot.files.get(source.fileId)
-        if (file === undefined) return null
-        return options.print === undefined ? inFolder(fileName(names, file)) : imageContentPath(options.print.workspaceId, file.id)
-      },
-      // 북마크(F-4b) — 메타 캐시의 제목(없으면 주소)
-      bookmarkTitle: (url) => {
-        const key = bookmarkCacheUrl(url)
-        return key === null ? null : (snapshot.bookmarkTitles?.get(key) ?? null)
-      },
-      // 파일 블록(F-1a) — 첨부의 자리와 보이는 이름(원본 이름 · 바깥 주소는 주소의 이름)
-      file: (source) => {
-        if (source.kind === 'external') return { href: source.url, name: externalFileName(source.url) }
-        const file = snapshot.files.get(source.fileId)
-        if (file === undefined) return null
-        const href = options.print === undefined ? inFolder(fileName(names, file)) : imageContentPath(options.print.workspaceId, file.id)
-        return { href, name: fileDisplayName(source, file.originalName) }
       },
       // 글자에 건 앱 링크(10n-66) — 이 ZIP 안의 페이지 · 데이터베이스면 이 파일이 있는 폴더(`folder`)에서의 상대 경로 · 해시(블록)는 뗀다
       href: (url) => {
@@ -419,33 +482,40 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
   // 모든 경로가 정해졌다 — 페이지의 Markdown 을 짓는다(10n-66)
   for (const render of deferred) render()
 
+  return { entries, report: reportOf(snapshot, counts, losses, renamedFiles, guardedFormulas) }
+}
+
+function reportOf(
+  snapshot: ExportSnapshot,
+  counts: ExportReport['counts'],
+  losses: MarkdownLosses,
+  renamedFiles: number,
+  guardedFormulas: number,
+): ExportReport {
   return {
-    entries,
-    report: {
-      format: REPORT_FORMAT,
-      version: 1,
-      exported_at: snapshot.exportedAt.toISOString(),
-      scope:
-        snapshot.scope.kind === 'page'
-          ? { kind: 'page', root_id: snapshot.scope.rootId }
-          : { kind: 'workspace' },
-      counts: { ...counts },
-      renamed_files: renamedFiles,
-      markdown_losses: {
-        color: losses.color,
-        flattened: losses.flattened,
-        unsafe_link: losses.unsafeLink,
-        unsupported: losses.unsupported,
-        omitted_pages: losses.omittedPages,
-        omitted_images: losses.omittedImages,
-        omitted_files: losses.omittedFiles,
-        omitted_synced_blocks: losses.omittedSyncedBlocks,
-        list_format: losses.listFormat,
-      },
-      csv_guarded_formulas: guardedFormulas,
-      missing_attachments: 0,
-      excluded: { ...(snapshot.excluded ?? {}) },
+    format: REPORT_FORMAT,
+    version: 1,
+    exported_at: snapshot.exportedAt.toISOString(),
+    scope:
+      snapshot.scope.kind === 'page'
+        ? { kind: 'page', root_id: snapshot.scope.rootId }
+        : { kind: 'workspace' },
+    counts: { ...counts },
+    renamed_files: renamedFiles,
+    markdown_losses: {
+      color: losses.color,
+      flattened: losses.flattened,
+      unsafe_link: losses.unsafeLink,
+      unsupported: losses.unsupported,
+      omitted_pages: losses.omittedPages,
+      omitted_images: losses.omittedImages,
+      omitted_files: losses.omittedFiles,
+      omitted_synced_blocks: losses.omittedSyncedBlocks,
+      list_format: losses.listFormat,
     },
+    csv_guarded_formulas: guardedFormulas,
+    missing_attachments: 0,
+    excluded: { ...(snapshot.excluded ?? {}) },
   }
 }
 
