@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { ROLLUP_FUNCTION_LABEL, resolveRollupSource, type RollupFunction } from '@/lib/database/rollup-functions'
-import type { PropertySummary } from '@/lib/database/property'
+import type { PropertySummary } from '@/lib/database/property-schema'
 import * as panelsApi from './table-api-panels'
 import type { RelationChoice } from './add-column'
 

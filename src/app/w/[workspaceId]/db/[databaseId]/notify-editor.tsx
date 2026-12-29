@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { textRun, toPlainText, type RichTextRun } from '@/lib/contracts/rich-text'
-import type { PropertySummary } from '@/lib/database/property'
+import type { PropertySummary } from '@/lib/database/property-schema'
 import { isAutomationCellType } from '@/lib/database/property-types'
 import { joinNotifyMessage as join, MAX_NOTIFY_MESSAGE, MAX_NOTIFY_USERS, splitNotifyMessage as split } from './notify-message'
 import * as api from './table-api'

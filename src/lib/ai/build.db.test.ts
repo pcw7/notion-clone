@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { getSchema } from '../database/property.ts'
+import { getSchema } from '../database/property-schema.ts'
 import { query } from '../db/pool.ts'
 import { asWorkspaceId } from '../ids.ts'
 import { freshAiDay } from '../testing/ai-day.ts'

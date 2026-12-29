@@ -16,6 +16,7 @@ export default async function run(e2e) {
     const { query: dbQuery } = await import(src('db/pool.ts'))
     const dbMod = await import(src('database/database.ts'))
     const propMod = await import(src('database/property.ts'))
+    const schemaMod = await import(src('database/property-schema.ts'))
     const { runAutofillDispatch } = await import(src('ai/autofill-dispatch.ts'))
     const { readAiConfig } = await import(src('ai/config.ts'))
     const stamp = Date.now()
@@ -27,7 +28,7 @@ export default async function run(e2e) {
     const bossCtx = resolvedBoss.context
     const db = must(await dbMod.createDatabase(bossCtx, { name: `자동 실행 표 ${stamp}` }), '표')
     must(await propMod.addProperty(bossCtx, db.dataSourceId, { name: '요약', type: 'rich_text' }), '요약 속성')
-    const props = must(await propMod.getSchema(bossCtx, db.dataSourceId), '스키마').properties
+    const props = must(await schemaMod.getSchema(bossCtx, db.dataSourceId), '스키마').properties
     const titleId = props.find((p) => p.type === 'title').id
     const ai = props.find((p) => p.name === '요약').id
     const cellSel = (row) => `tr[data-row-id="${row}"] td[data-property-id="${ai}"]`

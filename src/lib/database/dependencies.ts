@@ -14,17 +14,19 @@
 import type { SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, type Tx } from '../db/tx.ts'
 import {
-  bumpSchema,
-  schemaChange,
   checkPropertySlots,
   insertPropertyIn,
+  newPropertyId,
+} from './property.ts'
+import {
+  bumpSchema,
+  schemaChange,
   isSchemaFailure,
   lockSchema,
-  newPropertyId,
   readSchema,
   type PropertyResult,
   type SchemaSnapshot,
-} from './property.ts'
+} from './property-schema.ts'
 import { freeName } from './sub-items.ts'
 
 /** 켤 때 생기는 두 속성의 이름. 짝을 알아보는 것은 이름이 아니라 `config.dependencies` 다. */

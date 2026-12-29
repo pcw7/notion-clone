@@ -11,6 +11,7 @@ export default async function run(e2e) {
     // 쪽을 넘긴다. 자기 데이터를 스스로 만든다 — E2E_ONLY 로 홀로 돈다. 끝에 브라우저 세션을 소유자로 되돌린다.
     const dbMod = await import(src('database/database.ts'))
     const propMod = await import(src('database/property.ts'))
+    const schemaMod = await import(src('database/property-schema.ts'))
     const rowMod = await import(src('database/row.ts'))
     const viewMod = await import(src('database/view.ts'))
     const stamp = Date.now()
@@ -37,7 +38,7 @@ export default async function run(e2e) {
     const table = must(await dbMod.createDatabase(mate.ctx, { name: tableName, privateTop: true }), '표')
     const dsId = table.dataSourceId
     must(await propMod.addProperty(mate.ctx, dsId, { name: '점수', type: 'number' }), '점수')
-    const schema = must(await propMod.getSchema(mate.ctx, dsId), '스키마')
+    const schema = must(await schemaMod.getSchema(mate.ctx, dsId), '스키마')
     const titleId = schema.properties.find((p) => p.type === 'title').id
     const scoreId = schema.properties.find((p) => p.name === '점수').id
     const rowIds = []

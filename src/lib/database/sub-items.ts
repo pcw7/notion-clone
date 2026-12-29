@@ -26,17 +26,19 @@
 import type { SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, type Tx } from '../db/tx.ts'
 import {
-  bumpSchema,
-  schemaChange,
   checkPropertySlots,
   insertPropertyIn,
+  newPropertyId,
+} from './property.ts'
+import {
+  bumpSchema,
+  schemaChange,
   isSchemaFailure,
   lockSchema,
-  newPropertyId,
   readSchema,
   type PropertyResult,
   type SchemaSnapshot,
-} from './property.ts'
+} from './property-schema.ts'
 
 /** 켤 때 생기는 두 속성의 이름. 이름은 바꿀 수 있다 — 짝을 알아보는 것은 이름이 아니라 `config.sub_items` 다. */
 export const SUB_ITEM_NAMES = { parent: '상위 항목', children: '하위 항목' } as const

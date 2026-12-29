@@ -17,11 +17,8 @@ const LIMITS: Readonly<Record<string, number>> = {
   'scripts/e2e-editor.mjs': 2100,
   'scripts/e2e/sections/w8-b.mjs': 2100,
   'src/app/w/[workspaceId]/[pageId]/body-editor.tsx': 2400,
-  'src/app/w/[workspaceId]/ai/chat-view.tsx': 1600,
   'src/app/w/[workspaceId]/db/[databaseId]/database-board.tsx': 1800,
   'src/app/w/[workspaceId]/db/[databaseId]/database-table.tsx': 3500,
-  'src/app/w/[workspaceId]/sidebar.tsx': 1700,
-  'src/lib/database/property.ts': 1600,
 }
 
 function problems(counts: ReadonlyMap<string, number>, limits: Readonly<Record<string, number>>): string[] {

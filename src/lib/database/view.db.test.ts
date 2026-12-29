@@ -29,12 +29,12 @@ import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts
 import { createDatabase } from './database.ts'
 import {
   addProperty,
-  addSelectOption,
   deleteProperty,
-  getSchema,
   moveProperty,
   restoreProperty,
 } from './property.ts'
+import { addSelectOption } from './property-options.ts'
+import { getSchema } from './property-schema.ts'
 import { createView, updateView } from './view.ts'
 import { deleteView } from './view-tabs.ts'
 import { getView, listViews, type ViewDetail } from './view-read.ts'

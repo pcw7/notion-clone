@@ -15,6 +15,8 @@ export default async function run(e2e) {
     const { query: dbQuery } = await import(src('db/pool.ts'))
     const dbMod = await import(src('database/database.ts'))
     const propMod = await import(src('database/property.ts'))
+    const schemaMod = await import(src('database/property-schema.ts'))
+    const optionMod = await import(src('database/property-options.ts'))
     const rowMod = await import(src('database/row.ts'))
     const stamp = Date.now()
     const boss = await joinAs(workspaceId, await createUser(`값 채우기의 소유자 ${stamp}`), 'member')
@@ -25,13 +27,13 @@ export default async function run(e2e) {
     const bossCtx = resolvedBoss.context
     const db = must(await dbMod.createDatabase(bossCtx, { name: `값 채우기 표 ${stamp}` }), '표')
     for (const [name, type] of [['분류', 'select'], ['견적', 'number'], ['마감', 'date']]) must(await propMod.addProperty(bossCtx, db.dataSourceId, { name, type }), name)
-    const props = must(await propMod.getSchema(bossCtx, db.dataSourceId), '스키마').properties
+    const props = must(await schemaMod.getSchema(bossCtx, db.dataSourceId), '스키마').properties
     const titleId = props.find((p) => p.type === 'title').id
     const kindId = props.find((p) => p.name === '분류').id
     const amountId = props.find((p) => p.name === '견적').id
     const dueId = props.find((p) => p.name === '마감').id
     const opt = {}
-    for (const name of ['버그', '기능', '문의']) opt[name] = must(await propMod.addSelectOption(bossCtx, db.dataSourceId, kindId, { name }), name).option.id
+    for (const name of ['버그', '기능', '문의']) opt[name] = must(await optionMod.addSelectOption(bossCtx, db.dataSourceId, kindId, { name }), name).option.id
     const row = must(await rowMod.createRow(bossCtx, db.dataSourceId, { cells: [{ propertyId: titleId, value: { type: 'title', title: [textRun('결제 버그 신고')] } }] }), '행').id
     const saved = await savePageBody(bossCtx, row, { blocks: [{ id: randomUUID(), type: 'paragraph', title: [textRun('마감 2026-03-15 · 견적 120000')], properties: {}, format: {}, children: [] }] })
     if (!saved.ok) throw new Error(`행 본문 준비 실패: ${JSON.stringify(saved)}`)

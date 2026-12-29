@@ -32,7 +32,8 @@ import {
   restoreDataSource,
   trashDataSource,
 } from './data-source.ts'
-import { addProperty, getSchema } from './property.ts'
+import { addProperty } from './property.ts'
+import { getSchema } from './property-schema.ts'
 import { createView, updateView } from './view.ts'
 import { deleteView } from './view-tabs.ts'
 import { getView, listViews } from './view-read.ts'

@@ -14,7 +14,8 @@ export default async function run(e2e) {
     // "CSV 로 내보내기" → **브라우저가 실제로 CSV 를 받는** 길과 받은 파일의 글자(머리 차례 · 필터 · 정렬 · 숨긴 열)를 본다 · 정책이 막으면 메뉴가
     // 없다. 스스로 데이터를 만든다 — E2E_ONLY 로 홀로 돈다.
     const { createDatabase } = await import(src('database/database.ts'))
-    const { addProperty, getSchema } = await import(src('database/property.ts'))
+    const { addProperty } = await import(src('database/property.ts'))
+    const { getSchema } = await import(src('database/property-schema.ts'))
     const { createRow } = await import(src('database/row.ts'))
     const { updateView } = await import(src('database/view.ts'))
     const { setViewColumn } = await import(src('database/view-column-settings.ts'))

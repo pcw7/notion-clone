@@ -20,10 +20,10 @@ import {
   MAX_DELETED_PROPERTIES_LISTED,
   addProperty,
   deleteProperty,
-  getSchema,
   listDeletedProperties,
   restoreProperty,
 } from './property.ts'
+import { getSchema } from './property-schema.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

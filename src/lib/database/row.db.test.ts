@@ -28,7 +28,8 @@ import { withReadTransaction, withTransaction } from '../db/tx.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { renamePage, titleFromPlainText, PageError } from '../block/page.ts'
 import { createDatabase } from './database.ts'
-import { addProperty, getSchema, newPropertyId } from './property.ts'
+import { addProperty, newPropertyId } from './property.ts'
+import { getSchema } from './property-schema.ts'
 import {
   clearCell,
   createRow,

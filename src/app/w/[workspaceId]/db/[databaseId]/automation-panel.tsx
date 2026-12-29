@@ -17,7 +17,7 @@ import { useEffect, useRef, useState } from 'react'
 import Link from '@/app/link'
 
 import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
-import type { PropertySummary } from '@/lib/database/property'
+import type { PropertySummary } from '@/lib/database/property-schema'
 import type { FilterLeaf } from '@/lib/database/filter'
 import { isFilterableType } from '@/lib/database/filter'
 import { describeRule, type RuleColumn } from '@/lib/database/filter-draft'

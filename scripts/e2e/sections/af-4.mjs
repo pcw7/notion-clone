@@ -16,6 +16,8 @@ export default async function run(e2e) {
     const { query: dbQuery } = await import(src('db/pool.ts'))
     const dbMod = await import(src('database/database.ts'))
     const propMod = await import(src('database/property.ts'))
+    const schemaMod = await import(src('database/property-schema.ts'))
+    const optionMod = await import(src('database/property-options.ts'))
     const rowMod = await import(src('database/row.ts'))
     const stamp = Date.now()
     const boss = await joinAs(workspaceId, await createUser(`에이전트의 소유자 ${stamp}`), 'member')
@@ -27,12 +29,12 @@ export default async function run(e2e) {
     const db = must(await dbMod.createDatabase(bossCtx, { name: `에이전트 표 ${stamp}` }), '표')
     const ds = db.dataSourceId
     for (const [name, type] of [['요약', 'rich_text'], ['우선순위', 'select'], ['메모', 'rich_text']]) must(await propMod.addProperty(bossCtx, ds, { name, type }), name)
-    const props = must(await propMod.getSchema(bossCtx, ds), '스키마').properties
+    const props = must(await schemaMod.getSchema(bossCtx, ds), '스키마').properties
     const titleId = props.find((p) => p.type === 'title').id
     const host = props.find((p) => p.name === '요약').id
     const priority = props.find((p) => p.name === '우선순위').id
     const memo = props.find((p) => p.name === '메모').id
-    for (const name of ['높음', '보통']) must(await propMod.addSelectOption(bossCtx, ds, priority, { name }), `옵션 ${name}`)
+    for (const name of ['높음', '보통']) must(await optionMod.addSelectOption(bossCtx, ds, priority, { name }), `옵션 ${name}`)
     const r1 = must(await rowMod.createRow(bossCtx, ds, { cells: [{ propertyId: titleId, value: { type: 'title', title: [textRun('결제 오류')] } }] }), '행').id
     const seeded = await savePageBody(bossCtx, r1, { blocks: [{ id: randomUUID(), type: 'paragraph', title: [textRun('고객이 급하다고 함 — 높음')], properties: {}, format: {}, children: [] }] })
     if (!seeded.ok) throw new Error(`행 본문 준비 실패: ${JSON.stringify(seeded)}`)

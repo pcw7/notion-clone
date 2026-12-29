@@ -32,7 +32,7 @@ import { readCell } from './cell-format.ts'
 import { operatorsFor } from './filter.ts'
 import { pruneViewConditions } from './view-prune.ts'
 import { readOptionsOf } from './options.ts'
-import { bumpSchema, isSchemaFailure, lockSchema, readSchema, schemaChange, type PropertyFailure, type SchemaSnapshot } from './property.ts'
+import { bumpSchema, isSchemaFailure, lockSchema, readSchema, schemaChange, type PropertyFailure, type SchemaSnapshot } from './property-schema.ts'
 import {
   OPTION_COLORS,
   STATUS_DEFAULT_OPTIONS,

@@ -12,7 +12,7 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { addSelectOption } from '@/lib/database/property'
+import { addSelectOption } from '@/lib/database/property-options'
 import type { OptionColor, StatusGroupKind } from '@/lib/database/property-types'
 import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
 

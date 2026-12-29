@@ -13,6 +13,7 @@ export default async function run(e2e) {
     const stamp = Date.now()
     const dbMod = await import(src('database/database.ts'))
     const propMod = await import(src('database/property.ts'))
+    const schemaMod = await import(src('database/property-schema.ts'))
     const rowMod = await import(src('database/row.ts'))
     const relMod = await import(src('database/relation.ts'))
     const tplMod = await import(src('database/template.ts'))
@@ -22,7 +23,7 @@ export default async function run(e2e) {
     const emoji = (e) => ({ type: 'emoji', emoji: e })
     const tasks = must(await dbMod.createDatabase(ctx, { name: `행아이콘작업${stamp}` }), '표')
     const projects = must(await dbMod.createDatabase(ctx, { name: `행아이콘프로젝트${stamp}` }), '표')
-    const titleIdOf = async (ds) => must(await propMod.getSchema(ctx, ds), '스키마').properties.find((p) => p.type === 'title').id
+    const titleIdOf = async (ds) => must(await schemaMod.getSchema(ctx, ds), '스키마').properties.find((p) => p.type === 'title').id
     const taskTitle = await titleIdOf(tasks.dataSourceId)
     const projectTitle = await titleIdOf(projects.dataSourceId)
     const mkRow = async (ds, titleId, title, icon) => {
@@ -51,7 +52,7 @@ export default async function run(e2e) {
     const comet = await mkRow(projects.dataSourceId, projectTitle, cometTitle, '☄️')
     must(await relMod.linkRows(ctx, template.id, relation.propertyId, { add: [comet] }), '템플릿 연결')
     must(await propMod.addProperty(ctx, tasks.dataSourceId, { name: '끝', type: 'checkbox' }), '체크박스')
-    const doneId = must(await propMod.getSchema(ctx, tasks.dataSourceId), '스키마').properties.find((p) => p.name === '끝').id
+    const doneId = must(await schemaMod.getSchema(ctx, tasks.dataSourceId), '스키마').properties.find((p) => p.name === '끝').id
     const board = must(await viewMod.createView(ctx, tasks.id, { type: 'board', name: '보드', groupBy: { property_id: doneId } }), '보드')
 
     const iconIn = (sel) => `(document.querySelector(${JSON.stringify(sel)})?.querySelector('[data-page-icon]')?.getAttribute('data-page-icon') ?? null)`

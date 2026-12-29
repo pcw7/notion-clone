@@ -11,7 +11,8 @@
 
 import { isUuid } from '@/lib/ids'
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
-import { addProperty, canEditSchema, getSchema, listDeletedProperties, type AddPropertyInput } from '@/lib/database/property'
+import { addProperty, listDeletedProperties, type AddPropertyInput } from '@/lib/database/property'
+import { canEditSchema, getSchema } from '@/lib/database/property-schema'
 import { failureResponse, placeOf, propertyFailureStatus } from '@/lib/database/http'
 import { addFormulaProperty } from '@/lib/database/formula-property'
 

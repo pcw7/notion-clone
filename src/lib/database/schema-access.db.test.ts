@@ -17,7 +17,7 @@ import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } fr
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { setDatabaseLock } from '../permissions/lock.ts'
 import { createDatabase } from './database.ts'
-import { canEditSchema } from './property.ts'
+import { canEditSchema } from './property-schema.ts'
 import { addRelationProperty } from './relation.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

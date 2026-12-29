@@ -20,17 +20,19 @@ import { can } from '../permissions/levels.ts'
 import { remapIds } from './duplicate-database-remap.ts'
 import { MAX_CONVERT_CELLS } from './property-convert.ts'
 import {
+  insertPropertyIn,
+  newPropertyId,
+} from './property.ts'
+import {
   MAX_PROPERTY_NAME_LENGTH,
   bumpSchema,
-  insertPropertyIn,
   isSchemaFailure,
   lockSchema,
-  newPropertyId,
   readSchema,
   schemaChange,
   type PropertyFailure,
   type SchemaSnapshot,
-} from './property.ts'
+} from './property-schema.ts'
 import { deriveSidecars, isDuplicableType, isOptionType, type AppPropertyType, type CellValue } from './property-types.ts'
 import { keyBeside } from './view.ts'
 
