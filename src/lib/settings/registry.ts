@@ -286,6 +286,18 @@ export const SETTINGS = [
     editors: OWNER,
   },
   {
+    // 게시한 페이지의 복제(DU-2 · F-06-08) — 판정은 공개 경로가 읽는다
+    key: 'workspace.allow_duplicate_to_other_workspace',
+    scope: 'workspace',
+    section: 'workspace.security',
+    label: '다른 워크스페이스로 페이지 복제 허용',
+    description:
+      '끄면 게시한 페이지를 다른 워크스페이스에 복제할 수 없습니다. 같은 워크스페이스 안의 복제는 막지 않습니다.',
+    control: { kind: 'toggle' },
+    viewers: OWNER,
+    editors: OWNER,
+  },
+  {
     key: 'workspace.allow_export',
     scope: 'workspace',
     section: 'workspace.security',

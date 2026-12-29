@@ -19,6 +19,14 @@
 .pub-trail a:hover, .pub-breadcrumb-block a:hover { text-decoration: underline; }
 .pub-trail-sep { margin: 0 0.25rem; color: #d1d5db; }
 
+/* 이동 경로 + 복제 링크 한 줄(DU-2) — 링크는 오른쪽 끝. 이동 경로가 없으면 본문 칸의 위 여백 안에 앉아 제목을 밀지 않는다 */
+/* z-index — 아래의 아이콘(폭 전체의 상자)이 위로 올라와 겹쳐도 링크가 눌린다 */
+.pub-top { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: 0.75rem; margin-bottom: 1.5rem; }
+.pub-top > .pub-trail { flex: 1; min-width: 0; margin-bottom: 0; }
+.pub-duplicate-link { margin-left: auto; flex: none; font-size: 0.875rem; line-height: 1.25rem; color: #6b7280; text-decoration: underline; text-underline-offset: 2px; }
+.pub-page:not(.pub-page-covered) > .pub-top:not([data-trail]) { margin-top: -32px; margin-bottom: 12px; }
+@media print { .pub-duplicate-link { display: none; } }
+
 /* 머리 — 아이콘이 있으면 위 48px(본문 칸의 위 48px 과 더해 96px) · 78px · 제목까지 12px, 없으면 제목 위 36px(합 84px) — 편집기의 머리와 같다 */
 .pub-icon { font-size: 78px; line-height: 1; margin: 48px 0 12px; }
 .pub-title { font-size: 40px; font-weight: 700; line-height: 1.2; margin: 36px 0 8px; padding: 0 2px; }
@@ -180,7 +188,12 @@
 .pub-page-covered { padding-top: 0; }
 .pub-page-covered > .pub-icon:first-child, .pub-page-covered > .pub-icon-image:first-child { position: relative; margin-top: -40px; }
 .pub-page-covered > .pub-title:first-child { margin-top: 24px; }
-.pub-page-covered > .pub-trail:first-child { margin-top: 16px; }
+.pub-page-covered > .pub-top:first-child { margin: 16px 0 0; }
+/* 복제 링크만 있는 줄(DU-2) — 커버에 걸치는 아이콘(왼쪽)은 링크(오른쪽)의 줄만큼 더 올라가 앞과 같은 자리에 선다 */
+.pub-page-covered > .pub-top:not([data-trail]) { margin-top: 12px; }
+.pub-page-covered > .pub-top:not([data-trail]) + .pub-icon, .pub-page-covered > .pub-top:not([data-trail]) + .pub-icon-image { position: relative; margin-top: -72px; }
+.pub-page-covered > .pub-top:not([data-trail]) + .pub-title { margin-top: 0; }
+.pub-page-covered > .pub-top[data-trail] { margin-bottom: 1.5rem; }
 
 /* 6b-1b — 신고 */
 /* 공개 표 · 행의 속성(6a-2c-2) — 옵션 칩의 색은 편집기의 [data-color] 배경이다 */
@@ -274,9 +287,16 @@
 
 .pub-footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid rgba(55, 53, 47, 0.12); font-size: 0.75rem; color: #9ca3af; }
 .pub-footer a { color: inherit; }
-.pub-report-form { display: flex; flex-direction: column; gap: 1rem; }
-.pub-report-form fieldset { display: flex; flex-direction: column; gap: 0.5rem; border: 0; padding: 0; }
-.pub-report-form legend { font-weight: 600; margin-bottom: 0.5rem; }
+.pub-report-form, .pub-duplicate-form { display: flex; flex-direction: column; gap: 1rem; }
+.pub-report-form fieldset, .pub-duplicate-form fieldset { display: flex; flex-direction: column; gap: 0.5rem; border: 0; padding: 0; }
+.pub-report-form legend, .pub-duplicate-form legend { font-weight: 600; margin-bottom: 0.5rem; }
+/* 복제 화면(DU-2) — 워크스페이스 고르기 · 파란 단추 */
+.pub-duplicate-form, [data-testid='public-duplicate-result'], [data-testid='public-duplicate-empty'] { margin-top: 1.5rem; }
+.pub-duplicate-choice { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+.pub-duplicate-form button { align-self: flex-start; border-radius: 4px; padding: 0.375rem 1rem; background: #2783de; color: #fff; }
+.pub-duplicate-form button:disabled { opacity: 0.5; }
+.pub-duplicate-form button:focus-visible, .pub-duplicate-choice input:focus-visible, .pub-duplicate-link:focus-visible { outline: 2px solid #2783de; outline-offset: 2px; }
+.pub-duplicate-open { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .pub-report-reason { display: flex; align-items: baseline; gap: 0.5rem; cursor: pointer; }
 .pub-report-detail { display: flex; flex-direction: column; gap: 0.25rem; }
 .pub-report-detail textarea { border: 1px solid rgba(55, 53, 47, 0.25); border-radius: 4px; padding: 0.5rem; font: inherit; background: transparent; }

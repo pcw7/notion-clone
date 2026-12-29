@@ -8,12 +8,14 @@
  *    `/s/{주소}/{슬러그}(/{페이지})`)에 `nc_visitor` 가 없거나 모양이 틀리면 만들어 응답에 심고 **그 요청에도 싣는다** — 화면이 첫 조회부터
  *    같은 방문자로 센다. 하위 파일 · 신고 경로에는 만들지 않는다. DB 를 보지 않는다(게이트는 화면이 남길 때 본다).
  * ③ `/w/…` 요청의 원래 주소 머리(`x-notion-path` · LR-1) — 클라이언트가 보낸 같은 이름의 머리는 버리고 이 요청의 경로 + 쿼리로 덮어쓴다.
+ * ④ 공개 페이지 복제 화면(`/p/{토큰}/duplicate` · DU-2)은 틀(iframe) 안에서 열리지 않는다 — 그 밖의 공개 화면의 머리는 그대로다.
  */
 
 import { NextResponse, type NextRequest } from 'next/server'
 import { isPublicDocumentPath, isVisitorKey, newVisitorKey, VISITOR_COOKIE, VISITOR_COOKIE_DAYS } from '@/lib/analytics/visitor'
 import { withOriginalPath } from '@/lib/auth/next-path'
 import { canonicalWorkspacePath } from '@/lib/nav/id-url'
+import { isDuplicateScreenPath } from '@/lib/publish/duplicate-path'
 
 export function proxy(request: NextRequest): NextResponse {
   const pathname = canonicalWorkspacePath(request.nextUrl.pathname)
@@ -21,6 +23,12 @@ export function proxy(request: NextRequest): NextResponse {
     const url = request.nextUrl.clone()
     url.pathname = pathname
     return NextResponse.redirect(url, 308)
+  }
+  if (isDuplicateScreenPath(request.nextUrl.pathname)) {
+    const response = NextResponse.next()
+    response.headers.set('content-security-policy', "frame-ancestors 'none'")
+    response.headers.set('x-frame-options', 'DENY')
+    return response
   }
   if (isPublicDocumentPath(request.nextUrl.pathname) && !isVisitorKey(request.cookies.get(VISITOR_COOKIE)?.value)) {
     const key = newVisitorKey()

@@ -201,6 +201,23 @@ describe('② 누가 · 무엇을', () => {
     assert.ok(off.ok, '끄는 것은 언제나 된다')
     assert.equal(off.value.published, false)
   })
+
+  test('★ 다른 워크스페이스로 복제하는 정책 — 설정으로 쓰고 게시 상태가 말한다 · 허용 체크는 다시 게시해도 남는다 (DU-2)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { boss } = await office()
+    const doc = await topOf(boss)
+    assert.equal(published(await publishPage(boss.ctx, doc)).policyAllowsDuplicate, true, '행이 없으면 켜짐')
+    assert.ok((await updatePublicLink(boss.ctx, doc, { allowDuplicate: true })).ok)
+
+    assert.deepEqual(await updateSetting(boss.ctx, 'workspace.allow_duplicate_to_other_workspace', false), { ok: true, value: false })
+    const state = await readPublishState(boss.ctx, doc)
+    assert.ok(state.ok)
+    assert.deepEqual([state.value.policyAllowsDuplicate, state.value.allowDuplicate, state.value.policyAllows], [false, true, true])
+
+    assert.ok((await unpublishPage(boss.ctx, doc)).ok)
+    assert.equal(published(await publishPage(boss.ctx, doc)).allowDuplicate, true)
+    assert.deepEqual(await updateSetting(boss.ctx, 'workspace.allow_duplicate_to_other_workspace', true), { ok: true, value: true })
+  })
 })
 
 /** 정책을 설정의 길로 바꾼다(소유자 — 정본 ⑨). */
