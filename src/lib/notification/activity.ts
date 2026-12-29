@@ -99,6 +99,28 @@ export async function recordActivity(tx: Tx, ctx: ActivityActor, input: Activity
   return { id: row.id, createdAt: row.created_at }
 }
 
+/**
+ * 페이지 여럿을 만들었다(PS-5) — `recordActivity(…, { type: 'page.created' })` 를 차례로 부른 것과 같은 행 · 같은 차례의 웹훅 묶음. 웹훅이 걸린 페이지가
+ * 이 페이지들 위에 하나도 없으면(보통) 나누는 질의도 하지 않는다.
+ */
+export async function recordPagesCreated(tx: Tx, ctx: ActivityActor, pageIds: readonly string[]): Promise<void> {
+  const events = pageIds.map((pageId) => ({ eventId: randomUUID(), pageId }))
+  await tx.query(
+    `INSERT INTO activity_event (id, workspace_id, page_id, block_id, actor_id, type, payload, created_at)
+     SELECT e.id, $3, e.page_id, NULL, $4, 'page.created', '{}'::jsonb, now()
+       FROM unnest($1::uuid[], $2::uuid[]) AS e(id, page_id)`,
+    [events.map((e) => e.eventId), pageIds, ctx.workspaceId, ctx.userId],
+  )
+  const hooked = await tx.query<{ one: number }>(
+    `SELECT 1 AS one FROM page_webhook
+      WHERE page_id IN (SELECT unnest(b.ancestor_path || b.id) FROM block b WHERE b.id = ANY($1::uuid[]))
+      LIMIT 1`,
+    [pageIds],
+  )
+  if (hooked.length === 0) return
+  for (const event of events) await routeToWebhooks(tx, event)
+}
+
 /** 접는 창 — 같은 사람 · 같은 페이지 · 같은 종류가 이 안에 있으면 새로 남기지 않는다(정본 §3.8 [보강] 활동 기록 ②). */
 export const ACTIVITY_COALESCE_MINUTES = 5
 

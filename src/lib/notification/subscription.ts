@@ -64,6 +64,17 @@ export async function autoSubscribe(
   )
 }
 
+/** 방금 만든 페이지 여럿을 만든 사람이 따른다(PS-5) — `autoSubscribe(…, 'auto_created', 'all_comments')` 를 페이지마다 부른 것과 같다. */
+export async function autoSubscribeCreated(tx: Tx, userId: string, pageIds: readonly string[]): Promise<void> {
+  await tx.query(
+    `INSERT INTO subscription (id, user_id, page_id, page_kind, level, source, created_at)
+     SELECT gen_random_uuid(), $1, p.id, 'page', 'all_comments', 'auto_created', now()
+       FROM unnest($2::uuid[]) AS p(id)
+     ON CONFLICT (user_id, page_id) DO NOTHING`,
+    [userId, pageIds],
+  )
+}
+
 export type SubscriptionFailure = 'not_found' | 'invalid_level'
 
 export type SubscriptionResult<T> =

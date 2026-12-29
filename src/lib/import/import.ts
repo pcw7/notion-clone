@@ -6,8 +6,8 @@
  * **CSV · TSV**(CV-1 · [보강 CV-1])는 낱 파일로만 — 파일 하나가 **데이터베이스 하나**다(`csv-database.ts`). 다른 낱 파일과 섞어 고를 수 있고
  * 전부이거나 아무것도는 같다.
  *
- * 그 밖의 파일 하나가 페이지 하나다. 본문은 `markdown.ts` 가 만든 문서를 **본문 세션**(`openPageBody` — 서버 명령의 본문 쓰기 길 하나 · 복제와 같다)
- * 으로 쓴다.
+ * 그 밖의 파일 하나가 페이지 하나다. 본문은 `markdown.ts` 가 만든 문서를 **본문 세션**(`block/fresh-pages.ts` — 여러 페이지를 한 번에 쓰는 길 하나 ·
+ * 복제와 같다)으로 쓴다.
  *
  *   · 낱 파일(`importFiles`) — `.md` · `.markdown` · `.txt` · 한 번에 스물 · 파일마다 요금제의 크기(`import.max_bytes`) · **전부이거나
  *     아무것도**(파일 하나라도 거부되면 아무 페이지도 남지 않는다)
@@ -29,13 +29,12 @@ import { randomUUID } from 'node:crypto'
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
-import { openPageBody } from '../block/body-write.ts'
-import { createPageIn, MAX_TITLE_LENGTH, PageError, titleFromPlainText } from '../block/page.ts'
+import { withFreshPages, type FreshPages } from '../block/fresh-pages.ts'
+import { MAX_TITLE_LENGTH, PageError, titleFromPlainText } from '../block/page.ts'
 import type { Tx } from '../db/tx.ts'
 import { withCommandTransaction } from '../db/tx.ts'
-import { asBlockId, isUuid } from '../ids.ts'
-import { docToPm } from '../editor/pm-adapter.ts'
-import { wrapUnknownTypes, type EditorBlock, type EditorDoc } from '../editor/document.ts'
+import { isUuid } from '../ids.ts'
+import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { REPORT_PATH } from '../export/plan.ts'
 import { collisionKey } from '../export/zip.ts'
 import { discardStoredObjects, storeFileIn } from '../file/file.ts'
@@ -150,15 +149,13 @@ class PlacementError extends Error {
   }
 }
 
-/** 페이지 하나를 놓는다(본문 없이). 놓을 곳의 거부는 `PlacementError` 로 — 부르는 쪽이 전부를 되돌린다. */
-async function placePage(tx: Tx, ctx: SessionContext, parentId: string | null, title: string, id?: string): Promise<string> {
+/** 페이지들을 차례로 놓는다(본문 없이 · 부모 없이면 내 개인 최상위). 놓을 곳의 거부는 `PlacementError` 로 — 부르는 쪽이 전부를 되돌린다. */
+async function placePages(
+  fresh: FreshPages,
+  pages: readonly { readonly id: string; readonly parentId: string | null; readonly title: string }[],
+): Promise<void> {
   try {
-    const page = await createPageIn(tx, ctx, {
-      title: titleFromPlainText(title),
-      ...(id !== undefined ? { id: asBlockId(id) } : {}),
-      ...(parentId !== null ? { parentPageId: asBlockId(parentId) } : { privateTop: true }),
-    })
-    return page.id
+    await fresh.create(pages.map(({ id, parentId, title }) => ({ id, parentId, title: titleFromPlainText(title) })))
   } catch (e) {
     if (e instanceof PageError && (e.code === 'parent_not_found' || e.code === 'not_found')) throw new PlacementError('not_found')
     if (e instanceof PageError && e.code === 'too_deep') throw new PlacementError('too_deep')
@@ -167,13 +164,8 @@ async function placePage(tx: Tx, ctx: SessionContext, parentId: string | null, t
 }
 
 /** 본문을 통째로 쓴다. 참조 블록이 깊이 상한을 넘으면(토글 안의 하위) `PlacementError('too_deep')`. */
-async function writeBody(tx: Tx, ctx: SessionContext, pageId: string, doc: EditorDoc, title: string): Promise<void> {
-  const write = await openPageBody(tx, ctx, pageId)
-  const next = docToPm(wrapUnknownTypes(doc))
-  write.change((tr) => {
-    tr.replaceWith(0, tr.doc.content.size, next.content)
-  })
-  const written = await write.finish()
+async function writeBody(fresh: FreshPages, pageId: string, doc: EditorDoc, title: string): Promise<void> {
+  const written = await fresh.write(pageId, doc)
   if (!written.ok && written.reason === 'page_ref_too_deep') throw new PlacementError('too_deep')
   if (!written.ok) throw new Error(`가져온 본문의 투영이 거부됐다(${written.reason}): ${title}`)
 }
@@ -228,23 +220,26 @@ export async function importFiles(
         if (result === null) return fail('invalid_encoding', { file: file.name })
         parsed.push({ file, result })
       }
-      const pages: ImportedPage[] = []
-      const losses = emptyImportLosses()
-      for (const item of parsed) {
-        const source = item.file.name
-        if ('csv' in item) {
-          const made = await writeCsvDatabase(tx, ctx, item.csv, titleFromFileName(source), parentId)
-          if (!made.ok) return fail(made.reason)
-          pages.push({ id: made.id, title: made.name, source, losses: emptyImportLosses(), database: summaryOf(item.csv) })
-          continue
+      return withFreshPages(tx, ctx, async (fresh) => {
+        const pages: ImportedPage[] = []
+        const losses = emptyImportLosses()
+        for (const item of parsed) {
+          const source = item.file.name
+          if ('csv' in item) {
+            const made = await writeCsvDatabase(tx, ctx, item.csv, titleFromFileName(source), parentId)
+            if (!made.ok) return fail(made.reason)
+            pages.push({ id: made.id, title: made.name, source, losses: emptyImportLosses(), database: summaryOf(item.csv) })
+            continue
+          }
+          const title = item.result.title ?? titleFromFileName(source)
+          const id = randomUUID()
+          await placePages(fresh, [{ id, parentId, title }])
+          if (item.result.doc.blocks.length > 0) await writeBody(fresh, id, item.result.doc, title)
+          addLosses(losses, item.result.losses)
+          pages.push({ id, title, source, losses: item.result.losses })
         }
-        const title = item.result.title ?? titleFromFileName(source)
-        const id = await placePage(tx, ctx, parentId, title)
-        if (item.result.doc.blocks.length > 0) await writeBody(tx, ctx, id, item.result.doc, title)
-        addLosses(losses, item.result.losses)
-        pages.push({ id, title, source, losses: item.result.losses })
-      }
-      return { ok: true, value: { pages, losses, skipped: [] } } as const
+        return { ok: true, value: { pages, losses, skipped: [] } } as const
+      })
     }),
   )
 }
@@ -298,7 +293,9 @@ export async function importZip(
 
   const stored: string[] = []
   try {
-    const result = await withCommandTransaction((tx) => placing(() => importZipIn(tx, ctx, zip, parentId, stored, target.timeZone)))
+    const result = await withCommandTransaction((tx) =>
+      placing(() => withFreshPages(tx, ctx, (fresh) => importZipIn(tx, ctx, fresh, zip, parentId, stored, target.timeZone))),
+    )
     if (!result.ok) await discardStoredObjects(stored)
     return result
   } catch (e) {
@@ -310,6 +307,7 @@ export async function importZip(
 async function importZipIn(
   tx: Tx,
   ctx: SessionContext,
+  fresh: FreshPages,
   zip: ImportFile,
   parentId: string | null,
   stored: string[],
@@ -468,10 +466,16 @@ async function importZipIn(
   }
   if (placed > MAX_ZIP_PAGES) return fail('too_many_files', { file: zip.name, limit: MAX_ZIP_PAGES })
 
-  // ③ 위에서부터 놓는다 — 하위는 부모 본문(아직 비었다)의 끝에 참조로 선다. 데이터베이스는 행까지 함께 들어간다(행의 하위는 그 뒤에 온다).
+  // ③ 위에서부터 놓는다 — 데이터베이스 사이의 페이지들은 모아서 한 번에(`fresh-pages.ts`). 하위의 참조는 ⑤ 의 본문이 담는다. 데이터베이스는 행까지
+  // 함께 들어간다(행의 하위는 그 뒤에 온다).
+  let waiting: (typeof plans)[number][] = []
   for (const plan of plans) {
-    if (plan.kind === 'page') await placePage(tx, ctx, plan.parentId, plan.title, plan.id)
+    if (plan.kind === 'page') waiting.push(plan)
     if (plan.kind !== 'database') continue
+    await placePages(fresh, waiting)
+    waiting = []
+    // 데이터베이스를 놓는 명령이 부모의 본문을 연다 — 만들어 둔 하위의 참조를 먼저 세운다
+    if (plan.parentId !== null) await fresh.release(plan.parentId)
     const database = databases.get(plan.id)!
     const made = await writeCsvDatabase(
       tx,
@@ -484,7 +488,9 @@ async function importZipIn(
     )
     if (!made.ok) throw new PlacementError(made.reason)
     databases.set(plan.id, { ...database, name: made.name })
+    for (const file of database.files) fresh.adopt(file.id)
   }
+  await placePages(fresh, waiting)
 
   // ④ 본문이 쓰는 이미지 — 같은 트랜잭션의 파일 행(ref_count 는 ⑤ 의 투영이 올린다).
   for (const asset of assets.values()) {
@@ -498,7 +504,7 @@ async function importZipIn(
   const writeWithChildren = async (pageId: string, blocks: readonly EditorBlock[], pageRefs: readonly string[], title: string) => {
     const referenced = new Set(pageRefs)
     const rest = (childrenOf.get(pageId) ?? []).filter((c) => !referenced.has(c.id))
-    await writeBody(tx, ctx, pageId, { blocks: [...blocks, ...rest.map(refBlock)] }, title)
+    await writeBody(fresh, pageId, { blocks: [...blocks, ...rest.map(refBlock)] }, title)
   }
   for (const plan of plans) {
     if (plan.kind === 'row') continue

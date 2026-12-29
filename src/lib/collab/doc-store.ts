@@ -359,23 +359,59 @@ export async function openBodyDoc(
     locked = await lockSnapshot(tx, pageId)
   }
   if (locked === null) throw new Error(`옮긴 직후의 스냅샷이 없다: ${pageId}`)
-  const lockedMergedSeq = locked.merged_seq
 
   const read = await readStateParts(tx, pageId)
   if (read === null) throw new Error(`잠근 스냅샷을 읽지 못했다: ${pageId}`)
   const { state, parts: baseParts } = read
+  // 버전 기록(8d-1) — 이번 변경을 적용하기 **전에**, 아직 버전이 담지 않은 편집이 있고 남길 때가 되었으면 지금 상태를 남긴다. 판정이
+  // 이 잠금 안이라 쓰기가 몇 프로세스에서 오든 버전이 둘 생기지 않는다(`history/record.ts` 머리말).
+  await recordVersionIfDue(tx, { workspaceId: ctx.workspaceId, pageId, ydoc: state.ydoc, seq: state.seq, intent: options.versionIntent ?? 'write' })
+  return sessionOf(tx, ctx, pageId, { state, baseParts, mergedSeq: locked.merged_seq, projectedSeq: locked.projected_seq, first: null })
+}
+
+/**
+ * **이 트랜잭션이 방금 만들었고 본문을 아직 열지 않은** 페이지의 본문을 연다 — 여러 페이지를 한 번에 쓰는 길(PS-5 · `block/fresh-pages.ts`).
+ *
+ * `openBodyDoc` 이 이런 페이지에서 하는 일의 답을 이미 안다: 스냅샷 행이 없으니 잠글 것이 없고(커밋 전이라 남은 이 페이지를 볼 수 없다),
+ * 옮길 본문은 비었고, 버전은 남지 않는다(빈 옮기기는 버전이 아니다 — `history/record.ts`). 그래서 **질의 없이** 연다. 남는 것은 같다 — 옮기기
+ * (seq 1 · `import` · 빈 본문)와 이 세션의 변경(seq 2)이 저마다 한 줄이고, 쌓을 때 스냅샷과 함께 한 문장으로 넣는다. 이미 연 페이지면 스냅샷의
+ * PK 가 막아 던진다.
+ *
+ * 쌓기는 투영한 뒤에만 부른다 — `projected_seq` 를 그 seq 로 넣는다(`markProjected` 를 따로 부르지 않는다).
+ *
+ * @param children 이 페이지 밑에 만든 하위 페이지 — 만들 때마다 참조가 섰으므로 "바뀐 블록"의 앞에 선다(웹훅 `updated_blocks`)
+ */
+export function openFreshBodyDoc(tx: Tx, ctx: SessionContext, pageId: string, children: readonly string[]): BodyDocSession {
+  const initial = createBodyYDoc({ blocks: [] })
+  const first = { state: Y.encodeStateAsUpdate(initial), vector: Y.encodeStateVector(initial), children }
+  initial.destroy()
+  const ydoc = new Y.Doc()
+  Y.applyUpdate(ydoc, first.state)
+  return sessionOf(tx, ctx, pageId, { state: { ydoc, seq: '1' }, baseParts: [first.state], mergedSeq: '1', projectedSeq: '1', first })
+}
+
+/** 아직 저장하지 않은 옮기기(seq 1) — 방금 만든 페이지만(`openFreshBodyDoc`). */
+type FirstBody = { readonly state: Uint8Array; readonly vector: Uint8Array; readonly children: readonly string[] }
+
+type OpenedBody = {
+  readonly state: DocState
+  /** 문서를 만든 바이트 — 스냅샷 · 그 뒤의 update. */
+  readonly baseParts: readonly Uint8Array[]
+  readonly mergedSeq: string
+  readonly projectedSeq: string
+  readonly first: FirstBody | null
+}
+
+function sessionOf(tx: Tx, ctx: SessionContext, pageId: string, opened: OpenedBody): BodyDocSession {
+  const { state, baseParts, first } = opened
   const { ydoc } = state
   // 크기 상한(DS-1) — 연 순간의 state vector 로 "새 구조체를 넣었는가"를 가른다(지우기만 했으면 같다)
   const openedVector = Y.encodeStateVector(ydoc)
-  // 버전 기록(8d-1) — 이번 변경을 적용하기 **전에**, 아직 버전이 담지 않은 편집이 있고 남길 때가 되었으면 지금 상태를 남긴다. 판정이
-  // 이 잠금 안이라 쓰기가 몇 프로세스에서 오든 버전이 둘 생기지 않는다(`history/record.ts` 머리말).
-  await recordVersionIfDue(tx, { workspaceId: ctx.workspaceId, pageId, ydoc, seq: state.seq, intent: options.versionIntent ?? 'write' })
-
   const changes: Uint8Array[] = []
   const collect = (change: Uint8Array): void => void changes.push(change)
   ydoc.on('update', collect)
   // 웹훅(API-9) — 이 세션이 바꾼 블록. 쌓으면 `page.content_updated` 로 낸다(모든 출처가 여기를 지난다 · 구독이 없으면 조회 하나).
-  const touchedBlocks = new Set<string>()
+  const touchedBlocks = new Set<string>(first?.children)
   const trackBlocks = (transaction: Y.Transaction): void => collectChangedBlocks(transaction, touchedBlocks)
   ydoc.on('afterTransaction', trackBlocks)
   let status: 'open' | 'broken' | 'committed' = 'open'
@@ -397,7 +433,7 @@ export async function openBodyDoc(
     pageId,
     ydoc,
     seq: state.seq,
-    projectedSeq: locked.projected_seq,
+    projectedSeq: opened.projectedSeq,
     get changed() {
       return changes.length > 0
     },
@@ -447,7 +483,11 @@ export async function openBodyDoc(
       if (!size.ok) throw new DocTooLargeError(size.limit, size.bytes)
       status = 'committed'
       ydoc.off('update', collect)
-      if (changes.length === 0 && options.repairWithoutChanges !== true) return { appended: false, seq: state.seq }
+      const unchanged = async () => {
+        if (first !== null) await insertFirstBody(tx, pageId, first, null)
+        return { appended: false, seq: state.seq } as const
+      }
+      if (changes.length === 0 && options.repairWithoutChanges !== true) return unchanged()
 
       // 합친 결과가 구조를 어기면 같은 줄 안에서 고친다 — 수선을 쓰는 곳은 여기 하나다(머리말 · `repair.ts`).
       const repaired = repairBodyYDoc(ydoc, pageId, { pageRefDepth: options.pageRefDepth, pageRefs: options.pageRefs, takenIds: options.takenIds })
@@ -461,19 +501,24 @@ export async function openBodyDoc(
       const repair = repaired.kind === 'repaired' ? repaired.update : null
       ydoc.off('afterTransaction', trackBlocks)
       if (repair !== null) changes.push(repair)
-      if (changes.length === 0) return { appended: false, seq: state.seq }
+      if (changes.length === 0) return unchanged()
 
       const seq = String(BigInt(state.seq) + BigInt(1))
-      await tx.query(
-        `INSERT INTO doc_update (page_id, seq, payload, actor_id, origin, created_at)
-         VALUES ($1, $2, $3, $4, $5, now())`,
-        [pageId, seq, Buffer.from(changes.length === 1 ? changes[0] : Y.mergeUpdates(changes)), options.actorId, options.origin],
-      )
+      const update = { seq, payload: Buffer.from(changes.length === 1 ? changes[0] : Y.mergeUpdates(changes)), actorId: options.actorId, origin: options.origin }
+      if (first !== null) {
+        await insertFirstBody(tx, pageId, first, update)
+      } else {
+        await tx.query(
+          `INSERT INTO doc_update (page_id, seq, payload, actor_id, origin, created_at)
+           VALUES ($1, $2, $3, $4, $5, now())`,
+          [pageId, update.seq, update.payload, update.actorId, update.origin],
+        )
+      }
       // 웹훅 — 본문이 바뀌었다(API-9 · 정본 ⑬). 행위자는 쌓은 사람(자동화의 위임이면 만든 사람)
       await emitBodyChangedIn(tx, { workspaceId: ctx.workspaceId, userId: options.actorId }, pageId, touchedBlocks)
 
       const compactEvery = options.compactEvery ?? COMPACT_EVERY
-      if (BigInt(seq) - BigInt(lockedMergedSeq) >= BigInt(compactEvery)) {
+      if (BigInt(seq) - BigInt(opened.mergedSeq) >= BigInt(compactEvery)) {
         // 지금 들고 있는 Y.Doc 이 곧 seq 까지의 상태다 — 다시 읽을 필요가 없다.
         await writeSnapshot(tx, pageId, ydoc, seq)
       }
@@ -614,6 +659,29 @@ async function bootstrap(tx: Tx, ctx: SessionContext, pageId: string): Promise<v
     `INSERT INTO doc_update (page_id, seq, payload, actor_id, origin, created_at)
      VALUES ($1, 1, $2, NULL, 'import', now())`,
     [pageId, bytes],
+  )
+}
+
+/**
+ * 방금 만든 페이지의 본문 로그를 한 문장으로 — 옮기기(seq 1 · `bootstrap` 이 넣는 것과 같은 줄)와, 있으면 첫 변경. 스냅샷은 옮긴 상태이고 투영은 이미
+ * 여기까지 반영했다. 아무도 이 페이지를 볼 수 없으므로 부딪힘을 넘기지 않는다 — PK 를 어기면 "방금 만든 페이지"가 아니었다.
+ */
+async function insertFirstBody(
+  tx: Tx,
+  pageId: string,
+  first: FirstBody,
+  update: { readonly seq: string; readonly payload: Buffer; readonly actorId: string | null; readonly origin: DocOrigin } | null,
+): Promise<void> {
+  await tx.query(
+    `WITH snapshot AS (
+       INSERT INTO doc_snapshot (page_id, state, state_vector, merged_seq, projected_seq, updated_at)
+       VALUES ($1, $2, $3, 1, coalesce($4::bigint, 1), now())
+     )
+     INSERT INTO doc_update (page_id, seq, payload, actor_id, origin, created_at)
+     SELECT $1, 1, $2::bytea, NULL, 'import', now()
+      UNION ALL
+     SELECT $1, $4::bigint, $5::bytea, $6::uuid, $7::text, now() WHERE $4::bigint IS NOT NULL`,
+    [pageId, Buffer.from(first.state), Buffer.from(first.vector), update?.seq ?? null, update?.payload ?? null, update?.actorId ?? null, update?.origin ?? null],
   )
 }
 

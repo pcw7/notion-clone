@@ -343,6 +343,11 @@ export type ProjectOptions = {
    * 멘션 역인덱스(백링크)는 그대로 바뀐다(행의 투영이다).
    */
   readonly quietMentions?: boolean
+  /**
+   * 이 페이지의 **첫** 투영이다 — 이 트랜잭션이 방금 만든 페이지(PS-5 · `fresh-pages.ts`). 링크 · 칩 리마인더의 행은 투영만 쓰므로 아직 하나도
+   * 없다 — 견줄 지금 행을 읽지 않는다.
+   */
+  readonly first?: boolean
 }
 
 export type ProjectBodyResult =
@@ -389,7 +394,7 @@ export async function projectBodyRows(
 ): Promise<ProjectBodyResult> {
   try {
     return await tx.savepoint('project_body', async () => {
-      const result = await projectRows(tx, ctx, page, doc, scope, options.missingPageRefs ?? 'refuse', options.quietMentions === true)
+      const result = await projectRows(tx, ctx, page, doc, scope, options)
       if (!result.ok) throw new ProjectionRefused(result)
       return result
     })
@@ -405,8 +410,7 @@ async function projectRows(
   page: ProjectablePage,
   doc: EditorDoc,
   scope: readonly ScopeRow[],
-  missingPageRefs: MissingPageRefs,
-  quietMentions: boolean,
+  { missingPageRefs = 'refuse', quietMentions = false, first = false }: ProjectOptions,
 ): Promise<ProjectBodyResult> {
   const pageId = page.id
   const projection = projectDocument(pageId, page.ancestor_path, doc)
@@ -721,7 +725,7 @@ async function projectRows(
   // 색인과 같은 자리 · 같은 이유다 — 행의 투영이고(정본 L1), 같은 트랜잭션이어야 "본문에는 있는데 백링크에는 없는"
   // 상태가 없다. 차분이 낸 "처음 멘션된 사람"이 곧 알림 대상이다(L3). 행위자는 `ctx` — 멘션을 넣은 update 는
   // 미루지 않으므로 그 참여자의 세션이 여기까지 온다(`body-write.ts`).
-  const edges = await projectLinkEdges(tx, pageId, projection.blocks)
+  const edges = await projectLinkEdges(tx, pageId, projection.blocks, first)
   if ((edges.newUserIds.length > 0 || edges.newGroupIds.length > 0) && !quietMentions) {
     await notifyMentions(tx, ctx, { pageId, blockId: edges.firstBlockId, userIds: edges.newUserIds, groupIds: edges.newGroupIds })
   }
@@ -730,7 +734,7 @@ async function projectRows(
   //
   // 링크 역인덱스 옆 — 같은 까닭 · 같은 트랜잭션이다. 문서의 (블록 · 날짜 · 리드 · 타임존) 집합에 `reminder` 행을 맞춘다. 받는 사람은 행위자
   // `ctx`: 리마인더 attr 을 넣거나 바꾸거나 지운 update 는 미루지 않으므로(`doc-store.ts` `touchedMentions`) 그 참여자의 세션이 여기까지 온다.
-  await projectChipReminders(tx, ctx, pageId, projection.blocks)
+  await projectChipReminders(tx, ctx, pageId, projection.blocks, first)
 
   return {
     ok: true,

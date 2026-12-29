@@ -84,12 +84,14 @@ type Existing = { id: string; block_id: string; target_at: string; timezone: str
  *
  * @param ctx 받는 사람 = `ctx.userId`(미루지 않는 update 의 행위자) — 이미 있는 행의 받는 사람은 바꾸지 않는다
  * @param blocks 방금 투영한 블록들(`projection.blocks`) — DB 를 다시 읽지 않는다
+ * @param first 이 페이지의 첫 투영 — 지금 행이 없는 것을 안다(`save-page-body.ts` `ProjectOptions.first`)
  */
 export async function projectChipReminders(
   tx: Tx,
   ctx: SessionContext,
   pageId: string,
   blocks: readonly { readonly id: string; readonly properties: Record<string, unknown> | null }[],
+  first = false,
 ): Promise<ChipReminderDelta> {
   let wanted = chipRemindersOf(blocks)
 
@@ -121,11 +123,13 @@ export async function projectChipReminders(
     want.set(keyOf(w.blockId, target, w.leadMinutes, w.timeZone), { w, target })
   })
 
-  const current = await tx.query<Existing>(
-    `SELECT id, block_id, target_at::text AS target_at, timezone, lead_minutes
-       FROM reminder WHERE page_id = $1 AND property_id IS NULL ORDER BY created_at, id`,
-    [pageId],
-  )
+  const current = first
+    ? []
+    : await tx.query<Existing>(
+        `SELECT id, block_id, target_at::text AS target_at, timezone, lead_minutes
+           FROM reminder WHERE page_id = $1 AND property_id IS NULL ORDER BY created_at, id`,
+        [pageId],
+      )
   const have = new Set<string>()
   const toDelete: string[] = []
   for (const row of current) {

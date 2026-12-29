@@ -27,7 +27,7 @@
  * 순서가 중요하다.
  *
  *   ① 원본 서브트리의 페이지 행을 **id 순으로** 잠그고 본문을 읽는다 — 교착을 피하는 한 방향
- *   ② 사본 페이지를 **위에서 아래로** 만든다(`createPageIn`) — 부모가 있어야 자식을 만든다
+ *   ② 사본 페이지를 **위에서 아래로** 만든다 — 부모가 있어야 자식을 만든다. 하위는 깊이마다 한 번에 넣는다(`fresh-pages.ts` · PS-5)
  *   ③ 사본 본문을 쓴다 — 이 시점에 하위 페이지 사본이 **모두 있으므로** 참조를 담은 문서가 투영을 통과한다
  *
  * ②와 ③을 섞으면 안 된다. 본문을 먼저 쓰면 아직 만들지 않은 사본을 가리키는 참조가 문서에 들어가고, 투영은 그 자리에
@@ -58,8 +58,8 @@ import { asBlockId, type BlockId } from '../ids.ts'
 import { withTransaction, type Tx } from '../db/tx.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps, readableScopes } from '../permissions/effective.ts'
-import { docToPm } from '../editor/pm-adapter.ts'
-import { wrapUnknownTypes, type EditorDoc } from '../editor/document.ts'
+import type { EditorDoc } from '../editor/document.ts'
+import { withFreshPages, type FreshPages } from './fresh-pages.ts'
 import { createPageIn, readTitle, type PageDetail } from './page.ts'
 import { openPageBody, ownerPageOf } from './body-write.ts'
 import { duplicateTitle, remapBody } from './duplicate-remap.ts'
@@ -282,31 +282,49 @@ export async function duplicateSubtree(
     bodies.set(row.id, (await openPageBody(tx, ctx, row.id)).read())
   }
 
+  const skippedDatabases = await withFreshPages(tx, ctx, (fresh) => writeCopies(tx, ctx, fresh, { source, subtree, bodies, copies, root }))
+  return { rootId: copies.get(source.id)!, pages: subtree.length, skipped: totalPages - subtree.length, skippedDatabases }
+}
+
+/**
+ * 사본을 만들고(② · ②') 본문을 쓴다(③ · ③'). `copies` 의 자리를 실제로 만든 id 로 바꾼다.
+ *
+ * @returns 싣지 못한 인라인 데이터베이스 수
+ */
+async function writeCopies(
+  tx: Tx,
+  ctx: SessionContext,
+  fresh: FreshPages,
+  plan: {
+    readonly source: SubtreeRow
+    readonly subtree: readonly SubtreeRow[]
+    readonly bodies: ReadonlyMap<string, EditorDoc>
+    readonly copies: Map<string, string>
+    readonly root: DuplicateRoot
+  },
+): Promise<number> {
+  const { source, subtree, bodies, copies, root } = plan
   // ── ② 사본을 위에서 아래로 만든다 ──
   const byDepth = [...subtree].sort((a, b) => a.ancestor_path.length - b.ancestor_path.length)
-  let rootId: string | null = null
+  // 뿌리의 id 는 만든 쪽이 정한다 — 미리 잡아 둔 자리를 그것으로 바꾼다. 하위는 잡아 둔 id 로 만든다.
+  const rootId = await root.create(root.title ?? duplicateTitle(readTitle(source.properties)))
+  copies.set(source.id, rootId)
+  fresh.adopt(rootId)
+  await fresh
+    .create(
+      byDepth
+        .filter((row) => row.id !== source.id)
+        .map((row) => ({ id: copies.get(row.id)!, parentId: parentCopyOf(row, copies), title: readTitle(row.properties) })),
+    )
+    .catch(rethrowAsDuplicate)
   for (const row of byDepth) {
-    const isRoot = row.id === source.id
-    const title = isRoot ? (root.title ?? duplicateTitle(readTitle(row.properties))) : readTitle(row.properties)
-    const created = isRoot
-      ? await root.create(title)
-      : (
-          await createPageIn(tx, ctx, {
-            parentPageId: asBlockId(parentCopyOf(row, copies)),
-            title,
-          }).catch(rethrowAsDuplicate)
-        ).id
-    // 사본의 id 는 만든 쪽이 정한다 — 미리 잡아 둔 자리를 그것으로 바꾼다.
-    copies.set(row.id, created)
-    if (isRoot) rootId = created
     // 아이콘 · 커버는 제목과 달리 `format` 에 있다. 사본은 원본과 같은 모습이어야 한다. 올린 이미지 아이콘 · 커버는 같은 파일을
     // 가리키는 **참조가 하나 더** 생긴 것이다 — 그 파일의 참조 수를 올린다(8c-4 · PC-2 · 이미지 블록의 복제와 같다 — 재업로드하지 않는다).
     if (row.format !== null && Object.keys(row.format).length > 0) {
-      await tx.query(`UPDATE block SET format = $2::jsonb WHERE id = $1`, [created, JSON.stringify(row.format)])
+      await tx.query(`UPDATE block SET format = $2::jsonb WHERE id = $1`, [copies.get(row.id), JSON.stringify(row.format)])
       await addFormatFileReferences(tx, ctx, row.format)
     }
   }
-  if (rootId === null) throw new Error(`복제할 원본이 서브트리에 없다: ${source.id}`)
 
   // ── ②' 인라인 데이터베이스 — 사본 페이지 밑에 복제한다(30번 트랙 E-1 · 정본 [보강 D-1] ⑩) ──
   // 서브트리 안의 페이지 본문에 놓인 데이터베이스(다른 인라인 데이터베이스의 행 안의 것은 그 데이터베이스의 복제가 옮긴다). 놓인 페이지가 복제되지
@@ -327,6 +345,8 @@ export async function duplicateSubtree(
       skippedDatabases += 1
       continue
     }
+    // 데이터베이스를 놓는 명령이 사본의 본문을 연다 — 만들어 둔 하위의 참조를 먼저 세운다
+    await fresh.release(ownerCopy)
     const copied = await duplicateDatabaseUnder(tx, ctx, db.id, ownerCopy)
     if (!copied.ok) {
       skippedDatabases += 1
@@ -344,12 +364,7 @@ export async function duplicateSubtree(
     const remapped = remapBody(body, copies, randomUUID, (oldId, newId) => buttons.push([oldId, newId]))
     // 빈 본문에 빈 문서를 쓰면 바뀌는 것이 없다 — 세션을 열 이유도 없다.
     if (remapped.blocks.length === 0) continue
-    const write = await openPageBody(tx, ctx, copies.get(row.id) as string)
-    const next = docToPm(wrapUnknownTypes(remapped))
-    write.change((tr) => {
-      tr.replaceWith(0, tr.doc.content.size, next.content)
-    })
-    const result = await write.finish()
+    const result = await fresh.write(copies.get(row.id) as string, remapped)
     if (!result.ok) {
       if (result.reason === 'page_ref_too_deep') {
         throw new DuplicateError('too_deep', `페이지 깊이가 상한(${MAX_TREE_DEPTH})에 도달했습니다.`)
@@ -370,7 +385,7 @@ export async function duplicateSubtree(
     }
   }
 
-  return { rootId, pages: subtree.length, skipped: totalPages - subtree.length, skippedDatabases }
+  return skippedDatabases
 }
 
 /** 이 행의 부모 **페이지**의 사본. 부모가 본문 안의 블록이면 조상 경로에서 가장 가까운 복제 대상이 부모다. */

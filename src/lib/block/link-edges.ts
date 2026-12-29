@@ -71,16 +71,17 @@ export function mentionsOf(
  * 이 페이지의 `link_edge` 를 문서에 맞춘다. 호출자의 트랜잭션 안에서 — 행 투영과 함께 커밋된다.
  *
  * @param blocks 방금 투영한 블록들(`projection.blocks`) — 문서 순서. DB 를 다시 읽지 않는다(색인과 같은 이유).
+ * @param first 이 페이지의 첫 투영 — 지금 행이 없는 것을 안다(`save-page-body.ts` `ProjectOptions.first`)
  */
 export async function projectLinkEdges(
   tx: Tx,
   pageId: string,
   blocks: readonly { readonly id: string; readonly properties: Record<string, unknown> | null }[],
+  first = false,
 ): Promise<LinkEdgeDelta> {
-  const current = await tx.query<EdgeRow>(
-    `SELECT source_block_id, target_kind, target_id FROM link_edge WHERE source_page_id = $1`,
-    [pageId],
-  )
+  const current = first
+    ? []
+    : await tx.query<EdgeRow>(`SELECT source_block_id, target_kind, target_id FROM link_edge WHERE source_page_id = $1`, [pageId])
   const have = new Map<string, EdgeRow>()
   const usersBefore = new Set<string>()
   const groupsBefore = new Set<string>()
