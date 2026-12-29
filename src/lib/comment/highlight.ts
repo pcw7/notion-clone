@@ -42,10 +42,38 @@ import { bodyView, resolveTextRangeAnchor, type TextRangeAnchor } from './anchor
 /** 하이라이트가 붙는 클래스. `editor.css` 가 그린다. */
 export const HIGHLIGHT_CLASS = 'blk-comment'
 
+/** 블록 통째에 단 스레드가 있는 블록의 내용 노드에 붙는 속성(KM-1). `editor.css` 가 칠하고 말풍선 층이 이것을 잰다. */
+export const BLOCK_COMMENT_ATTR = 'data-block-comment'
+
+/** 말풍선 층(편집기 밖)에 "다시 재라" 고 알리는 DOM 이벤트 — 편집기 DOM 에서 올라온다. */
+export const BLOCK_COMMENT_DRAWN_EVENT = 'nc:block-comment-drawn'
+
 export type AnchoredThread = {
   readonly discussionId: string
   readonly blockId: string
-  readonly anchor: TextRangeAnchor
+  /** 글자 범위 — null 이면 블록 통째에 단 스레드다(KM-1). */
+  readonly anchor: TextRangeAnchor | null
+}
+
+export type BlockCommentMark = { readonly blockId: string; readonly discussionId: string; readonly count: number }
+
+type ListedThread = {
+  readonly id: string
+  readonly blockId: string
+  readonly anchor: unknown
+  readonly onPage?: boolean
+  readonly comments?: readonly { readonly deleted?: boolean }[]
+}
+
+/** 말풍선 — 열린 블록 스레드를 블록마다 하나로. 수는 살아 있는 코멘트의 합 · 누르면 열리는 것은 가장 새것(목록은 만든 차례다). */
+export function blockCommentMarks(threads: readonly ListedThread[]): BlockCommentMark[] {
+  const byBlock = new Map<string, BlockCommentMark>()
+  for (const thread of threads) {
+    if (thread.anchor !== null || thread.onPage !== false) continue
+    const count = (thread.comments ?? []).filter((c) => c.deleted !== true).length
+    byBlock.set(thread.blockId, { blockId: thread.blockId, discussionId: thread.id, count: (byBlock.get(thread.blockId)?.count ?? 0) + count })
+  }
+  return [...byBlock.values()]
 }
 
 type HighlightState = {
@@ -84,6 +112,21 @@ function rangeInDoc(doc: PmNode, blockId: string, start: number, end: number): {
   return found
 }
 
+/** 블록 스레드가 있는 블록의 칠(KM-1) — 내용 노드에만(자식 블록은 칠하지 않는다). 한 번 훑고 다 찾으면 멈춘다. */
+function blockDecorations(doc: PmNode, wanted: Set<string>): Decoration[] {
+  const out: Decoration[] = []
+  if (wanted.size === 0) return out
+  doc.descendants((node, pos) => {
+    if (wanted.size === 0) return false
+    if (node.type.name === 'blockContainer' && wanted.delete(blockIdOf(node))) {
+      out.push(Decoration.node(pos + 1, pos + 1 + node.child(0).nodeSize, { [BLOCK_COMMENT_ATTR]: 'true' }))
+    }
+    // 글 안으로는 들어가지 않는다 — 블록은 글 블록 안에 없다
+    return !node.isTextblock
+  })
+  return out
+}
+
 /**
  * 지금 풀리는 스레드들의 하이라이트.
  *
@@ -92,10 +135,11 @@ function rangeInDoc(doc: PmNode, blockId: string, start: number, end: number): {
  */
 export function commentDecorations(doc: PmNode, ydoc: Y.Doc, threads: readonly AnchoredThread[]): Decoration[] {
   if (threads.length === 0) return []
-  // 본문 변환은 한 번만 한다 — 스레드마다 하면 스레드 수만큼 문서를 펼친다.
-  const view = bodyView(ydoc)
-  const out: Decoration[] = []
+  const out: Decoration[] = blockDecorations(doc, new Set(threads.filter((t) => t.anchor === null).map((t) => t.blockId)))
+  // 본문 변환은 한 번만 한다 — 스레드마다 하면 스레드 수만큼 문서를 펼친다. 글자 스레드가 없으면 하지 않는다.
+  const view = threads.some((t) => t.anchor !== null) ? bodyView(ydoc) : null
   for (const thread of threads) {
+    if (thread.anchor === null || view === null) continue
     const range = resolveTextRangeAnchor(ydoc, thread.blockId, thread.anchor, view)
     if (range === null || range.start === range.end) continue
     const at = rangeInDoc(doc, thread.blockId, range.start, range.end)
@@ -173,6 +217,8 @@ export function commentHighlightPlugin(options: HighlightOptions): Plugin {
         drawnThreads = value.threads
         const draw = commentDecorations(target.state.doc, options.ydoc, value.threads)
         target.dispatch(target.state.tr.setMeta(commentHighlightKey, { draw } satisfies HighlightMeta))
+        // 블록 말풍선은 문서가 바뀔 때마다 자리를 다시 잰다 — 블록 스레드가 없으면 알리지 않는다(사라지는 것은 화면 상태가 안다)
+        if (value.threads.some((t) => t.anchor === null)) view.dom?.dispatchEvent(new Event(BLOCK_COMMENT_DRAWN_EVENT, { bubbles: true }))
       }
 
       redraw(view as unknown as Dispatcher)

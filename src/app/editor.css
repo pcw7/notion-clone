@@ -2803,9 +2803,44 @@ span.blk-equation {
   cursor: pointer;
 }
 
+/*
+  블록 통째에 단 코멘트(KM-1) — 같은 색 계열로 옅게. `background-image` 라 블록 색 · 콜아웃 · 코드의 바탕을 덮어쓰지 않고, 그림처럼 바탕이
+  가려지는 블록은 바깥 테두리가 알린다. 말풍선(편집기 밖의 층)은 오른쪽 밖에 자리가 없으면 블록 안 오른쪽 위에 서므로 좁은 화면에서는 자리를 비운다.
+*/
+:root {
+  --block-comment-fill: rgba(250, 204, 21, 0.14);
+  --block-comment-ring: rgba(250, 204, 21, 0.3);
+}
+
+[data-block-comment],
+.blk-editor .blk-container:has(> .blk-callout[data-block-comment]) {
+  background-image: linear-gradient(var(--block-comment-fill), var(--block-comment-fill));
+  box-shadow: 0 0 0 2px var(--block-comment-ring);
+}
+
+/* 콜아웃의 상자는 컨테이너가 그린다(위 `.blk-callout`) — 줄에는 칠하지 않는다. */
+.blk-editor .blk-callout[data-block-comment] {
+  background-image: none;
+  box-shadow: none;
+}
+
+@media (max-width: 860px) {
+  [data-block-comment] {
+    padding-right: 2.75rem;
+  }
+}
+
+[data-inline-comments='minimal'] {
+  --block-comment-fill: transparent;
+  --block-comment-ring: transparent;
+}
+
 /* 어두운 테마 — 8h 부터 미디어 쿼리가 아니라 `dark` 변형이다(`globals.css` — dark 이거나 system 인데 OS 가 어두울 때). */
 :root {
   @variant dark {
+    --block-comment-fill: rgba(250, 204, 21, 0.1);
+    --block-comment-ring: rgba(250, 204, 21, 0.22);
+
     .blk-comment {
       background: rgba(250, 204, 21, 0.22);
       box-shadow: inset 0 -2px 0 rgba(250, 204, 21, 0.45);
