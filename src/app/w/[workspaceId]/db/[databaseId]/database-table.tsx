@@ -62,7 +62,7 @@
 
 import { rowOpenHref } from '@/lib/database/open-pages'
 import Link from '@/app/link'
-import { RowLockMark, ROW_LOCKED_MESSAGE } from './row-lock-mark'
+import { ROW_LOCKED_MESSAGE } from './row-lock-mark'
 import {
   useContext,
   useEffect,
@@ -82,15 +82,21 @@ import { useScreenRouter as useRouter } from './screen-router'
 import { requestFilter } from './column-signals'
 import { useAddColumns } from './use-add-columns'
 import { columnActions } from './column-actions'
+import { useCellPicks } from './use-cell-picks'
+import { useRelationCell } from './use-relation-cell'
+import { useRemoteFlash } from './use-remote-flash'
+import { TableCalcRow } from './table-calc-row'
+import { TableFooter } from './table-footer'
+import { RowHandle } from './row-handle'
+import { RowTitleTail } from './row-title-tail'
+import { describeTableCell } from '@/lib/database/table-cell'
 
 import type { DatabaseAccess } from '@/lib/database/database'
-import { canLayoutOf, canSetDefaultOf, type ViewAccess } from '@/lib/database/linked-access'
+import { canLayoutOf, type ViewAccess } from '@/lib/database/linked-access'
 import type { SortKey } from '@/lib/database/filter'
 import type { RowJson } from '@/lib/database/http'
 import type { TreeMatch } from '@/lib/database/query'
-import { PageIconView } from '../../page-icon-view'
-import { filterColumnsOf, isCellColumn, type AutoMetaColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
-import { formatUniqueId } from '@/lib/database/unique-id-format'
+import { filterColumnsOf, isCellColumn, type CellColumn, type ViewColumn } from '@/lib/database/view-columns'
 import type { Calculations } from '@/lib/database/calculate'
 import type { CalculationCell } from './calculation-cell'
 import { SearchEmpty } from './view-search'
@@ -98,35 +104,26 @@ import { MAX_QUERY_PAGINATION } from '@/lib/database/limits'
 import {
   emptyValue,
   hasOptionRegistry,
-  insertOption,
   isAutoMetaType,
   isEmptyValue,
   isOptionType,
   optionIdOf,
-  optionValue,
   readRelationValue,
   type CellValue,
-  type FileRef,
-  type OptionColor,
-  type OptionType,
-  type PlaceRef,
-  type SelectOption,
-  type StatusGroupKind,
 } from '@/lib/database/property-types'
 import { useColumnDrag } from './use-column-drag'
 import { useListBadgeFit } from './use-list-badge-fit'
 import { cellText, defaultColumnWidth, draftOf, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
 import { handleGridKey, type CellPos, type GridMode, type KeyResult } from '@/lib/database/grid-nav'
-import { isCollapsed, isRelationCollapsed, isRollupCollapsed, listColumns, type TableVariant } from '@/lib/database/list-layout'
-import { rollupIsEmpty, type RollupPage } from '@/lib/database/rollup-functions'
-import { duplicatedRowNote, newRowLabel, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
+import { listColumns, type TableVariant } from '@/lib/database/list-layout'
+import type { RollupPage } from '@/lib/database/rollup-functions'
+import { duplicatedRowNote, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
 import { rowMenuItems } from '@/lib/database/row-menu'
 import { RowMenuAtLazy, RowTrashedNotice } from './row-menu-button'
 import { headerState, type BulkChange, type BulkPatch } from '@/lib/database/row-selection'
 import { RowBulkHost, useRowSelection } from './row-selection-host'
-import { RowCheck } from './row-check'
 import { useRowParticipant, useSelectionStore } from './use-row-selection'
-import { toVerificationCell, type VerificationCell } from '@/lib/database/verification-cell'
+import type { VerificationCell } from '@/lib/database/verification-cell'
 import * as api from './table-api'
 import type { RowCell } from '@/lib/database/row'
 import {
@@ -150,7 +147,6 @@ import type { RowColors } from '@/lib/database/row-color-rules'
 import type { ServerRowColors, useRowColors } from './use-row-colors'
 import { useRelationLabels } from './use-relation-labels'
 import { useRollupValues } from './use-rollup-values'
-import type { OptionEditActions } from './select-editor'
 import {
   FilesEditorLazy,
   PeopleEditorLazy as PeopleEditor,
@@ -169,8 +165,12 @@ import {
   afterFullRead,
   columnsVerdict,
   withServerOptions,
+  bumpRowGen,
   createSyncLedger,
   crossedAbove,
+  notOlder,
+  rowIndexAfter,
+  topRowsWanted,
   deltaFallback,
   fullReadCursor,
   heldPlaceIn,
@@ -182,8 +182,7 @@ import {
   type DeltaRowJson,
   type SyncMode,
 } from '@/lib/database/delta-merge'
-import { ownWrites, remoteChanges, REMOTE_FLASH_MS } from '@/lib/database/remote-cells'
-import { reducesMotion } from '@/lib/settings/device-preferences'
+import { ownWrites } from '@/lib/database/remote-cells'
 import {
   foreignDropBefore,
   foreignDropLineY,
@@ -249,9 +248,6 @@ function CellSlot({ active, children }: { active: boolean; children: ReactNode }
   if (!active) return <>{children}</>
   return <span className={`relative flex min-h-9 min-w-0 flex-1 items-center py-1 ${WRAP_CELL}`}>{children}</span>
 }
-
-/** 표시 순서가 뒤에 오는 응답인가. 버전은 bigint 문자열이다. */
-const notOlder = (incoming: string, current: string): boolean => BigInt(incoming) >= BigInt(current)
 
 /** 읽기가 준 행들의 트리 맞춤 표시(H-1 · P-1) — 표시가 없는 행은 싣지 않는다. */
 const hitsOf = (list: readonly RowJson[]): Map<string, TreeMatch> =>
@@ -1011,243 +1007,24 @@ export function DatabaseTable(props: {
     setMode({ kind: 'idle' })
   }
 
-  // ── select ─────────────────────────────────────────────────────────
-
-  const pickOption = (at: CellPos, optionId: string | null) => {
-    const row = rows[at.row]
-    const column = columns[at.col]
-    if (row === undefined || column === undefined || !isCellColumn(column) || !isOptionType(column.type)) return
-    void saveCell(row.id, column, optionValue(column.type, optionId), valueAt(row, column))
-    setMode({ kind: 'selected', at })
-  }
-
-  /**
-   * 다중 선택 칸을 고친다(PT-1) — 고를 때마다 저장하고 편집은 열린 채다(여럿을 고른다 · 사람 칸과 같다). `toggle` 은 있으면 빼고 없으면 더한다
-   * (Backspace 로 마지막 칩 빼기도 이 길) · `add` 는 더하기만(새 옵션 만들기 — 같은 이름이 이미 골라져 있으면 그대로).
-   */
-  const pickMulti = (at: CellPos, optionId: string, mode: 'toggle' | 'add' = 'toggle') => {
-    const row = rows[at.row]
-    const column = columns[at.col]
-    if (row === undefined || column === undefined || !isCellColumn(column) || column.type !== 'multi_select') return
-    const previous = valueAt(row, column)
-    const had = previous.type === 'multi_select' ? previous.multi_select.map((o) => o.id) : []
-    const next = had.includes(optionId) ? (mode === 'add' ? had : had.filter((id) => id !== optionId)) : [...had, optionId]
-    if (next === had) return
-    void saveCell(row.id, column, { type: 'multi_select', multi_select: next.map((id) => ({ id })) }, previous)
-  }
-
-  /**
-   * 사람 칸을 고친다(6g-2) — 고를 때마다. 편집은 열린 채다(여럿을 고른다). 이름은 먼저 넣는다(칩이 깜빡이지 않게).
-   * 서버에는 **더하기 · 빼기**로 보낸다(정본 [보강] 사람 속성 ⑫) — 통째 값이면 그사이 다른 사람이 더한 사람을 지운다. 답(합친 행)이
-   * 화면의 칸을 바꾼다.
-   */
-  const setPeople = (at: CellPos, ids: readonly string[], known: PeopleNames) => {
-    const row = rows[at.row]
-    const column = columns[at.col]
-    if (row === undefined || column === undefined || !isCellColumn(column) || column.type !== 'people') return
-    addPeopleNames(known)
-    const previous = valueAt(row, column)
-    const had = previous.type === 'people' ? previous.people.map((person) => person.id) : []
-    const change = { add: ids.filter((id) => !had.includes(id)), remove: had.filter((id) => !ids.includes(id)) }
-    void saveCell(row.id, column, { type: 'people', people: ids.map((id) => ({ id })) }, previous, () =>
-      api.changePeople(workspaceId, row.id, column.propertyId, change),
-    )
-  }
-
-  /** 파일 칸을 고친다(PT-4) — 올리기 · 빼기마다 통째 값으로 저장한다. 편집은 열린 채다. */
-  const setFiles = (at: CellPos, next: readonly FileRef[]) => {
-    const row = rows[at.row]
-    const column = columns[at.col]
-    if (row === undefined || column === undefined || !isCellColumn(column) || column.type !== 'files') return
-    void saveCell(row.id, column, { type: 'files', files: next }, valueAt(row, column))
-  }
-
-  /** 장소 칸을 고친다(MP-1) — 고르면 그 장소로, 지우기면 비운다(통째 값). 저장한 뒤 편집을 닫는다. */
-  const setPlace = (at: CellPos, next: PlaceRef | null) => {
-    const row = rows[at.row]
-    const column = columns[at.col]
-    if (row === undefined || column === undefined || !isCellColumn(column) || column.type !== 'place') return
-    void saveCell(row.id, column, next === null ? emptyValue('place') : { type: 'place', place: next }, valueAt(row, column))
-    setMode({ kind: 'selected', at })
-  }
-
-  const createOption = async (at: CellPos, name: string, group?: StatusGroupKind) => {
-    const column = columns[at.col]
-    if (column === undefined) return
-    // status 는 고른 그룹에(10n-22) — 서버가 그 그룹의 끝에 둔다
-    const result = await writeSchema(() => api.addOption(workspaceId, dataSourceId, column.propertyId, name, group))
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    const option = result.value
-    // 같은 이름이면 서버가 기존 옵션을 준다(수렴). 이미 목록에 있으면 넣지 않는다.
-    // status 옵션은 자기 그룹의 끝에 선다 — 서버가 읽어 주는 순서와 같게(`insertOption`).
-    setColumns((current) =>
-      current.map((c) => (c.propertyId === column.propertyId ? { ...c, options: insertOption(c.options, option) } : c)),
-    )
-    if (column.type === 'multi_select') pickMulti(at, option.id, 'add')
-    else pickOption(at, option.id)
-  }
-
-  /**
-   * 옵션 고치기(10n-6 · 정본 [보강] 옵션 고치기 · 지우기) — 고르개의 `···` 가 부른다. 스키마를 고칠 수 있을 때만.
-   * 이름 · 색은 그 열의 옵션 목록을 갈아 끼운다(칸은 id 라 따라온다). 지우기는 목록에서 빼고 그 옵션을 든 칸을 비운다 — 서버가 같은
-   * 트랜잭션에서 셀을 비웠고, 다른 화면은 표 변경 신호로 다시 읽는다.
-   */
-  const optionEditFor = (column: CellColumn): OptionEditActions => {
-    // 그룹이 바뀌었으면 빼고 새 그룹의 끝에 다시 끼운다(서버가 그 자리로 옮겼다 — 10n-20 · `insertOption`)
-    const replace = (option: SelectOption) =>
-      setColumns((current) =>
-        current.map((c) => {
-          if (c.propertyId !== column.propertyId) return c
-          const before = c.options.find((o) => o.id === option.id)
-          if (before !== undefined && before.group !== option.group) {
-            return { ...c, options: insertOption(c.options.filter((o) => o.id !== option.id), option) }
-          }
-          return { ...c, options: c.options.map((o) => (o.id === option.id ? option : o)) }
-        }),
-      )
-    const change = async (optionId: string, patch: { name?: string; color?: OptionColor; group?: StatusGroupKind }) => {
-      const result = await writeSchema(() => api.updateOption(workspaceId, dataSourceId, column.propertyId, optionId, patch))
-      if (!result.ok) {
-        setError(result.message)
-        return false
-      }
-      setError(null)
-      replace(result.value)
-      return true
-    }
-    return {
-      rename: (optionId, name) => change(optionId, { name }),
-      recolor: (optionId, color) => change(optionId, { color }),
-      // status 칸에만 — 고르개가 status 일 때만 그룹 단추 · 기본값 단추를 그린다
-      ...(column.type === 'status'
-        ? {
-            regroup: (optionId: string, group: StatusGroupKind) => change(optionId, { group }),
-            makeDefault: async (optionId: string) => {
-              const result = await writeSchema(() => api.setStatusDefault(workspaceId, dataSourceId, column.propertyId, optionId))
-              if (!result.ok) {
-                setError(result.message)
-                return false
-              }
-              setError(null)
-              setColumns((current) => current.map((c) => (c.propertyId === column.propertyId ? { ...c, defaultOptionId: optionId } : c)))
-              return true
-            },
-          }
-        : {}),
-      // 순서 바꾸기(OP-1) — 화면을 먼저 새 차례로 그리고 보낸다. 거절되면 원래 차례로 되돌리고 까닭을 말한다
-      move: async (optionId, place) => {
-        const previous = column.options
-        // 고르개(지연 로드)가 이미 받은 모듈이다 — 표의 첫 JS 에는 싣지 않는다
-        const { moveOption } = await import('./option-order')
-        const next = moveOption(previous, optionId, place)
-        if (next === previous) return true
-        const show = (options: typeof previous) =>
-          setColumns((current) => current.map((c) => (c.propertyId === column.propertyId ? { ...c, options } : c)))
-        show(next)
-        const result = await writeSchema(() => api.moveOptionTo(workspaceId, dataSourceId, column.propertyId, optionId, place))
-        if (!result.ok) {
-          show(previous)
-          setError(result.message)
-          return false
-        }
-        setError(null)
-        return true
-      },
-      // 이름순(OP-2) — 끌기와 같은 길: 서버와 같은 함수로 먼저 새 차례를 그리고, 거절되면 되돌린다
-      sort: async (direction) => {
-        const previous = column.options
-        const { sortOptionsByName } = await import('@/lib/database/option-name-order')
-        const next = sortOptionsByName(previous, direction)
-        if (next === previous) return true
-        const show = (options: typeof previous) =>
-          setColumns((current) => current.map((c) => (c.propertyId === column.propertyId ? { ...c, options } : c)))
-        show(next)
-        const result = await writeSchema(() => api.sortOptionsOf(workspaceId, dataSourceId, column.propertyId, direction))
-        if (!result.ok) {
-          show(previous)
-          setError(result.message)
-          return false
-        }
-        setError(null)
-        setAnnouncement(direction === 'asc' ? '옵션을 이름순으로 늘어놓았습니다' : '옵션을 이름 거꾸로 늘어놓았습니다')
-        return true
-      },
-      usage: async (optionId) => {
-        const result = await api.optionUsage(workspaceId, dataSourceId, column.propertyId, optionId)
-        if (!result.ok) {
-          setError(result.message)
-          return null
-        }
-        return result.value
-      },
-      remove: async (optionId) => {
-        const result = await writeSchema(() => api.deleteOption(workspaceId, dataSourceId, column.propertyId, optionId))
-        if (!result.ok) {
-          setError(result.message)
-          return false
-        }
-        setError(null)
-        // 기본 옵션을 지웠으면 서버가 남은 첫 옵션으로 옮겼다(정본 ④) — 그 답으로 "기본" 표를 옮긴다(10n-21)
-        const movedDefault = result.value.defaultOptionId
-        setColumns((current) =>
-          current.map((c) =>
-            c.propertyId === column.propertyId
-              ? {
-                  ...c,
-                  options: c.options.filter((o) => o.id !== optionId),
-                  ...(movedDefault !== undefined ? { defaultOptionId: movedDefault } : {}),
-                }
-              : c,
-          ),
-        )
-        setRows((current) =>
-          current.map((row) => {
-            // 다중 선택은 칸을 비우지 않고 그 id 만 뺀다(서버와 같다)
-            const value = valueAt(row, column)
-            if (value.type === 'multi_select') {
-              return value.multi_select.some((o) => o.id === optionId)
-                ? { ...row, properties: { ...row.properties, [column.propertyId]: { type: 'multi_select', multi_select: value.multi_select.filter((o) => o.id !== optionId) } } }
-                : row
-            }
-            return optionIdOf(value) === optionId
-              ? { ...row, properties: { ...row.properties, [column.propertyId]: optionValue(column.type as OptionType, null) } }
-              : row
-          }),
-        )
-        return true
-      },
-    }
-  }
-
-  // ── relation ───────────────────────────────────────────────────────
-
-  /**
-   * 연결이 바뀌었다 — 서버가 준 행으로 갈아 끼우고, 방금 고른 행의 제목을 맵에 넣는다.
-   *
-   * 셀 쓰기와 같은 버전 거르기를 탄다(머리말). 제목을 **먼저** 넣지 않으면 칩이 한 번 "제목 없음"으로 깜빡인다 —
-   * 같은 배치라 순서는 상관없지만, 맵에 넣지 않으면 훅이 그 id 를 서버에 다시 묻는다.
-   */
-  const onRelationChange = (row: RowJson, known: Readonly<Record<string, string>>, knownIcons: RelationIcons, propertyId?: string) => {
-    markTouched(row.id, propertyId)
-    addLabels(known, knownIcons)
-    setRows((current) => current.map((r) => (r.id === row.id && notOlder(row.version, r.version) ? row : r)))
-    // ★ 이 행이 **무엇을 모으는지**가 바뀌었다 — rollup 은 연결을 타고 계산한다. 그 행만 다시 묻는다.
-    refreshRollups([row.id])
-  }
-
-  /** relation 칸을 비운다(10n-38 · `Delete`) — 답은 바뀐 행이다. 연결이 바뀐 것과 같은 길로 받는다(`onRelationChange` — rollup 을 다시 묻는다). */
-  const clearRelation = async (row: RowJson, propertyId: string) => {
-    setError(null)
-    const result = await api.linkRows(workspaceId, row.id, propertyId, { clear: true })
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    onRelationChange(result.value, {}, {}, propertyId)
-  }
+  // 선택 · 사람 · 파일 · 장소 칸의 고르기(`use-cell-picks.ts`) · 관계 칸(`use-relation-cell.ts`)
+  const { optionEditFor, pickMulti, pickOption, createOption, setFiles, setPlace, setPeople } = useCellPicks({
+    rows,
+    columns,
+    saveCell,
+    valueAt,
+    setMode,
+    addPeopleNames,
+    workspaceId,
+    writeSchema,
+    dataSourceId,
+    setError,
+    setColumns,
+    // 아래에서 만드는 상태라 부를 때 읽는다
+    setAnnouncement: (say) => setAnnouncement(say),
+    setRows,
+  })
+  const { onRelationChange, clearRelation } = useRelationCell({ markTouched, addLabels, setRows, refreshRollups, setError, workspaceId })
 
   // ── 행 · 컬럼 ──────────────────────────────────────────────────────
 
@@ -1727,76 +1504,10 @@ export function DatabaseTable(props: {
   /** 붙든 행을 위로 건너간 행의 새 키(RT-4 ⑲ ⓔ) — 키가 바뀌면 React 가 그 줄을 새로 넣고 붙든 행의 줄을 옮기지 않는다. */
   const [rowGen, setRowGen] = useState<ReadonlyMap<string, number>>(new Map())
 
-  // ── 남이 바꾼 칸(RT-4 · 정본 X-5 의 단계 ⑳) ──
-  /** 칠한 칸(`행 id/속성 id` → 칠한 차례) — 칸의 `data-remote-changed` 가 그 차례다. */
-  const [remoteCells, setRemoteCells] = useState<ReadonlyMap<string, number>>(new Map())
-  const [remoteSummary, setRemoteSummary] = useState('')
-  const [flashStamp, setFlashStamp] = useState(0)
-  const flashSeq = useRef(0)
-  const flashTimers = useRef(new Set<number>())
-  useEffect(() => {
-    const timers = flashTimers.current
-    return () => {
-      for (const timer of timers) window.clearTimeout(timer)
-    }
-  }, [])
-  /**
-   * 합치기 앞뒤를 견줘 남이 바꾼 칸을 칠한다 — 값이 저장되고 보이는 칸만(수식 · rollup · 고유 ID · 만든 · 고친 것 · 버튼은 따라 바뀐다) ·
-   * 이 탭이 쓴 칸은 빼고 · 너무 많으면(대량) 칠하지 않는다(`remote-cells.ts`). 2초 뒤 뗀다.
-   */
-  const flashRemote = (previous: readonly RowJson[], next: readonly RowJson[]) => {
-    const propertyIds = columns.filter((c) => isCellColumn(c) || c.type === 'relation' || c.type === 'verification').map((c) => c.propertyId)
-    const found = remoteChanges({ previous, next, propertyIds, isOwn: ownWrites.isOwn })
-    if (found.size === 0) return
-    flashSeq.current += 1
-    const stamp = flashSeq.current
-    const keys = [...found].flatMap(([rowId, cells]) => cells.map((propertyId) => `${rowId}/${propertyId}`))
-    setRemoteCells((current) => {
-      const marked = new Map(current)
-      for (const key of keys) marked.set(key, stamp)
-      return marked
-    })
-    setFlashStamp(stamp)
-    // 화면 낭독기에는 칸마다 알리지 않고 한 줄로(polite)
-    setRemoteSummary(`다른 곳에서 바뀐 칸 ${keys.length}개`)
-    const timer = window.setTimeout(() => {
-      flashTimers.current.delete(timer)
-      setRemoteCells((current) => {
-        const left = new Map(current)
-        for (const key of keys) if (left.get(key) === stamp) left.delete(key)
-        return left
-      })
-      setRemoteSummary((text) => (flashSeq.current === stamp ? '' : text))
-    }, REMOTE_FLASH_MS)
-    flashTimers.current.add(timer)
-  }
-  /** 흐리는 중인 칸 → 그 애니메이션. */
-  const fading = useRef(new Map<HTMLElement, Animation>())
-  // 새로 칠한 칸을 흐린다 — 움직임 줄이기면 가만히 둔다(바탕색은 칸의 클래스 · 떼는 것은 위의 시계)
-  useEffect(() => {
-    if (flashStamp === 0) return
-    if (reducesMotion(document.documentElement.dataset.motion, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)) return
-    for (const cell of scrollRef.current?.querySelectorAll<HTMLElement>(`td[data-remote-changed="${flashStamp}"]`) ?? []) {
-      if (typeof cell.animate !== 'function') continue
-      for (const running of cell.getAnimations()) running.cancel()
-      // 제 바탕으로 돌아간다 — 조건부 색(RC-1 · 반짝이는 동안 바뀌어도 따라간다) · 고정 열의 불투명한 바탕 · 없으면 투명
-      const rest = cell.dataset.frozen === undefined ? 'var(--paint, transparent)' : 'var(--paint, var(--background))'
-      const fade = cell.animate([{ backgroundColor: getComputedStyle(cell).backgroundColor }, { backgroundColor: rest }], {
-        duration: REMOTE_FLASH_MS,
-        easing: 'ease-in',
-        fill: 'forwards',
-      })
-      fading.current.set(cell, fade)
-    }
-  }, [flashStamp])
-  // 표시가 떨어진 칸은 붙든 바탕도 놓는다 — 붙들어 두면 뒤에 바뀐 바탕(칸 색 · 고정 열)이 가려진다
-  useEffect(() => {
-    for (const [cell, fade] of fading.current) {
-      if (cell.hasAttribute('data-remote-changed')) continue
-      fade.cancel()
-      fading.current.delete(cell)
-    }
-  }, [remoteCells])
+  /** 표의 가로 스크롤 틀. */
+  const scrollRef = useRef<HTMLDivElement>(null)
+  // 남이 바꾼 칸의 칠(RT-4 ⑳ · `use-remote-flash.ts`)
+  const { flashRemote, remoteCells, remoteSummary } = useRemoteFlash({ columns, scrollRef })
   // 화면이 아는 커서(`delta-merge.ts` 의 장부) — 마운트 때의 렌더 커서로 시작한다(다시 그린 서버 화면이 새 커서를 주어도 이 상태의 것이 아니다)
   const renderedCursor = useRenderedChangeCursor()
   const [ledger] = useState(() => createSyncLedger(renderedCursor))
@@ -1852,8 +1563,7 @@ export function DatabaseTable(props: {
   const keepSelection = (next: readonly RowJson[]) => {
     const current = modeRef.current
     if (current.kind !== 'selected') return
-    const id = rowsRef.current[current.at.row]?.id
-    const at = id === undefined ? -1 : next.findIndex((r) => r.id === id)
+    const at = rowIndexAfter(rowsRef.current, next, current.at.row)
     // 고른 칸은 포커스가 표를 떠나도 남는다 — 그때 온 변경이 다른 곳에서 치던 캐럿을 뺏지 않게(IB-1c). 방금 골라 포커스가 아직 옮겨 가지
     // 않았으면(닫히는 편집기의 검색칸 — 칸이 아니라 몸 끝에 있다) "떠났다"가 아니다: 지우면 편집기와 함께 포커스가 사라진다(FX-27)
     const away = settledMode.current === current ? cellRefs.current.get(keyOf(current.at))?.contains(document.activeElement) !== true : focusAway.current
@@ -1875,15 +1585,9 @@ export function DatabaseTable(props: {
       const current = modeRef.current
       if (current.kind === 'editing') {
         const id = previous[current.at.row]?.id
-        const at = id === undefined ? -1 : next.findIndex((r) => r.id === id)
+        const at = rowIndexAfter(previous, next, current.at.row)
         const crossed = id === undefined ? [] : crossedAbove(previous, next, id)
-        if (crossed.length > 0) {
-          setRowGen((gen) => {
-            const bumped = new Map(gen)
-            for (const rowId of crossed) bumped.set(rowId, (gen.get(rowId) ?? 0) + 1)
-            return bumped
-          })
-        }
+        if (crossed.length > 0) setRowGen((gen) => bumpRowGen(gen, crossed))
         // 편집하던 행이 빠졌다 — 붙드는 화면에서는 생기지 않는다(다른 화면은 편집 중에 맞추지 않는다)
         if (at < 0) setMode({ kind: 'idle' })
         else if (at !== current.at.row) {
@@ -1910,7 +1614,7 @@ export function DatabaseTable(props: {
     // 읽기를 시작할 때의 컬럼 — 첫 페이지가 오는 사이 이 화면이 속성을 더했는지 본다(`columnsVerdict` · W8-b)
     const columnsAtStart = shapeOf(columnsRef.current)
     const schemaAtStart = schemaWrites.current.done
-    const want = Math.max(1, rowsRef.current.filter((r) => (depthRef.current.get(r.id) ?? 0) === 0).length)
+    const want = topRowsWanted(rowsRef.current, depthRef.current)
     const top: RowJson[] = []
     let next: string | null = null
     let first = true
@@ -2220,7 +1924,6 @@ export function DatabaseTable(props: {
    * 놓을 자리 · 키의 한 칸에서 건너뛴다(그사이를 서버의 `within` 이 막는다). 평평한 표의 조건 밖 행은 옮겨도 된다 — 셀이 없다.
    */
   const heldOutside = (rowId: string) => props.group != null && outside.has(rowId)
-  const scrollRef = useRef<HTMLDivElement>(null)
 
   // ── 컬럼 폭 · 순서 · 줄바꿈(CW-1 · F-04-02) ─────────────────────────────────────────────────────
   //
@@ -2796,63 +2499,8 @@ export function DatabaseTable(props: {
                   const at = { row: r, col: c }
                   const isSelected = mode.kind !== 'idle' && samePos(mode.at, at)
                   const isEditing = mode.kind === 'editing' && samePos(mode.at, at)
-                  // 칸은 다섯 중 하나다 — 셀(값이 EAV 에 있다) · relation(값이 엣지이고 여기에는 캐시의 id 가 있다) ·
-                  // 고유 ID(값이 행에 있다 — 번호 · 접두사는 컬럼의 것) · rollup(값이 **어디에도 없다** — 읽을 때 계산해 따로 받는다) ·
-                  // 수식(값이 어디에도 없다 — 그 행의 칸으로 여기서 계산한다 · 식이 읽히지 않으면 컬럼 전체가 이유를 든다).
-                  const cell = isCellColumn(column)
-                    ? ({ kind: 'cell', column, value: valueAt(row, column) } as const)
-                    : column.type === 'relation'
-                      ? ({ kind: 'relation', column, value: readRelationValue(row.properties[column.propertyId]) } as const)
-                      : column.type === 'unique_id'
-                        ? ({ kind: 'unique_id', column, value: formatUniqueId(column.uniqueId.prefix, row.uniqueSeq) } as const)
-                        : isAutoMetaType(column.type)
-                          ? ({ kind: 'auto_meta', column: column as AutoMetaColumn } as const)
-                        : column.type === 'button'
-                          ? ({ kind: 'button', column } as const)
-                          : column.type === 'verification'
-                          ? ({ kind: 'verification', column, value: toVerificationCell(row.properties[column.propertyId], new Date()) } as const)
-                          : column.type === 'formula'
-                          ? ({
-                              kind: 'formula',
-                              column,
-                              value: formulaValues?.get(row.id)?.[column.propertyId] ?? null,
-                              error: formulas?.errors[column.propertyId] ?? null,
-                            } as const)
-                          : ({ kind: 'rollup', column, value: rollups.values[row.id]?.[column.propertyId] } as const)
-                  // List: 빈 칸은 접는다. 선택 · 편집 중이면 비어 있어도 선다(`list-layout.ts`).
-                  const collapsed =
-                    cell.kind === 'cell'
-                      ? isCollapsed(variant, cell.column.type, cell.value, isSelected)
-                      : cell.kind === 'relation'
-                        ? isRelationCollapsed(variant, cell.value, isSelected)
-                        : cell.kind === 'unique_id'
-                          ? isList && !isSelected && cell.value === ''
-                          : cell.kind === 'auto_meta'
-                            ? false
-                          : cell.kind === 'button'
-                            ? false
-                            : cell.kind === 'verification'
-                            ? isList && !isSelected && cell.value === null
-                            : cell.kind === 'formula'
-                            ? isList && !isSelected && cell.value === null && cell.error === null
-                            : isRollupCollapsed(variant, cell.value, isSelected)
-                  const empty =
-                    cell.kind === 'cell'
-                      ? isEmptyValue(cell.value) && cell.column.type !== 'checkbox'
-                      : cell.kind === 'relation'
-                        ? cell.value.count === 0
-                        : cell.kind === 'unique_id'
-                          ? cell.value === ''
-                          : cell.kind === 'auto_meta'
-                            ? false
-                          : cell.kind === 'button'
-                            ? false
-                            : cell.kind === 'verification'
-                            ? cell.value === null
-                            : cell.kind === 'formula'
-                            ? cell.value === null && cell.error === null
-                            : rollupIsEmpty(cell.value)
-                  const readOnlyCell = cell.kind === 'rollup' || cell.kind === 'unique_id' || cell.kind === 'formula' || cell.kind === 'button' || cell.kind === 'auto_meta'
+                  // 칸의 종류 · List 에서 접는가 · 비었는가 · 읽기 전용인가(`table-cell.ts`)
+                  const { cell, collapsed, empty, readOnlyCell } = describeTableCell({ row, column, variant, isSelected, formulas, formulaValues, rollups })
                   const content =
                     // rollup · 고유 ID 는 **채우는 자리가 아니다** — 빈 칸에 속성 이름을 세우면 "여기를 채우라"로 읽힌다.
                     isList && empty && !readOnlyCell ? (
@@ -2917,123 +2565,37 @@ export function DatabaseTable(props: {
                         // 하위 항목의 깊이만큼 들인다(2b-2). 토글이 없는 행도 같은 폭을 비워 제목이 줄을 맞춘다.
                         style={subItems === null ? undefined : { paddingLeft: (depthOf.get(row.id) ?? 0) * 20 }}
                       >
-                        {selectable && (
-                          // 행 고르기(MR-1) — 마우스를 올린 행 · 고른 행이 하나라도 있으면 모든 행 · 터치는 늘. 키보드는 칸을 고르고 Shift+Space.
-                          // 칸 고르기 · 글자 고르기로 번지지 않게 누르기를 막는다(편집 중인 칸의 포커스도 그대로)
-                          <RowCheck
-                            testId="db-row-check"
-                            title={row.title}
-                            tabIndex={-1}
-                            checked={selection.ids.has(row.id)}
-                            onPick={(range) => (range ? selectionStore.range(row.id) : selectionStore.toggle(row.id))}
-                            className={`group-hover/row:opacity-100 ${selection.ids.size > 0 ? '' : 'opacity-0'}`}
-                          />
-                        )}
-                        {canReorder && !heldOutside(row.id) && (
-                          // 끌기 손잡이(10n-60) — 마우스를 올리면 선다. 키보드는 칸을 고르고 Alt+↑ · Alt+↓(표의 onKeyDown). 칸 고르기로 번지지 않게 막는다.
-                          // 글리프는 CSS 로 그린다("열기" 와 같다) — 칸의 글자(textContent)에 섞이지 않게.
-                          <button
-                            type="button"
-                            data-testid="db-row-grip"
-                            aria-label={`${row.title || '제목 없음'} 끌어서 옮기기`}
-                            title="끌어서 옮기기 · 칸을 고르고 Alt+↑ · Alt+↓"
-                            tabIndex={-1}
-                            data-row-menu-trigger=""
-                            aria-haspopup="menu"
-                            aria-expanded={rowMenu?.rowId === row.id}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            // 메뉴를 닫고 포커스를 이 단추로 돌려줄 때(Esc) 칸이 따라 골라지며 포커스를 가져가지 않게(`onCellFocus`)
-                            onFocus={(e) => e.stopPropagation()}
-                            onPointerDown={(e) => onGripPointerDown(e, row.id)}
-                            // 끌지 않고 눌렀다 놓으면 행 메뉴(RW-1) — 끌기였으면(4px 를 넘었다) 열지 않는다
-                            onClick={(e) => {
-                              if (gripDragged.current) {
-                                gripDragged.current = false
-                                return
-                              }
-                              toggleRowMenuFrom(row.id, e.currentTarget)
-                            }}
-                            className="-ml-1 w-3 shrink-0 cursor-grab touch-none text-xs leading-none text-neutral-400 opacity-0 after:content-['⋮⋮'] hover:text-neutral-700 focus:opacity-100 group-hover/title:opacity-100 touch:opacity-100 aria-expanded:opacity-100 dark:hover:text-neutral-200"
-                          />
-                        )}
-                        {!isRecord && !(canReorder && !heldOutside(row.id)) && (
-                          // 손잡이가 없는 뷰(정렬 · 볼 수만 있는 사람 · 행을 고칠 수 없는 사람의 하위 항목 트리)의 행 메뉴 단추(RW-1) — 손잡이와 같은 자리 · 같은 모양이고 끌지 못한다
-                          <button
-                            type="button"
-                            data-testid="db-row-menu-trigger"
-                            data-row-menu-trigger=""
-                            aria-label={`${row.title || '제목 없음'} 행 메뉴`}
-                            aria-haspopup="menu"
-                            aria-expanded={rowMenu?.rowId === row.id}
-                            tabIndex={-1}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onFocus={(e) => e.stopPropagation()}
-                            onClick={(e) => toggleRowMenuFrom(row.id, e.currentTarget)}
-                            className="-ml-1 w-3 shrink-0 text-xs leading-none text-neutral-400 opacity-0 after:content-['⋮⋮'] hover:text-neutral-700 focus:opacity-100 group-hover/title:opacity-100 touch:opacity-100 aria-expanded:opacity-100 dark:hover:text-neutral-200"
-                          />
-                        )}
-                        {subItems !== null &&
-                          // 맞춤 표시가 있는 행(H-1 · P-1)은 아래에 맞은 행이 있을 때만 — 자식이 있어도 맞은 것이 없으면 펼 것이 없다
-                          ((treeHits.has(row.id) ? treeHits.get(row.id)?.below === true : childCount(row) > 0) || expanded.has(row.id) ? (
-                            <button
-                              type="button"
-                              data-testid="db-subitem-toggle"
-                              aria-label={`${row.title || '제목 없음'} 하위 항목 ${expanded.has(row.id) ? '접기' : '펼치기'}`}
-                              aria-expanded={expanded.has(row.id)}
-                              disabled={loadingChildren !== null}
-                              tabIndex={-1}
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onClick={() => void toggleSubItems(row.id)}
-                              className="w-4 shrink-0 text-xs text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
-                            >
-                              {expanded.has(row.id) ? '▾' : '▸'}
-                            </button>
-                          ) : (
-                            <span aria-hidden className="w-4 shrink-0" />
-                          ))}
-                        {outside.has(row.id) && (
-                          <span
-                            data-testid="db-row-outside"
-                            title="고친 뒤 이 뷰의 조건에 맞지 않습니다 — 새로 열면 빠집니다"
-                            className="shrink-0 rounded bg-amber-50 px-1 text-[10px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-                          >
-                            조건 밖
-                          </span>
-                        )}
-                        <span className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="db-row-title">
-                          <PageIconView icon={row.icon} fallback />
-                          <span className="min-w-0 flex-1">{content}</span>
-                          {row.locked === true && <RowLockMark />}
-                        </span>
-                        {isContextRow(row.id) && (
-                          // 맥락 행(H-1 · P-1) — 회색은 눈으로만 보인다. 읽는 사람에게는 말로(제목 칸의 글자에는 섞지 않는다)
-                          <span className="sr-only" data-testid="db-row-context">
-                            조건에 맞지 않는 상위 항목
-                          </span>
-                        )}
-                        {subItems !== null && !searchTree && access.canCreateRows && (
-                          // 하위 항목 `+`(2b-2b) — 마우스를 올리면 "열기" 옆에 선다. 칸을 고르는 누르기로 번지지 않게 막는다.
-                          <button
-                            type="button"
-                            data-testid="db-subitem-add"
-                            aria-label={`${row.title || '제목 없음'} 밑에 하위 항목 추가`}
-                            tabIndex={-1}
-                            disabled={addingRow}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={() => void addSubItem(row.id)}
-                            className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 hover:bg-neutral-50 group-hover/title:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
-                          >
-                            ＋
-                          </button>
-                        )}
-                        <Link
-                          href={rowOpenHref(workspaceId, row.id, props.peekBase ?? null)}
-                          scroll={false}
-                          data-testid="db-row-open"
-                          aria-label={`${row.title || '제목 없음'} 열기`}
-                          tabIndex={-1}
-                          onMouseDown={(e) => e.stopPropagation()}
-                          className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 text-xs text-neutral-500 opacity-0 after:content-['열기'] hover:bg-neutral-50 group-hover/title:opacity-100 touch:opacity-100 dark:border-neutral-700 dark:bg-neutral-900"
+                        <RowHandle
+                          row={row}
+                          selectable={selectable}
+                          checked={selection.ids.has(row.id)}
+                          anyPicked={selection.ids.size > 0}
+                          selectionStore={selectionStore}
+                          draggable={canReorder && !heldOutside(row.id)}
+                          menuOpen={rowMenu?.rowId === row.id}
+                          isRecord={isRecord}
+                          gripDraggedRef={gripDragged}
+                          onGripPointerDown={onGripPointerDown}
+                          toggleRowMenuFrom={toggleRowMenuFrom}
+                        />
+                        <RowTitleTail
+                          row={row}
+                          content={content}
+                          subItem={
+                            subItems === null
+                              ? null
+                              : {
+                                  // 맞춤 표시가 있는 행(H-1 · P-1)은 아래에 맞은 행이 있을 때만 — 자식이 있어도 맞은 것이 없으면 펼 것이 없다
+                                  shown: (treeHits.has(row.id) ? treeHits.get(row.id)?.below === true : childCount(row) > 0) || expanded.has(row.id),
+                                  expanded: expanded.has(row.id),
+                                  disabled: loadingChildren !== null,
+                                  onToggle: () => void toggleSubItems(row.id),
+                                }
+                          }
+                          outside={outside.has(row.id)}
+                          context={isContextRow(row.id)}
+                          add={subItems !== null && !searchTree && access.canCreateRows ? { disabled: addingRow, onAdd: () => void addSubItem(row.id) } : null}
+                          openHref={rowOpenHref(workspaceId, row.id, props.peekBase ?? null)}
                         />
                       </span>
                     ) : column.type === 'date' && cell.kind === 'cell' ? (
@@ -3296,33 +2858,19 @@ export function DatabaseTable(props: {
           {/* 열 집계(2d-2 · F-04-16) — 표 모양에서만. 마우스를 올리면 계산이 없는 칸에 "계산"이 보인다. */}
           {/* 그룹 덩이(G-2d ⑨)에서는 그 그룹의 행 전부의 값이다 — 뷰 전체의 값을 두면 그 그룹의 값으로 읽힌다 */}
           {isGrid && (
-            <tfoot className="group/calc" data-testid="db-calc-row">
-              <tr>
-                {columns.map((column, c) => (
-                  <td
-                    key={column.propertyId}
-                    data-testid="db-calc-cell"
-                    data-property-id={column.propertyId}
-                    data-frozen={frozenAt !== null && c < frozenAt.length ? 'true' : undefined}
-                    style={frozenStyle(c)}
-                    className={`${frozenAt !== null && c < frozenAt.length ? frozenClass(c, 'z-[2]') : ''} px-1 py-0.5 align-top`}
-                  >
-                    {chrome !== null && <chrome.CalculationCell
-                      type={column.type}
-                      calculation={column.calculation ?? null}
-                      result={calculations?.[column.propertyId]}
-                      numberFormat={column.numberFormat}
-                      // 열 집계는 뷰의 것이다(`view_property.calculation`) — 그릇의 권한(N-2)
-                      canEdit={viewAccess.canEditStructure}
-                      onPick={async (calculation) =>
-                        afterStructure(await api.setColumnCalculation(workspaceId, viewId, column.propertyId, calculation))
-                      }
-                    />}
-                  </td>
-                ))}
-                {access.canEditStructure && <td aria-hidden />}
-              </tr>
-            </tfoot>
+            <TableCalcRow
+              columns={columns}
+              frozenAt={frozenAt}
+              frozenStyle={frozenStyle}
+              frozenClass={frozenClass}
+              chrome={chrome}
+              calculations={calculations}
+              viewAccess={viewAccess}
+              access={access}
+              workspaceId={workspaceId}
+              viewId={viewId}
+              afterStructure={afterStructure}
+            />
           )}
         </table>
       </div>
@@ -3401,48 +2949,23 @@ export function DatabaseTable(props: {
         않는다 — F-04-01 의 *"비활성 표시보다 미노출이 안전"* 과 같은 규칙이다.
       */}
       {!isRecord && (
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        {access.canCreateRows && chrome !== null && (
-          <chrome.NewRowMenu
-            workspaceId={workspaceId}
-            viewId={viewId}
-            dataSourceId={dataSourceId}
-            defaultTemplate={defaultTemplate}
-            // 기본 템플릿은 뷰의 것이다(`view.default_template_page_id`) — 그릇의 권한(N-2) · 고르는 것은 원본의 목록을 읽는 일
-            canSetDefault={canSetDefaultOf(viewAccess)}
-            canPickTemplate={access.canViewAllRows}
-            // 반복(RP-2)은 원본 표의 일이다 — 템플릿을 고치고(구조) 회차가 행을 만든다. 서버가 다시 묻는다
-            canSetRepeat={access.canEditStructure && access.canCreateRows}
-            busy={addingRow}
-            onCreate={(templateId) => void addRow(templateId)}
-            onDefaultChange={setDefaultTemplate}
-            label={addingRow ? '만드는 중…' : newRowLabel(defaultTemplate)}
-            testId="db-add-row"
-          />
-        )}
-
-        {hasMore && !reachedCap && (
-          <button
-            type="button"
-            data-testid="db-load-more"
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
-            className="rounded-md border border-neutral-300 px-3 py-1 hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-900"
-          >
-            {loadingMore ? '불러오는 중…' : '더 보기'}
-          </button>
-        )}
-
-        {hasMore && reachedCap && (
-          <p className="text-neutral-500">
-            한 번에 볼 수 있는 행은 {MAX_QUERY_PAGINATION.toLocaleString('ko-KR')}개까지입니다. 필터로 좁혀 보세요.
-          </p>
-        )}
-
-        <span className="ml-auto text-xs text-neutral-400" data-testid="db-row-count">
-          {hasMore ? `${rows.length}개 불러옴 · 더 있음` : `${rows.length}개`}
-        </span>
-      </div>
+        <TableFooter
+          access={access}
+          viewAccess={viewAccess}
+          chrome={chrome}
+          workspaceId={workspaceId}
+          viewId={viewId}
+          dataSourceId={dataSourceId}
+          defaultTemplate={defaultTemplate}
+          addingRow={addingRow}
+          addRow={addRow}
+          setDefaultTemplate={setDefaultTemplate}
+          hasMore={hasMore}
+          reachedCap={reachedCap}
+          loadingMore={loadingMore}
+          loadMore={loadMore}
+          rowCount={rows.length}
+        />
       )}
     </section>
   )

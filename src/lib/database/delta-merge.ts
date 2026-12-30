@@ -431,6 +431,29 @@ export function crossedAbove(previous: readonly RowJson[], next: readonly RowJso
   return crossed
 }
 
+// ── 화면의 셈(HC-11 — 표에서 옮겼다) ─────────────────────────────────────
+
+/** 저장 · 연결의 답(`incoming`)이 화면의 행(`current`)보다 옛것이 아닌가 — 옛 답은 버린다. */
+export const notOlder = (incoming: string, current: string): boolean => BigInt(incoming) >= BigInt(current)
+
+/** 맞춘 목록(`next`)에서, 옛 목록의 `at` 번째이던 행이 선 자리 — 빠졌거나 그런 행이 없었으면 -1. */
+export function rowIndexAfter(previous: readonly RowJson[], next: readonly RowJson[], at: number): number {
+  const id = previous[at]?.id
+  return id === undefined ? -1 : next.findIndex((row) => row.id === id)
+}
+
+/** 새로 그릴 행(`crossedAbove`)의 차례 수를 하나씩 올린 새 지도. */
+export function bumpRowGen(gen: ReadonlyMap<string, number>, ids: readonly string[]): Map<string, number> {
+  const bumped = new Map(gen)
+  for (const id of ids) bumped.set(id, (gen.get(id) ?? 0) + 1)
+  return bumped
+}
+
+/** 처음부터 다시 읽을 때 채울 최상위 행의 수 — 지금 들고 있는 만큼(하위 항목은 세지 않는다 · 적어도 1). */
+export function topRowsWanted(rows: readonly RowJson[], depthOf: ReadonlyMap<string, number>): number {
+  return Math.max(1, rows.filter((row) => (depthOf.get(row.id) ?? 0) === 0).length)
+}
+
 // ── 커서 장부 ─────────────────────────────────────────────────────────
 //
 // 커서의 뜻(정본 X-5 1단계 ④): "이 커서를 받은 **뒤에** 시작한 읽기는 커서 아래의 모든 변경을 본다". 그래서

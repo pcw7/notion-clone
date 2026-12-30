@@ -27,6 +27,10 @@ import {
   fullReadCursor,
   heldPlaceIn,
   appendPage,
+  bumpRowGen,
+  notOlder,
+  rowIndexAfter,
+  topRowsWanted,
   mergeDelta,
   noteSignal,
   parseDelta,
@@ -474,5 +478,32 @@ describe('⑨ 컬럼이 바뀐 다시 세우기 (W8-b 고침 · 정본 ⑫)', ()
     assert.equal(added[1], here[1], '다른 열은 그대로다')
     assert.deepEqual(withServerOptions(here, [{ propertyId: 'p', name: '단계', options: [] }])[0]?.options, [], '지운 옵션은 빠진다')
     assert.equal(withServerOptions(here, []), here, '서버에 없는 열은 건드리지 않는다')
+  })
+})
+
+describe('화면의 셈(HC-11)', () => {
+  test('옛 답은 버전으로 거른다 — bigint 글자', () => {
+    assert.equal(notOlder('10', '9'), true)
+    assert.equal(notOlder('9', '9'), true)
+    assert.equal(notOlder('9', '10'), false)
+  })
+
+  test('편집하던 행의 새 자리 — 빠졌거나 없던 자리면 -1', () => {
+    const before = [row('a'), row('b'), row('c')]
+    assert.equal(rowIndexAfter(before, [row('c'), row('a'), row('b')], 1), 2)
+    assert.equal(rowIndexAfter(before, [row('a'), row('c')], 1), -1)
+    assert.equal(rowIndexAfter(before, before, 5), -1)
+  })
+
+  test('새로 그릴 행의 차례를 올린다 — 받은 지도는 그대로', () => {
+    const gen = new Map([['a', 1]])
+    assert.deepEqual([...bumpRowGen(gen, ['a', 'b'])], [['a', 2], ['b', 1]])
+    assert.deepEqual([...gen], [['a', 1]])
+  })
+
+  test('다시 읽을 최상위 행의 수 — 하위 항목은 세지 않고 적어도 1', () => {
+    const rows = [row('a'), row('b'), row('c')]
+    assert.equal(topRowsWanted(rows, new Map([['b', 1]])), 2)
+    assert.equal(topRowsWanted([], new Map()), 1)
   })
 })
