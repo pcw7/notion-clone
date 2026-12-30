@@ -504,7 +504,23 @@ export async function markNotifications(
   ids: readonly string[],
   patch: MarkPatch,
 ): Promise<number> {
-  if (ids.length === 0 || (patch.read === undefined && patch.archived === undefined)) return 0
+  if (ids.length === 0) return 0
+  return applyMark(ctx, 'id = ANY($3::uuid[])', ids, patch)
+}
+
+/**
+ * 한 페이지의 **내** 알림 전부(IG-1 · 정본 §3.8 [보강 IG-1]) — 불러오지 않은 옛 줄까지. 페이지를 지금 볼 수 있는지는 묻지 않는다: 내
+ * 알림만 고치고, 그 페이지가 있든 없든 · 남의 것뿐이든 답은 같다(0건).
+ *
+ * @returns 실제로 바뀐 행 수.
+ */
+export async function markPageNotifications(ctx: SessionContext, pageId: string, patch: MarkPatch): Promise<number> {
+  return applyMark(ctx, 'page_id = $3::uuid', pageId, patch)
+}
+
+/** `target` 은 `$3` 을 쓰는 고정 술어(사람이 넣은 글이 아니다) — 받는 사람 · 워크스페이스는 늘 세션의 것이다. */
+async function applyMark(ctx: SessionContext, target: string, value: unknown, patch: MarkPatch): Promise<number> {
+  if (patch.read === undefined && patch.archived === undefined) return 0
   return withTransaction(async (tx) => {
     const sets: string[] = []
     const where: string[] = []
@@ -518,10 +534,10 @@ export async function markNotifications(
     }
     const rows = await tx.query<{ id: string }>(
       `UPDATE notification SET ${sets.join(', ')}
-        WHERE id = ANY($1::uuid[]) AND recipient_id = $2 AND workspace_id = $3
+        WHERE recipient_id = $1 AND workspace_id = $2 AND ${target}
           AND (${where.join(' OR ')})
         RETURNING id`,
-      [ids, ctx.userId, ctx.workspaceId],
+      [ctx.userId, ctx.workspaceId, value],
     )
     return rows.length
   })

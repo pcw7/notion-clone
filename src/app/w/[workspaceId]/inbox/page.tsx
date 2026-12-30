@@ -28,6 +28,7 @@ export default async function InboxView({ params }: PageProps<'/w/[workspaceId]/
       <h1 className="text-2xl font-semibold">인박스</h1>
       <InboxList
         workspaceId={workspaceId}
+        userId={ctx.userId}
         initialItems={page.items.map(toRow)}
         initialNext={page.next}
         initialUnread={unread}

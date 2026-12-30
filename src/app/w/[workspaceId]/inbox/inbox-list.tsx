@@ -34,15 +34,29 @@
  * 다음 쪽은 다시 읽기 번호를 **올리지 않는다** — 다시 읽기(필터 · 읽음 · 보관)가 그 사이에 오면 늦게 온 다음 쪽은 버린다(옛 목록의 뒤다).
  * 읽음 · 보관 뒤의 다시 읽기는 **펼친 만큼**을 받는다 — 첫 쪽만 다시 받으면 읽던 자리가 사라진다. 같은 줄이 두 번 오면(쪽 사이에 새
  * 알림이 와 줄이 밀렸다) 한 번만 둔다.
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 페이지마다 묶고 접는다 (IG-1 · 정본 §3.8 [보강 IG-1])
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 묶는 규칙은 `inbox-groups.ts`, 접힘의 기억은 `use-folded-pages.ts`. 머리의 "모두 읽음" · "모두 보관" · "알림 끄기" 는 **페이지의 일**이라
+ * 불러온 줄이 아니라 그 페이지의 내 알림 전부에 건다(`pageId` 로 보낸다). 머리의 수는 불러온 줄의 수다.
+ *
+ * 저절로 받기는 **보이는 줄이 느는 동안만**이다 — 접으면 목록이 짧아져 끝이 늘 화면에 있고, 받은 쪽이 모두 접힌 묶음의 것이면 수천 건을 끝까지
+ * 받게 된다. 보이는 줄이 없는 쪽이 `QUIET_PAGES` 번 이어지면 멈추고, "더 보기" 를 누르면 다시 그만큼 받는다.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import Link from '@/app/link'
+import { useRouter } from 'next/navigation'
+import { ChevronRight } from 'lucide-react'
 
 import type { PageIcon } from '@/lib/block/page-icon'
+import { groupInbox } from '@/lib/notification/inbox-groups'
 import { accessInboxLine, inboxHref } from '../access-request-messages'
 import { assignmentInboxLine, automationInboxLabel, automationInboxLine, inviteInboxLine, moderationInboxLine, reminderInboxLine, repeatPauseInboxLine, suggestionInboxLine, verificationInboxLine } from './inbox-messages'
 import { PageIconView } from '../page-icon-view'
+import { useFoldedPages } from './use-folded-pages'
 
 export type InboxRow = {
   groupKey: string
@@ -117,15 +131,21 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
 
 const UNTITLED = '제목 없음'
 
+/** 저절로 받은 쪽이 보이는 줄을 더하지 못한 것이 이만큼 이어지면 멈춘다(머리말 — 접힌 묶음). */
+const QUIET_PAGES = 3
+
 const when = (iso: string): string => new Date(iso).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })
 
 export function InboxList({
   workspaceId,
+  userId,
   initialItems,
   initialNext,
   initialUnread,
 }: {
   workspaceId: string
+  /** 접힘은 사람 · 워크스페이스마다 기억한다(IG-1). */
+  userId: string
   initialItems: InboxRow[]
   /** 다음 쪽의 커서(10n-69) — null 이면 더 없다. */
   initialNext: string | null
@@ -147,6 +167,10 @@ export function InboxList({
   const grownRef = useRef(false)
   const moreRef = useRef<HTMLButtonElement>(null)
   const moreBusy = useRef(false)
+  const [folded, setFolded] = useFoldedPages(userId, workspaceId)
+  /** 보이는 줄을 더하지 못한 쪽이 이어진 수(머리말). */
+  const [quietPages, setQuietPages] = useState(0)
+  const router = useRouter()
 
   const url = `/api/workspaces/${workspaceId}/inbox`
 
@@ -175,16 +199,18 @@ export function InboxList({
   )
 
   const mark = useCallback(
-    async (ids: string[], patch: { read?: boolean; archived?: boolean }) => {
+    async (target: { ids: string[] } | { pageId: string }, patch: { read?: boolean; archived?: boolean }) => {
       setBusy(true)
       setError(null)
       try {
         const res = await fetch(url, {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ ids, ...patch }),
+          body: JSON.stringify({ ...target, ...patch }),
         })
         if (!res.ok) setError('처리하지 못했습니다.')
+        // 사이드바의 배지는 서버가 그린 수다 — 곧바로 맞춘다(이 화면의 목록 상태는 그대로 남는다)
+        else router.refresh()
         await load(filterRef.current, grownRef.current ? Math.max(items.length, 1) : undefined)
       } catch {
         setError('연결에 실패했습니다.')
@@ -192,7 +218,7 @@ export function InboxList({
         setBusy(false)
       }
     },
-    [load, url, items.length],
+    [load, url, items.length, router],
   )
 
   /**
@@ -243,6 +269,10 @@ export function InboxList({
       const data = (await res.json()) as { items: InboxRow[]; next: string | null; unread: number }
       if (ticket !== latestLoad.current) return
       grownRef.current = true
+      const grouped = new Set(items.map((i) => i.pageId))
+      // 펼친 묶음의 줄이거나 새 묶음의 머리면 화면이 자란다
+      const grew = data.items.some((i) => !folded.has(i.pageId) || !grouped.has(i.pageId))
+      setQuietPages((count) => (grew ? 0 : count + 1))
       setItems((current) => {
         const seen = new Set(current.map((i) => `${i.groupKey}:${i.pageId}`))
         return [...current, ...data.items.filter((i) => !seen.has(`${i.groupKey}:${i.pageId}`))]
@@ -255,12 +285,12 @@ export function InboxList({
       moreBusy.current = false
       setLoadingMore(false)
     }
-  }, [next, url])
+  }, [next, url, items, folded])
 
   // 목록 끝이 화면에 들어오면 저절로 — 다음 쪽이 바뀔 때마다 다시 단다(받은 뒤에도 끝이 보이면 곧바로 한 쪽 더)
   useEffect(() => {
     const target = moreRef.current
-    if (next === null || target === null || typeof IntersectionObserver === 'undefined') return
+    if (next === null || target === null || quietPages >= QUIET_PAGES || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) void loadMore()
@@ -269,13 +299,91 @@ export function InboxList({
     )
     observer.observe(target)
     return () => observer.disconnect()
-  }, [next, loadMore])
+  }, [next, loadMore, quietPages])
 
   const allIds = items.flatMap((i) => i.notificationIds)
 
+  /** 접거나 편다 — 접을 때 포커스가 그 목록 안에 있었으면 접기 단추로 옮긴다(숨은 곳에 남지 않게). */
+  const toggle = (event: MouseEvent<HTMLButtonElement>, pageId: string, listId: string) => {
+    const fold = !folded.has(pageId)
+    if (fold && document.getElementById(listId)?.contains(document.activeElement)) event.currentTarget.focus()
+    setFolded(pageId, fold)
+    if (!fold) setQuietPages(0)
+  }
+
+  /** 알림 한 줄. `inGroup` 이면 페이지 제목은 머리가 말하므로 링크 이름에만 남긴다. */
+  const renderRow = (item: InboxRow, inGroup: boolean) => {
+    const line =
+      accessInboxLine(item.kind, item.access) ??
+      reminderInboxLine(item.reminder) ??
+      assignmentInboxLine(item.assignment) ??
+      (item.automation ? automationInboxLine(item.automation) : null) ??
+      inviteInboxLine(item.invite ?? null, item.pageTitle) ??
+      verificationInboxLine(item.kind) ??
+      repeatPauseInboxLine(item.repeatPause ?? null, item.pageTitle) ??
+      moderationInboxLine(item.kind, item.moderation ?? null) ??
+      suggestionInboxLine(item.suggestion ?? null, item.preview) ??
+      (item.deleted ? <span className="text-neutral-400">삭제된 코멘트</span> : (item.preview ?? ''))
+    return (
+      <li key={`${item.groupKey}:${item.pageId}`} data-testid="inbox-item" data-group={item.groupKey} className="flex flex-col gap-1 rounded-md px-3 py-2 hover:bg-[rgba(33,27,23,0.05)] dark:hover:bg-white/5">
+        <Link
+          href={inboxHref(workspaceId, item.pageId, item.kind, item.database ?? false, item.discussionId)}
+          className="group/line flex items-start justify-between gap-2"
+        >
+          <span className={inGroup ? 'sr-only' : 'text-sm font-medium'}>
+            {!inGroup && <PageIconView icon={item.pageIcon} fallback className="mr-1.5 align-[-0.125em]" />}
+            {item.pageTitle || UNTITLED}{' '}
+          </span>
+          {/* 보일 글이 없으면(페이지 변경) 종류 이름이 왼쪽에 선다 */}
+          {line !== '' && (
+            <span className="min-w-0 flex-1 break-words text-sm text-[rgb(95,94,89)] underline-offset-4 group-hover/line:underline dark:text-[rgb(188,186,182)]">
+              {line}
+            </span>
+          )}
+          <span className="flex-none text-xs text-[rgb(125,122,117)] dark:text-[#ada9a3]">
+            {item.automation ? automationInboxLabel(item.automation) : (KIND_LABEL[item.kind] ?? item.kind)}
+            {item.count > 1 && ` ${item.count}`}
+            {item.unreadCount > 0 && <span className="ml-1 text-neutral-900 dark:text-neutral-100">●</span>}
+          </span>
+        </Link>
+
+        {/* 요청한 사람이 붙인 글(RQ-1) — 사람이 쓴 글이라 React 의 기본 이스케이프로만 그린다(HTML 로 넣지 않는다). 세 줄에서 자른다 */}
+        {(item.kind === 'access_requested' || item.kind === 'guest_requested') && item.access?.message != null && (
+          <blockquote
+            data-testid="inbox-request-message"
+            className="line-clamp-3 whitespace-pre-wrap border-l-2 border-neutral-300 pl-2 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-400"
+          >
+            {item.access.message}
+          </blockquote>
+        )}
+
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-[rgb(161,158,153)] dark:text-[#7d7a75]">{when(item.lastAt)}</span>
+          <button
+            type="button"
+            data-testid="inbox-read"
+            disabled={busy}
+            onClick={() => void mark({ ids: item.notificationIds }, { read: item.unreadCount > 0 })}
+            className={SMALL_BUTTON}
+          >
+            {item.unreadCount > 0 ? '읽음' : '안 읽음으로'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void mark({ ids: item.notificationIds }, { archived: filter !== 'archived' })}
+            className={SMALL_BUTTON}
+          >
+            {filter === 'archived' ? '보관 해제' : '보관'}
+          </button>
+        </div>
+      </li>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 whitespace-nowrap">
         <div className="flex gap-1" role="group" aria-label="인박스 필터">
           {FILTERS.map((f) => (
             <button
@@ -285,6 +393,7 @@ export function InboxList({
               onClick={() => {
                 filterRef.current = f.value
                 setFilter(f.value)
+                setQuietPages(0)
                 void load(f.value)
               }}
               // 필터 — 데이터베이스의 보기 탭과 같은 모양(디자인-7c · 6d 실측: 28px · 14px · 500 · 고른 것은 따뜻한 회색 5% 바탕 · 둥글기 8px)
@@ -307,7 +416,7 @@ export function InboxList({
             <button
               type="button"
               disabled={busy}
-              onClick={() => void mark(allIds, { read: true })}
+              onClick={() => void mark({ ids: allIds }, { read: true })}
               className="rounded border border-neutral-300 px-2 py-1 text-xs disabled:opacity-50 dark:border-neutral-700"
             >
               모두 읽음
@@ -330,77 +439,71 @@ export function InboxList({
           // 목록 — 상자 대신 줄(마우스를 올리면 따뜻한 회색 5% · 둥글기 6px) · 줄 사이는 옅은 선(디자인-7c)
           className="flex flex-col divide-y divide-[rgb(240,239,237)] dark:divide-[#2c2c2b]"
         >
-          {items.map((item) => (
-            <li key={`${item.groupKey}:${item.pageId}`} data-testid="inbox-item" data-group={item.groupKey} className="flex flex-col gap-1 rounded-md px-3 py-3 hover:bg-[rgba(33,27,23,0.05)] dark:hover:bg-white/5">
-              <div className="flex items-center justify-between gap-2">
-                <Link
-                  href={inboxHref(workspaceId, item.pageId, item.kind, item.database ?? false, item.discussionId)}
-                  className="text-sm font-medium hover:underline underline-offset-4"
-                >
-                  <PageIconView icon={item.pageIcon} fallback className="mr-1.5 align-[-0.125em]" />
-                  {item.pageTitle || UNTITLED}
-                </Link>
-                <span className="flex-none text-xs text-[rgb(125,122,117)] dark:text-[#ada9a3]">
-                  {item.automation ? automationInboxLabel(item.automation) : (KIND_LABEL[item.kind] ?? item.kind)}
-                  {item.count > 1 && ` ${item.count}`}
-                  {item.unreadCount > 0 && <span className="ml-1 text-neutral-900 dark:text-neutral-100">●</span>}
-                </span>
-              </div>
-
-              <p className="text-sm text-[rgb(95,94,89)] dark:text-[rgb(188,186,182)]">
-                {accessInboxLine(item.kind, item.access) ??
-                  reminderInboxLine(item.reminder) ??
-                  assignmentInboxLine(item.assignment) ??
-                  (item.automation ? automationInboxLine(item.automation) : null) ??
-                  inviteInboxLine(item.invite ?? null, item.pageTitle) ??
-                  verificationInboxLine(item.kind) ??
-                  repeatPauseInboxLine(item.repeatPause ?? null, item.pageTitle) ??
-                  moderationInboxLine(item.kind, item.moderation ?? null) ??
-                  suggestionInboxLine(item.suggestion ?? null, item.preview) ??
-                  (item.deleted ? <span className="text-neutral-400">삭제된 코멘트</span> : (item.preview ?? ''))}
-              </p>
-              {/* 요청한 사람이 붙인 글(RQ-1) — 사람이 쓴 글이라 React 의 기본 이스케이프로만 그린다(HTML 로 넣지 않는다). 세 줄에서 자른다 */}
-              {(item.kind === 'access_requested' || item.kind === 'guest_requested') && item.access?.message != null && (
-                <blockquote
-                  data-testid="inbox-request-message"
-                  className="line-clamp-3 whitespace-pre-wrap border-l-2 border-neutral-300 pl-2 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-400"
-                >
-                  {item.access.message}
-                </blockquote>
-              )}
-
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-[rgb(161,158,153)] dark:text-[#7d7a75]">{when(item.lastAt)}</span>
-                <button
-                  type="button"
-                  data-testid="inbox-read"
-                  disabled={busy}
-                  onClick={() => void mark(item.notificationIds, { read: item.unreadCount > 0 })}
-                  className={SMALL_BUTTON}
-                >
-                  {item.unreadCount > 0 ? '읽음' : '안 읽음으로'}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void mark(item.notificationIds, { archived: filter !== 'archived' })}
-                  className={SMALL_BUTTON}
-                >
-                  {filter === 'archived' ? '보관 해제' : '보관'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="inbox-mute"
-                  data-muted={item.muted ? 'true' : 'false'}
-                  disabled={muting === item.pageId}
-                  onClick={() => void setMuted(item.pageId, !item.muted)}
-                  className={SMALL_BUTTON}
-                >
-                  {item.muted ? '알림 켜기' : '알림 끄기'}
-                </button>
-              </div>
-            </li>
-          ))}
+          {groupInbox(items).map((group) => {
+            if (group.kind === 'single') return renderRow(group.row, false)
+            const { pageId, rows } = group
+            const head = rows[0]!
+            const title = head.pageTitle || UNTITLED
+            const closed = folded.has(pageId)
+            const listId = `inbox-rows-${pageId}`
+            const headingId = `inbox-head-${pageId}`
+            const unreadRows = rows.reduce((sum, row) => sum + row.unreadCount, 0)
+            return (
+              <li key={pageId} data-testid="inbox-group" data-page={pageId} className="flex flex-col gap-1 py-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1">
+                  <button
+                    type="button"
+                    data-testid="inbox-fold"
+                    aria-label={`${title}의 알림`}
+                    aria-expanded={!closed}
+                    aria-controls={listId}
+                    onClick={(event) => toggle(event, pageId, listId)}
+                    className="flex size-6 flex-none items-center justify-center rounded text-[rgb(125,122,117)] hover:bg-[rgba(33,27,23,0.05)] dark:text-[#ada9a3] dark:hover:bg-white/5"
+                  >
+                    <ChevronRight aria-hidden className={`size-4 ${closed ? '' : 'rotate-90'}`} />
+                  </button>
+                  <h3 id={headingId} className="min-w-0 flex-1 truncate text-sm font-medium">
+                    <Link href={inboxHref(workspaceId, pageId, 'page_update', head.database ?? false)} className="underline-offset-4 hover:underline">
+                      <PageIconView icon={head.pageIcon} fallback className="mr-1.5 align-[-0.125em]" />
+                      {title}
+                    </Link>
+                  </h3>
+                  <span data-testid="inbox-group-count" className="flex-none text-xs text-[rgb(125,122,117)] dark:text-[#ada9a3]">
+                    {rows.length}건{unreadRows > 0 && ` · 안 읽음 ${unreadRows}`}
+                  </span>
+                  <div className="flex w-full flex-wrap justify-end gap-1 sm:w-auto">
+                    <button type="button" data-testid="inbox-group-read" aria-describedby={headingId} disabled={busy} onClick={() => void mark({ pageId }, { read: true })} className={SMALL_BUTTON}>
+                      모두 읽음
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="inbox-group-archive"
+                      aria-describedby={headingId}
+                      disabled={busy}
+                      onClick={() => void mark({ pageId }, { archived: filter !== 'archived' })}
+                      className={SMALL_BUTTON}
+                    >
+                      {filter === 'archived' ? '모두 보관 해제' : '모두 보관'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="inbox-mute"
+                      data-muted={head.muted ? 'true' : 'false'}
+                      aria-describedby={headingId}
+                      disabled={muting === pageId}
+                      onClick={() => void setMuted(pageId, !head.muted)}
+                      className={SMALL_BUTTON}
+                    >
+                      {head.muted ? '알림 켜기' : '알림 끄기'}
+                    </button>
+                  </div>
+                </div>
+                <ul id={listId} aria-labelledby={headingId} hidden={closed} className="flex flex-col pl-5">
+                  {rows.map((row) => renderRow(row, true))}
+                </ul>
+              </li>
+            )
+          })}
         </ul>
       )}
 
@@ -411,7 +514,10 @@ export function InboxList({
           data-testid="inbox-more"
           disabled={loadingMore}
           aria-busy={loadingMore || undefined}
-          onClick={() => void loadMore()}
+          onClick={() => {
+            setQuietPages(0)
+            void loadMore()
+          }}
           className="self-center rounded border border-neutral-300 px-3 py-1 text-sm hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
         >
           {loadingMore ? '불러오는 중…' : '더 보기'}

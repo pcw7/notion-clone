@@ -7,7 +7,7 @@ export default async function run(e2e) {
   } = e2e
 
   if (sectionIf('인박스 · 팔레트에서 알림 끄기 (NM-2 · F-05-17)')) { try {
-    // 인박스 항목의 "알림 끄기 · 켜기"(정본 §3.8 [보강 NM-2] ①②) — 끄기는 none · 켜기는 replies_and_mentions · 새로고침해도 남는다 ·
+    // 인박스의 페이지 묶음 머리(IG-1)의 "알림 끄기 · 켜기"(정본 §3.8 [보강 NM-2] ①②) — 끄기는 none · 켜기는 replies_and_mentions · 새로고침해도 남는다 ·
     // 페이지의 팔레트 "이 페이지 알림 끄기"(③)는 고르개의 라디오와 같은 저장 길이다.
     const stamp = Date.now().toString(36)
     const mate = await joinAs(workspaceId, await createUser(`알림 끄기 동료 ${stamp}`), 'member')
@@ -30,7 +30,7 @@ export default async function run(e2e) {
     const BTN = `[data-e2e-mine="1"] [data-testid="inbox-mute"]`
     const markMine = () => evaluate(`(() => {
         document.querySelectorAll('[data-e2e-mine]').forEach((e) => e.removeAttribute('data-e2e-mine'))
-        const li = [...document.querySelectorAll('[data-testid="inbox-item"]')].find((e) => e.textContent.includes(${JSON.stringify(title)}))
+        const li = [...document.querySelectorAll('[data-testid="inbox-group"]')].find((e) => e.textContent.includes(${JSON.stringify(title)}))
         if (li) li.setAttribute('data-e2e-mine', '1')
         return !!li
       })()`)

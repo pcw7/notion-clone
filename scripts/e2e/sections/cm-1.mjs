@@ -123,7 +123,21 @@ export default async function run(e2e) {
     check('다시 고치기를 누른다', await clickIn(THREAD, '고치기'))
     await waitFor(`!!document.querySelector('[aria-label="코멘트 고치기"]')`, 5000)
     // 첫 멘션 바로 뒤로 — 끝에서 왼쪽으로(좁은 패널에서는 줄이 접혀 `Home` 은 접힌 줄의 앞이다). 뒤의 멘션은 한 글자다
-    for (let i = 0; i < ' 와 '.length + 1 + ' 글을 더한다'.length; i += 1) await key('ArrowLeft')
+    // 누른 횟수를 세지 않고 캐럿이 선 자리를 본다 — 원자(멘션)를 막 건너뛴 캐럿은 화면에서 같은 자리인 두 DOM 자리를 가져, 빠르게 이어 누르면
+    // 한 번이 제자리에서 쓰일 때가 있다(세던 때는 가끔 한 칸 모자라 멘션 대신 띄어쓰기를 지웠다)
+    const afterCaret = () => evaluate(`(() => {
+      const f = document.querySelector('[aria-label="코멘트 고치기"]')
+      const s = getSelection()
+      if (!f || !f.contains(s.focusNode)) return null
+      const range = document.createRange()
+      range.selectNodeContents(f)
+      range.setStart(s.focusNode, s.focusOffset)
+      return range.toString().length
+    })()`)
+    const restLength = ' 와 '.length + ' 글을 더한다'.length + (await evaluate(`[...document.querySelectorAll('[aria-label="코멘트 고치기"] [contenteditable="false"]')].at(-1)?.textContent.length ?? 0`))
+    let presses = 0
+    for (; presses < 24 && ((await afterCaret()) ?? 0) < restLength; presses += 1) await key('ArrowLeft')
+    check('전제: 캐럿이 첫 멘션 바로 뒤에 선다', (await afterCaret()) === restLength && presses <= ' 와 '.length + 1 + ' 글을 더한다'.length + 2, `${presses}번 · ${await afterCaret()} / ${restLength}`)
     await key('Backspace')
     check('★ 멘션은 Backspace 한 번에 통째로 지워진다', await waitFor(`${fieldText('코멘트 고치기')}?.startsWith('API로 쓴  와 ') === true`, 5000), String(await valueOf('코멘트 고치기')))
     await send('Input.insertText', { text: '@X' })
