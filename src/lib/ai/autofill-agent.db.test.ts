@@ -23,7 +23,7 @@ import { addSelectOption } from '../database/property-options.ts'
 import { getSchema } from '../database/property-schema.ts'
 import { createRow, updateCells } from '../database/row.ts'
 import { query } from '../db/pool.ts'
-import { asWorkspaceId } from '../ids.ts'
+import { asBlockId, asWorkspaceId } from '../ids.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
@@ -133,7 +133,7 @@ const turnOn = (s: Setup, settings: AutofillSettings | null, who: Actor = s.owne
 async function addRow(s: Setup, title: string, body?: string, who: Actor = s.owner): Promise<string> {
   const row = unwrap(await createRow(who.ctx, s.ds, { cells: [{ propertyId: s.title, value: { type: 'title', title: [textRun(title)] } }] }))
   if (body !== undefined) {
-    okr(await savePageBody(who.ctx, row.id, { blocks: [{ id: randomUUID(), type: 'paragraph', title: [textRun(body)], properties: {}, format: {}, children: [] }] }))
+    okr(await savePageBody(who.ctx, asBlockId(row.id),{ blocks: [{ id: randomUUID(), type: 'paragraph', title: [textRun(body)], properties: {}, format: {}, children: [] }] }))
   }
   return row.id
 }

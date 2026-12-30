@@ -178,7 +178,7 @@ describe('③ ★ teamspace 의 마지막 owner', () => {
     assert.equal(reasonOf(await changeMemberRole(boss.ctx, mate.userId, 'restricted_member')), 'ok', 'restricted 로 내리는 것은 막지 않는다(행동할 수 있는 owner 다)')
     assert.equal(reasonOf(await changeMemberRole(boss.ctx, mate.userId, 'member')), 'ok')
 
-    unwrapOk(await addTeamspaceMember(mate.ctx, team.id, { type: 'user', id: boss.userId }, 'owner'))
+    assert.equal((await addTeamspaceMember(mate.ctx, team.id, { type: 'user', id: boss.userId }, 'owner')).ok, true)
     assert.equal(reasonOf(await removeMember(boss.ctx, mate.userId)), 'ok', '다른 owner 가 있으면 내보낸다')
   })
 
@@ -187,12 +187,12 @@ describe('③ ★ teamspace 의 마지막 owner', () => {
     const { ws, boss, mate } = await office()
     const gone = await joinAs(ws, await createUser('떠날 사람'), 'member')
     const team = unwrapOk(await createTeamspace(mate.ctx, { name: unique('공방') }))
-    unwrapOk(await addTeamspaceMember(mate.ctx, team.id, { type: 'user', id: gone.userId }, 'owner'))
+    assert.equal((await addTeamspaceMember(mate.ctx, team.id, { type: 'user', id: gone.userId }, 'owner')).ok, true)
     await query(`UPDATE workspace_member SET status = 'removed', removed_at = now() WHERE workspace_id = $1 AND user_id = $2`, [ws, gone.userId])
     assert.equal(reasonOf(await removeMember(boss.ctx, mate.userId)), 'teamspace_last_owner', '떠난 사람의 owner 행은 owner 가 아니다')
 
     const group = unwrapOk(await createGroup(boss.ctx, unique('관리팀')))
-    unwrapOk(await addTeamspaceMember(mate.ctx, team.id, { type: 'group', id: group.id }, 'owner'))
+    assert.equal((await addTeamspaceMember(mate.ctx, team.id, { type: 'group', id: group.id }, 'owner')).ok, true)
     assert.equal(reasonOf(await removeMember(boss.ctx, mate.userId)), 'ok', '지워지지 않은 그룹은 owner 로 센다')
   })
 })
@@ -204,9 +204,9 @@ describe('④ ★ 내보내기는 M1', () => {
     const page = await createPage(boss.ctx, { title: titleFromPlainText(unique('기밀')), privateTop: true })
     assert.ok((await grantAccess(boss.ctx, page.id as BlockId, { type: 'user', id: mate.userId }, 'edit')).ok)
     const group = unwrapOk(await createGroup(boss.ctx, unique('설계')))
-    unwrapOk(await addGroupMember(boss.ctx, group.id, mate.userId))
+    assert.equal((await addGroupMember(boss.ctx, group.id, mate.userId)).ok, true)
     const team = unwrapOk(await createTeamspace(boss.ctx, { name: unique('본부') }))
-    unwrapOk(await addTeamspaceMember(boss.ctx, team.id, { type: 'user', id: mate.userId }, 'member'))
+    assert.equal((await addTeamspaceMember(boss.ctx, team.id, { type: 'user', id: mate.userId }, 'member')).ok, true)
     const gen = async () => (await queryOne<{ g: string }>(`SELECT perm_gen::text AS g FROM "user" WHERE id = $1`, [mate.userId])).g
     const genBefore = await gen()
     assert.equal(await canViewPage(mate.ctx, page.id as BlockId), true, '전제: 받은 페이지를 본다')
@@ -278,8 +278,8 @@ describe('⑦ ★ 스스로 나가기(10o-3)', () => {
     const guest = await joinAs(ws, user, 'guest')
     const first = (await createPage(boss.ctx, { title: titleFromPlainText('첫 장') })).id as BlockId
     const second = (await createPage(boss.ctx, { title: titleFromPlainText('둘째 장') })).id as BlockId
-    for (const page of [first, second]) unwrapOk(await grantAccess(boss.ctx, page, { type: 'user', id: guest.userId }, 'view'))
-    unwrapOk(await grantAccess(boss.ctx, first, { type: 'user', id: mate.userId }, 'view'))
+    for (const page of [first, second]) assert.equal((await grantAccess(boss.ctx, page, { type: 'user', id: guest.userId }, 'view')).ok, true)
+    assert.equal((await grantAccess(boss.ctx, first, { type: 'user', id: mate.userId }, 'view')).ok, true)
     const grantsOf = async (userId: string) =>
       (await query<{ node_id: string }>(`SELECT node_id FROM acl_entry WHERE principal_type = 'user' AND principal_id = $1`, [userId])).map((r) => r.node_id)
 
@@ -297,7 +297,7 @@ describe('⑦ ★ 스스로 나가기(10o-3)', () => {
     // 다시 초대받으면 새 부여만
     const third = (await createPage(boss.ctx, { title: titleFromPlainText('셋째 장') })).id as BlockId
     await query(`UPDATE workspace_member SET status = 'active', removed_at = NULL WHERE workspace_id = $1 AND user_id = $2`, [ws, guest.userId])
-    unwrapOk(await grantAccess(boss.ctx, third, { type: 'user', id: guest.userId }, 'view'))
+    assert.equal((await grantAccess(boss.ctx, third, { type: 'user', id: guest.userId }, 'view')).ok, true)
     const again = await resolveSessionContext(guest.token, ws)
     assert.ok(again.ok)
     const back = again.context
@@ -317,7 +317,7 @@ describe('⑦ ★ 스스로 나가기(10o-3)', () => {
     unwrapOk(await changeMemberRole(boss.ctx, mate.userId, 'owner'))
     const ownerMate = await joinAs(ws, { userId: mate.userId }, 'owner')
     const team2 = unwrapOk(await createTeamspace(boss.ctx, { name: unique('대표 팀') }))
-    unwrapOk(await addTeamspaceMember(boss.ctx, team2.id, { type: 'user', id: mate.userId }, 'owner'))
+    assert.equal((await addTeamspaceMember(boss.ctx, team2.id, { type: 'user', id: mate.userId }, 'owner')).ok, true)
     assert.equal(reasonOf(await leaveWorkspace(boss.ctx)), 'ok', '다른 owner 가 있고 teamspace 에도 다른 owner 가 있으면 나간다')
     assert.equal((await memberRow(ws, ownerMate.userId))?.role, 'owner')
   })

@@ -16,7 +16,7 @@
 
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { EditorState, TextSelection, type Command } from '@tiptap/pm/state'
+import { EditorState, TextSelection, type Command, type Transaction } from '@tiptap/pm/state'
 import type { Node as PmNode } from '@tiptap/pm/model'
 
 import { BLOCK_TYPES, type BlockType } from '../block/types.ts'
@@ -82,8 +82,8 @@ function type(state: EditorState, text: string): EditorState {
   for (const char of text) {
     const { from, to } = current.selection
     const plugin = current.plugins.find((p) => p.props.handleTextInput)
-    const view = { state: current, dispatch: (tr: never) => (current = current.apply(tr)), composing: false }
-    const handled = plugin?.props.handleTextInput?.call(plugin, view as never, from, to, char, () => null)
+    const view = { state: current, dispatch: (tr: Transaction) => (current = current.apply(tr)), composing: false }
+    const handled = plugin?.props.handleTextInput?.call(plugin, view as never, from, to, char, () => current.tr)
     if (!handled) current = current.apply(current.tr.insertText(char, from, to))
   }
   return current

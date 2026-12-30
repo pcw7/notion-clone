@@ -135,7 +135,7 @@ describe('① 옮기기', () => {
     const { owner } = await world()
     const child = para('자식')
     const grand = para('손주')
-    child.children = [grand]
+    Object.assign(child, { children: [grand] })
     const parent = blk('toggle', '부모', { children: [child] })
     const first = para('첫째')
     const stay = para('남는 것')

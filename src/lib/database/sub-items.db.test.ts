@@ -225,7 +225,7 @@ describe('⑦ 트리 질의 (2b-2)', () => {
     unwrap(await linkRows(fx.owner.ctx, b, parentPropertyId, { add: [a] }))
     unwrap(await linkRows(fx.owner.ctx, c, parentPropertyId, { add: [a] }))
     unwrap(await linkRows(fx.owner.ctx, d, parentPropertyId, { add: [b] }))
-    const titles = async (under: string | null, filter?: Parameters<typeof queryRows>[2]['filter']) =>
+    const titles = async (under: string | null, filter?: NonNullable<Parameters<typeof queryRows>[2]>['filter']) =>
       unwrap(await queryRows(fx.owner.ctx, ds, { tree: { parentPropertyId, under }, ...(filter ? { filter } : {}) })).rows.map((r) => r.title)
 
     assert.deepEqual(await titles(null), ['가'])

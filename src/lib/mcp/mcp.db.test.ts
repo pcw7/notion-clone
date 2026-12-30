@@ -103,7 +103,7 @@ async function send(who: Caller | null, body: unknown, headers: Record<string, s
 
 /** 최신 판(2026-07-28)의 요청. */
 function modern(who: Caller | null, method: string, params: Record<string, unknown> = {}, options?: McpOptions, resetRate = true): Promise<Reply> {
-  const name = typeof params.name === 'string' ? { 'mcp-name': params.name } : {}
+  const name: Record<string, string> = typeof params.name === 'string' ? { 'mcp-name': params.name } : {}
   return send(who, { jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: META } }, { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...name }, options, resetRate)
 }
 

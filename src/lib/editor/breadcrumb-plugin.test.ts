@@ -13,7 +13,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { EditorState } from '@tiptap/pm/state'
 import { Slice } from '@tiptap/pm/model'
-import { DecorationSet } from '@tiptap/pm/view'
+import { DecorationSet, type Decoration } from '@tiptap/pm/view'
 
 import { BREADCRUMB_TYPE, breadcrumbTrail, type BreadcrumbTrail } from '../block/breadcrumb.ts'
 import type { BlockType } from '../block/types.ts'
@@ -36,7 +36,9 @@ const trailOf = (title: string): BreadcrumbTrail =>
 function stateOf(blocks: EditorBlock[], trail: BreadcrumbTrail | null): EditorState {
   return EditorState.create({ schema: blockSchema, doc: docToPm({ blocks }), plugins: [breadcrumbPlugin(() => trail)] })
 }
-const decos = (state: EditorState) => breadcrumbState(state).set.find()
+/** 데코레이션의 `eq` 는 런타임에 있지만 타입 선언에 없다. */
+type Comparable = Decoration & { eq(other: Decoration): boolean }
+const decos = (state: EditorState) => breadcrumbState(state).set.find() as Comparable[]
 
 describe('① 데코레이션', () => {
   test('★ breadcrumb 노드마다 — spec.breadcrumb 은 만들 때 받은 경로 · 범위는 내용 노드 · 속성은 비었다', () => {

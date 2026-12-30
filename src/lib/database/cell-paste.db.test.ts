@@ -59,9 +59,9 @@ const unwrap = <T>(r: { ok: true; value: T } | { ok: false; reason: string }): T
   if (!r.ok) throw new Error('unreachable')
   return r.value
 }
-const done = <T extends { ok: true }>(r: T | { ok: false; reason: string }): T => {
-  assert.equal(r.ok, true, `실패: ${r.ok === false ? r.reason : ''}`)
-  return r as T
+const done = <R extends { ok: boolean; reason?: string }>(r: R): Extract<R, { ok: true }> => {
+  assert.equal(r.ok, true, `실패: ${r.reason ?? ''}`)
+  return r as Extract<R, { ok: true }>
 }
 const refused = (r: { ok: true } | { ok: false; reason: string }, reason: string) => assert.equal(r.ok === false ? r.reason : 'ok', reason)
 

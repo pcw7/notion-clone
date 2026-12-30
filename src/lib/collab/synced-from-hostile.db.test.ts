@@ -215,7 +215,7 @@ describe('모든 블록에 한꺼번에(AT-1 e2e 의 poison 모양) — 표 · �
       const client = peer(base, 6100)
       edit(client, insertAt(target, 0, '정상편집'))
       const ids: string[] = []
-      const collect = (list: EditorBlock[]) => { for (const b of list) { if (b.id !== target) ids.push(b.id); collect(b.children ?? []) } }
+      const collect = (list: readonly EditorBlock[]) => { for (const b of list) { if (b.id !== target) ids.push(b.id); collect(b.children ?? []) } }
       collect(blocks)
       let poisoned = 0
       for (const id of ids) {

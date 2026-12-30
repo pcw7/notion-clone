@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto'
 
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { asBlockId } from '../ids.ts'
+import { asBlockId, type BlockId } from '../ids.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { trashPage } from '../block/trash.ts'
 import { addFavorite, recordVisit } from './recent.ts'
@@ -49,7 +49,7 @@ async function workspace(): Promise<{ owner: Actor; member: Actor }> {
   return { owner, member }
 }
 
-const mk = async (actor: Actor, title: string, parentPageId: string | null = null): Promise<string> =>
+const mk = async (actor: Actor, title: string, parentPageId: BlockId | null = null): Promise<BlockId> =>
   (await createPage(actor.ctx, { parentPageId, title: titleFromPlainText(title) })).id
 
 const idsOf = (nodes: readonly SidebarNode[]): string[] => nodes.flatMap((n) => [n.id, ...idsOf(n.children)])

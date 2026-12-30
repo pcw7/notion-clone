@@ -110,7 +110,7 @@ type Unzipped = { bad: string | null; names: string[]; texts: Record<string, str
 describe('익스포트 끝에서 끝까지', () => {
   let dir = ''
   let zipFile = ''
-  let bytes = Buffer.alloc(0)
+  let bytes: Buffer = Buffer.alloc(0)
 
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), 'export-e2e-'))

@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
 import { createPage, titleFromPlainText } from '../block/page.ts'
+import { asBlockId } from '../ids.ts'
 import { savePageBody } from '../block/save-page-body.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { uploadFile } from '../file/file.ts'
@@ -751,7 +752,7 @@ describe('⑨ ★ 갤러리의 미리보기 그림 (PV-5)', () => {
     query(`UPDATE block SET format = coalesce(format, '{}'::jsonb) || $2::jsonb WHERE id = $1`, [id, JSON.stringify(patch)])
   const imageBlock = (id: string, source: Record<string, unknown>): EditorBlock => ({ id, type: 'image', title: [], properties: { source } }) as EditorBlock
   const body = async (boss: Awaited<ReturnType<typeof board>>['boss'], rowId: string, blocks: EditorBlock[]) =>
-    assert.ok((await savePageBody(boss.ctx, rowId, { blocks })).ok)
+    assert.ok((await savePageBody(boss.ctx, asBlockId(rowId), { blocks })).ok)
 
   /**
    * 갤러리 데이터베이스 — 행 C(올린 커버 · 본문 이미지도 있다) · I(본문: 토글 안 이미지가 맨 뒤 이미지보다 먼저) · X(바깥 주소 이미지) ·

@@ -242,7 +242,7 @@ test('★ 받기 — 읽은 `{type:"file", file:{url}}` 을 그대로 보내면 
   const r = parseApiChildren([read, { type: 'file', file: { file_upload: { id: FILE }, name: '보고서.pdf' } }], 'body.children', 'page', nextId, { ownFileId })
   assert.ok(r.ok, r.ok ? '' : r.message)
   if (!r.ok) return
-  assert.deepEqual(r.blocks.map((b) => b.properties.source), [{ type: 'file', file_id: FILE }, { type: 'file', file_id: FILE }])
+  assert.deepEqual(r.blocks.map((b) => b.properties!.source), [{ type: 'file', file_id: FILE }, { type: 'file', file_id: FILE }])
   assert.deepEqual(r.uploads, [
     { id: FILE, blockType: 'image', path: 'body.children[0].image.file.url' },
     { id: FILE, blockType: 'file', path: 'body.children[1].file.file_upload.id' },
@@ -250,7 +250,7 @@ test('★ 받기 — 읽은 `{type:"file", file:{url}}` 을 그대로 보내면 
   const foreign = parseApiChildren([{ type: 'image', image: { type: 'file', file: { url: 'https://cdn.test/a.png' } } }], 'body.children', 'page', nextId, { ownFileId })
   assert.ok(!foreign.ok && /use "external" for other URLs/.test(foreign.message))
   const updated = parseApiBlockUpdate(block('video'), { file: links.fileUrl(FILE) }, 'body.video', { ownFileId })
-  assert.ok(updated.ok && updated.next.properties.source !== undefined && updated.uploads[0]?.path === 'body.video.file.url')
+  assert.ok(updated.ok && updated.next.properties!.source !== undefined && updated.uploads[0]?.path === 'body.video.file.url')
 })
 
 test('★ 받기의 거부 — 구조(컬럼 · 표 · 중첩 2단)', () => {

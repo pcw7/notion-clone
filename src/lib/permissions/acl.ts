@@ -47,7 +47,8 @@ export type PrincipalRef =
   | { readonly type: 'group'; readonly id: string }
   /** 그 teamspace 의 멤버 전원(7c-1) — 사람으로 받았든 그룹을 거쳐 받았든. */
   | { readonly type: 'teamspace'; readonly id: string }
-  | { readonly type: 'workspace_everyone' }
+  /** 전원은 하나뿐이라 id 가 없다 — 행의 `principal_id` 처럼 `null` 로 적어도 된다. */
+  | { readonly type: 'workspace_everyone'; readonly id?: null }
 
 export type AclFailure =
   | 'not_found'
@@ -543,7 +544,7 @@ export async function stopInheriting(ctx: SessionContext, pageId: string): Promi
     // 모은 뒤에 이 복사가 끼어들어 지운 그룹의 행이 남는다. 읽은 뒤에 지워졌으면 잠금이 기다렸다가 지운 그룹을 본다. 교착을 피해 id 순으로.
     const entries = [...inherited].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     for (const [key, level] of entries) {
-      const [type, id] = key.split(' ')
+      const [type, id] = key.split('\u0000')
       if (type === 'group' && !(await lockLiveGroup(tx, ctx, id))) continue
       await tx.query(
         `INSERT INTO acl_entry (id, node_kind, node_id, principal_type, principal_id, level, granted_by)
@@ -607,7 +608,7 @@ async function inheritedGrants(
 
   for (const nodeId of chain) {
     for (const row of entries.filter((e) => e.node_id === nodeId)) {
-      const key = `${row.principal_type} ${row.principal_id ?? ''}`
+      const key = `${row.principal_type}\u0000${row.principal_id ?? ''}`
       const current = result.get(key)
       result.set(key, moreGenerous(current, row.level as Level))
     }
@@ -891,7 +892,7 @@ export async function accessEntriesIn(tx: Tx, node: NodeRow): Promise<AccessEntr
   if (!(await isCut(tx, pageId))) {
     const inherited = await inheritedGrants(tx, [...node.ancestor_path].reverse(), await teamspaceOf(tx, node))
     for (const [key, level] of inherited) {
-      const [type, id] = key.split(' ')
+      const [type, id] = key.split('\u0000')
       const principalId = id === '' ? null : id
       if (value.some((v) => v.principalType === type && v.principalId === principalId)) continue
       value.push({ principalType: type, principalId, level, inherited: true })

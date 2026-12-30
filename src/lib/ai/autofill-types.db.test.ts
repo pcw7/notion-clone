@@ -23,6 +23,7 @@ import { addSelectOption, deleteSelectOption, updateSelectOption } from '../data
 import { getSchema } from '../database/property-schema.ts'
 import { createRow, updateCells } from '../database/row.ts'
 import { query } from '../db/pool.ts'
+import { asBlockId } from '../ids.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
@@ -128,7 +129,7 @@ const turnOn = (s: Setup, propertyId: string, value: AutofillSettings) => setAut
 const blk = (text: string): EditorBlock => ({ id: randomUUID(), type: 'paragraph', title: [textRun(text)], properties: {}, format: {}, children: [] })
 async function addRow(s: Setup, title: string, body?: string[]): Promise<string> {
   const row = unwrap(await createRow(s.owner.ctx, s.ds, { cells: [{ propertyId: s.title, value: { type: 'title', title: [textRun(title)] } }] }))
-  if (body !== undefined) okr(await savePageBody(s.owner.ctx, row.id, { blocks: body.map(blk) }))
+  if (body !== undefined) okr(await savePageBody(s.owner.ctx, asBlockId(row.id),{ blocks: body.map(blk) }))
   return row.id
 }
 

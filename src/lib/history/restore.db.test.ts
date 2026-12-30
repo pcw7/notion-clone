@@ -110,7 +110,7 @@ const lastLog = async (pageId: string) =>
     )
   )[0]
 
-async function bodyOf(pageId: string): Promise<EditorBlock[]> {
+async function bodyOf(pageId: string): Promise<readonly EditorBlock[]> {
   const body = await loadPageBody(fx.owner.ctx, pageId as BlockId)
   assert.ok(body !== null)
   return body.doc.blocks

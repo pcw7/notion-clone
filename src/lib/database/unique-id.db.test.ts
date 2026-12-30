@@ -30,7 +30,7 @@ import { getSchema } from './property-schema.ts'
 import { createRow, listRows, trashRow, updateCells } from './row.ts'
 import { createRowFromTemplate, createTemplate } from './template.ts'
 import { getView } from './view-read.ts'
-import { queryRows } from './query.ts'
+import { queryRows, type QueryPage } from './query.ts'
 import { isCellColumn } from './view-columns.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -317,7 +317,7 @@ describe('⑦ 필터 · 정렬', () => {
     const seen: string[] = []
     let cursor: string | null = null
     do {
-      const page = unwrap(await queryRows(fx.owner.ctx, table.ds, { sorts, limit: 2, cursor }))
+      const page: QueryPage = unwrap(await queryRows(fx.owner.ctx, table.ds, { sorts, limit: 2, cursor }))
       seen.push(...page.rows.map((r) => r.title))
       cursor = page.nextCursor
     } while (cursor !== null)

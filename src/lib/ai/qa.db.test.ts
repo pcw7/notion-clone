@@ -22,6 +22,8 @@ import { randomUUID } from 'node:crypto'
 import { setWorkspacePlan } from '../billing/plan.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { savePageBody } from '../block/save-page-body.ts'
+import { asBlockId } from '../ids.ts'
+import { isFileSource } from './chat-shared.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { query } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
@@ -97,7 +99,7 @@ const b = (text: string): EditorBlock => ({ id: randomUUID(), type: 'paragraph',
 
 /** 페이지 하나 — 자리(워크스페이스 최상위 · 팀스페이스 · 부모 아래 · 개인) · 본문(검색 색인도 함께 쓴다). */
 async function pageWith(who: Actor, title: string, lines: string[], at: { teamspaceId?: string; parentPageId?: string; privateTop?: boolean } = {}): Promise<string> {
-  const id = (await createPage(who.ctx, { ...at, title: titleFromPlainText(title) })).id
+  const id = (await createPage(who.ctx, { ...at, parentPageId: at.parentPageId === undefined ? undefined : asBlockId(at.parentPageId), title: titleFromPlainText(title) })).id
   const saved = await savePageBody(who.ctx, id, { blocks: lines.map(b) })
   assert.ok(saved.ok, JSON.stringify(saved))
   return id
@@ -224,7 +226,7 @@ describe('③ · ④ 권한 — 답하는 순간에 다시 본다', () => {
     assert.deepEqual(third.ids, [])
     const view = await getChatSession(member.ctx, first.sessionId)
     const answers = view!.messages.filter((m) => m.role === 'assistant')
-    assert.deepEqual(answers[0]!.sources.map((s) => [s.pageId, s.viewable]), [[plan, false]], '다시 열면 첫 답의 칩은 볼 수 없음')
+    assert.deepEqual(answers[0]!.sources.map((s) => [isFileSource(s) ? null : s.pageId, s.viewable]), [[plan, false]], '다시 열면 첫 답의 칩은 볼 수 없음')
   })
 })
 

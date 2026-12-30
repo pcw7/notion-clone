@@ -210,6 +210,7 @@ describe('짧은 쿼리 — 0건과 구분한다 (F-07-01 빈 상태)', () => {
     const out = await searchPages(fx.owner.ctx, { query: 'a' })
     assert.equal(out.ok, false)
     if (!out.ok) {
+      assert.ok(out.reason === 'query_too_short')
       assert.equal(out.minLength, 2)
       assert.equal(out.script, 'latin')
     }

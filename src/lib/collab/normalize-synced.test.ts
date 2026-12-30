@@ -30,7 +30,7 @@ import { normalizeBody, type NormalizeFix, type NormalizeResult } from './normal
 const SEED = randomUUID()
 const ids = Array.from({ length: 12 }, () => randomUUID())
 const [A, B, C, D, E, F, P, Q] = ids
-const NAMES = new Map([[A, 'A'], [B, 'B'], [C, 'C'], [D, 'D'], [E, 'E'], [F, 'F'], [P, 'P'], [Q, 'Q']])
+const NAMES = new Map<string, string>([[A, 'A'], [B, 'B'], [C, 'C'], [D, 'D'], [E, 'E'], [F, 'F'], [P, 'P'], [Q, 'Q']])
 
 const attrs = { props: {}, format: {} }
 const para = (text = '') => S.nodes.paragraph.create(attrs, text === '' ? [] : [S.text(text)])

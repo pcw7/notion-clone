@@ -106,7 +106,7 @@ function sender(answer: () => OutboundResult): { readonly send: WebhookSender; r
   }
 }
 const OK: OutboundResult = { ok: true, status: 200 }
-const FAIL: OutboundResult = { ok: false, reason: 'status', status: 500, detail: '500' }
+const FAIL: OutboundResult = { ok: false, reason: 'http_error', status: 500, detail: '500' }
 const pass = (at: number, send: WebhookSender, batch?: number) =>
   runAutomationWebhooks(new Date(at), { workspaces: [fx.workspaceId], send, ...(batch === undefined ? {} : { batch }) })
 

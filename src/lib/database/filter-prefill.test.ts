@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 
 import { filterPrefill, filterRelationPrefill } from './filter-prefill.ts'
 import { ME_NODE, type FilterNode } from './filter.ts'
+import type { CellValue } from './property-types.ts'
 
 const ME = '11111111-1111-4111-8111-111111111111'
 const KIM = '22222222-2222-4222-8222-222222222222'
@@ -52,8 +53,8 @@ describe('① 값 하나를 정하는 조건', () => {
         leaf('due', 'equals', '2026-03-05'),
       ],
     })
-    assert.equal((got.title as { title: { plain_text: string }[] }).title[0].plain_text, '회의록')
-    assert.equal((got.memo as { rich_text: { plain_text: string }[] }).rich_text[0].plain_text, '메모')
+    assert.equal((got.title as Extract<CellValue, { type: 'title' }>).title[0]!.plain_text, '회의록')
+    assert.equal((got.memo as Extract<CellValue, { type: 'rich_text' }>).rich_text[0]!.plain_text, '메모')
     assert.deepEqual(got.qty, { type: 'number', number: 3 })
     assert.deepEqual(got.kind, { type: 'select', select: { id: OPT } })
     assert.deepEqual(got.state, { type: 'status', status: { id: OPT2 } })

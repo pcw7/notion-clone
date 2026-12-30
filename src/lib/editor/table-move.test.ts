@@ -86,7 +86,7 @@ const mention: RichTextRun[] = [
 ]
 const setup = (properties: Record<string, unknown> = {}) => {
   const rows = [row('a', 'b', 'c'), row(bold, mention, 'f'), row('g', 'h', 'i')]
-  rows[1]!.properties = { ...rows[1]!.properties, future: 1 }
+  Object.assign(rows[1]!, { properties: { ...rows[1]!.properties, future: 1 } })
   const t = table(rows, properties)
   return { t, state: stateOf([blk('paragraph', '앞'), t]) }
 }
@@ -294,9 +294,9 @@ describe('④ 실행 취소 · 제안 모드', () => {
 })
 
 describe('⑤ 메뉴', () => {
-  const tableMenu = (state: EditorState): MenuItem[] =>
+  const tableMenu = (state: EditorState): readonly MenuItem[] =>
     withTableStructureItems(state, blockMenuItems(state, { isCollapsed: () => false })).find((i) => i.id === 'table')!.children!
-  const moves = (items: MenuItem[]) => items.filter((i) => i.id.startsWith('table:move_')).map((i) => [i.label, i.enabled])
+  const moves = (items: readonly MenuItem[]) => items.filter((i) => i.id.startsWith('table:move_')).map((i) => [i.label, i.enabled])
   const select = (state: EditorState, id: string) => state.apply(state.tr.setSelection(BlockSelection.create(state.doc, findContainerById(state.doc, id)!.pos)))
 
   test('★ 블록 메뉴 — 캐럿이 있던 셀 기준 · 끝에서는 꺼진다 · 셀이 없으면 모두 꺼진다', () => {

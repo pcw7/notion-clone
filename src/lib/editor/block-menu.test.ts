@@ -376,8 +376,8 @@ describe('북마크 ↔ 임베드 바꾸기 (EM-3)', () => {
     const block = pmToDoc(next!.doc).blocks[0]!
     assert.equal(block.id, a)
     assert.equal(block.type, 'embed')
-    assert.equal(block.properties.url, 'https://www.google.com/maps/embed?pb=x')
-    assert.deepEqual(block.properties.caption, cap)
+    assert.equal(block.properties!.url, 'https://www.google.com/maps/embed?pb=x')
+    assert.deepEqual(block.properties!.caption, cap)
   })
 
   test('임베드 → 북마크 — 높이만 버린다', () => {
@@ -391,9 +391,9 @@ describe('북마크 ↔ 임베드 바꾸기 (EM-3)', () => {
     const block = pmToDoc(next!.doc).blocks[0]!
     assert.equal(block.id, a)
     assert.equal(block.type, 'bookmark')
-    assert.equal(block.properties.url, 'https://example.com/x')
-    assert.deepEqual(block.properties.caption, cap)
-    assert.equal('height' in block.properties, false)
+    assert.equal(block.properties!.url, 'https://example.com/x')
+    assert.deepEqual(block.properties!.caption, cap)
+    assert.equal('height' in block.properties!, false)
   })
 
   test('자기 출처 주소의 북마크는 임베드로 바꿀 수 없다', () => {
@@ -428,7 +428,7 @@ describe('북마크 ↔ 임베드 바꾸기 (EM-3)', () => {
     const toPdf = run(state, swapFilePdfCommand(a, (id) => id === fileId))
     assert.ok(toPdf !== null)
     const pdf = pmToDoc(toPdf!.doc).blocks[0]!
-    assert.deepEqual([pdf.id, pdf.type, pdf.properties.source, pdf.properties.caption], [a, 'pdf', source, cap])
+    assert.deepEqual([pdf.id, pdf.type, pdf.properties!.source, pdf.properties!.caption], [a, 'pdf', source, cap])
 
     // PDF → 파일 카드 — 높이만 버린다
     const sized = select(stateOf([withProps(a, 'pdf', { source, caption: cap, height: 800 })]), a)
@@ -437,7 +437,7 @@ describe('북마크 ↔ 임베드 바꾸기 (EM-3)', () => {
     const toFile = run(sized, swapFilePdfCommand(a, () => false))
     assert.ok(toFile !== null)
     const file = pmToDoc(toFile!.doc).blocks[0]!
-    assert.deepEqual([file.id, file.type, file.properties.source, file.properties.caption, 'height' in file.properties], [a, 'file', source, cap, false])
+    assert.deepEqual([file.id, file.type, file.properties!.source, file.properties!.caption, 'height' in file.properties!], [a, 'file', source, cap, false])
   })
 
   test('바깥 주소의 파일 블록 · 다른 블록 · 여럿은 "PDF로 펼치기" 가 서지 않는다 · 바깥 주소의 PDF 블록은 파일 카드로 바꿀 수 있다', () => {

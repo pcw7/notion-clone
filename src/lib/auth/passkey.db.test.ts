@@ -412,7 +412,9 @@ describe('⑤ 세션 규칙 · 남의 것', () => {
     const rows = await passkeyRows(a.userId)
     assert.equal(rows.length, 1)
     assert.equal(rows[0]!.label, '패스키 1')
-    assert.deepEqual(((await listPasskeys(b.ctx)) as { value: unknown[] }).value, [])
+    const listed = await listPasskeys(b.ctx)
+    assert.ok(listed.ok)
+    assert.deepEqual(listed.value, [])
   })
 
   test('재인증 — 10분 넘은 세션은 등록 시작 · 삭제에 지금 비밀번호가 필요하다(없으면 reauth_required)', async (t) => {

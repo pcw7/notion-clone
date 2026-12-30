@@ -937,7 +937,7 @@ describe('⑬ 설정 (7c-5)', () => {
       [{ whoCanInvite: 'nobody' }, 'invalid_settings'],
     ] as const
     for (const [input, reason] of refusals) {
-      assert.deepEqual(await updateTeamspace(fx.owner.ctx, teamspace, input), { ok: false, reason }, JSON.stringify(input))
+      assert.deepEqual(await updateTeamspace(fx.owner.ctx, teamspace, input as never), { ok: false, reason }, JSON.stringify(input))
     }
     assert.deepEqual(await read(), { ...was, whoCanInvite: 'owners' }, '거부됐는데 설정이 바뀌었다')
   })

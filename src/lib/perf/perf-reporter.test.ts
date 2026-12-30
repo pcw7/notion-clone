@@ -55,7 +55,7 @@ test('③ 20개 · 버리기 · 빈 묶음', () => {
   reporter.record('FID', 1, PATH)
   reporter.record('LCP', -1, PATH)
   reporter.flush()
-  assert.deepEqual(sent, [], '모르는 지표 · 음수는 버리고 빈 묶음은 보내지 않는다')
+  assert.deepEqual<unknown>(sent, [], '모르는 지표 · 음수는 버리고 빈 묶음은 보내지 않는다')
   for (let i = 0; i < 21; i += 1) reporter.record('INP', i, PATH)
   assert.equal(sent.length, 1, '20개가 차면 보낸다')
   assert.equal(sent[0]!.length, 20)

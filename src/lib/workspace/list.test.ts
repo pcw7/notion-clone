@@ -45,7 +45,7 @@ test('★ 스레드에 나오는 사람 — 연 사람 · 해결한 사람 · �
       resolvedBy: 'resolver',
       reactions: [{ emoji: '👍', userIds: ['fan'] }],
       comments: [
-        { id: 'c', authorId: 'writer', richText: [], deleted: false, createdAt: at, editedAt: null, reactions: [{ emoji: '🎉', userIds: ['clapper'] }] },
+        { id: 'c', authorId: 'writer', richText: [], deleted: false, createdAt: at, editedAt: null, reactions: [{ emoji: '🎉', userIds: ['clapper'] }], viaApi: false },
       ],
     }),
     thread({ createdBy: 'second' }),

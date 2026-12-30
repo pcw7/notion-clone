@@ -60,6 +60,7 @@ import {
   citedNumbers,
   isGrounded,
   markCited,
+  isFileSource,
   normalizeChatTitle,
   parseChatFeedback,
   parseChatMentions,
@@ -392,14 +393,14 @@ test('★ QA-2 ③ 구절 번호는 돌아가며 나눈다 — 페이지마다 �
   const built = buildChatMessages({ question: '알파?', instructions: null, context: ws(pages, ['알파']), history: [] }, 100_000)
   assert.ok(built.ok)
   assert.equal(built.sources.length, CHAT_SOURCES_STORED_MAX)
-  assert.deepEqual(built.sources.map((s) => s.pageId), pages.flatMap((p) => [p.pageId, p.pageId]), '넷이 둘씩 · 같은 페이지의 번호는 붙어 있다')
+  assert.deepEqual(built.sources.map((s) => (isFileSource(s) ? null : s.pageId)), pages.flatMap((p) => [p.pageId, p.pageId]), '넷이 둘씩 · 같은 페이지의 번호는 붙어 있다')
   assert.deepEqual(built.sources.map((s) => s.n), [1, 2, 3, 4, 5, 6, 7, 8])
-  assert.equal(new Set(built.sources.map((s) => s.blockId)).size, 8, '구절마다 다른 블록')
+  assert.equal(new Set(built.sources.map((s) => (isFileSource(s) ? null : s.blockId))).size, 8, '구절마다 다른 블록')
   // 앞의 페이지에 구절이 많아도 뒤의 페이지가 밀려나지 않는다
   const one = { pageId: 'a0000000-0000-4000-8000-000000000009', page: page('하나뿐', '알파 하나뿐') }
   const mixed = buildChatMessages({ question: '알파?', instructions: null, context: ws([pages[0]!, one], ['알파']), history: [] }, 100_000)
   assert.ok(mixed.ok)
-  assert.deepEqual(mixed.sources.map((s) => s.pageId), [pages[0]!.pageId, pages[0]!.pageId, pages[0]!.pageId, one.pageId])
+  assert.deepEqual(mixed.sources.map((s) => (isFileSource(s) ? null : s.pageId)), [pages[0]!.pageId, pages[0]!.pageId, pages[0]!.pageId, one.pageId])
   // 몫 — 한 페이지의 구절들 + 둘째부터의 머리 줄이 600 안(머리 줄 하나 몫은 밖)
   const wide = { pageId: PAGE_ID, page: spaced('넓은', Array.from({ length: 3 }, (_, k) => `알파 ${k} ${'라'.repeat(230)}`)) }
   const capped = buildChatMessages({ question: '알파?', instructions: null, context: ws([wide], ['알파']), history: [] }, 100_000)

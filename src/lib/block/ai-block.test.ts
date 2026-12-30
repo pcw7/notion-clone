@@ -119,6 +119,6 @@ test('★ ④ Markdown 내보내기 · 평문 복사 — 결과(자식)만 · �
   assert.equal(losses.flattened, 0)
   assert.equal(plainTextForBlocks(doc.blocks), '앞 글\n- 요약 하나\n- [x] 할 일 하나\n뒤 글')
   // 클립보드의 HTML 껍데기 — 종류만 · 글이 없다(결과는 자식 그룹의 것)
-  const spec = blockSchema.nodes.ai_block!.spec.toDOM!(docToPm({ blocks: [doc.blocks[1]!] }).firstChild!.firstChild!.firstChild!) as unknown[]
+  const spec = blockSchema.nodes.ai_block!.spec.toDOM!(docToPm({ blocks: [doc.blocks[1]!] }).firstChild!.firstChild!.firstChild!)
   assert.deepEqual(spec, ['div', { 'data-block-type': 'ai_block', 'data-ai-kind': 'custom', class: 'blk blk-ai_block' }])
 })

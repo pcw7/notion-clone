@@ -20,7 +20,7 @@ import { probeDatabase, makeFixture, createUser, joinAs, type Actor, type Fixtur
 import { withTransaction } from '../db/tx.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { trashPage } from '../block/trash.ts'
-import { asBlockId } from '../ids.ts'
+import { asBlockId, type BlockId } from '../ids.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { recordActivity, type ActivityType } from './activity.ts'
 import { listPageActivity, SUBPAGE_LIMIT, type PageActivityItem } from './page-activity.ts'
@@ -49,7 +49,7 @@ after(async () => {
   }
 })
 
-const make = async (title: string, parent: string | null = null) =>
+const make = async (title: string, parent: BlockId | null = null) =>
   (await createPage(fx.owner.ctx, { parentPageId: parent, title: titleFromPlainText(title) })).id
 const record = (pageId: string, type: ActivityType, blockId?: string) =>
   withTransaction((tx) => recordActivity(tx, fx.owner.ctx, { pageId, type, blockId, payload: {} }))

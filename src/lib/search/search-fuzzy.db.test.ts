@@ -18,6 +18,7 @@ import assert from 'node:assert/strict'
 
 import { type Actor, type Fixture, createUser, joinAs, makeFixture, probeDatabase } from '../testing/db-fixtures.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
+import { asBlockId } from '../ids.ts'
 import { trashPage } from '../block/trash.ts'
 import { query } from '../db/pool.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
@@ -116,7 +117,7 @@ describe('검색 오타 대체 (10p-3)', () => {
 
     const gone = await page('연봉협상 기록')
     assert.deepEqual((await search(fx.owner, { query: '연봉협싱' })).ids, [gone], '버리기 전에는 찾는다(전제)')
-    const trashed = await trashPage(fx.owner.ctx, gone)
+    const trashed = await trashPage(fx.owner.ctx, asBlockId(gone))
     assert.equal(trashed.pageId, gone, '버렸다')
     assert.deepEqual((await search(fx.owner, { query: '연봉협싱' })).ids, [], '버린 페이지는 대체에도 없다')
   })

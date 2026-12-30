@@ -15,11 +15,11 @@ test('읽기 전용 유형은 고칠 수 없다', () => {
 test('고칠 수 있는 칸이 하나라도 있어야 한다', () => {
   assert.equal(hasEditableCardColumn([]), false)
   assert.equal(hasEditableCardColumn([{ type: 'rollup' }, { type: 'formula' }]), false)
-  assert.equal(hasEditableCardColumn([{ type: 'rollup' }, { type: 'text' }]), true)
+  assert.equal(hasEditableCardColumn([{ type: 'rollup' }, { type: 'rich_text' }]), true)
 })
 
 test('연필은 권한 · 잠금 · 칸이 모두 맞을 때만 선다', () => {
-  const columns = [{ type: 'select' }]
+  const columns = [{ type: 'select' as const }]
   assert.equal(showsCardEdit({ canEditContent: true, locked: undefined, columns }), true)
   assert.equal(showsCardEdit({ canEditContent: true, locked: false, columns }), true)
   assert.equal(showsCardEdit({ canEditContent: false, locked: false, columns }), false)

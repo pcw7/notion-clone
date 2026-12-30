@@ -22,7 +22,7 @@ import { textRun } from '../contracts/rich-text.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { reset } from '../rate-limit.ts'
-import { asBlockId } from '../ids.ts'
+import { asBlockId, type BlockId } from '../ids.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import { createBareWorkspace, createUser, joinAs, makeFixture, probeDatabase, type Fixture } from '../testing/db-fixtures.ts'
 import { createPage, titleFromPlainText } from './page.ts'
@@ -61,7 +61,7 @@ const blk = (id: string, type: EditorBlock['type'], text: string, children: Edit
 type Row = { id: string; type: string; parent_id: string; ancestor_path: string[]; perm_scope_id: string; properties: Record<string, unknown>; format: Record<string, unknown> }
 
 /** 원본이 든 페이지 하나 — `앞` · 원본(`원본 글` · 토글(`깊은 글`)). */
-async function pageWithOriginal(): Promise<{ page: string; synced: string; inner: string; toggle: string; deep: string }> {
+async function pageWithOriginal(): Promise<{ page: BlockId; synced: string; inner: string; toggle: string; deep: string }> {
   const page = (await createPage(fx.owner.ctx, { title: titleFromPlainText(`동기화 원본 ${randomUUID().slice(0, 8)}`) })).id
   const [before, synced, inner, toggle, deep] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()]
   const saved = await savePageBody(fx.owner.ctx, page, {

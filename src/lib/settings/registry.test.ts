@@ -29,6 +29,7 @@ import {
   toggledTheme,
   visibleSettingGroups,
   requiredEntitlement,
+  type SettingDefinition,
 } from './registry.ts'
 
 describe('① 선언이 맞물린다', () => {
@@ -46,7 +47,7 @@ describe('① 선언이 맞물린다', () => {
 
 describe('② · ③ 누가', () => {
   test('★ 고치는 사람은 늘 보는 사람 안에 있다', () => {
-    for (const definition of SETTINGS) {
+    for (const definition of SETTINGS as readonly SettingDefinition[]) {
       for (const role of WORKSPACE_ROLES) {
         if (canEditSetting(definition, role)) assert.ok(canSeeSetting(definition, role), `${definition.key} · ${role}`)
       }

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 
 import { FOLDED, hasConditions, settleFold } from './inline-tools.ts'
 
-const bare = { filter: null, sorts: [], personal: null, search: null } as const
+const bare: Parameters<typeof hasConditions>[0] = { filter: null, sorts: [], personal: null, search: null }
 
 test('① 걸린 조건 — 하나라도 있으면', () => {
   assert.equal(hasConditions(bare), false)

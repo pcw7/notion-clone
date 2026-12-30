@@ -333,7 +333,7 @@ describe('⑥ [VA-2] 분석 탭이 읽는 모양', () => {
     const { ws, owner, ann } = await team('익명')
     const page = await newPage(owner)
     const published = await publishPage(owner.ctx, page)
-    const read = await readPublicPage(published.ok ? published.value.token : '')
+    const read = await readPublicPage(published.ok ? published.value.token! : '')
     assert.equal(read.ok, true)
     if (!read.ok) return
     const k1 = newVisitorKey()

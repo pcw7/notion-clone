@@ -63,9 +63,9 @@ const unwrap = <T>(r: { ok: true; value: T } | { ok: false; reason: string }): T
   if (!r.ok) throw new Error('unreachable')
   return r.value
 }
-const done = <T extends { ok: true }>(r: T | { ok: false; reason: string }): T => {
-  assert.equal(r.ok, true, `실패: ${r.ok === false ? r.reason : ''}`)
-  return r as T
+const done = <R extends { ok: boolean; reason?: string }>(r: R): Extract<R, { ok: true }> => {
+  assert.equal(r.ok, true, `실패: ${r.reason ?? ''}`)
+  return r as Extract<R, { ok: true }>
 }
 const refused = (r: { ok: true } | { ok: false; reason: string }, reason: string) => assert.equal(r.ok === false ? r.reason : 'ok', reason)
 
@@ -380,7 +380,7 @@ describe('권한 · 섞인 요청', () => {
     const memo = await tb.prop('메모', 'rich_text')
     const mine = await tb.row('내 행')
     const theirs = await other.row('다른 표의 행')
-    const template = unwrap(await createTemplate(fx.owner.ctx, tb.ds, { name: '틀' })).id
+    const template = unwrap(await createTemplate(fx.owner.ctx, tb.ds, { title: '틀' })).id
     const far = await makeFixture()
     const farDb = unwrap(await createDatabase(far.owner.ctx, { name: '먼 표' }))
     const farRow = unwrap(await createRow(far.owner.ctx, farDb.dataSourceId)).id

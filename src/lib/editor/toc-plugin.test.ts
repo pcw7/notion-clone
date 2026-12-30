@@ -17,7 +17,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { EditorState, TextSelection, type Command } from '@tiptap/pm/state'
 import { Slice } from '@tiptap/pm/model'
-import { DecorationSet } from '@tiptap/pm/view'
+import { DecorationSet, type Decoration } from '@tiptap/pm/view'
 
 import type { BlockType } from '../block/types.ts'
 import { TOC_TYPE, headingsOfBlocks, tocEntries, type TocEntry } from '../block/toc.ts'
@@ -28,6 +28,10 @@ import { docToPm, pmToDoc } from './pm-adapter.ts'
 import { findContainerById } from './pm-blocks.ts'
 import { blockSchema } from './schema.ts'
 import { tocEntryText, tocPlugin, tocState, type TocDecorationSpec } from './toc-plugin.ts'
+import type { MentionKind } from './mention-label.ts'
+
+/** 데코레이션의 `eq` 는 런타임에 있지만 타입 선언에 없다. */
+type Comparable = Decoration & { eq(other: Decoration): boolean }
 
 // ── 도우미 ────────────────────────────────────────────────────────────
 
@@ -97,9 +101,9 @@ describe('③ ④ 다시 짓기', () => {
   test('★ 헤딩이 아닌 블록을 고치면 같은 목록 객체 — 데코레이션이 같다(노드 뷰가 불리지 않는다)', () => {
     const p = blk('paragraph', '문단')
     let state = stateOf([toc(), blk('heading_1', '첫째'), p])
-    const before = tocState(state).set.find()[0]
+    const before = tocState(state).set.find()[0] as Comparable
     state = state.apply(state.tr.insertText('더', textStart(state, p.id)))
-    const after = tocState(state).set.find()[0]
+    const after = tocState(state).set.find()[0] as Comparable
     assert.equal(after.spec.toc, before.spec.toc, '목록 객체가 바뀌었다')
     assert.ok(after.eq(before), 'PM 이 다른 데코레이션으로 본다 — 노드 뷰가 다시 그린다')
   })
@@ -107,9 +111,9 @@ describe('③ ④ 다시 짓기', () => {
   test('★ 헤딩의 글자를 고치면 새 목록 — 데코레이션이 달라진다', () => {
     const h = blk('heading_1', '첫째')
     let state = stateOf([toc(), h])
-    const before = tocState(state).set.find()[0]
+    const before = tocState(state).set.find()[0] as Comparable
     state = state.apply(state.tr.insertText('!', textStart(state, h.id) + 2))
-    const after = tocState(state).set.find()[0]
+    const after = tocState(state).set.find()[0] as Comparable
     assert.notEqual(after.spec.toc, before.spec.toc)
     assert.ok(!after.eq(before), '같은 데코레이션으로 본다 — 노드 뷰가 다시 그리지 않는다')
     assert.deepEqual(lines(tocState(state).entries), [[0, '첫째!']])
@@ -164,7 +168,7 @@ describe('⑤ ⑥ 자리', () => {
 
   test('★ 루트를 통째로 갈아 끼워도 데코레이션이 남고 목록 객체도 같다(y-prosemirror 의 원격 변경)', () => {
     const state = stateOf([toc(), blk('heading_1', 'A')])
-    const before = tocState(state).set.find()[0]
+    const before = tocState(state).set.find()[0] as Comparable
     const replaced = state.apply(state.tr.replace(0, state.doc.content.size, new Slice(state.doc.content, 0, 0)))
     assert.ok(replaced.doc.eq(state.doc), '전제 — 같은 문서')
     const after = tocState(replaced).set.find()
@@ -205,7 +209,7 @@ describe('⑧ 줄의 글자', () => {
 
   test('★ 멘션은 칩과 같은 글자 — 볼 수 있으면 이름 · 볼 수 없으면 그렇다고 · 모르면 자리 표시', () => {
     const labels = new Map<string, string | null>([[`page:${PAGE}`, '설계 문서'], [`user:${USER}`, '박찬우']])
-    const label = (kind: 'user' | 'page', id: string) => labels.get(`${kind}:${id}`)
+    const label = (kind: MentionKind, id: string) => labels.get(`${kind}:${id}`)
     const page = mention({ type: 'page', page: { id: PAGE } })
     const user = mention({ type: 'user', user: { id: USER } })
     assert.equal(tocEntryText([textRun('참고: '), page, textRun(' · '), user], label), '참고: 설계 문서 · @박찬우')

@@ -237,7 +237,7 @@ describe('① 타입 · 새지 않는 것', () => {
     await rowOf('둘째 행', red, 2)
     const excluded = await rowOf('걸러진 행이름', filtered, 3)
     const cut = await rowOf('끊은 행이름', red, 4)
-    unwrap(await linkRows(boss.ctx, first, relation, [linked]))
+    unwrap(await linkRows(boss.ctx, first, relation, { add: [linked] }))
     assert.ok((await stopInheriting(boss.ctx, cut)).ok)
     assert.ok(excluded)
 
@@ -285,7 +285,7 @@ describe('① 타입 · 새지 않는 것', () => {
     const rows = await copiedRows(copy.ds)
     assert.deepEqual(rows.map((r) => r.title), ['첫 행', '둘째 행'])
     const cells = rows[0]!.cells
-    assert.equal((cells['메모'] as { rich_text: { plain_text: string }[] }).rich_text.map((r) => r.plain_text).join(''), '메모 @알 수 없는 사람')
+    assert.equal((cells['메모'] as Extract<CellValue, { type: 'rich_text' }>).rich_text.map((r) => r.plain_text).join(''), '메모 @알 수 없는 사람')
     assert.deepEqual(cells['점수'], { type: 'number', number: 1 })
     assert.deepEqual(cells['주소'], { type: 'url', url: 'https://example.com/a' })
     assert.deepEqual(cells['메일'], { type: 'email', email: 'a@example.com' })
@@ -307,7 +307,7 @@ describe('① 타입 · 새지 않는 것', () => {
     const picked = cells['분류'] as { select: { id: string } }
     assert.notEqual(picked.select.id, red)
     // 파일 칸 — 갤러리 카드의 첫 이미지가 받는 쪽의 새 파일이 된다
-    const file = (cells['첨부'] as { files: { id: string; name: string }[] }).files[0]!
+    const file = (cells['첨부'] as Extract<CellValue, { type: 'files' }>).files[0]!
     assert.notEqual(file.id, fileA)
     assert.deepEqual((await queryOne<{ ref_count: number; workspace_id: string }>(`SELECT ref_count, workspace_id FROM file WHERE id = $1`, [file.id])).workspace_id, target.ws)
     assert.deepEqual(rows.map((r) => r.unique_seq), ['1', '2'])

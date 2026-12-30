@@ -205,7 +205,7 @@ const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.mode
 async function mcp(who: Caller, method: string, params: Record<string, unknown> = {}): Promise<{ status: number; body: any }> { // eslint-disable-line @typescript-eslint/no-explicit-any
   await reset(MCP_RATE_NAMESPACE, who.apiId)
   await reset(MCP_SEARCH_RATE_NAMESPACE, who.apiId)
-  const name = typeof params.name === 'string' ? { 'mcp-name': params.name } : {}
+  const name: Record<string, string> = typeof params.name === 'string' ? { 'mcp-name': params.name } : {}
   const res = await handleMcpPost(
     new Request('http://localhost/mcp', {
       method: 'POST',

@@ -182,7 +182,7 @@ describe('④ 방식은 글 속성에만', () => {
     if (skipReason) return t.skip(skipReason)
     const g = await table([['가', '사과']])
     assert.equal((await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.score, text_by: 'first' } })).ok, false)
-    assert.equal((await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.memo, text_by: 'alphabet_prefix' } })).ok, false)
+    assert.equal((await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.memo, text_by: 'alphabet_prefix' as never } })).ok, false)
     assert.equal((await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.titleId } })).ok, false, '제목은 묶지 않는다')
     const saved = unwrap(await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.memo, text_by: 'first' } }))
     assert.deepEqual(saved.groupBy, { property_id: g.memo, text_by: 'first' })

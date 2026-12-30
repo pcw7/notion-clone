@@ -203,7 +203,7 @@ describe('ⓐ 서버의 복제 — 같은 트랜잭션에서', () => {
     const db = unwrap(await createDatabase(fx.owner.ctx, { name: '템플릿 표' }))
     const template = unwrap(await createTemplate(fx.owner.ctx, db.dataSourceId, { title: '버튼 템플릿' }))
     const button = block('button', { label: '템플릿 버튼' })
-    assert.ok((await savePageBody(fx.owner.ctx, template.id, { blocks: [button] })).ok)
+    assert.ok((await savePageBody(fx.owner.ctx, asBlockId(template.id),{ blocks: [button] })).ok)
     unwrap(await setButtonBlockActions(fx.owner.ctx, template.id, button.id, [{ type: 'insert_blocks', config: { v: 1, position: 'bottom', blocks: [block('paragraph', {}, '행에서')] } }]))
 
     const made = unwrap(await createRowFromTemplate(editor.ctx, db.dataSourceId, template.id))

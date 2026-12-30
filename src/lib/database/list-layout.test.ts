@@ -61,6 +61,13 @@ describe('isCollapsed', () => {
     status: { type: 'status', status: { id: 'o' } },
     checkbox: { type: 'checkbox', checkbox: true },
     date: { type: 'date', date: { start: '2026-09-20' } },
+    people: { type: 'people', people: [{ id: 'u' }] },
+    multi_select: { type: 'multi_select', multi_select: [{ id: 'o' }] },
+    url: { type: 'url', url: 'https://example.com' },
+    email: { type: 'email', email: 'a@example.com' },
+    phone_number: { type: 'phone_number', phone_number: '010-0000-0000' },
+    files: { type: 'files', files: [{ id: 'f', name: '사진.png' }] },
+    place: { type: 'place', place: { name: '서울', address: '', lat: 37.5, lng: 127 } },
   }
 
   test('표에서는 아무것도 접지 않는다', () => {
@@ -70,7 +77,7 @@ describe('isCollapsed', () => {
   })
 
   test('★ List 에서 빈 칸은 접고 값이 있는 칸은 세운다 — 숫자 0 도 값이다', () => {
-    for (const type of ['rich_text', 'number', 'select', 'status', 'date'] as const) {
+    for (const type of ['rich_text', 'number', 'select', 'status', 'date', 'people', 'multi_select', 'url', 'email', 'phone_number', 'files', 'place'] as const) {
       assert.equal(isCollapsed('list', type, emptyValue(type), false), true, `빈 ${type}`)
       assert.equal(isCollapsed('list', type, filled[type], false), false, `값 있는 ${type}`)
     }

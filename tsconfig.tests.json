@@ -1,0 +1,11 @@
+// HC-10 — `npm run typecheck` 가 보는 설정. 제품 파일과 시험 파일(*.test.ts)을 한 번에 본다.
+// tsconfig.json(next build 가 쓴다 — 시험 파일 제외)과 다른 것은 target 뿐이고, 제품 파일의 ES2017 target 검사는 build 가 계속 한다.
+// 그래서 typecheck 는 두 번 돌지 않는다.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "incremental": false
+  },
+  "exclude": ["node_modules"]
+}

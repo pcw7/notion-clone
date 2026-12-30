@@ -27,7 +27,7 @@ import { derivedBlockId, normalizeBody, type NormalizeFix, type NormalizeResult 
 
 const SEED = randomUUID()
 const [A, B, C, D, R, S2] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()]
-const NAMES = new Map([[A, 'A'], [B, 'B'], [C, 'C'], [D, 'D'], [R, 'R'], [S2, 'S']])
+const NAMES = new Map<string, string>([[A, 'A'], [B, 'B'], [C, 'C'], [D, 'D'], [R, 'R'], [S2, 'S']])
 
 const attrs = { props: {}, format: {} }
 const para = (text = '') => S.nodes.paragraph.create(attrs, text === '' ? [] : [S.text(text)])

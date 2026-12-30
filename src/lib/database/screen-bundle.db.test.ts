@@ -183,6 +183,7 @@ describe('① 주인', () => {
     assert.deepEqual(b.lock, { locked: false, canToggle: true, note: null })
     assert.equal(typeof b.contentKey, 'string')
 
+    assert.ok(b.shape === 'table')
     const table = b.table
     assert.equal(table.rows.length, INLINE_PREVIEW_ROWS, '처음 행 수는 10 — 뷰의 loadLimit 이 아니다')
     assert.equal(table.hasMore, true)
@@ -195,8 +196,8 @@ describe('① 주인', () => {
     // 사람 · relation · rollup · 수식 계획
     const first = table.rows.find((r) => r.id === w.rows[0])
     assert.ok(first, '첫 프로젝트가 처음 10행에 있다')
-    assert.ok(Object.values(table.peopleNames).length >= 1, '사람 칸의 이름')
-    assert.deepEqual(Object.keys(table.relationLabels), [w.secretTask], '볼 수 있는 대상의 제목')
+    assert.ok(Object.values(table.peopleNames ?? {}).length >= 1, '사람 칸의 이름')
+    assert.deepEqual(Object.keys(table.relationLabels ?? {}), [w.secretTask], '볼 수 있는 대상의 제목')
     assert.equal(table.relationLabels[w.secretTask], '비밀 작업')
     assert.ok(table.rollupValues.values[w.rows[0]!], '첫 행의 rollup 값')
     assert.ok(table.formulaPlan && table.formulaPlan.sources.some((s) => s.id === w.formula.propertyId), '수식 계획에 속성 전부')
@@ -275,7 +276,7 @@ describe('④ 그룹이 걸린 표 · 목록 (IB-2b)', () => {
     assert.deepEqual([none.count, none.hasMore, none.nextCursor !== null], [12, true, true], '개수는 전부의 것')
     // 평평한 처음 10행이 아니라 **그려지는 행**의 것 — 늦은 프로젝트는 13째 행이다
     assert.deepEqual(table.relationLabels, { [w.secretTask]: '비밀 작업', [w.lateTask]: '늦은 작업' })
-    assert.deepEqual(Object.keys(table.peopleNames).sort(), [fx.owner.userId, other.userId].sort())
+    assert.deepEqual(Object.keys(table.peopleNames ?? {}).sort(), [fx.owner.userId, other.userId].sort())
     assert.ok(table.rollupValues.values[w.late] && table.rollupValues.values[w.rows[0]!], '그려지는 행의 rollup')
 
     // 데이터베이스 화면의 준비(그룹마다 loadLimit)와 같은 값 — 행 수만 다르다
@@ -566,6 +567,7 @@ describe('⑩ 캘린더 · 타임라인 · 차트 · 지도 (IB-5b)', () => {
     const same = calendarJson(fx.workspaceId, drawnCal.view, drawnCal.screen)!
     // 수식의 "지금"은 읽을 때마다 다르다
     const still = ({ formulaPlan, ...rest }: Record<string, unknown>) => ({ ...rest, sources: (formulaPlan as { sources: unknown } | null)?.sources })
+    assert.ok(cal.shape === 'calendar' && cal.calendar !== null)
     assert.deepEqual(still(cal.calendar), still(same))
     assert.deepEqual((cal.calendar as typeof same).rows.map((r) => r.id), [w.rows[0], w.rows[1]], '12월의 격자(6주)에 걸친 행')
     assert.deepEqual([same.undated, same.relationLabels, same.peopleNames], [10, { [w.secretTask]: '비밀 작업' }, { [fx.owner.userId]: Object.values(same.peopleNames!)[0] }])
@@ -577,11 +579,13 @@ describe('⑩ 캘린더 · 타임라인 · 차트 · 지도 (IB-5b)', () => {
     const chart = await contentOf(fx.owner, id, w.views.chart)
     const drawnChart = await drawnBy(id, w.views.chart)
     assert.deepEqual(chart.chart, chartJson(fx.workspaceId, drawnChart.view, drawnChart.screen))
-    assert.equal((chart.chart as { summary: { groups: { count: number }[] } }).summary.groups.reduce((n, g) => n + g.count, 0), 12)
+    assert.ok(chart.shape === 'chart' && chart.chart !== null)
+    assert.equal(chart.chart.summary.groups.reduce((n, g) => n + g.count, 0), 12)
     const map = await contentOf(fx.owner, id, w.views.map)
     const drawnMap = await drawnBy(id, w.views.map)
     assert.deepEqual(map.map, mapJson(fx.workspaceId, drawnMap.view, drawnMap.screen, mapTileUrl(process.env.MAP_TILE_URL)))
-    assert.deepEqual((map.map as { pins: { rowId: string }[] }).pins.map((p) => p.rowId), [w.rows[0]])
+    assert.ok(map.shape === 'map' && map.map !== null)
+    assert.deepEqual(map.map.pins.map((p) => p.rowId), [w.rows[0]])
 
     const shapes = [cal, line, chart, map]
     assert.deepEqual(shapes.map((b) => b.shape), ['calendar', 'timeline', 'chart', 'map'])
@@ -706,18 +710,19 @@ describe('③ 보기 전용 · 구조 잠금', () => {
     const viewOnly = await okBundle(other, w.projects.databaseId)
     assert.equal(viewOnly.state, 'ok')
     if (viewOnly.state !== 'ok') return
+    assert.ok(viewOnly.shape === 'table')
     assert.equal(viewOnly.table.access.canEditContent, false)
     assert.equal(viewOnly.table.access.canEditStructure, false)
     assert.equal(viewOnly.lock.canToggle, false)
 
     assert.equal((await grantAccess(fx.owner.ctx, w.projects.databaseId, { type: 'user', id: other.userId }, 'edit')).ok, true)
     const editable = await okBundle(other, w.projects.databaseId)
-    if (editable.state !== 'ok') throw new Error('ok 여야 한다')
+    if (editable.state !== 'ok' || editable.shape !== 'table') throw new Error('ok 인 표여야 한다')
     assert.equal(editable.table.access.canEditContent, true)
 
     unwrap(await setDatabaseLock(fx.owner.ctx, w.projects.databaseId, true))
     const locked = await okBundle(fx.owner, w.projects.databaseId)
-    if (locked.state !== 'ok') throw new Error('ok 여야 한다')
+    if (locked.state !== 'ok' || locked.shape !== 'table') throw new Error('ok 인 표여야 한다')
     assert.equal(locked.lock.locked, true)
     assert.equal(locked.lock.canToggle, true)
     assert.equal(typeof locked.lock.note, 'string', '풀 수 있는 사람에게는 누가 · 언제')
@@ -741,6 +746,7 @@ describe('⑤ 연결 데이터베이스', () => {
     const linked = await okBundle(other, container.id, attached.viewId)
     assert.equal(linked.state, 'ok')
     if (linked.state !== 'ok') return
+    assert.ok(linked.shape === 'table')
     assert.equal(linked.name, '그릇')
     assert.equal(linked.table.dataSourceId, w.projects.dataSourceId)
     assert.equal(linked.table.access.canEditContent, false, '행 · 칸은 원본의 권한')
@@ -940,6 +946,7 @@ describe('⑥ 볼 수 없는 관계 대상', () => {
     const b = await okBundle(other, w.projects.databaseId)
     assert.equal(b.state, 'ok')
     if (b.state !== 'ok') return
+    assert.ok(b.shape === 'table')
     assert.deepEqual(b.table.relationLabels, { [w.secretTask]: null }, '볼 수 없는 대상은 null(칩 대신 "볼 수 없는 연결") — 제목이 없다')
     assert.deepEqual(b.table.relationIcons, {})
     assert.ok(!JSON.stringify(b).includes('비밀 작업'))

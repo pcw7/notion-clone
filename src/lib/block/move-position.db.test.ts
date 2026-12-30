@@ -360,7 +360,7 @@ describe('movePage position — 최상위', () => {
     const first = await make(boss, '첫째')
     const hidden = await make(mate, '남의 개인', { privateTop: true }) // 같은 parent_id 의 보이지 않는 행
     const trashed = await make(boss, '휴지통')
-    assert.ok((await trashPage(boss.ctx, trashed.id)).ok !== false)
+    assert.equal((await trashPage(boss.ctx, trashed.id)).pageId, trashed.id)
     const last = await make(boss, '끝')
     const mover = await make(boss, '옮길 것')
     for (let i = 0; i < 5; i += 1) await movePage(boss.ctx, mover.id, null, after_(first.id))
@@ -389,7 +389,7 @@ describe('movePage position — invalid_position', () => {
     const inOther = await make(boss, '다른 부모의 것', { parentPageId: otherParent.id })
     const inForeign = await make(foreign.boss, '남의 워크스페이스')
     const gone = await make(boss, '휴지통', { parentPageId: parent.id })
-    assert.ok((await trashPage(boss.ctx, gone.id)).ok !== false)
+    assert.equal((await trashPage(boss.ctx, gone.id)).pageId, gone.id)
     const body = await make(boss, '자식', { parentPageId: parent.id })
     const writes = await bodyWrites(parent.id)
 

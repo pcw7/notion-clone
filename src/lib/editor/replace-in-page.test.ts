@@ -141,8 +141,8 @@ test('③ ★ 첫 글자의 서식을 물려받는다 — 굵게 · 반만 굵�
 test('③ 코드 블록 · 표의 칸 · 멘션 사이', () => {
   const code = blk('code', 'foo = foo\nfoo', [], { language: 'plain text' })
   const table = blk('table', [], [blk('table_row', [], [], { cells: [[textRun('foo')], [textRun('a foo', { bold: true })]] })])
-  table.format = { table_block_column_order: ['a', 'b'] }
-  table.children![0]!.properties = { a: [textRun('foo')], b: [textRun('a foo', { bold: true })] }
+  Object.assign(table, { format: { table_block_column_order: ['a', 'b'] } })
+  Object.assign(table.children![0]!, { properties: { a: [textRun('foo')], b: [textRun('a foo', { bold: true })] } })
   const mention = para([textRun('foo'), userMentionRun(PERSON), textRun('foo')])
   const doc = docOf(code, table, mention)
   const before = findMatches(doc, 'foo').length

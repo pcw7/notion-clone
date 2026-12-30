@@ -337,7 +337,7 @@ describe('② 따라가는 것', () => {
     const bold: RichTextRun = { ...textRun('굵게 '), annotations: { ...textRun('').annotations, bold: true } }
     const target = para('', { title: [bold, mention] })
     const childMention = para('', { title: [userMentionRun(other.userId)] })
-    target.children = [childMention]
+    Object.assign(target, { children: [childMention] })
     const a = await page(owner, '원본', [target])
     const count = async () => (await query(`SELECT 1 FROM notification WHERE recipient_id = $1 AND kind = 'mention'`, [other.userId])).length
     const before = await count()

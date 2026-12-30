@@ -35,7 +35,7 @@ function column(propertyId: string, type: string, extra: Partial<Record<string, 
 }
 
 function row(id: string, title: string, properties: Record<string, unknown> = {}): RowJson {
-  return { id, title, icon: null, properties, uniqueSeq: null, lastEditedAt: '2026-10-29T00:00:00Z', version: '1' }
+  return { id, title, icon: null, properties, uniqueSeq: null, createdAt: '2026-10-29T00:00:00Z', createdBy: null, lastEditedAt: '2026-10-29T00:00:00Z', lastEditedBy: null, version: '1' }
 }
 
 test('① 머리 — 보이는 칸 열만 · 차례 그대로 · 상한까지', () => {

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import type { Level } from '../permissions/levels.ts'
 import { grantAccess } from '../permissions/acl.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { asBlockId } from '../ids.ts'
+import { asBlockId, type BlockId } from '../ids.ts'
 import { createPage, renamePage, titleFromPlainText } from '../block/page.ts'
 import { duplicatePage } from '../block/duplicate.ts'
 import { MoveError, searchMoveTargets } from '../block/move-page.ts'
@@ -62,7 +62,7 @@ async function world(): Promise<{ owner: Actor; member: Actor; guest: Actor; str
   return { owner, member, guest, stranger }
 }
 
-const page = async (actor: Actor, title: string, opts: { parentPageId?: string | null; privateTop?: boolean } = {}): Promise<string> =>
+const page = async (actor: Actor, title: string, opts: { parentPageId?: BlockId | null; privateTop?: boolean } = {}): Promise<BlockId> =>
   (await createPage(actor.ctx, { title: titleFromPlainText(title), ...(opts.privateTop ? { privateTop: true } : { parentPageId: opts.parentPageId ?? null }) })).id
 
 const unwrap = <T>(r: { ok: true; value: T } | { ok: false; reason: string }): T => {

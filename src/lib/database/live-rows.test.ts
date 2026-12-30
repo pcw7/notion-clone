@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import type { RowJson } from './http.ts'
 import { mergeReloaded } from './live-rows.ts'
 
-const row = (id: string, title = id): RowJson => ({ id, title, icon: null, properties: {}, uniqueSeq: null, lastEditedAt: '2026-10-10T00:00:00Z', version: '1' })
+const row = (id: string, title = id): RowJson => ({ id, title, icon: null, properties: {}, uniqueSeq: null, createdAt: '2026-10-10T00:00:00Z', createdBy: null, lastEditedAt: '2026-10-10T00:00:00Z', lastEditedBy: null, version: '1' })
 const ids = (rows: readonly RowJson[]) => rows.map((r) => r.id)
 const none = new Set<string>()
 const flat = (previous: RowJson[], top: RowJson[], touched: Set<string> = none) =>

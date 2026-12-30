@@ -12,6 +12,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { probeDatabase, makeFixture, createUser, joinAs, type Actor, type Fixture } from '../testing/db-fixtures.ts'
+import { asWorkspaceId, type WorkspaceId } from '../ids.ts'
 import { query } from '../db/pool.ts'
 import { createWorkspace } from './create.ts'
 import { switcherOf, withWorkspaces } from './list.ts'
@@ -21,7 +22,7 @@ const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 let skipReason = ''
 let fx: Fixture
 let other: Fixture
-let mine: string
+let mine: WorkspaceId
 let member: Actor
 
 before(async () => {
@@ -34,7 +35,7 @@ before(async () => {
   fx = await makeFixture()
   other = await makeFixture()
   // 소유자가 둘째 워크스페이스를 만들고 · 남의 워크스페이스에 멤버로 들어간다 — 목록은 만든 순서(fx · other · mine)지 들어간 순서가 아니다
-  mine = (await createWorkspace({ ownerUserId: fx.owner.userId, name: '스위처의 둘째' })).workspaceId
+  mine = asWorkspaceId((await createWorkspace({ ownerUserId: fx.owner.userId, name: '스위처의 둘째' })).workspaceId)
   await joinAs(other.workspaceId, fx.owner, 'member')
   member = await joinAs(fx.workspaceId, await createUser('스위처의 멤버'), 'member')
 })

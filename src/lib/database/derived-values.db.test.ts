@@ -26,7 +26,7 @@ import { addSelectOption } from './property-options.ts'
 import { getSchema } from './property-schema.ts'
 import type { CellValue, MvpPropertyType } from './property-types.ts'
 import { createRow, trashRow, updateCells } from './row.ts'
-import { queryRows } from './query.ts'
+import { queryRows, type QueryPage } from './query.ts'
 import { createView, updateView } from './view.ts'
 import { setPersonalView } from './view-personal.ts'
 import { queryGroups } from './group.ts'
@@ -140,7 +140,7 @@ describe('② 정렬', () => {
     const seen: string[] = []
     let cursor: string | null = null
     do {
-      const page = unwrap(await queryRows(fx.owner.ctx, t.ds, { sorts: [{ property_id: neg, direction: 'asc' }], limit: 2, cursor }))
+      const page: QueryPage = unwrap(await queryRows(fx.owner.ctx, t.ds, { sorts: [{ property_id: neg, direction: 'asc' }], limit: 2, cursor }))
       seen.push(...page.rows.map((r) => r.title))
       cursor = page.nextCursor
     } while (cursor !== null)
@@ -226,7 +226,7 @@ describe('⑤ 채우는 범위', () => {
     const qty = await t.prop('수량', 'number')
     const kept = await t.row('남는 것', { [qty]: num(1) })
     const gone = await t.row('버릴 것', { [qty]: num(2) })
-    unwrap(await createTemplate(fx.owner.ctx, t.ds, { name: '틀' }))
+    unwrap(await createTemplate(fx.owner.ctx, t.ds, { title: '틀' }))
     const amount = await t.formula('금액', 'prop("수량") * 10')
     unwrap(await trashRow(fx.owner.ctx, gone))
 
@@ -252,7 +252,7 @@ describe('⑥ 보드 · 캘린더 · 열 집계 · 개인 필터', () => {
     // 보드 — 뷰의 공유 필터
     const board = unwrap(await createView(fx.owner.ctx, t.databaseId, { type: 'board', groupBy: { property_id: done } }))
     unwrap(await updateView(fx.owner.ctx, board.id, { filter: over }))
-    const cards = (await queryGroups(fx.owner.ctx, board.id)) as { ok: true; value: { groups: { rows: { title: string }[] }[] } }
+    const cards = await queryGroups(fx.owner.ctx, board.id)
     assert.deepEqual(unwrap(cards).groups.flatMap((g) => g.rows.map((r) => r.title)), ['나'])
 
     // 캘린더 — 개인 필터(2h-1)로
@@ -267,7 +267,7 @@ describe('⑥ 보드 · 캘린더 · 열 집계 · 개인 필터', () => {
 
     // 정렬도 보드에서 산다
     unwrap(await updateView(fx.owner.ctx, board.id, { filter: null, sorts: [{ property_id: amount, direction: 'desc' }] }))
-    const sorted = unwrap((await queryGroups(fx.owner.ctx, board.id)) as { ok: true; value: { manualOrder: boolean; groups: { rows: { title: string }[] }[] } })
+    const sorted = unwrap(await queryGroups(fx.owner.ctx, board.id))
     assert.equal(sorted.manualOrder, false, '수식 정렬이 살아 있다(손으로 둔 순서가 아니다)')
     assert.deepEqual(sorted.groups.flatMap((g) => g.rows.map((r) => r.title)), ['나', '가'])
   })

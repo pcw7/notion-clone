@@ -89,7 +89,7 @@ type Reply = { readonly status: number; readonly body: any }
 async function modern(who: Caller, method: string, params: Record<string, unknown> = {}): Promise<Reply> {
   await reset(MCP_RATE_NAMESPACE, who.apiId)
   await reset(MCP_SEARCH_RATE_NAMESPACE, who.apiId)
-  const name = typeof params.name === 'string' ? { 'mcp-name': params.name } : {}
+  const name: Record<string, string> = typeof params.name === 'string' ? { 'mcp-name': params.name } : {}
   const res = await handleMcpPost(
     new Request('http://localhost/mcp', {
       method: 'POST',

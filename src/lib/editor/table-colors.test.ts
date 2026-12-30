@@ -153,7 +153,7 @@ describe('② 명령', () => {
     const info = findContainerById(state.doc, t.id)!
     const at = info.contentPos + 1 + info.contentNode.child(0).nodeSize + 1 + info.contentNode.child(1).child(0).nodeSize + 1
     const typed = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at)))
-    const picked = typed.apply(typed.tr.setSelection(BlockSelection.create(typed.doc, [info.pos])))
+    const picked = typed.apply(typed.tr.setSelection(BlockSelection.create(typed.doc, info.pos)))
     const r = apply(picked, t.id, { kind: 'row_color', index: 1, color: 'red' })
     assert.equal(r.state.selection.$from.parent.textContent, 'd')
   })
@@ -236,7 +236,7 @@ describe('⑤ 메뉴', () => {
 
   test('★ 손잡이 메뉴의 "색" — 블록의 색과 같은 목록 · 지금 색에 표시', () => {
     const info = findContainerById(state.doc, t.id)!
-    const picked = state.apply(state.tr.setSelection(BlockSelection.create(state.doc, [info.pos])))
+    const picked = state.apply(state.tr.setSelection(BlockSelection.create(state.doc, info.pos)))
     const block = blockMenuItems(picked, { isCollapsed: () => false, newId: nextId }).find((i) => i.id === 'color')!.children!
     const rows = tableAxisMenuItems(state, t.id, 'row', 0).find((i) => i.id === 'row:color')!.children!
     const columns = tableAxisMenuItems(state, t.id, 'column', 0).find((i) => i.id === 'column:color')!.children!
@@ -250,10 +250,10 @@ describe('⑤ 메뉴', () => {
   test('★ 블록 메뉴의 표 → 행 색 · 열 색 — 셀을 모르면 꺼진다 · 둘째 하위 메뉴의 키', () => {
     const info = findContainerById(state.doc, t.id)!
     const tableMenu = (s: EditorState) => withTableStructureItems(s, blockMenuItems(s, { isCollapsed: () => false, newId: nextId }))
-    const cold = state.apply(state.tr.setSelection(BlockSelection.create(state.doc, [info.pos])))
+    const cold = state.apply(state.tr.setSelection(BlockSelection.create(state.doc, info.pos)))
     assert.deepEqual(tableMenu(cold).find((i) => i.id === 'table')!.children!.filter((i) => i.id.endsWith('_color')).map((i) => [i.label, i.enabled]), [['행 색', false], ['열 색', false]])
     const typed = state.apply(state.tr.setSelection(TextSelection.create(state.doc, info.contentPos + 3)))
-    const items = tableMenu(typed.apply(typed.tr.setSelection(BlockSelection.create(typed.doc, [info.pos]))))
+    const items = tableMenu(typed.apply(typed.tr.setSelection(BlockSelection.create(typed.doc, info.pos))))
     const index = items.findIndex((i) => i.id === 'table')
     const sub = items[index]!.children!.findIndex((i) => i.id === 'table:row_color')
     assert.equal(items[index]!.children![sub]!.enabled, true)

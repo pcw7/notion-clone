@@ -25,6 +25,8 @@ export type NavKeyEvent = {
   readonly shiftKey: boolean
   readonly altKey: boolean
   readonly isComposing: boolean
+  /** 229 면 조합 중이다 — `matchesShortcut` 이 본다. */
+  readonly keyCode?: number
   readonly defaultPrevented: boolean
 }
 

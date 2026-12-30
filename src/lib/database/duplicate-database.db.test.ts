@@ -298,7 +298,7 @@ describe('⑧ 내용과 함께(D-2)', () => {
     const doing = unwrap(await addSelectOption(fx.owner.ctx, ds, stageId, { name: '진행 중' })).option.id
     const inner = unwrap(await addRelationProperty(fx.owner.ctx, ds, { name: '관련', targetDataSourceId: ds, twoWay: { name: '역관련' } }))
     const outer = unwrap(await addRelationProperty(fx.owner.ctx, ds, { name: '바깥', targetDataSourceId: outside.dataSourceId, twoWay: { name: '안쪽' } }))
-    const titled = (text: string) => ({ propertyId: titleId, value: { type: 'title', title: [textRun(text)] } })
+    const titled = (text: string) => ({ propertyId: titleId, value: { type: 'title' as const, title: [textRun(text)] } })
     const a = unwrap(await createRow(fx.owner.ctx, ds, { cells: [titled('가'), { propertyId: numberId, value: { type: 'number', number: 3 } },
       { propertyId: stageId, value: { type: 'select', select: { id: doing } } }] })).id
     const b = unwrap(await createRow(fx.owner.ctx, ds, { cells: [titled('나')] })).id

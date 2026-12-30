@@ -203,7 +203,7 @@ export type ReasonChange = { readonly add: readonly OfflineReason[]; readonly dr
  * 까닭을 바꾼 기록 — 비면 null(지운다 · F-12-04 의 GC). **못 보낸 편집이 있으면(`unsent`) 빈 채로 남긴다** — 다시 붙어 보낸 뒤 지운다
  * (정본 ⑥ · ④ 의 로그아웃 규칙과 같다). 바뀐 것이 없으면 그 기록 그대로.
  */
-export function withReasonChange<R extends OfflineRecord>(record: R, change: ReasonChange, unsent: boolean): R | null {
+export function withReasonChange<R extends Pick<OfflineRecord, 'reasons'>>(record: R, change: ReasonChange, unsent: boolean): R | null {
   const kept = record.reasons.filter((r) => !change.drop.includes(r))
   const reasons = [...kept, ...change.add.filter((r, i) => !kept.includes(r) && change.add.indexOf(r) === i)]
   if (reasons.length === 0) return unsent ? (record.reasons.length === 0 ? record : { ...record, reasons }) : null

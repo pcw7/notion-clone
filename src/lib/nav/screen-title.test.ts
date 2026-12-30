@@ -33,7 +33,7 @@ test('② 고정 화면의 이름 — 비지 않고 서로 다르다', () => {
   const names = Object.values(SCREEN_TITLES)
   for (const name of names) assert.ok(name.trim().length > 0 && name === name.trim(), JSON.stringify(name))
   assert.equal(new Set(names).size, names.length)
-  assert.ok(!names.includes(APP_NAME), '앱 이름과 같은 화면 이름은 기본값과 가려지지 않는다')
+  assert.ok(!(names as readonly string[]).includes(APP_NAME), '앱 이름과 같은 화면 이름은 기본값과 가려지지 않는다')
 })
 
 test('③ 공개 화면은 틀을 씌우지 않는다', () => {

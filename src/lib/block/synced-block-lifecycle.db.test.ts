@@ -23,7 +23,7 @@ import { textRun } from '../contracts/rich-text.ts'
 import { getPool } from '../db/pool.ts'
 import { withReadTransaction, withTransaction } from '../db/tx.ts'
 import type { EditorBlock } from '../editor/document.ts'
-import { asBlockId } from '../ids.ts'
+import { asBlockId, type BlockId } from '../ids.ts'
 import { grantAccess } from '../permissions/acl.ts'
 import { setPageLock } from '../permissions/lock.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Fixture } from '../testing/db-fixtures.ts'
@@ -63,7 +63,7 @@ after(async () => {
 const para = (id: string, text: string): EditorBlock => ({ id, type: 'paragraph', title: [textRun(text)], properties: {}, format: {}, children: [] })
 const copyOf = (x: string): EditorBlock => ({ id: randomUUID(), type: SYNCED_BLOCK_TYPE, title: [], properties: { synced_from: x }, format: {}, children: [] })
 
-async function newPage(ctx: SessionContext, blocks: EditorBlock[], privateTop = false): Promise<string> {
+async function newPage(ctx: SessionContext, blocks: EditorBlock[], privateTop = false): Promise<BlockId> {
   const page = (await createPage(ctx, { title: titleFromPlainText(`수명 ${randomUUID().slice(0, 8)}`), privateTop })).id
   const saved = await savePageBody(ctx, page, { blocks })
   assert.equal(saved.ok, true, JSON.stringify(saved))

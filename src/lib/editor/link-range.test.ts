@@ -21,8 +21,8 @@ const B = 'https://b.example'
 const IDS = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
 
 const run = (text: string, link: string | null = null, bold = false): RichTextRun => {
-  const base = textRun(text) as Extract<RichTextRun, { type: 'text' }>
-  return { ...base, text: { ...base.text, link: link === null ? null : { url: link } }, annotations: { ...base.annotations, bold } }
+  const base = textRun(text)
+  return { ...base, text: { ...base.text!, link: link === null ? null : { url: link } }, annotations: { ...base.annotations, bold } }
 }
 
 const stateOf = (...blocks: RichTextRun[][]) =>
@@ -44,7 +44,7 @@ function at(state: EditorState, needle: string): number {
 
 /** 첫 블록을 [글, 주소, 굵게] 로. */
 const runsOf = (state: EditorState) =>
-  pmToDoc(state.doc).blocks[0]!.title.map((r) => (r.type === 'text' ? [r.text.content, r.text.link?.url ?? null, r.annotations.bold] : [r.type]))
+  pmToDoc(state.doc).blocks[0]!.title.map((r) => (r.type === 'text' ? [r.text!.content, r.text!.link?.url ?? null, r.annotations.bold] : [r.type]))
 
 describe('① 범위', () => {
   test('★ 굵게로 나뉜 것은 한 링크 · 바로 옆의 다른 주소는 다른 링크', () => {

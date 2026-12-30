@@ -74,7 +74,7 @@ function type(state: EditorState, text: string): EditorState {
       },
       composing: false,
     }
-    const handled = plugin.props.handleTextInput?.call(plugin, view as never, from, to, char, () => null)
+    const handled = plugin.props.handleTextInput?.call(plugin, view as never, from, to, char, () => current.tr)
     if (!handled) {
       current = current.apply(current.tr.insertText(char, from, to))
     }

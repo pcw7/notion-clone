@@ -83,7 +83,7 @@ const team = async (name: string) => {
   const bob = await joinAs(ws, await createUser(`${name} 밥`), 'member')
   return { ws, owner, ann, bob }
 }
-type PageInput = { readonly teamspaceId?: string; readonly privateTop?: boolean; readonly parentPageId?: string }
+type PageInput = { readonly teamspaceId?: string; readonly privateTop?: boolean; readonly parentPageId?: BlockId }
 const newPage = async (who: Actor, title: string, input: PageInput = {}): Promise<BlockId> =>
   (await createPage(who.ctx, { title: titleFromPlainText(title), ...input })).id as BlockId
 /** 화면이 새로 연 것을 알린다(`POST …/visit { fresh: true }`). */
@@ -262,7 +262,8 @@ describe('③ 검색 · 필터 · 정렬 · 쪽', () => {
     assert.equal(DEFAULT_CONTENT_LIST.limit, CONTENT_PAGE_SIZE)
     const ok = contentListOptionsOf(new URLSearchParams({ q: '  분기   보고 ', from: '2026-01-01', to: '2026-02-28', by: 'me', sort: 'created', dir: 'asc', offset: '50', limit: '100' }))
     assert.deepEqual(ok, { query: '분기 보고', createdFrom: '2026-01-01', createdTo: '2026-02-28', createdBy: 'me', teamspace: null, sort: 'created', dir: 'asc', offset: 50, limit: 100 })
-    for (const bad of [{ from: '2026-02-30' }, { from: '2026-03-01', to: '2026-02-01' }, { by: 'bob' }, { ts: '1; DROP' }, { sort: 'title' }, { dir: 'up' }, { offset: '-1' }, { limit: '0' }, { limit: '101' }]) {
+    const bads: Record<string, string>[] = [{ from: '2026-02-30' }, { from: '2026-03-01', to: '2026-02-01' }, { by: 'bob' }, { ts: '1; DROP' }, { sort: 'title' }, { dir: 'up' }, { offset: '-1' }, { limit: '0' }, { limit: '101' }]
+    for (const bad of bads) {
       assert.equal(contentListOptionsOf(new URLSearchParams(bad)), null, JSON.stringify(bad))
     }
     assert.ok(contentListOptionsOf(new URLSearchParams({ limit: String(CONTENT_CSV_MAX) }), CONTENT_CSV_MAX), 'CSV 는 상한이 크다')

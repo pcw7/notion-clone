@@ -130,7 +130,7 @@ describe('③ 받지 않는 곳', () => {
     const w = await world()
     assert.equal((await updateView(fx.owner.ctx, w.viewId, { groupBy: { property_id: w.step, sort: 'descending' } })).ok, false, '선택')
     assert.equal((await updateView(fx.owner.ctx, w.viewId, { groupBy: { property_id: w.done, sort: 'descending' } })).ok, false, '체크박스')
-    assert.equal((await updateView(fx.owner.ctx, w.viewId, { groupBy: { property_id: w.due, sort: 'sideways' } })).ok, false, '모르는 값')
+    assert.equal((await updateView(fx.owner.ctx, w.viewId, { groupBy: { property_id: w.due, sort: 'sideways' as never } })).ok, false, '모르는 값')
     assert.equal((await updateView(fx.owner.ctx, w.viewId, { subGroupBy: { property_id: w.step, sort: 'descending' } })).ok, false, '가로줄도')
     assert.deepEqual(await w.keysOf(), ['', '2026-01-01', '2026-02-01', '2026-03-01'], '아무것도 바뀌지 않았다')
   })
