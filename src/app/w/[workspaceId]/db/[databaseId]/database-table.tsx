@@ -1156,6 +1156,25 @@ export function DatabaseTable(props: {
         setError(null)
         return true
       },
+      // 이름순(OP-2) — 끌기와 같은 길: 서버와 같은 함수로 먼저 새 차례를 그리고, 거절되면 되돌린다
+      sort: async (direction) => {
+        const previous = column.options
+        const { sortOptionsByName } = await import('@/lib/database/option-name-order')
+        const next = sortOptionsByName(previous, direction)
+        if (next === previous) return true
+        const show = (options: typeof previous) =>
+          setColumns((current) => current.map((c) => (c.propertyId === column.propertyId ? { ...c, options } : c)))
+        show(next)
+        const result = await writeSchema(() => api.sortOptionsOf(workspaceId, dataSourceId, column.propertyId, direction))
+        if (!result.ok) {
+          show(previous)
+          setError(result.message)
+          return false
+        }
+        setError(null)
+        setAnnouncement(direction === 'asc' ? '옵션을 이름순으로 늘어놓았습니다' : '옵션을 이름 거꾸로 늘어놓았습니다')
+        return true
+      },
       usage: async (optionId) => {
         const result = await api.optionUsage(workspaceId, dataSourceId, column.propertyId, optionId)
         if (!result.ok) {
@@ -2649,12 +2668,10 @@ export function DatabaseTable(props: {
 
   return (
     <section className="flex min-w-0 flex-col gap-3">
-      {isGrid && (
-        // 늘 서 있어야 뒤에 넣은 글이 읽힌다(HM-1 — 속성 복제)
-        <span role="status" className="sr-only" data-testid="db-table-status">
-          {announcement}
-        </span>
-      )}
+      {/* 늘 서 있어야 뒤에 넣은 글이 읽힌다(HM-1 — 속성 복제 · OP-2 — 옵션 고르개는 List 에도 있다) */}
+      <span role="status" className="sr-only" data-testid="db-table-status">
+        {announcement}
+      </span>
       {/*
         표는 자기 틀 안에서 가로로 흐른다(10j-3c · 정본 §3.10 끝 [보강] 좁은 화면 ⑧) — 넓은 표도 페이지는
         가로로 스크롤하지 않는다. 한 축이 `auto` 인 상자는 다른 축의 `visible` 도 `auto` 로 계산되어(CSS

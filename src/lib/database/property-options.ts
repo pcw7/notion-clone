@@ -8,8 +8,9 @@ import { randomUUID } from 'node:crypto'
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
-import { orderKeyBetween } from '../block/order-key.ts'
+import { orderKeyBetween, orderKeysBetween } from '../block/order-key.ts'
 import { isUuid } from '../ids.ts'
+import { sortOptionsByName } from './option-name-order.ts'
 import {
   OPTION_COLORS,
   emptyValue,
@@ -351,6 +352,63 @@ export async function moveSelectOption(
     return {
       ok: true,
       value: { moved: true, schemaVersion: await bumpSchema(tx, dataSourceId, schemaChange(ctx, 'updated', propertyId)) },
+    } as const
+  })
+}
+
+// ── 이름순으로 늘어놓기 (OP-2 · F-03-04 · 정본 §3.5 [보강 OP-2]) ─────────────────────
+
+export type SortedSelectOptions = {
+  /** 차례가 실제로 바뀌었는가 — 이미 그 차례면 false 이고 버전도 올리지 않는다. */
+  readonly sorted: boolean
+  readonly schemaVersion: string
+}
+
+/**
+ * 옵션 전부를 이름순(`desc` 면 거꾸로)으로 늘어놓는다 — 문은 `moveSelectOption` 과 같다. 차례는 `sortOptionsByName` 이 정한다(화면과
+ * 같은 함수 · status 는 그룹 안에서만). 바뀌면 순서 키를 처음부터 다시 매겨 한 문장으로 쓴다.
+ */
+export async function sortSelectOptions(
+  ctx: SessionContext,
+  dataSourceId: string,
+  propertyId: string,
+  direction: unknown,
+  expectedVersion?: string,
+): Promise<PropertyResult<SortedSelectOptions>> {
+  if (direction !== 'asc' && direction !== 'desc') return fail('invalid_position')
+
+  return withCommandTransaction(async (tx) => {
+    const ds = await lockSchema(tx, ctx, dataSourceId, expectedVersion)
+    if (isFailure(ds)) return ds
+    const property = await tx.queryMaybe<{ type: string }>(
+      `SELECT type FROM property WHERE id = $1 AND data_source_id = $2 AND deleted_at IS NULL`,
+      [propertyId, dataSourceId],
+    )
+    if (property === null) return fail('not_found')
+    if (!hasOptionRegistry(property.type)) return fail('unsupported_type')
+
+    // 지금 차례 — 읽는 곳(`readOptionsOf`)과 같은 순서
+    const rows = await tx.query<{ id: string; name: string; group_kind: string | null }>(
+      `SELECT o.id, o.name, g.kind::text AS group_kind
+         FROM select_option o
+         LEFT JOIN status_group g ON g.id = o.group_id
+        WHERE o.property_id = $1
+        ORDER BY g.kind NULLS FIRST, o.order_idx, o.id`,
+      [propertyId],
+    )
+    const current = rows.map((r) => ({ id: r.id, name: r.name, group: (r.group_kind ?? undefined) as StatusGroupKind | undefined }))
+    const next = sortOptionsByName(current, direction)
+    if (next === current) return { ok: true, value: { sorted: false, schemaVersion: ds.schema_version } } as const
+
+    await tx.query(
+      `UPDATE select_option o SET order_idx = k.key
+         FROM unnest($2::uuid[], $3::text[]) AS k(id, key)
+        WHERE o.id = k.id AND o.property_id = $1`,
+      [propertyId, next.map((o) => o.id), orderKeysBetween(null, null, next.length)],
+    )
+    return {
+      ok: true,
+      value: { sorted: true, schemaVersion: await bumpSchema(tx, dataSourceId, schemaChange(ctx, 'updated', propertyId)) },
     } as const
   })
 }
