@@ -33,6 +33,8 @@ import { withViaApi } from '@/lib/api/via-api'
 import type { PageIcon } from '@/lib/block/page-icon'
 import { CommentField } from './comment-field'
 import { CommentText } from './comment-text'
+import { CommentFileList, useCommentFiles } from './comment-attachments'
+import { commentSummary, type CommentFile } from '@/lib/comment/comment-files'
 import type { MentionNames } from '@/lib/comment/comment-schema'
 import { customEmojiIdOf } from '@/lib/editor/mention-label'
 import { mentionTarget, type MentionTarget, type RichTextRun } from '@/lib/contracts/rich-text'
@@ -70,6 +72,7 @@ type CommentView = {
   /** 개인 토큰으로 단 코멘트(AC-4) — 작성자 이름 뒤에 "API 로". */
   viaApi?: boolean
   richText: RichTextRun[]
+  files: CommentFile[]
   deleted: boolean
   createdAt: string
   editedAt: string | null
@@ -136,6 +139,10 @@ export function CommentPanelBody({
   const [replyDraft, setReplyDraft] = useState<readonly RichTextRun[]>(EMPTY_FIELD)
   /** 고치는 중 — 서식 · 멘션은 입력칸이 그대로 들고 있다(CF-1). */
   const [editing, setEditing] = useState<{ id: string; value: readonly RichTextRun[] } | null>(null)
+  // 입력칸 셋의 파일(CA-1) — 글과 같은 자리에 쥔다
+  const draftFiles = useCommentFiles(workspaceId)
+  const replyFiles = useCommentFiles(workspaceId)
+  const editFiles = useCommentFiles(workspaceId)
   /** 본문의 커스텀 이모지 이름(CF-1) — 반응의 것(`state.emoji`)에 없는 것만 묻는다. */
   const [textEmoji, setTextEmoji] = useState<Record<string, EmojiLabel | null>>({})
   /** 페이지 멘션의 지금 제목(모르거나 볼 수 없으면 null) — 사람은 `members` 에서 읽는다. */
@@ -417,7 +424,7 @@ export function CommentPanelBody({
                 {picks.map((d) => {
                   const first = d.comments.find((c) => !c.deleted)
                   const author = first === undefined ? '' : nameOf(first.authorId)
-                  const preview = previewOf(first?.richText.map((r) => r.plain_text ?? '').join('') ?? '')
+                  const preview = previewOf(commentSummary(first?.richText.map((r) => r.plain_text ?? '').join('') ?? '', first?.files.length ?? 0))
                   return (
                     <button
                       key={d.id}
@@ -501,11 +508,12 @@ export function CommentPanelBody({
                         className="flex flex-col gap-1"
                         onSubmit={(e) => {
                           e.preventDefault()
-                          if (busy) return // `Mod+Enter` 는 꺼진 단추를 지나친다
+                          if (busy || editFiles.pending) return // `Mod+Enter` 는 꺼진 단추를 지나친다
                           void send(actionUrl, {
                             action: 'edit',
                             commentId: comment.id,
                             richText: editing.value,
+                            fileIds: editFiles.ids,
                           }).then((done) => {
                             if (done) setEditing(null)
                           })
@@ -518,9 +526,10 @@ export function CommentPanelBody({
                           onChange={(value) => setEditing({ id: comment.id, value })}
                           names={names}
                           autoFocus
+                          files={editFiles}
                         />
                         <div className="flex gap-1">
-                          <button type="submit" disabled={busy} className={SMALL_BUTTON}>
+                          <button type="submit" disabled={busy || editFiles.pending} className={SMALL_BUTTON}>
                             저장
                           </button>
                           <button type="button" onClick={() => setEditing(null)} className={SMALL_BUTTON}>
@@ -530,7 +539,8 @@ export function CommentPanelBody({
                       </form>
                     ) : (
                       <>
-                        <CommentText workspaceId={workspaceId} runs={comment.richText} names={names} databases={databases} />
+                        {comment.richText.length > 0 && <CommentText workspaceId={workspaceId} runs={comment.richText} names={names} databases={databases} />}
+                        <CommentFileList workspaceId={workspaceId} files={comment.files} />
                         {/* 반응(7c-3d-1 · 정본 §3.9 [보강] 반응 화면) — 누를 수 있는가는 서버가 준 canComment 하나로. */}
                         <CommentReactions
                           workspaceId={workspaceId}
@@ -547,7 +557,10 @@ export function CommentPanelBody({
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => setEditing({ id: comment.id, value: comment.richText })}
+                              onClick={() => {
+                                editFiles.reset(comment.files)
+                                setEditing({ id: comment.id, value: comment.richText })
+                              }}
                               className={SMALL_BUTTON}
                             >
                               고치기
@@ -603,21 +616,23 @@ export function CommentPanelBody({
                     className="flex flex-col gap-1"
                     onSubmit={(e) => {
                       e.preventDefault()
-                      if (busy) return
+                      if (busy || replyFiles.pending) return
                       void send(actionUrl, {
                         action: 'reply',
                         discussionId: thread.id,
                         richText: replyDraft,
+                        fileIds: replyFiles.ids,
                       }).then((done) => {
                         if (done) {
+                          replyFiles.reset()
                           setReplyDraft(EMPTY_FIELD)
                           setReplyTo(null)
                         }
                       })
                     }}
                   >
-                    <CommentField workspaceId={workspaceId} ariaLabel="답글" value={replyDraft} onChange={setReplyDraft} />
-                    <button type="submit" disabled={busy} className={SMALL_BUTTON}>
+                    <CommentField workspaceId={workspaceId} ariaLabel="답글" value={replyDraft} onChange={setReplyDraft} files={replyFiles} />
+                    <button type="submit" disabled={busy || replyFiles.pending} className={SMALL_BUTTON}>
                       답글 남기기
                     </button>
                   </form>
@@ -630,12 +645,16 @@ export function CommentPanelBody({
               className="flex flex-col gap-1 border-t border-neutral-200 pt-3 dark:border-neutral-800"
               onSubmit={(e) => {
                 e.preventDefault()
-                if (busy) return
+                if (busy || draftFiles.pending) return
                 void send(pageUrl, {
                   action: 'open',
                   richText: draft,
+                  fileIds: draftFiles.ids,
                 }).then((done) => {
-                  if (done) setDraft(EMPTY_FIELD)
+                  if (done) {
+                    draftFiles.reset()
+                    setDraft(EMPTY_FIELD)
+                  }
                 })
               }}
             >
@@ -645,8 +664,9 @@ export function CommentPanelBody({
                 value={draft}
                 onChange={setDraft}
                 placeholder="이 페이지에 코멘트 남기기"
+                files={draftFiles}
               />
-              <button type="submit" disabled={busy} className={SMALL_BUTTON}>
+              <button type="submit" disabled={busy || draftFiles.pending} className={SMALL_BUTTON}>
                 코멘트 남기기
               </button>
             </form>
@@ -670,4 +690,5 @@ const MESSAGES: Readonly<Record<string, string>> = {
   not_found: '대상을 찾을 수 없습니다.',
   too_long: '코멘트가 너무 깁니다.',
   invalid_emoji: '이 반응은 남길 수 없습니다.',
+  invalid_attachment: '붙일 수 없는 파일이 있습니다.',
 }

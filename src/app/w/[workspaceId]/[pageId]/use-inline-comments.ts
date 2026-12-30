@@ -184,8 +184,8 @@ export function useInlineComments({
     return true
   }, [viewRef, openBlockComposer, composeText])
 
-  /** `runs` 는 창이 다듬은 값이다 — 비었으면 부르지 않는다(`comment-composer.tsx`). */
-  const submitComment = useCallback(async (runs: readonly RichTextRun[]) => {
+  /** `runs` 는 창이 다듬은 값이다 — 글도 파일도 없으면 부르지 않는다(`comment-composer.tsx`). */
+  const submitComment = useCallback(async (runs: readonly RichTextRun[], fileIds: readonly string[]) => {
     if (composing === null || sendingRef.current) return
     sendingRef.current = true
     try {
@@ -197,6 +197,7 @@ export function useInlineComments({
           blockId: composing.blockId,
           anchor: composing.anchor,
           richText: runs,
+          fileIds,
         }),
       })
       if (!res.ok) {

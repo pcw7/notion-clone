@@ -49,6 +49,8 @@
  *
  * 코멘트 안의 사람 멘션은 **멘션 알림**이다(API-5 · `mentionedUsers` → `notifyMentions` — 본문의 멘션과 같은 팬아웃 · 고칠 때는 새로 든
  * 사람만). 앱 화면과 공개 API(`api/comments.ts`)가 이 명령을 같이 지난다.
+ *
+ * 붙은 파일(CA-1 · `comment.file_ids`)은 **내가 올린 것**이거나 그 댓글에 이미 붙어 있던 것만이다. 참조 수는 DB 트리거(0224)가 센다.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -75,6 +77,8 @@ import { groupMemberIds, notifyComment, notifyMentions } from '../notification/f
 import { autoSubscribe } from '../notification/subscription.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can, type Capability } from '../permissions/levels.ts'
+import { fileDisplayName } from '../database/file-chip.ts'
+import { parseCommentFileIds, type CommentFile } from './comment-files.ts'
 import {
   acceptAnchor,
   anchorFromStored,
@@ -105,8 +109,10 @@ export type CommentFailure =
   | 'block_not_found'
   /** 앵커를 받을 수 없다 — 모양이 아니거나, 블록 없이 왔거나, 페이지 스레드에 달렸다(D4). */
   | 'invalid_anchor'
-  /** 공백뿐인 코멘트. */
+  /** 공백뿐인 코멘트(파일도 없다). */
   | 'empty'
+  /** 붙일 수 없는 파일 — 모양이 틀렸거나, 내가 올린 것도 이미 붙어 있던 것도 아니다(있는지 없는지 가르지 않는다). */
+  | 'invalid_attachment'
   | 'too_long'
   | 'invalid_rich_text'
   | 'invalid_emoji'
@@ -120,8 +126,13 @@ const fail = (reason: CommentFailure, message?: string): CommentResult<never> =>
 
 // ── 입력 검증 ─────────────────────────────────────────────────────────
 
-/** 쓰기 경로의 코멘트 본문 검증 — 통과하면 정규화한 것을 준다. */
-function checkRichText(raw: unknown): { ok: true; value: RichTextRun[] } | { ok: false; reason: CommentFailure; message: string } {
+/**
+ * 쓰기 경로의 코멘트 본문 검증 — 통과하면 정규화한 것을 준다. 빈 글(`blank`)은 여기서 거절하지 않는다 — 파일이 있으면 받으므로
+ * 부르는 쪽이 파일 수와 함께 본다. 빈 글은 `[]` 로 담는다.
+ */
+function checkRichText(
+  raw: unknown,
+): { ok: true; value: RichTextRun[]; blank: boolean } | { ok: false; reason: CommentFailure; message: string } {
   const issues = validateRichText(raw, 'rich_text')
   if (issues.length > 0) {
     return { ok: false, reason: 'invalid_rich_text', message: issues.map((i) => `${i.path} ${i.message}`).join(', ') }
@@ -129,11 +140,29 @@ function checkRichText(raw: unknown): { ok: true; value: RichTextRun[] } | { ok:
   const normalized = normalizeRichText(raw as RichTextRun[])
   const text = toPlainText(normalized)
   // 멘션 런은 이름을 싣지 않아 평문이 비어 있다 — `@이름` 만 든 코멘트는 빈 것이 아니다(FX-26)
-  if (text.trim() === '' && normalized.every((run) => run.type === 'text')) return { ok: false, reason: 'empty', message: '빈 코멘트는 저장하지 않습니다.' }
   if (text.length > MAX_COMMENT_LENGTH) {
     return { ok: false, reason: 'too_long', message: `코멘트가 ${MAX_COMMENT_LENGTH}자를 넘습니다.` }
   }
-  return { ok: true, value: normalized }
+  const blank = text.trim() === '' && normalized.every((run) => run.type === 'text')
+  return { ok: true, value: blank ? [] : normalized, blank }
+}
+
+const failEmpty = (): CommentResult<never> => fail('empty', '빈 코멘트는 저장하지 않습니다.')
+const failAttachment = (): CommentResult<never> => fail('invalid_attachment', '붙일 수 없는 파일이 있습니다.')
+
+/**
+ * 붙일 파일을 잠그고 본다 — 모두 이 워크스페이스의 파일이고 **내가 올렸거나** 이 댓글에 이미 붙어 있던 것(`already`)이어야 한다.
+ * 잠금(`FOR NO KEY UPDATE`)은 파일 청소(`FOR UPDATE SKIP LOCKED`)를 비켜 세운다 — 청소가 먼저 잡아 지웠으면 줄이 없어 거절된다.
+ * 트리거(0224)와 같은 id 순서로, 이미 붙은 것까지 한 번에 잠근다(교착하지 않게).
+ */
+async function claimFiles(tx: Tx, ctx: SessionContext, ids: readonly string[], already: readonly string[] = []): Promise<boolean> {
+  if (ids.length === 0) return true
+  const rows = await tx.query<{ id: string; uploaded_by: string | null }>(
+    `SELECT id, uploaded_by FROM file WHERE id = ANY($1::uuid[]) AND workspace_id = $2 ORDER BY id FOR NO KEY UPDATE`,
+    [[...new Set([...ids, ...already])], ctx.workspaceId],
+  )
+  const owner = new Map(rows.map((r) => [r.id, r.uploaded_by]))
+  return ids.every((id) => owner.has(id) && (already.includes(id) || owner.get(id) === ctx.userId))
 }
 
 /**
@@ -235,6 +264,8 @@ export type CreateDiscussionInput = {
    */
   readonly anchor?: unknown
   readonly richText: unknown
+  /** 붙일 파일(`file.id`) — 셋까지. 없으면 안 붙인다. */
+  readonly fileIds?: unknown
 }
 
 /**
@@ -249,6 +280,10 @@ export async function createDiscussion(
 ): Promise<CommentResult<{ readonly discussionId: string; readonly commentId: string }>> {
   const text = checkRichText(input.richText)
   if (!text.ok) return fail(text.reason, text.message)
+  const files = parseCommentFileIds(input.fileIds)
+  if (files === null) return failAttachment()
+  const fileIds = files ?? []
+  if (text.blank && fileIds.length === 0) return failEmpty()
 
   return withTransaction(async (tx) => {
     const access = await pageAccessFor(tx, ctx, input.pageId, 'comment')
@@ -268,6 +303,8 @@ export async function createDiscussion(
       anchor = acceptAnchor(input.anchor)
       if (anchor === null) return fail('invalid_anchor')
     }
+    // 쓰기 전에 — 거절하면 아무것도 남지 않는다
+    if (!(await claimFiles(tx, ctx, fileIds))) return failAttachment()
 
     const discussionId = randomUUID()
     const commentId = randomUUID()
@@ -284,9 +321,9 @@ export async function createDiscussion(
       ],
     )
     await tx.query(
-      `INSERT INTO comment (id, discussion_id, created_by, rich_text, created_at)
-       VALUES ($1, $2, $3, $4::jsonb, now())`,
-      [commentId, discussionId, ctx.userId, JSON.stringify(text.value)],
+      `INSERT INTO comment (id, discussion_id, created_by, rich_text, file_ids, created_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5::uuid[], now())`,
+      [commentId, discussionId, ctx.userId, JSON.stringify(text.value), fileIds],
     )
     // 글을 쓴 사람은 그 스레드의 답글을 받는다(`auto_edited`). 알림은 같은 트랜잭션에서 — 코멘트만 남고 알림이
     // 없는 상태를 만들지 않는다(`notification/fanout.ts`).
@@ -343,21 +380,27 @@ export async function replyToDiscussion(
   ctx: SessionContext,
   discussionId: string,
   richText: unknown,
+  rawFileIds?: unknown,
 ): Promise<CommentResult<{ readonly commentId: string; readonly reopened: boolean }>> {
   const text = checkRichText(richText)
   if (!text.ok) return fail(text.reason, text.message)
+  const files = parseCommentFileIds(rawFileIds)
+  if (files === null) return failAttachment()
+  const fileIds = files ?? []
+  if (text.blank && fileIds.length === 0) return failEmpty()
 
   return withTransaction(async (tx) => {
     const row = await lockDiscussion(tx, ctx, discussionId)
     if (row === null) return fail('not_found')
     const access = await pageAccessFor(tx, ctx, row.page_id, 'comment')
     if (access !== 'ok') return fail(access)
+    if (!(await claimFiles(tx, ctx, fileIds))) return failAttachment()
 
     const commentId = randomUUID()
     await tx.query(
-      `INSERT INTO comment (id, discussion_id, created_by, rich_text, created_at)
-       VALUES ($1, $2, $3, $4::jsonb, now())`,
-      [commentId, discussionId, ctx.userId, JSON.stringify(text.value)],
+      `INSERT INTO comment (id, discussion_id, created_by, rich_text, file_ids, created_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5::uuid[], now())`,
+      [commentId, discussionId, ctx.userId, JSON.stringify(text.value), fileIds],
     )
     await autoSubscribe(tx, ctx.userId, row.page_id, 'auto_edited', 'replies_and_mentions')
     const mentioned = await mentionedPeople(tx, ctx, text.value)
@@ -426,13 +469,14 @@ type CommentRow = {
   parent_block_id: string
   created_by: string
   rich_text: unknown
+  file_ids: string[]
   deleted_at: Date | null
 }
 
 async function lockComment(tx: Tx, ctx: SessionContext, commentId: string): Promise<CommentRow | null> {
   if (!isUuid(commentId)) return null
   return tx.queryMaybe<CommentRow>(
-    `SELECT c.id, c.discussion_id, c.created_by, c.rich_text, c.deleted_at, d.page_id, d.parent_block_id
+    `SELECT c.id, c.discussion_id, c.created_by, c.rich_text, c.file_ids::text[] AS file_ids, c.deleted_at, d.page_id, d.parent_block_id
        FROM comment c JOIN discussion d ON d.id = c.discussion_id
       WHERE c.id = $1 AND d.workspace_id = $2
       FOR UPDATE OF c`,
@@ -440,14 +484,17 @@ async function lockComment(tx: Tx, ctx: SessionContext, commentId: string): Prom
   )
 }
 
-/** 내 코멘트 고치기. 남의 코멘트는 forbidden, 지워진 코멘트는 없는 것이다. */
+/** 내 코멘트 고치기. 남의 코멘트는 forbidden, 지워진 코멘트는 없는 것이다. `fileIds` 를 안 주면 붙은 파일은 그대로다. */
 export async function editComment(
   ctx: SessionContext,
   commentId: string,
   richText: unknown,
+  rawFileIds?: unknown,
 ): Promise<CommentResult<object>> {
   const text = checkRichText(richText)
   if (!text.ok) return fail(text.reason, text.message)
+  const fileIds = parseCommentFileIds(rawFileIds)
+  if (fileIds === null) return failAttachment()
 
   return withTransaction(async (tx) => {
     const row = await lockComment(tx, ctx, commentId)
@@ -455,11 +502,13 @@ export async function editComment(
     const access = await pageAccessFor(tx, ctx, row.page_id, 'comment')
     if (access !== 'ok') return fail(access)
     if (row.created_by !== ctx.userId) return fail('forbidden', '자기 코멘트만 고칠 수 있습니다.')
+    if (text.blank && (fileIds ?? row.file_ids).length === 0) return failEmpty()
+    if (fileIds !== undefined && !(await claimFiles(tx, ctx, fileIds, row.file_ids))) return failAttachment()
 
-    await tx.query(`UPDATE comment SET rich_text = $2::jsonb, last_edited_at = now() WHERE id = $1`, [
-      commentId,
-      JSON.stringify(text.value),
-    ])
+    await tx.query(
+      `UPDATE comment SET rich_text = $2::jsonb, file_ids = COALESCE($3::uuid[], file_ids), last_edited_at = now() WHERE id = $1`,
+      [commentId, JSON.stringify(text.value), fileIds ?? null],
+    )
     // 고치며 **새로** 멘션한 사람만 알린다(API-5) — 이미 멘션돼 알림을 받은 사람에게 다시 보내지 않는다
     const beforeRuns = readCommentText(row.rich_text)
     const before = new Set(mentionedUsers(beforeRuns))
@@ -493,7 +542,7 @@ export async function deleteComment(
     if (access !== 'ok') return fail(access)
     if (row.created_by !== ctx.userId) return fail('forbidden', '자기 코멘트만 지울 수 있습니다.')
 
-    await tx.query(`UPDATE comment SET rich_text = '[]'::jsonb, deleted_at = now() WHERE id = $1`, [commentId])
+    await tx.query(`UPDATE comment SET rich_text = '[]'::jsonb, file_ids = '{}', deleted_at = now() WHERE id = $1`, [commentId])
     await tx.query(`DELETE FROM reaction WHERE target_kind = 'comment' AND target_id = $1`, [commentId])
     // 웹훅 — 지웠다(API-9). 자리는 지금 준다 — 마지막 글이면 아래에서 스레드째 사라진다
     await emitCommentEventIn(tx, ctx, 'deleted', { id: commentId, pageId: row.page_id, blockId: row.parent_block_id })
@@ -596,6 +645,8 @@ export type CommentView = {
   readonly viaApi: boolean
   /** 지운 코멘트는 빈 배열이다 — 행에도 없다(불변식 D3). */
   readonly richText: readonly RichTextRun[]
+  /** 붙은 파일(CA-1) — 보이는 차례대로. 지운 코멘트는 비고, 파일 줄이 사라진 것은 빠진다. */
+  readonly files: readonly CommentFile[]
   readonly deleted: boolean
   readonly createdAt: Date
   readonly editedAt: Date | null
@@ -695,6 +746,18 @@ function groupReactions(rows: readonly ReactionRow[]): Map<string, ReactionView[
   return out
 }
 
+/** 붙은 파일의 이름 · 종류 · 크기 — id 로 찾는 표. */
+async function readCommentFiles(tx: Tx, ctx: SessionContext, ids: readonly string[]): Promise<Map<string, CommentFile>> {
+  if (ids.length === 0) return new Map()
+  const rows = await tx.query<{ id: string; original_name: string | null; mime: string; size_bytes: string }>(
+    `SELECT id, original_name, mime, size_bytes FROM file WHERE id = ANY($1::uuid[]) AND workspace_id = $2`,
+    [[...new Set(ids)], ctx.workspaceId],
+  )
+  return new Map(
+    rows.map((r) => [r.id, { id: r.id, name: fileDisplayName(r.original_name), mime: r.mime, size: Number(r.size_bytes) }]),
+  )
+}
+
 /**
  * 한 페이지의 스레드 전부 — 코멘트와 반응까지 한 번에.
  *
@@ -735,15 +798,17 @@ export async function listDiscussions(
       discussion_id: string
       created_by: string
       rich_text: unknown
+      file_ids: string[]
       created_at: Date
       last_edited_at: Date | null
       deleted_at: Date | null
       via_api: boolean
     }>(
-      `SELECT id, discussion_id, created_by, rich_text, created_at, last_edited_at, deleted_at, via_api
+      `SELECT id, discussion_id, created_by, rich_text, file_ids::text[] AS file_ids, created_at, last_edited_at, deleted_at, via_api
          FROM comment WHERE discussion_id = ANY($1::uuid[]) ORDER BY created_at, id`,
       [discussionIds],
     )
+    const files = await readCommentFiles(tx, ctx, comments.flatMap((c) => c.file_ids))
 
     const commentIds = comments.map((c) => c.id)
     const reactions = groupReactions(
@@ -772,6 +837,7 @@ export async function listDiscussions(
         authorId: c.created_by,
         viaApi: c.via_api === true,
         richText: c.deleted_at === null ? readCommentText(c.rich_text) : [],
+        files: c.file_ids.flatMap((id) => files.get(id) ?? []),
         deleted: c.deleted_at !== null,
         createdAt: c.created_at,
         editedAt: c.last_edited_at,

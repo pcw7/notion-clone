@@ -43,6 +43,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     discussionId?: unknown
     commentId?: unknown
     richText?: unknown
+    fileIds?: unknown
     targetKind?: unknown
     targetId?: unknown
     emoji?: unknown
@@ -53,13 +54,13 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
 
   switch (body.action) {
     case 'reply':
-      return commentResponse(await replyToDiscussion(session.ctx, discussionId, body.richText))
+      return commentResponse(await replyToDiscussion(session.ctx, discussionId, body.richText, body.fileIds))
     case 'resolve':
       return commentResponse(await setDiscussionResolved(session.ctx, discussionId, true))
     case 'reopen':
       return commentResponse(await setDiscussionResolved(session.ctx, discussionId, false))
     case 'edit':
-      return commentResponse(await editComment(session.ctx, commentId, body.richText))
+      return commentResponse(await editComment(session.ctx, commentId, body.richText, body.fileIds))
     case 'delete':
       return commentResponse(await deleteComment(session.ctx, commentId))
     case 'react': {

@@ -9,6 +9,8 @@
  * 때만(보낸 뒤 비우기) 문서를 새로 넣는다. `Mod+Enter` 는 입력칸을 담은 `<form>` 을 보낸다(단추와 같은 길).
  *
  * 키는 ProseMirror 의 keymap 이 받는다(Mod 키를 직접 견주지 않는다). 후보 목록(`comment-mention-menu.tsx`)은 `@` 를 처음 쳤을 때 받는다.
+ *
+ * 파일(CA-1)은 붙여넣기 · 끌어 놓기 · 단추가 모두 `files`(`comment-attachments.tsx`)로 가고, 이 칸에서 난 일은 여기서 끝난다.
  * ⚠ 이 파일은 늦게 받는 코멘트 패널 · 창만 부른다 — 페이지 화면의 첫 JS 에 들이지 않는다.
  */
 
@@ -30,6 +32,7 @@ import { linkRangeAt } from '@/lib/editor/link-range'
 import { runsToInline } from '@/lib/editor/pm-adapter'
 import { lazyPart } from '../lazy-part'
 import type { MentionKeyHandler, PickedCandidate } from './comment-mention-menu'
+import { CommentFilePicker, type CommentFilesHandle } from './comment-attachments'
 
 // 글을 치다가 뜬다 — 받는 동안 입력칸이 멈추면 앞에 친 글이 사라진다(FX-24)
 const CommentMentionMenu = lazyPart(() => import('./comment-mention-menu').then((m) => m.default))
@@ -85,8 +88,11 @@ export function CommentField({
   placeholder,
   autoFocus = false,
   names = NO_NAMES,
+  files,
 }: {
   workspaceId: string
+  /** 붙일 파일 — 부르는 쪽이 `useCommentFiles` 로 쥔다(보낼 때 id 를 싣는다). */
+  files: CommentFilesHandle
   ariaLabel: string
   value: readonly RichTextRun[]
   onChange: (next: RichTextRun[]) => void
@@ -104,9 +110,11 @@ export function CommentField({
   const dismissedRef = useRef(-1)
   const [trigger, setTrigger] = useState<Trigger | null>(null)
   const [link, setLink] = useState<{ from: number; to: number; raw: string; error: string | null } | null>(null)
-  const latest = useRef({ ariaLabel, placeholder, onChange, names, value, trigger })
+  /** 파일을 이 칸 위로 끌어 왔다. */
+  const [over, setOver] = useState(false)
+  const latest = useRef({ ariaLabel, placeholder, onChange, names, value, trigger, addFiles: files.add })
   useLayoutEffect(() => {
-    latest.current = { ariaLabel, placeholder, onChange, names, value, trigger }
+    latest.current = { ariaLabel, placeholder, onChange, names, value, trigger, addFiles: files.add }
   })
   const bindKeys = useCallback((handler: MentionKeyHandler | null) => {
     keysRef.current = handler
@@ -196,8 +204,12 @@ export function CommentField({
         const data = event.clipboardData
         if (data === null) return false
         const text = data.getData('text/plain').trim()
-        // 그림 · 파일은 붙지 않는다
-        if (text === '' && data.files.length > 0) return true
+        // 글 없이 그림 · 파일만이면 붙일 파일이다(CA-1)
+        if (text === '' && data.files.length > 0) {
+          event.stopPropagation()
+          latest.current.addFiles([...data.files])
+          return true
+        }
         if (!PASTED_URL.test(text) || !isSafeLinkUrl(text)) return false
         const { from, to, empty, $from } = current.state.selection
         const mark = commentSchema.marks.link!.create({ href: text })
@@ -207,6 +219,7 @@ export function CommentField({
         current.dispatch(tr.scrollIntoView())
         return true
       },
+      // 파일은 편집기가 읽지 않는다 — 바깥 칸의 `onDrop` 이 받는다
       handleDrop: (_view, event) => (event.dataTransfer?.files.length ?? 0) > 0,
       // 평문은 줄마다 한 줄 — 기본 동작은 빈 줄을 합친다
       clipboardTextParser: (text, $context) => new Slice(Fragment.from(plainTextLines(text, $context.marks())), 1, 1),
@@ -273,7 +286,25 @@ export function CommentField({
   }
 
   return (
-    <div className="flex flex-col gap-1">
+    <div
+      className={`flex flex-col gap-1 ${over ? 'rounded outline-2 outline-blue-500' : ''}`}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.stopPropagation()
+        setOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setOver(false)
+      }}
+      onDrop={(e) => {
+        setOver(false)
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.stopPropagation()
+        files.add([...e.dataTransfer.files])
+      }}
+    >
       <div ref={hostRef} />
       {link !== null && (
         <>
@@ -315,6 +346,7 @@ export function CommentField({
           live={liveQuery}
         />
       )}
+      <CommentFilePicker workspaceId={workspaceId} files={files} />
     </div>
   )
 }

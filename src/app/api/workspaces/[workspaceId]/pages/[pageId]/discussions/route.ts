@@ -41,6 +41,7 @@ export const COMMENT_STATUS: Readonly<Record<CommentFailure, number>> = {
   block_not_found: 404,
   invalid_anchor: 400,
   empty: 400,
+  invalid_attachment: 400,
   too_long: 400,
   invalid_rich_text: 400,
   invalid_emoji: 400,
@@ -115,6 +116,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
     blockId?: unknown
     anchor?: unknown
     richText?: unknown
+    fileIds?: unknown
     level?: unknown
   }
 
@@ -137,6 +139,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
       blockId: typeof body.blockId === 'string' ? body.blockId : null,
       anchor: body.anchor,
       richText: body.richText,
+      fileIds: body.fileIds,
     }),
   )
 }
