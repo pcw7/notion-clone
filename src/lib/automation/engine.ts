@@ -268,9 +268,9 @@ async function queueWebhook(tx: Tx, ctx: SessionContext, config: SendWebhookStor
   if (!(await webhooksAllowedIn(tx, ctx.workspaceId))) throw new StepSkipped('webhooks_disabled')
   // 그 행을 실행하는 사람이 볼 수 있어야 값을 싣는다
   if (!can(await effectiveCaps(tx, ctx, context.triggerPageId), 'view')) throw new StepSkipped('not_found')
-  // 시각 실행은 행이 없다 — 보낼 속성 없이(저장 검사) 데이터베이스 자신을 싣는다
+  // 일하는 행이 없는 실행 — 시각 트리거는 데이터베이스 자신, 버튼 블록은 그 페이지(행이 아닐 수 있다)를 싣는다. 보낼 속성은 저장할 때 막는다
   const row = context.noRow === true ? null : await readRow(tx, context.triggerPageId)
-  if (row === null && context.noRow !== true) throw new StepSkipped('not_found')
+  if (row === null && context.noRow !== true && env.kind !== 'button_block') throw new StepSkipped('not_found')
   const names = await tx.query<{ id: string; name: string }>(
     `SELECT pr.id, pr.name FROM property pr JOIN page p ON p.data_source_id = pr.data_source_id
       WHERE p.id = $1 AND pr.id = ANY($2::text[]) AND pr.deleted_at IS NULL`,
@@ -298,7 +298,7 @@ async function queueWebhook(tx: Tx, ctx: SessionContext, config: SendWebhookStor
   const payload = {
     run_id: env.runId,
     automation_id: env.automationId,
-    page: { id: context.triggerPageId, url: `${appUrl}/w/${ctx.workspaceId}/${row === null ? 'db/' : ''}${context.triggerPageId}` },
+    page: { id: context.triggerPageId, url: `${appUrl}/w/${ctx.workspaceId}/${context.noRow === true ? 'db/' : ''}${context.triggerPageId}` },
     properties,
   }
   const deliveryId = randomUUID()

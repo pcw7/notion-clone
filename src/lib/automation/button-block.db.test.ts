@@ -35,6 +35,7 @@ import { createDatabase } from '../database/database.ts'
 import { addProperty } from '../database/property.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { setPageLock } from '../permissions/lock.ts'
+import { setWorkspacePlan } from '../billing/plan.ts'
 import { pressButtonBlock, readButtonBlock, setButtonBlockActions } from './button-block.ts'
 import { setButtonActions } from './button-property.ts'
 import { createDbAutomation } from './db-automation.ts'
@@ -42,6 +43,7 @@ import { loadPageBody } from '../block/save-page-body.ts'
 import { asBlockId } from '../ids.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
+process.env.AUTH_SECRET ??= 'test-secret-only-for-unit-tests' // 웹훅 주소를 봉인한다
 
 let skipReason = ''
 let fx: Fixture
@@ -211,6 +213,27 @@ describe('④ 누르기', () => {
     const [record] = await query<{ trigger_page_id: string; origin: string; depth: number }>(`SELECT trigger_page_id, origin, depth FROM automation_run WHERE id = $1`, [run.runId])
     assert.deepEqual(record, { trigger_page_id: pageId, origin: 'user', depth: 0 })
     assert.equal((await automationsOf(blockId)).length, 1, '블록마다 하나')
+  })
+
+  test('★ 웹훅은 행이 아닌 페이지에서도 나간다 — 그 페이지의 주소 · 속성은 비었다 (FX-35)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    assert.equal((await setWorkspacePlan(fx.workspaceId, 'plus')).ok, true) // 웹훅은 요금제를 본다
+    const { pageId, blockId } = await pageWithButton()
+    unwrap(
+      await setButtonBlockActions(fx.owner.ctx, pageId, blockId, [
+        { type: 'send_webhook', config: { v: 1, url: 'https://hooks.example.com/in/fx35', headers: [], properties: [] } },
+      ]),
+    )
+    const run = unwrap(await pressButtonBlock(fx.owner.ctx, pageId, blockId, randomUUID()))
+    assert.equal(run.status, 'success', JSON.stringify(run))
+    const sent = await query<{ payload: { page: { id: string; url: string }; properties: unknown } }>(
+      `SELECT d.payload FROM automation_delivery d JOIN automation a ON a.id = d.automation_id WHERE a.host_page_id = $1`,
+      [blockId],
+    )
+    assert.equal(sent.length, 1, '배달 한 줄')
+    assert.equal(sent[0]!.payload.page.id, pageId)
+    assert.ok(sent[0]!.payload.page.url.endsWith(`/w/${fx.workspaceId}/${pageId}`), sent[0]!.payload.page.url)
+    assert.deepEqual(sent[0]!.payload.properties, {})
   })
 })
 
