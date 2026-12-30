@@ -59,7 +59,7 @@ export default async function run(e2e) {
       await sleep(120)
       check('전제 — "코멘트 달기" 가 뜬다', await waitFor(`!!document.querySelector('[data-testid="comment-selection"]')`, 5000))
       await clickSelector('[data-testid="comment-selection"]')
-      await clickSelector('textarea[aria-label="고른 글자에 남길 코멘트"]')
+      await clickSelector('[aria-label="고른 글자에 남길 코멘트"]')
       await typeText('이 문장 봐 주세요')
       await clickText('남기기')
       check('전제 — 스레드가 패널에 열린다', await panelHas('이 문장 봐 주세요'))

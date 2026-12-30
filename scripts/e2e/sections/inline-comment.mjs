@@ -69,7 +69,7 @@ export default async function run(e2e) {
     check('버튼을 누른다', await clickSelector('[data-testid="comment-selection"]'))
     check('고른 글자를 보여 준다', (await composer()).includes('마바사'), await composer())
 
-    check('코멘트를 쓴다', await clickSelector('textarea[aria-label="고른 글자에 남길 코멘트"]'))
+    check('코멘트를 쓴다', await clickSelector('[aria-label="고른 글자에 남길 코멘트"]'))
     await typeText('이 표현을 바꾸죠')
     check('남긴다', await clickText('남기기'))
 

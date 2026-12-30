@@ -35,7 +35,7 @@
  * 변환 버그도 없다 — 캐럿이 멘션 한가운데로 계산되는 일이 생길 수 없다.
  */
 
-import { Fragment, Node as PmNode, Mark } from '@tiptap/pm/model'
+import { Fragment, Node as PmNode, Mark, type Schema } from '@tiptap/pm/model'
 import { attrRecord, attrString, blockIdOf } from './attr-read.ts'
 
 import { sanitizeBlockAttrs } from '../block/props.ts'
@@ -81,40 +81,40 @@ export function newBlockId(): string {
 
 // ── RichText[] → ProseMirror inline ───────────────────────────────────
 
-function marksFor(annotations: Annotations, linkUrl: string | null): Mark[] {
+function marksFor(annotations: Annotations, linkUrl: string | null, schema: Schema = blockSchema): Mark[] {
   const marks: Mark[] = []
   for (const name of BOOLEAN_MARK_NAMES) {
-    if (annotations[name]) marks.push(blockSchema.marks[name].create())
+    if (annotations[name]) marks.push(schema.marks[name].create())
   }
   // 'default' 는 "색 없음"이다. 마크로 만들면 문서가 마크로 가득 차고,
   // 왕복 후 런 경계가 달라진다.
   if (annotations.color !== 'default') {
-    marks.push(blockSchema.marks.color.create({ color: annotations.color }))
+    marks.push(schema.marks.color.create({ color: annotations.color }))
   }
-  if (linkUrl !== null) marks.push(blockSchema.marks.link.create({ href: linkUrl }))
+  if (linkUrl !== null) marks.push(schema.marks.link.create({ href: linkUrl }))
   return marks
 }
 
-/** 런 배열을 인라인 노드 배열로. 빈 텍스트 런은 만들지 않는다(PM 이 거부한다). */
-export function runsToInline(runs: readonly RichTextRun[]): PmNode[] {
+/** 런 배열을 인라인 노드 배열로. 빈 텍스트 런은 만들지 않는다(PM 이 거부한다). `schema` 는 본문이 아닌 편집기(코멘트 — CF-1)용. */
+export function runsToInline(runs: readonly RichTextRun[], schema: Schema = blockSchema): PmNode[] {
   const out: PmNode[] = []
 
   for (const run of runs) {
     const annotations = { ...DEFAULT_ANNOTATIONS, ...run.annotations }
     const link = run.text?.link?.url ?? null
-    const marks = marksFor(annotations, link)
+    const marks = marksFor(annotations, link, schema)
 
     // 글자는 읽기(정규화)와 같은 모양으로 쓴다 — U+0000 은 jsonb 가 받지 않아 읽을 때마다 고쳐 쓰게 된다(8a-2 · `nul_replaced`).
     if (run.type === 'text') {
       const content = withoutNul(run.text?.content ?? '')
       if (content === '') continue
-      out.push(blockSchema.text(content, marks))
+      out.push(schema.text(content, marks))
       continue
     }
 
     // 원자의 서식은 attr 에도 비춘다 — 협업 바인딩이 Y.Doc 에 싣는 것은 attr 뿐이다(`atom-marks.ts`).
     if (run.type === 'equation') {
-      out.push(createInlineAtom(blockSchema.nodes[EQUATION_NODE], { expression: withoutNul(run.equation?.expression ?? '') }, marks))
+      out.push(createInlineAtom(schema.nodes[EQUATION_NODE], { expression: withoutNul(run.equation?.expression ?? '') }, marks))
       continue
     }
 
@@ -123,7 +123,7 @@ export function runsToInline(runs: readonly RichTextRun[]): PmNode[] {
     const { reminder, ...mention } = isPlainRecord(safe) ? safe : ({} as Record<string, unknown>)
     out.push(
       createInlineAtom(
-        blockSchema.nodes[MENTION_NODE],
+        schema.nodes[MENTION_NODE],
         { mention, plainText: withoutNul(run.plain_text ?? ''), reminder: chipReminderOf({ mention, reminder }) },
         marks,
       ),

@@ -41,8 +41,9 @@ export default async function run(e2e) {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
     }
     const write = async (composer, text) => {
-      if (!(await there(`${composer} textarea`))) return false
-      await waitFor(`document.activeElement === document.querySelector('${composer} textarea')`, 3000)
+      const field = `${composer} [data-testid="comment-field"]`
+      if (!(await there(field))) return false
+      await waitFor(`document.activeElement === document.querySelector('${field}')`, 3000)
       await typeText(text)
       return press(`${composer} button`, '남기기')
     }
@@ -106,7 +107,7 @@ export default async function run(e2e) {
     check('머리를 누른다(블록으로 간다)', await press(`${PANEL} [data-testid="comment-block-head"]`, '“가나다라'))
     await evaluate(`(${p1Thread}).setAttribute('data-km1', '1')`)
     check('답글을 연다', await press('[data-km1] button', '답글'))
-    check('답글 칸', await press('[data-km1] textarea', ''))
+    check('답글 칸', await press('[data-km1] [data-testid="comment-field"]', ''))
     await typeText('답글입니다')
     check('답글을 남긴다', await press('[data-km1] button', '답글 남기기'))
     check('★ 답글 뒤 수가 는다', await markCount(p1, 2))

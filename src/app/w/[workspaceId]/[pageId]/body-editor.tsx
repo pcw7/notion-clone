@@ -2110,7 +2110,7 @@ export function BodyEditor({
       )}
 
       {composing !== null && (
-        <CommentComposer composing={composing} draft={commentDraft} onDraft={setCommentDraft} onSubmit={() => void submitComment()} onCancel={() => setComposing(null)} />
+        <CommentComposer workspaceId={workspaceId} composing={composing} draft={commentDraft} onDraft={setCommentDraft} onSubmit={(runs) => void submitComment(runs)} onCancel={() => setComposing(null)} />
       )}
 
       {mentionUi.open && (

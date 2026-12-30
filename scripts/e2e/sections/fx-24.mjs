@@ -41,7 +41,10 @@ export default async function run(e2e) {
     }
 
     // ① 코멘트 — `@` 가 후보 목록의 조각을 부른다. 앞의 글이 남고 이어 친 글이 붙는다
-    const FIELD = 'textarea[aria-label="새 코멘트"]'
+    const FIELD = '[aria-label="새 코멘트"]'
+    // 코멘트 입력칸(CF-1 — 작은 편집기)의 글은 줄마다의 textContent 다
+    const fieldValue = () => evaluate(`(() => { const f = document.querySelector('${FIELD}')
+      return f === null ? null : [...f.querySelectorAll('p')].map((p) => p.textContent).join('\\n') })()`)
     const mate = await joinAs(workspaceId, await createUser(`가나${stamp}`), 'member')
     const menuChunks = chunksWith('comment-mention-menu')
     check('전제 — 멘션 후보 목록의 청크를 빌드에서 찾았다', menuChunks.length > 0, JSON.stringify(menuChunks))
@@ -55,12 +58,12 @@ export default async function run(e2e) {
       await typeText('안녕 @')
       const held = await heldWithin(5000)
       await sleep(200)
-      const first = await valueOf(FIELD)
+      const first = await fieldValue()
       await typeText('가나')
-      return { held, first, then: await valueOf(FIELD) }
+      return { held, first, then: await fieldValue() }
     })
     check('★ 코멘트 — 후보 목록을 받는 동안 앞에 친 글이 남고 이어 친 글이 붙는다', comment.held && comment.first === '안녕 @' && comment.then === '안녕 @가나', JSON.stringify(comment))
-    check('조각이 오면 후보 목록이 이어서 선다(글은 그대로)', (await waitFor(`!!document.querySelector('[data-testid="comment-mention-option"][data-id="${mate.userId}"]')`, 8000)) && (await valueOf(FIELD)) === '안녕 @가나', String(await valueOf(FIELD)))
+    check('조각이 오면 후보 목록이 이어서 선다(글은 그대로)', (await waitFor(`!!document.querySelector('[data-testid="comment-mention-option"][data-id="${mate.userId}"]')`, 8000)) && (await fieldValue()) === '안녕 @가나', String(await fieldValue()))
 
     // ② 제목 — 본문의 손잡이 · 표의 손잡이는 편집기가 준비되면 저절로 받는다. 그동안 제목을 친다
     const gutterChunks = [...new Set([...chunksWith('blk-gutter-grip'), ...chunksWith('blk-table-control')])]

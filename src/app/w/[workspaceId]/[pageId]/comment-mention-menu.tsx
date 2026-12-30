@@ -10,7 +10,7 @@
  * 키는 입력칸이 이 처리기를 부르지 않는다.
  */
 
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { groupMemberCountLabel } from '@/lib/editor/mention-label'
 import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 
@@ -18,7 +18,7 @@ export type PickedCandidate = { readonly kind: 'user' | 'page' | 'group'; readon
 
 type Candidate = PickedCandidate & { readonly avatarUrl?: string | null; readonly memberCount?: number; readonly database?: boolean }
 
-export type MentionKeyHandler = (e: KeyboardEvent<HTMLTextAreaElement>) => boolean
+export type MentionKeyHandler = (e: KeyboardEvent) => boolean
 
 const NONE: Candidate[] = []
 

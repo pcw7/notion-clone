@@ -55,7 +55,7 @@ export default async function run(e2e) {
       await clickSelector(BUTTON)
       check('★ 누르면 고른 글자에 쓰는 칸이 열린다', await waitFor(`(document.querySelector('${COMPOSER}')?.textContent ?? '').includes('타파하')`, 5000))
       check('쓰는 동안에는 단추가 없다', (await look()) === null)
-      await clickSelector('textarea[aria-label="고른 글자에 남길 코멘트"]')
+      await clickSelector('[aria-label="고른 글자에 남길 코멘트"]')
       await typeText('가운데에서 단 코멘트')
       await clickText('남기기')
       check('★ 고른 글자에 하이라이트가 남는다',

@@ -86,8 +86,8 @@ export default async function run(e2e) {
       // ③ 코멘트
       await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('코멘트'))`, 10000)
       await clickText('코멘트')
-      await waitFor(`!!document.querySelector('textarea[aria-label="새 코멘트"]')`, 8000)
-      await clickSelector('textarea[aria-label="새 코멘트"]')
+      await waitFor(`!!document.querySelector('[aria-label="새 코멘트"]')`, 8000)
+      await clickSelector('[aria-label="새 코멘트"]')
       await typeText(said)
       await clickText('코멘트 남기기')
       const commented = await waitFor(`[...document.querySelectorAll('[role="dialog"][aria-label="코멘트"] article')].some((a) => a.textContent.includes(${JSON.stringify(said)}))`, 8000)

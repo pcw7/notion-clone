@@ -50,7 +50,7 @@ export default async function run(e2e) {
       const ok = await selectLastN(n)
       await waitFor(`!!document.querySelector('[data-testid="comment-selection"]')`, 5000)
       await clickSelector('[data-testid="comment-selection"]')
-      await clickSelector('textarea[aria-label="고른 글자에 남길 코멘트"]')
+      await clickSelector('[aria-label="고른 글자에 남길 코멘트"]')
       await typeText(text)
       await clickText('남기기')
       const shown = await waitFor(`(document.querySelector('${PANEL_SEL}')?.textContent ?? '').includes(${JSON.stringify(text)})`, 8000)
