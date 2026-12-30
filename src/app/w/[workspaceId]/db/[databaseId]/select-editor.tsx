@@ -46,12 +46,15 @@
  * 키보드 · 끌기를 못 쓰는 사람은 고치기 판의 "위로 · 아래로 옮기기" 를 쓴다(맨 위 · 맨 아래에선 꺼진다). status 는 같은 그룹 안에서만 옮긴다 —
  * 다른 그룹의 줄에 놓으면 그 그룹의 끝 · 처음으로 접힌다(`option-order.ts`). 실패하면 부르는 쪽(표)이 원래 자리로 되돌리고 알린다.
  * 손잡이의 click 은 줄의 click(고르기)에 닿지 않게 막는다 — 끌고 놓은 뒤에도 click 이 따라온다.
+ *
+ * 목록 머리의 "이름순으로" 는 전부를 한 번에 늘어놓고, 이미 이름순이면 "이름 거꾸로" 가 된다(OP-2 · 정본 §3.5 [보강 OP-2]).
  */
 
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { colorLabel } from '@/lib/editor/color-names'
 import { OPTION_COLORS, STATUS_GROUP_KINDS, STATUS_GROUP_LABEL, type OptionColor, type SelectOption, type StatusGroupKind } from '@/lib/database/property-types'
+import { nextNameDirection, type NameDirection } from '@/lib/database/option-name-order'
 import { AnchoredLayer } from '../../anchored-layer'
 import { OptionChip } from './cell-view'
 import { OPTION_DRAG_THRESHOLD_PX, optionDropAt, stepPlace, type OptionPlace } from './option-order'
@@ -69,6 +72,8 @@ export type OptionEditActions = {
   readonly remove: (optionId: string) => Promise<boolean>
   /** 옵션을 기준 옵션의 앞 · 뒤로(OP-1) — 화면은 부르는 쪽이 먼저 새 차례로 그리고, 거절되면 되돌린다. */
   readonly move: (optionId: string, place: OptionPlace) => Promise<boolean>
+  /** 옵션 전부를 이름순 · 거꾸로(OP-2) — `move` 와 같이 화면을 먼저 그린다. */
+  readonly sort: (direction: NameDirection) => Promise<boolean>
 }
 
 export function SelectEditor({
@@ -199,6 +204,8 @@ export function SelectEditor({
   const createGroups: readonly (StatusGroupKind | undefined)[] = showCreate ? (isStatus ? STATUS_GROUP_KINDS : [undefined]) : []
   const count = matches.length + createGroups.length
   const active = count === 0 ? -1 : Math.min(index, count - 1)
+  // 이름순 단추(OP-2) — 걸러진 목록에선 세우지 않는다(손잡이와 같다)
+  const nameDirection = edit !== undefined && q === '' ? nextNameDirection(options) : null
 
   const choose = (i: number) => {
     if (i < 0) return
@@ -419,6 +426,25 @@ export function SelectEditor({
         autoComplete="off"
         className="mb-1 w-full rounded border border-neutral-200 bg-transparent px-2 py-1 text-sm outline-none focus:border-neutral-400 dark:border-neutral-700"
       />
+
+      {edit !== undefined && nameDirection !== null && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            data-testid="db-option-sort"
+            data-direction={nameDirection}
+            // disabled 가 아니다 — 포커스를 받은 단추를 끄면 표가 "편집을 떠났다" 로 읽는다
+            aria-disabled={busy}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (!busy) void run(() => edit.sort(nameDirection))
+            }}
+            className="rounded px-1.5 py-0.5 text-xs text-neutral-500 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+          >
+            {nameDirection === 'asc' ? '이름순으로' : '이름 거꾸로'}
+          </button>
+        </div>
+      )}
 
       <ul ref={listRef} role="listbox" aria-label="옵션" className="max-h-56 overflow-auto">
         {matches.map((option, i) => (

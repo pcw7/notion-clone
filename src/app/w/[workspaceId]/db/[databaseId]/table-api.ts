@@ -25,6 +25,7 @@ import type { RowJson } from '@/lib/database/http'
 import type { TemplateRepeatBriefJson } from '@/lib/database/repeat-summary'
 import type { PageIcon } from '@/lib/block/page-icon'
 import type { PropertySummary, SchemaSnapshot } from '@/lib/database/property-schema'
+import type { NameDirection } from '@/lib/database/option-name-order'
 import type { AutoMetaType, CellValue, MvpPropertyType, OptionColor, SelectOption, StatusGroupKind } from '@/lib/database/property-types'
 import type { RowCell, RowPlace } from '@/lib/database/row'
 import type { RollupFunction, RollupPage } from '@/lib/database/rollup-functions'
@@ -858,6 +859,20 @@ export function moveOptionTo(
   return call(
     `${optionPath(workspaceId, dataSourceId, propertyId, optionId)}/move`,
     { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(place) },
+    () => null,
+  )
+}
+
+/** 옵션 전부를 이름순(`desc` 면 거꾸로)으로 늘어놓는다(OP-2 · 정본 §3.5 [보강 OP-2]). */
+export function sortOptionsOf(
+  workspaceId: string,
+  dataSourceId: string,
+  propertyId: string,
+  direction: NameDirection,
+): Promise<ApiResult<null>> {
+  return call(
+    `${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}/options/sort`,
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ direction }) },
     () => null,
   )
 }
