@@ -45,6 +45,10 @@ function copiedConfig(type: string, config: unknown, pages: PageIdMap | undefine
     return rest
   }
   if (pages === undefined) return config
+  // 함께 복제된 페이지를 여는 버튼은 사본을 연다(BO-1) — 바깥의 페이지는 그대로
+  if (type === 'open_page_or_url' && isRecord(config.target) && config.target.kind === 'page' && typeof config.target.pageId === 'string') {
+    return { ...config, target: { kind: 'page', pageId: pages.get(config.target.pageId) ?? config.target.pageId } }
+  }
   if (type === 'insert_blocks' && Array.isArray(config.blocks)) {
     return { ...config, blocks: remapBody({ blocks: config.blocks as EditorBlock[] }, pages, randomUUID).blocks }
   }

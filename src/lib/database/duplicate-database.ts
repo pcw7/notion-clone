@@ -288,11 +288,11 @@ async function duplicateCore(
       waiting = waiting.filter((m) => !inserted.has(String(m.id)))
     }
     await insertRows(tx, 'page_access_rule', rules.map((r) => remapIds(r, ids)))
-    await insertRows(tx, 'automation', buttons.map((b) => fresh(b, { created_by: ctx.userId })))
-    await insertRows(tx, 'automation_action', actions.map((x) => remapIds(x, ids)))
-
     // 행 · 템플릿 — 템플릿은 내용 없이도 함께(데이터베이스의 설정이다 · 뷰의 기본 템플릿이 가리킨다) · 행은 내용과 함께일 때만
     const copiedRows = await copyRows(tx, ctx, { databaseId, copyId: id, sources, properties, viewIds, ids, now, withRows: options.content })
+    // 버튼은 행 뒤에 — 그래야 함께 복제된 행을 여는 버튼(BO-1)이 사본의 행을 가리킨다(`copyRows` 가 행의 id 를 지도에 넣는다)
+    await insertRows(tx, 'automation', buttons.map((b) => fresh(b, { created_by: ctx.userId })))
+    await insertRows(tx, 'automation_action', actions.map((x) => remapIds(x, ids)))
     for (const v of views) {
       const template = v.default_template_page_id == null ? undefined : ids.get(String(v.default_template_page_id))
       if (template !== undefined) await tx.query(`UPDATE view SET default_template_page_id = $2 WHERE id = $1`, [ids.get(String(v.id)), template])

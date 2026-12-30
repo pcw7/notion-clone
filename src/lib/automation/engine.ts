@@ -20,6 +20,8 @@
  *   ⑩ 알림 보내기(정본 [보강 AN-1]) — 받는 사람 = 고른 멤버 ∪ 그 행의 사람 칸(행이 있는 실행만) → 중복을 지우고 → 지금 활성 멤버이며 그 페이지를
  *     볼 수 있는 사람만(받는 사람마다 판정 — `membersWith`) → 앞의 100명. 실행마다 따로(묶지 않는다) · 그 페이지를 보고 있는 사람은 읽음으로.
  *     실행 기록의 단계에 알린 수(`notified`)와 뺀 수(`omitted`)만 적는다(사람의 id 는 적지 않는다 · ⑥).
+ *   ⑪ 페이지 · 주소 열기(정본 [보강 BO-1]) — 아무것도 바꾸지 않고 단계의 `open` 으로 무엇을 열지 돌려준다(화면이 연다). 페이지는 누른 사람이
+ *     지금 볼 수 있어야 하고, "방금 만든 페이지"는 이 실행에서 앞의 `add_page_to` 가 만든 마지막 행이다. 실행 기록에는 주소를 남기지 않는다.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -57,6 +59,7 @@ import {
   type ActionCell,
   type ActionType,
   type InsertBlocksConfig,
+  type OpenTarget,
   type SendNotificationConfig,
   type SendWebhookStored,
   type StoredAction,
@@ -65,6 +68,7 @@ import { openPageBody } from '../block/body-write.ts'
 import { remapBody } from '../block/duplicate-remap.ts'
 import { containerFor } from '../editor/pm-adapter.ts'
 import { findContainerById } from '../editor/pm-blocks.ts'
+import { openTargetOf } from './open-target.ts'
 import type { WriteOrigin } from './trigger-route.ts'
 
 export type StepStatus = 'done' | 'skipped' | 'failed'
@@ -80,7 +84,11 @@ export type Step = {
   /** `send_notification` 이 알린 사람 수 · 100명을 넘어 뺀 수(⑩ — 사람의 id 는 적지 않는다). */
   readonly notified?: number
   readonly omitted?: number
+  /** `open_page_or_url` 이 열 곳(⑪) — 화면이 답을 받은 뒤 연다. */
+  readonly open?: OpenStep
 }
+/** 열 곳. 실행 기록에는 주소를 남기지 않는다(`url` 은 답에만 있다 · ⑪). `database` 는 화면이 `/db/` 주소로 간다. */
+export type OpenStep = { readonly kind: 'page'; readonly pageId: string; readonly database?: true } | { readonly kind: 'url'; readonly url?: string }
 export type RunStatus = 'success' | 'partial' | 'failed'
 export type RunOutcome = { readonly runId: string; readonly status: RunStatus; readonly steps: readonly Step[]; readonly duplicate: boolean }
 
@@ -135,7 +143,7 @@ class RunFailed extends Error {
 const SKIPPABLE: ReadonlySet<string> = new Set(['forbidden', 'not_found', 'locked'])
 
 /** 액션의 결과 — 만든 행 · 쌓은 배달이 있으면 그 id. */
-type Done = { readonly pageId?: string; readonly deliveryId?: string; readonly notified?: number; readonly omitted?: number }
+type Done = { readonly pageId?: string; readonly deliveryId?: string; readonly notified?: number; readonly omitted?: number; readonly open?: OpenStep }
 
 /** 실행 하나의 자리 — 쓰기의 출처 · 실행 기록 · automation(배달이 싣는다) · 시작 시각(동적 값 "지금"). */
 type RunEnv = {
@@ -146,6 +154,8 @@ type RunEnv = {
   readonly kind: RunKind
   /** 지금 실행하는 액션의 차례 — 알림의 묶음 열쇠가 한 실행 안의 액션들을 가른다. */
   readonly index: number
+  /** 이 실행에서 지금까지 만든 마지막 행(`add_page_to`) — "방금 만든 페이지"를 여는 액션이 쓴다(⑪). */
+  readonly createdPageId?: string
 }
 
 /** 일하는 행의 속성으로 채울 수 없는 타입(`action-check.ts` 와 같다 · 정본 ⑯). */
@@ -424,6 +434,24 @@ async function sendNotification(tx: Tx, ctx: SessionContext, config: SendNotific
   return omitted > 0 ? { notified: recipients.length, omitted } : { notified: recipients.length }
 }
 
+/**
+ * 여는 액션(⑪ · 정본 [보강 BO-1]) — 서버는 아무것도 바꾸지 않고 무엇을 열지만 돌려준다. 페이지는 누른 사람이 **지금** 볼 수 있는지 다시 묻는다
+ * (아니면 건너뛴다). 사람이 없는 DB automation 은 열 화면이 없다(저장 검사가 막지만 여기서도 건너뛴다).
+ */
+async function openStep(tx: Tx, ctx: SessionContext, target: OpenTarget, env: RunEnv): Promise<Done> {
+  if (env.kind === 'db_automation') throw new StepSkipped('unsupported')
+  if (target.kind === 'url') return { open: { kind: 'url', url: target.url } }
+  const pageId = target.kind === 'page' ? target.pageId : env.createdPageId
+  if (pageId === undefined) throw new StepSkipped('no_created_page')
+  const type = await openTargetOf(tx, ctx, pageId)
+  if (type === null) throw new StepSkipped('not_found')
+  return { open: { kind: 'page', pageId, ...(type === 'database' ? { database: true as const } : {}) } }
+}
+
+/** 실행 기록에 남기는 단계 — 여는 주소는 뺀다(⑪). */
+const recordedSteps = (steps: readonly Step[]): string =>
+  JSON.stringify(steps.map((s) => (s.open?.kind === 'url' ? { ...s, open: { kind: 'url' } } : s)))
+
 async function execute(tx: Tx, ctx: SessionContext, action: StoredAction, context: RunContext, env: RunEnv): Promise<Done> {
   const { origin } = env
   switch (action.type) {
@@ -454,6 +482,8 @@ async function execute(tx: Tx, ctx: SessionContext, action: StoredAction, contex
       return insertBlocks(tx, ctx, action.config, context)
     case 'send_notification':
       return sendNotification(tx, ctx, action.config, context, env)
+    case 'open_page_or_url':
+      return openStep(tx, ctx, action.config.target, env)
   }
 }
 
@@ -492,7 +522,7 @@ export async function runAutomation(
         ctx.userId,
         status,
         input.idempotencyKey,
-        JSON.stringify(steps),
+        recordedSteps(steps),
         input.scheduled === undefined ? RUN_ORIGIN[input.kind] : 'schedule',
         RUN_DEPTH[input.kind],
       ],
@@ -505,9 +535,11 @@ export async function runAutomation(
       if ((await record(tx, 'running', [])).length === 0) return duplicateOf(tx, ctx.workspaceId, input.automationId, input.idempotencyKey)
 
       const steps: Step[] = []
+      let createdPageId: string | undefined
       for (const [index, action] of input.actions.entries()) {
         try {
-          const done = await tx.savepoint('automation_step', () => execute(tx, ctx, action, input.context, { ...env, index }))
+          const done = await tx.savepoint('automation_step', () => execute(tx, ctx, action, input.context, { ...env, index, createdPageId }))
+          if (action.type === 'add_page_to') createdPageId = done.pageId ?? createdPageId
           steps.push({
             index,
             type: action.type,
@@ -516,6 +548,7 @@ export async function runAutomation(
             ...(done.deliveryId === undefined ? {} : { deliveryId: done.deliveryId }),
             ...(done.notified === undefined ? {} : { notified: done.notified }),
             ...(done.omitted === undefined ? {} : { omitted: done.omitted }),
+            ...(done.open === undefined ? {} : { open: done.open }),
           })
         } catch (e) {
           if (e instanceof StepSkipped) {
@@ -533,7 +566,7 @@ export async function runAutomation(
       await tx.query(`UPDATE automation_run SET status = $2, steps = $3::jsonb, finished_at = now() WHERE id = $1`, [
         runId,
         status,
-        JSON.stringify(steps),
+        recordedSteps(steps),
       ])
       return { runId, status, steps, duplicate: false }
     })

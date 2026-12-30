@@ -143,7 +143,7 @@ export async function setButtonBlockActions(
     if (!parsed.ok) return fail('invalid_action', parsed.problem, parsed.index)
     await adoptCopiedButton(tx, ctx, pageId, blockId)
     const existing = await findAutomation(tx, blockId, true)
-    const problem = await checkActions(tx, ctx, NO_TABLE, parsed.actions, existing?.id ?? null, { insertBlocks: true })
+    const problem = await checkActions(tx, ctx, NO_TABLE, parsed.actions, existing?.id ?? null, { insertBlocks: true, open: true })
     if (problem !== null) return fail('invalid_action', problem.problem, problem.index)
     const automation = existing ?? (await ensureAutomation(tx, ctx, blockId))
     await writeActions(tx, automation.id, parsed.actions)

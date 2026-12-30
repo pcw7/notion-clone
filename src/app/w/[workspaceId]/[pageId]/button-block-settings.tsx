@@ -169,6 +169,7 @@ export function ButtonBlockSettings({
             rowLabel="누른 행"
             testIdPrefix="button-block"
             allowInsertBlocks
+            allowOpen
           />
         )}
         {error !== null && drafts !== null && (

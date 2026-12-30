@@ -18,7 +18,8 @@ import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { buttonDisplayLabel } from '../block/button.ts'
 
-export type ButtonPressResult = { readonly text: string; readonly tone: 'ok' | 'warn' | 'error' }
+/** `blockedUrl` — 브라우저가 새 탭을 막았다(BO-1). 결과 글 뒤에 그 주소의 링크를 세운다. */
+export type ButtonPressResult = { readonly text: string; readonly tone: 'ok' | 'warn' | 'error'; readonly blockedUrl?: string }
 
 export type ButtonViewDeps = {
   /** 누른다 — 서버에 실행을 부탁하고 결과 한 줄을 돌려준다(편집기 밖 · `body-editor.tsx`). */
@@ -40,6 +41,18 @@ function containerIdAt(view: EditorView, getPos: () => number | undefined): stri
 }
 
 const labelOf = (node: PmNode): string => buttonDisplayLabel(attrRecord(node, 'props') as Record<string, unknown>)
+
+/** 브라우저가 새 탭을 막았을 때의 링크 — 누르면 사람의 동작이라 열린다. 주소는 저장 검사를 지난 http · https 다. */
+function blockedLink(url: string): HTMLAnchorElement {
+  const link = document.createElement('a')
+  link.href = url
+  link.target = '_blank'
+  link.rel = 'noopener noreferrer'
+  link.textContent = url.length > 48 ? `${url.slice(0, 47)}…` : url
+  link.title = url
+  link.setAttribute('data-testid', 'blk-button-open-link')
+  return link
+}
 
 export function buttonNodeView(initial: PmNode, view: EditorView, getPos: () => number | undefined, deps: ButtonViewDeps): NodeView {
   let node = initial
@@ -90,6 +103,7 @@ export function buttonNodeView(initial: PmNode, view: EditorView, getPos: () => 
         (outcome) => {
           result.textContent = outcome.text
           result.dataset.tone = outcome.tone
+          if (outcome.blockedUrl !== undefined) result.append(' ', blockedLink(outcome.blockedUrl))
         },
         () => {
           result.textContent = '실행하지 못했습니다.'
@@ -118,8 +132,8 @@ export function buttonNodeView(initial: PmNode, view: EditorView, getPos: () => 
       sync()
       return true
     },
-    // 단추들은 우리가 처리한다 — PM 이 노드를 고르지 않게
-    stopEvent: (event) => event.target instanceof HTMLElement && event.target.closest('button') !== null,
+    // 단추 · 막힌 새 탭의 링크는 우리가 처리한다 — PM 이 노드를 고르지 않게
+    stopEvent: (event) => event.target instanceof HTMLElement && event.target.closest('button, a') !== null,
     // 그린 것은 우리 DOM 이다 — PM 이 다시 읽지 않는다.
     ignoreMutation: () => true,
   }

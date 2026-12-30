@@ -19,6 +19,7 @@
  */
 
 import type { RowCell } from '../database/row.ts'
+import { normalizeLinkInput } from '../editor/format-toolbar.ts'
 import { MAX_FORMULA_LENGTH } from '../formula/formula.ts'
 import { checkOutboundUrl } from '../net/outbound.ts'
 import { NOTIFY_SLOT, notifySlotIds } from './row-need.ts'
@@ -26,11 +27,14 @@ import { validateDoc, type EditorBlock } from '../editor/document.ts'
 import { sanitizeRichText, toPlainText, validateRichText, type RichTextRun } from '../contracts/rich-text.ts'
 
 /** 정본 CHECK 와 같은 목록. */
-export const ACTION_TYPES = ['edit_property', 'add_page_to', 'insert_blocks', 'send_webhook', 'define_variables', 'show_confirmation', 'send_notification'] as const
+export const ACTION_TYPES = ['edit_property', 'add_page_to', 'insert_blocks', 'send_webhook', 'define_variables', 'show_confirmation', 'send_notification', 'open_page_or_url'] as const
 export type ActionType = (typeof ACTION_TYPES)[number]
 
 /** 지금 실행할 수 있는 종류 — 조각마다 늘린다(5a-2 `add_page_to` · 5c `send_webhook` · 5d `define_variables` · 5e `insert_blocks`). */
-export const IMPLEMENTED_ACTIONS: readonly ActionType[] = ['edit_property', 'add_page_to', 'send_webhook', 'insert_blocks', 'send_notification']
+export const IMPLEMENTED_ACTIONS: readonly ActionType[] = ['edit_property', 'add_page_to', 'send_webhook', 'insert_blocks', 'send_notification', 'open_page_or_url']
+
+/** `open_page_or_url` 의 주소 길이 상한(정본 [보강 BO-1]). */
+export const MAX_OPEN_URL = 2000
 
 /** 한 automation 의 액션 상한. */
 export const MAX_ACTIONS = 20
@@ -140,6 +144,13 @@ export type SendNotificationConfig = {
   readonly message: readonly RichTextRun[]
 }
 
+/** 여는 것(정본 [보강 BO-1]) — 이 실행에서 만든 페이지 · 고른 페이지(데이터베이스도) · 주소. */
+export type OpenTarget =
+  | { readonly kind: 'created' }
+  | { readonly kind: 'page'; readonly pageId: string }
+  | { readonly kind: 'url'; readonly url: string }
+export type OpenConfig = { readonly v: 1; readonly target: OpenTarget }
+
 /** 받는 액션. */
 export type ActionInput =
   | { readonly type: 'edit_property'; readonly config: EditPropertyConfig }
@@ -147,6 +158,7 @@ export type ActionInput =
   | { readonly type: 'send_webhook'; readonly config: SendWebhookInput }
   | { readonly type: 'insert_blocks'; readonly config: InsertBlocksConfig }
   | { readonly type: 'send_notification'; readonly config: SendNotificationConfig }
+  | { readonly type: 'open_page_or_url'; readonly config: OpenConfig }
 
 /** 저장한 액션 — 엔진이 실행하는 것. */
 export type StoredAction =
@@ -155,6 +167,7 @@ export type StoredAction =
   | { readonly type: 'send_webhook'; readonly config: SendWebhookStored }
   | { readonly type: 'insert_blocks'; readonly config: InsertBlocksConfig }
   | { readonly type: 'send_notification'; readonly config: SendNotificationConfig }
+  | { readonly type: 'open_page_or_url'; readonly config: OpenConfig }
 
 export type ActionProblem =
   | 'invalid'
@@ -174,6 +187,14 @@ export type ActionProblem =
   | 'invalid_input'
   /** `send_notification` 의 고른 멤버가 20명을 넘는다. */
   | 'too_many_recipients'
+  /** `open_page_or_url` 의 주소가 http · https 가 아니다 · 2,000자를 넘는다 · 제어 글자가 있다(정본 [보강 BO-1]). */
+  | 'invalid_open_url'
+  /** `open_page_or_url` 의 고른 페이지가 비었거나 id 모양이 아니다(저장할 때 볼 수 없는 것도 같은 답 — `action-check.ts`). */
+  | 'unknown_page'
+  /** 여는 액션은 버튼마다 하나. */
+  | 'too_many_opens'
+  /** "방금 만든 페이지"인데 앞에 "다른 표에 행 추가"가 없다. */
+  | 'no_created_page'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** RFC 9110 의 token. */
@@ -301,6 +322,32 @@ function parseSendNotification(config: Record<string, unknown>): ActionInput | A
   return { type: 'send_notification', config: { v: 1, to: { users, people_property_ids: people }, message } }
 }
 
+/** 여는 주소 — 본문 링크와 같은 다듬기(`normalizeLinkInput`) 뒤 http · https 만 · 2,000자 · 제어 글자 없음. 받지 못하면 null. */
+function openUrlOf(raw: string): string | null {
+  const trimmed = raw.trim()
+  // 상대 주소(`/w/…` · `#…` · `?…`)는 주소가 아니다 — 스킴을 붙이면 앞부분이 호스트가 된다
+  if (trimmed === '' || /^[/\\#?]/.test(trimmed) || /[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) return null
+  const link = normalizeLinkInput(trimmed)
+  if (!link.ok || link.href === null || link.href.length > MAX_OPEN_URL || !/^https?:\/\//i.test(link.href)) return null
+  return URL.canParse(link.href) ? link.href : null
+}
+
+/** `open_page_or_url`(정본 [보강 BO-1]) — 받는 것과 저장한 것이 같다. 페이지를 볼 수 있는지는 저장할 때 DB 에 대어 본다. */
+function parseOpen(config: Record<string, unknown>): ActionInput | ActionProblem {
+  const target = config.target
+  if (!isRecord(target)) return 'invalid'
+  if (target.kind === 'created') return { type: 'open_page_or_url', config: { v: 1, target: { kind: 'created' } } }
+  if (target.kind === 'page') {
+    if (typeof target.pageId !== 'string' || !UUID.test(target.pageId)) return 'unknown_page'
+    return { type: 'open_page_or_url', config: { v: 1, target: { kind: 'page', pageId: target.pageId.toLowerCase() } } }
+  }
+  if (target.kind === 'url') {
+    const url = typeof target.url === 'string' ? openUrlOf(target.url) : null
+    return url === null ? 'invalid_open_url' : { type: 'open_page_or_url', config: { v: 1, target: { kind: 'url', url } } }
+  }
+  return 'invalid'
+}
+
 /** 받는 `send_webhook`(정본 ⑫). */
 function parseSendWebhookInput(config: Record<string, unknown>): ActionInput | ActionProblem {
   const url = config.url ?? null
@@ -365,17 +412,38 @@ function parseList<T extends { readonly type: ActionType }>(
   return { ok: true, actions }
 }
 
+/**
+ * 여는 액션의 목록 규칙(정본 [보강 BO-1]) — 하나뿐 · "방금 만든 페이지"는 앞에 "행 추가"가 있어야 한다. **받는 목록에만** 본다: 저장한 것은
+ * 하나씩 읽는 길(`readPublicActions`)이 있어 앞의 액션을 볼 수 없다.
+ */
+function openOrderProblem(actions: readonly ActionInput[]): { readonly problem: ActionProblem; readonly index: number } | null {
+  let opens = 0
+  let adds = 0
+  for (const [index, action] of actions.entries()) {
+    if (action.type === 'add_page_to') adds += 1
+    if (action.type !== 'open_page_or_url') continue
+    if (++opens > 1) return { problem: 'too_many_opens', index }
+    if (action.config.target.kind === 'created' && adds === 0) return { problem: 'no_created_page', index }
+  }
+  return null
+}
+
 /** 받은 액션 목록의 모양을 본다 — 셀의 속성 · 값이 그 표에 맞는지는 보지 않는다. */
 export function parseActions(raw: unknown): Parsed<ActionInput> {
-  return parseList(raw, (type, config) =>
+  const parsed = parseList<ActionInput>(raw, (type, config) =>
     type === 'send_webhook'
       ? parseSendWebhookInput(config)
       : type === 'insert_blocks'
         ? parseInsertBlocks(config)
         : type === 'send_notification'
           ? parseSendNotification(config)
-          : parseCellAction(type as 'edit_property' | 'add_page_to', config),
+          : type === 'open_page_or_url'
+            ? parseOpen(config)
+            : parseCellAction(type as 'edit_property' | 'add_page_to', config),
   )
+  if (!parsed.ok) return parsed
+  const problem = openOrderProblem(parsed.actions)
+  return problem === null ? parsed : { ok: false, ...problem }
 }
 
 /** 저장한 액션 목록 — `send_webhook` 은 봉인된 모양으로 읽는다. */
@@ -384,6 +452,7 @@ export function parseStoredActions(raw: unknown): Parsed<StoredAction> {
     if (type === 'send_webhook') return parseSendWebhookStored(config)
     if (type === 'insert_blocks') return parseInsertBlocks(config) as StoredAction | ActionProblem
     if (type === 'send_notification') return parseSendNotification(config) as StoredAction | ActionProblem
+    if (type === 'open_page_or_url') return parseOpen(config) as StoredAction | ActionProblem
     const parsed = parseCellAction(type as 'edit_property' | 'add_page_to', config)
     return typeof parsed === 'string' ? parsed : (parsed as StoredAction)
   })

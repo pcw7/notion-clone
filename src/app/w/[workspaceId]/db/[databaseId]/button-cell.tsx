@@ -13,6 +13,7 @@
  * 아니다. 표 · 행 페이지 · 보드 · 갤러리의 카드가 이 칸을 쓴다(5a-4 · 정본 ⑪).
  */
 
+import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 
 import type { ButtonTone } from './button-messages'
@@ -37,7 +38,8 @@ export function ButtonCell({
   canPress: boolean
 }) {
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<{ readonly text: string; readonly tone: ButtonTone } | null>(null)
+  const [result, setResult] = useState<{ readonly text: string; readonly tone: ButtonTone; readonly blockedUrl?: string } | null>(null)
+  const router = useRouter()
 
   const press = async () => {
     if (busy) return
@@ -45,7 +47,7 @@ export function ButtonCell({
     setResult(null)
     // 누르는 일과 결과 문구는 누를 때 받는다 — 처음 화면에 싣지 않는다(BD-5). 못 받으면(연결이 끊겼다) 누르지 않은 것이다
     const loaded = await import('./button-press').catch(() => null)
-    setResult(loaded === null ? { text: '연결에 실패해 누르지 못했습니다.', tone: 'error' } : await loaded.pressRowButton(workspaceId, rowId, propertyId))
+    setResult(loaded === null ? { text: '연결에 실패해 누르지 못했습니다.', tone: 'error' } : await loaded.pressRowButton(workspaceId, rowId, propertyId, (href) => router.push(href)))
     setBusy(false)
   }
 
@@ -73,6 +75,22 @@ export function ButtonCell({
       </button>
       {result !== null && (
         <span role="status" data-testid="db-button-result" data-tone={result.tone} className={`min-w-0 truncate text-xs ${TONE[result.tone]}`}>
+          {/* 막힌 새 탭(BO-1) — 칸이 좁아 글이 잘려도 링크는 보이게 앞에 둔다. 카드 · 칸의 누르기로 번지지 않게 */}
+          {result.blockedUrl !== undefined && (
+            <a
+              href={result.blockedUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={result.blockedUrl}
+              data-testid="db-button-open-link"
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="mr-1 underline"
+            >
+              주소 열기
+            </a>
+          )}
           {result.text}
         </span>
       )}

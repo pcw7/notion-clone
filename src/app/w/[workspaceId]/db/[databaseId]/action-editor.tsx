@@ -5,7 +5,7 @@
  *
  * 정본: 00-canonical-data-model.md §3.10 [보강] 자동화 엔진 · 버튼 속성 ⑥ ⑨ ⑩ ⑪ ⑭ · DB automation — 화면 ② ⓓ
  *
- * 고치는 액션은 셋이다.
+ * 고치는 액션은 아래와 알림 보내기(`notify-editor.tsx`) · 페이지 · 주소 열기(`open-editor.tsx` · BO-1 · 버튼에서만)다.
  *
  *   - **값 바꾸기**(`edit_property`) — 일하는 행(버튼은 누른 행 · DB automation 은 트리거된 행)의 속성을 고르고 그 타입의 값을 넣는다
  *     (숫자 · 체크 · 선택 · 상태 · 글 · 날짜).
@@ -35,11 +35,14 @@ import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
 import { actionNeedsRow } from '@/lib/automation/row-need'
 import { useDatabaseSearch } from './use-database-search'
+import type { OpenDraftTarget } from './open-editor'
 
 /** 알림 보내기의 편집 칸(AN-2 · ③) — 지연 로드: 그 액션을 그릴 때만 받는다(데이터베이스 화면의 번들 예산). `other` 로 서서 설정을 그대로 주고받는다. */
 const NotifyEditor = dynamic(() => import('./notify-editor'))
 /** 웹훅의 편집 칸도 같은 까닭으로 지연 로드한다(AN-2 — 알림 보내기 조각이 번들 예산을 넘기지 않게 · 웹훅은 드물게 고친다). */
 const Webhook = dynamic(() => import('./webhook-editor'))
+/** 페이지 · 주소 열기의 편집 칸(BO-1) — 그 액션을 그릴 때만 받는다. */
+const OpenEditor = dynamic(() => import('./open-editor'))
 /** 날짜 값 — 날짜 고르개(DE-2). 날짜 칸을 그릴 때만 받는다. */
 const DateValueField = dynamic(() => import('./date-value-field'))
 
@@ -68,6 +71,8 @@ export type ActionDraft =
       readonly headers: readonly HeaderDraft[]
       readonly properties: readonly string[]
     }
+  /** 페이지 · 주소 열기(BO-1 — 버튼에서만). */
+  | { readonly kind: 'open'; readonly target: OpenDraftTarget }
   /** 이 편집기가 고치지 않는 액션 — 받은 그대로 다시 보낸다. */
   | { readonly kind: 'other'; readonly raw: api.ButtonActionJson }
 
@@ -154,6 +159,9 @@ export const toDraft = (action: api.ButtonActionJson): ActionDraft => {
       properties: Array.isArray(c.properties) ? c.properties.filter((p): p is string => typeof p === 'string') : [],
     }
   }
+  if (action.type === 'open_page_or_url' && typeof c.target === 'object' && c.target !== null) {
+    return { kind: 'open', target: c.target as OpenDraftTarget }
+  }
   if (action.type === 'insert_blocks' && (c.position === 'below' || c.position === 'bottom')) {
     const rows = rowsOf(c.blocks)
     if (rows !== null) return { kind: 'insert', position: c.position, rows }
@@ -187,7 +195,9 @@ export const toAction = (draft: ActionDraft): api.ButtonActionJson =>
         ? webhookAction(draft)
         : draft.kind === 'insert'
           ? { type: 'insert_blocks', config: { v: 1, position: draft.position, blocks: blocksOf(draft.rows) } }
-          : draft.raw
+          : draft.kind === 'open'
+            ? { type: 'open_page_or_url', config: { v: 1, target: draft.target } }
+            : draft.raw
 
 const fieldsOf = (properties: readonly PropertySummary[]): Field[] =>
   properties.flatMap((p) => (isAutomationCellType(p.type) ? [{ id: p.id, name: p.name, type: p.type, options: p.options ?? [] }] : []))
@@ -215,6 +225,7 @@ export function ActionListEditor({
   rowLabel,
   testIdPrefix,
   allowInsertBlocks = false,
+  allowOpen = false,
   rowless = false,
   makeWebhookKey,
 }: {
@@ -226,6 +237,8 @@ export function ActionListEditor({
   rowLabel: string
   testIdPrefix: string
   allowInsertBlocks?: boolean
+  /** 페이지 · 주소 열기를 세우는가 — 버튼만(BO-1 · 서버도 DB automation 에서는 거절한다). */
+  allowOpen?: boolean
   /** 일하는 행이 없다(정한 시각 트리거 · AE-1) — 행을 고치거나 읽는 액션 · 칸을 세우지 않고, 이미 있는 것은 까닭을 말한다. 표는 있다. */
   rowless?: boolean
   /** 웹훅 서명 키 만들기(WH-1) — 저장된 웹훅(`ref` 가 있다)에서만 서는 칸. 주지 않으면 칸이 서지 않는다(DB automation 만 준다). */
@@ -303,7 +316,9 @@ export function ActionListEditor({
                       ? '웹훅 보내기'
                       : draft.kind === 'insert'
                         ? '블록 넣기'
-                        : (OTHER_LABEL[draft.raw.type] ?? draft.raw.type)}
+                        : draft.kind === 'open'
+                          ? '페이지 · 주소 열기'
+                          : (OTHER_LABEL[draft.raw.type] ?? draft.raw.type)}
               </span>
               <button type="button" data-testid={`${p}-action-remove`} onClick={() => update(index, null)} className="text-neutral-500 hover:text-red-600">
                 지우기
@@ -332,6 +347,15 @@ export function ActionListEditor({
             )}
             {draft.kind === 'webhook' && <Webhook p={p} fields={own} draft={draft} onChange={(next) => update(index, next)} makeKey={makeWebhookKey} />}
             {draft.kind === 'insert' && <InsertRows p={p} draft={draft} onChange={(next) => update(index, next)} />}
+            {draft.kind === 'open' && (
+              <OpenEditor
+                p={p}
+                workspaceId={workspaceId}
+                target={draft.target}
+                canCreated={drafts.slice(0, index).some((d) => d.kind === 'add')}
+                onChange={(target) => update(index, { kind: 'open', target })}
+              />
+            )}
             {draft.kind === 'add' && (
               <div className="flex flex-col gap-1">
                 <RowTargetSelect
@@ -434,6 +458,17 @@ export function ActionListEditor({
         >
           + 알림 보내기
         </button>
+        {allowOpen && !drafts.some((d) => d.kind === 'open') && (
+          <button
+            type="button"
+            data-testid={`${p}-add-open-action`}
+            // 앞에 행 추가가 있으면 "방금 만든 페이지" 부터 — 만들고 곧바로 여는 것이 흔한 쓰임이다
+            onClick={() => onChange([...drafts, { kind: 'open', target: drafts.some((d) => d.kind === 'add') ? { kind: 'created' } : { kind: 'page', pageId: '' } }])}
+            className="rounded border border-neutral-300 px-2 py-0.5 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+          >
+            + 페이지 · 주소 열기
+          </button>
+        )}
       </div>
     </div>
   )

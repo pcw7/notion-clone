@@ -638,7 +638,15 @@ export function addColumn(
 export type ButtonRun = {
   readonly runId: string
   readonly status: 'success' | 'partial' | 'failed'
-  readonly steps: readonly { readonly index: number; readonly type: string; readonly status: string; readonly reason?: string; readonly pageId?: string }[]
+  readonly steps: readonly {
+    readonly index: number
+    readonly type: string
+    readonly status: string
+    readonly reason?: string
+    readonly pageId?: string
+    /** 버튼이 열 곳(BO-1) — `button-open.ts` 가 연다. */
+    readonly open?: { readonly kind: string; readonly pageId?: string; readonly database?: boolean; readonly url?: string }
+  }[]
   readonly duplicate: boolean
 }
 
