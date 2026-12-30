@@ -5,14 +5,15 @@
  *
  * 객체(노션 `2025-09-03`): `object:'comment'` · `id` · `parent`(페이지 스레드 · 가리키던 블록이 사라진 스레드는 `page_id` — 앱이 페이지
  * 코멘트로 보여 준다 · 블록 스레드는 `block_id`) · `discussion_id` · `created_time` · `last_edited_time`(고친 적이 없으면 만든 때) ·
- * `created_by` · `rich_text` · `attachments`(늘 빈 배열 — 첨부가 없다) · `display_name`(`{type:'user', resolved_name}` — 개인 토큰은 그 사람으로
+ * `created_by` · `rich_text`(파일만 있는 댓글은 빈 배열) · `attachments`(붙은 파일 — `category` · `file.url` · `expiry_time` · CA-1) · `display_name`(`{type:'user', resolved_name}` — 개인 토큰은 그 사람으로
  * 쓴다).
  *
  * 요청 — 만들기는 `parent.page_id` · `parent.block_id` · `discussion_id` 중 **정확히 하나**와 `rich_text`(글 · 링크 · 서식 · 수식 · 사람 ·
  * 페이지 멘션 — `parseApiRichText` 가 페이지 · 블록 쓰기와 같은 규칙으로). `display_name` 은 `user` 만(통합 · 임의 이름은 400 — 사람의 토큰은
- * 그 사람으로 쓴다) · `attachments` 는 비어 있을 때만(파일 올리기 API 가 없다). 고치기는 `rich_text` 하나.
+ * 그 사람으로 쓴다) · `attachments` 는 비어 있을 때만(API 로 붙이기는 아직 없다). 고치기는 `rich_text` 하나.
  */
 
+import type { CommentFile } from '../comment/comment-files.ts'
 import type { RichTextRun } from '../contracts/rich-text.ts'
 import { parseApiRichText, toApiRichText, type ApiLinks, type ApiRichText } from './rich-text.ts'
 import { encodeBoundCursor, decodeBoundCursor, parseApiId, shownValue } from './v1-protocol.ts'
@@ -26,8 +27,21 @@ export type CommentSource = {
   readonly authorId: string
   readonly authorName: string | null
   readonly richText: readonly RichTextRun[]
+  readonly files: readonly CommentFile[]
   readonly createdAt: Date
   readonly editedAt: Date | null
+}
+
+/** 노션의 첨부 갈래 — MIME 의 앞머리로. 문서 · 압축 같은 그 밖은 `productivity`. */
+type AttachmentCategory = 'image' | 'audio' | 'video' | 'pdf' | 'productivity'
+
+type ApiAttachment = { readonly category: AttachmentCategory; readonly file: ReturnType<ApiLinks['fileUrl']> }
+
+function categoryOf(mime: string): AttachmentCategory {
+  if (mime.startsWith('image/')) return 'image'
+  if (mime.startsWith('audio/')) return 'audio'
+  if (mime.startsWith('video/')) return 'video'
+  return mime === 'application/pdf' ? 'pdf' : 'productivity'
 }
 
 export type ApiComment = {
@@ -39,7 +53,7 @@ export type ApiComment = {
   readonly last_edited_time: string
   readonly created_by: { readonly object: 'user'; readonly id: string }
   readonly rich_text: ApiRichText[]
-  readonly attachments: never[]
+  readonly attachments: ApiAttachment[]
   readonly display_name: { readonly type: 'user'; readonly resolved_name: string }
 }
 
@@ -54,7 +68,7 @@ export function commentToApi(c: CommentSource, links: ApiLinks): ApiComment {
     last_edited_time: (c.editedAt ?? c.createdAt).toISOString(),
     created_by: { object: 'user', id: c.authorId },
     rich_text: toApiRichText(c.richText, links),
-    attachments: [],
+    attachments: c.files.map((f) => ({ category: categoryOf(f.mime), file: links.fileUrl(f.id) })),
     display_name: { type: 'user', resolved_name: c.authorName ?? '' },
   }
 }

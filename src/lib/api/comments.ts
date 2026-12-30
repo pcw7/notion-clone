@@ -96,6 +96,7 @@ async function sourcesOf(discussions: readonly DiscussionView[]): Promise<Commen
     authorId: c.authorId,
     authorName: names.get(c.authorId) ?? null,
     richText: c.richText,
+    files: c.files,
     createdAt: c.createdAt,
     editedAt: c.editedAt,
   }))
@@ -184,6 +185,8 @@ function failureReply(reason: CommentFailure, notFound: () => V1Reply, message?:
     case 'invalid_anchor':
     case 'invalid_emoji':
       return invalid('body failed validation: body.rich_text is invalid.')
+    case 'invalid_attachment':
+      return invalid('body failed validation: body.attachments is invalid.')
   }
 }
 

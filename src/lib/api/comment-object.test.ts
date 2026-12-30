@@ -34,7 +34,7 @@ test('★ 코멘트 객체 — 노션의 키 · 페이지 · 블록 부모 · �
     {
       id: 'c1', discussionId: DISC, parent: { kind: 'page', id: PAGE }, authorId: USER, authorName: '가나',
       richText: [textRun('안녕 ', { bold: true }), userMentionRun(USER), textRun(' '), pageMentionRun(PAGE), equationRun('x^2')],
-      createdAt: created, editedAt: null,
+      files: [], createdAt: created, editedAt: null,
     },
     LINKS,
   )
@@ -56,10 +56,28 @@ test('★ 코멘트 객체 — 노션의 키 · 페이지 · 블록 부모 · �
   assert.deepEqual(c.rich_text[4].equation, { expression: 'x^2' })
 
   const edited = new Date('2026-11-18T00:00:00.000Z')
-  const b = commentToApi({ id: 'c2', discussionId: DISC, parent: { kind: 'block', id: BLOCK }, authorId: USER, authorName: null, richText: [], createdAt: created, editedAt: edited }, LINKS)
+  const b = commentToApi({ id: 'c2', discussionId: DISC, parent: { kind: 'block', id: BLOCK }, authorId: USER, authorName: null, richText: [], files: [], createdAt: created, editedAt: edited }, LINKS)
   assert.deepEqual(b.parent, { type: 'block_id', block_id: BLOCK })
   assert.equal(b.last_edited_time, edited.toISOString())
   assert.equal(b.display_name.resolved_name, '')
+})
+
+test('★ 붙은 파일 — 노션의 모양(갈래 · 서명 주소) · 글이 없으면 rich_text 는 빈 배열 (CA-1)', () => {
+  const file = (id: string, mime: string) => ({ id, name: 'a', mime, size: 1 })
+  const c = commentToApi(
+    {
+      id: 'c3', discussionId: DISC, parent: { kind: 'page', id: PAGE }, authorId: USER, authorName: null, richText: [],
+      files: [file('f1', 'image/png'), file('f2', 'application/pdf'), file('f3', 'text/plain')],
+      createdAt: new Date('2026-11-17T01:02:03.000Z'), editedAt: null,
+    },
+    LINKS,
+  )
+  assert.deepEqual(c.rich_text, [])
+  assert.deepEqual(c.attachments, [
+    { category: 'image', file: LINKS.fileUrl('f1') },
+    { category: 'pdf', file: LINKS.fileUrl('f2') },
+    { category: 'productivity', file: LINKS.fileUrl('f3') },
+  ])
 })
 
 test('봉투 — 노션의 comment 목록', () => {

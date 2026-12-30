@@ -36,6 +36,7 @@
 import type { SessionContext } from '../auth/session-context.ts'
 import { plainTitleOf } from '../block/page.ts'
 import { readPageIcon, type PageIcon } from '../block/page-icon.ts'
+import { commentSummary } from '../comment/comment-files.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { withReadTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { shareGateIn } from '../permissions/acl.ts'
@@ -424,15 +425,16 @@ async function readPropertyNames(tx: Tx, ids: readonly string[]): Promise<Map<st
 
 async function readComments(tx: Tx, ids: readonly string[]): Promise<Map<string, { text: string; deleted: boolean }>> {
   if (ids.length === 0) return new Map()
-  const rows = await tx.query<{ id: string; rich_text: unknown; deleted_at: Date | null }>(
-    `SELECT id, rich_text, deleted_at FROM comment WHERE id = ANY($1::uuid[])`,
+  const rows = await tx.query<{ id: string; rich_text: unknown; files: number; deleted_at: Date | null }>(
+    `SELECT id, rich_text, cardinality(file_ids) AS files, deleted_at FROM comment WHERE id = ANY($1::uuid[])`,
     [ids],
   )
   return new Map(
     rows.map((r) => [
       r.id,
       {
-        text: Array.isArray(r.rich_text) ? toPlainText(r.rich_text as RichTextRun[]) : '',
+        // 글 없이 파일만 있으면 "파일 N개"(CA-1)
+        text: commentSummary(Array.isArray(r.rich_text) ? toPlainText(r.rich_text as RichTextRun[]) : '', r.files),
         deleted: r.deleted_at !== null,
       },
     ]),
