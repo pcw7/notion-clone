@@ -10,7 +10,7 @@
  * 키는 입력칸이 이 처리기를 부르지 않는다.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { groupMemberCountLabel } from '@/lib/editor/mention-label'
 import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 
@@ -28,12 +28,15 @@ export default function CommentMentionMenu({
   onPick,
   onClose,
   bindKeys,
+  live,
 }: {
   workspaceId: string
   query: string
   onPick: (candidate: PickedCandidate) => void
   onClose: () => void
   bindKeys: (handler: MentionKeyHandler | null) => void
+  /** 입력칸에 지금 친 말 — `query` 는 그린 말이라 늦을 수 있다(FX-37). null 이면 `@` 를 벗어났다. */
+  live: () => string | null
 }) {
   // 목록과 그것이 어느 검색어의 답인가를 함께 둔다(FX-26)
   const [found, setFound] = useState<{ for: string; items: Candidate[]; failed: boolean } | null>(null)
@@ -42,7 +45,7 @@ export default function CommentMentionMenu({
   const [active, setActive] = useState(0)
   const pending = useHeldEnter(query, found, () => {
     if (items.length > 0) onPick(items[0]!)
-  })
+  }, live)
 
   useEffect(() => {
     const stop = new AbortController()
@@ -63,7 +66,7 @@ export default function CommentMentionMenu({
     }
   }, [workspaceId, query])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     bindKeys((e) => {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -80,7 +83,8 @@ export default function CommentMentionMenu({
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
         // 고를 것이 없다고 안 뒤거나 `@` 만 쳤으면 가로채지 않는다 · 답을 기다리는 중이면 삼키고 기억한다(FX-26)
-        if (items.length === 0 && (query === '' || !isStaleList(query, found))) return false
+        const typed = live()
+        if (typed === null || (items.length === 0 && (typed === '' || !isStaleList(typed, found)))) return false
         e.preventDefault()
         if (pending.enter(e.repeat) === 'pick' && items.length > 0) onPick(items[Math.min(active, items.length - 1)]!)
         return true
@@ -88,7 +92,7 @@ export default function CommentMentionMenu({
       return false
     })
     return () => bindKeys(null)
-  }, [bindKeys, found, query, items, active, onPick, onClose, pending])
+  }, [bindKeys, found, items, active, onPick, onClose, pending, live])
 
   if (items.length === 0) {
     return loaded ? <p className="px-2 py-1 text-xs text-neutral-500" data-testid="comment-mention-empty">일치하는 사람 · 페이지가 없습니다.</p> : null

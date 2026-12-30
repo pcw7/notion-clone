@@ -390,21 +390,29 @@ export function useMentionMenus({
     return [...reminds, ...dates, ...found, ...create]
   }, [mentionUi.open, mentionUi.query, mentionUi.subPage, pagesOnly, mentionList.items, editable, suggesting])
 
+  /** 편집기에 지금 친 말 — `mentionUi` 는 그린 말이라 늦을 수 있다(FX-37). null 이면 목록이 닫힐 자리다. */
+  const liveMention = useCallback((): string | null => {
+    const state = viewRef.current === null ? null : mentionMenuState(viewRef.current.state)
+    return state?.active === true ? state.query : null
+  }, [viewRef])
+
   // 기억해 둔 Enter(FX-26) — 답이 오면 첫 줄. 캐럿이 옮겨 갔거나 줄이 없으면 아무것도 넣지 않는다. 새 페이지 줄은 **절대 고르지 않는다**
   const mentionPending = useHeldEnter(mentionUi.open ? mentionUi.query : null, mentionAnswer, () => {
     const first = mentionRows[0]
     if (viewRef.current?.state.selection.head === mentionEnterAt.current && first && first.kind !== 'new') pickMention(first)
-  })
+  }, liveMention)
 
   // 멘션 목록의 키 조작 — 슬래시 메뉴와 같은 규칙(IME 조합 중엔 손대지 않고, 먹은 키는 에디터까지 보내지 않는다).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!mentionUi.open) return
     const onKeyDown = (event: KeyboardEvent) => {
       // 편집기 자체가 포커스를 가진 키만(슬래시 메뉴와 같은 까닭 · 8a-2).
       if (event.target !== viewRef.current?.dom) return
       if (event.isComposing) return
+      const typed = liveMention()
+      if (typed === null) return
       // `+` 만 치고 누른 Enter 는 글이다 — 닫고 편집기로 넘긴다(WL-1)
-      if (event.key === 'Enter' && mentionUi.trigger === '+' && mentionUi.query === '' && !mentionArrowed.current) {
+      if (event.key === 'Enter' && mentionUi.trigger === '+' && typed === '' && !mentionArrowed.current) {
         const view = viewRef.current
         view.dispatch(closeMentionMenu(view.state.tr))
         return
@@ -421,8 +429,8 @@ export function useMentionMenus({
         event.preventDefault()
         const candidate = mentionRows[mentionUi.index]
         mentionEnterAt.current = viewRef.current?.state.selection.head ?? 0
-        // 날짜 줄은 지금 친 글로 만든 것이라 기다리지 않는다
-        if (candidate?.kind !== 'date' && mentionPending.enter(event.repeat) !== 'pick') return
+        // 날짜 줄은 그린 글로 만든 것이라 친 글을 다 그렸으면 기다리지 않는다
+        if ((candidate?.kind !== 'date' || typed !== mentionUi.query) && mentionPending.enter(event.repeat) !== 'pick') return
         // 새 페이지 줄은 답이 온 뒤에 누른 Enter 만 만든다 — ↑↓ 로 골랐어도
         if (candidate && !(candidate.kind === 'new' && mentionBusy)) pickMention(candidate)
       } else if (event.key === 'Escape') {
@@ -434,7 +442,7 @@ export function useMentionMenus({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [mentionUi.open, mentionUi.trigger, mentionUi.query, mentionUi.index, mentionRows, mentionBusy, pickMention, mentionPending, viewRef])
+  }, [mentionUi.open, mentionUi.trigger, mentionUi.query, mentionUi.index, mentionRows, mentionBusy, pickMention, mentionPending, viewRef, liveMention])
 
   /**
    * 커스텀 이모지를 고른다(7c-3b) — `:쿼리` 를 이모지 멘션 노드로 바꾼다(`insertCustomEmoji`, 한 트랜잭션). 이름을 맵에 **먼저**

@@ -112,6 +112,11 @@ export function CommentField({
     keysRef.current = handler
   }, [])
 
+  const liveQuery = useCallback((): string | null => {
+    const now = viewRef.current === null ? null : triggerOf(viewRef.current.state)
+    return now !== null && now.start !== dismissedRef.current ? now.query : null
+  }, [])
+
   const newState = useCallback((runs: readonly RichTextRun[]): EditorState => {
     const { nameOf, emojiOf } = latest.current.names
     const doc = runsToCommentDoc(runs, { nameOf: (t) => nameOf(t) ?? pickedNames.get(t.id) ?? null, emojiOf })
@@ -307,6 +312,7 @@ export function CommentField({
             setTrigger(null)
           }}
           bindKeys={bindKeys}
+          live={liveQuery}
         />
       )}
     </div>
