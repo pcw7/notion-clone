@@ -424,6 +424,19 @@ export async function removeGuestIn(
   reason?: 'no_access',
 ): Promise<GuestManageResult<{ pages: number }>> {
   if (!canManageGuests(ctx.role)) return refuse('forbidden')
+  return retireGuestIn(tx, ctx, userId, reason ? { reason } : {})
+}
+
+/**
+ * 게스트를 빼는 몸 — **누가 부를 수 있는지는 부르는 쪽이 물었다**(남을 빼는 것은 `removeGuestIn` 의 역할 게이트 · 자기가 나가는 것은
+ * `leaveWorkspace`(GL-1) — 자기 자신이라 역할을 묻지 않는다). 활성 게스트가 아니면 `not_found`. `extra` 는 감사 메타데이터에 싣는다.
+ */
+export async function retireGuestIn(
+  tx: Tx,
+  ctx: SessionContext,
+  userId: string,
+  extra: { readonly reason?: 'no_access'; readonly left?: true },
+): Promise<GuestManageResult<{ pages: number }>> {
   if (!(await lockGuest(tx, ctx, userId))) return refuse('not_found')
   const dropped = await dropGrantsOf(tx, ctx, { type: 'user', id: userId })
   if (!dropped.ok) return refuse('would_orphan')
@@ -435,7 +448,7 @@ export async function removeGuestIn(
   await membershipChanged(tx, ctx, userId)
   await recordForContextIn(tx, ctx, 'workspace.member_removed', {
     target: { type: 'user', id: userId },
-    metadata: { role: 'guest', pages: dropped.nodes, ...(reason ? { reason } : {}) },
+    metadata: { role: 'guest', pages: dropped.nodes, ...extra },
   })
   return { ok: true, value: { pages: dropped.nodes } } as const
 }

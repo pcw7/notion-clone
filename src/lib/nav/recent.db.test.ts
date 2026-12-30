@@ -26,9 +26,9 @@ import { trashPage } from '../block/trash.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import {
   addFavorite,
-  isFavorite,
   listFavorites,
   listRecent,
+  readPageMarks,
   recordVisit,
   removeFavorite,
 } from './recent.ts'
@@ -153,14 +153,15 @@ describe('즐겨찾기', () => {
   test('넣고 빼고 상태를 묻는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const page = await newPage('별 붙일 페이지')
-    assert.equal(await isFavorite(fx.owner.ctx, page), false)
+    const isFavorite = async () => (await readPageMarks(fx.owner.ctx, page)).favorite
+    assert.equal(await isFavorite(), false)
 
     await addFavorite(fx.owner.ctx, page)
-    assert.equal(await isFavorite(fx.owner.ctx, page), true)
+    assert.equal(await isFavorite(), true)
     assert.ok((await listFavorites(fx.owner.ctx)).some((f) => f.id === page))
 
     await removeFavorite(fx.owner.ctx, page)
-    assert.equal(await isFavorite(fx.owner.ctx, page), false)
+    assert.equal(await isFavorite(), false)
   })
 
   test('두 번 넣어도 한 번만 들어간다', async (t) => {

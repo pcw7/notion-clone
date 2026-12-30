@@ -20,6 +20,7 @@ import { recordAuditIn, recordForContextIn } from '../audit/audit.ts'
 import { withCommandTransaction, type Tx } from '../db/tx.ts'
 import { canHoldAdminRole } from '../auth/admin-caps.ts'
 import { clearAdminRoleIn } from './admin-role.ts'
+import { retireGuestIn } from './guest.ts'
 import { DEFAULT_TEAMSPACE_ROLES, joinDefaultTeamspaces, lastOwnedTeamspaces } from './teamspace.ts'
 // 누가 누구를 무엇으로 — 화면과 같은 함수(DB 없는 순수 모듈 · 정본 ⑧)
 import { canManageMembers, isMemberRole, mayManage, type MemberRole } from './member-rules.ts'
@@ -37,6 +38,8 @@ export type MemberManageFailure =
   | 'self'
   /** 그 사람이 마지막 owner 인 teamspace 가 있다(③) — `teamspaces` 가 그 이름들이다. */
   | 'teamspace_last_owner'
+  /** 게스트의 나가기(GL-1) — 부여를 거두면 관리할 사람이 남지 않는 페이지가 생긴다. */
+  | 'would_orphan'
 
 export type MemberManageResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -139,12 +142,17 @@ export async function removeMember(
 
 /**
  * 스스로 나간다(정본 ⑨ · 14 F-14-10 *"Leave workspace"*) — 내보내기와 같은 몸(`retireIn`)이다: 마지막 활성 owner · teamspace 의 마지막
- * 행동할 수 있는 owner 는 나가지 못하고, M1 이다. 활성 · 게스트 아닌 사람만(게스트 · 이미 나간 사람은 `not_found`). 감사 로그에
- * `left: true`.
+ * 행동할 수 있는 owner 는 나가지 못하고, M1 이다. **게스트**(GL-1)는 게스트 내보내기의 몸(`retireGuestIn`) — 받은 부여를 모두 거둔다.
+ * 이미 나간 사람은 `not_found`. 감사 로그에 `left: true`.
  */
-export async function leaveWorkspace(ctx: SessionContext): Promise<MemberManageResult<{ readonly role: MemberRole }>> {
+export async function leaveWorkspace(ctx: SessionContext): Promise<MemberManageResult<{ readonly role: MemberRole | 'guest' }>> {
   if (!isLoginSession(ctx)) return refuse('forbidden')
   return withCommandTransaction(async (tx) => {
+    // 게스트인지는 세션의 역할이 아니라 지금의 행으로 가른다(그 사이에 멤버로 올랐을 수 있다)
+    const guest = await retireGuestIn(tx, ctx, ctx.userId, { left: true })
+    if (guest.ok) return { ok: true, value: { role: 'guest' } } as const
+    // 게스트는 관리자를 가질 수 없어 `would_orphan` 은 옛 데이터에서만 난다
+    if (guest.reason === 'would_orphan') return refuse('would_orphan')
     const owners = await lockOwners(tx, ctx.workspaceId)
     const role = await lockTarget(tx, ctx.workspaceId, ctx.userId)
     if (role === null) return refuse('not_found')

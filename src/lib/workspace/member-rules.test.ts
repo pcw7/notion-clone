@@ -46,9 +46,10 @@ describe('② 선택지와 판정이 같다', () => {
 })
 
 describe('④ 스스로 나가기(10o-3)', () => {
-  test('게스트 아닌 멤버급 넷만', () => {
+  test('멤버급 넷과 게스트(GL-1) — 모르는 역할은 아니다', () => {
     for (const role of MEMBER_ROLES) assert.equal(canLeaveWorkspace(role), true, role)
-    assert.equal(canLeaveWorkspace('guest'), false)
+    assert.equal(canLeaveWorkspace('guest'), true)
+    assert.equal(canLeaveWorkspace('bot'), false)
   })
 })
 

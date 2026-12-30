@@ -44,6 +44,9 @@ export function roleChangedNotice(name: string, to: string, teamspaces: number):
 export const LEAVE_NOTICE =
   '나가면 이 워크스페이스의 페이지에 더는 들어올 수 없습니다. 30일 안에 다시 초대받으면 받은 페이지 · 그룹 · 팀스페이스가 그대로 돌아옵니다.'
 
+/** 게스트의 나가기 전 한 줄(GL-1) — 멤버와 달리 받은 부여를 거두므로 돌아오지 않는다. */
+export const GUEST_LEAVE_NOTICE = '공유받은 페이지를 모두 잃습니다. 다시 초대받아도 저절로 돌아오지 않습니다.'
+
 /** 나가기의 거부 — 자기 이야기로 말한다(내보내기의 문구는 "이 사람"이다). */
 export function leaveFailureMessage(reason: unknown, teamspaces?: readonly string[]): string {
   switch (reason) {
@@ -55,6 +58,8 @@ export function leaveFailureMessage(reason: unknown, teamspaces?: readonly strin
     }
     case 'not_found':
       return '이미 이 워크스페이스에 없습니다.'
+    case 'would_orphan':
+      return '나가면 관리할 사람이 남지 않는 페이지가 있습니다. 먼저 다른 사람에게 전체 권한을 주세요.'
     default:
       return '나가지 못했습니다.'
   }

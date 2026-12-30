@@ -44,7 +44,7 @@ export default async function run(e2e) {
         JSON.stringify({ path: await evaluate('location.pathname'), status: await statusOf(leaver.userId) }))
 
       const guestGeneral = await (await fetch(GENERAL, { headers: { cookie: `nc_session=${guest.token}` } })).text()
-      check('게스트에게는 나가기 패널이 없다(이 길이 아니다)', !guestGeneral.includes('data-testid="leave-panel"'))
+      check('게스트에게도 나가기 패널이 선다(GL-1 · 누르는 것은 gl-1 절)', guestGeneral.includes('data-testid="leave-panel"'))
     } finally {
       await send('Network.setCookie', { name: 'nc_session', value: session, domain: 'localhost', path: '/', httpOnly: true })
     }

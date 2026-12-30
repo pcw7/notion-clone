@@ -34,7 +34,8 @@ import { listBacklinks } from '@/lib/block/link-edges'
 import { loadMentionLabels, mentionIdsOf } from '@/lib/block/mention-candidates'
 import { readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
 import { withReadTransaction } from '@/lib/db/tx'
-import { isFavorite, recordVisit } from '@/lib/nav/recent'
+import { readPageMarks, recordVisit } from '@/lib/nav/recent'
+import { LeavePageButton } from './leave-page-lazy'
 import { noAccessState } from '@/lib/permissions/access-request'
 import { lockNote, pageLockState } from '@/lib/permissions/lock'
 import { ExportButton } from '../export-button'
@@ -173,14 +174,15 @@ export async function PageContentBase({
 
   // 본문은 Y.Doc 이 정본이다(판결 X-1 · CRDT 6d) — 협업 편집기가 그 상태로 시작하고 협업 서버에 붙는다. 행으로 만든 문서는
   // 더 이상 화면이 읽지 않고, 참조 제목만 따로 받는다(참조 노드는 제목을 싣지 않는다 — §3.2-22).
-  const [ancestors, children, state, pageRefs, access, moveTeamspaces, favorite, openThreads, lock, history, rowPage, subscription, offlineAllowed, aiEntry, skillView] = await Promise.all([
+  const [ancestors, children, state, pageRefs, access, moveTeamspaces, marks, openThreads, lock, history, rowPage, subscription, offlineAllowed, aiEntry, skillView] = await Promise.all([
     listAncestors(ctx, page),
     listChildPages(ctx, page.id),
     loadDocState(ctx, page.id),
     loadPageRefLabels(ctx, page.id),
     pageAccess(ctx, page.id),
     listTeamspaceDestinations(ctx),
-    isFavorite(ctx, page.id),
+    // 즐겨찾기 · 나가기 단추(GL-1) — 질의 하나
+    readPageMarks(ctx, page.id),
     // 버튼에 띄울 수만 먼저 읽는다 — 패널을 열기 전에 목록을 한 번 더 부르지 않으려고.
     listDiscussions(ctx, page.id, { resolved: false }),
     // 잠금(7f-1) — 본문 · 제목의 편집 여부는 `access` 가 이미 담는다(잠긴 페이지는 view). 이것은 "잠김" 표시와 버튼용이다.
@@ -327,7 +329,7 @@ export async function PageContentBase({
           />
           {/* 행의 권한 · 자리는 데이터베이스가 정한다 — 공유 · 옮기기는 행에 세우지 않는다(8f-1 · §7). 복제(DR-1) · 내보내기(RX-1)는 읽는 일이라 세운다(페이지 메뉴 안) */}
           {rowPage === null && <SharePanel workspaceId={workspaceId} pageId={page.id} initialOpen={shareOpen} />}
-          <FavoriteButton workspaceId={workspaceId} pageId={page.id} initial={favorite} />
+          <FavoriteButton workspaceId={workspaceId} pageId={page.id} initial={marks.favorite} />
           {/*
             페이지 메뉴(디자인-2b · 노션: 복제 · 옮기기 · 버전 기록 · 잠금 · 휴지통은 "···" 안) — 안의 부품은 메뉴 줄 모양이 되고 패널은
             카드 자리에 연다(`page-menu.tsx`).
@@ -413,6 +415,8 @@ export async function PageContentBase({
               // 커맨드 팔레트의 "휴지통으로 보내기"(CP-2) — 고칠 수 있는 사람에게만
               inPalette={access === 'edit'}
             />
+            {/* 받은 페이지에서 나가기(GL-1) — 직접 부여가 있고 전체 권한이 아닐 때만 · 역할과 무관 */}
+            {marks.leavable && <LeavePageButton workspaceId={workspaceId} pageId={page.id} />}
             {/* 편집 이력(ED-1 · F-11-15) — 노션의 "···" 맨 아래 · 이력이 아니라 최신 1건 */}
             <PageMenuDivider />
             <div data-testid="page-edit-info" className="flex flex-col gap-0.5 px-2 py-1.5 text-xs leading-snug text-neutral-400">

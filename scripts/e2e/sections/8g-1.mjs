@@ -91,13 +91,16 @@ export default async function run(e2e) {
         && mateRename.status === 403 && mateSelf.ok,
       JSON.stringify([mateHtml.includes('data-section="workspace.security"'), mateHtml.includes('setting-readonly-note'), mateRename.status, mateSelf.status]))
 
-    // 게스트 — 내 계정만 · 워크스페이스 절을 주소로 열어도 프로필이다
+    // 게스트 — 내 계정 · 워크스페이스의 일반 절은 나가기만(GL-1) · 볼 수 없는 절을 주소로 열면 프로필이다
     const visitor = await joinAs(workspaceId, await createUser(`설정의 게스트 ${stamp}`), 'guest')
-    const guestHtml = await (await fetch(`${BASE}/w/${workspaceId}/settings?s=workspace.general`, { headers: { ...json, cookie: `nc_session=${visitor.token}` } })).text()
-    check('게스트에게는 내 계정만 선다 — 워크스페이스 절을 주소로 열어도 프로필이다',
-      guestHtml.includes('data-section="account.profile"') && !guestHtml.includes('data-section="workspace.general"')
-        && /data-testid="settings-title"[^>]*>프로필</.test(guestHtml) && !guestHtml.includes('data-setting-key="workspace.name"'),
-      String(guestHtml.includes('data-section="workspace.general"')))
+    const asVisitor = { headers: { ...json, cookie: `nc_session=${visitor.token}` } }
+    const guestHtml = await (await fetch(`${BASE}/w/${workspaceId}/settings?s=workspace.general`, asVisitor)).text()
+    const lockedHtml = await (await fetch(`${BASE}/w/${workspaceId}/settings?s=workspace.security`, asVisitor)).text()
+    check('게스트의 워크스페이스 일반 절에는 나가기만 선다 — 이름 설정이 없다 · 보안 절을 주소로 열면 프로필이다',
+      guestHtml.includes('data-testid="leave-panel"') && !guestHtml.includes('data-setting-key="workspace.name"')
+        && !guestHtml.includes(`value="${wsName}"`) && !lockedHtml.includes('data-section="workspace.security"')
+        && /data-testid="settings-title"[^>]*>프로필</.test(lockedHtml),
+      JSON.stringify([guestHtml.includes('data-testid="leave-panel"'), lockedHtml.includes('data-section="workspace.security"')]))
 
     // 되돌린다 — 뒤 절이 이름을 보지 않지만 다음 판을 위해
     await fetch(settingsApi('account.name'), { method: 'PUT', headers: authed, body: JSON.stringify({ value: originalName }) })

@@ -67,7 +67,7 @@ export const SETTING_PANELS = [
   // 관리 역할(AR-2 · F-17-13) — owner 의 로그인 세션만(`canManageAdminRoles` — 명령의 사람 문과 같은 함수). 요금제(Enterprise)가 아니면 패널이 그렇다고 말한다.
   { id: 'admin-roles', section: 'workspace.people', visible: (ctx: SessionContext) => canManageAdminRoles(ctx) },
   { id: 'export', section: 'workspace.general', visible: (ctx: SessionContext) => canExportWorkspace(ctx) },
-  // 스스로 나가기(10o-3) — 게스트 아닌 멤버. 일반 절의 끝("위험 구역"). 마지막 owner 인지는 명령(`leaveWorkspace`)이 센다.
+  // 스스로 나가기(10o-3) — 멤버와 게스트(GL-1). 일반 절의 끝("위험 구역"). 마지막 owner 인지는 명령(`leaveWorkspace`)이 센다.
   { id: 'leave', section: 'workspace.general', visible: (ctx: SessionContext) => canLeaveWorkspace(ctx.role) },
   // 워크스페이스 삭제(AD-1) — 소유자만(위임 컨텍스트 아님). 일반 절의 끝("위험 구역"). 판정은 `deleteWorkspace` 가 다시 한다.
   { id: 'delete', section: 'workspace.general', visible: (ctx: SessionContext) => canDeleteWorkspace(ctx) },
