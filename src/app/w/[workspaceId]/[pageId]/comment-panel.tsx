@@ -30,11 +30,11 @@ import dynamic from 'next/dynamic'
 import type { EmojiLabel, ReactionView } from './comment-reactions'
 import { overlapMessages, previewOf } from '@/lib/comment/overlap-messages'
 import { withViaApi } from '@/lib/api/via-api'
-import Link from '@/app/link'
-import { PageIconView } from '../page-icon-view'
-import { DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
-import { CommentField, type FieldValue } from './comment-field'
-import { draftToRuns, runsToDraft } from '@/lib/comment/comment-draft'
+import type { PageIcon } from '@/lib/block/page-icon'
+import { CommentField } from './comment-field'
+import { CommentText } from './comment-text'
+import type { MentionNames } from '@/lib/comment/comment-schema'
+import { customEmojiIdOf } from '@/lib/editor/mention-label'
 import { mentionTarget, type MentionTarget, type RichTextRun } from '@/lib/contracts/rich-text'
 import { commentLinkPath } from '@/lib/comment/link'
 import { copyText } from '@/lib/editor/copy-text'
@@ -106,10 +106,7 @@ const LEVELS: readonly { value: string; label: string }[] = [
   { value: 'none', label: '받지 않기' },
 ]
 
-const EMPTY_FIELD: FieldValue = { text: '', mentions: [] }
-
-/** 글 입력값 → 서버에 보낼 런(`@이름` 이 남아 있는 멘션은 멘션 런이다 — CM-1). */
-const runsOf = (v: FieldValue): RichTextRun[] => draftToRuns(v.text, v.mentions)
+const EMPTY_FIELD: readonly RichTextRun[] = []
 
 const when = (iso: string): string => new Date(iso).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -134,11 +131,13 @@ export function CommentPanelBody({
   const [state, setState] = useState<PanelState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [draft, setDraft] = useState<FieldValue>(EMPTY_FIELD)
+  const [draft, setDraft] = useState<readonly RichTextRun[]>(EMPTY_FIELD)
   const [replyTo, setReplyTo] = useState<string | null>(null)
-  const [replyDraft, setReplyDraft] = useState<FieldValue>(EMPTY_FIELD)
-  /** 고치는 중 — `lossy` 는 서식 · 링크가 있던 코멘트(고치면 글만 남는다는 안내). */
-  const [editing, setEditing] = useState<{ id: string; value: FieldValue; lossy: boolean } | null>(null)
+  const [replyDraft, setReplyDraft] = useState<readonly RichTextRun[]>(EMPTY_FIELD)
+  /** 고치는 중 — 서식 · 멘션은 입력칸이 그대로 들고 있다(CF-1). */
+  const [editing, setEditing] = useState<{ id: string; value: readonly RichTextRun[] } | null>(null)
+  /** 본문의 커스텀 이모지 이름(CF-1) — 반응의 것(`state.emoji`)에 없는 것만 묻는다. */
+  const [textEmoji, setTextEmoji] = useState<Record<string, EmojiLabel | null>>({})
   /** 페이지 멘션의 지금 제목(모르거나 볼 수 없으면 null) — 사람은 `members` 에서 읽는다. */
   const [pageTitles, setPageTitles] = useState<Record<string, string | null>>({})
   const [groupNames, setGroupNames] = useState<Record<string, string | null>>({})
@@ -291,21 +290,26 @@ export function CommentPanelBody({
     if (state === null) return
     const missing = new Set<string>()
     const missingGroups = new Set<string>()
+    const missingEmoji = new Set<string>()
     for (const t of state.discussions)
       for (const c of t.comments)
         for (const r of c.richText) {
+          const emojiId = customEmojiIdOf(r.mention)
+          if (emojiId !== null && !Object.hasOwn(textEmoji, emojiId) && !Object.hasOwn(state.emoji ?? {}, emojiId)) missingEmoji.add(emojiId)
           const m = mentionTarget(r)
           if (m?.kind === 'page' && !Object.hasOwn(pageTitles, m.id)) missing.add(m.id)
           if (m?.kind === 'group' && !Object.hasOwn(groupNames, m.id)) missingGroups.add(m.id)
         }
-    if (missing.size === 0 && missingGroups.size === 0) return
+    if (missing.size === 0 && missingGroups.size === 0 && missingEmoji.size === 0) return
     const ids = [...missing]
     const groupIds = [...missingGroups]
+    const emojiIds = [...missingEmoji]
     let alive = true
-    fetch(`/api/workspaces/${workspaceId}/mention-labels?pages=${ids.join(',')}&groups=${groupIds.join(',')}`)
+    fetch(`/api/workspaces/${workspaceId}/mention-labels?pages=${ids.join(',')}&groups=${groupIds.join(',')}&emoji=${emojiIds.join(',')}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { pages?: Record<string, string | null>; groups?: Record<string, string | null>; databases?: Record<string, true>; pageIcons?: Record<string, PageIcon> } | null) => {
+      .then((data: { pages?: Record<string, string | null>; groups?: Record<string, string | null>; databases?: Record<string, true>; pageIcons?: Record<string, PageIcon>; emoji?: Record<string, EmojiLabel | null> } | null) => {
         if (!alive || data === null) return
+        if (emojiIds.length > 0) setTextEmoji((prev) => ({ ...prev, ...Object.fromEntries(emojiIds.map((id) => [id, data.emoji?.[id] ?? null])) }))
         const dbIds = ids.filter((id) => data.databases?.[id] === true)
         if (dbIds.length > 0) setDatabases((prev) => ({ ...prev, ...Object.fromEntries(dbIds.map((id) => [id, data.pageIcons?.[id] ?? null])) }))
         if (ids.length > 0) setPageTitles((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, data.pages?.[id] ?? null])) }))
@@ -315,7 +319,7 @@ export function CommentPanelBody({
     return () => {
       alive = false
     }
-  }, [state, pageTitles, groupNames, workspaceId])
+  }, [state, pageTitles, groupNames, textEmoji, workspaceId])
 
   /** 멘션이 가리키는 지금 이름 — 사람은 멤버 목록에서, 그룹은 이름 맵에서, 페이지는 제목 맵에서. 모르면 null. */
   const targetName = (t: MentionTarget): string | null =>
@@ -325,35 +329,11 @@ export function CommentPanelBody({
         ? (groupNames[t.id] ?? null)
         : (pageTitles[t.id] ?? null)
 
-  /** 코멘트 본문 — 멘션은 칩(사람)이나 링크(페이지)로. */
-  const bodyOf = (runs: readonly RichTextRun[]) =>
-    runs.map((run, i) => {
-      const t = mentionTarget(run)
-      if (t === null) return <span key={i}>{run.plain_text ?? ''}</span>
-      const label = runsToDraft([run], targetName).text
-      const chip = 'rounded bg-neutral-100 px-1 text-blue-700 dark:bg-neutral-800 dark:text-blue-300'
-      if (t.kind === 'group') {
-        return (
-          <span key={i} data-testid="comment-mention" data-mention-kind="group" data-group-id={t.id} className={`${chip} ring-1 ring-blue-200 dark:ring-blue-900`}>
-            {label}
-          </span>
-        )
-      }
-      return t.kind === 'user' ? (
-        <span key={i} data-testid="comment-mention" data-user-id={t.id} className={chip}>
-          {label}
-        </span>
-      ) : Object.hasOwn(databases, t.id) ? (
-        <Link key={i} href={`/w/${workspaceId}/db/${t.id}`} data-testid="comment-mention" data-page-id={t.id} data-mention-database="true" className={`${chip} hover:underline`}>
-          <PageIconView icon={databases[t.id]} fallback glyph={DATABASE_GLYPH} className="mr-0.5 align-[-0.125em]" />
-          {label}
-        </Link>
-      ) : (
-        <Link key={i} href={`/w/${workspaceId}/${t.id}`} data-testid="comment-mention" data-page-id={t.id} className={`${chip} hover:underline`}>
-          {label}
-        </Link>
-      )
-    })
+  /** 본문 · 입력칸의 멘션이 보일 이름(CF-1 — 그리기는 `comment-text.tsx`). */
+  const names: MentionNames = {
+    nameOf: targetName,
+    emojiOf: (id) => (state?.emoji !== undefined && Object.hasOwn(state.emoji, id) ? state.emoji[id] : textEmoji[id]),
+  }
 
   const showFilter = (wantResolved: boolean) => {
     setResolved(wantResolved)
@@ -521,10 +501,11 @@ export function CommentPanelBody({
                         className="flex flex-col gap-1"
                         onSubmit={(e) => {
                           e.preventDefault()
+                          if (busy) return // `Mod+Enter` 는 꺼진 단추를 지나친다
                           void send(actionUrl, {
                             action: 'edit',
                             commentId: comment.id,
-                            richText: runsOf(editing.value),
+                            richText: editing.value,
                           }).then((done) => {
                             if (done) setEditing(null)
                           })
@@ -534,13 +515,10 @@ export function CommentPanelBody({
                           workspaceId={workspaceId}
                           ariaLabel="코멘트 고치기"
                           value={editing.value}
-                          onChange={(value) => setEditing({ id: comment.id, value, lossy: editing.lossy })}
+                          onChange={(value) => setEditing({ id: comment.id, value })}
+                          names={names}
+                          autoFocus
                         />
-                        {editing.lossy && (
-                          <p data-testid="comment-edit-lossy" className="text-xs text-neutral-500">
-                            굵게 · 링크 같은 서식은 고치면 사라지고 글만 남습니다.
-                          </p>
-                        )}
                         <div className="flex gap-1">
                           <button type="submit" disabled={busy} className={SMALL_BUTTON}>
                             저장
@@ -552,7 +530,7 @@ export function CommentPanelBody({
                       </form>
                     ) : (
                       <>
-                        <p className="whitespace-pre-wrap text-sm">{bodyOf(comment.richText)}</p>
+                        <CommentText workspaceId={workspaceId} runs={comment.richText} names={names} databases={databases} />
                         {/* 반응(7c-3d-1 · 정본 §3.9 [보강] 반응 화면) — 누를 수 있는가는 서버가 준 canComment 하나로. */}
                         <CommentReactions
                           workspaceId={workspaceId}
@@ -569,10 +547,7 @@ export function CommentPanelBody({
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => {
-                                const d = runsToDraft(comment.richText, targetName)
-                                setEditing({ id: comment.id, value: { text: d.text, mentions: d.mentions }, lossy: d.lossy })
-                              }}
+                              onClick={() => setEditing({ id: comment.id, value: comment.richText })}
                               className={SMALL_BUTTON}
                             >
                               고치기
@@ -628,10 +603,11 @@ export function CommentPanelBody({
                     className="flex flex-col gap-1"
                     onSubmit={(e) => {
                       e.preventDefault()
+                      if (busy) return
                       void send(actionUrl, {
                         action: 'reply',
                         discussionId: thread.id,
-                        richText: runsOf(replyDraft),
+                        richText: replyDraft,
                       }).then((done) => {
                         if (done) {
                           setReplyDraft(EMPTY_FIELD)
@@ -654,9 +630,10 @@ export function CommentPanelBody({
               className="flex flex-col gap-1 border-t border-neutral-200 pt-3 dark:border-neutral-800"
               onSubmit={(e) => {
                 e.preventDefault()
+                if (busy) return
                 void send(pageUrl, {
                   action: 'open',
-                  richText: runsOf(draft),
+                  richText: draft,
                 }).then((done) => {
                   if (done) setDraft(EMPTY_FIELD)
                 })

@@ -35,7 +35,8 @@ export type LinkRef = {
 }
 
 function hrefOf(node: PmNode): string | null {
-  const mark = blockSchema.marks.link.isInSet(node.marks)
+  // 그 노드의 스키마에서 묻는다 — 코멘트 입력칸(CF-1)도 이 함수를 쓴다
+  const mark = node.type.schema.marks.link.isInSet(node.marks)
   return typeof mark?.attrs.href === 'string' ? mark.attrs.href : null
 }
 

@@ -206,7 +206,8 @@ function markRule(markName: string, delimiter: string): InputRule {
     const inner = match[1]
     if (inner === undefined) return null
 
-    const markType = blockSchema.marks[markName]
+    // 입력 중인 문서의 스키마에서 — 코멘트 입력칸(CF-1)도 같은 규칙을 쓴다
+    const markType = state.schema.marks[markName]
     // match[0] 은 앞의 한 글자를 포함할 수 있다. 실제 구분자 시작 위치를 잡는다.
     const openOffset = match[0].length - (inner.length + delimiter.length * 2)
     const from = start + openOffset
@@ -227,12 +228,13 @@ function markRule(markName: string, delimiter: string): InputRule {
  * 순서가 중요하다. `**` 가 `*` 보다 **먼저** 와야 `**굵게**` 가 기울임으로
  * 해석되지 않는다.
  */
+export function markInputRules(): InputRule[] {
+  return [markRule('bold', '**'), markRule('italic', '*'), markRule('strikethrough', '~~'), markRule('code', '`')]
+}
+
 export function inlineInputRules(): InputRule[] {
   return [
-    markRule('bold', '**'),
-    markRule('italic', '*'),
-    markRule('strikethrough', '~~'),
-    markRule('code', '`'),
+    ...markInputRules(),
     // 인라인 수식(Phase 2 1b) — `$$식$$`. 코드 블록 안에서는 입력 규칙이 돌지 않는다(`code: true`).
     inlineEquationInputRule(),
   ]

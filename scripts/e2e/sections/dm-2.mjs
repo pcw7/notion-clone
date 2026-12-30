@@ -36,7 +36,7 @@ export default async function run(e2e) {
         opened = await waitFor(`!!document.querySelector('${PANEL}')`, 4000)
       }
       check('전제 — 코멘트 패널이 열린다', opened)
-      check('새 코멘트 입력칸에 쓴다', await clickSelector('textarea[aria-label="새 코멘트"]'))
+      check('새 코멘트 입력칸에 쓴다', await clickSelector('[aria-label="새 코멘트"]'))
       await typeText('표 @')
       for (const ch of name) await typeText(ch)
       const option = `[data-testid="comment-mention-option"][data-id="${db.id}"]`

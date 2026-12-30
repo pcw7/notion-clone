@@ -22,7 +22,10 @@ export default async function run(e2e) {
     const PANEL = '[role="dialog"][aria-label="코멘트"]'
     const THREAD = 'article[aria-label="코멘트 스레드"]'
     const optionB = `[data-testid="comment-mention-option"][data-id="${B}"]`
-    const valueOf = (label) => evaluate(`document.querySelector('textarea[aria-label="${label}"]')?.value ?? null`)
+    // 입력칸(CF-1 — 작은 편집기)의 글은 줄마다의 textContent 다
+    const fieldText = (label) => `(() => { const f = document.querySelector('[aria-label="${label}"]')
+      return f === null ? null : [...f.querySelectorAll('p')].map((p) => p.textContent).join('\\n') })()`
+    const valueOf = (label) => evaluate(fieldText(label))
     const chipB = `${PANEL} [data-testid="comment-mention"][data-user-id="${B}"]`
     const openPanel = async (pageId) => {
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageId}` })
@@ -56,7 +59,7 @@ export default async function run(e2e) {
 
     // ① 새 토론 — `@` → 한글 조합 중의 Enter 는 고르지 않는다 → 조합을 끝낸 뒤의 Enter 는 고른다 → 보낸다.
     check('코멘트 패널이 열린다', await openPanel(pageA))
-    check('새 코멘트 입력칸에 쓴다', await clickSelector('textarea[aria-label="새 코멘트"]'))
+    check('새 코멘트 입력칸에 쓴다', await clickSelector('[aria-label="새 코멘트"]'))
     await typeText('안녕 @')
     await send('Input.imeSetComposition', { text: '코멘트멘션', selectionStart: 5, selectionEnd: 5 })
     check('조합 중에도 후보가 뜬다(사람)', await waitFor(`!!document.querySelector('${optionB}')`, 8000))
@@ -69,7 +72,7 @@ export default async function run(e2e) {
     check('이름을 다 치면 후보가 그 사람 하나로 좁혀진다', await waitFor(`!!document.querySelector('${optionB}')`, 8000))
     await key('Enter')
     check('★ 조합을 끝낸 뒤의 Enter 는 고른다 — "@이름 " 이 들어가고 목록이 닫힌다',
-      (await waitFor(`document.querySelector('textarea[aria-label="새 코멘트"]')?.value === ${JSON.stringify(`안녕 @${bName} `)}`, 5000))
+      (await waitFor(`${fieldText('새 코멘트')} === ${JSON.stringify(`안녕 @${bName} `)}`, 5000))
         && (await evaluate(`!document.querySelector('[data-testid="comment-mention-menu"]')`)),
       String(await valueOf('새 코멘트')))
     await typeText('확인 부탁')
@@ -100,10 +103,11 @@ export default async function run(e2e) {
         && (await evaluate(`document.querySelector(${JSON.stringify(pageChip)}).getAttribute('href')`)) === `/w/${workspaceId}/${targetPage}`)
 
     check('고치기를 누른다', await clickIn(THREAD, '고치기'))
-    check('고치기 입력칸에 @이름 글로 펼쳐진다', await waitFor(`document.querySelector('textarea[aria-label="코멘트 고치기"]')?.value === ${JSON.stringify(`API로 쓴 @${bName} 와 @${targetTitle}`)}`, 5000),
+    check('고치기 입력칸에 @이름 글로 펼쳐진다', await waitFor(`${fieldText('코멘트 고치기')} === ${JSON.stringify(`API로 쓴 @${bName} 와 @${targetTitle}`)}`, 5000),
       String(await valueOf('코멘트 고치기')))
-    check('서식이 없으니 "서식은 사라진다" 안내는 없다', await evaluate(`!document.querySelector('[data-testid="comment-edit-lossy"]')`))
-    await evaluate(`(() => { const t = document.querySelector('textarea[aria-label="코멘트 고치기"]'); t.focus(); t.setSelectionRange(t.value.length, t.value.length) })()`)
+    check('"서식은 사라진다" 안내는 없다', await evaluate(`!document.querySelector('[data-testid="comment-edit-lossy"]')`))
+    check('고치기는 입력칸에 포커스를 둔다', await evaluate(`document.activeElement?.getAttribute('aria-label') === '코멘트 고치기'`))
+    await key('End')
     await typeText(' 글을 더한다')
     check('저장한다', await clickIn(THREAD, '저장'))
     let afterEdit = []
@@ -115,18 +119,21 @@ export default async function run(e2e) {
       mentionIds(afterEdit).join() === `user:${B},page:${targetPage}` && toPlain(afterEdit).includes('글을 더한다'), JSON.stringify(afterEdit))
     check('★ 고친 뒤에도 칩으로 보인다', await waitFor(`!!document.querySelector(${JSON.stringify(chipB)}) && !!document.querySelector(${JSON.stringify(pageChip)})`, 8000))
 
-    // ③ 이름 글자를 고치면 평문이 된다 — 그 사람은 더 이상 멘션되지 않는다.
+    // ③ 멘션을 지우고 글로 치면 평문이다 — 그 사람은 더 이상 멘션되지 않는다(CF-1 — 멘션은 한 글자처럼 통째로 지워진다).
     check('다시 고치기를 누른다', await clickIn(THREAD, '고치기'))
-    await waitFor(`!!document.querySelector('textarea[aria-label="코멘트 고치기"]')`, 5000)
-    await evaluate(`(() => { const t = document.querySelector('textarea[aria-label="코멘트 고치기"]'); t.focus(); const at = t.value.indexOf('@') + 1; t.setSelectionRange(at, at + 1) })()`)
-    await send('Input.insertText', { text: 'X' })
-    check('저장한다(이름 한 글자를 바꾼 채)', await clickIn(THREAD, '저장'))
+    await waitFor(`!!document.querySelector('[aria-label="코멘트 고치기"]')`, 5000)
+    // 첫 멘션 바로 뒤로 — 끝에서 왼쪽으로(좁은 패널에서는 줄이 접혀 `Home` 은 접힌 줄의 앞이다). 뒤의 멘션은 한 글자다
+    for (let i = 0; i < ' 와 '.length + 1 + ' 글을 더한다'.length; i += 1) await key('ArrowLeft')
+    await key('Backspace')
+    check('★ 멘션은 Backspace 한 번에 통째로 지워진다', await waitFor(`${fieldText('코멘트 고치기')}?.startsWith('API로 쓴  와 ') === true`, 5000), String(await valueOf('코멘트 고치기')))
+    await send('Input.insertText', { text: '@X' })
+    check('저장한다(멘션 자리에 글을 친 채)', await clickIn(THREAD, '저장'))
     let plainRuns = afterEdit
     for (let i = 0; i < 40 && mentionIds(plainRuns).includes(`user:${B}`); i += 1) {
       await sleep(250)
       plainRuns = await saved(pageB)
     }
-    check('★ 이름 글자를 고친 멘션은 평문이 되고 나머지(페이지 멘션)는 남는다',
+    check('★ 지우고 글로 친 자리는 평문이 되고 나머지(페이지 멘션)는 남는다',
       mentionIds(plainRuns).join() === `page:${targetPage}` && toPlain(plainRuns).includes('@X'), JSON.stringify(plainRuns))
   } catch (thrown) { await sectionThrew(thrown) } }
 }

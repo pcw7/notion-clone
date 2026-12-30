@@ -170,7 +170,10 @@ export default async function run(e2e) {
       // ⑤ 코멘트 멘션
       const commentPage = (await api('POST', '/pages', { title: `고르개 코멘트 ${stamp}` })).body.page.id
       made.push(commentPage)
-      const FIELD = 'textarea[aria-label="새 코멘트"]'
+      const FIELD = '[aria-label="새 코멘트"]'
+      // 코멘트 입력칸(CF-1 — 작은 편집기)의 글은 줄마다의 textContent 다
+      const FIELD_VALUE = `(() => { const f = document.querySelector('${FIELD}')
+        return f === null ? null : [...f.querySelectorAll('p')].map((p) => p.textContent).join('\\n') })()`
       const MENTIONS = `*/api/workspaces/${workspaceId}/mention-candidates\\?q=*`
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${commentPage}` })
       await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('코멘트'))`, 15000)
@@ -186,31 +189,31 @@ export default async function run(e2e) {
         await key('Enter')
         const held = await caught()
         await sleep(1500)
-        const before = await evaluate(`document.querySelector('${FIELD}').value`)
+        const before = await evaluate(FIELD_VALUE)
         await release()
         return { held, before }
       })
       // 고른 이름 뒤에는 칸이 붙는다 — 친 글(`@이름`)과 가른다
-      const inserted = await waitFor(`document.querySelector('${FIELD}')?.value === ${JSON.stringify(`@${mateName} `)}`, 8000)
+      const inserted = await waitFor(`${FIELD_VALUE} === ${JSON.stringify(`@${mateName} `)}`, 8000)
       check('★ 코멘트 — `@이름` + 곧바로 Enter 는 답을 기다려 그 사람을 넣는다',
-        commented.held && commented.before === `@${mateName}` && inserted, JSON.stringify([commented, await evaluate(`document.querySelector('${FIELD}')?.value`)]))
+        commented.held && commented.before === `@${mateName}` && inserted, JSON.stringify([commented, await evaluate(FIELD_VALUE)]))
       await clickText('코멘트 남기기')
       check('★ 코멘트 — `@이름` 만 든 코멘트도 남고 그 사람에게 멘션 알림이 간다', await inboxHas(commentPage))
       // 첫 답이 오기도 전 — `@` 를 칠 때마다 메뉴가 새로 서므로 처음부터 붙잡는다
-      await waitFor(`document.querySelector('${FIELD}')?.value === ''`, 8000)
+      await waitFor(`${FIELD_VALUE} === ''`, 8000)
       await clickSelector(FIELD)
       const firstAsk = await holding(MENTIONS, async () => {
         await typeText(`@${mateName}`)
         await key('Enter')
         const held = await caught()
         await sleep(800)
-        const before = await evaluate(`document.querySelector('${FIELD}').value`)
+        const before = await evaluate(FIELD_VALUE)
         await release()
         return { held, before }
       })
       check('★ 코멘트 — 목록이 한 번도 서기 전의 Enter 도 줄을 바꾸지 않고 기다렸다가 그 사람을 넣는다',
-        firstAsk.held && firstAsk.before === `@${mateName}` && (await waitFor(`document.querySelector('${FIELD}')?.value === ${JSON.stringify(`@${mateName} `)}`, 8000)),
-        JSON.stringify([firstAsk, await evaluate(`document.querySelector('${FIELD}')?.value`)]))
+        firstAsk.held && firstAsk.before === `@${mateName}` && (await waitFor(`${FIELD_VALUE} === ${JSON.stringify(`@${mateName} `)}`, 8000)),
+        JSON.stringify([firstAsk, await evaluate(FIELD_VALUE)]))
 
       // ⑥ 본문 멘션
       const bodyPage = (await api('POST', '/pages', { title: `고르개 본문 ${stamp}` })).body.page.id

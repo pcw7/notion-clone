@@ -2,20 +2,27 @@
 
 /**
  * 코멘트를 쓰는 창(F-05-07) — 고른 글자와 블록 통째(KM-1)가 같은 창이다. `body-editor.tsx` 에서 떼어 첫 JS 에서 뺐다(편집기가 준비되면 미리 받는다).
+ * 입력칸은 패널과 같은 것이다(CF-1 — 서식 · 링크 · `@`). 본문 편집기의 쪽에는 저장 모양(런)만 오간다.
  */
 
+import { isBlankRuns, trimRuns } from '@/lib/comment/comment-schema'
+import type { RichTextRun } from '@/lib/contracts/rich-text'
+import { CommentField } from './comment-field'
+
 export function CommentComposer({
+  workspaceId,
   composing,
   draft,
   onDraft,
   onSubmit,
   onCancel,
 }: {
+  workspaceId: string
   /** `anchor` 가 null 이면 블록 통째다 — 좌표는 `section` 기준이고 창은 `top + 24` 에 선다. */
   composing: { anchor: unknown; quoted: string; left: number; top: number }
-  draft: string
-  onDraft: (value: string) => void
-  onSubmit: () => void
+  draft: readonly RichTextRun[]
+  onDraft: (value: RichTextRun[]) => void
+  onSubmit: (runs: RichTextRun[]) => void
   onCancel: () => void
 }) {
   const block = composing.anchor === null
@@ -32,16 +39,15 @@ export function CommentComposer({
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          onSubmit()
+          if (!isBlankRuns(draft)) onSubmit(trimRuns(draft))
         }}
       >
-        <textarea
-          aria-label={block ? '블록에 남길 코멘트' : '고른 글자에 남길 코멘트'}
+        <CommentField
+          workspaceId={workspaceId}
+          ariaLabel={block ? '블록에 남길 코멘트' : '고른 글자에 남길 코멘트'}
           autoFocus
           value={draft}
-          onChange={(e) => onDraft(e.target.value)}
-          rows={2}
-          className="rounded border border-neutral-300 bg-transparent p-2 text-sm dark:border-neutral-700"
+          onChange={onDraft}
         />
         <div className="flex gap-1">
           <button type="submit" className="rounded border border-neutral-300 px-2 py-0.5 text-xs disabled:opacity-50 dark:border-neutral-700">

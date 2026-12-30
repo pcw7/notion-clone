@@ -5,7 +5,7 @@ import type { EditorView } from '@tiptap/pm/view'
 import type { useRouter } from 'next/navigation'
 import type * as Y from 'yjs'
 
-import { textRun } from '@/lib/contracts/rich-text'
+import type { RichTextRun } from '@/lib/contracts/rich-text'
 import { acceptAnchor, textRangeAnchor } from '@/lib/comment/anchor'
 import { blockCommentMarks, setCommentThreads, type AnchoredThread, type BlockCommentMark } from '@/lib/comment/highlight'
 import { containerAt, findContainerById } from '@/lib/editor/pm-blocks'
@@ -62,7 +62,9 @@ export function useInlineComments({
     left: number
     top: number
   } | null>(null)
-  const [commentDraft, setCommentDraft] = useState('')
+  const [commentDraft, setCommentDraft] = useState<readonly RichTextRun[]>([])
+  /** 보내는 중 — `Mod+Enter` 를 거듭 눌러도 스레드가 둘이 되지 않는다(CF-1). */
+  const sendingRef = useRef(false)
   /** 이 사람이 코멘트를 쓸 수 있는가 — 목록을 읽을 때 서버가 함께 준다. 편집 권한과 다르다. */
   const [canComment, setCanComment] = useState(false)
   /** 키맵은 한 번 정해지므로 단축키는 이 ref 로 본다. */
@@ -133,7 +135,7 @@ export function useInlineComments({
         return
       }
       setComposing({ blockId: target.blockId, anchor, quoted: `“${anchor.quotedText}”`, left: target.left, top: target.top })
-      setCommentDraft('')
+      setCommentDraft([])
     },
     [boundDocRef, setStatus],
   )
@@ -160,7 +162,7 @@ export function useInlineComments({
           // 창은 `top + 24` 에 선다(글자 코멘트의 한 줄 아래) — 블록의 4px 아래가 되게
           top: rect.bottom - box.top - 20,
         })
-        setCommentDraft('')
+        setCommentDraft([])
       })
     },
     [viewRef],
@@ -182,10 +184,10 @@ export function useInlineComments({
     return true
   }, [viewRef, openBlockComposer, composeText])
 
-  const submitComment = useCallback(async () => {
-    if (composing === null) return
-    const text = commentDraft.trim()
-    if (text === '') return
+  /** `runs` 는 창이 다듬은 값이다 — 비었으면 부르지 않는다(`comment-composer.tsx`). */
+  const submitComment = useCallback(async (runs: readonly RichTextRun[]) => {
+    if (composing === null || sendingRef.current) return
+    sendingRef.current = true
     try {
       const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/discussions`, {
         method: 'POST',
@@ -194,7 +196,7 @@ export function useInlineComments({
           action: 'open',
           blockId: composing.blockId,
           anchor: composing.anchor,
-          richText: [textRun(text)],
+          richText: runs,
         }),
       })
       if (!res.ok) {
@@ -204,15 +206,17 @@ export function useInlineComments({
       }
       const data = (await res.json()) as { discussionId?: string }
       setComposing(null)
-      setCommentDraft('')
+      setCommentDraft([])
       await loadThreads()
       // 만든 스레드를 패널에서 보여 준다. 서버가 그려 준 개수도 다시 받는다.
       if (data.discussionId !== undefined) openCommentThread(pageId, data.discussionId)
       router.refresh()
     } catch {
       setStatus({ kind: 'error', message: '연결에 실패했습니다.' })
+    } finally {
+      sendingRef.current = false
     }
-  }, [composing, commentDraft, workspaceId, pageId, loadThreads, router, setStatus])
+  }, [composing, workspaceId, pageId, loadThreads, router, setStatus])
 
   return {
     commentTarget,

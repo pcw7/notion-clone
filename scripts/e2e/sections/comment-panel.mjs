@@ -45,14 +45,14 @@ export default async function run(e2e) {
     const INBOX_FILTER = '[role="group"][aria-label="인박스 필터"]'
     // `li` 로 잡으면 사이드바 트리의 첫 `li` 가 걸린다 — 목록에 이름을 붙여 거기서만 찾는다.
     const INBOX_LIST = 'ul[aria-label="알림 목록"]'
-    // ⚠ 패널의 글은 **입력칸을 빼고** 읽는다. React 는 제어되는 `<textarea>` 의 값을 `defaultValue` 에도 써서 친 글이
-    //   `textContent` 에 들어간다 — 그대로 읽으면 "남기기"를 누른 직후(요청이 가는 동안) 입력칸의 글이 스레드로 보인 것처럼
+    // ⚠ 패널의 글은 **입력칸을 빼고** 읽는다. 입력칸(CF-1 — 작은 편집기)에 친 글은
+    //   `textContent` 에 들어간다 —그대로 읽으면 "남기기"를 누른 직후(요청이 가는 동안) 입력칸의 글이 스레드로 보인 것처럼
     //   통과하고, 곧바로 누른 "답글"이 아직 없는 스레드를 찾다 실패한다. 서버가 느릴 때만 난다(7c-2 에서 겪었다).
     const PANEL_TEXT = `(() => {
         const d = document.querySelector('[role="dialog"][aria-label="코멘트"]')
         if (!d) return null
         const c = d.cloneNode(true)
-        c.querySelectorAll('textarea').forEach((t) => t.remove())
+        c.querySelectorAll('[data-testid="comment-field"]').forEach((t) => t.remove())
         return c.textContent
       })()`
     const commentPanel = async () => (await evaluate(PANEL_TEXT)) ?? '(패널 없음)'
@@ -64,14 +64,14 @@ export default async function run(e2e) {
     // ① 페이지에 코멘트를 남긴다.
     check('코멘트 버튼이 있다', await clickText('코멘트'))
     check('빈 상태를 말해 준다', await panelHas('아직 코멘트가 없습니다'), await commentPanel())
-    check('새 코멘트 입력칸에 쓴다', await clickSelector('textarea[aria-label="새 코멘트"]'))
+    check('새 코멘트 입력칸에 쓴다', await clickSelector('[aria-label="새 코멘트"]'))
     await typeText('이 문단 근거가 뭔가요')
     check('코멘트를 남긴다', await clickText('코멘트 남기기'))
     check('★ 남긴 코멘트가 스레드로 보인다', await panelHas('이 문단 근거가 뭔가요'), await commentPanel())
 
     // ② 답글.
     check('답글 버튼을 누른다', await clickIn(THREAD, '답글'))
-    check('답글 입력칸에 쓴다', await clickSelector('textarea[aria-label="답글"]'))
+    check('답글 입력칸에 쓴다', await clickSelector('[aria-label="답글"]'))
     await typeText('출처를 붙이겠습니다')
     check('답글을 남긴다', await clickIn(THREAD, '답글 남기기'))
     check('★ 답글이 같은 스레드에 붙는다', await panelHas('출처를 붙이겠습니다'), await commentPanel())

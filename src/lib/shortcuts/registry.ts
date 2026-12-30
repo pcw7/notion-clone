@@ -16,7 +16,7 @@
  * 키 표기는 `Mod-Shift-L` 꼴 — `Mod` 는 맥의 ⌘ · 그 밖의 Ctrl. 키맵과 맞출 때는 `normalizeKeys` 로 접어 비교한다(대소문자 · 수식어 차례).
  */
 
-export type ShortcutScope = 'editor' | 'block-selection' | 'table' | 'code' | 'global' | 'database'
+export type ShortcutScope = 'editor' | 'block-selection' | 'table' | 'code' | 'global' | 'database' | 'comment'
 export type ShortcutSource = 'keymap' | 'global' | 'display'
 
 /** 도움말의 절(묶음) — 이 차례로 그린다. */
@@ -92,6 +92,8 @@ export const SHORTCUTS = [
   { id: 'toggle-all', keys: ['Mod-Alt-t'], display: 'Mod-Alt-T', scope: 'editor', group: 'blocks', label: '이 페이지의 토글을 모두 열기 · 닫기(하나라도 닫혀 있으면 모두 연다)', source: 'keymap' },
   { id: 'block-menu', keys: ['Mod-/'], scope: 'editor', group: 'blocks', label: '블록 메뉴 열기', source: 'keymap' },
   { id: 'comment', keys: ['Mod-Shift-m'], display: 'Mod-Shift-M', scope: 'editor', group: 'blocks', label: '고른 글 · 블록에 코멘트', source: 'keymap' },
+  // 코멘트 입력칸(CF-1 — 편집기의 키맵이 아니라 `comment-field.tsx` 가 묶는다)
+  { id: 'comment-send', keys: ['Mod-Enter'], display: 'Mod-Enter', scope: 'comment', group: 'blocks', label: '코멘트 입력칸 — 보내기', source: 'display' },
   { id: 'select-block', keys: ['Escape'], display: 'Esc', scope: 'editor', group: 'blocks', label: '지금 블록 고르기', source: 'keymap' },
   { id: 'select-all-blocks', keys: ['Mod-a'], display: 'Mod-A', scope: 'editor', group: 'blocks', label: '모든 블록 고르기', source: 'keymap' },
 

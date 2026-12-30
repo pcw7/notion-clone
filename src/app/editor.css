@@ -1714,7 +1714,8 @@ span.blk-equation {
   color: #dc2626;
 }
 
-.blk-editor code {
+.blk-editor code,
+.comment-rich code {
   border-radius: 0.25rem;
   background: var(--inline-code-bg);
   color: var(--inline-code-color);
@@ -1723,9 +1724,50 @@ span.blk-equation {
   font-size: 0.85em;
 }
 
-.blk-editor a {
+.blk-editor a,
+.comment-rich a:not([data-testid='comment-mention']) {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+/*
+ * 코멘트 입력칸(CF-1) — 전의 두 줄 `textarea` 와 같은 모양이고, 길면 늘어나다 안에서 스크롤한다. 코드 · 링크 · 색은 본문과 같은 규칙이다.
+ */
+.comment-editor {
+  position: relative;
+  min-height: 3.625rem;
+  max-height: 12rem;
+  overflow-y: auto;
+  border: 1px solid var(--color-neutral-300);
+  border-radius: 0.25rem;
+  padding: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.comment-editor:focus-visible {
+  outline: 2px solid var(--color-neutral-400);
+  outline-offset: -1px;
+}
+
+.comment-editor p {
+  min-height: 1.25rem;
+}
+
+.comment-editor[data-empty='true']::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  pointer-events: none;
+  color: var(--color-neutral-400);
+}
+
+:root {
+  @variant dark {
+    .comment-editor { border-color: var(--color-neutral-700); }
+  }
 }
 
 /*

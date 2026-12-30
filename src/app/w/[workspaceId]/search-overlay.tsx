@@ -145,6 +145,8 @@ export function SearchOverlay({
         const selection = window.getSelection()
         const hasSelection = selection !== null && !selection.isCollapsed && selection.toString() !== ''
         if (hasSelection) return
+        // 코멘트 입력칸의 캐럿이 링크 안이면 그 링크를 고치는 키다(CF-1)
+        if (event.target instanceof Element && event.target.getAttribute('data-caret-link') === 'true') return
       }
 
       // `cmd+P` 는 브라우저 인쇄를, `cmd+K` 는 일부 브라우저의 검색창을 연다.

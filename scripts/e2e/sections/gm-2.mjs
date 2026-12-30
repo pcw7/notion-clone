@@ -63,7 +63,10 @@ export default async function run(e2e) {
     const THREAD = 'article[aria-label="코멘트 스레드"]'
     const optionG = `[data-testid="comment-mention-option"][data-kind="group"][data-id="${groupId}"]`
     const chipG = `${PANEL} [data-testid="comment-mention"][data-mention-kind="group"][data-group-id="${groupId}"]`
-    const valueOf = (label) => evaluate(`document.querySelector('textarea[aria-label="${label}"]')?.value ?? null`)
+    // 입력칸(CF-1 — 작은 편집기)의 글은 줄마다의 textContent 다
+    const fieldText = (label) => `(() => { const f = document.querySelector('[aria-label="${label}"]')
+      return f === null ? null : [...f.querySelectorAll('p')].map((p) => p.textContent).join('\\n') })()`
+    const valueOf = (label) => evaluate(fieldText(label))
     const openPanel = async (pageId) => {
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageId}` })
       await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('코멘트'))`, 15000)
@@ -93,14 +96,14 @@ export default async function run(e2e) {
     const groupIdsIn = (runs) => runs.map((r) => mentionTarget(r)).filter((t) => t !== null && t.kind === 'group').map((t) => t.id)
 
     check('코멘트 패널이 열린다', await openPanel(commentPage))
-    check('새 코멘트 입력칸에 쓴다', await clickSelector('textarea[aria-label="새 코멘트"]'))
+    check('새 코멘트 입력칸에 쓴다', await clickSelector('[aria-label="새 코멘트"]'))
     await typeText('공지 @')
     await typeChars(`기획실${stamp}`)
     check('★ 코멘트 @ 에도 그룹 행이 "멤버 1명" 과 함께 뜬다',
       await waitFor(`(document.querySelector('${optionG}')?.textContent ?? '').includes('멤버 1명')`, 8000))
     await key('Enter')
     check('★ 고르면 "@그룹이름 " 이 들어가고 목록이 닫힌다',
-      await waitFor(`document.querySelector('textarea[aria-label="새 코멘트"]')?.value === ${JSON.stringify(`공지 @${groupName} `)}`, 5000)
+      await waitFor(`${fieldText('새 코멘트')} === ${JSON.stringify(`공지 @${groupName} `)}`, 5000)
         && (await evaluate(`!document.querySelector('[data-testid="comment-mention-menu"]')`)),
       String(await valueOf('새 코멘트')))
     await typeText('확인 부탁')
@@ -117,9 +120,9 @@ export default async function run(e2e) {
 
     check('고치기를 누른다', await clickIn(THREAD, '고치기'))
     check('고치기 입력칸에 @그룹이름 으로 펼쳐진다',
-      await waitFor(`(document.querySelector('textarea[aria-label="코멘트 고치기"]')?.value ?? '').includes(${JSON.stringify(`@${groupName}`)})`, 5000),
+      await waitFor(`(${fieldText('코멘트 고치기')} ?? '').includes(${JSON.stringify(`@${groupName}`)})`, 5000),
       String(await valueOf('코멘트 고치기')))
-    await evaluate(`(() => { const t = document.querySelector('textarea[aria-label="코멘트 고치기"]'); t.focus(); t.setSelectionRange(t.value.length, t.value.length) })()`)
+    await key('End')
     await typeText(' 덧붙임')
     check('저장한다', await clickIn(THREAD, '저장'))
     let afterEdit = []
