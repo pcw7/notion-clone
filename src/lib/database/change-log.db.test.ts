@@ -354,7 +354,8 @@ describe('⑤ reset', () => {
     if (skipReason) return ctx.skip(skipReason)
     const t = await table(fx.owner.ctx, '델타 창')
     const r = await t.row('가')
-    const old = await currentChangeCursor()
+    // 행 만들기를 지난 커서에서 시작한다 — 아니면 아래의 "한 줄" 이 만들기의 기록으로 채워지고, 고친 칸은 아직 지평 뒤에 남는다
+    const old = await settledCursor(t.ds)
     unwrap(await updateCells(fx.owner.ctx, r, { cells: [{ propertyId: t.titleId, value: { type: 'title', title: [textRun('나')] } as never }] }))
     const ok = await eventually(() => delta(fx.owner.ctx, t.ds, t.viewId, old), (d) => d.rows.length === 1)
     assert.equal(ok.reset, false, '전제 — 지우기 전에는 델타')
