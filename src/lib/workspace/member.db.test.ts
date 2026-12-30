@@ -256,10 +256,9 @@ describe('⑤ 기본 teamspace', () => {
 })
 
 describe('⑦ ★ 스스로 나가기(10o-3)', () => {
-  test('멤버는 나간다 — M1 · 게이트 · 감사 로그에 left(행위자 = 대상) · 게스트 · 이미 나간 사람은 not_found', async (t) => {
+  test('멤버는 나간다 — M1 · 게이트 · 감사 로그에 left(행위자 = 대상) · 이미 나간 사람은 not_found', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, mate } = await office()
-    const guest = await joinAs(ws, await createUser('손님'), 'guest')
     const left = await leaveWorkspace(mate.ctx)
     assert.deepEqual(left, { ok: true, value: { role: 'member' } })
     assert.equal((await memberRow(ws, mate.userId))?.status, 'removed')
@@ -270,7 +269,39 @@ describe('⑦ ★ 스스로 나가기(10o-3)', () => {
     )
     assert.deepEqual([event.actor_user_id, event.target_id, event.metadata], [mate.userId, mate.userId, { role: 'member', left: true }])
     assert.equal(reasonOf(await leaveWorkspace(mate.ctx)), 'not_found', '이미 나갔다')
-    assert.equal(reasonOf(await leaveWorkspace(guest.ctx)), 'not_found', '게스트는 이 길이 아니다')
+  })
+
+  test('★ 게스트의 나가기(GL-1) — 받은 부여가 모두 거둬진다 · 감사에 left · 다시 들어와도 옛 페이지는 돌아오지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, boss, mate } = await office()
+    const user = await createUser('손님')
+    const guest = await joinAs(ws, user, 'guest')
+    const first = (await createPage(boss.ctx, { title: titleFromPlainText('첫 장') })).id as BlockId
+    const second = (await createPage(boss.ctx, { title: titleFromPlainText('둘째 장') })).id as BlockId
+    for (const page of [first, second]) unwrapOk(await grantAccess(boss.ctx, page, { type: 'user', id: guest.userId }, 'view'))
+    unwrapOk(await grantAccess(boss.ctx, first, { type: 'user', id: mate.userId }, 'view'))
+    const grantsOf = async (userId: string) =>
+      (await query<{ node_id: string }>(`SELECT node_id FROM acl_entry WHERE principal_type = 'user' AND principal_id = $1`, [userId])).map((r) => r.node_id)
+
+    assert.deepEqual(await leaveWorkspace(guest.ctx), { ok: true, value: { role: 'guest' } })
+    assert.equal((await memberRow(ws, guest.userId))?.status, 'removed')
+    assert.deepEqual(await grantsOf(guest.userId), [])
+    assert.deepEqual(await grantsOf(mate.userId), [first], '남의 부여는 그대로')
+    const event = await queryOne<{ actor_user_id: string; metadata: Record<string, unknown> }>(
+      `SELECT actor_user_id, metadata FROM audit_event WHERE workspace_id = $1 AND event_type = 'workspace.member_removed'`,
+      [ws],
+    )
+    assert.deepEqual([event.actor_user_id, event.metadata], [guest.userId, { role: 'guest', pages: 2, left: true }])
+    assert.equal(reasonOf(await leaveWorkspace(guest.ctx)), 'not_found', '이미 나갔다')
+
+    // 다시 초대받으면 새 부여만
+    const third = (await createPage(boss.ctx, { title: titleFromPlainText('셋째 장') })).id as BlockId
+    await query(`UPDATE workspace_member SET status = 'active', removed_at = NULL WHERE workspace_id = $1 AND user_id = $2`, [ws, guest.userId])
+    unwrapOk(await grantAccess(boss.ctx, third, { type: 'user', id: guest.userId }, 'view'))
+    const again = await resolveSessionContext(guest.token, ws)
+    assert.ok(again.ok)
+    const back = again.context
+    assert.deepEqual([await canViewPage(back, first), await canViewPage(back, second), await canViewPage(back, third)], [false, false, true])
   })
 
   test('★ 마지막 owner 는 나가지 못한다 · teamspace 의 마지막 owner 도 — 그 이름을', async (t) => {

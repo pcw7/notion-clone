@@ -7,6 +7,7 @@
  *   last_owner            → 409   남는 활성 owner 가 없다
  *   self                  → 409   자기 자신을 내보낸다
  *   teamspace_last_owner  → 409   그 사람이 마지막 owner 인 teamspace 가 있다 — `teamspaces` 가 그 이름들이다
+ *   would_orphan          → 409   게스트의 나가기(GL-1) — 관리할 사람이 남지 않는 페이지가 생긴다
  */
 
 import type { MemberManageFailure } from './member.ts'
@@ -18,6 +19,7 @@ const STATUS: Readonly<Record<MemberManageFailure, number>> = {
   last_owner: 409,
   self: 409,
   teamspace_last_owner: 409,
+  would_orphan: 409,
 }
 
 export function memberManageResponse(failure: { readonly reason: MemberManageFailure; readonly teamspaces?: readonly string[] }): Response {

@@ -47,6 +47,7 @@ import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.t
 import { can } from '../permissions/levels.ts'
 import { enterPrivateRoot, inheritFromWorkspace } from '../permissions/acl.ts'
 import { effectiveCaps, readableScopes, teamspaceCaps } from '../permissions/effective.ts'
+import { leavableSql } from '../permissions/leave.ts'
 import { canOpenDatabase } from './row-access.ts'
 import { isLocked } from '../permissions/lock.ts'
 import { orderKeyBetween } from '../block/order-key.ts'
@@ -774,6 +775,7 @@ type DatabaseRow = {
   icon: unknown
   is_inline: boolean
   description: string | null
+  leavable: boolean
 }
 
 /**
@@ -791,6 +793,8 @@ export async function getDatabase(
       readonly parentBlockId: string | null
       /** 제목 아래의 설명(DD-1 · 평문) — 없으면 null. */
       readonly description: string | null
+      /** "이 페이지에서 나가기"를 세우는가(GL-1 · `leavableSql`). */
+      readonly leavable: boolean
     }
   >
 > {
@@ -814,6 +818,7 @@ export async function getDatabase(
         ownerUserId: row.parent_type === 'workspace' ? row.owner_user_id : null,
         parentBlockId: row.parent_type === 'block' ? row.parent_id : null,
         description: row.description,
+        leavable: row.leavable,
         access: {
           canViewAllRows: can(caps, 'view'),
           canEditContent: can(caps, 'edit_content'),
@@ -919,11 +924,12 @@ async function loadDatabase(
   databaseId: string,
 ): Promise<DatabaseRow | null> {
   return tx.queryMaybe<DatabaseRow>(
-    `SELECT b.id, b.properties, b.parent_type, b.parent_id, b.owner_user_id, d.icon, d.is_inline, d.description
+    `SELECT b.id, b.properties, b.parent_type, b.parent_id, b.owner_user_id, d.icon, d.is_inline, d.description,
+            ${leavableSql('b.id', '$3')} AS leavable
        FROM block b
        JOIN database d ON d.id = b.id
       WHERE b.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live'`,
-    [databaseId, ctx.workspaceId],
+    [databaseId, ctx.workspaceId, ctx.userId],
   )
 }
 

@@ -8,16 +8,17 @@
  * 설정의 워크스페이스 일반 절 끝("위험 구역"). **두 번 누른다** — 누르기 전에 무엇을 잃는지와 다시 초대받으면 돌아온다는 것을 그
  * 자리에서 말한다. 나가면 처음 화면(워크스페이스 목록)으로 간다 — 서버가 새로 그리므로 나간 워크스페이스는 목록에 없다(설정 화면은
  * 협업 연결 같은 붙든 상태가 없어 문서째 다시 열 까닭이 없다). 거부되면(마지막 소유자 · 팀스페이스의 마지막 소유자) 이유를 말하고 머문다.
+ * 게스트(GL-1)에게도 선다 — 받은 부여가 거둬져 돌아오지 않는다고 말한다.
  */
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 
-import { LEAVE_NOTICE, leaveFailureMessage } from './member-messages'
+import { GUEST_LEAVE_NOTICE, LEAVE_NOTICE, leaveFailureMessage } from './member-messages'
 
 const SMALL = 'rounded border border-neutral-300 px-2 py-1 text-xs disabled:opacity-40 dark:border-neutral-700'
 
-export function LeavePanel({ workspaceId }: { workspaceId: string }) {
+export function LeavePanel({ workspaceId, guest }: { workspaceId: string; guest: boolean }) {
   const router = useRouter()
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -50,7 +51,7 @@ export function LeavePanel({ workspaceId }: { workspaceId: string }) {
         </button>
       ) : (
         <div className="mt-2 flex flex-col gap-2">
-          <p className="text-xs text-neutral-500">{LEAVE_NOTICE}</p>
+          <p className="text-xs text-neutral-500">{guest ? GUEST_LEAVE_NOTICE : LEAVE_NOTICE}</p>
           <span className="flex gap-1">
             <button
               type="button"

@@ -107,6 +107,7 @@ import { MovePageControl } from '../../[pageId]/move-page-control'
 import { LockButton } from '../../[pageId]/lock-button'
 import { SharePanel } from '../../[pageId]/share-panel-control'
 import { DeletePageButton } from '../../[pageId]/delete-page-button'
+import { LeavePageButton } from '../../[pageId]/leave-page-lazy'
 import { DuplicateDatabaseButton } from './duplicate-database-button'
 import { PageIconControl } from '../../[pageId]/page-icon-control'
 import { ViewTabs } from './view-tabs'
@@ -349,6 +350,8 @@ export default async function DatabasePage({
           {access.canEditContent && (
             <DeletePageButton workspaceId={workspaceId} pageId={databaseId} childCount={0} parentPageId={ancestors.at(-1)?.id ?? null} />
           )}
+          {/* 받은 데이터베이스에서 나가기(GL-1) — 직접 부여가 있고 전체 권한이 아닐 때만 */}
+          {database.value.leavable && <LeavePageButton workspaceId={workspaceId} pageId={databaseId} />}
         </div>
       </div>
 

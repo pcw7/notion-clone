@@ -61,6 +61,7 @@ import { docToPm } from '../editor/pm-adapter.ts'
 import { blockSchema } from '../editor/schema.ts'
 import type { Level } from '../permissions/levels.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
+import { leavePage } from '../permissions/leave.ts'
 import { setPageLock } from '../permissions/lock.ts'
 import { addGroupMember, createGroup, removeGroupMember } from '../workspace/group.ts'
 import { addTeamspaceMember, createTeamspace, removeTeamspaceMember } from '../workspace/teamspace.ts'
@@ -563,7 +564,8 @@ describe('⑨ 권한이 줄면', () => {
     const removed = await joinAs(workspaceId, await createUser('내보낼 사람'), 'member')
     const ungrouped = await joinAs(workspaceId, await createUser('그룹에서 뺄 사람'), 'member')
     const unteamed = await joinAs(workspaceId, await createUser('teamspace 에서 뺄 사람'), 'member')
-    await restrict(owner, pageId, [[demoted, 'edit'], [revoked, 'view'], [loggedOut, 'edit'], [removed, 'edit']])
+    const left = await joinAs(workspaceId, await createUser('스스로 나갈 손님'), 'guest')
+    await restrict(owner, pageId, [[demoted, 'edit'], [revoked, 'view'], [loggedOut, 'edit'], [removed, 'edit'], [left, 'edit']])
     // 그룹으로만 받은 사람(7a) — 그룹 멤버십은 판정이 읽는 새 표다. 0027 이 그 표에도 신호를 건다.
     const group = await createGroup(owner.ctx, '편집자들')
     assert.ok(group.ok)
@@ -581,6 +583,7 @@ describe('⑨ 권한이 줄면', () => {
     const victims = {
       demoted: join(t, server.url, name, cookieOf(demoted)),
       revoked: join(t, server.url, name, cookieOf(revoked)),
+      left: join(t, server.url, name, cookieOf(left)),
       loggedOut: join(t, server.url, name, cookieOf(loggedOut)),
       removed: join(t, server.url, name, cookieOf(removed)),
       ungrouped: join(t, server.url, name, cookieOf(ungrouped)),
@@ -599,6 +602,8 @@ describe('⑨ 권한이 줄면', () => {
     const steps: readonly [keyof typeof victims, () => Promise<unknown>, string][] = [
       ['demoted', () => grantAccess(owner.ctx, pageId, { type: 'user', id: demoted.userId }, 'view'), 'forbidden'],
       ['revoked', () => revokeAccess(owner.ctx, pageId, { type: 'user', id: revoked.userId }), 'not_found'],
+      // 스스로 내려놓은 부여(GL-1)도 같은 신호다
+      ['left', () => leavePage(left.ctx, pageId), 'not_found'],
       ['loggedOut', () => revokeSession(loggedOut.token), 'unauthenticated'],
       [
         'removed',

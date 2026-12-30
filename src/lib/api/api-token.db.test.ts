@@ -27,6 +27,7 @@ import {
 import { removePassword, setPassword } from '../auth/password.ts'
 import { hashSessionToken, isLoginSession, loginSessionIdOf, resolveSessionContext, type SessionContext } from '../auth/session-context.ts'
 import { query, queryOne } from '../db/pool.ts'
+import { leavePage } from '../permissions/leave.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { canDeleteWorkspace, deleteWorkspace } from '../workspace/delete.ts'
 import { addGroupMember, createGroup, deleteGroup, removeGroupMember, renameGroup } from '../workspace/group.ts'
@@ -311,6 +312,7 @@ describe('④ 세션에 매인 명령', () => {
       ['changeMemberRole', changeMemberRole(api, mate.userId, 'restricted_member'), 'forbidden'],
       ['removeMember', removeMember(api, mate.userId), 'forbidden'],
       ['leaveWorkspace', leaveWorkspace(api), 'forbidden'],
+      ['leavePage', leavePage(api, any), 'forbidden'],
       ['revokeInvite', revokeInvite(api, any), 'forbidden'],
       ['inviteGuestToPage', inviteGuestToPage(api, any, 'guest@example.com', 'view'), 'forbidden'],
       ['promoteGuest', promoteGuest(api, mate.userId), 'forbidden'],

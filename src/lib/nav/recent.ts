@@ -30,6 +30,7 @@
 import type { SessionContext } from '../auth/session-context.ts'
 import { withReadTransaction, withTransaction } from '../db/tx.ts'
 import { readableScopes } from '../permissions/effective.ts'
+import { leavableSql } from '../permissions/leave.ts'
 import { toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { orderKeyBetween } from '../block/order-key.ts'
 import { readPageIcon, type PageIcon } from '../block/page-icon.ts'
@@ -130,14 +131,18 @@ export async function listFavorites(ctx: SessionContext): Promise<NavEntry[]> {
   })
 }
 
-export async function isFavorite(ctx: SessionContext, pageId: string): Promise<boolean> {
-  return withReadTransaction(async (tx) => {
-    const row = await tx.queryMaybe<{ one: number }>(
-      `SELECT 1 AS one FROM favorite WHERE user_id = $1 AND block_id = $2`,
+/**
+ * 페이지 머리가 그 사람에 대해 한 번에 읽는 둘 — 즐겨찾기인가 · "이 페이지에서 나가기"를 세우는가(GL-1 · `leavableSql`). 질의는 하나다.
+ * 부르는 쪽이 이 페이지를 볼 수 있다는 것을 이미 확인했다(`getPage`).
+ */
+export async function readPageMarks(ctx: SessionContext, pageId: string): Promise<{ readonly favorite: boolean; readonly leavable: boolean }> {
+  return withReadTransaction((tx) =>
+    tx.queryOne<{ favorite: boolean; leavable: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM favorite WHERE user_id = $1 AND block_id = $2) AS favorite,
+              ${leavableSql('$2', '$1')} AS leavable`,
       [ctx.userId, pageId],
-    )
-    return row !== null
-  })
+    ),
+  )
 }
 
 /**
