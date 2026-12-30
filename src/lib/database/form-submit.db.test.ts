@@ -21,6 +21,8 @@
  *      그대로 · 없음이면 주지 않는다 · 웹 공개 응답은 받지 않는다(멤버의 세션을 실어도)
  *   ⑨ ★ 조건부 보이기(7b-5a · 정본 ⑬) — 공개 읽기가 조건을 싣는다 · 서버가 다시 평가한다: 숨은 질문은 필수도 묻지 않고 답을 버린다(숨은
  *      근거에 걸린 질문도) · 보이면 필수를 묻는다 · 옵션을 지우면 끊어진 조건이라 질문이 보인다(필수도 다시) · 근거의 타입이 바뀌어도(7b-5b)
+ *   ⑪ ★ 다중 선택 · URL · 이메일 · 전화(FQ-1) — 겹친 옵션은 하나 · 모르는 · 지운 옵션 · 배열이 아닌 답 · 거대한 배열 · 최대 수 초과
+ *      (too_many_selections) · 틀린 주소(javascript:) · 메일 · 전화 · 숨은 다중 선택
  */
 
 import { test, describe, before, after } from 'node:test'
@@ -38,7 +40,7 @@ import { createDatabase } from './database.ts'
 import { createFormView, setFormQuestions, updateFormSettings } from './form.ts'
 import { alreadyResponded, issueSubmissionToken, readPublicForm, resolveFormRespondent, submitFormResponse, type SubmitInput } from './form-submit.ts'
 import { addProperty, deleteProperty } from './property.ts'
-import { addSelectOption } from './property-options.ts'
+import { addSelectOption, deleteSelectOption } from './property-options.ts'
 import { getSchema } from './property-schema.ts'
 import { setWorkspacePlan } from '../billing/plan.ts'
 import { deleteView } from './view-tabs.ts'
@@ -576,5 +578,122 @@ describe('⑩ 조건부 보이기 — 근거의 타입이 바뀌면(7b-5b)', () 
     const converted = await convertProperty(fx.boss.ctx, fx.ds, fx.kind, { type: 'checkbox', confirmLoss: true })
     assert.ok(converted.ok, JSON.stringify(converted))
     assert.deepEqual((await readPublicForm(fx.token))?.questions.map((q) => q.showWhen), [null, null, null, null], '맞지 않는 조건은 지워 싣는다')
+  })
+})
+
+// ── ⑪ 다중 선택 · URL · 이메일 · 전화 ──────────────────────────────────
+
+/** 위의 폼에 다중 선택(옵션 셋) · URL · 이메일 · 전화 질문만 남긴 것. */
+async function contactForm() {
+  const fx = await publicForm()
+  for (const [name, type] of [['관심', 'multi_select'], ['누리집', 'url'], ['메일', 'email'], ['전화', 'phone_number']] as const) {
+    unwrap(await addProperty(fx.boss.ctx, fx.ds, { name, type }))
+  }
+  const schema = unwrap(await getSchema(fx.boss.ctx, fx.ds))
+  const id = (name: string) => schema.properties.find((p) => p.name === name)!.id
+  const tags = id('관심')
+  const [a, b, c] = [
+    unwrap(await addSelectOption(fx.boss.ctx, fx.ds, tags, { name: '가' })).option.id,
+    unwrap(await addSelectOption(fx.boss.ctx, fx.ds, tags, { name: '나' })).option.id,
+    unwrap(await addSelectOption(fx.boss.ctx, fx.ds, tags, { name: '다' })).option.id,
+  ]
+  const [site, mail, phone] = [id('누리집'), id('메일'), id('전화')]
+  unwrap(
+    await setFormQuestions(fx.boss.ctx, fx.form.viewId, [
+      { propertyId: tags, required: true, maxSelections: 2 },
+      { propertyId: site },
+      { propertyId: mail },
+      { propertyId: phone },
+    ]),
+  )
+  return { ...fx, tags, a, b, c, site, mail, phone }
+}
+
+describe('⑪ ★ 다중 선택 · URL · 이메일 · 전화(FQ-1)', () => {
+  const cellsOf = async (pageId: string) =>
+    new Map(
+      (
+        await query<{ property_id: string; value: Record<string, unknown> }>(`SELECT property_id, value FROM page_property_value WHERE page_id = $1`, [pageId])
+      ).map((cell) => [cell.property_id, cell.value]),
+    )
+
+  test('받는다 — 옵션 · 최대 수를 싣고, 겹친 id 는 하나로 · 다듬어 칸에 선다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const fx = await contactForm()
+    const read = await readPublicForm(fx.token)
+    assert.deepEqual(read?.questions.map((q) => [q.type, q.maxSelections, q.options.map((o) => o.name)]), [
+      ['multi_select', 2, ['가', '나', '다']], ['url', null, []], ['email', null, []], ['phone_number', null, []],
+    ])
+    const sent = await submit(fx, {
+      answers: { [fx.tags]: [fx.b, fx.a, fx.b], [fx.site]: ' example.com/x ', [fx.mail]: 'a@example.com', [fx.phone]: '+82 10-1234-5678' },
+    })
+    assert.ok(sent.ok && sent.value.pageId !== null, JSON.stringify(sent))
+    const cells = await cellsOf(sent.value.pageId!)
+    assert.deepEqual(cells.get(fx.tags), { type: 'multi_select', multi_select: [{ id: fx.b }, { id: fx.a }] }, '고른 차례 · 겹친 것은 하나')
+    assert.deepEqual(cells.get(fx.site), { type: 'url', url: 'https://example.com/x' })
+    assert.deepEqual(cells.get(fx.mail), { type: 'email', email: 'a@example.com' })
+    assert.deepEqual(cells.get(fx.phone), { type: 'phone_number', phone_number: '+82 10-1234-5678' })
+  })
+
+  test('거부 — 모르는 · 지운 옵션 · 배열이 아닌 답 · 거대한 배열 · 최대 수 · 필수 · 틀린 주소 · 메일 · 전화 — 아무것도 남지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const fx = await contactForm()
+    const why = async (answers: Record<string, unknown>) => {
+      const r = await submit(fx, { answers: { [fx.tags]: [fx.a], ...answers } })
+      return r.ok ? 'ok' : `${r.reason}:${(r.issues ?? []).map((i) => `${i.path}=${i.message}`).join(',')}`
+    }
+    const unknown = `invalid_value:${fx.tags}=고를 수 있는 답이 아닙니다`
+    assert.equal(await why({ [fx.tags]: [fx.a, '00000000-0000-4000-8000-000000000000'] }), unknown, '하나라도 모르면 통째로')
+    assert.equal(await why({ [fx.tags]: [fx.a, fx.optionA] }), unknown, '다른 속성의 옵션')
+    assert.equal(await why({ [fx.tags]: [1] }), unknown)
+    assert.equal(await why({ [fx.tags]: fx.a }), unknown, '배열이 아니다')
+    assert.equal(await why({ [fx.tags]: Array(100_000).fill(fx.a) }), unknown, '옵션 수보다 긴 배열')
+    assert.equal(await why({ [fx.tags]: [fx.a, fx.b, fx.c] }), `too_many_selections:${fx.tags}=최대 2개까지 고를 수 있습니다`)
+    assert.equal(await why({ [fx.tags]: [] }), `invalid_value:${fx.tags}=답해야 하는 질문입니다`)
+    // 다른 까닭이 섞이면 invalid_value
+    assert.match(await why({ [fx.tags]: [fx.a, fx.b, fx.c], [fx.mail]: 'x' }), /^invalid_value:/)
+    assert.equal(await why({ [fx.mail]: 'name@host' }), `invalid_value:${fx.mail}=이메일 주소가 아닙니다`)
+    assert.equal(await why({ [fx.site]: 'javascript:alert(1)' }), `invalid_value:${fx.site}=웹 주소가 아닙니다`)
+    assert.equal(await why({ [fx.site]: '없음' }), `invalid_value:${fx.site}=웹 주소가 아닙니다`)
+    assert.equal(await why({ [fx.site]: 'kim@example.com' }), `invalid_value:${fx.site}=웹 주소가 아닙니다`)
+    assert.equal(await why({ [fx.phone]: '전화 없음' }), `invalid_value:${fx.phone}=전화번호가 아닙니다`)
+    assert.match(await why({ [fx.phone]: '1'.repeat(65) }), /64자를 넘을 수 없습니다/)
+    assert.match(await why({ [fx.mail]: ['a@example.com'] }), /글이어야 합니다/)
+    // 지운 옵션
+    unwrap(await deleteSelectOption(fx.boss.ctx, fx.ds, fx.tags, fx.c))
+    assert.equal(await why({ [fx.tags]: [fx.c] }), unknown, '지운 옵션')
+    assert.equal((await rowsOf(fx.ds)).length, 0)
+  })
+
+  test('숨은 다중 선택의 답은 버린다 · 다중 선택을 근거로 한 조건을 서버가 다시 평가한다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const fx = await contactForm()
+    assert.equal((await setWorkspacePlan(fx.ws, 'business')).ok, true)
+    unwrap(
+      await setFormQuestions(fx.boss.ctx, fx.form.viewId, [
+        { propertyId: fx.tags, maxSelections: 1 },
+        { propertyId: fx.mail, required: true, showWhen: { propertyId: fx.tags, operator: 'contains', optionId: fx.a } },
+        { propertyId: fx.agree },
+        { propertyId: fx.kind, showWhen: { propertyId: fx.agree, operator: 'is_checked' } },
+      ]),
+    )
+    const hidden = await submit(fx, { answers: { [fx.tags]: [fx.b], [fx.mail]: 'bad', [fx.kind]: fx.optionA } })
+    assert.ok(hidden.ok, JSON.stringify(hidden))
+    const cells = await cellsOf(hidden.value.pageId!)
+    assert.equal(cells.has(fx.mail), false, '숨은 질문의 답은 버린다')
+    assert.equal(cells.has(fx.kind), false)
+    const shown = await submit(fx, { answers: { [fx.tags]: [fx.a] } })
+    assert.ok(!shown.ok && shown.issues?.map((i) => i.path).join() === fx.mail, JSON.stringify(shown))
+
+    // 다중 선택이 숨으면 그 답(최대 수 초과)도 묻지 않는다
+    unwrap(
+      await setFormQuestions(fx.boss.ctx, fx.form.viewId, [
+        { propertyId: fx.agree },
+        { propertyId: fx.tags, maxSelections: 1, showWhen: { propertyId: fx.agree, operator: 'is_checked' } },
+      ]),
+    )
+    const unseen = await submit(fx, { answers: { [fx.tags]: [fx.a, fx.b] } })
+    assert.ok(unseen.ok, JSON.stringify(unseen))
+    assert.equal((await cellsOf(unseen.value.pageId!)).has(fx.tags), false)
   })
 })

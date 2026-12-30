@@ -31,12 +31,21 @@ import { newPublicToken } from '../publish/public-token.ts'
 import { readSecurityPolicyIn } from '../workspace/security-policy.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { formClosedReason, parseClosesAt, parseMaxResponses, type FormClosedReason } from './form-limits.ts'
-import { FORM_QUESTION_TYPES, SHOW_IF_OPERATORS, needsOption, operatorsFor, type FormQuestionType, type ShowIfOperator, type ShowWhen } from './form-logic.ts'
+import {
+  FORM_QUESTION_TYPES,
+  MAX_SELECTIONS,
+  SHOW_IF_OPERATORS,
+  needsOption,
+  operatorsFor,
+  type FormQuestionType,
+  type ShowIfOperator,
+  type ShowWhen,
+} from './form-logic.ts'
 import { readOptionsOf } from './options.ts'
 import { canOpenDatabase } from './row-access.ts'
 
 /**
- * 질문으로 받는 속성 타입(v1 — 정본 ②). 상태 · 사람 · 관계형 · 파일 · 계산 열은 받지 않는다. 목록은 조건부 보이기의 순수 모듈에 있다
+ * 질문으로 받는 속성 타입(정본 ② · [보강 FQ-1]). 상태 · 사람 · 관계형 · 파일 · 계산 열은 받지 않는다. 목록은 조건부 보이기의 순수 모듈에 있다
  * (7b-5a — 브라우저도 쓴다).
  */
 export { FORM_QUESTION_TYPES, type FormQuestionType, type ShowWhen }
@@ -89,8 +98,10 @@ export type FormQuestion = {
   readonly required: boolean
   /** 보이기 조건(7b-5a · 정본 ⑬) — 저장된 그대로(끊어졌는지는 공개 읽기 · 판정이 본다). 없으면 null. */
   readonly showWhen: ShowWhen | null
-  /** 선택 질문의 옵션(7b-5b — 편집 화면이 조건의 옵션을 고른다). 다른 타입은 빈 목록. */
+  /** 선택 · 다중 선택 질문의 옵션(7b-5b — 편집 화면이 조건의 옵션을 고른다). 다른 타입은 빈 목록. */
   readonly options: readonly { readonly id: string; readonly name: string }[]
+  /** 다중 선택에서 고를 수 있는 최대 개수(FQ-1) — 없으면 null. 다중 선택이 아닌 질문은 저장된 값이 있어도 null 이다. */
+  readonly maxSelections: number | null
 }
 
 export type FormDetail = {
@@ -230,8 +241,10 @@ async function readFormIn(tx: Tx, ctx: SessionContext, gate: FormGate): Promise<
     show_if_property_id: string | null
     show_if_operator: ShowIfOperator | null
     show_if_option_id: string | null
+    max_selections: number | null
   }>(
-    `SELECT q.property_id, p.name, p.type, q.label, q.help_text, q.required, q.show_if_property_id, q.show_if_operator, q.show_if_option_id
+    `SELECT q.property_id, p.name, p.type, q.label, q.help_text, q.required, q.show_if_property_id, q.show_if_operator, q.show_if_option_id,
+            q.max_selections
        FROM form_question q
        JOIN property p ON p.id = q.property_id
       WHERE q.view_id = $1 AND p.deleted_at IS NULL AND p.type::text = ANY($2::text[])
@@ -241,7 +254,7 @@ async function readFormIn(tx: Tx, ctx: SessionContext, gate: FormGate): Promise<
   const asked = new Set(questions.map((q) => q.property_id))
   const options = await readOptionsOf(
     tx,
-    questions.filter((q) => q.type === 'select').map((q) => q.property_id),
+    questions.filter((q) => q.type === 'select' || q.type === 'multi_select').map((q) => q.property_id),
   )
   const properties = await tx.query<{ id: string; name: string; type: FormQuestionType }>(
     `SELECT id, name, type FROM property
@@ -278,6 +291,7 @@ async function readFormIn(tx: Tx, ctx: SessionContext, gate: FormGate): Promise<
       required: q.required,
       showWhen: showWhenOf(q),
       options: (options.get(q.property_id) ?? []).map((o) => ({ id: o.id, name: o.name })),
+      maxSelections: q.type === 'multi_select' ? q.max_selections : null,
     })),
     candidates: properties.filter((p) => !asked.has(p.id)).map((p) => ({ propertyId: p.id, name: p.name, type: p.type })),
     canEdit: editDenied(gate) === null,
@@ -538,7 +552,14 @@ const sameShowWhen = (a: ShowWhen | null, b: ShowWhen | null): boolean =>
  */
 export async function setFormQuestions(ctx: SessionContext, viewId: string, raw: unknown): Promise<FormResult<FormDetail>> {
   if (!Array.isArray(raw) || raw.length > MAX_FORM_QUESTIONS) return fail('invalid_input')
-  const questions: { propertyId: string; label: string | null; helpText: string | null; required: boolean; showWhen: ShowWhen | null }[] = []
+  const questions: {
+    propertyId: string
+    label: string | null
+    helpText: string | null
+    required: boolean
+    showWhen: ShowWhen | null
+    maxSelections: number | null
+  }[] = []
   for (const item of raw) {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) return fail('invalid_input')
     const q = item as Record<string, unknown>
@@ -548,7 +569,11 @@ export async function setFormQuestions(ctx: SessionContext, viewId: string, raw:
     const helpText = q.helpText === undefined ? null : normalizeText(q.helpText, LIMITS.helpText)
     const showWhen = parseShowWhen(q.showWhen)
     if (label === undefined || helpText === undefined || showWhen === undefined) return fail('invalid_input')
-    questions.push({ propertyId: q.propertyId, label, helpText, required: q.required === true, showWhen })
+    const maxSelections = q.maxSelections ?? null
+    if (maxSelections !== null && (typeof maxSelections !== 'number' || !Number.isInteger(maxSelections) || maxSelections < 1 || maxSelections > MAX_SELECTIONS)) {
+      return fail('invalid_input')
+    }
+    questions.push({ propertyId: q.propertyId, label, helpText, required: q.required === true, showWhen, maxSelections })
   }
   if (new Set(questions.map((q) => q.propertyId)).size !== questions.length) return fail('invalid_input')
 
@@ -570,6 +595,8 @@ export async function setFormQuestions(ctx: SessionContext, viewId: string, raw:
     // 보이기 조건(7b-5a · 정본 ⑬) — 근거는 이 목록에서 앞에 선 질문 · 연산자는 근거의 타입의 것 · 옵션은 그 속성의 것. 끊어진 조건은
     // 저장하지 않는다
     const typeOf = new Map(live.map((p) => [p.id, p.type]))
+    // 최대 선택 수는 다중 선택 질문에만(FQ-1)
+    if (questions.some((q) => q.maxSelections !== null && typeOf.get(q.propertyId) !== 'multi_select')) return fail('invalid_input')
     for (const [index, q] of questions.entries()) {
       const when = q.showWhen
       if (when === null) continue
@@ -589,8 +616,10 @@ export async function setFormQuestions(ctx: SessionContext, viewId: string, raw:
       show_if_property_id: string | null
       show_if_operator: ShowIfOperator | null
       show_if_option_id: string | null
-    }>(`SELECT property_id, show_if_property_id, show_if_operator, show_if_option_id FROM form_question WHERE view_id = $1`, [viewId])
+      max_selections: number | null
+    }>(`SELECT property_id, show_if_property_id, show_if_operator, show_if_option_id, max_selections FROM form_question WHERE view_id = $1`, [viewId])
     const before = new Map(stored.map((row) => [row.property_id, showWhenOf(row)]))
+    const storedMax = new Map(stored.map((row) => [row.property_id, row.max_selections]))
     const changes = questions.some((q) => q.showWhen !== null && !sameShowWhen(q.showWhen, before.get(q.propertyId) ?? null))
     if (changes && !(await entitlement(ctx.workspaceId, 'form.logic', tx))) return fail('plan_required')
 
@@ -608,9 +637,22 @@ export async function setFormQuestions(ctx: SessionContext, viewId: string, raw:
     for (const q of questions) {
       const key = orderKeyBetween(previous, null)
       await tx.query(
-        `INSERT INTO form_question (view_id, property_id, order_key, label, help_text, required, show_if_property_id, show_if_operator, show_if_option_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [viewId, q.propertyId, key, q.label, q.helpText, q.required, q.showWhen?.propertyId ?? null, q.showWhen?.operator ?? null, q.showWhen?.optionId ?? null],
+        `INSERT INTO form_question (view_id, property_id, order_key, label, help_text, required, show_if_property_id, show_if_operator, show_if_option_id,
+                                    max_selections)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          viewId,
+          q.propertyId,
+          key,
+          q.label,
+          q.helpText,
+          q.required,
+          q.showWhen?.propertyId ?? null,
+          q.showWhen?.operator ?? null,
+          q.showWhen?.optionId ?? null,
+          // 타입이 바뀌어 다중 선택이 아니게 된 질문의 값은 남긴다(쓰지 않는다)
+          typeOf.get(q.propertyId) === 'multi_select' ? q.maxSelections : (storedMax.get(q.propertyId) ?? null),
+        ],
       )
       previous = key
     }

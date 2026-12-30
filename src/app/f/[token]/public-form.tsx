@@ -14,7 +14,7 @@
 
 import { useState, type FormEvent } from 'react'
 
-import { visibleQuestionIds } from '@/lib/database/form-logic'
+import { maxSelectionsNote, visibleQuestionIds } from '@/lib/database/form-logic'
 import type { PublicFormQuestion } from '@/lib/database/form-submit'
 import { ANOTHER_RESPONSE, MY_RESPONSE, REQUIRED_MARK, formFailureMessage, respondentNote, responsePathOf } from '../form-messages'
 
@@ -27,7 +27,9 @@ type FormProps = {
   readonly questions: readonly PublicFormQuestion[]
 }
 
-type Answers = Record<string, string | boolean>
+/** 글 · 체크 · 다중 선택의 옵션 id 들(고른 차례). */
+type Answer = string | boolean | readonly string[]
+type Answers = Record<string, Answer>
 
 export function PublicFormView({
   token,
@@ -53,7 +55,11 @@ export function PublicFormView({
   // 응답자가 그 행을 받았으면 그 주소(7b-4) — 확인 화면의 "내 응답 보기"
   const [mine, setMine] = useState<string | null>(null)
 
-  const set = (propertyId: string, value: string | boolean) => setAnswers((current) => ({ ...current, [propertyId]: value }))
+  const set = (propertyId: string, value: Answer) => {
+    setAnswers((current) => ({ ...current, [propertyId]: value }))
+    // 고친 질문의 까닭은 옛 값의 것이다 — 걷는다(나머지 질문의 것은 남는다)
+    setIssues((current) => (Object.hasOwn(current, propertyId) ? Object.fromEntries(Object.entries(current).filter(([id]) => id !== propertyId)) : current))
+  }
   // 조건부 보이기(7b-5b · 정본 ⑬) — 서버와 같은 판정으로 지금 보이는 질문만 그리고 그 답만 보낸다(서버도 다시 평가해 버린다)
   const visible = visibleQuestionIds(form.questions, answers)
 
@@ -81,7 +87,7 @@ export function PublicFormView({
         return
       }
       setError(formFailureMessage(body?.error))
-      if (body?.error === 'invalid_value' && Array.isArray(body.issues)) {
+      if ((body?.error === 'invalid_value' || body?.error === 'too_many_selections') && Array.isArray(body.issues)) {
         setIssues(Object.fromEntries(body.issues.map((issue) => [issue.path, issue.message])))
       }
     } catch {
@@ -126,9 +132,27 @@ export function PublicFormView({
       {form.questions.filter((q) => visible.has(q.propertyId)).map((q) => {
         const id = `q-${q.propertyId}`
         const issue = issues[q.propertyId]
+        // 다중 선택은 상자 묶음이라 `fieldset` · `legend` — 도움말 · 최대 수 · 까닭을 설명으로 잇는다(FQ-1)
+        const group = q.type === 'multi_select'
+        const describedBy =
+          [
+            q.helpText !== null ? `${id}-help` : null,
+            q.maxSelections !== null ? `${id}-max` : null,
+            issue !== undefined ? `${id}-issue` : null,
+          ]
+            .filter((part) => part !== null)
+            .join(' ') || undefined
+        const Box = group ? 'fieldset' : 'div'
+        const Name = group ? 'legend' : 'label'
         return (
-          <div key={q.propertyId} className="pub-form-question" data-testid="public-form-question" data-property-id={q.propertyId}>
-            <label htmlFor={id} className="pub-form-label">
+          <Box
+            key={q.propertyId}
+            className="pub-form-question"
+            data-testid="public-form-question"
+            data-property-id={q.propertyId}
+            aria-describedby={group ? describedBy : undefined}
+          >
+            <Name htmlFor={group ? undefined : id} className="pub-form-label">
               {q.label}
               {q.required && (
                 <span className="pub-form-required" aria-hidden="true">
@@ -136,15 +160,33 @@ export function PublicFormView({
                   {REQUIRED_MARK}
                 </span>
               )}
-            </label>
-            {q.helpText !== null && <p className="pub-form-help">{q.helpText}</p>}
-            <QuestionInput id={id} question={q} value={answers[q.propertyId]} invalid={issue !== undefined} onChange={(v) => set(q.propertyId, v)} />
+              {/* 묶음에는 `aria-required` 가 없다 — 이름에 말로 넣는다 */}
+              {group && q.required && <span className="pub-visually-hidden"> (필수)</span>}
+            </Name>
+            {q.helpText !== null && (
+              <p className="pub-form-help" id={`${id}-help`}>
+                {q.helpText}
+              </p>
+            )}
+            {q.maxSelections !== null && (
+              <p className="pub-form-help" id={`${id}-max`} data-testid="public-form-max">
+                {maxSelectionsNote(q.maxSelections)}
+              </p>
+            )}
+            <QuestionInput
+              id={id}
+              question={q}
+              value={answers[q.propertyId]}
+              invalid={issue !== undefined}
+              describedBy={group ? undefined : describedBy}
+              onChange={(v) => set(q.propertyId, v)}
+            />
             {issue !== undefined && (
-              <p className="pub-form-issue" role="alert" data-testid="public-form-issue">
+              <p className="pub-form-issue" role="alert" id={`${id}-issue`} data-testid="public-form-issue">
                 {issue}
               </p>
             )}
-          </div>
+          </Box>
         )
       })}
 
@@ -174,15 +216,23 @@ function QuestionInput({
   question,
   value,
   invalid,
+  describedBy,
   onChange,
 }: {
   id: string
   question: PublicFormQuestion
-  value: string | boolean | undefined
+  value: Answer | undefined
   invalid: boolean
-  onChange: (value: string | boolean) => void
+  describedBy: string | undefined
+  onChange: (value: Answer) => void
 }) {
-  const common = { id, 'aria-required': question.required, 'aria-invalid': invalid || undefined, 'data-testid': 'public-form-input' }
+  const common = {
+    id,
+    'aria-required': question.required,
+    'aria-invalid': invalid || undefined,
+    'aria-describedby': describedBy,
+    'data-testid': 'public-form-input',
+  }
   const text = typeof value === 'string' ? value : ''
   switch (question.type) {
     case 'title':
@@ -191,6 +241,39 @@ function QuestionInput({
       return <textarea {...common} rows={4} className="pub-form-field" value={text} onChange={(e) => onChange(e.target.value)} />
     case 'number':
       return <input {...common} type="text" inputMode="decimal" className="pub-form-field" value={text} onChange={(e) => onChange(e.target.value)} />
+    case 'url':
+      return <input {...common} type="url" inputMode="url" className="pub-form-field" value={text} onChange={(e) => onChange(e.target.value)} />
+    case 'email':
+      return (
+        <input {...common} type="email" inputMode="email" autoComplete="email" className="pub-form-field" value={text} onChange={(e) => onChange(e.target.value)} />
+      )
+    case 'phone_number':
+      return <input {...common} type="tel" inputMode="tel" autoComplete="tel" className="pub-form-field" value={text} onChange={(e) => onChange(e.target.value)} />
+    case 'multi_select': {
+      const picked = Array.isArray(value) ? (value as readonly string[]) : []
+      const full = question.maxSelections !== null && picked.length >= question.maxSelections
+      return (
+        <div className="pub-form-options" data-testid="public-form-input" id={id}>
+          {question.options.map((option) => {
+            const checked = picked.includes(option.id)
+            return (
+              <label key={option.id} className="pub-form-option">
+                <input
+                  type="checkbox"
+                  value={option.id}
+                  checked={checked}
+                  disabled={!checked && full}
+                  aria-invalid={invalid || undefined}
+                  onChange={(e) => onChange(e.target.checked ? [...picked, option.id] : picked.filter((p) => p !== option.id))}
+                  data-testid="public-form-option"
+                />
+                <span>{option.name}</span>
+              </label>
+            )
+          })}
+        </div>
+      )
+    }
     case 'date':
       return <input {...common} type="date" className="pub-form-field" value={text} onChange={(e) => onChange(e.target.value)} />
     case 'checkbox':

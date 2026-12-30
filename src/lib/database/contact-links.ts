@@ -35,6 +35,19 @@ function urlHref(text: string): string | null {
   }
 }
 
+/**
+ * 앞머리 없이 친 주소에 `https://` 를 붙인다(FQ-1) — `example.com/me` 처럼 주소창에 치는 꼴. 호스트에 점이 있고 끝마디가 숫자로 시작하지
+ * 않을 때만이다. 이미 걸 수 있거나 붙여도 주소가 아니면(`javascript:…` · `a@b.co` · 낱말 하나) 받은 글 그대로.
+ */
+export function withHttps(raw: string): string {
+  const text = raw.trim()
+  if (text === '' || urlHref(text) !== null) return text
+  const guess = urlHref(`https://${text}`)
+  if (guess === null) return text
+  const { hostname, username, password } = new URL(guess)
+  return username === '' && password === '' && /\.[^.\d][^.]*$/.test(hostname) ? guess : text
+}
+
 // `로컬@도메인.최상위` 꼴 — 공백 · 따옴표 · 괄호 · `mailto:` 의 질의가 될 글자(`?` `#` `%` `&`)가 없다
 const EMAIL = /^[^\s@<>"',;:()[\]\\?#%&]+@[^\s@<>"',;:()[\]\\?#%&.]+(?:\.[^\s@<>"',;:()[\]\\?#%&.]+)+$/
 

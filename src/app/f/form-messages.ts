@@ -8,6 +8,7 @@
 
 const FAILURE: Readonly<Record<string, string>> = {
   invalid_value: '답을 확인해 주세요.',
+  too_many_selections: '답을 확인해 주세요.',
   too_fast: '조금 뒤에 다시 제출해 주세요.',
   expired: '화면이 오래되었습니다. 새로 고친 뒤 다시 제출해 주세요(입력한 내용은 복사해 두세요).',
   invalid_token: '화면을 새로 고친 뒤 다시 제출해 주세요.',

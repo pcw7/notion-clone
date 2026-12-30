@@ -28,6 +28,7 @@ import { updateSetting } from '../settings/settings.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase } from '../testing/db-fixtures.ts'
 import { setWorkspacePlan } from '../billing/plan.ts'
 import { createDatabase } from './database.ts'
+import { convertProperty } from './property-convert.ts'
 import { createFormView, readForm, setFormQuestions, updateFormSettings } from './form.ts'
 import { addProperty, deleteProperty, restoreProperty } from './property.ts'
 import { addSelectOption } from './property-options.ts'
@@ -160,6 +161,61 @@ describe('② ★ 질문', () => {
       [[score, true], [memo, false], [kind, false]],
       '되살리면 돌아온다 — 질문을 다시 정한 뒤에도(제자리 · 설정 그대로)',
     )
+  })
+})
+
+// ── ②-2 질문 타입 넷 · 최대 선택 수(FQ-1) ──────────────────────────────
+
+describe('② ★ 다중 선택 · URL · 이메일 · 전화(FQ-1)', () => {
+  test('넷이 후보다 · 최대 선택 수는 다중 선택에만 1~100 · 타입이 바뀌면 값은 남고 쓰지 않는다 · contains 는 그 속성의 옵션', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { boss, db, title, memo } = await workspace()
+    const ds = db.dataSourceId
+    for (const [name, type] of [['관심', 'multi_select'], ['누리집', 'url'], ['메일', 'email'], ['전화', 'phone_number']] as const) {
+      unwrap(await addProperty(boss.ctx, ds, { name, type }))
+    }
+    const schema = unwrap(await getSchema(boss.ctx, ds))
+    const id = (name: string) => schema.properties.find((p) => p.name === name)!.id
+    const tags = id('관심')
+    const option = unwrap(await addSelectOption(boss.ctx, ds, tags, { name: '가' })).option.id
+    const form = unwrap(await createFormView(boss.ctx, db.id))
+    const types = new Set(form.candidates.map((c) => c.type))
+    for (const type of ['multi_select', 'url', 'email', 'phone_number'] as const) assert.ok(types.has(type), type)
+
+    const set = unwrap(
+      await setFormQuestions(boss.ctx, form.viewId, [{ propertyId: tags, maxSelections: 3 }, { propertyId: id('누리집') }, { propertyId: id('메일') }, { propertyId: id('전화') }]),
+    )
+    assert.deepEqual(set.questions.map((q) => [q.type, q.maxSelections, q.options.length]), [
+      ['multi_select', 3, 1], ['url', null, 0], ['email', null, 0], ['phone_number', null, 0],
+    ])
+    for (const bad of [0, 101, 1.5, '3']) {
+      assert.deepEqual(await setFormQuestions(boss.ctx, form.viewId, [{ propertyId: tags, maxSelections: bad }]), { ok: false, reason: 'invalid_input' }, String(bad))
+    }
+    for (const other of [title, memo, id('메일')]) {
+      assert.deepEqual(await setFormQuestions(boss.ctx, form.viewId, [{ propertyId: other, maxSelections: 2 }]), { ok: false, reason: 'invalid_input' }, '다중 선택이 아니다')
+    }
+    assert.equal(unwrap(await readForm(boss.ctx, form.viewId)).questions[0]!.maxSelections, 3, '거부는 아무것도 바꾸지 않는다')
+
+    // contains — 옵션이 있어야 하고 그 속성의 것 · equals 는 다중 선택에 쓰지 않는다 (요금제 문에 닿기 전에 거른다)
+    const withWhen = (operator: string, optionId: string | null) => [
+      { propertyId: tags },
+      { propertyId: id('메일'), showWhen: { propertyId: tags, operator, optionId } },
+    ]
+    assert.deepEqual(await setFormQuestions(boss.ctx, form.viewId, withWhen('equals', option)), { ok: false, reason: 'invalid_input' })
+    assert.deepEqual(await setFormQuestions(boss.ctx, form.viewId, withWhen('contains', null)), { ok: false, reason: 'invalid_input' })
+    assert.deepEqual(await setFormQuestions(boss.ctx, form.viewId, withWhen('contains', '00000000-0000-4000-8000-000000000000')), {
+      ok: false,
+      reason: 'invalid_input',
+    })
+
+    // 타입이 바뀌면 값은 남지만 읽지 않는다
+    unwrap(await setFormQuestions(boss.ctx, form.viewId, [{ propertyId: tags, maxSelections: 3 }]))
+    const converted = await convertProperty(boss.ctx, ds, tags, { type: 'select', confirmLoss: true })
+    assert.ok(converted.ok, JSON.stringify(converted))
+    const after = unwrap(await readForm(boss.ctx, form.viewId))
+    assert.equal(after.questions[0]!.maxSelections, null)
+    unwrap(await setFormQuestions(boss.ctx, form.viewId, [{ propertyId: tags, label: '관심 분야' }]))
+    assert.deepEqual(await query(`SELECT max_selections FROM form_question WHERE view_id = $1`, [form.viewId]), [{ max_selections: 3 }])
   })
 })
 

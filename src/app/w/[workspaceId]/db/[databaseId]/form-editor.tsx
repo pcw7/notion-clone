@@ -29,6 +29,8 @@ import {
   FORM_ACCESS_OPTIONS,
   LOGIC_BROKEN_NOTE,
   LOGIC_PLAN_NOTE,
+  MAX_SELECTIONS_INVALID,
+  MAX_SELECTIONS_LABEL,
   NO_QUESTIONS,
   ONE_PER_RESPONDENT_LABEL,
   RESPONDENT_ACCESS_OPTIONS,
@@ -43,6 +45,7 @@ import {
   isoOfLocalDateTime,
   limitOfDraft,
   localDateTimeOf,
+  maxSelectionsOfDraft,
   onePerRespondentNote,
   respondentAccessNote,
   responseCountText,
@@ -56,7 +59,14 @@ const BUTTON =
   'rounded border border-neutral-300 px-2 py-1 text-xs hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-800'
 
 // 보이기 조건(7b-5a)도 싣는다 — 목록을 통째로 보내므로, 빠뜨리면 서버가 "조건을 지운다" 로 받는다
-type QuestionDraft = { propertyId: string; label: string | null; helpText: string | null; required: boolean; showWhen: ShowWhen | null }
+type QuestionDraft = {
+  propertyId: string
+  label: string | null
+  helpText: string | null
+  required: boolean
+  showWhen: ShowWhen | null
+  maxSelections: number | null
+}
 
 const draftOf = (q: FormQuestion): QuestionDraft => ({
   propertyId: q.propertyId,
@@ -64,6 +74,7 @@ const draftOf = (q: FormQuestion): QuestionDraft => ({
   helpText: q.helpText,
   required: q.required,
   showWhen: q.showWhen,
+  maxSelections: q.maxSelections,
 })
 
 export function FormEditor({ workspaceId, initial }: { workspaceId: string; initial: FormDetail }) {
@@ -191,6 +202,25 @@ export function FormEditor({ workspaceId, initial }: { workspaceId: string; init
                   />
                   필수
                 </label>
+                {q.type === 'multi_select' && (
+                  <span className="flex items-center gap-1">
+                    <span aria-hidden="true">{MAX_SELECTIONS_LABEL}</span>
+                    <TextDraft
+                      label={MAX_SELECTIONS_LABEL}
+                      testId="form-question-max"
+                      inputMode="numeric"
+                      value={q.maxSelections === null ? null : String(q.maxSelections)}
+                      placeholder="제한 없음"
+                      disabled={readOnly || busy}
+                      onCommit={(value) => {
+                        const max = maxSelectionsOfDraft(value)
+                        if (max === undefined) setError(MAX_SELECTIONS_INVALID)
+                        else void replaceAt(i, { maxSelections: max })
+                      }}
+                      className={`${FIELD} !w-20 text-xs`}
+                    />
+                  </span>
+                )}
                 {!readOnly && (
                   <span className="ml-auto flex gap-1">
                     <button type="button" aria-label="위로" data-testid="form-question-up" disabled={busy || i === 0} onClick={() => move(i, -1)} className={BUTTON}>
@@ -253,7 +283,7 @@ export function FormEditor({ workspaceId, initial }: { workspaceId: string; init
               onClick={() => {
                 const propertyId = adding
                 setAdding('')
-                void saveQuestions([...drafts, { propertyId, label: null, helpText: null, required: false, showWhen: null }])
+                void saveQuestions([...drafts, { propertyId, label: null, helpText: null, required: false, showWhen: null, maxSelections: null }])
               }}
               className={BUTTON}
             >
@@ -599,6 +629,7 @@ function TextDraft(props: {
   placeholder: string
   disabled: boolean
   multiline?: boolean
+  inputMode?: 'numeric'
   className: string
   onCommit: (value: string | null) => void
 }) {
@@ -612,6 +643,7 @@ function TextDraftInner({
   placeholder,
   disabled,
   multiline = false,
+  inputMode,
   className,
   onCommit,
 }: {
@@ -621,6 +653,7 @@ function TextDraftInner({
   placeholder: string
   disabled: boolean
   multiline?: boolean
+  inputMode?: 'numeric'
   className: string
   onCommit: (value: string | null) => void
 }) {
@@ -643,6 +676,7 @@ function TextDraftInner({
   ) : (
     <input
       {...common}
+      inputMode={inputMode}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) {

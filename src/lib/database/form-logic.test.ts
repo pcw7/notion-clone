@@ -13,16 +13,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { conditionHolds, isAnswered, needsOption, operatorsFor, pruneShowWhen, showWhenFits, visibleQuestionIds, type ShowWhen } from './form-logic.ts'
+import {
+  SHOW_IF_OPERATORS,
+  conditionHolds,
+  isAnswered,
+  needsOption,
+  operatorsFor,
+  pruneShowWhen,
+  showWhenFits,
+  visibleQuestionIds,
+  type ShowWhen,
+} from './form-logic.ts'
 
 test('① 연산자는 근거의 타입이 정한다', () => {
   assert.deepEqual(operatorsFor('select'), ['equals', 'not_equals', 'is_empty', 'is_not_empty'])
   assert.deepEqual(operatorsFor('checkbox'), ['is_checked', 'is_not_checked'])
-  for (const type of ['title', 'rich_text', 'number', 'date'] as const) assert.deepEqual(operatorsFor(type), ['is_empty', 'is_not_empty'], type)
-  assert.deepEqual(
-    (['equals', 'not_equals', 'is_checked', 'is_not_checked', 'is_empty', 'is_not_empty'] as const).filter(needsOption),
-    ['equals', 'not_equals'],
-  )
+  assert.deepEqual(operatorsFor('multi_select'), ['contains', 'not_contains', 'is_empty', 'is_not_empty'])
+  for (const type of ['title', 'rich_text', 'number', 'date', 'url', 'email', 'phone_number'] as const) {
+    assert.deepEqual(operatorsFor(type), ['is_empty', 'is_not_empty'], type)
+  }
+  assert.deepEqual(SHOW_IF_OPERATORS.filter(needsOption), ['equals', 'not_equals', 'contains', 'not_contains'])
 })
 
 test('② 답이 있는가 · 조건이 맞는가', () => {
@@ -99,4 +109,38 @@ test('⑤ 조건이 근거에 맞는가 — 타입 · 옵션 · 지우기가 맞
   ]
   assert.deepEqual(pruneShowWhen(list, () => false).map((q) => q.showWhen), [null, null], '맞지 않으면 지운다')
   assert.deepEqual(pruneShowWhen(list, () => true).map((q) => q.showWhen), [null, eq])
+})
+
+test('⑥ 다중 선택 · URL · 이메일 · 전화(FQ-1) — 네 타입의 조건 · 숨은 근거', () => {
+  const has: ShowWhen = { propertyId: 'tags', operator: 'contains', optionId: 'a' }
+  const not: ShowWhen = { ...has, operator: 'not_contains' }
+  assert.equal(conditionHolds(has, 'multi_select', ['b', 'a']), true)
+  assert.equal(conditionHolds(has, 'multi_select', ['b']), false)
+  assert.equal(conditionHolds(has, 'multi_select', 'a'), false, '글 하나는 배열이 아니다')
+  assert.equal(conditionHolds(has, 'multi_select', undefined), false)
+  assert.equal(conditionHolds(not, 'multi_select', ['b']), true)
+  assert.equal(conditionHolds(not, 'multi_select', ['a']), false)
+  assert.equal(conditionHolds(not, 'multi_select', undefined), true, '답이 없으면 들어 있지 않다')
+  assert.equal(isAnswered('multi_select', []), false)
+  assert.equal(isAnswered('multi_select', ['a']), true)
+  assert.equal(isAnswered('multi_select', 'a'), false)
+  for (const type of ['url', 'email', 'phone_number'] as const) {
+    const empty: ShowWhen = { propertyId: 'k', operator: 'is_empty', optionId: null }
+    assert.equal(conditionHolds(empty, type, '  '), true, type)
+    assert.equal(conditionHolds({ ...empty, operator: 'is_not_empty' }, type, 'x'), true, type)
+    assert.equal(isAnswered(type, ['x']), false, type)
+    assert.equal(showWhenFits(empty, { type, options: [] }), true, type)
+    assert.equal(showWhenFits(has, { type, options: [{ id: 'a' }] }), false, type)
+  }
+  assert.equal(showWhenFits(has, { type: 'multi_select', options: [{ id: 'b' }] }), false, '옵션이 지워졌다')
+  assert.equal(showWhenFits(has, { type: 'select', options: [{ id: 'a' }] }), false, '근거가 선택으로 바뀌었다')
+  // 숨은 근거의 답은 없는 것 — 체크를 풀면 다중 선택이 숨고, 거기에 걸린 질문도 숨는다(not_contains 는 답이 없으면 맞는다)
+  const questions = [
+    { propertyId: 'on', type: 'checkbox', showWhen: null },
+    { propertyId: 'tags', type: 'multi_select', showWhen: { propertyId: 'on', operator: 'is_checked', optionId: null } },
+    { propertyId: 'yes', type: 'url', showWhen: has },
+    { propertyId: 'no', type: 'email', showWhen: not },
+  ] as const
+  assert.deepEqual([...visibleQuestionIds(questions, { on: true, tags: ['a'] })], ['on', 'tags', 'yes'])
+  assert.deepEqual([...visibleQuestionIds(questions, { on: false, tags: ['a'] })], ['on', 'no'])
 })

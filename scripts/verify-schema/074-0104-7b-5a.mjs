@@ -54,6 +54,6 @@ export default async function run({ client, ok, fail, wsId }) {
     await rejects('★ 자기 자신이 근거', `show_if_property_id = property_id`, 'ck_form_question_show_if')
     await rejects('같다인데 옵션이 없다', `show_if_operator = 'equals'`, 'ck_form_question_show_if')
     await rejects('비었다인데 옵션이 있다', `show_if_option_id = gen_random_uuid()`, 'ck_form_question_show_if')
-    await rejects('모르는 연산자', `show_if_operator = 'contains'`, 'ck_form_question_show_if_operator')
+    await rejects('모르는 연산자', `show_if_operator = 'starts_with'`, 'ck_form_question_show_if_operator')
   }
 }
