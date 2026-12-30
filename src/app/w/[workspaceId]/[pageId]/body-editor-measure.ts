@@ -234,6 +234,16 @@ export function placeOf(view: EditorView, pos: number): { left: number; top: num
   return { left: at.left - box.left, top: at.top - box.top, bottom: at.bottom - box.top }
 }
 
+/** 캐럿 옆 메뉴(`/` · 멘션 · `:`)의 폭 — 셋의 `w-64`. */
+const CARET_MENU_WIDTH = 256
+
+/** 캐럿 옆 메뉴의 자리 — 긴 줄의 끝에서는 오른쪽을 넘지 않게 안으로 민다. */
+export function caretMenuPlace(view: EditorView): { left: number; top: number } {
+  const { left, bottom } = placeOf(view, view.state.selection.head)
+  const width = (view.dom.closest('section') ?? view.dom).getBoundingClientRect().width
+  return { left: Math.max(0, Math.min(left, width - CARET_MENU_WIDTH)), top: bottom }
+}
+
 /** 문서에 있는 참조(하위 페이지 · 인라인 데이터베이스 — I-2)의 blockId. 모르는 것이 오면 이름 맵을 다시 읽는다. */
 export function pageRefIds(view: EditorView): string[] {
   const ids: string[] = []

@@ -32,6 +32,8 @@ export const EditorImageViewerLazy = dynamic(() => import('./editor-image-viewer
 // 제안의 카드 · 목록(SG-3) — 마크에 올리거나 "제안 n개" 를 누른 뒤에야 선다
 export const SuggestionCardLazy = lazyPart(() => import('./suggestion-card').then((m) => m.SuggestionCard))
 export const SuggestionPanelLazy = dynamic(() => import('./suggestion-panel').then((m) => m.SuggestionPanel))
+// 멘션 목록(`@` · `[[` · `+`) — 치는 동안 서는 것. 조각은 편집기가 서자마자 미리 받는다(`prefetchEditorPopups`) — 첫 `@` 에 비지 않게
+export const MentionMenuListLazy = lazyPart(() => import('./mention-menu-list').then((m) => m.MentionMenuList))
 // 링크에 올려놓는 창(LH-1) — 링크에 마우스를 둔 뒤에야 선다(저절로 서는 것이라 `lazyPart`)
 export const LinkHoverCardLazy = lazyPart(() => import('./link-hover-card').then((m) => m.LinkHoverCard))
 // AI 에게 묻기(AI-2) — 빈 줄의 스페이스 · `/ai` 로 연 뒤에야 받는다(입력창 · 스트림 · 마크다운 변환 · 넣기)
@@ -62,7 +64,7 @@ export function prefetchEditorPopups(): void {
   prefetched = true
   // BD-4 — 비디오 · 파일 · 북마크 블록의 구현도 함께(그 블록이 처음 그려질 때 틀만 서고 비어 보이는 틈을 줄인다)
   prefetchBlockViews()
-  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls'), import('./block-gutter'), import('./comment-composer'), import('@/lib/comment/block-comment'), import('@/lib/editor/slash-actions')]).catch(() => {
+  void Promise.all([import('./format-toolbar'), import('./find-bar'), import('./block-menu'), import('./table-controls'), import('./block-gutter'), import('./comment-composer'), import('@/lib/comment/block-comment'), import('@/lib/editor/slash-actions'), import('./mention-menu-list'), import('./mention-new-page')]).catch(() => {
     prefetched = false
   })
 }

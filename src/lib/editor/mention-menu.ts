@@ -21,6 +21,14 @@
  * **붙여넣기로 들어온 `@` 는 열지 않는다**(같은 표: "키 입력에만 반응"). 방금 바뀐 것이 글자 하나(`@`)일 때만 연다.
  *
  * ──────────────────────────────────────────────────────────────────────
+ * `[[` · `+` — 페이지 링크 (WL-1 · 정본 §3.4 [보강 WL-1])
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 01 F-01-03: 인라인 페이지 링크 트리거는 `@` · `[[` · `+` 세 가지다. 플러그인은 하나이고 상태의 `trigger` 가 가른다.
+ * `[[` 는 앞이 무엇이든 열고 빈칸을 품으며, `]]` 를 치면 닫으면서 `closed` 를 한 번 알린다. `+` 는 `@` 와 같은 자리에서만 열고
+ * 빈칸 · 글자가 아닌 첫 글자(`+1` · `++`)에서 닫는다. 셋 다 인라인 코드 안에서는 열지 않는다.
+ *
+ * ──────────────────────────────────────────────────────────────────────
  * 넣는 것은 id 뿐이다
  * ──────────────────────────────────────────────────────────────────────
  *
@@ -28,23 +36,33 @@
  * 권한으로 거른 맵에서 읽는다(`node-views.ts` `mentionLabel`). 역인덱스는 여기서 쓰지 않는다 — 프로젝터가 쓴다(L1).
  */
 
+import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 
 import { browserTimeZone, dateMentionAttr, readChipReminder, type ChipReminder } from './date-mention.ts'
+import { containerAt, findContainerById } from './pm-blocks.ts'
 import { isPlainTextNode, MENTION_NODE } from './schema.ts'
+import { excludedAt } from './synced-block.ts'
+
+export type MentionTrigger = '@' | '[[' | '+'
 
 export type MentionMenuState = {
   readonly active: boolean
-  /** `@` 문자의 위치. 넣을 때 여기부터 캐럿까지를 바꾼다. */
+  readonly trigger: MentionTrigger
+  /** 트리거의 첫 글자의 위치. 넣을 때 여기부터 캐럿까지를 바꾼다. */
   readonly from: number
-  /** `@` 뒤에 입력된 문자열. */
+  /** 트리거 뒤에 입력된 문자열(`[[` 는 닫는 `]` 하나를 뺀 것). */
   readonly query: string
+  /** `]]` 를 쳐서 닫히면 다음에 문서가 바뀔 때까지 있다 — `from`~`to` 가 `[[제목]]` 전체다. */
+  readonly closed?: { readonly from: number; readonly to: number; readonly title: string }
 }
 
 /** 이보다 긴 쿼리는 멘션이 아니라 그냥 글이다 — 닫는다. */
 export const MAX_MENTION_QUERY = 40
+/** `[[` 는 빈칸을 품는 제목을 치므로 더 길다(WL-1). */
+export const MAX_WIKI_QUERY = 60
 
-const INACTIVE: MentionMenuState = { active: false, from: -1, query: '' }
+const INACTIVE: MentionMenuState = { active: false, trigger: '@', from: -1, query: '' }
 
 export const mentionMenuKey = new PluginKey<MentionMenuState>('mentionMenu')
 
@@ -78,29 +96,104 @@ function computeState(prev: MentionMenuState, tr: Transaction, next: EditorState
   const meta = tr.getMeta(mentionMenuKey) as { close?: boolean } | undefined
   if (meta?.close) return INACTIVE
 
+  // `]]` 의 자리는 **다음에 문서를 바꾸는 트랜잭션까지** 남긴다 — 덧붙은 트랜잭션 · 메타 트랜잭션이 덮으면 화면이 못 본다(`:` 와 같다)
+  if (prev.closed !== undefined && (tr.getMeta('appendedTransaction') !== undefined || !tr.docChanged)) {
+    const { from, to, title } = prev.closed
+    return { ...INACTIVE, closed: { from: tr.mapping.map(from), to: tr.mapping.map(to), title } }
+  }
+
   const { $from, empty } = next.selection
   if (!empty || !$from.parent.isTextblock || isPlainTextNode($from.parent)) return INACTIVE
 
-  if (prev.active) {
-    const from = tr.mapping.map(prev.from)
-    const head = next.selection.head
-    if (head <= from) return INACTIVE
-    const $at = next.doc.resolve(from)
-    if ($at.parent !== $from.parent) return INACTIVE
-    if (next.doc.textBetween(from, from + 1) !== '@') return INACTIVE
-
-    const query = next.doc.textBetween(from + 1, head)
-    if (/\s/.test(query)) return INACTIVE
-    if (query.length > MAX_MENTION_QUERY) return INACTIVE
-    return { active: true, from, query }
-  }
+  if (prev.active) return followMenu(prev, tr, next)
 
   if (!tr.docChanged || !insertedExactlyOneChar(tr)) return INACTIVE
   const head = next.selection.head
   if (head < 1) return INACTIVE
-  if (next.doc.textBetween(head - 1, head) !== '@') return INACTIVE
-  if (!isTriggerPosition(next, head - 1)) return INACTIVE
-  return { active: true, from: head - 1, query: '' }
+  const typed = next.doc.textBetween(head - 1, head)
+  let trigger: MentionTrigger
+  if (typed === '@' || typed === '+') {
+    if (!isTriggerPosition(next, head - 1)) return INACTIVE
+    trigger = typed
+  } else if (typed === '[' && $from.parentOffset >= 2 && next.doc.textBetween(head - 2, head) === '[[') {
+    trigger = '[['
+  } else return INACTIVE
+
+  const from = head - trigger.length
+  const code = next.schema.marks.code
+  if (code !== undefined && next.doc.rangeHasMark(from, head, code)) return INACTIVE
+  return { active: true, trigger, from, query: '' }
+}
+
+/** 열려 있는 메뉴가 이 트랜잭션 뒤에도 서 있는가. */
+function followMenu(prev: MentionMenuState, tr: Transaction, next: EditorState): MentionMenuState {
+  const { $from, head } = next.selection
+  const { trigger } = prev
+  const from = tr.mapping.map(prev.from)
+  const start = from + trigger.length
+  if (head < start) return INACTIVE
+  if (next.doc.resolve(from).parent !== $from.parent) return INACTIVE
+  if (next.doc.textBetween(from, start) !== trigger) return INACTIVE
+
+  if (trigger === '[[') {
+    // 줄바꿈 · 원자(다른 칩)가 끼면 제목이 아니다
+    const raw = next.doc.textBetween(start, head, '\n', '\n')
+    if (raw.includes('\n')) return INACTIVE
+    if (raw.endsWith(']]')) {
+      const title = raw.slice(0, -2)
+      return tr.docChanged && insertedExactlyOneChar(tr) ? { ...INACTIVE, closed: { from, to: head, title } } : INACTIVE
+    }
+    const query = raw.endsWith(']') ? raw.slice(0, -1) : raw
+    return query.length > MAX_WIKI_QUERY ? INACTIVE : { active: true, trigger, from, query }
+  }
+
+  const query = next.doc.textBetween(start, head)
+  if (/\s/.test(query) || query.length > MAX_MENTION_QUERY) return INACTIVE
+  // `+1` · `++` · `+-` · `+82` 는 글이다
+  if (trigger === '+' && query !== '' && !/^\p{L}/u.test(query)) return INACTIVE
+  return { active: true, trigger, from, query }
+}
+
+/** 페이지 제목이 친 글과 꼭 같은가 — 앞뒤 빈칸 · 대소문자는 보지 않는다(`]]` 로 닫아 넣기). */
+export function samePageTitle(typed: string, label: string): boolean {
+  const wanted = typed.trim().toLowerCase()
+  return wanted !== '' && label.trim().toLowerCase() === wanted
+}
+
+/** 이 자리에 하위 페이지를 만들 수 있는가 — 슬래시 메뉴의 "하위 페이지" 와 같은 배제 규칙(`excludedAt`). */
+export function canCreateSubPageAt(state: EditorState): boolean {
+  return !excludedAt(state.selection.$from).has('page')
+}
+
+/** 친 `트리거 + 글` 의 자리 — 문서 위치가 아니라 블록 id 로 든다. 원격 변경은 문서를 통째로 바꿔 위치가 맞지 않는다. */
+export type TypedMention = { readonly blockId: string; readonly offset: number; readonly text: string }
+
+export function typedMentionAt(state: EditorState): TypedMention | null {
+  const menu = mentionMenuState(state)
+  if (!menu.active) return null
+  const blockId = containerAt(state.doc.resolve(menu.from))?.id
+  if (blockId === undefined || blockId === null) return null
+  return { blockId, offset: state.doc.resolve(menu.from).parentOffset, text: state.doc.textBetween(menu.from, state.selection.head) }
+}
+
+/** 지금 문서에서 그 글을 다시 찾는다 — 제자리에 없으면 그 블록 안에서 찾는다. 없으면 null. */
+export function findTypedMention(doc: PmNode, typed: TypedMention): { from: number; to: number } | null {
+  const block = findContainerById(doc, typed.blockId)
+  if (block === null) return null
+  let exact: number | null = null
+  let other: number | null = null
+  block.node.descendants((node, pos) => {
+    if (!node.isTextblock) return true
+    const start = block.pos + 1 + pos + 1
+    // 원자도 한 칸을 차지해야 글의 자리와 문서의 자리가 맞는다
+    const text = node.textBetween(0, node.content.size, undefined, '￼')
+    if (text.startsWith(typed.text, typed.offset)) exact ??= start + typed.offset
+    const found = text.indexOf(typed.text)
+    if (found >= 0) other ??= start + found
+    return false
+  })
+  const from = exact ?? other
+  return from === null ? null : { from, to: from + typed.text.length }
 }
 
 export function mentionMenuPlugin(): Plugin<MentionMenuState> {

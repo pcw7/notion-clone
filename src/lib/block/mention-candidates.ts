@@ -91,13 +91,16 @@ export async function searchMentionCandidates(
   ctx: SessionContext,
   rawQuery: string,
   limit = MENTION_CANDIDATE_LIMIT,
+  /** `[[` · `+` (WL-1) — 페이지 · 데이터베이스만. 사람 · 그룹은 묻지도 않는다. */
+  pagesOnly = false,
 ): Promise<MentionCandidate[]> {
   const query = rawQuery.trim().toLowerCase()
   const cap = Math.min(Math.max(limit, 1), MENTION_CANDIDATE_LIMIT)
+  const withPeople = !pagesOnly && canListMembers(ctx.role)
 
   // 게스트는 사람 후보를 받지 않는다(7d-2) — 멤버 목록을 받을 수 없는 사람에게 `@` 가 그 목록을 흘리면 안 된다. 페이지 후보는
   // 원래 권한으로 거른다(아래).
-  const members = rankMentionPeople(canListMembers(ctx.role) ? await listMembers(ctx.workspaceId) : [], query)
+  const members = rankMentionPeople(withPeople ? await listMembers(ctx.workspaceId) : [], query)
     .slice(0, Math.min(cap, mentionPeopleCap(query)))
     .map((m): MentionCandidate => ({ kind: 'user', id: m.userId, label: m.name, icon: null, avatarUrl: m.avatarUrl }))
 
@@ -139,7 +142,7 @@ export async function searchMentionCandidates(
 
   // 그룹(GM-1) — 이름이 검색어를 담는 살아 있는 그룹 최대 5개. 빈 `@` 에는 싣지 않는다(최근 항목이 기본 노출 · 그룹이 자리를 채우지 않게).
   // **게스트에게는 주지 않는다** — 게스트는 그룹 목록을 보지 못한다(멤버 목록과 같은 까닭 · `canListMembers`).
-  const groups = query === '' || !canListMembers(ctx.role) ? [] : await groupCandidates(ctx, query)
+  const groups = query === '' || !withPeople ? [] : await groupCandidates(ctx, query)
 
   // 07: `@` 는 사람 우선이다("사람, 페이지, 날짜 … `@`는 사람 우선"). 그룹은 사람 다음 · 페이지 앞.
   return [...members, ...groups, ...pages].slice(0, cap)

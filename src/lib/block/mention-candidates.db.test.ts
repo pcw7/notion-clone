@@ -71,6 +71,18 @@ describe('후보', () => {
     assert.deepEqual(labelsOf(forMember.filter((c) => c.kind === 'page')), ['온보딩 가이드'])
   })
 
+  test('★ 페이지만(WL-1 `[[` · `+`) — 사람은 없고, 볼 수 없는 페이지는 여전히 없다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace()
+    await mk(owner, '김씨네 회의록')
+    await hide(owner, await mk(owner, '김씨네 비밀'))
+
+    for (const query of ['김', '']) {
+      const found = await searchMentionCandidates(member.ctx, query, undefined, true)
+      assert.deepEqual(found.map((c) => [c.kind, c.label]), [['page', '김씨네 회의록']], `검색어 '${query}'`)
+    }
+  })
+
   test('사람은 이름 · 이메일 부분 일치로, 페이지보다 앞에 온다. 빈 쿼리는 사람 전부 + 최근 페이지', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { owner, member } = await workspace()
