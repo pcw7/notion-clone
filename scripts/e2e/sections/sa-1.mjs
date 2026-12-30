@@ -158,7 +158,8 @@ export default async function run(e2e) {
     await waitFor(`!document.querySelector('[data-testid="suggestion-mode-pill"]')`, 3000)
 
     // 정말 옮긴다 · 사본이 있는 동기화 원본이 든 블록을 지울 때는 먼저 묻는다
-    const target = await makePage(`옮겨 갈 곳 SA-1 ${Date.now()}`)
+    const targetTitle = `옮겨 갈 곳 SA-1 ${Date.now()}`
+    const target = await makePage(targetTitle)
     const far = { move: randomUUID(), box: randomUUID(), origin: randomUUID(), inner: randomUUID(), end: randomUUID(), copy: randomUUID() }
     const nested = (id, type, text, children, properties = {}) => ({ id, type, title: text === '' ? [] : [textRun(text)], properties, format: {}, children })
     const source = await makePage(`옮기고 지우는 곳 SA-1 ${Date.now()}`)
@@ -171,8 +172,11 @@ export default async function run(e2e) {
     await waitHydrated('[data-testid="comment-panel-toggle"]', 15000)
     if (await slash(far.move, 'moveto', '다른 페이지로 옮기기')) {
       await waitFor(`!!document.querySelector('${DIALOG}')`, 8000)
+      // 이름으로 찾는다 — 처음 목록은 최근에 연 50개까지라, 연 페이지가 많은 전체 판에서는 방금 만든 페이지가 없다
+      await clickSelector(`${DIALOG} input[aria-label="옮길 페이지 검색"]`)
+      await typeText(targetTitle)
       const choice = `${DIALOG} [data-page-id="${target}"]`
-      await waitFor(`!!document.querySelector('${choice}')`, 8000)
+      check('전제: 이름으로 찾으면 옮겨 갈 페이지가 선다', await waitFor(`!!document.querySelector('${choice}')`, 8000))
       await clickSelector(choice)
       const gone = await waitFor(`!document.querySelector('${CONTENT(far.move)}')`, 10000)
       let there = ''

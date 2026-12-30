@@ -2511,13 +2511,23 @@ span.blk-equation {
 }
 
 /* 블록 메뉴 맨 아래의 마지막 편집(ED-2) — 고르는 항목이 아니다. */
+/* 연 뒤에 오는 줄이라 메뉴의 폭에 보태지 않는다(FX-36) — 이름이 길면 이름만 줄인다. 넓어지면 먼저 선 하위 메뉴와 겹친다 */
 .blk-menu-foot {
+  display: flex;
+  width: 0;
+  min-width: 100%;
+  white-space: pre;
   margin-top: 4px;
   border-top: 1px solid var(--divider-color);
   padding: 6px 8px 2px;
   font-size: 11px;
   line-height: 1.4;
   color: var(--foreground-muted);
+}
+
+.blk-menu-foot > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 하위 메뉴 — 메뉴의 스크롤 상자에 잘리지 않게 화면 기준으로 선다(BM-1). 자리는 `block-menu.tsx` 의 `Submenu` 가 적는다. */
