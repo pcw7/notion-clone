@@ -59,6 +59,8 @@ export type ActionSchemaProblem =
   | 'unsupported_here'
   /** `send_notification` 의 고른 사람이 이 워크스페이스의 활성 멤버(게스트 아님)가 아니다(정본 [보강 AN-1] ①). */
   | 'unknown_recipient'
+  /** 시각 트리거에는 트리거된 행이 없다 — 행을 고치거나 읽는 액션(정본 [보강 AE-1] · `row-need.ts`). */
+  | 'needs_row'
 
 /** 그 표의 속성들 — `openDataSource` 의 문이 준다. */
 export type SchemaGate = {

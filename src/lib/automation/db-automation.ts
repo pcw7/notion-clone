@@ -11,7 +11,10 @@
  *   - 만든 사람(`created_by`)이 실행 주체다(정본 ①) — 고쳐도 바뀌지 않는다.
  *   - 트리거 — `page_added`(조건 없음) · `property_edited`(그 표의 셀 속성 · 조건은 보기의 필터와 같은 잎 하나 — `validateFilter` — 또는
  *     `{ or: [잎 2~10개] }`(DA-1)). 1~5개. 모드 `any`(하나라도) · `all`(모두 — 같은 묶음 안 · 하나면 같다).
- *     `schedule` · `manual_click` 은 받지 않는다(`unsupported_trigger`).
+ *     `manual_click` 은 받지 않는다(`unsupported_trigger`).
+ *   - 시각 트리거(`schedule` · AE-1) — 규칙은 반복 템플릿의 다섯 칸(`repeat-rule.ts`). 자동화에 혼자다(`schedule_alone` · 모드는 `any`).
+ *     `next_run_at` 은 만들 때 · 규칙을 고칠 때 · 다시 켤 때 **지금 뒤**로 센다. 트리거된 행이 없어 행을 고치거나 읽는 액션은 거절한다
+ *     (`needs_row` · `row-need.ts`). 워크스페이스마다 켜진 것 200개. 실행은 `schedule.ts`.
  *   - 액션 — 버튼과 같은 등록부 · 같은 저장 검사(`action-check.ts` — `edit_property` 는 트리거된 행).
  *   - 표마다 50개 — data_source 행을 잠그고 센다.
  */
@@ -32,6 +35,8 @@ import { AUTOMATION_RUN_CAP } from '../notification/retention.ts'
 import { newSigningKey } from '../notification/webhook-signing.ts'
 import { recordForContextIn } from '../audit/audit.ts'
 import { sealWebhookSecret } from '../net/url-seal.ts'
+import { nextOccurrence, parseRepeatRule, REPEAT_WORKSPACE_MAX, type RepeatRule } from '../database/repeat-rule.ts'
+import { actionNeedsRow } from './row-need.ts'
 import { parseActions, type ActionInput, type ActionProblem } from './actions.ts'
 import {
   conditionLeaves,
@@ -43,17 +48,35 @@ import {
   type TriggerMode,
 } from './trigger-judge.ts'
 import type { Step } from './engine.ts'
-import { checkActions, readPublicActions, writeActions, type ActionSchemaProblem, type PublicAction, type SchemaGate } from './action-check.ts'
+import { checkActions, readActions, readPublicActions, writeActions, type ActionSchemaProblem, type PublicAction, type SchemaGate } from './action-check.ts'
 
 export const MAX_DB_AUTOMATIONS = 50
 export const MAX_TRIGGERS = 5
 export const MAX_AUTOMATION_NAME = 100
+/** 워크스페이스마다 켜진 시각 트리거 — 반복 템플릿과 같은 수이고 따로 센다(AE-1). */
+export const MAX_SCHEDULES_PER_WORKSPACE = REPEAT_WORKSPACE_MAX
 
 export type TriggerInput =
   | { readonly type: 'page_added' }
   | { readonly type: 'property_edited'; readonly propertyId: string; readonly condition: TriggerCondition | null }
+  | { readonly type: 'schedule'; readonly rule: RepeatRule }
 
-export type TriggerProblem = 'invalid' | 'unsupported_trigger' | 'no_triggers' | 'too_many_triggers' | 'unknown_property' | 'invalid_condition'
+/** 읽은 트리거 — 시각 트리거는 다음 회차를 함께 준다. */
+export type DbTrigger =
+  | Exclude<TriggerInput, { readonly type: 'schedule' }>
+  | { readonly type: 'schedule'; readonly rule: RepeatRule; readonly nextRunAt: Date }
+
+export type TriggerProblem =
+  | 'invalid'
+  | 'unsupported_trigger'
+  | 'no_triggers'
+  | 'too_many_triggers'
+  | 'unknown_property'
+  | 'invalid_condition'
+  | 'invalid_schedule'
+  | 'schedule_alone'
+  /** 워크스페이스의 켜진 시각 트리거가 가득 찼다(`too_many` 와 함께). */
+  | 'schedule_limit'
 
 /** 꺼진 까닭 — `webhook_failed` 는 배달이 네 번 실패해 멈춘 것(5c-2 · 정본 [보강] 자동화 엔진 ⑬). */
 export type DisabledReason = 'creator_left' | 'trigger_broken' | 'failures' | 'webhook_failed'
@@ -66,7 +89,7 @@ export type DbAutomation = {
   readonly disabledReason: DisabledReason | null
   /** 실행 주체(정본 ①). 탈퇴했으면 이름이 빈 글이다. */
   readonly createdBy: { readonly id: string; readonly name: string }
-  readonly triggers: readonly TriggerInput[]
+  readonly triggers: readonly DbTrigger[]
   /** 트리거 모드(DA-1) — `any` 하나라도 · `all` 모두(같은 묶음 안). 트리거가 하나면 같다. */
   readonly triggerMode: TriggerMode
   /** 화면 · API 에 주는 모양(`send_webhook` 의 URL · 헤더 값은 없다 — 정본 [보강] 자동화 엔진 ⑫). */
@@ -133,7 +156,15 @@ export function parseTriggers(
       triggers.push({ type: 'page_added' })
       continue
     }
-    if (item.type === 'schedule' || item.type === 'manual_click') return { ok: false, problem: 'unsupported_trigger', index }
+    if (item.type === 'manual_click') return { ok: false, problem: 'unsupported_trigger', index }
+    if (item.type === 'schedule') {
+      // 혼자만(AE-1) — 섞고 싶으면 자동화를 둘 만든다
+      if (raw.length > 1) return { ok: false, problem: 'schedule_alone', index }
+      const rule = parseRepeatRule(item.rule)
+      if (rule === null) return { ok: false, problem: 'invalid_schedule', index }
+      triggers.push({ type: 'schedule', rule })
+      continue
+    }
     if (item.type !== 'property_edited' || typeof item.propertyId !== 'string') return { ok: false, problem: 'invalid', index }
     const condition = parseCondition(item.condition ?? null, item.propertyId)
     if (condition === 'invalid') return { ok: false, problem: 'invalid_condition', index }
@@ -232,8 +263,8 @@ async function readAutomations(tx: Tx, dataSourceId: string, only: string | null
   )
   const out: DbAutomation[] = []
   for (const r of rows) {
-    const triggers = await tx.query<{ type: string; property_id: string | null; condition: TriggerCondition | null }>(
-      `SELECT type, property_id, condition FROM automation_trigger WHERE automation_id = $1 ORDER BY type, property_id, id`,
+    const triggers = await tx.query<{ type: string; property_id: string | null; condition: TriggerCondition | null; schedule: RepeatRule | null; next_run_at: Date | null }>(
+      `SELECT type, property_id, condition, schedule, next_run_at FROM automation_trigger WHERE automation_id = $1 ORDER BY type, property_id, id`,
       [r.id],
     )
     out.push({
@@ -243,12 +274,14 @@ async function readAutomations(tx: Tx, dataSourceId: string, only: string | null
       disabledReason: r.disabled_reason,
       createdBy: { id: r.created_by, name: r.creator_deleted ? '' : (r.creator_name ?? '') },
       triggerMode: isTriggerMode(r.trigger_mode) ? r.trigger_mode : 'any',
-      triggers: triggers.flatMap((t): TriggerInput[] =>
+      triggers: triggers.flatMap((t): DbTrigger[] =>
         t.type === 'page_added'
           ? [{ type: 'page_added' }]
           : t.type === 'property_edited' && t.property_id !== null
             ? [{ type: 'property_edited', propertyId: t.property_id, condition: t.condition }]
-            : [],
+            : t.type === 'schedule' && t.schedule !== null && t.next_run_at !== null
+              ? [{ type: 'schedule', rule: t.schedule, nextRunAt: t.next_run_at }]
+              : [],
       ),
       actions: await readPublicActions(tx, r.id, dataSourceId),
       updatedAt: r.updated_at,
@@ -257,9 +290,37 @@ async function readAutomations(tx: Tx, dataSourceId: string, only: string | null
   return out
 }
 
-async function writeTriggers(tx: Tx, automationId: string, triggers: readonly TriggerInput[]): Promise<void> {
+type StoredSchedule = { id: string; schedule: RepeatRule; next_run_at: Date; last_run_at: Date | null }
+
+const readSchedule = (tx: Tx, automationId: string): Promise<StoredSchedule | null> =>
+  tx.queryMaybe<StoredSchedule>(
+    `SELECT id, schedule, next_run_at, last_run_at FROM automation_trigger WHERE automation_id = $1 AND type = 'schedule'`,
+    [automationId],
+  )
+
+const sameRule = (a: RepeatRule, b: RepeatRule): boolean =>
+  a.frequency === b.frequency && a.interval === b.interval && a.startDate === b.startDate && a.time === b.time && a.timeZone === b.timeZone
+
+/** 다음 회차 — 지금 뒤 · 마지막 회차보다 뒤(`ck_automation_trigger_last_run`). 지난 회차는 돌지 않는다. */
+const nextRunOf = (rule: RepeatRule, now: Date, lastRunAt: Date | null): Date =>
+  nextOccurrence(rule, lastRunAt !== null && lastRunAt > now ? lastRunAt : now)
+
+/**
+ * 트리거를 통째로 바꿔 쓴다. 시각 트리거는 있던 줄의 id · 마지막 회차를 잇고, 규칙이 같고 `keepNext` 면 다음 회차도 그대로다(이름만 고쳐 저장해도
+ * 워커가 아직 집지 않은 지금 회차를 잃지 않게).
+ */
+async function writeTriggers(tx: Tx, automationId: string, triggers: readonly TriggerInput[], now: Date, keepNext: boolean): Promise<void> {
+  const prior = await readSchedule(tx, automationId)
   await tx.query(`DELETE FROM automation_trigger WHERE automation_id = $1`, [automationId])
   for (const trigger of triggers) {
+    if (trigger.type === 'schedule') {
+      const next = prior !== null && keepNext && sameRule(prior.schedule, trigger.rule) ? prior.next_run_at : nextRunOf(trigger.rule, now, prior?.last_run_at ?? null)
+      await tx.query(
+        `INSERT INTO automation_trigger (id, automation_id, type, schedule, next_run_at, last_run_at) VALUES ($1, $2, 'schedule', $3::jsonb, $4, $5)`,
+        [prior?.id ?? randomUUID(), automationId, JSON.stringify(trigger.rule), next, prior?.last_run_at ?? null],
+      )
+      continue
+    }
     await tx.query(
       `INSERT INTO automation_trigger (id, automation_id, type, property_id, condition) VALUES (gen_random_uuid(), $1, $2, $3, $4::jsonb)`,
       [
@@ -270,6 +331,33 @@ async function writeTriggers(tx: Tx, automationId: string, triggers: readonly Tr
       ],
     )
   }
+}
+
+/** 다시 켠 시각 트리거 — 끈 동안의 회차는 돌지 않는다. */
+async function restartSchedule(tx: Tx, automationId: string, now: Date): Promise<void> {
+  const prior = await readSchedule(tx, automationId)
+  if (prior === null) return
+  await tx.query(`UPDATE automation_trigger SET next_run_at = $2 WHERE id = $1`, [prior.id, nextRunOf(prior.schedule, now, prior.last_run_at)])
+}
+
+/** 시각 트리거의 액션은 트리거된 행을 쓰지 못한다 — 처음 걸리는 액션의 차례, 없으면 null. */
+const rowNeedingIndex = (actions: readonly { readonly type: string; readonly config: unknown }[]): number | null => {
+  const index = actions.findIndex(actionNeedsRow)
+  return index < 0 ? null : index
+}
+
+/**
+ * 켜진 시각 트리거가 하나 더 설 자리가 있는가(자기 자신은 빼고 센다). 세기 전에 워크스페이스마다 줄을 세운다(반복 템플릿과 같다 — 잠그지 않으면
+ * 199개에서 둘이 함께 세고 함께 넣는다).
+ */
+async function scheduleRoom(tx: Tx, workspaceId: string, automationId: string): Promise<boolean> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('schedule-trigger-cap:' || $1, 0))`, [workspaceId])
+  const { n } = await tx.queryOne<{ n: number }>(
+    `SELECT count(*)::int AS n FROM automation_trigger t JOIN automation a ON a.id = t.automation_id
+      WHERE t.type = 'schedule' AND a.workspace_id = $1 AND a.enabled AND a.id <> $2`,
+    [workspaceId, automationId],
+  )
+  return n < MAX_SCHEDULES_PER_WORKSPACE
 }
 
 const normalizeName = (raw: unknown): string | null => {
@@ -302,6 +390,7 @@ export async function createDbAutomation(
   ctx: SessionContext,
   dataSourceId: string,
   input: DbAutomationInput,
+  now: Date = new Date(),
 ): Promise<DbAutomationResult<DbAutomation>> {
   return withCommandTransaction(async (tx) => {
     const g = await gate(tx, ctx, dataSourceId, true)
@@ -318,6 +407,9 @@ export async function createDbAutomation(
     if (triggerProblem !== null) return fail('invalid_trigger', triggerProblem.problem, triggerProblem.index)
     const actionProblem = await checkActions(tx, ctx, g, actions.actions, null)
     if (actionProblem !== null) return fail('invalid_action', actionProblem.problem, actionProblem.index)
+    const scheduled = triggers.triggers.some((t) => t.type === 'schedule')
+    const rowIndex = scheduled ? rowNeedingIndex(actions.actions) : null
+    if (rowIndex !== null) return fail('invalid_action', 'needs_row', rowIndex)
     const count = await tx.queryOne<{ n: number }>(
       `SELECT count(*)::int AS n FROM automation WHERE host_data_source_id = $1 AND kind = 'db_automation'`,
       [dataSourceId],
@@ -325,12 +417,13 @@ export async function createDbAutomation(
     if (count.n >= MAX_DB_AUTOMATIONS) return fail('too_many')
 
     const id = randomUUID()
+    if (scheduled && !(await scheduleRoom(tx, ctx.workspaceId, id))) return fail('too_many', 'schedule_limit')
     await tx.query(
       `INSERT INTO automation (id, workspace_id, kind, host_data_source_id, name, created_by, time_zone, trigger_mode)
        VALUES ($1, $2, 'db_automation', $3, $4, $5, $6, $7)`,
-      [id, ctx.workspaceId, dataSourceId, name, ctx.userId, normalizeTimeZone(typeof input.timeZone === 'string' ? input.timeZone : undefined), triggerMode],
+      [id, ctx.workspaceId, dataSourceId, name, ctx.userId, normalizeTimeZone(typeof input.timeZone === 'string' ? input.timeZone : undefined), scheduled ? 'any' : triggerMode],
     )
-    await writeTriggers(tx, id, triggers.triggers)
+    await writeTriggers(tx, id, triggers.triggers, now, false)
     await writeActions(tx, id, actions.actions, dataSourceId)
     const [made] = await readAutomations(tx, dataSourceId, id)
     return { ok: true, value: made } as const
@@ -354,13 +447,14 @@ export async function updateDbAutomation(
   dataSourceId: string,
   automationId: string,
   patch: DbAutomationPatch,
+  now: Date = new Date(),
 ): Promise<DbAutomationResult<DbAutomation>> {
   return withCommandTransaction(async (tx) => {
     const g = await gate(tx, ctx, dataSourceId, false)
     if (typeof g === 'string') return fail(g)
     if (!isUuid(automationId)) return fail('not_found')
-    const found = await tx.queryMaybe<{ id: string }>(
-      `SELECT id FROM automation WHERE id = $1 AND host_data_source_id = $2 AND kind = 'db_automation' FOR UPDATE`,
+    const found = await tx.queryMaybe<{ id: string; enabled: boolean }>(
+      `SELECT id, enabled FROM automation WHERE id = $1 AND host_data_source_id = $2 AND kind = 'db_automation' FOR UPDATE`,
       [automationId, dataSourceId],
     )
     if (found === null) return fail('not_found')
@@ -394,6 +488,19 @@ export async function updateDbAutomation(
     }
     if (patch.enabled !== undefined && typeof patch.enabled !== 'boolean') return fail('invalid_body')
 
+    // 시각 트리거(AE-1) — 고친 뒤의 모습으로 본다: 안 보낸 트리거 · 액션은 저장된 것
+    const enabled = typeof patch.enabled === 'boolean' ? patch.enabled : found.enabled
+    const scheduled = triggers !== undefined ? triggers.some((t) => t.type === 'schedule') : (await readSchedule(tx, automationId)) !== null
+    if (scheduled && (triggers !== undefined || actions !== undefined)) {
+      const rowIndex = rowNeedingIndex(actions ?? (await readActions(tx, automationId)))
+      if (rowIndex !== null) return fail('invalid_action', 'needs_row', rowIndex)
+    }
+    // 켜진 시각 트리거가 새로 서는 때만 센다 — 다시 켜기 · 다른 트리거에서 바꾸기
+    if (scheduled && enabled && (!found.enabled || (triggers !== undefined && (await readSchedule(tx, automationId)) === null))) {
+      if (!(await scheduleRoom(tx, ctx.workspaceId, automationId))) return fail('too_many', 'schedule_limit')
+    }
+    if (scheduled) triggerMode = 'any'
+
     await tx.query(
       `UPDATE automation
           SET name = coalesce($2, name),
@@ -412,7 +519,9 @@ export async function updateDbAutomation(
         triggerMode ?? null,
       ],
     )
-    if (triggers !== undefined) await writeTriggers(tx, automationId, triggers)
+    const resumed = enabled && !found.enabled
+    if (triggers !== undefined) await writeTriggers(tx, automationId, triggers, now, !resumed)
+    else if (resumed) await restartSchedule(tx, automationId, now)
     if (actions !== undefined) await writeActions(tx, automationId, actions, dataSourceId)
     const [updated] = await readAutomations(tx, dataSourceId, automationId)
     return { ok: true, value: updated } as const
@@ -499,7 +608,9 @@ export type DbAutomationRun = {
   readonly status: string
   readonly startedAt: Date
   readonly finishedAt: Date | null
-  /** 트리거된 행 — 지워졌으면 null(FK SET NULL). */
+  /** `schedule` 이면 정한 시각의 실행이다(트리거된 행이 없다). */
+  readonly origin: string
+  /** 트리거된 행 — 지워졌으면 null(FK SET NULL) · 시각 실행도 null. */
   readonly triggerPageId: string | null
   readonly steps: readonly Step[]
 }
@@ -532,8 +643,8 @@ export async function listDbAutomationRuns(
       [automationId, dataSourceId],
     )
     if (found === null) return fail('not_found')
-    const rows = await tx.query<{ id: string; status: string; started_at: Date; finished_at: Date | null; trigger_page_id: string | null; steps: Step[] }>(
-      `SELECT id, status, started_at, finished_at, trigger_page_id, steps FROM automation_run
+    const rows = await tx.query<{ id: string; status: string; started_at: Date; finished_at: Date | null; origin: string; trigger_page_id: string | null; steps: Step[] }>(
+      `SELECT id, status, started_at, finished_at, origin, trigger_page_id, steps FROM automation_run
         WHERE automation_id = $1 ORDER BY started_at DESC, id DESC LIMIT $2`,
       [automationId, AUTOMATION_RUN_CAP],
     )
@@ -542,7 +653,9 @@ export async function listDbAutomationRuns(
       status: r.status,
       startedAt: r.started_at,
       finishedAt: r.finished_at,
-      triggerPageId: r.trigger_page_id,
+      origin: r.origin,
+      // 시각 실행의 자리는 데이터베이스 자신이다(행이 아니다) — 화면에 주지 않는다
+      triggerPageId: r.origin === 'schedule' ? null : r.trigger_page_id,
       steps: r.steps,
     }))
     // 웹훅 단계의 배달 — 그 실행들의 것만

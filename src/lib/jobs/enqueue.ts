@@ -29,6 +29,7 @@ export type JobKind =
   | 'template_repeat_dispatch'
   | 'notification_email_send'
   | 'file_gc'
+  | 'automation_schedule_dispatch'
 
 /**
  * 일을 넣는다 — 부르는 쪽의 트랜잭션 안에서(그 쓰기와 함께 커밋되거나 함께 사라진다). 키가 있고 같은 키의 일이 살아 있으면 넣지 않는다.

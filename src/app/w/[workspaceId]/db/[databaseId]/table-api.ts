@@ -23,6 +23,7 @@ import type { NumberFormat } from '@/lib/database/number-format'
 import type { MapLayout } from '@/lib/database/map'
 import type { RowJson } from '@/lib/database/http'
 import type { TemplateRepeatBriefJson } from '@/lib/database/repeat-summary'
+import type { RepeatRule } from '@/lib/database/repeat-rule'
 import type { PageIcon } from '@/lib/block/page-icon'
 import type { PropertySummary, SchemaSnapshot } from '@/lib/database/property-schema'
 import type { NameDirection } from '@/lib/database/option-name-order'
@@ -1069,6 +1070,8 @@ export function loadReminders(workspaceId: string, dataSourceId: string, rowIds:
 export type DbAutomationTriggerJson =
   | { readonly type: 'page_added' }
   | { readonly type: 'property_edited'; readonly propertyId: string; readonly condition: TriggerCondition | null }
+  /** 정한 시각마다(AE-1) — `nextRunAt` 은 읽을 때만 온다(보낼 때는 서버가 센다). */
+  | { readonly type: 'schedule'; readonly rule: RepeatRule; readonly nextRunAt?: string }
 
 export type DbAutomationJson = {
   readonly id: string
@@ -1089,6 +1092,8 @@ export type DbAutomationRunsJson = {
     readonly status: string
     readonly startedAt: string
     readonly finishedAt: string | null
+    /** `schedule` 이면 정한 시각의 실행(AE-1) — 트리거된 행이 없다. */
+    readonly origin?: string
     readonly triggerPageId: string | null
     /** `pageId` — `add_page_to` 가 만든 행(10n-74 · 제목은 `titles` 에) · `deliveryId` — 웹훅 단계의 배달. */
     readonly steps: readonly { readonly index: number; readonly type: string; readonly status: string; readonly reason?: string; readonly pageId?: string; readonly deliveryId?: string }[]

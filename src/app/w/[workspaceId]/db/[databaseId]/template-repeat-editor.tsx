@@ -20,27 +20,12 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
-import {
-  REPEAT_FREQUENCIES,
-  REPEAT_INTERVAL_MAX,
-  REPEAT_START_MAX,
-  REPEAT_START_MIN,
-  localOf,
-  parseRepeatRule,
-  upcomingOccurrences,
-  type RepeatFrequency,
-} from '@/lib/database/repeat-rule'
-import { START_RANGE_TEXT, intervalRangeText, repeatErrorMessage } from '@/lib/database/repeat-messages'
-import {
-  REPEAT_FREQUENCY_LABEL,
-  REPEAT_INTERVAL_UNIT,
-  repeatPausedText,
-  repeatSummary,
-  upcomingText,
-  type TemplateRepeatBriefJson,
-} from '@/lib/database/repeat-summary'
+import { localOf } from '@/lib/database/repeat-rule'
+import { repeatErrorMessage } from '@/lib/database/repeat-messages'
+import { repeatPausedText, type TemplateRepeatBriefJson } from '@/lib/database/repeat-summary'
 import { normalizeTimeZone } from '@/lib/settings/time-zone'
 import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
+import { RepeatRuleFields, newRepeatDraft, ruleCandidate, type RepeatDraft } from './repeat-rule-fields'
 
 /** `GET | PUT …/templates/{id}/repeat` 의 `repeat`(RP-1 route 의 `repeatJson`). */
 type RepeatViewJson = TemplateRepeatBriefJson & {
@@ -72,11 +57,6 @@ const briefOf = (v: RepeatViewJson): TemplateRepeatBriefJson => ({
   pausedReason: v.pausedReason,
 })
 
-type Draft = { frequency: RepeatFrequency; interval: string; startDate: string; time: string }
-
-const FIELD =
-  'rounded border border-neutral-300 bg-white px-1.5 py-1 text-sm text-neutral-800 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100'
-
 export function TemplateRepeatEditor(props: {
   readonly workspaceId: string
   readonly templateId: string
@@ -98,9 +78,9 @@ export function TemplateRepeatEditor(props: {
     return { zone, now, today: localOf(now, zone).date }
   })
   const { zone, now, today } = opened
-  const [draft, setDraft] = useState<Draft>(() =>
+  const [draft, setDraft] = useState<RepeatDraft>(() =>
     initial === null
-      ? { frequency: 'weekly', interval: '1', startDate: today, time: '09:00' }
+      ? newRepeatDraft(today)
       : { frequency: initial.frequency, interval: String(initial.interval), startDate: initial.startDate, time: initial.time },
   )
   const [saved, setSaved] = useState<RepeatViewJson | null>(null)
@@ -137,15 +117,12 @@ export function TemplateRepeatEditor(props: {
     }
   }, [url])
 
-  const set = (patch: Partial<Draft>) => {
+  const set = (patch: Partial<RepeatDraft>) => {
     setError(null)
     setDraft((d) => ({ ...d, ...patch }))
   }
 
-  const candidate = { frequency: draft.frequency, interval: Number(draft.interval), startDate: draft.startDate, time: draft.time, timeZone: zone }
-  const rule = parseRepeatRule(candidate)
-  const thisYear = Number(today.slice(0, 4))
-  const preview = rule === null ? '' : upcomingText(upcomingOccurrences(rule, now, 3).map((at) => localOf(at, zone)), thisYear)
+  const candidate = ruleCandidate(draft, zone)
   const savedZone = saved?.timeZone ?? initial?.timeZone ?? null
   const paused = saved?.pausedReason ?? initial?.pausedReason ?? null
 
@@ -179,8 +156,6 @@ export function TemplateRepeatEditor(props: {
     onDone(null)
   }
 
-  const max = REPEAT_INTERVAL_MAX[draft.frequency]
-
   return (
     <form
       data-testid="db-template-repeat-editor"
@@ -206,96 +181,16 @@ export function TemplateRepeatEditor(props: {
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-300">
-        <label className="flex items-center gap-1">
-          <span className="sr-only">빈도</span>
-          <select
-            ref={firstField}
-            data-testid="db-template-repeat-frequency"
-            value={draft.frequency}
-            disabled={busy}
-            onChange={(e) => {
-              const frequency = e.target.value as RepeatFrequency
-              // 빈도를 바꾸면 그 빈도의 상한 안으로(매일 100 → 매주 52)
-              const n = Number(draft.interval)
-              set({ frequency, interval: Number.isFinite(n) && n > REPEAT_INTERVAL_MAX[frequency] ? String(REPEAT_INTERVAL_MAX[frequency]) : draft.interval })
-            }}
-            className={FIELD}
-          >
-            {REPEAT_FREQUENCIES.map((f) => (
-              <option key={f} value={f}>
-                {REPEAT_FREQUENCY_LABEL[f]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1">
-          <span className="sr-only">간격</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            data-testid="db-template-repeat-interval"
-            min={1}
-            max={max}
-            step={1}
-            value={draft.interval}
-            disabled={busy}
-            onChange={(e) => set({ interval: e.target.value })}
-            className={`${FIELD} w-16 tabular-nums`}
-          />
-          <span>{REPEAT_INTERVAL_UNIT[draft.frequency]}마다</span>
-        </label>
-      </div>
-
-      <div className="grid grid-cols-2 gap-1.5 text-xs text-neutral-600 dark:text-neutral-300">
-        <label className="flex min-w-0 flex-col gap-0.5">
-          시작일
-          <input
-            type="date"
-            data-testid="db-template-repeat-start"
-            min={REPEAT_START_MIN}
-            max={REPEAT_START_MAX}
-            value={draft.startDate}
-            disabled={busy}
-            onChange={(e) => set({ startDate: e.target.value })}
-            className={`${FIELD} w-full min-w-0 tabular-nums`}
-          />
-        </label>
-        <label className="flex min-w-0 flex-col gap-0.5">
-          시각
-          <input
-            type="time"
-            data-testid="db-template-repeat-time"
-            step={60}
-            value={draft.time}
-            disabled={busy}
-            onChange={(e) => set({ time: e.target.value.slice(0, 5) })}
-            className={`${FIELD} w-full min-w-0 tabular-nums`}
-          />
-        </label>
-      </div>
-
-      <p className="text-xs text-neutral-500 dark:text-neutral-400" data-testid="db-template-repeat-zone">
-        시간대 {zone}
-        {savedZone !== null && savedZone !== zone ? ` · 지금은 ${savedZone} 기준 — 저장하면 ${zone} 기준이 됩니다` : ''}
-      </p>
-
-      <div className="rounded bg-neutral-50 px-2 py-1.5 text-xs dark:bg-neutral-900" aria-live="polite">
-        {rule === null ? (
-          <p className="text-amber-700 dark:text-amber-300" data-testid="db-template-repeat-invalid">
-            간격은 {intervalRangeText(draft.frequency)}, 시작일은 {START_RANGE_TEXT}으로 정합니다.
-          </p>
-        ) : (
-          <>
-            <p className="font-medium text-neutral-700 dark:text-neutral-200" data-testid="db-template-repeat-draft-summary">
-              {repeatSummary(rule)}
-            </p>
-            <p className="mt-0.5 text-neutral-500 dark:text-neutral-400" data-testid="db-template-repeat-preview">
-              {preview}
-            </p>
-          </>
-        )}
-      </div>
+      <RepeatRuleFields
+        draft={draft}
+        onChange={set}
+        zone={zone}
+        savedZone={savedZone}
+        now={now}
+        disabled={busy}
+        testId="db-template-repeat"
+        firstFieldRef={firstField}
+      />
 
       {paused !== null && (
         <p className="text-xs text-amber-700 dark:text-amber-300" data-testid="db-template-repeat-editor-paused" role="note">

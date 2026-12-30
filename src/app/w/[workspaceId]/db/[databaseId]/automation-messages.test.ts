@@ -10,6 +10,7 @@ import {
   automationProblemMessage,
   deliveryLabel,
   disabledMessage,
+  nextRunText,
   runRowLabel,
   runStatusLabel,
   stepLine,
@@ -43,6 +44,17 @@ test('★ 트리거 요약 — 행 추가 · 속성 편집 · 조건은 칩 · �
   )
   assert.equal(triggerSummary([{ type: 'property_edited', propertyId: 'gone', condition: null }], names), '‘지워진 속성’이 바뀌면')
   assert.equal(triggerSummary([], names), '트리거가 없습니다')
+})
+
+test('★ 정한 시각마다(AE-1) — 요약 · 다음 회차(규칙의 시간대 벽시계 · 올해가 아니면 연도) · 저장이 거절된 까닭', () => {
+  const rule = { frequency: 'weekly', interval: 1, startDate: '2027-01-04', time: '09:00', timeZone: 'Asia/Seoul' } as const
+  assert.equal(triggerSummary([{ type: 'schedule', rule }], names), '매주 월요일 오전 9:00')
+  const now = new Date('2026-12-30T00:00:00Z') // 서울로 2026년
+  assert.equal(nextRunText('2027-01-04T00:00:00.000Z', 'Asia/Seoul', now), '다음: 2027년 1월 4일 (월) 오전 9:00')
+  assert.equal(nextRunText('2027-01-04T00:00:00.000Z', 'Asia/Seoul', new Date('2027-01-01T00:00:00Z')), '다음: 1월 4일 (월) 오전 9:00')
+  assert.equal(automationProblemMessage('invalid_trigger', 'schedule_alone', undefined), '"정한 시각마다" 는 다른 트리거와 함께 쓸 수 없습니다.')
+  assert.match(automationProblemMessage('invalid_trigger', 'invalid_schedule', 0) ?? '', /1번째 트리거: 반복 규칙을 확인하세요/)
+  assert.match(automationProblemMessage('too_many', 'schedule_limit', undefined) ?? '', /200개까지/)
 })
 
 test('액션 요약 — 종류마다 몇 개 · 모르는 액션 · 없음', () => {
