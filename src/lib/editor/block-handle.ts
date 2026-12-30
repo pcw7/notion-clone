@@ -53,7 +53,7 @@ import { TextSelection, type Command, type EditorState } from '@tiptap/pm/state'
 
 import { isColumnRatio } from '../block/types.ts'
 
-import { blockDeletionRanges, BlockSelection, isBlockSelection } from './block-selection.ts'
+import { blockDeletionRanges, BlockSelection, isBlockSelection, PAGE_REF_REFUSAL, selectionHasPageRef, withFreshIds } from './block-selection.ts'
 import type { CommandDeps } from './commands.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { balancedRatios, columnListInfo, resolvedRatios, tidyColumns, writeRatios } from './column-edit.ts'
@@ -273,12 +273,15 @@ export type DropPlan =
  * 화면이 후보에서 이미 걸렀더라도 여기서 **다시** 막는다. 드래그 도중 문서가
  * 바뀔 수 있고(Phase 1 의 협업), 화면의 판단을 믿는 계층은 화면이 바뀌면 같이
  * 무너진다.
+ *
+ * `copy`(DC-1 — `Alt` 끌기)면 자기 자신 · 후손 위도 자리다: 원본이 움직이지 않으니 고리가 생기지 않는다. 나머지 금지는 같다.
  */
 export function planDrop(
   doc: PmNode,
   rootIds: readonly string[],
   target: DropTarget,
   isCollapsed: (blockId: string) => boolean,
+  copy = false,
 ): DropPlan {
   const sources: { id: string; pos: number; size: number }[] = []
   for (const id of rootIds) {
@@ -294,7 +297,7 @@ export function planDrop(
   // 정본: "자기 자신 또는 후손 위로 드롭 → 차단". 자기 subtree 안으로 옮기면
   // 블록이 자기 자신의 자손이 된다 — 트리가 아니게 된다.
   for (const s of sources) {
-    if (dest.pos >= s.pos && dest.pos < s.pos + s.size) return { kind: 'invalid_target' }
+    if (!copy && dest.pos >= s.pos && dest.pos < s.pos + s.size) return { kind: 'invalid_target' }
   }
 
   if (target.kind === 'child' && !canNestUnder(dest)) return { kind: 'invalid_target' }
@@ -322,8 +325,7 @@ export function planDrop(
  *
  * ① 소스를 들어낸다 — `blockDeletionRanges` 가 빈 그룹을 그룹째 치운다
  *   (`blockGroup: blockContainer+`, 빈 채로 두면 `tr.delete()` 가 던진다)
- * ② **지운 문서에서** 목적지를 id 로 다시 찾는다
- * ③ 넣는다. 목적지에 자식 그룹이 없으면 그룹을 만들어 넣는다. 옆이면 새 컬럼에(`placeBeside`)
+ * ② **지운 문서에서** 목적지를 id 로 다시 찾아 넣는다(`placeAt`)
  */
 export function applyDrop(
   tr: EditorState['tr'],
@@ -344,32 +346,39 @@ export function applyDrop(
   if (ranges.length === 0 || emptiesDoc) return null
   for (let i = ranges.length - 1; i >= 0; i -= 1) tr.delete(ranges[i].from, ranges[i].to)
 
-  const dest = findContainerById(tr.doc, plan.target.blockId)
-  if (!dest) return null
+  return placeAt(tr, plan.target, moving, newId) ? moving.map((node) => blockIdOf(node)) : null
+}
 
-  switch (plan.target.kind) {
+/**
+ * 블록들을 그 자리에 넣는다 — 옮기기와 복사(DC-1)가 함께 쓴다. 목적지에 자식 그룹이 없으면 그룹을 만들어 넣는다. 옆이면 새 컬럼에
+ * (`placeBeside`). 목적지가 없으면 false.
+ */
+function placeAt(tr: EditorState['tr'], target: DropTarget, nodes: PmNode[], newId: () => string): boolean {
+  const dest = findContainerById(tr.doc, target.blockId)
+  if (!dest) return false
+
+  switch (target.kind) {
     case 'before':
-      tr.insert(dest.pos, moving)
+      tr.insert(dest.pos, nodes)
       break
     case 'after':
-      tr.insert(dest.pos + dest.node.nodeSize, moving)
+      tr.insert(dest.pos + dest.node.nodeSize, nodes)
       break
     case 'child':
       if (dest.groupPos !== null) {
-        tr.insert(dest.groupPos + 1, moving)
+        tr.insert(dest.groupPos + 1, nodes)
       } else {
         tr.insert(
           dest.contentPos + dest.contentNode.nodeSize,
-          blockSchema.nodes.blockGroup.create(null, moving),
+          blockSchema.nodes.blockGroup.create(null, nodes),
         )
       }
       break
     case 'side':
-      placeBeside(tr, dest, moving, newId)
+      placeBeside(tr, dest, nodes, newId)
       break
   }
-
-  return moving.map((node) => blockIdOf(node))
+  return true
 }
 
 /**
@@ -432,16 +441,56 @@ export function dropBlocksCommand(
     tidyColumns(tr)
     if (tr.doc.eq(state.doc)) return false
 
-    const first = findContainerById(tr.doc, moved[0])
-    const last = findContainerById(tr.doc, moved[moved.length - 1])
-    if (first && last) tr.setSelection(BlockSelection.create(tr.doc, first.pos, last.pos))
-
-    if (dispatch) dispatch(tr.scrollIntoView())
-    // 펼침은 dispatch **뒤에**. 펼침이 빈 트랜잭션으로 다시 그리게 하므로,
-    // 앞에서 부르면 우리 트랜잭션이 낡은 state 위에 얹힌다.
-    if (plan.expand) deps.expand?.(plan.expand)
+    finishDrop(tr, moved, plan.expand, deps, dispatch)
     return true
   }
+}
+
+/**
+ * `Alt` 끌기(DC-1) — 원본은 두고 사본을 놓은 자리에 넣는다. 사본의 규칙은 `Mod+D` 와 같다(`withFreshIds`). 한 트랜잭션이라 되돌리기
+ * 한 번에 사라지고, 사본들이 블록 선택으로 남는다. 하위 페이지 · 인라인 데이터베이스가 든 선택은 복제처럼 거절한다 — 옮기기로 바꾸지 않는다.
+ */
+export function copyBlocksToCommand(
+  rootIds: readonly string[],
+  target: DropTarget,
+  deps: CommandDeps,
+): Command {
+  return (state, dispatch) => {
+    const plan = planDrop(state.doc, rootIds, target, deps.isCollapsed, true)
+    if (plan.kind !== 'drop') return false
+
+    const originals = plan.sourceIds.map((id) => findContainerById(state.doc, id)!)
+    if (selectionHasPageRef(state.doc, originals.map((o) => o.pos))) {
+      deps.onRefused?.(PAGE_REF_REFUSAL)
+      return false
+    }
+
+    const newId = deps.newId ?? newBlockId
+    const copies = originals.map((o) => withFreshIds(o.node, newId))
+    const tr = state.tr
+    if (!placeAt(tr, plan.target, copies, newId)) return false
+
+    finishDrop(tr, copies.map((node) => blockIdOf(node)), plan.expand, deps, dispatch)
+    return true
+  }
+}
+
+/** 놓은 블록들을 블록 선택으로 남기고 내보낸다. */
+function finishDrop(
+  tr: EditorState['tr'],
+  ids: readonly string[],
+  expand: string | null,
+  deps: CommandDeps,
+  dispatch: Parameters<Command>[1],
+): void {
+  const first = findContainerById(tr.doc, ids[0]!)
+  const last = findContainerById(tr.doc, ids[ids.length - 1]!)
+  if (first && last) tr.setSelection(BlockSelection.create(tr.doc, first.pos, last.pos))
+
+  if (dispatch) dispatch(tr.scrollIntoView())
+  // 펼침은 dispatch **뒤에**. 펼침이 빈 트랜잭션으로 다시 그리게 하므로,
+  // 앞에서 부르면 우리 트랜잭션이 낡은 state 위에 얹힌다.
+  if (expand) deps.expand?.(expand)
 }
 
 // ── 핸들이 무엇을 잡는가 ──────────────────────────────────────────────

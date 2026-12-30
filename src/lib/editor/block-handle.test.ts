@@ -20,8 +20,9 @@ import { textRun } from '../contracts/rich-text.ts'
 import type { BlockType } from '../block/types.ts'
 import { blockSchema } from './schema.ts'
 import { docToPm, pmToDoc } from './pm-adapter.ts'
-import { BlockSelection, isBlockSelection } from './block-selection.ts'
+import { BlockSelection, isBlockSelection, PAGE_REF_REFUSAL } from './block-selection.ts'
 import {
+  copyBlocksToCommand,
   dropBlocksCommand,
   dropCandidates,
   dropGuide,
@@ -536,6 +537,140 @@ describe('+ 버튼 — 아랫줄에 빈 블록과 / 메뉴', () => {
     const a = nextId()
     let count = 0
     insertBlockBelowCommand(a, deps())(stateOf([blk(a)]), () => {
+      count += 1
+    })
+    assert.equal(count, 1)
+  })
+})
+
+// ── `Alt` 끌기 복제 (DC-1) ───────────────────────────────────────────
+
+/** 문서의 모든 블록 id(문서 순서). */
+function allIds(state: EditorState): string[] {
+  const out: string[] = []
+  const walk = (blocks: readonly EditorBlock[]): void => {
+    for (const b of blocks) {
+      out.push(b.id)
+      walk(b.children ?? [])
+    }
+  }
+  walk(pmToDoc(state.doc).blocks)
+  return out
+}
+
+function copy(state: EditorState, ids: string[], target: DropTarget, extra: Partial<CommandDeps> = {}) {
+  return run(state, copyBlocksToCommand(ids, target, deps({ newId: nextId, ...extra })))
+}
+
+/** 선택된 블록들의 id. */
+function selected(state: EditorState): readonly string[] {
+  const sel = state.selection
+  assert.ok(isBlockSelection(sel), '사본이 블록 선택으로 남아야 한다')
+  return sel.blockIds
+}
+
+describe('copyBlocksToCommand — 원본은 두고 사본을 놓는다 (DC-1)', () => {
+  test('앞 · 뒤 — 원본은 id 까지 그대로 · 사본은 새 id · 사본이 선택된다', () => {
+    const [a, b, c] = [nextId(), nextId(), nextId()]
+    const state = stateOf([blk(a, 'paragraph', 'A'), blk(b, 'paragraph', 'B'), blk(c, 'paragraph', 'C')])
+    for (const [kind, expected, at] of [['before', 'C | A | B | C', 0], ['after', 'A | C | B | C', 1]] as const) {
+      const next = copy(state, [c], { kind, blockId: a })
+      assert.ok(next)
+      next.doc.check()
+      assert.equal(shape(next), expected)
+      const ids = allIds(next)
+      assert.equal(new Set(ids).size, 4)
+      assert.deepEqual(ids.filter((_, i) => i !== at), [a, b, c])
+      assert.deepEqual(selected(next), [ids[at]])
+    }
+  })
+
+  test('★ 원본의 바로 뒤 · 바로 앞도 자리다(제자리 복제) — 옮기기로는 아무 일도 아니다', () => {
+    const [a, b] = [nextId(), nextId()]
+    const state = stateOf([blk(a, 'paragraph', 'A'), blk(b, 'paragraph', 'B')])
+    for (const kind of ['before', 'after'] as const) {
+      const next = copy(state, [a], { kind, blockId: a })
+      assert.ok(next)
+      assert.equal(shape(next), 'A | A | B')
+      assert.ok(drop(state, [a], { kind, blockId: a }) === null)
+    }
+  })
+
+  test('자식까지 새 id · 후손 자리에도 놓는다(고리가 생기지 않는다)', () => {
+    const [t, t1] = [nextId(), nextId()]
+    const state = stateOf([blk(t, 'toggle', 'T', [blk(t1, 'paragraph', 't1')])])
+    const next = copy(state, [t], { kind: 'after', blockId: t1 })
+    assert.ok(next)
+    next.doc.check()
+    assert.equal(shape(next), 'T | T > t1 | T > T | T > T > t1')
+    const ids = allIds(next)
+    assert.equal(new Set(ids).size, 4)
+    assert.deepEqual(ids.slice(0, 2), [t, t1])
+    assert.equal(planDrop(state.doc, [t], { kind: 'after', blockId: t1 }, () => false).kind, 'invalid_target')
+  })
+
+  test('자식 자리 — 접힌 블록이면 dispatch 뒤에 펼친다', () => {
+    const [t, t1, x] = [nextId(), nextId(), nextId()]
+    const expanded: string[] = []
+    const next = copy(stateOf([blk(t, 'toggle', 'T', [blk(t1, 'paragraph', 't1')]), blk(x, 'paragraph', 'X')]), [x], { kind: 'child', blockId: t }, {
+      isCollapsed: (id) => id === t,
+      expand: (id) => expanded.push(id),
+    })
+    assert.ok(next)
+    assert.equal(shape(next), 'T | T > X | T > t1 | X')
+    assert.deepEqual(expanded, [t])
+  })
+
+  test('여러 블록 — 문서 순서를 지켜 한곳에 모인다', () => {
+    const [a, b, c, d] = [nextId(), nextId(), nextId(), nextId()]
+    const state = stateOf([blk(a, 'paragraph', 'A'), blk(b, 'paragraph', 'B'), blk(c, 'paragraph', 'C'), blk(d, 'paragraph', 'D')])
+    const next = copy(state, [c, a], { kind: 'after', blockId: d })
+    assert.ok(next)
+    assert.equal(shape(next), 'A | B | C | D | A | C')
+    assert.deepEqual(selected(next), allIds(next).slice(4))
+  })
+
+  test('옆 — 원본 자신의 오른쪽에도 새 컬럼이 선다', () => {
+    const a = nextId()
+    const next = copy(stateOf([blk(a, 'paragraph', 'A')]), [a], { kind: 'side', blockId: a })
+    assert.ok(next)
+    next.doc.check()
+    assert.equal(shape(next), '· | · > · | · > · > A | · > · | · > · > A')
+    assert.equal(new Set(allIds(next)).size, allIds(next).length)
+    assert.ok(allIds(next).includes(a))
+  })
+
+  test('★ 하위 페이지가 든 선택은 거절한다 — 알리고 문서는 그대로', () => {
+    const [p, t, x] = [nextId(), nextId(), nextId()]
+    const state = stateOf([blk(t, 'toggle', 'T', [blk(p, 'page', '하위')]), blk(x, 'paragraph', 'X')])
+    const refused: string[] = []
+    assert.ok(copy(state, [t], { kind: 'after', blockId: x }, { onRefused: (d) => refused.push(d) }) === null)
+    assert.deepEqual(refused, [PAGE_REF_REFUSAL])
+  })
+
+  test('컬럼 목록은 컬럼 안 · 옆에 복제하지 않는다', () => {
+    const [list, left, right, a, b] = [nextId(), nextId(), nextId(), nextId(), nextId()]
+    const state = stateOf([
+      blk(list, 'column_list', '', [blk(left, 'column', '', [blk(a, 'paragraph', 'A')]), blk(right, 'column', '', [blk(b, 'paragraph', 'B')])]),
+    ])
+    for (const target of [{ kind: 'after', blockId: a }, { kind: 'side', blockId: a }, { kind: 'side', blockId: list }] as const) {
+      assert.ok(copy(state, [list], target) === null)
+    }
+    assert.ok(copy(state, [list], { kind: 'after', blockId: list }))
+  })
+
+  test('동기화 블록 안에는 동기화 블록을 복제해 넣지 않는다(원본 자신의 안도)', () => {
+    const [s, inside] = [nextId(), nextId()]
+    const state = stateOf([blk(s, 'synced_block', '', [blk(inside, 'paragraph', '안')])])
+    assert.ok(copy(state, [s], { kind: 'after', blockId: inside }) === null)
+    assert.ok(copy(state, [s], { kind: 'child', blockId: s }) === null)
+    assert.ok(copy(state, [s], { kind: 'after', blockId: s }))
+  })
+
+  test('트랜잭션 하나다 — 되돌리기 한 번에 사라진다', () => {
+    const [a, b] = [nextId(), nextId()]
+    let count = 0
+    copyBlocksToCommand([a, b], { kind: 'after', blockId: b }, deps({ newId: nextId }))(stateOf([blk(a), blk(b)]), () => {
       count += 1
     })
     assert.equal(count, 1)

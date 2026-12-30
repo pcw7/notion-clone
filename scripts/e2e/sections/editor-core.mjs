@@ -220,9 +220,12 @@ export default async function run(e2e) {
   //    ⚠ execCommand('copy') 는 쓰지 않는다. 블록 선택은 캐럿이 없어 DOM 선택이
   //    접혀 있고, 그러면 복사 이벤트 자체가 일어나지 않는다(그래서 직전에 복사해 둔
   //    것이 그대로 붙었다).
-  const copyLine = await line(ids.T)
-  await move(copyLine.x + 30, copyLine.y + copyLine.h / 2)
-  await waitFor(`!!document.querySelector('.blk-gutter-grip')`)
+  // 새로고침 바로 뒤라 첫 움직임이 핸들을 못 세울 수 있다 — 설 때까지 줄을 다시 재고 움직인다
+  for (let i = 0; i < 5; i += 1) {
+    const copyLine = await line(ids.T)
+    await move(copyLine.x + 30 + i, copyLine.y + copyLine.h / 2)
+    if (await waitFor(`!!document.querySelector('.blk-gutter-grip')`, 1500)) break
+  }
   const tGrip = await rect('.blk-gutter-grip')
   await click(tGrip.x + tGrip.w / 2, tGrip.y + tGrip.h / 2)
   // 핸들을 누르면 메뉴가 선다 — 지연 청크라(BD-2) 선 뒤에 Esc 로 닫는다(먼저 치면 Esc 가 편집기로 가고 늦게 선 메뉴가 포커스를 가져간다)

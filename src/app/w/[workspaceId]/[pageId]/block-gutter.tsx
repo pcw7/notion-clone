@@ -48,6 +48,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 
 import {
+  copyBlocksToCommand,
   dropBlocksCommand,
   dropCandidates,
   dropGuide,
@@ -66,6 +67,8 @@ import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import { findContainerById } from '@/lib/editor/pm-blocks'
 import { blockIdOf } from '@/lib/editor/attr-read'
 import { createSpringOpen, type SpringOpen } from '@/lib/editor/spring-open'
+import { isMacPlatform } from '@/lib/shortcuts/platform'
+import { formatShortcutKeys } from '@/lib/shortcuts/registry'
 // 메뉴는 연 뒤에야 받는다(BD-2) — 편집기가 준비되면 미리 받는다(`prefetchEditorPopups`)
 import { HANDLE_HEIGHT_PX } from '@/lib/editor/submenu-place'
 import { BlockMenuLazy as BlockMenu } from './body-popups-lazy'
@@ -109,6 +112,30 @@ type Drag = {
   /** 옆에 놓기(1c-3)를 볼 것인가 — 컬럼이 세로로 쌓이는 좁은 화면이면 아니다. */
   side: boolean
   hit: DropHit | null
+  /** 지금 포인터 자리 — 줄을 다시 잰 뒤 같은 자리로 다시 겨눈다. */
+  x: number
+  y: number
+  /** `Alt` 를 누른 채인가(DC-1) — 놓으면 옮기지 않고 복제한다. */
+  copy: boolean
+  /** 끄는 동안만 듣는 `Alt` 를 뗀다. */
+  release: (() => void) | null
+}
+
+/** 손을 먼저 놓고 `Alt` 를 떼는 것이 보통이다 — 그 뗌까지 먹는다(윈도우의 크롬이 창의 메뉴로 가지 않게). 창을 떠나면 그만둔다. */
+function swallowAltUntilUp(): void {
+  const stop = (): void => {
+    window.removeEventListener('keydown', onAlt, true)
+    window.removeEventListener('keyup', onAlt, true)
+    window.removeEventListener('blur', stop)
+  }
+  const onAlt = (e: KeyboardEvent): void => {
+    if (e.key !== 'Alt') return
+    e.preventDefault()
+    if (e.type === 'keyup') stop()
+  }
+  window.addEventListener('keydown', onAlt, true)
+  window.addEventListener('keyup', onAlt, true)
+  window.addEventListener('blur', stop)
 }
 
 /**
@@ -367,10 +394,14 @@ export function BlockGutter({
   const endDrag = (): Drag | null => {
     const d = dragRef.current
     dragRef.current = null
+    d?.release?.()
     setGuide(null)
     frameRef.current?.removeAttribute('data-dragging')
+    frameRef.current?.removeAttribute('data-drag-copy')
     return d
   }
+  // 끄는 도중에 편집기가 사라져도 창의 리스너가 남지 않게.
+  useEffect(() => () => dragRef.current?.release?.(), [])
 
   // Esc 로 취소. capture 로 받아야 ProseMirror 의 Esc(블록 선택 전환)보다 먼저 본다.
   useEffect(() => {
@@ -493,6 +524,10 @@ export function BlockGutter({
       lanes: new Map(),
       side: true,
       hit: null,
+      x: event.clientX,
+      y: event.clientY,
+      copy: false,
+      release: null,
     }
   }
 
@@ -501,6 +536,8 @@ export function BlockGutter({
     const view = viewRef.current
     const frame = frameRef.current
     if (!d || !view || !frame) return
+    d.x = event.clientX
+    d.y = event.clientY
 
     if (!d.moved) {
       if (Math.hypot(event.clientX - d.startX, event.clientY - d.startY) < DRAG_THRESHOLD_PX) return
@@ -509,31 +546,58 @@ export function BlockGutter({
       // 흐림은 프레임 속성으로(머리말: 편집기 DOM 을 건드리지 않는다).
       selectHandleTargetsCommand(d.ids)(view.state, view.dispatch.bind(view))
       frame.setAttribute('data-dragging', 'true')
-      d.lines = measureLines(view, frame, d.ids, deps.isCollapsed)
-      d.lanes = measureLanes(view, frame, d.lines)
       d.side = !window.matchMedia(STACKED_COLUMNS_QUERY).matches
+      // 머물러 펼친 뒤(TG-1) — 줄의 자리를 다시 재고 같은 포인터 자리로 다시 겨눈다(가만히 있으면 pointermove 가 오지 않는다)
+      afterBlockOpenRef.current = () => {
+        if (dragRef.current?.moved) remeasure(dragRef.current)
+      }
+      // `Alt` 는 포인터가 가만히 있어도 모양을 바꾼다. 누름도 뗌도 먹는다 — 윈도우의 크롬은 `Alt` 를 눌렀다 떼면 창의 메뉴로 간다.
+      const onAlt = (e: KeyboardEvent): void => {
+        if (e.key !== 'Alt') return
+        e.preventDefault()
+        setCopy(d, e.type === 'keydown')
+      }
+      window.addEventListener('keydown', onAlt, true)
+      window.addEventListener('keyup', onAlt, true)
+      d.release = () => {
+        window.removeEventListener('keydown', onAlt, true)
+        window.removeEventListener('keyup', onAlt, true)
+        if (d.copy) swallowAltUntilUp()
+      }
+      d.copy = event.altKey
+      frame.toggleAttribute('data-drag-copy', d.copy)
+      remeasure(d)
+      return
     }
 
-    const { clientX, clientY } = event
-    // 머물러 펼친 뒤(TG-1) — 줄의 자리를 다시 재고 같은 포인터 자리로 다시 겨눈다(가만히 있으면 pointermove 가 오지 않는다)
-    afterBlockOpenRef.current = () => {
-      const current = dragRef.current
-      const v = viewRef.current
-      const f = frameRef.current
-      if (!current?.moved || !v || !f) return
-      current.lines = measureLines(v, f, current.ids, deps.isCollapsed)
-      current.lanes = measureLanes(v, f, current.lines)
-      aim(current, v, f, clientX, clientY)
-    }
-    aim(d, view, frame, clientX, clientY)
+    if (d.copy !== event.altKey) setCopy(d, event.altKey)
+    else aim(d, view, frame)
+  }
+
+  /** 복사 ↔ 옮기기(DC-1). 원본의 자리가 후보에 들고 빠지므로 줄부터 다시 잰다. */
+  const setCopy = (d: Drag, copy: boolean): void => {
+    if (d.copy === copy) return
+    d.copy = copy
+    frameRef.current?.toggleAttribute('data-drag-copy', copy)
+    remeasure(d)
+  }
+
+  /** 줄의 자리를 다시 재고 지금 포인터 자리로 겨눈다. 복사는 원본이 남으므로 아무 줄도 빼지 않는다. */
+  const remeasure = (d: Drag): void => {
+    const view = viewRef.current
+    const frame = frameRef.current
+    if (!view || !frame) return
+    d.lines = measureLines(view, frame, d.copy ? [] : d.ids, deps.isCollapsed)
+    d.lanes = measureLanes(view, frame, d.lines)
+    aim(d, view, frame)
   }
 
   /** 끌기의 지금 자리를 겨눈다 — 놓을 자리 · 가이드 · 머무름. */
-  const aim = (d: Drag, view: EditorView, frame: HTMLElement, clientX: number, clientY: number): void => {
+  const aim = (d: Drag, view: EditorView, frame: HTMLElement): void => {
     // 포인터가 있는 차선(컬럼 · 본문)의 줄만으로 찾는다 — 나란한 컬럼은 줄의 위치가 문서 순서로 오르지 않는다(Phase 2 1c-2).
     const box = frame.getBoundingClientRect()
-    const x = clientX - box.left
-    const y = clientY - box.top
+    const x = d.x - box.left
+    const y = d.y - box.top
     const lane = laneAt(d.lanes, x, y)
     const laneLines = d.lines.filter((l) => l.lane === lane)
     d.hit = resolveDrop(laneLines, x, y, INDENT_PX, d.side)
@@ -544,7 +608,9 @@ export function BlockGutter({
     setGuide(guide && laneRect && guide.height === undefined ? { ...guide, width: Math.max(0, laneRect.right - guide.left) } : guide)
   }
 
-  const onPointerUp = (): void => {
+  const onPointerUp = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    // 놓는 순간의 `Alt` 가 정한다(DC-1) — 달라졌으면 그 모양으로 다시 겨눈 뒤에 놓는다.
+    if (dragRef.current?.moved) setCopy(dragRef.current, event.altKey)
     const d = endDrag()
     const view = viewRef.current
     if (!d || !view) return
@@ -558,7 +624,8 @@ export function BlockGutter({
     }
     // 머물러 펼친 것(TG-1)은 놓은 자리의 조상만 남긴다 — 놓기 전의 문서로 셈한다. 놓지 못했으면 모두 다시 접는다
     const keep = d.hit ? ancestorsOfDrop(view.state.doc, d.hit.target) : new Set<string>()
-    const dropped = d.hit ? dropBlocksCommand(d.ids, d.hit.target, deps)(view.state, view.dispatch.bind(view)) : false
+    const command = d.copy ? copyBlocksToCommand : dropBlocksCommand
+    const dropped = d.hit ? command(d.ids, d.hit.target, deps)(view.state, view.dispatch.bind(view)) : false
     spring().drop(dropped ? keep : new Set())
     view.focus()
   }
@@ -652,6 +719,7 @@ export function BlockGutter({
             tabIndex={-1}
             aria-label="블록 옮기기 — 끌어서 옮기거나 눌러서 메뉴 열기"
             aria-haspopup="menu"
+            title={`끌어서 옮기기 · ${formatShortcutKeys('Alt', isMacPlatform())} 를 누르고 끌면 복제 · 눌러서 메뉴`}
             className="blk-gutter-button blk-gutter-grip"
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
