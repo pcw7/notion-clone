@@ -321,6 +321,13 @@
 .pub-form-check { width: 1.125rem; height: 1.125rem; align-self: flex-start; }
 .pub-form-options { display: flex; flex-direction: column; gap: 0.375rem; }
 .pub-form-option { display: flex; align-items: baseline; gap: 0.5rem; cursor: pointer; }
+/* 다중 선택(FQ-1)의 `fieldset` — 기본 테두리 · 여백을 걷고 긴 옵션 이름은 꺾는다(375px) */
+fieldset.pub-form-question { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.pub-form-question > legend { padding: 0; margin-bottom: 0.375rem; }
+.pub-form-option > span { min-width: 0; overflow-wrap: anywhere; }
+.pub-form-option > input:disabled + span { color: var(--pub-muted); }
+/* 읽는 기계에만 — 묶음의 필수는 `aria-required` 를 못 쓴다 */
+.pub-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .pub-form-issue, .pub-form-error { color: var(--pub-danger); font-size: 0.875rem; }
 .pub-form-submit { align-self: flex-start; border-radius: 4px; padding: 0.375rem 1rem; background: #2563eb; color: #fff; }
 .pub-form-submit:disabled { opacity: 0.5; }

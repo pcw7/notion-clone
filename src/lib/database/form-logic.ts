@@ -11,39 +11,72 @@
  *   · 근거가 앞에 없으면(빠졌다 · 뒤에 있다) 끊어진 조건 — 질문이 보인다(질문을 잃지 않는다)
  */
 
-/** 폼이 받는 질문의 타입(v1 — 정본 ②). */
-export const FORM_QUESTION_TYPES = ['title', 'rich_text', 'number', 'select', 'checkbox', 'date'] as const
+/** 폼이 받는 질문의 타입(정본 ② · 다중 선택 · URL · 이메일 · 전화는 FQ-1 — 이름은 속성 타입 그대로). */
+export const FORM_QUESTION_TYPES = [
+  'title',
+  'rich_text',
+  'number',
+  'select',
+  'multi_select',
+  'checkbox',
+  'date',
+  'url',
+  'email',
+  'phone_number',
+] as const
 export type FormQuestionType = (typeof FORM_QUESTION_TYPES)[number]
 
-/** 보이기 조건의 연산자 — 0104 의 CHECK 과 같다. */
-export const SHOW_IF_OPERATORS = ['equals', 'not_equals', 'is_checked', 'is_not_checked', 'is_empty', 'is_not_empty'] as const
+/** 다중 선택의 "최대 몇 개" 의 상한 — 칸 하나가 담는 옵션 수(`MAX_MULTI_SELECT`)이자 0223 의 CHECK. */
+export const MAX_SELECTIONS = 100
+
+/** 최대 선택 수의 한 줄 — 화면의 안내와 서버의 까닭이 같은 글이다. */
+export function maxSelectionsNote(max: number): string {
+  return `최대 ${max}개까지 고를 수 있습니다`
+}
+
+/** 보이기 조건의 연산자 — 0223 의 CHECK 과 같다. */
+export const SHOW_IF_OPERATORS = [
+  'equals',
+  'not_equals',
+  'contains',
+  'not_contains',
+  'is_checked',
+  'is_not_checked',
+  'is_empty',
+  'is_not_empty',
+] as const
 export type ShowIfOperator = (typeof SHOW_IF_OPERATORS)[number]
 
-/** 보이기 조건 — 근거 질문(속성 id) · 연산자 · 옵션(같다 · 같지 않다 에만). */
+/** 보이기 조건 — 근거 질문(속성 id) · 연산자 · 옵션(같다 · 같지 않다 · 들어 있다 · 들어 있지 않다 에만). */
 export type ShowWhen = {
   readonly propertyId: string
   readonly operator: ShowIfOperator
   readonly optionId: string | null
 }
 
-/** 근거의 타입이 받는 연산자. 선택은 옵션으로 · 체크박스는 체크로 · 나머지는 답이 있는지로. */
+/** 근거의 타입이 받는 연산자. 선택은 옵션으로 · 다중 선택은 옵션이 들어 있는지로 · 체크박스는 체크로 · 나머지는 답이 있는지로. */
 export function operatorsFor(type: FormQuestionType): readonly ShowIfOperator[] {
   switch (type) {
     case 'select':
       return ['equals', 'not_equals', 'is_empty', 'is_not_empty']
+    case 'multi_select':
+      return ['contains', 'not_contains', 'is_empty', 'is_not_empty']
     case 'checkbox':
       return ['is_checked', 'is_not_checked']
     case 'title':
     case 'rich_text':
     case 'number':
     case 'date':
+    case 'url':
+    case 'email':
+    case 'phone_number':
       return ['is_empty', 'is_not_empty']
   }
 }
 
-/** 옵션이 있어야 하는 연산자인가 — 같다 · 같지 않다. */
+/** 옵션이 있어야 하는 연산자인가 — 같다 · 같지 않다 · 들어 있다 · 들어 있지 않다. */
 export function needsOption(operator: ShowIfOperator): boolean {
-  return operator === 'equals' || operator === 'not_equals'
+  return operator === 'equals' || operator === 'not_equals' || operator === 'contains' || operator === 'not_contains'
 }
 
 /** 체크박스의 답이 체크인가 — 제출의 값 검사와 같은 말(`true` · `'true'` · `'on'`). */
@@ -51,9 +84,10 @@ export function isChecked(answer: unknown): boolean {
   return answer === true || answer === 'true' || answer === 'on'
 }
 
-/** 답이 있는가 — 글은 앞뒤 공백을 빼고 · 숫자는 수 또는 빈 글이 아닌 것 · 체크박스는 체크. */
+/** 답이 있는가 — 글은 앞뒤 공백을 빼고 · 숫자는 수 또는 빈 글이 아닌 것 · 체크박스는 체크 · 다중 선택은 하나 이상. */
 export function isAnswered(type: FormQuestionType, answer: unknown): boolean {
   if (type === 'checkbox') return isChecked(answer)
+  if (type === 'multi_select') return Array.isArray(answer) && answer.length > 0
   if (typeof answer === 'number') return type === 'number' && Number.isFinite(answer)
   return typeof answer === 'string' && answer.trim() !== ''
 }
@@ -65,6 +99,10 @@ export function conditionHolds(when: ShowWhen, sourceType: FormQuestionType, ans
       return typeof answer === 'string' && answer === when.optionId
     case 'not_equals':
       return !(typeof answer === 'string' && answer === when.optionId)
+    case 'contains':
+      return Array.isArray(answer) && answer.includes(when.optionId)
+    case 'not_contains':
+      return !(Array.isArray(answer) && answer.includes(when.optionId))
     case 'is_checked':
       return isChecked(answer)
     case 'is_not_checked':

@@ -58,11 +58,13 @@ import type { WorkspaceId } from '../ids.ts'
 import { claimOnce, consume, type RateLimitRule } from '../rate-limit.ts'
 import { grantToFormRespondentIn } from '../permissions/acl.ts'
 import { readSecurityPolicyIn } from '../workspace/security-policy.ts'
+import { cellText, parseDraft } from './cell-format.ts'
+import { contactHref, withHttps } from './contact-links.ts'
 import { FORM_QUESTION_TYPES, countFormResponsesIn, hasRespondedIn, showWhenOf, type FormQuestionType, type RespondentAccess } from './form.ts'
-import { showWhenFits, visibleQuestionIds, type ShowIfOperator, type ShowWhen } from './form-logic.ts'
+import { MAX_SELECTIONS, maxSelectionsNote, showWhenFits, visibleQuestionIds, type ShowIfOperator, type ShowWhen } from './form-logic.ts'
 import { formClosedReason, type FormClosedReason } from './form-limits.ts'
 import { readOptionsOf } from './options.ts'
-import type { CellValue } from './property-types.ts'
+import { emptyValue, type CellValue, type ContactType } from './property-types.ts'
 import { createAnonymousRowIn, createRespondentRowIn } from './row.ts'
 
 /** 제출 토큰의 수명 — 화면을 받고 이 안에 내야 한다(17 *"1회용 + TTL(예: 2시간)"*). */
@@ -86,8 +88,10 @@ export type PublicFormQuestion = {
   readonly helpText: string | null
   readonly required: boolean
   readonly type: FormQuestionType
-  /** 선택 질문의 옵션 — 이름 · 색. 다른 타입은 빈 목록. */
+  /** 선택 · 다중 선택 질문의 옵션 — 이름 · 색. 다른 타입은 빈 목록. */
   readonly options: readonly { readonly id: string; readonly name: string; readonly color: string }[]
+  /** 다중 선택에서 고를 수 있는 최대 개수(FQ-1) — 없으면 null(다른 타입은 늘 null). */
+  readonly maxSelections: number | null
   /** 보이기 조건(7b-5a · 정본 ⑬) — 끊어진 조건(근거가 앞에 없다 · 옵션이 지워졌다)은 지워 싣는다. 없으면 null. */
   readonly showWhen: ShowWhen | null
 }
@@ -165,8 +169,10 @@ async function readPublicFormIn(tx: Tx, token: string): Promise<PublicForm | nul
     show_if_property_id: string | null
     show_if_operator: ShowIfOperator | null
     show_if_option_id: string | null
+    max_selections: number | null
   }>(
-    `SELECT q.property_id, p.name, p.type, q.label, q.help_text, q.required, q.show_if_property_id, q.show_if_operator, q.show_if_option_id
+    `SELECT q.property_id, p.name, p.type, q.label, q.help_text, q.required, q.show_if_property_id, q.show_if_operator, q.show_if_option_id,
+            q.max_selections
        FROM form_question q
        JOIN property p ON p.id = q.property_id
       WHERE q.view_id = $1 AND p.data_source_id = $2 AND p.deleted_at IS NULL AND p.type::text = ANY($3::text[])
@@ -175,7 +181,7 @@ async function readPublicFormIn(tx: Tx, token: string): Promise<PublicForm | nul
   )
   const options = await readOptionsOf(
     tx,
-    questions.filter((q) => q.type === 'select').map((q) => q.property_id),
+    questions.filter((q) => q.type === 'select' || q.type === 'multi_select').map((q) => q.property_id),
   )
   return {
     viewId: row.view_id,
@@ -200,6 +206,7 @@ async function readPublicFormIn(tx: Tx, token: string): Promise<PublicForm | nul
       type: q.type,
       options: (options.get(q.property_id) ?? []).map((o) => ({ id: o.id, name: o.name, color: o.color })),
       showWhen: liveShowWhen(showWhenOf(q), questions.slice(0, index), options),
+      maxSelections: q.type === 'multi_select' ? q.max_selections : null,
     })),
   }
 }
@@ -316,6 +323,8 @@ export type SubmitFailure =
   | 'rate_limited'
   /** 값이 틀렸다 — `issues` 가 질문마다 까닭을 말한다(`path` = 속성 id). */
   | 'invalid_value'
+  /** 다중 선택을 최대 수보다 많이 골랐다(FQ-1) — 틀린 것이 그것뿐일 때. `issues` 는 `invalid_value` 와 같다. */
+  | 'too_many_selections'
   /** 응답을 마감했다 — 상한에 닿았거나 마감 시각이 지났다(7b-2 · 정본 ⑩). */
   | 'form_closed'
   /** 이미 냈다 — 한 사람당 한 번인 폼(7b-3 · 정본 ⑪). */
@@ -363,6 +372,7 @@ export function submitFailureStatus(reason: SubmitFailure): number {
     case 'expired':
     case 'too_fast':
     case 'invalid_value':
+    case 'too_many_selections':
       return 400
   }
 }
@@ -394,7 +404,7 @@ export async function submitFormResponse(input: SubmitInput, now: number = Date.
   if (!(await consume('form:all', form.viewId, FORM_RATE_LIMIT)).allowed) return { ok: false, reason: 'rate_limited' }
 
   const parsed = parseAnswers(form, input.answers)
-  if (!parsed.ok) return { ok: false, reason: 'invalid_value', issues: parsed.issues }
+  if (!parsed.ok) return { ok: false, reason: parsed.reason, issues: parsed.issues }
 
   // 값이 맞을 때만 토큰을 쓴다 — 고쳐 다시 내는 사람이 같은 화면의 토큰으로 낸다
   if (!(await claimOnce('form-submission', token.nonce, Math.ceil(SUBMISSION_TTL_MS / 1000)))) {
@@ -454,14 +464,22 @@ export async function submitFormResponse(input: SubmitInput, now: number = Date.
 
 type ParsedAnswers =
   | { readonly ok: true; readonly cells: { readonly propertyId: string; readonly value: CellValue }[] }
-  | { readonly ok: false; readonly issues: ValidationIssue[] }
+  | { readonly ok: false; readonly reason: 'invalid_value' | 'too_many_selections'; readonly issues: ValidationIssue[] }
 
-/** 답 → 칸 값. 그 폼의 질문만 · 필수 · 타입마다 모양 · 선택은 그 속성의 옵션 id. */
+/** 링크 칸의 모양이 아닐 때의 까닭(FQ-1) — 걸 수 있는가는 표의 칸과 같은 `contactHref` 가 본다. */
+const CONTACT_ISSUE: Readonly<Record<ContactType, string>> = {
+  url: '웹 주소가 아닙니다',
+  email: '이메일 주소가 아닙니다',
+  phone_number: '전화번호가 아닙니다',
+}
+
+/** 답 → 칸 값. 그 폼의 질문만 · 필수 · 타입마다 모양 · 선택 · 다중 선택은 그 속성의 옵션 id. */
 function parseAnswers(form: PublicForm, raw: unknown): ParsedAnswers {
   const answers = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   const cells: { propertyId: string; value: CellValue }[] = []
   const issues: ValidationIssue[] = []
   const issue = (propertyId: string, message: string) => issues.push({ path: propertyId, message })
+  let tooMany = 0
   // 조건부 보이기(정본 ⑬) — 숨은 질문은 답을 버리고 필수도 묻지 않는다(서버가 다시 평가한다 — 숨은 질문에 값을 넣어 와도 들어가지 않는다)
   const visible = visibleQuestionIds(form.questions, answers)
 
@@ -507,6 +525,52 @@ function parseAnswers(form: PublicForm, raw: unknown): ParsedAnswers {
         else cells.push({ propertyId: q.propertyId, value: { type: 'select', select: { id } } })
         break
       }
+      case 'multi_select': {
+        if (answer === undefined || answer === null) {
+          if (q.required) issue(q.propertyId, '답해야 하는 질문입니다')
+          break
+        }
+        // 옵션 수보다 긴 배열은 읽지 않는다 — 정상인 화면은 옵션마다 한 번만 보낸다
+        if (!Array.isArray(answer) || answer.length > q.options.length) {
+          issue(q.propertyId, '고를 수 있는 답이 아닙니다')
+          break
+        }
+        const known = new Set(q.options.map((o) => o.id))
+        if (!answer.every((id): id is string => typeof id === 'string' && known.has(id))) {
+          issue(q.propertyId, '고를 수 있는 답이 아닙니다')
+          break
+        }
+        const ids = [...new Set<string>(answer)]
+        const max = q.maxSelections ?? MAX_SELECTIONS
+        if (ids.length === 0) {
+          if (q.required) issue(q.propertyId, '답해야 하는 질문입니다')
+        } else if (ids.length > max) {
+          tooMany += 1
+          issue(q.propertyId, maxSelectionsNote(max))
+        } else cells.push({ propertyId: q.propertyId, value: { type: 'multi_select', multi_select: ids.map((id) => ({ id })) } })
+        break
+      }
+      case 'url':
+      case 'email':
+      case 'phone_number': {
+        if (answer !== undefined && answer !== null && typeof answer !== 'string') {
+          issue(q.propertyId, '글이어야 합니다')
+          break
+        }
+        // 다듬기 · 길이는 표의 칸과 같은 함수(`parseDraft`)
+        const given = typeof answer === 'string' ? answer : ''
+        const parsed = parseDraft(q.type, q.type === 'url' ? withHttps(given) : given, emptyValue(q.type))
+        if (!parsed.ok) {
+          issue(q.propertyId, parsed.message)
+          break
+        }
+        const text = cellText(parsed.value)
+        if (text === '') {
+          if (q.required) issue(q.propertyId, '답해야 하는 질문입니다')
+        } else if (contactHref(q.type, text) === null) issue(q.propertyId, CONTACT_ISSUE[q.type])
+        else cells.push({ propertyId: q.propertyId, value: parsed.value })
+        break
+      }
       case 'checkbox': {
         const checked = answer === true || answer === 'true' || answer === 'on'
         if (q.required && !checked) issue(q.propertyId, '확인해야 하는 질문입니다')
@@ -523,5 +587,6 @@ function parseAnswers(form: PublicForm, raw: unknown): ParsedAnswers {
       }
     }
   }
-  return issues.length > 0 ? { ok: false, issues } : { ok: true, cells }
+  if (issues.length === 0) return { ok: true, cells }
+  return { ok: false, reason: tooMany === issues.length ? 'too_many_selections' : 'invalid_value', issues }
 }

@@ -6,7 +6,7 @@
  * 서버의 실패 까닭(`FormFailure` · 라우트의 `invalid_input`)을 사람의 말로 · 공개 주소의 모양.
  */
 
-import { needsOption, operatorsFor, type FormQuestionType, type ShowIfOperator, type ShowWhen } from '../../../../../lib/database/form-logic.ts'
+import { MAX_SELECTIONS, needsOption, operatorsFor, type FormQuestionType, type ShowIfOperator, type ShowWhen } from '../../../../../lib/database/form-logic.ts'
 
 const FAILURE: Readonly<Record<string, string>> = {
   not_found: '이 폼을 찾을 수 없습니다. 그사이 지워졌을 수 있습니다.',
@@ -115,6 +115,18 @@ export function limitOfDraft(text: string | null): number | null | undefined {
   return Number.isInteger(n) && n >= 1 && n <= 100_000 ? n : undefined
 }
 
+// ── 최대 선택 수(FQ-1) ─────────────────────────────────────────────────
+
+export const MAX_SELECTIONS_LABEL = '최대 선택 수'
+export const MAX_SELECTIONS_INVALID = `최대 선택 수는 1~${MAX_SELECTIONS} 의 정수입니다.`
+
+/** 최대 선택 수 칸의 글 → 보낼 값. 비면 null(제한 없음) · 범위의 정수가 아니면 undefined(틀렸다 — 서버와 같은 범위). */
+export function maxSelectionsOfDraft(text: string | null): number | null | undefined {
+  if (text === null || text.trim() === '') return null
+  const n = Number(text.trim())
+  return Number.isInteger(n) && n >= 1 && n <= MAX_SELECTIONS ? n : undefined
+}
+
 /** ISO 시각 → `datetime-local` 칸의 값(이 브라우저의 시간대). 비면 빈 글. */
 export function localDateTimeOf(iso: string | null): string {
   if (iso === null) return ''
@@ -145,6 +157,8 @@ export const LOGIC_BROKEN_NOTE = '근거 질문이 빠지거나 바뀌어 이 �
 const OPERATOR_LABEL: Readonly<Record<ShowIfOperator, string>> = {
   equals: '이(가) 이것이면',
   not_equals: '이(가) 이것이 아니면',
+  contains: '에 이것이 들어 있으면',
+  not_contains: '에 이것이 없으면',
   is_checked: '이(가) 체크되면',
   is_not_checked: '이(가) 체크되지 않으면',
   is_empty: '이(가) 비어 있으면',
@@ -157,7 +171,7 @@ export function showIfOperatorLabel(operator: ShowIfOperator): string {
 
 type Source = { readonly propertyId: string; readonly type: FormQuestionType; readonly options: readonly { readonly id: string }[] }
 
-/** 고를 수 있는 연산자 — 근거의 타입의 것, 옵션이 없는 선택이면 같다 · 같지 않다 를 뺀다. */
+/** 고를 수 있는 연산자 — 근거의 타입의 것, 옵션이 없는 (다중) 선택이면 옵션을 요구하는 것을 뺀다. */
 export function usableOperators(source: Pick<Source, 'type' | 'options'>): ShowIfOperator[] {
   return operatorsFor(source.type).filter((operator) => !needsOption(operator) || source.options.length > 0)
 }

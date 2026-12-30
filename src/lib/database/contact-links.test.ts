@@ -13,7 +13,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { contactHref, contactLinkProps } from './contact-links.ts'
+import { contactHref, contactLinkProps, withHttps } from './contact-links.ts'
 import { cellText, draftOf, parseDraft, readCell } from './cell-format.ts'
 import { operatorsFor, validateFilter } from './filter.ts'
 import { CONTACT_MAX_LENGTH, deriveSidecars, emptyValue, isEmptyValue, validateCellValue } from './property-types.ts'
@@ -33,6 +33,18 @@ describe('URL 링크', () => {
     assert.equal(contactHref('url', 'https://exa mple.com'), null)
     assert.equal(contactHref('url', 'https://example.com\njavascript:alert(1)'), null)
     assert.equal(contactHref('url', 'https://'), null)
+  })
+
+  test('★ 앞머리 없이 친 주소에만 https:// 를 붙인다 — 주소가 아닌 글은 그대로(FQ-1)', () => {
+    for (const [given, want] of [
+      ['example.com', 'https://example.com'],
+      [' example.co.kr/a?b=1 ', 'https://example.co.kr/a?b=1'],
+      ['example.com:8080/x', 'https://example.com:8080/x'],
+      ['한글.한국', 'https://한글.한국'],
+      ['http://example.com', 'http://example.com'],
+    ] as const) assert.equal(withHttps(given), want)
+    for (const same of ['', '없음', 'localhost', '1.5', '10.0.0.1', 'javascript:alert(1)', 'javascript:1', 'data:text/html,x.y', 'mailto:a@b.co', 'a@b.co', 'ftp://example.com', '네. 있습니다', 'https://'])
+      assert.equal(withHttps(same), same, same)
   })
 
   test('링크 속성 — URL 은 새 탭 + noopener noreferrer(공개는 nofollow ugc 도) · 나머지는 href 만', () => {

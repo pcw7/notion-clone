@@ -1,7 +1,7 @@
 /**
  * PUT /api/workspaces/[workspaceId]/forms/[viewId]/questions — 폼의 질문 목록을 통째로 바꾼다 (인접 제품 7a-1 · F-13-01)
  *
- * 몸체 `{ questions: [{ propertyId, label?, helpText?, required? }] }` — 순서대로. 같은 속성 두 번 · 틀린 모양은 400 `invalid_input` ·
+ * 몸체 `{ questions: [{ propertyId, label?, helpText?, required?, showWhen?, maxSelections? }] }` — 순서대로(`maxSelections` 는 다중 선택에만). 같은 속성 두 번 · 틀린 모양은 400 `invalid_input` ·
  * 받지 않는 타입 · 다른 표 · 지운 속성은 400 `unsupported_type`. 구조를 고치는 사람만(403 · 잠기면 409).
  *
  * 정본: 00-canonical-data-model.md §3.6 끝 [보강] 폼 ②. 판정은 `database/form.ts`.

@@ -28,6 +28,7 @@ import {
   isoOfLocalDateTime,
   limitOfDraft,
   localDateTimeOf,
+  maxSelectionsOfDraft,
   onePerRespondentNote,
   respondentAccessNote,
   responseCountText,
@@ -92,8 +93,12 @@ test('⑦ 정책 줄(6b-3b) — 운영자의 잠금은 "운영 정책" · 멤버
 })
 
 test('⑧ 조건부 보이기(7b-5b) — 연산자의 말 · 고를 수 있는 연산자 · 근거를 고르면 서는 조건', () => {
-  const operators = ['equals', 'not_equals', 'is_checked', 'is_not_checked', 'is_empty', 'is_not_empty'] as const
+  const operators = ['equals', 'not_equals', 'contains', 'not_contains', 'is_checked', 'is_not_checked', 'is_empty', 'is_not_empty'] as const
   assert.equal(new Set(operators.map(showIfOperatorLabel)).size, operators.length, '연산자마다 다른 말')
+  assert.deepEqual(usableOperators({ type: 'multi_select', options: [] }), ['is_empty', 'is_not_empty'])
+  assert.deepEqual(defaultShowWhen({ propertyId: 'i', type: 'multi_select', options: [{ id: 'a' }] }), { propertyId: 'i', operator: 'contains', optionId: 'a' })
+  // 최대 선택 수 칸(FQ-1) — 비면 없음 · 1~100 의 정수만
+  assert.deepEqual(['', ' 3 ', '1', '100', '0', '101', '2.5', '셋', null].map(maxSelectionsOfDraft), [null, 3, 1, 100, undefined, undefined, undefined, undefined, null])
   assert.deepEqual(usableOperators({ type: 'select', options: [] }), ['is_empty', 'is_not_empty'], '옵션이 없는 선택은 같다 · 같지 않다 를 뺀다')
   assert.deepEqual(usableOperators({ type: 'select', options: [{ id: 'a' }] }), ['equals', 'not_equals', 'is_empty', 'is_not_empty'])
   assert.deepEqual(defaultShowWhen({ propertyId: 'k', type: 'select', options: [{ id: 'a' }, { id: 'b' }] }), { propertyId: 'k', operator: 'equals', optionId: 'a' })
