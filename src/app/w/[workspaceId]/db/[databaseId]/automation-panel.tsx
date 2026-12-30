@@ -27,7 +27,8 @@ import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
 import * as automationApi from './table-api-automation'
 import { AutomationEditor } from './automation-editor'
-import { actionSummary, deliveryLabel, disabledMessage, runRowLabel, runStatusLabel, stepLine, triggerSummary, type TriggerNames } from './automation-messages'
+import { NARROW_POPOVER } from '../../topbar-style'
+import { actionSummary, deliveryLabel, disabledMessage, nextRunText, runRowLabel, runStatusLabel, stepLine, triggerSummary, type TriggerNames } from './automation-messages'
 
 type Badge = { readonly enabled: number; readonly attention: number }
 
@@ -70,6 +71,8 @@ export function AutomationPanel(props: {
   /** 편집기 — 새로 만들기(id null) 또는 그 automation 고치기. */
   const [editing, setEditing] = useState<{ readonly id: string | null } | null>(null)
   const boxRef = useRef<HTMLDivElement>(null)
+  /** 다음 회차(AE-1)의 "올해" 를 가르는 기준. */
+  const [now] = useState(() => new Date())
 
   // 배지 — 목록을 받았으면 목록에서, 아니면 서버가 준 것
   const badge: Badge =
@@ -171,9 +174,9 @@ export function AutomationPanel(props: {
       {open && (
         <div
           data-testid="db-automations-panel"
-          className={`absolute right-0 top-full z-20 mt-1 ${editing === null ? 'w-96' : 'w-[32rem]'} popover-surface p-2 text-sm dark:bg-neutral-950`}
+          className={`absolute right-0 top-full z-20 mt-1 ${editing === null ? 'w-96' : 'w-[32rem]'} popover-surface p-2 text-sm dark:bg-neutral-950 ${NARROW_POPOVER} max-md:max-h-[calc(100dvh-4.5rem)] max-md:overflow-y-auto`}
         >
-          <p className="px-2 py-1 text-xs text-neutral-500">자동화는 만든 사람의 권한으로 돕니다. 바뀐 뒤 몇 초 안에 실행됩니다.</p>
+          <p className="px-2 py-1 text-xs text-neutral-500">자동화는 만든 사람의 권한으로 돕니다. 바뀐 뒤 몇 초 안에, 정한 시각에서 1분 안에 실행됩니다.</p>
           {locked && (
             <p data-testid="db-automations-locked" className="mx-2 my-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-200">
               데이터베이스가 잠겨 있습니다 — 잠긴 동안은 실행되지 않습니다.
@@ -240,6 +243,14 @@ export function AutomationPanel(props: {
                     <p data-testid="db-automation-triggers" className="text-xs text-neutral-600 dark:text-neutral-300">
                       {triggerSummary(a.triggers, names, a.triggerMode ?? 'any')}
                     </p>
+                    {a.enabled &&
+                      a.triggers.map((t) =>
+                        t.type === 'schedule' && t.nextRunAt !== undefined ? (
+                          <p key="next" data-testid="db-automation-next" className="text-xs text-neutral-500">
+                            {nextRunText(t.nextRunAt, t.rule.timeZone, now)}
+                          </p>
+                        ) : null,
+                      )}
                     <p data-testid="db-automation-actions" className="text-xs text-neutral-500">
                       → {actionSummary(a.actions)}
                     </p>
@@ -319,7 +330,11 @@ export function AutomationPanel(props: {
                                 <span className={run.status === 'failed' ? 'text-red-600' : run.status === 'partial' ? 'text-amber-700' : 'text-green-700'}>
                                   {runStatusLabel(run.status)}
                                 </span>
-                                {row.linkable && run.triggerPageId !== null ? (
+                                {run.origin === 'schedule' ? (
+                                  <span data-testid="db-automation-run-row" className="text-neutral-400">
+                                    정한 시각
+                                  </span>
+                                ) : row.linkable && run.triggerPageId !== null ? (
                                   <Link href={`/w/${workspaceId}/${run.triggerPageId}`} data-testid="db-automation-run-row" className="truncate hover:underline underline-offset-4">
                                     {row.text}
                                   </Link>

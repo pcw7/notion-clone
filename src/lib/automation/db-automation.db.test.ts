@@ -124,7 +124,8 @@ describe('② 정의 검사', () => {
     const cases: [unknown, string, number | undefined][] = [
       [[], 'no_triggers', undefined],
       [Array.from({ length: 6 }, () => ({ type: 'page_added' })), 'too_many_triggers', undefined],
-      [[{ type: 'schedule' }], 'unsupported_trigger', 0],
+      [[{ type: 'manual_click' }], 'unsupported_trigger', 0],
+      [[{ type: 'schedule' }], 'invalid_schedule', 0],
       [[{ type: 'page_added' }, edited(other.qty)], 'unknown_property', 1],
       [[edited(tb.button)], 'unknown_property', 0],
       [[edited(tb.qty, { property_id: tb.done, operator: 'equals', value: true })], 'invalid_condition', 0],

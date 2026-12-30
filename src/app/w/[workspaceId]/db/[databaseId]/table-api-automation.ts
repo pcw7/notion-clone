@@ -22,18 +22,14 @@ export function listDbAutomations(workspaceId: string, dataSourceId: string): Pr
   return call(automationsUrl(workspaceId, dataSourceId), { method: 'GET' }, (body) => (body.automations ?? []) as DbAutomationJson[])
 }
 
-/** 켜고 끈다 — 켜면 꺼진 까닭이 지워진다. */
+/** 켜고 끈다 — 켜면 꺼진 까닭이 지워진다. 거절은 저장과 같은 말로(정한 시각 자동화의 상한 — AE-1). */
 export function setDbAutomationEnabled(
   workspaceId: string,
   dataSourceId: string,
   automationId: string,
   enabled: boolean,
 ): Promise<ApiResult<DbAutomationJson>> {
-  return call(
-    `${automationsUrl(workspaceId, dataSourceId)}/${automationId}`,
-    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ enabled }) },
-    (body) => body.automation as DbAutomationJson,
-  )
+  return saveDbAutomation(workspaceId, dataSourceId, automationId, { enabled })
 }
 
 /**
@@ -43,7 +39,7 @@ export async function saveDbAutomation(
   workspaceId: string,
   dataSourceId: string,
   automationId: string | null,
-  body: DbAutomationBody,
+  body: DbAutomationBody | { readonly enabled: boolean },
 ): Promise<ApiResult<DbAutomationJson>> {
   try {
     const res = await fetch(automationId === null ? automationsUrl(workspaceId, dataSourceId) : `${automationsUrl(workspaceId, dataSourceId)}/${automationId}`, {

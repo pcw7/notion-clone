@@ -9,7 +9,7 @@
  * 세 부분이다.
  *
  *   - **이름** — 1~100자. 새 자동화는 "새 자동화".
- *   - **트리거** — 1~5개. 행 추가 · 속성 편집(그 표의 스키마의 셀 속성 — 숨긴 속성도). 속성 편집에는 조건을 하나 — 연산자와 값 칸은
+ *   - **트리거** — 1~5개. "정한 시각마다"(AE-1)는 혼자다 — 반복 템플릿과 같은 칸(`repeat-rule-fields.tsx`). 행 추가 · 속성 편집(그 표의 스키마의 셀 속성 — 숨긴 속성도). 속성 편집에는 조건을 하나 — 연산자와 값 칸은
  *     보기의 필터와 같은 부품이다(`filter-draft.ts` · `RuleValue`). 값이 필요한 연산자에 값이 없으면 저장하지 않는다.
  *   - **액션** — 버튼 편집기와 같은 부품(`action-editor.tsx`). 값 바꾸기는 **트리거된 행**의 것이다.
  *
@@ -23,6 +23,10 @@ import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 import { isComplete, operatorsOf, ruleFor, withOperator, type FilterRule, type RuleColumn } from '@/lib/database/filter-draft'
 import { isAutomationTriggerType } from '@/lib/database/property-types'
 import { isOrCondition, MAX_OR_LEAVES, type TriggerMode } from '@/lib/automation/trigger-judge'
+import { localOf } from '@/lib/database/repeat-rule'
+import { normalizeTimeZone } from '@/lib/settings/time-zone'
+import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
+import { RepeatRuleFields, newRepeatDraft, ruleCandidate, type RepeatDraft } from './repeat-rule-fields'
 import type * as api from './table-api'
 import * as automationApi from './table-api-automation'
 import { ActionListEditor, toAction, toDraft, type ActionDraft } from './action-editor'
@@ -35,17 +39,24 @@ const MAX_TRIGGERS = 5
 type TriggerDraft =
   | { readonly kind: 'page_added' }
   | { readonly kind: 'edited'; readonly propertyId: string; readonly condition: FilterRule | null; readonly more: readonly string[] }
+  /** 정한 시각마다(AE-1) — 혼자만 쓴다. */
+  | { readonly kind: 'schedule'; readonly rule: RepeatDraft }
 
 const toTriggerDraft = (t: api.DbAutomationTriggerJson): TriggerDraft => {
   if (t.type === 'page_added') return { kind: 'page_added' }
+  if (t.type === 'schedule') {
+    const { frequency, interval, startDate, time } = t.rule
+    return { kind: 'schedule', rule: { frequency, interval: String(interval), startDate, time } }
+  }
   if (t.condition !== null && isOrCondition(t.condition)) {
     const [first, ...rest] = t.condition.or
     return { kind: 'edited', propertyId: t.propertyId, condition: first, more: rest.flatMap((leaf) => (typeof leaf.value === 'string' ? [leaf.value] : [])) }
   }
   return { kind: 'edited', propertyId: t.propertyId, condition: t.condition, more: [] }
 }
-const toTrigger = (d: TriggerDraft): api.DbAutomationTriggerJson => {
+const toTrigger = (d: TriggerDraft, timeZone: string): api.DbAutomationTriggerJson => {
   if (d.kind === 'page_added') return { type: 'page_added' }
+  if (d.kind === 'schedule') return { type: 'schedule', rule: ruleCandidate(d.rule, timeZone) }
   const { condition } = d
   const values = condition === null || typeof condition.value !== 'string' ? [] : [...new Set(d.more.filter((v) => v !== '' && v !== condition.value))]
   if (condition === null || values.length === 0) return { type: 'property_edited', propertyId: d.propertyId, condition }
@@ -87,6 +98,17 @@ export function AutomationEditor({
   const [actions, setActions] = useState<readonly ActionDraft[]>(() => initial?.actions.map(toDraft) ?? [])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // 시각 트리거의 시간대 — 저장된 것은 지키고, 새로 고르면 보는 사람의 것(계정 설정 > 기기). "지금"은 연 때의 것
+  const viewerZone = useViewerTimeZone()
+  const [opened] = useState(() => {
+    const saved = initial?.triggers.find((t) => t.type === 'schedule')
+    const zone = saved?.type === 'schedule' ? saved.rule.timeZone : normalizeTimeZone(viewerZone)
+    const now = new Date()
+    return { zone, now, today: localOf(now, zone).date }
+  })
+  // 정한 시각 트리거가 있으면 다른 줄은 숨는다(지우지는 않는다 — 다른 것을 다시 고르면 돌아온다)
+  const scheduled = triggers.some((t) => t.kind === 'schedule')
+  const others = triggers.filter((t) => t.kind !== 'schedule').length
 
   const updateTrigger = (index: number, next: TriggerDraft | null) =>
     setTriggers((prev) => (next === null ? prev.filter((_, i) => i !== index) : prev.map((t, i) => (i === index ? next : t))))
@@ -95,6 +117,10 @@ export function AutomationEditor({
   const save = async () => {
     if (name.trim() === '') {
       setError('이름을 넣으세요.')
+      return
+    }
+    if (scheduled && triggers.length > 1) {
+      setError('"정한 시각마다" 는 다른 트리거와 함께 쓸 수 없습니다.')
       return
     }
     // 값이 필요한 연산자에 값이 없다 — 서버도 막지만 어느 칸인지는 여기서 안다(정본 ② ⓒ)
@@ -109,7 +135,7 @@ export function AutomationEditor({
     setError(null)
     const saved = await automationApi.saveDbAutomation(workspaceId, dataSourceId, initial?.id ?? null, {
       name: name.trim(),
-      triggers: triggers.map(toTrigger),
+      triggers: triggers.map((t) => toTrigger(t, opened.zone)),
       triggerMode,
       actions: actions.map(toAction),
     })
@@ -139,6 +165,7 @@ export function AutomationEditor({
       <p className="font-semibold">이럴 때</p>
       <ol className="flex flex-col gap-1">
         {triggers.map((trigger, index) => {
+          if (scheduled && trigger.kind !== 'schedule') return null
           const column = trigger.kind === 'edited' ? columnOf(trigger.propertyId) : undefined
           const entry =
             trigger.kind === 'edited' && trigger.condition !== null && column !== undefined
@@ -155,7 +182,9 @@ export function AutomationEditor({
                     index,
                     e.target.value === 'page_added'
                       ? { kind: 'page_added' }
-                      : fields.length > 0
+                      : e.target.value === 'schedule'
+                        ? { kind: 'schedule', rule: newRepeatDraft(opened.today) }
+                        : fields.length > 0
                         ? { kind: 'edited', propertyId: fields[0].propertyId, condition: null, more: [] }
                         : trigger,
                   )
@@ -164,7 +193,23 @@ export function AutomationEditor({
               >
                 <option value="page_added">새 항목이 추가되면</option>
                 {(fields.length > 0 || trigger.kind === 'edited') && <option value="edited">속성이 바뀌면</option>}
+                <option value="schedule">정한 시각마다</option>
               </select>
+              {trigger.kind === 'schedule' && (
+                <div data-testid="db-automation-schedule" className="flex w-full flex-col gap-1.5">
+                  <RepeatRuleFields
+                    draft={trigger.rule}
+                    onChange={(patch) => {
+                      setError(null)
+                      updateTrigger(index, { kind: 'schedule', rule: { ...trigger.rule, ...patch } })
+                    }}
+                    zone={opened.zone}
+                    now={opened.now}
+                    disabled={busy}
+                    testId="db-automation-schedule"
+                  />
+                </div>
+              )}
               {trigger.kind === 'edited' && (
                 <select
                   aria-label="바뀌는 속성"
@@ -299,7 +344,23 @@ export function AutomationEditor({
           )
         })}
       </ol>
-      {triggers.length > 1 && (
+      {scheduled && others > 0 && (
+        <p role="note" data-testid="db-automation-schedule-alone" className="flex flex-wrap items-center gap-1 text-amber-700 dark:text-amber-400">
+          <span>&quot;정한 시각마다&quot; 는 다른 트리거와 함께 쓸 수 없습니다 — 숨긴 트리거 {others}개를 지워야 저장됩니다.</span>
+          <button
+            type="button"
+            data-testid="db-automation-schedule-clear"
+            onClick={() => {
+              setError(null)
+              setTriggers((prev) => prev.filter((t) => t.kind === 'schedule'))
+            }}
+            className="underline"
+          >
+            지우기
+          </button>
+        </p>
+      )}
+      {!scheduled && triggers.length > 1 && (
         <label className="flex flex-wrap items-center gap-1 text-neutral-500">
           <span>다음 중</span>
           <select
@@ -315,7 +376,7 @@ export function AutomationEditor({
           <span>{triggerMode === 'all' ? '— 같은 3초 안에 모두 일어나야 실행합니다.' : '실행합니다.'}</span>
         </label>
       )}
-      {triggers.length < MAX_TRIGGERS && (
+      {!scheduled && triggers.length < MAX_TRIGGERS && (
         <button
           type="button"
           data-testid="db-automation-add-trigger"
@@ -335,6 +396,7 @@ export function AutomationEditor({
         editLabel="트리거된 행의 값 바꾸기"
         rowLabel="트리거된 행"
         testIdPrefix="db-automation"
+        rowless={scheduled}
         makeWebhookKey={
           initial === null
             ? undefined

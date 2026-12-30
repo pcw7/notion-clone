@@ -7,9 +7,13 @@
  * 액션 · 단계의 까닭은 버튼과 같은 말로 쓴다.
  */
 
+import { repeatSummary, upcomingText } from '../../../../../lib/database/repeat-summary.ts'
+import { localOf, type RepeatRule } from '../../../../../lib/database/repeat-rule.ts'
+
 type TriggerLike =
   | { readonly type: 'page_added' }
   | { readonly type: 'property_edited'; readonly propertyId: string; readonly condition: object | null }
+  | { readonly type: 'schedule'; readonly rule: RepeatRule }
 
 type StepLike = { readonly index: number; readonly type: string; readonly status: string; readonly reason?: string }
 
@@ -34,11 +38,17 @@ export function triggerSummary(triggers: readonly TriggerLike[], names: TriggerN
   return triggers
     .map((trigger) => {
       if (trigger.type === 'page_added') return '새 항목이 추가되면'
+      if (trigger.type === 'schedule') return repeatSummary(trigger.rule)
       const name = names.property(trigger.propertyId) ?? '지워진 속성'
       const edited = `‘${name}’${subjectParticle(name)} 바뀌면`
       return trigger.condition === null ? edited : `${edited} (${names.condition({ propertyId: trigger.propertyId, condition: trigger.condition })})`
     })
     .join(mode === 'all' ? ' 그리고 ' : ' 또는 ')
+}
+
+/** 시각 트리거의 다음 회차(AE-1) — "다음: 1월 4일 (월) 오전 9:00". 규칙의 시간대의 날 · 시각이다. */
+export function nextRunText(nextRunAt: string, timeZone: string, now: Date): string {
+  return upcomingText([localOf(new Date(nextRunAt), timeZone)], Number(localOf(now, timeZone).date.slice(0, 4)))
 }
 
 const ACTION_NAME: Record<string, string> = {
@@ -104,6 +114,8 @@ const TRIGGER_PROBLEM: Record<string, string> = {
   too_many_triggers: '트리거는 5개까지입니다.',
   unknown_property: '없는 속성이거나 트리거로 쓸 수 없는 속성입니다.',
   invalid_condition: '조건이 그 속성에 맞지 않습니다(여러 옵션은 서로 다른 옵션 2~10개까지입니다).',
+  invalid_schedule: '반복 규칙을 확인하세요 — 간격 · 시작일 · 시각이 범위 안이어야 합니다.',
+  schedule_alone: '"정한 시각마다" 는 다른 트리거와 함께 쓸 수 없습니다.',
 }
 
 /**
@@ -112,6 +124,7 @@ const TRIGGER_PROBLEM: Record<string, string> = {
  */
 export function automationProblemMessage(error: string | undefined, problem: string | undefined, index: number | undefined): string | null {
   if (error === 'invalid_name') return '이름은 1~100자로 넣으세요.'
+  if (error === 'too_many' && problem === 'schedule_limit') return '켜진 "정한 시각마다" 자동화는 워크스페이스에 200개까지입니다. 다른 것을 끈 뒤 다시 하세요.'
   if (error === 'too_many') return '한 표의 자동화는 50개까지입니다.'
   if (error !== 'invalid_trigger') return null
   const text = TRIGGER_PROBLEM[problem ?? ''] ?? '트리거를 저장하지 못했습니다.'

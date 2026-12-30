@@ -48,7 +48,9 @@ export default async function run({ client, ok, fail, userId, wsId }) {
     await tryReject('★ 속성 편집인데 속성이 없다', 'ck_automation_trigger_property', putTrigger, [randomUUID(), automationId, 'property_edited', null, null, null])
     await tryReject('행 추가인데 속성이 있다', 'ck_automation_trigger_property', putTrigger, [randomUUID(), automationId, 'page_added', prop, null, null])
     await tryReject('★ 행 추가에 조건이 있다', 'ck_automation_trigger_condition', putTrigger, [randomUUID(), automationId, 'page_added', null, '{}', null])
-    await tryReject('일정 트리거에 일정이 없다', 'ck_automation_trigger_schedule', putTrigger, [randomUUID(), automationId, 'schedule', null, null, null])
+    // 0221 부터 일정 트리거는 다음 회차도 있어야 한다 — 그 칸은 채워 넣고 일정(schedule)만 비운다
+    await tryReject('일정 트리거에 일정이 없다', 'ck_automation_trigger_schedule',
+      `INSERT INTO automation_trigger (id, automation_id, type, next_run_at) VALUES ($1, $2, 'schedule', now())`, [randomUUID(), automationId])
     await tryReject('모르는 트리거', 'ck_automation_trigger_type', putTrigger, [randomUUID(), automationId, 'row_deleted', null, null, null])
 
     await client.query('SAVEPOINT cascade')

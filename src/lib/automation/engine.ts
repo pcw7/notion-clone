@@ -93,6 +93,8 @@ export type RunContext = {
   readonly hostBlockId?: string
   /** DB automation 이 쓴다 — 창의 마지막으로 바꾼 사람(`automation_event.actor_user_id`). 값 슬롯 `actor` 의 출처(VS-1). 버튼은 세션 사용자다. */
   readonly actorUserId?: string | null
+  /** 시각 트리거(AE-1) — 일하는 행이 없고 `triggerPageId` 는 데이터베이스 자신이다. 행의 값을 읽는 액션은 저장할 때 막는다. */
+  readonly noRow?: boolean
 }
 
 /**
@@ -266,8 +268,9 @@ async function queueWebhook(tx: Tx, ctx: SessionContext, config: SendWebhookStor
   if (!(await webhooksAllowedIn(tx, ctx.workspaceId))) throw new StepSkipped('webhooks_disabled')
   // 그 행을 실행하는 사람이 볼 수 있어야 값을 싣는다
   if (!can(await effectiveCaps(tx, ctx, context.triggerPageId), 'view')) throw new StepSkipped('not_found')
-  const row = await readRow(tx, context.triggerPageId)
-  if (row === null) throw new StepSkipped('not_found')
+  // 시각 실행은 행이 없다 — 보낼 속성 없이(저장 검사) 데이터베이스 자신을 싣는다
+  const row = context.noRow === true ? null : await readRow(tx, context.triggerPageId)
+  if (row === null && context.noRow !== true) throw new StepSkipped('not_found')
   const names = await tx.query<{ id: string; name: string }>(
     `SELECT pr.id, pr.name FROM property pr JOIN page p ON p.data_source_id = pr.data_source_id
       WHERE p.id = $1 AND pr.id = ANY($2::text[]) AND pr.deleted_at IS NULL`,
@@ -289,13 +292,13 @@ async function queueWebhook(tx: Tx, ctx: SessionContext, config: SendWebhookStor
   const properties: Record<string, unknown> = {}
   for (const propertyId of config.properties) {
     const name = names.find((n) => n.id === propertyId)?.name
-    if (name !== undefined) properties[name] = withOptionName(row.properties[propertyId])
+    if (name !== undefined && row !== null) properties[name] = withOptionName(row.properties[propertyId])
   }
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000'
   const payload = {
     run_id: env.runId,
     automation_id: env.automationId,
-    page: { id: row.id, url: `${appUrl}/w/${ctx.workspaceId}/${row.id}` },
+    page: { id: context.triggerPageId, url: `${appUrl}/w/${ctx.workspaceId}/${row === null ? 'db/' : ''}${context.triggerPageId}` },
     properties,
   }
   const deliveryId = randomUUID()
@@ -347,13 +350,14 @@ async function insertBlocks(tx: Tx, ctx: SessionContext, config: InsertBlocksCon
 async function sendNotification(tx: Tx, ctx: SessionContext, config: SendNotificationConfig, context: RunContext, env: RunEnv): Promise<Done> {
   const pageId = context.triggerPageId
   const page = await tx.queryMaybe<{ id: string }>(
-    `SELECT id FROM block WHERE id = $1 AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
-    [pageId, ctx.workspaceId],
+    `SELECT id FROM block WHERE id = $1 AND workspace_id = $2 AND type = $3 AND lifecycle = 'live'`,
+    // 시각 실행의 알림은 데이터베이스로 간다(AE-1)
+    [pageId, ctx.workspaceId, context.noRow === true ? 'database' : 'page'],
   )
   if (page === null) throw new StepSkipped('not_found')
 
   const slots = [...new Set([...toPlainText(config.message).matchAll(NOTIFY_SLOT)].map((m) => m[1]))]
-  const hasRow = env.kind !== 'button_block'
+  const hasRow = env.kind !== 'button_block' && context.noRow !== true
   const needsRow = hasRow && (config.to.people_property_ids.length > 0 || slots.length > 0)
   let row: RowSummary | null = null
   const types = new Map<string, string>()
@@ -457,6 +461,8 @@ async function execute(tx: Tx, ctx: SessionContext, action: StoredAction, contex
  * 실행한다. 같은 키의 기록이 있으면 그것을(`duplicate`), 다른 automation 의 키면 null.
  *
  * @param input.idempotencyKey 워크스페이스 안에서 유일 — 버튼은 `button:{uuid}`
+ * @param input.scheduled 시각 실행(AE-1 · 실행 기록의 origin `schedule`). `claim` 은 실행 기록과 **같은 트랜잭션의 첫 일**이다 — 회차를 잠그고
+ *   다음 회차로 민다. 거짓이면 아무것도 하지 않고 null. 실패해 전부 되돌리면 실패 기록을 남기는 트랜잭션에서 다시 부른다(민 것도 되돌아갔다).
  */
 export async function runAutomation(
   ctx: SessionContext,
@@ -466,8 +472,10 @@ export async function runAutomation(
     readonly context: RunContext
     readonly actions: readonly StoredAction[]
     readonly kind: RunKind
+    readonly scheduled?: { readonly claim: (tx: Tx) => Promise<boolean> }
   },
 ): Promise<RunOutcome | null> {
+  const claim = input.scheduled?.claim
   const runId = randomUUID()
   const env: RunEnv = { origin: WRITE_ORIGIN[input.kind], runId, automationId: input.automationId, startedAt: new Date().toISOString(), kind: input.kind, index: 0 }
   const record = (tx: Tx, status: 'running' | 'failed', steps: readonly Step[]) =>
@@ -485,13 +493,14 @@ export async function runAutomation(
         status,
         input.idempotencyKey,
         JSON.stringify(steps),
-        RUN_ORIGIN[input.kind],
+        input.scheduled === undefined ? RUN_ORIGIN[input.kind] : 'schedule',
         RUN_DEPTH[input.kind],
       ],
     )
 
   try {
     return await withTransaction(async (tx) => {
+      if (claim !== undefined && !(await claim(tx))) return null
       // ① 멱등 — 같은 키가 커밋돼 있으면(또는 커밋을 기다린 뒤) 넣지 못한다
       if ((await record(tx, 'running', [])).length === 0) return duplicateOf(tx, ctx.workspaceId, input.automationId, input.idempotencyKey)
 
@@ -531,8 +540,12 @@ export async function runAutomation(
   } catch (e) {
     if (!(e instanceof RunFailed)) throw e
     // ④ 전부 되돌렸다 — 실패 기록만 따로 남긴다(같은 키가 그 사이에 들어왔으면 남기지 않는다)
-    await withTransaction((tx) => record(tx, 'failed', e.steps))
-    return { runId, status: 'failed', steps: e.steps, duplicate: false }
+    const recorded = await withTransaction(async (tx) => {
+      if (claim !== undefined && !(await claim(tx))) return false
+      await record(tx, 'failed', e.steps)
+      return true
+    })
+    return recorded ? { runId, status: 'failed', steps: e.steps, duplicate: false } : null
   }
 }
 

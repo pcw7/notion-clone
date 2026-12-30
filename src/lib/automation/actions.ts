@@ -21,6 +21,7 @@
 import type { RowCell } from '../database/row.ts'
 import { MAX_FORMULA_LENGTH } from '../formula/formula.ts'
 import { checkOutboundUrl } from '../net/outbound.ts'
+import { NOTIFY_SLOT, notifySlotIds } from './row-need.ts'
 import { validateDoc, type EditorBlock } from '../editor/document.ts'
 import { sanitizeRichText, toPlainText, validateRichText, type RichTextRun } from '../contracts/rich-text.ts'
 
@@ -71,8 +72,8 @@ export const MAX_NOTIFY_RUNS = 20
 export const MAX_NOTIFY_MESSAGE = 500
 /** 한 번 실행이 알리는 사람의 상한 — 고정 멤버 + 사람 칸의 값(정본 [보강 AN-1] ②). */
 export const MAX_NOTIFY_RECIPIENTS = 100
-/** 메시지의 값 슬롯 — `{{row:속성id}}`. 실행할 때 그 행의 그 칸을 글자로 푼다. */
-export const NOTIFY_SLOT = /\{\{row:([^{}\s]{1,64})\}\}/g
+/** 메시지의 값 슬롯 — 화면도 쓰는 가벼운 쪽에 있다(`row-need.ts`). */
+export { NOTIFY_SLOT, notifySlotIds }
 
 /** 발송기가 정하는 헤더 — 사람이 덮지 못한다(정본 ⑫). */
 export const RESERVED_WEBHOOK_HEADERS: readonly string[] = ['host', 'content-length', 'content-type', 'connection', 'transfer-encoding', 'user-agent']
@@ -298,11 +299,6 @@ function parseSendNotification(config: Record<string, unknown>): ActionInput | A
   const message = sanitizeRichText(rawMessage) ?? []
   if (toPlainText(message).length > MAX_NOTIFY_MESSAGE) return 'invalid_input'
   return { type: 'send_notification', config: { v: 1, to: { users, people_property_ids: people }, message } }
-}
-
-/** 메시지가 쓰는 `{{row:속성id}}` 슬롯의 속성 id 들. */
-export function notifySlotIds(message: readonly RichTextRun[]): string[] {
-  return [...new Set([...toPlainText(message).matchAll(NOTIFY_SLOT)].map((m) => m[1]))]
 }
 
 /** 받는 `send_webhook`(정본 ⑫). */

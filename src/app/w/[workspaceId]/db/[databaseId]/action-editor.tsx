@@ -33,6 +33,7 @@ import { emptyValue, isAutomationCellType, type CellValue, type MvpPropertyType,
 import { textRun, toPlainText } from '@/lib/contracts/rich-text'
 import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
+import { actionNeedsRow } from '@/lib/automation/row-need'
 import { useDatabaseSearch } from './use-database-search'
 
 /** 알림 보내기의 편집 칸(AN-2 · ③) — 지연 로드: 그 액션을 그릴 때만 받는다(데이터베이스 화면의 번들 예산). `other` 로 서서 설정을 그대로 주고받는다. */
@@ -214,6 +215,7 @@ export function ActionListEditor({
   rowLabel,
   testIdPrefix,
   allowInsertBlocks = false,
+  rowless = false,
   makeWebhookKey,
 }: {
   workspaceId: string
@@ -224,6 +226,8 @@ export function ActionListEditor({
   rowLabel: string
   testIdPrefix: string
   allowInsertBlocks?: boolean
+  /** 일하는 행이 없다(정한 시각 트리거 · AE-1) — 행을 고치거나 읽는 액션 · 칸을 세우지 않고, 이미 있는 것은 까닭을 말한다. 표는 있다. */
+  rowless?: boolean
   /** 웹훅 서명 키 만들기(WH-1) — 저장된 웹훅(`ref` 가 있다)에서만 서는 칸. 주지 않으면 칸이 서지 않는다(DB automation 만 준다). */
   makeWebhookKey?: (ref: string) => Promise<api.ApiResult<{ readonly key: string; readonly signedAt: string }>>
 }) {
@@ -277,9 +281,10 @@ export function ActionListEditor({
 
   const update = (index: number, next: ActionDraft | null) =>
     onChange(next === null ? drafts.filter((_, i) => i !== index) : drafts.map((d, i) => (i === index ? next : d)))
-  const own = tables[dataSourceId]?.fields ?? []
-  const ownPeople = tables[dataSourceId]?.peopleFields ?? []
-  const actorLabel = rowLabel === '트리거된 행' ? '트리거한 사람' : '누른 사람'
+  // 일하는 행이 없으면 그 행의 속성은 고를 것이 아니다 — 다른 표에 행 추가의 기본 대상은 그대로 이 표다
+  const own = rowless ? [] : (tables[dataSourceId]?.fields ?? [])
+  const ownPeople = rowless ? [] : (tables[dataSourceId]?.peopleFields ?? [])
+  const actorLabel = rowless ? '만든 사람' : rowLabel === '트리거된 행' ? '트리거한 사람' : '누른 사람'
 
   return (
     <div className="flex flex-col gap-2">
@@ -304,12 +309,18 @@ export function ActionListEditor({
                 지우기
               </button>
             </div>
+            {rowless && actionNeedsRow(toAction(draft)) ? (
+              <p role="note" data-testid={`${p}-needs-row`} className="text-amber-700 dark:text-amber-400">
+                정한 시각에는 트리거된 행이 없어 이 액션을 쓸 수 없습니다 — 지우고 다시 넣으세요.
+              </p>
+            ) : (
+              <>
             {draft.kind === 'other' &&
               (draft.raw.type === 'send_notification' ? (
                 <NotifyEditor
                   p={p}
                   workspaceId={workspaceId}
-                  dataSourceId={dataSourceId}
+                  dataSourceId={rowless ? '' : dataSourceId}
                   config={draft.raw.config}
                   onChange={(config) => update(index, { kind: 'other', raw: { type: 'send_notification', config } })}
                 />
@@ -362,9 +373,12 @@ export function ActionListEditor({
                   rowLabel={rowLabel}
                   cells={draft.cells}
                   require={false}
+                  noFormula={rowless}
                   onChange={(cells) => update(index, { ...draft, cells })}
                 />
               </div>
+            )}
+              </>
             )}
           </li>
         ))}
@@ -580,6 +594,7 @@ function Cells({
   rowLabel,
   cells,
   require,
+  noFormula = false,
   onChange,
 }: {
   p: string
@@ -591,6 +606,8 @@ function Cells({
   rowLabel: string
   cells: readonly CellDraft[]
   require: boolean
+  /** 수식은 일하는 행으로 계산한다 — 행이 없으면 고르지 못한다(AE-1). */
+  noFormula?: boolean
   onChange: (cells: readonly CellDraft[]) => void
 }) {
   const fields = [...ownFields, ...peopleFields]
@@ -646,7 +663,7 @@ function Cells({
                 {field.type !== 'people' && <option value="literal">값</option>}
                 {field.type === 'date' && <option value="now">지금</option>}
                 {field.type === 'people' && <option value="actor">{actorLabel}</option>}
-                {FORMULA_RESULT_LABEL[field.type] !== undefined && <option value="formula">수식</option>}
+                {!noFormula && FORMULA_RESULT_LABEL[field.type] !== undefined && <option value="formula">수식</option>}
                 {field.type !== 'people' && !NOT_COPYABLE.has(field.type) &&
                   sources
                     .filter((s) => s.type === field.type)

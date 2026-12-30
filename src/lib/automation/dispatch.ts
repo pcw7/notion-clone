@@ -95,11 +95,21 @@ export async function runAutomationDispatch(
   return { ran, skipped, dropped, more: claimed.length === batch }
 }
 
-async function disable(automationId: string, reason: DisabledReason): Promise<void> {
+/** 까닭을 남기고 끈다(켜져 있는 것만) — 시각 트리거(`schedule.ts`)도 같은 규칙을 탄다. */
+export async function disable(automationId: string, reason: DisabledReason): Promise<void> {
   await query(
     `UPDATE automation SET enabled = false, disabled_reason = $2, updated_at = now() WHERE id = $1 AND enabled`,
     [automationId, reason],
   )
+}
+
+/** 최근 실행이 잇달아 실패했으면 끈다(정본 ⓔ). */
+export async function disableAfterFailures(automationId: string): Promise<void> {
+  const recent = await query<{ status: string }>(
+    `SELECT status FROM automation_run WHERE automation_id = $1 ORDER BY started_at DESC, id DESC LIMIT $2`,
+    [automationId, FAILURES_TO_DISABLE],
+  )
+  if (recent.length === FAILURES_TO_DISABLE && recent.every((r) => r.status === 'failed')) await disable(automationId, 'failures')
 }
 
 type Trigger = { type: string; property_id: string | null; condition: TriggerCondition | null }
@@ -223,12 +233,6 @@ async function dispatchOne(event: Claimed): Promise<'ran' | 'no_match' | 'droppe
     kind: 'db_automation',
   })
   // ⑤ 실패가 이어지면 끈다
-  if (outcome?.status === 'failed') {
-    const recent = await query<{ status: string }>(
-      `SELECT status FROM automation_run WHERE automation_id = $1 ORDER BY started_at DESC, id DESC LIMIT $2`,
-      [event.automation_id, FAILURES_TO_DISABLE],
-    )
-    if (recent.length === FAILURES_TO_DISABLE && recent.every((r) => r.status === 'failed')) await disable(event.automation_id, 'failures')
-  }
+  if (outcome?.status === 'failed') await disableAfterFailures(event.automation_id)
   return 'ran'
 }
