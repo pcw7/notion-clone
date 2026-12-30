@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    authed, BASE, check, clickSelector, key, MOD, paragraphOf, readBody, saveBody, sectionIf, sectionThrew, send, SHIFT, typeText, waitFor,
+    authed, BASE, caretAtEnd, check, key, MOD, paragraphOf, readBody, saveBody, sectionIf, sectionThrew, send, SHIFT, typeText, waitFor,
     workspaceId,
   } = e2e
 
@@ -28,15 +28,6 @@ export default async function run(e2e) {
         await sleep(150)
       }
       return [false, got]
-    }
-    const caretAtEnd = async (id) => {
-      let inside = false
-      for (let i = 0; i < 20 && !inside; i += 1) {
-        await clickSelector(`[data-block-id="${id}"] p`)
-        inside = await waitFor(`document.activeElement?.classList.contains('ProseMirror') && document.querySelector('[data-block-id="${id}"]')?.contains(window.getSelection()?.anchorNode ?? null)`, 500)
-      }
-      await key('End')
-      return inside
     }
 
     check('전제 — 첫 줄 끝에 캐럿', await caretAtEnd(cz.first))

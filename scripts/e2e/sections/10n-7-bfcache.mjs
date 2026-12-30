@@ -36,18 +36,24 @@ export default async function run(e2e) {
               if (url.includes('/changes/delta')) p.then(() => { window.__deltaAnswered += 1 }, () => {})
               return p } })()`,
     })
-    // 첫째 표 → 둘째 표(문서째 옮긴다 — 첫째가 캐시에 든다). 트리 묻기(FX-15)의 답을 하나 받은 뒤에 옮긴다 — 그 답의 헤더가 캐시를 막을 수 있다(FX-16)
-    await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${dbs[0].id}?v=${dbs[0].defaultViewId}` })
-    await waitFor(`!!document.querySelector('[data-testid="db-table"]') && window.__esOpened >= 1 && window.__treeAnswered >= 1`, 15000)
-    await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${dbs[1].id}?v=${dbs[1].defaultViewId}` })
-    await waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
-
-    // 첫째 표에 행을 더하고 뒤로 간다 — 첫째 표가 캐시에서 돌아온다
     const titleProp = (await api('GET', `/views/${dbs[0].defaultViewId}`)).body.view.columns.find((c) => c.type === 'title').propertyId
-    const hidden = `숨은 동안 ${stamp}`
-    await api('POST', `/views/${dbs[0].defaultViewId}/rows`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun(hidden)] } }] })
-    await evaluate('history.back()')
-    const restored = await waitFor(`(window.__restored ?? 0) >= 1 && location.pathname.includes(${JSON.stringify(dbs[0].id)})`, 8000)
+    // 첫째 표 → 둘째 표(문서째 옮긴다 — 첫째가 캐시에 든다). 트리 묻기(FX-15)의 답을 하나 받은 뒤에 옮긴다 — 그 답의 헤더가 캐시를 막을 수 있다(FX-16).
+    // 그 사이 첫째 표에 행을 더하고 뒤로 간다 — 첫째 표가 캐시에서 돌아온다. 브라우저는 제 사정(`masked` — 메모리 · 상한)으로도 캐시를 버리므로 세
+    // 번까지 해 본다(FX-34). 우리 화면이 막는 것이면 세 번 다 돌아오지 못한다.
+    let hidden = ''
+    let restored = false
+    let tries = 0
+    while (!restored && tries < 3) {
+      tries += 1
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${dbs[0].id}?v=${dbs[0].defaultViewId}` })
+      await waitFor(`!!document.querySelector('[data-testid="db-table"]') && window.__esOpened >= 1 && window.__treeAnswered >= 1`, 15000)
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${dbs[1].id}?v=${dbs[1].defaultViewId}` })
+      await waitFor(`!!document.querySelector('[data-testid="db-table"]')`, 15000)
+      hidden = `숨은 동안 ${stamp} ${tries}`
+      await api('POST', `/views/${dbs[0].defaultViewId}/rows`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun(hidden)] } }] })
+      await evaluate('history.back()')
+      restored = await waitFor(`(window.__restored ?? 0) >= 1 && location.pathname.includes(${JSON.stringify(dbs[0].id)})`, 8000)
+    }
     // 실패 상세(FL-1) — 브라우저가 캐시를 거부한 까닭(`notRestoredReasons` — 캐시에서 돌아오지 못한 문서의 이동 기록에만 선다 · 돌아왔으면 null) ·
     // 열린 탭 수 · `window.__restored` · 돌아온 문서의 `navigation.type`
     const cacheDetail = async () => JSON.stringify(await evaluate(`(() => {
@@ -57,7 +63,7 @@ export default async function run(e2e) {
           notRestoredReasons: nav && 'notRestoredReasons' in nav ? JSON.parse(JSON.stringify(nav.notRestoredReasons)) : '(이 브라우저는 notRestoredReasons 를 모른다)',
         }
       })()`).catch((e) => ({ error: String(e) })).then(async (page) => ({ ...page, pageTargets: await pageTargets(), leftoverTabs })))
-    check('전제 — 뒤로 가면 화면이 캐시에서 돌아온다(pageshow · persisted)', restored, restored ? String(await evaluate('window.__restored ?? 0')) : await cacheDetail())
+    check('전제 — 뒤로 가면 화면이 캐시에서 돌아온다(pageshow · persisted)', restored, restored ? `${tries}번째에 돌아왔다` : await cacheDetail())
     const es = await evaluate('({ opened: window.__esOpened, closed: window.__esClosed })')
     check('★ 캐시에 들 때 구독을 닫았고 돌아와 다시 열었다 — 얼어 있는 동안 연결을 붙들지 않는다(닫기 ≥ 1 · 열기 ≥ 2)',
       es.closed >= 1 && es.opened >= 2, JSON.stringify(es))

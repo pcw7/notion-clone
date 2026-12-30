@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    api, BASE, check, click, clickSelector, evaluate, fulfillPaused, key, line, makePage, pausedCount, readBody, releasePaused, saveBody,
+    api, BASE, caretAtEnd, check, click, clickSelector, evaluate, fulfillPaused, key, makePage, pausedCount, readBody, releasePaused, saveBody,
     sectionIf, sectionThrew, send, setDark, snap, textRun, typeText, waitFor, waitHydrated, workspaceId,
   } = e2e
 
@@ -37,20 +37,6 @@ export default async function run(e2e) {
     /** 한 글자씩 — 여러 글자를 한 번에 넣으면 붙여넣기로 보고 열지 않는다. */
     const typeChars = async (text) => {
       for (const ch of text) await typeText(ch)
-    }
-    const caretAtEnd = async (id) => {
-      await evaluate(`document.querySelector('${CONTENT(id)}')?.scrollIntoView({ block: 'center' })`)
-      // 연 직후에는 End 가 먹지 않을 때가 있다 — 캐럿이 줄 끝인지 보고 친다
-      const atEnd = `(() => { const s = getSelection(); const el = document.querySelector('${CONTENT(id)}')
-        if (!el || !s.focusNode || !el.contains(s.focusNode)) return false
-        const rest = document.createRange(); rest.selectNodeContents(el); rest.setStart(s.focusNode, s.focusOffset); return rest.toString() === '' })()`
-      for (let i = 0; i < 5; i += 1) {
-        const box = await line(id)
-        await click(box.x + 4, box.y + box.h / 2)
-        await key('End')
-        await sleep(300)
-        if (await evaluate(atEnd)) return
-      }
     }
     const open = async () => {
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${pageId}` })

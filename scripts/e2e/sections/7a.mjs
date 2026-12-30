@@ -99,24 +99,27 @@ export default async function run(e2e) {
       await panelText())
 
     // 그룹 행의 "제거" — 그 그룹만 지운다.
-    const removeBox = await evaluate(`(() => {
-        const li = [...document.querySelectorAll('[role="dialog"][aria-label="공유 설정"] li')].find((l) => l.textContent.includes(${JSON.stringify(secondLabel)}))
-        const btn = li && [...li.querySelectorAll('button')].find((b) => b.textContent.trim() === '제거')
-        if (!btn) return null
-        const r = btn.getBoundingClientRect()
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-      })()`)
-    if (removeBox) await click(removeBox.x, removeBox.y)
+    // 방금 더한 뒤라 목록이 다시 그려지며 줄이 밀릴 수 있다 — 사라질 때까지 자리를 다시 재고 누른다.
     const afterRemove = await (async () => {
+      let entries = []
       for (let i = 0; i < 40; i += 1) {
-        const entries = await serverEntries()
+        if (i % 10 === 0) {
+          const box = await evaluate(`(() => {
+              const li = [...document.querySelectorAll('[role="dialog"][aria-label="공유 설정"] li')].find((l) => l.textContent.includes(${JSON.stringify(secondLabel)}))
+              const btn = li && [...li.querySelectorAll('button')].find((b) => b.textContent.trim() === '제거')
+              if (!btn) return null
+              const r = btn.getBoundingClientRect()
+              return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+            })()`)
+          if (box) await click(box.x, box.y)
+        }
+        entries = await serverEntries()
         if (!entries.some((e) => e.principalId === second)) return entries
         await sleep(100)
       }
-      return serverEntries()
+      return entries
     })()
     check('★ 그룹 행의 "제거"는 그 그룹만 지운다',
-      removeBox !== null &&
         !afterRemove.some((e) => e.principalId === second) &&
         afterRemove.some((e) => e.principalId === firstGroup) &&
         afterRemove.some((e) => e.principalType === 'user' && e.principalId === ownerId),

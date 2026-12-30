@@ -3,8 +3,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    authed, BASE, block, check, click, clickSelector, ctx, evaluate, key, makePage, pagesUrl, pausedCount, readBody, rect, releasePaused,
-    saveBody, sectionIf, sectionThrew, send, typeText, waitFor, workspaceId,
+    authed, BASE, block, caretAtEnd, check, click, ctx, evaluate, key, makePage, pagesUrl, pausedCount, readBody, rect, releasePaused, saveBody,
+    sectionIf, sectionThrew, send, typeText, waitFor, workspaceId,
   } = e2e
 
   if (sectionIf('목차 (8b-1 · F-01-16)')) { try {
@@ -61,20 +61,6 @@ export default async function run(e2e) {
       return true
     }
     /** 그 블록의 글자 끝에 캐럿 — 캐럿이 그 블록에 섰는지 보고 아니면 다시 누른다. */
-    const caretAtEnd = async (id) => {
-      for (let i = 0; i < 6; i += 1) {
-        await clickSelector(`[data-block-id="${id}"] > *:first-child`)
-        await key('End')
-        const inside = await evaluate(`(() => {
-            const n = window.getSelection()?.anchorNode
-            const el = n?.nodeType === 1 ? n : n?.parentElement
-            return document.activeElement === document.querySelector('.blk-editor') && el?.closest('[data-block-id]')?.getAttribute('data-block-id') === '${id}'
-          })()`)
-        if (inside) return true
-        await sleep(200)
-      }
-      return false
-    }
     const { loadDocState } = await import(new URL('../../../src/lib/collab/doc-store.ts', import.meta.url).href)
     const { appendDocUpdate } = await import(new URL('../../../src/lib/block/body-write.ts', import.meta.url).href)
     const { peer, edit, findBlock, changesSince } = await import(new URL('../../../src/lib/testing/collab-peers.ts', import.meta.url).href)

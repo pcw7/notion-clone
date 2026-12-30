@@ -8,6 +8,12 @@ export default async function run(e2e) {
     const { query: dbQuery } = await import(new URL('../../../src/lib/db/pool.ts', import.meta.url).href)
     const made = await fetch(`${BASE}/api/workspaces/${workspaceId}/pages`, { method: 'POST', headers: authed, body: JSON.stringify({ title: `계측 ${Date.now()}` }) })
     const page = (await made.json()).page.id
+    // 받는 쪽은 사람마다 1분에 60번까지다 — 전체 판은 앞 절들이 화면을 빨리 넘겨 그 몫을 다 쓰고, 그러면 첫 신호가 429 로 버려진다(FX-34)
+    let limited = 0
+    while (limited < 65 && (await fetch(`${BASE}/api/perf`, { method: 'POST', headers: authed, body: '{"events":[]}' })).status === 429) {
+      limited += 1
+      await sleep(1000)
+    }
     const marker = (await dbQuery(`SELECT coalesce(max(id), 0)::text AS max FROM perf_event`))[0].max
     // 보고기는 화면이 선 뒤에 늦게 받는다(BD-7) — 서기 전에 떠나면 그 읽기는 남지 않는다(정본에 적은 한계). 보고기가 세워진 **뒤에** 웹 바이탈이
     // 관찰을 시작하므로 그 관찰을 신호로 기다린다. 워커가 맡은 화면에서 떠나며 보낸 것이 워커를 기다리다 사라졌다(OF-6 — 전체 판 두 번) — 아래에서
@@ -35,7 +41,7 @@ export default async function run(e2e) {
     check('★ 화면을 떠나면 수집기가 보낸다 — editor_ready(끝남) · TTFB · FCP · 경로는 틀만 · 표본 비율 1',
       editor !== undefined && editor.completed === true && editor.route === '/w/[id]/[id]' && metrics.has('TTFB') && metrics.has('FCP')
         && rows.every((r) => r.sample_rate === 1 && !r.route.includes(page) && !r.route.includes('perf')),
-      JSON.stringify({ rows, standing, readyAt, vitalsAt }))
+      JSON.stringify({ rows, standing, readyAt, vitalsAt, limited }))
 
     const tries = []
     for (let n = 0; n < 5; n += 1) {

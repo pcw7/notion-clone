@@ -77,7 +77,7 @@ const { textRun, pageMentionRun, userMentionRun, mentionTarget, customEmojiMenti
 // 본문 준비 · 확인은 **서버 명령 경로**로 한다(CRDT 6e). 본문 저장 API(PUT)는 걷어냈다 — 편집은 협업 서버로만 간다.
 const { resolveSessionContext } = await import(new URL('../src/lib/auth/session-context.ts', import.meta.url).href)
 const { savePageBody, loadPageBody } = await import(new URL('../src/lib/block/save-page-body.ts', import.meta.url).href)
-const { closePool } = await import(new URL('../src/lib/db/pool.ts', import.meta.url).href)
+const { closePool, query: dbQuery } = await import(new URL('../src/lib/db/pool.ts', import.meta.url).href)
 // 알림은 자기 글에는 오지 않는다 — 인박스를 보려면 동료가 하나 필요하다(코멘트 4조각).
 const { createBareWorkspace, createUser, joinAs, visitAsOutsider } = await import(new URL('../src/lib/testing/db-fixtures.ts', import.meta.url).href)
 const { createDiscussion } = await import(new URL('../src/lib/comment/discussion.ts', import.meta.url).href)
@@ -1718,6 +1718,45 @@ async function main() {
      */
     const waitSteady = async (sel, ms = 10000) => (await waitHydrated(sel, ms)) && (await waitStill(sel, ms))
     /**
+     * 그 블록의 글 끝에 캐럿을 — 글의 끝 줄을 누르고 End 를 친 뒤 **정말 끝인지** 보고, 아니면 다시 한다. 연 직후에는 End 가 먹지 않을 때가
+     * 있다: 캐럿이 줄 앞에 남은 채 글을 치면 뒤 검사가 엉뚱하게 떨어진다. 블록의 글은 그 안의 첫 글 상자다 — 자식이 있어도 자기 글이다.
+     * 상자의 왼쪽 끝이 아니라 **글이 그려진 자리**를 누른다(토글 · 할 일은 왼쪽 끝이 화살표 · 체크다).
+     */
+    const caretAtEnd = async (id) => {
+      const ownText = `[...(document.querySelector('.blk-editor [data-block-id="${id}"]')?.querySelectorAll('*') ?? [])].find((e) => e.pmViewDesc?.node?.isTextblock)`
+      const atEnd = `(() => { const el = ${ownText}; const s = getSelection()
+        if (!el || !s.isCollapsed || !el.contains(s.focusNode) || !document.activeElement?.isContentEditable || !document.activeElement.contains(el)) return false
+        const rest = document.createRange(); rest.selectNodeContents(el); rest.setStart(s.focusNode, s.focusOffset); return rest.toString() === '' })()`
+      for (let i = 0; i < 10; i += 1) {
+        const at = await evaluate(`(() => { const el = ${ownText}; if (!el) return null
+          el.scrollIntoView({ block: 'center' }); const text = document.createRange(); text.selectNodeContents(el)
+          const r = [...text.getClientRects()].filter((q) => q.width > 0).at(-1) ?? el.getBoundingClientRect()
+          return { x: r.x + Math.min(4, r.width / 2), y: r.y + r.height / 2 } })()`)
+        if (at) {
+          await click(at.x, at.y)
+          await afterFocusTimer()
+          await key('End')
+          await sleep(80)
+          if (await evaluate(atEnd)) return true
+        }
+        await sleep(200)
+      }
+      check('전제 — 그 블록의 글 끝에 캐럿이 선다', false, `${id} · 캐럿은 「${await evaluate('getSelection().focusNode?.textContent ?? null')}」`)
+      return false
+    }
+    /**
+     * 절 하나가 끝날 때마다 다음 절에 남는 것을 거둔다 — 띄운 화면 · 화면 크기 · 미디어 흉내 · 계정의 테마 · 세션 쿠키. 그 절만 돌리면
+     * 통과하고 전체 판에서만 떨어지던 절이 이것들 탓이었다(FX-34 — 어두운 테마를 남긴 CP-1 뒤의 MM-1 · 좁은 화면을 남긴 절 뒤의 BM-1).
+     * 화면을 먼저 치운다 — 앞 절의 화면이 뜬 채로 쿠키를 바꾸면 그 화면이 남의 눈으로 다시 읽어 React #441 이 난다.
+     */
+    const leaveNoTrace = async () => {
+      await send('Page.navigate', { url: 'about:blank' }).catch(() => undefined)
+      await send('Emulation.clearDeviceMetricsOverride').catch(() => undefined)
+      await send('Emulation.setEmulatedMedia', { media: '', features: [] }).catch(() => undefined)
+      await dbQuery(`DELETE FROM setting_value WHERE user_id = $1 AND key = 'account.theme'`, [ctx.userId]).catch(() => undefined)
+      await send('Network.setCookie', { name: 'nc_session', value: session, domain: 'localhost', path: '/', httpOnly: true }).catch(() => undefined)
+    }
+    /**
      * 판의 처음 상태로 — 예외로 끝난 절이 자기 정리(finally)를 못 했을 때, 뒤 절이 그 흔적 위에서 돌지 않게(도구-5). 열어 둔 둘째 탭(앞에
      * 남으면 주 탭이 프레임을 받지 못한다 — §3.3-456) · 붙잡아 둔 요청 · 미디어 · CPU · 네트워크 흉내 · 세션 쿠키(다른 사람으로 보던 중일
      * 수 있다) · 내려 둔 협업 서버.
@@ -1732,14 +1771,12 @@ async function main() {
       await send('Fetch.disable').catch(() => undefined)
       // 주소 막기(신호 · 값을 묻는 라우트 — 10n-31 · 10n-33 …)는 절이 끝에서 푼다 — 예외로 끝나면 그 줄을 지나지 못해 뒤 절까지 막힌다
       await send('Network.setBlockedURLs', { urls: [] }).catch(() => undefined)
-      await send('Emulation.setEmulatedMedia', { features: [] }).catch(() => undefined)
       await send('Emulation.setCPUThrottlingRate', { rate: Math.max(1, E2E_CPU_THROTTLE) }).catch(() => undefined)
       await send('Network.emulateNetworkConditions', {
         offline: false, latency: Math.max(0, E2E_NET_LATENCY), downloadThroughput: -1, uploadThroughput: -1,
       }).catch(() => undefined)
-      await send('Network.setCookie', { name: 'nc_session', value: session, domain: 'localhost', path: '/', httpOnly: true }).catch(() => undefined)
       await restartCollab().catch(() => undefined)
-      await send('Page.navigate', { url: 'about:blank' }).catch(() => undefined)
+      await leaveNoTrace()
     }
     /**
      * 게이트의 몸이 예외로 끝났다 — 그 절의 실패 하나로 세고, 흔적을 거두고, 다음 절로 간다(도구-5 · HANDOFF §3.3-483). 전에는 한 절의
@@ -1933,7 +1970,7 @@ async function main() {
 
     // ── 절에 넘기는 것 — 절 파일(`e2e/sections/*.mjs`)은 여기 있는 것만 쓴다 ──
     const e2e = {
-      afterFocusTimer, AI_PORT, api, apiUrl, askChat, authed, backToBaseline, BASE, block, browseAs, callJson, chatReady, chatSettled,
+      afterFocusTimer, AI_PORT, api, apiUrl, askChat, authed, backToBaseline, BASE, block, browseAs, callJson, caretAtEnd, chatReady, chatSettled,
       check, click, clickOn, clickReady, clickSelector, clickText, clickUntil, COLLAB_URL, confirmMoveIfAsked, connect,
       createBareWorkspace, createDiscussion, createPage, createUser, ctx, customEmojiMentionRun, databaseRef, dateMentionRun, devtoolsPort,
       drag, E2E_CPU_THROTTLE, E2E_NET_LATENCY, email, evaluate, evaluator, failPaused, FAKE_AI_KEY, FAKE_AI_MODEL, FAKE_AI_VISION_MODEL,
@@ -1950,7 +1987,11 @@ async function main() {
       get profile() { return profile },
       get serverOutput() { return serverOutput },
     }
-    for (const run of SECTIONS) await run(e2e)
+    for (const run of SECTIONS) {
+      const before = gatesRun
+      await run(e2e)
+      if (gatesRun > before) await leaveNoTrace()
+    }
 
     section('전체')
     currentGate = null // 늘 도는 끝 절 — 떨어져도 고를 게이트가 없다(서버 오류는 난 절을 함께 찍는다)
