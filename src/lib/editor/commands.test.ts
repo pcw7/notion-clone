@@ -876,7 +876,7 @@ describe('blockId 스탬프', () => {
     const doc = blockSchema.nodes.doc.create(
       null,
       blockSchema.nodes.blockGroup.create(null, [
-        blockSchema.nodes.blockContainer.createAndFill(),
+        blockSchema.nodes.blockContainer.createAndFill()!,
       ]),
     )
     assert.equal(findBlockIdFixes(doc).length, 1)

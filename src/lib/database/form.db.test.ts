@@ -320,7 +320,7 @@ describe('⑤ ★ 조건부 보이기(7b-5a)', () => {
 
     assert.equal(unwrap(await readForm(boss.ctx, form.viewId)).logicAllowed, false, 'Free 는 더할 수 없다')
     assert.deepEqual(await setFormQuestions(editor.ctx, form.viewId, list(when)), { ok: false, reason: 'plan_required' })
-    unwrap(await setWorkspacePlan(ws, 'business'))
+    assert.equal((await setWorkspacePlan(ws, 'business')).ok, true)
 
     for (const [label, bad] of [
       ['근거가 뒤에 있다', [{ propertyId: title }, { propertyId: memo, showWhen: when }, { propertyId: kind }]],
@@ -341,7 +341,7 @@ describe('⑤ ★ 조건부 보이기(7b-5a)', () => {
     assert.deepEqual(saved.questions.map((q) => q.options.map((o) => o.name)), [[], ['예'], [], []], '선택 질문의 옵션을 싣는다(7b-5b)')
 
     // 내린 요금제 — 그대로 두기 · 지우기는 되고, 바꾸기는 막힌다
-    unwrap(await setWorkspacePlan(ws, 'free'))
+    assert.equal((await setWorkspacePlan(ws, 'free')).ok, true)
     assert.ok((await setFormQuestions(editor.ctx, form.viewId, list(when))).ok, '그대로 두면 묻지 않는다')
     assert.deepEqual(
       await setFormQuestions(editor.ctx, form.viewId, list({ propertyId: kind, operator: 'not_equals', optionId: yes })),

@@ -113,7 +113,7 @@ describe('① 권한 · 본문을 바꾸는 쓰기가 신호를 보낸다 · ②
         ? signal.pageId === page.id || signal.pageId === other.id
         : signal.kind === 'access'
           ? signal.workspaceId === workspaceId
-          : signal.userId === member.userId
+          : signal.kind === 'session' && signal.userId === member.userId
     const logBefore = async (pageId: string) => (await seqsOf(pageId)).length
     const newSeqs = async (pageId: string, from: number) => (await seqsOf(pageId)).slice(from)
 

@@ -20,7 +20,7 @@ import {
   uploadChatFile,
   type ChatOpened,
 } from './chat-client.ts'
-import { CHAT_FILE_ACCEPT, CHAT_FILE_MAX_BYTES, markCited, readChatSources } from './chat-shared.ts'
+import { CHAT_FILE_ACCEPT, CHAT_FILE_MAX_BYTES, isFileSource, markCited, readChatSources } from './chat-shared.ts'
 
 const PAGE = '11111111-2222-4333-8444-555555555555'
 const sse = (...events: [string, unknown][]) => events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
@@ -146,7 +146,9 @@ test('★ 빈 결과(QA-2) — done 의 status no_sources · 알림 글은 delta
   const withBlock = await streamChat('ws', { sessionId: null, message: 'q', scope: { kind: 'workspace' } }, new AbortController().signal, { onOpened: () => undefined, onDelta: () => undefined }, async () =>
     new Response(streamOf(sse(['done', { status: 'completed', sources: [{ n: 1, pageId: PAGE, title: '계획', cited: true, blockId: block }] }])), { headers: { 'content-type': 'text/event-stream' } }),
   )
-  assert.ok(withBlock.kind === 'done' && withBlock.sources[0]?.blockId === block)
+  assert.ok(withBlock.kind === 'done')
+  const source = withBlock.sources[0]
+  assert.ok(source !== undefined && !isFileSource(source) && source.blockId === block)
 })
 
 test('★ 허용 밖의 모델(AI-7) — 400 model_not_allowed 는 그 실패 · 말은 다른 모델을 고르라', async () => {

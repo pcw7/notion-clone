@@ -18,6 +18,7 @@ import { createTeamspace } from '../workspace/teamspace.ts'
 import { grantAccess, stopInheriting } from './acl.ts'
 import { effectiveCaps, scopesWith, teamspaceCaps } from './effective.ts'
 import { can, type Capability } from './levels.ts'
+import type { BlockId } from '../ids.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import { query } from '../db/pool.ts'
 
@@ -27,7 +28,7 @@ let skipReason = ''
 let fx: Fixture
 let granted: Actor
 let plain: Actor
-const page: Record<string, string> = {}
+const page: Record<string, BlockId> = {}
 let teamspaceId = ''
 
 before(async () => {

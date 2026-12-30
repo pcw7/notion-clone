@@ -472,7 +472,7 @@ describe('Turn into — 선택 전체 (F-01-09: 각 블록 개별 변환)', () =
     assert.ok(next)
     const doc = pmToDoc(next.doc)
     assert.equal(doc.blocks[0].type, 'bulleted_list_item')
-    assert.equal(doc.blocks[0].children[0].type, 'paragraph')
+    assert.equal(doc.blocks[0].children![0].type, 'paragraph')
     assert.equal(doc.blocks[1].type, 'bulleted_list_item')
   })
 
@@ -531,7 +531,7 @@ describe('Mod+D — 복제', () => {
     const doc = pmToDoc(next.doc)
     assert.equal(doc.blocks.length, 4)
     assert.equal(doc.blocks[1].type, 'toggle')
-    assert.equal(doc.blocks[1].children.length, 1, '자손까지 함께 복제된다')
+    assert.equal(doc.blocks[1].children!.length, 1, '자손까지 함께 복제된다')
   })
 
   test('선택이 사본으로 옮겨간다 — 바로 한 번 더 누르면 사본이 복제된다', () => {

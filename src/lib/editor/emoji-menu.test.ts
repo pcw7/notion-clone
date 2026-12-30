@@ -26,7 +26,7 @@ const A = '00000000-0000-4000-8000-00000000000a'
 const CODE = '00000000-0000-4000-8000-00000000000c'
 const EMOJI = '0A1B2C3D-0000-4000-8000-00000000E0E0'
 
-const blk = (id: string, text = '', type = 'paragraph'): EditorBlock => ({ id, type, title: text === '' ? [] : [textRun(text)] })
+const blk = (id: string, text = '', type: EditorBlock['type'] = 'paragraph'): EditorBlock => ({ id, type, title: text === '' ? [] : [textRun(text)] })
 
 function stateWith(blocks: EditorBlock[]): EditorState {
   return EditorState.create({ schema: blockSchema, doc: docToPm({ blocks }), plugins: [emojiMenuPlugin()] })

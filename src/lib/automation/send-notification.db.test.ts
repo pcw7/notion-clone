@@ -73,17 +73,17 @@ async function table(name: string): Promise<Table> {
 }
 
 const textRunOf = (content: string) => ({
-  type: 'text',
+  type: 'text' as const,
   plain_text: content,
   href: null,
   text: { content, link: null },
-  annotations: { bold: false, italic: false, strikethrough: false, underline: false, code: false, color: 'default' },
+  annotations: { bold: false, italic: false, strikethrough: false, underline: false, code: false, color: 'default' as const },
 })
 const notify = (users: string[], people: string[], message = '') => ({
   type: 'send_notification',
   config: { v: 1, to: { users, people_property_ids: people }, message: message === '' ? [] : [textRunOf(message)] },
 })
-const people = (propertyId: string, ids: string[]) => ({ propertyId, value: { type: 'people', people: ids.map((id) => ({ id })) } })
+const people = (propertyId: string, ids: string[]) => ({ propertyId, value: { type: 'people' as const, people: ids.map((id) => ({ id })) } })
 
 type Note = { recipient_id: string; page_id: string; kind: string; group_key: string; actor_id: string | null; payload: Record<string, string>; read_at: Date | null }
 const notificationsOn = (pageId: string) =>

@@ -97,7 +97,7 @@ describe('① ★ 볼 수 있는 페이지는 지금의 판', () => {
     const after = await statusOf(mate, [page])
     const now = after[page]
     assert.ok(now !== 'gone' && BigInt(now.seq) > BigInt(downloaded.value.seq), `판이 커진다: ${JSON.stringify(after)}`)
-    assert.equal(now !== 'gone' && now.seq, await lastSeq(page))
+    assert.equal(now.seq, await lastSeq(page))
   })
 })
 

@@ -21,7 +21,7 @@ import { pageMentionRun, textRun } from '../contracts/rich-text.ts'
 import { createDatabase } from '../database/database.ts'
 import { query } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
-import { asBlockId } from '../ids.ts'
+import { asBlockId, type BlockId } from '../ids.ts'
 import { freshAiDay } from '../testing/ai-day.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
@@ -90,7 +90,7 @@ const withMentions = (lead: string, ...ids: string[]): EditorBlock => ({
 })
 
 /** 페이지 하나 — 본문을 쓰고 `skill` 이면 스킬로 세운다. `privateTop` 이면 만든 사람의 개인 페이지(다른 멤버는 못 본다). */
-async function pageOf(who: Actor, title: string, blocks: EditorBlock[], opts: { skill?: boolean; privateTop?: boolean } = {}): Promise<string> {
+async function pageOf(who: Actor, title: string, blocks: EditorBlock[], opts: { skill?: boolean; privateTop?: boolean } = {}): Promise<BlockId> {
   const id = (await createPage(who.ctx, { privateTop: opts.privateTop === true, title: titleFromPlainText(title) })).id
   const saved = await savePageBody(who.ctx, id, { blocks })
   assert.ok(saved.ok, JSON.stringify(saved))
@@ -154,7 +154,7 @@ describe('② 판정 — 명시적으로 실패하고 AI 를 부르지 않는다
     const { ws, owner, member } = await aiWorkspace()
     const hidden = await pageOf(owner, '비공개 스킬', [para('남에게 보이면 안 되는 지시')], { privateTop: true })
     const trashed = await pageOf(owner, '지운 스킬', [para('휴지통으로 간다')])
-    assert.ok((await trashPage(owner.ctx, asBlockId(trashed))).ok !== false)
+    assert.equal((await trashPage(owner.ctx, asBlockId(trashed))).pageId, trashed)
     const plain = await pageOf(owner, '그냥 페이지', [para('스킬이 아니다')], { skill: false })
     const empty = await pageOf(owner, '빈 스킬', [])
 
@@ -311,7 +311,7 @@ describe('⑤ · ⑥ 이 턴에만 · 기록', () => {
     const sessionId = (dataOf(es, 'session') as { sessionId: string }).sessionId
     const open = async () => (await getChatSession(member.ctx, sessionId))!.messages.find((m) => m.role === 'user')!.skill
     assert.deepEqual(await open(), { pageId: skill, title: '기록되는 스킬', viewable: true })
-    assert.ok((await trashPage(owner.ctx, asBlockId(skill))).ok !== false)
+    assert.equal((await trashPage(owner.ctx, asBlockId(skill))).pageId, skill)
     assert.deepEqual(await open(), { pageId: skill, title: null, viewable: false }, '휴지통으로 가면 제목이 새지 않는다')
     // 스킬을 안 쓴 질문에는 칸이 없다
     const plain = await events(await call(member, { message: '그냥 질문' }))

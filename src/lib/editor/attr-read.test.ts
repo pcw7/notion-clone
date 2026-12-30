@@ -93,7 +93,8 @@ describe('attrs 의 validate 는 원격 노드를 만드는 길에서 돌지 않
     const type = blockSchema.marks.suggestion_insert
     const mark = type.create({ sid: { toString: 1 }, author_id: [] })
     assert.deepEqual(mark.attrs.author_id, [])
-    assert.throws(() => type.checkAttrs(mark.attrs))
+    // `checkAttrs` 는 런타임에 있지만 타입 선언에 없다(`Node.check` · `fromJSON` 이 부른다).
+    assert.throws(() => (type as typeof type & { checkAttrs(attrs: unknown): void }).checkAttrs(mark.attrs))
   })
 })
 

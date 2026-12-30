@@ -96,13 +96,13 @@ describe('누르면', () => {
     }
     assert.ok(fillEmptyToggleCommand(t, () => child)(state, dispatch))
     const [toggle] = pmToDoc(state.doc).blocks
-    assert.deepEqual(toggle.children.map((c) => [c.id, c.type]), [[child, 'paragraph']])
+    assert.deepEqual(toggle.children!.map((c) => [c.id, c.type]), [[child, 'paragraph']])
     assert.equal(state.selection.$from.parent.type.name, 'paragraph')
     assert.equal(state.selection.$from.node(-1).attrs.blockId, child)
     assert.deepEqual(idsOf(state), [])
     assert.equal(fillEmptyToggleCommand(t)(state), false)
     undo(state, dispatch)
-    assert.equal(pmToDoc(state.doc).blocks[0].children.length, 0)
+    assert.equal(pmToDoc(state.doc).blocks[0].children!.length, 0)
     assert.deepEqual(idsOf(state), [t])
   })
 })

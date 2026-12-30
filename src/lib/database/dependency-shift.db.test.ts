@@ -193,7 +193,7 @@ describe('④ 권한', () => {
     const f = await chain({ privateTop: true })
     unwrap(await setDependencyShiftMode(fx.owner.ctx, f.databaseId, 'maintain_gap'))
     const mate = await joinAs(fx.workspaceId, await createUser('동료'), 'member')
-    unwrap(await grantAccess(fx.owner.ctx, f.databaseId, { type: 'user', id: mate.userId }, 'edit_content'))
+    assert.equal((await grantAccess(fx.owner.ctx, f.databaseId, { type: 'user', id: mate.userId }, 'edit_content')).ok, true)
 
     const mode = await setDependencyShiftMode(mate.ctx, f.databaseId, 'never')
     assert.equal(!mode.ok && mode.reason, 'forbidden')
@@ -203,8 +203,8 @@ describe('④ 권한', () => {
     assert.deepEqual([...(ok.shifted ?? [])].sort(), [f.b, f.c].sort())
 
     // C 를 동료에게서 닫는다 → A 를 옮기면 통째로 거부
-    unwrap(await stopInheriting(fx.owner.ctx, f.c))
-    unwrap(await grantAccess(fx.owner.ctx, f.c, { type: 'user', id: mate.userId }, 'view'))
+    assert.equal((await stopInheriting(fx.owner.ctx, f.c)).ok, true)
+    assert.equal((await grantAccess(fx.owner.ctx, f.c, { type: 'user', id: mate.userId }, 'view')).ok, true)
     const denied = await move(mate, f.a, f.due, date('2026-03-10', '2026-03-12'))
     assert.equal(!denied.ok && denied.reason, 'shift_forbidden')
     assert.deepEqual(await spanOf(f.a, f.due), ['2026-03-02', '2026-03-04'], '막는 행의 값도 그대로')

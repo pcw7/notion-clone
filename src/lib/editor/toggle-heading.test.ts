@@ -263,7 +263,7 @@ function typeText(state: EditorState, text: string): EditorState {
   for (const char of text) {
     const { from, to } = current.selection
     const view = { state: current, dispatch: (tr: ReturnType<EditorState['tr']['insertText']>) => (current = current.apply(tr)), composing: false }
-    if (!plugin.props.handleTextInput?.call(plugin, view as never, from, to, char, () => null)) current = current.apply(current.tr.insertText(char, from, to))
+    if (!plugin.props.handleTextInput?.call(plugin, view as never, from, to, char, () => current.tr)) current = current.apply(current.tr.insertText(char, from, to))
   }
   return current
 }

@@ -15,7 +15,7 @@
 
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { EditorState, NodeSelection, TextSelection, type Command } from '@tiptap/pm/state'
+import { EditorState, NodeSelection, TextSelection, type Command, type Transaction } from '@tiptap/pm/state'
 
 import { equationRun, pageMentionRun, textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { pageToMarkdown, type MarkdownLinks } from '../export/markdown.ts'
@@ -63,8 +63,8 @@ function type(state: EditorState, text: string): EditorState {
   for (const char of text) {
     const { from, to } = current.selection
     const plugin = current.plugins.find((p) => p.props.handleTextInput)
-    const view = { state: current, dispatch: (tr: never) => (current = current.apply(tr)), composing: false }
-    const handled = plugin?.props.handleTextInput?.call(plugin, view as never, from, to, char, () => null)
+    const view = { state: current, dispatch: (tr: Transaction) => (current = current.apply(tr)), composing: false }
+    const handled = plugin?.props.handleTextInput?.call(plugin, view as never, from, to, char, () => current.tr)
     if (!handled) current = current.apply(current.tr.insertText(char, from, to))
   }
   return current
@@ -132,7 +132,7 @@ describe('④ Ctrl/Cmd+Shift+E · Enter', () => {
     const p = blk('paragraph', [textRun('ab')])
     const opened: InlineEquationRef[] = []
     let current = select(stateOf([p]), p.id, 1)
-    const view = { state: current, editable: true, dispatch: (tr: never) => { current = current.apply(tr); view.state = current } }
+    const view = { state: current, editable: true, dispatch: (tr: Transaction) => { current = current.apply(tr); view.state = current } }
     assert.ok(insertInlineEquationCommand((ref) => opened.push(ref))(current, view.dispatch, view as never))
     assert.deepEqual(kinds(titleOf(current)), ['a', '⟦⟧', 'b'])
     assert.deepEqual(opened, [{ blockId: p.id, index: 0 }])

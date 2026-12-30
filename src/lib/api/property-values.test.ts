@@ -318,7 +318,7 @@ test('★ 되돌리기 — 내보낸 값을 그대로 다시 보내면 같은 �
 })
 
 test('★ 거부 — 없는 옵션 · 계산 · 읽기 전용 · 봉투의 타입 · 모양(영어로 자리를 말한다)', () => {
-  const cases: [ApiProperty, unknown, RegExp, readonly SelectOption[]?][] = [
+  const cases: [ApiProperty, unknown, RegExp, (readonly SelectOption[])?][] = [
     [P.select, { select: { name: '없는 옵션' } }, /body\.properties\.종류\.select\.name `"없는 옵션"` is not an option of property "종류"/, selectOptions],
     [P.status, { status: { id: '99999999-9999-4999-8999-999999999999' } }, /status\.id .* is not an option/, statusOptions],
     [P.multi, { multi_select: [null] }, /multi_select\[0\] should be an object/, selectOptions],

@@ -118,7 +118,8 @@ describe('① ★ "만든 사람" 규칙', () => {
     assert.ok((await setAccessRule(boss.ctx, db.id, rule(db.dataSourceId, 'view'))).ok)
     const viewOnly = await capsOf(mate, mine)
     assert.ok(can(viewOnly, 'view') && !can(viewOnly, 'edit_content'), '레벨을 바꾸면 바뀐다(규칙은 하나 — 레벨만)')
-    assert.equal((await listAccessRules(boss.ctx, db.id)).ok && (await listAccessRules(boss.ctx, db.id)).value.length, 1)
+    const listed = await listAccessRules(boss.ctx, db.id)
+    assert.equal(listed.ok && listed.value.length, 1)
 
     assert.ok((await removeAccessRule(boss.ctx, db.id, { dataSourceId: db.dataSourceId, source: 'created_by' })).ok)
     assert.equal(can(await capsOf(mate, mine), 'view'), false, '지우면 곧바로 잃는다')

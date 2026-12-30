@@ -22,6 +22,7 @@ import { query } from '../db/pool.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { loadMentionLabels, searchMentionCandidates } from '../block/mention-candidates.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
+import type { WorkspaceId } from '../ids.ts'
 import { savePageBody } from '../block/save-page-body.ts'
 import { createDiscussion } from '../comment/discussion.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
@@ -51,7 +52,7 @@ after(async () => {
 
 const para = (title: EditorBlock['title'], id: string = randomUUID()): EditorBlock => ({ id, type: 'paragraph', title })
 
-type Fixture = { workspaceId: string; owner: Actor; a: Actor; b: Actor; c: Actor }
+type Fixture = { workspaceId: WorkspaceId; owner: Actor; a: Actor; b: Actor; c: Actor }
 
 async function workspace(): Promise<Fixture> {
   const workspaceId = await createBareWorkspace('그룹멘션')

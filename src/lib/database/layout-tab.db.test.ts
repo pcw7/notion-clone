@@ -206,7 +206,7 @@ describe('② 거부', () => {
     if (skipReason) return t.skip(skipReason)
     const w = await world()
     const oneWay = unwrap(await addRelationProperty(owner(), w.projects.dataSourceId, { name: '한쪽', targetDataSourceId: w.tasks.dataSourceId })).propertyId
-    const number = unwrap(await addProperty(owner(), w.projects.dataSourceId, { name: '수', type: 'number' })).propertyId
+    const number = unwrap(await addProperty(owner(), w.projects.dataSourceId, { name: '수', type: 'number' })).properties.find((p) => p.name === '수')!.id
     const ds = w.projects.dataSourceId
     assert.equal(reasonOf(await addLayoutTab(owner(), ds, { expectedVersion: '0', relationPropertyId: oneWay })), 'relation_not_two_way')
     // 남의 소스의 속성 — 대상 표의 Q 는 프로젝트 레이아웃의 속성이 아니다

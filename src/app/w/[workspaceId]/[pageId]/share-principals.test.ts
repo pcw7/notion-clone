@@ -138,7 +138,7 @@ describe('이메일로 초대 · 게스트 (7d-1)', () => {
     const guest = { userId: 'g', name: '손님', email: 'g@example.com', guest: true }
     assert.equal(memberLabel(guest), '손님 (g@example.com) · 게스트')
     assert.equal(memberLabel({ ...guest, guest: false }), '손님 (g@example.com)')
-    assert.equal(entryLabel({ principalType: 'user', principalId: 'g', level: 'view', inherited: false }, [guest], []), memberLabel(guest))
+    assert.equal(entryLabel({ principalType: 'user', principalId: 'g' }, [guest], []), memberLabel(guest))
   })
 
   test('거부 코드마다 할 말이 있다 · 멤버에게 준 것 · 게스트로 들인 것 · 대기 초대(초대 메일)를 구분해 말한다', () => {

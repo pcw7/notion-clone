@@ -27,7 +27,8 @@ import {
   normalizeLibraryTab,
 } from './library.ts'
 
-const node = (id: string, title: string, children: ReturnType<typeof node>[] = [], kind: 'page' | 'database' = 'page') => ({ id, title, icon: null, kind, children })
+type Node = { id: string; title: string; icon: null; kind: 'page' | 'database'; children: Node[] }
+const node = (id: string, title: string, children: Node[] = [], kind: 'page' | 'database' = 'page'): Node => ({ id, title, icon: null, kind, children })
 
 test('① 탭', () => {
   assert.equal(DEFAULT_LIBRARY_TAB, 'recent')

@@ -154,7 +154,7 @@ describe('거부', () => {
     assert.equal(reasonOf(await sortSelectOptions(boss.ctx, ds, 'nothing', 'asc')), 'not_found')
     assert.equal(reasonOf(await sortSelectOptions(boss.ctx, ds, stage, 'asc', String(Number(await versionOf()) - 1))), 'schema_conflict')
     assert.equal(reasonOf(await sortSelectOptions(mate.ctx, ds, stage, 'asc')), 'not_found', '못 보는 사람')
-    unwrap(await grantAccess(boss.ctx, db.id, { type: 'user', id: mate.userId }, 'view'))
+    assert.equal((await grantAccess(boss.ctx, db.id, { type: 'user', id: mate.userId }, 'view')).ok, true)
     assert.equal(reasonOf(await sortSelectOptions(mate.ctx, ds, stage, 'asc')), 'forbidden', '보기만 되는 사람')
     unwrap(await setDatabaseLock(boss.ctx, db.id, true))
     assert.equal(reasonOf(await sortSelectOptions(boss.ctx, ds, stage, 'asc')), 'locked')

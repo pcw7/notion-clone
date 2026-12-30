@@ -73,7 +73,7 @@ describe('① 앱 검사 — 토큰 컨텍스트의 계정 명령은 먼저 거�
   test('★ 주소 · 토큰 명령은 session_required · forbidden', async (t) => {
     if (skipReason) return t.skip(skipReason)
     assert.equal(tokenCtx.apiToken !== undefined, true, '토큰 컨텍스트다')
-    assert.deepEqual(await requestEmailVerification(tokenCtx, { email: `ac4-${randomUUID().slice(0, 8)}@example.com` }), {
+    assert.deepEqual(await requestEmailVerification(tokenCtx, { email: `ac4-${randomUUID().slice(0, 8)}@example.com` }, { ip: null, userAgent: null }), {
       ok: false,
       reason: 'session_required',
     })

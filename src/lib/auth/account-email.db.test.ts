@@ -226,7 +226,7 @@ describe('⑤ 세션이 아닌 컨텍스트', () => {
     const who = await person()
     const alias = await addAlias(who)
     const contexts: SessionContext[] = [
-      { ...who.ctx, apiToken: { tokenId: randomUUID() } },
+      { ...who.ctx, apiToken: { tokenId: randomUUID(), capabilities: [] } },
       { ...who.ctx, delegation: { automationId: randomUUID() } },
     ]
     for (const ctx of contexts) {

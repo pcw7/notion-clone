@@ -28,7 +28,7 @@ import { chartCalculationsFor, isNumericCalculation } from './chart-geometry.ts'
 import { MVP_PROPERTY_TYPES } from './property-types.ts'
 
 const stats = (over: Partial<ColumnStats>): ColumnStats => ({
-  total: 0, filled: 0, distinct: 0, sum: null, avg: null, median: null, min: null, max: null, dateMin: null, dateMax: null, checked: 0,
+  total: 0, filled: 0, distinct: 0, sum: null, avg: null, median: null, min: null, max: null, dateMin: null, dateMax: null, checked: 0, complete: 0,
   ...over,
 })
 

@@ -502,7 +502,7 @@ describe('⑨ ★ 조건부 보이기(7b-5a)', () => {
   test('서버가 다시 평가한다 — 숨은 질문은 필수도 묻지 않고 답을 버린다 · 보이면 묻는다 · 옵션을 지우면 끊어진 조건이라 보인다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const fx = await publicForm()
-    unwrap(await setWorkspacePlan(fx.ws, 'business'))
+    assert.equal((await setWorkspacePlan(fx.ws, 'business')).ok, true)
     const optionB = unwrap(await addSelectOption(fx.boss.ctx, fx.ds, fx.kind, { name: '단체' })).option.id
     unwrap(
       await setFormQuestions(fx.boss.ctx, fx.form.viewId, [
@@ -558,7 +558,7 @@ describe('⑩ 조건부 보이기 — 근거의 타입이 바뀌면(7b-5b)', () 
   test('선택 → 체크박스로 바꾸면 "같다" · "비었다" 조건이 끊어진다 — 공개 읽기가 지워 싣고 질문이 보인다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const fx = await publicForm()
-    unwrap(await setWorkspacePlan(fx.ws, 'business'))
+    assert.equal((await setWorkspacePlan(fx.ws, 'business')).ok, true)
     unwrap(
       await setFormQuestions(fx.boss.ctx, fx.form.viewId, [
         { propertyId: fx.title, required: true },

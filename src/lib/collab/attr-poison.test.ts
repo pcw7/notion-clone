@@ -215,7 +215,7 @@ describe('④ 인라인 원자', () => {
       assert.doesNotThrow(() => JSON.stringify(pmToDoc(readBodyPm(ydoc))))
       assertRepaired(ydoc, 'invalid_inline_fixed')
       const title = readBodyYDoc(ydoc, PAGE).doc.blocks[0]?.title ?? []
-      const reminders = title.flatMap((r) => (r.type === 'mention' && (r.mention as { reminder?: unknown }).reminder !== undefined ? [(r.mention as { reminder: unknown }).reminder] : []))
+      const reminders = title.flatMap((r) => (r.type === 'mention' && r.mention!.reminder !== undefined ? [r.mention!.reminder] : []))
       // 날짜 멘션이 정규형이 된 값(여분의 키만 떨어진 경우)이거나 아예 없다 — 목록 밖 · 다른 멘션의 것은 없다
       for (const r of reminders) assert.deepEqual(Object.keys(r as object).sort(), ['lead_minutes', 'time_zone'])
       assert.equal(page.getAttribute('reminder' as never) ?? null, null, '날짜가 아닌 멘션에 리마인더가 남았다')

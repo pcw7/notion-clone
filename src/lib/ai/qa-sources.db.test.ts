@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { setWorkspacePlan } from '../billing/plan.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { savePageBody } from '../block/save-page-body.ts'
+import { asBlockId } from '../ids.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { query } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
@@ -96,7 +97,7 @@ const b = (text: string): EditorBlock => ({ id: randomUUID(), type: 'paragraph',
 
 /** 페이지 하나 — 자리(워크스페이스 최상위 · 팀스페이스 · 부모 아래) · 본문(검색 색인도 함께 쓴다). */
 async function pageWith(who: Actor, title: string, lines: string[], at: { teamspaceId?: string; parentPageId?: string } = {}): Promise<string> {
-  const id = (await createPage(who.ctx, { ...at, title: titleFromPlainText(title) })).id
+  const id = (await createPage(who.ctx, { ...at, parentPageId: at.parentPageId === undefined ? undefined : asBlockId(at.parentPageId), title: titleFromPlainText(title) })).id
   const saved = await savePageBody(who.ctx, id, { blocks: lines.map(b) })
   assert.ok(saved.ok, JSON.stringify(saved))
   return id

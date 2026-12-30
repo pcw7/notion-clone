@@ -32,7 +32,7 @@ import { addProperty, updateProperty } from '../database/property.ts'
 import { getSchema } from '../database/property-schema.ts'
 import { createRow, updateCells } from '../database/row.ts'
 import { query } from '../db/pool.ts'
-import { asWorkspaceId } from '../ids.ts'
+import { asBlockId, asWorkspaceId } from '../ids.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import { changesSince, edit, findBlock, peer } from '../testing/collab-peers.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
@@ -204,7 +204,7 @@ describe('AI 자동 채우기 — 자동 트리거 (AF-2)', () => {
     okr(await turnOn(s, 'edit'))
     const row = await addRow(s, '디자인 검토')
     const para = randomUUID()
-    assert.ok((await savePageBody(s.owner.ctx, row, { blocks: [{ id: para, type: 'paragraph', title: [textRun('본문')], properties: {}, format: {}, children: [] }] })).ok)
+    assert.ok((await savePageBody(s.owner.ctx, asBlockId(row),{ blocks: [{ id: para, type: 'paragraph', title: [textRun('본문')], properties: {}, format: {}, children: [] }] })).ok)
     // 한 번 채워 둔다(만든 것도 고침이다)
     assert.equal((await tick(s, AFTER)).ran, 1)
     const from = fake.requests.length

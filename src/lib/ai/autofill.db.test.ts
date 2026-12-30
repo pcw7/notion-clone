@@ -109,7 +109,7 @@ async function addRow(s: Setup, title: string, extra: { memo?: string; body?: st
     ...(extra.ai === undefined ? [] : [{ propertyId: s.ai, value: { type: 'rich_text' as const, rich_text: [textRun(extra.ai)] } }]),
   ]
   const row = unwrap(await createRow(s.owner.ctx, s.ds, { cells }))
-  if (extra.body !== undefined) assert.ok((await savePageBody(s.owner.ctx, row.id, { blocks: extra.body.map(blk) })).ok)
+  if (extra.body !== undefined) assert.ok((await savePageBody(s.owner.ctx, asBlockId(row.id), { blocks: extra.body.map(blk) })).ok)
   return row.id
 }
 

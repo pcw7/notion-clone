@@ -23,6 +23,7 @@ import { setPageLock } from '../permissions/lock.ts'
 import { createDatabase } from './database.ts'
 import { addProperty } from './property.ts'
 import { createRow, trashRow, updateCells } from './row.ts'
+import type { DateValue } from './property-types.ts'
 import { clearDateReminder, listDateReminders, readDateReminders, setDateReminder, type DateReminder } from './reminder.ts'
 import { withReadTransaction } from '../db/tx.ts'
 
@@ -62,7 +63,7 @@ async function table(name: string) {
   const due = unwrap(await addProperty(fx.owner.ctx, db.dataSourceId, { name: '마감', type: 'date' })).properties.find((p) => p.name === '마감')!.id
   const title = unwrap(await addProperty(fx.owner.ctx, db.dataSourceId, { name: '메모', type: 'rich_text' })).properties.find((p) => p.name === '메모')!.id
   const row = unwrap(await createRow(fx.owner.ctx, db.dataSourceId)).id
-  const setDate = async (date: Record<string, unknown> | null) =>
+  const setDate = async (date: DateValue | null) =>
     unwrap(await updateCells(fx.owner.ctx, row, { cells: [{ propertyId: due, value: { type: 'date', date } }] }))
   return { db, due, title, row, setDate }
 }

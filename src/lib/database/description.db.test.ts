@@ -93,7 +93,7 @@ describe('데이터베이스 설명', () => {
     const attempt = () => setDatabaseDescription(mate.ctx, db.id, '몰래')
     assert.deepEqual(await attempt(), { ok: false, reason: 'not_found' })
     for (const level of ['view', 'edit_content'] as const) {
-      unwrap(await grantAccess(fx.owner.ctx, db.id, { type: 'user', id: mate.userId }, level))
+      assert.equal((await grantAccess(fx.owner.ctx, db.id, { type: 'user', id: mate.userId }, level)).ok, true)
       assert.deepEqual(await attempt(), { ok: false, reason: 'forbidden' }, level)
     }
     assert.equal((await stored(db.id)).description, null)

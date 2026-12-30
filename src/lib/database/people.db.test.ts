@@ -39,7 +39,8 @@ import { createRow, updateCells } from './row.ts'
 import { createRowFromTemplate, createTemplate } from './template.ts'
 import { createView, updateView } from './view.ts'
 import { cellPlainText } from '../export/csv.ts'
-import { readExportSnapshot, type ExportDatabaseNode } from '../export/snapshot.ts'
+import { readExportSnapshot } from '../export/snapshot.ts'
+import type { ExportDatabaseNode } from '../export/plan.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

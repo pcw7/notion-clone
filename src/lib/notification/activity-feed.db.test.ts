@@ -20,6 +20,7 @@ import { probeDatabase, makeFixture, createUser, joinAs, type Actor, type Fixtur
 import { openChangeFeed, ACTIVITY_CHANNEL, parseCollabSignal, type ChangeFeed, type CollabSignal } from '../collab/change-feed.ts'
 import { withTransaction } from '../db/tx.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
+import type { BlockId } from '../ids.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { recordActivity } from './activity.ts'
 import {
@@ -73,7 +74,7 @@ after(async () => {
 })
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const make = async (title: string, parent: string | null = null) =>
+const make = async (title: string, parent: BlockId | null = null) =>
   (await createPage(fx.owner.ctx, { parentPageId: parent, title: titleFromPlainText(title) })).id
 const record = (pageId: string) => withTransaction((tx) => recordActivity(tx, fx.owner.ctx, { pageId, type: 'property.updated', payload: {} }))
 async function restrict(pageId: string): Promise<void> {

@@ -39,6 +39,7 @@ import { pressButtonBlock, readButtonBlock, setButtonBlockActions } from './butt
 import { setButtonActions } from './button-property.ts'
 import { createDbAutomation } from './db-automation.ts'
 import { loadPageBody } from '../block/save-page-body.ts'
+import { asBlockId } from '../ids.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -231,7 +232,7 @@ describe('⑥ 블록 넣기', () => {
     block('paragraph', {}, '메모'),
   ]
   const shape = async (pageId: string) =>
-    (await loadPageBody(fx.owner.ctx, pageId))!.doc.blocks.map((b) => [b.type, b.title.map((r) => r.plain_text).join(''), b.children?.length ?? 0])
+    (await loadPageBody(fx.owner.ctx, asBlockId(pageId)))!.doc.blocks.map((b) => [b.type, b.title.map((r) => r.plain_text).join(''), b.children?.length ?? 0])
 
   test('★ 버튼 아래 · 페이지 끝 — 새 id 로 · 누를 때마다 · 행과 Y.Doc 이 같다', async (t) => {
     if (skipReason) return t.skip(skipReason)
@@ -245,7 +246,7 @@ describe('⑥ 블록 넣기', () => {
       '버튼 바로 아래(뒤 문단보다 앞)',
     )
     unwrap(await pressButtonBlock(fx.owner.ctx, pageId, blockId, randomUUID()))
-    const twice = (await loadPageBody(fx.owner.ctx, pageId))!.doc.blocks
+    const twice = (await loadPageBody(fx.owner.ctx, asBlockId(pageId)))!.doc.blocks
     assert.equal(twice.filter((b) => b.type === 'to_do').length, 2, '누를 때마다')
     const ids = twice.flatMap((b) => [b.id, ...(b.children ?? []).map((c) => c.id)])
     assert.equal(new Set(ids).size, ids.length, 'id 가 겹치지 않는다')

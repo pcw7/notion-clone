@@ -21,7 +21,7 @@ import { createDatabase } from './database.ts'
 import { addProperty } from './property.ts'
 import { addSelectOption, deleteSelectOption, updateSelectOption } from './property-options.ts'
 import { getSchema } from './property-schema.ts'
-import { queryRows } from './query.ts'
+import { queryRows, type QueryPage } from './query.ts'
 import { createRow } from './row.ts'
 import type { SortKey } from './filter.ts'
 import type { CellValue } from './property-types.ts'
@@ -83,7 +83,7 @@ async function table() {
     const out: string[] = []
     let cursor: string | null = null
     for (let page = 0; page < 20; page += 1) {
-      const got = unwrap(await queryRows(boss.ctx, ds, { sorts, limit, cursor }))
+      const got: QueryPage = unwrap(await queryRows(boss.ctx, ds, { sorts, limit, cursor }))
       out.push(...got.rows.map((r) => ids.get(r.id)!))
       if (!got.hasMore || got.nextCursor === null) break
       cursor = got.nextCursor

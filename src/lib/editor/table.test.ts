@@ -659,7 +659,7 @@ describe('⑫ 열 폭(TW-1)', () => {
     const stale = apply(state, t.id, { kind: 'column_widths', widths: [100, 50, 300] }).state
     // 폭 배열만 낡은 쪽의 것으로(열은 넷) — 읽을 때 넷으로 맞춰진다
     const merged = pmToDoc(grown.doc)
-    merged.blocks[1]!.properties = { ...merged.blocks[1]!.properties, [COLUMN_WIDTHS_KEY]: widths(stale) }
+    Object.assign(merged.blocks[1]!, { properties: { ...merged.blocks[1]!.properties, [COLUMN_WIDTHS_KEY]: widths(stale) } })
     const read = readBodyYDoc(createBodyYDoc(merged), nextId())
     assert.deepEqual(read.doc.blocks[1]!.properties?.[COLUMN_WIDTHS_KEY], [100, 50, 300, null])
   })

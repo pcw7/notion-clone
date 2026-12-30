@@ -143,10 +143,10 @@ describe('상태와 오가는 타입 변환 (10n-24)', () => {
     assert.equal(toStatus.filtersRemoved, 0, '선택 → 상태 — 다 남는다')
 
     const both = await s.filterOf()
-    await s.setFilter({ op: 'and', children: [...((both as { children: FilterNode[] }).children), { property_id: stage, operator: 'group_is', value: 'todo' }] } as FilterNode)
+    await s.setFilter({ op: 'and', children: [...((both as Extract<FilterNode, { children: unknown }>).children), { property_id: stage, operator: 'group_is', value: 'todo' }] } as FilterNode)
     const toSelect = unwrap(await convertProperty(s.boss.ctx, s.ds, stage, { type: 'select' }))
     assert.equal(toSelect.filtersRemoved, 1, '상태 → 선택 — 그룹 단위만 지운다')
-    const left = ((await s.filterOf()) as { children: { property_id: string; operator: string }[] }).children
+    const left = ((await s.filterOf()) as Extract<FilterNode, { children: unknown }>).children as { property_id: string; operator: string }[]
     assert.deepEqual(left.map((l) => l.operator), ['equals', 'is_not_empty', 'contains'])
 
     const memoToStatus = unwrap(await convertProperty(s.boss.ctx, s.ds, memo, { type: 'status' }))

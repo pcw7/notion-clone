@@ -133,7 +133,7 @@ describe('③ 끌 수 없다 · 인박스 줄', () => {
     if (skipReason) return t.skip(skipReason)
     const { boss, mate, db, owner } = await team()
     const row = unwrap(await createRow(boss.ctx, db.dataSourceId)).id
-    unwrap(await setSubscription(mate.ctx, row, 'none'))
+    assert.equal((await setSubscription(mate.ctx, row, 'none')).ok, true)
     await assign(boss, row, owner, people(mate.userId))
     assert.equal((await stored(mate, row)).length, 1, '11 "개별 사용자가 이 알림을 끌 수 없다"')
 

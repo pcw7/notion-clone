@@ -217,7 +217,7 @@ describe('④ 이메일', () => {
     const toUnverified = await inviteGuestToPage(boss.ctx, doc, unverified, 'view')
     assert.ok(toUnverified.ok && toUnverified.value.as === 'pending', '미검증 주소를 계정으로 쳤다 — 대기 초대여야 한다')
     const byAlias = await inviteGuestToPage(boss.ctx, doc, `  ${alias.toUpperCase()} `, 'view')
-    assert.ok(byAlias.ok && byAlias.value.userId === owner.userId, JSON.stringify(byAlias))
+    assert.ok(byAlias.ok && byAlias.value.as !== 'pending' && byAlias.value.userId === owner.userId, JSON.stringify(byAlias))
     for (const bad of ['', '이메일', 'a b@c.d', 42]) {
       assert.deepEqual(await inviteGuestToPage(boss.ctx, doc, bad, 'view'), { ok: false, reason: 'invalid_email' }, String(bad))
     }
@@ -336,7 +336,7 @@ describe('⑦ 게스트 관리 — 목록 · 멤버로 올리기 · 빼기 (7d-3
     )
     assert.ok(!listed.value.some((g) => g.userId === mate.userId))
 
-    assert.ok((await trashPage(boss.ctx, second)).ok !== false)
+    assert.equal((await trashPage(boss.ctx, second)).pageId, second)
     const afterTrash = await listGuests(boss.ctx)
     assert.ok(afterTrash.ok && afterTrash.value[0]?.pages === 1, '휴지통 페이지까지 셌다')
 
@@ -564,7 +564,7 @@ describe('⑨ 접근하는 페이지가 없는 게스트 — 표시하고 한꺼
     const none = await bare(o, '빈 손')
     const live = await holder(o, '받은 손')
     const trashed = await holder(o, '휴지통 손')
-    assert.ok((await trashPage(o.boss.ctx, trashed.doc)).ok !== false)
+    assert.equal((await trashPage(o.boss.ctx, trashed.doc)).pageId, trashed.doc)
 
     assert.deepEqual(await noAccessOf(o), { [none.userId]: true, [live.user.userId]: false, [trashed.user.userId]: false })
     const listed = await listGuests(o.boss.ctx)
@@ -579,7 +579,7 @@ describe('⑨ 접근하는 페이지가 없는 게스트 — 표시하고 한꺼
     const b = await bare(o, '빈 손 나')
     const live = await holder(o, '받은 손')
     const trashed = await holder(o, '휴지통 손')
-    assert.ok((await trashPage(o.boss.ctx, trashed.doc)).ok !== false)
+    assert.equal((await trashPage(o.boss.ctx, trashed.doc)).pageId, trashed.doc)
     const mate = await o.person('멤버')
     const admin = await o.person('관리자', 'membership_admin')
 

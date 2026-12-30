@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { setWorkspacePlan } from '../billing/plan.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { savePageBody } from '../block/save-page-body.ts'
+import { asBlockId } from '../ids.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { query } from '../db/pool.ts'
@@ -30,7 +31,7 @@ import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../t
 import { FAKE_AI_KEY, FAKE_AI_MODEL, fakeAnswer, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { addTeamspaceMember, createTeamspace } from '../workspace/teamspace.ts'
 import { aiChatResponse } from './chat-http.ts'
-import { chatSourceHref, CHAT_NO_SOURCES_ANSWER } from './chat-shared.ts'
+import { chatSourceHref, isFileSource, CHAT_NO_SOURCES_ANSWER } from './chat-shared.ts'
 import { getChatSession, setChatFeedback } from './chat-store.ts'
 import { readAiConfig, type AiConfig } from './config.ts'
 import { createSseParser, type SseEvent } from './sse.ts'
@@ -96,7 +97,7 @@ const para = (text: string, id: string = randomUUID()): EditorBlock => ({ id, ty
 
 /** 페이지 하나 — 블록을 그대로 쓴다(검색 색인도 함께). */
 async function pageOf(who: Actor, title: string, blocks: EditorBlock[], at: { teamspaceId?: string; parentPageId?: string; privateTop?: boolean } = {}): Promise<string> {
-  const id = (await createPage(who.ctx, { ...at, title: titleFromPlainText(title) })).id
+  const id = (await createPage(who.ctx, { ...at, parentPageId: at.parentPageId === undefined ? undefined : asBlockId(at.parentPageId), title: titleFromPlainText(title) })).id
   const saved = await savePageBody(who.ctx, id, { blocks })
   assert.ok(saved.ok, JSON.stringify(saved))
   return id
@@ -147,8 +148,10 @@ describe('① 한 페이지의 떨어진 구절', () => {
     assert.deepEqual(stored.map((s) => s.blockId), [first.id, second.id], '저장된 출처에 블록')
     const view = await getChatSession(member.ctx, sessionId)
     const answer = view!.messages.find((m) => m.role === 'assistant')!
-    assert.deepEqual(answer.sources.map((s) => [s.blockId, s.viewable]), [[first.id, true], [second.id, true]])
-    assert.equal(chatSourceHref(ws, answer.sources[1]!), `/w/${ws}/${page}#${second.id}`, '칩 · 인용은 그 블록으로')
+    assert.deepEqual(answer.sources.map((s) => [isFileSource(s) ? null : s.blockId, s.viewable]), [[first.id, true], [second.id, true]])
+    const chip = answer.sources[1]!
+    assert.ok(!isFileSource(chip))
+    assert.equal(chatSourceHref(ws, chip), `/w/${ws}/${page}#${second.id}`, '칩 · 인용은 그 블록으로')
   })
 })
 

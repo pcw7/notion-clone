@@ -12,6 +12,7 @@ import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
+import type { WorkspaceId } from '../ids.ts'
 import { query } from '../db/pool.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import { readableScopes, SCOPE_CANDIDATES_SQL } from '../permissions/effective.ts'
@@ -25,7 +26,7 @@ const BODY_BLOCKS = 3000
 const FEW = 300
 
 let skipReason = ''
-let ws = ''
+let ws: WorkspaceId
 let actor: Actor
 
 before(async () => {
@@ -37,7 +38,7 @@ before(async () => {
   }
   ws = await createBareWorkspace('트리 읽기')
   actor = await joinAs(ws, await createUser(), 'owner')
-  const mk = async (title: string, parentPageId: Parameters<typeof createPage>[1]['parentPageId'] = null) =>
+  const mk = async (title: string, parentPageId: NonNullable<Parameters<typeof createPage>[1]>['parentPageId'] = null) =>
     (await createPage(actor.ctx, { parentPageId, title: titleFromPlainText(title) })).id
   const long = await mk('본문이 긴 페이지')
   await mk('하위', long)

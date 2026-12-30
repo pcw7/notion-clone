@@ -55,7 +55,7 @@ async function world(plan: 'free' | 'plus') {
   const ws = await createBareWorkspace('공개 링크 만료')
   const boss: Actor = await joinAs(ws, await createUser('대표'), 'owner')
   const member: Actor = await joinAs(ws, await createUser('멤버'), 'member')
-  if (plan !== 'free') value(await setWorkspacePlan(ws, plan))
+  if (plan !== 'free') assert.equal((await setWorkspacePlan(ws, plan)).ok, true)
   const doc: BlockId = (await createPage(boss.ctx, { privateTop: true, title: titleFromPlainText('만료 문서') })).id
   const token = value(await publishPage(boss.ctx, doc)).token!
   const opens = async () => {
@@ -122,7 +122,7 @@ describe('공개 링크의 만료 (10n-50)', () => {
     const w = await world('plus')
     const at = inDays(30)
     value(await updatePublicLink(w.boss.ctx, w.doc, { expiresAt: at }))
-    value(await setWorkspacePlan(w.ws, 'free'))
+    assert.equal((await setWorkspacePlan(w.ws, 'free')).ok, true)
     const state = value(await readPublishState(w.boss.ctx, w.doc))
     assert.equal(state.expiresAt, at, '남은 만료는 그대로다 — 좁히는 쪽이다')
     assert.equal(state.expiryAllowed, false)

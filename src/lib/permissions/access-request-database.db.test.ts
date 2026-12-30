@@ -254,7 +254,7 @@ describe('④ 요청할 수 없는 것', () => {
     const { boss, person } = await office()
     const maker = await person('만들기만')
     const db = await database(boss)
-    assert.ok((await grantAccess(boss.ctx, db as BlockId, { type: 'user', id: maker.userId as BlockId }, 'create')).ok)
+    assert.ok((await grantAccess(boss.ctx, db as BlockId, { type: 'user', id: maker.userId }, 'create')).ok)
     assert.ok((await getDatabase(maker.ctx, db)).ok, '전제 — 표는 열린다')
     assert.deepEqual(await requestPageAccess(maker.ctx, db), { ok: false, reason: 'has_access' })
     assert.equal(await noAccessState(maker.ctx, db, 'database'), null)
@@ -270,7 +270,7 @@ describe('⑤ 편집 권한 요청 — 데이터베이스', () => {
     const reader = await person('읽기만')
     const blind = await person('못 보는 사람')
     const db = await database(boss)
-    assert.ok((await grantAccess(boss.ctx, db as BlockId, { type: 'user', id: reader.userId as BlockId }, 'view')).ok)
+    assert.ok((await grantAccess(boss.ctx, db as BlockId, { type: 'user', id: reader.userId }, 'view')).ok)
 
     assert.deepEqual(await editRequestState(reader.ctx, db), { requested: false })
     assert.equal(await editRequestState(blind.ctx, db), null)

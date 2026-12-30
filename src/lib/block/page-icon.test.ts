@@ -139,7 +139,7 @@ describe('④ 경로', () => {
       ancestors: [{ id: nextId(), plainTitle: '위', icon: ICON }, { id: nextId(), plainTitle: '중간', icon: null }],
       page: { id: nextId(), plainTitle: '여기', icon: { type: 'emoji', emoji: '🍃' } },
     })
-    assert.deepEqual(trail.map((i) => [i.kind, i.icon?.emoji ?? null]), [
+    assert.deepEqual(trail.map((i) => [i.kind, i.icon?.type === 'emoji' ? i.icon.emoji : null]), [
       ['workspace', null], ['teamspace', '🚀'], ['page', '🌱'], ['page', null], ['current', '🍃'],
     ])
     const noIcons = breadcrumbTrail({ workspaceId: ws, teamspace: { id: nextId(), name: '팀', icon: null }, ancestors: [], page: { id: nextId(), plainTitle: '여기' } })

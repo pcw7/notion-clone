@@ -29,6 +29,7 @@ import { createRow, updateCells } from '../database/row.ts'
 import { createPage, renamePage, setPageIcon, titleFromPlainText } from './page.ts'
 import { movePage } from './move-page.ts'
 import { restorePage, trashPage } from './trash.ts'
+import type { BlockId } from '../ids.ts'
 import { answerTreePoll, closeTreeFeed, ensureTreeFeed, recordTreeSignal, treeChangedSince, treeFeedClock } from './tree-feed.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -68,7 +69,7 @@ after(async () => {
 })
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const make = async (title: string, parent: string | null = null) =>
+const make = async (title: string, parent: BlockId | null = null) =>
   (await createPage(fx.owner.ctx, { parentPageId: parent, title: titleFromPlainText(title) })).id
 /** 동작을 하고 그 동안 온 신호를 센다 — 이 워크스페이스의 것만. */
 async function signalsDuring(action: () => Promise<unknown>): Promise<number> {
@@ -94,10 +95,9 @@ describe('ST-1 신호', () => {
 
   test('★ 만들기 · 이름 바꾸기 · 아이콘 · 옮기기 · 휴지통 · 되살리기에서 신호가 온다 — 페이로드는 워크스페이스 id', async (t) => {
     if (skipReason) return t.skip(skipReason)
-    let a = ''
-    let b = ''
+    let a!: BlockId
     assert.ok((await signalsDuring(async () => (a = await make('만들기 신호')))) >= 1, '만들기')
-    b = await make('옮길 곳')
+    const b = await make('옮길 곳')
     assert.ok((await signalsDuring(() => renamePage(fx.owner.ctx, a, titleFromPlainText('새 이름')))) >= 1, '이름 바꾸기')
     assert.ok((await signalsDuring(() => setPageIcon(fx.owner.ctx, a, { type: 'emoji', emoji: '🔥' }))) >= 1, '아이콘')
     assert.ok((await signalsDuring(() => setPageIcon(fx.owner.ctx, a, null))) >= 1, '아이콘 지우기')

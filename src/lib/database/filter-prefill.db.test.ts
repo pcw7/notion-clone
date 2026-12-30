@@ -164,7 +164,7 @@ describe('③ ★ 템플릿', () => {
     const byFilter = unwrap(await createRowFromTemplate(fx.boss.ctx, fx.ds, template, { viewFilter: filter })).row.id
     assert.deepEqual(await cellOf(byFilter, fx.stage), sel(fx.a), '★ 필터가 템플릿을 이긴다')
     assert.equal(
-      ((await cellOf(byFilter, fx.memo)) as { rich_text: { plain_text: string }[] } | null)?.rich_text[0]?.plain_text,
+      ((await cellOf(byFilter, fx.memo)) as Extract<CellValue, { type: 'rich_text' }> | null)?.rich_text[0]?.plain_text,
       '틀 메모',
       '필터가 정하지 않는 칸은 템플릿',
     )

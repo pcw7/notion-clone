@@ -325,8 +325,8 @@ describe('스키마', () => {
     const generated = blockSchema.nodes.doc.create(
       null,
       blockSchema.nodes.blockGroup.create(null, [
-        blockSchema.nodes.blockContainer.createAndFill(),
-        blockSchema.nodes.blockContainer.createAndFill(),
+        blockSchema.nodes.blockContainer.createAndFill()!,
+        blockSchema.nodes.blockContainer.createAndFill()!,
       ]),
     )
     assert.equal(String(generated.child(0).child(0).attrs.blockId), '')

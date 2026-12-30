@@ -72,8 +72,8 @@ const addTo = (target: Table, cells: unknown[], templateId: string | null = null
   type: 'add_page_to',
   config: { v: 1, dataSourceId: target.ds, cells, templateId },
 })
-const num = (propertyId: string, n: number) => ({ propertyId, value: { type: 'number', number: n } })
-const check = (propertyId: string) => ({ propertyId, value: { type: 'checkbox', checkbox: true } })
+const num = (propertyId: string, n: number) => ({ propertyId, value: { type: 'number' as const, number: n } })
+const check = (propertyId: string) => ({ propertyId, value: { type: 'checkbox' as const, checkbox: true } })
 const cellsOf = async (row: string) =>
   new Map(
     (await query<{ property_id: string; value: Record<string, unknown>; filled_by: string | null }>(

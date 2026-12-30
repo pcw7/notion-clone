@@ -110,6 +110,7 @@ describe('복사', () => {
     const columns = [col('rich_text'), col('number')]
     const p = copyPayload('ds', columns, [[{ text: '=1+1 <b>' }, { text: '-3' }]])
     assert.equal(p.text, "'=1+1 <b>\t-3")
+    assert.ok(p.html !== null)
     assert.match(p.html, /&lt;b&gt;/)
     assert.doesNotMatch(p.html, /<b>/)
     const clip = readClipboard(p.json, p.text)!

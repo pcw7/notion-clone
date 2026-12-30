@@ -32,10 +32,10 @@ import {
 
 // ── ③ 타입 시험 — 컴파일에서만 돈다(`npm run typecheck`) ──
 type TableProps = Parameters<typeof DatabaseTable>[0]
-/** 표가 필수로 받는 것은 이 Pick + 화면이 채우는 셋(검색어 · 주소 · 시각)으로 다 채워진다 — 표에 필수 props 가 늘면 여기서 떨어진다. */
-export const _fillsTable = (props: InlineTableProps, rest: Pick<TableProps, 'search' | 'peekBase' | 'renderedAt'>): TableProps => ({ ...props, ...rest })
-/** 데이터가 아닌 것(주소 · 검색어 · 시각 · 콜백)은 싣지 않는다. */
-export const _noUiKeys: Extract<keyof InlineTableProps, 'search' | 'peekBase' | 'renderedAt' | 'onRowChange' | 'onOutOfView' | 'onLateFailure' | 'liveTick'> extends never
+/** 표가 필수로 받는 것은 이 Pick + 화면이 채우는 넷(검색어 · 주소 · 시각 · 칸 부품 `chrome`)으로 다 채워진다 — 표에 필수 props 가 늘면 여기서 떨어진다. */
+export const _fillsTable = (props: InlineTableProps, rest: Pick<TableProps, 'search' | 'peekBase' | 'renderedAt' | 'chrome'>): TableProps => ({ ...props, ...rest })
+/** 데이터가 아닌 것(주소 · 검색어 · 시각 · 칸 부품 · 콜백)은 싣지 않는다. */
+export const _noUiKeys: Extract<keyof InlineTableProps, 'search' | 'peekBase' | 'renderedAt' | 'chrome' | 'onRowChange' | 'onOutOfView' | 'onLateFailure' | 'liveTick'> extends never
   ? true
   : never = true
 
@@ -209,7 +209,7 @@ test('⑦ ★ 보드 — 카드의 재료 + 열(행 · 커서는 열마다) · �
   const axis = (propertyId: string, visible: boolean) => ({ propertyId, name: propertyId, type: 'select', visible, options: [] })
   const hidden = [...columns, axis('p_stage', false), axis('p_level', false), axis('p_other', false)]
   const withAxes = boardJson('ws1', cardView as never, { ...cardScreen, columns: hidden, groupProperty: { id: 'p_stage', name: '단계', type: 'select' }, subProperty, lanes } as never)
-  assert.deepEqual(withAxes?.bulkColumns?.map((c) => c.propertyId), [...cardScreen.visibleColumns.map((c: { propertyId: string }) => c.propertyId), 'p_stage', 'p_level'])
+  assert.deepEqual(withAxes?.bulkColumns?.map((c) => c.propertyId), [...columns.filter((c: { visible: boolean }) => c.visible).map((c: { propertyId: string }) => c.propertyId), 'p_stage', 'p_level'])
   roundTrip(withAxes)
 })
 

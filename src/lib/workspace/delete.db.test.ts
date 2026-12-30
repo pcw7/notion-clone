@@ -120,7 +120,7 @@ describe('② 문', () => {
     assert.equal(a.enabled, true, '자동화는 꺼지지 않았다 — 되살리면 그대로 돈다')
     assert.deepEqual(await resolveSessionContext(null, ws), { ok: false, reason: 'no_session' }, '로그인 전의 답은 그대로')
 
-    unwrap(await restoreWorkspace(ws))
+    assert.equal((await restoreWorkspace(ws)).ok, true)
     assert.ok((await resolveSessionContext(mate.token, ws)).ok, '되살리면 다시 열린다')
     assert.ok((await resolveDelegatedContext(ws, auto.id)).ok)
   })
@@ -151,7 +151,7 @@ describe('③ 문 밖의 길', () => {
     assert.deepEqual(await readPublicPage(token), { ok: false, reason: 'not_found' })
     assert.deepEqual(await readSitePage(domain, 'about'), { ok: false, reason: 'not_found' })
 
-    unwrap(await restoreWorkspace(ws))
+    assert.equal((await restoreWorkspace(ws)).ok, true)
     assert.ok((await readPublicPage(token)).ok, '되살리면 같은 주소가 열린다')
     assert.ok((await readSitePage(domain, 'about')).ok)
   })
@@ -168,7 +168,7 @@ describe('③ 문 밖의 길', () => {
     assert.ok((await readPublicForm(token)) !== null)
     await deleteWorkspace(boss.ctx, { confirmName: '공개 폼' })
     assert.equal(await readPublicForm(token), null, '지우면 닫힌다')
-    unwrap(await restoreWorkspace(ws))
+    assert.equal((await restoreWorkspace(ws)).ok, true)
     assert.ok((await readPublicForm(token)) !== null, '되살리면 열린다')
   })
 
@@ -209,7 +209,7 @@ describe('③ 문 밖의 길', () => {
     const pending = await queryOne<{ fired_at: Date | null }>(`SELECT fired_at FROM reminder WHERE page_id = $1`, [row])
     assert.equal(pending.fired_at, null)
 
-    unwrap(await restoreWorkspace(ws))
+    assert.equal((await restoreWorkspace(ws)).ok, true)
     assert.equal((await runReminderFire(at, { workspaces: [ws] })).fired, 1, '되살리면 울린다')
 
     const auto = unwrap(await createDbAutomation(boss.ctx, db.dataSourceId, { name: '행 추가', triggers: [{ type: 'page_added' }], actions: [] }))
@@ -223,7 +223,7 @@ describe('③ 문 밖의 길', () => {
     assert.deepEqual([none.ran, none.skipped, none.dropped], [0, 0, 0], '지운 워크스페이스의 묶음은 고르지 않는다')
     const left = await queryOne<{ status: string }>(`SELECT status FROM automation_event WHERE automation_id = $1`, [auto.id])
     assert.equal(left.status, 'collecting', '묶음은 그대로 남는다')
-    unwrap(await restoreWorkspace(ws))
+    assert.equal((await restoreWorkspace(ws)).ok, true)
     await runAutomationDispatch(later, { workspaces: [ws] })
     const rest = await query(`SELECT 1 FROM automation_event WHERE automation_id = $1`, [auto.id])
     assert.equal(rest.length, 0, '되살리면 처리한다')

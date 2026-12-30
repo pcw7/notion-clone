@@ -185,7 +185,7 @@ describe('④ 단위는 날짜 속성에만', () => {
     const g = await table([['가', { start: '2026-10-15' }]])
     const onSelect = await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.status, date_unit: 'month' } })
     assert.equal(onSelect.ok, false)
-    const hour = await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.due, date_unit: 'hour' } })
+    const hour = await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.due, date_unit: 'hour' as never } })
     assert.equal(hour.ok, false)
     const saved = unwrap(await updateView(fx.owner.ctx, g.viewId, { groupBy: { property_id: g.due, date_unit: 'day' } }))
     assert.deepEqual(saved.groupBy, { property_id: g.due, date_unit: 'day' })

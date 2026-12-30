@@ -31,7 +31,7 @@ import { getSchema } from './property-schema.ts'
 import { createRow, trashRow } from './row.ts'
 import { createView, updateView } from './view.ts'
 import { setPersonalView } from './view-personal.ts'
-import { queryRows } from './query.ts'
+import { queryRows, type QueryPage } from './query.ts'
 import { queryGroupRows } from './group.ts'
 import { moveRow } from './group-move.ts'
 import { moveViewRow } from './row-order.ts'
@@ -113,7 +113,7 @@ describe('묶지 않는 뷰의 행 차례 바꾸기 (10n-59)', () => {
     const seen: string[] = []
     let cursor: string | null = null
     for (let i = 0; i < 10; i += 1) {
-      const page = unwrap(await queryRows(fx.owner.ctx, w.ds, { manualOrderViewId: w.viewId, limit: 1, cursor }))
+      const page: QueryPage = unwrap(await queryRows(fx.owner.ctx, w.ds, { manualOrderViewId: w.viewId, limit: 1, cursor }))
       seen.push(...page.rows.map((r) => w.names.get(r.id) ?? '?'))
       if (!page.hasMore) break
       cursor = page.nextCursor

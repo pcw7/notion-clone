@@ -29,7 +29,7 @@ import { createDatabase } from './database.ts'
 import { loadAutoMetaLabels } from './people.ts'
 import { addProperty } from './property.ts'
 import { getSchema } from './property-schema.ts'
-import { queryRows } from './query.ts'
+import { queryRows, type QueryPage } from './query.ts'
 import { createRow, updateCells } from './row.ts'
 import type { FilterNode, SortKey } from './filter.ts'
 import { AUTO_META_TYPES } from './property-types.ts'
@@ -157,7 +157,7 @@ test('③ ★ 정렬 — 마지막 편집 시각 · 한 건씩 커서로 넘겨�
   const paged: string[] = []
   let cursor: string | null = null
   for (let i = 0; i < 5; i += 1) {
-    const page = unwrap(await queryRows(s.boss.ctx, s.ds, { sorts: asc, limit: 1, cursor }))
+    const page: QueryPage = unwrap(await queryRows(s.boss.ctx, s.ds, { sorts: asc, limit: 1, cursor }))
     paged.push(...page.rows.map((r) => s.names.get(r.id)!))
     cursor = page.nextCursor
     if (!page.hasMore) break

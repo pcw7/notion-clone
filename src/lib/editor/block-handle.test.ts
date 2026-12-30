@@ -442,8 +442,8 @@ describe('드롭 — 경계와 방어', () => {
     assert.ok(next)
     next.doc.check()
     const doc = pmToDoc(next.doc)
-    assert.equal(doc.blocks[0].children[0].id, p)
-    assert.equal(doc.blocks[0].children[0].type, 'page')
+    assert.equal(doc.blocks[0].children![0].id, p)
+    assert.equal(doc.blocks[0].children![0].type, 'page')
   })
 
   test('접힌 블록 안에 놓으면 펼친다 — dispatch 뒤에', () => {
