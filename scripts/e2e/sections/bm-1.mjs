@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    authed, BASE, check, click, evaluate, key, MOD, move, pagesUrl, readBody, saveBody, sectionIf, sectionThrew, send, snap, textRun,
+    authed, BASE, check, click, evaluate, fulfillPaused, key, MOD, move, pagesUrl, pausedCount, readBody, releasePaused, saveBody, sectionIf, sectionThrew, send, snap, textRun,
     waitFor, waitHydrated, workspaceId,
   } = e2e
 
@@ -71,6 +71,30 @@ export default async function run(e2e) {
         if (saved === null) await sleep(200)
       }
       check('★ 마우스로 바로 고른다 — 색이 저장된다', saved === 'gray', String(saved))
+
+      // 메뉴 맨 아래의 "마지막 편집" 은 연 뒤에 온다 — 이름이 길어도 메뉴가 넓어지지 않는다(FX-36 · 넓어지면 먼저 선 하위 메뉴와 겹친다)
+      let held = null, late = null
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*/edit-info?block=*', requestStage: 'Request' }] })
+      try {
+        const opened = await openColors(ids[4])
+        for (let i = 0; i < 60 && pausedCount() === 0; i += 1) await sleep(50)
+        held = { opened, paused: pausedCount(), at: await measure(), foot: await evaluate(`!!document.querySelector('${MENU} .blk-menu-foot')`) }
+        await fulfillPaused(200, { edited: { label: '아주 긴 이름을 가진 사람 kim.minjun.longname@example.com', stamp: '방금', absolute: '2026년 1월 2일 오후 3:04' } })
+        await waitFor(`!!document.querySelector('${MENU} .blk-menu-foot')`, 5000)
+        late = { at: await measure(), foot: await evaluate(`(() => { const f = document.querySelector('${MENU} .blk-menu-foot'), m = document.querySelector('${MENU}'), name = f?.querySelector('span'); return f && {
+          whole: f.textContent, title: f.title, cut: name.scrollWidth > name.clientWidth, inside: f.getBoundingClientRect().right <= m.getBoundingClientRect().right, stamp: f.scrollWidth <= f.clientWidth, line: f.getBoundingClientRect().height <= 32 } })()`) }
+      } finally {
+        await send('Fetch.disable').catch(() => undefined)
+        await releasePaused()
+      }
+      check('★ 늦게 온 "마지막 편집" 의 긴 이름이 메뉴를 넓히지 않는다 — 이름만 줄고 시각은 남는다 · 하위 메뉴는 그대로 오른쪽',
+        held.opened && held.paused > 0 && !held.foot && whole(held.at) && held.at.right && whole(late.at) && late.at.right
+          && late.foot?.cut && late.foot.stamp && late.foot.inside && late.foot.line && late.foot.whole.endsWith(' · 방금') && late.foot.title.includes('kim.minjun.longname@example.com') && late.foot.title.includes('2026년'),
+        JSON.stringify({ held, late }))
+      await snap('bm1-foot.png')
+      await key('Escape')
+      await key('Escape')
+      await waitFor(`!document.querySelector('${MENU}')`, 3000)
 
       check('전제 — 다른 문단에서 다시', await openColors(ids[20]))
       await evaluate(`(() => { const e = document.querySelector('.blk-editor'); let p = e; while (p && !(p.scrollHeight > p.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(p).overflowY))) p = p.parentElement; (p ?? document.scrollingElement).scrollBy(0, 60) })()`)
