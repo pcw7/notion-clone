@@ -66,6 +66,25 @@ export function remoteChanges(input: {
   return found.size > (input.maxRows ?? REMOTE_FLASH_MAX_ROWS) ? new Map() : found
 }
 
+/** 남이 바꾼 칸의 목록(`remoteChanges`)을 칸 열쇠(`행 id/속성 id`)로. */
+export function flashedKeys(found: ReadonlyMap<string, readonly string[]>): string[] {
+  return [...found].flatMap(([rowId, cells]) => cells.map((propertyId) => `${rowId}/${propertyId}`))
+}
+
+/** 칠한 칸(열쇠 → 칠한 차례)에 `keys` 를 이번 차례로 더한 새 지도. */
+export function markFlashed(current: ReadonlyMap<string, number>, keys: readonly string[], stamp: number): Map<string, number> {
+  const marked = new Map(current)
+  for (const key of keys) marked.set(key, stamp)
+  return marked
+}
+
+/** `keys` 중 아직 이번 차례인 것만 뗀 새 지도 — 그사이 다시 칠한 칸은 남는다. */
+export function unmarkFlashed(current: ReadonlyMap<string, number>, keys: readonly string[], stamp: number): Map<string, number> {
+  const left = new Map(current)
+  for (const key of keys) if (left.get(key) === stamp) left.delete(key)
+  return left
+}
+
 /**
  * 이 탭이 쓴 칸의 장부 — 칸 쓰기는 그 칸, 행 단위 동작(행 추가 · 버튼 · 다른 그룹으로 옮기기)은 그 행 전체(`propertyId` 없음). 마지막으로
  * 적은 뒤 `windowMs` 동안 "내 것"이다. 쓰기를 보낼 때와 답을 받을 때 둘 다 적으면 느린 요청도 덮는다.

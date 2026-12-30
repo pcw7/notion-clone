@@ -10,7 +10,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { RowJson } from './http.ts'
-import { changedCells, createOwnWrites, remoteChanges, sameValueJson, OWN_WRITE_MS, REMOTE_FLASH_MAX_ROWS } from './remote-cells.ts'
+import { changedCells, createOwnWrites, flashedKeys, markFlashed, remoteChanges, sameValueJson, unmarkFlashed, OWN_WRITE_MS, REMOTE_FLASH_MAX_ROWS } from './remote-cells.ts'
 
 const row = (id: string, properties: Record<string, unknown>, version = '1'): RowJson =>
   ({
@@ -91,6 +91,18 @@ describe('② 칠하지 않는 것', () => {
 
   test('고를 칸이 없으면 없다', () => {
     assert.equal(remoteChanges({ previous: [row('a', { q: num(1) })], next: [row('a', { q: num(2) })], propertyIds: [], isOwn: nobody }).size, 0)
+  })
+})
+
+describe('칠한 칸의 지도(HC-11)', () => {
+  test('열쇠는 행/속성 · 떼기는 이번 차례인 것만 · 받은 지도는 그대로 둔다', () => {
+    const keys = flashedKeys(new Map([['a', ['p', 'q']], ['b', ['p']]]))
+    assert.deepEqual(keys, ['a/p', 'a/q', 'b/p'])
+    const first = markFlashed(new Map(), keys, 1)
+    const second = markFlashed(first, ['a/q'], 2)
+    assert.equal(first.get('a/q'), 1)
+    assert.deepEqual([...unmarkFlashed(second, keys, 1)], [['a/q', 2]])
+    assert.equal(second.size, 3)
   })
 })
 
