@@ -64,22 +64,22 @@ export function presentIds(doc: PmNode, collapsed: ReadonlySet<string>): string[
   return [...collapsed].filter((id) => present.has(id))
 }
 
-/** 이 페이지에서 접어 둔 블록들. 읽을 수 없으면 빈 집합(모두 펼친 채). */
-export function readCollapsed(pageId: string, storage: StorageSource = browserStorage): Set<string> {
+/** 이 페이지에서 접어 둔 블록들. 읽을 수 없으면 빈 집합(모두 펼친 채). `key` 는 같은 모양을 쓰는 다른 접힘(인박스의 묶음 — IG-1)의 저장 자리. */
+export function readCollapsed(pageId: string, storage: StorageSource = browserStorage, key: string = TOGGLE_STORAGE_KEY): Set<string> {
   try {
-    return new Set(parseToggleMemory(storage().getItem(TOGGLE_STORAGE_KEY))[pageId] ?? [])
+    return new Set(parseToggleMemory(storage().getItem(key))[pageId] ?? [])
   } catch {
     return new Set()
   }
 }
 
 /** 읽고-고쳐-쓴다 — 다른 탭이 적은 다른 페이지의 칸을 지우지 않는다. */
-export function writeCollapsed(pageId: string, ids: readonly string[], storage: StorageSource = browserStorage): void {
+export function writeCollapsed(pageId: string, ids: readonly string[], storage: StorageSource = browserStorage, key: string = TOGGLE_STORAGE_KEY): void {
   try {
     const store = storage()
-    const next = withPageCollapsed(parseToggleMemory(store.getItem(TOGGLE_STORAGE_KEY)), pageId, ids)
-    if (Object.keys(next).length === 0) store.removeItem(TOGGLE_STORAGE_KEY)
-    else store.setItem(TOGGLE_STORAGE_KEY, JSON.stringify(next))
+    const next = withPageCollapsed(parseToggleMemory(store.getItem(key)), pageId, ids)
+    if (Object.keys(next).length === 0) store.removeItem(key)
+    else store.setItem(key, JSON.stringify(next))
   } catch {
     // 저장 실패가 접기를 막지는 않는다 — 이번 화면에서만 유지된다
   }
