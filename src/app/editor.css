@@ -2413,6 +2413,14 @@ span.blk-equation {
   opacity: 0.4;
 }
 
+/* `Alt` 를 누른 채 끌면 복제(DC-1) — 원본은 남으므로 흐리지 않고, 커서가 더하기를 말한다. */
+[data-dragging='true'][data-drag-copy] .blk-selected {
+  opacity: 1;
+}
+[data-dragging='true'][data-drag-copy] .blk-gutter-grip {
+  cursor: copy;
+}
+
 /* 블록 메뉴 (F-01-08 시나리오 4). 프레임 기준 절대 위치. */
 .blk-menu {
   position: absolute;

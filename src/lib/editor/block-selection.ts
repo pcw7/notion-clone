@@ -636,9 +636,9 @@ export function turnSelectionIntoCommand(type: TurnIntoTarget, deps: CommandDeps
 
 /**
  * 컨테이너 subtree 를 복제하며 모든 `blockId` 를 새로 발급한다. 동기화 블록의 원본 X 는 X 를 가리키는 사본이 된다(자식은 복사하지 않는다 —
- * 정본 [보강 SB-0] ⑭ [SB-4 고침] · SY1).
+ * 정본 [보강 SB-0] ⑭ [SB-4 고침] · SY1). `Mod+D` 와 `Alt` 끌기 복제(DC-1)가 함께 쓴다.
  */
-function withFreshIds(node: PmNode, newId: () => string): PmNode {
+export function withFreshIds(node: PmNode, newId: () => string): PmNode {
   const head = node.type.name === CONTAINER ? node.firstChild : null
   if (head?.type.name === SYNCED_BLOCK_TYPE && !isSyncedCopyProps(head.attrs.props)) {
     const props = { [SYNCED_FROM_KEY]: blockIdOf(node).toLowerCase() }
