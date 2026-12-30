@@ -37,6 +37,23 @@ test('기억한 Enter — 답이 오면 고르고, 글자가 바뀌거나 닫히
   assert.equal(heldAction('kim', 'kim', { for: 'kim', failed: true }), 'drop')
 })
 
+test('친 말을 아직 그리지 못했으면 보이는 줄을 고르지 않고 기억한다(FX-37)', () => {
+  assert.equal(enterAction('ki', { for: 'ki' }, false, 'kim'), 'hold')
+  assert.equal(enterAction('', { for: '' }, false, 'kim'), 'hold')
+  // 앞 목록에서 ↑↓ 로 고른 줄도 친 말의 것이 아니다
+  assert.equal(enterAction('ki', { for: 'ki' }, true, 'kim'), 'hold')
+  assert.equal(enterAction('k', { for: 'k' }, false, ''), 'ignore')
+})
+
+test('기억한 Enter 는 그린 말이 친 말을 따라올 때까지 기다린다(FX-37)', () => {
+  assert.equal(heldAction('kim', 'ki', { for: 'ki' }, 'kim'), 'wait')
+  assert.equal(heldAction('kim', 'kim', { for: 'ki' }, 'kim'), 'wait')
+  assert.equal(heldAction('kim', 'kim', { for: 'kim' }, 'kim'), 'run')
+  // 그 사이 더 쳤거나 닫혔다 — 그린 말이 아직 앞의 것이어도
+  assert.equal(heldAction('kim', 'kim', { for: 'kim' }, 'kimm'), 'drop')
+  assert.equal(heldAction('kim', 'ki', { for: 'ki' }, null), 'drop')
+})
+
 test('옛 목록인가', () => {
   assert.equal(isStaleList('kim', { for: 'ki' }), true)
   assert.equal(isStaleList('kim', null), true)

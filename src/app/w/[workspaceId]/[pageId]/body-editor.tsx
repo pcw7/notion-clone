@@ -77,7 +77,7 @@ import { setPresenceMarkers } from '@/lib/editor/presence-plugin'
 import { PresenceStack } from './presence-stack'
 import { customEmojiImagePath, type PageIcon } from '@/lib/block/page-icon'
 import { searchCustomEmoji } from '@/lib/emoji/custom-emoji-rules'
-import { closeEmojiMenu } from '@/lib/editor/emoji-menu'
+import { closeEmojiMenu, emojiMenuState } from '@/lib/editor/emoji-menu'
 import type { FormatToolbarAt } from './format-toolbar'
 import type { DatabaseListItem } from '@/lib/database/database'
 import type { AiEntry } from '@/lib/ai/usage'
@@ -1632,13 +1632,14 @@ export function BodyEditor({
   // useMemo 가 필요하다 — 아래 useEffect 의 의존성이라 매 렌더 새 배열이면
   // 키 핸들러가 계속 다시 붙는다.
   // 맥락(SB-1) — 캐럿 자리에 둘 수 없는 블록을 만드는 명령은 서지 않는다(동기화 블록 안). 자리가 바뀌면 메뉴가 닫히므로 쿼리만 본다.
-  const items = useMemo(
-    () => {
+  const commandsFor = useCallback(
+    (query: string) => {
       const view = viewRef.current
-      return menu.open ? filterSlashCommands(menu.query, view ? excludedAt(view.state.selection.$from) : undefined, view ? unavailableIn(view.state) : undefined) : []
+      return filterSlashCommands(query, view ? excludedAt(view.state.selection.$from) : undefined, view ? unavailableIn(view.state) : undefined)
     },
-    [menu.open, menu.query, unavailableIn],
+    [unavailableIn],
   )
+  const items = useMemo(() => (menu.open ? commandsFor(menu.query) : []), [menu.open, menu.query, commandsFor])
 
   useEffect(() => {
     // 목록이 비면(할 수 없는 동작만 맞는 쿼리 — SA-1) 키를 가로채지 않는다
@@ -1650,6 +1651,11 @@ export function BodyEditor({
       if (event.target !== viewRef.current?.dom) return
       // IME 조합 중에는 메뉴가 키를 가로채지 않는다 — 한글 입력이 깨진다.
       if (event.isComposing) return
+      // 친 글자를 아직 그리지 못했으면 보이는 줄은 앞 말의 것이다 — 지금 친 말로 다시 거른다(FX-37). 맞는 명령이 없으면 키는 글이다
+      const now = slashMenuState(viewRef.current.state)
+      const drawn = now.query === menu.query
+      const rows = drawn ? items : commandsFor(now.query)
+      if (!now.active || rows.length === 0) return
       // ★ 메뉴가 먹은 키는 에디터까지 가면 안 된다. `preventDefault()` 는
       //   브라우저 기본 동작만 막을 뿐 ProseMirror 의 `handleKeyDown` 은 그대로
       //   돌아서, Enter 로 항목을 고르면 그 직후 블록이 한 번 더 쪼개졌다.
@@ -1664,7 +1670,7 @@ export function BodyEditor({
         setMenu((m) => ({ ...m, index: (m.index - 1 + items.length) % Math.max(items.length, 1) }))
       } else if (event.key === 'Enter') {
         event.preventDefault()
-        const command = items[menu.index]
+        const command = rows[drawn ? menu.index : 0]
         if (command) execute(command)
       } else if (event.key === 'Escape') {
         event.preventDefault()
@@ -1675,13 +1681,14 @@ export function BodyEditor({
     // capture 로 잡아야 ProseMirror 의 keymap 보다 먼저 본다.
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [menu.open, menu.index, items, execute])
+  }, [menu.open, menu.query, menu.index, items, commandsFor, execute])
 
   // `:` 메뉴의 후보 — 쿼리가 한 글자 이상일 때만(정본 ⑧). 목록이 로컬이라 곧바로 찾는다.
-  const emojiCandidates = useMemo(
-    () => (!emojiUi.open || emojiUi.query === '' || emojiList === null ? [] : searchCustomEmoji(emojiList, emojiUi.query).slice(0, EMOJI_MENU_LIMIT)),
-    [emojiUi.open, emojiUi.query, emojiList],
+  const emojiFor = useCallback(
+    (query: string) => (query === '' || emojiList === null ? [] : searchCustomEmoji(emojiList, query).slice(0, EMOJI_MENU_LIMIT)),
+    [emojiList],
   )
+  const emojiCandidates = useMemo(() => (emojiUi.open ? emojiFor(emojiUi.query) : []), [emojiUi.open, emojiUi.query, emojiFor])
   const emojiPopup = emojiCandidates.length > 0
 
   // 편집기 위의 목록 메뉴(10d-3 · F-12-13) — 포커스는 편집기에 남으므로 편집기 루트가 열린 목록과 지금 항목을 가리킨다(`combobox-a11y.ts`).
@@ -1707,6 +1714,11 @@ export function BodyEditor({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.target !== viewRef.current?.dom) return
       if (event.isComposing) return
+      // 슬래시 메뉴와 같다(FX-37)
+      const now = emojiMenuState(viewRef.current.state)
+      const drawn = now.query === emojiUi.query
+      const rows = drawn ? emojiCandidates : emojiFor(now.query)
+      if (!now.active || rows.length === 0) return
       if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) event.stopPropagation()
       const count = emojiCandidates.length
       if (event.key === 'ArrowDown') {
@@ -1717,7 +1729,7 @@ export function BodyEditor({
         setEmojiUi((m) => ({ ...m, index: (m.index - 1 + count) % count }))
       } else if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault()
-        const entry = emojiCandidates[Math.min(emojiUi.index, count - 1)]
+        const entry = rows[drawn ? Math.min(emojiUi.index, count - 1) : 0]
         if (entry) pickEmoji(entry)
       } else if (event.key === 'Escape') {
         event.preventDefault()
@@ -1728,7 +1740,7 @@ export function BodyEditor({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [emojiUi.open, emojiUi.index, emojiCandidates, emojiPopup, pickEmoji, setEmojiUi])
+  }, [emojiUi.open, emojiUi.query, emojiUi.index, emojiCandidates, emojiFor, emojiPopup, pickEmoji, setEmojiUi])
 
   // ── 렌더 ────────────────────────────────────────────────────────────
 
