@@ -26,6 +26,7 @@ import { compileFormula, displayFormula, type FormulaSchema } from '../formula/f
 import { entitlement } from '../billing/entitlement.ts'
 import { webhooksAllowedIn } from '../notification/webhook-switch.ts'
 import { sealWebhookUrl, webhookUrlHint } from '../net/url-seal.ts'
+import { openTargetOf } from './open-target.ts'
 import {
   isDynamicCell,
   parseStoredActions,
@@ -61,6 +62,8 @@ export type ActionSchemaProblem =
   | 'unknown_recipient'
   /** 시각 트리거에는 트리거된 행이 없다 — 행을 고치거나 읽는 액션(정본 [보강 AE-1] · `row-need.ts`). */
   | 'needs_row'
+  /** `open_page_or_url` 의 고른 페이지를 저장하는 사람이 볼 수 없다 — 없는 페이지와 같은 답(정본 [보강 BO-1]). */
+  | 'unknown_page'
 
 /** 그 표의 속성들 — `openDataSource` 의 문이 준다. */
 export type SchemaGate = {
@@ -151,6 +154,7 @@ function refProblem(config: SendWebhookInput, stored: ReadonlyMap<string, SendWe
  *
  * @param automationId 고치는 automation — `send_webhook` 의 `keep` 은 이 automation 의 것만 옮긴다(새로 만들면 null — 옮길 것이 없다)
  * @param options.insertBlocks 블록 넣기를 받는가 — 버튼 블록만(정본 ⑱)
+ * @param options.open 여는 액션을 받는가 — 버튼(속성 · 블록)만. 사람이 없는 DB automation 에서는 `unsupported_action`(정본 [보강 BO-1])
  */
 export async function checkActions(
   tx: Tx,
@@ -158,13 +162,19 @@ export async function checkActions(
   gate: SchemaGate,
   actions: readonly ActionInput[],
   automationId: string | null = null,
-  options: { readonly insertBlocks?: boolean } = {},
-): Promise<{ readonly problem: ActionSchemaProblem; readonly index: number } | null> {
+  options: { readonly insertBlocks?: boolean; readonly open?: boolean } = {},
+): Promise<{ readonly problem: ActionSchemaProblem | 'unsupported_action'; readonly index: number } | null> {
   const firstWebhook = actions.findIndex((a) => a.type === 'send_webhook')
   if (firstWebhook >= 0 && !(await entitlement(ctx.workspaceId, 'automation.webhook', tx))) return { problem: 'plan_required', index: firstWebhook }
   if (firstWebhook >= 0 && !(await webhooksAllowedIn(tx, ctx.workspaceId))) return { problem: 'webhooks_disabled', index: firstWebhook }
   const stored = firstWebhook >= 0 ? await storedWebhooks(tx, automationId) : new Map<string, SendWebhookStored>()
   for (const [index, action] of actions.entries()) {
+    if (action.type === 'open_page_or_url') {
+      if (options.open !== true) return { problem: 'unsupported_action', index }
+      const { target } = action.config
+      if (target.kind === 'page' && (await openTargetOf(tx, ctx, target.pageId)) === null) return { problem: 'unknown_page', index }
+      continue
+    }
     if (action.type === 'insert_blocks') {
       if (options.insertBlocks !== true) return { problem: 'unsupported_here', index }
       continue

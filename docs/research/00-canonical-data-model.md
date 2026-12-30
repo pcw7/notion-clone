@@ -10736,6 +10736,23 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 >    저장에서 `needs_row`(`automation/row-need.ts` — 화면과 같은 판정). 켜진 일정 트리거는 워크스페이스에 200개까지(`schedule_limit`).
 > ⑤ 공개 API · AI 로는 만들지 않는다.
 
+**[보강 BO-1] 버튼이 페이지나 주소를 연다** ⟨F-08-07 / 마이그레이션 0222 · 2026-12-30⟩
+
+> ① 액션 `open_page_or_url` — 설정 `{v:1, target}`. `target` 은 `created`(이 실행에서 앞의 `add_page_to` 가 만든 마지막 페이지) · `page`(고른 페이지 ·
+>    데이터베이스) · `url`(본문 링크와 같은 다듬기 뒤 `http` · `https` 만 · 2,000자 · 제어 글자 거부). 서버가 요청을 보내지 않으므로 사설 주소 차단
+>    (`checkOutboundUrl`)은 쓰지 않는다 — 사내 주소를 여는 버튼은 정당하다.
+> ② **버튼에서만**(버튼 속성 · 버튼 블록). DB automation 은 저장에서 `unsupported_action` — 여는 것은 누른 사람의 화면이다. 버튼마다 하나
+>    (`too_many_opens` · `ux_automation_action_open`). `created` 인데 앞에 `add_page_to` 가 없으면 `no_created_page`(받는 목록 전체에 본다).
+> ③ 저장할 때 고른 페이지는 저장하는 사람이 볼 수 있는 살아 있는 페이지 · 데이터베이스(템플릿 행 제외)여야 한다 — 아니면 `unknown_page`
+>    (다른 워크스페이스 · 없는 id 와 같은 답).
+> ④ 실행은 아무것도 바꾸지 않고 단계의 `open`(`{kind:'page', pageId, database?}` · `{kind:'url', url}`)만 돌려준다. 페이지는 **누른 사람이 지금**
+>    볼 수 있어야 한다(아니면 `skipped` · `not_found`). `created` 인데 만든 페이지가 없으면 `skipped` · `no_created_page`. 실행 기록에는 주소를 남기지
+>    않는다(`{kind:'url'}`). 되돌린 실행 · 같은 키의 두 번째 답은 열지 않는다.
+> ⑤ 화면이 연다(`button-open.ts` 하나) — 페이지는 같은 탭에서 옮기고(`database` 면 `/db/`), 주소는 빈 새 탭을 먼저 열어 `opener` 를 끊고 보낸다.
+>    새 탭이 막히면 그 주소의 링크를 결과 자리에 세운다.
+> ⑥ 복제 — 함께 복제된 페이지(페이지 복제의 서브트리 · 데이터베이스 복제의 자신과 행)를 가리키면 사본으로, 아니면 원래 id. 게시 페이지를 남의
+>    워크스페이스로 복제하면 버튼 자체가 옮겨지지 않는다(DU-1).
+
 ---
 
 **[보강] 성능 계측 — 실사용 측정값(RUM)** ⟨플랫폼 잔여 10e-1a조각 · F-12-18 / 마이그레이션 0106⟩

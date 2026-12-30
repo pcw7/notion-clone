@@ -115,7 +115,7 @@ export async function setButtonActions(
     if (!parsed.ok) return fail('invalid_action', parsed.problem, parsed.index)
 
     // 셀이 쓰일 표의 스키마에 대어 본다(`action-check.ts` — DB automation 과 같은 검사)
-    const problem = await checkActions(tx, ctx, gate, parsed.actions, button.automation_id)
+    const problem = await checkActions(tx, ctx, gate, parsed.actions, button.automation_id, { open: true })
     if (problem !== null) return fail('invalid_action', problem.problem, problem.index)
     await writeActions(tx, button.automation_id, parsed.actions, dataSourceId)
     await tx.query(`UPDATE automation SET updated_at = now() WHERE id = $1`, [button.automation_id])

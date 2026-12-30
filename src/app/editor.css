@@ -2993,6 +2993,7 @@ span.blk-equation {
 .blk-editor .blk-button-result[data-tone='ok'] { color: rgb(21 128 61); }
 .blk-editor .blk-button-result[data-tone='warn'] { color: rgb(180 83 9); }
 .blk-editor .blk-button-result[data-tone='error'] { color: rgb(220 38 38); }
+.blk-editor .blk-button-result a { text-decoration: underline; overflow-wrap: anywhere; }
 .blk-editor .blk-button-settings { opacity: 0; font-size: 0.8rem; color: rgb(115 115 115); padding: 0 0.25rem; }
 .blk-editor div.blk-button:hover .blk-button-settings, .blk-editor .blk-button-settings:focus-visible { opacity: 1; }
 @media (prefers-color-scheme: dark) {

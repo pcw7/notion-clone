@@ -242,6 +242,9 @@ export function BodyEditor({
   /** 연결이 올라갔을 때(PU-1) 서버가 그리는 것을 다시 받는다 — 협업 연결을 만드는 효과가 router 에 매이지 않게 ref 로. */
   const refreshRef = useRef(() => router.refresh())
   refreshRef.current = () => router.refresh()
+  /** 버튼 블록이 여는 페이지(BO-1) — 같은 까닭으로 ref 로. */
+  const pushRef = useRef((href: string) => router.push(href))
+  pushRef.current = (href: string) => router.push(href)
   /** 이 내림은 닫힘(`onDowngraded`)이 알려 이미 다시 받는 중이다 — 고칠 수 있는 연결로 붙으면 풀린다. */
   const downgradeToldRef = useRef(false)
   const mountRef = useRef<HTMLDivElement | null>(null)
@@ -1257,9 +1260,14 @@ export function BodyEditor({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ idempotencyKey: crypto.randomUUID() }),
           })
-          const body = (await res.json().catch(() => null)) as { run?: { status: string; steps: { status: string; reason?: string }[] }; error?: string } | null
-          // 문구 모듈은 단추를 누른 뒤에야 받는다(BD-4)
-          const { buttonRunMessage } = await import('../db/[databaseId]/button-messages')
+          const body = (await res.json().catch(() => null)) as { run?: import('../db/[databaseId]/table-api').ButtonRun; error?: string } | null
+          // 문구 모듈 · 여는 일(BO-1)은 단추를 누른 뒤에야 받는다(BD-4)
+          const [{ buttonRunMessage }, { openRunTarget, OPEN_BLOCKED_TEXT }] = await Promise.all([
+            import('../db/[databaseId]/button-messages'),
+            import('../db/[databaseId]/button-open'),
+          ])
+          const blockedUrl = res.ok && body?.run ? openRunTarget(workspaceId, body.run, (href) => pushRef.current(href)) : null
+          if (blockedUrl !== null) return { text: OPEN_BLOCKED_TEXT, tone: 'warn', blockedUrl }
           return buttonRunMessage(res.ok && body?.run ? body.run : null, body?.error)
         } catch {
           return { text: '연결에 실패했습니다.', tone: 'error' }

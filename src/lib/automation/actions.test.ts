@@ -188,6 +188,39 @@ test('알림 보내기 — 저장한 것도 같은 모양으로 읽고 · 목록
   assert.ok(stored.ok && stored.actions[0].type === 'send_notification')
 })
 
+const opening = (target: unknown) => ({ type: 'open_page_or_url', config: { v: 1, target } })
+const PAGE = '11111111-2222-3333-4444-555555555555'
+const adding = { type: 'add_page_to', config: { v: 1, dataSourceId: PAGE, cells: [] } }
+
+test('★ 여는 액션의 주소 — 본문 링크처럼 다듬고 http · https 만 · 2,000자 · 제어 글자 없음', () => {
+  const href = (url: string) => {
+    const parsed = parseActions([opening({ kind: 'url', url })])
+    return parsed.ok && parsed.actions[0].type === 'open_page_or_url' && parsed.actions[0].config.target.kind === 'url' ? parsed.actions[0].config.target.url : parsed
+  }
+  assert.equal(href(' https://example.com/a?b=1 '), 'https://example.com/a?b=1')
+  assert.equal(href('example.com/a'), 'https://example.com/a', '스킴이 없으면 https')
+  assert.equal(href('http://192.168.0.1:3000/'), 'http://192.168.0.1:3000/', '사내 주소를 여는 것은 정당하다')
+  assert.equal(href('localhost:3000'), 'https://localhost:3000')
+  const bad = { ok: false, problem: 'invalid_open_url', index: 0 }
+  for (const url of ['', '  ', 'javascript:alert(1)', 'java\tscript:alert(1)', 'JavaScript:x', 'data:text/html,x', 'vbscript:x', 'mailto:a@b.c', 'tel:+821012345678','file:///c:/x', '/w/abc', 'https://a b', 'https://exam\nple.com', 'https://example.com/\u0000', `https://example.com/${'a'.repeat(2000)}`]) {
+    assert.deepEqual(parseActions([opening({ kind: 'url', url })]), bad, JSON.stringify(url.slice(0, 40)))
+  }
+  assert.ok(parseActions([opening({ kind: 'url', url: `https://example.com/${'a'.repeat(1900)}` })]).ok)
+})
+
+test('★ 여는 액션의 모양 — 페이지 id · 방금 만든 페이지의 차례 · 하나뿐', () => {
+  assert.deepEqual(parseActions([opening({ kind: 'page', pageId: PAGE })]), { ok: true, actions: [opening({ kind: 'page', pageId: PAGE })] })
+  assert.deepEqual(parseActions([opening({ kind: 'page', pageId: '' })]), { ok: false, problem: 'unknown_page', index: 0 })
+  assert.deepEqual(parseActions([opening({ kind: 'window' })]), { ok: false, problem: 'invalid', index: 0 })
+  assert.deepEqual(parseActions([opening(undefined)]), { ok: false, problem: 'invalid', index: 0 })
+  assert.ok(parseActions([adding, opening({ kind: 'created' })]).ok)
+  assert.deepEqual(parseActions([opening({ kind: 'created' })]), { ok: false, problem: 'no_created_page', index: 0 })
+  assert.deepEqual(parseActions([opening({ kind: 'created' }), adding]), { ok: false, problem: 'no_created_page', index: 0 }, '차례를 바꿔 앞이 없어졌다')
+  assert.deepEqual(parseActions([adding, opening({ kind: 'created' }), opening({ kind: 'page', pageId: PAGE })]), { ok: false, problem: 'too_many_opens', index: 2 })
+  // 저장한 것을 하나씩 읽는 길은 차례를 보지 않는다(읽어 주는 화면이 잃지 않게)
+  assert.ok(parseStoredActions([opening({ kind: 'created' })]).ok)
+})
+
 test('알림 메시지의 값 슬롯 — {{row:속성id}} 만 (글자 s 가 든 id 도)', () => {
   const run = (plain: string) => [{ ...textRunOf(plain), plain_text: plain }] as never
   assert.deepEqual(notifySlotIds(run('a {{row:status1}} b {{row:x_Y-z}} {{row:status1}}')), ['status1', 'x_Y-z'])
