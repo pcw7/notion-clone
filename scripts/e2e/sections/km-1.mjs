@@ -3,8 +3,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, api, BASE, check, click, clickSelector, createPage, evaluate, key, line, makePage, MOD, move, saveBody, sectionIf, sectionThrew, send, setDark, SHIFT, snap,
-    textRun, typeText, waitFor, waitHydrated, waitStill, workspaceId,
+    api, BASE, caretAtEnd, check, click, clickSelector, createPage, evaluate, key, line, makePage, MOD, move, saveBody, sectionIf, sectionThrew,
+    send, setDark, SHIFT, snap, textRun, typeText, waitFor, waitHydrated, waitStill, workspaceId,
   } = e2e
 
   if (sectionIf('블록 코멘트 (KM-1 · F-05-07)')) { try {
@@ -35,13 +35,6 @@ export default async function run(e2e) {
       return true
     }
     /** 블록의 왼쪽 끝을 눌러 캐럿을 두고 맨 뒤로. */
-    const caretAtEnd = async (id) => {
-      const box = await line(id)
-      await click(box.x + 4, box.y + box.h / 2)
-      await afterFocusTimer()
-      await key('End')
-      await sleep(80)
-    }
     const commentKey = async () => {
       const base = { key: 'M', code: 'KeyM', windowsVirtualKeyCode: 77, nativeVirtualKeyCode: 77, modifiers: MOD | SHIFT }
       await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base })

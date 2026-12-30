@@ -182,6 +182,17 @@ function lineAt(view: EditorView, frame: HTMLElement, clientX: number, clientY: 
 }
 
 /**
+ * 멈춰 있는 포인터 밑의 줄. 이 부품은 늦게 와서(`lazyPart`) 그 전의 움직임을 못 듣는다 — 포인터의 자리는 물을 수 없으니 `:hover` 로
+ * 블록을 찾고 그 첫 줄에서 잰다.
+ */
+function lineUnderRest(view: EditorView, frame: HTMLElement): Hover | null {
+  const block = [...view.dom.querySelectorAll<HTMLElement>('[data-block-id]:hover')].at(-1)
+  if (!block) return null
+  const rect = (block.firstElementChild ?? block).getBoundingClientRect()
+  return lineAt(view, frame, rect.left + 1, rect.top + Math.min(rect.height / 2, 12))
+}
+
+/**
  * 핸들의 왼쪽 끝(프레임 기준) — 블록 왼쪽 58px. 다만 **끌기 단추는 화면 안에** 둔다: 좁은 화면(폰 — 본문 여백 24px)에서는 58px 이 화면
  * 밖이라, 끌기 단추의 왼쪽 끝이 화면 왼쪽 끝에 닿을 만큼만 물린다(`+` 는 밖으로 나간다 — 폰은 탭한 블록의 끌기로 옮기고 메뉴를 연다 · 10m-1).
  * 디자인-4b 의 첫 전체 판이 찾았다(폰에서 끌기 단추가 x −10).
@@ -379,6 +390,7 @@ export function BlockGutter({
       if (!dragRef.current) show(null)
     }
 
+    if (viewRef.current?.editable) show(lineUnderRest(viewRef.current, frame))
     frame.addEventListener('mousemove', onMove)
     frame.addEventListener('mouseleave', onLeave)
     frame.addEventListener('keydown', onKey)

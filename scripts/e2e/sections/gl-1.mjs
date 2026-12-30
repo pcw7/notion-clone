@@ -1,7 +1,7 @@
 export default async function run(e2e) {
   const {
-    api, BASE, browseAs, check, clickSelector, createPage, createUser, evaluate, joinAs, sectionIf, sectionThrew, send, session, setDark,
-    snap, waitFor, waitHydrated, workspaceId,
+    api, BASE, browseAs, check, clickSelector, createPage, createUser, evaluate, joinAs, sectionIf, sectionThrew, send, session, setDark, snap,
+    waitFor, waitHydrated, waitStill, workspaceId,
   } = e2e
 
   if (sectionIf('받은 페이지에서 나가기 · 게스트의 워크스페이스 나가기 (GL-1 · F-06-09)')) { try {
@@ -47,12 +47,15 @@ export default async function run(e2e) {
       check('375px 에서도 패널이 화면 안이다', await inside())
       await snap('gl1-ask-375.png')
       await send('Emulation.clearDeviceMetricsOverride')
+      // 폭이 돌아오면 사이드바가 다시 서며 단추가 밀린다 — 멈춘 뒤에 누른다(옛 자리에는 사이드바의 다른 항목이 있다)
+      await waitStill('[data-testid="page-leave-close"]')
 
       await clickSelector('[data-testid="page-leave-close"]')
       check('취소하면 닫히고 그대로 있다', (await waitFor(`!document.querySelector('${PANEL}')`, 5000)) && (await statusAs(`/w/${workspaceId}/${shared}`)) === 200)
 
       // 하위 페이지에도 직접 부여가 있다 — 위를 내려놓아도 그 부여로 본다
       await clickSelector('[data-testid="page-leave"]')
+      await waitStill('[data-testid="page-leave-confirm"]')
       await clickSelector('[data-testid="page-leave-confirm"]')
       check('★ 나가면 홈으로 간다', await waitFor(`location.pathname === '/w/${workspaceId}'`, 10000), await evaluate('location.pathname'))
       const accessOf = (id) => statusAs(`/api/workspaces/${workspaceId}/pages/${id}/access`)
@@ -83,6 +86,7 @@ export default async function run(e2e) {
       check('데이터베이스의 패널도 375px 화면 안이다', await inside(), await evaluate(`JSON.stringify(document.querySelector('${PANEL}')?.getBoundingClientRect())`))
       await snap('gl1-database-375.png')
       await send('Emulation.clearDeviceMetricsOverride')
+      await waitStill('[data-testid="page-leave-confirm"]')
       await clickSelector('[data-testid="page-leave-confirm"]')
       check('★ 받은 데이터베이스에서도 나간다',
         (await waitFor(`location.pathname === '/w/${workspaceId}'`, 10000)) && (await statusAs(`/api/workspaces/${workspaceId}/pages/${database.id}/access`)) === 404)

@@ -3,8 +3,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    authed, BASE, check, clickSelector, COLLAB_URL, evaluate, key, pageErrors, pageMentionRun, pagesUrl, readBody, saveBody, sectionIf,
-    sectionThrew, send, textRun, typeText, waitFor, waitHydrated, workspaceId,
+    authed, BASE, caretAtEnd, check, COLLAB_URL, evaluate, pageErrors, pageMentionRun, pagesUrl, readBody, saveBody, sectionIf, sectionThrew,
+    send, textRun, typeText, waitFor, waitHydrated, workspaceId,
   } = e2e
 
   if (sectionIf('남이 보낸 적대적 attr (AT-1 · F-05-01)')) { try {
@@ -68,20 +68,6 @@ export default async function run(e2e) {
       const doc = (await readBody(page)).doc
       const last = doc.blocks.find((b) => b.id === barrierId)
       return last === undefined ? null : (last.title ?? []).map((r) => r.plain_text).join('')
-    }
-    const caretAtEnd = async (id) => {
-      for (let i = 0; i < 6; i += 1) {
-        await clickSelector(`[data-block-id="${id}"] p`)
-        await key('End')
-        const inside = await evaluate(`(() => {
-            const n = window.getSelection()?.anchorNode
-            const el = n?.nodeType === 1 ? n : n?.parentElement
-            return document.activeElement === document.querySelector('.blk-editor') && el?.closest('[data-block-id]')?.getAttribute('data-block-id') === '${id}'
-          })()`)
-        if (inside) return true
-        await sleep(200)
-      }
-      return false
     }
 
     // 주고받음 — 서버 경로로 쌓는다(검증 없는 참여자의 쓰기). 협업 서버가 열린 편집기에 퍼뜨린다.

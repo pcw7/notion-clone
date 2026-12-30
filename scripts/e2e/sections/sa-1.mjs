@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, api, BASE, check, click, clickSelector, evaluate, key, line, makePage, MOD, readBody, saveBody, sectionIf, sectionThrew, send, setDark, snap,
+    api, BASE, caretAtEnd, check, clickSelector, evaluate, key, makePage, MOD, readBody, saveBody, sectionIf, sectionThrew, send, setDark, snap,
     textRun, typeText, waitFor, waitHydrated, workspaceId,
   } = e2e
 
@@ -28,18 +28,6 @@ export default async function run(e2e) {
     const bodyText = () => evaluate(`document.querySelector('.blk-editor').textContent`)
     const blocks = () => evaluate(`document.querySelectorAll('.blk-editor [data-block-id]').length`)
     const labels = () => evaluate(`JSON.stringify([...document.querySelectorAll('${LIST} [role="option"]')].map((o) => o.firstChild.textContent))`)
-    const caretAtEnd = async (id, text = null) => {
-      // 자식이 있는 블록은 가운데가 자식이다 — 그 블록의 글(`text`)이 그려진 자리를 누른다
-      const box = text === null ? await line(id) : await evaluate(`(() => {
-        const walk = document.createTreeWalker(document.querySelector('.blk-editor [data-block-id="${id}"]'), NodeFilter.SHOW_TEXT)
-        while (walk.nextNode()) if (walk.currentNode.data.includes(${JSON.stringify(text)})) { const range = document.createRange(); range.selectNodeContents(walk.currentNode)
-          const b = range.getBoundingClientRect(); return { x: b.x, y: b.y, h: b.height } }
-        return null })()`)
-      await click(box.x + 4, box.y + box.h / 2)
-      await afterFocusTimer()
-      await key('End')
-      await sleep(80)
-    }
     /** 메뉴는 `/` 가 마지막으로 들어간 글자일 때 열린다 — `/` 를 먼저 넣고 쿼리를 잇는다. */
     const typeSlash = async (query) => {
       await typeText(' /')
@@ -47,8 +35,8 @@ export default async function run(e2e) {
       if (query !== '') await typeText(query)
     }
     /** 그 블록의 끝에 ` /쿼리` 를 치고 골라진 줄이 `label` 이 될 때까지 기다린 뒤 Enter. */
-    const slash = async (id, query, label, text = null) => {
-      await caretAtEnd(id, text)
+    const slash = async (id, query, label) => {
+      await caretAtEnd(id)
       await typeSlash(query)
       const ready = await waitFor(`document.querySelector('${LIST} [role="option"][aria-selected="true"]')?.firstChild.textContent === '${label}'`, 8000)
       check(`전제: /${query} 의 첫 후보는 ${label}`, ready, await labels())
@@ -194,14 +182,17 @@ export default async function run(e2e) {
       }
       check('★ 고른 페이지로 정말 옮겨 간다 — `/moveto` 는 따라가지 않는다', gone && there.includes('옮길 줄') && !there.includes('/'), there)
     }
+    const copies = async () => (await api('GET', `/synced-blocks/${far.origin}/copies`)).body
+    check('전제 — 서버가 사본 하나를 센다', (await copies()).copies === 1, JSON.stringify(await copies()))
     await evaluate(`(() => { window.__asked = []; window.confirm = (m) => { window.__asked.push(m); return window.__answer === true }; return true })()`)
-    if (await slash(far.box, 'delete', '삭제', '원본이 든 토글')) {
+    if (await slash(far.box, 'delete', '삭제')) {
       const asked = await waitFor(`window.__asked.length === 1 && window.__asked[0].includes('사본 1개')`, 8000)
       await sleep(300)
-      check('★ 사본이 있는 원본이 들어 있으면 묻고, 아니라고 하면 지우지 않는다', asked && (await evaluate(`!!document.querySelector('${CONTENT(far.box)}')`)), await evaluate('JSON.stringify(window.__asked)'))
+      check('★ 사본이 있는 원본이 들어 있으면 묻고, 아니라고 하면 지우지 않는다', asked && (await evaluate(`!!document.querySelector('${CONTENT(far.box)}')`)),
+        JSON.stringify({ asked: await evaluate('window.__asked'), left: await evaluate(`!!document.querySelector('${CONTENT(far.box)}')`), copies: await copies() }))
     }
     await evaluate('(() => { window.__answer = true; return true })()')
-    if (await slash(far.box, 'delete', '삭제', '원본이 든 토글')) check('★ 그렇다고 하면 지운다', await waitFor(`!document.querySelector('[data-block-id="${far.box}"]')`, 8000), await bodyText())
+    if (await slash(far.box, 'delete', '삭제')) check('★ 그렇다고 하면 지운다', await waitFor(`!document.querySelector('[data-block-id="${far.box}"]')`, 8000), await bodyText())
 
     // 템플릿 편집 화면에서도 된다
     const db = (await api('POST', '/databases', { name: `틀의 표 SA-1 ${Date.now()}`, privateTop: true })).body.database

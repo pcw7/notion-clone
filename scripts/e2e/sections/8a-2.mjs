@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    authed, BASE, block, check, click, clickSelector, ctx, evaluate, key, MOD, move, pagesUrl, readBody, same, saveBody, sectionIf,
+    authed, BASE, block, caretAtEnd, check, click, clickSelector, ctx, evaluate, key, MOD, move, pagesUrl, readBody, same, saveBody, sectionIf,
     sectionThrew, selected, send, SHIFT, textRun, typeText, waitFor, workspaceId,
   } = e2e
 
@@ -157,20 +157,6 @@ export default async function run(e2e) {
      * 그 문단의 끝에 캐럿을 둔다 — 캐럿이 그 블록에 섰는지 보고 아니면 다시 누른다. 창 크기 · 스크롤이 막 바뀐 뒤에는 잰 자리가 낡아
      * 클릭이 다른 블록(코드)에 떨어져, 이어 친 글자가 코드에 들어갔다(한 번 겪었다).
      */
-    const caretAtEnd = async (id) => {
-      for (let i = 0; i < 6; i += 1) {
-        await clickSelector(`[data-block-id="${id}"] p`)
-        await key('End')
-        const inside = await evaluate(`(() => {
-            const n = window.getSelection()?.anchorNode
-            const el = n?.nodeType === 1 ? n : n?.parentElement
-            return document.activeElement === document.querySelector('.blk-editor') && el?.closest('[data-block-id]')?.getAttribute('data-block-id') === '${id}'
-          })()`)
-        if (inside) return true
-        await sleep(200)
-      }
-      return false
-    }
     /** 캐럿이 그 코드 블록 글자의 몇째 자리인가 — 밖이면 -1. */
     const caretOffset = (id) => evaluate(`(() => {
         const pre = document.querySelector('${CB(id)} pre.blk-code')
