@@ -227,7 +227,14 @@ describe('① 타입 · 새지 않는 것', () => {
             { propertyId: check, value: { type: 'checkbox', checkbox: true } as CellValue },
             { propertyId: due, value: { type: 'date', date: { start: today } } as CellValue },
             { propertyId: place, value: { type: 'place', place: { name: '시청', address: '숨긴 주소', lat: 37.5, lng: 126.9 } } as CellValue },
-            { propertyId: files, value: { type: 'files', files: [{ id: fileA, name: '첨부.png' }] } as CellValue },
+            {
+              propertyId: files,
+              // 바깥 링크(EF-1)가 섞인 칸 — 링크는 그대로, 올린 파일은 카드의 사본
+              value: {
+                type: 'files',
+                files: [{ url: 'https://files.example.test/first', name: '앞 링크' }, { id: fileA, name: '첨부.png' }, { url: 'https://files.example.test/last', name: '뒤 링크' }],
+              } as CellValue,
+            },
             { propertyId: hidden, value: { type: 'rich_text', rich_text: [textRun('숨긴 값글')] } as CellValue },
             { propertyId: people, value: { type: 'people', people: [{ id: boss.userId }] } as CellValue },
           ],
@@ -307,7 +314,11 @@ describe('① 타입 · 새지 않는 것', () => {
     const picked = cells['분류'] as { select: { id: string } }
     assert.notEqual(picked.select.id, red)
     // 파일 칸 — 갤러리 카드의 첫 이미지가 받는 쪽의 새 파일이 된다
-    const file = (cells['첨부'] as Extract<CellValue, { type: 'files' }>).files[0]!
+    const copied = (cells['첨부'] as Extract<CellValue, { type: 'files' }>).files
+    assert.deepEqual([copied[0], copied[2], copied.length], [{ url: 'https://files.example.test/first', name: '앞 링크' }, { url: 'https://files.example.test/last', name: '뒤 링크' }, 3])
+    assert.equal(value.skippedFiles, 0, '링크는 옮기지 못한 파일이 아니다')
+    const file = copied[1]!
+    assert.ok('id' in file)
     assert.notEqual(file.id, fileA)
     assert.deepEqual((await queryOne<{ ref_count: number; workspace_id: string }>(`SELECT ref_count, workspace_id FROM file WHERE id = $1`, [file.id])).workspace_id, target.ws)
     assert.deepEqual(rows.map((r) => r.unique_seq), ['1', '2'])

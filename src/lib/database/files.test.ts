@@ -26,6 +26,20 @@ test('값 검사 — {id, name} 배열 · 중복 · 20개 · 이름 길이 · �
   assert.equal(validateCellValue('files', { type: 'files', files: 'x' }).length, 1)
   assert.equal(validateCellValue('files', { type: 'files', files: [{ id: A }] }).length, 1, '이름이 없다')
   assert.equal(validateCellValue('files', { type: 'multi_select', multi_select: [] }).length, 1, '봉투 타입이 다르다')
+  // 바깥 링크(EF-1) — 섞인 배열 · 잘못된 원소의 자리 이름
+  const url = 'https://files.example.test/a'
+  const mixed = (...list: unknown[]) => validateCellValue('files', { type: 'files', files: list })
+  assert.deepEqual(mixed({ url, name: 'a' }, { id: A, name: 'b' }, { url: `${url}/b`, name: 'c' }), [])
+  const where = (issues: readonly { path: string }[]) => issues.map((i) => i.path.replace(/^.*?files/, 'files'))
+  assert.deepEqual(where(mixed({ id: A, name: 'b' }, { url: 'javascript:alert(1)', name: 'x' })), ['files[1].url'])
+  assert.deepEqual(where(mixed({ id: A, url, name: 'x' })), ['files[0]'])
+  assert.deepEqual(where(mixed({ url, name: 'x', size: 1 })), ['files[0].size'])
+  assert.deepEqual(where(mixed({ url, name: '' })), ['files[0].name'])
+  assert.deepEqual(where(mixed({ url, name: 'a' }, { url, name: 'b' })), ['files[1].url'])
+  assert.equal(mixed({ url, name: 'a' }, { url: url.toUpperCase().replace('HTTPS', 'https'), name: 'b' }).length, 0, '주소는 글자 그대로')
+  assert.equal(mixed(...Array.from({ length: 21 }, (_, i) => ({ url: `${url}/${i}`, name: 'n' }))).length, 1, '합쳐 20개')
+  assert.equal(deriveSidecars({ type: 'files', files: [{ url, name: 'a' }, { id: A, name: 'b' }] }).text, `${url} ${A}`)
+  assert.deepEqual(fileIdsOf({ type: 'files', files: [{ url, name: 'a' }, { id: A, name: 'b' }] }), [A])
 
   const many = Array.from({ length: MAX_FILES_PER_CELL + 1 }, (_, i): [string, string] => [`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, `f${i}`])
   assert.equal(validateCellValue('files', files(...many.slice(0, MAX_FILES_PER_CELL))).length, 0, '20개')
@@ -62,7 +76,10 @@ test('칩 도우미 — 그림 이름 · 주소 · 보일 이름', () => {
 
 test('공개 칸 — 이름만(링크 없이) · 파일 id 는 싣지 않는다', () => {
   const column = { id: 'p', name: '첨부', type: 'files', options: [], prefix: null } as const
-  assert.deepEqual(publicCell(column, { type: 'files', files: [{ name: '가.png' }, { name: '나.pdf' }] }, null), { kind: 'files', names: ['가.png', '나.pdf'] })
+  assert.deepEqual(publicCell(column, { type: 'files', files: [{ name: '가.png' }, { name: '나.pdf' }] }, null), { kind: 'files', files: [{ name: '가.png' }, { name: '나.pdf' }] })
+  // 바깥 링크(EF-1)는 주소를 함께 — http · https 가 아닌 것은 걸지 않는다
+  const url = 'https://files.example.test/a'
+  assert.deepEqual(publicCell(column, { type: 'files', files: [{ name: 'a', url }, { name: 'b', url: 'javascript:alert(1)' }] }, null), { kind: 'files', files: [{ name: 'a', url }, { name: 'b' }] })
   assert.deepEqual(publicCell(column, { type: 'files', files: [] }, null), { kind: 'empty' })
   assert.deepEqual(publicCell(column, undefined, null), { kind: 'empty' })
 })

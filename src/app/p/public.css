@@ -217,6 +217,7 @@
 .pub-db-row-link { color: inherit; font-weight: 500; text-decoration: none; }
 .pub-db-row-link:hover { text-decoration: underline; }
 .pub-option { display: inline-block; border-radius: 3px; padding: 0 0.375rem; background: rgba(135, 131, 120, 0.15); white-space: nowrap; }
+a.pub-option { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .pub-checkbox { font-size: 1rem; }
 /* 공개 화면의 뷰(PV-1) — 목록 · 갤러리 · 보드 */
 .pub-db-list { list-style: none; margin: 0; padding: 0; font-size: 0.875rem; }

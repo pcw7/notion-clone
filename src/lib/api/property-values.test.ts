@@ -274,6 +274,15 @@ test('★ 받기 — 타입마다 우리 칸', () => {
   assert.deepEqual(roundTrip.ok && roundTrip.write.kind === 'cell' ? roundTrip.write.value : roundTrip, { type: 'files', files: [{ id: F1, name: '사진.png' }] })
   const foreign = parsePropertyWrite(P.files, { files: [{ name: 'x', type: 'file', file: { url: 'https://cdn.test/x' } }] }, 'body.properties.파일', [], ownFileId)
   assert.ok(!foreign.ok && /files\[0\]\.file\.url should be a file URL read from this API/.test(foreign.message))
+  // 바깥 링크(EF-1) — 노션의 external 모양 · 올린 파일과 섞인 차례
+  assert.deepEqual(
+    cell(P.files, { files: [{ name: '도면', external: { url: 'https://files.example.test/d' } }, { name: '사진.png', type: 'file_upload', file_upload: { id: F1 } }] }),
+    { type: 'files', files: [{ url: 'https://files.example.test/d', name: '도면' }, { id: F1, name: '사진.png' }] },
+  )
+  const mixed = row({ [P.files.id]: { type: 'files', files: [{ url: 'https://files.example.test/d', name: '도면' }, { id: F1, name: '사진.png' }] } })
+  const shown = value(P.files, mixed).files
+  assert.deepEqual(shown, [{ name: '도면', type: 'external', external: { url: 'https://files.example.test/d' } }, { name: '사진.png', type: 'file', file: links.fileUrl(F1) }])
+  assert.deepEqual(cell(P.files, { files: shown }), mixed.cells[P.files.id], '읽은 것을 그대로 다시 보낸다')
   assert.deepEqual(cell(P.url, { url: 'https://a.test' }), { type: 'url', url: 'https://a.test' })
   assert.deepEqual(cell(P.url, { url: null }), { type: 'url', url: '' }, 'null 은 비우기')
   assert.deepEqual(cell(P.email, { email: 'b@a.test' }), { type: 'email', email: 'b@a.test' })
@@ -338,7 +347,8 @@ test('★ 거부 — 없는 옵션 · 계산 · 읽기 전용 · 봉투의 타�
     [P.date, { date: { start: '2026-03-05', end: '2026-03-01' } }, /\.date is invalid/],
     [P.date, { date: { start: '2026-03-05', time_zone: 'not a zone!' } }, /\.date\.time_zone is invalid/],
     [P.people, { people: [{ id: 'nope' }] }, /people\[0\]\.id should be a valid uuid/],
-    [P.files, { files: [{ name: 'a', type: 'external', external: { url: 'https://x' } }] }, /files\[0\]\.type `"external"` is not supported/],
+    [P.files, { files: [{ name: 'a', type: 'external', external: { url: 'javascript:alert(1)' } }] }, /files\[0\]\.external\.url should be an http or https URL/],
+    [P.files, { files: [{ type: 'external', external: { url: 'https://files.example.test/' } }] }, /files\[0\]\.name should be a non-empty string/],
     [P.files, { files: [{ type: 'file_upload', file_upload: { id: F1 } }] }, /files\[0\]\.name should be a non-empty string/],
     [P.email, { email: 'x'.repeat(300) }, /\.email is invalid/],
     [P.place, { place: { lat: 100, lon: 0, name: '극' } }, /\.place\.lat is invalid/],

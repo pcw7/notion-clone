@@ -228,7 +228,8 @@ async function copyFiles(ctx: SessionContext, token: string, tree: Tree, stored:
     const columns = db.material.columns.filter((c) => c.type === 'files')
     for (const row of db.material.rows) {
       for (const column of columns) {
-        const names = (row.cells[column.id] as { files?: readonly unknown[] } | undefined)?.files?.length ?? 0
+        // 올린 파일만 센다 — 바깥 링크(EF-1 · `url` 이 있다)는 `copyCell` 이 그대로 옮긴다
+        const names = (row.cells[column.id] as { files?: readonly { url?: unknown }[] } | undefined)?.files?.filter((f) => f.url === undefined).length ?? 0
         if (names === 0) continue
         if (row.cardFiles.includes(column.id)) {
           const copy = await read(row.id, 'card', column.id)

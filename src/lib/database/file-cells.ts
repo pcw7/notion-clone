@@ -27,8 +27,10 @@ export async function fileIssuesIn(
   const ok = new Set(known.map((row) => row.id))
   const issues: ValidationIssue[] = []
   for (const cell of cells) {
-    for (const [i, id] of fileIdsOf(cell.value).entries()) {
-      if (!ok.has(id.toLowerCase())) issues.push({ path: `cells.${cell.propertyId}.files[${i}].id`, message: '이 워크스페이스의 파일이 아닙니다' })
+    if (cell.value.type !== 'files') continue
+    // 자리는 칸의 차례 — 바깥 링크(EF-1)가 섞여도 어긋나지 않게
+    for (const [i, file] of cell.value.files.entries()) {
+      if ('id' in file && !ok.has(file.id.toLowerCase())) issues.push({ path: `cells.${cell.propertyId}.files[${i}].id`, message: '이 워크스페이스의 파일이 아닙니다' })
     }
   }
   return issues

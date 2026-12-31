@@ -10,6 +10,7 @@
 import type { RichTextRun } from '../../lib/contracts/rich-text.ts'
 import { contactHref } from '../../lib/database/contact-links.ts'
 import { dateTitleOf, formatDateAs } from '../../lib/database/date-format.ts'
+import { isFileLinkUrl } from '../../lib/database/file-chip.ts'
 import type { DateValue } from '../../lib/database/property-types.ts'
 import type { ShowAs } from '../../lib/database/gauge.ts'
 import { formatNumber } from '../../lib/database/number-format.ts'
@@ -29,8 +30,9 @@ export type PublicCell =
   | { readonly kind: 'text'; readonly text: string; readonly title?: string; readonly gauge?: { readonly value: number; readonly showAs: ShowAs } }
   /** URL · 이메일 · 전화(PT-2) — `href` 는 걸 수 있는 글일 때만(아니면 글로 그린다). */
   | { readonly kind: 'contact'; readonly type: ContactType; readonly text: string; readonly href: string | null }
-  /** 파일과 미디어(PT-4) — 이름만. 공개 파일 길은 블록 단위라 칸의 파일은 아직 열 수 없다(링크 없이 글로). */
-  | { readonly kind: 'files'; readonly names: readonly string[] }
+  /** 파일과 미디어(PT-4) — 올린 파일은 이름만(공개 파일 길은 블록 단위라 아직 열 수 없다). */
+  /** `url` 이 있으면 바깥 링크(EF-1) — 올린 파일은 이름만. */
+  | { readonly kind: 'files'; readonly files: readonly { readonly name: string; readonly url?: string }[] }
   | { readonly kind: 'empty' }
 
 const EMPTY: PublicCell = { kind: 'empty' }
@@ -80,11 +82,14 @@ export function publicCell(column: PublicColumn, value: unknown, uniqueSeq: numb
       return text === '' ? EMPTY : { kind: 'contact', type: column.type, text, href: contactHref(column.type, text) }
     }
     case 'files': {
-      const names = (Array.isArray(cell.files) ? cell.files : []).flatMap((f) => {
-        const name = record(f)?.name
-        return typeof name === 'string' && name !== '' ? [name] : []
+      const files = (Array.isArray(cell.files) ? cell.files : []).flatMap((f) => {
+        const entry = record(f)
+        const name = entry?.name
+        const url = entry?.url
+        if (typeof name !== 'string' || name === '') return []
+        return [isFileLinkUrl(url) ? { name, url } : { name }]
       })
-      return names.length === 0 ? EMPTY : { kind: 'files', names }
+      return files.length === 0 ? EMPTY : { kind: 'files', files }
     }
     // 장소(MP-1) — 이름만(글로)
     case 'place': {

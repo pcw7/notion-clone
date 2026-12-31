@@ -245,7 +245,7 @@ function cellClaims(writes: readonly ApiWrite[], schema: readonly ApiProperty[])
   return writes.flatMap((w) => {
     if (w.kind !== 'cell' || w.value.type !== 'files') return []
     const name = schema.find((p) => p.id === w.propertyId)?.name ?? w.propertyId
-    return w.value.files.map((f, i) => ({ id: f.id, path: `body.properties.${name}.files[${i}]` }))
+    return w.value.files.flatMap((f, i) => ('id' in f ? [{ id: f.id, path: `body.properties.${name}.files[${i}]` }] : []))
   })
 }
 

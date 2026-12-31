@@ -19,7 +19,8 @@ import type { GalleryAspect, GalleryCover, GalleryLayout, GallerySize } from '..
 import type { GroupBy } from '../database/group.ts'
 import type { MapLayout } from '../database/map.ts'
 import type { VerticalLinesConfig } from '../database/vertical-lines.ts'
-import type { CellValue } from '../database/property-types.ts'
+import type { CellValue, FileRef } from '../database/property-types.ts'
+import { isFileLinkUrl, isImageName } from '../database/file-chip.ts'
 import { DEFAULT_TIMELINE_SHOW_TABLE, type TimelineLayout, type TimelineZoom } from '../database/timeline.ts'
 import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { MAX_TITLE_LENGTH } from '../block/page.ts'
@@ -266,10 +267,28 @@ export type CellContext = {
   readonly pin: { readonly lat: number; readonly lng: number } | null
 }
 
+/**
+ * 파일 칸 — 바깥 링크(EF-1)는 그대로 · 올린 파일은 옮긴 것만. 공개 값의 올린 파일은 이름뿐이라, 옮긴 카드의 첫 이미지는 그림 이름의 첫 자리
+ * (없으면 첫 올린 파일 자리)에 끼운다 — 링크와의 차례를 지키려는 것이다.
+ */
+function copyFiles(shown: unknown, context: CellContext): FileRef[] {
+  const entries = (Array.isArray(shown) ? shown : []) as readonly ({ name?: unknown; url?: unknown } | null)[]
+  const uploaded = entries.flatMap((f, i) => (f !== null && f.url === undefined && typeof f.name === 'string' ? [{ i, name: f.name }] : []))
+  const at = (uploaded.find((f) => isImageName(f.name)) ?? uploaded[0])?.i
+  const copies: FileRef[] = context.files.map(({ id, name }) => ({ id, name }))
+  const out = entries.flatMap((f, i): FileRef[] => {
+    if (i === at) return copies
+    const { name, url } = f ?? {}
+    return typeof name === 'string' && isFileLinkUrl(url) && context.portable(url) ? [{ url, name }] : []
+  })
+  return at === undefined ? [...out, ...copies] : out
+}
+
 /** 공개 칸 값 → 저장할 값. 아는 칸만 새로 짓는다(없으면 null). 값을 새로 매기는 타입(시각 · ID)은 칸이 없다. */
 export function copyCell(column: PublicColumn, raw: unknown, context: CellContext): CellValue | null {
   if (column.type === 'files') {
-    return context.files.length === 0 ? null : { type: 'files', files: context.files.map(({ id, name }) => ({ id, name })) }
+    const files = copyFiles((raw as { files?: unknown } | null)?.files, context)
+    return files.length === 0 ? null : { type: 'files', files }
   }
   const value = (raw ?? null) as Record<string, unknown> | null
   if (value === null) return null
