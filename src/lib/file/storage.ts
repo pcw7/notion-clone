@@ -146,7 +146,7 @@ export function fileStorage(): FileStorage {
   return shared
 }
 
-/** 테스트에서 드라이버를 갈아끼운다. */
+/** 시험용 — 드라이버를 갈아끼운다. */
 export function setFileStorage(storage: FileStorage | null): void {
   shared = storage
 }

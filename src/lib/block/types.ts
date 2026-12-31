@@ -49,7 +49,6 @@ export const MVP_BLOCK_TYPES = [
   'divider',
   'image',
 ] as const
-export type MvpBlockType = (typeof MVP_BLOCK_TYPES)[number]
 
 /**
  * 본문 편집기가 만드는 블록 타입 — MVP 12종 + 그 뒤에 더한 것(잔여 묶음 8a-1 의 `code`). 편집기(스키마 · `/` 메뉴 · 입력 규칙 ·
@@ -120,8 +119,6 @@ export type RefBlockType = typeof PAGE_TYPE | typeof DATABASE_TYPE
 export function isRefType(t: unknown): t is RefBlockType {
   return t === PAGE_TYPE || t === DATABASE_TYPE
 }
-
-const MVP_SET: ReadonlySet<string> = new Set(MVP_BLOCK_TYPES)
 
 export type BlockTypeSpec = {
   /** rich text 를 담는가. divider·image 는 아니다. */
@@ -317,17 +314,6 @@ export function acceptsChildren(type: BlockType, properties?: unknown): boolean 
   return specOf(type).canHaveChildren || isToggleableHeading(type, properties)
 }
 
-export function isMvpBlockType(t: unknown): t is MvpBlockType {
-  return typeof t === 'string' && MVP_SET.has(t)
-}
-
-const BODY_SET: ReadonlySet<string> = new Set(BODY_BLOCK_TYPES)
-
-/** 본문 편집기가 만드는 타입인가(`BODY_BLOCK_TYPES`). `page` · `unsupported` 는 아니다. */
-export function isBodyBlockType(t: unknown): t is BodyBlockType {
-  return typeof t === 'string' && BODY_SET.has(t)
-}
-
 export function isKnownBlockType(t: unknown): t is BlockType {
   return typeof t === 'string' && t in BLOCK_TYPES
 }
@@ -385,7 +371,7 @@ export function wrapUnsupported(
 }
 
 /**
- * 감싼 것을 원본으로 되돌린다 — 감싸기가 잃는 것이 없음을 시험이 이것으로 본다. 제품은 아직 부르지 않는다: 모르는 타입은 **감싼 채로 저장되고**
+ * 시험용 — 감싼 것을 원본으로 되돌린다. 감싸기가 잃는 것이 없음을 시험이 이것으로 본다. 제품은 아직 부르지 않는다: 모르는 타입은 **감싼 채로 저장되고**
  * 원본은 payload 에 통째로 남는다. 그 타입을 나중에 알게 되면 이것으로 푼다.
  *
  * @returns unsupported 가 아니면 `null`.

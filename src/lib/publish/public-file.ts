@@ -179,11 +179,6 @@ export async function findPublicBlockFile(token: string, blockId: string, kind: 
  *
  * 그래서 공개 주소를 알아도 다른 이모지를 찍어 읽을 수 없고, 본문에서 지우거나 이모지를 지우면 그 주소도 닫힌다. 열 수 없으면 null.
  */
-export async function readPublicEmojiFile(token: string, blockId: string, emojiId: string): Promise<PublicFile | null> {
-  return readBytesOf(await findPublicEmojiFile(token, blockId, emojiId))
-}
-
-/** 위와 같다 — 바이트 없이 행만(R2-2). */
 export async function findPublicEmojiFile(token: string, blockId: string, emojiId: string): Promise<PublicFileRef | null> {
   if (!isUuid(blockId) || !isUuid(emojiId)) return null
   const wanted = emojiId.toLowerCase()

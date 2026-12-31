@@ -18,7 +18,8 @@ import { withReadTransaction } from '../db/tx.ts'
 import { readableScopes, SCOPE_CANDIDATES_SQL } from '../permissions/effective.ts'
 import { createPage, titleFromPlainText } from './page.ts'
 import { listPageTree, PAGE_TREE_WHERE } from './page-tree.ts'
-import { listTrash, TRASH_LIST_WHERE, trashPage } from './trash.ts'
+import { TRASH_LIST_WHERE, trashPage } from './trash.ts'
+import { listTrash } from '../testing/list-trash.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 const BODY_BLOCKS = 3000

@@ -20,7 +20,7 @@ import { setWorkspacePlan } from '../billing/plan.ts'
 import { query } from '../db/pool.ts'
 import type { BlockId } from '../ids.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { resolvePublicPage } from './public-access.ts'
+import { resolvePublicPage } from '../testing/public-page.ts'
 import { MAX_LINK_EXPIRY_MS, publishPage, readPublishState, unpublishPage, updatePublicLink } from './public-link.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

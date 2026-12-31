@@ -78,7 +78,7 @@ function transport(): 'console' | 'none' {
 const OUTBOX_LIMIT = 100
 const outbox: AccountNotice[] = []
 
-/** 콘솔 transport 가 이 프로세스에서 보낸 알림(최근 100개) — 시험이 읽는다. 운영 transport 는 남기지 않는다. */
+/** 콘솔 transport 가 이 프로세스에서 보낸 알림(최근 100개) — 시험용(검사가 읽는다). 운영 transport 는 남기지 않는다. */
 export function consoleOutbox(): readonly AccountNotice[] {
   return outbox
 }

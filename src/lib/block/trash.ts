@@ -478,7 +478,7 @@ const TITLE_SQL = `coalesce(nullif((SELECT string_agg(r.run ->> 'plain_text', ''
 
 /**
  * 휴지통의 줄을 읽는다 — 페이지 · 데이터베이스(삭제 루트)와 data source 를 `(trashed_at 내림, id)` 한 차례로. **권한 스코프 · 거르기 · 커서가
- * 모두 SQL 안에 있다**(걸러 낸 뒤 자르면 빈 쪽이 나온다). `limit` 이 null 이면 전부.
+ * 모두 SQL 안에 있다**(걸러 낸 뒤 자르면 빈 쪽이 나온다).
  */
 async function readTrashRows(
   tx: Tx,
@@ -486,7 +486,7 @@ async function readTrashRows(
   scopes: readonly string[],
   filters: TrashFilters,
   cursor: TrashCursor | null,
-  limit: number | null,
+  limit: number,
 ): Promise<TrashDbRow[]> {
   const params: unknown[] = [ctx.workspaceId, scopes]
   const param = (value: unknown): string => `$${params.push(value)}`
@@ -585,27 +585,7 @@ function toEntry(row: TrashDbRow): TrashEntry {
   }
 }
 
-/**
- * 휴지통 목록 — **삭제 루트만**.
- *
- * F-11-05: *"휴지통 목록에는 삭제 루트만 노출되어야 한다(자식 수천 개가
- * 목록에 쏟아지면 안 됨)."* `trash_root_id = id` 가 곧 "이 삭제 조작의 루트"다.
- *
- * F-11-05 가 "권한 필터 누락 시 제목 유출"이라고 못박은 지점이라 볼 수 있는 스코프로 거른다(W6-b · §3.3-32).
- *
- * 전부를 읽는다 — 화면은 `listTrashPage`(쪽)와 `countTrash`(수)를 쓴다(TF-1). 술어는 셋이 같다.
- */
-export async function listTrash(ctx: SessionContext): Promise<TrashEntry[]> {
-  // ★ W6-b: 휴지통도 권한으로 거른다. F-11-05 가 "권한 필터 누락 시 제목 유출"을
-  //    못박았고, 휴지통은 **지워진 페이지의 제목이 모이는 곳**이라 더 위험하다.
-  const rows = await withReadTransaction(async (tx) => {
-    const scopes = await readableScopes(tx, ctx)
-    return scopes.length === 0 ? [] : readTrashRows(tx, ctx, scopes, NO_TRASH_FILTERS, null, null)
-  })
-  return rows.map(toEntry)
-}
-
-/** 사이드바의 "휴지통 (n)" — `listTrash` 의 길이와 같은 값을 줄을 읽지 않고 센다(TF-1). */
+/** 사이드바의 "휴지통 (n)" — `listTrashPage` 를 끝까지 넘긴 길이와 같은 값을 줄을 읽지 않고 센다(TF-1). */
 export async function countTrash(ctx: SessionContext): Promise<number> {
   return withReadTransaction(async (tx) => {
     const scopes = await readableScopes(tx, ctx)
@@ -631,7 +611,12 @@ export type TrashPage = {
   readonly nextCursor: string | null
 }
 
-/** 거른 휴지통의 한 쪽과 각 줄의 원래 자리 · 지운 사람(TF-1 · F-11-05 · 정본 §3.4 [보강 TF-1]). */
+/**
+ * 거른 휴지통의 한 쪽과 각 줄의 원래 자리 · 지운 사람(TF-1 · F-11-05 · 정본 §3.4 [보강 TF-1]).
+ *
+ * **삭제 루트만** 선다 — F-11-05: *"휴지통 목록에는 삭제 루트만 노출되어야 한다(자식 수천 개가 목록에 쏟아지면 안 됨)."*
+ * 권한 필터가 빠지면 제목이 샌다 — 볼 수 있는 스코프로 거른다(W6-b · §3.3-32).
+ */
 export async function listTrashPage(
   ctx: SessionContext,
   filters: TrashFilters = NO_TRASH_FILTERS,

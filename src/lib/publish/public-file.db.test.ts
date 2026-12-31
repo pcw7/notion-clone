@@ -26,7 +26,8 @@ import { setFileStorage, type FileStorage } from '../file/storage.ts'
 import type { BlockId } from '../ids.ts'
 import { stopInheriting } from '../permissions/acl.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { readPublicBlockFile, readPublicEmojiFile } from './public-file.ts'
+import { readPublicBlockFile } from './public-file.ts'
+import { publicEmojiFileResponse } from './public-file-response.ts'
 import { publishPage, unpublishPage } from './public-link.ts'
 import { readPublicPage } from './public-read.ts'
 
@@ -238,8 +239,10 @@ describe('⑤ ★ 인라인 커스텀 이모지(7c-3c)', () => {
     return id
   }
   const emojiFill = async (token: string, blockId: string, emojiId: string) => {
-    const file = await readPublicEmojiFile(token, blockId, emojiId)
-    return file === null ? null : file.bytes[8]
+    const res = await publicEmojiFileResponse(token, blockId, emojiId)
+    if (res.status === 404) return null
+    assert.equal(res.status, 200)
+    return new Uint8Array(await res.arrayBuffer())[8]
   }
 
   test('그 블록의 제목에 지금 있는 이모지만 · 다른 이모지 · 닫힌 하위 · 모양이 틀린 id 는 없다 · 대문자 id 도 같다', async (t) => {

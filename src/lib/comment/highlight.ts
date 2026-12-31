@@ -88,7 +88,7 @@ type HighlightMeta = {
 
 export const commentHighlightKey = new PluginKey<HighlightState>('commentHighlight')
 
-/** 지금 그려진 하이라이트 — 검사가 본다. */
+/** 시험용 — 지금 그려진 하이라이트를 검사가 본다. */
 export function drawnHighlights(state: { plugins: unknown }): DecorationSet {
   return commentHighlightKey.getState(state as never)?.set ?? DecorationSet.empty
 }

@@ -33,7 +33,7 @@ import * as Y from 'yjs'
 import type { Transaction } from '@tiptap/pm/state'
 import type { Node as PmNode } from '@tiptap/pm/model'
 
-import { revokeSession } from '../auth/session.ts'
+import { revokeTokens } from '../auth/accounts.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { savePageBody } from '../block/save-page-body.ts'
 import { textRun } from '../contracts/rich-text.ts'
@@ -489,7 +489,7 @@ describe('⑥ 닫는다', () => {
     await waitFor('끊겼다', () => !me.connection.snapshot().online)
     edit(me.doc(), typeAt(blockId, '로그인 뒤 '))
     await waitFor('보존본에 썼다', () => store.entries.size === 1)
-    await revokeSession(member.token)
+    await revokeTokens([member.token], 'user_logout')
 
     me.gate.offline = false
     await waitFor('닫았다', () => me.connection.snapshot().closed === 'login')

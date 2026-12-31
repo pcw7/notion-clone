@@ -245,7 +245,7 @@ export function readRelationConfig(raw: unknown): RelationConfig | null {
   }
 }
 
-/** 캐시가 싣는 relation 칸의 앞쪽 개수. 마이그레이션 0024 의 `rn <= 25` 와 **같은 수**여야 한다. */
+/** 시험용(SQL 의 수를 굳힌다) — 캐시가 싣는 relation 칸의 앞쪽 개수. 마이그레이션 0024 의 `rn <= 25` 와 **같은 수**여야 한다. */
 export const RELATION_CACHE_LIMIT = 25
 
 /**

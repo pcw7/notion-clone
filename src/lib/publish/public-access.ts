@@ -24,7 +24,7 @@
  * 휴지통을 익명에게 구별해 주면 그 주소가 무엇이었는지를 알려 준다.
  */
 
-import { withReadTransaction, type Tx } from '../db/tx.ts'
+import type { Tx } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
 import { PUBLIC_TOKEN_PATTERN, type AiCrawler, type RobotsDirective } from './public-token.ts'
 
@@ -82,14 +82,9 @@ const NOT_FOUND = { ok: false, reason: 'not_found' } as const
 /**
  * 토큰과(하위 페이지면) 그 페이지 id 로 공개 페이지를 연다. `pageId` 가 없으면 루트다.
  *
- * 한 스냅샷에서 읽는다 — 정책 · 게시 · 사슬이 같은 시점의 사실이다.
+ * 부르는 쪽의 트랜잭션에서 읽는다 — 공개 화면은 판정과 같은 스냅샷에서 본문을 읽는다(`public-read.ts`). 정책 · 게시 · 사슬이 같은 시점의
+ * 사실이다.
  */
-export async function resolvePublicPage(token: string, pageId?: string): Promise<PublicAccess> {
-  if (!PUBLIC_TOKEN_PATTERN.test(token) || (pageId !== undefined && !isUuid(pageId))) return NOT_FOUND
-  return withReadTransaction((tx) => resolvePublicPageIn(tx, token, pageId))
-}
-
-/** `resolvePublicPage` 의 트랜잭션 안쪽 — 공개 화면이 판정과 같은 스냅샷에서 본문을 읽으려고 부른다(`public-read.ts`). */
 export async function resolvePublicPageIn(tx: Tx, token: string, pageId?: string): Promise<PublicAccess> {
   if (!PUBLIC_TOKEN_PATTERN.test(token) || (pageId !== undefined && !isUuid(pageId))) return NOT_FOUND
   const root = await tx.queryMaybe<RootRow>(
@@ -133,7 +128,7 @@ export async function resolvePublicPageIn(tx: Tx, token: string, pageId?: string
 /**
  * 이 루트의 토큰으로 열 수 있는 페이지 — 하위 페이지 참조 · 페이지 멘션을 링크로 둘지 공개 화면이 묻는다. 루트 자신도 열 수 있다.
  *
- * 조건은 `resolvePublicPage` 의 사슬 조건 그대로다(정본 [정정] 웹 게시 ③ — 루트 아래 · 상속이 끊기지 않음 · 사슬 전체가 `live` ·
+ * 조건은 `resolvePublicPageIn` 의 사슬 조건 그대로다(정본 [정정] 웹 게시 ③ — 루트 아래 · 상속이 끊기지 않음 · 사슬 전체가 `live` ·
  * 제한 · 테이크다운 없음 · 페이지). 게시 · 정책 · 만료는 부르는 쪽이 루트에서 이미 봤다.
  */
 export async function openablePagesIn(tx: Tx, workspaceId: string, rootId: string, ids: readonly string[]): Promise<ReadonlySet<string>> {

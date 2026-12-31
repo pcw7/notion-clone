@@ -20,7 +20,7 @@ import { test, describe, before, after, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
-import { revokeSession } from '../auth/session.ts'
+import { revokeTokens } from '../auth/accounts.ts'
 import { hashSessionToken } from '../auth/session-context.ts'
 import { movePage } from '../block/move-page.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
@@ -178,7 +178,7 @@ describe('① 권한 · 본문을 바꾸는 쓰기가 신호를 보낸다 · ②
     await query(`UPDATE workspace_member SET status = 'suspended' WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, member.userId])
     expected.push(access(workspaceId))
 
-    await revokeSession(member.token)
+    await revokeTokens([member.token], 'user_logout')
     expected.push({ kind: 'session', userId: member.userId })
 
     await query(`DELETE FROM user_session WHERE token_hash = $1`, [hashSessionToken(member.token)])

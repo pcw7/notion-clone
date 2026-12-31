@@ -10,7 +10,7 @@ import { withReadTransaction } from '../db/tx.ts'
 const checked = new Set<string>()
 let warned = false
 
-/** 시험이 처음 상태로 돌린다. */
+/** 시험용 — 처음 상태로 돌린다. */
 export function resetRegionBlobCheck(): void {
   checked.clear()
   warned = false

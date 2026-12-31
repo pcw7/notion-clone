@@ -107,7 +107,7 @@ import { verificationBadgeSql, type VerificationBadge } from '../database/verifi
 /**
  * 기본 결과 수.
  *
- * `pagination.ts` 의 `DEFAULT_PAGE_SIZE`(100)를 쓰지 않는다. F-07-01 이 검색
+ * 목록의 흔한 기본(100)을 쓰지 않는다. F-07-01 이 검색
  * 표면의 상한을 따로 적어 뒀다 — MCP 의 `notion-search`·`notion-ai-search` 가
  * *"up to 50 results"*, REST `/v1/search` 권고가 *"Lowering page_size from the
  * default of 100 can accelerate results"*. 빠른 이동 오버레이가 화면에 25건

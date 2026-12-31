@@ -38,15 +38,10 @@ export const ADMIN_QUERY_AUDIT_MAX = 200
 
 // ── 공개 범위 ─────────────────────────────────────────────────────────
 
-/** 한 페이지에 걸린 공유 항목 하나(직접 · 상속 모두). */
-export type ShareEntry = {
-  readonly principalType: 'user' | 'group' | 'teamspace' | 'workspace_everyone'
-  /** `user` 일 때 그 사람의 이 워크스페이스에서의 역할 — 멤버가 아니면 null. 사람이 아닌 주체는 null. */
-  readonly memberRole: string | null
-  /** 그 항목의 사람이 이 페이지를 만든 사람이다(만든 사람 자신의 항목은 공유로 세지 않는다). */
-  readonly isCreator: boolean
-}
-
+/**
+ * 사실 셋. 외부 · 내부는 `admin-content.ts` 의 SQL 이 공유 항목에서 센다 — 게스트이거나 멤버가 아닌 사람은 외부 · 그 밖의 사람 · 그룹 ·
+ * 팀스페이스 · 모두는 내부(만든 사람 자신의 항목은 세지 않는다).
+ */
 export type AudienceFacts = { readonly published: boolean; readonly external: boolean; readonly internal: boolean }
 
 /** 사다리 — 가장 넓은 칸 하나. */
@@ -55,26 +50,6 @@ export function audienceOf(facts: AudienceFacts): AdminAudience {
   if (facts.external) return 'external'
   if (facts.internal) return 'internal'
   return 'private'
-}
-
-/** 공유 항목들 → 사실 둘(외부 · 내부). 게스트이거나 멤버가 아닌 사람은 외부 · 그 밖의 사람 · 그룹 · 팀스페이스 · 모두는 내부. */
-export function factsOfEntries(entries: readonly ShareEntry[], published: boolean): AudienceFacts {
-  let external = false
-  let internal = false
-  for (const entry of entries) {
-    if (entry.principalType !== 'user') {
-      internal = true
-      continue
-    }
-    if (entry.isCreator) continue
-    if (entry.memberRole === null || entry.memberRole === 'guest') external = true
-    else internal = true
-  }
-  return { published, external, internal }
-}
-
-export function audienceOfEntries(entries: readonly ShareEntry[], published: boolean): AdminAudience {
-  return audienceOf(factsOfEntries(entries, published))
 }
 
 // ── 필터 ──────────────────────────────────────────────────────────────

@@ -111,7 +111,7 @@ export async function answerTreePoll(workspaceId: string, userId: string, since:
   return { changed: since === null || treeChangedSince(workspaceId, userId, since), at }
 }
 
-/** 허브의 연결을 닫고 기억을 비운다 — 시험이 끝날 때 부른다(열린 LISTEN 이 프로세스를 붙잡지 않게). */
+/** 시험용 — 허브의 연결을 닫고 기억을 비운다. 시험이 끝날 때 부른다(열린 LISTEN 이 프로세스를 붙잡지 않게). */
 export async function closeTreeFeed(): Promise<void> {
   const h = hub()
   const feed = h.feed

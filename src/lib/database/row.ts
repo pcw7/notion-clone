@@ -66,7 +66,6 @@ import { toPlainText, type ValidationIssue } from '../contracts/rich-text.ts'
 import { indexPageTitle } from '../search/index-page.ts'
 import {
   deriveSidecars,
-  emptyValue,
   isEmptyValue,
   isMvpPropertyType,
   optionValue,
@@ -935,39 +934,6 @@ async function planDependencyShift(
     }
   }
   return { ok: true, moves }
-}
-
-/**
- * 셀을 비운다.
- *
- * **행을 지우지 않는다.** 빈 값으로 덮어쓴다 — 타입별로 "비어 있다"의 모양이
- * 다르므로(`emptyValue`) 행을 지우는 것과 다르다. 특히 `checkbox` 는 빈 값이
- * `false` 라서 행을 지우면 `equals false` 필터에서 빠진다.
- */
-export async function clearCell(
-  ctx: SessionContext,
-  rowId: string,
-  propertyId: string,
-): Promise<RowResult<RowSummary>> {
-  return withReadTransaction(async (tx) => {
-    const meta = await tx.queryMaybe<{ type: string }>(
-      `SELECT pr.type
-         FROM page p
-         JOIN block b ON b.id = p.id
-         JOIN property pr ON pr.data_source_id = p.data_source_id AND pr.id = $2
-        WHERE p.id = $1 AND b.workspace_id = $3 AND pr.deleted_at IS NULL`,
-      [rowId, propertyId, ctx.workspaceId],
-    )
-    if (meta === null) return { ok: false, reason: 'not_found' } as const
-    if (!isMvpPropertyType(meta.type)) return { ok: false, reason: 'unknown_property' } as const
-    return { type: meta.type }
-  }).then((pre) =>
-    isRowFailure(pre)
-      ? pre
-      : updateCells(ctx, rowId, {
-          cells: [{ propertyId, value: emptyValue(pre.type as MvpPropertyType) }],
-        }),
-  )
 }
 
 // ── 조회 ──────────────────────────────────────────────────────────────

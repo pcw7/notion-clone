@@ -39,7 +39,7 @@
  * 협업 서버 · 위임 자동화를 한꺼번에 닫는다. 세션 없는 길(공개 게시 · 폼 · 워커의 고르기)은 각자 같은 조건을 묻는다.
  */
 
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash } from 'node:crypto'
 
 import type { SessionId, UserId, WorkspaceId } from '../ids.ts'
 import { asSessionId, asUserId, asWorkspaceId } from '../ids.ts'
@@ -153,14 +153,6 @@ export type SessionResolution =
  */
 export function hashSessionToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex')
-}
-
-/** 해시 비교는 상수 시간으로. 길이가 다르면 즉시 false. */
-export function sessionTokenMatches(token: string, storedHash: string): boolean {
-  const a = Buffer.from(hashSessionToken(token), 'hex')
-  const b = Buffer.from(storedHash, 'hex')
-  if (a.length !== b.length) return false
-  return timingSafeEqual(a, b)
 }
 
 /**

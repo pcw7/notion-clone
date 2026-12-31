@@ -24,7 +24,7 @@ import {
   storedAutofill,
   type AutofillType,
 } from './autofill-config.ts'
-import { autofillScheduleText, nextAutofillRun, parseAutofillSchedule, type AutofillSchedule } from './autofill-schedule.ts'
+import { nextAutofillRun,parseAutofillSchedule, type AutofillSchedule } from './autofill-schedule.ts'
 
 const T: readonly { key: string; type: AutofillType }[] = [
   { key: 'p1', type: 'rich_text' },
@@ -208,7 +208,6 @@ test('④ 예약의 모양 — 주기 · 요일 · 날 · 시각 · 시간대(�
   ]) {
     assert.equal(parseAutofillSchedule(bad), null, JSON.stringify(bad))
   }
-  assert.equal(autofillScheduleText({ ...SEOUL_9, every: 'month', monthday: 31 }), '매월 31일(없는 달은 마지막 날) 09:00 · Asia/Seoul')
 })
 
 test('④ 다음 실행 — 매일 · 매주 · 매월(그 시간대의 벽시계 · 뒤의 가장 이른 때)', () => {

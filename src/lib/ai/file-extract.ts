@@ -27,7 +27,6 @@ import { readPdfPages } from './pdf-text.ts'
 export type ChatTextFormat = 'text' | 'markdown' | 'csv' | 'tsv' | 'json' | 'docx' | 'pptx' | 'xlsx' | 'pdf'
 /** 붙인 파일의 형식 — 글 형식 + 그림 넷(FI-3 · `chat-image.ts` — 줄에 바이트를 둔다). */
 export type ChatFileFormat = ChatTextFormat | ChatImageFormat
-export const CHAT_FILE_FORMATS: readonly ChatFileFormat[] = ['text', 'markdown', 'csv', 'tsv', 'json', 'docx', 'pptx', 'xlsx', 'pdf', 'png', 'jpeg', 'gif', 'webp']
 
 export type ChatFileFailure =
   | 'unsupported_type'
@@ -93,7 +92,7 @@ export function truncationMarker(kept: number): string {
   return `\n\n[… 파일이 길어 앞 ${kept.toLocaleString('en-US')}자까지만 읽었습니다]`
 }
 
-/** 꼬리표를 알아보는 정규식(테스트 · 화면용). */
+/** 시험용 — 꼬리표를 알아보는 정규식. */
 export const TRUNCATION_MARKER_PATTERN = /\n\n\[… 파일이 길어 앞 [\d,]+자까지만 읽었습니다\]$/
 
 // ── PDF 의 쪽(FI-2) ───────────────────────────────────────────────────

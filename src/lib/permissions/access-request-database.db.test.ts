@@ -32,9 +32,8 @@ import {
   noAccessState,
   outsiderNoAccessState,
   requestAccessAsOutsider,
-  requestEditAccess,
-  requestPageAccess,
 } from './access-request.ts'
+import { requestEditAccess, requestPageAccess } from '../testing/access-requests.ts'
 import { grantAccess } from './acl.ts'
 import { effectiveCaps } from './effective.ts'
 import { can } from './levels.ts'

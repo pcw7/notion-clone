@@ -28,7 +28,7 @@ export function enableRequestMemo(ctx: SessionContext): void {
   if (!memos.has(ctx)) memos.set(ctx, { cells: new Map(), hits: 0, misses: 0 })
 }
 
-/** 검사 · 진단용 — 켜져 있으면 적중 · 빗나감 수, 아니면 null. */
+/** 시험용 · 진단용 — 켜져 있으면 적중 · 빗나감 수, 아니면 null. */
 export function requestMemoStats(ctx: SessionContext): { readonly hits: number; readonly misses: number } | null {
   const memo = memos.get(ctx)
   return memo === undefined ? null : { hits: memo.hits, misses: memo.misses }

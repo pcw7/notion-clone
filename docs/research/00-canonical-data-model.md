@@ -1923,7 +1923,7 @@ CREATE TABLE access_request (
 **[보강] 공개 화면 — 무엇을 그리고 무엇을 가리는가** ⟨게시 · 공유 6a-2a · F-06-08 · F-17-11 / 마이그레이션 없음⟩
 
 > 마스터 §5.3 *"공개 렌더러는 앱 렌더러와 분리된 읽기 전용 SSR. 내부 조회 함수 재사용 금지"* 를 따른다. 공개 화면은 편집기를 띄우지
-> 않는 서버 화면이고, 읽기는 `publish/public-read.ts` 의 자기 질의뿐이다 — 판정은 [정정] 웹 게시 ③(`resolvePublicPage`) 하나.
+> 않는 서버 화면이고, 읽기는 `publish/public-read.ts` 의 자기 질의뿐이다 — 판정은 [정정] 웹 게시 ③(`resolvePublicPageIn`) 하나.
 > 순수 부품(행 → 문서 `rowsToDoc` · 목차 계산 · 표 셀 읽기 · KaTeX 래퍼)만 앱과 함께 쓴다.
 >
 > ① **주소** — 게시 루트는 `/p/{token}`, 공개 하위 페이지는 `/p/{token}/{pageId}`(같은 토큰 아래 — 토큰마다 열 수 있는 범위가 다르다).
@@ -2001,7 +2001,7 @@ CREATE UNIQUE INDEX ux_public_link_slug ON public_link (workspace_id, slug) WHER
 > 받아 같은 처리로 넘긴다(호스트를 경로로 바꾸는 것은 배포의 일 — 경로 꼴이 정본이다). 토큰 주소는 그대로 산다 — 사이트 주소는 **덧붙는
 > 이름**이지 공개의 정본이 아니다(공개 여부 · 만료 · 색인은 `public_link` 한 곳 — [정정] 웹 게시 ①).
 >
-> ② **판정은 토큰의 것** — 주소 → 워크스페이스 → 그 워크스페이스의 슬러그 → 그 링크의 토큰 → `resolvePublicPage`(만료 · 정책 · 휴지통 ·
+> ② **판정은 토큰의 것** — 주소 → 워크스페이스 → 그 워크스페이스의 슬러그 → 그 링크의 토큰 → `resolvePublicPageIn`(만료 · 정책 · 휴지통 ·
 > 모더레이션 · 사슬 — 모두 같다). 게시를 해제하면(`enabled = false`) 슬러그 주소도 닫힌다(슬러그는 남는다 — 다시 게시하면 다시 열린다).
 > 열 수 없는 이유를 말하지 않는다(404 — 토큰과 같다).
 >
@@ -2062,7 +2062,7 @@ CREATE UNIQUE INDEX ux_public_link_slug ON public_link (workspace_id, slug) WHER
 > 적었다 — 우리는 늘 NULL 이라 칸을 두지 않는다). 원문 IP · UA 도 남기지 않는다 — `AUTH_SECRET` 키의 HMAC 하나(`reporter_hash`)로
 > 같은 사람의 반복만 알아본다(17 *"허위 신고 — fingerprint 별 정확도"* 의 재료).
 >
-> ② **신고는 공개 경로로만 들어온다** — 토큰 · 페이지 id 를 받아 공개 화면과 같은 판정(`resolvePublicPage`)을 지난 페이지만. 비공개
+> ② **신고는 공개 경로로만 들어온다** — 토큰 · 페이지 id 를 받아 공개 화면과 같은 판정(`resolvePublicPageIn`)을 지난 페이지만. 비공개
 > 페이지는 신고할 길이 없다(17 *"비공개 페이지는 신고 버튼 자체가 없다"*). 만료된 링크도 신고할 수 없다(볼 수 없다).
 >
 > ③ **신고 시점 스냅샷** — 17 *"신고 접수 후 소유자가 내용을 수정 → 신고 시점 스냅샷을 첨부하지 않으면 검토가 불가능"*. 공개 화면이
@@ -4307,7 +4307,7 @@ CREATE UNIQUE INDEX ux_custom_emoji_name ON custom_emoji (workspace_id, name) WH
 > 때만 · 10초에 한 번. **확인 토큰이 곧 서명의 비밀**이다 — `secret_sealed`(AES-256-GCM · `AUTH_SECRET` 에서 HKDF 로 유도한 키 · info
 > `notion-clone/api-webhook-secret/v1` — 주소의 키와 다르다). 평문 칸이 없다(CHECK 가 봉인의 판 바이트를 본다) · 어떤 읽기 함수 · 감사 로그에도
 > 싣지 않는다.
-> **배달** — 아웃박스 `api_webhook_event`(구독 × 이벤트 한 줄 · **만드는 쪽의 트랜잭션에서** `emitApiWebhookEventIn` 으로 · 같은 이벤트는 모든
+> **배달** — 아웃박스 `api_webhook_event`(구독 × 이벤트 한 줄 · **만드는 쪽의 트랜잭션에서** `emitWebhookIn`(`webhook-emit.ts`)으로 · 같은 이벤트는 모든
 > 구독에 같은 `event_id`). 공용 스케줄러의 열 번째 소비자 `api_webhook_deliver`(남았으면 곧바로 · 아니면 5초 뒤)가 보낸다. 봉투는 노션의
 > 모양 `{ id, timestamp, workspace_id, workspace_name, subscription_id, integration_id, type, authors:[{id, type:'person'}], attempt_number,
 > entity:{id, type}, data }` — `integration_id` 는 토큰의 id · `accessible_by` 는 싣지 않는다(노션도 공개 통합에만) · 머리는

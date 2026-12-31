@@ -45,9 +45,8 @@ import {
   listAccessRequests,
   outsiderNoAccessState,
   requestAccessAsOutsider,
-  requestEditAccess,
-  requestPageAccess,
 } from './access-request.ts'
+import { requestEditAccess, requestPageAccess } from '../testing/access-requests.ts'
 import { grantAccess } from './acl.ts'
 import { canViewPage } from './effective.ts'
 

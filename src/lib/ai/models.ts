@@ -69,7 +69,7 @@ type CacheEntry = { readonly at: number; readonly ttl: number; readonly ids: rea
 const cache = new Map<string, CacheEntry>()
 const inflight = new Map<string, Promise<readonly string[] | null>>()
 
-/** 시험이 캐시를 비운다. */
+/** 시험용 — 캐시를 비운다. */
 export function clearModelListCache(): void {
   cache.clear()
   inflight.clear()

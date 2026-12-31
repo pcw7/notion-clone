@@ -63,7 +63,7 @@ export function webhookRetryDelayMs(failedAttempt: number, random: () => number 
   return Math.round(WEBHOOK_RETRY_BASE_MS * 2 ** (n - 1) * jitter)
 }
 
-/** 흔들기 없는 간격들 — 문서 · 검사가 읽는다. */
+/** 흔들기 없는 간격들 — 시험용(문서에 적은 간격을 검사가 굳힌다). */
 export const NOMINAL_RETRY_DELAYS_MS: readonly number[] = Array.from({ length: MAX_WEBHOOK_ATTEMPTS - 1 }, (_, i) => WEBHOOK_RETRY_BASE_MS * 2 ** i)
 
 export type WebhookAuthor = { readonly id: string; readonly type: 'person' }

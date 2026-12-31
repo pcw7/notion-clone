@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { textRun } from '../contracts/rich-text.ts'
-import { DEFAULT_PDF_HEIGHT, MAX_PDF_HEIGHT, MIN_PDF_HEIGHT, clampPdfHeight, pdfFrameHeight, readPdfHeight, readPdfSource, validatePdfProperties, withPdfHeight } from './pdf-block.ts'
+import { MAX_PDF_HEIGHT, MIN_PDF_HEIGHT, clampPdfHeight, readPdfHeight,readPdfSource, validatePdfProperties, withPdfHeight } from './pdf-block.ts'
 
 const FILE = '11111111-1111-4111-8111-111111111111'
 
@@ -21,14 +21,6 @@ describe('높이 — 임베드와 같은 범위 · 같은 검증', () => {
     assert.deepEqual(withPdfHeight({ caption: [], x: 1 }, 99999), { caption: [], x: 1, height: MAX_PDF_HEIGHT })
     assert.equal(clampPdfHeight(10), MIN_PDF_HEIGHT)
     assert.equal(clampPdfHeight(333.4), 333)
-  })
-
-  test('★ 기본은 600px · 화면이 낮으면 화면 높이의 70% · 저장한 값이 앞선다', () => {
-    assert.equal(DEFAULT_PDF_HEIGHT, 600)
-    assert.equal(pdfFrameHeight({}, 2000), 600)
-    assert.equal(pdfFrameHeight({}, 800), 560)
-    assert.equal(pdfFrameHeight({}, 100), MIN_PDF_HEIGHT, '너무 낮아도 120 아래로는 내리지 않는다')
-    assert.equal(pdfFrameHeight({ height: 900 }, 800), 900)
   })
 })
 

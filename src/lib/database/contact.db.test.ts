@@ -19,7 +19,8 @@ import { createDatabase } from './database.ts'
 import { addProperty } from './property.ts'
 import { getSchema } from './property-schema.ts'
 import { queryRows } from './query.ts'
-import { clearCell, createRow, updateCells } from './row.ts'
+import { createRow, updateCells } from './row.ts'
+import { emptyValue } from './property-types.ts'
 import type { FilterNode, SortKey } from './filter.ts'
 import type { CellValue } from './property-types.ts'
 
@@ -144,7 +145,7 @@ test('④ ★ 정렬 — 글 순서 · 빈 칸은 오름 · 내림 모두 맨 �
   assert.deepEqual(await s.names({ sorts: [{ property_id: s.link, direction: 'desc' }] }), ['ㄹ', 'ㄱ', 'ㄷ', 'ㄴ'])
 })
 
-test('⑤ ★ 비우기 — 빈 글을 쓰면 칸이 지워진다 · clearCell 도 같다', async (t) => {
+test('⑤ ★ 비우기 — 빈 글을 쓰면 칸이 지워진다 · 타입의 빈 값도 같다', async (t) => {
   if (skipReason) return t.skip(skipReason)
   const s = await setup()
   const id = await s.row('ㄱ', 'https://a.co')
@@ -155,7 +156,7 @@ test('⑤ ★ 비우기 — 빈 글을 쓰면 칸이 지워진다 · clearCell �
   assert.equal(await count(), '0', '빈 글 → 칸 없음')
   unwrap(await updateCells(s.boss.ctx, id, { cells: [{ propertyId: s.link, value: url('https://b.co') }] }))
   assert.equal(await count(), '1')
-  unwrap(await clearCell(s.boss.ctx, id, s.link))
-  assert.equal(await count(), '0', 'clearCell → 칸 없음')
+  unwrap(await updateCells(s.boss.ctx, id, { cells: [{ propertyId: s.link, value: emptyValue('url') }] }))
+  assert.equal(await count(), '0', '빈 값(emptyValue) → 칸 없음')
   assert.deepEqual(new Set(await s.names({ filter: { property_id: s.link, operator: 'is_empty' } })), new Set(['ㄱ']))
 })

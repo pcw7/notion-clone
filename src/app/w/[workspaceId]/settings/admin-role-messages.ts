@@ -33,7 +33,7 @@ export function adminRoleFailureMessage(reason: unknown): string {
   return typeof reason === 'string' && Object.hasOwn(FAILURE, reason) ? FAILURE[reason as AdminRoleErrorCode] : '처리하지 못했습니다.'
 }
 
-/** 거부 코드 전부 — 모든 코드에 문구가 있는지 시험이 센다. */
+/** 시험용 — 거부 코드 전부. 모든 코드에 문구가 있는지 시험이 센다. */
 export const ADMIN_ROLE_ERROR_CODES: readonly AdminRoleErrorCode[] = Object.keys(FAILURE) as AdminRoleErrorCode[]
 
 /** 체크박스의 권한 넷 — 이름 · 차례는 `admin-caps.ts` 의 것이다. */
