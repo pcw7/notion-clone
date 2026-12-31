@@ -306,6 +306,7 @@ export function BlockGutter({
   moveBlocks,
   inlineHost,
   databaseShape,
+  bookmarkMeta,
 }: {
   viewRef: RefObject<EditorView | null>
   /** 에디터를 감싼 프레임. 좌표의 기준이고, 드래그 중 흐림 표시를 다는 곳이다. */
@@ -333,6 +334,8 @@ export function BlockGutter({
   inlineHost?: Pick<InlineDatabaseHost, 'wideOf'>
   /** 본문 안의 데이터베이스의 모양(TI-1) — 블록 메뉴의 "페이지로 바꾸기" · "펼친 표로 바꾸기". 자세한 것은 `BlockMenuProps.databaseShape`. */
   databaseShape?: BlockMenuProps['databaseShape']
+  /** 북마크의 미리보기 다시 가져오기(BK-1 · 블록 메뉴). */
+  bookmarkMeta?: BlockMenuProps['bookmarkMeta']
 }) {
   const [hover, setHover] = useState<Hover | null>(null)
   const [guide, setGuide] = useState<Guide | null>(null)
@@ -763,6 +766,7 @@ export function BlockGutter({
           moveBlocks={moveBlocks}
           inlineHost={inlineHost}
           databaseShape={databaseShape}
+          bookmarkMeta={bookmarkMeta}
         />
       )}
 

@@ -10,6 +10,7 @@ import type { EditorState, Transaction } from '@tiptap/pm/state'
 import { ownHostsOf } from '../block/embed-origin.ts'
 import { blockLinkPath, setBlockColorCommand, setCodeViewSelectionCommand, setCodeWrapSelectionCommand, setQuoteSizeSelectionCommand, type BlockMenuAction } from './block-menu.ts'
 import { deleteBlockSelectionCommand, duplicateBlockSelectionCommand, isBlockSelection, turnSelectionIntoCommand } from './block-selection.ts'
+import { BOOKMARK_REFRESH_MESSAGES, type BookmarkMetaSource } from './bookmark-meta.ts'
 import { codeBlockInfo } from './code-block.ts'
 import type { CommandDeps } from './commands.ts'
 import { copyText } from './copy-text.ts'
@@ -43,10 +44,12 @@ export type BlockMenuRunContext = {
   }
   readonly inlineHost?: { readonly wideOf: (databaseId: string) => { readonly set: ((on: boolean) => void) | null } | null }
   readonly databaseShape?: { readonly set: (databaseId: string, inline: boolean) => void }
+  /** 북마크 카드의 기억(BK-1) — 다시 가져오기를 여기에 맡긴다. */
+  readonly bookmarkMeta?: Pick<BookmarkMetaSource, 'refresh'>
 }
 
 export function runBlockMenuAction(view: BlockMenuTarget, action: BlockMenuAction, context: BlockMenuRunContext): void {
-  const { deps, workspaceId, pageId, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape } = context
+  const { deps, workspaceId, pageId, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta } = context
   const dispatch = view.dispatch.bind(view)
 
   switch (action.kind) {
@@ -123,6 +126,9 @@ export function runBlockMenuAction(view: BlockMenuTarget, action: BlockMenuActio
       break
     case 'embed_swap':
       swapBookmarkEmbedCommand(action.blockId, ownHostsOf([window.location.origin]))(view.state, dispatch)
+      break
+    case 'bookmark_refresh':
+      void bookmarkMeta?.refresh(action.url).then((outcome) => onNotice(BOOKMARK_REFRESH_MESSAGES[outcome]))
       break
     case 'pdf_swap':
       // 메뉴가 서 있다는 것이 "올린 PDF" 라는 뜻이다(서기 전에 MIME 을 물었다) — 되돌릴 때는 높이만 버린다

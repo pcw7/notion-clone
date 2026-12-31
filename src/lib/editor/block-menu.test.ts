@@ -25,6 +25,7 @@ import {
   openBlockMenuCommand,
   revealBlockCommand,
   setBlockColorCommand,
+  withBookmarkRefreshItem,
   type MenuItem,
 } from './block-menu.ts'
 import { findContainerById } from './pm-blocks.ts'
@@ -453,6 +454,21 @@ describe('북마크 ↔ 임베드 바꾸기 (EM-3)', () => {
     const extPdf = select(stateOf([withProps(a, 'pdf', { source: external })]), a)
     assert.equal(item(blockMenuItems(extPdf, deps(), own), 'pdf_swap').enabled, true)
     assert.ok(run(extPdf, swapFilePdfCommand(a, () => false)) !== null)
+  })
+
+  test('★ 미리보기 다시 가져오기(BK-1) — 주소가 든 북마크 하나에만 "임베드로 바꾸기" 다음에 선다', () => {
+    const [a, b] = [nextId(), nextId()]
+    const marked = withProps(a, 'bookmark', { url: 'https://a.test/x' })
+    const one = select(stateOf([marked]), a)
+    const items = withBookmarkRefreshItem(one, blockMenuItems(one, deps(), own))
+    assert.equal(items[items.findIndex((i) => i.id === 'embed_swap') + 1]?.id, 'bookmark_refresh')
+    assert.deepEqual(item(items, 'bookmark_refresh').action, { kind: 'bookmark_refresh', url: 'https://a.test/x' })
+    const stands = (state: EditorState) => withBookmarkRefreshItem(state, blockMenuItems(state, deps(), own)).some((i) => i.id === 'bookmark_refresh')
+    assert.equal(stands(select(stateOf([withProps(a, 'bookmark', {})]), a)), false, '빈 북마크')
+    assert.equal(stands(select(stateOf([withProps(a, 'embed', { url: 'https://a.test' })]), a)), false, '임베드')
+    assert.equal(stands(select(stateOf([marked, withProps(b, 'bookmark', { url: 'https://b.test' })]), a, b)), false, '여럿')
+    // `/` 의 동작이 보는 목록에는 없다 — 블록 메뉴만 더한다
+    assert.equal(blockMenuItems(one, deps(), own).some((i) => i.id === 'bookmark_refresh'), false)
   })
 
   test('북마크 · 임베드 하나가 아니면 꺼진다', () => {

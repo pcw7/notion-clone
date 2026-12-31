@@ -25,12 +25,14 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
+import type { BookmarkMetaSource } from '@/lib/editor/bookmark-meta'
 import type { InlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import {
   blockMenuItems,
   databaseShapeMenuOf,
   firstEnabled,
   navigateMenu,
+  withBookmarkRefreshItem,
   type BlockMenuAction,
   type DatabaseWideMenu,
   type MenuCursor,
@@ -85,6 +87,8 @@ export type BlockMenuProps = {
     readonly canChangeLine: () => boolean
     readonly set: (databaseId: string, inline: boolean) => void
   }
+  /** 북마크 카드의 메타를 기억하는 곳(BK-1) — 있으면 "미리보기 다시 가져오기"가 선다(고칠 수 있는 편집기만). */
+  bookmarkMeta?: BookmarkMetaSource
 }
 
 /** 블록 하나를 골랐고 그것이 본문 안의 데이터베이스이며 이 사람이 "전체 폭"을 바꿀 수 있으면 그 값(FW-1) — 아니면 null(항목이 서지 않는다). */
@@ -99,10 +103,11 @@ function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): D
 /** 메뉴 맨 아래 "마지막 편집" 한 줄의 높이(`.blk-menu-foot`) — 메뉴를 연 뒤에 온다. */
 const EDIT_INFO_HEIGHT_PX = 29
 
-export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape }: BlockMenuProps) {
+export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
+  const refreshable = (items: MenuItem[]): MenuItem[] => (bookmarkMeta !== undefined && view.editable ? withBookmarkRefreshItem(view.state, items) : items)
   const buildItems = (pdfFiles: ReadonlySet<string>): MenuItem[] =>
-    withTableStructureItems(view.state, blockMenuItems(
+    refreshable(withTableStructureItems(view.state, blockMenuItems(
       view.state,
       deps,
       ownHostsOf([window.location.origin]),
@@ -120,7 +125,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
       listMenuItem(view.state),
       moveBlocks === undefined ? null : { suggesting: moveBlocks.suggesting, online: moveBlocks.online },
       onComment !== undefined,
-    ))
+    )))
   const [pdfFiles, setPdfFiles] = useState<ReadonlySet<string>>(() => new Set())
   // 연결 · 제안 모드가 바뀌면 "다른 페이지로 옮기기…"(MV-1)가 켜지고 꺼진다 — 그때와 PDF 임을 알았을 때만 다시 셈한다
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -207,7 +212,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
 
   // 실행은 `/` 의 동작(SA-1)과 함께 쓴다(`block-menu-run.ts`)
   const run = (action: BlockMenuAction): void =>
-    runBlockMenuAction(view, action, { deps, workspaceId, pageId, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape })
+    runBlockMenuAction(view, action, { deps, workspaceId, pageId, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta })
 
   const activate = (item: MenuItem): void => {
     if (!item.enabled) return
