@@ -23,7 +23,9 @@ import { uploadFile } from '../file/file.ts'
 import { makeFixture, probeDatabase, type Fixture } from '../testing/db-fixtures.ts'
 import { createDatabase } from './database.ts'
 import { duplicateDatabase } from './duplicate-database.ts'
+import { exportViewCsv } from '../export/view-csv.ts'
 import { addProperty } from './property.ts'
+import { duplicateRow } from './row-duplicate.ts'
 import { getSchema } from './property-schema.ts'
 import { queryRows } from './query.ts'
 import { createRow, updateCells } from './row.ts'
@@ -192,6 +194,59 @@ test('③ ★ 참조 장부 — 넣으면 +1 · 빼면 −1 · 같은 파일은 
   assert.deepEqual([await refCount(a), await refCount(b)], [refsA, refsB], 'purged 는 내리지 않는다')
   await runTrashHardDelete(new Date(Date.now() + 31 * 86_400_000), { workspaces: [fx.workspaceId] })
   assert.deepEqual([await refCount(a), await refCount(b)], [refsA - 1, refsB - 1], '물리 삭제가 −1')
+})
+
+test('⑥ ★ 바깥 링크(EF-1) — 섞인 칸의 차례 · 참조 장부 · 복제 · 템플릿 · CSV · 링크만 있는 칸의 영구 삭제', async (t) => {
+  if (skipReason) return t.skip(skipReason)
+  const s = await setup()
+  const a = await upload()
+  const link = { url: 'https://files.example.test/a/%EA%B3%84%ED%9A%8D.pdf', name: '=계획.pdf' }
+  const other = { url: 'https://files.example.test/b', name: 'b' }
+  const value = (...files: object[]) => ({ type: 'files', files })
+  const stored = async (rowId: string) => unwrap(await queryRows(fx.owner.ctx, s.ds, {})).rows.find((r) => r.id === rowId)!.properties[s.prop]
+  const row = await s.row()
+
+  unwrap(await s.put(row, value(link, { id: a, name: 'a' }, other)))
+  assert.deepEqual(await stored(row), value(link, { id: a, name: 'a' }, other), '넣은 차례 그대로')
+  assert.equal(await refCount(a), 1)
+  assert.equal((await s.put(row, value(link, { url: link.url, name: '다른 이름' }))).ok, false, '같은 주소 두 번')
+  assert.equal((await s.put(row, value({ url: 'javascript:alert(1)', name: 'x' }))).ok, false)
+  assert.equal((await s.put(row, value({ id: a, url: link.url, name: '둘 다' }))).ok, false)
+  assert.equal((await s.put(row, value({ url: 'https:files.example.test', name: 'x' }))).ok, false, '칸 가드에 걸릴 모양은 앱이 먼저 거절한다')
+  // 다른 워크스페이스의 파일 — 오류의 자리는 링크를 센 칸의 차례
+  const foreign = await s.put(row, value(link, { id: randomUUID(), name: '없는' }))
+  assert.equal(foreign.ok, false)
+  assert.match(JSON.stringify(foreign), /files\[1\]\.id/)
+
+  const view = s.db.defaultViewId
+  const csv = await exportViewCsv(fx.owner.ctx, view)
+  assert.ok(csv.ok)
+  assert.ok(JSON.stringify(csv).includes(`'=계획.pdf (${link.url}), a, b (${other.url})`), '링크는 `이름 (주소)` · 수식 막기를 지난다')
+
+  // 링크를 남기고 올린 파일을 빼면 −1
+  unwrap(await s.put(row, value(link)))
+  assert.equal(await refCount(a), 0)
+  unwrap(await s.put(row, value(link, { id: a, name: 'a' })))
+  assert.equal(await refCount(a), 1)
+
+  // 행 복제 · 템플릿 · 데이터베이스 복제 — 링크는 그대로, 올린 파일은 +1
+  const copy = unwrap(await duplicateRow(fx.owner.ctx, row))
+  assert.deepEqual(await stored(copy.row.id), value(link, { id: a, name: 'a' }))
+  const template = unwrap(await createTemplate(fx.owner.ctx, s.ds, { title: '틀' }))
+  unwrap(await s.put(template.id, value(other, { id: a, name: 'a' })))
+  const made = unwrap(await createRowFromTemplate(fx.owner.ctx, s.ds, template.id, {}))
+  assert.deepEqual(await stored(made.row.id), value(other, { id: a, name: 'a' }))
+  assert.equal(await refCount(a), 4, '행 · 복제한 행 · 템플릿 · 템플릿의 행')
+  unwrap(await duplicateDatabase(fx.owner.ctx, s.db.id, { content: true }))
+  assert.equal(await refCount(a), 8)
+
+  // 링크만 있는 칸의 영구 삭제
+  const only = await s.row([value(link) as CellValue])
+  await trashPage(fx.owner.ctx, asBlockId(only))
+  await purgePage(fx.owner.ctx, asBlockId(only))
+  await runTrashHardDelete(new Date(Date.now() + 31 * 86_400_000), { workspaces: [fx.workspaceId] })
+  assert.equal((await query(`SELECT 1 FROM page_property_value WHERE page_id = $1`, [only])).length, 0)
+  assert.equal(await refCount(a), 8, '다른 파일의 참조 수는 그대로')
 })
 
 test('④ ★ 칸이 가리키는 파일은 ref_count > 0 이라 GC 의 대상이 아니다(FS1) · 빼면 대상이 된다', async (t) => {

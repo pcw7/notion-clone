@@ -29,7 +29,7 @@ import type { FormulaValue } from '@/lib/formula/formula'
 import { formulaCell } from '@/lib/database/formula-plan'
 import { Highlighted } from './search-term'
 import { fileContentHref, isImageName } from '@/lib/database/file-chip'
-import type { AppPropertyType, CellValue, ContactType, FileRef, OptionColor, RelationValue, SelectOption } from '@/lib/database/property-types'
+import type { AppPropertyType, CellValue, ContactType, FileRef, OptionColor, RelationValue, SelectOption, UploadedFileRef } from '@/lib/database/property-types'
 
 // 타입 이름 라벨은 순수 모듈 하나에 둔다(AI 로 만들기 미리보기도 같은 글 — BA-2)
 export { TYPE_LABEL } from '@/lib/database/property-type-label'
@@ -191,6 +191,8 @@ export function PlaceCell({ name, address }: { name: string; address: string }) 
  *
  * 그림 파일의 칩을 **그냥** 누르면(Enter 포함) 크게 본다(IZ-2 · 정본 §3.4 [보강 IZ-2]) — 앵커는 그대로라 `Ctrl` · `Cmd` · `Shift` ·
  * 가운데 단추 · 오른쪽 메뉴는 새 탭이다. 깨진 그림 · 받는 동안 또 누름 · 받지 못함도 새 탭으로 물러선다.
+ *
+ * 바깥 링크(EF-1 · 정본 [보강 PT-1] ⑨)의 칩은 그 주소로 가는 앵커다 — 미리보기도 "크게 보기" 도 없다.
  */
 export function FileChips({ files, workspaceId }: { files: readonly FileRef[]; workspaceId?: string }) {
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
@@ -198,7 +200,7 @@ export function FileChips({ files, workspaceId }: { files: readonly FileRef[]; w
   /** 보는 창을 받는 중인 누름 — 그 사이의 다른 누름은 이것을 거두고 새 탭으로 간다. */
   const pending = useRef<object | null>(null)
 
-  const onChipClick = (event: MouseEvent<HTMLAnchorElement>, file: FileRef) => {
+  const onChipClick = (event: MouseEvent<HTMLAnchorElement>, file: UploadedFileRef) => {
     event.stopPropagation()
     const opener = event.currentTarget
     const thumb = opener.querySelector('img')
@@ -233,11 +235,36 @@ export function FileChips({ files, workspaceId }: { files: readonly FileRef[]; w
     <span className="flex min-w-0 flex-wrap gap-1" data-testid="db-files">
       {files.map((file) => {
         const label = <span className="min-w-0 truncate">{file.name}</span>
+        const key = 'id' in file ? file.id : file.url
+        // 바깥 링크(EF-1)는 화살표와 이름만 — 그림 미리보기를 그리지 않는다(표를 여는 것만으로 바깥 서버에 요청이 나가면 보는 사람의 IP 가 샌다)
+        const glyph = 'id' in file ? null : <span aria-hidden="true" className="flex-none text-neutral-400">↗</span>
         if (workspaceId === undefined) {
           return (
-            <span key={file.id} data-testid="db-file-chip" className="inline-flex max-w-full items-center rounded bg-neutral-100 px-1.5 py-0.5 text-xs dark:bg-neutral-800">
+            <span key={key} data-testid="db-file-chip" className="inline-flex max-w-full items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-xs dark:bg-neutral-800">
+              {glyph}
               {label}
             </span>
+          )
+        }
+        if (!('id' in file)) {
+          return (
+            <a
+              key={key}
+              href={file.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="db-file-chip"
+              data-link=""
+              aria-label={`바깥 링크 열기: ${file.name}`}
+              className="inline-flex max-w-full items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-xs hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700"
+              onClick={stop}
+              onMouseDown={stop}
+              onDoubleClick={stop}
+              onKeyDown={stop}
+            >
+              {glyph}
+              {label}
+            </a>
           )
         }
         const href = fileContentHref(workspaceId, file.id)

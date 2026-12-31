@@ -104,6 +104,16 @@ test('칸 — 아는 칸만 새로 짓는다 · 모르는 옵션 · 원본 id �
   assert.equal(copyCell(column('c', 'created_time'), { type: 'created_time' }, context), null)
 })
 
+test('파일 칸(EF-1) — 링크는 차례대로 · 옮긴 카드는 그림 이름의 자리 · 원본 id 가 든 주소는 뺀다', () => {
+  const context = { options: undefined, remapRuns: () => [], portable: (url: string) => !url.includes('source'), pin: null }
+  const link = (tail: string) => ({ url: `https://files.example.test/${tail}`, name: tail })
+  const shown = { type: 'files', files: [link('a'), { name: '메모.txt' }, { name: '사진.png' }, link('source'), link('b')] }
+  const column_ = column('f', 'files')
+  assert.deepEqual(copyCell(column_, shown, { ...context, files: [{ id: 'N', name: '사진.png' }] }), { type: 'files', files: [link('a'), { id: 'N', name: '사진.png' }, link('b')] })
+  assert.deepEqual(copyCell(column_, shown, { ...context, files: [] }), { type: 'files', files: [link('a'), link('b')] })
+  assert.equal(copyCell(column_, { type: 'files', files: [{ name: '메모.txt' }] }, { ...context, files: [] }), null)
+})
+
 test('장소 — 좌표는 지도의 핀이 준 것만 · 핀이 없는 열은 이름을 담은 글 열이 된다', () => {
   const context = { options: undefined, remapRuns: () => [], portable: () => true, files: [], pin: null }
   const seoul = { type: 'place', place: { name: '서울' } }

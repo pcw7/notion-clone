@@ -54,11 +54,19 @@ function CellView({ column, value, uniqueSeq, view, badge }: { column: PublicCol
     case 'files':
       return (
         <span data-testid="public-db-files" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '4px' }}>
-          {cell.names.map((name, i) => (
-            <span key={i} className="pub-option" data-testid="public-db-file">
-              {name}
-            </span>
-          ))}
+          {cell.files.map((file, i) =>
+            // 바깥 링크(EF-1)만 걸린다 — 올린 파일은 이름만
+            file.url === undefined ? (
+              <span key={i} className="pub-option" data-testid="public-db-file">
+                {file.name}
+              </span>
+            ) : (
+              <a key={i} className="pub-option" data-testid="public-db-file" href={file.url} target="_blank" rel="noopener noreferrer nofollow" aria-label={`바깥 링크 열기: ${file.name}`}>
+                <span aria-hidden="true">↗ </span>
+                {file.name}
+              </a>
+            ),
+          )}
         </span>
       )
     case 'checkbox':

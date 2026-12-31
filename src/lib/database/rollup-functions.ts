@@ -350,7 +350,7 @@ export function uniqueKey(v: CellValue): string | null {
     case 'phone_number':
       return `t:${v.phone_number}`
     case 'files':
-      return `f:${v.files.map((f) => f.id).join(' ')}`
+      return `f:${v.files.map((f) => ('id' in f ? f.id : f.url)).join(' ')}`
     case 'place':
       return `l:${v.place.name}|${v.place.lat}|${v.place.lng}`
   }

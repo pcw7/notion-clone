@@ -5,6 +5,7 @@
  */
 
 import { fileContentHref, isImageName } from './file-chip.ts'
+import type { FileRef } from './property-types.ts'
 
 /** `ImageViewer` 의 `ViewerImage` 와 같은 모양(화면 모듈을 끌어오지 않게 여기 따로 적는다). */
 export type FileCellImage = {
@@ -20,10 +21,11 @@ export type FileCellImage = {
  */
 export function fileCellImages(
   workspaceId: string,
-  files: readonly { readonly id: string; readonly name: string }[],
+  files: readonly FileRef[],
   fileId: string,
 ): { readonly images: readonly FileCellImage[]; readonly start: number } {
-  const pictures = files.filter((file) => isImageName(file.name))
+  // 올린 파일만 — 바깥 링크(EF-1)의 그림은 부르지 않는다
+  const pictures = files.flatMap((file) => ('id' in file && isImageName(file.name) ? [file] : []))
   const images = pictures.map((file): FileCellImage => {
     const src = fileContentHref(workspaceId, file.id)
     return { src, alt: file.name, caption: file.name, external: false, download: `${src}?download=1` }

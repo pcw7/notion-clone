@@ -194,7 +194,16 @@ export function propertyText(prop: unknown): string {
     case 'relation':
       return Array.isArray(value) ? value.map((r) => (isObject(r) && typeof r.id === 'string' ? r.id : '')).filter(Boolean).join(', ') : ''
     case 'files':
-      return Array.isArray(value) ? value.map((f) => (isObject(f) && typeof f.name === 'string' ? f.name : '')).filter(Boolean).join(', ') : ''
+      // 바깥 링크(EF-1)는 `이름 (주소)` — 올린 파일의 주소(서명)는 싣지 않는다
+      return Array.isArray(value)
+        ? value
+            .map((f) => {
+              if (!isObject(f) || typeof f.name !== 'string') return ''
+              return f.type === 'external' && isObject(f.external) && typeof f.external.url === 'string' ? `${f.name} (${f.external.url})` : f.name
+            })
+            .filter(Boolean)
+            .join(', ')
+        : ''
     case 'unique_id':
       return isObject(value) && typeof value.number === 'number' ? `${typeof value.prefix === 'string' ? `${value.prefix}-` : ''}${value.number}` : ''
     case 'formula':

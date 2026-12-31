@@ -54,6 +54,7 @@ import {
   type RichTextRun,
   type ValidationIssue,
 } from '../contracts/rich-text.ts'
+import { isFileLinkUrl } from './file-chip.ts'
 
 /**
  * 앱이 만드는 프로퍼티 타입. 스키마의 ENUM 은 24종이지만 여기가 실제 범위다.
@@ -325,7 +326,7 @@ export const PLACE_ADDRESS_MAX = 500
 
 /** 파일 칸이 가리키는 파일 id — 칸의 장부(`file.ref_count`)가 센다. */
 export function fileIdsOf(value: CellValue): string[] {
-  return value.type === 'files' ? value.files.map((f) => f.id) : []
+  return value.type === 'files' ? value.files.flatMap((f) => ('id' in f ? [f.id] : [])) : []
 }
 
 /**
@@ -381,8 +382,10 @@ export const DEFAULT_PROPERTY_TYPE: MvpPropertyType = 'rich_text'
 
 /** 옵션 참조. 셀은 **옵션 id** 를 가리킨다(이름 문자열이 아니다). */
 export type OptionRef = { readonly id: string }
-/** 파일 칸의 한 칸 — 올린 파일의 id · 보일 이름(PT-4). */
-export type FileRef = { readonly id: string; readonly name: string }
+/** 파일 칸의 한 칸 — 올린 파일의 id · 보일 이름(PT-4)이거나 바깥 링크의 주소 · 이름(EF-1). `'id' in f` 로 가른다. */
+export type UploadedFileRef = { readonly id: string; readonly name: string }
+export type LinkedFileRef = { readonly url: string; readonly name: string }
+export type FileRef = UploadedFileRef | LinkedFileRef
 /** 장소 칸의 한 칸 — 이름 · 주소(없으면 빈 글) · 위도 · 경도(MP-1). */
 export type PlaceRef = { readonly name: string; readonly address: string; readonly lat: number; readonly lng: number }
 
@@ -677,12 +680,21 @@ export function validateCellValue(
       const seen = new Set<string>()
       for (const [i, item] of list.entries()) {
         const f = typeof item === 'object' && item !== null && !Array.isArray(item) ? (item as Record<string, unknown>) : null
-        if (f === null || typeof f.id !== 'string' || !UUID.test(f.id)) return [{ path: `${path}.files[${i}].id`, message: '파일 id(uuid)가 필요합니다' }]
-        if (typeof f.name !== 'string' || f.name.length === 0 || f.name.length > MAX_FILE_NAME_LENGTH) {
+        // 올린 파일 {id, name} 이거나 바깥 링크 {name, url}(EF-1) — 칸 가드(0226)처럼 다른 키를 받지 않는다
+        const link = f !== null && 'url' in f
+        if (link && 'id' in f) return [{ path: `${path}.files[${i}]`, message: '파일 id 와 링크를 함께 둘 수 없습니다' }]
+        if (link && !isFileLinkUrl(f.url)) return [{ path: `${path}.files[${i}].url`, message: 'http 또는 https 주소(2048자 이하)여야 합니다' }]
+        if (!link && (f === null || typeof f.id !== 'string' || !UUID.test(f.id))) return [{ path: `${path}.files[${i}].id`, message: '파일 id(uuid)가 필요합니다' }]
+        const entry = f!
+        const extra = Object.keys(entry).find((k) => k !== 'name' && k !== (link ? 'url' : 'id'))
+        if (extra !== undefined) return [{ path: `${path}.files[${i}].${extra}`, message: '알 수 없는 키입니다' }]
+        if (typeof entry.name !== 'string' || entry.name.length === 0 || entry.name.length > MAX_FILE_NAME_LENGTH) {
           return [{ path: `${path}.files[${i}].name`, message: `이름은 1~${MAX_FILE_NAME_LENGTH}자입니다` }]
         }
-        if (seen.has(f.id.toLowerCase())) return [{ path: `${path}.files[${i}].id`, message: '같은 파일이 두 번 있습니다' }]
-        seen.add(f.id.toLowerCase())
+        // 파일은 id(대소문자 없이) · 링크는 주소 글자 그대로
+        const key = link ? `url:${entry.url as string}` : `id:${(entry.id as string).toLowerCase()}`
+        if (seen.has(key)) return [{ path: `${path}.files[${i}].${link ? 'url' : 'id'}`, message: link ? '같은 링크가 두 번 있습니다' : '같은 파일이 두 번 있습니다' }]
+        seen.add(key)
       }
       return []
     }
@@ -763,8 +775,8 @@ export function deriveSidecars(value: CellValue): Sidecars {
       return { ...NO_SIDECARS, text: nullIfEmpty(value.phone_number) }
 
     case 'files':
-      // 파일 id 를 공백으로 — multi_select 와 같은 축(비었는지 · 찬 칸 수)
-      return { ...NO_SIDECARS, text: nullIfEmpty(value.files.map((f) => f.id).join(' ')) }
+      // 파일 id(바깥 링크는 주소 — EF-1)를 공백으로 — multi_select 와 같은 축(비었는지 · 찬 칸 수)
+      return { ...NO_SIDECARS, text: nullIfEmpty(value.files.map((f) => ('id' in f ? f.id : f.url)).join(' ')) }
 
     case 'place':
       // 이름 — 필터 · 정렬이 보는 글(주소는 포함 연산자가 값에서 따로 본다 · `filter.ts` `PLACE_OPERATORS`)

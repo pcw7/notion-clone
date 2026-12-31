@@ -291,9 +291,9 @@ export function cellPlainText(column: CsvColumn, raw: unknown, untitled: string 
       return value.email
     case 'phone_number':
       return value.phone_number
-    // 파일과 미디어(PT-4) — 파일 이름을 `, ` 로(링크는 내보내지 않는다)
+    // 파일과 미디어(PT-4) — 파일 이름을 `, ` 로(올린 파일의 주소는 내보내지 않는다) · 바깥 링크(EF-1)는 `이름 (주소)`
     case 'files':
-      return value.files.map((f) => f.name).join(', ')
+      return value.files.map((f) => ('id' in f ? f.name : `${f.name} (${f.url})`)).join(', ')
     // 장소(MP-1) — `이름 (주소)` · 주소가 없으면 이름
     case 'place':
       return placeText(value.place)
