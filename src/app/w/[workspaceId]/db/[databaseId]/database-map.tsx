@@ -5,7 +5,7 @@
  *
  * 정본: 00-canonical-data-model.md §3.5 [보강 MP-1] ⑥
  *
- * 서버가 낸 핀(`queryMapPins` — 필터 · 정렬을 지난 행 가운데 장소 칸에 값이 있는 처음 100개)을 Leaflet 으로 그린다. 이 파일은 `database-map-lazy.tsx`
+ * 서버가 낸 핀(`queryMapPins` — 필터 · 정렬을 지난 행 가운데 장소 칸에 값이 있는 처음 100개)을 Leaflet 으로 그린다. 이 파일은 `views-lazy.tsx`
  * 로만 불러온다 — Leaflet 은 지도 뷰를 그릴 때만 받는다(번들 예산 `check:bundle`). 핀은 `L.divIcon` 의 인라인 SVG 다(기본 아이콘은 이미지
  * 주소가 번들러에서 깨진다). 타일(`tileUrl`)은 서버가 환경 변수에서 읽어 넘긴다 — null 이면 타일 없이 핀만(출처 표시도 타일과 함께만 선다).
  * 타일을 받지 못해도 핀은 선다(타일 오류는 무시한다).

@@ -33,14 +33,15 @@ export const HEAVY_CHUNK_KB = 75
 
 /**
  * 앞에서부터 처음 맞는 규칙. 마지막은 모든 경로에 맞는다. 여유는 규칙에서 가장 큰 경로를 기준으로 재므로, 크기가 크게 다른 경로는 규칙을
- * 나눈다(템플릿 편집 412KB 가 데이터베이스 규칙에 있으면 여유가 108KB 라 KaTeX 가 들어와도 넘지 않는다).
+ * 나눈다(데이터베이스 화면 302KB 가 템플릿 편집의 규칙에 있으면 여유가 138KB 라 KaTeX 가 들어와도 넘지 않는다).
  */
 export const BUNDLE_BUDGETS: readonly BudgetRule[] = [
   // 2026-12-06 DS-1: 470.2KB 로 상한(470)을 0.2KB 넘었다 — 크기 상한 안내 말 몇백 바이트. 기준 412KB 뒤로 편집기 기능이 붙으며 자란 것이라(무거운
   // 덩어리를 정적으로 넣은 것이 아니다) 상한을 485 · 기준을 지금 크기 470 으로 함께 올린다 — 여유 15KB 는 여전히 KaTeX(75KB)보다 작다
   // 2026-12-27 BD-9: 속성 묶음(표의 코드)을 늦게 받아 484.4 → 421.3KB — 상한을 485 → 440 으로 **내린다**
   { pattern: /^\/w\/\[workspaceId\]\/db\/\[databaseId\]\/templates\//, maxKB: 440, baselineKB: 421, why: '데이터베이스 템플릿 편집 — 편집기' },
-  { pattern: /^\/w\/\[workspaceId\]\/db\//, maxKB: 520, baselineKB: 462, why: '데이터베이스 화면 — 표 · 보드 · 행 열기(편집기 포함)' },
+  // 2026-12-31 BD-10: 자동화 목록 · 편집기를 누를 때 받아 355.8 → 335.7KB, 보드 · 캘린더 · 갤러리 · 폼을 그 뷰에서만 받아 → 302.3KB. 520 은 행 열기가 편집기를 함께 싣던 때의 값이라 상한을 360 으로 **내린다**
+  { pattern: /^\/w\/\[workspaceId\]\/db\//, maxKB: 360, baselineKB: 302, why: '데이터베이스 화면 — 표 · 보드 · 행 열기' },
   { pattern: /^\/w\/\[workspaceId\]\/\[pageId\]\/page$/, maxKB: 450, baselineKB: 399, why: '페이지 — 편집기(ProseMirror · Yjs · 협업)' },
   // AI 채팅(AI-6) — 따로인 화면(편집기 없음 · 답은 평문). 잰 크기 191.8KB + 약 10%
   { pattern: /^\/w\/\[workspaceId\]\/ai\/page$/, maxKB: 211, baselineKB: 192, why: 'AI 채팅 — 이전 대화 · 대화 · 범위 고르개' },
