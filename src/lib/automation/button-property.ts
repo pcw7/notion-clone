@@ -19,14 +19,16 @@ import { isUuid } from '../ids.ts'
 import { parseActions, type ActionProblem } from './actions.ts'
 import { checkActions, readActions, readPublicActions, writeActions, type ActionSchemaProblem, type PublicAction } from './action-check.ts'
 import { runAutomation, type RunOutcome } from './engine.ts'
+import { confirmationAsk, type ConfirmPrompt } from './confirmation.ts'
 
-export type ButtonFailure = 'not_found' | 'forbidden' | 'locked' | 'invalid_action' | 'disabled' | 'invalid_key'
+/** `needs_confirmation` 은 실패가 아니라 "아직 실행하지 않았다"다 — 물음(`confirm`)이 함께 간다(정본 [보강 CQ-1] · HTTP 는 200). */
+export type ButtonFailure = 'not_found' | 'forbidden' | 'locked' | 'invalid_action' | 'disabled' | 'invalid_key' | 'needs_confirmation'
 /** 액션이 맞지 않는 까닭 — 모양(`ActionProblem`) 또는 스키마(`ActionSchemaProblem` — `action-check.ts`). */
 export type ButtonActionProblem = ActionProblem | ActionSchemaProblem
 
 export type ButtonResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly reason: ButtonFailure; readonly problem?: ButtonActionProblem; readonly index?: number }
+  | { readonly ok: false; readonly reason: ButtonFailure; readonly problem?: ButtonActionProblem; readonly index?: number; readonly confirm?: ConfirmPrompt }
 
 /** 액션은 화면 · API 에 주는 모양이다(`send_webhook` 의 URL · 헤더 값은 없다 — 정본 ⑫). 꺼진 까닭은 실패로 멈췄을 때(⑬ · `webhook_failed`). */
 export type ButtonActions = {
@@ -115,7 +117,7 @@ export async function setButtonActions(
     if (!parsed.ok) return fail('invalid_action', parsed.problem, parsed.index)
 
     // 셀이 쓰일 표의 스키마에 대어 본다(`action-check.ts` — DB automation 과 같은 검사)
-    const problem = await checkActions(tx, ctx, gate, parsed.actions, button.automation_id, { open: true })
+    const problem = await checkActions(tx, ctx, gate, parsed.actions, button.automation_id, { pressed: true })
     if (problem !== null) return fail('invalid_action', problem.problem, problem.index)
     await writeActions(tx, button.automation_id, parsed.actions, dataSourceId)
     await tx.query(`UPDATE automation SET updated_at = now() WHERE id = $1`, [button.automation_id])
@@ -137,9 +139,11 @@ export async function pressButton(
   rowId: string,
   propertyId: string,
   idempotencyKey: unknown,
+  confirmed?: unknown,
 ): Promise<ButtonResult<RunOutcome>> {
   if (typeof idempotencyKey !== 'string' || !isUuid(idempotencyKey)) return fail('invalid_key')
   if (!isUuid(rowId)) return fail('not_found')
+  const key = `button:${idempotencyKey}`
   const prepared = await withReadTransaction(async (tx) => {
     const row = await tx.queryMaybe<{ data_source_id: string }>(
       `SELECT p.data_source_id FROM page p JOIN block b ON b.id = p.id
@@ -152,13 +156,16 @@ export async function pressButton(
     const button = await findButton(tx, row.data_source_id, propertyId)
     if (button === null) return fail('not_found')
     if (!button.enabled) return fail('disabled')
-    return { ok: true, value: { automationId: button.automation_id, actions: await readActions(tx, button.automation_id) } } as const
+    const actions = await readActions(tx, button.automation_id)
+    const confirm = await confirmationAsk(tx, { workspaceId: ctx.workspaceId, idempotencyKey: key, actions, confirmed })
+    if (confirm !== null) return { ok: false, reason: 'needs_confirmation', confirm } as const
+    return { ok: true, value: { automationId: button.automation_id, actions } } as const
   })
   if (!prepared.ok) return prepared
 
   const outcome = await runAutomation(ctx, {
     automationId: prepared.value.automationId,
-    idempotencyKey: `button:${idempotencyKey}`,
+    idempotencyKey: key,
     context: { triggerPageId: rowId },
     actions: prepared.value.actions,
     kind: 'button',
@@ -180,5 +187,7 @@ export function buttonFailureStatus(reason: ButtonFailure): number {
     case 'invalid_action':
     case 'invalid_key':
       return 400
+    case 'needs_confirmation':
+      return 200
   }
 }

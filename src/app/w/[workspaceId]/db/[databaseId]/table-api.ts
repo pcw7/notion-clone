@@ -650,19 +650,29 @@ export type ButtonRun = {
   readonly duplicate: boolean
 }
 
-/** 버튼을 누른다 — 누를 때마다 새 멱등 키(정본 ⑤ ⑩). 거절은 서버의 까닭 코드를 그대로 준다(화면이 한 줄로 바꾼다). */
+/**
+ * 버튼을 누른다 — 멱등 키는 누를 때마다 새것이고(정본 ⑤ ⑩) 물음에 확인한 뒤 다시 보낼 때는 같은 것이다(CQ-1 — `confirmed` 는 물음의 token).
+ * 실행하지 않고 물으면 `confirm`. 거절은 서버의 까닭 코드를 그대로 준다(화면이 한 줄로 바꾼다).
+ */
 export async function pressButton(
   workspaceId: string,
   rowId: string,
   propertyId: string,
-): Promise<{ readonly ok: true; readonly run: ButtonRun } | { readonly ok: false; readonly error: string }> {
+  idempotencyKey: string,
+  confirmed?: string,
+): Promise<
+  | { readonly ok: true; readonly run: ButtonRun; readonly confirm?: never }
+  | { readonly ok: true; readonly confirm: import('./button-confirm').ConfirmPrompt }
+  | { readonly ok: false; readonly error: string; readonly confirm?: never }
+> {
   try {
     const res = await fetch(`${base(workspaceId)}/rows/${rowId}/buttons/${propertyId}`, {
       method: 'POST',
       headers: JSON_HEADERS,
-      body: JSON.stringify({ idempotencyKey: crypto.randomUUID() }),
+      body: JSON.stringify({ idempotencyKey, confirmed }),
     })
-    const body = (await res.json().catch(() => null)) as { run?: ButtonRun; error?: string } | null
+    const body = (await res.json().catch(() => null)) as { run?: ButtonRun; confirm?: import('./button-confirm').ConfirmPrompt; error?: string } | null
+    if (res.ok && body?.confirm !== undefined) return { ok: true, confirm: body.confirm }
     if (!res.ok || body?.run === undefined) return { ok: false, error: body?.error ?? 'failed' }
     return { ok: true, run: body.run }
   } catch {

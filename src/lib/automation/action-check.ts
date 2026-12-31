@@ -154,7 +154,8 @@ function refProblem(config: SendWebhookInput, stored: ReadonlyMap<string, SendWe
  *
  * @param automationId 고치는 automation — `send_webhook` 의 `keep` 은 이 automation 의 것만 옮긴다(새로 만들면 null — 옮길 것이 없다)
  * @param options.insertBlocks 블록 넣기를 받는가 — 버튼 블록만(정본 ⑱)
- * @param options.open 여는 액션을 받는가 — 버튼(속성 · 블록)만. 사람이 없는 DB automation 에서는 `unsupported_action`(정본 [보강 BO-1])
+ * @param options.pressed 누르는 사람이 있어야 하는 액션(여는 것 · 묻는 것)을 받는가 — 버튼(속성 · 블록)만. 사람이 없는 DB automation 에서는
+ *   `unsupported_action`(정본 [보강 BO-1] · [보강 CQ-1])
  */
 export async function checkActions(
   tx: Tx,
@@ -162,15 +163,19 @@ export async function checkActions(
   gate: SchemaGate,
   actions: readonly ActionInput[],
   automationId: string | null = null,
-  options: { readonly insertBlocks?: boolean; readonly open?: boolean } = {},
+  options: { readonly insertBlocks?: boolean; readonly pressed?: boolean } = {},
 ): Promise<{ readonly problem: ActionSchemaProblem | 'unsupported_action'; readonly index: number } | null> {
   const firstWebhook = actions.findIndex((a) => a.type === 'send_webhook')
   if (firstWebhook >= 0 && !(await entitlement(ctx.workspaceId, 'automation.webhook', tx))) return { problem: 'plan_required', index: firstWebhook }
   if (firstWebhook >= 0 && !(await webhooksAllowedIn(tx, ctx.workspaceId))) return { problem: 'webhooks_disabled', index: firstWebhook }
   const stored = firstWebhook >= 0 ? await storedWebhooks(tx, automationId) : new Map<string, SendWebhookStored>()
   for (const [index, action] of actions.entries()) {
+    if (action.type === 'show_confirmation') {
+      if (options.pressed !== true) return { problem: 'unsupported_action', index }
+      continue
+    }
     if (action.type === 'open_page_or_url') {
-      if (options.open !== true) return { problem: 'unsupported_action', index }
+      if (options.pressed !== true) return { problem: 'unsupported_action', index }
       const { target } = action.config
       if (target.kind === 'page' && (await openTargetOf(tx, ctx, target.pageId)) === null) return { problem: 'unknown_page', index }
       continue

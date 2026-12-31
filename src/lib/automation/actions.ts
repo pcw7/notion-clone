@@ -23,6 +23,7 @@ import { normalizeLinkInput } from '../editor/format-toolbar.ts'
 import { MAX_FORMULA_LENGTH } from '../formula/formula.ts'
 import { checkOutboundUrl } from '../net/outbound.ts'
 import { NOTIFY_SLOT, notifySlotIds } from './row-need.ts'
+import { CANCEL_LABEL_DEFAULT, CONFIRM_LABEL_DEFAULT, MAX_CONFIRM_LABEL, MAX_CONFIRM_TEXT } from './confirm-limits.ts'
 import { validateDoc, type EditorBlock } from '../editor/document.ts'
 import { sanitizeRichText, toPlainText, validateRichText, type RichTextRun } from '../contracts/rich-text.ts'
 
@@ -31,7 +32,7 @@ export const ACTION_TYPES = ['edit_property', 'add_page_to', 'insert_blocks', 's
 export type ActionType = (typeof ACTION_TYPES)[number]
 
 /** 지금 실행할 수 있는 종류 — 조각마다 늘린다(5a-2 `add_page_to` · 5c `send_webhook` · 5d `define_variables` · 5e `insert_blocks`). */
-export const IMPLEMENTED_ACTIONS: readonly ActionType[] = ['edit_property', 'add_page_to', 'send_webhook', 'insert_blocks', 'send_notification', 'open_page_or_url']
+export const IMPLEMENTED_ACTIONS: readonly ActionType[] = ['edit_property', 'add_page_to', 'send_webhook', 'insert_blocks', 'send_notification', 'open_page_or_url', 'show_confirmation']
 
 /** `open_page_or_url` 의 주소 길이 상한(정본 [보강 BO-1]). */
 export const MAX_OPEN_URL = 2000
@@ -151,6 +152,9 @@ export type OpenTarget =
   | { readonly kind: 'url'; readonly url: string }
 export type OpenConfig = { readonly v: 1; readonly target: OpenTarget }
 
+/** 실행 전에 묻는다(정본 [보강 CQ-1]) — 보통 글이다(서식 · 링크를 해석하지 않는다). */
+export type ConfirmConfig = { readonly v: 1; readonly text: string; readonly confirmLabel: string; readonly cancelLabel: string }
+
 /** 받는 액션. */
 export type ActionInput =
   | { readonly type: 'edit_property'; readonly config: EditPropertyConfig }
@@ -159,6 +163,7 @@ export type ActionInput =
   | { readonly type: 'insert_blocks'; readonly config: InsertBlocksConfig }
   | { readonly type: 'send_notification'; readonly config: SendNotificationConfig }
   | { readonly type: 'open_page_or_url'; readonly config: OpenConfig }
+  | { readonly type: 'show_confirmation'; readonly config: ConfirmConfig }
 
 /** 저장한 액션 — 엔진이 실행하는 것. */
 export type StoredAction =
@@ -168,6 +173,7 @@ export type StoredAction =
   | { readonly type: 'insert_blocks'; readonly config: InsertBlocksConfig }
   | { readonly type: 'send_notification'; readonly config: SendNotificationConfig }
   | { readonly type: 'open_page_or_url'; readonly config: OpenConfig }
+  | { readonly type: 'show_confirmation'; readonly config: ConfirmConfig }
 
 export type ActionProblem =
   | 'invalid'
@@ -195,6 +201,14 @@ export type ActionProblem =
   | 'too_many_opens'
   /** "방금 만든 페이지"인데 앞에 "다른 표에 행 추가"가 없다. */
   | 'no_created_page'
+  /** `show_confirmation` 의 물음이 비었다 · 300자를 넘는다 · 줄바꿈 밖의 제어 글자가 있다(정본 [보강 CQ-1]). */
+  | 'confirmation_text'
+  /** 단추 글이 30자를 넘는다 · 제어 글자가 있다. */
+  | 'confirmation_label'
+  /** 묻는 액션은 버튼마다 하나. */
+  | 'too_many_confirmations'
+  /** 묻는 액션은 맨 앞 — 중간에서 물으면 취소해도 앞의 일은 이미 나간 뒤다. */
+  | 'confirmation_not_first'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** RFC 9110 의 token. */
@@ -348,6 +362,28 @@ function parseOpen(config: Record<string, unknown>): ActionInput | ActionProblem
   return 'invalid'
 }
 
+/** 물음 · 단추 글 — 앞뒤 공백을 뗀다 · 줄바꿈은 물음에서만 · 그 밖의 제어 글자는 없다. 받지 못하면 null(빈 글은 ''). */
+function plainText(raw: unknown, max: number, multiline: boolean): string | null {
+  if (raw === undefined) return ''
+  if (typeof raw !== 'string') return null
+  const text = raw.replace(/\r\n?/g, '\n').trim()
+  const bad = multiline ? /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/ : /[\u0000-\u001f\u007f-\u009f]/
+  return text.length > max || bad.test(text) ? null : text
+}
+
+/** `show_confirmation`(정본 [보강 CQ-1]) — 받는 것과 저장한 것이 같다. 비운 단추 글은 여기서 채운다. */
+function parseConfirm(config: Record<string, unknown>): ActionInput | ActionProblem {
+  const text = plainText(config.text, MAX_CONFIRM_TEXT, true)
+  if (text === null || text === '') return 'confirmation_text'
+  const confirmLabel = plainText(config.confirmLabel, MAX_CONFIRM_LABEL, false)
+  const cancelLabel = plainText(config.cancelLabel, MAX_CONFIRM_LABEL, false)
+  if (confirmLabel === null || cancelLabel === null) return 'confirmation_label'
+  return {
+    type: 'show_confirmation',
+    config: { v: 1, text, confirmLabel: confirmLabel || CONFIRM_LABEL_DEFAULT, cancelLabel: cancelLabel || CANCEL_LABEL_DEFAULT },
+  }
+}
+
 /** 받는 `send_webhook`(정본 ⑫). */
 function parseSendWebhookInput(config: Record<string, unknown>): ActionInput | ActionProblem {
   const url = config.url ?? null
@@ -428,6 +464,17 @@ function openOrderProblem(actions: readonly ActionInput[]): { readonly problem: 
   return null
 }
 
+/** 묻는 액션의 목록 규칙(정본 [보강 CQ-1]) — 하나뿐 · 맨 앞. */
+function confirmOrderProblem(actions: readonly ActionInput[]): { readonly problem: ActionProblem; readonly index: number } | null {
+  let seen = 0
+  for (const [index, action] of actions.entries()) {
+    if (action.type !== 'show_confirmation') continue
+    if (++seen > 1) return { problem: 'too_many_confirmations', index }
+    if (index !== 0) return { problem: 'confirmation_not_first', index }
+  }
+  return null
+}
+
 /** 받은 액션 목록의 모양을 본다 — 셀의 속성 · 값이 그 표에 맞는지는 보지 않는다. */
 export function parseActions(raw: unknown): Parsed<ActionInput> {
   const parsed = parseList<ActionInput>(raw, (type, config) =>
@@ -439,10 +486,12 @@ export function parseActions(raw: unknown): Parsed<ActionInput> {
           ? parseSendNotification(config)
           : type === 'open_page_or_url'
             ? parseOpen(config)
-            : parseCellAction(type as 'edit_property' | 'add_page_to', config),
+            : type === 'show_confirmation'
+              ? parseConfirm(config)
+              : parseCellAction(type as 'edit_property' | 'add_page_to', config),
   )
   if (!parsed.ok) return parsed
-  const problem = openOrderProblem(parsed.actions)
+  const problem = confirmOrderProblem(parsed.actions) ?? openOrderProblem(parsed.actions)
   return problem === null ? parsed : { ok: false, ...problem }
 }
 
@@ -453,6 +502,7 @@ export function parseStoredActions(raw: unknown): Parsed<StoredAction> {
     if (type === 'insert_blocks') return parseInsertBlocks(config) as StoredAction | ActionProblem
     if (type === 'send_notification') return parseSendNotification(config) as StoredAction | ActionProblem
     if (type === 'open_page_or_url') return parseOpen(config) as StoredAction | ActionProblem
+    if (type === 'show_confirmation') return parseConfirm(config) as StoredAction | ActionProblem
     const parsed = parseCellAction(type as 'edit_property' | 'add_page_to', config)
     return typeof parsed === 'string' ? parsed : (parsed as StoredAction)
   })

@@ -221,6 +221,34 @@ test('★ 여는 액션의 모양 — 페이지 id · 방금 만든 페이지의
   assert.ok(parseStoredActions([opening({ kind: 'created' })]).ok)
 })
 
+const asking = (config: Record<string, unknown>) => ({ type: 'show_confirmation', config: { v: 1, ...config } })
+
+test('★ 실행 전에 묻기의 모양 — 물음 1~300자(줄바꿈 허용) · 단추 글 30자 · 비우면 "계속" · "취소"', () => {
+  assert.deepEqual(parseActions([asking({ text: '  정말\r\n보낼까요?  ', confirmLabel: '  ' })]), {
+    ok: true,
+    actions: [asking({ text: '정말\n보낼까요?', confirmLabel: '계속', cancelLabel: '취소' })],
+  })
+  assert.ok(parseActions([asking({ text: 'a'.repeat(300), confirmLabel: 'b'.repeat(30), cancelLabel: '<b>아니오</b>' })]).ok)
+  const badText = { ok: false, problem: 'confirmation_text', index: 0 }
+  for (const text of [undefined, 7, '', ' \n ', 'a'.repeat(301), 'a\tb', 'a\u0000b', 'a\u0085b']) {
+    assert.deepEqual(parseActions([asking({ text })]), badText, JSON.stringify(text))
+  }
+  const badLabel = { ok: false, problem: 'confirmation_label', index: 0 }
+  for (const label of [7, 'b'.repeat(31), '두\n줄', 'a\u0007']) {
+    assert.deepEqual(parseActions([asking({ text: '?', confirmLabel: label })]), badLabel, JSON.stringify(label))
+    assert.deepEqual(parseActions([asking({ text: '?', cancelLabel: label })]), badLabel, JSON.stringify(label))
+  }
+})
+
+test('★ 묻는 액션의 목록 규칙 — 하나뿐 · 맨 앞', () => {
+  const ask = asking({ text: '?' })
+  assert.ok(parseActions([ask, edit([cell('a')])]).ok)
+  assert.deepEqual(parseActions([edit([cell('a')]), ask]), { ok: false, problem: 'confirmation_not_first', index: 1 })
+  assert.deepEqual(parseActions([ask, ask]), { ok: false, problem: 'too_many_confirmations', index: 1 })
+  // 저장한 것을 하나씩 읽는 길은 차례를 보지 않는다
+  assert.ok(parseStoredActions([ask]).ok)
+})
+
 test('알림 메시지의 값 슬롯 — {{row:속성id}} 만 (글자 s 가 든 id 도)', () => {
   const run = (plain: string) => [{ ...textRunOf(plain), plain_text: plain }] as never
   assert.deepEqual(notifySlotIds(run('a {{row:status1}} b {{row:x_Y-z}} {{row:status1}}')), ['status1', 'x_Y-z'])

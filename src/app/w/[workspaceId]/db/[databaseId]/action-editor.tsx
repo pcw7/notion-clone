@@ -36,6 +36,7 @@ import * as panelsApi from './table-api-panels'
 import { actionNeedsRow } from '@/lib/automation/row-need'
 import { useDatabaseSearch } from './use-database-search'
 import type { OpenDraftTarget } from './open-editor'
+import type { ConfirmDraftValue } from './confirm-editor'
 
 /** 알림 보내기의 편집 칸(AN-2 · ③) — 지연 로드: 그 액션을 그릴 때만 받는다(데이터베이스 화면의 번들 예산). `other` 로 서서 설정을 그대로 주고받는다. */
 const NotifyEditor = dynamic(() => import('./notify-editor'))
@@ -43,6 +44,8 @@ const NotifyEditor = dynamic(() => import('./notify-editor'))
 const Webhook = dynamic(() => import('./webhook-editor'))
 /** 페이지 · 주소 열기의 편집 칸(BO-1) — 그 액션을 그릴 때만 받는다. */
 const OpenEditor = dynamic(() => import('./open-editor'))
+/** 실행 전에 묻기의 편집 칸(CQ-1) — 그 액션을 그릴 때만 받는다. */
+const ConfirmEditor = dynamic(() => import('./confirm-editor'))
 /** 날짜 값 — 날짜 고르개(DE-2). 날짜 칸을 그릴 때만 받는다. */
 const DateValueField = dynamic(() => import('./date-value-field'))
 
@@ -73,6 +76,8 @@ export type ActionDraft =
     }
   /** 페이지 · 주소 열기(BO-1 — 버튼에서만). */
   | { readonly kind: 'open'; readonly target: OpenDraftTarget }
+  /** 실행 전에 묻기(CQ-1 — 버튼에서만 · 하나 · 언제나 맨 앞). */
+  | ({ readonly kind: 'confirm' } & ConfirmDraftValue)
   /** 이 편집기가 고치지 않는 액션 — 받은 그대로 다시 보낸다. */
   | { readonly kind: 'other'; readonly raw: api.ButtonActionJson }
 
@@ -135,7 +140,6 @@ const blocksOf = (rows: readonly InsertRow[]) =>
 const OTHER_LABEL: Record<string, string> = {
   insert_blocks: '블록 넣기',
   define_variables: '변수 정하기',
-  show_confirmation: '확인 묻기',
   send_notification: '알림 보내기',
 }
 
@@ -161,6 +165,9 @@ export const toDraft = (action: api.ButtonActionJson): ActionDraft => {
   }
   if (action.type === 'open_page_or_url' && typeof c.target === 'object' && c.target !== null) {
     return { kind: 'open', target: c.target as OpenDraftTarget }
+  }
+  if (action.type === 'show_confirmation' && typeof c.text === 'string') {
+    return { kind: 'confirm', text: c.text, confirmLabel: String(c.confirmLabel ?? ''), cancelLabel: String(c.cancelLabel ?? '') }
   }
   if (action.type === 'insert_blocks' && (c.position === 'below' || c.position === 'bottom')) {
     const rows = rowsOf(c.blocks)
@@ -197,7 +204,9 @@ export const toAction = (draft: ActionDraft): api.ButtonActionJson =>
           ? { type: 'insert_blocks', config: { v: 1, position: draft.position, blocks: blocksOf(draft.rows) } }
           : draft.kind === 'open'
             ? { type: 'open_page_or_url', config: { v: 1, target: draft.target } }
-            : draft.raw
+            : draft.kind === 'confirm'
+              ? { type: 'show_confirmation', config: { v: 1, text: draft.text, confirmLabel: draft.confirmLabel, cancelLabel: draft.cancelLabel } }
+              : draft.raw
 
 const fieldsOf = (properties: readonly PropertySummary[]): Field[] =>
   properties.flatMap((p) => (isAutomationCellType(p.type) ? [{ id: p.id, name: p.name, type: p.type, options: p.options ?? [] }] : []))
@@ -211,6 +220,7 @@ const peopleFieldsOf = (properties: readonly PropertySummary[]): Field[] =>
  *
  * @param editLabel 값 바꾸기의 이름 — 버튼은 "이 행의 값 바꾸기", DB automation 은 "트리거된 행의 값 바꾸기"
  * @param allowInsertBlocks 블록 넣기를 세우는가 — 버튼 블록만(⑱ · 서버도 그 밖은 거절한다)
+ * @param forButton 누르는 사람이 있어야 하는 액션(여는 것 · 실행 전에 묻기)을 세우는가 — 버튼만(서버도 DB automation 에서는 거절한다)
  * @param rowLabel 일하는 행의 이름 — 버튼은 "누른 행", DB automation 은 "트리거된 행"(값의 출처 목록에 쓴다)
  * @param dataSourceId 일하는 행의 표 — 버튼 블록처럼 **일하는 행이 없으면 빈 글**(정본 ⑰): 값 바꾸기 · 보낼 속성이 서지 않고, 다른 표에 행 추가의
  *   기본 대상은 데이터베이스 목록의 첫 표다
@@ -225,7 +235,7 @@ export function ActionListEditor({
   rowLabel,
   testIdPrefix,
   allowInsertBlocks = false,
-  allowOpen = false,
+  forButton = false,
   rowless = false,
   makeWebhookKey,
 }: {
@@ -237,8 +247,7 @@ export function ActionListEditor({
   rowLabel: string
   testIdPrefix: string
   allowInsertBlocks?: boolean
-  /** 페이지 · 주소 열기를 세우는가 — 버튼만(BO-1 · 서버도 DB automation 에서는 거절한다). */
-  allowOpen?: boolean
+  forButton?: boolean
   /** 일하는 행이 없다(정한 시각 트리거 · AE-1) — 행을 고치거나 읽는 액션 · 칸을 세우지 않고, 이미 있는 것은 까닭을 말한다. 표는 있다. */
   rowless?: boolean
   /** 웹훅 서명 키 만들기(WH-1) — 저장된 웹훅(`ref` 가 있다)에서만 서는 칸. 주지 않으면 칸이 서지 않는다(DB automation 만 준다). */
@@ -318,7 +327,9 @@ export function ActionListEditor({
                         ? '블록 넣기'
                         : draft.kind === 'open'
                           ? '페이지 · 주소 열기'
-                          : (OTHER_LABEL[draft.raw.type] ?? draft.raw.type)}
+                          : draft.kind === 'confirm'
+                            ? '실행 전에 묻기'
+                            : (OTHER_LABEL[draft.raw.type] ?? draft.raw.type)}
               </span>
               <button type="button" data-testid={`${p}-action-remove`} onClick={() => update(index, null)} className="text-neutral-500 hover:text-red-600">
                 지우기
@@ -356,6 +367,7 @@ export function ActionListEditor({
                 onChange={(target) => update(index, { kind: 'open', target })}
               />
             )}
+            {draft.kind === 'confirm' && <ConfirmEditor p={p} value={draft} onChange={(next) => update(index, { ...next, kind: 'confirm' })} />}
             {draft.kind === 'add' && (
               <div className="flex flex-col gap-1">
                 <RowTargetSelect
@@ -458,7 +470,18 @@ export function ActionListEditor({
         >
           + 알림 보내기
         </button>
-        {allowOpen && !drafts.some((d) => d.kind === 'open') && (
+        {forButton && !drafts.some((d) => d.kind === 'confirm') && (
+          <button
+            type="button"
+            data-testid={`${p}-add-confirm-action`}
+            // 언제나 맨 앞 — 중간에서 물으면 취소해도 앞의 일은 이미 나간 뒤다
+            onClick={() => onChange([{ kind: 'confirm', text: '', confirmLabel: '', cancelLabel: '' }, ...drafts])}
+            className="rounded border border-neutral-300 px-2 py-0.5 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+          >
+            + 실행 전에 묻기
+          </button>
+        )}
+        {forButton && !drafts.some((d) => d.kind === 'open') && (
           <button
             type="button"
             data-testid={`${p}-add-open-action`}

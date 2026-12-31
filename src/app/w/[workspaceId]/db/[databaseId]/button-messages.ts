@@ -65,6 +65,10 @@ const PROBLEM: Record<string, string> = {
   unknown_page: '볼 수 있는 페이지를 고르세요.',
   too_many_opens: '"페이지 · 주소 열기"는 버튼마다 하나입니다.',
   no_created_page: '"방금 만든 페이지"는 앞에 "다른 표에 행 추가"가 있어야 합니다.',
+  confirmation_text: '묻는 글을 적으세요 — 300자까지입니다.',
+  confirmation_label: '단추 글은 30자까지입니다.',
+  too_many_confirmations: '"실행 전에 묻기"는 버튼마다 하나입니다.',
+  confirmation_not_first: '"실행 전에 묻기"는 맨 앞에 두어야 합니다.',
   needs_row: '정한 시각마다 도는 자동화에는 트리거된 행이 없어 쓸 수 없습니다 — 값 바꾸기 · 행의 속성과 수식 · 행의 사람 칸은 못 씁니다.',
   invalid_dynamic: '값의 출처가 그 속성에 맞지 않습니다 — "지금"은 날짜에만, 행의 속성은 같은 타입만(선택지 · 상태 제외) 넣을 수 있습니다. 수식은 식이 읽히고(속성 이름 · 문법) 결과 타입이 받는 속성(수 · 글 · 체크박스 · 날짜)과 같아야 합니다.',
 }
