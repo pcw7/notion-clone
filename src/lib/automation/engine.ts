@@ -22,6 +22,7 @@
  *     실행 기록의 단계에 알린 수(`notified`)와 뺀 수(`omitted`)만 적는다(사람의 id 는 적지 않는다 · ⑥).
  *   ⑪ 페이지 · 주소 열기(정본 [보강 BO-1]) — 아무것도 바꾸지 않고 단계의 `open` 으로 무엇을 열지 돌려준다(화면이 연다). 페이지는 누른 사람이
  *     지금 볼 수 있어야 하고, "방금 만든 페이지"는 이 실행에서 앞의 `add_page_to` 가 만든 마지막 행이다. 실행 기록에는 주소를 남기지 않는다.
+ *   ⑫ 실행 전에 묻기(정본 [보강 CQ-1]) — 묻는 것은 누르는 길이 실행 전에 한다(`confirmation.ts`). 여기서는 아무것도 하지 않는다.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -484,6 +485,10 @@ async function execute(tx: Tx, ctx: SessionContext, action: StoredAction, contex
       return sendNotification(tx, ctx, action.config, context, env)
     case 'open_page_or_url':
       return openStep(tx, ctx, action.config.target, env)
+    case 'show_confirmation':
+      // 묻는 일은 실행 전에 끝났다(`confirmation.ts`) — 단계 번호가 어긋나지 않게 성공으로 남긴다. 답할 사람이 없는 DB automation 은 건너뛴다
+      if (env.kind === 'db_automation') throw new StepSkipped('unsupported')
+      return {}
   }
 }
 

@@ -105,7 +105,7 @@ export function ButtonEditForm({
         editLabel="이 행의 값 바꾸기"
         rowLabel="누른 행"
         testIdPrefix="db-button"
-        allowOpen
+        forButton
       />
       {error !== null && (
         <p role="alert" data-testid="db-button-editor-error" className="text-red-600 dark:text-red-400">

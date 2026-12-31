@@ -1253,22 +1253,11 @@ export function BodyEditor({
         setCalloutIconUi((prev) => (prev?.blockId === blockId ? null : { blockId, top: r.top - box.top, left: r.left - box.left, current: at.emoji }))
       },
       // 버튼 블록(자동화 5e-1) — 누르면 서버가 실행하고 결과를 한 줄로(버튼 속성과 같은 말). ⚙ 는 설정 창.
-      pressButtonBlock: async (id) => {
+      pressButtonBlock: async (id, host) => {
         try {
-          const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/buttons/${id}/press`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ idempotencyKey: crypto.randomUUID() }),
-          })
-          const body = (await res.json().catch(() => null)) as { run?: import('../db/[databaseId]/table-api').ButtonRun; error?: string } | null
-          // 문구 모듈 · 여는 일(BO-1)은 단추를 누른 뒤에야 받는다(BD-4)
-          const [{ buttonRunMessage }, { openRunTarget, OPEN_BLOCKED_TEXT }] = await Promise.all([
-            import('../db/[databaseId]/button-messages'),
-            import('../db/[databaseId]/button-open'),
-          ])
-          const blockedUrl = res.ok && body?.run ? openRunTarget(workspaceId, body.run, (href) => pushRef.current(href)) : null
-          if (blockedUrl !== null) return { text: OPEN_BLOCKED_TEXT, tone: 'warn', blockedUrl }
-          return buttonRunMessage(res.ok && body?.run ? body.run : null, body?.error)
+          // 누르는 일 · 문구 · 여는 일(BO-1) · 확인 창(CQ-1)은 단추를 누른 뒤에야 받는다(BD-4)
+          const { pressBlockButton } = await import('./button-block-press')
+          return await pressBlockButton(workspaceId, pageId, id, (href) => pushRef.current(href), host)
         } catch {
           return { text: '연결에 실패했습니다.', tone: 'error' }
         }

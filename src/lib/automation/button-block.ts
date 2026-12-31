@@ -29,12 +29,14 @@ import { parseActions, type ActionProblem } from './actions.ts'
 import { checkActions, readActions, readPublicActions, writeActions, type ActionSchemaProblem, type PublicAction, type SchemaGate } from './action-check.ts'
 import { runAutomation, type RunOutcome } from './engine.ts'
 import { adoptCopiedButton, hasPendingCopy } from './button-copy.ts'
+import { confirmationAsk, type ConfirmPrompt } from './confirmation.ts'
 
-export type ButtonBlockFailure = 'not_found' | 'forbidden' | 'locked' | 'invalid_action' | 'disabled' | 'invalid_key'
+/** `needs_confirmation` 은 버튼 속성과 같다 — 아직 실행하지 않았고 물음(`confirm`)이 함께 간다(정본 [보강 CQ-1]). */
+export type ButtonBlockFailure = 'not_found' | 'forbidden' | 'locked' | 'invalid_action' | 'disabled' | 'invalid_key' | 'needs_confirmation'
 
 export type ButtonBlockResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly reason: ButtonBlockFailure; readonly problem?: ActionProblem | ActionSchemaProblem; readonly index?: number }
+  | { readonly ok: false; readonly reason: ButtonBlockFailure; readonly problem?: ActionProblem | ActionSchemaProblem; readonly index?: number; readonly confirm?: ConfirmPrompt }
 
 /** 버튼 블록의 상태 — 아직 저장한 적이 없으면 `automationId` 가 null 이고 액션이 없다. */
 export type ButtonBlockState = {
@@ -143,7 +145,7 @@ export async function setButtonBlockActions(
     if (!parsed.ok) return fail('invalid_action', parsed.problem, parsed.index)
     await adoptCopiedButton(tx, ctx, pageId, blockId)
     const existing = await findAutomation(tx, blockId, true)
-    const problem = await checkActions(tx, ctx, NO_TABLE, parsed.actions, existing?.id ?? null, { insertBlocks: true, open: true })
+    const problem = await checkActions(tx, ctx, NO_TABLE, parsed.actions, existing?.id ?? null, { insertBlocks: true, pressed: true })
     if (problem !== null) return fail('invalid_action', problem.problem, problem.index)
     const automation = existing ?? (await ensureAutomation(tx, ctx, blockId))
     await writeActions(tx, automation.id, parsed.actions)
@@ -177,9 +179,11 @@ export async function pressButtonBlock(
   pageId: string,
   blockId: string,
   idempotencyKey: unknown,
+  confirmed?: unknown,
 ): Promise<ButtonBlockResult<RunOutcome>> {
   if (typeof idempotencyKey !== 'string' || !isUuid(idempotencyKey)) return fail('invalid_key')
   if (!isUuid(pageId) || !isUuid(blockId)) return fail('not_found')
+  const key = `button:${idempotencyKey}`
   await catchUp(ctx, pageId, blockId)
   const prepared = await withCommandTransaction(async (tx) => {
     const denied = await gate(tx, ctx, pageId, blockId, 'edit_content')
@@ -187,12 +191,15 @@ export async function pressButtonBlock(
     await adoptCopiedButton(tx, ctx, pageId, blockId)
     const automation = await ensureAutomation(tx, ctx, blockId)
     if (!automation.enabled) return fail('disabled')
-    return { ok: true, value: { automationId: automation.id, actions: await readActions(tx, automation.id) } } as const
+    const actions = await readActions(tx, automation.id)
+    const confirm = await confirmationAsk(tx, { workspaceId: ctx.workspaceId, idempotencyKey: key, actions, confirmed })
+    if (confirm !== null) return { ok: false, reason: 'needs_confirmation', confirm } as const
+    return { ok: true, value: { automationId: automation.id, actions } } as const
   })
   if (!prepared.ok) return prepared
   const outcome = await runAutomation(ctx, {
     automationId: prepared.value.automationId,
-    idempotencyKey: `button:${idempotencyKey}`,
+    idempotencyKey: key,
     context: { triggerPageId: pageId, hostBlockId: blockId },
     actions: prepared.value.actions,
     kind: 'button_block',
@@ -211,6 +218,8 @@ export function buttonBlockFailureStatus(reason: ButtonBlockFailure): number {
     case 'locked':
     case 'disabled':
       return 409
+    case 'needs_confirmation':
+      return 200
     default:
       return 400
   }

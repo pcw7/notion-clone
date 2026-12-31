@@ -10802,6 +10802,18 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑥ 복제 — 함께 복제된 페이지(페이지 복제의 서브트리 · 데이터베이스 복제의 자신과 행)를 가리키면 사본으로, 아니면 원래 id. 게시 페이지를 남의
 >    워크스페이스로 복제하면 버튼 자체가 옮겨지지 않는다(DU-1).
 
+**[보강 CQ-1] 버튼이 실행하기 전에 묻는다** ⟨F-08-07 / 마이그레이션 0225 · 2026-12-31⟩
+
+> ① 액션 `show_confirmation` — 설정 `{v:1, text, confirmLabel, cancelLabel}`. `text` 는 1~300자(앞뒤 공백 제외 · 줄바꿈 허용 · 그 밖의 제어 글자 거부),
+>    단추 글은 1~30자(비우면 저장할 때 "계속" · "취소"). 보통 글이다(서식 · 링크를 해석하지 않는다).
+> ② **버튼마다 하나 · 언제나 맨 앞**(`ck_automation_action_confirm_first` · `ux_automation_action_order`) — 중간에서 멈추면 앞의 일은 이미 나간 뒤다.
+>    저장에서 둘째는 `too_many_confirmations`, 맨 앞이 아니면 `confirmation_not_first`. DB automation 은 `unsupported_action`(답할 사람이 없다).
+> ③ **서버가 문이다** — 그냥 누르면 실행하지 않고 `{ok:true, confirm:{text, confirmLabel, cancelLabel, token}}`(실행 기록도 없다 · `token` 은 설정의 해시).
+>    `confirmed: <token>` 을 실으면 실행한다. 물음이 바뀌었으면 새 물음으로 다시 답한다. 꺼짐 · 권한 · 잠김의 답이 먼저다. 같은 멱등 키로 이미
+>    실행했으면 묻지 않고 처음 결과(`duplicate`). 두 누르는 길이 함수 하나(`automation/confirmation.ts`)를 쓴다. 확인 액션의 단계는 성공이다.
+> ④ 화면은 앱 안의 확인 창(`button-confirm.ts`) — 제목은 버튼 이름 · 처음 포커스는 취소 · Esc · 바깥 누르기 · 취소는 아무 일도 없다 · 닫으면 누른
+>    단추로. 복제는 설정을 그대로 옮긴다.
+
 ---
 
 **[보강] 성능 계측 — 실사용 측정값(RUM)** ⟨플랫폼 잔여 10e-1a조각 · F-12-18 / 마이그레이션 0106⟩

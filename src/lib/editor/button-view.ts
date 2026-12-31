@@ -21,9 +21,19 @@ import { buttonDisplayLabel } from '../block/button.ts'
 /** `blockedUrl` — 브라우저가 새 탭을 막았다(BO-1). 결과 글 뒤에 그 주소의 링크를 세운다. */
 export type ButtonPressResult = { readonly text: string; readonly tone: 'ok' | 'warn' | 'error'; readonly blockedUrl?: string }
 
+/** 누른 자리 — 실행 전에 묻는 버튼(CQ-1)의 확인 창이 쓴다. */
+export type ButtonPressHost = {
+  readonly title: string
+  readonly opener: HTMLElement
+  /** 노드 뷰가 사라지면 창을 닫는다. */
+  readonly signal: AbortSignal
+  readonly asking: () => void
+  readonly running: () => void
+}
+
 export type ButtonViewDeps = {
-  /** 누른다 — 서버에 실행을 부탁하고 결과 한 줄을 돌려준다(편집기 밖 · `body-editor.tsx`). */
-  pressButtonBlock: (blockId: string) => Promise<ButtonPressResult>
+  /** 누른다 — 서버에 실행을 부탁하고 결과 한 줄을 돌려준다(편집기 밖 · `body-editor.tsx`). 물음에서 취소하면 null. */
+  pressButtonBlock: (blockId: string, host: ButtonPressHost) => Promise<ButtonPressResult | null>
   /** 설정 창을 연다 — 편집기 밖의 오버레이(라벨 · 액션). */
   openButtonBlock: (blockId: string) => void
 }
@@ -89,18 +99,39 @@ export function buttonNodeView(initial: PmNode, view: EditorView, getPos: () => 
     settings.hidden = !view.editable
   }
 
+  const gone = new AbortController()
+  const running = (): void => {
+    press.disabled = true
+    result.textContent = '실행하는 중…'
+    result.dataset.tone = 'warn'
+  }
+
   press.addEventListener('click', () => {
     if (!view.editable || press.dataset.busy === 'true') return
     const id = containerIdAt(view, getPos)
     if (id === '') return
     press.dataset.busy = 'true'
-    press.disabled = true
-    result.textContent = '실행하는 중…'
-    result.dataset.tone = 'warn'
+    running()
+    /** 확인해서 다시 보내면 단추가 막히며 포커스를 잃는다 — 끝나면 돌려준다. */
+    let refocus = false
     void deps
-      .pressButtonBlock(id)
+      .pressButtonBlock(id, {
+        title: labelOf(node),
+        opener: press,
+        signal: gone.signal,
+        // 물음 창이 떠 있는 동안은 단추를 막지 않는다(닫으면 포커스가 돌아온다) — 두 번 누르기는 `busy` 가 막는다
+        asking: () => {
+          press.disabled = !view.editable
+          result.textContent = ''
+        },
+        running: () => {
+          refocus = true
+          running()
+        },
+      })
       .then(
         (outcome) => {
+          if (outcome === null) return
           result.textContent = outcome.text
           result.dataset.tone = outcome.tone
           if (outcome.blockedUrl !== undefined) result.append(' ', blockedLink(outcome.blockedUrl))
@@ -113,6 +144,7 @@ export function buttonNodeView(initial: PmNode, view: EditorView, getPos: () => 
       .finally(() => {
         delete press.dataset.busy
         press.disabled = !view.editable
+        if (refocus && document.activeElement === document.body) press.focus()
       })
   })
 
@@ -136,5 +168,6 @@ export function buttonNodeView(initial: PmNode, view: EditorView, getPos: () => 
     stopEvent: (event) => event.target instanceof HTMLElement && event.target.closest('button, a') !== null,
     // 그린 것은 우리 DOM 이다 — PM 이 다시 읽지 않는다.
     ignoreMutation: () => true,
+    destroy: () => gone.abort(),
   }
 }
