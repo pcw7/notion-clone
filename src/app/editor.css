@@ -1089,6 +1089,11 @@
 .blk-bookmark-card:hover {
   background: rgba(0, 0, 0, 0.04);
 }
+/* 미리보기를 다시 가져오는 동안(BK-1) — 모양은 그대로 옅게만 */
+.blk-bookmark-card[aria-busy='true'] {
+  opacity: 0.6;
+  cursor: progress;
+}
 /* 메타(F-4b) — 글은 왼쪽 · 그림은 오른쪽(노션의 카드 모양) · 설명은 두 줄까지 */
 .blk-bookmark-text {
   display: flex;

@@ -33,7 +33,7 @@
 import type { Command, EditorState } from '@tiptap/pm/state'
 import { blockIdOf } from './attr-read.ts'
 
-import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
+import { BOOKMARK_TYPE, readBookmarkUrl } from '../block/bookmark-block.ts'
 import { CODE_TYPE, codeLanguageOf } from '../block/code.ts'
 import type { ListFormat } from '../block/list-marker.ts'
 import { EMBED_TYPE } from '../block/embed-block.ts'
@@ -97,6 +97,8 @@ export type BlockMenuAction =
   | { readonly kind: 'code_copy' }
   // 북마크 ↔ 임베드(EM-3) — 타입만 바뀐다.
   | { readonly kind: 'embed_swap'; readonly blockId: string }
+  // 북마크의 미리보기 다시 가져오기(BK-1 · [보강 F-4] ⑥) — 문서는 바뀌지 않는다(서버의 전역 캐시와 화면의 기억만).
+  | { readonly kind: 'bookmark_refresh'; readonly url: string }
   // 파일 ↔ PDF(PD-1) — 타입만 바뀐다. 파일 블록이 올린 PDF 를 가리킬 때 "PDF로 펼치기" · PDF 블록이면 "파일 카드로 바꾸기".
   | { readonly kind: 'pdf_swap'; readonly blockId: string }
   // 심플 테이블(Phase 2 1d-2 · F-01-18) — 머리 줄 · 머리 열 · 행 · 열. 블록 메뉴의 '표' 와 셀 위 손잡이 메뉴가 같은 동작이다.
@@ -228,6 +230,18 @@ function selectedBlocks(state: EditorState) {
     const content = container.child(0)
     return [{ pos, id: blockIdOf(container), content, type: blockTypeOf(content) }]
   })
+}
+
+/**
+ * 주소가 든 북마크 하나를 골랐으면 "미리보기 다시 가져오기"(BK-1)를 "임베드로 바꾸기" 다음에 세운다 — 아니면 그대로(빈 북마크에는 없다).
+ * 블록 메뉴만 부른다(고칠 수 있는 편집기에서만 — 읽기 전용 · 잠긴 페이지에는 서지 않는다).
+ */
+export function withBookmarkRefreshItem(state: EditorState, items: MenuItem[]): MenuItem[] {
+  const [only, ...rest] = selectedBlocks(state)
+  const url = only !== undefined && rest.length === 0 && only.type === BOOKMARK_TYPE ? readBookmarkUrl(only.content.attrs.props) : null
+  if (url === null) return items
+  const item: MenuItem = { id: 'bookmark_refresh', label: '미리보기 다시 가져오기', enabled: true, action: { kind: 'bookmark_refresh', url } }
+  return items.flatMap((each) => (each.id === 'embed_swap' ? [each, item] : [each]))
 }
 
 /** 색 19값의 항목 — 블록의 '색' 과 표의 행 · 열 색(TB-2)이 같은 목록 · 이름 · 차례를 쓴다. */

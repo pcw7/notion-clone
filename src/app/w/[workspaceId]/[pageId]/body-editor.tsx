@@ -71,7 +71,7 @@ import { BODY_FRAGMENT, readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
 import { commentHighlightPlugin } from '@/lib/comment/highlight'
 import { uploadFileOf, uploadImageFile } from '@/lib/file/upload-client'
 import { fileMetaOfResponse, fileMetaSource } from '@/lib/editor/file-meta'
-import { bookmarkMetaOfResponse, bookmarkMetaSource } from '@/lib/editor/bookmark-meta'
+import { bookmarkMetaSourceOf } from '@/lib/editor/bookmark-meta'
 import { presencePeers, sameLocalPresence, type LocalPresence, type PresencePeer } from '@/lib/collab/presence'
 import { setPresenceMarkers } from '@/lib/editor/presence-plugin'
 import { PresenceStack } from './presence-stack'
@@ -267,6 +267,8 @@ export function BodyEditor({
   const outlineChangedRef = useRef<(() => void) | null>(null)
   /** 본문 안의 표의 자리(IB-1b) — 노드 뷰가 끼우고 `InlineDatabases` 가 세운다. */
   const [inlineHost] = useState(createInlineDatabaseHost)
+  // 북마크 카드의 메타 — 노드 뷰가 읽고 블록 메뉴가 다시 가져온다(BK-1). 한 기억이라 같은 주소의 카드가 함께 바뀐다
+  const bookmarkMeta = useMemo(() => bookmarkMetaSourceOf(workspaceId), [workspaceId])
   const redrawPendingRef = useRef(false)
   // 본문 안의 표의 미리보기가 날짜의 상대 표기(DF-1)에 쓰는 시간대 — 편집기를 다시 세우지 않고 읽는다
   const viewerTimeZone = useViewerTimeZone()
@@ -1235,10 +1237,7 @@ export function BodyEditor({
         connectionRef.current?.setPresence(local)
       },
       // 북마크 카드의 메타(F-4b) — 서버가 전역 캐시에서 주거나 가져와 적는다(SSRF 방어 · 속도 제한은 서버의 일)
-      bookmarkMeta: bookmarkMetaSource(async (url) => {
-        const res = await fetch(`/api/workspaces/${workspaceId}/link-preview?url=${encodeURIComponent(url)}`)
-        return res.ok ? bookmarkMetaOfResponse(await res.json()) : null
-      }),
+      bookmarkMeta,
       // 블록 수식(Phase 2 1a) — 누르거나 골라서 Enter 를 치면 입력창.
       openEquation: (id) => openEquationUi(id),
       // 콜아웃 아이콘(디자인-4c) — 누르면 이모지 고르개(편집기 밖 · 아이콘 칸 아래). 같은 콜아웃을 다시 누르면 닫는다.
@@ -1844,6 +1843,7 @@ export function BodyEditor({
           }}
           inlineHost={inlineHost}
           databaseShape={databaseShape}
+          bookmarkMeta={bookmarkMeta}
           onComment={canComment ? openBlockComposer : undefined}
         />
         {blockMarks.length > 0 && <BlockCommentMarks frameRef={frameRef} marks={blockMarks} onOpen={(id) => openCommentThread(pageId, id)} />}

@@ -43,6 +43,16 @@ export function mountBookmark(dom: HTMLElement, node: PmNode, view: EditorView, 
   const controls = element('div', 'blk-bookmark-controls')
   let current = node
   let failure = ''
+  /** 지금 그려진 카드에 메타를 입히는 길과 듣기 — 주소가 바뀌면 다시 건다. */
+  let paint: (() => void) | null = null
+  let watched: string | null = null
+  let unsubscribe = (): void => {}
+  const watch = (url: string | null): void => {
+    if (url === watched) return
+    unsubscribe()
+    watched = url
+    unsubscribe = url === null ? () => {} : (deps.bookmarkMeta?.subscribe(url, () => paint?.()) ?? (() => {}))
+  }
 
   const setUrl = (url: string | null): boolean => {
     if (!view.editable) return false
@@ -98,13 +108,17 @@ export function mountBookmark(dom: HTMLElement, node: PmNode, view: EditorView, 
     text.append(title, description, host, link)
     card.append(text)
     /** 메타를 카드에 — 제목 · 설명 · 사이트 이름 · 그림(바깥 이미지 블록과 같은 핫링크 · 보내는 쪽 주소를 싣지 않는다 · 못 불러오면 걷는다). */
+    let shown: BookmarkMeta | null = null
     const apply = (meta: BookmarkMeta): void => {
+      shown = meta
       title.textContent = bookmarkTitle(url, meta.title)
       description.textContent = meta.description ?? ''
       description.hidden = meta.description === null
       host.textContent = meta.siteName ?? bookmarkHost(url)
-      card.querySelector('.blk-bookmark-image')?.remove()
-      if (meta.imageUrl !== null) {
+      // 그림 주소가 그대로면 두고 — 다시 가져온 뒤에 그림이 깜빡이지 않게
+      const old = card.querySelector('.blk-bookmark-image')
+      if (old !== null && old.getAttribute('src') !== meta.imageUrl) old.remove()
+      if (meta.imageUrl !== null && card.querySelector('.blk-bookmark-image') === null) {
         const img = document.createElement('img')
         img.className = 'blk-bookmark-image'
         img.alt = ''
@@ -116,6 +130,17 @@ export function mountBookmark(dom: HTMLElement, node: PmNode, view: EditorView, 
       }
       dom.dataset.meta = meta.status
     }
+    // 다시 가져오는 동안은 옛 카드 그대로에 표시만 — 끝나면 새 메타를 입힌다([보강 F-4] ⑥)
+    const busy = (): void => {
+      if (deps.bookmarkMeta?.refreshing(url)) card.setAttribute('aria-busy', 'true')
+      else card.removeAttribute('aria-busy')
+    }
+    paint = () => {
+      busy()
+      const meta = deps.bookmarkMeta?.peek(url) ?? null
+      if (meta !== null && meta !== shown) apply(meta)
+    }
+    busy()
     const known = deps.bookmarkMeta?.peek(url) ?? null
     if (known !== null) apply(known)
     else
@@ -131,6 +156,8 @@ export function mountBookmark(dom: HTMLElement, node: PmNode, view: EditorView, 
     controls.replaceChildren()
     const props = current.attrs.props as Record<string, unknown>
     const url = readBookmarkUrl(props)
+    paint = null
+    watch(url)
     if (url !== null) {
       dom.dataset.state = 'ready'
       renderCard(url)
@@ -180,5 +207,6 @@ export function mountBookmark(dom: HTMLElement, node: PmNode, view: EditorView, 
       return target instanceof Node && (controls.contains(target) || (target instanceof Element && target.closest('.blk-bookmark-card') !== null))
     },
     ignoreMutation: () => true,
+    destroy: () => watch(null),
   }
 }

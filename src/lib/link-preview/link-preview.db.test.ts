@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 
 import type { HtmlResult } from '../net/outbound.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase } from '../testing/db-fixtures.ts'
-import { ensureLinkPreview, normalizePreviewUrl, previewKey, readLinkPreviews } from './link-preview.ts'
+import { ensureLinkPreview, normalizePreviewUrl, previewKey, readLinkPreviews, refreshLinkPreview } from './link-preview.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 let skipReason = ''
@@ -22,13 +22,21 @@ after(async () => {
   const { closeValkey } = await import('../valkey.ts')
   await closeValkey().catch(() => {})
   if (!skipReason) {
+    // 이 판이 만든 주소의 캐시 줄만 지운다
+    const { withTransaction } = await import('../db/tx.ts')
+    await withTransaction((tx) => tx.query(`DELETE FROM link_preview WHERE url_hash = ANY($1::text[])`, [made.map((url) => previewKey(normalizePreviewUrl(url) as string))]))
     const { closePool } = await import('../db/pool.ts')
     await closePool()
   }
 })
 
 let seq = 0
-const uniqueUrl = (path: string) => `https://preview-${Date.now()}-${(seq += 1)}.example/${path}`
+const made: string[] = []
+const uniqueUrl = (path: string) => {
+  const url = `https://preview-${Date.now()}-${(seq += 1)}.example/${path}`
+  made.push(url)
+  return url
+}
 const RATE = { limit: 1000, windowSeconds: 60 }
 
 async function someone() {
@@ -112,5 +120,93 @@ describe('ensureLinkPreview', () => {
     assert.equal(again.cached, false)
     assert.equal(calls, 2)
     assert.equal(previewKey(normalizePreviewUrl(url) as string).length, 64)
+  })
+})
+
+describe('refreshLinkPreview (BK-1)', () => {
+  /** 가져올 때마다 `next` 를 따른다 — 'fail' 이면 404. */
+  const scripted = () => {
+    const state = { calls: 0, next: '처음' }
+    const fetcher = async (u: string): Promise<HtmlResult> => {
+      state.calls += 1
+      return state.next === 'fail' ? { ok: false, reason: 'http_error', status: 404, detail: 'HTTP 404' } : html(`<title>${state.next}</title>`, u)
+    }
+    return { state, fetcher }
+  }
+  const titleIn = async (url: string) => (await readLinkPreviews([url])).get(normalizePreviewUrl(url) as string)?.title ?? null
+  /** 1분이 지난 것처럼 — 이 시험이 방금 만든 열쇠 하나만 지운다. */
+  const passMinute = async (url: string) => {
+    const { getValkey } = await import('../valkey.ts')
+    await getValkey().del(`once:link-preview:refresh:${previewKey(normalizePreviewUrl(url) as string)}`)
+  }
+
+  test('★ 살아 있는 ok 를 새 것으로 · 1분 안의 둘째는 가져오지 않는다(recent) · 실패해도 ok 가 남는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const me = await someone()
+    const other = await someone()
+    const url = uniqueUrl('again')
+    const { state, fetcher } = scripted()
+    await ensureLinkPreview(me.ctx, url, { fetcher, rate: RATE })
+    state.next = '고친'
+    const fresh = await refreshLinkPreview(me.ctx, url, { fetcher, rate: RATE })
+    assert.ok(fresh.ok && fresh.refreshed)
+    assert.equal(fresh.preview.title, '고친')
+    assert.equal(state.calls, 2, '캐시가 살아 있어도 가져온다 · 처음 읽기는 1분을 쥐지 않는다')
+    state.next = '셋째'
+    const soon = await refreshLinkPreview(other.ctx, `${url}#part`, { fetcher, rate: RATE })
+    assert.deepEqual(soon.ok && !soon.refreshed ? [soon.reason, soon.preview?.title] : soon, ['recent', '고친'], '다른 사람에게도 전역')
+    assert.equal(state.calls, 2)
+    await passMinute(url)
+    state.next = 'fail'
+    const failed = await refreshLinkPreview(me.ctx, url, { fetcher, rate: RATE })
+    assert.deepEqual(failed.ok && !failed.refreshed ? [failed.reason, failed.preview?.status, failed.preview?.title] : failed, ['failed', 'ok', '고친'])
+    assert.equal(state.calls, 3)
+    assert.equal(await titleIn(url), '고친')
+  })
+
+  test('★ failed 를 다시 가져와 ok 로 · ok 가 없으면 실패를 적는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const me = await someone()
+    const url = uniqueUrl('dead')
+    const { state, fetcher } = scripted()
+    state.next = 'fail'
+    const first = await refreshLinkPreview(me.ctx, url, { fetcher, rate: RATE })
+    assert.deepEqual(first.ok && !first.refreshed ? [first.reason, first.preview?.status] : first, ['failed', 'failed'])
+    await ensureLinkPreview(me.ctx, url, { fetcher, rate: RATE })
+    assert.equal(state.calls, 1, '적힌 failed 가 음성 캐시')
+    await passMinute(url)
+    state.next = '살아남'
+    const back = await refreshLinkPreview(me.ctx, url, { fetcher, rate: RATE })
+    assert.ok(back.ok && back.refreshed)
+    assert.equal(await titleIn(url), '살아남')
+  })
+
+  test('http · 막힌 모양은 가져오지 않는다(unfetchable) · 주소가 아니면 invalid_url', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const me = await someone()
+    const { state, fetcher } = scripted()
+    for (const [url, status] of [[`http://plain-${Date.now()}.example/`, 'skipped'], ['https://169.254.169.254/latest/meta-data/', 'failed']] as const) {
+      const result = await refreshLinkPreview(me.ctx, url, { fetcher, rate: RATE })
+      assert.deepEqual(result.ok && !result.refreshed ? [result.reason, result.preview?.status] : result, ['unfetchable', status])
+    }
+    assert.equal(state.calls, 0)
+    assert.deepEqual(await refreshLinkPreview(me.ctx, 'javascript:alert(1)'), { ok: false, reason: 'invalid_url' })
+  })
+
+  test('사람의 분당 한도를 함께 센다 — 걸린 요청은 그 주소의 1분을 쥐지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const me = await someone()
+    const other = await someone()
+    const { state, fetcher } = scripted()
+    const tight = { limit: 1, windowSeconds: 60 }
+    await ensureLinkPreview(me.ctx, uniqueUrl('spend'), { fetcher, rate: tight })
+    const url = uniqueUrl('limited')
+    const limited = await refreshLinkPreview(me.ctx, url, { fetcher, rate: tight })
+    // Valkey 가 없으면 fail-open 이라 통과한다 — 그때는 아래 단언을 건너뛴다
+    if (limited.ok) return
+    assert.equal(limited.reason, 'rate_limited')
+    assert.equal(state.calls, 1)
+    const theirs = await refreshLinkPreview(other.ctx, url, { fetcher, rate: tight })
+    assert.ok(theirs.ok && theirs.refreshed)
   })
 })
