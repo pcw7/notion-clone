@@ -3,18 +3,16 @@
  *
  * 정본: docs/research/14-auth-accounts.md F-14-10
  *
- * **MVP 는 ① 이메일 초대 하나만이다.** 명세가 직접 자른 범위다:
- *   "MVP는 ① 이메일 초대 하나만으로 자르고 ②③④는 v1."
- *   "비밀 링크와 도메인 자동 가입은 보안 리스크가 크므로 정책 UI가 갖춰진 뒤에 연다."
+ * ① 이메일 초대와 ② 비밀 초대 링크(IL-1 — 발급 · 끄기는 `invite-link.ts`, 수락은 여기)가 같은 수락 함수를 지난다.
  *
- * 여기서 구현하지 않는 것 (v1):
- *   ② 비밀 초대 링크 — 유출 시 재발급이 유일한 방어라 revoke UI 가 먼저 필요하다
+ * 여기서 구현하지 않는 것:
  *   ③ allowed domain 자동 가입 — 공용 도메인 블랙리스트와 verified_at 검사가 전제
  *   ④ SAML JIT — F-14-11
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
+import { hasVerifiedEmailIn } from '../auth/account-email.ts'
 import { resolveUserByEmail } from '../auth/resolve-user.ts'
 import { isLoginSession, type SessionContext, type WorkspaceRole } from '../auth/session-context.ts'
 import { isUuid } from '../ids.ts'
@@ -25,6 +23,7 @@ import { withCommandTransaction, withTransaction, type Tx } from '../db/tx.ts'
 import { grantFromInviteIn } from '../permissions/acl.ts'
 import { membersWith } from '../permissions/effective.ts'
 import type { Level } from '../permissions/levels.ts'
+import { elevateGuestIn } from './guest.ts'
 import { joinDefaultTeamspaces } from './teamspace.ts'
 
 /** 초대에 부여할 수 있는 역할. guest 는 페이지 단위라 워크스페이스 초대 대상이 아니다. */
@@ -214,25 +213,34 @@ export type InvitePreview = {
   readonly inviteId: string
   readonly workspaceId: string
   readonly workspaceName: string
-  readonly email: string
-  /** 게스트 초대면 `guest`(7g-1) — 페이지 하나를 받는다. 수락 화면은 페이지 제목을 싣지 않는다(받기 전에는 볼 수 없다). */
-  readonly role: InvitableRole | 'guest'
-}
+} & (
+  | {
+      readonly kind: 'email'
+      readonly email: string
+      /** 게스트 초대면 `guest`(7g-1) — 페이지 하나를 받는다. 수락 화면은 페이지 제목을 싣지 않는다(받기 전에는 볼 수 없다). */
+      readonly role: InvitableRole | 'guest'
+    }
+  /** 초대 링크(IL-1) — 받는 사람이 정해져 있지 않다. */
+  | { readonly kind: 'link'; readonly email: null; readonly role: 'member' }
+)
 
-/** 수락 화면에 보여줄 정보. 토큰이 유효할 때만 돌려준다. */
+/** 수락 화면에 보여줄 정보. 토큰이 유효할 때만 돌려준다 — 링크는 만든 사람이 지금 초대할 수 없으면 죽은 것이다(수락과 같은 답). */
 export async function previewInvite(token: string): Promise<InvitePreview | null> {
   const row = await queryMaybe<{
     id: string
     workspace_id: string
     workspace_name: string
-    email: string
+    kind: string
+    email: string | null
     role: string
     token_hash: string
+    creator_role: WorkspaceRole | null
   }>(
     `SELECT i.id, i.workspace_id, w.name AS workspace_name,
-            i.email::text AS email, i.role, i.token_hash
+            i.kind, i.email::text AS email, i.role, i.token_hash, m.role AS creator_role
        FROM workspace_invite i
        JOIN workspace w ON w.id = i.workspace_id
+       LEFT JOIN workspace_member m ON m.workspace_id = i.workspace_id AND m.user_id = i.created_by AND m.status = 'active'
       WHERE i.token_hash = $1
         AND i.revoked_at IS NULL
         AND i.accepted_at IS NULL
@@ -243,13 +251,11 @@ export async function previewInvite(token: string): Promise<InvitePreview | null
 
   if (!row || !tokenMatches(token, row.token_hash)) return null
 
-  return {
-    inviteId: row.id,
-    workspaceId: row.workspace_id,
-    workspaceName: row.workspace_name,
-    email: row.email,
-    role: row.role as InvitableRole | 'guest',
+  const base = { inviteId: row.id, workspaceId: row.workspace_id, workspaceName: row.workspace_name }
+  if (row.kind === 'link') {
+    return row.creator_role !== null && canInvite(row.creator_role) ? { ...base, kind: 'link', email: null, role: 'member' } : null
   }
+  return { ...base, kind: 'email', email: row.email as string, role: row.role as InvitableRole | 'guest' }
 }
 
 /**
@@ -257,6 +263,7 @@ export async function previewInvite(token: string): Promise<InvitePreview | null
  * 주소가 이 계정의 검증된 어느 주소든(별칭 포함) 이 계정 앞이다. 전에는 대표 주소만 견주어 별칭 앞의 초대를 받을 길이 없었다.
  */
 export async function isInviteFor(invite: Pick<InvitePreview, 'email'>, userId: string): Promise<boolean> {
+  if (invite.email === null) return false // 초대 링크는 누구 앞이 아니다
   return (await resolveUserByEmail(invite.email))?.userId === userId
 }
 
@@ -279,8 +286,10 @@ export type AcceptInviteOutcome =
         | 'already_member'
         /** 게스트 초대인데 페이지가 살아 있지 않거나, 초대한 사람이 이제 그 페이지를 공유할 수 없다(7g-1 · 정본 게스트 ⑨ (c)). */
         | 'page_unavailable'
-        /** 받는 사람의 멤버십이 멈춰 있다. */
+        /** 받는 사람의 멤버십이 멈춰 있다 · 초대 링크면 링크를 만든 뒤에 나갔거나 내보내졌다(IL-1). */
         | 'unavailable'
+        /** 초대 링크를 받는 계정에 검증된 이메일이 하나도 없다(IL-1). */
+        | 'unverified'
     }
 
 /**
@@ -295,6 +304,10 @@ export async function acceptInvite(
 ): Promise<AcceptInviteOutcome> {
   // 거부는 아무것도 바꾸지 않는다(§3.3-158) — 게스트 초대는 멤버십을 쓴 뒤에 부여를 쓰므로 그 사이의 거부가 되돌아가야 한다.
   return withCommandTransaction(async (tx) => {
+    // 링크(IL-1)는 잠금 · 조건이 다르다. 종류는 바뀌지 않는 칸이라 잠그기 전에 읽어도 된다
+    const found = await tx.queryMaybe<{ kind: string }>(`SELECT kind FROM workspace_invite WHERE token_hash = $1`, [hashInviteToken(token)])
+    if (found?.kind === 'link') return acceptLinkInvite(tx, token, userId)
+
     // FOR UPDATE 로 잠근다. 같은 초대를 동시에 수락하면 좌석이 두 번 소비된다.
     const invite = await tx.queryMaybe<GuestInviteRow>(
       `SELECT i.id, i.workspace_id, i.email::text AS email, i.role, i.token_hash,
@@ -336,23 +349,7 @@ export async function acceptInvite(
 
     // 좌석 상한은 없다 — 좌석은 세기만 한다(정본 [보강 SE-1]).
     const role = invite.role as InvitableRole
-
-    // 멤버십은 삭제가 아니라 상태 전이다(불변식 M1). 30일 내 재가입이면
-    // 이전 행이 status='removed' 로 남아 있으므로 UPSERT 한다.
-    await tx.query(
-      `INSERT INTO workspace_member
-         (workspace_id, user_id, role, status, join_method, invited_by, invited_at, accepted_at)
-       VALUES ($1, $2, $3, 'active', 'invite_email', $4, $5, now())
-       ON CONFLICT (workspace_id, user_id) DO UPDATE
-          SET role = EXCLUDED.role,
-              -- 관리 역할(AR-1)은 member · membership_admin 만 가진다 — 그 밖의 역할로 바뀌면 같이 푼다
-              admin_role_id = CASE WHEN EXCLUDED.role IN ('member', 'membership_admin') THEN workspace_member.admin_role_id ELSE NULL END,
-              status = 'active',
-              join_method = EXCLUDED.join_method,
-              accepted_at = now(),
-              removed_at = NULL`,
-      [invite.workspace_id, userId, role, null, null],
-    )
+    await joinAsMemberIn(tx, { workspaceId: invite.workspace_id, userId, role, joinMethod: 'invite_email', via: 'invite' })
 
     await tx.query(
       `UPDATE workspace_invite
@@ -361,27 +358,112 @@ export async function acceptInvite(
       [invite.id, userId],
     )
 
-    // 기본 teamspace 에 함께 들어간다(7c-11 · F-06-04 *"이후 가입자도 자동 추가"*). 멤버 행을 세운 뒤여야 한다 —
-    // teamspace 멤버 가드(0028 ①)가 이 워크스페이스의 멤버인지 묻는다.
-    await joinDefaultTeamspaces(tx, invite.workspace_id, userId, role)
-
-    // 멤버십이 바뀌면 권한 캐시 세대를 올린다 (정본 §3.11 캐시 키 규약).
-    // Redis 미러는 W6 에서 붙인다. 지금은 DB 쪽만 올려둔다.
-    await tx.query(`UPDATE "user" SET perm_gen = perm_gen + 1 WHERE id = $1`, [userId])
-    await tx.query(`UPDATE workspace SET acl_epoch = acl_epoch + 1 WHERE id = $1`, [
-      invite.workspace_id,
-    ])
-    // 감사 로그(F-11-12 — 6d-1) — 들어온 사람이 행위자다
-    await recordAuditIn(tx, {
-      type: 'workspace.member_joined',
-      workspaceId: invite.workspace_id,
-      actorUserId: userId,
-      target: { type: 'user', id: userId },
-      metadata: { role, via: 'invite' },
-    })
-
     return { ok: true, workspaceId: invite.workspace_id, role } as const
   })
+}
+
+/**
+ * 초대로 멤버가 되는 글 — 이메일 초대와 초대 링크(IL-1)가 함께 쓴다. **받을 수 있는지는 부르는 쪽이 물었다**(이메일 소유 · 링크의 조건 ·
+ * 이미 활성 멤버가 아니다). 멤버십 UPSERT · 기본 teamspace · 권한 세대 · 감사.
+ */
+async function joinAsMemberIn(
+  tx: Tx,
+  input: {
+    readonly workspaceId: string
+    readonly userId: string
+    readonly role: InvitableRole
+    readonly joinMethod: 'invite_email' | 'invite_link'
+    readonly via: 'invite' | 'invite_link'
+  },
+): Promise<void> {
+  const { workspaceId, userId, role } = input
+  // 멤버십은 삭제가 아니라 상태 전이다(불변식 M1). 30일 내 재가입이면
+  // 이전 행이 status='removed' 로 남아 있으므로 UPSERT 한다.
+  await tx.query(
+    `INSERT INTO workspace_member
+       (workspace_id, user_id, role, status, join_method, invited_by, invited_at, accepted_at)
+     VALUES ($1, $2, $3, 'active', $4, NULL, NULL, now())
+     ON CONFLICT (workspace_id, user_id) DO UPDATE
+        SET role = EXCLUDED.role,
+            -- 관리 역할(AR-1)은 member · membership_admin 만 가진다 — 그 밖의 역할로 바뀌면 같이 푼다
+            admin_role_id = CASE WHEN EXCLUDED.role IN ('member', 'membership_admin') THEN workspace_member.admin_role_id ELSE NULL END,
+            status = 'active',
+            join_method = EXCLUDED.join_method,
+            accepted_at = now(),
+            removed_at = NULL`,
+    [workspaceId, userId, role, input.joinMethod],
+  )
+
+  // 기본 teamspace 에 함께 들어간다(7c-11 · F-06-04 *"이후 가입자도 자동 추가"*). 멤버 행을 세운 뒤여야 한다 —
+  // teamspace 멤버 가드(0028 ①)가 이 워크스페이스의 멤버인지 묻는다.
+  await joinDefaultTeamspaces(tx, workspaceId, userId, role)
+
+  // 멤버십이 바뀌면 권한 캐시 세대를 올린다 (정본 §3.11 캐시 키 규약).
+  // Redis 미러는 W6 에서 붙인다. 지금은 DB 쪽만 올려둔다.
+  await tx.query(`UPDATE "user" SET perm_gen = perm_gen + 1 WHERE id = $1`, [userId])
+  await tx.query(`UPDATE workspace SET acl_epoch = acl_epoch + 1 WHERE id = $1`, [workspaceId])
+  // 감사 로그(F-11-12 — 6d-1) — 들어온 사람이 행위자다
+  await recordAuditIn(tx, {
+    type: 'workspace.member_joined',
+    workspaceId,
+    actorUserId: userId,
+    target: { type: 'user', id: userId },
+    metadata: { role, via: input.via },
+  })
+}
+
+/**
+ * 초대 링크를 받는다(IL-1 · 정본 [보강 IL-1]). 링크는 여러 번 쓰므로 행을 `FOR SHARE` 로 잡는다(동시에 여럿이 들어온다) — 끄기 · 다시
+ * 만들기의 UPDATE 와는 맞물려, 끈 뒤에 시작한 수락은 `revoked_at` 조건에 걸린다. 거부는 모두 쓰기 앞이다.
+ */
+async function acceptLinkInvite(tx: Tx, token: string, userId: string): Promise<AcceptInviteOutcome> {
+  const link = await tx.queryMaybe<{ id: string; workspace_id: string; token_hash: string; created_by: string }>(
+    `SELECT i.id, i.workspace_id, i.token_hash, i.created_by
+       FROM workspace_invite i
+       JOIN workspace w ON w.id = i.workspace_id
+      WHERE i.token_hash = $1 AND i.kind = 'link'
+        AND i.revoked_at IS NULL AND i.expires_at > now() AND w.deleted_at IS NULL
+      FOR SHARE OF i`,
+    [hashInviteToken(token)],
+  )
+  if (!link || !tokenMatches(token, link.token_hash)) return { ok: false, reason: 'invalid' } as const
+
+  // 만든 사람이 **지금도** 초대할 수 있어야 한다 — 관리자가 떠나면 그가 뿌린 링크도 죽는다
+  const creator = await tx.queryMaybe<{ role: WorkspaceRole }>(
+    `SELECT role FROM workspace_member WHERE workspace_id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
+    [link.workspace_id, link.created_by],
+  )
+  if (creator === null || !canInvite(creator.role)) return { ok: false, reason: 'invalid' } as const
+
+  await tx.query(`SELECT 1 FROM "user" WHERE id = $1 FOR NO KEY UPDATE`, [userId])
+  if (!(await hasVerifiedEmailIn(tx, userId))) return { ok: false, reason: 'unverified' } as const
+
+  // 링크보다 뒤에 나간 사람(`left_after`)은 그 링크로 돌아오지 못한다 — 그 뒤 게스트로 다시 들어왔어도(`last_removed_at` 은 비워지지 않는다 ·
+  // 0229). 시각은 DB 안에서 견준다(JS Date 는 마이크로초를 자른다)
+  const existing = await tx.queryMaybe<{ role: WorkspaceRole; status: string; left_after: boolean }>(
+    `SELECT m.role, m.status, coalesce(m.last_removed_at >= i.created_at, false) AS left_after
+       FROM workspace_member m
+       JOIN workspace_invite i ON i.id = $3
+      WHERE m.workspace_id = $1 AND m.user_id = $2`,
+    [link.workspace_id, userId, link.id],
+  )
+  if (existing?.status === 'active' && existing.role !== 'guest') return { ok: false, reason: 'already_member' } as const
+  if (existing?.status === 'suspended' || existing?.left_after) return { ok: false, reason: 'unavailable' } as const
+  if (existing?.status === 'active') {
+    const raised = await elevateGuestIn(tx, {
+      workspaceId: link.workspace_id,
+      userId,
+      decidedBy: link.created_by,
+      joinMethod: 'invite_link',
+      actorUserId: userId,
+      via: 'invite_link',
+    })
+    // 그 사이에 빠졌거나 역할이 바뀌었다
+    if (!raised.ok) return { ok: false, reason: 'unavailable' } as const
+  } else {
+    await joinAsMemberIn(tx, { workspaceId: link.workspace_id, userId, role: 'member', joinMethod: 'invite_link', via: 'invite_link' })
+  }
+  return { ok: true, workspaceId: link.workspace_id, role: 'member' } as const
 }
 
 type GuestInviteRow = {
@@ -473,11 +555,11 @@ async function acceptGuestInvite(tx: Tx, invite: GuestInviteRow, userId: string)
 export type RevokeInviteFailure =
   /** 초대를 다룰 역할이 아니다(owner · membership_admin 만). */
   | 'forbidden'
-  /** 그런 대기 중인 초대가 없다 — 없는 id · 다른 워크스페이스 · 이미 받아들였거나 취소했다. */
+  /** 그런 대기 중인 초대가 없다 — 없는 id · 다른 워크스페이스 · 이미 받아들였거나 취소했다 · 초대 링크(IL-1)의 id. */
   | 'not_found'
 
 export type RevokeInviteResult =
-  /** `email` — 취소한 초대의 주소(화면이 "누구의 초대를 취소했다"고 말한다). 링크 초대는 없다(null). */
+  /** `email` — 취소한 초대의 주소(화면이 "누구의 초대를 취소했다"고 말한다). */
   | { readonly ok: true; readonly value: { readonly email: string | null } }
   | { readonly ok: false; readonly reason: RevokeInviteFailure }
 
@@ -497,7 +579,7 @@ export async function revokeInvite(ctx: SessionContext, inviteId: string): Promi
   const row = await queryMaybe<{ email: string | null }>(
     `UPDATE workspace_invite
         SET revoked_at = now()
-      WHERE id = $1 AND workspace_id = $2 AND revoked_at IS NULL AND accepted_at IS NULL
+      WHERE id = $1 AND workspace_id = $2 AND kind = 'email' AND revoked_at IS NULL AND accepted_at IS NULL
       RETURNING email::text AS email`,
     [inviteId, ctx.workspaceId],
   )

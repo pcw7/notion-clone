@@ -30,6 +30,12 @@ import { isLoginSession, type SessionContext } from './session-context.ts'
 
 /** 이 시간 안에 로그인한 세션은 지금 비밀번호 없이 주소를 바꾼다(정본 ⑦ — 2단계 인증의 게이트를 이미 지났다). */
 export const EMAIL_REAUTH_MINUTES = 10
+/** 이 계정에 검증된 주소가 하나라도 있는가 — 초대 링크를 받는 계정의 조건(IL-1 · 정본 [보강 IL-1] ④). */
+export async function hasVerifiedEmailIn(tx: Tx, userId: string): Promise<boolean> {
+  const row = await tx.queryMaybe<{ one: number }>(`SELECT 1 AS one FROM user_email WHERE user_id = $1 AND verified_at IS NOT NULL LIMIT 1`, [userId])
+  return row !== null
+}
+
 /** 코드 요청 — 사람마다 한 시간에 10번(정본 ⑩). 주소마다는 로그인 코드와 같은 값(`CODE_REQUEST_PER_EMAIL`) · 다른 칸. */
 export const EMAIL_VERIFY_PER_USER = { limit: 10, windowSeconds: 60 * 60 } as const
 /** 재인증의 지금 비밀번호 확인 — 사람마다 15분에 10번(훔친 세션으로 비밀번호를 맞혀 보지 못하게). */

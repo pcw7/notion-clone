@@ -15,11 +15,11 @@ import { addAccountHref } from '@/lib/auth/account-set'
 import { getCurrentUser } from '@/lib/auth/current-user'
 import { isInviteFor, previewInvite } from '@/lib/workspace/invite'
 import { AcceptInviteButton } from './accept-button'
-import { inviteSummary } from './invite-messages'
+import { inviteSummary, LINK_INVITE_SUMMARY } from './invite-messages'
 import { SCREEN_TITLES } from '@/lib/nav/screen-title'
 
-// 화면 제목(10d-7a · F-12-13) — 루트의 틀이 `… · notion-clone` 을 붙인다
-export const metadata: Metadata = { title: SCREEN_TITLES.invite }
+// 화면 제목(10d-7a · F-12-13) — 루트의 틀이 `… · notion-clone` 을 붙인다. 주소가 자격이라 검색 엔진에 싣지 않고 밖으로 referrer 를 보내지 않는다
+export const metadata: Metadata = { title: SCREEN_TITLES.invite, robots: 'noindex, nofollow', referrer: 'same-origin' }
 
 export default async function InvitePage({
   params,
@@ -48,6 +48,34 @@ export default async function InvitePage({
   if (!user) {
     // 로그인 후 이 화면으로 돌아오게 한다.
     redirect(`/login?next=${encodeURIComponent(`/invite/${token}`)}`)
+  }
+
+  // 초대 링크(IL-1)는 받는 사람이 정해져 있지 않다 — 지금 계정이 무엇인지 보여 주고 들어가게 한다. 받을 수 있는가는 수락이 판정한다
+  if (invite.kind === 'link') {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-5 px-6">
+        <div>
+          <h1 className="text-xl font-semibold">
+            <span className="font-bold">{invite.workspaceName}</span> 워크스페이스 초대
+          </h1>
+          <p className="mt-2 text-sm text-neutral-500" data-testid="invite-summary">
+            {LINK_INVITE_SUMMARY}
+          </p>
+          <p className="mt-2 break-all text-sm" data-testid="invite-link-account">
+            지금 로그인한 계정: <span className="font-mono">{user.email ?? '이메일 없음'}</span>
+          </p>
+        </div>
+        <AcceptInviteButton token={token} role={invite.role} link />
+        {/* 다른 계정 더하기(8j-3) — 지금 계정은 그대로 두고 로그인한 뒤 이 초대로 돌아온다 */}
+        <Link
+          href={addAccountHref({ next: `/invite/${token}` })}
+          data-testid="invite-add-account"
+          className="text-sm underline underline-offset-4"
+        >
+          다른 계정으로 들어가기(지금 계정은 그대로)
+        </Link>
+      </main>
+    )
   }
 
   // 초대받은 주소가 이 계정의 검증된 어느 주소든(별칭 포함) 이 계정 앞이다 — 수락과 같은 해석(AC-2 · `isInviteFor`)

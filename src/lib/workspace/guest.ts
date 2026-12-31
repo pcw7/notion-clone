@@ -29,11 +29,11 @@ import { randomBytes } from 'node:crypto'
 
 import { resolveUserByEmail } from '../auth/resolve-user.ts'
 import { profileVisibleToIn } from '../people/discoverability.ts'
-import { isLoginSession, type SessionContext, type WorkspaceRole } from '../auth/session-context.ts'
+import { isLoginSession, loginSessionIdOf, type SessionContext, type WorkspaceRole } from '../auth/session-context.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { query } from '../db/pool.ts'
 import { mayInviteGuestsIn } from './security-policy.ts'
-import { recordForContextIn } from '../audit/audit.ts'
+import { recordAuditIn, recordForContextIn } from '../audit/audit.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { dropGrantsOf, grantAccessIn, shareGateIn, type AclFailure } from '../permissions/acl.ts'
 import { hashInviteToken, INVITE_TTL_DAYS } from './invite.ts'
@@ -205,7 +205,7 @@ export async function admitGuestIn(
     [ctx.workspaceId, userId, ctx.userId, joinMethod],
   )
   if (row === null) throw new Error('이미 이 워크스페이스의 사람이다 — 게스트로 들이지 않는다')
-  await membershipChanged(tx, ctx, userId)
+  await membershipChanged(tx, ctx.workspaceId, userId)
   // 감사 로그(F-11-12 — 6d-1) — 들인 사람이 행위자다
   await recordForContextIn(tx, ctx, 'workspace.member_joined', { target: { type: 'user', id: userId }, metadata: { role: 'guest', via: joinMethod } })
   return null
@@ -351,20 +351,20 @@ export async function listGuests(ctx: SessionContext): Promise<GuestManageResult
 }
 
 /** 이 워크스페이스의 들어와 있는 게스트를 잠근다 — 아니면 null. 올리기 · 빼기가 같은 사람을 겹쳐 다루지 않게. */
-async function lockGuest(tx: Tx, ctx: SessionContext, userId: string): Promise<boolean> {
+async function lockGuest(tx: Tx, workspaceId: string, userId: string): Promise<boolean> {
   const row = await tx.queryMaybe<{ one: number }>(
     `SELECT 1 AS one FROM workspace_member
       WHERE workspace_id = $1 AND user_id = $2 AND role = 'guest' AND status = 'active'
       FOR UPDATE`,
-    [ctx.workspaceId, userId],
+    [workspaceId, userId],
   )
   return row !== null
 }
 
 /** 멤버십이 바뀌었다 — 그 사람의 권한 세대와 워크스페이스의 `acl_epoch` 를 올린다(`acceptInvite` · 게스트 초대와 같다). */
-async function membershipChanged(tx: Tx, ctx: SessionContext, userId: string): Promise<void> {
+async function membershipChanged(tx: Tx, workspaceId: string, userId: string): Promise<void> {
   await tx.query(`UPDATE "user" SET perm_gen = perm_gen + 1 WHERE id = $1`, [userId])
-  await tx.query(`UPDATE workspace SET acl_epoch = acl_epoch + 1 WHERE id = $1`, [ctx.workspaceId])
+  await tx.query(`UPDATE workspace SET acl_epoch = acl_epoch + 1 WHERE id = $1`, [workspaceId])
 }
 
 /**
@@ -385,20 +385,57 @@ export async function promoteGuest(ctx: SessionContext, userId: string): Promise
  */
 export async function promoteGuestIn(tx: Tx, ctx: SessionContext, userId: string): Promise<GuestManageResult<{ teamspaces: number }>> {
   if (!canManageGuests(ctx.role)) return refuse('forbidden')
-  if (!(await lockGuest(tx, ctx, userId))) return refuse('not_found')
+  return elevateGuestIn(tx, {
+    workspaceId: ctx.workspaceId,
+    userId,
+    decidedBy: ctx.userId,
+    joinMethod: 'guest_upgrade',
+    actorUserId: ctx.userId,
+    sessionId: loginSessionIdOf(ctx),
+  })
+}
+
+/**
+ * 게스트를 올리는 몸 — **누가 부를 수 있는지는 부르는 쪽이 물었다**(관리자가 올리는 것은 `promoteGuestIn` 의 역할 게이트 · 초대 링크를 받은
+ * 게스트는 `acceptInvite` 가 링크와 만든 사람을 본다 · IL-1). 활성 게스트가 아니면 `not_found`. `decidedBy` 는 대기 중이던 멤버 요청을 닫은
+ * 사람, `actorUserId` · `sessionId` · `via` 는 감사에 싣는 것이다.
+ */
+export async function elevateGuestIn(
+  tx: Tx,
+  input: {
+    readonly workspaceId: string
+    readonly userId: string
+    readonly decidedBy: string
+    readonly joinMethod: 'guest_upgrade' | 'invite_link'
+    readonly actorUserId: string
+    readonly sessionId?: string | null
+    readonly via?: 'invite_link'
+  },
+): Promise<GuestManageResult<{ teamspaces: number }>> {
+  const { workspaceId, userId } = input
+  if (!(await lockGuest(tx, workspaceId, userId))) return refuse('not_found')
   await tx.query(
-    `UPDATE workspace_member SET role = 'member', join_method = 'guest_upgrade'
+    // 초대 링크로 올라오면 `accepted_at` 도 지금이다 — "이 링크로 N명" 이 링크를 만든 뒤에 들어온 사람을 센다(IL-1)
+    `UPDATE workspace_member SET role = 'member', join_method = $3,
+            accepted_at = CASE WHEN $3 = 'invite_link' THEN now() ELSE accepted_at END
       WHERE workspace_id = $1 AND user_id = $2`,
-    [ctx.workspaceId, userId],
+    [workspaceId, userId, input.joinMethod],
   )
-  const teamspaces = await joinDefaultTeamspaces(tx, ctx.workspaceId, userId, 'member')
-  await membershipChanged(tx, ctx, userId)
-  await recordForContextIn(tx, ctx, 'workspace.member_role_changed', { target: { type: 'user', id: userId }, metadata: { from: 'guest', to: 'member' } })
+  const teamspaces = await joinDefaultTeamspaces(tx, workspaceId, userId, 'member')
+  await membershipChanged(tx, workspaceId, userId)
+  await recordAuditIn(tx, {
+    type: 'workspace.member_role_changed',
+    workspaceId,
+    actorUserId: input.actorUserId,
+    sessionId: input.sessionId ?? null,
+    target: { type: 'user', id: userId },
+    metadata: { from: 'guest', to: 'member', ...(input.via === undefined ? {} : { via: input.via }) },
+  })
   // 그 사람이 낸 멤버 요청(RQ-5)이 대기 중이면 이 승격이 곧 그 답이다 — 어느 길로 올렸든 대기를 닫아 둔다(남으면 다시 들어온 게스트 앞에 되살아난다)
   await tx.query(
     `UPDATE access_request SET status = 'approved', decided_by = $3, decided_at = now()
       WHERE workspace_id = $1 AND requester_id = $2 AND kind = 'join_workspace' AND status = 'pending'`,
-    [ctx.workspaceId, userId, ctx.userId],
+    [workspaceId, userId, input.decidedBy],
   )
   return { ok: true, value: { teamspaces } } as const
 }
@@ -437,7 +474,7 @@ export async function retireGuestIn(
   userId: string,
   extra: { readonly reason?: 'no_access'; readonly left?: true },
 ): Promise<GuestManageResult<{ pages: number }>> {
-  if (!(await lockGuest(tx, ctx, userId))) return refuse('not_found')
+  if (!(await lockGuest(tx, ctx.workspaceId, userId))) return refuse('not_found')
   const dropped = await dropGrantsOf(tx, ctx, { type: 'user', id: userId })
   if (!dropped.ok) return refuse('would_orphan')
   await tx.query(
@@ -445,7 +482,7 @@ export async function retireGuestIn(
       WHERE workspace_id = $1 AND user_id = $2`,
     [ctx.workspaceId, userId],
   )
-  await membershipChanged(tx, ctx, userId)
+  await membershipChanged(tx, ctx.workspaceId, userId)
   await recordForContextIn(tx, ctx, 'workspace.member_removed', {
     target: { type: 'user', id: userId },
     metadata: { role: 'guest', pages: dropped.nodes, ...extra },
@@ -479,7 +516,7 @@ export async function removeGuestsWithoutAccess(
     const batch = candidates.slice(0, Math.max(0, limit))
     let removed = 0
     for (const { user_id } of batch) {
-      if (!(await lockGuest(tx, ctx, user_id))) continue
+      if (!(await lockGuest(tx, ctx.workspaceId, user_id))) continue
       const stillNone = await tx.queryOne<{ none: boolean }>(`SELECT NOT ${hasGrantSql('$2::uuid')} AS none`, [ctx.workspaceId, user_id])
       if (!stillNone.none) continue
       const done = await removeGuestIn(tx, ctx, user_id, 'no_access')

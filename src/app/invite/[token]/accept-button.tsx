@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 
 import { acceptDestination, acceptFailureMessage, acceptLabel } from './invite-messages'
 
-export function AcceptInviteButton({ token, role }: { token: string; role: string }) {
+export function AcceptInviteButton({ token, role, link = false }: { token: string; role: string; link?: boolean }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -44,7 +44,7 @@ export function AcceptInviteButton({ token, role }: { token: string; role: strin
         disabled={busy}
         className="rounded-md bg-neutral-900 px-4 py-2.5 text-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-900"
       >
-        {acceptLabel(role, busy)}
+        {acceptLabel(role, busy, link)}
       </button>
       {error && (
         <p role="alert" className="text-sm text-red-600">
