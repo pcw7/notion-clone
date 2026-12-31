@@ -283,7 +283,7 @@ export default async function run(e2e) {
       await send('Page.navigate', { url })
       await load()
       await setSelect(SELECT(ids.main), 'code')
-      await settled(ids.main, (b) => b.format?.code_view === 'code')
+      check('전제 — 코드 보기가 서버에 닿았다', await settled(ids.main, (b) => b.format?.code_view === 'code', 30000), dump())
       await send('Page.navigate', { url: `${BASE}/p/${token}` })
       check('★ 공개 화면 — 코드 보기면 코드만', await waitFor(`!!document.querySelector('${PUB} .pub-code pre')`, 15000)
         && (await sleep(1500), await evaluate(`!document.querySelector('${PUB} [data-testid="mermaid-figure"]')`)) && (await shown(`${PUB} .pub-code pre`)) === true)

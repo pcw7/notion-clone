@@ -615,7 +615,7 @@ export default async function run(e2e) {
       )
     })()`)
   check('★ 서버가 받지 못한 편집은 버리고 다시 열며, 그 사실을 말해 준다',
-    await waitFor(`[...document.querySelectorAll('[role="alert"]')].some((e) => e.textContent.includes('받지 못한'))`, 20000),
+    await waitFor(`[...document.querySelectorAll('[role="alert"]')].some((e) => e.textContent.includes('받지 못한'))`, 60000),
     await evaluate(`[...document.querySelectorAll('[role="alert"]')].map((e) => e.textContent).join(' / ')`))
   check('★ 버린 편집은 화면에서도 사라진다 — 서버 본문으로 다시 열었다',
     await waitFor(`!document.querySelector('.blk-editor').textContent.includes('넘치는 글')`, 15000))

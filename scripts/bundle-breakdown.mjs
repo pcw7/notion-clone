@@ -81,8 +81,9 @@ for (const p of h.chunk_parts) {
   partsByFile.get(p.output_file_index).push(p)
 }
 
-// 실제 파일 ↔ 분석 청크 — 크기가 비슷한 것 가운데 **이름이 맞는** 쌍부터, 둘 다 비었으면 잇는다. 크기만 보면 엉뚱한 청크와 이어진다
-// (TB-1 — react 의 작은 청크가 크기가 54바이트 다른 보드 청크로 읽혀, 싣지 않는 보드 8KB 가 템플릿에 있는 것처럼 나왔다).
+// 실제 파일 ↔ 분석 청크 — 크기가 **똑같은** 쌍부터(대부분이 그렇다), 그다음은 크기가 비슷하고 **이름이 맞는** 쌍을 둘 다 비었으면 잇는다.
+// 비슷한 크기만 보면 엉뚱한 청크와 이어진다(TB-1 — react 의 작은 청크가 54바이트 다른 보드 청크로 읽혔다 · BD-10 — Mermaid 의 청크가 수백 개가
+// 되자 싣지 않는 도표 코드 22KB 가 데이터베이스 화면에 있는 것처럼 나왔다). 그런 것은 잇지 않고 "짝 없음" 으로 남긴다.
 const real = target.files.map((f) => {
   const bytes = readFileSync(join(NEXT, f))
   return { f, raw: bytes.length, gz: gzipSync(bytes).length, text: bytes.toString('utf8') }
@@ -99,11 +100,11 @@ function exportNames(path) {
 }
 /**
  * 이름이 얼마나 맞나(0~1) — 청크의 이름이 파일에 있는 비율과, 파일에 남은 이름이 그 청크 것인 비율 가운데 큰 쪽(한 덩어리로 합쳐진 모듈은
- * 이름이 남지 않는다 — 표 · 본문 편집기의 본체). 견줄 이름이 없으면(라이브러리뿐) 0.5 — 크기로 고른다.
+ * 이름이 남지 않는다 — 표 · 본문 편집기의 본체). 견줄 이름이 없으면(라이브러리뿐) 0 — 크기가 똑같을 때만 잇는다.
  */
 function nameScore(r, parts) {
   const names = new Set(parts.flatMap((p) => exportNames(clean(fullPath(p.source_index)))))
-  if (names.size === 0) return 0.5
+  if (names.size === 0) return 0
   const kept = [...r.text.matchAll(/"([a-zA-Z]\w{3,})",0,/g)].map((m) => m[1])
   const found = [...names].filter((n) => r.text.includes(`"${n}"`)).length / names.size
   const own = kept.length > 0 ? kept.filter((n) => names.has(n)).length / kept.length : 0
@@ -116,7 +117,8 @@ for (const r of real) {
     const ratio = Math.abs(size - r.raw) / Math.max(r.raw, 1)
     const d = Math.abs(size - r.raw)
     if (ratio > 0.05 && d > 400) continue
-    pairs.push({ r, idx, parts, ratio, d, score: nameScore(r, parts) })
+    // 1바이트는 글 끝의 줄바꿈이다
+    pairs.push({ r, idx, parts, ratio, score: d <= 1 ? 2 : nameScore(r, parts) })
   }
 }
 pairs.sort((a, b) => Math.round(b.score * 10) - Math.round(a.score * 10) || a.ratio - b.ratio)
@@ -126,6 +128,13 @@ for (const p of pairs) {
   if (matchOf.has(p.r.f) || usedIdx.has(p.idx) || p.score < 0.3) continue
   matchOf.set(p.r.f, p)
   usedIdx.add(p.idx)
+}
+// 비슷한 크기가 하나뿐이면 그것이다 — Next 의 클라이언트(160KB · 빌드 표지만큼 다르다)
+for (const r of real) {
+  const left = matchOf.has(r.f) ? [] : pairs.filter((p) => p.r === r && !usedIdx.has(p.idx))
+  if (left.length !== 1) continue
+  matchOf.set(r.f, left[0])
+  usedIdx.add(left[0].idx)
 }
 
 // 원본 모듈(경로)마다 KB — 파일의 실제 gzip 을 compressed_size 비율로 나눈다
