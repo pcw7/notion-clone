@@ -132,14 +132,14 @@ export const MAX_DOC_BYTES = 16 * 1024 * 1024
 let docBytesLimit = MAX_DOC_BYTES
 
 /**
- * 지금 적용되는 상한. 시험이 작게 바꾼다(`overrideMaxDocBytes`) — 실제로 16 MiB 를 만들지 않으려고 모듈 값 하나를 바꾸는 쪽을 골랐다: 상한을
+ * 시험용 — 지금 적용되는 상한. 시험이 작게 바꾼다(`overrideMaxDocBytes`) — 실제로 16 MiB 를 만들지 않으려고 모듈 값 하나를 바꾸는 쪽을 골랐다: 상한을
  * 보는 곳이 공개 API · 자동화 · AI · 복원 · 가져오기까지 열 곳이 넘어 옵션으로 흘리면 곳곳이 새고, 시험 파일마다 프로세스가 따로라 섞이지 않는다.
  */
 export function currentMaxDocBytes(): number {
   return docBytesLimit
 }
 
-/** 시험 전용 — 상한을 바꾸고 되돌리는 함수를 돌려준다. 앱 코드는 부르지 않는다. */
+/** 시험용 — 상한을 바꾸고 되돌리는 함수를 돌려준다. 앱 코드는 부르지 않는다. */
 export function overrideMaxDocBytes(limit: number): () => void {
   const previous = docBytesLimit
   docBytesLimit = limit

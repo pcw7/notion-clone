@@ -238,16 +238,6 @@ export type AccessRequestResult =
     }
   | { readonly ok: false; readonly reason: AccessRequestFailure }
 
-/** 이 페이지의 접근을 요청한다(`page_access` · 요청 화면). */
-export async function requestPageAccess(ctx: SessionContext, pageId: string, message?: unknown): Promise<AccessRequestResult> {
-  return requestAccess(ctx, pageId, 'page_access', message)
-}
-
-/** 이 페이지의 편집 권한을 요청한다(`edit_access` · 공유 패널 · 7e-2). */
-export async function requestEditAccess(ctx: SessionContext, pageId: string, message?: unknown): Promise<AccessRequestResult> {
-  return requestAccess(ctx, pageId, 'edit_access', message)
-}
-
 /**
  * 요청을 만든다. 알림은 요청과 같은 트랜잭션에서 관리자들에게 간다.
  *

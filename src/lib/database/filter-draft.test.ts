@@ -34,13 +34,13 @@ import {
   rowTitleLabel,
   setGroupOp,
   sortFirst,
-  toFilter,
   toFilterTree,
   withOperator,
   type DraftGroup,
   type FilterRule,
   type RuleColumn,
 } from './filter-draft.ts'
+import { toFilter } from '../testing/flat-filter.ts'
 import {
   MAX_FILTER_DEPTH,
   MAX_FILTER_GROUP_ITEMS,

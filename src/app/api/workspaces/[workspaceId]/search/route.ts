@@ -43,8 +43,7 @@ export async function GET(
 
   const outcome = await searchPages(session.ctx, {
     query: params.get('q') ?? '',
-    // 범위를 넘는 값은 `searchPages` 가 잘라낸다(400 을 내지 않는다 —
-    // `pagination.ts` 의 `normalizePageSize` 와 같은 태도다).
+    // 범위를 넘는 값은 `searchPages` 가 잘라낸다(400 을 내지 않는다).
     ...(parsedLimit !== undefined && Number.isFinite(parsedLimit)
       ? { limit: parsedLimit }
       : {}),

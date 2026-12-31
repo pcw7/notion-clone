@@ -24,7 +24,6 @@ import { getResolvedPDFJS } from 'unpdf'
 import { createZipWriter } from '../export/zip.ts'
 import { buildPdf, corruptPdf, SCANNED_PAGE } from '../testing/pdf-fixtures.ts'
 import {
-  CHAT_FILE_FORMATS,
   CHAT_FILE_TEXT_MAX,
   CHAT_PDF_PAGES_MAX,
   TRUNCATION_MARKER_PATTERN,
@@ -255,7 +254,6 @@ test('★ ⑤ 지원하지 않는 확장자 · 옛 오피스 형식', async () =
   assert.equal(chatFileFormatOf('constructor'), null)
   assert.equal(chatFileFormatOf('a.constructor'), null)
   assert.equal(chatFileFormatOf('보고서.PDF'), 'pdf')
-  assert.ok(CHAT_FILE_FORMATS.includes('xlsx') && CHAT_FILE_FORMATS.includes('pdf'))
 })
 
 test('★ ⑥ 길면 앞부분만 두고 꼬리표 — maxChars 이내 · 줄 끝에서 자른다', async () => {

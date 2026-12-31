@@ -48,7 +48,7 @@ import * as Y from 'yjs'
 import type { Transaction } from '@tiptap/pm/state'
 import type { Node as PmNode } from '@tiptap/pm/model'
 
-import { revokeSession } from '../auth/session.ts'
+import { revokeTokens } from '../auth/accounts.ts'
 import { hashSessionToken } from '../auth/session-context.ts'
 import { projectPendingBody } from '../block/body-write.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
@@ -604,7 +604,7 @@ describe('⑨ 권한이 줄면', () => {
       ['revoked', () => revokeAccess(owner.ctx, pageId, { type: 'user', id: revoked.userId }), 'not_found'],
       // 스스로 내려놓은 부여(GL-1)도 같은 신호다
       ['left', () => leavePage(left.ctx, pageId), 'not_found'],
-      ['loggedOut', () => revokeSession(loggedOut.token), 'unauthenticated'],
+      ['loggedOut', () => revokeTokens([loggedOut.token], 'user_logout'), 'unauthenticated'],
       [
         'removed',
         () => query(`UPDATE workspace_member SET status = 'removed' WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, removed.userId]),

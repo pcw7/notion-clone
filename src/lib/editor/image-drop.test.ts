@@ -29,10 +29,13 @@ import {
   classifyFiles,
   emptyAtomBlock,
   insertAtomBlocksCommand,
-  insertImageBlocksCommand,
   queueUpload,
   takeQueuedUpload,
 } from './image-drop.ts'
+
+/** 빈 이미지 블록만 넣는다 — 아래 검사의 자리 규칙은 `insertAtomBlocksCommand` 의 것이다. */
+const insertImageBlocksCommand = (ids: readonly string[], deps: CommandDeps) =>
+  insertAtomBlocksCommand(ids.map((id) => ({ id, type: 'image' as const })), deps)
 
 let counter = 0
 const nextId = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`

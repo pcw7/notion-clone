@@ -211,20 +211,6 @@ export async function deleteCustomEmoji(ctx: SessionContext, id: string): Promis
   })
 }
 
-/**
- * 이모지의 그림 — 아이콘(7c-2a)이 `<img>` 로 부른다. 워크스페이스의 누구나(목록과 같다). **살아 있는 것만** — 지운 이모지 · 없는 id ·
- * 다른 워크스페이스의 것은 모두 null(404 · 구분하지 않는다) — 화면은 없을 때의 표시로 바꾼다(정본 [보강] 커스텀 이모지 ⑤).
- */
-export async function readCustomEmojiImage(
-  ctx: SessionContext,
-  id: string,
-): Promise<{ readonly bytes: Uint8Array; readonly mime: string; readonly sizeBytes: number } | null> {
-  const file = await findCustomEmojiFile(ctx, id)
-  if (file === null) return null
-  const bytes = await fileStorage().read(file.storageKey)
-  return bytes === null ? null : { bytes, mime: file.mime, sizeBytes: file.sizeBytes }
-}
-
 /** 살아 있는 이모지의 파일 행(바이트 없이) — 권한 판정은 여기까지다. */
 async function findCustomEmojiFile(ctx: SessionContext, id: string): Promise<StoredFile | null> {
   if (!isUuid(id)) return null
@@ -239,7 +225,9 @@ async function findCustomEmojiFile(ctx: SessionContext, id: string): Promise<Sto
 }
 
 /**
- * 이모지 그림의 응답(R2-2) — 살아 있는 이모지를 **먼저** 확인하고(아니면 404) 그 뒤에 S3 드라이버면 서명 URL 로 302 · 로컬이면 바이트.
+ * 이모지 그림의 응답(R2-2) — 아이콘(7c-2a)이 `<img>` 로 부른다. 워크스페이스의 누구나(목록과 같다). **살아 있는 것만** — 지운 이모지 ·
+ * 없는 id · 다른 워크스페이스의 것은 모두 404(구분하지 않는다) — 화면은 없을 때의 표시로 바꾼다(정본 [보강] 커스텀 이모지 ⑤).
+ * 살아 있는 이모지를 **먼저** 확인하고 그 뒤에 S3 드라이버면 서명 URL 로 302 · 로컬이면 바이트.
  * 캐시는 5분 그대로다(302 도 — 만료 900초보다 짧다 · 지운 이모지가 내려가는 시간).
  */
 export async function customEmojiImageResponse(ctx: SessionContext, id: string): Promise<Response> {

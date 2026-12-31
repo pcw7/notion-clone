@@ -28,23 +28,18 @@ import {
 
 import {
   COMPLETE,
-  DEFAULT_PAGE_SIZE,
-  MAX_PAGE_SIZE,
-  MAX_QUERY_ROWS,
   decodeCursor,
   encodeCursor,
   incomplete,
-  isFullyRead,
   listEnvelope,
-  normalizePageSize,
 } from './pagination.ts'
+import { MAX_QUERY_PAGINATION } from '../database/limits.ts'
 
 import {
   BLOCK_TYPES,
   MVP_BLOCK_TYPES,
   UNSUPPORTED_TYPE,
   isKnownBlockType,
-  isMvpBlockType,
   normalizeFormat,
   specOf,
   unwrapUnsupported,
@@ -227,26 +222,14 @@ describe('페이지네이션 봉투 — "다 읽었다"의 판정', () => {
     // 이 구분이 없으면 호출자가 데이터를 조용히 잃는다.
     const truncated = listEnvelope([1], { status: incomplete('query_result_limit_reached') })
     assert.equal(truncated.has_more, false)
-    assert.equal(isFullyRead(truncated), false, 'incomplete 인데 완주로 판정했다')
+    assert.equal(truncated.request_status.type, 'incomplete', 'has_more 만으로는 완주를 알 수 없다')
 
     const done = listEnvelope([1], { status: COMPLETE })
-    assert.equal(isFullyRead(done), true)
+    assert.equal(done.request_status.type, 'complete')
   })
 
   test('상한 상수', () => {
-    assert.equal(MAX_PAGE_SIZE, 100)
-    assert.equal(DEFAULT_PAGE_SIZE, 100)
-    assert.equal(MAX_QUERY_ROWS, 10_000)
-  })
-
-  test('page_size 는 잘라내고 400 을 내지 않는다', () => {
-    assert.equal(normalizePageSize(50), 50)
-    assert.equal(normalizePageSize(1000), MAX_PAGE_SIZE)
-    assert.equal(normalizePageSize(0), DEFAULT_PAGE_SIZE)
-    assert.equal(normalizePageSize(-5), DEFAULT_PAGE_SIZE)
-    assert.equal(normalizePageSize('abc'), DEFAULT_PAGE_SIZE)
-    assert.equal(normalizePageSize(undefined), DEFAULT_PAGE_SIZE)
-    assert.equal(normalizePageSize(10.9), 10)
+    assert.equal(MAX_QUERY_PAGINATION, 10_000)
   })
 })
 
@@ -278,8 +261,8 @@ describe('블록 타입 레지스트리 — F-01-02', () => {
   })
 
   test('page 와 unsupported 는 MVP 12종에 포함되지 않는다', () => {
-    assert.equal(isMvpBlockType('page'), false)
-    assert.equal(isMvpBlockType(UNSUPPORTED_TYPE), false)
+    assert.equal((MVP_BLOCK_TYPES as readonly string[]).includes('page'), false)
+    assert.equal((MVP_BLOCK_TYPES as readonly string[]).includes(UNSUPPORTED_TYPE), false)
     assert.equal(isKnownBlockType('page'), true)
     assert.equal(isKnownBlockType(UNSUPPORTED_TYPE), true)
   })

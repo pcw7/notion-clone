@@ -129,6 +129,8 @@ function isLevel(value: string): value is Level {
  * **단순 정수 MAX 금지**(규칙 A2)."
  *
  * 반환값은 판정에 쓰는 진실이다. 레벨로 되돌리지 말고 이대로 `can()` 에 넣는다.
+ *
+ * 시험용 — 판정(`effective.ts`)은 grant 마다 `grantCapabilities` 를 `unionCaps` 로 합친다. 이것은 같은 규칙을 검사가 굳히는 자리다.
  */
 export function maxByCap(grants: readonly Grant[]): CapSet {
   let m = 0
@@ -170,6 +172,8 @@ export function capabilityList(caps: CapSet): Capability[] {
  * 내려서 표시하는 것은 안전하지만 과소 표시일 수 있다 — 그래서 표시 전용이다.
  *
  * 어떤 레벨도 부분집합이 아니면 null(= 표시할 레벨 없음).
+ *
+ * 시험용 — 지금은 부르는 화면이 없고 검사만 부른다. `CLAUDE.md` 의 권한 규칙이 이 이름으로 적어 두어 남긴다.
  */
 export function displayLevel(targetKind: TargetKind, caps: CapSet): Level | null {
   let best: Level | null = null

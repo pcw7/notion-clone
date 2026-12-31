@@ -208,20 +208,6 @@ export function isComplete(
   return rule.value !== undefined && rule.value !== null && rule.value !== ''
 }
 
-/**
- * 규칙 목록 → 저장할 필터. 덜 찬 규칙과 지워진 속성의 규칙을 뺀다(머리말).
- *
- * @param types 살아 있는 속성의 `id → type`. 여기 없는 속성은 지워진 것이다.
- * @returns 남는 규칙이 없으면 `null` — "필터 없음"으로 저장한다.
- */
-export function toFilter(
-  rules: readonly FilterRule[],
-  types: ReadonlyMap<string, FilterableType>,
-  catalog: readonly OperatorCatalogEntry[],
-): FilterNode | null {
-  return toFilterTree(draftGroup('and', rules.map(draftRule)), types, catalog)
-}
-
 /** 규칙 하나 → 저장할 규칙. 덜 찬 · 지워진 속성이면 `null`. */
 function leafOf(
   rule: FilterRule,

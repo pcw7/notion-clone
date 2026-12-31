@@ -33,7 +33,7 @@ import { grantAccess, stopInheriting } from '../permissions/acl.ts'
 import { effectiveCaps, readableScopes } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { updateSetting } from '../settings/settings.ts'
-import { resolvePublicPage } from './public-access.ts'
+import { resolvePublicPage } from '../testing/public-page.ts'
 import { publishPage, readPublishState, unpublishPage, updatePublicLink } from './public-link.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

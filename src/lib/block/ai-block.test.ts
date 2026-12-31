@@ -22,7 +22,7 @@ import { pageToMarkdown } from '../export/markdown.ts'
 import { readAiBlock } from '../ai/block-source.ts'
 import { AI_BLOCK_INSTRUCTION_MAX, AI_BLOCK_TYPE, sanitizeAiBlockProps, validateAiBlockProperties } from './ai-block.ts'
 import { sanitizeBlockAttrs } from './props.ts'
-import { BLOCK_TYPES, isBodyBlockType, isKnownBlockType } from './types.ts'
+import { BLOCK_TYPES, BODY_BLOCK_TYPES, isKnownBlockType } from './types.ts'
 
 const blk = (type: EditorBlock['type'], text: string, extra: Partial<EditorBlock> = {}): EditorBlock => ({
   id: randomUUID(),
@@ -45,7 +45,7 @@ const aiBlock = (children: EditorBlock[], properties: Record<string, unknown> = 
 
 test('① 레지스트리 — 글 · 색 없는 원자 · 자식을 가진다 · 본문 타입 목록 밖(바꾸기 · 입력 규칙에 서지 않는다)', () => {
   assert.ok(isKnownBlockType(AI_BLOCK_TYPE))
-  assert.equal(isBodyBlockType(AI_BLOCK_TYPE), false)
+  assert.equal((BODY_BLOCK_TYPES as readonly string[]).includes(AI_BLOCK_TYPE), false)
   assert.deepEqual(BLOCK_TYPES.ai_block, { hasRichText: false, canHaveChildren: true, supportsColor: false })
   assert.equal(nodeNameOf(AI_BLOCK_TYPE), 'ai_block')
   assert.equal(blockTypeOfNode('ai_block'), AI_BLOCK_TYPE)

@@ -29,6 +29,7 @@ import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts
 import { publishPage } from '../publish/public-link.ts'
 import { updateSetting } from '../settings/settings.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
+import { createGroup } from '../workspace/group.ts'
 import { inviteGuestToPage } from '../workspace/guest.ts'
 import { addTeamspaceMember, createTeamspace } from '../workspace/teamspace.ts'
 import { exportAdminContentCsv, openAdminContentGrant, searchAdminContent, type AdminContentGrant } from './admin-content.ts'
@@ -229,7 +230,18 @@ describe('③ ★ 공개 범위 사다리가 실제 공유 상태에서 맞다',
     const published = await pageBy(owner, `웹에 ${RUN}`, { privateTop: true })
     assert.ok((await publishPage(owner.ctx, published)).ok)
 
-    const got = await audienceById(alone, toMate, everyone, inTeam, toGuest, published)
+    // 그룹 · 제한된 멤버도 안이다
+    const toGroup = await pageBy(member, `그룹에게 ${RUN}`, { privateTop: true })
+    const group = await createGroup(owner.ctx, `검색 그룹 ${RUN}`)
+    assert.ok(group.ok, JSON.stringify(group))
+    assert.ok((await grantAccess(member.ctx, toGroup, { type: 'group', id: group.ok ? group.value.id : '' }, 'view')).ok)
+    const toLimited = await pageBy(member, `제한 멤버에게 ${RUN}`, { privateTop: true })
+    const limited = await joinAs(ws, await createUser('제한 멤버'), 'restricted_member')
+    assert.ok((await grantAccess(member.ctx, toLimited, { type: 'user', id: limited.userId }, 'view')).ok)
+
+    const got = await audienceById(alone, toMate, everyone, inTeam, toGuest, published, toGroup, toLimited)
+    assert.equal(got.get(toGroup), 'internal')
+    assert.equal(got.get(toLimited), 'internal')
     assert.equal(got.get(alone), 'private')
     assert.equal(got.get(toMate), 'internal')
     assert.equal(got.get(everyone), 'internal')
@@ -246,6 +258,10 @@ describe('③ ★ 공개 범위 사다리가 실제 공유 상태에서 맞다',
     const two = await find(await grantOf(owner), { filters: { audiences: ['public', 'external'] } })
     assert.deepEqual(idsOf(two), [toGuest, published].sort())
     assert.ok(ws.length > 0)
+
+    // 멤버가 아닌 사람도 밖이다 — 멤버십 행이 없는데 부여만 남은 경우
+    await query(`DELETE FROM workspace_member WHERE workspace_id = $1 AND user_id = $2`, [ws, limited.userId])
+    assert.equal((await audienceById(toLimited)).get(toLimited), 'external')
   })
 
   test('★ 상속 — 윗 페이지의 공유 · 게시가 아래 페이지의 범위가 된다(수도 따로)', async (t) => {

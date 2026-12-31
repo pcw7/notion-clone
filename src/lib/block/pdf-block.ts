@@ -18,9 +18,6 @@ export type PdfSource = ImageSource
 
 export const readPdfSource: (properties: unknown) => PdfSource | null = readImageSource
 
-/** 틀의 기본 높이(px) — 노션처럼 넉넉히. 화면이 낮으면 화면 높이의 70% 로 줄인다(`pdfFrameHeight`). */
-export const DEFAULT_PDF_HEIGHT = 600
-
 /** 높이의 범위 — 임베드(`[보강 EM-3]`)와 같다. */
 export const MIN_PDF_HEIGHT = MIN_EMBED_HEIGHT
 export const MAX_PDF_HEIGHT = MAX_EMBED_HEIGHT
@@ -39,13 +36,6 @@ export function clampPdfHeight(value: number): number {
 /** 높이를 쓴 properties — 모르는 키는 그대로. */
 export function withPdfHeight(properties: Readonly<Record<string, unknown>> | null | undefined, height: number): Record<string, unknown> {
   return { ...(properties ?? {}), height: clampPdfHeight(height) }
-}
-
-/** 틀의 높이 — 저장한 값이 있으면 그대로 · 없으면 600px, 단 화면이 낮으면(`viewportHeight`) 그 70%(120px 아래로는 내리지 않는다). */
-export function pdfFrameHeight(properties: unknown, viewportHeight: number): number {
-  const saved = readPdfHeight(properties)
-  if (saved !== null) return saved
-  return clampPdfHeight(Math.min(DEFAULT_PDF_HEIGHT, viewportHeight * 0.7))
 }
 
 /** Y.Doc 계약의 검증 — source(바깥 주소는 http · https 만) · caption(이미지와 같은 검사) · height(있으면 범위 안의 정수). */

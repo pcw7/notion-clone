@@ -39,9 +39,8 @@ import {
   ignoreAccessRequest,
   listAccessRequests,
   noAccessState,
-  requestEditAccess,
-  requestPageAccess,
 } from './access-request.ts'
+import { requestEditAccess, requestPageAccess } from '../testing/access-requests.ts'
 import { canViewPage, effectiveCaps } from './effective.ts'
 import { can } from './levels.ts'
 

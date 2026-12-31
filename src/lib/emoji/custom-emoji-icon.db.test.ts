@@ -26,7 +26,7 @@ import { readPublicBlockFile } from '../publish/public-file.ts'
 import { publishPage } from '../publish/public-link.ts'
 import { readPublicPage } from '../publish/public-read.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { createCustomEmoji, deleteCustomEmoji, readCustomEmojiImage } from './custom-emoji.ts'
+import { createCustomEmoji, customEmojiImageResponse, deleteCustomEmoji } from './custom-emoji.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -206,14 +206,17 @@ describe('④ ★ 지워도 달린 아이콘은 남는다 · 그림', () => {
     const page = await pageOf(boss)
     await setPageIcon(boss.ctx, page, iconOf(emoji.id))
 
-    assert.equal((await readCustomEmojiImage(boss.ctx, emoji.id))?.bytes[8], 42)
-    assert.equal((await readCustomEmojiImage(guest.ctx, emoji.id))?.mime, 'image/png', '게스트도 — 쓰인 이모지를 그려야 한다')
-    assert.equal(await readCustomEmojiImage(elsewhere.boss.ctx, emoji.id), null, '다른 워크스페이스')
-    assert.equal(await readCustomEmojiImage(boss.ctx, 'not-a-uuid'), null)
+    const own = await customEmojiImageResponse(boss.ctx, emoji.id)
+    assert.equal(own.status, 200)
+    assert.equal(new Uint8Array(await own.arrayBuffer())[8], 42)
+    const seenByGuest = await customEmojiImageResponse(guest.ctx, emoji.id)
+    assert.equal(seenByGuest.headers.get('content-type'), 'image/png', '게스트도 — 쓰인 이모지를 그려야 한다')
+    assert.equal((await customEmojiImageResponse(elsewhere.boss.ctx, emoji.id)).status, 404, '다른 워크스페이스')
+    assert.equal((await customEmojiImageResponse(boss.ctx, 'not-a-uuid')).status, 404)
 
     unwrap(await deleteCustomEmoji(boss.ctx, emoji.id))
     assert.deepEqual(await storedIcon(page), { type: 'custom_emoji', custom_emoji: { id: emoji.id } }, '쓰인 곳을 찾아 고치지 않는다')
-    assert.equal(await readCustomEmojiImage(boss.ctx, emoji.id), null, '지운 이모지의 그림은 없다')
+    assert.equal((await customEmojiImageResponse(boss.ctx, emoji.id)).status, 404, '지운 이모지의 그림은 없다')
   })
 })
 

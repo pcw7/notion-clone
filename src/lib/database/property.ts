@@ -560,6 +560,8 @@ export async function updatePropertyIn(
  * fractional index 를 쓰므로 **옮기는 행 하나만** 쓴다. 정수 position 이면
  * 한 칸 옮길 때마다 뒤의 전부를 다시 써야 하고, 500개 컬럼에서 그것은 매번
  * 500행 UPDATE 다.
+ *
+ * 시험용 — 지금은 스키마 순서를 바꾸는 화면 · 라우트가 없어 검사만 부른다(뷰마다의 컬럼 순서는 `moveViewColumn` · 다른 축이다).
  */
 export async function moveProperty(
   ctx: SessionContext,

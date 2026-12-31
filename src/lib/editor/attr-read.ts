@@ -25,17 +25,17 @@ export function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback
 }
 
-/** 유한한 수 — `NaN` · `Infinity` · 문자열은 `fallback`. */
+/** 시험용(지금은 수 attr 을 이 길로 읽는 곳이 없다 — 정본 [보강 AT-1] ① 의 도우미) — 유한한 수. `NaN` · `Infinity` · 문자열은 `fallback`. */
 export function asNumber(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
-/** 참 · 거짓 — 불리언일 때만(`"false"` 같은 글 · 1 은 `fallback`). */
+/** 시험용(위와 같다) — 참 · 거짓. 불리언일 때만(`"false"` 같은 글 · 1 은 `fallback`). */
 export function asBoolean(value: unknown, fallback = false): boolean {
   return typeof value === 'boolean' ? value : fallback
 }
 
-/** 배열 — 아니면 빈 배열(또는 `fallback`). 항목은 걸러지지 않는다(읽는 쪽이 항목마다 본다). */
+/** 시험용(위와 같다) — 배열. 아니면 빈 배열(또는 `fallback`). 항목은 걸러지지 않는다(읽는 쪽이 항목마다 본다). */
 export function asArray(value: unknown, fallback: readonly unknown[] = []): readonly unknown[] {
   return Array.isArray(value) ? value : fallback
 }
@@ -50,18 +50,6 @@ const EMPTY: Readonly<Record<string, unknown>> = Object.freeze({})
 /** 노드(또는 마크)의 attr 하나를 글로. */
 export function attrString(source: AttrSource, key: string, fallback = ''): string {
   return asString(source.attrs[key], fallback)
-}
-
-export function attrNumber(source: AttrSource, key: string, fallback = 0): number {
-  return asNumber(source.attrs[key], fallback)
-}
-
-export function attrBoolean(source: AttrSource, key: string, fallback = false): boolean {
-  return asBoolean(source.attrs[key], fallback)
-}
-
-export function attrArray(source: AttrSource, key: string, fallback: readonly unknown[] = []): readonly unknown[] {
-  return asArray(source.attrs[key], fallback)
 }
 
 /** attr 하나를 순수 객체로 — `props` · `format` 처럼 객체여야 하는 칸. */

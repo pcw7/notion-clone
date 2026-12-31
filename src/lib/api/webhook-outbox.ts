@@ -30,7 +30,7 @@ export type ApiWebhookEventInput = {
   readonly occurredAt: Date
 }
 
-/** 쌓은 줄의 수와 이벤트 id. */
+/** 시험용 — 배달 워커를 보는 검사가 줄을 쌓는다(앱의 명령은 `webhook-emit.ts`). 쌓은 줄의 수와 이벤트 id. */
 export async function emitApiWebhookEventIn(tx: Pick<Tx, 'query'>, event: ApiWebhookEventInput): Promise<{ readonly eventId: string; readonly queued: number }> {
   if (!isWebhookEventType(event.type)) throw new Error(`모르는 웹훅 이벤트: ${event.type}`)
   const eventId = randomUUID()

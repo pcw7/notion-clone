@@ -22,7 +22,8 @@ import { addProperty } from './property.ts'
 import { getSchema } from './property-schema.ts'
 import { convertProperty } from './property-convert.ts'
 import { queryRows } from './query.ts'
-import { clearCell, createRow, updateCells } from './row.ts'
+import { createRow, updateCells } from './row.ts'
+import { emptyValue } from './property-types.ts'
 import { searchPlaces } from './place-search.ts'
 import type { FilterNode, SortKey } from './filter.ts'
 import type { CellValue, PlaceRef } from './property-types.ts'
@@ -160,7 +161,7 @@ test('④ ★ 정렬 — 이름 순(ko-KR) · 빈 칸은 오름 · 내림 모두
   assert.deepEqual(await s.names({ sorts: [{ property_id: s.loc, direction: 'desc' }] }), ['ㄷ', 'ㄴ', 'ㄱ', '빈'])
 })
 
-test('⑤ ★ 비우기 — 지우기 값을 쓰면 칸이 지워진다 · clearCell 도 같다', async (t) => {
+test('⑤ ★ 비우기 — 지우기 값을 쓰면 칸이 지워진다 · 타입의 빈 값도 같다', async (t) => {
   if (skipReason) return t.skip(skipReason)
   const s = await setup()
   const id = await s.row('ㄱ', place('서울시청'))
@@ -171,8 +172,8 @@ test('⑤ ★ 비우기 — 지우기 값을 쓰면 칸이 지워진다 · clear
   assert.equal(await count(), '0', '빈 값 → 칸 없음')
   unwrap(await updateCells(s.boss.ctx, id, { cells: [{ propertyId: s.loc, value: place('부산') }] }))
   assert.equal(await count(), '1')
-  unwrap(await clearCell(s.boss.ctx, id, s.loc))
-  assert.equal(await count(), '0', 'clearCell → 칸 없음')
+  unwrap(await updateCells(s.boss.ctx, id, { cells: [{ propertyId: s.loc, value: emptyValue('place') }] }))
+  assert.equal(await count(), '0', '타입의 빈 값(emptyValue) → 칸 없음')
   assert.deepEqual(new Set(await s.names({ filter: { property_id: s.loc, operator: 'is_empty' } })), new Set(['ㄱ']))
 })
 

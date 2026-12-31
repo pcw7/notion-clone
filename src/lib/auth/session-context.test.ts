@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import {
   canEnterWorkspace,
   hashSessionToken,
-  sessionTokenMatches,
   type AuthMethod,
   type WorkspaceRole,
 } from './session-context.ts'
@@ -77,17 +76,5 @@ describe('세션 토큰 해시', () => {
     const token = 'super-secret-token-value'
     assert.ok(!hashSessionToken(token).includes(token))
     assert.equal(hashSessionToken(token).length, 64) // sha256 hex
-  })
-
-  test('일치 검사', () => {
-    const token = 'tok_' + 'a'.repeat(40)
-    assert.equal(sessionTokenMatches(token, hashSessionToken(token)), true)
-    assert.equal(sessionTokenMatches(token + 'x', hashSessionToken(token)), false)
-  })
-
-  test('길이가 다른 저장 해시에도 던지지 않고 false', () => {
-    // timingSafeEqual 은 길이가 다르면 예외를 던진다. 먼저 걸러야 한다.
-    assert.equal(sessionTokenMatches('anything', 'deadbeef'), false)
-    assert.equal(sessionTokenMatches('anything', ''), false)
   })
 })

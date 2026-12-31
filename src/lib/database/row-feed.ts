@@ -134,12 +134,12 @@ export async function subscribeRows(listener: RowFeedListener): Promise<() => vo
   }
 }
 
-/** 지금 구독 수 — 검사가 끊긴 연결이 정리됐는지 본다. */
+/** 시험용 — 지금 구독 수. 검사가 끊긴 연결이 정리됐는지 본다. */
 export function rowFeedListenerCount(): number {
   return hub().listeners.size
 }
 
-/** 허브의 연결을 닫고 구독을 비운다 — 검사가 끝날 때 부른다(열린 LISTEN 이 프로세스를 붙잡지 않게). */
+/** 시험용 — 허브의 연결을 닫고 구독을 비운다. 검사가 끝날 때 부른다(열린 LISTEN 이 프로세스를 붙잡지 않게). */
 export async function closeRowFeed(): Promise<void> {
   const h = hub()
   const feed = h.feed

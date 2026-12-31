@@ -110,14 +110,3 @@ export function nextAutofillRun(s: AutofillSchedule, after: Date): Date {
   // 닿지 않는다(맞는 날이 늘 있다) — 하루 뒤
   return new Date(after.getTime() + 24 * 60 * 60_000)
 }
-
-/** 사람이 읽는 한 줄 — "매일 09:00" · "매주 월요일 09:00" · "매월 31일 09:00(짧은 달은 마지막 날)" + 시간대. */
-export function autofillScheduleText(s: AutofillSchedule): string {
-  const when =
-    s.every === 'day'
-      ? '매일'
-      : s.every === 'week'
-        ? `매주 ${AUTOFILL_WEEKDAY_LABEL[s.weekday ?? 0]}요일`
-        : `매월 ${s.monthday ?? 1}일${(s.monthday ?? 1) > 28 ? '(없는 달은 마지막 날)' : ''}`
-  return `${when} ${s.time} · ${s.timeZone}`
-}

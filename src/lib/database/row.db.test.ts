@@ -31,7 +31,6 @@ import { createDatabase } from './database.ts'
 import { addProperty, newPropertyId } from './property.ts'
 import { getSchema } from './property-schema.ts'
 import {
-  clearCell,
   createRow,
   listRows,
   trashRow,
@@ -40,8 +39,9 @@ import {
   type RowSummary,
 } from './row.ts'
 import { textRun } from '../contracts/rich-text.ts'
-import type { MvpPropertyType } from './property-types.ts'
-import { listTrash, restorePage } from '../block/trash.ts'
+import { emptyValue, type MvpPropertyType } from './property-types.ts'
+import { restorePage } from '../block/trash.ts'
+import { listTrash } from '../testing/list-trash.ts'
 import { asBlockId } from '../ids.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -568,7 +568,7 @@ describe('updateCells', () => {
   })
 })
 
-describe('clearCell', () => {
+describe('셀 비우기 — 타입의 빈 값을 쓴다', () => {
   test('★ 셀을 비운다 — 행을 지우지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const table = await newTable([{ name: '수량', type: 'number' }])
@@ -578,7 +578,7 @@ describe('clearCell', () => {
       }),
     )
 
-    const r = await clearCell(fx.owner.ctx, row.id, table.prop('수량'))
+    const r = await updateCells(fx.owner.ctx, row.id, { cells: [{ propertyId: table.prop('수량'), value: emptyValue('number') }] })
     assert.equal(r.ok, true)
     const s = await sidecarsOf(row.id, table.prop('수량'))
     // 행은 남고 값만 비었다.
@@ -595,7 +595,7 @@ describe('clearCell', () => {
         cells: [{ propertyId: table.prop('완료'), value: { type: 'checkbox', checkbox: true } }],
       }),
     )
-    await clearCell(fx.owner.ctx, row.id, table.prop('완료'))
+    await updateCells(fx.owner.ctx, row.id, { cells: [{ propertyId: table.prop('완료'), value: emptyValue('checkbox') }] })
     assert.equal((await sidecarsOf(row.id, table.prop('완료')))?.bool_value, false)
   })
 })

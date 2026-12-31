@@ -18,39 +18,17 @@ import {
   NO_ADMIN_CONTENT_FILTERS,
   adminContentCsv,
   audienceOf,
-  audienceOfEntries,
   normalizeAdminContentFilters,
   type AdminContentItem,
-  type ShareEntry,
 } from './admin-content-model.ts'
 
 const USER = '3f1c8a52-0000-4000-8000-000000000001'
-
-const entry = (principalType: ShareEntry['principalType'], memberRole: string | null = null, isCreator = false): ShareEntry => ({
-  principalType,
-  memberRole,
-  isCreator,
-})
 
 test('① 사다리 네 칸 — 웹 공개 > 외부 > 안 > 비공개', () => {
   assert.equal(audienceOf({ published: true, external: true, internal: true }), 'public')
   assert.equal(audienceOf({ published: false, external: true, internal: true }), 'external')
   assert.equal(audienceOf({ published: false, external: false, internal: true }), 'internal')
   assert.equal(audienceOf({ published: false, external: false, internal: false }), 'private')
-})
-
-test('① 항목에서 — 게스트는 외부 · 멤버 · 그룹 · 팀스페이스 · 모두는 안 · 만든 사람 자신은 세지 않는다', () => {
-  assert.equal(audienceOfEntries([], false), 'private')
-  assert.equal(audienceOfEntries([entry('user', 'owner', true)], false), 'private', '만든 사람 자신뿐이면 혼자')
-  assert.equal(audienceOfEntries([entry('user', 'member')], false), 'internal')
-  assert.equal(audienceOfEntries([entry('user', 'restricted_member')], false), 'internal')
-  assert.equal(audienceOfEntries([entry('group')], false), 'internal')
-  assert.equal(audienceOfEntries([entry('teamspace')], false), 'internal')
-  assert.equal(audienceOfEntries([entry('workspace_everyone')], false), 'internal')
-  assert.equal(audienceOfEntries([entry('user', 'guest')], false), 'external')
-  assert.equal(audienceOfEntries([entry('user', null)], false), 'external', '멤버가 아닌 사람도 밖이다')
-  assert.equal(audienceOfEntries([entry('workspace_everyone'), entry('user', 'guest')], false), 'external', '더 넓은 쪽')
-  assert.equal(audienceOfEntries([entry('user', 'guest')], true), 'public', '게시가 가장 넓다')
 })
 
 test('② 필터 — 비면 거르지 않는다 · 다듬는다 · 틀린 값은 거부', () => {

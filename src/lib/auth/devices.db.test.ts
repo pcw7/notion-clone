@@ -31,7 +31,7 @@ import { consoleOutbox } from './account-mailer.ts'
 import { deviceIdFor, newDeviceKey } from './device-identity.ts'
 import { listDevices, previewDeviceReport, reportNewDevice, signOutDevice, signOutOtherDevices } from './devices.ts'
 import { establishLogin } from './establish-login.ts'
-import { revokeSession } from './session.ts'
+import { revokeTokens } from './accounts.ts'
 import { resolveSessionContext, type SessionContext } from './session-context.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
@@ -290,7 +290,7 @@ describe('로그인한 기기 (AC-3 · F-14-08)', () => {
     assert.equal(await seen(), minuteAgo, '5분 안이면 쓰지 않는다')
 
     await query(`UPDATE user_session SET last_seen_at = now() - interval '1 hour' WHERE id = $1`, [who.ctx.sessionId])
-    await revokeSession(who.token)
+    await revokeTokens([who.token], 'user_logout')
     const revokedAt = await seen()
     await resolveSessionContext(who.token, workspaceId)
     assert.equal(await seen(), revokedAt, '끊긴 세션은 해석이 실패하고 쓰지 않는다')

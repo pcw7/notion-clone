@@ -27,10 +27,9 @@ import {
   ignoreAccessRequest,
   listAccessRequests,
   requestAccessAsOutsider,
-  requestEditAccess,
-  requestPageAccess,
   approveAccessRequest,
 } from './access-request.ts'
+import { requestEditAccess, requestPageAccess } from '../testing/access-requests.ts'
 import { PENDING_REQUESTS_MAX, REQUESTS_PER_HOUR_MAX } from './access-request-message.ts'
 import { grantAccess } from './acl.ts'
 

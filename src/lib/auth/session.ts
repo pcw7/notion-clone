@@ -1,5 +1,5 @@
 /**
- * 세션 발급 · 폐기 — F-14-08 의 일부
+ * 세션 발급 — F-14-08 의 일부(로그아웃의 폐기는 `accounts.ts` 의 `revokeTokens`)
  *
  * **쿠키는 여기 없다.** next/headers 는 Next.js 요청 컨텍스트 밖에서 로드되지
  * 않아 이 모듈을 node --test 로 돌릴 수 없게 만든다. 쿠키는 session-cookie.ts.
@@ -12,7 +12,6 @@
 
 import { randomBytes } from 'node:crypto'
 
-import { queryMaybe } from '../db/pool.ts'
 import type { Tx } from '../db/tx.ts'
 import { SESSION_MAX_LIFETIME_DAYS } from './constants.ts'
 import { hashSessionToken, type AuthMethod } from './session-context.ts'
@@ -66,18 +65,4 @@ export async function createSession(tx: Tx, input: NewSessionInput): Promise<Iss
   )
 
   return { sessionId: row.id, token, expiresAt: row.expires_at }
-}
-
-/**
- * 세션을 폐기한다. 행을 지우지 않고 revoked_at 을 채운다 —
- * "언제 누가 로그아웃했는가"가 감사에 필요하다.
- */
-export async function revokeSession(token: string, reason = 'user_logout'): Promise<void> {
-  await queryMaybe(
-    `UPDATE user_session
-        SET revoked_at = now(), revoked_reason = $2
-      WHERE token_hash = $1 AND revoked_at IS NULL
-      RETURNING id`,
-    [hashSessionToken(token), reason],
-  )
 }

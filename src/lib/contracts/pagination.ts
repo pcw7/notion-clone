@@ -11,13 +11,6 @@
  * 호출자는 "다 읽었다"고 착각한 채 데이터를 잃는다.
  */
 
-/** 기본 100, 최대 100. */
-export const DEFAULT_PAGE_SIZE = 100
-export const MAX_PAGE_SIZE = 100
-
-/** 한 쿼리가 커서로 순회할 수 있는 절대 상한. */
-export const MAX_QUERY_ROWS = 10_000
-
 export type IncompleteReason = 'query_result_limit_reached'
 
 export type RequestStatus =
@@ -58,22 +51,6 @@ export function listEnvelope<T>(
     next_cursor: nextCursor,
     request_status: opts.status ?? COMPLETE,
   }
-}
-
-/**
- * 호출자가 "전부 읽었는가"를 판단하는 **유일한 올바른 방법.**
- *
- * `!has_more` 만으로 판단하면 10,000행 상한에 걸린 경우를 완주로 오인한다.
- */
-export function isFullyRead(env: ListEnvelope<unknown>): boolean {
-  return !env.has_more && env.request_status.type === 'complete'
-}
-
-/** page_size 파라미터 정규화. 범위를 넘으면 잘라낸다(400 을 내지 않는다). */
-export function normalizePageSize(raw: unknown): number {
-  const n = typeof raw === 'number' ? raw : Number(raw)
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_PAGE_SIZE
-  return Math.min(Math.floor(n), MAX_PAGE_SIZE)
 }
 
 // ── 커서 ──────────────────────────────────────────────────────────────

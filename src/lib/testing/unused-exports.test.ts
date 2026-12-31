@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path'
 import { test } from 'node:test'
 
 import { walkSources } from './import-graph.ts'
-import { findUnusedExports, type SourceFile } from './unused-exports.ts'
+import { findTestOnlyExports, findUnusedExports, type SourceFile } from './unused-exports.ts'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 const SELF = 'src/lib/testing/unused-exports.test.ts'
@@ -45,7 +45,43 @@ test('Next 의 규약 이름은 규약 파일에서만 뺀다', () => {
   assert.deepEqual(names([file('src/lib/x.ts', text)]), ['dynamic', 'GET'])
 })
 
-/** 저장소의 소스 — 따지는 것은 `src` 의 시험이 아닌 파일이고, 이름을 쓰는 곳은 시험 · `scripts` · `public` · 뿌리의 설정까지다. */
+test('시험에서만 쓰는 제품 export 를 잡는다 — 시험 도구 폴더에서 쓰는 것도 시험이다', () => {
+  const a = file('src/lib/a.ts', 'export const onlyTest = 1\nexport const onlyKit = 2\nexport const shipped = 3\nexport const nobody = 4\n')
+  const found = findTestOnlyExports([
+    a,
+    file('src/lib/a.test.ts', 'onlyTest\nshipped\n', false),
+    file('src/lib/testing/kit.ts', 'export const inKit = onlyKit\n'),
+    file('src/lib/kit.test.ts', 'inKit\n', false),
+    file('scripts/run.mjs', 'shipped\n', false),
+  ])
+  // `nobody` 는 첫째 규칙의 몫이고, 시험 도구 폴더의 export 는 따지지 않는다
+  assert.deepEqual(found.map((u) => u.name), ['onlyTest', 'onlyKit'])
+})
+
+test('선언 바로 위 주석에 `시험용` 이 있으면 남긴다 · 제품이 같은 파일에서 쓰면 잡지 않는다', () => {
+  const source = [
+    '/** 시험용 — 비운다. */',
+    'export function reset() {}',
+    '/**',
+    ' * 시험용.',
+    ' */',
+    'export function count() {}',
+    '// 시험용',
+    'export const PROBE = 1',
+    '/** 시험용 — 위의 것만이다. */',
+    'const hidden = 1',
+    'export const loose = hidden',
+    '/** 시험용 — 빈 줄 너머의 주석. */',
+    '',
+    'export const apart = 1',
+    'export const LIMIT = 1',
+    'const twice = LIMIT * 2',
+  ].join('\n')
+  const uses = file('src/lib/a.test.ts', 'reset count PROBE loose apart LIMIT\n', false)
+  assert.deepEqual(findTestOnlyExports([file('src/lib/a.ts', source), uses]).map((u) => u.name), ['loose', 'apart'])
+})
+
+/** 저장소의 소스 —따지는 것은 `src` 의 시험이 아닌 파일이고, 이름을 쓰는 곳은 시험 · `scripts` · `public` · 뿌리의 설정까지다. */
 function repositoryFiles(): SourceFile[] {
   const code = (name: string) => /\.(ts|tsx|mjs|js)$/.test(name)
   const paths = [
@@ -74,4 +110,12 @@ test('제품 코드에 안 쓰는 export 가 없다', () => {
   )
   const found = new Set(unused.map(key))
   assert.deepEqual(Object.keys(KEPT).filter((k) => !found.has(k)), [], '예외 목록에 낡은 줄이 있다 — 지웠거나 쓰게 됐으면 목록에서도 뺀다')
+})
+
+test('제품 코드에 시험만 쓰는 export 가 없다', () => {
+  assert.deepEqual(
+    findTestOnlyExports(repositoryFiles()).map((u) => `${u.path}:${u.line} ${u.name}`),
+    [],
+    '시험만 쓰는 export 다 — 지우거나(시험은 지금 쓰는 함수로 옮긴다), 남길 까닭을 선언 바로 위 주석에 `시험용` 과 함께 적는다',
+  )
 })

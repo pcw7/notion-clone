@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 
 import {
   asArray, asBoolean, asNumber, asRecord, asString,
-  attrArray, attrBoolean, attrNumber, attrRecord, attrString, blockIdOf,
+  attrRecord, attrString, blockIdOf,
 } from './attr-read.ts'
 import { blockSchema } from './schema.ts'
 
@@ -62,9 +62,6 @@ describe('값 읽기 — 던지지 않고 기본값을 준다', () => {
 
       const source = { attrs: { x: value } }
       assert.equal(attrString(source, 'x', 'f'), isString ? value : 'f')
-      assert.equal(attrNumber(source, 'x', 3), typeof value === 'number' ? value : 3)
-      assert.equal(attrBoolean(source, 'x', true), typeof value === 'boolean' ? value : true)
-      assert.deepEqual(attrArray(source, 'x'), Array.isArray(value) ? value : [])
       assert.equal(typeof attrRecord(source, 'x'), 'object')
       assert.equal(attrString(source, '없는 키', 'f'), 'f')
       assert.equal(blockIdOf({ attrs: { blockId: value } }), isString ? value : '')

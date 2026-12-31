@@ -85,17 +85,12 @@ export function emptyAtomBlock(id: string, type: AtomUploadType): EditorBlock {
 }
 
 /**
- * 빈 이미지 블록 `ids.length` 개를 지금 위치에 넣는다.
+ * 빈 이미지 · 파일 블록들을 지금 위치에 넣는다(F-1b).
  *
  * id 를 **밖에서 받는다.** 만들어진 블록의 id 를 알아야 그 블록에 올릴 파일을
  * 짝지을 수 있는데, 커맨드가 끝난 뒤에 문서를 뒤져 찾으면 같은 모양의 빈
- * 이미지 블록이 이미 있을 때 엉뚱한 것을 고른다.
+ * 블록이 이미 있을 때 엉뚱한 것을 고른다.
  */
-export function insertImageBlocksCommand(ids: readonly string[], deps: CommandDeps): Command {
-  return insertAtomBlocksCommand(ids.map((id) => ({ id, type: 'image' as const })), deps)
-}
-
-/** 빈 이미지 · 파일 블록들을 지금 위치에 넣는다(F-1b) — id 는 밖에서 받는다(위와 같은 까닭). */
 export function insertAtomBlocksCommand(
   entries: readonly { readonly id: string; readonly type: AtomUploadType }[],
   deps: CommandDeps,

@@ -76,6 +76,7 @@ import { relativeRange, type RelativeDateOperator } from './relative-date.ts'
  */
 export type FilterableType = MvpPropertyType | AutoMetaType | 'unique_id' | 'relation' | 'verification'
 
+/** 시험용 — 거를 수 있는 타입 전부. 검사가 이 목록으로 연산자 카탈로그와 DB 가 어긋나지 않는지 본다. */
 export const FILTERABLE_TYPES: readonly FilterableType[] = [...MVP_PROPERTY_TYPES, ...AUTO_META_TYPES, 'unique_id', 'relation', 'verification']
 
 /** 수식의 결과 타입 → 거를 때 쓰는 칸 타입(2j-2). 연산자 · 축 · 캐스트가 그 칸 타입의 것이다. */
@@ -614,6 +615,7 @@ export function operatorsFor(type: FilterableType): string[] {
   return Object.keys(BY_TYPE[type])
 }
 
+/** 시험용 — 연산자의 값 개수. 검사가 DB 카탈로그의 `arity` 와 견준다. */
 export function operatorArity(type: FilterableType, operator: string): 0 | 1 | null {
   return BY_TYPE[type][operator]?.arity ?? null
 }
