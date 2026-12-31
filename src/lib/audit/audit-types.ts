@@ -43,6 +43,9 @@ export const AUDIT_EVENT_TYPES = [
   'workspace.guest_add_requested',
   // 게스트의 멤버 요청(RQ-5 · F-06-15) — 요청이 만들어진 때 한 줄(메시지 글은 싣지 않는다)
   'workspace.membership_requested',
+  // 비밀 초대 링크(IL-1 · F-14-10) — 만들기(다시 만들기) · 끄기. 토큰은 싣지 않는다
+  'workspace.invite_link_created',
+  'workspace.invite_link_revoked',
 ] as const
 export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number]
 

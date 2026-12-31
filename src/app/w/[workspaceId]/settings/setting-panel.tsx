@@ -63,6 +63,7 @@ import {
   GroupPanel,
   GuestPanel,
   InviteForm,
+  InviteLinkPanel,
   LeavePanel,
   MemberPanel,
   MemberRequestForm,
@@ -349,6 +350,8 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
         <section className="mt-8">
           <h2 className={HEADING}>멤버 초대</h2>
           <InviteForm workspaceId={ctx.workspaceId} roles={invitableRoles(ctx.role)} />
+          {/* 비밀 초대 링크(IL-1) — 이 절 자체가 초대할 수 있는 사람에게만 선다(`settings/panels.ts`) · 서버의 라우트가 다시 묻는다 */}
+          <InviteLinkPanel workspaceId={ctx.workspaceId} />
           {/* 멤버가 보낸 "이 사람을 들여 주세요"(RQ-3) — 대기 중인 초대 앞에 선다. 허락하면 아래 대기 중인 초대에 그 이메일이 선다. */}
           {requests.ok && (
             <MemberRequestList

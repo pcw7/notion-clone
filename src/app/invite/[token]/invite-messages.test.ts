@@ -21,8 +21,13 @@ test('★ 받아들이면 게스트는 받은 페이지로 · 멤버는 워크�
 })
 
 test('거부 코드마다 할 말 · 모르는 코드는 "유효하지 않다"', () => {
-  for (const code of ['already_member', 'email_mismatch','page_unavailable', 'unavailable']) {
+  for (const code of ['already_member', 'email_mismatch','page_unavailable', 'unavailable', 'unverified']) {
     assert.notEqual(acceptFailureMessage(code), '초대가 유효하지 않습니다.', code)
   }
   assert.equal(acceptFailureMessage('invalid'), '초대가 유효하지 않습니다.')
+})
+
+test('초대 링크(IL-1)의 버튼은 "들어가기"', () => {
+  assert.equal(acceptLabel('member', false, true), '들어가기')
+  assert.equal(acceptLabel('member', true, true), '들어가는 중…')
 })

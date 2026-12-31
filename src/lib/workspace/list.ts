@@ -147,7 +147,7 @@ export async function listPendingInvites(workspaceId: string): Promise<PendingIn
   const rows = await query<{ id: string; email: string; role: string }>(
     `SELECT id, email::text AS email, role
        FROM workspace_invite
-      WHERE workspace_id = $1
+      WHERE workspace_id = $1 AND kind = 'email'
         AND revoked_at IS NULL AND accepted_at IS NULL
         AND (expires_at IS NULL OR expires_at > now())
       ORDER BY created_at DESC`,

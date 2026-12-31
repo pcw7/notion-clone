@@ -35,6 +35,7 @@ export const ExportButton = dynamic(() => import('../export-button').then((m) =>
 export const GroupPanel = dynamic(() => import('../group-panel').then((m) => m.GroupPanel))
 export const GuestPanel = dynamic(() => import('../guest-panel').then((m) => m.GuestPanel))
 export const InviteForm = dynamic(() => import('../invite-form').then((m) => m.InviteForm))
+export const InviteLinkPanel = dynamic(() => import('../invite-link-panel').then((m) => m.InviteLinkPanel))
 export const DeleteWorkspacePanel = dynamic(() => import('../delete-workspace-panel').then((m) => m.DeleteWorkspacePanel))
 export const LeavePanel = dynamic(() => import('../leave-panel').then((m) => m.LeavePanel))
 export const MemberPanel = dynamic(() => import('../member-panel').then((m) => m.MemberPanel))

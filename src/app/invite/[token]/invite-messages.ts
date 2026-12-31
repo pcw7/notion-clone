@@ -12,10 +12,13 @@ export function inviteSummary(email: string, role: string): string {
     : `${email} 로 초대되었습니다 · 역할 ${role}`
 }
 
-/** 수락 버튼의 글. */
-export function acceptLabel(role: string, busy: boolean): string {
-  if (busy) return role === 'guest' ? '받아들이는 중…' : '참여하는 중…'
-  return role === 'guest' ? '초대 받아들이기' : '워크스페이스 참여'
+/** 초대 링크(IL-1)의 머리 아래 한 줄 — 받는 사람이 정해져 있지 않다. */
+export const LINK_INVITE_SUMMARY = '링크를 받은 사람은 멤버로 들어옵니다.'
+
+/** 수락 버튼의 글. `link` — 초대 링크(IL-1). */
+export function acceptLabel(role: string, busy: boolean, link = false): string {
+  if (busy) return role === 'guest' ? '받아들이는 중…' : link ? '들어가는 중…' : '참여하는 중…'
+  return role === 'guest' ? '초대 받아들이기' : link ? '들어가기' : '워크스페이스 참여'
 }
 
 /** 받아들인 뒤 갈 곳 — 게스트 초대면 받은 페이지, 아니면 워크스페이스 홈. */
@@ -34,6 +37,8 @@ export function acceptFailureMessage(error: unknown): string {
       return '초대받은 페이지를 이제 받을 수 없습니다. 페이지가 지워졌거나 초대한 사람이 더는 공유할 수 없습니다.'
     case 'unavailable':
       return '지금은 이 워크스페이스에 들어올 수 없습니다.'
+    case 'unverified':
+      return '이메일을 확인한 계정만 초대 링크로 들어올 수 있습니다. 메일의 링크로 로그인하거나 이메일 주소를 확인한 뒤 다시 여세요.'
     default:
       return '초대가 유효하지 않습니다.'
   }

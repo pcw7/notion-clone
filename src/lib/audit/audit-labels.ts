@@ -40,6 +40,8 @@ export const AUDIT_TYPE_LABEL: Readonly<Record<AuditEventType, string>> = {
   'workspace.member_add_requested': '멤버 추가 요청',
   'workspace.guest_add_requested': '게스트 추가 요청',
   'workspace.membership_requested': '멤버 요청',
+  'workspace.invite_link_created': '초대 링크 만듦',
+  'workspace.invite_link_revoked': '초대 링크 끔',
 }
 
 const SECURITY_CHANGE: Readonly<Record<string, string>> = {
@@ -128,12 +130,12 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
     case 'workspace.member_invited':
       return `${str(m.email)} · ${pick(ROLE, m.role) ?? str(m.role)}${m.renewed === true ? ' · 다시 보냄' : ''}`
     case 'workspace.member_joined':
-      return `${pick(ROLE, m.role) ?? str(m.role)} · ${m.via === 'access_request' ? '접근 요청 허락' : '초대'}`
+      return `${pick(ROLE, m.role) ?? str(m.role)} · ${m.via === 'access_request' ? '접근 요청 허락' : m.via === 'invite_link' ? '초대 링크' : '초대'}`
     case 'workspace.member_removed':
       // 스스로 나간 것은 같은 종류에 `left` 를 싣는다(10o-3 · 정본 [보강] 멤버 내보내기 ⑨ — 종류를 늘리지 않는다)
       return `${pick(ROLE, m.role) ?? str(m.role)}${m.left === true ? ' · 스스로 나감' : ''}${m.reason === 'no_access' ? ' · 접근하는 페이지 없음' : ''}`
     case 'workspace.member_role_changed':
-      return `${pick(ROLE, m.from) ?? str(m.from)} → ${pick(ROLE, m.to) ?? str(m.to)}`
+      return `${pick(ROLE, m.from) ?? str(m.from)} → ${pick(ROLE, m.to) ?? str(m.to)}${m.via === 'invite_link' ? ' · 초대 링크' : ''}`
     case 'workspace.setting_changed':
       return row.setting === null ? '' : `${row.setting.key}: ${str(row.setting.before)} → ${str(row.setting.after)}`
     case 'workspace.exported':
@@ -197,6 +199,10 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
       return str(m.email)
     case 'workspace.guest_add_requested':
       return str(m.email)
+    case 'workspace.invite_link_created':
+      return `${typeof m.days === 'number' ? `${m.days}일` : ''}${m.renewed === true ? ' · 다시 만듦' : ''}`
+    case 'workspace.invite_link_revoked':
+      return ''
     case 'workspace.membership_requested':
       return ''
     case 'moderation.publishing_blocked': {

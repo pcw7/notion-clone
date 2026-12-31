@@ -855,6 +855,7 @@ CREATE TABLE workspace_member (                              -- <C-14>
   invited_by uuid NULL, invited_at timestamptz,
   accepted_at timestamptz NULL,
   removed_at timestamptz NULL,                               -- 30일 복원 창의 기준점
+  last_removed_at timestamptz NULL,                          -- 마지막으로 나간 시각 · 다시 들어와도 비우지 않는다(트리거) [보강 IL-1 / 0229]
   PRIMARY KEY (workspace_id, user_id),
   CHECK (NOT is_temporary OR expires_at IS NOT NULL),
   CHECK (NOT is_temporary OR role = 'member')                -- temp 는 member-level access
@@ -12410,6 +12411,12 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 
 **[보강 IV-1] 초대 발급은 세션을 받고 트랜잭션 안에서 지금 역할로 판정한다** ⟨80번 트랙 · A9 · F-14-10⟩
 > `createEmailInvite(ctx: SessionContext, { email, role })` — 역할 문자열 · `UserId` 를 받지 않는다(불변식 A9). ① **로그인 세션만**: 개인 토큰 · 위임 컨텍스트는 `forbidden`(`isLoginSession` — 멤버 관리는 토큰으로 못 한다 · [보강 API-1] ②). ② 초대한 사람의 멤버십을 **트랜잭션 안에서 지금 다시 읽는다**(`workspace_member` · `status='active'` · `FOR SHARE` — 역할 바꾸기 · 내보내기가 같은 행을 `FOR UPDATE` 로 잡으므로 맞물린다). 세션의 역할(`ctx.role`)은 요청을 받을 때의 스냅숏이라 그 사이에 내려갔거나(owner → member) 정지됐을 수 있다 — **다르면 지금 것이 이긴다**. 활성 멤버가 아니면 `forbidden`. ③ 그 지금 역할로 `canInvite` · 관리 역할 규칙(owner · membership_admin 으로 들이는 것은 owner 만)을 판정한다. 응답 모양과 이유 셋(`forbidden` · `already_member` · `already_invited`)은 그대로. 시험 `workspace/invite.db.test.ts`(낡은 owner 세션 · 정지 · 개인 토큰 · `pg_locks` 로 기다림을 확인하는 경합).
+
+**[보강 IL-1] 비밀 초대 링크 — 링크를 받은 사람이 멤버로 들어온다** ⟨F-14-10 ② · 마이그레이션 0227 · 0228 · 0229⟩
+> ① **워크스페이스마다 살아 있는 링크는 하나**(`workspace_invite.kind='link'` · 부분 유니크 `ux_workspace_invite_link_live`) · 기본은 꺼짐. 만들기 · 다시 만들기 · 끄기는 이메일 초대와 같은 사람(IV-1 — 로그인 세션만 · 트랜잭션 안에서 지금 역할을 `FOR SHARE`)이고, 워크스페이스마다 advisory 잠금으로 줄을 세운다(겹쳐 눌러도 하나 · 끄기가 새 링크를 놓치지 않는다). 다시 만들기는 한 트랜잭션에서 옛 행의 `revoked_at` · 새 행이다. 주소 `GET · POST · DELETE /api/workspaces/{ws}/invite-link`.
+> ② **역할은 언제나 `member`** · **기한**은 1 · 7(기본) · 30일이며 "기한 없음" 은 없다(CHECK `ck_workspace_invite_link`). ③ **토큰은 DB 에 해시만.** 다시 복사할 수 있게 `HMAC(HKDF(AUTH_SECRET, 'notion-clone/invite-link/v1'), inviteId)`(base64url)로 파생한다. 파생한 것의 해시가 행과 다르면(서버 열쇠가 바뀌었다) 주소를 주지 않고 다시 만들게 한다 — 이미 나간 링크는 해시로 계속 통한다. 감사 · 로그 · 오류에 토큰을 싣지 않는다.
+> ④ **수락**(`/invite/{token}` · `acceptInvite` 가 종류로 갈린다): 검증된 이메일이 하나라도 있는 계정만(`unverified`) · 여러 번 쓴다(`accepted_at` 을 적지 않는다) · **만든 사람이 지금도** 활성 멤버이고 초대할 수 있어야 한다(아니면 `invalid` — 미리보기도 같다) · 활성 멤버면 `already_member` · 활성 게스트면 게스트 승격의 몸(`elevateGuestIn` — `join_method='invite_link'` · 감사 `member_role_changed {via:'invite_link'}` · 행위자는 들어온 사람 · 대기 중인 멤버 요청의 `decided_by` 는 만든 사람) · 멈춘 사람과 **링크를 만든 뒤에 나갔거나 내보내진 사람**(`last_removed_at >= created_at` — 내보낸 뒤 누가 게스트로 다시 불러 `removed_at` 이 비워졌어도 · 트리거가 적는다)은 `unavailable` · 그 밖에는 이메일 초대의 멤버 가입과 같은 글(`joinAsMemberIn` — M1 · 기본 teamspace · `perm_gen` · `acl_epoch` · 감사). 수락은 링크 행을 `FOR SHARE`, 끄기 · 다시 만들기의 UPDATE 와 맞물려 끈 뒤에 시작한 수락은 들어오지 못한다.
+> ⑤ 대기 초대 목록과 `/invites/{id}` 취소는 `kind='email'` 만 본다 — 링크는 `/invite-link` 의 DELETE 로만 꺼진다(감사가 남게). 감사 `workspace.invite_link_created`(`days` · `renewed`) · `workspace.invite_link_revoked`. 시험 `workspace/invite-link.db.test.ts` · e2e `il-1`.
 
 **[보강 PG-1] 그룹 주체의 ACL 행을 쓰는 모든 길이 그룹 행을 `FOR SHARE` 로 잡는다** ⟨80번 트랙 · F-06-03⟩
 > 그룹 지우기(`deleteGroup`)는 그룹 행을 `FOR UPDATE` 로 잡은 뒤 그 그룹의 ACL 행을 모아 지운다. 그룹을 주체로 새 ACL 행을 만드는 길은 **모두** 같은 행을 `FOR SHARE`(살아 있는 그룹만)로 잡아야 한다 — 안 잡으면 지우기가 모은 **뒤에** 행이 끼어들어 지운 그룹의 부여가 남는다. 길: ① `grantAccessIn`(공유 부여 · `lockLiveGroup`) ② teamspace 멤버 · owner 로 그룹 넣기(`teamspace.ts`) ③ **`stopInheriting` — 조상의 그룹 행을 자식으로 복사하는 길(PG-1 이 `lockLiveGroup` 을 더했다 · 지운 그룹은 복사하지 않는다 · id 순으로 잠가 교착을 피한다)**. 시험 `workspace/group-race.db.test.ts`(① 부여가 먼저 ② 지우기가 먼저 ③ 상속 끊기 — `pg_locks` 로 기다림을 확인).
