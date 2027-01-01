@@ -31,6 +31,7 @@ import type { ValidationIssue } from '../contracts/rich-text.ts'
 import { can } from '../permissions/levels.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { CURRENT_PAGE_NODE, isCurrentPageNode, validateFilter, validateSorts, isGroup, type FilterNode, type SortKey } from './filter.ts'
+import { filterLeaves, filterPeopleIds, filterRowIds } from './filter-draft.ts'
 import { ensureLayout, openForWrite, type LayoutResult } from './layout.ts'
 import { readRelationConfig } from './property-types.ts'
 import { queryRows, readPropertyTypes, type QueriedRow } from './query.ts'
@@ -43,7 +44,8 @@ import { canViewDataSource, linkRowsIn, loadRelationLabels, relationIdsIn, type 
 import { computeRollups } from './rollup.ts'
 import { EMPTY_ROLLUP_PAGE, MAX_ROLLUP_ROWS, type RollupPage } from './rollup-functions.ts'
 import { createRowIn, type RowSummary } from './row.ts'
-import type { ViewColumn } from './view-columns.ts'
+import { filterColumnsOf, type ViewColumn } from './view-columns.ts'
+import { columnFor } from './view-column-settings.ts'
 import { seedViewProperties } from './view.ts'
 import { readView, type ViewDetail } from './view-read.ts'
 
@@ -372,9 +374,11 @@ export type UpdateLayoutTabInput = {
   /** 사용자 조건 — 자동 조건은 보내지 않는다(서버가 앞에 붙인다). `null` 은 사용자 조건 비우기. */
   readonly filter?: FilterNode | null
   readonly sorts?: readonly SortKey[]
+  /** 열 보이기(LT-5) — 데이터베이스 뷰의 열 보이기와 같은 자리(`view_property.visible`) · 같은 규칙(`columnFor`). 차례 · 폭은 안 고친다. */
+  readonly columns?: readonly { readonly propertyId: string; readonly visible: boolean }[]
 }
 
-/** 탭의 이름 · 아이콘 · 사용자 조건 · 정렬을 고친다. 자동 조건은 어떤 입력으로도 빠지지 않는다. */
+/** 탭의 이름 · 아이콘 · 사용자 조건 · 정렬 · 보이는 열을 고친다. 자동 조건은 어떤 입력으로도 빠지지 않는다. */
 export async function updateLayoutTab(
   ctx: SessionContext,
   dataSourceId: string,
@@ -382,7 +386,10 @@ export async function updateLayoutTab(
   input: UpdateLayoutTabInput,
 ): Promise<LayoutTabResult<{ readonly list: LayoutTabList }>> {
   if (!isUuid(dataSourceId) || !isUuid(tabId)) return fail('not_found')
-  if (input.name === undefined && input.icon === undefined && input.filter === undefined && input.sorts === undefined) return fail('invalid_tab')
+  const columns = input.columns
+  if (input.name === undefined && input.icon === undefined && input.filter === undefined && input.sorts === undefined && !columns?.length) {
+    return fail('invalid_tab')
+  }
   return withCommandTransaction(async (tx) => {
     const opened = await openForWrite(tx, ctx, dataSourceId, input.expectedVersion)
     if (!opened.ok) return openFailure(opened.failure)
@@ -407,16 +414,18 @@ export async function updateLayoutTab(
       tabValues.push(icon === null ? null : JSON.stringify(icon))
       tabSets.push(`icon = $${tabValues.length}::jsonb`)
     }
-    if (input.filter !== undefined || input.sorts !== undefined) {
+    if (input.filter !== undefined || input.sorts !== undefined || columns !== undefined) {
       // 자동 조건은 지금의 짝으로 다시 만든다 — 구성이 깨진 탭에는 조건을 걸 수 없다
       const diagnosis = await diagnose(tx, dataSourceId, tab)
       if (diagnosis.state === 'config_error') return fail('invalid_tab')
+      // 대상 표를 못 보는 편집자는 무엇을 보일지도 못 고친다 — 속성이 있는지를 캐낼 수 있다
+      if (diagnosis.state === 'ok' && !(await canViewDataSource(tx, ctx, tab.target_ds))) return fail('not_found')
       const types = await readPropertyTypes(tx, tab.target_ds)
       if (input.filter !== undefined) {
-        const composed = composeFilter(autoCondition(diagnosis.counterpartId), input.filter)
-        const issues = validateFilter(composed, types, 'filter', 1, { allowCurrentPage: true })
+        // 깊이 상한은 **사용자 몫**에 건다 — 자동 조건을 감싸는 한 겹까지 세면 패널이 만들 수 있는 3층(또는 루트)이 거부된다
+        const issues = input.filter === null ? [] : validateFilter(input.filter, types, 'filter', 1, { allowCurrentPage: true })
         if (issues.length > 0) return fail('invalid_filter', { issues })
-        values.push(JSON.stringify(composed))
+        values.push(JSON.stringify(composeFilter(autoCondition(diagnosis.counterpartId), input.filter)))
         sets.push(`filter = $${values.length}::jsonb`)
       }
       if (input.sorts !== undefined) {
@@ -424,6 +433,11 @@ export async function updateLayoutTab(
         if (issues.length > 0) return fail('invalid_sorts', { issues })
         values.push(JSON.stringify(input.sorts))
         sets.push(`sorts = $${values.length}::jsonb`)
+      }
+      // 대상 표에 없는(지워진) 속성 · 이름 열 끄기는 거부 — 하나라도면 아무것도 쓰지 않는다(거부는 트랜잭션을 되돌린다)
+      for (const column of columns ?? []) {
+        if (typeof (await columnFor(tx, tab.view_id, column.propertyId, column.visible)) === 'string') return fail('invalid_tab')
+        await tx.query(`UPDATE view_property SET visible = $3 WHERE view_id = $1 AND property_id = $2`, [tab.view_id, column.propertyId, column.visible])
       }
     }
     if (sets.length > 0) await tx.query(`UPDATE view SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, values)
@@ -510,20 +524,24 @@ export type TabRowExtras = {
 /**
  * 그려질 열의 보조 값 — 사람 이름(`loadPeopleNames` · 활동 중인 사람만) · 관계 제목(`loadRelationLabels` · 권한 · 휴지통을 거른다) · 롤업(`computeRollups` ·
  * 보는 사람 기준). 데이터베이스 표 화면이 첫 화면에 싣는 것과 같은 함수다(권한 규칙을 새로 만들지 않는다). 해당 열이 없으면 질의하지 않는다.
+ * 사람 · 관계 **조건의 값**의 이름도 같은 길로 싣는다(LT-5 — 필터 패널이 이름으로 그린다 · 데이터베이스 화면과 같다).
  */
 async function extrasFor(
   ctx: SessionContext,
   targetDataSourceId: string,
   columns: readonly ViewColumn[],
   rows: readonly QueriedRow[],
+  filter: FilterNode | null,
 ): Promise<TabRowExtras> {
   const shown = columns.filter((c) => c.visible)
   const idsOf = (type: string) => shown.filter((c) => c.type === type).map((c) => c.propertyId)
   const [relationIds, peopleIds, rollupIds] = [idsOf('relation'), idsOf('people'), idsOf('rollup')]
-  const relation =
-    relationIds.length === 0 ? { labels: {}, icons: {} } : await loadRelationLabels(ctx, relationIdsIn(rows, relationIds))
-  const peopleNames =
-    peopleIds.length === 0 ? {} : await loadPeopleNames(ctx, peopleIdsOf(rows.flatMap((row) => peopleIds.map((id) => row.properties[id]))))
+  const rules = filterLeaves(filter)
+  const types = new Map(filterColumnsOf(columns).map((c) => [c.propertyId, c.type]))
+  const labelled = [...new Set([...relationIdsIn(rows, relationIds), ...filterRowIds(rules, types)])]
+  const relation = labelled.length === 0 ? { labels: {}, icons: {} } : await loadRelationLabels(ctx, labelled)
+  const named = [...new Set([...peopleIdsOf(rows.flatMap((row) => peopleIds.map((id) => row.properties[id]))), ...filterPeopleIds(rules, types)])]
+  const peopleNames = named.length === 0 ? {} : await loadPeopleNames(ctx, named)
   let rollups: RollupPage = EMPTY_ROLLUP_PAGE
   if (rollupIds.length > 0 && rows.length > 0) {
     const computed = await computeRollups(ctx, targetDataSourceId, rows.slice(0, MAX_ROLLUP_ROWS).map((row) => row.id))
@@ -603,7 +621,7 @@ export async function readLayoutTabRows(
       hasMore: page.value.hasMore,
       nextCursor: page.value.nextCursor,
       canCreate: gate.canCreate,
-      extras: await extrasFor(ctx, gate.tab.target_ds, gate.view.columns, page.value.rows),
+      extras: await extrasFor(ctx, gate.tab.target_ds, gate.view.columns, page.value.rows, userPartOf(stored, auto)),
       access: database.ok ? database.value.access : NO_DATABASE_ACCESS,
       formulaPlan: formulaPlanOf(gate.view.columns, new Date()),
     },
@@ -664,6 +682,8 @@ export async function createLayoutTabRow(
           ])
     const created = await createRowIn(tx, ctx, tab.target_ds, {
       cells: titleProperty === null ? [] : [{ propertyId: titleProperty.id, value: { type: 'title', title } }],
+      // 걸린 조건이 값 하나를 정하면 채운다 — 데이터베이스 표에서 만든 행과 같다(10n-10). 못 정하는 조건이면 조건 밖의 행으로 남는다
+      viewFilter: userPartOf(tab.filter as FilterNode | null, autoCondition(diagnosis.counterpartId)),
     })
     if (!created.ok) {
       // 행 만들기의 거부를 탭의 말로 — 만들 수 없다(권한 · 잠금)는 forbidden, 못 본다는 not_found, 나머지는 입력 문제

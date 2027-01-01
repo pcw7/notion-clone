@@ -16,6 +16,8 @@
  * 이 데이터베이스에 relation 속성이 있으면 작은 "+ 관련 데이터베이스 탭" 단추가 선다(탭 바는 아니다). 모든 쓰기는 목록의 `version` 을 보낸다 — 낡았으면
  * `layout_conflict`: 안내하고 새로 읽는다.
  *
+ * 고른 탭의 `•••` 에서 필터 · 정렬 · 보이는 속성 패널도 연다(LT-5 · `tab-settings.tsx`) — 대상 표가 `ok` 인 탭만. 저장은 차례대로 보낸다.
+ *
  * 탭 안의 표(LT-4 · `tab-table.tsx` — 고를 때 늦게 받는다)는 데이터베이스 화면의 표 그대로다 — 칸을 눌러 바로 고친다. 열은 탭 뷰에 보이는 것 전부.
  * `+ 새로 만들기` 는 만들 수 있는 사람에게만 서고 대상 표에 행을 만들며 현재 행과 잇는다. 이름의 "열기"는 전체 페이지로 간다.
  */
@@ -33,21 +35,36 @@ import {
   tabStateNote,
   type RelationTabOption,
 } from '@/lib/database/layout-tab-view'
+import type { TabPanel, TabPatch, TabSettingsHost } from './tab-settings'
 
 // `dynamic` 의 `loading` 은 기다림의 경계(Suspense)를 세운다 — 표 안의 편집기(`dynamic`)를 처음 받는 동안 표가 통째로 숨어 칸의 포커스 · 편집이 사라진다.
 // `lazyPart` 는 경계가 없다(데이터베이스 화면의 표와 같다)
 const TabTable = lazyPart(() => import('./tab-table').then((m) => m.TabTable))
 
+const TAB_PANELS = [
+  ['filter', '필터'],
+  ['sort', '정렬'],
+  ['columns', '보이는 속성'],
+] as const
+
 /** "내용" 탭의 자리 표시 — 탭 id 는 uuid 라 겹치지 않는다. */
 const CONTENT = 'content'
 
-const TAB_BASE = 'relative -mb-px whitespace-nowrap border-b-2 px-3 py-1.5 text-sm'
+const TAB_BASE = 'relative -mb-px min-w-0 truncate border-b-2 px-3 py-1.5 text-sm'
 const TAB_ON = 'border-neutral-800 font-medium text-neutral-900 dark:border-neutral-200 dark:text-neutral-100'
 const TAB_OFF = 'border-transparent text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
 const SMALL = 'rounded px-2 py-1 text-xs text-neutral-600 hover:bg-neutral-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-neutral-800'
 const POPOVER =
   'absolute left-0 top-full z-30 mt-1 flex min-w-44 flex-col gap-0.5 rounded-md border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900'
 const MENU_ROW = 'rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800'
+
+/** 단추 곁에 연 창이 화면 오른쪽을 넘으면 그만큼 왼쪽으로 당긴다(좁은 화면). */
+const keepOnScreen = (popover: HTMLElement | null) => {
+  if (popover === null) return
+  popover.style.marginLeft = ''
+  const over = popover.getBoundingClientRect().right - (document.documentElement.clientWidth - 8)
+  if (over > 0) popover.style.marginLeft = `${-over}px`
+}
 
 type Sent =
   | { readonly ok: true; readonly body: Record<string, unknown> }
@@ -63,6 +80,12 @@ async function sendJson(url: string, init: RequestInit): Promise<Sent> {
     return { ok: false, reason: 'network', body: null }
   }
 }
+
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+})
 
 const listOf = (body: Record<string, unknown>): LayoutTabList => ({
   version: String(body.version ?? '0'),
@@ -91,11 +114,25 @@ export function RowTabs({
   children: ReactNode
 }) {
   const base = `/api/workspaces/${workspaceId}/data-sources/${dataSourceId}/layout/tabs`
-  const [list, setList] = useState<LayoutTabList>(initial)
+  const [list, setListState] = useState<LayoutTabList>(initial)
+  /** 지금의 판 — 줄 선 저장이 앞 저장의 답의 판을 쓴다. */
+  const versionRef = useRef(initial.version)
+  const setList = useCallback((next: LayoutTabList) => {
+    versionRef.current = next.version
+    setListState(next)
+  }, [])
   const [active, setActive] = useState<string>(CONTENT)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const runningRef = useRef(false)
+  // 탭의 필터 · 정렬 · 보이는 속성 패널(LT-5). 저장은 차례대로 — 패널은 고칠 때마다 저장하므로 겹쳐 보내면 판이 어긋난다
+  const [panel, setPanel] = useState<TabPanel | null>(null)
+  const [panelRound, setPanelRound] = useState(0)
+  const [saving, setSaving] = useState(0)
+  const chain = useRef<Promise<unknown>>(Promise.resolve())
+  /** 충돌이 나면 줄 선 저장을 버린다 — 낡은 초안으로 남의 것을 덮지 않게. */
+  const conflicts = useRef(0)
+  const barRef = useRef<HTMLDivElement>(null)
   const [picker, setPicker] = useState(false)
   const [menu, setMenu] = useState<null | 'menu' | 'rename'>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -108,12 +145,46 @@ export function RowTabs({
   const refresh = useCallback(async () => {
     const got = await sendJson(base, { method: 'GET', cache: 'no-store' })
     if (got.ok) setList(listOf(got.body))
-  }, [base])
+  }, [base, setList])
+
+  const saveSettings = (tabId: string, patch: TabPatch): Promise<boolean> => {
+    const queuedAt = conflicts.current
+    setSaving((n) => n + 1)
+    setNotice(null)
+    const next = chain.current.then(async () => {
+      if (conflicts.current !== queuedAt) return false
+      const result = await sendJson(`${base}/${tabId}`, json('PATCH', { version: versionRef.current, ...patch }))
+      if (result.ok) {
+        setList(listOf(result.body))
+        return true
+      }
+      setNotice(tabFailureMessage(result.reason === 'network' ? null : result.reason))
+      if (result.reason === 'layout_conflict') {
+        conflicts.current += 1
+        await refresh()
+        setPanelRound((n) => n + 1)
+      }
+      return false
+    })
+    chain.current = next.catch(() => undefined)
+    return next.finally(() => setSaving((n) => n - 1))
+  }
+
+  const openPanel = (next: TabPanel | null) => {
+    setNotice(null)
+    setPanel(next)
+    if (next === null) barRef.current?.querySelector<HTMLButtonElement>('[data-testid="layout-tab-menu"]')?.focus()
+  }
+
+  const selectTab = (id: string) => {
+    setPanel(null)
+    setActive(id)
+  }
 
   /** 쓰기 하나 — 성공이면 돌아온 목록을 쓰고, 거부면 까닭을 말한다(낡은 판이면 새로 읽는다). */
   async function run(request: () => Promise<Sent>, after?: (body: Record<string, unknown>) => void): Promise<boolean> {
     // 같은 틱의 두 번 누름은 `busy`(state)가 아직 못 막는다 — 낡은 version 으로 둘이 나가 첫 생성이 경쟁하지 않게 ref 가 첫 줄에서 막는다(LT-3)
-    if (runningRef.current) return false
+    if (runningRef.current || saving > 0) return false
     runningRef.current = true
     setBusy(true)
     setNotice(null)
@@ -133,12 +204,6 @@ export function RowTabs({
     if (result.reason === 'layout_conflict') await refresh()
     return false
   }
-
-  const json = (method: string, body: unknown): RequestInit => ({
-    method,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  })
 
   const addTab = (relationPropertyId: string) =>
     run(
@@ -175,22 +240,23 @@ export function RowTabs({
   return (
     <>
       {bar ? (
-        <div className="relative flex flex-col gap-1" data-testid="layout-tabs" data-structure={list.structure}>
-          <div role="tablist" aria-label="관련 데이터베이스" className="flex items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-neutral-200 dark:border-neutral-800">
+        <div ref={barRef} className="relative flex flex-col gap-1" data-testid="layout-tabs" data-structure={list.structure}>
+          {/* 넘치면 줄을 바꾼다 — 옆으로 굴리는 틀(`overflow`)은 안의 메뉴 · 고르기 창을 잘라 안 보였다(LT-5) */}
+          <div role="tablist" aria-label="관련 데이터베이스" className="flex flex-wrap items-center gap-x-0.5 border-b border-neutral-200 dark:border-neutral-800">
             <button
               type="button"
               role="tab"
               aria-selected={onContent}
               data-testid="layout-tab-content"
               className={`${TAB_BASE} ${onContent ? TAB_ON : TAB_OFF}`}
-              onClick={() => setActive(CONTENT)}
+              onClick={() => selectTab(CONTENT)}
             >
               내용
             </button>
             {tabs.map((tab) => {
               const selected = !onContent && tab.id === activeTab?.id
               return (
-                <span key={tab.id} className="relative flex items-center">
+                <span key={tab.id} className="relative flex min-w-0 max-w-full items-center">
                   <button
                     type="button"
                     role="tab"
@@ -199,7 +265,7 @@ export function RowTabs({
                     data-tab-id={tab.id}
                     data-state={tab.state}
                     className={`${TAB_BASE} ${selected ? TAB_ON : TAB_OFF} ${tab.state === 'ok' ? '' : 'italic'}`}
-                    onClick={() => setActive(tab.id)}
+                    onClick={() => selectTab(tab.id)}
                   >
                     {tab.name}
                   </button>
@@ -208,7 +274,8 @@ export function RowTabs({
                       tab={tab}
                       open={menu}
                       setOpen={setMenu}
-                      busy={busy}
+                      busy={busy || saving > 0}
+                      onPanel={openPanel}
                       first={tabs[0]?.id === tab.id}
                       last={tabs[tabs.length - 1]?.id === tab.id}
                       onRename={(name) => renameTab(tab, name)}
@@ -301,6 +368,15 @@ export function RowTabs({
             pageId={pageId}
             canEdit={list.canEdit}
             onDelete={() => setConfirmDelete(activeTab.id)}
+            version={list.version}
+            settings={{
+              canEdit: list.canEdit,
+              panel,
+              busy: saving > 0,
+              round: panelRound,
+              setPanel: openPanel,
+              onSave: (patch) => saveSettings(activeTab.id, patch),
+            }}
           />
         </section>
       )}
@@ -382,7 +458,7 @@ function AddTab({
         {label}
       </button>
       {open && (
-        <div role="menu" aria-label="관계 속성 고르기" data-testid="layout-tab-picker" className={POPOVER}>
+        <div ref={keepOnScreen} role="menu" aria-label="관계 속성 고르기" data-testid="layout-tab-picker" className={POPOVER}>
           {failed ? (
             <p className="px-2 py-1.5 text-sm text-neutral-500">속성을 읽지 못했습니다</p>
           ) : options === null ? (
@@ -430,11 +506,14 @@ function TabMenu({
   onRename,
   onMove,
   onDelete,
+  onPanel,
 }: {
   tab: LayoutTab
   open: null | 'menu' | 'rename'
   setOpen: (open: null | 'menu' | 'rename') => void
   busy: boolean
+  /** 필터 · 정렬 · 보이는 속성 패널 열기(LT-5) — 대상 표를 볼 수 있는 탭에만 선다. */
+  onPanel: (panel: TabPanel) => void
   first: boolean
   last: boolean
   onRename: (name: string) => Promise<boolean>
@@ -477,7 +556,24 @@ function TabMenu({
         •••
       </button>
       {open === 'menu' && (
-        <div role="menu" data-testid="layout-tab-menu-panel" className={POPOVER}>
+        <div ref={keepOnScreen} role="menu" data-testid="layout-tab-menu-panel" className={POPOVER}>
+          {tab.state === 'ok' &&
+            TAB_PANELS.map(([panel, label]) => (
+              <button
+                key={panel}
+                type="button"
+                role="menuitem"
+                data-testid={`layout-tab-open-${panel}`}
+                className={MENU_ROW}
+                onClick={() => {
+                  setOpen(null)
+                  onPanel(panel)
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          {tab.state === 'ok' && <hr className="my-0.5 border-neutral-200 dark:border-neutral-700" />}
           <button type="button" role="menuitem" data-testid="layout-tab-rename" className={MENU_ROW} onClick={() => setOpen('rename')}>
             이름 바꾸기
           </button>
@@ -508,6 +604,7 @@ function TabMenu({
       )}
       {open === 'rename' && (
         <form
+          ref={keepOnScreen}
           data-testid="layout-tab-rename-form"
           className={`${POPOVER} gap-1.5 p-2`}
           onSubmit={(e) => {
@@ -543,6 +640,8 @@ function TabBody({
   pageId,
   canEdit,
   onDelete,
+  version,
+  settings,
 }: {
   workspaceId: string
   dataSourceId: string
@@ -550,6 +649,8 @@ function TabBody({
   pageId: string
   canEdit: boolean
   onDelete: () => void
+  version: string
+  settings: TabSettingsHost
 }) {
   const note = tabStateNote(tab.state)
   if (note !== null) {
@@ -564,5 +665,15 @@ function TabBody({
       </div>
     )
   }
-  return <TabTable key={`${tab.id}:${pageId}`} workspaceId={workspaceId} dataSourceId={dataSourceId} tab={tab} pageId={pageId} />
+  return (
+    <TabTable
+      key={`${tab.id}:${pageId}`}
+      workspaceId={workspaceId}
+      dataSourceId={dataSourceId}
+      tab={tab}
+      pageId={pageId}
+      version={version}
+      settings={settings}
+    />
+  )
 }

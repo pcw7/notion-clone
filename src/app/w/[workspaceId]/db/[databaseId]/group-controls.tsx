@@ -5,7 +5,7 @@
  * 그룹 패널(`group-panel.tsx`)과 지연 로드되는 차트 패널(`chart-panel.tsx` · CH-6)이 같은 말을 쓰도록 한곳에 둔다.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import {
   DATE_UNITS,
@@ -26,6 +26,12 @@ import { DEFAULT_TEXT_MODE, TEXT_MODES, TEXT_MODE_LABEL, type TextMode } from '@
 export const FIELD =
   'rounded border border-neutral-300 bg-transparent px-1.5 py-1 text-sm disabled:opacity-60 dark:border-neutral-700'
 
+/**
+ * 패널의 머리 · 발에 얹는 말(LT-5 — 관련 데이터베이스 탭이 필터 · 정렬 패널을 그대로 쓰면서 "모든 행의 이 탭에 적용됩니다" · "닫기" 를 단다).
+ * 데이터베이스 화면에는 없다. `foot` 에만 단추를 둔다 — 열 때의 첫 조작 포커스를 빼앗지 않게.
+ */
+export const PopoverExtras = createContext<{ readonly head?: ReactNode; readonly foot?: ReactNode }>({})
+
 export function Popover({
   label,
   testId,
@@ -38,6 +44,7 @@ export function Popover({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const extras = useContext(PopoverExtras)
   // 열리면 안의 첫 조작 요소로 포커스를 옮긴다(10n-28 · ARIA 대화상자 · WCAG 2.4.3) — 단추로 연 직후의 Esc 가 닿는다(전에는 포커스가 단추에
   // 남아 Esc 가 이 요소의 onKeyDown 에 닿지 않았다). 조작할 것이 없으면(잠긴 패널) 대화상자 자체로. 한 번만 — 다시 그려도 포커스를 빼앗지 않는다
   useEffect(() => {
@@ -70,7 +77,9 @@ export function Popover({
       // 도구줄보다 넓어지지 않는다 — 좁은 화면의 본문(양옆 여백이 크다)에서 화면 폭으로만 재면 본문이 가로로 넘쳤다(IB-3)
       className="absolute left-0 top-full z-30 mt-1 flex w-[36rem] max-w-[min(90vw,100%)] flex-col gap-2 popover-surface p-3"
     >
+      {extras.head}
       {children}
+      {extras.foot}
     </div>
   )
 }

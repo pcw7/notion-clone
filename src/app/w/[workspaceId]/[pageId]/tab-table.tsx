@@ -8,13 +8,17 @@
  *   · 뷰 안의 일(열 폭 · 순서 · 고정 · 집계 · 손 순서)과 표의 구조(속성 · 옵션)는 닫는다
  *   · 표가 청하는 "화면 다시 읽기"(`router.refresh`)는 이 탭의 행만 다시 읽는다 — 열이 달라졌을 때만 표를 새로 세운다
  *
+ * 탭의 필터 · 정렬 · 보이는 속성(LT-5)은 표 위의 `tab-settings.tsx` 다.
+ *
  * `row-tabs.tsx` 가 탭을 고를 때 늦게 받는다(행 페이지의 처음 받는 JS 밖). 비활성 탭은 마운트하지 않으므로 요청도 구독도 없다.
  */
 
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { TabSettings, type TabSettingsHost } from './tab-settings'
 import type { DatabaseAccess } from '@/lib/database/database'
+import type { LayoutTab } from '@/lib/database/layout-tab'
 import type { FormulaPlan } from '@/lib/database/formula-plan'
 import type { RowJson } from '@/lib/database/http'
 import { TAB_ROWS_DEBOUNCE_MS } from '@/lib/database/layout-tab-view'
@@ -127,13 +131,18 @@ export function TabTable({
   dataSourceId,
   tab,
   pageId,
+  version,
+  settings,
 }: {
   workspaceId: string
   /** 레이아웃의 소스(지금 연 행의 표). */
   dataSourceId: string
-  tab: { readonly id: string; readonly name: string; readonly viewId: string; readonly targetDataSourceId: string }
+  tab: Pick<LayoutTab, 'id' | 'name' | 'viewId' | 'targetDataSourceId' | 'filter' | 'sorts'>
   /** 지금 연 행 — 바뀌면 부르는 쪽이 `key` 로 새로 세운다. */
   pageId: string
+  /** 레이아웃의 판 — 바뀌면(저장 · 새로 읽기) 첫 쪽부터 다시 읽는다. */
+  version: string
+  settings: TabSettingsHost
 }) {
   const router = useRouter()
   const [state, setState] = useState<State>({ kind: 'loading' })
@@ -141,23 +150,28 @@ export function TabTable({
   const firstUrl = `${url}?currentPageId=${encodeURIComponent(pageId)}`
   /** 늦게 온 다시 읽기를 버리는 차례 번호. */
   const round = useRef(0)
+  /** 걸린 조건 · 정렬 — 달라지면 표의 행을 첫 쪽부터 새로 세운다(데이터베이스 화면의 `contentKey` 처럼). */
+  const shape = JSON.stringify([tab.filter, tab.sorts])
 
   useEffect(() => {
     // 행을 빠르게 넘기는 동안(피크의 위 · 아래)은 묻지 않고, 이전 요청은 끊는다
     const controller = new AbortController()
     const timer = setTimeout(() => {
       const askedAt = Date.now()
+      const mine = (round.current += 1)
+      const stale = () => controller.signal.aborted || round.current !== mine
       fetchRows(firstUrl, controller.signal).then(
         (body) => {
-          if (controller.signal.aborted) return
+          if (stale()) return
           if (body === null) setState({ kind: 'error' })
           else {
             const page = firstPageOf(body, askedAt)
-            setState({ kind: 'ready', page, key: keyOf(page) })
+            const key = keyOf(page) + shape
+            setState((prev) => (prev.kind === 'ready' && prev.key === key ? prev : { kind: 'ready', page, key }))
           }
         },
         () => {
-          if (!controller.signal.aborted) setState({ kind: 'error' })
+          if (!stale()) setState({ kind: 'error' })
         },
       )
     }, TAB_ROWS_DEBOUNCE_MS)
@@ -165,7 +179,7 @@ export function TabTable({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [firstUrl])
+  }, [firstUrl, version, shape])
 
   /** 표가 청한 "다시 읽기" — 열 · 권한이 달라졌을 때만 새로 세운다. 더 볼 수 없으면 그렇게 말한다. */
   const refresh = () => {
@@ -179,7 +193,7 @@ export function TabTable({
           return
         }
         const page = firstPageOf(body, askedAt)
-        const key = keyOf(page)
+        const key = keyOf(page) + shape
         setState((prev) => (prev.kind === 'ready' && prev.key === key ? prev : { kind: 'ready', page, key }))
       },
       // 끊김 — 선 표를 그대로 둔다
@@ -226,7 +240,7 @@ export function TabTable({
     },
     empty: (
       <p className="px-2 text-sm text-neutral-500" data-testid="layout-tab-empty">
-        관련 항목이 없습니다
+        {tab.filter === null ? '관련 항목이 없습니다' : '조건에 맞는 관련 항목이 없습니다'}
       </p>
     ),
   }
@@ -234,6 +248,16 @@ export function TabTable({
 
   return (
     <div className="min-w-0" data-testid="layout-tab-rows">
+      <TabSettings
+        workspaceId={workspaceId}
+        targetDataSourceId={tab.targetDataSourceId}
+        filter={tab.filter}
+        sorts={tab.sorts}
+        columns={page.columns}
+        names={page.peopleNames}
+        titles={page.relationLabels}
+        host={settings}
+      />
       <ScreenRouterContext value={host}>
         <DatabaseTable
           key={state.key}
