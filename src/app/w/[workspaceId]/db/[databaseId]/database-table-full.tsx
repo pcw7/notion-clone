@@ -19,7 +19,8 @@ import { NewRowMenu } from './new-row-menu'
 import { useCellRange } from './use-cell-range'
 import { useRowColors } from './use-row-colors'
 
-const CHROME: TableChrome = { NewRowMenu, CalculationCell, ColumnResizeHandle, useCellRange, useRowColors }
+/** 관련 데이터베이스 탭(LT-4)은 "새로 만들기"만 갈아 끼워 쓴다. */
+export const CHROME: TableChrome = { NewRowMenu, CalculationCell, ColumnResizeHandle, useCellRange, useRowColors }
 
 export function TableWithChrome(props: Omit<ComponentProps<typeof DatabaseTable>, 'chrome'>) {
   return <DatabaseTable {...props} chrome={CHROME} />

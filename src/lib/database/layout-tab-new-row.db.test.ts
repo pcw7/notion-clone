@@ -23,10 +23,10 @@ import { query } from '../db/pool.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { asBlockId } from '../ids.ts'
 import { trashPage } from '../block/trash.ts'
-import { createDatabase } from './database.ts'
-import { deleteProperty } from './property.ts'
+import { createDatabase, getDatabase } from './database.ts'
+import { addProperty, deleteProperty } from './property.ts'
 import { getSchema } from './property-schema.ts'
-import { createRow } from './row.ts'
+import { createRow, updateCells } from './row.ts'
 import { addRelationProperty, linkRows } from './relation.ts'
 import { addLayoutTab, createLayoutTabRow, listLayoutTabs, readLayoutTabRows } from './layout-tab.ts'
 
@@ -186,6 +186,53 @@ describe('③ canCreate', () => {
     const w = await world()
     assert.equal((await rowIds(w, null)).canCreate, false)
     assert.equal((await rowIds(w, w.ga)).canCreate, true)
+  })
+})
+
+describe('⑤ 탭에서 고치기(LT-4) — 권한 · 보이는 열 전부의 보조 값', () => {
+  const read = async (w: World, ctx = owner()) => unwrap(await readLayoutTabRows(ctx, w.projects.dataSourceId, w.tabId, { currentPageId: w.ga }))
+
+  test('★ 행 응답의 access 는 데이터베이스 화면과 같은 getDatabase 의 답 — 편집자 · 읽기만 · 행 하나만 편집', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await world()
+    const editor = await read(w)
+    assert.deepEqual(editor.access, { canViewAllRows: true, canEditContent: true, canCreateRows: true, canEditStructure: true })
+
+    await w.makePrivate(w.tasks.id, { userId: other.userId, level: 'view' })
+    const viewer = await read(w, other.ctx)
+    assert.deepEqual(viewer.access, { canViewAllRows: true, canEditContent: false, canCreateRows: false, canEditStructure: false })
+
+    // 행 하나에만 편집을 더해도 표의 권한은 읽기다(데이터베이스 화면과 같다)
+    assert.equal((await grantAccess(owner(), w.x, { type: 'user', id: other.userId }, 'edit')).ok, true)
+    const partial = await read(w, other.ctx)
+    const database = unwrap(await getDatabase(other.ctx, w.tasks.id))
+    assert.deepEqual(partial.access, database.access)
+    assert.equal(partial.access.canEditContent, false)
+    assert.deepEqual(partial.rows.map((r) => r.id), [w.x])
+  })
+
+  test('★ 앞의 4개를 넘는 열의 보조 값도 싣고, 수식의 계획에는 열이 모두 있다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await world()
+    for (const name of ['하나', '둘', '셋', '넷']) unwrap(await addProperty(owner(), w.tasks.dataSourceId, { name, type: 'number' }))
+    const schema = unwrap(await addProperty(owner(), w.tasks.dataSourceId, { name: '담당', type: 'people' }))
+    const who = schema.properties.find((p) => p.name === '담당')!.id
+    unwrap(await updateCells(owner(), w.x, { cells: [{ propertyId: who, value: { type: 'people', people: [{ id: other.userId }] } }] }))
+    const page = await read(w)
+    assert.ok(page.view.columns.filter((c) => c.visible).findIndex((c) => c.propertyId === who) > 4, '담당은 다섯째보다 뒤다')
+    assert.equal(page.extras.peopleNames[other.userId], '새 행의 다른 멤버')
+    assert.deepEqual(
+      page.formulaPlan.sources.map((s) => s.id),
+      page.view.columns.map((c) => c.propertyId),
+    )
+  })
+
+  test('새 행의 답은 이어진 뒤의 행이다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const w = await world()
+    const created = unwrap(await createLayoutTabRow(owner(), w.projects.dataSourceId, w.tabId, { currentPageId: w.na }))
+    assert.equal(created.row.id, created.rowId)
+    assert.equal((created.row.properties[w.Q] as { count?: number }).count, 1)
   })
 })
 

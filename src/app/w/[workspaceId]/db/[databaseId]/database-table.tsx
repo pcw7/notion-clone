@@ -157,6 +157,7 @@ import {
 import { PropertyInfo } from './property-info'
 import { descriptionSignature, withServerDescriptions } from '@/lib/database/description'
 import { TableHead } from './table-head'
+import type { TableRowSource } from './table-row-source'
 import { containsAcrossLayers } from '../../anchored-layer'
 import { noteSync, syncStatsOf, useRenderedChangeCursor, useTableChanges } from './use-table-changes'
 import { mergeReloaded } from '@/lib/database/live-rows'
@@ -370,6 +371,8 @@ export function DatabaseTable(props: {
   chrome: TableChrome | null
   /** 열 머리의 "이 속성으로 필터"를 내지 않는다(HM-1 — 본문의 제안 모드: 필터를 저장할 수 없다). */
   noQuickFilter?: boolean
+  /** 행을 읽고 만드는 길을 바꿔 끼운다(LT-4 · 관련 데이터베이스 탭) — 있으면 델타를 묻지 않고 다시 읽는다. */
+  rowSource?: TableRowSource
 }) {
   const { workspaceId, viewId, dataSourceId, tableName, access, chrome } = props
   // 뷰 안의 일(차례 · 열 집계 · 기본 템플릿)은 그릇의 권한이다(N-2) — 소유한 소스의 뷰는 `access` 와 같다.
@@ -651,7 +654,8 @@ export function DatabaseTable(props: {
     columns,
     mode,
     hasMore,
-    access,
+    // 행을 바꿔 끼운 표(LT-4)는 붙여넣기가 새 행을 만들지 않는다 — 그 길은 뷰를 읽는다
+    access: props.rowSource === undefined ? access : { ...access, canCreateRows: false },
     group: props.group,
     names: peopleNames,
     labels,
@@ -1102,7 +1106,7 @@ export function DatabaseTable(props: {
     setError(null)
     setNotice(null)
     // 그룹 덩이(G-1 ③)면 그 그룹의 값을 채운다 — 템플릿의 값을 덮는다(F-08-03)
-    const result = await api.createRowFrom(workspaceId, viewId, { templateId, ...(props.group ? { cells: props.group.cells } : {}) })
+    const result = await (props.rowSource?.create() ?? api.createRowFrom(workspaceId, viewId, { templateId, ...(props.group ? { cells: props.group.cells } : {}) }))
     setAddingRow(false)
     if (!result.ok) {
       setError(result.message)
@@ -1487,7 +1491,7 @@ export function DatabaseTable(props: {
   const syncing = useRef(false)
   const busyRef = useRef(false)
   /** 바뀐 행만 합칠 수 있는 화면 — 평평한 표 · 목록 하나(머리말). */
-  const deltaCapable = variant !== 'record' && props.group == null && props.liveTick === undefined && subItems === null
+  const deltaCapable = variant !== 'record' && props.group == null && props.liveTick === undefined && subItems === null && props.rowSource === undefined
   useEffect(() => {
     // 편집 중이면 — 평평한 표 · 목록은 그 행만 붙들고 맞춘다(RT-4 ⑲) · 다른 화면(그룹 덩이 · 트리)은 지금처럼 다 미룬다
     busyRef.current = (mode.kind === 'editing' && !deltaCapable) || addingRow || loadingMore || loadingChildren !== null || cells?.busy === true
@@ -1542,9 +1546,10 @@ export function DatabaseTable(props: {
 
   /** 최상위 행 한 페이지 — 그룹 덩이(G-1)면 그 그룹의 행. 다시 읽기 · 더 보기가 같이 쓴다. */
   const loadTop = (from: string | null) =>
-    props.group
+    props.rowSource?.load(from) ??
+    (props.group
       ? api.loadGroupRows(workspaceId, viewId, props.group.key, from, props.search)
-      : api.loadRows(workspaceId, viewId, from, undefined, props.search)
+      : api.loadRows(workspaceId, viewId, from, undefined, props.search))
 
   /** 그 행의 자식을 조용히 읽는다(화면의 "읽는 중"을 세우지 않는다). 실패하면 null. */
   const fetchChildren = async (rowId: string): Promise<RowJson[] | null> => {
@@ -2878,13 +2883,13 @@ export function DatabaseTable(props: {
       {cells?.node}
       {/* F-04-01 · F-04-02: 행이 0개여도 헤더 · 빈 상태 · "+ 새로 만들기"는 남는다. 검색 중이면 "맞는 행이 없다"와 지우기(2e-2). */}
       {rows.length === 0 &&
-        (props.search ? (
+        (props.rowSource?.empty ?? (props.search ? (
           <SearchEmpty search={props.search} />
         ) : (
           <p className="px-2 text-sm text-neutral-400" data-testid="db-empty">
             아직 행이 없습니다.
           </p>
-        ))}
+        )))}
 
       {error && (
         <p role="alert" data-testid="db-error" className="text-sm text-danger">

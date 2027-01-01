@@ -33,7 +33,9 @@ export default async function run(e2e) {
     const URL_B = `${BASE}/w/${workspaceId}/${rowB}`
     const tabCount = async () => Number((await dbQuery(`SELECT count(*)::int AS n FROM layout_tab WHERE data_source_id = $1 AND kind = 'linked_view'`, [projects.dataSourceId]))[0].n)
     const tabNames = () => evaluate(`[...document.querySelectorAll('[data-testid="layout-tab"]')].map((e) => e.textContent.trim())`)
-    const rowTitles = () => evaluate(`[...document.querySelectorAll('[data-testid="layout-tab-row"] [data-testid="layout-tab-row-link"]')].map((e) => e.textContent.trim())`)
+    // 탭 안은 데이터베이스 표 그대로다(LT-4)
+    const TAB_ROWS = '[data-testid="layout-tab-panel"] [data-testid="db-table"] tbody tr[data-row-id]'
+    const rowTitles = () => evaluate(`[...document.querySelectorAll('${TAB_ROWS} [data-testid="db-row-title"]')].map((e) => e.textContent.trim())`)
     // 탭 행 요청 — 이 페이지가 연 뒤로 부른 `…/layout/tabs/{id}/rows` 의 수(리소스 타이밍은 fetch 도 센다)
     const tabRowRequests = () => evaluate(`performance.getEntriesByType('resource').filter((e) => /\\/layout\\/tabs\\/[^/]+\\/rows/.test(e.name)).length`)
     const openRow = async (url) => {
@@ -64,7 +66,7 @@ export default async function run(e2e) {
     check('★ 고르면 탭 바가 서고 "내용" 다음에 새 탭이 선다 · DB 에 탭 하나',
       (await waitFor(`!!document.querySelector('[data-testid="layout-tabs"]') && document.querySelectorAll('[data-testid="layout-tab"]').length === 1`, 10000)) && (await tabCount()) === 1,
       JSON.stringify([await tabNames(), await tabCount()]))
-    await waitFor(`document.querySelectorAll('[data-testid="layout-tab-row"]').length === 2`, 10000)
+    await waitFor(`document.querySelectorAll('${TAB_ROWS}').length === 2`, 10000)
     const inA = (await rowTitles()).sort()
     check('★ 새 탭은 곧바로 열려 A 의 할 일 a1 · a2 만 보인다(b1 은 없다) · 본문은 숨었다',
       JSON.stringify(inA) === JSON.stringify(['할 일 a1', '할 일 a2'])
@@ -80,10 +82,10 @@ export default async function run(e2e) {
       idle === 0 && (await evaluate(`document.querySelector('[data-testid="layout-tab-content-panel"]')?.dataset.active`)) === 'true'
         && !(await has('[data-testid="layout-tab-panel"]')), `요청 ${idle}`)
     await clickUntil('[data-testid="layout-tab"]', `!!document.querySelector('[data-testid="layout-tab-panel"]')`, 5, 4000)
-    await waitFor(`document.querySelectorAll('[data-testid="layout-tab-row"]').length >= 1`, 10000)
+    await waitFor(`document.querySelectorAll('${TAB_ROWS}').length >= 1`, 10000)
     const inB = await rowTitles()
     check('★ B 행에서 그 탭을 고르면 b1 만 보인다(A 의 것이 섞이지 않는다)', JSON.stringify(inB) === JSON.stringify(['할 일 b1']), JSON.stringify(inB))
-    check('탭 안의 이름은 행 페이지로 가는 링크다', (await evaluate(`document.querySelector('[data-testid="layout-tab-row-link"]')?.getAttribute('href')`)) === `/w/${workspaceId}/${b1}`)
+    check('탭 안의 이름 칸의 "열기" 는 행 페이지로 가는 링크다', (await evaluate(`document.querySelector('${TAB_ROWS} [data-testid="db-row-open"]')?.getAttribute('href')`)) === `/w/${workspaceId}/${b1}`)
 
     // ⑤ 이름 바꾸기 — 새로고침 뒤에도
     await clickUntil('[data-testid="layout-tab-menu"]', `!!document.querySelector('[data-testid="layout-tab-menu-panel"]')`, 5, 3000)
