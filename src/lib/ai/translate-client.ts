@@ -16,7 +16,7 @@
 import { askFailureMessage, askFailureOf, canRetry, type AskFailure } from './ask-client.ts'
 import { EDIT_LANGUAGES, isEditLanguage, type EditLanguage } from './edit-prompt.ts'
 import type { AiQuotaView } from './quota.ts'
-import { createSseParser } from './sse.ts'
+import { readAiStream } from './sse-stream.ts'
 import { stopNoticeText, type TranslateStop } from './translate-plan.ts'
 
 // ── 언어의 차례 ───────────────────────────────────────────────────────
@@ -299,51 +299,26 @@ export async function streamTranslate(
   onEvent: (e: TranslateStreamEvent) => void,
   fetchImpl: FetchLike = fetch,
 ): Promise<TranslateOutcome> {
-  let res: Response
-  try {
-    res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/translate`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal,
-    })
-  } catch {
-    return { kind: 'failed', failure: { kind: 'network' } }
-  }
-  if (!res.ok || res.body === null) {
-    const json = await res.json().catch(() => null)
-    return { kind: 'failed', failure: json === null ? { kind: res.status >= 500 ? 'provider' : 'network' } : translateFailureOf(json) }
-  }
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  const parser = createSseParser()
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      const events = chunk.done ? [...parser.push(decoder.decode()), ...parser.end()] : parser.push(decoder.decode(chunk.value, { stream: true }))
-      for (const event of events) {
-        let data: Record<string, unknown>
-        try {
-          data = JSON.parse(event.data) as Record<string, unknown>
-        } catch {
-          continue
-        }
-        if (event.event === 'progress') {
-          onEvent({ kind: 'progress', done: Number(data.done) || 0, total: Number(data.total) || 0, pageId: typeof data.pageId === 'string' ? data.pageId : null })
-        } else if (event.event === 'wait') {
-          onEvent({ kind: 'wait', seconds: Number(data.seconds) || 0 })
-        } else if (event.event === 'done') {
-          const result = translateResultOf(data)
-          return result === null ? { kind: 'failed', failure: { kind: 'provider' } } : { kind: 'done', result }
-        } else if (event.event === 'error') {
-          return { kind: 'failed', failure: translateFailureOf(data) }
-        }
+  const outcome = await readAiStream<TranslateOutcome, TranslateFailure>({
+    fetchImpl,
+    url: `/api/workspaces/${workspaceId}/ai/translate`,
+    json: body,
+    signal,
+    failureOf: translateFailureOf,
+    onEvent: (event, data) => {
+      if (event === 'progress') {
+        onEvent({ kind: 'progress', done: Number(data.done) || 0, total: Number(data.total) || 0, pageId: typeof data.pageId === 'string' ? data.pageId : null })
+      } else if (event === 'wait') {
+        onEvent({ kind: 'wait', seconds: Number(data.seconds) || 0 })
+      } else if (event === 'done') {
+        const result = translateResultOf(data)
+        return result === null ? { kind: 'failed', failure: { kind: 'provider' } } : { kind: 'done', result }
+      } else if (event === 'error') {
+        return { kind: 'failed', failure: translateFailureOf(data) }
       }
-      if (chunk.done) return { kind: 'failed', failure: { kind: 'network' } }
-    }
-  } catch {
-    return { kind: 'failed', failure: { kind: 'network' } }
-  } finally {
-    await reader.cancel().catch(() => undefined)
-  }
+      return undefined
+    },
+  })
+  // 번역은 끊긴 것을 따로 말하지 않는다 — `network` 실패다(위 설명).
+  return outcome.kind === 'aborted' ? { kind: 'failed', failure: { kind: 'network' } } : outcome
 }

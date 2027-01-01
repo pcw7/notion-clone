@@ -7,7 +7,6 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { readCaption } from '../block/image.ts'
@@ -16,24 +15,8 @@ import { EMBED_ALLOW, EMBED_REFERRER_POLICY, EMBED_SANDBOX } from '../block/embe
 import { embedPlanOf, embedStageHeight, isHeightResizable, ownHostsOf, type EmbedGeneric, type EmbedKnown, type EmbedSource } from '../block/embed-source.ts'
 import { separateUndoStep } from './code-block.ts'
 import type { EmbedViewDeps } from './embed-view.ts'
-
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
-}
-
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag)
-  el.className = className
-  if (text !== undefined) el.textContent = text
-  return el
-}
+import { heightHandle } from './height-handle.ts'
+import { containerIdAt, element } from './node-view-dom.ts'
 
 /** 격리된 iframe — 속성은 정본 ③ 그대로(`allow-top-navigation*` · `allow-modals` · 내려받기는 없다). */
 function embedFrame(plan: EmbedKnown | EmbedGeneric): HTMLIFrameElement {
@@ -60,14 +43,17 @@ export function mountEmbed(dom: HTMLElement, node: PmNode, view: EditorView, get
   // 높이 손잡이(EM-3) — 끄는 동안의 화면 높이(저장은 놓을 때 한 번) · 지금 판의 계획
   let dragHeight: number | null = null
   let stagePlan: EmbedSource | null = null
-  const handle = element('div', 'blk-embed-resize')
-  handle.setAttribute('role', 'separator')
-  handle.setAttribute('aria-orientation', 'horizontal')
-  handle.setAttribute('aria-label', '임베드 높이')
-  handle.setAttribute('aria-valuemin', String(MIN_EMBED_HEIGHT))
-  handle.setAttribute('aria-valuemax', String(MAX_EMBED_HEIGHT))
-  handle.setAttribute('data-testid', 'embed-resize')
-  handle.tabIndex = 0
+  const handle = heightHandle({
+    name: 'embed', label: '임베드 높이', min: MIN_EMBED_HEIGHT, max: MAX_EMBED_HEIGHT, dom, view, clamp: clampEmbedHeight,
+    height: () => currentHeight(),
+    swapDrag: (next) => {
+      const prev = dragHeight
+      dragHeight = next
+      return prev
+    },
+    apply: () => applyHeight(),
+    save: (height) => saveHeight(height),
+  })
 
   const setUrl = (url: string | null): boolean => {
     if (!view.editable) return false
@@ -116,46 +102,6 @@ export function mountEmbed(dom: HTMLElement, node: PmNode, view: EditorView, get
     handle.setAttribute('aria-valuenow', String(height))
     if (handle.parentElement !== stage) stage.append(handle)
   }
-
-  handle.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || !view.editable) return
-    event.preventDefault()
-    const startY = event.clientY
-    const startHeight = currentHeight()
-    try {
-      handle.setPointerCapture(event.pointerId)
-    } catch {
-      // 캡처를 못 해도 끌기는 된다
-    }
-    dom.classList.add('blk-embed-resizing')
-    dragHeight = startHeight
-    const move = (e: PointerEvent): void => {
-      dragHeight = clampEmbedHeight(startHeight + e.clientY - startY)
-      applyHeight()
-    }
-    const done = (e: PointerEvent): void => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', done)
-      handle.removeEventListener('pointercancel', done)
-      dom.classList.remove('blk-embed-resizing')
-      const final = dragHeight
-      dragHeight = null
-      if (e.type === 'pointerup' && final !== null) saveHeight(final)
-      applyHeight()
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', done)
-    handle.addEventListener('pointercancel', done)
-  })
-
-  handle.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-    if (!view.editable) return
-    event.preventDefault()
-    event.stopPropagation()
-    const step = event.shiftKey ? 100 : 20
-    saveHeight(currentHeight() + (event.key === 'ArrowDown' ? step : -step))
-  })
 
   const openLink = (url: string): HTMLAnchorElement => {
     const link = element('a', 'blk-embed-open', '원래 주소 열기')

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail }) {
+export default async function run({ client, ok, fail, mustRejectBy }) {
   console.log('\n[DB-1] 대시보드 (0143)')
   {
     // 대시보드(0143 · DB-1) — 위젯 ⇔ 부모 · 위젯 타입 · 위젯의 소스 · 대시보드는 탭 뷰 · 배치는 대시보드에만 · 배치의 모양 · 트리거 둘
@@ -33,18 +33,7 @@ export default async function run({ client, ok, fail }) {
       ok('위젯 생성 (같은 데이터베이스의 대시보드 밑)')
 
       // 거부가 **그 제약으로** 떨어져야 한다 — 다른 까닭으로 떨어지면 프로브가 빈 것이다
-      const rejectsBy = async (label, sql, params, ...names) => {
-        await client.query('SAVEPOINT probe')
-        try {
-          await client.query(sql, params)
-          await client.query('ROLLBACK TO SAVEPOINT probe')
-          fail(`${label} — 거부되어야 하는데 통과했다`)
-        } catch (e) {
-          await client.query('ROLLBACK TO SAVEPOINT probe')
-          if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
-          else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
-        }
-      }
+      const rejectsBy = (label, sql, params, ...names) => mustRejectBy(label, names, sql, params)
       const w = (kind, type, parent, ds = base.data_source_id) => [randomUUID(), kind, base.database_id, ds, type, parent]
       await rejectsBy('★ 위젯인데 부모 대시보드가 없다', widgetSql, w('dashboard_widget', 'table', null), 'trg_view_widget_parent', 'ck_view_widget_parent')
       await rejectsBy('★ 탭 뷰인데 부모 대시보드가 있다', widgetSql, w('database_view', 'table', dashboardId), 'ck_view_widget_parent')

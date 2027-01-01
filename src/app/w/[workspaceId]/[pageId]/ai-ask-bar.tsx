@@ -15,13 +15,13 @@
  *   · AI 를 쓸 수 없으면(꺼짐 · 공급자 없음 · 게스트) 까닭만 — 꺼져 있으면 소유자에게 설정 → AI 로 가는 링크
  */
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { askFailureMessage, askReducer, canRetry, initialAskState, remainingText, streamAsk } from '@/lib/ai/ask-client'
 import type { AiEntry } from '@/lib/ai/usage'
 import { aiAnswerBlocks, insertAiBlocksCommand, type AiInsertMode } from '@/lib/editor/ai-insert'
-import { AiBlockedReason, BUTTON, INPUT, PRIMARY, boxBelow, composing, type Box } from './ai-bar-shared'
+import { AiBlockedReason, BUTTON, INPUT, PRIMARY, composing, useBoxBelow, useCloseWhenLoose, useStopOnEscape } from './ai-bar-shared'
 
 // AI 로 고치기(AI-3)의 창 — 같은 지연 로드 모듈로 받는다(`body-popups-lazy.tsx` 의 `AiEditBarLazy`)
 export { AiEditBar } from './ai-edit-bar'
@@ -48,36 +48,12 @@ export function AiAskBar({
   const [state, dispatch] = useReducer(askReducer, initialAskState)
   const [question, setQuestion] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
-  // 첫 자리는 그리기 전에 잰다 — 숨긴 채 그리면(visibility) 포커스가 들어가지 않아 친 글이 본문으로 간다
-  const [box, setBox] = useState<Box | null>(() => boxBelow(view, frame, blockId))
+  const box = useBoxBelow(view, frame, blockId)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const stopRef = useRef<HTMLButtonElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const ready = entry.state === 'ready'
-
-  // ── 자리 — 그 줄 바로 아래(문서가 바뀌면 · 크기가 바뀌면 다시 잰다) ──
-  const measure = useCallback(() => {
-    const next = boxBelow(view, frame, blockId)
-    if (next === null) return
-    setBox((prev) => (prev !== null && prev.top === next.top && prev.left === next.left && prev.width === next.width ? prev : next))
-  }, [view, frame, blockId])
-
-  useLayoutEffect(() => {
-    // 줄이 아직 없었으면(드문 경우) 다음 프레임에 다시 잰다 — 효과 안에서 곧바로 상태를 바꾸지 않는다
-    const first = requestAnimationFrame(measure)
-    const mutations = new MutationObserver(measure)
-    mutations.observe(view.dom, { childList: true, subtree: true, characterData: true })
-    const sizes = new ResizeObserver(measure)
-    sizes.observe(view.dom)
-    window.addEventListener('resize', measure)
-    return () => {
-      cancelAnimationFrame(first)
-      mutations.disconnect()
-      sizes.disconnect()
-      window.removeEventListener('resize', measure)
-    }
-  }, [measure, view])
 
   // ── 응답 하나 — 차례(seq)가 바뀔 때마다 하나를 연다 · 내려가면(떠나면) 멈춘다 ──
   useEffect(() => {
@@ -107,32 +83,9 @@ export function AiAskBar({
     target?.focus({ preventScroll: true })
   }, [state.phase, placed])
 
-  // 흐르는 동안의 Esc 는 어디에 포커스가 있든 멈춘다(편집기를 눌렀어도)
-  useEffect(() => {
-    if (state.phase !== 'streaming') return
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing) return
-      e.preventDefault()
-      e.stopPropagation()
-      stop()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [state.phase, stop])
-
+  useStopOnEscape(state.phase === 'streaming', stop)
   // 빈 입력창은 바깥을 누르면 닫힌다
-  const emptyRef = useRef(true)
-  useEffect(() => {
-    emptyRef.current = state.phase === 'idle' && question.trim() === ''
-  }, [state.phase, question])
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current?.contains(e.target as Node)) return
-      if (emptyRef.current || !ready) onClose()
-    }
-    document.addEventListener('mousedown', onDown, true)
-    return () => document.removeEventListener('mousedown', onDown, true)
-  }, [onClose, ready])
+  useCloseWhenLoose(rootRef, !ready || (state.phase === 'idle' && question.trim() === ''), onClose)
 
   const submit = () => {
     const q = question.trim()

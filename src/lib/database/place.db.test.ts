@@ -108,7 +108,7 @@ test('② ★ 칸 가드 — 앱을 거치지 않은 쓰기도 DB 가 거부한�
       [id, property, JSON.stringify(value)],
     )
   const p = (over: Record<string, unknown>) => ({ type: 'place', place: { name: '서울시청', address: '', lat: 37.5, lng: 127, ...over } })
-  const { name: _name, ...noName } = (p({}) as { place: Record<string, unknown> }).place
+  const { name, ...noName } = (p({}) as { place: Record<string, unknown> }).place
   const bad: [string, string, unknown][] = [
     ['이름 없음', s.loc, { type: 'place', place: noName }],
     ['이름 빈 글', s.loc, p({ name: '' })],

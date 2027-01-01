@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: rejectBy, wsId }) {
   console.log('\n[39] 그룹 머리의 계산 (0055 / §3.6 [보강] 열 집계 ⑤ · 2d-3조각)')
   {
     const root = randomUUID()
@@ -22,18 +22,6 @@ export default async function run({ client, ok, fail, wsId }) {
     )
     const setGroup = `UPDATE view SET group_by = $2::jsonb WHERE id = $1`
     const group = (calculation) => JSON.stringify({ property_id: 'g'.repeat(21), calculation })
-    const rejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다`)
-      }
-    }
     await client.query('SAVEPOINT probe')
     try {
       await client.query(setGroup, [viewId, JSON.stringify({ property_id: 'g'.repeat(21) })])

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, userId, wsId }) {
   console.log('\n[MC-1] MCP 도구 호출 기록 (0177 / §3.1 [보강 MCP-1] ⑥ · MC-1조각)')
   {
     // 호출 기록의 CHECK — 상태 넷 · 인자는 sha256 hex 뿐(원문이 들어가는 실수를 막는다) · 걸린 시간은 음수가 아니다 · 토큰의 주인과 맞아야 한다
@@ -22,17 +22,7 @@ export default async function run({ client, ok, fail, userId, wsId }) {
     }
     for (const status of ['ok', 'error', 'denied', 'rate_limited']) await client.query(put, row({ status, target: status === 'ok' ? randomUUID() : null }))
     ok('mcp_tool_call 정상 삽입 (상태 넷 · 대상 있음/없음)')
-    const rejectsBy = async (label, params, ...names) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(put, params)
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
-      }
-      await client.query('ROLLBACK TO SAVEPOINT probe')
-    }
+    const rejectsBy = (label, params, ...names) => mustRejectBy(label, names, put, params)
     await rejectsBy('★ 모르는 상태', row({ status: 'allowed' }), 'ck_mcp_tool_call_status')
     await rejectsBy('★ 인자 원문(검색어)이 digest 자리에 들어간다', row({ digest: '비밀 검색어' }), 'ck_mcp_tool_call_digest')
     await rejectsBy('digest 가 63자', row({ digest: hex(1).slice(1) }), 'ck_mcp_tool_call_digest')

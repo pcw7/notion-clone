@@ -31,7 +31,7 @@ import {
   type ChatSource,
 } from './chat-shared.ts'
 import type { AiQuotaView } from './quota.ts'
-import { createSseParser } from './sse.ts'
+import { readAiStream } from './sse-stream.ts'
 
 /**
  * 한 턴의 본문 — `model` 은 고른 모델(AI-7 · null = 자동 · 없으면 대화의 것) · `mentions` 는 `@` 페이지(QA-1 · 셋까지) · `fromSearch` 는 검색
@@ -479,61 +479,34 @@ export async function streamChat(
   },
   fetchImpl: FetchLike = fetch,
 ): Promise<ChatOutcome> {
-  let res: Response
-  try {
-    res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/chat`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal,
-    })
-  } catch {
-    return signal.aborted ? { kind: 'aborted' } : { kind: 'failed', failure: { kind: 'network' } }
-  }
-  if (!res.ok || res.body === null) {
-    const json = await res.json().catch(() => null)
-    return { kind: 'failed', failure: json === null ? { kind: res.status >= 500 ? 'provider' : 'network' } : chatFailureOf(json) }
-  }
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  const parser = createSseParser()
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      const events = chunk.done ? [...parser.push(decoder.decode()), ...parser.end()] : parser.push(decoder.decode(chunk.value, { stream: true }))
-      for (const event of events) {
-        let data: Record<string, unknown>
-        try {
-          data = JSON.parse(event.data) as Record<string, unknown>
-        } catch {
-          continue
+  return readAiStream<ChatOutcome, ReturnType<typeof chatFailureOf>>({
+    fetchImpl,
+    url: `/api/workspaces/${workspaceId}/ai/chat`,
+    json: body,
+    signal,
+    failureOf: chatFailureOf,
+    onEvent: (event, data) => {
+      if (event === 'session') {
+        const opened = chatOpenedOf(data)
+        if (opened !== null) handlers.onOpened(opened)
+      } else if (event === 'delta' && typeof data.text === 'string') handlers.onDelta(data.text)
+      else if (event === 'stage') {
+        const stage = readResearchStage(data)
+        if (stage !== null) handlers.onStage?.(stage)
+      } else if (event === 'done') {
+        return {
+          kind: 'done',
+          status: data.status === 'no_sources' ? 'no_sources' : 'completed',
+          truncated: data.truncated === true,
+          quota: (data.quota as AiQuotaView | null | undefined) ?? null,
+          sources: readChatSources(data.sources),
+          messageId: typeof data.messageId === 'string' ? data.messageId : null,
+          model: typeof data.model === 'string' ? data.model : null,
         }
-        if (event.event === 'session') {
-          const opened = chatOpenedOf(data)
-          if (opened !== null) handlers.onOpened(opened)
-        } else if (event.event === 'delta' && typeof data.text === 'string') handlers.onDelta(data.text)
-        else if (event.event === 'stage') {
-          const stage = readResearchStage(data)
-          if (stage !== null) handlers.onStage?.(stage)
-        } else if (event.event === 'done') {
-          return {
-            kind: 'done',
-            status: data.status === 'no_sources' ? 'no_sources' : 'completed',
-            truncated: data.truncated === true,
-            quota: (data.quota as AiQuotaView | null | undefined) ?? null,
-            sources: readChatSources(data.sources),
-            messageId: typeof data.messageId === 'string' ? data.messageId : null,
-            model: typeof data.model === 'string' ? data.model : null,
-          }
-        } else if (event.event === 'error') return { kind: 'failed', failure: askFailureOf(data) }
-      }
-      if (chunk.done) return signal.aborted ? { kind: 'aborted' } : { kind: 'failed', failure: { kind: 'network' } }
-    }
-  } catch {
-    return signal.aborted ? { kind: 'aborted' } : { kind: 'failed', failure: { kind: 'network' } }
-  } finally {
-    await reader.cancel().catch(() => undefined)
-  }
+      } else if (event === 'error') return { kind: 'failed', failure: askFailureOf(data) }
+      return undefined
+    },
+  })
 }
 
 /** 출처 칩의 글 — `[n] 제목`(비면 "제목 없음"). */

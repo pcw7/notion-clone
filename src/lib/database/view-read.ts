@@ -652,8 +652,7 @@ function liveSubGroupBy(type: string, groupRaw: unknown, raw: unknown, columns: 
   if (sub === null) return null
   const group = typeof groupRaw === 'object' && groupRaw !== null ? (groupRaw as GroupBy) : null
   if (group !== null && group.property_id === sub.property_id) return null
-  const { calculation: _calculation, ...rest } = sub
-  void _calculation
+  const { calculation, ...rest } = sub
   return rest
 }
 

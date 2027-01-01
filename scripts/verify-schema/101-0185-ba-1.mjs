@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, userId, wsId }) {
   console.log('\n[BA-1] AI 로 데이터베이스 만들기 — 제안 · 적용 기록 (0185)')
   {
     // AI 로 데이터베이스 만들기 — 제안 · 적용 기록(0185 · BA-1 · §3.10 [보강 BA-1]) — 상태 셋 · applied ⇔ applied_at · 데이터베이스는 적용한 기록만 · 프롬프트 1 ~ 2000자 ·
@@ -11,18 +11,7 @@ export default async function run({ client, ok, fail, userId, wsId }) {
       if (has === 1) ok(`${name} 이 있다`)
       else fail(`${name} 이 ai_build_run 에 없다`)
     }
-    const rejectsBy = async (label, sql, params, ...names) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
-      }
-    }
+    const rejectsBy = (label, sql, params, ...names) => mustRejectBy(label, names, sql, params)
     const insertRun = `INSERT INTO ai_build_run (id, workspace_id, user_id, prompt, spec, dropped, status, database_id, applied_at)
                        VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9)`
     const runRow = (over = {}) => {

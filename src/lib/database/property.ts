@@ -491,16 +491,14 @@ export async function updatePropertyIn(
   let config = input.defaultOptionId !== undefined ? { default_option_id: input.defaultOptionId } : input.config
   if (input.numberFormat !== undefined) {
     // `number` 는 없는 것과 같다 — 키를 지운다. 롤업만은 `number` 도 적는다("물려받지 않고 맨 수로") · 지우는 것은 `null`(물려받기)
-    const { format: _previous, ...rest } = target.config ?? {}
-    void _previous
+    const { format, ...rest } = target.config ?? {}
     const clears = input.numberFormat === null || (input.numberFormat === 'number' && target.type !== 'rollup')
     config = clears ? rest : { ...rest, format: input.numberFormat }
   }
   // 막대 · 고리(NG-1) — 형식을 함께 바꾸면 바꾼 뒤의 설정으로 판단한다(퍼센트의 기본 나눌 값)
   if (input.showAs !== undefined) {
     if (input.config !== undefined) return fail('invalid_config')
-    const { show_as: _previous, ...rest } = config ?? target.config ?? {}
-    void _previous
+    const { show_as, ...rest } = config ?? target.config ?? {}
     if (input.showAs === null) {
       if (target.type !== 'number' && target.type !== 'formula' && target.type !== 'rollup') return fail('invalid_config')
       config = rest

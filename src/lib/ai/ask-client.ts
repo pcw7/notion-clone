@@ -17,7 +17,7 @@
 
 import type { AskTurn } from './ask-prompt.ts'
 import type { AiQuotaView } from './quota.ts'
-import { createSseParser } from './sse.ts'
+import { readAiStream } from './sse-stream.ts'
 
 // ── 실패 ──────────────────────────────────────────────────────────────
 
@@ -249,44 +249,17 @@ export async function streamAi(
   fetchImpl: FetchLike = fetch,
   endpoint: 'complete' | 'block' = 'complete',
 ): Promise<AskOutcome> {
-  let res: Response
-  try {
-    res = await fetchImpl(`/api/workspaces/${workspaceId}/ai/${endpoint}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(json),
-      signal,
-    })
-  } catch {
-    return signal.aborted ? { kind: 'aborted' } : { kind: 'failed', failure: { kind: 'network' } }
-  }
-  if (!res.ok || res.body === null) {
-    const json = await res.json().catch(() => null)
-    return { kind: 'failed', failure: json === null ? { kind: res.status >= 500 ? 'provider' : 'network' } : askFailureOf(json) }
-  }
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  const parser = createSseParser()
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      const events = chunk.done ? [...parser.push(decoder.decode()), ...parser.end()] : parser.push(decoder.decode(chunk.value, { stream: true }))
-      for (const event of events) {
-        let data: Record<string, unknown>
-        try {
-          data = JSON.parse(event.data) as Record<string, unknown>
-        } catch {
-          continue
-        }
-        if (event.event === 'delta' && typeof data.text === 'string') onDelta(data.text)
-        else if (event.event === 'done') return { kind: 'done', truncated: data.truncated === true, quota: (data.quota as AiQuotaView | null | undefined) ?? null }
-        else if (event.event === 'error') return { kind: 'failed', failure: askFailureOf(data) }
-      }
-      if (chunk.done) return signal.aborted ? { kind: 'aborted' } : { kind: 'failed', failure: { kind: 'network' } }
-    }
-  } catch {
-    return signal.aborted ? { kind: 'aborted' } : { kind: 'failed', failure: { kind: 'network' } }
-  } finally {
-    await reader.cancel().catch(() => undefined)
-  }
+  return readAiStream<AskOutcome, AskFailure>({
+    fetchImpl,
+    url: `/api/workspaces/${workspaceId}/ai/${endpoint}`,
+    json,
+    signal,
+    failureOf: askFailureOf,
+    onEvent: (event, data) => {
+      if (event === 'delta' && typeof data.text === 'string') onDelta(data.text)
+      else if (event === 'done') return { kind: 'done', truncated: data.truncated === true, quota: (data.quota as AiQuotaView | null | undefined) ?? null }
+      else if (event === 'error') return { kind: 'failed', failure: askFailureOf(data) }
+      return undefined
+    },
+  })
 }

@@ -14,6 +14,7 @@
  *   npm run db:verify:schema -- 0218 sl-1   이름에 이 글이 든 검사만(사람과 워크스페이스를 만드는 `invariants` 는 늘 돈다)
  */
 
+import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import pg from 'pg'
 
@@ -58,6 +59,47 @@ async function mustReject(label, sql, params = []) {
   }
 }
 
+/**
+ * 그 **제약**이 거부해야 한다 — FK · 다른 CHECK 에 걸리면 그 검사는 아무것도 보지 않은 것이다(AC-0 ⑥ 의 함정). 둘 중 하나가 막아도 되면
+ * `constraint` 에 이름을 여럿 준다. `code` 를 주면 SQLSTATE 까지 본다.
+ */
+async function rejectedBy(label, constraint, sql, params, code) {
+  const names = [constraint].flat()
+  await client.query('SAVEPOINT probe')
+  try {
+    await client.query(sql, params)
+    await client.query('ROLLBACK TO SAVEPOINT probe')
+    fail(`${label} — 거부되어야 하는데 통과했다`)
+  } catch (e) {
+    await client.query('ROLLBACK TO SAVEPOINT probe')
+    if (names.includes(e.constraint) && (code === undefined || e.code === code)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
+    else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? '-'} ${e.code} 에 걸렸다 (${String(e.message).split('\n')[0]})`)
+  }
+}
+const mustRejectBy = (label, constraint, sql, params = []) => rejectedBy(label, constraint, sql, params)
+/** CHECK(과 같은 23514 로 말하는 트리거)의 거부. */
+const mustRejectCheck = (label, constraint, sql, params = []) => rejectedBy(label, constraint, sql, params, '23514')
+
+/** 워크스페이스 최상위의 데이터베이스 하나와 폼 뷰 — 뷰의 id 를 준다(`form_view` 행은 검사마다 다르게 넣는다). */
+async function seedFormView(wsId) {
+  const [dbId, dsId, viewId] = [randomUUID(), randomUUID(), randomUUID()]
+  await client.query(
+    `INSERT INTO block (id, workspace_id, type, parent_type, parent_id, order_key,
+                        ancestor_path, perm_scope_id, properties, format, created_at, last_edited_at)
+     VALUES ($1, $2, 'database', 'workspace', $2, $3, '{}', $1, '{}'::jsonb, '{}'::jsonb, now(), now())`,
+    [dbId, wsId, `z${randomUUID().replace(/-/g, '')}`],
+  )
+  await client.query(`INSERT INTO database (id, created_at, updated_at) VALUES ($1, now(), now())`, [dbId])
+  await client.query(`INSERT INTO data_source (id, owner_database_id, name, created_at, updated_at) VALUES ($1, $2, '폼', now(), now())`, [dsId, dbId])
+  await client.query(`INSERT INTO database_data_source (database_id, data_source_id, order_idx) VALUES ($1, $2, 'a0')`, [dbId, dsId])
+  await client.query(
+    `INSERT INTO view (id, owner_kind, database_id, data_source_id, name, type, order_idx, configuration, created_at, updated_at)
+     VALUES ($1, 'database_view', $2, $3, '폼', 'form', 'a0', '{}'::jsonb, now(), now())`,
+    [viewId, dbId, dsId],
+  )
+  return viewId
+}
+
 // 접속하기 전에 모두 읽는다 — 문법이 틀린 파일은 아무것도 돌기 전에 드러난다.
 const DIR = new URL('./verify-schema/', import.meta.url)
 const wanted = process.argv.slice(2)
@@ -77,7 +119,7 @@ try {
 try {
   await client.query('BEGIN')
   // 앞의 검사가 돌려준 것(만든 사람 · 워크스페이스)을 뒤의 검사가 받는다.
-  let given = { client, ok, fail, mustReject }
+  let given = { client, ok, fail, mustReject, mustRejectBy, mustRejectCheck, seedFormView }
   for (const run of checks) given = { ...given, ...(await run(given)) }
 
   await client.query('ROLLBACK')

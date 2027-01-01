@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: tryReject, userId, wsId }) {
   console.log('\n[58] DB automation — 트리거 · 꺼진 까닭 (0079 / §3.10 [보강] DB automation · 5b-1조각)')
   {
     const dbBlock = randomUUID()
@@ -18,18 +18,6 @@ export default async function run({ client, ok, fail, userId, wsId }) {
       `INSERT INTO property (id, data_source_id, name, type, order_idx, created_at, updated_at) VALUES ($1, $2, '수량', 'number', 'a0', now(), now())`,
       [prop, dsId],
     )
-    const tryReject = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
     const putAutomation = `INSERT INTO automation (id, workspace_id, kind, host_data_source_id, name, enabled, disabled_reason, created_by)
                            VALUES ($1, $2, 'db_automation', $3, $4, $5, $6, $7)`
     const automationId = randomUUID()

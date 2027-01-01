@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, wsId }) {
   console.log('\n[68] 사이트 주소 — 워크스페이스의 주소 · 페이지의 슬러그 (0093 / §3.3 끝 [보강] 사이트 주소 · 6c-1조각)')
   {
     // 다른 워크스페이스 하나 — 주소가 모두에게 하나인지 · 슬러그가 워크스페이스마다인지
@@ -10,18 +10,7 @@ export default async function run({ client, ok, fail, wsId }) {
     await client.query(put, [randomUUID(), wsId, 'probe-site'])
     ok('워크스페이스 주소 — 정상 경로가 통과한다')
 
-    const rejects = async (label, sql, params, constraint) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
+    const rejects = (label, sql, params, constraint) => mustRejectBy(label, constraint, sql, params)
     await rejects('★ 다른 워크스페이스가 같은 주소', put, [randomUUID(), otherWs, 'probe-site'], 'ux_site_domain_name')
     await rejects('★ 한 워크스페이스에 하위 주소 둘', put, [randomUUID(), wsId, 'probe-site-two'], 'ux_site_domain_workspace')
     for (const [label, name] of [['대문자', 'Probe'], ['두 글자', 'ab'], ['하이픈으로 끝난다', 'probe-'], ['밑줄', 'probe_site']]) {

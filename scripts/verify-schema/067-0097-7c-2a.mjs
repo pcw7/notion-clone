@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, mustRejectCheck, wsId }) {
   console.log('\n[71] 커스텀 이모지 아이콘의 모양 (0097 / §3.4 [보강] 커스텀 이모지 ⑤ · 7c-2a조각)')
   {
     // 두 자리(페이지 행의 `format.page_icon` · `database.icon`)가 같은 판정 함수를 지난다 — 넷째 종류 `custom_emoji`({id}).
@@ -28,18 +28,7 @@ export default async function run({ client, ok, fail, wsId }) {
     ok('★ 페이지 · 데이터베이스에 커스텀 이모지 아이콘 — 정상 경로가 통과한다(없는 이모지 id 도 — 살아 있는지는 명령의 몫)')
 
     // 오류(연산자 · 형)가 아니라 그 CHECK 의 거부(23514)여야 한다 — 함수가 터지면 쓰기는 막혀도 "모양이 틀렸다" 가 아니다
-    const rejects = async (label, sql, params, constraint) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.code === '23514' && e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함`)
-        else fail(`${label} — ${constraint} 의 23514 가 아니라 ${e.constraint ?? '-'} ${e.code} (${e.message})`)
-      }
-    }
+    const rejects = (label, sql, params, constraint) => mustRejectCheck(label, constraint, sql, params)
     const id = icon.custom_emoji.id
     const bad = [
       ['안쪽에 이름(이름은 싣지 않는다 — 바뀐다)', { type: 'custom_emoji', custom_emoji: { id, name: 'party' } }],

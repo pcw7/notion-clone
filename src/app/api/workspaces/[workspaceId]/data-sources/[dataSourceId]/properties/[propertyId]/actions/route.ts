@@ -15,8 +15,7 @@ import { buttonFailureStatus, readButtonActions, setButtonActions, setButtonEnab
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/properties/[propertyId]/actions'>
 
 function failure(result: Exclude<ButtonResult<unknown>, { ok: true }>): Response {
-  const { ok: _ok, ...body } = result
-  void _ok
+  const { ok, ...body } = result
   return Response.json({ ...body, error: result.reason }, { status: buttonFailureStatus(result.reason) })
 }
 

@@ -14,55 +14,28 @@
  *   · 저장은 한 번뿐이다 · 길이는 입력칸이 막는다(`MAX_EQUATION_LENGTH` — 받은 식이 더 길면 그 길이까지)
  */
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from 'react'
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 import { MAX_EQUATION_LENGTH } from '@/lib/block/equation'
 import { loadKatex, renderEquation, type EquationRender } from '@/lib/editor/equation-render'
+import { grow, useCommitOnce, type CommitOnceProps } from './use-commit-once'
 
-export type EquationEditorProps = {
+export type EquationEditorProps = CommitOnceProps & {
   /** 인라인 수식인가(1b) — 미리보기를 글자 사이의 모양으로 그린다 · 이름이 달라진다. */
   inline?: boolean
-  /** 연 순간의 식. */
-  initial: string
   /** 프레임 기준 좌표 · 폭. */
   top: number
   left: number
   width: number
-  onSave: (text: string) => void
-  /** 닫는다 — `restoreFocus`: 편집기로 포커스를 돌려줄 것인가. `outside`: 바깥을 눌러 닫았으면 누른 곳. */
-  onClose: (restoreFocus: boolean, outside?: EventTarget | null) => void
-  /** 부르는 쪽이 이 입력을 닫게 하는 길(블록을 다시 눌렀을 때) — 쓰던 식은 저장한다. */
-  closeRef?: MutableRefObject<((restoreFocus: boolean) => void) | null>
-  /** 이 입력을 연 블록인가 — 바깥 누르기가 건너뛴다(블록의 click 이 닫는다). */
-  isTrigger?: (target: EventTarget | null) => boolean
 }
 
 /** 미리보기 — 비었으면 null. */
 type Preview = EquationRender | null
 
 export function EquationEditor({ inline = false, initial, top, left, width, onSave, onClose, closeRef, isTrigger }: EquationEditorProps) {
-  const doneRef = useRef(false)
-  const dirtyRef = useRef(false)
-  const rootRef = useRef<HTMLDivElement | null>(null)
-  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const { rootRef, inputRef, finish, markDirty } = useCommitOnce({ initial, onSave, onClose, closeRef, isTrigger })
   const [text, setText] = useState(initial)
   const [preview, setPreview] = useState<Preview>(null)
-
-  const finish = useCallback(
-    (value: string | null, restoreFocus: boolean, outside?: EventTarget | null): void => {
-      if (doneRef.current) return
-      doneRef.current = true
-      if (value !== null && dirtyRef.current && value !== initial) onSave(value)
-      onClose(restoreFocus, outside)
-    },
-    [initial, onSave, onClose],
-  )
-
-  /** 글자만큼 늘린다. */
-  const grow = (input: HTMLTextAreaElement): void => {
-    input.style.height = 'auto'
-    input.style.height = `${input.scrollHeight}px`
-  }
 
   useEffect(() => {
     const input = inputRef.current
@@ -70,7 +43,7 @@ export function EquationEditor({ inline = false, initial, top, left, width, onSa
     grow(input)
     // 캐럿은 끝에 — 이어 쓰는 일이 가장 흔하다.
     input.setSelectionRange(input.value.length, input.value.length)
-  }, [])
+  }, [inputRef])
 
   // 미리 그리기 — KaTeX 는 처음 쓸 때 불러 온다. 늦게 온 결과가 새 글자를 덮지 않게 그때의 글자인지 본다.
   useEffect(() => {
@@ -95,24 +68,6 @@ export function EquationEditor({ inline = false, initial, top, left, width, onSa
       current = false
     }
   }, [text, inline])
-
-  // 바깥을 누르면 저장하고 닫는다.
-  useEffect(() => {
-    const onDown = (event: PointerEvent): void => {
-      if (!rootRef.current || rootRef.current.contains(event.target as Node) || isTrigger?.(event.target)) return
-      finish(inputRef.current?.value ?? null, false, event.target)
-    }
-    window.addEventListener('pointerdown', onDown, true)
-    return () => window.removeEventListener('pointerdown', onDown, true)
-  }, [finish, isTrigger])
-
-  useEffect(() => {
-    if (!closeRef) return
-    closeRef.current = (restoreFocus) => finish(inputRef.current?.value ?? null, restoreFocus)
-    return () => {
-      closeRef.current = null
-    }
-  }, [closeRef, finish])
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -149,7 +104,7 @@ export function EquationEditor({ inline = false, initial, top, left, width, onSa
           placeholder="E = mc^2"
           spellCheck={false}
           onChange={(e) => {
-            dirtyRef.current = true
+            markDirty()
             setText(e.currentTarget.value)
             grow(e.currentTarget)
           }}

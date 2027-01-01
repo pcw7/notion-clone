@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, wsId }) {
   console.log('\n[30] 행의 레이아웃 (0044 / §3.6 T1 · M1 · M2 · [보강] 행의 레이아웃 · 8f-2조각)')
   {
     // 데이터베이스 하나 · 소스 둘(A · B) · 소스마다 속성 하나 · 소스마다 레이아웃 한 벌(머리 · content 탭 · heading · 그룹).
@@ -51,18 +51,6 @@ export default async function run({ client, ok, fail, wsId }) {
     ok('레이아웃 한 벌과 숨긴 속성 행(순서 없음) — 정상 경로가 통과한다')
 
     // 겨냥한 제약이 막았는지 이름으로 본다 — 다른 제약이 먼저 걸리면 그 제약을 뺀 반사실이 살아남는다(§3.3-261 ①).
-    const mustRejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다`)
-      }
-    }
     await mustRejectBy('★ T1: 소스의 둘째 content 탭', 'layout_tab_one_content',
       `INSERT INTO layout_tab (id, data_source_id, kind, order_idx) VALUES ($1, $2, 'content', 'a1')`, [randomUUID(), a])
     await mustRejectBy('linked_view 탭인데 뷰가 없다', 'ck_layout_tab_view',

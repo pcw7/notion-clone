@@ -1,22 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail }) {
+export default async function run({ client, ok, fail, mustRejectCheck: rejectsBy }) {
   console.log('\n[105] 프로필 사진의 경로 · 프라이버시 칸 (0160 / §3.2 [보강 AC-0] ⑬ [AC-5] · AC-5조각)')
   {
     const asToken = () => client.query(`SELECT set_config('notion.actor_kind', 'api_token', true), set_config('notion.actor_token', $1, true)`, [randomUUID()])
     const asHuman = () => client.query(`SELECT set_config('notion.actor_kind', '', true), set_config('notion.actor_token', '', true)`)
-    const rejectsBy = async (label, constraint, sql, params = []) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.code === '23514' && e.constraint === constraint) ok(`${label} — 거부됨 (23514 ${constraint})`)
-        else fail(`${label} — 다른 까닭으로 떨어졌다 (${e.code} ${e.constraint ?? ''} ${String(e.message).split('\n')[0]})`)
-      }
-    }
     await asHuman()
     const me = randomUUID()
     const other = randomUUID()

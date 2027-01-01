@@ -47,7 +47,6 @@ export default async function run(e2e) {
     await waitFor(`!!document.querySelector('[data-block-id="${p3}"]')`, 15000)
     await sleep(1500)
     const l1 = await line(p1)
-    const l2 = await line(p2)
 
     // ① 첫 블록의 위 절반 — 가이드가 첫 블록 위에 선다(블록 끌기와 같은 요소) · PM 기본 선은 없다
     const x = l1.x + 20

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, mustReject, userId, wsId }) {
+export default async function run({ client, ok, fail, mustReject, mustRejectCheck: rejectsBy, userId, wsId }) {
   console.log('\n[104] 사람 전용 표 · 사람의 행만 · "API 로" 의 표지 (0159 / §3.2 [보강 AC-0] ⑪ ⑫ [AC-4] · AC-4조각)')
   {
     // 행위자는 트랜잭션 범위의 설정이다(앱은 tx.ts 가 적는다). 토큰이면 사람 전용 표의 쓰기가 그 트리거의 이름으로 떨어져야 한다 — 다른
@@ -8,19 +8,6 @@ export default async function run({ client, ok, fail, mustReject, userId, wsId }
     const tokenRow = randomUUID()
     const asToken = () => client.query(`SELECT set_config('notion.actor_kind', 'api_token', true), set_config('notion.actor_token', $1, true)`, [tokenRow])
     const asHuman = () => client.query(`SELECT set_config('notion.actor_kind', '', true), set_config('notion.actor_token', '', true)`)
-    const rejectsBy = async (label, constraint, sql, params = []) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.code === '23514' && e.constraint === constraint) ok(`${label} — 거부됨 (23514 ${constraint})`)
-        else fail(`${label} — 다른 까닭으로 떨어졌다 (${e.code} ${e.constraint ?? ''} ${String(e.message).split('\n')[0]})`)
-      }
-    }
-
     // 사람(설정이 비었다)이 먼저 모든 표에 쓴다 — 통과해야 아래 거부가 뜻이 있다
     const person = randomUUID()
     const personEmail = randomUUID()

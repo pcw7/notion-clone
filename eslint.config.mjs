@@ -34,6 +34,11 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  // 몇 칸을 빼고 나머지를 받는 것(`const { a, ...rest } = x`)의 `a` 는 쓰지 않는 변수가 아니다. 경고는 `--max-warnings 0` 이 실패로 만든다(HC-15).
+  {
+    files: ["**/*.{js,mjs,ts,tsx}"],
+    rules: { "@typescript-eslint/no-unused-vars": ["warn", { ignoreRestSiblings: true }] },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

@@ -1,20 +1,8 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, mustRejectBy: rejectBy, wsId }) {
   console.log('\n[34] 고유 ID (0050 / §3.5 [보강] 고유 ID · U1 · U2 · ⑦ · 2a-1조각)')
   {
-    const rejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다`)
-      }
-    }
     const root = randomUUID()
     const dbBlock = randomUUID()
     const ds = randomUUID()

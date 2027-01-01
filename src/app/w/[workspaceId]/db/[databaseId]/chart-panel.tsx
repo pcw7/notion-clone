@@ -18,7 +18,7 @@ import { CALCULATION_LABEL, type Calculation } from '@/lib/database/calculations
 import type { GroupBy } from '@/lib/database/group'
 import { isGroupableType } from '@/lib/database/property-types'
 import type { ViewColumn } from '@/lib/database/view-columns'
-import { BucketControls, FIELD, Popover, SubGroupDetail } from './group-controls'
+import { BucketControls, FIELD, GroupPropertySelect, Popover, SubGroupDetail } from './group-controls'
 import type { ChartSettings } from './view-toolbar'
 
 /** 축 이름 칸(CH-7) — 칸을 떠나거나 Enter 를 칠 때 한 번 저장한다(글자마다 저장하면 서버 렌더가 매번 돈다). */
@@ -221,32 +221,7 @@ export default function ChartPanel({
         격자선
       </label>
 
-      <label className="flex items-center gap-2 text-sm">
-        X축
-        <select
-          aria-label="X축"
-          data-testid="chart-x-axis"
-          value={current?.property_id ?? ''}
-          disabled={locked}
-          onChange={(e) => {
-            if (e.target.value === '') return
-            void onSaveGroupBy({
-              property_id: e.target.value,
-              ...(current?.hide_empty ? { hide_empty: true } : {}),
-              ...(current?.calculation ? { calculation: current.calculation } : {}),
-            })
-          }}
-          className={FIELD}
-        >
-          {current === null && <option value="">속성을 고르세요…</option>}
-          {dead && <option value={current.property_id}>지워진 속성</option>}
-          {groupable.map((c) => (
-            <option key={c.propertyId} value={c.propertyId}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <GroupPropertySelect label="X축" testId="chart-x-axis" current={current} dead={dead} groupable={groupable} locked={locked} onSave={onSaveGroupBy} />
       {groupable.length === 0 && (
         <p className="text-sm text-neutral-400">선택 · 상태 · 체크박스 · 날짜 · 숫자 · 글 속성이 없습니다. 속성을 먼저 만드세요.</p>
       )}

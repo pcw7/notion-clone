@@ -9,7 +9,7 @@ import { CALCULATION_LABEL, calculationsFor, canCalculate, defaultCalculationFor
 import type { GroupBy } from '@/lib/database/group'
 import { isGroupableType, isMvpPropertyType } from '@/lib/database/property-types'
 import type { ViewColumn } from '@/lib/database/view-columns'
-import { BucketControls, FIELD, Popover, SubGroupDetail } from './group-controls'
+import { BucketControls, FIELD, GroupPropertySelect, Popover, SubGroupDetail } from './group-controls'
 
 /**
  * 보드의 그룹 설정(보드 4b조각). 보드 뷰일 때만 온다 — "그룹" 버튼과 패널이 그때만 그려진다.
@@ -82,32 +82,7 @@ export default function GroupPanel({
 
   return (
     <Popover label="그룹" testId="db-group-panel" onClose={onClose}>
-      <label className="flex items-center gap-2 text-sm">
-        그룹 기준
-        <select
-          aria-label="그룹 기준"
-          data-testid="db-group-property"
-          value={current?.property_id ?? ''}
-          disabled={locked}
-          onChange={(e) => {
-            if (e.target.value === '') return
-            void onSave({
-              property_id: e.target.value,
-              ...(current?.hide_empty ? { hide_empty: true } : {}),
-              ...(current?.calculation ? { calculation: current.calculation } : {}),
-            })
-          }}
-          className={FIELD}
-        >
-          {current === null && <option value="">속성을 고르세요…</option>}
-          {dead && <option value={current.property_id}>지워진 속성</option>}
-          {groupable.map((c) => (
-            <option key={c.propertyId} value={c.propertyId}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <GroupPropertySelect label="그룹 기준" testId="db-group-property" current={current} dead={dead} groupable={groupable} locked={locked} onSave={onSave} />
 
       {/* 표 · 목록은 그룹을 없앨 수 있다(G-1) — 평평한 표로 돌아간다 */}
       {board.allowNone === true && current !== null && (

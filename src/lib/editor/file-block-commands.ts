@@ -15,9 +15,9 @@ import { VIDEO_TYPE } from '../block/video-block.ts'
 import { BOOKMARK_TYPE } from '../block/bookmark-block.ts'
 import { EMBED_TYPE, readEmbedUrl, withoutEmbedHeight } from '../block/embed-block.ts'
 import { isOwnHostUrl } from '../block/embed-origin.ts'
-import { codeCaptionText, isCaptionFormatted, withCodeCaption } from '../block/code.ts'
-import { sameJsonValue } from '../contracts/json-safe.ts'
+import { codeCaptionText, isCaptionFormatted } from '../block/code.ts'
 import { separateUndoStep } from './code-block.ts'
+import { writeCaptionCommand } from './image-block.ts'
 import { blockTypeOf, findContainerById } from './pm-blocks.ts'
 
 type CaptionedType = typeof FILE_TYPE | typeof VIDEO_TYPE | typeof AUDIO_TYPE | typeof PDF_TYPE | typeof BOOKMARK_TYPE | typeof EMBED_TYPE
@@ -40,26 +40,7 @@ function captionInfoOf(info: FileBlockInfo | null): FileCaptionInfo | null {
 
 /** 캡션을 쓰는 명령 — 같은 값이면 거절. 되돌리기는 한 걸음(이미지 · 코드와 같다). */
 function captionCommand(type: CaptionedType): (blockId: string, text: string) => Command {
-  return (blockId, text) => (state, dispatch) => {
-    const current = blockInfoOf(state, blockId, type)
-    if (current === null) return false
-    const props = (current.node.attrs.props ?? {}) as Record<string, unknown>
-    const next = withCodeCaption(props, text)
-    if (sameJsonValue(next, props)) return false
-    let tr
-    try {
-      tr = state.tr.setNodeMarkup(current.pos, undefined, { ...current.node.attrs, props: next })
-    } catch {
-      // 수선이 오기 전 스키마를 어긴 협업 문서 — 이미지 · 버튼의 명령과 같은 까닭으로 삼킨다.
-      return false
-    }
-    if (dispatch) {
-      separateUndoStep(state)
-      dispatch(tr)
-      separateUndoStep(state)
-    }
-    return true
-  }
+  return (blockId, text) => writeCaptionCommand((state, id) => blockInfoOf(state, id, type), blockId, text)
 }
 
 export function fileCaptionInfo(state: EditorState, blockId: string): FileCaptionInfo | null {

@@ -103,8 +103,8 @@ describe('① ★ 누가', () => {
 
   test('★ 초대도 같다 — membership_admin 은 owner · membership_admin 으로 초대하지 못한다', async (t) => {
     if (skipReason) return t.skip(skipReason)
-    const { ws, boss, admin } = await office()
-    const invite = (inviter: Actor, role: 'owner' | 'membership_admin' | 'member') =>
+    const { boss, admin } = await office()
+    const invite =(inviter: Actor, role: 'owner' | 'membership_admin' | 'member') =>
       createEmailInvite(inviter.ctx, { email: `${unique('초대')}@example.com`.replace(/\s/g, ''), role })
     assert.equal(reasonOf(await invite(admin, 'owner')), 'forbidden')
     assert.equal(reasonOf(await invite(admin, 'membership_admin')), 'forbidden')

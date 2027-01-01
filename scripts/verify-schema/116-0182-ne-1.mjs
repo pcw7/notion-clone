@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, mustReject, userId, wsId, emailId }) {
+export default async function run({ client, ok, fail, mustReject, mustRejectCheck, userId, wsId, emailId }) {
   console.log('\n[NE-1] 알림 메일 배달 — 배달 표 · 설정 표 · 5분 예약 트리거 (0182 / §3.8 [보강 NE-1] · NE-1조각)')
   {
     const pageId = randomUUID()
@@ -39,17 +39,7 @@ export default async function run({ client, ok, fail, mustReject, userId, wsId, 
     await client.query(`DELETE FROM user_notification_pref WHERE user_id = $1`, [userId])
 
     const deliveryId = (await client.query(`SELECT id FROM notification_delivery WHERE notification_id = $1`, [unread])).rows[0].id
-    const mustReject23514 = async (label, sql, params, constraint) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        fail(`★ ${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        if (e.code === '23514' && e.constraint === constraint) ok(`★ ${label} — ${constraint} 가 거부함`)
-        else fail(`${label} — ${constraint} 의 23514 가 아니라 ${e.constraint ?? '-'} ${e.code} (${e.message})`)
-      }
-      await client.query('ROLLBACK TO SAVEPOINT probe')
-    }
+    const mustReject23514 = (label, sql, params, constraint) => mustRejectCheck(`★ ${label}`, constraint, sql, params)
     const upd = (set) => `UPDATE notification_delivery SET ${set} WHERE id = $1`
     await mustReject23514('모르는 막은 까닭', upd(`state = 'suppressed', suppress_reason = 'because'`), [deliveryId], 'ck_notification_delivery_reason')
     await mustReject23514('막았는데 까닭이 없다', upd(`state = 'suppressed'`), [deliveryId], 'ck_notification_delivery_suppressed')

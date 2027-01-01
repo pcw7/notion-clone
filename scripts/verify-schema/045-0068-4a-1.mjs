@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail }) {
+export default async function run({ client, ok, fail, mustRejectBy: rejectBy }) {
   console.log('\n[49] 공용 스케줄러 (0068 / §3.10 [보강] 공용 스케줄러 · 4a-1조각)')
   {
     // 검증 트랜잭션 안에서만 넣는다(롤백된다) — 키는 이 프로브만의 것
@@ -9,18 +9,6 @@ export default async function run({ client, ok, fail }) {
     await client.query(put, [randomUUID(), 'version_gc', '{}', key, null, null])
     ok('일 하나(키 있음) — 정상 경로가 통과한다')
 
-    const rejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
     await rejectBy('★ 살아 있는 일은 키마다 하나', 'ux_scheduled_job_dedupe', put, [randomUUID(), 'version_gc', '{}', key, null, null])
     await rejectBy('★ 모르는 일', 'ck_scheduled_job_kind', put, [randomUUID(), 'mystery', '{}', null, null, null])
     await rejectBy('일의 내용이 객체가 아니다', 'ck_scheduled_job_payload', put, [randomUUID(), 'version_gc', '[]', null, null, null])

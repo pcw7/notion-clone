@@ -13,7 +13,7 @@
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
+import { createBareWorkspace, createUser, joinAs, probeDatabase } from '../testing/db-fixtures.ts'
 import { query } from '../db/pool.ts'
 import { withTransaction } from '../db/tx.ts'
 import { textRun } from '../contracts/rich-text.ts'

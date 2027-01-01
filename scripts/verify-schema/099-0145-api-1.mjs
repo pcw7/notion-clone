@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, userId, wsId }) {
   console.log('\n[API-1] 공개 API 의 개인 토큰 (0145)')
   {
     // 공개 API 의 개인 토큰(0145 · API-1 · §3.1 [보강 API-1] ①) — 이름 1~100자 · 해시는 sha256 hex · 끝 4자 · 시각의 차례 · 해시 유일 ·
@@ -30,18 +30,7 @@ export default async function run({ client, ok, fail, userId, wsId }) {
     await client.query(insertToken, tok({ name: '가'.repeat(100), expires: null, revoked: '2026-11-16T00:00:00Z' }))
     ok('api_token 정상 삽입 (이름 100자 · 만료 없음 · 같은 순간의 폐기)')
 
-    const rejectsBy = async (label, sql, params, ...names) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
-      }
-    }
+    const rejectsBy = (label, sql, params, ...names) => mustRejectBy(label, names, sql, params)
     await rejectsBy('★ 토큰 이름이 비었다', insertToken, tok({ name: '' }), 'ck_api_token_name')
     await rejectsBy('★ 토큰 이름 101자', insertToken, tok({ name: '가'.repeat(101) }), 'ck_api_token_name')
     await rejectsBy('토큰 이름의 앞뒤 공백', insertToken, tok({ name: ' 스크립트 ' }), 'ck_api_token_name')

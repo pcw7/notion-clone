@@ -624,8 +624,7 @@ export async function updateView(
       if (groupNow !== null && groupNow.property_id === input.subGroupBy.property_id) {
         return fail('invalid_group', [{ path: 'subGroupBy.property_id', message: '그룹 기준과 다른 속성이어야 합니다' }])
       }
-      const { calculation: _calculation, ...rest } = normalizeGroupBy(input.subGroupBy)
-      void _calculation
+      const { calculation, ...rest } = normalizeGroupBy(input.subGroupBy)
       subGrouped = rest
     }
 

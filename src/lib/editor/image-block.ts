@@ -98,8 +98,17 @@ export function imageCaptionInfo(state: EditorState, blockId: string): ImageCapt
  * 더럽히지 않게).
  */
 export function setImageCaptionCommand(blockId: string, text: string): Command {
+  return writeCaptionCommand(imageBlockInfo, blockId, text)
+}
+
+/** 캡션을 쓰는 명령의 몸 — 파일 · 비디오 · 오디오 · PDF · 북마크 · 임베드(`file-block-commands.ts`)도 함께 쓴다. 블록을 찾는 법만 다르다. */
+export function writeCaptionCommand(
+  infoOf: (state: EditorState, blockId: string) => { readonly pos: number; readonly node: PmNode } | null,
+  blockId: string,
+  text: string,
+): Command {
   return (state, dispatch) => {
-    const current = imageBlockInfo(state, blockId)
+    const current = infoOf(state, blockId)
     if (current === null) return false
     const props = (current.node.attrs.props ?? {}) as Record<string, unknown>
     const next = withCodeCaption(props, text)

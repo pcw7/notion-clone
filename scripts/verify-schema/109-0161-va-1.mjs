@@ -1,23 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail }) {
+export default async function run({ client, ok, fail, mustRejectCheck: rejectsBy }) {
   console.log('\n[106] 조회 분석 — 조회의 주인은 하나 · 방문자 해시의 모양 · 사람 전용 (0161 / §3.8 [보강 VA-0] ④ ⑤ ⑥ · VA-1조각)')
   {
     const asToken = () => client.query(`SELECT set_config('notion.actor_kind', 'api_token', true), set_config('notion.actor_token', $1, true)`, [randomUUID()])
     const asHuman = () => client.query(`SELECT set_config('notion.actor_kind', '', true), set_config('notion.actor_token', '', true)`)
-    // 그 제약의 이름으로 떨어져야 한다 — FK · 다른 CHECK 으로 떨어지면 이 프로브는 아무것도 보지 않은 것이다(AC-0 ⑥ 의 함정)
-    const rejectsBy = async (label, constraint, sql, params = []) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.code === '23514' && e.constraint === constraint) ok(`${label} — 거부됨 (23514 ${constraint})`)
-        else fail(`${label} — 다른 까닭으로 떨어졌다 (${e.code} ${e.constraint ?? ''} ${String(e.message).split('\n')[0]})`)
-      }
-    }
     await asHuman()
     const me = randomUUID()
     const bot = randomUUID()

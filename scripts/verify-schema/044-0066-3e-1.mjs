@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: rejectBy, wsId }) {
   console.log('\n[48] 레이아웃의 직전 버전 (0066 / §3.6 [보강] 레이아웃의 직전 버전 · 3e-1조각)')
   {
     const root = randomUUID()
@@ -24,18 +24,6 @@ export default async function run({ client, ok, fail, wsId }) {
     await client.query(put, [ds, 1, JSON.stringify({ order: [], hidden: [] })])
     ok('직전 버전 한 행 — 정상 경로가 통과한다')
 
-    const rejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
     await rejectBy('★ 한 단계뿐 — 소스의 둘째 기록', 'page_layout_history_pkey', put, [ds, 2, '{}'])
     await rejectBy('★ 버전 0', 'ck_page_layout_history_version', `UPDATE page_layout_history SET after_version = 0 WHERE data_source_id = $1`, [ds])
     await rejectBy('★ 스냅샷이 객체가 아니다', 'ck_page_layout_history_snapshot', `UPDATE page_layout_history SET snapshot = '[]'::jsonb WHERE data_source_id = $1`, [ds])

@@ -32,6 +32,57 @@ export const FIELD =
  */
 export const PopoverExtras = createContext<{ readonly head?: ReactNode; readonly foot?: ReactNode }>({})
 
+/**
+ * 나눌 속성 고르개(그룹 기준 · 차트의 X축). 속성을 바꿔도 "빈 그룹 숨기기"와 계산은 남는다 — 속성에 매인 나머지 설정은 버린다.
+ */
+export function GroupPropertySelect({
+  label,
+  testId,
+  current,
+  dead,
+  groupable,
+  locked,
+  onSave,
+}: {
+  label: string
+  testId: string
+  current: GroupBy | null
+  /** 고른 속성이 지워졌다. */
+  dead: boolean
+  groupable: readonly { readonly propertyId: string; readonly name: string }[]
+  locked: boolean
+  onSave: (next: GroupBy) => unknown
+}) {
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      {label}
+      <select
+        aria-label={label}
+        data-testid={testId}
+        value={current?.property_id ?? ''}
+        disabled={locked}
+        onChange={(e) => {
+          if (e.target.value === '') return
+          void onSave({
+            property_id: e.target.value,
+            ...(current?.hide_empty ? { hide_empty: true } : {}),
+            ...(current?.calculation ? { calculation: current.calculation } : {}),
+          })
+        }}
+        className={FIELD}
+      >
+        {current === null && <option value="">속성을 고르세요…</option>}
+        {dead && current !== null && <option value={current.property_id}>지워진 속성</option>}
+        {groupable.map((c) => (
+          <option key={c.propertyId} value={c.propertyId}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 export function Popover({
   label,
   testId,

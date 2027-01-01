@@ -1392,7 +1392,7 @@ describe('⑯ 기본 teamspace (7c-11)', () => {
 
   test('★ 엇갈려도 빠지지 않는다 — 켜는 명령이 커밋하기 전에 받아들인 사람은 그 커밋을 기다렸다가 들어간다', async (t) => {
     if (skipReason) return t.skip(skipReason)
-    const { ws, boss, teamspace } = await office()
+    const { boss, teamspace } = await office()
     const newcomer = await createUser('엇갈린 사람')
     const invited = await createEmailInvite(boss.ctx, { email: newcomer.email, role: 'member' })
     assert.ok(invited.ok)

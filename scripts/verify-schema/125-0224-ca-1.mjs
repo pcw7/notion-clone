@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectCheck: rejects, userId, wsId }) {
   console.log('\n[125] 댓글에 붙은 파일 — 셋까지 · 빈 댓글 · 지운 댓글 · 참조 수 (0224 / §3.9 [보강 CA-1])')
   {
     const pageId = randomUUID()
@@ -33,18 +33,6 @@ export default async function run({ client, ok, fail, userId, wsId }) {
       const got = await refs()
       if (got === want) ok(`${label} — 참조 수 ${got}`)
       else fail(`${label} — 참조 수가 ${want} 가 아니라 ${got}`)
-    }
-    const rejects = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.code === '23514' && e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함`)
-        else fail(`${label} — ${constraint} 의 23514 가 아니라 ${e.constraint ?? '-'} ${e.code} (${e.message})`)
-      }
     }
 
     const only = randomUUID()

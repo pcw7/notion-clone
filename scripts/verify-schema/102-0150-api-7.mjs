@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, userId, wsId }) {
   console.log('\n[API-7] 공개 API 의 파일 올리기 세션 (0150)')
   {
     // 공개 API 의 파일 올리기 세션(0150 · API-7 · §3.1 [보강 API-1] ⑪ · §3.10) — 상태 둘 · 이름 900바이트 · MIME 의 모양 · 파일 행은 올린 뒤에만
@@ -46,18 +46,7 @@ export default async function run({ client, ok, fail, userId, wsId }) {
     await client.query(insertUpload, up({ id: attached, status: 'uploaded', file: attached, length: 1, expires: null, attached: '2026-11-22T00:00:09Z', filename: '가'.repeat(300), type: 'application/vnd.ms-excel' }))
     ok('api_file_upload 정상 삽입 (보내기 전 · 이름 · 형식 없음 · 올림 · 붙음(900바이트 이름 · 만료 없음))')
 
-    const rejectsBy = async (label, sql, params, ...names) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
-      }
-    }
+    const rejectsBy = (label, sql, params, ...names) => mustRejectBy(label, names, sql, params)
     await rejectsBy('★ 저장하지 않는 상태(expired — 읽을 때 판정)', insertUpload, up({ status: 'expired' }), 'ck_api_file_upload_status')
     await rejectsBy('빈 파일 이름', insertUpload, up({ filename: '' }), 'ck_api_file_upload_filename')
     await rejectsBy('★ 파일 이름 901바이트 이상(한글 301자)', insertUpload, up({ filename: '가'.repeat(301) }), 'ck_api_file_upload_filename')

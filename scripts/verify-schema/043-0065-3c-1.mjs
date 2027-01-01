@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: rejectBy, wsId }) {
   console.log('\n[47] 본문 모듈 · 상세 패널 (0065 / §3.6 M4 · [보강] 본문 모듈 · 상세 패널 · 3c-1조각)')
   {
     // 데이터베이스 하나 · 소스 하나 · 숫자 속성 셋 · 관계형 하나 · 레이아웃 한 벌.
@@ -45,18 +45,6 @@ export default async function run({ client, ok, fail, wsId }) {
     await client.query(mod, [randomUUID(), ds, tab, 'panel', null, panel1, true, 'c0'])
     ok('본문 모듈 · 패널 모듈(부모 없음 · 보임 · 순서) — 정상 경로가 통과한다')
 
-    const rejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
     await rejectBy('★ 순서 없는 본문 모듈', 'ck_layout_module_place', mod, [randomUUID(), ds, tab, 'main', null, spare, true, null])
     await rejectBy('★ 숨긴 본문 모듈(부모 없음)', 'ck_layout_module_place', mod, [randomUUID(), ds, tab, 'main', null, spare, false, 'b2'])
     await rejectBy('★ 그룹 아래의 보이는 행', 'ck_layout_module_place', mod, [randomUUID(), ds, tab, 'main', group, spare, true, null])
