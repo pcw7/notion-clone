@@ -17,7 +17,6 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 import type * as Y from 'yjs'
 
@@ -26,6 +25,7 @@ import type { CollabConnection, CollabSnapshot } from '../collab/collab-connecti
 import { BLOCKS_MIME, syncedCopyClipboard } from './block-clipboard.ts'
 import { BlockSelection, deleteBlockSelectionCommand } from './block-selection.ts'
 import type { EditorDeps } from './create-editor.ts'
+import { containerIdAt } from './node-view-dom.ts'
 import type { createNodeViews, NodeViewDeps } from './node-views.ts'
 import { unsyncSyncedBlockCommand, unsyncSyncedCopyCommand } from './synced-block.ts'
 import type { copyKeyHandler, createCopyEditorState, watchSyncedGroup } from './synced-copy-binding.ts'
@@ -95,18 +95,6 @@ export type MountedSyncedCopy = {
 export type MountedSyncedPlaces = { destroy(): void }
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
-
-/** 컨테이너의 blockId — 노드 뷰는 내용 노드만 받으므로 위로 올라간다. */
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
-}
 
 /** 동기화 그림(두 화살표가 도는 고리) — 단순한 도형이다. */
 function syncGlyph(): SVGSVGElement {

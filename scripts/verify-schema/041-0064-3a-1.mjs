@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: rejectBy, wsId }) {
   console.log('\n[45] 제목 아래 고정 속성 (0064 / §3.6 M3 · [보강] 고정 속성 · 3a-1조각)')
   {
     // 데이터베이스 하나 · 소스 하나 · 속성 17개 · 레이아웃 한 벌(머리 · content 탭 · heading · 그룹).
@@ -49,18 +49,6 @@ export default async function run({ client, ok, fail, wsId }) {
     await client.query(mod, [randomUUID(), ds, tab, 'main', group, props[16], false, null])
     ok('15개 고정(한 문장) · 숨김 하나 — 정상 경로가 통과한다')
 
-    const rejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
     await rejectBy('★ M3: 16번째 고정', 'tg_layout_module_pin_limit', mod, [randomUUID(), ds, tab, 'heading', heading, props[15], true, 'b99'])
     await rejectBy('★ M3: 숨김 행을 heading 으로 옮겨 16번째', 'tg_layout_module_pin_limit',
       `UPDATE layout_module SET area = 'heading', visible = true, order_idx = 'b99', parent_module_id = $2 WHERE data_source_id = $1 AND property_id = $3`,

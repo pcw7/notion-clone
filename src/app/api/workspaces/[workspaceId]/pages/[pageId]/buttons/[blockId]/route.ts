@@ -21,8 +21,7 @@ import {
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/pages/[pageId]/buttons/[blockId]'>
 
 function failure(result: Exclude<ButtonBlockResult<unknown>, { ok: true }>): Response {
-  const { ok: _ok, ...body } = result
-  void _ok
+  const { ok, ...body } = result
   return Response.json({ ...body, error: result.reason }, { status: buttonBlockFailureStatus(result.reason) })
 }
 

@@ -17,7 +17,7 @@ export default async function run(e2e) {
     // "할 일" 은 내 개인 최상위 — 같은 워크스페이스의 다른 멤버도 볼 수 없다(보는 사람 기준 시험)
     const tasks = (await api('POST', '/databases', { name: `탭 할 일 ${stamp}`, privateTop: true })).body.database
     const twoWay = (await api('POST', `/data-sources/${tasks.dataSourceId}/relations`, { name: '프로젝트', targetDataSourceId: projects.dataSourceId, twoWay: { name: '할 일들' } })).body
-    const oneWay = (await api('POST', `/data-sources/${projects.dataSourceId}/relations`, { name: '참고', targetDataSourceId: tasks.dataSourceId })).body
+    await api('POST', `/data-sources/${projects.dataSourceId}/relations`, { name: '참고', targetDataSourceId: tasks.dataSourceId })
     const rowIn = async (db, titleProp, title) =>
       (await api('POST', `/views/${db.defaultViewId}/rows`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun(title)] } }] })).body.row.id
     const pTitle = await titlePropertyOf(projects)

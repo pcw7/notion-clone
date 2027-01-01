@@ -16,7 +16,7 @@
  *     바꾸기 없이 아래에 넣기(빈 줄이면 그 줄을 채운다)
  */
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { askFailureMessage, canRetry, remainingText, streamAi } from '@/lib/ai/ask-client'
@@ -47,7 +47,7 @@ import type { AiEntry } from '@/lib/ai/usage'
 import { continueSnapshot, editAnswerBlocks, editSnapshot, replaceSelectionCommand } from '@/lib/editor/ai-edit'
 import { insertAiBlocksCommand } from '@/lib/editor/ai-insert'
 import { containerAt } from '@/lib/editor/pm-blocks'
-import { AiBlockedReason, BUTTON, INPUT, PRIMARY, boxBelow, composing, type Box } from './ai-bar-shared'
+import { AiBlockedReason, BUTTON, INPUT, PRIMARY, composing, useBoxBelow, useCloseWhenLoose, useStopOnEscape } from './ai-bar-shared'
 
 /** 메뉴 줄 — 블록 메뉴의 줄과 같은 크기(높이 28 · 둥글기 6 · 14px). */
 const ITEM = 'flex min-h-7 w-full items-center rounded-md px-2 text-left text-sm'
@@ -105,35 +105,13 @@ export function AiEditBar({
   const [followUp, setFollowUp] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
   const [refused, setRefused] = useState(false)
-  const [box, setBox] = useState<Box | null>(() => (anchorId === null ? null : boxBelow(view, frame, anchorId, 360)))
+  // 고른 마지막 블록 바로 아래
+  const box = useBoxBelow(view, frame, anchorId, 360)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const stopRef = useRef<HTMLButtonElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const ready = entry.state === 'ready'
-
-  // ── 자리 — 고른 마지막 블록 바로 아래(문서 · 크기가 바뀌면 다시 잰다) ──
-  const measure = useCallback(() => {
-    if (anchorId === null) return
-    const next = boxBelow(view, frame, anchorId, 360)
-    if (next === null) return
-    setBox((prev) => (prev !== null && prev.top === next.top && prev.left === next.left && prev.width === next.width ? prev : next))
-  }, [view, frame, anchorId])
-
-  useLayoutEffect(() => {
-    const first = requestAnimationFrame(measure)
-    const mutations = new MutationObserver(measure)
-    mutations.observe(view.dom, { childList: true, subtree: true, characterData: true })
-    const sizes = new ResizeObserver(measure)
-    sizes.observe(view.dom)
-    window.addEventListener('resize', measure)
-    return () => {
-      cancelAnimationFrame(first)
-      mutations.disconnect()
-      sizes.disconnect()
-      window.removeEventListener('resize', measure)
-    }
-  }, [measure, view])
 
   // ── 응답 하나 — 차례(seq)마다 하나를 연다 · 내려가면(떠나면) 멈춘다 ──
   useEffect(() => {
@@ -165,32 +143,9 @@ export function AiEditBar({
     target?.focus({ preventScroll: true })
   }, [state.phase, placed, sub])
 
-  // 흐르는 동안의 Esc 는 어디에 포커스가 있든 멈춘다
-  useEffect(() => {
-    if (state.phase !== 'streaming') return
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing) return
-      e.preventDefault()
-      e.stopPropagation()
-      stop()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [state.phase, stop])
-
+  useStopOnEscape(state.phase === 'streaming', stop)
   // 메뉴(지시 칸이 비었을 때) · 까닭 · 고를 글이 없을 때는 바깥을 누르면 닫힌다
-  const looseRef = useRef(true)
-  useEffect(() => {
-    looseRef.current = !ready || emptyText !== null || (state.phase === 'idle' && instruction.trim() === '')
-  }, [ready, emptyText, state.phase, instruction])
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current?.contains(e.target as Node)) return
-      if (looseRef.current) onClose()
-    }
-    document.addEventListener('mousedown', onDown, true)
-    return () => document.removeEventListener('mousedown', onDown, true)
-  }, [onClose])
+  useCloseWhenLoose(rootRef, !ready || emptyText !== null || (state.phase === 'idle' && instruction.trim() === ''), onClose)
 
   const choose = (p: EditParams) => {
     const source = sourceOf(p.preset)

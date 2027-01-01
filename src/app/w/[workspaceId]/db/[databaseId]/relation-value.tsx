@@ -17,8 +17,9 @@ import { rowTitleLabel, type RowTitleMap } from '@/lib/database/filter-draft'
 import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
-import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
+import { AnchoredLayer } from '../../anchored-layer'
 import { PageIconView } from '../../page-icon-view'
+import { ValuePopover } from './value-popover'
 
 export function RelationValue({
   workspaceId,
@@ -47,20 +48,7 @@ export function RelationValue({
   const id = typeof value === 'string' && value !== '' ? value : null
 
   return (
-    <div
-      className="relative"
-      onKeyDown={(e) => {
-        if (open && e.key === 'Escape' && !e.nativeEvent.isComposing) {
-          e.preventDefault()
-          e.stopPropagation()
-          setOpen(false)
-        }
-      }}
-      onBlur={(e) => {
-        // 고르개는 몸으로 내보낸 층이다(10j-3b) — DOM 의 contains 는 포털을 모른다
-        if (!containsAcrossLayers(e.currentTarget, e.relatedTarget as Node | null)) setOpen(false)
-      }}
-    >
+    <ValuePopover open={open} onClose={() => setOpen(false)}>
       <button
         type="button"
         aria-label="필터 값"
@@ -87,7 +75,7 @@ export function RelationValue({
           }}
         />
       )}
-    </div>
+    </ValuePopover>
   )
 }
 

@@ -148,7 +148,8 @@ export type QueryResult =
   | { readonly ok: true; readonly value: QueryPage }
   | { readonly ok: false; readonly reason: QueryFailure }
 
-export type RowRow = {
+/** `block` 한 행을 행으로 읽는 열 — `row.ts` 도 같은 모양을 읽는다. */
+export type RowColumns = {
   id: string
   order_key: string
   properties_cache: Record<string, unknown> | null
@@ -169,6 +170,9 @@ export type RowRow = {
   /** AI 로 채운 칸의 속성 id(AF-1 · `filled_by = 'ai'`). */
   ai_filled?: string[] | null
   version: string
+}
+
+export type RowRow = RowColumns & {
   /** 하위 항목 트리의 맞춤(H-1 · P-1)에서만 — 스스로 맞았는가 · 아래에 맞은 행이 있는가. */
   tree_matched?: boolean
   tree_below?: boolean

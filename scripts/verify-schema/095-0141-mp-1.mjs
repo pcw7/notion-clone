@@ -54,7 +54,7 @@ export default async function run({ client, ok, fail, wsId }) {
         else fail(`${label} — tg_ppv_place_shape 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
       }
     }
-    const { name: _n, ...noName } = place()
+    const { name, ...noName } = place()
     await tryReject('★ 이름이 없다', cell(noName))
     await tryReject('★ 이름이 비었다', cell(place({ name: '' })))
     await tryReject('★ 이름 256자', cell(place({ name: 'n'.repeat(256) })))

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: tryReject, userId, wsId }) {
   console.log('\n[91] 검증 속성 — 칸 모양 · 표마다 하나 · 설정 · 플랜 열쇠 (0133 / §3.5 [보강 VF-1] ① ② ③ · VF-1조각)')
   {
     // 표 하나와 검증 속성 · 소유자 속성 — data source 는 앞의 프로브가 쓰지 않은 새 것
@@ -31,18 +31,6 @@ export default async function run({ client, ok, fail, userId, wsId }) {
     )
     await client.query(`INSERT INTO page (id, data_source_id) VALUES ($1, $2)`, [rowPage, dsId])
 
-    const tryReject = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
     await tryReject('★ 같은 표에 두 번째 검증 속성', 'ux_property_verification_one', putProp,
       [`ver${randomUUID().replaceAll('-', '').slice(0, 18)}`, dsId, '검증 2', 'verification', JSON.stringify({ owner_property_id: ownerProp }), 'a2'])
     await tryReject('★ 소유자 설정이 없는 검증 속성', 'ck_property_verification_config', `UPDATE property SET config = '{}'::jsonb WHERE id = $1`, [verifyProp])

@@ -1,20 +1,8 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: rejectBy, userId, wsId }) {
   console.log('\n[122] 자동화의 시각 트리거 — 다음 회차 · 한 자동화에 하나 · 스케줄러의 종류 (0221 / §3.10 [보강 AE-1])')
   {
-    const rejectBy = async (label, constraint, sql, params = []) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${String(e.message).split('\n')[0]})`)
-      }
-    }
     const dbBlock = randomUUID()
     const dsId = randomUUID()
     await client.query(

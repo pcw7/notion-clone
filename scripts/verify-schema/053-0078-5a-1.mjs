@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: tryReject, userId, wsId }) {
   console.log('\n[57] 자동화 엔진 · 버튼 속성 (0078 / §3.10 [보강] 자동화 엔진 · 버튼 속성 · 5a-1조각)')
   {
     // 표 하나와 속성 둘(숫자 · 버튼) — data source 는 앞의 프로브가 쓰지 않은 새 것
@@ -30,18 +30,6 @@ export default async function run({ client, ok, fail, userId, wsId }) {
     )
     await client.query(`INSERT INTO page (id, data_source_id) VALUES ($1, $2)`, [rowPage, dsId])
 
-    const tryReject = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
     await tryReject('★ 버튼 프로퍼티에는 셀이 없다', 'tg_ppv_type_guard',
       `INSERT INTO page_property_value (page_id, property_id, value) VALUES ($1, $2, '{}'::jsonb)`, [rowPage, buttonProp])
 

@@ -14,7 +14,7 @@
  */
 
 import type { InlinePreview, InlinePreviewSource } from '../database/inline-preview.ts'
-import { asRecord, attrString, blockIdOf } from './attr-read.ts'
+import { asRecord, attrString } from './attr-read.ts'
 import { dateMentionNodeView, type DateMentionViewDeps } from './date-mention-view.ts'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { Decoration, EditorView, NodeView } from '@tiptap/pm/view'
@@ -32,6 +32,7 @@ import { inlineEquationNodeView, type InlineEquationViewDeps } from './inline-eq
 import { imageNodeView, type ImageViewDeps } from './image-view.ts'
 import { audioNodeView, bookmarkNodeView, fileNodeView, pdfNodeView, videoNodeView } from './lazy-block-views.ts'
 import type { AudioViewDeps } from './audio-view.ts'
+import { containerIdAt } from './node-view-dom.ts'
 import type { PdfViewDeps } from './pdf-view.ts'
 import type { BookmarkViewDeps } from './bookmark-view.ts'
 import type { FileViewDeps } from './file-view.ts'
@@ -158,18 +159,6 @@ function deniedLinkElement(className: string): HTMLButtonElement {
   button.classList.add('blk-page-link-denied')
   button.addEventListener('mousedown', (event) => event.preventDefault())
   return button
-}
-
-/** 컨테이너의 blockId 를 찾는다. 노드 뷰는 내용 노드만 받으므로 위로 올라간다. */
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
 }
 
 /**

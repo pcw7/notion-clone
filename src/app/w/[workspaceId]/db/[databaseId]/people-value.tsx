@@ -6,8 +6,7 @@
  * 정본: 00-canonical-data-model.md §3.5 [보강] 사람 속성 ⑩
  *
  * 칸의 고르개(`PeopleEditor` — 같은 후보 · 게스트에게는 없다)를 한 사람 모양으로 쓴다: 다른 사람을 고르면 그 사람으로 바꾸고 닫힌다.
- * 고른 사람을 다시 고르거나 × 로 빼면 값이 빈다(빈 값의 규칙은 저장 트리에서 빠진다 — `toFilterTree`). 닫기는 Esc · 바깥(포커스가 이
- * 부품을 떠나면). **Esc 는 여기서 멈춘다** — 필터 패널(`Popover`)까지 닫지 않게.
+ * 고른 사람을 다시 고르거나 × 로 빼면 값이 빈다(빈 값의 규칙은 저장 트리에서 빠진다 — `toFilterTree`). 닫기는 `ValuePopover`.
  *
  * 맨 위의 **"나"**(6g-2c · 정본 [보강] 사람 속성 ⑪)는 사람 id 가 아니라 컨텍스트 노드(`ME_NODE`)를 값으로 둔다 — 보는 사람마다 다른 행이다.
  * 게스트도 고를 수 있다(후보 목록이 아니다). 다시 누르면 값이 빈다.
@@ -19,7 +18,7 @@ import { LEFT_USER } from '@/lib/database/cell-format'
 import { ME_NODE, isMeNode } from '@/lib/database/filter'
 import type { PeopleNames } from './cell-view'
 import { PeopleEditor } from './people-editor'
-import { containsAcrossLayers } from '../../anchored-layer'
+import { ValuePopover } from './value-popover'
 
 /** "나" 의 이름 — 칩의 요약(`describeRule`)과 같은 말. */
 const ME_LABEL = '나'
@@ -49,20 +48,7 @@ export function PeopleValue({
   const label = me ? ME_LABEL : id === null ? '사람 선택…' : Object.hasOwn(names, id) ? names[id]! : LEFT_USER
 
   return (
-    <div
-      className="relative"
-      onKeyDown={(e) => {
-        if (open && e.key === 'Escape' && !e.nativeEvent.isComposing) {
-          e.preventDefault()
-          e.stopPropagation()
-          setOpen(false)
-        }
-      }}
-      onBlur={(e) => {
-        // 편집기는 몸으로 내보낸 층이다(10j-3b) — DOM 의 contains 는 포털을 모른다
-        if (!containsAcrossLayers(e.currentTarget, e.relatedTarget as Node | null)) setOpen(false)
-      }}
-    >
+    <ValuePopover open={open} onClose={() => setOpen(false)}>
       <button
         type="button"
         aria-label="필터 값"
@@ -107,6 +93,6 @@ export function PeopleValue({
           }}
         />
       )}
-    </div>
+    </ValuePopover>
   )
 }

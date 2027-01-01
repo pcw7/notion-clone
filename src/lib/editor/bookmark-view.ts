@@ -6,36 +6,18 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { readCaption } from '../block/image.ts'
 import { BOOKMARK_TYPE, MAX_BOOKMARK_URL_LENGTH, bookmarkHost, bookmarkTitle, isBookmarkUrl, readBookmarkUrl, withBookmarkUrl } from '../block/bookmark-block.ts'
 import type { BookmarkMeta, BookmarkMetaSource } from './bookmark-meta.ts'
+import { containerIdAt, element } from './node-view-dom.ts'
 
 export type BookmarkViewDeps = {
   /** 캡션 입력을 연다 — 편집기 밖의 입력칸. 읽기 전용 편집기는 아무것도 하지 않는다. */
   readonly openBookmarkCaption: (blockId: string) => void
   /** 카드의 메타(F-4b — 서버의 전역 캐시 · `GET /link-preview`). 없으면(읽기 전용 미리보기 · 검사) 주소가 제목이다. */
   readonly bookmarkMeta?: BookmarkMetaSource
-}
-
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
-}
-
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag)
-  el.className = className
-  if (text !== undefined) el.textContent = text
-  return el
 }
 
 /** 껍데기(`lazy-block-views.ts`)가 만든 `figure` 에 그린다 — 이 파일은 북마크 블록이 처음 그려질 때 받는다. */

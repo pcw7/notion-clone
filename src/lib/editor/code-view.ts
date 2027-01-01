@@ -49,7 +49,6 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { codeCaptionText, codeLanguageLabel, codeLanguageOf } from '../block/code.ts'
@@ -57,6 +56,7 @@ import type { BlockFormat } from '../block/types.ts'
 import { setCodeWrapCommand } from './code-block.ts'
 import { copyText } from './copy-text.ts'
 import type { MermaidView } from './mermaid-view.ts'
+import { containerIdAt } from './node-view-dom.ts'
 
 export type CodeViewDeps = {
   /** 언어 목록을 연다 — 목록은 편집기 밖의 오버레이다(머리말). */
@@ -73,18 +73,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
   if (className !== '') node.className = className
   if (testId !== undefined) node.dataset.testid = testId
   return node
-}
-
-/** 컨테이너의 blockId — 노드 뷰는 내용 노드만 받으므로 위로 올라간다. */
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
 }
 
 export function codeNodeView(

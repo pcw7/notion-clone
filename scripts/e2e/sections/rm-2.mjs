@@ -31,7 +31,6 @@ export default async function run(e2e) {
     const CHIP = `[data-block-id="${block}"] .blk-mention-date`
     const PAST = `[data-block-id="${seeded}"] .blk-mention-date[data-date="2020-01-01"]`
     const chipText = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? '(없음)'`)
-    const POP_INPUT = '[data-testid="date-mention-input"]'
     const POP_SELECT = '[data-testid="date-mention-reminder"]'
     const attr = (sel, name) => evaluate(`document.querySelector(${JSON.stringify(sel)})?.getAttribute(${JSON.stringify(name)}) ?? null`)
     const rows = () => dbQuery(`SELECT block_id, property_id, lead_minutes, created_by, recipient_ids, fired_at FROM reminder WHERE page_id = $1 AND block_id = $2`, [page, block])

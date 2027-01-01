@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: rejectBy, wsId }) {
   console.log('\n[40] 갤러리 레이아웃 (0057 / §3.6 [보강] 갤러리 ④ · 2f-2조각)')
   {
     const root = randomUUID()
@@ -22,18 +22,6 @@ export default async function run({ client, ok, fail, wsId }) {
     )
     const setConfig = `UPDATE view SET configuration = $2::jsonb WHERE id = $1`
     const layout = (over) => JSON.stringify({ other: 1, gallery: { cover: 'page_content', cover_size: 'medium', cover_aspect: 'cover', ...over } })
-    const rejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다`)
-      }
-    }
     await client.query('SAVEPOINT probe')
     try {
       await client.query(setConfig, [viewId, JSON.stringify({ other: 1 })])

@@ -13,27 +13,15 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { calloutGlyph } from '../block/callout.ts'
+import { containerIdAt } from './node-view-dom.ts'
 import { paintBlockColor } from './paint-block-color.ts'
 
 export type CalloutViewDeps = {
   /** 콜아웃 아이콘의 고르개를 연다 — 편집기 밖의 오버레이(머리말). */
   openCalloutIcon: (blockId: string) => void
-}
-
-/** 컨테이너의 blockId — 노드 뷰는 내용 노드만 받으므로 위로 올라간다. */
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
 }
 
 export function calloutNodeView(node: PmNode, view: EditorView, getPos: () => number | undefined, deps: CalloutViewDeps): NodeView {

@@ -13,7 +13,8 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { attrRecord, blockIdOf } from './attr-read.ts'
+import { attrRecord } from './attr-read.ts'
+import { containerIdAt } from './node-view-dom.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { buttonDisplayLabel } from '../block/button.ts'
@@ -36,18 +37,6 @@ export type ButtonViewDeps = {
   pressButtonBlock: (blockId: string, host: ButtonPressHost) => Promise<ButtonPressResult | null>
   /** 설정 창을 연다 — 편집기 밖의 오버레이(라벨 · 액션). */
   openButtonBlock: (blockId: string) => void
-}
-
-/** 컨테이너의 blockId — 노드 뷰는 내용 노드만 받으므로 위로 올라간다. */
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
 }
 
 const labelOf = (node: PmNode): string => buttonDisplayLabel(attrRecord(node, 'props') as Record<string, unknown>)

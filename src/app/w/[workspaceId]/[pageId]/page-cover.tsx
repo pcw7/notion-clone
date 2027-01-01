@@ -34,9 +34,8 @@ import {
   type PageCover,
 } from '@/lib/block/page-cover'
 import { imageContentPath } from '@/lib/block/image'
-import { ALLOWED_IMAGE_MIME } from '@/lib/file/limits'
-import { uploadImageFile } from '@/lib/file/upload-client'
 // 상태 통로는 따로 둔다(BD-2) — 아이콘 칸이 이 모듈 전체를 끌고 오지 않게
+import { ImageUploadButton } from './image-upload-button'
 import { CoverContext, type CoverState } from './page-cover-context'
 
 const MESSAGES: Record<string, string> = {
@@ -549,61 +548,13 @@ function CoverPicker({
   )
 }
 
-/**
- * "올리기" 탭(PC-2) — 파일을 올리고 그 파일 id 를 커버로 넘긴다(아이콘의 이미지 탭과 같은 `uploadImageFile`). 올리는 동안 고르개가 닫혀도
- * (바깥을 눌렀다) 끝난 응답을 넘기지 않는다 — 닫은 사람이 고른 것이 아니다.
- */
+/** "올리기" 탭(PC-2) — 파일을 올리고 그 파일 id 를 커버로 넘긴다. */
 function UploadPanel({ workspaceId, onPick }: { workspaceId: string; onPick(next: PageCover): void }) {
-  const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const fileRef = useRef<HTMLInputElement | null>(null)
-  const alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
-
-  const upload = async (file: File): Promise<void> => {
-    setError(null)
-    setUploading(true)
-    const outcome = await uploadImageFile(workspaceId, file)
-    if (!alive.current) return
-    setUploading(false)
-    if (!outcome.ok) {
-      setError(outcome.message)
-      return
-    }
-    onPick({ type: 'file', file_id: outcome.fileId })
-  }
 
   return (
     <div role="tabpanel" aria-label="올리기" data-testid="page-cover-upload-panel" className="flex flex-col gap-1 p-1">
-      <button
-        type="button"
-        data-testid="page-cover-upload"
-        disabled={uploading}
-        onClick={() => fileRef.current?.click()}
-        className="rounded border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
-      >
-        {uploading ? '올리는 중…' : '파일 올리기'}
-      </button>
-      <input
-        ref={fileRef}
-        type="file"
-        accept={ALLOWED_IMAGE_MIME.join(',')}
-        data-testid="page-cover-upload-input"
-        tabIndex={-1}
-        aria-hidden
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0]
-          // 같은 파일을 다시 고를 수 있게 비운다(같은 값이면 change 가 오지 않는다).
-          e.target.value = ''
-          if (file !== undefined) void upload(file)
-        }}
-      />
+      <ImageUploadButton workspaceId={workspaceId} testId="page-cover-upload" onError={setError} onUploaded={(fileId) => onPick({ type: 'file', file_id: fileId })} />
       <p className="text-xs text-neutral-500">PNG · JPEG · GIF · WebP, 5MB 까지. 가로로 넓은 그림(1500px 이상)이 잘 맞습니다.</p>
       {error !== null && (
         <p role="alert" className="text-xs text-danger">

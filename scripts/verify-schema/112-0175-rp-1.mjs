@@ -1,20 +1,8 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy: rejectBy, userId, wsId }) {
   console.log('\n[109] 반복 템플릿 — 닻 · 규칙 · 회차 · 멈춤 (0175 / §3.5 [보강 RP-0] ① ② ⑦ · RP-1조각)')
   {
-    const rejectBy = async (label, constraint, sql, params = []) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${String(e.message).split('\n')[0]})`)
-      }
-    }
     // 표 · 템플릿 행 둘(하나는 반복을 둔다 · 하나는 닻의 유일성을 본다) · 보통 행 하나
     const dbBlock = randomUUID()
     const dsId = randomUUID()

@@ -78,6 +78,8 @@ const { textRun, pageMentionRun, userMentionRun, mentionTarget, customEmojiMenti
 const { resolveSessionContext } = await import(new URL('../src/lib/auth/session-context.ts', import.meta.url).href)
 const { savePageBody, loadPageBody } = await import(new URL('../src/lib/block/save-page-body.ts', import.meta.url).href)
 const { closePool, query: dbQuery } = await import(new URL('../src/lib/db/pool.ts', import.meta.url).href)
+const { reset: resetRate } = await import(new URL('../src/lib/rate-limit.ts', import.meta.url).href)
+const { closeValkey } = await import(new URL('../src/lib/valkey.ts', import.meta.url).href)
 // 알림은 자기 글에는 오지 않는다 — 인박스를 보려면 동료가 하나 필요하다(코멘트 4조각).
 const { createBareWorkspace, createUser, joinAs, visitAsOutsider } = await import(new URL('../src/lib/testing/db-fixtures.ts', import.meta.url).href)
 const { createDiscussion } = await import(new URL('../src/lib/comment/discussion.ts', import.meta.url).href)
@@ -183,11 +185,15 @@ function enterSection(title) {
 const SECTIONS = await Promise.all(shardPick(e2eOrder(ROOT), process.env.E2E_SHARD).map(async (name) => (await import(`./e2e/sections/${name}.mjs`)).default))
 // 게이트마다 그것을 품은 바깥 게이트들 — 안긴 절은 바깥의 몸 안에서 불리므로 안쪽을 고르면 바깥도 켠다(도구-6).
 const GATE_PARENTS = gateParents(readE2eSections(ROOT).map((s) => s.source).join('\n'))
+// 절을 여러 개 돌면 소유자의 내려받기 수가 10분 10번(`lib/export/rate.ts`)에 닿아 뒤의 익스포트 절이 429 를 받는다 — 게이트를 켤 때마다
+// 그 사용자 · 워크스페이스의 수를 지운다(시험의 준비일 뿐 · 제품의 한도는 그대로 · 한도를 재는 e2e 절은 없다). 로그인한 뒤에 채운다.
+let resetDownloadRate = () => undefined
 function sectionIf(title) {
   const pick = gatePick(title, E2E_ONLY, GATE_PARENTS)
   const on = pick !== null
   if (on) {
     gatesRun += 1
+    resetDownloadRate()
     enterSection(title)
     currentGate = title
     console.log(`\n[${title}]${pick === 'inner' ? ' — 안긴 절을 골라 바깥도 켠다' : ''}`)
@@ -745,6 +751,11 @@ async function main() {
     const resolved = await resolveSessionContext(session, workspaceId)
     if (!resolved.ok) throw new Error(`세션을 해석하지 못했다: ${resolved.reason}`)
     const ctx = resolved.context
+    resetDownloadRate = () => {
+      // `reset` 은 던지지 않는다 · 같은 연결의 명령은 차례대로라 절의 첫 내려받기보다 먼저 닿는다
+      void resetRate('export:download:user', ctx.userId)
+      void resetRate('export:download:workspace', workspaceId)
+    }
     const saveBody = async (page, doc, options = {}) => {
       const result = await savePageBody(ctx, page, doc, options)
       if (!result.ok) throw new Error(`본문 준비 실패(${result.reason}): ${JSON.stringify(result)}`)
@@ -2001,6 +2012,7 @@ async function main() {
     check('서버에서 오류가 나지 않았다', serverErrors.length === 0, [...serverErrorSections, ...serverErrors].join('\n      '))
   } finally {
     await closePool().catch(() => undefined)
+    await closeValkey().catch(() => undefined)
     for (const tab of tabs) tab.ws.close()
     cdp?.ws.close()
     browser?.kill()

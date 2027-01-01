@@ -15,8 +15,7 @@ import { readViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/automations'>
 
 function failure(result: Exclude<DbAutomationResult<unknown>, { ok: true }>): Response {
-  const { ok: _ok, ...body } = result
-  void _ok
+  const { ok, ...body } = result
   return Response.json({ ...body, error: result.reason }, { status: dbAutomationFailureStatus(result.reason) })
 }
 

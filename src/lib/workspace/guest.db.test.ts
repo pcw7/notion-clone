@@ -440,7 +440,7 @@ describe('⑧ 계정이 없는 이메일 — 대기 초대', () => {
 
   test('★ 대기 초대는 (페이지, 이메일)마다 하나 — 다시 초대하면 레벨 · 토큰을 새로 쓰고 옛 링크는 죽는다 · 멤버 초대가 건드리지 않는다', async (t) => {
     if (skipReason) return t.skip(skipReason)
-    const { ws, boss } = await office()
+    const { boss } = await office()
     const doc = await page(boss, { privateTop: true })
     const email = newEmail()
 

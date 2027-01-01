@@ -12,7 +12,7 @@
     "prebuild": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/trim-turbo-cache.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint --max-warnings 0",
     "typegen": "next typegen",
     "typecheck": "next typegen && tsc -p tsconfig.tests.json --noEmit",
     "check:licenses": "node scripts/check-licenses.mjs",

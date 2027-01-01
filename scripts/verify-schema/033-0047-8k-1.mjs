@@ -1,18 +1,6 @@
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, mustRejectBy: rejectBy, wsId }) {
   console.log('\n[33] 요금제 · 엔타이틀먼트 · 결제 구독 (0047 / §3.10 plan · plan_entitlement · billing_subscription · PE2 · [보강] 엔타이틀먼트 · 8k-1조각)')
   {
-    const rejectBy = async (label, constraint, sql, params) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다`)
-      }
-    }
     const planId = async (code) => (await client.query(`SELECT id FROM plan WHERE code = $1`, [code])).rows[0].id
     const free = await planId('free')
     const plus = await planId('plus')

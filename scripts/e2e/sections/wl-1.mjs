@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    api, BASE, caretAtEnd, check, click, clickSelector, evaluate, fulfillPaused, key, makePage, pausedCount, readBody, releasePaused, saveBody,
+    api, BASE, caretAtEnd, check, clickSelector, evaluate, fulfillPaused, key, makePage, pausedCount, readBody, releasePaused, saveBody,
     sectionIf, sectionThrew, send, setDark, snap, textRun, typeText, waitFor, waitHydrated, workspaceId,
   } = e2e
 

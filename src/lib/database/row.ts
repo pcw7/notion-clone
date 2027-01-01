@@ -83,6 +83,7 @@ import { fileIssuesIn } from './file-cells.ts'
 import { optionIssuesIn, withoutMissingOptions } from './options.ts'
 import { filterPrefill } from './filter-prefill.ts'
 import type { FilterNode } from './filter.ts'
+import type { RowColumns } from './query.ts'
 import { planShift } from './dependency-shift.ts'
 import { loadShiftContext } from './dependency-shift-db.ts'
 import { ROW_ORIGIN_COLUMNS, rowOriginOf } from './row-origin.ts'
@@ -938,26 +939,7 @@ async function planDependencyShift(
 
 // ── 조회 ──────────────────────────────────────────────────────────────
 
-type RowRow = {
-  id: string
-  order_key: string
-  properties_cache: Record<string, unknown> | null
-  properties: { title?: unknown } | null
-  page_icon: unknown
-  /** bigint 라 pg 가 문자열로 준다. */
-  unique_seq: string | null
-  created_at: Date
-  created_by: string | null
-  last_edited_at: Date
-  last_edited_by: string | null
-  created_via_api?: boolean
-  last_edited_via_api?: boolean
-  row_locked?: boolean
-  ai_filled?: string[] | null
-  version: string
-}
-
-function toRowSummary(row: RowRow): RowSummary {
+function toRowSummary(row: RowColumns): RowSummary {
   const raw = row.properties?.title
   return {
     id: row.id,
@@ -986,7 +968,7 @@ function toRowSummary(row: RowRow): RowSummary {
 }
 
 export async function readRow(tx: Tx, rowId: string): Promise<RowSummary | null> {
-  const row = await tx.queryMaybe<RowRow>(
+  const row = await tx.queryMaybe<RowColumns>(
     `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
             p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_ORIGIN_COLUMNS}
        FROM page p JOIN block b ON b.id = p.id
@@ -1024,7 +1006,7 @@ export async function listRows(
     const gate = await openDataSource(tx, ctx, dataSourceId, 'view')
     if (isRowFailure(gate)) return gate
 
-    const rows = await tx.query<RowRow>(
+    const rows = await tx.query<RowColumns>(
       `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
               p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_ORIGIN_COLUMNS}
          FROM page p

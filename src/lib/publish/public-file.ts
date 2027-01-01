@@ -67,7 +67,7 @@ async function readBytesOf(ref: PublicFileRef | null): Promise<PublicFile | null
   // 바이트는 스냅샷 밖에서 읽는다 — 파일은 id 로 불변이다(내용을 바꾸면 새 파일이다)
   const bytes = await fileStorage().read(ref.storageKey)
   if (bytes === null) return null
-  const { storageKey: _storageKey, checksum: _checksum, ...rest } = ref
+  const { storageKey, checksum, ...rest } = ref
   return { ...rest, bytes }
 }
 

@@ -1,4 +1,4 @@
-export default async function run({ client, ok, fail }) {
+export default async function run({ client, ok, mustRejectCheck }) {
   console.log('\n[80] 북마크의 메타 캐시 (0122 / §3.4 [보강 F-4] · F-4a조각)')
   {
     // 전역 캐시 — 열쇠는 sha256(64 hex) · 상태 셋 · 메타는 ok 일 때만 · 길이 · 그림은 http(s) · 만료는 가져온 뒤.
@@ -10,18 +10,7 @@ export default async function run({ client, ok, fail }) {
     )
     await client.query(`INSERT INTO link_preview (url_hash, url, status, expires_at) VALUES ($1, 'http://plain.example/', 'skipped', now() + interval '30 days')`, ['b'.repeat(64)])
     ok('★ 가져온 메타 · 건너뛴 빈 줄 — 통과한다')
-    const rejects = async (label, sql, params, constraint) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.code === '23514' && e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함`)
-        else fail(`${label} — ${constraint} 의 23514 가 아니라 ${e.constraint ?? '-'} ${e.code} (${e.message})`)
-      }
-    }
+    const rejects = (label, sql, params, constraint) => mustRejectCheck(label, constraint, sql, params)
     const insert = (cols, values) => `INSERT INTO link_preview (url_hash, url, status, expires_at${cols}) VALUES ('${'c'.repeat(64)}', 'https://x.example/', ${values})`
     await rejects('열쇠가 sha256 이 아니다', `INSERT INTO link_preview (url_hash, url, status, expires_at) VALUES ('nothex', 'https://x.example/', 'ok', now() + interval '1 day')`, [], 'ck_link_preview_hash')
     await rejects('모르는 상태', insert('', `'pending', now() + interval '1 day'`), [], 'ck_link_preview_status')

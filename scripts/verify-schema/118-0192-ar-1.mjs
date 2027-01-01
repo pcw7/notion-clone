@@ -1,21 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, userId, wsId }) {
   // 0192 — 관리 역할(AR-1): admin_role · workspace_member.admin_role_id · 감사 이벤트 다섯 · 요금제 키
   console.log('\n[AR-1] 관리 역할 (0192 / §3.3 [보강 AR-1] · AR-1조각)')
   {
-    const rejectsBy = async (label, sql, params, ...names) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
-      }
-    }
+    const rejectsBy = (label, sql, params, ...names) => mustRejectBy(label, names, sql, params)
     const mkUser = async (name) => {
       const id = randomUUID()
       const eid = randomUUID()

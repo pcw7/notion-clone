@@ -1,22 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail }) {
+export default async function run({ client, ok, fail, mustRejectCheck: rejectsBy }) {
   console.log('\n[108] 검색 기록 — 찾은 사람은 해시만 · 말은 정규화한 것만 · 열기는 검색 뒤 · 사람 전용 (0163 / §3.8 [보강 VA-0] [VA-5] ① ② · VA-5조각)')
   {
     const asToken = () => client.query(`SELECT set_config('notion.actor_kind', 'api_token', true), set_config('notion.actor_token', $1, true)`, [randomUUID()])
     const asHuman = () => client.query(`SELECT set_config('notion.actor_kind', '', true), set_config('notion.actor_token', '', true)`)
-    const rejectsBy = async (label, constraint, sql, params = []) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.code === '23514' && e.constraint === constraint) ok(`${label} — 거부됨 (23514 ${constraint})`)
-        else fail(`${label} — 다른 까닭으로 떨어졌다 (${e.code} ${e.constraint ?? ''} ${String(e.message).split('\n')[0]})`)
-      }
-    }
     await asHuman()
     const ws = randomUUID()
     await client.query(`INSERT INTO workspace (id, name, region_id, created_at) VALUES ($1, 'VA-5 프로브', 'local', now())`, [ws])

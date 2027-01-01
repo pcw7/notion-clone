@@ -17,11 +17,11 @@
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { blockIdOf } from './attr-read.ts'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import { equationExpressionOf } from '../block/equation.ts'
 import { loadKatex, renderEquation } from './equation-render.ts'
+import { containerIdAt } from './node-view-dom.ts'
 
 export type EquationViewDeps = {
   /** 블록 수식의 입력창을 연다 — 편집기 밖의 오버레이(머리말). */
@@ -30,18 +30,6 @@ export type EquationViewDeps = {
 
 /** 빈 식의 자리 표시(F-01-20 엣지 케이스). */
 export const EQUATION_PLACEHOLDER = '수식을 입력하세요'
-
-/** 컨테이너의 blockId — 노드 뷰는 내용 노드만 받으므로 위로 올라간다. */
-function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
-}
 
 const expressionOf = (node: PmNode): string => equationExpressionOf((node.attrs.props ?? {}) as Record<string, unknown>)
 

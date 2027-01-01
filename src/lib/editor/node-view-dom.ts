@@ -1,5 +1,5 @@
 /**
- * 블록 노드 뷰가 함께 쓰는 작은 DOM 도우미 — 이미지(`image-view.ts` · 첫 청크)와 늦게 받는 뷰(`source-view.ts` · `video-view.ts`)가 쓴다.
+ * 블록 노드 뷰가 함께 쓰는 작은 DOM 도우미 — 첫 청크의 뷰(`image-view.ts` · `code-view.ts` 등)와 늦게 받는 뷰(`source-view.ts` · `video-view.ts` 등)가 쓴다.
  * 첫 청크가 늦게 받는 몸통(`source-view.ts`)을 끌어오지 않게 따로 둔다.
  */
 
@@ -9,7 +9,7 @@ import { draggedImageWidth, readImageLayout, steppedImageWidth, type ImageAlign,
 import { blockIdOf } from './attr-read.ts'
 import { setImageLayoutCommand } from './image-block.ts'
 
-/** 컨테이너의 blockId — 노드 뷰는 내용 노드만 받으므로 위로 올라간다(`button-view.ts` 와 같다). */
+/** 컨테이너의 blockId — 노드 뷰는 내용 노드만 받으므로 위로 올라간다. 아직 문서에 없으면 빈 글. */
 export function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
   const pos = getPos()
   if (pos === undefined) return ''

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, wsId }) {
   console.log('\n[69] 폼 — 폼 뷰의 설정 · 질문 (0094 / §3.6 끝 [보강] 폼 · 7a-1조각)')
   {
     const dbBlock = randomUUID()
@@ -29,18 +29,7 @@ export default async function run({ client, ok, fail, wsId }) {
     await client.query(`INSERT INTO form_question (view_id, property_id, order_key) VALUES ($1, $2, 'a0')`, [viewId, prop])
     ok('폼 · 질문 — 정상 경로가 통과한다')
 
-    const rejects = async (label, sql, params, constraint) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
+    const rejects = (label, sql, params, constraint) => mustRejectBy(label, constraint, sql, params)
     const update = (set) => `UPDATE form_view SET ${set} WHERE view_id = $1`
     // 0099 가 이름을 바꿨다(공개만이 아니라 닫지 않았으면 토큰이 있다) · 'workspace' 는 이제 아는 값이다(7b-1)
     await rejects('★ 토큰 없이 공개', update(`access = 'public', token = NULL`), [viewId], 'ck_form_view_open_token')

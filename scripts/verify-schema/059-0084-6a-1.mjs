@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, userId, wsId }) {
   console.log('\n[63] 웹 게시 — 공개 링크 (0084 / §3.3 끝 [정정] 웹 게시 · 6a-1조각)')
   {
     const pageBlock = randomUUID()
@@ -17,18 +17,7 @@ export default async function run({ client, ok, fail, userId, wsId }) {
       ok('★ 기본값 — noindex · AI 크롤러 deny · view (마스터 §9.4)')
     } else fail(`공개 링크의 기본값이 어긋났다: ${JSON.stringify(row)}`)
 
-    const rejects = async (label, sql, params, constraint) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (e.constraint === constraint) ok(`${label} — ${constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${constraint} 가 아니라 ${e.constraint ?? e.code} 에 걸렸다 (${e.message})`)
-      }
-    }
+    const rejects = (label, sql, params, constraint) => mustRejectBy(label, constraint, sql, params)
     await rejects('★ 토큰 없이 켠 공개 링크', `UPDATE public_link SET token = NULL WHERE node_id = $1`, [pageBlock], 'ck_public_link_enabled_token')
     await rejects('모양이 틀린 토큰', `UPDATE public_link SET token = 'short' WHERE node_id = $1`, [pageBlock], 'ck_public_link_token')
     await rejects('색인 지시의 값', `UPDATE public_link SET robots_directive = 'all' WHERE node_id = $1`, [pageBlock], 'ck_public_link_robots')

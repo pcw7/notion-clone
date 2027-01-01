@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, userId, wsId }) {
   console.log('\n[API-8] 공개 API 의 웹훅 (0151)')
   {
     // 공개 API 의 웹훅(0151 · API-8 · §3.1 [보강 API-1] ⑫ · §3.10) — 구독: 토큰의 워크스페이스 · 사람 · 봉인한 주소 · 확인 토큰 · 카탈로그의
@@ -73,18 +73,7 @@ export default async function run({ client, ok, fail, userId, wsId }) {
     await client.query(insertHook, hook({ status: 'paused', verified: '2026-11-23T00:00:00Z' }))
     ok('api_webhook_subscription 정상 삽입 (확인 전 · 켜짐 · 토큰 폐기로 꺼짐(확인 전) · 실패로 꺼짐 · 멈춤)')
 
-    const rejectsBy = async (label, sql, params, ...names) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
-      }
-    }
+    const rejectsBy = (label, sql, params, ...names) => mustRejectBy(label, names, sql, params)
     const verifiedAt = '2026-11-23T00:01:00Z'
     await rejectsBy('★ 평문 주소(봉인하지 않았다)', insertHook, hook({ url: Buffer.from('https://hooks.example.com/notion/secret-path') }), 'ck_api_webhook_url_sealed')
     await rejectsBy('★ 평문 확인 토큰(서명의 비밀)', insertHook, hook({ secret: Buffer.from(`secret_${'a'.repeat(43)}`) }), 'ck_api_webhook_secret_sealed')

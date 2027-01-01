@@ -12,8 +12,7 @@ export default async function run(e2e) {
     // 그동안 카드가 섰던 자리를 모두 적어 옛 자리가 한 번이라도 나오면 떨어진다. 보드 · 갤러리(차례) · 달력. 자기 데이터(API).
     const stamp = Date.now()
     const until = async (read, want, ms = 10000) => {
-      let got
-      for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if ((got = await read()) === want) return true
+      for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if ((await read()) === want) return true
       return false
     }
     const centerOf = (sel) => evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.x, top: r.y, h: r.height } })()`)

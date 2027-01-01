@@ -24,10 +24,9 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as Reac
 
 import { searchEmoji, type EmojiCatalog, type EmojiEntry } from '@/lib/emoji/catalog'
 import { parsePageIconInput, type ImageIcon } from '@/lib/block/page-icon'
-import { ALLOWED_IMAGE_MIME } from '@/lib/file/limits'
-import { uploadImageFile } from '@/lib/file/upload-client'
 import { CustomEmojiTab } from './custom-emoji-tab'
 import { loadEmojiCatalog } from './emoji-catalog-loader'
+import { ImageUploadButton } from './image-upload-button'
 
 /** 격자의 칸 수 — CSS 의 `grid-cols-10` 과 같은 값(↑ ↓ 가 한 줄을 건너뛴다). */
 export const EMOJI_COLUMNS = 10
@@ -325,10 +324,7 @@ export function EmojiPicker({
   )
 }
 
-/**
- * "이미지" 탭 — 파일 올리기 · 이미지 주소. 올리는 동안 고르개가 닫혀도(바깥을 눌렀다) 끝난 응답을 넘기지 않는다 — 닫은 사람이 고른
- * 것이 아니다.
- */
+/** "이미지" 탭 — 파일 올리기 · 이미지 주소. */
 function ImagePanel({
   workspaceId,
   onPickImage,
@@ -338,30 +334,8 @@ function ImagePanel({
   onPickImage: (icon: ImageIcon) => void
   uploadOnly: boolean
 }) {
-  const [uploading, setUploading] = useState(false)
   const [link, setLink] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const fileRef = useRef<HTMLInputElement | null>(null)
-  const alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
-
-  const upload = async (file: File): Promise<void> => {
-    setError(null)
-    setUploading(true)
-    const outcome = await uploadImageFile(workspaceId, file)
-    if (!alive.current) return
-    setUploading(false)
-    if (!outcome.ok) {
-      setError(outcome.message)
-      return
-    }
-    onPickImage({ type: 'file', file_id: outcome.fileId })
-  }
 
   const submitLink = (): void => {
     // 서버와 같은 함수로 거른다 — http · https · 공백 없음 · 길이.
@@ -376,30 +350,7 @@ function ImagePanel({
   return (
     <div role="tabpanel" aria-label="이미지" data-testid="icon-image-panel" className="flex flex-col gap-3 px-1 py-2">
       <div className="flex flex-col gap-1">
-        <button
-          type="button"
-          data-testid="icon-upload"
-          disabled={uploading}
-          onClick={() => fileRef.current?.click()}
-          className="rounded border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
-        >
-          {uploading ? '올리는 중…' : '파일 올리기'}
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept={ALLOWED_IMAGE_MIME.join(',')}
-          data-testid="icon-upload-input"
-          tabIndex={-1}
-          aria-hidden
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0]
-            // 같은 파일을 다시 고를 수 있게 비운다(같은 값이면 change 가 오지 않는다).
-            e.target.value = ''
-            if (file !== undefined) void upload(file)
-          }}
-        />
+        <ImageUploadButton workspaceId={workspaceId} testId="icon-upload" onError={setError} onUploaded={(fileId) => onPickImage({ type: 'file', file_id: fileId })} />
         <p className="text-xs text-neutral-500">PNG · JPEG · GIF · WebP, 5MB 까지. 정사각형이 잘 맞습니다.</p>
       </div>
       {!uploadOnly && (

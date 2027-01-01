@@ -24,6 +24,7 @@ import { imageContentPath, readCaption } from '../block/image.ts'
 import { MAX_PDF_HEIGHT, MIN_PDF_HEIGHT, PDF_TYPE, clampPdfHeight, readPdfHeight, readPdfSource, withPdfHeight, type PdfSource } from '../block/pdf-block.ts'
 import type { FileMetaSource } from './file-meta.ts'
 import { separateUndoStep } from './code-block.ts'
+import { heightHandle } from './height-handle.ts'
 import { element, fileDownloadPath, smallButton, sourceView, type UploadSource } from './source-view.ts'
 
 export type PdfViewDeps = {
@@ -64,14 +65,17 @@ export function mountPdf(dom: HTMLElement, node: PmNode, view: EditorView, getPo
 
   // 높이 손잡이 — 끄는 동안의 화면 높이(저장은 놓을 때 한 번)
   let dragHeight: number | null = null
-  const handle = element('div', 'blk-pdf-resize')
-  handle.setAttribute('role', 'separator')
-  handle.setAttribute('aria-orientation', 'horizontal')
-  handle.setAttribute('aria-label', 'PDF 높이')
-  handle.setAttribute('aria-valuemin', String(MIN_PDF_HEIGHT))
-  handle.setAttribute('aria-valuemax', String(MAX_PDF_HEIGHT))
-  handle.setAttribute('data-testid', 'pdf-resize')
-  handle.tabIndex = 0
+  const handle = heightHandle({
+    name: 'pdf', label: 'PDF 높이', min: MIN_PDF_HEIGHT, max: MAX_PDF_HEIGHT, dom, view, clamp: clampPdfHeight,
+    height: () => currentHeight(),
+    swapDrag: (next) => {
+      const prev = dragHeight
+      dragHeight = next
+      return prev
+    },
+    apply: () => applyHeight(),
+    save: (height) => saveHeight(height),
+  })
 
   /** 지금 서 있는 판과 그 열쇠(모양 + 주소) — 같으면 손대지 않는다(머리말). */
   let box: { readonly key: string; readonly root: HTMLElement; readonly stage: HTMLElement } | null = null
@@ -110,46 +114,6 @@ export function mountPdf(dom: HTMLElement, node: PmNode, view: EditorView, getPo
     handle.setAttribute('aria-valuenow', String(saved ?? Math.round(stage.offsetHeight)))
     if (handle.parentElement !== stage) stage.append(handle)
   }
-
-  handle.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || !view.editable) return
-    event.preventDefault()
-    const startY = event.clientY
-    const startHeight = currentHeight()
-    try {
-      handle.setPointerCapture(event.pointerId)
-    } catch {
-      // 캡처를 못 해도 끌기는 된다
-    }
-    dom.classList.add('blk-pdf-resizing')
-    dragHeight = startHeight
-    const move = (e: PointerEvent): void => {
-      dragHeight = clampPdfHeight(startHeight + e.clientY - startY)
-      applyHeight()
-    }
-    const done = (e: PointerEvent): void => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', done)
-      handle.removeEventListener('pointercancel', done)
-      dom.classList.remove('blk-pdf-resizing')
-      const final = dragHeight
-      dragHeight = null
-      if (e.type === 'pointerup' && final !== null) saveHeight(final)
-      applyHeight()
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', done)
-    handle.addEventListener('pointercancel', done)
-  })
-
-  handle.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-    if (!view.editable) return
-    event.preventDefault()
-    event.stopPropagation()
-    const step = event.shiftKey ? 100 : 20
-    saveHeight(currentHeight() + (event.key === 'ArrowDown' ? step : -step))
-  })
 
   const link = (className: string, testId: string, text: string, href: string, download?: string): HTMLAnchorElement => {
     const a = element('a', className, text)

@@ -30,8 +30,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
     timeZone: await readViewerTimeZone(session.ctx),
   })
   if (!updated.ok) {
-    const { ok: _ok, ...rest } = updated
-    void _ok
+    const { ok, ...rest } = updated
     return Response.json({ ...rest, error: updated.reason }, { status: dbAutomationFailureStatus(updated.reason) })
   }
   return Response.json({ ok: true, automation: updated.value })

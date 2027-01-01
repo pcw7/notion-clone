@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export default async function run({ client, ok, fail, userId, wsId }) {
+export default async function run({ client, ok, fail, mustRejectBy, userId, wsId }) {
   console.log('\n[AI-1] AI 1차 기반 (0146)')
   {
     // AI 1차 기반(0146 · AI-1 · §3.10 [보강 AI-1] ⑦) — 스위치(기본 끔) · 원장(기능 · 상태 · 몫 · 보충 · 끝) · 보충(> 0 · 까닭 · 만료) ·
@@ -49,18 +49,7 @@ export default async function run({ client, ok, fail, userId, wsId }) {
     if (enabledDefault === false) ok('★ workspace_ai_setting.enabled 기본값 false(기본 끔)')
     else fail(`workspace_ai_setting.enabled 기본값이 false 가 아니다 — ${enabledDefault}`)
 
-    const rejectsBy = async (label, sql, params, ...names) => {
-      await client.query('SAVEPOINT probe')
-      try {
-        await client.query(sql, params)
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        fail(`${label} — 거부되어야 하는데 통과했다`)
-      } catch (e) {
-        await client.query('ROLLBACK TO SAVEPOINT probe')
-        if (names.includes(e.constraint)) ok(`${label} — ${e.constraint} 가 거부함 (${e.code})`)
-        else fail(`${label} — ${names.join(' | ')} 가 아니라 ${e.constraint ?? e.code} (${String(e.message).split('\n')[0]})`)
-      }
-    }
+    const rejectsBy = (label, sql, params, ...names) => mustRejectBy(label, names, sql, params)
     await rejectsBy('★ 그 워크스페이스의 사람이 아닌 사람이 스위치를 바꿨다', `INSERT INTO workspace_ai_setting (workspace_id, changed_by) VALUES ($1, $2)`, [aiStranger, userId], 'fk_workspace_ai_setting_member')
 
     // 보충

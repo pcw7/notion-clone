@@ -18,13 +18,12 @@
  *   · 길이는 입력칸이 막는다(`MAX_CAPTION`) — 받은 캡션이 더 길면 그 길이까지. 저장할 때 자르지 않는다(`withCodeCaption`)
  */
 
-import { useCallback, useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from 'react'
+import { useEffect, useId, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 import { MAX_CAPTION } from '@/lib/block/image'
+import { grow, useCommitOnce, type CommitOnceProps } from './use-commit-once'
 
-export type CodeCaptionEditorProps = {
-  /** 연 순간의 캡션 평문. */
-  initial: string
+export type CodeCaptionEditorProps = CommitOnceProps & {
   /** 지금 캡션에 평문으로 옮기면 잃는 것이 있는가 — 연 뒤에 다른 참여자가 바꾸면 따라 바뀐다. */
   formatted: boolean
   /** 프레임 기준 좌표 · 폭 · 가려야 할 캡션의 높이. */
@@ -32,16 +31,6 @@ export type CodeCaptionEditorProps = {
   left: number
   width: number
   minHeight: number
-  onSave: (text: string) => void
-  /**
-   * 닫는다. `restoreFocus`: 편집기로 포커스를 돌려줄 것인가. `outside`: 바깥을 눌러 닫았으면 누른 곳 — 편집기 안이면 부르는 쪽이
-   * 포커스를 돌려준다(누른 크롬 버튼은 포커스를 가져가지 않는다).
-   */
-  onClose: (restoreFocus: boolean, outside?: EventTarget | null) => void
-  /** 부르는 쪽이 이 입력을 닫게 하는 길(트리거를 다시 눌렀을 때) — 쓰던 글자는 저장한다. */
-  closeRef?: MutableRefObject<((restoreFocus: boolean) => void) | null>
-  /** 이 입력을 연 트리거인가 — 바깥 누르기가 건너뛴다(트리거의 click 이 닫는다). */
-  isTrigger?: (target: EventTarget | null) => boolean
   /** 입력칸의 이름(스크린 리더) — 기본은 "코드 캡션". 이미지의 캡션(10n-62)도 이 입력을 쓴다. */
   label?: string
 }
@@ -59,49 +48,12 @@ export function CodeCaptionEditor({
   isTrigger,
   label = '코드 캡션',
 }: CodeCaptionEditorProps) {
-  const doneRef = useRef(false)
-  const dirtyRef = useRef(false)
-  const rootRef = useRef<HTMLDivElement | null>(null)
-  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const { rootRef, inputRef, finish, markDirty } = useCommitOnce({ initial, onSave, onClose, closeRef, isTrigger })
   const noticeId = useId()
-
-  const finish = useCallback(
-    (text: string | null, restoreFocus: boolean, outside?: EventTarget | null): void => {
-      if (doneRef.current) return
-      doneRef.current = true
-      if (text !== null && dirtyRef.current && text !== initial) onSave(text)
-      onClose(restoreFocus, outside)
-    },
-    [initial, onSave, onClose],
-  )
-
-  /** 글자만큼 늘린다 — 스크롤 막대 없이 전부 보이게. */
-  const grow = (input: HTMLTextAreaElement): void => {
-    input.style.height = 'auto'
-    input.style.height = `${input.scrollHeight}px`
-  }
 
   useEffect(() => {
     if (inputRef.current) grow(inputRef.current)
-  }, [])
-
-  // 바깥을 누르면 저장하고 닫는다 — 크롬 버튼은 mousedown 을 막아 blur 가 오지 않으므로 blur 만으로는 닫히지 않는다.
-  useEffect(() => {
-    const onDown = (event: PointerEvent): void => {
-      if (!rootRef.current || rootRef.current.contains(event.target as Node) || isTrigger?.(event.target)) return
-      finish(inputRef.current?.value ?? null, false, event.target)
-    }
-    window.addEventListener('pointerdown', onDown, true)
-    return () => window.removeEventListener('pointerdown', onDown, true)
-  }, [finish, isTrigger])
-
-  useEffect(() => {
-    if (!closeRef) return
-    closeRef.current = (restoreFocus) => finish(inputRef.current?.value ?? null, restoreFocus)
-    return () => {
-      closeRef.current = null
-    }
-  }, [closeRef, finish])
+  }, [inputRef])
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -137,7 +89,7 @@ export function CodeCaptionEditor({
         maxLength={Math.max(MAX_CAPTION, initial.length)}
         placeholder="캡션을 입력하세요"
         onInput={(e) => {
-          dirtyRef.current = true
+          markDirty()
           grow(e.currentTarget)
         }}
         onKeyDown={onKeyDown}
