@@ -14,12 +14,19 @@ import { databaseSummary, IMPORT_ACCEPT, importFailureMessage, importedNotice, l
 
 test('① 거부 코드마다 다른 말 · 파일 이름 · 상한', () => {
   const codes = ['no_files', 'too_many_files', 'unsupported_type', 'too_large', 'invalid_encoding', 'invalid_zip', 'not_found', 'too_deep',
-    'invalid_csv', 'too_many_rows', 'too_many_columns', 'too_many_cells', 'value_too_long', 'doc_too_large']
+    'invalid_csv', 'too_many_rows', 'too_many_columns', 'too_many_cells', 'value_too_long', 'doc_too_large', 'invalid_docx', 'docx_protected']
   assert.equal(new Set(codes.map((c) => importFailureMessage(c))).size, codes.length)
   assert.equal(importFailureMessage('oops'), '가져오지 못했습니다.')
   assert.ok(importFailureMessage('too_large', 'big.md', 5 * 1024 * 1024).includes('big.md — '))
   assert.ok(importFailureMessage('too_large', 'big.md', 5 * 1024 * 1024).includes('5 MB'))
   assert.equal(importedNotice(3), '3개 페이지를 가져왔습니다.')
+  // 옛 Word 형식(WD-1) — 까닭을 말한다
+  assert.ok(importFailureMessage('unsupported_type', '보고.DOC').includes('옛 Word 형식(.doc)'))
+  assert.ok(IMPORT_ACCEPT.split(',').includes('.docx'))
+  assert.equal(
+    lossesSummary({ comments: 2, revisions: 1, headers: 2, textboxes: 1, shapes: 1, equations: 1 }),
+    '옮기지 못한 것: 주석 2개 · 변경 내역 1개 · 머리글 · 바닥글 2개 · 글상자 1개 · 도형 1개 · 수식 1개',
+  )
 })
 
 test('④ CSV(CV-1) — 인코딩의 말 · 상한 · 데이터베이스 줄 · 가져온 수 · 받는 확장자', () => {
@@ -63,6 +70,9 @@ test('③ 건너뛴 항목(8m-2a · 8m-2b) — 이유마다 다른 말 · 모르
     too_many_columns: true,
     image_too_large: true,
     unreferenced: true,
+    invalid_docx: true,
+    docx_protected: true,
+    docx_too_large: true,
   }
   const reasons = Object.keys(every)
   assert.equal(new Set(reasons.map((r) => skipReasonLabel(r))).size, reasons.length)

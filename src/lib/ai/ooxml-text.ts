@@ -48,7 +48,7 @@ function selectorFor(format: OoxmlFormat): (path: string) => boolean {
 const utf8 = new TextDecoder('utf-8')
 
 /** 관계의 `Target` 을 ZIP 안 경로로 — 절대(`/ppt/…`)는 맨 앞 `/` 만 떼고, 상대는 `base`(끝 `/` 포함) 기준으로 `.` `..` 를 정리한다. */
-function resolveTarget(base: string, target: string): string {
+export function resolveTarget(base: string, target: string): string {
   const joined = target.startsWith('/') ? target.slice(1) : base + target
   const out: string[] = []
   for (const part of joined.split('/')) {
@@ -59,16 +59,22 @@ function resolveTarget(base: string, target: string): string {
   return out.join('/')
 }
 
-function parseRels(xml: string | undefined, base: string): Map<string, string> {
-  const map = new Map<string, string>()
+/** 관계 부품 → `Id` 마다 적힌 그대로의 `Target` 과 바깥인가(Word 가져오기 · WD-1 과 함께 쓴다). */
+export function relationships(xml: string | undefined): Map<string, { readonly target: string; readonly external: boolean }> {
+  const map = new Map<string, { target: string; external: boolean }>()
   if (xml === undefined) return map
   for (const ev of scanXml(xml)) {
     if (ev.kind !== 'open' || ev.name !== 'Relationship') continue
     const id = ev.attrs['Id']
     const target = ev.attrs['Target']
-    if (id !== undefined && target !== undefined && ev.attrs['TargetMode'] !== 'External') map.set(id, resolveTarget(base, target))
+    if (id !== undefined && target !== undefined) map.set(id, { target, external: ev.attrs['TargetMode'] === 'External' })
   }
   return map
+}
+
+/** 안의 부품을 가리키는 관계만 — ZIP 안 경로로. */
+function parseRels(xml: string | undefined, base: string): Map<string, string> {
+  return new Map([...relationships(xml)].filter(([, rel]) => !rel.external).map(([id, rel]) => [id, resolveTarget(base, rel.target)]))
 }
 
 type Cursor = { total: number; capped: boolean }

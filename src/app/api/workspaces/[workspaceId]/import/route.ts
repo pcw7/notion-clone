@@ -4,6 +4,7 @@
  * `multipart/form-data` — `files`(여럿) · `parentPageId`(선택 — 없으면 내 개인 최상위). **`.zip` 하나면** `importZip`(폴더 계층 · 부분 성공 —
  * 건너뛴 항목을 `skipped` 로 준다), 아니면 `importFiles`(전부이거나 아무것도).
  *
+ *   invalid_docx · docx_protected                      400  Word 문서로 읽을 수 없다 · 암호 · 옛 형식([보강 WD-1])
  *   not_found                                          404  놓을 곳이 없다(볼 수 없는 · 없는 페이지 · 게스트의 개인 최상위)
  *   no_files · too_many_files · unsupported_type · invalid_encoding · invalid_zip · invalid_csv · value_too_long  400
  *   too_large                                          413  요금제의 파일 크기 상한(`limit` 바이트)
@@ -35,6 +36,8 @@ const STATUS: Readonly<Record<ImportFailure, number>> = {
   too_large: 413,
   doc_too_large: 413,
   too_deep: 409,
+  invalid_docx: 400,
+  docx_protected: 400,
 }
 
 export async function POST(request: Request, ctx: RouteContext<'/api/workspaces/[workspaceId]/import'>): Promise<Response> {

@@ -12,10 +12,10 @@ export default async function run(e2e) {
     const dir = mkdtempSync(join(tmpdir(), 'nc-e2e-import-'))
     const md = join(dir, `회의록-${x}.md`)
     const txt = join(dir, `메모-${x}.txt`)
-    const docx = join(dir, `문서-${x}.docx`)
+    const pdf = join(dir, `문서-${x}.pdf`)
     writeFileSync(md, `# 가져온 회의록 ${x}\n\n- [x] 끝난 일 ${x}\n\n| 칸 | 값 |\n|---|---|\n| 가 | 나 |\n`)
     writeFileSync(txt, `메모 첫 문단 ${x}\n\n메모 둘째 문단`)
-    writeFileSync(docx, 'not really a docx')
+    writeFileSync(pdf, 'not really a pdf')
     const DIALOG = '[data-testid="import-dialog"]'
     const setFiles = async (paths) => {
       await send('DOM.enable')
@@ -34,11 +34,11 @@ export default async function run(e2e) {
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}` })
       await waitFor(`!!document.querySelector('[data-testid="sidebar-import"]')`, 15000)
       await openDialog()
-      await setFiles([docx])
+      await setFiles([pdf])
       await waitFor(`document.querySelector('[data-testid="import-submit"]')?.disabled === false`, 5000)
       await clickSelector('[data-testid="import-submit"]')
       check('★ 받지 않는 형식은 무엇이 왜인지 말한다(서버가 거른다 — 고르개의 accept 를 건너뛰어도)',
-        await waitFor(`(document.querySelector('[data-testid="import-error"]')?.textContent ?? '').includes('문서-${x}.docx')`, 10000),
+        await waitFor(`(document.querySelector('[data-testid="import-error"]')?.textContent ?? '').includes('문서-${x}.pdf')`, 10000),
         String(await evaluate(`document.querySelector('[data-testid="import-error"]')?.textContent ?? null`)))
 
       await setFiles([md, txt])

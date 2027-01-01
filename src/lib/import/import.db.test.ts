@@ -123,7 +123,7 @@ test('★ ④ 거부 — 형식 · 수 · 크기(올리면 받는다) · 글로 
   if (skipReason) return t.skip(skipReason)
   const before = await pageCount()
   assert.deepEqual(await importFiles(fx.owner.ctx, []), { ok: false, reason: 'no_files' })
-  assert.deepEqual(await importFiles(fx.owner.ctx, [file('a.docx', 'x')]), { ok: false, reason: 'unsupported_type', file: 'a.docx' })
+  assert.deepEqual(await importFiles(fx.owner.ctx, [file('a.pdf', 'x')]), { ok: false, reason: 'unsupported_type', file: 'a.pdf' })
   const many = Array.from({ length: MAX_IMPORT_FILES + 1 }, (_, i) => file(`${i}.md`, 'x'))
   assert.deepEqual(await importFiles(fx.owner.ctx, many), { ok: false, reason: 'too_many_files', limit: MAX_IMPORT_FILES })
   const big = file('big.md', 'a'.repeat(5 * 1024 * 1024 + 1))

@@ -5,7 +5,7 @@
  */
 
 /** 받는 확장자 — 파일 고르개의 `accept`. 서버가 다시 거른다(`importKindOf`). ZIP 은 홀로(8m-2a). */
-export const IMPORT_ACCEPT = '.md,.markdown,.txt,.html,.htm,.csv,.tsv,.zip'
+export const IMPORT_ACCEPT = '.md,.markdown,.txt,.html,.htm,.docx,.csv,.tsv,.zip'
 
 const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`
 const count = (limit: unknown) => (typeof limit === 'number' ? limit.toLocaleString('en-US') : '정해진 수')
@@ -18,7 +18,12 @@ export function importFailureMessage(reason: unknown, file?: unknown, limit?: un
     case 'too_many_files':
       return `한 번에 ${typeof limit === 'number' ? limit : 20}개까지 가져올 수 있습니다.`
     case 'unsupported_type':
-      return `${name}마크다운(.md) · HTML(.html) · 텍스트(.txt) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나만 가져올 수 있습니다.`
+      if (typeof file === 'string' && /\.doc$/i.test(file)) return `${name}옛 Word 형식(.doc)은 가져올 수 없습니다. Word 에서 .docx 로 저장해 주세요.`
+      return `${name}마크다운(.md) · HTML(.html) · 텍스트(.txt) · Word(.docx) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나만 가져올 수 있습니다.`
+    case 'invalid_docx':
+      return `${name}Word 문서(.docx)로 읽을 수 없습니다.`
+    case 'docx_protected':
+      return `${name}암호가 걸렸거나 옛 형식(.doc)인 문서는 가져올 수 없습니다. 암호 없이 .docx 로 저장해 주세요.`
     case 'invalid_csv':
       return `${name}따옴표가 닫히지 않아 표로 읽을 수 없습니다.`
     case 'too_many_rows':
@@ -58,6 +63,9 @@ const SKIP_LABELS: Readonly<Record<string, string>> = {
   value_too_long: '칸 하나의 글이 너무 긴 CSV',
   too_many_columns: '열이 너무 많은 CSV',
   image_too_large: '이미지가 5 MB 를 넘음',
+  invalid_docx: 'Word 문서로 읽을 수 없음(빈 페이지로 남김)',
+  docx_protected: '암호가 걸렸거나 옛 형식인 Word 문서(빈 페이지로 남김)',
+  docx_too_large: '내용이 너무 많은 Word 문서(빈 페이지로 남김)',
   unreferenced: '본문에서 쓰지 않은 이미지',
 }
 
@@ -105,6 +113,13 @@ const LOSS_LABELS: readonly (readonly [string, string])[] = [
   ['images', '이미지'],
   ['links', '링크(글자만 남김)'],
   ['formatting', '꾸밈'],
+  // Word 문서(WD-1)
+  ['comments', '주석'],
+  ['revisions', '변경 내역'],
+  ['headers', '머리글 · 바닥글'],
+  ['textboxes', '글상자'],
+  ['shapes', '도형'],
+  ['equations', '수식'],
 ]
 
 /** 옮기지 못한 것의 요약 — 없으면 빈 문자열. */

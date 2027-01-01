@@ -6,7 +6,7 @@
  *
  * 우리 내보내기(`export/names.ts` — `이름.md` + 폴더 `이름`)와 노션 내보내기(`이름 <32hex>.md` + 폴더 `이름 <32hex>`)가 같은 규칙이다.
  *
- *   · 페이지가 되는 파일(`.md` · `.markdown` · `.txt` · `.html` · `.htm`) 하나가 페이지 하나 — 열쇠는 확장자를 뗀 경로(`회의록/하위`)
+ *   · 페이지가 되는 파일(`.md` · `.markdown` · `.txt` · `.html` · `.htm` · `.docx`) 하나가 페이지 하나 — 열쇠는 확장자를 뗀 경로(`회의록/하위`)
  *   · `.csv` · `.tsv` 하나가 **데이터베이스 하나**(ZC-1) — 열쇠는 확장자를 뗀 경로. 노션의 `이름 <32hex>_all.csv` 는 `이름 <32hex>` 의 것이고,
  *     둘 다 있으면 `_all` 을 쓰고 다른 하나는 `duplicate` 다(`<32hex>_all` 꼴일 때만 짝이다 — 사람이 지은 `주소_all.csv` 는 그냥 다른 파일)
  *   · 폴더 `X` 의 주인은 같은 자리의 `X.md` — 있으면 그 페이지가 폴더 안 페이지들의 부모다. `X.md` 가 없고 `X.csv` 가 있으면 그 데이터베이스가
@@ -53,8 +53,8 @@ export const csvKeyOf = (path: string): string => path.replace(/\.[^./]+$/, '').
 
 const stemOf = (path: string): string => path.replace(/\.[^./]+$/, '')
 
-/** 페이지가 되는 파일 — 마크다운 · 평문 · HTML([보강 HI-1]). */
-export const isPageKind = (kind: ImportKind | null): boolean => kind === 'markdown' || kind === 'text' || kind === 'html'
+/** 페이지가 되는 파일 — 마크다운 · 평문 · HTML([보강 HI-1]) · Word([보강 WD-1]). */
+export const isPageKind = (kind: ImportKind | null): boolean => kind === 'markdown' || kind === 'text' || kind === 'html' || kind === 'docx'
 
 export function buildZipTree(entries: readonly ZipEntry[]): ZipTree {
   const roots: TreeNode[] = []
