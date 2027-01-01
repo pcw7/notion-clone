@@ -65,6 +65,7 @@
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { TextSelection, type Command, type Transaction } from '@tiptap/pm/state'
 
+import { asString } from './attr-read.ts'
 import { blockDeletionRanges, BlockSelection, isBlockSelection } from './block-selection.ts'
 import type { CommandDeps } from './commands.ts'
 import { containerAt, findContainerById } from './pm-blocks.ts'
@@ -235,7 +236,7 @@ export function moveBlocksCommand(direction: 1 | -1, deps: CommandDeps): Command
     }
 
     const doc = state.doc
-    const blockIds = roots.map((pos) => String(doc.nodeAt(pos)?.attrs.blockId ?? ''))
+    const blockIds = roots.map((pos) => asString(doc.nodeAt(pos)?.attrs.blockId))
     const plan = planBlockMove(doc, roots, direction)
 
     if (plan.kind === 'not_siblings') {

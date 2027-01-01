@@ -7,6 +7,7 @@
  *   ② 원문을 바꾸면 거부한다 — 글을 그냥 넣거나 지우기 · 서식을 그냥 걸기 · 블록 속성 바꾸기 · 남의 insert 를 받아들이기(마크 떼기)
  *   ③ 남의 이름이 선 제안을 건드리면 거부한다 — 남의 제안 글 바꾸기 · 지우기 · 새 sid 를 남의 이름으로 · 내 제안을 남의 이름으로
  *   ④ 남이 넣자는 글에 내 delete 제안을 겹치거나 서식을 입혀도 그 제안은 그대로다 — 받는다
+ *   ⑤ 깨진 제안 표시가 있어도 던지지 않는다 — 남의 것으로 친다(FX-38)
  */
 
 import { test, describe } from 'node:test'
@@ -87,5 +88,20 @@ describe('코멘트 권한자의 제안 검사 (SG-5b)', () => {
     assert.equal(suggestOnlyViolation(theirs, one(text('가'), text('나다', ins('x', OTHER), del('d'))), ME), null)
     // 글이 다른 마크로 쪼개져도 그 제안의 글은 같다
     assert.equal(suggestOnlyViolation(theirs, one(text('가'), text('나', ins('x', OTHER)), text('다', bold(), ins('x', OTHER))), ME), null)
+  })
+
+  test('⑤ 깨진 제안 표시(sid · author_id 가 글이 아니다)가 있어도 던지지 않는다 — 남의 것으로 친다', () => {
+    const broken = (sid: unknown, author: unknown = ME): Mark =>
+      blockSchema.marks[SUGGESTION_INSERT_MARK]!.create({ sid, author_id: author })
+    for (const bad of [{ toString: 1 }, { toString: null, valueOf: null }, [OTHER], 7, null]) {
+      const base = one(text('안녕 '), text('깨진', broken(bad, bad)), text(' 세상'))
+      // 편집자가 남긴 깨진 표시가 있어도 내 제안은 받는다
+      const mine = one(text('안녕 '), text('깨진', broken(bad, bad)), text(' 세상'), text('!', ins('a')))
+      assert.equal(suggestOnlyViolation(base, mine, ME), null, JSON.stringify(bad))
+      // 깨진 표시를 지우는 것은 남의 제안을 지우는 것이다
+      assert.equal(suggestOnlyViolation(base, one(text('안녕 '), text(' 세상')), ME), 'others_suggestion', JSON.stringify(bad))
+      // 깨진 이름으로 새로 제안하지 못한다
+      assert.equal(suggestOnlyViolation(one(text('안녕')), one(text('안녕'), text('!', broken('a', bad))), ME), 'others_suggestion', JSON.stringify(bad))
+    }
   })
 })

@@ -31,6 +31,7 @@ import { updateSetting } from '../settings/settings.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { createGroup } from '../workspace/group.ts'
 import { inviteGuestToPage } from '../workspace/guest.ts'
+import { removeMember } from '../workspace/member.ts'
 import { addTeamspaceMember, createTeamspace } from '../workspace/teamspace.ts'
 import { exportAdminContentCsv, openAdminContentGrant, searchAdminContent, type AdminContentGrant } from './admin-content.ts'
 import { ADMIN_CONTENT_CSV_HEADER, ADMIN_CONTENT_PAGE } from './admin-content-model.ts'
@@ -259,7 +260,10 @@ describe('③ ★ 공개 범위 사다리가 실제 공유 상태에서 맞다',
     assert.deepEqual(idsOf(two), [toGuest, published].sort())
     assert.ok(ws.length > 0)
 
-    // 멤버가 아닌 사람도 밖이다 — 멤버십 행이 없는데 부여만 남은 경우
+    // 내보낸 멤버는 비멤버다 — 부여는 남는다(30일 안에 돌아오면 되살아난다)
+    assert.ok((await removeMember(owner.ctx, limited.userId)).ok)
+    assert.equal((await audienceById(toLimited)).get(toLimited), 'external')
+    // 멤버십 행이 아예 없어도 같다
     await query(`DELETE FROM workspace_member WHERE workspace_id = $1 AND user_id = $2`, [ws, limited.userId])
     assert.equal((await audienceById(toLimited)).get(toLimited), 'external')
   })

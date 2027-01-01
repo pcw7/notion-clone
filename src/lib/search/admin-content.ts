@@ -357,7 +357,8 @@ async function queryItems(
                WHERE a.node_kind = 'teamspace' AND a.node_id = ts.id AND NOT pc.cut
                  AND NOT EXISTS (SELECT 1 FROM block_acl_meta lm WHERE lm.node_id = ANY(c.ancestor_path) AND NOT lm.inherits_from_parent)
             ) e
-            LEFT JOIN workspace_member wm ON wm.workspace_id = c.workspace_id AND e.ptype = 'user' AND wm.user_id = e.pid
+            -- 활성 멤버십만 — 내보낸 사람의 행은 남아 있지만(30일 안에 돌아온다) 그동안은 비멤버다(외부)
+            LEFT JOIN workspace_member wm ON wm.workspace_id = c.workspace_id AND e.ptype = 'user' AND wm.user_id = e.pid AND wm.status = 'active'
         ) f
     ), ladder AS (
       SELECT facts.*,

@@ -9,6 +9,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { NodeSelection, type EditorState } from '@tiptap/pm/state'
 
 import type { BlockType } from '../block/types.ts'
+import { blockIdOf } from '../editor/attr-read.ts'
 import { isBlockSelection } from '../editor/block-selection.ts'
 import { blockTypeOf, containerAt, findContainerById } from '../editor/pm-blocks.ts'
 import { blockTypeLabel } from '../editor/slash-menu.ts'
@@ -53,7 +54,7 @@ export function commentShortcutTarget(state: EditorState): CommentShortcutTarget
   const container = containerAt(sel.$from)
   if (sel instanceof NodeSelection && sel.node.isBlock) {
     // 내용 노드를 골랐으면 감싼 컨테이너 · 컨테이너를 골랐으면 그 노드
-    const id = sel.node.type.name === 'blockContainer' ? String(sel.node.attrs.blockId ?? '') : (container?.id ?? '')
+    const id = sel.node.type.name === 'blockContainer' ? blockIdOf(sel.node) : (container?.id ?? '')
     return id === '' ? null : { kind: 'block', blockId: id }
   }
   if (container === null) return null

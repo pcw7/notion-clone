@@ -28,6 +28,7 @@ import {
 } from '../contracts/rich-text.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
 import { createInlineAtom } from '../editor/atom-marks.ts'
+import { attrString } from '../editor/attr-read.ts'
 import { dateChip, localDateString } from '../editor/date-mention.ts'
 import { customEmojiIdOf, customEmojiText, type EmojiLabel } from '../editor/mention-label.ts'
 import { inlineToRuns, runsToInline } from '../editor/pm-adapter.ts'
@@ -66,7 +67,7 @@ const mentionSpec: NodeSpec = {
       'data-testid': 'comment-field-mention',
       [DATA_MENTION]: JSON.stringify({ mention: node.attrs.mention, reminder: node.attrs.reminder, label: node.attrs.label }),
     },
-    String(node.attrs.label),
+    attrString(node, 'label'),
   ],
   parseDOM: [
     {
@@ -86,7 +87,7 @@ const mentionSpec: NodeSpec = {
 
 const equationSpec: NodeSpec = {
   ...inline.get(EQUATION_NODE)!,
-  toDOM: (node) => ['span', { class: 'blk-equation', [DATA_EQUATION]: String(node.attrs.expression) }, String(node.attrs.expression)],
+  toDOM: (node) => ['span', { class: 'blk-equation', [DATA_EQUATION]: attrString(node, 'expression') }, attrString(node, 'expression')],
   parseDOM: [{ tag: `span[${DATA_EQUATION}]`, getAttrs: (dom: HTMLElement) => ({ expression: dom.getAttribute(DATA_EQUATION) ?? '' }) }],
 }
 
