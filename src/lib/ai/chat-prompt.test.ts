@@ -21,7 +21,6 @@ import { blockLinkPath } from '../editor/block-menu.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import type { AskPage } from './ask-prompt.ts'
 import {
-  CHAT_INSTRUCTIONS_MAX,
   CHAT_LINE_MAX,
   CHAT_NO_SOURCES,
   CHAT_PASSAGES_PER_PAGE,
@@ -44,6 +43,7 @@ import {
 } from './chat-prompt.ts'
 import {
   CHAT_DEFAULT_TITLE,
+  CHAT_INSTRUCTIONS_MAX,
   CHAT_QUESTION_MAX,
   CHAT_SOURCES_STORED_MAX,
   chatFoundMax,

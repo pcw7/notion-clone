@@ -1,7 +1,7 @@
 /**
  * /api/workspaces/[workspaceId]/ai/instructions — 내 AI 지시 (AI-6 · F-10-22)
  *
- *   GET  — `{ ok, instructions: { pageId, title, state: none|ok|unavailable, otherEditors } }`
+ *   GET  — `{ ok, instructions: { pageId, title, state: none|ok|unavailable, otherEditors, chars } }` — 설정 · 페이지 메뉴("···" 를 열 때)
  *   PUT  — `{ pageId: uuid | null }` 고르기 · 해제(볼 수 있는 살아 있는 페이지만 — 아니면 404)
  *   POST — 새 개인 페이지 "내 AI 지시"(짧은 틀)를 만들어 가리킨다 · 201
  *

@@ -55,7 +55,8 @@ export default async function AiChatPage({ params, searchParams }: PageProps<'/w
     listChatSessions(ctx),
     sessionParam === null ? null : getChatSession(ctx, sessionParam),
     pageParam === null ? null : chatScopePageOf(ctx, pageParam),
-    aiInstructionsViewFor(ctx),
+    // 여기의 표지는 제목뿐 — 글자 수(본문 읽기)는 설정 · 페이지 메뉴만 센다
+    aiInstructionsViewFor(ctx, { countChars: false }),
     // 모델 고르개(AI-7) — 자동(워크스페이스 기본) + 쓸 수 있는 모델. 판정은 한 턴의 게이트가 다시 한다
     aiModelChoicesFor(ctx, config),
     // 범위 고르개의 팀스페이스(QA-1) — 내가 멤버인 것 · 검색의 팀스페이스 필터와 같은 권리(표시 전용 — 한 턴이 다시 본다)

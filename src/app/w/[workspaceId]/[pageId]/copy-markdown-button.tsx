@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { copyText } from '@/lib/editor/copy-text'
+import { BottomNotice } from '../bottom-notice'
 import { MENU_ROW, usePageMenu } from './page-menu'
 
 type Notice = { readonly text: string; readonly error: boolean }
@@ -77,13 +78,9 @@ export function CopyMarkdownButton({ workspaceId, pageId }: { workspaceId: strin
       </button>
       {notice !== null &&
         createPortal(
-          <div
-            role={notice.error ? 'alert' : 'status'}
-            data-testid="copy-markdown-notice"
-            className={`fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md px-3 py-2 text-sm shadow-lg ${notice.error ? 'bg-red-600 text-white' : 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'}`}
-          >
+          <BottomNotice error={notice.error} testId="copy-markdown-notice">
             {notice.text}
-          </div>,
+          </BottomNotice>,
           document.body,
         )}
     </>

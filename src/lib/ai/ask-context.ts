@@ -10,31 +10,34 @@
 import { readBodyIn } from '../api/block-body.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import { plainTitleOf } from '../block/page.ts'
-import { withReadTransaction } from '../db/tx.ts'
+import { withReadTransaction, type Tx } from '../db/tx.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import type { AskPage } from './ask-prompt.ts'
 import { expandSyncedForReader } from './synced-source.ts'
 
+/** 살아 있고 그 사람이 지금 볼 수 있는 페이지의 제목 — 아니면 null(본문은 읽지 않는다). */
+export async function viewableTitleIn(tx: Tx, ctx: SessionContext, pageId: string): Promise<string | null> {
+  const row = await tx.queryMaybe<{ properties: { title?: unknown } | null }>(
+    `SELECT properties FROM block WHERE id = $1 AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
+    [pageId, ctx.workspaceId],
+  )
+  return row === null || !can(await effectiveCaps(tx, ctx, pageId), 'view') ? null : plainTitleOf(row.properties)
+}
+
 /** 이어 쓰기(KW-1)가 싣는 페이지 제목 — 볼 수 없거나 없으면 빈 글. */
 export async function readPageTitle(ctx: SessionContext, pageId: string): Promise<string> {
-  return withReadTransaction(async (tx) => {
-    const row = await tx.queryMaybe<{ properties: { title?: unknown } | null }>(
-      `SELECT properties FROM block WHERE id = $1 AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
-      [pageId, ctx.workspaceId],
-    )
-    return row === null || !can(await effectiveCaps(tx, ctx, pageId), 'view') ? '' : plainTitleOf(row.properties)
-  })
+  return withReadTransaction(async (tx) => (await viewableTitleIn(tx, ctx, pageId)) ?? '')
+}
+
+/** 부르는 쪽의 트랜잭션에서 읽는다 — 쓰기와 함께 읽는 자리(내 AI 지시)용. */
+export async function readAskPageIn(tx: Tx, ctx: SessionContext, pageId: string): Promise<AskPage | null> {
+  const title = await viewableTitleIn(tx, ctx, pageId)
+  if (title === null) return null
+  // 동기화 블록 사본은 요청자가 원본을 볼 수 있을 때만 원본의 글로 편다(SB-5 · ⑲)
+  return { title, doc: await expandSyncedForReader(tx, ctx, await readBodyIn(tx, ctx, pageId)) }
 }
 
 export async function readAskPage(ctx: SessionContext, pageId: string): Promise<AskPage | null> {
-  return withReadTransaction(async (tx) => {
-    const row = await tx.queryMaybe<{ properties: { title?: unknown } | null }>(
-      `SELECT properties FROM block WHERE id = $1 AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
-      [pageId, ctx.workspaceId],
-    )
-    if (row === null || !can(await effectiveCaps(tx, ctx, pageId), 'view')) return null
-    // 동기화 블록 사본은 요청자가 원본을 볼 수 있을 때만 원본의 글로 편다(SB-5 · ⑲)
-    return { title: plainTitleOf(row.properties), doc: await expandSyncedForReader(tx, ctx, await readBodyIn(tx, ctx, pageId)) }
-  })
+  return withReadTransaction((tx) => readAskPageIn(tx, ctx, pageId))
 }

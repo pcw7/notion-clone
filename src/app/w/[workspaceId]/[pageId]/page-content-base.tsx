@@ -53,6 +53,7 @@ import { DuplicatePageButton } from './duplicate-page-button'
 import { CopyMarkdownButton } from './copy-markdown-button'
 import { TranslatePageButton } from './translate-page-button'
 import { AiChatMenuLink } from './ai-chat-menu-link'
+import { AiInstructionsMenuRow } from './ai-instructions-menu-row'
 import { DeletePageButton } from './delete-page-button'
 import { NoAccess } from './no-access-lazy'
 import { LockButton } from './lock-button'
@@ -394,6 +395,8 @@ export async function PageContentBase({
             {access === 'edit' && aiEntry.state !== 'forbidden' && <TranslatePageButton workspaceId={workspaceId} pageId={page.id} ai={aiEntry} />}
             {/* AI 와 이 페이지 대화(AI-6 · F-10-17) — 볼 수 있는 사람 모두(게스트는 AI 를 쓰지 않는다) · 채팅 화면으로 가는 링크뿐 */}
             {aiEntry.state !== 'forbidden' && <AiChatMenuLink workspaceId={workspaceId} pageId={page.id} />}
+            {/* 내 AI 지시로 쓰기 · 해제(IN-1 · F-10-22) — AI 를 지금 쓸 수 있을 때만(꺼짐 · 게스트 · 공급자 없음에는 없다) · 상태는 메뉴를 열 때 받는다 */}
+            {aiEntry.state === 'ready' && <AiInstructionsMenuRow key={page.id} workspaceId={workspaceId} pageId={page.id} />}
             {history && <PageHistoryButton workspaceId={workspaceId} pageId={page.id} />}
             {/* 업데이트 및 분석(4d-3 · F-11-04 · VA-2) — 볼 수 있는 사람 모두 · 행도. 분석 탭은 고칠 수 있는 사람만 — 기록과 같은 문(`edit_content` ·
                 정본 §3.8 [보강 VA-0] ⑦)이라 그 판정을 그대로 쓴다(한 번 덜 묻는다 · 같음은 `page-view.db.test.ts` ⑥ 이 지킨다) */}

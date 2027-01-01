@@ -27,6 +27,7 @@ import { ASK_LINE_MAX, ASK_MIN_CONTEXT, type AskPage } from './ask-prompt.ts'
 import {
   CHAT_FILE_SOURCES_MAX,
   CHAT_FILES_PER_MESSAGE,
+  CHAT_INSTRUCTIONS_MAX,
   CHAT_MAX_SOURCES,
   CHAT_MENTIONS_MAX,
   CHAT_QUESTION_MAX,
@@ -45,8 +46,6 @@ import { pdfPageAt } from './file-extract.ts'
 import { readModelField } from './models.ts'
 import type { ChatImagePart, ChatMessage } from './provider.ts'
 
-/** 내 AI 지시에서 싣는 글자(F-10-22 *"길이 상한"*). */
-export const CHAT_INSTRUCTIONS_MAX = 1500
 /** 검색이 찾은 출처 한 페이지의 글자(구절들과 둘째부터의 머리 줄을 합한 것 — QA-1 의 발췌 하나와 같은 몫). */
 export const CHAT_SOURCE_MAX = 600
 /** `@` 페이지 하나의 글자(QA-0 ⑤ — 사람이 고른 것이라 검색 결과의 두 배). */
@@ -526,13 +525,17 @@ export function hasGrounding(context: ChatContext): boolean {
   return [...(context.scopePages ?? []), ...(context.mentions ?? [])].some((p) => sourceLines(p.page.doc).length > 0)
 }
 
-/** 내 AI 지시의 글 — 원문의 평문(평문 복사와 같은 꼴 · 빈 줄 빼고 · 줄마다 자르지 않는다) · 1,500자. */
-export function instructionsTextOf(page: AskPage): string {
-  const text = plainTextForBlocks(page.doc.blocks)
+/** 내 AI 지시의 자르기 전 글 — 원문의 평문(평문 복사와 같은 꼴 · 빈 줄 빼고 · 줄마다 자르지 않는다). "길다" 안내의 셈도 이 글이다. */
+export function instructionsPlainOf(page: AskPage): string {
+  return plainTextForBlocks(page.doc.blocks)
     .split('\n')
     .filter((t) => t.trim() !== '')
     .join('\n')
-  return clip(text, CHAT_INSTRUCTIONS_MAX)
+}
+
+/** 내 AI 지시에서 싣는 글 — 앞 1,500자. */
+export function instructionsTextOf(page: AskPage): string {
+  return clip(instructionsPlainOf(page), CHAT_INSTRUCTIONS_MAX)
 }
 
 // ── 메시지 ────────────────────────────────────────────────────────────

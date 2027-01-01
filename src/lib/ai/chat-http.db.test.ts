@@ -25,7 +25,9 @@ import { textRun } from '../contracts/rich-text.ts'
 import { query } from '../db/pool.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { grantAccess, revokeAccess } from '../permissions/acl.ts'
+import pg from 'pg'
 import { freshAiDay } from '../testing/ai-day.ts'
+import { readAskPage } from './ask-context.ts'
 import { createUser, joinAs, makeFixture, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { FAKE_AI_KEY, FAKE_AI_MODEL, fakeAnswer, startFakeAiProvider, type FakeAiProvider } from '../testing/fake-ai-provider.ts'
 import { aiChatResponse } from './chat-http.ts'
@@ -37,6 +39,7 @@ import {
   deleteChatSession,
   getChatSession,
   listChatSessions,
+  readChatInstructions,
   renameChatSession,
   setAiInstructionsPage,
 } from './chat-store.ts'
@@ -321,7 +324,7 @@ describe('⑧ 내 AI 지시', () => {
     if (skipReason) return t.skip(skipReason)
     const { owner, member } = await aiWorkspace()
     const shared = await pageWith(owner, '팀 지시 해적', ['해적 말투로 답한다'])
-    assert.deepEqual(await aiInstructionsViewFor(member.ctx), { pageId: null, title: null, state: 'none', otherEditors: 0 })
+    assert.deepEqual(await aiInstructionsViewFor(member.ctx), { pageId: null, title: null, state: 'none', otherEditors: 0, chars: 0 })
     const set = await setAiInstructionsPage(member.ctx, shared)
     assert.ok(set.ok && set.value.state === 'ok' && set.value.title === '팀 지시 해적')
     assert.ok(set.value.otherEditors >= 1, `소유자가 고칠 수 있다 — 경고 ${set.value.otherEditors}`)
@@ -336,12 +339,45 @@ describe('⑧ 내 AI 지시', () => {
     assert.ok((await revokeAccess(owner.ctx, shared, { type: 'workspace_everyone' })).ok)
     await events(await call(member, { message: '다시 해적 이야기' }))
     assert.ok(!sentText().includes('해적 말투로 답한다') && !lastSent().slice(1).some((m) => m.content.includes('<standing_instructions>')))
-    assert.equal((await aiInstructionsViewFor(member.ctx))?.state, 'unavailable')
+    const hidden = await aiInstructionsViewFor(member.ctx)
+    assert.deepEqual([hidden?.state, hidden?.chars], ['unavailable', 0], '못 보게 된 페이지는 글자 수도 새지 않는다')
     // 볼 수 없는 페이지는 고를 수 없다 · 해제
     assert.deepEqual(await setAiInstructionsPage(member.ctx, shared), { ok: false, reason: 'not_found' })
     assert.deepEqual(await setAiInstructionsPage(member.ctx, 'nope'), { ok: false, reason: 'invalid_input' })
     const cleared = await setAiInstructionsPage(member.ctx, null)
     assert.ok(cleared.ok && cleared.value.state === 'none')
+  })
+
+  test('★ 글자 수(IN-1)는 자르기 전의 것 · 대화가 부르는 길은 글을 더 읽지 않는다(질의 수)', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await aiWorkspace()
+    const lines = ['가'.repeat(1000), '', '나'.repeat(1000)]
+    const long = await pageWith(owner, '긴 지시', lines)
+    const set = await setAiInstructionsPage(member.ctx, long)
+    assert.ok(set.ok && set.value.chars === 2001, '빈 줄을 뺀 두 줄과 줄바꿈 하나')
+    assert.equal((await aiInstructionsViewFor(member.ctx))?.chars, 2001)
+
+    const proto = pg.Client.prototype as unknown as { query: (...args: unknown[]) => unknown }
+    const original = proto.query
+    const counted = async (work: () => Promise<unknown>): Promise<number> => {
+      let queries = 0
+      proto.query = function (this: unknown, ...args: unknown[]) {
+        queries += 1
+        return original.apply(this, args)
+      }
+      try {
+        await work()
+      } finally {
+        proto.query = original
+      }
+      return queries
+    }
+    const page = await counted(() => readAskPage(member.ctx, long))
+    // 대화 — 설정 한 줄(BEGIN · SELECT · COMMIT) + 페이지 한 번 읽기. 글자를 세려고 다시 읽지 않는다
+    assert.equal(await counted(() => readChatInstructions(member.ctx)), 3 + page)
+    const titleOnly = await counted(() => aiInstructionsViewFor(member.ctx, { countChars: false }))
+    const withChars = await counted(() => aiInstructionsViewFor(member.ctx))
+    assert.ok(titleOnly < withChars, `세지 않는 길(채팅 화면)은 본문을 읽지 않는다 — ${titleOnly} < ${withChars}`)
   })
 
   test('★ 새 페이지로 만들기 — 그 사람의 개인 페이지 "내 AI 지시"(틀) · 경고 없음 · 다음 턴에 실린다 · 채팅에만', async (t) => {
