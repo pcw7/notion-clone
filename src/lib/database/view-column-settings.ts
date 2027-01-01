@@ -7,7 +7,7 @@
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
-import { withCommandTransaction } from '../db/tx.ts'
+import { withCommandTransaction, type Tx } from '../db/tx.ts'
 import { orderKeyBetween } from '../block/order-key.ts'
 import { touchPersonalView } from './view-owner.ts'
 import { canCalculateColumn, isCalculation } from './calculations.ts'
@@ -26,6 +26,28 @@ export type SetColumnInput = {
   /** 날짜 · 시간 표시 형식(DF-1) — 날짜 · 만든 · 고친 시각 열만. `null` 이나 기본 이름이면 NULL 로 적는다. */
   readonly dateFormat?: unknown
   readonly timeFormat?: unknown
+}
+
+/**
+ * 뷰의 열 하나(살아 있는 속성) — 보이기를 고치는 길(데이터베이스 뷰 · 관련 데이터베이스 탭)이 같이 묻는다. 이 뷰의 열이 아니면 `not_found`.
+ *
+ * F-04-12 엣지 케이스: *"title 프로퍼티 숨김 시도 → 거부(페이지 진입 경로 상실)."* 행을 여는 길이 제목 칸이고, 모든 컬럼을 숨긴 표에서도 제목 열은
+ * 남아야 한다(F-04-02: "모든 프로퍼티 숨김 → title 열만 남음"). 화면이 메뉴를 숨기는 것과 별개로 여기서 막는다 — API 로 직접 부르면 화면의 규칙은 없다.
+ */
+export async function columnFor(
+  tx: Tx,
+  viewId: string,
+  propertyId: string,
+  visible: boolean | undefined,
+): Promise<{ readonly type: string; readonly config: unknown } | 'not_found' | 'title_required'> {
+  const column = await tx.queryMaybe<{ type: string; config: unknown }>(
+    `SELECT p.type::text AS type, p.config
+       FROM view_property vp JOIN property p ON p.id = vp.property_id
+      WHERE vp.view_id = $1 AND vp.property_id = $2 AND p.deleted_at IS NULL`,
+    [viewId, propertyId],
+  )
+  if (column === null) return 'not_found'
+  return visible === false && column.type === 'title' ? 'title_required' : column
 }
 
 /**
@@ -55,18 +77,8 @@ export async function setViewColumn(
     if (isFailure(gate)) return gate
     if (gate.type === 'dashboard') return fail('unsupported_type') // 대시보드는 보이는 속성이 없다(DB-1)
 
-    const existing = await tx.queryMaybe<{ type: string; config: unknown }>(
-      `SELECT p.type::text AS type, p.config
-         FROM view_property vp JOIN property p ON p.id = vp.property_id
-        WHERE vp.view_id = $1 AND vp.property_id = $2 AND p.deleted_at IS NULL`,
-      [viewId, propertyId],
-    )
-    if (existing === null) return fail('not_found')
-    // F-04-12 엣지 케이스: *"title 프로퍼티 숨김 시도 → 거부(페이지 진입 경로 상실)."*
-    // 행을 여는 길이 제목 칸이고, 모든 컬럼을 숨긴 표에서도 제목 열은 남아야 한다
-    // (F-04-02: "모든 프로퍼티 숨김 → title 열만 남음"). 화면이 메뉴를 숨기는 것과
-    // 별개로 여기서 막는다 — API 로 직접 부르면 화면의 규칙은 없다.
-    if (input.visible === false && existing.type === 'title') return fail('title_required')
+    const existing = await columnFor(tx, viewId, propertyId, input.visible)
+    if (typeof existing === 'string') return fail(existing)
     // 집계 함수는 그 타입이 고를 수 있는 것만(04 *"사용 가능 함수는 프로퍼티 타입에 의존한다"*) — 셀이 아닌 열(relation · rollup ·
     // 고유 ID)은 아직 없다.
     if (
