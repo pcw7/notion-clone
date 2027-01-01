@@ -745,7 +745,7 @@ export function SearchOverlayBody({
                       <span data-testid="search-result-verified" title="검증됨" className="ml-1.5 text-xs text-emerald-600">✓</span>
                     )}
                     {row.verification === 'expired' && (
-                      <span data-testid="search-result-expired" className="ml-1.5 text-xs text-amber-600">만료</span>
+                      <span data-testid="search-result-expired" className="ml-1.5 text-xs text-warning">만료</span>
                     )}
                   </span>
 
@@ -786,13 +786,13 @@ export function SearchOverlayBody({
         )}
 
         {mode.kind === 'plan_required' && (
-          <p role="alert" data-testid="search-plan-required" className="px-4 py-6 text-sm text-amber-700 dark:text-amber-400">
+          <p role="alert" data-testid="search-plan-required" className="px-4 py-6 text-sm text-warning">
             {TEAMSPACE_PLAN_NOTE} 팀스페이스 필터를 풀어 보세요.
           </p>
         )}
 
         {mode.kind === 'error' && (
-          <p role="alert" className="px-4 py-6 text-sm text-red-600 dark:text-red-400">
+          <p role="alert" className="px-4 py-6 text-sm text-danger">
             검색하지 못했습니다. 잠시 뒤 다시 시도하세요.
           </p>
         )}

@@ -478,7 +478,7 @@ export function AutofillPanel({
             </p>
           )}
           {autofillWarningText(status) !== null && (
-            <p className="text-xs text-amber-700 dark:text-amber-300" data-testid="autofill-status-warning">
+            <p className="text-xs text-warning" data-testid="autofill-status-warning">
               {autofillWarningText(status)}
             </p>
           )}
@@ -498,7 +498,7 @@ export function AutofillPanel({
 
       <div className="flex justify-end gap-1 px-1">
         {current !== null && (
-          <button type="button" data-testid="autofill-off" disabled={busy || running} onClick={() => void save(null)} className={`${BUTTON} mr-auto text-red-600 dark:text-red-300`}>
+          <button type="button" data-testid="autofill-off" disabled={busy || running} onClick={() => void save(null)} className={`${BUTTON} mr-auto text-danger`}>
             끄기
           </button>
         )}
@@ -532,7 +532,7 @@ export function AutofillPanel({
                     type="button"
                     data-testid="autofill-cancel"
                     onClick={() => run.current?.abort()}
-                    className={`${BUTTON} text-red-600 dark:text-red-300`}
+                    className={`${BUTTON} text-danger`}
                   >
                     멈추기
                   </button>
@@ -571,7 +571,7 @@ export function AutofillPanel({
       )}
 
       {error !== null && (
-        <p role="alert" data-testid="autofill-error" className="px-1 text-xs text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="autofill-error" className="px-1 text-xs text-danger">
           {error}
         </p>
       )}

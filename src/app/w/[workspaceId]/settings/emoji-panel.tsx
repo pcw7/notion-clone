@@ -289,7 +289,7 @@ export function EmojiPanel({ workspaceId, initial, canCreate }: { workspaceId: s
                 </form>
               ) : confirming === emoji.id ? (
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="min-w-0 flex-1 text-xs text-red-600">{EMOJI_DELETE_CONFIRM}</span>
+                  <span className="min-w-0 flex-1 text-xs text-danger">{EMOJI_DELETE_CONFIRM}</span>
                   <button type="button" data-testid="emoji-delete-confirm" disabled={busy} onClick={() => void remove(emoji)} className={BUTTON}>
                     지우기
                   </button>
@@ -340,7 +340,7 @@ export function EmojiPanel({ workspaceId, initial, canCreate }: { workspaceId: s
       )}
 
       {error !== null && (
-        <p role="alert" data-testid="emoji-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="emoji-error" className="text-xs text-danger">
           {error}
         </p>
       )}

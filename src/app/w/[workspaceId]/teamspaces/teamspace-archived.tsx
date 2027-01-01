@@ -96,7 +96,7 @@ export function TeamspaceArchived({ workspaceId, initialRows }: { workspaceId: s
         ))}
       </ul>
       {error && (
-        <p role="alert" data-testid="teamspace-archived-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="teamspace-archived-error" className="text-xs text-danger">
           {error}
         </p>
       )}

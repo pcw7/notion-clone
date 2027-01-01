@@ -99,7 +99,7 @@ export function LeavePageButton({ workspaceId, pageId }: { workspaceId: string; 
                 data-testid="page-leave-confirm"
                 disabled={busy}
                 onClick={() => void leave()}
-                className="rounded border border-red-300 px-2 py-1 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+                className="rounded border border-red-300 px-2 py-1 text-xs text-danger disabled:opacity-40 dark:border-red-800"
               >
                 나가기
               </button>
@@ -109,7 +109,7 @@ export function LeavePageButton({ workspaceId, pageId }: { workspaceId: string; 
             </button>
           </span>
           {error && (
-            <p role="alert" data-testid="page-leave-error" className="whitespace-normal text-red-600">
+            <p role="alert" data-testid="page-leave-error" className="whitespace-normal text-danger">
               {error}
             </p>
           )}

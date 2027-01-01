@@ -62,7 +62,7 @@ export function RequestMessageField({
       />
       <span
         data-testid="access-request-message-count"
-        className={`text-right text-xs ${tooLong ? 'text-red-600 dark:text-red-400' : 'text-neutral-400'}`}
+        className={`text-right text-xs ${tooLong ? 'text-danger' : 'text-neutral-400'}`}
       >
         {requestMessageCounter(trimmed === null ? 0 : [...trimmed].length, REQUEST_MESSAGE_MAX)}
       </span>

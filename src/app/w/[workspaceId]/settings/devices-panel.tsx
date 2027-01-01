@@ -176,7 +176,7 @@ export function DevicesPanel({ workspaceId, devices, now }: DevicesPanelProps) {
         <p
           role={status.kind === 'error' ? 'alert' : 'status'}
           data-testid="devices-status"
-          className={`text-xs ${status.kind === 'error' ? 'text-red-600 dark:text-red-400' : 'text-neutral-500'}`}
+          className={`text-xs ${status.kind === 'error' ? 'text-danger' : 'text-neutral-500'}`}
         >
           {status.text}
         </p>

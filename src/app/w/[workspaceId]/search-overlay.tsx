@@ -339,7 +339,7 @@ export function SearchOverlay({
             setNotice={setNotice}
           />
         ) : failed ? (
-          <p role="alert" data-testid="search-body-failed" className="px-4 py-6 text-sm text-red-600 dark:text-red-400">
+          <p role="alert" data-testid="search-body-failed" className="px-4 py-6 text-sm text-danger">
             불러오지 못했습니다 — 닫았다 열면 다시 시도합니다
           </p>
         ) : (

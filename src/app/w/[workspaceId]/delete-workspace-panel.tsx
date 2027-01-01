@@ -44,7 +44,7 @@ export function DeleteWorkspacePanel({ workspaceId, workspaceName }: { workspace
 
   return (
     <section data-testid="delete-workspace-panel" className="mt-8 rounded-lg border border-red-200 p-4 dark:border-red-900">
-      <h2 className="text-sm font-semibold text-red-600">워크스페이스 삭제</h2>
+      <h2 className="text-sm font-semibold text-danger">워크스페이스 삭제</h2>
       {!asking ? (
         <button type="button" data-testid="delete-workspace-button" onClick={() => setAsking(true)} className={`mt-2 ${SMALL}`}>
           워크스페이스 삭제
@@ -68,7 +68,7 @@ export function DeleteWorkspacePanel({ workspaceId, workspaceName }: { workspace
               data-testid="delete-workspace-confirm"
               disabled={busy || typed !== workspaceName}
               onClick={() => void remove()}
-              className="rounded border border-red-300 px-2 py-1 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+              className="rounded border border-red-300 px-2 py-1 text-xs text-danger disabled:opacity-40 dark:border-red-800"
             >
               워크스페이스 삭제
             </button>
@@ -88,7 +88,7 @@ export function DeleteWorkspacePanel({ workspaceId, workspaceName }: { workspace
         </div>
       )}
       {error && (
-        <p role="alert" data-testid="delete-workspace-error" className="mt-2 text-xs text-red-600">
+        <p role="alert" data-testid="delete-workspace-error" className="mt-2 text-xs text-danger">
           {error}
         </p>
       )}

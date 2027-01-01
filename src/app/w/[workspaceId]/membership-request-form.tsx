@@ -73,7 +73,7 @@ export function MembershipRequestForm({ workspaceId, initialPending }: { workspa
         </button>
       </div>
       {error !== null && (
-        <p role="alert" data-testid="membership-request-error" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="membership-request-error" className="text-sm text-danger">
           {error}
         </p>
       )}

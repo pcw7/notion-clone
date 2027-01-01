@@ -159,7 +159,7 @@ export function PageCoverProvider({
 function CoverError({ error }: { error: string | null }) {
   if (error === null) return null
   return (
-    <p role="alert" className="text-sm text-red-600">
+    <p role="alert" className="text-sm text-danger">
       {error}
     </p>
   )
@@ -532,7 +532,7 @@ function CoverPicker({
             className="rounded border border-neutral-300 bg-transparent px-2 py-1 text-sm dark:border-neutral-700"
           />
           {urlError !== null && (
-            <p role="alert" className="text-xs text-red-600">
+            <p role="alert" className="text-xs text-danger">
               {urlError}
             </p>
           )}
@@ -606,7 +606,7 @@ function UploadPanel({ workspaceId, onPick }: { workspaceId: string; onPick(next
       />
       <p className="text-xs text-neutral-500">PNG · JPEG · GIF · WebP, 5MB 까지. 가로로 넓은 그림(1500px 이상)이 잘 맞습니다.</p>
       {error !== null && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}

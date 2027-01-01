@@ -44,7 +44,7 @@ export function LeavePanel({ workspaceId, guest }: { workspaceId: string; guest:
 
   return (
     <section data-testid="leave-panel" className="mt-8 rounded-lg border border-red-200 p-4 dark:border-red-900">
-      <h2 className="text-sm font-semibold text-red-600">이 워크스페이스에서 나가기</h2>
+      <h2 className="text-sm font-semibold text-danger">이 워크스페이스에서 나가기</h2>
       {!asking ? (
         <button type="button" data-testid="leave-button" disabled={busy} onClick={() => setAsking(true)} className={`mt-2 ${SMALL}`}>
           나가기
@@ -58,7 +58,7 @@ export function LeavePanel({ workspaceId, guest }: { workspaceId: string; guest:
               data-testid="leave-confirm"
               disabled={busy}
               onClick={() => void leave()}
-              className="rounded border border-red-300 px-2 py-1 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+              className="rounded border border-red-300 px-2 py-1 text-xs text-danger disabled:opacity-40 dark:border-red-800"
             >
               정말 나가기
             </button>
@@ -69,7 +69,7 @@ export function LeavePanel({ workspaceId, guest }: { workspaceId: string; guest:
         </div>
       )}
       {error && (
-        <p role="alert" data-testid="leave-error" className="mt-2 text-xs text-red-600">
+        <p role="alert" data-testid="leave-error" className="mt-2 text-xs text-danger">
           {error}
         </p>
       )}

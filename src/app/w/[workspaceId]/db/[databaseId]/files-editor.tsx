@@ -208,7 +208,7 @@ export function FilesEditor({
           </p>
         )}
         {message !== null && (
-          <p role="alert" data-testid="db-files-message" className="px-2 pb-1 text-xs text-red-600">
+          <p role="alert" data-testid="db-files-message" className="px-2 pb-1 text-xs text-danger">
             {message}
           </p>
         )}

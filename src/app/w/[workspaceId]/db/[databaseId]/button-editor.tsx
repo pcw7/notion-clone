@@ -108,7 +108,7 @@ export function ButtonEditForm({
         forButton
       />
       {error !== null && (
-        <p role="alert" data-testid="db-button-editor-error" className="text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-button-editor-error" className="text-danger">
           {error}
         </p>
       )}

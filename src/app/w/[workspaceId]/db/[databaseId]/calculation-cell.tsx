@@ -121,7 +121,7 @@ export function CalculationCell({
             </button>
           ))}
           {error && (
-            <p role="alert" className="px-2 py-1 text-xs text-red-600">
+            <p role="alert" className="px-2 py-1 text-xs text-danger">
               {error}
             </p>
           )}

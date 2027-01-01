@@ -228,7 +228,7 @@ export function AnswerMessage({
           )}
           {m.status === 'stopped' && <span className={NOTE}>멈췄습니다</span>}
           {m.status === 'failed' && (
-            <span data-testid="ai-chat-failed" role="alert" className="text-xs text-red-600 dark:text-red-400">
+            <span data-testid="ai-chat-failed" role="alert" className="text-xs text-danger">
               {failureNote ?? 'AI 가 답하지 못했습니다.'}
             </span>
           )}

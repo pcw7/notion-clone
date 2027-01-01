@@ -72,7 +72,7 @@ export function AutomationPanel(props: {
           </span>
         )}
         {badge.attention > 0 && (
-          <span data-testid="db-automations-attention" className="font-semibold text-amber-600">
+          <span data-testid="db-automations-attention" className="font-semibold text-warning">
             !
           </span>
         )}

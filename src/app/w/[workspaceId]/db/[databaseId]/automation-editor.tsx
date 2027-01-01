@@ -300,7 +300,7 @@ export function AutomationEditor({
                             aria-label="이 옵션 빼기"
                             data-testid="db-automation-condition-more-remove"
                             onClick={() => updateTrigger(index, { ...trigger, more: trigger.more.filter((_, i) => i !== at) })}
-                            className="px-1 text-neutral-400 hover:text-red-600"
+                            className="px-1 text-neutral-400 hover:text-danger"
                           >
                             ×
                           </button>
@@ -323,7 +323,7 @@ export function AutomationEditor({
                     aria-label="조건 빼기"
                     data-testid="db-automation-condition-remove"
                     onClick={() => updateTrigger(index, { ...trigger, condition: null, more: [] })}
-                    className="px-1 text-neutral-400 hover:text-red-600"
+                    className="px-1 text-neutral-400 hover:text-danger"
                   >
                     ×
                   </button>
@@ -335,7 +335,7 @@ export function AutomationEditor({
                   aria-label="이 트리거 빼기"
                   data-testid="db-automation-trigger-remove"
                   onClick={() => updateTrigger(index, null)}
-                  className="ml-auto px-1 text-neutral-400 hover:text-red-600"
+                  className="ml-auto px-1 text-neutral-400 hover:text-danger"
                 >
                   지우기
                 </button>
@@ -345,7 +345,7 @@ export function AutomationEditor({
         })}
       </ol>
       {scheduled && others > 0 && (
-        <p role="note" data-testid="db-automation-schedule-alone" className="flex flex-wrap items-center gap-1 text-amber-700 dark:text-amber-400">
+        <p role="note" data-testid="db-automation-schedule-alone" className="flex flex-wrap items-center gap-1 text-warning">
           <span>&quot;정한 시각마다&quot; 는 다른 트리거와 함께 쓸 수 없습니다 — 숨긴 트리거 {others}개를 지워야 저장됩니다.</span>
           <button
             type="button"
@@ -409,7 +409,7 @@ export function AutomationEditor({
       />
 
       {error !== null && (
-        <p role="alert" data-testid="db-automation-editor-error" className="text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-automation-editor-error" className="text-danger">
           {error}
         </p>
       )}

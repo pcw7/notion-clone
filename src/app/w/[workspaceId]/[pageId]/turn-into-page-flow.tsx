@@ -83,7 +83,7 @@ export function TurnIntoPageFlow({
       }}
     >
       {'error' in state ? (
-        <span className="text-red-600">{state.error}</span>
+        <span className="text-danger">{state.error}</span>
       ) : single === null ? (
         <span>{state.pages.length}개를 페이지로 바꿨습니다</span>
       ) : (

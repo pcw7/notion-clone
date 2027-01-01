@@ -155,7 +155,7 @@ export function WorkspaceSwitcherMenu({
                 <PersonAvatar userId={account.userId} name={account.name || account.email} avatarUrl={account.avatarUrl} size={18} />
                 <span className="min-w-0 truncate">
                   {account.email}
-                  {label !== null && <span className="ml-1 text-amber-600 dark:text-amber-400">· {label}</span>}
+                  {label !== null && <span className="ml-1 text-warning">· {label}</span>}
                 </span>
               </p>
               <button
@@ -228,7 +228,7 @@ export function WorkspaceSwitcherMenu({
 
       <hr className="my-1 border-neutral-200 dark:border-neutral-800" />
       {error !== null && (
-        <p role="alert" data-testid="switcher-error" className="px-2 py-1 text-xs text-red-600">
+        <p role="alert" data-testid="switcher-error" className="px-2 py-1 text-xs text-danger">
           {error}
         </p>
       )}

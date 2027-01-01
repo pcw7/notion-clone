@@ -48,7 +48,7 @@ export default function ConfirmEditor({ p, value, onChange }: { p: string; value
         className={`${BOX} resize-y`}
       />
       {empty && (
-        <p id={note} data-testid={`${p}-confirm-text-note`} className="text-amber-700 dark:text-amber-400">
+        <p id={note} data-testid={`${p}-confirm-text-note`} className="text-warning">
           물음을 적어야 저장됩니다(300자까지).
         </p>
       )}

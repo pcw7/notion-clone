@@ -86,7 +86,7 @@ export function RowTitle({
         typography="text-3xl font-bold tracking-tight"
       />
       {error && (
-        <p role="alert" data-testid={`${testId}-error`} className="mt-1 text-sm text-red-600">
+        <p role="alert" data-testid={`${testId}-error`} className="mt-1 text-sm text-danger">
           {error}
         </p>
       )}

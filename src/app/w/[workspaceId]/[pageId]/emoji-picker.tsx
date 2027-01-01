@@ -263,7 +263,7 @@ export function EmojiPicker({
           <div ref={listRef} id={listId} role="listbox" aria-label="이모지" className="max-h-72 overflow-auto">
             {catalog === null && !failed && <p className="px-1 py-2 text-sm text-neutral-500">이모지를 불러오는 중…</p>}
             {failed && (
-              <p role="alert" className="flex items-center gap-2 px-1 py-2 text-sm text-red-600">
+              <p role="alert" className="flex items-center gap-2 px-1 py-2 text-sm text-danger">
                 이모지 목록을 불러오지 못했습니다.
                 <button
                   type="button"
@@ -426,7 +426,7 @@ function ImagePanel({ workspaceId, onPickImage }: { workspaceId: string; onPickI
         </button>
       </form>
       {error !== null && (
-        <p role="alert" data-testid="icon-image-error" className="text-sm text-red-600">
+        <p role="alert" data-testid="icon-image-error" className="text-sm text-danger">
           {error}
         </p>
       )}

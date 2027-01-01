@@ -181,7 +181,7 @@ export function ApiWebhookSection({ workspaceId, tokenId, tokenExpired }: { work
       )}
 
       {error !== null && (
-        <p role="alert" data-testid="api-webhook-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="api-webhook-error" className="text-xs text-danger">
           {error}
         </p>
       )}
@@ -323,7 +323,7 @@ function WebhookItem({
 
       {confirming ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="min-w-0 flex-1 text-xs text-red-600">{API_WEBHOOK_REMOVE_CONFIRM}</span>
+          <span className="min-w-0 flex-1 text-xs text-danger">{API_WEBHOOK_REMOVE_CONFIRM}</span>
           <button
             type="button"
             data-testid="api-webhook-remove-confirm"
@@ -427,7 +427,7 @@ function WebhookItem({
                     {shortTime(d.lastAttemptAt ?? d.occurredAt)}
                   </span>
                   <span>{webhookEventLabel(d.type)}</span>
-                  <span data-testid="api-webhook-log-outcome" className={d.status === 'failed' ? 'text-red-600' : 'text-neutral-600 dark:text-neutral-400'}>
+                  <span data-testid="api-webhook-log-outcome" className={d.status === 'failed' ? 'text-danger' : 'text-neutral-600 dark:text-neutral-400'}>
                     {deliveryOutcome(d)}
                   </span>
                 </li>
@@ -438,7 +438,7 @@ function WebhookItem({
       )}
 
       {error !== null && (
-        <p role="alert" data-testid="api-webhook-item-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="api-webhook-item-error" className="text-xs text-danger">
           {error}
         </p>
       )}

@@ -90,7 +90,7 @@ export function SitePanel({ workspaceId, initialName }: { workspaceId: string; i
         </p>
       )}
       {error !== null && (
-        <p role="alert" data-testid="site-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="site-error" className="text-xs text-danger">
           {error}
         </p>
       )}

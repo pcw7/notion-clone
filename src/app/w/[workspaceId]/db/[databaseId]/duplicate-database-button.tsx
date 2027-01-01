@@ -91,7 +91,7 @@ export function DuplicateDatabaseButton({ workspaceId, databaseId }: { workspace
         </p>
       )}
       {error && (
-        <p role="alert" data-testid="db-duplicate-error" className="max-w-64 text-right text-xs text-red-600">
+        <p role="alert" data-testid="db-duplicate-error" className="max-w-64 text-right text-xs text-danger">
           {error}
         </p>
       )}

@@ -155,7 +155,7 @@ export function OfflinePanel({
           <h3 className="text-sm font-medium">자동 내려받기</h3>
           <p className={NOTE}>이 기기에만 적용됩니다 — 다시 연결될 때마다 즐겨찾기 · 최근 페이지를 내려받고, 더는 아닌 것은 지웁니다.</p>
           {!autoAllowed && (
-            <p data-testid="offline-auto-plan" className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+            <p data-testid="offline-auto-plan" className="mt-1 text-xs text-warning">
               {AUTO_PLAN_NOTE}
             </p>
           )}
@@ -242,7 +242,7 @@ export function OfflinePanel({
                         </span>
                       ))}
                       {item.reasons.length === 0 && (
-                        <span data-testid="offline-item-reason" data-reason="unsent" className="rounded bg-amber-50 px-1 text-[11px] text-amber-700 dark:bg-amber-950 dark:text-amber-400">
+                        <span data-testid="offline-item-reason" data-reason="unsent" className="rounded bg-amber-50 px-1 text-[11px] text-warning dark:bg-amber-950">
                           보낼 편집이 남음
                         </span>
                       )}
@@ -268,7 +268,7 @@ export function OfflinePanel({
             {confirmAll ? (
               <div role="alertdialog" aria-label="모두 지우기" data-testid="offline-remove-all-confirm" className="flex flex-wrap items-center gap-2 text-sm">
                 <span>이 기기에서 {all.length}개를 모두 지울까요?</span>
-                <button type="button" data-testid="offline-remove-all-yes" disabled={busy !== null} onClick={() => void remove('all', 'all')} className={`${BUTTON} text-red-600`}>
+                <button type="button" data-testid="offline-remove-all-yes" disabled={busy !== null} onClick={() => void remove('all', 'all')} className={`${BUTTON} text-danger`}>
                   모두 지우기
                 </button>
                 <button type="button" data-testid="offline-remove-all-cancel" onClick={() => setConfirmAll(false)} className={BUTTON}>

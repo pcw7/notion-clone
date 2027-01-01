@@ -87,7 +87,7 @@ export function TeamspaceAdmin({ workspaceId, initialRows }: { workspaceId: stri
                 {row.archivedAt !== null && <span className="flex-none text-xs text-neutral-500">보관됨</span>}
               </span>
               {row.ownerCount === 0 ? (
-                <span data-testid="teamspace-admin-orphan" className="mt-0.5 block text-xs text-red-600">
+                <span data-testid="teamspace-admin-orphan" className="mt-0.5 block text-xs text-danger">
                   소유자가 없습니다 — 아무도 설정을 고칠 수 없습니다
                 </span>
               ) : (
@@ -115,7 +115,7 @@ export function TeamspaceAdmin({ workspaceId, initialRows }: { workspaceId: stri
         ))}
       </ul>
       {error && (
-        <p role="alert" data-testid="teamspace-admin-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="teamspace-admin-error" className="text-xs text-danger">
           {error}
         </p>
       )}

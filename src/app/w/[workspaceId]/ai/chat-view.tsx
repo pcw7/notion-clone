@@ -693,7 +693,7 @@ export function ChatView({
                         </span>
                       )}
                       {m.skill.truncated === true && (
-                        <span data-testid="ai-chat-message-skill-truncated" className="text-xs text-amber-700 dark:text-amber-400">
+                        <span data-testid="ai-chat-message-skill-truncated" className="text-xs text-warning">
                           {CHAT_SKILL_TRUNCATED_NOTE}
                         </span>
                       )}
@@ -747,7 +747,7 @@ export function ChatView({
                           <PagePicker workspaceId={workspaceId} testId="ai-chat-save-picker" onPick={(p) => void saveAs(m.id, p.id)} onCancel={() => setSavePicking(false)} />
                         )}
                         {saveNote !== null && (
-                          <p data-testid="ai-chat-save-error" role="alert" className="text-red-600 dark:text-red-400">
+                          <p data-testid="ai-chat-save-error" role="alert" className="text-danger">
                             {saveNote}
                           </p>
                         )}
@@ -957,7 +957,7 @@ export function ChatView({
               />
             )}
             {scopeNotice !== null && (
-              <p data-testid="ai-chat-scope-notice" role="status" className="text-xs text-amber-700 dark:text-amber-400">
+              <p data-testid="ai-chat-scope-notice" role="status" className="text-xs text-warning">
                 {scopeNotice}
               </p>
             )}
@@ -1031,12 +1031,12 @@ export function ChatView({
               </p>
             )}
             {failure !== null && (
-              <p data-testid="ai-chat-error" role="alert" className="text-sm text-red-600 dark:text-red-400">
+              <p data-testid="ai-chat-error" role="alert" className="text-sm text-danger">
                 {chatFailureMessage(failure)}
               </p>
             )}
             {notice !== null && (
-              <p data-testid="ai-chat-notice" role="status" className="text-xs text-red-600 dark:text-red-400">
+              <p data-testid="ai-chat-notice" role="status" className="text-xs text-danger">
                 {notice}
               </p>
             )}

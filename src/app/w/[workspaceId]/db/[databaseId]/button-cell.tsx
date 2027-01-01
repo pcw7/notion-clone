@@ -20,8 +20,8 @@ import type { ButtonTone } from './button-messages'
 
 const TONE: Record<ButtonTone, string> = {
   ok: 'text-emerald-700 dark:text-emerald-400',
-  warn: 'text-amber-700 dark:text-amber-400',
-  error: 'text-red-600 dark:text-red-400',
+  warn: 'text-warning',
+  error: 'text-danger',
 }
 
 export function ButtonCell({

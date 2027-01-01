@@ -263,7 +263,7 @@ export function RowPropertyGroup(
         </div>
       )}
       {undoError !== null && (
-        <p role="alert" data-testid="row-layout-undo-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="row-layout-undo-error" className="text-xs text-danger">
           {undoError}
         </p>
       )}

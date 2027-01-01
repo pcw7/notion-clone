@@ -360,7 +360,7 @@ export function AiEditBar({
 
       {ready && state.phase === 'error' && state.failure !== null && (
         <div className="flex flex-wrap items-center gap-2">
-          <p data-testid="ai-edit-error" role="alert" className="flex-1 text-red-600 dark:text-red-400">
+          <p data-testid="ai-edit-error" role="alert" className="flex-1 text-danger">
             {state.failure.kind === 'too_long' ? AI_EDIT_TOO_LONG : askFailureMessage(state.failure)}
           </p>
           {canRetry(state.failure) && (
@@ -422,7 +422,7 @@ export function AiEditBar({
       )}
 
       {notice !== null && (
-        <p data-testid="ai-edit-notice" role="status" className="text-xs text-red-600 dark:text-red-400">
+        <p data-testid="ai-edit-notice" role="status" className="text-xs text-danger">
           {notice}
         </p>
       )}

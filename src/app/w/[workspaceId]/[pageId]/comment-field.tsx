@@ -328,7 +328,7 @@ export function CommentField({
             className="rounded border border-neutral-300 bg-transparent px-2 py-1 text-xs dark:border-neutral-700"
           />
           {link.error !== null && (
-            <p role="alert" data-testid="comment-link-error" className="text-xs text-red-600 dark:text-red-400">
+            <p role="alert" data-testid="comment-link-error" className="text-xs text-danger">
               {link.error}
             </p>
           )}

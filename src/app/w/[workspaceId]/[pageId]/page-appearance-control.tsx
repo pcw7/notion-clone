@@ -117,7 +117,7 @@ export function PageAppearanceControl({ workspaceId, pageId, initial }: { worksp
         )
       })}
       {error !== null && (
-        <p role="alert" className="px-2 py-1 text-xs text-red-600">
+        <p role="alert" className="px-2 py-1 text-xs text-danger">
           {error}
         </p>
       )}

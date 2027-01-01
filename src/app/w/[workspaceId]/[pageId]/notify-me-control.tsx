@@ -118,7 +118,7 @@ export function NotifyMeControl({
         <p
           role="alert"
           data-testid="notify-me-error"
-          className="px-2 py-1 text-xs text-red-600"
+          className="px-2 py-1 text-xs text-danger"
         >
           {error}
         </p>

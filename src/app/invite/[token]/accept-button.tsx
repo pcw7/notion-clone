@@ -47,7 +47,7 @@ export function AcceptInviteButton({ token, role, link = false }: { token: strin
         {acceptLabel(role, busy, link)}
       </button>
       {error && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}

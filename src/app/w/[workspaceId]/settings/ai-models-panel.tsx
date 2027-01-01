@@ -98,7 +98,7 @@ export function AiModelsPanel({ workspaceId, initial }: { workspaceId: string; i
       <h3 className="text-xs font-medium">모델</h3>
       <p className={NOTE}>멤버가 AI 채팅에서 고를 수 있는 모델을 더하고, 편집기의 AI 와 채팅의 &ldquo;자동&rdquo; 이 쓸 기본 모델을 정합니다.</p>
       {initial.source === 'fallback' && (
-        <p data-testid="ai-models-fallback" role="status" className="text-xs text-amber-700 dark:text-amber-400">
+        <p data-testid="ai-models-fallback" role="status" className="text-xs text-warning">
           AI 서비스의 모델 목록을 받지 못했습니다 — 자동 모델만 보입니다. 잠시 뒤 다시 여세요.
         </p>
       )}
@@ -162,7 +162,7 @@ export function AiModelsPanel({ workspaceId, initial }: { workspaceId: string; i
           <p
             data-testid={message.ok ? 'ai-models-saved' : 'ai-models-error'}
             role={message.ok ? 'status' : 'alert'}
-            className={`text-xs ${message.ok ? 'text-neutral-500' : 'text-red-600 dark:text-red-400'}`}
+            className={`text-xs ${message.ok ? 'text-neutral-500' : 'text-danger'}`}
           >
             {message.text}
           </p>

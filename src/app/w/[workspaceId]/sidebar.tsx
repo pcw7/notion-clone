@@ -955,7 +955,7 @@ export function Sidebar({
                 <p
                   role={note.tone === 'error' ? 'alert' : 'status'}
                   data-testid="sidebar-note"
-                  className={`px-2 text-xs ${note.tone === 'error' ? 'text-red-600' : 'text-neutral-500'}`}
+                  className={`px-2 text-xs ${note.tone === 'error' ? 'text-danger' : 'text-neutral-500'}`}
                 >
                   {note.text}
                 </p>

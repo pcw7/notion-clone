@@ -280,7 +280,7 @@ export function MemberPanel({
                 </span>
               </span>
               {m.expired === true && (
-                <span data-testid="member-expired" className="text-xs text-red-600">
+                <span data-testid="member-expired" className="text-xs text-danger">
                   {m.expiryBlocked === true ? EXPIRY_BLOCKED_NOTICE : EXPIRED_NOTICE}
                 </span>
               )}
@@ -323,7 +323,7 @@ export function MemberPanel({
                       data-testid="member-remove-confirm"
                       disabled={busy}
                       onClick={() => void send(m, { method: 'DELETE' })}
-                      className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+                      className="rounded border border-red-300 px-2 py-0.5 text-xs text-danger disabled:opacity-40 dark:border-red-800"
                     >
                       정말 내보내기
                     </button>
@@ -343,7 +343,7 @@ export function MemberPanel({
         </p>
       )}
       {error && (
-        <p role="alert" data-testid="member-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="member-error" className="text-xs text-danger">
           {error}
         </p>
       )}

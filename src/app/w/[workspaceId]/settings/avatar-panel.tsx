@@ -129,7 +129,7 @@ export function AvatarPanel({ workspaceId, userId, name, avatarUrl }: { workspac
           data-testid="avatar-status"
           data-kind={status.kind}
           role={status.kind === 'error' ? 'alert' : 'status'}
-          className={`text-xs ${status.kind === 'error' ? 'text-red-600 dark:text-red-400' : 'text-neutral-600 dark:text-neutral-400'}`}
+          className={`text-xs ${status.kind === 'error' ? 'text-danger' : 'text-neutral-600 dark:text-neutral-400'}`}
         >
           {status.text}
         </p>

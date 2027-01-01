@@ -179,7 +179,7 @@ export function EquationEditor({ inline = false, initial, top, left, width, onSa
         />
       )}
       {preview !== null && !preview.ok && (
-        <p data-testid="equation-preview-error" role="status" className="text-xs text-red-600 dark:text-red-400">
+        <p data-testid="equation-preview-error" role="status" className="text-xs text-danger">
           {preview.message}
         </p>
       )}

@@ -893,12 +893,12 @@ export function DatabaseGallery(props: {
       )}
 
       {error && (
-        <p role="alert" data-testid="db-error" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-error" className="text-sm text-danger">
           {error}
         </p>
       )}
       {notice && (
-        <p role="status" data-testid="db-notice" className="text-sm text-amber-700 dark:text-amber-300">
+        <p role="status" data-testid="db-notice" className="text-sm text-warning">
           {notice}
         </p>
       )}

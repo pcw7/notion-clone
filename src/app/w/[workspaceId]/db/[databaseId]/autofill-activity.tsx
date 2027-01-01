@@ -60,7 +60,7 @@ export function AutofillActivityList({
               data-testid="autofill-activity-item"
               data-origin={a.origin}
               data-status={a.status}
-              className={`text-xs tabular-nums ${a.status === 'failed' ? 'text-amber-700 dark:text-amber-300' : 'text-neutral-600 dark:text-neutral-300'}`}
+              className={`text-xs tabular-nums ${a.status === 'failed' ? 'text-warning' : 'text-neutral-600 dark:text-neutral-300'}`}
             >
               {activityText(a)}
             </li>

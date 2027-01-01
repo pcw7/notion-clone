@@ -366,7 +366,7 @@ export function SelectEditor({
                   return true
                 })
               }
-              className="rounded px-2 py-1 text-left text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
+              className="rounded px-2 py-1 text-left text-xs text-danger hover:bg-red-50 dark:hover:bg-red-950"
             >
               옵션 지우기
             </button>

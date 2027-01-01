@@ -103,7 +103,7 @@ export function PropertyDescriptionForm({
         className={AREA}
       />
       {error !== null && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}
@@ -202,7 +202,7 @@ export function DatabaseDescriptionEditor({
         className={AREA}
       />
       {error !== null && (
-        <p role="alert" data-testid="db-description-error" className="mt-1 text-sm text-red-600">
+        <p role="alert" data-testid="db-description-error" className="mt-1 text-sm text-danger">
           {error}
         </p>
       )}

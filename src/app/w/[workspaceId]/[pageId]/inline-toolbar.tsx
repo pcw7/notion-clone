@@ -69,7 +69,7 @@ export function InlineToolbar({
   }
   if (state === 'loading') return <div data-testid="inline-db-tools-loading" aria-busy className="h-7" />
   return (
-    <p role="alert" data-testid="inline-db-tools-failed" className="text-xs text-red-600 dark:text-red-400">
+    <p role="alert" data-testid="inline-db-tools-failed" className="text-xs text-danger">
       도구를 불러오지 못했습니다.{' '}
       <button type="button" onClick={() => setState('loading')} className="rounded px-1 underline underline-offset-2">
         다시

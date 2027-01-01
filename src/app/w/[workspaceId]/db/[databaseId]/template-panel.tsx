@@ -151,7 +151,7 @@ export function TemplatePanel(props: {
                       data-template-id={t.id}
                       disabled={busy}
                       onClick={() => void remove(t)}
-                      className="flex-none rounded px-1.5 py-1 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-red-600 disabled:opacity-40 dark:hover:bg-neutral-800"
+                      className="flex-none rounded px-1.5 py-1 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-danger disabled:opacity-40 dark:hover:bg-neutral-800"
                       aria-label={`${t.title || UNTITLED} 템플릿 지우기`}
                     >
                       버리기
@@ -182,7 +182,7 @@ export function TemplatePanel(props: {
           )}
 
           {error && (
-            <p role="alert" data-testid="db-templates-error" className="px-2 py-1 text-xs text-red-600 dark:text-red-400">
+            <p role="alert" data-testid="db-templates-error" className="px-2 py-1 text-xs text-danger">
               {error}
             </p>
           )}

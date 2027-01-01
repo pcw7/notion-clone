@@ -77,7 +77,7 @@ export function AccountDeletePanel({ workspaceId }: { workspaceId: string }) {
 
   return (
     <section data-testid="account-delete-panel" className="mt-8 rounded-lg border border-red-200 p-4 dark:border-red-900">
-      <h2 className="text-sm font-semibold text-red-600">계정 삭제</h2>
+      <h2 className="text-sm font-semibold text-danger">계정 삭제</h2>
       {!asking ? (
         <button type="button" data-testid="account-delete-open" onClick={() => void open()} className={`mt-2 ${SMALL}`}>
           계정 삭제
@@ -96,7 +96,7 @@ export function AccountDeletePanel({ workspaceId }: { workspaceId: string }) {
                   data-workspace-id={row.id}
                   className="rounded border border-neutral-200 px-2 py-1 text-xs dark:border-neutral-800"
                 >
-                  <strong>{row.name}</strong> — <span className={row.outcome === 'blocked' ? 'text-red-600' : ''}>{outcomeLabel(row.outcome)}</span>
+                  <strong>{row.name}</strong> — <span className={row.outcome === 'blocked' ? 'text-danger' : ''}>{outcomeLabel(row.outcome)}</span>
                   {row.outcome === 'blocked' && (
                     <span className="mt-1 block text-neutral-500">
                       {blockedReason(row)}{' '}
@@ -113,7 +113,7 @@ export function AccountDeletePanel({ workspaceId }: { workspaceId: string }) {
               ))}
             </ul>
           )}
-          <p className="text-xs text-red-600">{ACCOUNT_DELETE_IRREVERSIBLE}</p>
+          <p className="text-xs text-danger">{ACCOUNT_DELETE_IRREVERSIBLE}</p>
           <p className="text-xs text-neutral-500">
             {ACCOUNT_DELETE_EXPORT_HINT}{' '}
             <a href={`/w/${workspaceId}/settings?s=workspace.general`} data-testid="account-delete-export-link" className="underline">
@@ -136,7 +136,7 @@ export function AccountDeletePanel({ workspaceId }: { workspaceId: string }) {
               data-testid="account-delete-confirm"
               disabled={busy || !canConfirmDeletion(rows, typed, email)}
               onClick={() => void remove()}
-              className="rounded border border-red-300 px-2 py-1 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+              className="rounded border border-red-300 px-2 py-1 text-xs text-danger disabled:opacity-40 dark:border-red-800"
             >
               계정 삭제
             </button>
@@ -157,7 +157,7 @@ export function AccountDeletePanel({ workspaceId }: { workspaceId: string }) {
         </div>
       )}
       {error && (
-        <p role="alert" data-testid="account-delete-error" className="mt-2 text-xs text-red-600">
+        <p role="alert" data-testid="account-delete-error" className="mt-2 text-xs text-danger">
           {error}
         </p>
       )}

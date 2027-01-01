@@ -166,7 +166,7 @@ export function PlaceEditor({
           </ul>
         )}
         {message !== null && (
-          <p role="alert" data-testid="db-place-message" className="px-1.5 text-xs text-red-600 dark:text-red-400">
+          <p role="alert" data-testid="db-place-message" className="px-1.5 text-xs text-danger">
             {message}
           </p>
         )}

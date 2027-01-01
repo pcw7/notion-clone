@@ -183,7 +183,7 @@ export function PasswordPanel(props: { workspaceId: string; hasPassword: boolean
       )}
 
       {status !== null && (
-        <p role={status.kind === 'error' ? 'alert' : 'status'} data-testid="password-status" className={`text-xs ${status.kind === 'error' ? 'text-red-600' : 'text-neutral-500'}`}>
+        <p role={status.kind === 'error' ? 'alert' : 'status'} data-testid="password-status" className={`text-xs ${status.kind === 'error' ? 'text-danger' : 'text-neutral-500'}`}>
           {status.text}
         </p>
       )}

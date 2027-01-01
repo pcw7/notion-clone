@@ -704,9 +704,9 @@ export function DatabaseTimeline(props: {
             place={canEditContent ? { start: locateDay, hover: setDropDay, drop: (row, day) => void placeUndated(row, day) } : undefined}
           />
         )}
-        {truncated && <span className="text-amber-700 dark:text-amber-400">행이 많아 일부만 보입니다</span>}
+        {truncated && <span className="text-warning">행이 많아 일부만 보입니다</span>}
         {error !== null && (
-          <span role="alert" className="text-red-600 dark:text-red-400">
+          <span role="alert" className="text-danger">
             {error}
           </span>
         )}
@@ -940,7 +940,7 @@ export function DatabaseTimeline(props: {
         </div>
       </div>
       {notice && (
-        <p role="status" data-testid="db-notice" className="text-sm text-amber-700 dark:text-amber-300">
+        <p role="status" data-testid="db-notice" className="text-sm text-warning">
           {notice}
         </p>
       )}

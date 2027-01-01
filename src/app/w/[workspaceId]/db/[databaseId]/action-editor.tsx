@@ -331,12 +331,12 @@ export function ActionListEditor({
                             ? '실행 전에 묻기'
                             : (OTHER_LABEL[draft.raw.type] ?? draft.raw.type)}
               </span>
-              <button type="button" data-testid={`${p}-action-remove`} onClick={() => update(index, null)} className="text-neutral-500 hover:text-red-600">
+              <button type="button" data-testid={`${p}-action-remove`} onClick={() => update(index, null)} className="text-neutral-500 hover:text-danger">
                 지우기
               </button>
             </div>
             {rowless && actionNeedsRow(toAction(draft)) ? (
-              <p role="note" data-testid={`${p}-needs-row`} className="text-amber-700 dark:text-amber-400">
+              <p role="note" data-testid={`${p}-needs-row`} className="text-warning">
                 정한 시각에는 트리거된 행이 없어 이 액션을 쓸 수 없습니다 — 지우고 다시 넣으세요.
               </p>
             ) : (
@@ -396,7 +396,7 @@ export function ActionListEditor({
                   </select>
                 </label>
                 {draft.templateId !== null && (
-                  <p data-testid={`${p}-template-note`} className="text-amber-700 dark:text-amber-400">
+                  <p data-testid={`${p}-template-note`} className="text-warning">
                     템플릿이 정한 칸은 템플릿 값이 이깁니다 — 아래 값은 템플릿이 비운 칸에만 들어갑니다.
                   </p>
                 )}
@@ -614,7 +614,7 @@ function InsertRows({
             />
           )}
           {draft.rows.length > 1 && (
-            <button type="button" aria-label="이 줄 빼기" onClick={() => setRow(i, null)} className="px-1 text-neutral-400 hover:text-red-600">
+            <button type="button" aria-label="이 줄 빼기" onClick={() => setRow(i, null)} className="px-1 text-neutral-400 hover:text-danger">
               ×
             </button>
           )}
@@ -751,7 +751,7 @@ function Cells({
               <ValueInput p={p} field={field} value={cell.value} onChange={(value) => onChange(cells.map((x, i) => (i === c ? { propertyId: x.propertyId, value } : x)))} />
             )}
             {(!require || cells.length > 1) && (
-              <button type="button" aria-label="이 값 빼기" onClick={() => onChange(cells.filter((_, i) => i !== c))} className="px-1 text-neutral-400 hover:text-red-600">
+              <button type="button" aria-label="이 값 빼기" onClick={() => onChange(cells.filter((_, i) => i !== c))} className="px-1 text-neutral-400 hover:text-danger">
                 ×
               </button>
             )}

@@ -461,7 +461,7 @@ export function RowLayoutEditor(props: {
       </div>
 
       {error !== null && (
-        <p role="alert" data-testid="row-layout-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="row-layout-error" className="text-xs text-danger">
           {error}
         </p>
       )}

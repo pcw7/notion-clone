@@ -150,7 +150,7 @@ export function TeamspaceBrowser({ workspaceId, initialRows }: { workspaceId: st
         })}
       </ul>
       {error && (
-        <p role="alert" data-testid="teamspace-browse-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="teamspace-browse-error" className="text-xs text-danger">
           {error}
         </p>
       )}

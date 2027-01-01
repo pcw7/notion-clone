@@ -204,7 +204,7 @@ export function ChatSessionList({
       {deleting === s.id && (
         <div role="alertdialog" aria-label="대화 지우기" className="mt-1 flex items-center gap-1 rounded bg-neutral-50 px-2 py-1 text-xs dark:bg-neutral-900">
           <span className="flex-1">이 대화를 지울까요? 되돌릴 수 없습니다.</span>
-          <button type="button" data-testid="ai-chat-delete-confirm" className="rounded px-1.5 py-0.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950" onClick={() => void remove(s.id)}>
+          <button type="button" data-testid="ai-chat-delete-confirm" className="rounded px-1.5 py-0.5 text-danger hover:bg-red-50 dark:hover:bg-red-950" onClick={() => void remove(s.id)}>
             지우기
           </button>
           <button type="button" className={SMALL} onClick={() => setDeleting(null)}>
@@ -240,7 +240,7 @@ export function ChatSessionList({
           {results?.q !== searchQuery ? (
             <p className="px-2 py-1 text-xs text-neutral-400">찾는 중…</p>
           ) : results.hits === null ? (
-            <p role="alert" className="px-2 py-1 text-xs text-red-600 dark:text-red-400">
+            <p role="alert" className="px-2 py-1 text-xs text-danger">
               대화를 찾지 못했습니다.
             </p>
           ) : results.hits.length === 0 ? (

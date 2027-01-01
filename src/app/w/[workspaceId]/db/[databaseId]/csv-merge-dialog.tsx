@@ -277,7 +277,7 @@ export function CsvMergeDialog({
                           </p>
                         )}
                         {column.unreadable > 0 && (
-                          <p data-testid="csv-merge-unreadable" className="mt-0.5 text-amber-700 dark:text-amber-400">
+                          <p data-testid="csv-merge-unreadable" className="mt-0.5 text-warning">
                             읽을 수 없는 값 {count(column.unreadable)}개 — 비웁니다
                           </p>
                         )}
@@ -288,7 +288,7 @@ export function CsvMergeDialog({
               </table>
             </div>
             {tooMany && (
-              <p data-testid="csv-merge-too-many" className="text-xs text-red-600 dark:text-red-400">
+              <p data-testid="csv-merge-too-many" className="text-xs text-danger">
                 값이 든 칸이 {count(preview.cells)}개입니다. 한 번에 {count(preview.maxCells)}칸까지입니다.
               </p>
             )}
@@ -298,7 +298,7 @@ export function CsvMergeDialog({
           <div role="status" data-testid="csv-merge-done" className="flex flex-col gap-1 text-xs">
             <p>CSV 에서 {count(added.added)}개를 추가했습니다.</p>
             {added.unreadable > 0 && (
-              <p data-testid="csv-merge-done-unreadable" className="text-amber-700 dark:text-amber-400">
+              <p data-testid="csv-merge-done-unreadable" className="text-warning">
                 읽을 수 없는 값 {count(added.unreadable)}개는 비웠습니다({added.unreadableColumns.map((c) => `${c.name} ${count(c.count)}개`).join(' · ')}).
               </p>
             )}
@@ -319,7 +319,7 @@ export function CsvMergeDialog({
           </div>
         )}
         {error !== null && (
-          <p role="alert" data-testid="csv-merge-error" className="text-xs text-red-600 dark:text-red-400">
+          <p role="alert" data-testid="csv-merge-error" className="text-xs text-danger">
             {error}
           </p>
         )}

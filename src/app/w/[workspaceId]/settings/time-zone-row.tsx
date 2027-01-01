@@ -176,7 +176,7 @@ export function TimeZoneRow(props: { workspaceId: string; settingKey: string; la
         <p
           role={status.kind === 'error' ? 'alert' : 'status'}
           data-testid="setting-status"
-          className={`text-xs ${status.kind === 'error' ? 'text-red-600' : 'text-neutral-500'}`}
+          className={`text-xs ${status.kind === 'error' ? 'text-danger' : 'text-neutral-500'}`}
         >
           {status.text}
         </p>

@@ -85,7 +85,7 @@ export default function OpenEditor({
       <legend className="sr-only">무엇을 열까요</legend>
       {radio('created', '방금 만든 페이지', !canCreated)}
       {!canCreated && (
-        <p data-testid={`${p}-open-created-note`} className={target.kind === 'created' ? 'text-amber-700 dark:text-amber-400' : 'text-neutral-500'}>
+        <p data-testid={`${p}-open-created-note`} className={target.kind === 'created' ? 'text-warning' : 'text-neutral-500'}>
           앞에 &quot;다른 표에 행 추가&quot;가 있어야 고를 수 있습니다.
         </p>
       )}

@@ -333,7 +333,7 @@ export function FormEditor({ workspaceId, initial }: { workspaceId: string; init
           {responseCountText(form.responseCount, settings.maxResponses)}
         </p>
         {form.closedBecause !== null && (
-          <p data-testid="form-closed-because" className="text-xs text-amber-700 dark:text-amber-400">
+          <p data-testid="form-closed-because" className="text-xs text-warning">
             {closedBecauseText(form.closedBecause)}
           </p>
         )}
@@ -380,7 +380,7 @@ export function FormEditor({ workspaceId, initial }: { workspaceId: string; init
       <div className="flex flex-col gap-2" data-testid="form-share">
         <h2 className="text-sm font-medium">공유</h2>
         {!form.policyAllows && (
-          <p data-testid="form-policy-off" data-blocked={form.publishingBlocked} className="text-xs text-amber-700 dark:text-amber-400">
+          <p data-testid="form-policy-off" data-blocked={form.publishingBlocked} className="text-xs text-warning">
             {formPolicyNotice(form.publishingBlocked)}
           </p>
         )}
@@ -451,7 +451,7 @@ export function FormEditor({ workspaceId, initial }: { workspaceId: string; init
       </div>
 
       {error !== null && (
-        <p role="alert" data-testid="form-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="form-error" className="text-xs text-danger">
           {error}
         </p>
       )}
@@ -485,7 +485,7 @@ function ShowWhenField(props: {
   if (when === null && !allowed) {
     return (
       <p data-testid="form-question-logic" className="text-xs text-neutral-500">
-        {SHOW_IF_LABEL}: <span data-testid="form-question-logic-plan" className="text-amber-700 dark:text-amber-400">{LOGIC_PLAN_NOTE}</span>
+        {SHOW_IF_LABEL}: <span data-testid="form-question-logic-plan" className="text-warning">{LOGIC_PLAN_NOTE}</span>
       </p>
     )
   }
@@ -551,7 +551,7 @@ function ShowWhenField(props: {
         </button>
       )}
       {broken && (
-        <span data-testid="form-question-logic-broken" className="text-amber-700 dark:text-amber-400">
+        <span data-testid="form-question-logic-broken" className="text-warning">
           {LOGIC_BROKEN_NOTE}
         </span>
       )}

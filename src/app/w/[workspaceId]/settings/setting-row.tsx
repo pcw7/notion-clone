@@ -132,7 +132,7 @@ export function SettingRow(props: {
             {props.description}
           </p>
           {props.notice != null && (
-            <p data-testid="setting-notice" className="text-xs text-amber-700 dark:text-amber-400">
+            <p data-testid="setting-notice" className="text-xs text-warning">
               {props.notice}
             </p>
           )}
@@ -218,7 +218,7 @@ export function SettingRow(props: {
         <p
           role={status.kind === 'error' ? 'alert' : 'status'}
           data-testid="setting-status"
-          className={`text-xs ${status.kind === 'error' ? 'text-red-600' : 'text-neutral-500'}`}
+          className={`text-xs ${status.kind === 'error' ? 'text-danger' : 'text-neutral-500'}`}
         >
           {status.text}
         </p>

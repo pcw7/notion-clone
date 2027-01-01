@@ -127,7 +127,7 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
           </button>
         </div>
         {error !== null && (
-          <p role="alert" data-testid="import-error" className="text-xs text-red-600">
+          <p role="alert" data-testid="import-error" className="text-xs text-danger">
             {error}
           </p>
         )}
@@ -162,12 +162,12 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
               ))}
             </ul>
             {done.losses !== '' && (
-              <p data-testid="import-losses" className="text-amber-700 dark:text-amber-400">
+              <p data-testid="import-losses" className="text-warning">
                 {done.losses}
               </p>
             )}
             {done.skipped.length > 0 && (
-              <div data-testid="import-skipped" className="text-amber-700 dark:text-amber-400">
+              <div data-testid="import-skipped" className="text-warning">
                 <p>{skippedNotice(done.skipped.length)}</p>
                 <ul className="ml-3 list-disc">
                   {done.skipped.slice(0, SHOWN_SKIPS).map((s) => (
