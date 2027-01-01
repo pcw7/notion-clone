@@ -59,7 +59,7 @@ import type * as Y from 'yjs'
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { emitCommentEventIn } from '../api/webhook-emit.ts'
-import { readBodyState } from '../collab/doc-store.ts'
+import { bodyStateOf, readBodyParts, readBodyState } from '../collab/doc-store.ts'
 import { readBodyYDoc } from '../collab/ydoc.ts'
 import {
   mentionTarget,
@@ -75,7 +75,7 @@ import { customEmojiIdOfReaction, customEmojiReactionKey } from '../emoji/custom
 import { isUuid } from '../ids.ts'
 import { groupMemberIds, notifyComment, notifyMentions } from '../notification/fanout.ts'
 import { autoSubscribe } from '../notification/subscription.ts'
-import { effectiveCaps } from '../permissions/effective.ts'
+import { effectiveCaps, effectiveCapsOf } from '../permissions/effective.ts'
 import { can, type Capability } from '../permissions/levels.ts'
 import { fileDisplayName } from '../database/file-chip.ts'
 import { parseCommentFileIds, type CommentFile } from './comment-files.ts'
@@ -218,6 +218,16 @@ async function pageAccessFor(tx: Tx, ctx: SessionContext, pageId: string, requir
   return can(caps, required) ? 'ok' : 'forbidden'
 }
 
+/** `pageAccessFor(…, 'view')` 를 여러 페이지에 한 번에(EX-6) — 같은 두 조건: 이 워크스페이스의 살아 있는 페이지 · `view`. */
+async function viewablePages(tx: Tx, ctx: SessionContext, pageIds: readonly string[]): Promise<ReadonlySet<string>> {
+  const live = await tx.query<{ id: string }>(
+    `SELECT id FROM block WHERE id = ANY($1::uuid[]) AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
+    [pageIds, ctx.workspaceId],
+  )
+  const caps = await effectiveCapsOf(tx, ctx, live.map((r) => r.id))
+  return new Set(live.map((r) => r.id).filter((id) => can(caps.get(id)!, 'view')))
+}
+
 // ── 본문(Y.Doc)에 묻기 ────────────────────────────────────────────────
 
 function collectIds(blocks: readonly EditorBlock[], out: Set<string>): void {
@@ -236,8 +246,8 @@ export function bodyBlockIds(doc: EditorDoc): Set<string> {
 type BodyLook = {
   /** 본문에 있는 블록 id — 정규화해 읽은 것(`readBodyYDoc`), 투영이 보는 것과 같다. */
   readonly ids: ReadonlySet<string>
-  /** 앵커를 풀 때 쓴다. 아직 Y.Doc 으로 옮기지 않은 페이지면 null. */
-  readonly ydoc: Y.Doc | null
+  /** 앵커를 풀 때 쓴다. */
+  readonly ydoc: Y.Doc
 }
 
 /**
@@ -246,10 +256,13 @@ type BodyLook = {
  * 빈 것은 "본문에 블록이 없다"와 같게 취급한다. 페이지를 열면 첫 읽기가 옮기므로(`loadDocState`), 코멘트를 달 수 있는
  * 화면에 닿은 페이지는 이미 옮겨져 있다.
  */
-async function bodyOf(tx: Tx, pageId: string): Promise<BodyLook> {
+async function bodyOf(tx: Tx, pageId: string): Promise<BodyLook | null> {
   const state = await readBodyState(tx, pageId)
-  if (state === null) return { ids: new Set<string>(), ydoc: null }
-  return { ids: bodyBlockIds(readBodyYDoc(state.ydoc, pageId).doc), ydoc: state.ydoc }
+  return state === null ? null : bodyLookOf(state.ydoc, pageId)
+}
+
+function bodyLookOf(ydoc: Y.Doc, pageId: string): BodyLook {
+  return { ids: bodyBlockIds(readBodyYDoc(ydoc, pageId).doc), ydoc }
 }
 
 // ── 스레드 만들기 ─────────────────────────────────────────────────────
@@ -292,7 +305,7 @@ export async function createDiscussion(
     const blockId = input.blockId ?? input.pageId
     if (blockId !== input.pageId) {
       // 본문에 있는가 — Y.Doc 에 묻는다(머리말). 행에 물으면 방금 친 블록에 코멘트를 달 수 없다.
-      if (!isUuid(blockId) || !(await bodyOf(tx, input.pageId)).ids.has(blockId)) return fail('block_not_found')
+      if (!isUuid(blockId) || !((await bodyOf(tx, input.pageId))?.ids.has(blockId) ?? false)) return fail('block_not_found')
     }
 
     // 앵커는 받아 두기만 한다 — **풀리는지는 보지 않는다.** 보낸 쪽이 방금 친 글자를 가리키면 그 update 가 도착하기
@@ -758,6 +771,111 @@ async function readCommentFiles(tx: Tx, ctx: SessionContext, ids: readonly strin
   )
 }
 
+type ThreadRow = {
+  id: string
+  page_id: string
+  parent_block_id: string
+  anchor: unknown
+  resolved: boolean
+  resolved_by: string | null
+  created_by: string
+  created_at: Date
+}
+
+const THREAD_COLUMNS = 'id, page_id, parent_block_id, anchor, resolved, resolved_by, created_by, created_at'
+
+/**
+ * 스레드 행들에 코멘트 · 파일 · 반응 · 본문의 자리를 붙인다 — 페이지 하나(`listDiscussions`)와 여럿(`listDiscussionsByPage`)이 같이 쓴다.
+ * **권한을 보지 않는다**(부르는 쪽이 본 페이지의 행만 넘긴다). 돌려주는 순서는 받은 행의 순서다.
+ */
+async function viewsOf(tx: Tx, ctx: SessionContext, rows: readonly ThreadRow[]): Promise<readonly DiscussionView[]> {
+  if (rows.length === 0) return []
+
+  const discussionIds = rows.map((r) => r.id)
+  const comments = await tx.query<{
+    id: string
+    discussion_id: string
+    created_by: string
+    rich_text: unknown
+    file_ids: string[]
+    created_at: Date
+    last_edited_at: Date | null
+    deleted_at: Date | null
+    via_api: boolean
+  }>(
+    `SELECT id, discussion_id, created_by, rich_text, file_ids::text[] AS file_ids, created_at, last_edited_at, deleted_at, via_api
+       FROM comment WHERE discussion_id = ANY($1::uuid[]) ORDER BY created_at, id`,
+    [discussionIds],
+  )
+  const files = await readCommentFiles(tx, ctx, comments.flatMap((c) => c.file_ids))
+
+  const commentIds = comments.map((c) => c.id)
+  const reactions = groupReactions(
+    await tx.query<ReactionRow>(
+      `SELECT target_kind, target_id, emoji, user_id FROM reaction
+        WHERE (target_kind = 'discussion' AND target_id = ANY($1::uuid[]))
+           OR (target_kind = 'comment' AND target_id = ANY($2::uuid[]))
+        ORDER BY created_at, user_id`,
+      [discussionIds, commentIds],
+    ),
+  )
+
+  const byDiscussion = new Map<string, CommentView[]>()
+  for (const c of comments) {
+    const list = byDiscussion.get(c.discussion_id) ?? []
+    byDiscussion.set(c.discussion_id, list)
+    list.push({
+      id: c.id,
+      authorId: c.created_by,
+      viaApi: c.via_api === true,
+      richText: c.deleted_at === null ? readCommentText(c.rich_text) : [],
+      files: c.file_ids.flatMap((id) => files.get(id) ?? []),
+      deleted: c.deleted_at !== null,
+      createdAt: c.created_at,
+      editedAt: c.last_edited_at,
+      reactions: reactions.get(`comment:${c.id}`) ?? [],
+    })
+  }
+
+  // 본문은 스레드가 본문 블록을 가리킬 때만 읽는다 — 페이지 스레드뿐이면 Y.Doc 을 펼칠 이유가 없다.
+  const onBlock = [...new Set(rows.filter((r) => r.parent_block_id !== r.page_id).map((r) => r.page_id))]
+  const parts = onBlock.length === 0 ? null : await readBodyParts(tx, onBlock)
+  const anchors = rows.map((r) => anchorFromStored(r.anchor))
+  const located = new Map<string, Pick<DiscussionView, 'anchor' | 'orphaned'>>()
+  // 페이지마다 한 번만 펼친다 — 스레드마다 펼치면 본문을 스레드 수만큼 펼친다. 한 페이지를 보고 버린다.
+  const byPage = new Map<string, number[]>()
+  rows.forEach((r, i) => byPage.set(r.page_id, [...(byPage.get(r.page_id) ?? []), i]))
+  for (const [pageId, indexes] of byPage) {
+    const own = parts?.get(pageId)
+    const body = own === undefined ? null : bodyLookOf(bodyStateOf(own), pageId)
+    const view = body !== null && indexes.some((i) => anchors[i] !== null) ? bodyView(body.ydoc) : null
+    for (const i of indexes) {
+      const r = rows[i]!
+      const anchor = anchors[i]!
+      const range = anchor === null || body === null || view === null ? null : resolveTextRangeAnchor(body.ydoc, r.parent_block_id, anchor, view)
+      const lost = anchor !== null && (range === null || range.start === range.end)
+      located.set(r.id, {
+        anchor: anchor === null ? null : { quotedText: anchor.quotedText, start: anchor.start, end: anchor.end, range },
+        orphaned: r.parent_block_id !== pageId && (!(body?.ids.has(r.parent_block_id) ?? false) || lost),
+      })
+    }
+  }
+
+  return rows.map((r): DiscussionView => ({
+    id: r.id,
+    pageId: r.page_id,
+    blockId: r.parent_block_id,
+    onPage: r.parent_block_id === r.page_id,
+    ...located.get(r.id)!,
+    resolved: r.resolved,
+    resolvedBy: r.resolved_by,
+    createdBy: r.created_by,
+    createdAt: r.created_at,
+    comments: byDiscussion.get(r.id) ?? [],
+    reactions: reactions.get(`discussion:${r.id}`) ?? [],
+  }))
+}
+
 /**
  * 한 페이지의 스레드 전부 — 코멘트와 반응까지 한 번에.
  *
@@ -774,99 +892,42 @@ export async function listDiscussions(
     const access = await pageAccessFor(tx, ctx, pageId, 'view')
     if (access !== 'ok') return fail(access)
 
-    const rows = await tx.query<{
-      id: string
-      page_id: string
-      parent_block_id: string
-      anchor: unknown
-      resolved: boolean
-      resolved_by: string | null
-      created_by: string
-      created_at: Date
-    }>(
-      `SELECT id, page_id, parent_block_id, anchor, resolved, resolved_by, created_by, created_at
+    const rows = await tx.query<ThreadRow>(
+      `SELECT ${THREAD_COLUMNS}
          FROM discussion
         WHERE page_id = $1 AND workspace_id = $2 AND ($3::boolean IS NULL OR resolved = $3)
         ORDER BY created_at, id`,
       [pageId, ctx.workspaceId, options.resolved ?? null],
     )
-    if (rows.length === 0) return { ok: true, discussions: [] } as const
+    return { ok: true, discussions: await viewsOf(tx, ctx, rows) } as const
+  })
+}
 
-    const discussionIds = rows.map((r) => r.id)
-    const comments = await tx.query<{
-      id: string
-      discussion_id: string
-      created_by: string
-      rich_text: unknown
-      file_ids: string[]
-      created_at: Date
-      last_edited_at: Date | null
-      deleted_at: Date | null
-      via_api: boolean
-    }>(
-      `SELECT id, discussion_id, created_by, rich_text, file_ids::text[] AS file_ids, created_at, last_edited_at, deleted_at, via_api
-         FROM comment WHERE discussion_id = ANY($1::uuid[]) ORDER BY created_at, id`,
-      [discussionIds],
+/**
+ * 여러 페이지의 스레드를 한 번에(EX-6 — HTML 내보내기) — 페이지 수만큼 질의하지 않는다. 문은 `listDiscussions` 와 같은 둘이다(이 워크스페이스의
+ * 살아 있는 페이지 · `view` — `pageAccessFor`). 못 보는 페이지는 지도에 없다(거절하지 않는다). **제안의 스레드는 코멘트가 아니라 뺀다**
+ * (`suggestion.thread_id` — 공개 API 와 같다). 스레드가 없는 페이지도 지도에 없다.
+ */
+export async function listDiscussionsByPage(
+  ctx: SessionContext,
+  pageIds: readonly string[],
+): Promise<ReadonlyMap<string, readonly DiscussionView[]>> {
+  if (pageIds.length === 0) return new Map()
+  return withReadTransaction(async (tx) => {
+    const rows = await tx.query<ThreadRow>(
+      `SELECT ${THREAD_COLUMNS}
+         FROM discussion d
+        WHERE d.page_id = ANY($1::uuid[]) AND d.workspace_id = $2
+          AND NOT EXISTS (SELECT 1 FROM suggestion s WHERE s.thread_id = d.id)
+        ORDER BY d.created_at, d.id`,
+      [pageIds, ctx.workspaceId],
     )
-    const files = await readCommentFiles(tx, ctx, comments.flatMap((c) => c.file_ids))
-
-    const commentIds = comments.map((c) => c.id)
-    const reactions = groupReactions(
-      await tx.query<ReactionRow>(
-        `SELECT target_kind, target_id, emoji, user_id FROM reaction
-          WHERE (target_kind = 'discussion' AND target_id = ANY($1::uuid[]))
-             OR (target_kind = 'comment' AND target_id = ANY($2::uuid[]))
-          ORDER BY created_at, user_id`,
-        [discussionIds, commentIds],
-      ),
-    )
-
-    // 본문은 스레드가 본문 블록을 가리킬 때만 읽는다 — 페이지 스레드뿐이면 Y.Doc 을 펼칠 이유가 없다.
-    const onBlock = rows.some((r) => r.parent_block_id !== pageId)
-    const body = onBlock ? await bodyOf(tx, pageId) : { ids: new Set<string>(), ydoc: null }
-    // 앵커를 푸는 변환은 페이지마다 한 번만 만든다 — 스레드마다 만들면 본문을 스레드 수만큼 펼친다.
-    const anchors = rows.map((r) => anchorFromStored(r.anchor))
-    const view = anchors.some((a) => a !== null) && body.ydoc !== null ? bodyView(body.ydoc) : null
-
-    const byDiscussion = new Map<string, CommentView[]>()
-    for (const c of comments) {
-      const list = byDiscussion.get(c.discussion_id) ?? []
-      byDiscussion.set(c.discussion_id, list)
-      list.push({
-        id: c.id,
-        authorId: c.created_by,
-        viaApi: c.via_api === true,
-        richText: c.deleted_at === null ? readCommentText(c.rich_text) : [],
-        files: c.file_ids.flatMap((id) => files.get(id) ?? []),
-        deleted: c.deleted_at !== null,
-        createdAt: c.created_at,
-        editedAt: c.last_edited_at,
-        reactions: reactions.get(`comment:${c.id}`) ?? [],
-      })
+    if (rows.length === 0) return new Map()
+    const viewable = await viewablePages(tx, ctx, [...new Set(rows.map((r) => r.page_id))])
+    const out = new Map<string, DiscussionView[]>()
+    for (const view of await viewsOf(tx, ctx, rows.filter((r) => viewable.has(r.page_id)))) {
+      out.set(view.pageId, [...(out.get(view.pageId) ?? []), view])
     }
-
-    const discussions = rows.map((r, i): DiscussionView => {
-      const anchor = anchors[i]
-      const range =
-        anchor === null || body.ydoc === null || view === null
-          ? null
-          : resolveTextRangeAnchor(body.ydoc, r.parent_block_id, anchor, view)
-      const lost = anchor !== null && (range === null || range.start === range.end)
-      return {
-        id: r.id,
-        pageId: r.page_id,
-        blockId: r.parent_block_id,
-        onPage: r.parent_block_id === pageId,
-        anchor: anchor === null ? null : { quotedText: anchor.quotedText, start: anchor.start, end: anchor.end, range },
-        orphaned: r.parent_block_id !== pageId && (!body.ids.has(r.parent_block_id) || lost),
-        resolved: r.resolved,
-        resolvedBy: r.resolved_by,
-        createdBy: r.created_by,
-        createdAt: r.created_at,
-        comments: byDiscussion.get(r.id) ?? [],
-        reactions: reactions.get(`discussion:${r.id}`) ?? [],
-      }
-    })
-    return { ok: true, discussions } as const
+    return out
   })
 }

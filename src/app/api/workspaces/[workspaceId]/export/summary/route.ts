@@ -10,7 +10,7 @@ import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { exportMayPrepare, prepareExport } from '@/lib/export/download'
 import { exportRejectionStatus, exportScopeOf, exportShapeOf, exportSummaryJson, exportViewOf } from '@/lib/export/http'
 import { exportRateGate } from '@/lib/export/rate'
-import { readViewerToday } from '@/lib/settings/time-zone-cookie'
+import { readViewerTimeZone, readViewerToday } from '@/lib/settings/time-zone-cookie'
 
 export async function GET(
   request: Request,
@@ -32,6 +32,7 @@ export async function GET(
   const prepared = await prepareExport(session.ctx, scope, {
     format: shape.format,
     subpages: shape.subpages,
+    ...(shape.comments === true ? { comments: true, timeZone: await readViewerTimeZone(session.ctx) } : {}),
     ...(viewId === undefined ? {} : { viewId, today: await readViewerToday(session.ctx) }),
   })
   if (!prepared.ok) {

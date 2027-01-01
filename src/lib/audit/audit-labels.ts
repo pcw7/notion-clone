@@ -149,7 +149,7 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
       }
       return `${row.setting.key}: ${str(row.setting.before)} → ${str(row.setting.after)}`
     case 'workspace.exported':
-      return m.scope === 'workspace' ? '워크스페이스 전체' : m.scope === 'view' ? '뷰(CSV)' : typeof m.viewId === 'string' ? '데이터베이스(뷰 지정 ZIP)' : '페이지'
+      return `${m.scope === 'workspace' ? '워크스페이스 전체' : m.scope === 'view' ? '뷰(CSV)' : typeof m.viewId === 'string' ? '데이터베이스(뷰 지정 ZIP)' : '페이지'}${m.comments === true ? ' · 댓글 포함' : ''}`
     case 'workspace.deleted':
     case 'workspace.restored':
       return ''

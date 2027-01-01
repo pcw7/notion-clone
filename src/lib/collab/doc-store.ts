@@ -610,6 +610,29 @@ export async function readBodyState(tx: Tx, pageId: string): Promise<DocState | 
   return readState(tx, pageId)
 }
 
+/**
+ * `readBodyState` 의 여러 페이지 판(EX-6) — 질의 두 번으로 본문 바이트(스냅샷 + 그 뒤 update)만 읽는다. Y.Doc 은 부르는 쪽이 페이지마다
+ * `bodyStateOf` 로 만든다(한꺼번에 펼쳐 두지 않게). **권한을 보지 않는다.** 옮기지 않은 페이지는 지도에 없다.
+ */
+export async function readBodyParts(tx: Tx, pageIds: readonly string[]): Promise<ReadonlyMap<string, readonly Uint8Array[]>> {
+  const snapshots = await tx.query<{ page_id: string; state: Buffer }>(`SELECT page_id, state FROM doc_snapshot WHERE page_id = ANY($1::uuid[])`, [pageIds])
+  const parts = new Map<string, Uint8Array[]>(snapshots.map((row) => [row.page_id, [row.state]]))
+  const updates = await tx.query<{ page_id: string; payload: Buffer }>(
+    `SELECT u.page_id, u.payload FROM doc_update u JOIN doc_snapshot s ON s.page_id = u.page_id
+      WHERE u.page_id = ANY($1::uuid[]) AND u.seq > s.merged_seq ORDER BY u.page_id, u.seq`,
+    [pageIds],
+  )
+  for (const row of updates) parts.get(row.page_id)?.push(row.payload)
+  return parts
+}
+
+/** `readBodyParts` 의 한 페이지 바이트로 만든 Y.Doc. */
+export function bodyStateOf(parts: readonly Uint8Array[]): Y.Doc {
+  const ydoc = new Y.Doc()
+  for (const part of parts) Y.applyUpdate(ydoc, part)
+  return ydoc
+}
+
 /** 스냅샷 + 그 뒤의 update. 옮기지 않은 페이지면 null. */
 async function readState(tx: Tx, pageId: string): Promise<DocState | null> {
   return (await readStateParts(tx, pageId))?.state ?? null
@@ -626,13 +649,8 @@ async function readStateParts(tx: Tx, pageId: string): Promise<{ readonly state:
     `SELECT seq, payload FROM doc_update WHERE page_id = $1 AND seq > $2 ORDER BY seq`,
     [pageId, snapshot.merged_seq],
   )
-  const ydoc = new Y.Doc()
-  Y.applyUpdate(ydoc, snapshot.state)
-  for (const row of updates) Y.applyUpdate(ydoc, row.payload)
-  return {
-    state: { ydoc, seq: updates.at(-1)?.seq ?? snapshot.merged_seq },
-    parts: [snapshot.state, ...updates.map((row) => row.payload)],
-  }
+  const parts = [snapshot.state, ...updates.map((row) => row.payload)]
+  return { state: { ydoc: bodyStateOf(parts), seq: updates.at(-1)?.seq ?? snapshot.merged_seq }, parts }
 }
 
 async function lockSnapshot(tx: Tx, pageId: string): Promise<{ merged_seq: string; projected_seq: string } | null> {

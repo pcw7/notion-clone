@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { textRun, type Annotations, type RichTextRun } from '../contracts/rich-text.ts'
 import type { BlockType } from '../block/types.ts'
 import type { EditorBlock } from '../editor/document.ts'
-import { pageToHtml, tableToHtml } from './html.ts'
+import { pageToHtml, tableToHtml, type HtmlComment, type HtmlThread } from './html.ts'
 import { pageToMarkdown, type MarkdownLinks, type MarkdownLosses } from './markdown.ts'
 import { planExport, type ExportSnapshot } from './plan.ts'
 
@@ -253,6 +253,71 @@ describe('데이터베이스 표', () => {
     assert.match(out, /<th>이름<\/th><th>메모 &lt;x&gt;<\/th>/)
     assert.match(out, /<td><a href="표\/행%201\.html">행 &lt;1&gt;<\/a><\/td><td>a<br>b<\/td>/)
     assert.doesNotMatch(out, /<script|\son[a-z]+=/)
+  })
+})
+
+describe('댓글(EX-6)', () => {
+  const comment = (text: string, extra: Partial<HtmlComment> = {}): HtmlComment => ({
+    author: '멤버', at: new Date('2027-01-01T00:00:00Z'), atText: '2027. 1. 1. 오전 9:00', edited: false, deleted: false,
+    richText: [textRun(text)], files: [], reactions: [], ...extra,
+  })
+  const thread = (blockId: string | null, comments: readonly HtmlComment[], extra: Partial<HtmlThread> = {}): HtmlThread => ({
+    blockId, quote: null, orphaned: false, resolved: false, comments, ...extra,
+  })
+  const render = (blocks: readonly EditorBlock[], comments?: readonly HtmlThread[]): string =>
+    pageToHtml({ title: [textRun('T')], doc: { blocks } }, NO_LINKS, { untitled: UNTITLED, ...(comments === undefined ? {} : { comments }) }).html
+
+  test('★ 댓글이 없으면(빈 목록도) 글자까지 같다', () => {
+    const blocks = [block('paragraph', 'a'), block('divider')]
+    assert.equal(render(blocks, []), render(blocks))
+    assert.doesNotMatch(render(blocks), /comments|댓글/)
+  })
+
+  test('★ 댓글의 태그 · 특수 문자는 글자로 · javascript 링크는 걸지 않는다 · 파일 이름 · 이름 · 인용도', () => {
+    const out = render([], [
+      thread(null, [comment('<script>alert("x")</script> & <b>', { author: '<i>이름', files: ['<img src=x>.png'], richText: [textRun('<script>alert("x")</script> & <b>'), linkRun('눌러', 'javascript:alert(1)')] })], { quote: '"인용" <p>' }),
+    ])
+    assert.doesNotMatch(out, /<script|<img src=x|<i>|javascript:/)
+    assert.match(out, /&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt; &amp; &lt;b&gt;/)
+    assert.match(out, /&lt;i&gt;이름/)
+    assert.match(out, /붙은 파일: &lt;img src=x&gt;\.png/)
+    assert.match(out, /<blockquote>&quot;인용&quot; &lt;p&gt;<\/blockquote>/)
+    assert.doesNotMatch(out, /\sstyle=|\son[a-z]+=/)
+  })
+
+  test('★ 번호 — 열린 것이 먼저 · 해결됨은 뒤 · 블록의 번호와 스레드가 서로 잇는다 · 개수는 지우지 않은 댓글', () => {
+    const p = block('paragraph', '문단')
+    const li = block('bulleted_list_item', '항목')
+    const code = block('code', 'x = 1')
+    const out = render([p, li, code], [
+      thread(p.id, [comment('해결한 것')], { resolved: true }),
+      thread(li.id, [comment('목록', { edited: true, reactions: [{ label: '👍', count: 2 }] }), comment('', { deleted: true, richText: [] })]),
+      thread(code.id, [comment('코드')]),
+      thread(null, [comment('페이지 전체')]),
+    ])
+    assert.match(out, /<h2>댓글 4개<\/h2>/)
+    assert.match(out, /<li>항목<sup id="댓글-자리-1"><a href="#댓글-1">\[1\]<\/a><\/sup><\/li>/)
+    assert.match(out, /<\/code><\/pre>\n<p class="comment-ref"><sup id="댓글-자리-2">/)
+    assert.match(out, /<p>문단<sup id="댓글-자리-4"><a href="#댓글-4">\[4\]<\/a><\/sup><\/p>/)
+    assert.match(out, /<div class="thread" id="댓글-1">\n<p class="comment-meta">1번 · <a href="#댓글-자리-1">본문에서 보기<\/a>/)
+    assert.match(out, /<div class="thread" id="댓글-3">\n<p class="comment-meta">3번<\/p>/)
+    assert.match(out, /<div class="thread" id="댓글-4">\n<p class="comment-meta">4번 · 해결됨 · /)
+    assert.match(out, /\(수정됨\)/)
+    assert.match(out, /삭제된 코멘트/)
+    assert.match(out, /👍 2/)
+    assert.match(out, /<time datetime="2027-01-01T00:00:00.000Z">2027\. 1\. 1\. 오전 9:00<\/time>/)
+    assert.ok(out.indexOf('<section class="comments">') < out.indexOf('</article>'), '댓글은 article 안 끝')
+  })
+
+  test('원본이 사라진 스레드는 번호를 세우지 않는다 — 인용은 취소선 · 표의 행에 단 것은 표 뒤', () => {
+    const p = block('paragraph', '문단')
+    const row = block('table_row', '', { properties: { cells: [[textRun('칸')]] } })
+    const table = block('table', '', { children: [row] })
+    const out = render([p, table], [thread(p.id, [comment('a')], { orphaned: true, quote: '옛 글' }), thread(row.id, [comment('b')])])
+    assert.match(out, /<p>문단<\/p>/)
+    assert.match(out, /<s>옛 글<\/s> \(원본 없음\)/)
+    assert.match(out, /<\/table>\n<p class="comment-ref"><sup id="댓글-자리-2">/)
+    assert.doesNotMatch(out, /href="#댓글-자리-1"/)
   })
 })
 

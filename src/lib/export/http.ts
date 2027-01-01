@@ -46,13 +46,17 @@ export function printSubpagesOf(url: URL): boolean | null {
 /**
  * 쿼리의 `format`(`markdown` 기본 · `html`) · `subpages`(`1` 기본 · `0` 이면 고른 페이지만 — 페이지 범위에서만 뜻이 있다)(EX-2).
  * 모르는 값은 조용히 기본으로 바꾸지 않는다 — `null`(라우트가 400 으로 거부한다). 요약 · 내려받기가 같은 함수로 읽는다.
+ * `comments`(`0` 기본 · `1`)(EX-6)는 HTML 에서만 · 뷰를 고르지 않았을 때만이다 — 그 밖에서 `1` 은 `null`(조용히 빼지 않는다). 켰을 때만 열쇠가 있다.
  */
-export function exportShapeOf(url: URL): { readonly format: ExportFormat; readonly subpages: boolean } | null {
+export function exportShapeOf(url: URL): { readonly format: ExportFormat; readonly subpages: boolean; readonly comments?: true } | null {
   const format = url.searchParams.get('format') ?? 'markdown'
   const subpages = url.searchParams.get('subpages') ?? '1'
+  const comments = url.searchParams.get('comments') ?? '0'
   if (format !== 'markdown' && format !== 'html') return null
   if (subpages !== '0' && subpages !== '1') return null
-  return { format, subpages: subpages === '1' }
+  if (comments !== '0' && comments !== '1') return null
+  if (comments === '1' && (format !== 'html' || url.searchParams.has('view'))) return null
+  return { format, subpages: subpages === '1', ...(comments === '1' ? { comments: true as const } : {}) }
 }
 
 export function exportRejectionStatus(reason: ExportRejection): number {

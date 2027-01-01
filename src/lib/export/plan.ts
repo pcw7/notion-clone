@@ -46,7 +46,7 @@ import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.t
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { inlineExtensionFor, isAllowedMime, isAudioMime, isVideoMime } from '../file/limits.ts'
 import { cellPlainText, tableToCsv, type CsvColumn } from './csv.ts'
-import { pagesToPrintHtml, pageToHtml, tableToHtml } from './html.ts'
+import { pagesToPrintHtml, pageToHtml, tableToHtml, type HtmlThread } from './html.ts'
 import { emptyLosses, pageToMarkdown, type MarkdownLinks, type MarkdownLosses } from './markdown.ts'
 import { encodeHrefSegment, resolveNames, safeFileName, type NameRequest } from './names.ts'
 import { internalTargetOf, relativeHref } from './internal-links.ts'
@@ -123,6 +123,8 @@ export type ExportSnapshot = {
   readonly unreadablePageIds?: ReadonlySet<string>
   /** 잘라서 읽었다(`truncate` — MD-1) — 못 읽은 블록의 앞쪽 id(최대 100). 없으면 다 읽었다. */
   readonly truncation?: { readonly omittedBlockIds: readonly string[] }
+  /** 페이지 id → 댓글 스레드(EX-6) — 댓글을 넣기로 한 HTML 내보내기만 채운다(`comments.ts`). 없으면 문서는 댓글 없이 나간다. */
+  readonly comments?: ReadonlyMap<string, readonly HtmlThread[]>
 }
 
 // ── 계획 (출력) ───────────────────────────────────────────────────────
@@ -410,7 +412,10 @@ export function planExport(snapshot: ExportSnapshot, options: PlanOptions): Expo
     entries.push({ kind: 'text', path: `${path}${pageExt}`, text: '' })
     deferred.push(() => {
       const doc = rowColumns === null ? page.doc : withPropertyLines(page.doc, rowColumns, page.cells ?? {}, untitled)
-      const rendered = html ? pageToHtml({ title: page.title, doc }, links, { untitled, ...(options.print === undefined ? {} : { print: true }) }) : pageToMarkdown({ title: page.title, doc }, links, { untitled })
+      const comments = snapshot.comments?.get(page.id)
+      const rendered = html
+        ? pageToHtml({ title: page.title, doc }, links, { untitled, ...(options.print === undefined ? {} : { print: true }), ...(comments === undefined ? {} : { comments }) })
+        : pageToMarkdown({ title: page.title, doc }, links, { untitled })
       for (const key of Object.keys(losses) as (keyof Counters)[]) losses[key] += rendered.losses[key]
       entries[at] = { kind: 'text', path: `${path}${pageExt}`, text: 'html' in rendered ? rendered.html : rendered.markdown }
     })

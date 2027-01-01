@@ -5,7 +5,12 @@
 
 /** 시각 — 열람자의 시간대로 · 날짜와 시각(한국어 · 분까지 — 11 *"타임스탬프는 분 단위로 내림"*). */
 export function formatEditStamp(at: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(at)
+  return editStampFormatter(timeZone).format(at)
+}
+
+/** `formatEditStamp` 의 서식기 — 시각을 많이 쓰는 곳(내보내기의 댓글 수천 개 · EX-6)은 한 번 만들어 돌려 쓴다(만드는 값이 쓰는 값의 수십 배다). */
+export function editStampFormatter(timeZone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short', timeZone })
 }
 
 /** 해당 시간대의 달력 날짜(Y-M-D)를 하루 단위 정수로 — 하루 차이를 구할 때 쓴다. */

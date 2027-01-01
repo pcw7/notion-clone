@@ -387,7 +387,8 @@ function inlineElement(el: Element, flow: Flow, style: Style, cx: Convert, depth
         flow.segments.push({ kind: 'page', target, style: next })
         return
       }
-      cx.losses.links += 1
+      // 문서 안의 자리(`#…` — 차례 · 각주 · 우리 내보내기의 댓글 번호)는 글만 남는다. 잃은 주소가 아니라 세지 않는다(EX-6)
+      if (!href.startsWith('#')) cx.losses.links += 1
     }
   }
   walkChildren(el, flow, next, cx, depth)

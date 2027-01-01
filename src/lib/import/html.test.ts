@@ -230,7 +230,8 @@ test('버리는 것 — 세지 않는다 · 끼워 넣기와 폼은 센다 · da
 test('위험한 주소 — javascript · data · 상대 · 앵커는 글자만', () => {
   const result = convert('<p><a href="javascript:alert(1)">가</a> <a href=" JaVaScRiPt:x">나</a> <a href="data:text/html,x">다</a> <a href="#a">라</a> <a href="x.html">마</a></p><img src="javascript:alert(1)">')
   assert.deepEqual(marked(result.doc.blocks[0]!.title), [['가 나 다 라 마']])
-  assert.deepEqual(result.losses, { html: 0, images: 1, links: 5, formatting: 0 })
+  // 문서 안의 자리(`#a`)는 잃은 주소가 아니라 세지 않는다 — 댓글을 넣은 내보내기는 번호마다 둘씩 있다(EX-6)
+  assert.deepEqual(result.losses, { html: 0, images: 1, links: 4, formatting: 0 })
 })
 
 test('제목의 차례 넷', () => {

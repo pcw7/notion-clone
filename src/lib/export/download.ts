@@ -53,6 +53,7 @@ import { readViewRows } from './view-rows.ts'
 import { streamExportZip } from './archive.ts'
 import { toReadableStream } from './http.ts'
 import { safeFileName } from './names.ts'
+import { readExportComments } from './comments.ts'
 import { INACCESSIBLE_MENTION_TEXT } from './markdown.ts'
 import { collectMentions, MENTION_LINK_PREFIX, rewriteMentions } from './mentions.ts'
 import { loadMentionTitles } from './page-markdown.ts'
@@ -68,6 +69,8 @@ import { readExportSnapshot, type ExportScopeInput } from './snapshot.ts'
 export async function resolveExportMentions(ctx: SessionContext, snapshot: ExportSnapshot): Promise<ExportSnapshot> {
   const ids = new Set<string>()
   for (const node of snapshot.nodes.values()) if (node.kind === 'page') collectMentions({ title: node.title, doc: node.doc, cells: node.cells ?? {} }, ids)
+  // 댓글의 글도 같은 문을 지난다(EX-6) — 런 배열만 훑는다(시각 `Date` 는 건드리지 않는다)
+  for (const threads of snapshot.comments?.values() ?? []) for (const thread of threads) for (const comment of thread.comments) collectMentions(comment.richText, ids)
   if (ids.size === 0) return snapshot
   const titles = await loadMentionTitles(ctx, ids)
   const resolve = (run: Record<string, unknown>, id: string): unknown => {
@@ -84,7 +87,11 @@ export async function resolveExportMentions(ctx: SessionContext, snapshot: Expor
     const next = rewriteMentions({ title: node.title, doc: node.doc, cells: node.cells }, resolve)
     nodes.set(id, { ...node, title: next.title, doc: next.doc, ...(node.cells === undefined ? {} : { cells: next.cells }) })
   }
-  return { ...snapshot, nodes }
+  if (snapshot.comments === undefined) return { ...snapshot, nodes }
+  const comments = new Map(
+    [...snapshot.comments].map(([id, threads]) => [id, threads.map((thread) => ({ ...thread, comments: thread.comments.map((c) => ({ ...c, richText: rewriteMentions(c.richText, resolve) })) }))]),
+  )
+  return { ...snapshot, nodes, comments }
 }
 
 /** 제목 없는 페이지 · 표의 이름. 화면의 표시 문구와 같은 글자다. */
@@ -114,6 +121,8 @@ export type PreparedExport = {
   readonly subpages: boolean
   /** 뷰를 골랐다면 그 뷰와 루트 데이터베이스 CSV 의 행 수(VE-2) — 감사 로그에 남는다. */
   readonly view?: ExportedView
+  /** 댓글을 넣기로 한 내보내기(EX-6) — 감사 로그에 남는다. */
+  readonly comments?: true
 }
 
 export type ExportedView = { readonly id: string; readonly rows: number }
@@ -142,6 +151,10 @@ export type PrepareOptions = {
   readonly subpages?: boolean
   /** 브라우저 인쇄용 문서(EX-3) — 링크가 앱 주소 · 인쇄 스타일. `format: 'html'` 과 함께(`print.ts` 가 묶는다) · `subpages` 면 하위 페이지까지 문서 하나(PP-1). */
   readonly print?: boolean
+  /** 댓글 포함(EX-6) — `format: 'html'` 의 ZIP 에서만 뜻이 있다(Markdown · 인쇄 · 뷰를 고른 내보내기에는 넣지 않는다). */
+  readonly comments?: boolean
+  /** 댓글 시각을 쓰는 시간대 — 내보내는 사람의 것. 기본 `UTC`. */
+  readonly timeZone?: string
 }
 
 /**
@@ -217,28 +230,35 @@ export async function prepareExport(
     return { ok: false, reason: 'too_many_pages' }
   }
 
-  // 멘션을 내보내는 사람의 권한으로 풀어 쓴다 — 볼 수 없는 페이지의 제목이 ZIP 에 새지 않게(MD-4). 워크스페이스 · 페이지 · 뷰 ZIP 이 모두 이 길을 지난다
-  source = await resolveExportMentions(ctx, source)
   const format = options.format ?? 'markdown'
   // 워크스페이스 범위 · 데이터베이스 루트에는 하위 페이지 고르개가 없다 — 늘 포함(EX-2)
   const root = scope.kind === 'page' ? source.nodes.get(scope.rootId) : undefined
   const subpages = options.subpages !== false || root?.kind !== 'page'
+  // 댓글(EX-6) — ZIP 에 문서가 나가는 페이지 것만 한 번에 읽는다(하위 페이지를 뺐으면 루트 하나)
+  const withComments = options.comments === true && format === 'html' && options.print !== true && view === undefined
+  if (withComments) {
+    const pageIds = !subpages && root !== undefined ? [root.id] : [...source.nodes.values()].filter((node) => node.kind === 'page').map((node) => node.id)
+    source = { ...source, comments: await readExportComments(ctx, pageIds, { timeZone: options.timeZone ?? 'UTC' }) }
+  }
+
+  // 멘션을 내보내는 사람의 권한으로 풀어 쓴다 — 볼 수 없는 페이지의 제목이 ZIP 에 새지 않게(MD-4). 워크스페이스 · 페이지 · 뷰 ZIP 이 모두 이 길을 지난다
+  source = await resolveExportMentions(ctx, source)
   const plan = planExport(source, { untitled: UNTITLED, format, subpages, ...(options.print === true ? { print: { workspaceId: ctx.workspaceId } } : {}) })
   const estimate = estimateExport(plan, options.maxBytes)
   if (!estimate.fits) return { ok: false, reason: 'too_large' }
 
-  return { ok: true, value: { plan, estimate, fileName: zipFileName(source), format, subpages, ...(view === undefined ? {} : { view }) } }
+  return { ok: true, value: { plan, estimate, fileName: zipFileName(source), format, subpages, ...(view === undefined ? {} : { view }), ...(withComments ? { comments: true as const } : {}) } }
 }
 
 /**
  * 내보내기를 감사 로그에 남긴다(F-11-12 — 6d-1) — 준비가 통과한 뒤에. 내보내기는 읽기만 하는 명령이라 따로 쓴다(정본 [보강] 감사 로그 ②).
- * 뷰를 골랐다면 그 뷰 id 와 루트 CSV 의 행 수가 함께 남는다(VE-2).
+ * 뷰를 골랐다면 그 뷰 id 와 루트 CSV 의 행 수가 함께 남는다(VE-2). 댓글을 넣었으면 `comments: true`(EX-6 — 안 넣었으면 열쇠가 없다).
  */
-export async function recordExport(ctx: SessionContext, scope: ExportScopeInput, view?: ExportedView): Promise<void> {
+export async function recordExport(ctx: SessionContext, scope: ExportScopeInput, view?: ExportedView, comments?: true): Promise<void> {
   await withTransaction((tx) =>
     recordForContextIn(tx, ctx, 'workspace.exported', {
       target: scope.kind === 'workspace' ? { type: 'workspace', id: ctx.workspaceId } : { type: 'page', id: scope.rootId },
-      metadata: { scope: scope.kind, ...(view === undefined ? {} : { viewId: view.id, rows: view.rows }) },
+      metadata: { scope: scope.kind, ...(view === undefined ? {} : { viewId: view.id, rows: view.rows }), ...(comments === true ? { comments } : {}) },
     }),
   )
 }
