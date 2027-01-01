@@ -144,6 +144,12 @@ export type ColorSlashCommand = SlashCommandBase & { readonly kind: 'color'; rea
 export type AiSlashCommand = SlashCommandBase & { readonly kind: 'ai'; readonly id: 'ai' }
 
 /**
+ * AI 로 이어 쓰기(KW-1 · F-10-02 — 노션의 Continue writing) — 블록 타입이 아니다. `/쿼리` 를 지우고 캐럿 앞의 글에 이어 쓰는 창을 연다.
+ * AI 를 쓸 수 없으면 목록에 서지 않는다(호출자가 `unavailable` 로 뺀다).
+ */
+export type AiContinueSlashCommand = SlashCommandBase & { readonly kind: 'ai_continue'; readonly id: 'ai_continue' }
+
+/**
  * AI 블록(AI-5 · F-10-04 — 노션의 Summary · Action items · Custom AI block) — 빈 AI 블록을 지시째로 넣는다(`runAiBlockSlashCommand`). 만드는
  * 것은 늘 사람이 블록의 "생성" 을 누를 때다(자동으로 만들지 않는다). 직접 지시는 넣은 뒤 지시 입력칸이 열린다.
  */
@@ -177,6 +183,7 @@ export type SlashCommand =
   | TableSlashCommand
   | ColorSlashCommand
   | AiSlashCommand
+  | AiContinueSlashCommand
   | AiBlockSlashCommand
 
 /**
@@ -306,6 +313,11 @@ const AI_COMMAND: AiSlashCommand = {
   kind: 'ai', id: 'ai', label: 'AI 에게 묻기', aliases: ['ai', 'ask', 'ask ai', '묻기', '에이아이', '인공지능'], group: 'AI',
 }
 
+/** AI 로 이어 쓰기(KW-1) — 묻기 바로 뒤. "이어쓰기" · "continue" 로 찾는다. */
+const AI_CONTINUE_COMMAND: AiContinueSlashCommand = {
+  kind: 'ai_continue', id: 'ai_continue', label: '이어 쓰기', aliases: ['이어쓰기', 'continue', 'continue writing', 'ai continue', 'ai 이어 쓰기'], group: 'AI',
+}
+
 /** AI 블록(AI-5) — 묻기 뒤. 공백은 메뉴를 닫으므로 `/AI요약` · `/요약` · `/ai할일` 처럼 붙여 찾는다(라벨의 공백을 뺀 꼴도 본다). */
 const AI_BLOCK_COMMANDS: readonly AiBlockSlashCommand[] = [
   { kind: 'ai_block', id: 'ai_block:summary', aiKind: 'summary', label: 'AI 요약', aliases: ['요약', 'summary', 'ai summary'], group: 'AI' },
@@ -403,6 +415,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   TABLE_COMMAND,
   ...COLUMN_COMMANDS,
   AI_COMMAND,
+  AI_CONTINUE_COMMAND,
   ...AI_BLOCK_COMMANDS,
   ...COLOR_COMMANDS,
   ...ACTION_COMMANDS,

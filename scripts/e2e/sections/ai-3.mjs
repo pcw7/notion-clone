@@ -122,8 +122,8 @@ export default async function run(e2e) {
           const line = document.querySelector('[data-block-id="${pid}"] p')?.getBoundingClientRect()
           return bar && line ? { barTop: bar.top, lineBottom: line.bottom } : null
         })()`)
-      check('★ 켜면 AI 단추가 고른 글 바로 아래에 메뉴를 연다 — 직접 지시 칸에 포커스 · 프리셋 열(어조 ▸ · 번역 ▸)',
-        menu && JSON.stringify(items) === JSON.stringify(['글 다듬기', '맞춤법과 문법 고치기', '더 짧게', '더 길게', '어조 바꾸기▸', '쉬운 말로', '요약', '번역▸', '설명', '할 일 뽑기'])
+      check('★ 켜면 AI 단추가 고른 글 바로 아래에 메뉴를 연다 — 직접 지시 칸에 포커스 · 프리셋 열하나(어조 ▸ · 번역 ▸)',
+        menu && JSON.stringify(items) === JSON.stringify(['글 다듬기', '맞춤법과 문법 고치기', '더 짧게', '더 길게', '어조 바꾸기▸', '쉬운 말로', '요약', '번역▸', '설명', '할 일 뽑기', '이어 쓰기'])
           && geometry !== null && geometry.barTop >= geometry.lineBottom - 1 && geometry.barTop - geometry.lineBottom < 40,
         JSON.stringify({ menu, items, geometry }))
 

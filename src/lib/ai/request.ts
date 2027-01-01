@@ -26,6 +26,9 @@
  * 어조는 `tone` 일 때만 · 언어는 `translate` 일 때만 · 지시는 `custom` 일 때만(≤ `EDIT_INSTRUCTION_MAX`) — 다른 프리셋에 오면 모양이 틀린
  * 것이다. 페이지는 꼭 있어야 한다(그 페이지를 고칠 수 있는지 게이트가 본다). 보이는 글자가 `EDIT_MIN_CHARS` 보다 적으면 `invalid_input` ·
  * 블록이 `EDIT_MAX_BLOCKS` 를 넘거나 글자 합이 상한을 넘으면 `input_too_long`.
+ *
+ * **이어 쓰기(`edit` · preset `continue` · KW-1)** 는 `selection` 이 캐럿 앞의 블록들이다(`inline: false`). 상한을 넘으면 거부하지 않고 먼
+ * 블록부터 뺀다. 페이지 제목은 게이트를 지난 뒤 서버가 읽어 싣는다(`complete-http.ts`).
  */
 
 import { ASK_MAX_HISTORY, buildAskMessages, type AskTurn } from './ask-prompt.ts'
@@ -68,6 +71,8 @@ export type AiCompleteInput = {
   readonly pageId: string | null
   /** 묻기(`ask`)일 때만 — 서버가 페이지의 원문을 읽어 메시지를 다시 짓는다(`complete-http.ts`). */
   readonly ask: AskRequest | null
+  /** 이어 쓰기(`edit` 의 `continue`)일 때만 — 서버가 페이지의 제목을 읽어 메시지를 다시 짓는다. */
+  readonly continuing?: EditInput
 }
 
 const optionalUuid = (raw: unknown): string | null | undefined =>
@@ -137,6 +142,8 @@ function parseEdit(b: Record<string, unknown>): EditInput | 'invalid_input' | 'i
   }
   const selection = { inline: s.inline, blocks }
   if (editSelectionChars(selection) < EDIT_MIN_CHARS) return 'invalid_input'
+  // 이어 쓰기의 앞 글은 블록들이다(한 블록의 조각이 아니다)
+  if (b.preset === 'continue' && s.inline) return 'invalid_input'
 
   let followUp: EditFollowUp | null = null
   if (b.followUp !== undefined && b.followUp !== null) {
@@ -178,7 +185,7 @@ export function parseAiCompleteBody(body: unknown, maxInputChars: number): AiCom
     if (typeof edit === 'string') return { ok: false, error: edit }
     const built = buildEditMessages(edit, maxInputChars)
     if (!built.ok) return { ok: false, error: built.error }
-    return { ok: true, value: { feature: 'edit', messages: built.messages, pageId, ask: null } }
+    return { ok: true, value: { feature: 'edit', messages: built.messages, pageId, ask: null, ...(edit.preset === 'continue' ? { continuing: edit } : {}) } }
   }
 
   let messages: ChatMessage[]

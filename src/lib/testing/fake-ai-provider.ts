@@ -15,6 +15,7 @@
  *   고치기     마지막 user 메시지에 `<selection>` 이 있으면(AI-3) — 고른 글(이어서 다듬기면 `<result>` 의 앞선 결과)의 줄마다 꼴(헤딩 · 목록 ·
  *              할 일 · 인용 · 들여쓰기)을 두고 글 앞에 "고친 " 을 붙인다(코드 울타리 안은 그대로). 지시가 할 일 뽑기면 줄마다 `- [ ] 할 일: …`.
  *              0.12초마다 한 조각 · 여덟 조각(흐르는 동안을 볼 수 있게)
+ *   이어 쓰기  시스템 프롬프트의 일이 이어 쓰기면(KW-1) — `이어 쓴 글: <앞 글의 마지막 줄>` · 0.12초마다 한 조각 · 네 조각
  *   번역       시스템 프롬프트가 번역 엔진이면(AI-4) — user 의 JSON 값마다 `[EN] ` 같은 언어 머리를 붙여 같은 열쇠의 JSON 으로(표지는
  *              그대로). 값에 `[dropkey]` 가 있으면 그 열쇠를 빼고 · `[badtag]` 면 꼬리표를 지운다(틀린 표지) · user 에 `[badjson]` 이면 JSON 이
  *              아닌 말. 0.05초마다 한 조각 · 네 조각(진행을 볼 수 있게)
@@ -434,6 +435,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, record: FakeAiR
   } else if (/^You write the content of an AI block/.test(systemTextOf(record.body))) {
     pieces = piecesOf(fakeAiBlockAnswer(prompt, systemTextOf(record.body)), 8)
     delay = 80
+  } else if (/^Task: continue writing/m.test(systemTextOf(record.body))) {
+    // 이어 쓰기(KW-1) — 앞 글의 마지막 줄을 받아 한 문단
+    const last = (editSourceOf(prompt) ?? '').split('\n').filter((line) => line.trim() !== '').at(-1) ?? ''
+    pieces = piecesOf(`이어 쓴 글: ${last.replace(/^\s*(?:#{1,3} |- \[[ x]\] |- |\d+\. |> )/, '')}`, 4)
+    delay = 120
   } else if (editSourceOf(prompt) !== null) {
     pieces = piecesOf(fakeEditAnswer(editSourceOf(prompt)!, /action items/i.test(systemTextOf(record.body))), 8)
     delay = 120

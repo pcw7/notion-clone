@@ -14,6 +14,7 @@
  *     살아 있고 글이 같고 여전히 이어진 형제(고르지 않은 자식 · 글 아닌 블록 없이)일 때만. 아니면 null — 바꾸지 않는다(아래에 넣기로)
  *   · **바꾸기** — 한 블록의 조각은 그 범위만 인라인으로(마크다운 → 서식 · 블록 문법은 버리고 한 줄로 · 코드는 글 그대로) · 블록들은 그
  *     블록들을 결과 블록들로(가져오기의 변환 · 첫 블록의 id 를 지킨다). 둘 다 트랜잭션 하나 — Ctrl+Z 한 번에 원문이 돌아온다
+ *   · **이어 쓰기**(`continueSnapshot` · KW-1) — 고른 글이 아니라 캐럿 앞의 블록들을 읽는다(바꾸기는 없다 — 아래에 넣기만)
  *   · **아래에 넣기**는 묻기와 같은 명령(`insertAiBlocksCommand` — 고른 마지막 블록 아래). 할 일 뽑기는 결과를 할 일 블록으로 고정한다
  */
 
@@ -21,14 +22,14 @@ import { Selection, TextSelection, type Command, type EditorState } from '@tipta
 import { blockIdOf } from './attr-read.ts'
 import type { Node as PmNode } from '@tiptap/pm/model'
 
-import type { EditBlock, EditBlockKind, EditPreset, EditSelection } from '../ai/edit-prompt.ts'
+import { EDIT_MAX_BLOCKS, EDIT_MAX_DEPTH, type EditBlock, type EditBlockKind, type EditPreset, type EditSelection } from '../ai/edit-prompt.ts'
 import { codeLanguageOf } from '../block/code.ts'
 import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { aiAnswerBlocks } from './ai-insert.ts'
 import { withFreshBlockIds } from './block-clipboard.ts'
 import type { EditorBlock } from './document.ts'
 import { containerFor, inlineToRuns, newBlockId, runsToInline } from './pm-adapter.ts'
-import { blockTypeOf, describeContainer, findContainerById, isLayoutContainer, type ContainerInfo } from './pm-blocks.ts'
+import { blockTypeOf, containerAt, describeContainer, findContainerById, isLayoutContainer, type ContainerInfo } from './pm-blocks.ts'
 import { blockSchema, isPlainTextNode } from './schema.ts'
 
 /** 글 블록의 종류 — 이 밖의 블록은 싣지 않는다. */
@@ -185,6 +186,33 @@ export function editSnapshot(state: EditorState): EditSnapshot | null {
     anchorId: last.info.id,
     chars: blocks.reduce((n, b) => n + b.text.trim().length, 0),
   }
+}
+
+/**
+ * 이어 쓰기(KW-1)의 앞 글 — 캐럿(고른 글이 있으면 그 끝) **앞의** 글 블록들, 문서 차례대로. 캐럿이 든 블록은 캐럿까지만이고 뒤의 글은 싣지
+ * 않는다. 글이 아닌 블록(표 · 이미지 · 데이터베이스 …)은 건너뛴다(표 안도). 블록 수가 `EDIT_MAX_BLOCKS` 를 넘으면 가까운 것만 — 글자 상한은
+ * 서버가 같은 차례로 자른다. 결과를 넣을 자리는 캐럿의 블록이다. 그 블록이 없으면 null.
+ */
+export function continueSnapshot(state: EditorState): Pick<EditSnapshot, 'selection' | 'anchorId' | 'chars'> | null {
+  const at = state.selection.to
+  const anchorId = containerAt(state.doc.resolve(at))?.id ?? null
+  if (anchorId === null) return null
+  const found: Covered[] = []
+  state.doc.nodesBetween(0, at, (node, pos) => {
+    if (node.type.name !== 'blockContainer') return true
+    const info = describeContainer(node, pos)
+    const content = info.contentNode
+    const type = blockTypeOf(content)
+    const kind = KIND_OF[type]
+    if (kind === undefined || !content.isTextblock) return type !== 'table'
+    const end = Math.min(at, info.contentPos + content.nodeSize - 1) - info.contentPos - 1
+    if (end > 0 && content.textBetween(0, end, '\n', OBJECT).trim() !== '') found.push({ info, level: levelOf(state.doc, pos), kind, start: 0, end })
+    return true
+  })
+  const near = found.slice(-EDIT_MAX_BLOCKS)
+  const top = Math.min(...near.map((c) => c.level))
+  const blocks = near.map((c) => editBlockOf(c, Math.min(EDIT_MAX_DEPTH, c.level - top), false))
+  return { selection: { inline: false, blocks }, anchorId, chars: blocks.reduce((n, b) => n + b.text.trim().length, 0) }
 }
 
 // ── 바꿀 자리 다시 찾기 ───────────────────────────────────────────────
