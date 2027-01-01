@@ -27,7 +27,6 @@ export default async function run(e2e) {
     const readyAt = await evaluate(`performance.now()`)
     const standing = await waitFor(`window.__vitalsAt !== undefined`, 15000)
     const vitalsAt = await evaluate(`window.__vitalsAt ?? null`)
-    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: watch.identifier })
     await sleep(500)
     await send('Page.navigate', { url: 'about:blank' })
     let rows = []
@@ -48,6 +47,8 @@ export default async function run(e2e) {
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${page}?from=perf&n=${n}` })
       await waitFor(`location.search.endsWith('n=${n}') && document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
       const worker = await waitFor(`!!navigator.serviceWorker.controller`, 15000)
+      // 수집기가 관찰을 시작해야 보낼 것이 있다 — 바쁠 때 0.8초로는 모자랐다(FX-39)
+      await waitFor(`window.__vitalsAt !== undefined`, 15000)
       await sleep(800)
       const from = (await dbQuery(`SELECT coalesce(max(id), 0)::text AS max FROM perf_event`))[0].max
       await send('Page.navigate', { url: 'about:blank' })
@@ -58,6 +59,7 @@ export default async function run(e2e) {
       }
       tries.push({ worker, came })
     }
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: watch.identifier })
     check('★ 서비스 워커가 맡은 화면에서 떠나도 보낸 것이 사라지지 않는다 — 다섯 번 모두(OF-6)', tries.every((t) => t.worker && t.came), JSON.stringify(tries))
   } catch (thrown) { await sectionThrew(thrown) } }
 }

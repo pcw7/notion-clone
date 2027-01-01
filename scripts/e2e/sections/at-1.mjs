@@ -169,7 +169,7 @@ export default async function run(e2e) {
       return seen
     }
 
-    // 10만 자는 통째(props · format 둘) · 키마다(37칸)는 1.5만 자 — 한 번에 쌓는 update 는 1MB 를 못 넘는다(`MAX_DOC_UPDATE_BYTES`). 큰 값은 나눠 쌓는다.
+    // 9만 자는 통째(props · format 둘 · 글은 마크 열 = 90만 자 — 10만 자면 update 하나가 1MB 를 넘는다) · 키마다(37칸)는 1.5만 자 — 한 번에 쌓는 update 는 1MB 를 못 넘는다(`MAX_DOC_UPDATE_BYTES`). 큰 값은 나눠 쌓는다.
     // 긴 글은 맨 뒤 — 쌓인 본문(수선이 되돌려도 지운 글자가 이력에 남는다)이 커져 서버의 크기 상한에 닿기 때문이다. 앞의 값들이 그 영향을 받지 않게.
     const HOSTILE = (mode) => [
       ['{}', {}], ['[]', []], ['0', 0], ['null', null], ['true', true], ['-1e308', -1e308],
@@ -177,7 +177,7 @@ export default async function run(e2e) {
       // 글로 바꾸려 하면 던지는 객체 — `String(x)` · `${x}` 가 "Cannot convert object to primitive value"(JSON 이 만들 수 있다)
       ['{toString:1,valueOf:1}', { toString: 1, valueOf: 1 }], ['[{toString:1}]', [{ toString: 1 }]],
     ]
-    const LONG = (mode) => [[mode === 'whole' ? '10만 자 글' : '3천 자 글', 'x'.repeat(mode === 'whole' ? 100000 : 3000)]]
+    const LONG = (mode) => [[mode === 'whole' ? '9만 자 글' : '3천 자 글', 'x'.repeat(mode === 'whole' ? 90000 : 3000)]]
     const ROUNDS = [...['whole', 'keys', 'shaped'].flatMap((mode) => HOSTILE(mode).map(([label, value]) => [mode, label, value])),
       ...['shaped', 'keys', 'whole'].flatMap((mode) => LONG(mode).map(([label, value]) => [mode, label, value]))]
     // 전제(양성 대조) — 적대 쓰기가 정말 브라우저의 노드 뷰까지 닿는가: 이미지 블록이 "그림 있음" 상태에서 벗어나는 순간을 관찰기가 잡는다.

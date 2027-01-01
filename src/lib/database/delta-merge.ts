@@ -41,8 +41,8 @@
  * ──────────────────────────────────────────────────────────────────────
  *
  * 칸 편집기가 열린 행(H)의 기록이 델타에 오면 H 는 화면의 자리에 남고(값만 새것) **떠 있다** — 서버의 차례에 없는 행처럼 이웃을 셀 때
- * 건너뛴다(조건 밖과 같다). 다른 행의 이웃이 H 면 같은 델타가 준 H 의 자리를 건너 잇는다(H 의 앞 · 뒤). 떠 있는 H 가 이번 델타에 없는데 남의
- * 이웃이 H 면 서버의 H 자리를 모른다 — 다시 읽는다. 받은 H 의 기록(`heldEntry`)은 부르는 쪽이 들고 있다가 편집이 끝나면 그 자리로 놓는다
+ * 건너뛴다(조건 밖과 같다). 다른 행의 이웃이 H 면 같은 델타가 준 H 의 자리를 건너 잇는다(H 의 앞 · 뒤). 그렇게 설 틈에 H 가 화면에서도 있으면
+ * 서버의 차례대로 H 의 위 · 아래로 갈라 선다(FX-39). 떠 있는 H 가 이번 델타에 없는데 남의 이웃이 H 면 서버의 H 자리를 모른다 — 다시 읽는다. 받은 H 의 기록(`heldEntry`)은 부르는 쪽이 들고 있다가 편집이 끝나면 그 자리로 놓는다
  * (`releaseEntry` — 값은 화면의 것 · 자리만 받은 것). 다시 읽기는 `pinHeld` 로 H 를 옛 자리에 두고 `heldPlaceIn` 으로 서버의 자리를 받아 둔다.
  */
 
@@ -351,6 +351,21 @@ export function mergeDelta(input: {
     after.set(p, chain)
   }
 
+  // 떠 있는 H 가 화면에서도 그 사슬이 설 틈에 있으면 서버의 차례대로 H 를 사이에 두고 가른다 — 통째로 앞에 세우면 아래 행이 편집 칸 위로
+  // 올라와, Enter 가 마지막 줄로 알고 아래 칸으로 가지 않는다(FX-39)
+  let belowHeld: readonly string[] = []
+  if (floating && heldPlace !== undefined && heldPlace.after !== null) {
+    let i = kept.findIndex((row) => row.id === heldId) - 1
+    while (i >= 0 && !indexInView.has(kept[i]!.id)) i -= 1
+    const p = i < 0 ? null : kept[i]!.id
+    const chain = after.get(p)
+    const cut = chain?.indexOf(heldPlace.after) ?? -1
+    if (chain !== undefined && cut >= 0) {
+      after.set(p, chain.slice(0, cut))
+      belowHeld = chain.slice(cut)
+    }
+  }
+
   // ⑤ 짓는다
   const rows: RowJson[] = []
   const put = (chain: readonly string[] | undefined) => {
@@ -359,7 +374,7 @@ export function mergeDelta(input: {
   put(after.get(null))
   for (const row of kept) {
     rows.push(row)
-    put(after.get(row.id))
+    put(row.id === heldId ? [...belowHeld, ...(after.get(row.id) ?? [])] : after.get(row.id))
   }
   rows.push(...tail)
   if (rows.length > cap) return { ok: false, reason: 'cap' }
