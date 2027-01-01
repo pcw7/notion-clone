@@ -5,7 +5,7 @@
  */
 
 /** 받는 확장자 — 파일 고르개의 `accept`. 서버가 다시 거른다(`importKindOf`). ZIP 은 홀로(8m-2a). */
-export const IMPORT_ACCEPT = '.md,.markdown,.txt,.csv,.tsv,.zip'
+export const IMPORT_ACCEPT = '.md,.markdown,.txt,.html,.htm,.csv,.tsv,.zip'
 
 const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`
 const count = (limit: unknown) => (typeof limit === 'number' ? limit.toLocaleString('en-US') : '정해진 수')
@@ -18,7 +18,7 @@ export function importFailureMessage(reason: unknown, file?: unknown, limit?: un
     case 'too_many_files':
       return `한 번에 ${typeof limit === 'number' ? limit : 20}개까지 가져올 수 있습니다.`
     case 'unsupported_type':
-      return `${name}마크다운(.md) · 텍스트(.txt) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나만 가져올 수 있습니다.`
+      return `${name}마크다운(.md) · HTML(.html) · 텍스트(.txt) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나만 가져올 수 있습니다.`
     case 'invalid_csv':
       return `${name}따옴표가 닫히지 않아 표로 읽을 수 없습니다.`
     case 'too_many_rows':
@@ -33,6 +33,8 @@ export function importFailureMessage(reason: unknown, file?: unknown, limit?: un
       return `${name}ZIP 으로 읽을 수 없습니다.`
     case 'too_large':
       return `${name}파일이 너무 큽니다.${typeof limit === 'number' ? ` 지금 요금제에서는 ${mb(limit)}까지입니다.` : ''}`
+    case 'doc_too_large':
+      return `${name}내용이 너무 많아 페이지 하나에 담을 수 없습니다. 파일을 나눠서 가져오세요.`
     case 'invalid_encoding':
       return `${name}글자를 읽을 수 없습니다. UTF-8 · UTF-16 · CP949(EUC-KR)로 저장한 파일만 가져올 수 있습니다.`
     case 'not_found':
@@ -99,6 +101,7 @@ export function databaseSummary(database: {
 
 const LOSS_LABELS: readonly (readonly [string, string])[] = [
   ['html', 'HTML'],
+  ['embeds', '끼워 넣은 화면 · 입력칸'],
   ['images', '이미지'],
   ['links', '링크(글자만 남김)'],
   ['formatting', '꾸밈'],

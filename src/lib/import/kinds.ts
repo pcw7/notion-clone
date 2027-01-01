@@ -5,7 +5,7 @@
  * **NFC 로 맞춘다**(KE-1) — macOS 가 만든 ZIP 은 한글 이름을 풀어 쓴 꼴(NFD)로 담아, 그대로 두면 검색에 걸리지 않는 제목이 된다.
  */
 
-const KINDS = { md: 'markdown', markdown: 'markdown', txt: 'text', csv: 'csv', tsv: 'csv', zip: 'zip' } as const
+const KINDS = { md: 'markdown', markdown: 'markdown', txt: 'text', html: 'html', htm: 'html', csv: 'csv', tsv: 'csv', zip: 'zip' } as const
 export type ImportKind = (typeof KINDS)[keyof typeof KINDS]
 
 export function importKindOf(name: string): ImportKind | null {

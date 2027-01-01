@@ -7,6 +7,7 @@
  *   not_found                                          404  놓을 곳이 없다(볼 수 없는 · 없는 페이지 · 게스트의 개인 최상위)
  *   no_files · too_many_files · unsupported_type · invalid_encoding · invalid_zip · invalid_csv · value_too_long  400
  *   too_large                                          413  요금제의 파일 크기 상한(`limit` 바이트)
+ *   doc_too_large                                      413  파일 하나의 본문이 페이지의 크기 상한(DS-1)을 넘는다
  *   too_many_rows · too_many_columns · too_many_cells  413  CSV 의 상한(`limit` 개 · [보강 CV-1])
  *   too_deep                                           409
  *
@@ -32,6 +33,7 @@ const STATUS: Readonly<Record<ImportFailure, number>> = {
   too_many_columns: 413,
   too_many_cells: 413,
   too_large: 413,
+  doc_too_large: 413,
   too_deep: 409,
 }
 
