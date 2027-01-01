@@ -25,7 +25,7 @@ import { query, queryOne } from '../db/pool.ts'
 import { setWorkspacePlan } from '../billing/plan.ts'
 import { createPage, titleFromPlainText } from '../block/page.ts'
 import { trashPage } from '../block/trash.ts'
-import { listWorkspacesForUser, workspaceNameOf } from '../workspace/list.ts'
+import { listWorkspacesForUser, workspaceHeadOf } from '../workspace/list.ts'
 import { visiblePanels } from './panels.ts'
 import { readSettings, updateSetting } from './settings.ts'
 import { themeOfSessionToken } from './theme.ts'
@@ -76,6 +76,7 @@ describe('① 읽기', () => {
     assert.deepEqual(await rows(fx.owner), [
       ...mine,
       ['workspace.name', true],
+      ['workspace.icon', true], // 아이콘(WI-1) — 이름과 같은 사람
       ['workspace.analytics_enabled', true], // 조회 분석(VA-1) — 소유자만
       ['workspace.allow_nonmember_page_access_request', true],
       ['workspace.allow_publish_sites_and_forms', true],
@@ -90,7 +91,7 @@ describe('① 읽기', () => {
       ['workspace.allow_webhooks', true],
       ['workspace.trash_days', false], // 요금제가 막는다(⑦)
     ])
-    assert.deepEqual(await rows(member), [...mine, ['workspace.name', false]])
+    assert.deepEqual(await rows(member), [...mine, ['workspace.name', false], ['workspace.icon', false]])
     assert.deepEqual(await rows(guest), mine)
   })
 
@@ -99,7 +100,7 @@ describe('① 읽기', () => {
     const items = await readSettings(fx.owner.ctx)
     const valueOf = (key: string) => items.find((item) => item.key === key)?.value
     assert.equal(valueOf('account.name'), await userName(fx.owner.userId))
-    assert.equal(valueOf('workspace.name'), await workspaceNameOf(fx.owner.ctx))
+    assert.equal(valueOf('workspace.name'), (await workspaceHeadOf(fx.owner.ctx)).name)
     assert.equal(valueOf('workspace.allow_nonmember_page_access_request'), true)
     assert.equal(valueOf('workspace.allow_publish_sites_and_forms'), true)
   })
@@ -130,10 +131,10 @@ describe('③ 워크스페이스 이름', () => {
     for (const who of [mate, visitor]) {
       assert.deepEqual(await updateSetting(who.ctx, 'workspace.name', '몰래 바꾼 이름'), { ok: false, reason: 'forbidden' })
     }
-    assert.equal(await workspaceNameOf(owner.ctx), '처음 이름')
+    assert.equal((await workspaceHeadOf(owner.ctx)).name, '처음 이름')
 
     assert.deepEqual(await updateSetting(owner.ctx, 'workspace.name', ' 우리 팀 '), { ok: true, value: '우리 팀' })
-    assert.equal(await workspaceNameOf(mate.ctx), '우리 팀')
+    assert.equal((await workspaceHeadOf(mate.ctx)).name, '우리 팀')
     assert.equal((await listWorkspacesForUser(mate.userId)).find((w) => w.workspaceId === ws)?.name, '우리 팀')
   })
 })

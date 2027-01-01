@@ -38,7 +38,8 @@ export default async function run(e2e) {
         (await openUntil(SWITCHER, MENU)) && (await textOf('[data-testid="switcher-email"]')) === mate.email
           && JSON.stringify(await menuRows()) === JSON.stringify([`${workspaceId}*`, second]),
         JSON.stringify([await textOf('[data-testid="switcher-email"]'), await menuRows()]))
-      const roles = await evaluate(`[...document.querySelectorAll('[data-testid="switcher-workspace"]')].map((a) => a.children[1]?.textContent ?? null)`)
+      // 줄의 칸 — 아이콘(WI-1) · 이름 · 역할
+      const roles = await evaluate(`[...document.querySelectorAll('[data-testid="switcher-workspace"]')].map((a) => a.children[2]?.textContent ?? null)`)
       check('역할을 적는다 — 들어온 곳은 멤버 · 만든 곳은 소유자', JSON.stringify(roles) === JSON.stringify(['멤버', '소유자']), JSON.stringify(roles))
 
       await clickSelector(`[data-testid="switcher-workspace"][data-workspace-id="${second}"]`)

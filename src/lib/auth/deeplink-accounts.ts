@@ -15,6 +15,7 @@
  */
 
 import { query } from '../db/pool.ts'
+import { readWorkspaceIcon, type WorkspaceIcon } from '../workspace/icon.ts'
 import { liveMemberSql } from './member-live.ts'
 import { canEnterWorkspace, hashSessionToken, type ContextAuthMethod, type WorkspaceRole } from './session-context.ts'
 
@@ -26,6 +27,8 @@ export type DeepLinkAccount = {
 
 export type DeepLinkChoice = {
   readonly workspaceName: string
+  /** 워크스페이스 아이콘(WI-1). */
+  readonly workspaceIcon: WorkspaceIcon | null
   readonly accounts: readonly DeepLinkAccount[]
 }
 
@@ -56,11 +59,12 @@ export async function accountsForWorkspace(tokens: readonly string[], workspaceI
     name: string
     email: string | null
     workspace_name: string
+    workspace_icon: unknown
     role: string
     auth_method: string
     sso_enforced: boolean
   }>(
-    `SELECT s.token_hash, s.user_id, u.name, ue.email, w.name AS workspace_name, m.role, s.auth_method,
+    `SELECT s.token_hash, s.user_id, u.name, ue.email, w.name AS workspace_name, w.icon AS workspace_icon, m.role, s.auth_method,
             COALESCE(sc.enforced, false) AS sso_enforced
        ${entrableFrom('AND m.workspace_id = $2')}
        ${ENTRABLE_SESSION_WHERE}`,
@@ -70,18 +74,20 @@ export async function accountsForWorkspace(tokens: readonly string[], workspaceI
   const seen = new Set<string>()
   const accounts: DeepLinkAccount[] = []
   let workspaceName = ''
+  let workspaceIcon: WorkspaceIcon | null = null
   for (const hash of hashes) {
     const row = byHash.get(hash)
     if (row === undefined || seen.has(row.user_id)) continue
     if (!canEnterWorkspace({ ssoEnforced: row.sso_enforced, authMethod: row.auth_method as ContextAuthMethod, role: row.role as WorkspaceRole })) continue
     seen.add(row.user_id)
     workspaceName = row.workspace_name
+    workspaceIcon = readWorkspaceIcon(row.workspace_icon)
     accounts.push({ userId: row.user_id, name: row.name, email: row.email ?? '' })
   }
-  return accounts.length === 0 ? null : { workspaceName, accounts }
+  return accounts.length === 0 ? null : { workspaceName, workspaceIcon, accounts }
 }
 
-export type OtherAccountWorkspace = { readonly workspaceId: string; readonly name: string; readonly role: string }
+export type OtherAccountWorkspace = { readonly workspaceId: string; readonly name: string; readonly icon: WorkspaceIcon | null; readonly role: string }
 export type OtherAccountWorkspaces = DeepLinkAccount & { readonly workspaces: readonly OtherAccountWorkspace[] }
 
 /**
@@ -99,11 +105,12 @@ export async function workspacesOfOtherAccounts(tokens: readonly string[], activ
     email: string | null
     workspace_id: string
     workspace_name: string
+    workspace_icon: unknown
     role: string
     auth_method: string
     sso_enforced: boolean
   }>(
-    `SELECT s.token_hash, s.user_id, u.name, ue.email, w.id AS workspace_id, w.name AS workspace_name, m.role, s.auth_method,
+    `SELECT s.token_hash, s.user_id, u.name, ue.email, w.id AS workspace_id, w.name AS workspace_name, w.icon AS workspace_icon, m.role, s.auth_method,
             COALESCE(sc.enforced, false) AS sso_enforced
        ${entrableFrom('')}
        ${ENTRABLE_SESSION_WHERE}
@@ -129,7 +136,7 @@ export async function workspacesOfOtherAccounts(tokens: readonly string[], activ
       userId: first.user_id,
       name: first.name,
       email: first.email ?? '',
-      workspaces: list.map((r) => ({ workspaceId: r.workspace_id, name: r.workspace_name, role: r.role })),
+      workspaces: list.map((r) => ({ workspaceId: r.workspace_id, name: r.workspace_name, icon: readWorkspaceIcon(r.workspace_icon), role: r.role })),
     })
   }
   return result

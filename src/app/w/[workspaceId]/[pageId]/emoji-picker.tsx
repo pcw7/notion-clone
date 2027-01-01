@@ -47,6 +47,8 @@ export type EmojiPickerProps = {
    * (teamspace 아이콘은 글자 칸이다).
    */
   onPickImage?: (icon: ImageIcon) => void
+  /** 그림은 올린 파일만 — "커스텀" 탭과 주소 칸이 없다(워크스페이스 아이콘 · WI-1). */
+  uploadOnly?: boolean
   /** 파일을 올릴 워크스페이스 — `onPickImage` 와 함께 준다. */
   workspaceId?: string
   onPick: (emoji: string) => void
@@ -63,6 +65,7 @@ export function EmojiPicker({
   removable,
   currentCustomId = null,
   onPickImage,
+  uploadOnly = false,
   workspaceId,
   onPick,
   onRandom,
@@ -192,7 +195,7 @@ export function EmojiPicker({
                 ['custom', '커스텀'],
                 ['image', '이미지'],
               ] as const
-            ).map(([key, label]) => (
+            ).filter(([key]) => !(uploadOnly && key === 'custom')).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
@@ -221,7 +224,7 @@ export function EmojiPicker({
         )}
       </div>
       {tab === 'image' && onPickImage !== undefined && workspaceId !== undefined ? (
-        <ImagePanel workspaceId={workspaceId} onPickImage={onPickImage} />
+        <ImagePanel workspaceId={workspaceId} onPickImage={onPickImage} uploadOnly={uploadOnly} />
       ) : tab === 'custom' && onPickImage !== undefined && workspaceId !== undefined ? (
         <CustomEmojiTab workspaceId={workspaceId} currentId={currentCustomId} onPick={onPickImage} />
       ) : (
@@ -326,7 +329,15 @@ export function EmojiPicker({
  * "이미지" 탭 — 파일 올리기 · 이미지 주소. 올리는 동안 고르개가 닫혀도(바깥을 눌렀다) 끝난 응답을 넘기지 않는다 — 닫은 사람이 고른
  * 것이 아니다.
  */
-function ImagePanel({ workspaceId, onPickImage }: { workspaceId: string; onPickImage: (icon: ImageIcon) => void }) {
+function ImagePanel({
+  workspaceId,
+  onPickImage,
+  uploadOnly,
+}: {
+  workspaceId: string
+  onPickImage: (icon: ImageIcon) => void
+  uploadOnly: boolean
+}) {
   const [uploading, setUploading] = useState(false)
   const [link, setLink] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -391,6 +402,7 @@ function ImagePanel({ workspaceId, onPickImage }: { workspaceId: string; onPickI
         />
         <p className="text-xs text-neutral-500">PNG · JPEG · GIF · WebP, 5MB 까지. 정사각형이 잘 맞습니다.</p>
       </div>
+      {!uploadOnly && (
       <form
         className="flex items-center gap-1"
         onSubmit={(e) => {
@@ -425,6 +437,7 @@ function ImagePanel({ workspaceId, onPickImage }: { workspaceId: string; onPickI
           넣기
         </button>
       </form>
+      )}
       {error !== null && (
         <p role="alert" data-testid="icon-image-error" className="text-sm text-danger">
           {error}

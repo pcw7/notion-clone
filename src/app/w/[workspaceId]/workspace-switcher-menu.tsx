@@ -9,6 +9,7 @@ import Link from '@/app/link'
 import { useRouter } from 'next/navigation'
 
 import { PersonAvatar } from '@/app/person-avatar'
+import { WorkspaceIconView } from '@/app/workspace-icon'
 import { useLogoutGuard, type LogoutGuardTarget } from '@/app/logout-guard'
 import { addAccountHref } from '@/lib/auth/account-set'
 import { roleLabel } from '@/lib/settings/registry'
@@ -104,7 +105,7 @@ export function WorkspaceSwitcherMenu({
       aria-label="워크스페이스"
       aria-busy={busy}
       data-testid="workspace-switcher-menu"
-      className="absolute left-0 top-full z-30 mt-1 flex max-h-[70vh] w-64 flex-col gap-0.5 overflow-auto rounded-md border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-800 dark:bg-neutral-950"
+      className="absolute inset-x-0 top-full z-30 mt-1 flex max-h-[70vh] flex-col gap-0.5 overflow-auto rounded-md border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-800 dark:bg-neutral-950"
     >
       <p data-testid="switcher-email" className={`${HEAD} flex items-center gap-1.5`}>
         {userId !== null && <PersonAvatar userId={userId} name={accountName || email} avatarUrl={accountAvatarUrl} size={18} />}
@@ -125,6 +126,7 @@ export function WorkspaceSwitcherMenu({
             onClick={onClose}
             className={`${ITEM} ${current ? 'font-medium' : ''}`}
           >
+            <WorkspaceIconView workspaceId={w.workspaceId} icon={w.icon} name={w.name} letter className="text-base" />
             <span className="min-w-0 flex-1 truncate">{w.name || '워크스페이스'}</span>
             <span className="text-xs text-neutral-400">{roleLabel(w.role)}</span>
             <span aria-hidden className="w-3 text-xs">
@@ -183,6 +185,7 @@ export function WorkspaceSwitcherMenu({
                   onClick={() => void switchTo(account.userId, `/w/${w.workspaceId}`)}
                   className={`${ITEM} disabled:opacity-40`}
                 >
+                  <WorkspaceIconView workspaceId={w.workspaceId} icon={w.icon} name={w.name} letter className="text-base" />
                   <span className="min-w-0 flex-1 truncate">{w.name || '워크스페이스'}</span>
                   <span className="text-xs text-neutral-400">{roleLabel(w.role)}</span>
                 </button>

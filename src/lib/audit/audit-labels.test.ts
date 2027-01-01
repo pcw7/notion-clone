@@ -61,6 +61,10 @@ test('세부 한 줄 — 종류마다', () => {
     'workspace.allow_publish_sites_and_forms: true → false',
   )
   assert.equal(
+    auditDetail(row('workspace.setting_changed', {}, { setting: { key: 'workspace.icon', before: '', after: 'file:0123' } })),
+    '워크스페이스 아이콘: 없음 → 올린 그림',
+  )
+  assert.equal(
     auditDetail(row('page.permission_changed', { change: 'grant', principal: { type: 'user', id: '0123456789abcdef' }, level: 'edit' })),
     '주기 — 사람 01234567 · 편집',
   )

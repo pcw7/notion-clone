@@ -22,9 +22,11 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { WorkspaceIconView } from '@/app/workspace-icon'
 import type { AccountState } from '@/lib/auth/accounts'
+import type { WorkspaceIcon } from '@/lib/workspace/icon'
 
-export type SwitcherWorkspace = { readonly workspaceId: string; readonly name: string; readonly role: string }
+export type SwitcherWorkspace = { readonly workspaceId: string; readonly name: string; readonly icon: WorkspaceIcon | null; readonly role: string }
 export type SwitcherOtherAccount = {
   readonly userId: string
   readonly name: string
@@ -42,6 +44,7 @@ const prefetchMenu = (): void => {
 export function WorkspaceSwitcher({
   workspaceId,
   workspaceName,
+  workspaceIcon,
   email,
   accountName = '',
   accountAvatarUrl = null,
@@ -52,6 +55,7 @@ export function WorkspaceSwitcher({
 }: {
   workspaceId: string
   workspaceName: string
+  workspaceIcon: WorkspaceIcon | null
   email: string
   /** 지금 계정의 이름 · 프로필 사진(AC-5) — 메뉴 머리의 아바타. */
   accountName?: string
@@ -88,7 +92,7 @@ export function WorkspaceSwitcher({
   }, [open])
 
   return (
-    <div ref={boxRef} className="relative min-w-0">
+    <div ref={boxRef} className="min-w-0">
       <button
         ref={buttonRef}
         type="button"
@@ -101,6 +105,7 @@ export function WorkspaceSwitcher({
         onFocus={prefetchMenu}
         className="flex max-w-full items-center gap-1 rounded px-1 text-sm font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800"
       >
+        <WorkspaceIconView workspaceId={workspaceId} icon={workspaceIcon} name={workspaceName} letter className="text-base" />
         <span data-testid="sidebar-workspace-name" className="truncate">
           {workspaceName || '워크스페이스'}
         </span>

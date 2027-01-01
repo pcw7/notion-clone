@@ -147,6 +147,11 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
       if (row.setting.key === 'members.allowed_email_domains') {
         return `허용 이메일 도메인: ${str(row.setting.before) || '없음'} → ${str(row.setting.after) || '없음'}`
       }
+      // 아이콘(WI-1) — 올린 그림의 값은 파일 id 라 사람이 읽을 말로 바꾼다
+      if (row.setting.key === 'workspace.icon') {
+        const icon = (value: unknown) => (str(value) === '' ? '없음' : str(value).startsWith('file:') ? '올린 그림' : str(value))
+        return `워크스페이스 아이콘: ${icon(row.setting.before)} → ${icon(row.setting.after)}`
+      }
       return `${row.setting.key}: ${str(row.setting.before)} → ${str(row.setting.after)}`
     case 'workspace.exported':
       return `${m.scope === 'workspace' ? '워크스페이스 전체' : m.scope === 'view' ? '뷰(CSV)' : typeof m.viewId === 'string' ? '데이터베이스(뷰 지정 ZIP)' : '페이지'}${m.comments === true ? ' · 댓글 포함' : ''}`
