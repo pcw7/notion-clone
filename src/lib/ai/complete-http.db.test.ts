@@ -434,6 +434,37 @@ describe('⑦ 고치기(AI-3 · F-10-02) — 서버의 고정 지시 · 고칠 �
     assert.equal(await counted(ws), 0, '세지 않는다')
   })
 
+  test('★ 이어 쓰기(KW-1) — 같은 게이트 · 제목은 서버가 읽어 싣는다 · feature edit 로 센다 · 긴 앞 글은 거부하지 않고 줄인다 · 잠긴 페이지는 거부', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, owner } = await aiWorkspace()
+    const page = (await createPage(owner.ctx, { title: titleFromPlainText('이어 쓸 회의록') })).id
+    const block = (text: string) => ({ kind: 'paragraph' as const, text, depth: 0, language: null, checked: false })
+    const more = (blocks: ReturnType<typeof block>[], pageId: string = page) => ({ feature: 'edit', pageId, preset: 'continue', selection: { inline: false, blocks } })
+
+    const res = await call(owner, more([block('[echo] 첫 안건은 일정입니다.')]))
+    assert.equal(res.status, 200)
+    const back = JSON.parse(deltas(await events(res)).join('')) as Sent
+    assert.ok(back[0]!.content.includes('Task: continue writing'))
+    assert.equal(back[1]!.content, 'Page title:\n<title>\n이어 쓸 회의록\n</title>\n\nSelected text:\n<selection>\n[echo] 첫 안건은 일정입니다.\n</selection>')
+    assert.equal(await counted(ws), 1)
+    const row = (await query<{ feature: string }>(`SELECT feature FROM ai_usage WHERE workspace_id = $1`, [ws]))[0]
+    assert.deepEqual(row, { feature: 'edit' })
+
+    const long = await call(owner, more([block('먼'.repeat(config.maxInputChars)), block('[echo] 가까운 글')]))
+    assert.equal(long.status, 200)
+    const trimmed = (JSON.parse(deltas(await events(long)).join('')) as Sent)[1]!.content
+    assert.ok(!trimmed.includes('먼') && trimmed.includes('가까운 글'))
+
+    const short = await call(owner, more([block('가')]))
+    assert.deepEqual(await short.json(), { ok: false, error: 'invalid_input' })
+    const inline = await call(owner, { ...more([block('조각 글')]), selection: selection('조각 글') })
+    assert.deepEqual(await inline.json(), { ok: false, error: 'invalid_input' })
+    assert.equal((await setPageLock(owner.ctx, page, true)).ok, true)
+    const locked = await call(owner, more([block('잠긴 뒤의 글')]))
+    assert.equal(locked.status, 403)
+    assert.equal(await counted(ws), 2)
+  })
+
   test('★ 긴 글 — 세지 않고 input_too_long(덜 고르라는 말) · 짧은 글(두 글자 미만)은 invalid_input', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ws, owner } = await aiWorkspace()

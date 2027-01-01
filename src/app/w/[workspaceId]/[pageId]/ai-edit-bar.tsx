@@ -12,6 +12,8 @@
  *   · 끝나면 바꾸기(글을 바꾸는 프리셋의 기본) · 아래에 넣기(요약 · 설명 · 할 일 뽑기의 기본) · 다시 · 버리기 · 이어서 다듬기(지금 결과 + 새 지시)
  *   · 바꾸기 직전에 고른 글을 다시 찾는다 — 그사이 바뀌었으면 바꾸지 않고 아래에 넣기를 권한다. 글 아닌 블록이 섞였으면 바꾸기가 없다
  *   · 할 일 뽑기는 할 일 블록으로만 넣는다(바꾸기 없음 — 원문을 지우지 않는다)
+ *   · **이어 쓰기**(KW-1) — 메뉴의 항목과 `/이어쓰기`(`start`). 보내는 것은 고른 글이 아니라 캐럿(고른 글의 끝) 앞의 블록들(`continueSnapshot`) ·
+ *     바꾸기 없이 아래에 넣기(빈 줄이면 그 줄을 채운다)
  */
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react'
@@ -19,6 +21,7 @@ import type { EditorView } from '@tiptap/pm/view'
 
 import { askFailureMessage, canRetry, remainingText, streamAi } from '@/lib/ai/ask-client'
 import {
+  AI_CONTINUE_NOTHING,
   AI_EDIT_CHANGED,
   AI_EDIT_NOTHING,
   AI_EDIT_NOT_REPLACEABLE,
@@ -41,7 +44,7 @@ import {
   type EditPreset,
 } from '@/lib/ai/edit-prompt'
 import type { AiEntry } from '@/lib/ai/usage'
-import { editAnswerBlocks, editSnapshot, replaceSelectionCommand } from '@/lib/editor/ai-edit'
+import { continueSnapshot, editAnswerBlocks, editSnapshot, replaceSelectionCommand } from '@/lib/editor/ai-edit'
 import { insertAiBlocksCommand } from '@/lib/editor/ai-insert'
 import { containerAt } from '@/lib/editor/pm-blocks'
 import { AiBlockedReason, BUTTON, INPUT, PRIMARY, boxBelow, composing, type Box } from './ai-bar-shared'
@@ -52,7 +55,7 @@ const ITEM = 'flex min-h-7 w-full items-center rounded-md px-2 text-left text-sm
 type Submenu = 'tone' | 'translate'
 type MenuItem = { readonly id: string; readonly label: string; readonly params?: EditParams; readonly submenu?: Submenu }
 
-const MAIN: readonly EditPreset[] = ['improve', 'fix', 'shorter', 'longer', 'tone', 'simplify', 'summarize', 'translate', 'explain', 'action_items']
+const MAIN: readonly EditPreset[] = ['improve', 'fix', 'shorter', 'longer', 'tone', 'simplify', 'summarize', 'translate', 'explain', 'action_items', 'continue']
 const plain = (preset: EditPreset): EditParams => ({ preset, tone: null, language: null, instruction: null })
 
 function menuItems(sub: Submenu | null): readonly MenuItem[] {
@@ -69,6 +72,7 @@ export function AiEditBar({
   workspaceId,
   pageId,
   entry,
+  start,
   onClose,
 }: {
   view: EditorView
@@ -76,15 +80,25 @@ export function AiEditBar({
   workspaceId: string
   pageId: string
   entry: AiEntry
+  /** `/이어쓰기` 로 열었다 — 메뉴 없이 곧바로 이어 쓴다. */
+  start?: 'continue'
   /** 닫는다 — 편집기로 포커스를 돌려준다. */
   onClose: () => void
 }) {
-  // 여는 순간의 고른 글 — 이것을 보내고 · 이 자리를 바꾼다(바꾸기 직전에 다시 찾는다)
-  const [snapshot] = useState(() => editSnapshot(view.state))
-  const [anchorId] = useState(() => snapshot?.anchorId ?? containerAt(view.state.selection.$to)?.id ?? null)
+  // 여는 순간의 고른 글 — 이것을 보내고 · 이 자리를 바꾼다(바꾸기 직전에 다시 찾는다). 이어 쓰기는 캐럿 앞의 글을 보낸다
+  const [picked] = useState(() => editSnapshot(view.state))
+  const [before] = useState(() => continueSnapshot(view.state))
+  /** 그 프리셋이 보내는 글과 넣을 자리. */
+  const sourceOf = (preset: EditPreset | undefined) => (preset === 'continue' ? before : picked)
+  const [anchorId] = useState(() => sourceOf(start)?.anchorId ?? containerAt(view.state.selection.$to)?.id ?? null)
   const [state, dispatch] = useReducer(editReducer, initialEditState)
   const [params, setParams] = useState<EditParams | null>(null)
   const paramsRef = useRef<EditParams | null>(null)
+  /** 열 때부터 보낼 것이 없다 — 까닭만 말한다. */
+  const emptyText =
+    start === 'continue'
+      ? before === null || before.chars < EDIT_MIN_CHARS ? AI_CONTINUE_NOTHING : null
+      : picked === null ? AI_EDIT_NOTHING : null
   const [sub, setSub] = useState<Submenu | null>(null)
   const [active, setActive] = useState(0)
   const [instruction, setInstruction] = useState('')
@@ -124,11 +138,12 @@ export function AiEditBar({
   // ── 응답 하나 — 차례(seq)마다 하나를 연다 · 내려가면(떠나면) 멈춘다 ──
   useEffect(() => {
     const p = paramsRef.current
-    if (state.phase !== 'streaming' || p === null || snapshot === null) return
+    const source = p === null ? null : sourceOf(p.preset)
+    if (state.phase !== 'streaming' || p === null || source === null) return
     const seq = state.seq
     const controller = new AbortController()
     abortRef.current = controller
-    void streamAi(workspaceId, editRequestBody(pageId, p, snapshot.selection, state.followUp), controller.signal, (text) =>
+    void streamAi(workspaceId, editRequestBody(pageId, p, source.selection, state.followUp), controller.signal, (text) =>
       dispatch({ type: 'delta', seq, text }),
     ).then((outcome) => {
       if (outcome.kind === 'done') dispatch({ type: 'done', seq, truncated: outcome.truncated, quota: outcome.quota })
@@ -166,8 +181,8 @@ export function AiEditBar({
   // 메뉴(지시 칸이 비었을 때) · 까닭 · 고를 글이 없을 때는 바깥을 누르면 닫힌다
   const looseRef = useRef(true)
   useEffect(() => {
-    looseRef.current = !ready || snapshot === null || (state.phase === 'idle' && instruction.trim() === '')
-  }, [ready, snapshot, state.phase, instruction])
+    looseRef.current = !ready || emptyText !== null || (state.phase === 'idle' && instruction.trim() === '')
+  }, [ready, emptyText, state.phase, instruction])
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (rootRef.current?.contains(e.target as Node)) return
@@ -178,13 +193,24 @@ export function AiEditBar({
   }, [onClose])
 
   const choose = (p: EditParams) => {
-    if (snapshot === null) return setNotice(AI_EDIT_NOTHING)
-    if (snapshot.chars < EDIT_MIN_CHARS) return setNotice(AI_EDIT_TOO_SHORT)
+    const source = sourceOf(p.preset)
+    if (p.preset === 'continue' && (source === null || source.chars < EDIT_MIN_CHARS)) return setNotice(AI_CONTINUE_NOTHING)
+    if (source === null) return setNotice(AI_EDIT_NOTHING)
+    if (source.chars < EDIT_MIN_CHARS) return setNotice(AI_EDIT_TOO_SHORT)
     setNotice(null)
     paramsRef.current = p
     setParams(p)
     dispatch({ type: 'start' })
   }
+
+  // `/이어쓰기` — 열리자마자 부른다(다음 프레임 — effect 안에서 곧바로 상태를 바꾸지 않는다)
+  useEffect(() => {
+    if (start !== 'continue' || !ready || emptyText !== null) return
+    const frameId = requestAnimationFrame(() => choose(plain('continue')))
+    return () => cancelAnimationFrame(frameId)
+    // 여는 순간 한 번
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const items = menuItems(sub)
   const openSub = (next: Submenu | null) => {
@@ -198,12 +224,14 @@ export function AiEditBar({
   }
 
   const apply = (mode: 'replace' | 'below') => {
-    if (snapshot === null || params === null) return
+    const source = sourceOf(params?.preset)
+    if (source === null || params === null) return
     if (!view.editable) return setNotice('이 페이지를 고칠 수 없게 되었습니다 — 넣지 못했습니다.')
     if (state.answer.trim() === '') return setNotice('넣을 내용이 없습니다.')
     const run = view.dispatch.bind(view)
     if (mode === 'replace') {
-      if (!replaceSelectionCommand(snapshot.target, state.answer, params.preset)(view.state, run)) {
+      if (picked === null) return
+      if (!replaceSelectionCommand(picked.target, state.answer, params.preset)(view.state, run)) {
         setRefused(true)
         return setNotice(AI_EDIT_CHANGED)
       }
@@ -211,7 +239,9 @@ export function AiEditBar({
     }
     const blocks = editAnswerBlocks(state.answer, params.preset)
     if (blocks.length === 0) return setNotice('넣을 내용이 없습니다.')
-    if (!insertAiBlocksCommand(snapshot.anchorId, blocks, 'below')(view.state, run)) return setNotice('넣을 자리가 사라졌습니다 — 다른 사람이 그 줄을 지웠습니다.')
+    // 이어 쓰기는 캐럿의 줄이 비었으면 그 줄을 채운다(`replace` — 빈 문단일 때만 · 아니면 아래에)
+    const where = params.preset === 'continue' ? 'replace' : 'below'
+    if (!insertAiBlocksCommand(source.anchorId, blocks, where)(view.state, run)) return setNotice('넣을 자리가 사라졌습니다 — 다른 사람이 그 줄을 지웠습니다.')
     onClose()
   }
 
@@ -256,11 +286,11 @@ export function AiEditBar({
   const settled = state.phase === 'done' || state.phase === 'stopped'
   const remaining = state.phase === 'done' ? remainingText(state.quota) : null
   const insertFirst = params !== null && EDIT_INSERT_FIRST.has(params.preset)
-  const offersReplace = params !== null && params.preset !== 'action_items'
-  const canReplace = offersReplace && snapshot !== null && snapshot.replaceable && !refused
+  const offersReplace = params !== null && params.preset !== 'action_items' && params.preset !== 'continue'
+  const canReplace = offersReplace && picked !== null && picked.replaceable && !refused
   const replaceDefault = canReplace && !insertFirst
   const empty = state.answer.trim() === ''
-  const phase = !ready ? 'blocked' : snapshot === null ? 'empty' : state.phase === 'idle' ? 'menu' : state.phase
+  const phase = !ready ? 'blocked' : emptyText !== null ? 'empty' : state.phase === 'idle' ? 'menu' : state.phase
 
   return (
     <div
@@ -277,10 +307,10 @@ export function AiEditBar({
     >
       {!ready && <AiBlockedReason entry={entry} workspaceId={workspaceId} testId="ai-edit" onClose={onClose} />}
 
-      {ready && snapshot === null && (
+      {ready && emptyText !== null && (
         <div className="flex items-center gap-2">
           <p data-testid="ai-edit-empty" role="status" className="flex-1">
-            {AI_EDIT_NOTHING}
+            {emptyText}
           </p>
           <button type="button" className={BUTTON} onClick={onClose}>
             닫기
@@ -288,7 +318,7 @@ export function AiEditBar({
         </div>
       )}
 
-      {ready && snapshot !== null && state.phase === 'idle' && (
+      {ready && emptyText === null && start === undefined && state.phase === 'idle' && (
         <>
           <input
             ref={inputRef}
@@ -350,7 +380,7 @@ export function AiEditBar({
       {ready && state.phase === 'streaming' && (
         <div className="flex items-center gap-2">
           <span data-testid="ai-edit-progress" role="status" className="flex-1 text-xs text-neutral-500">
-            AI 가 고치는 중…
+            {params?.preset === 'continue' ? 'AI 가 이어 쓰는 중…' : 'AI 가 고치는 중…'}
           </span>
           <button ref={stopRef} type="button" data-testid="ai-edit-stop" className={BUTTON} onClick={stop}>
             멈추기
@@ -415,7 +445,7 @@ export function AiEditBar({
         </div>
       )}
 
-      {ready && settled && offersReplace && snapshot !== null && !snapshot.replaceable && (
+      {ready && settled && offersReplace && picked !== null && !picked.replaceable && (
         <p data-testid="ai-edit-not-replaceable" role="status" className="text-xs text-neutral-500">
           {AI_EDIT_NOT_REPLACEABLE}
         </p>

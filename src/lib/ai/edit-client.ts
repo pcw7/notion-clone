@@ -19,6 +19,8 @@ import type { AiQuotaView } from './quota.ts'
 
 export const AI_EDIT_TOO_LONG = '고른 글이 너무 깁니다 — 덜 골라서 다시 해 보세요.'
 export const AI_EDIT_TOO_SHORT = '고칠 글을 두 글자 이상 골라 주세요.'
+/** 이어 쓰기(KW-1) — 캐럿 앞에 글이 없다(`EDIT_MIN_CHARS` 보다 적다). */
+export const AI_CONTINUE_NOTHING = '이어 쓸 글이 없습니다 — 먼저 글을 조금 써 주세요.'
 export const AI_EDIT_NOTHING = '고칠 수 있는 글이 없습니다 — 글을 골라 다시 해 보세요.'
 /** 바꾸려는 사이에 고른 글이 바뀌었다(같이 쓰는 사람 · 내 편집) — 바꾸지 않는다(F-10-02 엣지 케이스 — 아래에 넣기로). */
 export const AI_EDIT_CHANGED = '고른 글이 그사이 바뀌었습니다 — 바꾸지 않았습니다. 아래에 넣을 수는 있습니다.'

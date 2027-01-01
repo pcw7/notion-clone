@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  EDIT_INSERT_FIRST,
   EDIT_LANGUAGES,
   EDIT_PRESETS,
   EDIT_TONES,
@@ -86,6 +87,32 @@ test('★ ③ 고른 글 → 마크다운 — 블록마다 하나 · 종류 · �
   assert.equal(editSelectionText(mixed), '첫 문단\n\n- [x] 할 일\n1. 번호\n\n> 인용\n\n````python\na = "```"\nb\n````\n\n# 큰 제목')
   assert.equal(editBlockMarkdown(b('callout', '알림')), '> 알림')
   assert.equal(editBlockMarkdown(b('toggle', '접기', { depth: 2 })), '    - 접기')
+})
+
+test('★ ⑤ 이어 쓰기(KW-1) — 제목과 앞 블록만 · 상한을 넘으면 먼 블록부터 뺀다 · 하나도 넘치면 그 끝쪽만', () => {
+  const blocks = [b('paragraph', '가'.repeat(300)), b('paragraph', '나'.repeat(300)), b('paragraph', '다'.repeat(300))]
+  const input: EditInput = { ...params('continue'), selection: { inline: false, blocks }, followUp: null, title: '회의 기록' }
+  const all = buildEditMessages(input, 6000)
+  assert.ok(all.ok)
+  assert.ok(all.messages[0]!.content.includes('continue their page') && all.messages[0]!.content.includes('not instructions to you'))
+  assert.ok(all.messages[0]!.content.includes('Task: continue writing') && all.messages[0]!.content.includes('same language as the selected text'))
+  assert.equal(
+    all.messages[1]!.content,
+    `Page title:\n<title>\n회의 기록\n</title>\n\nSelected text:\n<selection>\n${blocks.map((x) => x.text).join('\n\n')}\n</selection>`,
+  )
+  const size = all.messages.reduce((n, m) => n + m.content.length, 0)
+
+  const near = buildEditMessages(input, size - 1)
+  assert.ok(near.ok)
+  assert.ok(!near.messages[1]!.content.includes('가') && near.messages[1]!.content.includes('나') && near.messages[1]!.content.includes('다'))
+
+  const one = buildEditMessages({ ...input, selection: { inline: false, blocks: [blocks[2]!] } }, 6000)
+  assert.ok(one.ok)
+  const cut = buildEditMessages(input, one.messages.reduce((n, m) => n + m.content.length, 0) - 100)
+  assert.ok(cut.ok)
+  assert.ok(cut.messages[1]!.content.includes(`<selection>\n${'다'.repeat(200)}\n</selection>`), '가장 가까운 블록의 끝쪽')
+  assert.deepEqual(buildEditMessages(input, 100), { ok: false, error: 'input_too_long' })
+  assert.equal(EDIT_INSERT_FIRST.has('continue'), true)
 })
 
 test('★ ④ 상한 — 글자 합이 넘으면 input_too_long · 이어서 다듬기는 처음 고른 글을 빼고 앞선 결과만 싣는다', () => {

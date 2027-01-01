@@ -534,7 +534,13 @@ export function BodyEditor({
   aiUiRef.current = aiUi
   // AI 로 고치기(AI-3 · F-10-02) — 서식 툴바의 AI 단추 · 글을 고른 Ctrl/Cmd+J. 창은 지연 로드(`AiEditBarLazy`)고 여는 순간의 선택을 읽는다.
   // 묻기와 같은 조건(고칠 수 있고 제안 모드가 아님) · AI 를 쓸 수 없어도 열어 까닭을 말한다. 묻기 창과 한 번에 하나만
-  const [aiEditUi, setAiEditUi] = useState<{ readonly key: number; readonly view: EditorView; readonly frame: HTMLElement } | null>(null)
+  const [aiEditUi, setAiEditUi] = useState<{
+    readonly key: number
+    readonly view: EditorView
+    readonly frame: HTMLElement
+    /** `/이어쓰기`(KW-1) — 메뉴 없이 곧바로 이어 쓴다. */
+    readonly start?: 'continue'
+  } | null>(null)
   const aiEditOpen = aiEditUi !== null && editable && !suggesting
   const aiRef = useRef(ai)
   aiRef.current = ai
@@ -576,12 +582,12 @@ export function BodyEditor({
     setAiUi(null)
     viewRef.current?.focus()
   }, [])
-  const openAiEdit = useCallback((): boolean => {
+  const openAiEdit = useCallback((start?: 'continue'): boolean => {
     const view = viewRef.current
     const frame = frameRef.current
     if (!view || !frame || !editableRef.current || suggestingRef.current) return false
     setAiUi(null)
-    setAiEditUi((prev) => ({ key: (prev?.key ?? 0) + 1, view, frame }))
+    setAiEditUi((prev) => ({ key: (prev?.key ?? 0) + 1, view, frame, start }))
     return true
   }, [])
   const closeAiEdit = useCallback(() => {
@@ -1071,12 +1077,13 @@ export function BodyEditor({
         view.focus()
         return
       }
-      // AI 에게 묻기(AI-2) — `/쿼리` 를 지우고 그 줄에 입력창(꺼져 있어도 연다 — 까닭을 말한다)
-      if (command.kind === 'ai') {
+      // AI 에게 묻기(AI-2) — `/쿼리` 를 지우고 그 줄에 입력창(꺼져 있어도 연다 — 까닭을 말한다). 이어 쓰기(KW-1)는 캐럿 앞의 글로 곧바로
+      if (command.kind === 'ai' || command.kind === 'ai_continue') {
         const menuState = slashMenuState(view.state)
         const at = containerAt(view.state.selection.$from)
         if (menuState.active) view.dispatch(closeSlashMenu(view.state.tr.delete(menuState.from, view.state.selection.head)))
-        if (at !== null) openAi(at.id, 'slash')
+        if (command.kind === 'ai_continue') openAiEdit('continue')
+        else if (at !== null) openAi(at.id, 'slash')
         return
       }
       // 동기화 블록(SB-1) — 빈 원본을 넣고 캐럿을 그 안의 문단에(동기화 블록 안이면 목록에 서지 않는다)
@@ -1103,7 +1110,7 @@ export function BodyEditor({
       if (ran && target !== null && command.id === EQUATION_TYPE) openEquationUi(target)
       if (ran && target !== null && command.id === BUTTON_TYPE) setButtonUi({ blockId: target, label: '' })
     },
-    [createRef, openEquationUi, openLinkPicker, openAi, runSlashAction],
+    [createRef, openEquationUi, openLinkPicker, openAi, openAiEdit, runSlashAction],
   )
 
   const { codeUi, setCodeUi, codeUiRef, codeUiCloseRef, openCodeUi, closeCodeUi, remeasureCodeUi } = useCodePanel({ viewRef, frameRef })
@@ -1623,7 +1630,10 @@ export function BodyEditor({
   const commandsFor = useCallback(
     (query: string) => {
       const view = viewRef.current
-      return filterSlashCommands(query, view ? excludedAt(view.state.selection.$from) : undefined, view ? unavailableIn(view.state) : undefined)
+      const off = view ? new Set(unavailableIn(view.state)) : new Set<string>()
+      // 이어 쓰기(KW-1)는 AI 를 쓸 수 있고 제안 모드가 아닐 때만 선다
+      if (aiRef.current.state !== 'ready' || suggestingRef.current) off.add('ai_continue')
+      return filterSlashCommands(query, view ? excludedAt(view.state.selection.$from) : undefined, off)
     },
     [unavailableIn],
   )
@@ -1920,6 +1930,7 @@ export function BodyEditor({
             workspaceId={workspaceId}
             pageId={pageId}
             entry={ai}
+            start={aiEditUi.start}
             onClose={closeAiEdit}
           />
         )}

@@ -16,7 +16,8 @@ import { EditorState, TextSelection } from '@tiptap/pm/state'
 
 import { textRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import { fakeEditAnswer } from '../testing/fake-ai-provider.ts'
-import { editAnswerBlocks, editSnapshot, inlineRunsOf, locateEditTarget, replaceSelectionCommand, runsToEditMarkdown } from './ai-edit.ts'
+import { EDIT_MAX_BLOCKS } from '../ai/edit-prompt.ts'
+import { continueSnapshot, editAnswerBlocks, editSnapshot, inlineRunsOf, locateEditTarget, replaceSelectionCommand, runsToEditMarkdown } from './ai-edit.ts'
 import { aiEditCommand } from './ai-trigger.ts'
 import type { EditorBlock } from './document.ts'
 import { docToPm, pmToDoc } from './pm-adapter.ts'
@@ -172,6 +173,42 @@ test('★ ③ 바꿀 자리 — 앞에 글이 들어와 밀려도 찾는다 · �
   const cInfo = findContainerById(multi.doc, c.id)!
   const moved = multi.apply(multi.tr.delete(cInfo.pos, cInfo.pos + cInfo.node.nodeSize).insert(bInfo.pos, cInfo.node))
   assert.equal(locateEditTarget(moved.doc, blocks), null, '사이에 고르지 않은 블록이 끼었다')
+})
+
+/** 캐럿을 블록의 글자 offset 에 둔다. */
+const caret = (state: EditorState, id: string, offset: number) => select(state, id, offset, id, offset)
+
+test('★ ⑤ 이어 쓰기의 앞 글(KW-1) — 캐럿까지만 · 뒤의 글은 없다 · 표 · 이미지 · DB 블록은 건너뛴다(표 안도)', () => {
+  const head = blk('heading_2', '머리')
+  const kid = blk('bulleted_list_item', '자식')
+  const list = blk('bulleted_list_item', '부모', { children: [kid] })
+  const table = blk('table', '', { children: [blk('table_row', '', { properties: { cells: [[textRun('셀 글')]] } })] })
+  const image = blk('image', '')
+  const database = blk('database', '')
+  const here = blk('paragraph', '앞쪽 뒤쪽')
+  const after = blk('paragraph', '나중 글')
+  const state = stateOf([head, list, table, image, database, blk('divider', ''), here, after])
+  const snap = continueSnapshot(caret(state, here.id, 2))!
+  assert.deepEqual(
+    snap.selection.blocks.map((x) => [x.kind, x.text, x.depth]),
+    [['heading_2', '머리', 0], ['bulleted_list_item', '부모', 0], ['bulleted_list_item', '자식', 1], ['paragraph', '앞쪽', 0]],
+  )
+  assert.equal(snap.selection.inline, false)
+  assert.equal(snap.anchorId, here.id)
+  assert.equal(snap.chars, '머리부모자식앞쪽'.length)
+  // 고른 글이 있으면 그 끝에서
+  assert.equal(continueSnapshot(select(state, here.id, 0, here.id, 4))!.selection.blocks.at(-1)!.text, '앞쪽 뒤')
+  // 맨 앞의 캐럿 — 앞에 글이 없다
+  assert.equal(continueSnapshot(caret(state, head.id, 0))!.chars, 0)
+})
+
+test('★ ⑤ 이어 쓰기의 앞 글 — 블록 수가 넘으면 캐럿에 가까운 것만', () => {
+  const many = Array.from({ length: EDIT_MAX_BLOCKS + 3 }, (_, i) => blk('paragraph', `줄${i}`))
+  const last = many.at(-1)!
+  const snap = continueSnapshot(caret(stateOf(many), last.id, last.title![0]!.plain_text!.length))!
+  assert.equal(snap.selection.blocks.length, EDIT_MAX_BLOCKS)
+  assert.equal(snap.selection.blocks[0]!.text, '줄3')
+  assert.equal(snap.selection.blocks.at(-1)!.text, `줄${EDIT_MAX_BLOCKS + 2}`)
 })
 
 test('③ 고르지 않은 자식이 있으면(고른 글 뒤의 자식) 블록들을 바꾸지 않는다', () => {

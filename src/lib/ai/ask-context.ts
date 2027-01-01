@@ -16,6 +16,17 @@ import { can } from '../permissions/levels.ts'
 import type { AskPage } from './ask-prompt.ts'
 import { expandSyncedForReader } from './synced-source.ts'
 
+/** 이어 쓰기(KW-1)가 싣는 페이지 제목 — 볼 수 없거나 없으면 빈 글. */
+export async function readPageTitle(ctx: SessionContext, pageId: string): Promise<string> {
+  return withReadTransaction(async (tx) => {
+    const row = await tx.queryMaybe<{ properties: { title?: unknown } | null }>(
+      `SELECT properties FROM block WHERE id = $1 AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
+      [pageId, ctx.workspaceId],
+    )
+    return row === null || !can(await effectiveCaps(tx, ctx, pageId), 'view') ? '' : plainTitleOf(row.properties)
+  })
+}
+
 export async function readAskPage(ctx: SessionContext, pageId: string): Promise<AskPage | null> {
   return withReadTransaction(async (tx) => {
     const row = await tx.queryMaybe<{ properties: { title?: unknown } | null }>(
