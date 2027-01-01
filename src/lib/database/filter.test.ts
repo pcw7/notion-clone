@@ -194,6 +194,7 @@ describe('사이드카 축', () => {
     assert.equal(axisOf('pText', 'equals', 'a'), 'text_value')
     assert.equal(axisOf('pNum', 'equals', 1), 'num_value')
     assert.equal(axisOf('pChk', 'equals', true), 'bool_value')
+    assert.equal(axisOf('pChk', 'equals', false), 'bool_value')
     assert.equal(axisOf('pDate', 'equals', '2026-01-01'), 'date_start')
   })
 
@@ -254,7 +255,7 @@ describe('그룹', () => {
     })
     assert.ok(sql?.includes(' AND '))
     assert.ok(sql?.includes(' OR '))
-    assert.equal(values.length, 6) // (prop+value) × 3
+    assert.equal(values.length, 5) // (prop+value) × 2 + 체크박스는 prop 뿐(FX-40)
   })
 
   test('항목이 하나면 괄호를 씌우지 않는다', () => {

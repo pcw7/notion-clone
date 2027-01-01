@@ -393,11 +393,9 @@ const NUMBER_OPERATORS: Readonly<Record<string, OperatorSpec>> = Object.freeze({
 })
 
 const CHECKBOX_OPERATORS: Readonly<Record<string, OperatorSpec>> = Object.freeze({
-    // ★ `is_empty` 가 **없다**. checkbox 에는 null 상태가 없다(F-03-17 전수표).
-    equals: { arity: 1, predicate: (c, p, k) => `${c} = ${p}${k}` },
-    // ⚠ 여기서도 `NOT EXISTS` 다. 셀이 없는 행은 "체크 안 함"이므로
-    //   `does_not_equal true` 에 걸려야 한다.
-    does_not_equal: { arity: 1, negate: true, predicate: (c, p, k) => `${c} = ${p}${k}` },
+    // ★ `is_empty` 가 **없다**. checkbox 에는 null 상태가 없다(F-03-17 전수표). 술어는 여기 없고 "체크된 칸이 있는가" 하나로 묻는다(`compileFilter` · FX-40)
+    equals: { arity: 1, predicate: () => 'TRUE' },
+    does_not_equal: { arity: 1, predicate: () => 'TRUE' },
 })
 
 /**
@@ -901,6 +899,13 @@ export function compileFilter(
 
   const axis = AXIS[rawType]
   const propParam = params.bind(node.property_id)
+  // 체크박스(FX-40) — 한 번도 안 누른 행은 칸이 없고, 그것도 "체크 안 됨" 이다(F-03-03 — 미설정 = false · 그룹 · 합계와 같다). 그래서 값 `false` 를
+  // 찾지 않고 늘 체크된 칸이 있는가를 묻는다
+  if (axis === 'bool') {
+    const checked = `EXISTS (SELECT 1 FROM ${SOURCE_TABLE[resolved.table]} v
+          WHERE v.page_id = p.id AND v.property_id = ${propParam} AND v.bool_value = true)`
+    return (node.operator === 'equals') === bindValue(rawType, node.value) ? checked : `NOT ${checked}`
+  }
   // "나"(6g-2c) — 지금 보는 사람으로 묶는다. 보는 사람이 없으면 아무도 아니다(포함은 0행 · 포함하지 않음은 모든 행)
   const raw = rawType === 'people' && isMeNode(node.value) ? (context.me ?? NOBODY) : node.value
   const value = spec.arity === 1 ? bindValue(rawType, raw) : undefined
@@ -1037,9 +1042,11 @@ export function compileSorts(
     }
     const column = COLUMN[AXIS[rawType]].replace('v.', 'sv.')
     const param = params.bind(sort.property_id)
+    const stored = `(SELECT ${column} FROM ${SOURCE_TABLE[resolved.table]} sv
+                WHERE sv.page_id = p.id AND sv.property_id = ${param})`
     keys.push({
-      expr: `(SELECT ${column} FROM ${SOURCE_TABLE[resolved.table]} sv
-                WHERE sv.page_id = p.id AND sv.property_id = ${param})`,
+      // 체크박스의 빈 칸은 "체크 안 됨" 이다(FX-40) — NULL 로 두면 체크한 행보다 뒤로 간다
+      expr: AXIS[rawType] === 'bool' ? `COALESCE(${stored}, false)` : stored,
       direction: sort.direction,
       cast: CAST[AXIS[rawType]],
     })
