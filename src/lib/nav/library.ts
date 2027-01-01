@@ -10,7 +10,7 @@
 
 import type { PageIcon } from '../block/page-icon.ts'
 
-export const LIBRARY_TABS = ['recent', 'favorites', 'teamspaces', 'workspace', 'shared', 'private'] as const
+export const LIBRARY_TABS = ['recent', 'favorites', 'teamspaces', 'workspace', 'shared', 'private', 'verified'] as const
 export type LibraryTab = (typeof LIBRARY_TABS)[number]
 export const DEFAULT_LIBRARY_TAB: LibraryTab = 'recent'
 /** 최근 방문 탭의 수 — 사이드바(7) · Home(20)보다 길게. */
@@ -28,6 +28,22 @@ const TAB_LABEL: Readonly<Record<LibraryTab, string>> = {
   workspace: '워크스페이스',
   shared: '공유됨',
   private: '개인',
+  verified: '검증됨',
+}
+
+/** "검증됨" 탭의 상태 거르기(VP-1) — 주소의 `state`. 없으면(null) 모두. */
+export const VERIFIED_STATES = ['expired', 'soon', 'valid'] as const
+export type VerifiedState = (typeof VERIFIED_STATES)[number]
+
+const VERIFIED_STATE_LABEL: Readonly<Record<VerifiedState, string>> = { expired: '만료', soon: '곧 만료', valid: '검증됨' }
+
+export function verifiedStateLabel(state: VerifiedState): string {
+  return VERIFIED_STATE_LABEL[state]
+}
+
+/** 모르는 상태는 모두(null). */
+export function normalizeVerifiedState(raw: unknown): VerifiedState | null {
+  return typeof raw === 'string' && (VERIFIED_STATES as readonly string[]).includes(raw) ? (raw as VerifiedState) : null
 }
 
 export function libraryTabLabel(tab: LibraryTab): string {
@@ -99,11 +115,22 @@ export function libraryPage(raw: unknown, total: number): LibraryPage {
   return { page, pages, from, to: Math.min(total, from + LIBRARY_PAGE_SIZE) }
 }
 
-/** Library 의 주소 — 기본 탭 · 빈 검색어 · 첫 쪽은 뺀다. */
-export function libraryHref(workspaceId: string, params: { readonly tab?: LibraryTab; readonly q?: string; readonly page?: number }): string {
+/** Library 의 주소 — 기본 탭 · 빈 검색어 · 첫 쪽은 뺀다. `state` · `mine` 은 "검증됨" 탭의 거르기(VP-1). */
+export function libraryHref(
+  workspaceId: string,
+  params: {
+    readonly tab?: LibraryTab
+    readonly q?: string
+    readonly state?: VerifiedState | null
+    readonly mine?: boolean
+    readonly page?: number
+  },
+): string {
   const query = new URLSearchParams()
   if (params.tab !== undefined && params.tab !== DEFAULT_LIBRARY_TAB) query.set('tab', params.tab)
   if (params.q !== undefined && params.q !== '') query.set('q', params.q)
+  if (params.state !== undefined && params.state !== null) query.set('state', params.state)
+  if (params.mine === true) query.set('mine', '1')
   if (params.page !== undefined && params.page > 1) query.set('page', String(params.page))
   const text = query.toString()
   return `/w/${workspaceId}/library${text === '' ? '' : `?${text}`}`
