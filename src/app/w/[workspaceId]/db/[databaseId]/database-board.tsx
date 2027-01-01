@@ -94,7 +94,7 @@ import * as panelsApi from './table-api-panels'
 import { OptionChip, type PeopleNames, type RelationIcons, type RelationLabels } from './cell-view'
 import { NewRowMenu } from './new-row-menu'
 import { rowMenuItems } from '@/lib/database/row-menu'
-import { RowTrashedNotice } from './row-menu-button'
+import { RowTrashedNotice, useTrashUndo } from './row-menu-button'
 import { useCardEdit } from './use-card-edit'
 import { showsCardEdit } from '@/lib/database/card-edit'
 import { useRelationLabels } from './use-relation-labels'
@@ -849,8 +849,7 @@ export function DatabaseBoard(props: {
   // ── 카드 메뉴의 복제 · 휴지통(RW-1) ───────────────────────────────────
 
   /** 방금 휴지통으로 보낸 카드 — "되돌리기" 의 대상(RW-1). 다음 휴지통 · 복제 · 되돌림이 이 안내를 갈아 끼운다. */
-  const [trashed, setTrashed] = useState<{ readonly rowId: string; readonly title: string } | null>(null)
-  const [undoing, setUndoing] = useState(false)
+  const { trashed, setTrashed, undoing, undoTrash } = useTrashUndo(workspaceId, () => router.refresh(), setError)
 
   /**
    * 카드 복제(DR-1) — 사본은 원본 바로 뒤 카드다(서버가 그 자리에 만들었다). 같은 열에 원본 뒤로 끼운다(그룹 값이 복사됐다) · 답의 카드를 그대로 붙인다.
@@ -900,21 +899,6 @@ export function DatabaseBoard(props: {
     )
     setTrashed({ rowId, title: row.title })
     void refreshCalculations()
-  }
-
-  /** 되돌리기 — 휴지통 복원과 같은 서버 길. 되살린 카드는 서버 화면을 다시 불러 제자리에 받는다(`router.refresh` — 표 변경 신호도 같은 결과를 준다). */
-  const undoTrash = async () => {
-    if (trashed === null || undoing) return
-    setUndoing(true)
-    setError(null)
-    const result = await api.restoreRow(workspaceId, trashed.rowId)
-    setUndoing(false)
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    setTrashed(null)
-    router.refresh()
   }
 
   /** 이 카드의 메뉴 — 서는 항목(권한) · 주소 · 복제 · 휴지통. 피크 항목은 뷰가 피크 방식일 때만(`peekBase`). */

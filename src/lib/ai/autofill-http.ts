@@ -46,6 +46,7 @@ import type { AiCompleteOptions } from './complete-http.ts'
 import { readAiConfig } from './config.ts'
 import type { AiLimitKind } from './quota.ts'
 import { aiFailureStatus, aiProviderFailureError, aiProviderFailureStatus } from './request.ts'
+import { linkAbort, SSE_HEADERS } from './stream-http.ts'
 import { aiEntryFor, aiQuotaViewFor } from './usage.ts'
 
 /** 일괄에서 한꺼번에 부르는 응답 수. */
@@ -63,13 +64,6 @@ export type AutofillHttpOptions = AiCompleteOptions & {
   /** 기다리기 — 시험은 기다리지 않는다. 멈추면(신호) false. */
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<boolean>
 }
-
-const SSE_HEADERS = {
-  'content-type': 'text/event-stream; charset=utf-8',
-  'cache-control': 'no-cache, no-transform',
-  connection: 'keep-alive',
-  'x-accel-buffering': 'no',
-} as const
 
 const STATUS: Readonly<Record<string, number>> = {
   not_found: 404,
@@ -261,10 +255,7 @@ export async function autofillBulkResponse(ctx: SessionContext, raw: unknown, si
   if (typeof plan === 'string') return refuse(plan)
 
   const runId = await openAutofillRun(ctx, { propertyId: input.propertyId, total: plan.total, skipped: plan.skipped }, clock())
-  const stop = new AbortController()
-  const onAbort = () => stop.abort()
-  if (signal.aborted) stop.abort()
-  else signal.addEventListener('abort', onAbort, { once: true })
+  const { stop, unlink } = linkAbort(signal)
   const encoder = new TextEncoder()
 
   const stream = new ReadableStream<Uint8Array>({
@@ -371,7 +362,7 @@ export async function autofillBulkResponse(ctx: SessionContext, raw: unknown, si
         console.error(`[ai] 자동 채우기 일괄이 도중에 멈췄다: ${e instanceof Error ? e.message : String(e)}`)
         stopped ??= { reason: 'provider' }
       } finally {
-        signal.removeEventListener('abort', onAbort)
+        unlink()
       }
 
       const done = counts()

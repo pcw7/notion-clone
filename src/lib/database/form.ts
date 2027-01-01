@@ -231,18 +231,7 @@ async function readFormIn(tx: Tx, ctx: SessionContext, gate: FormGate): Promise<
   )
   const responseCount = await countFormResponsesIn(tx, gate.viewId)
   const limits = { maxResponses: settings.max_responses, closesAt: settings.closes_at === null ? null : settings.closes_at.toISOString() }
-  const questions = await tx.query<{
-    property_id: string
-    name: string
-    type: FormQuestionType
-    label: string | null
-    help_text: string | null
-    required: boolean
-    show_if_property_id: string | null
-    show_if_operator: ShowIfOperator | null
-    show_if_option_id: string | null
-    max_selections: number | null
-  }>(
+  const questions = await tx.query<FormQuestionRow>(
     `SELECT q.property_id, p.name, p.type, q.label, q.help_text, q.required, q.show_if_property_id, q.show_if_operator, q.show_if_option_id,
             q.max_selections
        FROM form_question q
@@ -302,6 +291,20 @@ async function readFormIn(tx: Tx, ctx: SessionContext, gate: FormGate): Promise<
     closedBecause: formClosedReason(limits, responseCount),
     logicAllowed: await entitlement(ctx.workspaceId, 'form.logic', tx),
   }
+}
+
+/** 질문 한 줄(`form_question` + `property`) — 설정 화면(`readForm`)과 답하는 화면(`form-submit.ts`)이 같은 칸을 읽는다. */
+export type FormQuestionRow = {
+  property_id: string
+  name: string
+  type: FormQuestionType
+  label: string | null
+  help_text: string | null
+  required: boolean
+  show_if_property_id: string | null
+  show_if_operator: ShowIfOperator | null
+  show_if_option_id: string | null
+  max_selections: number | null
 }
 
 /** 행의 세 칸 → 보이기 조건(셋이 함께 비거나 선다 — 0104 의 CHECK). */

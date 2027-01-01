@@ -20,6 +20,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { RowMenuItem } from '@/lib/database/row-menu'
 import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
 import { moveMenuFocus } from './row-menu-keys'
+import * as api from './table-api'
 
 export const RowMenuItemsLazy = dynamic(() => import('./row-menu-items').then((m) => m.RowMenuItems), { ssr: false })
 export const RowMenuAtLazy = dynamic(() => import('./row-menu-items').then((m) => m.RowMenuAt), { ssr: false })
@@ -127,3 +128,26 @@ export function RowMenuButton(props: {
 
 /** 휴지통으로 보낸 뒤 — 안내 한 줄과 "되돌리기"(`row-menu-items.tsx` — 보낸 때 받는다). */
 export const RowTrashedNotice = dynamic(() => import('./row-menu-items').then((m) => m.RowTrashedNotice), { ssr: false })
+
+/**
+ * 방금 휴지통으로 보낸 카드와 그 "되돌리기"(보드 · 갤러리) — `setTrashed` 가 안내를 갈아 끼운다. 되돌리기는 휴지통 복원과 같은 서버 길이고,
+ * 되살린 카드는 서버 화면을 다시 불러(`refresh`) 제자리에 받는다(표 변경 신호도 같은 결과를 준다).
+ */
+export function useTrashUndo(workspaceId: string, refresh: () => void, setError: (message: string | null) => void) {
+  const [trashed, setTrashed] = useState<{ readonly rowId: string; readonly title: string } | null>(null)
+  const [undoing, setUndoing] = useState(false)
+  const undoTrash = async () => {
+    if (trashed === null || undoing) return
+    setUndoing(true)
+    setError(null)
+    const result = await api.restoreRow(workspaceId, trashed.rowId)
+    setUndoing(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    setTrashed(null)
+    refresh()
+  }
+  return { trashed, setTrashed, undoing, undoTrash }
+}

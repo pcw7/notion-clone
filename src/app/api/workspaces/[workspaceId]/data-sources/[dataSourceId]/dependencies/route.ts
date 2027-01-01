@@ -11,21 +11,9 @@
 import { isUuid } from '@/lib/ids'
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { disableDependencies, enableDependencies } from '@/lib/database/dependencies'
-import { failureResponse, propertyFailureStatus } from '@/lib/database/http'
+import { expectedVersionOf, failureResponse, propertyFailureStatus } from '@/lib/database/http'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/data-sources/[dataSourceId]/dependencies'>
-
-/** 본문은 선택이다 — 비었으면 버전 검사 없이, 있으면 `{ expectedVersion }` 을 읽는다. JSON 이 아니면 400. */
-async function expectedVersionOf(request: Request): Promise<{ ok: true; value: string | undefined } | { ok: false; response: Response }> {
-  const text = await request.text()
-  if (text.trim() === '') return { ok: true, value: undefined }
-  try {
-    const body = JSON.parse(text) as { expectedVersion?: unknown } | null
-    return { ok: true, value: typeof body?.expectedVersion === 'string' ? body.expectedVersion : undefined }
-  } catch {
-    return { ok: false, response: Response.json({ error: 'invalid_body' }, { status: 400 }) }
-  }
-}
 
 export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId, dataSourceId } = await ctx.params

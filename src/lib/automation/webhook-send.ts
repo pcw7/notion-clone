@@ -21,7 +21,7 @@ import { withTransaction } from '../db/tx.ts'
 import { postJsonText, type OutboundResult } from '../net/outbound.ts'
 import { unsealWebhookUrl } from '../net/url-seal.ts'
 import { signatureHeaders, withSignature } from '../notification/webhook-signing.ts'
-import { LEASE_MS, MAX_DELIVERY_ATTEMPTS, PASS_BUDGET_MS, PER_SOURCE, PER_WORKSPACE, retryDelayMs } from '../notification/webhook-delivery.ts'
+import { LEASE_MS, PASS_BUDGET_MS, PER_SOURCE, PER_WORKSPACE, sendClaimed } from '../notification/webhook-delivery.ts'
 import { webhooksOffSql } from '../notification/webhook-switch.ts'
 
 /** 한 판에 잡는 배달의 수. */
@@ -118,131 +118,36 @@ export async function runAutomationWebhooks(
     return due
   })
 
-  let sent = 0
-  let retried = 0
-  let failed = 0
-  let dropped = 0
-  let deferred = 0
-  for (const [index, delivery] of claimed.entries()) {
-    // 시간 예산(WC-1) — 넘었으면 남은 것은 보내지 않고 임대를 푼다(다음 판이 잡는다). 보내다 임대가 지나 다른 워커와 겹쳐 보내는 것을 막는다
-    if (clock() - startedAt > budgetMs) {
-      deferred = await releaseLeases(claimed.slice(index).map((d) => d.id), lease)
-      break
-    }
-    // ② 다시 보기
-    if (delivery.switched_off) {
-      await finish(delivery.id, lease, { status: 'dropped', now, error: 'webhooks_disabled' })
-      dropped += 1
-      continue
-    }
-    if (!delivery.enabled) {
-      await finish(delivery.id, lease, { status: 'dropped', now, error: 'paused' })
-      dropped += 1
-      continue
-    }
-    const url = unsealWebhookUrl(delivery.url_sealed)
-    const headers: Record<string, string> = {}
-    let sealedOk = url !== null
-    for (const h of delivery.headers) {
-      const value = unsealWebhookUrl(Buffer.from(h.valueSealed, 'base64'))
-      if (value === null) sealedOk = false
-      else headers[h.name] = value
-    }
-    if (url === null || !sealedOk) {
-      await finish(delivery.id, lease, { status: 'dropped', now, error: 'unseal_failed' })
-      dropped += 1
-      continue
-    }
-    // 서명(WH-1) — 몸의 글은 한 번만 만들고 그 글로 서명해 그대로 보낸다. 사용자 머리글의 같은 이름은 버린다(서명이 이긴다). 봉인을 못 풀면 보내지 않는다
-    const body = JSON.stringify(delivery.payload)
-    const signature = signatureHeaders(body, delivery.sign_sealed)
-    if (signature === null) {
-      await finish(delivery.id, lease, { status: 'dropped', now, error: 'unseal_failed' })
-      dropped += 1
-      continue
-    }
-    // ③ 보내기 — 트랜잭션 밖에서
-    const result = await send(url, delivery.payload, withSignature(headers, signature), body)
-    const attempts = delivery.attempts + 1
-    if (result.ok) {
-      await finish(delivery.id, lease, { status: 'sent', now, attempts, httpStatus: result.status })
-      sent += 1
-    } else if (attempts >= MAX_DELIVERY_ATTEMPTS) {
-      await finish(delivery.id, lease, {
-        status: 'failed',
-        now,
-        attempts,
-        httpStatus: result.status,
-        error: `${result.reason}: ${result.detail}`,
-        pause: delivery.automation_id,
-      })
-      failed += 1
-    } else {
-      await finish(delivery.id, lease, {
-        status: 'pending',
-        now,
-        attempts,
-        httpStatus: result.status,
-        error: `${result.reason}: ${result.detail}`,
-        nextAt: new Date(now.getTime() + retryDelayMs(attempts)),
-      })
-      retried += 1
-    }
-  }
-  // more — 몫이나 예산 때문에 남긴 것이 있어도 "곧바로 다음 판"이다(다른 automation · 워크스페이스의 것이 섞여 있다 · 몫에 걸린 곳만 남아도 다음 판은 그곳만 몫만큼 보낸다)
-  return { sent, retried, failed, dropped, deferred, more: claimed.length === batch || deferred > 0 || total > claimed.length }
-}
-
-/** 시간 예산을 넘어 보내지 못한 배달의 임대를 푼다 — 내 임대일 때만(다른 워커가 가져간 것은 그쪽 것이다). 푼 수. */
-async function releaseLeases(ids: readonly string[], lease: Date): Promise<number> {
-  const released = await withTransaction((tx) =>
-    tx.query<{ id: string }>(`UPDATE automation_delivery SET locked_until = NULL WHERE id = ANY($1::uuid[]) AND locked_until = $2 RETURNING id`, [ids, lease]),
-  )
-  return released.length
-}
-
-/** ④ 적기 — 내 임대일 때만(임대가 지나 다른 워커가 가져갔으면 그쪽이 적는다). 실패로 끝나면 automation 을 멈춘다. */
-async function finish(
-  id: string,
-  lease: Date,
-  outcome: {
-    readonly status: 'sent' | 'pending' | 'failed' | 'dropped'
-    readonly now: Date
-    readonly attempts?: number
-    readonly httpStatus?: number | null
-    readonly error?: string
-    readonly nextAt?: Date
-    readonly pause?: string
-  },
-): Promise<void> {
-  await withTransaction(async (tx) => {
-    const updated = await tx.query<{ id: string }>(
-      `UPDATE automation_delivery
-          SET status = $3,
-              attempts = coalesce($4::int, attempts),
-              last_status = coalesce($5::int, last_status),
-              last_error = $6,
-              next_attempt_at = $7,
-              finished_at = CASE WHEN $3::text = 'pending' THEN NULL ELSE $8::timestamptz END,
-              locked_until = NULL
-        WHERE id = $1 AND locked_until = $2
-        RETURNING id`,
-      [
-        id,
-        lease,
-        outcome.status,
-        outcome.attempts ?? null,
-        outcome.httpStatus ?? null,
-        outcome.error?.slice(0, 1000) ?? null,
-        outcome.status === 'pending' ? (outcome.nextAt ?? null) : null,
-        outcome.now,
-      ],
-    )
-    if (updated.length > 0 && outcome.pause !== undefined) {
-      await tx.query(
-        `UPDATE automation SET enabled = false, disabled_reason = 'webhook_failed', updated_at = now() WHERE id = $1 AND enabled`,
-        [outcome.pause],
-      )
-    }
+  // ② ~ ④ 는 페이지 웹훅과 같은 길이다(`sendClaimed`) — 여기서 주는 것은 다시 보는 조건 · 보낼 것 · 멈추는 대상뿐
+  const counts = await sendClaimed(claimed, {
+    table: 'automation_delivery',
+    now,
+    lease,
+    clock,
+    startedAt,
+    budgetMs,
+    prepare: async (delivery) => {
+      if (delivery.switched_off) return { drop: 'webhooks_disabled' }
+      if (!delivery.enabled) return { drop: 'paused' }
+      const url = unsealWebhookUrl(delivery.url_sealed)
+      const headers: Record<string, string> = {}
+      let sealedOk = url !== null
+      for (const h of delivery.headers) {
+        const value = unsealWebhookUrl(Buffer.from(h.valueSealed, 'base64'))
+        if (value === null) sealedOk = false
+        else headers[h.name] = value
+      }
+      if (url === null || !sealedOk) return { drop: 'unseal_failed' }
+      // 서명(WH-1) — 몸의 글은 한 번만 만들고 그 글로 서명해 그대로 보낸다. 사용자 머리글의 같은 이름은 버린다(서명이 이긴다). 봉인을 못 풀면 보내지 않는다
+      const body = JSON.stringify(delivery.payload)
+      const signature = signatureHeaders(body, delivery.sign_sealed)
+      if (signature === null) return { drop: 'unseal_failed' }
+      return { drop: null, send: () => send(url, delivery.payload, withSignature(headers, signature), body) }
+    },
+    pause: async (tx, delivery) => {
+      await tx.query(`UPDATE automation SET enabled = false, disabled_reason = 'webhook_failed', updated_at = now() WHERE id = $1 AND enabled`, [delivery.automation_id])
+    },
   })
+  // more — 몫이나 예산 때문에 남긴 것이 있어도 "곧바로 다음 판"이다(다른 automation · 워크스페이스의 것이 섞여 있다 · 몫에 걸린 곳만 남아도 다음 판은 그곳만 몫만큼 보낸다)
+  return { ...counts, more: claimed.length === batch || counts.deferred > 0 || total > claimed.length }
 }

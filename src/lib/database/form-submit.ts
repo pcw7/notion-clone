@@ -60,8 +60,8 @@ import { grantToFormRespondentIn } from '../permissions/acl.ts'
 import { readSecurityPolicyIn } from '../workspace/security-policy.ts'
 import { cellText, parseDraft } from './cell-format.ts'
 import { contactHref, withHttps } from './contact-links.ts'
-import { FORM_QUESTION_TYPES, countFormResponsesIn, hasRespondedIn, showWhenOf, type FormQuestionType, type RespondentAccess } from './form.ts'
-import { MAX_SELECTIONS, maxSelectionsNote, showWhenFits, visibleQuestionIds, type ShowIfOperator, type ShowWhen } from './form-logic.ts'
+import { FORM_QUESTION_TYPES, countFormResponsesIn, hasRespondedIn, showWhenOf, type FormQuestionRow, type FormQuestionType, type RespondentAccess } from './form.ts'
+import { MAX_SELECTIONS, maxSelectionsNote, showWhenFits, visibleQuestionIds, type ShowWhen } from './form-logic.ts'
 import { formClosedReason, type FormClosedReason } from './form-limits.ts'
 import { readOptionsOf } from './options.ts'
 import { emptyValue, type CellValue, type ContactType } from './property-types.ts'
@@ -159,18 +159,7 @@ async function readPublicFormIn(tx: Tx, token: string): Promise<PublicForm | nul
   // 정책은 웹에 여는 것만 막는다 — 워크스페이스 멤버만의 폼은 밖으로 내보내는 것이 아니다(⑨)
   if (row.access === 'public' && !(await readSecurityPolicyIn(tx, row.workspace_id)).allowPublish) return null
 
-  const questions = await tx.query<{
-    property_id: string
-    name: string
-    type: FormQuestionType
-    label: string | null
-    help_text: string | null
-    required: boolean
-    show_if_property_id: string | null
-    show_if_operator: ShowIfOperator | null
-    show_if_option_id: string | null
-    max_selections: number | null
-  }>(
+  const questions = await tx.query<FormQuestionRow>(
     `SELECT q.property_id, p.name, p.type, q.label, q.help_text, q.required, q.show_if_property_id, q.show_if_operator, q.show_if_option_id,
             q.max_selections
        FROM form_question q

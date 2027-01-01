@@ -16,17 +16,16 @@ import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 import {
   IMAGE_ALIGNS,
-  draggedImageWidth,
   imageDisplayUrl,
   readCaption,
   readImageLayout,
-  steppedImageWidth,
   type ImageAlign,
   type ImageHandleSide,
 } from '../block/image.ts'
 import { VIDEO_TYPE, readVideoSource, type VideoSource } from '../block/video-block.ts'
 import { ALLOWED_VIDEO_MIME } from '../file/limits.ts'
 import { setImageLayoutCommand } from './image-block.ts'
+import { layoutWidthHandle } from './node-view-dom.ts'
 import { containerIdAt, element, smallButton, sourceView, type UploadSource } from './source-view.ts'
 
 export type VideoViewDeps = {
@@ -53,73 +52,10 @@ export function mountVideo(dom: HTMLElement, node: PmNode, view: EditorView, get
   )
   const { controls, picker } = slot
 
-  /** 폭 손잡이 — 이미지의 것과 같은 규칙(`image-view.ts` · 정본 [보강 10n-63] ④): 끄는 동안은 CSS 변수로만 · 놓을 때 한 번 쓴다 · 키 · 두 번 누르기. */
-  const resizeHandle = (side: ImageHandleSide, frame: HTMLElement): HTMLElement => {
-    const handle = element('span', 'blk-video-handle')
-    handle.dataset.side = side
-    handle.setAttribute('data-testid', `video-resize-${side}`)
-    handle.setAttribute('role', 'slider')
-    handle.setAttribute('aria-label', side === 'left' ? '비디오 폭(왼쪽 손잡이)' : '비디오 폭')
-    handle.setAttribute('aria-valuemin', '10')
-    handle.setAttribute('aria-valuemax', '100')
-    handle.tabIndex = 0
-    const ratioNow = (): number => {
-      const column = dom.getBoundingClientRect().width
-      return column > 0 ? Math.min(1, frame.getBoundingClientRect().width / column) : 1
-    }
-    const syncValue = (): void => handle.setAttribute('aria-valuenow', String(Math.round(ratioNow() * 100)))
-    queueMicrotask(syncValue)
-    frame.querySelector('video')?.addEventListener('loadedmetadata', syncValue)
-    const commit = (width: number | null): void => {
-      const id = containerIdAt(view, getPos)
-      if (id === '' || !view.editable) return
-      const refocus = document.activeElement === handle
-      if (!setImageLayoutCommand(id, { width })(view.state, view.dispatch.bind(view))) render()
-      if (refocus) dom.querySelector<HTMLElement>(`.blk-video-handle[data-side="${side}"]`)?.focus()
-    }
-    let drag: { startX: number; startPx: number; column: number; align: ImageAlign; width: number } | null = null
-    handle.addEventListener('mousedown', (event) => event.preventDefault())
-    handle.addEventListener('pointerdown', (event) => {
-      if (!view.editable || event.button !== 0) return
-      event.preventDefault()
-      handle.setPointerCapture(event.pointerId)
-      const align = readImageLayout(current.attrs.format).align
-      drag = { startX: event.clientX, startPx: frame.getBoundingClientRect().width, column: dom.getBoundingClientRect().width, align, width: ratioNow() }
-      dom.dataset.resizing = 'true'
-    })
-    handle.addEventListener('pointermove', (event) => {
-      if (drag === null) return
-      drag.width = draggedImageWidth(drag.startPx, event.clientX - drag.startX, drag.column, side, drag.align)
-      dom.dataset.width = String(drag.width)
-      dom.style.setProperty('--blk-video-width', `${drag.width * 100}%`)
-      handle.setAttribute('aria-valuenow', String(Math.round(drag.width * 100)))
-    })
-    const finish = (event: PointerEvent): void => {
-      if (drag === null) return
-      const moved = Math.abs(event.clientX - drag.startX) > 2
-      const width = drag.width
-      drag = null
-      delete dom.dataset.resizing
-      if (moved) commit(width)
-    }
-    handle.addEventListener('pointerup', finish)
-    handle.addEventListener('pointercancel', () => {
-      drag = null
-      delete dom.dataset.resizing
-      render()
-    })
-    handle.addEventListener('dblclick', (event) => {
-      event.preventDefault()
-      commit(null)
-    })
-    handle.addEventListener('keydown', (event) => {
-      const next = steppedImageWidth(ratioNow(), event.key)
-      if (next === null) return
-      event.preventDefault()
-      commit(next)
-    })
-    return handle
-  }
+  // 폭 손잡이 — 이미지의 것과 같은 한 벌(`node-view-dom.ts`)
+  const widthHost = { dom, view, getPos, format: () => current.attrs.format as unknown, render: () => render() }
+  const resizeHandle = (side: ImageHandleSide, frame: HTMLElement): HTMLElement =>
+    layoutWidthHandle({ name: 'video', noun: '비디오', media: 'video', loaded: 'loadedmetadata' }, widthHost, side, frame)
 
   const renderVideo = (source: VideoSource, caption: string): void => {
     const url = imageDisplayUrl(deps.workspaceId, source)

@@ -11,6 +11,7 @@
  */
 
 import type { PageIcon } from '../block/page-icon.ts'
+import type { CalendarFailure } from './calendar-query.ts'
 import type { DatabaseFailure } from './database.ts'
 import type { DataSourceFailure } from './data-source.ts'
 import type { LayoutFailure } from './layout.ts'
@@ -262,6 +263,27 @@ export function viewFailureStatus(reason: ViewFailure): number {
 /** 대시보드 명령의 거부(DB-1) — 뷰의 것에 더해 판이 낡았다(`conflict` — 다시 읽으면 풀린다) · 자리가 없다(`full`)는 지금 상태가 허락하지 않는 409. */
 export function dashboardFailureStatus(reason: DashboardFailure): number {
   return reason === 'conflict' || reason === 'full' ? 409 : viewFailureStatus(reason)
+}
+
+/** 캘린더 · 타임라인 행 읽기의 거부. */
+export const CALENDAR_FAILURE_STATUS: Readonly<Record<CalendarFailure, number>> = {
+  not_found: 404,
+  not_calendar: 400,
+  not_timeline: 400,
+  no_date_property: 409,
+  invalid_value: 400,
+}
+
+/** 본문은 선택이다 — 비었으면 버전 검사 없이, 있으면 `{ expectedVersion }` 을 읽는다. JSON 이 아니면 400. */
+export async function expectedVersionOf(request: Request): Promise<{ ok: true; value: string | undefined } | { ok: false; response: Response }> {
+  const text = await request.text()
+  if (text.trim() === '') return { ok: true, value: undefined }
+  try {
+    const body = JSON.parse(text) as { expectedVersion?: unknown } | null
+    return { ok: true, value: typeof body?.expectedVersion === 'string' ? body.expectedVersion : undefined }
+  } catch {
+    return { ok: false, response: Response.json({ error: 'invalid_body' }, { status: 400 }) }
+  }
 }
 
 /** 실패 결과를 응답으로. 라이브러리가 준 `issues` · `currentVersion` 을 그대로 싣는다. */

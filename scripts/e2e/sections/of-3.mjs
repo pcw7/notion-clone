@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { linkWorker } from '../worker-link.mjs'
 
 export default async function run(e2e) {
   const {
-    authed, BASE, block, browseAs, check, click, clickSelector, createUser, ctx, devtoolsPort, E2E_NET_LATENCY, evaluate, joinAs, key,
+    authed, BASE, block, browseAs, check, click, clickSelector, createUser, ctx, evaluate, joinAs, key,
     pageErrors, readBody, rect, restartCollab, saveBody, sectionIf, sectionThrew, send, session, stopCollab, swControls, typeText, waitFor,
     workspaceId,
   } = e2e
@@ -125,25 +126,7 @@ export default async function run(e2e) {
     const liveSession = async (token) => Number((await dbQuery(`SELECT count(*)::int AS n FROM user_session WHERE token_hash = $1 AND revoked_at IS NULL`, [hashSessionToken(token)]))[0]?.n) === 1
 
     // 워커 대상에 붙는 길 — 화면을 끊어도 워커의 fetch 는 따로 끊어야 한다(OF-1 · OF-2 와 같다)
-    const version = await (await fetch(`http://127.0.0.1:${devtoolsPort}/json/version`)).json()
-    const browserWs = new WebSocket(version.webSocketDebuggerUrl)
-    await new Promise((ok, no) => { browserWs.onopen = ok; browserWs.onerror = no })
-    let browserSeq = 0
-    const browserPending = new Map()
-    browserWs.onmessage = (e) => {
-      const m = JSON.parse(e.data)
-      if (m.id && browserPending.has(m.id)) { browserPending.get(m.id)(m); browserPending.delete(m.id) }
-    }
-    const browserSend = (method, params = {}, sessionId = undefined) => new Promise((ok, no) => {
-      const id = ++browserSeq
-      browserPending.set(id, (m) => (m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result)))
-      browserWs.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
-    })
-    let swSession = null
-    const setOffline = async (offline) => {
-      await send('Network.emulateNetworkConditions', { offline, latency: Math.max(0, E2E_NET_LATENCY), downloadThroughput: -1, uploadThroughput: -1 })
-      if (swSession !== null) await browserSend('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, swSession)
-    }
+    const { attach, setOffline, close } = await linkWorker(e2e)
     const errorsBefore = pageErrors.length
     try {
       await browseAs(mate.token)
@@ -155,15 +138,7 @@ export default async function run(e2e) {
       check('셋을 내려받았다 — 사본마다 서버 판이 있다', downloaded.every(Boolean) && Object.values(before).every((r) => r !== null && /^\d+$/.test(r.seq)),
         JSON.stringify({ downloaded, seqs: Object.values(before).map((r) => r?.seq ?? null) }))
 
-      let swTarget = null
-      for (let i = 0; i < 50 && swTarget === null; i += 1) {
-        const { targetInfos } = await browserSend('Target.getTargets')
-        swTarget = targetInfos.find((t) => t.type === 'service_worker' && t.url === `${BASE}/sw.js`) ?? null
-        if (swTarget === null) await sleep(100)
-      }
-      if (swTarget === null) throw new Error('서비스 워커 대상을 찾지 못했다')
-      swSession = (await browserSend('Target.attachToTarget', { targetId: swTarget.targetId, flatten: true })).sessionId
-      await browserSend('Network.enable', {}, swSession)
+      await attach()
 
       // 오프라인 — 껍데기의 편집기에서 둘에 친다
       await send('Page.navigate', { url: 'about:blank' })
@@ -263,8 +238,7 @@ export default async function run(e2e) {
     } finally {
       await restartCollab().catch(() => undefined)
       await setOffline(false).catch(() => undefined)
-      if (swSession !== null) await browserSend('Target.detachFromTarget', { sessionId: swSession }).catch(() => undefined)
-      browserWs.close()
+      await close()
       // 이 절이 남긴 항목을 지운다 — 앱의 주소에서(about:blank 에서는 다른 저장소다)
       if (!(await evaluate('location.origin').catch(() => '')).startsWith(BASE)) await send('Page.navigate', { url: `${BASE}/offline` }).catch(() => undefined)
       await idbDelete(OFFLINE_DB_NAME, PAGES_STORE, `${mate.userId}:`).catch(() => undefined)

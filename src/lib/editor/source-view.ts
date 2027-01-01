@@ -13,30 +13,13 @@ import type { EditorView } from '@tiptap/pm/view'
 
 import { imageContentPath, isSafeImageUrl, withImageSource, type ImageSource } from '../block/image.ts'
 import type { UploadOutcome } from '../file/upload-client.ts'
-import { blockIdOf } from './attr-read.ts'
 import { takeQueuedUpload } from './image-drop.ts'
+import { containerIdAt, element } from './node-view-dom.ts'
 import { containerAt } from './pm-blocks.ts'
 
 export type UploadSource = (file: File, onProgress: (fraction: number) => void, signal?: AbortSignal) => Promise<UploadOutcome>
 
-/** 컨테이너의 blockId — 노드 뷰는 내용 노드만 받으므로 위로 올라간다(`image-view.ts` 와 같다). */
-export function containerIdAt(view: EditorView, getPos: () => number | undefined): string {
-  const pos = getPos()
-  if (pos === undefined) return ''
-  const $pos = view.state.doc.resolve(pos)
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    const node = $pos.node(depth)
-    if (node.type.name === 'blockContainer') return blockIdOf(node)
-  }
-  return ''
-}
-
-export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag)
-  el.className = className
-  if (text !== undefined) el.textContent = text
-  return el
-}
+export { containerIdAt, element }
 
 /** 블록 안의 작은 단추 — 누르는 순간 편집기의 선택을 옮기지 않는다. */
 export function smallButton(className: string, testId: string, text: string, onClick: () => void): HTMLButtonElement {

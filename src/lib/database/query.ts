@@ -35,7 +35,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
 import { effectiveCaps, readableScopes } from '../permissions/effective.ts'
 import { plainTitleOf } from '../block/page.ts'
-import { readPageIcon, type PageIcon } from '../block/page-icon.ts'
+import { readPageIcon } from '../block/page-icon.ts'
 import {
   compileCursor,
   compileFilter,
@@ -56,6 +56,7 @@ import { refreshDerivedValues } from './derived-values.ts'
 import { compileSearch } from './search.ts'
 import { restrictedRowsSql, rowsAccessIn } from './row-access.ts'
 import { ROW_ORIGIN_COLUMNS, rowOriginOf } from './row-origin.ts'
+import type { RowSummary } from './row.ts'
 import type { SubItemFilterScope } from './sub-item-scope.ts'
 import { withVerificationExpiry } from './verification-cell.ts'
 // 상수는 화면과 나눠 쓴다(`limits.ts` 머리말). 기존 import 경로를 깨지 않게 다시 내보낸다.
@@ -63,28 +64,8 @@ import { DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT, MAX_QUERY_PAGINATION } from './li
 
 export { DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT, MAX_QUERY_PAGINATION }
 
-export type QueriedRow = {
-  readonly id: string
-  readonly title: string
-  /** 행 페이지의 아이콘(8c-3a · `format.page_icon`) — 셀이 아니다. 없으면 null. */
-  readonly icon: PageIcon | null
-  readonly orderKey: string
-  readonly properties: Readonly<Record<string, unknown>>
-  /** 고유 ID 의 번호(`page.unique_seq` · 2a-1 — `RowSummary.uniqueSeq` 와 같은 뜻). */
-  readonly uniqueSeq: number | null
-  readonly createdAt: Date
-  /** 만든 · 마지막으로 고친 사람(PT-3 · `block.created_by` / `last_edited_by`) — 만든 사람이 없으면(익명 폼) null. */
-  readonly createdBy: string | null
-  readonly lastEditedAt: Date
-  readonly lastEditedBy: string | null
-  /** "API 로"(AC-4 · `row-origin.ts`) — 만든 · 마지막 편집이 개인 토큰으로 왔으면 참(참일 때만 싣는다). */
-  readonly createdViaApi?: true
-  readonly lastEditedViaApi?: true
-  /** "AI 로 채움"(AF-1 · `row-origin.ts`) — AI 자동 채우기가 쓴 칸의 속성 id(있을 때만). */
-  readonly aiFilled?: readonly string[]
-  /** 행 페이지가 잠겼다(LO-1 · `row-origin.ts` — 잠겼을 때만 싣는다). */
-  readonly locked?: true
-  readonly version: string
+/** 읽은 행 — 행의 모양(`row.ts` 의 `RowSummary` · 칸마다의 뜻은 거기)에서 쓰기 응답의 `shifted` 를 빼고 트리의 맞춤을 더한 것. */
+export type QueriedRow = Omit<RowSummary, 'shifted'> & {
   /** 하위 항목 트리의 맞춤(H-1 · P-1)이 걸린 질의에서만 — 스스로 맞았는가 · 아래에 맞은 행이 있는가. 그 밖의 질의에는 없다. */
   readonly treeMatch?: TreeMatch
 }

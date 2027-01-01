@@ -48,9 +48,10 @@ import { isLocked } from '../permissions/lock.ts'
 import type { AiCompleteOptions } from './complete-http.ts'
 import { maxOutputChars, readAiConfig, type AiConfig } from './config.ts'
 import { EDIT_LANGUAGE_LABEL, isEditLanguage, type EditLanguage } from './edit-prompt.ts'
-import { AiProviderError, openChatStream } from './provider.ts'
+import { openChatStream, type AiProviderError } from './provider.ts'
 import { aiFailureStatus } from './request.ts'
 import type { TokenUsage } from './sse.ts'
+import { failureOf, linkAbort, sseResponse } from './stream-http.ts'
 import {
   buildTranslatedDoc,
   collectUnits,
@@ -75,13 +76,6 @@ export type AiTranslateOptions = AiCompleteOptions & {
   /** 기다리기 — 시험은 기다리지 않는다. 멈추면(신호) false. */
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<boolean>
 }
-
-const SSE_HEADERS = {
-  'content-type': 'text/event-stream; charset=utf-8',
-  'cache-control': 'no-cache, no-transform',
-  connection: 'keep-alive',
-  'x-accel-buffering': 'no',
-} as const
 
 export type TranslateRefusal =
   | 'ai_unavailable'
@@ -175,8 +169,6 @@ const abortableSleep = (ms: number, signal: AbortSignal): Promise<boolean> =>
     signal.addEventListener('abort', onAbort, { once: true })
   })
 
-const failureOf = (e: unknown): AiProviderError => (e instanceof AiProviderError ? e : new AiProviderError('network'))
-
 type StopInfo = {
   readonly reason: TranslateStop
   readonly limit?: string
@@ -238,24 +230,12 @@ export async function aiTranslateResponse(ctx: SessionContext, raw: unknown, sig
     throw e
   }
 
-  const stop = new AbortController()
-  const onAbort = () => stop.abort()
-  if (signal.aborted) stop.abort()
-  else signal.addEventListener('abort', onAbort, { once: true })
-  const encoder = new TextEncoder()
+  const { stop, unlink } = linkAbort(signal)
   const cap = maxOutputChars(config)
 
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let open = true
-      const write = (event: string, data: unknown) => {
-        if (!open) return
-        try {
-          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
-        } catch {
-          open = false
-        }
-      }
+  return sseResponse(
+    stop,
+    async (write) => {
       const finish = async (reservationId: string, outcome: AiOutcome, usage: TokenUsage | null) => {
         try {
           await finishAiResponse(reservationId, outcome, usage, clock())
@@ -345,7 +325,7 @@ export async function aiTranslateResponse(ctx: SessionContext, raw: unknown, sig
         console.error(`[ai] 번역이 도중에 멈췄다: ${e instanceof Error ? e.message : String(e)}`)
         stopped ??= { reason: 'provider' }
       } finally {
-        signal.removeEventListener('abort', onAbort)
+        unlink()
       }
 
       try {
@@ -375,19 +355,7 @@ export async function aiTranslateResponse(ctx: SessionContext, raw: unknown, sig
       } catch (e) {
         console.error(`[ai] 번역본을 쓰지 못했다: ${e instanceof Error ? e.message : String(e)}`)
         write('error', { error: 'write_failed', pageId })
-      } finally {
-        open = false
-        try {
-          controller.close()
-        } catch {
-          // 이미 닫혔다(받는 쪽이 끊었다)
-        }
       }
     },
-    cancel() {
-      stop.abort()
-    },
-  })
-
-  return new Response(stream, { headers: SSE_HEADERS })
+  )
 }

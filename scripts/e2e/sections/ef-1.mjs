@@ -20,6 +20,7 @@ export default async function run(e2e) {
     // 그림 이름의 링크 — 미리보기를 그리면 여기로 요청이 나간다
     const picture = `https://${OUTSIDE}/b/photo-${stamp}.png`
     const pictureName = `photo-${stamp}.png`
+    const link2 = `https://${OUTSIDE}/b/note-${stamp}.pdf`
 
     const db = (await api('POST', '/databases', { name: `바깥 링크 ${stamp}` })).body.database
     const view = db.defaultViewId
@@ -27,7 +28,7 @@ export default async function run(e2e) {
     const prop = (await api('POST', `/data-sources/${db.dataSourceId}/properties`, { name: '첨부', type: 'files' })).body.property.id
     const mk = async (title) => (await api('POST', `/views/${view}/rows`, { cells: [{ propertyId: titleProp, value: { type: 'title', title: [textRun(title)] } }] })).body.row.id
     const r1 = await mk('첫 일')
-    await mk('둘째 일')
+    const r2 = await mk('둘째 일')
     await api('PATCH', `/views/${view}/columns/${prop}`, { wrap: true })
     const columns = (await api('GET', `/views/${view}`)).body.view.columns
     const colAt = columns.findIndex((c) => c.propertyId === prop)
@@ -171,6 +172,22 @@ export default async function run(e2e) {
       check('★ 행 페이지에도 같은 칩이 선다', await chipsAre(recordChips, [pngName, `↗${pictureName}`], 15000), JSON.stringify(await chips(recordChips)))
       await sleep(1200)
       check('★ 행 페이지를 여는 동안에도 바깥 요청이 없다', pausedCount() === before, String(pausedCount() - before))
+
+      // 행 페이지의 칸에서도 고친다 — 표와 같은 편집기다(둘째 일은 비어 있다)
+      await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/${r2}` })
+      const recordCell = '[data-cell="0:0"]'
+      await waitHydrated(recordCell)
+      await evaluate(`(() => { document.querySelector('${recordCell}')?.focus(); return true })()`)
+      await key('Enter')
+      const recordOpened = await waitFor(`document.activeElement === document.querySelector('${INPUT}')`, 5000)
+      await typeText(link2)
+      await key('Enter')
+      let recordSaved = []
+      for (let i = 0; i < 40 && recordSaved.length === 0; i += 1) {
+        recordSaved = (await serverFiles(r2)).map((f) => f.url ?? 'file')
+        if (recordSaved.length === 0) await sleep(150)
+      }
+      check('★ 행 페이지의 칸에서 링크를 넣는다', recordOpened && JSON.stringify(recordSaved) === JSON.stringify([link2]), JSON.stringify({ recordOpened, recordSaved }))
 
       // ── 공개 화면 ──
       const fileId = (await serverFiles()).find((f) => f.id !== undefined)?.id
