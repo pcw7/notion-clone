@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
-  const { api, BASE, check, click, evaluate, move, press, release, sectionIf, sectionThrew, send, textRun, waitFor, workspaceId } = e2e
+  const { api, BASE, check, click, evaluate, move, press, release, sectionIf, sectionThrew, send, textRun, waitFor, waitSteady, workspaceId } = e2e
 
   if (sectionIf('캘린더 — 끌어 옮기기 (2g-3 · F-04-06)')) { try {
     // 막대를 끌어 다른 날짜 칸에 놓으면 그 차이만큼 날짜가 옮겨진다 — 범위는 길이를 지키고 시각은 그대로. 움직이지 않고 놓으면 링크가 열린다.
@@ -18,6 +18,8 @@ export default async function run(e2e) {
     const cal = (await api('POST', `/databases/${db.id}/views`, { type: 'calendar' })).body.view
     await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}?v=${cal.id}&m=2026-03` })
     await waitFor(`document.querySelectorAll('[data-testid="db-cal-event"]').length === 4`, 15000)
+    // 캘린더의 코드는 늦게 온다(BD-10) — 붙기 전의 끌기는 버려진다
+    await waitSteady('[data-testid="db-cal-event"]')
 
     const center = (selector, nth = 0) => evaluate(`(() => { const e = document.querySelectorAll(${JSON.stringify(selector)})[${nth}]
         if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)

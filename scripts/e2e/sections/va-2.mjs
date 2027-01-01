@@ -111,13 +111,13 @@ export default async function run(e2e) {
         JSON.stringify({ todayBar, readout: await readout(), hoverActive }))
       await move(5, 5) // 그래프 밖으로
 
-      // 키보드 — 그래프에 포커스 · End 는 오늘 · ← 는 어제(0) · 낭독기의 글(aria-valuetext)도 같다
+      // 키보드 — 그래프에 포커스 · End 는 오늘 · ← 는 어제(0 — 1월 1일이면 작년이라 해가 붙는다) · 낭독기의 글(aria-valuetext)도 같다
       await evaluate(`document.querySelector('${CHART}')?.focus()`)
       await key('End')
       const keyToday = await waitFor(`document.querySelector('${READOUT}')?.textContent === '오늘 · 조회 4 · 고유 4'`, 3000)
       const valueText = await evaluate(`document.querySelector('${CHART}')?.getAttribute('aria-valuetext')`)
       await key('ArrowLeft')
-      const keyYesterday = await waitFor(`/^\\d+월 \\d+일 · 조회 0 · 고유 0$/.test(document.querySelector('${READOUT}')?.textContent ?? '')`, 3000)
+      const keyYesterday = await waitFor(`/^(\\d+년 )?\\d+월 \\d+일 · 조회 0 · 고유 0$/.test(document.querySelector('${READOUT}')?.textContent ?? '')`, 3000)
       check('★ 키보드 — 그래프에 포커스하고 End 면 오늘 · ← 면 어제(조회 0) · 슬라이더의 aria-valuetext 가 같은 글',
         keyToday && valueText === '오늘 · 조회 4 · 고유 4' && keyYesterday, JSON.stringify({ keyToday, valueText, readout: await readout() }))
 

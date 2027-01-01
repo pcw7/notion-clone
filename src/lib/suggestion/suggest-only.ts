@@ -8,12 +8,16 @@
  *   ② 남의 이름이 선 제안은 앞뒤가 같다 — sid 마다 마크 종류 · 속성 · 그 마크가 덮은 글. "남의 제안을 지우거나 바꾸기" 와 "남의
  *      이름으로 제안하기"(앞에 없던 sid 에 남의 이름)와 "내 제안을 남의 이름으로 돌리기" 가 모두 이 하나에 걸린다
  *
+ * 깨진 표시(sid · author_id 가 글이 아니다 — 편집자의 적대적 update)는 빈 이름의 것, 곧 남의 것으로 친다([보강 AT-1] ①). 던지면 그 뒤로
+ * 코멘트 권한자의 모든 update 가 저장되지 않는다.
+ *
  * 자기 제안은 원문이 그대로인 한 마음대로 바꾸고 지운다. 남이 넣자는 글에 서식을 입히는 것은 그 제안의 글을 바꾸지 않는다 —
  * 원문에 없는 글이다.
  */
 
 import type { Node as PmNode } from '@tiptap/pm/model'
 
+import { attrString } from '../editor/attr-read.ts'
 import { SUGGESTION_DELETE_MARK, SUGGESTION_FORMAT_MARK, SUGGESTION_INSERT_MARK } from '../editor/schema.ts'
 import { originalOf } from '../editor/suggestion-original.ts'
 
@@ -31,13 +35,13 @@ function tracesOf(doc: PmNode): Map<string, Trace> {
     const content = node.isText ? (node.text ?? '') : JSON.stringify([node.type.name, node.attrs])
     for (const mark of node.marks) {
       if (!SUGGESTION_MARKS.has(mark.type.name)) continue
-      const sid = String(mark.attrs.sid)
+      const sid = attrString(mark, 'sid')
       let trace = traces.get(sid)
       if (trace === undefined) {
         trace = { authors: new Set(), parts: [] }
         traces.set(sid, trace)
       }
-      trace.authors.add(String(mark.attrs.author_id))
+      trace.authors.add(attrString(mark, 'author_id'))
       const key = JSON.stringify([mark.type.name, mark.attrs])
       const last = trace.parts.at(-1)
       if (last !== undefined && last[0] === key) last[1] += content

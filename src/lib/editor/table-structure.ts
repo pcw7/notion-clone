@@ -23,6 +23,7 @@ import {
   tableColorOf,
   type ColumnWidths,
 } from '../block/table.ts'
+import { attrString, blockIdOf } from './attr-read.ts'
 import { colorMenuItems, type BlockMenuAction, type MenuItem } from './block-menu.ts'
 import { isBlockSelection } from './block-selection.ts'
 import { newBlockId } from './pm-adapter.ts'
@@ -53,8 +54,8 @@ function cellPlaceAt($pos: ResolvedPos): TableCellPlace | null {
   const d = $pos.depth
   if (d < 3 || $pos.parent.type.name !== TABLE_CELL_NODE) return null
   return {
-    blockId: String($pos.node(d - 3).attrs.blockId ?? ''),
-    rowId: String($pos.node(d - 1).attrs.rowId ?? ''),
+    blockId: blockIdOf($pos.node(d - 3)),
+    rowId: attrString($pos.node(d - 1), 'rowId'),
     row: $pos.index(d - 2),
     column: $pos.index(d - 1),
     offset: $pos.parentOffset,
@@ -184,7 +185,7 @@ export function tableMoveMessage(change: AnyTableEdit): string | null {
 /** 표의 행 id 들(차례대로) — 끌기가 끄는 행을 다시 찾는다. 표가 아니면 null. */
 export function tableRowIds(doc: PmNode, blockId: string): string[] | null {
   const rect = wholeTable(doc, blockId)
-  return rect === null ? null : childrenOf(rect.table).map((row) => String(row.attrs.rowId ?? ''))
+  return rect === null ? null : childrenOf(rect.table).map((row) => attrString(row, 'rowId'))
 }
 
 // ── 폭 맞춤의 셈 ─────────────────────────────────────────────────────
@@ -249,7 +250,7 @@ function applyTableMove(tr: Transaction, rect: Rect, axis: 'row' | 'column', fro
   if (!Number.isInteger(from) || !Number.isInteger(to) || from === to || from < 0 || to < 0 || from >= length || to >= length) return false
 
   const selection = tr.selection
-  const blockId = String(tr.doc.resolve(contentPos).parent.attrs.blockId ?? '')
+  const blockId = blockIdOf(tr.doc.resolve(contentPos).parent)
   const inside = (place: TableCellPlace | null): TableCellPlace | null => (place !== null && place.blockId === blockId ? place : null)
   const cellSelection = selection instanceof CellSelection ? { anchor: selection.$anchorCell, head: selection.$headCell } : null
   const anchor = inside(selection instanceof TextSelection ? cellPlaceAt(selection.$anchor) : null)

@@ -25,6 +25,7 @@ import { EditorView } from '@tiptap/pm/view'
 import { commentDocToRuns, commentSchema, mentionText, plainTextLines, runsToCommentDoc, type MentionNames } from '@/lib/comment/comment-schema'
 import { groupMentionRun, pageMentionRun, userMentionRun, type RichTextRun } from '@/lib/contracts/rich-text'
 import { isSafeLinkUrl } from '@/lib/contracts/link-url'
+import { attrString } from '@/lib/editor/attr-read'
 import { createInlineAtom } from '@/lib/editor/atom-marks'
 import { normalizeLinkInput } from '@/lib/editor/format-toolbar'
 import { markInputRules } from '@/lib/editor/input-rules'
@@ -224,7 +225,7 @@ export function CommentField({
       // 평문은 줄마다 한 줄 — 기본 동작은 빈 줄을 합친다
       clipboardTextParser: (text, $context) => new Slice(Fragment.from(plainTextLines(text, $context.marks())), 1, 1),
       clipboardTextSerializer: (slice) =>
-        slice.content.textBetween(0, slice.content.size, '\n', (leaf) => String(leaf.attrs.label ?? leaf.attrs.expression ?? '')),
+        slice.content.textBetween(0, slice.content.size, '\n', (leaf) => attrString(leaf, 'label') || attrString(leaf, 'expression')),
       handleDOMEvents: {
         blur: () => {
           setTrigger(null)

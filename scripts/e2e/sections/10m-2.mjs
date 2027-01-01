@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
-  const { api, BASE, check, evaluate, sectionIf, sectionThrew, send, textRun, waitFor, workspaceId } = e2e
+  const { api, BASE, check, evaluate, sectionIf, sectionThrew, send, textRun, waitFor, waitHydrated, workspaceId } = e2e
 
   if (sectionIf('카드를 끌지 않고 옮기기 — 키보드 (10m-2 · F-04-03 · F-12-13)')) { try {
     // 끌기의 대안(WCAG 2.5.7) · 키보드(2.1.1) — 카드에 Tab 으로 "옮기기" 단추가 닿고 · Enter 로 열면 첫 항목에 포커스 · 위로(같은 열 한 칸) ·
@@ -31,6 +31,7 @@ export default async function run(e2e) {
     }
     await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}?v=${board.id}` })
     await waitFor(`document.readyState === 'complete' && document.querySelectorAll('[data-testid="db-board-card"]').length === 3`, 15000)
+    await waitHydrated('[data-testid="db-board-card"]') // 보드의 코드는 늦게 온다(BD-10)
     check('전제 — 수동 순서 보드 · 할 일 열이 가 나 다', (await screenOrder(todo)) === 'ABC' && (await evaluate(`document.querySelector('[data-testid="db-board"]')?.dataset.manualOrder`)) === 'true',
       await screenOrder(todo))
     // 카드 "나" 에서 Tab — 먼저 고르기 상자(MR-2 · 왼쪽 위), 한 번 더 누르면 그 카드의 "옮기기" 단추에 닿는다
