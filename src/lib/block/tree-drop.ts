@@ -25,8 +25,19 @@ export type MoveDest = { targetParentId: string | null } | { targetTeamspaceId: 
 /** 서버 옮기기 호출의 본문 — `move-page-control.tsx` 의 `MoveBody` 와 같다. */
 export type MoveBody = MoveDest & { position?: { before: string } | { after: string } }
 
-/** 한 섹션의 최상위 — 그 섹션에 최상위로 놓일 때의 목적지와 지금의 최상위 차례. */
-export type DropSection = { readonly dest: MoveDest; readonly nodes: readonly DropNode[] }
+/**
+ * 한 섹션의 최상위 — 그 섹션에 최상위로 놓일 때의 목적지와 지금의 최상위 차례. `sorted` 는 마지막 수정순으로 보는 구역(SS-2) — 최상위 줄의
+ * 앞 · 뒤에는 놓지 못한다(놓은 자리가 지켜지지 않는다). "안" 과 하위 줄 사이는 같다.
+ */
+export type DropSection = { readonly dest: MoveDest; readonly nodes: readonly DropNode[]; readonly sorted?: boolean }
+
+/** 마지막 수정순인 구역(SS-2). */
+export type SortedSections = { readonly workspace: boolean; readonly private: boolean; readonly teamspaces: boolean }
+
+/** 마지막 수정순인 구역의 맨 위 줄인가. */
+export function isSortedRoot(sections: readonly DropSection[], id: string): boolean {
+  return sections.some((section) => section.sorted === true && section.nodes.some((node) => node.id === id))
+}
 
 /**
  * 줄 안의 어느 자리인가 — `offsetY` 는 줄 위쪽에서 잰 포인터 y, `height` 는 줄 높이. 위 25% 는 앞 · 아래 25% 는 뒤 · 가운데는 안.
@@ -86,6 +97,7 @@ export function moveBodyForDrop(sections: readonly DropSection[], draggedId: str
 
   // 데이터베이스 아래에는 페이지를 끼워 넣지 않는다 — 그 자리는 표의 행이다
   if (target.parent?.kind === 'database') return null
+  if (target.parent === null && target.section.sorted === true) return null
   const at = target.siblings.findIndex((sibling) => sibling.id === targetId)
   if (zone === 'before' && target.siblings[at - 1]?.id === draggedId) return null
   if (zone === 'after' && target.siblings[at + 1]?.id === draggedId) return null
@@ -119,10 +131,11 @@ export function buildDropSections(parts: {
   readonly tree: readonly DropNode[]
   readonly privatePages: readonly DropNode[]
   readonly teamspaces: readonly { readonly id: string; readonly pages: readonly DropNode[] }[]
+  readonly sorted?: SortedSections
 }): DropSection[] {
   return [
-    { dest: { targetParentId: null }, nodes: parts.tree },
-    { dest: { targetPrivate: true }, nodes: parts.privatePages },
-    ...parts.teamspaces.map((teamspace) => ({ dest: { targetTeamspaceId: teamspace.id }, nodes: teamspace.pages })),
+    { dest: { targetParentId: null }, nodes: parts.tree, sorted: parts.sorted?.workspace },
+    { dest: { targetPrivate: true }, nodes: parts.privatePages, sorted: parts.sorted?.private },
+    ...parts.teamspaces.map((teamspace) => ({ dest: { targetTeamspaceId: teamspace.id }, nodes: teamspace.pages, sorted: parts.sorted?.teamspaces })),
   ]
 }

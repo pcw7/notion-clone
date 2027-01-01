@@ -7,6 +7,9 @@
  * 권한 필터(`listPageTree` · `countTrash` · `listRecent` · `listFavorites` 가 각자 거른다)를 두 벌 두지 않는다. 이 함수를 거친 값은
  * 둘 다 그 사람의 권한으로 만들어진 것이다.
  *
+ * 구역을 마지막 수정순으로 보는 사람(SS-2 — 쿠키 `nc_sbs` 의 `e`)에게는 여기서 맨 위 줄을 늘어놓아 보낸다. 시각은 싣지 않고, 켠 구역이 없으면 질의도
+ * 값도 전과 같다. 두 호출자가 같은 쿠키 값을 넘긴다.
+ *
  * 트리 신호와 무관한 것(받은 알림 수 · 워크스페이스 이름 · 스위처 · 요금제 · 계정)은 싣지 않는다 — 화면 전체를 다시 읽지 않고 이것만 새로 받는다.
  * `at` 은 **읽기 전의 서버 시각**이다(`treeFeedClock`) — 화면이 서버 렌더의 같은 시각과 견주어 더 새 것을 고른다(`pickSidebarData`).
  */
@@ -15,10 +18,13 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { groupSidebarRoots, listPageTree, type PageTreeNode } from '../block/page-tree.ts'
 import { countTrash } from '../block/trash.ts'
 import { treeFeedClock } from '../block/tree-feed.ts'
+import { query } from '../db/pool.ts'
 import { listMyTeamspaces } from '../workspace/teamspace.ts'
 import { listFavorites, listRecent } from './recent.ts'
 import { RECENT_FETCH_LIMIT } from './section-count.ts'
 import { pickBranches, pruneSidebar, type SidebarBranches, type SidebarSections } from './sidebar-branches.ts'
+import { readSectionPrefs } from './sidebar-sections.ts'
+import { editedSortIds, sortSidebarByEdited, type SortableSidebar } from './sidebar-sort.ts'
 import type { NavRow, SidebarNode, SidebarTeamspace } from '@/app/w/[workspaceId]/sidebar'
 
 export type SidebarData = {
@@ -51,8 +57,26 @@ export function toSidebarNode(node: PageTreeNode): SidebarNode {
   }
 }
 
-/** 사이드바의 트리 · teamspace 머리 · 즐겨찾기 · 최근 · 휴지통을 이 사람의 권한으로 읽는다. */
-export async function loadSidebarLive(ctx: SessionContext): Promise<SidebarLive> {
+/**
+ * 켠 구역의 맨 위 줄을 마지막 수정순으로(SS-2). id 는 위에서 권한으로 거른 것뿐이고 시각은 늘어놓는 데만 쓴다. 시각의 출처는 `block.last_edited_at` —
+ * 검색(`search_document` 는 그 열의 트리거 사본) · 항목 메뉴의 "마지막 편집" 과 같다.
+ */
+async function applySectionSort<T extends SortableSidebar>(ctx: SessionContext, data: T, sectionsCookie: string): Promise<T> {
+  const prefs = readSectionPrefs(sectionsCookie)
+  // 머리가 서지 않는 워크스페이스 페이지(게스트 — 다른 구역이 없다 · SS-1 ⑤)는 되돌릴 메뉴가 없어 늘어놓지 않는다
+  const headed = ctx.role !== 'guest' || data.shared.length > 0
+  const edited = prefs.edited.filter((key) => key !== 'workspace' || headed)
+  const ids = editedSortIds(data, edited)
+  if (ids.length === 0) return data
+  const rows = await query<{ id: string; at: number }>(
+    `SELECT id, extract(epoch FROM last_edited_at)::float8 AS at FROM block WHERE workspace_id = $1 AND id = ANY($2::uuid[])`,
+    [ctx.workspaceId, ids],
+  )
+  return sortSidebarByEdited(data, edited, new Map(rows.map((row) => [row.id, row.at])))
+}
+
+/** 사이드바의 트리 · teamspace 머리 · 즐겨찾기 · 최근 · 휴지통을 이 사람의 권한으로 읽는다. `sectionsCookie` 는 쿠키 `nc_sbs` 의 값(SS-2). */
+export async function loadSidebarLive(ctx: SessionContext, sectionsCookie = ''): Promise<SidebarLive> {
   // 트리를 읽기 **전**의 시각(ST-1) — 사이드바의 실시간 구독이 붙기 전에 바뀐 것을 알아챈다(`tree-feed.ts` "구독이 붙기 전의 틈")
   const at = treeFeedClock()
   const [tree, teamspaces, trashCount, recent, favorites] = await Promise.all([
@@ -63,14 +87,19 @@ export async function loadSidebarLive(ctx: SessionContext): Promise<SidebarLive>
     listRecent(ctx, RECENT_FETCH_LIMIT),
     listFavorites(ctx),
   ])
+  const data = await applySectionSort(
+    ctx,
+    {
+      at,
+      ...toSidebarSections(tree, teamspaces),
+      trashCount,
+      recent: recent.map((e) => ({ id: e.id, title: e.title, icon: e.icon })),
+      favorites: favorites.map((e) => ({ id: e.id, title: e.title, icon: e.icon })),
+    },
+    sectionsCookie,
+  )
   // 서는 노드가 많으면 뿌리만 싣는다(SL-3) — 접힌 가지는 화면이 펼칠 때 `tree/branches` 로 받는다
-  return pruneSidebar({
-    at,
-    ...toSidebarSections(tree, teamspaces),
-    trashCount,
-    recent: recent.map((e) => ({ id: e.id, title: e.title, icon: e.icon })),
-    favorites: favorites.map((e) => ({ id: e.id, title: e.title, icon: e.icon })),
-  })
+  return pruneSidebar(data)
 }
 
 /** 루트를 섹션으로 가른다(F-07-16 의 파생 섹션 · 판결문 C-9 — Teamspaces · 공유됨 · 개인 · 워크스페이스 · 7c-7). */

@@ -42,6 +42,9 @@ export type SectionHeadState = {
   springs: boolean
   canUp: boolean
   canDown: boolean
+  /** 마지막 수정순으로 보는가(SS-2) — `recent` 는 늘 연 차례라 `undefined`(고를 수 없다). */
+  edited: boolean | undefined
+  onSort: (edited: boolean) => void
   onToggle: () => void
   onMove: (direction: -1 | 1) => void
   onHide: () => void
@@ -58,6 +61,8 @@ export function SectionHead({
   springs,
   canUp,
   canDown,
+  edited,
+  onSort,
   onToggle,
   onMove,
   onHide,
@@ -91,6 +96,8 @@ export function SectionHead({
           data-section-toggle={section}
           aria-expanded={!collapsed}
           aria-controls={`nav-section-${section}`}
+          // 마지막 수정순임을 머리에서 알린다(SS-2) — `title` 이 접근성 설명도 된다(이름은 글자)
+          title={edited ? '마지막 수정순' : undefined}
           data-current-inside={collapsed && currentInside ? '' : undefined}
           onClick={onToggle}
           className={`relative rounded${collapsed && currentInside ? ' font-semibold text-[rgb(44,44,43)] dark:text-[#f0efed]' : ''}`}
@@ -128,6 +135,11 @@ export function SectionHead({
               testId={counted ? `nav-count-menu-${section}` : `section-menu-layer-${section}`}
               count={count}
               onCount={onCount}
+              edited={edited}
+              onSort={(next) => {
+                close(true)
+                onSort(next)
+              }}
               canUp={canUp}
               canDown={canDown}
               onMove={(direction) => {
@@ -164,7 +176,8 @@ export function SectionBody({ section, collapsed, children }: { section: Section
  * 상태를 두 벌 관리하게 된다.
  *
  * `onMove` 가 있으면(즐겨찾기 · 10n-57) 줄을 끌어 순서를 바꾼다 — 뷰 탭 끌기(10n-19)와 같은 규칙을 세로로(`tabDropBefore` 에 위 · 높이를
- * 넘긴다). 끌 수 없는 손을 위해 Alt+↑ · Alt+↓ 도. 놓으면 서버가 새 목록을 줄 때까지 그 차례로 먼저 그린다.
+ * 넘긴다). 끌 수 없는 손을 위해 Alt+↑ · Alt+↓ 도. 놓으면 서버가 새 목록을 줄 때까지 그 차례로 먼저 그린다. 마지막 수정순(SS-2)이면 옮기지 못하고
+ * Alt+↑ · ↓ 는 까닭을 말한다(`onRefused`).
  */
 export function NavSection({
   head,
@@ -173,6 +186,7 @@ export function NavSection({
   workspaceId,
   currentPageId,
   onMove,
+  onRefused,
   countKey,
   counts,
   onCount,
@@ -183,6 +197,7 @@ export function NavSection({
   workspaceId: string
   currentPageId: string | null
   onMove?: (id: string, before: string | null) => Promise<boolean>
+  onRefused?: () => void
   /** 표시 개수를 고를 수 있는 섹션(10n-68 · HANDOFF §3.2-301) — 머리의 "···" 고르개 · 고른 수까지만 그린다. */
   countKey?: NavSectionKey
   counts?: SectionCounts
@@ -212,15 +227,17 @@ export function NavSection({
   // 표시 개수(10n-68) — 고른 수까지만 그린다(보이는 줄은 늘 앞쪽이라 키 · 끌기의 차례가 그대로다)
   const count = countKey === undefined ? null : sectionCount(counts ?? {}, countKey)
   const visible = shown.slice(0, visibleRowCount(shown.length, count))
+  /** 지금 줄을 옮길 수 있는가 — 마지막 수정순이면 없다(SS-2). */
+  const movable = head.edited === true ? undefined : onMove
 
   const move = async (id: string, before: string | null) => {
-    if (onMove === undefined || busy.current) return
+    if (movable === undefined || busy.current) return
     const order = shown.map((row) => row.id).filter((other) => other !== id)
     order.splice(before === null ? order.length : order.indexOf(before), 0, id)
     busy.current = true
     setMoving(true)
     setPending({ base: rows, order })
-    const ok = await onMove(id, before)
+    const ok = await movable(id, before)
     busy.current = false
     setMoving(false)
     if (!ok) setPending(null)
@@ -232,11 +249,11 @@ export function NavSection({
       return { id: el.dataset.navId ?? '', left: r.top, width: r.height }
     })
   const onRowPointerDown = (event: ReactPointerEvent<HTMLAnchorElement>, id: string) => {
-    if (onMove === undefined || event.button !== 0 || busy.current) return
+    if (movable === undefined || event.button !== 0 || busy.current) return
     grab.current = { id, startY: event.clientY, active: false }
   }
   useEffect(() => {
-    if (onMove === undefined) return
+    if (movable === undefined) return
     const onPointerMove = (event: PointerEvent) => {
       const g = grab.current
       if (g === null) return
@@ -277,6 +294,7 @@ export function NavSection({
     if (onMove === undefined || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
     event.preventDefault()
+    if (movable === undefined) return onRefused?.()
     const id = shown[index]!.id
     // ↑ 는 바로 위 줄의 앞 · ↓ 는 바로 아래 줄의 다음 줄 앞(없으면 맨 뒤). 끝에서는 그대로다.
     if (event.key === 'ArrowUp' ? index === 0 : index === shown.length - 1) return
@@ -314,7 +332,7 @@ export function NavSection({
               <Link
                 href={`/w/${workspaceId}/${row.id}`}
                 aria-current={row.id === currentPageId ? 'page' : undefined}
-                data-nav-id={onMove === undefined ? undefined : row.id}
+                data-nav-id={movable === undefined ? undefined : row.id}
                 data-dragging={dragging === row.id ? 'true' : undefined}
                 aria-keyshortcuts={onMove === undefined ? undefined : 'Alt+ArrowUp Alt+ArrowDown'}
                 // 링크의 브라우저 끌기(주소 끌어 놓기)는 끈다 — 줄 끌기와 겹친다

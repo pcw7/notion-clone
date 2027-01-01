@@ -15,9 +15,11 @@
  *   503      신호에 붙지 못했다 — 받는 쪽이 물러섰다 다시 묻는다
  */
 
+import { cookies } from 'next/headers'
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { answerTreePoll } from '@/lib/block/tree-feed'
 import { loadSidebarLive } from '@/lib/nav/sidebar-data'
+import { SIDEBAR_SECTIONS_COOKIE } from '@/lib/nav/sidebar-sections'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/tree/changes'>
 
@@ -46,6 +48,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     return Response.json({ error: 'unavailable' }, { status: 503, headers: NO_CACHE })
   }
   if (!answer.changed) return Response.json({ changed: false, at: answer.at }, { headers: NO_CACHE })
-  const sidebar = await loadSidebarLive(session.ctx)
+  // 레이아웃과 같은 차례로(SS-2 — 마지막 수정순을 고른 구역)
+  const sidebar = await loadSidebarLive(session.ctx, (await cookies()).get(SIDEBAR_SECTIONS_COOKIE)?.value)
   return Response.json({ changed: true, at: sidebar.at, sidebar }, { headers: NO_CACHE })
 }

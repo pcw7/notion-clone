@@ -5,7 +5,8 @@
  *
  * **지연 로드다**(`sidebar-section.tsx` · `sidebar.tsx`) — 사이드바는 모든 `/w/` 화면의 처음 받는 JS 에 들어 있어 머리의 단추만 거기에 둔다.
  *
- * 메뉴: 표시 개수(즐겨찾기 · 최근 · 10n-68) → 줄 → 위로 · 아래로 · 숨기기. 연 직후 포커스는 고른 개수(없으면 첫 항목) · ↑ ↓ Home End · Esc 는 닫고
+ * 메뉴: 표시 개수(즐겨찾기 · 최근 · 10n-68) → 줄 → 직접 정한 차례 · 마지막 수정순(SS-2 — 최근에는 없다) → 줄 → 위로 · 아래로 · 숨기기. 연 직후
+ * 포커스는 처음 만나는 고른 항목(없으면 첫 항목) · ↑ ↓ Home End · Esc 는 닫고
  * `···` 로 돌려준다 · Tab 은 닫고 다음 자리로. 안의 키는 여기서 멈춘다(사이드바의 서랍 닫기로 번지지 않게).
  */
 
@@ -23,6 +24,8 @@ export function SidebarSectionMenu({
   testId,
   count,
   onCount,
+  edited,
+  onSort,
   canUp,
   canDown,
   onMove,
@@ -34,6 +37,9 @@ export function SidebarSectionMenu({
   /** 표시 개수를 고를 수 있는 구역만 — `undefined` 면 그 칸이 없다. */
   readonly count?: number | null
   readonly onCount?: (count: number | null) => void
+  /** 마지막 수정순인가(SS-2) — `undefined`(최근)면 차례 칸이 없다. */
+  readonly edited?: boolean
+  readonly onSort: (edited: boolean) => void
   readonly canUp: boolean
   readonly canDown: boolean
   readonly onMove: (direction: -1 | 1) => void
@@ -77,7 +83,7 @@ export function SidebarSectionMenu({
         aria-label={`${label} 구역 메뉴`}
         onKeyDown={onKeyDown}
         // 글자색을 여기서 정한다 — 층이 여는 순간의 색을 옮겨 적어서, 열어 둔 채 테마가 바뀌면 옛 색이 남는다
-        className="w-32 rounded-md border border-neutral-200 bg-white p-1 text-sm text-neutral-700 shadow-lg dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
+        className="w-40 rounded-md border border-neutral-200 bg-white p-1 text-sm text-neutral-700 shadow-lg dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
       >
         {onCount !== undefined && (
           <>
@@ -97,6 +103,25 @@ export function SidebarSectionMenu({
               >
                 {option === null ? '모두 표시' : `${option}개 표시`}
                 {count === option && <span aria-hidden>✓</span>}
+              </button>
+            ))}
+            <div role="separator" className="my-1 border-t border-neutral-200 dark:border-neutral-700" />
+          </>
+        )}
+        {edited !== undefined && (
+          <>
+            {[false, true].map((option) => (
+              <button
+                key={String(option)}
+                type="button"
+                role="menuitemradio"
+                aria-checked={edited === option}
+                data-testid={option ? 'section-sort-edited' : 'section-sort-manual'}
+                onClick={() => onSort(option)}
+                className={ITEM}
+              >
+                {option ? '마지막 수정순' : '직접 정한 차례'}
+                {edited === option && <span aria-hidden>✓</span>}
               </button>
             ))}
             <div role="separator" className="my-1 border-t border-neutral-200 dark:border-neutral-700" />

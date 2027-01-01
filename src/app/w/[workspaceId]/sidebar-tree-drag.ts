@@ -11,9 +11,20 @@
  */
 
 import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
-import { buildDropSections, dropKindOf, dropZone, isReorder, moveBodyForDrop, type DropNode, type DropZone, type MoveBody } from '@/lib/block/tree-drop'
+import {
+  buildDropSections,
+  dropKindOf,
+  dropZone,
+  isReorder,
+  isSortedRoot,
+  moveBodyForDrop,
+  type DropNode,
+  type DropZone,
+  type MoveBody,
+  type SortedSections,
+} from '@/lib/block/tree-drop'
 import { createSpringOpen } from '@/lib/editor/spring-open'
-import type { SectionKey } from '@/lib/nav/sidebar-sections'
+import { SORTED_ORDER_NOTICE, type SectionKey } from '@/lib/nav/sidebar-sections'
 import { startEdgeScroll } from './drag-autoscroll'
 import { moveFailureMessage, moveNeedsConfirm, type MoveKind, type MovePreviewView } from './[pageId]/move-messages'
 
@@ -42,6 +53,8 @@ export type TreeDragEnv = {
     readonly tree: readonly DropNode[]
     readonly privatePages: readonly DropNode[]
     readonly teamspaces: readonly { readonly id: string; readonly pages: readonly DropNode[] }[]
+    /** 마지막 수정순인 구역(SS-2) — 그 최상위 줄 사이에는 놓지 못한다. */
+    readonly sorted: SortedSections
   }
   /** 사이드바가 다른 일(만들기 · 복제)을 하는 중인가 — 그동안은 시작하지 않는다. */
   readonly busy: () => boolean
@@ -301,6 +314,11 @@ export function startTreeDrag(env: TreeDragEnv, start: { readonly x: number; rea
  */
 export function moveByKey(env: TreeDragEnv, id: string, row: HTMLElement, direction: -1 | 1): void {
   if (inflight || env.busy()) return
+  // 마지막 수정순 구역의 맨 위 줄(SS-2) — 까닭을 말한다
+  if (isSortedRoot(buildDropSections(env.parts()), id)) {
+    env.onError(SORTED_ORDER_NOTICE)
+    return
+  }
   const item = row.parentElement
   const sibling = direction < 0 ? item?.previousElementSibling : item?.nextElementSibling
   const targetId = sibling?.querySelector<HTMLElement>(':scope > [data-tree-id]')?.dataset.treeId
