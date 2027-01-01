@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { useRouter } from 'next/navigation'
 
+import type { SortedSections } from '@/lib/block/tree-drop'
 import { setSectionFlag } from '@/lib/nav/sidebar-sections'
 import { updateSectionPrefs, type getSidebarStore } from './sidebar-state'
 import type { TreeDragEnv, TreeDragState, TreeMoveRequest } from './sidebar-tree-drag'
@@ -24,6 +25,7 @@ export function useTreeDrag({
   tree,
   privatePages,
   teamspaces,
+  sorted,
   busy,
   store,
   router,
@@ -33,6 +35,8 @@ export function useTreeDrag({
   tree: SidebarNode[]
   privatePages: SidebarNode[]
   teamspaces: SidebarTeamspace[]
+  /** 마지막 수정순인 구역(SS-2). */
+  sorted: SortedSections
   busy: boolean
   store: ReturnType<typeof getSidebarStore>
   router: ReturnType<typeof useRouter>
@@ -47,7 +51,7 @@ export function useTreeDrag({
   useEffect(() => {
     dragEnv.current = {
       workspaceId,
-      parts: () => ({ tree, privatePages, teamspaces }),
+      parts: () => ({ tree, privatePages, teamspaces, sorted }),
       busy: () => busy,
       isExpanded: (id) => store.getSnapshot().expanded.has(id),
       onState: setTreeDrag,
@@ -58,7 +62,7 @@ export function useTreeDrag({
       onMoved: () => router.refresh(),
       swallowClick: swallowTreeClick,
     }
-  }, [workspaceId, tree, privatePages, teamspaces, busy, store, router, onNote])
+  }, [workspaceId, tree, privatePages, teamspaces, sorted, busy, store, router, onNote])
   const treeHandlers = useMemo<TreeDragHandlers>(
     () => ({
       warm: () => {

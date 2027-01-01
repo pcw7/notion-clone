@@ -53,6 +53,21 @@ describe('구역 쿠키 읽기 · 쓰기 (SS-1)', () => {
     assert.equal(sectionPrefsValue(setSectionFlag(folded, 'collapsed', 'private', false)), null)
   })
 
+  test('★ 마지막 수정순 `e`(SS-2) — 옛 값은 그대로 · 표시의 순서는 섞여도 · `recent` 의 `e` 는 버린다', () => {
+    assert.deepEqual(readSectionPrefs('wfchtspr').edited, [])
+    const prefs = readSectionPrefs('wefehcteswpre')
+    assert.deepEqual(prefs.edited, ['favorites', 'teamspaces', 'workspace'])
+    assert.deepEqual(prefs.collapsed, ['favorites'])
+    assert.deepEqual(prefs.hidden, ['favorites'])
+    assert.equal(sectionPrefsValue(prefs), 'wefchetespr')
+    assert.deepEqual(readSectionPrefs('e').edited, [], '구역 앞의 표시는 버린다')
+    assert.equal(sectionPrefsValue(readSectionPrefs('ftspwre')), null)
+    const on = setSectionFlag(DEFAULT_SECTION_PREFS, 'edited', 'private', true)
+    assert.equal(sectionPrefsValue(on), 'ftspewr')
+    assert.equal(sectionPrefsValue(setSectionFlag(on, 'edited', 'private', false)), null)
+    assert.equal(setSectionFlag(DEFAULT_SECTION_PREFS, 'edited', 'recent', true), DEFAULT_SECTION_PREFS)
+  })
+
   test('표시를 그대로 두는 고치기는 같은 객체', () => {
     assert.equal(setSectionFlag(DEFAULT_SECTION_PREFS, 'hidden', 'recent', false), DEFAULT_SECTION_PREFS)
   })

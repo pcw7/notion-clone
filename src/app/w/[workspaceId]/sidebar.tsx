@@ -61,7 +61,7 @@ import { teamspaceIcon } from './teamspace-icon'
 import { TrashPanel } from './trash-panel'
 import { SIDEBAR_TOGGLE_EVENT, openShortcutsPanel } from './app-commands'
 import { getSidebarStore, readSectionCookie, subscribeSectionPrefs, updateSectionPrefs } from './sidebar-state'
-import { moveSection, readSectionPrefs, SECTION_LABELS, sectionNeighbor, setSectionFlag, type SectionKey } from '@/lib/nav/sidebar-sections'
+import { moveSection, readSectionPrefs, SECTION_LABELS, sectionNeighbor, setSectionFlag, SORTED_ORDER_NOTICE, type SectionKey } from '@/lib/nav/sidebar-sections'
 import { SidebarResizeHandle } from './sidebar-resize-handle'
 import { getVisitHistory } from './visit-history'
 import { EyeOff, Home, Inbox, Keyboard, Library, Search, Settings, Sparkles } from 'lucide-react'
@@ -346,7 +346,16 @@ export function Sidebar({
   const toggle = useCallback((id: string) => store.toggleExpanded(id), [store])
   const toggleSidebar = useCallback(() => store.toggleCollapsed(), [store])
 
-  const { treeDrag, treeDragValue, treeConfirm, setTreeConfirm } = useTreeDrag({ workspaceId, tree, privatePages, teamspaces, busy, store, router, onNote: setNote })
+  // 마지막 수정순인 구역(SS-2) — 그 맨 위 줄 사이에는 놓지 못한다. 머리가 서지 않는 워크스페이스 페이지는 늘 직접 정한 차례다(서버도 같다)
+  const sortedSections = useMemo(
+    () => ({
+      workspace: sectionPrefs.edited.includes('workspace') && (canCreatePrivatePage || shared.length > 0),
+      private: sectionPrefs.edited.includes('private'),
+      teamspaces: sectionPrefs.edited.includes('teamspaces'),
+    }),
+    [sectionPrefs, canCreatePrivatePage, shared.length],
+  )
+  const { treeDrag, treeDragValue, treeConfirm, setTreeConfirm } = useTreeDrag({ workspaceId, tree, privatePages, teamspaces, sorted: sortedSections, busy, store, router, onNote: setNote })
 
   const { shownItemMenu, itemMenuApi, closeItemMenu } = useItemMenu(pathname, treeDrag.dragging !== null)
   /** 지금 열려 있는 화면이 이 항목이거나 그 밑인가 — 휴지통으로 보낸 뒤 화면이 부모로 가야 하는가. */
@@ -490,6 +499,15 @@ export function Sidebar({
     springs: key === 'teamspaces' || key === 'private' || key === 'workspace',
     canUp: sectionNeighbor(sectionPrefs, key, -1, drawnSections) !== null,
     canDown: sectionNeighbor(sectionPrefs, key, 1, drawnSections) !== null,
+    edited: key === 'recent' ? undefined : sectionPrefs.edited.includes(key),
+    // 차례는 서버가 늘어놓는다(SS-2) — 쿠키를 고치고 다시 받는다
+    onSort: (edited) => {
+      if (sectionPrefs.edited.includes(key) === edited) return
+      updateSectionPrefs((p) => setSectionFlag(p, 'edited', key, edited))
+      setNote(null)
+      sayNotice(`${SECTION_LABELS[key].name}: ${edited ? '마지막 수정순' : '직접 정한 차례'}`)
+      router.refresh()
+    },
     onToggle: () => updateSectionPrefs((p) => setSectionFlag(p, 'collapsed', key, !p.collapsed.includes(key))),
     onMove: (direction) => {
       focusAfterSections.current = `[data-section-menu="${key}"]`
@@ -520,6 +538,7 @@ export function Sidebar({
             workspaceId={workspaceId}
             currentPageId={currentPageId}
             onMove={moveFavoriteTo}
+            onRefused={() => setNote({ text: SORTED_ORDER_NOTICE, tone: 'error' })}
             countKey="favorites"
             counts={counts}
             onCount={store.setCount}

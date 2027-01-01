@@ -13,7 +13,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildDropSections, dropKindOf, dropZone, edgeScrollDelta, isReorder, moveBodyForDrop, type DropNode } from './tree-drop.ts'
+import { buildDropSections, dropKindOf, dropZone, edgeScrollDelta, isReorder, isSortedRoot, moveBodyForDrop, type DropNode } from './tree-drop.ts'
 
 describe('가장자리 자동 스크롤 속도 (SD-3)', () => {
   const opt = { zone: 40, max: 20 }
@@ -120,6 +120,34 @@ describe('moveBodyForDrop — 안', () => {
   test('이미 맨 끝 자식이면 null · 맨 끝이 아니면 호출한다', () => {
     assert.equal(moveBodyForDrop(sections, 'A2', 'A', 'inside'), null)
     assert.deepEqual(moveBodyForDrop(sections, 'A1', 'A', 'inside'), { targetParentId: 'A' })
+  })
+})
+
+describe('마지막 수정순인 구역 (SS-2)', () => {
+  const sorted = buildDropSections({
+    tree: [page('A', [page('A1'), page('A2')]), page('B'), database('D')],
+    privatePages: [page('P'), page('Q')],
+    teamspaces: [{ id: 'T', pages: [page('X'), page('Y')] }],
+    sorted: { workspace: true, private: false, teamspaces: true },
+  })
+
+  test('★ 그 구역의 맨 위 줄 앞 · 뒤에는 못 놓는다 — 어디서 끌어와도', () => {
+    for (const zone of ['before', 'after'] as const) {
+      assert.equal(moveBodyForDrop(sorted, 'B', 'A', zone), null)
+      assert.equal(moveBodyForDrop(sorted, 'A1', 'B', zone), null)
+      assert.equal(moveBodyForDrop(sorted, 'P', 'D', zone), null)
+      assert.equal(moveBodyForDrop(sorted, 'Y', 'X', zone), null)
+    }
+  })
+  test('★ "안" · 하위 줄 사이 · 끄지 않은 구역은 전과 같다 · 밖으로 끌어내는 것도 된다', () => {
+    assert.deepEqual(moveBodyForDrop(sorted, 'B', 'A', 'inside'), { targetParentId: 'A' })
+    assert.deepEqual(moveBodyForDrop(sorted, 'A2', 'A1', 'before'), { targetParentId: 'A', position: { before: 'A1' } })
+    assert.deepEqual(moveBodyForDrop(sorted, 'Q', 'P', 'before'), { targetPrivate: true, position: { before: 'P' } })
+    assert.deepEqual(moveBodyForDrop(sorted, 'X', 'P', 'before'), { targetPrivate: true, position: { before: 'P' } })
+  })
+  test('★ 맨 위 줄인지 — 하위 줄 · 끈 구역이 아닌 것은 아니다', () => {
+    assert.deepEqual(['A', 'D', 'X', 'A1', 'P'].map((id) => isSortedRoot(sorted, id)), [true, true, true, false, false])
+    assert.equal(isSortedRoot(sections, 'A'), false)
   })
 })
 

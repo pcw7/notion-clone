@@ -74,9 +74,12 @@ export default async function WorkspaceLayout({
     return <div className="min-h-screen">{children}</div>
   }
   const ctx = visit.member
+  const cookieStore = await cookies()
+  // 사이드바 구역의 접힘 · 숨김 · 차례(SS-1) · 마지막 수정순(SS-2) — 값 그대로 건넨다(읽기는 `lib/nav/sidebar-sections.ts` 한 곳)
+  const sectionsCookie = cookieStore.get(SIDEBAR_SECTIONS_COOKIE)?.value ?? ''
   const [side, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
     // 트리 신호로 바뀔 수 있는 것(트리 · teamspace 머리 · 휴지통 · 최근 · 즐겨찾기) — 트리 묻기의 답(`tree/changes`)과 같은 함수(ST-4 · FX-15)
-    loadSidebarLive(ctx),
+    loadSidebarLive(ctx, sectionsCookie),
     unreadCount(ctx),
     workspaceNameOf(ctx),
     switcherOf(ctx),
@@ -95,10 +98,7 @@ export default async function WorkspaceLayout({
   ])
 
   // 사이드바 너비(SW-1 · F-02-03) — 쿠키를 읽어 처음부터 그 폭으로 그린다. 기본이면 변수를 세우지 않는다(`sidebar.tsx` 의 16rem)
-  const cookieStore = await cookies()
   const sidebarWidth = readSidebarWidth(cookieStore.get(SIDEBAR_WIDTH_COOKIE)?.value)
-  // 사이드바 구역의 접힘 · 숨김 · 차례(SS-1) — 값 그대로 건넨다(읽기는 `lib/nav/sidebar-sections.ts` 한 곳)
-  const sectionsCookie = cookieStore.get(SIDEBAR_SECTIONS_COOKIE)?.value ?? ''
 
   return (
     <ViewerLocaleProvider timeZone={locale.timeZone} weekStart={locale.weekStart}>

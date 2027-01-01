@@ -4,8 +4,8 @@
  * 서버(레이아웃)와 브라우저가 함께 읽는다 — DOM · next/headers 가 없다. 서버가 처음부터 맞게 그려야 새로 고칠 때 튀지 않으므로
  * `localStorage` 가 아니라 쿠키다(SW-1 과 같다). 기기마다 하나이고 워크스페이스를 가르지 않는다.
  *
- * 값: 구역마다 한 글자를 차례대로 적고, 그 뒤에 접힘 `c` · 숨김 `h` 를 붙인다(예: `wfchtspr` — 워크스페이스를 맨 위로 · 즐겨찾기는 접고 숨김).
- * 기본과 같으면 쿠키를 지운다.
+ * 값: 구역마다 한 글자를 차례대로 적고, 그 뒤에 접힘 `c` · 숨김 `h` · 마지막 수정순 `e`(SS-2 — `recent` 에는 없다)를 붙인다
+ * (예: `wfchtspr` — 워크스페이스를 맨 위로 · 즐겨찾기는 접고 숨김). 기본과 같으면 쿠키를 지운다.
  */
 
 /** 구역의 이름표 — 적힌 차례가 기본 차례다. */
@@ -17,9 +17,14 @@ export type SectionPrefs = {
   readonly order: readonly SectionKey[]
   readonly collapsed: readonly SectionKey[]
   readonly hidden: readonly SectionKey[]
+  /** 맨 위 줄을 마지막 수정순으로 보는 구역(SS-2) — `recent` 는 늘 연 차례라 들지 않는다. */
+  readonly edited: readonly SectionKey[]
 }
 
-export const DEFAULT_SECTION_PREFS: SectionPrefs = { order: SECTION_KEYS, collapsed: [], hidden: [] }
+export const DEFAULT_SECTION_PREFS: SectionPrefs = { order: SECTION_KEYS, collapsed: [], hidden: [], edited: [] }
+
+/** 마지막 수정순 구역에서 줄 차례를 바꾸려 할 때의 말(SS-2). */
+export const SORTED_ORDER_NOTICE = '마지막 수정순으로 보는 구역입니다'
 
 export const SIDEBAR_SECTIONS_COOKIE = 'nc_sbs'
 const MAX_AGE = 60 * 60 * 24 * 365
@@ -47,10 +52,15 @@ export function readSectionPrefs(raw: string | undefined | null): SectionPrefs {
   const order: SectionKey[] = []
   const collapsed = new Set<SectionKey>()
   const hidden = new Set<SectionKey>()
+  const edited = new Set<SectionKey>()
   let current: SectionKey | null = null
   for (const letter of raw) {
     if (letter === 'c' || letter === 'h') {
       if (current !== null) (letter === 'c' ? collapsed : hidden).add(current)
+      continue
+    }
+    if (letter === 'e') {
+      if (current !== null && current !== 'recent') edited.add(current)
       continue
     }
     const key: SectionKey | undefined = SECTION_KEYS.find((k) => LETTERS[k] === letter)
@@ -63,11 +73,12 @@ export function readSectionPrefs(raw: string | undefined | null): SectionPrefs {
     const before = SECTION_KEYS.slice(0, index).reverse().find((k) => order.includes(k))
     order.splice(before === undefined ? 0 : order.indexOf(before) + 1, 0, key)
   })
-  return { order, collapsed: canonical(collapsed), hidden: canonical(hidden) }
+  return { order, collapsed: canonical(collapsed), hidden: canonical(hidden), edited: canonical(edited) }
 }
 
 function encode(prefs: SectionPrefs): string {
-  return prefs.order.map((key) => `${LETTERS[key]}${prefs.collapsed.includes(key) ? 'c' : ''}${prefs.hidden.includes(key) ? 'h' : ''}`).join('')
+  const flag = (on: readonly SectionKey[], key: SectionKey, letter: string): string => (on.includes(key) ? letter : '')
+  return prefs.order.map((key) => `${LETTERS[key]}${flag(prefs.collapsed, key, 'c')}${flag(prefs.hidden, key, 'h')}${flag(prefs.edited, key, 'e')}`).join('')
 }
 
 /** 쿠키에 적을 값 — 기본과 같으면 null(지운다). */
@@ -82,9 +93,9 @@ export function sidebarSectionsCookie(prefs: SectionPrefs): string {
   return `${SIDEBAR_SECTIONS_COOKIE}=${value ?? ''}; path=/; max-age=${value === null ? 0 : MAX_AGE}; SameSite=Lax`
 }
 
-/** 접거나(`collapsed`) 숨긴다(`hidden`) — 바뀔 것이 없으면 같은 객체. */
-export function setSectionFlag(prefs: SectionPrefs, flag: 'collapsed' | 'hidden', key: SectionKey, on: boolean): SectionPrefs {
-  if (prefs[flag].includes(key) === on) return prefs
+/** 접거나(`collapsed`) 숨기거나(`hidden`) 마지막 수정순으로(`edited`) — 바뀔 것이 없으면 같은 객체. */
+export function setSectionFlag(prefs: SectionPrefs, flag: 'collapsed' | 'hidden' | 'edited', key: SectionKey, on: boolean): SectionPrefs {
+  if (prefs[flag].includes(key) === on || (flag === 'edited' && key === 'recent')) return prefs
   const next = new Set(prefs[flag])
   if (on) next.add(key)
   else next.delete(key)
