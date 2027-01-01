@@ -101,6 +101,42 @@ export const CELL_COLOR_HEX: Readonly<Record<TableColor, string>> = {
   red_background: '#fce9e7',
 }
 
+/** 댓글 하나(EX-6) — 이름 · 시각의 글은 읽는 쪽(`comments.ts`)이 만든다. 여기는 그리기만 한다. */
+export type HtmlComment = {
+  readonly author: string
+  readonly at: Date
+  /** 내보내는 사람의 시간대로 쓴 시각. */
+  readonly atText: string
+  readonly edited: boolean
+  /** 지운 코멘트 — 글 · 파일 · 반응이 없다. */
+  readonly deleted: boolean
+  readonly richText: readonly RichTextRun[]
+  /** 붙은 파일의 이름만(파일은 내보내지 않는다). */
+  readonly files: readonly string[]
+  readonly reactions: readonly { readonly label: string; readonly count: number }[]
+}
+
+/** 스레드 하나(EX-6). */
+export type HtmlThread = {
+  /** 달린 본문 블록 — 페이지 전체에 달렸으면 null. */
+  readonly blockId: string | null
+  /** 글자 범위에 달렸으면 그 글. */
+  readonly quote: string | null
+  /** 가리키던 자리가 본문에서 사라졌다 — 블록에 번호를 세우지 않는다. */
+  readonly orphaned: boolean
+  readonly resolved: boolean
+  readonly comments: readonly HtmlComment[]
+}
+
+/** 댓글이 있는 문서에만 얹는 고정 스타일 — 없는 문서의 글자는 그대로다. */
+const COMMENT_STYLE = [
+  'section.comments{margin-top:3rem;border-top:1px solid #ccc}',
+  '.thread{margin:1rem 0;padding:.25rem 1rem;border:1px solid #ddd;border-radius:6px}',
+  '.comment{margin:.75rem 0}.comment p{margin:.2rem 0}',
+  '.comment-meta{color:#666;font-size:.9em}',
+  '.comment-ref{margin:0}sup{line-height:0}',
+].join('')
+
 /** 문서 안 고정 스타일 — 사용자 값이 들어가지 않는다. */
 const STYLE = [
   'body{font-family:system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif;line-height:1.6;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#222}',
@@ -165,6 +201,15 @@ type Ctx = {
   readonly print: boolean
   /** 번호 항목의 번호 · 모양(LN-1). */
   readonly markers: Map<EditorBlock, ListMarker>
+  /** 아직 세우지 않은 댓글 번호(EX-6) — 블록 id → 번호 링크. 한 번 가져가면 빠진다(`takeMark`). */
+  readonly marks: Map<string, string>
+}
+
+/** 이 블록의 댓글 번호 링크 — 없으면 빈 글. */
+function takeMark(ctx: Ctx, blockId: string): string {
+  const mark = ctx.marks.get(blockId) ?? ''
+  ctx.marks.delete(blockId)
+  return mark
 }
 
 /** 토글의 여는 태그 — 인쇄용이면 펼친 채(`open`). */
@@ -199,9 +244,18 @@ function anchor(url: string, labelHtml: string, ctx: Ctx): string {
 function articleOf(
   page: MarkdownPage,
   links: MarkdownLinks,
-  options: { readonly untitled: string; readonly print?: boolean },
+  options: { readonly untitled: string; readonly print?: boolean; readonly comments?: readonly HtmlThread[] },
   id?: string,
 ): { readonly title: string; readonly article: string; readonly losses: MarkdownLosses } {
+  // 열린 스레드가 먼저 · 해결한 것은 뒤에(EX-6). 번호는 이 순서다
+  const threads = [...(options.comments ?? [])].sort((a, b) => Number(a.resolved) - Number(b.resolved))
+  const marks = new Map<string, string>()
+  threads.forEach((thread, i) => {
+    if (thread.blockId === null || thread.orphaned) return
+    const n = i + 1
+    marks.set(thread.blockId, `${marks.get(thread.blockId) ?? ''}<sup id="댓글-자리-${n}"><a href="#댓글-${n}">[${n}]</a></sup>`)
+  })
+  const marked = new Set(marks.keys())
   const losses = emptyLosses() as Counters
   let toc: readonly TocEntry[] | null = null
   const ctx: Ctx = {
@@ -211,22 +265,72 @@ function articleOf(
     toc: () => (toc ??= tocEntries(headingsOfBlocks(page.doc.blocks))),
     print: options.print === true,
     markers: new Map(),
+    marks,
   }
   const plainTitle = toPlainText(page.title).trim()
   const heading = `<h1>${plainTitle === '' ? escapeHtml(options.untitled) : inline(page.title, ctx)}</h1>`
   const body = renderSiblings(page.doc.blocks, ctx)
+  // 본문을 그린 뒤다 — 번호를 실제로 세운 블록(`marks` 에서 빠진 것)만 스레드에서 돌아갈 수 있다
+  const section = threads.length === 0 ? '' : commentSection(threads, ctx, (blockId) => marked.has(blockId) && !marks.has(blockId))
   const open = id === undefined ? '<article>' : `<article id="${escapeHtml(id)}">`
-  return { title: plainTitle === '' ? options.untitled : plainTitle, article: [open, heading, ...(body === '' ? [] : [body]), '</article>'].join('\n'), losses: { ...losses } }
+  return {
+    title: plainTitle === '' ? options.untitled : plainTitle,
+    article: [open, heading, ...(body === '' ? [] : [body]), ...(section === '' ? [] : [section]), '</article>'].join('\n'),
+    losses: { ...losses },
+  }
+}
+
+/** 문서 끝의 댓글 묶음(EX-6). 글은 본문과 같은 `inline` — 서식 · 링크 · 소독이 같다. */
+function commentSection(threads: readonly HtmlThread[], ctx: Ctx, placed: (blockId: string) => boolean): string {
+  const count = threads.reduce((sum, t) => sum + t.comments.filter((c) => !c.deleted).length, 0)
+  const lines = ['<section class="comments">', `<h2>댓글 ${count}개</h2>`]
+  threads.forEach((thread, i) => {
+    const n = i + 1
+    const head = [
+      `${n}번`,
+      ...(thread.resolved ? ['해결됨'] : []),
+      // 글자 범위가 없는 고아 — 인용할 글이 없으니 말로
+      ...(thread.orphaned && thread.quote === null ? ['(원본 없음)'] : []),
+      ...(thread.blockId !== null && placed(thread.blockId) ? [`<a href="#댓글-자리-${n}">본문에서 보기</a>`] : []),
+    ]
+    lines.push(`<div class="thread" id="댓글-${n}">`, `<p class="comment-meta">${head.join(' · ')}</p>`)
+    if (thread.quote !== null) {
+      const quote = escapeHtml(thread.quote)
+      lines.push(`<blockquote>${thread.orphaned ? `<s>${quote}</s> (원본 없음)` : quote}</blockquote>`)
+    }
+    for (const comment of thread.comments) lines.push(...commentLines(comment, ctx))
+    lines.push('</div>')
+  })
+  lines.push('</section>')
+  return lines.join('\n')
+}
+
+function commentLines(comment: HtmlComment, ctx: Ctx): string[] {
+  const meta = `<strong>${escapeHtml(comment.author)}</strong> · <time datetime="${comment.at.toISOString()}">${escapeHtml(comment.atText)}</time>${comment.edited ? ' (수정됨)' : ''}`
+  const lines = ['<div class="comment">', `<p class="comment-meta">${meta}</p>`]
+  if (comment.deleted) return [...lines, '<p class="comment-meta">삭제된 코멘트</p>', '</div>']
+  const text = inline(comment.richText, ctx)
+  if (text !== '') lines.push(`<p>${text}</p>`)
+  if (comment.files.length > 0) lines.push(`<p class="comment-meta">붙은 파일: ${comment.files.map(escapeHtml).join(', ')}</p>`)
+  if (comment.reactions.length > 0) lines.push(`<p class="comment-meta">${comment.reactions.map((r) => `${escapeHtml(r.label)} ${r.count}`).join(' · ')}</p>`)
+  return [...lines, '</div>']
 }
 
 /** 페이지 하나를 완결된 HTML 문서로. 같은 입력이면 같은 글자가 나온다. 끝은 줄바꿈 하나다. */
 export function pageToHtml(
   page: MarkdownPage,
   links: MarkdownLinks,
-  options: { readonly untitled: string; /** 인쇄용 스타일을 더한다(EX-3). */ readonly print?: boolean },
+  options: {
+    readonly untitled: string
+    /** 인쇄용 스타일을 더한다(EX-3). */
+    readonly print?: boolean
+    /** 이 페이지의 댓글(EX-6) — 없거나 비면 문서는 댓글 없는 것과 글자까지 같다. */
+    readonly comments?: readonly HtmlThread[]
+  },
 ): HtmlResult {
   const { title, article, losses } = articleOf(page, links, options)
-  return { html: documentOf(title, article, options.print === true ? PRINT_STYLE : ''), losses }
+  const style = `${options.print === true ? PRINT_STYLE : ''}${(options.comments?.length ?? 0) > 0 ? COMMENT_STYLE : ''}`
+  return { html: documentOf(title, article, style), losses }
 }
 
 /** 여러 페이지를 한 인쇄 문서에 둘 때의 덧 스타일(PP-1) — 둘째 페이지부터 새 쪽에서 시작한다. */
@@ -321,7 +425,10 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): string {
       open.items.push(listItem(block, ctx))
       continue
     }
-    const own = renderBlock(block, ctx)
+    const drawn = renderBlock(block, ctx)
+    // 글 줄에 번호를 세우지 못한 블록(그림 · 표 · 코드 …)은 바로 뒤에 따로 — 표는 행에 단 것까지
+    const rest = takeMark(ctx, block.id) + (block.type === TABLE_TYPE ? (block.children ?? []).map((row) => takeMark(ctx, row.id)).join('') : '')
+    const own = rest === '' ? drawn : [drawn, `<p class="comment-ref">${rest}</p>`].filter((html) => html !== '').join('\n')
     // 빈 문단 · 뺀 참조는 아무것도 내지 않는다 — 목록을 끊지도 않는다
     if (own === '') continue
     flush()
@@ -334,13 +441,14 @@ function renderSiblings(blocks: readonly EditorBlock[], ctx: Ctx): string {
 function listItem(block: EditorBlock, ctx: Ctx): string {
   const checked = block.type === 'to_do' && (block.properties as { checked?: unknown } | undefined)?.checked === true
   const box = block.type === 'to_do' ? `<input type="checkbox" disabled${checked ? ' checked' : ''}> ` : ''
+  const mark = takeMark(ctx, block.id)
   const children = renderSiblings(block.children ?? [], ctx)
-  return `<li>${box}${inline(block.title ?? [], ctx)}${children === '' ? '' : `\n${children}\n`}</li>`
+  return `<li>${box}${inline(block.title ?? [], ctx)}${mark}${children === '' ? '' : `\n${children}\n`}</li>`
 }
 
-/** 문단 한 줄. 비었으면 빈 글. */
-const paragraph = (runs: readonly RichTextRun[], ctx: Ctx, cls = ''): string => {
-  const html = inline(runs, ctx)
+/** 문단 한 줄. 비었으면 빈 글. `mark` 는 줄 끝의 댓글 번호(EX-6). */
+const paragraph = (runs: readonly RichTextRun[], ctx: Ctx, cls = '', mark = ''): string => {
+  const html = inline(runs, ctx) + mark
   return html === '' ? '' : `<p${cls}>${html}</p>`
 }
 
@@ -351,13 +459,13 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
 
   switch (block.type) {
     case 'paragraph':
-      return paragraph(block.title ?? [], ctx)
+      return paragraph(block.title ?? [], ctx, '', takeMark(ctx, block.id))
 
     case 'heading_1':
     case 'heading_2':
     case 'heading_3': {
       const n = Number(block.type.slice(-1)) + 1
-      const heading = `<h${n}>${inline(block.title ?? [], ctx)}</h${n}>`
+      const heading = `<h${n}>${inline(block.title ?? [], ctx)}${takeMark(ctx, block.id)}</h${n}>`
       if (!isToggleableHeading(block.type, block.properties)) return heading
       // 토글 제목(TH-1) — 토글과 같은 `<details>` 의 요약 칸에 제목 그대로(다시 읽으면 같은 블록 · `import/markdown.ts`)
       const children = renderSiblings(block.children ?? [], ctx)
@@ -365,13 +473,14 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
     }
 
     case 'toggle': {
+      const mark = takeMark(ctx, block.id)
       const children = renderSiblings(block.children ?? [], ctx)
-      return [detailsOpen(ctx), `<summary>${inline(block.title ?? [], ctx)}</summary>`, ...(children === '' ? [] : [children]), '</details>'].join('\n')
+      return [detailsOpen(ctx), `<summary>${inline(block.title ?? [], ctx)}${mark}</summary>`, ...(children === '' ? [] : [children]), '</details>'].join('\n')
     }
 
     case 'quote': {
       const large = isLargeQuote(block.format)
-      const text = paragraph(block.title ?? [], ctx, large ? ' class="quote-text"' : '')
+      const text = paragraph(block.title ?? [], ctx, large ? ' class="quote-text"' : '', takeMark(ctx, block.id))
       const children = renderSiblings(block.children ?? [], ctx)
       return [large ? '<blockquote class="large">' : '<blockquote>', ...(text === '' ? [] : [text]), ...(children === '' ? [] : [children]), '</blockquote>'].join('\n')
     }
@@ -379,7 +488,7 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
     case 'callout': {
       // 아이콘은 저장된 것만(Markdown 과 같다) — 기본 이모지를 만들어 넣지 않는다
       const emoji = calloutEmojiOf(block.properties)
-      const text = inline(block.title ?? [], ctx)
+      const text = inline(block.title ?? [], ctx) + takeMark(ctx, block.id)
       const first = emoji === null ? text : text === '' ? escapeHtml(emoji) : `${escapeHtml(emoji)} ${text}`
       const children = renderSiblings(block.children ?? [], ctx)
       return ['<aside class="callout">', ...(first === '' ? [] : [`<p>${first}</p>`]), ...(children === '' ? [] : [children]), '</aside>'].join('\n')

@@ -126,16 +126,21 @@ export function ExportPanel({
   const [subpages, setSubpages] = useState(true)
   // 인쇄의 하위 페이지(PP-1)는 ZIP 의 값과 따로다 — 기본이 꺼짐(한 장)
   const [printSubpages, setPrintSubpages] = useState(false)
+  // 댓글 포함(EX-6) — 기본이 꺼짐(모르고 논의를 밖으로 내보내지 않게)
+  const [comments, setComments] = useState(false)
   const chosenView = views === null || rowChoice === 'all' ? null : rowChoice === 'default' ? views.default : views.current
   // 하위 페이지 고르개는 페이지 범위에서만 — 워크스페이스는 늘 포함 · 데이터베이스(`views` 가 있다)는 행이 곧 내용이다
   const showSubpages = rootId !== null && views === null
   // PDF(인쇄)도 페이지일 때만(EX-3) — 고르면 요약은 없다
   const printMode = format === 'print' && showSubpages
+  // 댓글은 HTML 의 ZIP 에만 — 뷰를 고른 내보내기에는 넣지 않는다(EX-6)
+  const showComments = format === 'html' && chosenView === null
   const params: string[] = []
   if (rootId !== null) params.push(`root=${encodeURIComponent(rootId)}`)
   if (chosenView !== null) params.push(`view=${encodeURIComponent(chosenView.id)}`)
   if (format === 'html') params.push('format=html')
   if (showSubpages && !subpages) params.push('subpages=0')
+  if (showComments && comments) params.push('comments=1')
   const query = params.length === 0 ? '' : `?${params.join('&')}`
   const downloadUrl = `/api/workspaces/${workspaceId}/export${query}`
   const summaryUrl = `/api/workspaces/${workspaceId}/export/summary${query}`
@@ -315,6 +320,25 @@ export function ExportPanel({
             className="mt-0.5"
           />
           <span>하위 페이지 포함</span>
+        </label>
+      )}
+
+      {showComments && (
+        <label className="mt-3 flex items-start gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+          <input
+            type="checkbox"
+            checked={comments}
+            onChange={(e) => {
+              reload()
+              setComments(e.target.checked)
+            }}
+            data-testid="export-comments"
+            className="mt-0.5"
+          />
+          <span>
+            댓글 포함
+            <span className="block text-[11px] text-neutral-500">댓글의 글 · 글쓴이 이름 · 시각 · 반응이 파일에 담깁니다(붙은 파일은 이름만).</span>
+          </span>
         </label>
       )}
 

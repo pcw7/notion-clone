@@ -36,6 +36,14 @@ describe('형식 · 하위 페이지 고르기(EX-2)', () => {
       assert.equal(exportShapeOf(new URL(`http://x/export?${q}`)), null, q)
     }
   })
+
+  test('★ 댓글(EX-6) — 기본은 열쇠 없음 · html 에서 1 만 · markdown · 뷰 · 모르는 값은 null', () => {
+    assert.deepEqual(exportShapeOf(new URL('http://x/export?format=html&comments=0')), { format: 'html', subpages: true })
+    assert.deepEqual(exportShapeOf(new URL('http://x/export?format=html&comments=1')), { format: 'html', subpages: true, comments: true })
+    for (const q of ['comments=1', 'format=markdown&comments=1', 'format=html&comments=1&view=x', 'format=html&comments=2', 'format=html&comments=']) {
+      assert.equal(exportShapeOf(new URL(`http://x/export?${q}`)), null, q)
+    }
+  })
 })
 
 describe('인쇄의 하위 페이지(PP-1)', () => {
