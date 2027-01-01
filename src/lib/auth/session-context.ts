@@ -47,6 +47,7 @@ import { query, queryMaybe } from '../db/pool.ts'
 import { parseCapabilities, type TokenCapability } from '../api/token-capabilities.ts'
 import { entitlement } from '../billing/entitlement.ts'
 import { normalizeAdminCaps, type AdminCap } from './admin-caps.ts'
+import { memberExpiredSql } from './member-live.ts'
 
 export const AUTH_METHODS = [
   'login_code',
@@ -97,7 +98,8 @@ export type SessionContext = {
    */
   readonly apiToken?: { readonly tokenId: string; readonly capabilities: readonly TokenCapability[] }
   /**
-   * 이 세션(또는 개인 토큰)이 만료되는 시각(CR-1) — 해석한 순간의 `expires_at` 이다. 읽기 전용 사실이고 판정의 입력이 아니다.
+   * 이 세션(또는 개인 토큰)이 만료되는 시각(CR-1) — 해석한 순간의 `expires_at` 이다. 임시 멤버(TM-1)는 **멤버 기한과 이른 쪽**.
+   * 읽기 전용 사실이고 판정의 입력이 아니다.
    * 협업 서버가 그 시각에 연결을 다시 판정하는 데만 쓴다. 없으면(만료 없는 토큰 · 위임) 만료로 닫을 일이 없다.
    */
   readonly expiresAt?: Date
@@ -180,8 +182,18 @@ export function canEnterWorkspace(input: {
 type GateRow = {
   role: string | null
   member_status: string | null
+  /** 임시 멤버의 기한이 지났다(TM-1) — DB 가 견준 답. 워커가 내보내기 전에도 문은 닫힌다. */
+  member_expired: boolean
+  /** 임시 멤버의 기한 — 임시가 아니면 null. */
+  member_expires_at: Date | null
   sso_enforced: boolean | null
   workspace_deleted: boolean
+}
+
+/** 컨텍스트의 만료 — 세션 · 토큰의 만료와 임시 멤버의 기한(TM-1) 중 이른 쪽. 둘 다 없으면 없다. */
+function expiryOf(credential: Date | null, member: Date | null): { readonly expiresAt?: Date } {
+  const times = [credential, member].filter((t) => t !== null).map((t) => new Date(t).getTime())
+  return times.length === 0 ? {} : { expiresAt: new Date(Math.min(...times)) }
 }
 
 /**
@@ -196,7 +208,8 @@ function passGate(
   // 부르는 쪽에서 이미 갈렸다 — 없는 워크스페이스도 로그인 전에는 401 이다.
   if (row.workspace_deleted) return { ok: false, reason: 'workspace_deleted' }
   if (row.role === null) return { ok: false, reason: 'not_a_member' }
-  if (row.member_status !== 'active') return { ok: false, reason: 'member_inactive' }
+  // 기한이 지난 임시 멤버(TM-1)는 활성이 아니다 — 워커가 내보내기 전에도
+  if (row.member_status !== 'active' || row.member_expired) return { ok: false, reason: 'member_inactive' }
   const role = row.role as WorkspaceRole
   if (!canEnterWorkspace({ ssoEnforced: row.sso_enforced ?? false, authMethod, role })) return { ok: false, reason: 'sso_required' }
   return { ok: true, role }
@@ -271,6 +284,8 @@ export async function resolveSessionContext(
            (s.last_seen_at <= now() - make_interval(secs => $3)) AS touch_due,
            m.role                        AS role,
            m.status                      AS member_status,
+           ${memberExpiredSql('m')}      AS member_expired,
+           m.expires_at                  AS member_expires_at,
            COALESCE(sc.enforced, false)  AS sso_enforced,
            COALESCE(w.deleted_at IS NOT NULL, false) AS workspace_deleted,
            ar.caps                       AS admin_caps
@@ -321,7 +336,7 @@ export async function resolveSessionContext(
       authMethod,
       mfaSatisfied: row.mfa_satisfied,
       role: gate.role,
-      expiresAt: new Date(row.expires_at),
+      ...expiryOf(row.expires_at, row.member_expires_at),
       ...(adminCaps.length === 0 ? {} : { adminCaps }),
     } as SessionContext,
   }
@@ -362,6 +377,8 @@ async function resolveApiTokenCredential(
             (t.last_used_at IS NULL OR t.last_used_at <= now() - make_interval(secs => $2)) AS touch_due,
             m.role                                              AS role,
             m.status                                            AS member_status,
+            ${memberExpiredSql('m')}                            AS member_expired,
+            m.expires_at                                        AS member_expires_at,
             COALESCE(sc.enforced, false)                        AS sso_enforced,
             (w.deleted_at IS NOT NULL)                          AS workspace_deleted
        FROM api_token t
@@ -402,7 +419,7 @@ async function resolveApiTokenCredential(
       role: gate.role,
       // 읽을 수 없는 값이면 능력 없음(닫힌 쪽) — DB 의 CHECK 가 막으므로 오지 않는 길이다
       apiToken: { tokenId: row.token_id, capabilities },
-      ...(row.expires_at === null ? {} : { expiresAt: new Date(row.expires_at) }),
+      ...expiryOf(row.expires_at, row.member_expires_at),
     } as SessionContext,
   }
 }
@@ -430,9 +447,10 @@ export async function resolveDelegatedContext(workspaceId: WorkspaceId, automati
     workspace_deleted: boolean
     role: string | null
     member_status: string | null
+    member_expired: boolean
   }>(
     `SELECT a.kind, a.created_by, u.deleted_at IS NOT NULL AS user_deleted, w.deleted_at IS NOT NULL AS workspace_deleted,
-            m.role, m.status AS member_status
+            m.role, m.status AS member_status, ${memberExpiredSql('m')} AS member_expired
        FROM automation a
        JOIN "user" u ON u.id = a.created_by
        JOIN workspace w ON w.id = a.workspace_id
@@ -443,7 +461,8 @@ export async function resolveDelegatedContext(workspaceId: WorkspaceId, automati
   if (!row) return { ok: false, reason: 'not_found' }
   // 지운 워크스페이스(AD-1 ③) — 만든 사람을 묻기 전에. `creator_left` 로 답하면 부르는 쪽이 자동화를 꺼 버린다
   if (row.workspace_deleted) return { ok: false, reason: 'workspace_deleted' }
-  if (row.user_deleted || row.role === null || row.member_status !== 'active') return { ok: false, reason: 'creator_left' }
+  // 기한이 지난 임시 멤버(TM-1)도 떠난 사람이다 — 워커가 내보내기 전에도
+  if (row.user_deleted || row.role === null || row.member_status !== 'active' || row.member_expired) return { ok: false, reason: 'creator_left' }
   return {
     ok: true,
     context: {

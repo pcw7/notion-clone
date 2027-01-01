@@ -14,6 +14,7 @@
  * 더하기는 자기 주소의 일이다.
  */
 
+import { liveMemberSql } from '../auth/member-live.ts'
 import type { Tx } from '../db/tx.ts'
 
 export async function profileVisibleToIn(tx: Tx, userId: string, viewerId: string): Promise<boolean> {
@@ -21,9 +22,9 @@ export async function profileVisibleToIn(tx: Tx, userId: string, viewerId: strin
   const row = await tx.queryMaybe<{ visible: boolean }>(
     `SELECT u.discoverable_by_email OR EXISTS (
               SELECT 1 FROM workspace_member mine
-                JOIN workspace_member theirs ON theirs.workspace_id = mine.workspace_id AND theirs.user_id = $1 AND theirs.status = 'active'
+                JOIN workspace_member theirs ON theirs.workspace_id = mine.workspace_id AND theirs.user_id = $1 AND ${liveMemberSql('theirs')}
                 JOIN workspace w ON w.id = mine.workspace_id AND w.deleted_at IS NULL
-               WHERE mine.user_id = $2 AND mine.status = 'active') AS visible
+               WHERE mine.user_id = $2 AND ${liveMemberSql('mine')}) AS visible
        FROM "user" u
       WHERE u.id = $1`,
     [userId, viewerId],

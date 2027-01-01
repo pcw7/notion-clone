@@ -312,7 +312,7 @@ export async function revokeAdminRole(ctx: SessionContext, userId: string): Prom
  */
 export async function clearAdminRoleIn(
   tx: Tx,
-  actor: { readonly workspaceId: string; readonly userId: string; readonly sessionId: string | null },
+  actor: { readonly workspaceId: string; readonly userId: string | null; readonly sessionId: string | null },
   userId: string,
   why: 'revoked' | 'role_changed' | 'removed' | 'left',
 ): Promise<void> {

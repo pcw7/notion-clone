@@ -15,6 +15,7 @@
  */
 
 import { query } from '../db/pool.ts'
+import { liveMemberSql } from './member-live.ts'
 import { canEnterWorkspace, hashSessionToken, type ContextAuthMethod, type WorkspaceRole } from './session-context.ts'
 
 export type DeepLinkAccount = {
@@ -35,7 +36,7 @@ export type DeepLinkChoice = {
 const entrableFrom = (memberExtra: string): string => `
        FROM user_session s
        JOIN "user" u ON u.id = s.user_id AND u.status = 'active' AND u.deleted_at IS NULL
-       JOIN workspace_member m ON m.user_id = s.user_id AND m.status = 'active' ${memberExtra}
+       JOIN workspace_member m ON m.user_id = s.user_id AND ${liveMemberSql('m')} ${memberExtra}
        JOIN workspace w ON w.id = m.workspace_id AND w.deleted_at IS NULL
        LEFT JOIN sso_config sc ON sc.workspace_id = m.workspace_id
        LEFT JOIN user_email ue ON ue.id = u.primary_email_id`

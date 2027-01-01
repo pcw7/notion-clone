@@ -97,6 +97,7 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { liveMemberSql } from '../auth/member-live.ts'
 import type { SessionContext, WorkspaceRole } from '../auth/session-context.ts'
 import { isSingleEmoji } from '../contracts/emoji.ts'
 import { entitlement } from '../billing/entitlement.ts'
@@ -404,7 +405,7 @@ function actionableOwnerSql(ws: string): string {
     (other.principal_type = 'user' AND EXISTS (
        SELECT 1 FROM workspace_member m
         WHERE m.workspace_id = ${ws} AND m.user_id = other.principal_id
-          AND m.status = 'active' AND m.role <> 'guest'))
+          AND ${liveMemberSql('m')} AND m.role <> 'guest'))
     OR (other.principal_type = 'group' AND EXISTS (
        SELECT 1 FROM "group" g WHERE g.id = other.principal_id AND g.deleted_at IS NULL))
   )`
@@ -1027,7 +1028,7 @@ export async function listAllTeamspaces(ctx: SessionContext): Promise<AdminTeams
                   AND ((o.principal_type = 'user' AND EXISTS (
                           SELECT 1 FROM workspace_member m
                            WHERE m.workspace_id = $1 AND m.user_id = o.principal_id
-                             AND m.status = 'active' AND m.role <> 'guest'))
+                             AND ${liveMemberSql('m')} AND m.role <> 'guest'))
                     OR (o.principal_type = 'group' AND EXISTS (
                           SELECT 1 FROM "group" g WHERE g.id = o.principal_id AND g.deleted_at IS NULL)))
               ) AS owner_count

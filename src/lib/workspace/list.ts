@@ -7,6 +7,7 @@
  */
 
 import type { SignedInAccount } from '../auth/accounts.ts'
+import { liveMemberSql, memberExpiredSql } from '../auth/member-live.ts'
 import type { SessionContext, WorkspaceRole } from '../auth/session-context.ts'
 import { query } from '../db/pool.ts'
 
@@ -22,7 +23,7 @@ export async function listWorkspacesForUser(userId: string): Promise<WorkspaceSu
        FROM workspace_member m
        JOIN workspace w ON w.id = m.workspace_id
       WHERE m.user_id = $1
-        AND m.status = 'active'
+        AND ${liveMemberSql('m')}
         AND w.deleted_at IS NULL
       ORDER BY w.created_at`,
     [userId],
@@ -85,6 +86,10 @@ export type WorkspaceMember = {
   /** 받은 관리 역할(AR-2) — 없으면 null · 생략. 요금제가 내려가도 배정은 남는다(효력만 꺼진다). */
   readonly adminRoleId?: string | null
   readonly adminRoleName?: string | null
+  /** 임시 멤버의 기한(TM-1 · ISO) — 임시가 아니면 null · 생략. */
+  readonly expiresAt?: string | null
+  /** 기한이 지났다(아직 내보내기 전 — DB 가 견준 답). */
+  readonly expired?: boolean
 }
 
 /**
@@ -115,8 +120,11 @@ export async function listMembers(workspaceId: string): Promise<WorkspaceMember[
     avatar_url: string | null
     admin_role_id: string | null
     admin_role_name: string | null
+    expires_at: Date | null
+    expired: boolean
   }>(
-    `SELECT u.id AS user_id, u.name, u.avatar_url, ue.email::text AS email, m.role, m.status, m.admin_role_id, ar.name AS admin_role_name
+    `SELECT u.id AS user_id, u.name, u.avatar_url, ue.email::text AS email, m.role, m.status, m.admin_role_id, ar.name AS admin_role_name,
+            m.expires_at, ${memberExpiredSql('m')} AS expired
        FROM workspace_member m
        JOIN "user" u ON u.id = m.user_id
        LEFT JOIN user_email ue ON ue.id = u.primary_email_id
@@ -134,6 +142,8 @@ export async function listMembers(workspaceId: string): Promise<WorkspaceMember[
     avatarUrl: r.avatar_url,
     adminRoleId: r.admin_role_id,
     adminRoleName: r.admin_role_name,
+    expiresAt: r.expires_at === null ? null : r.expires_at.toISOString(),
+    expired: r.expired,
   }))
 }
 

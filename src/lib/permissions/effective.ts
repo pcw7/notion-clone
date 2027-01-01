@@ -37,6 +37,7 @@
  * 절단(`inherits_from_parent = false`)을 만나면 **그 노드까지만** 센다.
  */
 
+import { liveMemberSql } from '../auth/member-live.ts'
 import type { SessionContext, WorkspaceRole } from '../auth/session-context.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
 import { can, grantCapabilities, unionCaps, NO_CAPABILITIES, type CapSet, type Capability } from './levels.ts'
@@ -521,7 +522,7 @@ export async function membersWith(
   // 차례로 낸다(TX-1).
   const members = await tx.query<{ user_id: string; role: WorkspaceRole }>(
     `SELECT user_id, role FROM workspace_member
-        WHERE workspace_id = $1 AND status = 'active' AND ($2::uuid[] IS NULL OR user_id = ANY($2::uuid[]))`,
+        WHERE workspace_id = $1 AND ${liveMemberSql('')} AND ($2::uuid[] IS NULL OR user_id = ANY($2::uuid[]))`,
     [workspaceId, only ?? null],
   )
   const groupRows = await tx.query<{ user_id: string; group_id: string }>(

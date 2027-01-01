@@ -16,6 +16,7 @@
  */
 
 import { queryMaybe } from '../db/pool.ts'
+import { liveMemberSql } from './member-live.ts'
 import { hashSessionToken } from './session-context.ts'
 import { readSessionToken } from './session-cookie.ts'
 
@@ -42,7 +43,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
             ue.email::text AS email,
             (SELECT count(*)
                FROM workspace_member m JOIN workspace w ON w.id = m.workspace_id AND w.deleted_at IS NULL
-              WHERE m.user_id = u.id AND m.status = 'active') AS workspace_count
+              WHERE m.user_id = u.id AND ${liveMemberSql('m')}) AS workspace_count
        FROM user_session s
        JOIN "user" u ON u.id = s.user_id
        LEFT JOIN user_email ue ON ue.id = u.primary_email_id

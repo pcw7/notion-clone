@@ -11,6 +11,9 @@
  *
  * 고르개는 고르는 순간 바꾼다 — 거부되면 원래 역할로 돌아가고 이유를 말한다. **내보내기는 두 번 누른다**(게스트 빼기와 같은 규칙) —
  * 누르기 전에 그 자리에서 M1 을 말한다. 끝나면 서버 렌더를 다시 받는다(목록 · 사이드바가 함께 바뀐다).
+ *
+ * 임시 멤버(TM-1 · 정본 §3.3 [보강 TM-1]) — 다룰 수 있는 `member` 줄에 "기한 정하기 · 바꾸기 · 없애기". 고른 **날의 끝**(보는 사람의
+ * 시간대)에 끝난다. 이름 옆 "임시 · …까지" 꼬리표는 누구에게나(자기 줄 포함) 선다.
  */
 
 import { useState } from 'react'
@@ -19,10 +22,19 @@ import { useRouter } from 'next/navigation'
 import { PersonAvatar } from '@/app/person-avatar'
 import { roleLabel } from '@/lib/settings/registry'
 import { canHoldAdminRole } from '@/lib/auth/admin-caps'
+import { todayIn } from '@/lib/database/date-group'
+import { endOfDayExpiresAt } from '@/lib/database/verification-ui'
+import { useViewerTimeZoneAfterMount } from '@/lib/settings/viewer-locale-client'
 import { assignableRoles, mayManage } from '@/lib/workspace/member-rules'
 import { NO_ADMIN_ROLE_LABEL, adminRoleAssignedNotice, adminRoleFailureMessage } from './settings/admin-role-messages'
 import {
+  EXPIRED_NOTICE,
+  EXPIRY_BLOCKED_NOTICE,
   REMOVE_MEMBER_NOTICE,
+  expiryChoiceNotice,
+  expiryDateRange,
+  expiryDayLabel,
+  expirySetNotice,
   memberManageFailureMessage,
   memberRoleText,
   removedMemberNotice,
@@ -55,6 +67,9 @@ export function MemberPanel({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  // 기한 고르기(TM-1) — 한 줄만 연다. 날짜는 보는 사람의 시간대(마운트 뒤에 안다)
+  const [expiring, setExpiring] = useState<{ readonly userId: string; readonly date: string } | null>(null)
+  const zone = useViewerTimeZoneAfterMount()
   const base = `/api/workspaces/${workspaceId}/members`
   const forget = (userId: string) =>
     setChosen((now) => Object.fromEntries(Object.entries(now).filter(([id]) => id !== userId)))
@@ -122,6 +137,32 @@ export function MemberPanel({
     }
   }
 
+  /** 기한을 정하거나(ISO) 없앤다(null) — 끝나면 서버 렌더를 다시 받는다. */
+  async function sendExpiry(member: MemberView, expiresAt: string | null): Promise<void> {
+    if (zone === null) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await fetch(`${base}/${member.userId}/expiry`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expiresAt }),
+      })
+      const data = (await res.json().catch(() => ({}))) as { error?: unknown }
+      if (!res.ok) setError(memberManageFailureMessage(data.error))
+      else {
+        setNotice(expirySetNotice(member.name, expiresAt, zone, new Date()))
+        setExpiring(null)
+      }
+      router.refresh()
+    } catch {
+      setError('연결에 실패했습니다.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="mt-3 flex flex-col gap-2">
       <ul className="divide-y divide-neutral-200 rounded-lg border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
@@ -130,17 +171,31 @@ export function MemberPanel({
           const choices = active ? assignableRoles(viewerRole, m.role) : []
           const removable = active && m.userId !== viewerId && m.role !== 'guest' && mayManage(viewerRole, m.role)
           const asking = confirming === m.userId
+          const temporary = m.expiresAt != null
+          const expirable = active && m.userId !== viewerId && m.role === 'member' && mayManage(viewerRole, m.role)
+          const picked = expiring?.userId === m.userId ? expiring.date : null
+          const pickedAt = picked === null || zone === null ? null : endOfDayExpiresAt(picked, zone)
           return (
             <li key={m.userId} data-testid="member-row" data-user-id={m.userId} className="flex flex-col gap-1 px-4 py-3">
-              <span className="flex items-center justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-2">
+              <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <span className="flex min-w-40 flex-1 items-center gap-2">
                   <PersonAvatar userId={m.userId} name={m.name} avatarUrl={m.avatarUrl} size={24} />
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium">{m.name}</span>
+                    <span className="flex flex-wrap items-center gap-x-1.5">
+                      <span className="truncate text-sm font-medium">{m.name}</span>
+                      {temporary && (
+                        <span
+                          data-testid="member-temporary"
+                          className="flex-none rounded bg-amber-100 px-1.5 text-xs text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                        >
+                          {zone === null ? '임시' : `임시 · ${expiryDayLabel(m.expiresAt as string, zone, new Date())}까지`}
+                        </span>
+                      )}
+                    </span>
                     <span className="block truncate text-xs text-neutral-500">{m.email}</span>
                   </span>
                 </span>
-                <span className="flex flex-none items-center gap-2">
+                <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                   {choices.length > 0 ? (
                     // 고르는 순간 바꾼다 — 거부되면 고른 값을 버려 서버의 역할(`m.role`)로 돌아간다
                     <select
@@ -195,6 +250,28 @@ export function MemberPanel({
                       </span>
                     )
                   )}
+                  {expirable && picked === null && (
+                    <button
+                      type="button"
+                      data-testid="member-expiry"
+                      disabled={busy || zone === null}
+                      onClick={() => setExpiring({ userId: m.userId, date: '' })}
+                      className={SMALL}
+                    >
+                      {temporary ? '기한 바꾸기' : '기한 정하기'}
+                    </button>
+                  )}
+                  {expirable && temporary && picked === null && (
+                    <button
+                      type="button"
+                      data-testid="member-expiry-clear"
+                      disabled={busy || zone === null}
+                      onClick={() => void sendExpiry(m, null)}
+                      className={SMALL}
+                    >
+                      기한 없애기
+                    </button>
+                  )}
                   {removable && !asking && (
                     <button type="button" data-testid="member-remove" disabled={busy} onClick={() => setConfirming(m.userId)} className={SMALL}>
                       내보내기
@@ -202,6 +279,41 @@ export function MemberPanel({
                   )}
                 </span>
               </span>
+              {m.expired === true && (
+                <span data-testid="member-expired" className="text-xs text-red-600">
+                  {m.expiryBlocked === true ? EXPIRY_BLOCKED_NOTICE : EXPIRED_NOTICE}
+                </span>
+              )}
+              {expirable && picked !== null && zone !== null && (
+                <span className="flex flex-col gap-1">
+                  <span data-testid="member-expiry-note" className="text-xs text-neutral-500">
+                    {expiryChoiceNotice(pickedAt, zone, new Date())}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1">
+                    <input
+                      type="date"
+                      aria-label={`${m.name} 님의 기한`}
+                      data-testid="member-expiry-date"
+                      value={picked}
+                      {...expiryDateRange(todayIn(zone, new Date()))}
+                      onChange={(event) => setExpiring({ userId: m.userId, date: event.target.value })}
+                      className="rounded border border-neutral-300 bg-transparent px-1 py-0.5 text-xs dark:border-neutral-700"
+                    />
+                    <button
+                      type="button"
+                      data-testid="member-expiry-save"
+                      disabled={busy || pickedAt === null}
+                      onClick={() => void sendExpiry(m, pickedAt)}
+                      className={SMALL}
+                    >
+                      저장
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => setExpiring(null)} className={SMALL}>
+                      취소
+                    </button>
+                  </span>
+                </span>
+              )}
               {asking && (
                 <span className="flex flex-col gap-1">
                   <span className="text-xs text-neutral-500">{REMOVE_MEMBER_NOTICE}</span>
