@@ -18,7 +18,10 @@
 import { isLoginSession, type SessionContext } from '../auth/session-context.ts'
 import { recordForContextIn } from '../audit/audit.ts'
 import { entitlement } from '../billing/entitlement.ts'
+import { pageIconJson } from '../block/page-icon.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
+import { isUsableIcon, moveIconFileReference } from '../file/icon-reference.ts'
+import { parseWorkspaceIconValue, readWorkspaceIcon, workspaceIconValue } from '../workspace/icon.ts'
 import {
   readSecurityPolicyIn,
   readSkillCreatorsIn,
@@ -59,6 +62,8 @@ type Store<V extends SettingValue> = {
   readonly write: (tx: Tx, ctx: SessionContext, value: V) => Promise<void>
   /** 그 줄 아래의 안내 한 줄 — 값과 함께 읽는다(없으면 null). 운영자의 게시 차단(6b-3b)처럼 설정 밖의 것이 그 설정을 덮을 때. */
   readonly notice?: (tx: Tx, ctx: SessionContext) => Promise<string | null>
+  /** 레지스트리의 규칙만으로 못 가리는 값(DB 를 봐야 하는 것 — 아이콘의 그림 파일). 거짓이면 `invalid_value`. */
+  readonly accepts?: (tx: Tx, ctx: SessionContext, value: V) => Promise<boolean>
 }
 
 /** 운영자가 웹 게시를 막았을 때 "웹 게시" 줄의 안내(6b-3b · 정본 [보강] 모더레이션 조치 ⑦) — 토글은 소유자의 값 그대로다. */
@@ -182,6 +187,27 @@ const STORES: { readonly [K in SettingKey]: Store<SettingValueOf<K>> } = {
       (await tx.queryOne<{ name: string }>(`SELECT name FROM workspace WHERE id = $1`, [ctx.workspaceId])).name,
     write: async (tx, ctx, value) => {
       await tx.query(`UPDATE workspace SET name = $2 WHERE id = $1`, [ctx.workspaceId, value])
+    },
+  },
+  // 워크스페이스 아이콘(WI-1) — 올린 그림은 그 파일의 참조다(페이지 아이콘과 같은 장부 · 같은 트랜잭션). 옛 값을 줄을 잠그고 읽어야 두 사람이
+  // 겹쳐 바꿀 때 참조 수가 어긋나지 않는다
+  'workspace.icon': {
+    read: async (tx, ctx) =>
+      workspaceIconValue(
+        readWorkspaceIcon((await tx.queryOne<{ icon: unknown }>(`SELECT icon FROM workspace WHERE id = $1`, [ctx.workspaceId])).icon),
+      ),
+    accepts: async (tx, ctx, value) => {
+      const icon = parseWorkspaceIconValue(value)
+      return icon === null || (icon !== undefined && (await isUsableIcon(tx, ctx, icon)))
+    },
+    write: async (tx, ctx, value) => {
+      const row = await tx.queryOne<{ icon: unknown }>(`SELECT icon FROM workspace WHERE id = $1 FOR NO KEY UPDATE`, [ctx.workspaceId])
+      const after = parseWorkspaceIconValue(value) ?? null
+      await tx.query(`UPDATE workspace SET icon = $2::jsonb WHERE id = $1`, [
+        ctx.workspaceId,
+        after === null ? null : JSON.stringify(pageIconJson(after)),
+      ])
+      await moveIconFileReference(tx, ctx, readWorkspaceIcon(row.icon), after)
     },
   },
   // 조회 분석(VA-1) — 0001 의 칸 그대로. 끄면 수집이 서고 페이지 분석의 조회가 비워진다(행은 남는다 · 정본 [보강 VA-0] ④). 사람 전용 칸이다
@@ -336,7 +362,9 @@ export async function updateSetting(ctx: SessionContext, key: string, raw: unkno
   const store = storeOf(definition.key)
   return withCommandTransaction(async (tx): Promise<SettingResult> => {
     if (requires !== null && !(await entitlement(ctx.workspaceId, requires, tx))) return { ok: false, reason: 'plan_required' }
-    if (value === null) return { ok: false, reason: 'invalid_value' }
+    if (value === null || (store.accepts !== undefined && !(await store.accepts(tx, ctx, value)))) {
+      return { ok: false, reason: 'invalid_value' }
+    }
     // 감사 로그(F-11-12 — 6d-1) — 워크스페이스의 설정만(내 계정의 이름 · 테마는 보안 기록이 아니다) · 바뀌었을 때만 · 앞뒤 값과 함께
     const audited = definition.scope === 'workspace'
     const before = audited ? await store.read(tx, ctx) : null

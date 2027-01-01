@@ -24,7 +24,8 @@ import { HOME_RECENT_LIMIT, homeSections, type HomeItem } from '@/lib/nav/home-s
 import { listFavorites, listRecent } from '@/lib/nav/recent'
 import { listMyTeamspaces } from '@/lib/workspace/teamspace'
 import { visiblePanels } from '@/lib/settings/panels'
-import { workspaceNameOf } from '@/lib/workspace/list'
+import { workspaceHeadOf } from '@/lib/workspace/list'
+import { WorkspaceIconView } from '@/app/workspace-icon'
 import { HomeSection } from './home-section'
 import { NewPageButton } from './new-page-button'
 import { SCREEN_TITLES } from '@/lib/nav/screen-title'
@@ -45,12 +46,12 @@ export default async function WorkspacePage({ params }: PageProps<'/w/[workspace
   const ctx = await requirePageSession(workspaceId)
 
   // Home 의 목록 — 모두 이미 있는 것이고 각자 권한 · 휴지통을 거른다. 한 번에 읽는다(07 *"여러 쿼리 → 묶을 것"*).
-  const [tree, teamspaces, recent, favorites, workspaceName] = await Promise.all([
+  const [tree, teamspaces, recent, favorites, workspace] = await Promise.all([
     listPageTree(ctx, { scope: 'sidebar' }),
     listMyTeamspaces(ctx),
     listRecent(ctx, HOME_RECENT_LIMIT),
     listFavorites(ctx),
-    workspaceNameOf(ctx),
+    workspaceHeadOf(ctx),
   ])
   const grouped = groupSidebarRoots(tree, teamspaces)
   const sections = homeSections({
@@ -66,9 +67,12 @@ export default async function WorkspacePage({ params }: PageProps<'/w/[workspace
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-8 px-6 py-12">
       <header className="flex items-baseline justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight" data-testid="workspace-title">
-            {workspaceName || '워크스페이스'}
-          </h1>
+          <div className="flex items-center gap-2">
+            <WorkspaceIconView workspaceId={workspaceId} icon={workspace.icon} name={workspace.name} className="text-2xl" />
+            <h1 className="text-2xl font-semibold tracking-tight" data-testid="workspace-title">
+              {workspace.name || '워크스페이스'}
+            </h1>
+          </div>
           <p className="mt-1 text-sm text-neutral-500">
             내 역할: <span className="font-medium">{ctx.role}</span> · 로그인 방식:{' '}
             {ctx.authMethod}

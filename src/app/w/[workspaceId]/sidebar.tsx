@@ -55,6 +55,7 @@ import type { PageIcon } from '@/lib/block/page-icon'
 import { matchesShortcut } from '@/lib/shortcuts/match'
 import dynamic from 'next/dynamic'
 import { WorkspaceSwitcher, type SwitcherOtherAccount, type SwitcherWorkspace } from './workspace-switcher'
+import type { WorkspaceIcon } from '@/lib/workspace/icon'
 import { AiBuildButton } from './ai-build-button'
 import { ImportButton } from './import-button'
 import { teamspaceIcon } from './teamspace-icon'
@@ -126,6 +127,7 @@ export type NavRow = { id: string; title: string; icon: PageIcon | null }
 export function Sidebar({
   workspaceId,
   workspaceName = '',
+  workspaceIcon = null,
   email = '',
   accountName = '',
   accountAvatarUrl = null,
@@ -161,6 +163,8 @@ export function Sidebar({
   workspaceId: string
   /** 머리에 서는 워크스페이스 이름(설정에서 바꾼다 · 8g-1). 비면 "워크스페이스". */
   workspaceName?: string
+  /** 머리의 이름 앞에 서는 아이콘(WI-1) — 없으면 첫 글자. */
+  workspaceIcon?: WorkspaceIcon | null
   /** 스위처(8j-1)의 머리 — 이 계정의 이메일. */
   email?: string
   /** 스위처 머리의 아바타(AC-5) — 이 계정의 이름 · 프로필 사진. */
@@ -844,11 +848,13 @@ export function Sidebar({
       data-drawer={drawerOpen ? 'open' : undefined}
       className={`${navPlacement} flex-none flex-col gap-0.5 border-r border-[rgb(240,239,237)] px-2 py-3 dark:border-[#2c2c2b]`}
     >
-      <div className="flex items-center justify-between">
+      {/* `relative` — 스위처 메뉴의 폭은 이 줄의 폭이다(사이드바 밖으로 나가면 잘린다) */}
+      <div className="relative flex items-center justify-between">
         {/* 이름을 누르면 스위처가 열린다(8j-1 · F-14-09). 홈은 아래의 "홈"이다. */}
         <WorkspaceSwitcher
           workspaceId={workspaceId}
           workspaceName={workspaceName}
+          workspaceIcon={workspaceIcon}
           email={email}
           accountName={accountName}
           accountAvatarUrl={accountAvatarUrl}

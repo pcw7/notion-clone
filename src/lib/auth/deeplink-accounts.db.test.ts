@@ -115,10 +115,10 @@ test('★ MA-2 ① 계정마다 들어갈 워크스페이스(이름 · 역할 ·
   const got = await workspacesOfOtherAccounts([first.token, second.token], null)
   assert.deepEqual(got.map((a) => a.userId), [first.userId, second.userId])
   assert.deepEqual(got[0]!.workspaces, [
-    { workspaceId: ws1, name: '홈 공간 1', role: 'member' },
-    { workspaceId: ws2, name: '홈 공간 2', role: 'owner' },
+    { workspaceId: ws1, name: '홈 공간 1', icon: null, role: 'member' },
+    { workspaceId: ws2, name: '홈 공간 2', icon: null, role: 'owner' },
   ])
-  assert.deepEqual(got[1]!.workspaces, [{ workspaceId: ws1, name: '홈 공간 1', role: 'member' }])
+  assert.deepEqual(got[1]!.workspaces, [{ workspaceId: ws1, name: '홈 공간 1', icon: null, role: 'member' }])
   assert.equal(got[1]!.email, second.email)
   assert.ok(!JSON.stringify(got).includes(second.token))
   assert.deepEqual(await workspacesOfOtherAccounts([], null), [])

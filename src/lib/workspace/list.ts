@@ -10,16 +10,19 @@ import type { SignedInAccount } from '../auth/accounts.ts'
 import { liveMemberSql, memberExpiredSql } from '../auth/member-live.ts'
 import type { SessionContext, WorkspaceRole } from '../auth/session-context.ts'
 import { query } from '../db/pool.ts'
+import { readWorkspaceIcon, type WorkspaceIcon } from './icon.ts'
 
 export type WorkspaceSummary = {
   readonly workspaceId: string
   readonly name: string
+  /** 워크스페이스 아이콘(WI-1) — 없으면 null. */
+  readonly icon: WorkspaceIcon | null
   readonly role: string
 }
 
 export async function listWorkspacesForUser(userId: string): Promise<WorkspaceSummary[]> {
-  const rows = await query<{ id: string; name: string; role: string }>(
-    `SELECT w.id, w.name, m.role
+  const rows = await query<{ id: string; name: string; icon: unknown; role: string }>(
+    `SELECT w.id, w.name, w.icon, m.role
        FROM workspace_member m
        JOIN workspace w ON w.id = m.workspace_id
       WHERE m.user_id = $1
@@ -28,7 +31,7 @@ export async function listWorkspacesForUser(userId: string): Promise<WorkspaceSu
       ORDER BY w.created_at`,
     [userId],
   )
-  return rows.map((r) => ({ workspaceId: r.id, name: r.name, role: r.role }))
+  return rows.map((r) => ({ workspaceId: r.id, name: r.name, icon: readWorkspaceIcon(r.icon), role: r.role }))
 }
 
 /**
@@ -68,12 +71,12 @@ export async function withWorkspaces(accounts: readonly SignedInAccount[]): Prom
 }
 
 /**
- * 이 워크스페이스의 이름 — 사이드바 머리 · 홈의 제목(8g-1 — 설정에서 바꿀 수 있게 되면서 화면에 선다). `SessionContext` 가 들어온
- * 사람이라는 증명이다(게스트도 자기가 들어온 워크스페이스의 이름은 본다).
+ * 이 워크스페이스의 이름 · 아이콘 — 사이드바 머리 · 홈의 제목(8g-1 — 설정에서 바꿀 수 있게 되면서 화면에 선다 · WI-1). `SessionContext` 가
+ * 들어온 사람이라는 증명이다(게스트도 자기가 들어온 워크스페이스의 이름은 본다).
  */
-export async function workspaceNameOf(ctx: SessionContext): Promise<string> {
-  const rows = await query<{ name: string }>(`SELECT name FROM workspace WHERE id = $1`, [ctx.workspaceId])
-  return rows[0]?.name ?? ''
+export async function workspaceHeadOf(ctx: SessionContext): Promise<{ readonly name: string; readonly icon: WorkspaceIcon | null }> {
+  const rows = await query<{ name: string; icon: unknown }>(`SELECT name, icon FROM workspace WHERE id = $1`, [ctx.workspaceId])
+  return { name: rows[0]?.name ?? '', icon: readWorkspaceIcon(rows[0]?.icon) }
 }
 
 export type WorkspaceMember = {

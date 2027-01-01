@@ -7,6 +7,7 @@
  * 바꾼 뒤 303 으로 보낸다. GET 은 계정을 바꾸지 않는다. 목록은 권한의 근거가 아니다 — 들어갈 때 게이트를 다시 거친다.
  */
 
+import { WorkspaceIconView } from '@/app/workspace-icon'
 import type { OtherAccountWorkspaces } from '@/lib/auth/deeplink-accounts'
 import { roleLabel } from '@/lib/settings/registry'
 
@@ -34,9 +35,12 @@ export function OtherAccountWorkspacesSection({ accounts }: { accounts: readonly
                     <input type="hidden" name="userId" value={account.userId} />
                     <input type="hidden" name="next" value={`/w/${w.workspaceId}`} />
                     <input type="hidden" name="workspaceId" value={w.workspaceId} />
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium">{w.name}</span>
-                      <span className="block text-xs text-neutral-500">{roleLabel(w.role)}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <WorkspaceIconView workspaceId={w.workspaceId} icon={w.icon} name={w.name} className="text-lg" />
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium">{w.name}</span>
+                        <span className="block text-xs text-neutral-500">{roleLabel(w.role)}</span>
+                      </span>
                     </span>
                     <button
                       type="submit"

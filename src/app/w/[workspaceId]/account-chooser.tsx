@@ -14,17 +14,23 @@
 
 import type { ReactNode } from 'react'
 
+import { WorkspaceIconView } from '@/app/workspace-icon'
+import type { WorkspaceIcon } from '@/lib/workspace/icon'
+
 export type ChooserAccount = { readonly userId: string; readonly name: string; readonly email: string }
 
 export function AccountChooser({
   workspaceId,
   workspaceName,
+  workspaceIcon,
   accounts,
   destination,
   children,
 }: {
   workspaceId: string
   workspaceName: string
+  /** 올린 그림은 지금 계정이 못 받는다(멤버가 아니다) — 그때는 아무것도 서지 않는다(WI-1). */
+  workspaceIcon: WorkspaceIcon | null
   accounts: readonly ChooserAccount[]
   /** 원래 주소 — 서버가 `safeNextPath` 로 거른 것(아니면 그 워크스페이스의 홈). 라우트가 다시 검사한다. */
   destination: string
@@ -39,7 +45,8 @@ export function AccountChooser({
       >
         <h1 className="text-lg font-semibold">이 페이지는 다른 계정으로 열 수 있습니다</h1>
         <p className="text-sm text-neutral-500">
-          지금 계정은 <strong data-testid="account-chooser-workspace">{workspaceName}</strong> 워크스페이스의 멤버가 아닙니다. 함께 로그인한 아래 계정으로 열 수 있습니다.
+          지금 계정은 <WorkspaceIconView workspaceId={workspaceId} icon={workspaceIcon} name={workspaceName} />{' '}
+          <strong data-testid="account-chooser-workspace">{workspaceName}</strong> 워크스페이스의 멤버가 아닙니다. 함께 로그인한 아래 계정으로 열 수 있습니다.
         </p>
         <ul className="flex w-full flex-col gap-2">
           {accounts.map((account) => (

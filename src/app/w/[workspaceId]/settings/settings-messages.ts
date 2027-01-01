@@ -25,6 +25,7 @@ export function settingFailureMessage(reason: unknown, control: SettingControl):
     case 'invalid_value':
       if (control.kind === 'text') return `비워 둘 수 없고, ${control.maxLength}자까지 적을 수 있습니다.`
       if (control.kind === 'number') return `${control.min}${control.unit}에서 ${control.max}${control.unit} 사이의 정수를 적으세요.`
+      if (control.kind === 'icon') return '이모지 한 글자나 이 워크스페이스에 올린 그림만 아이콘으로 쓸 수 있습니다.'
       return '값을 확인하세요.'
     case 'not_found':
       return '없는 설정입니다. 새로고침하세요.'

@@ -109,5 +109,5 @@ export const visitPage = cache(async (rawWorkspaceId: string): Promise<PageVisit
 
 /** 계정 고르기 화면이 쓸 것 — 이름 · 이메일 · 워크스페이스 이름 · 원래 주소(`safeNextPath` · 아니면 그 워크스페이스의 홈). */
 export async function accountChoiceProps(workspaceId: string, choice: DeepLinkChoice) {
-  return { workspaceId, workspaceName: choice.workspaceName, accounts: choice.accounts, destination: deepLinkDestination(await originalPath(), workspaceId) }
+  return { workspaceId, workspaceName: choice.workspaceName, workspaceIcon: choice.workspaceIcon, accounts: choice.accounts, destination: deepLinkDestination(await originalPath(), workspaceId) }
 }

@@ -13,6 +13,7 @@ import { listJoinableWorkspaces } from '@/lib/workspace/email-domains'
 import { listWorkspacesForUser } from '@/lib/workspace/list'
 import { JoinableWorkspaces } from './joinable-workspaces'
 import { CreateWorkspaceForm } from './create-workspace-form'
+import { WorkspaceIconView } from './workspace-icon'
 import { SCREEN_TITLES, fullTitle } from '@/lib/nav/screen-title'
 
 // 화면 제목(10d-7b) — 루트 레이아웃과 같은 구간이라 틀이 닿지 않는다(전체 제목을 그대로). 스위처의 "모든 워크스페이스" 가 클라이언트
@@ -63,7 +64,10 @@ export default async function Home() {
                   href={`/w/${w.workspaceId}`}
                   className="flex items-center justify-between rounded-lg border border-neutral-200 px-4 py-3 hover:border-neutral-400 dark:border-neutral-800 dark:hover:border-neutral-600"
                 >
-                  <span className="font-medium">{w.name}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <WorkspaceIconView workspaceId={w.workspaceId} icon={w.icon} name={w.name} className="text-lg" />
+                    <span className="truncate font-medium">{w.name}</span>
+                  </span>
                   <span className="text-xs text-neutral-500">{roleLabel(w.role)}</span>
                 </Link>
               </li>

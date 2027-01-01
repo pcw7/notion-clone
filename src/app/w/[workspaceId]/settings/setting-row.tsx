@@ -8,6 +8,7 @@
  *   · 글자 — Enter 나 포커스를 잃을 때 저장 · Esc 는 저장된 값으로 되돌린다. 거부되면 쓴 글자를 남기고 이유를 말한다
  *   · 숫자(4b-3) — 글자와 같이 저장한다. 정수로 읽히면 수로 보내고, 아니면 쓴 그대로 보내 서버가 거부한다(규칙은 서버 하나다)
  *   · 켜고 끄기 · 고르기(8h) — 바꾸는 즉시 저장. 거부되면 되돌린다
+ *   · 아이콘(WI-1) — 고르개에서 고르는 즉시 저장. 거부되면 되돌린다(`workspace-icon-control.tsx`)
  *   · 읽기 전용 — 값만 보이고 누가 바꿀 수 있는지 말한다. 요금제가 막으면 "요금제 필요"를 붙이고 그렇게 말한다(4b-3 — 표시일 뿐,
  *     서버가 `plan_required` 로 다시 묻는다)
  *
@@ -23,6 +24,7 @@ import { useRouter } from 'next/navigation'
 import type { SettingControl, SettingValue } from '@/lib/settings/registry'
 import { PLAN_REQUIRED_BADGE } from '../teamspace-messages'
 import { SETTING_OFFLINE, SETTING_SAVED, settingFailureMessage } from './settings-messages'
+import { WorkspaceIconControl } from './workspace-icon-control'
 
 type Status = { readonly kind: 'saved' | 'error'; readonly text: string }
 
@@ -115,7 +117,12 @@ export function SettingRow(props: {
       className="flex flex-col gap-1.5 border-b border-neutral-100 py-4 last:border-b-0 dark:border-neutral-900"
     >
       {/* 좁은 화면(sm 미만 · 10j-2)에서는 이름 위 · 컨트롤 아래로 쌓는다 — 나란히면 입력칸(256px)이 폰에서 문서 폭을 늘렸다 */}
-      <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+      {/* 아이콘 칸(WI-1)은 늘 아래에 선다 — 고르개가 칸의 왼쪽에서 펼쳐지므로 오른쪽 끝에 두면 화면 밖으로 나간다 */}
+      <div
+        className={`flex flex-col items-start gap-2 ${
+          control.kind === 'icon' ? '' : 'sm:flex-row sm:items-center sm:justify-between sm:gap-6'
+        }`}
+      >
         <div className="flex min-w-0 flex-col gap-0.5">
           <label htmlFor={id} className="flex items-center gap-2 text-sm font-medium">
             {props.label}
@@ -137,7 +144,17 @@ export function SettingRow(props: {
             </p>
           )}
         </div>
-        {control.kind === 'toggle' ? (
+        {control.kind === 'icon' ? (
+          <WorkspaceIconControl
+            id={id}
+            describedBy={`${id}-description`}
+            workspaceId={props.workspaceId}
+            value={String(value)}
+            editable={props.editable}
+            busy={saving}
+            onChange={choose}
+          />
+        ) : control.kind === 'toggle' ? (
           <input
             id={id}
             type="checkbox"

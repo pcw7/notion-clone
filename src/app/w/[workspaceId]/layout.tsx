@@ -29,7 +29,7 @@ import { accountChoiceProps, visitPage } from '@/lib/auth/page-session'
 import { entitlement } from '@/lib/billing/entitlement'
 import { loadSidebarLive } from '@/lib/nav/sidebar-data'
 import { unreadCount } from '@/lib/notification/inbox'
-import { switcherOf, withWorkspaces, workspaceNameOf } from '@/lib/workspace/list'
+import { switcherOf, withWorkspaces, workspaceHeadOf } from '@/lib/workspace/list'
 import { canBrowseTeamspaces, canCreateTeamspace } from '@/lib/workspace/teamspace'
 import { AccountChooser } from './account-chooser'
 import { Sidebar } from './sidebar'
@@ -65,7 +65,7 @@ export default async function WorkspaceLayout({
       const props = await accountChoiceProps(workspaceId, visit.choice)
       return (
         <div className="min-h-screen">
-          <AccountChooser workspaceId={props.workspaceId} workspaceName={props.workspaceName} accounts={props.accounts} destination={props.destination}>
+          <AccountChooser workspaceId={props.workspaceId} workspaceName={props.workspaceName} workspaceIcon={props.workspaceIcon} accounts={props.accounts} destination={props.destination}>
             {children}
           </AccountChooser>
         </div>
@@ -77,11 +77,11 @@ export default async function WorkspaceLayout({
   const cookieStore = await cookies()
   // 사이드바 구역의 접힘 · 숨김 · 차례(SS-1) · 마지막 수정순(SS-2) — 값 그대로 건넨다(읽기는 `lib/nav/sidebar-sections.ts` 한 곳)
   const sectionsCookie = cookieStore.get(SIDEBAR_SECTIONS_COOKIE)?.value ?? ''
-  const [side, inboxUnread, workspaceName, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
+  const [side, inboxUnread, workspaceHead, switcher, otherAccounts, privateTeamspaceAllowed, teamspaceFilterAllowed, aiEntry, locale] = await Promise.all([
     // 트리 신호로 바뀔 수 있는 것(트리 · teamspace 머리 · 휴지통 · 최근 · 즐겨찾기) — 트리 묻기의 답(`tree/changes`)과 같은 함수(ST-4 · FX-15)
     loadSidebarLive(ctx, sectionsCookie),
     unreadCount(ctx),
-    workspaceNameOf(ctx),
+    workspaceHeadOf(ctx),
     switcherOf(ctx),
     // 이 브라우저에 함께 로그인한 다른 계정들(8j-3 · F-14-09) — 쿠키에서 읽는다. 지금 계정(이 ctx 의 세션)은 빼고 · 토큰은 싣지 않는다.
     readAccounts()
@@ -109,7 +109,8 @@ export default async function WorkspaceLayout({
     >
       <Sidebar
         workspaceId={workspaceId}
-        workspaceName={workspaceName}
+        workspaceName={workspaceHead.name}
+        workspaceIcon={workspaceHead.icon}
         email={switcher.email}
         accountName={switcher.name}
         accountAvatarUrl={switcher.avatarUrl}

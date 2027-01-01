@@ -35,7 +35,7 @@ import type { SessionContext } from '@/lib/auth/session-context'
 import type { SettingPanelId } from '@/lib/settings/panels'
 import { canManageGroups, listGroups } from '@/lib/workspace/group'
 import { listGuests } from '@/lib/workspace/guest'
-import { listMembers, listPendingInvites, workspaceNameOf } from '@/lib/workspace/list'
+import { listMembers, listPendingInvites, workspaceHeadOf } from '@/lib/workspace/list'
 import { teamspaceBlockedMembers } from '@/lib/workspace/member'
 import { invitableRoles } from '@/lib/workspace/member-rules'
 import { listAddMemberRequests, memberRequestFormAvailable } from '@/lib/workspace/member-request'
@@ -440,6 +440,6 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
       return <LeavePanel workspaceId={ctx.workspaceId} guest={ctx.role === 'guest'} />
     case 'delete':
       // 워크스페이스 삭제(AD-1) — owner 만 보인다(패널 목록이 걸렀다 · 명령이 다시 묻는다). 이름은 확인 입력의 기준이다
-      return <DeleteWorkspacePanel workspaceId={ctx.workspaceId} workspaceName={await workspaceNameOf(ctx)} />
+      return <DeleteWorkspacePanel workspaceId={ctx.workspaceId} workspaceName={(await workspaceHeadOf(ctx)).name} />
   }
 }

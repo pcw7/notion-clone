@@ -28,14 +28,17 @@ export function PageIconImage({
   icon,
   className = '',
   fallback = null,
+  workspaceId: ownerId,
 }: {
   icon: ImageIcon
   className?: string
+  /** 그림의 주인 워크스페이스 — 지금 경로의 것이 아닐 때(스위처 · 처음 화면 · WI-1). */
+  workspaceId?: string
   /** 불러오지 못했을 때 그릴 것 — 기본 글리프(페이지로 가는 줄) 또는 없음(글자 속의 경로). */
   fallback?: ReactNode
 }) {
   const params = useParams()
-  const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : null
+  const workspaceId = ownerId ?? (typeof params?.workspaceId === 'string' ? params.workspaceId : null)
   const src = pageIconSrc(icon, workspaceId)
   // 실패한 주소를 기억한다 — 아이콘이 바뀌면(다른 주소) 다시 불러 본다.
   const [failedSrc, setFailedSrc] = useState<string | null>(null)

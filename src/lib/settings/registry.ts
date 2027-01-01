@@ -25,6 +25,7 @@
 import type { WorkspaceRole } from '../auth/session-context.ts'
 import type { BooleanEntitlementKey } from '../billing/entitlement.ts'
 import { isTimeZoneSetting } from './time-zone.ts'
+import { parseWorkspaceIconValue, workspaceIconValue } from '../workspace/icon.ts'
 
 /** 지금 쓰는 범위 — `device`(12 의 테마 · 고대비)와 `organization`(조직 기능)은 그것이 생길 때 더한다(정본 ③). */
 export type SettingScope = 'account' | 'workspace'
@@ -38,6 +39,8 @@ export type SettingControl =
   | { readonly kind: 'choice'; readonly options: readonly { readonly value: string; readonly label: string }[] }
   /** 정수 하나(4b-3 · 정본 ⑧) — `min` ~ `max` · 화면은 값 뒤에 `unit` 을 붙인다. */
   | { readonly kind: 'number'; readonly min: number; readonly max: number; readonly unit: string }
+  /** 워크스페이스 아이콘(WI-1) — 값은 글자 하나: `''`(없음) · 이모지 · `file:{id}`(`workspace/icon.ts`). */
+  | { readonly kind: 'icon' }
 
 /** 테마 — `system` 은 OS 를 따른다(기본 · 정본 [보강] 설정 값 표 · 테마 ③). 루트 레이아웃 · 단축키가 이 값을 쓴다. */
 export const THEMES = ['system', 'light', 'dark'] as const
@@ -247,6 +250,17 @@ export const SETTINGS = [
     editors: OWNER,
   },
   {
+    // 워크스페이스 아이콘(WI-1) — 값은 0001 의 `workspace.icon`. 이름과 같은 사람이 보고 고친다
+    key: 'workspace.icon',
+    scope: 'workspace',
+    section: 'workspace.general',
+    label: '워크스페이스 아이콘',
+    description: '워크스페이스 이름 앞에 나옵니다. 이모지 하나나 올린 그림을 쓸 수 있습니다.',
+    control: { kind: 'icon' },
+    viewers: MEMBERS,
+    editors: OWNER,
+  },
+  {
     // 조회 분석(VA-1 · F-17-03) — 노션의 "Save and display page view analytics". 값은 0001 의 `workspace.analytics_enabled` · 판정은
     // `analytics/page-view.ts` 의 게이트(워크스페이스 층)와 페이지 분석의 읽기가 읽는다(정본 §3.8 [보강 VA-0] ④ ⑤)
     key: 'workspace.analytics_enabled',
@@ -452,6 +466,10 @@ export function normalizeSettingValue(definition: SettingDefinition, raw: unknow
     return typeof raw === 'number' && Number.isInteger(raw) && raw >= control.min && raw <= control.max ? raw : null
   }
   if (typeof raw !== 'string') return null
+  if (control.kind === 'icon') {
+    const icon = parseWorkspaceIconValue(raw)
+    return icon === undefined ? null : workspaceIconValue(icon)
+  }
   if (control.kind === 'choice') return control.options.some((option) => option.value === raw) ? raw : null
   const text = raw.trim().replace(/\s+/g, ' ')
   if (text.length === 0 || text.length > control.maxLength) return null
