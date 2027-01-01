@@ -770,13 +770,13 @@ describe('⑨ 실시간', () => {
     // 그 트랜잭션이 끝나면 남의 델타에 `world()` 가 들어온다(전체 `npm test` 에서 한 번 [false, true, false, true, false, 3] —
     // 트랜잭션을 4초 붙들면 늘 난다). 붙들린 동안에는 델타의 위쪽 끝도 묶여 비어 보이므로 "델타가 빈가" 로는 못 기다린다 — 지평이 지금 받은 xid 를 지날 때까지 기다린다
     const mark = BigInt((await query<{ x: string }>(`SELECT pg_current_xact_id()::text AS x`))[0]!.x)
-    for (let i = 0; i < 100 && (await currentChangeHorizon()) <= mark; i++) await sleep(100)
+    for (let i = 0; i < 400 && (await currentChangeHorizon()) <= mark; i++) await sleep(100)
     const rendered = await currentChangeCursor()
     unwrap(await updateView(ned.ctx, mine, { filter: greater(w.score, 15) }))
     assert.equal(reasonOf(await setViewColumn(ned.ctx, mine, w.day, { visible: false })), 'ok')
     // 지평이 다른 검사의 열린 트랜잭션에 묶여 있으면 아직 못 줄 수 있다 — 같은 커서로 다시 묻는다(`view-prune.db.test.ts` ⑥ 과 같다)
     let delta = unwrap(await readRowDelta(ned.ctx, w.ds, mine, rendered))
-    for (let i = 0; i < 40 && !delta.personalChanged; i++) {
+    for (let i = 0; i < 400 && !delta.personalChanged; i++) {
       await sleep(100)
       delta = unwrap(await readRowDelta(ned.ctx, w.ds, mine, rendered))
     }

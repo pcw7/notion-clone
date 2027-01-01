@@ -25,6 +25,7 @@ import {
   matchesName,
   normalizeLibraryQuery,
   normalizeLibraryTab,
+  normalizeVerifiedState,
 } from './library.ts'
 
 type Node = { id: string; title: string; icon: null; kind: 'page' | 'database'; children: Node[] }
@@ -64,6 +65,10 @@ test('⑤ 주소', () => {
   assert.equal(libraryHref('ws', { tab: 'private', q: '회의 노트' }), '/w/ws/library?tab=private&q=%ED%9A%8C%EC%9D%98+%EB%85%B8%ED%8A%B8')
   assert.equal(libraryHref('ws', { tab: 'private', page: 1 }), '/w/ws/library?tab=private', '첫 쪽은 뺀다')
   assert.equal(libraryHref('ws', { tab: 'private', q: '회의', page: 3 }), '/w/ws/library?tab=private&q=%ED%9A%8C%EC%9D%98&page=3')
+  assert.equal(libraryHref('ws', { tab: 'verified', state: null, mine: false }), '/w/ws/library?tab=verified', '모두 · 전체 사람은 뺀다')
+  assert.equal(libraryHref('ws', { tab: 'verified', q: 'a', state: 'soon', mine: true, page: 2 }), '/w/ws/library?tab=verified&q=a&state=soon&mine=1&page=2')
+  assert.equal(normalizeVerifiedState('expired'), 'expired')
+  for (const raw of ['', 'all', 'SOON', undefined]) assert.equal(normalizeVerifiedState(raw), null, String(raw))
   assert.equal(libraryItemHref('ws', { id: 'p', kind: 'page' }), '/w/ws/p')
   assert.equal(libraryItemHref('ws', { id: 'd', kind: 'database' }), '/w/ws/db/d')
 })
