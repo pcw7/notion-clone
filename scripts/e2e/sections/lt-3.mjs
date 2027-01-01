@@ -46,7 +46,9 @@ export default async function run(e2e) {
     const Q = twoWay.property.id
 
     const URL_OF = (row) => `${BASE}/w/${workspaceId}/${row}`
-    const rowCount = () => evaluate(`document.querySelectorAll('[data-testid="layout-tab-row"]').length`)
+    // 탭 안은 데이터베이스 표 그대로다(LT-4)
+    const TAB_ROWS = '[data-testid="layout-tab-panel"] [data-testid="db-table"] tbody tr[data-row-id]'
+    const rowCount = () => evaluate(`document.querySelectorAll('${TAB_ROWS}').length`)
     const edgesFrom = async (property, from) => (await dbQuery(`SELECT to_page_id FROM relation_edge WHERE property_id = $1 AND from_page_id = $2`, [property, from])).map((r) => r.to_page_id)
     const edgesTo = async (property, to) => (await dbQuery(`SELECT from_page_id FROM relation_edge WHERE property_id = $1 AND to_page_id = $2`, [property, to])).map((r) => r.from_page_id)
     const openTab = async (url) => {
@@ -63,7 +65,7 @@ export default async function run(e2e) {
       await evaluate(`document.querySelector('[data-testid="layout-tab-panel"]')?.innerText ?? '없음'`))
     await clickSelector('[data-testid="layout-tab-new-row"]')
     check('★ 누르면 표에 새 행 하나가 곧바로 보인다(빈 상태가 사라진다)',
-      (await waitFor(`document.querySelectorAll('[data-testid="layout-tab-row"]').length === 1`, 15000)) && !(await has('[data-testid="layout-tab-empty"]')),
+      (await waitFor(`document.querySelectorAll('${TAB_ROWS}').length === 1`, 15000)) && !(await has('[data-testid="layout-tab-empty"]')),
       String(await rowCount()))
     const fromQ = await edgesFrom(Q, (await edgesFrom(P, rowA))[0] ?? rowA)
     const madeRows = await edgesFrom(P, rowA)
@@ -76,20 +78,22 @@ export default async function run(e2e) {
     await openTab(URL_OF(rowC))
     await waitFor(`!!document.querySelector('[data-testid="layout-tab-new-row"]')`, 15000)
     await evaluate(`(() => { const b = document.querySelector('[data-testid="layout-tab-new-row"]'); b.click(); b.click() })()`)
-    await waitFor(`document.querySelectorAll('[data-testid="layout-tab-row"]').length >= 1`, 15000)
+    await waitFor(`document.querySelectorAll('${TAB_ROWS}').length >= 1`, 15000)
     await sleep(900)
     check('★ 같은 틱의 두 번 누름은 새 행 하나만 만든다(ref 가 막는다)', (await rowCount()) === 1 && (await edgesFrom(P, rowC)).length === 1, JSON.stringify([await rowCount(), (await edgesFrom(P, rowC)).length]))
 
     // ② B — 사람 · 관계 · 롤업 열
     await openTab(URL_OF(rowB))
-    await waitFor(`document.querySelectorAll('[data-testid="layout-tab-row"]').length === 1`, 15000)
-    const cells = await evaluate(`JSON.stringify([...document.querySelectorAll('[data-testid="layout-tab-row"] td')].map((td) => ({ type: td.dataset.columnType ?? 'name', text: td.innerText.trim() })))`)
+    await waitFor(`document.querySelectorAll('${TAB_ROWS}').length === 1`, 15000)
+    const columns = (await api('GET', `/views/${tasks.defaultViewId}`)).body.view.columns
+    const cells = await evaluate(`JSON.stringify(Object.fromEntries([...document.querySelectorAll('${TAB_ROWS} td[data-property-id]')].map((td) => [td.dataset.propertyId, td.innerText.trim()])))`)
     const parsed = JSON.parse(cells)
-    const textOf = (type) => parsed.filter((c) => c.type === type).map((c) => c.text).join(' | ')
+    const textOf = (id) => parsed[id] ?? ''
+    const idOf = (name) => columns.find((c) => c.name === name)?.propertyId
     check('★ 사람 열은 이름으로 · 관계 열은 제목으로 · 롤업 열은 값으로 보인다',
-      textOf('people').includes(`탭 담당 ${stamp}`) && textOf('relation').includes('새 행 프로젝트 A') && textOf('relation').includes('새 행 프로젝트 B') && textOf('rollup').includes('7'),
+      textOf(who).includes(`탭 담당 ${stamp}`) && textOf(oneWay.property.id).includes('새 행 프로젝트 A') && textOf(twoWay.property.id).includes('새 행 프로젝트 B') && textOf(idOf('프로젝트 규모')).includes('7'),
       cells)
-    check('열은 이름 말고 4개까지다(프로젝트 · 담당 · 참조 · 프로젝트 규모)', parsed.filter((c) => c.type !== 'name').length === 4, cells)
+    check('열은 뷰에 보이는 것 전부다(LT-4)', Object.keys(parsed).length === columns.filter((c) => c.visible).length, cells)
 
     // ③ 대상 표를 읽기만 하는 멤버 — 볼 수는 있고 "+ 새로 만들기" 가 없다 · 서버도 거부한다
     try {
@@ -111,7 +115,7 @@ export default async function run(e2e) {
     await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${projects.id}?peek=${rowA}` })
     await waitFor(`!!document.querySelector('[data-testid="row-peek"] [data-testid="layout-tab"]')`, 20000)
     await clickUntil('[data-testid="row-peek"] [data-testid="layout-tab"]', `!!document.querySelector('[data-testid="row-peek"] [data-testid="layout-tab-panel"]')`, 5, 4000)
-    await waitFor(`document.querySelectorAll('[data-testid="row-peek"] [data-testid="layout-tab-row"]').length >= 1`, 15000)
+    await waitFor(`document.querySelectorAll('[data-testid="row-peek"] ${TAB_ROWS}').length >= 1`, 15000)
     const nextSel = '[data-testid="row-peek"] a[data-testid="peek-next"]'
     const nextTo = (id) => `document.querySelector(${JSON.stringify(nextSel)})?.getAttribute('href')?.includes(${JSON.stringify(id)})`
     const tabRowUrls = () => evaluate(`JSON.stringify(performance.getEntriesByType('resource').map((e) => e.name).filter((n) => /\\/layout\\/tabs\\/[^/]+\\/rows/.test(n)))`)

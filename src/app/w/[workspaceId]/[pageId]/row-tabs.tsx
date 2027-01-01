@@ -16,33 +16,27 @@
  * 이 데이터베이스에 relation 속성이 있으면 작은 "+ 관련 데이터베이스 탭" 단추가 선다(탭 바는 아니다). 모든 쓰기는 목록의 `version` 을 보낸다 — 낡았으면
  * `layout_conflict`: 안내하고 새로 읽는다.
  *
- * 탭 안의 표(LT-3): 열은 이름 + 보이는 속성 4개까지(`tabShownColumns` — 사람 · 파일 · 관계 · 롤업 포함 · 사람 이름 · 관계 제목 · 롤업 값은 행 응답이 싣는다).
- * `+ 새로 만들기` 는 서버가 "만들 수 있다"(`canCreate`)고 답한 사람에게만 서고, 누르면 대상 표에 행을 만들며 현재 행과 잇고(`POST …/rows`) 표를 다시 읽는다 —
- * 같은 틱의 두 번 누름은 ref 로 막는다. 이름은 전체 페이지로 간다(행 페이지 안에는 피크를 여는 자리가 없다 — 정본 [보강 LT-3]).
+ * 탭 안의 표(LT-4 · `tab-table.tsx` — 고를 때 늦게 받는다)는 데이터베이스 화면의 표 그대로다 — 칸을 눌러 바로 고친다. 열은 탭 뷰에 보이는 것 전부.
+ * `+ 새로 만들기` 는 만들 수 있는 사람에게만 서고 대상 표에 행을 만들며 현재 행과 잇는다. 이름의 "열기"는 전체 페이지로 간다.
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import Link from '@/app/link'
+import { lazyPart } from '../lazy-part'
 import type { LayoutTab, LayoutTabList } from '@/lib/database/layout-tab'
-import type { RowJson } from '@/lib/database/http'
-import type { ViewColumn } from '@/lib/database/view-columns'
-import { isCellColumn } from '@/lib/database/view-columns'
-import { readCell } from '@/lib/database/cell-format'
-import { readRelationValue } from '@/lib/database/property-types'
-import { EMPTY_ROLLUP_PAGE, type RollupPage } from '@/lib/database/rollup-functions'
 import {
   moveTab,
   ONE_WAY_REASON,
   relationTabOptions,
   showsTabBar,
   tabFailureMessage,
-  tabShownColumns,
   tabStateNote,
-  TAB_ROWS_DEBOUNCE_MS,
   type RelationTabOption,
 } from '@/lib/database/layout-tab-view'
-import { CellDisplay, RelationChips, RollupDisplay, type PeopleNames, type RelationIcons, type RelationLabels } from '../db/[databaseId]/cell-view'
+
+// `dynamic` 의 `loading` 은 기다림의 경계(Suspense)를 세운다 — 표 안의 편집기(`dynamic`)를 처음 받는 동안 표가 통째로 숨어 칸의 포커스 · 편집이 사라진다.
+// `lazyPart` 는 경계가 없다(데이터베이스 화면의 표와 같다)
+const TabTable = lazyPart(() => import('./tab-table').then((m) => m.TabTable))
 
 /** "내용" 탭의 자리 표시 — 탭 id 는 uuid 라 겹치지 않는다. */
 const CONTENT = 'content'
@@ -182,7 +176,7 @@ export function RowTabs({
     <>
       {bar ? (
         <div className="relative flex flex-col gap-1" data-testid="layout-tabs" data-structure={list.structure}>
-          <div role="tablist" aria-label="관련 데이터베이스" className="flex items-center gap-0.5 overflow-x-auto border-b border-neutral-200 dark:border-neutral-800">
+          <div role="tablist" aria-label="관련 데이터베이스" className="flex items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-neutral-200 dark:border-neutral-800">
             <button
               type="button"
               role="tab"
@@ -570,232 +564,5 @@ function TabBody({
       </div>
     )
   }
-  return <TabRows key={`${tab.id}:${pageId}`} workspaceId={workspaceId} dataSourceId={dataSourceId} tab={tab} pageId={pageId} />
-}
-
-type RowsState =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'error' }
-  | {
-      readonly kind: 'ready'
-      readonly columns: readonly ViewColumn[]
-      readonly rows: readonly RowJson[]
-      readonly hasMore: boolean
-      readonly nextCursor: string | null
-      readonly canCreate: boolean
-      readonly extras: Extras
-    }
-
-/** 행 응답이 싣는 보조 값(`TabRowExtras`) — 더 보기로 붙인 행의 것은 합친다. */
-type Extras = {
-  readonly relationLabels: RelationLabels
-  readonly relationIcons: RelationIcons
-  readonly peopleNames: PeopleNames
-  readonly rollups: RollupPage
-}
-
-function extrasOf(body: Record<string, unknown>): Extras {
-  const rollups = body.rollups as RollupPage | undefined
-  return {
-    relationLabels: (body.relationLabels ?? {}) as RelationLabels,
-    relationIcons: (body.relationIcons ?? {}) as RelationIcons,
-    peopleNames: (body.peopleNames ?? {}) as PeopleNames,
-    rollups: rollups ?? EMPTY_ROLLUP_PAGE,
-  }
-}
-
-function mergeExtras(a: Extras, b: Extras): Extras {
-  return {
-    relationLabels: { ...a.relationLabels, ...b.relationLabels },
-    relationIcons: { ...a.relationIcons, ...b.relationIcons },
-    peopleNames: { ...a.peopleNames, ...b.peopleNames },
-    rollups: { columns: { ...a.rollups.columns, ...b.rollups.columns }, values: { ...a.rollups.values, ...b.rollups.values } },
-  }
-}
-
-/** 탭 안의 표 — 이름(행 페이지 링크) + 탭 뷰에 보이는 속성 몇 개. 이 탭이 고른 동안만 마운트된다(그래서 비활성 탭은 질의하지 않는다). */
-function TabRows({ workspaceId, dataSourceId, tab, pageId }: { workspaceId: string; dataSourceId: string; tab: LayoutTab; pageId: string }) {
-  const [state, setState] = useState<RowsState>({ kind: 'loading' })
-  const [more, setMore] = useState(false)
-  const [reload, setReload] = useState(0)
-  const [createNote, setCreateNote] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
-  // 같은 틱의 두 번 누름은 state(`creating`)가 아직 못 막는다 — ref 가 첫 줄에서 막는다
-  const creatingRef = useRef(false)
-  const moreRef = useRef<AbortController | null>(null)
-  const url = `/api/workspaces/${workspaceId}/data-sources/${dataSourceId}/layout/tabs/${tab.id}/rows`
-
-  useEffect(() => {
-    // 행이 바뀌면(피크의 위 · 아래) 부른 쪽이 `key={pageId}` 로 새로 세운다 — 이전 요청은 끊기고 200ms 뒤에 다시 묻는다(빠르게 넘기는 동안은 묻지 않는다)
-    // 새 행을 만든 뒤의 다시 읽기(`reload` > 0)는 기다리지 않는다 — 방금 한 일이 곧바로 보여야 한다
-    const controller = new AbortController()
-    const timer = setTimeout(
-      () => {
-        void (async () => {
-          try {
-            const res = await fetch(`${url}?currentPageId=${encodeURIComponent(pageId)}`, { signal: controller.signal, cache: 'no-store' })
-            const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
-            if (controller.signal.aborted) return
-            if (!res.ok || body === null) {
-              setState({ kind: 'error' })
-              return
-            }
-            setState({
-              kind: 'ready',
-              columns: (body.columns ?? []) as ViewColumn[],
-              rows: (body.rows ?? []) as RowJson[],
-              hasMore: body.hasMore === true,
-              nextCursor: typeof body.nextCursor === 'string' ? body.nextCursor : null,
-              canCreate: body.canCreate === true,
-              extras: extrasOf(body),
-            })
-          } catch {
-            if (!controller.signal.aborted) setState({ kind: 'error' })
-          }
-        })()
-      },
-      reload === 0 ? TAB_ROWS_DEBOUNCE_MS : 0,
-    )
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-      moreRef.current?.abort()
-    }
-  }, [url, pageId, reload])
-
-  /** `+ 새로 만들기` — 대상 표에 행을 만들며 현재 행과 잇는다(서버가 한 트랜잭션으로) · 끝나면 표를 다시 읽는다. */
-  async function createRow() {
-    if (creatingRef.current) return
-    creatingRef.current = true
-    setCreating(true)
-    setCreateNote(null)
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ currentPageId: pageId }),
-      })
-      if (res.ok) setReload((n) => n + 1)
-      else setCreateNote(res.status === 403 ? '이 데이터베이스에 행을 만들 권한이 없습니다' : '새 행을 만들지 못했습니다')
-    } catch {
-      setCreateNote('새 행을 만들지 못했습니다')
-    } finally {
-      creatingRef.current = false
-      setCreating(false)
-    }
-  }
-
-  async function loadMore() {
-    if (state.kind !== 'ready' || state.nextCursor === null || more) return
-    const controller = new AbortController()
-    moreRef.current = controller
-    setMore(true)
-    try {
-      const res = await fetch(`${url}?currentPageId=${encodeURIComponent(pageId)}&cursor=${encodeURIComponent(state.nextCursor)}`, {
-        signal: controller.signal,
-        cache: 'no-store',
-      })
-      const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
-      if (controller.signal.aborted || !res.ok || body === null) return
-      setState((prev) =>
-        prev.kind === 'ready'
-          ? {
-              ...prev,
-              rows: [...prev.rows, ...((body.rows ?? []) as RowJson[])],
-              hasMore: body.hasMore === true,
-              nextCursor: typeof body.nextCursor === 'string' ? body.nextCursor : null,
-              extras: mergeExtras(prev.extras, extrasOf(body)),
-            }
-          : prev,
-      )
-    } catch {
-      // 끊긴 "더 보기" 는 조용히 — 단추가 그대로 남아 다시 누를 수 있다
-    } finally {
-      setMore(false)
-    }
-  }
-
-  if (state.kind === 'loading') {
-    return (
-      <p className="py-4 text-sm text-neutral-500" data-testid="layout-tab-loading" role="status">
-        불러오는 중…
-      </p>
-    )
-  }
-  if (state.kind === 'error') {
-    return (
-      <p className="py-4 text-sm text-neutral-500" data-testid="layout-tab-error" role="status">
-        이 탭의 행을 읽지 못했습니다
-      </p>
-    )
-  }
-  const newRow = state.canCreate ? (
-    <button type="button" data-testid="layout-tab-new-row" disabled={creating} className={`${SMALL} self-start`} onClick={() => void createRow()}>
-      + 새로 만들기
-    </button>
-  ) : null
-  const note =
-    createNote === null ? null : (
-      <p role="status" data-testid="layout-tab-new-row-notice" className="text-sm text-warning">
-        {createNote}
-      </p>
-    )
-  if (state.rows.length === 0) {
-    return (
-      <div className="flex items-center gap-3 py-4">
-        <p className="text-sm text-neutral-500" data-testid="layout-tab-empty">
-          관련 항목이 없습니다
-        </p>
-        {newRow}
-        {note}
-      </div>
-    )
-  }
-  const shown = tabShownColumns(state.columns)
-  const { extras } = state
-  return (
-    <div className="flex flex-col gap-2">
-      {newRow}
-      {note}
-      <table className="w-full table-fixed border-collapse text-sm" data-testid="layout-tab-rows" data-count={state.rows.length}>
-        <thead>
-          <tr className="text-left text-xs text-neutral-500">
-            <th className="border-b border-neutral-200 px-2 py-1 font-normal dark:border-neutral-800">이름</th>
-            {shown.map((c) => (
-              <th key={c.propertyId} className="border-b border-neutral-200 px-2 py-1 font-normal dark:border-neutral-800">
-                {c.name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {state.rows.map((row) => (
-            <tr key={row.id} data-testid="layout-tab-row" data-row-id={row.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900">
-              <td className="truncate border-b border-neutral-100 px-2 py-1.5 dark:border-neutral-900">
-                <Link href={`/w/${workspaceId}/${row.id}`} data-testid="layout-tab-row-link" className="underline-offset-4 hover:underline">
-                  {row.title === '' ? '제목 없음' : row.title}
-                </Link>
-              </td>
-              {shown.map((c) => (
-                <td key={c.propertyId} className="truncate border-b border-neutral-100 px-2 py-1.5 dark:border-neutral-900" data-column-type={c.type}>
-                  {c.type === 'relation' ? (
-                    <RelationChips value={readRelationValue(row.properties[c.propertyId])} labels={extras.relationLabels} icons={extras.relationIcons} />
-                  ) : c.type === 'rollup' ? (
-                    <RollupDisplay cell={extras.rollups.values[row.id]?.[c.propertyId]} info={extras.rollups.columns[c.propertyId]} look={{ numberFormat: c.numberFormat, showAs: c.showAs }} />
-                  ) : isCellColumn(c) ? (
-                    <CellDisplay value={readCell(c.type, row.properties[c.propertyId])} options={c.options} names={extras.peopleNames} workspaceId={workspaceId} numberFormat={c.numberFormat} showAs={c.showAs} />
-                  ) : null}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {state.hasMore && (
-        <button type="button" data-testid="layout-tab-more" disabled={more} className={`${SMALL} self-start`} onClick={() => void loadMore()}>
-          더 보기
-        </button>
-      )}
-    </div>
-  )
+  return <TabTable key={`${tab.id}:${pageId}`} workspaceId={workspaceId} dataSourceId={dataSourceId} tab={tab} pageId={pageId} />
 }

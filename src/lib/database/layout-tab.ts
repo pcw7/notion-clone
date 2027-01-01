@@ -35,12 +35,14 @@ import { ensureLayout, openForWrite, type LayoutResult } from './layout.ts'
 import { readRelationConfig } from './property-types.ts'
 import { queryRows, readPropertyTypes, type QueriedRow } from './query.ts'
 import { titleFromPlainText } from '../block/page.ts'
-import { tabShownColumns } from './layout-tab-view.ts'
+import { getDatabase, type DatabaseAccess } from './database.ts'
+import { formulaPlanOf, type FormulaPlan } from './formula-plan.ts'
+import { NO_DATABASE_ACCESS } from './linked-access.ts'
 import { loadPeopleNames, peopleIdsOf } from './people.ts'
 import { canViewDataSource, linkRowsIn, loadRelationLabels, relationIdsIn, type RelationLabelSet } from './relation.ts'
 import { computeRollups } from './rollup.ts'
 import { EMPTY_ROLLUP_PAGE, MAX_ROLLUP_ROWS, type RollupPage } from './rollup-functions.ts'
-import { createRowIn } from './row.ts'
+import { createRowIn, type RowSummary } from './row.ts'
 import type { ViewColumn } from './view-columns.ts'
 import { seedViewProperties } from './view.ts'
 import { readView, type ViewDetail } from './view-read.ts'
@@ -490,8 +492,12 @@ export type LayoutTabRows = {
   readonly nextCursor: string | null
   /** 보는 사람이 대상 표에 새 행을 만들 수 있는가(현재 행이 있을 때만) — 화면이 `+ 새로 만들기` 를 보일지. 판정은 만들 때 다시 한다. */
   readonly canCreate: boolean
-  /** 이 쪽의 행에 든 사람 이름 · 관계 제목 · 롤업 값 — 화면이 그리는 열(`tabShownColumns`)에 대해서만, 이 쪽의 행에 대해서만(LT-3). */
+  /** 이 쪽의 행에 든 사람 이름 · 관계 제목 · 롤업 값 — 화면이 그리는 열(뷰에 보이는 열 전부)에 대해서만, 이 쪽의 행에 대해서만(LT-3 · LT-4). */
   readonly extras: TabRowExtras
+  /** 대상 표를 이 사람이 어떻게 여는가(LT-4) — 데이터베이스 화면과 같은 `getDatabase` 의 답. 화면 표시용이다(명령은 서버가 다시 묻는다). */
+  readonly access: DatabaseAccess
+  /** 수식 칸을 계산할 계획(LT-4) — 데이터베이스 화면과 같은 `formulaPlanOf`(숨긴 열까지). */
+  readonly formulaPlan: FormulaPlan
 }
 
 export type TabRowExtras = {
@@ -511,7 +517,7 @@ async function extrasFor(
   columns: readonly ViewColumn[],
   rows: readonly QueriedRow[],
 ): Promise<TabRowExtras> {
-  const shown = tabShownColumns(columns)
+  const shown = columns.filter((c) => c.visible)
   const idsOf = (type: string) => shown.filter((c) => c.type === type).map((c) => c.propertyId)
   const [relationIds, peopleIds, rollupIds] = [idsOf('relation'), idsOf('people'), idsOf('rollup')]
   const relation =
@@ -563,9 +569,11 @@ export async function readLayoutTabRows(
     const view = await readView(tx, tab.view_id, null)
     // `+ 새로 만들기` 를 보일지 — 새 행을 만들 때 묻는 것과 같은 권한(`create_child`)과 현재 행 · 잠금 없는 구조
     const canCreate = currentPageId !== null && (await canCreateIn(tx, ctx, tab.target_ds))
-    return view === null ? null : { tab, counterpartId: diagnosis.counterpartId, view, canCreate }
+    const containerId = await containerOf(tx, ctx, tab.target_ds)
+    return view === null || containerId === null ? null : { tab, counterpartId: diagnosis.counterpartId, view, canCreate, containerId }
   })
   if (gate === null) return fail('not_found')
+  const database = await getDatabase(ctx, gate.containerId)
 
   // 저장된 필터가 무엇이든 자동 조건은 지금의 짝으로 다시 앞에 붙는다(지우지 못한다)
   const auto = autoCondition(gate.counterpartId)
@@ -596,18 +604,26 @@ export async function readLayoutTabRows(
       nextCursor: page.value.nextCursor,
       canCreate: gate.canCreate,
       extras: await extrasFor(ctx, gate.tab.target_ds, gate.view.columns, page.value.rows),
+      access: database.ok ? database.value.access : NO_DATABASE_ACCESS,
+      formulaPlan: formulaPlanOf(gate.view.columns, new Date()),
     },
   } as const
 }
 
-/** 대상 소스에 새 행을 만들 수 있는가 — `createRowIn` 이 묻는 것(주인 데이터베이스의 `create_child`)과 같다. 화면이 버튼을 보일지만 정한다. */
-async function canCreateIn(tx: Tx, ctx: SessionContext, dataSourceId: string): Promise<boolean> {
+/** 데이터 소스의 주인 데이터베이스(살아 있는 것) — 없으면 null. */
+async function containerOf(tx: Tx, ctx: SessionContext, dataSourceId: string): Promise<string | null> {
   const ds = await tx.queryMaybe<{ container_id: string }>(
     `SELECT ds.owner_database_id AS container_id FROM data_source ds JOIN block b ON b.id = ds.owner_database_id
       WHERE ds.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND ds.lifecycle = 'live'`,
     [dataSourceId, ctx.workspaceId],
   )
-  return ds !== null && can(await effectiveCaps(tx, ctx, ds.container_id), 'create_child')
+  return ds?.container_id ?? null
+}
+
+/** 대상 소스에 새 행을 만들 수 있는가 — `createRowIn` 이 묻는 것(주인 데이터베이스의 `create_child`)과 같다. 화면이 버튼을 보일지만 정한다. */
+async function canCreateIn(tx: Tx, ctx: SessionContext, dataSourceId: string): Promise<boolean> {
+  const containerId = await containerOf(tx, ctx, dataSourceId)
+  return containerId !== null && can(await effectiveCaps(tx, ctx, containerId), 'create_child')
 }
 
 /**
@@ -623,7 +639,7 @@ export async function createLayoutTabRow(
   dataSourceId: string,
   tabId: string,
   input: { readonly currentPageId: string; readonly title?: unknown },
-): Promise<LayoutTabResult<{ readonly rowId: string }>> {
+): Promise<LayoutTabResult<{ readonly rowId: string; readonly row: RowSummary }>> {
   if (!isUuid(dataSourceId) || !isUuid(tabId) || !isUuid(input.currentPageId)) return fail('not_found')
   return withCommandTransaction(async (tx) => {
     if (!(await canViewDataSource(tx, ctx, dataSourceId))) return fail('not_found')
@@ -656,6 +672,7 @@ export async function createLayoutTabRow(
     }
     const linked = await linkRowsIn(tx, ctx, created.value.id, diagnosis.counterpartId, [input.currentPageId], [], null)
     if (!linked.ok) return fail(linked.reason === 'forbidden' ? 'forbidden' : linked.reason === 'not_found' ? 'not_found' : 'invalid_tab')
-    return { ok: true, value: { rowId: created.value.id } } as const
+    // 이은 뒤의 행 — 화면(LT-4)이 표에 바로 끼운다
+    return { ok: true, value: { rowId: created.value.id, row: linked.value } } as const
   })
 }
