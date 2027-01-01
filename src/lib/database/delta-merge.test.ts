@@ -381,6 +381,29 @@ describe('⑧ 편집 중인 행(RT-4)', () => {
     assert.deepEqual(ids(skipped.rows), ['a', 'n', 'h', 'b'])
   })
 
+  test('★ 붙든 행과 그 아래 행이 한 델타에 오면 아래 행은 아래에 남는다 — 위로 올라오면 Enter 가 아래 칸으로 못 간다(FX-39)', () => {
+    // 서버 · 화면 모두 h n — 첫 행을 고치는 사이 그 행의 앞선 저장과 둘째 행의 만들기가 함께 왔다
+    const first = merge(list('h', 'n'), [up('h', null, 'n'), up('n', 'h', null)], hold('h'))
+    assert.ok(first.ok)
+    assert.deepEqual(ids(first.rows), ['h', 'n'])
+    // 앞뒤가 모두 바뀌었다 — 붙든 행을 가운데 두고 갈라 선다(서버 · 화면: a m h n b)
+    const both = merge(list('a', 'm', 'h', 'n', 'b'), [up('m', 'a', 'h'), up('h', 'm', 'n'), up('n', 'h', 'b')], hold('h'))
+    assert.ok(both.ok)
+    assert.deepEqual(ids(both.rows), ['a', 'm', 'h', 'n', 'b'])
+    // 새 행이 붙든 행 바로 아래에 섰다(화면 a h b · 서버 a h n b)
+    const added = merge(list('a', 'h', 'b'), [up('h', 'a', 'n'), up('n', 'h', 'b')], hold('h'))
+    assert.ok(added.ok)
+    assert.deepEqual(ids(added.rows), ['a', 'h', 'n', 'b'])
+    // 앞에 선 행은 그대로 앞에(화면 h b · 서버 n h b)
+    const above = merge(list('h', 'b'), [up('n', null, 'h'), up('h', 'n', 'b')], hold('h'))
+    assert.ok(above.ok)
+    assert.deepEqual(ids(above.rows), ['n', 'h', 'b'])
+    // 조건 밖으로 남긴 행이 사이에 있어도 같다(화면 a x h b · x 는 조건 밖)
+    const past = merge(list('a', 'x', 'h', 'b'), [up('h', 'a', 'n'), up('n', 'h', 'b')], { ...hold('h'), outside: new Set(['x']) })
+    assert.ok(past.ok)
+    assert.deepEqual(ids(past.rows), ['a', 'x', 'h', 'n', 'b'])
+  })
+
   test('★ 떠 있는 행이 이번 델타에 없는데 남의 이웃이 그 행이면 → 다시 읽는다(서버의 그 자리를 모른다)', () => {
     assert.deepEqual(merge(list('a', 'h', 'b'), [up('n', 'h', 'b')], hold('h', true)), { ok: false, reason: 'stale' })
     // 떠 있지 않으면 화면의 자리가 서버의 자리다 — 그대로 이웃으로 센다

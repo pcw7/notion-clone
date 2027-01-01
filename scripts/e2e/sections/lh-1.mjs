@@ -289,7 +289,8 @@ export default async function run(e2e) {
       await saveBody(row, { blocks: [block(ids.plain.replace(/^./, '0'), [linkRun('피크 안의 링크', LONG)])] })
       const inPeek = `${inBlock(ids.plain.replace(/^./, '0'))} a`
       await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/db/${db.id}?peek=${row}` })
-      await waitFor(`!!document.querySelector(${JSON.stringify(inPeek)})`, 20000)
+      // 협업이 붙으며 본문이 다시 서는 사이에 재지 않는다 — 전체 판에서 링크가 없는 순간을 만났다(FX-39)
+      await waitFor(`!!document.querySelector(${JSON.stringify(inPeek)}) && document.querySelector('section[aria-label="본문"]')?.getAttribute('data-online') === 'true'`, 20000)
       await waitHydrated('.blk-editor')
       await sleep(500)
       await away()
