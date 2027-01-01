@@ -1,5 +1,5 @@
 /**
- * 파일 가져오기 — 마크다운 · 평문 파일 · ZIP 을 페이지로 (잔여 묶음 8m-1 · 8m-2a · 8m-2b · F-09-12)
+ * 파일 가져오기 — 마크다운 · 평문 · HTML · Word 파일 · ZIP 을 페이지로 (잔여 묶음 8m-1 · 8m-2a · 8m-2b · F-09-12)
  *
  * 정본: 00-canonical-data-model.md §3.4 [보강] 가져오기 ① ~ ⑧ · 09-api-integrations.md F-09-12
  *
@@ -9,7 +9,7 @@
  * 그 밖의 파일 하나가 페이지 하나다. 본문은 `markdown.ts` 가 만든 문서를 **본문 세션**(`block/fresh-pages.ts` — 여러 페이지를 한 번에 쓰는 길 하나 ·
  * 복제와 같다)으로 쓴다.
  *
- *   · 낱 파일(`importFiles`) — `.md` · `.markdown` · `.txt` · `.html` · `.htm`(`html.ts` · [보강 HI-1]) · 한 번에 스물 · 파일마다 요금제의 크기(`import.max_bytes`) · **전부이거나
+ *   · 낱 파일(`importFiles`) — `.md` · `.markdown` · `.txt` · `.html` · `.htm`(`html.ts` · [보강 HI-1]) · `.docx`(`docx.ts` · [보강 WD-1]) · 한 번에 스물 · 파일마다 요금제의 크기(`import.max_bytes`) · **전부이거나
  *     아무것도**(파일 하나라도 거부되면 아무 페이지도 남지 않는다)
  *   · ZIP(`importZip` · 8m-2a) — ZIP 자체가 요금제의 크기 안 · 풀린 크기의 합은 그 열 배(그리고 500 MiB)까지 · 항목 천 · 페이지 오백. 폴더 계층이
  *     페이지 나무가 된다(`zip-tree.ts`). **부분 성공** — 항목 하나의 문제(안전하지 않은 경로 · 암호 · 깨짐 · 가져올 수 없는 형식 · 같은 이름 ·
@@ -42,6 +42,7 @@ import { MAX_FILENAME_BYTES, sniffImageMime, validateUpload, type AllowedMime } 
 import { MAX_CSV_CELLS, MAX_CSV_ROWS, planCsv, writeCsvDatabase, type CsvFailure, type CsvPlan } from './csv-database.ts'
 import { pairRowFiles, type PairedRows } from './csv-row-files.ts'
 import type { CsvColumnType } from './csv-types.ts'
+import type { DocxBudget, DocxFailure, docxToDoc } from './docx.ts'
 import { emptyImportLosses, type ImportedDoc, type ImportLinks, type ImportLosses } from './doc-build.ts'
 import { htmlToDoc, isTableDocument } from './html.ts'
 import { importKindOf, titleFromFileName, titleFromStem } from './kinds.ts'
@@ -83,13 +84,17 @@ export type ImportFailure =
   | 'invalid_zip'
   /** 페이지 깊이 상한. */
   | 'too_deep'
-  /** 파일 하나의 본문이 페이지의 크기 상한(DS-1)을 넘는다. */
+  /** 파일 하나의 본문이 페이지의 크기 상한(DS-1)을 넘는다 · Word 문서의 풀린 크기 · XML 의 상한도 이 말이다. */
   | 'doc_too_large'
+  /** Word 문서로 읽을 수 없다 · 암호가 걸렸거나 옛 형식(.doc)이다([보강 WD-1]). */
+  | Exclude<DocxFailure, 'docx_too_large'>
 
 export type ImportSkipReason =
   | ZipSkipReason
   | TreeIgnoreReason
   | 'invalid_encoding'
+  /** 읽을 수 없는 Word 문서([보강 WD-1]) — 글을 읽을 수 없는 파일처럼 빈 페이지로 남는다. */
+  | DocxFailure
   /** 데이터베이스로 읽을 수 없는 CSV(ZC-1) — 따옴표 · 칸의 길이 · 열의 수. */
   | 'invalid_csv'
   | 'value_too_long'
@@ -137,12 +142,48 @@ function addLosses(into: ImportLosses, from: ImportLosses): void {
 
 const fail = (reason: ImportFailure, extra: { file?: string; limit?: number } = {}) => ({ ok: false, reason, ...extra }) as const
 
-/** 글로 읽어(`text-decode.ts`) 문서로 — 글로 읽을 수 없으면 null. `links` 는 ZIP 안의 상대 주소를 푼다(마크다운 · HTML). */
-function parseFile(name: string, bytes: Uint8Array, links: ImportLinks | null = null): ImportedDoc | null {
+/** Word 문서의 그림 하나 — 본문과 같은 트랜잭션에서 저장한다. */
+type DocxImage = { readonly id: string; readonly bytes: Uint8Array; readonly mime: AllowedMime; readonly originalName: string | null }
+/** Word 가져오기의 한 요청 몫 — 변환기 · 상한 · 본문이 쓰기로 한 그림. */
+type Word = { readonly toDoc: typeof docxToDoc; readonly budget: DocxBudget; readonly images: DocxImage[] }
+
+/** 이름들에 Word 문서가 있을 때만 변환기(XML 해석기)를 받는다. */
+async function wordFor(names: readonly string[], limit: number | null): Promise<Word | null> {
+  if (!names.some((name) => importKindOf(name) === 'docx')) return null
+  const { docxToDoc, docxBudget } = await import('./docx.ts')
+  const budget = docxBudget(limit === null ? ZIP_ABSOLUTE_BYTES : Math.min(ZIP_ABSOLUTE_BYTES, limit * ZIP_EXPANSION))
+  return { toDoc: docxToDoc, budget, images: [] }
+}
+
+/**
+ * 파일 하나 → 문서. 글로 읽을 수 없거나(`text-decode.ts`) Word 문서로 읽을 수 없으면 그 까닭. `links` 는 ZIP 안의 상대 주소를 푼다
+ * (마크다운 · HTML · Word 의 링크).
+ */
+function parseFile(
+  name: string,
+  bytes: Uint8Array,
+  word: Word | null,
+  links: ImportLinks | null = null,
+): ImportedDoc | DocxFailure | 'invalid_encoding' {
+  const kind = importKindOf(name)
+  if (kind === 'docx') {
+    const made = word!.toDoc(
+      bytes,
+      word!.budget,
+      (image, path) => {
+        const check = checkImage({ path, bytes: image })
+        if (!check.ok) return null
+        const id = randomUUID()
+        word!.images.push({ id, bytes: image, mime: check.mime, originalName: assetName(path) })
+        return id
+      },
+      links?.page,
+    )
+    return made.ok ? made.doc : made.reason
+  }
   // NUL 은 `\uFFFD` 로 — CommonMark 의 규칙이고, 데이터베이스가 NUL 을 담지 못한다
   const text = decodeText(bytes)?.replaceAll('\u0000', '\uFFFD') ?? null
-  if (text === null) return null
-  const kind = importKindOf(name)
+  if (text === null) return 'invalid_encoding'
   if (kind === 'html') return htmlToDoc(text, links)
   return kind === 'markdown' ? markdownToDoc(text, links) : textToDoc(text)
 }
@@ -209,52 +250,68 @@ export async function importFiles(
     if (kind === null || kind === 'zip') return fail('unsupported_type', { file: file.name })
   }
 
-  return withCommandTransaction((tx) =>
-    placing(async () => {
-      const limit = await entitlement(ctx.workspaceId, 'import.max_bytes', tx)
-      // 모든 파일을 먼저 읽는다 — 하나라도 거부되면 아무것도 쓰기 전이다
-      const parsed: ({ file: ImportFile } & ({ result: ImportedDoc } | { csv: CsvPlan }))[] = []
-      let csvRows = 0
-      let csvCells = 0
-      for (const file of files) {
-        if (limit !== null && file.bytes.byteLength > limit) return fail('too_large', { file: file.name, limit })
-        if (importKindOf(file.name) === 'csv') {
-          const planned = planCsv(file.name, file.bytes, target.timeZone)
-          if (!planned.ok) return fail(planned.reason, { file: file.name, ...(planned.limit === undefined ? {} : { limit: planned.limit }) })
-          // 행 · 칸의 상한은 한 요청의 합에도 건다 — 파일 스물이 한 트랜잭션이다
-          csvRows += planned.plan.rows.length
-          csvCells += planned.plan.cells
-          if (csvRows > MAX_CSV_ROWS) return fail('too_many_rows', { file: file.name, limit: MAX_CSV_ROWS })
-          if (csvCells > MAX_CSV_CELLS) return fail('too_many_cells', { file: file.name, limit: MAX_CSV_CELLS })
-          parsed.push({ file, csv: planned.plan })
-          continue
-        }
-        const result = parseFile(file.name, file.bytes)
-        if (result === null) return fail('invalid_encoding', { file: file.name })
-        parsed.push({ file, result })
+  // 모든 파일을 먼저 읽는다 — 하나라도 거부되면 아무것도 쓰기 전이고, 읽는 동안(큰 Word 문서는 몇 초) 트랜잭션을 붙들지 않는다
+  const limit = await entitlement(ctx.workspaceId, 'import.max_bytes')
+  const word = await wordFor(files.map((f) => f.name), limit)
+  const parsed: ({ file: ImportFile } & ({ result: ImportedDoc; images: readonly DocxImage[] } | { csv: CsvPlan }))[] = []
+  let csvRows = 0
+  let csvCells = 0
+  for (const file of files) {
+    if (limit !== null && file.bytes.byteLength > limit) return fail('too_large', { file: file.name, limit })
+    if (importKindOf(file.name) === 'csv') {
+      const planned = planCsv(file.name, file.bytes, target.timeZone)
+      if (!planned.ok) return fail(planned.reason, { file: file.name, ...(planned.limit === undefined ? {} : { limit: planned.limit }) })
+      // 행 · 칸의 상한은 한 요청의 합에도 건다 — 파일 스물이 한 트랜잭션이다
+      csvRows += planned.plan.rows.length
+      csvCells += planned.plan.cells
+      if (csvRows > MAX_CSV_ROWS) return fail('too_many_rows', { file: file.name, limit: MAX_CSV_ROWS })
+      if (csvCells > MAX_CSV_CELLS) return fail('too_many_cells', { file: file.name, limit: MAX_CSV_CELLS })
+      parsed.push({ file, csv: planned.plan })
+      continue
+    }
+    const result = parseFile(file.name, file.bytes, word)
+    if (typeof result === 'string') return fail(result === 'docx_too_large' ? 'doc_too_large' : result, { file: file.name })
+    parsed.push({ file, result, images: word?.images.splice(0) ?? [] })
+  }
+  return storing((stored) => withCommandTransaction((tx) => placing(() => withFreshPages(tx, ctx, async (fresh) => {
+    const pages: ImportedPage[] = []
+    const losses = emptyImportLosses()
+    for (const item of parsed) {
+      const source = item.file.name
+      if ('csv' in item) {
+        const made = await writeCsvDatabase(tx, ctx, item.csv, titleFromFileName(source), parentId)
+        if (!made.ok) return fail(made.reason)
+        pages.push({ id: made.id, title: made.name, source, losses: emptyImportLosses(), database: summaryOf(item.csv) })
+        continue
       }
-      return withFreshPages(tx, ctx, async (fresh) => {
-        const pages: ImportedPage[] = []
-        const losses = emptyImportLosses()
-        for (const item of parsed) {
-          const source = item.file.name
-          if ('csv' in item) {
-            const made = await writeCsvDatabase(tx, ctx, item.csv, titleFromFileName(source), parentId)
-            if (!made.ok) return fail(made.reason)
-            pages.push({ id: made.id, title: made.name, source, losses: emptyImportLosses(), database: summaryOf(item.csv) })
-            continue
-          }
-          const title = item.result.title ?? titleFromFileName(source)
-          const id = randomUUID()
-          await placePages(fresh, [{ id, parentId, title }])
-          if (item.result.doc.blocks.length > 0) await writeBody(fresh, id, item.result.doc, source)
-          addLosses(losses, item.result.losses)
-          pages.push({ id, title, source, losses: item.result.losses })
-        }
-        return { ok: true, value: { pages, losses, skipped: [] } } as const
-      })
-    }),
-  )
+      const title = item.result.title ?? titleFromFileName(source)
+      const id = randomUUID()
+      await placePages(fresh, [{ id, parentId, title }])
+      await storeImages(tx, ctx, item.images, stored)
+      if (item.result.doc.blocks.length > 0) await writeBody(fresh, id, item.result.doc, source)
+      addLosses(losses, item.result.losses)
+      pages.push({ id, title, source, losses: item.result.losses })
+    }
+    return { ok: true, value: { pages, losses, skipped: [] } } as const
+  }))))
+}
+
+/** Word 문서의 그림 — 같은 트랜잭션의 파일 행(ref_count 는 본문의 투영이 올린다). */
+async function storeImages(tx: Tx, ctx: SessionContext, images: readonly DocxImage[], stored: string[]): Promise<void> {
+  for (const image of images) await storeFileIn(tx, ctx, image, stored)
+}
+
+/** 되돌려지면(거부 · 오류) 그 안에서 저장한 객체를 지운다. */
+async function storing(run: (stored: string[]) => Promise<ImportResult>): Promise<ImportResult> {
+  const stored: string[] = []
+  try {
+    const result = await run(stored)
+    if (!result.ok) await discardStoredObjects(stored)
+    return result
+  } catch (e) {
+    await discardStoredObjects(stored)
+    throw e
+  }
 }
 
 /** 화면이 말할 것 — 행 수와 알아본 유형(글 · 제목은 세지 않는다)의 열 수. */
@@ -304,17 +361,9 @@ export async function importZip(
   const parentId = target.parentPageId ?? null
   if (parentId !== null && !isUuid(parentId)) return fail('not_found')
 
-  const stored: string[] = []
-  try {
-    const result = await withCommandTransaction((tx) =>
-      placing(() => withFreshPages(tx, ctx, (fresh) => importZipIn(tx, ctx, fresh, zip, parentId, stored, target.timeZone))),
-    )
-    if (!result.ok) await discardStoredObjects(stored)
-    return result
-  } catch (e) {
-    await discardStoredObjects(stored)
-    throw e
-  }
+  return storing((stored) =>
+    withCommandTransaction((tx) => placing(() => withFreshPages(tx, ctx, (fresh) => importZipIn(tx, ctx, fresh, zip, parentId, stored, target.timeZone)))),
+  )
 }
 
 async function importZipIn(
@@ -442,13 +491,15 @@ async function importZipIn(
       return asset.fileId
     },
   })
+  const word = await wordFor(order.flatMap((item) => (item.node.file === null ? [] : [item.node.file.path])), limit)
   const plans = order.map((item) => {
     const { node, id } = item
     let parsed: ImportedDoc | null = null
     if (node.file !== null) {
       const children = new Set((childrenOf.get(id) ?? []).map((c) => c.id))
-      parsed = parseFile(node.file.path, node.file.bytes, linksFrom(node.file.path, children))
-      if (parsed === null) skipped.push({ path: node.file.path, reason: 'invalid_encoding' })
+      const made = parseFile(node.file.path, node.file.bytes, word, linksFrom(node.file.path, children))
+      if (typeof made === 'string') skipped.push({ path: node.file.path, reason: made })
+      else parsed = made
     }
     const title =
       parsed?.title ?? (node.file !== null ? titleFromFileName(node.file.path) : titleFromStem(node.name))
@@ -521,7 +572,9 @@ async function importZipIn(
     await storeFileIn(tx, ctx, { id: asset.fileId, bytes: asset.entry.bytes, mime: asset.check.mime, originalName: assetName(asset.entry.path) }, stored)
   }
 
-  // ⑤ 본문 — 본문이 세운 참조 다음에, 언급되지 않은 하위를 ZIP 의 순서로 끝에 둔다(하위마다 참조가 정확히 하나 — 빠지면 투영이 휴지통으로 보낸다).
+  await storeImages(tx, ctx, word?.images ?? [], stored)
+
+  // ⑤ 본문 —본문이 세운 참조 다음에, 언급되지 않은 하위를 ZIP 의 순서로 끝에 둔다(하위마다 참조가 정확히 하나 — 빠지면 투영이 휴지통으로 보낸다).
   const pages: ImportedPage[] = []
   const losses = emptyImportLosses()
   const writeWithChildren = async (pageId: string, blocks: readonly EditorBlock[], pageRefs: readonly string[], source: string) => {

@@ -23,6 +23,13 @@ export type ImportLosses = {
   html: number
   /** HTML 파일의 끼워 넣은 화면 · 입력칸 — 하나도 없으면 칸이 없다([보강 HI-1]). */
   embeds?: number
+  /** Word 문서의 주석 · 변경 내역 · 머리글과 바닥글 · 글상자 · 도형 · 수식([보강 WD-1]) — 없으면 칸이 없다. */
+  comments?: number
+  revisions?: number
+  headers?: number
+  textboxes?: number
+  shapes?: number
+  equations?: number
   /** 이미지 — 로컬 경로 · 글자 안의 이미지(외부 주소만 블록이 된다). */
   images: number
   /** 링크 — http · https · mailto 가 아닌 주소는 글자만 남겼다. */
