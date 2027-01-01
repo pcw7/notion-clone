@@ -44,17 +44,10 @@ import { aiResultText, aiSourceLines, aiTextHash, findBlockIn, readAiBlock } fro
 import { expandSyncedForReader } from './synced-source.ts'
 import type { AiCompleteOptions } from './complete-http.ts'
 import { maxOutputChars, readAiConfig, type AiConfig } from './config.ts'
-import { AiProviderError, openChatStream, type ChatMessage, type ChatStreamEvent } from './provider.ts'
-import { aiFailureStatus, aiProviderFailureError, aiProviderFailureStatus } from './request.ts'
-import type { TokenUsage } from './sse.ts'
-import { aiEntryFor, aiQuotaViewFor, finishAiResponse, reserveAiResponse, type AiOutcome } from './usage.ts'
-
-const SSE_HEADERS = {
-  'content-type': 'text/event-stream; charset=utf-8',
-  'cache-control': 'no-cache, no-transform',
-  connection: 'keep-alive',
-  'x-accel-buffering': 'no',
-} as const
+import { openChatStream, type ChatMessage, type ChatStreamEvent } from './provider.ts'
+import { aiFailureStatus, aiProviderFailureError } from './request.ts'
+import { closeOnce, emptyAnswer, failureOf, gateRefusal, linkAbort, providerRefusal, pumpAnswer, sseResponse } from './stream-http.ts'
+import { aiEntryFor, aiQuotaViewFor, reserveAiResponse } from './usage.ts'
 
 export type AiBlockRefusal =
   | 'ai_unavailable'
@@ -162,8 +155,6 @@ async function writeResult(
   })
 }
 
-const failureOf = (e: unknown): AiProviderError => (e instanceof AiProviderError ? e : new AiProviderError('network'))
-
 /** 만든다(머리말) — 거부는 JSON · 통과하면 SSE. */
 export async function aiBlockResponse(ctx: SessionContext, raw: unknown, signal: AbortSignal, options: AiCompleteOptions = {}): Promise<Response> {
   const config = options.config === undefined ? readAiConfig() : options.config
@@ -177,33 +168,10 @@ export async function aiBlockResponse(ctx: SessionContext, raw: unknown, signal:
 
   // 예약 — 공급자를 부르기 전에(절대 제약 2 · 게이트가 스위치 · 권한 · 잠금 · 한도를 한 트랜잭션에서 다시 본다)
   const reserved = await reserveAiResponse(ctx, { feature: 'block', pageId: input.pageId }, { config, now: clock() })
-  if (!reserved.ok) {
-    if (reserved.reason !== 'ai_limit_reached') return Response.json({ ok: false, error: reserved.reason }, { status: aiFailureStatus(reserved.reason) })
-    const retryAfter = reserved.resetsAt === null ? null : Math.max(1, Math.ceil((Date.parse(reserved.resetsAt) - clock().getTime()) / 1000))
-    return Response.json(
-      { ok: false, error: 'ai_limit_reached', limit: reserved.limit, resetsAt: reserved.resetsAt },
-      { status: 429, headers: retryAfter === null ? undefined : { 'retry-after': String(retryAfter) } },
-    )
-  }
-  const reservationId = reserved.reservation.id
+  if (!reserved.ok) return gateRefusal(reserved, clock)
 
-  const stop = new AbortController()
-  const onAbort = () => stop.abort()
-  if (signal.aborted) stop.abort()
-  else signal.addEventListener('abort', onAbort, { once: true })
-
-  let finished = false
-  const finish = async (outcome: AiOutcome, usage: TokenUsage | null) => {
-    if (finished) return
-    finished = true
-    signal.removeEventListener('abort', onAbort)
-    try {
-      await finishAiResponse(reservationId, outcome, usage, clock())
-    } catch (e) {
-      // 닫지 못한 예약은 `reserved` 로 남아 셈에 든다(닫힌 쪽으로 실패한다)
-      console.error(`[ai] AI 블록 예약 ${reservationId} 을 닫지 못했다: ${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
+  const { stop, unlink } = linkAbort(signal)
+  const finish = closeOnce(reserved.reservation.id, clock, unlink, 'AI 블록 예약')
 
   let events: AsyncGenerator<ChatStreamEvent, void, undefined>
   try {
@@ -212,95 +180,42 @@ export async function aiBlockResponse(ctx: SessionContext, raw: unknown, signal:
   } catch (e) {
     const failure = failureOf(e)
     await finish(failure.reason === 'aborted' ? 'stopped' : 'failed', null)
-    if (failure.reason !== 'aborted') console.warn(`[ai] 공급자가 거절했다(AI 블록): ${failure.reason}${failure.status === null ? '' : ` (${failure.status})`}`)
-    const error = aiProviderFailureError(failure.reason)
-    const retryAfter = failure.retryAfterSeconds
-    return Response.json(
-      error === 'ai_busy' ? { ok: false, error, retryAfter } : { ok: false, error, reason: failure.reason },
-      { status: aiProviderFailureStatus(failure.reason), headers: retryAfter === null ? undefined : { 'retry-after': String(retryAfter) } },
-    )
+    return providerRefusal(failure, '(AI 블록)')
   }
 
-  const encoder = new TextEncoder()
   const cap = maxOutputChars(config)
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let open = true
-      const write = (event: string, data: unknown) => {
-        if (!open) return
-        try {
-          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
-        } catch {
-          open = false
-        }
+  return sseResponse(stop, async (write) => {
+    const answer = emptyAnswer()
+    try {
+      await pumpAnswer(events, cap, answer, write)
+    } catch (e) {
+      const failure = failureOf(e)
+      if (failure.reason === 'aborted') {
+        await finish('stopped', answer.usage)
+      } else {
+        await finish('failed', null)
+        console.warn(`[ai] 공급자가 도중에 실패했다(AI 블록): ${failure.reason}`)
+        write('error', { error: aiProviderFailureError(failure.reason), reason: failure.reason, retryAfter: failure.retryAfterSeconds })
       }
-      let answer = ''
-      let truncated = false
-      let usage: TokenUsage | null = null
-      try {
-        let received = false
-        try {
-          for await (const event of events) {
-            if (event.type === 'end') {
-              usage = event.usage
-              if (event.finishReason === 'length') truncated = true
-              break
-            }
-            // 출력 상한 — 남은 자리만 받고 끊는다(받은 데까지가 답이다)
-            const room = cap - answer.length
-            const text = event.text.length > room ? event.text.slice(0, room) : event.text
-            if (text !== '') {
-              write('delta', { text })
-              answer += text
-            }
-            if (event.text.length > room) {
-              truncated = true
-              break
-            }
-          }
-          received = true
-        } catch (e) {
-          const failure = failureOf(e)
-          if (failure.reason === 'aborted') {
-            await finish('stopped', usage)
-          } else {
-            await finish('failed', null)
-            console.warn(`[ai] 공급자가 도중에 실패했다(AI 블록): ${failure.reason}`)
-            write('error', { error: aiProviderFailureError(failure.reason), reason: failure.reason, retryAfter: failure.retryAfterSeconds })
-          }
-        }
-        if (!received) return
-        await finish('completed', usage)
+      return
+    }
+    await finish('completed', answer.usage)
 
-        // 다 받았다 — 서버가 쓴다(사람이 그사이 끊어도 받은 답은 쓴다 · 셈에 들었다)
-        const generatedAt = clock().toISOString()
-        let outcome: WriteOutcome
-        try {
-          outcome = await writeResult(ctx, input.pageId, input.blockId, aiBlockResultBlocks(answer, kind), { generatedAt, sourceHash })
-        } catch (e) {
-          console.error(`[ai] AI 블록의 결과를 쓰지 못했다: ${e instanceof Error ? e.message : String(e)}`)
-          write('error', { error: 'write_failed' })
-          return
-        }
-        if (outcome !== 'ok') {
-          write('error', { error: outcome })
-          return
-        }
-        const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
-        write('done', { status: 'completed', truncated, generatedAt, usage, remaining: quota?.remaining ?? null, quota })
-      } finally {
-        open = false
-        try {
-          controller.close()
-        } catch {
-          // 이미 닫혔다(받는 쪽이 끊었다)
-        }
-      }
-    },
-    cancel() {
-      stop.abort()
-    },
+    // 다 받았다 — 서버가 쓴다(사람이 그사이 끊어도 받은 답은 쓴다 · 셈에 들었다)
+    const generatedAt = clock().toISOString()
+    let outcome: WriteOutcome
+    try {
+      outcome = await writeResult(ctx, input.pageId, input.blockId, aiBlockResultBlocks(answer.text, kind), { generatedAt, sourceHash })
+    } catch (e) {
+      console.error(`[ai] AI 블록의 결과를 쓰지 못했다: ${e instanceof Error ? e.message : String(e)}`)
+      write('error', { error: 'write_failed' })
+      return
+    }
+    if (outcome !== 'ok') {
+      write('error', { error: outcome })
+      return
+    }
+    const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
+    write('done', { status: 'completed', truncated: answer.truncated, generatedAt, usage: answer.usage, remaining: quota?.remaining ?? null, quota })
   })
-
-  return new Response(stream, { headers: SSE_HEADERS })
 }

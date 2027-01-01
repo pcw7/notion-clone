@@ -80,25 +80,17 @@ import {
 } from './chat-store.ts'
 import type { AiCompleteOptions } from './complete-http.ts'
 import { maxOutputChars, readAiConfig, type AiConfig } from './config.ts'
-import { AiProviderError, openChatStream, type ChatStreamEvent } from './provider.ts'
-import { aiFailureStatus, aiProviderFailureError, aiProviderFailureStatus } from './request.ts'
+import { openChatStream, type ChatStreamEvent } from './provider.ts'
+import { aiFailureStatus, aiProviderFailureError } from './request.ts'
 import { expandResearchQueries, researchQueries, researchQueryLabels, researchTerms } from './research.ts'
 import type { TokenUsage } from './sse.ts'
-import { aiQuotaViewFor, canUseAi, finishAiResponse, peekAiLimit, reserveAiResponse, type AiGateRefusal, type AiOutcome } from './usage.ts'
+import { closeOnce, emptyAnswer, failureOf, gateRefusal, linkAbort, providerRefusal, pumpAnswer, SSE_HEADERS, sseResponse } from './stream-http.ts'
+import { aiQuotaViewFor, canUseAi, finishAiResponse, peekAiLimit, reserveAiResponse, type AiOutcome } from './usage.ts'
 
 /** 채팅 한 턴의 선택 사항 — 조사(RS-1)의 시간 상한은 시험이 줄인다(진짜는 10초 · 30초). */
 export type ChatHttpOptions = AiCompleteOptions & {
   readonly research?: { readonly expandMs?: number; readonly totalMs?: number }
 }
-
-const SSE_HEADERS = {
-  'content-type': 'text/event-stream; charset=utf-8',
-  'cache-control': 'no-cache, no-transform',
-  connection: 'keep-alive',
-  'x-accel-buffering': 'no',
-} as const
-
-const failureOf = (e: unknown): AiProviderError => (e instanceof AiProviderError ? e : new AiProviderError('network'))
 
 /** 그림의 `data:` 주소(FI-3) — MIME 은 올릴 때 내용으로 가린 형식에서(브라우저가 말한 것이 아니다). */
 export const chatImageDataUrl = (format: ChatImageFormat, bytes: Uint8Array): string =>
@@ -167,16 +159,6 @@ async function noSourcesResponse(
   ])
 }
 
-/** 예약이 거부됐을 때의 JSON 응답 — 한도면 429 + `Retry-After`. */
-function gateRefusal(reserved: AiGateRefusal, clock: () => Date): Response {
-  if (reserved.reason !== 'ai_limit_reached') return refuse(reserved.reason)
-  const retryAfter = reserved.resetsAt === null ? null : Math.max(1, Math.ceil((Date.parse(reserved.resetsAt) - clock().getTime()) / 1000))
-  return Response.json(
-    { ok: false, error: 'ai_limit_reached', limit: reserved.limit, resetsAt: reserved.resetsAt },
-    { status: 429, headers: retryAfter === null ? undefined : { 'retry-after': String(retryAfter) } },
-  )
-}
-
 export async function aiChatResponse(ctx: SessionContext, body: unknown, signal: AbortSignal, options: ChatHttpOptions = {}): Promise<Response> {
   const config = options.config === undefined ? readAiConfig() : options.config
   const clock = options.now ?? (() => new Date())
@@ -230,22 +212,8 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   // 대화에 남길 모델 — 고른 것 · 아니면 대화의 것(기본으로 돌아갔으면 자동) · 그림 턴이어도 고른 것으로 센다(그림 모델은 남기지 않는다 — FI-3)
   const sessionModel = model !== undefined ? model : reserved.reservation.picked === requested ? storedModel : null
 
-  const stop = new AbortController()
-  const onAbort = () => stop.abort()
-  if (signal.aborted) stop.abort()
-  else signal.addEventListener('abort', onAbort, { once: true })
-
-  let finished = false
-  const finish = async (outcome: AiOutcome, usage: TokenUsage | null) => {
-    if (finished) return
-    finished = true
-    signal.removeEventListener('abort', onAbort)
-    try {
-      await finishAiResponse(reservationId, outcome, usage, clock())
-    } catch (e) {
-      console.error(`[ai] 예약 ${reservationId} 을 닫지 못했다: ${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
+  const { stop, unlink } = linkAbort(signal)
+  const finish = closeOnce(reservationId, clock, unlink)
 
   // 문맥 — 게이트 뒤에(스위치 · 사람 · 권한이 먼저). 읽지 못하면 그 예약은 셈에서 뺀다(받은 답이 없다). 범위를 볼 수 없거나(404 — 출처 여러
   // 개면 모두 못 볼 때) 요금제가 팀스페이스 범위를 허락하지 않으면(403) 그 예약도 `failed` 다
@@ -308,13 +276,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   } catch (e) {
     const failure = failureOf(e)
     await finish(failure.reason === 'aborted' ? 'stopped' : 'failed', null)
-    if (failure.reason !== 'aborted') console.warn(`[ai] 공급자가 거절했다: ${failure.reason}${failure.status === null ? '' : ` (${failure.status})`}`)
-    const error = aiProviderFailureError(failure.reason)
-    const retryAfter = failure.retryAfterSeconds
-    return Response.json(
-      error === 'ai_busy' ? { ok: false, error, retryAfter } : { ok: false, error, reason: failure.reason },
-      { status: aiProviderFailureStatus(failure.reason), headers: retryAfter === null ? undefined : { 'retry-after': String(retryAfter) } },
-    )
+    return providerRefusal(failure)
   }
 
   // 턴을 연다 — 대화(첫 턴이면 만든다) · 질문. 그사이 대화가 지워졌으면 404(그 응답은 셈에서 뺀다)
@@ -333,101 +295,59 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
   }
   const opened = turn
 
-  const encoder = new TextEncoder()
   const cap = maxOutputChars(config)
   const sources = build.sources
   const skillTruncated = build.skillTruncated
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let open = true
-      const write = (event: string, data: unknown) => {
-        if (!open) return
-        try {
-          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
-        } catch {
-          open = false
-        }
-      }
-      let answer = ''
-      let truncated = false
-      let usage: TokenUsage | null = null
-      /** 답을 적는다 — 실패해도 스트림은 닫는다(원장은 이미 닫혔다). */
-      const store = async (status: ChatMessageStatus) => {
-        try {
-          return await finishChatTurn(ctx, { sessionId: opened.sessionId, usageId: reservationId, status, content: answer, sources: markCited(answer, sources), usage })
-        } catch (e) {
-          console.error(`[ai] 채팅 답을 적지 못했다(${opened.sessionId}): ${e instanceof Error ? e.message : String(e)}`)
-          return null
-        }
-      }
-      write('session', {
-        sessionId: opened.sessionId,
-        title: opened.title,
-        created: opened.created,
-        messageId: opened.messageId,
-        model: usedModel,
-        ...(dropped === null ? {} : { dropped }),
-        ...(droppedFiles.length === 0 ? {} : { droppedFiles }),
-        ...(skillTruncated ? { skillTruncated: true } : {}),
-      })
+  return sseResponse(stop, async (write) => {
+    const answer = emptyAnswer()
+    /** 답을 적는다 — 실패해도 스트림은 닫는다(원장은 이미 닫혔다). */
+    const store = async (status: ChatMessageStatus) => {
       try {
-        for await (const event of events) {
-          if (event.type === 'end') {
-            usage = event.usage
-            if (event.finishReason === 'length') truncated = true
-            break
-          }
-          const room = cap - answer.length
-          const text = event.text.length > room ? event.text.slice(0, room) : event.text
-          if (text !== '') {
-            write('delta', { text })
-            answer += text
-          }
-          if (event.text.length > room) {
-            truncated = true
-            break
-          }
-        }
-        await finish('completed', usage)
-        const messageId = await store('completed')
-        const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
-        write('done', {
-          status: 'completed',
-          truncated,
-          usage,
-          remaining: quota?.remaining ?? null,
-          quota,
-          sources: markCited(answer, sources),
-          sessionId: opened.sessionId,
-          messageId,
-          model: usedModel,
-        })
+        return await finishChatTurn(ctx, { sessionId: opened.sessionId, usageId: reservationId, status, content: answer.text, sources: markCited(answer.text, sources), usage: answer.usage })
       } catch (e) {
-        const failure = failureOf(e)
-        if (failure.reason === 'aborted') {
-          await finish('stopped', usage)
-          await store('stopped')
-        } else {
-          await finish('failed', null)
-          await store('failed')
-          console.warn(`[ai] 공급자가 도중에 실패했다: ${failure.reason}`)
-          write('error', { error: aiProviderFailureError(failure.reason), reason: failure.reason, retryAfter: failure.retryAfterSeconds })
-        }
-      } finally {
-        open = false
-        try {
-          controller.close()
-        } catch {
-          // 이미 닫혔다(받는 쪽이 끊었다)
-        }
+        console.error(`[ai] 채팅 답을 적지 못했다(${opened.sessionId}): ${e instanceof Error ? e.message : String(e)}`)
+        return null
       }
-    },
-    cancel() {
-      stop.abort()
-    },
+    }
+    write('session', {
+      sessionId: opened.sessionId,
+      title: opened.title,
+      created: opened.created,
+      messageId: opened.messageId,
+      model: usedModel,
+      ...(dropped === null ? {} : { dropped }),
+      ...(droppedFiles.length === 0 ? {} : { droppedFiles }),
+      ...(skillTruncated ? { skillTruncated: true } : {}),
+    })
+    try {
+      await pumpAnswer(events, cap, answer, write)
+      await finish('completed', answer.usage)
+      const messageId = await store('completed')
+      const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
+      write('done', {
+        status: 'completed',
+        truncated: answer.truncated,
+        usage: answer.usage,
+        remaining: quota?.remaining ?? null,
+        quota,
+        sources: markCited(answer.text, sources),
+        sessionId: opened.sessionId,
+        messageId,
+        model: usedModel,
+      })
+    } catch (e) {
+      const failure = failureOf(e)
+      if (failure.reason === 'aborted') {
+        await finish('stopped', answer.usage)
+        await store('stopped')
+      } else {
+        await finish('failed', null)
+        await store('failed')
+        console.warn(`[ai] 공급자가 도중에 실패했다: ${failure.reason}`)
+        write('error', { error: aiProviderFailureError(failure.reason), reason: failure.reason, retryAfter: failure.retryAfterSeconds })
+      }
+    }
   })
-
-  return new Response(stream, { headers: SSE_HEADERS })
 }
 
 // ── 조사(RS-1 · 정본 [보강 RS-1]) ───────────────────────────────────────
@@ -511,221 +431,177 @@ async function researchResponse(ctx: SessionContext, a: ResearchTurn): Promise<R
   const dropped = droppedOf(checked.dropped)
   const droppedFiles = turnFiles.dropped
 
-  const stop = new AbortController()
-  const onAbort = () => stop.abort()
-  if (signal.aborted) stop.abort()
-  else signal.addEventListener('abort', onAbort, { once: true })
+  const { stop, unlink } = linkAbort(signal)
 
-  const encoder = new TextEncoder()
   const cap = maxOutputChars(config)
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let open = true
-      const write = (event: string, data: unknown) => {
-        if (!open) return
-        try {
-          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
-        } catch {
-          open = false
-        }
-      }
-      const stage = (s: ResearchStage) => write('stage', s)
-      // 지금 열려 있는 예약(마감할 것) · 답에 묶을 원장의 응답 · 모델에 준 출처
-      let pending: string | null = expandId
-      let ledgerId = expandId
-      let sources: Parameters<typeof markCited>[1] = []
-      let answer = ''
-      let truncated = false
-      let usage: TokenUsage | null = null
-      const store = async (status: ChatMessageStatus) => {
-        try {
-          return await finishChatTurn(ctx, {
-            sessionId: opened.sessionId,
-            usageId: ledgerId,
-            status,
-            content: answer,
-            sources: status === 'no_sources' ? [] : markCited(answer, sources),
-            usage: status === 'completed' || status === 'stopped' ? usage : null,
-          })
-        } catch (e) {
-          console.error(`[ai] 조사 답을 적지 못했다(${opened.sessionId}): ${e instanceof Error ? e.message : String(e)}`)
-          return null
-        }
-      }
-      const closePending = async (outcome: AiOutcome, u: TokenUsage | null) => {
-        if (pending === null) return
-        const id = pending
-        pending = null
-        await close(id, outcome, u)
-      }
-      write('session', {
-        sessionId: opened.sessionId,
-        title: opened.title,
-        created: opened.created,
-        messageId: opened.messageId,
-        model: usedModel,
-        ...(dropped === null ? {} : { dropped }),
-        ...(droppedFiles.length === 0 ? {} : { droppedFiles }),
-        ...(skill !== null && skill.truncated ? { skillTruncated: true } : {}),
-      })
+  return sseResponse(stop, async (write) => {
+    const stage = (s: ResearchStage) => write('stage', s)
+    // 지금 열려 있는 예약(마감할 것) · 답에 묶을 원장의 응답 · 모델에 준 출처
+    let pending: string | null = expandId
+    let ledgerId = expandId
+    let sources: Parameters<typeof markCited>[1] = []
+    const answer = emptyAnswer()
+    const store = async (status: ChatMessageStatus) => {
       try {
-        const startedAt = Date.now()
-        // ① 질의 확장 — 원래 질문으로 이어 가는 길이 늘 있다
-        stage({ stage: 'expand' })
-        const expandSignal = AbortSignal.timeout(options.research?.expandMs ?? RESEARCH_EXPAND_MS)
-        const expanded = await expandResearchQueries(config, usedModel, question, AbortSignal.any([stop.signal, expandSignal]), options.fetchImpl)
-        let more: string[] = []
-        if (expanded.ok) {
-          more = expanded.queries
-          await closePending('completed', expanded.usage)
-        } else if (stop.signal.aborted) {
-          await closePending('stopped', null)
-          await store('stopped')
-          return
-        } else if (expandSignal.aborted) {
-          // 시간 상한을 넘겼다 — 공급자가 일했을 수 있다(부른 것으로 센다) · 원래 질문 하나로
-          await closePending('stopped', null)
-        } else {
-          console.warn(`[ai] 조사의 질의 확장이 실패했다: ${expanded.failure.reason} — 원래 질문으로 계속한다`)
-          await closePending('failed', null)
-        }
-
-        // ② 병렬 검색 — 같은 범위 · 같은 권한(검색의 필터 + 다시 읽기). 시작부터 30초 안
-        const queries = researchQueries(question, more)
-        stage({ stage: 'search', queries: researchQueryLabels(queries) })
-        const instructions = await readChatInstructions(ctx)
-        const gathered = await findResearchSources(ctx, checked, queries, {
-          mentions,
-          exclude: instructions === null ? [] : [instructions.pageId],
-          deadlineAt: startedAt + (options.research?.totalMs ?? RESEARCH_TOTAL_MS),
+        return await finishChatTurn(ctx, {
+          sessionId: opened.sessionId,
+          usageId: ledgerId,
+          status,
+          content: answer.text,
+          sources: status === 'no_sources' ? [] : markCited(answer.text, sources),
+          usage: status === 'completed' || status === 'stopped' ? answer.usage : null,
         })
-        if (stop.signal.aborted) {
-          await store('stopped')
-          return
-        }
-        const context = {
-          ...gathered,
-          files: turnFiles.files.map((f) => ({ attachmentId: f.attachmentId, name: f.name, text: f.text, paged: f.format === 'pdf' })),
-          images: [],
-          earlierImages: turnFiles.earlierImages,
-        }
-
-        // 근거가 없으면 종합하지 않는다 — 일반 지식으로 채우지 않는다(응답은 ① 하나만 썼다)
-        if (!hasGrounding(context)) {
-          answer = chatNoSourcesAnswer(checked.scope)
-          write('delta', { text: answer })
-          const messageId = await store('no_sources')
-          const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
-          write('done', { status: 'no_sources', truncated: false, usage: null, remaining: quota?.remaining ?? null, quota, sources: [], sessionId: opened.sessionId, messageId, model: null })
-          return
-        }
-        const built: ChatBuild = buildChatMessages(
-          {
-            question,
-            instructions: instructions === null ? null : { title: instructions.title, text: instructions.text },
-            skill: skill === null ? null : { title: skill.title, text: skill.text, truncated: skill.truncated },
-            context,
-            history,
-          },
-          config.maxInputChars,
-          'research',
-        )
-        if (!built.ok) {
-          await store('failed')
-          write('error', { error: built.error })
-          return
-        }
-
-        // ③ 종합 — 둘째 응답을 예약해야 부른다(모자라면 여기서 멈춘다 · 부분 보고서 없음)
-        const second = await reserve()
-        if (!second.ok) {
-          await store('failed')
-          write('error', second.reason === 'ai_limit_reached' ? { error: 'ai_limit_reached', limit: second.limit, resetsAt: second.resetsAt } : { error: second.reason })
-          return
-        }
-        pending = second.reservation.id
-        ledgerId = second.reservation.id
-        sources = built.sources
-        stage({ stage: 'write', pages: new Set([...gathered.scopePages, ...gathered.mentions, ...gathered.found].map((p) => p.pageId)).size })
-        let events: AsyncGenerator<ChatStreamEvent, void, undefined>
-        try {
-          events = await openChatStream({ ...config, model: second.reservation.model }, built.messages, stop.signal, options.fetchImpl)
-        } catch (e) {
-          const failure = failureOf(e)
-          const aborted = failure.reason === 'aborted'
-          await closePending(aborted ? 'stopped' : 'failed', null)
-          await store(aborted ? 'stopped' : 'failed')
-          if (!aborted) {
-            console.warn(`[ai] 조사의 종합을 공급자가 거절했다: ${failure.reason}`)
-            write('error', { error: aiProviderFailureError(failure.reason), reason: failure.reason, retryAfter: failure.retryAfterSeconds })
-          }
-          return
-        }
-        try {
-          for await (const event of events) {
-            if (event.type === 'end') {
-              usage = event.usage
-              if (event.finishReason === 'length') truncated = true
-              break
-            }
-            const room = cap - answer.length
-            const text = event.text.length > room ? event.text.slice(0, room) : event.text
-            if (text !== '') {
-              write('delta', { text })
-              answer += text
-            }
-            if (event.text.length > room) {
-              truncated = true
-              break
-            }
-          }
-          await closePending('completed', usage)
-          const messageId = await store('completed')
-          const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
-          write('done', {
-            status: 'completed',
-            truncated,
-            usage,
-            remaining: quota?.remaining ?? null,
-            quota,
-            sources: markCited(answer, sources),
-            sessionId: opened.sessionId,
-            messageId,
-            model: second.reservation.model,
-          })
-        } catch (e) {
-          const failure = failureOf(e)
-          if (failure.reason === 'aborted') {
-            await closePending('stopped', usage)
-            await store('stopped')
-          } else {
-            await closePending('failed', null)
-            await store('failed')
-            console.warn(`[ai] 조사의 종합이 도중에 실패했다: ${failure.reason}`)
-            write('error', { error: aiProviderFailureError(failure.reason), reason: failure.reason, retryAfter: failure.retryAfterSeconds })
-          }
-        }
       } catch (e) {
-        // 뜻밖의 오류(DB 따위) — 열린 예약은 셈에서 빼고 답은 failed 로(받은 것이 없다)
-        console.error(`[ai] 조사가 중간에 실패했다: ${e instanceof Error ? e.message : String(e)}`)
+        console.error(`[ai] 조사 답을 적지 못했다(${opened.sessionId}): ${e instanceof Error ? e.message : String(e)}`)
+        return null
+      }
+    }
+    const closePending = async (outcome: AiOutcome, u: TokenUsage | null) => {
+      if (pending === null) return
+      const id = pending
+      pending = null
+      await close(id, outcome, u)
+    }
+    write('session', {
+      sessionId: opened.sessionId,
+      title: opened.title,
+      created: opened.created,
+      messageId: opened.messageId,
+      model: usedModel,
+      ...(dropped === null ? {} : { dropped }),
+      ...(droppedFiles.length === 0 ? {} : { droppedFiles }),
+      ...(skill !== null && skill.truncated ? { skillTruncated: true } : {}),
+    })
+    try {
+      const startedAt = Date.now()
+      // ① 질의 확장 — 원래 질문으로 이어 가는 길이 늘 있다
+      stage({ stage: 'expand' })
+      const expandSignal = AbortSignal.timeout(options.research?.expandMs ?? RESEARCH_EXPAND_MS)
+      const expanded = await expandResearchQueries(config, usedModel, question, AbortSignal.any([stop.signal, expandSignal]), options.fetchImpl)
+      let more: string[] = []
+      if (expanded.ok) {
+        more = expanded.queries
+        await closePending('completed', expanded.usage)
+      } else if (stop.signal.aborted) {
+        await closePending('stopped', null)
+        await store('stopped')
+        return
+      } else if (expandSignal.aborted) {
+        // 시간 상한을 넘겼다 — 공급자가 일했을 수 있다(부른 것으로 센다) · 원래 질문 하나로
+        await closePending('stopped', null)
+      } else {
+        console.warn(`[ai] 조사의 질의 확장이 실패했다: ${expanded.failure.reason} — 원래 질문으로 계속한다`)
         await closePending('failed', null)
-        answer = ''
+      }
+
+      // ② 병렬 검색 — 같은 범위 · 같은 권한(검색의 필터 + 다시 읽기). 시작부터 30초 안
+      const queries = researchQueries(question, more)
+      stage({ stage: 'search', queries: researchQueryLabels(queries) })
+      const instructions = await readChatInstructions(ctx)
+      const gathered = await findResearchSources(ctx, checked, queries, {
+        mentions,
+        exclude: instructions === null ? [] : [instructions.pageId],
+        deadlineAt: startedAt + (options.research?.totalMs ?? RESEARCH_TOTAL_MS),
+      })
+      if (stop.signal.aborted) {
+        await store('stopped')
+        return
+      }
+      const context = {
+        ...gathered,
+        files: turnFiles.files.map((f) => ({ attachmentId: f.attachmentId, name: f.name, text: f.text, paged: f.format === 'pdf' })),
+        images: [],
+        earlierImages: turnFiles.earlierImages,
+      }
+
+      // 근거가 없으면 종합하지 않는다 — 일반 지식으로 채우지 않는다(응답은 ① 하나만 썼다)
+      if (!hasGrounding(context)) {
+        answer.text = chatNoSourcesAnswer(checked.scope)
+        write('delta', { text: answer.text })
+        const messageId = await store('no_sources')
+        const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
+        write('done', { status: 'no_sources', truncated: false, usage: null, remaining: quota?.remaining ?? null, quota, sources: [], sessionId: opened.sessionId, messageId, model: null })
+        return
+      }
+      const built: ChatBuild = buildChatMessages(
+        {
+          question,
+          instructions: instructions === null ? null : { title: instructions.title, text: instructions.text },
+          skill: skill === null ? null : { title: skill.title, text: skill.text, truncated: skill.truncated },
+          context,
+          history,
+        },
+        config.maxInputChars,
+        'research',
+      )
+      if (!built.ok) {
         await store('failed')
-        write('error', { error: 'ai_provider_failed', reason: 'network', retryAfter: null })
-      } finally {
-        signal.removeEventListener('abort', onAbort)
-        open = false
-        try {
-          controller.close()
-        } catch {
-          // 이미 닫혔다(받는 쪽이 끊었다)
+        write('error', { error: built.error })
+        return
+      }
+
+      // ③ 종합 — 둘째 응답을 예약해야 부른다(모자라면 여기서 멈춘다 · 부분 보고서 없음)
+      const second = await reserve()
+      if (!second.ok) {
+        await store('failed')
+        write('error', second.reason === 'ai_limit_reached' ? { error: 'ai_limit_reached', limit: second.limit, resetsAt: second.resetsAt } : { error: second.reason })
+        return
+      }
+      pending = second.reservation.id
+      ledgerId = second.reservation.id
+      sources = built.sources
+      stage({ stage: 'write', pages: new Set([...gathered.scopePages, ...gathered.mentions, ...gathered.found].map((p) => p.pageId)).size })
+      let events: AsyncGenerator<ChatStreamEvent, void, undefined>
+      try {
+        events = await openChatStream({ ...config, model: second.reservation.model }, built.messages, stop.signal, options.fetchImpl)
+      } catch (e) {
+        const failure = failureOf(e)
+        const aborted = failure.reason === 'aborted'
+        await closePending(aborted ? 'stopped' : 'failed', null)
+        await store(aborted ? 'stopped' : 'failed')
+        if (!aborted) {
+          console.warn(`[ai] 조사의 종합을 공급자가 거절했다: ${failure.reason}`)
+          write('error', { error: aiProviderFailureError(failure.reason), reason: failure.reason, retryAfter: failure.retryAfterSeconds })
+        }
+        return
+      }
+      try {
+        await pumpAnswer(events, cap, answer, write)
+        await closePending('completed', answer.usage)
+        const messageId = await store('completed')
+        const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
+        write('done', {
+          status: 'completed',
+          truncated: answer.truncated,
+          usage: answer.usage,
+          remaining: quota?.remaining ?? null,
+          quota,
+          sources: markCited(answer.text, sources),
+          sessionId: opened.sessionId,
+          messageId,
+          model: second.reservation.model,
+        })
+      } catch (e) {
+        const failure = failureOf(e)
+        if (failure.reason === 'aborted') {
+          await closePending('stopped', answer.usage)
+          await store('stopped')
+        } else {
+          await closePending('failed', null)
+          await store('failed')
+          console.warn(`[ai] 조사의 종합이 도중에 실패했다: ${failure.reason}`)
+          write('error', { error: aiProviderFailureError(failure.reason), reason: failure.reason, retryAfter: failure.retryAfterSeconds })
         }
       }
-    },
-    cancel() {
-      stop.abort()
-    },
+    } catch (e) {
+      // 뜻밖의 오류(DB 따위) — 열린 예약은 셈에서 빼고 답은 failed 로(받은 것이 없다)
+      console.error(`[ai] 조사가 중간에 실패했다: ${e instanceof Error ? e.message : String(e)}`)
+      await closePending('failed', null)
+      answer.text = ''
+      await store('failed')
+      write('error', { error: 'ai_provider_failed', reason: 'network', retryAfter: null })
+    } finally {
+      unlink()
+    }
   })
-
-  return new Response(stream, { headers: SSE_HEADERS })
 }

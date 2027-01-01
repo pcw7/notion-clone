@@ -116,7 +116,7 @@ export default async function run(e2e) {
       }
     }
     /** 그 부품에만 있는 글자를 받은 스크립트에서 찾는다. */
-    const gotCode = () => evaluate(`Promise.all(performance.getEntriesByType('resource').filter((r) => r.name.includes('/_next/static/') && r.name.includes('.js')).map((r) => fetch(r.name).then((x) => x.text(), () => ''))).then((all) => Object.fromEntries([['calendar', 'db-cal-undated-more'], ['timeline', 'timeline-avoid-weekends'], ['chart', 'chart-grid-line'], ['map', 'db-map-popup-open']].map(([kind, mark]) => [kind, all.some((text) => text.includes(mark))])))`)
+    const gotCode = () => evaluate(`Promise.all(performance.getEntriesByType('resource').filter((r) => r.name.includes('/_next/static/') && r.name.includes('.js')).map((r) => fetch(r.name).then((x) => x.text(), () => ''))).then((all) => Object.fromEntries([['calendar', 'db-cal-undated-list'], ['timeline', 'timeline-avoid-weekends'], ['chart', 'chart-grid-line'], ['map', 'db-map-popup-open']].map(([kind, mark]) => [kind, all.some((text) => text.includes(mark))])))`)
     const pages = []
     try {
       const page = (await api('POST', '/pages', { title: `날짜 본문 ${stamp}`, privateTop: true })).body.page.id

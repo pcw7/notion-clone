@@ -1,9 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises'
+import { linkWorker } from '../worker-link.mjs'
 
 export default async function run(e2e) {
   const {
-    authed, BASE, check, devtoolsPort, E2E_NET_LATENCY, email, evaluate, pageErrors, pageId, sectionIf, sectionThrew, send, swControls,
-    waitFor, workspaceId,
+    authed, BASE, check, email, evaluate, pageErrors, pageId, sectionIf, sectionThrew, send, swControls, waitFor, workspaceId,
   } = e2e
 
   if (sectionIf('오프라인 껍데기 (OF-1 · F-12-04)')) { try {
@@ -31,21 +31,7 @@ export default async function run(e2e) {
     const swState = await evaluate(`navigator.serviceWorker.getRegistration().then((r) => r?.active?.state ?? null)`)
     check('★ 운영 빌드는 서비스 워커(/sw.js)를 등록하고 워커가 화면을 맡는다', controlled && swState === 'activated', `${controlled} ${swState}`)
 
-    // 워커 대상에 붙는다(브라우저 연결 · flatten 세션) — 화면을 끊어도 워커의 fetch 는 따로 끊어야 한다
-    const version = await (await fetch(`http://127.0.0.1:${devtoolsPort}/json/version`)).json()
-    const browserWs = new WebSocket(version.webSocketDebuggerUrl)
-    await new Promise((ok, no) => { browserWs.onopen = ok; browserWs.onerror = no })
-    let browserSeq = 0
-    const browserPending = new Map()
-    browserWs.onmessage = (e) => {
-      const m = JSON.parse(e.data)
-      if (m.id && browserPending.has(m.id)) { browserPending.get(m.id)(m); browserPending.delete(m.id) }
-    }
-    const browserSend = (method, params = {}, sessionId = undefined) => new Promise((ok, no) => {
-      const id = ++browserSeq
-      browserPending.set(id, (m) => (m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result)))
-      browserWs.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
-    })
+    const { browserSend, attach, setOffline, close } = await linkWorker(e2e)
     // 화면의 응답 — 어디서 왔는가(워커의 캐시 · 네트워크)
     const urls = new Map()
     const seen = []
@@ -58,21 +44,8 @@ export default async function run(e2e) {
       } else if (m.method === 'Network.loadingFailed') seen.push({ url: urls.get(m.params.requestId) ?? '?', failed: m.params.errorText })
     }
     e2e.cdp.ws.addEventListener('message', watch)
-    let swSession = null
-    const setOffline = async (offline) => {
-      await send('Network.emulateNetworkConditions', { offline, latency: Math.max(0, E2E_NET_LATENCY), downloadThroughput: -1, uploadThroughput: -1 })
-      if (swSession !== null) await browserSend('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, swSession)
-    }
     try {
-      let swTarget = null
-      for (let i = 0; i < 50 && swTarget === null; i += 1) {
-        const { targetInfos } = await browserSend('Target.getTargets')
-        swTarget = targetInfos.find((t) => t.type === 'service_worker' && t.url === `${BASE}/sw.js`) ?? null
-        if (swTarget === null) await sleep(100)
-      }
-      if (swTarget === null) throw new Error('서비스 워커 대상을 찾지 못했다')
-      swSession = (await browserSend('Target.attachToTarget', { targetId: swTarget.targetId, flatten: true })).sessionId
-      await browserSend('Network.enable', {}, swSession)
+      const swTarget = await attach()
 
       // 오프라인 — 아직 열지 않은 페이지로 간다
       await send('Page.navigate', { url: 'about:blank' })
@@ -128,8 +101,7 @@ export default async function run(e2e) {
         await waitFor(`!!document.querySelector('.blk-editor [data-block-id]') && !document.querySelector('[data-testid="offline-shell"]')`, 15000))
     } finally {
       await setOffline(false).catch(() => undefined)
-      if (swSession !== null) await browserSend('Target.detachFromTarget', { sessionId: swSession }).catch(() => undefined)
-      browserWs.close()
+      await close()
       e2e.cdp.ws.removeEventListener('message', watch)
     }
   } catch (thrown) { await sectionThrew(thrown) } }

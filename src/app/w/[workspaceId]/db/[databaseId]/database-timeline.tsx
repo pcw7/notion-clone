@@ -69,13 +69,14 @@ import {
   type DragMode,
   type TimelineWindow,
 } from '@/lib/database/timeline-geometry'
-import { AnchoredLayer, containsAcrossLayers } from '../../anchored-layer'
+import { AnchoredLayer } from '../../anchored-layer'
 import { PageIconView } from '../../page-icon-view'
 import * as api from './table-api'
 import * as panelsApi from './table-api-panels'
 import { useTableChanges } from './use-table-changes'
 import { CardBadges } from './card-badges'
 import { CardEditButton, useCardEdit } from './use-card-edit'
+import { DRAG_THRESHOLD_PX, UndatedItems, useUndatedRows, type UndatedPlace } from './undated-rows'
 import { useRelationLabels } from './use-relation-labels'
 import { usePeopleNames } from './use-people-names'
 import { useRollupValues } from './use-rollup-values'
@@ -101,9 +102,6 @@ const follow = (from: HTMLElement | null, to: HTMLElement | null): void => {
 const LABEL_INSIDE_MIN_PX = 56
 
 const ZOOM_LABEL: Readonly<Record<TimelineZoom, string>> = { day: '일', week: '주', month: '월', quarter: '분기', year: '연' }
-
-/** 이만큼(px) 움직여야 끌기다 — 그보다 작으면 누르기(행을 연다). 캘린더와 같다. */
-const DRAG_THRESHOLD_PX = 4
 
 const notOlder = (incoming: string, current: string): boolean => BigInt(incoming) >= BigInt(current)
 
@@ -971,95 +969,10 @@ function UndatedList({
   count: number
   load: (cursor: string | null) => Promise<api.ApiResult<api.RowPage>>
   hrefOf: (rowId: string) => string
-  place?: {
-    readonly start: () => (x: number, y: number) => string | null
-    readonly hover: (day: string | null) => void
-    readonly drop: (row: RowJson, day: string) => void
-  }
+  place?: UndatedPlace
 }) {
-  const [open, setOpen] = useState(false)
-  const [dragging, setDragging] = useState(false)
-  const [rows, setRows] = useState<readonly RowJson[] | null>(null)
-  const [next, setNext] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const boxRef = useRef<HTMLSpanElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const swallowClick = useRef(false)
-
-  const onItemPointerDown = (row: RowJson, event: ReactPointerEvent<HTMLAnchorElement>) => {
-    swallowClick.current = false
-    if (place === undefined || event.button !== 0) return
-    const locate = place.start()
-    const sx = event.clientX
-    const sy = event.clientY
-    let moved = false
-    let target: string | null = null
-    const onMove = (e: PointerEvent) => {
-      if (!moved) {
-        if (Math.hypot(e.clientX - sx, e.clientY - sy) < DRAG_THRESHOLD_PX) return
-        moved = true
-        setDragging(true)
-      }
-      const day = locate(e.clientX, e.clientY)
-      if (day !== target) {
-        target = day
-        place.hover(day)
-      }
-    }
-    const stop = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-      place.hover(null)
-      setDragging(false)
-    }
-    const onUp = () => {
-      stop()
-      if (!moved) return
-      swallowClick.current = true
-      if (target === null) return
-      setOpen(false)
-      place.drop(row, target)
-    }
-    const onCancel = () => stop()
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onCancel)
-  }
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (boxRef.current === null || !containsAcrossLayers(boxRef.current, e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [open])
-
-  const fetchPage = async (cursor: string | null) => {
-    setBusy(true)
-    setError(null)
-    const result = await load(cursor)
-    setBusy(false)
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    setRows((current) => (cursor === null ? result.value.rows : [...(current ?? []), ...result.value.rows]))
-    setNext(result.value.hasMore ? result.value.nextCursor : null)
-  }
-
-  const toggle = () => {
-    if (open) {
-      setOpen(false)
-      return
-    }
-    setRows(null)
-    setNext(null)
-    setOpen(true)
-    void fetchPage(null)
-  }
+  const list = useUndatedRows(load, place)
+  const { open, setOpen, dragging, busy, boxRef, buttonRef, toggle } = list
 
   return (
     <span
@@ -1096,52 +1009,7 @@ function UndatedList({
             className={`max-h-80 w-64 overflow-y-auto popover-surface p-1 text-left text-sm font-normal dark:bg-neutral-950 ${dragging ? 'invisible' : ''}`}
           >
             <p className="px-2 pt-0.5 pb-1 text-xs text-neutral-400">날짜가 비어 있어 시간축에 놓이지 않은 행{place ? ' — 끌어 놓으면 그 날이 시작일' : ''}</p>
-            {rows === null && busy && (
-              <p role="status" className="px-2 py-1.5 text-neutral-400">
-                불러오는 중…
-              </p>
-            )}
-            {error && (
-              <p role="alert" className="px-2 py-1.5 text-red-600 dark:text-red-400">
-                {error}
-              </p>
-            )}
-            {rows?.map((row) => (
-              <Link
-                key={row.id}
-                href={hrefOf(row.id)}
-                scroll={false}
-                data-testid="timeline-undated-item"
-                data-row-id={row.id}
-                draggable={false}
-                onDragStart={(e) => e.preventDefault()}
-                onPointerDown={(e) => onItemPointerDown(row, e)}
-                onClick={(e) => {
-                  if (swallowClick.current) {
-                    swallowClick.current = false
-                    e.preventDefault()
-                    return
-                  }
-                  setOpen(false)
-                }}
-                className="flex min-w-0 items-center gap-1 rounded px-2 py-1.5 hover:bg-neutral-100 focus:bg-neutral-100 focus:outline-none dark:hover:bg-neutral-800 dark:focus:bg-neutral-800"
-              >
-                <PageIconView icon={row.icon} fallback />
-                <span className={`truncate ${row.title ? '' : 'text-neutral-400'}`}>{row.title || UNTITLED}</span>
-              </Link>
-            ))}
-            {rows !== null && rows.length === 0 && <p className="px-2 py-1.5 text-neutral-400">날짜 없는 행이 없습니다</p>}
-            {next !== null && (
-              <button
-                type="button"
-                data-testid="timeline-undated-more"
-                disabled={busy}
-                onClick={() => void fetchPage(next)}
-                className="mt-0.5 w-full rounded px-2 py-1.5 text-left text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
-              >
-                {busy ? '불러오는 중…' : '더 보기'}
-              </button>
-            )}
+            <UndatedItems list={list} testId="timeline-undated" hrefOf={hrefOf} untitled={UNTITLED} />
           </div>
         </AnchoredLayer>
       )}

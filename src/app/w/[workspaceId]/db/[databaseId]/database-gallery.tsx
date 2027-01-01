@@ -41,7 +41,7 @@ import { MAX_QUERY_PAGINATION } from '@/lib/database/limits'
 import type { GalleryLayout } from '@/lib/database/gallery'
 import { duplicatedRowNote, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
 import { rowMenuItems } from '@/lib/database/row-menu'
-import { RowMenuButton, RowTrashedNotice } from './row-menu-button'
+import { RowMenuButton, RowTrashedNotice, useTrashUndo } from './row-menu-button'
 import { PageIconView } from '../../page-icon-view'
 import * as api from './table-api'
 import type { RowCell } from '@/lib/database/row'
@@ -366,8 +366,7 @@ export function DatabaseGallery(props: {
   // ── 카드 메뉴의 복제 · 휴지통(RW-1) ───────────────────────────────────
 
   /** 방금 휴지통으로 보낸 카드 — "되돌리기" 의 대상. 다음 복제 · 휴지통 · 되돌림이 이 안내를 갈아 끼운다. */
-  const [trashed, setTrashed] = useState<{ readonly rowId: string; readonly title: string } | null>(null)
-  const [undoing, setUndoing] = useState(false)
+  const { trashed, setTrashed, undoing, undoTrash } = useTrashUndo(workspaceId, () => router.refresh(), setError)
 
   /** 카드 복제(DR-1) — 사본은 원본 바로 뒤 카드다. 서버의 답을 그대로 끼운다(다시 읽지 않는다 — "더 보기" 로 모은 카드를 버리지 않는다). */
   const duplicateCard = async (rowId: string) => {
@@ -406,21 +405,6 @@ export function DatabaseGallery(props: {
     ownWrites.note(rowId)
     setRows((current) => current.filter((r) => r.id !== rowId))
     setTrashed({ rowId, title: row.title })
-  }
-
-  /** 되돌리기 — 휴지통 복원과 같은 서버 길. 되살린 카드는 서버 화면을 다시 불러 제자리에 받는다(표 변경 신호도 같은 결과를 준다). */
-  const undoTrash = async () => {
-    if (trashed === null || undoing) return
-    setUndoing(true)
-    setError(null)
-    const result = await api.restoreRow(workspaceId, trashed.rowId)
-    setUndoing(false)
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    setTrashed(null)
-    router.refresh()
   }
 
   const menuItems = rowMenuItems({ canCreateRows: access.canCreateRows, canEditContent: access.canEditContent, peekAvailable: props.peekBase != null })

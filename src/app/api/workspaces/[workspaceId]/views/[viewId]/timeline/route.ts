@@ -9,20 +9,12 @@
 
 import { isUuid } from '@/lib/ids'
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
-import { queryTimeline, type CalendarFailure } from '@/lib/database/calendar-query'
-import { rowJson } from '@/lib/database/http'
+import { queryTimeline } from '@/lib/database/calendar-query'
+import { CALENDAR_FAILURE_STATUS, rowJson } from '@/lib/database/http'
 import { normalizeSearch } from '@/lib/database/search'
 import { readViewerToday } from '@/lib/settings/time-zone-cookie'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/views/[viewId]/timeline'>
-
-const STATUS: Readonly<Record<CalendarFailure, number>> = {
-  not_found: 404,
-  not_calendar: 400,
-  not_timeline: 400,
-  no_date_property: 409,
-  invalid_value: 400,
-}
 
 export async function GET(request: Request, ctx: Ctx): Promise<Response> {
   const { workspaceId, viewId } = await ctx.params
@@ -38,7 +30,7 @@ export async function GET(request: Request, ctx: Ctx): Promise<Response> {
     // 보는 사람의 오늘(R-1 · 상대 날짜 필터)
     today: await readViewerToday(session.ctx),
   })
-  if (!result.ok) return Response.json({ error: result.reason }, { status: STATUS[result.reason] })
+  if (!result.ok) return Response.json({ error: result.reason }, { status: CALENDAR_FAILURE_STATUS[result.reason] })
   return Response.json({
     ok: true,
     datePropertyId: result.value.datePropertyId,

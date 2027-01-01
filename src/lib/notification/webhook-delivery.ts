@@ -17,7 +17,7 @@
  */
 
 import { query } from '../db/pool.ts'
-import { withTransaction } from '../db/tx.ts'
+import { withTransaction, type Tx } from '../db/tx.ts'
 import { plainTitleOf } from '../block/page.ts'
 import { OUTBOUND_TIMEOUT_MS, postJsonText, type OutboundResult } from '../net/outbound.ts'
 import { unsealWebhookUrl } from '../net/url-seal.ts'
@@ -126,6 +126,50 @@ export async function runWebhookDelivery(
     return due
   })
 
+  const counts = await sendClaimed(claimed, {
+    table: 'webhook_delivery',
+    now,
+    lease,
+    clock,
+    startedAt,
+    budgetMs,
+    prepare: async (delivery) => {
+      const prepared = await prepare(delivery)
+      if (prepared.drop !== null) return { drop: prepared.drop }
+      // 몸의 글은 한 번만 만든다 — 그 글로 서명하고 그 글을 그대로 보낸다(WH-1)
+      return { drop: null, send: () => send(prepared.url, prepared.payload, { body: prepared.body, headers: prepared.headers }) }
+    },
+    pause: async (tx, delivery) => {
+      await tx.query(`UPDATE page_webhook SET paused_at = $2, pause_reason = 'failures' WHERE id = $1 AND paused_at IS NULL`, [delivery.webhook_id, now])
+    },
+  })
+  // more — 몫이나 예산 때문에 남긴 것이 있어도 "곧바로 다음 판"이다(다른 곳의 것이 섞여 있다 · 몫에 걸린 곳만 남아도 다음 판은 그곳만 몫만큼 보낸다)
+  return { ...counts, more: claimed.length === batch || counts.deferred > 0 || total > claimed.length }
+}
+
+/** SQL 에 끼워 넣는 표 이름 — 이 둘뿐이다(바깥 값이 닿지 않는다). */
+type DeliveryTable = 'webhook_delivery' | 'automation_delivery'
+
+/**
+ * 잡은 배달을 하나씩 ② 다시 보기 → ③ 보내기 → ④ 적기 — 페이지 웹훅과 자동화의 `send_webhook`(`automation/webhook-send.ts`)이 같은 길이다.
+ * 임대 · 시간 예산 · 재시도 · 멈춤의 규칙이 두 소비자 사이에서 갈라지지 않게 여기 한 벌만 둔다. 다른 것은 표 · 다시 보는 조건 · 멈추는 대상뿐.
+ */
+export async function sendClaimed<D extends { readonly id: string; readonly attempts: number }>(
+  claimed: readonly D[],
+  pass: {
+    readonly table: DeliveryTable
+    readonly now: Date
+    readonly lease: Date
+    readonly clock: () => number
+    readonly startedAt: number
+    readonly budgetMs: number
+    /** ② 보내지 않을 까닭이 있으면 `drop` — 없으면 ③ 보내는 일(트랜잭션 밖에서 불린다). */
+    readonly prepare: (delivery: D) => Promise<{ readonly drop: string } | { readonly drop: null; readonly send: () => Promise<OutboundResult> }>
+    /** 마지막 시도까지 실패했다 — 보낸 곳을 멈춘다(적기와 같은 트랜잭션). */
+    readonly pause: (tx: Tx, delivery: D) => Promise<void>
+  },
+): Promise<Omit<DeliveryOutcome, 'more'>> {
+  const { table, now, lease, clock } = pass
   let sent = 0
   let retried = 0
   let failed = 0
@@ -133,28 +177,28 @@ export async function runWebhookDelivery(
   let deferred = 0
   for (const [index, delivery] of claimed.entries()) {
     // 시간 예산(WC-1) — 넘었으면 남은 것은 보내지 않고 임대를 푼다(다음 판이 잡는다). 보내다 임대가 지나 다른 워커와 겹쳐 보내는 것을 막는다
-    if (clock() - startedAt > budgetMs) {
-      deferred = await releaseLeases(claimed.slice(index).map((d) => d.id), lease)
+    if (clock() - pass.startedAt > pass.budgetMs) {
+      deferred = await releaseLeases(table, claimed.slice(index).map((d) => d.id), lease)
       break
     }
-    const prepared = await prepare(delivery)
+    const prepared = await pass.prepare(delivery)
     if (prepared.drop !== null) {
-      await finish(delivery.id, lease, { status: 'dropped', now, error: prepared.drop })
+      await finish(table, delivery.id, lease, { status: 'dropped', now, error: prepared.drop })
       dropped += 1
       continue
     }
     // ③ 보내기 — 트랜잭션 밖에서
-    // 몸의 글은 한 번만 만든다 — 그 글로 서명하고 그 글을 그대로 보낸다(WH-1)
-    const result = await send(prepared.url, prepared.payload, { body: prepared.body, headers: prepared.headers })
+    const result = await prepared.send()
     const attempts = delivery.attempts + 1
     if (result.ok) {
-      await finish(delivery.id, lease, { status: 'sent', now, attempts, httpStatus: result.status })
+      await finish(table, delivery.id, lease, { status: 'sent', now, attempts, httpStatus: result.status })
       sent += 1
     } else if (attempts >= MAX_DELIVERY_ATTEMPTS) {
-      await finish(delivery.id, lease, { status: 'failed', now, attempts, httpStatus: result.status, error: `${result.reason}: ${result.detail}`, pause: delivery.webhook_id })
+      const error = `${result.reason}: ${result.detail}`
+      await finish(table, delivery.id, lease, { status: 'failed', now, attempts, httpStatus: result.status, error, pause: (tx) => pass.pause(tx, delivery) })
       failed += 1
     } else {
-      await finish(delivery.id, lease, {
+      await finish(table, delivery.id, lease, {
         status: 'pending',
         now,
         attempts,
@@ -165,14 +209,13 @@ export async function runWebhookDelivery(
       retried += 1
     }
   }
-  // more — 몫이나 예산 때문에 남긴 것이 있어도 "곧바로 다음 판"이다(다른 곳의 것이 섞여 있다 · 몫에 걸린 곳만 남아도 다음 판은 그곳만 몫만큼 보낸다)
-  return { sent, retried, failed, dropped, deferred, more: claimed.length === batch || deferred > 0 || total > claimed.length }
+  return { sent, retried, failed, dropped, deferred }
 }
 
 /** 시간 예산을 넘어 보내지 못한 배달의 임대를 푼다 — 내 임대일 때만(다른 워커가 가져간 것은 그쪽 것이다). 푼 수. */
-async function releaseLeases(ids: readonly string[], lease: Date): Promise<number> {
+async function releaseLeases(table: DeliveryTable, ids: readonly string[], lease: Date): Promise<number> {
   const released = await withTransaction((tx) =>
-    tx.query<{ id: string }>(`UPDATE webhook_delivery SET locked_until = NULL WHERE id = ANY($1::uuid[]) AND locked_until = $2 RETURNING id`, [ids, lease]),
+    tx.query<{ id: string }>(`UPDATE ${table} SET locked_until = NULL WHERE id = ANY($1::uuid[]) AND locked_until = $2 RETURNING id`, [ids, lease]),
   )
   return released.length
 }
@@ -233,8 +276,9 @@ async function prepare(
   return { drop: null, url, payload, body, headers }
 }
 
-/** ④ 적기 — 내 임대일 때만(임대가 지나 다른 워커가 가져갔으면 그쪽이 적는다). 실패로 끝나면 웹훅을 멈춘다. */
+/** ④ 적기 — 내 임대일 때만(임대가 지나 다른 워커가 가져갔으면 그쪽이 적는다). 실패로 끝나면 보낸 곳을 멈춘다(`pause`). */
 async function finish(
+  table: DeliveryTable,
   id: string,
   lease: Date,
   outcome: {
@@ -244,12 +288,12 @@ async function finish(
     readonly httpStatus?: number | null
     readonly error?: string
     readonly nextAt?: Date
-    readonly pause?: string
+    readonly pause?: (tx: Tx) => Promise<void>
   },
 ): Promise<void> {
   await withTransaction(async (tx) => {
     const updated = await tx.query<{ id: string }>(
-      `UPDATE webhook_delivery
+      `UPDATE ${table}
           SET status = $3,
               attempts = coalesce($4::int, attempts),
               last_status = coalesce($5::int, last_status),
@@ -270,11 +314,6 @@ async function finish(
         outcome.now,
       ],
     )
-    if (updated.length > 0 && outcome.pause !== undefined) {
-      await tx.query(
-        `UPDATE page_webhook SET paused_at = $2, pause_reason = 'failures' WHERE id = $1 AND paused_at IS NULL`,
-        [outcome.pause, outcome.now],
-      )
-    }
+    if (updated.length > 0 && outcome.pause !== undefined) await outcome.pause(tx)
   })
 }

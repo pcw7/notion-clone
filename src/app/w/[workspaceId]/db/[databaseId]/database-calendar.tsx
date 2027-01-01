@@ -109,6 +109,7 @@ import { formulaEvaluator, formulaValuesByRow, type FormulaPlan } from '@/lib/da
 import { shownBadgeColumns } from '@/lib/database/card-badge-shown'
 import { showsCardEdit } from '@/lib/database/card-edit'
 import { CardEditButton, useCardEdit } from './use-card-edit'
+import { DRAG_THRESHOLD_PX, UndatedItems, useUndatedRows, type UndatedPlace } from './undated-rows'
 
 const UNTITLED = '제목 없음'
 /** 한 주에 그리는 막대 줄 수. 넘치면 칸마다 "+N". */
@@ -126,9 +127,6 @@ const LINE_BADGE =
   'flex min-w-0 flex-1 items-center overflow-hidden [&_.flex-wrap]:flex-nowrap [&_[data-testid=db-option-chip]]:h-4 [&_[data-testid=db-option-chip]]:text-xs [&_[data-testid=db-option-chip]]:leading-4 [&_[data-testid=db-person-chip]]:py-0 [&_[data-testid=db-relation-chip]]:py-0'
 
 type Editing = { readonly rowId: string; readonly draft: string }
-
-/** 이만큼 움직여야 끌기다. 그 전에 놓으면 클릭(행 페이지 열기)이다. */
-const DRAG_THRESHOLD_PX = 4
 
 type Drag = {
   readonly rowId: string
@@ -962,109 +960,18 @@ function UndatedChip({
   count: number
   load: (cursor: string | null) => Promise<api.ApiResult<api.RowPage>>
   hrefOf: (rowId: string) => string
-  /**
-   * 항목을 달력으로 끌어 날짜 주기(D-1) — `start` 가 칸을 재 "그 자리의 날" 함수를 주고, `hover` 가 놓일 칸을 표시하고, `drop` 이 그 날을
-   * 쓴다. 없으면(고칠 수 없다) 끌리지 않는다.
-   */
-  place?: {
-    readonly start: () => (x: number, y: number) => string | null
-    readonly hover: (day: string | null) => void
-    readonly drop: (row: RowJson, day: string) => void
-  }
+  /** 항목을 달력으로 끌어 날짜 주기(D-1). */
+  place?: UndatedPlace
 }) {
-  const [open, setOpen] = useState(false)
-  const [rows, setRows] = useState<readonly RowJson[] | null>(null)
-  const [next, setNext] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const boxRef = useRef<HTMLSpanElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
+  const list = useUndatedRows(load, place)
+  const { open, setOpen, busy, boxRef, buttonRef, toggle } = list
   const listRef = useRef<HTMLDivElement>(null)
-  const firstLoad = rows === null
-  /** 끈 뒤에 따라오는 누르기는 삼킨다(행을 열지 않는다). */
-  const swallowClick = useRef(false)
-
-  /** 항목을 누르면 창에서 움직임을 듣는다 — 4px 넘게 움직이면 끌기(막대 끌기와 같은 문턱) · 아니면 누르기(행을 연다). */
-  const onItemPointerDown = (row: RowJson, event: ReactPointerEvent<HTMLAnchorElement>) => {
-    swallowClick.current = false
-    if (place === undefined || event.button !== 0) return
-    const locate = place.start()
-    const sx = event.clientX
-    const sy = event.clientY
-    let moved = false
-    let target: string | null = null
-    const onMove = (e: PointerEvent) => {
-      if (!moved) {
-        if (Math.hypot(e.clientX - sx, e.clientY - sy) < DRAG_THRESHOLD_PX) return
-        moved = true
-      }
-      const day = locate(e.clientX, e.clientY)
-      if (day !== target) {
-        target = day
-        place.hover(day)
-      }
-    }
-    const stop = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-    }
-    const onUp = () => {
-      stop()
-      place.hover(null)
-      if (!moved) return
-      swallowClick.current = true
-      if (target === null) return
-      setOpen(false)
-      place.drop(row, target)
-    }
-    const onCancel = () => {
-      stop()
-      place.hover(null)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onCancel)
-  }
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (boxRef.current === null || !containsAcrossLayers(boxRef.current, e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [open])
+  const firstLoad = list.rows === null
 
   // 첫 페이지가 오면 첫 항목에 포커스(키보드로 연 사람이 이어서 고르게)
   useEffect(() => {
     if (open && !firstLoad) listRef.current?.querySelector<HTMLElement>('a')?.focus()
   }, [open, firstLoad])
-
-  const fetchPage = async (cursor: string | null) => {
-    setBusy(true)
-    setError(null)
-    const result = await load(cursor)
-    setBusy(false)
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    setRows((current) => (cursor === null ? result.value.rows : [...(current ?? []), ...result.value.rows]))
-    setNext(result.value.hasMore ? result.value.nextCursor : null)
-  }
-
-  const toggle = () => {
-    if (open) {
-      setOpen(false)
-      return
-    }
-    // 열 때마다 처음부터 — 그사이 날짜가 생긴 행이 남지 않게
-    setRows(null)
-    setNext(null)
-    setOpen(true)
-    void fetchPage(null)
-  }
 
   return (
     <span
@@ -1104,53 +1011,7 @@ function UndatedChip({
             className="max-h-80 w-64 overflow-y-auto popover-surface p-1 text-left text-sm font-normal dark:bg-neutral-950"
           >
             <p className="px-2 pb-1 pt-0.5 text-xs text-neutral-400">날짜가 비어 있어 달력에 놓이지 않은 행</p>
-            {firstLoad && busy && (
-              <p role="status" className="px-2 py-1.5 text-neutral-400">
-                불러오는 중…
-              </p>
-            )}
-            {error && (
-              <p role="alert" className="px-2 py-1.5 text-red-600 dark:text-red-400">
-                {error}
-              </p>
-            )}
-            {rows?.map((row) => (
-              <Link
-                key={row.id}
-                href={hrefOf(row.id)}
-                scroll={false}
-                data-testid="db-cal-undated-item"
-                data-row-id={row.id}
-                // 끌기(D-1) — 링크의 기본 끌기(주소 끌기)를 막는다 · 끈 뒤의 누르기는 행을 열지 않는다
-                draggable={false}
-                onDragStart={(e) => e.preventDefault()}
-                onPointerDown={(e) => onItemPointerDown(row, e)}
-                onClick={(e) => {
-                  if (swallowClick.current) {
-                    swallowClick.current = false
-                    e.preventDefault()
-                    return
-                  }
-                  setOpen(false)
-                }}
-                className="flex min-w-0 items-center gap-1 rounded px-2 py-1.5 hover:bg-neutral-100 focus:bg-neutral-100 focus:outline-none dark:hover:bg-neutral-800 dark:focus:bg-neutral-800"
-              >
-                <PageIconView icon={row.icon} fallback />
-                <span className={`truncate ${row.title ? '' : 'text-neutral-400'}`}>{row.title || UNTITLED}</span>
-              </Link>
-            ))}
-            {rows !== null && rows.length === 0 && <p className="px-2 py-1.5 text-neutral-400">날짜 없는 행이 없습니다</p>}
-            {next !== null && (
-              <button
-                type="button"
-                data-testid="db-cal-undated-more"
-                disabled={busy}
-                onClick={() => void fetchPage(next)}
-                className="mt-0.5 w-full rounded px-2 py-1.5 text-left text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
-              >
-                {busy ? '불러오는 중…' : '더 보기'}
-              </button>
-            )}
+            <UndatedItems list={list} testId="db-cal-undated" hrefOf={hrefOf} untitled={UNTITLED} />
           </div>
         </AnchoredLayer>
       )}
