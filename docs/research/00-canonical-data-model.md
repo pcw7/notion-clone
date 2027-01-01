@@ -663,6 +663,8 @@ F-14-15 · F-14-08 / 마이그레이션 0157~⟩
 > 패널 · 접근 요청 · 그룹 · teamspace · 감사의 행위자 · API person · 멘션 · 사람 고르개. `user_email` 을 사람 쪽에서 조인하는 자리는
 > 해석기 · 자기 주소(설정의 이메일 · 로그인 · 계정 지우기)뿐이고, 시험이 소스를 훑어 이 목록 밖의 조인을 막는다. 초대 감사의 `email` ·
 > 대기 초대 목록의 주소는 **초대가 기다리는 주소**(친 사람이 친 그대로)다 — 사람의 주소가 아니고 계정과 잇지 않는다.
+> 하나 더([보강 DJ-1]): 허용 이메일 도메인은 **도메인만** 읽는다 — 부르는 사람 자신의 주소, 그리고 "그 도메인의 주소를 가진 활성 멤버가
+> 있는가"의 예 · 아니오(별칭 포함 · 누구인지 · 주소는 나가지 않는다).
 > ⑥ **대표 바꾸기 · 빼기** — 대표는 자기 별칭 중 하나로만 바꾼다(모두 검증됨 — ①) · 대표는 빼지 못한다(`primary_locked` — 먼저 다른 주소를
 > 대표로) · 그래서 계정은 늘 주소 하나 이상(A1 의 하한). `user.primary_email_id` 가 **자기 행**을 가리키는 것은 DB 가 지킨다(복합 FK
 > `(primary_email_id, id) → user_email (id, user_id)` · DEFERRABLE — 0157). 바꿀 때는 옛 대표를 먼저 내린다(부분 UNIQUE 를 지나도록).
@@ -12446,6 +12448,13 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ② **역할은 언제나 `member`** · **기한**은 1 · 7(기본) · 30일이며 "기한 없음" 은 없다(CHECK `ck_workspace_invite_link`). ③ **토큰은 DB 에 해시만.** 다시 복사할 수 있게 `HMAC(HKDF(AUTH_SECRET, 'notion-clone/invite-link/v1'), inviteId)`(base64url)로 파생한다. 파생한 것의 해시가 행과 다르면(서버 열쇠가 바뀌었다) 주소를 주지 않고 다시 만들게 한다 — 이미 나간 링크는 해시로 계속 통한다. 감사 · 로그 · 오류에 토큰을 싣지 않는다.
 > ④ **수락**(`/invite/{token}` · `acceptInvite` 가 종류로 갈린다): 검증된 이메일이 하나라도 있는 계정만(`unverified`) · 여러 번 쓴다(`accepted_at` 을 적지 않는다) · **만든 사람이 지금도** 활성 멤버이고 초대할 수 있어야 한다(아니면 `invalid` — 미리보기도 같다) · 활성 멤버면 `already_member` · 활성 게스트면 게스트 승격의 몸(`elevateGuestIn` — `join_method='invite_link'` · 감사 `member_role_changed {via:'invite_link'}` · 행위자는 들어온 사람 · 대기 중인 멤버 요청의 `decided_by` 는 만든 사람) · 멈춘 사람과 **링크를 만든 뒤에 나갔거나 내보내진 사람**(`last_removed_at >= created_at` — 내보낸 뒤 누가 게스트로 다시 불러 `removed_at` 이 비워졌어도 · 트리거가 적는다)은 `unavailable` · 그 밖에는 이메일 초대의 멤버 가입과 같은 글(`joinAsMemberIn` — M1 · 기본 teamspace · `perm_gen` · `acl_epoch` · 감사). 수락은 링크 행을 `FOR SHARE`, 끄기 · 다시 만들기의 UPDATE 와 맞물려 끈 뒤에 시작한 수락은 들어오지 못한다.
 > ⑤ 대기 초대 목록과 `/invites/{id}` 취소는 `kind='email'` 만 본다 — 링크는 `/invite-link` 의 DELETE 로만 꺼진다(감사가 남게). 감사 `workspace.invite_link_created`(`days` · `renewed`) · `workspace.invite_link_revoked`. 시험 `workspace/invite-link.db.test.ts` · e2e `il-1`.
+
+**[보강 DJ-1] 허용 이메일 도메인 — 그 도메인의 검증된 이메일을 가진 사람이 눌러서 참여한다** ⟨F-14-10 ③ · 마이그레이션 0230⟩
+> ① **도메인**(`workspace.allowed_email_domains`): 소문자 ASCII(국제화 도메인은 퓨니코드) · 점 하나 이상 · 열 개까지(CHECK). 정확히 같은 도메인만 맞는다(하위 도메인은 따로). **공용 · 일회용 메일은 거부**하고 **참여할 때도 다시 본다**(목록은 앱 · `email-domain-rules.ts`). 그 도메인의 검증된 이메일을 가진 **활성 멤버(게스트 말고)가 하나 이상** 있어야 넣는다(`no_member`).
+> ② **바꾸기**(`/api/workspaces/{id}/email-domains`)는 **소유자의 로그인 세션만** — `membership_admin` 은 못 한다(기한 없이 열려 있는 문). 워크스페이스 행을 `FOR NO KEY UPDATE` 로 잡고 하나씩 고친다. 바뀔 때만 감사 `workspace.setting_changed` · `members.allowed_email_domains`.
+> ③ **참여**(첫 화면 `/` · `POST /api/account/joinable-workspaces`): 눌러야 들어온다. 빼는 곳 — 이미 활성 멤버 · 멈춘 곳 · **나갔거나 내보내진 적이 있는 곳**(`last_removed_at` · 다시 게스트여도) · 지운 워크스페이스. 활성 게스트는 멤버로 올라간다. 역할은 언제나 `member`(`join_method='allowed_domain'`) · 거부는 한 가지(`unavailable`)다.
+> ④ **끄기와 겹침**: 가입 글이 워크스페이스 행을 UPDATE 한 **뒤에** 도메인을 다시 읽고 없으면 통째로 되돌린다 — 끈 뒤에 커밋되는 참여가 없다. 워크스페이스 행을 먼저 잡지 않는다([보강 LK-1] 의 순서).
+> ⑤ 이 도메인은 자기신고다(불변식 W2 — DNS 검증 도메인과 다르다). 계정을 관리하거나 신원을 주장하는 데 쓰지 않는다.
 
 **[보강 PG-1] 그룹 주체의 ACL 행을 쓰는 모든 길이 그룹 행을 `FOR SHARE` 로 잡는다** ⟨80번 트랙 · F-06-03⟩
 > 그룹 지우기(`deleteGroup`)는 그룹 행을 `FOR UPDATE` 로 잡은 뒤 그 그룹의 ACL 행을 모아 지운다. 그룹을 주체로 새 ACL 행을 만드는 길은 **모두** 같은 행을 `FOR SHARE`(살아 있는 그룹만)로 잡아야 한다 — 안 잡으면 지우기가 모은 **뒤에** 행이 끼어들어 지운 그룹의 부여가 남는다. 길: ① `grantAccessIn`(공유 부여 · `lockLiveGroup`) ② teamspace 멤버 · owner 로 그룹 넣기(`teamspace.ts`) ③ **`stopInheriting` — 조상의 그룹 행을 자식으로 복사하는 길(PG-1 이 `lockLiveGroup` 을 더했다 · 지운 그룹은 복사하지 않는다 · id 순으로 잠가 교착을 피한다)**. 시험 `workspace/group-race.db.test.ts`(① 부여가 먼저 ② 지우기가 먼저 ③ 상속 끊기 — `pg_locks` 로 기다림을 확인).

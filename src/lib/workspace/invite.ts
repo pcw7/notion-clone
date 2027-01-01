@@ -5,8 +5,9 @@
  *
  * ① 이메일 초대와 ② 비밀 초대 링크(IL-1 — 발급 · 끄기는 `invite-link.ts`, 수락은 여기)가 같은 수락 함수를 지난다.
  *
+ * ③ 허용 이메일 도메인으로 참여(DJ-1 — 저절로가 아니라 눌러서)는 `email-domains.ts` 가 하고, 멤버가 되는 글만 여기 것을 쓴다.
+ *
  * 여기서 구현하지 않는 것:
- *   ③ allowed domain 자동 가입 — 공용 도메인 블랙리스트와 verified_at 검사가 전제
  *   ④ SAML JIT — F-14-11
  */
 
@@ -363,17 +364,17 @@ export async function acceptInvite(
 }
 
 /**
- * 초대로 멤버가 되는 글 — 이메일 초대와 초대 링크(IL-1)가 함께 쓴다. **받을 수 있는지는 부르는 쪽이 물었다**(이메일 소유 · 링크의 조건 ·
- * 이미 활성 멤버가 아니다). 멤버십 UPSERT · 기본 teamspace · 권한 세대 · 감사.
+ * 멤버가 되는 글 — 이메일 초대 · 초대 링크(IL-1) · 허용 도메인 참여(DJ-1)가 함께 쓴다. **받을 수 있는지는 부르는 쪽이 물었다**(이메일 소유 ·
+ * 링크 · 도메인의 조건 · 이미 활성 멤버가 아니다). 멤버십 UPSERT · 기본 teamspace · 권한 세대 · 감사.
  */
-async function joinAsMemberIn(
+export async function joinAsMemberIn(
   tx: Tx,
   input: {
     readonly workspaceId: string
     readonly userId: string
     readonly role: InvitableRole
-    readonly joinMethod: 'invite_email' | 'invite_link'
-    readonly via: 'invite' | 'invite_link'
+    readonly joinMethod: 'invite_email' | 'invite_link' | 'allowed_domain'
+    readonly via: 'invite' | 'invite_link' | 'allowed_domain'
   },
 ): Promise<void> {
   const { workspaceId, userId, role } = input

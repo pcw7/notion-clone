@@ -9,7 +9,9 @@ import { OtherAccountWorkspacesSection } from './other-account-workspaces'
 import { collabServerUrl } from '@/lib/collab/collab-url'
 import { LogoutButton } from './logout-guard'
 import { roleLabel } from '@/lib/settings/registry'
+import { listJoinableWorkspaces } from '@/lib/workspace/email-domains'
 import { listWorkspacesForUser } from '@/lib/workspace/list'
+import { JoinableWorkspaces } from './joinable-workspaces'
 import { CreateWorkspaceForm } from './create-workspace-form'
 import { SCREEN_TITLES, fullTitle } from '@/lib/nav/screen-title'
 
@@ -21,8 +23,9 @@ export default async function Home() {
   const user = await getCurrentUser()
   if (!user) redirect('/login')
 
-  const [workspaces, accountTokens, activeToken] = await Promise.all([
+  const [workspaces, joinable, accountTokens, activeToken] = await Promise.all([
     listWorkspacesForUser(user.userId),
+    listJoinableWorkspaces(user.userId),
     readAccountTokens(),
     readSessionToken(),
   ])
@@ -38,6 +41,9 @@ export default async function Home() {
         <h1 className="text-2xl font-semibold tracking-tight">{user.name} 님</h1>
         <p className="mt-1 text-sm text-neutral-500">{user.email}</p>
       </div>
+
+      {/* 허용 이메일 도메인(DJ-1) — 워크스페이스가 하나도 없으면 "만드세요" 위에, 있으면 목록 아래에 선다 */}
+      {workspaces.length === 0 && <JoinableWorkspaces workspaces={joinable} />}
 
       {workspaces.length === 0 ? (
         <section className="rounded-lg border border-neutral-200 p-5 dark:border-neutral-800">
@@ -71,6 +77,8 @@ export default async function Home() {
           </details>
         </section>
       )}
+
+      {workspaces.length > 0 && <JoinableWorkspaces workspaces={joinable} />}
 
       <OtherAccountWorkspacesSection accounts={otherAccounts} />
 
