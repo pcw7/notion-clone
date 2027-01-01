@@ -42,9 +42,11 @@ import {
   COLUMN_COLORS_KEY,
   COLUMN_WIDTHS_KEY,
   columnWidthsStyle,
+  COLUMN_HEADER_KEY,
   fitColumnColors,
   fitColumnWidths,
   ROW_COLOR_KEY,
+  ROW_HEADER_KEY,
   TABLE_TYPE,
   type TableColor,
 } from '../block/table.ts'
@@ -110,7 +112,7 @@ const STYLE = [
   // 큰 인용(BQ-1) — 글만 1.2배(자식 블록은 그대로)
   'blockquote.large>.quote-text{font-size:1.2em}',
   'aside.callout{margin:1rem 0;padding:.75rem 1rem;background:#f5f5f5;border-radius:4px}',
-  'table{border-collapse:collapse;margin:1rem 0}th,td{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;vertical-align:top}',
+  'table{border-collapse:collapse;margin:1rem 0}th,td{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;vertical-align:top}th[scope]{font-weight:inherit}',
   '.caption{color:#666;font-size:.9em}',
   // 글머리 기호는 이어진 글머리 부모의 깊이로 • → ◦ → ▪ (LN-1 — 브라우저 기본은 사이에 다른 목록이 껴도 깊어진다)
   'ul{list-style-type:disc}ul>li>ul{list-style-type:circle}ul>li>ul>li>ul{list-style-type:square}ul>li>ul>li>ul>li>ul{list-style-type:disc}',
@@ -415,7 +417,14 @@ function renderBlock(block: EditorBlock, ctx: Ctx): string {
         const css = [color.text && `color:${CELL_COLOR_HEX[color.text]}`, color.background && `background:${CELL_COLOR_HEX[color.background]}`].filter(Boolean)
         return css.length === 0 ? '' : ` style="${css.join(';')}"`
       }
-      const line = (cells: readonly string[], r: number): string => `<tr>${Array.from({ length: width }, (_, i) => `<td${styleOf(r, i)}>${cells[i] ?? ''}</td>`).join('')}</tr>`
+      // 머리 행 · 머리 열은 `th` 와 `scope` — 읽는 도구가 알고, 다시 가져와도 머리다. 모양은 다른 칸과 같다(`th[scope]`)
+      const headerRow = block.properties?.[COLUMN_HEADER_KEY] === true
+      const headerColumn = block.properties?.[ROW_HEADER_KEY] === true
+      const cellOf = (html: string, r: number, i: number): string => {
+        const scope = r === 0 && headerRow ? 'col' : i === 0 && headerColumn ? 'row' : null
+        return scope === null ? `<td${styleOf(r, i)}>${html}</td>` : `<th scope="${scope}"${styleOf(r, i)}>${html}</th>`
+      }
+      const line = (cells: readonly string[], r: number): string => `<tr>${Array.from({ length: width }, (_, i) => cellOf(cells[i] ?? '', r, i)).join('')}</tr>`
       // 열 폭(TW-1) — 있으면 고정 배치 + colgroup(열 수에 맞춰 읽는다). 없으면 지금의 모양.
       const widths = columnWidthsStyle(fitColumnWidths(block.properties?.[COLUMN_WIDTHS_KEY], width))
       if (widths === null) return ['<table>', '<tbody>', ...rows.map(line), '</tbody>', '</table>'].join('\n')

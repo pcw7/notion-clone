@@ -156,6 +156,13 @@ describe('블록 종류', () => {
     assert.match(out, /\[버튼: 실행\]/)
   })
 
+  test('표의 머리 행 · 머리 열은 th 와 scope — 모양은 다른 칸과 같다(HI-1)', () => {
+    const row = (...cells: string[]): EditorBlock => ({ ...block('table_row'), properties: { cells: cells.map((c) => [textRun(c)]) } }) as EditorBlock
+    const { html: out } = html([block('table', '', { properties: { has_column_header: true, has_row_header: true }, children: [row('가', '나'), row('다', '라')] })])
+    assert.match(out, /<tr><th scope="col">가<\/th><th scope="col">나<\/th><\/tr>\n<tr><th scope="row">다<\/th><td>라<\/td><\/tr>/)
+    assert.match(out, /th\[scope\]\{font-weight:inherit\}/)
+  })
+
   test('★ 표의 열 폭(TW-1) — 있으면 고정 배치 + colgroup(열 수에 맞춘다 · null 은 기본 폭) · 없으면 지금의 모양', () => {
     const row = (...cells: string[]): EditorBlock => ({ ...block('table_row'), properties: { cells: cells.map((c) => [textRun(c)]) } }) as EditorBlock
     const withWidths = (widths: unknown): string =>

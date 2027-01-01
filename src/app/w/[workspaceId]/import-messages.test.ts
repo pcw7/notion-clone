@@ -14,7 +14,7 @@ import { databaseSummary, IMPORT_ACCEPT, importFailureMessage, importedNotice, l
 
 test('① 거부 코드마다 다른 말 · 파일 이름 · 상한', () => {
   const codes = ['no_files', 'too_many_files', 'unsupported_type', 'too_large', 'invalid_encoding', 'invalid_zip', 'not_found', 'too_deep',
-    'invalid_csv', 'too_many_rows', 'too_many_columns', 'too_many_cells', 'value_too_long']
+    'invalid_csv', 'too_many_rows', 'too_many_columns', 'too_many_cells', 'value_too_long', 'doc_too_large']
   assert.equal(new Set(codes.map((c) => importFailureMessage(c))).size, codes.length)
   assert.equal(importFailureMessage('oops'), '가져오지 못했습니다.')
   assert.ok(importFailureMessage('too_large', 'big.md', 5 * 1024 * 1024).includes('big.md — '))
@@ -42,6 +42,8 @@ test('② 옮기지 못한 것의 요약', () => {
   assert.equal(lossesSummary({ html: 0, images: 0, links: 0, formatting: 0 }), '')
   assert.equal(lossesSummary(null), '')
   assert.equal(lossesSummary({ html: 2, images: 1, links: 0, formatting: 0 }), '옮기지 못한 것: HTML 2개 · 이미지 1개')
+  // HTML 파일의 끼워 넣기 · 입력칸은 마크다운의 HTML 과 따로 센다([보강 HI-1])
+  assert.equal(lossesSummary({ html: 1, embeds: 2, images: 0, links: 0, formatting: 0 }), '옮기지 못한 것: HTML 1개 · 끼워 넣은 화면 · 입력칸 2개')
   // 표(Phase 2 1d-3)는 이제 옮긴다 — 옛 응답에 남은 키는 말하지 않는다.
   assert.equal(lossesSummary({ tables: 3, html: 0, images: 0, links: 0, formatting: 0 }), '')
 })

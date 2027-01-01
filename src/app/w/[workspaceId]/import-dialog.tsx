@@ -6,7 +6,7 @@
  * 정본: 09-api-integrations.md F-09-12 *"좌측 사이드바 하단의 Import 클릭 … 파일 다중 선택 … 완료 시 임포트된 페이지로 이동하는 링크와, 실패 항목
  *       리포트 제공"*
  *
- * 마크다운 · 텍스트 파일을 여럿, 또는 ZIP 하나를 고르면 내 개인 페이지로 가져온다(판정 · 쓰기는 서버 — `importFiles` · `importZip`). 끝나면
+ * 마크다운 · HTML · 텍스트 파일을 여럿, 또는 ZIP 하나를 고르면 내 개인 페이지로 가져온다(판정 · 쓰기는 서버 — `importFiles` · `importZip`). 끝나면
  * 가져온 페이지의 링크와 **옮기지 못한 것**(표 · HTML · 로컬 이미지 …), ZIP 이면 **건너뛴 항목과 이유**를 말한다. 낱 파일이 거부되면 무엇이
  * 왜인지 말하고 아무 페이지도 남지 않는다(전부이거나 아무것도).
  *
@@ -93,8 +93,9 @@ export function ImportDialog({ workspaceId, onClose }: { workspaceId: string; on
       >
         <h2 className="text-sm font-medium">가져오기</h2>
         <p className="text-xs text-neutral-500">
-          마크다운(.md) · 텍스트(.txt) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나를 내 개인 페이지로 가져옵니다. 파일 하나가 페이지 하나이고, CSV 는
-          데이터베이스가 됩니다(첫 줄은 열 이름). ZIP 의 폴더는 페이지의 계층이 되고, CSV 와 같은 이름 폴더의 마크다운은 행의 본문이 됩니다.
+          마크다운(.md) · HTML(.html) · 텍스트(.txt) · CSV(.csv · .tsv) 파일, 또는 ZIP 하나를 내 개인 페이지로 가져옵니다. 파일 하나가 페이지
+          하나이고, CSV 는 데이터베이스가 됩니다(첫 줄은 열 이름). ZIP 의 폴더는 페이지의 계층이 되고, CSV 와 같은 이름 폴더의 마크다운 · HTML 은
+          행의 본문이 됩니다.
         </p>
         <input
           type="file"

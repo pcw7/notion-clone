@@ -16,7 +16,8 @@ import assert from 'node:assert/strict'
 
 import { mentionTarget, toPlainText, MAX_RICH_TEXT_RUNS } from '../contracts/rich-text.ts'
 import { validateDoc, type EditorBlock } from '../editor/document.ts'
-import { codeLanguageFromFence, markdownToDoc, textToDoc, type ImportLinks } from './markdown.ts'
+import { codeLanguageFromFence, type ImportLinks } from './doc-build.ts'
+import { markdownToDoc, textToDoc } from './markdown.ts'
 
 /** 블록의 모양 — 타입 · 글자 · (있으면) 자식. */
 const shape = (blocks: readonly EditorBlock[]): unknown[] =>
