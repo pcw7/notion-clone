@@ -24,6 +24,7 @@ import { readForm } from './form.ts'
 import { listViewNotices } from './view-notices.ts'
 import type { ViewDetail, ViewSummary } from './view-read.ts'
 import { readDashboard } from './dashboard.ts'
+import { readDashboardFilterState } from './dashboard-filter-read.ts'
 import { cardParentsOnlyPair, filterColumnsOf, nestsSubItems, showsParentsOnly, subItemPairOf } from './view-columns.ts'
 import { queryRows } from './query.ts'
 import { computeCalculations } from './calculate.ts'
@@ -175,6 +176,8 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   if (form !== null && !form.ok) return NOT_FOUND
   const dashboard = isDashboard && toolbar ? await readDashboard(ctx, view.value.id) : null
   if (dashboard !== null && !dashboard.ok) return NOT_FOUND
+  // 대시보드의 전체 필터(DG-1) — 합친 컬럼 · 이 사람이 보는 필터 · 위젯의 힌트
+  const dashboardFilter = dashboard === null ? null : await readDashboardFilterState(ctx, view.value.databaseId, view.value.id)
   // 캘린더의 보이는 달(2g-2) — 주소의 `m`(`YYYY-MM`). 없으면 이번 달(UTC — 화면의 "오늘" 단추가 보는 사람의 달로 옮긴다).
   const calendarMonth = isYm(m) ? m : new Date().toISOString().slice(0, 7)
   // 하위 항목이 켜진 표 · 목록은 최상위 행만 먼저 읽는다 — 자식은 토글을 펼 때 읽는다(2b-2 · 행 라우트와 같은 규칙).
@@ -524,8 +527,9 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
       : await loadPeopleNames(ctx, peopleIdsOf(firstRows.flatMap((row) => peoplePropertyIds.map((id) => row.properties[id]))))
   // 필터에 든 사람의 이름(6g-2b) — 칩 · 패널이 이름으로 그린다(숨긴 컬럼으로도 거른다 — 컬럼 전부에서 타입을 본다)
   // OR · 묶음이 든 필터도 같다(FG-1 — 패널이 트리를 그대로 편집하므로 규칙이 어느 깊이에 있든 이름을 묻는다)
-  const filterRules = filterLeaves(view.value.effectiveFilter)
-  const filterTypes = new Map(filterColumnsOf(columns).map((c) => [c.propertyId, c.type]))
+  // 대시보드의 칩 · 패널은 전체 필터(열쇠)와 합친 컬럼으로(DG-1)
+  const filterRules = filterLeaves(dashboardFilter === null ? view.value.effectiveFilter : dashboardFilter.filter)
+  const filterTypes = new Map(filterColumnsOf(dashboardFilter === null ? columns : dashboardFilter.columns).map((c) => [c.propertyId, c.type]))
   const filterPeople = toolbar ? filterPeopleIds(filterRules, filterTypes) : []
   const filterPeopleNames = filterPeople.length === 0 ? {} : await loadPeopleNames(ctx, filterPeople)
   // 필터에 든 행의 제목(10n-45) — relation "포함" 의 값은 행 id 라 칩이 제목 맵으로 그린다(볼 수 없는 행 · 지워진 행을 가른다)
@@ -593,7 +597,7 @@ export async function readViewScreen(ctx: SessionContext, input: ViewScreenInput
   return {
     ok: true,
     value: {
-      form, dashboard, calendarMonth, subItems, viewerToday, tablePage, catalog, board, mapPage,
+      form, dashboard, dashboardFilter, calendarMonth, subItems, viewerToday, tablePage, catalog, board, mapPage,
       name, sources, multiSource, tableName, access, contentAccess, viewAccess, automationBadge, automationLocked, aiExtend,
       columns, sorts, groupBy, groupProperty, subProperty, lanes, groups, groupCalculation, boardSettings, chartSummary, chartSettings,
       contentKey, visibleColumns, calendarWeek, mapSettings, timelineWindow, timelinePage, calendarPage, galleryCovers, variant,

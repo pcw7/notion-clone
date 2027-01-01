@@ -93,9 +93,10 @@ export default async function run(e2e) {
       await evaluate(`document.querySelector('${W(secretW)}')?.textContent?.slice(0, 160) ?? '(없음)'`))
     const tabIds = `JSON.stringify([...document.querySelectorAll('[data-testid="db-view-tab"]')].map((t) => [t.dataset.viewId, t.getAttribute('aria-current')]))`
     const tabsOnDash = JSON.parse(await evaluate(tabIds))
-    check('★ 위젯은 탭 줄에 없다 · 대시보드 탭이 고른 탭 · 대시보드에는 도구줄이 없다',
+    check('★ 위젯은 탭 줄에 없다 · 대시보드 탭이 고른 탭 · 대시보드의 도구줄은 필터뿐이다(DG-1 — 정렬 · 속성 단추는 없다)',
       tabsOnDash.length === 3 && !tabsOnDash.some(([id]) => [tableW, boardW, chartW, secretW].includes(id))
-        && tabsOnDash.find(([id]) => id === dash)?.[1] === 'page' && !(await evaluate(`!!document.querySelector('[data-testid="db-filter-button"]')`)),
+        && tabsOnDash.find(([id]) => id === dash)?.[1] === 'page'
+        && (await evaluate(`!!document.querySelector('[data-testid="db-filter-button"]') && !document.querySelector('[data-testid="db-sort-button"]') && !document.querySelector('[data-testid="db-properties-button"]')`)),
       JSON.stringify(tabsOnDash))
 
     // 원본을 못 보는 동료 — 그 위젯은 "볼 수 없는 위젯"(이름 · 타입 · 행이 문서 어디에도 없다) · 다른 위젯은 선다

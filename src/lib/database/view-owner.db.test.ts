@@ -268,6 +268,7 @@ const PROBES: readonly Probe[] = [
 /** 뷰 id 를 받지만 표에 두지 않는 함수와 까닭. */
 const EXEMPT: Readonly<Record<string, string>> = {
   refreshDerivedForView: '답이 없다(void) — 부르는 쪽이 먼저 같은 뷰를 연다. 남의 뷰면 파생 값을 다시 쓰지 않을 뿐이다',
+  readDashboardFilterState: '대시보드는 개인 뷰가 되지 않는다(DG-1) — 부르는 쪽(view-screen)이 먼저 readDashboard 로 같은 뷰를 연다',
 }
 
 const SRC = fileURLToPath(new URL('../../', import.meta.url))

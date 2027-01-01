@@ -476,7 +476,7 @@ async function renderView({
   })
   if (!screen.ok) notFound()
   const {
-    form, dashboard, tablePage, catalog, name, sources, multiSource, access, viewAccess, contentAccess, automationBadge, automationLocked, aiExtend, contentKey,
+    form, dashboard, dashboardFilter, viewerToday, tablePage, catalog, name, sources, multiSource, access, viewAccess, contentAccess, automationBadge, automationLocked, aiExtend, contentKey,
     drawnOrder, filterNotices, isBoard, isGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
   } = screen.value
   // 부품의 props 중 데이터인 것(IB-2b · IB-5) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
@@ -509,7 +509,35 @@ async function renderView({
       <div className="flex flex-wrap items-start gap-2">
         {/* 좁은 화면에서는 오른쪽 단추들을 다음 줄로 민다 — 도구줄이 100px 로 눌리면 그 폭을 따르는 패널(필터 · 정렬 · 색)을 쓸 수 없다(RC-1) */}
         <div className="min-w-[min(18rem,100%)] flex-1">
-          {/* 대시보드는 필터 · 정렬 · 묶기를 갖지 않는다(DB-1 ①) — 창(데이터 소스 · 템플릿 · 자동화)은 데이터베이스의 것이라 선다 */}
+          {/* 대시보드는 정렬 · 묶기를 갖지 않고 전체 필터만 둔다(DG-1) — 창(데이터 소스 · 템플릿 · 자동화)은 데이터베이스의 것이라 선다 */}
+          {dashboardFilter !== null && (
+            <>
+              {/* 상대 날짜 조건이면 서버의 오늘을 이 기기의 오늘에 맞춘다 */}
+              <ViewerTodaySync today={usesRelativeDate(dashboardFilter.filter) ? viewerToday : null} />
+              <ViewToolbar
+                workspaceId={workspaceId}
+                viewId={view.value.id}
+                dataSourceId={view.value.dataSourceId}
+                columns={[...dashboardFilter.columns]}
+                filter={dashboardFilter.filter}
+                sorts={[]}
+                catalog={catalog}
+                canEdit={access.canEditStructure}
+                personal={view.value.personal}
+                peopleNames={screen.value.filterPeopleNames}
+                dashboard={{ widgetTotal: dashboardFilter.widgetTotal, widgetCounts: dashboardFilter.widgetCounts }}
+              />
+            </>
+          )}
+          {/* "전체로 열기" 한 위젯에도 전체 필터는 걸린 채다 — 까닭 없이 행이 적어 보이지 않게 말한다(DG-1) */}
+          {view.value.dashboardViewId !== null && (view.value.dashboardFilter?.rules ?? 0) > 0 && (
+            <p role="note" data-testid="db-dashboard-filter-note" className="px-1 pb-1 text-sm text-neutral-500">
+              대시보드의 전체 필터도 걸려 있습니다.{' '}
+              <Link href={databaseHref(workspaceId, databaseId, { v: view.value.dashboardViewId })} className="underline underline-offset-2">
+                대시보드에서 보기
+              </Link>
+            </p>
+          )}
           {!isDashboard && (
             // 넘기는 값은 본문 안의 표의 도구줄과 같은 함수가 정한다(IB-3 — `inline-screen.ts`)
             <ViewToolbar {...toolbarJson(workspaceId, view.value, screen.value, search)} catalog={catalog} />
@@ -563,6 +591,8 @@ async function renderView({
         dashboard !== null && dashboard.ok && (
           <DashboardView
             rows={dashboardGrid(dashboard.value.layout, dashboard.value.widgets)}
+            // 전체 필터 중 그 위젯에 걸리지 않는 것(DG-1)
+            hints={dashboardFilter?.hints ?? {}}
             // 편집 모드(DB-3) — 구조를 고칠 수 있는 사람에게만. 넣기의 소스는 이 데이터베이스에 붙은 것 중 원본을 볼 수 있는 것
             edit={
               access.canEditStructure

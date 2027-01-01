@@ -6,6 +6,7 @@
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { withCommandTransaction, type Tx } from '../db/tx.ts'
+import { checkDashboardFilter } from './dashboard-filter-read.ts'
 import { isGroup, validateFilter, validateSorts, type FilterNode, type SortKey } from './filter.ts'
 import { readPropertyTypes } from './query.ts'
 import { fail, isFailure, openView, readView, type ViewDetail, type ViewResult } from './view-read.ts'
@@ -48,17 +49,25 @@ export async function setPersonalView(
   return withCommandTransaction(async (tx) => {
     const gate = await openView(tx, ctx, viewId, 'view')
     if (isFailure(gate)) return gate
-    if (gate.type === 'dashboard') return fail('unsupported_type') // 대시보드는 필터 · 정렬이 없다(DB-1)
-    const types = await readPropertyTypes(tx, gate.dataSourceId)
-    if (input.filter !== undefined && input.filter !== null) {
-      const issues = validateFilter(input.filter, types)
-      if (issues.length > 0) return fail('invalid_filter', issues)
+    let next: unknown = input.filter
+    if (gate.type === 'dashboard') {
+      // 대시보드는 필터만 받는다(DG-1) — 속성 열쇠 · 옵션 이름으로 검사한다
+      if (input.sorts !== undefined) return fail('unsupported_type')
+      const checked = await checkDashboardFilter(tx, ctx, gate.databaseId, viewId, input.filter)
+      if (!checked.ok) return fail('invalid_filter', checked.issues)
+      next = checked.filter
+    } else {
+      const types = await readPropertyTypes(tx, gate.dataSourceId)
+      if (input.filter !== undefined && input.filter !== null) {
+        const issues = validateFilter(input.filter, types)
+        if (issues.length > 0) return fail('invalid_filter', issues)
+      }
+      if (input.sorts !== undefined) {
+        const issues = validateSorts(input.sorts, types)
+        if (issues.length > 0) return fail('invalid_sorts', issues)
+      }
     }
-    if (input.sorts !== undefined) {
-      const issues = validateSorts(input.sorts, types)
-      if (issues.length > 0) return fail('invalid_sorts', issues)
-    }
-    const filter = input.filter === undefined ? null : JSON.stringify(input.filter ?? NO_FILTER)
+    const filter = input.filter === undefined ? null : JSON.stringify(next ?? NO_FILTER)
     const sorts = input.sorts === undefined ? null : JSON.stringify(input.sorts)
     await markViewOrigin(tx, options)
     if (gate.personal) {
@@ -129,12 +138,13 @@ export async function publishPersonalView(
     )
     if (mine !== null) {
       const clears = mine.filter !== null && isGroup(mine.filter) && mine.filter.children.length === 0
-      await tx.query(
+      const saved = await tx.queryMaybe<{ type: string }>(
         `UPDATE view
             SET filter = CASE WHEN $2::boolean THEN $3::jsonb ELSE filter END,
                 sorts = CASE WHEN $4::boolean THEN $5::jsonb ELSE sorts END,
                 updated_at = now()
-          WHERE id = $1`,
+          WHERE id = $1
+          RETURNING type`,
         [
           viewId,
           mine.filter !== null,
@@ -143,6 +153,9 @@ export async function publishPersonalView(
           mine.sorts === null ? null : JSON.stringify(mine.sorts),
         ],
       )
+      // 대시보드의 전체 필터는 위젯의 행을 바꾼다 — 열어 둔 화면은 위젯 뷰의 변경만 보고, 다른 소스의 위젯은 대시보드의 기록을 받지
+      // 못한다. 위젯 뷰를 건드려 저마다의 소스에 "뷰가 바뀜" 을 남긴다(정본 §3.6 [보강 DG-1])
+      if (saved?.type === 'dashboard') await tx.query(`UPDATE view SET updated_at = now() WHERE dashboard_view_id = $1`, [viewId])
     }
     const view = await readView(tx, viewId, ctx.userId)
     return view === null ? fail('not_found') : ({ ok: true, value: view } as const)

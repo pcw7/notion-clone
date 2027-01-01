@@ -53,7 +53,10 @@ export default function FilterPanel({
   onClose,
   add,
   onAdded,
+  columnNotes,
 }: {
+  /** 속성 이름 옆에 적는 말(대시보드의 전체 필터 — "위젯 4개 중 3개" · DG-1). */
+  columnNotes?: Readonly<Record<string, string>>
   /** 열 머리의 "이 속성으로 필터"(HM-1) — 지금 조건 뒤(맨 위 묶음)에 이 속성의 초안 줄. 저장은 값을 넣거나 "적용"할 때다. */
   add?: { readonly propertyId: string; readonly seq: number } | null
   /** 줄을 세우고 포커스를 옮겼다. */
@@ -157,7 +160,7 @@ export default function FilterPanel({
           {column === undefined && <option value={rule.property_id}>지워진 속성</option>}
           {columns.map((c) => (
             <option key={c.propertyId} value={c.propertyId}>
-              {c.name}
+              {columnNotes?.[c.propertyId] === undefined ? c.name : `${c.name} · ${columnNotes[c.propertyId]}`}
             </option>
           ))}
         </select>

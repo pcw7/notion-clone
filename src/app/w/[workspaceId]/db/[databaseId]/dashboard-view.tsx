@@ -45,8 +45,11 @@ export function DashboardView({
   edit,
   openHref,
   renderWidget,
+  hints,
 }: {
   readonly rows: readonly DashboardGridRow<DashboardWidget>[]
+  /** 전체 필터(DG-1)가 걸리지 않는 위젯의 글 — 위젯 id → 글. 볼 수 없는 위젯 · 지워진 소스에는 없다 */
+  readonly hints: Readonly<Record<string, string>>
   /** 구조를 고칠 수 있는 사람(`edit_structure` · 잠기지 않음)에게만 — 편집 모드(DB-3) */
   readonly edit: DashboardEditProps | null
   /** "전체로 열기" — 그 위젯 뷰를 데이터베이스 화면에서(`?view=<위젯 id>`) */
@@ -111,6 +114,11 @@ export function DashboardView({
                     </Link>
                   )}
                 </div>
+                {hints[widget.id] !== undefined && (
+                  <p data-testid="db-widget-filter-hint" className="border-b border-neutral-200 px-3 py-1 text-xs text-neutral-500 dark:border-neutral-800">
+                    {hints[widget.id]}
+                  </p>
+                )}
                 {widget.sourceGone ? (
                   <div role="status" data-testid="db-widget-source-gone" className={NOTE}>
                     <p className="font-medium text-neutral-700 dark:text-neutral-200">지워진 소스</p>

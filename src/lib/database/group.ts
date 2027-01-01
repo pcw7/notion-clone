@@ -84,6 +84,8 @@ import {
   type StatusGroupKind,
 } from './property-types.ts'
 import { readOptionsOf } from './options.ts'
+import { combineFilters, translateDashboardFilter } from './dashboard-filter.ts'
+import { readDashboardProperties } from './dashboard-filter-read.ts'
 import { isBucketKey, isDateUnit, isWeekStart, todayIn, type DateUnit, type WeekStart } from './date-group.ts'
 import { isNumberBucketKey, isNumberSize } from './number-group.ts'
 import { isInitialKey, isTextMode, type TextMode } from './text-group.ts'
@@ -504,15 +506,19 @@ export async function openBoard(
     load_limit: number
     sub_item_display: string | null
     personal: boolean
+    dashboard_filter: unknown
   }>(
     // 필터 · 정렬은 이 사람이 실제로 보는 것 — 개인 것이 있으면 그것이 공유 것을 대체한다(2h-1 · F-04-17 · `view.ts` `effectiveFilter`).
     `SELECT v.database_id, v.data_source_id, ds.owner_database_id AS owner,
             coalesce(o.filter, v.filter) AS filter, coalesce(o.sorts, v.sorts) AS sorts,
-            v.group_by, v.sub_group_by, v.type, v.load_limit, v.sub_item_display, v.owner_user_id IS NOT NULL AS personal
+            v.group_by, v.sub_group_by, v.type, v.load_limit, v.sub_item_display, v.owner_user_id IS NOT NULL AS personal,
+            coalesce(od.filter, d.filter) AS dashboard_filter
        FROM view v
        JOIN block b ON b.id = v.database_id
        JOIN data_source ds ON ds.id = v.data_source_id
        LEFT JOIN view_user_override o ON o.view_id = v.id AND o.user_id = $3
+       LEFT JOIN view d ON d.id = v.dashboard_view_id
+       LEFT JOIN view_user_override od ON od.view_id = d.id AND od.user_id = $3
       WHERE v.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND ds.lifecycle = 'live'
         AND v.owner_kind IN ('database_view', 'dashboard_widget') AND v.type <> 'dashboard'
         AND ${visibleViewSql('v', '$3')}`,
@@ -552,7 +558,14 @@ export async function openBoard(
     viewId,
     personal: view.personal,
     dataSourceId: view.data_source_id,
-    filter: (view.filter as FilterNode | null) ?? null,
+    // 위젯이면 대시보드의 전체 필터도(DG-1 · `view-read.ts` `readView` 와 같은 식)
+    filter:
+      view.dashboard_filter === null
+        ? ((view.filter as FilterNode | null) ?? null)
+        : combineFilters(
+            (view.filter as FilterNode | null) ?? null,
+            translateDashboardFilter(view.dashboard_filter as FilterNode, await readDashboardProperties(tx, view.data_source_id)).filter,
+          ),
     sorts: Array.isArray(view.sorts) ? (view.sorts as SortKey[]) : [],
     loadLimit: view.load_limit,
     types,
