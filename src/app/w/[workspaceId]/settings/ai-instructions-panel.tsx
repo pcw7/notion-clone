@@ -16,11 +16,10 @@ import Link from '@/app/link'
 import type { AiInstructionsView } from '@/lib/ai/chat-store'
 // 정적으로 — 지연 로드(`next/dynamic`)는 덧붙는 몫이 이 작은 고르개보다 커서 설정의 첫 JS 가 오히려 늘었다(227.5 → 227.9KB)
 import { PagePicker } from '../ai/page-picker'
+import { aiInstructionsCautions, callAiInstructions } from '../ai-instructions-client'
 
 const BUTTON = 'rounded border border-neutral-300 px-2 py-1 text-xs hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-800'
 const NOTE = 'text-xs text-neutral-500'
-
-export const AI_INSTRUCTIONS_SHARED_WARNING = '다른 사람이 이 페이지를 고치면 내 AI 의 행동이 바뀝니다'
 
 export function AiInstructionsPanel({ workspaceId, initial }: { workspaceId: string; initial: AiInstructionsView }) {
   const [view, setView] = useState(initial)
@@ -31,20 +30,12 @@ export function AiInstructionsPanel({ workspaceId, initial }: { workspaceId: str
   const call = async (init: RequestInit) => {
     setBusy(true)
     setError(null)
-    try {
-      const res = await fetch(`/api/workspaces/${workspaceId}/ai/instructions`, { ...init, headers: { 'content-type': 'application/json' } })
-      const body = (await res.json().catch(() => null)) as { instructions?: AiInstructionsView; error?: string } | null
-      if (!res.ok || body?.instructions === undefined) {
-        setError(body?.error === 'not_found' ? '그 페이지를 볼 수 없습니다.' : '바꾸지 못했습니다. 다시 시도하세요.')
-        return
-      }
-      setView(body.instructions)
-    } catch {
-      setError('연결에 실패했습니다.')
-    } finally {
-      setBusy(false)
-    }
+    const reply = await callAiInstructions(workspaceId, init)
+    if (reply.ok) setView(reply.view)
+    else setError(reply.message)
+    setBusy(false)
   }
+  const cautions = aiInstructionsCautions(view)
 
   return (
     <section data-testid="ai-instructions" data-state={view.state} className="mt-6 flex flex-col gap-2">
@@ -70,9 +61,14 @@ export function AiInstructionsPanel({ workspaceId, initial }: { workspaceId: str
           지시 페이지를 볼 수 없습니다(휴지통 · 권한) — 채팅에 싣지 않습니다. 다른 페이지를 고르거나 해제하세요.
         </p>
       )}
-      {view.state === 'ok' && view.otherEditors > 0 && (
+      {cautions.shared !== null && (
         <p data-testid="ai-instructions-warning" role="alert" className="text-xs text-warning">
-          ⚠ {AI_INSTRUCTIONS_SHARED_WARNING} — 이 페이지는 나 말고 {view.otherEditors}명이 고칠 수 있습니다.
+          {cautions.shared}
+        </p>
+      )}
+      {cautions.long !== null && (
+        <p data-testid="ai-instructions-long" role="status" className="text-xs text-warning">
+          {cautions.long}
         </p>
       )}
       <div className="flex flex-wrap gap-2">

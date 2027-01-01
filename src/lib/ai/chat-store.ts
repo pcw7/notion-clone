@@ -30,10 +30,10 @@ import { effectiveCaps, membersWith, readableScopes } from '../permissions/effec
 import { can } from '../permissions/levels.ts'
 import { searchPages } from '../search/search.ts'
 import { isMyTeamspaceIn } from '../workspace/teamspace.ts'
-import { readAskPage } from './ask-context.ts'
+import { readAskPage, readAskPageIn, viewableTitleIn } from './ask-context.ts'
 import { bindChatFiles, chatFilesByMessage } from './chat-files.ts'
 import { chatAnswerBlocks } from './chat-page.ts'
-import { CHAT_MAX_HISTORY, chatSearchQueries, chatSearchTerms, instructionsTextOf, type ChatFoundPage, type ChatTurn } from './chat-prompt.ts'
+import { CHAT_MAX_HISTORY, chatSearchQueries, chatSearchTerms, instructionsPlainOf, instructionsTextOf, type ChatFoundPage, type ChatTurn } from './chat-prompt.ts'
 import {
   CHAT_LIST_LIMIT,
   CHAT_PIN_MAX,
@@ -799,7 +799,7 @@ export async function readChatInstructions(ctx: SessionContext): Promise<{ reado
 
 // ── 내 AI 지시(설정) ──────────────────────────────────────────────────
 
-/** 설정의 "내 AI 지시" — 가리킨 페이지 · 지금 볼 수 있는가 · 그 페이지를 고칠 수 있는 다른 사람 수(경고). */
+/** 설정 · 페이지 메뉴의 "내 AI 지시" — 가리킨 페이지 · 지금 볼 수 있는가 · 그 페이지를 고칠 수 있는 다른 사람 수(경고) · 글의 길이(안내). */
 export type AiInstructionsView = {
   readonly pageId: string | null
   readonly title: string | null
@@ -807,30 +807,32 @@ export type AiInstructionsView = {
   readonly state: 'none' | 'ok' | 'unavailable'
   /** 그 페이지를 고칠 수 있는 다른 사람(활성 멤버 · 게스트) 수 — 0 보다 크면 경고. */
   readonly otherEditors: number
+  /** 실릴 글의 자르기 전 글자 수 — `CHAT_INSTRUCTIONS_MAX` 보다 크면 안내. 볼 수 없거나 없으면 0 · 세지 않은 읽기(`countChars: false`)도 0. */
+  readonly chars: number
 }
 
-const NO_INSTRUCTIONS: AiInstructionsView = { pageId: null, title: null, state: 'none', otherEditors: 0 }
+const NO_INSTRUCTIONS: AiInstructionsView = { pageId: null, title: null, state: 'none', otherEditors: 0, chars: 0 }
 
-async function instructionsViewIn(tx: Tx, ctx: SessionContext): Promise<AiInstructionsView> {
+/** `countChars` — 본문을 읽어 글자를 센다(설정 · 페이지 메뉴). 채팅 화면의 표지는 제목뿐이라 읽지 않는다. */
+async function instructionsViewIn(tx: Tx, ctx: SessionContext, countChars = true): Promise<AiInstructionsView> {
   const row = await tx.queryMaybe<{ instructions_page_id: string | null }>(
     `SELECT instructions_page_id FROM ai_user_setting WHERE workspace_id = $1 AND user_id = $2`,
     [ctx.workspaceId, ctx.userId],
   )
   const pageId = row?.instructions_page_id ?? null
   if (pageId === null) return NO_INSTRUCTIONS
-  const page = await tx.queryMaybe<{ properties: { title?: unknown } | null }>(
-    `SELECT properties FROM block WHERE id = $1 AND workspace_id = $2 AND type = 'page' AND lifecycle = 'live'`,
-    [pageId, ctx.workspaceId],
-  )
-  if (page === null || !can(await effectiveCaps(tx, ctx, pageId), 'view')) return { pageId, title: null, state: 'unavailable', otherEditors: 0 }
+  const page = countChars ? await readAskPageIn(tx, ctx, pageId) : null
+  const title = countChars ? (page?.title ?? null) : await viewableTitleIn(tx, ctx, pageId)
+  if (title === null) return { pageId, title: null, state: 'unavailable', otherEditors: 0, chars: 0 }
   const editors = (await membersWith(tx, ctx.workspaceId, [pageId], 'edit_content')).get(pageId) ?? new Set<string>()
-  return { pageId, title: plainTitleOf(page.properties), state: 'ok', otherEditors: [...editors].filter((id) => id !== ctx.userId).length }
+  const otherEditors = [...editors].filter((id) => id !== ctx.userId).length
+  return { pageId, title, state: 'ok', otherEditors, chars: page === null ? 0 : instructionsPlainOf(page).length }
 }
 
 /** 지금의 내 AI 지시 — AI 를 쓸 수 없는 사람은 null(설정에 서지 않는다). */
-export async function aiInstructionsViewFor(ctx: SessionContext): Promise<AiInstructionsView | null> {
+export async function aiInstructionsViewFor(ctx: SessionContext, options: { readonly countChars?: boolean } = {}): Promise<AiInstructionsView | null> {
   if (!canUseAi(ctx)) return null
-  return withReadTransaction((tx) => instructionsViewIn(tx, ctx))
+  return withReadTransaction((tx) => instructionsViewIn(tx, ctx, options.countChars ?? true))
 }
 
 export type AiInstructionsResult = { readonly ok: true; readonly value: AiInstructionsView } | { readonly ok: false; readonly reason: 'forbidden' | 'not_found' | 'invalid_input' }

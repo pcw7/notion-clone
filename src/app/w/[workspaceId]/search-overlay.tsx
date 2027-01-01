@@ -60,6 +60,7 @@ import { usePathname, useRouter } from 'next/navigation'
 
 import { useFocusTrap } from '@/app/use-focus-trap'
 import { copyText } from '@/lib/editor/copy-text'
+import { BottomNotice } from './bottom-notice'
 import { navKeyOf } from '@/lib/nav/nav-keys'
 import { pageIdInPath } from '@/lib/search/page-id-in-path'
 import { matchedShortcutKey, matchesShortcut } from '@/lib/shortcuts/match'
@@ -280,13 +281,9 @@ export function SearchOverlay({
   // 작업 뒤의 알림(CP-1) — 오버레이가 닫혀도 남는다
   const noticeView =
     notice === null ? null : (
-      <div
-        role={notice.error ? 'alert' : 'status'}
-        data-testid="command-notice"
-        className={`fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md px-3 py-2 text-sm shadow-lg ${notice.error ? 'bg-red-600 text-white' : 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'}`}
-      >
+      <BottomNotice error={notice.error} testId="command-notice">
         {notice.text}
-      </div>
+      </BottomNotice>
     )
   if (!open) return noticeView
   const Body = loadedSearchBody

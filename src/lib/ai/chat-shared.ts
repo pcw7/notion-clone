@@ -46,6 +46,8 @@ export const CHAT_SCOPE_HEADS_MAX = 4
 export const CHAT_SKILL_MAX = 4000
 /** 스킬이 길어 앞부분만 썼다는 말(SK-3) — 칩 · 보낸 메시지가 같이 쓴다. */
 export const CHAT_SKILL_TRUNCATED_NOTE = '스킬이 길어 앞부분만 썼습니다.'
+/** 내 AI 지시에서 싣는 글자(F-10-22 *"길이 상한"*) — 설정 · 페이지 메뉴의 안내도 이 값이다. */
+export const CHAT_INSTRUCTIONS_MAX = 1500
 
 /**
  * 검색이 싣는 출처 수(QA-4) — 넷까지 · 범위의 페이지 머리와 `@` 가 번호를 쓴 뒤 남은 자리(합 여덟 — 머리 넷 + `@` 셋이어도 하나는 남는다).
