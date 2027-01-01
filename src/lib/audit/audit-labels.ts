@@ -130,14 +130,19 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
     case 'workspace.member_invited':
       return `${str(m.email)} · ${pick(ROLE, m.role) ?? str(m.role)}${m.renewed === true ? ' · 다시 보냄' : ''}`
     case 'workspace.member_joined':
-      return `${pick(ROLE, m.role) ?? str(m.role)} · ${m.via === 'access_request' ? '접근 요청 허락' : m.via === 'invite_link' ? '초대 링크' : '초대'}`
+      return `${pick(ROLE, m.role) ?? str(m.role)} · ${m.via === 'access_request' ? '접근 요청 허락' : m.via === 'invite_link' ? '초대 링크' : m.via === 'allowed_domain' ? '허용 이메일 도메인' : '초대'}`
     case 'workspace.member_removed':
       // 스스로 나간 것은 같은 종류에 `left` 를 싣는다(10o-3 · 정본 [보강] 멤버 내보내기 ⑨ — 종류를 늘리지 않는다)
       return `${pick(ROLE, m.role) ?? str(m.role)}${m.left === true ? ' · 스스로 나감' : ''}${m.reason === 'no_access' ? ' · 접근하는 페이지 없음' : ''}`
     case 'workspace.member_role_changed':
-      return `${pick(ROLE, m.from) ?? str(m.from)} → ${pick(ROLE, m.to) ?? str(m.to)}${m.via === 'invite_link' ? ' · 초대 링크' : ''}`
+      return `${pick(ROLE, m.from) ?? str(m.from)} → ${pick(ROLE, m.to) ?? str(m.to)}${m.via === 'invite_link' ? ' · 초대 링크' : m.via === 'allowed_domain' ? ' · 허용 이메일 도메인' : ''}`
     case 'workspace.setting_changed':
-      return row.setting === null ? '' : `${row.setting.key}: ${str(row.setting.before)} → ${str(row.setting.after)}`
+      if (row.setting === null) return ''
+      // 목록 설정은 비면 값이 없다 — 키와 빈 칸 대신 말로 적는다(DJ-1)
+      if (row.setting.key === 'members.allowed_email_domains') {
+        return `허용 이메일 도메인: ${str(row.setting.before) || '없음'} → ${str(row.setting.after) || '없음'}`
+      }
+      return `${row.setting.key}: ${str(row.setting.before)} → ${str(row.setting.after)}`
     case 'workspace.exported':
       return m.scope === 'workspace' ? '워크스페이스 전체' : m.scope === 'view' ? '뷰(CSV)' : typeof m.viewId === 'string' ? '데이터베이스(뷰 지정 ZIP)' : '페이지'
     case 'workspace.deleted':

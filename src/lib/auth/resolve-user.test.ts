@@ -24,6 +24,7 @@ const OWN_ADDRESS_FILES: Readonly<Record<string, string>> = {
   'lib/auth/login-code.ts': '로그인 코드 — 인증의 입구는 쓸 수 없게 묶인 주소까지 본다',
   'lib/auth/password.ts': '비밀번호 로그인 — 인증의 입구',
   'lib/auth/account-deletion.ts': '계정 지우기 — 자기 주소를 지운다',
+  'lib/workspace/email-domains.ts': '허용 도메인(DJ-1) — 자기 주소의 도메인 · 그 도메인의 멤버가 있는가의 예 · 아니오(주소 · 사람은 나가지 않는다)',
 }
 
 const toKey = (file: string) => relative(SRC, file).split(sep).join('/')

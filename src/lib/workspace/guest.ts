@@ -397,7 +397,7 @@ export async function promoteGuestIn(tx: Tx, ctx: SessionContext, userId: string
 
 /**
  * 게스트를 올리는 몸 — **누가 부를 수 있는지는 부르는 쪽이 물었다**(관리자가 올리는 것은 `promoteGuestIn` 의 역할 게이트 · 초대 링크를 받은
- * 게스트는 `acceptInvite` 가 링크와 만든 사람을 본다 · IL-1). 활성 게스트가 아니면 `not_found`. `decidedBy` 는 대기 중이던 멤버 요청을 닫은
+ * 게스트는 `acceptInvite` 가 링크와 만든 사람을 본다 · IL-1 · 허용 도메인은 `joinByEmailDomain` 이 도메인을 본다 · DJ-1). 활성 게스트가 아니면 `not_found`. `decidedBy` 는 대기 중이던 멤버 요청을 닫은
  * 사람, `actorUserId` · `sessionId` · `via` 는 감사에 싣는 것이다.
  */
 export async function elevateGuestIn(
@@ -406,18 +406,18 @@ export async function elevateGuestIn(
     readonly workspaceId: string
     readonly userId: string
     readonly decidedBy: string
-    readonly joinMethod: 'guest_upgrade' | 'invite_link'
+    readonly joinMethod: 'guest_upgrade' | 'invite_link' | 'allowed_domain'
     readonly actorUserId: string
     readonly sessionId?: string | null
-    readonly via?: 'invite_link'
+    readonly via?: 'invite_link' | 'allowed_domain'
   },
 ): Promise<GuestManageResult<{ teamspaces: number }>> {
   const { workspaceId, userId } = input
   if (!(await lockGuest(tx, workspaceId, userId))) return refuse('not_found')
   await tx.query(
-    // 초대 링크로 올라오면 `accepted_at` 도 지금이다 — "이 링크로 N명" 이 링크를 만든 뒤에 들어온 사람을 센다(IL-1)
+    // 스스로 올라오면(초대 링크 · 허용 도메인) `accepted_at` 도 지금이다 — "이 링크로 N명" 이 링크를 만든 뒤에 들어온 사람을 센다(IL-1)
     `UPDATE workspace_member SET role = 'member', join_method = $3,
-            accepted_at = CASE WHEN $3 = 'invite_link' THEN now() ELSE accepted_at END
+            accepted_at = CASE WHEN $3 IN ('invite_link', 'allowed_domain') THEN now() ELSE accepted_at END
       WHERE workspace_id = $1 AND user_id = $2`,
     [workspaceId, userId, input.joinMethod],
   )
