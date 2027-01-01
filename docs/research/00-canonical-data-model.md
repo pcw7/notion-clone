@@ -860,7 +860,8 @@ CREATE TABLE workspace_member (                              -- <C-14>
   last_removed_at timestamptz NULL,                          -- 마지막으로 나간 시각 · 다시 들어와도 비우지 않는다(트리거) [보강 IL-1 / 0229]
   PRIMARY KEY (workspace_id, user_id),
   CHECK (NOT is_temporary OR expires_at IS NOT NULL),
-  CHECK (NOT is_temporary OR role = 'member')                -- temp 는 member-level access
+  CHECK (NOT is_temporary OR role = 'member'),               -- temp 는 member-level access
+  CHECK (is_temporary OR expires_at IS NULL)                 -- 기한은 임시에게만 [보강 TM-1 / 0231]
 );
 CREATE INDEX ON workspace_member (workspace_id, status) WHERE status = 'active';
 CREATE INDEX ON workspace_member (workspace_id, expires_at) WHERE is_temporary;
@@ -1509,6 +1510,29 @@ CREATE TABLE access_request (
 > ③ **게스트의 워크스페이스 나가기** — 게스트 내보내기와 같은 몸: `status='removed'` + 받은 부여를 모두 거둔다(다시 초대받아도
 > 돌아오지 않는다) + 감사 `workspace.member_removed`(`role: 'guest'` · `left: true` · `pages`). 역할 게이트는 묻지 않는다(자기 자신).
 > 마지막 부여를 내려놓았다고 저절로 빼지는 않는다(GP-1 의 목록에 선다).
+
+**[보강 TM-1] 기한이 있는 임시 멤버 — 문은 그 시각에 닫히고, 워커가 곧 내보낸다** ⟨F-06-02 / 마이그레이션 0231⟩
+
+> 열(`is_temporary` · `expires_at`)과 CHECK 둘(임시면 기한 · `member` 만)은 0003 부터 있었고 좌석 셈은 이미 임시를 뺀다. 0231 이 "기한은 임시에게만"
+> CHECK 와 잡 종류 `member_expiry` 를 더한다.
+>
+> ① **문(0단계 게이트)** — `is_temporary AND expires_at <= now()` 인 멤버십은 **활성이 아니다**(`member_inactive` · 위임은 `creator_left`). 시각은 DB 가
+> 견준다. 세션 · 개인 토큰 · 웹훅 배달(토큰 id) · 위임 네 길이 모두 같다. 워크스페이스 목록(`/` · 스위처 · 딥링크 계정 고르기)에서도 빠지고, 알림 메일은
+> 보내지 않고, 권한이 있는 사람을 세는 곳(`membersWith`) · teamspace 의 "행동할 수 있는 owner" · 발견 가능성 · 도메인의 증거에서도 세지 않는다. 이 조건은
+> 한 곳(`auth/member-live.ts`)에서 쓴다 — `status='active'` 만 보는 새 "들여보내는" 질의를 만들지 않는다. `SessionContext.expiresAt` 은 세션 만료와 멤버
+> 기한 중 이른 쪽이다(CR-1).
+> ② **내보내기** — 스케줄러 `member_expiry`(1분)가 지난 활성 임시 멤버를 하나씩 자기 트랜잭션으로 내보낸다 — [보강] 멤버 내보내기의 몸 그대로(M1 ·
+> 관리 역할 풀기 · 감사 `workspace.member_removed` 에 `expired: true` · 행위자 없음). 잠근 뒤 기한을 다시 본다(그새 늘렸으면 둔다). teamspace 의 마지막
+> owner 면 두고(문은 이미 닫혔다) 설정의 목록이 "소유자를 넘겨야 정리됩니다" 를 말한다. 한 사람의 실패는 훑기를 멈추지 않는다. 지운 워크스페이스는
+> 건드리지 않는다.
+> ③ **정하기** — `PUT …/members/{userId}/expiry {expiresAt: ISO | null}`. 누가는 내보내기와 같다(로그인 세션 · `canManageMembers` · 자기 자신은 안 된다).
+> 대상은 활성 `member` 뿐(`role_not_member`). 지금보다 뒤 · 1년 안(`invalid_expiry`), `null` 이면 임시를 푼다. 임시 멤버를 `member` 밖의 역할로 바꾸는
+> 것은 `temporary` 로 거부한다. 감사는 `workspace.member_role_changed` 에 `expiresFrom` · `expiresTo`(새 종류 없음). 권한 세대 · `acl_epoch` 는 다른 멤버십
+> 쓰기와 같이 올린다(지금 그 값을 읽는 캐시는 없다). 협업 서버는 멤버십 행의 트리거(0016)로 다시 판정해 새 기한으로 타이머를 건다.
+> ④ **다시 들어오면 기한이 지워진다** — 멤버십을 `active` 로 쓰는 길(`joinAsMemberIn` — 이메일 초대 · 초대 링크 · 허용 도메인 / `admitGuestIn` ·
+> 게스트 초대 수락 / `elevateGuestIn`)은 `is_temporary=false, expires_at=NULL` 을 같이 쓴다. 아직 내보내기 전인 사람은 "이미 멤버" 다 — 기한을 바꾸거나 없앤다.
+> ⑤ **화면** — 설정의 멤버 줄에 "기한 정하기 · 바꾸기 · 없애기"(날짜). 고른 **날의 끝**(정하는 사람의 시간대)에 끝난다. 이름 옆 "임시 · …까지" 꼬리표는
+> 본인을 포함해 목록을 보는 모두에게 선다.
 
 **[보강] 접근 요청의 길 — 볼 수 없는 페이지에서, 공유할 수 있는 사람에게** ⟨Teamspace · 게스트 · 그룹 7e-1 / 마이그레이션 0033⟩
 
@@ -12463,7 +12487,7 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > 본문 페이지(조상) 행 → 그 아래 대상 · 옮길 행(자손) → 스냅샷이 한 줄이다. 어긴 길이 셋 있어 시험이 **교착(`40P01`)을 재현했다**: ① `trashSubtreeRows` 의 자손 UPDATE 가 행을 물리 순서로 잡아 자식이 부모보다 앞이면 `trashPage(자식)`(부모 본문 → 자식)과 교착 ② `planMove` 가 두 본문 페이지를 id 순으로만 잡아 새 자리가 옛 자리의 자손이고 id 가 작으면 `trashPage(새 자리)` 와 교착 · 서로의 자리로 가는 이동(X→Y · Y→X)은 "대상 본문 → 옮길 행" 이 엇갈려 **게이트 없이도** 교착 ③ `relocateSubtree` 의 서브트리 UPDATE 가 ① 과 같은 물리 순서. 고침: `trashSubtreeRows` · `relocateSubtree` 가 자손을 `ORDER BY cardinality(ancestor_path), id FOR UPDATE` 로 먼저 잡고, `planMove` 가 두 본문 페이지 · 옮길 행 · 대상 블록을 같은 순서로 한 문장에 잡는다(`lockRowsInOrder`). 깊이 순은 조상이 늘 자손보다 앞서므로 "본문 → 자손" 으로 잡는 다른 모든 명령과 한 줄에 선다. 시험 `block/lock-order.db.test.ts`.
 
 **[보강 CR-1] 협업 연결은 세션의 만료 시각에 다시 판정해 닫는다** ⟨80번 트랙 · F-05-19⟩
-> 세션이 쓰기 없이 `expires_at` 을 지나가는 것은 DB 신호(0016)가 없다. ① `SessionContext.expiresAt`(읽기 전용 · 해석이 읽은 `expires_at` — 판정의 입력이 아니다 · 개인 토큰은 NULL 이면 없다 · 협업 연결은 로그인 세션 쿠키만 받는다). ② 협업 서버는 첫 판정을 지난 연결마다 만료 타이머 하나를 건다 — `expiresAt`+1초에 그 사람의 연결을 `user:` 줄로 다시 판정한다(해석이 `expired` 로 거부 → `unauthenticated` 로 닫힘). 그대로 두는 연결은 새 만료 시각으로 다시 건다(연장) · DB 시계가 아직 만료 전이면 최소 1초 뒤 다시 본다 · 24.8일(setTimeout 상한)을 넘는 만료는 상한에서 다시 건다 · 연결이 닫히거나 서버가 내려가면 걷는다. ③ 다시 판정 중 오류는 `unavailable` 로 닫는다(전부터 그랬고 이제 시험이 본다 — `beforeRecheckVerdict` 시험용 훅). 시험 `collab/collab-session-expiry.db.test.ts`.
+> 세션이 쓰기 없이 `expires_at` 을 지나가는 것은 DB 신호(0016)가 없다. ① `SessionContext.expiresAt`(읽기 전용 · 해석이 읽은 `expires_at` — 판정의 입력이 아니다 · 개인 토큰은 NULL 이면 없다 · 협업 연결은 로그인 세션 쿠키만 받는다 · ⟨TM-1⟩ 임시 멤버는 세션 · 토큰의 만료와 **멤버 기한 중 이른 쪽** — 기한에 연결이 `not_found` 로 닫힌다). ② 협업 서버는 첫 판정을 지난 연결마다 만료 타이머 하나를 건다 — `expiresAt`+1초에 그 사람의 연결을 `user:` 줄로 다시 판정한다(해석이 `expired` 로 거부 → `unauthenticated` 로 닫힘). 그대로 두는 연결은 새 만료 시각으로 다시 건다(연장) · DB 시계가 아직 만료 전이면 최소 1초 뒤 다시 본다 · 24.8일(setTimeout 상한)을 넘는 만료는 상한에서 다시 건다 · 연결이 닫히거나 서버가 내려가면 걷는다. ③ 다시 판정 중 오류는 `unavailable` 로 닫는다(전부터 그랬고 이제 시험이 본다 — `beforeRecheckVerdict` 시험용 훅). 시험 `collab/collab-session-expiry.db.test.ts`.
 
 **[보강 AT-1] 클라이언트는 원격 Y 요소의 attr 을 타입을 보고 읽는다 — `String(x)` · 속성 접근을 가정하지 않는다** ⟨80번 트랙 · F-05-01⟩
 > 서버의 정규화 · 수선(8a-2)은 적대적 attr 을 고쳐 쓰지만 **수선 update 가 닿기 전** 다른 참여자의 화면은 원격 요소의 attr 을 그대로 받는다(Y attr 은 JSON 으로 나타낼 수 있는 무엇이든 — `{"toString":1}` 까지). ① **읽는 길**(`editor/attr-read.ts`): `asString` · `asNumber` · `asBoolean` · `asArray` · `asRecord` · `attrString(node|mark, key)` · `blockIdOf(node)` — 타입이 틀리면 기본값(글 `''` · 수 0 · 객체 `{}`). 노드 뷰 · `toDOM` · 플러그인 · 명령은 attr 을 `String(x)`(**`{"toString":1}` 에 던진다** — "Cannot convert object to primitive value") · 템플릿 리터럴 · DOM 속성 값으로 **바로 넘기지 않는다.** 사본이 없는 곳에서 글이 아닌 `blockId` 는 빈 센티널과 같다(블록 id 찍기 플러그인이 새 id 를 준다). ② **`attrs` 에 `validate` 를 걸어 막지 않는다** — y-prosemirror 는 원격 노드 · 글을 만들다 던지면 **그 Y 요소를 공유 문서에서 지운다**(받는 쪽마다 블록을 지우는 쓰기). 그리고 `NodeType.create` · `MarkType.create` 는 attr 을 검사하지 않는다(`checkAttrs` 는 `Node.check` · `fromJSON` 이 부른다) — 협업 바인딩의 `schema.node` · `schema.mark`(`collab-schema.ts`)에서는 `validate` 가 **돌지 않는다**(제안 마크 `sid` · `author_id` · `formatList` 도 마찬가지 — 적대값이 그대로 노드 · 마크에 든다). 그래서 읽는 쪽이 안전해야 한다. ③ 검증: 단위 `attr-read.test.ts`(도우미 · 모든 노드 · 마크의 `toDOM` 이 적대값에 던지지 않는다) · e2e "남이 보낸 적대적 attr (AT-1 · F-05-01)" — 블록 종류마다 하나 + 인라인 멘션 · 수식 + 글의 서식(링크 · 색 · 제안 마크)을 Node 쪽 참여자가 협업 서버로 통째 · 키마다 · 모양만 맞춘 안쪽 값으로 바꾼다(화면 오류 0 · 에디터가 산다 · 글자가 서버에 닿는다 · 수선 뒤 다시 열어도 정상).

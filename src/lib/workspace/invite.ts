@@ -391,7 +391,10 @@ export async function joinAsMemberIn(
             status = 'active',
             join_method = EXCLUDED.join_method,
             accepted_at = now(),
-            removed_at = NULL`,
+            removed_at = NULL,
+            -- 다시 들어오면 임시 기한은 없다(TM-1) — 남기면 들어오자마자 닫힌다
+            is_temporary = false,
+            expires_at = NULL`,
     [workspaceId, userId, role, input.joinMethod],
   )
 
@@ -516,6 +519,7 @@ async function acceptGuestInvite(tx: Tx, invite: GuestInviteRow, userId: string)
        VALUES ($1, $2, 'guest', 'active', 'invite_email', $3, $4, now())
        ON CONFLICT (workspace_id, user_id) DO UPDATE
           SET role = 'guest', status = 'active', removed_at = NULL, join_method = 'invite_email',
+              is_temporary = false, expires_at = NULL,
               invited_by = EXCLUDED.invited_by, invited_at = EXCLUDED.invited_at, accepted_at = now()`,
       [invite.workspace_id, userId, invite.created_by, invite.created_at],
     )

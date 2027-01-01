@@ -36,6 +36,7 @@ import type { SettingPanelId } from '@/lib/settings/panels'
 import { canManageGroups, listGroups } from '@/lib/workspace/group'
 import { listGuests } from '@/lib/workspace/guest'
 import { listMembers, listPendingInvites, workspaceNameOf } from '@/lib/workspace/list'
+import { teamspaceBlockedMembers } from '@/lib/workspace/member'
 import { invitableRoles } from '@/lib/workspace/member-rules'
 import { listAddMemberRequests, memberRequestFormAvailable } from '@/lib/workspace/member-request'
 import { MEMBER_REQUEST_HEADING, MEMBER_REQUEST_NOTE } from '../member-request-messages'
@@ -295,6 +296,11 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
       // 관리 역할을 줄 수 있는 사람(owner 의 로그인 세션 · 요금제가 켜졌을 때)에게만 고르개의 선택지를 준다(AR-2) — 같은 `listAdminRoles` 다
       const assignable = canManageAdminRoles(ctx) ? await listAdminRoles(ctx) : null
       const adminRoleChoices = assignable?.ok === true ? assignable.value.roles.map((r) => ({ id: r.id, name: r.name })) : null
+      // 기한이 지났는데 남아 있는 임시 멤버(TM-1) — teamspace 의 마지막 소유자라 내보내지 못하는지 묻는다
+      const blocked = await teamspaceBlockedMembers(
+        ctx.workspaceId,
+        members.filter((m) => m.expired === true && m.status === 'active').map((m) => m.userId),
+      )
       // 역할 고르개 · 내보내기는 다룰 수 있는 줄에만(10o-2 · 정본 §3.3 [보강] 멤버 내보내기 ⑧) — 판정은 명령과 같은 함수다
       return (
         <section data-testid="workspace-members" className="mt-8">
@@ -313,6 +319,9 @@ export async function SettingPanelView({ id, ctx }: { id: SettingPanelId; ctx: S
               avatarUrl: m.avatarUrl,
               adminRoleId: m.adminRoleId ?? null,
               adminRoleName: m.adminRoleName ?? null,
+              expiresAt: m.expiresAt ?? null,
+              expired: m.expired ?? false,
+              expiryBlocked: blocked.has(m.userId),
             }))}
           />
         </section>

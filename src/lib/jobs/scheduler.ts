@@ -11,7 +11,7 @@
  *   · 시각은 실행기의 `now` 하나 — SQL 의 `now()` 를 쓰지 않는다(검사가 시각을 정한다)
  *   · 세션 없이 도는 **시스템 주체**다 — 권한을 묻지 않는다. 무엇을 해도 되는지는 그 일의 규칙이 정한다
  *
- * 일의 종류는 CHECK(`ck_scheduled_job_kind` — 0068 · 0069 · 0070 · 0073 · 0074 · 0076 · 0080 · 0082 · 0134 · 0151 · 0165 · 0166 · 0174 · 0175 · 0182 · 0189 · 0221)와 아래 `HANDLERS` · `enqueue.ts` 의 `JobKind` 세 곳에 있다 — 소비자를 더할 때 둘을 함께 늘린다.
+ * 일의 종류는 CHECK(`ck_scheduled_job_kind` — 0068 · 0069 · 0070 · 0073 · 0074 · 0076 · 0080 · 0082 · 0134 · 0151 · 0165 · 0166 · 0174 · 0175 · 0182 · 0189 · 0221 · 0231)와 아래 `HANDLERS` · `enqueue.ts` 의 `JobKind` 세 곳에 있다 — 소비자를 더할 때 둘을 함께 늘린다.
  *
  *   · `version_gc` — 만료된 버전을 지운다(4a-1 · F-11-03 · `history/gc.ts`)
  *   · `trash_purge` — 만료된 휴지통 묶음을 `purged` 로(4b-1 · F-11-06 · `block/trash-purge.ts`)
@@ -41,6 +41,7 @@
  *     보낸다(NE-1 · F-11-11 · `notification/email-delivery.ts`) — 남았으면 곧바로, 아니면 1분 뒤
  *   · `automation_schedule_dispatch` — 다음 회차가 지난 시각 트리거 자동화마다 만든 사람으로 액션을 실행하고 다음 회차를 지금 뒤로 민다(AE-1 ·
  *     F-08-09 · `automation/schedule.ts`) — 남았으면 곧바로, 아니면 1분 뒤
+ *   · `member_expiry` — 기한이 지난 임시 멤버를 내보낸다(TM-1 · F-06-02 · `workspace/member.ts` `runMemberExpiry`) — 늘 1분마다
  *
  * 일 넣기(`enqueueJob`)는 가벼운 반쪽 `enqueue.ts` 에 있다(행 쓰기와 같은 트랜잭션에서 넣는 쪽이 이 모듈을 끌어오지 않게).
  */
@@ -61,6 +62,7 @@ import { runApiWebhookDelivery } from '../api/webhook-deliver.ts'
 import { runAutofillDispatch, runAutofillSchedule } from '../ai/autofill-dispatch.ts'
 import { runChatFileGc } from '../ai/chat-file-gc.ts'
 import { runFileGc } from '../file/file-gc.ts'
+import { runMemberExpiry } from '../workspace/member.ts'
 import { runTemplateRepeats } from '../database/template-repeat-run.ts'
 import { runScheduledAutomations } from '../automation/schedule.ts'
 import { readAiConfig } from '../ai/config.ts'
@@ -117,6 +119,11 @@ const HANDLERS: Readonly<Record<JobKind, JobHandler>> = {
   template_repeat_dispatch: async (_payload, now) => ({ again: new Date(now.getTime() + ((await runTemplateRepeats(now)).more ? 0 : 60_000)) }),
   // 시각 트리거(AE-1) — 회차의 시각이 분 단위다. 남았으면 곧바로, 아니면 1분 뒤(정본 [보강 AE-1])
   automation_schedule_dispatch: async (_payload, now) => ({ again: new Date(now.getTime() + ((await runScheduledAutomations(now)).more ? 0 : 60_000)) }),
+  // 기한이 지난 임시 멤버(TM-1) — 1분마다(문은 그 시각에 이미 닫혔다 · 정본 [보강 TM-1])
+  member_expiry: async (_payload, now) => {
+    await runMemberExpiry(now)
+    return { again: new Date(now.getTime() + 60_000) }
+  },
   // 알림 메일(NE-1) — 지연이 5분이라 분 단위면 충분하다. 남았으면 곧바로, 아니면 1분 뒤(정본 [보강 NE-1] ④)
   notification_email_send: async (_payload, now) => ({ again: new Date(now.getTime() + ((await runNotificationEmailSend(now)).more ? 0 : 60_000)) }),
 }
@@ -138,6 +145,7 @@ export const RECURRING: readonly { readonly kind: JobKind; readonly dedupeKey: s
   { kind: 'template_repeat_dispatch', dedupeKey: 'template_repeat_dispatch' },
   { kind: 'notification_email_send', dedupeKey: 'notification_email_send' },
   { kind: 'automation_schedule_dispatch', dedupeKey: 'automation_schedule_dispatch' },
+  { kind: 'member_expiry', dedupeKey: 'member_expiry' },
 ]
 
 /** 다섯 번째 실패면 멈춘다. */

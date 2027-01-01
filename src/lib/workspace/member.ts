@@ -13,11 +13,15 @@
  *   · 내보내기는 M1 — `status='removed'` · `removed_at` 만 쓴다. 부여 · 그룹 · teamspace 멤버십은 거두지 않는다(30일 복원 · ④)
  *   · 역할만 바꾼다 — restricted 로 내려도 명시 멤버십은 남고, 멤버급으로 올리면 기본 teamspace 에 들어간다(⑤)
  *   · 게스트로 내리기는 이 명령이 아니다(⑥ · 다음 조각)
+ *
+ * 임시 멤버(TM-1 · 정본 §3.3 [보강 TM-1]) — 기한 정하기(`setMemberExpiry`) · 기한이 지난 사람 내보내기(`runMemberExpiry` — 스케줄러
+ * `member_expiry`)도 여기 있다. 내보내는 몸은 같은 `retireIn` 이다.
  */
 
 import { isLoginSession, loginSessionIdOf, type SessionContext, type WorkspaceRole } from '../auth/session-context.ts'
 import { recordAuditIn, recordForContextIn } from '../audit/audit.ts'
-import { withCommandTransaction, type Tx } from '../db/tx.ts'
+import { query } from '../db/pool.ts'
+import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import { canHoldAdminRole } from '../auth/admin-caps.ts'
 import { clearAdminRoleIn } from './admin-role.ts'
 import { retireGuestIn } from './guest.ts'
@@ -40,6 +44,12 @@ export type MemberManageFailure =
   | 'teamspace_last_owner'
   /** 게스트의 나가기(GL-1) — 부여를 거두면 관리할 사람이 남지 않는 페이지가 생긴다. */
   | 'would_orphan'
+  /** 임시 멤버(TM-1)를 `member` 밖의 역할로 — 먼저 기한을 없앤다(`ck` — 임시는 member 만). */
+  | 'temporary'
+  /** 기한은 `member` 역할에만 정한다(TM-1). */
+  | 'role_not_member'
+  /** 기한이 ISO 시각이 아니거나, 지금보다 뒤 · 1년 안이 아니다(TM-1). */
+  | 'invalid_expiry'
 
 export type MemberManageResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -107,6 +117,8 @@ export async function changeMemberRole(
     if (actor === null || !mayManage(actor, from, role)) return refuse('forbidden')
     if (from === role) return { ok: true, value: { from, to: role, teamspaces: 0 } } as const
     if (from === 'owner' && owners.filter((id) => id !== userId).length === 0) return refuse('last_owner')
+    // 임시 멤버(TM-1)는 member 만이다 — DB 의 CHECK 가 터지기 전에 말로 거부한다(대상 행은 위에서 잠갔다)
+    if ((await expiryIn(tx, ctx.workspaceId, userId)) !== null) return refuse('temporary')
 
     // 관리 역할(AR-1)은 member · membership_admin 만 가진다(`ck_workspace_member_admin_role`) — 그 밖으로 내려가면 같은 문장에서 배정을 푼다
     if (!canHoldAdminRole(role)) await clearAdminRoleIn(tx, auditActorOf(ctx), userId, 'role_changed')
@@ -117,6 +129,129 @@ export async function changeMemberRole(
     await membershipChanged(tx, ctx.workspaceId, userId)
     await recordForContextIn(tx, ctx, 'workspace.member_role_changed', { target: { type: 'user', id: userId }, metadata: { from, to: role } })
     return { ok: true, value: { from, to: role, teamspaces } } as const
+  })
+}
+
+/** 그 멤버의 임시 기한 — 임시가 아니면 null. */
+async function expiryIn(tx: Tx, workspaceId: string, userId: string): Promise<Date | null> {
+  const row = await tx.queryMaybe<{ expires_at: Date | null }>(
+    `SELECT expires_at FROM workspace_member WHERE workspace_id = $1 AND user_id = $2`,
+    [workspaceId, userId],
+  )
+  return row?.expires_at ?? null
+}
+
+/** 시간대가 붙은 ISO 시각 — `null` 은 "임시를 푼다". 그 밖의 값이면 undefined. */
+function parseExpiry(value: unknown): Date | null | undefined {
+  if (value === null) return null
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(value)) return undefined
+  const at = new Date(value)
+  return Number.isNaN(at.getTime()) ? undefined : at
+}
+
+/**
+ * 임시 멤버의 기한을 정한다 · 바꾼다 · 없앤다(TM-1 · 정본 [보강 TM-1]) — 누가는 내보내기와 같고(자기 자신은 안 된다), 대상은 활성 `member`
+ * 역할뿐이다. 값은 지금보다 뒤 · 1년 안(DB 의 `now()` 가 견준다) · `null` 이면 임시를 푼다. 같은 값이면 아무것도 쓰지 않는다. 열어 둔
+ * 편집기는 멤버십 행의 트리거(0016)를 받은 협업 서버가 다시 판정해 새 기한으로 타이머를 건다(CR-1).
+ */
+export async function setMemberExpiry(
+  ctx: SessionContext,
+  userId: string,
+  expiresAt: unknown,
+): Promise<MemberManageResult<{ readonly expiresAt: string | null }>> {
+  if (!isLoginSession(ctx) || !canManageMembers(ctx.role)) return refuse('forbidden')
+  if (userId === ctx.userId) return refuse('self')
+  const at = parseExpiry(expiresAt)
+  if (at === undefined) return refuse('invalid_expiry')
+  return withCommandTransaction(async (tx) => {
+    await lockOwners(tx, ctx.workspaceId)
+    const actor = await actorRole(tx, ctx)
+    const role = await lockTarget(tx, ctx.workspaceId, userId)
+    if (role === null) return refuse('not_found')
+    if (actor === null || !mayManage(actor, role)) return refuse('forbidden')
+    if (role !== 'member') return refuse('role_not_member')
+    if (at !== null) {
+      const { ok } = await tx.queryOne<{ ok: boolean }>(
+        `SELECT $1::timestamptz > now() AND $1::timestamptz <= now() + interval '1 year' AS ok`,
+        [at],
+      )
+      if (!ok) return refuse('invalid_expiry')
+    }
+    const before = await expiryIn(tx, ctx.workspaceId, userId)
+    const value = at?.toISOString() ?? null
+    if ((before?.toISOString() ?? null) === value) return { ok: true, value: { expiresAt: value } } as const
+    await tx.query(`UPDATE workspace_member SET is_temporary = $3, expires_at = $4 WHERE workspace_id = $1 AND user_id = $2`, [
+      ctx.workspaceId,
+      userId,
+      at !== null,
+      at,
+    ])
+    await membershipChanged(tx, ctx.workspaceId, userId)
+    // 새 감사 종류를 만들지 않는다 — 역할 변경에 기한의 앞뒤를 싣는다
+    await recordForContextIn(tx, ctx, 'workspace.member_role_changed', {
+      target: { type: 'user', id: userId },
+      metadata: { from: role, to: role, expiresFrom: before?.toISOString() ?? null, expiresTo: value },
+    })
+    return { ok: true, value: { expiresAt: value } } as const
+  })
+}
+
+/**
+ * 기한이 지난 임시 멤버를 내보낸다(TM-1 · 스케줄러 `member_expiry` — 세션 없는 시스템 주체). 한 사람이 자기 트랜잭션이다 — 잠근 뒤
+ * 기한을 다시 본다(그 사이에 늘렸으면 둔다). teamspace 의 마지막 owner 라 내보낼 수 없으면 그대로 둔다(문은 이미 닫혔다). 한 사람의
+ * 실패는 훑기를 멈추지 않는다 — 던지지 않는다(던지면 잡이 물러나다 죽어 모두의 만료가 멈춘다). 지운 워크스페이스는 건드리지 않는다.
+ *
+ * @param now 이 판의 시각(스케줄러의 것 — 문은 DB 의 `now()` 로 따로 닫는다)
+ * @param options.before 한 사람의 트랜잭션 앞에 부른다 — 시험이 겹침 · 실패를 만든다
+ */
+export async function runMemberExpiry(
+  now: Date,
+  options: { readonly before?: (member: { readonly workspaceId: string; readonly userId: string }) => Promise<void> } = {},
+): Promise<{ readonly removed: number; readonly kept: number; readonly failed: number }> {
+  // 한꺼번에 읽는다 — 내보내지 못하는 사람이 남아 있어 상한을 두면 뒤의 사람이 영영 밀린다
+  const due = await query<{ workspace_id: string; user_id: string }>(
+    `SELECT m.workspace_id, m.user_id FROM workspace_member m
+       JOIN workspace w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+      WHERE m.is_temporary AND m.status = 'active' AND m.expires_at <= $1
+      ORDER BY m.workspace_id, m.expires_at, m.user_id`,
+    [now],
+  )
+  let removed = 0
+  let kept = 0
+  let failed = 0
+  for (const { workspace_id: workspaceId, user_id: userId } of due) {
+    try {
+      await options.before?.({ workspaceId, userId })
+      const result = await withCommandTransaction(async (tx) => {
+        const owners = await lockOwners(tx, workspaceId)
+        const row = await tx.queryMaybe<{ role: MemberRole }>(
+          `SELECT role FROM workspace_member
+            WHERE workspace_id = $1 AND user_id = $2 AND status = 'active' AND is_temporary AND expires_at <= $3
+            FOR UPDATE`,
+          [workspaceId, userId, now],
+        )
+        if (row === null) return refuse('not_found')
+        return retireIn(tx, { workspaceId, userId: null, sessionId: null }, userId, row.role, owners, { expired: true })
+      })
+      if (result.ok) removed += 1
+      else kept += 1
+    } catch (error) {
+      failed += 1
+      console.error(`[member_expiry] 내보내지 못했다 — workspace ${workspaceId} user ${userId}:`, error)
+    }
+  }
+  return { removed, kept, failed }
+}
+
+/** 이 사람들 가운데 teamspace 의 마지막 owner 라 내보낼 수 없는 사람(TM-1 — 설정의 목록이 "소유자를 넘겨야" 를 말한다). */
+export async function teamspaceBlockedMembers(workspaceId: string, userIds: readonly string[]): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set()
+  return withReadTransaction(async (tx) => {
+    const blocked = new Set<string>()
+    for (const userId of userIds) {
+      if ((await lastOwnedTeamspaces(tx, workspaceId, { type: 'user', id: userId })).length > 0) blocked.add(userId)
+    }
+    return blocked
   })
 }
 
@@ -160,8 +295,8 @@ export async function leaveWorkspace(ctx: SessionContext): Promise<MemberManageR
   })
 }
 
-/** 감사에 남길 행위자 — 세션이 있으면 그 세션(IP), 계정 삭제처럼 세션 밖이면 null. */
-export type RetireActor = { readonly workspaceId: string; readonly userId: string; readonly sessionId: string | null }
+/** 감사에 남길 행위자 — 세션이 있으면 그 세션(IP), 계정 삭제처럼 세션 밖이면 null. 기한 만료(TM-1)는 행위자도 없다. */
+export type RetireActor = { readonly workspaceId: string; readonly userId: string | null; readonly sessionId: string | null }
 
 const auditActorOf = (ctx: SessionContext): RetireActor => ({
   workspaceId: ctx.workspaceId,
@@ -216,7 +351,7 @@ async function retireIn(
   userId: string,
   role: MemberRole,
   owners: readonly string[],
-  extra: { readonly left?: true },
+  extra: { readonly left?: true; readonly expired?: true },
 ): Promise<MemberManageResult<{ readonly role: MemberRole }>> {
   const blocked = await leaveBlocker(tx, actor.workspaceId, userId, role, owners)
   if (blocked !== null) return refuse(blocked.reason, blocked.reason === 'teamspace_last_owner' ? blocked.teamspaces : undefined)

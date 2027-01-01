@@ -12,6 +12,7 @@
 import { domainToUnicode } from 'node:url'
 
 import { recordForContextIn } from '../audit/audit.ts'
+import { liveMemberSql } from '../auth/member-live.ts'
 import { isLoginSession, type SessionContext, type WorkspaceRole } from '../auth/session-context.ts'
 import { query } from '../db/pool.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
@@ -98,7 +99,7 @@ export async function addEmailDomain(ctx: SessionContext, raw: unknown): Promise
     const member = await tx.queryMaybe<{ one: number }>(
       `SELECT 1 AS one FROM workspace_member m
          JOIN user_email e ON e.user_id = m.user_id AND e.verified_at IS NOT NULL
-        WHERE m.workspace_id = $1 AND m.status = 'active' AND m.role <> 'guest' AND ${emailDomainSql('e.email')} = ANY($2::text[])
+        WHERE m.workspace_id = $1 AND ${liveMemberSql('m')} AND m.role <> 'guest' AND ${emailDomainSql('e.email')} = ANY($2::text[])
         LIMIT 1`,
       [ctx.workspaceId, [domain, domainToUnicode(domain)]],
     )

@@ -199,6 +199,7 @@ export async function admitGuestIn(
      VALUES ($1, $2, 'guest', 'active', $4, $3, now(), now())
      ON CONFLICT (workspace_id, user_id) DO UPDATE
         SET role = 'guest', status = 'active', removed_at = NULL, join_method = EXCLUDED.join_method,
+            is_temporary = false, expires_at = NULL,
             invited_by = EXCLUDED.invited_by, invited_at = now(), accepted_at = now()
       WHERE workspace_member.status IN ('invited', 'removed')
      RETURNING user_id`,
@@ -416,7 +417,7 @@ export async function elevateGuestIn(
   if (!(await lockGuest(tx, workspaceId, userId))) return refuse('not_found')
   await tx.query(
     // 스스로 올라오면(초대 링크 · 허용 도메인) `accepted_at` 도 지금이다 — "이 링크로 N명" 이 링크를 만든 뒤에 들어온 사람을 센다(IL-1)
-    `UPDATE workspace_member SET role = 'member', join_method = $3,
+    `UPDATE workspace_member SET role = 'member', join_method = $3, is_temporary = false, expires_at = NULL,
             accepted_at = CASE WHEN $3 IN ('invite_link', 'allowed_domain') THEN now() ELSE accepted_at END
       WHERE workspace_id = $1 AND user_id = $2`,
     [workspaceId, userId, input.joinMethod],

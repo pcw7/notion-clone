@@ -12,11 +12,27 @@ import assert from 'node:assert/strict'
 import {
   LEAVE_NOTICE,
   REMOVE_MEMBER_NOTICE,
+  expiryChoiceNotice,
+  expiryDateRange,
+  expiryDayLabel,
   leaveFailureMessage,
   memberManageFailureMessage,
   memberRoleText,
   roleChangedNotice,
 } from './member-messages.ts'
+
+test('⑤ 임시 멤버의 기한(TM-1) — 고른 날의 끝 · 보는 사람의 시간대 · 올해가 아니면 해 · 범위는 1년 안', () => {
+  const now = new Date('2027-01-01T00:00:00Z')
+  // 서울의 1월 31일의 끝 = UTC 14:59:59.999 — 서울에서는 31일, 뉴욕에서는 31일 아침
+  assert.equal(expiryDayLabel('2027-01-31T14:59:59.999Z', 'Asia/Seoul', now), '1월 31일')
+  assert.equal(expiryDayLabel('2027-01-31T15:00:00.000Z', 'Asia/Seoul', now), '2월 1일')
+  assert.equal(expiryDayLabel('2028-01-01T00:00:00Z', 'UTC', now), '2028년 1월 1일')
+  assert.equal(expiryChoiceNotice('2027-01-31T14:59:59.999Z', 'Asia/Seoul', now), '1월 31일이 끝날 때까지 들어올 수 있고, 그 뒤 워크스페이스에서 내보냅니다.')
+  assert.match(expiryChoiceNotice(null, 'UTC', now), /^고른 날이 끝날 때까지/)
+  assert.deepEqual(expiryDateRange('2027-01-01'), { min: '2027-01-01', max: '2027-12-31' })
+  assert.deepEqual(expiryDateRange('2028-02-29'), { min: '2028-02-29', max: '2029-02-28' })
+  assert.match(memberManageFailureMessage('temporary'), /먼저 기한을 없애세요/)
+})
 
 test('④ 나가기(10o-3) — 자기 이야기로 · 팀스페이스 이름 · 무엇을 잃는지', () => {
   assert.equal(

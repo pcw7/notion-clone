@@ -132,9 +132,14 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
     case 'workspace.member_joined':
       return `${pick(ROLE, m.role) ?? str(m.role)} · ${m.via === 'access_request' ? '접근 요청 허락' : m.via === 'invite_link' ? '초대 링크' : m.via === 'allowed_domain' ? '허용 이메일 도메인' : '초대'}`
     case 'workspace.member_removed':
-      // 스스로 나간 것은 같은 종류에 `left` 를 싣는다(10o-3 · 정본 [보강] 멤버 내보내기 ⑨ — 종류를 늘리지 않는다)
-      return `${pick(ROLE, m.role) ?? str(m.role)}${m.left === true ? ' · 스스로 나감' : ''}${m.reason === 'no_access' ? ' · 접근하는 페이지 없음' : ''}`
+      // 스스로 나간 것은 같은 종류에 `left` 를 싣는다(10o-3 · 정본 [보강] 멤버 내보내기 ⑨ — 종류를 늘리지 않는다). 기한 만료(TM-1)는 `expired`
+      return `${pick(ROLE, m.role) ?? str(m.role)}${m.left === true ? ' · 스스로 나감' : ''}${m.expired === true ? ' · 기한 만료' : ''}${m.reason === 'no_access' ? ' · 접근하는 페이지 없음' : ''}`
     case 'workspace.member_role_changed':
+      // 임시 멤버의 기한(TM-1) — 같은 종류에 기한의 앞뒤를 싣는다. 날짜는 UTC 다(이 모듈은 보는 사람의 시간대를 모른다)
+      if ('expiresTo' in m) {
+        const day = (value: unknown) => (typeof value === 'string' ? `${value.slice(0, 10)}(UTC)` : '없음')
+        return `${pick(ROLE, m.to) ?? str(m.to)} · 기한: ${day(m.expiresFrom)} → ${day(m.expiresTo)}`
+      }
       return `${pick(ROLE, m.from) ?? str(m.from)} → ${pick(ROLE, m.to) ?? str(m.to)}${m.via === 'invite_link' ? ' · 초대 링크' : m.via === 'allowed_domain' ? ' · 허용 이메일 도메인' : ''}`
     case 'workspace.setting_changed':
       if (row.setting === null) return ''

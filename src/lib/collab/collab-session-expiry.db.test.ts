@@ -87,6 +87,23 @@ describe('CR-1 세션 만료', () => {
     assert.equal(p.provider.isAuthenticated, true)
   })
 
+  test('★ 임시 멤버의 기한(TM-1)이 지나면 열린 연결이 닫힌다 — 붙은 뒤에 앞당겨도 같다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { member, name } = await fixture()
+    const person = await member()
+    const server = await startServer(t)
+    const p = join(t, server.url, name, cookieOf(person))
+    await ready(p)
+    // 붙은 뒤에 기한을 2초 앞으로 — 0016 의 신호가 다시 판정을 부르고, 그 판정이 새 기한으로 타이머를 건다
+    await query(
+      `UPDATE workspace_member SET is_temporary = true, expires_at = now() + interval '2 seconds' WHERE workspace_id = $1 AND user_id = $2`,
+      [person.ctx.workspaceId, person.userId],
+    )
+    assert.deepEqual(p.closed, [], '전제: 아직 열려 있다')
+    await waitFor('기한이 지나 연결이 닫힌다', () => p.closed.length > 0, 15_000)
+    assert.deepEqual(p.closed, ['not_found'])
+  })
+
   test('끊은 연결의 만료 타이머는 남지 않는다 — 서버를 내려도 같다', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { member, name } = await fixture()

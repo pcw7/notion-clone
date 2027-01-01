@@ -19,6 +19,12 @@ export type MemberView = {
   /** 받은 관리 역할(AR-2) — 없으면 null · 생략. */
   readonly adminRoleId?: string | null
   readonly adminRoleName?: string | null
+  /** 임시 멤버의 기한(TM-1 · ISO) — 임시가 아니면 null · 생략. */
+  readonly expiresAt?: string | null
+  /** 기한이 지났다(아직 내보내기 전). */
+  readonly expired?: boolean
+  /** 기한이 지났는데 teamspace 의 마지막 소유자라 내보내지 못한다. */
+  readonly expiryBlocked?: boolean
 }
 
 /** 줄의 역할 글 — 이름으로, 들어와 있지 않으면 그 상태를 붙인다. */
@@ -65,6 +71,39 @@ export function leaveFailureMessage(reason: unknown, teamspaces?: readonly strin
   }
 }
 
+/** 기한의 날 — "1월 31일"(올해가 아니면 해를 붙인다). 보는 사람의 시간대로(TM-1). */
+export function expiryDayLabel(expiresAt: string, timeZone: string, now: Date): string {
+  const parts = (at: Date) => {
+    const all = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(at)
+    const of = (type: string) => all.find((p) => p.type === type)?.value ?? ''
+    return { year: of('year'), month: of('month'), day: of('day') }
+  }
+  const day = parts(new Date(expiresAt))
+  return `${day.year === parts(now).year ? '' : `${day.year}년 `}${day.month}월 ${day.day}일`
+}
+
+/** 날짜 고르개의 범위(TM-1) — 오늘부터(오늘의 끝은 지금보다 뒤다) 1년에서 하루 앞까지(그날의 끝이 1년 안이게). `today` 는 `YYYY-MM-DD`. */
+export function expiryDateRange(today: string): { readonly min: string; readonly max: string } {
+  const [y, m, d] = today.split('-').map(Number) as [number, number, number]
+  return { min: today, max: new Date(Date.UTC(y + 1, m - 1, d - 1)).toISOString().slice(0, 10) }
+}
+
+/** 날짜를 고르면 말하는 한 줄 — 언제까지인지. 날짜가 비었으면 무엇을 고르는지. */
+export function expiryChoiceNotice(expiresAt: string | null, timeZone: string, now: Date): string {
+  return expiresAt === null
+    ? '고른 날이 끝날 때까지 들어올 수 있고, 그 뒤 워크스페이스에서 내보냅니다.'
+    : `${expiryDayLabel(expiresAt, timeZone, now)}이 끝날 때까지 들어올 수 있고, 그 뒤 워크스페이스에서 내보냅니다.`
+}
+
+export function expirySetNotice(name: string, expiresAt: string | null, timeZone: string, now: Date): string {
+  return expiresAt === null
+    ? `${name} 님의 기한을 없앴습니다.`
+    : `${name} 님의 기한을 ${expiryDayLabel(expiresAt, timeZone, now)}까지로 정했습니다.`
+}
+
+export const EXPIRED_NOTICE = '기한이 지났습니다.'
+export const EXPIRY_BLOCKED_NOTICE = '기한이 지났습니다 — 팀스페이스의 소유자를 넘겨야 정리됩니다.'
+
 /** 거부를 말한다(서버의 이유 코드 · `member-http.ts`). 팀스페이스의 마지막 소유자면 그 이름들을. */
 export function memberManageFailureMessage(reason: unknown, teamspaces?: readonly string[]): string {
   switch (reason) {
@@ -82,6 +121,12 @@ export function memberManageFailureMessage(reason: unknown, teamspaces?: readonl
     }
     case 'invalid_role':
       return '바꿀 수 없는 역할입니다.'
+    case 'temporary':
+      return '임시 멤버의 역할은 바꿀 수 없습니다. 먼저 기한을 없애세요.'
+    case 'role_not_member':
+      return '기한은 멤버 역할에만 정할 수 있습니다.'
+    case 'invalid_expiry':
+      return '기한은 지금보다 뒤이고 1년 안이어야 합니다.'
     default:
       return '바꾸지 못했습니다.'
   }

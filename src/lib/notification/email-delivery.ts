@@ -11,7 +11,7 @@
  *     만들 수 없다(A9). 내용은 받는 사람이 로그인해 인박스를 열 때 그 세션의 권한으로 보인다(`inbox.ts`).
  *   · **다시 보는 것(보내기 직전)** — 순서대로: 이미 읽었다 → `read_before_send` · 지금 앱을 보고 있다 → `user_active`(단 `always_send_email`
  *     이면 보낸다) · 워크스페이스의 멤버가 아니다(또는 지운 워크스페이스) → `not_member` · 대표 주소가 없다 → `no_address`.
- *     멤버십은 권한 판정이 아니라 `workspace_member` 행 조회다(0단계 게이트와 같은 사실 — status = 'active').
+ *     멤버십은 권한 판정이 아니라 `workspace_member` 행 조회다(0단계 게이트와 같은 사실 — 활성 · 임시 기한 전 · `liveMemberSql`).
  *   · **묶기** — 한 판에서 (받는 사람 · 워크스페이스) 하나당 메일 한 통. 그 묶음의 남은 배달이 모두 `sent` 가 된다.
  *   · **잠금** — 묶음을 `pg_try_advisory_xact_lock` 으로 잡고(두 워커가 한 묶음을 쪼개 두 통을 보내지 않게) 그 안의 배달을
  *     `FOR UPDATE … SKIP LOCKED` 로 잡는다. 보내기 · 기록은 같은 트랜잭션이다 — 보낸 뒤 커밋이 실패하면 다시 보낸다(적어도 한 번).
@@ -21,6 +21,7 @@
  */
 
 import { sendNotificationDigest, type NotificationDigestMail } from '../auth/mailer.ts'
+import { liveMemberSql } from '../auth/member-live.ts'
 import { query } from '../db/pool.ts'
 import { withTransaction, type Tx } from '../db/tx.ts'
 import { getValkey } from '../valkey.ts'
@@ -202,7 +203,7 @@ async function sendGroup(
   const workspace = await tx.queryMaybe<{ name: string }>(
     `SELECT w.name
        FROM workspace w
-       JOIN workspace_member m ON m.workspace_id = w.id AND m.user_id = $2 AND m.status = 'active'
+       JOIN workspace_member m ON m.workspace_id = w.id AND m.user_id = $2 AND ${liveMemberSql('m')}
       WHERE w.id = $1 AND w.deleted_at IS NULL`,
     [group.workspace_id, group.recipient_id],
   )
