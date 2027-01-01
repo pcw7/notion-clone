@@ -46,6 +46,7 @@ import type { FilterNode, SortKey } from '@/lib/database/filter'
 import {
   describeFilterChips,
   describeRule,
+  filterLeaves,
   readDraft,
   type RowTitleMap,
 } from '@/lib/database/filter-draft'
@@ -137,6 +138,7 @@ export function ViewToolbar({
   rollupColumns = {},
   readOnly = false,
   initialPanel = null,
+  dashboard,
 }: {
   workspaceId: string
   viewId: string
@@ -205,6 +207,11 @@ export function ViewToolbar({
   readOnly?: boolean
   /** 설 때 열어 둘 패널(IB-3) — 본문에서 접혀 있던 도구줄을 안내("숨긴 그룹" …)가 폈을 때. 설 때 한 번만 본다. */
   initialPanel?: ToolsPanel | null
+  /**
+   * 대시보드의 전체 필터(DG-1) — 필터만 선다(정렬 · 속성 · 검색 없음). `columns` · `filter` 는 속성 열쇠의 것이고, 고치면 **늘 나만의 것**으로
+   * 저장한다("모두에게 저장" 은 `canEdit`). 패널의 속성 이름 옆에 "위젯 4개 중 3개" 를 적는다.
+   */
+  dashboard?: { readonly widgetTotal: number; readonly widgetCounts: Readonly<Record<string, number>> }
 }) {
   const router = useRouter()
   const [panel, setPanel] = useState<Panel | null>(initialPanel)
@@ -216,10 +223,20 @@ export function ViewToolbar({
   // 필터 · 정렬은 **거를 수 있는 컬럼만** 받는다(셀 컬럼 + 고유 ID + 수식 — 수식은 결과 타입의 칸 컬럼 모양으로 · 2j-3 + relation —
   // 엣지로 거른다 · 10n-44 · 정렬은 아니다). rollup 은 거를 축이 없다 — 패널에 아예 나오지 않는다.
   const filterColumns = useMemo(() => filterColumnsOf(columns), [columns])
-  const types = useMemo(
-    () => new Map<string, FilterableType>(filterColumns.map((c) => [c.propertyId, c.type])),
-    [filterColumns],
-  )
+  const types = useMemo(() => {
+    const map = new Map<string, FilterableType>(filterColumns.map((c) => [c.propertyId, c.type]))
+    // 대시보드의 가려진 규칙(DG-1)은 "지워진 속성" 으로 보이되 다른 규칙을 고쳐 저장할 때 잃지 않는다 — 서버가 원래 규칙으로 돌린다
+    if (dashboard !== undefined) for (const leaf of filterLeaves(filter)) if (!map.has(leaf.property_id)) map.set(leaf.property_id, 'rich_text')
+    return map
+  }, [filterColumns, filter, dashboard])
+  const columnNotes =
+    dashboard === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(dashboard.widgetCounts).map(([key, count]) => [key, `위젯 ${dashboard.widgetTotal}개 중 ${count}개`]),
+        )
+  /** 필터를 모두의 것으로 저장하는가 — 대시보드는 늘 나만의 것(DG-1). */
+  const savesShared = canEdit && dashboard === undefined
   const read = readDraft(filter)
   const hidden = columns.filter((c) => !c.visible).length
   // 열의 줄바꿈(WR-1) — 열 메뉴 · 동료의 변경은 서버 화면 없이 표에만 먼저 온다. 표가 알려 준 값을 겹쳐 읽고, 서버 화면이 새 값을 주면 버린다
@@ -324,13 +341,15 @@ export function ViewToolbar({
         {!readOnly && (
           <>
             <ToolbarButton label="필터" count={filterChips.length} active={panel === 'filter'} testId="db-filter-button" panel="filter" onClick={() => toggle('filter')} />
-            <ToolbarButton label="정렬" count={sorts.length} active={panel === 'sort'} testId="db-sort-button" panel="sort" onClick={() => toggle('sort')} />
+            {dashboard === undefined && (
+              <ToolbarButton label="정렬" count={sorts.length} active={panel === 'sort'} testId="db-sort-button" panel="sort" onClick={() => toggle('sort')} />
+            )}
           </>
         )}
         {!readOnly && canEdit && rowColors !== undefined && (
           <ToolbarButton label="색" name="조건부 색" count={rowColors.rules.length} active={panel === 'colors'} testId="db-row-color-button" panel="colors" onClick={() => toggle('colors')} />
         )}
-        {canEdit && (
+        {canEdit && dashboard === undefined && (
           <ToolbarButton label="속성" count={hidden} active={panel === 'properties'} testId="db-properties-button" panel="properties" onClick={() => toggle('properties')} />
         )}
         {board !== undefined && (
@@ -388,7 +407,7 @@ export function ViewToolbar({
         )}
         <span className="ml-auto">
           {/* 뷰를 바꾸면 새로 선다 — 다른 뷰의 검색 칸에 옛 글자가 남지 않게. */}
-          <ViewSearch key={viewId} search={search ?? null} />
+          {dashboard === undefined && <ViewSearch key={viewId} search={search ?? null} />}
         </span>
 
         {/* 필터 · 정렬은 누구나 고친다(2h-2) — 편집자는 지금처럼 모두의 것을, 볼 수만 있는 사람은 **자기 것**을(공유 것을 대체한다). */}
@@ -408,8 +427,9 @@ export function ViewToolbar({
             }}
             canEdit
             onSave={(next) =>
-              run(() => (canEdit ? updateView(workspaceId, viewId, { filter: next }) : setPersonalView(workspaceId, viewId, { filter: next })))
+              run(() => (savesShared ? updateView(workspaceId, viewId, { filter: next }) : setPersonalView(workspaceId, viewId, { filter: next })))
             }
+            columnNotes={columnNotes}
             onClose={close}
             add={add}
             onAdded={() => setAdd(null)}

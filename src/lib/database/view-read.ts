@@ -15,6 +15,7 @@ import { effectiveCaps } from '../permissions/effective.ts'
 import { canOpenDatabase } from './row-access.ts'
 import { isLocked } from '../permissions/lock.ts'
 import { visibleViewSql } from './view-owner.ts'
+import { combineFilters, translateDashboardFilter } from './dashboard-filter.ts'
 import type { FilterNode, SortKey } from './filter.ts'
 import { readPropertyTypes } from './query.ts'
 import { readRowColorRules, type RowColorRule } from './row-color-rules.ts'
@@ -153,8 +154,15 @@ export type ViewDetail = {
    * **공유** 것이고, 행을 고를 때는 `effectiveFilter` · `effectiveSorts` 를 쓴다(개인 것이 공유 것을 **대체**한다).
    */
   readonly personal: { readonly filter: boolean; readonly sorts: boolean } | null
-  /** 이 사람이 실제로 보는 필터 — 개인 필터가 있으면 그것(빈 묶음이면 "필터 없음"), 아니면 공유 필터. */
+  /**
+   * 행을 고를 때의 필터 — `ownFilter` 에, 위젯이면 대시보드의 전체 필터(DG-1 · 이 표의 id 로 옮긴 것)를 "그리고" 로 묶은 것. 대시보드 뷰는 null
+   * (그 필터는 열쇠 · 이름이라 `dashboard-filter-read.ts` 가 보는 사람에 맞춰 준다).
+   */
   readonly effectiveFilter: FilterNode | null
+  /** 이 뷰 자신의 것 — 개인 필터가 있으면 그것(빈 묶음이면 "필터 없음"), 아니면 공유 필터. 필터 단추 · 칩은 이것을 그린다. */
+  readonly ownFilter: FilterNode | null
+  /** 위젯에 걸린 대시보드의 전체 필터(DG-1) — 걸린 규칙 수 · 이 표에 속성이 없어 빠진 규칙 수. 없으면 null. */
+  readonly dashboardFilter: { readonly rules: number; readonly dropped: number } | null
   /** 이 사람이 실제로 보는 정렬 — 개인 정렬이 있으면 그것, 아니면 공유 정렬. */
   readonly effectiveSorts: readonly SortKey[]
   /** 행을 여는 방식(8n-1 · F-02-20 · `open_pages_in`) — 사이드 피크(기본) · 가운데 피크 · 전체 페이지. */
@@ -343,6 +351,7 @@ type ViewRow = {
   personal_filter: unknown
   personal_sorts: unknown
   dashboard_view_id: string | null
+  dashboard_filter: unknown
   personal_view: boolean
 }
 
@@ -508,6 +517,8 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
             v.owner_user_id IS NOT NULL AS personal_view,
             -- 이 사람의 개인 필터 · 정렬(2h-1) — NULL 이면 덮어쓰지 않았다
             o.filter AS personal_filter, o.sorts AS personal_sorts,
+            -- 위젯이면 그 대시보드의 전체 필터(DG-1) — 개인 것이 있으면 그것 · 없으면 공유
+            coalesce(od.filter, d.filter) AS dashboard_filter,
             -- 살아 있는 템플릿을 가리킬 때만 준다(ViewDetail.defaultTemplateId). 0026 의 트리거가 "이 표의
             -- 템플릿 행"까지는 지키지만 휴지통은 보지 못한다 — 행이 남아 있기 때문이다(X-3).
             (SELECT v.default_template_page_id
@@ -516,15 +527,21 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
               AS default_template_page_id
        FROM view v
        LEFT JOIN view_user_override o ON o.view_id = v.id AND o.user_id = $2::uuid
+       LEFT JOIN view d ON d.id = v.dashboard_view_id
+       LEFT JOIN view_user_override od ON od.view_id = d.id AND od.user_id = $2::uuid
       WHERE v.id = $1`,
     [viewId, userId],
   )
   if (row === null) return null
   const columns = await readColumns(tx, viewId)
-  const sharedFilter = (row.filter as FilterNode | null) ?? null
+  // 대시보드 뷰의 필터는 속성 열쇠 · 옵션 이름이다 — 여기서 내주지 않는다(볼 수 없는 표의 이름이 새지 않게 · DG-1)
+  const isDashboard = row.type === 'dashboard'
+  const sharedFilter = isDashboard ? null : ((row.filter as FilterNode | null) ?? null)
   const sharedSorts = Array.isArray(row.sorts) ? (row.sorts as SortKey[]) : []
   const personalFilter = row.personal_filter as FilterNode | null
   const personalSorts = Array.isArray(row.personal_sorts) ? (row.personal_sorts as SortKey[]) : null
+  const ownFilter = isDashboard ? null : (personalFilter ?? sharedFilter)
+  const wide = row.dashboard_filter === null ? null : translateDashboardFilter(row.dashboard_filter as FilterNode, columns)
   return {
     id: row.id,
     databaseId: row.database_id,
@@ -560,7 +577,9 @@ export async function readView(tx: Tx, viewId: string, userId: string | null = n
     ),
     timeline: liveTimelineLayout(row.configuration, columns),
     personal: personalFilter === null && personalSorts === null ? null : { filter: personalFilter !== null, sorts: personalSorts !== null },
-    effectiveFilter: personalFilter !== null ? personalFilter : sharedFilter,
+    effectiveFilter: combineFilters(ownFilter, wide?.filter ?? null),
+    ownFilter,
+    dashboardFilter: wide === null || (wide.rules === 0 && wide.dropped === 0) ? null : { rules: wide.rules, dropped: wide.dropped },
     effectiveSorts: personalSorts ?? sharedSorts,
     dashboardViewId: row.dashboard_view_id,
     personalView: row.personal_view,

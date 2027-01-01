@@ -333,7 +333,7 @@ test('⑧ ★ 차트 · 지도 — 왕복이 같다 · 지도의 타일 주소�
 
 // ── ⑥ 도구줄 (IB-3) ── 필수 props 가 다 채워지는가는 부르는 두 곳(`page.tsx` · `inline-toolbar.tsx`)의 타입검사가 본다
 const toolbarView = {
-  id: 'v1', dataSourceId: 'ds1', type: 'table', effectiveFilter: { op: 'and', children: [{ property_id: 'p_people', operator: 'contains', value: 'u1' }] },
+  id: 'v1', dataSourceId: 'ds1', type: 'table', ownFilter: { op: 'and', children: [{ property_id: 'p_people', operator: 'contains', value: 'u1' }] },
   openPagesIn: 'side_peek', subItemFilterScope: 'parents', subItemDisplay: 'nested', personal: { filter: true, sorts: false }, gallery: { cover: 'none' }, calendar: { date_property_id: null }, rowColors: [],
 }
 const toolbarScreen = {
@@ -346,7 +346,7 @@ const toolbarOf = (view: object, screen: object, search: string | null = null) =
 test('⑥ ★ 도구줄 — 숨긴 컬럼까지 · 실제로 보는 필터 · 왕복이 같다(없는 패널의 값은 열쇠째 없다)', () => {
   const out = toolbarOf({}, {}, '찾을 글')
   assert.ok(out.columns.some((c) => c.propertyId === 'p_hidden'), '숨긴 컬럼으로도 거르고 정렬한다')
-  assert.deepEqual([out.filter, out.personal, out.search, out.canEdit], [toolbarView.effectiveFilter, { filter: true, sorts: false }, '찾을 글', true])
+  assert.deepEqual([out.filter, out.personal, out.search, out.canEdit], [toolbarView.ownFilter, { filter: true, sorts: false }, '찾을 글', true])
   assert.deepEqual([out.subItemFilterScope, out.subItemDisplay, out.board?.allowNone], ['parents', 'nested', true])
   assert.deepEqual(JSON.parse(JSON.stringify(out)), out)
   for (const key of ['gallery', 'calendar', 'chart', 'map', 'catalog', 'subItemCardView']) assert.ok(!(key in out), `${key} 는 이 뷰의 것이 아니다`)

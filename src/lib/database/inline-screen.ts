@@ -504,7 +504,7 @@ export function toolbarJson(
     | 'id'
     | 'dataSourceId'
     | 'type'
-    | 'effectiveFilter'
+    | 'ownFilter'
     | 'openPagesIn'
     | 'subItemFilterScope'
     | 'subItemDisplay'
@@ -542,8 +542,8 @@ export function toolbarJson(
     columns: [...screen.columns],
     // 표 모양에만 서는 설정(WR-1 — 모든 열 줄바꿈 · VL-1 — 세로 구분선)
     ...(view.type === 'table' ? { tableView: true, verticalLines: view.showVerticalLines !== false } : {}),
-    // 이 사람이 실제로 보는 필터 · 정렬(2h-1 — 개인 것이 공유 것을 대체한다)
-    filter: view.effectiveFilter,
+    // 이 사람이 실제로 보는 필터 · 정렬(2h-1 — 개인 것이 공유 것을 대체한다). 위젯의 전체 필터(DG-1)는 칩 · 패널에 섞지 않는다
+    filter: view.ownFilter,
     sorts: screen.sorts,
     // 이 뷰의 설정(필터 · 정렬 · 그룹 · 속성 보이기 · 카드 · 달력 · 차트 · 지도 · 열기)을 고치는 권한 — 공유 뷰는 그릇의 구조 권한(잠그면 닫힌다), 내 나만 보는 뷰는 볼
     // 수 있으면 열린다(OV-2 · `linked-access.ts`)
