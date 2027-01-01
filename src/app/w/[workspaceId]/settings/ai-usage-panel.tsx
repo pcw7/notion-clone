@@ -249,7 +249,7 @@ export function AiUsagePanel({ workspaceId }: { workspaceId: string }) {
     <section ref={rootRef} data-testid="ai-usage-analytics" data-scope={overview?.scope ?? ''} aria-label="AI 사용량" className="flex flex-col gap-3">
       <h3 className="text-xs font-medium">사용량</h3>
       {failed && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-danger">
           사용량을 읽지 못했습니다.
         </p>
       )}
@@ -376,7 +376,7 @@ export function AiUsagePanel({ workspaceId }: { workspaceId: string }) {
               </select>
             </div>
             {logFailed && (
-              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+              <p role="alert" className="text-xs text-danger">
                 기록을 읽지 못했습니다.
               </p>
             )}
@@ -426,7 +426,7 @@ export function AiUsagePanel({ workspaceId }: { workspaceId: string }) {
                             </span>
                           )}
                         </td>
-                        <td className={`${TD} ${e.status === 'failed' ? 'text-red-600 dark:text-red-400' : ''}`}>{AI_STATUS_LABEL[e.status]}</td>
+                        <td className={`${TD} ${e.status === 'failed' ? 'text-danger' : ''}`}>{AI_STATUS_LABEL[e.status]}</td>
                         <td className={TD_NUM}>
                           {e.inputTokens === null ? '—' : countText(e.inputTokens)} / {e.outputTokens === null ? '—' : countText(e.outputTokens)}
                         </td>

@@ -85,7 +85,7 @@ export function PageTitle({
         typography="text-[40px] leading-[1.2] font-bold"
       />
       {error && (
-        <p role="alert" className="mt-1 text-sm text-red-600">
+        <p role="alert" className="mt-1 text-sm text-danger">
           {error}
         </p>
       )}

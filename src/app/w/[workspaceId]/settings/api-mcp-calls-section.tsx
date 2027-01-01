@@ -47,7 +47,7 @@ export function ApiMcpCallsSection({ workspaceId, tokenId }: { workspaceId: stri
   return (
     <div data-testid="mcp-calls" className="mt-2 flex w-full min-w-0 flex-col gap-1">
       {error !== null && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}

@@ -327,7 +327,7 @@ export function MovePicker({
             )}
 
             {loadError !== null && (
-              <li data-testid="move-load-error" className="px-2 py-2 text-sm text-red-600">
+              <li data-testid="move-load-error" className="px-2 py-2 text-sm text-danger">
                 <span role="alert">{loadError}</span>{' '}
                 <button
                   type="button"
@@ -359,7 +359,7 @@ export function MovePicker({
       )}
 
       {error && (
-        <p role="alert" data-testid="move-error" className="mt-1 px-2 text-sm text-red-600">
+        <p role="alert" data-testid="move-error" className="mt-1 px-2 text-sm text-danger">
           {error}
         </p>
       )}

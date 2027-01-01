@@ -96,7 +96,7 @@ export function CapabilityPicker({
         </div>
       )}
       {value.length === 0 && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-danger">
           능력을 하나 이상 고르세요.
         </p>
       )}

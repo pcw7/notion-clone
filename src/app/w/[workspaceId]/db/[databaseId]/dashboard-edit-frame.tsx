@@ -159,7 +159,7 @@ export function DashboardEditFrame({
           ) : (
             <>
               {loadFailed && (
-                <span role="alert" className="text-xs text-red-600 dark:text-red-400">
+                <span role="alert" className="text-xs text-danger">
                   편집 화면을 불러오지 못했습니다.
                 </span>
               )}

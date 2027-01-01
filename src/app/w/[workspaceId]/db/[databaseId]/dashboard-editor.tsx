@@ -157,7 +157,7 @@ function Notice({ notice }: { readonly notice: EditNotice }) {
       role="alert"
       data-testid="db-dashboard-notice"
       data-tone={notice.tone}
-      className={`text-sm ${notice.tone === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-red-600 dark:text-red-400'}`}
+      className={`text-sm ${notice.tone === 'warn' ? 'text-warning' : 'text-danger'}`}
     >
       {notice.text}
     </p>
@@ -379,7 +379,7 @@ function AddPanel({ row }: { readonly row: number | null }) {
         </>
       )}
       {error !== null && (
-        <p role="alert" data-testid="db-dashboard-add-error" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-dashboard-add-error" className="text-sm text-danger">
           {error}
         </p>
       )}
@@ -490,7 +490,7 @@ export function WidgetControls({ widgetId, name }: { readonly widgetId: string; 
                 data-testid="db-widget-remove"
                 disabled={disabled}
                 onClick={() => setAsking(true)}
-                className={`${MENU_ITEM} text-red-600 dark:text-red-400`}
+                className={`${MENU_ITEM} text-danger`}
               >
                 지우기
               </button>

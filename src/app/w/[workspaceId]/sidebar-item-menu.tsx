@@ -385,7 +385,7 @@ function MenuBody({
         새 탭에서 열기
       </a>
       {load.status === 'error' && (
-        <p role="alert" data-testid="sidebar-menu-error" className="px-2 py-1.5 text-xs text-red-600">
+        <p role="alert" data-testid="sidebar-menu-error" className="px-2 py-1.5 text-xs text-danger">
           {load.message}
         </p>
       )}
@@ -489,7 +489,7 @@ function RenameBox({
         />
       </div>
       {error !== null && (
-        <p role="alert" data-testid="sidebar-rename-error" className="px-1 pt-1 text-xs text-red-600">
+        <p role="alert" data-testid="sidebar-rename-error" className="px-1 pt-1 text-xs text-danger">
           {error}
         </p>
       )}

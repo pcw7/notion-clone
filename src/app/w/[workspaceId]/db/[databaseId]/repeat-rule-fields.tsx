@@ -149,7 +149,7 @@ export function RepeatRuleFields({
 
       <div className="rounded bg-neutral-50 px-2 py-1.5 text-xs dark:bg-neutral-900" aria-live="polite">
         {rule === null ? (
-          <p className="text-amber-700 dark:text-amber-300" data-testid={`${testId}-invalid`}>
+          <p className="text-warning" data-testid={`${testId}-invalid`}>
             간격은 {intervalRangeText(draft.frequency)}, 시작일은 {START_RANGE_TEXT}으로 정합니다.
           </p>
         ) : (

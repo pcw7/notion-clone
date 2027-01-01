@@ -75,7 +75,7 @@ export default function Webhook({
             onChange={(e) => setHeader(i, { ...h, value: e.target.value })}
             className={box}
           />
-          <button type="button" aria-label="이 헤더 빼기" onClick={() => setHeader(i, null)} className="px-1 text-neutral-400 hover:text-red-600">
+          <button type="button" aria-label="이 헤더 빼기" onClick={() => setHeader(i, null)} className="px-1 text-neutral-400 hover:text-danger">
             ×
           </button>
         </div>
@@ -144,7 +144,7 @@ export default function Webhook({
             )}
           </div>
           {problem !== null && (
-            <p role="alert" className="text-red-600 dark:text-red-400">
+            <p role="alert" className="text-danger">
               {problem}
             </p>
           )}

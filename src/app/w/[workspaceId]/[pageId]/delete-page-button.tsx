@@ -93,7 +93,7 @@ export function DeletePageButton({
         {busy ? '삭제 중…' : menu ? '휴지통으로 이동' : '삭제'}
       </button>
       {error && (
-        <p role="alert" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-red-600` : 'text-xs text-red-600'}>
+        <p role="alert" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger` : 'text-xs text-danger'}>
           {error}
         </p>
       )}

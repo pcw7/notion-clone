@@ -437,7 +437,7 @@ export function TrashList({
             불러오는 중…
           </p>
         ) : loaded.failed ? (
-          <p role="alert" className="px-2 py-2 text-center text-red-600 dark:text-red-400" data-testid="trash-error">
+          <p role="alert" className="px-2 py-2 text-center text-danger" data-testid="trash-error">
             휴지통을 불러오지 못했습니다.{' '}
             <button type="button" data-testid="trash-retry" onClick={() => setReload((n) => n + 1)} className="underline">
               다시 시도
@@ -514,7 +514,7 @@ export function TrashList({
                     <button type="button" disabled={busyId === e.id} data-testid="trash-restore" onClick={() => void act(e, 'restore')} className="rounded border border-neutral-300 px-2 py-1 text-xs disabled:opacity-40 dark:border-neutral-700">
                       복원
                     </button>
-                    <button type="button" disabled={busyId === e.id} data-testid="trash-purge" onClick={() => void act(e, 'purge')} className="rounded border border-red-300 px-2 py-1 text-xs text-red-600 disabled:opacity-40 dark:border-red-900 dark:text-red-400">
+                    <button type="button" disabled={busyId === e.id} data-testid="trash-purge" onClick={() => void act(e, 'purge')} className="rounded border border-red-300 px-2 py-1 text-xs text-danger disabled:opacity-40 dark:border-red-900">
                       영구 삭제
                     </button>
                   </div>

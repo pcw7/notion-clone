@@ -113,7 +113,7 @@ export function GuestPanel({ workspaceId, initialGuests }: { workspaceId: string
                   data-testid="guest-no-access-confirm"
                   disabled={busy}
                   onClick={() => void removeAll()}
-                  className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+                  className="rounded border border-red-300 px-2 py-0.5 text-xs text-danger disabled:opacity-40 dark:border-red-800"
                 >
                   정말 내보내기
                 </button>
@@ -183,7 +183,7 @@ export function GuestPanel({ workspaceId, initialGuests }: { workspaceId: string
                         onClick={() => void act(g, asking)}
                         className={
                           asking === 'remove'
-                            ? 'rounded border border-red-300 px-2 py-0.5 text-xs text-red-600 disabled:opacity-40 dark:border-red-800'
+                            ? 'rounded border border-red-300 px-2 py-0.5 text-xs text-danger disabled:opacity-40 dark:border-red-800'
                             : SMALL
                         }
                       >
@@ -206,7 +206,7 @@ export function GuestPanel({ workspaceId, initialGuests }: { workspaceId: string
         </p>
       )}
       {error && (
-        <p role="alert" data-testid="guest-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="guest-error" className="text-xs text-danger">
           {error}
         </p>
       )}

@@ -611,7 +611,7 @@ export function InlineDatabase({ host, entry: { id, container, visible }, worksp
             )}
             {bundle.state === 'ok' && <FilterNoticeBanner key={bundle.viewId} workspaceId={workspaceId} viewId={bundle.toolbar.viewId} notices={bundle.notices} />}
             {failed !== null && (
-              <p role="alert" data-testid={FAILURES[failed].testId} className="mb-1 text-xs text-red-600 dark:text-red-400">
+              <p role="alert" data-testid={FAILURES[failed].testId} className="mb-1 text-xs text-danger">
                 {FAILURES[failed].text}
               </p>
             )}

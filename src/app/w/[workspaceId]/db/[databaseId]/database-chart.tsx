@@ -83,7 +83,7 @@ export function DatabaseChart({
   return (
     <div data-testid="db-chart" data-kind={kind} className="flex flex-col gap-2">
       {chart.yNeedsReselect && (
-        <p data-testid="db-chart-notice" className="text-sm text-amber-700 dark:text-amber-400">
+        <p data-testid="db-chart-notice" className="text-sm text-warning">
           Y값을 다시 고르세요
         </p>
       )}

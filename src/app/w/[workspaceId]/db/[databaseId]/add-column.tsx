@@ -536,7 +536,7 @@ export function AddColumn({
             </button>
           </div>
           {(error ?? (isRelation ? search.error : null)) && (
-            <p role="alert" className="text-xs text-red-600">
+            <p role="alert" className="text-xs text-danger">
               {error ?? search.error}
             </p>
           )}

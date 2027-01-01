@@ -66,12 +66,12 @@ export function AiInstructionsPanel({ workspaceId, initial }: { workspaceId: str
         </p>
       )}
       {view.state === 'unavailable' && (
-        <p data-testid="ai-instructions-unavailable" role="status" className="text-sm text-amber-700 dark:text-amber-400">
+        <p data-testid="ai-instructions-unavailable" role="status" className="text-sm text-warning">
           지시 페이지를 볼 수 없습니다(휴지통 · 권한) — 채팅에 싣지 않습니다. 다른 페이지를 고르거나 해제하세요.
         </p>
       )}
       {view.state === 'ok' && view.otherEditors > 0 && (
-        <p data-testid="ai-instructions-warning" role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+        <p data-testid="ai-instructions-warning" role="alert" className="text-xs text-warning">
           ⚠ {AI_INSTRUCTIONS_SHARED_WARNING} — 이 페이지는 나 말고 {view.otherEditors}명이 고칠 수 있습니다.
         </p>
       )}
@@ -100,7 +100,7 @@ export function AiInstructionsPanel({ workspaceId, initial }: { workspaceId: str
         />
       )}
       {error !== null && (
-        <p role="alert" data-testid="ai-instructions-error" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="ai-instructions-error" className="text-xs text-danger">
           {error}
         </p>
       )}

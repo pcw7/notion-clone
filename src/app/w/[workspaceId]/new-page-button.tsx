@@ -67,7 +67,7 @@ export function NewPageButton({
         {busy || pending ? '만드는 중…' : `+ ${label}`}
       </button>
       {error && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}

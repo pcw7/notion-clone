@@ -369,7 +369,7 @@ export function ExportPanel({
             {printing.kind === 'working' ? '인쇄 문서를 준비하는 중…' : '인쇄'}
           </button>
           {printing.kind === 'error' && (
-            <p role="alert" data-testid="export-error" className="mt-3 text-xs text-red-600">
+            <p role="alert" data-testid="export-error" className="mt-3 text-xs text-danger">
               {printing.message}
             </p>
           )}
@@ -379,7 +379,7 @@ export function ExportPanel({
       {!printMode && panel.kind === 'loading' && <p className="mt-3 text-xs text-neutral-500">내보낼 내용을 세는 중…</p>}
 
       {!printMode && panel.kind === 'error' && (
-        <p role="alert" data-testid="export-error" className="mt-3 text-xs text-red-600">
+        <p role="alert" data-testid="export-error" className="mt-3 text-xs text-danger">
           {panel.message}
         </p>
       )}

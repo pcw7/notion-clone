@@ -249,7 +249,7 @@ export function FormulaEditor({
       {check.kind === 'empty' && <p className="text-xs text-neutral-500">속성은 prop(&quot;이름&quot;)으로 읽습니다. 같은 행의 값으로 계산합니다.</p>}
       {check.kind === 'error' && (
         <>
-          <p role="status" data-testid="db-formula-check" className="text-xs text-red-600">
+          <p role="status" data-testid="db-formula-check" className="text-xs text-danger">
             {check.error.message} ({check.error.start + 1}번째 글자)
           </p>
           {/* 틀린 자리를 식 아래에 다시 보인다. 끝에서 틀렸으면(빈 자리) 빈칸 표시를 밑줄 친다. */}
@@ -258,7 +258,7 @@ export function FormulaEditor({
             className="whitespace-pre-wrap break-all rounded bg-neutral-50 px-1.5 py-1 font-mono text-[11px] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
           >
             {value.slice(0, check.error.start)}
-            <mark className="bg-transparent text-red-600 underline decoration-red-500 decoration-wavy">
+            <mark className="bg-transparent text-danger underline decoration-red-500 decoration-wavy">
               {value.slice(check.error.start, check.error.end) || '␣'}
             </mark>
             {value.slice(check.error.end)}
@@ -389,7 +389,7 @@ export function FormulaEditForm({
         </button>
       </div>
       {error && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}

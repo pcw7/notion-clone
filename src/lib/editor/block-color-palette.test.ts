@@ -18,43 +18,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { TEXT_COLORS } from '../contracts/rich-text.ts'
-
-type Declaration = { readonly path: string; readonly prop: string; readonly value: string }
-
-/** 선언마다 감싼 머리(선택자 · `@variant …`)를 ` > ` 로 이어 붙여 모은다. 주석은 지운다. */
-function declarations(file: string): Declaration[] {
-  const text = readFileSync(new URL(`../../app/${file}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-  const out: Declaration[] = []
-  const stack: string[] = []
-  let buf = ''
-  for (const ch of text) {
-    if (ch === '{') {
-      stack.push(buf.trim().replace(/\s+/g, ' '))
-      buf = ''
-    } else if (ch === ';' || ch === '}') {
-      const m = /^([\w-]+)\s*:\s*([\s\S]+)$/.exec(buf.trim())
-      if (m) out.push({ path: stack.join(' > '), prop: m[1], value: m[2].trim() })
-      buf = ''
-      if (ch === '}') stack.pop()
-    } else {
-      buf += ch
-    }
-  }
-  return out
-}
-
-function luminance(hex: string): number {
-  const n = Number.parseInt(hex.slice(1), 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-    .map((v) => v / 255)
-    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
-}
-
-function contrast(a: string, b: string): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-  return (hi + 0.05) / (lo + 0.05)
-}
+import { contrast, declarations } from '../testing/css-colors.ts'
 
 const HEX = /^#[0-9a-f]{6}$/i
 const editor = declarations('editor.css')

@@ -130,7 +130,7 @@ export default function NotifyEditor({
           {users.map((id) => (
             <span key={id} data-testid={`${p}-notify-user`} data-user-id={id} className="inline-flex items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 dark:bg-neutral-800">
               {names[id] ?? '…'}
-              <button type="button" aria-label={`${names[id] ?? '멤버'} 빼기`} onClick={() => emit({ users: users.filter((x) => x !== id) })} className="text-neutral-400 hover:text-red-600">
+              <button type="button" aria-label={`${names[id] ?? '멤버'} 빼기`} onClick={() => emit({ users: users.filter((x) => x !== id) })} className="text-neutral-400 hover:text-danger">
                 ×
               </button>
             </span>

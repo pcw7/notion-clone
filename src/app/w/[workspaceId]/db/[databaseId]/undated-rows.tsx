@@ -131,7 +131,7 @@ export function UndatedItems({ list, testId, hrefOf, untitled }: { list: ReturnT
         </p>
       )}
       {error && (
-        <p role="alert" className="px-2 py-1.5 text-red-600 dark:text-red-400">
+        <p role="alert" className="px-2 py-1.5 text-danger">
           {error}
         </p>
       )}

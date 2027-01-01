@@ -113,7 +113,7 @@ export function LockButton({
         </button>
       )}
       {error !== null && (
-        <span role="alert" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-red-600` : 'text-xs text-red-600'}>
+        <span role="alert" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger` : 'text-xs text-danger'}>
           {error}
         </span>
       )}

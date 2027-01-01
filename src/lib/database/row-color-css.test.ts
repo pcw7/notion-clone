@@ -8,23 +8,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
+import { contrast } from '../testing/css-colors.ts'
 import { ROW_COLOR_VALUES } from './row-color-rules.ts'
 
 const css = (file: string) => readFileSync(new URL(`../../app/${file}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
 const globals = css('globals.css')
 const editor = css('editor.css')
-
-function luminance(hex: string): number {
-  const n = Number.parseInt(hex.slice(1), 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-    .map((v) => v / 255)
-    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
-}
-const contrast = (a: string, b: string) => {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p)
-  return (x + 0.05) / (y + 0.05)
-}
 
 const paint = (color: string) => {
   const found = new RegExp(

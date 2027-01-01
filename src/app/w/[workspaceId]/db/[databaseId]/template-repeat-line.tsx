@@ -30,7 +30,7 @@ export function TemplateRepeatLine({ repeat }: { readonly repeat: TemplateRepeat
         {summary}
       </span>
       {paused !== null && (
-        <span className="block whitespace-normal text-amber-700 dark:text-amber-300" data-testid="db-template-repeat-paused" role="note">
+        <span className="block whitespace-normal text-warning" data-testid="db-template-repeat-paused" role="note">
           <span aria-hidden="true">⚠ </span>
           {repeatPausedText(paused)}
         </span>

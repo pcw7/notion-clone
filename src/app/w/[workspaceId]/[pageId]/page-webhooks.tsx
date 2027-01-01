@@ -262,7 +262,7 @@ export function PageWebhooks({ workspaceId, pageId }: { workspaceId: string; pag
                     role="status"
                     data-testid="webhook-test-result"
                     data-ok={testResult.ok ? 'yes' : 'no'}
-                    className={testResult.ok ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'}
+                    className={testResult.ok ? 'text-green-700 dark:text-green-400' : 'text-danger'}
                   >
                     {testResult.text}
                   </span>
@@ -369,7 +369,7 @@ export function PageWebhooks({ workspaceId, pageId }: { workspaceId: string; pag
       </form>
       )}
       {error !== null && (
-        <p role="alert" data-testid="page-webhook-error" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="page-webhook-error" className="text-xs text-danger">
           {error}
         </p>
       )}

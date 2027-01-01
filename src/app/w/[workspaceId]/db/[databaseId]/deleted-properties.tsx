@@ -110,7 +110,7 @@ export default function DeletedProperties({
       {open && (
         <div className="flex flex-col gap-1 pl-6">
           {error !== null && (
-            <p role="alert" className="text-xs text-red-600 dark:text-red-400" data-testid="db-deleted-properties-error">
+            <p role="alert" className="text-xs text-danger" data-testid="db-deleted-properties-error">
               {error}
             </p>
           )}

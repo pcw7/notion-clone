@@ -111,7 +111,7 @@ export function EmailsPanel(props: EmailsPanelProps) {
             ) : confirmRemove === row.id ? (
               <span className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-neutral-500">빼면 다른 기기에서 로그아웃됩니다.</span>
-                <button type="button" data-testid="email-remove-confirm" disabled={busy || blocked} onClick={() => void remove(row.id, row.email)} className={`${BUTTON} text-red-600 dark:text-red-400`}>
+                <button type="button" data-testid="email-remove-confirm" disabled={busy || blocked} onClick={() => void remove(row.id, row.email)} className={`${BUTTON} text-danger`}>
                   빼기
                 </button>
                 <button type="button" data-testid="email-remove-cancel" onClick={() => setConfirmRemove(null)} className={BUTTON}>
@@ -215,7 +215,7 @@ export function EmailsPanel(props: EmailsPanelProps) {
         <p
           role={status.kind === 'error' ? 'alert' : 'status'}
           data-testid="emails-status"
-          className={`text-xs ${status.kind === 'error' ? 'text-red-600 dark:text-red-400' : 'text-neutral-500'}`}
+          className={`text-xs ${status.kind === 'error' ? 'text-danger' : 'text-neutral-500'}`}
         >
           {status.text}
         </p>

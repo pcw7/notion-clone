@@ -252,7 +252,7 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
       >
         <section aria-label="버전 미리보기" className="min-w-0 flex-1 overflow-auto px-10 py-8">
           {previewError !== null ? (
-            <p role="alert" className="text-sm text-red-600">
+            <p role="alert" className="text-sm text-danger">
               {previewError}
             </p>
           ) : preview !== null ? (
@@ -356,7 +356,7 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
             </button>
           </div>
           {listError !== null && (
-            <p role="alert" className="px-4 text-sm text-red-600">
+            <p role="alert" className="px-4 text-sm text-danger">
               {listError}
             </p>
           )}
@@ -389,7 +389,7 @@ export function PageHistoryDialog({ workspaceId, pageId, onClose }: { workspaceI
                     >
                       <span className="block text-sm">{formatVersionTime(v.createdAt)}</span>
                       {reason !== null && (
-                        <span data-testid="page-history-reason" className="block truncate text-xs text-amber-700 dark:text-amber-400">
+                        <span data-testid="page-history-reason" className="block truncate text-xs text-warning">
                           {reason}
                         </span>
                       )}

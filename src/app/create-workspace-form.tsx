@@ -51,7 +51,7 @@ export function CreateWorkspaceForm() {
         {busy ? '만드는 중…' : '만들기'}
       </button>
       {error && (
-        <p role="alert" className="w-full text-sm text-red-600">
+        <p role="alert" className="w-full text-sm text-danger">
           {error}
         </p>
       )}

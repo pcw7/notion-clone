@@ -213,7 +213,7 @@ export function AiAskBar({
 
       {ready && state.phase === 'error' && state.failure !== null && (
         <div className="flex flex-wrap items-center gap-2">
-          <p data-testid="ai-ask-error" role="alert" className="flex-1 text-red-600 dark:text-red-400">
+          <p data-testid="ai-ask-error" role="alert" className="flex-1 text-danger">
             {askFailureMessage(state.failure)}
           </p>
           {canRetry(state.failure) && (
@@ -253,7 +253,7 @@ export function AiAskBar({
       )}
 
       {notice !== null && (
-        <p data-testid="ai-ask-notice" role="status" className="text-xs text-red-600 dark:text-red-400">
+        <p data-testid="ai-ask-notice" role="status" className="text-xs text-danger">
           {notice}
         </p>
       )}

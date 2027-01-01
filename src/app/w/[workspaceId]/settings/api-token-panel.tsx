@@ -247,7 +247,7 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
             <li key={token.id} data-testid="api-token-row" data-id={token.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
               {confirming === token.id ? (
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="min-w-0 flex-1 text-xs text-red-600">{API_TOKEN_REVOKE_CONFIRM}</span>
+                  <span className="min-w-0 flex-1 text-xs text-danger">{API_TOKEN_REVOKE_CONFIRM}</span>
                   <button type="button" data-testid="api-token-revoke-confirm" disabled={busy} onClick={() => void revoke(token)} className={BUTTON}>
                     폐기
                   </button>
@@ -269,7 +269,7 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
                   <span className="text-xs text-neutral-500" data-testid="api-token-row-used">
                     {token.lastUsedAt === null ? '쓴 적 없음' : <>마지막 사용 <DateText iso={token.lastUsedAt} /></>}
                   </span>
-                  <span className={`text-xs ${token.expired ? 'text-red-600' : 'text-neutral-500'}`}>
+                  <span className={`text-xs ${token.expired ? 'text-danger' : 'text-neutral-500'}`}>
                     {token.expiresAt === null ? '만료 없음' : token.expired ? '만료됨' : <>만료 <DateText iso={token.expiresAt} /></>}
                   </span>
                   <span
@@ -352,7 +352,7 @@ export function ApiTokenPanel({ workspaceId, initial, canCreate }: { workspaceId
       )}
 
       {error !== null && (
-        <p role="alert" data-testid="api-token-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="api-token-error" className="text-xs text-danger">
           {error}
         </p>
       )}

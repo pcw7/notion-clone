@@ -112,7 +112,7 @@ export function AiPanel({ workspaceId, initial, models }: { workspaceId: string;
       </div>
       {models !== null && <AiModelsPanel workspaceId={workspaceId} initial={models} />}
       {error !== null && (
-        <p role="alert" data-testid="ai-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="ai-error" className="text-xs text-danger">
           {error}
         </p>
       )}

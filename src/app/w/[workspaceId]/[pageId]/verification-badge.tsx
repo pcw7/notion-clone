@@ -49,7 +49,7 @@ export function VerificationBadge({
   if (cell === null && !canEdit) return null
 
   const state = cell === null ? 'none' : cell.expired ? 'expired' : 'verified'
-  const tone = cell?.expired ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'
+  const tone = cell?.expired ? 'text-warning' : 'text-emerald-700 dark:text-emerald-400'
   const title = cell === null ? undefined : verificationBadgeTitle(cell, known[cell.verified_by] ?? '구성원', lastEditedAt)
   const text = cell === null ? '검증하기' : verificationLabel(cell, new Date())
 

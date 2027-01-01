@@ -262,7 +262,7 @@ function DraftInput({
         className={FIELD}
       />
       {message && (
-        <span role="alert" className="text-xs text-red-600">
+        <span role="alert" className="text-xs text-danger">
           {message}
         </span>
       )}

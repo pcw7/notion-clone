@@ -329,7 +329,7 @@ export function DataSourcePanel(props: {
                       setDetaching(null)
                       setAsking(source.id)
                     }}
-                    className="shrink-0 rounded px-1.5 py-1 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-red-600 disabled:opacity-40 dark:hover:bg-neutral-800"
+                    className="shrink-0 rounded px-1.5 py-1 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-danger disabled:opacity-40 dark:hover:bg-neutral-800"
                   >
                     휴지통
                   </button>
@@ -390,7 +390,7 @@ export function DataSourcePanel(props: {
           {busy && <p className="px-2 text-xs text-neutral-400">처리하는 중…</p>}
 
           {error && (
-            <p role="alert" data-testid="db-sources-error" className="px-2 py-1 text-sm text-red-600 dark:text-red-400">
+            <p role="alert" data-testid="db-sources-error" className="px-2 py-1 text-sm text-danger">
               {error}
             </p>
           )}

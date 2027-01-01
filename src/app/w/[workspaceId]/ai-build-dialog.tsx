@@ -218,7 +218,7 @@ export function AiBuildDialog({
                   </button>
                 ))}
               </div>
-              <span data-testid="ai-build-remaining" className={prompt.length > AI_BUILD_PROMPT_MAX ? 'text-red-600' : ''}>
+              <span data-testid="ai-build-remaining" className={prompt.length > AI_BUILD_PROMPT_MAX ? 'text-danger' : ''}>
                 {remaining}자 남음
               </span>
             </div>
@@ -342,7 +342,7 @@ export function AiBuildDialog({
         )}
 
         {error !== null && (
-          <p role="alert" data-testid="ai-build-error" className="text-sm text-red-600">
+          <p role="alert" data-testid="ai-build-error" className="text-sm text-danger">
             {error}
           </p>
         )}

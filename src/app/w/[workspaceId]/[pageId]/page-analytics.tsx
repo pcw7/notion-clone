@@ -86,7 +86,7 @@ export function PageAnalytics({ workspaceId, pageId }: { workspaceId: string; pa
     return (
       <div data-testid="page-analytics" className="flex flex-col gap-2">
         {error !== null ? (
-          <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          <p role="alert" className="text-xs text-danger">
             {error}
           </p>
         ) : (
@@ -102,7 +102,7 @@ export function PageAnalytics({ workspaceId, pageId }: { workspaceId: string; pa
   return (
     <div data-testid="page-analytics" data-enabled={String(data.enabled)} aria-busy={loading} className="flex flex-col gap-3">
       {error !== null && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}
@@ -131,7 +131,7 @@ export function PageAnalytics({ workspaceId, pageId }: { workspaceId: string; pa
             ))}
           </div>
           {mineNotice !== null && (
-            <p data-testid="page-analytics-mine-off" data-layer={data.mine.blockedBy ?? undefined} className="text-xs text-amber-700 dark:text-amber-400">
+            <p data-testid="page-analytics-mine-off" data-layer={data.mine.blockedBy ?? undefined} className="text-xs text-warning">
               {mineNotice}
             </p>
           )}

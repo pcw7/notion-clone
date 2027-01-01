@@ -79,7 +79,7 @@ export function CustomEmojiTab({
       <div className="max-h-72 overflow-auto">
         {list === null && !failed && <p className="px-1 py-2 text-sm text-neutral-500">불러오는 중…</p>}
         {failed && (
-          <p role="alert" className="flex items-center gap-2 px-1 py-2 text-sm text-red-600">
+          <p role="alert" className="flex items-center gap-2 px-1 py-2 text-sm text-danger">
             커스텀 이모지를 불러오지 못했습니다.
             <button
               type="button"

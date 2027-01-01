@@ -17,8 +17,8 @@ const FILTER =
   'rounded-full border border-neutral-200 px-3 py-1 text-xs text-neutral-500 hover:bg-neutral-50 aria-[current=true]:border-neutral-900 aria-[current=true]:text-neutral-900 dark:border-neutral-700 dark:hover:bg-neutral-900 dark:aria-[current=true]:border-neutral-100 dark:aria-[current=true]:text-neutral-100'
 /** 상태는 글이 말한다 — 색은 거들 뿐. */
 const TONE: Readonly<Record<VerifiedState, string>> = {
-  expired: 'text-red-600 dark:text-red-400',
-  soon: 'text-amber-700 dark:text-amber-400',
+  expired: 'text-danger',
+  soon: 'text-warning',
   valid: 'text-neutral-500',
 }
 

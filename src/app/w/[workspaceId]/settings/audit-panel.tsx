@@ -151,7 +151,7 @@ export function AuditPanel({ workspaceId, initial }: { workspaceId: string; init
         </button>
       )}
       {error && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}

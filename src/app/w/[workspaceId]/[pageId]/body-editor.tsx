@@ -1781,7 +1781,7 @@ export function BodyEditor({
       )}
 
       {status.kind === 'error' && (
-        <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 text-sm text-red-600">
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 text-sm text-danger">
           <span>{status.message}</span>
           {status.unsaved !== undefined && (
             <>

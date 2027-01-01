@@ -94,7 +94,7 @@ export function DuplicatePageButton({ workspaceId, pageId, row = false }: { work
         </p>
       )}
       {error && (
-        <p role="alert" data-testid="page-duplicate-error" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-red-600` : 'max-w-64 text-right text-xs text-red-600'}>
+        <p role="alert" data-testid="page-duplicate-error" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger` : 'max-w-64 text-right text-xs text-danger'}>
           {error}
         </p>
       )}

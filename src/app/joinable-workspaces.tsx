@@ -79,7 +79,7 @@ export function JoinableWorkspaces({ workspaces }: { workspaces: readonly Joinab
                 참여
               </button>
             </div>
-            <p role="status" aria-live="polite" data-testid="joinable-error" className="text-xs text-red-600 not-empty:mt-2 dark:text-red-400">
+            <p role="status" aria-live="polite" data-testid="joinable-error" className="text-xs text-danger not-empty:mt-2">
               {failed?.id === w.workspaceId ? failed.message : ''}
             </p>
           </li>

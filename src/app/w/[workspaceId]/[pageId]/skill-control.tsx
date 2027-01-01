@@ -218,14 +218,14 @@ export function SkillMenuRows({
             </span>
           </div>
           {error !== null && (
-            <p role="alert" data-testid="page-skill-error" className="text-xs text-red-600">
+            <p role="alert" data-testid="page-skill-error" className="text-xs text-danger">
               {error}
             </p>
           )}
         </div>
       )}
       {!editing && error !== null && (
-        <p role="alert" data-testid="page-skill-error" className={`${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-red-600`}>
+        <p role="alert" data-testid="page-skill-error" className={`${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger`}>
           {error}
         </p>
       )}

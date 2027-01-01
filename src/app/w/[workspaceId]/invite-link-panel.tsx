@@ -25,7 +25,7 @@ import {
 type Link = { url: string | null; expiresAt: string; createdBy: string; joined: number }
 
 const SMALL = 'rounded border border-neutral-300 px-2 py-1 text-xs disabled:opacity-40 dark:border-neutral-700'
-const DANGER = 'rounded border border-red-300 px-2 py-1 text-xs text-red-600 disabled:opacity-40 dark:border-red-800'
+const DANGER = 'rounded border border-red-300 px-2 py-1 text-xs text-danger disabled:opacity-40 dark:border-red-800'
 
 export function InviteLinkPanel({ workspaceId }: { workspaceId: string }) {
   const base = `/api/workspaces/${workspaceId}/invite-link`
@@ -126,7 +126,7 @@ export function InviteLinkPanel({ workspaceId }: { workspaceId: string }) {
             {inviteLinkExpiry(link.expiresAt)} · 만든 사람 {link.createdBy} · {inviteLinkJoined(link.joined)}
           </p>
           {link.url === null && (
-            <p data-testid="invite-link-unshowable" className="text-xs text-amber-700 dark:text-amber-400">
+            <p data-testid="invite-link-unshowable" className="text-xs text-warning">
               {INVITE_LINK_UNSHOWABLE}
             </p>
           )}

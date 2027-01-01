@@ -671,7 +671,7 @@ export function ColumnMenu({
                   data-testid="db-column-delete-confirm"
                   disabled={busy}
                   onClick={() => onDelete !== undefined && void run(onDelete)}
-                  className="rounded border border-red-300 px-2 py-0.5 text-sm text-red-600 disabled:opacity-40 dark:border-red-900"
+                  className="rounded border border-red-300 px-2 py-0.5 text-sm text-danger disabled:opacity-40 dark:border-red-900"
                 >
                   삭제
                 </button>
@@ -682,7 +682,7 @@ export function ColumnMenu({
           )}
 
           {error && (
-            <p role="alert" className="px-2 py-1 text-xs text-red-600">
+            <p role="alert" className="px-2 py-1 text-xs text-danger">
               {error}
             </p>
           )}
@@ -718,7 +718,7 @@ function DependentsNote({ dependents, effect }: { dependents: PropertyDependents
         {dependents.dependents.map((d) => (
           <li key={d.id} data-testid="db-column-dependent">
             ‘{d.name}’ {KIND_LABEL[d.type]}
-            {d.tableName !== null && <span className="text-amber-700 dark:text-amber-300"> · {d.tableName}</span>}
+            {d.tableName !== null && <span className="text-warning"> · {d.tableName}</span>}
           </li>
         ))}
         {dependents.hidden > 0 && <li data-testid="db-column-dependents-hidden">볼 수 없는 표의 롤업 {dependents.hidden}개</li>}
@@ -749,7 +749,7 @@ function MenuItem({
       disabled={disabled}
       onClick={onClick}
       className={`rounded px-2 py-1 text-left hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800 ${
-        danger ? 'text-red-600' : ''
+        danger ? 'text-danger' : ''
       }`}
     >
       {children}

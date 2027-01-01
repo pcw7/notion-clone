@@ -593,7 +593,7 @@ export function ViewTabs({
                       className="w-full rounded border border-neutral-300 bg-transparent px-1.5 py-1 text-sm dark:border-neutral-700"
                     />
                     {nameError !== null && (
-                      <p role="alert" data-testid="db-view-rename-error" className="pt-1 text-xs text-red-600 dark:text-red-400">
+                      <p role="alert" data-testid="db-view-rename-error" className="pt-1 text-xs text-danger">
                         {nameError}
                       </p>
                     )}
@@ -716,7 +716,7 @@ export function ViewTabs({
                       setAskingShare(false)
                       setAskingDelete(true)
                     }}
-                    className={`${MENU_ITEM} text-red-600 dark:text-red-400`}
+                    className={`${MENU_ITEM} text-danger`}
                   >
                     뷰 지우기
                   </button>
@@ -882,7 +882,7 @@ export function ViewTabs({
                   </button>
                 )}
                 {error !== null && (
-                  <p role="alert" data-testid="db-view-add-error" className="px-2 pb-1 pt-1.5 text-xs text-red-600 dark:text-red-400">
+                  <p role="alert" data-testid="db-view-add-error" className="px-2 pb-1 pt-1.5 text-xs text-danger">
                     {error}
                   </p>
                 )}
@@ -902,7 +902,7 @@ export function ViewTabs({
 
       {/* "+" 창이 열려 있으면 그 창 안에서 말한다(위) — 같은 글이 두 번 서지 않게 */}
       {error !== null && menu !== 'add' && (
-        <p role="alert" data-testid="db-view-error" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-view-error" className="text-sm text-danger">
           {error}
         </p>
       )}

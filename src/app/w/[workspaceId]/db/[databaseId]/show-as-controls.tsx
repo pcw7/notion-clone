@@ -93,7 +93,7 @@ export function ShowAsControls({ value, fixedDivide, onChange }: { value: ShowAs
         </label>
       )}
       {wrong && (
-        <p role="alert" data-testid="db-show-as-error" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-show-as-error" className="text-xs text-danger">
           0보다 큰 수를 넣어 주세요
         </p>
       )}

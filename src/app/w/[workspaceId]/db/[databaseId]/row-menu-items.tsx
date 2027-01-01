@@ -138,7 +138,7 @@ export function RowMenuItems(props: RowMenuItemsProps) {
                   onClose()
                   props.onTrash()
                 }}
-                className={`${ROW_MENU_ITEM} text-red-600 dark:text-red-400`}
+                className={`${ROW_MENU_ITEM} text-danger`}
               >
                 {ROW_MENU_LABEL.trash}
               </button>
@@ -162,7 +162,7 @@ export function RowTrashedNotice({
   readonly onDismiss: () => void
 }) {
   return (
-    <p role="status" data-testid="db-row-trashed" className="flex flex-wrap items-center gap-2 text-sm text-amber-700 dark:text-amber-300">
+    <p role="status" data-testid="db-row-trashed" className="flex flex-wrap items-center gap-2 text-sm text-warning">
       <span>{trashedRowNote(title)}</span>
       <button
         type="button"

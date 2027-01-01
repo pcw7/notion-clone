@@ -173,7 +173,7 @@ export function ButtonBlockSettings({
           />
         )}
         {error !== null && drafts !== null && (
-          <p role="alert" data-testid="button-block-error" className="text-red-600 dark:text-red-400">
+          <p role="alert" data-testid="button-block-error" className="text-danger">
             {error}
           </p>
         )}

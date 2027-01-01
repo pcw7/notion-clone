@@ -85,7 +85,7 @@ export function ScopePicker({
         </ul>
       )}
       {full && (
-        <p data-testid="ai-chat-scope-full" className="text-amber-700 dark:text-amber-400">
+        <p data-testid="ai-chat-scope-full" className="text-warning">
           {CHAT_SCOPE_FULL_NOTE}
         </p>
       )}

@@ -569,7 +569,7 @@ export function ViewToolbar({
       )}
 
       {error && (
-        <p role="alert" data-testid="db-toolbar-error" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-toolbar-error" className="text-sm text-danger">
           {error}
         </p>
       )}

@@ -58,7 +58,7 @@ export function NewDatabaseButton({
         {busy || pending ? '만드는 중…' : '+ 새 데이터베이스'}
       </button>
       {error && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}

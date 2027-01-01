@@ -212,7 +212,7 @@ export default function AutomationList(props: {
                   실행 주체: {a.createdBy.name === '' ? '떠난 사람' : a.createdBy.name}
                 </p>
                 {reason !== null && !a.enabled && (
-                  <p data-testid="db-automation-reason" role="note" className="text-xs text-amber-700 dark:text-amber-300">
+                  <p data-testid="db-automation-reason" role="note" className="text-xs text-warning">
                     ! {reason}
                   </p>
                 )}
@@ -240,13 +240,13 @@ export default function AutomationList(props: {
                   </button>
                   {confirming === a.id ? (
                     <span className="flex items-center gap-1" data-testid="db-automation-delete-confirm">
-                      <span className="text-red-600">실행 기록도 함께 지워집니다.</span>
+                      <span className="text-danger">실행 기록도 함께 지워집니다.</span>
                       <button
                         type="button"
                         data-testid="db-automation-delete-yes"
                         disabled={busy === a.id}
                         onClick={() => void remove(a)}
-                        className="rounded px-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
+                        className="rounded px-1 text-danger hover:bg-red-50 dark:hover:bg-red-950"
                       >
                         지우기
                       </button>
@@ -259,7 +259,7 @@ export default function AutomationList(props: {
                       type="button"
                       data-testid="db-automation-delete"
                       onClick={() => setConfirming(a.id)}
-                      className="text-neutral-400 hover:text-red-600"
+                      className="text-neutral-400 hover:text-danger"
                     >
                       지우기
                     </button>
@@ -281,7 +281,7 @@ export default function AutomationList(props: {
                             <time dateTime={run.startedAt} className="text-neutral-400">
                               {new Date(run.startedAt).toLocaleString('ko-KR')}
                             </time>
-                            <span className={run.status === 'failed' ? 'text-red-600' : run.status === 'partial' ? 'text-amber-700' : 'text-green-700'}>
+                            <span className={run.status === 'failed' ? 'text-danger' : run.status === 'partial' ? 'text-warning' : 'text-green-700'}>
                               {runStatusLabel(run.status)}
                             </span>
                             {run.origin === 'schedule' ? (
@@ -336,7 +336,7 @@ export default function AutomationList(props: {
       )}
 
       {error && (
-        <p role="alert" data-testid="db-automations-error" className="px-2 py-1 text-xs text-red-600">
+        <p role="alert" data-testid="db-automations-error" className="px-2 py-1 text-xs text-danger">
           {error}
         </p>
       )}

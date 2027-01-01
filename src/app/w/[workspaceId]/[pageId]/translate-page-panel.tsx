@@ -170,7 +170,7 @@ export function TranslatePanel({ workspaceId, pageId, ai, opens }: { workspaceId
             {costText(s.chunks, s.remaining)}
           </p>
           {!enoughQuota(s) && (
-            <p role="alert" data-testid="translate-not-enough" className="text-xs text-red-600 dark:text-red-400">
+            <p role="alert" data-testid="translate-not-enough" className="text-xs text-danger">
               {notEnoughText(s.chunks, s.remaining ?? 0)}
             </p>
           )}
@@ -185,7 +185,7 @@ export function TranslatePanel({ workspaceId, pageId, ai, opens }: { workspaceId
         </div>
       ) : (
         <div className="flex flex-col gap-2 p-2">
-          <p role="alert" data-testid="translate-error" className="text-xs text-red-600 dark:text-red-400">
+          <p role="alert" data-testid="translate-error" className="text-xs text-danger">
             {s.failure === null ? '' : translateFailureMessage(s.failure)}
           </p>
           <div className="flex justify-end gap-1">
@@ -237,7 +237,7 @@ export function TranslatePanel({ workspaceId, pageId, ai, opens }: { workspaceId
           </>
         ) : (
           <>
-            <p data-testid="translate-error" className="text-red-600 dark:text-red-400">
+            <p data-testid="translate-error" className="text-danger">
               {s.failure === null ? '' : translateFailureMessage(s.failure)}
             </p>
             <div className="flex justify-end gap-1">

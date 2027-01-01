@@ -288,7 +288,7 @@ export function RowTabs({
       )}
 
       {notice !== null && (
-        <p role="status" data-testid="layout-tab-notice" className="text-sm text-amber-700 dark:text-amber-400">
+        <p role="status" data-testid="layout-tab-notice" className="text-sm text-warning">
           {notice}
         </p>
       )}
@@ -507,7 +507,7 @@ function TabMenu({
           >
             오른쪽으로
           </button>
-          <button type="button" role="menuitem" data-testid="layout-tab-delete" className={`${MENU_ROW} text-red-600`} onClick={onDelete}>
+          <button type="button" role="menuitem" data-testid="layout-tab-delete" className={`${MENU_ROW} text-danger`} onClick={onDelete}>
             지우기
           </button>
         </div>
@@ -736,7 +736,7 @@ function TabRows({ workspaceId, dataSourceId, tab, pageId }: { workspaceId: stri
   ) : null
   const note =
     createNote === null ? null : (
-      <p role="status" data-testid="layout-tab-new-row-notice" className="text-sm text-amber-700 dark:text-amber-400">
+      <p role="status" data-testid="layout-tab-new-row-notice" className="text-sm text-warning">
         {createNote}
       </p>
     )

@@ -144,7 +144,7 @@ export function OfflinePages() {
           </p>
         )}
         {opened.kind === 'failed' && (
-          <p role="alert" data-testid="offline-open-error" className="text-sm text-red-600">
+          <p role="alert" data-testid="offline-open-error" className="text-sm text-danger">
             편집기를 받아 두지 못해 네트워크 없이 열 수 없습니다. 연결된 채 이 페이지의 &quot;오프라인으로 쓰기&quot;를 다시 켜 주세요.
           </p>
         )}

@@ -367,7 +367,7 @@ export function MfaPanel(props: {
       )}
 
       {status !== null && (
-        <p role={status.kind === 'error' ? 'alert' : 'status'} data-testid="mfa-status" className={`text-xs ${status.kind === 'error' ? 'text-red-600' : 'text-neutral-500'}`}>
+        <p role={status.kind === 'error' ? 'alert' : 'status'} data-testid="mfa-status" className={`text-xs ${status.kind === 'error' ? 'text-danger' : 'text-neutral-500'}`}>
           {status.text}
         </p>
       )}

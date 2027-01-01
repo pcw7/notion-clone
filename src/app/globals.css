@@ -46,6 +46,13 @@
   --background: #ffffff;
   --foreground: rgb(44, 44, 43);
   --foreground-muted: rgb(125, 122, 117);
+  /*
+   * 오류 · 주의 글(HC-14) — `text-danger` · `text-warning`. Tailwind 의 red-600 은 어두운 바탕에서 3.69 : 1 이라(작은 글은 4.5 가 있어야
+   * 한다) 자리마다 `dark:` 짝을 달아야 했고 절반은 빠져 있었다. 값은 Tailwind 의 단계 그대로다(red 600 · 400 · 700 · 300 / amber 700 ·
+   * 400 · 800 · 300). 물든 바탕(`bg-red-50` 따위) 위의 글은 그 자리의 짝을 그대로 쓴다.
+   */
+  --danger: #e7000b;
+  --warning: #bb4d00;
   /* 메뉴 · 팝오버의 표면 — 디자인-5(노션 실측: 그림자 세 겹 · 셋째가 1px 테 — 테두리를 따로 두지 않는다). `popover-surface` · 편집기 CSS 가 쓴다. */
   --popover-bg: #ffffff;
   --popover-shadow: 0 20px 24px 0 rgba(25, 25, 25, 0.05), 0 5px 8px 0 rgba(25, 25, 25, 0.027), 0 0 0 1px rgba(42, 28, 0, 0.07);
@@ -66,6 +73,8 @@
     --background: #191919;
     --foreground: #f0efed;
     --foreground-muted: #ada9a3;
+    --danger: #ff6467;
+    --warning: #ffb900;
     --popover-bg: #252525;
     --popover-shadow: 0 0 0 1px #383836, 0 14px 28px -6px rgba(25, 25, 25, 0.2), 0 2px 4px -1px rgba(25, 25, 25, 0.118);
     --callout-bg: #202020;
@@ -155,8 +164,12 @@
     --color-neutral-300: oklch(70.8% 0 0);
     --color-neutral-400: oklch(43.9% 0 0);
     --color-neutral-500: oklch(37.1% 0 0);
+    --danger: #c10007;
+    --warning: #973c00;
 
     @variant dark {
+      --danger: #ffa2a2;
+      --warning: #ffd230;
       --color-neutral-200: oklch(92.2% 0 0);
       --color-neutral-300: oklch(87% 0 0);
       --color-neutral-400: oklch(87% 0 0);
@@ -209,6 +222,8 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
   --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol";
   --font-mono: SFMono-Regular, Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace;
 }

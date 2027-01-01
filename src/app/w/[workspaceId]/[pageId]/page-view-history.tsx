@@ -126,12 +126,12 @@ export function PageViewHistory({
         ))}
       </div>
       {notice !== null && (
-        <p data-testid="page-view-history-notice" className="text-xs text-amber-700 dark:text-amber-400">
+        <p data-testid="page-view-history-notice" className="text-xs text-warning">
           {notice}
         </p>
       )}
       {error !== null && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}

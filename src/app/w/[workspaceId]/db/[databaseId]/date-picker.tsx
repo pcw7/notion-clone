@@ -306,7 +306,7 @@ export function DatePicker({
           </p>
         )}
         {error !== null && (
-          <p role="alert" data-testid="db-date-error" className="px-1.5 text-xs text-red-600 dark:text-red-400">
+          <p role="alert" data-testid="db-date-error" className="px-1.5 text-xs text-danger">
             {error}
           </p>
         )}

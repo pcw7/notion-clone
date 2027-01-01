@@ -348,12 +348,12 @@ export function AdminContentPanel({ workspaceId, members }: { workspaceId: strin
       </form>
 
       {error !== null && (
-        <p data-testid="admin-content-error" role="alert" className="text-sm text-red-600">
+        <p data-testid="admin-content-error" role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
       {notice !== null && (
-        <p data-testid="admin-content-notice" role="status" className="text-sm text-amber-700 dark:text-amber-300">
+        <p data-testid="admin-content-notice" role="status" className="text-sm text-warning">
           {notice}
         </p>
       )}
@@ -438,7 +438,7 @@ export function AdminContentPanel({ workspaceId, members }: { workspaceId: strin
                           </button>
                         )}
                         {item.status === 'trashed' && (
-                          <button type="button" role="menuitem" data-testid="admin-content-action-purge" onClick={() => askAction('purge', item)} className="rounded px-2 py-1 text-left text-red-600 hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                          <button type="button" role="menuitem" data-testid="admin-content-action-purge" onClick={() => askAction('purge', item)} className="rounded px-2 py-1 text-left text-danger hover:bg-neutral-100 dark:hover:bg-neutral-800">
                             영구 삭제
                           </button>
                         )}
@@ -502,7 +502,7 @@ export function AdminContentPanel({ workspaceId, members }: { workspaceId: strin
                 </div>
               )}
               {dialogError !== null && (
-                <p data-testid="admin-content-dialog-error" role="alert" className="text-red-600">
+                <p data-testid="admin-content-dialog-error" role="alert" className="text-danger">
                   {dialogError}
                 </p>
               )}
@@ -516,7 +516,7 @@ export function AdminContentPanel({ workspaceId, members }: { workspaceId: strin
             <div role="alertdialog" aria-modal="true" aria-label={dialog.kind === 'unpublish' ? '게시 취소 확인' : '영구 삭제 확인'} data-testid="admin-content-confirm" className="flex w-full max-w-md flex-col gap-3 rounded bg-white p-4 text-sm shadow-lg dark:bg-neutral-900">
               <p data-testid="admin-content-confirm-text">{dialog.kind === 'unpublish' ? unpublishConfirmLabel(dialog.item) : purgeConfirmLabel(dialog.item)}</p>
               {dialogError !== null && (
-                <p data-testid="admin-content-dialog-error" role="alert" className="text-red-600">
+                <p data-testid="admin-content-dialog-error" role="alert" className="text-danger">
                   {dialogError}
                 </p>
               )}

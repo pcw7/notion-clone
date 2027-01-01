@@ -91,7 +91,7 @@ export function ReminderMenu(props: {
           </button>
         )}
         {error !== null && (
-          <p role="alert" data-testid="db-reminder-error" className="px-2 py-1 text-xs text-red-600">
+          <p role="alert" data-testid="db-reminder-error" className="px-2 py-1 text-xs text-danger">
             {error}
           </p>
         )}

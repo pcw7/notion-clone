@@ -835,17 +835,17 @@ export function DatabaseCalendar(props: {
       {cardEdit.node}
       {rows.length === 0 && props.search ? <SearchEmpty search={props.search} /> : null}
       {props.truncated && (
-        <p role="status" data-testid="db-cal-truncated" className="text-sm text-amber-700 dark:text-amber-300">
+        <p role="status" data-testid="db-cal-truncated" className="text-sm text-warning">
           이 달에 행이 너무 많아 일부만 보입니다. 필터로 좁혀 보세요.
         </p>
       )}
       {notice && (
-        <p role="status" data-testid="db-notice" className="text-sm text-amber-700 dark:text-amber-300">
+        <p role="status" data-testid="db-notice" className="text-sm text-warning">
           {notice}
         </p>
       )}
       {error && (
-        <p role="alert" data-testid="db-error" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-error" className="text-sm text-danger">
           {error}
         </p>
       )}

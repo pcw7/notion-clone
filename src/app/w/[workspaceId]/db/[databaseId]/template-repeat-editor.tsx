@@ -193,7 +193,7 @@ export function TemplateRepeatEditor(props: {
       />
 
       {paused !== null && (
-        <p className="text-xs text-amber-700 dark:text-amber-300" data-testid="db-template-repeat-editor-paused" role="note">
+        <p className="text-xs text-warning" data-testid="db-template-repeat-editor-paused" role="note">
           <span aria-hidden="true">⚠ </span>
           {repeatPausedText(paused)}
         </p>
@@ -205,7 +205,7 @@ export function TemplateRepeatEditor(props: {
       )}
 
       {error !== null && (
-        <p role="alert" data-testid="db-template-repeat-error" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" data-testid="db-template-repeat-error" className="text-xs text-danger">
           {error}
         </p>
       )}
@@ -225,7 +225,7 @@ export function TemplateRepeatEditor(props: {
             data-testid="db-template-repeat-off"
             disabled={busy}
             onClick={() => void turnOff()}
-            className="rounded px-2 py-1 text-neutral-600 hover:bg-neutral-100 hover:text-red-600 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-neutral-800"
+            className="rounded px-2 py-1 text-neutral-600 hover:bg-neutral-100 hover:text-danger disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
             반복 끄기
           </button>

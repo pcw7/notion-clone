@@ -226,7 +226,7 @@ export function RowBulkBar({
                 </button>
               )}
               {canEditContent && (
-                <button type="button" data-testid="db-bulk-trash" disabled={busy || over} onClick={() => void trash()} className={`${BUTTON} text-red-600 dark:text-red-400`}>
+                <button type="button" data-testid="db-bulk-trash" disabled={busy || over} onClick={() => void trash()} className={`${BUTTON} text-danger`}>
                   휴지통으로
                 </button>
               )}
@@ -256,7 +256,7 @@ export function RowBulkBar({
           )}
         </div>
         {count > MAX_BULK_DUPLICATE_ROWS && (
-          <p data-testid="db-bulk-limit" className="px-2 text-center text-xs text-amber-700 dark:text-amber-300">
+          <p data-testid="db-bulk-limit" className="px-2 text-center text-xs text-warning">
             {over ? overLimitText(count, MAX_BULK_ROWS) : overDuplicateLimitText(count, MAX_BULK_DUPLICATE_ROWS)}
           </p>
         )}
@@ -266,7 +266,7 @@ export function RowBulkBar({
           </p>
         )}
         {error !== null && (
-          <p role="alert" data-testid="db-bulk-error" className="px-2 text-center text-xs text-red-600 dark:text-red-400">
+          <p role="alert" data-testid="db-bulk-error" className="px-2 text-center text-xs text-danger">
             {error}
           </p>
         )}
@@ -493,7 +493,7 @@ function ValueEditor({
         className="w-full rounded border border-neutral-300 bg-transparent px-2 py-1 outline-none dark:border-neutral-700"
       />
       {invalid !== null && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-danger">
           {invalid}
         </p>
       )}

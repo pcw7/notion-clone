@@ -266,7 +266,7 @@ export function GroupPanel({
                             data-testid="group-delete-confirm"
                             disabled={busy}
                             onClick={() => void remove(group)}
-                            className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+                            className="rounded border border-red-300 px-2 py-0.5 text-xs text-danger disabled:opacity-40 dark:border-red-800"
                           >
                             정말 지우기
                           </button>
@@ -371,7 +371,7 @@ export function GroupPanel({
       )}
 
       {error && (
-        <p role="alert" data-testid="group-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="group-error" className="text-xs text-danger">
           {error}
         </p>
       )}

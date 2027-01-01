@@ -111,7 +111,7 @@ export function DraftFileChips({
             )}
             {d.state === 'uploading' && <span className="shrink-0 text-neutral-500">올리는 중…</span>}
             {d.state === 'ready' && d.attachment.truncated && (
-              <span data-testid="ai-chat-file-truncated" className="shrink-0 text-amber-700 dark:text-amber-400" title="파일이 길어 앞부분만 읽었습니다">
+              <span data-testid="ai-chat-file-truncated" className="shrink-0 text-warning" title="파일이 길어 앞부분만 읽었습니다">
                 앞부분만
               </span>
             )}
@@ -212,7 +212,7 @@ export function FilePassage({ view, onClose }: { view: FilePassageView; onClose:
       </div>
       {view.state === 'loading' && <span className="text-neutral-500">읽는 중…</span>}
       {gone && <span className="text-neutral-500">이 파일은 지워졌습니다.</span>}
-      {view.state === 'failed' && <span className="text-red-600 dark:text-red-400">구절을 읽지 못했습니다.</span>}
+      {view.state === 'failed' && <span className="text-danger">구절을 읽지 못했습니다.</span>}
       {view.state === 'ready' && view.image !== undefined && !gone && (
         // eslint-disable-next-line @next/next/no-img-element -- 주인만 받는 API 의 바이트다(이미지 최적화 경로를 거치지 않는다 · no-store)
         <img

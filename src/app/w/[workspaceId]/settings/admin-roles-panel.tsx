@@ -148,7 +148,7 @@ export function AdminRolesPanel({ workspaceId, initialRoles }: { workspaceId: st
                     data-testid="admin-role-delete-confirm"
                     disabled={busy}
                     onClick={() => void remove(role)}
-                    className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-600 disabled:opacity-40 dark:border-red-800"
+                    className="rounded border border-red-300 px-2 py-0.5 text-xs text-danger disabled:opacity-40 dark:border-red-800"
                   >
                     정말 지우기
                   </button>
@@ -212,7 +212,7 @@ export function AdminRolesPanel({ workspaceId, initialRoles }: { workspaceId: st
         </p>
       )}
       {error && (
-        <p role="alert" data-testid="admin-role-error" className="mt-2 text-xs text-red-600">
+        <p role="alert" data-testid="admin-role-error" className="mt-2 text-xs text-danger">
           {error}
         </p>
       )}

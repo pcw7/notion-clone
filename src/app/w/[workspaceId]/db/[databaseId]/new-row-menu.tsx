@@ -348,7 +348,7 @@ export function NewRowMenu(props: {
           )}
 
           {error && (
-            <p role="alert" data-testid="db-new-error" className="px-2 py-1 text-xs text-red-600 dark:text-red-400">
+            <p role="alert" data-testid="db-new-error" className="px-2 py-1 text-xs text-danger">
               {error}
             </p>
           )}

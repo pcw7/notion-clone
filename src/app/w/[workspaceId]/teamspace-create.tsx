@@ -140,7 +140,7 @@ export function TeamspaceCreateForm({
         </button>
       </div>
       {error && (
-        <p role="alert" data-testid="teamspace-create-error" className="text-xs text-red-600">
+        <p role="alert" data-testid="teamspace-create-error" className="text-xs text-danger">
           {error}
         </p>
       )}

@@ -150,7 +150,7 @@ export function MoveBlocksFlow({
         </>
       )}
       {typeof undo === 'object' && (
-        <span role="alert" className="text-red-600">
+        <span role="alert" className="text-danger">
           {undo.error}
         </span>
       )}

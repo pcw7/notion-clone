@@ -129,7 +129,7 @@ export function PublishSection({
 
   if (state === null) {
     return error === null ? null : (
-      <p role="alert" className="mt-3 text-xs text-red-600">
+      <p role="alert" className="mt-3 text-xs text-danger">
         {error}
       </p>
     )
@@ -164,7 +164,7 @@ export function PublishSection({
       )}
 
       {!state.policyAllows && (
-        <p data-testid="publish-policy-off" data-blocked={state.publishingBlocked} className="mb-2 text-xs text-amber-700 dark:text-amber-400">
+        <p data-testid="publish-policy-off" data-blocked={state.publishingBlocked} className="mb-2 text-xs text-warning">
           {publishPolicyNotice(state.publishingBlocked)}
         </p>
       )}
@@ -225,7 +225,7 @@ export function PublishSection({
             다른 사람이 이 페이지를 복제하도록 허용
           </label>
           {!state.policyAllowsDuplicate ? (
-            <p data-testid="publish-duplicate-policy" className="text-xs text-amber-700 dark:text-amber-400">
+            <p data-testid="publish-duplicate-policy" className="text-xs text-warning">
               {DUPLICATE_POLICY_NOTICE}
             </p>
           ) : (
@@ -256,7 +256,7 @@ export function PublishSection({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {confirmRotate ? (
               <span data-testid="publish-rotate-confirm" className="flex items-center gap-1">
-                <span className="text-amber-700 dark:text-amber-400">{ROTATE_WARNING}</span>
+                <span className="text-warning">{ROTATE_WARNING}</span>
                 <button
                   type="button"
                   data-testid="publish-rotate-yes"
@@ -312,7 +312,7 @@ export function PublishSection({
       )}
 
       {error && (
-        <p role="alert" data-testid="publish-error" className="mt-2 text-xs text-red-600">
+        <p role="alert" data-testid="publish-error" className="mt-2 text-xs text-danger">
           {error}
         </p>
       )}
@@ -436,7 +436,7 @@ function LinkExpiry({
   const chosen = endOfLocalDay(day)
   return (
     <div data-testid="publish-expiry" className="flex flex-col gap-1 text-xs">
-      <span data-testid="publish-expiry-state" data-expired={expired || undefined} className={expired ? 'text-amber-700 dark:text-amber-400' : 'text-neutral-600 dark:text-neutral-400'}>
+      <span data-testid="publish-expiry-state" data-expired={expired || undefined} className={expired ? 'text-warning' : 'text-neutral-600 dark:text-neutral-400'}>
         {expiryLine(expiresAt, now)}
       </span>
       <div className="flex flex-wrap items-center gap-1">

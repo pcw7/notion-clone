@@ -499,7 +499,7 @@ export function VerificationDisplay({ cell, names = {} }: { cell: VerificationCe
       data-testid="db-verification"
       data-state={cell.expired ? 'expired' : 'verified'}
       title={verificationTitle(cell, names[cell.verified_by] ?? '구성원')}
-      className={`truncate ${cell.expired ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}
+      className={`truncate ${cell.expired ? 'text-warning' : 'text-emerald-700 dark:text-emerald-400'}`}
     >
       {verificationLabel(cell, now)}
     </span>
