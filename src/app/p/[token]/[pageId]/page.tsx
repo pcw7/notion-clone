@@ -17,5 +17,6 @@ export async function generateMetadata({ params, searchParams }: PageProps<'/p/[
 
 export default async function PublicSubPage({ params, searchParams }: PageProps<'/p/[token]/[pageId]'>) {
   const { token, pageId } = await params
-  return <PublicPage token={token} pageId={pageId} win={windowQueryOf(await searchParams)} />
+  const query = await searchParams
+  return <PublicPage token={token} pageId={pageId} win={windowQueryOf(query)} notice={query.unlock} />
 }

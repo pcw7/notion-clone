@@ -85,6 +85,8 @@ const EXPECTED_TABLES = [
   'page_edit',
   // 검색 기록 VA-5 (0163)
   'search_query',
+  // 게시한 페이지의 암호 — 여는 시도의 실패 UL-1 (0235)
+  'public_unlock_failure',
   'schema_migration', 'scim_token', 'session_policy', 'sso_config',
   'user', 'user_email', 'user_session',
   'workspace', 'workspace_invite', 'workspace_member',

@@ -20,7 +20,7 @@ import { grantAccess } from '../permissions/acl.ts'
 import { updateSetting } from '../settings/settings.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase } from '../testing/db-fixtures.ts'
 import { publishPage, readPublishState, unpublishPage, updatePublicLink } from './public-link.ts'
-import { readPublicPage, readSitePage } from './public-read.ts'
+import { readPublicPage, readSitePage } from '../testing/public-page.ts'
 import { readSiteDomain, setSiteDomain } from './site.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'

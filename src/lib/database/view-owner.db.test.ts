@@ -37,8 +37,9 @@ import { runQueryDataSource } from '../mcp/query-tool.ts'
 import { grantAccess, revokeAccess, stopInheriting } from '../permissions/acl.ts'
 import { setDatabaseLock } from '../permissions/lock.ts'
 import { resolvePublicPageIn } from '../publish/public-access.ts'
+import { NO_UNLOCK } from '../publish/public-unlock.ts'
 import { readPublicTableIn } from '../publish/public-database.ts'
-import { readPublicBlockFile } from '../publish/public-file.ts'
+import { readPublicBlockFile } from '../testing/public-page.ts'
 import { publishPage } from '../publish/public-link.ts'
 import { removeMember } from '../workspace/member.ts'
 import { queryCalendar, queryTimeline, queryUndatedRows } from './calendar-query.ts'
@@ -637,7 +638,7 @@ describe('⑧ 밖으로 나가는 길', () => {
     const token = unwrap(await publishPage(fx.owner.ctx, w.dbId)).token!
     const read = async (v: readonly string[]) =>
       withReadTransaction(async (tx) => {
-        const access = await resolvePublicPageIn(tx, token)
+        const access = await resolvePublicPageIn(tx, token, NO_UNLOCK)
         assert.ok(access.ok, '준비 — 공개되어 있다')
         return readPublicTableIn(tx, access.value, null, v)
       })

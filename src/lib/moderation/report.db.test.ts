@@ -22,10 +22,10 @@ import { savePageBody } from '../block/save-page-body.ts'
 import { pageMentionRun, textRun } from '../contracts/rich-text.ts'
 import { query, queryOne } from '../db/pool.ts'
 import type { BlockId } from '../ids.ts'
-import { resolvePublicPage } from '../testing/public-page.ts'
+import { resolvePublicPage, submitReport } from '../testing/public-page.ts'
 import { publishPage, unpublishPage } from '../publish/public-link.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
-import { submitReport, MAX_REPORT_DETAIL, type ReportInput } from './report.ts'
+import { MAX_REPORT_DETAIL, type ReportInput } from './report.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

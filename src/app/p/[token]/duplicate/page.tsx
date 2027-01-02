@@ -21,6 +21,7 @@ import { isUuid } from '@/lib/ids'
 import { publicTitle } from '@/lib/nav/screen-title'
 import { duplicateScreenPath } from '@/lib/publish/duplicate-path'
 import { readPublicPage } from '@/lib/publish/public-read'
+import { requestUnlocks } from '@/lib/publish/request-unlocks'
 import { listWorkspacesForUser } from '@/lib/workspace/list'
 import { duplicateTargetsOf } from '../../duplicate-messages'
 import { PublicExpired } from '../../public-expired'
@@ -35,7 +36,8 @@ export default async function DuplicatePage({ params, searchParams }: PageProps<
   const pageId = raw !== undefined && isUuid(raw) ? raw : undefined
   if (raw !== undefined && pageId === undefined) notFound()
 
-  const read = await readPublicPage(token, pageId)
+  // 잠긴 링크(UL-1)는 없는 페이지와 같다 — 열고 온 사람만 복제 화면을 본다
+  const read = await readPublicPage(token, await requestUnlocks(), pageId)
   if (!read.ok) {
     if (read.reason === 'expired') return <PublicExpired />
     notFound()

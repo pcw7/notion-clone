@@ -7,8 +7,9 @@
  */
 
 import { publicEmojiFileResponse } from '@/lib/publish/public-file-response'
+import { requestUnlocks } from '@/lib/publish/request-unlocks'
 
 export async function GET(_request: Request, ctx: RouteContext<'/p/[token]/blocks/[blockId]/emoji/[emojiId]'>): Promise<Response> {
   const { token, blockId, emojiId } = await ctx.params
-  return publicEmojiFileResponse(token, blockId, emojiId)
+  return publicEmojiFileResponse(token, await requestUnlocks(), blockId, emojiId)
 }

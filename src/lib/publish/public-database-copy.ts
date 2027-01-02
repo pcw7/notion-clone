@@ -16,6 +16,7 @@ import { readTimelineLayout } from '../database/timeline.ts'
 import { sharedViewSql } from '../database/view-owner.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
 import { resolvePublicPageIn } from './public-access.ts'
+import type { Unlocks } from './public-unlock.ts'
 import { mergeCopyColumns, placesAsText, shownOptionIds, shownRowsOf, type SourceView } from './public-database-copy-plan.ts'
 import { publicTableOf, type PublicColumn, type PublicRow, type PublicTable } from './public-database.ts'
 
@@ -43,9 +44,9 @@ export type DatabaseMaterial = {
 type ViewRow = { id: string; group_by: unknown; configuration: unknown }
 
 /** 토큰으로 열리는 데이터베이스의 재료. 열리지 않거나 그릴 공개 표가 없으면 null. */
-export async function readPublicDatabaseCopy(token: string, databaseId: string): Promise<DatabaseMaterial | null> {
+export async function readPublicDatabaseCopy(token: string, unlocks: Unlocks, databaseId: string): Promise<DatabaseMaterial | null> {
   return withReadTransaction(async (tx) => {
-    const access = await resolvePublicPageIn(tx, token, databaseId)
+    const access = await resolvePublicPageIn(tx, token, unlocks, databaseId)
     if (!access.ok) return null
     const node = await tx.queryMaybe<{ type: string }>(`SELECT type FROM block WHERE id = $1`, [databaseId])
     if (node?.type !== 'database') return null

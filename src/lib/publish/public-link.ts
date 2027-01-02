@@ -18,6 +18,7 @@
  * 말한다(`coveredBy` — 하위 페이지는 함께 공개된다는 것을 그 페이지의 공유 패널에서도 보여야 한다).
  */
 
+import { hashPassword } from '../auth/password-hash.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import { recordForContextIn } from '../audit/audit.ts'
 import { plainTitleOf } from '../block/page.ts'
@@ -27,6 +28,7 @@ import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { readSecurityPolicyIn } from '../workspace/security-policy.ts'
 import { entitlement } from '../billing/entitlement.ts'
+import { isLinkPassword } from './link-password.ts'
 import { openablePagesIn } from './public-access.ts'
 import { isRobotsDirective, newPublicToken, type AiCrawler, type RobotsDirective } from './public-token.ts'
 import { normalizeSlug, readSiteDomainIn } from './site.ts'
@@ -72,6 +74,10 @@ export type PublishState = {
   readonly allowDuplicate: boolean
   /** 워크스페이스 정책이 **다른 워크스페이스로의** 복제를 허용하는가(DU-2) — 게시 설정의 체크가 막히는 까닭. */
   readonly policyAllowsDuplicate: boolean
+  /**
+   * 암호가 걸려 있는가(UL-1) — **게시를 바꿀 수 있는 사람에게만 있는 칸이다.** 해시도 길이도 내보내지 않는다. 게시를 껐다 켜도 남는다.
+   */
+  readonly hasPassword?: boolean
 }
 
 export type PublishFailure =
@@ -135,7 +141,12 @@ type LinkRow = {
   expires_at: Date | null
   slug: string | null
   allow_duplicate: boolean
+  /** 해시는 읽지 않는다 — 있는지만. */
+  has_password: boolean
 }
+
+/** 링크 행에서 읽는 칸. */
+const LINK_COLUMNS = `enabled, token, robots_directive, ai_crawler, expires_at, slug, allow_duplicate, (password_hash IS NOT NULL) AS has_password`
 
 /** 이 워크스페이스의 페이지 · 데이터베이스 노드. `lock` 이면 행을 잡는다 — 휴지통 · 이동과 줄을 세운다. */
 async function loadNode(tx: Tx, ctx: SessionContext, nodeId: string, lock: boolean): Promise<NodeRow | null> {
@@ -148,10 +159,7 @@ async function loadNode(tx: Tx, ctx: SessionContext, nodeId: string, lock: boole
 }
 
 async function loadLink(tx: Tx, nodeId: string): Promise<LinkRow | null> {
-  return tx.queryMaybe<LinkRow>(
-    `SELECT enabled, token, robots_directive, ai_crawler, expires_at, slug, allow_duplicate FROM public_link WHERE node_id = $1`,
-    [nodeId],
-  )
+  return tx.queryMaybe<LinkRow>(`SELECT ${LINK_COLUMNS} FROM public_link WHERE node_id = $1`, [nodeId])
 }
 
 /**
@@ -228,6 +236,7 @@ function stateOf(
     canManage,
     slug: canManage ? (link?.slug ?? null) : null,
     allowDuplicate: link?.allow_duplicate ?? false,
+    ...(canManage ? { hasPassword: link?.has_password ?? false } : {}),
   }
 }
 
@@ -273,7 +282,7 @@ export async function publishPage(ctx: SessionContext, pageId: string): Promise<
              token = coalesce(public_link.token, EXCLUDED.token),
              updated_by = CASE WHEN public_link.enabled THEN public_link.updated_by ELSE EXCLUDED.updated_by END,
              updated_at = CASE WHEN public_link.enabled THEN public_link.updated_at ELSE now() END
-       RETURNING enabled, token, robots_directive, ai_crawler, expires_at, slug, allow_duplicate`,
+       RETURNING ${LINK_COLUMNS}`,
       [pageId, newPublicToken(), ctx.userId],
     )
     // 감사 로그(F-11-12 — 6d-1) — 켜졌을 때만(이미 게시돼 있었으면 바뀐 것이 없다)
@@ -321,6 +330,8 @@ export async function disableLinkIn(tx: Tx, pageId: string, userId: string): Pro
  *   · `rotateToken` — 주소를 새로 만든다. **옛 주소는 곧바로 닫힌다**(정본 ⑤ — 해제와 다시 게시는 같은 주소다. 주소를 버리는 것은 이것)
  *   · `slug` — 사이트 주소의 슬러그(6c-1 · 정본 [보강] 사이트 주소 ④). 소문자로 받는다 · 워크스페이스 안에서 하나(`slug_taken`) ·
  *     `null` 이면 지운다(슬러그 주소가 닫힌다)
+ *   · `password` — 공개 주소의 암호(UL-1 · 정본 [보강 UL-1]). 4~128자 · `null` 이면 지운다. argon2id 해시로만 남긴다. 바꾸면 모든 연 표시가
+ *     죽는다. 감사 기록에는 걸었는지 지웠는지만(암호는 남기지 않는다)
  *
  * 누가: 게시하는 사람과 같다(`manage_perm`). 게시된 링크에만 — 아니면 `not_published`. 정책 · 휴지통과 무관하다(끄고 좁히는 쪽이다).
  */
@@ -328,6 +339,8 @@ export async function updatePublicLink(ctx: SessionContext, pageId: string, patc
   const input = parsePatch(patch)
   if (input === null) return { ok: false, reason: 'invalid_input' }
   if (input === 'invalid_slug') return { ok: false, reason: 'invalid_slug' }
+  // argon2 는 트랜잭션 밖에서 — 행을 잡은 채 계산하지 않는다
+  const passwordHash = typeof input.password === 'string' ? await hashPassword(input.password) : null
   return withCommandTransaction(async (tx) => {
     const node = await loadNode(tx, ctx, pageId, true)
     if (node === null) return { ok: false, reason: 'not_found' } as const
@@ -357,9 +370,10 @@ export async function updatePublicLink(ctx: SessionContext, pageId: string, patc
               slug = CASE WHEN $6 THEN $7 ELSE slug END,
               expires_at = CASE WHEN $8 THEN $9::timestamptz ELSE expires_at END,
               allow_duplicate = coalesce($10, allow_duplicate),
+              password_hash = CASE WHEN $11 THEN $12 ELSE password_hash END,
               updated_by = $5, updated_at = now()
         WHERE node_id = $1 AND enabled
-        RETURNING enabled, token, robots_directive, ai_crawler, expires_at, slug, allow_duplicate`,
+        RETURNING ${LINK_COLUMNS}`,
       [
         pageId,
         input.robots ?? null,
@@ -371,17 +385,23 @@ export async function updatePublicLink(ctx: SessionContext, pageId: string, patc
         input.expiresAt !== undefined,
         input.expiresAt ?? null,
         input.allowDuplicate ?? null,
+        input.password !== undefined,
+        passwordHash,
       ],
     )
     if (link === null) return { ok: false, reason: 'not_published' } as const
-    await auditPublish(tx, ctx, pageId, {
-      change: 'settings',
-      ...(input.robots === undefined ? {} : { robots: input.robots }),
-      ...(input.slug === undefined ? {} : { slug: input.slug }),
-      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt?.toISOString() ?? null }),
-      ...(input.allowDuplicate === undefined ? {} : { allowDuplicate: input.allowDuplicate }),
-      rotated: input.rotateToken,
-    })
+    if (input.password !== undefined) await auditPublish(tx, ctx, pageId, { change: 'password', set: input.password !== null })
+    const settings = [input.robots, input.slug, input.expiresAt, input.allowDuplicate].some((v) => v !== undefined) || input.rotateToken
+    if (settings) {
+      await auditPublish(tx, ctx, pageId, {
+        change: 'settings',
+        ...(input.robots === undefined ? {} : { robots: input.robots }),
+        ...(input.slug === undefined ? {} : { slug: input.slug }),
+        ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt?.toISOString() ?? null }),
+        ...(input.allowDuplicate === undefined ? {} : { allowDuplicate: input.allowDuplicate }),
+        rotated: input.rotateToken,
+      })
+    }
     const policy = await readSecurityPolicyIn(tx, ctx.workspaceId)
     return { ok: true, value: await stateIn(tx, ctx, node, link, policy.allowPublish, true) } as const
   })
@@ -397,7 +417,14 @@ function auditPublish(tx: Tx, ctx: SessionContext, pageId: string, metadata: Rec
   return recordForContextIn(tx, ctx, 'page.publish_changed', { target: { type: 'page', id: pageId }, metadata })
 }
 
-type LinkPatch = { robots?: RobotsDirective; rotateToken: boolean; slug?: string | null; expiresAt?: Date | null; allowDuplicate?: boolean }
+type LinkPatch = {
+  robots?: RobotsDirective
+  rotateToken: boolean
+  slug?: string | null
+  expiresAt?: Date | null
+  allowDuplicate?: boolean
+  password?: string | null
+}
 
 /** 만료의 상한(10n-50 · 정본 ⑬) — 1년. 멤버의 임시 만료와 같은 상한이다. */
 export const MAX_LINK_EXPIRY_MS = 366 * 24 * 60 * 60 * 1000
@@ -414,14 +441,18 @@ function parseExpiry(raw: string, now: number): Date | null {
 /** 고치기의 몸체 — 모양이 틀리면 null · 슬러그만 틀리면 'invalid_slug'(화면이 그 칸에 말한다). */
 function parsePatch(raw: unknown, now = Date.now()): LinkPatch | 'invalid_slug' | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const { robots, rotateToken, slug, expiresAt, allowDuplicate, ...rest } = raw as Record<'robots' | 'rotateToken' | 'slug' | 'expiresAt' | 'allowDuplicate', unknown>
+  const { robots, rotateToken, slug, expiresAt, allowDuplicate, password, ...rest } = raw as Record<
+    'robots' | 'rotateToken' | 'slug' | 'expiresAt' | 'allowDuplicate' | 'password',
+    unknown
+  >
   if (Object.keys(rest).length > 0) return null
+  if (password !== undefined && password !== null && !isLinkPassword(password)) return null
   if (allowDuplicate !== undefined && typeof allowDuplicate !== 'boolean') return null
   if (robots !== undefined && !isRobotsDirective(robots)) return null
   if (rotateToken !== undefined && rotateToken !== true) return null
   if (slug !== undefined && slug !== null && typeof slug !== 'string') return null
   if (expiresAt !== undefined && expiresAt !== null && typeof expiresAt !== 'string') return null
-  if (robots === undefined && rotateToken === undefined && slug === undefined && expiresAt === undefined && allowDuplicate === undefined) return null
+  if ([robots, rotateToken, slug, expiresAt, allowDuplicate, password].every((v) => v === undefined)) return null
   // 만료(10n-50) — null 은 지우기 · 시각은 지금보다 뒤 · 1년 안
   let expiry: Date | null | undefined = undefined
   if (expiresAt !== undefined) {
@@ -440,5 +471,6 @@ function parsePatch(raw: unknown, now = Date.now()): LinkPatch | 'invalid_slug' 
     ...(normalized === undefined ? {} : { slug: normalized }),
     ...(expiry === undefined ? {} : { expiresAt: expiry }),
     ...(allowDuplicate === undefined ? {} : { allowDuplicate }),
+    ...(password === undefined ? {} : { password }),
   }
 }

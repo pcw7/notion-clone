@@ -31,7 +31,7 @@ import { trashDataSource } from './data-source.ts'
 import { planExport } from '../export/plan.ts'
 import { readExportSnapshot } from '../export/snapshot.ts'
 import { publishPage } from '../publish/public-link.ts'
-import { readPublicPage } from '../publish/public-read.ts'
+import { readPublicPage } from '../testing/public-page.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

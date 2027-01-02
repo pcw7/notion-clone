@@ -26,6 +26,7 @@ import { computeCalculations } from './calculate.ts'
 import { queryCalendar } from './calendar-query.ts'
 import { queryGroups } from './group.ts'
 import { resolvePublicPageIn } from '../publish/public-access.ts'
+import { NO_UNLOCK } from '../publish/public-unlock.ts'
 import { readPublicTableIn } from '../publish/public-database.ts'
 import { publishPage } from '../publish/public-link.ts'
 import { createDatabase } from './database.ts'
@@ -240,7 +241,7 @@ describe('⑦ ★ "나"(6g-2c)', () => {
     const token = unwrap(await publishPage(boss.ctx, db.id)).token!
     const publicRows = async () =>
       withReadTransaction(async (tx) => {
-        const access = await resolvePublicPageIn(tx, token)
+        const access = await resolvePublicPageIn(tx, token, NO_UNLOCK)
         if (!access.ok) return access.reason
         return (await readPublicTableIn(tx, access.value))?.rows.map((r) => r.id).sort() ?? null
       })

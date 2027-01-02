@@ -85,6 +85,11 @@ export const DUPLICATE_HINT = '공개 화면에 보이는 내용만 복제됩니
 /** 워크스페이스 정책이 복제를 막았을 때(DU-2) — 체크가 막힌 까닭. */
 export const DUPLICATE_POLICY_NOTICE = '워크스페이스 설정에서 다른 워크스페이스로 복제하는 것을 막아 두었습니다.'
 
+/** 암호 줄(UL-1). */
+export const PASSWORD_PLACEHOLDER = '4~128자'
+export const PASSWORD_HINT = '저장한 암호는 다시 보여 주지 않습니다.'
+export const PASSWORD_SUBPAGE_HINT = '따로 게시한 하위 페이지의 주소는 그 게시의 암호만 묻습니다.'
+
 /** 주소를 바꾸기 전에 — 옛 주소는 곧바로 닫힌다. */
 export const ROTATE_WARNING = '주소를 바꾸면 지금 주소로는 더 이상 열리지 않습니다.'
 

@@ -28,7 +28,7 @@ import type { BlockId } from '../ids.ts'
 import { stopInheriting } from '../permissions/acl.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { publishPage } from './public-link.ts'
-import { readPublicPage } from './public-read.ts'
+import { readPublicPage } from '../testing/public-page.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 

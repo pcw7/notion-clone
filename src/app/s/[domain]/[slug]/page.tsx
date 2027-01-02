@@ -17,5 +17,6 @@ export async function generateMetadata({ params, searchParams }: PageProps<'/s/[
 
 export default async function SiteRootPage({ params, searchParams }: PageProps<'/s/[domain]/[slug]'>) {
   const { domain, slug } = await params
-  return <SitePage domain={domain} slug={slug} win={windowQueryOf(await searchParams)} />
+  const query = await searchParams
+  return <SitePage domain={domain} slug={slug} win={windowQueryOf(query)} notice={query.unlock} />
 }

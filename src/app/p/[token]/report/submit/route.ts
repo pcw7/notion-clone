@@ -16,6 +16,7 @@
 import { requestMeta } from '@/lib/auth/request-meta'
 import { submitReport } from '@/lib/moderation/report'
 import { allowedOrigins, isAllowedOrigin } from '@/lib/platform/allowed-origins'
+import { requestUnlocks } from '@/lib/publish/request-unlocks'
 
 const back = (request: Request, token: string, params: Record<string, string>): Response => {
   const url = new URL(`/p/${token}/report`, request.url)
@@ -43,6 +44,7 @@ export async function POST(request: Request, ctx: RouteContext<'/p/[token]/repor
     reason: form.get('reason'),
     detail: form.get('detail') ?? '',
     reporter: requestMeta(request),
+    unlocks: await requestUnlocks(),
   })
   if (!result.ok) {
     if (result.reason === 'not_found') return new Response('없는 페이지입니다.', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-robots-tag': 'noindex' } })

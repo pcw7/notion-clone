@@ -34,6 +34,7 @@ import { isUuid } from '../ids.ts'
 import { SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY } from '../block/synced-block.ts'
 import { openablePagesIn, resolvePublicPageIn, webExposureIn, type PublicTarget } from './public-access.ts'
 import type { AiCrawler, RobotsDirective } from './public-token.ts'
+import type { Unlocks } from './public-unlock.ts'
 
 /** 공개 파일의 종류 — 본문의 이미지 블록 · 페이지의 이미지 아이콘 · 본문의 파일 블록(F-1a — 내려받기로만 연다) · 비디오 · 오디오(AU-1) · 페이지의 올린 이미지 커버(PC-4). */
 export const PUBLIC_FILE_KINDS = ['image', 'icon', 'file', 'video', 'audio', 'pdf', 'cover', 'card'] as const
@@ -72,18 +73,30 @@ async function readBytesOf(ref: PublicFileRef | null): Promise<PublicFile | null
 }
 
 /** 토큰 · 블록 id · 종류로 공개 파일을 연다. 열 수 없으면 null. */
-export async function readPublicBlockFile(token: string, blockId: string, kind: PublicFileKind, propertyId?: string): Promise<PublicFile | null> {
-  return readBytesOf(await findPublicBlockFile(token, blockId, kind, propertyId))
+export async function readPublicBlockFile(
+  token: string,
+  unlocks: Unlocks,
+  blockId: string,
+  kind: PublicFileKind,
+  propertyId?: string,
+): Promise<PublicFile | null> {
+  return readBytesOf(await findPublicBlockFile(token, unlocks, blockId, kind, propertyId))
 }
 
 /**
  * 토큰 · 블록 id · 종류로 공개 파일의 **행**을 연다(판정은 여기서 끝난다). 열 수 없으면 null.
  * `card`(GF-1)만 속성 id 를 더 받는다 — 그 행이 든 표의 **갤러리 뷰가 그 files 속성을 미리보기로 고른 때만** 그 행의 첫 이미지를 연다.
  */
-export async function findPublicBlockFile(token: string, blockId: string, kind: PublicFileKind, propertyId?: string): Promise<PublicFileRef | null> {
+export async function findPublicBlockFile(
+  token: string,
+  unlocks: Unlocks,
+  blockId: string,
+  kind: PublicFileKind,
+  propertyId?: string,
+): Promise<PublicFileRef | null> {
   if (!isUuid(blockId)) return null
   const found = await withReadTransaction(async (tx) => {
-    const access = await resolvePublicPageIn(tx, token)
+    const access = await resolvePublicPageIn(tx, token, unlocks)
     if (!access.ok) return null
     const root = access.value
 
@@ -154,7 +167,7 @@ export async function findPublicBlockFile(token: string, blockId: string, kind: 
     if (pageId === null || fileId === null) return null
     const opens = kind === 'icon' || kind === 'cover' || kind === 'card'
       ? (await openablePagesIn(tx, root.workspaceId, root.rootId, [pageId])).has(pageId)
-      : await bodyPageOpensIn(tx, root, block.ancestor_path, pageId)
+      : await bodyPageOpensIn(tx, root, unlocks, block.ancestor_path, pageId)
     if (!opens) return null
 
     const file = await tx.queryMaybe<{ storage_key: string; mime: string; size_bytes: string; original_name: string | null; checksum: string | null }>(
@@ -179,11 +192,11 @@ export async function findPublicBlockFile(token: string, blockId: string, kind: 
  *
  * 그래서 공개 주소를 알아도 다른 이모지를 찍어 읽을 수 없고, 본문에서 지우거나 이모지를 지우면 그 주소도 닫힌다. 열 수 없으면 null.
  */
-export async function findPublicEmojiFile(token: string, blockId: string, emojiId: string): Promise<PublicFileRef | null> {
+export async function findPublicEmojiFile(token: string, unlocks: Unlocks, blockId: string, emojiId: string): Promise<PublicFileRef | null> {
   if (!isUuid(blockId) || !isUuid(emojiId)) return null
   const wanted = emojiId.toLowerCase()
   const found = await withReadTransaction(async (tx) => {
-    const access = await resolvePublicPageIn(tx, token)
+    const access = await resolvePublicPageIn(tx, token, unlocks)
     if (!access.ok) return null
     const root = access.value
 
@@ -197,7 +210,7 @@ export async function findPublicEmojiFile(token: string, blockId: string, emojiI
     if (pageId === null) return null
     const opens = block.type === PAGE_TYPE
       ? (await openablePagesIn(tx, root.workspaceId, root.rootId, [pageId])).has(pageId)
-      : await bodyPageOpensIn(tx, root, block.ancestor_path, pageId)
+      : await bodyPageOpensIn(tx, root, unlocks, block.ancestor_path, pageId)
     if (!opens) return null
 
     const file = await tx.queryMaybe<{ storage_key: string; mime: string; size_bytes: string; checksum: string | null }>(
@@ -219,7 +232,7 @@ export async function findPublicEmojiFile(token: string, blockId: string, emojiI
  * 본문 블록의 페이지가 이 토큰으로 열리는가. 아니어도 공개 화면이 동기화 블록 사본으로 펼친 내용이면 연다(SB-5 · 정본 [SB-5 고침] ⓑ) — 그 블록이
  * 원본 X 의 하위이고, X 를 가리키는 사본이 이 토큰으로 열리는 페이지에 있으며, X 의 페이지가 지금 웹에 열려 있을 때(화면이 펴는 조건과 같다).
  */
-async function bodyPageOpensIn(tx: Tx, root: PublicTarget, ancestorPath: readonly string[], pageId: string): Promise<boolean> {
+async function bodyPageOpensIn(tx: Tx, root: PublicTarget, unlocks: Unlocks, ancestorPath: readonly string[], pageId: string): Promise<boolean> {
   if ((await openablePagesIn(tx, root.workspaceId, root.rootId, [pageId])).has(pageId)) return true
   if (ancestorPath.length === 0) return false
   const original = await tx.queryMaybe<{ id: string }>(
@@ -239,7 +252,7 @@ async function bodyPageOpensIn(tx: Tx, root: PublicTarget, ancestorPath: readonl
     [root.workspaceId, original.id],
   )
   if ((await openablePagesIn(tx, root.workspaceId, root.rootId, copyPages.map((r) => r.page_id))).size === 0) return false
-  return (await webExposureIn(tx, root.workspaceId, pageId)).open
+  return (await webExposureIn(tx, root.workspaceId, pageId, unlocks)).open
 }
 
 /** 본문 블록이 든 페이지 — 조상 중 가장 가까운 페이지. */

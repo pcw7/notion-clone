@@ -7,10 +7,12 @@
 
 import { requireWorkspaceSession } from '@/lib/auth/route-session'
 import { duplicatePublicResponse } from '@/lib/publish/duplicate-public-http'
+import { requestUnlocks } from '@/lib/publish/request-unlocks'
 
 export async function POST(request: Request, ctx: RouteContext<'/api/workspaces/[workspaceId]/public-duplicates'>): Promise<Response> {
   const { workspaceId } = await ctx.params
   const session = await requireWorkspaceSession(workspaceId)
   if (!session.ok) return session.response
-  return duplicatePublicResponse(session.ctx, request)
+  // 로그인한 사람의 복제도 연 쿠키가 있어야 한다(UL-1) — 쿠키는 `Path=/` 라 이 요청에도 실린다
+  return duplicatePublicResponse(session.ctx, request, await requestUnlocks())
 }

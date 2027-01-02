@@ -771,9 +771,10 @@ export async function previewMove(ctx: SessionContext, pageId: BlockId, destinat
     const pageKey = plan.moving.id
 
     const before = (await viewersOf(tx, ctx.workspaceId, [pageKey])).get(pageKey) ?? new Set<string>()
-    const webBefore = await webExposureIn(tx, ctx.workspaceId, pageKey)
+    // 암호가 걸린 게시도 웹에 나가 있는 것이다 — 'any'
+    const webBefore = await webExposureIn(tx, ctx.workspaceId, pageKey, 'any')
     const placed = await relocateSubtree(tx, ctx, plan.moving, plan.target)
-    const webAfter = await webExposureIn(tx, ctx.workspaceId, pageKey)
+    const webAfter = await webExposureIn(tx, ctx.workspaceId, pageKey, 'any')
 
     // 하위의 **다른 스코프** — 따로 공유했거나 상속을 끊은 하위 페이지. 같은 스코프는 정의상 이 페이지와 권한이 같다.
     const below = await tx.query<{ scope: string; pages: number }>(
