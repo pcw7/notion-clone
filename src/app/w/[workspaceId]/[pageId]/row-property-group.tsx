@@ -30,6 +30,7 @@
  */
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, useTransition, type ComponentProps } from 'react'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 
 import type { ViewColumn } from '@/lib/database/view-columns'
@@ -38,7 +39,9 @@ import type { PageSettings } from '@/lib/database/page-settings'
 import { DatabaseTable } from '../db/[databaseId]/database-table'
 import { useTableChanges } from '../db/[databaseId]/use-table-changes'
 import * as panelsApi from '../db/[databaseId]/table-api-panels'
-import { RowLayoutEditor } from './row-layout-editor'
+
+// 편집기(끌기 · 미리보기 포함)는 쓸 때 받는다(LE-1) — 여는 것을 전환으로 하므로 받는 동안 지금 화면이 그대로 남는다
+const RowLayoutEditor = dynamic(() => import('./row-layout-editor').then((m) => m.RowLayoutEditor))
 
 const keyOf = (columns: readonly ViewColumn[]): string => columns.map((c) => c.propertyId).join(',')
 
@@ -129,6 +132,10 @@ export function RowPropertyGroup(
     () => false,
   )
   const [refreshing, startTransition] = useTransition()
+  /** 편집기를 받는 중 — "레이아웃 편집" 단추가 눌린 채로 보인다. */
+  const [opening, startOpening] = useTransition()
+  /** 편집에 들어올 때의 새 렌더(LE-1) — 적용 중(`refreshing`)과 따로다: 받는 동안에도 편집은 된다. */
+  const [, startFreshen] = useTransition()
   const editButton = useRef<HTMLButtonElement>(null)
   /** 편집 모드를 닫은 뒤 "레이아웃 편집" 단추로 포커스를 돌려준다. */
   const returnFocus = useRef(false)
@@ -192,6 +199,11 @@ export function RowPropertyGroup(
     startTransition(() => router.refresh())
   }
 
+  // 표는 처음 받은 행을 상태로 들고 고친 값을 칠한다 — props 의 행은 낡았을 수 있어, 미리보기를 위해 한 번 새로 받는다(LE-1)
+  useEffect(() => {
+    if (editing) startFreshen(() => router.refresh())
+  }, [editing, router])
+
   useEffect(() => {
     if (editing || !returnFocus.current) return
     returnFocus.current = false
@@ -243,8 +255,9 @@ export function RowPropertyGroup(
               ref={editButton}
               type="button"
               data-testid="row-layout-edit"
-              onClick={() => setEditing(true)}
-              className="rounded px-1 py-0.5 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              aria-pressed={opening}
+              onClick={() => startOpening(() => setEditing(true))}
+              className="rounded px-1 py-0.5 hover:bg-neutral-100 aria-pressed:bg-neutral-100 dark:hover:bg-neutral-800 dark:aria-pressed:bg-neutral-800"
             >
               레이아웃 편집
             </button>
@@ -340,6 +353,14 @@ export function RowPropertyGroup(
           panel={panel}
           settings={settings}
           version={layoutVersion}
+          preview={{
+            workspaceId: table.workspaceId,
+            row: table.rows[0]!,
+            relationLabels: table.relationLabels,
+            relationIcons: table.relationIcons,
+            peopleNames: table.peopleNames ?? {},
+            formulaPlan: table.formulaPlan ?? null,
+          }}
           refreshing={refreshing}
           onCancel={close}
           onApplied={applied}
