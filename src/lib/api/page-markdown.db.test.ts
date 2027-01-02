@@ -39,6 +39,8 @@ import { handleMcpPost, MCP_RATE_NAMESPACE, MCP_SEARCH_RATE_NAMESPACE } from '..
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 let skipReason = ''
+// 링크를 `http://localhost` 로 못 박는다 — 앱 주소를 준 환경(.env)에서도 요청의 출처를 쓰게
+delete process.env.NEXT_PUBLIC_APP_URL
 
 before(async () => {
   const problem = await probeDatabase()

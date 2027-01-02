@@ -19,6 +19,7 @@ import assert from 'node:assert/strict'
 import {
   cardDropBefore,
   cardDropMark,
+  draggedDescendants,
   foreignCardDropBefore,
   foreignCardDropMark,
   foreignDropBefore,
@@ -188,5 +189,21 @@ describe('갤러리 덩이 사이의 카드 끌기 규칙 (G-3b)', () => {
     assert.deepEqual(foreignCardDropMark(CARDS, 200, 140, false, 20, null), { x: 110, top: 100, height: 80 }, '맨 뒤 — 라의 오른쪽')
     assert.equal(foreignCardDropMark(CARDS, 200, 140, true, 20, null), null)
     assert.deepEqual(foreignCardDropMark([], 0, 0, false, 20, { x: 5, top: 6, height: 96 }), { x: 5, top: 6, height: 96 }, '빈 덩이 — 격자의 머리')
+  })
+})
+
+describe('끄는 트리 행의 자손 (DT-1)', () => {
+  const rows = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id }))
+  const depthOf = new Map([['b', 1], ['c', 2], ['d', 1]])
+
+  test('바로 뒤의 더 깊은 행들만 — 같은 깊이에서 멈춘다', () => {
+    assert.deepEqual([...draggedDescendants(rows, depthOf, 'a')], ['b', 'c', 'd'])
+    assert.deepEqual([...draggedDescendants(rows, depthOf, 'b')], ['c'])
+    assert.deepEqual([...draggedDescendants(rows, depthOf, 'e')], [])
+  })
+
+  test('끄는 것이 없거나 목록에 없으면 비었다', () => {
+    assert.deepEqual([...draggedDescendants(rows, depthOf, null)], [])
+    assert.deepEqual([...draggedDescendants(rows, depthOf, 'z')], [])
   })
 })

@@ -111,8 +111,12 @@ export async function waitFor(label: string, check: () => boolean | Promise<bool
   }
 }
 
+/**
+ * 붙었다 — 서버의 본문을 받았고(`isSynced`), 서버도 이쪽의 첫 SyncStep2 를 처리했다(`hasUnsyncedChanges` 가 거짓). 뒤의 것을 기다리지 않으면
+ * 바쁜 기계에서 그 처리가 검사의 다음 줄(권한 회수)보다 늦어, 서버가 쓰기 권한을 다시 묻고 연결을 먼저 닫는다(2027-01-02 CI).
+ */
 export const ready = (...participants: Participant[]) =>
-  waitFor('연결 · 첫 동기화', () => participants.every((p) => p.provider.isAuthenticated && p.provider.isSynced))
+  waitFor('연결 · 첫 동기화', () => participants.every((p) => p.provider.isAuthenticated && p.provider.isSynced && !p.provider.hasUnsyncedChanges))
 
 /** 조건이 서거나 시간이 다 될 때까지 — 실패하지 않는다. 뒤따르는 단언이 무엇이 달랐는지 보여 준다. */
 export async function waitUntil(check: () => boolean, ms = 10_000): Promise<void> {

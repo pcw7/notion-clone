@@ -161,6 +161,18 @@ export function foreignCardDropBefore(cards: readonly CardBox[], x: number, y: n
 }
 
 /**
+ * 끄는 하위 항목 트리 행의 보이는 자손(DT-1) — 바로 뒤의 더 깊은 행들. 끄는 것이 없거나 목록에 없으면 빈 것.
+ */
+export function draggedDescendants(rows: readonly { readonly id: string }[], depthOf: ReadonlyMap<string, number>, dragged: string | null): Set<string> {
+  const found = new Set<string>()
+  if (dragged === null) return found
+  const at = rows.findIndex((r) => r.id === dragged)
+  const depth = depthOf.get(dragged) ?? 0
+  for (let i = at + 1; at >= 0 && i < rows.length && (depthOf.get(rows[i]!.id) ?? 0) > depth; i += 1) found.add(rows[i]!.id)
+  return found
+}
+
+/**
  * 다른 덩이의 격자에 끄는 동안 세로 막대 — 놓일 카드의 왼쪽 경계(맨 뒤면 마지막 카드의 오른쪽 경계)에서 `gap / 2` 바깥 · 그 카드의 높이.
  * 카드가 없으면 `empty`(격자의 머리). 놓을 수 없으면 null.
  */
