@@ -66,7 +66,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { TextSelection, type Command, type Transaction } from '@tiptap/pm/state'
 
 import { asString } from './attr-read.ts'
-import { blockDeletionRanges, BlockSelection, isBlockSelection } from './block-selection.ts'
+import { blockDeletionRanges, isBlockSelection, selectBlocksById } from './block-selection.ts'
 import type { CommandDeps } from './commands.ts'
 import { containerAt, findContainerById } from './pm-blocks.ts'
 
@@ -124,6 +124,8 @@ export function planBlockMove(
   doc: PmNode,
   roots: readonly number[],
   direction: 1 | -1,
+  /** 떨어진 선택(NS-1) — 같은 그룹의 형제면 이어져 있지 않아도 **한데 모아** 옮긴다. */
+  gather = false,
 ): MovePlan {
   if (roots.length === 0) return { kind: 'no_blocks' }
 
@@ -132,10 +134,14 @@ export function planBlockMove(
 
   // 같은 그룹의 연속 형제인가.
   let expected = indexIn(doc, sources[0])
+  let scattered = false
   for (const pos of sources) {
     if (groupPosOf(doc, pos) !== groupPos) return { kind: 'not_siblings' }
-    if (indexIn(doc, pos) !== expected) return { kind: 'not_siblings' }
-    expected += 1
+    if (indexIn(doc, pos) !== expected) {
+      if (!gather) return { kind: 'not_siblings' }
+      scattered = true
+    }
+    expected = indexIn(doc, pos) + 1
   }
 
   const group = doc.nodeAt(groupPos)
@@ -158,7 +164,11 @@ export function planBlockMove(
 
     // 마지막 형제다 → 부모 밖으로.
     const parentPos = parentContainerPos(doc, sources[0])
-    if (parentPos === null) return { kind: 'at_boundary' }
+    if (parentPos === null) {
+      // 더 갈 데가 없어도 흩어져 있으면 끝 블록의 자리에 모은다
+      const lastPos = sources[sources.length - 1]
+      return scattered ? { kind: 'move', sources, insertAt: lastPos + doc.nodeAt(lastPos)!.nodeSize, outdents: false } : { kind: 'at_boundary' }
+    }
     const parentNode = doc.nodeAt(parentPos)
     if (!parentNode) return { kind: 'no_blocks' }
     return { kind: 'move', sources, insertAt: parentPos + parentNode.nodeSize, outdents: true }
@@ -172,7 +182,7 @@ export function planBlockMove(
   }
 
   const parentPos = parentContainerPos(doc, sources[0])
-  if (parentPos === null) return { kind: 'at_boundary' }
+  if (parentPos === null) return scattered ? { kind: 'move', sources, insertAt: sources[0], outdents: false } : { kind: 'at_boundary' }
   return { kind: 'move', sources, insertAt: parentPos, outdents: true }
 }
 
@@ -202,7 +212,8 @@ export function applyBlockMove(tr: Transaction, plan: Extract<MovePlan, { kind: 
     for (let i = ranges.length - 1; i >= 0; i -= 1) tr.delete(ranges[i].from, ranges[i].to)
   }
 
-  if (plan.insertAt > ranges[ranges.length - 1].to) {
+  // `>=` — 흩어진 것을 끝 블록의 바로 뒤에 모을 때(NS-1) 넣는 자리가 마지막 범위의 끝과 같다
+  if (plan.insertAt >= ranges[ranges.length - 1].to) {
     tr.insert(plan.insertAt, moving)
     remove()
   } else {
@@ -237,7 +248,7 @@ export function moveBlocksCommand(direction: 1 | -1, deps: CommandDeps): Command
 
     const doc = state.doc
     const blockIds = roots.map((pos) => asString(doc.nodeAt(pos)?.attrs.blockId))
-    const plan = planBlockMove(doc, roots, direction)
+    const plan = planBlockMove(doc, roots, direction, blockMode && sel.picked)
 
     if (plan.kind === 'not_siblings') {
       deps.onRefused?.(MOVE_NOT_SIBLINGS_REFUSAL)
@@ -255,7 +266,8 @@ export function moveBlocksCommand(direction: 1 | -1, deps: CommandDeps): Command
     const last = findContainerById(tr.doc, blockIds[blockIds.length - 1])
     if (first && last) {
       if (blockMode) {
-        tr.setSelection(BlockSelection.create(tr.doc, first.pos, last.pos))
+        const again = selectBlocksById(tr.doc, blockIds)
+        if (again !== null) tr.setSelection(again)
       } else if (first.contentNode.isTextblock) {
         const max = first.contentNode.content.size
         const at = first.contentPos + 1 + Math.max(0, Math.min(caretOffset, max))

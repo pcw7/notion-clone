@@ -19,10 +19,11 @@
 
 import type { ResolvedPos } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type EditorState, type Selection } from '@tiptap/pm/state'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 
-import { BlockSelection, isBlockSelection } from './block-selection.ts'
-import { containerAt } from './pm-blocks.ts'
+import { isMacPlatform } from '../shortcuts/platform.ts'
+import { BlockSelection, isBlockSelection, pickBlockCommand } from './block-selection.ts'
+import { containerAt, findContainerById } from './pm-blocks.ts'
 
 export const blockSelectionPluginKey = new PluginKey('blockSelection')
 
@@ -85,9 +86,99 @@ export function keepBlockSelection(
   return null
 }
 
+/** 떨어진 블록을 더하고 빼는 누르기(NS-1) — Windows · Linux 는 `Alt+Shift`, Mac 은 `Cmd+Shift`. */
+export function isPickClick(
+  event: { readonly button: number; readonly shiftKey: boolean; readonly altKey: boolean; readonly metaKey: boolean; readonly ctrlKey: boolean },
+  mac: boolean,
+): boolean {
+  if (event.button !== 0 || !event.shiftKey || event.ctrlKey) return false
+  return mac ? event.metaKey && !event.altKey : event.altKey && !event.metaKey
+}
+
+/**
+ * 블록 선택 중의 `Shift+클릭` — 마지막에 누른 블록에서 이어진 범위로. `handleClick` 으로는 오지 않는다: ProseMirror 는 `Shift` 누르기를 브라우저의
+ * 글 범위 선택에 맡겨 버려 블록 선택이 글 선택으로 바뀌었다(NS-1 의 e2e 가 찾았다). 블록 안의 부품(표 · 그림처럼 `contenteditable="false"`)은
+ * 제 `Shift+클릭` 이 있으므로 건드리지 않는다.
+ */
+function isExtendClick(view: EditorView, event: MouseEvent): boolean {
+  if (event.button !== 0 || !event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false
+  if (!isBlockSelection(view.state.selection) || !(event.target instanceof Element)) return false
+  const island = event.target.closest('[contenteditable="false"]')
+  return island === null || !view.dom.contains(island)
+}
+
+/** 누른 자리의 가장 안쪽 블록. 원자 블록의 안(표의 행 · 사본의 내용)에 있는 남의 id 는 지나쳐 올라간다. */
+function blockPosAt(view: EditorView, target: EventTarget | null): number | null {
+  let el = target instanceof Element ? target.closest('[data-block-id]') : null
+  while (el !== null && view.dom.contains(el)) {
+    const found = findContainerById(view.state.doc, el.getAttribute('data-block-id')!)
+    if (found !== null) return found.pos
+    el = el.parentElement?.closest('[data-block-id]') ?? null
+  }
+  return null
+}
+
+/**
+ * 그 누르기를 **잡는 단계에서** 받는다 — 그림 크게 보기 · 하위 페이지 열기 · 링크 · 체크박스처럼 블록 안의 것이 듣는 누르기가 함께 일어나지 않게.
+ * ProseMirror 의 `handleDOMEvents` 로는 모자란다: 노드 뷰가 스스로 건 리스너가 먼저 불리고, `stopEvent` 하는 노드 뷰의 것은 오지 않는다.
+ */
+function watchPickClicks(view: EditorView): () => void {
+  /** 고르기로 받은 누르기 — 손을 떼기 전에 보조 키를 놓아도 뒤따르는 `click` 을 삼킨다. */
+  let picking = false
+  const swallow = (event: Event): void => {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  const onPointerDown = (event: Event): void => {
+    // 막지 않고 멈추기만 한다 — `preventDefault` 하면 `mousedown` 이 오지 않는다(크기 손잡이의 끌기가 서지 않게)
+    if (isPickClick(event as MouseEvent, isMacPlatform()) && blockPosAt(view, event.target) !== null) event.stopPropagation()
+  }
+  const onMouseDown = (event: Event): void => {
+    picking = false
+    const pick = isPickClick(event as MouseEvent, isMacPlatform())
+    if (!pick && !isExtendClick(view, event as MouseEvent)) return
+    const pos = blockPosAt(view, event.target)
+    if (pos === null) return
+    picking = true
+    swallow(event)
+    if (pick) {
+      if (!pickBlockCommand(pos)(view.state, view.dispatch.bind(view))) return
+    } else {
+      const sel = view.state.selection as BlockSelection
+      view.dispatch(view.state.tr.setSelection(BlockSelection.create(view.state.doc, sel.$anchorBlock.pos, pos)))
+    }
+    if (view.editable) {
+      view.focus()
+      return
+    }
+    // 읽기 전용은 편집기가 포커스를 받지 않는다 — 브라우저의 선택을 직접 걸어야 복사가 편집기에 온다(끌어 고르기와 같다)
+    const sel = view.state.selection
+    if (!isBlockSelection(sel)) return
+    const anchor = view.domAtPos(sel.anchor)
+    const head = view.domAtPos(sel.head)
+    window.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, head.node, head.offset)
+  }
+  const onAfter = (event: Event): void => {
+    if (!picking) return
+    swallow(event)
+  }
+  const listeners = [
+    ['pointerdown', onPointerDown],
+    ['mousedown', onMouseDown],
+    ['mouseup', onAfter],
+    ['click', onAfter],
+    ['dblclick', onAfter],
+  ] as const
+  for (const [type, listener] of listeners) view.dom.addEventListener(type, listener, true)
+  return () => {
+    for (const [type, listener] of listeners) view.dom.removeEventListener(type, listener, true)
+  }
+}
+
 export function blockSelectionPlugin(): Plugin {
   return new Plugin({
     key: blockSelectionPluginKey,
+    view: (view) => ({ destroy: watchPickClicks(view) }),
     props: {
       decorations: (state) => decorateBlockSelection(state) ?? undefined,
 

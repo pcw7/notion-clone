@@ -53,7 +53,7 @@ import { TextSelection, type Command, type EditorState } from '@tiptap/pm/state'
 
 import { isColumnRatio } from '../block/types.ts'
 
-import { blockDeletionRanges, BlockSelection, isBlockSelection, PAGE_REF_REFUSAL, selectionHasPageRef, withFreshIds } from './block-selection.ts'
+import { blockDeletionRanges, isBlockSelection, PAGE_REF_REFUSAL, selectBlocksById, selectionHasPageRef, withFreshIds } from './block-selection.ts'
 import type { CommandDeps } from './commands.ts'
 import { newBlockId } from './pm-adapter.ts'
 import { balancedRatios, columnListInfo, resolvedRatios, tidyColumns, writeRatios } from './column-edit.ts'
@@ -483,9 +483,8 @@ function finishDrop(
   deps: CommandDeps,
   dispatch: Parameters<Command>[1],
 ): void {
-  const first = findContainerById(tr.doc, ids[0]!)
-  const last = findContainerById(tr.doc, ids[ids.length - 1]!)
-  if (first && last) tr.setSelection(BlockSelection.create(tr.doc, first.pos, last.pos))
+  const again = selectBlocksById(tr.doc, ids)
+  if (again !== null) tr.setSelection(again)
 
   if (dispatch) dispatch(tr.scrollIntoView())
   // 펼침은 dispatch **뒤에**. 펼침이 빈 트랜잭션으로 다시 그리게 하므로,
@@ -520,18 +519,12 @@ export function handleTargets(state: EditorState, blockPos: number): string[] {
 /** 핸들 클릭 — 잡은 것을 블록 선택으로. 다음 PR 의 핸들 메뉴가 이 선택에 동작한다. */
 export function selectHandleTargetsCommand(rootIds: readonly string[]): Command {
   return (state, dispatch) => {
-    const positions = rootIds
-      .map((id) => findContainerById(state.doc, id)?.pos)
-      .filter((pos): pos is number => pos !== undefined)
-      .sort((a, b) => a - b)
-    if (positions.length === 0) return false
-    if (dispatch) {
-      dispatch(
-        state.tr.setSelection(
-          BlockSelection.create(state.doc, positions[0], positions[positions.length - 1]),
-        ),
-      )
-    }
+    // 떨어진 선택의 핸들을 잡아도 떨어진 채로 남는다(NS-1) — 마지막에 누른 블록도 그대로
+    const sel = state.selection
+    const primary = isBlockSelection(sel) ? blockIdOf(state.doc.nodeAt(sel.$anchorBlock.pos)!) : undefined
+    const next = selectBlocksById(state.doc, rootIds, primary)
+    if (next === null) return false
+    if (dispatch) dispatch(state.tr.setSelection(next))
     return true
   }
 }
