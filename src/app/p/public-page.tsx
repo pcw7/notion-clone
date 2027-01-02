@@ -7,6 +7,7 @@
  * 판정과 읽기는 `readPublicPage` 하나다(세션 없음). 메타데이터와 화면이 같은 요청에서 두 번 읽지 않게 `cache` 로 묶는다.
  *   · 열 수 없으면 404 — 이유를 말하지 않는다
  *   · 만료면 안내 화면(색인 제외)
+ *   · 암호가 있고 아직 열지 않았으면 암호 화면(색인 제외 · UL-1 — `public-locked.tsx`)
  *   · 색인은 링크의 설정을 따르고(기본 noindex) · AI 크롤러를 막으면 `noai, noimageai` · 주소가 자격이므로 referrer 를 보내지 않는다
  *   · 연 페이지의 익명 조회를 남긴다(조회 분석 VA-1 · 정본 §3.8 [보강 VA-0] ⑧ — `recorded`)
  */
@@ -24,7 +25,10 @@ import { readPublicPage, readSitePage, type PublicRead } from '@/lib/publish/pub
 import type { WindowQuery } from '@/lib/publish/public-window'
 import { publicTitle } from '@/lib/nav/screen-title'
 import { duplicateScreenPath } from '@/lib/publish/duplicate-path'
+import { requestUnlocks } from '@/lib/publish/request-unlocks'
+import { LOCKED_TITLE } from './locked-messages'
 import { PublicExpired } from './public-expired'
+import { PublicLocked } from './public-locked'
 import { Blocks, PublicOutline, RichText, Trail, UNTITLED, publicFileHref, publicOutlineEntries, titleText } from './public-blocks'
 import { PublicRowPropertiesView, PublicTableView } from './public-table'
 import { PublicImageViewer } from './public-image-viewer'
@@ -33,13 +37,14 @@ import { PublicImageViewer } from './public-image-viewer'
 const splitV = (v: string | undefined): readonly string[] => (v === undefined || v === '' ? [] : v.split(','))
 const joinV =(win: WindowQuery): string => (win.v ?? []).join(',')
 
+// 연 표시(UL-1)는 안에서 읽는다 — 인자로 넘기면 `cache` 가 요청마다 새 객체로 보고 두 번 읽는다
 export const loadPublicPage = cache(
-  (token: string, pageId?: string, m?: string | null, from?: string | null, v?: string): Promise<PublicRead> =>
-    readPublicPage(token, pageId, m === undefined && from === undefined && !v ? {} : { window: { m, from, v: splitV(v) } }),
+  async (token: string, pageId?: string, m?: string | null, from?: string | null, v?: string): Promise<PublicRead> =>
+    readPublicPage(token, await requestUnlocks(), pageId, m === undefined && from === undefined && !v ? {} : { window: { m, from, v: splitV(v) } }),
 )
 export const loadSitePage = cache(
-  (domain: string, slug: string, pageId?: string, m?: string | null, from?: string | null, v?: string): Promise<PublicRead> =>
-    readSitePage(domain, slug, pageId, { m, from, v: splitV(v) }),
+  async (domain: string, slug: string, pageId?: string, m?: string | null, from?: string | null, v?: string): Promise<PublicRead> =>
+    readSitePage(domain, slug, await requestUnlocks(), pageId, { m, from, v: splitV(v) }),
 )
 
 /** 메타 robots 의 값 — 링크의 설정(정본 [보강] 공개 화면 ⑥). */
@@ -58,6 +63,9 @@ export async function siteMetadata(domain: string, slug: string, pageId?: string
 }
 
 function metadataOf(read: PublicRead): Metadata {
+  // 암호 화면(UL-1) — 페이지의 것을 싣지 않는다. referrer 는 `same-origin` 이다: `no-referrer` 면 같은 출처의 폼 POST 에도 `Origin: null` 이
+  // 가서 출처 검사가 막는다(신고 화면과 같은 까닭)
+  if (!read.ok && read.reason === 'locked') return { title: publicTitle(LOCKED_TITLE), robots: 'noindex, nofollow', referrer: 'same-origin' }
   return {
     // 쓴 사람의 글이다 — 앱의 제목 틀을 씌우지 않는다(10d-7a)
     title: publicTitle(read.ok ? titleText(read.value.title) : read.reason === 'expired' ? '만료된 링크' : '없는 페이지'),
@@ -66,12 +74,19 @@ function metadataOf(read: PublicRead): Metadata {
   }
 }
 
-export async function PublicPage({ token, pageId, win = {} }: { token: string; pageId?: string; win?: WindowQuery }): Promise<ReactNode> {
-  return <PublicView read={await recorded(await loadPublicPage(token, pageId, win.m, win.from, joinV(win)))} />
+/** `notice` 는 주소의 `?unlock=` — 암호 화면이 지난 시도의 결과를 말한다(UL-1). */
+type ScreenProps = { pageId?: string; win?: WindowQuery; notice?: string | string[] }
+
+const under = (base: string, pageId: string | undefined): string => (pageId === undefined ? base : `${base}/${pageId}`)
+
+export async function PublicPage({ token, pageId, win = {}, notice }: ScreenProps & { token: string }): Promise<ReactNode> {
+  const read = await recorded(await loadPublicPage(token, pageId, win.m, win.from, joinV(win)))
+  return <PublicView read={read} back={under(`/p/${token}`, pageId)} notice={notice} />
 }
 
-export async function SitePage({ domain, slug, pageId, win = {} }: { domain: string; slug: string; pageId?: string; win?: WindowQuery }): Promise<ReactNode> {
-  return <PublicView read={await recorded(await loadSitePage(domain, slug, pageId, win.m, win.from, joinV(win)))} />
+export async function SitePage({ domain, slug, pageId, win = {}, notice }: ScreenProps & { domain: string; slug: string }): Promise<ReactNode> {
+  const read = await recorded(await loadSitePage(domain, slug, pageId, win.m, win.from, joinV(win)))
+  return <PublicView read={read} back={under(`/s/${domain}/${slug}`, pageId)} notice={notice} />
 }
 
 /**
@@ -83,9 +98,10 @@ async function recorded(read: PublicRead): Promise<PublicRead> {
   return read
 }
 
-function PublicView({ read }: { read: PublicRead }): ReactNode {
+function PublicView({ read, back, notice }: { read: PublicRead; back: string; notice: string | string[] | undefined }): ReactNode {
   if (!read.ok) {
     if (read.reason === 'expired') return <PublicExpired />
+    if (read.reason === 'locked') return <PublicLocked token={read.token} back={back} notice={notice} />
     notFound()
   }
   const view = read.value

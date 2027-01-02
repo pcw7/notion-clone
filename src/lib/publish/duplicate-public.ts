@@ -36,6 +36,7 @@ import { copyCell, fitTitle, MAX_DUPLICATE_DATABASE_ROWS, planOptions, planViews
 import { readPublicDatabaseCopy, type DatabaseMaterial } from './public-database-copy.ts'
 import { readPublicBlockFile, type PublicFileKind } from './public-file.ts'
 import { readPublicPage, type PublicPageView } from './public-read.ts'
+import type { Unlocks } from './public-unlock.ts'
 import { blockIds, childPageIds, countBlocks, databaseRefIds, fileRefsOf, portableUrl, remapPublicDoc, remapPublicRuns, sourceKey, type PublicRefs } from './duplicate-public-remap.ts'
 
 /** 복제 한 번에 복사하는 파일 바이트의 합. */
@@ -97,9 +98,15 @@ function allows(view: PublicPageView, ctx: SessionContext): boolean {
 }
 
 /** 뿌리에서 하위 페이지 · 데이터베이스 · 그 행을 너비 우선으로 — 방문한 id 로 순환을 끊는다. */
-async function readTree(ctx: SessionContext, token: string, pageId: string | undefined): Promise<DuplicatePublicFailure | Tree> {
-  const first = await readPublicPage(token, pageId)
-  if (!first.ok) return first.reason
+async function readTree(
+  ctx: SessionContext,
+  token: string,
+  unlocks: Unlocks,
+  pageId: string | undefined,
+): Promise<DuplicatePublicFailure | Tree> {
+  const first = await readPublicPage(token, unlocks, pageId)
+  // 잠긴 링크는 없는 것과 같다(UL-1) — 까닭을 말하지 않는다
+  if (!first.ok) return first.reason === 'locked' ? 'not_found' : first.reason
   if (!allows(first.value, ctx)) return 'not_allowed'
 
   const sources: Source[] = []
@@ -118,14 +125,15 @@ async function readTree(ctx: SessionContext, token: string, pageId: string | und
 
   /** 읽는 사이에 닫힌 것은 없는 것이다. 만료는 링크 전체의 일이다. */
   const readOpen = async (id: string): Promise<DuplicatePublicFailure | PublicPageView | null> => {
-    const read = await readPublicPage(token, id)
-    if (!read.ok) return read.reason === 'expired' ? 'expired' : null
+    const read = await readPublicPage(token, unlocks, id)
+    // 만료 · 잠김(읽는 사이에 암호를 건 것)은 링크 전체의 일이다
+    if (!read.ok) return read.reason === 'expired' ? 'expired' : read.reason === 'locked' ? 'not_found' : null
     // 읽는 사이에 허용을 끈 것
     return allows(read.value, ctx) ? read.value : 'not_allowed'
   }
 
   const addDatabase = async (id: string, view: PublicPageView, host: Source | null): Promise<DuplicatePublicFailure | null> => {
-    const material = await readPublicDatabaseCopy(token, id)
+    const material = await readPublicDatabaseCopy(token, unlocks, id)
     if (material === null) return null
     rows += material.rows.length
     if (rows > MAX_DUPLICATE_DATABASE_ROWS) return 'too_large'
@@ -202,13 +210,13 @@ type Files = {
 }
 
 /** 같은 파일은 한 번만 · 하나씩 읽어 쓴다(메모리). 바이트는 공개 파일 경로로만 얻는다. */
-async function copyFiles(ctx: SessionContext, token: string, tree: Tree, stored: string[]): Promise<'too_large' | Files> {
+async function copyFiles(ctx: SessionContext, token: string, unlocks: Unlocks, tree: Tree, stored: string[]): Promise<'too_large' | Files> {
   const copies = new Map<string, PutFile>()
   const cards = new Map<string, PutFile>()
   const unread = new Set<string>()
   let total = 0
   const read = async (blockId: string, kind: PublicFileKind, propertyId?: string): Promise<'too_large' | PutFile | null> => {
-    const file = await readPublicBlockFile(token, blockId, kind, propertyId)
+    const file = await readPublicBlockFile(token, unlocks, blockId, kind, propertyId)
     if (file === null) return null
     total += file.bytes.byteLength
     if (total > MAX_DUPLICATE_FILE_BYTES) return 'too_large'
@@ -433,16 +441,16 @@ async function writeCopy(ctx: SessionContext, files: Iterable<PutFile>, copy: Co
 
 export async function duplicatePublicPage(
   ctx: SessionContext,
-  input: { readonly token: string; readonly pageId?: string },
+  input: { readonly token: string; readonly pageId?: string; readonly unlocks: Unlocks },
 ): Promise<DuplicatePublicResult> {
   if (ctx.role === 'guest') return fail('forbidden')
   if (input.pageId !== undefined && !isUuid(input.pageId)) return fail('not_found')
-  const tree = await readTree(ctx, input.token, input.pageId?.toLowerCase())
+  const tree = await readTree(ctx, input.token, input.unlocks, input.pageId?.toLowerCase())
   if (typeof tree === 'string') return fail(tree)
 
   const stored: string[] = []
   try {
-    const files = await copyFiles(ctx, input.token, tree, stored)
+    const files = await copyFiles(ctx, input.token, input.unlocks, tree, stored)
     if (files === 'too_large') {
       await discardStoredObjects(stored)
       return fail('too_large')

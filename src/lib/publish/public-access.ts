@@ -15,18 +15,21 @@
  *   → 그 페이지가 루트이거나, 루트에서 그 페이지까지 **상속이 끊기지 않은** 하위 페이지
  *   → 그 페이지의 조상 사슬 전체(루트 위 포함)가 `live` · `restricted` / `taken_down` 이 없음
  *   → 만료 전
+ *   → 암호가 있는 링크면 이 방문자의 연 표시가 맞는다(UL-1 · [보강 UL-1] — `public-unlock.ts`)
  *
  * **루트는 데이터베이스일 수 있다**(6a-2c-1 · 정본 [정정] 웹 게시 ⑫) — 그 아래의 행(페이지)과 행의 하위 페이지가 같은 조건으로 열린다.
  * 템플릿 행은 열지 않는다(R1 — 템플릿은 항목이 아니다 · 그 아래도). data source 를 휴지통에 보내면 그 행도 함께 휴지통에 간다
  * (`trashDataSource`) — `live` 조건이 닫는다.
  *
- * 어긴 이유는 **만료만** 구별해 돌려준다(06 엣지 *"만료된 링크 → 만료 안내 화면"*). 나머지는 모두 없는 페이지다 — 정책 · 테이크다운 ·
- * 휴지통을 익명에게 구별해 주면 그 주소가 무엇이었는지를 알려 준다.
+ * 어긴 이유는 **만료와 잠김만** 구별해 돌려준다(06 엣지 *"만료된 링크 → 만료 안내 화면"* · 잠긴 링크 → 암호 화면 — 화면만 · 파일 · 복제 ·
+ * 신고는 없는 페이지와 같은 답이다). 나머지는 모두 없는 페이지다 — 정책 · 테이크다운 · 휴지통을 익명에게 구별해 주면 그 주소가 무엇이었는지를
+ * 알려 준다.
  */
 
 import type { Tx } from '../db/tx.ts'
 import { isUuid } from '../ids.ts'
 import { PUBLIC_TOKEN_PATTERN, type AiCrawler, type RobotsDirective } from './public-token.ts'
+import { isUnlocked, type Unlocks } from './public-unlock.ts'
 
 /** 공개로 열 수 있는 페이지 하나. */
 export type PublicTarget = {
@@ -45,7 +48,7 @@ export type PublicTarget = {
   readonly policyAllowsDuplicate: boolean
 }
 
-export type PublicAccessFailure = 'not_found' | 'expired'
+export type PublicAccessFailure = 'not_found' | 'expired' | 'locked'
 
 export type PublicAccess =
   | { readonly ok: true; readonly value: PublicTarget }
@@ -65,6 +68,7 @@ type RootRow = {
   policy_allows: boolean
   allow_duplicate: boolean
   policy_allows_duplicate: boolean
+  password_hash: string | null
 }
 
 type ChainRow = {
@@ -80,12 +84,13 @@ type ChainRow = {
 const NOT_FOUND = { ok: false, reason: 'not_found' } as const
 
 /**
- * 토큰과(하위 페이지면) 그 페이지 id 로 공개 페이지를 연다. `pageId` 가 없으면 루트다.
+ * 토큰과(하위 페이지면) 그 페이지 id 로 공개 페이지를 연다. `pageId` 가 없으면 루트다. `unlocks` 는 방문자의 연 표시다 — **생략할 수 없다**(넘기지
+ * 않은 길이 조용히 열리지 않게 · 쿠키가 없는 곳은 `NO_UNLOCK`). 판정 차례: 없음 · 꺼짐 · 정책 · 사슬 → 만료 → 잠김.
  *
  * 부르는 쪽의 트랜잭션에서 읽는다 — 공개 화면은 판정과 같은 스냅샷에서 본문을 읽는다(`public-read.ts`). 정책 · 게시 · 사슬이 같은 시점의
  * 사실이다.
  */
-export async function resolvePublicPageIn(tx: Tx, token: string, pageId?: string): Promise<PublicAccess> {
+export async function resolvePublicPageIn(tx: Tx, token: string, unlocks: Unlocks, pageId?: string): Promise<PublicAccess> {
   if (!PUBLIC_TOKEN_PATTERN.test(token) || (pageId !== undefined && !isUuid(pageId))) return NOT_FOUND
   const root = await tx.queryMaybe<RootRow>(
     `SELECT pl.node_id, pl.enabled,
@@ -94,7 +99,8 @@ export async function resolvePublicPageIn(tx: Tx, token: string, pageId?: string
             b.workspace_id, (w.deleted_at IS NULL) AS workspace_live,
             -- 효과 정책 — 소유자의 설정 AND 운영자의 잠금 없음(6b-3a · readSecurityPolicyIn 과 같은 조건)
             (coalesce(sp.allow_publish_sites_and_forms, true) AND w.publishing_blocked_at IS NULL) AS policy_allows,
-            pl.allow_duplicate, coalesce(sp.allow_duplicate_to_other_workspace, true) AS policy_allows_duplicate
+            pl.allow_duplicate, coalesce(sp.allow_duplicate_to_other_workspace, true) AS policy_allows_duplicate,
+            pl.password_hash
        FROM public_link pl
        JOIN block b ON b.id = pl.node_id
        JOIN workspace w ON w.id = b.workspace_id
@@ -110,6 +116,7 @@ export async function resolvePublicPageIn(tx: Tx, token: string, pageId?: string
   if (chain === undefined) return NOT_FOUND
 
   if (root.expired) return { ok: false, reason: 'expired' } as const
+  if (root.password_hash !== null && !isUnlocked(unlocks, token, root.password_hash)) return { ok: false, reason: 'locked' } as const
   return {
     ok: true,
     value: {
@@ -117,7 +124,8 @@ export async function resolvePublicPageIn(tx: Tx, token: string, pageId?: string
       rootId: root.node_id,
       pageId: targetId,
       chain,
-      robots: root.robots_directive,
+      // 암호가 있는 링크는 열린 뒤에도 검색 설정과 무관하게 색인하지 않는다(화면의 meta · 파일의 X-Robots-Tag)
+      robots: root.password_hash !== null ? 'noindex' : root.robots_directive,
       aiCrawler: root.ai_crawler,
       linkAllowsDuplicate: root.allow_duplicate,
       policyAllowsDuplicate: root.policy_allows_duplicate,
@@ -141,8 +149,16 @@ export async function openablePagesIn(tx: Tx, workspaceId: string, rootId: strin
  * 루트 후보는 그 페이지와 조상 중 게시된(켜짐 · 만료 전) 것이고, 판정은 공개 경로와 같다(`openablePagesIn` — 상속 절단 · 휴지통 ·
  * 테이크다운). 정책이 막았으면 아무것도 열리지 않는다(런타임 게이트). 이동 미리보기가 옮기기 전과 뒤에 묻는다 — 같은 트랜잭션에서 옮긴
  * 뒤의 행을 읽는다.
+ *
+ * `visitor` 도 생략할 수 없다(UL-1). 공개 화면이 **이 방문자에게 원본을 펴도 되는가**를 물을 때는 그 방문자의 연 표시를 — 암호가 있는 게시는
+ * 그것을 연 사람에게만 센다(다른 링크의 화면으로 잠긴 본문이 새지 않게). 이동 미리보기처럼 "웹에 나가 있는가"를 물을 때는 `'any'`.
  */
-export async function webExposureIn(tx: Tx, workspaceId: string, pageId: string): Promise<{ readonly own: boolean; readonly open: boolean }> {
+export async function webExposureIn(
+  tx: Tx,
+  workspaceId: string,
+  pageId: string,
+  visitor: Unlocks | 'any',
+): Promise<{ readonly own: boolean; readonly open: boolean }> {
   // 효과 정책 — 소유자의 설정 AND 운영자의 잠금 없음(6b-3a)
   const policy = await tx.queryMaybe<{ allow: boolean }>(
     `SELECT (coalesce(sp.allow_publish_sites_and_forms, true) AND w.publishing_blocked_at IS NULL) AS allow
@@ -156,14 +172,15 @@ export async function webExposureIn(tx: Tx, workspaceId: string, pageId: string)
     workspaceId,
   ])
   if (node === null) return { own: false, open: false }
-  const roots = await tx.query<{ node_id: string }>(
-    `SELECT node_id FROM public_link
+  const roots = await tx.query<{ node_id: string; token: string; password_hash: string | null }>(
+    `SELECT node_id, token, password_hash FROM public_link
       WHERE node_id = ANY($1::uuid[]) AND enabled AND (expires_at IS NULL OR expires_at > now())`,
     [[...node.ancestor_path, pageId]],
   )
   let own = false
   let open = false
   for (const root of roots) {
+    if (visitor !== 'any' && root.password_hash !== null && !isUnlocked(visitor, root.token, root.password_hash)) continue
     if (!(await openablePagesIn(tx, workspaceId, root.node_id, [pageId])).has(pageId)) continue
     open = true
     if (root.node_id === pageId) own = true

@@ -73,6 +73,7 @@
 | `block_acl_meta` | PM | 상속 차단 플래그와 머티리얼라이즈 시각 | 06 |
 | `level_capability` | PM | (대상종류, 레벨) → capability 매핑. 정수 서열 비교 금지 | 06 |
 | `public_link` / `page_access_rule` / `access_request` | PM | 노드 로컬 grant 3종과 접근 요청 | 06, 13 |
+| `public_unlock_failure` | PM | **[추가 UL-1]** 암호가 있는 공개 링크를 여는 시도의 실패(시도 제한 · §3.3 [보강 UL-1]) | 06 |
 | `node_lock` | PM | 페이지·DB 잠금. 행 존재 여부로 표현 | 04, 06, 16 |
 | `security_policy` / `org_security_policy` | PM | `effective()` 의 0단계 deny 게이트 | 06, 17 |
 | `doc_update` | SV | **append-only Yjs update 로그.** 페이지 본문의 정본 | 05, 07, 11, 12 |
@@ -2311,6 +2312,34 @@ CREATE UNIQUE INDEX ux_public_link_slug ON public_link (workspace_id, slug) WHER
 > 두 번 나온 것은 한 번만 만들고 센다(`skippedDatabases`). 201 은 `isDatabase` · `rows` · `truncatedDatabases` 를 더하고 400 `unsupported` 는 없다.
 > ⑥ **쓰기** — 복제의 한 트랜잭션 안. 데이터베이스는 보통의 만들기 명령, 속성 · 옵션 · 뷰 · 행은 표마다 문장 하나(CSV 가져오기와 같다 —
 > 행마다의 자동화 · 웹훅 · 알림 없음). 원본 워크스페이스에는 아무것도 적지 않는다.
+
+**[보강 UL-1] 게시한 페이지의 암호** ⟨F-06-07 · F-06-08 · F-17-11 / 마이그레이션 0235⟩
+
+```sql
+ALTER TABLE public_link ADD COLUMN password_hash text NULL;   -- argon2id · CHECK
+CREATE TABLE public_unlock_failure (
+  node_id uuid NOT NULL REFERENCES public_link(node_id) ON DELETE CASCADE,
+  visitor text NOT NULL,                                       -- 방문자의 HMAC(hex 64)
+  at      timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+```
+
+> ① **막는 자리는 하나** — `resolvePublicPageIn`. 암호가 있는 링크인데 방문자의 연 표시가 없거나 맞지 않으면 `locked`. 연 표시는 **생략할 수 없는
+> 인자**다. 차례: 없음 · 꺼짐 · 정책 · 사슬 → 만료 → 잠김. 다른 게시의 화면이 잠긴 페이지의 내용을 펴는 길(동기화 블록 사본 · `webExposureIn`)도
+> 같은 연 표시를 묻는다.
+> ② **모든 길이 닫힌다** — 화면(`/p` · `/s` · 하위 페이지)만 암호 화면을 보인다. 파일 · 커스텀 이모지 · 표의 창 · 복제(화면 · API) · 신고는 **없는
+> 페이지와 같은 답**이다. 암호 화면은 제목 · 아이콘 · 커버 · 워크스페이스 이름을 싣지 않고 `noindex, nofollow` 다. 암호가 있는 링크는 열린
+> 뒤에도 검색 설정과 무관하게 `noindex` 다. 워크스페이스 사람도 공개 주소로 오면 암호를 묻는다.
+> ③ **여는 요청** — `POST /p/[token]/unlock`(`password` · `back`) · 같은 출처만 · `back` 은 `/p/{이 토큰}[/{uuid}]` · `/s/{주소}/{슬러그}[/{uuid}]`
+> 모양만(아니면 `/p/{token}`). 결과는 303. 없는 토큰 · 암호 없는 링크는 말없이 `back` 이다.
+> ④ **연 표시** — 상태 없는 쿠키 `nc_pl_{토큰 해시 12자}` = `v1.{만료}.{HMAC}`. 열쇠는 `AUTH_SECRET` 에서 용도를 갈라 만들고, 서명에 토큰 · 만료 ·
+> 암호 해시의 지문이 든다(암호를 바꾸거나 다시 걸면 곧바로 죽는다). `HttpOnly` · `SameSite=Lax` · https 면 `Secure` · `Path=/` · 7일.
+> ⑤ **시도 제한** — 15분 안에 같은 방문자 10번 · 한 링크 200번 틀리면 맞아도 열지 않는다(이미 연 사람은 그대로 본다). **해시 계산 전에** 센다.
+> 방문자는 IP 의 HMAC 이다(IP 를 모르는 배포는 UA 의 HMAC). 원문은 남기지 않는다. 하루 지난 줄은 수명 잡이 지운다.
+> 링크마다의 상한은 누구나 채울 수 있다 — 그 15분 동안 새 방문자는 열지 못하고, 이미 연 사람은 그대로 본다(받아들인 비용이다).
+> ⑥ **설정** — 게시를 바꿀 수 있는 사람(`manage_perm`) · 4~128자 · `null` 이면 지운다 · 게시를 껐다 켜도 남는다 · 요금제로 막지 않는다. 상태에는
+> `hasPassword` 만(바꿀 수 있는 사람에게만). 감사는 `page.publish_changed` 의 `{ change: 'password', set }`.
+> ⑦ **따로 게시한 하위 페이지는 제 링크의 설정을 따른다** — 만료와 같다. 위 게시의 주소는 위 게시의 암호만 본다.
 
 ---
 

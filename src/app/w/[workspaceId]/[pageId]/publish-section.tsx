@@ -39,6 +39,7 @@ import {
   publishFailureMessage,
   publishPolicyNotice,
 } from './publish-messages'
+import { LinkPassword } from './publish-password'
 
 type PublishState = {
   published: boolean
@@ -62,6 +63,8 @@ type PublishState = {
   allowDuplicate: boolean
   /** 워크스페이스 정책이 다른 워크스페이스로의 복제를 허용하는가(DU-2). */
   policyAllowsDuplicate: boolean
+  /** 암호가 걸려 있는가(UL-1) — 바꿀 수 있는 사람에게만. */
+  hasPassword?: boolean
 }
 
 export function PublishSection({
@@ -97,7 +100,7 @@ export function PublishSection({
   }, [url])
 
   const call = useCallback(
-    async (method: 'PUT' | 'DELETE' | 'PATCH', body?: Record<string, unknown>, done?: string) => {
+    async (method: 'PUT' | 'DELETE' | 'PATCH', body?: Record<string, unknown>, done?: string): Promise<boolean> => {
       setBusy(true)
       setError(null)
       setNotice(null)
@@ -109,12 +112,14 @@ export function PublishSection({
         const data = (await res.json().catch(() => null)) as (PublishState & { error?: string }) | null
         if (!res.ok || data === null) {
           setError(publishFailureMessage(data?.error))
-          return
+          return false
         }
         setState(data)
         if (done) setNotice(done)
+        return true
       } catch {
         setError('연결에 실패했습니다.')
+        return false
       } finally {
         setBusy(false)
         setConfirmRotate(false)
@@ -252,6 +257,13 @@ export function PublishSection({
             allowed={state.expiryAllowed}
             busy={busy}
             onSave={(expiresAt, done) => void call('PATCH', { expiresAt }, done)}
+          />
+          <LinkPassword
+            has={state.hasPassword === true}
+            busy={busy}
+            onSave={(password) =>
+              call('PATCH', { password }, password === null ? '암호를 지웠습니다. 주소를 아는 누구나 볼 수 있습니다.' : '암호를 저장했습니다.')
+            }
           />
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {confirmRotate ? (

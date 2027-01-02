@@ -33,7 +33,8 @@ import type { BlockId } from '../ids.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { webExposureIn } from '../publish/public-access.ts'
-import { resolvePublicPage } from '../testing/public-page.ts'
+import { NO_UNLOCK } from '../publish/public-unlock.ts'
+import { resolvePublicPage, submitReport } from '../testing/public-page.ts'
 import { publishPage, readPublishState, unpublishPage } from '../publish/public-link.ts'
 import { PUBLISHING_BLOCKED_SETTING_NOTICE, readSettings, updateSetting } from '../settings/settings.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
@@ -47,7 +48,6 @@ import {
   takeDownPage,
   unblockWorkspacePublishing,
 } from './operator.ts'
-import { submitReport } from './report.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
@@ -364,7 +364,7 @@ describe('⑧ ★ 워크스페이스 게시 차단(6b-3a)', () => {
     // 링크를 직접 켜도(우회) 공개 경로 · 노출 판정이 닫는다
     await query(`UPDATE public_link SET enabled = true WHERE node_id = $1`, [top])
     assert.equal(await opens(topToken), 'not_found', '공개 경로의 SQL 이 잠금을 본다')
-    assert.deepEqual(await withReadTransaction((tx) => webExposureIn(tx, ws, top)), { own: false, open: false })
+    assert.deepEqual(await withReadTransaction((tx) => webExposureIn(tx, ws, top, NO_UNLOCK)), { own: false, open: false })
     await query(`UPDATE public_link SET enabled = false WHERE node_id = $1`, [top])
 
     assert.deepEqual(await publishPage(boss.ctx, quiet), { ok: false, reason: 'publishing_blocked' }, '새로 게시 — 소유자 정책과 가른다')

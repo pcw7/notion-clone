@@ -19,6 +19,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { toPlainText } from '../contracts/rich-text.ts'
 import { withTransaction } from '../db/tx.ts'
 import { readPublicPage } from '../publish/public-read.ts'
+import type { Unlocks } from '../publish/public-unlock.ts'
 import { consume, type RateLimitRule } from '../rate-limit.ts'
 
 export const REPORT_REASONS = ['phishing_spam', 'inappropriate', 'dmca', 'other'] as const
@@ -59,6 +60,8 @@ export type ReportInput = {
   readonly detail?: unknown
   /** 요청에서 뽑은 것(`requestMeta`) — 해시로만 남긴다. */
   readonly reporter: { readonly ip: string | null; readonly userAgent: string | null }
+  /** 신고자의 연 표시(UL-1) — 암호가 있는 링크를 열지 않은 사람은 없는 페이지와 같다. */
+  readonly unlocks: Unlocks
 }
 
 /** 신고자의 지문 — `AUTH_SECRET` 키의 HMAC. 원문 IP · UA 는 어디에도 남지 않는다. */
@@ -80,7 +83,7 @@ export async function submitReport(input: ReportInput): Promise<ReportResult> {
   const reporterHash = reporterHashOf(input.reporter)
   if (!(await consume('report:who', reporterHash, REPORTER_RATE_LIMIT)).allowed) return { ok: false, reason: 'rate_limited' }
 
-  const read = await readPublicPage(input.token, input.pageId)
+  const read = await readPublicPage(input.token, input.unlocks, input.pageId)
   if (!read.ok) return { ok: false, reason: 'not_found' }
   const view = read.value
   if (!(await consume('report:page', view.target.pageId, TARGET_RATE_LIMIT)).allowed) return { ok: false, reason: 'rate_limited' }

@@ -174,6 +174,7 @@ function detailOf(row: Pick<AuditRow, 'type' | 'metadata' | 'setting'>): string 
     case 'page.publish_changed':
       if (m.change === 'publish') return '게시'
       if (m.change === 'unpublish') return '게시 취소'
+      if (m.change === 'password') return m.set === true ? '암호 걸기' : '암호 지우기'
       if (m.change === 'form_respondent_access') return `폼 응답자 권한 — ${m.level === null ? '없음' : (pick(LEVEL, m.level) ?? str(m.level))}`
       if (pick(FORM_CHANGE, m.change) !== null) return pick(FORM_CHANGE, m.change)!
       return [

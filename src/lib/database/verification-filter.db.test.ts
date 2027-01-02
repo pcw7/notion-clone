@@ -17,6 +17,7 @@ import { setWorkspacePlan } from '../billing/plan.ts'
 import { withReadTransaction } from '../db/tx.ts'
 import { publishPage } from '../publish/public-link.ts'
 import { resolvePublicPageIn } from '../publish/public-access.ts'
+import { NO_UNLOCK } from '../publish/public-unlock.ts'
 import { readPublicTableIn } from '../publish/public-database.ts'
 import { createDatabase } from './database.ts'
 import { addProperty } from './property.ts'
@@ -112,7 +113,7 @@ test('③ ★ 공개 표 — 배지 값만 · 검증한 사람이 실리지 않�
   const token = unwrap(await publishPage(boss.ctx, db.id)).token!
   const tableOf = () =>
     withReadTransaction(async (tx) => {
-      const access = await resolvePublicPageIn(tx, token)
+      const access = await resolvePublicPageIn(tx, token, NO_UNLOCK)
       if (!access.ok) throw new Error(access.reason)
       return readPublicTableIn(tx, access.value)
     })

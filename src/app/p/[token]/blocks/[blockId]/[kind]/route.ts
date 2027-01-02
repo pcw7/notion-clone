@@ -12,11 +12,12 @@
 
 import { isPublicFileKind } from '@/lib/publish/public-file'
 import { publicBlockFileResponse } from '@/lib/publish/public-file-response'
+import { requestUnlocks } from '@/lib/publish/request-unlocks'
 
 export async function GET(request: Request, ctx: RouteContext<'/p/[token]/blocks/[blockId]/[kind]'>): Promise<Response> {
   const { token, blockId, kind } = await ctx.params
   if (!isPublicFileKind(kind)) return new Response(null, { status: 404 })
   // `card`(GF-1 — 갤러리 카드의 파일 속성 미리보기)만 `?p=<속성 id>` 를 읽는다
   const propertyId = kind === 'card' ? (new URL(request.url).searchParams.get('p') ?? undefined) : undefined
-  return publicBlockFileResponse(token, blockId, kind, propertyId, request)
+  return publicBlockFileResponse(token, await requestUnlocks(), blockId, kind, propertyId, request)
 }

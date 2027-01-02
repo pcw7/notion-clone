@@ -32,6 +32,7 @@ import { withReadTransaction, type Tx } from '../db/tx.ts'
 import { rowsToDoc, type BodyRow, type EditorBlock, type EditorDoc } from '../editor/document.ts'
 import { isSyncedCopyProps, SYNCED_BLOCK_TYPE, SYNCED_EXPAND_PAGES, SYNCED_FROM_KEY, syncedFromOf } from '../block/synced-block.ts'
 import { openablePagesIn, resolvePublicPageIn, webExposureIn, type PublicAccessFailure, type PublicTarget } from './public-access.ts'
+import type { Unlocks } from './public-unlock.ts'
 import type { WindowQuery } from './public-window.ts'
 import { publicTableOf, readPublicRowPropertiesIn, readPublicTableIn, type PublicRowProperties, type PublicTable } from './public-database.ts'
 import { resolveSiteTokenIn, siteBasePath } from './site.ts'
@@ -100,15 +101,22 @@ export type PublicFileMeta = { readonly name: string; readonly sizeBytes: number
 
 export type PublicRead =
   | { readonly ok: true; readonly value: PublicPageView }
-  | { readonly ok: false; readonly reason: PublicAccessFailure }
+  | { readonly ok: false; readonly reason: Exclude<PublicAccessFailure, 'locked'> }
+  /** 암호가 있는 링크(UL-1) — 암호 화면이 폼을 보낼 토큰만 싣는다. 페이지의 것은 아무것도 싣지 않는다. */
+  | { readonly ok: false; readonly reason: 'locked'; readonly token: string }
 
 type ScopeRow = BodyRow & { lifecycle: string }
 
-/** 토큰(과 하위 페이지 id)으로 공개 화면의 재료를 읽는다 — 판정과 같은 스냅샷에서. */
-export async function readPublicPage(token: string, pageId?: string, options: { readonly base?: string; readonly window?: WindowQuery } = {}): Promise<PublicRead> {
+/** 토큰(과 하위 페이지 id)으로 공개 화면의 재료를 읽는다 — 판정과 같은 스냅샷에서. `unlocks` 는 방문자의 연 표시다(UL-1). */
+export async function readPublicPage(
+  token: string,
+  unlocks: Unlocks,
+  pageId?: string,
+  options: { readonly base?: string; readonly window?: WindowQuery } = {},
+): Promise<PublicRead> {
   return withReadTransaction(async (tx) => {
-    const access = await resolvePublicPageIn(tx, token, pageId)
-    if (!access.ok) return access
+    const access = await resolvePublicPageIn(tx, token, unlocks, pageId)
+    if (!access.ok) return access.reason === 'locked' ? { ok: false, reason: 'locked', token } : { ok: false, reason: access.reason }
     const target = access.value
 
     const page = await tx.queryOne<{ type: string; parent_type: string; properties: Record<string, unknown> | null; format: Record<string, unknown> | null }>(
@@ -126,7 +134,7 @@ export async function readPublicPage(token: string, pageId?: string, options: { 
     const refIds = scope.filter((row) => isRefType(row.type)).map((row) => row.id)
     // 동기화 블록 사본(SB-5 · 정본 [보강 SB-0] ⑱ [SB-5 고침] ⓑ) — 원본 페이지가 지금 웹에 열려 있을 때만 원본의 내용으로 펴고 아니면 뺀다. 멘션 ·
     // 파일 · 북마크를 모으기 전에 편다(펼친 내용도 이 링크의 닫힌 참조 거르기를 지난다 · 원본 안에는 참조가 없다 — SY5)
-    const draft = await withPublicSyncedContents(tx, target.workspaceId, rowsToDoc(target.pageId, scope.filter((row) => row.lifecycle === 'live')))
+    const draft = await withPublicSyncedContents(tx, target.workspaceId, unlocks, rowsToDoc(target.pageId, scope.filter((row) => row.lifecycle === 'live')))
     const mentions = mentionsOf(draft.blocks)
     const openable = await openablePagesIn(tx, target.workspaceId, target.rootId, [...refIds, ...mentions.pages])
     // 본문 안의 인라인 데이터베이스(I-4b) — 열 수 있는 것마다 공개 표(공개 표와 같은 규칙 · 서버가 한 번에 그린다). 소유한 소스가 없는
@@ -273,7 +281,7 @@ async function readScope(tx: Tx, workspaceId: string, pageId: string): Promise<S
  * **지금 웹에 열려 있으면**(`webExposureIn(…).open` — 어느 게시 루트든 · 상속 절단 · 휴지통 · 테이크다운 · 정책) X 의 하위 행을 자식으로 단다.
  * 아니면 사본을 블록째 뺀다(공개로 보는 사람에게 자리 · 접근 요청을 보이지 않는다). 원본 페이지는 문서 차례로 `SYNCED_EXPAND_PAGES` 개까지.
  */
-async function withPublicSyncedContents(tx: Tx, workspaceId: string, doc: EditorDoc): Promise<EditorDoc> {
+async function withPublicSyncedContents(tx: Tx, workspaceId: string, unlocks: Unlocks, doc: EditorDoc): Promise<EditorDoc> {
   const wanted: string[] = []
   const collect = (blocks: readonly EditorBlock[]): void => {
     for (const block of blocks) {
@@ -299,7 +307,7 @@ async function withPublicSyncedContents(tx: Tx, workspaceId: string, doc: Editor
     const pageOf = new Map(originals.map((r) => [r.id, r.page_id]))
     const pages = [...new Set(wanted.flatMap((x) => (pageOf.has(x) ? [pageOf.get(x)!] : [])))].slice(0, SYNCED_EXPAND_PAGES)
     const exposed = new Set<string>()
-    for (const page of pages) if ((await webExposureIn(tx, workspaceId, page)).open) exposed.add(page)
+    for (const page of pages) if ((await webExposureIn(tx, workspaceId, page, unlocks)).open) exposed.add(page)
     const shown = originals.filter((r) => exposed.has(r.page_id)).map((r) => r.id)
     if (shown.length > 0) {
       const rows = await tx.query<BodyRow & { ancestor_path: string[] }>(
@@ -412,8 +420,8 @@ function mentionsOf(blocks: readonly EditorBlock[]): { pages: string[]; people: 
  * 사이트 주소로 연다(6c-1 · 정본 [보강] 사이트 주소 ②) — 주소 → 그 링크의 토큰 → 토큰과 같은 판정 · 같은 읽기. 화면 안의 링크는 사이트
  * 주소로 만든다(⑤). 없거나 해제됐으면 `not_found`(이유를 말하지 않는다).
  */
-export async function readSitePage(domain: string, slug: string, pageId?: string, window?: WindowQuery): Promise<PublicRead> {
+export async function readSitePage(domain: string, slug: string, unlocks: Unlocks, pageId?: string, window?: WindowQuery): Promise<PublicRead> {
   const token = await withReadTransaction((tx) => resolveSiteTokenIn(tx, domain, slug))
   if (token === null) return { ok: false, reason: 'not_found' }
-  return readPublicPage(token, pageId, { base: siteBasePath(domain, slug), ...(window === undefined ? {} : { window }) })
+  return readPublicPage(token, unlocks, pageId,{ base: siteBasePath(domain, slug), ...(window === undefined ? {} : { window }) })
 }

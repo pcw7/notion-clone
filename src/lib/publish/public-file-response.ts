@@ -10,6 +10,7 @@ import { storedBytesResponse } from '../file/bytes-response.ts'
 import { storageRedirect } from '../file/redirect.ts'
 import { fileOverrides, fileResponseHeaders, wantsPdfView } from '../file/serve.ts'
 import { findPublicBlockFile, findPublicEmojiFile, robotsHeaderOf, type PublicFileKind, type PublicFileRef } from './public-file.ts'
+import type { Unlocks } from './public-unlock.ts'
 
 /** 공개 응답의 캐시(초) — 서명 만료(`FILE_URL_EXPIRES_SEC`)보다 짧다. */
 export const PUBLIC_FILE_MAX_AGE_SEC = 60
@@ -30,8 +31,15 @@ async function respond(
 }
 
 /** `propertyId` 는 `card`(GF-1)만 · `request` 는 부분 요청의 머리(AU-1 — 없으면 전체). */
-export async function publicBlockFileResponse(token: string, blockId: string, kind: PublicFileKind, propertyId?: string, request?: Request): Promise<Response> {
-  const file = await findPublicBlockFile(token, blockId, kind, propertyId)
+export async function publicBlockFileResponse(
+  token: string,
+  unlocks: Unlocks,
+  blockId: string,
+  kind: PublicFileKind,
+  propertyId?: string,
+  request?: Request,
+): Promise<Response> {
+  const file = await findPublicBlockFile(token, unlocks, blockId, kind, propertyId)
   if (file === null) return notFound()
   // 이미지 · 아이콘 · 비디오 · 오디오는 inline · 파일 블록(F-1a)은 무엇이 들었든 내려받기(octet-stream · attachment — 정본 §3.4 [보강 F-1] ⑤ · 카드의 뜻)
   const download = kind === 'file'
@@ -40,8 +48,8 @@ export async function publicBlockFileResponse(token: string, blockId: string, ki
   return respond(file, fileOverrides(file, download, viewPdf), fileResponseHeaders(file, download, viewPdf), request)
 }
 
-export async function publicEmojiFileResponse(token: string, blockId: string, emojiId: string): Promise<Response> {
-  const file = await findPublicEmojiFile(token, blockId, emojiId)
+export async function publicEmojiFileResponse(token: string, unlocks: Unlocks, blockId: string, emojiId: string): Promise<Response> {
+  const file = await findPublicEmojiFile(token, unlocks, blockId, emojiId)
   if (file === null) return notFound()
   return respond(
     file,

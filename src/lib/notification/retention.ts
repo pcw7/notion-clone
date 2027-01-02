@@ -29,6 +29,7 @@
  *      (VA-5 · 정본 §3.8 [보강 VA-0] ⑨ · [VA-5] ⑤ — 워크스페이스 분석이 고를 수 있는 가장 긴 기간과 같다 · 표마다 한 판 `RETENTION_BATCH` 행)
  *   ⑮ MCP 도구 호출 기록 — `MCP_TOOL_CALL_DAYS`(90)일이 지나면 지운다(MC-1 · 정본 §3.1 [보강 MCP-1] ⑥)
  *   ⑯ 타입 바꾸기의 되돌리기 정보 — 기한(`expires_at` · 30일)이 지나면 지운다(UC-1 · 정본 §3.5 [보강 UC-1])
+ *   ⑰ 공개 링크 암호의 틀린 시도 — 하루가 지난 줄을 지운다(UL-1 · 정본 §3.3 [보강 UL-1] — 세는 창은 15분이다)
  *
  * 감사 기록(`audit_event`)은 지우지 않는다(F-11-12). 기간은 코드 상수다 — 관리자 화면은 없다(노션에도 없다).
  */
@@ -86,6 +87,8 @@ export type RetentionResult = {
   readonly mcpToolCalls: number
   /** 지운 타입 바꾸기의 되돌리기 정보(⑯ · UC-1). */
   readonly propertyConversions: number
+  /** 지운 공개 링크 암호의 틀린 시도(⑰ · UL-1). */
+  readonly unlockFailures: number
   /** 그 해마다 파티션이 어떻게 됐나 — `created` · `exists` · `blocked`. */
   readonly partitions: Readonly<Record<number, string>>
   /** 한 종류라도 한 판이 꽉 찼다 — 더 남았을 수 있다. */
@@ -320,6 +323,19 @@ export async function runDataRetention(
     [now, batch, ws],
   )
 
+  // ⑰ 공개 링크 암호의 틀린 시도 — 하루가 지난 줄(UL-1 · 세는 창은 15분이다)
+  const unlockFailures = await query<{ node_id: string }>(
+    `DELETE FROM public_unlock_failure f USING (
+       SELECT f2.ctid FROM public_unlock_failure f2
+         JOIN public_link l ON l.node_id = f2.node_id
+        WHERE f2.at < $1
+          AND ($3::uuid[] IS NULL OR l.workspace_id = ANY($3::uuid[]))
+        LIMIT $2) old
+     WHERE f.ctid = old.ctid
+     RETURNING f.node_id`,
+    [new Date(now.getTime() - DAY), batch, ws],
+  )
+
   // ⑤ 파티션 — 올해 · 다음 해(UTC). 검사는 끈다(위 `options.partitions`)
   const partitions: Record<number, string> = {}
   if (options.partitions !== false) {
@@ -346,6 +362,7 @@ export async function runDataRetention(
     searchQueries.length,
     mcpToolCalls.length,
     propertyConversions.length,
+    unlockFailures.length,
   ]
   return {
     processedNotifications: processed.length,
@@ -365,6 +382,7 @@ export async function runDataRetention(
     searchQueries: searchQueries.length,
     mcpToolCalls: mcpToolCalls.length,
     propertyConversions: propertyConversions.length,
+    unlockFailures: unlockFailures.length,
     partitions,
     more: counts.some((n) => n === batch),
   }

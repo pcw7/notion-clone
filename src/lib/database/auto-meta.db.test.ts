@@ -22,6 +22,7 @@ import { cellPlainText } from '../export/csv.ts'
 import type { ExportDatabaseNode, ExportPageNode } from '../export/plan.ts'
 import { readExportSnapshot } from '../export/snapshot.ts'
 import { resolvePublicPageIn } from '../publish/public-access.ts'
+import { NO_UNLOCK } from '../publish/public-unlock.ts'
 import { readPublicTableIn } from '../publish/public-database.ts'
 import { publishPage } from '../publish/public-link.ts'
 import { computeCalculations } from './calculate.ts'
@@ -187,7 +188,7 @@ test('⑤ ★ 공개 표 — 만든 시각은 그리고 만든 사람은 그리�
   const id = await s.row('ㄱ')
   const token = unwrap(await publishPage(s.boss.ctx, s.db.id)).token!
   const table = await withReadTransaction(async (tx) => {
-    const access = await resolvePublicPageIn(tx, token)
+    const access = await resolvePublicPageIn(tx, token, NO_UNLOCK)
     if (!access.ok) throw new Error(access.reason)
     return readPublicTableIn(tx, access.value)
   })

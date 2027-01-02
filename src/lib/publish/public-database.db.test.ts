@@ -20,7 +20,7 @@ import { savePageBody } from '../block/save-page-body.ts'
 import type { EditorBlock } from '../editor/document.ts'
 import { uploadFile } from '../file/file.ts'
 import { setFileStorage } from '../file/storage.ts'
-import { readPublicBlockFile } from './public-file.ts'
+import { readPublicBlockFile, readPublicPage, resolvePublicPage } from '../testing/public-page.ts'
 import { textRun } from '../contracts/rich-text.ts'
 import { createDatabase, createInlineDatabase } from '../database/database.ts'
 import { createFormView } from '../database/form.ts'
@@ -39,10 +39,9 @@ import { withReadTransaction } from '../db/tx.ts'
 import { query } from '../db/pool.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase } from '../testing/db-fixtures.ts'
 import { stopInheriting } from '../permissions/acl.ts'
-import { resolvePublicPage } from '../testing/public-page.ts'
+import { NO_UNLOCK } from './public-unlock.ts'
 import { publicTableOf, readPublicRowPropertiesIn, readPublicTableIn } from './public-database.ts'
 import { publishPage, unpublishPage } from './public-link.ts'
-import { readPublicPage } from './public-read.ts'
 import { queryGroups } from '../database/group.ts'
 import { queryGroupSummary } from '../database/group-calculations.ts'
 import { groupLabel } from '../database/board-drag.ts'
@@ -119,7 +118,7 @@ async function board() {
 const tableOf = async (token: string) =>
   withReadTransaction(async (tx) => {
     const { resolvePublicPageIn } = await import('./public-access.ts')
-    const access = await resolvePublicPageIn(tx, token)
+    const access = await resolvePublicPageIn(tx, token, NO_UNLOCK)
     if (!access.ok) return access.reason
     return readPublicTableIn(tx, access.value)
   })
@@ -127,7 +126,7 @@ const tableOf = async (token: string) =>
 const rowPropertiesOf = async (token: string, rowId: string) =>
   withReadTransaction(async (tx) => {
     const { resolvePublicPageIn } = await import('./public-access.ts')
-    const access = await resolvePublicPageIn(tx, token, rowId)
+    const access = await resolvePublicPageIn(tx, token, NO_UNLOCK, rowId)
     if (!access.ok) return access.reason
     return readPublicRowPropertiesIn(tx, access.value)
   })
@@ -337,7 +336,7 @@ describe('⑤ ★ 캘린더 · 타임라인의 창 (PV-2)', () => {
   const windowOf = async (token: string, win: { m?: string; from?: string }) =>
     withReadTransaction(async (tx) => {
       const { resolvePublicPageIn } = await import('./public-access.ts')
-      const access = await resolvePublicPageIn(tx, token)
+      const access = await resolvePublicPageIn(tx, token, NO_UNLOCK)
       if (!access.ok) throw new Error(access.reason)
       const table = await readPublicTableIn(tx, access.value, win)
       assert.ok(table !== null)

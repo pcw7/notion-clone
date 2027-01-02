@@ -22,7 +22,7 @@ import { grantAccess, revokeAccess } from '../permissions/acl.ts'
 import { publishPage } from '../publish/public-link.ts'
 import { createBareWorkspace, createUser, joinAs, probeDatabase, type Actor } from '../testing/db-fixtures.ts'
 import { blockWorkspacePublishing, dismissCase, reinstatePage, takeDownPage, unblockWorkspacePublishing } from './operator.ts'
-import { submitReport } from './report.ts'
+import { submitReport } from '../testing/public-page.ts'
 
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 
