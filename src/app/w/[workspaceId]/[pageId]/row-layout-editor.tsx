@@ -20,7 +20,10 @@
  *
  * 자리를 옮기면 그 속성은 새 목록의 끝으로 간다 — 속성 묶음으로 돌아가면 스키마 자리로. 숨긴 속성을 다른 자리로 옮기면 보이게 된다.
  * 속성 묶음의 속성에는 표시 상태가 셋이다(HE-1) — 항상 보이기 · 비었을 때 숨기기 · 항상 숨기기. 다른 자리의 속성은 늘 보인다.
- * 순서는 위 · 아래 단추로 바꾼다 — 키보드로도 된다. 옮긴 뒤에도 포커스가 그 속성의 단추에 남는다(줄이 DOM 에서 옮겨지면 포커스를 잃는다).
+ * 순서는 줄 앞의 손잡이(⠿)를 끌거나 위 · 아래 단추로 바꾼다 — 단추가 키보드의 길이다(손잡이는 `aria-hidden`). 옮긴 뒤에도 포커스가 그
+ * 속성의 단추에 남는다(줄이 DOM 에서 옮겨지면 포커스를 잃는다). 옮기는 규칙은 단추 · 끌기가 함께 쓰는 `layout-draft.ts` 에 있다(LE-1).
+ *
+ * 맨 위의 미리보기(`row-layout-preview.tsx`)가 초안대로 이 행을 그린다.
  *
  * 페이지 설정(백링크 · 코멘트 표시 · 토론 · 속성 아이콘 · 전체 폭)도 같은 초안이다 — 이 화면은 다섯 칸을 늘 다 보낸다.
  */
@@ -30,26 +33,29 @@ import { useEffect, useRef, useState } from 'react'
 import type { ViewColumn } from '@/lib/database/view-columns'
 import { MAX_PINNED_PROPERTIES } from '@/lib/database/limits'
 import { canPlaceInPanel, GROUP_MODULE } from '@/lib/database/layout-modules'
+import { dropInDraft, idOfEntry, moveInDraft, type Display, type DraftEntry, type DraftItem, type DraftLists, type DraftRefusal, type ListName } from '@/lib/database/layout-draft'
 import type { BacklinksMode, InlineCommentMode, PageSettings } from '@/lib/database/page-settings'
 import { TYPE_ICON } from '../db/[databaseId]/cell-view'
 import * as panelsApi from '../db/[databaseId]/table-api-panels'
+import { useLayoutDrag } from './layout-drag'
+import { RowLayoutPreview, RowLayoutPreviewFrame, type PreviewRow } from './row-layout-preview'
 
-/** 속성 묶음 안의 표시 상태(HE-1). */
-type Display = 'always' | 'empty' | 'never'
-type Item = { readonly id: string; readonly name: string; readonly type: ViewColumn['type']; readonly display: Display }
-/** 본문 줄의 한 자리 — 속성이거나 속성 묶음. */
-type Entry = Item | 'group'
-type ListName = 'pinned' | 'main' | 'panel' | 'group'
-type Lists = Readonly<Record<ListName, readonly Entry[]>>
+type Item = DraftItem
+type Entry = DraftEntry
 type Direction = 'up' | 'down'
 /** 옮긴 뒤 포커스를 돌려줄 단추 — 그 단추가 꺼졌으면 `fallback`. */
 type FocusTarget = { readonly id: string; readonly testId: string; readonly fallback?: string }
 
-const idOf = (entry: Entry): string => (entry === 'group' ? GROUP_MODULE : entry.id)
 const itemsOf = (entries: readonly Entry[]): Item[] => entries.filter((e): e is Item => e !== 'group')
 
 const PIN_FULL = `제목 아래에는 속성을 ${MAX_PINNED_PROPERTIES}개까지 고정할 수 있습니다`
 const PANEL_FORBIDDEN = '관계형 속성은 상세 패널에 놓을 수 없습니다'
+const REFUSAL: Record<DraftRefusal, string> = {
+  pin_full: PIN_FULL,
+  panel_forbidden: PANEL_FORBIDDEN,
+  group_marker: '속성 묶음은 본문 안에서만 옮길 수 있습니다',
+  missing: '그 속성을 찾을 수 없습니다',
+}
 
 const DISPLAY_LABEL: Record<Display, string> = { always: '항상 보이기', empty: '비었을 때 숨기기', never: '항상 숨기기' }
 /** 백링크 표시의 이름 — 16 의 "호버할 때만"은 접어 두고 눌러 펼친다(터치 화면에도 같은 길 · §3.2-143). */
@@ -67,7 +73,8 @@ const SMALL_BUTTON =
 const ARROW_BUTTON = 'h-7 w-7 rounded text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800'
 const HEADING = 'mt-1 text-xs font-medium text-neutral-600 dark:text-neutral-300'
 // 좁은 화면에서는 단추가 다음 줄로 감긴다(HE-1 — 표시 고르개가 넓다 · 390px)
-const ROW = 'flex min-h-9 flex-wrap items-center gap-1.5 rounded px-1 py-0.5 hover:bg-neutral-50 dark:hover:bg-neutral-900'
+const ROW = 'relative flex min-h-9 flex-wrap items-center gap-1.5 rounded px-1 py-0.5 hover:bg-neutral-50 dark:hover:bg-neutral-900'
+const ZONE = 'flex flex-col gap-2 rounded'
 
 export function RowLayoutEditor(props: {
   workspaceId: string
@@ -84,8 +91,10 @@ export function RowLayoutEditor(props: {
   panel: readonly string[]
   /** 지금의 페이지 설정(3b-2) — 초안이 여기서 시작한다. */
   settings: PageSettings
-  /** 초안을 시작할 때의 레이아웃 버전(머리가 없으면 `'0'`). */
+  /** 초안을 시작할 때의 레이아웃 버전(머리가 없으면 `'0'`) — 처음 것만 붙든다. */
   version: string
+  /** 미리보기가 그릴 이 행(LE-1) — 서버가 다시 그리면 새 값이 온다. */
+  preview: PreviewRow
   /** 적용한 뒤 서버가 다시 그리는 중이다 — 그동안 단추를 막는다. */
   refreshing: boolean
   onCancel: () => void
@@ -93,7 +102,10 @@ export function RowLayoutEditor(props: {
   onApplied: (changed: boolean, version: string) => void
 }) {
   const schemaIndex = new Map(props.columns.map((c, i) => [c.propertyId, i]))
-  const [lists, setLists] = useState<Lists>(() => {
+  // 편집을 시작할 때의 버전 — 그사이 새 props 가 와도 따라가지 않는다(따라가면 남의 변경을 모르고 덮는다)
+  const [version] = useState(props.version)
+  const [dragStatus, setDragStatus] = useState('')
+  const [lists, setLists] = useState<DraftLists>(() => {
     const byId = new Map(props.columns.map((c) => [c.propertyId, c]))
     const whenEmpty = new Set(props.hideEmpty)
     const itemOf = (id: string): Item[] => {
@@ -137,32 +149,23 @@ export function RowLayoutEditor(props: {
   }, [lists])
 
   const move = (list: ListName, index: number, direction: Direction) => {
-    const current = lists[list]
-    const to = direction === 'up' ? index - 1 : index + 1
-    if (to < 0 || to >= current.length) return
-    const next = current.slice()
-    const [moving] = next.splice(index, 1)
-    next.splice(to, 0, moving!)
-    focusAfter.current = {
-      id: idOf(moving!),
-      testId: `row-layout-${direction}`,
-      fallback: `row-layout-${direction === 'up' ? 'down' : 'up'}`,
-    }
-    setLists({ ...lists, [list]: next })
+    const moving = lists[list][index]
+    if (moving === undefined) return
+    const id = idOfEntry(moving)
+    const result = moveInDraft(lists, { id, to: list, index: direction === 'up' ? index - 1 : index + 2 }, schemaIndex)
+    if (!result.ok) return
+    focusAfter.current = { id, testId: `row-layout-${direction}`, fallback: `row-layout-${direction === 'up' ? 'down' : 'up'}` }
+    setDragStatus('')
+    setLists(result.lists)
   }
 
   /** 자리를 옮긴다 — 새 목록의 끝으로, 속성 묶음이면 스키마 자리로. 다른 자리로 가면 보이게 된다. */
-  const relocate = (item: Item, from: ListName, to: ListName, focusTestId: string) => {
-    const moved: Item = { ...item, display: 'always' }
-    const target = lists[to].slice()
-    if (to === 'group') {
-      const at = target.findIndex((e) => e !== 'group' && (schemaIndex.get(e.id) ?? 0) > (schemaIndex.get(item.id) ?? 0))
-      target.splice(at === -1 ? target.length : at, 0, moved)
-    } else {
-      target.push(moved)
-    }
+  const relocate = (item: Item, to: ListName, focusTestId: string) => {
+    const result = moveInDraft(lists, { id: item.id, to }, schemaIndex)
+    if (!result.ok) return
     focusAfter.current = { id: item.id, testId: focusTestId }
-    setLists({ ...lists, [from]: lists[from].filter((e) => e === 'group' || e.id !== item.id), [to]: target })
+    setDragStatus('')
+    setLists(result.lists)
   }
 
   const show = (index: number, display: Display) =>
@@ -173,12 +176,12 @@ export function RowLayoutEditor(props: {
     setError(null)
     const group = itemsOf(lists.group)
     const result = await panelsApi.applyLayout(props.workspaceId, props.dataSourceId, {
-      version: props.version,
+      version,
       order: group.map((item) => item.id),
       hidden: group.filter((item) => item.display === 'never').map((item) => item.id),
       hideEmpty: group.filter((item) => item.display === 'empty').map((item) => item.id),
       pinned: itemsOf(lists.pinned).map((item) => item.id),
-      main: lists.main.map(idOf),
+      main: lists.main.map(idOfEntry),
       panel: itemsOf(lists.panel).map((item) => item.id),
       settings,
     })
@@ -189,6 +192,38 @@ export function RowLayoutEditor(props: {
     }
     props.onApplied(result.value.changed, result.value.version)
   }
+
+  const { drag, start: startDrag } = useLayoutDrag({
+    rootRef,
+    disabled: busy,
+    canDrop: (id, to) => moveInDraft(lists, { id, to }, schemaIndex).ok,
+    onDrop: (id, to, index) => {
+      const result = dropInDraft(lists, { id, to, index }, schemaIndex)
+      if (result.ok) setLists(result.lists)
+      else setDragStatus(REFUSAL[result.reason])
+    },
+    onStart: () => setDragStatus(''),
+  })
+  const over = drag?.over ?? null
+  /** 놓일 자리의 파란 줄 — `index` 번째 줄 앞, 끝이면 마지막 줄 아래. */
+  const dropLine = (list: ListName, index: number, count: number) => {
+    if (over === null || !over.allowed || over.list !== list || list === 'group') return null
+    const before = over.index === index
+    const after = index === count - 1 && over.index >= count
+    if (!before && !after) return null
+    return <span aria-hidden data-testid="row-layout-drop-line" className={`pointer-events-none absolute inset-x-0 h-0.5 bg-blue-500 ${before ? '-top-px' : '-bottom-px'}`} />
+  }
+  const rowClass = (id: string) => `${ROW} ${drag?.id === id ? 'opacity-40' : ''}`
+  const handle = (id: string) => (
+    <span
+      aria-hidden
+      data-testid="row-layout-handle"
+      onPointerDown={(e) => startDrag(e, id)}
+      className={`flex h-7 w-4 flex-none touch-none select-none items-center justify-center text-neutral-400 ${busy ? 'opacity-30' : 'cursor-grab'}`}
+    >
+      ⠿
+    </span>
+  )
 
   const countOf = (display: Display) => itemsOf(lists.group).filter((item) => item.display === display).length
   const summary = [
@@ -238,7 +273,7 @@ export function RowLayoutEditor(props: {
   )
 
   /** 상세 패널로 — 관계형이면 꺼진다(M4). */
-  const toPanelButton = (item: Item, from: ListName) => {
+  const toPanelButton = (item: Item) => {
     const allowed = canPlaceInPanel(item.type)
     return (
       <button
@@ -247,7 +282,7 @@ export function RowLayoutEditor(props: {
         aria-label={allowed ? `${item.name} 상세 패널로` : `${item.name} 상세 패널로 — ${PANEL_FORBIDDEN}`}
         title={allowed ? undefined : PANEL_FORBIDDEN}
         disabled={busy || !allowed}
-        onClick={() => relocate(item, from, 'panel', 'row-layout-to-main')}
+        onClick={() => relocate(item, 'panel', 'row-layout-to-main')}
         className={SMALL_BUTTON}
       >
         패널
@@ -255,13 +290,13 @@ export function RowLayoutEditor(props: {
     )
   }
 
-  const lowerButton = (item: Item, from: ListName) => (
+  const lowerButton = (item: Item) => (
     <button
       type="button"
       data-testid="row-layout-lower"
       aria-label={`${item.name} 속성 묶음으로 내리기`}
       disabled={busy}
-      onClick={() => relocate(item, from, 'group', 'row-layout-raise')}
+      onClick={() => relocate(item, 'group', 'row-layout-raise')}
       className={SMALL_BUTTON}
     >
       내리기
@@ -275,90 +310,115 @@ export function RowLayoutEditor(props: {
       aria-label="레이아웃 편집"
       tabIndex={-1}
       data-testid="row-layout-editor"
-      className="flex flex-col gap-2 rounded-md border border-neutral-200 p-3 outline-none dark:border-neutral-800"
+      // 위에 붙은 미리보기가 초점이 간 줄을 가리지 않게 — 줄의 단추 · 고르개에 위 여백을 둔다
+      className={`flex flex-col gap-2 rounded-md border border-neutral-200 p-3 outline-none dark:border-neutral-800 [&_li_button]:scroll-mt-80 [&_li_select]:scroll-mt-80 ${
+        drag === null ? '' : `select-none ${over !== null && !over.allowed ? '[&_*]:cursor-not-allowed!' : '[&_*]:cursor-grabbing!'}`
+      }`}
     >
+      <RowLayoutPreviewFrame status={dragStatus}>
+        <RowLayoutPreview {...props.preview} columns={props.columns} lists={lists} settings={settings} />
+      </RowLayoutPreviewFrame>
+
       <p className="text-xs text-neutral-500">
         이 데이터베이스의 모든 행에 같은 레이아웃이 적용됩니다. 숨긴 속성의 값은 그대로 남습니다.
       </p>
 
-      <h3 className={HEADING}>
-        제목 아래 고정 <span className="font-normal text-neutral-400">{lists.pinned.length} / {MAX_PINNED_PROPERTIES}</span>
-      </h3>
-      {lists.pinned.length === 0 ? (
-        <p data-testid="row-layout-pinned-empty" className="px-1 text-xs text-neutral-400">
-          고정한 속성이 없습니다. 아래 속성 묶음의 &quot;고정&quot;을 누르면 제목 바로 아래에 섭니다.
-        </p>
-      ) : (
-        <ul className="flex flex-col" data-testid="row-layout-pinned">
-          {itemsOf(lists.pinned).map((item, i) => (
-            <li key={item.id} data-testid="row-layout-item" data-property-id={item.id} data-pinned="true" data-visible="true" className={ROW}>
-              {label(item)}
-              {orderButtons('pinned', item, i)}
-              <button
-                type="button"
-                data-testid="row-layout-unpin"
-                aria-label={`${item.name} 고정 풀기`}
-                disabled={busy}
-                onClick={() => relocate(item, 'pinned', 'group', 'row-layout-pin')}
-                className={SMALL_BUTTON}
-              >
-                풀기
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <h3 className={HEADING}>본문</h3>
-      <ul className="flex flex-col" data-testid="row-layout-main">
-        {lists.main.map((entry, i) =>
-          entry === 'group' ? (
-            <li key={GROUP_MODULE} data-testid="row-layout-group-marker" data-property-id={GROUP_MODULE} className={ROW}>
-              <span className="min-w-0 flex-1 truncate text-sm text-neutral-500">속성 묶음 — 아래 목록의 속성들</span>
-              {orderButtons('main', entry, i)}
-            </li>
-          ) : (
-            <li key={entry.id} data-testid="row-layout-item" data-property-id={entry.id} data-place="main" data-visible="true" className={ROW}>
-              {label(entry)}
-              {orderButtons('main', entry, i)}
-              {toPanelButton(entry, 'main')}
-              {lowerButton(entry, 'main')}
-            </li>
-          ),
+      <div data-drop-list="pinned" className={ZONE}>
+        <h3 className={HEADING}>
+          제목 아래 고정 <span className="font-normal text-neutral-400">{lists.pinned.length} / {MAX_PINNED_PROPERTIES}</span>
+        </h3>
+        {lists.pinned.length === 0 ? (
+          <p data-testid="row-layout-pinned-empty" className="relative px-1 text-xs text-neutral-400">
+            {dropLine('pinned', 0, 1)}
+            고정한 속성이 없습니다. 아래 속성 묶음의 &quot;고정&quot;을 누르거나 여기로 끌면 제목 바로 아래에 섭니다.
+          </p>
+        ) : (
+          <ul className="flex flex-col" data-testid="row-layout-pinned">
+            {itemsOf(lists.pinned).map((item, i) => (
+              <li key={item.id} data-testid="row-layout-item" data-drag-id={item.id} data-property-id={item.id} data-pinned="true" data-visible="true" className={rowClass(item.id)}>
+                {dropLine('pinned', i, lists.pinned.length)}
+                {handle(item.id)}
+                {label(item)}
+                {orderButtons('pinned', item, i)}
+                <button
+                  type="button"
+                  data-testid="row-layout-unpin"
+                  aria-label={`${item.name} 고정 풀기`}
+                  disabled={busy}
+                  onClick={() => relocate(item, 'group', 'row-layout-pin')}
+                  className={SMALL_BUTTON}
+                >
+                  풀기
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
-      </ul>
+      </div>
 
-      <h3 className={HEADING}>상세 패널</h3>
-      {lists.panel.length === 0 ? (
-        <p data-testid="row-layout-panel-empty" className="px-1 text-xs text-neutral-400">
-          패널이 비어 있습니다. &quot;패널&quot;을 누른 속성은 행 페이지 오른쪽의 접히는 칸에 섭니다.
-        </p>
-      ) : (
-        <ul className="flex flex-col" data-testid="row-layout-panel">
-          {itemsOf(lists.panel).map((item, i) => (
-            <li key={item.id} data-testid="row-layout-item" data-property-id={item.id} data-place="panel" data-visible="true" className={ROW}>
-              {label(item)}
-              {orderButtons('panel', item, i)}
-              <button
-                type="button"
-                data-testid="row-layout-to-main"
-                aria-label={`${item.name} 본문으로`}
-                disabled={busy}
-                onClick={() => relocate(item, 'panel', 'main', 'row-layout-lower')}
-                className={SMALL_BUTTON}
-              >
-                본문
-              </button>
-              {lowerButton(item, 'panel')}
-            </li>
-          ))}
+      <div data-drop-list="main" className={ZONE}>
+        <h3 className={HEADING}>본문</h3>
+        <ul className="flex flex-col" data-testid="row-layout-main">
+          {lists.main.map((entry, i) =>
+            entry === 'group' ? (
+              <li key={GROUP_MODULE} data-testid="row-layout-group-marker" data-drag-id={GROUP_MODULE} data-property-id={GROUP_MODULE} className={rowClass(GROUP_MODULE)}>
+                {dropLine('main', i, lists.main.length)}
+                {handle(GROUP_MODULE)}
+                <span className="min-w-0 flex-1 truncate text-sm text-neutral-500">속성 묶음 — 아래 목록의 속성들</span>
+                {orderButtons('main', entry, i)}
+              </li>
+            ) : (
+              <li key={entry.id} data-testid="row-layout-item" data-drag-id={entry.id} data-property-id={entry.id} data-place="main" data-visible="true" className={rowClass(entry.id)}>
+                {dropLine('main', i, lists.main.length)}
+                {handle(entry.id)}
+                {label(entry)}
+                {orderButtons('main', entry, i)}
+                {toPanelButton(entry)}
+                {lowerButton(entry)}
+              </li>
+            ),
+          )}
         </ul>
-      )}
+      </div>
 
-      <h3 className={HEADING}>속성 묶음</h3>
-      <ul className="flex flex-col" data-testid="row-layout-group">
+      <div data-drop-list="panel" className={ZONE}>
+        <h3 className={HEADING}>상세 패널</h3>
+        {lists.panel.length === 0 ? (
+          <p data-testid="row-layout-panel-empty" className="relative px-1 text-xs text-neutral-400">
+            {dropLine('panel', 0, 1)}
+            패널이 비어 있습니다. &quot;패널&quot;을 누르거나 여기로 끈 속성은 행 페이지 오른쪽의 접히는 칸에 섭니다.
+          </p>
+        ) : (
+          <ul className="flex flex-col" data-testid="row-layout-panel">
+            {itemsOf(lists.panel).map((item, i) => (
+              <li key={item.id} data-testid="row-layout-item" data-drag-id={item.id} data-property-id={item.id} data-place="panel" data-visible="true" className={rowClass(item.id)}>
+                {dropLine('panel', i, lists.panel.length)}
+                {handle(item.id)}
+                {label(item)}
+                {orderButtons('panel', item, i)}
+                <button
+                  type="button"
+                  data-testid="row-layout-to-main"
+                  aria-label={`${item.name} 본문으로`}
+                  disabled={busy}
+                  onClick={() => relocate(item, 'main', 'row-layout-lower')}
+                  className={SMALL_BUTTON}
+                >
+                  본문
+                </button>
+                {lowerButton(item)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div data-drop-list="group" className={`${ZONE} ${over?.list === 'group' && over.allowed ? 'ring-2 ring-blue-500/40' : ''}`}>
+        <h3 className={HEADING}>속성 묶음</h3>
+        <ul className="flex flex-col" data-testid="row-layout-group">
         {itemsOf(lists.group).map((item, i) => (
-          <li key={item.id} data-testid="row-layout-item" data-property-id={item.id} data-visible={item.display !== 'never'} data-display={item.display} className={ROW}>
+          <li key={item.id} data-testid="row-layout-item" data-drag-id={item.id} data-property-id={item.id} data-visible={item.display !== 'never'} data-display={item.display} className={rowClass(item.id)}>
+            {handle(item.id)}
             {label(item)}
             {orderButtons('group', item, i)}
             <button
@@ -368,7 +428,7 @@ export function RowLayoutEditor(props: {
               // 꺼진 단추는 마우스를 올려도 아무 말이 없다 — 까닭은 아래의 안내 줄이 말한다(`title` 은 덤이다).
               title={full ? PIN_FULL : undefined}
               disabled={busy || full}
-              onClick={() => relocate(item, 'group', 'pinned', 'row-layout-unpin')}
+              onClick={() => relocate(item, 'pinned', 'row-layout-unpin')}
               className={SMALL_BUTTON}
             >
               고정
@@ -378,12 +438,12 @@ export function RowLayoutEditor(props: {
               data-testid="row-layout-raise"
               aria-label={`${item.name} 본문 모듈로 올리기`}
               disabled={busy}
-              onClick={() => relocate(item, 'group', 'main', 'row-layout-lower')}
+              onClick={() => relocate(item, 'main', 'row-layout-lower')}
               className={SMALL_BUTTON}
             >
               본문
             </button>
-            {toPanelButton(item, 'group')}
+            {toPanelButton(item)}
             <select
               data-testid="row-layout-visibility"
               aria-label={`${item.name} 표시 — ${DISPLAY_LABEL[item.display]}`}
@@ -400,7 +460,8 @@ export function RowLayoutEditor(props: {
             </select>
           </li>
         ))}
-      </ul>
+        </ul>
+      </div>
       {full && (
         <p data-testid="row-layout-pin-full" className="px-1 text-xs text-neutral-500">
           {PIN_FULL}. 더 고정하려면 먼저 하나를 푸세요.
