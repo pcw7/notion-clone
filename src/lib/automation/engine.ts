@@ -23,6 +23,8 @@
  *   ⑪ 페이지 · 주소 열기(정본 [보강 BO-1]) — 아무것도 바꾸지 않고 단계의 `open` 으로 무엇을 열지 돌려준다(화면이 연다). 페이지는 누른 사람이
  *     지금 볼 수 있어야 하고, "방금 만든 페이지"는 이 실행에서 앞의 `add_page_to` 가 만든 마지막 행이다. 실행 기록에는 주소를 남기지 않는다.
  *   ⑫ 실행 전에 묻기(정본 [보강 CQ-1]) — 묻는 것은 누르는 길이 실행 전에 한다(`confirmation.ts`). 여기서는 아무것도 하지 않는다.
+ *   ⑬ 조건에 맞는 행 고치기(정본 [보강 EP-1]) — 실행하는 사람이 볼 수 있는 행만 · 조건이 지금 스키마에 맞지 않으면 아무 행도 안 고친다 ·
+ *     200행까지 · 고칠 수 없는 행은 건너뛰고 센다.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -59,6 +61,7 @@ import {
   NOTIFY_SLOT,
   type ActionCell,
   type ActionType,
+  type EditPagesInConfig,
   type InsertBlocksConfig,
   type OpenTarget,
   type SendNotificationConfig,
@@ -70,6 +73,9 @@ import { remapBody } from '../block/duplicate-remap.ts'
 import { containerFor } from '../editor/pm-adapter.ts'
 import { findContainerById } from '../editor/pm-blocks.ts'
 import { openTargetOf } from './open-target.ts'
+import { pickRows } from './edit-rows.ts'
+import { lockTargets } from '../database/row-bulk.ts'
+import { todayIn } from '../database/date-group.ts'
 import type { WriteOrigin } from './trigger-route.ts'
 
 export type StepStatus = 'done' | 'skipped' | 'failed'
@@ -84,6 +90,8 @@ export type Step = {
   readonly deliveryId?: string
   /** `send_notification` 이 알린 사람 수 · 100명을 넘어 뺀 수(⑩ — 사람의 id 는 적지 않는다). */
   readonly notified?: number
+  /** `edit_pages_in` 이 고친 행 수 — 고칠 수 없어 건너뛴 수는 `omitted`(행의 id · 제목은 적지 않는다 · EP-1). */
+  readonly edited?: number
   readonly omitted?: number
   /** `open_page_or_url` 이 열 곳(⑪) — 화면이 답을 받은 뒤 연다. */
   readonly open?: OpenStep
@@ -104,6 +112,8 @@ export type RunContext = {
   readonly actorUserId?: string | null
   /** 시각 트리거(AE-1) — 일하는 행이 없고 `triggerPageId` 는 데이터베이스 자신이다. 행의 값을 읽는 액션은 저장할 때 막는다. */
   readonly noRow?: boolean
+  /** 상대 날짜 조건의 "오늘" 을 정하는 시간대(EP-1) — 버튼은 누른 사람의 것 · DB automation 은 저장한 사람의 것. 없으면 UTC. */
+  readonly timeZone?: string
 }
 
 /**
@@ -144,7 +154,7 @@ class RunFailed extends Error {
 const SKIPPABLE: ReadonlySet<string> = new Set(['forbidden', 'not_found', 'locked'])
 
 /** 액션의 결과 — 만든 행 · 쌓은 배달이 있으면 그 id. */
-type Done = { readonly pageId?: string; readonly deliveryId?: string; readonly notified?: number; readonly omitted?: number; readonly open?: OpenStep }
+type Done = { readonly pageId?: string; readonly deliveryId?: string; readonly notified?: number; readonly edited?: number; readonly omitted?: number; readonly open?: OpenStep }
 
 /** 실행 하나의 자리 — 쓰기의 출처 · 실행 기록 · automation(배달이 싣는다) · 시작 시각(동적 값 "지금"). */
 type RunEnv = {
@@ -266,6 +276,38 @@ async function resolveCells(
 
 const rejected = (reason: string): never => {
   throw SKIPPABLE.has(reason) ? new StepSkipped(reason) : new StepFailed(reason)
+}
+
+/**
+ * 조건에 맞는 행들의 셀을 바꾼다(EP-1 · 정본 [보강 EP-1]). 고르는 것 · 조건의 검사는 `edit-rows.ts`. 고칠 수 없는 행은 건너뛰고 센다 —
+ * `updateCellsIn` 의 그 거절은 쓰기 전에 나므로 행마다의 세이브포인트가 없다(쓰기 뒤의 거절은 `shift_forbidden` 뿐이고 실행 전체가 되돌아간다).
+ */
+async function editRows(tx: Tx, ctx: SessionContext, config: EditPagesInConfig, context: RunContext, env: RunEnv): Promise<Done> {
+  const now = new Date(env.startedAt)
+  const picked = await pickRows(tx, ctx, config, {
+    currentPageId: context.noRow === true ? null : context.triggerPageId,
+    today: todayIn(context.timeZone ?? 'UTC', now),
+    now,
+  })
+  if (!picked.ok) return rejected(picked.reason)
+  if (picked.ids.length === 0) return { edited: 0 }
+  // 값 슬롯의 원본은 일하는 행이지 고치는 행이 아니다 — 한 번만 푼다
+  const cells = await resolveCells(tx, ctx, config.cells, context, env, config.dataSourceId)
+  // 잠금은 표의 여러 행 명령과 같은 길(id 순)
+  const targets = await lockTargets(tx, ctx, config.dataSourceId, picked.ids)
+  if ('ok' in targets) return rejected(targets.reason)
+  const selected = new Set(picked.ids)
+  let edited = 0
+  let omitted = 0
+  for (const target of targets) {
+    if (target.lifecycle !== 'live') continue
+    const result = await updateCellsIn(tx, ctx, target.id, { cells, filledBy: 'automation', origin: env.origin, shiftExclude: selected })
+    if (result.ok) edited += 1
+    else if (SKIPPABLE.has(result.reason)) omitted += 1
+    else return rejected(result.reason)
+  }
+  if (edited === 0 && omitted > 0) throw new StepSkipped('forbidden')
+  return omitted > 0 ? { edited, omitted } : { edited }
 }
 
 /**
@@ -485,6 +527,8 @@ async function execute(tx: Tx, ctx: SessionContext, action: StoredAction, contex
       return sendNotification(tx, ctx, action.config, context, env)
     case 'open_page_or_url':
       return openStep(tx, ctx, action.config.target, env)
+    case 'edit_pages_in':
+      return editRows(tx, ctx, action.config, context, env)
     case 'show_confirmation':
       // 묻는 일은 실행 전에 끝났다(`confirmation.ts`) — 단계 번호가 어긋나지 않게 성공으로 남긴다. 답할 사람이 없는 DB automation 은 건너뛴다
       if (env.kind === 'db_automation') throw new StepSkipped('unsupported')
@@ -539,6 +583,17 @@ export async function runAutomation(
       // ① 멱등 — 같은 키가 커밋돼 있으면(또는 커밋을 기다린 뒤) 넣지 못한다
       if ((await record(tx, 'running', [])).length === 0) return duplicateOf(tx, ctx.workspaceId, input.automationId, input.idempotencyKey)
 
+      // 조건으로 고칠 표는 어떤 쓰기보다 먼저 한 번에(id 순) 쥔다(EP-1) — 검사와 고르기 사이에 속성이 지워지면 전부가 골라지고, 앞 단계가 칸을
+      // 쓴 뒤에 쥐면 타입 바꾸기와 교착한다. 스키마 명령(`lockSchema` 의 `FOR UPDATE`)만 기다리고 행 추가의 `FOR NO KEY UPDATE` 는 막지 않는다.
+      const edited = input.actions.flatMap((a) => (a.type === 'edit_pages_in' ? [a.config.dataSourceId] : []))
+      if (edited.length > 0) {
+        await tx.query(
+          `SELECT 1 FROM data_source ds JOIN block b ON b.id = ds.owner_database_id
+            WHERE b.workspace_id = $1 AND ds.id = ANY($2::uuid[]) ORDER BY ds.id FOR KEY SHARE OF ds`,
+          [ctx.workspaceId, edited],
+        )
+      }
+
       const steps: Step[] = []
       let createdPageId: string | undefined
       for (const [index, action] of input.actions.entries()) {
@@ -552,6 +607,7 @@ export async function runAutomation(
             ...(done.pageId === undefined ? {} : { pageId: done.pageId }),
             ...(done.deliveryId === undefined ? {} : { deliveryId: done.deliveryId }),
             ...(done.notified === undefined ? {} : { notified: done.notified }),
+            ...(done.edited === undefined ? {} : { edited: done.edited }),
             ...(done.omitted === undefined ? {} : { omitted: done.omitted }),
             ...(done.open === undefined ? {} : { open: done.open }),
           })

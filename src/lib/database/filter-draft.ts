@@ -43,6 +43,7 @@ import {
   MAX_FILTER_DEPTH,
   MAX_FILTER_GROUP_ITEMS,
   MAX_SORT_KEYS,
+  isCurrentPageNode,
   isGroup,
   isMeNode,
   isStatusGroupOperator,
@@ -284,6 +285,8 @@ export function withOperator(
   if (type === 'status' && isStatusGroupOperator(rule.operator) !== isStatusGroupOperator(operator)) {
     return { property_id: rule.property_id, operator }
   }
+  // "이 페이지"(EP-1)는 "포함"에만 선다
+  if (isCurrentPageNode(rule.value) && operator !== 'contains') return { property_id: rule.property_id, operator }
   return { ...rule, operator }
 }
 
@@ -298,6 +301,7 @@ export type RowTitleMap = Readonly<Record<string, string | null>>
 
 /** relation 필터 값(행 id)의 이름 — 칩과 값 고르개의 단추가 같은 말을 쓴다. 지워진 행의 규칙도 남는다(지운 옵션과 같은 태도 · F-03-17). */
 export function rowTitleLabel(id: unknown, titles: RowTitleMap): string {
+  if (isCurrentPageNode(id)) return '이 페이지'
   if (typeof id !== 'string' || !Object.hasOwn(titles, id)) return '지워진 행'
   const title = titles[id]
   return title === null || title === undefined ? '볼 수 없는 행' : title === '' ? '제목 없음' : title

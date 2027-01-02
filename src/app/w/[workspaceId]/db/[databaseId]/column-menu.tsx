@@ -367,7 +367,7 @@ export function ColumnMenu({
             items[next]?.focus()
           }}
           className={`flex ${
-            step === 'formula' || step === 'autofill' || step === 'description' ? 'w-80' : step === 'button' ? 'w-96' : step === 'date-format' ? 'w-64' : 'w-56'
+            step === 'formula' || step === 'autofill' || step === 'description' ? 'w-80' : step === 'button' ? 'w-96 max-w-[calc(100vw-1rem)]' : step === 'date-format' ? 'w-64' : 'w-56'
           } flex-col popover-surface p-1 text-left text-sm font-normal text-neutral-800 dark:text-neutral-100`}
         >
           {step === 'menu' && (

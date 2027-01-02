@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
+import { CURRENT_PAGE_NODE, isCurrentPageNode } from '@/lib/database/filter'
 import { rowTitleLabel, type RowTitleMap } from '@/lib/database/filter-draft'
 import { isStaleList, useHeldEnter } from '@/lib/ui/picker-enter'
 import * as api from './table-api'
@@ -31,7 +32,10 @@ export function RelationValue({
   className,
   onKnown,
   onChange,
+  currentPage = false,
 }: {
+  /** 후보 맨 위에 "이 페이지"(일하는 행)를 세운다(EP-1). */
+  currentPage?: boolean
   workspaceId: string
   /** 규칙이 걸린 표 — 후보는 이 표의 relation 속성이 가리키는 표에서 온다. */
   dataSourceId: string
@@ -46,6 +50,7 @@ export function RelationValue({
 }) {
   const [open, setOpen] = useState(false)
   const id = typeof value === 'string' && value !== '' ? value : null
+  const isCurrent = isCurrentPageNode(value)
 
   return (
     <ValuePopover open={open} onClose={() => setOpen(false)}>
@@ -59,7 +64,7 @@ export function RelationValue({
         onClick={() => setOpen((current) => !current)}
         className={`${className} text-left`}
       >
-        {id === null ? '행 선택…' : rowTitleLabel(id, titles)}
+        {isCurrent ? '이 페이지' : id === null ? '행 선택…' : rowTitleLabel(id, titles)}
       </button>
       {open && (
         <RowPicker
@@ -67,6 +72,7 @@ export function RelationValue({
           dataSourceId={dataSourceId}
           propertyId={propertyId}
           current={id}
+          currentPage={currentPage ? { picked: isCurrent, onPick: () => { onChange(isCurrent ? undefined : CURRENT_PAGE_NODE); setOpen(false) } } : null}
           onPick={(row) => {
             onKnown({ [row.id]: row.title })
             // 한 행 — 다른 행이면 그것으로 · 고른 행을 다시 고르면 비운다
@@ -84,12 +90,14 @@ function RowPicker({
   dataSourceId,
   propertyId,
   current,
+  currentPage,
   onPick,
 }: {
   workspaceId: string
   dataSourceId: string
   propertyId: string
   current: string | null
+  currentPage: { readonly picked: boolean; readonly onPick: () => void } | null
   onPick: (row: api.RelatedRow) => void
 }) {
   const [query, setQuery] = useState('')
@@ -156,6 +164,21 @@ function RowPicker({
           autoComplete="off"
           className="mb-1 w-full rounded border border-neutral-200 bg-transparent px-2 py-1 text-sm outline-none focus:border-neutral-400 dark:border-neutral-700"
         />
+        {currentPage !== null && (
+          <button
+            type="button"
+            aria-pressed={currentPage.picked}
+            data-testid="db-filter-current-page"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={currentPage.onPick}
+            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+          >
+            <span className="w-3 text-xs text-blue-600" aria-hidden>
+              {currentPage.picked ? '✓' : ''}
+            </span>
+            이 페이지
+          </button>
+        )}
         <ul role="listbox" aria-label="행" aria-busy={isStaleList(query.trim(), found)} className="max-h-56 overflow-auto">
           {found !== null && list.length === 0 && (
             <li className="px-2 py-1.5 text-xs text-neutral-400" data-testid="db-filter-row-empty">

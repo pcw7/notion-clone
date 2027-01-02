@@ -299,6 +299,13 @@ describe('규칙 편집', () => {
     const rule = withOperator({ property_id: 'qty', operator: 'equals', value: 3 }, 'greater_than', 'number', catalog)
     assert.deepEqual(rule, { property_id: 'qty', operator: 'greater_than', value: 3 })
   })
+
+  test('★ "이 페이지"(EP-1)는 "포함"에만 선다 — 다른 연산자로 바꾸면 값을 버린다', () => {
+    const here = { property_id: 'rel', operator: 'contains', value: { $context: 'current_page' } }
+    assert.deepEqual(withOperator(here, 'does_not_contain', 'relation', catalog), { property_id: 'rel', operator: 'does_not_contain' })
+    assert.deepEqual(withOperator(here, 'contains', 'relation', catalog), here)
+    assert.equal(rowTitleLabel(here.value, {}), '이 페이지')
+  })
 })
 
 describe('describeRule — 칩의 요약', () => {

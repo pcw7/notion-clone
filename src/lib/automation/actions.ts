@@ -18,6 +18,7 @@
  * 이 파일은 **모양만** 본다(어떤 속성 · 어떤 값인가는 저장할 때 그 표의 스키마에 대어 본다 — `action-check.ts`).
  */
 
+import type { FilterNode } from '../database/filter.ts'
 import type { RowCell } from '../database/row.ts'
 import { normalizeLinkInput } from '../editor/format-toolbar.ts'
 import { MAX_FORMULA_LENGTH } from '../formula/formula.ts'
@@ -28,11 +29,11 @@ import { validateDoc, type EditorBlock } from '../editor/document.ts'
 import { sanitizeRichText, toPlainText, validateRichText, type RichTextRun } from '../contracts/rich-text.ts'
 
 /** 정본 CHECK 와 같은 목록. */
-export const ACTION_TYPES = ['edit_property', 'add_page_to', 'insert_blocks', 'send_webhook', 'define_variables', 'show_confirmation', 'send_notification', 'open_page_or_url'] as const
+export const ACTION_TYPES = ['edit_property', 'add_page_to', 'insert_blocks', 'send_webhook', 'define_variables', 'show_confirmation', 'send_notification', 'open_page_or_url', 'edit_pages_in'] as const
 export type ActionType = (typeof ACTION_TYPES)[number]
 
 /** 지금 실행할 수 있는 종류 — 조각마다 늘린다(5a-2 `add_page_to` · 5c `send_webhook` · 5d `define_variables` · 5e `insert_blocks`). */
-export const IMPLEMENTED_ACTIONS: readonly ActionType[] = ['edit_property', 'add_page_to', 'send_webhook', 'insert_blocks', 'send_notification', 'open_page_or_url', 'show_confirmation']
+export const IMPLEMENTED_ACTIONS: readonly ActionType[] = ['edit_property', 'add_page_to', 'send_webhook', 'insert_blocks', 'send_notification', 'open_page_or_url', 'show_confirmation', 'edit_pages_in']
 
 /** `open_page_or_url` 의 주소 길이 상한(정본 [보강 BO-1]). */
 export const MAX_OPEN_URL = 2000
@@ -111,6 +112,18 @@ export type AddPageToConfig = {
   readonly templateId: string | null
 }
 
+/**
+ * 조건에 맞는 행들의 셀을 바꾼다(EP-1 · 정본 [보강 EP-1]). `filter` 가 null 이면 그 표의 행 모두. `filterTypes` 는 저장할 때 서버가 적는
+ * 조건의 속성 타입이다 — 실행할 때 지금 타입과 견줘 다르면 아무것도 고치지 않는다(받는 모양에는 없다).
+ */
+export type EditPagesInConfig = {
+  readonly v: 1
+  readonly dataSourceId: string
+  readonly filter: FilterNode | null
+  readonly cells: readonly ActionCell[]
+  readonly filterTypes?: Readonly<Record<string, string>>
+}
+
 /** 받는 헤더 — 값이 null 이면 `keep` 의 같은 이름 헤더 값을 옮긴다. 이름은 소문자로 맞춘다. */
 export type WebhookHeaderInput = { readonly name: string; readonly value: string | null }
 
@@ -164,6 +177,7 @@ export type ActionInput =
   | { readonly type: 'send_notification'; readonly config: SendNotificationConfig }
   | { readonly type: 'open_page_or_url'; readonly config: OpenConfig }
   | { readonly type: 'show_confirmation'; readonly config: ConfirmConfig }
+  | { readonly type: 'edit_pages_in'; readonly config: EditPagesInConfig }
 
 /** 저장한 액션 — 엔진이 실행하는 것. */
 export type StoredAction =
@@ -174,6 +188,7 @@ export type StoredAction =
   | { readonly type: 'send_notification'; readonly config: SendNotificationConfig }
   | { readonly type: 'open_page_or_url'; readonly config: OpenConfig }
   | { readonly type: 'show_confirmation'; readonly config: ConfirmConfig }
+  | { readonly type: 'edit_pages_in'; readonly config: EditPagesInConfig }
 
 export type ActionProblem =
   | 'invalid'
@@ -267,6 +282,25 @@ function parseCellAction(type: 'edit_property' | 'add_page_to', config: Record<s
   if (typeof config.dataSourceId !== 'string' || !UUID.test(config.dataSourceId)) return 'invalid'
   if (templateId !== null && (typeof templateId !== 'string' || !UUID.test(templateId))) return 'invalid'
   return { type, config: { v: 1, dataSourceId: config.dataSourceId, cells, templateId } }
+}
+
+/**
+ * `edit_pages_in`(정본 [보강 EP-1]) — 받는 것은 `{ v, dataSourceId, filter, cells }` 뿐이고(모르는 칸 · `filter` 누락은 거절 — 빠뜨린 조건이
+ * "모든 행"이 되면 안 된다), 저장한 것만 `filterTypes` 를 갖는다. 빈 묶음 하나뿐인 조건은 null(모든 행)이다. 조건의 속성 · 값은 저장할 때
+ * 대상 표에 대어 본다(`action-check.ts`).
+ */
+function parseEditPagesIn(config: Record<string, unknown>, stored: boolean): ActionInput | ActionProblem {
+  if (!stored && Object.keys(config).some((key) => !['v', 'dataSourceId', 'filter', 'cells'].includes(key))) return 'invalid'
+  if (typeof config.dataSourceId !== 'string' || !UUID.test(config.dataSourceId)) return 'invalid'
+  if (config.filter !== null && !isRecord(config.filter)) return 'invalid'
+  const cells = parseCells(config.cells)
+  if (typeof cells === 'string') return cells
+  if (cells.length === 0) return 'empty_cells'
+  const raw = config.filter as Record<string, unknown> | null
+  const empty = raw !== null && 'op' in raw && Array.isArray(raw.children) && raw.children.length === 0
+  const filter = empty ? null : (raw as FilterNode | null)
+  const types = stored && isRecord(config.filterTypes) ? (config.filterTypes as Record<string, string>) : undefined
+  return { type: 'edit_pages_in', config: { v: 1, dataSourceId: config.dataSourceId, filter, cells, ...(types === undefined ? {} : { filterTypes: types }) } }
 }
 
 /** 보낼 속성 — 글자 id · 50개까지 · 같은 것 두 번은 안 된다. */
@@ -488,7 +522,9 @@ export function parseActions(raw: unknown): Parsed<ActionInput> {
             ? parseOpen(config)
             : type === 'show_confirmation'
               ? parseConfirm(config)
-              : parseCellAction(type as 'edit_property' | 'add_page_to', config),
+              : type === 'edit_pages_in'
+                ? parseEditPagesIn(config, false)
+                : parseCellAction(type as 'edit_property' | 'add_page_to', config),
   )
   if (!parsed.ok) return parsed
   const problem = confirmOrderProblem(parsed.actions) ?? openOrderProblem(parsed.actions)
@@ -503,6 +539,7 @@ export function parseStoredActions(raw: unknown): Parsed<StoredAction> {
     if (type === 'send_notification') return parseSendNotification(config) as StoredAction | ActionProblem
     if (type === 'open_page_or_url') return parseOpen(config) as StoredAction | ActionProblem
     if (type === 'show_confirmation') return parseConfirm(config) as StoredAction | ActionProblem
+    if (type === 'edit_pages_in') return parseEditPagesIn(config, true) as StoredAction | ActionProblem
     const parsed = parseCellAction(type as 'edit_property' | 'add_page_to', config)
     return typeof parsed === 'string' ? parsed : (parsed as StoredAction)
   })

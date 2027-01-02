@@ -140,6 +140,8 @@ export async function pressButton(
   propertyId: string,
   idempotencyKey: unknown,
   confirmed?: unknown,
+  /** 누른 사람의 시간대 — 상대 날짜 조건의 "오늘"(EP-1). */
+  timeZone?: string,
 ): Promise<ButtonResult<RunOutcome>> {
   if (typeof idempotencyKey !== 'string' || !isUuid(idempotencyKey)) return fail('invalid_key')
   if (!isUuid(rowId)) return fail('not_found')
@@ -166,7 +168,7 @@ export async function pressButton(
   const outcome = await runAutomation(ctx, {
     automationId: prepared.value.automationId,
     idempotencyKey: key,
-    context: { triggerPageId: rowId },
+    context: { triggerPageId: rowId, timeZone },
     actions: prepared.value.actions,
     kind: 'button',
   })

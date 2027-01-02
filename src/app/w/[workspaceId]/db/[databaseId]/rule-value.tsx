@@ -42,6 +42,8 @@ export function RuleValue({
     readonly propertyId: string
     readonly titles: RowTitleMap
     readonly onKnown: (known: RowTitleMap) => void
+    /** "이 페이지" 를 고를 수 있다(EP-1). */
+    readonly currentPage?: boolean
   }
   disabled: boolean
   /** `undefined` 는 "값 없음"이다 — 그 규칙은 저장 트리에서 빠진다. */
@@ -68,6 +70,7 @@ export function RuleValue({
         propertyId={relation.propertyId}
         value={value}
         titles={relation.titles}
+        currentPage={relation.currentPage}
         disabled={disabled}
         className={FIELD}
         onKnown={relation.onKnown}

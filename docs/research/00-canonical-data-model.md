@@ -10719,7 +10719,7 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 > ⑤ **연타는 한 번** — 화면이 누를 때마다 만든 uuid 를 멱등 키로 보낸다(`UNIQUE (workspace_id, idempotency_key)` — 키는 `button:{uuid}`).
 >    같은 키가 다시 오면 실행하지 않고 처음 실행의 결과를 돌려준다(08 *"클릭 연타 — 서버 멱등 토큰"*).
 > ⑥ **액션은 등록부** — `automation_action.type` 은 처음부터 상위집합으로 CHECK 한다(`edit_property` · `add_page_to` · `insert_blocks` ·
->    `send_webhook` · `define_variables` · `show_confirmation`). 5a-1 은 `edit_property`(**그 행**의 셀을 바꾼다), 5a-2 는 `add_page_to`(다른
+>    `send_webhook` · `define_variables` · `show_confirmation` · 0233 의 `edit_pages_in` — [보강 EP-1]). 5a-1 은 `edit_property`(**그 행**의 셀을 바꾼다), 5a-2 는 `add_page_to`(다른
 >    데이터 소스에 행을 더한다 · 템플릿 값이 이긴다 — 08 *"The values from the template overwrite the values from the button"*).
 >    `config` 는 판(`v: 1`)을 갖는다. 값은 지금은 **고정 값만** — 셀 쓰기 API 의 `CellValue` 그대로다(멘션 · 수식 슬롯은 5d).
 >    `automation_action.order_idx` 는 0부터의 네 자리 글자(`0000`)다 — 액션 목록은 통째로 바꿔 쓴다(부분 이동이 없다).
@@ -10997,6 +10997,27 @@ CREATE TABLE external_sync_source (            -- 구 external_binding. 정본 �
 >    실행했으면 묻지 않고 처음 결과(`duplicate`). 두 누르는 길이 함수 하나(`automation/confirmation.ts`)를 쓴다. 확인 액션의 단계는 성공이다.
 > ④ 화면은 앱 안의 확인 창(`button-confirm.ts`) — 제목은 버튼 이름 · 처음 포커스는 취소 · Esc · 바깥 누르기 · 취소는 아무 일도 없다 · 닫으면 누른
 >    단추로. 복제는 설정을 그대로 옮긴다.
+
+**[보강 EP-1] 자동화가 조건에 맞는 행들을 고친다** ⟨F-08-07 `Edit pages in` / 마이그레이션 0233 · 2027-01-02⟩
+
+> ① 액션 `edit_pages_in` — 설정 `{v:1, dataSourceId, filter, cells}`. `filter` 는 보기의 조건 트리 그대로이거나 null(그 표의 모든 행),
+>    `cells` 는 하나 이상. 값 슬롯의 상한 · 종류는 `add_page_to` 와 같고 `row_property` · `formula` 가 읽는 것은 **일하는 행**이다.
+> ② 대상은 같은 워크스페이스의 어느 표든(자기 표 포함). 저장하는 사람이 볼 수 있어야 한다(`unknown_data_source`). 조건이 대상 표의 지금
+>    스키마에 맞지 않으면 `invalid_filter`.
+> ③ "이 페이지"(`contains` + `{$context:'current_page'}`)의 페이지는 일하는 행이다(버튼 블록은 버튼이 든 페이지). 정한 시각 트리거에는
+>    일하는 행이 없어 거절한다(`needs_row`).
+> ④ 행은 **실행하는 사람의 눈**으로 고른다(버튼 = 누른 사람 · DB automation = 만든 사람의 위임) — 권한 거르기가 조건보다 먼저다. "나"는
+>    실행하는 사람, "오늘"은 값 슬롯과 같은 시간대. 템플릿 · 휴지통은 빠진다.
+> ⑤ **조건은 넓어지지 않는다** — 보기는 지워진 속성의 규칙을 빼고 거르지만 여기서는 실행 직전에 다시 검사해(고칠 표는 실행의 어떤 쓰기보다 먼저 id 순으로
+>    `FOR KEY SHARE` — 검사와 고르기 사이에 스키마가 바뀌지 않고 타입 바꾸기와 교착하지 않는다), 하나라도 어긋나면 아무 행도
+>    고치지 않고 실패한다(`invalid_filter` · 실행 전체를 되돌린다). 저장할 때 조건이 기대는 속성의 모양(타입 · 수식의 결과 타입 · 수식이 읽는
+>    속성까지)을 `filterTypes` 로 적어 두고 견준다(글 → 선택처럼 연산자 이름이 겹치는 변경은 검증만으로는 지난다). 지워진 선택지 · 상태를
+>    가리키는 규칙, 그 타입과 견줄 수 없는 값도 어긋난 것이다(`같지 않음` 이 모든 행이 된다). `filterTypes` 는 읽기 응답에 싣지 않는다.
+> ⑥ **200행까지**(`MAX_BULK_ROWS`) — 넘으면 하나도 고치지 않고 `too_many_rows`.
+> ⑦ 고른 행을 id 순으로 잠그고 행마다 셀 쓰기(`filled_by='automation'`). 고칠 수 없는 행(권한 · 잠금 · 사라짐)은 건너뛰고 수를 센다. 맞는
+>    행이 있는데 하나도 못 고치면 단계는 `skipped`(`forbidden`), 맞는 행이 없으면 `done`(0).
+> ⑧ 단계에는 `edited` · `omitted` 만 싣는다(행 id · 제목 없음).
+> ⑨ 다른 자동화를 깨우는 규칙은 그대로다 — 버튼이 고친 것은 깨우고 DB automation 이 고친 것은 깨우지 않는다.
 
 ---
 

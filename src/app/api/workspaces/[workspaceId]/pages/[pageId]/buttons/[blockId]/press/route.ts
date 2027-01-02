@@ -8,6 +8,7 @@
 
 import { readJsonBody, requireWorkspaceSession } from '@/lib/auth/route-session'
 import { buttonBlockFailureStatus, pressButtonBlock } from '@/lib/automation/button-block'
+import { resolveViewerTimeZone } from '@/lib/settings/time-zone-cookie'
 
 type Ctx = RouteContext<'/api/workspaces/[workspaceId]/pages/[pageId]/buttons/[blockId]/press'>
 
@@ -18,7 +19,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   const parsed = await readJsonBody(request)
   if (!parsed.ok) return parsed.response
   const body = typeof parsed.body === 'object' && parsed.body !== null ? (parsed.body as { idempotencyKey?: unknown; confirmed?: unknown }) : {}
-  const pressed = await pressButtonBlock(session.ctx, pageId, blockId, body.idempotencyKey, body.confirmed)
+  const pressed = await pressButtonBlock(session.ctx, pageId, blockId, body.idempotencyKey, body.confirmed, await resolveViewerTimeZone(session.ctx))
   if (!pressed.ok) {
     // 물어야 하는 버튼(CQ-1) — 실패가 아니다. 실행하지 않고 물음을 돌려준다
     if (pressed.confirm !== undefined) return Response.json({ ok: true, confirm: pressed.confirm })

@@ -54,7 +54,10 @@ export default function FilterPanel({
   add,
   onAdded,
   columnNotes,
+  currentPage = false,
 }: {
+  /** relation 의 "포함" 값에 "이 페이지" 를 고를 수 있다 — 자동화의 조건(EP-1). 보기의 필터는 받지 않는다. */
+  currentPage?: boolean
   /** 속성 이름 옆에 적는 말(대시보드의 전체 필터 — "위젯 4개 중 3개" · DG-1). */
   columnNotes?: Readonly<Record<string, string>>
   /** 열 머리의 "이 속성으로 필터"(HM-1) — 지금 조건 뒤(맨 위 묶음)에 이 속성의 초안 줄. 저장은 값을 넣거나 "적용"할 때다. */
@@ -192,7 +195,7 @@ export default function FilterPanel({
                   operator={rule.operator}
                   value={rule.value}
                   people={{ workspaceId, names, onKnown }}
-                  relation={{ workspaceId, propertyId: rule.property_id, ...relation }}
+                  relation={{ workspaceId, propertyId: rule.property_id, currentPage: currentPage && rule.operator === 'contains', ...relation }}
                   disabled={!canEdit}
                   onChange={(value) =>
                     replace(

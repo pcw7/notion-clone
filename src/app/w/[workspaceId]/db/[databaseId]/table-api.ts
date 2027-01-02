@@ -644,6 +644,9 @@ export type ButtonRun = {
     readonly status: string
     readonly reason?: string
     readonly pageId?: string
+    /** "조건에 맞는 행 고치기" 가 고친 수 · 건너뛴 수(EP-1). */
+    readonly edited?: number
+    readonly omitted?: number
     /** 버튼이 열 곳(BO-1) — `button-open.ts` 가 연다. */
     readonly open?: { readonly kind: string; readonly pageId?: string; readonly database?: boolean; readonly url?: string }
   }[]
@@ -1114,7 +1117,7 @@ export type DbAutomationRunsJson = {
     readonly origin?: string
     readonly triggerPageId: string | null
     /** `pageId` — `add_page_to` 가 만든 행(10n-74 · 제목은 `titles` 에) · `deliveryId` — 웹훅 단계의 배달. */
-    readonly steps: readonly { readonly index: number; readonly type: string; readonly status: string; readonly reason?: string; readonly pageId?: string; readonly deliveryId?: string }[]
+    readonly steps: readonly { readonly index: number; readonly type: string; readonly status: string; readonly reason?: string; readonly pageId?: string; readonly deliveryId?: string; readonly edited?: number; readonly omitted?: number }[]
   }[]
   /** 보는 사람의 권한으로 — 트리거된 행 · 만든 행(10n-74). 볼 수 없으면 null · 지워졌으면 키가 없다. */
   readonly titles: Readonly<Record<string, string | null>>

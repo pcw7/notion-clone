@@ -100,6 +100,13 @@ test('★ 저장 거절 — 이름 · 상한 · 몇 번째 트리거의 무엇 �
   assert.equal(automationProblemMessage('forbidden', undefined, undefined), null)
 })
 
+test('★ 실행 기록의 "조건에 맞는 행 고치기" — 버튼과 같은 글(EP-1)', () => {
+  const step = { index: 0, type: 'edit_pages_in' }
+  assert.equal(stepLine({ ...step, status: 'done', edited: 2 }), '1. 조건에 맞는 행 고치기 — 행 2개를 고쳤습니다')
+  assert.equal(stepLine({ ...step, status: 'done', edited: 0 }), '1. 조건에 맞는 행 고치기 — 맞는 행이 없습니다')
+  assert.match(stepLine({ ...step, status: 'failed', reason: 'too_many_rows' }), /^1\. 조건에 맞는 행 고치기 — .*\(맞는 행이 200개를 넘어 고치지 않았습니다\)$/)
+})
+
 test('★ 웹훅 배달의 상태 — 보낼 차례 · 보냄 · 실패와 HTTP 상태 · 버림', () => {
   assert.equal(deliveryLabel({ status: 'pending', lastStatus: 503 }), '보낼 차례')
   assert.equal(deliveryLabel({ status: 'sent', lastStatus: 200 }), '보냄')
