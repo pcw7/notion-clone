@@ -12,9 +12,7 @@ import type { EditorView } from '@tiptap/pm/view'
 
 import { findLinkRange, linkRangeAt, linkRefOf, type LinkRange, type LinkRef } from '@/lib/editor/link-range'
 import { textLinkOf } from '@/lib/editor/text-link-events'
-
-const OPEN_AFTER_MS = 300
-const CLOSE_AFTER_MS = 200
+import { HOVER_CLOSE_AFTER_MS, HOVER_OPEN_AFTER_MS, rectAt } from '../hover-card'
 
 export type LinkCard = {
   /** 새로 설 때마다 다르다 — 창의 상태가 처음으로 돌아간다. */
@@ -81,7 +79,7 @@ export function watchLinkHover(view: EditorView, frame: () => HTMLElement | null
     cancelOpen()
     cancelClose()
     if (card === null) return listen(false)
-    if (!card.editing) closeTimer = window.setTimeout(() => close(), CLOSE_AFTER_MS)
+    if (!card.editing) closeTimer = window.setTimeout(() => close(), HOVER_CLOSE_AFTER_MS)
   }
 
   const onKey = (event: KeyboardEvent) => {
@@ -157,10 +155,8 @@ export function watchLinkHover(view: EditorView, frame: () => HTMLElement | null
       const current = linkRangeAt(view.state.doc, view.posAtDOM(link, 0))
       if (current === null) return
       // 여러 줄에 걸친 링크는 마우스가 있는 줄에 선다
-      const rects = [...link.getClientRects()]
-      const rect = rects.find((r) => r.left <= clientX && clientX <= r.right && r.top <= clientY && clientY <= r.bottom) ?? link.getBoundingClientRect()
-      open(current, rect, false)
-    }, OPEN_AFTER_MS)
+      open(current, rectAt(link, clientX, clientY), false)
+    }, HOVER_OPEN_AFTER_MS)
   })
   view.dom.addEventListener('pointerleave', leave)
   view.dom.addEventListener('pointerdown', () => close())

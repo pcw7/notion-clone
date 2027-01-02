@@ -94,7 +94,7 @@ export function AnswerMessage({
   const settledAnswer = m.status !== null && m.status !== 'failed' && !empty && m.content !== ''
   const grounded = isGrounded(m.sources)
   return (
-    <li data-testid="ai-chat-message" data-role="assistant" data-status={m.status ?? 'streaming'} data-grounded={settledAnswer ? String(grounded) : undefined} className="flex flex-col gap-1.5">
+    <li data-testid="ai-chat-message" data-role="assistant" data-message-id={m.id} data-status={m.status ?? 'streaming'} data-grounded={settledAnswer ? String(grounded) : undefined} className="flex flex-col gap-1.5">
       {m.research !== undefined && !(m.content === '' && m.status === null) && researchSummary(m.research) !== null && (
         // 조사가 지나간 길(RS-2) — 접힌 한 줄 · 이 턴이 화면에 있는 동안만(저장하지 않는다)
         <p data-testid="ai-research-summary" className={NOTE}>
@@ -142,7 +142,9 @@ export function AnswerMessage({
                 href={chatSourceHref(workspaceId, p.source)}
                 data-testid="ai-chat-cite"
                 data-n={p.source.n}
-                title={p.source.title.trim() === '' || p.source.title === '(untitled)' ? '제목 없음' : p.source.title}
+                data-source-preview={p.source.n}
+                // `title` 이 아니다 — 브라우저의 말풍선이 구절 창(SC-1)을 덮는다
+                aria-label={sourceChipText(p.source)}
                 className="rounded px-0.5 font-medium text-blue-700 hover:bg-blue-50 hover:underline dark:text-blue-300 dark:hover:bg-blue-950"
               >
                 {p.text}
@@ -203,6 +205,7 @@ export function AnswerMessage({
                 key={s.n}
                 href={chatSourceHref(workspaceId, s)}
                 data-testid="ai-chat-source"
+                data-source-preview={s.n}
                 data-block-id={s.blockId}
                 data-page-id={s.pageId}
                 data-cited={s.cited ? 'true' : 'false'}

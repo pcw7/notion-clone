@@ -99,6 +99,7 @@ import {
   RESEARCH_PLACEHOLDER,
   RESEARCH_TOGGLE_LABEL,
 } from '@/lib/ai/research-messages'
+import { lazyPart } from '../lazy-part'
 import { AnswerMessage, BUTTON, CHIP, NOTE, SMALL, composing, type PassageSource } from './chat-message'
 import { ChatSessionList, useChatSearch } from './chat-session-list'
 import { DraftFileChips, MessageFileChips, type DraftFile, type FilePassageView } from './file-chips'
@@ -106,6 +107,9 @@ import { PageFilePicker, type PickedPageFile } from './page-file-picker'
 import { PagePicker, type PickedPage } from './page-picker'
 import { ScopePicker } from './scope-picker'
 import { SkillPicker, type PickedSkill } from './skill-picker'
+
+/** 출처에 올려놓는 창(SC-1) — 출처가 있는 답이 화면에 올 때 늦게 받는다. */
+const SourcePreviewLazy = lazyPart(() => import('./source-preview').then((m) => m.SourcePreview))
 
 const PRIMARY = 'rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-40'
 const SAVE_PRIMARY = 'rounded bg-blue-600 px-2 py-0.5 text-xs text-white hover:bg-blue-700 disabled:opacity-40'
@@ -760,6 +764,10 @@ export function ChatView({
             )}
           </ol>
         </div>
+        {messages.some((m) => m.sources.length > 0) && (
+          // 대화가 바뀌면 창도 받아 둔 구절도 버린다
+          <SourcePreviewLazy key={sessionId ?? ''} workspaceId={workspaceId} rootRef={threadRef} messages={messages} />
+        )}
 
         {/* 입력 — 범위(출처 여러 개 — QA-4: 워크스페이스 전체 · 팀스페이스 · 페이지(하위 포함)) · `@` 페이지(QA-1) · 파일(FI-1 — 📎 · 끌어 놓기) ·
             질문 · 보내기 / 멈추기 */}
