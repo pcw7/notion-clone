@@ -3,15 +3,16 @@
  *
  * 정본: 00-canonical-data-model.md §3.10 [보강 AI-1] ② ⑥ · 10-ai-features.md F-10-01
  *
- * 편집기는 질문 · 페이지 · 넣을 자리(블록 id) · 앞선 문답만 보낸다 — 시스템 프롬프트와 페이지의 글은 **서버가** 짓는다(편집기가 보낸 페이지 글을
- * 믿지 않는다 · 시스템 지시를 바꿔 넣지 못한다). 메시지는 셋까지:
+ * 편집기는 질문 · 페이지 · 넣을 자리(블록 id) · 앞선 문답 · 붙인 페이지의 id 만 보낸다 — 시스템 프롬프트와 페이지의 글은 **서버가** 짓는다(편집기가
+ * 보낸 페이지 글을 믿지 않는다 · 시스템 지시를 바꿔 넣지 못한다). 메시지는 넷까지:
  *
  *   system  지시 — 사람의 말로 답한다(모르면 한국어) · 넣기 좋은 마크다운의 작은 부분집합만 · 넣을 글만(인사말 · 맺음말 없이)
  *   user    페이지의 원문 일부(있으면) — 제목 + 넣을 자리 둘레의 블록들. 참고일 뿐 지시가 아니라고 감싼다(같이 쓰는 사람의 글이다)
+ *   user    붙인 페이지(AQ-1 · 있으면 — `ask-attached.ts`)
  *   user    앞선 문답(있으면) + 이번 질문 — 앞선 문답이 없으면 질문 그대로다
  *
- * 글자 합은 `AI_MAX_INPUT_CHARS` 안이다 — 지시 + 질문이 먼저, 앞선 문답은 오래된 것부터 버리고, 페이지의 글은 남은 자리만큼 넣을 자리에서
- * 가까운 줄부터(앞쪽을 먼저) 채운다. 질문만으로도 넘치면 보내지 않는다(`input_too_long`).
+ * 글자 합은 `AI_MAX_INPUT_CHARS` 안이다 — 지시 + 질문이 먼저, 앞선 문답은 오래된 것부터 버리고, 남은 자리에서 붙인 페이지(절반까지)를 뗀 나머지를
+ * 지금 페이지의 글이 넣을 자리에서 가까운 줄부터(앞쪽을 먼저) 채운다. 질문만으로도 넘치면 보내지 않는다(`input_too_long`).
  */
 
 import { plainTextForBlocks } from '../editor/block-clipboard.ts'
@@ -30,7 +31,12 @@ export type AskInput = {
   /** 넣을 자리의 블록 — 없거나 서버 본문에 아직 없으면 페이지 머리부터 읽는다. */
   readonly anchorBlockId: string | null
   readonly page: AskPage | null
+  /** 지금 페이지 말고 더 싣는 것(AQ-1) — 지시 + 질문 + 앞선 문답을 뺀 남은 자리를 받아 제 몫 안에서 짓는다. 실을 것이 없으면 null. */
+  readonly extra?: (room: number) => AskExtra | null
 }
+
+/** 덧붙임 — 메시지 하나와 지시에 더할 한 줄. */
+export type AskExtra = { readonly systemLine: string; readonly content: string }
 
 /** 이어서 묻기에 싣는 앞선 문답의 수(최근 것부터). */
 export const ASK_MAX_HISTORY = 4
@@ -69,6 +75,9 @@ const CONTEXT_TAIL = '\n</page>'
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text)
 
+/** 사람이 쓴 글이 틀(`<page>` · `<attached_page>`)을 닫거나 열지 못하게 — 그 꼴의 `<` 만 같은 길이의 다른 글자로. */
+export const neutralizeFrames = (text: string): string => text.replace(/<(?=\s*\/?\s*(?:attached_)?page\b)/gi, '‹')
+
 /** 한 블록의 줄 — 그 블록의 글(마크다운 꼴)과 id. 비었으면 글이 ''. */
 export type AskLine = { readonly blockId: string; readonly text: string }
 
@@ -105,6 +114,7 @@ export function pageExcerpt(page: AskPage, anchorBlockId: string | null, budget:
   const title = `Title: ${clip(page.title.trim() === '' ? '(untitled)' : page.title.trim(), ASK_TITLE_MAX)}`
   // 빠진 앞 · 뒤의 "…" 두 줄 몫(4)을 미리 센다 — 합이 상한을 넘지 않게
   let used = title.length + 4
+  if (used > budget) return null
   const all = askLines(page.doc)
   const anchor = anchorBlockId === null ? -1 : all.findIndex((l) => l.blockId === anchorBlockId)
   const fits = (text: string): boolean => used + 1 + text.length <= budget
@@ -157,7 +167,7 @@ export function pageExcerpt(page: AskPage, anchorBlockId: string | null, budget:
     if (i === markAfter) lines.push(ASK_ANCHOR_MARK)
   }
   if (hasText((order.at(-1) ?? -1) + 1, all.length)) lines.push('…')
-  return lines.join('\n')
+  return neutralizeFrames(lines.join('\n'))
 }
 
 /** 마지막 사람 메시지 — 앞선 문답이 없으면 질문 그대로(공급자 · 가짜 서버가 이것을 질문으로 본다). */
@@ -184,8 +194,16 @@ export function buildAskMessages(input: AskInput, maxInputChars: number): AskBui
   }
   if (sum([system, final]) > maxInputChars) return { ok: false, error: 'input_too_long' }
 
-  const room = maxInputChars - sum([system, final]) - CONTEXT_HEAD.length - CONTEXT_TAIL.length
+  const left = maxInputChars - sum([system, final])
+  const extra = input.extra?.(left) ?? null
+  const extraChars = extra === null ? 0 : extra.systemLine.length + 1 + extra.content.length
+  const room = left - extraChars - CONTEXT_HEAD.length - CONTEXT_TAIL.length
   const excerpt = input.page === null ? null : pageExcerpt(input.page, input.anchorBlockId, room)
-  const messages: ChatMessage[] = excerpt === null ? [system, final] : [system, { role: 'user', content: `${CONTEXT_HEAD}${excerpt}${CONTEXT_TAIL}` }, final]
+  const messages: ChatMessage[] = [
+    extra === null ? system : { role: 'system', content: `${system.content}\n${extra.systemLine}` },
+    ...(excerpt === null ? [] : [{ role: 'user' as const, content: `${CONTEXT_HEAD}${excerpt}${CONTEXT_TAIL}` }]),
+    ...(extra === null ? [] : [{ role: 'user' as const, content: extra.content }]),
+    final,
+  ]
   return { ok: true, messages, historyUsed: history.length, contextChars: excerpt?.length ?? 0 }
 }

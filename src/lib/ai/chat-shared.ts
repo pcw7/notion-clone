@@ -281,6 +281,14 @@ export function chatScopeBadge(scope: ChatScope): string | null {
   return n === 0 ? null : `출처 ${n}개`
 }
 
+/**
+ * 입력칸에 방금 친 `@`(낱말 머리 · 끝에 친 것)인가 — 그러면 그 글자를 뺀 글, 아니면 null. 대화와 묻기 창(AQ-1)이 `@` 페이지 고르개를 여는 판정.
+ */
+export function textBeforeTypedAt(previous: string, next: string): string | null {
+  const typed = next.length === previous.length + 1 && next.endsWith('@') && (next.length === 1 || /\s/.test(next.at(-2)!))
+  return typed ? next.slice(0, -1) : null
+}
+
 /** `@` 페이지를 읽는다 — 없으면 빈 배열 · uuid 셋까지(겹치면 하나) · 모양이 틀리면 null. */
 export function parseChatMentions(raw: unknown): string[] | null {
   if (raw === undefined || raw === null) return []

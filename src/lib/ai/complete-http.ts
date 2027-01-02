@@ -18,7 +18,8 @@
  *   event: error   data: {"error":"ai_provider_failed","reason":"rate_limited|provider_error|timeout|network"}   도중의 실패(셈에서 빠진다)
  *
  * 묻기(`ask` · AI-2)는 게이트를 지난 뒤 그 페이지의 원문을 읽어 서버가 프롬프트를 짓는다(`ask-context.ts` · `ask-prompt.ts`) — 읽을 수 없는
- * 페이지면 404 `not_found`(예약은 `failed`).
+ * 페이지면 404 `not_found`(예약은 `failed`). 붙인 페이지(`mentions` · AQ-1)도 같은 읽기(`readAskPage`)로 읽는데, 볼 수 없거나 사라진 것은 404 가
+ * 아니라 **빼고** 답한다 — 그 수만 `done` 의 `skippedPages` 로 알린다(0 이면 싣지 않는다 · id · 제목은 싣지 않는다).
  *
  * 고치기(`edit` · AI-3)는 요청을 읽을 때 프리셋의 고정 틀로 메시지를 다 짓는다(`edit-prompt.ts` — 고른 글은 편집기의 것). 게이트가 그 페이지를
  * 고칠 수 있는지 본다 — 보기 · 코멘트 · 제안만 · 잠긴 페이지는 403 `cannot_edit`(예약하지 않는다 · 세지 않는다). 이어 쓰기(KW-1)도 같은 길이고
@@ -29,6 +30,7 @@
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
+import { attachedPagesExtra } from './ask-attached.ts'
 import { readAskPage, readPageTitle } from './ask-context.ts'
 import { buildAskMessages, type AskPage } from './ask-prompt.ts'
 import { buildEditMessages } from './edit-prompt.ts'
@@ -72,6 +74,7 @@ export async function aiCompleteResponse(
   // 읽는다(스위치 · 사람 · 권한이 먼저) — 읽지 못하면 그 예약은 셈에서 뺀다(받은 답이 없다)
   let messages = parsed.value.messages
   const ask = parsed.value.ask
+  let skippedPages = 0
   if (ask !== null) {
     let page: AskPage | null = null
     try {
@@ -84,7 +87,21 @@ export async function aiCompleteResponse(
       await finish('failed', null)
       return Response.json({ ok: false, error: 'not_found' }, { status: aiFailureStatus('not_found') })
     }
-    const built = buildAskMessages({ question: ask.question, history: ask.history, anchorBlockId: ask.blockId, page }, config.maxInputChars)
+    // 붙인 페이지(AQ-1) — 지금 페이지 자신은 이미 들어간다. 볼 수 없거나 사라진 것은 빼고 수만 센다
+    const attached: AskPage[] = []
+    try {
+      for (const id of ask.mentions ?? []) {
+        if (id === parsed.value.pageId) continue
+        const found = await readAskPage(ctx, id)
+        if (found === null) skippedPages += 1
+        else attached.push(found)
+      }
+    } catch (e) {
+      await finish('failed', null)
+      throw e
+    }
+    const extra = attached.length > 0 ? attachedPagesExtra(attached, ask.question) : undefined
+    const built = buildAskMessages({ question: ask.question, history: ask.history, anchorBlockId: ask.blockId, page, extra }, config.maxInputChars)
     if (built.ok) messages = built.messages
   }
 
@@ -119,7 +136,7 @@ export async function aiCompleteResponse(
       await pumpAnswer(events, cap, answer, write)
       await finish('completed', answer.usage)
       const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
-      write('done', { status: 'completed', truncated: answer.truncated, usage: answer.usage, remaining: quota?.remaining ?? null, quota })
+      write('done', { status: 'completed', truncated: answer.truncated, usage: answer.usage, remaining: quota?.remaining ?? null, quota, ...(skippedPages > 0 ? { skippedPages } : {}) })
     } catch (e) {
       const failure = failureOf(e)
       if (failure.reason === 'aborted') {

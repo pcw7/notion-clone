@@ -345,6 +345,49 @@ describe('⑥ 묻기(AI-2 · F-10-01) — 서버가 프롬프트를 짓는다', 
     assert.equal(fake.requests.length, before, '공급자를 부르지 않았다')
     assert.equal(await counted(ws), 0, '세지 않는다')
   })
+
+  test('★ 붙인 페이지(AQ-1) — 볼 수 있는 것만 서버가 읽어 싣는다 · 못 보는 · 휴지통 · 다른 워크스페이스는 빼고 수만 알린다 · 지금 페이지 자신은 두 번 싣지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, owner } = await aiWorkspace()
+    const member = await joinAs(ws, await createUser('붙이기의 멤버'), 'member')
+    const other = await aiWorkspace()
+    const make = async (who: Actor, title: string, text: string, extra: { privateTop?: boolean } = {}) => {
+      const id = (await createPage(who.ctx, { ...extra, title: titleFromPlainText(title) })).id
+      const saved = await savePageBody(who.ctx, id, { blocks: [{ id: randomUUID(), type: 'paragraph', title: [textRun(text)], properties: {}, format: {}, children: [] }] })
+      assert.ok(saved.ok, JSON.stringify(saved))
+      return id
+    }
+    const here = await make(owner, '지금 페이지', '지금의 글')
+    const seen = await make(owner, '보이는 회의록', '보이는 결정 사항')
+    const secret = await make(owner, '비밀 회의록', '비밀의 결정 사항', { privateTop: true })
+    const gone = await make(owner, '버린 회의록', '버린 결정 사항')
+    await trashPage(owner.ctx, gone)
+    const foreign = await make(other.owner, '남의 회의록', '남의 결정 사항')
+
+    const ask = async (mentions: string[]) => {
+      const res = await call(member, { feature: 'ask', prompt: '요약해 줘', pageId: here, mentions })
+      assert.equal(res.status, 200)
+      const done = JSON.parse((await events(res)).at(-1)!.data) as Record<string, unknown>
+      return { done, messages: fake.requests.at(-1)!.body.messages as Sent }
+    }
+    const first = await ask([seen, secret, here])
+    const text = JSON.stringify(first.messages)
+    assert.ok(text.includes('보이는 결정 사항') && text.includes('보이는 회의록'), text)
+    assert.ok(!text.includes('비밀'), '못 보는 페이지의 글 · 제목이 가지 않는다')
+    assert.equal(text.split('지금의 글').length - 1, 1, '지금 페이지는 한 번만')
+    assert.equal(first.done.skippedPages, 1)
+    assert.ok(!JSON.stringify(first.done).includes(secret), 'id 를 싣지 않는다')
+
+    const second = await ask([gone, foreign, secret])
+    assert.equal(second.done.skippedPages, 3)
+    assert.ok(!/버린|남의|비밀/.test(JSON.stringify(second.messages)))
+    assert.deepEqual(second.messages.map((m) => m.role), ['system', 'user', 'user'], '읽은 것이 없으면 붙인 메시지가 없다')
+    assert.equal(second.messages[0]!.content, ASK_SYSTEM_PROMPT)
+
+    const none = await ask([seen])
+    assert.ok(!('skippedPages' in none.done), '0 이면 싣지 않는다')
+    assert.equal(await counted(ws), 3, '셋 다 응답 하나씩')
+  })
 })
 
 describe('⑦ 고치기(AI-3 · F-10-02) — 서버의 고정 지시 · 고칠 수 있는 사람만', () => {

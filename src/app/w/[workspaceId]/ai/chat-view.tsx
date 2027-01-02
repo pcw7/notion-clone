@@ -81,6 +81,7 @@ import {
   chatScopeItems,
   chatScopeOfPicks,
   isChatImageFormat,
+  textBeforeTypedAt,
   viewableScopePicks,
   type ChatAttachmentView,
   type ChatFeedback,
@@ -584,9 +585,9 @@ export function ChatView({
 
   /** 입력의 `@`(낱말 머리 · 끝에 친 것)는 `@` 페이지 고르개를 연다 — 그 글자는 지운다. */
   const onInputChange = (value: string) => {
-    const typedAt = value.length === input.length + 1 && value.endsWith('@') && (value.length === 1 || /\s/.test(value.at(-2)!))
-    if (typedAt && mentions.length < CHAT_MENTIONS_MAX) {
-      setInput(value.slice(0, -1))
+    const beforeAt = textBeforeTypedAt(input, value)
+    if (beforeAt !== null && mentions.length < CHAT_MENTIONS_MAX) {
+      setInput(beforeAt)
       setPicking(false)
       setMentionPicking(true)
       return

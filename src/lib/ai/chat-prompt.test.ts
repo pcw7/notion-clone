@@ -64,6 +64,7 @@ import {
   normalizeChatTitle,
   parseChatFeedback,
   parseChatMentions,
+  textBeforeTypedAt,
   parseChatScope,
   readChatSources,
 } from './chat-shared.ts'
@@ -301,6 +302,11 @@ test('★ QA ① 요청 — 팀스페이스 범위(uuid · 다른 열쇠 없음)
     assert.deepEqual(parseChatBody({ message: 'q', mentions: bad }, 6000), { ok: false, error: 'invalid_input' }, JSON.stringify(bad))
   }
   assert.deepEqual(parseChatMentions(null), [])
+  // 입력칸의 `@` 판정(대화 · 묻기 창이 함께 쓴다) — 낱말 머리에서 끝에 친 것만
+  assert.deepEqual(
+    [['', '@'], ['회의 ', '회의 @'], ['줄\n', '줄\n@'], ['a', 'a@'], ['', '@@'], ['가', '@가'], ['', '붙여 @'], ['@', '@']].map(([a, z]) => textBeforeTypedAt(a!, z!)),
+    ['', '회의 ', '줄\n', null, null, null, null, null],
+  )
   assert.deepEqual([parseChatFeedback('up'), parseChatFeedback('down'), parseChatFeedback(null), parseChatFeedback('meh'), parseChatFeedback(undefined)], ['up', 'down', null, undefined, undefined])
 })
 

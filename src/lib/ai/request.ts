@@ -13,7 +13,9 @@
  *
  * **묻기(`ask` · AI-2)는 서버가 프롬프트를 짓는다**(`ask-prompt.ts`) — `messages` 를 받지 않는다(지시를 바꿔 넣지 못한다):
  *
- *   { feature: 'ask', prompt: 질문, pageId?: uuid | null, blockId?: uuid | null, history?: [{ question, answer }, …] }
+ *   { feature: 'ask', prompt: 질문, pageId?: uuid | null, blockId?: uuid | null, history?: [{ question, answer }, …], mentions?: uuid[] }
+ *
+ * `mentions` 는 붙인 다른 페이지(AQ-1 — 대화의 `@` 와 같은 셋까지 · `parseChatMentions`). 글은 서버가 읽는다.
  *
  * `blockId` 는 넣을 자리(문맥의 창이 그 둘레다) · `history` 는 이어서 묻기의 앞선 문답(최근 `ASK_MAX_HISTORY` 개만 싣는다). 지시 + 질문만으로
  * 상한을 넘으면 `input_too_long` — 페이지의 글은 서버가 남은 자리만큼 채운다.
@@ -32,6 +34,7 @@
  */
 
 import { ASK_MAX_HISTORY, buildAskMessages, type AskTurn } from './ask-prompt.ts'
+import { parseChatMentions } from './chat-shared.ts'
 import {
   EDIT_INSTRUCTION_MAX,
   EDIT_LANGUAGE_NAME_MAX,
@@ -62,6 +65,8 @@ export type AskRequest = {
   readonly question: string
   readonly blockId: string | null
   readonly history: readonly AskTurn[]
+  /** 붙인 페이지(AQ-1) — 없으면 필드가 없다. */
+  readonly mentions?: readonly string[]
 }
 
 export type AiCompleteInput = {
@@ -93,7 +98,9 @@ function parseAsk(b: Record<string, unknown>): AskRequest | null {
     if (typeof t.question !== 'string' || t.question.trim() === '' || typeof t.answer !== 'string') return null
     history.push({ question: t.question, answer: t.answer })
   }
-  return { question: b.prompt, blockId, history: history.slice(-ASK_MAX_HISTORY) }
+  const mentions = parseChatMentions(b.mentions)
+  if (mentions === null) return null
+  return { question: b.prompt, blockId, history: history.slice(-ASK_MAX_HISTORY), ...(mentions.length > 0 ? { mentions } : {}) }
 }
 
 /** 짧은 지시 — 비지 않고 상한 안. 틀리면 null. */

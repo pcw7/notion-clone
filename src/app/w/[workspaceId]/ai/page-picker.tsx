@@ -24,6 +24,7 @@ export function PagePicker({
   onPick,
   onCancel,
   selected,
+  hidden,
   canAdd = true,
   cancelLabel = '취소',
 }: {
@@ -33,6 +34,8 @@ export function PagePicker({
   onCancel: () => void
   /** 여러 개 고르기(QA-4) — 고른 페이지 id. 주면 고른 줄에 ✓ · 누르면 넣고 빼기(부르는 쪽). */
   selected?: ReadonlySet<string>
+  /** 목록에서 뺄 페이지(AQ-1 — 지금 페이지처럼 골라도 뜻이 없는 것). */
+  hidden?: readonly string[]
   /** 더 고를 수 있는가(QA-4 — 상한이면 고르지 않은 줄이 꺼진다). */
   canAdd?: boolean
   cancelLabel?: string
@@ -42,7 +45,7 @@ export function PagePicker({
   const [query, setQuery] = useState('')
   // 목록과 그것이 어느 검색어의 답인가를 함께 둔다(FX-26)
   const [found, setFound] = useState<{ for: string; items: PickedPage[]; failed: boolean } | null>(null)
-  const pages = found?.items ?? null
+  const pages = found?.items.filter((page) => hidden?.includes(page.id) !== true) ?? null
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 

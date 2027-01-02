@@ -141,3 +141,22 @@ test('★ ④ 스트림 — 조각 · 끝(남은 수) · 도중의 오류 · 거
     ))
   assert.deepEqual(stopped, { kind: 'aborted' }, '멈추면 aborted — 받은 조각은 이미 넘겼다')
 })
+
+test('★ ⑤ 붙인 페이지(AQ-1) — 차례마다 그때의 목록 · 다시는 같은 목록 · 몸에 싣는다 · 뺀 수를 받는다', async () => {
+  let s = askReducer(initialAskState, { type: 'ask', question: '요약', mentions: ['a', 'b'] })
+  assert.deepEqual(s.mentions, ['a', 'b'])
+  s = askReducer(s, { type: 'done', seq: 1, truncated: false, quota: null, skippedPages: 1 })
+  assert.equal(s.skippedPages, 1)
+  const retried = askReducer(s, { type: 'retry' })
+  assert.deepEqual([retried.mentions, retried.skippedPages], [['a', 'b'], 0])
+  assert.deepEqual(askReducer(s, { type: 'followUp', question: '더', mentions: ['b'] }).mentions, ['b'])
+  assert.deepEqual(askReducer(s, { type: 'followUp', question: '더' }).mentions, [])
+
+  let sent: Record<string, unknown> = {}
+  const outcome = await streamAsk('ws', { pageId: 'p', blockId: 'b', question: '요약', history: [], mentions: ['a'] }, new AbortController().signal, () => undefined, async (_i, init) => {
+    sent = JSON.parse(String(init.body))
+    return sseResponse('event: done\ndata: {"truncated":false,"skippedPages":2}\n\n')
+  })
+  assert.deepEqual(sent.mentions, ['a'])
+  assert.deepEqual(outcome, { kind: 'done', truncated: false, quota: null, skippedPages: 2 })
+})

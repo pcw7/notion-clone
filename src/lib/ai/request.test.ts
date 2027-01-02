@@ -55,6 +55,20 @@ test('★ ② 묻기(AI-2) — 지시는 서버의 것 · 질문은 마지막 us
   assert.ok(heavy.ok && heavy.value.messages.at(-1)!.content === 'x'.repeat(room - 10), '넘치는 앞선 문답은 버린다')
 })
 
+test('★ ②-1 붙인 페이지(AQ-1) — uuid 셋까지 · 겹치면 하나 · 없거나 비면 필드가 없다 · 넷 · uuid 아님은 거부', () => {
+  const id = (n: number) => `${PAGE.slice(0, -1)}${n}`
+  const ok = parseAiCompleteBody({ feature: 'ask', prompt: 'x', mentions: [id(1), id(1).toUpperCase(), id(2)] }, 6000)
+  assert.ok(ok.ok)
+  assert.deepEqual(ok.value.ask?.mentions, [id(1), id(2)])
+  for (const mentions of [undefined, null, []]) {
+    const r = parseAiCompleteBody({ feature: 'ask', prompt: 'x', mentions }, 6000)
+    assert.ok(r.ok && r.value.ask !== null && !('mentions' in r.value.ask))
+  }
+  for (const mentions of [[id(1), id(2), id(3), id(4)], ['nope'], [3], 'x', {}]) {
+    assert.deepEqual(parseAiCompleteBody({ feature: 'ask', prompt: 'x', mentions }, 6000), { ok: false, error: 'invalid_input' }, JSON.stringify(mentions))
+  }
+})
+
 test('③ 거부 — 모르는 기능 · 빈 글 · assistant · user 없음 · 둘 다 · 너무 많은 메시지 · uuid 아닌 페이지 · 긴 글', () => {
   const bad = [
     null,
