@@ -161,22 +161,37 @@ export type AskState = {
   readonly failure: AskFailure | null
   readonly quota: AiQuotaView | null
   readonly truncated: boolean
+  /** 이 차례에 붙인 페이지(AQ-1) — 다시는 같은 목록을 보낸다. */
+  readonly mentions: readonly string[]
+  /** 서버가 읽지 못해 뺀 붙인 페이지의 수. */
+  readonly skippedPages: number
   /** 응답의 차례 — 늦게 온 사건을 버린다. */
   readonly seq: number
 }
 
 export type AskEvent =
-  | { readonly type: 'ask'; readonly question: string }
-  | { readonly type: 'followUp'; readonly question: string }
+  | { readonly type: 'ask'; readonly question: string; readonly mentions?: readonly string[] }
+  | { readonly type: 'followUp'; readonly question: string; readonly mentions?: readonly string[] }
   | { readonly type: 'retry' }
   | { readonly type: 'delta'; readonly seq: number; readonly text: string }
-  | { readonly type: 'done'; readonly seq: number; readonly truncated: boolean; readonly quota: AiQuotaView | null }
+  | { readonly type: 'done'; readonly seq: number; readonly truncated: boolean; readonly quota: AiQuotaView | null; readonly skippedPages?: number }
   | { readonly type: 'stopped'; readonly seq: number }
   | { readonly type: 'failed'; readonly seq: number; readonly failure: AskFailure }
 
-export const initialAskState: AskState = { phase: 'idle', question: '', answer: '', history: [], failure: null, quota: null, truncated: false, seq: 0 }
+export const initialAskState: AskState = {
+  phase: 'idle',
+  question: '',
+  answer: '',
+  history: [],
+  failure: null,
+  quota: null,
+  truncated: false,
+  mentions: [],
+  skippedPages: 0,
+  seq: 0,
+}
 
-const start = (s: AskState, question: string, history: readonly AskTurn[]): AskState => ({
+const start = (s: AskState, question: string, history: readonly AskTurn[], mentions: readonly string[] = []): AskState => ({
   ...s,
   phase: 'streaming',
   question,
@@ -184,23 +199,25 @@ const start = (s: AskState, question: string, history: readonly AskTurn[]): AskS
   history,
   failure: null,
   truncated: false,
+  mentions,
+  skippedPages: 0,
   seq: s.seq + 1,
 })
 
 export function askReducer(s: AskState, e: AskEvent): AskState {
   switch (e.type) {
     case 'ask':
-      return s.phase === 'idle' && e.question.trim() !== '' ? start(s, e.question.trim(), s.history) : s
+      return s.phase === 'idle' && e.question.trim() !== '' ? start(s, e.question.trim(), s.history, e.mentions) : s
     case 'followUp':
       if ((s.phase !== 'done' && s.phase !== 'stopped') || e.question.trim() === '') return s
-      return start(s, e.question.trim(), s.answer.trim() === '' ? s.history : [...s.history, { question: s.question, answer: s.answer }])
+      return start(s, e.question.trim(), s.answer.trim() === '' ? s.history : [...s.history, { question: s.question, answer: s.answer }], e.mentions)
     case 'retry':
-      if (s.phase === 'done' || s.phase === 'stopped' || (s.phase === 'error' && s.failure !== null && canRetry(s.failure))) return start(s, s.question, s.history)
+      if (s.phase === 'done' || s.phase === 'stopped' || (s.phase === 'error' && s.failure !== null && canRetry(s.failure))) return start(s, s.question, s.history, s.mentions)
       return s
     case 'delta':
       return s.phase === 'streaming' && e.seq === s.seq ? { ...s, answer: s.answer + e.text } : s
     case 'done':
-      return s.phase === 'streaming' && e.seq === s.seq ? { ...s, phase: 'done', truncated: e.truncated, quota: e.quota ?? s.quota } : s
+      return s.phase === 'streaming' && e.seq === s.seq ? { ...s, phase: 'done', truncated: e.truncated, quota: e.quota ?? s.quota, skippedPages: e.skippedPages ?? 0 } : s
     case 'stopped':
       return s.phase === 'streaming' && e.seq === s.seq ? { ...s, phase: 'stopped' } : s
     case 'failed':
@@ -215,10 +232,11 @@ export type AskRequestBody = {
   readonly blockId: string | null
   readonly question: string
   readonly history: readonly AskTurn[]
+  readonly mentions?: readonly string[]
 }
 
 export type AskOutcome =
-  | { readonly kind: 'done'; readonly truncated: boolean; readonly quota: AiQuotaView | null }
+  | { readonly kind: 'done'; readonly truncated: boolean; readonly quota: AiQuotaView | null; readonly skippedPages?: number }
   | { readonly kind: 'failed'; readonly failure: AskFailure }
   | { readonly kind: 'aborted' }
 
@@ -234,7 +252,8 @@ export function streamAsk(
   onDelta: (text: string) => void,
   fetchImpl: FetchLike = fetch,
 ): Promise<AskOutcome> {
-  const json = { feature: 'ask', prompt: body.question, pageId: body.pageId, blockId: body.blockId, history: body.history }
+  const mentions = body.mentions?.length ? { mentions: body.mentions } : {}
+  const json = { feature: 'ask', prompt: body.question, pageId: body.pageId, blockId: body.blockId, history: body.history, ...mentions }
   return streamAi(workspaceId, json, signal, onDelta, fetchImpl)
 }
 
@@ -257,7 +276,10 @@ export async function streamAi(
     failureOf: askFailureOf,
     onEvent: (event, data) => {
       if (event === 'delta' && typeof data.text === 'string') onDelta(data.text)
-      else if (event === 'done') return { kind: 'done', truncated: data.truncated === true, quota: (data.quota as AiQuotaView | null | undefined) ?? null }
+      else if (event === 'done') {
+        const skipped = typeof data.skippedPages === 'number' && data.skippedPages > 0 ? { skippedPages: data.skippedPages } : {}
+        return { kind: 'done', truncated: data.truncated === true, quota: (data.quota as AiQuotaView | null | undefined) ?? null, ...skipped }
+      }
       else if (event === 'error') return { kind: 'failed', failure: askFailureOf(data) }
       return undefined
     },

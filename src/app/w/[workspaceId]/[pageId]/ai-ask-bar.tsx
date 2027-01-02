@@ -13,14 +13,18 @@
  *   · 한도 · 바쁨 · 연결 — 까닭과 언제(한도는 풀릴 때까지 다시 단추가 없다)
  *   · 떠나면(이 컴포넌트가 내려가면) 흐르던 응답을 멈춘다 · 응답은 한 번에 하나(상태 기계가 두 번 누르기를 막는다)
  *   · AI 를 쓸 수 없으면(꺼짐 · 공급자 없음 · 게스트) 까닭만 — 꺼져 있으면 소유자에게 설정 → AI 로 가는 링크
+ *   · 다른 페이지 붙이기(AQ-1) — `@`(낱말 머리) · `@ 페이지` 단추 → 고르개 → 칩(셋까지). 칩은 이어서 묻기에도 남고 더하거나 뺄 수 있다. 글은
+ *     서버가 읽는다 — 읽지 못해 뺀 것은 답 아래 한 줄로 말한다
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { askFailureMessage, askReducer, canRetry, initialAskState, remainingText, streamAsk } from '@/lib/ai/ask-client'
+import { CHAT_MENTIONS_MAX, textBeforeTypedAt } from '@/lib/ai/chat-shared'
 import type { AiEntry } from '@/lib/ai/usage'
 import { aiAnswerBlocks, insertAiBlocksCommand, type AiInsertMode } from '@/lib/editor/ai-insert'
+import { PagePicker, type PickedPage } from '../ai/page-picker'
 import { AiBlockedReason, BUTTON, INPUT, PRIMARY, composing, useBoxBelow, useCloseWhenLoose, useStopOnEscape } from './ai-bar-shared'
 
 // AI 로 고치기(AI-3)의 창 — 같은 지연 로드 모듈로 받는다(`body-popups-lazy.tsx` 의 `AiEditBarLazy`)
@@ -48,6 +52,9 @@ export function AiAskBar({
   const [state, dispatch] = useReducer(askReducer, initialAskState)
   const [question, setQuestion] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
+  // 붙인 페이지(AQ-1) — 칩. 보내는 것은 id 뿐이고 차례마다 그때의 목록이 상태에 든다
+  const [mentions, setMentions] = useState<readonly PickedPage[]>([])
+  const [picking, setPicking] = useState(false)
   const box = useBoxBelow(view, frame, blockId)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -61,10 +68,9 @@ export function AiAskBar({
     const seq = state.seq
     const controller = new AbortController()
     abortRef.current = controller
-    void streamAsk(workspaceId, { pageId, blockId, question: state.question, history: state.history }, controller.signal, (text) =>
-      dispatch({ type: 'delta', seq, text }),
-    ).then((outcome) => {
-      if (outcome.kind === 'done') dispatch({ type: 'done', seq, truncated: outcome.truncated, quota: outcome.quota })
+    const body = { pageId, blockId, question: state.question, history: state.history, mentions: state.mentions }
+    void streamAsk(workspaceId, body, controller.signal, (text) => dispatch({ type: 'delta', seq, text })).then((outcome) => {
+      if (outcome.kind === 'done') dispatch({ type: 'done', seq, truncated: outcome.truncated, quota: outcome.quota, skippedPages: outcome.skippedPages })
       else if (outcome.kind === 'aborted') dispatch({ type: 'stopped', seq })
       else dispatch({ type: 'failed', seq, failure: outcome.failure })
     })
@@ -84,14 +90,35 @@ export function AiAskBar({
   }, [state.phase, placed])
 
   useStopOnEscape(state.phase === 'streaming', stop)
-  // 빈 입력창은 바깥을 누르면 닫힌다
-  useCloseWhenLoose(rootRef, !ready || (state.phase === 'idle' && question.trim() === ''), onClose)
+  // 빈 입력창(칩도 없다)은 바깥을 누르면 닫힌다
+  useCloseWhenLoose(rootRef, !ready || (state.phase === 'idle' && question.trim() === '' && mentions.length === 0), onClose)
+
+  const closePicker = () => {
+    setPicking(false)
+    inputRef.current?.focus()
+  }
+  const addMention = (p: PickedPage) => {
+    setMentions((list) => (list.some((x) => x.id === p.id) || list.length >= CHAT_MENTIONS_MAX ? list : [...list, p]))
+    closePicker()
+  }
+  const removeMention = (id: string) => {
+    setMentions((list) => list.filter((x) => x.id !== id))
+    inputRef.current?.focus() // 누른 단추가 사라진다 — 포커스가 창 밖으로 가면 Esc 를 못 받는다
+  }
+  const onQuestionChange = (value: string) => {
+    const beforeAt = textBeforeTypedAt(question, value)
+    if (beforeAt !== null && mentions.length < CHAT_MENTIONS_MAX) {
+      setQuestion(beforeAt)
+      setPicking(true)
+    } else setQuestion(value)
+  }
 
   const submit = () => {
     const q = question.trim()
     if (q === '') return
     setNotice(null)
-    dispatch(state.phase === 'idle' ? { type: 'ask', question: q } : { type: 'followUp', question: q })
+    setPicking(false)
+    dispatch({ type: state.phase === 'idle' ? 'ask' : 'followUp', question: q, mentions: mentions.map((p) => p.id) })
     setQuestion('')
   }
 
@@ -117,6 +144,7 @@ export function AiAskBar({
     e.preventDefault()
     e.stopPropagation()
     if (state.phase === 'streaming') stop()
+    else if (picking) closePicker()
     else onClose()
   }
 
@@ -211,6 +239,46 @@ export function AiAskBar({
         </p>
       )}
 
+      {ready && state.phase === 'done' && state.skippedPages > 0 && (
+        <p data-testid="ai-ask-skipped" role="status" className="text-xs text-warning">
+          붙인 페이지 {state.skippedPages}개를 읽을 수 없어 빼고 답했습니다
+        </p>
+      )}
+
+      {ready && (state.phase === 'idle' || settled) && picking && (
+        <PagePicker
+          workspaceId={workspaceId}
+          testId="ai-ask-mention-picker"
+          hidden={[pageId, ...mentions.map((p) => p.id)]}
+          onPick={addMention}
+          onCancel={closePicker}
+        />
+      )}
+
+      {ready && (state.phase === 'idle' || settled) && mentions.length > 0 && (
+        <div data-testid="ai-ask-mentions" className="flex flex-wrap items-center gap-1">
+          {mentions.map((p) => (
+            <span
+              key={p.id}
+              data-testid="ai-ask-mention"
+              data-page-id={p.id}
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded border border-neutral-300 px-1.5 py-0.5 text-xs text-neutral-700 dark:border-neutral-600 dark:text-neutral-300"
+            >
+              <span className="truncate">@{p.title.trim() || '제목 없음'}</span>
+              <button
+                type="button"
+                data-testid="ai-ask-mention-remove"
+                aria-label={`@${p.title.trim() || '제목 없음'} 빼기`}
+                className="shrink-0 px-0.5 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100"
+                onClick={() => removeMention(p.id)}
+              >
+                ✕
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
       {ready && (state.phase === 'idle' || settled) && (
         <div className="flex items-center gap-2">
           <input
@@ -219,10 +287,21 @@ export function AiAskBar({
             aria-label={state.phase === 'idle' ? 'AI 에게 물을 것' : 'AI 에게 이어서 물을 것'}
             placeholder={state.phase === 'idle' ? 'AI 에게 무엇이든 물어보세요…' : '이어서 묻기…'}
             value={question}
-            onChange={(e) => setQuestion(e.target.value)}
+            onChange={(e) => onQuestionChange(e.target.value)}
             onKeyDown={onInputKey}
             className={INPUT}
           />
+          <button
+            type="button"
+            data-testid="ai-ask-mention-add"
+            aria-expanded={picking}
+            disabled={mentions.length >= CHAT_MENTIONS_MAX}
+            title={`이번 질문에 페이지를 더합니다(${CHAT_MENTIONS_MAX}개까지)`}
+            className={`${BUTTON} shrink-0 whitespace-nowrap`}
+            onClick={() => setPicking((p) => !p)}
+          >
+            @ 페이지
+          </button>
           <button type="button" data-testid="ai-ask-submit" className={PRIMARY} disabled={question.trim() === ''} onClick={submit}>
             묻기
           </button>
