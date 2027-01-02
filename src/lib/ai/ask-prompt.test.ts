@@ -189,3 +189,14 @@ test('★ ⑨ 틀 깨기 — 본문의 </attached_page> · </page> 는 닫지 �
   assert.ok(!/<\s*\/\s*page/i.test(attached))
   assert.ok(attached.includes('<attached_page title="ab /attached_page">\n'), attached)
 })
+
+test('FX-41 — 실린 붙인 페이지의 수(extraPages) — 자리가 넉넉하면 전부 · 질문이 길면 뒤부터 빠진 만큼 준다', () => {
+  const pages = [pageOf('가', '글'), pageOf('나', '글'), pageOf('다', '글')]
+  assert.equal(withAttached('정리', pages, 6000).extraPages, 3)
+  const fixed = ASK_SYSTEM_PROMPT.length
+  const counts = [80, 400, 500, 600, 900].map((room) => withAttached('q', pages, fixed + 1 + room).extraPages)
+  assert.equal(counts[0], 0, '틀 하나도 못 들어간다')
+  assert.equal(counts.at(-1), 3)
+  assert.deepEqual(counts, [...counts].sort((a, b) => a - b))
+  assert.ok(counts.some((n) => n > 0 && n < 3), `일부만 실리는 자리가 있다: ${counts}`)
+})

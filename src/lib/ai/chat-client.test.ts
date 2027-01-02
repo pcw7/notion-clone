@@ -69,6 +69,16 @@ test('★ session → delta… → done — 대화가 먼저 서고 조각이 �
   })
 })
 
+test('FX-41 — done 의 droppedPages(자리가 없어 뺀 `@` 페이지 수)를 받는다 · 0 이거나 없으면 없다', async () => {
+  const read = async (done: Record<string, unknown>) => {
+    const res = new Response(streamOf(sse(['done', { status: 'completed', truncated: false, quota: null, sources: [], messageId: null, model: null, ...done }])), { headers: { 'content-type': 'text/event-stream' } })
+    const outcome = await streamChat('ws', { sessionId: null, message: 'q', scope: { kind: 'workspace' } }, new AbortController().signal, { onOpened: () => undefined, onDelta: () => undefined }, fakeFetch(res))
+    assert.equal(outcome.kind, 'done')
+    return outcome.kind === 'done' ? outcome.droppedPages : undefined
+  }
+  assert.deepEqual([await read({ droppedPages: 2 }), await read({ droppedPages: 0 }), await read({})], [2, undefined, undefined])
+})
+
 test('★ 조사의 단계 사건(RS-1 · event: stage)은 지금 대화 화면이 모르는 사건 — 무시하고 글 · 끝은 그대로 받는다', async () => {
   const pieces: string[] = []
   let opened = 0

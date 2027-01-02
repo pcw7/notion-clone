@@ -303,7 +303,8 @@ export async function PageContentBase({
         }
       >
         {/* 독립 창(PWA)의 뒤로 · 앞으로(NV-3) — 그 창에서만 보인다 · 경로 앞. 피크는 데이터베이스 화면의 것 */}
-        <div className="flex min-w-0 items-center gap-1">
+        {/* 좁은 화면에서는 경로가 먼저 줄어든다(FX-41) — 4rem 까지 줄고도 단추가 못 들어갈 때만 감는다. 경로는 이 칸의 폭을 보고 더 접는다 */}
+        <div className={`flex min-w-0 items-center gap-1 ${frame === 'page' ? 'max-md:@container max-md:min-w-16 max-md:flex-1 max-md:basis-0' : ''}`}>
           {frame === 'page' && <StandaloneNav />}
           {/* 경로 + 위 칸 단축키(NV-1 · F-07-12 — Ctrl/Cmd + Shift + U 가 바로 위 칸으로 · 피크는 데이터베이스 화면의 것) — 트리 신호를 따라간다(ST-5) */}
           <PageTrailNav workspaceId={workspaceId} pageId={page.id} trail={trail} upShortcut={frame === 'page'} />

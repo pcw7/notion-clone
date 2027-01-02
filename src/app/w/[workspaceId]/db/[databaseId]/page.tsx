@@ -290,9 +290,11 @@ export default async function DatabasePage({
   })
   // 지금 뷰의 첫 행(그룹이면 첫 묶음의 첫 행) — 화면이 이미 받은 것에서. 폼 · 대시보드 · 차트는 행을 그리지 않아 "행이 없다" 고 말하지 않는다
   const firstRow = screen.drawnOrder[0]
-  const noRowReason =
-    screen.form !== null || screen.isDashboard || screen.isChart
-      ? '행이 보이는 뷰(표 · 목록 등)에서 열 수 있습니다'
+  const drawsRows = screen.form === null && !screen.isDashboard && !screen.isChart
+  const noRowReason = !drawsRows
+    ? '행이 보이는 뷰(표 · 목록 등)에서 열 수 있습니다'
+    : screen.isCalendar || screen.isTimeline || screen.isMap
+      ? '지금 보이는 범위에 행이 없습니다 — 행이 보이는 곳에서 열 수 있습니다'
       : '행이 하나 있어야 미리보기를 보며 고칠 수 있습니다'
   // 오프라인으로 쓰기(OF-4) — 내보내기 정책이 막은 사람에게는 세우지 않는다(라우트가 다시 묻는다 · 페이지의 스위치와 같다)
   const offline = await mayDownloadOffline(ctx)
@@ -331,7 +333,7 @@ export default async function DatabasePage({
           <PageMenu>
             {canEditRowLayout(screen.contentAccess, screen.columns) && (
               <>
-                <RowLayoutMenuLink rowHref={firstRow === undefined ? null : `/w/${workspaceId}/${firstRow}`} reason={noRowReason} />
+                <RowLayoutMenuLink workspaceId={workspaceId} viewId={view.value.id} rowId={firstRow ?? null} reason={noRowReason} recheck={drawsRows} />
                 <PageMenuDivider />
               </>
             )}

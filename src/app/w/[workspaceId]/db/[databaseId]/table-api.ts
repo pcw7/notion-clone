@@ -40,7 +40,8 @@ import { MAX_PINNED_PROPERTIES } from '@/lib/database/limits'
 import { parseDelta, type DeltaJson } from '@/lib/database/delta-merge'
 import { VIEW_ORIGIN_HEADER, viewOrigin } from '@/lib/database/view-origin'
 
-export type ApiResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }
+/** 실패의 `status` 는 서버가 거절한 것일 때만 있다 — 없으면 연결이 끊긴 것이다. */
+export type ApiResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string; readonly status?: number }
 
 type ErrorBody = {
   error?: string
@@ -199,7 +200,7 @@ export async function call<T>(url: string, init: RequestInit, pick: (body: Recor
   try {
     const res = await fetch(url, init)
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
-    if (!res.ok) return { ok: false, message: messageOf(res.status, body as ErrorBody) }
+    if (!res.ok) return { ok: false, message: messageOf(res.status, body as ErrorBody), status: res.status }
     return { ok: true, value: pick(body ?? {}) }
   } catch {
     // ⚠ 본문의 저장 큐(F-05-04)는 여기 없다. 끊겼다고 **말한다** — 조용히 사라지지 않는다.

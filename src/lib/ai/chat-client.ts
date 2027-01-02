@@ -104,6 +104,8 @@ export type ChatOutcome =
       readonly sources: ChatSource[]
       readonly messageId: string | null
       readonly model: string | null
+      /** 글자 자리가 없어 싣지 못한 `@` 페이지의 수(FX-41). */
+      readonly droppedPages?: number
     }
   | { readonly kind: 'failed'; readonly failure: ChatFailure }
   | { readonly kind: 'aborted' }
@@ -502,6 +504,7 @@ export async function streamChat(
           sources: readChatSources(data.sources),
           messageId: typeof data.messageId === 'string' ? data.messageId : null,
           model: typeof data.model === 'string' ? data.model : null,
+          ...(typeof data.droppedPages === 'number' && data.droppedPages > 0 ? { droppedPages: data.droppedPages } : {}),
         }
       } else if (event === 'error') return { kind: 'failed', failure: askFailureOf(data) }
       return undefined

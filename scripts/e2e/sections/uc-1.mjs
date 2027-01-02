@@ -49,7 +49,7 @@ export default async function run(e2e) {
     await snap('uc1_notice_375.png')
     await send('Emulation.clearDeviceMetricsOverride')
 
-    await waitHydrated('[data-testid="db-convert-undo"]', 10000)
+    await waitSteady('[data-testid="db-convert-undo"]', 10000) // 창 크기를 되돌린 직후에는 단추가 아직 움직인다
     await clickOn('[data-testid="db-convert-undo"]')
     check('★ 안내의 "되돌리기" — 타입과 잃은 값이 돌아온다 · 안내는 되돌렸다고 말한다',
       (await waitFor(shape('텍스트', ['12', '약 3']), 10000)) && (await seen(NOTICE, '되돌렸습니다'))

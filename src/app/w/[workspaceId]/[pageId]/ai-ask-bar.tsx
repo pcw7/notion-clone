@@ -70,7 +70,7 @@ export function AiAskBar({
     abortRef.current = controller
     const body = { pageId, blockId, question: state.question, history: state.history, mentions: state.mentions }
     void streamAsk(workspaceId, body, controller.signal, (text) => dispatch({ type: 'delta', seq, text })).then((outcome) => {
-      if (outcome.kind === 'done') dispatch({ type: 'done', seq, truncated: outcome.truncated, quota: outcome.quota, skippedPages: outcome.skippedPages })
+      if (outcome.kind === 'done') dispatch({ type: 'done', seq, truncated: outcome.truncated, quota: outcome.quota, skippedPages: outcome.skippedPages, droppedPages: outcome.droppedPages })
       else if (outcome.kind === 'aborted') dispatch({ type: 'stopped', seq })
       else dispatch({ type: 'failed', seq, failure: outcome.failure })
     })
@@ -242,6 +242,11 @@ export function AiAskBar({
       {ready && state.phase === 'done' && state.skippedPages > 0 && (
         <p data-testid="ai-ask-skipped" role="status" className="text-xs text-warning">
           붙인 페이지 {state.skippedPages}개를 읽을 수 없어 빼고 답했습니다
+        </p>
+      )}
+      {ready && state.phase === 'done' && state.droppedPages > 0 && (
+        <p data-testid="ai-ask-dropped" role="status" className="text-xs text-warning">
+          질문이 길어 붙인 페이지 {state.droppedPages}개를 빼고 답했습니다
         </p>
       )}
 

@@ -364,6 +364,21 @@ test('★ QA ③ 근거 — 준 출처 중 하나라도 인용했으면 근거�
   assert.equal(isGrounded(markCited('일반 지식 [1]', [])), false, '찾은 페이지가 없었던 답')
 })
 
+test('FX-41 — `@` 페이지가 글자 자리 때문에 빠진 수 · 넉넉하면 0', () => {
+  const lines = (title: string, n: number) => page(title, ...Array.from({ length: n }, (_, k) => `${title} 알파 ${k} ${'라'.repeat(60)}`))
+  const build = (question: string, max: number) => {
+    const built = buildChatMessages(
+      { question, instructions: null, context: { mentions: [1, 2, 3].map((n) => ({ pageId: id(n), page: lines(`더한${n}`, 40) })), found: [], terms: ['알파'] }, history: [] },
+      max,
+    )
+    assert.ok(built.ok)
+    return { dropped: built.droppedPages, used: new Set(built.sources.map((s) => ('pageId' in s ? s.pageId : ''))).size }
+  }
+  assert.deepEqual(build('알파?', 100_000), { dropped: 0, used: 3 })
+  const tight = build('알'.repeat(4000), CHAT_SYSTEM_PROMPT.length + 4000 + 450)
+  assert.ok(tight.dropped > 0 && tight.used + tight.dropped === 3, JSON.stringify(tight))
+})
+
 // ── QA-2(정본 §3.10 [보강 QA-0] [QA-2]) ──────────────────────────────
 
 /** 걸린 줄 사이에 채움 줄 셋 — 앞뒤 한 줄의 창이 겹치지 않아 떨어진 구절이 된다. */

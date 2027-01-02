@@ -385,7 +385,8 @@ export function ChatView({
       settle({ id: outcome.messageId ?? answerId, status: outcome.status, sources, ...(outcome.model === null ? {} : { model: outcome.model }) })
       const left = remainingText(outcome.quota)
       const note = outcome.status === 'no_sources' ? '응답을 쓰지 않았습니다' : outcome.truncated ? '답이 길어 잘렸습니다' : null
-      setFootnote([note, left].filter((s) => s !== null).join(' · ') || null)
+      const dropped = outcome.droppedPages === undefined ? null : `질문이 길어 붙인 페이지 ${outcome.droppedPages}개를 빼고 답했습니다`
+      setFootnote([dropped, note, left].filter((s) => s !== null).join(' · ') || null)
       return
     }
     if (!openedTurn) {

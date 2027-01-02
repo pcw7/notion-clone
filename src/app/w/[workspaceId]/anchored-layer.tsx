@@ -75,10 +75,19 @@ export function AnchoredLayer({
     const anchor = positionedAncestor(placeholder)
     anchorOfLayer.set(layer, anchor)
     // 원래 자리에서 물려받던 글자 모양을 옮겨 둔다(몸으로 나가면 상속이 끊긴다)
-    const inherited = getComputedStyle(placeholder.parentElement ?? anchor)
-    for (const prop of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'color'] as const) {
-      layer.style[prop] = inherited[prop]
+    const source = placeholder.parentElement ?? anchor
+    const inherit = () => {
+      const inherited = getComputedStyle(source)
+      for (const prop of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'color'] as const) {
+        layer.style[prop] = inherited[prop]
+      }
     }
+    inherit()
+    // 옮긴 색은 값이라 테마가 바뀌면 옛 색으로 남는다(FX-41) — 시스템 테마(미디어)와 `<html data-…>`(설정 · 단축키)가 바뀔 때 다시 옮긴다
+    const scheme = window.matchMedia('(prefers-color-scheme: dark)')
+    scheme.addEventListener('change', inherit)
+    const themed = new MutationObserver(inherit)
+    themed.observe(document.documentElement, { attributes: true })
     let frame = 0
     // 쪽은 처음 잴 때 정해 쥔다 — 내용이 자랄 때마다(버튼 설정에 액션을 더하듯) 뒤집으면 자리가 튀어 누르던 것이 비켜 간다
     let side: 'below' | 'above' | undefined
@@ -112,6 +121,8 @@ export function AnchoredLayer({
       window.removeEventListener('scroll', schedule, true)
       window.removeEventListener('resize', schedule)
       observer.disconnect()
+      scheme.removeEventListener('change', inherit)
+      themed.disconnect()
       anchorOfLayer.delete(layer)
     }
   }, [align, prefer, gap, isClient])

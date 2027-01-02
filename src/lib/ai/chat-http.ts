@@ -334,6 +334,7 @@ export async function aiChatResponse(ctx: SessionContext, body: unknown, signal:
         sessionId: opened.sessionId,
         messageId,
         model: usedModel,
+        ...(build.droppedPages > 0 ? { droppedPages: build.droppedPages } : {}),
       })
     } catch (e) {
       const failure = failureOf(e)
@@ -580,6 +581,7 @@ async function researchResponse(ctx: SessionContext, a: ResearchTurn): Promise<R
           sessionId: opened.sessionId,
           messageId,
           model: second.reservation.model,
+          ...(built.droppedPages > 0 ? { droppedPages: built.droppedPages } : {}),
         })
       } catch (e) {
         const failure = failureOf(e)

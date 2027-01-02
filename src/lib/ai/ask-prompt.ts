@@ -35,8 +35,8 @@ export type AskInput = {
   readonly extra?: (room: number) => AskExtra | null
 }
 
-/** 덧붙임 — 메시지 하나와 지시에 더할 한 줄. */
-export type AskExtra = { readonly systemLine: string; readonly content: string }
+/** 덧붙임 — 메시지 하나와 지시에 더할 한 줄 · `pages` 는 그 메시지에 실린 붙인 페이지 수. */
+export type AskExtra = { readonly systemLine: string; readonly content: string; readonly pages: number }
 
 /** 이어서 묻기에 싣는 앞선 문답의 수(최근 것부터). */
 export const ASK_MAX_HISTORY = 4
@@ -178,7 +178,7 @@ export function askUserMessage(question: string, history: readonly AskTurn[]): s
 }
 
 export type AskBuild =
-  | { readonly ok: true; readonly messages: readonly ChatMessage[]; readonly historyUsed: number; readonly contextChars: number }
+  | { readonly ok: true; readonly messages: readonly ChatMessage[]; readonly historyUsed: number; readonly contextChars: number; readonly extraPages: number }
   | { readonly ok: false; readonly error: 'input_too_long' }
 
 const sum = (messages: readonly ChatMessage[]) => messages.reduce((n, m) => n + m.content.length, 0)
@@ -205,5 +205,5 @@ export function buildAskMessages(input: AskInput, maxInputChars: number): AskBui
     ...(extra === null ? [] : [{ role: 'user' as const, content: extra.content }]),
     final,
   ]
-  return { ok: true, messages, historyUsed: history.length, contextChars: excerpt?.length ?? 0 }
+  return { ok: true, messages, historyUsed: history.length, contextChars: excerpt?.length ?? 0, extraPages: extra?.pages ?? 0 }
 }

@@ -35,6 +35,7 @@ import { MAX_QUERY_PAGINATION } from '@/lib/database/limits'
 import { listColumns, type TableVariant } from '@/lib/database/list-layout'
 import { mergeReloaded } from '@/lib/database/live-rows'
 import { readRelationValue } from '@/lib/database/property-types'
+import { createReloadRetry } from '@/lib/database/reload-retry'
 import type { ViewColumn } from '@/lib/database/view-columns'
 import type { GroupChunkSync } from './group-lanes'
 import { useScreenRouter as useRouter } from './screen-router'
@@ -157,6 +158,16 @@ export function useRowSync({
     },
     [],
   )
+  /** 다시 읽기가 실패했을 때의 다시 묻기(FX-41) — 때가 되면 셈을 올려 그 렌더의 효과가 다시 읽는다. */
+  const [retryTick, setRetryTick] = useState(0)
+  const [retry] = useState(() =>
+    createReloadRetry({
+      schedule: (run, ms) => window.setTimeout(run, ms),
+      unschedule: (handle) => window.clearTimeout(handle as number),
+      run: () => setRetryTick((n) => n + 1),
+    }),
+  )
+  useEffect(() => () => retry.cancel(), [retry])
 
   /** 그 행의 자식을 조용히 읽는다(화면의 "읽는 중"을 세우지 않는다). 실패하면 null. */
   const fetchChildren = async (rowId: string): Promise<RowJson[] | null> => {
@@ -187,7 +198,12 @@ export function useRowSync({
     let calc: Calculations | undefined
     do {
       const page = await load(next)
-      if (!page.ok) return
+      if (!page.ok) {
+        // 칠하지 않는다는 뜻은 다시 묻는 읽기가 잇는다
+        if (quiet) quietWanted.current = true
+        retry.failed(page.status)
+        return
+      }
       if (first) {
         first = false
         calc = page.value.calculations
@@ -277,6 +293,7 @@ export function useRowSync({
     refresh.rollups(shownRows.map((r) => r.id))
     // 리마인더도 행에 없다 — 걸기 · 풀기 · 울림의 신호(0109)로 온 다시 읽기면 행은 그대로다(10n-17)
     refresh.reminders()
+    retry.succeeded()
     afterFullRead(ledger, before)
     setSyncStats(noteSync(viewId, 'full'))
   }
@@ -375,6 +392,13 @@ export function useRowSync({
     syncWanted.current = strongerSync(syncWanted.current, kind)
     if (!blocked() && !syncing.current) void runSync()
   }
+  const retrySeen = useRef(0)
+  useEffect(() => {
+    if (retrySeen.current === retryTick) return
+    retrySeen.current = retryTick
+    // 편집 중이어도 묻는다 — 신호를 받았을 때와 같은 길이라 고치는 행만 붙든다(RT-4)
+    requestSync('full')
+  })
 
   /**
    * 놓기(RT-4 ⑲ ⓒ) — 편집이 끝난 행을 받아 둔 서버의 자리로. 값은 화면의 것 · 자리만 받은 것. 끼울 수 없으면(이웃이 어긋났다) 다시 읽는다.

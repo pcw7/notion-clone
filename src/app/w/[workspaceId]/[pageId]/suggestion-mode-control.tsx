@@ -114,7 +114,10 @@ export function SuggestionModePill({ pageId }: { pageId: string }) {
       data-testid="suggestion-mode-pill"
       className="flex items-center gap-1 rounded-full border border-green-600/40 bg-green-50 py-0.5 pl-2.5 pr-1 text-xs text-green-800 dark:border-green-400/40 dark:bg-green-950 dark:text-green-200"
     >
-      제안 모드
+      {/* 좁은 화면에서는 "제안"만 — 상단 바가 한 줄에 서게(FX-41) */}
+      <span>
+        제안<span className="max-md:sr-only"> 모드</span>
+      </span>
       {count > 0 && (
         <button
           type="button"

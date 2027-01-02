@@ -132,6 +132,30 @@ export function FloatingOutline({ pageId, viewRef, depsRef, changedRef }: Props)
     return () => document.removeEventListener('pointerdown', onDown, true)
   }, [open])
 
+  // 마우스로 연 것은 포커스가 밖이라 아래 `onKeyDown` 에 닿지 않는다(FX-41) — 열린 동안 문서에서 듣는다. 카드만 닫고 편집기로 넘기지 않으며
+  // 포커스는 두는 그대로다. 위에 뜬 것(메뉴 · 대화 상자)이 있거나 누가 이미 썼으면 그쪽이 먼저다. 다시 열리는 것은 나갔다 들어올 때다
+  useEffect(() => {
+    if (!open) return
+    const onDocumentKey = (event: globalThis.KeyboardEvent): void => {
+      const nav = navRef.current
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || nav === null) return
+      // 안에서 누른 것은 `onKeyDown` 의 몫(편집기로 돌아간다)
+      if (event.target instanceof Node && nav.contains(event.target)) return
+      // 가려진 목차(좁은 화면 · 껐다)는 키를 가져가지 않는다
+      if (nav.getClientRects().length === 0) return
+      // `popover-surface` 는 "···" 같이 역할이 없는 떠 있는 층
+      for (const layer of document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .popover-surface')) {
+        if (!layer.contains(nav) && !nav.contains(layer) && layer.getClientRects().length > 0 && getComputedStyle(layer).visibility !== 'hidden') return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      window.clearTimeout(closeTimer.current)
+      setOpen(false)
+    }
+    document.addEventListener('keydown', onDocumentKey, true)
+    return () => document.removeEventListener('keydown', onDocumentKey, true)
+  }, [open])
+
   // 펼칠 때 지금 위치의 줄이 카드 안에 보이게 — 카드만 굴린다(`scrollIntoView` 는 창도 굴린다)
   useLayoutEffect(() => {
     const card = cardRef.current

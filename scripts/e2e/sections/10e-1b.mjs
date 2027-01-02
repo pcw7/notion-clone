@@ -52,12 +52,16 @@ export default async function run(e2e) {
       await sleep(800)
       const from = (await dbQuery(`SELECT coalesce(max(id), 0)::text AS max FROM perf_event`))[0].max
       await send('Page.navigate', { url: 'about:blank' })
+      // 10초까지 — 실패 글로 "늦게 왔다"(ms)와 "사라졌다"(다른 것만 왔다)를 가른다
+      const left = Date.now()
       let came = false
-      for (let i = 0; i < 20 && !came; i += 1) {
+      for (let i = 0; i < 50 && !came; i += 1) {
         await sleep(200)
         came = (await dbQuery(`SELECT 1 FROM perf_event WHERE id > $1 AND metric_key = 'editor_ready' LIMIT 1`, [from])).length > 0
       }
-      tries.push({ worker, came })
+      const ms = Date.now() - left
+      const others = (await dbQuery(`SELECT DISTINCT metric_key FROM perf_event WHERE id > $1 AND metric_key <> 'editor_ready' ORDER BY 1`, [from])).map((r) => r.metric_key)
+      tries.push({ worker, came, ms, others })
     }
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: watch.identifier })
     check('★ 서비스 워커가 맡은 화면에서 떠나도 보낸 것이 사라지지 않는다 — 다섯 번 모두(OF-6)', tries.every((t) => t.worker && t.came), JSON.stringify(tries))
