@@ -24,6 +24,7 @@ import {
   editComment,
   listDiscussions,
   replyToDiscussion,
+  type AttachGate,
   type CommentFailure,
   type CommentResult,
   type DiscussionView,
@@ -43,6 +44,7 @@ import {
 } from './comment-object.ts'
 import { apiLinks, invalid, policyBlock, restricted } from './pages.ts'
 import type { ApiLinks } from './rich-text.ts'
+import { claimApiUploadsIn } from './upload-claim.ts'
 import { v1Fail, v1Ok, type V1Handler, type V1Reply } from './v1.ts'
 import { invalidPathIdMessage, parseApiId, parsePageSize, shownValue, API_MAX_PAGE_SIZE } from './v1-protocol.ts'
 
@@ -202,13 +204,23 @@ export const createApiComment: V1Handler = async ({ ctx, body, request }) => {
   if (!parsed.ok) return invalid(parsed.message)
   const blocked = await policyBlock(ctx)
   if (blocked !== null) return blocked
-  const { target, runs } = parsed.value
+  const { target, runs, attachments } = parsed.value
   const links = apiLinks(ctx, request)
+  const fileIds = attachments.map((a) => a.id)
+  // 검사는 세션 → 앱(⑪) — 업로드 세션의 검사와 붙인 표시가 댓글을 쓰는 트랜잭션 안에서 돈다
+  let refusal: string | null = null
+  const gate: AttachGate = async (tx) => (refusal = await claimApiUploadsIn(tx, ctx, attachments))
+  /** 첨부의 거부 — 세션의 글, 아니면 앱의 검사에 걸린 항목을 같은 글로(남의 것 · 다른 워크스페이스 · 없는 id 를 가르지 않는다). */
+  const attachmentReply = (fileId: string | undefined): V1Reply | null => {
+    const claim = attachments.find((a) => a.id === fileId)
+    const why = refusal ?? (claim === undefined ? null : `${claim.path} should be a file uploaded to this workspace, instead was "${claim.id}".`)
+    return why === null ? null : invalid(`body failed validation: ${why}`)
+  }
 
   let commentId: string
   if (target.kind === 'discussion') {
-    const replied = await replyToDiscussion(ctx, target.id, runs)
-    if (!replied.ok) return failureReply(replied.reason, () => missing('discussion', target.id))
+    const replied = await replyToDiscussion(ctx, target.id, runs, fileIds, gate)
+    if (!replied.ok) return attachmentReply(replied.fileId) ?? failureReply(replied.reason, () => missing('discussion', target.id))
     commentId = replied.commentId
   } else {
     let pageId = target.id
@@ -221,8 +233,8 @@ export const createApiComment: V1Handler = async ({ ctx, body, request }) => {
       pageId = place.pageId
       blockId = place.kind === 'block' ? place.blockId : null
     }
-    const opened = await createDiscussion(ctx, { pageId, blockId, richText: runs })
-    if (!opened.ok) return failureReply(opened.reason, () => missing(target.kind === 'page' ? 'page' : 'block', target.id))
+    const opened = await createDiscussion(ctx, { pageId, blockId, richText: runs, fileIds }, gate)
+    if (!opened.ok) return attachmentReply(opened.fileId) ?? failureReply(opened.reason, () => missing(target.kind === 'page' ? 'page' : 'block', target.id))
     commentId = opened.commentId
   }
   const comment = await readComment(ctx, commentId, links)

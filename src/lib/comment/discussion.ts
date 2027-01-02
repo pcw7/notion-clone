@@ -69,7 +69,7 @@ import {
   validateRichText,
   type RichTextRun,
 } from '../contracts/rich-text.ts'
-import { withTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
+import { withCommandTransaction, withTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
 import { customEmojiIdOfReaction, customEmojiReactionKey } from '../emoji/custom-emoji-rules.ts'
 import { isUuid } from '../ids.ts'
@@ -119,7 +119,13 @@ export type CommentFailure =
 
 export type CommentResult<T> =
   | ({ readonly ok: true } & T)
-  | { readonly ok: false; readonly reason: CommentFailure; readonly message?: string }
+  | { readonly ok: false; readonly reason: CommentFailure; readonly message?: string; readonly fileId?: string }
+
+/**
+ * 붙이기 전에 부르는 쪽이 하는 검사(AP-1 — 공개 API 의 업로드 세션) — 댓글을 쓰는 **그 트랜잭션에서**, 권한을 본 뒤 · 파일을 잠그기 앞에 돈다.
+ * 거부면 그 까닭을 돌려준다. 검사가 쓴 것은 뒤의 어떤 거부에도 함께 되돌아간다(명령 트랜잭션).
+ */
+export type AttachGate = (tx: Tx) => Promise<string | null>
 
 const fail = (reason: CommentFailure, message?: string): CommentResult<never> =>
   ({ ok: false, reason, message }) as CommentResult<never>
@@ -148,21 +154,23 @@ function checkRichText(
 }
 
 const failEmpty = (): CommentResult<never> => fail('empty', '빈 코멘트는 저장하지 않습니다.')
-const failAttachment = (): CommentResult<never> => fail('invalid_attachment', '붙일 수 없는 파일이 있습니다.')
+/** `fileId` — 붙일 수 없던 첫 파일(API 가 어느 항목인지 말한다). */
+const failAttachment = (fileId?: string): CommentResult<never> =>
+  ({ ...fail('invalid_attachment', '붙일 수 없는 파일이 있습니다.'), ...(fileId === undefined ? {} : { fileId }) }) as CommentResult<never>
 
 /**
  * 붙일 파일을 잠그고 본다 — 모두 이 워크스페이스의 파일이고 **내가 올렸거나** 이 댓글에 이미 붙어 있던 것(`already`)이어야 한다.
  * 잠금(`FOR NO KEY UPDATE`)은 파일 청소(`FOR UPDATE SKIP LOCKED`)를 비켜 세운다 — 청소가 먼저 잡아 지웠으면 줄이 없어 거절된다.
- * 트리거(0224)와 같은 id 순서로, 이미 붙은 것까지 한 번에 잠근다(교착하지 않게).
+ * 트리거(0224)와 같은 id 순서로, 이미 붙은 것까지 한 번에 잠근다(교착하지 않게). 모두 되면 null, 아니면 붙일 수 없는 첫 id.
  */
-async function claimFiles(tx: Tx, ctx: SessionContext, ids: readonly string[], already: readonly string[] = []): Promise<boolean> {
-  if (ids.length === 0) return true
+async function claimFiles(tx: Tx, ctx: SessionContext, ids: readonly string[], already: readonly string[] = []): Promise<string | null> {
+  if (ids.length === 0) return null
   const rows = await tx.query<{ id: string; uploaded_by: string | null }>(
     `SELECT id, uploaded_by FROM file WHERE id = ANY($1::uuid[]) AND workspace_id = $2 ORDER BY id FOR NO KEY UPDATE`,
     [[...new Set([...ids, ...already])], ctx.workspaceId],
   )
   const owner = new Map(rows.map((r) => [r.id, r.uploaded_by]))
-  return ids.every((id) => owner.has(id) && (already.includes(id) || owner.get(id) === ctx.userId))
+  return ids.find((id) => !owner.has(id) || (!already.includes(id) && owner.get(id) !== ctx.userId)) ?? null
 }
 
 /**
@@ -290,6 +298,7 @@ export type CreateDiscussionInput = {
 export async function createDiscussion(
   ctx: SessionContext,
   input: CreateDiscussionInput,
+  gate?: AttachGate,
 ): Promise<CommentResult<{ readonly discussionId: string; readonly commentId: string }>> {
   const text = checkRichText(input.richText)
   if (!text.ok) return fail(text.reason, text.message)
@@ -298,7 +307,7 @@ export async function createDiscussion(
   const fileIds = files ?? []
   if (text.blank && fileIds.length === 0) return failEmpty()
 
-  return withTransaction(async (tx) => {
+  return withCommandTransaction(async (tx) => {
     const access = await pageAccessFor(tx, ctx, input.pageId, 'comment')
     if (access !== 'ok') return fail(access)
 
@@ -317,7 +326,10 @@ export async function createDiscussion(
       if (anchor === null) return fail('invalid_anchor')
     }
     // 쓰기 전에 — 거절하면 아무것도 남지 않는다
-    if (!(await claimFiles(tx, ctx, fileIds))) return failAttachment()
+    const refused = (await gate?.(tx)) ?? null
+    if (refused !== null) return fail('invalid_attachment', refused)
+    const bad = await claimFiles(tx, ctx, fileIds)
+    if (bad !== null) return failAttachment(bad)
 
     const discussionId = randomUUID()
     const commentId = randomUUID()
@@ -394,6 +406,7 @@ export async function replyToDiscussion(
   discussionId: string,
   richText: unknown,
   rawFileIds?: unknown,
+  gate?: AttachGate,
 ): Promise<CommentResult<{ readonly commentId: string; readonly reopened: boolean }>> {
   const text = checkRichText(richText)
   if (!text.ok) return fail(text.reason, text.message)
@@ -402,12 +415,15 @@ export async function replyToDiscussion(
   const fileIds = files ?? []
   if (text.blank && fileIds.length === 0) return failEmpty()
 
-  return withTransaction(async (tx) => {
+  return withCommandTransaction(async (tx) => {
     const row = await lockDiscussion(tx, ctx, discussionId)
     if (row === null) return fail('not_found')
     const access = await pageAccessFor(tx, ctx, row.page_id, 'comment')
     if (access !== 'ok') return fail(access)
-    if (!(await claimFiles(tx, ctx, fileIds))) return failAttachment()
+    const refused = (await gate?.(tx)) ?? null
+    if (refused !== null) return fail('invalid_attachment', refused)
+    const bad = await claimFiles(tx, ctx, fileIds)
+    if (bad !== null) return failAttachment(bad)
 
     const commentId = randomUUID()
     await tx.query(
@@ -516,7 +532,7 @@ export async function editComment(
     if (access !== 'ok') return fail(access)
     if (row.created_by !== ctx.userId) return fail('forbidden', '자기 코멘트만 고칠 수 있습니다.')
     if (text.blank && (fileIds ?? row.file_ids).length === 0) return failEmpty()
-    if (fileIds !== undefined && !(await claimFiles(tx, ctx, fileIds, row.file_ids))) return failAttachment()
+    if (fileIds !== undefined && (await claimFiles(tx, ctx, fileIds, row.file_ids)) !== null) return failAttachment()
 
     await tx.query(
       `UPDATE comment SET rich_text = $2::jsonb, file_ids = COALESCE($3::uuid[], file_ids), last_edited_at = now() WHERE id = $1`,

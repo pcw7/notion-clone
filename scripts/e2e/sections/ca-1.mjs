@@ -202,9 +202,33 @@ export default async function run(e2e) {
     await send('Page.navigate', { url: `${BASE}/w/${workspaceId}/inbox` })
     check('★ 인박스의 글은 빈 줄이 아니라 "파일 1개"', await waitFor(`document.body.textContent.includes('파일 1개')`, 15000))
 
+    // ⑥-2 공개 API 로 붙인 파일(AP-1) — 토큰으로 올려(만들기 → 보내기) 파일만 있는 답글을 달고, 화면의 댓글에서 본다.
+    const made = await fetch(`${BASE}/api/workspaces/${workspaceId}/api-tokens`, {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie: `nc_session=${session}` }, body: JSON.stringify({ name: `CA-1 AP-1 e2e ${stamp}` }),
+    })
+    const apiToken = (await made.json().catch(() => null))?.token
+    const v1 = async (path, body) => {
+      const form = body instanceof FormData
+      const res = await fetch(`${BASE}/v1/${path}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${apiToken}`, 'notion-version': '2025-09-03', ...(form ? {} : { 'content-type': 'application/json' }) },
+        body: form ? body : JSON.stringify(body),
+      })
+      return { status: res.status, body: await res.json().catch(() => null) }
+    }
+    const upload = await v1('file_uploads', { filename: 'API.txt' })
+    const form = new FormData()
+    form.append('file', new Blob([`API ${stamp}\n`], { type: 'text/plain' }), 'API.txt')
+    await v1(`file_uploads/${upload.body?.id}/send`, form)
+    const posted = await v1('comments', { discussion_id: thread.id, rich_text: [], attachments: [{ type: 'file_upload', file_upload_id: upload.body?.id }] })
+    check('★ 공개 API 로 파일만 있는 답글을 단다 — 답에 첨부', posted.status === 200 && posted.body?.attachments?.length === 1
+      && posted.body.attachments[0].file?.url?.includes(`/api/files/${upload.body.id}?`) && posted.body.rich_text.length === 0, JSON.stringify(posted).slice(0, 400))
+
     // ⑦ 사진 — 밝게 · 어둡게 · 375px.
     await openPage()
     await openPanel()
+    check('★ API 로 붙인 파일이 화면의 댓글에 내려받기 링크로 보인다', await waitFor(`!!document.querySelector('${THREAD} a[aria-label="내려받기: API.txt"]')`, 10000))
+    check('★ 그 링크가 올린 바이트를 준다', (await evaluate(`fetch(document.querySelector('${THREAD} a[aria-label="내려받기: API.txt"]')?.getAttribute('href') ?? '/404').then((r) => r.text())`)) === `API ${stamp}\n`)
     await picturePainted(`${THREAD} [data-testid="comment-files"]`)
     await choose(NEW_FORM, ['화면.png', '라.txt'])
     await ready(NEW_FORM, 2)

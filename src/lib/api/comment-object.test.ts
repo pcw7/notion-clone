@@ -130,13 +130,60 @@ test('★ 만들기의 rich text — 서식 · 링크 · 사람 · 페이지 멘
   createFails({ parent: { page_id: PAGE }, rich_text: 'hi' }, /body failed validation: body\.rich_text should be an array/)
 })
 
-test('★ display_name 은 user 만 · 첨부는 비어 있을 때만 · markdown 은 다음 판의 것', () => {
+const FILE = 'aaaaaaaa-5b6a-4789-8abc-def012345678'
+const withFiles = (attachments: unknown, richText: unknown = rt) => ({ parent: { page_id: PAGE }, rich_text: richText, attachments })
+
+test('★ 첨부 — 노션의 file_upload_id · 이 저장소의 file_upload.id · type 은 생략 · 하이픈 없는 id · 자리를 싣는다 (AP-1)', () => {
+  assert.deepEqual(created({ parent: { page_id: PAGE }, rich_text: rt }).attachments, [])
+  assert.deepEqual(created(withFiles([])).attachments, [])
+  assert.deepEqual(created(withFiles(null)).attachments, [])
+  assert.deepEqual(
+    created(
+      withFiles([
+        { type: 'file_upload', file_upload_id: PAGE },
+        { file_upload: { id: BLOCK.replace(/-/g, '').toUpperCase() } },
+        { type: 'file_upload', file_upload: { id: FILE } },
+      ]),
+    ).attachments,
+    [
+      { id: PAGE, path: 'body.attachments[0].file_upload_id' },
+      { id: BLOCK, path: 'body.attachments[1].file_upload.id' },
+      { id: FILE, path: 'body.attachments[2].file_upload.id' },
+    ],
+  )
+  assert.equal(created({ discussion_id: DISC, rich_text: rt, attachments: [{ file_upload_id: FILE }] }).attachments.length, 1)
+})
+
+test('★ 첨부의 거부 — 넷 · 겹침 · uuid 아님 · 둘 다 · 모르는 열쇠 · 다른 type (AP-1)', () => {
+  const one = { file_upload_id: FILE }
+  createFails(withFiles('x'), /body\.attachments should be an array/)
+  createFails(withFiles([one, { file_upload_id: PAGE }, { file_upload_id: BLOCK }, { file_upload_id: DISC }]), /body\.attachments\.length should be ≤ `3`, instead was `4`/)
+  createFails(withFiles([one, { file_upload: { id: FILE.toUpperCase() } }]), /should not contain the same file upload twice/)
+  createFails(withFiles([{ file_upload_id: 'x' }]), /body\.attachments\[0\]\.file_upload_id should be a valid uuid/)
+  createFails(withFiles([one, { file_upload: { id: 3 } }]), /body\.attachments\[1\]\.file_upload\.id should be a valid uuid/)
+  createFails(withFiles([{ type: 'file_upload' }]), /body\.attachments\[0\]\.file_upload_id should be a valid uuid, instead was `undefined`/)
+  createFails(withFiles([{ file_upload_id: FILE, file_upload: { id: FILE } }]), /exactly one of body\.attachments\[0\]\.file_upload_id or body\.attachments\[0\]\.file_upload/)
+  createFails(withFiles([{ ...one, name: 'a' }]), /body\.attachments\[0\]\.name should be not present/)
+  createFails(withFiles([{ file_upload: { id: FILE, name: 'a' } }]), /body\.attachments\[0\]\.file_upload\.name should be not present/)
+  createFails(withFiles([{ file_upload: FILE }]), /body\.attachments\[0\]\.file_upload should be an object/)
+  createFails(withFiles([{ type: 'external', file_upload_id: FILE }]), /body\.attachments\[0\]\.type should be "file_upload"/)
+  createFails(withFiles([FILE]), /body\.attachments\[0\] should be an object/)
+})
+
+test('★ 파일이 있으면 rich_text 는 빈 배열도 — 없으면 400 · 키는 있어야 한다 (AP-1)', () => {
+  assert.deepEqual(created(withFiles([{ file_upload_id: FILE }], [])).runs, [])
+  createFails(withFiles([], []), /body\.rich_text should not be empty/)
+  createFails({ parent: { page_id: PAGE }, attachments: [{ file_upload_id: FILE }] }, /body\.rich_text should be defined/)
+  // 고치기는 그대로 — 빈 글은 400
+  assert.equal(parseCommentUpdate({ rich_text: [] }).ok, false)
+})
+
+test('★ display_name 은 user 만 · markdown 은 다음 판의 것', () => {
   assert.ok(parseCommentCreate({ parent: { page_id: PAGE }, rich_text: rt, display_name: { type: 'user' } }).ok)
   assert.ok(parseCommentCreate({ parent: { page_id: PAGE }, rich_text: rt, attachments: [] }).ok)
   createFails({ parent: { page_id: PAGE }, rich_text: rt, display_name: { type: 'integration' } }, /"integration" is not supported — a personal token comments as its owner/)
   createFails({ parent: { page_id: PAGE }, rich_text: rt, display_name: { type: 'custom', custom: { name: '봇' } } }, /"custom" is not supported/)
   createFails({ parent: { page_id: PAGE }, rich_text: rt, display_name: { type: 'bot' } }, /display_name\.type should be "user"/)
-  createFails({ parent: { page_id: PAGE }, rich_text: rt, attachments: [{ file_upload_id: PAGE }] }, /attachments are not supported/)
   createFails({ parent: { page_id: PAGE }, markdown: '**hi**' }, /body\.markdown is not supported in Notion-Version 2025-09-03/)
   createFails('x', /body should be an object/)
 })
