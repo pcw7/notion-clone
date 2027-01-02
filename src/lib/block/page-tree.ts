@@ -93,6 +93,31 @@ export type PageTreeRow = {
   readonly canAddChild?: boolean
 }
 
+/** 사이드바에 서는 페이지 링크 블록 하나(`link_to_page` · [보강 LB-2]) — 대상은 이 사람이 읽을 수 있는 것만 넘어온다. */
+export type PageTreeLinkRow = {
+  readonly blockId: string
+  /** 링크 블록이 든 **바로 그** 페이지(`link_edge.source_page_id`). */
+  readonly sourcePageId: string
+  readonly orderKey: string
+  readonly ancestorPath: readonly string[]
+  /** `ancestorPath` 와 같은 차례의 `order_key`. */
+  readonly ancestorOrderKeys: readonly string[]
+  readonly target: { readonly id: string; readonly title: string; readonly icon: PageIcon | null; readonly kind: PageTreeKind }
+}
+
+/** 든 페이지의 하위 페이지 사이에 서는 줄. `at` 은 본문 차례로 이 링크보다 앞에 선 **소유한 자식의 수**다. */
+export type PageTreeLink = {
+  readonly blockId: string
+  readonly pageId: string
+  readonly title: string
+  readonly icon: PageIcon | null
+  readonly kind: PageTreeKind
+  readonly at: number
+}
+
+/** 한 페이지에 세우는 링크의 상한 — 본문 차례로 앞에서. */
+export const MAX_SIDEBAR_LINKS = 100
+
 /** 워크스페이스 부모 루트의 세 종류. 주인의 id 는 화면에 보내지 않는다 — 종류만 싣는다. */
 export type RootKind = 'workspace' | 'private_mine' | 'private_other'
 
@@ -116,6 +141,8 @@ export type PageTreeNode = {
   readonly parentId: BlockId | null
   readonly hasChildren: boolean
   readonly children: PageTreeNode[]
+  /** 이 페이지의 본문에 든 페이지 링크([보강 LB-2]) — **없으면 칸 자체가 없다.** 자식이 아니라 잎이고 `hasChildren` 에 들지 않는다. */
+  readonly links?: readonly PageTreeLink[]
 }
 
 /**
@@ -130,8 +157,10 @@ export type PageTreeNode = {
  * 열이다 — 직속이면 (자기 키), 토글 안이면 (토글 키, 자기 키), 열 안이면 (열 목록 키, 열 키, 자기 키).
  * 열을 사전식으로 견주고 같으면 `id`. 읽는 것은 조상 블록의 `order_key` 뿐이다(본문 글은 싣지 않는다 —
  * `ancestorOrderKeys`). 최상위는 열이 하나라 전과 같다. `ancestorOrderKeys` 가 없으면 자기 키 하나로 본다.
+ *
+ * `links`([보강 LB-2])는 같은 정렬 키로 자식 사이의 자리(`at`)를 셈해 든 페이지의 노드에 붙인다 — 트리의 모양은 바꾸지 않는다.
  */
-export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
+export function buildPageTree(rows: readonly PageTreeRow[], links: readonly PageTreeLinkRow[] = []): PageTreeNode[] {
   const pageIds = new Set(rows.map((r) => r.id))
 
   const nearestPageAncestor = (row: PageTreeRow): string | null => {
@@ -157,6 +186,7 @@ export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
     parentId: BlockId | null
     hasChildren: boolean
     children: Building[]
+    links?: PageTreeLink[]
   }
 
   // 정렬 키는 **노드 밖에** 둔다. 노드에 얹으면 `PageTreeNode` 에 선언하지 않은
@@ -213,15 +243,7 @@ export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
   }
 
   const finish = (list: Building[]): void => {
-    list.sort((a, b) => {
-      const ka = orderKeyById.get(a.id) ?? []
-      const kb = orderKeyById.get(b.id) ?? []
-      for (let i = 0; i < Math.min(ka.length, kb.length); i += 1) {
-        if (ka[i] !== kb[i]) return ka[i] < kb[i] ? -1 : 1
-      }
-      if (ka.length !== kb.length) return ka.length < kb.length ? -1 : 1
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-    })
+    list.sort((a, b) => compareKeys(orderKeyById.get(a.id) ?? [], orderKeyById.get(b.id) ?? []) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     for (const node of list) {
       node.hasChildren = node.children.length > 0
       finish(node.children)
@@ -229,7 +251,57 @@ export function buildPageTree(rows: readonly PageTreeRow[]): PageTreeNode[] {
   }
   finish(roots)
 
+  attachLinks(nodes, orderKeyById, links)
+
   return roots
+}
+
+/** 본문 순서의 키 열을 사전식으로 — 앞이 같으면 짧은 쪽이 앞. */
+function compareKeys(a: readonly string[], b: readonly string[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
+  }
+  return a.length - b.length
+}
+
+/**
+ * 링크를 든 페이지의 노드에 붙인다([보강 LB-2]). 든 페이지는 `sourcePageId` 로 **정확히** 맞춘다 — 조상 경로에서 "보이는 가장 가까운 페이지"를
+ * 찾지 않는다(휴지통에 든 하위 페이지 안의 링크가 위로 올라온다). 빼는 것: 자기 자신 · 이미 직속 자식인 대상 · 같은 대상의 둘째부터 ·
+ * `MAX_SIDEBAR_LINKS` 를 넘는 것.
+ */
+function attachLinks(
+  nodes: ReadonlyMap<string, { readonly id: string; readonly children: readonly { readonly id: string }[]; links?: PageTreeLink[] }>,
+  orderKeyById: ReadonlyMap<string, readonly string[]>,
+  links: readonly PageTreeLinkRow[],
+): void {
+  const bySource = new Map<string, { link: PageTreeLinkRow; key: readonly string[] }[]>()
+  for (const link of links) {
+    if (!nodes.has(link.sourcePageId)) continue
+    // 든 페이지 아래의 블록이 아니면(옮긴 블록의 낡은 엣지) 싣지 않는다
+    const i = link.ancestorPath.lastIndexOf(link.sourcePageId)
+    if (i < 0) continue
+    const list = bySource.get(link.sourcePageId) ?? []
+    list.push({ link, key: [...link.ancestorOrderKeys.slice(i + 1), link.orderKey] })
+    bySource.set(link.sourcePageId, list)
+  }
+  for (const [sourceId, list] of bySource) {
+    const node = nodes.get(sourceId)
+    if (!node) continue
+    list.sort((a, b) => compareKeys(a.key, b.key) || (a.link.blockId < b.link.blockId ? -1 : 1))
+    const taken = new Set([sourceId, ...node.children.map((c) => c.id)])
+    const out: PageTreeLink[] = []
+    for (const { link, key } of list) {
+      if (out.length >= MAX_SIDEBAR_LINKS) break
+      const { target } = link
+      if (taken.has(target.id)) continue
+      taken.add(target.id)
+      // 자식은 이미 본문 순서라 앞선 것의 수가 곧 끼울 자리다
+      let at = 0
+      while (at < node.children.length && compareKeys(orderKeyById.get(node.children[at].id) ?? [], key) < 0) at += 1
+      out.push({ blockId: link.blockId, pageId: target.id, title: target.title, icon: target.icon, kind: target.kind, at })
+    }
+    if (out.length > 0) node.links = out
+  }
 }
 
 /**
@@ -283,8 +355,30 @@ export function groupSidebarRoots<T extends { readonly id: string }>(
  *
  * `scope: 'sidebar'` — 결과를 `groupSidebarRoots` 로만 쓰는 호출자용. 멤버가 아닌 open teamspace 의 서브트리를 싣지 않는다
  * (어차피 가르기가 버린다 · 7c-9). 읽을 수 있는 범위는 그대로이고 "사이드바에 안 설 것"만 덜 싣는다 — 권한을 넓히거나 좁히지 않는다.
+ *
+ * `links` — 본문의 페이지 링크도 노드에 싣는다([보강 LB-2] · 질의 하나가 더 든다). `scope: 'sidebar'` 일 때만 듣고, 사이드바의 읽기만 켠다 —
+ * 홈 · 라이브러리도 `'sidebar'` 범위를 쓰지만 링크를 그리지 않는다.
  */
-export type ListPageTreeOptions = { readonly scope?: 'sidebar' }
+export type ListPageTreeOptions = { readonly scope?: 'sidebar'; readonly links?: boolean }
+
+/**
+ * 살아 있는 링크 블록과 그 대상 — $1 워크스페이스 · $2 볼 수 있는 스코프. 링크 블록을 부분 색인 `ix_block_link_to_page`(0234)로 집고
+ * `link_edge` 의 PK 로 잇는다(멘션의 엣지를 훑지 않는다) — `l` 의 술어(`live_block` · 종류)를 바꾸면 색인도 함께 바꾼다.
+ * 대상의 권한은 **대상의 자리**(`perm_scope_id`)로만 판정한다. 휴지통에 든 data source 의 행은 행 자체가 살아 있어도 뺀다.
+ */
+export const PAGE_TREE_LINKS_SQL = `SELECT l.id AS block_id, e.source_page_id, l.order_key, l.ancestor_path,
+       ARRAY(SELECT coalesce(ab.order_key, '') FROM unnest(l.ancestor_path) WITH ORDINALITY u(aid, n)
+               LEFT JOIN block ab ON ab.id = u.aid ORDER BY u.n) AS ancestor_order_keys,
+       t.id AS target_id, t.type AS target_type, t.properties,
+       CASE WHEN t.type = 'database' THEN d.icon ELSE t.format -> 'page_icon' END AS page_icon
+  FROM live_block l
+  JOIN link_edge e ON e.source_block_id = l.id AND e.target_kind = 'page'
+  JOIN live_block t ON t.id = e.target_id
+  LEFT JOIN database d ON t.type = 'database' AND d.id = t.id
+  LEFT JOIN data_source ds ON t.parent_type = 'data_source' AND ds.id = t.parent_id
+ WHERE l.workspace_id = $1 AND l.type = 'link_to_page'
+   AND t.workspace_id = $1 AND t.type IN ('page', 'database') AND t.perm_scope_id = ANY($2::uuid[])
+   AND ds.lifecycle IS DISTINCT FROM 'trashed'`
 
 /**
  * 트리에 서는 블록(`live_block b` · $1 워크스페이스 · $2 볼 수 있는 스코프). 부분 색인 `ix_block_page_tree`(0213)가 이것과 같은 모양이다
@@ -319,9 +413,9 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
   //
   // 페이지마다 판정하지 않고 **볼 수 있는 스코프 목록**으로 한 번에 거른다
   // (`readableScopes` 머리말 — 같은 스코프의 노드는 정의상 권한이 같다).
-  const rows = await withReadTransaction(async (tx) => {
+  const { rows, links } = await withReadTransaction(async (tx) => {
     const scopes = await readableScopes(tx, ctx)
-    if (scopes.length === 0) return []
+    if (scopes.length === 0) return { rows: [], links: [] }
     // [보강 SB-1] 하위 페이지를 둘 수 있는 스코프도 한 번에 — 서버의 문(`lockParent`)이 노드마다 `create_child` 를 묻는 것과 같은 답이다
     // (같은 스코프의 노드는 정의상 권한이 같다). 차례로 낸다(TX-1).
     const addScopes = new Set(await scopesWith(tx, ctx, ['create_child']))
@@ -369,22 +463,25 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
     )
     // 서버의 문이 거부하는 노드는 거짓이다 — 페이지가 아닌 것(데이터베이스 아래는 표의 행) · 깊이 상한(`lockParent` 의 `too_deep`).
     // 잠금은 막지 않는다([보강] 잠금이 막는 것 ③ — 하위 페이지 만들기는 트리 연산).
-    return found.map((row) => ({
+    const rows = found.map((row) => ({
       ...row,
       can_add_child:
         row.type === 'page' && addScopes.has(row.perm_scope_id) && row.ancestor_path.length + 1 < MAX_TREE_DEPTH,
     }))
+    // [보강 LB-2] 본문의 페이지 링크 — 같은 읽기 트랜잭션에서 한 번 더. 든 페이지는 위의 트리와 `source_page_id` 로 맞춘다(`buildPageTree`).
+    const links =
+      sidebarOnly && options.links === true
+        ? await tx.query<LinkQueryRow>(PAGE_TREE_LINKS_SQL, [ctx.workspaceId, scopes])
+        : []
+    return { rows, links }
   })
 
   return buildPageTree(
     rows.map((row) => {
-      const raw = row.properties?.title
       return {
         id: row.id,
         kind: row.type === 'database' ? 'database' : 'page',
-        // 읽기는 관대하게 — 제목 하나가 망가졌다고 사이드바 전체가 500 이 되면
-        // 사용자가 어디로도 이동할 수 없다.
-        title: Array.isArray(raw) ? toPlainText(raw as RichTextRun[]) : '',
+        title: titleOf(row.properties),
         icon: readPageIcon(row.page_icon),
         ancestorPath: row.ancestor_path,
         orderKey: row.order_key,
@@ -395,5 +492,34 @@ export async function listPageTree(ctx: SessionContext, options: ListPageTreeOpt
         canAddChild: row.can_add_child,
       }
     }),
+    links.map((row) => ({
+      blockId: row.block_id,
+      sourcePageId: row.source_page_id,
+      orderKey: row.order_key,
+      ancestorPath: row.ancestor_path,
+      ancestorOrderKeys: row.ancestor_order_keys,
+      target: {
+        id: row.target_id,
+        kind: row.target_type === 'database' ? 'database' : 'page',
+        title: titleOf(row.properties),
+        icon: readPageIcon(row.page_icon),
+      },
+    })),
   )
+}
+
+// 읽기는 관대하게 — 제목 하나가 망가졌다고 사이드바 전체가 500 이 되면 사용자가 어디로도 이동할 수 없다.
+const titleOf = (properties: { title?: unknown } | null): string =>
+  Array.isArray(properties?.title) ? toPlainText(properties.title as RichTextRun[]) : ''
+
+type LinkQueryRow = {
+  block_id: string
+  source_page_id: string
+  order_key: string
+  ancestor_path: string[]
+  ancestor_order_keys: string[]
+  target_id: string
+  target_type: string
+  properties: { title?: unknown } | null
+  page_icon: unknown
 }

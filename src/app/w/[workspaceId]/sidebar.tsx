@@ -106,7 +106,12 @@ export type SidebarNode = {
   /** 큰 워크스페이스에서 아직 받지 않은 가지(SL-3) — `failed` 는 받기가 실패했다(접었다 펴면 다시). */
   more?: boolean
   failed?: boolean
+  /** 본문의 페이지 링크([보강 LB-2]) — 없으면 칸이 없다. 자식이 아닌 잎이고 끌기 · 옮기기는 모른다. */
+  links?: SidebarLink[]
 }
+
+/** 하위 페이지 사이에 서는 링크 줄 — `at` 번째 자식 앞(자식 수 이상이면 맨 뒤). */
+export type SidebarLink = { blockId: string; pageId: string; title: string; icon: PageIcon | null; kind: 'page' | 'database'; at: number }
 
 /**
  * 사이드바의 teamspace 하나 — 내가 멤버인 것만 온다. `pages` 는 그 최상위부터의 트리다. `canCreatePages` 는 그 최상위에 둘 수

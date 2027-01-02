@@ -147,6 +147,27 @@ describe('wantedBranches', () => {
   })
 })
 
+describe('페이지 링크 (LB-2)', () => {
+  const links = [{ blockId: 'l', pageId: 'p', title: '링크', icon: null, kind: 'page' as const, at: 0 }]
+  const withLinks = (n: SidebarNode): SidebarNode => ({ ...n, links })
+  const full = sections({ tree: [withLinks(node('a', [withLinks(node('b', [node('c')]))])), withLinks(node('x'))] })
+
+  test('링크 줄도 센다', () => {
+    assert.equal(countSidebarNodes(full), 7)
+  })
+
+  test('뿌리만 남겨도 링크는 남는다 · 링크만 있는 줄에는 more 가 없다 · 가지에도 실려 간다', () => {
+    const roots = pruneSidebar(full, 1)
+    assert.deepEqual(roots.tree[0].links, links)
+    assert.equal(roots.tree[0].more, true)
+    assert.equal(roots.tree[1].more, undefined)
+    assert.deepEqual(pickBranches(full, ['a']).a[0].links, links)
+    const out = graftSidebar(roots, new Map(Object.entries(pickBranches(full, ['a']))))
+    assert.deepEqual(out.tree[0].links, links)
+    assert.deepEqual(graftSidebar(roots, new Map(), new Set(), new Set(['a'])).tree[0].links, links)
+  })
+})
+
 describe('parseOpenIds', () => {
   const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 

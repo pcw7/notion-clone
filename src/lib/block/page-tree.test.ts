@@ -9,7 +9,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildPageTree, groupSidebarRoots, type PageTreeNode, type PageTreeRow } from './page-tree.ts'
+import { buildPageTree, groupSidebarRoots, MAX_SIDEBAR_LINKS, type PageTreeLinkRow, type PageTreeNode, type PageTreeRow } from './page-tree.ts'
 
 let counter = 0
 const nextId = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`
@@ -341,5 +341,68 @@ describe('buildPageTree — 방어', () => {
     const tree = buildPageTree([row(nextId(), '')])
     assert.equal(tree.length, 1)
     assert.equal(tree[0].title, '')
+  })
+})
+
+describe('buildPageTree — 페이지 링크 (LB-2)', () => {
+  /** `source` 의 본문에 든 링크 — `keys` 는 페이지 아래 블록들의 키 열(마지막이 링크 자신). */
+  const linkRow = (source: PageTreeRow, target: PageTreeRow, keys: string[], blockId = nextId()): PageTreeLinkRow => ({
+    blockId,
+    sourcePageId: source.id,
+    orderKey: keys[keys.length - 1],
+    ancestorPath: [...source.ancestorPath, source.id, ...keys.slice(0, -1).map(() => nextId())],
+    ancestorOrderKeys: [...source.ancestorPath.map(() => 'a0'), source.orderKey, ...keys.slice(0, -1)],
+    target: { id: target.id, title: target.title, icon: null, kind: 'page' },
+  })
+  const linksOf = (node: PageTreeNode | undefined) => (node?.links ?? []).map((l) => [l.title, l.at])
+
+  const source = row(nextId(), '원본')
+  const first = row(nextId(), '첫째', [source.id], 'a1')
+  const second = row(nextId(), '둘째', [source.id], 'a3')
+  const [a, b, c] = ['가', '나', '다'].map((title, i) => row(nextId(), title, [], `b${i}`))
+  const rows = [source, first, second, a, b, c]
+
+  test('자리(at)는 본문 차례로 앞선 자식의 수 · 중첩 블록의 키 열로 셈한다', () => {
+    const tree = buildPageTree(rows, [
+      linkRow(source, c, ['a4']),
+      linkRow(source, a, ['a0']),
+      // 토글(a2) 안 — 첫째(a1)와 둘째(a3) 사이
+      linkRow(source, b, ['a2', 'z9']),
+    ])
+    assert.deepEqual(linksOf(tree.find((n) => n.title === '원본')), [
+      ['가', 0],
+      ['나', 1],
+      ['다', 2],
+    ])
+    const node = tree.find((n) => n.title === '원본')
+    assert.deepEqual(shape([node as PageTreeNode]), [['원본', [['첫째', []], ['둘째', []]]]], '자식에 섞지 않는다')
+  })
+
+  test('빼는 것 — 자기 자신 · 직속 자식 · 같은 대상의 둘째 · 트리에 없는 든 페이지 · 낡은 엣지', () => {
+    const tree = buildPageTree(rows, [
+      linkRow(source, source, ['a0']),
+      linkRow(source, first, ['a0']),
+      linkRow(source, a, ['a4']),
+      linkRow(source, a, ['a2']),
+      { ...linkRow(source, b, ['a2']), sourcePageId: nextId() },
+      { ...linkRow(source, c, ['a2']), ancestorPath: [nextId()], ancestorOrderKeys: ['a0'] },
+    ])
+    assert.deepEqual(linksOf(tree.find((n) => n.title === '원본')), [['가', 1]], '본문에서 앞선 것이 남는다')
+  })
+
+  test('한 페이지에 100개까지 — 본문 차례로 앞에서', () => {
+    const targets = Array.from({ length: MAX_SIDEBAR_LINKS + 2 }, (_, i) => row(nextId(), `대상${i}`, [], 'b0'))
+    const links = targets.map((t, i) => linkRow(source, t, [`a${500 - i}`]))
+    const node = buildPageTree([source, ...targets], links).find((n) => n.title === '원본')
+    assert.equal(node?.links?.length, MAX_SIDEBAR_LINKS)
+    assert.equal(node?.links?.[0].title, `대상${MAX_SIDEBAR_LINKS + 1}`)
+    assert.equal(node?.hasChildren, false)
+  })
+
+  test('링크가 없으면 칸 자체가 없다 — 전과 같은 값', () => {
+    const tree = buildPageTree(rows, [])
+    assert.deepEqual(tree, buildPageTree(rows))
+    assert.ok(tree.every((n) => !('links' in n)))
+    assert.equal(JSON.stringify(buildPageTree(rows, [linkRow(source, source, ['a0'])])), JSON.stringify(tree))
   })
 })
