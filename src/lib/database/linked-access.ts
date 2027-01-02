@@ -14,6 +14,7 @@
  */
 
 import type { DatabaseAccess } from './database.ts'
+import { listColumns } from './list-layout.ts'
 
 /**
  * 뷰 안의 일에 쓰는 권한 — 차례(`canEditContent`) · 이 뷰의 설정(`canEditStructure`).
@@ -80,6 +81,14 @@ export function viewAccessOf(access: DatabaseAccess): ViewAccess {
 /** 열 폭 · 줄바꿈 · 고정 · 순서 · 열 메뉴가 서나 — 공유 뷰는 원본(`access`)과 그릇(`viewAccess`) 둘 다의 구조 권한(전과 같다), 나만 보는 뷰는 이 뷰의 것만. */
 export function canLayoutOf(access: Pick<DatabaseAccess, 'canEditStructure'>, viewAccess: ViewAccess): boolean {
   return viewAccess.canEditLayout ?? (access.canEditStructure && viewAccess.canEditStructure)
+}
+
+/**
+ * 행 페이지의 "레이아웃 편집"이 서나(DH-1) — 행 페이지와 데이터베이스 "···" 의 "행 페이지 레이아웃"이 함께 묻는다. `access` 는 그 행의 표(소스의 원본)의
+ * 것이고 잠금은 이미 닫혀 있어야 한다. 행 페이지에 속성 묶음이 없는 표(제목 · rollup 뿐)에는 편집기도 없다.
+ */
+export function canEditRowLayout(access: Pick<DatabaseAccess, 'canEditStructure'>, columns: readonly { readonly type: string }[]): boolean {
+  return access.canEditStructure && listColumns('record', columns).length > 0
 }
 
 /** 기본 템플릿을 정할 수 있나 — 공유 뷰는 이 뷰의 설정 권한 그대로, 나만 보는 뷰는 아니다. */

@@ -199,6 +199,19 @@ export function RowPropertyGroup(
     startTransition(() => router.refresh())
   }
 
+  // 데이터베이스 "···" 의 "행 페이지 레이아웃"(DH-1) — `?layout=edit` 면 편집기를 연 채로 선다(고칠 수 없으면 아무 일도 없다). 값은 한 번 쓰고
+  // 주소에서 지운다. 한 박자 뒤에 — Next 가 `history` 를 감싸는 것은 라우터의 효과라 자식인 이 효과보다 늦고, 감싸기 전에 지우면 라우터는 옛 주소를 안다
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const url = new URL(window.location.href)
+      if (url.searchParams.get('layout') !== 'edit') return
+      url.searchParams.delete('layout')
+      window.history.replaceState(null, '', url)
+      if (canEditLayout) startOpening(() => setEditing(true))
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [canEditLayout])
+
   // 표는 처음 받은 행을 상태로 들고 고친 값을 칠한다 — props 의 행은 낡았을 수 있어, 미리보기를 위해 한 번 새로 받는다(LE-1)
   useEffect(() => {
     if (editing) startFreshen(() => router.refresh())

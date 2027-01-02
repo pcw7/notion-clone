@@ -3,11 +3,17 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import type { DatabaseAccess } from './database.ts'
-import { NO_DATABASE_ACCESS, canLayoutOf, canSetDefaultOf, splitLinkedAccess, viewAccessOf } from './linked-access.ts'
+import { NO_DATABASE_ACCESS, canEditRowLayout, canLayoutOf, canSetDefaultOf, splitLinkedAccess, viewAccessOf } from './linked-access.ts'
 
 const FULL: DatabaseAccess = { canViewAllRows: true, canEditContent: true, canCreateRows: true, canEditStructure: true }
 const VIEW_ONLY: DatabaseAccess = { canViewAllRows: true, canEditContent: false, canCreateRows: false, canEditStructure: false }
 const CONTENT: DatabaseAccess = { canViewAllRows: true, canEditContent: true, canCreateRows: true, canEditStructure: false }
+
+test('행 레이아웃 편집(DH-1) — 구조 권한이 있고 속성 묶음에 설 것이 있어야 선다', () => {
+  assert.equal(canEditRowLayout(FULL, [{ type: 'title' }, { type: 'number' }]), true)
+  assert.equal(canEditRowLayout(CONTENT, [{ type: 'title' }, { type: 'number' }]), false)
+  assert.equal(canEditRowLayout(FULL, [{ type: 'title' }, { type: 'rollup' }]), false)
+})
 
 describe('붙인 뷰의 권한 — 동작마다 (N-2)', () => {
   test('소유한 소스의 뷰 — 둘 다 그릇의 것', () => {

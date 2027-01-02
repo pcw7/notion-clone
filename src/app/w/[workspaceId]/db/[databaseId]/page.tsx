@@ -63,7 +63,10 @@ import type { ReactNode } from 'react'
 
 import { isUuid } from '@/lib/ids'
 import { requirePageSession } from '@/lib/auth/page-session'
-import { chooseView, readViewScreen, viewTabsOf } from '@/lib/database/view-screen'
+import { chooseView, readViewScreen, viewTabsOf, type ViewScreen } from '@/lib/database/view-screen'
+import { canEditRowLayout } from '@/lib/database/linked-access'
+import { PageMenu, PageMenuDivider } from '../../[pageId]/page-menu'
+import { RowLayoutMenuLink } from './row-layout-menu-link'
 import {
   boardJson,
   calendarJson,
@@ -280,9 +283,17 @@ export default async function DatabasePage({
   // 누가 · 언제 잠갔나(LO-1) — 풀 수 있는 사람에게만(`databaseLockState` 가 채운다)
   const lockNoteText = lockNote(lock, new Date(), await readViewerTimeZone(ctx))
   const access = lock?.locked ? { ...database.value.access, canEditStructure: false } : database.value.access
+  // 화면의 준비는 머리에서도 쓴다(DH-1 — "행 페이지 레이아웃"의 첫 행 · 그 표의 구조 권한) — 여기서 한 번 읽어 넘긴다
+  const screen = await readScreen({ ctx, database, view, search, m, w, lock, widget: null })
   const content = await renderView({
-    ctx, workspaceId, databaseId, database, views, view, here, search, m, w, peek: firstOf(peek), renderedAt, lock, widget: null,
+    ctx, workspaceId, databaseId, database, views, view, here, search, m, w, peek: firstOf(peek), renderedAt, lock, widget: null, screen,
   })
+  // 지금 뷰의 첫 행(그룹이면 첫 묶음의 첫 행) — 화면이 이미 받은 것에서. 폼 · 대시보드 · 차트는 행을 그리지 않아 "행이 없다" 고 말하지 않는다
+  const firstRow = screen.drawnOrder[0]
+  const noRowReason =
+    screen.form !== null || screen.isDashboard || screen.isChart
+      ? '행이 보이는 뷰(표 · 목록 등)에서 열 수 있습니다'
+      : '행이 하나 있어야 미리보기를 보며 고칠 수 있습니다'
   // 오프라인으로 쓰기(OF-4) — 내보내기 정책이 막은 사람에게는 세우지 않는다(라우트가 다시 묻는다 · 페이지의 스위치와 같다)
   const offline = await mayDownloadOffline(ctx)
   const mainTrail = databaseTrail({ workspaceId, ancestors, database: { id: databaseId, name, icon, description: database.value.description } })
@@ -300,52 +311,72 @@ export default async function DatabasePage({
       <LiveScreenHead kind="database" eventId={databaseId} trail={mainTrail} />
       {/* 상대 날짜 필터(R-1)면 서버의 오늘을 이 기기의 오늘에 맞춘다 — 처음 방문(쿠키 없음)이면 한 번 새로 받는다 */}
       <ViewerTodaySync today={usesRelativeDate(view.value.effectiveFilter) ? viewerToday : null} />
-      {/* 좁은 화면(폰)에서는 감는다 — 단추가 늘면(휴지통 T-2) 한 줄이 화면 폭을 넘어 문서가 가로로 흘렀다(10j-2) */}
+      {/* 좁은 화면(폰)에서는 감는다 — 긴 경로가 화면 폭을 넘어 문서가 가로로 흐르지 않게(10j-2) */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <DatabaseTrailNav workspaceId={workspaceId} databaseId={databaseId} trail={mainTrail} />
-        <div className="flex flex-wrap items-center gap-2">
+        {/* 머리는 페이지처럼(DH-1 · 정본 [보강 DH-1]) — 잠김 표시 · 공유 · "···" 만 서고 나머지는 메뉴 안이다 */}
+        <div className="flex flex-none items-center gap-0.5">
           <LockButton
             lockUrl={`/api/workspaces/${workspaceId}/databases/${databaseId}/lock`}
             locked={lock?.locked ?? false}
             canToggle={lock?.canToggle ?? false}
             hint="잠긴 데이터베이스 — 속성 · 뷰 · 템플릿 · 이름을 고칠 수 없습니다(행과 값은 고칩니다)"
             note={lockNoteText}
+            part="badge"
           />
-          <MovePageControl
-            workspaceId={workspaceId}
-            pageId={databaseId}
-            kind="database"
-            currentParentId={database.value.parentBlockId}
-            currentTeamspaceId={database.value.teamspaceId}
-            currentPrivate={database.value.ownerUserId !== null && database.value.ownerUserId === ctx.userId}
-            teamspaces={moveTeamspaces}
-          />
-          {/* 풀페이지 표는 워크스페이스 직속이라 페이지 내보내기로는 닿지 않는다(`lib/export/download.ts`). 내보내기 · 공유는 표를 보는 일이다 —
-              "만들기만"(모든 행을 볼 수 없다 · 6f-2b-2)에게는 세우지 않는다(누르면 404 다). */}
-          {/* "데이터베이스 행"(VE-2) — 모든 행(백업) · 기본 뷰(= 열 수 있는 첫 탭 — 화면이 `?v=` 없이 여는 뷰) · 지금 보는 탭. 서버는 뷰 id 를 다시 판정한다 */}
-          {access.canViewAllRows && (
-            <ExportButton
-              workspaceId={workspaceId}
-              rootId={databaseId}
-              views={{
-                current: { id: current.id, name: current.name, type: current.type },
-                default: { id: openable[0].id, name: openable[0].name, type: openable[0].type },
-              }}
-            />
-          )}
-          {/* 오프라인으로 쓰기(OF-4) — 첫 뷰의 처음 50행을 읽기 전용으로. "만들기만"이어도 자기가 열 수 있는 행이 온다(같은 행 질의) */}
-          {offline && <OfflineDatabaseButton workspaceId={workspaceId} databaseId={databaseId} userId={ctx.userId} />}
-          {/* 공유(6f-1) — 페이지와 같은 패널 · 레벨에 "내용 편집"이 선다 · 웹 게시 절은 없다 */}
+          {/* 공유(6f-1) — 페이지와 같은 패널 · 레벨에 "내용 편집"이 선다 · 웹 게시 절은 없다. "만들기만"(모든 행을 볼 수 없다 · 6f-2b-2)에게는
+              공유 · 내보내기를 세우지 않는다(누르면 404 다) */}
           {access.canViewAllRows && <SharePanel workspaceId={workspaceId} pageId={databaseId} kind="database" initialOpen={firstOf(share) === '1'} />}
-          {/* 휴지통으로(28번 트랙 T-2 · 정본 [보강 T-1]) — 그 데이터베이스의 "내용 편집" 이 있을 때만(서버가 다시 묻는다). 지우면 놓인 페이지로
-              (인라인이면 그 페이지 — 경로의 마지막 조상) · 최상위면 워크스페이스 홈 */}
-          {/* 복제(29번 트랙 D-4) — 원본을 볼 수 있는 사람(복제는 원본을 고치지 않는다 · 사본의 자리에 만들 수 있는지는 서버가 묻는다) */}
-          {access.canViewAllRows && <DuplicateDatabaseButton workspaceId={workspaceId} databaseId={databaseId} />}
-          {access.canEditContent && (
-            <DeletePageButton workspaceId={workspaceId} pageId={databaseId} childCount={0} parentPageId={ancestors.at(-1)?.id ?? null} />
-          )}
-          {/* 받은 데이터베이스에서 나가기(GL-1) — 직접 부여가 있고 전체 권한이 아닐 때만 */}
-          {database.value.leavable && <LeavePageButton workspaceId={workspaceId} pageId={databaseId} />}
+          {/* "옮기기"는 누구에게나 서므로 메뉴가 빌 일은 없다 */}
+          <PageMenu>
+            {canEditRowLayout(screen.contentAccess, screen.columns) && (
+              <>
+                <RowLayoutMenuLink rowHref={firstRow === undefined ? null : `/w/${workspaceId}/${firstRow}`} reason={noRowReason} />
+                <PageMenuDivider />
+              </>
+            )}
+            <LockButton
+              lockUrl={`/api/workspaces/${workspaceId}/databases/${databaseId}/lock`}
+              locked={lock?.locked ?? false}
+              canToggle={lock?.canToggle ?? false}
+              hint="잠긴 데이터베이스 — 속성 · 뷰 · 템플릿 · 이름을 고칠 수 없습니다(행과 값은 고칩니다)"
+              note={lockNoteText}
+              part="toggle"
+            />
+            <MovePageControl
+              workspaceId={workspaceId}
+              pageId={databaseId}
+              kind="database"
+              currentParentId={database.value.parentBlockId}
+              currentTeamspaceId={database.value.teamspaceId}
+              currentPrivate={database.value.ownerUserId !== null && database.value.ownerUserId === ctx.userId}
+              teamspaces={moveTeamspaces}
+            />
+            {/* 복제(29번 트랙 D-4) — 원본을 볼 수 있는 사람(복제는 원본을 고치지 않는다 · 사본의 자리에 만들 수 있는지는 서버가 묻는다) */}
+            {access.canViewAllRows && <DuplicateDatabaseButton workspaceId={workspaceId} databaseId={databaseId} />}
+            {/* 풀페이지 표는 워크스페이스 직속이라 페이지 내보내기로는 닿지 않는다(`lib/export/download.ts`). "데이터베이스 행"(VE-2) — 모든 행(백업) ·
+                기본 뷰(= 열 수 있는 첫 탭 — 화면이 `?v=` 없이 여는 뷰) · 지금 보는 탭. 서버는 뷰 id 를 다시 판정한다 */}
+            {access.canViewAllRows && (
+              <ExportButton
+                workspaceId={workspaceId}
+                rootId={databaseId}
+                views={{
+                  current: { id: current.id, name: current.name, type: current.type },
+                  default: { id: openable[0].id, name: openable[0].name, type: openable[0].type },
+                }}
+              />
+            )}
+            {/* 오프라인으로 쓰기(OF-4) — 첫 뷰의 처음 50행을 읽기 전용으로. "만들기만"이어도 자기가 열 수 있는 행이 온다(같은 행 질의) */}
+            {offline && <OfflineDatabaseButton workspaceId={workspaceId} databaseId={databaseId} userId={ctx.userId} />}
+            {(database.value.leavable || access.canEditContent) && <PageMenuDivider />}
+            {/* 받은 데이터베이스에서 나가기(GL-1) — 직접 부여가 있고 전체 권한이 아닐 때만 */}
+            {database.value.leavable && <LeavePageButton workspaceId={workspaceId} pageId={databaseId} />}
+            {/* 휴지통으로(28번 트랙 T-2 · 정본 [보강 T-1]) — 그 데이터베이스의 "내용 편집" 이 있을 때만(서버가 다시 묻는다). 지우면 놓인 페이지로
+                (인라인이면 그 페이지 — 경로의 마지막 조상) · 최상위면 워크스페이스 홈 */}
+            {access.canEditContent && (
+              <DeletePageButton workspaceId={workspaceId} pageId={databaseId} childCount={0} parentPageId={ancestors.at(-1)?.id ?? null} />
+            )}
+          </PageMenu>
         </div>
       </div>
 
@@ -433,6 +464,22 @@ type RenderViewInput = {
   readonly lock: LockState | null
   /** 대시보드의 위젯으로 — 처음 25줄 · 도구줄 · 창 · 피크 없이(DB-2 ④). `rowPx` 는 그 줄의 높이(지도는 칸에 맞춘다) */
   readonly widget: { readonly rowPx: number } | null
+  /** 그 뷰를 그릴 준비(`readScreen`) */
+  readonly screen: ViewScreen
+}
+
+/**
+ * 뷰 하나를 그릴 준비는 `readViewScreen` 한 곳이다(IB-1a — 본문 안의 표의 라우트도 같은 함수). 위젯은 처음 25줄 · 도구줄 없이(DB-2 ④).
+ */
+async function readScreen({ ctx, database, view, search, m, w, lock, widget }: Pick<RenderViewInput, 'ctx' | 'database' | 'view' | 'search' | 'm' | 'w' | 'lock' | 'widget'>) {
+  const screen = await readViewScreen(ctx, {
+    database, view, search, m, w, lock,
+    rowLimit: widget ? WIDGET_ROW_LIMIT : null,
+    toolbar: widget === null,
+    readToday: () => readViewerToday(ctx),
+  })
+  if (!screen.ok) notFound()
+  return screen.value
 }
 
 /**
@@ -444,12 +491,13 @@ async function WidgetContent({
   widgetId,
   rowPx,
   ...base
-}: Omit<RenderViewInput, 'view' | 'peek' | 'search' | 'widget'> & { readonly gate: Gate; readonly widgetId: string; readonly rowPx: number }) {
+}: Omit<RenderViewInput, 'view' | 'peek' | 'search' | 'widget' | 'screen'> & { readonly gate: Gate; readonly widgetId: string; readonly rowPx: number }) {
   const release = await gate.acquire()
   try {
     const view = await getView(base.ctx, widgetId)
     if (!view.ok) return <WidgetUnavailable />
-    return await renderView({ ...base, view, search: null, peek: null, widget: { rowPx } })
+    const input = { ...base, view, search: null, peek: null, widget: { rowPx } }
+    return await renderView({ ...input, screen: await readScreen(input) })
   } finally {
     release()
   }
@@ -460,34 +508,26 @@ async function WidgetContent({
  * (`widget` — 처음 25줄 · 도구줄 · 창 · 피크 없이).
  */
 async function renderView({
-  ctx, workspaceId, databaseId, database, views, view, here, search, m, w, peek, renderedAt, lock, widget,
+  ctx, workspaceId, databaseId, database, views, view, here, search, m, w, peek, renderedAt, lock, widget, screen,
 }: RenderViewInput): Promise<ReactNode> {
   // 페이지 열기 모드(8n-1 · F-02-20 · 정본 §3.6 [보강] 페이지 열기 모드) — `here` 가 피크를 닫는 주소이고 피크를 여는 주소의 바탕이다. 전체
   // 페이지 뷰는 행 링크가 행 화면으로 간다(`peekBase` null).
   const peekBase = view.value.openPagesIn === 'full_page' ? null : here
   const peekRow = !widget && peek !== null && isUuid(peek) ? asBlockId(peek) : null
 
-  // 뷰 하나를 그릴 준비는 `readViewScreen` 한 곳이다(IB-1a — 본문 안의 표의 라우트도 같은 함수). 위젯은 처음 25줄 · 도구줄 없이(DB-2 ④).
-  const screen = await readViewScreen(ctx, {
-    database, view, search, m, w, lock,
-    rowLimit: widget ? WIDGET_ROW_LIMIT : null,
-    toolbar: widget === null,
-    readToday: () => readViewerToday(ctx),
-  })
-  if (!screen.ok) notFound()
   const {
     form, dashboard, dashboardFilter, viewerToday, tablePage, catalog, name, sources, multiSource, access, viewAccess, contentAccess, automationBadge, automationLocked, aiExtend, contentKey,
     drawnOrder, filterNotices, isBoard, isGallery, isCalendar, isChart, isTimeline, isMap, isDashboard,
-  } = screen.value
+  } = screen
   // 부품의 props 중 데이터인 것(IB-2b · IB-5) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
-  const groupedRows = inlineGroupedJson(workspaceId, view.value, screen.value)
-  const boardView = boardJson(workspaceId, view.value, screen.value)
-  const groupedGallery = groupedGalleryJson(workspaceId, view.value, screen.value)
-  const calendar = calendarJson(workspaceId, view.value, screen.value)
-  const timeline = timelineJson(workspaceId, view.value, screen.value)
-  const chart = chartJson(workspaceId, view.value, screen.value)
+  const groupedRows = inlineGroupedJson(workspaceId, view.value, screen)
+  const boardView = boardJson(workspaceId, view.value, screen)
+  const groupedGallery = groupedGalleryJson(workspaceId, view.value, screen)
+  const calendar = calendarJson(workspaceId, view.value, screen)
+  const timeline = timelineJson(workspaceId, view.value, screen)
+  const chart = chartJson(workspaceId, view.value, screen)
   // 타일 주소는 서버가 환경 변수에서 읽어 넘긴다 — 빌드에 박지 않는다(NEXT_PUBLIC 아님)
-  const map = mapJson(workspaceId, view.value, screen.value, mapTileUrl(process.env.MAP_TILE_URL))
+  const map = mapJson(workspaceId, view.value, screen, mapTileUrl(process.env.MAP_TILE_URL))
   // 한 대시보드에서 동시에 읽는 위젯 수를 묶는다 — 연결 풀을 혼자 쓰지 않고 위 줄부터 차례로 흘러 들어온다
   const widgetGate = createGate(WIDGET_READ_CONCURRENCY)
   // 피크의 이전 · 다음 행(8n-3a · 정본 §3.6 [보강] 페이지 열기 모드 ⑦) — 이 화면이 그린 행의 순서(첫 페이지 · 보드는 그룹 차례대로 · 캘린더는
@@ -524,7 +564,7 @@ async function renderView({
                 catalog={catalog}
                 canEdit={access.canEditStructure}
                 personal={view.value.personal}
-                peopleNames={screen.value.filterPeopleNames}
+                peopleNames={screen.filterPeopleNames}
                 dashboard={{ widgetTotal: dashboardFilter.widgetTotal, widgetCounts: dashboardFilter.widgetCounts }}
               />
             </>
@@ -540,7 +580,7 @@ async function renderView({
           )}
           {!isDashboard && (
             // 넘기는 값은 본문 안의 표의 도구줄과 같은 함수가 정한다(IB-3 — `inline-screen.ts`)
-            <ViewToolbar {...toolbarJson(workspaceId, view.value, screen.value, search)} catalog={catalog} />
+            <ViewToolbar {...toolbarJson(workspaceId, view.value, screen, search)} catalog={catalog} />
           )}
           {/* 지운 속성의 조건을 뺐다는 띠 — 한 번만(RT-3 · F-05-16). 늘 세운다(알림이 비어 와도 받은 것은 닫을 때까지 남는다) · 뷰마다 새로 */}
           {!isDashboard && <FilterNoticeBanner key={view.value.id} workspaceId={workspaceId} viewId={view.value.id} notices={filterNotices} />}
@@ -669,7 +709,7 @@ async function renderView({
           // 갤러리의 그룹(G-3a) — 그룹마다 한 덩이의 카드 격자. 그룹 속성이 지워졌으면 아래의 평평한 갤러리로 그린다(설정은 남는다)
           <GroupedRows key={contentKey} {...groupedGallery} gallery={{ ...groupedGallery.gallery, search, peekBase, renderedAt }} />
         ) : tablePage !== null && (
-          <DatabaseGallery key={contentKey} {...galleryJson(workspaceId, view.value, tablePage, screen.value)} search={search} peekBase={peekBase} renderedAt={renderedAt} />
+          <DatabaseGallery key={contentKey} {...galleryJson(workspaceId, view.value, tablePage, screen)} search={search} peekBase={peekBase} renderedAt={renderedAt} />
         )
       ) : groupedRows !== null ? (
         // 표 · 목록의 그룹(G-1) — 그룹마다 한 덩이. 그룹 속성이 지워졌으면(`not_grouped`) 아래의 평평한 표로 그린다(설정은 남는다)
@@ -681,7 +721,7 @@ async function renderView({
             // 다른 목록에 옛 커서로 이어 붙이지 않는다.
             key={contentKey}
             // 표 props 중 데이터인 것(IB-1a) — 본문 안의 표의 라우트와 같은 함수가 손질한다(`inline-screen.ts`)
-            {...inlineScreenJson(workspaceId, view.value, tablePage, screen.value)}
+            {...inlineScreenJson(workspaceId, view.value, tablePage, screen)}
             search={search}
             peekBase={peekBase}
             renderedAt={renderedAt}
