@@ -44,6 +44,7 @@ import { recordForContextIn } from '../audit/audit.ts'
 import { withReadTransaction, withTransaction } from '../db/tx.ts'
 import { readSecurityPolicyIn } from '../workspace/security-policy.ts'
 import { toPlainText } from '../contracts/rich-text.ts'
+import { linkBlocksAsMentions } from '../block/link-to-page-block.ts'
 import { readFile } from '../file/file.ts'
 import { getView } from '../database/view-read.ts'
 import { isUuid } from '../ids.ts'
@@ -66,7 +67,12 @@ import { readExportSnapshot, type ExportScopeInput } from './snapshot.ts'
  * 없는 것을 가르지 않는다). 멘션 런의 글자는 만든 때의 제목이라 그대로 두면 권한 없는 사람의 제목이 ZIP 에 새고 옛 제목이 남는다. Markdown API · MCP `fetch` 와
  * 같은 제목 읽기(`loadMentionTitles`)를 쓴다 — 읽기 길을 두 벌 만들지 않는다.
  */
-export async function resolveExportMentions(ctx: SessionContext, snapshot: ExportSnapshot): Promise<ExportSnapshot> {
+export async function resolveExportMentions(ctx: SessionContext, source: ExportSnapshot): Promise<ExportSnapshot> {
+  // 페이지 링크 블록(LB-1)은 멘션 하나짜리 문단으로 — 아래의 권한 거르기 · ZIP 상대 경로를 그대로 지난다
+  const snapshot: ExportSnapshot = {
+    ...source,
+    nodes: new Map([...source.nodes].map(([id, node]) => [id, node.kind === 'page' ? { ...node, doc: { ...node.doc, blocks: linkBlocksAsMentions(node.doc.blocks) } } : node])),
+  }
   const ids = new Set<string>()
   for (const node of snapshot.nodes.values()) if (node.kind === 'page') collectMentions({ title: node.title, doc: node.doc, cells: node.cells ?? {} }, ids)
   // 댓글의 글도 같은 문을 지난다(EX-6) — 런 배열만 훑는다(시각 `Date` 는 건드리지 않는다)

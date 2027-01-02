@@ -61,6 +61,7 @@ import { isHeadingType, isRefType, normalizeFormat, PAGE_TYPE, specOf, TOGGLEABL
 import { PAGE_ICON_KEY } from './page-icon.ts'
 import { PAGE_COVER_KEY, PAGE_COVER_POSITION_KEY } from './page-cover.ts'
 import { PAGE_APPEARANCE_KEYS } from './page-appearance.ts'
+import { LINK_PAGE_KEY, LINK_TO_PAGE_TYPE, linkedPageIdOf } from './link-to-page-block.ts'
 
 export type SanitizedAttrs = {
   readonly props: Record<string, unknown>
@@ -149,6 +150,13 @@ export function sanitizeBlockAttrs(type: BlockType, props: Record<string, unknow
     const expression = nextProps.expression
     if (typeof expression !== 'string' || expression.trim() === '') delete edit().expression
     else if (clampExpression(expression) !== expression) edit().expression = clampExpression(expression)
+  }
+
+  // 페이지 링크(LB-1) — 가리키는 칸은 소문자 uuid 만. 아니면 지운다(화면은 "볼 수 없는 페이지" · 엣지는 없다).
+  if (type === LINK_TO_PAGE_TYPE && LINK_PAGE_KEY in nextProps) {
+    const id = linkedPageIdOf(nextProps)
+    if (id === null) delete edit()[LINK_PAGE_KEY]
+    else if (nextProps[LINK_PAGE_KEY] !== id) edit()[LINK_PAGE_KEY] = id
   }
 
   if (spec.label && 'label' in nextProps) {

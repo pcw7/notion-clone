@@ -36,6 +36,8 @@ export type BlockMenuRunContext = {
   readonly pageId: string
   readonly onNotice: (message: string) => void
   readonly onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
+  /** 페이지 링크 블록의 대상 고르개(LB-1). */
+  readonly onLinkPage?: (blockId: string) => void
   readonly onTableToDatabase?: (blockId: string) => void
   readonly onComment?: (blockId: string) => void
   readonly moveBlocks?: {
@@ -49,7 +51,7 @@ export type BlockMenuRunContext = {
 }
 
 export function runBlockMenuAction(view: BlockMenuTarget, action: BlockMenuAction, context: BlockMenuRunContext): void {
-  const { deps, workspaceId, pageId, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta } = context
+  const { deps, workspaceId, pageId, onNotice, onCodeMenu, onLinkPage, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta } = context
   const dispatch = view.dispatch.bind(view)
 
   switch (action.kind) {
@@ -129,6 +131,9 @@ export function runBlockMenuAction(view: BlockMenuTarget, action: BlockMenuActio
       break
     case 'bookmark_refresh':
       void bookmarkMeta?.refresh(action.url).then((outcome) => onNotice(BOOKMARK_REFRESH_MESSAGES[outcome]))
+      break
+    case 'link_swap':
+      onLinkPage?.(action.blockId)
       break
     case 'pdf_swap':
       // 메뉴가 서 있다는 것이 "올린 PDF" 라는 뜻이다(서기 전에 MIME 을 물었다) — 되돌릴 때는 높이만 버린다

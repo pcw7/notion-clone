@@ -61,6 +61,7 @@ import {
   type BodyBlockType,
 } from '../block/types.ts'
 import { COLUMN_WIDTHS_KEY, columnWidthsStyle, fitColumnWidths } from '../block/table.ts'
+import { LINK_PAGE_KEY, LINK_TO_PAGE_TYPE, linkedPageIdOf } from '../block/link-to-page-block.ts'
 import { asString, attrRecord, attrString, blockIdOf } from './attr-read.ts'
 import { isSafeLinkUrl } from '../contracts/link-url.ts'
 
@@ -147,6 +148,8 @@ const RENDER_TAG: Readonly<Record<BodyBlockType, string>> = {
   equation: 'div',
   // 버튼 블록(자동화 5e-1) — 단추는 노드 뷰가 그린다(`button-view.ts`).
   button: 'div',
+  // 페이지 링크(LB-1) — 줄은 노드 뷰가 그린다. 여기 toDOM 은 클립보드용이고 대상 id 를 싣는다(바깥의 링크는 `clipboardHtml` 이 단다).
+  link_to_page: 'div',
 }
 
 /**
@@ -212,6 +215,15 @@ function blockContentSpec(type: BodyBlockType): NodeSpec {
         ...(isHeadingType(type)
           ? { getAttrs: (dom: HTMLElement) => (dom.dataset.toggleable === 'true' ? { props: { [TOGGLEABLE_KEY]: true }, format: {} } : {}) }
           : {}),
+        // 페이지 링크(LB-1) — 우리 HTML 만 붙여 넣어도 대상이 남는다(uuid 가 아니면 규칙에 걸리지 않는다)
+        ...(type === LINK_TO_PAGE_TYPE
+          ? {
+              getAttrs: (dom: HTMLElement) => {
+                const id = linkedPageIdOf({ [LINK_PAGE_KEY]: dom.dataset.pageId })
+                return id === null ? false : { props: { [LINK_PAGE_KEY]: id }, format: {} }
+              },
+            }
+          : {}),
       },
     ],
     toDOM: (node) => {
@@ -225,6 +237,8 @@ function blockContentSpec(type: BodyBlockType): NodeSpec {
       if (color !== '') attrs['data-color'] = color
       if (isToggleableHeading(type, attrRecord(node, 'props'))) attrs['data-toggleable'] = 'true'
       if (tag === 'li') attrs.role = 'listitem'
+      const linked = type === LINK_TO_PAGE_TYPE ? linkedPageIdOf(attrRecord(node, 'props')) : null
+      if (linked !== null) attrs['data-page-id'] = linked
       return spec.hasRichText ? [tag, attrs, 0] : [tag, attrs]
     },
   } as NodeSpec

@@ -55,6 +55,7 @@ import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { codeCaptionText, codeLanguageOf, fencedCode } from '../block/code.ts'
+import { LINK_TO_PAGE_TYPE, linkPageUrl, linkTargetOfBlock } from '../block/link-to-page-block.ts'
 import { equationDisplayLines } from '../block/equation.ts'
 import { buttonPlainText } from '../block/button.ts'
 import { imageAltText, readImageSource } from '../block/image.ts'
@@ -124,6 +125,9 @@ export function stripPageRefs(blocks: readonly EditorBlock[]): {
   return { blocks: walk(blocks), dropped }
 }
 
+/** 바깥 링크의 머리 — 브라우저 밖(시험)에서는 빈 글자라 앱 안 경로가 된다. */
+const clipboardOrigin = (): string => (typeof location === 'undefined' ? '' : location.origin)
+
 function countBlocks(blocks: readonly EditorBlock[]): number {
   return blocks.reduce((n, b) => n + 1 + countBlocks(b.children ?? []), 0)
 }
@@ -136,7 +140,7 @@ function countBlocks(blocks: readonly EditorBlock[]): number {
  * 확장 문법까지 가야 해서 P1 이다. 여기서는 표준 마크다운으로 표현되는 것만 쓰고,
  * 나머지(토글·콜아웃)는 가장 가까운 표준 문법으로 낮춘다.
  */
-export function plainTextForBlocks(blocks: readonly EditorBlock[], listNumbers?: ReadonlyMap<string, number>): string {
+export function plainTextForBlocks(blocks: readonly EditorBlock[], listNumbers?: ReadonlyMap<string, number>, place: ClipboardPlace | null = null): string {
   const lines: string[] = []
   const walk = (list: readonly EditorBlock[], depth: number): void => {
     for (const block of list) {
@@ -194,6 +198,12 @@ export function plainTextForBlocks(blocks: readonly EditorBlock[], listNumbers?:
           // 않는다(평문은 바깥으로 나가는 모양이다 · 앱 안의 붙여넣기는 블록 MIME 을 쓴다)
           const source = readImageSource(block.properties)
           lines.push(`${indent}![${imageAltText(block.format, block.properties)}](${source?.kind === 'external' ? source.url : ''})`)
+          break
+        }
+        case LINK_TO_PAGE_TYPE: {
+          // 페이지 링크(LB-1) — 바깥에는 링크 한 줄. 이름은 싣지 않는다(블록에 없다 · 붙여넣는 사람이 볼 수 있는지 여기서는 모른다).
+          const id = linkTargetOfBlock(block)
+          if (id !== null) lines.push(`${indent}[페이지 링크](${place === null ? '' : linkPageUrl(clipboardOrigin(), place.workspaceId, id)})`)
           break
         }
         case 'bookmark': {
@@ -269,7 +279,7 @@ export function serializeBlocks(doc: PmNode, rootPositions: readonly number[], p
   return {
     json: clipboardJson(blocks, place, cut),
     // 번호 목록은 문서에 보이는 번호(숫자)로(LN-1) — 가운데 항목만 골라도 3. 4. 다
-    text: plainTextForBlocks(blocks, new Map([...listItemsOf(doc)].map(([id, item]) => [id, item.marker.number]))),
+    text: plainTextForBlocks(blocks, new Map([...listItemsOf(doc)].map(([id, item]) => [id, item.marker.number])), place),
     dropped,
     blocks,
   }
@@ -670,8 +680,8 @@ function pasteMarkdown(view: EditorView, deps: CommandDeps, text: string): void 
 
 export const clipboardPluginKey = new PluginKey('blockClipboard')
 
-/** 화면에서 HTML 을 만들 때 쓴다. 브라우저에서만 불린다. */
-export type ClipboardHtml = (blocks: readonly EditorBlock[]) => string
+/** 화면에서 HTML 을 만들 때 쓴다. 브라우저에서만 불린다. `place` 는 바깥 링크를 만들 자리다(LB-1). */
+export type ClipboardHtml = (blocks: readonly EditorBlock[], place: ClipboardPlace | null) => string
 
 /**
  * 복사·잘라내기·붙여넣기.
@@ -687,13 +697,14 @@ export function clipboardPlugin(deps: CommandDeps, toHtml: ClipboardHtml): Plugi
     const data = event.clipboardData
     if (!data) return false
 
-    const out = serializeBlocks(view.state.doc, sel.rootPositions, deps.clipboardPlace?.() ?? null, cut)
+    const place = deps.clipboardPlace?.() ?? null
+    const out = serializeBlocks(view.state.doc, sel.rootPositions, place, cut)
     if (!out) return false
 
     event.preventDefault()
     data.setData(BLOCKS_MIME, out.json)
     data.setData('text/plain', out.text)
-    data.setData('text/html', toHtml(out.blocks))
+    data.setData('text/html', toHtml(out.blocks, place))
     if (out.dropped > 0) deps.onRefused?.(HAS_SUBPAGE_NOTICE)
 
     // 잘라내기는 복사한 뒤 지운다. 하위 페이지가 섞여 있으면 삭제 쪽이 거부하고
@@ -703,7 +714,6 @@ export function clipboardPlugin(deps: CommandDeps, toHtml: ClipboardHtml): Plugi
     const originals = syncedOriginalsIn(before, sel.rootPositions)
     deleteBlockSelectionCommand(deps)(view.state, view.dispatch.bind(view))
     // 원본을 잘라냈다(지우기가 거부되지 않았다) — 다른 페이지의 사본이 끊기면 알린다(⑪ⓒ · SB-4 · 사건은 기다릴 수 없어 막지 않는다)
-    const place = deps.clipboardPlace?.() ?? null
     if (originals.length > 0 && place !== null && view.state.doc !== before) {
       void import('./synced-copy-view-impl.ts').then((m) => m.warnCutOriginals(place.workspaceId, originals, deps))
     }

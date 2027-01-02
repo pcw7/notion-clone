@@ -49,6 +49,7 @@ import { isSyncedCopyProps, SYNCED_BLOCK_TYPE, SYNCED_FROM_KEY, syncedFromOf } f
 import { TABLE_CELLS_KEY } from './table.ts'
 import { BUTTON_TYPE, withoutCopiedFrom } from './button.ts'
 import { isRefType } from './types.ts'
+import { LINK_PAGE_KEY, linkTargetOfBlock } from './link-to-page-block.ts'
 
 /** 원본 페이지 id → 사본 페이지 id. 이 맵에 있는 것이 "서브트리 안"이다. */
 export type PageIdMap = ReadonlyMap<string, string>
@@ -134,7 +135,11 @@ function remapBlocks(
     const id = newBlockId()
     if (block.type === BUTTON_TYPE) onButton?.(block.id, id)
     // 사본의 버튼은 서버가 액션을 직접 복사하므로 묻어 온 "어디서 왔나"는 뺀다(BB-1)
-    const properties = block.properties === undefined ? undefined : remapProperties(withoutCopiedFrom(block.properties), pages)
+    let properties = block.properties === undefined ? undefined : remapProperties(withoutCopiedFrom(block.properties), pages)
+    // 페이지 링크(LB-1) — 멘션과 같다: 사본 안의 대상이면 사본으로 · 바깥이면 그대로
+    const linked = linkTargetOfBlock(block)
+    const copied = linked === null ? undefined : pages.get(linked)
+    if (copied !== undefined) properties = { ...properties, [LINK_PAGE_KEY]: copied }
     out.push({
       ...block,
       id,

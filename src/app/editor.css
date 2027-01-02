@@ -1343,7 +1343,8 @@
   padding: 0.75rem;
 }
 
-.blk-page-ref .blk-page-link {
+.blk-page-ref .blk-page-link,
+.blk-link-to-page .blk-page-link {
   border: 0;
   background: none;
   padding: 0;
@@ -1455,6 +1456,7 @@
   클릭 = 새 탭). 단추일 때의 모양 그대로 — 단추처럼 한 덩이(inline-block)로 서고, 데이터베이스 쪽은 글 속 링크의 밑줄(`.blk-editor a`)을 받지 않는다.
 */
 .blk-page-ref a.blk-page-link,
+.blk-link-to-page a.blk-page-link,
 .blk-database-ref a.blk-database-link,
 .blk-database-preview a.blk-database-row-open,
 .blk-database-preview a.blk-database-more {
@@ -1500,6 +1502,24 @@
 .blk-editor svg.blk-page-icon {
   vertical-align: -0.125em;
   color: #9ca3af;
+}
+/* 페이지 링크(LB-1) — 하위 페이지 줄과 같은 크기 · 아이콘 · 제목에, 아이콘 오른쪽 아래의 작은 ↗ 로 가른다. */
+.blk-editor .blk-link-icon {
+  position: relative;
+  display: inline-block;
+  margin-inline-end: 0.25rem;
+  text-decoration: none;
+}
+.blk-editor .blk-link-icon .blk-page-icon {
+  margin-inline-end: 0;
+}
+.blk-editor .blk-link-mark {
+  position: absolute;
+  inset-inline-end: -0.35em;
+  bottom: -0.15em;
+  font-size: 0.65em;
+  font-weight: 700;
+  line-height: 1;
 }
 
 /*

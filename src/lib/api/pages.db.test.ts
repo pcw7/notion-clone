@@ -493,7 +493,9 @@ describe('POST /v1/pages', () => {
     assertError(await postPage(member, { parent: { data_source_id: fx.ds }, properties: { 두배: { formula: { number: 1 } } } }), 400, 'validation_error', /formula property and cannot be updated/)
     assertError(await postPage(member, { parent: { data_source_id: fx.ds }, properties: { 담당: { people: [{ id: '0d6c2a52-8b6e-4b57-9a4b-6a1f0c6f0f00' }] } } }), 400, 'validation_error', /담당/)
     // children(API-3) — 받지 않는 블록 · 다른 워크스페이스의 파일이면 행도 생기지 않는다(같은 트랜잭션)
-    assertError(await postPage(member, { parent: { data_source_id: fx.ds }, children: [{ type: 'link_to_page', link_to_page: { page_id: fx.targets[0] } }] }), 400, 'validation_error', /"link_to_page" is not supported/)
+    assertError(await postPage(member, { parent: { data_source_id: fx.ds }, children: [{ type: 'template', template: {} }] }), 400, 'validation_error', /"template" is not supported/)
+    // 페이지 링크(LB-1) — 없는 대상이면 행도 생기지 않는다
+    assertError(await postPage(member, { parent: { data_source_id: fx.ds }, children: [{ type: 'link_to_page', link_to_page: { page_id: '0d6c2a52-8b6e-4b57-9a4b-6a1f0c6f0f00' } }] }), 400, 'validation_error', /page_id should be the id of a page you can read/)
     assertError(await postPage(member, { parent: { data_source_id: fx.ds }, children: [{ type: 'image', image: { file_upload: { id: '0d6c2a52-8b6e-4b57-9a4b-6a1f0c6f0f00' } } }] }), 400, 'validation_error', /uploaded to this workspace/)
     assertError(await postPage(member, { parent: { workspace: true }, properties: title('최상위') }), 400, 'validation_error', /top of the workspace/)
     assertError(await postPage(member, { parent: { data_source_id: fx.ds }, template: { type: 'none' } }), 400, 'validation_error', /body\.template should be not present/)

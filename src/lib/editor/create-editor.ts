@@ -39,7 +39,8 @@ import { breadcrumbPlugin } from './breadcrumb-plugin.ts'
 import { blockIdPlugin } from './block-id-plugin.ts'
 import { tableCellMemoryPlugin } from './table.ts'
 import { tableColorsPlugin } from './table-colors.ts'
-import { clipboardPlugin } from './block-clipboard.ts'
+import { clipboardPlugin, type ClipboardPlace } from './block-clipboard.ts'
+import { linkPageUrl } from '../block/link-to-page-block.ts'
 import { imageDropPlugin } from './image-drop.ts'
 import { blockSelectionPlugin } from './block-selection-plugin.ts'
 import { codeHighlightPlugin } from './code-highlight.ts'
@@ -120,11 +121,20 @@ function safeBaseKeymap(): Record<string, Command> {
  * `DOMSerializer` 는 진짜 DOM 이 필요해서(`document`) 브라우저에서만 돈다. 순수
  * 부분(JSON · 평문)은 `block-clipboard.ts` 에 있고 DOM 없이 테스트된다.
  */
-function clipboardHtml(blocks: readonly EditorBlock[]): string {
+function clipboardHtml(blocks: readonly EditorBlock[], place: ClipboardPlace | null): string {
   const fragment = Fragment.fromArray(blocks.map(containerFor))
   const serialized = DOMSerializer.fromSchema(blockSchema).serializeFragment(fragment, { document })
   const wrapper = document.createElement('div')
   wrapper.append(serialized)
+  // 페이지 링크(LB-1)는 글이 없는 원자라 바깥에 붙일 링크를 여기서 단다
+  if (place !== null) {
+    for (const el of wrapper.querySelectorAll('[data-page-id]')) {
+      const a = document.createElement('a')
+      a.href = linkPageUrl(location.origin, place.workspaceId, el.getAttribute('data-page-id') ?? '')
+      a.textContent = '페이지 링크'
+      el.append(a)
+    }
+  }
   return wrapper.innerHTML
 }
 

@@ -98,6 +98,7 @@ import {
   ImageAltDialogLazy,
   EditorImageViewerLazy,
   LinkedDatabasePickerLazy,
+  LinkPagePickerLazy,
   MoveBlocksFlowLazy,
   TurnIntoPageFlowLazy,
   prefetchEditorPopups,
@@ -112,6 +113,7 @@ import { blockCaptionOf, isCodeUiTrigger, isEquationTrigger, mergePageIcons, pag
 import { useCodePanel } from './use-code-panel'
 import { useEquationPanel } from './use-equation-panel'
 import { useLinkHover } from './use-link-hover'
+import { useLinkPage } from './use-link-page'
 import { useFindInPage } from './use-find-in-page'
 import { useInlineComments } from './use-inline-comments'
 import { useSlashActions } from './use-slash-actions'
@@ -1016,6 +1018,9 @@ export function BodyEditor({
     if (view && (restoreFocus || (outside instanceof Node && view.dom.contains(outside)))) view.focus()
   }, [])
 
+  // 페이지 링크 블록의 고르개(LB-1) — `/페이지 링크` 와 블록 메뉴의 "페이지 바꾸기"
+  const { linkPageUi, openLinkPage, closeLinkPage, pickLinkPage } = useLinkPage({ viewRef, frameRef })
+
   /** 후보 — 볼 수 있는 데이터베이스의 소스(이름으로 서버가 거른다 · 목록에는 상한이 있다). 못 읽으면 null. */
   const loadLinkCandidates = useCallback(
     async (query: string): Promise<DatabaseListItem[] | null> => {
@@ -1051,6 +1056,14 @@ export function BodyEditor({
       // 전체 페이지 데이터베이스(TI-1) — 링크 한 줄로 만들고 그 화면으로 간다
       if (command.kind === 'database_page') {
         void createRef('database', { page: true })
+        return
+      }
+      // 페이지 링크(LB-1) — `/쿼리` 를 지우고 그 줄 아래에 고르개. 블록은 고른 뒤에 선다
+      if (command.kind === 'block' && command.id === 'link_to_page') {
+        const menuState = slashMenuState(view.state)
+        const at = containerAt(view.state.selection.$from)
+        if (menuState.active) view.dispatch(closeMentionMenu(closeSlashMenu(view.state.tr.delete(menuState.from, view.state.selection.head))))
+        if (at !== null) openLinkPage(at.id)
         return
       }
       // 연결된 데이터베이스(L-2) — 원본을 먼저 고른다
@@ -1110,7 +1123,7 @@ export function BodyEditor({
       if (ran && target !== null && command.id === EQUATION_TYPE) openEquationUi(target)
       if (ran && target !== null && command.id === BUTTON_TYPE) setButtonUi({ blockId: target, label: '' })
     },
-    [createRef, openEquationUi, openLinkPicker, openAi, openAiEdit, runSlashAction],
+    [createRef, openEquationUi, openLinkPicker, openLinkPage, openAi, openAiEdit, runSlashAction],
   )
 
   const { codeUi, setCodeUi, codeUiRef, codeUiCloseRef, openCodeUi, closeCodeUi, remeasureCodeUi } = useCodePanel({ viewRef, frameRef })
@@ -1844,6 +1857,7 @@ export function BodyEditor({
           openMenuRef={openMenuRef}
           onNotice={(message) => setStatus({ kind: 'notice', message })}
           onCodeMenu={openCodeUi}
+          onLinkPage={openLinkPage}
           onTableToDatabase={(blockId) => void convertTableToDatabase(blockId)}
           moveBlocks={{
             suggesting,
@@ -1962,6 +1976,10 @@ export function BodyEditor({
             }}
             onClose={closeLinkPicker}
           />
+        )}
+
+        {editable && linkPageUi !== null && (
+          <LinkPagePickerLazy top={linkPageUi.top} left={linkPageUi.left} workspaceId={workspaceId} onPick={pickLinkPage} onClose={closeLinkPage} />
         )}
 
         {/* 링크에 올려놓는 창(LH-1) — 읽기 전용에서도 선다(주소 · 복사) */}

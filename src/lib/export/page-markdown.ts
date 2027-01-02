@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { ApiLinks } from '../api/rich-text.ts'
+import { linkBlocksAsMentions } from '../block/link-to-page-block.ts'
 import { plainTitleOf } from '../block/page.ts'
 import { pageMentionRun, toPlainText, type RichTextRun } from '../contracts/rich-text.ts'
 import type { EditorBlock, EditorDoc } from '../editor/document.ts'
@@ -70,7 +71,9 @@ export type PageMarkdownRead =
  * 본문 · 제목의 페이지 멘션을 **지금 읽을 수 있는 페이지만** 현재 제목 + 링크로, 나머지(권한 없음 · 없음 · 휴지통)는 같은 한 글자열로 바꾼다 —
  * 볼 수 없는 것과 없는 것을 가르지 않는다. 멘션 런의 `plain_text` 는 만든 때의 제목이라 그대로 쓰면 제목이 샌다.
  */
-async function resolveMentions<T extends MarkdownPage>(ctx: SessionContext, page: T, links: ApiLinks): Promise<T> {
+async function resolveMentions<T extends MarkdownPage>(ctx: SessionContext, source: T, links: ApiLinks): Promise<T> {
+  // 페이지 링크 블록(LB-1)은 멘션 하나짜리 문단으로 — 같은 권한 거르기를 지난다
+  const page = { ...source, doc: { ...source.doc, blocks: linkBlocksAsMentions(source.doc.blocks) } } as T
   const ids = new Set<string>()
   collectMentions(page, ids)
   if (ids.size === 0) return page
@@ -215,7 +218,7 @@ export async function createPageRenderer(
   const { mdLinks, nodeTitle } = linksOf(snapshot.value, links)
 
   const mentionIds = new Set<string>()
-  collectMentions(doc, mentionIds)
+  collectMentions({ ...doc, blocks: linkBlocksAsMentions(doc.blocks) }, mentionIds)
   const titles = await loadMentionTitles(ctx, mentionIds)
   const urlPrefix = links.pageUrl('')
 
@@ -261,7 +264,7 @@ export async function createPageRenderer(
       ...(b.children === undefined ? {} : { children: restoreBlocks(b.children, rendered, pattern) }),
     }))
 
-  const page = (blocks: readonly EditorBlock[]): MarkdownPage => ({ title: [], doc: { blocks: [...blocks] } })
+  const page = (blocks: readonly EditorBlock[]): MarkdownPage => ({ title: [], doc: { blocks: linkBlocksAsMentions(blocks) } })
   return {
     ok: true,
     value: {

@@ -301,6 +301,7 @@ export function BlockGutter({
   openMenuRef,
   onNotice,
   onCodeMenu,
+  onLinkPage,
   onTableToDatabase,
   onComment,
   moveBlocks,
@@ -324,6 +325,8 @@ export function BlockGutter({
   onNotice: (message: string) => void
   /** 코드 블록의 언어 목록 · 캡션 입력을 연다(8a-2 · 블록 메뉴의 코드 항목). */
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
+  /** 페이지 링크 블록의 "페이지 바꾸기"(LB-1) — 고르개를 다시 연다. */
+  onLinkPage?: BlockMenuProps['onLinkPage']
   /** 표를 데이터베이스로 바꾼다(TD-1 · 블록 메뉴의 '표' 항목). */
   onTableToDatabase?: (blockId: string) => void
   /** 블록 통째에 코멘트(KM-1 · 블록 메뉴) — 쓸 수 없으면 없다. */
@@ -761,6 +764,7 @@ export function BlockGutter({
           onClose={closeMenu}
           onNotice={onNotice}
           onCodeMenu={onCodeMenu}
+          onLinkPage={onLinkPage}
           onTableToDatabase={onTableToDatabase}
           onComment={onComment}
           moveBlocks={moveBlocks}

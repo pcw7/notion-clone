@@ -5,6 +5,7 @@
 
 import type { EditorView } from '@tiptap/pm/view'
 
+import { LINK_TO_PAGE_TYPE, linkedPageIdOf } from '@/lib/block/link-to-page-block'
 import type { PageIcon } from '@/lib/block/page-icon'
 import { asString } from '@/lib/editor/attr-read'
 import { codeBlockInfo, type CodeBlockInfo } from '@/lib/editor/code-block'
@@ -58,6 +59,9 @@ export function mentionIdsIn(view: EditorView): { users: string[]; pages: string
   const groups: string[] = []
   const emoji: string[] = []
   view.state.doc.descendants((node) => {
+    // 페이지 링크(LB-1)의 이름도 멘션의 맵에서 읽는다
+    const linked = node.type.name === LINK_TO_PAGE_TYPE ? linkedPageIdOf(node.attrs.props) : null
+    if (linked !== null) pages.push(linked)
     if (node.type.name !== MENTION_NODE) return true
     const m = node.attrs.mention as { type?: unknown; user?: { id?: unknown }; page?: { id?: unknown }; group?: { id?: unknown } } | null
     const emojiId = customEmojiIdOf(node.attrs.mention)

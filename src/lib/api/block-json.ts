@@ -29,6 +29,7 @@ import { equationExpressionOf, MAX_EQUATION_LENGTH } from '../block/equation.ts'
 import { externalFileName } from '../block/file-block.ts'
 import { isListFormat, LIST_FORMAT_KEY, LIST_START_KEY, listFormatOf, listStartOf, MAX_LIST_START, treeListMarkers } from '../block/list-marker.ts'
 import { isSafeImageUrl, readImageSource } from '../block/image.ts'
+import { LINK_PAGE_KEY, LINK_TO_PAGE_TYPE, linkedPageIdOf } from '../block/link-to-page-block.ts'
 import { isSyncedCopyProps, syncedFromOf, SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import { cellsOf, COLUMN_HEADER_KEY, ROW_HEADER_KEY, TABLE_CELLS_KEY, TABLE_ROW_TYPE, TABLE_TYPE } from '../block/table.ts'
 import {
@@ -61,14 +62,14 @@ export const API_MAX_NESTING = 2
 export const WRITABLE_BLOCK_TYPES = [
   'paragraph', 'heading_1', 'heading_2', 'heading_3', 'bulleted_list_item', 'numbered_list_item', 'to_do', 'toggle', 'quote', 'callout',
   'code', 'divider', 'equation', 'table_of_contents', 'breadcrumb', 'column_list', 'column', 'table', 'table_row',
-  'image', 'video', 'audio', 'pdf', 'file', 'bookmark', 'embed',
+  'image', 'video', 'audio', 'pdf', 'file', 'bookmark', 'embed', 'link_to_page',
 ] as const satisfies readonly BlockType[]
 type WritableType = (typeof WRITABLE_BLOCK_TYPES)[number]
 const WRITABLE: ReadonlySet<string> = new Set(WRITABLE_BLOCK_TYPES)
 
 /** 노션에는 있지만 만들 수 없는 타입 — 이름을 말하고 거부한다. 모르는 이름은 "블록 타입이 아니다". */
 export const UNWRITABLE_BLOCK_TYPES = [
-  'child_page', 'child_database', 'link_to_page', 'synced_block', 'template', 'link_preview', 'button', 'meeting_notes',
+  'child_page', 'child_database', 'synced_block', 'template', 'link_preview', 'button', 'meeting_notes',
   'transcription', 'tab', 'unsupported', 'ai_block',
 ] as const
 const UNWRITABLE: ReadonlySet<string> = new Set(UNWRITABLE_BLOCK_TYPES)
@@ -94,6 +95,8 @@ export type BlockReadContext = {
   readonly columnWidths: ReadonlyMap<string, number>
   /** 번호 목록의 머리(LN-1 · `listHeadsOf`) — 머리만 `list_format` · `list_start_index` 를 싣는다(노션과 같다). */
   readonly listHeads?: ReadonlySet<string>
+  /** 페이지 링크(LB-1)의 대상 가운데 **볼 수 있는 데이터베이스**의 id — 그 밖(볼 수 없는 것 포함)은 `page_id` 로 싣는다. */
+  readonly databaseTargets?: ReadonlySet<string>
 }
 
 export function listHeadsOf(doc: EditorDoc): Set<string> {
@@ -109,6 +112,7 @@ export function apiTypeOf(block: EditorBlock): string {
   // 동기화 블록(원본 SB-1 · 사본 SB-2) — 읽기의 이름. 만들기는 SB-5 부터(`parseSyncedBlock`) · 고치기는 받지 않는다(`UNWRITABLE` — 정본 ⑳)
   if (block.type === SYNCED_BLOCK_TYPE) return !isSyncedCopyProps(block.properties) || syncedFromOf(block.properties, block.id) !== null ? SYNCED_BLOCK_TYPE : 'unsupported'
   if (MEDIA_TYPES.has(block.type)) return readImageSource(block.properties) === null ? 'unsupported' : block.type
+  if (block.type === LINK_TO_PAGE_TYPE) return linkedPageIdOf(block.properties) === null ? 'unsupported' : LINK_TO_PAGE_TYPE
   return WRITABLE.has(block.type) ? block.type : 'unsupported'
 }
 
@@ -217,6 +221,12 @@ export function blockContentToApi(block: EditorBlock, read: BlockReadContext): A
       return make('bookmark', { caption: captionToApi(block, links), url: readBookmarkUrl(props) ?? '' }, false)
     case 'embed':
       return make('embed', { caption: captionToApi(block, links), url: readEmbedUrl(props) ?? '' }, false)
+    case LINK_TO_PAGE_TYPE: {
+      // 페이지 링크(LB-1) — 이름은 싣지 않는다(노션과 같다 · 클라이언트가 id 로 읽는다 · 그 읽기는 권한을 본다)
+      const id = linkedPageIdOf(props)
+      if (id === null) return make('unsupported', {}, false)
+      return make(LINK_TO_PAGE_TYPE, read.databaseTargets?.has(id) === true ? { type: 'database_id', database_id: id } : { type: 'page_id', page_id: id }, false)
+    }
     case 'page':
     case 'database': {
       const ref = read.refs.get(block.id)
@@ -274,6 +284,9 @@ export type UploadRef = { readonly id: string; readonly blockType: 'image' | 'vi
 /** 받은 동기화 블록 사본이 가리키는 원본(SB-5) — 살아 있는 원본이고 읽을 수 있는지는 DB 가 본다(`syncedRefIssueIn`). */
 export type SyncedRef = { readonly id: string; readonly path: string }
 
+/** 받은 페이지 링크(LB-1)의 대상 — 살아 있고 읽을 수 있고 종류가 맞는지는 DB 가 본다(`linkRefIssueIn`). */
+export type LinkRef = { readonly id: string; readonly kind: 'page_id' | 'database_id'; readonly path: string }
+
 /**
  * 받기의 선택 — 표의 열 수 · 우리 서명 주소를 파일 id 로(왕복 — 없으면 `type: "file"` 은 받지 않는다) · 붙이는 곳이 동기화 블록 안(그 블록 ·
  * 조상 어느 것이든 — SY5)인가.
@@ -292,6 +305,7 @@ type ParseState = {
   readonly uploads: UploadRef[]
   readonly ownFileId?: ((url: string) => string | null) | undefined
   readonly syncedRefs: SyncedRef[]
+  readonly linkRefs: LinkRef[]
   /** 지금 읽는 자리를 감싼 동기화 블록의 수(붙이는 곳 포함) — 0 이 아니면 동기화 블록을 받지 않는다(SY5). */
   insideSynced: number
 }
@@ -328,6 +342,7 @@ const PAYLOAD_KEYS: Readonly<Record<WritableType, readonly string[]>> = {
   file: ['type', 'external', 'file_upload', 'file', 'caption', 'name'],
   bookmark: ['url', 'caption'],
   embed: ['url', 'caption'],
+  link_to_page: ['type', 'page_id', 'database_id'],
 }
 
 function richText(raw: unknown, path: string): RichTextRun[] {
@@ -553,6 +568,19 @@ function contentOf(type: WritableType, payload: Obj, p: string, state: ParseStat
         takeCaption()
         break
       }
+      case LINK_TO_PAGE_TYPE: {
+        // 만들기만 — 고치기는 `parseApiBlockUpdate` 가 먼저 막는다
+        const kind = payload.type ?? (has('database_id') ? 'database_id' : 'page_id')
+        if (kind !== 'page_id' && kind !== 'database_id') fail(`${p}.type should be "page_id" or "database_id", instead was ${shownValue(kind)}.`)
+        const key = kind as LinkRef['kind']
+        const other = key === 'page_id' ? 'database_id' : 'page_id'
+        if (has(other)) fail(`${p}.${other} should be not present, instead was ${shownValue(payload[other])}.`)
+        const id = parseApiId(payload[key])
+        if (id === null) fail(`${p}.${key} should be a valid uuid, instead was ${shownValue(payload[key])}.`)
+        properties[LINK_PAGE_KEY] = id as string
+        state.linkRefs.push({ id: id as string, kind: key, path: `${p}.${key}` })
+        break
+      }
       // divider · breadcrumb · column_list — 실을 것이 없다
     }
   }
@@ -679,7 +707,7 @@ function parseList(raw: unknown, at: string, parent: BlockType, tableWidth: numb
 }
 
 export type ParsedChildren =
-  | { readonly ok: true; readonly blocks: EditorBlock[]; readonly uploads: readonly UploadRef[]; readonly syncedRefs: readonly SyncedRef[] }
+  | { readonly ok: true; readonly blocks: EditorBlock[]; readonly uploads: readonly UploadRef[]; readonly syncedRefs: readonly SyncedRef[]; readonly linkRefs: readonly LinkRef[] }
   | { readonly ok: false; readonly message: string }
 
 /**
@@ -693,10 +721,10 @@ export function parseApiChildren(
   newId: () => string,
   options: ParseOptions = {},
 ): ParsedChildren {
-  const state: ParseState = { count: 0, newId, uploads: [], ownFileId: options.ownFileId, syncedRefs: [], insideSynced: options.insideSynced === true ? 1 : 0 }
+  const state: ParseState = { count: 0, newId, uploads: [], ownFileId: options.ownFileId, syncedRefs: [], linkRefs: [], insideSynced: options.insideSynced === true ? 1 : 0 }
   try {
     const blocks = parseList(raw, path, parent, options.tableWidth, 0, state)
-    return { ok: true, blocks, uploads: state.uploads, syncedRefs: state.syncedRefs }
+    return { ok: true, blocks, uploads: state.uploads, syncedRefs: state.syncedRefs, linkRefs: state.linkRefs }
   } catch (e) {
     if (e instanceof Invalid) return { ok: false, message: e.message }
     throw e
@@ -722,9 +750,10 @@ export type ParsedUpdate =
  */
 export function parseApiBlockUpdate(block: EditorBlock, payload: unknown, path: string, options: ParseOptions = {}): ParsedUpdate {
   const type = block.type
-  const state: ParseState = { count: 0, newId: () => block.id, uploads: [], ownFileId: options.ownFileId, syncedRefs: [], insideSynced: 0 }
+  const state: ParseState = { count: 0, newId: () => block.id, uploads: [], ownFileId: options.ownFileId, syncedRefs: [], linkRefs: [], insideSynced: 0 }
   try {
-    if (!WRITABLE.has(type)) fail(`${path} cannot be updated — blocks of type "${apiTypeOf(block)}" are not editable through the API.`)
+    // 페이지 링크(LB-1)는 만들 수만 있다 — 대상을 바꾸려면 지우고 새로 붙인다
+    if (!WRITABLE.has(type) || type === LINK_TO_PAGE_TYPE) fail(`${path} cannot be updated — blocks of type "${apiTypeOf(block)}" are not editable through the API.`)
     if (!isObject(payload)) fail(`${path} should be an object, instead was ${shownValue(payload)}.`)
     const body = payload as Obj
     const writable = type as WritableType

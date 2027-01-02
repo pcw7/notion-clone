@@ -28,6 +28,7 @@ import type { SessionContext } from '../auth/session-context.ts'
 import { mentionTarget, type MentionTarget } from '../contracts/rich-text.ts'
 import type { Tx } from '../db/tx.ts'
 import { readableScopes } from '../permissions/effective.ts'
+import { linkTargetOfBlock } from './link-to-page-block.ts'
 import { plainTitleOf, readTitle } from './page.ts'
 import { cellsOf } from './table.ts'
 import { readPageIcon, type PageIcon } from './page-icon.ts'
@@ -49,11 +50,14 @@ const keyOf = (blockId: string, target: MentionTarget): string => `${blockId}|${
 
 /** 투영된 블록들의 멘션 — (블록, 대상) 쌍. 제목 런을 관대하게 읽는다(`readTitle`). 표의 셀(Phase 2 1d-3)의 런도 — 셀은 행 블록에 산다. */
 export function mentionsOf(
-  blocks: readonly { readonly id: string; readonly properties: Record<string, unknown> | null }[],
+  blocks: readonly { readonly id: string; readonly type?: string; readonly properties: Record<string, unknown> | null }[],
 ): { blockId: string; target: MentionTarget }[] {
   const out: { blockId: string; target: MentionTarget }[] = []
   const seen = new Set<string>()
   for (const block of blocks) {
+    // 페이지 링크(LB-1)도 페이지를 가리키는 엣지다 — 대상의 백링크에 멘션과 나란히 선다(정본 §3.4 [보강 LB-1])
+    const linked = linkTargetOfBlock(block)
+    if (linked !== null) out.push({ blockId: block.id, target: { kind: 'page', id: linked } })
     const cellRuns = cellsOf(block.properties ?? undefined).flat().filter((run) => typeof run === 'object' && run !== null)
     for (const run of [...readTitle(block.properties as { title?: unknown } | null), ...cellRuns]) {
       const target = mentionTarget(run)
@@ -76,7 +80,7 @@ export function mentionsOf(
 export async function projectLinkEdges(
   tx: Tx,
   pageId: string,
-  blocks: readonly { readonly id: string; readonly properties: Record<string, unknown> | null }[],
+  blocks: readonly { readonly id: string; readonly type?: string; readonly properties: Record<string, unknown> | null }[],
   first = false,
 ): Promise<LinkEdgeDelta> {
   const current = first

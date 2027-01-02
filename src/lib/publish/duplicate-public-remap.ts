@@ -24,6 +24,7 @@ import { FILE_TYPE } from '../block/file-block.ts'
 import { IMAGE_TYPE, readImageSource, sourceToJson } from '../block/image.ts'
 import { isListFormat, LIST_FORMAT_KEY, LIST_START_KEY, listStartOf } from '../block/list-marker.ts'
 import { PDF_TYPE, readPdfHeight } from '../block/pdf-block.ts'
+import { LINK_PAGE_KEY, LINK_TO_PAGE_TYPE, linkedPageIdOf } from '../block/link-to-page-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
 import {
   cleanColumnColors,
@@ -345,6 +346,16 @@ export function remapPublicDoc(doc: EditorDoc, refs: PublicRefs): RemappedPublic
         if (copy === undefined || placed.has(copy)) return []
         placed.add(copy)
         return [{ id: copy, type: PAGE_TYPE, title: [] }]
+      }
+      // 페이지 링크(LB-1) — 멘션과 같은 규칙: 사본에 있는 것을 가리키면 사본으로 · 아니면 글(보이던 제목 · "비공개 페이지")
+      if (block.type === LINK_TO_PAGE_TYPE) {
+        const linked = linkedPageIdOf(block.properties)
+        if (linked === null) return []
+        const copy = refs.pages.get(linked) ?? refs.databases?.get(linked)
+        if (copy !== undefined) return [{ id: refs.newBlockId(), type: LINK_TO_PAGE_TYPE, title: [], properties: { [LINK_PAGE_KEY]: copy }, format: {} }]
+        const title = refs.titles.get(linked)
+        const text = title === undefined ? HIDDEN_PAGE_TEXT : shownTitle(title, refs)
+        return [{ id: refs.newBlockId(), type: 'paragraph', title: splitText(text).map((chunk) => textRun(chunk)), format: {} }]
       }
       if (UNWRAPPED_TYPES.has(block.type)) return walk(block.children ?? [])
       if (!PLAIN_TYPES.has(block.type)) return []

@@ -61,6 +61,7 @@ import { FILE_TYPE, validateFileProperties } from '../block/file-block.ts'
 import { AUDIO_TYPE, validateAudioProperties } from '../block/audio-block.ts'
 import { PDF_TYPE, validatePdfProperties } from '../block/pdf-block.ts'
 import { VIDEO_TYPE, validateVideoProperties } from '../block/video-block.ts'
+import { LINK_TO_PAGE_TYPE, validateLinkToPageProperties } from '../block/link-to-page-block.ts'
 import { BOOKMARK_TYPE, validateBookmarkProperties } from '../block/bookmark-block.ts'
 import { EMBED_TYPE, validateEmbedProperties } from '../block/embed-block.ts'
 import { CALLOUT_TYPE, validateCalloutProperties } from '../block/callout.ts'
@@ -212,6 +213,10 @@ export function validateDoc(doc: EditorDoc): DocIssue[] {
       // PDF(PD-1) — 출처는 `<iframe src>` · 링크에 · 높이는 임베드와 같은 범위(정본 §3.4 [보강 PD-1] ③)
       if (block.type === PDF_TYPE) {
         issues.push(...validatePdfProperties(block.properties, `${p}.properties`))
+      }
+      // 페이지 링크(LB-1) — 대상은 uuid(정본 §3.4 [보강 LB-1])
+      if (block.type === LINK_TO_PAGE_TYPE) {
+        issues.push(...validateLinkToPageProperties(block.properties, `${p}.properties`))
       }
       // 북마크(F-3) — 주소는 화면의 `<a href>` 에 그대로 들어간다(정본 §3.4 [보강 F-3] ④)
       if (block.type === BOOKMARK_TYPE) {

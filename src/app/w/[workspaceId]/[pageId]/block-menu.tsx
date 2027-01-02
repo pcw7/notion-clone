@@ -64,6 +64,8 @@ export type BlockMenuProps = {
   onNotice: (message: string) => void
   /** 코드 블록의 언어 목록 · 캡션 입력을 연다(8a-2) — 둘 다 편집기 밖의 오버레이다(`body-editor.tsx`). */
   onCodeMenu?: (kind: 'language' | 'caption', blockId: string) => void
+  /** 페이지 링크 블록의 대상 고르개를 다시 연다(LB-1). 없으면(읽기 전용 미리보기) 항목을 눌러도 아무것도 하지 않는다. */
+  onLinkPage?: (blockId: string) => void
   /** 표를 데이터베이스로 바꾼다(TD-1) — 서버에 쌓인 뒤 요청해야 해서 협업 연결을 가진 편집기가 한다(`body-editor.tsx`). */
   onTableToDatabase?: (blockId: string) => void
   /** 블록 통째에 코멘트 쓰는 창을 연다(KM-1) — 코멘트를 쓸 수 없는 사람이면 없고 항목도 서지 않는다. */
@@ -103,7 +105,7 @@ function databaseWideOf(view: EditorView, host: BlockMenuProps['inlineHost']): D
 /** 메뉴 맨 아래 "마지막 편집" 한 줄의 높이(`.blk-menu-foot`) — 메뉴를 연 뒤에 온다. */
 const EDIT_INFO_HEIGHT_PX = 29
 
-export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta }: BlockMenuProps) {
+export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose, onNotice, onCodeMenu, onLinkPage, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta }: BlockMenuProps) {
   // 여는 순간의 선택으로 계산한다. 메뉴가 열려 있는 동안 문서는 바뀌지 않는다.
   const refreshable = (items: MenuItem[]): MenuItem[] => (bookmarkMeta !== undefined && view.editable ? withBookmarkRefreshItem(view.state, items) : items)
   const buildItems = (pdfFiles: ReadonlySet<string>): MenuItem[] =>
@@ -212,7 +214,7 @@ export function BlockMenu({ view, deps, top, left, workspaceId, pageId, onClose,
 
   // 실행은 `/` 의 동작(SA-1)과 함께 쓴다(`block-menu-run.ts`)
   const run = (action: BlockMenuAction): void =>
-    runBlockMenuAction(view, action, { deps, workspaceId, pageId, onNotice, onCodeMenu, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta })
+    runBlockMenuAction(view, action, { deps, workspaceId, pageId, onNotice, onCodeMenu, onLinkPage, onTableToDatabase, onComment, moveBlocks, inlineHost, databaseShape, bookmarkMeta })
 
   const activate = (item: MenuItem): void => {
     if (!item.enabled) return

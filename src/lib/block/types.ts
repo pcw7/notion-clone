@@ -56,7 +56,7 @@ export const MVP_BLOCK_TYPES = [
  *
  * ⚠ 순서가 뜻을 갖는다 — 첫 항목(`paragraph`)이 새 블록의 기본형이다(`editor/schema.ts`). 더하는 것은 뒤에 붙인다.
  */
-export const BODY_BLOCK_TYPES = [...MVP_BLOCK_TYPES, 'code', 'table_of_contents', 'breadcrumb', 'equation', 'button', 'file', 'video', 'bookmark', 'embed', 'audio', 'pdf'] as const
+export const BODY_BLOCK_TYPES = [...MVP_BLOCK_TYPES, 'code', 'table_of_contents', 'breadcrumb', 'equation', 'button', 'file', 'video', 'bookmark', 'embed', 'audio', 'pdf', 'link_to_page'] as const
 export type BodyBlockType = (typeof BODY_BLOCK_TYPES)[number]
 
 /**
@@ -244,6 +244,9 @@ export const BLOCK_TYPES: Readonly<Record<BlockType, BlockTypeSpec>> = Object.fr
   // breadcrumb(F-01-16 · 8b-2) — 이 페이지의 조상 경로. 목차처럼 내용을 저장하지 않는다(공개 API 의 페이로드가 `{}` 다 — 색도
   // 없다). 경로는 그릴 때 머리의 breadcrumb 과 같은 데이터로(`block/breadcrumb.ts`).
   breadcrumb: { hasRichText: false, canHaveChildren: false, supportsColor: false },
+
+  // 페이지 링크(LB-1 · F-02-13 · 정본 §3.4 [보강 LB-1]) — 가리키는 곳 하나(`properties.page_id`)의 원자. 하위 페이지가 아니다(참조 타입이 아니다).
+  link_to_page: { hasRichText: false, canHaveChildren: false, supportsColor: false },
 
   // 블록 수식(F-01-20 · Phase 2 1a) — 페이로드는 `expression`(KaTeX 문자열) 하나뿐이다(공개 API — rich text 없음 · 자식 없음 · **색 없음**).
   // 텍스트를 담지 않아 원자다(식은 편집기 밖의 입력창에서 고친다). **노드는 `equation_block`** — 인라인 수식의 노드가 이미 `equation` 이다
