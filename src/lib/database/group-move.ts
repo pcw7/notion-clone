@@ -15,7 +15,8 @@ import { movedMultiSelect } from './board-drag.ts'
 import { optionValue, type CellValue, type DateValue, type StatusGroupKind } from './property-types.ts'
 import { relativeDayOf, shiftDateValue } from './date-group.ts'
 import { shiftNumber } from './number-group.ts'
-import { readRow, updateCellsIn, type RowSummary } from './row.ts'
+import { readRows, writeCellsIn, type RowSummary } from './row.ts'
+import { holdRowWriteSource, readRowWriteBatch } from './row-write-batch.ts'
 import { checkIds, lockTargets } from './row-bulk.ts'
 import { canViewRow } from './row-access.ts'
 import { touchPersonalView } from './view-owner.ts'
@@ -183,7 +184,9 @@ export async function moveRows(
       // 내용 권한이 없는 사람도 오는 길이다(OV-1 · `openBoard`) — 답이 행을 싣고 "그 열에 있는가"를 말하므로 볼 수 있는 행이어야 한다
       for (const id of before === null ? ids : [...ids, before]) if (!(await canViewRow(tx, ctx, id))) return fail('not_found')
     }
-    // 뷰 → 행(id 순)으로 잠근다 — 평평한 뷰의 옮기기(`moveViewRow`)와 같은 차례라 겹친 두 요청이 교착하지 않는다
+    // 소스(BU-1 · 스키마 명령은 소스 → 뷰 · 행) → 뷰 → 행(id 순)으로 잠근다 — 평평한 뷰의 옮기기(`moveViewRow`)와 같은 차례라 겹친 두 요청이
+    // 교착하지 않는다
+    await holdRowWriteSource(tx, ctx, board.dataSourceId)
     await tx.query(`SELECT 1 FROM view WHERE id = $1 FOR NO KEY UPDATE`, [viewId])
     if (board.personal) await touchPersonalView(tx, viewId)
 
@@ -228,6 +231,7 @@ export async function moveRows(
     // ── ① 셀 값. 이미 그 그룹(가로줄)이면 건드리지 않는다 · 두 축을 한 번에 쓴다(B-4a) ──
     // 날짜 속성으로 묶었으면 종속 관계의 자동 이동이 함께 옮기는 행끼리 서로 밀지 않는다(MR-1 과 같다)
     const shiftExclude = ids.length > 1 ? new Set(ids) : undefined
+    const batch = await readRowWriteBatch(tx, ctx, board.dataSourceId, ids)
     for (const plan of plans) {
       const [, currentSub] = splitCell(board, plan.currentCell)
       const cells: { propertyId: string; value: CellValue }[] = []
@@ -249,7 +253,7 @@ export async function moveRows(
         cells.push({ propertyId: sub.groupBy.property_id, value })
       }
       if (cells.length > 0) {
-        const written = await updateCellsIn(tx, ctx, plan.id, { cells, ...(shiftExclude === undefined ? {} : { shiftExclude }) })
+        const written = await writeCellsIn(tx, ctx, plan.id, { cells, ...(shiftExclude === undefined ? {} : { shiftExclude }) }, batch)
         if (!written.ok) return written
       }
     }
@@ -275,12 +279,8 @@ export async function moveRows(
       await placeRows(tx, board, targetCell, standing, before)
     }
 
-    const summaries: RowSummary[] = []
-    for (const id of ids) {
-      const summary = await readRow(tx, id)
-      if (summary === null) return fail('not_found')
-      summaries.push(summary)
-    }
+    const summaries = await readRows(tx, ids)
+    if (summaries === null) return fail('not_found')
     // ── ③ 아직 이 보드에 서는가(10n-15) — 판정은 서버의 컴파일러 하나에 있다(화면이 필터를 다시 풀지 않는다) ──
     const standing = await standsInBoard(tx, board, ids)
     const moved = summaries.map((row, i) => ({ row, inView: standing.has(ids[i]!) }))

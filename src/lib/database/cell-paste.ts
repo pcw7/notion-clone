@@ -3,7 +3,7 @@
  *
  * 정본: 00-canonical-data-model.md §3.5 [보강 CB-1]
  *
- * 칸 쓰기 · 행 만들기의 규칙은 여기 없다 — 단건 명령의 본체(`updateCellsIn` · `createRowIn` · `linkRowsIn` · `trashRowIn`)를 **한 트랜잭션**에서
+ * 칸 쓰기 · 행 만들기의 규칙은 여기 없다 — 단건 명령의 본체(`writeCellsIn` · `createRowIn` · `linkRowsIn` · `trashRowIn`)를 **한 트랜잭션**에서
  * 행마다 한 번 부른다. 여기가 정하는 것.
  *
  *   · 전부 아니면 전무 — 거부가 하나라도 있으면 트랜잭션이 되돌아간다. 사이에 남이 버린 행만 건너뛰고 수를 돌려준다.
@@ -37,7 +37,8 @@ import {
 import type { FilterNode } from './filter.ts'
 import { lockTargets } from './row-bulk.ts'
 import { linkPrefilledIn, linkRowsIn, visibleLinksOf, MAX_LINKS_PER_REQUEST } from './relation.ts'
-import { createRowIn, isRowFailure, openDataSource, readRow, trashRowIn, updateCellsIn, type RowCell, type RowFailure, type RowSummary } from './row.ts'
+import { createRowIn, isRowFailure, openDataSource, readRow, readRows, trashRowIn, writeCellsIn, type RowCell, type RowFailure, type RowSummary } from './row.ts'
+import { holdRowWriteSource, readRowWriteBatch } from './row-write-batch.ts'
 import { toPlainText, type ValidationIssue } from '../contracts/rich-text.ts'
 
 /** 칸 하나 — 글(이 속성의 타입으로 읽는다) 또는 값(같은 소스에서 복사한 우리 형식 · 다시 검사한다). */
@@ -285,6 +286,14 @@ export async function pasteCells(ctx: SessionContext, dataSourceId: string, inpu
       relationProps.length === 0 || ids.length === 0
         ? []
         : await tx.query<{ to_page_id: string }>(`SELECT to_page_id FROM relation_edge WHERE from_page_id = ANY($1::uuid[]) AND property_id = ANY($2::text[])`, [ids, relationProps])
+    // 옵션 만들기는 소스를 `FOR UPDATE` 로 쥔다 — **행보다 먼저**(소스 → 행 · 뒤에 두면 아래의 `FOR KEY SHARE` 에서 올려 잡다가 두 붙여넣기가
+    // 교착한다). 남이 버린 행의 칸으로는 옵션을 만들지 않는다
+    const trashedIds = new Set(
+      (await tx.query<{ id: string }>(`SELECT id FROM block WHERE id = ANY($1::uuid[]) AND lifecycle <> 'live'`, [ids])).map((r) => r.id),
+    )
+    const textCells = [...input.rows.filter((_, i) => !trashedIds.has(ids[i]!)).flatMap((r) => r.cells), ...input.creates.flatMap((r) => r.cells)]
+    const { read, made } = await reader(tx, ctx, gate.dataSourceId, gate.properties, textCells, input.dates)
+    await holdRowWriteSource(tx, ctx, gate.dataSourceId)
     await lockAll(tx, ctx, [...new Set([...ids, ...linkedIds(all), ...current.map((r) => r.to_page_id)])])
     const targets = ids.length === 0 ? [] : await lockTargets(tx, ctx, gate.dataSourceId, ids)
     if ('ok' in targets) return targets as PasteRefusal
@@ -292,8 +301,9 @@ export async function pasteCells(ctx: SessionContext, dataSourceId: string, inpu
     const writes = input.rows.map((r, i) => ({ rowId: ids[i]!, cells: r.cells })).filter((r) => live.has(r.rowId))
     // id 순으로 쓴다 — 잠금은 이미 잡았고, 순서가 같으면 다른 표의 잠금(옵션 · 고유 ID)도 같은 차례다
     writes.sort((a, b) => (a.rowId < b.rowId ? -1 : 1))
+    // 옵션을 만든 **뒤에** 읽는다 — 묶음의 스키마가 쓰기가 보는 것이다
+    const batch = await readRowWriteBatch(tx, ctx, gate.dataSourceId, writes.map((r) => r.rowId))
 
-    const { read, made } = await reader(tx, ctx, gate.dataSourceId, gate.properties, [...writes.flatMap((r) => r.cells), ...input.creates.flatMap((r) => r.cells)], input.dates)
     const stored = await storedCells(tx, writes.map((r) => r.rowId), [...new Set(all.map((c) => c.propertyId))])
 
     const changes: RowChange[] = []
@@ -337,9 +347,9 @@ export async function pasteCells(ctx: SessionContext, dataSourceId: string, inpu
         changed.push({ propertyId: cell.propertyId, before: now, after: got.value })
       }
       if (cells.length > 0) {
-        const updated = await updateCellsIn(tx, ctx, row.rowId, { cells, shiftExclude: exclude })
+        const updated = await writeCellsIn(tx, ctx, row.rowId, { cells, shiftExclude: exclude }, batch)
         if (!updated.ok) return refuse(updated.reason, updated.issues)
-        for (const id of updated.value.shifted ?? []) shifted.add(id)
+        for (const id of updated.value.shifted) shifted.add(id)
       }
       if (changed.length > 0) {
         changes.push({ rowId: row.rowId, cells: changed })
@@ -379,14 +389,11 @@ export async function pasteCells(ctx: SessionContext, dataSourceId: string, inpu
     }
 
     // 다 쓴 뒤의 모습 — 양방향 연결은 앞에서 쓴 행의 칸도 바꾼다
-    const rows: RowSummary[] = []
-    const created: CreatedRowMark[] = []
-    for (const id of [...touched, ...createdIds]) {
-      const row = await readRow(tx, id)
-      if (row === null) return refuse('not_found')
-      rows.push(row)
-      if (createdIds.includes(id)) created.push({ rowId: id, version: row.version, lastEditedAt: row.lastEditedAt.toISOString() })
-    }
+    const rows = await readRows(tx, [...touched, ...createdIds])
+    if (rows === null) return refuse('not_found')
+    const created: CreatedRowMark[] = rows
+      .slice(touched.length)
+      .map((row) => ({ rowId: row.id, version: row.version, lastEditedAt: row.lastEditedAt.toISOString() }))
     return { ok: true, rows, changes, created, pasted, unreadable, skippedRows: ids.length - live.size, options: made, shifted: [...shifted] }
   })
 }
@@ -407,11 +414,13 @@ export async function undoPasteCells(ctx: SessionContext, dataSourceId: string, 
     if (isRowFailure(gate)) return gate as PasteRefusal
     const cellsIn = input.rows.flatMap((r) => r.cells)
     const linked = linkedIds(cellsIn.flatMap((c) => [{ value: c.before }, { value: c.after }]))
+    await holdRowWriteSource(tx, ctx, gate.dataSourceId)
     await lockAll(tx, ctx, [...new Set([...rowIds, ...linked])])
     const targets = await lockTargets(tx, ctx, gate.dataSourceId, rowIds)
     if ('ok' in targets) return targets as PasteRefusal
     const live = new Set(targets.filter((t) => t.lifecycle === 'live').map((t) => t.id))
     const rows = input.rows.filter((r) => live.has(r.rowId)).sort((a, b) => (a.rowId < b.rowId ? -1 : 1))
+    const batch = await readRowWriteBatch(tx, ctx, gate.dataSourceId, rows.map((r) => r.rowId))
     const stored = await storedCells(tx, rows.map((r) => r.rowId), [...new Set(cellsIn.map((c) => c.propertyId))])
 
     let keptCells = 0
@@ -459,7 +468,7 @@ export async function undoPasteCells(ctx: SessionContext, dataSourceId: string, 
       }
       if (cells.length > 0) {
         // 따라 옮기기는 하지 않는다 — 전 값을 그대로 둘 뿐이다
-        const updated = await updateCellsIn(tx, ctx, row.rowId, { cells, noShift: true })
+        const updated = await writeCellsIn(tx, ctx, row.rowId, { cells, noShift: true }, batch)
         if (!updated.ok) return refuse(updated.reason, updated.issues)
       }
       if (cells.length > 0 || linkedSome) touched.push(row.rowId)
@@ -479,11 +488,8 @@ export async function undoPasteCells(ctx: SessionContext, dataSourceId: string, 
       trashed.push(mark.rowId)
     }
 
-    const out: RowSummary[] = []
-    for (const id of touched) {
-      const row = await readRow(tx, id)
-      if (row !== null) out.push(row)
-    }
+    const out = await readRows(tx, touched)
+    if (out === null) return refuse('not_found')
     return { ok: true, rows: out, trashed, keptCells, keptRows, skippedRows: rowIds.length - live.size }
   })
 }

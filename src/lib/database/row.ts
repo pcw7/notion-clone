@@ -52,7 +52,9 @@ import { recordPageEditIn } from '../analytics/page-edit.ts'
 import type { SessionContext } from '../auth/session-context.ts'
 import { isUuid, type WorkspaceId } from '../ids.ts'
 import { withCommandTransaction, withReadTransaction, type Tx } from '../db/tx.ts'
-import { can } from '../permissions/levels.ts'
+import { can, type CapSet } from '../permissions/levels.ts'
+import { loadLiveDataSource, readSchemaGate, type DataSourceGate } from './data-source-gate.ts'
+import { rowWriteEntry, type RowWriteBatch } from './row-write-batch.ts'
 import { effectiveCaps } from '../permissions/effective.ts'
 import { isLocked } from '../permissions/lock.ts'
 import { recordActivity, recordCoalescedActivity, type ActivityActor } from '../notification/activity.ts'
@@ -157,16 +159,6 @@ export type RowResult<T> =
 
 // ── 스키마 · 권한 ─────────────────────────────────────────────────────
 
-type PropertyMeta = { id: string; type: string; writable: string; order_idx: string; config: unknown }
-
-type DataSourceGate = {
-  dataSourceId: string
-  containerId: string
-  schemaVersion: string
-  properties: Map<string, PropertyMeta>
-  titlePropertyId: string | null
-}
-
 /**
  * data_source 를 열고 권한과 스키마를 함께 읽는다.
  *
@@ -208,39 +200,14 @@ export async function openDataSource(
 async function openRowCells(tx: Tx, ctx: SessionContext, rowId: string, dataSourceId: string): Promise<DataSourceGate | RowResult<never>> {
   const ds = await loadLiveDataSource(tx, ctx, dataSourceId)
   if (ds === null) return { ok: false, reason: 'not_found' } as const
-  const caps = await effectiveCaps(tx, ctx, rowId)
+  return cellRefusal(await effectiveCaps(tx, ctx, rowId)) ?? readSchemaGate(tx, dataSourceId, ds)
+}
+
+/** 그 행의 권한이 칸을 쓰기에 모자라면 거절 — 단건과 묶음이 같은 답을 낸다. */
+function cellRefusal(caps: CapSet): RowResult<never> | null {
   if (!can(caps, 'view')) return { ok: false, reason: 'not_found' } as const
   if (!can(caps, 'edit_content')) return { ok: false, reason: 'forbidden' } as const
-  return readSchemaGate(tx, dataSourceId, ds)
-}
-
-type LiveDataSource = { id: string; container_id: string; schema_version: string }
-
-/** 이 워크스페이스의 살아 있는 data source(그 데이터베이스도 살아 있다). */
-async function loadLiveDataSource(tx: Tx, ctx: Pick<SessionContext, 'workspaceId'>, dataSourceId: string): Promise<LiveDataSource | null> {
-  return tx.queryMaybe<LiveDataSource>(
-    `SELECT ds.id, ds.owner_database_id AS container_id, ds.schema_version
-       FROM data_source ds
-       JOIN block b ON b.id = ds.owner_database_id
-      WHERE ds.id = $1 AND b.workspace_id = $2 AND b.lifecycle = 'live' AND ds.lifecycle = 'live'`,
-    [dataSourceId, ctx.workspaceId],
-  )
-}
-
-/** 문을 지난 뒤의 스키마 — 살아 있는 속성들. */
-async function readSchemaGate(tx: Tx, dataSourceId: string, ds: LiveDataSource): Promise<DataSourceGate> {
-  const rows = await tx.query<PropertyMeta>(
-    `SELECT id, type, writable, order_idx, config FROM property
-      WHERE data_source_id = $1 AND deleted_at IS NULL`,
-    [dataSourceId],
-  )
-  return {
-    dataSourceId,
-    containerId: ds.container_id,
-    schemaVersion: ds.schema_version,
-    properties: new Map(rows.map((r) => [r.id, r])),
-    titlePropertyId: rows.find((r) => r.type === 'title')?.id ?? null,
-  }
+  return null
 }
 
 /** 행 명령의 실패인가. 게이트(`openDataSource`)의 결과를 좁히는 데 쓴다 — `template.ts` 도 같은 게이트를 연다. */
@@ -792,6 +759,25 @@ export async function updateCellsIn(
   rowId: string,
   input: UpdateCellsInput,
 ): Promise<RowResult<RowSummary>> {
+  const written = await writeCellsIn(tx, ctx, rowId, input)
+  if (!written.ok) return written
+  const summary = await readRow(tx, rowId)
+  if (summary === null) return { ok: false, reason: 'not_found' } as const
+  const { shifted } = written.value
+  return { ok: true, value: shifted.length === 0 ? summary : { ...summary, shifted } } as const
+}
+
+/**
+ * `updateCellsIn` 의 쓰기 — 행 요약을 읽지 않는다. 여러 행을 쓰는 명령이 부르고 끝에서 `readRows` 로 한 번에 읽는다. `batch` 는 그 명령이
+ * 미리 읽은 것(BU-1) — 이 행의 것이 아니면 스스로 읽는다.
+ */
+export async function writeCellsIn(
+  tx: Tx,
+  ctx: SessionContext,
+  rowId: string,
+  input: UpdateCellsInput,
+  batch?: RowWriteBatch,
+): Promise<RowResult<{ readonly shifted: readonly string[] }>> {
   {
     // 행을 잠근다. 같은 행의 셀을 동시에 쓰면 `properties_cache` 재생성이
     // 겹치는데, 잠금이 있으면 순서가 정해져 마지막 재생성이 전부를 본다.
@@ -805,11 +791,12 @@ export async function updateCellsIn(
     )
     if (row === null) return { ok: false, reason: 'not_found' } as const
 
-    const gate = await openRowCells(tx, ctx, rowId, row.data_source_id)
+    const batched = rowWriteEntry(batch, tx, ctx, rowId, row.data_source_id)
+    const gate = batched === null ? await openRowCells(tx, ctx, rowId, row.data_source_id) : (cellRefusal(batched.caps) ?? batched.gate)
     if (isRowFailure(gate)) return gate
     // 잠긴 **행 페이지**의 셀(행 제목 포함)은 막는다(7f-2) — 페이지 잠금이 제목을 막는 것과 같다. 데이터베이스 잠금은 셀을 막지
     // 않는다(구조가 아니다). 행을 이미 잠갔으므로 잠그는 명령과 줄을 선다.
-    if (await isLocked(tx, rowId)) return { ok: false, reason: 'locked' } as const
+    if (batched === null ? await isLocked(tx, rowId) : batched.locked) return { ok: false, reason: 'locked' } as const
 
     if (
       input.expectedSchemaVersion !== undefined &&
@@ -844,21 +831,25 @@ export async function updateCellsIn(
 
     if (prepared.length > 0) {
       // DB automation — 셀이 바뀐다(5b-2). **쓰기 전에** — 창 전 값을 붙든다
-      await routeCellsEdited(tx, {
-        dataSourceId: row.data_source_id,
-        pageId: rowId,
-        propertyIds: prepared.map((cell) => cell.propertyId),
-        origin: input.origin ?? 'user',
-        actorUserId: ctx.userId,
-      })
+      if (batched?.automations !== false) {
+        await routeCellsEdited(tx, {
+          dataSourceId: row.data_source_id,
+          pageId: rowId,
+          propertyIds: prepared.map((cell) => cell.propertyId),
+          origin: input.origin ?? 'user',
+          actorUserId: ctx.userId,
+        })
+      }
       // AI 자동 채우기 — 행 페이지를 고쳤다(AF-2 · 자동화의 쓰기 · AI 가 쓴 칸 · 그 속성 자신만의 쓰기는 받지 않는다)
-      await routeAutofillEdited(tx, {
-        pageId: rowId,
-        actorUserId: ctx.userId,
-        origin: input.origin ?? 'user',
-        filledBy: input.filledBy ?? null,
-        propertyIds: prepared.map((cell) => cell.propertyId),
-      })
+      if (batched?.autofill !== false) {
+        await routeAutofillEdited(tx, {
+          pageId: rowId,
+          actorUserId: ctx.userId,
+          origin: input.origin ?? 'user',
+          filledBy: input.filledBy ?? null,
+          propertyIds: prepared.map((cell) => cell.propertyId),
+        })
+      }
       await writeCells(tx, rowId, prepared, input.filledBy)
       await projectTitle(tx, rowId, prepared, gate.titlePropertyId)
       // 템플릿은 항목이 아니다 — 담당 알림을 내지 않는다(R1)
@@ -883,9 +874,7 @@ export async function updateCellsIn(
       if (!moved.ok) return { ok: false, reason: 'shift_forbidden' } as const
     }
 
-    const summary = await readRow(tx, rowId)
-    if (summary === null) return { ok: false, reason: 'not_found' } as const
-    return { ok: true, value: shifting.moves.length === 0 ? summary : { ...summary, shifted: shifting.moves.map((m) => m.rowId) } } as const
+    return { ok: true, value: { shifted: shifting.moves.map((m) => m.rowId) } } as const
   }
 }
 
@@ -967,15 +956,22 @@ function toRowSummary(row: RowColumns): RowSummary {
   }
 }
 
-export async function readRow(tx: Tx, rowId: string): Promise<RowSummary | null> {
-  const row = await tx.queryMaybe<RowColumns>(
-    `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
+const ROW_SUMMARY_SELECT = `SELECT b.id, b.order_key, p.properties_cache, b.properties, b.format -> 'page_icon' AS page_icon,
             p.unique_seq, b.created_at, b.created_by, b.last_edited_at, b.last_edited_by, b.version, ${ROW_ORIGIN_COLUMNS}
-       FROM page p JOIN block b ON b.id = p.id
-      WHERE p.id = $1`,
-    [rowId],
-  )
+       FROM page p JOIN block b ON b.id = p.id`
+
+export async function readRow(tx: Tx, rowId: string): Promise<RowSummary | null> {
+  const row = await tx.queryMaybe<RowColumns>(`${ROW_SUMMARY_SELECT} WHERE p.id = $1`, [rowId])
   return row === null ? null : toRowSummary(row)
+}
+
+/** 여러 행의 요약을 한 번에 — 준 차례대로. 하나라도 없으면 null. */
+export async function readRows(tx: Tx, rowIds: readonly string[]): Promise<RowSummary[] | null> {
+  if (rowIds.length === 0) return []
+  const rows = await tx.query<RowColumns>(`${ROW_SUMMARY_SELECT} WHERE p.id = ANY($1::uuid[])`, [rowIds])
+  const byId = new Map(rows.map((r) => [r.id, toRowSummary(r)]))
+  const out = rowIds.flatMap((id) => byId.get(id) ?? [])
+  return out.length === rowIds.length ? out : null
 }
 
 export type ListRowsInput = {
