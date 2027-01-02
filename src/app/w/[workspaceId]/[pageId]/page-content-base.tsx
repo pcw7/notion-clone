@@ -70,6 +70,7 @@ import { PageUpdatesButton } from './page-updates'
 import { canViewPageHistory } from '@/lib/history/version'
 import { readRowPage } from '@/lib/database/row-page'
 import { listColumns } from '@/lib/database/list-layout'
+import { canEditRowLayout } from '@/lib/database/linked-access'
 import { loadRelationLabels, relationIdsIn } from '@/lib/database/relation'
 import { loadPeopleNames, peopleIdsOf } from '@/lib/database/people'
 import { EMPTY_ROLLUP_PAGE } from '@/lib/database/rollup'
@@ -544,7 +545,7 @@ export async function PageContentBase({
             panel={rowPage.panel}
             settings={rowPage.settings}
             showPropertyIcons={rowPage.settings.showPropertyIcons}
-            canEditLayout={rowAccess.canEditStructure}
+            canEditLayout={canEditRowLayout(rowAccess, rowColumns)}
             rows={[rowJson(rowPage.row)]}
             hasMore={false}
             nextCursor={null}
