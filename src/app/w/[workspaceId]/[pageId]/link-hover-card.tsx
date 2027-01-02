@@ -12,6 +12,7 @@ import { copyText } from '@/lib/editor/copy-text'
 import { normalizeLinkInput } from '@/lib/editor/format-toolbar'
 import { appPageIdOf, editLinkTransaction, findLinkRange, linkInputError, shortenUrl } from '@/lib/editor/link-range'
 import { asOneUndoStep } from '@/lib/editor/replace-in-page'
+import { placeHoverCard } from '../hover-card'
 import type { LinkCard } from './link-hover-watch'
 
 const BUTTON = 'flex-none rounded px-1.5 py-1 text-xs hover:bg-neutral-100 dark:hover:bg-neutral-800'
@@ -48,14 +49,7 @@ export function LinkHoverCard({ card, editable, workspaceId }: { card: LinkCard;
 
   // 화면 밖으로 나가지 않게 — 옆은 안으로 밀고, 아래에 자리가 없으면 링크 위로 올린다
   useLayoutEffect(() => {
-    const root = rootRef.current
-    if (root === null) return
-    root.style.marginLeft = ''
-    root.style.top = `${card.at.bottom + 4}px`
-    const { left, right, bottom, height } = root.getBoundingClientRect()
-    const over = right - (document.documentElement.clientWidth - 8)
-    if (left < 8 || over > 0) root.style.marginLeft = `${Math.max(-over, 8 - left)}px`
-    if (bottom > window.innerHeight - 8) root.style.top = `${card.at.top - height - 4}px`
+    if (rootRef.current !== null) placeHoverCard(rootRef.current, card.at)
   })
 
   useEffect(() => {
