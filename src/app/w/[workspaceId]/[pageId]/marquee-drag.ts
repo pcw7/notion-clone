@@ -8,7 +8,7 @@
 import { Selection, TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
-import { BlockSelection, isBlockSelection, releaseToTextCommand } from '@/lib/editor/block-selection'
+import { BlockSelection, isBlockSelection, releaseToTextCommand, selectBlocksById } from '@/lib/editor/block-selection'
 import { caretAtTail } from '@/lib/editor/body-tail'
 import { marqueeEntries, marqueeHit, marqueeRect, type MarqueeLine } from '@/lib/editor/marquee'
 import { containerAt, findContainerById } from '@/lib/editor/pm-blocks'
@@ -34,7 +34,7 @@ export type MarqueeDrag = {
 }
 
 /** 끌기 전의 선택 — 블록 id 로 든다(남의 편집이 문서를 통째로 갈아도 남는다). */
-type Base = { anchorId: string; headId: string } | { from: number; to: number }
+type Base = { anchorId: string; headId: string; picked?: readonly string[] } | { from: number; to: number }
 
 function baseOf(view: EditorView): Base {
   const sel = view.state.selection
@@ -43,6 +43,8 @@ function baseOf(view: EditorView): Base {
       const node = view.state.doc.nodeAt(pos)
       return node ? blockIdOf(node) : ''
     }
+    // 떨어진 선택(NS-1) — `Shift` 는 마지막에 누른 블록에서 넓히고, 취소는 떨어진 그대로 되돌린다
+    if (sel.picked) return { anchorId: idAt(sel.$anchorBlock.pos), headId: idAt(sel.$anchorBlock.pos), picked: sel.blockIds }
     return { anchorId: idAt(sel.rootPositions[0]), headId: idAt(sel.rootPositions[sel.rootPositions.length - 1]) }
   }
   return { from: sel.anchor, to: sel.head }
@@ -149,7 +151,9 @@ export function startMarqueeDrag({ view, frame, start, add, isCollapsed }: Marqu
     const doc = view.state.doc
     const range = baseRange()
     let next: Selection
-    if (range !== null && keepBlocks) next = BlockSelection.create(doc, range.from, range.to)
+    const picked = keepBlocks && 'picked' in base && base.picked !== undefined ? selectBlocksById(doc, base.picked, base.anchorId) : null
+    if (picked !== null) next = picked
+    else if (range !== null && keepBlocks) next = BlockSelection.create(doc, range.from, range.to)
     else {
       const at = 'from' in base ? base.from : (range?.from ?? 0)
       next = Selection.near(doc.resolve(Math.min(Math.max(at, 0), doc.content.size)), 1)

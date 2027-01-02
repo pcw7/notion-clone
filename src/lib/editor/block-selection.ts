@@ -26,6 +26,11 @@
  * 그대로다. `$anchorBlock` · `$headBlock` 두 위치만 저장하고, 대상 블록은
  * **문서에서 매번 계산**한다.
  *
+ * **떨어진 선택**(NS-1 · `Alt+Shift+클릭`)은 같은 클래스가 고른 자리의 **목록**을 하나 더 든다(`picked`). 그때 `rootPositions` 는 그 목록을
+ * 정규화한 것이고 `$anchorBlock` = `$headBlock` = 마지막에 누른 블록이다. 명령은 `rootPositions` 만 보므로 두 모양을 가르지 않는다.
+ * DOM 에 거는 anchor·head 는 **마지막에 누른 블록의 양끝뿐**이다 — 첫 블록에서 끝 블록까지 걸면 브라우저가 그 범위를 직접 고치는 길에서
+ * 사이의 안 고른 블록이 함께 지워진다.
+ *
  * 계산의 규칙이 정본의 요구다: *"중첩 — 부모와 자식을 함께 선택 후 이동 |
  * 자식 중복 이동 금지 → **최상위 노드만 추출(top-level normalization)** 필수."*
  * `rootsBetween()` 이 그것이고, 그래서 **자식은 목록에 없고 부모에 딸려 온다.**
@@ -153,10 +158,58 @@ export function selectionHasPageRef(doc: PmNode, roots: readonly number[]): bool
   })
 }
 
+// ── 떨어진 선택의 목록 ────────────────────────────────────────────────
+
+/** 이 위치의 컨테이너. 컨테이너 앞이 아니면 null. */
+function containerNodeAt(doc: PmNode, pos: number): PmNode | null {
+  if (pos < 0 || pos >= doc.content.size) return null
+  return pointsAtContainer(doc.resolve(pos)) ? doc.nodeAt(pos) : null
+}
+
+/**
+ * 고른 자리의 목록을 정규화한다 — 문서 차례 · 겹침 없음 · 다른 것의 자손은 뺀다(부모가 이긴다). 배치의 틀(컬럼 · 컬럼 목록)은 못 들어온다 —
+ * 틀이 오면(컬럼 목록이 든 범위에서 더하고 빼는 경우) 그 안의 블록들로 편다: 고른 내용이 조용히 빠지지 않게.
+ */
+export function normalizePicked(doc: PmNode, positions: readonly number[]): number[] {
+  const flat: number[] = []
+  const add = (pos: number): void => {
+    const node = containerNodeAt(doc, pos)
+    if (node === null) return
+    if (!isLayoutContainer(node)) {
+      flat.push(pos)
+      return
+    }
+    const group = node.maybeChild(1)
+    if (group !== null) for (const child of childPositions(group, pos + 1 + node.child(0).nodeSize)) add(child)
+  }
+  positions.forEach(add)
+  flat.sort((a, b) => a - b)
+
+  const out: number[] = []
+  let end = -1
+  for (const pos of flat) {
+    // 앞에 남긴 것의 안(자손 · 같은 것)이다
+    if (pos < end) continue
+    out.push(pos)
+    end = pos + doc.nodeAt(pos)!.nodeSize
+  }
+  return out
+}
+
+/** 문서의 블록 id → 컨테이너 위치. */
+function containerPositions(doc: PmNode): Map<string, number> {
+  const out = new Map<string, number>()
+  doc.descendants((node, pos) => {
+    if (node.type.name === CONTAINER) out.set(blockIdOf(node), pos)
+    return !node.isTextblock
+  })
+  return out
+}
+
 // ── Selection ─────────────────────────────────────────────────────────
 
 /**
- * 연속 범위 블록 선택.
+ * 블록 선택 — 이어진 범위, 또는 떨어진 목록(`picked`).
  *
  * `ranges` 는 **최상위 블록 하나당 하나**다. 하나의 평평한 범위로 합칠 수 없는
  * 이유는 선택이 서로 다른 깊이에 걸칠 수 있기 때문이다 — 예를 들어 "A 의 마지막
@@ -170,10 +223,16 @@ export class BlockSelection extends Selection {
   readonly $headBlock: ResolvedPos
   /** 선택된 최상위 컨테이너들의 위치. 문서 순서. */
   readonly rootPositions: readonly number[]
+  /** 떨어진 목록인가(NS-1). 그러면 `$anchorBlock` = `$headBlock` = 마지막에 누른 블록이다. */
+  readonly picked: boolean
 
-  constructor($anchorBlock: ResolvedPos, $headBlock: ResolvedPos = $anchorBlock) {
+  /**
+   * @param list 떨어진 선택의 자리들. 있으면 두 경계 사이가 아니라 이 목록이 선택이고, `$anchorBlock` 은 마지막에 누른 블록이다
+   *   (그것이 정규화에서 빠지면 남은 것의 마지막).
+   */
+  constructor($anchorBlock: ResolvedPos, $headBlock: ResolvedPos = $anchorBlock, list?: readonly number[]) {
     const doc = $anchorBlock.node(0)
-    const roots = rootsBetween(doc, $anchorBlock.pos, $headBlock.pos)
+    const roots = list === undefined ? rootsBetween(doc, $anchorBlock.pos, $headBlock.pos) : normalizePicked(doc, list)
     if (roots.length === 0) {
       throw new RangeError('블록 선택이 블록을 하나도 담지 못했습니다')
     }
@@ -190,10 +249,15 @@ export class BlockSelection extends Selection {
     // 일으키지 않아, 블록 하나를 골라 Ctrl+C 하면 아무 일도 일어나지 않는다
     // (실제 브라우저 검증에서 잡았다). `CellSelection` 도 같은 이유로 셀 내용의
     // 양끝을 기준으로 준다. 우리 판정은 아래 두 필드만 쓰므로 영향이 없다.
-    super(ranges[0].$from, ranges[ranges.length - 1].$to, ranges)
-    this.$anchorBlock = $anchorBlock
-    this.$headBlock = $headBlock
+    //
+    // 떨어진 선택은 **마지막에 누른 블록의 양끝**만 건다(파일 머리말).
+    const primary = list === undefined ? -1 : roots.includes($anchorBlock.pos) ? $anchorBlock.pos : roots[roots.length - 1]!
+    const own = list === undefined ? null : ranges[roots.indexOf(primary)]!
+    super(own === null ? ranges[0].$from : own.$from, own === null ? ranges[ranges.length - 1].$to : own.$to, ranges)
+    this.$anchorBlock = own === null ? $anchorBlock : own.$from
+    this.$headBlock = own === null ? $headBlock : own.$from
     this.rootPositions = roots
+    this.picked = list !== undefined
   }
 
   /** 선택된 최상위 블록들의 `block.id`. 문서 순서. */
@@ -206,7 +270,10 @@ export class BlockSelection extends Selection {
     return (
       other instanceof BlockSelection &&
       other.$anchorBlock.pos === this.$anchorBlock.pos &&
-      other.$headBlock.pos === this.$headBlock.pos
+      other.$headBlock.pos === this.$headBlock.pos &&
+      other.picked === this.picked &&
+      (!this.picked ||
+        (other.rootPositions.length === this.rootPositions.length && other.rootPositions.every((pos, i) => pos === this.rootPositions[i])))
     )
   }
 
@@ -218,12 +285,37 @@ export class BlockSelection extends Selection {
    * 블록 삭제 → 선택 집합에서 자동 제외."*
    */
   map(doc: PmNode, mapping: Mappable): Selection {
+    if (this.picked) return this.mapPicked(doc, mapping)
     const $anchor = doc.resolve(mapping.map(this.$anchorBlock.pos))
     const $head = doc.resolve(mapping.map(this.$headBlock.pos))
     if (pointsAtContainer($anchor) && pointsAtContainer($head)) {
       return new BlockSelection($anchor, $head)
     }
     return Selection.near($head, 1)
+  }
+
+  /**
+   * 떨어진 선택은 자리마다 옮기고 **사라진 것만 뺀다**. 옮긴 자리의 블록이 같은 id 가 아니면 id 로 찾는다 — 남의 편집은 문서를 통째로
+   * 갈아 끼우므로(y-prosemirror) 위치 매핑만으로는 모두 사라진 것처럼 보인다. 하나도 남지 않으면 가까운 캐럿.
+   */
+  private mapPicked(doc: PmNode, mapping: Mappable): Selection {
+    const before = this.$anchorBlock.node(0)
+    let index: Map<string, number> | null = null
+    const moved = (pos: number): number | null => {
+      const id = blockIdOf(before.nodeAt(pos)!)
+      const at = mapping.map(pos)
+      const node = containerNodeAt(doc, at)
+      if (node !== null && blockIdOf(node) === id) return at
+      if (id === '') return null
+      index ??= containerPositions(doc)
+      return index.get(id) ?? null
+    }
+    const list = this.rootPositions.map(moved).filter((pos) => pos !== null)
+    const primary = moved(this.$anchorBlock.pos)
+    if (list.length === 0) {
+      return Selection.near(doc.resolve(Math.min(mapping.map(this.$anchorBlock.pos), doc.content.size)), 1)
+    }
+    return BlockSelection.pick(doc, list, primary ?? list[list.length - 1]!)
   }
 
   /**
@@ -251,11 +343,17 @@ export class BlockSelection extends Selection {
   }
 
   toJSON(): unknown {
-    return { type: 'block', anchor: this.$anchorBlock.pos, head: this.$headBlock.pos }
+    const json = { type: 'block', anchor: this.$anchorBlock.pos, head: this.$headBlock.pos }
+    return this.picked ? { ...json, picked: [...this.rootPositions] } : json
   }
 
-  static fromJSON(doc: PmNode, json: { anchor: number; head: number }): BlockSelection {
-    return new BlockSelection(doc.resolve(json.anchor), doc.resolve(json.head))
+  static fromJSON(doc: PmNode, json: { anchor: number; head: number; picked?: number[] }): BlockSelection {
+    return new BlockSelection(doc.resolve(json.anchor), doc.resolve(json.head), json.picked)
+  }
+
+  /** 떨어진 선택 — `primary` 는 마지막에 누른 블록의 자리. */
+  static pick(doc: PmNode, positions: readonly number[], primary: number): BlockSelection {
+    return new BlockSelection(doc.resolve(primary), doc.resolve(primary), positions)
   }
 
   /** 컨테이너 앞 위치 두 개로 만든다. */
@@ -264,7 +362,7 @@ export class BlockSelection extends Selection {
   }
 
   getBookmark(): SelectionBookmark {
-    return new BlockBookmark(this.$anchorBlock.pos, this.$headBlock.pos)
+    return new BlockBookmark(this.$anchorBlock.pos, this.$headBlock.pos, this.picked ? this.rootPositions : null)
   }
 }
 
@@ -288,19 +386,29 @@ try {
 class BlockBookmark implements SelectionBookmark {
   readonly anchor: number
   readonly head: number
+  /** 떨어진 선택의 목록 — 이어진 범위면 null. */
+  readonly picked: readonly number[] | null
 
   // ⚠ 파라미터 프로퍼티(`constructor(readonly anchor: number)`)를 쓰지 않는다 —
   // node 의 strip-only TypeScript 모드가 지원하지 않아 `node --test` 가 죽는다.
-  constructor(anchor: number, head: number) {
+  constructor(anchor: number, head: number, picked: readonly number[] | null) {
     this.anchor = anchor
     this.head = head
+    this.picked = picked
   }
 
   map(mapping: Mappable): BlockBookmark {
-    return new BlockBookmark(mapping.map(this.anchor), mapping.map(this.head))
+    // 떨어진 목록은 지워진 자리를 뺀다 — 지워진 블록의 자리는 뒤 블록을 가리키게 되므로 남기면 안 고른 것이 잡힌다
+    const picked = this.picked?.filter((pos) => !mapping.mapResult(pos, 1).deletedAfter).map((pos) => mapping.map(pos, 1)) ?? null
+    return new BlockBookmark(mapping.map(this.anchor), mapping.map(this.head), picked)
   }
 
   resolve(doc: PmNode): Selection {
+    if (this.picked !== null) {
+      const list = this.picked.filter((pos) => containerNodeAt(doc, pos) !== null)
+      if (list.length === 0) return Selection.near(doc.resolve(Math.min(this.head, doc.content.size)), 1)
+      return BlockSelection.pick(doc, list, list.includes(this.anchor) ? this.anchor : list[list.length - 1]!)
+    }
     const $anchor = doc.resolve(this.anchor)
     const $head = doc.resolve(this.head)
     if (pointsAtContainer($anchor) && pointsAtContainer($head)) {
@@ -312,6 +420,53 @@ class BlockBookmark implements SelectionBookmark {
 
 export function isBlockSelection(selection: Selection): selection is BlockSelection {
   return selection instanceof BlockSelection
+}
+
+/**
+ * 블록 id 들을 다시 고른다 — 명령이 블록을 바꾸거나 옮긴 뒤의 **공용** 길(NS-1). 이어져 있으면 이어진 범위(뒤의 `Shift+↑↓` 가 그대로),
+ * 떨어져 있으면 떨어진 채로. 문서에 없는 id 는 빠지고, 하나도 없으면 null.
+ *
+ * @param primaryId 떨어진 선택에서 마지막에 누른 블록. 없으면 마지막 것.
+ */
+export function selectBlocksById(doc: PmNode, ids: readonly string[], primaryId?: string): BlockSelection | null {
+  const index = containerPositions(doc)
+  const positions = ids.flatMap((id) => index.get(id) ?? []).sort((a, b) => a - b)
+  if (positions.length === 0) return null
+  const first = positions[0]!
+  const last = positions[positions.length - 1]!
+  const range = rootsBetween(doc, first, last)
+  if (range.length === positions.length && range.every((pos, i) => pos === positions[i])) return BlockSelection.create(doc, first, last)
+  const primary = primaryId === undefined ? undefined : index.get(primaryId)
+  return BlockSelection.pick(doc, positions, primary !== undefined && positions.includes(primary) ? primary : last)
+}
+
+/**
+ * `Alt+Shift+클릭`(Mac 은 `Cmd+Shift+클릭`) — 블록 하나를 선택에 더하거나 뺀다(NS-1 · F-01-09).
+ *
+ * `pos` 는 누른 블록(가장 안쪽 컨테이너) 앞의 자리. 블록 선택이 아니면 그 블록 하나만 고른다(캐럿의 블록을 몰래 더하지 않는다). 이미 고른
+ * 블록(또는 그 자손)이면 그 루트를 빼고, 마지막 하나를 빼면 캐럿이 그 블록에 놓인다. 배치의 틀은 고르지 않는다.
+ */
+export function pickBlockCommand(pos: number): Command {
+  return (state, dispatch) => {
+    const node = containerNodeAt(state.doc, pos)
+    if (node === null || isLayoutContainer(node)) return false
+    const sel = state.selection
+    let next: Selection
+    if (!isBlockSelection(sel)) next = BlockSelection.create(state.doc, pos)
+    else {
+      const holds = (root: number): boolean => pos >= root && pos < root + (state.doc.nodeAt(root)?.nodeSize ?? 0)
+      const held = sel.rootPositions.find(holds)
+      const rest = held === undefined ? [...sel.rootPositions, pos] : sel.rootPositions.filter((root) => root !== held)
+      const list = normalizePicked(state.doc, rest)
+      if (list.length === 0) {
+        const content = node.child(0)
+        next = content.isTextblock ? TextSelection.create(state.doc, pos + content.nodeSize) : Selection.near(state.doc.resolve(pos + 1), 1)
+      } else if (list.length === 1) next = BlockSelection.create(state.doc, list[0]!)
+      else next = BlockSelection.pick(state.doc, list, held === undefined ? pos : list[list.length - 1]!)
+    }
+    if (dispatch) dispatch(state.tr.setSelection(next))
+    return true
+  }
 }
 
 // ── 삭제 ──────────────────────────────────────────────────────────────
@@ -534,12 +689,14 @@ export function extendBlockSelectionCommand(direction: 1 | -1, deps: CommandDeps
   return (state, dispatch) => {
     const sel = state.selection
     if (!isBlockSelection(sel)) return false
-    const head = nextSelectionEdge(state.doc, sel, direction, deps.isCollapsed)
+    // 떨어진 선택이면 마지막에 누른 블록에서 이어진 범위를 **새로** 고른다(NS-1 — 나머지는 놓는다)
+    const from = sel.picked ? BlockSelection.create(state.doc, sel.$anchorBlock.pos) : sel
+    const head = nextSelectionEdge(state.doc, from, direction, deps.isCollapsed)
     if (head === null) return true // 문서 끝. 편집 모드로 새 나가지 않게 잡아둔다.
     if (dispatch) {
       dispatch(
         state.tr
-          .setSelection(BlockSelection.create(state.doc, sel.$anchorBlock.pos, head))
+          .setSelection(BlockSelection.create(state.doc, from.$anchorBlock.pos, head))
           .scrollIntoView(),
       )
     }
@@ -555,9 +712,12 @@ export function moveBlockSelectionCommand(direction: 1 | -1, deps: CommandDeps):
     // 확장 쪽 규칙만 쓴다 — anchor 를 함께 옮기므로 축소가 성립하지 않는다.
     const collapsedSel = BlockSelection.create(
       state.doc,
-      direction === 1
-        ? sel.rootPositions[sel.rootPositions.length - 1]
-        : sel.rootPositions[0],
+      // 떨어진 선택은 마지막에 누른 블록에서 한 칸(NS-1)
+      sel.picked
+        ? sel.$anchorBlock.pos
+        : direction === 1
+          ? sel.rootPositions[sel.rootPositions.length - 1]
+          : sel.rootPositions[0],
     )
     const next = nextSelectionEdge(state.doc, collapsedSel, direction, deps.isCollapsed)
     if (next === null) return true
@@ -619,12 +779,14 @@ export function turnSelectionIntoCommand(type: TurnIntoTarget, deps: CommandDeps
     const anchorId = asString(state.doc.nodeAt(sel.$anchorBlock.pos)?.attrs.blockId)
     const headId = asString(state.doc.nodeAt(sel.$headBlock.pos)?.attrs.blockId)
     const posOf = (id: string, fallback: number): number => (id === '' ? null : findContainerById(tr.doc, id))?.pos ?? tr.mapping.map(fallback)
+    const again = sel.picked ? selectBlocksById(tr.doc, ids, anchorId) : null
     tr.setSelection(
-      BlockSelection.create(
-        tr.doc,
-        posOf(anchorId, sel.$anchorBlock.pos),
-        posOf(headId, sel.$headBlock.pos),
-      ),
+      again ??
+        BlockSelection.create(
+          tr.doc,
+          posOf(anchorId, sel.$anchorBlock.pos),
+          posOf(headId, sel.$headBlock.pos),
+        ),
     )
     if (dispatch) {
       expandNoted(tr, deps) // 끈 토글 제목이 접혀 있었으면 편다(TH-1 — `applyTurnInto` 가 적어 둔다)
@@ -698,9 +860,10 @@ export function duplicateBlockSelectionCommand(deps: CommandDeps): Command {
     }
     if (copyIds.length === 0) return false
 
-    const first = findContainerById(tr.doc, copyIds[0])
-    const last = findContainerById(tr.doc, copyIds[copyIds.length - 1])
-    if (first && last) tr.setSelection(BlockSelection.create(tr.doc, first.pos, last.pos))
+    // 사본들만 고른 채로 — 원본 사이에 떨어져 서므로 범위가 아니라 id 로(NS-1)
+    const primaryAt = sel.picked ? sel.rootPositions.indexOf(sel.$anchorBlock.pos) : -1
+    const copies = selectBlocksById(tr.doc, copyIds, copyIds[primaryAt])
+    if (copies !== null) tr.setSelection(copies)
 
     if (dispatch) dispatch(tr.scrollIntoView())
     return true

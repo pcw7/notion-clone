@@ -37,6 +37,8 @@ export type Shortcut = {
   readonly keys: readonly string[]
   /** 화면에 적는 모양 — 없으면 첫 키. 여러 키를 한 줄로 줄일 때(`Mod-Alt-0~8`)만 쓴다. */
   readonly display?: string
+  /** 맥에서 수식어 **자체가 다를 때**의 모양(NS-1 — 떨어진 블록은 `Alt+Shift` · 맥은 `⌘⇧`). 글자만 다른 것은 `formatShortcutKeys` 가 한다. */
+  readonly macDisplay?: string
   readonly scope: ShortcutScope
   readonly group: ShortcutGroupId
   readonly label: string
@@ -105,6 +107,8 @@ export const SHORTCUTS = [
   { id: 'selection-extend-up', keys: ['Shift-ArrowUp'], display: 'Shift-↑', scope: 'block-selection', group: 'selection', label: '위로 넓혀 고르기', source: 'keymap' },
   { id: 'selection-extend-down', keys: ['Shift-ArrowDown'], display: 'Shift-↓', scope: 'block-selection', group: 'selection', label: '아래로 넓혀 고르기', source: 'keymap' },
   { id: 'selection-delete', keys: ['Backspace', 'Delete'], display: 'Del', scope: 'block-selection', group: 'selection', label: '고른 블록 지우기', source: 'keymap' },
+  // 누르기다(NS-1 · `block-selection-plugin.ts` 의 `isPickClick`)
+  { id: 'selection-pick', keys: ['Alt-Shift-클릭'], macDisplay: 'Mod-Shift-클릭', scope: 'block-selection', group: 'selection', label: '떨어진 블록 더 고르기 · 빼기', source: 'display' },
 
   // ── 표 · 코드 ────────────────────────────────────────────────────────
   { id: 'table-next-cell', keys: ['Tab'], scope: 'table', group: 'table', label: '다음 칸으로(끝 칸이면 행 더하기)', source: 'keymap' },
@@ -174,7 +178,7 @@ export function formatShortcut(id: ShortcutId, mac: boolean): string {
 }
 
 export function formatEntry(s: Shortcut, mac: boolean): string {
-  return formatShortcutKeys(s.display ?? s.keys[0]!, mac)
+  return formatShortcutKeys((mac ? s.macDisplay : undefined) ?? s.display ?? s.keys[0]!, mac)
 }
 
 /** 도움말의 절마다 — 차례대로. 항목이 없는 절은 뺀다. */
