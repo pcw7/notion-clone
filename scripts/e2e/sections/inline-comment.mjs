@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, check, click, clickSelector, clickText, evaluate, key, line, saveBody, sectionIf, sectionThrew, send,
+    authed, BASE, check, clickCaret, clickSelector, clickText, evaluate, key, line, saveBody, sectionIf, sectionThrew, send,
     SHIFT, textRun, typeText, waitFor, workspaceId,
   } = e2e
 
@@ -34,11 +34,10 @@ export default async function run(e2e) {
     // 재다가 "지웠는데 한 글자가 남는" 실패를 봤다. `End` 에서 왼쪽으로 세는 것은 어디를 눌러도 같다.
     // 블록의 **왼쪽 끝**을 누른다. 가운데를 누르면 하이라이트 위에 떨어져 패널이 열리고, 그러면 포커스가 옮겨져
     // 이어지는 키가 편집기에 닿지 않는다 — 처음에 그것으로 "지워지지 않는" 실패를 봤다.
-    // 누른 뒤 포커스 타이머가 돌기를 기다린다 — 그 전의 Shift+← 는 ProseMirror 가 되돌릴 수 있다(`afterFocusTimer`).
+    // 누른 뒤 포커스 타이머가 돈 뒤에도 캐럿이 그 블록인지 본다 — 그 전의 Shift+← 는 ProseMirror 가 되돌릴 수 있다(`clickCaret`).
     const caretInBlock = async () => {
       const box = await line(anchorBlock)
-      await click(box.x + 4, box.y + box.h / 2)
-      await afterFocusTimer()
+      await clickCaret(box.x + 4, box.y + box.h / 2, `document.querySelector('.blk-editor [data-block-id="${anchorBlock}"]')`)
     }
     const selection = () => evaluate('String(window.getSelection())')
     /**

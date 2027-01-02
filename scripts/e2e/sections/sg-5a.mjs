@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, check, click, clickSelector, ctx, evaluate, key, line, MOD, move, saveBody, sectionIf, sectionThrew,
+    authed, BASE, check, click, clickCaret, clickSelector, ctx, evaluate, key, line, MOD, move, saveBody, sectionIf, sectionThrew,
     send, textRun, typeText, waitFor, workspaceId,
   } = e2e
 
@@ -139,8 +139,7 @@ export default async function run(e2e) {
     check('전제 — 제안 모드를 켰다', turnedOn)
     await key('Escape')
     const lineBox = await line(sgBlock)
-    await click(lineBox.x + 4, lineBox.y + lineBox.h / 2)
-    await afterFocusTimer()
+    await clickCaret(lineBox.x + 4, lineBox.y + lineBox.h / 2, `document.querySelector('.blk-editor [data-block-id="${sgBlock}"]')`)
 
     // ① 낱말을 골라 Mod+B — 바로 굵고 서식 제안 마크
     check('전제 — 첫 낱말을 골랐다', await selectWord(boldWord))

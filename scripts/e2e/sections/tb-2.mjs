@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, check, click, evaluate, key, MOD, move, openTab, pagesUrl, readBody, saveBody, sectionIf, sectionThrew,
+    authed, BASE, check, click, clickCaret, evaluate, key, MOD, move, openTab, pagesUrl, readBody, saveBody, sectionIf, sectionThrew,
     send, snap, textRun, waitFor, waitHydrated, workspaceId,
   } = e2e
 
@@ -87,15 +87,8 @@ export default async function run(e2e) {
     const checkedIn = (menu) => evaluate(`[...document.querySelectorAll('[role="menu"][aria-label="${menu}"] [aria-checked="true"]')].map(${LABEL}).join()`)
     const focused = () => evaluate(`!!document.activeElement?.classList.contains('ProseMirror')`)
     const placeCaret = async (r, c) => {
-      for (let i = 0; i < 10; i += 1) {
-        const cell = await cellRect(r, c)
-        await click(cell.x + cell.w / 2 - 12, cell.y)
-        if (await waitFor(`(() => { const cell = document.querySelectorAll('${T} tr')[${r}]?.children[${c}]; return !!cell && cell.contains(window.getSelection()?.anchorNode ?? null) && !!document.activeElement?.classList.contains('ProseMirror') })()`, 500)) {
-          await afterFocusTimer()
-          return true
-        }
-      }
-      return false
+      const cell = await cellRect(r, c)
+      return clickCaret(cell.x + cell.w / 2 - 12, cell.y, `document.querySelectorAll('${T} tr')[${r}]?.children[${c}]`)
     }
     const arrowTo = async (label) => {
       for (let i = 0; i < 40; i += 1) {

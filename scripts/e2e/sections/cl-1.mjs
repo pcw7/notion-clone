@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, api, BASE, browseAs, check, click, clickSelector, clickText, createDiscussion, createUser, ctx, evaluate, gap, joinAs, key,
+    api, BASE, browseAs, check, clickCaret, clickSelector, clickText, createDiscussion, createUser, ctx, evaluate, gap, joinAs, key,
     line, makePage, openTab, openUntil, para, saveBody, sectionIf, sectionThrew, send, session, setDark, SHIFT, snap, textRun, typeText,
     userMentionRun, waitFor, waitHydrated, workspaceId,
   } = e2e
@@ -51,8 +51,7 @@ export default async function run(e2e) {
       await waitFor(`document.querySelector('.blk-editor')?.getAttribute('contenteditable') === 'true'`, 15000)
       await evaluate(`document.querySelector('[data-block-id="${target}"]').scrollIntoView({ block: 'center' })`)
       const box = await line(target)
-      await click(box.x + 4, box.y + box.h / 2)
-      await afterFocusTimer()
+      await clickCaret(box.x + 4, box.y + box.h / 2, `document.querySelector('.blk-editor [data-block-id="${target}"]')`)
       await key('End')
       for (let i = 0; i < 3; i += 1) await key('ArrowLeft', SHIFT)
       check('전제 — 세 글자를 골랐다', await waitFor('window.getSelection().toString().length === 3', 3000))

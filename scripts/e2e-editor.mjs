@@ -1704,6 +1704,22 @@ async function main() {
      */
     const afterFocusTimer = () => evaluate('new Promise((resolve) => setTimeout(resolve, 40))')
     /**
+     * 누르고, 포커스 타이머가 돈 **뒤에도** 캐럿이 `find`(요소를 주는 JS 식) 안에 있는지 본다 — 아니면 다시 누른다(FX-42). 메뉴 · 막대가
+     * 닫히며 돌려준 포커스의 타이머가 누른 직후에 돌면 편집기가 전의 선택을 되쓴다. 다시 누를 때는 두 번 누르기로 세지 않게 쉰다.
+     */
+    const clickCaret = async (x, y, find) => {
+      const holds = `(() => { const el = ${find}; return !!el && el.contains(window.getSelection()?.anchorNode ?? null) && !!document.activeElement?.closest('.ProseMirror') })()`
+      for (let i = 0; i < 10; i += 1) {
+        await click(x, y)
+        if (await waitFor(holds, 500)) {
+          await afterFocusTimer()
+          if (await evaluate(holds)) return true
+        }
+        await sleep(600)
+      }
+      return false
+    }
+    /**
      * 그 요소의 자리가 멈추기를 — 50ms 간격으로 잰 자리가 네 번 잇달아 같을 때(0.2초). 상한 `ms`. 좌표로 누르는 클릭은 잰 뒤에 줄이
      * 움직이면 다른 것을 누른다.
      */
@@ -1981,7 +1997,7 @@ async function main() {
 
     // ── 절에 넘기는 것 — 절 파일(`e2e/sections/*.mjs`)은 여기 있는 것만 쓴다 ──
     const e2e = {
-      afterFocusTimer, AI_PORT, api, apiUrl, askChat, authed, backToBaseline, BASE, block, browseAs, callJson, caretAtEnd, chatReady, chatSettled,
+      afterFocusTimer, AI_PORT, api, apiUrl, askChat, authed, backToBaseline, BASE, block, browseAs, callJson, caretAtEnd, chatReady, chatSettled, clickCaret,
       check, click, clickOn, clickReady, clickSelector, clickText, clickUntil, COLLAB_URL, confirmMoveIfAsked, connect,
       createBareWorkspace, createDiscussion, createPage, createUser, ctx, customEmojiMentionRun, databaseRef, dateMentionRun, devtoolsPort,
       drag, E2E_CPU_THROTTLE, E2E_NET_LATENCY, email, evaluate, evaluator, failPaused, FAKE_AI_KEY, FAKE_AI_MODEL, FAKE_AI_VISION_MODEL,

@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, check, click, clickSelector, clickText, evaluate, key, line, saveBody, sectionIf, sectionThrew, send,
+    authed, BASE, check, click, clickCaret, clickSelector, clickText, evaluate, key, line, saveBody, sectionIf, sectionThrew, send,
     SHIFT, textRun, typeText, waitFor, workspaceId,
   } = e2e
 
@@ -38,8 +38,7 @@ export default async function run(e2e) {
       })()`)
     const selectLastN = async (n) => {
       const box = await line(blk)
-      await click(box.x + 4, box.y + box.h / 2)
-      await afterFocusTimer()
+      await clickCaret(box.x + 4, box.y + box.h / 2, `document.querySelector('.blk-editor [data-block-id="${blk}"]')`)
       await key('End')
       for (let i = 0; i < n; i += 1) await key('ArrowLeft', SHIFT)
       const ok = await waitFor(`window.getSelection().toString().length === ${n}`, 3000)

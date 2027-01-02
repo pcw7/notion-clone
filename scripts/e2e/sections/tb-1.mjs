@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, check, click, evaluate, key, MOD, move, openTab, pagesUrl, paragraphOf, press, readBody, release,
+    authed, BASE, check, click, clickCaret, evaluate, key, MOD, move, openTab, pagesUrl, paragraphOf, press, readBody, release,
     saveBody, sectionIf, sectionThrew, send, SHIFT, snap, textRun, waitFor, waitHydrated, workspaceId,
   } = e2e
 
@@ -116,15 +116,8 @@ export default async function run(e2e) {
         return [...document.querySelectorAll('${sel} td')].find((c) => c.contains(at))?.textContent ?? null })()`)
     const placeCaret = async (r, c, sel = T) => {
       await evaluate(`document.querySelectorAll('${sel} tr')[${r}]?.children[${c}]?.scrollIntoView({ block: 'center', inline: 'nearest' })`)
-      for (let i = 0; i < 10; i += 1) {
-        const cell = await cellRect(r, c, sel)
-        await click(cell.x + cell.w - 12, cell.y + cell.h / 2)
-        if (await waitFor(`(() => { const cell = document.querySelectorAll('${sel} tr')[${r}]?.children[${c}]; return !!cell && cell.contains(window.getSelection()?.anchorNode ?? null) && !!document.activeElement?.classList.contains('ProseMirror') })()`, 500)) {
-          await afterFocusTimer()
-          return true
-        }
-      }
-      return false
+      const cell = await cellRect(r, c, sel)
+      return clickCaret(cell.x + cell.w - 12, cell.y + cell.h / 2, `document.querySelectorAll('${sel} tr')[${r}]?.children[${c}]`)
     }
     /** 지금 열린 메뉴에서 ↓ 로 `label` 까지. */
     const arrowTo = async (label) => {

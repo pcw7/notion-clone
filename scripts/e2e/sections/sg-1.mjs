@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, browseAs, check, click, clickSelector, createUser, ctx, evaluate, joinAs, key, line, MOD, saveBody,
+    authed, BASE, browseAs, check, clickCaret, clickSelector, createUser, ctx, evaluate, joinAs, key, line, MOD, saveBody,
     sectionIf, sectionThrew, send, session, SHIFT, textRun, typeText, waitFor, workspaceId,
   } = e2e
 
@@ -47,8 +47,7 @@ export default async function run(e2e) {
     }
     const caretToEnd = async () => {
       const box = await line(sgBlock)
-      await click(box.x + 4, box.y + box.h / 2)
-      await afterFocusTimer()
+      await clickCaret(box.x + 4, box.y + box.h / 2, `document.querySelector('.blk-editor [data-block-id="${sgBlock}"]')`)
       await key('End')
       await sleep(80)
     }
