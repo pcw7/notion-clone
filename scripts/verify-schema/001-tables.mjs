@@ -67,6 +67,8 @@ const EXPECTED_TABLES = [
   'data_source_change', 'data_source_change_floor',
   // 개인 뷰 상태 · 지운 속성의 조건을 뺀 알림 RT-3 (0154)
   'view_personal_change', 'view_filter_notice', 'view_filter_notice_seen',
+  // 속성 타입 바꾸기의 되돌리기 UC-1 (0232)
+  'property_conversion', 'property_conversion_cell',
   // AI 1차 기반 AI-1 (0146)
   'workspace_ai_setting', 'ai_usage', 'ai_grant', 'ai_daily_usage',
   // AI 채팅 · 내 AI 지시 AI-6 (0148)

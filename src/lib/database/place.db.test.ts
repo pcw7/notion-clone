@@ -23,6 +23,7 @@ import { getSchema } from './property-schema.ts'
 import { convertProperty } from './property-convert.ts'
 import { queryRows } from './query.ts'
 import { createRow, updateCells } from './row.ts'
+import { textRun } from '../contracts/rich-text.ts'
 import { emptyValue } from './property-types.ts'
 import { searchPlaces } from './place-search.ts'
 import type { FilterNode, SortKey } from './filter.ts'
@@ -190,7 +191,8 @@ test('⑥ ★ 바꾸기 — 장소 → 글은 이름 · 글 → 장소는 칸을
   assert.equal(JSON.stringify(asText).includes('서울시청'), true)
   assert.equal(JSON.stringify(asText).includes('서울 중구'), false, '주소는 따라가지 않는다')
 
-  // 글 → 장소 — 값이 있던 칸은 손실이라 확인을 받는다 · 받으면 칸이 비다
+  // 글 → 장소 — 값이 있던 칸은 손실이라 확인을 받는다 · 받으면 칸이 비다(손대지 않은 칸이면 되돌리기라 장소가 돌아온다(UC-1) — 고친 칸으로 본다)
+  unwrap(await updateCells(s.boss.ctx, id, { cells: [{ propertyId: s.loc, value: { type: 'rich_text', rich_text: [textRun('고친 글')] } }] }))
   const refused = await convertProperty(s.boss.ctx, s.ds, s.loc, { type: 'place' })
   assert.equal(refused.ok, false)
   if (!refused.ok) assert.equal(refused.reason, 'lossy_conversion')

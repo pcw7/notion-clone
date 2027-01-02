@@ -136,7 +136,7 @@ describe('날짜 표시 형식 (DF-1)', () => {
     assert.deepEqual(await stored(copiedSource, '날'), [both, both])
   })
 
-  test('★ 타입을 날짜 아닌 것으로 바꾸면 모든 뷰에서 NULL — 되돌려도 돌아오지 않는다', async (t) => {
+  test('★ 타입을 날짜 아닌 것으로 바꾸면 모든 뷰에서 NULL — 되돌리면 돌아온다(UC-1)', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const { ds, viewId, dateId, createdId } = await makeTable()
     unwrap(await setViewColumn(fx.owner.ctx, viewId, dateId, { dateFormat: 'short', timeFormat: '12_hour' }))
@@ -149,6 +149,7 @@ describe('날짜 표시 형식 (DF-1)', () => {
     // 다른 날짜 열은 그대로
     assert.equal((await stored(ds, '만든 때'))[0]!.date_format, 'relative')
     unwrap(await convertProperty(fx.owner.ctx, ds, dateId, { type: 'date' }))
-    assert.deepEqual(await stored(ds, '날'), [none, none])
+    const back = { date_format: 'short', time_format: '12_hour' }
+    assert.deepEqual(await stored(ds, '날'), [back, back])
   })
 })

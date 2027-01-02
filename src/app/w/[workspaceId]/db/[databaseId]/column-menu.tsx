@@ -21,7 +21,8 @@
  * 고유 ID 속성에는 "접두사 바꾸기"가 선다(2a-2 · F-03-09 시나리오 3 *"`속성 편집` → 접두사 입력"*). 비우면 번호만 보인다.
  *
  * "유형 바꾸기"(2c-2 · F-03-14) — 바꿀 수 있는 타입(글 · 숫자 · 선택 · 체크박스 · 날짜)의 속성에만 선다. 값이 사라지는 칸이 있으면 서버가
- * 센 개수로 **한 번 더 묻는다**("N개 칸의 값이 사라집니다") — 노션은 묻지 않고 되돌릴 수도 없다(03).
+ * 센 개수로 **한 번 더 묻는다**("N개 칸의 값이 사라집니다") — 노션은 묻지 않고 되돌릴 수도 없다(03). 30일 안에는 되돌릴 수 있고(UC-1),
+ * 고를 수 있으면 목록 맨 위에 "되돌리기" 줄이 선다.
  *
  * 지우기 · 유형 바꾸기를 열면 **이 속성을 읽는 수식 · 롤업**을 읽어 알린다(2j-1 · F-03-13 — `loadDependents`). 막지는 않는다 — 지우면 그
  * 칸이 오류가 되고(되살리면 돌아온다), 유형을 바꾸면 맞지 않는 것이 오류가 된다. 누르기 전에 무엇이 깨지는지 말한다. 다른 표의 롤업은 그
@@ -51,6 +52,7 @@ import type { NumberFormat } from '@/lib/database/number-format'
 import type { GaugeChoice, NumberFormatChoice } from '@/lib/database/derived-format'
 import type { ShowAs } from '@/lib/database/gauge'
 import type { DateLook } from '@/lib/database/date-look'
+import { CONVERSION_UNDO_DAYS } from '@/lib/database/type-conversion'
 import { DateFormatPickerLazy, NumberFormatPickerLazy, ShowAsPickerLazy } from './editors-lazy'
 
 export function ColumnMenu({
@@ -60,6 +62,7 @@ export function ColumnMenu({
   prefix,
   convertTo,
   onConvert,
+  loadUndo,
   onSort,
   onRename,
   onPrefix,
@@ -120,7 +123,9 @@ export function ColumnMenu({
   /** 바꿀 수 있는 다른 타입들(2c-2). 비었거나 없으면 "유형 바꾸기"가 서지 않는다. */
   convertTo?: readonly { readonly type: string; readonly label: string }[]
   /** 타입을 바꾼다 — 바뀌었으면 `done`, 값이 사라지는 칸이 있으면 그 개수(`lost` — 확인을 받아 다시 부른다), 실패면 이유. */
-  onConvert?: (type: string, confirmLoss: boolean) => Promise<{ readonly done: true } | { readonly lost: number } | { readonly error: string }>
+  onConvert?: (type: string, confirmLoss: boolean) => Promise<{ readonly done: true } | { readonly lost: number; readonly undo?: boolean } | { readonly error: string }>
+  /** 되돌릴 수 있는 앞의 바꾸기(UC-1) — 타입 고르기의 맨 위 줄. 누르면 그 타입으로 바꾸기다. */
+  loadUndo?: () => Promise<UndoChoice | null>
   /** relation · rollup · 사람은 정렬할 수 없다(`view-columns.ts` 의 `isSortable` — select · status 는 10n-46 부터 옵션의 순서로 정렬한다). */
   sortable: boolean
   /** 실패하면 사람이 읽을 이유를, 성공하면 `null` 을 돌려준다. 정렬 · 이름 · 숨기기 · 삭제는 볼 수만 있는 사람에게는 없다(HM-1 — 필터만). */
@@ -175,8 +180,10 @@ export function ColumnMenu({
   const [step, setStep] = useState<
     'menu' | 'description' | 'rename' | 'prefix' | 'convert' | 'confirm-loss' | 'delete' | 'formula' | 'button' | 'rollup' | 'rollup-source' | 'autofill' | 'number-format' | 'show-as' | 'date-format'
   >('menu')
-  /** 손실 확인을 기다리는 변환 — 고른 타입과 서버가 센 칸 수. */
-  const [pending, setPending] = useState<{ type: string; label: string; lost: number } | null>(null)
+  /** 손실 확인을 기다리는 변환 — 고른 타입과 서버가 센 칸 수 · 되돌리는 길인가. */
+  const [pending, setPending] = useState<{ type: string; label: string; lost: number; undo: boolean } | null>(null)
+  /** 타입 고르기의 "되돌리기" 줄 — `undefined` 는 읽는 중. 다 읽고 목록을 세운다(뒤늦게 맨 위에 끼면 누르려던 항목이 밀린다). */
+  const [undoChoice, setUndoChoice] = useState<UndoChoice | null | undefined>(null)
   const [draft, setDraft] = useState(name)
   const [prefixDraft, setPrefixDraft] = useState(prefix ?? '')
   const prefixRef = useRef<HTMLInputElement>(null)
@@ -189,6 +196,10 @@ export function ColumnMenu({
   /** 지우기 · 유형 바꾸기로 들어간다 — 들어갈 때마다 다시 읽는다(그사이 수식이 생겼을 수 있다). */
   const enter = (next: 'delete' | 'convert') => {
     setStep(next)
+    if (next === 'convert' && loadUndo !== undefined) {
+      setUndoChoice(undefined)
+      void loadUndo().then(setUndoChoice)
+    }
     if (loadDependents === undefined) return
     setDependents(undefined)
     void loadDependents().then(setDependents)
@@ -304,7 +315,7 @@ export function ColumnMenu({
     setBusy(false)
     if ('done' in result) close()
     else if ('lost' in result) {
-      setPending({ type, label, lost: result.lost })
+      setPending({ type, label, lost: result.lost, undo: result.undo === true })
       setStep('confirm-loss')
     } else setError(result.error)
   }
@@ -558,16 +569,23 @@ export function ColumnMenu({
           {step === 'convert' && convertTo !== undefined && (
             <div className="flex flex-col p-1" data-testid="db-column-convert-list">
               <p className="px-1 pb-1 text-xs text-neutral-500">바꿀 유형</p>
-              {convertTo.map((option) => (
-                <MenuItem
-                  key={option.type}
-                  testId={`db-column-convert-${option.type}`}
-                  disabled={busy}
-                  onClick={() => void convert(option.type, option.label, false)}
-                >
-                  {option.label}
+              {undoChoice === undefined && <p className="px-1 pb-1 text-xs text-neutral-400">확인하는 중…</p>}
+              {undoChoice && (
+                <MenuItem testId="db-column-convert-undo" disabled={busy} onClick={() => void convert(undoChoice.type, undoChoice.label, false)}>
+                  {undoLine(undoChoice)}
                 </MenuItem>
-              ))}
+              )}
+              {undoChoice !== undefined &&
+                convertTo.map((option) => (
+                  <MenuItem
+                    key={option.type}
+                    testId={`db-column-convert-${option.type}`}
+                    disabled={busy}
+                    onClick={() => void convert(option.type, option.label, false)}
+                  >
+                    {option.label}
+                  </MenuItem>
+                ))}
               {/* 목록 아래 — 알림이 서면서 고를 항목이 움직이지 않게(지우기와 같은 이유) */}
               {loadDependents !== undefined && <DependentsNote dependents={dependents} effect="유형을 바꾸면 맞지 않는 것은 오류가 됩니다." />}
             </div>
@@ -575,7 +593,8 @@ export function ColumnMenu({
           {step === 'confirm-loss' && pending !== null && (
             <div className="flex flex-col gap-1 p-1" data-testid="db-column-convert-confirm">
               <p className="text-xs text-neutral-600 dark:text-neutral-300">
-                ‘{name}’ 속성을 {pending.label}(으)로 바꾸면 <strong>{pending.lost.toLocaleString('ko-KR')}개 칸의 값이 사라집니다.</strong> 되돌릴 수 없습니다.
+                ‘{name}’ 속성을 {pending.label}(으)로 바꾸면 <strong>{pending.lost.toLocaleString('ko-KR')}개 칸의 값이 사라집니다.</strong>{' '}
+                {pending.undo ? '바꾼 뒤에 고친 칸이라 되돌릴 수 없습니다.' : `${CONVERSION_UNDO_DAYS}일 안에는 되돌릴 수 있습니다.`}
               </p>
               <div className="flex justify-end gap-1">
                 <button type="button" onClick={close} className="rounded px-2 py-0.5 text-sm text-neutral-500">
@@ -660,7 +679,7 @@ export function ColumnMenu({
           {step === 'delete' && (
             <div className="flex flex-col gap-1 p-1">
               <p className="text-xs text-neutral-500">
-                ‘{name}’ 속성과 모든 행의 이 칸이 표에서 사라집니다. 값은 보관되지만 되돌리는 화면은 아직 없습니다.
+                ‘{name}’ 속성과 모든 행의 이 칸이 표에서 사라집니다. ‘속성’ 패널의 ‘지운 속성’에서 되살릴 수 있습니다.
               </p>
               <div className="flex justify-end gap-1">
                 <button type="button" onClick={() => setStep('menu')} className="rounded px-2 py-0.5 text-sm text-neutral-500">
@@ -691,6 +710,14 @@ export function ColumnMenu({
       )}
     </span>
   )
+}
+
+type UndoChoice = { readonly type: string; readonly label: string; readonly lost: number; readonly expiresAt: string }
+
+/** "되돌리기 — 텍스트 (3칸이 비었던 바꾸기 · 1월 31일까지)" */
+function undoLine({ label, lost, expiresAt }: UndoChoice): string {
+  const until = `${new Date(expiresAt).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })}까지`
+  return `되돌리기 — ${label} (${lost > 0 ? `${lost.toLocaleString('ko-KR')}칸이 비었던 바꾸기 · ${until}` : until})`
 }
 
 const KIND_LABEL = { formula: '수식', rollup: '롤업' } as const
