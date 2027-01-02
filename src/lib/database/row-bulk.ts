@@ -9,7 +9,8 @@
  *   · 전부 아니면 전무 — 한 행이라도 거부되면 트랜잭션이 되돌아간다. 이 소스의 행이 아니거나 · 템플릿이거나 · 이 워크스페이스에 없는 id 가
  *     섞였으면 통째로 `not_found`. 이 소스의 행인데 **남이 먼저 버린 것**만 건너뛰고 그 수를 돌려준다.
  *   · 잠금 순서 — 대상 행을 **id 순**으로 한 문장에서 먼저 잡는다. 겹치는 행을 두 사람이 다른 순서로 보내도 서로를 기다리기만 한다.
- *   · 소스의 문은 한 번 — 휴지통 · 복제 · 되살리기는 소스의 권한을 한 번 묻는다. 셀 쓰기는 행의 권한이라(`updateCellsIn`) 행마다 묻는다.
+ *   · 소스의 문은 한 번 — 휴지통 · 복제 · 되살리기는 소스의 권한을 한 번 묻는다. 셀 쓰기는 행의 권한이라(`writeCellsIn`) 행마다 따진다 —
+ *     읽기는 한 번에(BU-1 · `row-write-batch.ts`).
  */
 
 import type { SessionContext } from '../auth/session-context.ts'
@@ -21,7 +22,8 @@ import { MAX_BULK_DUPLICATE_ROWS, MAX_BULK_ROWS } from './limits.ts'
 import { duplicateRowIn } from './row-duplicate.ts'
 import { mergeList, type BulkSetMode } from './row-bulk-mode.ts'
 import { isBulkSetType } from './row-selection.ts'
-import { isRowFailure, openDataSource, trashRowIn, updateCellsIn, type RowCell, type RowFailure, type RowSummary } from './row.ts'
+import { holdRowWriteSource, readRowWriteBatch } from './row-write-batch.ts'
+import { isRowFailure, openDataSource, readRows, trashRowIn, writeCellsIn, type RowCell, type RowFailure, type RowSummary } from './row.ts'
 import type { TemplateFailure } from './template.ts'
 
 export type BulkFailure = RowFailure | TemplateFailure | TrashErrorCode | 'too_many_rows'
@@ -133,22 +135,26 @@ export async function bulkSetCells(
       if (list === null) return refuse('invalid_value')
       picked = list
     }
+    await holdRowWriteSource(tx, ctx, gate.dataSourceId)
     const targets = await lockTargets(tx, ctx, gate.dataSourceId, ids)
     if ('ok' in targets) return targets
+    const batch = await readRowWriteBatch(tx, ctx, gate.dataSourceId, ids)
 
     const selected = new Set(ids)
     const done: string[] = []
-    const rows: RowSummary[] = []
+    const changed: string[] = []
     const shifted = new Set<string>()
     for (const target of targets) {
       if (target.lifecycle !== 'live') continue
       const cells = mode === 'replace' ? [cell] : await mergedCells(tx, target.id, cell.propertyId, property.type, picked, mode)
-      const updated = await updateCellsIn(tx, ctx, target.id, { cells, shiftExclude: selected })
+      const updated = await writeCellsIn(tx, ctx, target.id, { cells, shiftExclude: selected }, batch)
       if (!updated.ok) return { ok: false, reason: updated.reason, ...(updated.issues ? { issues: updated.issues } : {}) }
       done.push(target.id)
-      if (cells.length > 0) rows.push(updated.value)
-      for (const id of updated.value.shifted ?? []) shifted.add(id)
+      if (cells.length > 0) changed.push(target.id)
+      for (const id of updated.value.shifted) shifted.add(id)
     }
+    const rows = await readRows(tx, changed)
+    if (rows === null) return refuse('not_found')
     return { ok: true, done, skipped: ids.length - done.length, rows, shifted: [...shifted] }
   })
 }

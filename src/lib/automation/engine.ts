@@ -31,7 +31,8 @@ import { randomUUID } from 'node:crypto'
 
 import type { SessionContext } from '../auth/session-context.ts'
 import { withTransaction, type Tx } from '../db/tx.ts'
-import { createRowIn, isRowFailure, openDataSource, readRow, updateCellsIn, type RowCell, type RowSummary } from '../database/row.ts'
+import { createRowIn, isRowFailure, openDataSource, readRow, updateCellsIn, writeCellsIn, type RowCell, type RowSummary } from '../database/row.ts'
+import { readRowWriteBatch } from '../database/row-write-batch.ts'
 import { emptyValue, isAutomationCellType, isMvpPropertyType, isOptionType, type CellValue } from '../database/property-types.ts'
 import { readOptionsOf } from '../database/options.ts'
 import {
@@ -280,7 +281,7 @@ const rejected = (reason: string): never => {
 
 /**
  * 조건에 맞는 행들의 셀을 바꾼다(EP-1 · 정본 [보강 EP-1]). 고르는 것 · 조건의 검사는 `edit-rows.ts`. 고칠 수 없는 행은 건너뛰고 센다 —
- * `updateCellsIn` 의 그 거절은 쓰기 전에 나므로 행마다의 세이브포인트가 없다(쓰기 뒤의 거절은 `shift_forbidden` 뿐이고 실행 전체가 되돌아간다).
+ * `writeCellsIn` 의 그 거절은 쓰기 전에 나므로 행마다의 세이브포인트가 없다(쓰기 뒤의 거절은 `shift_forbidden` 뿐이고 실행 전체가 되돌아간다).
  */
 async function editRows(tx: Tx, ctx: SessionContext, config: EditPagesInConfig, context: RunContext, env: RunEnv): Promise<Done> {
   const now = new Date(env.startedAt)
@@ -296,12 +297,13 @@ async function editRows(tx: Tx, ctx: SessionContext, config: EditPagesInConfig, 
   // 잠금은 표의 여러 행 명령과 같은 길(id 순)
   const targets = await lockTargets(tx, ctx, config.dataSourceId, picked.ids)
   if ('ok' in targets) return rejected(targets.reason)
+  const batch = await readRowWriteBatch(tx, ctx, config.dataSourceId, picked.ids)
   const selected = new Set(picked.ids)
   let edited = 0
   let omitted = 0
   for (const target of targets) {
     if (target.lifecycle !== 'live') continue
-    const result = await updateCellsIn(tx, ctx, target.id, { cells, filledBy: 'automation', origin: env.origin, shiftExclude: selected })
+    const result = await writeCellsIn(tx, ctx, target.id, { cells, filledBy: 'automation', origin: env.origin, shiftExclude: selected }, batch)
     if (result.ok) edited += 1
     else if (SKIPPABLE.has(result.reason)) omitted += 1
     else return rejected(result.reason)
