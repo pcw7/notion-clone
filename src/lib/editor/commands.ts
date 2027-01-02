@@ -43,18 +43,16 @@
  */
 
 import type { Node as PmNode, NodeType } from '@tiptap/pm/model'
-import { blockIdOf } from './attr-read.ts'
 import { chainCommands } from '@tiptap/pm/commands'
 import { NodeSelection, TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
-import { liftTarget } from '@tiptap/pm/transform'
 
+import { indentCommand, outdentCommand } from './block-indent.ts'
 import { acceptsChildren, isHeadingType, isToggleableHeading, normalizeFormat, specOf, TOGGLEABLE_KEY, type BlockFormat, type BlockType } from '../block/types.ts'
 import { absorbFollowing, headingLevel, liftChildrenAfter, resolveTurnInto, type TurnIntoTarget } from './toggle-heading.ts'
 import { planMerge, planSplit, type MergePlan } from './block-rules.ts'
 import { inlineForType, inlineToRuns, newBlockId } from './pm-adapter.ts'
 import {
   blockTypeOf,
-  canNestUnder,
   containerAt,
   findContainerById,
   toRuleBlock,
@@ -62,7 +60,6 @@ import {
   type ContainerInfo,
   columnIdAt,
   inTableCell,
-  isLayoutContainer,
 } from './pm-blocks.ts'
 import { blockSchema, isPlainTextNode, isRefNodeName, nodeNameOf } from './schema.ts'
 import type { RichTextRun } from '../contracts/rich-text.ts'
@@ -97,7 +94,10 @@ export type CommandDeps = {
   clipboardPlace?: () => { readonly workspaceId: string; readonly pageId: string } | null
 }
 
-const NO_COLLAPSE: CommandDeps = { isCollapsed: () => false }
+export const NO_COLLAPSE: CommandDeps = { isCollapsed: () => false }
+
+// `Tab` · `Shift+Tab`(F-01-07)은 `block-indent.ts` 에 산다 — 블록 선택을 다루느라 따로 뒀다
+export { indentCommand, outdentCommand }
 
 // ── 노드 조립 ─────────────────────────────────────────────────────────
 
@@ -432,99 +432,6 @@ export function mergeForwardCommand(deps: CommandDeps = NO_COLLAPSE): Command {
   }
 }
 
-// ── Tab / Shift+Tab (F-01-07) ─────────────────────────────────────────
-
-/**
- * Tab — 이전 형제의 자식으로 들여쓴다.
- *
- * 정본 F-01-07: 들여쓰기는 **이전 형제의 자식이 되는 것**이다. 이전 형제가
- * 없으면(그룹의 첫 항목) 들여쓸 수 없다 — 부모가 없는 자식이 되기 때문이다.
- *
- * ⚠ 옮기기를 `delete + insert` 로 한다. `ReplaceAroundStep` 으로 노드 정체성을
- * 유지하는 편이 이론상 낫지만, Phase 1 의 y-prosemirror 도 노드 이동을
- * 삭제+삽입으로 표현하므로 실질 차이가 없다. 반대로 분할·병합에서는 대상 노드를
- * **유지**한다(내용만 교체) — 거기가 F-01-19 이 경고한 CRDT 위치 유실 지점이다.
- */
-export function indentCommand(deps: CommandDeps = NO_COLLAPSE): Command {
-  return (state, dispatch) => {
-    if (inTableCell(state.selection.$from)) return false
-    const info = containerAt(state.selection.$from)
-    if (!info || info.id === '') return false
-
-    const $pos = state.doc.resolve(info.pos)
-    const parentGroup = $pos.parent
-    const index = $pos.index()
-    if (parentGroup.type.name !== 'blockGroup' || index === 0) return false
-
-    const prevSibling = parentGroup.child(index - 1)
-    const prevInfo = findContainerById(state.doc, blockIdOf(prevSibling))
-    if (!prevInfo) return false
-
-    // 자식을 가질 수 없는 블록 밑으로 넣지 않는다 — heading 뿐 아니라 하위 페이지
-    // 참조도다. 스키마는 둘 다 허용하지만 저장할 때 `validateDoc` 이 거부한다.
-    if (!canNestUnder(prevInfo)) return false
-
-    const caretOffset = state.selection.$from.parentOffset
-    const moving = info.node
-    const tr = state.tr
-    tr.delete(info.pos, info.pos + moving.nodeSize)
-
-    const target = findContainerById(tr.doc, prevInfo.id)
-    if (!target) return false
-
-    if (target.groupPos !== null && target.groupNode) {
-      tr.insert(target.groupPos + target.groupNode.nodeSize - 1, moving)
-    } else {
-      tr.insert(
-        target.contentPos + target.contentNode.nodeSize,
-        blockSchema.nodes.blockGroup.create(null, [moving]),
-      )
-    }
-
-    // 접힌 블록 안으로 들여쓰면 방금 만진 블록이 화면에서 사라진다.
-    if (deps.isCollapsed(target.id)) deps.expand?.(target.id)
-
-    placeCaret(tr, info.id, caretOffset)
-    if (dispatch) dispatch(tr.scrollIntoView())
-    return true
-  }
-}
-
-/**
- * Shift+Tab — 한 단 내어쓴다.
- *
- * `liftTarget` 은 ProseMirror 의 것을 쓴다. "이 범위를 몇 단 위로 올릴 수
- * 있는가"는 스키마에 달린 질문이고, 우리가 다시 계산할 이유가 없다.
- * 뒤따르는 형제들은 그대로 남는다 — 노션도 그렇게 동작한다(내어쓴 블록만 이동).
- */
-export function outdentCommand(): Command {
-  return (state, dispatch) => {
-    if (inTableCell(state.selection.$from)) return false
-    const info = containerAt(state.selection.$from)
-    if (!info || info.id === '') return false
-
-    const $start = state.doc.resolve(info.pos + 1)
-    const $end = state.doc.resolve(info.pos + info.node.nodeSize - 1)
-    const range = $start.blockRange($end, (node) => node.type.name === 'blockGroup')
-    if (!range) return false
-
-    // 루트 blockGroup 은 doc 의 직속이라 올릴 곳이 없다.
-    if (range.depth <= 1) return false
-    // 컬럼의 직속 블록은 내어쓰지 않는다(Phase 2 1c) — 올라가면 컬럼 목록 안의 맨 블록이 된다(컬럼 목록의 자식은 컬럼뿐). 키는 삼킨다.
-    const parentContainer = state.doc.resolve(info.pos).node(range.depth - 1)
-    if (parentContainer.type.name === 'blockContainer' && isLayoutContainer(parentContainer)) return true
-
-    const target = liftTarget(range)
-    if (target === null) return false
-
-    const caretOffset = state.selection.$from.parentOffset
-    const tr = state.tr.lift(range, target)
-    placeCaret(tr, info.id, caretOffset)
-    if (dispatch) dispatch(tr.scrollIntoView())
-    return true
-  }
-}
-
 // ── 타입 변환 (F-01-06) ───────────────────────────────────────────────
 
 /**
@@ -656,7 +563,7 @@ export function createBlockKeymap(deps: CommandDeps = NO_COLLAPSE): KeyBindings 
     Delete: mergeForwardCommand(deps),
     // 평문 본문(코드 블록) 안의 Tab 은 블록 중첩이 아니라 들여쓰기 글자다(F-01-14) — 먼저 묻고, 아니면 블록 들여쓰기.
     Tab: chainCommands(plainTextIndentCommand(), indentCommand(deps)),
-    'Shift-Tab': chainCommands(plainTextOutdentCommand(), outdentCommand()),
+    'Shift-Tab': chainCommands(plainTextOutdentCommand(), outdentCommand(deps)),
     // 코드 블록 탈출(F-01-14 *"Cmd/Ctrl+Enter"*) — 뒤에 빈 문단을 만들고 옮긴다. 코드 블록이 아니면 아무것도 하지 않는다.
     'Mod-Enter': exitPlainTextCommand(deps),
   }
