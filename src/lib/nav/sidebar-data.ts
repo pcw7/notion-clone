@@ -54,6 +54,8 @@ export function toSidebarNode(node: PageTreeNode): SidebarNode {
     hasChildren: node.hasChildren,
     canAddChild: node.canAddChild,
     children: node.children.map(toSidebarNode),
+    // 링크가 없으면 칸 자체를 싣지 않는다([보강 LB-2])
+    ...(node.links === undefined ? {} : { links: [...node.links] }),
   }
 }
 
@@ -80,7 +82,7 @@ export async function loadSidebarLive(ctx: SessionContext, sectionsCookie = ''):
   // 트리를 읽기 **전**의 시각(ST-1) — 사이드바의 실시간 구독이 붙기 전에 바뀐 것을 알아챈다(`tree-feed.ts` "구독이 붙기 전의 틈")
   const at = treeFeedClock()
   const [tree, teamspaces, trashCount, recent, favorites] = await Promise.all([
-    listPageTree(ctx, { scope: 'sidebar' }),
+    listPageTree(ctx, { scope: 'sidebar', links: true }),
     listMyTeamspaces(ctx),
     countTrash(ctx),
     // 최근(10n-68) — 고를 수 있는 가장 큰 수까지 보내고 화면이 자른다(기본 표시는 7 그대로 · 사이드바의 "···")
@@ -126,6 +128,6 @@ function toSidebarSections(tree: readonly PageTreeNode[], teamspaces: Awaited<Re
 export async function loadSidebarBranches(ctx: SessionContext, ids: readonly string[]): Promise<{ at: number; branches: SidebarBranches }> {
   const at = await treeFeedClock()
   const teamspaces = await listMyTeamspaces(ctx)
-  const tree = await listPageTree(ctx, { scope: 'sidebar' })
+  const tree = await listPageTree(ctx, { scope: 'sidebar', links: true })
   return { at, branches: pickBranches(toSidebarSections(tree, teamspaces), ids) }
 }

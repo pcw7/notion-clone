@@ -49,11 +49,13 @@ function mapSections<T extends SidebarSections>(data: T, map: (nodes: SidebarNod
 }
 
 export function countSidebarNodes(sections: SidebarSections): number {
-  const count = (nodes: readonly SidebarNode[]): number => nodes.reduce((sum, n) => sum + 1 + count(n.children), 0)
+  // 링크 줄([보강 LB-2])도 서는 줄이라 센다
+  const count = (nodes: readonly SidebarNode[]): number =>
+    nodes.reduce((sum, n) => sum + 1 + (n.links?.length ?? 0) + count(n.children), 0)
   return rootLists(sections).reduce((sum, list) => sum + count(list), 0)
 }
 
-/** 자식을 떼고 "아직 안 받았다"(`more`)를 단다. 자식이 없으면 그대로. */
+/** 자식을 떼고 "아직 안 받았다"(`more`)를 단다. 자식이 없으면 그대로. 링크(`links`)는 남는다 — 가지 받기는 자식만 다룬다. */
 const shallow = (node: SidebarNode): SidebarNode => (node.hasChildren ? { ...node, children: [], more: true } : node)
 
 /** 서는 노드가 `limit` 을 넘으면 섹션의 뿌리만 남기고 `lazy` 를 단다. 넘지 않으면 받은 그대로. */

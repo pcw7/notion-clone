@@ -19,7 +19,7 @@ import { ChevronRight } from 'lucide-react'
 import { DATABASE_GLYPH, type PageIcon } from '@/lib/block/page-icon'
 import { SIDEBAR_ROW_CURRENT } from './sidebar-style'
 import { PageIconView } from './page-icon-view'
-import type { SidebarNode } from './sidebar'
+import type { SidebarLink, SidebarNode } from './sidebar'
 import type { TreeDragState } from './sidebar-tree-drag'
 import type { MenuBox } from './sidebar-item-menu'
 
@@ -91,6 +91,39 @@ export function holdsNode(nodes: readonly SidebarNode[], id: string): boolean {
   return nodes.some((node) => node.id === id || holdsNode(node.children, id))
 }
 
+/**
+ * 본문의 페이지 링크 줄([보강 LB-2]) — 하위 페이지 줄과 같은 모양에 아이콘의 작은 `↗`. 잎이다: 펼치기 · 끌기 · 놓기(`data-tree-id` 없음) ·
+ * `+` · `···` 가 없고, 지금 페이지 표시는 원래 자리의 줄이 한다.
+ */
+function TreeLinkItem({ link, depth, workspaceId }: { link: SidebarLink; depth: number; workspaceId: string }) {
+  const title = link.title || UNTITLED
+  return (
+    <li>
+      <div
+        className="flex h-[30px] items-center gap-0.5 rounded-md px-1 text-[rgb(95,94,89)] hover:bg-[rgba(33,27,23,0.05)] dark:text-[rgb(188,186,182)] dark:hover:bg-white/5"
+        style={{ paddingLeft: `${depth * 12 + 4}px` }}
+      >
+        <span className="w-5 flex-none" aria-hidden />
+        <Link
+          href={link.kind === 'database' ? `/w/${workspaceId}/db/${link.pageId}` : `/w/${workspaceId}/${link.pageId}`}
+          data-testid="tree-link"
+          aria-label={`${title} — 링크`}
+          draggable={false}
+          className="min-w-0 flex-1 truncate py-1 text-sm"
+        >
+          <span className="relative mr-1 inline-block">
+            <PageIconView icon={link.icon} fallback glyph={link.kind === 'database' ? DATABASE_GLYPH : undefined} className="align-[-0.125em]" />
+            <span aria-hidden className="absolute -bottom-0.5 -right-1 text-[0.65em] font-bold leading-none">
+              ↗
+            </span>
+          </span>
+          {title}
+        </Link>
+      </div>
+    </li>
+  )
+}
+
 export function TreeItem({
   node,
   depth,
@@ -119,6 +152,11 @@ export function TreeItem({
   // 항목 메뉴(SM-1) — `···` · 오른쪽 클릭 · Shift+F10 / 메뉴 키. 사이드바에 하나뿐인 메뉴를 부른다(줄마다 상태를 달지 않는다)
   const itemMenu = useContext(ItemMenuContext)
   const menuItem: ItemMenuItem = { id: node.id, kind: node.kind, title: node.title, icon: node.icon }
+  // 링크([보강 LB-2])는 `at` 번째 자식 앞에 끼운다 — 가지를 아직 못 받았으면 모두 맨 뒤(자식 0) 에 선다
+  const linkRows = (from: number, to: number) =>
+    node.links
+      ?.filter((link) => link.at >= from && link.at < to)
+      .map((link) => <TreeLinkItem key={link.blockId} link={link} depth={depth + 1} workspaceId={workspaceId} />)
 
   return (
     <li>
@@ -144,7 +182,7 @@ export function TreeItem({
             className={`pointer-events-none absolute right-1 z-10 h-0.5 rounded bg-blue-500 ${dropZone === 'before' ? '-top-px' : '-bottom-px'}`}
           />
         )}
-        {node.hasChildren ? (
+        {node.hasChildren || node.links ? (
           <button
             type="button"
             onClick={() => onToggle(node.id)}
@@ -203,9 +241,10 @@ export function TreeItem({
 
       </div>
 
-      {isOpen && node.children.length > 0 && (
+      {isOpen && (node.children.length > 0 || node.links) && (
         <ul>
-          {node.children.map((child) => (
+          {node.children.flatMap((child, i) => [
+            linkRows(i, i + 1),
             <TreeItem
               key={child.id}
               node={child}
@@ -216,8 +255,9 @@ export function TreeItem({
               busy={busy}
               onToggle={onToggle}
               onAddChild={onAddChild}
-            />
-          ))}
+            />,
+          ])}
+          {linkRows(node.children.length, Infinity)}
         </ul>
       )}
       {/* 펼쳤는데 아직 받지 않은 가지(SL-3) — 자식 줄과 같은 들여쓰기 */}
