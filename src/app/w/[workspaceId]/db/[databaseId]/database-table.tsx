@@ -35,6 +35,9 @@
  *
  * 여기 남는 것은 포커스를 옮기고, 요청을 보내고, 실패하면 되돌리는 일이다.
  *
+ * 큰 덩어리는 곁의 파일이 맡는다 — 맞추기 `use-row-sync.ts` · `use-apply-rows.ts` · 옮기기 `use-row-moves.ts` · 끌기 `use-row-drag.ts` ·
+ * 칸의 편집기 `table-cell-editor.tsx`.
+ *
  * ──────────────────────────────────────────────────────────────────────
  * 포커스는 칸이 갖는다 (roving tabindex)
  * ──────────────────────────────────────────────────────────────────────
@@ -73,11 +76,8 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type Ref,
 } from 'react'
-import { flushSync } from 'react-dom'
 import { useScreenRouter as useRouter } from './screen-router'
 import { requestFilter } from './column-signals'
 import { useAddColumns } from './use-add-columns'
@@ -104,11 +104,9 @@ import { SearchEmpty } from './view-search'
 import { MAX_QUERY_PAGINATION } from '@/lib/database/limits'
 import {
   emptyValue,
-  hasOptionRegistry,
   isAutoMetaType,
   isEmptyValue,
   isOptionType,
-  optionIdOf,
   readRelationValue,
   type CellValue,
 } from '@/lib/database/property-types'
@@ -116,7 +114,7 @@ import { useColumnDrag } from './use-column-drag'
 import { useListBadgeFit } from './use-list-badge-fit'
 import { cellText, defaultColumnWidth, draftOf, parseDraft, readCell, sameValue } from '@/lib/database/cell-format'
 import { handleGridKey, type CellPos, type GridMode, type KeyResult } from '@/lib/database/grid-nav'
-import { listColumns, type TableVariant } from '@/lib/database/list-layout'
+import type { TableVariant } from '@/lib/database/list-layout'
 import type { RollupPage } from '@/lib/database/rollup-functions'
 import { duplicatedRowNote, templateRowNote, type DefaultTemplate } from '@/lib/database/new-row'
 import { rowMenuItems } from '@/lib/database/row-menu'
@@ -148,71 +146,29 @@ import type { RowColors } from '@/lib/database/row-color-rules'
 import type { ServerRowColors, useRowColors } from './use-row-colors'
 import { useRelationLabels } from './use-relation-labels'
 import { useRollupValues } from './use-rollup-values'
-import {
-  FilesEditorLazy,
-  PeopleEditorLazy as PeopleEditor,
-  PlaceEditorLazy,
-  RelationEditorLazy,
-  SelectEditorLazy,
-} from './editors-lazy'
+import { TableCellEditor } from './table-cell-editor'
 import { PropertyInfo } from './property-info'
 import { descriptionSignature, withServerDescriptions } from '@/lib/database/description'
 import { TableHead } from './table-head'
 import type { TableRowSource } from './table-row-source'
 import { containsAcrossLayers } from '../../anchored-layer'
-import { noteSync, syncStatsOf, useRenderedChangeCursor, useTableChanges } from './use-table-changes'
-import { mergeReloaded } from '@/lib/database/live-rows'
-import {
-  afterDelta,
-  afterFullRead,
-  columnsVerdict,
-  withServerOptions,
-  bumpRowGen,
-  createSyncLedger,
-  crossedAbove,
-  notOlder,
-  rowIndexAfter,
-  topRowsWanted,
-  deltaFallback,
-  fullReadCursor,
-  heldPlaceIn,
-  mergeDelta,
-  noteSignal,
-  pinHeld,
-  releaseEntry,
-  strongerSync,
-  type DeltaRowJson,
-  type SyncMode,
-} from '@/lib/database/delta-merge'
+import { useApplyRows } from './use-apply-rows'
+import { useRowSync } from './use-row-sync'
+import { notOlder, rowIndexAfter } from '@/lib/database/delta-merge'
 import { ownWrites } from '@/lib/database/remote-cells'
-import {
-  foreignDropBefore,
-  foreignDropLineY,
-  insertRow,
-  reorderRows,
-  rowDropBefore,
-  rowDropLineY,
-  stepTarget,
-  type RowBox,
-} from '@/lib/database/row-drag'
-// 하위 항목 트리의 끌기 규칙(DT-1)은 트리를 고칠 수 있을 때만 받는다 — 처음 받는 JS 에 넣지 않는다(아래 `treeDrop`)
-import type { SubItemDrop, TreeDropMark, TreeRowBox } from '@/lib/database/sub-item-drop'
-import { onDragEscape } from './drag-escape'
-import { GroupLanesContext, GroupSyncContext, type GroupLane } from './group-lanes'
-import { TAB_DRAG_THRESHOLD } from '@/lib/database/tab-drag'
-import { scrollerOf } from '@/lib/dom/edge-scroll'
-import { startEdgeScroll } from '../../drag-autoscroll'
+import { draggedDescendants, insertRow } from '@/lib/database/row-drag'
+import { GroupSyncContext } from './group-lanes'
+import { useRowMoves, type MovedScreen } from './use-row-moves'
+import { useRowDrag, useRowLane } from './use-row-drag'
 import type { ColumnResizeHandle } from './column-resize-handle'
 import { ButtonCell } from './button-cell'
-import { VerificationPickerLazy } from './verification-lazy'
 import { ReminderBell } from './reminder-bell'
 import { AutofillCell } from './autofill-cell'
 import { canAutofillType } from '@/lib/ai/autofill-config'
 import { useRowReminders } from './use-row-reminders'
-import { PercentHint, percentInputProps } from './percent-hint'
-import { loadCellText, LoadedCellTextarea, LoadedDatePicker, type DatePickerHandle } from './cell-text-load'
+import { loadCellText, LoadedCellTextarea, type DatePickerHandle } from './cell-text-load'
 import { dateLookSignature, withDateLooks } from '@/lib/database/date-look'
-import { announceColumnWraps, onColumnWraps, withWraps, wrapsOf } from '@/lib/database/column-wraps'
+import { onColumnWraps, withWraps, wrapsOf } from '@/lib/database/column-wraps'
 import type { DateReminderJson } from '@/lib/database/reminder'
 
 const keyOf = (at: CellPos): string => `${at.row}:${at.col}`
@@ -502,8 +458,6 @@ export function DatabaseTable(props: {
   /** 키보드(Shift+F10 · 메뉴 키)로 연 때 — 브라우저가 뒤이어 쏘는 `contextmenu` 사건이 같은 메뉴를 다시 열지 않게(아래 `onRowContextMenu`). */
   // 0 이면 문서를 연 지 800ms 안의 오른쪽 클릭까지 삼킨다(사건의 시각은 문서를 연 때부터 센다)
   const menuKeyedAt = useRef(-Infinity)
-  /** 끌기였던 손잡이 누르기 — 끝에 오는 `click` 이 메뉴를 열지 않게. 다음 누르기에서 지운다. */
-  const gripDragged = useRef(false)
 
   // ── 여러 행 고르기(MR-1 · 정본 [보강 MR-1]) — 표 · 목록(MR-2)에서 할 수 있는 일(복제 · 휴지통 · 값)이 하나라도 있을 때만 ──
   const { store: selectionStore, shared: sharedBar } = useSelectionStore()
@@ -595,6 +549,9 @@ export function DatabaseTable(props: {
 
   /** 합치기가 편집 칸의 행 번호만 옮겼다(RT-4 · 정본 ⑲) — 같은 칸이니 캐럿을 끝으로 보내지 않는다. */
   const editRenumbered = useRef(false)
+  const noteRenumbered = () => {
+    editRenumbered.current = true
+  }
   // 선택이 옮겨지면 그 칸으로 포커스를 옮긴다(roving tabindex).
   useEffect(() => {
     settledMode.current = mode
@@ -874,19 +831,7 @@ export function DatabaseTable(props: {
       (event.key === 'ArrowUp' || event.key === 'ArrowDown')
     ) {
       event.preventDefault()
-      // 하위 항목 트리(DT-1)는 형제 사이로만 — 첫 · 끝 형제에서 멈춘다(부모를 넘지 않는다). 규칙을 아직 받지 못했으면 이 키는 흘려보낸다
-      if (subItems !== null) {
-        const rowId = rowsRef.current[before.at.row]?.id
-        const tree = treeDrop.current
-        const drop = rowId === undefined || tree === null ? undefined : tree.subItemStep(treeRows(), rowId, event.key === 'ArrowUp' ? 'up' : 'down', hasMore)
-        if (rowId !== undefined && drop !== undefined) moveTreeRowTo(rowId, drop)
-        return
-      }
-      // 덩이에 남은 "조건 밖" 행(G-2b)은 한 칸에 세지 않는다 — 옮길 수도, 그 앞에 놓을 수도 없다
-      const ids = rowsRef.current.filter((r) => !heldOutside(r.id)).map((r) => r.id)
-      const at = ids.indexOf(rowsRef.current[before.at.row]?.id ?? '')
-      const target = at < 0 ? undefined : stepTarget(ids, at, event.key === 'ArrowUp' ? 'up' : 'down', hasMore)
-      if (target !== undefined) moveRowTo(ids[at]!, target)
+      stepRow(rowsRef.current[before.at.row]?.id, event.key === 'ArrowUp' ? 'up' : 'down')
       return
     }
     // 행 복제(DR-1) — 칸을 고른 채(편집 중이 아닐 때) Mod+D. 표의 키 규칙은 Mod 조합을 쓰지 않고(`grid-nav.ts`) 브라우저의 "북마크" 를 막는다.
@@ -1013,7 +958,7 @@ export function DatabaseTable(props: {
   }
 
   // 선택 · 사람 · 파일 · 장소 칸의 고르기(`use-cell-picks.ts`) · 관계 칸(`use-relation-cell.ts`)
-  const { optionEditFor, pickMulti, pickOption, createOption, setFiles, setPlace, setPeople } = useCellPicks({
+  const cellPicks = useCellPicks({
     rows,
     columns,
     saveCell,
@@ -1067,7 +1012,7 @@ export function DatabaseTable(props: {
     setNotice(null)
     setTrashed(null)
     // 앞서 옮긴 차례가 저장된 뒤에 — 서버의 기준 행이 화면의 자리에 있게
-    await moveChain.current
+    await moves.movesSettled()
     const result = await (side === undefined
       ? api.duplicateRow(workspaceId, anchorId)
       : api.createRowFrom(workspaceId, viewId, {
@@ -1478,6 +1423,17 @@ export function DatabaseTable(props: {
   const expandedRef = useRef(expanded)
   const outsideRef = useRef(outside)
   const pageRef = useRef({ cursor, hasMore })
+  // 맞추기(`use-row-sync.ts`)가 사본에 쓰는 길 — 사본의 주인은 여기다(아래 효과보다 먼저 만든다)
+  /** 행과 "조건 밖" 을 상태와 동기 사본에 함께 넣는다. */
+  const putScreenRows = (next: RowJson[], nextOutside: Set<string>) => {
+    rowsRef.current = next
+    outsideRef.current = nextOutside
+    setRows(next)
+    setOutside(nextOutside)
+  }
+  const setScreenPage = (page: { readonly cursor: string | null; readonly hasMore: boolean }) => {
+    pageRef.current = page
+  }
   useEffect(() => {
     rowsRef.current = rows
     columnsRef.current = columns
@@ -1486,64 +1442,10 @@ export function DatabaseTable(props: {
     outsideRef.current = outside
     pageRef.current = { cursor, hasMore }
   })
-  const syncWanted = useRef<SyncMode>('none')
-  /** 미뤄 둔 다시 읽기가 칠하지 않는 것이다(reset · 스키마 · 이 뷰 · 개인 설정 — RT-4 ⑳ ⓑ). 다시 청한 다시 읽기도 그 뜻을 잇는다. */
-  const quietWanted = useRef(false)
-  const syncing = useRef(false)
-  const busyRef = useRef(false)
-  /** 바뀐 행만 합칠 수 있는 화면 — 평평한 표 · 목록 하나(머리말). */
-  const deltaCapable = variant !== 'record' && props.group == null && props.liveTick === undefined && subItems === null && props.rowSource === undefined
-  useEffect(() => {
-    // 편집 중이면 — 평평한 표 · 목록은 그 행만 붙들고 맞춘다(RT-4 ⑲) · 다른 화면(그룹 덩이 · 트리)은 지금처럼 다 미룬다
-    busyRef.current = (mode.kind === 'editing' && !deltaCapable) || addingRow || loadingMore || loadingChildren !== null || cells?.busy === true
-  })
-  /** 칸 편집기가 열린 행(RT-4 ⑲) — 평평한 표 · 목록에서만 붙든다. */
-  const heldRow = (): string | null => {
-    const current = modeRef.current
-    return deltaCapable && current.kind === 'editing' ? (rowsRef.current[current.at.row]?.id ?? null) : null
-  }
-  /** 붙든 행의 서버 쪽 기록(델타의 줄 · 다시 읽은 자리) — 그 행이 떠 있다. 편집이 끝나면 이 자리로 놓는다. */
-  const heldPending = useRef<{ readonly id: string; readonly entry: DeltaRowJson } | null>(null)
-  /** 지금 붙든 행 — 바뀌면(편집이 끝났다 · 다른 행으로) 앞의 것을 놓는다. */
-  const holding = useRef<string | null>(null)
-  /** 붙든 행을 위로 건너간 행의 새 키(RT-4 ⑲ ⓔ) — 키가 바뀌면 React 가 그 줄을 새로 넣고 붙든 행의 줄을 옮기지 않는다. */
-  const [rowGen, setRowGen] = useState<ReadonlyMap<string, number>>(new Map())
-
   /** 표의 가로 스크롤 틀. */
   const scrollRef = useRef<HTMLDivElement>(null)
   // 남이 바꾼 칸의 칠(RT-4 ⑳ · `use-remote-flash.ts`)
   const { flashRemote, remoteCells, remoteSummary } = useRemoteFlash({ columns, scrollRef })
-  // 화면이 아는 커서(`delta-merge.ts` 의 장부) — 마운트 때의 렌더 커서로 시작한다(다시 그린 서버 화면이 새 커서를 주어도 이 상태의 것이 아니다)
-  const renderedCursor = useRenderedChangeCursor()
-  const [ledger] = useState(() => createSyncLedger(renderedCursor))
-  /** 검사용 신호(`data-sync`) — 마지막 맞추기가 델타였나 다시 읽기였나 · 센 수. */
-  const [syncStats, setSyncStats] = useState(() => syncStatsOf(viewId))
-  const behindTimer = useRef<number | null>(null)
-  useEffect(
-    () => () => {
-      if (behindTimer.current !== null) window.clearTimeout(behindTimer.current)
-    },
-    [],
-  )
-
-  /** 옵션의 모양 — 필터 고르개의 후보가 달라졌는가(기본값만 다른 것은 아니다 — 방금 더한 상태 속성은 화면이 그것을 모른다). */
-  const optionLooks = (cs: readonly ViewColumn[]) => JSON.stringify(cs.map((c) => c.options.map((o) => [o.id, o.name, o.color])))
-  /** 컬럼의 모양 — 서버의 컬럼과 지금 컬럼이 같은지 본다(폭은 빼고 · 다시 마운트 기준과 같은 것들). 옵션 · 날짜 형식은 제자리에서 옮긴다. */
-  const shapeOf = (cs: readonly ViewColumn[]) =>
-    JSON.stringify(
-      cs.map((c) => [
-        c.propertyId,
-        c.name,
-        c.type,
-        c.type === 'unique_id' ? c.uniqueId.prefix : null,
-        c.type === 'formula' ? c.formula.source : null,
-        c.calculation ?? null,
-        // AI 자동 채우기의 설정(AF-1) — 다른 사람이 켜고 바꾼 것도 화면을 새로 세운다
-        c.autofill ?? null,
-        // 숫자 표시 형식(NF-1)
-        c.numberFormat ?? null,
-      ]),
-    )
 
   /** 최상위 행 한 페이지 — 그룹 덩이(G-1)면 그 그룹의 행. 다시 읽기 · 더 보기가 같이 쓴다. */
   const loadTop = (from: string | null) =>
@@ -1551,19 +1453,6 @@ export function DatabaseTable(props: {
     (props.group
       ? api.loadGroupRows(workspaceId, viewId, props.group.key, from, props.search)
       : api.loadRows(workspaceId, viewId, from, undefined, props.search))
-
-  /** 그 행의 자식을 조용히 읽는다(화면의 "읽는 중"을 세우지 않는다). 실패하면 null. */
-  const fetchChildren = async (rowId: string): Promise<RowJson[] | null> => {
-    const children: RowJson[] = []
-    let next: string | null = null
-    do {
-      const result = await api.loadRows(workspaceId, viewId, next, rowId, props.search)
-      if (!result.ok) return null
-      children.push(...result.value.rows)
-      next = result.value.hasMore ? result.value.nextCursor : null
-    } while (next !== null && children.length < MAX_QUERY_PAGINATION)
-    return children
-  }
 
   /** 선택은 행으로 지킨다 — 자리가 바뀌어도 같은 행에 선다. */
   const keepSelection = (next: readonly RowJson[]) => {
@@ -1579,322 +1468,69 @@ export function DatabaseTable(props: {
     focusAway.current = away
   }
 
-  /**
-   * 맞춘 목록을 화면에 — 델타 · 다시 읽기 · 놓기가 같이 쓴다(RT-4). 남이 바꾼 칸을 칠하고(`quiet` 면 아니다 · ⑳), 선택 · 편집 칸은 행으로
-   * 지키고, 붙든 행을 위로 건너간 행은 새로 그린다(⑲ ⓔ). `more` 는 같이 그릴 다른 상태. 맞추기(비동기)에서는 한 번에 그린다 — 행 번호가
-   * 바뀐 목록과 편집 칸이 따로 그려지는 틈에 친 키가 옛 번호로 다른 행을 고치지 않게(놓기는 효과 안이라 그대로 둔다).
-   */
-  const applyRows = (next: RowJson[], nextOutside: Set<string>, options: { readonly quiet: boolean; readonly now: boolean; readonly more?: () => void }) => {
-    const write = () => {
-      const previous = rowsRef.current
-      if (!options.quiet) flashRemote(previous, next)
-      const current = modeRef.current
-      if (current.kind === 'editing') {
-        const id = previous[current.at.row]?.id
-        const at = rowIndexAfter(previous, next, current.at.row)
-        const crossed = id === undefined ? [] : crossedAbove(previous, next, id)
-        if (crossed.length > 0) setRowGen((gen) => bumpRowGen(gen, crossed))
-        // 편집하던 행이 빠졌다 — 붙드는 화면에서는 생기지 않는다(다른 화면은 편집 중에 맞추지 않는다)
-        if (at < 0) setMode({ kind: 'idle' })
-        else if (at !== current.at.row) {
-          editRenumbered.current = true
-          setMode({ kind: 'editing', at: { row: at, col: current.at.col } })
-        }
-      } else keepSelection(next)
-      rowsRef.current = next
-      outsideRef.current = nextOutside
-      setRows(next)
-      setOutside(nextOutside)
-      options.more?.()
-    }
-    if (options.now) flushSync(write)
-    else write()
-  }
-
-  /**
-   * 처음부터 다시 읽는다. `before` 는 읽기를 **시작하기 전에** 받아 둔 커서 — 다 읽으면 화면이 그 커서까지 안다(정본 X-5 1단계 ④).
-   * `quiet` 면 바뀐 칸을 칠하지 않는다(목록이 통째로 바뀐 까닭 — reset · 스키마 · 이 뷰 · 개인 설정 · RT-4 ⑳ ⓑ).
-   */
-  const fullReload = async (before: string | null, quiet = false): Promise<void> => {
-    const writesAtStart = localWrites.current
-    // 읽기를 시작할 때의 컬럼 — 첫 페이지가 오는 사이 이 화면이 속성을 더했는지 본다(`columnsVerdict` · W8-b)
-    const columnsAtStart = shapeOf(columnsRef.current)
-    const schemaAtStart = schemaWrites.current.done
-    const want = topRowsWanted(rowsRef.current, depthRef.current)
-    const top: RowJson[] = []
-    let next: string | null = null
-    let first = true
-    let calc: Calculations | undefined
-    do {
-      const page = await loadTop(next)
-      if (!page.ok) return
-      if (first) {
-        first = false
-        calc = page.value.calculations
-        // 다른 사람이 컬럼을 바꿨다 — 행만 맞추지 않고 화면을 새로 세운다. 견주는 것은 **지금** 화면의 컬럼이다(이 함수를 부른 렌더의 `columns`
-        // 가 아니다 — 델타를 묻는 사이 내가 더한 속성을 남의 변경으로 보고 표를 새로 세워 새 행의 편집 칸을 지웠다 · W8-b)
-        const serverColumns = page.value.columns
-        const verdict = columnsVerdict({
-          server: serverColumns === undefined ? null : shapeOf(listColumns(variant, serverColumns.filter((c) => c.visible))),
-          atStart: columnsAtStart,
-          now: shapeOf(columnsRef.current),
-          // 추가 · 더 보기 · 붙여넣기 중이면 그것이 끝난 뒤 다시 읽어 가른다(붙여넣기는 옵션을 만든다)
-          mine: schemaWrites.current.flying > 0 || schemaWrites.current.done !== schemaAtStart || busyRef.current,
-          // 편집 중이면 끝난 뒤에 — 새로 서면 편집 칸과 초안이 사라진다(RT-4 — 편집 중에도 행은 맞추지만 이것은
-          // 미룬다 · 이 읽기가 추가보다 먼저 출발했어도 · ⑲ ⓓ)
-          holding: modeRef.current.kind === 'editing',
-        })
-        if (verdict === 'reread' || verdict === 'defer') {
-          if (verdict === 'defer') columnsPending.current = true
-          syncWanted.current = strongerSync(syncWanted.current, 'full')
-          if (quiet) quietWanted.current = true
-          return
-        }
-        if (verdict === 'rebuild') {
-          setSyncStats(noteSync(viewId, 'full'))
-          router.refresh()
-          return
-        }
-        // 다른 곳에서 고른 날짜 표시 형식(DF-1) · 만들고 고친 옵션 — 표를 새로 세우지 않고 옮긴다. 옵션이 바뀌었으면 도구줄(필터의 후보)도
-        // 서버 화면이 다시 그린다(편집 중이면 끝난 뒤에)
-        if (serverColumns !== undefined) {
-          const shown = columnsRef.current
-          if (optionLooks(withServerOptions(shown, serverColumns)) !== optionLooks(shown)) refreshPersonal()
-          // 남이 바꾼 줄바꿈(WR-1) — 도구줄의 단추도 따라오게 알린다
-          if (isGrid && withWraps(shown, wrapsOf(serverColumns)) !== shown) announceColumnWraps(viewId, wrapsOf(serverColumns))
-          setColumns((current) => withServerDescriptions(withServerOptions(withDateLooks(current, serverColumns), serverColumns), serverColumns))
-        }
-        // 다른 곳에서 바꾼 표의 모양(VL-1) — 고정 경계는 여기서 옮기고, 세로 구분선은 도구줄의 단추까지 서버 화면이 다시 그린다.
-        // 이 화면이 바꾸는 중이거나 읽는 사이 바꿨으면 그 답은 옛것이다
-        const grid = page.value.grid
-        if (isGrid && grid !== undefined && schemaWrites.current.flying === 0 && schemaWrites.current.done === schemaAtStart) {
-          followFrozen(grid.frozenEdge)
-          if (grid.verticalLines !== (props.verticalLines !== false)) refreshPersonal()
-        }
-      }
-      top.push(...page.value.rows)
-      next = page.value.hasMore ? page.value.nextCursor : null
-    } while (next !== null && top.length < want && top.length < MAX_QUERY_PAGINATION)
-
-    const childrenOf = new Map<string, RowJson[]>()
-    for (const id of expandedRef.current) {
-      const kids = await fetchChildren(id)
-      if (kids !== null) childrenOf.set(id, kids)
-    }
-    // 읽는 사이 이 화면에서 고쳤다 — 이 결과는 고치기 전의 서버 것일 수 있다. 버리고 다시 읽는다(곧 그 쓰기의 알림이 온다).
-    if (localWrites.current !== writesAtStart) {
-      syncWanted.current = strongerSync(syncWanted.current, 'full')
-      if (quiet) quietWanted.current = true
-      return
-    }
-    const merged = mergeReloaded({
-      previous: rowsRef.current,
-      depthOf: depthRef.current,
-      top,
-      childrenOf,
-      expanded: expandedRef.current,
-      touched: touched.current,
-      // 트리면 행의 지금 부모 — 부모를 바꿔 접힌 다른 부모 밑으로 옮긴 행에 "조건 밖" 을 달지 않는다(M-1)
-      ...(subItems === null
-        ? {}
-        : { parentOf: (row: RowJson) => readRelationValue(row.properties[subItems.parentPropertyId]).relation[0]?.id ?? null }),
-    })
-    // 편집 중인 행은 옛 자리에 두고(뷰 밖이어도) 읽은 목록의 자리를 받아 둔다 — 편집이 끝나면 그리로(RT-4 ⑲ ⓑ)
-    const held = heldRow()
-    const shownRows = held === null ? merged.rows : pinHeld(rowsRef.current, merged.rows, held)
-    if (held !== null) heldPending.current = { id: held, entry: heldPlaceIn(top, held) }
-    noteHits([...top, ...[...childrenOf.values()].flat()])
-    pageRef.current = { cursor: next, hasMore: next !== null }
-    applyRows(shownRows, merged.outside, {
-      quiet,
-      now: true,
-      more: () => {
-        setDepthOf(merged.depthOf)
-        setExpanded(merged.expanded)
+  // ── 맞추기(`use-row-sync.ts`) ──────────────────────────────────────
+  const { applyRows, rowGen } = useApplyRows({
+    mode: () => modeRef.current,
+    setMode,
+    renumbered: noteRenumbered,
+    keepSelection,
+    flashRemote,
+    rowsNow: () => rowsRef.current,
+    put: putScreenRows,
+  })
+  /** 바뀐 행만 합칠 수 있는 화면 — 평평한 표 · 목록 하나(머리말). */
+  const deltaCapable = variant !== 'record' && props.group == null && props.liveTick === undefined && subItems === null && props.rowSource === undefined
+  const { reload, syncStats, groupMember } = useRowSync({
+    target: { workspaceId, dataSourceId, viewId, search: props.search },
+    shape: {
+      variant,
+      deltaCapable,
+      calculates: isGrid && columns.some((c) => c.calculation != null),
+      verticalLines: props.verticalLines,
+      liveTick: props.liveTick,
+      renderedAt: props.renderedAt,
+      parentPropertyId: subItems === null ? null : subItems.parentPropertyId,
+    },
+    load: loadTop,
+    // 편집 중이면 — 평평한 표 · 목록은 그 행만 붙들고 맞춘다(RT-4 ⑲) · 다른 화면(그룹 덩이 · 트리)은 지금처럼 다 미룬다
+    busy: (mode.kind === 'editing' && !deltaCapable) || addingRow || loadingMore || loadingChildren !== null || cells?.busy === true,
+    screen: {
+      rows: () => rowsRef.current,
+      outside: () => outsideRef.current,
+      depthOf: () => depthRef.current,
+      expanded: () => expandedRef.current,
+      page: () => pageRef.current,
+      setPage: setScreenPage,
+      writes: () => localWrites.current,
+      touched: () => touched.current,
+      editing: () => modeRef.current.kind === 'editing',
+      editingRowId: () => {
+        const current = modeRef.current
+        return current.kind === 'editing' ? (rowsRef.current[current.at.row]?.id ?? null) : null
+      },
+    },
+    columns: {
+      now: () => columnsRef.current,
+      schema: () => schemaWrites.current,
+      set: setColumns,
+      // 아래에서 만드는 것이라 부를 때 읽는다
+      followFrozen: (edge) => followFrozen(edge),
+    },
+    show: {
+      rows: applyRows,
+      tree: (depths, open) => {
+        setDepthOf(depths)
+        setExpanded(open)
+      },
+      page: (next) => {
         setCursor(next)
         setHasMore(next !== null)
-        if (calc !== undefined) setCalculations(calc)
       },
-    })
-    // rollup 은 행에 없다 — 보이는 행 전부의 것을 다시 묻는다(그사이 연결된 행이 바뀌었을 수 있다)
-    refreshRollups(shownRows.map((r) => r.id))
-    // 리마인더도 행에 없다 — 걸기 · 풀기 · 울림의 신호(0109)로 온 다시 읽기면 행은 그대로다(10n-17)
-    setReminderTick((tick) => tick + 1)
-    afterFullRead(ledger, before)
-    setSyncStats(noteSync(viewId, 'full'))
-  }
-
-  /**
-   * 바뀐 행만 — 커서(`after`) 뒤의 델타를 합친다. 합칠 수 없으면 다시 읽을 커서와 함께 `full`(그 커서는 델타 응답의 것 — 다시 읽기보다 먼저
-   * 받았다). 읽는 사이 이 화면에서 고쳤거나 더 읽었으면 버리고 다시 묻는다(커서는 그대로 — 그 결과는 옛 목록의 것이다).
-   */
-  const syncDelta = async (
-    after: string,
-  ): Promise<{ readonly full: false } | { readonly full: true; readonly before: string | null; readonly quiet: boolean }> => {
-    const writesAtStart = localWrites.current
-    const page = pageRef.current
-    const result = await api.loadDelta(workspaceId, dataSourceId, viewId, after, {
-      search: props.search ?? null,
-      page: page.hasMore ? page.cursor : null,
-      // 열 집계는 표 모양만 그린다 — 집계가 걸린 열이 있을 때만 묻는다
-      calculations: isGrid && columns.some((c) => c.calculation != null),
-    })
-    // 묻는 사이 추가 · 더 보기가 시작됐으면 미룬다. 편집은 미루지 않는다 — 그 행만 붙들고 편집 칸의 번호를 옮긴다(RT-4 ⑲)
-    if (localWrites.current !== writesAtStart || pageRef.current.cursor !== page.cursor || pageRef.current.hasMore !== page.hasMore || blocked()) {
-      syncWanted.current = strongerSync(syncWanted.current, 'delta')
-      return { full: false }
-    }
-    // 요청 실패 · 모르는 모양 — 처음부터(그 전에 받은 신호의 커서로)
-    if (!result.ok || result.value === null) return { full: true, before: fullReadCursor(ledger), quiet: false }
-    const delta = result.value
-    const fallback = deltaFallback(delta)
-    // 내 개인 설정이 다른 탭 · 기기에서 바뀌었다(RT-3 — 놓친 신호) — 도구줄(내 필터 칩)은 서버 화면이 그린다
-    if (fallback === 'personal') refreshPersonal()
-    // 목록이 통째로 바뀐 까닭이면 칸을 칠하지 않는다(RT-4 ⑳ ⓑ) — 자리를 모를 뿐이면(unplaced) 델타 대신이라 칠한다
-    if (fallback !== null) return { full: true, before: fullReadCursor(ledger, delta.cursor), quiet: fallback !== 'unplaced' }
-    const held = heldRow()
-    const merged = mergeDelta({
-      previous: rowsRef.current,
-      outside: outsideRef.current,
-      touched: touched.current,
-      rows: delta.rows,
-      hasMore: page.hasMore,
-      held: held === null ? null : { id: held, floating: heldPending.current?.id === held },
-    })
-    if (!merged.ok) return { full: true, before: fullReadCursor(ledger, delta.cursor), quiet: false }
-    // 붙든 행의 기록이 왔다 — 떠 있다. 편집이 끝나면 이 자리로 놓는다
-    if (held !== null && merged.heldEntry !== undefined) heldPending.current = { id: held, entry: merged.heldEntry }
-    if (merged.changed) {
-      applyRows(merged.rows, merged.outside, { quiet: false, now: true })
-      // rollup 은 행에 없다 — 다시 읽기와 같이 보이는 행 전부의 것을 다시 묻는다
-      refreshRollups(merged.rows.map((r) => r.id))
-    }
-    if (delta.calculations !== undefined) setCalculations(delta.calculations)
-    // 리마인더는 행에 없다 — 걸기 · 풀기 · 울림도 그 행의 기록으로 온다(10n-17)
-    if (delta.rows.length > 0) setReminderTick((tick) => tick + 1)
-    afterDelta(ledger, delta.cursor)
-    setSyncStats(noteSync(viewId, 'delta'))
-    // 더 오래된 쓰기 트랜잭션이 지평을 붙잡았다 — 그 뒤의 커밋을 곧 다시 묻는다(정본 X-5 1단계 ③)
-    if (delta.behind && behindTimer.current === null) {
-      behindTimer.current = window.setTimeout(() => {
-        behindTimer.current = null
-        requestSync('delta')
-      }, 1000)
-    }
-    return { full: false }
-  }
-
-  /** 맞춘다 — 미뤄 둔 종류대로. 델타를 물을 수 없거나(커서를 모른다 · 평평한 목록이 아니다) 합칠 수 없으면 다시 읽는다. */
-  const runSync = async (): Promise<void> => {
-    const wanted = syncWanted.current
-    if (wanted === 'none') return
-    syncWanted.current = 'none'
-    syncing.current = true
-    try {
-      if (wanted === 'delta' && deltaCapable && ledger.applied !== null) {
-        const outcome = await syncDelta(ledger.applied)
-        if (outcome.full) await fullReload(outcome.before, outcome.quiet)
-      } else {
-        const quiet = quietWanted.current
-        quietWanted.current = false
-        await fullReload(fullReadCursor(ledger), quiet)
-      }
-    } finally {
-      syncing.current = false
-      if (syncWanted.current !== 'none') setSyncKick((n) => n + 1)
-    }
-  }
-
-  /**
-   * 컬럼이 바뀐 것을 편집이 끝날 때까지 미뤘다(위 `fullReload` — 새로 서면 편집 칸이 사라진다). 그동안은 맞추지 않는다 — 다시 읽어도 또 미룰
-   * 뿐이다. 추가 · 더 보기 중에 미룬 것은 바쁨(`busyRef`)이 막고, 끝나면 다시 읽어 다시 견준다(새 행의 제목 칸이 열렸으면 그 편집이 끝날 때까지).
-   */
-  const columnsPending = useRef(false)
-  /** 맞추기를 미루는가 — 추가 · 더 보기 · 하위 항목 읽기(편집은 붙드는 화면이 아닐 때만) · 편집 중에 컬럼이 바뀌었다. */
-  const blocked = () =>
-    busyRef.current || schemaWrites.current.flying > 0 || (columnsPending.current && modeRef.current.kind === 'editing')
-
-  /** 맞추기를 청한다 — 추가 · 더 보기 중이거나(편집은 그 행만 붙든다 — RT-4) 이미 도는 중이면 미뤘다가 끝나면(아래 효과). */
-  const requestSync = (kind: 'delta' | 'full') => {
-    syncWanted.current = strongerSync(syncWanted.current, kind)
-    if (!blocked() && !syncing.current) void runSync()
-  }
-
-  /**
-   * 놓기(RT-4 ⑲ ⓒ) — 편집이 끝난 행을 받아 둔 서버의 자리로. 값은 화면의 것 · 자리만 받은 것. 끼울 수 없으면(이웃이 어긋났다) 다시 읽는다.
-   * 받은 것이 없으면 그 행은 이미 서버의 자리다. 효과 안에서 부르므로 한 번에 그리지 않는다(편집은 이미 끝났다).
-   */
-  const releaseHeld = (id: string) => {
-    const pending = heldPending.current
-    heldPending.current = null
-    if (pending === null || pending.id !== id) return
-    const row = rowsRef.current.find((r) => r.id === id)
-    if (row === undefined) return
-    const next = heldRow()
-    const merged = mergeDelta({
-      previous: rowsRef.current,
-      outside: outsideRef.current,
-      touched: touched.current,
-      rows: [releaseEntry(row, pending.entry)],
-      hasMore: pageRef.current.hasMore,
-      held: next === null ? null : { id: next, floating: false },
-    })
-    if (!merged.ok) {
-      requestSync('full')
-      return
-    }
-    if (merged.changed) applyRows(merged.rows, merged.outside, { quiet: true, now: false })
-  }
-  /** 처음부터 다시 읽기 — 실패한 옮기기 · 바깥이 나눠 주는 신호(G-1 ④) 등. */
-  const reload = () => requestSync('full')
-
-  /**
-   * 내 개인 필터 · 정렬이 다른 탭 · 기기에서 바뀌었다(RT-3) — 서버 화면을 다시 부른다(새 필터면 표가 새로 선다 · 도구줄의 칩도). 편집 ·
-   * 추가 · 더 보기 중이면 끝난 뒤에(새로 서면 편집 칸이 사라진다).
-   */
-  const personalPending = useRef(false)
-  const refreshPersonal = () => {
-    // 편집 중이면 늘 미룬다 — 붙드는 화면이어도(RT-4) 새로 서면 편집 칸이 사라진다
-    if (busyRef.current || modeRef.current.kind === 'editing') personalPending.current = true
-    else router.refresh()
-  }
-
-  // 미뤄 둔 맞추기 — 추가 · 더 보기가 끝나면 · 편집이 끝나면(붙든 행을 놓는다 — RT-4)
-  useEffect(() => {
-    const held = heldRow()
-    if (holding.current !== null && holding.current !== held) releaseHeld(holding.current)
-    holding.current = held
-    if (columnsPending.current && modeRef.current.kind !== 'editing') columnsPending.current = false
-    if (syncWanted.current !== 'none' && !blocked() && !syncing.current) void runSync()
-    if (personalPending.current && !busyRef.current && modeRef.current.kind !== 'editing') {
-      personalPending.current = false
-      router.refresh()
-    }
-  })
-
-  useTableChanges(
-    workspaceId,
-    dataSourceId,
-    {
-      onChanged: (signal) => {
-        noteSignal(ledger, signal.cursor)
-        requestSync('delta')
-      },
-      onPersonal: refreshPersonal,
-      // 더 볼 수 없다 — 화면을 다시 읽으면 서버 렌더가 "없음"을 보인다
-      onRevoked: () => router.refresh(),
+      hits: noteHits,
+      calculations: setCalculations,
     },
-    // 행 페이지 · 템플릿 편집(레코드 모양)은 그 한 행이다 — 구독하지 않는다. 바깥이 신호를 나눠 주면(그룹 덩이 G-1 ④) 그것을 듣는다
-    variant !== 'record' && props.liveTick === undefined,
-    props.renderedAt,
-  )
-  // 바깥이 나눠 주는 신호(G-1 ④) — 처음 받은 값은 건너뛴다(첫 화면은 서버가 읽었다 · 켜진 채 선 본문의 표는 꺼질 때 처음 받는다 — IB-1c)
-  const tickSeen = useRef(props.liveTick)
-  useEffect(() => {
-    if (props.liveTick === undefined || props.liveTick === tickSeen.current) return
-    const first = tickSeen.current === undefined
-    tickSeen.current = props.liveTick
-    if (!first) reload()
+    refresh: { rollups: refreshRollups, reminders: () => setReminderTick((tick) => tick + 1) },
+    kick: () => setSyncKick((n) => n + 1),
   })
 
   const loadMore = async () => {
@@ -1943,403 +1579,81 @@ export function DatabaseTable(props: {
   // 폭 · 고정 · 머리 끌기(`use-column-drag.ts`)
   const { colDrag, colScrollStop, frozenCount, frozenAt, changeFrozen, followFrozen, patchColumn, commitColumnWidth, moveColumnTo, onColumnGrab, onColumnGrabMove, endColumnGrab } =
     useColumnDrag({ scrollRef, theadRef, columns, setColumns, writeSchema, setError, workspaceId, viewId, isGrid, frozenEdge: props.frozenEdge })
-  /**
-   * 잡은 행 · 잡은 y · 끌기가 시작됐는가(4px 를 넘었다) · 지금 줄을 그리게 한 다른 덩이(G-2c — 떠나면 그 줄을 지운다) · 함께 끌리는 행(MR-3 ·
-   * 화면의 차례 · 고르지 않은 행을 잡으면 그것 하나) · 흐림 · 배지를 거두는 함수.
-   */
-  const rowGrab = useRef<{ id: string; startY: number; active: boolean; lane: GroupLane | null; moving: readonly string[]; end?: () => void } | null>(null)
-  const [draggingRow, setDraggingRow] = useState<string | null>(null)
-  /** 행 끌기의 가장자리 자동 스크롤(AS-1) — 멈추는 함수 · 마지막 포인터 위치 · 지금 렌더의 판정(루프가 낡은 값을 쓰지 않게). 열 머리 끌기도 같다. */
-  const rowScrollStop = useRef<(() => void) | null>(null)
-  const rowPoint = useRef({ x: 0, y: 0 })
-  const rowTrack = useRef<((grab: NonNullable<typeof rowGrab.current>, x: number, y: number) => void) | null>(null)
-  useEffect(
-    () => () => {
-      rowScrollStop.current?.()
-      colScrollStop.current?.()
-    },
-    // 사라질 때 한 번 — `colScrollStop` 은 훅이 준 ref 라 늘 같은 것이다
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  )
-  /** 놓일 자리의 가로 줄 — 표 틀의 위에서 잰 y. */
-  const [rowLineY, setRowLineY] = useState<number | null>(null)
-  /** 그룹 덩이들이 서로를 찾는 자리(G-2c) — 그룹 화면 밖이면 null. */
-  const lanes = useContext(GroupLanesContext)
-  /** 다른 덩이에서 끌어 오는 행이 놓일 가로 줄(G-2c) — 표 틀의 위에서 잰 y. */
-  const [laneLineY, setLaneLineY] = useState<number | null>(null)
-  /**
-   * 보낼 옮기기의 줄 — 누를 때마다 화면은 바로 그 차례로 그리고, 요청은 차례로 보낸다(Alt+↓ 를 연달아 눌러도 버리지 않는다 · 서버가 받는
-   * 차례가 화면의 차례와 같다). 보내는 동안 표에 `aria-busy` 를 단다.
-   */
-  const moveChain = useRef<Promise<void>>(Promise.resolve())
-  const [pendingMoves, setPendingMoves] = useState(0)
-  const rowBoxes = (without?: readonly string[]): RowBox[] =>
-    [...(scrollRef.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-id]') ?? [])].map((el) => {
-      const r = el.getBoundingClientRect()
-      return { id: el.dataset.rowId ?? '', top: r.top, height: r.height }
-    }).filter((box) => !heldOutside(box.id) && without?.includes(box.id) !== true)
-  /** 함께 끄는 것 가운데 이 덩이 안에서 옮길 것 — "조건 밖" 으로 남은 행은 덩이 안에서 옮기면 값이 되돌아가므로 뺀다(G-1 ④). */
-  const movingHere = (moving: readonly string[]) => moving.filter((id) => !heldOutside(id))
-  /**
-   * 고른 행을 함께(MR-3 · 정본 [보강 MR-3]) — `key` 덩이(묶지 않았으면 `''`)의 `before` 앞에. 그리기 · 배지 · 요청은 `multi-drag.ts`(끌 때 받는다).
-   */
-  const dropMany = (ids: readonly string[], key: string, before: string | null) => {
-    const drop = {
-      store: selectionStore, workspaceId, viewId, ids, target: { key, beforeRowId: before },
-      group: props.group, here: rowsRef.current, search: props.search ?? null,
-      chain: moveChain, setPendingMoves, setError, setNotice,
-    }
-    import('./multi-drag').then(({ dropOnList }) => dropOnList(drop), () => setError('끌어 옮기기를 불러오지 못했습니다'))
-  }
-  /**
-   * 이 행을 `before` 앞에 — 화면을 먼저 그 차례로 그리고 보낸다. 거절되면 까닭을 말하고 서버의 차례를 다시 읽는다(뒤에 줄 선 옮기기가 있을 수
-   * 있어 "직전 화면으로 되돌리기" 는 틀린다). 새 차례는 표 변경 신호의 다시 읽기도 확인한다.
-   */
-  const moveRowTo = (rowId: string, before: string | null) => {
-    const previous = rowsRef.current
-    const next = reorderRows(previous, rowId, before)
-    if (next === previous) return
-    // 그사이 돌던 다시 읽기(옛 차례)를 버린다 · 선택은 행으로 지킨다(다시 읽기와 같다)
-    localWrites.current += 1
-    const current = modeRef.current
-    const selectedId = current.kind === 'selected' ? previous[current.at.row]?.id : undefined
-    const shown = [...next]
-    // 다음 키는 새 차례에서 센다 — 키(이산 입력)가 만든 효과는 커밋 끝에 바로 돌아 `rowsRef` 가 그 전에 맞춰진다(React 18)
-    setRows(shown)
-    if (current.kind === 'selected' && selectedId !== undefined) {
-      setMode({ kind: 'selected', at: { row: shown.findIndex((r) => r.id === selectedId), col: current.at.col } })
-    }
-    setPendingMoves((n) => n + 1)
-    const group = props.group
-    moveChain.current = moveChain.current.then(async () => {
-      // 덩이 안이면 보드 열의 자리 — 보드의 이동 명령에 "덩이 안 차례만"(셀을 쓰지 않는다 · G-2b)
-      const result = group
-        ? await api.moveCard(workspaceId, viewId, { rowId, groupKey: group.key, beforeRowId: before, search: props.search ?? null, within: true })
-        : await api.moveTableRow(workspaceId, viewId, rowId, before)
-      setPendingMoves((n) => n - 1)
-      if (!result.ok) {
-        setError(result.message)
-        void reload()
-      }
-    })
-  }
-  /**
-   * 다른 덩이로(G-2c · 정본 [보강 G-1] ⑧) — 그 그룹의 값이 된다(보드 카드를 다른 열에 놓는 것과 같다 · `within` 없이). 이 덩이에서 먼저 빼고,
-   * 서버의 답(새 값의 행)을 그 덩이가 받는다. 거절되면 까닭을 말하고 두 덩이가 다시 읽는다. 옮기기 줄(`moveChain`)에 선다 — 덩이 안 옮기기와
-   * 보내는 차례가 섞이지 않는다.
-   */
-  const moveRowToLane = (rowId: string, key: string, lane: GroupLane, before: string | null) => {
-    const previous = rowsRef.current
-    if (!previous.some((r) => r.id === rowId)) return
+  // ── 옮기기(`use-row-moves.ts`) · 놓을 자리(`use-row-drag.ts`) ──
+  /** 옮긴 모양을 그린다 — 돌던 다시 읽기(옛 차례)를 버리고, 선택은 행으로 지킨다. */
+  const showMoved = ({ rows: next, depthOf: depths, hidden, left }: MovedScreen) => {
     localWrites.current += 1
     // 이제 이 덩이의 행이 아니다 — 다시 읽기가 "내가 고친 행"으로 되살리지 않게
-    touched.current.delete(rowId)
-    const next = previous.filter((r) => r.id !== rowId)
+    if (left !== undefined) touched.current.delete(left)
     const current = modeRef.current
+    const selectedId = current.kind === 'selected' ? rowsRef.current[current.at.row]?.id : undefined
     setRows(next)
-    if (current.kind === 'selected') {
-      const id = previous[current.at.row]?.id
-      const at = id === undefined ? -1 : next.findIndex((r) => r.id === id)
-      setMode(at < 0 ? { kind: 'idle' } : { kind: 'selected', at: { row: at, col: current.at.col } })
-    }
-    setPendingMoves((n) => n + 1)
-    moveChain.current = moveChain.current.then(async () => {
-      const result = await api.moveCard(workspaceId, viewId, {
-        rowId,
-        groupKey: key,
-        beforeRowId: before,
-        search: props.search ?? null,
-        ...(props.group ? { fromGroupKey: props.group.key } : {}),
-      })
-      setPendingMoves((n) => n - 1)
-      if (!result.ok) {
-        setError(result.message)
-        void reload()
-        lane.reload()
-        return
-      }
-      lane.receive(result.value.row, before, result.value.inView)
-    })
-  }
-
-  // ── 하위 항목 트리의 행 끌기(DT-1 · 정본 [보강 DT-1]) ──────────────────
-  /** 트리의 끌기 규칙(`sub-item-drop.ts`) — 트리를 고칠 수 있는 화면에서만 받는다(처음 받는 JS 밖). 받기 전의 끌기 · 키는 표시 없이 흘려보낸다. */
-  const treeDrop = useRef<typeof import('@/lib/database/sub-item-drop') | null>(null)
-  const treeDragOn = canReorder && subItems !== null
-  useEffect(() => {
-    if (!treeDragOn || treeDrop.current !== null) return
-    void import('@/lib/database/sub-item-drop').then((module) => {
-      treeDrop.current = module
-    })
-  }, [treeDragOn])
-  /** 화면의 트리 — 차례와 깊이. */
-  const treeRows = () => rowsRef.current.map((r) => ({ id: r.id, depth: depthRef.current.get(r.id) ?? 0 }))
-  const treeBoxes = (): TreeRowBox[] =>
-    [...(scrollRef.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-id]') ?? [])].map((el) => {
-      const r = el.getBoundingClientRect()
-      return { id: el.dataset.rowId ?? '', depth: Number(el.dataset.depth ?? 0), top: r.top, height: r.height }
-    })
-  /** 트리에서 안에 넣을 줄을 두른 상자 — 표 틀의 위에서 잰 자리. */
-  const [rowInside, setRowInside] = useState<{ readonly top: number; readonly height: number } | null>(null)
-  /** 트리의 가로 줄은 놓일 깊이만큼 들인다 — 표 틀의 왼쪽에서 잰 x(평평한 표는 0). */
-  const [rowLineLeft, setRowLineLeft] = useState(0)
-  const showTreeMark = (mark: TreeDropMark | null) => {
-    const frame = scrollRef.current
-    const box = frame?.getBoundingClientRect()
-    if (mark === null || mark.kind === 'inside') {
-      setRowLineY(null)
-      setRowInside(mark === null ? null : { top: mark.top - (box?.top ?? 0), height: mark.height })
-      return
-    }
-    setRowInside(null)
-    setRowLineY(mark.y - (box?.top ?? 0))
-    const titleId = columns.find((c) => c.type === 'title')?.propertyId
-    const cell = titleId === undefined ? null : frame?.querySelector(`tbody tr[data-row-id] td[data-property-id="${titleId}"]`)
-    const base = cell == null || box === undefined ? 0 : cell.getBoundingClientRect().left - box.left + (frame?.scrollLeft ?? 0)
-    setRowLineLeft(base + mark.depth * 20)
-  }
-  /** 끄는 트리 행의 보이는 자손 — 함께 흐리게 그린다(묶음으로 끌린다는 표시). */
-  const draggingWith = new Set<string>()
-  if (draggingRow !== null && subItems !== null) {
-    const at = rows.findIndex((r) => r.id === draggingRow)
-    const depth = depthOf.get(draggingRow) ?? 0
-    for (let i = at + 1; at >= 0 && i < rows.length && (depthOf.get(rows[i]!.id) ?? 0) > depth; i += 1) draggingWith.add(rows[i]!.id)
-  }
-  /**
-   * 트리의 행을 그 자리로(DT-1) — 화면을 먼저 그 모양으로 그리고(펼친 자손이 함께 · 자식은 부모 관계로 따라가므로 따로 보내지 않는다) 옮기기
-   * 줄에 선다. 부모가 바뀌면 **상위 항목을 먼저** 바꾸고(셀 쓰기와 같은 길 — 권한 · 순환은 서버가 판정한다) 그다음 자리를 둔다
-   * (`moveViewRow` — 형제의 차례는 전체 순서의 부분이다). 상위 항목이 거절되면 자리를 보내지 않는다. 어느 쪽이든 거절되면 까닭을 말하고 서버의
-   * 트리를 다시 읽는다(되돌리기). 부모가 바뀌었으면 끝나고도 다시 읽는다 — 옛 부모 · 새 부모의 하위 항목 수(토글)가 바뀌었다.
-   */
-  const moveTreeRowTo = (rowId: string, drop: SubItemDrop) => {
-    const tree = treeDrop.current
-    if (subItems === null || tree === null) return
-    const previous = rowsRef.current
-    const flat = treeRows()
-    const from = flat.findIndex((r) => r.id === rowId)
-    if (from < 0) return
-    const reparent = tree.treeParentAt(flat, from) !== drop.parentId
-    const placed = tree.moveTreeRows(previous, depthRef.current, expandedRef.current, rowId, drop)
-    if (placed === null) return
-    // 그사이 돌던 다시 읽기(옛 자리)를 버린다 · 선택은 행으로 지킨다(`moveRowTo` 와 같다)
-    localWrites.current += 1
-    const current = modeRef.current
-    const selectedId = current.kind === 'selected' ? previous[current.at.row]?.id : undefined
-    setRows(placed.rows)
-    setDepthOf(placed.depthOf)
-    if (placed.hidden.length > 0) {
-      const gone = new Set(placed.hidden)
+    if (depths !== undefined) setDepthOf(depths)
+    if (hidden !== undefined && hidden.length > 0) {
+      const gone = new Set(hidden)
       setExpanded((now) => new Set([...now].filter((id) => !gone.has(id))))
     }
     if (current.kind === 'selected') {
-      const at = selectedId === undefined ? -1 : placed.rows.findIndex((r) => r.id === selectedId)
+      const at = selectedId === undefined ? -1 : next.findIndex((r) => r.id === selectedId)
       setMode(at < 0 ? { kind: 'idle' } : { kind: 'selected', at: { row: at, col: current.at.col } })
     }
-    setPendingMoves((n) => n + 1)
-    const parentProperty = subItems.parentPropertyId
-    moveChain.current = moveChain.current.then(async () => {
-      try {
-        if (reparent) {
-          // 상위 항목은 하나다(`limit: 'one'`) — 더하면 바뀐다 · 최상위로 꺼내면 비운다
-          const linked = await api.linkRows(workspaceId, rowId, parentProperty, drop.parentId === null ? { clear: true } : { add: [drop.parentId] })
-          if (!linked.ok) {
-            setError(linked.message)
-            void reload()
-            return
-          }
-          onRelationChange(linked.value, {}, {}, parentProperty)
-        }
-        const moved = await api.moveTableRow(workspaceId, viewId, rowId, drop.before)
-        // 두 요청 사이에 출발한 다시 읽기(새 부모 · 옛 자리)를 버린다
+  }
+  const moves = useRowMoves({
+    workspaceId,
+    viewId,
+    group: props.group,
+    search: props.search,
+    selectionStore,
+    screen: {
+      now: () => ({ rows: rowsRef.current, depthOf: depthRef.current, expanded: expandedRef.current }),
+      show: showMoved,
+      discardReads: () => {
         localWrites.current += 1
-        if (!moved.ok) {
-          setError(reparent ? `상위 항목은 바꿨지만 자리를 두지 못했습니다 — ${moved.message}` : moved.message)
-          void reload()
-          return
-        }
-        if (reparent) void reload()
-      } finally {
-        setPendingMoves((n) => n - 1)
-      }
-    })
-  }
-  const onGripPointerDown = (event: ReactPointerEvent<HTMLButtonElement>, rowId: string) => {
-    if (!canReorder || event.button !== 0) return
-    // 칸 고르기(mousedown) · 글자 고르기로 번지지 않게
-    event.preventDefault()
-    gripDragged.current = false
-    rowGrab.current = { id: rowId, startY: event.clientY, active: false, lane: null, moving: [rowId] }
-  }
-  useEffect(() => {
-    if (!canReorder) return
-    /** 이 포인터 자리에서 놓으면 어디인가 — 움직였을 때 · 굴린 뒤(자동 스크롤 · 휠 · AS-1)에 같이 쓴다. 행 자리는 늘 지금 화면에서 잰다. */
-    const track = (g: NonNullable<typeof rowGrab.current>, clientX: number, clientY: number) => {
-      // 하위 항목 트리(DT-1) — 앞 · 뒤는 그 깊이의 가로 줄 · 안은 그 줄을 두른다 · 자기 자손 위는 표시가 없다
-      if (subItems !== null) {
-        showTreeMark(treeDrop.current?.subItemDropAt(treeBoxes(), g.id, clientY, hasMore)?.mark ?? null)
-        return
-      }
-      // 다른 덩이 위면(G-2c) 그 덩이가 제 자리 표시를 그린다 — 이 덩이의 줄은 지운다
-      const foreign = lanes !== null && props.group ? lanes.laneAt(clientY, props.group.key) : null
-      if (g.lane !== null && g.lane !== foreign?.lane) g.lane.preview(null)
-      g.lane = foreign?.lane ?? null
-      if (foreign !== null) {
-        setRowLineY(null)
-        foreign.lane.preview({ x: clientX, y: clientY }, g.moving)
-        return
-      }
-      const y = rowDropLineY(rowBoxes(), movingHere(g.moving), clientY, hasMore)
-      const top = scrollRef.current?.getBoundingClientRect().top ?? 0
-      setRowLineY(y === null ? null : y - top)
-    }
-    rowTrack.current = track
-    const onPointerMove = (event: PointerEvent) => {
-      const g = rowGrab.current
-      if (g === null) return
-      if (!g.active && Math.abs(event.clientY - g.startY) <= TAB_DRAG_THRESHOLD) return
-      rowPoint.current = { x: event.clientX, y: event.clientY }
-      if (!g.active) {
-        g.active = true
-        gripDragged.current = true
-        setDraggingRow(g.id)
-        // 고른 행을 잡았으면 고른 것이 함께 간다(MR-3) — 하위 항목 트리는 한 행만. 값을 못 쓰는 사람(내 나만 보는 뷰의 손 순서만 · OV-2)은
-        // 다른 덩이의 행을 끌어오지 못한다
-        if (subItems === null) {
-          const picked = selectionStore.dragging(g.id)
-          g.moving = props.group && !access.canEditContent ? picked.filter((id) => rowsRef.current.some((r) => r.id === id)) : picked
-        }
-        if (g.moving.length > 1) {
-          void import('./multi-drag').then(({ showDragging }) => {
-            if (rowGrab.current === g) g.end = showDragging(scrollRef.current, g.moving, rowPoint.current.x, rowPoint.current.y)
-          })
-        }
-        // 가장자리 자동 스크롤(AS-1) — 세로는 표를 담은 스크롤 틀. 굴리면 포인터 아래 행이 바뀌니 마지막 포인터 자리로 다시 판정한다
-        const frame = scrollRef.current
-        const yBox = frame === null ? document.scrollingElement : scrollerOf(frame)
-        rowScrollStop.current?.()
-        rowScrollStop.current =
-          yBox === null
-            ? null
-            : startEdgeScroll({
-                targets: () => [{ element: yBox, axis: 'y' }],
-                point: () => rowPoint.current,
-                scrolled: () => {
-                  const grab = rowGrab.current
-                  if (grab !== null && grab.active) rowTrack.current?.(grab, rowPoint.current.x, rowPoint.current.y)
-                },
-              })
-      }
-      track(g, event.clientX, event.clientY)
-    }
-    const onPointerUp = (event: PointerEvent) => {
-      const g = rowGrab.current
-      rowGrab.current = null
-      rowScrollStop.current?.()
-      rowScrollStop.current = null
-      if (g === null || !g.active) return
-      g.end?.()
-      setDraggingRow(null)
-      setRowLineY(null)
-      setRowInside(null)
-      g.lane?.preview(null)
-      if (subItems !== null) {
-        const at = treeDrop.current?.subItemDropAt(treeBoxes(), g.id, event.clientY, hasMore) ?? null
-        if (at !== null) moveTreeRowTo(g.id, at.drop)
-        return
-      }
-      const foreign = lanes !== null && props.group ? lanes.laneAt(event.clientY, props.group.key) : null
-      if (foreign !== null) {
-        const { key, lane } = foreign
-        const into = lane.dropAt({ x: event.clientX, y: event.clientY }, g.moving)
-        if (into === undefined) return
-        if (g.moving.length > 1) dropMany(g.moving, key, into)
-        else moveRowToLane(g.id, key, lane, into)
-        return
-      }
-      const own = movingHere(g.moving)
-      const before = rowDropBefore(rowBoxes(), own, event.clientY, hasMore)
-      if (before === undefined) return
-      if (own.length > 1) dropMany(own, props.group?.key ?? '', before)
-      else moveRowTo(g.id, before)
-    }
-    const onPointerCancel = () => {
-      rowGrab.current?.lane?.preview(null)
-      rowGrab.current?.end?.()
-      rowGrab.current = null
-      rowScrollStop.current?.()
-      rowScrollStop.current = null
-      setDraggingRow(null)
-      setRowLineY(null)
-      setRowInside(null)
-    }
-    window.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', onPointerUp)
-    window.addEventListener('pointercancel', onPointerCancel)
-    const stopEscape = onDragEscape(() => rowGrab.current?.active === true, onPointerCancel)
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove)
-      window.removeEventListener('pointerup', onPointerUp)
-      window.removeEventListener('pointercancel', onPointerCancel)
-      stopEscape()
-    }
+      },
+    },
+    tree: subItems === null ? null : { parentPropertyId: subItems.parentPropertyId, onRelationChange },
+    setError,
+    setNotice,
+    reload,
+  })
+  const { gripDragged, onGripPointerDown, stepRow, draggingRow, rowLineY, rowLineLeft, rowInside } = useRowDrag({
+    enabled: canReorder,
+    tree: subItems !== null,
+    group: props.group,
+    canEditContent: access.canEditContent,
+    hasMore,
+    selectionStore,
+    scrollRef,
+    titleId: columns.find((c) => c.type === 'title')?.propertyId,
+    shown: () => ({ rows: rowsRef.current, depthOf: depthRef.current }),
+    heldOutside,
+    moves,
+    stopColumnScroll: () => colScrollStop.current?.(),
+  })
+  /** 끄는 트리 행의 보이는 자손 — 함께 흐리게 그린다(묶음으로 끌린다는 표시). */
+  const draggingWith = draggedDescendants(rows, depthOf, subItems === null ? null : draggingRow)
+  const laneLineY = useRowLane({
+    group: props.group,
+    enabled: canReorder,
+    canEditContent: access.canEditContent,
+    hasMore,
+    scrollRef,
+    heldOutside,
+    receive: (row, before, inView) => {
+      // 내가 옮겨 온 행 — 다시 읽었더니 조건 밖이어도 남긴다(④ · 10n-15). 그사이 돌던 다시 읽기(옛 목록)는 버린다
+      markTouched(row.id)
+      setRows((current) => [...insertRow(current, row, before)])
+      if (!inView) setOutside((current) => new Set(current).add(row.id))
+      refreshRollups([row.id])
+    },
+    reload: () => void reload(),
   })
 
-  // 이 덩이를 차선으로 올린다(G-2c) — 끄는 표가 이 덩이에 줄을 그리게 하고 옮긴 행을 넘긴다. 렌더마다 다시 올린다(지금의 행 · 더 보기 ·
-  // 조건 밖을 그대로 읽게 — 위의 포인터 듣기와 같다)
-  useEffect(() => {
-    if (lanes === null || !props.group || !canReorder) return
-    // 채울 값이 없는 범주(10n-27)에는 놓지 못한다 — 줄도 서지 않는다. 다른 덩이에 놓으면 그 그룹의 값이 되므로(값 쓰기) 내용을 고칠 수 없으면 — 내 나만 보는
-    // 뷰의 손 순서만 열린 사람(OV-2) — 놓는 자리가 서지 않는다(놓은 뒤 거부되는 화면을 만들지 않는다)
-    const accepts = props.group.accepts !== false && access.canEditContent
-    const frameTop = () => scrollRef.current?.getBoundingClientRect().top ?? 0
-    // 행이 없으면 몸의 위(머리 행 아래)에
-    const emptyLineY = () => scrollRef.current?.querySelector('tbody')?.getBoundingClientRect().top ?? null
-    return lanes.register(props.group.key, {
-      bounds: () => scrollRef.current?.closest<HTMLElement>('[data-testid="db-group"]')?.getBoundingClientRect() ?? null,
-      dropAt: (point, moving) => (accepts ? foreignDropBefore(rowBoxes(moving), point.y, hasMore) : undefined),
-      preview: (point, moving) => {
-        const y = point === null || !accepts ? null : foreignDropLineY(rowBoxes(moving), point.y, hasMore, emptyLineY())
-        setLaneLineY(y === null ? null : y - frameTop())
-      },
-      receive: (row, before, inView) => {
-        // 내가 옮겨 온 행 — 다시 읽었더니 조건 밖이어도 남긴다(④ · 10n-15). 그사이 돌던 다시 읽기(옛 목록)는 버린다
-        markTouched(row.id)
-        setRows((current) => [...insertRow(current, row, before)])
-        if (!inView) setOutside((current) => new Set(current).add(row.id))
-        refreshRollups([row.id])
-      },
-      reload: () => void reload(),
-    })
-  })
-
-  // 그룹 표의 덩이 맞추기(RT-5 · 정본 ㉔ ㉕) — 바깥이 그룹 델타를 묻고 제 몫(그 그룹 안의 자리)을 넘긴다. 바쁘거나 묻는 사이 쓰거나 더 읽었거나
-  // 이웃이 어긋나면 제 그룹만 다시 읽는다(다른 덩이는 합친다)
+  // 그룹 표의 덩이를 올린다(RT-5 · `use-row-sync.ts` 의 `groupMember`) — 렌더마다 다시(지금의 상태를 읽게)
   const groupSyncs = useContext(GroupSyncContext)
   useEffect(() => {
     if (groupSyncs === null || !props.group) return
-    return groupSyncs.register(props.group.key, {
-      page: () => (blocked() || syncing.current ? null : { ...pageRef.current, writes: localWrites.current }),
-      apply: (deltaRows, sent, calc) => {
-        const page = pageRef.current
-        if (sent === null || blocked() || syncing.current || sent.writes !== localWrites.current || sent.cursor !== page.cursor || sent.hasMore !== page.hasMore) {
-          reload()
-          return false
-        }
-        const merged = mergeDelta({ previous: rowsRef.current, outside: outsideRef.current, touched: touched.current, rows: deltaRows, hasMore: page.hasMore })
-        if (!merged.ok) {
-          reload()
-          return false
-        }
-        if (merged.changed) {
-          applyRows(merged.rows, merged.outside, { quiet: false, now: true })
-          refreshRollups(merged.rows.map((r) => r.id))
-        }
-        if (calc !== undefined) setCalculations(calc)
-        if (deltaRows.length > 0) setReminderTick((tick) => tick + 1)
-        return true
-      },
-    })
+    return groupSyncs.register(props.group.key, groupMember)
   })
 
   // 고르기의 저장소에 이 표를 올린다(MR-1) — 서 있는 행 · 답을 반영하는 길(`use-row-selection.ts`)
@@ -2419,7 +1733,7 @@ export function DatabaseTable(props: {
           aria-multiselectable={isGrid || undefined}
           data-testid="db-table"
           // 행 옮기기를 보내는 중(10n-60)
-          aria-busy={pendingMoves > 0 || undefined}
+          aria-busy={moves.pendingMoves > 0 || undefined}
           data-variant={variant}
           // 세로 구분선을 끈 뷰(VL-1) — 선의 색만 지운다(`globals.css`) · 칸마다 클래스를 계산하지 않는다
           data-vertical-lines={isGrid && props.verticalLines === false ? 'off' : undefined}
@@ -2703,137 +2017,28 @@ export function DatabaseTable(props: {
                         </span>
                       )}
                       <CellSlot active={isRecord}>
-                      {isEditing && cell.kind === 'cell' && hasOptionRegistry(cell.column.type) ? (
-                        <>
-                          {display}
-                          <SelectEditorLazy
-                            options={column.options}
-                            currentId={optionIdOf(cell.value)}
-                            // 다중 선택(PT-1) — 고른 옵션 전부 · 고르개는 여러 개를 고르며 열린 채다
-                            {...(cell.value.type === 'multi_select' ? { currentIds: cell.value.multi_select.map((o) => o.id) } : {})}
-                            isStatus={column.type === 'status'}
-                            defaultOptionId={column.defaultOptionId ?? null}
-                            // List 의 속성은 오른쪽에 붙어 있다 — 왼쪽 기준으로 열면 화면 밖으로 나간다.
-                            align={isList ? 'right' : 'left'}
-                            canCreate={access.canEditStructure}
-                            {...(access.canEditStructure ? { edit: optionEditFor(cell.column) } : {})}
-                            onPick={(optionId) =>
-                              cell.value.type === 'multi_select' && optionId !== null ? pickMulti(at, optionId) : pickOption(at, optionId)
-                            }
-                            onCreate={(name, group) => void createOption(at, name, group)}
-                          />
-                        </>
-                      ) : isEditing && cell.kind === 'cell' && cell.value.type === 'files' ? (
-                        <>
-                          {isList ? <div className="min-w-0 flex-1">{display}</div> : display}
-                          <FilesEditorLazy
-                            workspaceId={workspaceId}
-                            current={cell.value.files}
-                            align={isList ? 'right' : 'left'}
-                            onChange={(next) => setFiles(at, next)}
-                          />
-                        </>
-                      ) : isEditing && cell.kind === 'cell' && cell.value.type === 'place' ? (
-                        <>
-                          {isList ? <div className="min-w-0 flex-1">{display}</div> : display}
-                          <PlaceEditorLazy
-                            // 칸이 바뀌면 새로 마운트한다 — 찾은 결과는 한 칸의 것이다
-                            key={`${row.id}:${column.propertyId}`}
-                            workspaceId={workspaceId}
-                            current={cell.value.place.name === '' ? null : cell.value.place}
-                            align={isList ? 'right' : 'left'}
-                            onChange={(next) => setPlace(at, next)}
-                          />
-                        </>
-                      ) : isEditing && cell.kind === 'cell' && cell.value.type === 'people' ? (
-                        <>
-                          {isList ? <div className="min-w-0 flex-1">{display}</div> : display}
-                          <PeopleEditor
-                            workspaceId={workspaceId}
-                            current={cell.value.people.map((p) => p.id)}
-                            names={peopleNames}
-                            align={isList ? 'right' : 'left'}
-                            onChange={(ids, known) => setPeople(at, ids, known)}
-                          />
-                        </>
-                      ) : isEditing && cell.kind === 'verification' ? (
-                        <>
-                          {isList ? <div className="min-w-0 flex-1">{display}</div> : display}
-                          <VerificationPickerLazy
-                            workspaceId={workspaceId}
-                            rowId={row.id}
-                            propertyId={column.propertyId}
-                            cell={cell.value}
-                            names={peopleNames}
-                            align={isList ? 'right' : 'left'}
-                            onChanged={(next, known) => putVerification(row.id, column.propertyId, next, known)}
-                            onClose={() => setMode({ kind: 'selected', at })}
-                          />
-                        </>
-                      ) : isEditing && cell.kind === 'relation' ? (
-                        <>
-                          {isList ? <div className="min-w-0 flex-1">{display}</div> : display}
-                          <RelationEditorLazy
-                            // 칸이 바뀌면 새로 마운트한다 — 편집기는 열 때 한 번 읽는다.
-                            key={`${row.id}:${column.propertyId}`}
-                            workspaceId={workspaceId}
-                            rowId={row.id}
-                            propertyId={column.propertyId}
-                            propertyName={column.name}
-                            limit={cell.column.relation.limit}
-                            align={isList ? 'right' : 'left'}
-                            onChange={(next, known, knownIcons) => onRelationChange(next, known, knownIcons, column.propertyId)}
-                            onDone={() => setMode({ kind: 'selected', at })}
-                          />
-                        </>
-                      ) : isEditing && column.type === 'rich_text' && LoadedCellTextarea !== null ? (
-                        // 글 칸은 여러 줄이다(ML-1) — 값은 안 보이게 남겨 줄 높이를 지키고 그 위를 덮는다
-                        <>
-                          <div aria-hidden className={`invisible ${isList ? 'min-w-0 flex-1' : 'min-w-0'}`}>{display}</div>
-                          <LoadedCellTextarea ref={editorRef as Ref<HTMLTextAreaElement>} value={draft} onChange={setDraft} label={`${column.name} 편집`} />
-                        </>
-                      ) : isEditing && cell.kind === 'cell' && cell.value.type === 'date' && LoadedDatePicker !== null ? (
-                        // 날짜 고르개(DE-1) — 칸의 글은 남고 팝오버가 곁에 선다
-                        <>
-                          {isList ? <div className="min-w-0 flex-1">{display}</div> : display}
-                          <LoadedDatePicker
-                            key={`${row.id}:${column.propertyId}`}
-                            value={cell.value.date}
-                            label={column.name}
-                            align={isList ? 'right' : 'left'}
-                            inputRef={editorRef as Ref<HTMLInputElement>}
-                            handle={dateEditor}
-                            onClose={(save) => {
-                              if (!save) setError(null)
-                              else if (!commitEdit(at)) return
-                              setMode({ kind: 'selected', at })
-                            }}
-                          />
-                        </>
-                      ) : isEditing ? (
-                        <>
-                          <input
-                            ref={editorRef as Ref<HTMLInputElement>}
-                            type="text"
-                            inputMode={column.type === 'number' ? 'decimal' : undefined}
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            aria-label={`${column.name} 편집`}
-                            data-testid="db-cell-input"
-                            autoComplete="off"
-                            {...percentInputProps(column.numberFormat)}
-                            className={`absolute inset-0 h-full w-full bg-white px-2 outline-none dark:bg-neutral-950 ${
-                              column.type === 'number' ? 'text-right tabular-nums' : ''
-                            }`}
-                          />
-                          {column.numberFormat === 'percent' && <PercentHint />}
-                        </>
-                      ) : isList ? (
-                        // 칸이 flex 라 안쪽 글자가 줄어들 수 있어야 말줄임이 된다.
-                        <div className="min-w-0 flex-1">{display}</div>
-                      ) : (
-                        display
-                      )}
+                      <TableCellEditor
+                        at={at}
+                        row={row}
+                        column={column}
+                        cell={cell}
+                        isEditing={isEditing}
+                        isList={isList}
+                        display={display}
+                        workspaceId={workspaceId}
+                        peopleNames={peopleNames}
+                        canEditStructure={access.canEditStructure}
+                        picks={cellPicks}
+                        draft={draft}
+                        setDraft={setDraft}
+                        editorRef={editorRef}
+                        dateEditor={dateEditor}
+                        onRelationChange={onRelationChange}
+                        putVerification={putVerification}
+                        setMode={setMode}
+                        commitEdit={commitEdit}
+                        setError={setError}
+                      />
                       </CellSlot>
                       {cells?.grip(r, c)}
                     </td>
