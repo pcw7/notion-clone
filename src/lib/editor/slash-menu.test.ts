@@ -97,10 +97,22 @@ describe('커맨드 카탈로그', () => {
     assert.equal((MVP_BLOCK_TYPES as readonly string[]).includes('page'), false)
   })
 
+  test('★ 페이지 링크(LB-1) — `/페이지링크` 의 첫 후보 · 있던 앞글자(`/페이지` `/link` `/링크`)의 첫 후보는 그대로이고 바로 뒤에 선다', () => {
+    const ids = (q: string) => filterSlashCommands(q).map((c) => (c.kind === 'block' ? c.id : c.kind))
+    assert.equal(ids('페이지링크')[0], 'link_to_page')
+    assert.equal(ids('linktopage')[0], 'link_to_page')
+    assert.deepEqual(ids('페이지').slice(0, 2), ['page', 'link_to_page'])
+    assert.deepEqual(ids('link').slice(0, 2), ['linked_database', 'link_to_page'])
+    assert.deepEqual(ids('링크').slice(0, 2), ['bookmark', 'link_to_page'])
+  })
+
   test('★ 인라인 데이터베이스 커맨드(I-2) — 페이지 바로 뒤 · 블록 타입이 아니다 · /표 는 심플 테이블 그대로', () => {
     const at = SLASH_COMMANDS.findIndex((c) => c.kind === 'database')
     assert.ok(at > 0, '/데이터베이스 가 없다')
-    assert.equal(SLASH_COMMANDS[at - 1]?.kind, 'page')
+    // 페이지 → 페이지 링크(LB-1) → 데이터베이스
+    const before = SLASH_COMMANDS[at - 1]
+    assert.ok(before?.kind === 'block' && before.id === 'link_to_page')
+    assert.equal(SLASH_COMMANDS[at - 2]?.kind, 'page')
     assert.equal(filterSlashCommands('데이터')[0]?.kind, 'database')
     assert.equal(filterSlashCommands('db')[0]?.kind, 'database')
     assert.equal(filterSlashCommands('표')[0]?.kind, 'table', '/표 는 심플 테이블이 먼저')

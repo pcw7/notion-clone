@@ -19,6 +19,7 @@ import { ownerPageOf, openPageBody } from '../block/body-write.ts'
 import { plainTitleOf } from '../block/page.ts'
 import { readBodyScope } from '../block/save-page-body.ts'
 import { readImageSource } from '../block/image.ts'
+import { linkTargetOfBlock } from '../block/link-to-page-block.ts'
 import { readBodyState } from '../collab/doc-store.ts'
 import { readBodyYDoc } from '../collab/ydoc.ts'
 import type { Tx } from '../db/tx.ts'
@@ -28,7 +29,7 @@ import { isAllowedMime, isAudioMime, isPdfMime, isVideoMime } from '../file/limi
 import { effectiveCaps } from '../permissions/effective.ts'
 import { can } from '../permissions/levels.ts'
 import { syncedOriginalPagesIn } from '../block/synced-block-resolve.ts'
-import { apiBlockObject, blockContentToApi, columnWidthsOf, listHeadsOf, type RefInfo, type SyncedRef, type UploadRef } from './block-json.ts'
+import { apiBlockObject, blockContentToApi, columnWidthsOf, listHeadsOf, type LinkRef, type RefInfo, type SyncedRef, type UploadRef } from './block-json.ts'
 import { loadPageIn, type LoadedPage } from './page-object.ts'
 import type { ApiLinks } from './rich-text.ts'
 import { claimApiUploadsIn } from './upload-claim.ts'
@@ -193,7 +194,11 @@ export async function blockObjectsIn(
           )
         ).map((r) => [r.id, r.original_name ?? ''] as const),
   )
-  const read = { links, refs, fileNames, columnWidths: columnWidthsOf(doc), listHeads: listHeadsOf(doc) }
+  // 페이지 링크(LB-1)가 가리키는 곳 가운데 볼 수 있는 데이터베이스 — 나머지(볼 수 없는 것 포함)는 `page_id` 로 싣는다
+  const databaseTargets = new Set(
+    (await viewableTargetsIn(tx, ctx, entries.flatMap((e) => linkTargetOfBlock(e.block) ?? []))).filter(([, type]) => type === 'database').map(([id]) => id),
+  )
+  const read = { links, refs, fileNames, columnWidths: columnWidthsOf(doc), listHeads: listHeadsOf(doc), databaseTargets }
   return entries.map(({ block, parentId }) => {
     const row = meta.get(block.id)
     return apiBlockObject(block.id, blockContentToApi(block, read), {
@@ -290,6 +295,33 @@ export async function syncedRefIssueIn(tx: Tx, ctx: SessionContext, refs: readon
     if (page?.live !== true || viewable.get(page.pageId) !== true) {
       return `${ref.path} should be the id of an original synced_block you can read, instead was "${ref.id}".`
     }
+  }
+  return null
+}
+
+/** 살아 있는 페이지 · 데이터베이스 가운데 이 사람이 볼 수 있는 것의 `[id, 타입]` — 없는 것과 볼 수 없는 것은 같이 빠진다. */
+async function viewableTargetsIn(tx: Tx, ctx: SessionContext, ids: readonly string[]): Promise<[string, string][]> {
+  if (ids.length === 0) return []
+  const rows = await tx.query<{ id: string; type: string }>(
+    `SELECT id, type::text AS type FROM live_block WHERE id = ANY($1::uuid[]) AND workspace_id = $2 AND type IN ('page', 'database')`,
+    [[...new Set(ids)], ctx.workspaceId],
+  )
+  const out: [string, string][] = []
+  for (const row of rows) {
+    if (can(await effectiveCaps(tx, ctx, row.id), 'view')) out.push([row.id, row.type])
+  }
+  return out
+}
+
+/**
+ * 받은 페이지 링크(LB-1)의 대상 — 살아 있고 **이 토큰의 사람이 볼 수 있고** 종류(`page_id` · `database_id`)가 맞아야 한다. 아니면 첫 자리의 글 —
+ * 없는 것 · 볼 수 없는 것 · 휴지통을 가르지 않는다(멘션 쓰기와 같다).
+ */
+export async function linkRefIssueIn(tx: Tx, ctx: SessionContext, refs: readonly LinkRef[]): Promise<string | null> {
+  const viewable = new Map(await viewableTargetsIn(tx, ctx, refs.map((r) => r.id)))
+  for (const ref of refs) {
+    const wanted = ref.kind === 'database_id' ? 'database' : 'page'
+    if (viewable.get(ref.id) !== wanted) return `${ref.path} should be the id of a ${wanted} you can read, instead was "${ref.id}".`
   }
   return null
 }

@@ -27,7 +27,10 @@ export function PagePicker({
   hidden,
   canAdd = true,
   cancelLabel = '취소',
+  pagesOnly = false,
 }: {
+  /** 후보를 페이지 · 데이터베이스만 묻는다(LB-1 — `[[` 의 목록). 아니면 `@` 의 답에서 페이지만 거른다(사람이 상한의 일부를 쓴다). */
+  pagesOnly?: boolean
   workspaceId: string
   testId: string
   onPick: (page: PickedPage) => void
@@ -55,7 +58,7 @@ export function PagePicker({
     const stop = new AbortController()
     const timer = setTimeout(() => {
       const q = query.trim()
-      fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(q)}`, { signal: stop.signal })
+      fetch(`/api/workspaces/${workspaceId}/mention-candidates?q=${encodeURIComponent(q)}${pagesOnly ? '&kinds=page' : ''}`, { signal: stop.signal })
         .then((res) => (res.ok ? res.json() : null))
         .then((body: { candidates?: { kind: string; id: string; label: string }[] } | null) => {
           setFound({ for: q, items: (body?.candidates ?? []).filter((c) => c.kind === 'page').map((c) => ({ id: c.id, title: c.label })), failed: body === null })
@@ -69,7 +72,7 @@ export function PagePicker({
       clearTimeout(timer)
       stop.abort()
     }
-  }, [workspaceId, query])
+  }, [workspaceId, query, pagesOnly])
 
   const choose = (at: number) => {
     const page = pages?.[at]

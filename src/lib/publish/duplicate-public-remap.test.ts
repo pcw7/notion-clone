@@ -209,7 +209,8 @@ test('컬럼에서 블록이 빠지면 빈 컬럼은 없애고 · 하나만 남�
 
 // 허용 목록은 새 것을 더할 때 조용히 빠뜨린다 — 아래 둘이 정하게 만든다
 test('★ 본문의 모든 블록 타입을 정했다 — 옮기거나, 옮기지 않는다고 적었거나', () => {
-  const left = new Set<string>(['page', 'button'])
+  // 'link_to_page' 는 대상이 없으면 버린다(대상이 있을 때의 옮기기는 `link-to-page-block.test.ts`)
+  const left = new Set<string>(['page', 'button', 'link_to_page'])
   const inside = (type: string): EditorBlock[] => (type === 'column_list' ? [block('column', { children: [para()] }), block('column', { children: [para()] })] : [])
   const dropped = [...BODY_BLOCK_TYPES, ...LAYOUT_BLOCK_TYPES, ...TABLE_BLOCK_TYPES].filter(
     (type) => remapPublicDoc({ blocks: [block(type, { children: inside(type) })] }, refs()).doc.blocks[0]?.type !== type,

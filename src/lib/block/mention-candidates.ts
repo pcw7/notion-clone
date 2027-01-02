@@ -50,6 +50,7 @@ import { emojiLabelsIn } from '../emoji/custom-emoji.ts'
 import { plainTitleOf } from './page.ts'
 import { readPageIcon, type PageIcon } from './page-icon.ts'
 import { mentionPeopleCap, rankMentionPeople } from './mention-rank.ts'
+import { linkTargetOfBlock } from './link-to-page-block.ts'
 
 /** 07 F-07-08: "후보 조회는 반드시 상한(예: 20건)". */
 export const MENTION_CANDIDATE_LIMIT = 20
@@ -192,6 +193,9 @@ export function mentionIdsOf(doc: EditorDoc): { userIds: string[]; pageIds: stri
   const emoji = new Set<string>()
   const walk = (blocks: readonly EditorBlock[]): void => {
     for (const block of blocks) {
+      // 페이지 링크(LB-1)의 이름은 멘션의 길로 — 같은 권한 거르기
+      const linked = linkTargetOfBlock(block)
+      if (linked !== null) pages.add(linked)
       for (const run of block.title) {
         const emojiId = customEmojiIdOfRun(run)
         if (emojiId !== null) emoji.add(emojiId)

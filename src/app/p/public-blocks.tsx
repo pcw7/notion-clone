@@ -47,6 +47,7 @@ import { tocEntryText } from '@/lib/editor/toc-plugin'
 import { listMarkers, type ListFormat } from '@/lib/block/list-marker'
 import { BREADCRUMB_TYPE } from '@/lib/block/breadcrumb'
 import { COLUMN_RATIO_KEY, DATABASE_TYPE, isLargeQuote, isToggleableHeading, PAGE_TYPE } from '@/lib/block/types'
+import { LINK_TO_PAGE_TYPE, linkedPageIdOf } from '@/lib/block/link-to-page-block'
 import { isSafeLinkUrl } from '@/lib/contracts/link-url'
 import { customEmojiIdOfRun, mentionTarget, toPlainText, type RichTextRun } from '@/lib/contracts/rich-text'
 import { dateMentionLabel, dateMentionTitle, readDateMention } from '@/lib/editor/date-mention'
@@ -546,6 +547,27 @@ function Block({ block, view }: { block: EditorBlock; view: PublicPageView }): R
           </a>
           {caption !== '' && <figcaption>{caption}</figcaption>}
         </figure>
+      )
+    }
+    case LINK_TO_PAGE_TYPE: {
+      // 페이지 링크(LB-1) — 멘션의 규칙: 이 토큰으로 열 수 있는 대상만 이름 · 링크, 아니면 "비공개 페이지"(가리키는 것이 무엇인지 싣지 않는다)
+      const id = linkedPageIdOf(block.properties)
+      const title = id === null ? undefined : view.pages.get(id)
+      if (id === null || title === undefined) {
+        return (
+          <p className="pub-block">
+            <span className="pub-mention pub-mention-hidden">비공개 페이지</span>
+          </p>
+        )
+      }
+      return (
+        <a className="pub-block pub-page-ref" data-testid="public-page-link" href={publicHref(view, id)}>
+          <span aria-hidden="true">
+            {view.databaseIds.has(id) ? '▦' : '📄'}
+            <span className="pub-link-mark">↗</span>
+          </span>{' '}
+          {titleText(title)}
+        </a>
       )
     }
     case PAGE_TYPE: {

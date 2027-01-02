@@ -15,6 +15,7 @@ import { lazyPart } from '../lazy-part'
 export const ButtonBlockSettingsLazy = dynamic(() => import('./button-block-settings').then((m) => m.ButtonBlockSettings))
 export const EquationEditorLazy = dynamic(() => import('./equation-editor').then((m) => m.EquationEditor))
 export const LinkedDatabasePickerLazy = dynamic(() => import('./linked-database-picker').then((m) => m.LinkedDatabasePicker))
+export const LinkPagePickerLazy = dynamic(() => import('./link-page-picker').then((m) => m.LinkPagePicker))
 export const EmojiPickerLazy = dynamic(() => import('./emoji-picker').then((m) => m.EmojiPicker))
 // 블록 코멘트의 말풍선(KM-1) — 열린 블록 스레드가 있을 때만 받는다
 export const BlockCommentMarksLazy = lazyPart(() => import('./block-comment-marks').then((m) => m.BlockCommentMarks))

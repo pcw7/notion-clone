@@ -52,6 +52,7 @@ import { calloutNodeView, type CalloutViewDeps } from './callout-view.ts'
 import { aiBlockNodeView, type AiBlockViewDeps } from './ai-block-view.ts'
 import { AI_BLOCK_TYPE } from '../block/ai-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
+import { LINK_TO_PAGE_TYPE, linkedPageIdOf } from '../block/link-to-page-block.ts'
 import { selectBlockAt, syncedBlockNodeView, type SyncedBlockViewDeps } from './synced-block-view.ts'
 import type { InlineDatabaseHost } from './inline-database-host.ts'
 import { atomLinkClick } from '../nav/link-click.ts'
@@ -401,6 +402,49 @@ function pageRefNodeView(
 }
 
 /**
+ * link_to_page — 페이지 링크(LB-1 · F-02-13). 하위 페이지 줄과 같은 모양에 아이콘 오른쪽 아래의 `↗`. 이름 · 아이콘은 **멘션의 길**로 푼다
+ * (`mentionLabel` — 하위 페이지의 지도는 이 페이지의 자식만 안다). 볼 수 없는 대상(없음 · 휴지통 · 권한 없음 — 가르지 않는다)은 이름 · 아이콘 ·
+ * 주소 없이 멘션과 같은 글이고 눌리지 않는다. 대상이 바뀌면 속성이 달라져 노드 뷰가 새로 만들어진다.
+ */
+function linkToPageNodeView(node: PmNode, deps: NodeViewDeps): NodeView {
+  const dom = document.createElement('div')
+  dom.className = 'blk blk-link-to-page'
+  const id = linkedPageIdOf(asRecord(node.attrs.props))
+  const label = id === null ? null : deps.mentionLabel('page', id)
+  if (id === null || label === null) {
+    const denied = deniedLinkElement('blk-page-link')
+    denied.textContent = mentionDisplay('page', null).text
+    dom.append(denied)
+    return { dom, stopEvent: () => true }
+  }
+  dom.dataset.pageId = id
+  const isDb = deps.mentionIsDatabase?.(id) === true
+  const link = atomLinkElement(deps.linkHref?.(isDb ? 'database' : 'page', id), () => {
+    if (deps.mentionLabel('page', id) === null) return
+    if (isDb && deps.openDatabase !== undefined) deps.openDatabase(id)
+    else deps.openPage(id)
+  })
+  link.className = 'blk-page-link'
+  const holder = document.createElement('span')
+  holder.className = 'blk-link-icon'
+  const icon = pageIconElement(label === undefined ? null : deps.pageIcon(id), {
+    fallback: true,
+    className: 'blk-page-icon',
+    workspaceId: deps.workspaceId,
+    ...(isDb ? { glyph: DATABASE_GLYPH } : {}),
+  })
+  if (icon !== null) holder.append(icon)
+  const mark = document.createElement('span')
+  mark.className = 'blk-link-mark'
+  mark.setAttribute('aria-hidden', 'true')
+  mark.textContent = '↗'
+  holder.append(mark)
+  link.append(holder, mentionDisplay('page', label).text)
+  dom.append(link)
+  return { dom, stopEvent: () => true }
+}
+
+/**
  * database_ref — 인라인 데이터베이스(26번 트랙 I-2 · 정본 §3.5 [보강 I-1]). 하위 페이지 링크와 같은 규칙이다: 이름 · 아이콘은 노드에 없고
  * 권한으로 거른 맵(하위 페이지와 같은 맵 — 서버의 `pageRefLabelsOf` 가 데이터베이스도 싣는다)에서 읽는다. 볼 수 없으면 자리만("접근 권한
  * 없음") · 누르면 데이터베이스 화면으로. 그 아래에 뷰를 바로 쓰는 표로 세우거나(IB-1b — `inline-database-host.ts`), 세울 수 없으면 처음 몇 행을
@@ -740,6 +784,8 @@ export function createNodeViews(deps: NodeViewDeps): Record<
     // 키는 노드 이름이다 — 코드 블록의 노드는 `code_block`(8a-1).
     [nodeNameOf(CODE_TYPE)]: (node, view, getPos) => codeNodeView(node, view, getPos, deps),
     page_ref: (node, view, getPos) => pageRefNodeView(node, view, getPos, deps),
+    // 페이지 링크(LB-1)
+    [LINK_TO_PAGE_TYPE]: (node) => linkToPageNodeView(node, deps),
     // 인라인 데이터베이스 참조(I-2)
     database_ref: (node, view, getPos) => databaseRefNodeView(node, view, getPos, deps),
     // 목차(8b-1) — 목록은 `toc-plugin.ts` 가 단 노드 데코레이션에서 읽는다.

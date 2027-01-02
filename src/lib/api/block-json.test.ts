@@ -207,7 +207,10 @@ const reject = (children: unknown, pattern: RegExp, parent: EditorBlock['type'] 
 const p = (text = 'a', extra: Record<string, unknown> = {}) => ({ type: 'paragraph', paragraph: { rich_text: [{ text: { content: text } }], ...extra } })
 
 test('★ 받기의 거부 — 우리에게 없는 타입은 그 이름을 말한다 · child_page 는 POST /v1/pages 로', () => {
-  reject([{ type: 'link_to_page', link_to_page: { page_id: PAGE } }], /body\.children\[0\]\.type "link_to_page" is not supported/)
+  // 페이지 링크(LB-1)는 받는다 — 모양이 틀리면 거절한다(대상을 볼 수 있는지는 DB 가 본다)
+  reject([{ type: 'link_to_page', link_to_page: {} }], /link_to_page\.page_id should be a valid uuid/)
+  reject([{ type: 'link_to_page', link_to_page: { type: 'comment_id', comment_id: PAGE } }], /link_to_page\.comment_id should be not present/)
+  reject([{ type: 'link_to_page', link_to_page: { type: 'database_id', page_id: PAGE } }], /link_to_page\.page_id should be not present/)
   reject([{ type: 'template', template: {} }], /body\.children\[0\]\.type "template" is not supported/)
   // PDF 는 받는다(PD-1) — 이름 키는 파일 블록의 것이다 · 높이 키는 노션에 없다
   reject([{ type: 'pdf', pdf: { external: { url: 'https://x.test/a.pdf' }, name: 'a' } }], /pdf\.name should be not present/)

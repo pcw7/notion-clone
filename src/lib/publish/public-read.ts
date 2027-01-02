@@ -25,6 +25,7 @@ import { FILE_TYPE, fileDisplayName, readFileSource } from '../block/file-block.
 import { AUDIO_TYPE } from '../block/audio-block.ts'
 import { PDF_TYPE } from '../block/pdf-block.ts'
 import { BOOKMARK_TYPE, bookmarkCacheUrl, readBookmarkUrl } from '../block/bookmark-block.ts'
+import { linkTargetOfBlock } from '../block/link-to-page-block.ts'
 import { readLinkPreviews, type LinkPreview } from '../link-preview/link-preview.ts'
 import { customEmojiIdOfRun, mentionTarget, type RichTextRun } from '../contracts/rich-text.ts'
 import { withReadTransaction, type Tx } from '../db/tx.ts'
@@ -394,6 +395,9 @@ function mentionsOf(blocks: readonly EditorBlock[]): { pages: string[]; people: 
     }
   }
   const visit = (block: EditorBlock): void => {
+    // 페이지 링크(LB-1) — 멘션과 같은 문: 이 토큰으로 열 수 있는 것만 제목이 온다
+    const linked = linkTargetOfBlock(block)
+    if (linked !== null) pages.add(linked)
     visitRuns(block.title ?? [])
     const properties = (block.properties ?? {}) as Record<string, unknown>
     for (const cell of cellsOf(properties)) visitRuns(cell)

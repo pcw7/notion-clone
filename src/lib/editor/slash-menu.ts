@@ -42,6 +42,7 @@ import { blockIdOf } from './attr-read.ts'
 
 import { AI_BLOCK_TYPE, type AiBlockKind } from '../block/ai-block.ts'
 import { SYNCED_BLOCK_TYPE } from '../block/synced-block.ts'
+import { LINK_TO_PAGE_TYPE } from '../block/link-to-page-block.ts'
 import { BODY_BLOCK_TYPES, HEADING_TYPES, specOf, type BodyBlockType, type HeadingType } from '../block/types.ts'
 import { resolveTurnInto, TOGGLE_HEADING_TARGETS, toggleHeadingTarget, type ToggleHeadingTarget } from './toggle-heading.ts'
 import { excludedAt } from './synced-block.ts'
@@ -228,6 +229,9 @@ const CATALOG: Readonly<Record<BodyBlockType, SlashCommandBase>> = {
   equation: { label: '블록 수식', aliases: ['수식', '블록 수식', '방정식', 'math', 'latex', 'tex', 'equation', 'katex'], group: '고급 블록' },
   // 버튼 블록(자동화 5e-1 · F-08-06 — 노션의 `/button`). 구 `/template` 도 받는다(08 *"구 template button 의 후신"*).
   button: { label: '버튼', aliases: ['버튼', 'button', 'template', '템플릿 버튼'], group: '고급 블록' },
+  // 페이지 링크(LB-1 · F-02-13 — 노션의 "Link to page"). 고르면 블록을 곧바로 만들지 않고 페이지를 고르는 창을 연다(편집기).
+  // 메뉴는 공백에서 닫힌다 — `/페이지링크`(라벨의 공백을 뺀 꼴) · `/linktopage` 로 찾는다.
+  link_to_page: { label: '페이지 링크', aliases: ['페이지', 'link', '링크', 'linktopage'], group: '페이지' },
 }
 
 /**
@@ -405,6 +409,8 @@ const TURN_WORDS = ['turn', '바꾸기'] as const
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   ...BASIC_COMMANDS,
   PAGE_COMMAND,
+  // 페이지 링크(LB-1) — "페이지" 바로 뒤
+  ...BLOCK_COMMANDS.filter((c) => c.group === '페이지'),
   DATABASE_COMMAND,
   DATABASE_PAGE_COMMAND,
   LINKED_DATABASE_COMMAND,
@@ -444,10 +450,20 @@ export function filterSlashCommands(
   if (turn !== undefined) return matching(TURN_COMMANDS, q.slice(turn.length))
   // 그 자리에 둘 수 없는 블록을 만드는 명령은 서지 않는다(SB-1 · 동기화 블록 안의 동기화 블록 · 하위 페이지 · 데이터베이스 — `excludedAt`)
   const allowed = SLASH_COMMANDS.filter((command) => !excluded.has(createdTypeOf(command) ?? '') && !unavailable.has(command.id))
-  const found = matching(allowed, q)
+  const found = linkSecond(matching(allowed, q), q)
   // `/tu` · `/바` 처럼 맞는 것이 없어도 바꾸기 낱말을 치는 중이면 메뉴를 닫지 않는다
   if (found.length === 0 && TURN_WORDS.some((word) => word.startsWith(q))) return [...TURN_COMMANDS]
   return found
+}
+
+/**
+ * `/link` · `/링크` 의 첫 후보는 전부터 있던 것(연결된 데이터베이스 · 웹 북마크)이다 — 페이지 링크(LB-1)는 그 바로 뒤에 선다(있던 첫 결과를
+ * 바꾸지 않는다). 다른 글자(`/페이지링크` · `/linktopage`)에서는 차례 그대로다.
+ */
+function linkSecond(found: SlashCommand[], q: string): SlashCommand[] {
+  if (q === '' || !(('link'.startsWith(q) || '링크'.startsWith(q)) && found.length > 1 && found[0]!.id === LINK_TO_PAGE_TYPE)) return found
+  const [link, first, ...rest] = found
+  return [first!, link!, ...rest]
 }
 
 function matching(commands: readonly SlashCommand[], q: string): SlashCommand[] {

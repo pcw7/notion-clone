@@ -47,6 +47,7 @@ import {
   pageBlockObjectIn,
   readBodyIn,
   syncedRefIssueIn,
+  linkRefIssueIn,
   uploadIssueIn,
   type BodyEntry,
   type Located,
@@ -393,6 +394,9 @@ export const appendBlockChildren: V1Handler = async ({ ctx, params, body, reques
     // 사본이 가리키는 원본 — 살아 있고 이 토큰의 사람이 볼 수 있어야 한다(SY10 · 없는 것과 같은 답)
     const synced = await syncedRefIssueIn(tx, ctx, parsed.syncedRefs)
     if (synced !== null) return no(bodyInvalid(synced))
+    // 페이지 링크(LB-1)의 대상 — 볼 수 있어야 한다(없는 것과 같은 답)
+    const linked = await linkRefIssueIn(tx, ctx, parsed.linkRefs)
+    if (linked !== null) return no(bodyInvalid(linked))
     const outcome = applyEdit(session, (tr, pm) => appendBlocksIn(tr, pm, target, place.value, parsed.blocks))
     if (outcome !== 'ok') return no(outcomeReply(outcome, id, place.value.kind === 'after' ? place.value.id : null))
     return yes(parsed.blocks.map((b) => b.id))

@@ -39,6 +39,7 @@ import type { ListFormat } from '../block/list-marker.ts'
 import { EMBED_TYPE } from '../block/embed-block.ts'
 import { FILE_TYPE, readFileSource } from '../block/file-block.ts'
 import { PDF_TYPE } from '../block/pdf-block.ts'
+import { LINK_TO_PAGE_TYPE } from '../block/link-to-page-block.ts'
 import { COLUMN_HEADER_KEY, ROW_HEADER_KEY } from '../block/table.ts'
 import { isHeadingType, isLargeQuote, MAX_TURN_INTO_PAGE_BLOCKS, normalizeFormat, QUOTE_SIZE_KEY, type BlockFormat, type BodyBlockType } from '../block/types.ts'
 import { isToggleHeadingTarget, resolveTurnInto, turnIntoTargetOf, type ToggleHeadingTarget } from './toggle-heading.ts'
@@ -101,6 +102,8 @@ export type BlockMenuAction =
   | { readonly kind: 'bookmark_refresh'; readonly url: string }
   // 파일 ↔ PDF(PD-1) — 타입만 바뀐다. 파일 블록이 올린 PDF 를 가리킬 때 "PDF로 펼치기" · PDF 블록이면 "파일 카드로 바꾸기".
   | { readonly kind: 'pdf_swap'; readonly blockId: string }
+  /** 페이지 링크 블록의 대상 바꾸기(LB-1). */
+  | { readonly kind: 'link_swap'; readonly blockId: string }
   // 심플 테이블(Phase 2 1d-2 · F-01-18) — 머리 줄 · 머리 열 · 행 · 열. 블록 메뉴의 '표' 와 셀 위 손잡이 메뉴가 같은 동작이다.
   | { readonly kind: 'table_edit'; readonly blockId: string; readonly change: AnyTableEdit }
   // 표를 데이터베이스로(TD-1) — 서버 명령이다(편집기 안의 편집이 아니다 · 되돌리기로 돌아가지 않는다). 부르는 쪽이 서버에 쌓인 뒤 요청한다.
@@ -393,6 +396,8 @@ export function blockMenuItems(
     { id: 'table', label: '표', enabled: shape !== null, children: table },
     embedSwap,
     ...pdfSwap,
+    // 페이지 바꾸기(LB-1) — 페이지 링크 블록 하나를 골랐을 때만 선다
+    ...(only?.type === LINK_TO_PAGE_TYPE ? [{ id: 'link_swap', label: '페이지 바꾸기', enabled: true, action: { kind: 'link_swap' as const, blockId: only.id } }] : []),
     unsync,
     // 전체 폭(FW-1) — 다른 자리 항목과 달리 **서지 않을 때가 있다**: 본문 안의 데이터베이스 하나를 골랐고 이 사람이 바꿀 수 있을 때(권한 · 잠금 · 제안 모드를 지나)만.
     // 바꿀 수 없는 사람에게 꺼진 항목을 보이는 것은 "있는데 못 쓴다"는 거짓 약속이다(페이지 메뉴의 "전체 폭"도 고칠 수 있는 사람에게만 선다).

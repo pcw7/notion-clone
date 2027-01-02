@@ -119,6 +119,8 @@
 
 .pub-page-ref { display: block; text-decoration: none !important; font-weight: 500; }
 .pub-page-ref:hover { background: rgba(135, 131, 120, 0.08); }
+/* 페이지 링크(LB-1) — 아이콘 오른쪽 아래의 작은 ↗ */
+.pub-link-mark { display: inline-block; font-size: 0.65em; line-height: 1; margin-inline-start: -0.25em; vertical-align: -0.15em; }
 
 .pub-mention { font-weight: 500; }
 .pub-mention-hidden { color: var(--pub-muted); font-style: italic; }
