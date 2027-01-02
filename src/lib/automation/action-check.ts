@@ -27,6 +27,7 @@ import { entitlement } from '../billing/entitlement.ts'
 import { webhooksAllowedIn } from '../notification/webhook-switch.ts'
 import { sealWebhookUrl, webhookUrlHint } from '../net/url-seal.ts'
 import { openTargetOf } from './open-target.ts'
+import { conditionProblem, filterTypesOf } from './edit-rows.ts'
 import {
   isDynamicCell,
   parseStoredActions,
@@ -64,6 +65,8 @@ export type ActionSchemaProblem =
   | 'needs_row'
   /** `open_page_or_url` 의 고른 페이지를 저장하는 사람이 볼 수 없다 — 없는 페이지와 같은 답(정본 [보강 BO-1]). */
   | 'unknown_page'
+  /** `edit_pages_in` 의 조건이 대상 표의 지금 속성 · 선택지에 맞지 않는다(정본 [보강 EP-1]). */
+  | 'invalid_filter'
 
 /** 그 표의 속성들 — `openDataSource` 의 문이 준다. */
 export type SchemaGate = {
@@ -212,7 +215,7 @@ export async function checkActions(
       continue
     }
     let target: SchemaGate = gate
-    if (action.type === 'add_page_to' && action.config.dataSourceId !== gate.dataSourceId) {
+    if ((action.type === 'add_page_to' || action.type === 'edit_pages_in') && action.config.dataSourceId !== gate.dataSourceId) {
       const other = await openDataSource(tx, ctx, action.config.dataSourceId, 'view')
       if (isRowFailure(other)) return { problem: 'unknown_data_source', index }
       target = other
@@ -220,6 +223,9 @@ export async function checkActions(
     const problem = cellProblem(target, action.config.cells, index, gate)
     if (problem !== null) return { problem, index }
     if (!(await formulaSlotsOk(tx, target, action.config.cells, gate))) return { problem: 'invalid_dynamic', index }
+    if (action.type === 'edit_pages_in' && action.config.filter !== null && (await conditionProblem(tx, target.dataSourceId, action.config.filter))) {
+      return { problem: 'invalid_filter', index }
+    }
     if (action.type === 'add_page_to' && action.config.templateId !== null) {
       if ((await readLiveTemplate(tx, ctx, target.dataSourceId, action.config.templateId)) === null) return { problem: 'unknown_template', index }
     }
@@ -261,11 +267,12 @@ async function mapFormulaSlots<A extends ActionInput | StoredAction>(
   convert: (expression: string, schema: FormulaSchema) => string,
 ): Promise<A[]> {
   const isSlot = (c: ActionCell) => isDynamicCell(c) && c.from.kind === 'formula'
-  const has = actions.some((a) => (a.type === 'edit_property' || a.type === 'add_page_to') && a.config.cells.some(isSlot))
+  const writesCells = (a: ActionInput | StoredAction) => a.type === 'edit_property' || a.type === 'add_page_to' || a.type === 'edit_pages_in'
+  const has = actions.some((a) => writesCells(a) && (a.config as { cells: readonly ActionCell[] }).cells.some(isSlot))
   if (!has || dataSourceId === null || dataSourceId === '') return [...actions]
   const schema = formulaSchemaOf(await readLiveProperties(tx, dataSourceId))
   return actions.map((a) => {
-    if (a.type !== 'edit_property' && a.type !== 'add_page_to') return a
+    if (a.type !== 'edit_property' && a.type !== 'add_page_to' && a.type !== 'edit_pages_in') return a
     const cells = a.config.cells.map((c): ActionCell =>
       isDynamicCell(c) && c.from.kind === 'formula' ? { propertyId: c.propertyId, from: { kind: 'formula', expression: convert(c.from.expression, schema) } } : c,
     )
@@ -283,7 +290,13 @@ export async function writeActions(tx: Tx, automationId: string, input: readonly
   const stored = actions.some((a) => a.type === 'send_webhook') ? await storedWebhooks(tx, automationId) : new Map<string, SendWebhookStored>()
   await tx.query(`DELETE FROM automation_action WHERE automation_id = $1`, [automationId])
   for (const [index, action] of actions.entries()) {
-    const config = action.type === 'send_webhook' ? toStoredWebhook(action.config, stored) : action.config
+    const config =
+      action.type === 'send_webhook'
+        ? toStoredWebhook(action.config, stored)
+        : action.type === 'edit_pages_in'
+          ? // 조건의 속성 타입을 적어 둔다 — 실행할 때 바뀌었는지 견준다(EP-1)
+            { ...action.config, filterTypes: await filterTypesOf(tx, action.config.filter) }
+          : action.config
     await tx.query(
       `INSERT INTO automation_action (id, automation_id, order_idx, type, config) VALUES (gen_random_uuid(), $1, $2, $3, $4::jsonb)`,
       [automationId, String(index).padStart(4, '0'), action.type, JSON.stringify(config)],
@@ -317,6 +330,12 @@ export async function readPublicActions(tx: Tx, automationId: string, dataSource
     if (action.type !== 'send_webhook') {
       // 수식 슬롯의 식은 지금 이름의 `prop("이름")` 으로 되돌려 준다(지워진 속성은 "(지워진 속성)")
       const [shown] = await mapFormulaSlots(tx, dataSourceId, [action], (expression, schema) => displayFormula(expression, (id) => schema.byId(id)?.name ?? null))
+      if (shown.type === 'edit_pages_in') {
+        // `filterTypes` 는 서버의 것이다 — 받는 모양에 없다
+        const { v, dataSourceId: target, filter, cells } = shown.config
+        out.push({ type: shown.type, config: { v, dataSourceId: target, filter, cells } })
+        continue
+      }
       out.push(shown)
       continue
     }

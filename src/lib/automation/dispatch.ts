@@ -176,12 +176,14 @@ async function dispatchOne(event: Claimed): Promise<'ran' | 'no_match' | 'droppe
   const ctx = delegated.context
 
   // ② 다시 보기 · ③ 판정 — 한 읽기 트랜잭션에서
+  let timeZone = 'UTC'
   const judged = await withReadTransaction(async (tx) => {
     const automation = await tx.queryMaybe<{ enabled: boolean; time_zone: string | null; trigger_mode: string }>(
       `SELECT enabled, time_zone, trigger_mode FROM automation WHERE id = $1`,
       [event.automation_id],
     )
     if (automation === null || !automation.enabled) return 'dropped' as const
+    timeZone = automation.time_zone ?? 'UTC'
     const row = await tx.queryMaybe<{ data_source_id: string; is_template: boolean; lifecycle: string; container_id: string }>(
       `SELECT p.data_source_id, p.is_template, b.lifecycle, ds.owner_database_id AS container_id
          FROM page p
@@ -228,7 +230,7 @@ async function dispatchOne(event: Claimed): Promise<'ran' | 'no_match' | 'droppe
   const outcome = await runAutomation(ctx, {
     automationId: event.automation_id,
     idempotencyKey: `event:${event.id}`,
-    context: { triggerPageId: event.page_id, actorUserId: event.actor_user_id },
+    context: { triggerPageId: event.page_id, actorUserId: event.actor_user_id, timeZone },
     actions,
     kind: 'db_automation',
   })

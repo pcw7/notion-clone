@@ -11,6 +11,7 @@
  *     (숫자 · 체크 · 선택 · 상태 · 글 · 날짜).
  *   - **다른 표에 행 추가**(`add_page_to`) — 대상 표(이 표도 된다) · 그 표의 템플릿 · 그 표의 값. 템플릿을 고르면 "템플릿이 정한 칸은
  *     템플릿 값이 이긴다"를 한 줄로 알린다(08 — 직관과 반대다).
+ *   - **조건에 맞는 행 고치기**(`edit_pages_in` · EP-1) — 고칠 표 · 조건(`edit-rows-editor.tsx`) · 바꿀 값.
  *   값 칸 옆에서 **출처**를 고른다(⑯) — 값(고정) · 지금(날짜일 때) · 일하는 행의 ‹속성›(같은 타입 · 선택지 제외 — 서버의 저장 검사와 같은 규칙).
  *   - **블록 넣기**(`insert_blocks` · ⑱ — 버튼 블록에서만 · `allowInsertBlocks`) — 자리(버튼 아래 · 페이지 끝)와 **줄 목록**(타입 · 글). v1 은 한
  *     단계 · 평문이다 — 자식 · 서식이 든 저장값은 고치지 않고 남긴다(모르는 액션과 같다).
@@ -27,6 +28,7 @@
 import dynamic from 'next/dynamic'
 import { useEffect, useState } from 'react'
 
+import type { FilterNode } from '@/lib/database/filter'
 import type { PropertySummary } from '@/lib/database/property-schema'
 import type { DatabaseListItem } from '@/lib/database/database'
 import { emptyValue, isAutomationCellType, type CellValue, type MvpPropertyType, type SelectOption } from '@/lib/database/property-types'
@@ -48,6 +50,8 @@ const OpenEditor = dynamic(() => import('./open-editor'))
 const ConfirmEditor = dynamic(() => import('./confirm-editor'))
 /** 날짜 값 — 날짜 고르개(DE-2). 날짜 칸을 그릴 때만 받는다. */
 const DateValueField = dynamic(() => import('./date-value-field'))
+/** 조건에 맞는 행 고치기의 조건 칸(EP-1) — 그 액션을 그릴 때만 받는다. */
+const EditRowsCondition = dynamic(() => import('./edit-rows-editor'))
 
 /** 동적 값의 출처(⑯ — 서버 `DynamicSource` 와 같은 모양). */
 type Source = { readonly kind: 'now' } | { readonly kind: 'row_property'; readonly propertyId: string } | { readonly kind: 'actor' } | { readonly kind: 'formula'; readonly expression: string }
@@ -62,6 +66,8 @@ export type HeaderDraft = { readonly name: string; readonly value: string; reado
 export type ActionDraft =
   | { readonly kind: 'edit'; readonly cells: readonly CellDraft[] }
   | { readonly kind: 'add'; readonly dataSourceId: string; readonly templateId: string | null; readonly cells: readonly CellDraft[] }
+  /** 조건에 맞는 행 고치기(EP-1). 조건 화면은 `edit-rows-editor.tsx`. */
+  | { readonly kind: 'editRows'; readonly dataSourceId: string; readonly filter: FilterNode | null; readonly cells: readonly CellDraft[] }
   | { readonly kind: 'insert'; readonly position: 'below' | 'bottom'; readonly rows: readonly InsertRow[] }
   /** `ref` · `urlHint` 는 저장된 것 — 새 웹훅이면 null. `url` 은 새로 친 주소(비면 그대로). */
   | {
@@ -149,6 +155,9 @@ export const toDraft = (action: api.ButtonActionJson): ActionDraft => {
   if (action.type === 'add_page_to' && typeof c.dataSourceId === 'string' && Array.isArray(c.cells)) {
     return { kind: 'add', dataSourceId: c.dataSourceId, templateId: typeof c.templateId === 'string' ? c.templateId : null, cells: c.cells as CellDraft[] }
   }
+  if (action.type === 'edit_pages_in' && typeof c.dataSourceId === 'string' && Array.isArray(c.cells)) {
+    return { kind: 'editRows', dataSourceId: c.dataSourceId, filter: (c.filter ?? null) as FilterNode | null, cells: c.cells as CellDraft[] }
+  }
   if (action.type === 'send_webhook' && typeof c.ref === 'string') {
     const headers = Array.isArray(c.headers)
       ? c.headers.flatMap((h): HeaderDraft[] => (typeof h === 'object' && h !== null && 'name' in h ? [{ name: String(h.name), value: '', saved: true }] : []))
@@ -198,6 +207,8 @@ export const toAction = (draft: ActionDraft): api.ButtonActionJson =>
     ? { type: 'edit_property', config: { v: 1, cells: draft.cells } }
     : draft.kind === 'add'
       ? { type: 'add_page_to', config: { v: 1, dataSourceId: draft.dataSourceId, cells: draft.cells, templateId: draft.templateId } }
+      : draft.kind === 'editRows'
+        ? { type: 'edit_pages_in', config: { v: 1, dataSourceId: draft.dataSourceId, filter: draft.filter, cells: draft.cells } }
       : draft.kind === 'webhook'
         ? webhookAction(draft)
         : draft.kind === 'insert'
@@ -273,7 +284,7 @@ export function ActionListEditor({
   }, [workspaceId])
 
   // 이 표와 초안이 가리키는 표 중 아직 읽지 않은 것
-  const missing = [...new Set([dataSourceId, ...drafts.flatMap((d) => (d.kind === 'add' ? [d.dataSourceId] : []))])]
+  const missing = [...new Set([dataSourceId, ...drafts.flatMap((d) => (d.kind === 'add' || d.kind === 'editRows' ? [d.dataSourceId] : []))])]
     .filter((id) => id !== '' && tables[id] === undefined)
     .join(',')
   useEffect(() => {
@@ -321,6 +332,8 @@ export function ActionListEditor({
                   ? editLabel
                   : draft.kind === 'add'
                     ? '다른 표에 행 추가'
+                    : draft.kind === 'editRows'
+                      ? '조건에 맞는 행 고치기'
                     : draft.kind === 'webhook'
                       ? '웹훅 보내기'
                       : draft.kind === 'insert'
@@ -368,6 +381,41 @@ export function ActionListEditor({
               />
             )}
             {draft.kind === 'confirm' && <ConfirmEditor p={p} value={draft} onChange={(next) => update(index, { ...next, kind: 'confirm' })} />}
+            {draft.kind === 'editRows' && (
+              <div className="flex flex-col gap-1">
+                <RowTargetSelect
+                  workspaceId={workspaceId}
+                  p={p}
+                  label="고칠 표"
+                  ownId={dataSourceId}
+                  value={draft.dataSourceId}
+                  initial={databases}
+                  // 표를 바꾸면 조건 · 값은 그 표의 것이 아니다
+                  onPick={(id) => update(index, { kind: 'editRows', dataSourceId: id, filter: null, cells: [] })}
+                />
+                <EditRowsCondition
+                  key={draft.dataSourceId}
+                  p={p}
+                  workspaceId={workspaceId}
+                  dataSourceId={draft.dataSourceId}
+                  filter={draft.filter}
+                  currentPage={!rowless}
+                  onChange={(filter) => update(index, { ...draft, filter })}
+                />
+                <Cells
+                  p={p}
+                  fields={tables[draft.dataSourceId]?.fields ?? []}
+                  peopleFields={tables[draft.dataSourceId]?.peopleFields ?? []}
+                  actorLabel={actorLabel}
+                  sources={own}
+                  rowLabel={rowLabel}
+                  cells={draft.cells}
+                  require={false}
+                  noFormula={rowless}
+                  onChange={(cells) => update(index, { ...draft, cells })}
+                />
+              </div>
+            )}
             {draft.kind === 'add' && (
               <div className="flex flex-col gap-1">
                 <RowTargetSelect
@@ -444,6 +492,20 @@ export function ActionListEditor({
             + 다른 표에 행 추가
           </button>
         )}
+        {(dataSourceId !== '' || databases === null || databases.length > 0) && (
+          <button
+            type="button"
+            data-testid={`${p}-add-edit-rows-action`}
+            disabled={dataSourceId === '' && databases === null}
+            onClick={() => {
+              const target = dataSourceId !== '' ? dataSourceId : databases?.[0]?.dataSourceId
+              if (target !== undefined) onChange([...drafts, { kind: 'editRows', dataSourceId: target, filter: null, cells: [] }])
+            }}
+            className="rounded border border-neutral-300 px-2 py-0.5 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+          >
+            + 조건에 맞는 행 고치기
+          </button>
+        )}
         {allowInsertBlocks && (
           <button
             type="button"
@@ -508,7 +570,10 @@ function RowTargetSelect({
   value,
   initial,
   onPick,
+  label = '행을 더할 표',
 }: {
+  /** 고르개의 이름(화면 낭독). */
+  label?: string
   workspaceId: string
   p: string
   ownId: string
@@ -530,7 +595,7 @@ function RowTargetSelect({
           value={search.query}
           onChange={(e) => search.setQuery(e.target.value)}
           placeholder="데이터베이스 이름으로 찾기"
-          aria-label="행을 더할 표 검색"
+          aria-label={`${label} 검색`}
           data-testid={`${p}-target-search`}
           autoComplete="off"
           className="min-w-0 flex-1 rounded border border-neutral-300 px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-900"
@@ -539,7 +604,7 @@ function RowTargetSelect({
       <label className="flex items-center gap-1">
         <span className="w-10 shrink-0 text-neutral-500">표</span>
         <select
-          aria-label="행을 더할 표"
+          aria-label={label}
           data-testid={`${p}-target`}
           value={value}
           onChange={(e) => onPick(e.target.value)}

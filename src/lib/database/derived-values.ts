@@ -66,49 +66,64 @@ export async function refreshDerivedValues(
   now: Date = new Date(),
 ): Promise<void> {
   if (propertyIds.length === 0 || !isUuid(dataSourceId)) return
-  await withTransaction(async (tx) => {
-    // 수식이 없으면 잠그지 않고 끝난다(거르는 질의마다 부르므로 가볍게)
-    const wanted = await tx.query<{ id: string }>(
-      `SELECT id FROM property WHERE data_source_id = $1 AND id = ANY($2::text[]) AND type = 'formula' AND deleted_at IS NULL`,
-      [dataSourceId, [...propertyIds]],
-    )
-    if (wanted.length === 0) return
+  await withTransaction((tx) => refreshDerivedValuesIn(tx, ctx, dataSourceId, propertyIds, now))
+}
 
-    // ① 표 — 스키마가 바뀌지 않게
-    const ds = await tx.queryMaybe<{ id: string }>(
-      `SELECT ds.id FROM data_source ds JOIN block b ON b.id = ds.owner_database_id
-        WHERE ds.id = $1 AND b.workspace_id = $2 AND ds.lifecycle = 'live' AND b.lifecycle = 'live'
-        FOR SHARE OF ds`,
-      [dataSourceId, ctx.workspaceId],
-    )
-    if (ds === null) return
+/**
+ * `refreshDerivedValues` 의 본체 — 부르는 쪽의 트랜잭션에서(EP-1 — 앞에서 바꾼 값까지 보고 채운다).
+ *
+ * @param options.wait 남이 잠근 행도 건너뛰지 않고 기다린다 — 캐시가 빠진 행이 하나라도 있으면 안 되는 쓰기의 길
+ */
+export async function refreshDerivedValuesIn(
+  tx: Tx,
+  ctx: SessionContext,
+  dataSourceId: string,
+  propertyIds: readonly string[],
+  now: Date = new Date(),
+  options: { readonly wait?: boolean } = {},
+): Promise<void> {
+  if (propertyIds.length === 0 || !isUuid(dataSourceId)) return
+  // 수식이 없으면 잠그지 않고 끝난다(거르는 질의마다 부르므로 가볍게)
+  const wanted = await tx.query<{ id: string }>(
+    `SELECT id FROM property WHERE data_source_id = $1 AND id = ANY($2::text[]) AND type = 'formula' AND deleted_at IS NULL`,
+    [dataSourceId, [...propertyIds]],
+  )
+  if (wanted.length === 0) return
 
-    const properties = await tx.query<FormulaSourceProperty>(
-      `SELECT id, name, type::text AS type, config FROM property
-        WHERE data_source_id = $1 AND deleted_at IS NULL
-        ORDER BY order_idx, id`,
-      [dataSourceId],
-    )
-    const formulas = compileLiveFormulas(properties)
-    const clock = clockFormulas(formulas)
-    const everyRow = wanted.some((w) => clock.has(w.id))
+  // ① 표 — 스키마가 바뀌지 않게
+  const ds = await tx.queryMaybe<{ id: string }>(
+    `SELECT ds.id FROM data_source ds JOIN block b ON b.id = ds.owner_database_id
+      WHERE ds.id = $1 AND b.workspace_id = $2 AND ds.lifecycle = 'live' AND b.lifecycle = 'live'
+      FOR SHARE OF ds`,
+    [dataSourceId, ctx.workspaceId],
+  )
+  if (ds === null) return
 
-    // ② 낡은 · 없는 행 — 지금 쓰이는 행은 건너뛴다(머리말)
-    const rows = await tx.query<{ id: string; properties_cache: Record<string, unknown> | null }>(
-      `SELECT p.id, p.properties_cache
-         FROM page p JOIN block b ON b.id = p.id
-        WHERE p.data_source_id = $1 AND p.is_template = false AND b.lifecycle = 'live'
-          AND ($3 OR EXISTS (
-                SELECT 1 FROM unnest($2::text[]) AS f(id)
-                 WHERE NOT EXISTS (SELECT 1 FROM derived_value dv WHERE dv.page_id = p.id AND dv.property_id = f.id AND NOT dv.stale)))
-        ORDER BY p.id
-        FOR SHARE OF p SKIP LOCKED`,
-      [dataSourceId, formulas.map((f) => f.id), everyRow],
-    )
-    if (rows.length === 0) return
+  const properties = await tx.query<FormulaSourceProperty>(
+    `SELECT id, name, type::text AS type, config FROM property
+      WHERE data_source_id = $1 AND deleted_at IS NULL
+      ORDER BY order_idx, id`,
+    [dataSourceId],
+  )
+  const formulas = compileLiveFormulas(properties)
+  const clock = clockFormulas(formulas)
+  const everyRow = wanted.some((w) => clock.has(w.id))
 
-    await writeValues(tx, formulas, properties, rows, now)
-  })
+  // ② 낡은 · 없는 행 — 지금 쓰이는 행은 건너뛴다(머리말)
+  const rows = await tx.query<{ id: string; properties_cache: Record<string, unknown> | null }>(
+    `SELECT p.id, p.properties_cache
+       FROM page p JOIN block b ON b.id = p.id
+      WHERE p.data_source_id = $1 AND p.is_template = false AND b.lifecycle = 'live'
+        AND ($3 OR EXISTS (
+              SELECT 1 FROM unnest($2::text[]) AS f(id)
+               WHERE NOT EXISTS (SELECT 1 FROM derived_value dv WHERE dv.page_id = p.id AND dv.property_id = f.id AND NOT dv.stale)))
+      ORDER BY p.id
+      FOR SHARE OF p ${options.wait === true ? '' : 'SKIP LOCKED'}`,
+    [dataSourceId, formulas.map((f) => f.id), everyRow],
+  )
+  if (rows.length === 0) return
+
+  await writeValues(tx, formulas, properties, rows, now)
 }
 
 /** 행마다 수식 전부를 계산해 캐시에 쓴다(`stale = false`). */

@@ -102,8 +102,9 @@ export function ButtonCell({
       >
         {busy ? '…' : name || '버튼'}
       </button>
+      {/* 칸이 좁으면 잘린다 — 실패의 까닭은 올려 두면 다 보인다 */}
       {result !== null && (
-        <span role="status" data-testid="db-button-result" data-tone={result.tone} className={`min-w-0 truncate text-xs ${TONE[result.tone]}`}>
+        <span role="status" data-testid="db-button-result" title={result.text} data-tone={result.tone} className={`min-w-0 truncate text-xs ${TONE[result.tone]}`}>
           {/* 막힌 새 탭(BO-1) — 칸이 좁아 글이 잘려도 링크는 보이게 앞에 둔다. 카드 · 칸의 누르기로 번지지 않게 */}
           {result.blockedUrl !== undefined && (
             <a

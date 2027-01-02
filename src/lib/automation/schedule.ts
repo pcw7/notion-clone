@@ -139,8 +139,8 @@ export async function runScheduled(item: ScheduleDue, now: Date): Promise<Schedu
 
   // 읽기 — 규칙 · 액션. 판정은 잡을 때 다시 한다
   const read = await withReadTransaction(async (tx) => {
-    const trigger = await tx.queryMaybe<{ schedule: RepeatRule; next_run_at: Date; enabled: boolean }>(
-      `SELECT t.schedule, t.next_run_at, a.enabled FROM automation_trigger t JOIN automation a ON a.id = t.automation_id
+    const trigger = await tx.queryMaybe<{ schedule: RepeatRule; next_run_at: Date; enabled: boolean; time_zone: string | null }>(
+      `SELECT t.schedule, t.next_run_at, a.enabled, a.time_zone FROM automation_trigger t JOIN automation a ON a.id = t.automation_id
         WHERE t.id = $1 AND t.next_run_at <= $2`,
       [item.trigger_id, now],
     )
@@ -154,7 +154,7 @@ export async function runScheduled(item: ScheduleDue, now: Date): Promise<Schedu
   const outcome = await runAutomation(delegated.context, {
     automationId: item.automation_id,
     idempotencyKey: `schedule:${item.trigger_id}:${scheduledFor.toISOString()}`,
-    context: { triggerPageId: item.database_id, actorUserId: delegated.context.userId, noRow: true },
+    context: { triggerPageId: item.database_id, actorUserId: delegated.context.userId, noRow: true, timeZone: read.trigger.time_zone ?? undefined },
     actions: read.actions,
     kind: 'db_automation',
     scheduled: {

@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { ACTION_TYPES, IMPLEMENTED_ACTIONS, MAX_ACTIONS, MAX_CELLS_PER_ACTION, notifySlotIds, parseActions, parseStoredActions } from './actions.ts'
+import { actionNeedsRow } from './row-need.ts'
 
 const edit = (cells: unknown[]) => ({ type: 'edit_property', config: { v: 1, cells } })
 const cell = (propertyId: string) => ({ propertyId, value: { type: 'number', number: 1 } })
@@ -247,6 +248,30 @@ test('★ 묻는 액션의 목록 규칙 — 하나뿐 · 맨 앞', () => {
   assert.deepEqual(parseActions([ask, ask]), { ok: false, problem: 'too_many_confirmations', index: 1 })
   // 저장한 것을 하나씩 읽는 길은 차례를 보지 않는다
   assert.ok(parseStoredActions([ask]).ok)
+})
+
+const DS = '11111111-2222-3333-4444-555555555555'
+const editingRows = (config: Record<string, unknown>) => ({ type: 'edit_pages_in', config: { v: 1, dataSourceId: DS, filter: null, cells: [cell('a')], ...config } })
+
+test('★ edit_pages_in 의 모양(EP-1) — 표 · 조건(null 이거나 객체) · 셀 하나 이상 · 모르는 칸은 거부', () => {
+  assert.deepEqual(parseActions([editingRows({})]), { ok: true, actions: [editingRows({})] })
+  assert.deepEqual(parseActions([editingRows({ filter: { op: 'and', children: [] } })]), { ok: true, actions: [editingRows({})] })
+  assert.deepEqual(parseActions([editingRows({ cells: [] })]), { ok: false, problem: 'empty_cells', index: 0 })
+  for (const bad of [{ dataSourceId: 'x' }, { filter: undefined }, { filter: 'all' }, { filter: [] }, { templateId: null }, { filterTypes: {} }, { v: 2 }]) {
+    assert.deepEqual(parseActions([editingRows(bad)]), { ok: false, problem: 'invalid', index: 0 }, JSON.stringify(bad))
+  }
+  // 저장한 것은 적어 둔 속성 모양을 지닌 채 읽는다
+  const stored = parseStoredActions([editingRows({ filterTypes: { a: 'number' } })])
+  assert.ok(stored.ok && stored.actions[0].type === 'edit_pages_in')
+  assert.deepEqual(stored.actions[0].config.filterTypes, { a: 'number' })
+})
+
+test('★ edit_pages_in 은 "이 페이지" 조건(중첩 묶음 안도) · 행을 읽는 값이 있으면 일하는 행이 있어야 한다', () => {
+  const here = { property_id: 'rel', operator: 'contains', value: { $context: 'current_page' } }
+  const nested = { op: 'and', children: [{ op: 'or', children: [{ op: 'and', children: [here] }] }] }
+  assert.equal(actionNeedsRow(editingRows({ filter: nested })), true)
+  assert.equal(actionNeedsRow(editingRows({ filter: { op: 'and', children: [{ property_id: 'a', operator: 'equals', value: 1 }] } })), false)
+  assert.equal(actionNeedsRow(editingRows({ cells: [{ propertyId: 'a', from: { kind: 'row_property', propertyId: 'b' } }] })), true)
 })
 
 test('알림 메시지의 값 슬롯 — {{row:속성id}} 만 (글자 s 가 든 id 도)', () => {

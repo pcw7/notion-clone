@@ -8,9 +8,25 @@
 
 export type ButtonTone = 'ok' | 'warn' | 'error'
 
-type RunLike = { readonly status: string; readonly steps: readonly { readonly status: string; readonly reason?: string }[] }
+type RunLike = {
+  readonly status: string
+  readonly steps: readonly { readonly status: string; readonly reason?: string; readonly edited?: number; readonly omitted?: number }[]
+}
+
+/** "조건에 맞는 행 고치기" 단계의 결과 글(EP-1) — 실행 기록(`automation-messages.ts`)도 같은 글을 쓴다. */
+export function editedRowsText(edited: number, omitted = 0): string {
+  if (edited === 0 && omitted === 0) return '맞는 행이 없습니다'
+  return omitted > 0 ? `행 ${edited}개를 고쳤습니다 · 고칠 수 없는 ${omitted}개는 건너뛰었습니다` : `행 ${edited}개를 고쳤습니다`
+}
+
+/** "조건에 맞는 행 고치기" 가 실패한 까닭(EP-1) — 실행 기록도 같은 글. */
+export const EDIT_ROWS_FAILED: Readonly<Record<string, string>> = {
+  invalid_filter: '조건이 쓰는 속성이 바뀌었습니다 — 버튼 설정에서 조건을 다시 정하세요',
+  too_many_rows: '맞는 행이 200개를 넘어 고치지 않았습니다',
+}
 
 const FAILED_REASON: Record<string, string> = {
+  ...EDIT_ROWS_FAILED,
   unknown_property: '고칠 속성이 사라졌습니다',
   readonly_property: '고칠 수 없는 속성입니다',
   invalid_value: '값이 그 속성에 맞지 않습니다',
@@ -28,7 +44,13 @@ const REFUSED: Record<string, string> = {
 export function buttonRunMessage(run: RunLike | null, error?: string): { readonly text: string; readonly tone: ButtonTone } {
   if (run === null) return { text: REFUSED[error ?? ''] ?? '실행하지 못했습니다.', tone: 'error' }
   if (run.status === 'success') {
-    return run.steps.length === 0 ? { text: '할 일이 없습니다 — "버튼 설정"에서 액션을 더하세요.', tone: 'warn' } : { text: '완료', tone: 'ok' }
+    if (run.steps.length === 0) return { text: '할 일이 없습니다 — "버튼 설정"에서 액션을 더하세요.', tone: 'warn' }
+    const edits = run.steps.filter((s) => s.edited !== undefined)
+    if (edits.length === 0) return { text: '완료', tone: 'ok' }
+    return {
+      text: edits.map((s) => editedRowsText(s.edited!, s.omitted)).join(' / '),
+      tone: edits.some((s) => (s.omitted ?? 0) > 0) ? 'warn' : 'ok',
+    }
   }
   if (run.status === 'partial') {
     const skipped = run.steps.filter((s) => s.status === 'skipped').length
@@ -49,6 +71,7 @@ const PROBLEM: Record<string, string> = {
   readonly_property: '읽기 전용 속성입니다.',
   invalid_value: '값이 그 속성에 맞지 않습니다.',
   unknown_data_source: '볼 수 없는 표입니다.',
+  invalid_filter: '조건이 표의 속성 · 선택지와 맞지 않습니다 — 조건을 다시 정하세요.',
   unknown_template: '그 표의 템플릿이 아닙니다.',
   invalid_url: '받는 주소는 https 로 시작하는 바깥 주소여야 합니다.',
   invalid_header: '헤더가 맞지 않습니다 — 이름은 영문 · 숫자 · 하이픈, 정해진 이름(Host · Content-Type …)은 못 쓰고, 값은 1,024자 · 10개까지입니다.',

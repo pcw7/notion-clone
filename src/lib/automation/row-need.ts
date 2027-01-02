@@ -24,6 +24,15 @@ type Config = {
   readonly properties?: readonly unknown[]
   readonly to?: { readonly people_property_ids?: readonly unknown[] }
   readonly message?: unknown
+  readonly filter?: unknown
+}
+
+/** 조건에 "이 페이지"(`{ "$context": "current_page" }`)가 어디든 있는가 — 중첩 묶음 안도(EP-1). */
+function usesCurrentPage(node: unknown): boolean {
+  if (typeof node !== 'object' || node === null) return false
+  const { children, value } = node as { readonly children?: unknown; readonly value?: unknown }
+  if (Array.isArray(children)) return children.some(usesCurrentPage)
+  return typeof value === 'object' && value !== null && (value as { readonly $context?: unknown }).$context === 'current_page'
 }
 
 export function actionNeedsRow(action: { readonly type: string; readonly config: unknown }): boolean {
@@ -33,6 +42,9 @@ export function actionNeedsRow(action: { readonly type: string; readonly config:
       return true
     case 'add_page_to':
       return (config.cells ?? []).some((c) => c.from?.kind === 'row_property' || c.from?.kind === 'formula')
+    case 'edit_pages_in':
+      // 고치는 행이 아니라 일하는 행을 읽는 값 슬롯 · "이 페이지" 조건(EP-1)
+      return (config.cells ?? []).some((c) => c.from?.kind === 'row_property' || c.from?.kind === 'formula') || usesCurrentPage(config.filter)
     case 'send_webhook':
       return (config.properties ?? []).length > 0
     case 'send_notification':

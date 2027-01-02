@@ -9,13 +9,14 @@
 
 import { repeatSummary, upcomingText } from '../../../../../lib/database/repeat-summary.ts'
 import { localOf, type RepeatRule } from '../../../../../lib/database/repeat-rule.ts'
+import { EDIT_ROWS_FAILED, editedRowsText } from './button-messages.ts'
 
 type TriggerLike =
   | { readonly type: 'page_added' }
   | { readonly type: 'property_edited'; readonly propertyId: string; readonly condition: object | null }
   | { readonly type: 'schedule'; readonly rule: RepeatRule }
 
-type StepLike = { readonly index: number; readonly type: string; readonly status: string; readonly reason?: string }
+type StepLike = { readonly index: number; readonly type: string; readonly status: string; readonly reason?: string; readonly edited?: number; readonly omitted?: number }
 
 /** 받침이 있으면 '이', 없으면 '가' — 한글로 끝나지 않으면 '이(가)'. */
 export function subjectParticle(word: string): string {
@@ -56,6 +57,7 @@ const ACTION_NAME: Record<string, string> = {
   add_page_to: '다른 표에 항목 추가',
   send_webhook: '웹훅 보내기',
   insert_blocks: '블록 넣기',
+  edit_pages_in: '조건에 맞는 행 고치기',
 }
 
 /** 액션 요약 — 종류마다 몇 개("값 바꾸기 · 다른 표에 항목 추가 2"). */
@@ -97,12 +99,13 @@ const STEP_REASON: Record<string, string> = {
   unknown_template: '템플릿이 사라짐',
   plan: '요금제가 허락하지 않음',
   webhooks_disabled: '워크스페이스가 웹훅을 껐음',
+  ...EDIT_ROWS_FAILED,
 }
 
 /** 단계 한 줄 — "1. 값 바꾸기 — 건너뜀(권한 없음)". */
 export function stepLine(step: StepLike): string {
   const what = ACTION_NAME[step.type] ?? '알 수 없는 액션'
-  const status = STEP_STATUS[step.status] ?? step.status
+  const status = step.edited !== undefined ? editedRowsText(step.edited, step.omitted) : (STEP_STATUS[step.status] ?? step.status)
   const why = step.reason === undefined ? '' : `(${STEP_REASON[step.reason] ?? step.reason})`
   return `${step.index + 1}. ${what} — ${status}${why}`
 }

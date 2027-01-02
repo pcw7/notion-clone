@@ -8,15 +8,15 @@
  * 서버가 늘 붙이므로 패널에 없다 — 머리에 말로 적는다. `tab-table.tsx` 의 조각이다(행 페이지의 처음 받는 JS 밖).
  */
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import dynamic from 'next/dynamic'
 
 import type { FilterNode, FilterableType, SortKey } from '@/lib/database/filter'
 import { filterLeaves, liveSorts, type RowTitleMap } from '@/lib/database/filter-draft'
-import type { OperatorCatalogEntry } from '@/lib/database/operator-catalog'
 import { filterColumnsOf, isSortable, type ViewColumn } from '@/lib/database/view-columns'
 import { TYPE_ICON, type PeopleNames } from '../db/[databaseId]/cell-view'
 import { Popover, PopoverExtras } from '../db/[databaseId]/group-controls'
+import { useOperatorCatalog } from '../db/[databaseId]/use-operator-catalog'
 
 const FilterPanel = dynamic(() => import('../db/[databaseId]/filter-panel'), { ssr: false })
 const SortPanel = dynamic(() => import('../db/[databaseId]/sort-panel'), { ssr: false })
@@ -40,8 +40,6 @@ export type TabSettingsHost = {
   readonly setPanel: (panel: TabPanel | null) => void
   readonly onSave: (patch: TabPatch) => Promise<boolean>
 }
-
-let catalogCache: OperatorCatalogEntry[] | null = null
 
 const LINK = 'rounded px-1 underline-offset-2 hover:underline'
 
@@ -163,26 +161,9 @@ function TabFilter({
   onSave: (next: FilterNode | null) => Promise<boolean>
   onClose: () => void
 }) {
-  const [catalog, setCatalog] = useState(catalogCache)
-  const [failed, setFailed] = useState(false)
+  const { catalog, failed } = useOperatorCatalog(workspaceId)
   const [picked, setPicked] = useState<PeopleNames>({})
   const [pickedTitles, setPickedTitles] = useState<RowTitleMap>({})
-  useEffect(() => {
-    if (catalog !== null) return
-    let live = true
-    fetch(`/api/workspaces/${workspaceId}/filter-operators`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error('filter-operators')
-        catalogCache = ((await res.json()) as { operators: OperatorCatalogEntry[] }).operators
-        if (live) setCatalog(catalogCache)
-      })
-      .catch(() => {
-        if (live) setFailed(true)
-      })
-    return () => {
-      live = false
-    }
-  }, [catalog, workspaceId])
 
   if (catalog === null) {
     return failed ? (

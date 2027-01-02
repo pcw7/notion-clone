@@ -180,6 +180,8 @@ export async function pressButtonBlock(
   blockId: string,
   idempotencyKey: unknown,
   confirmed?: unknown,
+  /** 누른 사람의 시간대 — 상대 날짜 조건의 "오늘"(EP-1). */
+  timeZone?: string,
 ): Promise<ButtonBlockResult<RunOutcome>> {
   if (typeof idempotencyKey !== 'string' || !isUuid(idempotencyKey)) return fail('invalid_key')
   if (!isUuid(pageId) || !isUuid(blockId)) return fail('not_found')
@@ -200,7 +202,7 @@ export async function pressButtonBlock(
   const outcome = await runAutomation(ctx, {
     automationId: prepared.value.automationId,
     idempotencyKey: key,
-    context: { triggerPageId: pageId, hostBlockId: blockId },
+    context: { triggerPageId: pageId, hostBlockId: blockId, timeZone },
     actions: prepared.value.actions,
     kind: 'button_block',
   })
