@@ -11,10 +11,12 @@
  *   ★ 코멘트 안의 사람 멘션은 멘션 알림 — 멘션된 멤버의 인박스 행 · 고칠 때는 새로 든 사람만
  *   ★ 볼 수만 있는 사람은 403 · 볼 수 없으면 404 · 남의 코멘트는 고치기 · 지우기 403 · 내 것은 된다(지우면 지우기 전의 객체 · 그 뒤 404)
  *   ★ 잠긴 페이지에도 단다(앱과 같다) · 데이터베이스 id 는 400 · 내보내기 정책을 끄면 멤버는 403
+ *   ★ 올린 파일 붙이기(AP-1) — 새 스레드 · 답글 · 파일만 · 참조 수 · 고쳐도 남는다 · 거부면 붙인 표시도 되돌린다 · 남의 것 · 모르는 id 는 같은 글
  */
 
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 
 import { textRun } from '../contracts/rich-text.ts'
 import { createPage } from '../block/page.ts'
@@ -22,6 +24,7 @@ import { setDiscussionResolved } from '../comment/discussion.ts'
 import { createDatabase } from '../database/database.ts'
 import { query as sql } from '../db/pool.ts'
 import { withTransaction } from '../db/tx.ts'
+import { setFileStorage } from '../file/storage.ts'
 import { grantAccess } from '../permissions/acl.ts'
 import { setPageLock } from '../permissions/lock.ts'
 import { reset } from '../rate-limit.ts'
@@ -30,21 +33,33 @@ import { writeExportPolicyIn } from '../workspace/security-policy.ts'
 import { createApiToken } from './api-token.ts'
 import { appendBlockChildren } from './blocks.ts'
 import { createApiComment, deleteApiComment, listApiComments, retrieveApiComment, updateApiComment } from './comments.ts'
+import { createApiFileUpload, sendApiFileUpload } from './file-uploads.ts'
 import { v1Route } from './v1.ts'
 import { API_RATE_NAMESPACE, NOTION_VERSION } from './v1-protocol.ts'
 
+process.env.AUTH_SECRET ??= 'test-secret-only-for-unit-tests'
+
 const REQUIRE_DB = process.env.REQUIRE_DB === '1'
 let skipReason = ''
+const bytes = new Map<string, Uint8Array>()
 
 before(async () => {
   const problem = await probeDatabase()
   if (problem) {
     skipReason = problem
     if (REQUIRE_DB) throw new Error(`REQUIRE_DB=1 인데 ${skipReason}`)
+    return
   }
+  setFileStorage({
+    kind: 'memory-api-comment',
+    put: async (key, value) => void bytes.set(key, value),
+    read: async (key) => bytes.get(key) ?? null,
+    remove: async (key) => void bytes.delete(key),
+  })
 })
 
 after(async () => {
+  setFileStorage(null)
   if (!skipReason) {
     const { closePool } = await import('../db/pool.ts')
     await closePool()
@@ -70,6 +85,8 @@ const ROUTES = {
   patch: v1Route(updateApiComment),
   delete: v1Route(deleteApiComment),
   append: v1Route(appendBlockChildren),
+  upload: v1Route(createApiFileUpload),
+  send: v1Route(sendApiFileUpload, { body: 'multipart' }),
 }
 
 type Reply = { readonly status: number; readonly body: Record<string, unknown> }
@@ -77,9 +94,10 @@ type Reply = { readonly status: number; readonly body: Record<string, unknown> }
 async function call(who: Caller, route: keyof typeof ROUTES, method: string, path: string, params: Record<string, string>, body?: unknown): Promise<Reply> {
   await reset(API_RATE_NAMESPACE, who.apiId)
   const headers: Record<string, string> = { authorization: `Bearer ${who.api}`, 'notion-version': NOTION_VERSION }
-  if (body !== undefined) headers['content-type'] = 'application/json'
+  const form = body instanceof FormData
+  if (body !== undefined && !form) headers['content-type'] = 'application/json'
   const res = await ROUTES[route](
-    new Request(`http://localhost${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
+    new Request(`http://localhost${path}`, { method, headers, body: body === undefined ? undefined : form ? body : JSON.stringify(body) }),
     { params: Promise.resolve(params) },
   )
   return { status: res.status, body: (await res.json()) as Record<string, unknown> }
@@ -320,5 +338,137 @@ describe('공개 API 의 코멘트 (API-5)', () => {
       await withTransaction((tx) => writeExportPolicyIn(tx, ws, true))
     }
     assert.deepEqual(texts(await list(member, page.id)), ['소유자'])
+  })
+})
+
+// ── 올린 파일 붙이기 (AP-1) ───────────────────────────────────────────
+
+/** 업로드를 만든다 — `sent` 가 아니면 보내지 않고 둔다(`pending`). */
+async function upload(who: Caller, sent = true): Promise<string> {
+  const made = await call(who, 'upload', 'POST', '/v1/file_uploads', {}, { filename: '메모.txt' })
+  assert.equal(made.status, 200, JSON.stringify(made.body))
+  const id = String(made.body.id)
+  if (sent) {
+    const form = new FormData()
+    form.append('file', new Blob(['붙일 글'], { type: 'text/plain' }), '메모.txt')
+    const done = await call(who, 'send', 'POST', `/v1/file_uploads/${id}/send`, { file_upload_id: id }, form)
+    assert.equal(done.status, 200, JSON.stringify(done.body))
+  }
+  return id
+}
+
+const attach = (...ids: string[]) => ids.map((id) => ({ type: 'file_upload', file_upload_id: id }))
+const attachedAt = async (id: string) => (await sql<{ attached_at: Date | null }>(`SELECT attached_at FROM api_file_upload WHERE id = $1`, [id]))[0].attached_at
+const refCount = async (id: string) => (await sql<{ ref_count: number }>(`SELECT ref_count FROM file WHERE id = $1`, [id]))[0].ref_count
+const filesOf = async (commentId: string) => (await sql<{ file_ids: string[] }>(`SELECT file_ids::text[] AS file_ids FROM comment WHERE id = $1`, [commentId]))[0].file_ids
+const commentCount = async (pageId: string) =>
+  (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM comment c JOIN discussion d ON d.id = c.discussion_id WHERE d.page_id = $1`, [pageId]))[0].n
+const urlsOf = (c: ApiComment): string[] => (c.attachments as { file: { url: string } }[]).map((a) => new URL(a.file.url).pathname)
+
+describe('공개 API 의 코멘트 — 올린 파일 붙이기 (AP-1)', () => {
+  test('★ 새 스레드(페이지 · 블록) · 답글 · 파일만 — 답에 첨부가 오고 참조를 센다 · 고쳐도 남고 지우면 내린다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('코멘트 첨부')
+    const { pageId, blockId } = await pageWithBlock(owner, '첨부 페이지')
+    const [one, two, three] = [await upload(member), await upload(member), await upload(member)]
+
+    const opened = comment(await create(member, { parent: { page_id: pageId }, rich_text: rt('파일을 봐 주세요'), attachments: attach(one) }))
+    assert.deepEqual(urlsOf(opened), [`/api/files/${one}`])
+    assert.equal((opened.attachments[0] as { category: string }).category, 'productivity')
+    assert.deepEqual(await filesOf(opened.id), [one])
+    assert.equal(await refCount(one), 1)
+    assert.ok((await attachedAt(one)) !== null, '붙인 표시')
+
+    // 글 없이 파일만 — 블록 스레드 · 다른 모양 · 준 차례 그대로
+    const onBlock = comment(
+      await create(member, { parent: { block_id: blockId }, rich_text: [], attachments: [{ file_upload: { id: three } }, { file_upload_id: two.replace(/-/g, '') }] }),
+    )
+    assert.deepEqual(onBlock.rich_text, [])
+    assert.deepEqual(onBlock.parent, { type: 'block_id', block_id: blockId })
+    assert.deepEqual(urlsOf(onBlock), [`/api/files/${three}`, `/api/files/${two}`])
+
+    // 답글 — 공백뿐인 글은 빈 글로 담긴다 · 붙은 업로드는 다른 사람도 다시 붙이지 못한다(앱의 규칙 — 내가 올린 것)
+    const reply = comment(await create(member, { discussion_id: opened.discussion_id, rich_text: rt('   '), attachments: attach(one) }))
+    assert.deepEqual(reply.rich_text, [])
+    assert.deepEqual(urlsOf(reply), [`/api/files/${one}`])
+    assert.equal(await refCount(one), 2)
+    assert.deepEqual(urlsOf(comment(await get(owner, reply.id))), [`/api/files/${one}`])
+
+    // 고치기는 글만 — 파일은 그대로
+    const edited = comment(await patch(member, opened.id, { rich_text: rt('고친 글') }))
+    assert.deepEqual(urlsOf(edited), [`/api/files/${one}`])
+    assert.deepEqual(await filesOf(opened.id), [one])
+    assert.equal(await refCount(one), 2)
+
+    comment(await remove(member, reply.id))
+    assert.equal(await refCount(one), 1)
+  })
+
+  test('★ 거부 — 남의 것 · 지난 것 · 안 보낸 것 · 모르는 id · 다른 워크스페이스 · 댓글도 붙인 표시도 남지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { owner, member } = await workspace('코멘트 첨부 거부')
+    const away = await workspace('코멘트 첨부 다른 곳')
+    const page = await createPage(owner.ctx, { title: [textRun('거부 페이지')] })
+    const seed = comment(await create(member, { parent: { page_id: page.id }, rich_text: rt('씨앗') }))
+
+    const mine = await upload(member)
+    const theirs = await upload(owner)
+    const theirsUsed = await upload(owner)
+    comment(await create(owner, { parent: { page_id: page.id }, rich_text: rt('소유자의 파일'), attachments: attach(theirsUsed) }))
+    const abroad = await upload(away.member)
+    const abroadUsed = await upload(away.member)
+    const awayPage = await createPage(away.owner.ctx, { title: [textRun('다른 곳 페이지')] })
+    comment(await create(away.member, { parent: { page_id: awayPage.id }, rich_text: rt('x'), attachments: attach(abroadUsed) }))
+    const pending = await upload(member, false)
+    const late = await upload(member)
+    await sql(
+      `UPDATE api_file_upload SET created_at = now() - interval '2 hours', last_edited_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' WHERE id = $1`,
+      [late],
+    )
+
+    const before = await commentCount(page.id)
+    const unknown = randomUUID()
+    const notMine = (index: number, id: string) =>
+      new RegExp(`^body failed validation: body\\.attachments\\[${index}\\]\\.file_upload_id should be a file uploaded to this workspace, instead was "${id}"\\.$`)
+    const cases: readonly (readonly [string, RegExp])[] = [
+      [theirs, notMine(1, theirs)], // 남의 업로드(아직 안 붙임) — 세션의 검사
+      [theirsUsed, notMine(1, theirsUsed)], // 남의 파일(이미 붙음) — 앱의 검사
+      [abroad, notMine(1, abroad)],
+      [abroadUsed, notMine(1, abroadUsed)],
+      [unknown, notMine(1, unknown)],
+      [pending, /body\.attachments\[1\]\.file_upload_id: the file upload ".*" has not been sent yet \(status "pending"\)/],
+      [late, /body\.attachments\[1\]\.file_upload_id: the file upload ".*" has expired/],
+    ]
+    for (const [bad, message] of cases) {
+      // 새 스레드와 답글 둘 다 — 앞의 것은 내 새 업로드라, 뒤가 거부되면 그 붙인 표시도 되돌아가야 한다
+      for (const target of [{ parent: { page_id: page.id } }, { discussion_id: seed.discussion_id }]) {
+        assertError(await create(member, { ...target, rich_text: rt('x'), attachments: attach(mine, bad) }), 400, 'validation_error', message)
+        assert.equal(await attachedAt(mine), null, String(message))
+      }
+    }
+    assert.equal(await commentCount(page.id), before, '댓글이 남지 않는다')
+    assert.equal(await refCount(mine), 0)
+    // 글도 파일도 없으면 지금의 400
+    assertError(await create(member, { parent: { page_id: page.id }, rich_text: [], attachments: [] }), 400, 'validation_error', /body\.rich_text should not be empty/)
+  })
+
+  test('★ 댓글 권한이 없으면 403 — 볼 수만 있는 사람 · 코멘트 능력이 없는 토큰 · 붙인 표시가 남지 않는다', async (t) => {
+    if (skipReason) return t.skip(skipReason)
+    const { ws, owner, member } = await workspace('코멘트 첨부 권한')
+    const viewer = await withToken(await joinAs(ws, await createUser('볼 수만'), 'member'))
+    const page = await createPage(owner.ctx, { title: [textRun('보기만 페이지')], privateTop: true })
+    must(await grantAccess(owner.ctx, page.id, { type: 'user', id: viewer.ctx.userId }, 'view'), '보기 공유')
+    const file = await upload(viewer)
+    assertError(await create(viewer, { parent: { page_id: page.id }, rich_text: rt('x'), attachments: attach(file) }), 403, 'restricted_resource')
+    assert.equal(await attachedAt(file), null)
+
+    const made = await createApiToken(member.ctx, { name: 'AP-1 읽기만', capabilities: ['read_content', 'read_comments', 'insert_content'] })
+    if (!made.ok) throw new Error(made.reason)
+    const readOnly: Caller = { ...member, api: made.value.token, apiId: made.value.summary.id }
+    const open = await createPage(owner.ctx, { title: [textRun('열린 페이지')] })
+    const mine = await upload(readOnly)
+    assertError(await create(readOnly, { parent: { page_id: open.id }, rich_text: rt('x'), attachments: attach(mine) }), 403, 'restricted_resource')
+    assert.equal(await attachedAt(mine), null)
+    assert.equal(await commentCount(open.id), 0)
   })
 })

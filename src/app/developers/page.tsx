@@ -14,6 +14,7 @@ import { headers } from 'next/headers'
 import type { ReactNode } from 'react'
 
 import {
+  COMMENT_ATTACHMENT_SAMPLE,
   curlSample,
   DIFFERENCES,
   docsOrigin,
@@ -320,6 +321,8 @@ export default async function DevelopersPage() {
         <Block label="SDK 예제">{sdkSample(origin)}</Block>
         <p>오류는 노션과 같은 코드로 갈라 씁니다.</p>
         <Block label="SDK 오류 처리 예제">{SDK_ERROR_SAMPLE}</Block>
+        <p>댓글에 파일을 붙일 때는 먼저 올리고 그 id 를 줍니다.</p>
+        <Block label="파일을 붙인 댓글 예제">{COMMENT_ATTACHMENT_SAMPLE}</Block>
       </Section>
 
       <Section id="mcp" title="MCP 서버">

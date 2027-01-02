@@ -10,12 +10,15 @@
  *
  * 요청 — 만들기는 `parent.page_id` · `parent.block_id` · `discussion_id` 중 **정확히 하나**와 `rich_text`(글 · 링크 · 서식 · 수식 · 사람 ·
  * 페이지 멘션 — `parseApiRichText` 가 페이지 · 블록 쓰기와 같은 규칙으로). `display_name` 은 `user` 만(통합 · 임의 이름은 400 — 사람의 토큰은
- * 그 사람으로 쓴다) · `attachments` 는 비어 있을 때만(API 로 붙이기는 아직 없다). 고치기는 `rich_text` 하나.
+ * 그 사람으로 쓴다) · `attachments` 는 파일 업로드 API 로 올린 파일(AP-1) — `{type?:'file_upload', file_upload_id}` 또는
+ * `{type?:'file_upload', file_upload:{id}}` · 상한과 겹침은 화면의 규칙(`comment-files.ts`) · 파일이 있으면 `rich_text` 는 빈 배열이어도 된다.
+ * 고치기는 `rich_text` 하나(붙은 파일은 그대로다).
  */
 
-import type { CommentFile } from '../comment/comment-files.ts'
+import { MAX_COMMENT_FILES, parseCommentFileIds, type CommentFile } from '../comment/comment-files.ts'
 import type { RichTextRun } from '../contracts/rich-text.ts'
 import { parseApiRichText, toApiRichText, type ApiLinks, type ApiRichText } from './rich-text.ts'
+import type { UploadClaim } from './upload-claim.ts'
 import { encodeBoundCursor, decodeBoundCursor, parseApiId, shownValue } from './v1-protocol.ts'
 
 /** 객체로 옮길 코멘트 하나 — 앱의 스레드 읽기(`listDiscussions`)에서 모은 것. */
@@ -89,7 +92,8 @@ export type CommentTarget =
   | { readonly kind: 'block'; readonly id: string }
   | { readonly kind: 'discussion'; readonly id: string }
 
-export type CommentCreate = { readonly target: CommentTarget; readonly runs: RichTextRun[] }
+/** `attachments` 는 붙일 업로드들 — 준 차례 · 자리(`path`)는 오류 글에 쓴다. */
+export type CommentCreate = { readonly target: CommentTarget; readonly runs: RichTextRun[]; readonly attachments: readonly UploadClaim[] }
 
 export type CommentParse<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }
 
@@ -108,12 +112,50 @@ function extraKey<T>(input: Record<string, unknown>, allowed: readonly string[])
   return bad(`body.${extra} should be not present, instead was ${shownValue(input[extra])}.`)
 }
 
-function parseRuns(raw: unknown): CommentParse<RichTextRun[]> {
+function parseRuns(raw: unknown, allowEmpty = false): CommentParse<RichTextRun[]> {
   if (raw === undefined) return bad('body.rich_text should be defined, instead was `undefined`.')
   const parsed = parseApiRichText(raw, 'body.rich_text')
   if (!parsed.ok) return bad(parsed.message)
-  if (parsed.runs.length === 0) return bad('body.rich_text should not be empty.')
+  if (parsed.runs.length === 0 && !allowEmpty) return bad('body.rich_text should not be empty.')
   return { ok: true, value: parsed.runs }
+}
+
+/** `body.attachments[i]` 하나 — 노션의 `file_upload_id` 와 이 저장소의 다른 자리의 `file_upload.id` 둘 중 하나. */
+function parseAttachment(raw: unknown, at: string): CommentParse<UploadClaim> {
+  if (!isObject(raw)) return bad(`${at} should be an object, instead was ${shownValue(raw)}.`)
+  const extra = Object.keys(raw).find((k) => !['type', 'file_upload_id', 'file_upload'].includes(k))
+  if (extra !== undefined) return bad(`${at}.${extra} should be not present, instead was ${shownValue(raw[extra])}.`)
+  if (raw.type !== undefined && raw.type !== 'file_upload') return bad(`${at}.type should be "file_upload", instead was ${shownValue(raw.type)}.`)
+  const nested = raw.file_upload
+  if (nested !== undefined && raw.file_upload_id !== undefined) return bad(`exactly one of ${at}.file_upload_id or ${at}.file_upload should be defined.`)
+
+  let value = raw.file_upload_id
+  let path = `${at}.file_upload_id`
+  if (nested !== undefined) {
+    if (!isObject(nested)) return bad(`${at}.file_upload should be an object, instead was ${shownValue(nested)}.`)
+    const nx = Object.keys(nested).find((k) => k !== 'id')
+    if (nx !== undefined) return bad(`${at}.file_upload.${nx} should be not present, instead was ${shownValue(nested[nx])}.`)
+    value = nested.id
+    path = `${at}.file_upload.id`
+  }
+  const id = parseApiId(value)
+  if (id === null) return bad(`${path} should be a valid uuid, instead was ${shownValue(value)}.`)
+  return { ok: true, value: { id, path } }
+}
+
+function parseAttachments(raw: unknown): CommentParse<UploadClaim[]> {
+  if (raw === undefined || raw === null) return { ok: true, value: [] }
+  if (!Array.isArray(raw)) return bad(`body.attachments should be an array, instead was ${shownValue(raw)}.`)
+  if (raw.length > MAX_COMMENT_FILES) return bad(`body.attachments.length should be ≤ \`${MAX_COMMENT_FILES}\`, instead was \`${raw.length}\`.`)
+  const claims: UploadClaim[] = []
+  for (const [i, item] of raw.entries()) {
+    const parsed = parseAttachment(item, `body.attachments[${i}]`)
+    if (!parsed.ok) return parsed
+    claims.push(parsed.value)
+  }
+  // 개수 · 모양은 위에서 봤다 — 남는 거부는 겹침이다
+  if (parseCommentFileIds(claims.map((c) => c.id)) === null) return bad('body.attachments should not contain the same file upload twice.')
+  return { ok: true, value: claims }
 }
 
 /** `POST /v1/comments` 의 본문. */
@@ -145,11 +187,8 @@ export function parseCommentCreate(body: unknown): CommentParse<CommentCreate> {
     target = key === 'page_id' ? { kind: 'page', id } : { kind: 'block', id }
   }
 
-  const attachments = body.attachments
-  if (attachments !== undefined && attachments !== null) {
-    if (!Array.isArray(attachments)) return bad(`body.attachments should be an array, instead was ${shownValue(attachments)}.`)
-    if (attachments.length > 0) return bad('body.attachments — comment attachments are not supported (there is no file upload API).')
-  }
+  const attachments = parseAttachments(body.attachments)
+  if (!attachments.ok) return attachments
 
   const display = body.display_name
   if (display !== undefined && display !== null) {
@@ -162,9 +201,9 @@ export function parseCommentCreate(body: unknown): CommentParse<CommentCreate> {
     if (dx !== undefined) return bad(`body.display_name.${dx} should be not present, instead was ${shownValue(display[dx])}.`)
   }
 
-  const runs = parseRuns(body.rich_text)
+  const runs = parseRuns(body.rich_text, attachments.value.length > 0)
   if (!runs.ok) return runs
-  return { ok: true, value: { target, runs: runs.value } }
+  return { ok: true, value: { target, runs: runs.value, attachments: attachments.value } }
 }
 
 /** `PATCH /v1/comments/{id}` 의 본문 — `rich_text` 하나. */

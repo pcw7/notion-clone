@@ -142,6 +142,19 @@ try {
   }
 }`
 
+/** 댓글에 파일 붙이기(AP-1) — 파일 올리기(만들기 → 보내기) 다음에 댓글을 만든다. */
+export const COMMENT_ATTACHMENT_SAMPLE = `const upload = await notion.fileUploads.create({ mode: 'single_part', filename: '회의록.pdf' })
+await notion.fileUploads.send({
+  file_upload_id: upload.id,
+  file: { filename: '회의록.pdf', data: new Blob([bytes], { type: 'application/pdf' }) },
+})
+
+await notion.comments.create({
+  parent: { page_id: '…' },                 // 답글은 parent 대신 discussion_id
+  rich_text: [{ text: { content: '회의록입니다' } }], // 파일이 있으면 [] 도 된다
+  attachments: [{ type: 'file_upload', file_upload_id: upload.id }], // 셋까지
+})`
+
 export const PAGINATION_SAMPLE = `{
   "object": "list",
   "results": [ … ],
@@ -256,7 +269,8 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
     title: '검색 · 코멘트 · 사용자 (⑩)',
     items: [
       '검색은 제목만 찾는다(본문은 찾지 않는다) · 휴지통은 찾지 않는다 · 기본 정렬은 앱의 "가장 잘 맞는 순".',
-      '코멘트의 display_name 은 user 만 · attachments 는 빈 배열만 · markdown 은 400.',
+      '코멘트의 display_name 은 user 만 · markdown 은 400.',
+      '코멘트의 attachments 는 파일 올리기 API 로 올린 파일 셋까지 — { type: "file_upload", file_upload_id } 또는 { type: "file_upload", file_upload: { id } }. 파일이 있으면 rich_text 는 빈 배열이어도 된다 · 고치기는 rich_text 만 바꾸고 붙은 파일은 그대로다.',
       '남의 코멘트를 고치거나 지우면 403(노션은 404) · 해결된 스레드에 답하면 다시 열린다.',
       '사용자 목록은 활동 중인 멤버만(게스트 · 멈춘 사람은 빠진다).',
     ],
@@ -266,7 +280,7 @@ export const DIFFERENCES: readonly { readonly title: string; readonly items: rea
     items: [
       'single_part 만 받는다 — multi_part · external_url 은 400(파일 하나가 5MB 라 나눌 일이 없다 · 다른 사이트의 파일을 대신 받아 오지 않는다) · complete 는 늘 400.',
       '이미지 · 비디오 · 오디오(MP3 · M4A · WAV · OGG · FLAC) · PDF(application/pdf — %PDF- 로 시작해야 한다)라고 말하고(content_type) 다른 바이트를 보내면 400 — 그 밖의 형식은 내려받기 파일로 저장된다(앱의 파일 블록과 같다).',
-      '붙이기 — 이미지 · 비디오 · 오디오 · pdf · 파일 블록 · 파일 속성 · 페이지와 데이터베이스 아이콘 · 페이지 커버에 { type: "file_upload", file_upload: { id } }. 코멘트 첨부는 없다.',
+      '붙이기 — 이미지 · 비디오 · 오디오 · pdf · 파일 블록 · 파일 속성 · 페이지와 데이터베이스 아이콘 · 페이지 커버에 { type: "file_upload", file_upload: { id } } · 코멘트의 attachments 에도 붙인다(위의 "검색 · 코멘트 · 사용자").',
       '읽으면 { type: "file", file: { url, expiry_time } } — 이 앱이 서명한 1시간짜리 주소(로그인 없이 열린다 · 캐시하지 말고 다시 읽는다). 업로드 목록은 내 것만.',
     ],
   },
