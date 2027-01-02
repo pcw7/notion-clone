@@ -27,6 +27,7 @@ import {
   RollupSourceEditorLazy,
 } from './editors-lazy'
 import { expectColumn } from './column-signals'
+import { announceConvert } from './convert-notice'
 import { stepBeforeId } from './column-drag'
 import type { useScreenRouter } from './screen-router'
 import { PREFIX_RULE } from './use-add-columns'
@@ -116,10 +117,19 @@ export function columnActions({
           onConvert: async (type: string, confirmLoss: boolean) => {
             const result = await api.convertColumn(workspaceId, dataSourceId, column.propertyId, type, confirmLoss)
             if (result.ok) {
+              const { lost, filtersRemoved, undone } = result
+              announceConvert(viewId, { propertyId: column.propertyId, from: column.type, to: type, lost, filtersRemoved, undone })
               router.refresh()
               return { done: true } as const
             }
-            return result.lost !== undefined ? { lost: result.lost } : { error: result.message }
+            return result.lost !== undefined ? { lost: result.lost, undo: result.undo } : { error: result.message }
+          },
+          // 되돌릴 수 있는 앞의 바꾸기(UC-1) — 타입 고르기를 열 때 묻는다
+          loadUndo: async () => {
+            const undo = await (await import('./table-api-admin')).conversionUndo(workspaceId, dataSourceId, column.propertyId)
+            return undo === null
+              ? null
+              : { type: undo.from_type, label: (TYPE_LABEL as Record<string, string>)[undo.from_type] ?? undo.from_type, lost: undo.lost, expiresAt: undo.expires_at }
           },
         }
       : {}),

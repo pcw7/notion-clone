@@ -82,6 +82,7 @@ import { useScreenRouter as useRouter } from './screen-router'
 import { requestFilter } from './column-signals'
 import { useAddColumns } from './use-add-columns'
 import { columnActions } from './column-actions'
+import { ConvertNotice } from './convert-notice'
 import { useCellPicks } from './use-cell-picks'
 import { useRelationCell } from './use-relation-cell'
 import { useRemoteFlash } from './use-remote-flash'
@@ -2902,6 +2903,7 @@ export function DatabaseTable(props: {
         </p>
       )}
       {trashed !== null && !isRecord && <RowTrashedNotice title={trashed.title} busy={undoing} onUndo={() => void undoTrash()} onDismiss={() => setTrashed(null)} />}
+      <ConvertNotice workspaceId={workspaceId} dataSourceId={dataSourceId} viewId={viewId} columns={columns} onChanged={() => router.refresh()} />
       {/* 고른 행의 막대(MR-1) — 그룹 덩이면 바깥(`grouped-rows.tsx`)에 하나 */}
       {selectable && !sharedBar && (
         <RowBulkHost

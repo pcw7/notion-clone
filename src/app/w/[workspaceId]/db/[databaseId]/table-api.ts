@@ -745,10 +745,10 @@ export function setColumnCalculation(
   )
 }
 
-/** 타입 바꾸기의 답 — 바뀌었다 · 값이 사라지는 칸이 있어 확인이 필요하다(개수) · 실패(사람이 읽을 이유). */
+/** 타입 바꾸기의 답 — 바뀌었다 · 값이 사라지는 칸이 있어 확인이 필요하다(개수 · `undo` 는 되돌리는 길) · 실패(사람이 읽을 이유). */
 export type ConvertColumnResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly lost: number }
+  | { readonly ok: true; readonly lost: number; readonly filtersRemoved: number; readonly undone: boolean }
+  | { readonly ok: false; readonly lost: number; readonly undo: boolean }
   | { readonly ok: false; readonly lost?: undefined; readonly message: string }
 
 /**
@@ -768,9 +768,9 @@ export async function convertColumn(
       headers: JSON_HEADERS,
       body: JSON.stringify({ type, confirmLoss }),
     })
-    const body = (await res.json().catch(() => null)) as (ErrorBody & { lost?: unknown }) | null
-    if (res.ok) return { ok: true }
-    if (body?.error === 'lossy_conversion' && typeof body.lost === 'number') return { ok: false, lost: body.lost }
+    const body = (await res.json().catch(() => null)) as (ErrorBody & { lost?: unknown; undo?: unknown; filtersRemoved?: unknown; undone?: unknown }) | null
+    if (res.ok) return { ok: true, lost: Number(body?.lost ?? 0), filtersRemoved: Number(body?.filtersRemoved ?? 0), undone: body?.undone === true }
+    if (body?.error === 'lossy_conversion' && typeof body.lost === 'number') return { ok: false, lost: body.lost, undo: body.undo === true }
     return { ok: false, message: messageOf(res.status, body) }
   } catch {
     return { ok: false, message: '연결에 실패했습니다. 바뀐 내용이 저장되지 않았습니다.' }

@@ -9,7 +9,7 @@
  *   ② ★ 상태 → 선택 — 그룹이 비고 그룹 행이 사라진다 · 같은 옵션 id · 기본이 사라져 새 행은 빈 값
  *   ③ 글 → 상태 — 이름마다 할 일의 옵션 · 옵션이 하나도 없으면 기본 셋
  *   ④ ★ 필터 — 선택 ↔ 상태는 두 타입에 다 있는 연산자의 규칙을 남기고 그룹 단위만 지운다 · 글 → 상태는 모두 지운다(⑤)
- *   ⑤ 되돌아와도 SG3 — 상태 → 선택 → 상태면 옵션이 다시 모두 할 일(그룹 없는 status 옵션이 없다)
+ *   ⑤ 되돌아와도 SG3 — 상태 → 선택 → 상태는 되돌리기라 범주가 돌아온다(UC-1 · 그룹 없는 status 옵션이 없다)
  *   ⑥ ★ 타입만 바꾸고 커밋하면 DB 가 막는다(0111 · 10n-25 — 지연 제약) — 명령의 정리를 빠뜨려도 어긋난 속성이 남지 않는다
  */
 
@@ -153,14 +153,14 @@ describe('상태와 오가는 타입 변환 (10n-24)', () => {
     assert.equal(memoToStatus.filtersRemoved, 1, '글 → 상태 — 그 속성의 규칙은 지운다(⑤)')
   })
 
-  test('⑤ 되돌아와도 SG3 — 상태 → 선택 → 상태면 옵션이 다시 모두 할 일', async (t) => {
+  test('⑤ 되돌아와도 SG3 — 상태 → 선택 → 상태는 되돌리기라 범주가 돌아온다(UC-1)', async (t) => {
     if (skipReason) return t.skip(skipReason)
     const s = await setup()
     const progress = await s.add('진행', 'status')
     const ids = ((await s.prop('진행')).options ?? []).map((o) => o.id)
     unwrap(await convertProperty(s.boss.ctx, s.ds, progress, { type: 'select' }))
     unwrap(await convertProperty(s.boss.ctx, s.ds, progress, { type: 'status' }))
-    assert.deepEqual(await s.options('진행'), ['시작 전:todo', '진행 중:todo', '완료:todo'], '그룹을 기억하지 않는다')
+    assert.deepEqual(await s.options('진행'), ['시작 전:todo', '진행 중:in_progress', '완료:complete'])
     assert.deepEqual(((await s.prop('진행')).options ?? []).map((o) => o.id), ids, '같은 옵션 id')
     const loose = await query<{ n: string }>(`SELECT count(*) AS n FROM select_option WHERE property_id = $1 AND group_id IS NULL`, [progress])
     assert.equal(Number(loose[0]!.n), 0, '그룹 없는 status 옵션이 없다')

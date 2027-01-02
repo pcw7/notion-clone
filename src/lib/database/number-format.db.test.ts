@@ -106,7 +106,8 @@ describe('숫자 표시 형식 (NF-1)', () => {
 
     unwrap(await convertProperty(fx.owner.ctx, ds, valueId, { type: 'rich_text' }))
     assert.equal('format' in (await configOf(ds, '값')), false)
+    // 원래 타입으로 바꾸면 되돌리기라 형식이 돌아온다(UC-1)
     unwrap(await convertProperty(fx.owner.ctx, ds, valueId, { type: 'number' }))
-    assert.equal('format' in (await configOf(ds, '값')), false)
+    assert.equal((await configOf(ds, '값')).format, 'percent')
   })
 })

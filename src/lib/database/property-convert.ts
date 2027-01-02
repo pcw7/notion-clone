@@ -19,8 +19,14 @@
  * ──────────────────────────────────────────────────────────────────────
  *
  * 값이 있던 칸이 비게 되는 변환(`"약 3개"` → 숫자)이 하나라도 있으면 `lossy_conversion` 과 그 개수로 거부한다 — 아무것도 바꾸지 않는다.
- * 확인(`confirmLoss`)을 실어 다시 부르면 바꾼다. 노션은 묻지 않고 바꾸고 되돌릴 수 없다(03) — 되돌리기(스냅숏)는 아직 없으므로 묻는
- * 것이 지금 줄 수 있는 안전이다.
+ * 확인(`confirmLoss`)을 실어 다시 부르면 바꾼다. 노션은 묻지 않고 바꾸고 되돌릴 수 없다(03).
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 원래 타입으로 바꾸기가 곧 되돌리기다 (UC-1)
+ * ──────────────────────────────────────────────────────────────────────
+ *
+ * 바꾸기마다 옛 칸을 쌓고(`property-convert-undo.ts` · 30일 · 속성마다 셋), 맨 위의 바꾸기를 거꾸로 하는 부름이면 **푼다** — 손대지 않은
+ * 칸은 옛 값 그대로, 그 뒤에 고친 칸은 보통의 변환으로. 나중에 고친 값을 옛 값으로 덮지 않는다.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -43,6 +49,7 @@ import {
   type StatusGroupKind,
 } from './property-types.ts'
 import { canConvert, convertCell, isBlank, type ConvertibleType } from './type-conversion.ts'
+import { readTopConversion, readUndoCells, restoreCell, restoreStatusGroups, restoreViewFormats, saveConversion } from './property-convert-undo.ts'
 
 /** 한 번에 바꿀 수 있는 칸 수(정본 ⑦). 그 위는 백그라운드 잡이 필요하다(03 · 아직 없다). */
 export const MAX_CONVERT_CELLS = 10_000
@@ -62,15 +69,18 @@ export type ConvertOutcome = {
   readonly lost: number
   /** 지운 필터 규칙 수(이 속성을 가리키던 것 — 정본 ⑤ · 공유 층과 모든 사람의 개인 층 · RT-3). */
   readonly filtersRemoved: number
+  /** 앞의 바꾸기를 푼 것이다(UC-1). */
+  readonly undone: boolean
 }
 
 export type ConvertFailure = PropertyFailure | 'lossy_conversion' | 'too_large'
 
 export type ConvertResult =
   | { readonly ok: true; readonly value: ConvertOutcome }
-  | { readonly ok: false; readonly reason: ConvertFailure; readonly lost?: number; readonly currentVersion?: string }
+  /** `undo` — 되돌리는 길에서 난 손실(그 뒤에 고친 칸)이라 이번 것은 되돌릴 수 없다. */
+  | { readonly ok: false; readonly reason: ConvertFailure; readonly lost?: number; readonly undo?: boolean; readonly currentVersion?: string }
 
-const fail = (reason: ConvertFailure, extra: { lost?: number } = {}): ConvertResult => ({ ok: false, reason, ...extra })
+const fail = (reason: ConvertFailure, extra: { lost?: number; undo?: boolean } = {}): ConvertResult => ({ ok: false, reason, ...extra })
 
 export async function convertProperty(
   ctx: SessionContext,
@@ -102,10 +112,16 @@ export async function convertPropertyIn(
   if (property === null) return fail('not_found')
   // 제목은 바꿀 수도 바꿔 올 수도 없다(API 문서 명시 · P1).
   if (property.type === 'title' || input.type === 'title') return fail('title_immutable')
-  if (property.type === input.type) return { ok: true, value: { schema: await readSchema(tx, dataSourceId), converted: 0, lost: 0, filtersRemoved: 0 } } as const
-  if (!canConvert(property.type, input.type) || !isMvpPropertyType(property.type)) return fail('unsupported_type')
+  if (property.type === input.type) {
+    return { ok: true, value: { schema: await readSchema(tx, dataSourceId), converted: 0, lost: 0, filtersRemoved: 0, undone: false } } as const
+  }
+  if (!isMvpPropertyType(property.type)) return fail('unsupported_type')
   const from = property.type
-  const to: ConvertibleType = input.type
+  // ── 되돌리기(UC-1) — 맨 위의 바꾸기를 거꾸로 하는 부름인가. 바꿀 수 있는 쌍인지보다 먼저 본다(장소에서는 글로만 나가지만 되돌리기는 된다)
+  const top = await readTopConversion(tx, propertyId)
+  const undo = top !== null && top.toType === from && top.fromType === input.type ? top : null
+  if (undo === null && !canConvert(from, input.type)) return fail('unsupported_type')
+  const to = input.type as ConvertibleType
 
   // ── 칸 — 잠그고 읽는다(그사이의 셀 쓰기를 기다리게) ──
   // **표의 행 순서대로** 읽는다 — 선택으로 바꿀 때 옵션의 순서와 이름의 표기(대소문자만 다른 둘 중 어느 것)가 그 순서로 정해진다.
@@ -134,20 +150,43 @@ export async function convertPropertyIn(
 
   let converted = 0
   let lost = 0
-  const next: { pageId: string; value: CellValue }[] = []
+  /** `raw` 는 저장할 모양 — 되살린 칸은 옛 칸 그대로다. */
+  const next: { pageId: string; value: CellValue; raw: unknown }[] = []
+  const undoCells = undo === null ? null : await readUndoCells(tx, undo.id, propertyId)
+  const optionIds = new Set(nameOf.keys())
+  const restore = (pageId: string, before: unknown) => {
+    const cell = restoreCell(to, before, optionIds)
+    if (cell === null) return
+    if (!isBlank(cell.value)) converted += 1
+    next.push({ pageId, ...cell })
+  }
   for (const cell of cells) {
+    const old = undoCells?.get(cell.page_id)
+    undoCells?.delete(cell.page_id)
+    if (old?.untouched === true) {
+      restore(cell.page_id, old.before)
+      continue
+    }
     const before = readCell(from, cell.value)
     const after = convertCell(before, to, { optionName: (id) => nameOf.get(id) ?? null, optionIdFor })
     if (after.lost) lost += 1
     else if (after.value !== null && !isBlank(before)) converted += 1
-    if (after.value !== null) next.push({ pageId: cell.page_id, value: after.value })
+    if (after.value !== null) next.push({ pageId: cell.page_id, value: after.value, raw: after.value })
   }
-  if (lost > 0 && input.confirmLoss !== true) return fail('lossy_conversion', { lost })
+  // 지금 칸이 없는 행 — 그때의 결과도 "칸 없음" 이면 옛 값을 되살린다(사람이 비운 칸은 빈 채로)
+  for (const [pageId, old] of undoCells ?? []) {
+    if (old.untouched) restore(pageId, old.before)
+  }
+  if (lost > 0 && input.confirmLoss !== true) return fail('lossy_conversion', { lost, ...(undo === null ? {} : { undo: true }) })
+
+  // ── 되돌리기 정보 — 푼 것은 지우고, 아니면 고치기 **전에** 하나 쌓는다(UC-1) ──
+  if (undo !== null) await tx.query(`DELETE FROM property_conversion WHERE id = $1`, [undo.id])
+  else await saveConversion(tx, { dataSourceId, propertyId, from, to, lost, stale: top !== null && top.toType !== from, after: next.map((c) => ({ pageId: c.pageId, value: c.raw })) })
 
   // ── 쓰기 — 타입 먼저, 그다음 칸(CV1) ──
   await tx.query(
-    `UPDATE property SET type = $3::property_type, config = '{}'::jsonb, updated_at = now() WHERE id = $1 AND data_source_id = $2`,
-    [propertyId, dataSourceId, to],
+    `UPDATE property SET type = $3::property_type, config = $4::jsonb, updated_at = now() WHERE id = $1 AND data_source_id = $2`,
+    [propertyId, dataSourceId, to, JSON.stringify(undo?.fromConfig ?? {})],
   )
   // ── 날짜 표시 형식(DF-1 · 04 F-04-12 "타입 전용 설정 무효화") — 날짜에서 나가면 모든 뷰의 형식을 비운다. 그 data source 의 뷰만 본다(PK) ──
   if (from === 'date') {
@@ -158,6 +197,7 @@ export async function convertPropertyIn(
       [propertyId, dataSourceId],
     )
   }
+  if (undo?.viewFormats != null) await restoreViewFormats(tx, propertyId, undo.viewFormats)
   // ── 상태의 그룹(정본 ⑧ · 10n-24) — 타입을 바꾼 **뒤에** 한다: 그룹은 status 에만 생기고(SG4) status 옵션은 그룹이 있어야 한다(SG3) ──
   const groupIds = new Map<StatusGroupKind, string>()
   if (to === 'status') {
@@ -198,13 +238,19 @@ export async function convertPropertyIn(
         )
       }
     }
+    if (undo?.fromGroups != null) await restoreStatusGroups(tx, propertyId, undo.fromGroups, groupIds)
     // 기본 옵션은 첫 옵션(새 상태 속성 · 옵션 지우기 ④ 와 같은 규칙) — 새 행의 초깃값일 뿐 있던 행은 그대로다
     const first = await tx.queryMaybe<{ id: string }>(
       `SELECT o.id FROM select_option o JOIN status_group g ON g.id = o.group_id
         WHERE o.property_id = $1 ORDER BY g.kind, o.order_idx, o.id LIMIT 1`,
       [propertyId],
     )
-    await tx.query(`UPDATE property SET config = $2::jsonb WHERE id = $1`, [propertyId, JSON.stringify({ default_option_id: first?.id ?? null })])
+    // 되돌릴 때는 옛 기본 옵션 — 그사이 지워졌으면 첫 옵션(옛 config 에 기본이 없었으면 없는 채로)
+    const old = undo?.fromConfig.default_option_id
+    const keep = undo !== null && (typeof old !== 'string' || optionIds.has(old))
+    if (!keep) {
+      await tx.query(`UPDATE property SET config = config || $2::jsonb WHERE id = $1`, [propertyId, JSON.stringify({ default_option_id: first?.id ?? null })])
+    }
   }
   await tx.query(`DELETE FROM page_property_value WHERE property_id = $1`, [propertyId])
   if (next.length > 0) {
@@ -217,7 +263,7 @@ export async function convertPropertyIn(
       [
         propertyId,
         next.map((c) => c.pageId),
-        next.map((c) => JSON.stringify(c.value)),
+        next.map((c) => JSON.stringify(c.raw)),
         sidecars.map((s) => s.num),
         sidecars.map((s) => s.text),
         sidecars.map((s) => s.dateStart),
@@ -242,5 +288,5 @@ export async function convertPropertyIn(
   const filtersRemoved = pruned.filters
 
   await bumpSchema(tx, dataSourceId, schemaChange(ctx, 'updated', propertyId))
-  return { ok: true, value: { schema: await readSchema(tx, dataSourceId), converted, lost, filtersRemoved } } as const
+  return { ok: true, value: { schema: await readSchema(tx, dataSourceId), converted, lost, filtersRemoved, undone: undo !== null } } as const
 }

@@ -17,6 +17,20 @@ import {
   type TemplateJson,
 } from './table-api'
 
+/** 지금 되돌릴 수 있는 타입 바꾸기(UC-1) — 타입 고르기를 열 때 · 되돌리기를 누를 때 묻는다. 못 읽었거나 없으면 null. */
+export async function conversionUndo(
+  workspaceId: string,
+  dataSourceId: string,
+  propertyId: string,
+): Promise<{ readonly from_type: string; readonly lost: number; readonly expires_at: string } | null> {
+  const result = await call(
+    `${base(workspaceId)}/data-sources/${dataSourceId}/properties/${propertyId}/convert`,
+    { method: 'GET' },
+    (body) => body.undo as { from_type: string; lost: number; expires_at: string } | null,
+  )
+  return result.ok ? result.value : null
+}
+
 // ── 데이터 소스 (8e-2 · F-04-23) ──────────────────────────────────────
 
 /** 데이터 소스를 더한다 — 함께 태어난 뷰의 id 를 준다(화면이 그 탭으로 옮긴다). 이름은 서버의 기본값이다. */

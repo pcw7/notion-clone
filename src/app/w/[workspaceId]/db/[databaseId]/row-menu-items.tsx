@@ -162,26 +162,64 @@ export function RowTrashedNotice({
   readonly onDismiss: () => void
 }) {
   return (
-    <p role="status" data-testid="db-row-trashed" className="flex flex-wrap items-center gap-2 text-sm text-warning">
-      <span>{trashedRowNote(title)}</span>
+    <UndoNotice
+      testId="db-row-trashed"
+      undoTestId="db-row-undo"
+      dismissTestId="db-row-trashed-dismiss"
+      text={trashedRowNote(title)}
+      busy={busy}
+      onUndo={onUndo}
+      onDismiss={onDismiss}
+    />
+  )
+}
+
+/** 안내 한 줄 + "되돌리기" + 닫기 — 휴지통(RW-1)과 타입 바꾸기(UC-1)가 함께 쓴다. `onUndo` 가 없으면 단추 없이 알림만. */
+export function UndoNotice({
+  testId,
+  undoTestId,
+  dismissTestId,
+  text,
+  error,
+  busy,
+  undoLabel = '되돌리기',
+  onUndo,
+  onDismiss,
+}: {
+  readonly testId: string
+  readonly undoTestId: string
+  readonly dismissTestId: string
+  readonly text: string
+  readonly error?: string | null
+  readonly busy: boolean
+  readonly undoLabel?: string
+  readonly onUndo?: () => void
+  readonly onDismiss: () => void
+}) {
+  return (
+    <p role="status" data-testid={testId} className="flex flex-wrap items-center gap-2 text-sm text-warning">
+      <span>{text}</span>
+      {onUndo !== undefined && (
+        <button
+          type="button"
+          data-testid={undoTestId}
+          disabled={busy}
+          onClick={onUndo}
+          className="rounded border border-amber-300 px-2 text-xs hover:bg-amber-50 disabled:opacity-40 dark:border-amber-800 dark:hover:bg-amber-950/40"
+        >
+          {busy ? '되돌리는 중…' : undoLabel}
+        </button>
+      )}
       <button
         type="button"
-        data-testid="db-row-undo"
-        disabled={busy}
-        onClick={onUndo}
-        className="rounded border border-amber-300 px-2 text-xs hover:bg-amber-50 disabled:opacity-40 dark:border-amber-800 dark:hover:bg-amber-950/40"
-      >
-        {busy ? '되돌리는 중…' : '되돌리기'}
-      </button>
-      <button
-        type="button"
-        data-testid="db-row-trashed-dismiss"
+        data-testid={dismissTestId}
         aria-label="안내 닫기"
         onClick={onDismiss}
         className="rounded px-1 text-xs text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
       >
         ×
       </button>
+      {error && <span className="text-danger">{error}</span>}
     </p>
   )
 }

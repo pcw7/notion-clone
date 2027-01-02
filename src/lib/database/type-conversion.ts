@@ -30,6 +30,11 @@ import type { CellValue, DateValue, MvpPropertyType } from './property-types.ts'
 
 export { parseNumber }
 
+/** 타입 바꾸기를 되돌릴 수 있는 기간(일) — UC-1. 서버의 만료 시각과 화면의 글이 함께 쓴다. */
+export const CONVERSION_UNDO_DAYS = 30
+/** 속성마다 쌓아 두는 되돌리기 수 — 넘치면 가장 오래된 것부터 지운다(UC-1). */
+export const CONVERSION_UNDO_DEPTH = 3
+
 /** 서로 바꿀 수 있는 타입(정본 ② · 상태는 ⑧ — 10n-24). 제목은 바꿀 수도 바꿔 올 수도 없다 · relation · rollup · 고유 ID 는 아직. */
 export const CONVERTIBLE_TYPES = ['rich_text', 'number', 'select', 'multi_select', 'status', 'checkbox', 'date', 'place'] as const
 export type ConvertibleType = (typeof CONVERTIBLE_TYPES)[number]
