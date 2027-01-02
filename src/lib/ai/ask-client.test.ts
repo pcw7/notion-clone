@@ -160,3 +160,14 @@ test('★ ⑤ 붙인 페이지(AQ-1) — 차례마다 그때의 목록 · 다시
   assert.deepEqual(sent.mentions, ['a'])
   assert.deepEqual(outcome, { kind: 'done', truncated: false, quota: null, skippedPages: 2 })
 })
+
+test('FX-41 — 자리가 없어 뺀 수(droppedPages)를 받아 남기고 다음 차례에 비운다', async () => {
+  let s = askReducer(initialAskState, { type: 'ask', question: '요약', mentions: ['a'] })
+  s = askReducer(s, { type: 'done', seq: 1, truncated: false, quota: null, droppedPages: 2 })
+  assert.equal(s.droppedPages, 2)
+  assert.equal(askReducer(s, { type: 'retry' }).droppedPages, 0)
+  const outcome = await streamAsk('ws', { pageId: 'p', blockId: 'b', question: '요약', history: [] }, new AbortController().signal, () => undefined, async () =>
+    sseResponse('event: done\ndata: {"truncated":false,"droppedPages":1}\n\n'),
+  )
+  assert.deepEqual(outcome, { kind: 'done', truncated: false, quota: null, droppedPages: 1 })
+})

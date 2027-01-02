@@ -19,7 +19,8 @@
  *
  * 묻기(`ask` · AI-2)는 게이트를 지난 뒤 그 페이지의 원문을 읽어 서버가 프롬프트를 짓는다(`ask-context.ts` · `ask-prompt.ts`) — 읽을 수 없는
  * 페이지면 404 `not_found`(예약은 `failed`). 붙인 페이지(`mentions` · AQ-1)도 같은 읽기(`readAskPage`)로 읽는데, 볼 수 없거나 사라진 것은 404 가
- * 아니라 **빼고** 답한다 — 그 수만 `done` 의 `skippedPages` 로 알린다(0 이면 싣지 않는다 · id · 제목은 싣지 않는다).
+ * 아니라 **빼고** 답한다 — 그 수만 `done` 의 `skippedPages` 로 알린다(0 이면 싣지 않는다 · id · 제목은 싣지 않는다). 읽었지만 글자 자리가 없어
+ * 싣지 못한 것은 `droppedPages` 로 같은 꼴.
  *
  * 고치기(`edit` · AI-3)는 요청을 읽을 때 프리셋의 고정 틀로 메시지를 다 짓는다(`edit-prompt.ts` — 고른 글은 편집기의 것). 게이트가 그 페이지를
  * 고칠 수 있는지 본다 — 보기 · 코멘트 · 제안만 · 잠긴 페이지는 403 `cannot_edit`(예약하지 않는다 · 세지 않는다). 이어 쓰기(KW-1)도 같은 길이고
@@ -75,6 +76,8 @@ export async function aiCompleteResponse(
   let messages = parsed.value.messages
   const ask = parsed.value.ask
   let skippedPages = 0
+  // 읽었지만 글자 자리가 없어 싣지 못한 붙인 페이지(FX-41)
+  let droppedPages = 0
   if (ask !== null) {
     let page: AskPage | null = null
     try {
@@ -102,7 +105,10 @@ export async function aiCompleteResponse(
     }
     const extra = attached.length > 0 ? attachedPagesExtra(attached, ask.question) : undefined
     const built = buildAskMessages({ question: ask.question, history: ask.history, anchorBlockId: ask.blockId, page, extra }, config.maxInputChars)
-    if (built.ok) messages = built.messages
+    if (built.ok) {
+      messages = built.messages
+      droppedPages = attached.length - built.extraPages
+    }
   }
 
   // 이어 쓰기(KW-1) — 페이지 제목을 서버가 읽어 싣는다(게이트 뒤 · 편집기가 보낸 것을 믿지 않는다). 읽다가 실패하면 예약은 셈에서 뺀다
@@ -136,7 +142,7 @@ export async function aiCompleteResponse(
       await pumpAnswer(events, cap, answer, write)
       await finish('completed', answer.usage)
       const quota = await aiQuotaViewFor(ctx.workspaceId, clock()).catch(() => null)
-      write('done', { status: 'completed', truncated: answer.truncated, usage: answer.usage, remaining: quota?.remaining ?? null, quota, ...(skippedPages > 0 ? { skippedPages } : {}) })
+      write('done', { status: 'completed', truncated: answer.truncated, usage: answer.usage, remaining: quota?.remaining ?? null, quota, ...(skippedPages > 0 ? { skippedPages } : {}), ...(droppedPages > 0 ? { droppedPages } : {}) })
     } catch (e) {
       const failure = failureOf(e)
       if (failure.reason === 'aborted') {

@@ -607,6 +607,8 @@ export type ChatBuild =
       /** 고른 스킬을 실었는가(SK-3) · 글이 상한 · 자리 때문에 잘렸는가. */
       readonly skillUsed: boolean
       readonly skillTruncated: boolean
+      /** `@` 로 붙였는데 글자 자리가 없어 싣지 못한 페이지의 수(FX-41). */
+      readonly droppedPages: number
     }
   | { readonly ok: false; readonly error: 'input_too_long' }
 
@@ -669,7 +671,7 @@ function contextMessage(
   context: ChatContext,
   room: number,
   plan: SourcePlan = CHAT_PLAN,
-): { message: ChatMessage | null; sources: ChatSourceInput[]; images: ChatImagePart[] } {
+): { message: ChatMessage | null; sources: ChatSourceInput[]; images: ChatImagePart[]; droppedPages: number } {
   const heads = (context.scopePages ?? []).slice(0, CHAT_SCOPE_HEADS_MAX)
   // 그림(FI-3) — 이번에 붙인 것 · 글 파일과 합쳐 넷(FI-0 ⑤ 의 파일 몫)
   const pictures = (context.images ?? []).slice(0, CHAT_FILE_SOURCES_MAX)
@@ -695,9 +697,12 @@ function contextMessage(
   const wrap = head.length + SOURCES_TAIL.length
   if (entries.length === 0) {
     return space >= wrap + CHAT_NO_SOURCES.length
-      ? { message: { role: 'user', content: `${head}${CHAT_NO_SOURCES}${SOURCES_TAIL}${note}` }, sources: [], images: [] }
-      : { message: null, sources: [], images: [] }
+      ? { message: { role: 'user', content: `${head}${CHAT_NO_SOURCES}${SOURCES_TAIL}${note}` }, sources: [], images: [], droppedPages: 0 }
+      : { message: null, sources: [], images: [], droppedPages: 0 }
   }
+  // `@` 로 붙였는데 글자 자리가 없어 빠진 페이지의 수(FX-41) — 번호가 남지 않아 못 선 것(머리 · 파일이 다 쓴 것)은 세지 않는다
+  const slots = attached.slice(0, Math.max(0, plan.total - heads.length - pictures.length - files.length))
+  const droppedOf = (used: readonly ChatSourceInput[]) => slots.filter((m) => !used.some((s) => 'pageId' in s && s.pageId === m.pageId)).length
   const allowed = spreadPassages(
     entries.map((e) =>
       Math.max(1, e.kind === 'image' ? 1 : e.kind === 'file' ? filePassageCount(e.file.text, e.terms) : passageCount(e.found.page, e.terms, e.head)),
@@ -783,8 +788,8 @@ function contextMessage(
     }
     if (entry.cap === null && headPool !== null) headPool -= before - left
   }
-  if (blocks.length === 0) return { message: null, sources: [], images: [] }
-  return { message: { role: 'user', content: `${head}${blocks.join('\n\n')}${SOURCES_TAIL}${note}` }, sources, images }
+  if (blocks.length === 0) return { message: null, sources: [], images: [], droppedPages: droppedOf([]) }
+  return { message: { role: 'user', content: `${head}${blocks.join('\n\n')}${SOURCES_TAIL}${note}` }, sources, images, droppedPages: droppedOf(sources) }
 }
 
 /** 메시지를 짓는다 — 글자 합이 `maxInputChars` 안이 되게(머리말의 차례). */
@@ -833,7 +838,7 @@ export function buildChatMessages(input: ChatInput, maxInputChars: number, mode:
 
   // 범위의 글 — 그 나머지
   const contextRoom = room - historyChars
-  const { message: context, sources, images } = contextMessage(input.context, contextRoom, research ? RESEARCH_PLAN : CHAT_PLAN)
+  const { message: context, sources, images, droppedPages } = contextMessage(input.context, contextRoom, research ? RESEARCH_PLAN : CHAT_PLAN)
 
   // 남은 자리 — 더 오래된 턴(이어진 것만 · 건너뛰지 않는다) · 그림의 표지(FI-3 — 질문 메시지의 글)도 뺀다
   let leftover = contextRoom - (context?.content.length ?? 0) - images.reduce((n, image) => n + image.label.length, 0)
@@ -853,5 +858,5 @@ export function buildChatMessages(input: ChatInput, maxInputChars: number, mode:
     ...(context === null ? [] : [context]),
     asked,
   ]
-  return { ok: true, messages, sources, historyUsed: picked.length, instructionsUsed: instructions !== null, skillUsed: skill !== null, skillTruncated }
+  return { ok: true, messages, sources, historyUsed: picked.length, instructionsUsed: instructions !== null, skillUsed: skill !== null, skillTruncated, droppedPages }
 }

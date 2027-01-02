@@ -62,6 +62,6 @@ export function attachedPagesExtra(pages: readonly AskPage[], question: string):
       budget -= bodies[i]!.length
     })
     const blocks = framed.map((f, i) => `${f.open}${bodies[i]}${TAIL}`)
-    return { systemLine: ASK_ATTACHED_LINE, content: `${ASK_ATTACHED_HEAD}${blocks.join('\n')}` }
+    return { systemLine: ASK_ATTACHED_LINE, content: `${ASK_ATTACHED_HEAD}${blocks.join('\n')}`, pages: framed.length }
   }
 }
