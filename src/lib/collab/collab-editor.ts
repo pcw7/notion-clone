@@ -72,9 +72,9 @@ function surviveRemovedSelection(state: EditorState): void {
   const observe = binding._observeFunction
   binding._observeFunction = (events, transaction) => {
     const view = binding.prosemirrorView
-    // 떨어진 블록 선택(NS-1)은 바인딩이 되돌리게 두지 않는다 — 두 끝으로 글 선택을 만들어 사이의 안 고른 블록까지 덮는다. 비우면
+    // 블록 선택(이어진 범위 · 떨어진 것)은 바인딩이 되돌리게 두지 않는다 — 두 끝으로 글 선택을 만든다(NS-1 · BS-1). 비우면
     // `BlockSelection.map` 이 블록 id 로 옮기고 사라진 것만 뺀다
-    if (view !== null && isBlockSelection(view.state.selection) && view.state.selection.picked) binding.beforeTransactionSelection = null
+    if (view !== null && isBlockSelection(view.state.selection)) binding.beforeTransactionSelection = null
     if (view === null || !selectedNodeIsGone(binding)) return observe(events, transaction)
     const was = view.state.selection.from
     binding.beforeTransactionSelection = null

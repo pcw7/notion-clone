@@ -206,6 +206,12 @@ function containerPositions(doc: PmNode): Map<string, number> {
   return out
 }
 
+/** 고른 블록이 모두 사라졌을 때의 캐럿. 통째로 갈아 끼운 문서면 매핑한 자리가 문서 끝이므로 **전의 자리**에서 찾는다. */
+function nearbyCaret(doc: PmNode, mapping: Mappable, was: number): Selection {
+  const at = mapping.mapResult(was).deletedAcross ? was : mapping.map(was)
+  return Selection.near(doc.resolve(Math.min(at, doc.content.size)), 1)
+}
+
 // ── Selection ─────────────────────────────────────────────────────────
 
 /**
@@ -280,18 +286,56 @@ export class BlockSelection extends Selection {
   /**
    * 문서가 바뀌면 경계만 옮긴다. 대상 블록은 생성자가 다시 계산한다.
    *
+   * 남의 편집은 문서를 통째로 갈아 끼우므로(y-prosemirror) 위치 매핑으로는 두 경계가 모두 사라진 것처럼 보인다 — 그때는 **블록 id 로**
+   * 다시 찾는다(BS-1). 블록 한 곳을 고친 편집(내가 친 것)은 매핑을 그대로 따른다.
+   *
    * 경계가 더 이상 컨테이너를 가리키지 않으면(= 그 블록이 사라졌다) 블록 선택을
    * 포기하고 가까운 캐럿으로 떨어진다. F-01-09: *"선택 중 다른 사용자가 해당
    * 블록 삭제 → 선택 집합에서 자동 제외."*
    */
   map(doc: PmNode, mapping: Mappable): Selection {
     if (this.picked) return this.mapPicked(doc, mapping)
-    const $anchor = doc.resolve(mapping.map(this.$anchorBlock.pos))
-    const $head = doc.resolve(mapping.map(this.$headBlock.pos))
+    const before = this.$anchorBlock.node(0)
+    const anchorPos = mapping.map(this.$anchorBlock.pos)
+    const headPos = mapping.map(this.$headBlock.pos)
+    const holds = (at: number, from: number): boolean => {
+      const node = containerNodeAt(doc, at)
+      return node !== null && blockIdOf(node) === blockIdOf(before.nodeAt(from)!)
+    }
+    const kept = holds(anchorPos, this.$anchorBlock.pos) && holds(headPos, this.$headBlock.pos)
+    const swallowed = [this.$anchorBlock.pos, this.$headBlock.pos].some((pos) => mapping.mapResult(pos).deletedAcross)
+    if (!kept && swallowed) return this.mapById(doc, mapping)
+    const $anchor = doc.resolve(anchorPos)
+    const $head = doc.resolve(headPos)
     if (pointsAtContainer($anchor) && pointsAtContainer($head)) {
       return new BlockSelection($anchor, $head)
     }
     return Selection.near($head, 1)
+  }
+
+  /**
+   * 이어진 범위의 두 경계를 id 로 찾는다. 사이에 새로 생긴 블록은 범위에 든다. 한쪽 끝의 블록이 사라졌으면 남은 블록들의 범위로(방향은
+   * 지킨다), 모두 사라졌으면 가까운 캐럿.
+   */
+  private mapById(doc: PmNode, mapping: Mappable): Selection {
+    const before = this.$anchorBlock.node(0)
+    const index = containerPositions(doc)
+    const find = (pos: number): number | undefined => {
+      const id = blockIdOf(before.nodeAt(pos)!)
+      return id === '' ? undefined : index.get(id)
+    }
+    let anchor = find(this.$anchorBlock.pos)
+    let head = find(this.$headBlock.pos)
+    if (anchor === undefined || head === undefined) {
+      const left = [...this.rootPositions.map(find), anchor, head].filter((pos) => pos !== undefined)
+      if (left.length === 0) return nearbyCaret(doc, mapping, this.$anchorBlock.pos)
+      const first = left.reduce((a, b) => Math.min(a, b))
+      const last = left.reduce((a, b) => Math.max(a, b))
+      const forward = this.$anchorBlock.pos <= this.$headBlock.pos
+      anchor ??= forward ? first : last
+      head ??= forward ? last : first
+    }
+    return BlockSelection.create(doc, anchor, head)
   }
 
   /**
@@ -312,9 +356,7 @@ export class BlockSelection extends Selection {
     }
     const list = this.rootPositions.map(moved).filter((pos) => pos !== null)
     const primary = moved(this.$anchorBlock.pos)
-    if (list.length === 0) {
-      return Selection.near(doc.resolve(Math.min(mapping.map(this.$anchorBlock.pos), doc.content.size)), 1)
-    }
+    if (list.length === 0) return nearbyCaret(doc, mapping, this.$anchorBlock.pos)
     return BlockSelection.pick(doc, list, primary ?? list[list.length - 1]!)
   }
 
