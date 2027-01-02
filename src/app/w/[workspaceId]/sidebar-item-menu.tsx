@@ -247,7 +247,6 @@ export function SidebarItemMenu(props: SidebarItemMenuProps) {
                 workspaceId={workspaceId}
                 pageId={request.id}
                 kind={request.kind}
-                inMenu={false}
                 bare
                 currentParentId={view.move.currentParentId}
                 currentTeamspaceId={view.move.currentTeamspaceId}

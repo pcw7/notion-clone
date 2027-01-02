@@ -1,7 +1,7 @@
 /**
  * 멘션(`@` · `[[` · `+`) · `:` 커스텀 이모지 · 붙여넣은 주소 메뉴의 상태와, 트랜잭션마다 메뉴(슬래시 포함)를 맞추는 일 —
  * `body-editor.tsx` 에서 나눴다(HC-7). 멘션 목록의 줄과 키 조작도 여기다(WL-1) · 보이는 것은 `mention-menu-list.tsx`.
- * 슬래시 · 이모지의 키 조작과 화면은 `body-editor.tsx` 에 있다.
+ * 슬래시 · 이모지의 키 조작은 `body-editor.tsx` 에, 화면은 `body-editor-popups.tsx` 에 있다.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type RefObject, type SetStateAction } from 'react'

@@ -12,7 +12,6 @@ import { useRouter } from 'next/navigation'
 
 import { teamspaceIcon } from '../teamspace-icon'
 import { PageIconView } from '../page-icon-view'
-import { NARROW_POPOVER } from '../topbar-style'
 import { MENU_PANEL_PLACE } from './page-menu'
 import { moveConfirmTitle, moveFailureMessage, moveNeedsConfirm, movePreviewLines, type MoveKind, type MovePreviewView } from './move-messages'
 import type { MoveTargetOption, MoveTeamspaceOption } from './move-page-control'
@@ -32,7 +31,6 @@ export function MovePicker({
   workspaceId,
   pageId,
   kind,
-  inMenu,
   bare = false,
   currentParentId,
   currentTeamspaceId,
@@ -51,9 +49,7 @@ export function MovePicker({
    */
   blocks?: { readonly pick: (target: { readonly id: string; readonly title: string }) => Promise<string | null> }
   kind: MoveKind
-  /** 페이지 메뉴("···") 안인가 — 패널이 카드 자리에 선다. */
-  inMenu: boolean
-  /** 자리를 스스로 잡지 않는다 — 부르는 쪽이 이미 놓인 층 안에 둔다(사이드바 항목 메뉴 · SM-1). */
+  /** 자리를 스스로 잡지 않는다 — 부르는 쪽이 이미 놓인 층 안에 둔다(사이드바 항목 메뉴 · SM-1). 없으면 페이지 메뉴("···")의 카드 자리에 선다. */
   bare?: boolean
   currentParentId: string | null
   currentTeamspaceId: string | null
@@ -182,8 +178,7 @@ export function MovePicker({
   return (
     <div
       data-testid="move-picker"
-      // 좁은 화면에서는 화면 기준으로 선다(TI-2) — 데이터베이스 머리의 "이동" 은 왼쪽에 서서, 단추 기준이면 창의 왼쪽 절반이 화면 밖이다.
-      className={`${bare ? 'max-w-[calc(100vw-1rem)]' : inMenu ? MENU_PANEL_PLACE : `absolute right-0 z-10 mt-1 ${NARROW_POPOVER}`} w-72 popover-surface p-2`}
+      className={`${bare ? 'max-w-[calc(100vw-1rem)]' : MENU_PANEL_PLACE} w-72 popover-surface p-2`}
     >
       {pending !== null ? (
         <div data-testid="move-preview" className="flex flex-col gap-2 p-1">

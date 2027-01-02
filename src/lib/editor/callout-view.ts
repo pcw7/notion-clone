@@ -7,7 +7,7 @@
  *     button.blk-callout-icon      ← 저장된 이모지, 없으면 💡 (contenteditable=false)
  *     div.blk-text                 ← 글(contentDOM)
  *
- *   · 아이콘을 누르면(편집할 수 있을 때) 이모지 고르개를 연다 — 고르개는 편집기 밖의 오버레이다(`body-editor.tsx` · 블록 수식의 입력창과
+ *   · 아이콘을 누르면(편집할 수 있을 때) 이모지 고르개를 연다 — 고르개는 편집기 밖의 오버레이다(`body-editor-layers.tsx` · 블록 수식의 입력창과
  *     같은 까닭). 읽기 전용이면 그리기만 한다
  *   · 모양은 노션 실측(아이콘 칸 24×24 · 이모지 21.6px · 글은 아이콘 옆 — `editor.css`)
  */

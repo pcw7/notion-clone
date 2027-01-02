@@ -23,7 +23,6 @@
  */
 
 import dynamic from 'next/dynamic'
-import { TOPBAR_BUTTON } from '../topbar-style'
 import { useEffect, useState } from 'react'
 import { MENU_ROW, usePageMenu, usePageMenuOpen } from './page-menu'
 
@@ -70,7 +69,7 @@ export function MovePageControl({
 }) {
   const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState('')
-  // 페이지 메뉴("···") 안이면 줄 모양 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
+  // 페이지 메뉴("···")의 줄 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
   const menu = usePageMenu()
   const menuOpen = usePageMenuOpen()
   useEffect(() => {
@@ -85,7 +84,7 @@ export function MovePageControl({
   useEffect(() => () => menu?.hold('move', false), [menu])
 
   return (
-    <div className={menu ? '' : 'relative'}>
+    <div>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -93,9 +92,9 @@ export function MovePageControl({
         onFocus={prefetchPicker}
         aria-expanded={open}
         data-testid="move-open"
-        className={menu ? MENU_ROW : TOPBAR_BUTTON}
+        className={MENU_ROW}
       >
-        {menu ? '옮기기' : '이동'}
+        옮기기
       </button>
 
       {open && (
@@ -103,7 +102,6 @@ export function MovePageControl({
           workspaceId={workspaceId}
           pageId={pageId}
           kind={kind}
-          inMenu={menu !== null}
           currentParentId={currentParentId}
           currentTeamspaceId={currentTeamspaceId}
           currentPrivate={currentPrivate}

@@ -33,7 +33,7 @@ export type ButtonPressHost = {
 }
 
 export type ButtonViewDeps = {
-  /** 누른다 — 서버에 실행을 부탁하고 결과 한 줄을 돌려준다(편집기 밖 · `body-editor.tsx`). 물음에서 취소하면 null. */
+  /** 누른다 — 서버에 실행을 부탁하고 결과 한 줄을 돌려준다(편집기 밖 · `body-editor-deps.ts`). 물음에서 취소하면 null. */
   pressButtonBlock: (blockId: string, host: ButtonPressHost) => Promise<ButtonPressResult | null>
   /** 설정 창을 연다 — 편집기 밖의 오버레이(라벨 · 액션). */
   openButtonBlock: (blockId: string) => void

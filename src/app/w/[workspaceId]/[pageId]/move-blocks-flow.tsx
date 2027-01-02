@@ -117,7 +117,6 @@ export function MoveBlocksFlow({
             workspaceId={workspaceId}
             pageId={pageId}
             kind="page"
-            inMenu={false}
             currentParentId={null}
             currentTeamspaceId={null}
             currentPrivate={false}
