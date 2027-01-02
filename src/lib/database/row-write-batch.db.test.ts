@@ -257,7 +257,8 @@ describe('스키마 명령과 동시에', () => {
       ])
       assert.equal(reasonOf(gone), 'ok')
       assert.ok(set.ok || set.reason === 'unknown_property', reasonOf(set))
-      assert.ok(moved.ok || ['unknown_property', 'not_found', 'invalid_value'].includes(moved.reason), reasonOf(moved))
+      // 지우기가 먼저 끝났으면 그 뷰는 더는 묶인 뷰가 아니다(`not_grouped`)
+      assert.ok(moved.ok || ['not_grouped', 'unknown_property', 'not_found', 'invalid_value'].includes(moved.reason), reasonOf(moved))
     }
   })
 
