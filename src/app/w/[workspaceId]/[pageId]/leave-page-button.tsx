@@ -5,13 +5,12 @@
  *
  * 서는 조건은 서버가 정한다(`leavableSql`). 그 자리에서 한 번 더 묻는다. 나간 뒤 볼 수 없으면 워크스페이스 홈으로, 다른 권한으로 계속 볼 수
  * 있으면 그렇다고 말하고 머문다 — 화면은 그 말을 닫을 때 새로 받는다(먼저 받으면 이 단추가 말과 함께 사라진다).
- * 페이지 메뉴("···") 안이면 줄 · 패널은 카드 자리, 데이터베이스 머리에서는 단추 · 패널은 그 아래다.
+ * 페이지 · 데이터베이스의 페이지 메뉴("···") 줄이다 · 패널은 카드 자리.
  */
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
-import { NARROW_POPOVER, TOPBAR_BUTTON } from '../topbar-style'
 import { MENU_PANEL_PLACE, MENU_ROW, usePageMenu } from './page-menu'
 
 const BUTTON = 'rounded border border-neutral-300 px-2 py-1 text-xs disabled:opacity-40 dark:border-neutral-700'
@@ -70,11 +69,9 @@ export function LeavePageButton({ workspaceId, pageId }: { workspaceId: string; 
     setBusy(false)
   }
 
-  const panel = menu ? MENU_PANEL_PLACE : `absolute right-0 top-full z-40 mt-1 ${NARROW_POPOVER}`
-
   return (
-    <div className={menu ? 'flex flex-col' : 'relative'}>
-      <button type="button" data-testid="page-leave" disabled={busy} onClick={() => setState('asking')} className={menu ? MENU_ROW : TOPBAR_BUTTON}>
+    <div className="flex flex-col">
+      <button type="button" data-testid="page-leave" disabled={busy} onClick={() => setState('asking')} className={MENU_ROW}>
         이 페이지에서 나가기
       </button>
       {state !== 'idle' && (
@@ -82,10 +79,7 @@ export function LeavePageButton({ workspaceId, pageId }: { workspaceId: string; 
           data-testid="page-leave-panel"
           role="alertdialog"
           aria-label="이 페이지에서 나가기"
-          onKeyDown={(event) => {
-            if (menu === null && event.key === 'Escape' && !event.nativeEvent.isComposing) close()
-          }}
-          className={`${panel} popover-surface flex w-64 flex-col gap-2 p-3 text-xs`}
+          className={`${MENU_PANEL_PLACE} popover-surface flex w-64 flex-col gap-2 p-3 text-xs`}
         >
           <p className="whitespace-normal text-neutral-600 dark:text-neutral-300">
             {state === 'stays'

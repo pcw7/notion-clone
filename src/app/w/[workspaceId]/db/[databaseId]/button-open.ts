@@ -3,7 +3,7 @@
  *
  * 정본: 00-canonical-data-model.md §3.10 [보강 BO-1]
  *
- * 버튼 속성의 칸(`button-press.ts`)과 버튼 블록(`body-editor.tsx`)이 **이 함수 하나**를 쓴다. 서버는 "무엇을 열지"만 준다(`steps[].open`) —
+ * 버튼 속성의 칸(`button-press.ts`)과 버튼 블록(`body-editor-deps.ts`)이 **이 함수 하나**를 쓴다. 서버는 "무엇을 열지"만 준다(`steps[].open`) —
  * 실패해 되돌아간 실행 · 같은 키의 두 번째 답(`duplicate`)은 열지 않는다.
  *
  *   - 페이지 — 같은 탭에서 옮긴다(`push` — 평소의 화면 옮기기와 같은 길).

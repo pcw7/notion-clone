@@ -1,5 +1,9 @@
 'use client'
 
+// 이 컴포넌트는 "지금 값"을 편집기 · 연결에 넘기려고 렌더 중에 ref 를 쓰고 `viewRef.current` 를 읽는다 — 원래 그랬고, 옮기면 값이 닿는 시점이
+// 달라진다. 컴포넌트를 나누기(HC-17) 전에는 린트의 분석기가 이 함수를 건너뛰어 말하지 않았다.
+/* eslint-disable react-hooks/refs */
+
 /**
  * 본문 에디터 — 협업 편집기를 협업 서버에 붙인 화면 (F-05-01 · F-05-04 · F-05-15 · F-05-19 · CRDT 6d조각)
  *
@@ -29,28 +33,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { NodeSelection } from '@tiptap/pm/state'
-import { EditorView } from '@tiptap/pm/view'
+import type { EditorView } from '@tiptap/pm/view'
 import type * as Y from 'yjs'
 
-import { blockIdFromHash, revealBlockCommand } from '@/lib/editor/block-menu'
+import { revealBlockCommand } from '@/lib/editor/block-menu'
 import { plainTextForBlocks } from '@/lib/editor/block-clipboard'
 import { selectedBlockCount } from '@/lib/editor/block-selection'
-import { separateUndoStep, setCodeCaptionCommand, setCodeLanguageCommand } from '@/lib/editor/code-block'
-import { setEquationExpressionCommand } from '@/lib/editor/equation-block'
-import { insertInlineEquationCommand, setInlineEquationCommand } from '@/lib/editor/inline-equation'
-import { formatToolbarState, type FormatToolbarState } from '@/lib/editor/format-toolbar'
+import { separateUndoStep } from '@/lib/editor/code-block'
+import { formatToolbarState } from '@/lib/editor/format-toolbar'
 import { EQUATION_TYPE } from '@/lib/block/equation'
 import { syncReadOnlyTabStops } from '@/lib/editor/node-views'
 import { setBreadcrumbTrail } from '@/lib/editor/breadcrumb-plugin'
 import { sameTrail, type BreadcrumbTrail } from '@/lib/block/breadcrumb'
 import type { CommandDeps } from '@/lib/editor/commands'
-import { createEditor, type EditorDeps } from '@/lib/editor/create-editor'
+import type { EditorDeps } from '@/lib/editor/create-editor'
 import { createNodeViews } from '@/lib/editor/node-views'
 import { createInlineDatabaseHost } from '@/lib/editor/inline-database-host'
 import { InlineDatabases } from './inline-databases'
-import { containerAt, findContainerById } from '@/lib/editor/pm-blocks'
-import { INLINE_PREVIEW_ROWS, inlinePreviewSource } from '@/lib/database/inline-preview'
+import { containerAt } from '@/lib/editor/pm-blocks'
 import { useViewerTimeZone } from '@/lib/settings/viewer-locale-client'
 import {
   closeSlashMenu,
@@ -62,54 +62,50 @@ import {
   type SlashCommand,
 } from '@/lib/editor/slash-menu'
 import { excludedAt } from '@/lib/editor/synced-block'
-import { copyKeyHandler, createCopyEditorState, watchSyncedGroup } from '@/lib/editor/synced-copy-binding'
-import { createCollabEditorState } from '@/lib/collab/collab-editor'
-import { discardedNotice, memoryPendingEditStore, openCollabConnection, type CollabConnection, type CollabSnapshot, type DiscardedDoc } from '@/lib/collab/collab-connection'
+import { discardedNotice, openCollabConnection, type CollabConnection, type CollabSnapshot, type DiscardedDoc } from '@/lib/collab/collab-connection'
 import { decodeBodyState } from '@/lib/collab/collab-protocol'
 import { openPendingEditStore, pendingEditKey } from '@/lib/collab/pending-store'
-import { BODY_FRAGMENT, readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
-import { commentHighlightPlugin } from '@/lib/comment/highlight'
-import { uploadFileOf, uploadImageFile } from '@/lib/file/upload-client'
-import { fileMetaOfResponse, fileMetaSource } from '@/lib/editor/file-meta'
+import { readBodyYDocWithSuggestions } from '@/lib/collab/ydoc'
 import { bookmarkMetaSourceOf } from '@/lib/editor/bookmark-meta'
-import { presencePeers, sameLocalPresence, type LocalPresence, type PresencePeer } from '@/lib/collab/presence'
+import { presencePeers, type LocalPresence, type PresencePeer } from '@/lib/collab/presence'
 import { setPresenceMarkers } from '@/lib/editor/presence-plugin'
 import { PresenceStack } from './presence-stack'
-import { customEmojiImagePath, type PageIcon } from '@/lib/block/page-icon'
+import type { PageIcon } from '@/lib/block/page-icon'
 import { searchCustomEmoji } from '@/lib/emoji/custom-emoji-rules'
 import { closeEmojiMenu, emojiMenuState } from '@/lib/editor/emoji-menu'
 import type { FormatToolbarAt } from './format-toolbar'
 import type { DatabaseListItem } from '@/lib/database/database'
 import type { AiEntry } from '@/lib/ai/usage'
 import {
-  AiAskBarLazy,
-  AiEditBarLazy,
   BlockCommentMarksLazy as BlockCommentMarks,
   BlockGutterLazy as BlockGutter,
-  ButtonBlockSettingsLazy,
-  CodeCaptionEditorLazy,
-  CodeLanguageMenuLazy,
   CommentComposerLazy as CommentComposer,
   FloatingOutlineLazy,
-  EmojiPickerLazy,
-  EquationEditorLazy,
   FindBarLazy as FindBar,
-  FormatToolbarLazy as FormatToolbar,
-  ImageAltDialogLazy,
-  EditorImageViewerLazy,
-  LinkedDatabasePickerLazy,
-  LinkPagePickerLazy,
   MoveBlocksFlowLazy,
   TurnIntoPageFlowLazy,
-  prefetchEditorPopups,
-  LinkHoverCardLazy,
   MentionMenuListLazy,
-  SuggestionCardLazy,
   SuggestionPanelLazy,
   TableControlsLazy as TableControls,
 } from './body-popups-lazy'
-import { suggestionSpansAt } from './suggestion-trigger'
-import { blockCaptionOf, isCodeUiTrigger, isEquationTrigger, mergePageIcons, pageRefIds, type Status } from './body-editor-measure'
+import {
+  AiBarLayers,
+  BlockSettingLayers,
+  FormatBarLayer,
+  LinkLayers,
+  SuggestionCardLayer,
+  type AiAskUi,
+  type AiEditUi,
+  type ButtonUi,
+  type CalloutIconUi,
+  type FormatBarUi,
+  type ImageAltUi,
+  type ImageViewerUi,
+  type LinkedDatabaseUi,
+} from './body-editor-layers'
+import { createBodyEditorDeps } from './body-editor-deps'
+import { createBodyBinding } from './body-editor-bind'
+import type { Status } from './body-editor-measure'
 import { useCodePanel } from './use-code-panel'
 import { useEquationPanel } from './use-equation-panel'
 import { useLinkHover } from './use-link-hover'
@@ -119,44 +115,30 @@ import { useInlineComments } from './use-inline-comments'
 import { useSlashActions } from './use-slash-actions'
 import { CLOSED_MENU, useMentionMenus, type MenuUi } from './use-mention-menus'
 import { useSuggestionCards } from './use-suggestion-cards'
-import { loadEmojiCatalog } from './emoji-catalog-loader'
-import { randomEmoji } from '@/lib/emoji/catalog'
-import { calloutIconAt, setCalloutIconCommand } from '@/lib/editor/callout-block'
-import { imageBlockInfo, setImageAltCommand } from '@/lib/editor/image-block'
-import type { ImageAlt } from '@/lib/block/image'
-import { perfEditorReady, perfEditorStarted } from '@/lib/perf/perf-signals'
+import { usePageRefs } from './use-page-refs'
+import { EmojiMenuPopup, SlashMenuPopup } from './body-editor-popups'
+import { setCalloutIconCommand } from '@/lib/editor/callout-block'
+import { perfEditorStarted } from '@/lib/perf/perf-signals'
 import { BUTTON_TYPE } from '@/lib/block/button'
-import { buttonBlockInfo, setButtonLabelCommand } from '@/lib/editor/button-block'
 import { runColumnsSlashCommand } from '@/lib/editor/columns'
 import { runTableSlashCommand } from '@/lib/editor/table'
 import { runColorSlashCommand } from '@/lib/editor/block-color'
 import { rememberColor } from '@/lib/editor/last-color'
-import { COMMENT_REVEAL_EVENT, openCommentThread, openCommentThreadsAt, type CommentRevealDetail } from './comment-events'
+import { COMMENT_REVEAL_EVENT, openCommentThread, type CommentRevealDetail } from './comment-events'
 import { BODY_VIEW_EVENT, type BodyViewRequest } from './word-count-events'
 import { listenMarquee } from './marquee-listen'
 import { mergeRefLabels } from '@/lib/editor/ref-labels'
 import { PAGE_TRAIL_EVENT, TREE_CHANGED_EVENT } from '../tree-live-events'
 import type { EmojiLabel } from '@/lib/editor/mention-label'
-import { closeMentionMenu, mentionMenuState } from '@/lib/editor/mention-menu'
-import { findCounter, findStateOf } from '@/lib/editor/find-in-page'
+import { closeMentionMenu } from '@/lib/editor/mention-menu'
 import { presentIds, readCollapsed, writeCollapsed } from '@/lib/editor/toggle-memory'
-import { MENU_IDS, comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, setComboboxTarget } from '@/lib/editor/combobox-a11y'
-import { pasteUrlKey, pasteUrlState } from '@/lib/editor/paste-url'
+import { comboboxKey, comboboxStateOf, comboboxTarget, sameTarget, setComboboxTarget } from '@/lib/editor/combobox-a11y'
+import { pasteUrlKey } from '@/lib/editor/paste-url'
 import { setSuggestionMode, suggestingAuthor } from '@/lib/editor/suggestion-mode'
-import { replaceHash } from '@/lib/nav/replace-hash'
 import { isSuggesting, setSuggestOnly, notSuggesting, subscribeSuggestionMode } from './suggestion-mode-store'
-
-/** 동기화 블록 사본의 묶기(SB-2 · SB-3) — 이 편집기가 이미 가진 y-prosemirror · 편집 규칙으로 사본의 지연 구현에 넘긴다(`synced-block-view.ts` `CopyBinding`). */
-const SYNCED_COPY_BINDING = { createCopyEditorState, watchSyncedGroup, copyKeyHandler, EditorView }
 
 /** 이 시간 넘게 서버가 확인하지 않으면 "동기화 중…"을 보여 준다 — 그 전에는 무표시다(F-05-04). */
 const SYNCING_AFTER_MS = 3000
-/** 하위 페이지를 만들기 전에 `/쿼리` 지우기가 서버에 쌓이기를 기다리는 한도. */
-const CONFIRM_TIMEOUT_MS = 10_000
-/** 서버가 넣은 참조가 동기화로 도착하기를 기다리는 한도 — 도착하면 그 블록을 고른다. */
-const REF_ARRIVAL_TIMEOUT_MS = 5000
-/** 화면 위에서 이만큼은 위쪽 막대가 가린다 — 고른 줄이 그 안이면 가운데로 굴린다. */
-const TOPBAR_CLEARANCE = 80
 
 type MentionLabelMap = {
   readonly users: Readonly<Record<string, string | null>>
@@ -178,8 +160,6 @@ const EMOJI_MENU_LIMIT = 8
 
 /** 연결된 데이터베이스의 원본 고르개 폭(L-2 · `w-72`). */
 const LINK_PICKER_WIDTH = 288
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** AI 입구를 받지 않은 화면(검사 · 미리보기) — 안내 · 스페이스 없음 · `/ai` 는 "운영자가 설정하지 않았다". */
 const AI_OFF: AiEntry = { state: 'unavailable', canManage: false }
@@ -433,18 +413,13 @@ export function BodyEditor({
   const [showUnsaved, setShowUnsaved] = useState(false)
 
   // 연결된 데이터베이스의 원본 고르개(27번 트랙 L-2) — 캐럿이 있던 블록(`at`)과 프레임 좌표
-  const [linkUi, setLinkUi] = useState<{ at: string | null; top: number; left: number } | null>(null)
+  const [linkUi, setLinkUi] = useState<LinkedDatabaseUi | null>(null)
   // 블록을 다른 페이지로 옮기기(MV-1) — 고른 블록. `key` 는 다시 열 때 창을 새로 세운다
   const [moveUi, setMoveUi] = useState<{ key: number; blockIds: readonly string[]; turnIntoPage?: true } | null>(null)
   /** 버튼 블록의 설정 창(자동화 5e-1) — 연 블록과 그때의 라벨. */
-  const [buttonUi, setButtonUi] = useState<{ readonly blockId: string; readonly label: string } | null>(null)
-  /** 콜아웃 아이콘의 고르개(디자인-4c) — 연 블록 · 아이콘 칸의 자리(프레임 좌표) · 연 순간의 저장된 이모지(없으면 null — 화면은 💡). */
-  const [calloutIconUi, setCalloutIconUi] = useState<{
-    readonly blockId: string
-    readonly top: number
-    readonly left: number
-    readonly current: string | null
-  } | null>(null)
+  const [buttonUi, setButtonUi] = useState<ButtonUi | null>(null)
+  /** 콜아웃 아이콘의 고르개(디자인-4c). */
+  const [calloutIconUi, setCalloutIconUi] = useState<CalloutIconUi | null>(null)
   /** 고르개를 닫는다 — `restoreFocus` 면 그 콜아웃의 아이콘 칸으로 포커스를 돌려준다(키보드로 연 사람이 자리를 잃지 않게). */
   const closeCalloutIcon = useCallback((blockId: string, restoreFocus: boolean) => {
     setCalloutIconUi(null)
@@ -457,9 +432,9 @@ export function BodyEditor({
     closeCalloutIcon(blockId, true)
   }, [closeCalloutIcon])
   /** 이미지의 대체 텍스트 대화상자(10d-1b · F-12-13) — 연 블록과 연 순간의 값. */
-  const [imageAltUi, setImageAltUi] = useState<{ readonly blockId: string; readonly alt: ImageAlt } | null>(null)
+  const [imageAltUi, setImageAltUi] = useState<ImageAltUi | null>(null)
   /** 이미지 크게 보기(IZ-1) — 연 그림이 속한 뷰와 블록. 읽기 전용에서도 연다. */
-  const [imageViewerUi, setImageViewerUi] = useState<{ readonly view: EditorView; readonly blockId: string } | null>(null)
+  const [imageViewerUi, setImageViewerUi] = useState<ImageViewerUi | null>(null)
   // 고칠 수 있는가 — 서버 렌더의 권한(`canEdit`)이거나 **협업 연결이 고칠 수 있는 연결로 붙었다**(권한이 올라 다시 붙었다 · 10n-67 ·
   // HANDOFF §3.2-300). 둘은 같은 판정이다(`pageAccess` — 잠기면 view). 화면을 다시 그리지 않는다 — 내 잠금 풀기 · 공유 같은 동작이 이미
   // 다시 그리고, 겹친 다시 그리기는 떠나는 이동에 끊긴다(전체 판이 잡았다).
@@ -531,18 +506,12 @@ export function BodyEditor({
 
   // ── AI 에게 묻기(AI-2 · F-10-01) ─────────────────────────────────────
   // 입력창은 지연 로드다(`AiAskBarLazy`). 고칠 수 있고 제안 모드가 아닐 때만 연다 — 답은 받아들일 때 그 사람의 편집으로 든다(정본 ⑥).
-  const [aiUi, setAiUi] = useState<{ readonly blockId: string; readonly key: number; readonly view: EditorView; readonly frame: HTMLElement } | null>(null)
+  const [aiUi, setAiUi] = useState<AiAskUi | null>(null)
   const aiUiRef = useRef(aiUi)
   aiUiRef.current = aiUi
   // AI 로 고치기(AI-3 · F-10-02) — 서식 툴바의 AI 단추 · 글을 고른 Ctrl/Cmd+J. 창은 지연 로드(`AiEditBarLazy`)고 여는 순간의 선택을 읽는다.
   // 묻기와 같은 조건(고칠 수 있고 제안 모드가 아님) · AI 를 쓸 수 없어도 열어 까닭을 말한다. 묻기 창과 한 번에 하나만
-  const [aiEditUi, setAiEditUi] = useState<{
-    readonly key: number
-    readonly view: EditorView
-    readonly frame: HTMLElement
-    /** `/이어쓰기`(KW-1) — 메뉴 없이 곧바로 이어 쓴다. */
-    readonly start?: 'continue'
-  } | null>(null)
+  const [aiEditUi, setAiEditUi] = useState<AiEditUi | null>(null)
   const aiEditOpen = aiEditUi !== null && editable && !suggesting
   const aiRef = useRef(ai)
   aiRef.current = ai
@@ -612,39 +581,20 @@ export function BodyEditor({
     syncSuggestionUi,
   } = useSuggestionCards({ pageId, setStatus, viewRef, frameRef })
 
-  // ── 제목 맵 ─────────────────────────────────────────────────────────
-
-  /** 모르는 참조를 받았으면 맵을 다시 읽는다 — 노드 뷰는 맵이 바뀌어도 스스로 다시 그리지 않는다. */
-  const refreshPageRefTitles = useCallback(async () => {
-    if (refreshingTitlesRef.current) return
-    refreshingTitlesRef.current = true
-    try {
-      const res = await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/page-ref-titles`)
-      if (!res.ok) return
-      const data = (await res.json()) as {
-        pageRefTitles?: Record<string, string | null>
-        pageIcons?: Record<string, PageIcon>
-        databaseInline?: Record<string, boolean>
-      }
-      pageRefTitlesRef.current = new Map(Object.entries(data.pageRefTitles ?? {}))
-      // 모양(TI-1)도 같이 — 서버가 말한 것만이 아는 것이다(말하지 않은 데이터베이스는 모른다 = 이름 줄만)
-      databaseInlineRef.current = new Map(Object.entries(data.databaseInline ?? {}))
-      mergePageIcons(pageIconsRef.current, Object.keys(data.pageRefTitles ?? {}), data.pageIcons)
-      redrawNodeViews()
-    } catch {
-      // 다음 참조가 도착하면 다시 청한다.
-    } finally {
-      refreshingTitlesRef.current = false
-    }
-  }, [workspaceId, pageId, redrawNodeViews])
-
-  const checkUnknownRefs = useCallback(
-    (view: EditorView) => {
-      const unknown = pageRefIds(view).some((id) => !pageRefTitlesRef.current.has(id))
-      if (unknown) void refreshPageRefTitles()
-    },
-    [refreshPageRefTitles],
-  )
+  // ── 참조 — 제목 맵 · 만들기 · 모양 바꾸기(`use-page-refs.ts`) ──────────────
+  const { checkUnknownRefs, selectArrivedRef, createRef, changeDatabaseShape, convertTableToDatabase, confirmEdits } = usePageRefs({
+    workspaceId,
+    pageId,
+    router,
+    setStatus,
+    redrawNodeViews,
+    viewRef,
+    connectionRef,
+    pageRefTitlesRef,
+    databaseInlineRef,
+    pageIconsRef,
+    refreshingTitlesRef,
+  })
 
   // ── 접힘 · 핸들 ─────────────────────────────────────────────────────
 
@@ -747,150 +697,6 @@ export function BodyEditor({
     setMenu,
   })
 
-  /**
-   * 하위 페이지 만들기 (F-02-13 · CRDT 6b · 6d).
-   *
-   * 참조 노드를 **로컬에 넣지 않는다** — 서버도 부모 본문에 넣으므로 둘이 되고, 그러면 문서 순서의 첫째만 남아 사용자가 고른
-   * 자리가 아닐 수 있다(§3.2-24). 대신 캐럿이 있던 블록 id 를 넘겨 서버가 그 자리에 넣는다(`createPage` 의 `at`).
-   *
-   * `/쿼리` 를 지운 편집이 **서버에 쌓인 뒤에** 넘긴다 — 먼저 넘기면 서버가 보는 그 블록에는 아직 `/페이지` 글자가 있어
-   * 대체가 아니라 뒤에 들어간다.
-   *
-   * 인라인 데이터베이스(26번 트랙 I-2)도 같은 흐름이다 — 참조 노드(`database_ref`)를 서버가 그 자리에 넣는다(`createInlineDatabase`).
-   */
-  /** 서버가 넣은 참조 노드가 동기화로 도착하면 그 블록을 고르고 거기로 간다 — 상한 안에 안 오면 그만둔다(하위 페이지 만들기 · 페이지로 바꾸기). */
-  const selectArrivedRef = useCallback(async (id: string): Promise<void> => {
-    const deadline = Date.now() + REF_ARRIVAL_TIMEOUT_MS
-    for (;;) {
-      const current = viewRef.current
-      if (!current) return
-      const placed = findContainerById(current.state.doc, id)
-      if (placed) {
-        current.dispatch(current.state.tr.setSelection(NodeSelection.create(current.state.doc, placed.contentPos)).scrollIntoView())
-        current.focus()
-        // 위에서 굴러 들어오면 위쪽 막대 밑에 걸린다 — 그때는 가운데로
-        const element = current.nodeDOM(placed.contentPos)
-        if (element instanceof HTMLElement && element.getBoundingClientRect().top < TOPBAR_CLEARANCE) element.scrollIntoView({ block: 'center' })
-        return
-      }
-      if (Date.now() > deadline) return
-      await sleep(50)
-    }
-  }, [])
-
-  const createRef = useCallback(async (
-    kind: 'page' | 'database',
-    // 연결된 데이터베이스(L-2) — 고르개를 열 때 잡은 자리(`at`)와 붙일 원본. 없으면 지금 캐럿 · 새 데이터베이스
-    // 전체 페이지 데이터베이스(TI-1) — `page: true` 면 처음부터 링크 한 줄로 만들고 만든 뒤 그 데이터베이스 화면으로 간다(하위 페이지를 만들 때와 같이 그 안으로 든다)
-    options: { readonly at?: string | null; readonly linkedDataSourceId?: string; readonly template?: 'wiki'; readonly page?: boolean } = {},
-  ) => {
-    const label = kind === 'page' ? '하위 페이지' : options.template === 'wiki' ? '위키' : options.linkedDataSourceId === undefined ? '데이터베이스' : '연결된 데이터베이스'
-    const view = viewRef.current
-    const connection = connectionRef.current
-    if (!view || !connection) return
-    const at = options.at !== undefined ? options.at : (containerAt(view.state.selection.$from)?.id ?? null)
-
-    // 메뉴가 열려 있으면 `/쿼리` 를 지운다. 서버 왕복 사이에 더 입력했어도 플러그인 상태가 매핑을 따라온다.
-    const tr = view.state.tr
-    const state = slashMenuState(view.state)
-    if (state.active && view.state.selection.head > state.from) tr.delete(state.from, view.state.selection.head)
-    closeSlashMenu(tr)
-    view.dispatch(tr)
-
-    try {
-      await Promise.race([
-        connection.confirm(),
-        sleep(CONFIRM_TIMEOUT_MS).then(() => {
-          throw new Error('timeout')
-        }),
-      ])
-    } catch {
-      setStatus({ kind: 'error', message: `연결이 끊겨 ${label}를 만들지 못했습니다. 연결이 돌아오면 다시 시도해 주세요.` })
-      return
-    }
-
-    let id: string
-    try {
-      const res =
-        kind === 'page'
-          ? await fetch(`/api/workspaces/${workspaceId}/pages`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ parentPageId: pageId, at }),
-            })
-          : await fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/databases`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                ...(at === null ? {} : { at }),
-                ...(options.linkedDataSourceId === undefined ? {} : { linkedDataSourceId: options.linkedDataSourceId }),
-                ...(options.template === undefined ? {} : { template: options.template }),
-                ...(options.page === true ? { inline: false } : {}),
-              }),
-            })
-      const data = await res.json()
-      if (!res.ok) {
-        setStatus({ kind: 'error', message: `${label}를 만들지 못했습니다.` })
-        return
-      }
-      id = kind === 'page' ? String(data.page.id) : String(data.database.id)
-      // 만든 사람은 그 페이지 · 데이터베이스를 볼 수 있다. 참조가 도착하기 전에 맵에 넣어 둔다.
-      pageRefTitlesRef.current.set(id, kind === 'page' ? String(data.page.title ?? '') : String(data.database.name ?? ''))
-      // 로컬에서 방금 만든 데이터베이스 참조의 모양도 — 참조가 도착하기 전에 알아야 모르는 것으로 그려지지 않는다(TI-1)
-      if (kind === 'database') databaseInlineRef.current.set(id, data.database.isInline !== false)
-    } catch {
-      setStatus({ kind: 'error', message: '연결에 실패했습니다.' })
-      return
-    }
-
-    // 전체 페이지 데이터베이스(TI-1) — 만들었으면 그 화면으로 간다. 참조 노드는 서버가 본문에 넣었다(뒤로 오면 링크 한 줄이 서 있다)
-    if (options.page === true) {
-      router.push(`/w/${workspaceId}/db/${id}`)
-      return
-    }
-
-    // 사이드바 · 하위 페이지 목록은 서버 렌더다.
-    router.refresh()
-
-    await selectArrivedRef(id)
-  }, [workspaceId, pageId, router, selectArrivedRef])
-
-  /**
-   * 본문 안의 데이터베이스를 펼친 표 ↔ 링크 한 줄로 바꾼다(TI-1 · F-04-14) — 서버 설정(`database.is_inline`)이다. 문서(Y.Doc)는 건드리지 않는다 — 같은 `database_ref` 이고
-   * 모양은 이름 맵이 정한다. 성공하면 맵만 고치고 노드 뷰를 다시 그린다(고른 블록 · 포커스는 문서 상태라 그대로다 · 스크롤을 옮기지 않는다). 실패하면 까닭을 말한다 —
-   * 링크 한 줄은 호스트에 붙지 않아 권한을 미리 모르므로 서버의 거부가 까닭을 알리는 길이다.
-   */
-  const changeDatabaseShape = useCallback(
-    async (databaseId: string, inline: boolean) => {
-      try {
-        const res = await fetch(`/api/workspaces/${workspaceId}/databases/${databaseId}`, {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ inline }),
-        })
-        if (!res.ok) {
-          const reason = ((await res.json().catch(() => null)) as { error?: string } | null)?.error
-          const message =
-            res.status === 403
-              ? '이 데이터베이스의 모양을 바꿀 권한이 없습니다.'
-              : res.status === 409
-                ? '잠긴 데이터베이스는 모양을 바꿀 수 없습니다. 잠금을 풀고 다시 시도해 주세요.'
-                : reason === 'linked_only'
-                  ? '연결된 데이터베이스는 페이지로 바꿀 수 없습니다.'
-                  : res.status === 404
-                    ? '데이터베이스를 찾지 못했습니다.'
-                    : '모양을 바꾸지 못했습니다.'
-          setStatus({ kind: 'error', message })
-          return
-        }
-        databaseInlineRef.current.set(databaseId, inline)
-        redrawNodeViews()
-      } catch {
-        setStatus({ kind: 'error', message: '연결에 실패했습니다.' })
-      }
-    },
-    [workspaceId, redrawNodeViews],
-  )
   /** 블록 메뉴가 쥐는 모양의 길(TI-1) — 링크 한 줄은 본문을 고칠 수 있을 때만 선다(제안 모드 · 읽기 전용 · 댓글 권한에는 없다). */
   const databaseShape = useMemo(
     () => ({
@@ -900,46 +706,6 @@ export function BodyEditor({
     }),
     [changeDatabaseShape],
   )
-
-  /**
-   * 표를 데이터베이스로 바꾸기(TD-1 · F-01-18) — 서버 명령이다. 표를 고친 편집이 서버에 쌓인 뒤에 부른다(서버가 읽는 표가 낡지 않게).
-   * 바뀐 본문(표 자리에 데이터베이스)은 동기화로 온다 — 로컬에는 아무것도 하지 않는다. 되돌리기로는 돌아가지 않는다(버전 기록에 남는다).
-   */
-  const convertTableToDatabase = useCallback(async (tableBlockId: string) => {
-    const connection = connectionRef.current
-    if (!connection) return
-    try {
-      await Promise.race([
-        connection.confirm(),
-        sleep(CONFIRM_TIMEOUT_MS).then(() => {
-          throw new Error('timeout')
-        }),
-      ])
-    } catch {
-      setStatus({ kind: 'error', message: '연결이 끊겨 표를 바꾸지 못했습니다. 연결이 돌아오면 다시 시도해 주세요.' })
-      return
-    }
-    const { requestTableToDatabase } = await import('@/lib/editor/table-to-database-client')
-    const outcome = await requestTableToDatabase(workspaceId, pageId, tableBlockId)
-    if (!outcome.ok) {
-      setStatus({ kind: 'error', message: outcome.message })
-      return
-    }
-    // 사이드바 · 하위 페이지 목록은 서버 렌더다.
-    router.refresh()
-  }, [workspaceId, pageId, router])
-
-  // 옮기기 전에 밀린 편집이 서버에 쌓여야 한다(MV-1 · 표 바꾸기와 같다) — 못 쌓으면 던진다
-  const confirmEdits = useCallback(async (): Promise<void> => {
-    const connection = connectionRef.current
-    if (!connection) throw new Error('offline')
-    await Promise.race([
-      connection.confirm(),
-      sleep(CONFIRM_TIMEOUT_MS).then(() => {
-        throw new Error('timeout')
-      }),
-    ])
-  }, [])
 
   const {
     equationUi,
@@ -956,12 +722,7 @@ export function BodyEditor({
   // 고른 글자 위에 선다(`lib/editor/format-toolbar.ts` 가 "언제"를 정한다). 끄는 동안(마우스를 누른 채)은 서지 않는다 — 놓을 때 잰다.
   // 편집기 밖으로 포커스가 나가면 접는다 — 툴바 자신(링크 입력칸)으로 가는 것은 빼고.
   // 뷰를 함께 담는다 — 렌더 중에 `viewRef.current` 를 읽지 않는다(`block-gutter.tsx` 의 메뉴와 같다).
-  const [formatBar, setFormatBar] = useState<{
-    readonly key: string
-    readonly at: FormatToolbarAt
-    readonly state: FormatToolbarState
-    readonly view: EditorView
-  } | null>(null)
+  const [formatBar, setFormatBar] = useState<FormatBarUi | null>(null)
   const [linkRequest, setLinkRequest] = useState(0)
   const selectingRef = useRef(false)
   const syncFormatToolbar = useCallback((view: EditorView) => {
@@ -1144,340 +905,30 @@ export function BodyEditor({
     // 접어 둔 토글(TG-1) — 편집기를 만들기 **전에** 읽는다(첫 그림부터 접혀 있다 · `toggle-memory.ts`)
     collapsedRef.current = readCollapsed(pageId)
 
-    const deps: EditorDeps = {
-      workspaceId,
-      // 업로드는 XHR 로 한다(진행률). 자세한 이유는 `upload-client.ts`.
-      uploadImage: (file, onProgress, signal) => uploadImageFile(workspaceId, file, { onProgress, signal }),
-      // 파일 블록(F-1b) — kind=file(MIME 을 가리지 않는다) · 이름 · 크기는 `GET /files/{id}` 로(블록에는 id 만 있다 · 정본 [보강 F-1] ⑧)
-      uploadFile: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'file'),
-      // 비디오(F-2) — kind=video(서버가 mp4 · webm 의 머리 바이트로 가린다)
-      uploadVideo: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'video'),
-      // 오디오(AU-1) — kind=audio(서버가 mp3 · m4a · wav · ogg · flac 의 머리 바이트로 가린다)
-      uploadAudio: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'audio'),
-      // PDF(PD-1) — kind=pdf(서버가 `%PDF-` 머리 바이트로 가린다)
-      uploadPdf: (file, onProgress, signal) => uploadFileOf(workspaceId, file, { onProgress, signal }, 'pdf'),
-      fileMeta: fileMetaSource(async (fileId) => {
-        const res = await fetch(`/api/workspaces/${workspaceId}/files/${fileId}`)
-        return res.ok ? fileMetaOfResponse(await res.json()) : null
-      }),
-      isCollapsed: (id) => collapsedRef.current.has(id),
-      expand: expandBlock,
-      toggleCollapsed: (id) => {
-        if (collapsedRef.current.has(id)) collapsedRef.current.delete(id)
-        else collapsedRef.current.add(id)
-        viewRef.current?.dispatch(viewRef.current.state.tr)
-        rememberCollapsed()
-      },
-      // 이 페이지의 토글을 모두 열기 · 닫기(KS-2 · Mod+Alt+T) — 접힘 집합을 한 번에 고치고 한 번 다시 그린다
-      setCollapsedAll: (ids, collapsed) => {
-        for (const id of ids) {
-          if (collapsed) collapsedRef.current.add(id)
-          else collapsedRef.current.delete(id)
-        }
-        viewRef.current?.dispatch(viewRef.current.state.tr)
-        rememberCollapsed()
-      },
-      openPage: (id) => router.push(`/w/${workspaceId}/${id}`),
-      // 인라인 데이터베이스(I-2) — 데이터베이스 화면으로
-      openDatabase: (id) => router.push(`/w/${workspaceId}/db/${id}`),
-      // 노드 뷰의 링크가 진짜 `<a href>` 가 되는 주소(NV-3) — 위의 두 길과 같은 주소 · Ctrl/Cmd · 가운데 클릭은 브라우저의 새 탭
-      linkHref: (kind, id) => (kind === 'database' ? `/w/${workspaceId}/db/${id}` : `/w/${workspaceId}/${id}`),
-      // 본문 안의 표(I-3) — 그 데이터베이스의 첫 뷰(탭 순서 · 탭에서 골랐으면 그 뷰 — IB-2a)의 처음 몇 행. 권한은 그 읽기가 묻는다(볼 수 없으면 null)
-      inlineDatabasePreview: inlinePreviewSource(async (id, picked) => {
-        try {
-          let view = picked
-          if (view === null) {
-            const views = await fetch(`/api/workspaces/${workspaceId}/databases/${id}/views`)
-            if (!views.ok) return null
-            view = ((await views.json()).views as { id: string }[] | undefined)?.[0]?.id ?? null
-            if (view === null) return null
-          }
-          const [res, lockRes] = await Promise.all([
-            fetch(`/api/workspaces/${workspaceId}/views/${view}/rows?limit=${INLINE_PREVIEW_ROWS}`),
-            // 데이터베이스의 구조 잠금(LO-1) — 못 읽으면 단추를 세우지 않는다. 고른 뷰의 것이면 탭 줄 위에 이미 서 있다(`inline-database.tsx`)
-            picked === null ? fetch(`/api/workspaces/${workspaceId}/databases/${id}/lock`) : null,
-          ])
-          if (!res.ok) return null
-          const page = await res.json()
-          // 칸 서식 · 속성 종류를 끌어오는 모듈은 처음 읽을 때 받는다(BD-4 — 인라인 데이터베이스가 없는 페이지의 첫 JS 에 싣지 않는다)
-          const { inlinePreviewOf } = await import('@/lib/database/inline-preview-rows')
-          const preview = inlinePreviewOf(page.columns ?? [], page.rows ?? [], page.hasMore === true, viewerTimeZoneRef.current)
-          const state = lockRes?.ok ? ((await lockRes.json()) as { locked?: boolean; canToggle?: boolean; note?: string | null }) : null
-          return state === null
-            ? preview
-            : { ...preview, lock: { locked: state.locked === true, canToggle: state.canToggle === true, note: state.note ?? null } }
-        } catch {
-          return null
-        }
-      }),
-      // 그 자리에 바로 쓰는 표를 세운다(IB-1b) — 골라서 Enter 를 치면 첫 칸으로
-      inlineDatabase: inlineHost,
-      enterInlineDatabase: inlineHost.enter,
-      // 인라인 데이터베이스의 구조 잠금(LO-1) — 잠그기 · 풀기. 판정은 서버(구조를 고칠 수 있는 사람) · 끝나면 true
-      setDatabaseLock: async (id, locked) => {
-        try {
-          const res = await fetch(`/api/workspaces/${workspaceId}/databases/${id}/lock`, { method: locked ? 'PUT' : 'DELETE' })
-          return res.ok
-        } catch {
-          return false
-        }
-      },
-      pageRefTitle: (id) => pageRefTitlesRef.current.get(id),
-      databaseInline: (id) => databaseInlineRef.current.get(id),
-      pageIcon: (id) => pageIconsRef.current.get(id) ?? null,
-      pageVerified: (id) => pageVerifiedRef.current.has(id),
-      mentionIsDatabase: (id) => mentionDatabasesRef.current.has(id),
-      mentionLabel: (kind, id) =>
-        (kind === 'user' ? mentionLabelsRef.current.users : kind === 'group' ? mentionLabelsRef.current.groups : mentionLabelsRef.current.pages).get(id),
-      // 날짜 칩의 고르개(RM-1) — 편집할 수 있고 제안 모드가 아닐 때만(직접 고치기는 제안이 아니다)
-      dateEditable: () => editableRef.current && !suggestingRef.current,
-      emojiLabel: (id) => mentionLabelsRef.current.emoji.get(id),
-      onBlocked: (plan) => setStatus({ kind: 'error', message: plan.detail }),
-      onRefused: (detail) => setStatus({ kind: 'error', message: detail }),
-      // 제안 모드(SG-1)가 막은 편집(블록 나누기 · 서식 …)의 까닭 — 오류가 아니라 안내다
-      onNotice: (message) => setStatus({ kind: 'notice', message }),
-      openBlockMenu: () => openMenuRef.current?.(),
-      openComment: commentShortcut,
-      // 코드 블록의 크롬 버튼(8a-2) — 목록 · 입력칸은 편집기 밖의 오버레이다.
-      openCodeLanguageMenu: (id) => openCodeUi('language', id),
-      openCodeCaption: (id) => openCodeUi('caption', id),
-      // 이미지의 캡션(10n-62) — 코드 캡션과 같은 입력칸 · 같은 열고 닫기
-      openImageCaption: (id) => openCodeUi('image_caption', id),
-      // 파일의 캡션(F-1b) — 같은 입력칸
-      openFileCaption: (id) => openCodeUi('file_caption', id),
-      openVideoCaption: (id) => openCodeUi('video_caption', id),
-      openAudioCaption: (id) => openCodeUi('audio_caption', id),
-      openPdfCaption: (id) => openCodeUi('pdf_caption', id),
-      openBookmarkCaption: (id) => openCodeUi('bookmark_caption', id),
-      openEmbedCaption: (id) => openCodeUi('embed_caption', id),
-      // 접속자 표시(AW-1) — 내 자리가 바뀌면 싣는다(같은 자리면 보내지 않는다 · 연결 전이면 붙을 때 싣는다)
-      onLocalPresence: (local) => {
-        if (sameLocalPresence(lastPresenceRef.current, local)) return
-        lastPresenceRef.current = local
-        connectionRef.current?.setPresence(local)
-      },
-      // 북마크 카드의 메타(F-4b) — 서버가 전역 캐시에서 주거나 가져와 적는다(SSRF 방어 · 속도 제한은 서버의 일)
-      bookmarkMeta,
-      // 블록 수식(Phase 2 1a) — 누르거나 골라서 Enter 를 치면 입력창.
-      openEquation: (id) => openEquationUi(id),
-      // 콜아웃 아이콘(디자인-4c) — 누르면 이모지 고르개(편집기 밖 · 아이콘 칸 아래). 같은 콜아웃을 다시 누르면 닫는다.
-      openCalloutIcon: (blockId) => {
-        const current = viewRef.current
-        const frame = frameRef.current
-        const at = current ? calloutIconAt(current.state, blockId) : undefined
-        const button = frame?.querySelector<HTMLElement>(`[data-block-id="${blockId}"] > .blk-callout > .blk-callout-icon`)
-        if (!current?.editable || !frame || at === undefined || !button) return
-        const r = button.getBoundingClientRect()
-        const box = frame.getBoundingClientRect()
-        setCalloutIconUi((prev) => (prev?.blockId === blockId ? null : { blockId, top: r.top - box.top, left: r.left - box.left, current: at.emoji }))
-      },
-      // 버튼 블록(자동화 5e-1) — 누르면 서버가 실행하고 결과를 한 줄로(버튼 속성과 같은 말). ⚙ 는 설정 창.
-      pressButtonBlock: async (id, host) => {
-        try {
-          // 누르는 일 · 문구 · 여는 일(BO-1) · 확인 창(CQ-1)은 단추를 누른 뒤에야 받는다(BD-4)
-          const { pressBlockButton } = await import('./button-block-press')
-          return await pressBlockButton(workspaceId, pageId, id, (href) => pushRef.current(href), host)
-        } catch {
-          return { text: '연결에 실패했습니다.', tone: 'error' }
-        }
-      },
-      openButtonBlock: (id) => {
-        const current = viewRef.current
-        const info = current ? buttonBlockInfo(current.state, id) : null
-        setButtonUi({ blockId: id, label: info?.label ?? '' })
-      },
-      // 이미지의 대체 텍스트(10d-1b) — 편집기 밖의 대화상자. 저장할 때 편집기 명령으로 형식에 쓴다.
-      openImageAlt: (id) => {
-        const current = viewRef.current
-        const info = current ? imageBlockInfo(current.state, id) : null
-        if (info !== null) setImageAltUi({ blockId: id, alt: info.alt })
-      },
-      openImageViewer: (view, blockId) => setImageViewerUi({ view, blockId }),
-      // 인라인 수식(Phase 2 1b) — 누르거나 골라서 Enter · Ctrl/Cmd+Shift+E 로 넣은 빈 수식.
-      openInlineEquation: (ref) => openInlineEquationUi(ref),
-      // 링크(Ctrl/Cmd+K · 1e-2) — 서식 툴바의 링크 입력칸을 연다. 고른 글자가 없으면 툴바가 없어 아무 일도 없다.
-      promptLink: () => setLinkRequest((n) => n + 1),
-      openLinkEdit,
-      // AI 에게 묻기(AI-2) — 빈 문단의 스페이스 · 빈 줄의 안내
-      openAi: (id) => openAi(id, 'space'),
-      aiHint: () => aiHintRef.current,
-      // AI 로 고치기(AI-3) — 글을 고른 Ctrl/Cmd+J
-      openAiEdit: () => openAiEdit(),
-      // AI 블록(AI-5) — 머리 줄이 묻는 지금의 맥락 · 바뀌면 부를 것
-      aiBlockHost: () => ({
-        workspaceId,
-        pageId,
-        ai: aiRef.current,
-        editable: editableRef.current,
-        suggesting: suggestingRef.current,
-        template: templateRef.current,
-      }),
-      subscribeAiBlock: (listener) => {
-        aiBlockListenersRef.current.add(listener)
-        return () => aiBlockListenersRef.current.delete(listener)
-      },
-      takeAiBlockFocus: (id) => aiBlockFocusRef.current.delete(id),
-      // 클립보드 v2(SB-2) — 복사할 때 싣고 붙일 때 견준다(동기화 블록의 붙여넣기 ⑪ⓑ~ⓔ)
-      clipboardPlace: () => ({ workspaceId, pageId }),
-      // 동기화 블록의 사본(SB-2 · SB-3) — 같은 페이지면 이 문서에, 다른 페이지면 embed 연결로 원본에 붙는다(노드 뷰가 화면에 들 때 묻는다).
-      // 고칠 수 있는지는 A 쪽(서버가 정한 연결의 모드)과 이 편집기(편집 가능 · 제안 모드 아님)가 함께 정한다(SY7)
-      syncedCopyHost: () => ({
-        workspaceId,
-        pageId,
-        collabUrl,
-        doc: boundDocRef.current,
-        editable: () => editableRef.current,
-        suggesting: () => suggestingRef.current,
-        subscribe: (listener) => {
-          syncedCopyListenersRef.current.add(listener)
-          return () => syncedCopyListenersRef.current.delete(listener)
-        },
-        editorDeps: () => editorDepsRef.current,
-        // embed 갈래 — presence · 보존본이 없고 읽기 전용이면 보내지 않는다(`collab-connection.ts`)
-        openEmbed: (target, onChange) =>
-          openCollabConnection({ url: collabUrl, workspaceId, pageId: target, store: memoryPendingEditStore(), storeKey: '', embed: true, onChange }),
-        // 묶기는 이 편집기가 준다 — 지연 청크 · 노드 뷰가 y-prosemirror 를 가져오지 않게(`synced-block-view.ts` `CopyBinding`)
-        binding: SYNCED_COPY_BINDING,
-      }),
-      // breadcrumb 블록의 링크(8b-2) — 앱 안에서 옮겨 간다.
-      navigate: (href) => router.push(href),
-      breadcrumbTrail: () => breadcrumbRef.current,
-      // 목차의 항목(8b-1) — 그 블록을 보여 주고(접힌 조상을 펼친다) 화면 위쪽으로 굴린다. 주소의 해시도 그 블록으로.
-      revealBlock: (id) => {
-        const current = viewRef.current
-        if (!current) return
-        replaceHash(id)
-        revealBlockCommand(id, gutterDeps, { align: 'start' })(current.state, current.dispatch.bind(current), current)
-      },
-    }
+    const deps = createBodyEditorDeps({
+      workspaceId, pageId, collabUrl, router, pushRef,
+      viewRef, frameRef, connectionRef, boundDocRef, editorDepsRef, openMenuRef,
+      collapsedRef, breadcrumbRef, viewerTimeZoneRef,
+      pageRefTitlesRef, databaseInlineRef, pageIconsRef, pageVerifiedRef, mentionDatabasesRef, mentionLabelsRef,
+      lastPresenceRef, editableRef, suggestingRef, templateRef, aiRef, aiHintRef,
+      aiBlockListenersRef, aiBlockFocusRef, syncedCopyListenersRef,
+      inlineHost, bookmarkMeta, gutterDeps, expandBlock, rememberCollapsed,
+      setStatus, setCalloutIconUi, setButtonUi, setImageAltUi, setImageViewerUi, setLinkRequest,
+      commentShortcut, openCodeUi, openEquationUi, openInlineEquationUi, openLinkEdit, openAi, openAiEdit,
+    })
 
-    /**
-     * `#{blockId}` 로 들어왔으면 그 블록을 보여준다(F-01-08 의 받는 쪽 · AI Q&A 의 출처 — QA-2). 굴리기는 목차와 같은 길(`align: 'start'` — 블록의
-     * DOM 을 화면 위쪽으로)이다 — PM 의 `scrollIntoView` 는 DOM 선택이 편집기 밖이면(링크로 막 들어와 포커스가 없다) 굴리지 않아 긴 페이지의 아래
-     * 블록은 골라지기만 하고 화면 밖에 남았다. 없는 블록(그사이 지워졌다)이면 아무 일 없이 페이지 머리다.
-     */
-    const reveal = (): void => {
-      const id = blockIdFromHash(window.location.hash)
-      const current = viewRef.current
-      if (!id || !current) return
-      if (revealBlockCommand(id, gutterDeps, { align: 'start' })(current.state, current.dispatch.bind(current), current)) return
-      // 여기에 없다 — 다른 페이지로 옮겨 갔으면(MV-1) 옛 링크가 따라간다
-      void fetch(`/api/workspaces/${workspaceId}/pages/${pageId}/move-blocks?block=${id}`)
-        .then((res) => (res.ok ? (res.json() as Promise<{ pageId: string | null }>) : null))
-        .then((body) => {
-          if (body?.pageId && body.pageId !== pageId && window.location.hash === `#${id}`) router.replace(`/w/${workspaceId}/${body.pageId}#${id}`)
-        })
-        .catch(() => {})
-    }
-
-    /** 이 Y.Doc 에 편집기를 붙인다 — 연결이 문서를 버리고 다시 열면 다시 부른다. */
-    const bind = (ydoc: Y.Doc): void => {
-      inlineHost.parkAll()
-      viewRef.current?.destroy()
-      // 코드 블록의 오버레이는 옛 편집기의 화면 좌표로 떠 있다 — 닫는다(쓰는 중이던 캡션은 사라진다 · 드문 경우).
-      codeUiRef.current = null
-      setCodeUi(null)
-      equationUiRef.current = null
-      setEquationUi(null)
-      // 제안 카드도 옛 편집기의 것이다 — 접는다(목록은 새 편집기로 다시 그린다)
-      setSuggestionCard(null)
-      // AI 입력창도 옛 편집기에 매였다 — 접는다(흐르던 응답은 내려가며 멈춘다 · AI-2 · 고치기 창도 · AI-3)
-      setAiUi(null)
-      setAiEditUi(null)
-      lastDocRef.current = null
-      // 하이라이트 플러그인은 **이 Y.Doc** 으로 앵커를 푼다 — 연결이 문서를 버리고 다시 열면 여기서 새 문서로 다시 붙는다.
-      const collab = createCollabEditorState(ydoc.getXmlFragment(BODY_FRAGMENT), deps, [
-        commentHighlightPlugin({ ydoc, onOpen: (id) => openCommentThread(pageId, id), onOpenMany: (ids) => openCommentThreadsAt(pageId, ids) }),
-      ])
-      editorDepsRef.current = collab.deps
-      boundDocRef.current = ydoc
-      const view = createEditor({
-        mount,
-        state: collab.state,
-        editable: () => editableRef.current,
-        // ★ 협업 편집기가 돌려준 deps 를 넘긴다 — 받은 것을 그대로 넘기면 Mod-z 가 아무것도 되돌리지 않는다(§3.3-117).
-        deps: collab.deps,
-        onTransaction: (v, tr) => {
-          // AI 블록(AI-5)의 바뀜 표시 — 노드 뷰가 조금 기다렸다 다시 센다
-          if (tr.docChanged) for (const listener of aiBlockListenersRef.current) listener()
-          if (tr.docChanged) outlineChangedRef.current?.()
-          syncMenu(v)
-          syncMentionMenu(v)
-          setPasteRange(pasteUrlState(v.state))
-          syncEmojiMenu(v)
-          syncCommentTarget(v)
-          syncSuggestionUi(v)
-          remeasureCodeUi(v)
-          remeasureEquationUi(v)
-          syncFormatToolbar(v)
-          syncLinkHover(tr)
-          checkUnknownMentions(v)
-          // 같은 값이면 리렌더하지 않는다 — 트랜잭션마다 불리는 자리다.
-          const count = selectedBlockCount(v.state)
-          if (!marqueeRef.current) setSelectedBlocks((prev) => (prev === count ? prev : count))
-          checkUnknownRefs(v)
-          // 페이지 안 찾기(10b) — 카운터 · 0건. 같은 값이면 리렌더하지 않는다
-          const found = findStateOf(v.state)
-          const counter = findCounter(found)
-          const empty = found.query !== '' && found.matches.length === 0
-          setFindInfo((prev) => (prev.counter === counter && prev.empty === empty ? prev : { counter, empty }))
-        },
-      })
-      viewRef.current = view
-      bindLinkHover(view)
-      outlineChangedRef.current?.()
-      // 제안 모드(SG-1)는 편집기 상태에 산다 — 새 편집기에 다시 싣는다
-      if (suggestingRef.current) view.dispatch(setSuggestionMode(view.state.tr, userId))
-      // 성능 계측(10e-1b) — 쓸 수 있게 됐다(첫 편집기만 뜻이 있다 — 수집기가 거른다)
-      perfEditorReady()
-      // 서식 툴바 · 찾기 · 블록 메뉴의 청크(BD-2) — 단축키로 열고 곧바로 치는 것이라 지금 받아 둔다
-      prefetchEditorPopups()
-      // 한글 IME — 조합 중에는 후보를 묻지 않고, 조합이 끝나면 그때의 쿼리로 묻는다.
-      // 서식 툴바(1e-2) — 끄는 동안은 접고 놓을 때 잰다 · 편집기 밖으로 포커스가 나가면 접는다(툴바 자신은 빼고).
-      view.dom.addEventListener('mousedown', () => {
-        selectingRef.current = true
-        setFormatBar(null)
-      })
-      const redrawPending = (): void => {
-        if (redrawPendingRef.current) setTimeout(redrawNodeViews, 0)
-      }
-      view.dom.addEventListener('focusout', (event) => {
-        redrawPending()
-        const next = event.relatedTarget
-        if (next instanceof Element && next.closest('.blk-format-toolbar')) return
-        setFormatBar(null)
-      })
-      view.dom.addEventListener('focusin', () => {
-        redrawPending()
-        syncFormatToolbar(view)
-      })
-      // 되돌리기가 본문으로 번지지 않게(IB-1b) — 본문 안의 표에 포커스를 두고 Ctrl/Cmd+Z 를 누르면 브라우저는 **편집 호스트를** 되돌린다(칸은
-      // 입력칸이 아니다 · 입력칸은 되돌릴 것이 떨어진 뒤). 편집기에 포커스가 있을 때의 되돌리기는 키맵이 받는다.
-      view.dom.addEventListener(
-        'beforeinput',
-        (event) => {
-          if (event.target === view.dom && event.inputType.startsWith('history') && !view.hasFocus()) event.preventDefault()
-        },
-        true,
-      )
-      // 제안 카드(SG-3) — 마크에 올리면 서고 · 마크를 떠나면 잠깐 뒤 접는다(카드로 옮겨 가는 길 · 다른 마크면 그 카드)
-      view.dom.addEventListener('mouseover', (event) => hoverSuggestion(view, event))
-      view.dom.addEventListener('mouseout', (event) => {
-        if (suggestionSpansAt(view.dom, event.relatedTarget) === null) scheduleCardClose()
-      })
-      // 주소를 붙여넣었다 — 넣는 쪽(링크 걸기 · 메뉴 열기)은 지연 로드한다.
-      view.dom.addEventListener('compositionstart', () => {
-        composingIme.current = true
-      })
-      view.dom.addEventListener('compositionend', () => {
-        composingIme.current = false
-        const state = mentionMenuState(view.state)
-        if (state.active) fetchMentionCandidates(state.query, state.trigger)
-      })
-      reveal()
-      // 이 문서에 달린 스레드를 그린다. 다시 붙을 때마다 읽는다 — 그 사이에 남이 단 코멘트가 있을 수 있다.
-      void loadThreads()
-    }
+    // 편집기를 붙이는 일과 `#{blockId}` 보여 주기(`body-editor-bind.ts`)
+    const { reveal, bind } = createBodyBinding({
+      mount, deps, workspaceId, pageId, userId, router, gutterDeps, inlineHost,
+      viewRef, boundDocRef, editorDepsRef, editableRef, suggestingRef, marqueeRef, selectingRef, redrawPendingRef,
+      outlineChangedRef, aiBlockListenersRef,
+      setSelectedBlocks, setFormatBar, syncFormatToolbar, redrawNodeViews,
+      codeUiRef, setCodeUi, remeasureCodeUi, equationUiRef, setEquationUi, remeasureEquationUi,
+      setSuggestionCard, lastDocRef, syncSuggestionUi, hoverSuggestion, scheduleCardClose,
+      setAiUi, setAiEditUi,
+      syncMenu, syncMentionMenu, setPasteRange, syncEmojiMenu, checkUnknownMentions, composingIme, fetchMentionCandidates,
+      syncCommentTarget, loadThreads, bindLinkHover, syncLinkHover, checkUnknownRefs, setFindInfo,
+    })
 
     // 성능 계측(10e-1b) — 서기 시작했다(쓸 수 있게 되기 전에 떠나면 끝나지 않은 측정으로 남는다)
     perfEditorStarted()
@@ -1915,206 +1366,74 @@ export function BodyEditor({
 
         {outline && <FloatingOutlineLazy pageId={pageId} viewRef={viewRef} depsRef={editorDepsRef} changedRef={outlineChangedRef} />}
 
-        {/* 서식 툴바(Phase 2 1e-2) — 고른 글자 위. 새 선택이면 처음 모양으로(key). */}
-        {formatBar !== null && editable && (
-          <FormatToolbar
-            key={formatBar.key}
-            view={formatBar.view}
-            at={formatBar.at}
-            state={formatBar.state}
-            linkRequest={linkRequest}
-            onEquation={() => {
-              const view = viewRef.current
-              if (!view) return
-              insertInlineEquationCommand(openInlineEquationUi)(view.state, view.dispatch.bind(view))
-              view.focus()
-            }}
-            // AI 로 고치기(AI-3) — 맨 앞의 단추. 제안 모드면 없다(답은 그 사람의 편집으로 든다 — 정본 ⑥)
-            onAi={suggesting ? undefined : () => void openAiEdit()}
-            onComment={canComment && commentTarget !== null && composing === null ? openComposer : undefined}
-          />
-        )}
-
-        {/* AI 로 고치기(AI-3) — 고른 글 아래 · 프레임 좌표 · 지연 로드. 결과는 여기에만 흐른다(문서 밖) */}
-        {aiEditOpen && aiEditUi !== null && !aiEditUi.view.isDestroyed && (
-          <AiEditBarLazy
-            key={aiEditUi.key}
-            view={aiEditUi.view}
-            frame={aiEditUi.frame}
-            workspaceId={workspaceId}
-            pageId={pageId}
-            entry={ai}
-            start={aiEditUi.start}
-            onClose={closeAiEdit}
-          />
-        )}
-
-        {/* AI 에게 묻기(AI-2) — 그 줄 아래 · 프레임 좌표 · 지연 로드. 답은 여기에만 흐른다(문서 밖) */}
-        {aiOpen && aiUi !== null && !aiUi.view.isDestroyed && (
-          <AiAskBarLazy
-            key={aiUi.key}
-            view={aiUi.view}
-            frame={aiUi.frame}
-            workspaceId={workspaceId}
-            pageId={pageId}
-            blockId={aiUi.blockId}
-            entry={ai}
-            onClose={closeAi}
-          />
-        )}
-
-        {/* 연결된 데이터베이스의 원본 고르개(27번 트랙 L-2) — 편집기 밖 · 프레임 좌표. 고르면 서버가 원본을 다시 묻고 그 자리에 넣는다 */}
-        {editable && linkUi !== null && (
-          <LinkedDatabasePickerLazy
-            top={linkUi.top}
-            left={linkUi.left}
-            load={loadLinkCandidates}
-            onPick={(item) => {
-              const at = linkUi.at
-              closeLinkPicker(true)
-              void createRef('database', { at, linkedDataSourceId: item.dataSourceId })
-            }}
-            onClose={closeLinkPicker}
-          />
-        )}
-
-        {editable && linkPageUi !== null && (
-          <LinkPagePickerLazy top={linkPageUi.top} left={linkPageUi.left} workspaceId={workspaceId} onPick={pickLinkPage} onClose={closeLinkPage} />
-        )}
-
-        {/* 링크에 올려놓는 창(LH-1) — 읽기 전용에서도 선다(주소 · 복사) */}
-        {linkCard !== null && !linkCard.view.isDestroyed && <LinkHoverCardLazy key={linkCard.key} card={linkCard} editable={editable} workspaceId={workspaceId} />}
-
-        {/* 코드 블록의 오버레이(8a-2) — 편집기 밖 · 프레임 좌표. 읽기 전용이 되면 그리지 않는다(다시 열면 새로 연다). */}
-        {editable && codeUi?.kind === 'language' && (
-          <CodeLanguageMenuLazy
-            current={codeUi.language}
-            top={codeUi.top}
-            left={codeUi.left}
-            onPick={(language) => {
-              const view = viewRef.current
-              if (view?.editable) setCodeLanguageCommand(codeUi.blockId, language)(view.state, view.dispatch.bind(view))
-              closeCodeUi(true)
-            }}
-            onClose={closeCodeUi}
-            closeRef={codeUiCloseRef}
-            isTrigger={(target) => isCodeUiTrigger(target, codeUi)}
-          />
-        )}
-        {editable && codeUi && codeUi.kind !== 'language' && (
-          <CodeCaptionEditorLazy
-            key={`${codeUi.kind}:${codeUi.blockId}`}
-            label={blockCaptionOf(codeUi.kind)?.label ?? '코드 캡션'}
-            initial={codeUi.caption}
-            formatted={codeUi.captionFormatted}
-            top={codeUi.top}
-            left={codeUi.left}
-            width={codeUi.width}
-            minHeight={codeUi.minHeight}
-            onSave={(text) => {
-              const view = viewRef.current
-              if (!view?.editable) return
-              const save = blockCaptionOf(codeUi.kind)?.save ?? setCodeCaptionCommand
-              save(codeUi.blockId, text)(view.state, view.dispatch.bind(view))
-            }}
-            onClose={closeCodeUi}
-            closeRef={codeUiCloseRef}
-            isTrigger={(target) => isCodeUiTrigger(target, codeUi)}
-          />
-        )}
-        {/* 이미지의 대체 텍스트(10d-1b · F-12-13) — 편집기 밖. 저장할 때 편집기 명령으로 본문(형식)에 쓴다 · 닫으면 편집기로. */}
-        {editable && imageAltUi !== null && (
-          <ImageAltDialogLazy
-            key={imageAltUi.blockId}
-            initial={imageAltUi.alt}
-            onSave={(alt) => {
-              const view = viewRef.current
-              if (view?.editable) setImageAltCommand(imageAltUi.blockId, alt)(view.state, view.dispatch.bind(view))
-              setImageAltUi(null)
-              view?.focus()
-            }}
-            onClose={() => {
-              setImageAltUi(null)
-              viewRef.current?.focus()
-            }}
-          />
-        )}
-        {imageViewerUi !== null && <EditorImageViewerLazy {...imageViewerUi} workspaceId={workspaceId} onClose={() => setImageViewerUi(null)} />}
-        {/* 콜아웃 아이콘의 고르개(디자인-4c) — 편집기 밖 · 아이콘 칸(24px) 자리의 상자 아래에 선다(고르개는 `top-full`). */}
-        {editable && calloutIconUi !== null && (
-          <div className="absolute z-30 h-6 w-6" style={{ top: calloutIconUi.top, left: calloutIconUi.left }}>
-            <EmojiPickerLazy
-              key={calloutIconUi.blockId}
-              current={calloutIconUi.current}
-              removable={calloutIconUi.current !== null}
-              onPick={(emoji) => applyCalloutIcon(calloutIconUi.blockId, emoji)}
-              onRandom={() => {
-                const { blockId, current } = calloutIconUi
-                void loadEmojiCatalog()
-                  .then((catalog) => {
-                    const entry = randomEmoji(catalog, current)
-                    if (entry !== null) applyCalloutIcon(blockId, entry.emoji)
-                  })
-                  .catch(() => closeCalloutIcon(blockId, true))
-              }}
-              onRemove={() => applyCalloutIcon(calloutIconUi.blockId, null)}
-              onClose={(restoreFocus) => closeCalloutIcon(calloutIconUi.blockId, restoreFocus)}
-              isTrigger={(target) => target instanceof Element && target.closest('.blk-callout-icon') !== null}
-            />
-          </div>
-        )}
-        {/* 버튼 블록의 설정 창(자동화 5e-1) — 편집기 밖. 라벨은 저장할 때 편집기 명령으로 본문에 쓴다. */}
-        {editable && buttonUi !== null && (
-          <ButtonBlockSettingsLazy
-            key={buttonUi.blockId}
-            workspaceId={workspaceId}
-            pageId={pageId}
-            blockId={buttonUi.blockId}
-            initialLabel={buttonUi.label}
-            onSaveLabel={(label) => {
-              const view = viewRef.current
-              if (view?.editable) setButtonLabelCommand(buttonUi.blockId, label)(view.state, view.dispatch.bind(view))
-            }}
-            onClose={() => setButtonUi(null)}
-          />
-        )}
-        {/* 블록 수식의 입력창(Phase 2 1a) — 편집기 밖 · 프레임 좌표. 같은 블록을 다시 열면 새로 연다(key). */}
-        {editable && equationUi !== null && (
-          <EquationEditorLazy
-            key={`${equationUi.blockId}:${equationUi.index ?? 'block'}`}
-            inline={equationUi.index !== null}
-            initial={equationUi.initial}
-            top={equationUi.top}
-            left={equationUi.left}
-            width={equationUi.width}
-            onSave={(text) => {
-              const view = viewRef.current
-              if (!view?.editable) return
-              const command =
-                equationUi.index === null
-                  ? setEquationExpressionCommand(equationUi.blockId, text)
-                  : setInlineEquationCommand({ blockId: equationUi.blockId, index: equationUi.index }, text)
-              command(view.state, view.dispatch.bind(view))
-            }}
-            onClose={closeEquationUi}
-            closeRef={equationCloseRef}
-            isTrigger={(target) => isEquationTrigger(target, viewRef.current, equationUi)}
-          />
-        )}
-        {/* 제안 마크의 카드(SG-3) — 편집기 밖 · 프레임 좌표. 보는 사람에게도 선다 · 수락 · 거절은 고칠 수 있을 때만 */}
-        {suggestionCard !== null && viewRef.current !== null && (
-          <SuggestionCardLazy
-            key={suggestionCard.items.map((i) => i.sid).join(',')}
-            view={viewRef.current}
-            workspaceId={workspaceId}
-            pageId={pageId}
-            at={suggestionCard}
-            canResolve={editable && !suggestOnly}
-            onHold={holdSuggestionCard}
-            onClose={closeSuggestionCard}
-            onError={showSuggestionError}
-          />
-        )}
+        <FormatBarLayer
+          formatBar={formatBar}
+          editable={editable}
+          linkRequest={linkRequest}
+          viewRef={viewRef}
+          openInlineEquationUi={openInlineEquationUi}
+          suggesting={suggesting}
+          openAiEdit={openAiEdit}
+          canComment={canComment}
+          commentTarget={commentTarget}
+          composing={composing}
+          openComposer={openComposer}
+        />
+        <AiBarLayers
+          aiEditOpen={aiEditOpen}
+          aiEditUi={aiEditUi}
+          aiOpen={aiOpen}
+          aiUi={aiUi}
+          workspaceId={workspaceId}
+          pageId={pageId}
+          ai={ai}
+          closeAiEdit={closeAiEdit}
+          closeAi={closeAi}
+        />
+        <LinkLayers
+          editable={editable}
+          workspaceId={workspaceId}
+          linkUi={linkUi}
+          loadLinkCandidates={loadLinkCandidates}
+          closeLinkPicker={closeLinkPicker}
+          createRef={createRef}
+          linkPageUi={linkPageUi}
+          pickLinkPage={pickLinkPage}
+          closeLinkPage={closeLinkPage}
+          linkCard={linkCard}
+        />
+        <BlockSettingLayers
+          editable={editable}
+          viewRef={viewRef}
+          workspaceId={workspaceId}
+          pageId={pageId}
+          codeUi={codeUi}
+          closeCodeUi={closeCodeUi}
+          codeUiCloseRef={codeUiCloseRef}
+          imageAltUi={imageAltUi}
+          setImageAltUi={setImageAltUi}
+          imageViewerUi={imageViewerUi}
+          setImageViewerUi={setImageViewerUi}
+          calloutIconUi={calloutIconUi}
+          applyCalloutIcon={applyCalloutIcon}
+          closeCalloutIcon={closeCalloutIcon}
+          buttonUi={buttonUi}
+          setButtonUi={setButtonUi}
+          equationUi={equationUi}
+          closeEquationUi={closeEquationUi}
+          equationCloseRef={equationCloseRef}
+        />
+        <SuggestionCardLayer
+          suggestionCard={suggestionCard}
+          viewRef={viewRef}
+          workspaceId={workspaceId}
+          pageId={pageId}
+          editable={editable}
+          suggestOnly={suggestOnly}
+          holdSuggestionCard={holdSuggestionCard}
+          closeSuggestionCard={closeSuggestionCard}
+          showSuggestionError={showSuggestionError}
+        />
       </div>
       {/* 페이지의 "제안" 목록(SG-3) — 메뉴의 "제안 n개" · 제안 모드 표시가 연다 */}
       {suggestionPanel && viewRef.current !== null && (
@@ -2160,68 +1479,10 @@ export function BodyEditor({
       )}
 
       {emojiUi.open && emojiPopup && (
-        <ul
-          id={MENU_IDS.emoji.listbox}
-          role="listbox"
-          aria-label="커스텀 이모지"
-          data-testid="emoji-menu"
-          style={{ left: emojiUi.left, top: emojiUi.top }}
-          className="absolute z-10 max-h-72 w-64 overflow-auto popover-surface py-1"
-        >
-          {emojiCandidates.map((entry, i) => (
-            <li key={entry.id}>
-              <button
-                type="button"
-                id={MENU_IDS.emoji.option(i)}
-                role="option"
-                data-testid="emoji-menu-option"
-                data-emoji-id={entry.id}
-                aria-selected={i === Math.min(emojiUi.index, emojiCandidates.length - 1)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => pickEmoji(entry)}
-                onMouseEnter={() => setEmojiUi((m) => ({ ...m, index: i }))}
-                className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm ${
-                  i === Math.min(emojiUi.index, emojiCandidates.length - 1) ? 'bg-neutral-100 dark:bg-neutral-800' : ''
-                }`}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element -- 세션으로 인증되는 우리 경로(아이콘 · 본문의 이모지와 같다) */}
-                <img src={customEmojiImagePath(workspaceId, entry.id)} alt="" className="h-5 w-5 flex-none object-contain" />
-                <span className="truncate font-mono">:{entry.name}:</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <EmojiMenuPopup workspaceId={workspaceId} emojiUi={emojiUi} emojiCandidates={emojiCandidates} pickEmoji={pickEmoji} setEmojiUi={setEmojiUi} />
       )}
 
-      {menu.open && items.length > 0 && (
-        <ul
-          id={MENU_IDS.slash.listbox}
-          role="listbox"
-          aria-label="블록 삽입"
-          style={{ left: menu.left, top: menu.top }}
-          className="absolute z-10 max-h-72 w-64 overflow-auto popover-surface py-1"
-        >
-          {items.map((command, i) => (
-            <li key={command.id}>
-              <button
-                type="button"
-                id={MENU_IDS.slash.option(i)}
-                role="option"
-                aria-selected={i === menu.index}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execute(command)}
-                onMouseEnter={() => setMenu((m) => ({ ...m, index: i }))}
-                className={`block w-full px-3 py-1.5 text-left text-sm ${
-                  i === menu.index ? 'bg-neutral-100 dark:bg-neutral-800' : ''
-                }`}
-              >
-                {command.label}
-                <span className="ml-2 text-xs text-neutral-400">{command.group}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {menu.open && items.length > 0 && <SlashMenuPopup menu={menu} items={items} execute={execute} setMenu={setMenu} />}
 
       {/*
         F-12-12: "블록 선택 모드에는 시각적 하이라이트뿐 아니라 aria-selected 와

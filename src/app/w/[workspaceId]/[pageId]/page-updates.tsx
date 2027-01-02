@@ -20,7 +20,6 @@
  */
 
 import dynamic from 'next/dynamic'
-import { TOPBAR_BUTTON } from '../topbar-style'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MENU_ROW, usePageMenu, usePageMenuOpen } from './page-menu'
 
@@ -45,7 +44,7 @@ export function PageUpdatesButton({
 }) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
-  // 페이지 메뉴("···") 안이면 줄 모양 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
+  // 페이지 메뉴("···")의 줄 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
   const menu = usePageMenu()
   const menuOpen = usePageMenuOpen()
   useEffect(() => {
@@ -66,7 +65,7 @@ export function PageUpdatesButton({
   }, [menu])
 
   return (
-    <div className={menu ? '' : 'relative'}>
+    <div>
       <button
         ref={triggerRef}
         type="button"
@@ -82,13 +81,13 @@ export function PageUpdatesButton({
         }}
         onPointerEnter={prefetchPanel}
         onFocus={prefetchPanel}
-        className={menu ? MENU_ROW : TOPBAR_BUTTON}
+        className={MENU_ROW}
       >
         {TITLE}
       </button>
 
       {open && (
-        <PageUpdatesPanel workspaceId={workspaceId} pageId={pageId} analytics={analytics} inMenu={menu !== null} onClose={close} />
+        <PageUpdatesPanel workspaceId={workspaceId} pageId={pageId} analytics={analytics} onClose={close} />
       )}
     </div>
   )

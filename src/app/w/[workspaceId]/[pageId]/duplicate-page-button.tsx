@@ -10,7 +10,6 @@
  * 그 이유가 여기 뜬다.
  */
 
-import { TOPBAR_BUTTON } from '../topbar-style'
 import { startTransition, useEffect, useState } from 'react'
 import { MENU_PANEL_PLACE, MENU_ROW, usePageMenu } from './page-menu'
 import { usePageCommand } from '../page-commands'
@@ -31,7 +30,7 @@ export function DuplicatePageButton({ workspaceId, pageId, row = false }: { work
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<{ readonly pageId: string; readonly note: DuplicateNote } | null>(null)
-  // 페이지 메뉴("···") 안이면 줄 모양 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
+  // 페이지 메뉴("···")의 줄 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
   const menu = usePageMenu()
   useEffect(() => menu?.register('duplicate', () => {
     setDone(null)
@@ -70,18 +69,18 @@ export function DuplicatePageButton({ workspaceId, pageId, row = false }: { work
   }
 
   return (
-    <div className={menu ? 'flex flex-col' : 'flex flex-col items-end gap-1'}>
+    <div className="flex flex-col">
       <button
         type="button"
         onClick={() => void duplicate()}
         disabled={busy}
         data-testid={row ? 'row-duplicate' : 'page-duplicate'}
-        className={menu ? MENU_ROW : TOPBAR_BUTTON}
+        className={MENU_ROW}
       >
         {busy ? '복제 중…' : '복제'}
       </button>
       {done?.note.text && (
-        <p role="status" data-testid="page-duplicate-note" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-neutral-600 dark:text-neutral-300` : 'max-w-64 text-right text-xs text-neutral-500'}>
+        <p role="status" data-testid="page-duplicate-note" className={`${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-neutral-600 dark:text-neutral-300`}>
           {done.note.text}{' '}
           <button
             type="button"
@@ -94,7 +93,7 @@ export function DuplicatePageButton({ workspaceId, pageId, row = false }: { work
         </p>
       )}
       {error && (
-        <p role="alert" data-testid="page-duplicate-error" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger` : 'max-w-64 text-right text-xs text-danger'}>
+        <p role="alert" data-testid="page-duplicate-error" className={`${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger`}>
           {error}
         </p>
       )}

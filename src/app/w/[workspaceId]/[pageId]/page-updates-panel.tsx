@@ -70,14 +70,11 @@ export function PageUpdatesPanel({
   workspaceId,
   pageId,
   analytics,
-  inMenu,
   onClose,
 }: {
   workspaceId: string
   pageId: string
   analytics: boolean
-  /** 페이지 메뉴("···") 안인가 — 패널이 카드 자리에 선다. */
-  inMenu: boolean
   /** Esc · 단추로 닫는다(포커스를 단추로 돌리는 것까지 단추 쪽이 한다). */
   onClose(): void
 }) {
@@ -204,7 +201,7 @@ export function PageUpdatesPanel({
       data-tab={tab}
       // 좁은 화면(md 미만)에서는 상단 바의 단추 묶음이 둘째 줄 왼쪽으로 감겨 "···" 기준의 오른쪽 맞춤이 화면 왼쪽 밖으로 나간다 —
       // 그때는 화면 기준으로 양옆 12px 에 고정한다(그래프 · 목록이 폭을 다 쓴다)
-      className={`${inMenu ? MENU_PANEL_PLACE : 'absolute right-0 z-20 mt-2'} flex max-h-[32rem] w-80 flex-col gap-2 overflow-y-auto popover-surface p-4 max-md:fixed max-md:inset-x-3 max-md:top-14 max-md:w-auto max-md:max-h-[calc(100dvh-4.5rem)]`}
+      className={`${MENU_PANEL_PLACE} flex max-h-[32rem] w-80 flex-col gap-2 overflow-y-auto popover-surface p-4 max-md:fixed max-md:inset-x-3 max-md:top-14 max-md:w-auto max-md:max-h-[calc(100dvh-4.5rem)]`}
     >
       {analytics ? (
         <div role="tablist" aria-label={TITLE} onKeyDown={onTabKey} className="-mx-1 flex gap-1">

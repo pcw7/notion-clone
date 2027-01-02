@@ -11,7 +11,6 @@
  * 된다. 그래서 여기서는 서버 렌더(잠금 표시 · 배너)만 다시 받는다. 데이터베이스의 구조는 협업 연결이 아니라 요청으로 고친다.
  */
 
-import { TOPBAR_BUTTON } from '../topbar-style'
 import { useEffect, useState } from 'react'
 import { MENU_PANEL_PLACE, MENU_ROW, usePageMenu } from './page-menu'
 import { usePageCommand } from '../page-commands'
@@ -25,7 +24,7 @@ export function LockButton({
   locked,
   canToggle,
   hint,
-  part = 'both',
+  part,
   commandPageId,
   note = null,
 }: {
@@ -35,8 +34,8 @@ export function LockButton({
   canToggle: boolean
   /** "잠김"에 걸어 두는 설명 — 무엇이 막히는가. */
   hint: string
-  /** 무엇을 그리나(디자인-2b) — 상단 바의 "잠김" 표시(`badge`) · 페이지 메뉴의 단추(`toggle`) · 둘 다(데이터베이스 화면). */
-  part?: 'badge' | 'toggle' | 'both'
+  /** 무엇을 그리나(디자인-2b) — 머리의 "잠김" 표시(`badge`) · 페이지 메뉴의 단추(`toggle`). */
+  part: 'badge' | 'toggle'
   /** 커맨드 팔레트에 잠그기 · 풀기를 세울 페이지(CP-2) — 페이지 메뉴의 단추가 넘긴다(바꿀 수 있을 때만). 없으면 세우지 않는다. */
   commandPageId?: string
   /**
@@ -48,7 +47,7 @@ export function LockButton({
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // 페이지 메뉴("···") 안이면 줄 모양 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
+  // 페이지 메뉴("···") 안(`toggle`)이면 줄 모양 · 패널은 카드 자리 · 머리(`badge`)는 메뉴 밖이다(디자인-2b · `page-menu.tsx`)
   const menu = usePageMenu()
   useEffect(() => menu?.register('lock', () => {
     setError(null)
@@ -96,24 +95,24 @@ export function LockButton({
         </span>
       )}
       {locked && part === 'toggle' && note !== null && (
-        <span data-testid="page-lock-note-menu" className={menu ? 'px-2 pb-1 text-xs text-neutral-500' : 'text-xs text-neutral-500'}>
+        <span data-testid="page-lock-note-menu" className="px-2 pb-1 text-xs text-neutral-500">
           {note}
         </span>
       )}
-      {canToggle && part !== 'badge' && (
+      {canToggle && part === 'toggle' && (
         <button
           type="button"
           data-testid="page-lock-toggle"
           aria-pressed={locked}
           disabled={busy}
           onClick={() => void toggle()}
-          className={menu ? MENU_ROW : TOPBAR_BUTTON}
+          className={MENU_ROW}
         >
           {locked ? '잠금 풀기' : '잠그기'}
         </button>
       )}
       {error !== null && (
-        <span role="alert" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger` : 'text-xs text-danger'}>
+        <span role="alert" className={`${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger`}>
           {error}
         </span>
       )}

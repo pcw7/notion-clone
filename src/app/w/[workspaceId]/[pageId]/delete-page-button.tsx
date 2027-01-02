@@ -8,7 +8,6 @@
  * 먼저 알려준다(그건 사용자가 모르고 있을 수 있는 정보다).
  */
 
-import { TOPBAR_BUTTON } from '../topbar-style'
 import { useEffect, useState } from 'react'
 import { MENU_PANEL_PLACE, MENU_ROW, usePageMenu } from './page-menu'
 import { usePageCommand } from '../page-commands'
@@ -39,7 +38,7 @@ export function DeletePageButton({
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // 페이지 메뉴("···") 안이면 줄 모양 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
+  // 페이지 메뉴("···")의 줄 · 패널은 카드 자리(디자인-2b · `page-menu.tsx`)
   const menu = usePageMenu()
   useEffect(() => menu?.register('delete', () => {
     setError(null)
@@ -82,18 +81,18 @@ export function DeletePageButton({
   }
 
   return (
-    <div className={menu ? 'flex flex-col' : 'flex flex-col items-end gap-1'}>
+    <div className="flex flex-col">
       <button
         type="button"
         data-testid="page-delete"
         onClick={() => void remove()}
         disabled={busy}
-        className={menu ? MENU_ROW : TOPBAR_BUTTON}
+        className={MENU_ROW}
       >
-        {busy ? '삭제 중…' : menu ? '휴지통으로 이동' : '삭제'}
+        {busy ? '삭제 중…' : '휴지통으로 이동'}
       </button>
       {error && (
-        <p role="alert" className={menu ? `${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger` : 'text-xs text-danger'}>
+        <p role="alert" className={`${MENU_PANEL_PLACE} w-64 popover-surface p-3 text-xs text-danger`}>
           {error}
         </p>
       )}
