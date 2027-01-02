@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, block, browseAs, check, click, clickSelector, createUser, ctx, evaluate, joinAs, key, line, MOD,
+    afterFocusTimer, authed, BASE, block, browseAs, check, click, clickCaret, clickSelector, createUser, ctx, evaluate, joinAs, key, line, MOD,
     openTab, pressEnter, readBody, rect, same, saveBody, sectionIf, sectionThrew, send, session, SHIFT, snap, tabs, textRun, typeText,
     waitFor, workspaceId,
   } = e2e
@@ -190,8 +190,7 @@ export default async function run(e2e) {
     // 막대를 닫으면 편집기가 포커스를 받는다 — 그 타이머가 돌기 전에 누르면 캐럿이 찾은 말의 선택으로 되돌아간다(20판 중 6판)
     await afterFocusTimer()
     const boldLine = await line(rid.bold)
-    await click(boldLine.x + 4, boldLine.y + boldLine.h / 2)
-    await afterFocusTimer()
+    await clickCaret(boldLine.x + 4, boldLine.y + boldLine.h / 2, `document.querySelector('.blk-editor [data-block-id="${rid.bold}"]')`)
     await key('End')
     await suggest(true)
     await typeText(` ${third}`)

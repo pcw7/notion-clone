@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, api, BASE, browseAs, check, click, clickSelector, clickText, createUser, evaluate, gap, joinAs, key, line, move, para,
+    api, BASE, browseAs, check, clickCaret, clickSelector, clickText, createUser, evaluate, gap, joinAs, key, line, move, para,
     press, release, saveBody, sectionIf, sectionThrew, send, session, setDark, SHIFT, snap, typeText, waitFor, waitHydrated, waitStill, workspaceId,
   } = e2e
 
@@ -28,8 +28,7 @@ export default async function run(e2e) {
     /** 그 문단의 마지막 n 글자를 고른다(편집할 수 있을 때 — 키보드로). */
     const selectLast = async (n) => {
       const box = await line(target)
-      await click(box.x + 4, box.y + box.h / 2)
-      await afterFocusTimer()
+      await clickCaret(box.x + 4, box.y + box.h / 2, `document.querySelector('.blk-editor [data-block-id="${target}"]')`)
       await key('End')
       for (let i = 0; i < n; i += 1) await key('ArrowLeft', SHIFT)
       return waitFor(`window.getSelection().toString().length === ${n}`, 3000)

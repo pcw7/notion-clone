@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, browseAs, check, click, createUser, ctx, evaluate, joinAs, key, line, move, pagesUrl, saveBody,
+    authed, BASE, browseAs, check, click, clickCaret, createUser, ctx, evaluate, joinAs, key, line, move, pagesUrl, saveBody,
     sectionIf, sectionThrew, send, session, textRun, typeText, waitFor, workspaceId,
   } = e2e
 
@@ -64,8 +64,7 @@ export default async function run(e2e) {
         await evaluate(`document.querySelector('[data-testid="suggestion-mode-pill"]')?.outerHTML ?? '(표시 없음)'`))
 
       const box = await line(cBlock)
-      await click(box.x + 4, box.y + box.h / 2)
-      await afterFocusTimer()
+      await clickCaret(box.x + 4, box.y + box.h / 2, `document.querySelector('.blk-editor [data-block-id="${cBlock}"]')`)
       await key('End')
       await sleep(80)
       await typeText(` ${word}`)

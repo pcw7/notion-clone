@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export default async function run(e2e) {
   const {
-    afterFocusTimer, authed, BASE, check, click, evaluate, key, MOD, move, pagesUrl, paragraphOf, press, readBody, rect, release, saveBody,
+    authed, BASE, check, click, clickCaret, evaluate, key, MOD, move, pagesUrl, paragraphOf, press, readBody, rect, release, saveBody,
     sectionIf, sectionThrew, send, textRun, waitFor, waitHydrated, workspaceId,
   } = e2e
 
@@ -83,12 +83,7 @@ export default async function run(e2e) {
     check('둘째 열 경계도 끈다', Math.abs(afterSecond[1] - (beforeSecond[1] + 50)) <= 2 && Math.abs(afterSecond[0] - beforeSecond[0]) <= 2, JSON.stringify({ beforeSecond, afterSecond }))
     await serverIs((w) => Array.isArray(w) && typeof w[1] === 'number' && Math.abs(w[1] - afterSecond[1]) <= 2)
     const cell = await rect(`${CELLS}:nth-child(3)`)
-    let inCell = false
-    for (let i = 0; i < 10 && !inCell; i += 1) {
-      await click(cell.x + 6, cell.y + cell.h / 2)
-      inCell = await waitFor(`(() => { const c = document.querySelectorAll('${CELLS}')[2]; return !!c && c.contains(window.getSelection()?.anchorNode ?? null) })()`, 500)
-    }
-    await afterFocusTimer()
+    await clickCaret(cell.x + 6, cell.y + cell.h / 2, `document.querySelectorAll('${CELLS}')[2]`)
     await key('z', MOD)
     const undone = await waitFor(`(() => { const w = [...document.querySelectorAll('${CELLS}')].map((c) => Math.round(c.getBoundingClientRect().width)); return Math.abs(w[1] - ${beforeSecond[1]}) <= 2 && Math.abs(w[0] - ${beforeSecond[0]}) <= 2 })()`, 5000)
     check('★ 실행 취소 한 번에 둘째 열 폭이 돌아온다(첫 열은 그대로)', undone, JSON.stringify(await colWidths()))
